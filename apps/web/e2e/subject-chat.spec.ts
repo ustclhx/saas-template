@@ -166,7 +166,8 @@ test('desktop inline card and side panel (5.2 screenshots)', async ({ page }) =>
     await page.emulateMedia({ colorScheme: 'light' })
     const card = page.locator('[data-embedded-chat="inline"]')
     await openWithModel(page, `/app/${slug}/chat/context`, async () => {
-      await expect(card).toBeVisible()
+      // inline 卡片随 SSR 立即可见；等水合后数据加载完成（出现对象类型标记）再判断预计消耗
+      await expect(card.locator('[data-subject-type]')).toBeVisible({ timeout: 30_000 })
     })
     await shoot(page, 'subject-chat-inline-not-started-light')
     const input = card.locator('textarea')
