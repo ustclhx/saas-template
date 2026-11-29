@@ -60,6 +60,17 @@ export const templateSettings = {
     default: 3600,
     description: '媒体提交结果不确定时等待已验签回调的秒数，仍受任务期限约束',
   }),
+  // db 不依赖 ai，这里只校验形状；未登记的服务商 ID 由 web 写入路径按登记表拒绝（add-media-provider-fallback D9）。
+  'ai.mediaProviders': defineSetting({
+    schema: z
+      .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/))
+      .max(32)
+      .transform((ids) => [...new Set(ids)])
+      .nullable(),
+    default: null,
+    description:
+      '启用的媒体服务商 ID 列表；null 表示沿用 template.config.ts 的 plugins.media.providers',
+  }),
   'site.announcement': defineSetting({
     schema: z.string().trim().max(2000),
     default: '',

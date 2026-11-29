@@ -1,5 +1,5 @@
 import { defaultPricing, invalidateModelCache, PricingError } from '@saas/ai'
-import { getMediaProviders, isAiFaultInjectionEnabled } from '@saas/config'
+import { isAiFaultInjectionEnabled } from '@saas/config'
 import { AppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
@@ -16,6 +16,7 @@ import {
   copyAdminModelRecord,
   listAdminFallbackOptions,
   listAdminModels,
+  readAdminMediaProviders,
   saveAdminModelRecord,
   setAdminModelRecordEnabled,
 } from './admin-models.ts'
@@ -63,16 +64,17 @@ export const getAdminModels = createServerFn({ method: 'GET' })
   )
   .handler(async ({ context, data }) => {
     const search = adminListSearch(['kind', 'order'])(data)
-    const [result, fallbackOptions] = await Promise.all([
+    const [result, fallbackOptions, enabledMediaProviders] = await Promise.all([
       listAdminModels(context.db, { ...search, limit: ADMIN_PAGE_SIZE }),
       listAdminFallbackOptions(context.db),
+      readAdminMediaProviders(context.db),
     ])
     const modes = templateConfig.ai.defaultPricingMode
     return {
       ...result,
       fallbackOptions,
       mediaProviders: availableMediaProviders(
-        getMediaProviders(templateConfig),
+        enabledMediaProviders,
         modelRuntimeCapabilities().workersAiAvailable,
       ),
       defaults: Object.fromEntries(

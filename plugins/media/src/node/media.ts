@@ -3,6 +3,7 @@ import {
   getMediaOutputHosts,
   type MediaProviderEnv,
   mediaAttemptRequest,
+  readEnabledMediaProviders,
   readMediaTaskInput,
 } from '@saas/ai'
 import {
@@ -12,7 +13,7 @@ import {
   type TemplateConfig,
 } from '@saas/config'
 import type { NodeStorageConfig } from '@saas/config/node'
-import type { Database } from '@saas/db'
+import { type Database, dbSettingStore } from '@saas/db'
 import { getEntitlements } from '@saas/entitlements'
 import type { WorkflowStep } from '@saas/platform'
 import {
@@ -49,8 +50,9 @@ export function createNodeMediaRunnerDeps(
     callbackOrigin: options.callbackOrigin,
     callbackSecret: options.callbackSecret,
     observer: options.observer ?? logJobObserver,
-    provider: (task) =>
-      createTaskMediaProvider(options.providerEnv, task, getMediaProviders(template)),
+    provider: (task) => createTaskMediaProvider(options.providerEnv, task),
+    enabledProviders: () =>
+      readEnabledMediaProviders({ store: dbSettingStore(db) }, getMediaProviders(template)),
     params: async (task) => {
       // 当前尝试的参数：切换后为备用模型按 paramMap 改名并校验过的副本。
       const input = mediaAttemptRequest(task)

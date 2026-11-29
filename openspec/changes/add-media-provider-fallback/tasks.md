@@ -51,7 +51,7 @@
 
 ## 9. 运行时启用列表与无人值守验收（使用者 2026-11-29 追加）
 
-- [ ] 9.1 运行时设置 `ai.mediaProviders`（D9）：设置定义与默认（`null` 沿用 `template.config.ts`）；web 受理、后台模型页、CF Workflow 与 Node runner 改读设置；已提交的尝试不受停用影响；保存时拒绝未登记 ID；单测与集成测试覆盖规格「服务商可插拔」新增场景
-- [ ] 9.2 后台设置页可编辑该设置（多选已登记服务商并显示是否已配置密钥），Admin MCP `settings.set` 可写；`docs/06-ai.md`、`docs/admin-mcp.md`、`add-ai-model` 技能（`.agents` 与 `.claude` 副本一致）改为经设置启用；`pnpm typecheck`、`pnpm check` 通过
+- [x] 9.1 运行时设置 `ai.mediaProviders`（D9）：设置定义与默认（`null` 沿用 `template.config.ts`）；web 受理、后台模型页、CF Workflow 与 Node runner 改读设置；已提交的尝试不受停用影响；保存时拒绝未登记 ID；单测与集成测试覆盖规格「服务商可插拔」新增场景
+- [x] 9.2 后台设置页可编辑该设置（多选已登记服务商并显示是否已配置密钥），Admin MCP `settings.set` 可写；`docs/06-ai.md`、`docs/admin-mcp.md`、`add-ai-model` 技能（`.agents` 与 `.claude` 副本一致）改为经设置启用；`pnpm typecheck`、`pnpm check` 通过
 - [ ] 9.3 无人值守模式（D10）：`STAGING_ACCEPTANCE_UNATTENDED=1` 时验收管理员用 `STAGING_ADMIN_EMAIL` / `STAGING_ADMIN_PASSWORD` 密码登录、可无头运行；未设置时行为不变；`docs/runbooks/staging-acceptance.md` 补充账号准备（`BOOTSTRAP_ADMIN_EMAILS`）与执行命令；本地夹具通过
 - [ ] 9.4 切换验收场景（D11）：`fault-definitions.ts` 等新增切换场景与备用模型准备/停用、`providerAttempts` 与旧回调证明、8.2 的 Replicate/kie 图片与视频真实生成场景；本地假服务商夹具（`fault.local.config.ts`）覆盖新场景并通过

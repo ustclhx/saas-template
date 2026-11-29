@@ -4,10 +4,11 @@ import {
   getMediaOutputHosts,
   type MediaRuntimeEnv,
   mediaAttemptRequest,
+  readEnabledMediaProviders,
   readMediaTaskInput,
 } from '@saas/ai'
 import { getMediaProviders, MEDIA_MAX_FILE_BYTES, MEDIA_OUTPUT_MIME_TYPES } from '@saas/config'
-import { createDb } from '@saas/db'
+import { createDb, dbSettingStore } from '@saas/db'
 import { getEntitlements } from '@saas/entitlements'
 import { createCloudflareWorkflowStep } from '@saas/platform/cloudflare'
 import { type JobObserver, newRequestId, withLogContext } from '@saas/shared/log'
@@ -61,8 +62,12 @@ class AiMediaWorkflowBase extends WorkflowEntrypoint<MediaWorkflowEnv, AiMediaPa
             faultEnv: this.env,
             callbackOrigin: templateConfig.app.url,
             callbackSecret: this.env.MEDIA_WEBHOOK_SECRET ?? '',
-            provider: (task) =>
-              createTaskMediaProvider(this.env, task, getMediaProviders(templateConfig)),
+            provider: (task) => createTaskMediaProvider(this.env, task),
+            enabledProviders: () =>
+              readEnabledMediaProviders(
+                { store: dbSettingStore(db) },
+                getMediaProviders(templateConfig),
+              ),
             params: async (task) => {
               // 当前尝试的参数：切换后为备用模型按 paramMap 改名并校验过的副本。
               const input = mediaAttemptRequest(task)

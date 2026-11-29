@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   createStorage: vi.fn(),
   createCopier: vi.fn(),
   provider: vi.fn(),
+  enabled: vi.fn(),
   download: vi.fn(),
   entitlements: vi.fn(),
   persist: vi.fn(),
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@saas/ai', async (original) => ({
   ...(await original<typeof import('@saas/ai')>()),
   createTaskMediaProvider: mocks.provider,
+  readEnabledMediaProviders: mocks.enabled,
 }))
 vi.mock('@saas/storage/node', () => ({
   createNodeStorage: mocks.createStorage,
@@ -96,8 +98,15 @@ mediaTest(
       workspaceId: task.workspaceId,
       fileId: 'file-owned',
     })
+    // 已提交的尝试按全部已登记服务商构造；启用列表（运行时设置，默认取模板配置）只约束新尝试。
     deps.provider(task)
-    expect(mocks.provider).toHaveBeenCalledExactlyOnceWith(options.providerEnv, task, ['fal'])
+    expect(mocks.provider).toHaveBeenCalledExactlyOnceWith(options.providerEnv, task)
+    mocks.enabled.mockResolvedValue(['fal', 'kie'])
+    expect(await deps.enabledProviders?.()).toEqual(['fal', 'kie'])
+    expect(mocks.enabled).toHaveBeenCalledExactlyOnceWith(
+      { store: expect.objectContaining({ find: expect.any(Function) }) },
+      ['fal'],
+    )
     expect(deps).not.toHaveProperty('faultEnv')
   },
 )

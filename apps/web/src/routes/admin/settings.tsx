@@ -4,6 +4,8 @@ import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { type FormEvent, useEffect, useState } from 'react'
 import { getAdminFeatureModels } from '../../features/admin/feature-models.functions.ts'
 import { FeatureModelsForm } from '../../features/admin/feature-models-form.tsx'
+import { getAdminMediaProviders } from '../../features/admin/media-providers.functions.ts'
+import { MediaProvidersForm } from '../../features/admin/media-providers-form.tsx'
 import { getAdminSettings, saveAdminSettings } from '../../features/admin/settings.functions.ts'
 import { OperationsSettingsForm } from '../../features/admin/settings-operations-form.tsx'
 import { isStepUpCancelled } from '../../features/admin/step-up/client.ts'
@@ -13,11 +15,12 @@ import { m } from '../../paraglide/messages.js'
 
 export const Route = createFileRoute('/admin/settings')({
   loader: async () => {
-    const [settings, featureModels] = await Promise.all([
+    const [settings, featureModels, mediaProviders] = await Promise.all([
       getAdminSettings(),
       getAdminFeatureModels(),
+      getAdminMediaProviders(),
     ])
-    return { ...settings, featureModels }
+    return { ...settings, featureModels, mediaProviders }
   },
   errorComponent: () => <p role="alert">{m.admin_settings_are_unavailable_please_reload()}</p>,
   component: Settings,
@@ -233,6 +236,7 @@ function Settings() {
         </p>
       )}
       <FeatureModelsForm items={saved.featureModels} />
+      <MediaProvidersForm setting={saved.mediaProviders} />
       <OperationsSettingsForm />
     </AdminPage>
   )

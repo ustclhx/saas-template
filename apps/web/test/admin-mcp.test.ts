@@ -599,6 +599,31 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
     }
   })
 
+  it('settings.set 写 ai.mediaProviders：拒绝未登记的服务商并指出 ID，原设置不变', async () => {
+    const { db, connect, createAdmin } = setup()
+    const { token } = await issueToken(db, await createAdmin(), true)
+    const client = await connect(token)
+    const key = 'ai.mediaProviders'
+    const [original] = await db.select().from(setting).where(eq(setting.key, key))
+    const set = (value: unknown) =>
+      client.callTool({ name: 'settings.set', arguments: { key, value } })
+    try {
+      expect((await set(['fal', 'kie'])).isError).toBeFalsy()
+      const rejected = await set(['fal', 'midjourney'])
+      expectToolError(rejected, 'INVALID_SETTING_VALUE')
+      expect(rejected.structuredContent).toMatchObject({
+        error: { message: expect.stringContaining('midjourney') },
+      })
+      expect(await dbSettingStore(db).find(key)).toEqual(['fal', 'kie'])
+      expect((await set(null)).isError).toBeFalsy()
+      expect(await dbSettingStore(db).find(key)).toBeNull()
+    } finally {
+      await db.delete(setting).where(eq(setting.key, key))
+      if (original) await db.insert(setting).values(original)
+      await client.close()
+    }
+  })
+
   it.skipIf(!templateConfig.billing.enabled)(
     '模型定价与参数复用后台校验，通过后按更新字段审计',
     async () => {

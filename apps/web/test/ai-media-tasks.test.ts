@@ -16,10 +16,20 @@ import {
 import { createAuth } from '@saas/auth'
 import { defineTemplateConfig } from '@saas/config'
 import { getCreditBalance, grant, hold } from '@saas/credits'
-import { aiModel, aiTask, createDb, creditHold, file, member as membership, scoped } from '@saas/db'
+import {
+  aiModel,
+  aiTask,
+  createDb,
+  creditHold,
+  file,
+  member as membership,
+  scoped,
+  setting,
+} from '@saas/db'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { createCloudflareRateLimiter, createCloudflareWorkflow } from '@saas/platform/cloudflare'
 import { AppError, newId } from '@saas/shared'
+import { eq } from 'drizzle-orm'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   handleMediaCancel,
@@ -1626,5 +1636,130 @@ describe.skipIf(!templateConfig.plugins.media)('media provider failover', () => 
     expect(parsed).toEqual(['replicate'])
     const task = await scoped(db, who.workspaceId).findById(aiTask, taskId)
     expect(task).toMatchObject({ callbackPayload: null, status: 'running' })
+  })
+  // add-media-provider-fallback 9.1（D9）：启用列表来自运行时设置 ai.mediaProviders。
+  describe('runtime media provider setting', () => {
+    const replicateSecret = 'whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD'
+    async function withSetting<T>(value: string[] | null, run: () => Promise<T>): Promise<T> {
+      await db
+        .insert(setting)
+        .values({ key: 'ai.mediaProviders', value })
+        .onConflictDoUpdate({ target: setting.key, set: { value } })
+      try {
+        return await run()
+      } finally {
+        await db.delete(setting).where(eq(setting.key, 'ai.mediaProviders'))
+      }
+    }
+    async function setProviders(value: string[]) {
+      await db.update(setting).set({ value }).where(eq(setting.key, 'ai.mediaProviders'))
+    }
+    async function signedReplicateWebhook(url: string, body: unknown) {
+      const raw = JSON.stringify(body)
+      const id = 'msg_fixture'
+      const timestamp = Math.floor(Date.now() / 1000)
+      const key = await crypto.subtle.importKey(
+        'raw',
+        Uint8Array.from(atob(replicateSecret.slice(6)), (char) => char.charCodeAt(0)),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign'],
+      )
+      const mac = await crypto.subtle.sign(
+        'HMAC',
+        key,
+        new TextEncoder().encode(`${id}.${timestamp}.${raw}`),
+      )
+      return new Request(url, {
+        method: 'POST',
+        headers: {
+          'webhook-id': id,
+          'webhook-timestamp': String(timestamp),
+          'webhook-signature': `v1,${btoa(String.fromCharCode(...new Uint8Array(mac)))}`,
+        },
+        body: raw,
+      })
+    }
+
+    it('运行时启用服务商：模板默认未含 replicate，写入设置后不经部署即受理 replicate 模型', async () => {
+      const who = await account('runtime-enable')
+      const { deps } = dependencies()
+      const { providerFactory: _factory, ...realDeps } = deps
+      realDeps.env = replicateEnv
+      const key = await model({}, 'replicate')
+      expect(templateConfig.plugins.media?.providers ?? []).not.toContain('replicate')
+      expect((await submit(who, key, realDeps)).status).toBe(404)
+      const taskId = await withSetting(['fal', 'replicate'], () => submitted(who, key, realDeps))
+      expect(await scoped(db, who.workspaceId).findById(aiTask, taskId)).toMatchObject({
+        provider: 'replicate',
+        status: 'queued',
+      })
+      // 设置删除后回到模板默认：新任务再次被拒绝。
+      expect((await submit(who, key, realDeps)).status).toBe(404)
+    })
+
+    it('停用不影响在途作业：已提交的 replicate 作业仍接收验签回调；新任务与以它为备用的候选不可用', async () => {
+      const who = await account('runtime-disable')
+      const { deps, counts } = dependencies()
+      const { providerFactory: _factory, ...realDeps } = deps
+      realDeps.env = { ...replicateEnv, REPLICATE_WEBHOOK_SECRET: replicateSecret }
+      const key = await model({}, 'replicate')
+      await withSetting(['fal', 'replicate'], async () => {
+        const taskId = await submitted(who, key, realDeps)
+        const jobId = 'gm3qorzdhgbfurvjtvhg6dckhu'
+        const task = await scoped(db, who.workspaceId).findById(aiTask, taskId)
+        await scoped(db, who.workspaceId).updateById(aiTask, taskId, {
+          status: 'running',
+          providerJobId: jobId,
+          output: { submissionAttempted: true },
+          providerAttempts: (task.providerAttempts ?? []).map((attempt) => ({ ...attempt, jobId })),
+        })
+        await setProviders(['fal'])
+
+        // 新任务不再使用 replicate，不建任务也不预扣。
+        const before = await scoped(db, who.workspaceId).count(aiTask)
+        expect((await submit(who, key, realDeps)).status).toBe(404)
+        expect(await scoped(db, who.workspaceId).count(aiTask)).toBe(before)
+
+        // 在途作业的回调仍按 replicate 验签并落库。
+        const url = await mediaCallbackUrl(APP_URL, SECRET, {
+          id: taskId,
+          provider: 'replicate',
+          attempt: 0,
+        })
+        const prediction = {
+          id: jobId,
+          status: 'succeeded',
+          output: ['https://replicate.delivery/xezq/fixture/out-0.webp'],
+          error: null,
+        }
+        const res = await handleMediaWebhook(
+          await signedReplicateWebhook(url, prediction),
+          'replicate',
+          realDeps,
+        )
+        expect(res.status).toBe(200)
+        expect(await scoped(db, who.workspaceId).findById(aiTask, taskId)).toMatchObject({
+          callbackPayload: { jobId },
+        })
+        expect(counts().events).toBe(1)
+
+        // 以 replicate 为备用的候选在受理时记为不可用，主模型照常受理。
+        const { primary, backup } = await chain()
+        const chained = await submitted(who, primary, deps)
+        expect((await scoped(db, who.workspaceId).findById(aiTask, chained)).input).toMatchObject({
+          failover: {
+            candidates: [{ modelKey: primary }],
+            skipped: [
+              {
+                modelKey: backup,
+                provider: 'replicate',
+                failure: { kind: 'unavailable', code: 'MODEL_UNAVAILABLE' },
+              },
+            ],
+          },
+        })
+      })
+    })
   })
 })
