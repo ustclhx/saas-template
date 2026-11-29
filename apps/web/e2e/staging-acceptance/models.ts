@@ -216,10 +216,10 @@ export const failoverAgentText: FailoverModelDefinition = {
  * - Replicate Wan 2.2 T2V Fast（与 fal 视频同为 Wan 2.2 A14B 加速版）：480p $0.05/段，
  *   https://replicate.com/wan-video/wan-2.2-t2v-fast
  * - kie Nano Banana：https://docs.kie.ai/market/google/nano-banana.md （首批主备由使用者指定）
- * - kie Seedance V1 Lite 文生视频：480p 2 credits/秒，最短 5 秒约 $0.05，
- *   https://docs.kie.ai/market/bytedance/v1-lite-text-to-video.md 、https://kie.ai/bytedance/seedance-v1 。
- *   duration 为字符串枚举 "5"/"10"，缺失时 createTask 返回 code 500（不是参数错误，2026-11-30 实测），
- *   因此必须列出；只开放 "5"，按纯数字字符串计量。
+ * - kie Wan 2.2 A14B Turbo 文生视频（与 fal 主模型同为 Wan 2.2 加速版）：https://docs.kie.ai/market/wan/2-2-a14b-text-to-video-turbo.md
+ *   （核对 2026-11-30）。必填 resolution / aspect_ratio / enable_prompt_expansion / acceleration，列出并给默认值；
+ *   无时长字段，按次计量，可作为长期视频主模型的备用。原选 Seedance V1 Lite 在 kie 侧持续 Internal Error 500
+ *   （2026-11-30 直接提交三次均失败），且其字符串时长无法与主模型计量对应，弃用。
  */
 export const replicateVideo: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
   key: 'acceptance-replicate-video',
@@ -241,19 +241,21 @@ export const replicateVideo: AcceptanceModelDefinition & { params: Record<string
   },
 }
 export const kieVideo: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
-  key: 'acceptance-kie-video',
+  key: 'acceptance-kie-wan-video',
   kind: 'video',
   provider: 'kie',
-  providerModelId: 'bytedance/v1-lite-text-to-video',
+  providerModelId: 'wan/2-2-a14b-text-to-video-turbo',
   pricing: { mode: 'per_call', credits: 3, chargeOn: 'success' },
   sort: -982,
-  params: { prompt, resolution: '480p', duration: '5' },
+  params: { prompt, resolution: '480p' },
   paramsSchema: {
     type: 'object',
     properties: {
       prompt: promptProperty,
       resolution: { type: 'string', enum: ['480p'], default: '480p' },
-      duration: { type: 'string', enum: ['5'], default: '5' },
+      aspect_ratio: { type: 'string', enum: ['16:9'], default: '16:9' },
+      enable_prompt_expansion: { type: 'boolean', default: false },
+      acceleration: { type: 'string', enum: ['none'], default: 'none' },
     },
     required: ['prompt'],
     additionalProperties: false,
@@ -263,8 +265,6 @@ export const kieVideo: AcceptanceModelDefinition & { params: Record<string, unkn
  * 长期保留的首批主备（协调者 2026-11-29）：fal 主模型 → [Replicate, kie]，不改 acceptance-fal-image/video。
  * 备用校验要求主模型每个字段都被备用 schema 接受，所以图片主模型只含 prompt；视频另含三方都接受的 resolution=480p，
  * 时长字段各家不同（Replicate 用帧数、kie 为字符串枚举），不列出、沿用各家默认。
- * 视频暂只配 Replicate 备用：kie 视频以 duration（秒）计量，主模型没有对应计量字段，
- * 备用校验要求计量字段一一对应，无法配置（参数兼容规则的改进另行设计，协调者 2026-11-30）。
  */
 export const failoverImage: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
   key: 'acceptance-failover-image',
@@ -299,7 +299,7 @@ export const failoverVideo: AcceptanceModelDefinition & { params: Record<string,
     required: ['prompt'],
     additionalProperties: false,
   },
-  fallbacks: [{ modelKey: replicateVideo.key }],
+  fallbacks: [{ modelKey: replicateVideo.key }, { modelKey: kieVideo.key }],
 }
 
 /** 8.2 真实生成：先四个备用服务商模型，再两个长期主模型（创建时下拉须已有备用）。 */

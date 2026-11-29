@@ -16,7 +16,7 @@ import { evidence, expect, login, query, sqlLiteral, test } from './support.ts'
  * add-media-provider-fallback 8.2：Replicate 与 kie 各一张图一段视频的真实生成（普通验收用户、非故障模型），
  * 以及长期主备 acceptance-failover-image / -video 的正常生成（fal 主模型直接成功、只有一个尝试），
  * 验证回调验签、转存与按快照结算。模型经后台 UI 创建/核对并长期保持启用（同时是切换场景的备用，协调者 2026-11-29）。
- * 只重跑部分模型时设 STAGING_PROVIDER_MEDIA_SCENARIOS（逗号分隔，如 `kie-video`）；未知或重复 ID 直接拒绝。
+ * 只重跑部分模型时设 STAGING_PROVIDER_MEDIA_SCENARIOS（逗号分隔，如 `kie-wan-video`）；未知或重复 ID 直接拒绝。
  */
 const scenarioId = (key: string) => key.replace(/^acceptance-/, '')
 
