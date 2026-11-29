@@ -151,7 +151,14 @@ it('普通用户只补缺额，同一 runId 有审计后不重复补发，即使
         else reasons.push(value)
       },
     }),
-    getByRole: () => ({ isEnabled: async () => true, click }),
+    getByRole: (role: string) =>
+      role === 'dialog'
+        ? // 补发后检查后台重新验证对话框：本例未弹出
+          {
+            waitFor: async () => Promise.reject(new Error('timeout')),
+            isVisible: async () => false,
+          }
+        : { isEnabled: async () => true, click },
   } as unknown as Page
   const reason = 'staging acceptance test credits fixed-run'
   await ensureAcceptanceCredits(page, async () => adjustments, 12, reason)

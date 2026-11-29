@@ -25,6 +25,7 @@ export default async function setup() {
   const db = createDb({ connectionString: url.toString() })
   const sql = db.$client
   const browser = await chromium.launch()
+  let teardown: (() => Promise<void>) | undefined
   const register = async (email: string, password: string, name: string) => {
     const [existing] = await sql`select id from "user" where email=${email}`
     if (existing) return
@@ -75,10 +76,23 @@ export default async function setup() {
     await sql`update "user" set role='admin' where email=${email}`
     // 与 staging 一致：运行时设置 ai.mediaProviders 显式启用四家（本地均为假上游）。
     // 「备用全部不可用」场景经后台设置页临时移除 kie，结束时恢复为这里的值。
-    if (templateConfig.plugins.media)
+    // 隔离库与集成测试共用，套件结束时由返回的 teardown 恢复原值（原先没有则删除）。
+    if (templateConfig.plugins.media) {
+      const [previous] = await sql`select value from setting where key='ai.mediaProviders'`
       await sql`insert into setting(id,key,value)
         values(${newId()},'ai.mediaProviders',${JSON.stringify(['fal', 'workers-ai', 'replicate', 'kie'])}::jsonb)
         on conflict(key) do update set value=excluded.value`
+      teardown = async () => {
+        const restore = createDb({ connectionString: url.toString() }).$client
+        try {
+          if (previous)
+            await restore`update setting set value=${JSON.stringify(previous.value)}::jsonb where key='ai.mediaProviders'`
+          else await restore`delete from setting where key='ai.mediaProviders'`
+        } finally {
+          await restore.end()
+        }
+      }
+    }
     const run = process.env.STAGING_ACCEPTANCE_RUN_ID
     await entitle(
       email,
@@ -100,4 +114,6 @@ export default async function setup() {
     await browser.close()
     await sql.end()
   }
+  // Playwright 把 globalSetup 返回的函数作为 teardown 执行。
+  return teardown
 }

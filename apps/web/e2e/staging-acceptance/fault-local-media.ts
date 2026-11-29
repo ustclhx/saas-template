@@ -41,7 +41,9 @@ const replicateOutput = (video: boolean) =>
 const kieOutput = (video: boolean) =>
   `https://tempfile.aiquickdraw.com/local-fault/output.${video ? 'mp4' : 'png'}`
 const outputUrls = new Set(
-  [true, false].flatMap((video) => [replicateOutput(video), kieOutput(video)]).concat(imageUrl, videoUrl),
+  [true, false]
+    .flatMap((video) => [replicateOutput(video), kieOutput(video)])
+    .concat(imageUrl, videoUrl),
 )
 // 仅本地夹具：Standard Webhooks 密钥（whsec_ + base64）与 kie 的 HMAC 密钥。
 const replicateSecret = `whsec_${btoa('fault-local-replicate-webhook-key')}`
