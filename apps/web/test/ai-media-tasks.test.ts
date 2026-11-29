@@ -1497,6 +1497,38 @@ describe.skipIf(!templateConfig.plugins.media)('media provider failover', () => 
     expect((task.input.failover as { candidates: unknown[] }).candidates).toHaveLength(1)
   })
 
+  it('验收故障主模型的强制参数只属于 fal 主尝试：备用按用户参数映射并通过自身 schema', async () => {
+    const who = await administrator('failover-fault-params')
+    const primary = await faultModel('fal-rate-limited')
+    const backup = await model({}, 'replicate', 'image', {
+      type: 'object',
+      required: ['prompt'],
+      properties: {
+        prompt: { type: 'string', minLength: 1 },
+        aspect_ratio: { type: 'string', enum: ['1:1'], default: '1:1' },
+      },
+      additionalProperties: false,
+    })
+    await sql`update ai_model set fallbacks=${JSON.stringify([{ modelKey: backup }])}::jsonb
+      where key=${primary}`
+    const { deps } = faultDependencies()
+    const taskId = await withProviders(['fal', 'replicate'], () => submitted(who, primary, deps))
+    const task = await scoped(db, who.workspaceId).findById(aiTask, taskId)
+    expect(task.provider).toBe('fal')
+    expect(task.input.params).toEqual({ prompt: 'fixture', image_size: 'square', num_images: 1 })
+    expect(task.input.failover).toMatchObject({
+      candidates: [
+        { modelKey: primary },
+        {
+          modelKey: backup,
+          provider: 'replicate',
+          params: { prompt: 'fixture', aspect_ratio: '1:1' },
+        },
+      ],
+      skipped: [],
+    })
+  })
+
   it('同步服务商不作为备用：受理时跳过并记 synchronous_provider', async () => {
     const who = await account('failover-sync')
     const primary = await model()

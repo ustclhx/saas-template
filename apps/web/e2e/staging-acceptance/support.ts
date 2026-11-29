@@ -15,18 +15,26 @@ import postgres from 'postgres'
 import templateConfig from '../../../../template.config.ts'
 import { stubTurnstile } from '../turnstile.ts'
 import {
+  AUTOMATED_LOGIN_TIMEOUT,
   adminIdentity,
   checkUserReadiness,
   ensureAcceptanceCredits,
   ensureRegisteredAccount,
   guidancePrefix,
   HUMAN_LOGIN_TIMEOUT,
+  isUnattended,
   sessionUser,
 } from './accounts.ts'
 import { classifyPgFailure, safeDiagnostic, TRANSIENT_PG_FAILURES } from './diagnostic.ts'
 import { ACCEPTANCE_MODELS } from './models.ts'
 
-export { adminIdentity, ensureRegisteredAccount, registerAccount, sessionUser } from './accounts.ts'
+export {
+  adminIdentity,
+  ensureRegisteredAccount,
+  isUnattended,
+  registerAccount,
+  sessionUser,
+} from './accounts.ts'
 
 export { expect, test }
 export const runId = process.env.STAGING_ACCEPTANCE_RUN_ID ?? new Date().toISOString().slice(0, 10)
@@ -268,21 +276,23 @@ export function adminOverviewHeading(page: Page): Locator {
 
 export async function login(page: Page, account: 'admin' | 'user') {
   requireEnv(['STAGING_URL'])
-  const manualAdmin = account === 'admin' && !local
-  if (!local && test.info().project.use.headless !== false)
+  const unattended = !local && isUnattended()
+  const manualAdmin = account === 'admin' && !local && !unattended
+  if (!local && !unattended && test.info().project.use.headless !== false)
     throw new Error(
       `${guidancePrefix}管理员登录与 Turnstile 需要 headed 模式，请在运行命令中加 --headed`,
     )
-  if (!local) test.setTimeout(test.info().timeout + HUMAN_LOGIN_TIMEOUT)
+  if (!local && !unattended) test.setTimeout(test.info().timeout + HUMAN_LOGIN_TIMEOUT)
   const prefix = account === 'admin' ? 'STAGING_ADMIN' : 'STAGING_USER'
+  // 无人值守的管理员凭据缺失不能 skip：否则整套故障验收会被静默跳过，不能当作通过。
+  if (unattended && account === 'admin') requireUnattendedAdminCredentials()
   if (!manualAdmin) requireEnv([`${prefix}_EMAIL`, `${prefix}_PASSWORD`])
   if (account === 'user') requireEnv(['NEON_READONLY_URL'])
-  if (local) {
+  if (local)
     await page.context().setExtraHTTPHeaders({
       'cf-connecting-ip': `192.0.2.${1 + Math.floor(Math.random() * 254)}`,
     })
-    await stubTurnstile(page)
-  }
+  if (local || unattended) await stubTurnstile(page)
   const finish = async () => {
     if (account === 'admin') await confirmAdmin(page)
     else await checkOrdinaryUser(page)
@@ -361,11 +371,31 @@ export async function login(page: Page, account: 'admin' | 'user') {
     const form = page.getByRole('form', { name: 'Sign in with password' })
     await form.getByLabel('Email', { exact: true }).fill(process.env[`${prefix}_EMAIL`] ?? '')
     await form.getByLabel('Password', { exact: true }).fill(process.env[`${prefix}_PASSWORD`] ?? '')
-    const timeout = local ? 20_000 : HUMAN_LOGIN_TIMEOUT
+    const timeout = local ? 20_000 : unattended ? AUTOMATED_LOGIN_TIMEOUT : HUMAN_LOGIN_TIMEOUT
     await form.getByRole('button', { name: 'Sign in', exact: true }).click({ timeout })
-    await page.waitForURL(/\/app\/[^/?#]+\/?$/, { timeout })
+    try {
+      await page.waitForURL(/\/app\/[^/?#]+\/?$/, { timeout })
+    } catch (error) {
+      // 页面错误文案可能回显输入，只给固定指引；凭据不进入错误或日志。
+      if (unattended)
+        throw new Error(
+          `${guidancePrefix}无人值守${account === 'admin' ? '验收管理员' : '普通验收用户'}密码登录未进入空间，请核对 .env.local 中的账号与密码`,
+        )
+      throw error
+    }
   }
   await finish()
+}
+
+/** 无人值守：专用验收管理员的邮箱与密码必须齐全，否则明确失败，不降级为人工或其他身份。 */
+export function requireUnattendedAdminCredentials() {
+  const missing = ['STAGING_ADMIN_EMAIL', 'STAGING_ADMIN_PASSWORD'].filter(
+    (name) => !process.env[name]?.trim(),
+  )
+  if (missing.length)
+    throw new Error(
+      `${guidancePrefix}STAGING_ACCEPTANCE_UNATTENDED=1 需要专用验收管理员凭据：缺少 ${missing.join(', ')}`,
+    )
 }
 
 /** 只允许最小业务证明；递归检查字段别名，拒绝所有 URL 以覆盖未知签名格式。 */

@@ -120,7 +120,13 @@ function mediaResult(value: unknown): MediaResult {
   const urls = typeof parsed.data === 'string' ? [parsed.data] : parsed.data
   const outputs = urls.map((raw) => {
     const url = new URL(raw)
-    if (!(REPLICATE_OUTPUT_HOSTS as readonly string[]).includes(url.hostname)) invalidResponse()
+    if (!(REPLICATE_OUTPUT_HOSTS as readonly string[]).includes(url.hostname))
+      // 只报告主机名（不含路径与签名），供验收按真实回包核对白名单；白名单不自动放宽。
+      throw new ReplicateProviderError(
+        'provider_error',
+        'REPLICATE_INVALID_RESPONSE',
+        `Replicate output host is not allowed (${url.hostname})`,
+      )
     const mime = MIME_BY_EXTENSION[url.pathname.split('.').pop()?.toLowerCase() ?? '']
     if (!mime) invalidResponse()
     return { url: raw, mime }

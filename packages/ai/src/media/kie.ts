@@ -163,7 +163,13 @@ function mediaResult(resultJson: string | null | undefined): MediaResult {
   const { resultUrls } = parse(resultSchema, decoded)
   const outputs = resultUrls.map((value) => {
     const url = new URL(value)
-    if (!(KIE_OUTPUT_HOSTS as readonly string[]).includes(url.hostname)) invalidResponse()
+    if (!(KIE_OUTPUT_HOSTS as readonly string[]).includes(url.hostname))
+      // 只报告主机名（不含路径与签名），供验收按真实回包核对白名单；白名单不自动放宽。
+      throw new KieProviderError(
+        'provider_error',
+        'KIE_INVALID_RESPONSE',
+        `kie.ai output host is not allowed (${url.hostname})`,
+      )
     const mime = EXTENSION_MIME[url.pathname.split('.').pop()?.toLowerCase() ?? '']
     if (!mime) invalidResponse()
     return { url: value, mime }

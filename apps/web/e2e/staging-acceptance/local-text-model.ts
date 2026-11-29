@@ -32,7 +32,11 @@ function reasoningOnlyStream() {
 
 // 仅通过独立本地 Vite 配置替换模型工厂；未知模型拒绝，绝不回退到真实服务商。
 export const defaultLanguageModelFactory: LanguageModelFactory = (model) => {
-  if (model.provider !== 'deepseek' || model.providerModelId !== 'deepseek-flash')
+  // 切换验收的备用文本模型（另一家服务商）同样返回本地假流；agent 的 openai 主模型仍拒绝，触发 unavailable 切换。
+  if (
+    (model.provider !== 'deepseek' || model.providerModelId !== 'deepseek-flash') &&
+    model.key !== 'acceptance-failover-text'
+  )
     throw new AppError(
       AI_PROVIDER_NOT_CONFIGURED,
       'Only local acceptance text models are available',

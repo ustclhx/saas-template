@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { type EntitlementSubscription, selectEntitlements } from '@saas/entitlements'
 import templateConfig from '../../../../template.config.ts'
 import { guidancePrefix } from './accounts.ts'
-import { FAULT_MODELS } from './fault-definitions.ts'
+import { ALL_FAULT_SCENARIOS, type FaultModelDefinition } from './fault-definitions.ts'
 import { adminIdentity, login, query, sessionUser, sqlLiteral } from './support.ts'
 
 export type FaultWorkspace = {
@@ -12,7 +12,11 @@ export type FaultWorkspace = {
   version: string
 }
 
-export async function prepareFaultReadiness(page: Page): Promise<FaultWorkspace> {
+export async function prepareFaultReadiness(
+  page: Page,
+  // 只要求本次所选场景的主模型权益；备用模型不进入套餐（用户不可见，按主模型计费）。
+  models: readonly FaultModelDefinition[] = ALL_FAULT_SCENARIOS,
+): Promise<FaultWorkspace> {
   const missing = ['STAGING_URL', 'NEON_READONLY_URL', 'STAGING_FAULT_EXPECTED_SHA'].filter(
     (name) => !process.env[name],
   )
@@ -69,7 +73,7 @@ export async function prepareFaultReadiness(page: Page): Promise<FaultWorkspace>
     pastDueGraceDays: templateConfig.billing.pastDueGraceDays,
   })
   const missingModels = !features.models.includes('*')
-    ? FAULT_MODELS.filter((model) => !features.models.includes(model.key)).length
+    ? models.filter((model) => !features.models.includes(model.key)).length
     : 0
   const capacity = features.storageGb * 1024 ** 3
   const insufficientMediaCapacity =

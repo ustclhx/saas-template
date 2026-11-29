@@ -145,6 +145,7 @@ async function chooseMediaCandidates(
   deps: WorkspaceMediaDeps,
   faultTask: boolean,
   enabled: readonly string[],
+  fallbackParams: Record<string, unknown> = validated.params,
 ) {
   const usable: MediaFailoverCandidate[] = []
   const skipped: MediaFailoverSnapshot['skipped'] = []
@@ -178,7 +179,7 @@ async function chooseMediaCandidates(
       try {
         request = validateMediaParams(
           candidate.paramsSchema,
-          mapFallbackParams(validated.params, candidate.paramMap),
+          mapFallbackParams(fallbackParams, candidate.paramMap),
           model.kind,
         )
       } catch (error) {
@@ -385,6 +386,9 @@ export async function submitWorkspaceMedia(
       })
     const params = deps.prepareParams ? deps.prepareParams(model, input.params) : input.params
     const validated = validateMediaParams(model.paramsSchema, params, model.kind)
+    // 备用候选按用户提交并通过主 schema 的参数映射；下面的验收强制值只属于 fal 主尝试，
+    // 不能带给备用（其 schema 没有这些字段，会被误判为 rejected_input）。
+    const fallbackParams = validated.params
     const acceptanceFault = createMediaFault(model, deps.faultAccess)
     if (acceptanceFault?.mode.startsWith('fal-')) {
       if (
@@ -402,6 +406,7 @@ export async function submitWorkspaceMedia(
       deps,
       Boolean(acceptanceFault),
       enabled,
+      fallbackParams,
     )
     const tenant = scoped(tx, resolved.workspace.id)
     const [workspace] = await tx
