@@ -256,7 +256,7 @@ pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/fault.loc
 | `acceptance-replicate-image` | replicate / `black-forest-labs/flux-schnell` | 1 张、1:1、png、1 步 | $0.003/张（[模型页](https://replicate.com/black-forest-labs/flux-schnell)、[价格](https://replicate.com/pricing)） |
 | `acceptance-replicate-video` | replicate / `wan-video/wan-2.2-t2v-fast` | 480p、81 帧 | 480p $0.05/段（与 fal 视频同为 Wan 2.2 A14B 加速版，[模型页](https://replicate.com/wan-video/wan-2.2-t2v-fast)） |
 | `acceptance-kie-image` | kie / `google/nano-banana` | 1:1（`aspect_ratio`；`image_size` 已废弃）、png | 文档未列单价（[文档](https://docs.kie.ai/market/google/nano-banana.md)） |
-| `acceptance-kie-video` | kie / `bytedance/v1-lite-text-to-video` | 480p，`duration` 用默认 `"5"`（字符串枚举，不能作计量字段） | 480p 2 credits/秒，5 秒约 $0.05（[文档](https://docs.kie.ai/market/bytedance/v1-lite-text-to-video.md)、[价格](https://kie.ai/bytedance/seedance-v1)） |
+| `acceptance-kie-video` | kie / `bytedance/v1-lite-text-to-video` | 480p，`duration="5"`（字符串枚举，按纯数字字符串计量；缺失时 kie 返回 code 500，2026-11-30 实测） | 480p 2 credits/秒，5 秒约 $0.05（[文档](https://docs.kie.ai/market/bytedance/v1-lite-text-to-video.md)、[价格](https://kie.ai/bytedance/seedance-v1)） |
 
 长期主备（协调者 2026-11-29，不改 `acceptance-fal-image` / `acceptance-fal-video`）由同一入口经后台 UI 创建/核对并保持启用，
 在备用模型之后创建，各做一次正常（无故障）真实生成，证明 fal 主模型直接成功、只有一个尝试、受理时冻结的候选为完整备用链：
@@ -264,7 +264,7 @@ pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/fault.loc
 | Key | 主模型 | 备用（按顺序） | schema |
 |---|---|---|---|
 | `acceptance-failover-image` | fal / `fal-ai/flux/schnell`（2 积分） | `acceptance-replicate-image`、`acceptance-kie-image` | 只含 `prompt` |
-| `acceptance-failover-video` | fal / `fal-ai/wan/v2.2-a14b/text-to-video/turbo`（3 积分） | `acceptance-replicate-video`、`acceptance-kie-video` | `prompt` + `resolution=480p`（时长字段各家不同，不列出） |
+| `acceptance-failover-video` | fal / `fal-ai/wan/v2.2-a14b/text-to-video/turbo`（3 积分） | `acceptance-replicate-video` | `prompt` + `resolution=480p`（时长字段各家不同，不列出）；kie 视频以秒计量、主模型无对应计量字段，暂不能作备用 |
 
 备用校验要求主模型每个字段都被备用 schema 接受，因此长期主模型只保留三方都接受的字段。
 

@@ -64,6 +64,28 @@ export interface MediaSchema {
   'x-media'?: { unitsParam?: string | undefined } | undefined
 }
 
+// 部分服务商（如 kie 的 Seedance、Kling）把时长定义为字符串枚举 "5"/"10"；只接受纯数字字符串，按数值计量。
+const NUMERIC_STRING = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
+
+/** 计量字段的值：数字原样返回，纯数字字符串按数值返回，其余返回 undefined（视为无效）。 */
+export function mediaUnitsValue(value: unknown): number | undefined {
+  if (typeof value === 'number') return value
+  if (typeof value === 'string' && NUMERIC_STRING.test(value)) return Number(value)
+  return undefined
+}
+
+/** 显式计量字段须为数字，或取值全为纯数字字符串的枚举。 */
+function unitsField(field: Record<string, unknown> | undefined): boolean {
+  if (!field) return false
+  if (field.type === 'number' || field.type === 'integer') return true
+  return (
+    field.type === 'string' &&
+    Array.isArray(field.enum) &&
+    field.enum.length > 0 &&
+    field.enum.every((value) => typeof value === 'string' && NUMERIC_STRING.test(value))
+  )
+}
+
 /** 首版表单只支持平面标量字段；未知校验关键字必须拒绝，不能静默忽略而放行。 */
 export function parseMediaSchema(schema: Record<string, unknown> | null): MediaSchema {
   if (
@@ -107,7 +129,7 @@ export function parseMediaSchema(schema: Record<string, unknown> | null): MediaS
   if (
     plainObject(media) &&
     media.unitsParam !== undefined &&
-    !['number', 'integer'].includes(String(properties[String(unitsParam)]?.type))
+    !unitsField(properties[String(unitsParam)])
   )
     throw configurationError()
   const parsed = { ...schema, required: schema.required ?? [] } as unknown as MediaSchema
@@ -139,9 +161,9 @@ export function createMediaParamsValidator(schema: MediaSchema, kind?: 'image' |
   if (!kind) return validator
   const unitsParam = schema['x-media']?.unitsParam ?? (kind === 'image' ? 'num_images' : 'duration')
   return validator.superRefine((params, context) => {
-    const units = params[unitsParam] ?? 1
+    const units = mediaUnitsValue(params[unitsParam] ?? 1)
     if (
-      typeof units !== 'number' ||
+      units === undefined ||
       !Number.isFinite(units) ||
       units <= 0 ||
       (kind === 'image' && !Number.isSafeInteger(units))

@@ -3,6 +3,7 @@ import {
   estimateCredits,
   type MediaParams,
   type MediaSchema,
+  mediaUnitsValue,
   type Pricing,
 } from '@saas/ai/client'
 import type { MediaFile } from './client.ts'
@@ -69,12 +70,8 @@ export function mediaCreditEstimate(model: MediaModel, schema: MediaSchema, para
   if (pricing.mode === 'token') throw new Error('MEDIA_PRICING_UNSUPPORTED')
   const explicit = schema['x-media']?.unitsParam
   const name = explicit ?? (model.kind === 'image' ? 'num_images' : 'duration')
-  const units = params[name] ?? 1
-  if (
-    typeof units !== 'number' ||
-    units <= 0 ||
-    (model.kind === 'image' && !Number.isSafeInteger(units))
-  )
+  const units = mediaUnitsValue(params[name] ?? 1)
+  if (units === undefined || units <= 0 || (model.kind === 'image' && !Number.isSafeInteger(units)))
     throw new Error('MEDIA_ESTIMATE_UNAVAILABLE')
   if (pricing.mode === 'per_call') return estimateCredits(pricing, { params })
   return estimateCredits(pricing, { params, units })
