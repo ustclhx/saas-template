@@ -213,10 +213,17 @@ describe('kie.ai 统一任务接口（文档样例夹具）', () => {
       ...fixtures.recordSuccess,
       data: { ...fixtures.recordSuccess.data, resultJson: JSON.stringify({ resultUrls }) },
     })
+    // 白名单外主机：错误只报告主机名，供验收核对，不放宽白名单。
+    for (const [url, host] of [
+      ['https://evil.example.com/p/a.png', 'evil.example.com'],
+      ['https://tempfile.aiquickdraw.com.evil.com/p/a.png', 'tempfile.aiquickdraw.com.evil.com'],
+    ] as const)
+      await expect(setup([withUrls([url])]).provider.getStatus(jobId)).rejects.toMatchObject({
+        code: 'KIE_INVALID_RESPONSE',
+        message: `kie.ai output host is not allowed (${host})`,
+      })
     for (const urls of [
       ['http://tempfile.aiquickdraw.com/p/a.png'],
-      ['https://evil.example.com/p/a.png'],
-      ['https://tempfile.aiquickdraw.com.evil.com/p/a.png'],
       ['https://tempfile.aiquickdraw.com/p/a'],
       ['https://tempfile.aiquickdraw.com/p/a.png', 'https://tempfile.aiquickdraw.com/p/b.mp4'],
       [],

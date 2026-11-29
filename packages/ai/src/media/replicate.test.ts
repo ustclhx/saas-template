@@ -231,6 +231,16 @@ describe('Replicate 状态查询与取消', () => {
     })
   })
 
+  it('白名单外主机只报告主机名，不放宽白名单', async () => {
+    const { provider } = setup([
+      Response.json(prediction({ output: ['https://pbxt.replicate.delivery/out.png?sig=x'] })),
+    ])
+    await expect(provider.getStatus(jobId)).rejects.toMatchObject({
+      code: 'REPLICATE_INVALID_RESPONSE',
+      message: 'Replicate output host is not allowed (pbxt.replicate.delivery)',
+    })
+  })
+
   it.each([
     [
       'NSFW content detected. Try running it again, or try a different prompt.',

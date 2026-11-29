@@ -58,6 +58,11 @@ process.env.STAGING_ADMIN_PASSWORD =
   createHash('sha256')
     .update(`local-only:${rootPath()}:${process.env.STAGING_ACCEPTANCE_RUN_ID}`)
     .digest('hex')
+// 8.2 本地入口的普通验收用户：随机 @example.com 与仅本地有效的派生密码，只驻留进程环境。
+process.env.STAGING_USER_EMAIL ??= `local-fault-user-${process.env.STAGING_ACCEPTANCE_RUN_ID}@example.com`
+process.env.STAGING_USER_PASSWORD ??= createHash('sha256')
+  .update(`local-only-user:${rootPath()}:${process.env.STAGING_ACCEPTANCE_RUN_ID}`)
+  .digest('hex')
 const externalKeys = [
   ...paymentKeys,
   'SENTRY_DSN',
@@ -76,7 +81,8 @@ const { default: base } = await import('./fault.config.ts')
 export default defineConfig({
   ...base,
   globalSetup: './fault-local-setup.ts',
-  use: { ...base.use, baseURL: origin, headless: true },
+  // 本地无人工操作：单步操作 30 秒内无响应即失败并给出定位，不等到整套超时。
+  use: { ...base.use, baseURL: origin, headless: true, actionTimeout: 30_000 },
   webServer: {
     cwd: new URL('../../', import.meta.url).pathname,
     command: 'pnpm exec vite dev --config e2e/staging-acceptance/fault.local.vite.ts',

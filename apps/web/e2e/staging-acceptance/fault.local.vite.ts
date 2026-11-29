@@ -4,6 +4,7 @@ import { parseEnv } from 'node:util'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { defineConfig, type Plugin } from 'vite'
 import templateConfig from '../../../../template.config.ts'
+import { pricingSnapshotPlugin } from '../../scripts/pricing-snapshot.ts'
 import { sitePlugins } from '../../scripts/vite-shared.ts'
 
 const root = new URL('../../../../', import.meta.url)
@@ -88,6 +89,8 @@ export default defineConfig({
         },
       },
     }),
+    // 与 vite.config.ts 一致：dev 下注入示例价格目录，否则页面引用 __PRICING_SNAPSHOT__ 时客户端报错。
+    pricingSnapshotPlugin(),
     ...sitePlugins(),
   ],
 })

@@ -1,6 +1,6 @@
 # Staging 验收脚本
 
-脚本入口：`apps/web/e2e/staging-acceptance/playwright.config.ts`。默认 e2e 与 staging smoke 均不收集该目录；staging 必须以 `--headed` 运行并有人值守，单 worker、无自动重试，不录制 trace、截图、视频，不将 Cookie 或 storageState 写入文件/日志；模型设置与后续验收在同一 worker 中顺序执行，失败后停止；仅在内存复用新鲜登录会话，避免逐用例重新登录触发认证限流。脚本只通过应用 HTTP/UI 产生业务数据，数据库证据查询仅使用 `NEON_READONLY_URL`，由 Node Postgres 驱动在同一 worker 内复用单条只读连接（会话默认只读、语句超时 30 秒、事务 READ ONLY），连接类失败带抖动退避重试，不依赖 Docker。
+脚本入口：`apps/web/e2e/staging-acceptance/playwright.config.ts`。默认 e2e 与 staging smoke 均不收集该目录；staging 默认以 `--headed` 运行并有人值守（设置 `STAGING_ACCEPTANCE_UNATTENDED=1` 时可无人值守，见下文「无人值守执行」），单 worker、无自动重试，不录制 trace、截图、视频，不将 Cookie 或 storageState 写入文件/日志；模型设置与后续验收在同一 worker 中顺序执行，失败后停止；仅在内存复用新鲜登录会话，避免逐用例重新登录触发认证限流。脚本只通过应用 HTTP/UI 产生业务数据，数据库证据查询仅使用 `NEON_READONLY_URL`，由 Node Postgres 驱动在同一 worker 内复用单条只读连接（会话默认只读、语句超时 30 秒、事务 READ ONLY），连接类失败带抖动退避重试，不依赖 Docker。
 
 本 PR 不运行 staging，不部署，也不勾选 OpenSpec。脚本通过不等于 media 7.1/7.2、chat 5.1、admin 6.1 或 observability 1.2 全部验收完成。
 
@@ -50,6 +50,40 @@ pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/playwrigh
 
 管理员登录和 Turnstile 都由人在弹出的浏览器中完成，脚本不会在 staging 绕过验证。缺少相关环境变量会明确 skip。完整执行前检查没有 skip；不要将依赖缺失当作成功。
 
+## 无人值守执行（add-media-provider-fallback D10）
+
+设置 `STAGING_ACCEPTANCE_UNATTENDED=1` 时，管理员不再人工登录：脚本用专用验收管理员的
+`STAGING_ADMIN_EMAIL` / `STAGING_ADMIN_PASSWORD` 走与普通用户相同的密码登录表单，可无头运行；Turnstile 用测试桩
+（staging 配置 Cloudflare 官方测试 site key，服务端仍真实调用 siteverify）。普通与专用后台用户的注册同样使用测试桩。
+后台新建模型、改定价、补发积分触发的重新验证（step-up）由脚本以 Password 方式自动填写管理员密码通过；
+人工值守时仍由管理员在弹出的浏览器中完成。未设置该开关时保持上文的人工 / CDP 流程不变。
+
+- 故障注入的权限规则不变：仍只接受实时、未模拟的平台管理员会话，API key 与普通用户一律拒绝。
+- 管理员凭据任一缺失时明确失败（不 skip，不降级为人工或其他身份）；登录后会话不是平台管理员或无法打开 `/admin` 同样失败；
+  密码登录未进入空间时只输出固定指引，不回显页面或凭据。
+- 密码只从进程环境读取；Cookie 只在当前 worker 内存中复用，不写 Cookie 文件、storageState、证据或日志。
+
+账号准备（协调者，一次性，2026-11-29 已完成）：
+
+1. 生成随机 `@example.com` 邮箱与强密码，写入主 checkout 已忽略的 `.env.local`（`STAGING_ADMIN_EMAIL`、`STAGING_ADMIN_PASSWORD`），
+   不粘贴到命令、卡片或 PR；该账号只用于 staging，生产不登记。
+2. 在 staging 注册页以邮箱密码注册，并由协调者把该邮箱追加到 web 的 Worker secret `BOOTSTRAP_ADMIN_EMAILS`（stdin 录入）。
+3. `BOOTSTRAP_ADMIN_EMAILS` 只提升**已验证邮箱**的账号；`@example.com` 无法收信，需协调者以运维权限一次性标记为已验证，
+   下一次登录创建会话时提升并写入 `admin.user.bootstrap` 审计。
+4. 保持其为密码账号，确保 step-up 有 Password 方式。
+
+执行（从根目录，读取方式同上）：
+
+```sh
+set -a
+. ./.env.local
+. /Users/hxlee/workspace/saas-template/.env.staging-neon
+set +a
+export STAGING_ACCEPTANCE_UNATTENDED=1
+pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/fault.config.ts --workers=1 --retries=0
+pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/provider-media.config.ts --workers=1 --retries=0
+```
+
 验收凭据分两阶段管理：现阶段由协调者在本机读取已忽略的 `.env.local`，人工值守执行 staging 验收；生产发布阶段计划将普通与专用验收用户凭据迁入生产 GitHub environment secrets，并通过 GitHub Actions 执行。生产验收工作流及其管理员登录方案尚未实现，本次只记录迁移方向，不代表当前脚本能在 Actions 中完成生产验收。
 
 同一用户、run ID 和步骤重跑会复用已有媒体任务或聊天会话。不要更换 run ID 作为故障恢复手段：新 ID 会产生新收费请求。提交结果不明确、已有用户消息却没有 assistant、重复任务、外部取消待确认会失败，先核对数据库证据与供应商作业再恢复。视频已完成时不能再证明取消退款。关页用例另存流中关页的动作证据；已有回复缺少对应动作证据时明确 skip、交给人工核验，不认证为关页成功。同 run ID 跨 UTC 日期恢复时，应将其动作证据复制到当日目录（保留原文件），否则同样 skip。
@@ -91,7 +125,7 @@ pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/local.con
 
 ## 媒体受控故障验收（待协调者发布后执行）
 
-独立入口覆盖七个媒体场景与 token/per_call 两种价格的四个文本场景。普通
+独立入口覆盖七个媒体场景、token/per_call 两种价格的四个文本场景，以及下文的服务商切换场景。普通
 `acceptance.spec.ts`、默认 e2e 和 smoke 不收集故障用例。协调者确认 main 自动发布后，提供
 `STAGING_URL`、只读 `NEON_READONLY_URL`、完整40位 `STAGING_FAULT_EXPECTED_SHA` 和稳定的
 `STAGING_ACCEPTANCE_RUN_ID`，在管理员自己的空间运行：
@@ -116,7 +150,7 @@ try/finally 内：已有配置必须完整相同才启用，新模型经后台 U
 同一 run复用已有 task或conversation/message，只接受证明完整的终态；在途、重复资源、缺失
 证明、已发送但无 assistant或外部取消未确认时停止，禁止换 run ID重复付费补证据。每个终态
 再观察60秒并核对同一资源、产出/通知/结算唯一性及同快照账本。两种超时固定60秒，fal正常
-deadline20分钟、早到屏障最多10分钟；矩阵总超时40分钟（人工登录另预留5分钟），零重试，失败立即停止新增付费提交。
+deadline20分钟、早到屏障最多10分钟；原矩阵约40分钟、含切换场景的整体超时90分钟（人工登录另预留5分钟），零重试，失败立即停止新增付费提交。
 
 实施 worker仅执行下面的离线入口，不加载 staging凭据，不调用真实Provider、视频、支付或邮件：
 
@@ -172,6 +206,73 @@ realProviderCalled、最小原 request ID/时序/取消证明与只读对账结�
 refund 分录。原 media 7.1/7.2 还包含 fal 视频成功产出；本套件实现和本地通过不提前勾选。
 
 只读对账使用同一快照：`sum(credit_ledger.delta) = sum(active credit_grant.remaining) + sum(held credit_hold.amount) - sum(credit_debt.amount)`。active 批次不额外排除已到期而待 Cron 处理的记录，以免制造虚假差异。失败/取消只释放预扣，不要求额外 refund 分录；可花余额的 remaining 已减去 hold，不能再减一次。
+
+## 服务商切换验收（add-media-provider-fallback D11，任务 8.3）
+
+故障套件同一入口（`fault.config.ts`）在原矩阵之后执行以下切换场景，可用 `STAGING_FAULT_SCENARIOS` 只选其中几项。
+二级切换（fal → Replicate → kie）由集成测试覆盖，staging 不注入第二级故障。
+
+| 场景 ID | 主模型（专用） | 备用 | 注入 / 条件 | 预期与最小证明 |
+|---|---|---|---|---|
+| `fal-rate-limited-replicate` | `acceptance-fault-fal-rate-limited-replicate`（fal `fal-ai/flux/schnell`） | `acceptance-replicate-image` | 首个尝试注入 fal 429，不调用 fal | succeeded；尝试 = [fal `rate_limited` 无作业 ID, replicate 有作业 ID]；`realProviderCalled=false`；按主模型 2 积分结算一次、1 个文件 |
+| `fal-rate-limited-kie` | `acceptance-fault-fal-rate-limited-kie` | `acceptance-kie-image` | 同上 | 同上，备用为 kie |
+| `fal-failover-job-failed-replicate` | `acceptance-fault-fal-failover-job-failed-replicate` | `acceptance-replicate-image` | fal 真实作业被注入服务商侧失败 | succeeded；尝试 = [fal `provider_error` + 真实 request ID, replicate]；已落库回调（若有）只属于 Replicate 作业；fal 旧尝试的晚到回调只返回 200 记日志、不落库，证据记 `lateCallback.observed=false`（只记录观察，不声称已观测到） |
+| `fal-failover-unavailable-kie` | `acceptance-fault-fal-failover-unavailable-kie` | `acceptance-kie-image` | 提交前经后台设置页把 kie 移出 `ai.mediaProviders`，主模型注入 429 | failed；只有 fal 一个尝试（无剩余候选时尝试上不记分类，以错误码 `FAL_RATE_LIMITED` 或序列化后的 `MEDIA_GENERATION_FAILED` 佐证）；`input.failover.skipped` 含 kie `unavailable`；预扣全额释放、0 消费；设置在提交后立即恢复原值，证据含停用与恢复的 `setting.updated` 审计 ID |
+| `chat-before-stream-failover` | `acceptance-fault-chat-before-stream-failover`（deepseek，按次 2 积分） | `acceptance-failover-text` | 首个输出前注入可切换错误（`rate_limited`） | completed；消息 `usage_checkpoint.servedModelKeys=[acceptance-failover-text]`；定价快照为主模型，按次收 2 积分 |
+| `agent-unavailable` | `acceptance-agent-unconfigured`（openai，无故障元数据） | `acceptance-failover-agent-text`（deepseek） | 真实配置：staging `AI_TEXT_EGRESS=direct` 且无 OpenAI 直连端点，主模型构造即 `AI_PROVIDER_NOT_CONFIGURED` | 轮次 completed，`servedModelKeys=[acceptance-failover-agent-text]`，按主模型定价结算；主服务商若实际已配置则明确失败 |
+
+准备条件（缺一即失败，不算通过）：
+
+- 协调者已在 staging 运行时设置 `ai.mediaProviders` 中启用 `fal, workers-ai, replicate, kie`（显式列表），并写入 Replicate / kie 的 secrets（8.1）。
+  套件只在 `fal-failover-unavailable-kie` 中临时移除 kie，finally 恢复原值；恢复失败时报错并给出原值，需在后台设置页手动恢复。
+  设置跨 PoP 生效最长约 60 秒，staging 保存后等待 65 秒再提交。
+- 文本备用默认 Google AI Studio `gemini-2.5-flash-lite`（经 AI Gateway，须 Gateway 已配置 Google 密钥或有 `GOOGLE_API_KEY`）；
+  staging 未配置时用 `STAGING_FAILOVER_TEXT_PROVIDER` / `STAGING_FAILOVER_TEXT_MODEL` 换成另一家已配置服务商（不能是 deepseek：备用链要求服务商不同）。
+- 管理员空间套餐 `features.models` 含所选场景的主模型 key 或 `*`（备用模型不需要权益）；agent 插件已启用。
+
+模型生命周期（协调者 2026-11-29）：只有 `acceptance-fault-*` 与故意指向未配置服务商的 `acceptance-agent-unconfigured` 在 finally 停用；
+`acceptance-replicate-*`、`acceptance-kie-*`（同时是 8.2 真实生成模型）与文本备用长期保持启用。已有同 key 模型只核对、不覆盖。
+切换主模型的 schema 只保留 `prompt`：备用校验要求主模型每个字段都被备用 schema 接受，Replicate 与 kie 的图片字段各不相同，
+其余参数用各服务商默认值。验收故障对 fal 主尝试强制的 `image_size=square`、`num_images=1` 不再带给备用（修复受理时备用被误判 `rejected_input`）。
+
+本地离线入口（假 fal / Replicate / kie 上游，真实格式签名回调：fal Ed25519、Replicate Standard Webhooks、kie HMAC）同上：
+
+```sh
+unset STAGING_URL NEON_READONLY_URL STAGING_ACCEPTANCE_LOCAL
+pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/fault.local.config.ts
+```
+
+本地 globalSetup 在隔离库把 `ai.mediaProviders` 设为四家显式列表（与 staging 一致）；假 Replicate / kie 提交时先重放 fal 首个尝试的签名回调，
+要求返回 200 且不改变任务，否则假上游拒绝提交使场景失败。
+
+## Replicate / kie 真实生成（任务 8.2）
+
+独立入口 `provider-media.config.ts`（默认 e2e、smoke 与普通 acceptance 不收集）：普通验收用户各提交一次下列非故障模型与下文两个长期主模型，
+验证回调验签、转存（下载字节数一致）、实际服务商与唯一尝试、按快照扣款一次与同快照对账。模型经管理员后台 UI 创建/核对并保持启用；
+只重跑部分模型时设 `STAGING_PROVIDER_MEDIA_SCENARIOS`（如 `kie-video`，未知或重复 ID 直接拒绝）。
+
+| Key | 服务商 / 模型 | 参数（最便宜、最短） | 官方价格（核对 2026-11-29） |
+|---|---|---|---|
+| `acceptance-replicate-image` | replicate / `black-forest-labs/flux-schnell` | 1 张、1:1、png、1 步 | $0.003/张（[模型页](https://replicate.com/black-forest-labs/flux-schnell)、[价格](https://replicate.com/pricing)） |
+| `acceptance-replicate-video` | replicate / `wan-video/wan-2.2-t2v-fast` | 480p、81 帧 | 480p $0.05/段（与 fal 视频同为 Wan 2.2 A14B 加速版，[模型页](https://replicate.com/wan-video/wan-2.2-t2v-fast)） |
+| `acceptance-kie-image` | kie / `google/nano-banana` | 1:1（`aspect_ratio`；`image_size` 已废弃）、png | 文档未列单价（[文档](https://docs.kie.ai/market/google/nano-banana.md)） |
+| `acceptance-kie-video` | kie / `bytedance/v1-lite-text-to-video` | 480p，`duration` 用默认 `"5"`（字符串枚举，不能作计量字段） | 480p 2 credits/秒，5 秒约 $0.05（[文档](https://docs.kie.ai/market/bytedance/v1-lite-text-to-video.md)、[价格](https://kie.ai/bytedance/seedance-v1)） |
+
+长期主备（协调者 2026-11-29，不改 `acceptance-fal-image` / `acceptance-fal-video`）由同一入口经后台 UI 创建/核对并保持启用，
+在备用模型之后创建，各做一次正常（无故障）真实生成，证明 fal 主模型直接成功、只有一个尝试、受理时冻结的候选为完整备用链：
+
+| Key | 主模型 | 备用（按顺序） | schema |
+|---|---|---|---|
+| `acceptance-failover-image` | fal / `fal-ai/flux/schnell`（2 积分） | `acceptance-replicate-image`、`acceptance-kie-image` | 只含 `prompt` |
+| `acceptance-failover-video` | fal / `fal-ai/wan/v2.2-a14b/text-to-video/turbo`（3 积分） | `acceptance-replicate-video`、`acceptance-kie-video` | `prompt` + `resolution=480p`（时长字段各家不同，不列出） |
+
+备用校验要求主模型每个字段都被备用 schema 接受，因此长期主模型只保留三方都接受的字段。
+
+普通用户套餐需包含这六个 key 或 `*`，缺失时脚本给出用户与空间 ID 的准备指引并失败。产出域名不在适配器精确白名单
+（Replicate `replicate.delivery`；kie `tempfile/file/static.aiquickdraw.com`）时任务以 `*_INVALID_RESPONSE` 失败，错误信息只含主机名，
+脚本报告该主机名后停止；白名单不自动放宽，由协调者核对官方文档后决定是否加入精确主机名。
+
+本地离线入口：`pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/provider-media.local.config.ts`。
 
 ## Chat 与 AI Gateway 核对（待日志读取 token）
 

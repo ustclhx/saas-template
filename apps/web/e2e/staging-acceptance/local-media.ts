@@ -75,7 +75,13 @@ export function localWorkflow(db: Database, bucket: R2Bucket) {
 
 export async function localDownload(request: Request, fileId: string, deps: FileHttpDeps) {
   const workspaceId = new URL(request.url).searchParams.get('workspaceId') ?? ''
-  await requireFileWorkspace({ ...deps, workspaceId, headers: request.headers })
+  // 故障本地入口的运行时以 Object.create 包装，展开会丢掉原型上的 db / auth，按字段显式传入。
+  await requireFileWorkspace({
+    db: deps.db,
+    auth: deps.auth,
+    workspaceId,
+    headers: request.headers,
+  })
   const row = await scoped(deps.db, workspaceId).findById(file, fileId)
   if (row.status !== 'ready' || row.deletedAt) throw notFound()
   const object = await env.FILES.get(row.r2Key)

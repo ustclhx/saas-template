@@ -1,8 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Page } from '@playwright/test'
 import { safeDiagnostic } from './diagnostic.ts'
-import type { FaultModelDefinition } from './fault-definitions.ts'
-import { createAcceptanceModel } from './models.ts'
+import { type AcceptanceModelDefinition, createAcceptanceModel } from './models.ts'
 import { expect, query, sqlLiteral } from './support.ts'
 
 export type FaultCleanupStage = 'read' | 'configuration' | 'editor' | 'disable' | 'confirm'
@@ -18,19 +17,21 @@ export interface FaultCleanupResult {
 }
 
 type ModelRow = Record<string, unknown> & { id: string; enabled: boolean }
-type CleanupEntry = { expected: FaultModelDefinition; id?: string }
+/** 故障主模型、切换备用模型与 agent 主模型共用同一套准备与停用流程。 */
+type PreparedModel = AcceptanceModelDefinition
+type CleanupEntry = { expected: PreparedModel; id?: string }
 
-export async function readFaultModel(model: FaultModelDefinition) {
+export async function readFaultModel(model: PreparedModel) {
   if (!process.env.NEON_READONLY_URL)
     throw new Error('Fault model checks require NEON_READONLY_URL')
   const rows = await query<ModelRow>(`select id, key, kind, provider, provider_model_id, pricing,
-    min_plan_features, params_schema, enabled, sort from ai_model
+    min_plan_features, params_schema, enabled, sort, supports_tools, fallbacks from ai_model
     where key=${sqlLiteral(model.key)}`)
   if (rows.length > 1) throw new Error('Fault model key is not unique')
   return rows[0]
 }
 
-function verifyConfiguration(row: ModelRow, expected: FaultModelDefinition) {
+function verifyConfiguration(row: ModelRow, expected: PreparedModel) {
   const { id: _id, enabled: _enabled, ...configuration } = row
   if (
     !isDeepStrictEqual(configuration, {
@@ -42,13 +43,15 @@ function verifyConfiguration(row: ModelRow, expected: FaultModelDefinition) {
       min_plan_features: [],
       params_schema: expected.paramsSchema,
       sort: expected.sort,
+      supports_tools: expected.supportsTools ?? false,
+      fallbacks: (expected.fallbacks ?? []).map(({ modelKey }) => ({ modelKey })),
     })
   )
     // 配置可能包含内容；错误只保留可核验的资源 ID。
     throw new Error(`Fault model configuration conflict (resource ${row.id})`)
 }
 
-export async function faultModelEditor(page: Page, model: FaultModelDefinition, id: string) {
+export async function faultModelEditor(page: Page, model: PreparedModel, id: string) {
   // 后台默认每页 50 项，按同一 sort/key 顺序定位，不能假定专用模型在首页。
   const [position] = await query<{ rank: number }>(`select rank from (
     select id, (row_number() over (order by sort asc, key asc)-1)::int as rank from ai_model
@@ -193,7 +196,7 @@ async function cleanupEntries(page: Page, entries: CleanupEntry[]): Promise<Faul
 }
 
 // 供本地负面用例在撤掉 UI 故障后停用其自有且完整匹配的遗留模型。
-export async function cleanupFaultModels(page: Page, models: readonly FaultModelDefinition[]) {
+export async function cleanupFaultModels(page: Page, models: readonly PreparedModel[]) {
   const results = await cleanupEntries(
     page,
     models.map((expected) => ({ expected })),
@@ -210,9 +213,42 @@ function assertCleanup(results: FaultCleanupResult[]) {
     )
 }
 
+/**
+ * 只有 `acceptance-fault-*` 专用故障模型与故意指向未配置服务商的 agent 主模型在结束时停用；
+ * 8.2 真实生成模型（同时作为切换场景的备用）与文本备用长期保持启用（协调者 2026-11-29）。
+ */
+export function isDisposableModel(key: string) {
+  return key.startsWith('acceptance-fault-') || key === 'acceptance-agent-unconfigured'
+}
+
+/** 核对或经后台 UI 创建并启用一个模型；需停用的模型登记到 entries，写入响应丢失时 finally 仍能只读恢复 ID。 */
+export async function prepareModel(page: Page, model: PreparedModel, entries?: CleanupEntry[]) {
+  let row = await readFaultModel(model)
+  if (row) verifyConfiguration(row, model)
+  // 先核对已有资源，再登记 key。
+  const entry: CleanupEntry = { expected: model, ...(row ? { id: row.id } : {}) }
+  if (entries && isDisposableModel(model.key)) entries.push(entry)
+  if (!row) {
+    await createAcceptanceModel(page, model, true)
+    row = await readFaultModel(model)
+    if (!row) throw new Error('Created fault model could not be confirmed')
+    entry.id = row.id
+    verifyConfiguration(row, model)
+  } else if (!row.enabled) {
+    const editor = await faultModelEditor(page, model, row.id)
+    await editor.getByRole('button', { name: 'Enable', exact: true }).click()
+    await expect(editor.getByRole('status')).toHaveText('Saved.')
+  }
+  const ready = await readFaultModel(model)
+  if (!ready) throw new Error('Prepared fault model could not be confirmed')
+  verifyConfiguration(ready, model)
+  if (!ready.enabled) throw new Error(`Fault model was not enabled (resource ${ready.id})`)
+  return ready
+}
+
 export async function withFaultModels<T>(
   page: Page,
-  models: readonly FaultModelDefinition[],
+  models: readonly PreparedModel[],
   run: () => Promise<T>,
   onCleanup?: (results: FaultCleanupResult[]) => Promise<void>,
 ): Promise<T> {
@@ -222,28 +258,7 @@ export async function withFaultModels<T>(
   let value: T | undefined
   let cleanupError: AggregateError | undefined
   try {
-    for (const model of models) {
-      let row = await readFaultModel(model)
-      if (row) verifyConfiguration(row, model)
-      // 先核对已有资源，再登记 key；写入响应丢失时 finally 仍能只读恢复 ID。
-      const entry: CleanupEntry = { expected: model, ...(row ? { id: row.id } : {}) }
-      entries.push(entry)
-      if (!row) {
-        await createAcceptanceModel(page, model, true)
-        row = await readFaultModel(model)
-        if (!row) throw new Error('Created fault model could not be confirmed')
-        entry.id = row.id
-        verifyConfiguration(row, model)
-      } else if (!row.enabled) {
-        const editor = await faultModelEditor(page, model, row.id)
-        await editor.getByRole('button', { name: 'Enable', exact: true }).click()
-        await expect(editor.getByRole('status')).toHaveText('Saved.')
-      }
-      const ready = await readFaultModel(model)
-      if (!ready) throw new Error('Prepared fault model could not be confirmed')
-      verifyConfiguration(ready, model)
-      if (!ready.enabled) throw new Error(`Fault model was not enabled (resource ${ready.id})`)
-    }
+    for (const model of models) await prepareModel(page, model, entries)
     value = await run()
   } catch (error) {
     failed = true

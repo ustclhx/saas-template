@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import type { Pricing } from '@saas/ai'
+import templateConfig from '../../../../template.config.ts'
 import { chooseOption } from '../select.ts'
 import { guidancePrefix } from './accounts.ts'
 import { type FaultModelDefinition, faultScenarioId } from './fault-definitions.ts'
@@ -9,17 +10,17 @@ import { evidence, expect, query, runId, sqlLiteral } from './support.ts'
 
 // 固定终态后观察，不接受环境变量或本地快捷开关缩短。
 const OBSERVATION_MS = 60_000
-const TEXT_PROMPT =
+export const TEXT_PROMPT =
   'Write a detailed description of a red square on a white background. Use at least 400 words and start immediately.'
-const terminal = (status: string) =>
+export const terminal = (status: string) =>
   ['failed', 'succeeded', 'canceled', 'completed', 'aborted'].includes(status)
-function must(condition: unknown, message: string): asserts condition {
+export function must(condition: unknown, message: string): asserts condition {
   if (!condition)
     throw new Error(`${guidancePrefix}故障核验：${message}；停止新提交，请用同一 run ID 核验原资源`)
 }
 
-type Ledger = { id: string; type: string; delta: number }
-type Proof = {
+export type Ledger = { id: string; type: string; delta: number }
+export type Proof = {
   mode: string
   policyVersion: number
   injected: boolean
@@ -35,7 +36,20 @@ type Proof = {
   upstreamCalls?: number
   outputTokens?: number | null
 }
-type Resource = {
+export type Attempt = {
+  provider: string
+  modelKey: string
+  jobId: string | null
+  failureKind: string | null
+  failureCode: string | null
+}
+export type Skipped = {
+  modelKey: string
+  provider: string
+  failureKind: string
+  failureCode: string
+}
+export type Resource = {
   id: string
   status: string
   modelKey: string
@@ -66,8 +80,13 @@ type Resource = {
   outputTokens?: number | null
   checkpointInputTokens?: number | null
   checkpointOutputTokens?: number | null
+  provider?: string
+  attempts?: Attempt[]
+  skipped?: Skipped[]
+  callbackJobId?: string | null
+  servedModelKeys?: string[] | null
 }
-type Snapshot = Record<string, unknown> & {
+export type Snapshot = Record<string, unknown> & {
   resources: Resource[]
   messageCount?: number
   userCount?: number
@@ -77,7 +96,7 @@ type Snapshot = Record<string, unknown> & {
   debt: number
 }
 
-function reconciliationSql(workspaceId: string) {
+export function reconciliationSql(workspaceId: string) {
   const id = sqlLiteral(workspaceId)
   // active 的已过期待 Cron grant 仍在账本中，不能在对账时按过期时间排除。
   return `(select coalesce(sum(delta),0)::float8 from credit_ledger where workspace_id=${id}) as "ledgerTotal",
@@ -85,10 +104,10 @@ function reconciliationSql(workspaceId: string) {
     (select coalesce(sum(amount),0)::float8 from credit_hold where workspace_id=${id} and status='held') as held,
     (select coalesce(sum(amount),0)::float8 from credit_debt where workspace_id=${id}) as debt`
 }
-const holdSql = `h.id as "holdId", h.status as "holdStatus", h.amount as held,
+export const holdSql = `h.id as "holdId", h.status as "holdStatus", h.amount as held,
   h.captured_amount as captured, h.overage_debited as debited,
   h.overage_debt as debt, h.overage_absorbed as absorbed`
-function ledgerSql(workspaceId: string, refType: string, id: string) {
+export function ledgerSql(workspaceId: string, refType: string, id: string) {
   return `coalesce((select json_agg(json_build_object('id',l.id,'type',l.type,'delta',l.delta) order by l.id)
     from credit_ledger l where l.workspace_id=${sqlLiteral(workspaceId)} and l.ref_type=${sqlLiteral(refType)} and l.ref_id=${id}::text),'[]'::json) as ledger`
 }
@@ -110,19 +129,26 @@ function proofSql(root: string, media: boolean) {
     'outputTokens',(${root}->>'outputTokens')::int`
     }) end as proof`
 }
-function identity(model: FaultModelDefinition) {
+export function identity(model: FaultModelDefinition) {
   return createHash('sha256')
     .update(`${runId}:${faultScenarioId(model)}`)
     .digest('hex')
     .slice(0, 20)
 }
-async function mediaSnapshot(workspace: FaultWorkspace, taskId: string) {
+export async function mediaSnapshot(workspace: FaultWorkspace, taskId: string) {
   const id = sqlLiteral(workspace.workspaceId)
   const [snapshot] = await query<Snapshot>(`select ${reconciliationSql(workspace.workspaceId)},
     coalesce((select json_agg(r) from (select t.id,t.status,t.model_key as "modelKey",t.pricing,
       t.credits_charged as credits,t.provider_job_id as "providerJobId",
       t.callback_payload is not null as "callbackPresent",t.deadline_at as "deadlineAt",
       t.finished_at as "finishedAt",t.error_code as "errorCode",${holdSql},
+      t.provider,t.callback_payload->>'jobId' as "callbackJobId",
+      coalesce((select json_agg(json_build_object('provider',a->>'provider','modelKey',a->>'modelKey',
+        'jobId',a->>'jobId','failureKind',a->'failure'->>'kind','failureCode',a->'failure'->>'code') order by o)
+        from jsonb_array_elements(t.provider_attempts) with ordinality as x(a,o)),'[]'::json) as attempts,
+      coalesce((select json_agg(json_build_object('modelKey',k->>'modelKey','provider',k->>'provider',
+        'failureKind',k->'failure'->>'kind','failureCode',k->'failure'->>'code') order by o)
+        from jsonb_array_elements(coalesce(t.input->'failover'->'skipped','[]'::jsonb)) with ordinality as y(k,o)),'[]'::json) as skipped,
       ${proofSql("(t.input->'acceptanceFaultProof')", true)},
       coalesce((select json_agg(f.id order by f.id) from file f where f.source_task_id=t.id and f.workspace_id=t.workspace_id),'[]'::json) as "fileIds",
       coalesce((select json_agg(f.id order by f.id) from file f where f.source_task_id=t.id and f.workspace_id=t.workspace_id and f.deleted_at is null and f.status='ready'),'[]'::json) as "visibleFileIds",
@@ -137,7 +163,7 @@ async function mediaSnapshot(workspace: FaultWorkspace, taskId: string) {
   must(snapshot, '任务快照缺失')
   return snapshot
 }
-function checkReconciliation(snapshot: Snapshot) {
+export function checkReconciliation(snapshot: Snapshot) {
   must(
     snapshot.ledgerTotal === snapshot.activeRemaining + snapshot.held - snapshot.debt,
     '同快照积分对账失败',
@@ -151,7 +177,7 @@ function checkReconciliation(snapshot: Snapshot) {
     consistent: true,
   }
 }
-function resource(snapshot: Snapshot, model: FaultModelDefinition) {
+export function resource(snapshot: Snapshot, model: FaultModelDefinition) {
   must(snapshot.resources.length === 1, '缺失或重复业务资源')
   const row = snapshot.resources[0]
   must(row && row.modelKey === model.key && row.holdId, '模型或预扣不匹配')
@@ -166,7 +192,7 @@ function resource(snapshot: Snapshot, model: FaultModelDefinition) {
   must(row.debited === 0 && row.debt === 0 && row.absorbed === 0, '不允许额外补扣、欠费或吸收')
   return row
 }
-function checkCharge(row: Resource, charge: number) {
+export function checkCharge(row: Resource, charge: number) {
   must(row.credits === charge && row.captured === charge, `资源 ${row.id} 精确费用不匹配`)
   must(row.holdStatus === (charge > 0 ? 'captured' : 'released'), `资源 ${row.id} hold 状态不匹配`)
   must(
@@ -176,15 +202,17 @@ function checkCharge(row: Resource, charge: number) {
   must(row.ledger.reduce((sum, entry) => sum + entry.delta, 0) === -charge, '资源账本数额不匹配')
   must(charge <= row.held, '估算费用超过预扣')
 }
-async function observe(
+export async function observe(
   read: () => Promise<Snapshot>,
   first: Snapshot,
   model: FaultModelDefinition,
+  // 无注入证明的场景（agent）只要求同一唯一资源。
+  check: (snapshot: Snapshot, model: FaultModelDefinition) => { id: string } = resource,
 ) {
   const started = Date.now()
   await new Promise((resolve) => setTimeout(resolve, OBSERVATION_MS))
   const second = await read()
-  const row = resource(second, model)
+  const row = check(second, model)
   // 只比较同一资源的安全字段；新场景在观察结束前不会启动。
   must(
     JSON.stringify(second.resources) === JSON.stringify(first.resources),
@@ -201,10 +229,14 @@ async function observe(
   }
 }
 
-export async function runMediaFaultScenario(
+/** 按 run ID 与场景复用或提交一次媒体任务并等到终态；提交响应丢失时只读恢复，不重发。 */
+export async function submitOrReuseFaultTask(
   page: Page,
   workspace: FaultWorkspace,
   model: FaultModelDefinition,
+  terminalTimeoutMs = 21 * 60_000,
+  /** 只包住提交请求本身（如临时停用服务商）；复用已有任务时不调用。 */
+  aroundSubmit: <R>(submit: () => Promise<R>) => Promise<R> = (submit) => submit(),
 ) {
   const marker = `A red square on a white background. Acceptance ${identity(model)}.`
   const find = () =>
@@ -217,16 +249,18 @@ export async function runMediaFaultScenario(
   let taskId = existing[0]?.id
   if (taskId) must(terminal(existing[0]?.status ?? ''), `已有任务 ${taskId} 非终态`)
   else {
-    const response = await page.request
-      .post('/api/ai/tasks', {
-        timeout: 120_000,
-        data: {
-          workspaceId: workspace.workspaceId,
-          modelKey: model.key,
-          params: { ...model.params, prompt: marker },
-        },
-      })
-      .catch(() => null)
+    const response = await aroundSubmit(() =>
+      page.request
+        .post('/api/ai/tasks', {
+          timeout: 120_000,
+          data: {
+            workspaceId: workspace.workspaceId,
+            modelKey: model.key,
+            params: { ...model.params, prompt: marker },
+          },
+        })
+        .catch(() => null),
+    )
     if (!response) {
       existing = await find()
       must(existing.length === 1 && existing[0], '提交结果不确定且无法唯一定位原任务')
@@ -243,12 +277,21 @@ export async function runMediaFaultScenario(
     }
     await expect
       .poll(async () => (await mediaSnapshot(workspace, taskId as string)).resources[0]?.status, {
-        timeout: 21 * 60_000,
+        timeout: terminalTimeoutMs,
         intervals: [2_000, 5_000, 10_000],
       })
       .toMatch(/^(succeeded|failed|canceled)$/)
   }
   must(taskId, '媒体 task ID 缺失')
+  return { taskId, reused, find }
+}
+
+export async function runMediaFaultScenario(
+  page: Page,
+  workspace: FaultWorkspace,
+  model: FaultModelDefinition,
+) {
+  const { taskId, reused, find } = await submitOrReuseFaultTask(page, workspace, model)
   if (
     !reused &&
     ['fal-submit-response-lost', 'fal-provider-error', 'fal-timeout'].includes(model.mode)
@@ -335,13 +378,14 @@ export async function runMediaFaultScenario(
   return result
 }
 
-async function textSnapshot(workspace: FaultWorkspace, conversationId: string) {
+export async function textSnapshot(workspace: FaultWorkspace, conversationId: string) {
   const cid = sqlLiteral(conversationId)
   const [snapshot] = await query<Snapshot>(`select ${reconciliationSql(workspace.workspaceId)},
     (select count(*)::int from ai_message where conversation_id=${cid} and workspace_id=${sqlLiteral(workspace.workspaceId)}) as "messageCount",
     (select count(*)::int from ai_message where conversation_id=${cid} and workspace_id=${sqlLiteral(workspace.workspaceId)} and role='user') as "userCount",
     coalesce((select json_agg(r) from (select m.id,m.status,m.model_key as "modelKey",m.pricing,m.credits,
       ${holdSql},m.input_tokens as "inputTokens",m.output_tokens as "outputTokens",
+      m.usage_checkpoint->'servedModelKeys' as "servedModelKeys",
       (m.usage_checkpoint->>'inputTokens')::int as "checkpointInputTokens",(m.usage_checkpoint->>'outputTokens')::int as "checkpointOutputTokens",
       ${proofSql("(m.usage_checkpoint->'acceptanceFaultProof')", false)},
       coalesce((select sum(length(p->>'text'))::int from jsonb_array_elements(m.parts) p where p->>'type'='text'),0) as "charCount",
@@ -353,10 +397,12 @@ async function textSnapshot(workspace: FaultWorkspace, conversationId: string) {
   return snapshot
 }
 
-export async function runTextFaultScenario(
+/** 按 run ID 与场景复用或新建对话并只发送一次；已发送但无 assistant 时停止，不重发。 */
+export async function ensureFaultChat(
   page: Page,
   workspace: FaultWorkspace,
   model: FaultModelDefinition,
+  expectedStatus: 'failed' | 'completed',
 ) {
   const title = `Fault ${identity(model)} ${faultScenarioId(model)}`
   const conversations = await query<{ id: string }>(`select id from ai_conversation where
@@ -369,7 +415,8 @@ export async function runTextFaultScenario(
     await page.getByRole('button', { name: 'New chat', exact: true }).click()
     await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/)
     conversationId = new URL(page.url()).pathname.split('/').at(-1) ?? ''
-    await page.getByRole('link', { name: 'All chats', exact: true }).click()
+    // 直接打开对话列表：对话页顶部链接在流式骨架或浮层下可能不可点击，会让点击一直等待。
+    await page.goto(`/app/${workspace.slug}/chat`)
     const row = page
       .getByRole('listitem')
       .filter({ has: page.locator(`a[href$="/chat/${conversationId}"]`) })
@@ -385,7 +432,7 @@ export async function runTextFaultScenario(
   const reused = existing.resources.length === 1
   if (reused)
     must(
-      existing.resources[0]?.status === 'failed',
+      existing.resources[0]?.status === expectedStatus,
       `已有消息 ${existing.resources[0]?.id} 非预期终态`,
     )
   else {
@@ -414,6 +461,15 @@ export async function runTextFaultScenario(
       })
       .toMatch(/^(failed|completed|aborted)$/)
   }
+  return { cid, reused, read }
+}
+
+export async function runTextFaultScenario(
+  page: Page,
+  workspace: FaultWorkspace,
+  model: FaultModelDefinition,
+) {
+  const { cid, reused, read } = await ensureFaultChat(page, workspace, model, 'failed')
   const snapshot = await read()
   const row = resource(snapshot, model)
   must(
@@ -449,8 +505,13 @@ export async function runTextFaultScenario(
   if (model.pricing.mode === 'per_call') {
     charge = mid ? model.pricing.credits : 0
     must(row.held === model.pricing.credits, '文本按次预扣不匹配')
+    // 无输出的失败：旧版清空收费 token；现按 failedReplyRefund 记录估算用量并整体吸收（不收费）。
     if (!mid)
-      must(row.inputTokens === null && row.outputTokens === null, '无输出按次应清空收费 token')
+      must(
+        (row.inputTokens === null && row.outputTokens === null) ||
+          (row.inputTokens === row.checkpointInputTokens && row.outputTokens === 0),
+        '无输出按次不应记录收费输出',
+      )
   } else if (model.pricing.mode === 'token') {
     must(
       row.held ===
@@ -481,6 +542,10 @@ export async function runTextFaultScenario(
       ),
     )
   } else throw new Error('Unsupported fault text pricing')
+  // 失败回复退款策略（template.config.ts ai.text.failedReplyRefund）：all 全部退回；
+  // no-visible-output 只退回没有可见输出的失败（流前注入），流中失败已有输出照常收费。
+  const refundPolicy = templateConfig.ai.text.failedReplyRefund
+  if (refundPolicy === 'all' || (refundPolicy === 'no-visible-output' && !mid)) charge = 0
   checkCharge(row, charge)
   const reconciliation = checkReconciliation(snapshot)
   const observation = await observe(read, snapshot, model)

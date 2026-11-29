@@ -93,13 +93,17 @@ describe('fault scenario subset', () => {
   }
 
   it('缺省为已启用的场景，子集只保留指定场景', async () => {
-    const { FAULT_MODELS, selectFaultModels } = await definitions()
-    expect(selectFaultModels('')).toBe(FAULT_MODELS)
-    expect(selectFaultModels(undefined)).toHaveLength(templateConfig.plugins.media ? 11 : 4)
+    const { ALL_FAULT_SCENARIOS, FAULT_MODELS, selectFaultModels } = await definitions()
+    expect(selectFaultModels('')).toBe(ALL_FAULT_SCENARIOS)
+    // 原矩阵 11 个（无媒体 4 个）+ 切换场景 6 个（无媒体只有文本与 agent 2 个）
+    expect(selectFaultModels(undefined)).toHaveLength(templateConfig.plugins.media ? 17 : 6)
     if (!templateConfig.plugins.media)
       expect(FAULT_MODELS.every(({ kind }) => kind === 'text')).toBe(true)
     expect(selectFaultModels(' chat-mid-stream-per_call ').map((m) => m.key)).toEqual([
       'acceptance-fault-chat-mid-stream-per_call',
+    ])
+    expect(selectFaultModels('agent-unavailable').map((m) => m.key)).toEqual([
+      'acceptance-agent-unconfigured',
     ])
   })
 
