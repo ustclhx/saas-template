@@ -3,7 +3,7 @@
 ## Context
 
 - 媒体服务商经 `packages/ai/src/media/registry.ts` 的 `mediaProviderDefinitions` 登记（目前 fal、workers-ai），
-  `MediaProvider` 接口为 submit / getStatus / parseWebhook / cancel；`template.config.ts` 的 `ai.media.providers` 控制启用。
+  `MediaProvider` 接口为 submit / getStatus / parseWebhook / cancel；启用列表原先只由 `template.config.ts` 的 `plugins.media.providers` 决定（改为运行时设置，见 D9）。
 - `ai_model` 一行绑定一个 `provider + providerModelId`，参数 schema 直接是服务商原生字段名，提交时原样透传。
 - `plugins/media/src/jobs/media-runner.ts` 的 Workflow：提交一次（无幂等能力时不重提）→ 等回调（15 分钟）→ 轮询（30 秒起、最多 5 分钟一次）直到硬超时 2 小时；
   回调地址带任务签名，回调处理会核对作业 ID 与任务记录一致。
@@ -85,6 +85,39 @@
 - 日志 `ai.media.failover`（taskId、from、to、failure），不含参数与提示词。
 - 扩展 `ai-fault-injection` 的媒体故障模式，新增「服务商限流」与「服务商作业失败（可切换）」，用于 staging 验收切换路径而不依赖真实故障；文本复用 `ai-fault-injection` 现有的 `before-stream` 阶段注入可切换错误。
 
+### D9 启用列表改为运行时设置（使用者 2026-11-29）
+- 使用者要求服务商列表不写死在代码里。新增运行时设置 `ai.mediaProviders`（`packages/db/src/settings.ts`）：
+  值为服务商 ID 数组或 `null`，默认 `null` 表示沿用 `template.config.ts` 的 `plugins.media.providers`（未写时为 `DEFAULT_MEDIA_PROVIDER_IDS`）。
+  三层配置各管一层：模板配置给出默认，运行时设置覆盖启用，密钥决定「已配置」；服务商实际可用 = 已登记 ∩ 启用列表 ∩ 已配置。
+- 设置的 schema 只做形状校验（去重、ID 格式、数量上限），因为 db 包不依赖 ai；写入时（后台设置页与 `settings.set`）
+  由 web 端再按 `mediaProviderDefinitions` 校验未知 ID 并拒绝。读取端忽略未登记的 ID 并记一次警告日志。
+- 读取点：web 受理（候选过滤）、后台模型页（可选服务商）、jobs（CF Workflow 与 Node runner）创建新尝试时。
+  启用列表只影响**新任务与新尝试**；已提交的尝试（有作业 ID 或处于提交确认中）继续查询、接收回调与取消，避免停用时把在途任务打成失败。
+- 每次读取查库一次（已有设置读取接口），不加跨请求缓存；设置不存在时不查库也能得出默认，数据库不可达时按默认处理并记日志。
+- 本仓库（staging）在设置中启用 `fal, workers-ai, replicate, kie`；`template.config.ts` 保持 `['fal', 'workers-ai']`，
+  衍生项目与新生成项目默认不变。kie 在 staging 验收通过后长期保留为备用渠道（使用者 2026-11-29）。
+- 备选：保留 `template.config.ts` 作为上限、设置只能在上限内启停——仍需改代码才能加服务商，不符合要求，不采用。
+
+### D10 staging 无人值守验收
+- 故障注入的权限规则**不变**：仍只接受实时、未模拟的平台管理员会话，API key 与普通用户一律拒绝，且需 staging 的 `AI_FAULT_INJECTION` 开关。
+  原先需要有人值守，是因为验收管理员使用 Google 登录；staging 已使用 Cloudflare 官方 Turnstile 测试 key，不构成阻碍。
+- 新增专用验收管理员：随机生成的 `@example.com` 邮箱与密码，凭据放 `.env.local`（`STAGING_ADMIN_EMAIL` / `STAGING_ADMIN_PASSWORD`），
+  经 staging 的 `BOOTSTRAP_ADMIN_EMAILS` 提升；该账号只用于 staging，生产不登记。
+- 脚本在 `STAGING_ACCEPTANCE_UNATTENDED=1` 时用该账号密码登录（可无头运行，Turnstile 用测试桩），不再要求 `--headed` 与人工登录；
+  未设置时保持原有人工流程。其余约束不变：单 worker、零重试、不落盘 Cookie、证据脱敏。
+
+### D11 切换验收场景
+- 故障套件新增场景，每个场景使用专用 `acceptance-fault-*` 主模型（fal `fal-ai/flux/schnell`）并配置备用：
+  - `fal-rate-limited` → Replicate：提交被注入 429，切换到 Replicate 成功；`realProviderCalled=false`，尝试记录两项。
+  - `fal-rate-limited` → kie：同上，备用为 kie。
+  - `fal-failover-job-failed` → Replicate：fal 真实作业被注入失败后切换；fal 晚到的真实成功回调返回 200 且不改变任务，产出只来自 Replicate。
+  - 备用全部失败：备用指向一个在启用列表中被临时移除的服务商模型（受理时记为 `skipped: unavailable`），主模型注入 429 → 任务失败、预扣全退。
+    不注入第二级故障，二级切换（fal → Replicate → kie）由集成测试覆盖，staging 暂不验（使用者 2026-11-29）。
+  - 文本：`chat-before-stream` 故障模型配置备用文本模型，切换后回复完成、消息元数据记录实际模型、按主模型计费。
+  - agent：不加故障注入，agent 主模型指向未配置密钥的服务商，触发 `unavailable` 切换（真实配置，套件结束时恢复）。
+- 每个场景证明：终态、`providerAttempts`（服务商、失败分类）、积分按主模型快照结算或全退、同快照对账；证据规则沿用现有套件。
+- 8.2 真实生成（Replicate、kie 各一张图一段视频）作为套件的非故障场景，使用普通模型（非 `acceptance-fault-*`），以普通验收用户提交。
+
 ## Risks / Trade-offs
 
 - [同名参数语义不同（如时长单位、分辨率档位）] → 保存时只能校验类型与枚举；`configure-feature-model` / `add-ai-model` 技能要求为每对主备做一次真实生成验收。
@@ -102,8 +135,8 @@
 
 1. 迁移新增两列，默认空数组，不影响现有任务与模型。
 2. 部署后未启用新服务商、未配置备用时行为不变。
-3. 取得密钥后：写入 Wrangler secrets → 启用服务商 → 登记模型 → 配置备用 → staging 用故障注入与真实生成验收。
-4. 回滚：清空模型的 `fallbacks` 并从启用列表移除新服务商即可；列保留无害。
+3. 取得密钥后：写入 Wrangler secrets → 在运行时设置 `ai.mediaProviders` 中启用服务商 → 登记模型 → 配置备用 → staging 用故障注入与真实生成验收。
+4. 回滚：清空模型的 `fallbacks` 并从 `ai.mediaProviders` 移除新服务商即可（无需部署）；列保留无害。
 
 ## Open Questions
 
