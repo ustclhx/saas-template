@@ -44,7 +44,14 @@
 
 ## 8. Staging 验收（需使用者提供密钥）
 
-- [ ] 8.1 使用者确认后写入 `REPLICATE_API_TOKEN`、`REPLICATE_WEBHOOK_SECRET`、`KIE_API_KEY` 等 Wrangler secrets，启用两服务商，登记首批主备模型对
+- [ ] 8.1 使用者确认后写入 `REPLICATE_API_TOKEN`、`REPLICATE_WEBHOOK_SECRET`、`KIE_API_KEY`、`KIE_WEBHOOK_SECRET`（web 与 jobs），经运行时设置 `ai.mediaProviders` 启用 replicate 与 kie，登记首批主备模型对（依赖 9.1）
 - [ ] 8.2 真实生成：Replicate 与 kie 各一张图、一段视频，验证回调验签、转存与结算；证据写入 `EVIDENCE_DIR`
-- [ ] 8.3 故障注入触发 fal 限流与作业失败，验证切换到 Replicate、再切到 kie、全部失败退款与旧回调忽略；文本对话注入一次主模型限流验证切换（`chat-before-stream` 故障模型配备用）；agent 不加故障注入，改用真实配置模拟：staging 上让 agent 主模型指向未配置密钥的服务商，触发 `unavailable` 切换；证据写入 `EVIDENCE_DIR`
+- [ ] 8.3 按 D11 运行切换场景（依赖 9.3、9.4）：fal 限流切到 Replicate 与 kie、作业失败切换与旧回调忽略、备用全部不可用退款、文本 `chat-before-stream` 切换、agent 主模型指向未配置服务商触发 `unavailable` 切换；二级切换（fal → Replicate → kie）staging 暂不验；证据写入 `EVIDENCE_DIR`
 - [ ] 8.4 升级说明 `docs/upgrades/<版本>.md`（非破坏、新 secrets、默认关闭）并按发版流程打 tag
+
+## 9. 运行时启用列表与无人值守验收（使用者 2026-11-29 追加）
+
+- [ ] 9.1 运行时设置 `ai.mediaProviders`（D9）：设置定义与默认（`null` 沿用 `template.config.ts`）；web 受理、后台模型页、CF Workflow 与 Node runner 改读设置；已提交的尝试不受停用影响；保存时拒绝未登记 ID；单测与集成测试覆盖规格「服务商可插拔」新增场景
+- [ ] 9.2 后台设置页可编辑该设置（多选已登记服务商并显示是否已配置密钥），Admin MCP `settings.set` 可写；`docs/06-ai.md`、`docs/admin-mcp.md`、`add-ai-model` 技能（`.agents` 与 `.claude` 副本一致）改为经设置启用；`pnpm typecheck`、`pnpm check` 通过
+- [ ] 9.3 无人值守模式（D10）：`STAGING_ACCEPTANCE_UNATTENDED=1` 时验收管理员用 `STAGING_ADMIN_EMAIL` / `STAGING_ADMIN_PASSWORD` 密码登录、可无头运行；未设置时行为不变；`docs/runbooks/staging-acceptance.md` 补充账号准备（`BOOTSTRAP_ADMIN_EMAILS`）与执行命令；本地夹具通过
+- [ ] 9.4 切换验收场景（D11）：`fault-definitions.ts` 等新增切换场景与备用模型准备/停用、`providerAttempts` 与旧回调证明、8.2 的 Replicate/kie 图片与视频真实生成场景；本地假服务商夹具（`fault.local.config.ts`）覆盖新场景并通过
