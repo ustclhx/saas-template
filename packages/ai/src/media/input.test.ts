@@ -99,3 +99,48 @@ describe('media request snapshot', () => {
     expect(() => validateMediaParams(image, { num_images: 0 }, 'image')).toThrow(AppError)
   })
 })
+
+describe('字符串枚举计量字段', () => {
+  // kie Seedance / Kling 等把时长定义为字符串枚举 "5"/"10"（add-media-provider-fallback 8.2 发现）
+  const stringDuration = {
+    type: 'object',
+    required: ['prompt'],
+    properties: {
+      prompt: { type: 'string' },
+      duration: { type: 'string', enum: ['5', '10'], default: '5' },
+    },
+  }
+
+  it('默认 duration 计量接受纯数字字符串，并补默认值', () => {
+    const result = validateMediaParams(stringDuration, { prompt: 'x' }, 'video')
+    expect(result.params).toEqual({ prompt: 'x', duration: '5' })
+    expect(result.unitsLimit).toBe(5)
+    expect(
+      validateMediaParams(stringDuration, { prompt: 'x', duration: '10' }, 'video').unitsLimit,
+    ).toBe(10)
+  })
+
+  it('显式 unitsParam 可指向纯数字字符串枚举，非数字枚举仍拒绝', () => {
+    const explicit = { ...stringDuration, 'x-media': { unitsParam: 'duration' } }
+    expect(validateMediaParams(explicit, { prompt: 'x' }, 'video').unitsLimit).toBe(5)
+    const named = {
+      ...explicit,
+      properties: { ...explicit.properties, duration: { type: 'string', enum: ['short', 'long'] } },
+    }
+    expect(() => validateMediaParams(named, { prompt: 'x', duration: 'short' }, 'video')).toThrow()
+  })
+
+  it('自由字符串的计量值不是数字时拒绝', () => {
+    const free = {
+      type: 'object',
+      required: ['prompt'],
+      properties: { prompt: { type: 'string' }, duration: { type: 'string' } },
+    }
+    expect(() => validateMediaParams(free, { prompt: 'x', duration: 'abc' }, 'video')).toThrow(
+      AppError,
+    )
+    expect(() => validateMediaParams(free, { prompt: 'x', duration: '0' }, 'video')).toThrow(
+      AppError,
+    )
+  })
+})

@@ -218,7 +218,8 @@ export const failoverAgentText: FailoverModelDefinition = {
  * - kie Nano Banana：https://docs.kie.ai/market/google/nano-banana.md （首批主备由使用者指定）
  * - kie Seedance V1 Lite 文生视频：480p 2 credits/秒，最短 5 秒约 $0.05，
  *   https://docs.kie.ai/market/bytedance/v1-lite-text-to-video.md 、https://kie.ai/bytedance/seedance-v1 。
- *   duration 为字符串枚举 "5"/"10"（默认 "5"），不能作为计量字段，schema 不列出、沿用默认最短 5 秒。
+ *   duration 为字符串枚举 "5"/"10"，缺失时 createTask 返回 code 500（不是参数错误，2026-11-30 实测），
+ *   因此必须列出；只开放 "5"，按纯数字字符串计量。
  */
 export const replicateVideo: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
   key: 'acceptance-replicate-video',
@@ -246,12 +247,13 @@ export const kieVideo: AcceptanceModelDefinition & { params: Record<string, unkn
   providerModelId: 'bytedance/v1-lite-text-to-video',
   pricing: { mode: 'per_call', credits: 3, chargeOn: 'success' },
   sort: -982,
-  params: { prompt, resolution: '480p' },
+  params: { prompt, resolution: '480p', duration: '5' },
   paramsSchema: {
     type: 'object',
     properties: {
       prompt: promptProperty,
       resolution: { type: 'string', enum: ['480p'], default: '480p' },
+      duration: { type: 'string', enum: ['5'], default: '5' },
     },
     required: ['prompt'],
     additionalProperties: false,
@@ -261,6 +263,8 @@ export const kieVideo: AcceptanceModelDefinition & { params: Record<string, unkn
  * 长期保留的首批主备（协调者 2026-11-29）：fal 主模型 → [Replicate, kie]，不改 acceptance-fal-image/video。
  * 备用校验要求主模型每个字段都被备用 schema 接受，所以图片主模型只含 prompt；视频另含三方都接受的 resolution=480p，
  * 时长字段各家不同（Replicate 用帧数、kie 为字符串枚举），不列出、沿用各家默认。
+ * 视频暂只配 Replicate 备用：kie 视频以 duration（秒）计量，主模型没有对应计量字段，
+ * 备用校验要求计量字段一一对应，无法配置（参数兼容规则的改进另行设计，协调者 2026-11-30）。
  */
 export const failoverImage: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
   key: 'acceptance-failover-image',
@@ -295,7 +299,7 @@ export const failoverVideo: AcceptanceModelDefinition & { params: Record<string,
     required: ['prompt'],
     additionalProperties: false,
   },
-  fallbacks: [{ modelKey: replicateVideo.key }, { modelKey: kieVideo.key }],
+  fallbacks: [{ modelKey: replicateVideo.key }],
 }
 
 /** 8.2 真实生成：先四个备用服务商模型，再两个长期主模型（创建时下拉须已有备用）。 */

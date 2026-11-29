@@ -6,7 +6,7 @@ import {
   type MediaAcceptanceFaultProof,
   parseMediaFaultSnapshot,
 } from './fault.ts'
-import { createMediaParamsValidator, parseMediaSchema } from './params.ts'
+import { createMediaParamsValidator, mediaUnitsValue, parseMediaSchema } from './params.ts'
 
 export interface MediaTaskInput {
   params: Record<string, unknown>
@@ -69,6 +69,7 @@ export function validateMediaParams(
     fileParams: Object.entries(mediaSchema.properties)
       .filter(([name, field]) => field.format === 'file' && parsed.data[name] !== undefined)
       .map(([name]) => name),
-    unitsLimit: (parsed.data[unitsParam] ?? 1) as number,
+    // 校验器已保证计量值为正数（数字或纯数字字符串）
+    unitsLimit: mediaUnitsValue(parsed.data[unitsParam] ?? 1) as number,
   }
 }

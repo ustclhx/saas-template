@@ -7,6 +7,7 @@ export {
   type MediaParams,
   type MediaProperty,
   type MediaSchema,
+  mediaUnitsValue,
   parseMediaSchema,
 } from './media/params.ts'
 export {
