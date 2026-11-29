@@ -3,10 +3,11 @@ import {
   type ModelInput,
   modelValues,
   parseAcceptanceFault,
+  readEnabledMediaProviders,
   validateModelFallbacks,
 } from '@saas/ai'
 import { getMediaProviders } from '@saas/config'
-import { aiModel, type Database } from '@saas/db'
+import { aiModel, type Database, dbSettingStore } from '@saas/db'
 import { AppError } from '@saas/shared'
 import { asc, desc, eq, type SQL } from 'drizzle-orm'
 import { templateConfig } from '../../server/template-config.ts'
@@ -122,32 +123,47 @@ function assertAdminFaultConfig(
   return fault
 }
 
-function assertProvider(
-  model: Pick<Model, 'provider' | 'kind'>,
-  { workersAiAvailable }: ModelRuntimeCapabilities,
-) {
-  assertModelProviderEnabled(
-    model.kind,
-    model.provider,
+/** 后台可选与可保存的媒体服务商：运行时设置 ai.mediaProviders，未设置时沿用模板配置（D9）。 */
+export function readAdminMediaProviders(db: Database | AdminTransaction) {
+  return readEnabledMediaProviders(
+    { store: dbSettingStore(db as Database) },
     getMediaProviders(templateConfig),
-    workersAiAvailable,
   )
 }
 
-function validatedModelValues(input: ModelSaveInput, capabilities: ModelRuntimeCapabilities) {
-  assertProvider(input, capabilities)
+async function assertProvider(
+  tx: AdminTransaction,
+  model: Pick<Model, 'provider' | 'kind'>,
+  { workersAiAvailable }: ModelRuntimeCapabilities,
+) {
+  // 文本模型不受媒体启用列表约束，免去一次设置读取。
+  const mediaProviders = model.kind === 'text' ? [] : await readAdminMediaProviders(tx)
+  assertModelProviderEnabled(model.kind, model.provider, mediaProviders, workersAiAvailable)
+}
+
+async function validatedModelValues(
+  tx: AdminTransaction,
+  input: ModelSaveInput,
+  capabilities: ModelRuntimeCapabilities,
+) {
+  await assertProvider(tx, input, capabilities)
   const paramsSchema =
     input.paramsSchema === null ? null : parseAdminParamsSchema(input.kind, input.paramsSchema)
   assertAdminFaultConfig({ ...input, paramsSchema }, capabilities)
   return { ...modelValues({ ...input, paramsSchema }), paramsSchema }
 }
 
-function validateEnabled(model: Model, enabled: boolean, capabilities: ModelRuntimeCapabilities) {
+async function validateEnabled(
+  tx: AdminTransaction,
+  model: Model,
+  enabled: boolean,
+  capabilities: ModelRuntimeCapabilities,
+) {
   // 停用不受配置校验限制，确保遗留模型可清理。
   if (!enabled) return
   const fault = assertAdminFaultConfig(model, capabilities)
   if (fault || (model.provider === 'workers-ai' && !capabilities.workersAiAvailable)) {
-    assertProvider(model, capabilities)
+    await assertProvider(tx, model, capabilities)
   }
 }
 
@@ -247,7 +263,7 @@ export async function saveAdminModelRecord(
   input: ModelSaveInput & { id?: string | undefined },
   capabilities: ModelRuntimeCapabilities,
 ) {
-  const validated = validatedModelValues(input, capabilities)
+  const validated = await validatedModelValues(tx, input, capabilities)
   // 锁住旧行，保证并发编辑时审计中的旧值是本次实际覆盖的值。
   const before = input.id ? await readModel(tx, eq(aiModel.id, input.id), 'update') : undefined
   const values = {
@@ -274,7 +290,7 @@ export async function setAdminModelRecordEnabled(
   capabilities: ModelRuntimeCapabilities,
 ) {
   const before = await readModel(tx, eq(aiModel.id, input.id), 'update')
-  validateEnabled(before, input.enabled, capabilities)
+  await validateEnabled(tx, before, input.enabled, capabilities)
   const saved = await updateModel(tx, input.id, { enabled: input.enabled })
   await auditModelEnabled(audit, before, saved)
   return saved.id
@@ -300,7 +316,8 @@ export async function updateAdminModelByKey(
   const values: ModelPatch = {}
   if (input.displayName !== undefined) values.displayName = input.displayName || null
   if (input.pricing !== undefined || input.paramsSchema !== undefined) {
-    const validated = validatedModelValues(
+    const validated = await validatedModelValues(
+      tx,
       {
         ...before,
         tags: before.minPlanFeatures,
@@ -315,7 +332,7 @@ export async function updateAdminModelByKey(
     if (input.pricing !== undefined) values.pricing = validated.pricing
     if (input.paramsSchema !== undefined) values.paramsSchema = validated.paramsSchema
   } else if (input.enabled !== undefined) {
-    validateEnabled(before, input.enabled, capabilities)
+    await validateEnabled(tx, before, input.enabled, capabilities)
   }
   if (input.enabled !== undefined) values.enabled = input.enabled
   if (input.fallbacks !== undefined || values.paramsSchema !== undefined) {
@@ -351,7 +368,7 @@ export async function copyAdminModelRecord(
   capabilities: ModelRuntimeCapabilities,
 ) {
   const source = await readModel(tx, eq(aiModel.id, input.id), 'share')
-  assertProvider(source, capabilities)
+  await assertProvider(tx, source, capabilities)
   const sourceFault = assertAdminFaultConfig(source, capabilities)
   const paramsSchema = parseAdminParamsSchema(source.kind, input.paramsSchema)
   const copiedFault = assertAdminFaultConfig(

@@ -22,6 +22,7 @@ import {
   mediaAttemptIndex,
   mediaTaskFullCredits,
   parseMediaCallbackAttempt,
+  readEnabledMediaProviders,
   readMediaFault,
   requireAvailableModel,
   resolveModelCandidates,
@@ -37,6 +38,7 @@ import {
   type AiTask,
   aiTask,
   type Database,
+  dbSettingStore,
   file,
   member,
   notFound,
@@ -80,10 +82,19 @@ const submitInput = workspaceInput
 const terminal = (task: AiTask) => !['queued', 'running'].includes(task.status)
 const invalid = () => new AppError('INVALID_REQUEST', 'Invalid media task request')
 
+/**
+ * 已有任务（查询、取消、回调验签）的 Provider：按全部已登记服务商构造，不看启用列表——
+ * 停用服务商不能让已提交的在途作业失去查询、回调与取消（D9）。
+ */
 function taskProvider(deps: MediaHttpDeps | WorkspaceMediaDeps, task: AiTask): TaskMediaProvider {
   return deps.providerFactory
     ? deps.providerFactory(deps.env, task)
-    : createTaskMediaProvider(deps.env, task, getMediaProviders(templateConfig))
+    : createTaskMediaProvider(deps.env, task)
+}
+
+/** 新任务可用的服务商：运行时设置 ai.mediaProviders，未设置时沿用模板配置。 */
+function enabledMediaProviders(db: Database) {
+  return readEnabledMediaProviders({ store: dbSettingStore(db) }, getMediaProviders(templateConfig))
 }
 
 /** 服务商不可用于提交时返回对应错误：未启用、不支持该类型、未配置凭据或缺少回调密钥。 */
@@ -91,11 +102,12 @@ function submissionProviderProblem(
   providerId: string,
   kind: string,
   deps: WorkspaceMediaDeps,
+  enabled: readonly string[],
 ): AppError | null {
   const definition = getMediaProviderDefinition(providerId)
   if (
     !definition ||
-    !getMediaProviders(templateConfig).some((id) => id === providerId) ||
+    !enabled.includes(providerId) ||
     !definition.supportedKinds.some((supported) => supported === kind)
   )
     return new AppError('MODEL_UNAVAILABLE', 'Media provider is not enabled', { status: 404 })
@@ -111,8 +123,13 @@ function submissionProviderProblem(
   return null
 }
 
-function requireSubmissionProvider(providerId: string, kind: string, deps: WorkspaceMediaDeps) {
-  const problem = submissionProviderProblem(providerId, kind, deps)
+function requireSubmissionProvider(
+  providerId: string,
+  kind: string,
+  deps: WorkspaceMediaDeps,
+  enabled: readonly string[],
+) {
+  const problem = submissionProviderProblem(providerId, kind, deps, enabled)
   if (problem) throw problem
 }
 
@@ -127,13 +144,14 @@ async function chooseMediaCandidates(
   validated: ReturnType<typeof validateMediaParams>,
   deps: WorkspaceMediaDeps,
   faultTask: boolean,
+  enabled: readonly string[],
 ) {
   const usable: MediaFailoverCandidate[] = []
   const skipped: MediaFailoverSnapshot['skipped'] = []
   let primaryProblem: AppError | null = null
   for (const candidate of await resolveModelCandidates({ store: dbModelStore(tx) }, model)) {
     const primary = candidate.key === model.key
-    const problem = submissionProviderProblem(candidate.provider, candidate.kind, deps)
+    const problem = submissionProviderProblem(candidate.provider, candidate.kind, deps, enabled)
     if (problem) {
       if (primary) {
         if (faultTask) throw problem
@@ -333,8 +351,11 @@ export async function submitWorkspaceMedia(
     where: (model, { eq }) => eq(model.key, input.modelKey),
   })
   if (!modelRow) throw new AppError('MODEL_UNAVAILABLE', 'Model is not available', { status: 404 })
+  // 每次受理读一次启用列表（无跨请求缓存），管理员改设置后新任务立即按新列表受理。
+  const enabled = await enabledMediaProviders(deps.db)
   // 无备用时在加锁前快速拒绝；有备用时由事务内的候选筛选决定。
-  if (!modelRow.fallbacks?.length) requireSubmissionProvider(modelRow.provider, modelRow.kind, deps)
+  if (!modelRow.fallbacks?.length)
+    requireSubmissionProvider(modelRow.provider, modelRow.kind, deps, enabled)
   const submitted = await deps.db.transaction(async (tx) => {
     // 与 billing 回收器统一为 ws → credits → task，防止锁顺序反转。
     await tx.execute(
@@ -380,6 +401,7 @@ export async function submitWorkspaceMedia(
       validated,
       deps,
       Boolean(acceptanceFault),
+      enabled,
     )
     const tenant = scoped(tx, resolved.workspace.id)
     const [workspace] = await tx
@@ -776,7 +798,7 @@ export function handleMediaWebhook(
     try {
       provider = taskProvider(deps, attemptTask)
     } catch (error) {
-      // 旧尝试的服务商可能已停用；其回调不会改变任务，直接 200 避免服务商重试。
+      // 旧尝试的服务商可能已撤销凭据；其回调不会改变任务，直接 200 避免服务商重试。
       if (current) throw error
       log.info('ai.media.callback_stale_attempt', { taskId, attempt, verified: false })
       return Response.json({ ok: true })

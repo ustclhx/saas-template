@@ -27,6 +27,7 @@ const SENSITIVE_SERVER_FUNCTIONS = [
   'saveOperationsSettings',
   'saveAdminSettings',
   'saveAdminFeatureModels',
+  'saveAdminMediaProviders',
   'saveAdminModel',
   'saveAdminPlanModels',
   'createAdminApiTokenFn',

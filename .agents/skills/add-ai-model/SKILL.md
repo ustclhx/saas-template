@@ -13,7 +13,7 @@ description: 在本模板配置文本、图片或视频模型的参数、定价�
 
 已有 Provider 的新模型优先在后台新建/复制，复用现有 schema 编辑器与保存校验；无需改源码或迁移。当前文本入口 `packages/ai/src/text/model.ts` 支持 openai、anthropic、google、deepseek；媒体注册见 `packages/ai/src/media/registry.ts`。OpenAI 兼容服务也可使用管理员配置的 openai 直连入口。核对具体模型的官方协议/参数后再配置，不能把同 Provider 模板视为通用协议。
 
-`template.config.ts` 控制文本/媒体开关、媒体 Provider 列表和默认定价模式；AI 要求 billing 与 credits 同时启用。模型记录保存 schema/价格/标签，端点与 key 属于部署配置，不放进模型记录。保存后台模型是目标环境写入，遵守用户指定环境；用户只要求准备方案时交付字段清单而不操作后台。
+`template.config.ts` 控制文本/媒体开关、媒体 Provider 默认列表和默认定价模式；媒体 Provider 实际启用列表是运行时设置 `ai.mediaProviders`（`null` 沿用模板默认），在后台「运行时设置 › 媒体服务商」或 Admin MCP `settings.set` 修改，无需改代码或部署，未登记的 ID 会被拒绝；启用前先确认该 Provider 密钥已配置（设置页只显示是否已配置）。AI 要求 billing 与 credits 同时启用。模型记录保存 schema/价格/标签，端点与 key 属于部署配置，不放进模型记录。保存后台模型是目标环境写入，遵守用户指定环境；用户只要求准备方案时交付字段清单而不操作后台。
 
 完成标准：确认已有 Provider 能否支持，并将工作限定为后台配置或必要的 Provider 扩展。
 
@@ -51,7 +51,7 @@ Cloudflare Workers AI 图片要求真实 `AI` binding；Node 不提供 Workers A
 
 - 文本在 `packages/ai/src/text/model.ts` 接入已有 LanguageModelFactory；有 thinking/续写能力才扩展 `text/capabilities.ts`。key/env 增项同步对应 Cloudflare/Node 配置和 composition，保持 SDK 运行时兼容；协议逻辑不放页面。
 - 媒体实现 `packages/ai/src/media/provider.ts` 的 MediaProvider 或 SyncMediaProvider，并在 `media/registry.ts` 注册 supportedKinds、配置判定、同步/幂等能力和精确 outputHosts。异步提交保持 provider_request_key、原始请求验签、先回调落库后唤醒、超时查询和结算边界；不确定的非幂等提交不能盲重试。
-- 新媒体 Provider 同步更新 `packages/config/src/template.ts` 的 `MediaProviderId` 与默认配置，并在 `template.config.ts` 启用所需 Provider；更新 `scripts/create-project.mjs` 的允许列表、密钥/资源清单和关闭功能时的裁剪，扩展 `scripts/create-project.test.mjs` 的相关生成器回归用例。按需补 web/jobs Wrangler bindings 与 `packages/config/src/node-schema.ts`、`apps/web/src/node/runtime.ts`、`apps/jobs/src/node/runtime.ts` 的 env/composition；配置、生成项目与运行时装配必须一致，只有受支持目标才提供能力。
+- 新媒体 Provider 同步更新 `packages/config/src/template.ts` 的 `MediaProviderId` 与默认配置；部署后经运行时设置 `ai.mediaProviders` 启用，只有衍生项目需要默认启用时才改 `template.config.ts`；更新 `scripts/create-project.mjs` 的允许列表、密钥/资源清单和关闭功能时的裁剪，扩展 `scripts/create-project.test.mjs` 的相关生成器回归用例。按需补 web/jobs Wrangler bindings 与 `packages/config/src/node-schema.ts`、`apps/web/src/node/runtime.ts`、`apps/jobs/src/node/runtime.ts` 的 env/composition；配置、生成项目与运行时装配必须一致，只有受支持目标才提供能力。
 - 下载复用 `packages/storage/src/media-validation.ts`，按 Provider 精确主机白名单限制重定向、大小和 MIME；不要增加通配域名绕过 SSRF 边界。
 - 后台 Provider 可用性校验见 `apps/web/src/features/ai/admin-model-provider.ts`；新增配置或能力同时覆盖这里及注册表可见性。平台调用经 platform 中立入口，业务包不直接导入 cloudflare:workers。
 

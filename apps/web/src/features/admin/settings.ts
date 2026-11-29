@@ -1,4 +1,4 @@
-import { featureModels } from '@saas/ai'
+import { assertKnownMediaProviders, featureModels } from '@saas/ai'
 import {
   aiModel,
   type Database,
@@ -73,6 +73,8 @@ export async function writeRuntimeSetting(
 ) {
   const definition = requireSettingDefinition(key)
   const value = validateSettingValue(key, input)
+  // 设置页与 MCP settings.set 都经此写入：db 只校验形状，未登记的服务商在这里按登记表拒绝。
+  if (key === 'ai.mediaProviders') assertKnownMediaProviders(value as readonly string[] | null)
   const feature = key.startsWith('ai.model.') ? key.slice('ai.model.'.length) : ''
   if (value && Object.hasOwn(featureModels, feature)) {
     const query = tx
@@ -98,10 +100,13 @@ export async function writeRuntimeSetting(
     ? { oldValue: '[redacted]', newValue: '[redacted]' }
     : { oldValue, newValue: value }
   if (!dryRun) {
+    // 可为 null 的设置（如 ai.mediaProviders 表示沿用模板）存为 JSON null：列为 NOT NULL，
+    // 直接传 null 会被驱动写成 SQL NULL。
+    const stored = value === null ? sql`'null'::jsonb` : value
     await tx
       .insert(setting)
-      .values({ key, value })
-      .onConflictDoUpdate({ target: setting.key, set: { value, updatedAt: new Date() } })
+      .values({ key, value: stored })
+      .onConflictDoUpdate({ target: setting.key, set: { value: stored, updatedAt: new Date() } })
     await audit({
       action: 'setting.updated',
       targetType: 'setting',

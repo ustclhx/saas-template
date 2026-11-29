@@ -205,6 +205,31 @@ describe('ai.freeFailures', () => {
   })
 })
 
+describe('ai.mediaProviders', () => {
+  it('默认 null 表示沿用模板配置；保存的列表去重', async () => {
+    expect(await getSetting({ store: memoryStore({}).store }, 'ai.mediaProviders')).toBeNull()
+    expect(validateSettingValue('ai.mediaProviders', ['fal', 'kie', 'fal'])).toEqual(['fal', 'kie'])
+    expect(validateSettingValue('ai.mediaProviders', null)).toBeNull()
+    expect(validateSettingValue('ai.mediaProviders', [])).toEqual([])
+  })
+
+  it('只做形状校验：拒绝非法 ID 格式与超长列表，未登记但格式合法的 ID 留给写入端', () => {
+    for (const value of [
+      ['FAL'],
+      [''],
+      ['fal/x'],
+      'fal',
+      Array.from({ length: 33 }, (_, i) => `p${i}`),
+    ])
+      expect(() => validateSettingValue('ai.mediaProviders', value)).toThrow(
+        'Invalid runtime setting: ai.mediaProviders',
+      )
+    expect(validateSettingValue('ai.mediaProviders', ['not-registered'])).toEqual([
+      'not-registered',
+    ])
+  })
+})
+
 describe('每日赠送设置读取边界', () => {
   it('缺失时使用数量、月天数、有效期及邮箱验证默认值', async () => {
     const { store } = memoryStore({})

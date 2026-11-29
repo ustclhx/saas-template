@@ -37,7 +37,13 @@ export type AiMediaParams = {
 
 export interface MediaRunnerDeps {
   db: Database
+  /** 按全部已登记服务商构造：已提交的尝试在服务商停用后仍要查询、接收回调与取消。 */
   provider(task: AiTask): TaskMediaProvider
+  /**
+   * 启用的服务商（运行时设置 ai.mediaProviders，D9），只约束尚未提交的新尝试；
+   * 省略时不按启用列表过滤（测试与注入 Provider 的调用方）。
+   */
+  enabledProviders?(): Promise<readonly string[]>
   params(task: AiTask): Promise<Record<string, unknown>>
   callbackOrigin: string
   callbackSecret: string
@@ -74,6 +80,12 @@ const providerUnavailable = (error: unknown) =>
   error instanceof AppError &&
   (error.code === 'AI_PROVIDER_NOT_CONFIGURED' || error.code === 'MODEL_UNAVAILABLE')
 const terminal = (task: AiTask) => ['succeeded', 'failed', 'canceled'].includes(task.status)
+/** 新尝试的服务商是否已被运行时设置停用；每次判断查一次设置。 */
+async function providerDisabled(deps: MediaRunnerDeps, task: AiTask) {
+  return deps.enabledProviders ? !(await deps.enabledProviders()).includes(task.provider) : false
+}
+const disabledError = () =>
+  new AppError('MODEL_UNAVAILABLE', 'Media provider is not enabled', { status: 404 })
 // 同步提交中以 NonRetryableError 带出的业务错误码（两目标的 step adapter 都会跨 step 还原 code）。
 const carriedCode = (error: unknown) =>
   error instanceof NonRetryableError &&
@@ -98,6 +110,8 @@ const errorOf = (error: unknown): MediaError => ({
         : 'Media generation failed',
 })
 const UNCERTAIN = 'MEDIA_SUBMISSION_UNCERTAIN'
+/** 事务内的标记（不落库）：本次是全新提交但服务商已被停用。 */
+const DISABLED = 'MEDIA_PROVIDER_DISABLED_MARKER'
 const UNCERTAIN_WAITING = 'Submission outcome is uncertain; waiting for provider callback'
 
 /** 提交结果不确定：保留预扣，任务保持 running 并打标记，等待已验签回调写入作业 ID（D3）。 */
@@ -164,6 +178,8 @@ export async function submitMediaOnce(
   const provider = deps.provider(task)
   if (isSyncMediaProvider(provider))
     throw new AppError('INVALID_MEDIA_PROVIDER', 'Async submission requires an async provider')
+  // 启用列表在事务外读取；只在确认是全新提交时才据它拒绝，已提交或提交确认中的尝试不受影响。
+  const disabled = await providerDisabled(deps, task)
   const fresh = await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`ws:${task.workspaceId}`}, 0))`,
@@ -177,6 +193,7 @@ export async function submitMediaOnce(
     // 上次提交可能已被受理（进程中断或步骤重放）：不重提，转入等待回调。
     if (current.output?.submissionAttempted && !provider.capabilities.idempotentSubmit)
       return { ...current, errorCode: UNCERTAIN }
+    if (disabled && !current.output?.submissionAttempted) return { ...current, errorCode: DISABLED }
     const fault = readMediaFault(current)
     await tenant.updateById(aiTask, task.id, {
       output: { submissionAttempted: true },
@@ -195,6 +212,17 @@ export async function submitMediaOnce(
     return current
   })
   if (terminal(fresh)) return { jobId: '', sync: null, stopped: true }
+  if (!fresh.providerJobId && fresh.errorCode === DISABLED) {
+    const error = disabledError()
+    if (options.canFailover?.('unavailable'))
+      return {
+        jobId: '',
+        sync: null,
+        stopped: false,
+        failover: { kind: 'unavailable', code: error.code, message: error.message },
+      }
+    throw Object.assign(new NonRetryableError(error.message), { code: error.code })
+  }
   if (!fresh.providerJobId && fresh.errorCode === UNCERTAIN) {
     await markSubmissionUncertain(db, task)
     return { jobId: '', sync: null, stopped: false, uncertain: true }
@@ -342,6 +370,8 @@ async function submitSynchronousMedia(
 ): Promise<string[]> {
   const fresh = await scoped(deps.db, task.workspaceId).findById(aiTask, task.id)
   if (terminal(fresh)) return []
+  // 同步服务商以 running 表示已开始生成；仍在排队的才是新尝试，受启用列表约束。
+  if (fresh.status === 'queued' && (await providerDisabled(deps, fresh))) throw disabledError()
   await scoped(deps.db, task.workspaceId).update(
     aiTask,
     { status: 'running', startedAt: new Date() },
@@ -557,6 +587,13 @@ export async function runMediaTask(taskId: string, step: WorkflowStep, deps: Med
             let unavailable: string | null = null
             try {
               deps.provider(fresh)
+              // 启用列表只约束尚未提交的尝试（含切换后的新尝试）；已提交的作业继续查询与回调。
+              if (
+                !fresh.providerJobId &&
+                !fresh.output?.submissionAttempted &&
+                (await providerDisabled(deps, fresh))
+              )
+                throw disabledError()
             } catch (error) {
               if (!providerUnavailable(error)) throw error
               unavailable = (error as AppError).code

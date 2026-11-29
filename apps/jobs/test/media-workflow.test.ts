@@ -23,7 +23,7 @@ import { createCloudflareWorkflowStep } from '@saas/platform/cloudflare'
 import { AppError, MEDIA_DONE_EVENT } from '@saas/shared'
 import { persistMediaOutputs } from '@saas/storage'
 import { createCloudflareMediaCopier, createCloudflareStorage } from '@saas/storage/cloudflare'
-import { afterAll, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import documented from '../../../packages/ai/src/media/fixtures/fal.documented.json'
 import {
   type MediaRunnerDeps,
@@ -1379,4 +1379,95 @@ it('旧尝试残留事件到达时，回调等待按原定截止时间继续，�
   expect(resumed).toBeGreaterThan(14 * 60_000)
   expect(resumed).toBeLessThan(15 * 60_000)
   await succeeded(f)
+})
+
+// add-media-provider-fallback 9.1（D9）：运行时启用列表只约束尚未提交的新尝试。
+describe('运行时启用列表 ai.mediaProviders', () => {
+  const enabled = (h: ReturnType<typeof harness>, ids: string[]) => {
+    const calls: number[] = []
+    h.deps.enabledProviders = async () => {
+      calls.push(1)
+      return ids
+    }
+    return calls
+  }
+  async function inFlight(f: Awaited<ReturnType<typeof fixture>>) {
+    const tenant = scoped(db, f.workspaceId)
+    const task = await tenant.findById(aiTask, f.taskId)
+    await tenant.updateById(aiTask, f.taskId, {
+      status: 'running',
+      providerJobId: 'job-fixture',
+      output: { submissionAttempted: true },
+      providerAttempts: (task.providerAttempts ?? []).map((attempt) => ({
+        ...attempt,
+        jobId: 'job-fixture',
+      })),
+    })
+  }
+
+  it('停用不影响在途作业：已提交的作业（有无备用）继续查询并按原规则结算，不重提也不切换', async () => {
+    for (const chained of [false, true]) {
+      const f = await fixture()
+      if (chained) await withFailover(f)
+      await inFlight(f)
+      const primary = provider()
+      const backup = { ...provider(), id: 'backup' }
+      const h = chained ? failoverHarness(primary, backup) : harness(primary)
+      enabled(h, [])
+      expect(await runMediaTask(f.taskId, h.step, h.deps)).toEqual({
+        taskId: f.taskId,
+        status: 'succeeded',
+      })
+      expect(primary.submit).not.toHaveBeenCalled()
+      expect(primary.getStatus).toHaveBeenCalledWith('job-fixture')
+      expect(backup.submit).not.toHaveBeenCalled()
+      await succeeded(f)
+    }
+  })
+
+  it('未提交且无备用的任务：服务商已停用时不提交，按 MODEL_UNAVAILABLE 失败并全额退回', async () => {
+    const f = await fixture()
+    const fake = provider()
+    const h = harness(fake)
+    enabled(h, ['fal'])
+    await runMediaTask(f.taskId, h.step, h.deps)
+    expect(fake.submit).not.toHaveBeenCalled()
+    await refunded(f)
+    expect((await state(f)).task.errorCode).toBe('MODEL_UNAVAILABLE')
+  })
+
+  it('主服务商已停用：未提交的首个尝试记为 unavailable 并切到已启用的备用', async () => {
+    const f = await fixture()
+    await withFailover(f)
+    const primary = provider()
+    const backup = { ...provider(), id: 'backup' }
+    const h = failoverHarness(primary, backup)
+    enabled(h, ['backup'])
+    await runMediaTask(f.taskId, h.step, h.deps)
+    expect(primary.submit).not.toHaveBeenCalled()
+    expect(backup.submit).toHaveBeenCalledTimes(1)
+    await succeeded(f)
+    expect((await attempts(f))[0]?.failure).toEqual({
+      kind: 'unavailable',
+      code: 'MODEL_UNAVAILABLE',
+    })
+  })
+
+  it('切换到下一个候选时同样检查：备用已停用则不提交，备用耗尽后全额退回', async () => {
+    const f = await fixture()
+    await withFailover(f)
+    const primary = provider()
+    primary.submit.mockRejectedValue(rateLimited())
+    const backup = { ...provider(), id: 'backup' }
+    const h = failoverHarness(primary, backup)
+    enabled(h, ['fake'])
+    await runMediaTask(f.taskId, h.step, h.deps)
+    expect(primary.submit).toHaveBeenCalledTimes(1)
+    expect(backup.submit).not.toHaveBeenCalled()
+    await refunded(f)
+    expect((await attempts(f)).map((attempt) => attempt.failure)).toEqual([
+      { kind: 'rate_limited', code: 'FAL_RATE_LIMITED' },
+      { kind: 'unavailable', code: 'MODEL_UNAVAILABLE' },
+    ])
+  })
 })
