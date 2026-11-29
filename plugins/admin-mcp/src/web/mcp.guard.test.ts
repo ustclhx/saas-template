@@ -45,7 +45,11 @@ it('文档工具表与 MCP 注册表的名称、scope、参数及可选性一致
   const registered = new Map(adminTools.map((tool) => [tool.spec.name, tool]))
   expect(registered.size, 'MCP 注册表含重复工具名').toBe(adminTools.length)
   const enabled = documented.filter(({ name }) =>
-    name.startsWith('studio.') ? Boolean(templateConfig.plugins.studio) : true,
+    name.startsWith('studio.')
+      ? Boolean(templateConfig.plugins.studio)
+      : name.startsWith('media.')
+        ? Boolean(templateConfig.plugins.media)
+        : true,
   )
   expect(enabled.map(({ name }) => name).sort()).toEqual([...registered.keys()].sort())
 

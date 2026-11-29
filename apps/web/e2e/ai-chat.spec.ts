@@ -192,6 +192,7 @@ test('chat page picks a model, streams replies, stops and explains errors', asyn
         modelId: model.modelId,
         conversationId,
         message: { role: 'user', parts: [{ type: 'text', text: 'Plan a weekend trip' }] },
+        requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       },
     ])
     // 首轮完成后对话以首条消息命名
