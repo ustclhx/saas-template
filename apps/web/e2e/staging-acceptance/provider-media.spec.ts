@@ -14,6 +14,7 @@ import { evidence, expect, login, query, sqlLiteral, test } from './support.ts'
 
 /*
  * add-media-provider-fallback 8.2：Replicate 与 kie 各一张图一段视频的真实生成（普通验收用户、非故障模型），
+ * 以及长期主备 acceptance-failover-image / -video 的正常生成（fal 主模型直接成功、只有一个尝试），
  * 验证回调验签、转存与按快照结算。模型经后台 UI 创建/核对并长期保持启用（同时是切换场景的备用，协调者 2026-11-29）。
  * 只重跑部分模型时设 STAGING_PROVIDER_MEDIA_SCENARIOS（逗号分隔，如 `kie-video`）；未知或重复 ID 直接拒绝。
  */
@@ -113,14 +114,28 @@ test('Provider media: Replicate and kie image/video real generation', async ({ p
           model.pricing.mode === 'per_call' ? model.pricing.credits : 0,
         )
         // 只读核对实际服务商与作业：转存来自该服务商的唯一尝试。
-        const [attempt] = await query<{ provider: string; attempts: number; jobId: string | null }>(
+        const [attempt] = await query<{
+          provider: string
+          attempts: number
+          jobId: string | null
+          candidates: string[] | null
+        }>(
           `select provider, jsonb_array_length(provider_attempts)::int as attempts,
-            provider_job_id as "jobId" from ai_task
-            where workspace_id=${id} and id=${sqlLiteral(task.id)}`,
+            provider_job_id as "jobId",
+            (select json_agg(c->>'modelKey' order by o) from jsonb_array_elements(
+              coalesce(input->'failover'->'candidates','[]'::jsonb)) with ordinality as x(c,o)) as candidates
+            from ai_task where workspace_id=${id} and id=${sqlLiteral(task.id)}`,
         )
         expect(attempt?.provider).toBe(model.provider)
-        expect(attempt?.attempts).toBeLessThanOrEqual(1)
         expect(attempt?.jobId).toBeTruthy()
+        if (model.fallbacks?.length) {
+          // 长期主备：主模型 fal 直接成功，只有一个尝试；受理时冻结的候选含完整备用链。
+          expect(attempt?.attempts).toBe(1)
+          expect(attempt?.candidates).toEqual([
+            model.key,
+            ...model.fallbacks.map((fallback) => fallback.modelKey),
+          ])
+        } else expect(attempt?.attempts).toBeLessThanOrEqual(1)
         await recordMedia(step, task, submitted.reused, accounting)
       })
     }

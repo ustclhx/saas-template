@@ -29,13 +29,19 @@ const bytes = Uint8Array.from(
 )
 const imageUrl = 'https://v3.fal.media/files/local-fault.png'
 const result = { images: [{ url: imageUrl, content_type: 'image/png', width: 1, height: 1 }] }
+// fal 视频（长期主模型 acceptance-failover-video 使用的 Wan 2.2 turbo）的假产出。
+const falImageModel = 'fal-ai/flux/schnell'
+const falVideoModel = 'fal-ai/wan/v2.2-a14b/text-to-video/turbo'
+const videoUrl = 'https://v3.fal.media/files/local-fault.mp4'
+const videoResult = { video: { url: videoUrl, content_type: 'video/mp4' } }
+const falResult = (modelId: string) => (modelId === falVideoModel ? videoResult : result)
 // 备用服务商的假产出：主机取各自适配器的精确白名单，扩展名决定图片或视频。
 const replicateOutput = (video: boolean) =>
   `https://replicate.delivery/xezq/local-fault/output.${video ? 'mp4' : 'png'}`
 const kieOutput = (video: boolean) =>
   `https://tempfile.aiquickdraw.com/local-fault/output.${video ? 'mp4' : 'png'}`
 const outputUrls = new Set(
-  [true, false].flatMap((video) => [replicateOutput(video), kieOutput(video)]).concat(imageUrl),
+  [true, false].flatMap((video) => [replicateOutput(video), kieOutput(video)]).concat(imageUrl, videoUrl),
 )
 // 仅本地夹具：Standard Webhooks 密钥（whsec_ + base64）与 kie 的 HMAC 密钥。
 const replicateSecret = `whsec_${btoa('fault-local-replicate-webhook-key')}`
@@ -59,8 +65,14 @@ const base64url = (value: ArrayBuffer) =>
 const hex = (value: ArrayBuffer) =>
   Array.from(new Uint8Array(value), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
-async function signedCallback(url: string, jobId: string, deps: MediaHttpDeps, taskId: string) {
-  const body = JSON.stringify({ request_id: jobId, status: 'OK', payload: result })
+async function signedCallback(
+  url: string,
+  jobId: string,
+  deps: MediaHttpDeps,
+  taskId: string,
+  payload: unknown = result,
+) {
+  const body = JSON.stringify({ request_id: jobId, status: 'OK', payload })
   const timestamp = String(Math.floor(Date.now() / 1000))
   const user = 'local-fault-user'
   const encoder = new TextEncoder()
@@ -237,7 +249,8 @@ function localProvider(task: AiTask, deps: MediaHttpDeps): TaskMediaProvider {
     }
   if (task.provider === 'replicate') return replicateProvider(task, deps)
   if (task.provider === 'kie') return kieProvider(task, deps)
-  if (task.provider !== 'fal' || input.providerModelId !== 'fal-ai/flux/schnell')
+  const falModel = input.providerModelId
+  if (task.provider !== 'fal' || ![falImageModel, falVideoModel].includes(falModel))
     throw new AppError('AI_PROVIDER_NOT_CONFIGURED', 'Unknown local media provider')
   const jobId = `local_${task.id.replaceAll('-', '_')}`
   const fakeFetch: typeof fetch = async (request, init) => {
@@ -253,15 +266,16 @@ function localProvider(task: AiTask, deps: MediaHttpDeps): TaskMediaProvider {
       })
     if (url.origin !== 'https://queue.fal.run')
       throw new Error('External local fixture request rejected')
-    if (method === 'POST' && url.pathname === '/fal-ai/flux/schnell') {
+    if (method === 'POST' && url.pathname === `/${falModel}`) {
       const callback = url.searchParams.get('fal_webhook')
-      if (callback) await signedCallback(callback, jobId, deps, task.id)
+      if (callback) await signedCallback(callback, jobId, deps, task.id, falResult(falModel))
       return Response.json({ request_id: jobId })
     }
-    const path = `/fal-ai/flux/requests/${jobId}`
+    // 查询路径只用模型 ID 的前两段（fal 队列约定）。
+    const path = `/${falModel.split('/').slice(0, 2).join('/')}/requests/${jobId}`
     if (method === 'GET' && url.pathname === `${path}/status`)
       return Response.json({ request_id: jobId, status: 'COMPLETED' })
-    if (method === 'GET' && url.pathname === path) return Response.json(result)
+    if (method === 'GET' && url.pathname === path) return Response.json(falResult(falModel))
     if (method === 'PUT' && url.pathname === `${path}/cancel`)
       return new Response(null, { status: 202 })
     throw new Error('Unknown local fal request rejected')

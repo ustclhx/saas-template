@@ -257,8 +257,50 @@ export const kieVideo: AcceptanceModelDefinition & { params: Record<string, unkn
     additionalProperties: false,
   },
 }
+/**
+ * 长期保留的首批主备（协调者 2026-11-29）：fal 主模型 → [Replicate, kie]，不改 acceptance-fal-image/video。
+ * 备用校验要求主模型每个字段都被备用 schema 接受，所以图片主模型只含 prompt；视频另含三方都接受的 resolution=480p，
+ * 时长字段各家不同（Replicate 用帧数、kie 为字符串枚举），不列出、沿用各家默认。
+ */
+export const failoverImage: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
+  key: 'acceptance-failover-image',
+  kind: 'image',
+  provider: 'fal',
+  providerModelId: falImage.providerModelId,
+  pricing: { mode: 'per_call', credits: 2, chargeOn: 'success' },
+  sort: -981,
+  params: { prompt },
+  paramsSchema: {
+    type: 'object',
+    properties: { prompt: promptProperty },
+    required: ['prompt'],
+    additionalProperties: false,
+  },
+  fallbacks: [{ modelKey: replicateImage.key }, { modelKey: kieImage.key }],
+}
+export const failoverVideo: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
+  key: 'acceptance-failover-video',
+  kind: 'video',
+  provider: 'fal',
+  providerModelId: falVideo.providerModelId,
+  pricing: { mode: 'per_call', credits: 3, chargeOn: 'success' },
+  sort: -980,
+  params: { prompt, resolution: '480p' },
+  paramsSchema: {
+    type: 'object',
+    properties: {
+      prompt: promptProperty,
+      resolution: { type: 'string', enum: ['480p'], default: '480p' },
+    },
+    required: ['prompt'],
+    additionalProperties: false,
+  },
+  fallbacks: [{ modelKey: replicateVideo.key }, { modelKey: kieVideo.key }],
+}
+
+/** 8.2 真实生成：先四个备用服务商模型，再两个长期主模型（创建时下拉须已有备用）。 */
 export const PROVIDER_MEDIA_MODELS = templateConfig.plugins.media
-  ? [replicateImage, replicateVideo, kieImage, kieVideo]
+  ? [replicateImage, replicateVideo, kieImage, kieVideo, failoverImage, failoverVideo]
   : []
 
 export const FAILOVER_MODELS: readonly FailoverModelDefinition[] = [

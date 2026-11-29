@@ -247,7 +247,7 @@ pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/fault.loc
 
 ## Replicate / kie 真实生成（任务 8.2）
 
-独立入口 `provider-media.config.ts`（默认 e2e、smoke 与普通 acceptance 不收集）：普通验收用户各提交一次下列非故障模型，
+独立入口 `provider-media.config.ts`（默认 e2e、smoke 与普通 acceptance 不收集）：普通验收用户各提交一次下列非故障模型与下文两个长期主模型，
 验证回调验签、转存（下载字节数一致）、实际服务商与唯一尝试、按快照扣款一次与同快照对账。模型经管理员后台 UI 创建/核对并保持启用；
 只重跑部分模型时设 `STAGING_PROVIDER_MEDIA_SCENARIOS`（如 `kie-video`，未知或重复 ID 直接拒绝）。
 
@@ -258,7 +258,17 @@ pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/fault.loc
 | `acceptance-kie-image` | kie / `google/nano-banana` | 1:1（`aspect_ratio`；`image_size` 已废弃）、png | 文档未列单价（[文档](https://docs.kie.ai/market/google/nano-banana.md)） |
 | `acceptance-kie-video` | kie / `bytedance/v1-lite-text-to-video` | 480p，`duration` 用默认 `"5"`（字符串枚举，不能作计量字段） | 480p 2 credits/秒，5 秒约 $0.05（[文档](https://docs.kie.ai/market/bytedance/v1-lite-text-to-video.md)、[价格](https://kie.ai/bytedance/seedance-v1)） |
 
-普通用户套餐需包含这四个 key 或 `*`，缺失时脚本给出用户与空间 ID 的准备指引并失败。产出域名不在适配器精确白名单
+长期主备（协调者 2026-11-29，不改 `acceptance-fal-image` / `acceptance-fal-video`）由同一入口经后台 UI 创建/核对并保持启用，
+在备用模型之后创建，各做一次正常（无故障）真实生成，证明 fal 主模型直接成功、只有一个尝试、受理时冻结的候选为完整备用链：
+
+| Key | 主模型 | 备用（按顺序） | schema |
+|---|---|---|---|
+| `acceptance-failover-image` | fal / `fal-ai/flux/schnell`（2 积分） | `acceptance-replicate-image`、`acceptance-kie-image` | 只含 `prompt` |
+| `acceptance-failover-video` | fal / `fal-ai/wan/v2.2-a14b/text-to-video/turbo`（3 积分） | `acceptance-replicate-video`、`acceptance-kie-video` | `prompt` + `resolution=480p`（时长字段各家不同，不列出） |
+
+备用校验要求主模型每个字段都被备用 schema 接受，因此长期主模型只保留三方都接受的字段。
+
+普通用户套餐需包含这六个 key 或 `*`，缺失时脚本给出用户与空间 ID 的准备指引并失败。产出域名不在适配器精确白名单
 （Replicate `replicate.delivery`；kie `tempfile/file/static.aiquickdraw.com`）时任务以 `*_INVALID_RESPONSE` 失败，错误信息只含主机名，
 脚本报告该主机名后停止；白名单不自动放宽，由协调者核对官方文档后决定是否加入精确主机名。
 
