@@ -100,8 +100,11 @@ export function isStandardValue(param: StandardMediaParam, value: unknown): valu
 }
 
 export class StandardMappingError extends Error {
-  constructor(readonly reason: string) {
+  // 显式字段而非参数属性：evals CLI 用 Node 原生类型剥离运行，不支持需转译的语法。
+  readonly reason: string
+  constructor(reason: string) {
     super(reason)
+    this.reason = reason
   }
 }
 const invalid = (reason: string): never => {
