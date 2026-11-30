@@ -436,7 +436,13 @@ export async function submitWorkspaceMedia(
     // 不能带给备用（其 schema 没有这些字段，会被误判为 rejected_input）。
     const fallbackParams = validated.params
     const acceptanceFault = createMediaFault(model, deps.faultAccess)
-    if (acceptanceFault?.mode.startsWith('fal-')) {
+    if (acceptanceFault?.mode === 'fal-rate-limited') {
+      // 注入的 429 不调用 fal，主尝试无需强制单张 square：保留用户取值（已通过主 schema），
+      // 用于验收按标准参数换算的备用参数（provider-compatible-media-params 5.1）。
+      // 备用会被真实调用，张数上限 2 以控制成本。
+      if (validated.unitsLimit > 2)
+        throw new AppError('INVALID_PARAMS', 'Acceptance media allows at most two images')
+    } else if (acceptanceFault?.mode.startsWith('fal-')) {
       if (
         (validated.params.image_size !== undefined && validated.params.image_size !== 'square') ||
         (validated.params.num_images !== undefined && validated.params.num_images !== 1)

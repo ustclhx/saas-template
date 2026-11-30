@@ -123,7 +123,7 @@ async function model(
   })
   return key
 }
-async function faultModel(mode: MediaFaultMode) {
+async function faultModel(mode: MediaFaultMode, maxImages = 2) {
   const key = `acceptance-fault-${MODEL_PREFIX}${newId()}`
   const workers = mode.startsWith('workers-')
   await db.insert(aiModel).values({
@@ -138,7 +138,7 @@ async function faultModel(mode: MediaFaultMode) {
       properties: {
         prompt: { type: 'string', minLength: 1 },
         image_size: { type: 'string', enum: ['square', 'landscape_4_3'] },
-        num_images: { type: 'integer', minimum: 1, maximum: 2 },
+        num_images: { type: 'integer', minimum: 1, maximum: maxImages },
       },
       'x-acceptance-fault': { mode },
     },
@@ -1766,6 +1766,39 @@ describe.skipIf(!templateConfig.plugins.media)('media provider failover', () => 
     })
   })
 
+  it('fal-rate-limited 接受非 square 与 2 张（不改写参数、上限 2 张），其他 fal 故障模式仍拒绝', async () => {
+    const who = await administrator('fault-rate-limited-params')
+    const { deps } = faultDependencies()
+    const limited = await faultModel('fal-rate-limited', 4)
+    const accepted = await submit(who, limited, deps, {
+      prompt: 'fixture',
+      image_size: 'landscape_4_3',
+      num_images: 2,
+    })
+    expect(accepted.status).toBe(202)
+    const { taskId } = (await accepted.json()) as { taskId: string }
+    const task = await scoped(db, who.workspaceId).findById(aiTask, taskId)
+    expect(task.input.params).toEqual({
+      prompt: 'fixture',
+      image_size: 'landscape_4_3',
+      num_images: 2,
+    })
+    expect(task.input.unitsLimit).toBe(2)
+    const tooMany = await submit(who, limited, deps, { prompt: 'fixture', num_images: 3 })
+    expect(tooMany.status).toBe(400)
+    expect(await tooMany.json()).toMatchObject({ error: { code: 'INVALID_PARAMS' } })
+    const jobFailed = await faultModel('fal-failover-job-failed')
+    for (const params of [
+      { prompt: 'fixture', image_size: 'landscape_4_3' },
+      { prompt: 'fixture', num_images: 2 },
+    ]) {
+      const response = await submit(who, jobFailed, deps, params)
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({ error: { code: 'INVALID_PARAMS' } })
+    }
+    expect(await scoped(db, who.workspaceId).count(aiTask)).toBe(1)
+  })
+
   it('验收故障主模型的强制参数只属于 fal 主尝试：备用按用户参数映射并通过自身 schema', async () => {
     const who = await administrator('failover-fault-params')
     const primary = await faultModel('fal-rate-limited')
@@ -1784,7 +1817,8 @@ describe.skipIf(!templateConfig.plugins.media)('media provider failover', () => 
     const taskId = await withProviders(['fal', 'replicate'], () => submitted(who, primary, deps))
     const task = await scoped(db, who.workspaceId).findById(aiTask, taskId)
     expect(task.provider).toBe('fal')
-    expect(task.input.params).toEqual({ prompt: 'fixture', image_size: 'square', num_images: 1 })
+    // fal-rate-limited 不调用 fal，主尝试不再强制 square / 单张。
+    expect(task.input.params).toEqual({ prompt: 'fixture' })
     expect(task.input.failover).toMatchObject({
       candidates: [
         { modelKey: primary },

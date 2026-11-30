@@ -1,7 +1,10 @@
 import type { Page } from '@playwright/test'
 import type { Pricing } from '@saas/ai'
 import templateConfig from '../../../../template.config.ts'
-import { DEFAULT_CHARGE_ON } from '../../src/features/ai/admin-model-params.ts'
+import {
+  DEFAULT_CHARGE_ON,
+  PARAMS_SCHEMA_TEMPLATES,
+} from '../../src/features/ai/admin-model-params.ts'
 import { chooseOption } from '../select.ts'
 import { passStepUpIfPrompted } from './accounts.ts'
 import { evidence, expect, query, sqlLiteral, test } from './support.ts'
@@ -264,6 +267,8 @@ export const kieVideo: AcceptanceModelDefinition & { params: Record<string, unkn
   },
 }
 /**
+ * 旧版长期主备，已由下文 `acceptance-std-*` 取代（provider-compatible-media-params 5.1）：定义保留以记录
+ * staging 上同 key 旧行的配置，不再列入任何套件，可由协调者在后台停用。
  * 长期保留的首批主备（协调者 2026-11-29）：fal 主模型 → [Replicate, kie]，不改 acceptance-fal-image/video。
  * 备用校验要求主模型每个字段都被备用 schema 接受，所以图片主模型只含 prompt；视频另含三方都接受的 resolution=480p，
  * 时长字段各家不同（Replicate 用帧数、kie 为字符串枚举），不列出、沿用各家默认。
@@ -304,13 +309,104 @@ export const failoverVideo: AcceptanceModelDefinition & { params: Record<string,
   fallbacks: [{ modelKey: replicateVideo.key }, { modelKey: kieVideo.key }],
 }
 
-/** 8.2 真实生成：先四个备用服务商模型，再两个长期主模型（创建时下拉须已有备用）。 */
+/** 后台参考模板的 schema 副本（带 x-standard / fixedDuration），验收模型与模板保持一致。 */
+export function templateSchema(id: string): Record<string, unknown> {
+  const template = PARAMS_SCHEMA_TEMPLATES.find((item) => item.id === id)
+  if (!template) throw new Error(`Missing params schema template ${id}`)
+  return structuredClone(template.schema)
+}
+
+/**
+ * 标准参数验收模型（provider-compatible-media-params 5.1）：主模型与备用都直接取后台参考模板，
+ * 按标准参数换算画面比例、分辨率、时长与张数。使用新 key，staging 上旧的 `acceptance-failover-*`
+ * （只含 prompt 的简化版）保留不动、不再使用，可由协调者在后台停用。价格与原验收模型同级。
+ */
+const imagePricing: Pricing = { mode: 'per_call', credits: 2, chargeOn: 'success' }
+const videoPricing: Pricing = { mode: 'per_call', credits: 3, chargeOn: 'success' }
+export const stdReplicateImage: FailoverModelDefinition = {
+  key: 'acceptance-std-replicate-image',
+  kind: 'image',
+  provider: 'replicate',
+  providerModelId: 'black-forest-labs/flux-schnell',
+  pricing: imagePricing,
+  sort: -979,
+  params: { prompt },
+  paramsSchema: templateSchema('replicate-flux-schnell'),
+}
+export const stdKieImage: FailoverModelDefinition = {
+  key: 'acceptance-std-kie-image',
+  kind: 'image',
+  provider: 'kie',
+  providerModelId: 'google/nano-banana',
+  pricing: imagePricing,
+  sort: -978,
+  params: { prompt },
+  paramsSchema: templateSchema('kie-nano-banana'),
+}
+export const stdReplicateVideo: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
+  key: 'acceptance-std-replicate-video',
+  kind: 'video',
+  provider: 'replicate',
+  providerModelId: 'wan-video/wan-2.2-t2v-fast',
+  pricing: videoPricing,
+  sort: -977,
+  params: { prompt, resolution: '480p' },
+  paramsSchema: templateSchema('replicate-wan-2.2-fast'),
+}
+export const stdKieVideo: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
+  key: 'acceptance-std-kie-video',
+  kind: 'video',
+  provider: 'kie',
+  providerModelId: 'wan/2-2-a14b-text-to-video-turbo',
+  pricing: videoPricing,
+  sort: -976,
+  params: { prompt, resolution: '480p' },
+  paramsSchema: templateSchema('kie-wan-2.2-turbo'),
+}
+/**
+ * 长期主模型：fal FLUX schnell 完整模板 → [Replicate FLUX、kie Nano Banana]；
+ * fal Wan turbo 模板（fixedDuration 5）→ [Replicate Wan fast（81 帧 = 5 秒）、kie Wan turbo（固定 5 秒）]。
+ * 正常生成用 1:1 / 480p 16:9，三家都能表达，受理时冻结的候选为完整备用链。
+ */
+export const stdImage: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
+  key: 'acceptance-std-image',
+  kind: 'image',
+  provider: 'fal',
+  providerModelId: 'fal-ai/flux/schnell',
+  pricing: imagePricing,
+  sort: -975,
+  params: { prompt, image_size: 'square', num_images: 1 },
+  paramsSchema: templateSchema('fal-flux-schnell'),
+  fallbacks: [{ modelKey: stdReplicateImage.key }, { modelKey: stdKieImage.key }],
+}
+export const stdVideo: AcceptanceModelDefinition & { params: Record<string, unknown> } = {
+  key: 'acceptance-std-video',
+  kind: 'video',
+  provider: 'fal',
+  providerModelId: 'fal-ai/wan/v2.2-a14b/text-to-video/turbo',
+  pricing: videoPricing,
+  sort: -974,
+  params: { prompt, resolution: '480p', aspect_ratio: '16:9' },
+  paramsSchema: templateSchema('fal-wan-turbo'),
+  fallbacks: [{ modelKey: stdReplicateVideo.key }, { modelKey: stdKieVideo.key }],
+}
+
+/**
+ * 8.2 真实生成：四个备用服务商模型与两个标准参数长期主模型（5.1 起取代 acceptance-failover-*）；
+ * 主模型的备用只准备、不单独生成（见 PROVIDER_MEDIA_SUPPORT_MODELS）。
+ */
 export const PROVIDER_MEDIA_MODELS = templateConfig.plugins.media
-  ? [replicateImage, replicateVideo, kieImage, kieVideo, failoverImage, failoverVideo]
+  ? [replicateImage, replicateVideo, kieImage, kieVideo, stdImage, stdVideo]
+  : []
+/** 只准备（核对或创建）、不单独生成的备用模型；按所选主模型的备用链取用，先于主模型准备。 */
+export const PROVIDER_MEDIA_SUPPORT_MODELS = templateConfig.plugins.media
+  ? [stdReplicateImage, stdKieImage, stdReplicateVideo, stdKieVideo]
   : []
 
 export const FAILOVER_MODELS: readonly FailoverModelDefinition[] = [
-  ...(templateConfig.plugins.media ? [replicateImage, kieImage] : []),
+  ...(templateConfig.plugins.media
+    ? [replicateImage, kieImage, stdReplicateImage, stdKieImage]
+    : []),
   failoverText,
   failoverAgentText,
   agentUnconfigured,

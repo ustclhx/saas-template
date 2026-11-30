@@ -48,6 +48,8 @@ export type Skipped = {
   provider: string
   failureKind: string
   failureCode: string
+  /** `param_unsupported` 时的标准参数名（不含取值） */
+  params: string[] | null
 }
 export type Resource = {
   id: string
@@ -147,7 +149,7 @@ export async function mediaSnapshot(workspace: FaultWorkspace, taskId: string) {
         'jobId',a->>'jobId','failureKind',a->'failure'->>'kind','failureCode',a->'failure'->>'code') order by o)
         from jsonb_array_elements(t.provider_attempts) with ordinality as x(a,o)),'[]'::json) as attempts,
       coalesce((select json_agg(json_build_object('modelKey',k->>'modelKey','provider',k->>'provider',
-        'failureKind',k->'failure'->>'kind','failureCode',k->'failure'->>'code') order by o)
+        'failureKind',k->'failure'->>'kind','failureCode',k->'failure'->>'code','params',k->'params') order by o)
         from jsonb_array_elements(coalesce(t.input->'failover'->'skipped','[]'::jsonb)) with ordinality as y(k,o)),'[]'::json) as skipped,
       ${proofSql("(t.input->'acceptanceFaultProof')", true)},
       coalesce((select json_agg(f.id order by f.id) from file f where f.source_task_id=t.id and f.workspace_id=t.workspace_id),'[]'::json) as "fileIds",

@@ -230,10 +230,34 @@ refund 分录。原 media 7.1/7.2 还包含 fal 视频成功产出；本套件�
   需要换服务商时用 `STAGING_FAILOVER_TEXT_PROVIDER` / `STAGING_FAILOVER_TEXT_MODEL` 换成另一家已配置服务商（不能是 deepseek：备用链要求服务商不同）。
 - 管理员空间套餐 `features.models` 含所选场景的主模型 key 或 `*`（备用模型不需要权益）；agent 插件已启用。
 
+### 标准参数切换场景（provider-compatible-media-params 5.1 / 5.2）
+
+主模型为完整 fal FLUX schnell 参考模板（`apps/web/src/features/ai/admin-model-params.ts` 的 `fal-flux-schnell`，带 `x-standard`）
+加 `x-acceptance-fault: fal-rate-limited`，备用为下文的 `acceptance-std-*-image`（Replicate / kie 参考模板）。
+用户按 fal 原生写法提交非默认取值，证明受理时按标准参数换算或跳过。`fal-rate-limited` 注入 429、不调用 fal，因此受理时不强制单张 square，
+接受主 schema 合法的取值，张数上限 2（备用会被真实调用）；其余真实调用 fal 的故障模式仍只接受单张 square。证据只记标准参数名与换算后的取值，不记提示词。
+
+| 场景 ID | 主模型 | 备用 | 提交 | 预期与最小证明 |
+|---|---|---|---|---|
+| `std-aspect-replicate` | `acceptance-fault-std-aspect-replicate` | `acceptance-std-replicate-image` | `image_size=landscape_16_9` | succeeded；尝试 = [fal `rate_limited`, replicate]；`input.failover.candidates` 中 Replicate 候选 `aspect_ratio="16:9"`；按主模型 2 积分结算 |
+| `std-aspect-kie` | `acceptance-fault-std-aspect-kie` | `acceptance-std-kie-image` | 同上 | 同上，kie 候选 `aspect_ratio="16:9"` |
+| `std-param-unsupported` | `acceptance-fault-std-param-unsupported` | `acceptance-std-kie-image` | `num_images=2`（kie Nano Banana 固定 1 张） | failed；只有 fal 一个尝试；`input.failover.skipped` 含 kie `rejected_input` / `param_unsupported`，`params=["num_outputs"]`；预扣全额释放、0 消费 |
+
+5.2 staging 运行（协调者执行；需先部署含本变更的版本）：
+
+```sh
+STAGING_FAULT_SCENARIOS=std-aspect-replicate,std-aspect-kie,std-param-unsupported \
+  pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/fault.config.ts --workers=1 --retries=0
+STAGING_PROVIDER_MEDIA_SCENARIOS=std-image,std-video \
+  pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/provider-media.config.ts --workers=1 --retries=0
+```
+
+管理员空间套餐 `features.models` 需含三个 `acceptance-fault-std-*` 主模型（或 `*`）；普通验收用户套餐需含 `acceptance-std-image` / `acceptance-std-video`。
+
 模型生命周期（协调者 2026-11-29）：只有 `acceptance-fault-*` 与故意指向未配置服务商的 `acceptance-agent-unconfigured` 在 finally 停用；
-`acceptance-replicate-*`、`acceptance-kie-*`（同时是 8.2 真实生成模型）与文本备用长期保持启用。已有同 key 模型只核对、不覆盖。
-切换主模型的 schema 只保留 `prompt`：备用校验要求主模型每个字段都被备用 schema 接受，Replicate 与 kie 的图片字段各不相同，
-其余参数用各服务商默认值。验收故障对 fal 主尝试强制的 `image_size=square`、`num_images=1` 不再带给备用（修复受理时备用被误判 `rejected_input`）。
+`acceptance-replicate-*`、`acceptance-kie-*`、`acceptance-std-*`（同时是 8.2 真实生成模型或其备用）与文本备用长期保持启用。已有同 key 模型只核对、不覆盖。
+原四个媒体切换场景的主模型 schema 只保留 `prompt`，备用为只接受 1:1 的旧验收模型（staging 已有同 key 行，保持不变）；
+标准参数规则（provider-compatible-media-params）下备用不必逐字段照搬主模型，新场景改用完整模板，见上节。验收故障对 fal 主尝试强制的 `image_size=square`、`num_images=1` 不再带给备用（修复受理时备用被误判 `rejected_input`）。
 
 本地离线入口（假 fal / Replicate / kie 上游，真实格式签名回调：fal Ed25519、Replicate Standard Webhooks、kie HMAC）同上：
 
@@ -258,17 +282,19 @@ pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/fault.loc
 | `acceptance-kie-image` | kie / `google/nano-banana` | 1:1（`aspect_ratio`；`image_size` 已废弃）、png | 文档未列单价（[文档](https://docs.kie.ai/market/google/nano-banana.md)） |
 | `acceptance-kie-wan-video` | kie / `wan/2-2-a14b-text-to-video-turbo` | 480p，`aspect_ratio=16:9`、`enable_prompt_expansion=false`、`acceleration=none`（kie 必填，缺失时返回 code 500） | 480p 一段约 40 kie credits（2026-11-30 实测，[文档](https://docs.kie.ai/market/wan/2-2-a14b-text-to-video-turbo.md)）；原 Seedance V1 Lite 在 kie 侧持续 Internal Error，弃用 |
 
-长期主备（协调者 2026-11-29，不改 `acceptance-fal-image` / `acceptance-fal-video`）由同一入口经后台 UI 创建/核对并保持启用，
-在备用模型之后创建，各做一次正常（无故障）真实生成，证明 fal 主模型直接成功、只有一个尝试、受理时冻结的候选为完整备用链：
+长期主备（不改 `acceptance-fal-image` / `acceptance-fal-video`）由同一入口经后台 UI 创建/核对并保持启用。
+provider-compatible-media-params 5.1 起主备都直接取后台参考模板（带 `x-standard` / `fixedDuration`），使用新 key；
+备用先于主模型准备但不单独生成，主模型各做一次正常（无故障）真实生成，证明 fal 主模型直接成功、只有一个尝试、受理时冻结的候选为完整备用链：
 
-| Key | 主模型 | 备用（按顺序） | schema |
+| Key | 主模型（参考模板） | 备用（按顺序，参考模板） | 提交 |
 |---|---|---|---|
-| `acceptance-failover-image` | fal / `fal-ai/flux/schnell`（2 积分） | `acceptance-replicate-image`、`acceptance-kie-image` | 只含 `prompt` |
-| `acceptance-failover-video` | fal / `fal-ai/wan/v2.2-a14b/text-to-video/turbo`（3 积分） | `acceptance-replicate-video`、`acceptance-kie-wan-video` | `prompt` + `resolution=480p`（时长字段各家不同，不列出） |
+| `acceptance-std-image` | fal / `fal-ai/flux/schnell`（`fal-flux-schnell`，2 积分） | `acceptance-std-replicate-image`（`replicate-flux-schnell`）、`acceptance-std-kie-image`（`kie-nano-banana`） | `image_size=square`、1 张 |
+| `acceptance-std-video` | fal / `fal-ai/wan/v2.2-a14b/text-to-video/turbo`（`fal-wan-turbo`，`fixedDuration` 5，3 积分） | `acceptance-std-replicate-video`（`replicate-wan-2.2-fast`，81 帧 = 5 秒）、`acceptance-std-kie-video`（`kie-wan-2.2-turbo`，固定 5 秒） | `480p`、`16:9` |
 
-备用校验要求主模型每个字段都被备用 schema 接受，因此长期主模型只保留三方都接受的字段。
+备用与主模型价格同级（图片 2、视频 3 积分，按次、成功计费）。旧的 `acceptance-failover-image` / `-video`（只含 `prompt` 的简化版）
+不再列入任何套件，staging 上的旧行可由协调者在后台停用；定义保留在 `models.ts` 供核对。
 
-普通用户套餐需包含这六个 key 或 `*`，缺失时脚本给出用户与空间 ID 的准备指引并失败。产出域名不在适配器精确白名单
+普通用户套餐需包含这六个 key（四个备用服务商模型与两个 `acceptance-std-*` 主模型）或 `*`，缺失时脚本给出用户与空间 ID 的准备指引并失败。产出域名不在适配器精确白名单
 （Replicate `replicate.delivery`；kie `tempfile/file/static.aiquickdraw.com`）时任务以 `*_INVALID_RESPONSE` 失败，错误信息只含主机名，
 脚本报告该主机名后停止；白名单不自动放宽，由协调者核对官方文档后决定是否加入精确主机名。
 

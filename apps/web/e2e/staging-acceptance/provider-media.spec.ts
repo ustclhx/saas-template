@@ -9,12 +9,13 @@ import {
   reuseOrSubmit,
   verifyMediaAccounting,
 } from './media-support.ts'
-import { PROVIDER_MEDIA_MODELS } from './models.ts'
+import { PROVIDER_MEDIA_MODELS, PROVIDER_MEDIA_SUPPORT_MODELS } from './models.ts'
 import { evidence, expect, login, query, sqlLiteral, test } from './support.ts'
 
 /*
  * add-media-provider-fallback 8.2：Replicate 与 kie 各一张图一段视频的真实生成（普通验收用户、非故障模型），
- * 以及长期主备 acceptance-failover-image / -video 的正常生成（fal 主模型直接成功、只有一个尝试），
+ * 以及标准参数长期主备 acceptance-std-image / -video 的正常生成（fal 主模型直接成功、只有一个尝试、
+ * 候选为完整备用链；provider-compatible-media-params 5.1 起取代 acceptance-failover-*），
  * 验证回调验签、转存与按快照结算。模型经后台 UI 创建/核对并长期保持启用（同时是切换场景的备用，协调者 2026-11-29）。
  * 只重跑部分模型时设 STAGING_PROVIDER_MEDIA_SCENARIOS（逗号分隔，如 `kie-wan-video`）；未知或重复 ID 直接拒绝。
  */
@@ -77,7 +78,12 @@ test('Provider media: Replicate and kie image/video real generation', async ({ p
     const adminPage = await adminContext.newPage()
     await login(adminPage, 'admin')
     const prepared = []
-    for (const model of models) {
+    // 主模型的备用先于主模型准备（后台备用下拉只列已登记模型），但不单独生成。
+    const fallbackKeys = new Set(
+      models.flatMap((model) => (model.fallbacks ?? []).map((item) => item.modelKey)),
+    )
+    const support = PROVIDER_MEDIA_SUPPORT_MODELS.filter((model) => fallbackKeys.has(model.key))
+    for (const model of [...support, ...models]) {
       const row = await prepareModel(adminPage, model)
       prepared.push({ modelKey: model.key, modelId: row.id })
     }
