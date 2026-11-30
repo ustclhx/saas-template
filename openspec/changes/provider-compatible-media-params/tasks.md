@@ -4,8 +4,8 @@
 
 ## 1. 标准参数与换算
 
-- [ ] 1.1 新增 `packages/ai/src/media/standard.ts`：定义标准参数表（提示词、反向提示词、画面比例、分辨率、时长、张数、种子、参考图）与取值校验；`toStandard` / `fromStandard` 纯函数，覆盖枚举对照表与数值倍数、偏移、取整；单测覆盖每类参数，以及无法表达的取值
-- [ ] 1.2 `parseMediaSchema` 接受字段级 `x-standard` 与根级 `x-media.fixedDuration`，按规格「模型字段声明标准对应」校验：同一标准参数不得对应两个字段、对照表取值合法、未知标准参数拒绝；`@saas/ai/client` 导出解析与换算；`params.test.ts` 覆盖拒绝场景与「未标注的模型不受影响」
+- [x] 1.1 新增 `packages/ai/src/media/standard.ts`：定义标准参数表（提示词、反向提示词、画面比例、分辨率、时长、张数、种子、参考图）与取值校验；`toStandard` / `fromStandard` 纯函数，覆盖枚举对照表与数值倍数、偏移、取整；单测覆盖每类参数，以及无法表达的取值
+- [x] 1.2 `parseMediaSchema` 接受字段级 `x-standard` 与根级 `x-media.fixedDuration`，按规格「模型字段声明标准对应」校验：同一标准参数不得对应两个字段、对照表取值合法、未知标准参数拒绝；`@saas/ai/client` 导出解析与换算；`params.test.ts` 覆盖拒绝场景与「未标注的模型不受影响」
 
 ## 2. 保存时兼容性报告
 
