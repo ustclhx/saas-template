@@ -1,24 +1,23 @@
-import type { MediaParams, MediaProperty, MediaSchema } from './params.ts'
+import type { MediaProperty, MediaSchema } from './params.ts'
 import {
+  type FallbackRoute,
+  fallbackRoutes,
   fixedDurationOf,
-  fromStandard,
-  isNumericStringEnum,
+  mapFallbackMediaParams,
   STANDARD_MEDIA_PARAMS,
   STANDARD_UNITS_PARAM,
   type StandardMapping,
   type StandardMediaParam,
-  type StandardMediaParams,
-  type StandardValue,
   standardFieldOf,
-  standardFields,
   toStandard,
+  withImplicitUnits,
 } from './standard.ts'
 
 /**
  * 媒体备用模型的兼容性报告（provider-compatible-media-params D3，规格「备用模型配置」）。
  * 纯函数，经 @saas/ai/client 供后台实时显示；保存时由 models.ts 调用并在有错误时拒绝。
  *
- * 字段去向（`fallbackRoutes`，受理时换算 `convertFallbackParams` 用同一份规则）：
+ * 字段去向由 standard.ts 的 `fallbackRoutes` 决定，取值能否传递直接调用受理时的换算 `mapFallbackMediaParams`：
  * - 主字段与备用字段对应同一标准参数：按标准参数换算（优先于 paramMap）；
  * - 否则按 paramMap 改名或同名透传原生值，目标字段已被标准换算占用时不透传；
  * - 都不成立时为主模型专属字段，不传给备用（备用用自身默认值）。
@@ -63,85 +62,6 @@ export interface MediaFallbackReport {
   converted: FallbackConversion[]
 }
 
-export type FallbackRoute =
-  | { field: string; via: 'standard'; standard: StandardMediaParam; target: string }
-  | { field: string; via: 'native'; target: string }
-  | { field: string; via: 'dropped' }
-
-const numericField = (field: MediaProperty) =>
-  field.type === 'number' || field.type === 'integer' || isNumericStringEnum(field)
-
-/**
- * 未标注的计量字段按原值视为标准计量（与 standardUnits 的旧口径一致）：
- * 让旧配置与已标注的模型之间也能按标准单位比较。
- */
-export function withImplicitUnits(schema: MediaSchema, kind: MediaKind): MediaSchema {
-  const param = STANDARD_UNITS_PARAM[kind]
-  if (standardFieldOf(schema, param) !== undefined) return schema
-  const name = schema['x-media']?.unitsParam ?? (kind === 'image' ? 'num_images' : 'duration')
-  const field = schema.properties[name]
-  if (!field || field['x-standard'] || !numericField(field)) return schema
-  return {
-    ...schema,
-    properties: { ...schema.properties, [name]: { ...field, 'x-standard': { param } } },
-  }
-}
-
-/** 主模型每个字段传给备用的方式；两份 schema 先补上隐式计量标注。 */
-export function fallbackRoutes(
-  primary: MediaSchema,
-  fallback: MediaSchema,
-  paramMap: Readonly<Record<string, string>> | undefined,
-): FallbackRoute[] {
-  const byStandard = new Map(
-    standardFields(fallback).map(({ name, mapping }) => [mapping.param, name]),
-  )
-  const provided = new Set(standardFields(primary).map(({ mapping }) => mapping.param))
-  if (fixedDurationOf(primary) !== undefined) provided.add('duration')
-  return Object.entries(primary.properties).map(([field, property]): FallbackRoute => {
-    const standard = property['x-standard']?.param
-    const target = standard === undefined ? undefined : byStandard.get(standard)
-    if (standard !== undefined && target !== undefined)
-      return { field, via: 'standard', standard, target }
-    const native = paramMap?.[field] ?? field
-    const targetField = fallback.properties[native]
-    const occupied = targetField?.['x-standard'] && provided.has(targetField['x-standard'].param)
-    return targetField && !occupied
-      ? { field, via: 'native', target: native }
-      : { field, via: 'dropped' }
-  })
-}
-
-/**
- * 受理时把主模型参数换算为备用的原生参数：标准对应的字段经标准参数换算，其余按改名透传，专属字段丢弃。
- * 主模型取值没有标准写法或备用无法表达时返回 `{ ok: false, unsupported }`（只含标准参数名，不含取值；
- * 调用方记为 param_unsupported）。结果仍需用备用 schema 校验。
- */
-export function convertFallbackParams(
-  kind: MediaKind,
-  primarySchema: MediaSchema,
-  fallbackSchema: MediaSchema,
-  paramMap: Readonly<Record<string, string>> | undefined,
-  params: Readonly<Record<string, unknown>>,
-): { ok: true; params: MediaParams } | { ok: false; unsupported: StandardMediaParam[] } {
-  const primary = withImplicitUnits(primarySchema, kind)
-  const fallback = withImplicitUnits(fallbackSchema, kind)
-  const routes = fallbackRoutes(primary, fallback, paramMap)
-  const standardRouted = new Set(routes.flatMap((r) => (r.via === 'standard' ? [r.field] : [])))
-  const { standard, unmapped } = toStandard(primary, params)
-  const unsupported = new Set(
-    unmapped.filter(({ field }) => standardRouted.has(field)).map(({ param }) => param),
-  )
-  const converted = fromStandard(fallback, standard)
-  if (!converted.ok) for (const { param } of converted.unsupported) unsupported.add(param)
-  if (unsupported.size > 0 || !converted.ok) return { ok: false, unsupported: [...unsupported] }
-  const out: MediaParams = { ...converted.params }
-  for (const route of routes)
-    if (route.via === 'native' && Object.hasOwn(params, route.field))
-      out[route.target] = params[route.field] as NativeValue
-  return { ok: true, params: out }
-}
-
 // ---------------------------------------------------------------------------
 // 报告
 // ---------------------------------------------------------------------------
@@ -163,13 +83,11 @@ function nativeToStandard(name: string, field: MediaProperty, value: NativeValue
   return unmapped.length > 0 || param === undefined ? undefined : standard[param]
 }
 
-/** 备用字段能否表达某个标准值（只看该字段本身，与 fromStandard 一致）。 */
-const expressible = (
-  name: string,
-  field: MediaProperty,
-  param: StandardMediaParam,
-  value: StandardValue,
-) => fromStandard(single(name, field), { [param]: value } as StandardMediaParams).ok
+/**
+ * 主模型某字段取某值（undefined 表示不传）时，备用能否收到该标准参数。
+ * 直接调用受理时的换算 mapFallbackMediaParams，保证保存报告与受理口径一致。
+ */
+type Accepts = (field: string, value: NativeValue | undefined, param: StandardMediaParam) => boolean
 
 type Bound = number | undefined
 /** 数值字段在标准单位下的范围（原生 = 标准 × scale + offset，scale > 0 时单调）。 */
@@ -209,13 +127,11 @@ function standardCoverage(
   targetName: string,
   targetField: MediaProperty,
   param: StandardMediaParam,
+  accepts: Accepts,
 ): { values: NativeValue[]; reason?: string; total?: number } | undefined {
   const options = finiteOptions(primaryField)
   if (options) {
-    const values = options.filter((value) => {
-      const standard = nativeToStandard(primaryName, primaryField, value)
-      return standard === undefined || !expressible(targetName, targetField, param, standard)
-    })
+    const values = options.filter((value) => !accepts(primaryName, value, param))
     return values.length > 0 ? { values, total: options.length } : undefined
   }
   const accepted = fallbackStandardOptions(targetName, targetField)
@@ -381,6 +297,7 @@ function checkUnits(
   fallback: MediaSchema,
   routes: readonly FallbackRoute[],
   report: MediaFallbackReport,
+  accepts: Accepts,
 ) {
   const param = STANDARD_UNITS_PARAM[kind]
   const { field: primaryField, domain } = primaryUnitsDomain(primary, kind)
@@ -396,14 +313,21 @@ function checkUnits(
     if ('range' in domain) {
       // 主模型计量为连续范围：只能提示，受理时超出部分跳过该备用
       const field = primary.properties[primaryField as string] as MediaProperty
-      const coverage = standardCoverage(primaryField as string, field, fallbackField, target, param)
+      const coverage = standardCoverage(
+        primaryField as string,
+        field,
+        fallbackField,
+        target,
+        param,
+        accepts,
+      )
       if (coverage)
         report.unsupportedValues.push({ param: errorField, standard: param, ...coverage })
       return
     }
     if (primaryField !== undefined) {
       const field = primary.properties[primaryField] as MediaProperty
-      const coverage = standardCoverage(primaryField, field, fallbackField, target, param)
+      const coverage = standardCoverage(primaryField, field, fallbackField, target, param, accepts)
       if (coverage && coverage.values.length > 0 && coverage.values.length === coverage.total)
         report.errors.push({
           field: errorField,
@@ -419,7 +343,8 @@ function checkUnits(
     }
     // 主模型声明固定时长：备用必须能表达该时长
     const [fixed] = domain.values
-    if (fixed === undefined || !expressible(fallbackField, target, param, fixed))
+    // 不传任何字段时 toStandard 以固定时长作为标准时长，与受理时一致
+    if (fixed === undefined || !accepts('', undefined, param))
       report.errors.push({
         field: 'x-media.fixedDuration',
         reason: `the fallback cannot generate ${fixed} ${unitName(kind)}`,
@@ -474,6 +399,15 @@ export function mediaFallbackReport(
     if (!Object.hasOwn(primary.properties, source))
       report.errors.push({ field: source, reason: 'not a parameter of the primary model' })
   const routes = fallbackRoutes(primary, fallback, paramMap)
+  const accepts: Accepts = (field, value, param) => {
+    const mapped = mapFallbackMediaParams(
+      primary,
+      fallback,
+      value === undefined ? {} : { [field]: value },
+      paramMap,
+    )
+    return mapped.ok || !mapped.unsupported.includes(param)
+  }
   const nativeTargets = new Map<string, string>()
   for (const route of routes) {
     if (route.via !== 'native') continue
@@ -505,7 +439,14 @@ export function mediaFallbackReport(
     const target = fallback.properties[route.target] as MediaProperty
     if (route.via === 'standard') {
       report.converted.push({ param: route.field, target: route.target, standard: route.standard })
-      const coverage = standardCoverage(route.field, field, route.target, target, route.standard)
+      const coverage = standardCoverage(
+        route.field,
+        field,
+        route.target,
+        target,
+        route.standard,
+        accepts,
+      )
       if (coverage)
         report.unsupportedValues.push({
           param: route.field,
@@ -530,7 +471,7 @@ export function mediaFallbackReport(
       })
   }
 
-  checkUnits(kind, primary, fallback, routes, report)
+  checkUnits(kind, primary, fallback, routes, report, accepts)
   if (
     kind === 'video' &&
     unitsField === undefined &&

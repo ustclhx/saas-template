@@ -1,6 +1,7 @@
 import {
   createMediaParamsValidator,
   mapFallbackMediaParams,
+  mediaFallbackReport,
   parseMediaSchema,
   standardFieldOf,
   standardUnits,
@@ -104,7 +105,7 @@ describe('reference template fallbacks', () => {
     const backup = schemaOf(backupId)
     const kind = primary.template.kind as 'image' | 'video'
     const submitted = createMediaParamsValidator(primary.schema, kind).parse(params)
-    const mapped = mapFallbackMediaParams(primary.schema, backup.schema, submitted)
+    const mapped = mapFallbackMediaParams(primary.schema, backup.schema, submitted, undefined, kind)
     if (!mapped.ok) return mapped
     const native = createMediaParamsValidator(backup.schema, kind).parse(mapped.params)
     expect(standardUnits(backup.schema, kind, native)).toBeLessThanOrEqual(
@@ -112,6 +113,24 @@ describe('reference template fallbacks', () => {
     )
     return { ok: true as const, params: native }
   }
+
+  // 2.x：参考模板之间的保存时兼容性报告没有硬错误（只允许取值提示与专属字段）。
+  // kie Nano Banana（固定 1 张，主模型 1–4 张）与 kie Wan turbo（无时长声明，主模型固定 5 秒）
+  // 按规格「计量无法对应」是硬错误，待协调者决定口径后补上（见 PR #539 说明）。
+  it.each([
+    ['fal-flux-schnell', 'replicate-flux-schnell'],
+    ['fal-wan-turbo', 'replicate-wan-2.2-fast'],
+  ])('compatibility report %s → %s has no hard errors', (primaryId, backupId) => {
+    const primary = schemaOf(primaryId)
+    const kind = primary.template.kind as 'image' | 'video'
+    const report = mediaFallbackReport(
+      { kind, schema: primary.schema, pricing: { mode: 'per_call', credits: 1 } },
+      schemaOf(backupId).schema,
+      undefined,
+    )
+    expect(report.errors).toEqual([])
+    expect(report.converted.map(({ standard }) => standard)).toContain('prompt')
+  })
 
   it('every media template declares its prompt and carries a dated official source', () => {
     for (const template of PARAMS_SCHEMA_TEMPLATES.filter(({ kind }) => kind !== 'text')) {

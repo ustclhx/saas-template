@@ -160,7 +160,7 @@ function fallbackRequest(
     if (!(error instanceof AppError)) throw error
     return { ok: false, params: [] }
   }
-  const mapped = mapFallbackMediaParams(primarySchema, schema, params, candidate.paramMap)
+  const mapped = mapFallbackMediaParams(primarySchema, schema, params, candidate.paramMap, kind)
   if (!mapped.ok) return { ok: false, params: mapped.unsupported }
   try {
     return {

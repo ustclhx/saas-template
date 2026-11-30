@@ -3,8 +3,9 @@ import { DEFAULT_FREE_FEATURES, type Entitlements, UPGRADE_REQUIRED } from '@saa
 import { AppError } from '@saas/shared'
 import { describe, expect, it } from 'vitest'
 import type { ModelFallback } from './failover/fallbacks.ts'
-import { convertFallbackParams, mediaFallbackReport } from './media/fallback-report.ts'
+import { mediaFallbackReport } from './media/fallback-report.ts'
 import { parseMediaSchema } from './media/params.ts'
+import { mapFallbackMediaParams } from './media/standard.ts'
 import {
   assertModelFallbacks,
   type FallbackModelRef,
@@ -558,18 +559,27 @@ describe('标准参数兼容性报告', () => {
     const primary = parseMediaSchema(falFlux.paramsSchema)
     const fallback = parseMediaSchema(replicateFlux.paramsSchema)
     expect(
-      convertFallbackParams('image', primary, fallback, undefined, {
-        prompt: 'a cat',
-        image_size: 'landscape_16_9',
-        num_images: 2,
-        enable_safety_checker: false,
-      }),
+      mapFallbackMediaParams(
+        primary,
+        fallback,
+        {
+          prompt: 'a cat',
+          image_size: 'landscape_16_9',
+          num_images: 2,
+          enable_safety_checker: false,
+        },
+        undefined,
+        'image',
+      ),
     ).toEqual({ ok: true, params: { prompt: 'a cat', aspect_ratio: '16:9', num_outputs: 2 } })
     expect(
-      convertFallbackParams('image', primary, fallback, undefined, {
-        prompt: 'a cat',
-        image_size: 'square_hd',
-      }),
+      mapFallbackMediaParams(
+        primary,
+        fallback,
+        { prompt: 'a cat', image_size: 'square_hd' },
+        undefined,
+        'image',
+      ),
     ).toEqual({ ok: false, unsupported: ['aspect_ratio'] })
   })
 
@@ -659,12 +669,12 @@ describe('标准参数兼容性报告', () => {
     )
     expect(report?.errors).toEqual([])
     expect(
-      convertFallbackParams(
-        'video',
+      mapFallbackMediaParams(
         parseMediaSchema(primary.paramsSchema),
         parseMediaSchema(frames.paramsSchema),
-        undefined,
         { prompt: 'waves' },
+        undefined,
+        'video',
       ),
     ).toEqual({ ok: true, params: { prompt: 'waves', num_frames: 81 } })
     // 备用表达不了固定时长时拒绝

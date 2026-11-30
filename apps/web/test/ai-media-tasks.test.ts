@@ -1467,14 +1467,15 @@ describe.skipIf(!templateConfig.plugins.media)('media provider failover', () => 
     expect(await getCreditBalance(db, who.workspaceId)).toMatchObject({ available: 97, held: 3 })
   })
 
-  it('备用按自身计量默认值会超过主模型数量时跳过（param_unsupported），主模型照常受理', async () => {
+  it('备用的计量字段表达不了主模型数量时跳过（param_unsupported），主模型照常受理', async () => {
     const who = await account('failover-units')
+    // 未标注的计量字段（unitsParam）按标准张数对应：主模型 1 张换算到 count，备用至少 2 张，无法表达。
     const { primary, backup } = await chain({
       type: 'object',
       required: ['text'],
       properties: {
         text: { type: 'string', minLength: 1 },
-        count: { type: 'integer', minimum: 1, maximum: 4, default: 4 },
+        count: { type: 'integer', minimum: 2, maximum: 4, default: 4 },
         num_images: { type: 'integer', minimum: 1, maximum: 4 },
       },
       'x-media': { unitsParam: 'count' },

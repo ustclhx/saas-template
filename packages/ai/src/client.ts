@@ -3,16 +3,12 @@
 
 export { MAX_MODEL_FALLBACKS, type ModelFallback } from './failover/fallbacks.ts'
 export {
-  convertFallbackParams,
   type FallbackConversion,
   type FallbackReportError,
   type FallbackReportPrimary,
-  type FallbackRoute,
   type FallbackUnsupportedValues,
-  fallbackRoutes,
   type MediaFallbackReport,
   mediaFallbackReport,
-  withImplicitUnits,
 } from './media/fallback-report.ts'
 export {
   createMediaParamsValidator,
@@ -23,6 +19,8 @@ export {
   parseMediaSchema,
 } from './media/params.ts'
 export {
+  type FallbackRoute,
+  fallbackRoutes,
   fixedDurationOf,
   fromStandard,
   isStandardMediaParam,
@@ -42,6 +40,7 @@ export {
   toStandard,
   type UnmappedValue,
   type UnsupportedValue,
+  withImplicitUnits,
 } from './media/standard.ts'
 export {
   type CreditsEstimateInput,
