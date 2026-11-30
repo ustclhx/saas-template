@@ -167,13 +167,15 @@ export const kieImage: FailoverModelDefinition = {
 
 /**
  * 文本故障主模型固定为 deepseek，备用须是另一家已配置的服务商（备用链要求服务商互不相同）。
- * 默认 OpenRouter（staging 配有 OPENROUTER_API_KEY，direct 直连，使用者 2026-11-30）；可用环境变量换成其他已配置服务商与模型。
+ * 默认 OpenRouter 上的 Mistral Small 3.2（staging 配有 OPENROUTER_API_KEY，direct 直连，使用者 2026-11-30）。
+ * OpenAI / Google 模型会按出口地区返回 403 Terms Of Service，不作默认；可用环境变量换成其他已配置服务商与模型。
  */
 export const failoverText: FailoverModelDefinition = {
   key: 'acceptance-failover-text',
   kind: 'text',
   provider: process.env.STAGING_FAILOVER_TEXT_PROVIDER || 'openrouter',
-  providerModelId: process.env.STAGING_FAILOVER_TEXT_MODEL || 'google/gemini-2.5-flash-lite',
+  providerModelId:
+    process.env.STAGING_FAILOVER_TEXT_MODEL || 'mistralai/mistral-small-3.2-24b-instruct',
   pricing: { mode: 'token', inputPer1k: 1, outputPer1k: 2, minCharge: 1 },
   sort: -988,
   params: {},
