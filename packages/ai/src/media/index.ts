@@ -1,3 +1,4 @@
+export * from './catalog.ts'
 export * from './enabled.ts'
 export * from './failover.ts'
 export * from './fal.ts'

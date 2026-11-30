@@ -1,7 +1,7 @@
 import { UiRoot } from '@saas/ui'
 import { fontPreloads } from '@saas/ui/fonts'
 import { HeadContent, Scripts } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect } from 'react'
 import { preload } from 'react-dom'
 import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
@@ -38,6 +38,11 @@ export function RootDocument({
   for (const font of projectFontPreloads(fontPreloads)) {
     preload(font.href, { as: 'font', type: font.type, crossOrigin: 'anonymous' })
   }
+  // 水合完成标记：根组件的 effect 在整棵树水合提交后运行。e2e 的 hydrated() 等它再断言水合后才出现的
+  // 状态（dev 服务器在 CI 上水合需 4–6 秒，超过默认 5 秒断言超时，#391）；样式与业务不读取它
+  useEffect(() => {
+    document.documentElement.dataset.hydrated = ''
+  }, [])
   const locale = getLocale()
   return (
     // lang 与 dir 跟随页面语言（multilingual-seo 决策 5）；dir 写在扩展属性之前，项目扩展

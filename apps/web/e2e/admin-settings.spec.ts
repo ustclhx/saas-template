@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('runtime settings are hidden from non-admins', async ({ page }) => {
@@ -15,6 +15,9 @@ test('admin saves runtime settings, audits changes and displays a plain text ann
   const email = `admin-settings-${randomUUID()}@example.com`
   const announcement = `Maintenance ${randomUUID()} <b>plain text</b>`
   let original: { signup: boolean; announcement: string; blacklist: string } | undefined
+  // 被改动的设置行；用例中途失败（含超时）时按原行直接写回数据库，避免关闭注册污染后续所有注册场景
+  const keys = ['auth.signupEnabled', 'site.announcement', 'billing.signupBonusDomainBlacklist']
+  const originalRows = await sql`select key,value from setting where key in ${sql(keys)}`
   try {
     await simulateClientIp(page)
     await stubTurnstile(page)
@@ -24,6 +27,7 @@ test('admin saves runtime settings, audits changes and displays a plain text ann
     await sql`update "user" set role='admin' where id=${account.id}`
     await grantStepUp(sql, account.id)
     await page.goto('/admin/settings')
+    await hydrated(page)
     await expect(page.getByRole('heading', { name: 'Runtime settings' })).toBeVisible()
     const form = page.getByRole('form', { name: 'Runtime settings' })
     original = {
@@ -59,9 +63,14 @@ test('admin saves runtime settings, audits changes and displays a plain text ann
     await expect(banner).toHaveText(announcement)
     await expect(banner.locator('b')).toHaveCount(0)
   } finally {
-    // 从同一后台入口恢复设置，同时失效 KV，避免污染后续认证场景。
+    await sql`delete from setting where key in ${sql(keys)}`
+    for (const row of originalRows)
+      await sql`insert into setting (id,key,value) values (${randomUUID()},${row.key},${sql.json(row.value)})`
+    // 再从同一后台入口保存一次，同时失效 KV，避免缓存中的旧值污染后续认证场景；
+    // 这一步失败时数据库已恢复，KV 最多 60 秒后过期。
     if (original) {
       await page.goto('/admin/settings')
+      await hydrated(page)
       const form = page.getByRole('form', { name: 'Runtime settings' })
       await form
         .getByRole('checkbox', { name: 'Registration enabled', exact: true })

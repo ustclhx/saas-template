@@ -56,6 +56,8 @@ async function banForm(page: Page, reason: string, button: string) {
 }
 
 test('用户封禁后旧会话结账立即被拒绝，解封与自封禁约束可用', async ({ page, browser }) => {
+  // CI（Nightly 11-28～11-30）实测 24.6–27.7 秒，已用掉默认 30 秒预算的 80% 以上（#391）
+  test.slow()
   const admin = await makeAdmin(page)
   const context = await browser.newContext()
   const targetPage = await context.newPage()
@@ -110,6 +112,8 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
   page,
   browser,
 }) => {
+  // CI（Nightly 11-28～11-30）实测 26.4–28.5 秒，已用掉默认 30 秒预算的 85% 以上（#391）
+  test.slow()
   const admin = await makeAdmin(page)
   const context = await browser.newContext()
   const targetPage = await context.newPage()

@@ -1,50 +1,35 @@
+import type { MediaProviderId } from '@saas/config'
 import { AppError } from '@saas/shared'
+import {
+  type MediaProviderCatalogEntry,
+  type MediaProviderEnv,
+  mediaProviderCatalog,
+} from './catalog.ts'
 import { createFalMediaProvider } from './fal.ts'
 import { createKieMediaProvider, isKieUnifiedModel, KIE_OUTPUT_HOSTS } from './kie.ts'
 import type { TaskMediaProvider } from './provider.ts'
 import { createReplicateMediaProvider, REPLICATE_OUTPUT_HOSTS } from './replicate.ts'
-import { createWorkersAiMediaProvider, type WorkersAiBinding } from './workers-ai.ts'
+import { createWorkersAiMediaProvider } from './workers-ai.ts'
 
-export interface MediaProviderEnv {
-  readonly FAL_KEY?: string
-  readonly AI?: WorkersAiBinding
-  readonly MEDIA_WEBHOOK_SECRET?: string
-  readonly KIE_API_KEY?: string
-  /** kie 设置页的 webhookHmacKey，用于回调验签。 */
-  readonly KIE_WEBHOOK_SECRET?: string
-  readonly REPLICATE_API_TOKEN?: string
-  readonly REPLICATE_WEBHOOK_SECRET?: string
-}
-
-export interface MediaProviderDefinition {
-  readonly id: string
-  readonly synchronous: boolean
-  readonly supportedKinds: readonly ('image' | 'video')[]
+// 在目录（catalog.ts）的 ID、类型与配置判断之上补充输出主机与适配器；核心 web 不引用本模块。
+export interface MediaProviderDefinition extends MediaProviderCatalogEntry {
   readonly outputHosts: readonly string[]
-  isConfigured(env: MediaProviderEnv): boolean
   create(env: MediaProviderEnv, options: { modelId: string }): TaskMediaProvider
 }
 
-export const mediaProviderDefinitions: readonly MediaProviderDefinition[] = [
-  {
-    id: 'fal',
-    synchronous: false,
-    supportedKinds: ['image', 'video'],
+type MediaProviderImplementation = Pick<MediaProviderDefinition, 'outputHosts' | 'create'>
+
+const implementations: Record<MediaProviderId, MediaProviderImplementation> = {
+  fal: {
     // fal 官方 API 示例与现有夹具的主机；只允许精确主机名。
     outputHosts: ['fal.media', 'v3.fal.media', 'v3b.fal.media'],
-    isConfigured: (env) => Boolean(env.FAL_KEY),
     create(env, { modelId }) {
       if (!env.FAL_KEY) throw unavailable()
       return createFalMediaProvider({ apiKey: env.FAL_KEY, modelId, fetch: globalThis.fetch })
     },
   },
-  {
-    id: 'replicate',
-    synchronous: false,
-    supportedKinds: ['image', 'video'],
+  replicate: {
     outputHosts: REPLICATE_OUTPUT_HOSTS,
-    // 回调必须验签，缺少 webhook 密钥时不能安全接收结果，两者都有才算已配置。
-    isConfigured: (env) => Boolean(env.REPLICATE_API_TOKEN && env.REPLICATE_WEBHOOK_SECRET),
     create(env, { modelId }) {
       if (!env.REPLICATE_API_TOKEN || !env.REPLICATE_WEBHOOK_SECRET) throw unavailable()
       return createReplicateMediaProvider({
@@ -55,25 +40,15 @@ export const mediaProviderDefinitions: readonly MediaProviderDefinition[] = [
       })
     },
   },
-  {
-    id: 'workers-ai',
-    synchronous: true,
-    supportedKinds: ['image'],
+  'workers-ai': {
     outputHosts: [],
-    isConfigured: (env) => Boolean(env.AI),
     create(env, { modelId }) {
       if (!env.AI) throw unavailable()
       return createWorkersAiMediaProvider({ binding: env.AI, modelId })
     },
   },
-  {
-    // 默认不在 template.config.ts 启用；条款风险与建议用途见 docs/06-ai.md。
-    id: 'kie',
-    synchronous: false,
-    supportedKinds: ['image', 'video'],
+  kie: {
     outputHosts: KIE_OUTPUT_HOSTS,
-    // 回调验签密钥缺失时无法区分伪造回调，与 API key 一起视为必需。
-    isConfigured: (env) => Boolean(env.KIE_API_KEY && env.KIE_WEBHOOK_SECRET),
     create(env, { modelId }) {
       if (!env.KIE_API_KEY || !env.KIE_WEBHOOK_SECRET) throw unavailable()
       if (!isKieUnifiedModel(modelId))
@@ -86,7 +61,11 @@ export const mediaProviderDefinitions: readonly MediaProviderDefinition[] = [
       })
     },
   },
-]
+}
+
+// 纯标注：未被引用时打包器可整体移除本模块（关闭 media 插件的项目不含适配器）
+export const mediaProviderDefinitions: readonly MediaProviderDefinition[] =
+  /* @__PURE__ */ mediaProviderCatalog.map((entry) => ({ ...entry, ...implementations[entry.id] }))
 
 function unavailable() {
   return new AppError('AI_PROVIDER_NOT_CONFIGURED', 'Media provider is not configured', {

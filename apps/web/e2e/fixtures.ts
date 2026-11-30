@@ -7,6 +7,15 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { loadEnv } from 'vite'
 
+/**
+ * 等待客户端水合完成：根布局的 effect 在整棵树水合后给 <html> 写入 data-hydrated（root-document.tsx）。
+ * 角标、按钮可用状态、对话记录等只在水合后出现；CI 的 dev 服务器水合需 4–6 秒，超过默认 5 秒的
+ * 断言超时（#391）。goto / reload 后、断言这类状态前调用。
+ */
+export async function hydrated(page: Page) {
+  await expect(page.locator('html[data-hydrated]')).toBeAttached({ timeout: 30_000 })
+}
+
 export const PASSWORD = 'correct-horse-battery'
 export const APP_URL = /\/app\/u-[a-z0-9]+\/?$/
 const env = loadEnv('worktree', new URL('../../../', import.meta.url).pathname, '')

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
-import { fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('billing administration hides data from unauthenticated visitors', async ({ page }) => {
@@ -65,6 +65,7 @@ test('fresh platform admin can list and reject without payment credentials', asy
       await db.$client.end()
     }
     await page.goto('/admin/billing/refunds')
+    await hydrated(page)
     const card = page.getByRole('article', { name: `Refund ${id}` })
     await expect(card).toContainText('Requested: $5.00')
     await expect(card).toContainText('Original credits: 100 · Remaining credits: 60')
