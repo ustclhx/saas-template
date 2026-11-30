@@ -47,7 +47,7 @@
 - [x] 8.1 使用者确认后写入 `REPLICATE_API_TOKEN`、`REPLICATE_WEBHOOK_SECRET`、`KIE_API_KEY`、`KIE_WEBHOOK_SECRET`（web 与 jobs），经运行时设置 `ai.mediaProviders` 启用 replicate 与 kie，登记首批主备模型对（依赖 9.1）
 - [x] 8.2 真实生成：Replicate 与 kie 各一张图、一段视频，验证回调验签、转存与结算；证据写入 `EVIDENCE_DIR`
 - [x] 8.3 按 D11 运行切换场景（依赖 9.3、9.4）：fal 限流切到 Replicate 与 kie、作业失败切换与旧回调忽略、备用全部不可用退款、文本 `chat-before-stream` 切换、agent 主模型指向未配置服务商触发 `unavailable` 切换；二级切换（fal → Replicate → kie）staging 暂不验；证据写入 `EVIDENCE_DIR`
-- [ ] 8.4 升级说明 `docs/upgrades/<版本>.md`（非破坏、新 secrets、默认关闭）并按发版流程打 tag
+- [x] 8.4 升级说明 `docs/upgrades/<版本>.md`（非破坏、新 secrets、默认关闭）并按发版流程打 tag
 
 ## 9. 运行时启用列表与无人值守验收（使用者 2026-11-29 追加）
 
