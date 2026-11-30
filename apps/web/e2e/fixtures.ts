@@ -21,6 +21,8 @@ export const APP_URL = /\/app\/u-[a-z0-9]+\/?$/
 const env = loadEnv('worktree', new URL('../../../', import.meta.url).pathname, '')
 const require = createRequire(new URL('../../../packages/db/package.json', import.meta.url))
 // Never fall back to a shared checkout database.
+// jsonb 参数用 sql.json(x)：裸 postgres.js 客户端会把 JSON.stringify(x)::jsonb 再编码一次，存成 JSON 字符串。
+// drizzle()/createDb() 会把所传客户端的 json 序列化改成直通，之后 sql.json 报错；需要 drizzle 时另开一个客户端。
 export function fixtureDb() {
   if (!env.DATABASE_URL || !new URL(env.DATABASE_URL).pathname.startsWith('/saas_wt_'))
     throw new Error('E2E fixtures require an isolated worktree DATABASE_URL')
@@ -38,9 +40,9 @@ export async function seedWorkspaceSeats(slug: string) {
     if (!workspace) throw new Error('Workspace fixture is missing')
     const planId = newId()
     const priceId = newId()
-    const features = JSON.stringify({ ...DEFAULT_FREE_FEATURES, maxSeats: 5 })
     await sql`insert into plan (id,key,name,type,credits,features,sort,active)
-      values (${planId},${`e2e-seats-${planId}`},'E2E seats','subscription',0,${features}::jsonb,1000,false)`
+      values (${planId},${`e2e-seats-${planId}`},'E2E seats','subscription',0,
+        ${sql.json({ ...DEFAULT_FREE_FEATURES, maxSeats: 5 })},1000,false)`
     await sql`insert into plan_price (id,plan_id,provider,provider_price_id,interval,amount,currency,active)
       values (${priceId},${planId},'stripe',${`e2e:${priceId}`},'month',0,'usd',false)`
     // A canceled subscription still carries its paid period; deletion needs no remote call.

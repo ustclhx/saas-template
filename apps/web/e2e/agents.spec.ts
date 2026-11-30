@@ -60,7 +60,8 @@ test('agents run tools, wait for approval, stop and reconnect with real local st
 }) => {
   test.setTimeout(240_000)
   const sql = fixtureDb()
-  const db = drizzle(sql) as Database
+  // 另开客户端给 drizzle，sql 保持裸客户端，modelFixture 的 sql.json 才有效（见 fixtureDb）
+  const db = drizzle(fixtureDb()) as Database
   const evidence = resolve(
     process.env.EVIDENCE_DIR ??
       fileURLToPath(new URL('../../../test-results/evidence', import.meta.url)),
@@ -255,7 +256,7 @@ test('agents run tools, wait for approval, stop and reconnect with real local st
     try {
       await fixture.disable()
     } finally {
-      await sql.end()
+      await Promise.all([sql.end(), db.$client.end()])
     }
   }
 })

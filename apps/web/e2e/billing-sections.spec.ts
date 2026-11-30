@@ -19,11 +19,11 @@ test('账单页三分区按数据来源渲染，窄屏无横向滚动', async ({
   const suffix = randomUUID()
   const subPlan = randomUUID()
   const packPlan = randomUUID()
-  const features = JSON.stringify(DEFAULT_FREE_FEATURES)
+  const features = sql.json({ ...DEFAULT_FREE_FEATURES })
   try {
     await sql`insert into plan (id, key, name, type, credits, credit_expiry_days, features, active)
-      values (${subPlan}, ${`e2e-sub-${suffix}`}, 'Sections Pro', 'subscription', 1000, null, ${features}::jsonb, true),
-             (${packPlan}, ${`e2e-pack-${suffix}`}, 'Sections Pack', 'credit_pack', 500, null, ${features}::jsonb, true)`
+      values (${subPlan}, ${`e2e-sub-${suffix}`}, 'Sections Pro', 'subscription', 1000, null, ${features}, true),
+             (${packPlan}, ${`e2e-pack-${suffix}`}, 'Sections Pack', 'credit_pack', 500, null, ${features}, true)`
     await sql`insert into plan_price (id, plan_id, provider, provider_price_id, interval, amount, currency, active)
       values (${randomUUID()}, ${subPlan}, 'stripe', ${`e2e-sub-${suffix}`}, 'month', 1900, 'usd', true),
              (${randomUUID()}, ${packPlan}, 'stripe', ${`e2e-pack-${suffix}`}, null, 500, 'usd', true)`
