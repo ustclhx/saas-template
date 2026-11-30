@@ -457,16 +457,31 @@ describe('计量字段', () => {
     ])
   })
 
-  it('主模型有多张、备用没有计量字段时拒绝', () => {
+  it('备用没有计量字段（固定 1 张）：主模型 1–4 张时部分对应只提示，至少 2 张时拒绝', () => {
     const fallback = {
       ...seedreamReplicate,
       paramsSchema: mediaSchema({
         aspect_ratio: { type: 'string', enum: ['1:1', '16:9', '9:16'] },
       }),
     }
+    const [report] = assertModelFallbacks(
+      seedreamFal,
+      [{ modelKey: fallback.key }],
+      models(fallback),
+    )
+    expect(report?.errors).toEqual([])
+    expect(report?.unsupportedValues).toContainEqual({
+      param: 'num_images',
+      standard: 'num_outputs',
+      values: [2, 3, 4],
+    })
+    const atLeastTwo = {
+      ...seedreamFal,
+      paramsSchema: mediaSchema({ num_images: { type: 'integer', minimum: 2, maximum: 4 } }),
+    }
     expectFallbackError(
-      () => assertModelFallbacks(seedreamFal, [{ modelKey: fallback.key }], models(fallback)),
-      /num_images.*images cannot be matched/,
+      () => assertModelFallbacks(atLeastTwo, [{ modelKey: fallback.key }], models(fallback)),
+      /num_images.*images cannot be matched.*2, 3, 4/,
       'num_images',
     )
   })
@@ -635,11 +650,11 @@ describe('标准参数兼容性报告', () => {
     },
   })
 
-  it('计量无法对应：主模型可选 5 / 10 秒，备用固定 5 秒时拒绝并指出时长', () => {
-    const fixed = video('wan-fal-fixed', 'fal', {}, { 'x-media': { fixedDuration: 5 } })
+  it('计量无法对应：主模型可选 5 / 10 秒，备用固定 3 秒时拒绝并指出时长', () => {
+    const fixed = video('wan-fal-fixed', 'fal', {}, { 'x-media': { fixedDuration: 3 } })
     expectFallbackError(
       () => assertModelFallbacks(kieSeconds, [{ modelKey: fixed.key }], models(fixed)),
-      /duration.*seconds cannot be matched/,
+      /duration.*seconds cannot be matched.*5, 10/,
       'duration',
     )
     // 备用完全没有时长字段（固定 1 秒口径）同样拒绝
@@ -649,6 +664,15 @@ describe('标准参数兼容性报告', () => {
       /seconds cannot be matched/,
       'duration',
     )
+  })
+
+  it('计量部分对应：主模型可选 5 / 10 秒，备用固定 5 秒时保存成功并列出 10 秒', () => {
+    const fixed = video('wan-fal-five', 'fal', {}, { 'x-media': { fixedDuration: 5 } })
+    const [report] = assertModelFallbacks(kieSeconds, [{ modelKey: fixed.key }], models(fixed))
+    expect(report?.errors).toEqual([])
+    expect(report?.unsupportedValues).toEqual([
+      { param: 'duration', standard: 'duration', values: [10] },
+    ])
   })
 
   it('固定时长的主模型：备用帧数字段按标准时长换算，可表达 5 秒即通过', () => {
@@ -688,7 +712,7 @@ describe('标准参数兼容性报告', () => {
     })
     expectFallbackError(
       () => assertModelFallbacks(primary, [{ modelKey: short.key }], models(short)),
-      /cannot generate 5 seconds/,
+      /cannot generate exactly 5 seconds/,
       'x-media.fixedDuration',
     )
     // 按秒计费需要真实的时长字段

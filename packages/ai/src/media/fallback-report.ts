@@ -9,6 +9,7 @@ import {
   type StandardMapping,
   type StandardMediaParam,
   standardFieldOf,
+  standardUnits,
   toStandard,
   withImplicitUnits,
 } from './standard.ts'
@@ -251,124 +252,82 @@ function nativeIncompatibility(
   return undefined
 }
 
-/** 主模型可能的计量（标准单位）：有限取值、范围，或没有计量字段时的固定值。 */
-type UnitsDomain = { values: number[] } | { range: { min: Bound; max: Bound } }
+/** 整数计量字段在此范围内逐个枚举（张数等），更大的范围按区间提示。 */
+const MAX_ENUMERATED_UNITS = 200
 
-function primaryUnitsDomain(
-  schema: MediaSchema,
-  kind: MediaKind,
-): { field?: string | undefined; domain: UnitsDomain } {
-  const param = STANDARD_UNITS_PARAM[kind]
-  const name = standardFieldOf(schema, param)
-  const field = name === undefined ? undefined : schema.properties[name]
-  if (name !== undefined && field?.['x-standard']) {
-    const options = finiteOptions(field)
-    if (!options)
-      return { field: name, domain: { range: standardRange(field, field['x-standard']) } }
-    const values = options.flatMap((value) => {
-      const standard = nativeToStandard(name, field, value)
-      return typeof standard === 'number' ? [standard] : []
-    })
-    return { field: name, domain: { values } }
-  }
-  const fixed = kind === 'video' ? fixedDurationOf(schema) : undefined
-  // 没有计量字段时按 1 计量（与 unitsLimit 的旧口径一致）
-  return { domain: { values: [fixed ?? 1] } }
-}
-
-/** 备用不接受计量输入时实际生成的计量（标准单位）：字段默认值、固定时长或 1。 */
-function fallbackDefaultUnits(schema: MediaSchema, kind: MediaKind): number | undefined {
-  const param = STANDARD_UNITS_PARAM[kind]
-  const name = standardFieldOf(schema, param)
-  if (name !== undefined) {
-    const field = schema.properties[name]
-    if (field?.default === undefined) return 1
-    const standard = nativeToStandard(name, field, field.default as NativeValue)
-    return typeof standard === 'number' ? standard : undefined
-  }
-  return (kind === 'video' ? fixedDurationOf(schema) : undefined) ?? 1
+/** 主模型计量字段可逐个检查的原生取值：枚举、布尔，或有上下界的小范围整数。 */
+function enumerableUnits(field: MediaProperty): NativeValue[] | undefined {
+  const options = finiteOptions(field)
+  if (options) return options
+  if (field.type !== 'integer') return undefined
+  const min = field.exclusiveMinimum !== undefined ? field.exclusiveMinimum + 1 : field.minimum
+  const max = field.exclusiveMaximum !== undefined ? field.exclusiveMaximum - 1 : field.maximum
+  if (min === undefined || max === undefined || max < min) return undefined
+  const from = Math.ceil(min)
+  const to = Math.floor(max)
+  if (to - from + 1 > MAX_ENUMERATED_UNITS) return undefined
+  return Array.from({ length: to - from + 1 }, (_, i) => from + i)
 }
 
 const unitName = (kind: MediaKind) => (kind === 'image' ? 'images' : 'seconds')
 
+/**
+ * 计量（D4）：逐个检查主模型可选的计量取值，按受理时的同一换算得到备用实际生成的计量（标准单位），
+ * 与主模型计量相等才算对应。全部取值都不能对应时为硬错误；部分对应时列出无法对应的张数 / 秒数，
+ * 用户选这些取值时受理跳过该备用（param_unsupported）。
+ */
 function checkUnits(
   kind: MediaKind,
   primary: MediaSchema,
   fallback: MediaSchema,
   routes: readonly FallbackRoute[],
+  paramMap: Readonly<Record<string, string>> | undefined,
   report: MediaFallbackReport,
-  accepts: Accepts,
 ) {
   const param = STANDARD_UNITS_PARAM[kind]
-  const { field: primaryField, domain } = primaryUnitsDomain(primary, kind)
-  const errorField = primaryField ?? param
-  const fallbackField = standardFieldOf(fallback, param)
-  const routed =
-    fallbackField !== undefined &&
-    (primaryField !== undefined || (kind === 'video' && fixedDurationOf(primary) !== undefined))
-  if (routed) {
-    const target = fallback.properties[fallbackField] as MediaProperty
-    if (primaryField !== undefined)
-      report.converted.push({ param: primaryField, target: fallbackField, standard: param })
-    if ('range' in domain) {
-      // 主模型计量为连续范围：只能提示，受理时超出部分跳过该备用
-      const field = primary.properties[primaryField as string] as MediaProperty
-      const coverage = standardCoverage(
-        primaryField as string,
-        field,
-        fallbackField,
-        target,
-        param,
-        accepts,
-      )
-      if (coverage)
-        report.unsupportedValues.push({ param: errorField, standard: param, ...coverage })
-      return
-    }
-    if (primaryField !== undefined) {
-      const field = primary.properties[primaryField] as MediaProperty
-      const coverage = standardCoverage(primaryField, field, fallbackField, target, param, accepts)
-      if (coverage && coverage.values.length > 0 && coverage.values.length === coverage.total)
-        report.errors.push({
-          field: errorField,
-          reason: `${unitName(kind)} cannot be matched: the fallback accepts none of the primary values`,
-        })
-      else if (coverage)
-        report.unsupportedValues.push({
-          param: errorField,
-          standard: param,
-          values: coverage.values,
-        })
-      return
-    }
-    // 主模型声明固定时长：备用必须能表达该时长
-    const [fixed] = domain.values
-    // 不传任何字段时 toStandard 以固定时长作为标准时长，与受理时一致
-    if (fixed === undefined || !accepts('', undefined, param))
-      report.errors.push({
-        field: 'x-media.fixedDuration',
-        reason: `the fallback cannot generate ${fixed} ${unitName(kind)}`,
-      })
-    return
-  }
-  // 备用拿不到主模型的计量：按自身默认值生成，必须与主模型每个可能的计量相同
-  const generated = fallbackDefaultUnits(fallback, kind)
-  const matches =
-    'values' in domain &&
-    domain.values.length > 0 &&
-    domain.values.every((value) => value === generated)
-  if (!matches) {
-    const possible =
-      'values' in domain ? domain.values.map(String).join(', ') : rangeText(domain.range)
-    report.errors.push({
-      field: errorField,
-      reason: `${unitName(kind)} cannot be matched: the fallback always generates ${generated ?? 'an unknown number of'} ${unitName(kind)} while the primary may request ${possible}`,
+  const primaryField = standardFieldOf(primary, param)
+  const route = routes.find((item) => item.field === primaryField)
+  if (route?.via === 'standard')
+    report.converted.push({ param: route.field, target: route.target, standard: param })
+  const field = primaryField === undefined ? undefined : primary.properties[primaryField]
+  const label = primaryField ?? param
+  const options = field ? enumerableUnits(field) : [undefined]
+  if (!options) {
+    // 连续范围无法逐个检查：只提示，受理时计量不相等的请求跳过该备用
+    report.unsupportedValues.push({
+      param: label,
+      standard: param,
+      values: [],
+      reason: `only ${unitName(kind)} the fallback generates exactly are used`,
     })
     return
   }
-  // 计量一致时主模型的计量字段可以不传
-  const dropped = routes.find((route) => route.field === primaryField && route.via === 'dropped')
-  if (dropped) report.droppedFields.push(dropped.field)
+  const matched: number[] = []
+  const unmatched: number[] = []
+  for (const value of options) {
+    const params =
+      value === undefined || primaryField === undefined ? {} : { [primaryField]: value }
+    const wanted = standardUnits(primary, kind, params)
+    if (wanted === undefined) continue
+    const mapped = mapFallbackMediaParams(primary, fallback, params, paramMap)
+    const generated = mapped.ok ? standardUnits(fallback, kind, mapped.params) : undefined
+    ;(generated === wanted ? matched : unmatched).push(wanted)
+  }
+  if (unmatched.length === 0) {
+    // 计量一致时主模型的计量字段可以不传
+    if (route?.via === 'dropped') report.droppedFields.push(route.field)
+    return
+  }
+  if (matched.length === 0) {
+    report.errors.push({
+      field:
+        primaryField ?? (fixedDurationOf(primary) !== undefined ? 'x-media.fixedDuration' : param),
+      reason: `${unitName(kind)} cannot be matched: the fallback cannot generate exactly ${unmatched.join(', ')} ${unitName(kind)}`,
+    })
+    return
+  }
+  report.unsupportedValues.push({ param: label, standard: param, values: unmatched })
+  if (route?.via === 'dropped') report.droppedFields.push(route.field)
 }
 
 export interface FallbackReportPrimary {
@@ -471,7 +430,7 @@ export function mediaFallbackReport(
       })
   }
 
-  checkUnits(kind, primary, fallback, routes, report, accepts)
+  checkUnits(kind, primary, fallback, routes, paramMap, report)
   if (
     kind === 'video' &&
     unitsField === undefined &&

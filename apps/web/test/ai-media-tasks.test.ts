@@ -1501,6 +1501,37 @@ describe.skipIf(!templateConfig.plugins.media)('media provider failover', () => 
     expect((task.input.failover as { candidates: unknown[] }).candidates).toHaveLength(1)
   })
 
+  // provider-compatible-media-params D4：规格「计量不相等时跳过」——备用少生成同样跳过。
+  it('备用固定生成 1 张：主模型要 2 张时跳过（param_unsupported），要 1 张时可用', async () => {
+    const who = await account('failover-units-fewer')
+    const { primary, backup } = await chain({
+      type: 'object',
+      required: ['text'],
+      properties: { text: { type: 'string', minLength: 1 } },
+    })
+    const { deps } = dependencies()
+    const failover = async (num_images: number) => {
+      const res = await withProviders(['fal', 'replicate'], () =>
+        submit(who, primary, deps, { prompt: 'fixture', num_images }),
+      )
+      expect(res.status).toBe(202)
+      const { taskId } = (await res.json()) as { taskId: string }
+      const task = await scoped(db, who.workspaceId).findById(aiTask, taskId)
+      return task.input.failover as { candidates: { modelKey: string }[]; skipped: unknown[] }
+    }
+    const two = await failover(2)
+    expect(two.candidates.map(({ modelKey }) => modelKey)).toEqual([primary])
+    expect(two.skipped).toEqual([
+      expect.objectContaining({
+        modelKey: backup,
+        failure: { kind: 'rejected_input', code: 'param_unsupported' },
+        params: ['num_outputs'],
+      }),
+    ])
+    const one = await failover(1)
+    expect(one.candidates.map(({ modelKey }) => modelKey)).toEqual([primary, backup])
+  })
+
   // provider-compatible-media-params 3.1：规格「切换时的参数换算」。
   const prompt = { type: 'string', minLength: 1, 'x-standard': { param: 'prompt' } }
   const ratios = (values: string[], defaultValue = values[0]) => ({

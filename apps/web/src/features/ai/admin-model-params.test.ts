@@ -99,8 +99,13 @@ describe('reference template fallbacks', () => {
     if (!template) throw new Error(`Template ${id} missing`)
     return { template, schema: parseMediaSchema(template.schema) }
   }
-  /** 主模型参数切到备用：换算、备用 schema 校验并补默认值、按标准单位不超过主模型。 */
-  function switchTo(primaryId: string, backupId: string, params: Record<string, unknown>) {
+  /** 主模型参数切到备用：换算、备用 schema 校验并补默认值、按标准单位与主模型相等。 */
+  function switchTo(
+    primaryId: string,
+    backupId: string,
+    params: Record<string, unknown>,
+    { checkUnits = true } = {},
+  ) {
     const primary = schemaOf(primaryId)
     const backup = schemaOf(backupId)
     const kind = primary.template.kind as 'image' | 'video'
@@ -108,28 +113,45 @@ describe('reference template fallbacks', () => {
     const mapped = mapFallbackMediaParams(primary.schema, backup.schema, submitted, undefined, kind)
     if (!mapped.ok) return mapped
     const native = createMediaParamsValidator(backup.schema, kind).parse(mapped.params)
-    expect(standardUnits(backup.schema, kind, native)).toBeLessThanOrEqual(
-      standardUnits(primary.schema, kind, submitted) as number,
-    )
+    // 受理时计量须相等（D4），否则跳过该备用
+    if (checkUnits)
+      expect(standardUnits(backup.schema, kind, native)).toBe(
+        standardUnits(primary.schema, kind, submitted),
+      )
     return { ok: true as const, params: native }
   }
 
-  // 2.x：参考模板之间的保存时兼容性报告没有硬错误（只允许取值提示与专属字段）。
-  // kie Nano Banana（固定 1 张，主模型 1–4 张）与 kie Wan turbo（无时长声明，主模型固定 5 秒）
-  // 按规格「计量无法对应」是硬错误，待协调者决定口径后补上（见 PR #539 说明）。
-  it.each([
-    ['fal-flux-schnell', 'replicate-flux-schnell'],
-    ['fal-wan-turbo', 'replicate-wan-2.2-fast'],
-  ])('compatibility report %s → %s has no hard errors', (primaryId, backupId) => {
+  // 2.x：参考模板之间的保存时兼容性报告。kie Nano Banana 固定 1 张：主模型 2–4 张只作提示。
+  const reportOf = (primaryId: string, backupId: string) => {
     const primary = schemaOf(primaryId)
-    const kind = primary.template.kind as 'image' | 'video'
-    const report = mediaFallbackReport(
-      { kind, schema: primary.schema, pricing: { mode: 'per_call', credits: 1 } },
+    return mediaFallbackReport(
+      {
+        kind: primary.template.kind as 'image' | 'video',
+        schema: primary.schema,
+        pricing: { mode: 'per_call', credits: 1 },
+      },
       schemaOf(backupId).schema,
       undefined,
     )
+  }
+  it.each([
+    ['fal-flux-schnell', 'replicate-flux-schnell', []],
+    ['fal-flux-schnell', 'kie-nano-banana', [2, 3, 4]],
+    ['fal-wan-turbo', 'replicate-wan-2.2-fast', []],
+  ])('compatibility report %s → %s has no hard errors', (primaryId, backupId, unmatched) => {
+    const report = reportOf(primaryId, backupId)
     expect(report.errors).toEqual([])
     expect(report.converted.map(({ standard }) => standard)).toContain('prompt')
+    const units = report.unsupportedValues.find(({ standard }) => standard === 'num_outputs')
+    expect(units?.values ?? []).toEqual(unmatched)
+  })
+
+  it('fal Wan turbo → kie Wan turbo: kie documents no output duration, so 5 s cannot be matched', () => {
+    // kie 文档与模型页均未写明输出秒数（2026-11-30 核对 https://docs.kie.ai/market/wan/2-2-a14b-text-to-video-turbo.md 、
+    // https://kie.ai/wan-2-2 ），模板不声明 fixedDuration，按 1 秒计量，与主模型固定 5 秒不相等。
+    expect(reportOf('fal-wan-turbo', 'kie-wan-2.2-turbo').errors).toEqual([
+      expect.objectContaining({ field: 'x-media.fixedDuration' }),
+    ])
   })
 
   it('every media template declares its prompt and carries a dated official source', () => {
@@ -172,12 +194,18 @@ describe('reference template fallbacks', () => {
 
   it('fal Wan turbo → kie Wan turbo keeps resolution, ratio and prompt expansion defaults', () => {
     expect(
-      switchTo('fal-wan-turbo', 'kie-wan-2.2-turbo', {
-        prompt: 'p',
-        resolution: '480p',
-        aspect_ratio: '9:16',
-        seed: 7,
-      }),
+      switchTo(
+        'fal-wan-turbo',
+        'kie-wan-2.2-turbo',
+        {
+          prompt: 'p',
+          resolution: '480p',
+          aspect_ratio: '9:16',
+          seed: 7,
+        },
+        // kie 未写明输出秒数（见上方报告用例），受理时按计量不相等跳过；这里只验证换算
+        { checkUnits: false },
+      ),
     ).toEqual({
       ok: true,
       params: {
