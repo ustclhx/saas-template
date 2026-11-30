@@ -93,12 +93,27 @@ describe('fault scenario subset', () => {
   }
 
   it('缺省为已启用的场景，子集只保留指定场景', async () => {
-    const { ALL_FAULT_SCENARIOS, FAULT_MODELS, selectFaultModels } = await definitions()
+    const {
+      ALL_FAULT_SCENARIOS,
+      FAILOVER_SCENARIOS,
+      FAULT_MODELS,
+      faultScenarioId,
+      selectFaultModels,
+    } = await definitions()
     expect(selectFaultModels('')).toBe(ALL_FAULT_SCENARIOS)
-    // 原矩阵 11 个（无媒体 4 个）+ 切换场景 6 个（无媒体只有文本与 agent 2 个）
-    expect(selectFaultModels(undefined)).toHaveLength(templateConfig.plugins.media ? 17 : 6)
-    if (!templateConfig.plugins.media)
-      expect(FAULT_MODELS.every(({ kind }) => kind === 'text')).toBe(true)
+    // 按定义推导：原矩阵 + 切换场景，场景 ID 唯一；文本部分固定为原矩阵 4 个 + 文本与 agent 切换 2 个。
+    const all = selectFaultModels(undefined)
+    expect(all).toHaveLength(FAULT_MODELS.length + FAILOVER_SCENARIOS.length)
+    expect(new Set(all.map(faultScenarioId)).size).toBe(all.length)
+    expect(all.filter(({ kind }) => kind === 'text')).toHaveLength(6)
+    if (!templateConfig.plugins.media) expect(all).toHaveLength(6)
+    else {
+      const std = ['std-aspect-replicate', 'std-aspect-kie', 'std-param-unsupported']
+      expect(selectFaultModels(std.join(',')).map(faultScenarioId)).toEqual(std)
+      expect(selectFaultModels(' std-param-unsupported ').map((m) => m.key)).toEqual([
+        'acceptance-fault-std-param-unsupported',
+      ])
+    }
     expect(selectFaultModels(' chat-mid-stream-per_call ').map((m) => m.key)).toEqual([
       'acceptance-fault-chat-mid-stream-per_call',
     ])
