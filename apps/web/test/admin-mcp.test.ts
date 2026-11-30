@@ -241,6 +241,18 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
                 provider: 'kie',
                 failure: { kind: 'unavailable', code: 'AI_PROVIDER_NOT_CONFIGURED' },
               },
+              {
+                modelKey: 'replicate-image',
+                provider: 'replicate',
+                failure: { kind: 'rejected_input', code: 'param_unsupported' },
+                params: ['aspect_ratio'],
+              },
+              // 并入 param_unsupported 之前的旧快照码仍可读取。
+              {
+                modelKey: 'legacy-image',
+                provider: 'kie',
+                failure: { kind: 'rejected_input', code: 'units_mismatch' },
+              },
             ],
           },
         },
@@ -282,7 +294,21 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
             },
             { provider: 'replicate', modelKey: 'backup-image', failure: null },
           ],
-          skippedCandidates: [{ modelKey: 'kie-image', provider: 'kie' }],
+          skippedCandidates: [
+            { modelKey: 'kie-image', provider: 'kie', params: [] },
+            {
+              modelKey: 'replicate-image',
+              provider: 'replicate',
+              failure: { kind: 'rejected_input', code: 'param_unsupported' },
+              params: ['aspect_ratio'],
+              reason: 'The fallback cannot accept the requested value of: aspect_ratio',
+            },
+            {
+              modelKey: 'legacy-image',
+              failure: { code: 'units_mismatch' },
+              reason: 'The fallback cannot accept the requested value of: units',
+            },
+          ],
         },
       })
       expect(JSON.stringify(result)).not.toMatch(/Secret prompt/)

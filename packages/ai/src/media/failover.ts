@@ -12,7 +12,7 @@ import { readMediaTaskInput } from './input.ts'
  *
  * - `ai_task.provider_attempts` 只记录真正执行的尝试，最后一项即当前尝试，其下标就是回调地址里的尝试序号；
  *   升级前创建的任务没有尝试记录，视为只有序号 0（由 `provider` 与 `input.providerModelId` 描述）。
- * - `input.failover` 在受理时冻结可用候选（按备用顺序、已按 paramMap 改名并通过各自 schema 校验的参数）
+ * - `input.failover` 在受理时冻结可用候选（按备用顺序、已按标准参数换算或 paramMap 改名并通过各自 schema 校验的参数）
  *   与受理时就被跳过的候选；`input.params` / `unitsLimit` 始终是主模型的，供结算使用。
  */
 
@@ -46,6 +46,11 @@ const snapshotSchema = z.object({
         modelKey: z.string().min(1),
         provider: z.string().min(1),
         failure: failureSchema,
+        /**
+         * `param_unsupported` 涉及的标准参数名（不含取值）；schema 校验不通过时缺省。
+         * 旧快照中的 `units_mismatch` 码照常读取（已并入 `param_unsupported`）。
+         */
+        params: z.array(z.string()).optional(),
       }),
     )
     .default([]),
