@@ -236,6 +236,7 @@ export async function createNodeWebProcess(
             ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY,
             GOOGLE_API_KEY: env.GOOGLE_API_KEY,
             DEEPSEEK_API_KEY: env.DEEPSEEK_API_KEY,
+            OPENROUTER_API_KEY: env.OPENROUTER_API_KEY,
             AI_GATEWAY_ACCOUNT_ID: env.AI_GATEWAY_ACCOUNT_ID,
             AI_GATEWAY_ID: env.AI_GATEWAY_ID,
             AI_GATEWAY_TOKEN: env.AI_GATEWAY_TOKEN,

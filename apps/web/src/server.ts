@@ -305,6 +305,7 @@ function createCloudflareWebRuntime(
           ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY,
           GOOGLE_API_KEY: env.GOOGLE_API_KEY,
           DEEPSEEK_API_KEY: env.DEEPSEEK_API_KEY,
+          OPENROUTER_API_KEY: env.OPENROUTER_API_KEY,
           ...(env.FAL_KEY === undefined ? {} : { FAL_KEY: env.FAL_KEY }),
           ...(env.MEDIA_WEBHOOK_SECRET === undefined
             ? {}
