@@ -300,6 +300,70 @@ provider-compatible-media-params 5.1 起主备都直接取后台参考模板（�
 
 本地离线入口：`pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/provider-media.local.config.ts`。
 
+## Studio 创作站验收（add-media-studio 10.3）
+
+独立入口 `studio.config.ts`（默认 e2e、smoke 与普通 acceptance 不收集），单 worker、零重试，
+`STAGING_ACCEPTANCE_UNATTENDED=1` 时无头。链路如下：
+
+1. 普通验收用户在 `/app/<slug>/studio` 用 `acceptance-fal-image`（2 积分）与 `acceptance-fal-video`（480p，3 积分）各生成一次。
+   模型经 `?model=` 选定，参数取 schema 默认值，然后核对结果在创作页显示、扣费一次与账本对账。
+2. 在「我的作品」经界面发布视频与图片，作品为待审核。
+3. 视频作品：
+   - 发布后立即出现在画廊，作品页带 `noindex`，画廊站点地图不含它。
+   - 公开媒体 `/media/w/<workId>/<version>` 完整请求 200，`Range: bytes=0-15` 返回 206，`Content-Range` 与文件大小一致。
+     随后多次范围请求记录每次的 `cf-cache-status`。
+   - 验收管理员在 `/admin/studio` 待审核栏通过。审计写入 `studio.work.approve`，`noindex` 消失，作品进入画廊站点地图。
+   - 作者在「我的作品」取消发布。绕过共享缓存的作品页立即 404。
+     纯匿名作品页与旧媒体地址在 5 分钟内有界等待 404，每次观察都写入证据。
+4. 图片作品：
+   - 匿名访客（Turnstile 测试桩）、作者、管理员依次在作品页举报，直到达到 `template.config.ts` 中的
+     `plugins.studio.reportHideThreshold`（默认 3，脚本只读取，不修改 staging 配置）。
+   - 达到阈值时，作品自动隐藏并递增版本，画廊、作品页与旧媒体地址回源 404。管理员随后在「被举报」栏恢复，审计为 `studio.work.restore`。
+   - 可用举报人少于阈值时，证据写明 `path: reported-queue` 与原因。例如 staging 未配置 Turnstile 时匿名举报关闭。
+     这时改为在「被举报」栏下架（原因 spam，审计 `studio.work.remove`），再从「已下架」栏恢复。
+   - 最后作者取消发布，staging 画廊不保留验收作品。
+
+前置条件：
+
+- 普通验收用户的套餐包含 `acceptance-fal-image`、`acceptance-fal-video`，以及上文「模型设置」的其余 key 或 `*`。
+  可用积分至少 30，不足时脚本沿用后台补发；还需要可用存储。
+- 两个模型在 staging 已存在且配置与 `models.ts` 一致。脚本只核对，不新建付费模型，缺失时失败并提示先运行普通验收准备。
+  显示名可选，脚本按 `display_name` 或 key 核对创作页的选中模型。
+- 模板启用 `plugins.studio` 且图片、视频两种模式均开启。staging 部署包含 Studio 迁移。
+- 无人值守需要专用验收管理员（见上文「无人值守执行」）。审核操作的 step-up 级别为 `never`，不弹出重新验证。
+- `cf-cache-status` 来自本机房 Cache API 命中。配置 `CF_PURGE_TOKEN` / `CF_ZONE_ID` 后，取消发布或隐藏时其他机房也会主动清除。
+  未配置时其他机房最长 1 天后过期（[Studio 公开媒体](../06-ai.md#studio-公开媒体)）。脚本请求通常落在同一机房。
+
+执行（从根目录，读取方式同上）：
+
+```sh
+set -a
+. ./.env.local
+. /Users/hxlee/workspace/saas-template/.env.staging-neon
+set +a
+export STAGING_ACCEPTANCE_UNATTENDED=1
+export EVIDENCE_DIR=/Users/hxlee/workspace/saas-template-evidence
+pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/studio.config.ts --workers=1 --retries=0
+```
+
+重跑与证据：
+
+- 同一 run ID 重跑时，生成按提示词中的固定标记从只读库找回已有任务，不重复付费。
+  已写入证据的阶段跳过，未完成的阶段按当前作品状态继续。提交结果不确定时脚本停止，不再次点击，应重跑同一 run ID。
+- 多次请求后仍未观察到 `cf-cache-status: HIT` 时，`studio-video-media` 如实记录全部观察值，并标为 `complete: false`。
+  用例失败但后续阶段继续执行。重跑同一 run ID 会重新观察该阶段，不伪造命中。
+  取消发布或隐藏后旧地址在等待时限内仍未返回 404 时同样失败，并保留观察值。
+- 证据写入 `EVIDENCE_DIR/staging-acceptance/<UTC日期>/<run-ID>-studio-*.json`，同 run ID 跨 UTC 日期恢复时先把已有证据复制到当日目录。
+  证据只含任务、文件、作品、举报与审计 ID，以及状态、HTTP 状态码、`Content-Range`、`cf-cache-status`、版本号和积分。
+  不含提示词、标题、媒体地址签名或邮箱。`studio-summary` 列出各阶段结果。
+- 设 `STAGING_STUDIO_REPORTERS`（`anonymous`、`user`、`admin` 的子集，如 `user,admin`）可只用部分举报人，
+  用于验证阈值不足时的后台处理路径。
+
+本地离线入口：`pnpm --filter @saas/web exec playwright test -c e2e/staging-acceptance/studio.local.config.ts`。
+它沿用 `fault.local.config.ts` 的隔离库、假 fal 上游（签名回调、R2 转存与结算）和本地管理员，覆盖上述整条链路。
+本地 Miniflare 只模拟本机 Cache API，`cf-cache-status` 只记录、不要求命中。本地每次默认新建 run ID 与普通用户。
+需要验证重跑时，传入同一 `STAGING_ACCEPTANCE_RUN_ID`。
+
 ## Chat 与 AI Gateway 核对（待日志读取 token）
 
 脚本对两个 DeepSeek 模型分别完成正常回复、点击停止、流中关闭页面；记录 message/conversation/hold ID、消息 token 数、检查点 token 数、积分和 ledger。关闭页面场景要求尾部在30秒内完成并恢复完整回复；若真实输出超时，此用例失败，应另按长流检查点与10分钟回收器验收，不能把部分回复当成完整成功。staging 停止/关页必须实际发生在仍生成时。
