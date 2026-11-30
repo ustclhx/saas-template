@@ -3,11 +3,13 @@ import {
   createFalMediaProvider,
   initialMediaFaultProof,
   MEDIA_HOLD_SWEEP_BUFFER_MS,
+  type MediaFailoverSnapshot,
   type MediaFaultMode,
   type MediaProvider,
   type MediaWebhook,
   mediaCallbackUrl,
   mediaFaultPolicy,
+  nextMediaCandidate,
   readMediaFault,
   settleMediaTask,
   updateMediaFaultProof,
@@ -1465,7 +1467,7 @@ describe.skipIf(!templateConfig.plugins.media)('media provider failover', () => 
     expect(await getCreditBalance(db, who.workspaceId)).toMatchObject({ available: 97, held: 3 })
   })
 
-  it('备用按自身计量默认值会超过主模型数量时跳过（units_mismatch），主模型照常受理', async () => {
+  it('备用按自身计量默认值会超过主模型数量时跳过（param_unsupported），主模型照常受理', async () => {
     const who = await account('failover-units')
     const { primary, backup } = await chain({
       type: 'object',
@@ -1489,12 +1491,247 @@ describe.skipIf(!templateConfig.plugins.media)('media provider failover', () => 
           {
             modelKey: backup,
             provider: 'replicate',
-            failure: { kind: 'rejected_input', code: 'units_mismatch' },
+            failure: { kind: 'rejected_input', code: 'param_unsupported' },
+            params: ['num_outputs'],
           },
         ],
       },
     })
     expect((task.input.failover as { candidates: unknown[] }).candidates).toHaveLength(1)
+  })
+
+  // provider-compatible-media-params 3.1：规格「切换时的参数换算」。
+  const prompt = { type: 'string', minLength: 1, 'x-standard': { param: 'prompt' } }
+  const ratios = (values: string[], defaultValue = values[0]) => ({
+    type: 'string',
+    enum: values,
+    default: defaultValue,
+    'x-standard': { param: 'aspect_ratio' },
+  })
+  async function fallbackChain(
+    kind: 'image' | 'video',
+    primarySchema: Record<string, unknown>,
+    backups: { provider: string; schema: Record<string, unknown> }[],
+  ) {
+    const primary = await model({}, 'fal', kind, primarySchema)
+    const keys: string[] = []
+    for (const backup of backups) keys.push(await model({}, backup.provider, kind, backup.schema))
+    await sql`update ai_model set fallbacks=${JSON.stringify(keys.map((modelKey) => ({ modelKey })))}::jsonb
+      where key=${primary}`
+    return { primary, backups: keys }
+  }
+  const failoverOf = async (who: { workspaceId: string }, taskId: string) =>
+    (await scoped(db, who.workspaceId).findById(aiTask, taskId)).input
+      .failover as MediaFailoverSnapshot
+
+  it('画面比例换算：fal image_size square → Replicate aspect_ratio 1:1，按主模型价格预扣', async () => {
+    const who = await account('failover-ratio')
+    const { primary, backups } = await fallbackChain(
+      'image',
+      {
+        type: 'object',
+        required: ['prompt'],
+        properties: {
+          prompt,
+          image_size: {
+            type: 'string',
+            enum: ['square_hd', 'square', 'landscape_16_9'],
+            default: 'landscape_16_9',
+            'x-standard': {
+              param: 'aspect_ratio',
+              values: { square: '1:1', landscape_16_9: '16:9' },
+            },
+          },
+          num_images: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 2,
+            default: 1,
+            'x-standard': { param: 'num_outputs' },
+          },
+        },
+      },
+      [
+        {
+          provider: 'replicate',
+          schema: {
+            type: 'object',
+            required: ['prompt'],
+            properties: {
+              prompt,
+              aspect_ratio: ratios(['1:1', '16:9', '9:16']),
+              num_outputs: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 4,
+                default: 1,
+                'x-standard': { param: 'num_outputs' },
+              },
+              output_format: { type: 'string', enum: ['webp', 'png'], default: 'webp' },
+            },
+            'x-media': { unitsParam: 'num_outputs' },
+          },
+        },
+      ],
+    )
+    const { deps } = dependencies()
+    const response = await withProviders(['fal', 'replicate'], () =>
+      submit(who, primary, deps, { prompt: 'fixture', image_size: 'square' }),
+    )
+    expect(response.status).toBe(202)
+    const { taskId } = (await response.json()) as { taskId: string }
+    const task = await scoped(db, who.workspaceId).findById(aiTask, taskId)
+    expect(task).toMatchObject({ provider: 'fal', pricing: { mode: 'per_call', credits: 3 } })
+    expect(task.input.params).toEqual({ prompt: 'fixture', image_size: 'square', num_images: 1 })
+    expect(await failoverOf(who, taskId)).toEqual({
+      candidates: [
+        expect.objectContaining({ modelKey: primary }),
+        {
+          modelKey: backups[0],
+          provider: 'replicate',
+          providerModelId: 'fal-ai/fixture',
+          params: { prompt: 'fixture', aspect_ratio: '1:1', num_outputs: 1, output_format: 'webp' },
+          fileParams: [],
+        },
+      ],
+      skipped: [],
+    })
+    expect(await getCreditBalance(db, who.workspaceId)).toMatchObject({ available: 97, held: 3 })
+  })
+
+  it('帧数与秒数换算：固定 5 秒的主模型切到 kie 时提交 duration "5"，帧数备用为 81 帧', async () => {
+    const who = await account('failover-duration')
+    const { primary, backups } = await fallbackChain(
+      'video',
+      {
+        type: 'object',
+        required: ['prompt'],
+        properties: { prompt },
+        'x-media': { fixedDuration: 5 },
+      },
+      [
+        {
+          provider: 'replicate',
+          schema: {
+            type: 'object',
+            required: ['prompt'],
+            properties: {
+              prompt,
+              num_frames: {
+                type: 'integer',
+                minimum: 81,
+                maximum: 121,
+                default: 81,
+                'x-standard': { param: 'duration', scale: 16, offset: 1, round: 'nearest' },
+              },
+            },
+          },
+        },
+        {
+          provider: 'kie',
+          schema: {
+            type: 'object',
+            required: ['prompt', 'duration'],
+            properties: {
+              prompt,
+              duration: { type: 'string', enum: ['5', '10'], 'x-standard': { param: 'duration' } },
+            },
+          },
+        },
+      ],
+    )
+    const { deps } = dependencies()
+    const taskId = await withProviders(['fal', 'replicate', 'kie'], () =>
+      submitted(who, primary, deps),
+    )
+    expect(await failoverOf(who, taskId)).toMatchObject({
+      candidates: [
+        { modelKey: primary },
+        { modelKey: backups[0], params: { prompt: 'fixture', num_frames: 81 } },
+        { modelKey: backups[1], provider: 'kie', params: { prompt: 'fixture', duration: '5' } },
+      ],
+      skipped: [],
+    })
+  })
+
+  it('取值无法表达：21:9 时第一备用记 param_unsupported 跳过，第二备用保留', async () => {
+    const who = await account('failover-unsupported')
+    const backupSchema = (values: string[]) => ({
+      type: 'object',
+      required: ['prompt'],
+      properties: { prompt, aspect_ratio: ratios(values) },
+    })
+    const { primary, backups } = await fallbackChain(
+      'image',
+      backupSchema(['1:1', '16:9', '21:9']),
+      [
+        { provider: 'replicate', schema: backupSchema(['1:1', '16:9', '9:16']) },
+        { provider: 'kie', schema: backupSchema(['1:1', '21:9']) },
+      ],
+    )
+    const { deps } = dependencies()
+    const response = await withProviders(['fal', 'replicate', 'kie'], () =>
+      submit(who, primary, deps, { prompt: 'fixture', aspect_ratio: '21:9' }),
+    )
+    expect(response.status).toBe(202)
+    const { taskId } = (await response.json()) as { taskId: string }
+    const failover = await failoverOf(who, taskId)
+    expect(failover).toMatchObject({
+      candidates: [
+        { modelKey: primary },
+        { modelKey: backups[1], provider: 'kie', params: { aspect_ratio: '21:9' } },
+      ],
+      skipped: [
+        {
+          modelKey: backups[0],
+          provider: 'replicate',
+          failure: { kind: 'rejected_input', code: 'param_unsupported' },
+          params: ['aspect_ratio'],
+        },
+      ],
+    })
+    // 跳过记录只含标准参数名，不含取值。
+    expect(JSON.stringify(failover.skipped)).not.toContain('21:9')
+    // 主模型失败后切到第二备用（第一备用在受理时已排除）。
+    const task = await scoped(db, who.workspaceId).findById(aiTask, taskId)
+    expect(nextMediaCandidate(task)).toMatchObject({ modelKey: backups[1], provider: 'kie' })
+  })
+
+  it('专属字段不带给备用：enable_safety_checker 不传，备用使用自身默认值', async () => {
+    const who = await account('failover-exclusive')
+    const { primary, backups } = await fallbackChain(
+      'image',
+      {
+        type: 'object',
+        required: ['prompt'],
+        properties: { prompt, enable_safety_checker: { type: 'boolean', default: true } },
+      },
+      [
+        {
+          provider: 'replicate',
+          schema: {
+            type: 'object',
+            required: ['prompt'],
+            properties: {
+              prompt,
+              disable_safety_checker: { type: 'boolean', default: false },
+            },
+          },
+        },
+      ],
+    )
+    const { deps } = dependencies()
+    const response = await withProviders(['fal', 'replicate'], () =>
+      submit(who, primary, deps, { prompt: 'fixture', enable_safety_checker: false }),
+    )
+    expect(response.status).toBe(202)
+    const { taskId } = (await response.json()) as { taskId: string }
+    const failover = await failoverOf(who, taskId)
+    expect(failover.candidates[1]).toMatchObject({ modelKey: backups[0] })
+    expect(failover.candidates[1]?.params).toEqual({
+      prompt: 'fixture',
+      disable_safety_checker: false,
+    })
   })
 
   it('验收故障主模型的强制参数只属于 fal 主尝试：备用按用户参数映射并通过自身 schema', async () => {

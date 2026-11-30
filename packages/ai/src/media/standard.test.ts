@@ -4,6 +4,7 @@ import {
   fixedDurationOf,
   fromStandard,
   isStandardValue,
+  mapFallbackMediaParams,
   standardFieldOf,
   standardUnits,
   toStandard,
@@ -320,5 +321,71 @@ describe('标准单位计量', () => {
     expect(standardUnits(plain, 'video', { prompt: 'p' })).toBe(1)
     expect(standardFieldOf(framesVideo, 'duration')).toBe('num_frames')
     expect(standardFieldOf(plain, 'duration')).toBeUndefined()
+  })
+})
+
+describe('备用候选参数换算', () => {
+  it('主参数经标准参数换算为备用原生字段，专属字段不带给备用', () => {
+    expect(
+      mapFallbackMediaParams(falImage, replicateImage, {
+        prompt: 'p',
+        image_size: 'square',
+        num_images: 2,
+        enable_safety_checker: false,
+      }),
+    ).toEqual({ ok: true, params: { prompt: 'p', aspect_ratio: '1:1', num_outputs: 2 } })
+    // 主模型默认值也参与换算：未提交 image_size 时按默认 landscape_4_3 → 4:3，备用表达不了
+    expect(mapFallbackMediaParams(falImage, replicateImage, { prompt: 'p' })).toEqual({
+      ok: false,
+      unsupported: ['aspect_ratio'],
+    })
+  })
+
+  it('没有标准写法的主取值（未进对照表）在备用声明了该参数时视为无法表达', () => {
+    expect(
+      mapFallbackMediaParams(falImage, replicateImage, { prompt: 'p', image_size: 'square_hd' }),
+    ).toEqual({ ok: false, unsupported: ['aspect_ratio'] })
+  })
+
+  it('固定时长换算为备用帧数或字符串秒数', () => {
+    expect(mapFallbackMediaParams(fixedVideo, framesVideo, { prompt: 'p' })).toEqual({
+      ok: true,
+      params: { prompt: 'p', num_frames: 81 },
+    })
+    expect(mapFallbackMediaParams(fixedVideo, kieVideo, { prompt: 'p' })).toEqual({
+      ok: true,
+      params: { prompt: 'p', duration: '5' },
+    })
+  })
+
+  it('未标注字段按 paramMap 改名或同名透传；备用没有的字段丢弃', () => {
+    const plain = parseMediaSchema({
+      type: 'object',
+      properties: {
+        prompt: { type: 'string' },
+        image_size: { type: 'string' },
+        extra: { type: 'string' },
+      },
+    })
+    const target = parseMediaSchema({
+      type: 'object',
+      properties: { text: { type: 'string' }, size: { type: 'string' } },
+    })
+    expect(
+      mapFallbackMediaParams(
+        plain,
+        target,
+        { prompt: 'p', image_size: 'square', extra: 'x' },
+        { prompt: 'text', image_size: 'size' },
+      ),
+    ).toEqual({ ok: true, params: { text: 'p', size: 'square' } })
+    // 主模型已标注、备用未声明该标准参数：按同名透传
+    const untagged = parseMediaSchema({
+      type: 'object',
+      properties: { prompt: { type: 'string' }, image_size: { type: 'string' } },
+    })
+    expect(
+      mapFallbackMediaParams(falImage, untagged, { prompt: 'p', image_size: 'square_hd' }),
+    ).toEqual({ ok: true, params: { prompt: 'p', image_size: 'square_hd' } })
   })
 })

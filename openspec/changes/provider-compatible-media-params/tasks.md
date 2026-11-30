@@ -18,13 +18,13 @@
 
 ## 3. 受理时换算
 
-- [ ] 3.1 `plugins/media/src/web/media-tasks.ts` 的候选筛选改为「主参数 → 标准 → 备用原生 → 备用 schema 校验」，失败或换算后计量超出时记 `param_unsupported`。`units_mismatch` 并入新码，旧快照可读；计量按标准单位比较，支持 `fixedDuration`。集成测试覆盖规格「切换时的参数换算」全部场景，并保证 `ai-media-tasks.test.ts` 原用例通过
-- [ ] 3.2 后台任务详情与 MCP `media.task` 显示 `param_unsupported` 的跳过原因（不含参数取值）；相关测试通过
+- [x] 3.1 `plugins/media/src/web/media-tasks.ts` 的候选筛选改为「主参数 → 标准 → 备用原生 → 备用 schema 校验」，失败或换算后计量超出时记 `param_unsupported`。`units_mismatch` 并入新码，旧快照可读；计量按标准单位比较，支持 `fixedDuration`。集成测试覆盖规格「切换时的参数换算」全部场景，并保证 `ai-media-tasks.test.ts` 原用例通过
+- [x] 3.2 后台任务详情与 MCP `media.task` 显示 `param_unsupported` 的跳过原因（不含参数取值）；相关测试通过
 
 ## 4. 参考模板与文档
 
-- [ ] 4.1 给 `PARAMS_SCHEMA_TEMPLATES` 现有的 fal / Workers AI 模板补 `x-standard`，新增 Replicate FLUX schnell、Replicate Wan 2.2 fast、kie Nano Banana、kie Wan 2.2 Turbo 模板，每个注明官方文档链接与核对日期；模板测试校验每个模板可被解析，且 fal 与对应备用之间兼容报告无硬错误
-- [ ] 4.2 `docs/06-ai.md` 备用模型章节改写为标准参数规则；`add-ai-model` 与 `configure-feature-model` 技能（`.agents` 与 `.claude` 副本 `cmp` 一致）补充标注与报告的使用；`pnpm check` 通过
+- [x] 4.1 给 `PARAMS_SCHEMA_TEMPLATES` 现有的 fal / Workers AI 模板补 `x-standard`，新增 Replicate FLUX schnell、Replicate Wan 2.2 fast、kie Nano Banana、kie Wan 2.2 Turbo 模板，每个注明官方文档链接与核对日期；模板测试校验每个模板可被解析，且 fal 与对应备用之间兼容报告无硬错误
+- [x] 4.2 `docs/06-ai.md` 备用模型章节改写为标准参数规则；`add-ai-model` 与 `configure-feature-model` 技能（`.agents` 与 `.claude` 副本 `cmp` 一致）补充标注与报告的使用；`pnpm check` 通过
 
 ## 5. Staging 验收
 

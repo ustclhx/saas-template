@@ -356,3 +356,41 @@ export function standardUnits(
   const units = mediaUnitsValue(params[unitsParam] ?? 1)
   return units !== undefined && Number.isFinite(units) && units > 0 ? units : undefined
 }
+
+/**
+ * 备用候选的原生参数（provider-compatible-media-params D3，受理时逐请求换算）：
+ * - 主模型已标注字段经标准参数换算为备用的原生字段（备用声明了该标准参数时，标准对应优先）；
+ * - 未标注字段，以及备用没有声明对应标准参数的已标注字段，按 `paramMap` 改名或同名透传，
+ *   备用 schema 没有该字段时视为主模型专属字段，不传（备用用自身默认值）；
+ * - 备用声明了某标准参数而主模型的取值无法表达（没有标准写法或备用表达不了）时返回 `unsupported`。
+ * 结果仍须交给备用 schema 校验（补默认值、检查必填与约束）；计量比较见 standardUnits。
+ * 2.x 保存时的兼容性报告可复用同一换算，保证保存与受理口径一致。
+ */
+export function mapFallbackMediaParams(
+  primary: MediaSchema,
+  fallback: MediaSchema,
+  params: Readonly<Record<string, unknown>>,
+  paramMap?: Readonly<Record<string, string>>,
+): { ok: true; params: MediaParams } | { ok: false; unsupported: StandardMediaParam[] } {
+  const declared = new Set(standardFields(fallback).map(({ mapping }) => mapping.param))
+  const { standard, extras, unmapped } = toStandard(primary, params)
+  const unsupported = new Set<StandardMediaParam>()
+  const passthrough: MediaParams = { ...extras }
+  for (const item of unmapped) if (declared.has(item.param)) unsupported.add(item.param)
+  // 备用没有声明对应标准参数的已标注字段，按未标注字段处理（同名或 paramMap 透传）。
+  for (const { name, mapping } of standardFields(primary)) {
+    if (declared.has(mapping.param) || !Object.hasOwn(params, name)) continue
+    const value = params[name]
+    if (value !== undefined) passthrough[name] = value as string | number | boolean
+  }
+  const converted = fromStandard(fallback, standard)
+  if (!converted.ok) for (const { param } of converted.unsupported) unsupported.add(param)
+  if (unsupported.size > 0 || !converted.ok) return { ok: false, unsupported: [...unsupported] }
+  const result: MediaParams = { ...converted.params }
+  for (const [name, value] of Object.entries(passthrough)) {
+    const target = paramMap?.[name] ?? name
+    if (Object.hasOwn(fallback.properties, target) && !Object.hasOwn(result, target))
+      result[target] = value
+  }
+  return { ok: true, params: result }
+}

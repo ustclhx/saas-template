@@ -17,7 +17,7 @@ import {
   type MediaFailoverSnapshot,
   type MediaProviderEnv,
   type MediaWebhook,
-  mapFallbackParams,
+  type ModelCandidate,
   mediaAttemptAt,
   mediaAttemptIndex,
   mediaTaskFullCredits,
@@ -31,6 +31,14 @@ import {
   validateMediaParams,
   verifyMediaCallbackSignature,
 } from '@saas/ai'
+import {
+  type MediaSchema,
+  mapFallbackMediaParams,
+  parseMediaSchema,
+  STANDARD_UNITS_PARAM,
+  type StandardMediaParam,
+  standardUnits,
+} from '@saas/ai/client'
 import { type AuthContextSource, requireFreshSession } from '@saas/auth'
 import { type AiFaultInjectionEnv, getMediaProviders } from '@saas/config'
 import { hold, lockWorkspaceCredits } from '@saas/credits'
@@ -134,8 +142,42 @@ function requireSubmissionProvider(
 }
 
 /**
+ * 备用候选的请求（provider-compatible-media-params D3）：主参数 → 标准参数 → 备用原生参数 → 备用 schema 校验
+ * （补默认值）。取值无法表达或校验不通过时返回涉及的标准参数名（校验失败时为空）。
+ */
+function fallbackRequest(
+  primarySchema: MediaSchema,
+  candidate: Pick<ModelCandidate, 'paramsSchema' | 'paramMap'>,
+  params: Record<string, unknown>,
+  kind: 'image' | 'video',
+):
+  | { ok: true; schema: MediaSchema; request: ReturnType<typeof validateMediaParams> }
+  | { ok: false; params: StandardMediaParam[] } {
+  let schema: MediaSchema
+  try {
+    schema = parseMediaSchema(candidate.paramsSchema)
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error
+    return { ok: false, params: [] }
+  }
+  const mapped = mapFallbackMediaParams(primarySchema, schema, params, candidate.paramMap)
+  if (!mapped.ok) return { ok: false, params: mapped.unsupported }
+  try {
+    return {
+      ok: true,
+      schema,
+      request: validateMediaParams(candidate.paramsSchema, mapped.params, kind),
+    }
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error
+    return { ok: false, params: [] }
+  }
+}
+
+/**
  * 受理时的候选（add-media-provider-fallback D5）：按 `[主, ...备用]` 过滤出已启用且已配置的服务商；
- * 备用参数按 paramMap 改名后用其自身 schema 校验，不通过视为不可用。全部不可用时抛出主模型的原错误。
+ * 备用参数按标准参数换算（未标注字段按 paramMap 改名或同名透传）后用其自身 schema 校验，
+ * 取值无法表达、校验不通过或计量超出主模型时记 `param_unsupported` 跳过。全部不可用时抛出主模型的原错误。
  * 验收故障任务的首个尝试必须是主模型本身。
  */
 async function chooseMediaCandidates(
@@ -149,6 +191,10 @@ async function chooseMediaCandidates(
 ) {
   const usable: MediaFailoverCandidate[] = []
   const skipped: MediaFailoverSnapshot['skipped'] = []
+  const primarySchema = parseMediaSchema(model.paramsSchema)
+  // 主模型计量的标准单位：已标注或声明 fixedDuration 时按换算值，否则即 unitsLimit。
+  const primaryUnits =
+    standardUnits(primarySchema, model.kind, validated.params) ?? validated.unitsLimit
   let primaryProblem: AppError | null = null
   for (const candidate of await resolveModelCandidates({ store: dbModelStore(tx) }, model)) {
     const primary = candidate.key === model.key
@@ -176,27 +222,26 @@ async function chooseMediaCandidates(
     }
     let request = validated
     if (!primary) {
-      try {
-        request = validateMediaParams(
-          candidate.paramsSchema,
-          mapFallbackParams(fallbackParams, candidate.paramMap),
-          model.kind,
-        )
-      } catch (error) {
-        if (!(error instanceof AppError)) throw error
+      const converted = fallbackRequest(primarySchema, candidate, fallbackParams, model.kind)
+      if (!converted.ok) {
+        // 只记标准参数名，不记取值（取值可能含用户输入）。
         skipped.push({
           modelKey: candidate.key,
           provider: candidate.provider,
-          failure: { kind: 'rejected_input', code: error.code },
+          failure: { kind: 'rejected_input', code: 'param_unsupported' },
+          ...(converted.params.length > 0 ? { params: converted.params } : {}),
         })
         continue
       }
-      // 备用按自身计量字段（含默认值）可能多生成：数量超过主模型上限的备用不可用，用户只按主模型数量结算。
-      if (request.unitsLimit > validated.unitsLimit) {
+      request = converted.request
+      // 计量按标准单位（张、秒）比较：备用可能多生成的候选不可用，用户只按主模型数量结算。
+      const units = standardUnits(converted.schema, model.kind, request.params)
+      if (units === undefined || units > primaryUnits) {
         skipped.push({
           modelKey: candidate.key,
           provider: candidate.provider,
-          failure: { kind: 'rejected_input', code: 'units_mismatch' },
+          failure: { kind: 'rejected_input', code: 'param_unsupported' },
+          params: [STANDARD_UNITS_PARAM[model.kind]],
         })
         continue
       }

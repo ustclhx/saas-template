@@ -15,6 +15,7 @@ export {
   fromStandard,
   isStandardMediaParam,
   isStandardValue,
+  mapFallbackMediaParams,
   STANDARD_MEDIA_PARAM_NAMES,
   STANDARD_MEDIA_PARAMS,
   STANDARD_UNITS_PARAM,
