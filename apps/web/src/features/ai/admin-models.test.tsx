@@ -34,12 +34,13 @@ type Data = Awaited<ReturnType<typeof getAdminModels>>
 function renderPage(
   models: Data['models'] = [],
   fallbackOptions: Data['fallbackOptions'] = models.map(
-    ({ key, displayName, kind, provider, enabled }) => ({
+    ({ key, displayName, kind, provider, enabled, paramsSchema }) => ({
       key,
       displayName,
       kind,
       provider,
       enabled,
+      paramsSchema,
     }),
   ),
 ) {
@@ -182,6 +183,7 @@ describe('后台模型编辑器的备用模型', () => {
     kind,
     provider,
     enabled,
+    paramsSchema: null,
   })
   const options = [
     option('seedream-fal', 'image', 'fal'),
@@ -297,6 +299,75 @@ describe('后台模型编辑器的备用模型', () => {
     })
     fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
     await waitFor(() => expect(editor.getByRole('status').textContent).toBe(reason))
+  })
+
+  it('备用区实时显示兼容性报告：错误、不可表达取值与专属字段，改映射后更新', () => {
+    const prompt = { type: 'string', 'x-standard': { param: 'prompt' } }
+    const primary = {
+      ...image,
+      paramsSchema: {
+        type: 'object',
+        properties: {
+          prompt,
+          image_size: {
+            type: 'string',
+            enum: ['square', 'landscape_21_9'],
+            'x-standard': {
+              param: 'aspect_ratio',
+              values: { square: '1:1', landscape_21_9: '21:9' },
+            },
+          },
+          style: { type: 'string' },
+        },
+        required: ['prompt'],
+      },
+      fallbacks: [{ modelKey: 'seedream-replicate' }, { modelKey: 'seedream-kie' }],
+    }
+    const replicate = {
+      ...option('seedream-replicate', 'image', 'replicate'),
+      paramsSchema: {
+        type: 'object',
+        properties: {
+          prompt,
+          aspect_ratio: { type: 'string', enum: ['1:1'], 'x-standard': { param: 'aspect_ratio' } },
+        },
+        required: ['prompt'],
+      },
+    }
+    const kie = {
+      ...option('seedream-kie', 'image', 'kie'),
+      paramsSchema: {
+        type: 'object',
+        properties: { text: { type: 'string' } },
+        required: ['text'],
+      },
+    }
+    renderPage([primary], [replicate, kie])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(primary) }))
+    expect(
+      editor.getByText(
+        m.admin_fallback_report_values({ param: 'image_size', values: 'landscape_21_9' }),
+      ),
+    ).toBeTruthy()
+    expect(editor.getByText(m.admin_fallback_report_dropped({ fields: 'style' }))).toBeTruthy()
+    expect(
+      editor.getByText(
+        m.admin_fallback_report_error({
+          field: 'prompt',
+          reason: 'the fallback has no prompt parameter',
+        }),
+      ),
+    ).toBeTruthy()
+    // 第二个备用加映射 prompt → text 后错误消失
+    const [, addMapping] = editor.getAllByRole('button', { name: m.admin_add_param_mapping() })
+    if (!addMapping) throw new Error('mapping button missing')
+    fireEvent.click(addMapping)
+    const [from] = editor.getAllByRole('textbox', { name: m.admin_fallback_primary_param() })
+    const [to] = editor.getAllByRole('textbox', { name: m.admin_fallback_target_param() })
+    if (!from || !to) throw new Error('mapping row missing')
+    fireEvent.change(from, { target: { value: 'prompt' } })
+    fireEvent.change(to, { target: { value: 'text' } })
+    expect(editor.queryByText(/the fallback has no prompt parameter/)).toBeNull()
   })
 
   it('文本模型不显示参数映射', () => {

@@ -9,12 +9,12 @@
 
 ## 2. 保存时兼容性报告
 
-- [ ] 2.1 `models.ts` 用报告替换逐字段规则：
+- [x] 2.1 `models.ts` 用报告替换逐字段规则：
   - 硬错误三类：提示词、计量、备用必填字段；
   - 提示两类：不可表达的取值、丢弃的专属字段。
 
   未标注字段沿用同名或 `paramMap` 透传。单测覆盖规格「备用模型配置」全部场景，原有通过的配置用例仍通过。
-- [ ] 2.2 后台模型编辑页的备用区显示报告（小型表单改动，免设计稿）；Admin MCP `models.update` / `models.get` 返回报告，同 PR 更新参数说明与 `docs/admin-mcp.md`；组件测试与 `admin-mcp.test.ts` 通过
+- [x] 2.2 后台模型编辑页的备用区显示报告（小型表单改动，免设计稿）；Admin MCP `models.update` / `models.get` 返回报告，同 PR 更新参数说明与 `docs/admin-mcp.md`；组件测试与 `admin-mcp.test.ts` 通过
 
 ## 3. 受理时换算
 

@@ -40,9 +40,13 @@ it('保存校验读取被引用模型；删除被引用的备用模型时从所�
       supportsTools: false,
       paramsSchema: schema,
     }
-    const fallbacks = await validateModelFallbacks(db, primaryRef, [
+    const { fallbacks, reports } = await validateModelFallbacks(db, primaryRef, [
       { modelKey: keys.replicate },
       { modelKey: keys.kie },
+    ])
+    expect(reports.map(({ modelKey, errors }) => [modelKey, errors])).toEqual([
+      [keys.replicate, []],
+      [keys.kie, []],
     ])
     await expect(
       validateModelFallbacks(db, primaryRef, [{ modelKey: `missing-${suffix}` }]),

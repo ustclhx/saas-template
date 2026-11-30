@@ -171,6 +171,7 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
         'features.models',
         ...(templateConfig.plugins.media ? ['media.task'] : []),
         'metrics.summary',
+        'models.get',
         'models.list',
         'models.update',
         'orders.list',
@@ -770,6 +771,105 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
         })
       } finally {
         await db.delete(aiModel).where(inArray(aiModel.key, [key, fallbackKey, sameProviderKey]))
+        await client.close()
+      }
+    },
+  )
+
+  it.skipIf(!templateConfig.billing.enabled)(
+    '媒体备用返回兼容性报告：update（含 dryRun）与 get 列出不可表达取值与专属字段，硬错误拒绝',
+    async () => {
+      const { db, connect, createAdmin } = setup()
+      const adminId = await createAdmin()
+      const { token } = await issueToken(db, adminId, true)
+      const client = await connect(token)
+      const primaryKey = `mcp-${newId()}`
+      const replicateKey = `mcp-${newId()}`
+      const fixedKey = `mcp-${newId()}`
+      const prompt = { type: 'string', 'x-standard': { param: 'prompt' } }
+      const model = (key: string, provider: string, paramsSchema: Record<string, unknown>) =>
+        ({
+          key,
+          kind: 'image',
+          provider,
+          providerModelId: key,
+          pricing: { mode: 'per_unit', unit: 'image', perUnit: 1 },
+          paramsSchema,
+        }) satisfies NewAiModel
+      const call = (name: string, args: Record<string, unknown>) =>
+        client.callTool({ name, arguments: args })
+      try {
+        await db.insert(aiModel).values([
+          model(primaryKey, 'fal', {
+            type: 'object',
+            properties: {
+              prompt,
+              image_size: {
+                type: 'string',
+                enum: ['square', 'landscape_21_9'],
+                'x-standard': {
+                  param: 'aspect_ratio',
+                  values: { square: '1:1', landscape_21_9: '21:9' },
+                },
+              },
+              enable_safety_checker: { type: 'boolean' },
+            },
+            required: ['prompt'],
+          }),
+          model(replicateKey, 'replicate', {
+            type: 'object',
+            properties: {
+              prompt,
+              aspect_ratio: {
+                type: 'string',
+                enum: ['1:1', '16:9'],
+                'x-standard': { param: 'aspect_ratio' },
+              },
+            },
+            required: ['prompt'],
+          }),
+          model(fixedKey, 'kie', {
+            type: 'object',
+            properties: { prompt, num_images: { type: 'integer', default: 2 } },
+            required: ['prompt'],
+          }),
+        ])
+        const fallbacks = [{ modelKey: replicateKey }]
+        const report = {
+          modelKey: replicateKey,
+          errors: [],
+          unsupportedValues: [
+            { param: 'image_size', standard: 'aspect_ratio', values: ['landscape_21_9'] },
+          ],
+          droppedFields: ['enable_safety_checker'],
+          converted: [
+            { param: 'prompt', target: 'prompt', standard: 'prompt' },
+            { param: 'image_size', target: 'aspect_ratio', standard: 'aspect_ratio' },
+          ],
+        }
+        const preview = await call('models.update', { key: primaryKey, fallbacks, dryRun: true })
+        expect(preview.structuredContent).toMatchObject({ dryRun: true, fallbackReports: [report] })
+        const [unchanged] = await db.select().from(aiModel).where(eq(aiModel.key, primaryKey))
+        expect(unchanged?.fallbacks).toEqual([])
+        expect(
+          (await call('models.update', { key: primaryKey, fallbacks })).structuredContent,
+        ).toMatchObject({ changes: { fallbacks: { after: fallbacks } }, fallbackReports: [report] })
+        expect((await call('models.get', { key: primaryKey })).structuredContent).toMatchObject({
+          key: primaryKey,
+          kind: 'image',
+          fallbacks,
+          fallbackReports: [report],
+        })
+        // 备用默认生成 2 张而主模型固定 1 张：计量无法对应，拒绝并指出原因
+        const rejected = await call('models.update', {
+          key: primaryKey,
+          fallbacks: [{ modelKey: fixedKey }],
+        })
+        expectToolError(rejected, 'MODEL_FALLBACK_INVALID')
+        expect(JSON.stringify(rejected)).toContain('images cannot be matched')
+        expectToolError(await call('models.get', { key: `missing-${newId()}` }), 'MODEL_NOT_FOUND')
+      } finally {
+        await db.delete(aiModel).where(inArray(aiModel.key, [primaryKey, replicateKey, fixedKey]))
         await client.close()
       }
     },

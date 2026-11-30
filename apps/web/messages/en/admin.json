@@ -360,5 +360,12 @@
   "admin_fallback_target_param": "Fallback parameter",
   "admin_add_param_mapping": "Add mapping",
   "admin_remove_param_mapping": "Remove mapping",
-  "admin_fallback_model_required": "Choose a model for each fallback, or remove the empty row."
+  "admin_fallback_model_required": "Choose a model for each fallback, or remove the empty row.",
+  "admin_fallback_report": "Compatibility",
+  "admin_fallback_report_ok": "All primary parameters can be passed to this fallback.",
+  "admin_fallback_report_error": "Cannot save — {field}: {reason}",
+  "admin_fallback_report_values": "{param} = {values} skips this fallback.",
+  "admin_fallback_report_reason": "Some {param} values skip this fallback ({reason}).",
+  "admin_fallback_report_dropped": "Primary-only parameters not sent to this fallback: {fields}",
+  "admin_fallback_report_converted": "Converted through standard parameters: {pairs}"
 }

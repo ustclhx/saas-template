@@ -339,15 +339,18 @@ describe('备用模型配置（与 Admin MCP 共用校验）', () => {
       await db.$client`delete from ai_model where key in ${db.$client(fixtureKeys)}`
   })
 
-  it('媒体：参数不兼容拒绝并指出字段；声明映射后保存，省略 fallbacks 保留现有链', async () => {
+  it('媒体：硬错误拒绝并指出字段；声明映射后保存，省略 fallbacks 保留现有链', async () => {
     const strict = `fb-strict-${runId}`
     const renamed = `fb-renamed-${runId}`
     const sameProvider = `fb-fal-${runId}`
+    // 21:9 无法表达只是提示；必填字段既无来源也无默认值才拒绝
+    const strictSchema = imageSchema({
+      image_size: { type: 'string', enum: ['square', 'landscape'] },
+      aspect_ratio: { type: 'string', enum: ['1:1'] },
+      acceleration: { type: 'string', enum: ['none', 'regular'] },
+    })
     await insertModel(strict, {
-      paramsSchema: imageSchema({
-        image_size: { type: 'string', enum: ['square', 'landscape'] },
-        aspect_ratio: { type: 'string', enum: ['1:1'] },
-      }),
+      paramsSchema: { ...strictSchema, required: ['prompt', 'acceleration'] },
     })
     await insertModel(renamed, {
       provider: 'kie',
@@ -370,14 +373,13 @@ describe('备用模型配置（与 Admin MCP 共用校验）', () => {
     expect(rejected).toMatchObject({
       ok: false,
       error: 'MODEL_FALLBACK_INVALID',
-      message: expect.stringContaining('aspect_ratio'),
+      message: expect.stringContaining('acceleration'),
     })
     expect(await db.select().from(aiModel).where(eq(aiModel.key, data.key))).toEqual([])
     expect((await audits()).length).toBe(before)
     for (const fallbacks of [
       [{ modelKey: sameProvider }],
       [{ modelKey: data.key }],
-      [{ modelKey: renamed }],
       [
         { modelKey: renamed, paramMap: { image_size: 'size' } },
         { modelKey: strict },

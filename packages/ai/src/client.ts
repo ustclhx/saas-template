@@ -3,6 +3,18 @@
 
 export { MAX_MODEL_FALLBACKS, type ModelFallback } from './failover/fallbacks.ts'
 export {
+  convertFallbackParams,
+  type FallbackConversion,
+  type FallbackReportError,
+  type FallbackReportPrimary,
+  type FallbackRoute,
+  type FallbackUnsupportedValues,
+  fallbackRoutes,
+  type MediaFallbackReport,
+  mediaFallbackReport,
+  withImplicitUnits,
+} from './media/fallback-report.ts'
+export {
   createMediaParamsValidator,
   type MediaParams,
   type MediaProperty,
