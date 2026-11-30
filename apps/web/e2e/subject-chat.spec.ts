@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import { removeModel, seedChatModel, slugOf } from './chat-fixtures.ts'
-import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 嵌入式 SubjectChat（openspec add-ai-chat-components tasks 5.2）：390px 下打开底部抽屉发送，生成中关闭，
@@ -235,6 +235,7 @@ test('inline chat with history never scrolls the host page (mount and history sw
     await page.setViewportSize({ width: 1440, height: 900 })
     const card = page.locator('[data-embedded-chat="inline"]')
     await page.goto(`/app/${slug}/chat/context`)
+    await hydrated(page)
     await expect(card).toContainText('Latest chat answer 5')
     await page.waitForTimeout(300)
     expect(await page.evaluate(() => window.scrollY)).toBe(0)

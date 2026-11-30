@@ -1,4 +1,4 @@
-import { type MediaProviderEnv, mediaProviderDefinitions } from '@saas/ai'
+import { type MediaProviderEnv, mediaProviderCatalog } from '@saas/ai'
 import { getMediaProviders } from '@saas/config'
 import type { Database } from '@saas/db'
 import { z } from 'zod'
@@ -38,10 +38,11 @@ export async function readAdminMediaProviderSetting(
     value: value as readonly string[] | null,
     fallback: source === 'fallback',
     defaults: getMediaProviders(templateConfig),
-    providers: mediaProviderDefinitions.map((definition) => ({
-      id: definition.id,
-      kinds: definition.supportedKinds,
-      configured: definition.isConfigured(env),
+    // 只用轻量目录：核心 web 引用服务商注册表会把适配器打进关闭 media 插件的产物
+    providers: mediaProviderCatalog.map((entry) => ({
+      id: entry.id,
+      kinds: entry.supportedKinds,
+      configured: entry.isConfigured(env),
     })),
   }
 }

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { expect, type Route, test } from '@playwright/test'
-import { fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -23,6 +23,7 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     await grantStepUp(sql, account.id)
 
     await page.goto('/admin/models')
+    await hydrated(page)
     await expect(page.getByRole('heading', { name: 'AI models' })).toBeVisible()
     // 新建表单默认收起，先展开
     await page.getByRole('button', { name: 'New model', exact: true }).click()

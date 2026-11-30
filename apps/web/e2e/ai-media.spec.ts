@@ -7,7 +7,7 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import type { MediaTask } from '../../../plugins/media/src/web/ai-media/tasks-client.ts'
 import templateConfig from '../../../template.config.ts'
-import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 import { workersAiSkipReason } from './workers-ai.ts'
@@ -290,6 +290,8 @@ test('pages through task cursors and opens details', async ({ page }) => {
     route.fulfill({ json: { task: older } }),
   )
   await page.goto(`/app/${workspace.slug}/tasks`)
+  // 任务列表在水合后经接口读取（本用例拦截该接口）
+  await hydrated(page)
   const table = page.getByRole('table', { name: 'Media tasks' })
   await expect(table.getByRole('row').filter({ hasText: recent.id })).toContainText('Running')
   await page.screenshot({ path: test.info().outputPath('media-task-list.png'), fullPage: true })
@@ -346,6 +348,7 @@ test('restores pending external cancellation after reload and explains uncertain
     })
   })
   await page.goto(`/app/${workspace.slug}/tasks/${task.id}`)
+  await hydrated(page)
   await page.getByRole('button', { name: 'Cancel task', exact: true }).click()
   // 先展示取消计费说明，确认后才执行取消。
   await expect(page.getByRole('alertdialog')).toContainText(
@@ -359,6 +362,7 @@ test('restores pending external cancellation after reload and explains uncertain
   )
   await expect(pending).toBeVisible()
   await page.reload()
+  await hydrated(page)
   await expect(pending).toBeVisible()
   await page.getByRole('button', { name: 'Retry external cancellation' }).click()
   await expect(pending).toHaveCount(0)
@@ -378,6 +382,7 @@ test('restores pending external cancellation after reload and explains uncertain
     route.fulfill({ json: { task: failed } }),
   )
   await page.goto(`/app/${workspace.slug}/tasks/${failed.id}`)
+  await hydrated(page)
   await expect(page.getByTestId('media-task-status')).toHaveText('Failed')
   await expect(page.getByRole('alert')).toContainText('Reserved credits have been returned.')
   await expect(page.getByRole('alert')).toContainText(

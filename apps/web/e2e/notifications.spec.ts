@@ -4,7 +4,7 @@ import { createDb } from '@saas/db'
 import { loadEnv } from 'vite'
 import templateConfig from '../../../template.config.ts'
 import { writeNotification } from '../src/features/notifications/service.ts'
-import { fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 选择器不依赖界面语言（zh 单语言的生成副本里同样成立）：铃铛与角标用 test id，弹层用 role，
@@ -44,6 +44,8 @@ test('桌面铃铛：单条标已读、全部标已读、点击跳转、查看�
   const { sql, db } = notificationFixture()
   try {
     const { slug, userId, workspaceId } = await registerWithWorkspace(page, sql, 'notify')
+    // 水合前没有角标是必然的，等水合后再断言「没有通知时不显示角标」才有意义
+    await hydrated(page)
     const bell = page.getByTestId('notification-bell')
     const badge = page.getByTestId('notification-badge')
     await expect(bell).toBeVisible()
@@ -65,6 +67,7 @@ test('桌面铃铛：单条标已读、全部标已读、点击跳转、查看�
         ...(link ? { link } : {}),
       })
     await page.reload()
+    await hydrated(page)
     await expect(badge).toHaveText('3')
     await expect(bell).toHaveAccessibleName(/3/)
 
@@ -132,6 +135,7 @@ test('手机 390 宽：铃铛打开底部面板（模态），关闭按钮与 Es
     const { userId, workspaceId } = await registerWithWorkspace(page, sql, 'notify-mobile')
     await writeNotification(db, workspaceId, { userId, type: 'test', title: 'Mobile fixture' })
     await page.reload()
+    await hydrated(page)
     const bell = page.getByTestId('notification-bell')
     await expect(page.getByTestId('notification-badge')).toHaveText('1')
     await bell.click()
@@ -185,6 +189,7 @@ test('后台保存运营通知密钥后只显示配置状态，不回显明文',
     const [admin] = await sql`select id from "user" where email=${email}`
     if (admin) await grantStepUp(sql, admin.id)
     await page.goto('/admin/settings')
+    await hydrated(page)
     const form = page.getByRole('form', { name: 'Operations notifications' })
     await form.getByLabel('Telegram bot token', { exact: true }).fill(token)
     await form.getByLabel('Telegram chat ID', { exact: true }).fill('-456')
@@ -194,6 +199,7 @@ test('后台保存运营通知密钥后只显示配置状态，不回显明文',
     await expect(form.getByLabel('Telegram bot token', { exact: true })).toHaveValue('')
     await expect(form.getByLabel('Discord webhook URL', { exact: true })).toHaveValue('')
     await page.reload()
+    await hydrated(page)
     await expect(form.getByText('Telegram bot: Configured')).toBeVisible()
     await expect(form.getByText('Discord webhook: Configured')).toBeVisible()
     await expect(form.getByLabel('Telegram chat ID', { exact: true })).toHaveValue('-456')
@@ -210,12 +216,15 @@ test('后台保存运营通知密钥后只显示配置状态，不回显明文',
       form.getByRole('checkbox', { name: 'Clear Discord webhook', exact: true }),
     ).not.toBeChecked()
     await page.reload()
+    // 表单在水合后读取设置，读到前同样显示「未配置」：等输入框可用（已读到）再断言，否则断言恒真
+    await hydrated(page)
+    await expect(form.getByLabel('Telegram chat ID', { exact: true })).toBeEnabled()
     await expect(form.getByText('Telegram bot: Not configured')).toBeVisible()
     await expect(form.getByText('Discord webhook: Not configured')).toBeVisible()
   } finally {
     await sql`delete from setting where key in ${sql(keys)}`
     for (const row of original)
-      await sql`insert into setting (id,key,value) values (${randomUUID()},${row.key},${JSON.stringify(row.value)}::jsonb)`
+      await sql`insert into setting (id,key,value) values (${randomUUID()},${row.key},${sql.json(row.value)})`
     await sql.end()
   }
 })

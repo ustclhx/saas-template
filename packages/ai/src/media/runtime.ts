@@ -1,7 +1,8 @@
 import type { AiTask } from '@saas/db'
+import type { MediaProviderEnv } from './catalog.ts'
 import { readMediaTaskInput } from './input.ts'
 import type { TaskMediaProvider } from './provider.ts'
-import { type MediaProviderEnv, requireMediaProviderDefinition } from './registry.ts'
+import { requireMediaProviderDefinition } from './registry.ts'
 
 export interface MediaRuntimeEnv extends MediaProviderEnv {}
 
