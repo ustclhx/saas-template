@@ -33,7 +33,7 @@ const context: AdminToolContext = {
   appUrl: 'https://admin.example.test',
 }
 
-const [listTool, updateTool] = modelTools
+const [listTool, , updateTool] = modelTools
 const list = listTool.register(context)
 const update = updateTool.register(context)
 

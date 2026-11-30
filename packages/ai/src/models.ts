@@ -6,7 +6,8 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { MAX_MODEL_FALLBACKS, type ModelFallback } from './failover/fallbacks.ts'
 import { ACCEPTANCE_FAULT_INVALID, type FaultAccessContext, parseAcceptanceFault } from './fault.ts'
-import { type MediaProperty, type MediaSchema, parseMediaSchema } from './media/params.ts'
+import { type MediaFallbackReport, mediaFallbackReport } from './media/fallback-report.ts'
+import { type MediaSchema, parseMediaSchema } from './media/params.ts'
 import { type AiModality, type Pricing, PricingError, parsePricing } from './pricing.ts'
 
 /**
@@ -293,7 +294,10 @@ export const MODEL_FALLBACK_INVALID = 'MODEL_FALLBACK_INVALID'
 export type FallbackModelRef = Pick<
   AiModel,
   'key' | 'kind' | 'provider' | 'supportsTools' | 'paramsSchema'
->
+> & {
+  /** 主模型定价：按秒计费的视频主模型须有可换算的时长字段（D4）；备用不需要 */
+  pricing?: AiModel['pricing'] | undefined
+}
 
 const fallbackShape = z
   .array(
@@ -351,152 +355,53 @@ function mediaSchemaOf(model: FallbackModelRef): MediaSchema {
   }
 }
 
-const defaultUnitsParam = (kind: 'image' | 'video') =>
-  kind === 'image' ? 'num_images' : 'duration'
-
-/** 字段可取值的数值下界与上界；枚举按取值计算，exclusive 视为同值的开区间。 */
-function numericBounds(field: MediaProperty) {
-  const values = field.enum?.filter((value): value is number => typeof value === 'number')
-  if (values?.length)
-    return {
-      min: { value: Math.min(...values), exclusive: false },
-      max: { value: Math.max(...values), exclusive: false },
-    }
-  const min =
-    field.exclusiveMinimum !== undefined
-      ? { value: field.exclusiveMinimum, exclusive: true }
-      : field.minimum !== undefined
-        ? { value: field.minimum, exclusive: false }
-        : undefined
-  const max =
-    field.exclusiveMaximum !== undefined
-      ? { value: field.exclusiveMaximum, exclusive: true }
-      : field.maximum !== undefined
-        ? { value: field.maximum, exclusive: false }
-        : undefined
-  return { min, max }
+/** 一个备用的兼容性报告；文本备用只有结构校验，报告为空。 */
+export interface ModelFallbackReport extends MediaFallbackReport {
+  modelKey: string
 }
 
-type Bound = { value: number; exclusive: boolean } | undefined
+const emptyReport = (modelKey: string): ModelFallbackReport => ({
+  modelKey,
+  errors: [],
+  unsupportedValues: [],
+  droppedFields: [],
+  converted: [],
+})
 
-/** 备用下界覆盖主模型下界：备用无下界，或主模型下界不低于备用下界。 */
-function lowerCovered(primary: Bound, fallback: Bound): boolean {
-  if (!fallback) return true
-  if (!primary) return false
-  if (primary.value !== fallback.value) return primary.value > fallback.value
-  return primary.exclusive || !fallback.exclusive
-}
-
-function upperCovered(primary: Bound, fallback: Bound): boolean {
-  if (!fallback) return true
-  if (!primary) return false
-  if (primary.value !== fallback.value) return primary.value < fallback.value
-  return primary.exclusive || !fallback.exclusive
-}
-
-/** 返回主字段经映射后不能被备用字段接受的原因；兼容时返回 undefined。 */
-function fieldIncompatibility(primary: MediaProperty, fallback: MediaProperty): string | undefined {
-  const typeOk =
-    primary.type === fallback.type || (primary.type === 'integer' && fallback.type === 'number')
-  if (!typeOk) return `type ${primary.type} is not accepted as ${fallback.type}`
-  if ((primary.format ?? null) !== (fallback.format ?? null)) return 'format differs'
-  if (fallback.enum) {
-    if (!primary.enum) return 'fallback only accepts a fixed set of values'
-    const missing = primary.enum.filter((value) => !fallback.enum?.includes(value))
-    if (missing.length) return `values ${missing.map(String).join(', ')} are not accepted`
-  }
-  if (primary.type === 'number' || primary.type === 'integer') {
-    const p = numericBounds(primary)
-    const f = numericBounds(fallback)
-    if (!lowerCovered(p.min, f.min) || !upperCovered(p.max, f.max))
-      return 'numeric range is not covered by the fallback'
-    if (
-      fallback.multipleOf !== undefined &&
-      (primary.multipleOf === undefined ||
-        !Number.isInteger(primary.multipleOf / fallback.multipleOf)) &&
-      !primary.enum?.every((value) => Number.isInteger(Number(value) / (fallback.multipleOf ?? 1)))
-    )
-      return 'multipleOf is not compatible'
-  }
-  if (primary.type === 'string') {
-    if (
-      fallback.maxLength !== undefined &&
-      (primary.maxLength === undefined || primary.maxLength > fallback.maxLength) &&
-      !primary.enum?.every((value) => String(value).length <= (fallback.maxLength ?? 0))
-    )
-      return 'maxLength is not covered by the fallback'
-    if (
-      fallback.minLength !== undefined &&
-      (primary.minLength ?? 0) < fallback.minLength &&
-      !primary.enum?.every((value) => String(value).length >= (fallback.minLength ?? 0))
-    )
-      return 'minLength is not covered by the fallback'
-    if (fallback.pattern !== undefined && fallback.pattern !== primary.pattern && !primary.enum)
-      return 'pattern differs'
-  }
-  return undefined
-}
-
-/** 媒体模型：主 schema 每个字段经 paramMap 映射后都必须被备用 schema 接受。 */
-function assertMediaParamsCompatible(
+/**
+ * 媒体主模型与一个备用之间的兼容性报告（provider-compatible-media-params D3）。
+ * 不抛错，供 Admin MCP `models.get` 展示已保存的链；schema 无法解析时抛 MODEL_FALLBACK_INVALID。
+ */
+export function modelFallbackReport(
   primary: FallbackModelRef & { kind: 'image' | 'video' },
   fallback: FallbackModelRef,
   paramMap: Readonly<Record<string, string>> | undefined,
-) {
-  const primarySchema = mediaSchemaOf(primary)
-  const fallbackSchema = mediaSchemaOf(fallback)
-  const fail = (field: string, reason: string) =>
-    fallbackError(`Fallback ${fallback.key} is incompatible on parameter ${field}: ${reason}`, {
-      modelKey: fallback.key,
-      field,
-    })
-  const targets = new Map<string, string>()
-  for (const source of Object.keys(paramMap ?? {}))
-    if (!Object.hasOwn(primarySchema.properties, source))
-      throw fail(source, 'not a parameter of the primary model')
-  for (const [name, field] of Object.entries(primarySchema.properties)) {
-    const target = paramMap?.[name] ?? name
-    const other = targets.get(target)
-    if (other !== undefined) throw fail(name, `maps to ${target} together with ${other}`)
-    targets.set(target, name)
-    const fallbackField = fallbackSchema.properties[target]
-    if (!fallbackField) throw fail(name, `fallback has no parameter ${target}`)
-    const reason = fieldIncompatibility(field, fallbackField)
-    if (reason) throw fail(name, reason)
+): ModelFallbackReport {
+  return {
+    modelKey: fallback.key,
+    ...mediaFallbackReport(
+      { kind: primary.kind, schema: mediaSchemaOf(primary), pricing: primary.pricing },
+      mediaSchemaOf(fallback),
+      paramMap,
+    ),
   }
-  // 备用必填但主模型可能不提供的字段：提交时会被备用拒绝。
-  const primaryRequired = new Set(primarySchema.required)
-  for (const required of fallbackSchema.required) {
-    const source = targets.get(required)
-    if (
-      source === undefined ||
-      (!primaryRequired.has(source) && primarySchema.properties[source]?.default === undefined)
-    )
-      throw fail(source ?? required, `fallback requires ${required}`)
-  }
-  // 计量字段必须对应，否则备用按不同数量生成而用户按主模型数量结算。
-  const primaryUnits = primarySchema['x-media']?.unitsParam ?? defaultUnitsParam(primary.kind)
-  const fallbackUnits = fallbackSchema['x-media']?.unitsParam ?? defaultUnitsParam(primary.kind)
-  const mappedUnits = Object.hasOwn(primarySchema.properties, primaryUnits)
-    ? (paramMap?.[primaryUnits] ?? primaryUnits)
-    : undefined
-  if (Object.hasOwn(fallbackSchema.properties, fallbackUnits) && mappedUnits !== fallbackUnits)
-    throw fail(primaryUnits, `units parameter must map to ${fallbackUnits}`)
 }
 
 /**
  * 校验备用链（后台与 Admin MCP 共用）：同类型、不含自身、服务商与主模型及彼此互不相同、
- * ≤ MAX_MODEL_FALLBACKS、引用的 key 已登记；媒体按 paramMap 映射后逐字段兼容；
+ * ≤ MAX_MODEL_FALLBACKS、引用的 key 已登记；媒体按兼容性报告判断，报告有错误时拒绝；
  * 文本主模型支持工具调用时备用也必须支持。`models` 为按 key 取到的备用模型行。
+ * 返回每个备用的报告（顺序同 `fallbacks`），其中的提示不阻止保存。
  */
 export function assertModelFallbacks(
   primary: FallbackModelRef,
   fallbacks: readonly ModelFallback[],
   models: ReadonlyMap<string, FallbackModelRef>,
-): void {
+): ModelFallbackReport[] {
   if (fallbacks.length > MAX_MODEL_FALLBACKS)
     throw fallbackError(`At most ${MAX_MODEL_FALLBACKS} fallback models are allowed`)
   const providers = new Set([primary.provider])
+  const reports: ModelFallbackReport[] = []
   for (const { modelKey, paramMap } of fallbacks) {
     if (modelKey === primary.key)
       throw fallbackError('A model cannot be its own fallback', { modelKey })
@@ -518,23 +423,32 @@ export function assertModelFallbacks(
           modelKey,
           field: 'supportsTools',
         })
-    } else {
-      assertMediaParamsCompatible({ ...primary, kind: primary.kind }, fallback, paramMap)
+      reports.push(emptyReport(modelKey))
+      continue
     }
+    const report = modelFallbackReport({ ...primary, kind: primary.kind }, fallback, paramMap)
+    const [first] = report.errors
+    if (first)
+      throw fallbackError(
+        `Fallback ${modelKey} is incompatible on parameter ${first.field}: ${first.reason}`,
+        { modelKey, field: first.field, errors: report.errors },
+      )
+    reports.push(report)
   }
+  return reports
 }
 
 type DatabaseOrTransaction = Database | Parameters<Parameters<Database['transaction']>[0]>[0]
 
 /**
- * 保存前校验：解析形态、读取被引用的模型并调用 `assertModelFallbacks`，返回规范化后的链。
+ * 保存前校验：解析形态、读取被引用的模型并调用 `assertModelFallbacks`，返回规范化后的链与各备用的报告。
  * 在保存事务内调用，避免校验与写入之间被引用模型被删除。
  */
 export async function validateModelFallbacks(
   db: DatabaseOrTransaction,
   primary: FallbackModelRef,
   value: unknown,
-): Promise<ModelFallback[]> {
+): Promise<{ fallbacks: ModelFallback[]; reports: ModelFallbackReport[] }> {
   const fallbacks = parseModelFallbacks(value)
   const keys = [...new Set(fallbacks.map(({ modelKey }) => modelKey))]
   const rows = keys.length
@@ -549,8 +463,12 @@ export async function validateModelFallbacks(
         .from(aiModel)
         .where(inArray(aiModel.key, keys))
     : []
-  assertModelFallbacks(primary, fallbacks, new Map(rows.map((row) => [row.key, row])))
-  return fallbacks
+  const reports = assertModelFallbacks(
+    primary,
+    fallbacks,
+    new Map(rows.map((row) => [row.key, row])),
+  )
+  return { fallbacks, reports }
 }
 
 /** 从所有引用 `key` 的备用链中移除它；须与删除模型在同一事务内执行。返回受影响的模型 key。 */

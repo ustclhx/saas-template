@@ -1,6 +1,9 @@
 import {
+  MODEL_FALLBACK_INVALID,
   type ModelFallback,
+  type ModelFallbackReport,
   type ModelInput,
+  modelFallbackReport,
   modelValues,
   parseAcceptanceFault,
   readEnabledMediaProviders,
@@ -9,7 +12,7 @@ import {
 import { getMediaProviders } from '@saas/config'
 import { aiModel, type Database, dbSettingStore } from '@saas/db'
 import { AppError } from '@saas/shared'
-import { asc, desc, eq, type SQL } from 'drizzle-orm'
+import { asc, desc, eq, inArray, type SQL } from 'drizzle-orm'
 import { templateConfig } from '../../server/template-config.ts'
 import type { AdminActionScope, AdminTransaction } from '../admin/action.ts'
 import type { AdminListSearch } from '../admin/list.ts'
@@ -85,23 +88,29 @@ const FALLBACK_OPTION_LIMIT = 500
 
 /** 备用模型下拉需要全部模型（不受列表分页影响），只取筛选所需字段。 */
 export async function listAdminFallbackOptions(db: Database) {
-  return db
+  const rows = await db
     .select({
       key: aiModel.key,
       displayName: aiModel.displayName,
       kind: aiModel.kind,
       provider: aiModel.provider,
       enabled: aiModel.enabled,
+      // 后台按主模型草稿实时计算兼容性报告（与保存校验同一函数）
+      paramsSchema: aiModel.paramsSchema,
     })
     .from(aiModel)
     .orderBy(asc(aiModel.kind), asc(aiModel.sort), asc(aiModel.key))
     .limit(FALLBACK_OPTION_LIMIT)
+  return rows.map((row) => ({
+    ...row,
+    paramsSchema: row.paramsSchema as { [key: string]: Json } | null,
+  }))
 }
 
 /** 与 Admin MCP 共用 @saas/ai 的保存校验；省略时沿用现有链，改了参数或服务商也要重新校验。 */
 function fallbacksFor(
   tx: AdminTransaction,
-  primary: Pick<Model, 'key' | 'kind' | 'provider' | 'supportsTools' | 'paramsSchema'>,
+  primary: Pick<Model, 'key' | 'kind' | 'provider' | 'supportsTools' | 'paramsSchema' | 'pricing'>,
   value: unknown,
   existing: readonly ModelFallback[] | undefined,
 ) {
@@ -269,12 +278,14 @@ export async function saveAdminModelRecord(
   const values = {
     ...validated,
     displayName: input.displayName === undefined ? undefined : input.displayName || null,
-    fallbacks: await fallbacksFor(
-      tx,
-      { ...validated, supportsTools: validated.supportsTools ?? false },
-      input.fallbacks,
-      before?.fallbacks,
-    ),
+    fallbacks: (
+      await fallbacksFor(
+        tx,
+        { ...validated, supportsTools: validated.supportsTools ?? false },
+        input.fallbacks,
+        before?.fallbacks,
+      )
+    ).fallbacks,
   }
   const [saved] = input.id
     ? await tx.update(aiModel).set(values).where(eq(aiModel.id, input.id)).returning()
@@ -335,14 +346,25 @@ export async function updateAdminModelByKey(
     await validateEnabled(tx, before, input.enabled, capabilities)
   }
   if (input.enabled !== undefined) values.enabled = input.enabled
-  if (input.fallbacks !== undefined || values.paramsSchema !== undefined) {
-    const fallbacks = await fallbacksFor(
+  // 定价也参与备用校验：按秒计费的主模型须有可换算的时长字段
+  let fallbackReports: ModelFallbackReport[] | undefined
+  if (
+    input.fallbacks !== undefined ||
+    values.paramsSchema !== undefined ||
+    values.pricing !== undefined
+  ) {
+    const checked = await fallbacksFor(
       tx,
-      { ...before, paramsSchema: values.paramsSchema ?? before.paramsSchema },
+      {
+        ...before,
+        paramsSchema: values.paramsSchema ?? before.paramsSchema,
+        pricing: values.pricing ?? before.pricing,
+      },
       input.fallbacks,
       before.fallbacks,
     )
-    if (input.fallbacks !== undefined) values.fallbacks = fallbacks
+    if (input.fallbacks !== undefined) values.fallbacks = checked.fallbacks
+    fallbackReports = checked.reports
   }
   const after = dryRun ? { ...before, ...values } : await updateModel(tx, before.id, values)
   if (!dryRun) {
@@ -358,7 +380,62 @@ export async function updateAdminModelByKey(
       await auditSavedModel(audit, before, after, values)
     }
   }
-  return { id: before.id, key: before.key, changes: modelChanges(before, after, values), dryRun }
+  return {
+    id: before.id,
+    key: before.key,
+    changes: modelChanges(before, after, values),
+    ...(fallbackReports && { fallbackReports }),
+    dryRun,
+  }
+}
+
+/** 已保存备用的报告不抛错：被引用模型后来改了 schema 时，错误也以报告形式返回。 */
+function savedFallbackReport(
+  primary: Model,
+  fallback: Model | undefined,
+  { modelKey, paramMap }: ModelFallback,
+): ModelFallbackReport {
+  const empty = { modelKey, errors: [], unsupportedValues: [], droppedFields: [], converted: [] }
+  if (!fallback)
+    return {
+      ...empty,
+      errors: [{ field: 'modelKey', reason: 'the fallback model does not exist' }],
+    }
+  if (primary.kind === 'text' || fallback.kind !== primary.kind) return empty
+  try {
+    return modelFallbackReport({ ...primary, kind: primary.kind }, fallback, paramMap)
+  } catch (error) {
+    if (error instanceof AppError && error.code === MODEL_FALLBACK_INVALID)
+      return { ...empty, errors: [{ field: 'paramsSchema', reason: error.message }] }
+    throw error
+  }
+}
+
+/** 读取单个模型及其每个备用的兼容性报告（Admin MCP models.get）。 */
+export async function getAdminModelByKey(db: Database, key: string) {
+  const [model] = await db.select().from(aiModel).where(eq(aiModel.key, key))
+  if (!model) throw new AppError('MODEL_NOT_FOUND', 'Model not found', { status: 404 })
+  const keys = model.fallbacks.map(({ modelKey }) => modelKey)
+  const rows = keys.length ? await db.select().from(aiModel).where(inArray(aiModel.key, keys)) : []
+  const byKey = new Map(rows.map((row) => [row.key, row]))
+  return {
+    id: model.id,
+    key: model.key,
+    displayName: model.displayName,
+    kind: model.kind,
+    provider: model.provider,
+    providerModelId: model.providerModelId,
+    enabled: model.enabled,
+    supportsTools: model.supportsTools,
+    tags: model.minPlanFeatures,
+    sort: model.sort,
+    pricing: model.pricing as { [key: string]: Json },
+    paramsSchema: model.paramsSchema as { [key: string]: Json } | null,
+    fallbacks: model.fallbacks,
+    fallbackReports: model.fallbacks.map((entry) =>
+      savedFallbackReport(model, byKey.get(entry.modelKey), entry),
+    ),
+  }
 }
 
 /** 复制已保存的模型，包括媒体参数；副本先停用，审核后再启用。 */

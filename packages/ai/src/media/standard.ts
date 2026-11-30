@@ -357,40 +357,84 @@ export function standardUnits(
   return units !== undefined && Number.isFinite(units) && units > 0 ? units : undefined
 }
 
+export type FallbackRoute =
+  | { field: string; via: 'standard'; standard: StandardMediaParam; target: string }
+  | { field: string; via: 'native'; target: string }
+  | { field: string; via: 'dropped' }
+
 /**
- * 备用候选的原生参数（provider-compatible-media-params D3，受理时逐请求换算）：
- * - 主模型已标注字段经标准参数换算为备用的原生字段（备用声明了该标准参数时，标准对应优先）；
- * - 未标注字段，以及备用没有声明对应标准参数的已标注字段，按 `paramMap` 改名或同名透传，
- *   备用 schema 没有该字段时视为主模型专属字段，不传（备用用自身默认值）；
- * - 备用声明了某标准参数而主模型的取值无法表达（没有标准写法或备用表达不了）时返回 `unsupported`。
- * 结果仍须交给备用 schema 校验（补默认值、检查必填与约束）；计量比较见 standardUnits。
- * 2.x 保存时的兼容性报告可复用同一换算，保证保存与受理口径一致。
+ * 未标注的计量字段按原值视为标准计量（与 standardUnits 的旧口径一致）：
+ * 让旧配置与已标注的模型之间也能按标准单位比较。
  */
-export function mapFallbackMediaParams(
+export function withImplicitUnits(schema: MediaSchema, kind: 'image' | 'video'): MediaSchema {
+  const param = STANDARD_UNITS_PARAM[kind]
+  if (standardFieldOf(schema, param) !== undefined) return schema
+  const name = schema['x-media']?.unitsParam ?? (kind === 'image' ? 'num_images' : 'duration')
+  const field = schema.properties[name]
+  if (!field || field['x-standard'] || !numericField(field)) return schema
+  return {
+    ...schema,
+    properties: { ...schema.properties, [name]: { ...field, 'x-standard': { param } } },
+  }
+}
+
+/** 主模型每个字段传给备用的方式；两份 schema 先补上隐式计量标注。 */
+export function fallbackRoutes(
   primary: MediaSchema,
   fallback: MediaSchema,
+  paramMap: Readonly<Record<string, string>> | undefined,
+): FallbackRoute[] {
+  const byStandard = new Map(
+    standardFields(fallback).map(({ name, mapping }) => [mapping.param, name]),
+  )
+  const provided = new Set(standardFields(primary).map(({ mapping }) => mapping.param))
+  if (fixedDurationOf(primary) !== undefined) provided.add('duration')
+  return Object.entries(primary.properties).map(([field, property]): FallbackRoute => {
+    const standard = property['x-standard']?.param
+    const target = standard === undefined ? undefined : byStandard.get(standard)
+    if (standard !== undefined && target !== undefined)
+      return { field, via: 'standard', standard, target }
+    const native = paramMap?.[field] ?? field
+    const targetField = fallback.properties[native]
+    const occupied = targetField?.['x-standard'] && provided.has(targetField['x-standard'].param)
+    return targetField && !occupied
+      ? { field, via: 'native', target: native }
+      : { field, via: 'dropped' }
+  })
+}
+
+/**
+ * 备用候选的原生参数（provider-compatible-media-params D3）。受理时逐请求换算与保存时的兼容性报告
+ * （fallback-report.ts）共用这一实现，字段去向由 `fallbackRoutes` 决定：
+ * - 主模型已标注字段经标准参数换算为备用的原生字段（备用声明了该标准参数时，标准对应优先于 paramMap）；
+ * - 其余字段按 `paramMap` 改名或同名透传；目标字段已被标准换算占用或不存在时视为主模型专属字段，不传；
+ * - 备用声明了某标准参数而主模型的取值无法表达（没有标准写法或备用表达不了）时返回 `unsupported`。
+ * 传入 `kind` 时先补隐式计量标注（withImplicitUnits），未标注的计量字段也按标准张数或秒数换算。
+ * 结果仍须交给备用 schema 校验（补默认值、检查必填与约束）；计量比较见 standardUnits。
+ */
+export function mapFallbackMediaParams(
+  primarySchema: MediaSchema,
+  fallbackSchema: MediaSchema,
   params: Readonly<Record<string, unknown>>,
   paramMap?: Readonly<Record<string, string>>,
+  kind?: 'image' | 'video',
 ): { ok: true; params: MediaParams } | { ok: false; unsupported: StandardMediaParam[] } {
-  const declared = new Set(standardFields(fallback).map(({ mapping }) => mapping.param))
-  const { standard, extras, unmapped } = toStandard(primary, params)
+  const primary = kind ? withImplicitUnits(primarySchema, kind) : primarySchema
+  const fallback = kind ? withImplicitUnits(fallbackSchema, kind) : fallbackSchema
+  const routes = fallbackRoutes(primary, fallback, paramMap)
+  const standardRouted = new Set(routes.flatMap((r) => (r.via === 'standard' ? [r.field] : [])))
+  const { standard, unmapped } = toStandard(primary, params)
   const unsupported = new Set<StandardMediaParam>()
-  const passthrough: MediaParams = { ...extras }
-  for (const item of unmapped) if (declared.has(item.param)) unsupported.add(item.param)
-  // 备用没有声明对应标准参数的已标注字段，按未标注字段处理（同名或 paramMap 透传）。
-  for (const { name, mapping } of standardFields(primary)) {
-    if (declared.has(mapping.param) || !Object.hasOwn(params, name)) continue
-    const value = params[name]
-    if (value !== undefined) passthrough[name] = value as string | number | boolean
-  }
+  for (const { field, param } of unmapped) if (standardRouted.has(field)) unsupported.add(param)
   const converted = fromStandard(fallback, standard)
   if (!converted.ok) for (const { param } of converted.unsupported) unsupported.add(param)
   if (unsupported.size > 0 || !converted.ok) return { ok: false, unsupported: [...unsupported] }
   const result: MediaParams = { ...converted.params }
-  for (const [name, value] of Object.entries(passthrough)) {
-    const target = paramMap?.[name] ?? name
-    if (Object.hasOwn(fallback.properties, target) && !Object.hasOwn(result, target))
-      result[target] = value
+  for (const route of routes) {
+    if (route.via !== 'native' || !Object.hasOwn(params, route.field)) continue
+    const value = params[route.field]
+    if (value !== undefined && !Object.hasOwn(result, route.target))
+      result[route.target] = value as string | number | boolean
   }
   return { ok: true, params: result }
 }

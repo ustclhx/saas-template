@@ -20,7 +20,11 @@ import {
   adminModelKinds,
   MODEL_DISPLAY_NAME_MAX_LENGTH,
 } from '@web/features/ai/admin-models.schema.ts'
-import { listAdminModels, updateAdminModelByKey } from '@web/features/ai/admin-models.ts'
+import {
+  getAdminModelByKey,
+  listAdminModels,
+  updateAdminModelByKey,
+} from '@web/features/ai/admin-models.ts'
 import { requireFeature } from '@web/server/feature-gates.ts'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -48,6 +52,21 @@ const list = defineAdminTool({
     return toolResult(
       await listAdminModels(db, { ...paging, ...(kind && { kind }), ...(order && { order }) }),
     )
+  },
+})
+
+const REPORT_DESCRIPTION =
+  'Each fallback report has errors (blocking: prompt cannot be passed, image count or duration cannot be matched in standard units, or a required fallback field has no source or default), unsupportedValues (primary parameter values that make requests skip this fallback), droppedFields (primary-only parameters not sent to the fallback), and converted (parameters translated through standard media parameters).'
+
+const get = defineAdminTool({
+  name: 'models.get',
+  scope: 'admin:read',
+  description: `Read one AI model by key, including its ordered fallbacks and a compatibility report per fallback. ${REPORT_DESCRIPTION}`,
+  input: z.strictObject({ key: adminModelKey }),
+  params: { key: 'Existing model key from models.list.' },
+  async run({ db }, { key }) {
+    requireFeature('billing')
+    return toolResult(await getAdminModelByKey(db, key))
   },
 })
 
@@ -135,8 +154,7 @@ const modelPayload = z.object({
 const update = defineAdminTool({
   name: 'models.update',
   scope: 'admin:write',
-  description:
-    'Update an existing model by key. Supply displayName, enabled, pricing, paramsSchema, or fallbacks.',
+  description: `Update an existing model by key. Supply displayName, enabled, pricing, paramsSchema, or fallbacks. When fallbacks are validated (fallbacks, paramsSchema, or pricing changed), the result includes fallbackReports, also with dryRun. ${REPORT_DESCRIPTION}`,
   input: z
     .strictObject({
       key: adminModelKey,
@@ -163,7 +181,7 @@ const update = defineAdminTool({
     pricing: 'Complete replacement pricing object for this model.',
     paramsSchema:
       'Complete replacement parameter schema as a JSON object. Existing fallbacks are re-validated against it.',
-    fallbacks: `Complete replacement ordered list of up to ${MAX_MODEL_FALLBACKS} fallback models, each { modelKey, paramMap? }. A fallback must be another registered model of the same kind on a provider different from the primary and the other fallbacks; for text models with tool calls it must also support tool calls. paramMap (media models only) renames primary parameters to fallback parameters, e.g. { "image_size": "size" }; every primary parameter must be accepted by the fallback after mapping. Use [] to clear. Validation errors name the incompatible model and parameter.`,
+    fallbacks: `Complete replacement ordered list of up to ${MAX_MODEL_FALLBACKS} fallback models, each { modelKey, paramMap? }. A fallback must be another registered model of the same kind on a provider different from the primary and the other fallbacks; for text models with tool calls it must also support tool calls. Media parameters declared with x-standard are translated through standard media parameters (aspect ratio, duration in seconds, image count, ...); paramMap (media models only) renames other primary parameters to fallback parameters, e.g. { "image_size": "size" }, and standard declarations take precedence over it. Saving is rejected with MODEL_FALLBACK_INVALID only when the report has errors; values the fallback cannot express and dropped primary-only parameters are reported but allowed. Use [] to clear.`,
     dryRun: dryRunDescription,
   },
   adminAction: ({ key, pricing }) => ({ name: 'ai.model_save', input: { key, pricing } }),
@@ -198,4 +216,4 @@ const update = defineAdminTool({
   }),
 })
 
-export const modelTools = [list, update] as const
+export const modelTools = [list, get, update] as const

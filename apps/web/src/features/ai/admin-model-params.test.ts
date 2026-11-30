@@ -1,6 +1,7 @@
 import {
   createMediaParamsValidator,
   mapFallbackMediaParams,
+  mediaFallbackReport,
   parseMediaSchema,
   standardFieldOf,
   standardUnits,
@@ -98,20 +99,50 @@ describe('reference template fallbacks', () => {
     if (!template) throw new Error(`Template ${id} missing`)
     return { template, schema: parseMediaSchema(template.schema) }
   }
-  /** 主模型参数切到备用：换算、备用 schema 校验并补默认值、按标准单位不超过主模型。 */
+  /** 主模型参数切到备用：换算、备用 schema 校验并补默认值、按标准单位与主模型相等。 */
   function switchTo(primaryId: string, backupId: string, params: Record<string, unknown>) {
     const primary = schemaOf(primaryId)
     const backup = schemaOf(backupId)
     const kind = primary.template.kind as 'image' | 'video'
     const submitted = createMediaParamsValidator(primary.schema, kind).parse(params)
-    const mapped = mapFallbackMediaParams(primary.schema, backup.schema, submitted)
+    const mapped = mapFallbackMediaParams(primary.schema, backup.schema, submitted, undefined, kind)
     if (!mapped.ok) return mapped
     const native = createMediaParamsValidator(backup.schema, kind).parse(mapped.params)
-    expect(standardUnits(backup.schema, kind, native)).toBeLessThanOrEqual(
-      standardUnits(primary.schema, kind, submitted) as number,
+    // 受理时计量须相等（D4），否则跳过该备用
+    expect(standardUnits(backup.schema, kind, native)).toBe(
+      standardUnits(primary.schema, kind, submitted),
     )
     return { ok: true as const, params: native }
   }
+
+  // 2.x：参考模板之间的保存时兼容性报告。kie Nano Banana 固定 1 张：主模型 2–4 张只作提示。
+  const reportOf = (primaryId: string, backupId: string) => {
+    const primary = schemaOf(primaryId)
+    return mediaFallbackReport(
+      {
+        kind: primary.template.kind as 'image' | 'video',
+        schema: primary.schema,
+        pricing: { mode: 'per_call', credits: 1 },
+      },
+      schemaOf(backupId).schema,
+      undefined,
+    )
+  }
+  it.each([
+    ['fal-flux-schnell', 'replicate-flux-schnell', []],
+    ['fal-flux-schnell', 'kie-nano-banana', [2, 3, 4]],
+    ['fal-wan-turbo', 'replicate-wan-2.2-fast', []],
+    // kie Wan turbo 按实测声明 fixedDuration 5，与 fal Wan 的固定 5 秒相等
+    ['fal-wan-turbo', 'kie-wan-2.2-turbo', []],
+  ])('compatibility report %s → %s has no hard errors', (primaryId, backupId, unmatched) => {
+    const report = reportOf(primaryId, backupId)
+    expect(report.errors).toEqual([])
+    expect(report.converted.map(({ standard }) => standard)).toContain('prompt')
+    const units = report.unsupportedValues.find(
+      ({ standard }) => standard === 'num_outputs' || standard === 'duration',
+    )
+    expect(units?.values ?? []).toEqual(unmatched)
+  })
 
   it('every media template declares its prompt and carries a dated official source', () => {
     for (const template of PARAMS_SCHEMA_TEMPLATES.filter(({ kind }) => kind !== 'text')) {

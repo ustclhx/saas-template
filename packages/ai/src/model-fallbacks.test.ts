@@ -3,6 +3,9 @@ import { DEFAULT_FREE_FEATURES, type Entitlements, UPGRADE_REQUIRED } from '@saa
 import { AppError } from '@saas/shared'
 import { describe, expect, it } from 'vitest'
 import type { ModelFallback } from './failover/fallbacks.ts'
+import { mediaFallbackReport } from './media/fallback-report.ts'
+import { parseMediaSchema } from './media/params.ts'
+import { mapFallbackMediaParams } from './media/standard.ts'
 import {
   assertModelFallbacks,
   type FallbackModelRef,
@@ -82,23 +85,23 @@ describe('备用模型配置校验', () => {
     ).not.toThrow()
   })
 
-  it('参数不兼容：主模型允许 21:9 而备用不允许时拒绝并指出 aspect_ratio', () => {
+  it('旧配置的部分取值不可表达：主模型允许 21:9 而备用不允许时只提示，不拒绝', () => {
     const primary = {
       ...seedreamFal,
       paramsSchema: mediaSchema({
         aspect_ratio: { type: 'string', enum: ['1:1', '21:9'] },
+        num_images: { type: 'integer', minimum: 1, maximum: 4 },
       }),
     }
-    expectFallbackError(
-      () =>
-        assertModelFallbacks(
-          primary,
-          [{ modelKey: 'seedream-replicate' }],
-          models(seedreamReplicate),
-        ),
-      /aspect_ratio.*21:9/,
-      'aspect_ratio',
+    const [report] = assertModelFallbacks(
+      primary,
+      [{ modelKey: 'seedream-replicate' }],
+      models(seedreamReplicate),
     )
+    expect(report?.errors).toEqual([])
+    expect(report?.unsupportedValues).toEqual([
+      expect.objectContaining({ param: 'aspect_ratio', values: ['21:9'] }),
+    ])
   })
 
   it('参数改名：image_size → size 映射后校验通过；缺映射时拒绝', () => {
@@ -117,11 +120,10 @@ describe('备用模型配置校验', () => {
         models(fallback),
       ),
     ).not.toThrow()
-    expectFallbackError(
-      () => assertModelFallbacks(primary, [{ modelKey: fallback.key }], models(fallback)),
-      /image_size.*no parameter image_size/,
-      'image_size',
-    )
+    // 缺映射时 image_size 是主模型专属字段：不传给备用，报告列出
+    const [report] = assertModelFallbacks(primary, [{ modelKey: fallback.key }], models(fallback))
+    expect(report?.droppedFields).toEqual(['image_size'])
+    expect(report?.errors).toEqual([])
     expect(
       mapFallbackParams({ image_size: 'square', prompt: 'x' }, { image_size: 'size' }),
     ).toEqual({ size: 'square', prompt: 'x' })
@@ -197,50 +199,26 @@ describe('备用模型配置校验', () => {
     expect(parseModelFallbacks(undefined)).toEqual([])
   })
 
-  it('数值范围、类型与必填字段按备用覆盖主模型校验', () => {
+  it('改名透传字段的范围、类型与长度不覆盖时只提示；备用必填字段无来源时拒绝', () => {
     const narrow = {
       ...seedreamReplicate,
-      paramsSchema: mediaSchema({
-        aspect_ratio: { type: 'string', enum: ['1:1', '16:9', '9:16'] },
-        num_images: { type: 'integer', minimum: 1, maximum: 2 },
-      }),
-    }
-    expectFallbackError(
-      () => assertModelFallbacks(seedreamFal, [{ modelKey: narrow.key }], models(narrow)),
-      /num_images.*range/,
-      'num_images',
-    )
-    const wrongType = {
-      ...seedreamReplicate,
-      paramsSchema: mediaSchema({
-        aspect_ratio: { type: 'number' },
-        num_images: { type: 'integer', minimum: 1, maximum: 4 },
-      }),
-    }
-    expectFallbackError(
-      () => assertModelFallbacks(seedreamFal, [{ modelKey: wrongType.key }], models(wrongType)),
-      /aspect_ratio.*type string/,
-      'aspect_ratio',
-    )
-    const shortPrompt = {
-      ...seedreamReplicate,
       paramsSchema: {
-        ...mediaSchema({
-          aspect_ratio: { type: 'string', enum: ['1:1', '16:9', '9:16'] },
-          num_images: { type: 'integer', minimum: 1, maximum: 4 },
-        }),
+        type: 'object',
         properties: {
           prompt: { type: 'string', maxLength: 500 },
-          aspect_ratio: { type: 'string', enum: ['1:1', '16:9', '9:16'] },
-          num_images: { type: 'integer', minimum: 1, maximum: 4 },
+          aspect_ratio: { type: 'number' },
+          num_images: { type: 'integer', minimum: 1, maximum: 2 },
         },
+        required: ['prompt'],
       },
     }
-    expectFallbackError(
-      () => assertModelFallbacks(seedreamFal, [{ modelKey: shortPrompt.key }], models(shortPrompt)),
-      /prompt.*maxLength/,
-      'prompt',
-    )
+    const [report] = assertModelFallbacks(seedreamFal, [{ modelKey: narrow.key }], models(narrow))
+    expect(report?.errors).toEqual([])
+    expect(report?.unsupportedValues).toEqual([
+      expect.objectContaining({ param: 'prompt', reason: expect.stringMatching(/maxLength/) }),
+      expect.objectContaining({ param: 'aspect_ratio', reason: expect.stringMatching(/type/) }),
+      expect.objectContaining({ param: 'num_images', standard: 'num_outputs' }),
+    ])
     const requiresSeed = {
       ...seedreamReplicate,
       paramsSchema: mediaSchema(
@@ -256,6 +234,7 @@ describe('备用模型配置校验', () => {
       () =>
         assertModelFallbacks(seedreamFal, [{ modelKey: requiresSeed.key }], models(requiresSeed)),
       /requires seed/,
+      'seed',
     )
   })
 
@@ -428,37 +407,379 @@ describe('备用模型不影响用户可见性与价格', () => {
 })
 
 describe('计量字段', () => {
-  it('备用 schema 有计量字段而主模型没有时拒绝：备用可能按自身默认值多生成', () => {
+  it('备用按自身默认计量生成：默认值等于主模型计量时通过，否则拒绝', () => {
     const primary: FallbackModelRef = {
       ...seedreamFal,
       key: 'single-image-fal',
       paramsSchema: mediaSchema({ aspect_ratio: { type: 'string', enum: ['1:1'] } }),
     }
+    // 备用的 num_images 没有默认值：不传时生成 1 张，与主模型一致
+    expect(() =>
+      assertModelFallbacks(
+        primary,
+        [{ modelKey: seedreamReplicate.key }],
+        models(seedreamReplicate),
+      ),
+    ).not.toThrow()
+    const twoByDefault = {
+      ...seedreamReplicate,
+      paramsSchema: mediaSchema({
+        aspect_ratio: { type: 'string', enum: ['1:1'] },
+        num_images: { type: 'integer', minimum: 1, maximum: 4, default: 2 },
+      }),
+    }
+    expectFallbackError(
+      () => assertModelFallbacks(primary, [{ modelKey: twoByDefault.key }], models(twoByDefault)),
+      /images cannot be matched/,
+      'num_outputs',
+    )
+  })
+
+  it('未标注的计量字段按标准单位对应：改名不同的计量字段也能匹配', () => {
+    const fallback = {
+      ...seedreamReplicate,
+      paramsSchema: {
+        ...mediaSchema({
+          aspect_ratio: { type: 'string', enum: ['1:1', '16:9', '9:16'] },
+          count: { type: 'integer', minimum: 1, maximum: 4 },
+        }),
+        'x-media': { unitsParam: 'count' },
+      },
+    }
+    const [report] = assertModelFallbacks(
+      seedreamFal,
+      [{ modelKey: fallback.key }],
+      models(fallback),
+    )
+    expect(report?.errors).toEqual([])
+    expect(report?.converted).toEqual([
+      { param: 'num_images', target: 'count', standard: 'num_outputs' },
+    ])
+  })
+
+  it('备用没有计量字段（固定 1 张）：主模型 1–4 张时部分对应只提示，至少 2 张时拒绝', () => {
+    const fallback = {
+      ...seedreamReplicate,
+      paramsSchema: mediaSchema({
+        aspect_ratio: { type: 'string', enum: ['1:1', '16:9', '9:16'] },
+      }),
+    }
+    const [report] = assertModelFallbacks(
+      seedreamFal,
+      [{ modelKey: fallback.key }],
+      models(fallback),
+    )
+    expect(report?.errors).toEqual([])
+    expect(report?.unsupportedValues).toContainEqual({
+      param: 'num_images',
+      standard: 'num_outputs',
+      values: [2, 3, 4],
+    })
+    const atLeastTwo = {
+      ...seedreamFal,
+      paramsSchema: mediaSchema({ num_images: { type: 'integer', minimum: 2, maximum: 4 } }),
+    }
+    expectFallbackError(
+      () => assertModelFallbacks(atLeastTwo, [{ modelKey: fallback.key }], models(fallback)),
+      /num_images.*images cannot be matched.*2, 3, 4/,
+      'num_images',
+    )
+  })
+})
+
+// provider-compatible-media-params：按标准参数判断的兼容性报告
+describe('标准参数兼容性报告', () => {
+  const prompt = { type: 'string', 'x-standard': { param: 'prompt' } }
+  const falFlux: FallbackModelRef = {
+    key: 'flux-schnell-fal',
+    kind: 'image',
+    provider: 'fal',
+    supportsTools: false,
+    paramsSchema: {
+      type: 'object',
+      properties: {
+        prompt,
+        image_size: {
+          type: 'string',
+          enum: ['square', 'landscape_16_9', 'portrait_16_9', 'square_hd'],
+          default: 'square',
+          'x-standard': {
+            param: 'aspect_ratio',
+            values: { square: '1:1', landscape_16_9: '16:9', portrait_16_9: '9:16' },
+          },
+        },
+        num_images: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 4,
+          default: 1,
+          'x-standard': { param: 'num_outputs' },
+        },
+        enable_safety_checker: { type: 'boolean', default: true },
+      },
+      required: ['prompt'],
+    },
+  }
+  const replicateFlux: FallbackModelRef = {
+    key: 'flux-schnell-replicate',
+    kind: 'image',
+    provider: 'replicate',
+    supportsTools: false,
+    paramsSchema: {
+      type: 'object',
+      properties: {
+        prompt,
+        aspect_ratio: {
+          type: 'string',
+          enum: ['1:1', '16:9', '9:16', '21:9'],
+          'x-standard': { param: 'aspect_ratio' },
+        },
+        num_outputs: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 4,
+          'x-standard': { param: 'num_outputs' },
+        },
+        go_fast: { type: 'boolean', default: true },
+      },
+      required: ['prompt'],
+    },
+  }
+
+  it('不同写法的同类参数：fal image_size 与 Replicate aspect_ratio 按标准画面比例换算', () => {
+    const [report] = assertModelFallbacks(
+      falFlux,
+      [{ modelKey: replicateFlux.key }],
+      models(replicateFlux),
+    )
+    expect(report?.errors).toEqual([])
+    expect(report?.converted).toEqual([
+      { param: 'prompt', target: 'prompt', standard: 'prompt' },
+      { param: 'image_size', target: 'aspect_ratio', standard: 'aspect_ratio' },
+      { param: 'num_images', target: 'num_outputs', standard: 'num_outputs' },
+    ])
+    // square_hd 没有标准写法：选用时跳过该备用；安全检查是 fal 专属字段，不传给备用
+    expect(report?.unsupportedValues).toEqual([
+      { param: 'image_size', standard: 'aspect_ratio', values: ['square_hd'] },
+    ])
+    expect(report?.droppedFields).toEqual(['enable_safety_checker'])
+    // 标准对应优先于 paramMap
+    const [mapped] = assertModelFallbacks(
+      falFlux,
+      [{ modelKey: replicateFlux.key, paramMap: { image_size: 'go_fast' } }],
+      models(replicateFlux),
+    )
+    expect(mapped?.converted).toEqual(report?.converted)
+
+    const primary = parseMediaSchema(falFlux.paramsSchema)
+    const fallback = parseMediaSchema(replicateFlux.paramsSchema)
+    expect(
+      mapFallbackMediaParams(
+        primary,
+        fallback,
+        {
+          prompt: 'a cat',
+          image_size: 'landscape_16_9',
+          num_images: 2,
+          enable_safety_checker: false,
+        },
+        undefined,
+        'image',
+      ),
+    ).toEqual({ ok: true, params: { prompt: 'a cat', aspect_ratio: '16:9', num_outputs: 2 } })
+    expect(
+      mapFallbackMediaParams(
+        primary,
+        fallback,
+        { prompt: 'a cat', image_size: 'square_hd' },
+        undefined,
+        'image',
+      ),
+    ).toEqual({ ok: false, unsupported: ['aspect_ratio'] })
+  })
+
+  it('部分取值不可表达：主模型允许 21:9 而备用只支持三种比例时保存成功并列出 21:9', () => {
+    const [report] = assertModelFallbacks(
+      { ...replicateFlux, key: 'flux-replicate-primary', provider: 'replicate' },
+      [{ modelKey: 'flux-fal-backup' }],
+      models({
+        ...falFlux,
+        key: 'flux-fal-backup',
+        paramsSchema: {
+          ...(falFlux.paramsSchema as Record<string, unknown>),
+          properties: {
+            ...(falFlux.paramsSchema as { properties: Record<string, unknown> }).properties,
+            image_size: {
+              type: 'string',
+              enum: ['square', 'landscape_16_9', 'portrait_16_9'],
+              'x-standard': {
+                param: 'aspect_ratio',
+                values: { square: '1:1', landscape_16_9: '16:9', portrait_16_9: '9:16' },
+              },
+            },
+          },
+        },
+      }),
+    )
+    expect(report?.errors).toEqual([])
+    expect(report?.unsupportedValues).toEqual([
+      { param: 'aspect_ratio', standard: 'aspect_ratio', values: ['21:9'] },
+    ])
+    expect(report?.droppedFields).toEqual(['go_fast'])
+  })
+
+  const video = (key: string, provider: string, properties: Record<string, unknown>, extra = {}) =>
+    ({
+      key,
+      kind: 'video',
+      provider,
+      supportsTools: false,
+      paramsSchema: {
+        type: 'object',
+        properties: { prompt, ...properties },
+        required: ['prompt'],
+        ...extra,
+      },
+    }) satisfies FallbackModelRef
+  const kieSeconds = video('wan-kie', 'kie', {
+    duration: {
+      type: 'string',
+      enum: ['5', '10'],
+      default: '5',
+      'x-standard': { param: 'duration' },
+    },
+  })
+
+  it('计量无法对应：主模型可选 5 / 10 秒，备用固定 3 秒时拒绝并指出时长', () => {
+    const fixed = video('wan-fal-fixed', 'fal', {}, { 'x-media': { fixedDuration: 3 } })
+    expectFallbackError(
+      () => assertModelFallbacks(kieSeconds, [{ modelKey: fixed.key }], models(fixed)),
+      /duration.*seconds cannot be matched.*5, 10/,
+      'duration',
+    )
+    // 备用完全没有时长字段（固定 1 秒口径）同样拒绝
+    const none = video('wan-fal-none', 'fal', {})
+    expectFallbackError(
+      () => assertModelFallbacks(kieSeconds, [{ modelKey: none.key }], models(none)),
+      /seconds cannot be matched/,
+      'duration',
+    )
+  })
+
+  it('计量部分对应：主模型可选 5 / 10 秒，备用固定 5 秒时保存成功并列出 10 秒', () => {
+    const fixed = video('wan-fal-five', 'fal', {}, { 'x-media': { fixedDuration: 5 } })
+    const [report] = assertModelFallbacks(kieSeconds, [{ modelKey: fixed.key }], models(fixed))
+    expect(report?.errors).toEqual([])
+    expect(report?.unsupportedValues).toEqual([
+      { param: 'duration', standard: 'duration', values: [10] },
+    ])
+  })
+
+  it('固定时长的主模型：备用帧数字段按标准时长换算，可表达 5 秒即通过', () => {
+    const primary = video('wan-fal', 'fal', {}, { 'x-media': { fixedDuration: 5 } })
+    const frames = video('wan-replicate', 'replicate', {
+      num_frames: {
+        type: 'integer',
+        minimum: 17,
+        maximum: 161,
+        default: 81,
+        'x-standard': { param: 'duration', scale: 16, offset: 1 },
+      },
+    })
+    const [report] = assertModelFallbacks(
+      { ...primary, pricing: { mode: 'per_call', credits: 10 } },
+      [{ modelKey: frames.key }],
+      models(frames),
+    )
+    expect(report?.errors).toEqual([])
+    expect(
+      mapFallbackMediaParams(
+        parseMediaSchema(primary.paramsSchema),
+        parseMediaSchema(frames.paramsSchema),
+        { prompt: 'waves' },
+        undefined,
+        'video',
+      ),
+    ).toEqual({ ok: true, params: { prompt: 'waves', num_frames: 81 } })
+    // 备用表达不了固定时长时拒绝
+    const short = video('wan-short', 'replicate', {
+      num_frames: {
+        type: 'integer',
+        minimum: 17,
+        maximum: 49,
+        'x-standard': { param: 'duration', scale: 16, offset: 1 },
+      },
+    })
+    expectFallbackError(
+      () => assertModelFallbacks(primary, [{ modelKey: short.key }], models(short)),
+      /cannot generate exactly 5 seconds/,
+      'x-media.fixedDuration',
+    )
+    // 按秒计费需要真实的时长字段
     expectFallbackError(
       () =>
         assertModelFallbacks(
-          primary,
-          [{ modelKey: seedreamReplicate.key }],
-          models(seedreamReplicate),
+          { ...primary, pricing: { mode: 'per_unit', unit: 'second', perUnit: 2 } },
+          [{ modelKey: frames.key }],
+          models(frames),
         ),
-      /units parameter must map to num_images/,
+      /per-second pricing/,
+      'x-media.fixedDuration',
     )
-    // 计量字段改名到其他字段同样拒绝。
+  })
+
+  it('参数不兼容：备用必填 acceleration 既无标准对应也无默认值时拒绝；有默认值时通过', () => {
+    const required = {
+      ...replicateFlux,
+      paramsSchema: {
+        ...(replicateFlux.paramsSchema as Record<string, unknown>),
+        properties: {
+          ...(replicateFlux.paramsSchema as { properties: Record<string, unknown> }).properties,
+          acceleration: { type: 'string', enum: ['none', 'regular'] },
+        },
+        required: ['prompt', 'acceleration'],
+      },
+    }
     expectFallbackError(
-      () =>
-        assertModelFallbacks(
-          seedreamFal,
-          [{ modelKey: seedreamReplicate.key, paramMap: { num_images: 'count' } }],
-          models({
-            ...seedreamReplicate,
-            paramsSchema: mediaSchema({
-              aspect_ratio: { type: 'string', enum: ['1:1', '16:9', '9:16'] },
-              count: { type: 'integer', minimum: 1, maximum: 4 },
-              num_images: { type: 'integer', minimum: 1, maximum: 4 },
-            }),
-          }),
-        ),
-      /units parameter must map to num_images/,
+      () => assertModelFallbacks(falFlux, [{ modelKey: required.key }], models(required)),
+      /acceleration/,
+      'acceleration',
     )
+    const withDefault = {
+      ...required,
+      paramsSchema: {
+        ...required.paramsSchema,
+        properties: {
+          ...required.paramsSchema.properties,
+          acceleration: { type: 'string', enum: ['none', 'regular'], default: 'none' },
+        },
+      },
+    }
+    expect(() =>
+      assertModelFallbacks(falFlux, [{ modelKey: withDefault.key }], models(withDefault)),
+    ).not.toThrow()
+  })
+
+  it('提示词无法传递时拒绝', () => {
+    const noPrompt = {
+      ...replicateFlux,
+      paramsSchema: {
+        type: 'object',
+        properties: { text: { type: 'string' } },
+        required: [],
+      },
+    }
+    expectFallbackError(
+      () => assertModelFallbacks(seedreamFal, [{ modelKey: noPrompt.key }], models(noPrompt)),
+      /prompt.*no prompt parameter/,
+      'prompt',
+    )
+    // 改名后可传递
+    const report = mediaFallbackReport(
+      { kind: 'image', schema: parseMediaSchema(mediaSchema({})) },
+      parseMediaSchema(noPrompt.paramsSchema),
+      { prompt: 'text' },
+    )
+    expect(report.errors).toEqual([])
   })
 })

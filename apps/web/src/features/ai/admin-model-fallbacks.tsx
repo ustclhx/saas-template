@@ -1,6 +1,12 @@
-import { MAX_MODEL_FALLBACKS, type ModelFallback } from '@saas/ai/client'
+import {
+  MAX_MODEL_FALLBACKS,
+  type MediaFallbackReport,
+  type ModelFallback,
+  mediaFallbackReport,
+  parseMediaSchema,
+} from '@saas/ai/client'
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger } from '@saas/ui'
-import { useId } from 'react'
+import { useId, useMemo } from 'react'
 import { m } from '../../paraglide/messages.js'
 
 type Kind = 'text' | 'image' | 'video'
@@ -12,6 +18,8 @@ export interface FallbackOption {
   readonly kind: Kind
   readonly provider: string
   readonly enabled: boolean
+  /** 媒体模型的参数 schema，用于实时计算兼容性报告 */
+  readonly paramsSchema?: Record<string, unknown> | null | undefined
 }
 
 export interface FallbackDraft {
@@ -27,16 +35,47 @@ export function fallbackDrafts(fallbacks: readonly ModelFallback[] | undefined):
   }))
 }
 
+const paramMapOf = (params: FallbackDraft['params']) =>
+  Object.fromEntries(
+    params
+      .map(({ from, to }) => [from.trim(), to.trim()] as const)
+      .filter(([from, to]) => from !== '' && to !== ''),
+  )
+
+/**
+ * 按表单草稿实时计算兼容性报告（与保存校验同一函数，provider-compatible-media-params D3）。
+ * 文本模型、未选模型或任一 schema 暂不可解析时返回 undefined（保存时由服务端给出原因）。
+ */
+export function draftFallbackReport(
+  primary: { kind: Kind; paramsSchema: string; pricing?: unknown },
+  option: FallbackOption | undefined,
+  params: FallbackDraft['params'],
+): MediaFallbackReport | undefined {
+  if (primary.kind === 'text' || !option || option.kind !== primary.kind) return undefined
+  try {
+    const schema = parseMediaSchema(JSON.parse(primary.paramsSchema))
+    const fallback = parseMediaSchema(
+      option.paramsSchema ?? { type: 'object', properties: {}, required: [] },
+    )
+    const paramMap = paramMapOf(params)
+    return mediaFallbackReport(
+      { kind: primary.kind, schema, pricing: primary.pricing },
+      fallback,
+      Object.keys(paramMap).length > 0 ? paramMap : undefined,
+    )
+  } catch {
+    return undefined
+  }
+}
+
 /** 组装保存载荷；有未选择模型的行时返回 undefined，由调用方提示。 */
 export function fallbacksPayload(kind: Kind, drafts: readonly FallbackDraft[]) {
   if (drafts.some(({ modelKey }) => modelKey === '')) return undefined
   return drafts.map(({ modelKey, params }) => {
-    const rows = params
-      .map(({ from, to }) => [from.trim(), to.trim()] as const)
-      .filter(([from, to]) => from !== '' && to !== '')
+    const paramMap = paramMapOf(params)
     // 文本模型不支持参数映射（共用校验会拒绝），切换类型后残留的行直接丢弃。
-    return kind !== 'text' && rows.length > 0
-      ? { modelKey, paramMap: Object.fromEntries(rows) }
+    return kind !== 'text' && Object.keys(paramMap).length > 0
+      ? { modelKey, paramMap }
       : { modelKey }
   })
 }
@@ -79,6 +118,8 @@ export function FallbacksEditor({
   modelKey,
   provider,
   options,
+  paramsSchema,
+  pricingMode,
   value,
   disabled,
   onChange,
@@ -87,6 +128,10 @@ export function FallbacksEditor({
   kind: Kind
   modelKey: string
   provider: string
+  /** 主模型参数 schema 的草稿 JSON */
+  paramsSchema: string
+  /** 主模型计费方式：按秒计费要求有时长字段 */
+  pricingMode: string
   options: readonly FallbackOption[]
   value: readonly FallbackDraft[]
   /** 外层 fieldset 的禁用态不会进入 Radix Select，需显式传入 */
@@ -140,6 +185,15 @@ export function FallbacksEditor({
               </Select>
             </div>
             {kind !== 'text' && (
+              <FallbackReport
+                kind={kind}
+                paramsSchema={paramsSchema}
+                pricingMode={pricingMode}
+                option={options.find((option) => option.key === entry.modelKey)}
+                params={entry.params}
+              />
+            )}
+            {kind !== 'text' && (
               <ParamMapEditor
                 id={id}
                 rows={entry.params}
@@ -173,6 +227,64 @@ export function FallbacksEditor({
         </Button>
       )}
     </fieldset>
+  )
+}
+
+/** 一个备用的兼容性报告：错误阻止保存，其余为提示。 */
+function FallbackReport({
+  kind,
+  paramsSchema,
+  pricingMode,
+  option,
+  params,
+}: {
+  kind: Kind
+  paramsSchema: string
+  pricingMode: string
+  option: FallbackOption | undefined
+  params: FallbackDraft['params']
+}) {
+  const report = useMemo(
+    () =>
+      draftFallbackReport({ kind, paramsSchema, pricing: { mode: pricingMode } }, option, params),
+    [kind, paramsSchema, pricingMode, option, params],
+  )
+  if (!report) return null
+  const clean =
+    report.errors.length === 0 &&
+    report.unsupportedValues.length === 0 &&
+    report.droppedFields.length === 0
+  return (
+    <div className="grid min-w-0 gap-1 text-sm">
+      <p className="font-medium">{m.admin_fallback_report()}</p>
+      {report.errors.map(({ field, reason }) => (
+        <p key={`${field}:${reason}`} className="text-destructive">
+          {m.admin_fallback_report_error({ field, reason })}
+        </p>
+      ))}
+      {report.converted.length > 0 && (
+        <p className="text-muted-foreground">
+          {m.admin_fallback_report_converted({
+            pairs: report.converted
+              .map(({ param, target, standard }) => `${param} → ${target} (${standard})`)
+              .join(', '),
+          })}
+        </p>
+      )}
+      {report.unsupportedValues.map(({ param, values, reason }) => (
+        <p key={param} className="text-warning">
+          {values.length > 0
+            ? m.admin_fallback_report_values({ param, values: values.map(String).join(', ') })
+            : m.admin_fallback_report_reason({ param, reason: reason ?? '' })}
+        </p>
+      ))}
+      {report.droppedFields.length > 0 && (
+        <p className="text-muted-foreground">
+          {m.admin_fallback_report_dropped({ fields: report.droppedFields.join(', ') })}
+        </p>
+      )}
+      {clean && <p className="text-muted-foreground">{m.admin_fallback_report_ok()}</p>}
+    </div>
   )
 }
 

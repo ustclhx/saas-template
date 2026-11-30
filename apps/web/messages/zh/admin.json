@@ -360,5 +360,12 @@
   "admin_fallback_target_param": "备用模型参数",
   "admin_add_param_mapping": "添加映射",
   "admin_remove_param_mapping": "删除映射",
-  "admin_fallback_model_required": "请为每个备用选择模型，或删除空行。"
+  "admin_fallback_model_required": "请为每个备用选择模型，或删除空行。",
+  "admin_fallback_report": "兼容性",
+  "admin_fallback_report_ok": "主模型参数都能传给此备用。",
+  "admin_fallback_report_error": "无法保存 — {field}：{reason}",
+  "admin_fallback_report_values": "{param} 取 {values} 时跳过此备用。",
+  "admin_fallback_report_reason": "{param} 的部分取值会跳过此备用（{reason}）。",
+  "admin_fallback_report_dropped": "不传给此备用的主模型专属参数：{fields}",
+  "admin_fallback_report_converted": "按标准参数换算：{pairs}"
 }

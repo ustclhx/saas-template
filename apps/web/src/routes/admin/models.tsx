@@ -631,6 +631,8 @@ function ModelEditor({
         kind={draft.kind}
         modelKey={draft.key.trim()}
         provider={draft.provider.trim()}
+        paramsSchema={draft.paramsSchema}
+        pricingMode={draft.mode}
         options={fallbackOptions}
         value={draft.fallbacks}
         disabled={disabled}

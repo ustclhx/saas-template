@@ -160,7 +160,7 @@ function fallbackRequest(
     if (!(error instanceof AppError)) throw error
     return { ok: false, params: [] }
   }
-  const mapped = mapFallbackMediaParams(primarySchema, schema, params, candidate.paramMap)
+  const mapped = mapFallbackMediaParams(primarySchema, schema, params, candidate.paramMap, kind)
   if (!mapped.ok) return { ok: false, params: mapped.unsupported }
   try {
     return {
@@ -177,7 +177,7 @@ function fallbackRequest(
 /**
  * 受理时的候选（add-media-provider-fallback D5）：按 `[主, ...备用]` 过滤出已启用且已配置的服务商；
  * 备用参数按标准参数换算（未标注字段按 paramMap 改名或同名透传）后用其自身 schema 校验，
- * 取值无法表达、校验不通过或计量超出主模型时记 `param_unsupported` 跳过。全部不可用时抛出主模型的原错误。
+ * 取值无法表达、校验不通过或计量（标准单位）与主模型不相等时记 `param_unsupported` 跳过。全部不可用时抛出主模型的原错误。
  * 验收故障任务的首个尝试必须是主模型本身。
  */
 async function chooseMediaCandidates(
@@ -234,9 +234,10 @@ async function chooseMediaCandidates(
         continue
       }
       request = converted.request
-      // 计量按标准单位（张、秒）比较：备用可能多生成的候选不可用，用户只按主模型数量结算。
+      // 计量按标准单位（张、秒）比较，必须与主模型相等：多生成则用户只按主模型数量结算，
+      // 少生成则用户拿不到所选数量，两种都跳过该备用（provider-compatible-media-params D4）。
       const units = standardUnits(converted.schema, model.kind, request.params)
-      if (units === undefined || units > primaryUnits) {
+      if (units === undefined || units !== primaryUnits) {
         skipped.push({
           modelKey: candidate.key,
           provider: candidate.provider,
