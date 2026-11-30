@@ -278,8 +278,8 @@ export const PARAMS_SCHEMA_TEMPLATES: ParamsSchemaTemplate[] = [
   }),
   // 文档 schema 只把 prompt 列为必填；staging 验收模型（e2e/staging-acceptance/models.ts，2026-11-30）
   // 按必填处理 resolution / aspect_ratio / enable_prompt_expansion / acceleration，模板全部给默认值。没有时长字段。
-  // kie 文档与模型页（2026-11-30 核对，https://kie.ai/wan-2-2 ）未写明输出秒数，不声明 fixedDuration：
-  // 作为 fal Wan（固定 5 秒）的备用时报告为计量硬错误，核实秒数后再补。
+  // fixedDuration 5：2026-11-30 实测产出 5.0 秒（150 帧 / 30fps）；官方文档未写输出时长
+  // （https://docs.kie.ai/market/wan/2-2-a14b-text-to-video-turbo.md 、https://kie.ai/wan-2-2 ）。
   mediaTemplate({
     id: 'kie-wan-2.2-turbo',
     label: 'kie · Wan 2.2 A14B turbo',
@@ -300,6 +300,7 @@ export const PARAMS_SCHEMA_TEMPLATES: ParamsSchemaTemplate[] = [
       },
       seed: seed({ minimum: 0, maximum: 2147483647 }),
     },
+    media: { fixedDuration: 5 },
   }),
 ]
 

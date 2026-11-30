@@ -100,12 +100,7 @@ describe('reference template fallbacks', () => {
     return { template, schema: parseMediaSchema(template.schema) }
   }
   /** 主模型参数切到备用：换算、备用 schema 校验并补默认值、按标准单位与主模型相等。 */
-  function switchTo(
-    primaryId: string,
-    backupId: string,
-    params: Record<string, unknown>,
-    { checkUnits = true } = {},
-  ) {
+  function switchTo(primaryId: string, backupId: string, params: Record<string, unknown>) {
     const primary = schemaOf(primaryId)
     const backup = schemaOf(backupId)
     const kind = primary.template.kind as 'image' | 'video'
@@ -114,10 +109,9 @@ describe('reference template fallbacks', () => {
     if (!mapped.ok) return mapped
     const native = createMediaParamsValidator(backup.schema, kind).parse(mapped.params)
     // 受理时计量须相等（D4），否则跳过该备用
-    if (checkUnits)
-      expect(standardUnits(backup.schema, kind, native)).toBe(
-        standardUnits(primary.schema, kind, submitted),
-      )
+    expect(standardUnits(backup.schema, kind, native)).toBe(
+      standardUnits(primary.schema, kind, submitted),
+    )
     return { ok: true as const, params: native }
   }
 
@@ -138,20 +132,16 @@ describe('reference template fallbacks', () => {
     ['fal-flux-schnell', 'replicate-flux-schnell', []],
     ['fal-flux-schnell', 'kie-nano-banana', [2, 3, 4]],
     ['fal-wan-turbo', 'replicate-wan-2.2-fast', []],
+    // kie Wan turbo 按实测声明 fixedDuration 5，与 fal Wan 的固定 5 秒相等
+    ['fal-wan-turbo', 'kie-wan-2.2-turbo', []],
   ])('compatibility report %s → %s has no hard errors', (primaryId, backupId, unmatched) => {
     const report = reportOf(primaryId, backupId)
     expect(report.errors).toEqual([])
     expect(report.converted.map(({ standard }) => standard)).toContain('prompt')
-    const units = report.unsupportedValues.find(({ standard }) => standard === 'num_outputs')
+    const units = report.unsupportedValues.find(
+      ({ standard }) => standard === 'num_outputs' || standard === 'duration',
+    )
     expect(units?.values ?? []).toEqual(unmatched)
-  })
-
-  it('fal Wan turbo → kie Wan turbo: kie documents no output duration, so 5 s cannot be matched', () => {
-    // kie 文档与模型页均未写明输出秒数（2026-11-30 核对 https://docs.kie.ai/market/wan/2-2-a14b-text-to-video-turbo.md 、
-    // https://kie.ai/wan-2-2 ），模板不声明 fixedDuration，按 1 秒计量，与主模型固定 5 秒不相等。
-    expect(reportOf('fal-wan-turbo', 'kie-wan-2.2-turbo').errors).toEqual([
-      expect.objectContaining({ field: 'x-media.fixedDuration' }),
-    ])
   })
 
   it('every media template declares its prompt and carries a dated official source', () => {
@@ -194,18 +184,12 @@ describe('reference template fallbacks', () => {
 
   it('fal Wan turbo → kie Wan turbo keeps resolution, ratio and prompt expansion defaults', () => {
     expect(
-      switchTo(
-        'fal-wan-turbo',
-        'kie-wan-2.2-turbo',
-        {
-          prompt: 'p',
-          resolution: '480p',
-          aspect_ratio: '9:16',
-          seed: 7,
-        },
-        // kie 未写明输出秒数（见上方报告用例），受理时按计量不相等跳过；这里只验证换算
-        { checkUnits: false },
-      ),
+      switchTo('fal-wan-turbo', 'kie-wan-2.2-turbo', {
+        prompt: 'p',
+        resolution: '480p',
+        aspect_ratio: '9:16',
+        seed: 7,
+      }),
     ).toEqual({
       ok: true,
       params: {
