@@ -1,11 +1,26 @@
 import { AppError } from '@saas/shared'
 import { z } from 'zod'
 import { parseAcceptanceFaultMetadata } from '../fault.ts'
+import {
+  isFixedDuration,
+  isNumericStringEnum,
+  mediaUnitsValue,
+  parseStandardMapping,
+  type StandardMapping,
+  StandardMappingError,
+  type StandardMediaParam,
+} from './standard.ts'
 
-const configurationError = () =>
-  new AppError('MEDIA_SCHEMA_INVALID', 'Media model parameter schema is not supported', {
-    status: 503,
-  })
+export { mediaUnitsValue }
+
+const configurationError = (field?: string, reason?: string) =>
+  new AppError(
+    'MEDIA_SCHEMA_INVALID',
+    field === undefined
+      ? 'Media model parameter schema is not supported'
+      : `Media model parameter ${field} is invalid: ${reason}`,
+    { status: 503, ...(field === undefined ? {} : { details: { field, reason } }) },
+  )
 const rootKeys = new Set([
   'type',
   'properties',
@@ -32,6 +47,7 @@ const fieldKeys = new Set([
   'default',
   'title',
   'description',
+  'x-standard',
 ])
 const plainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -53,37 +69,32 @@ const fieldSchema = z.object({
   title: z.string().optional(),
   description: z.string().optional(),
   default: z.unknown().optional(),
+  'x-standard': z.unknown().optional(),
 })
 
-export type MediaProperty = z.infer<typeof fieldSchema>
+export type MediaProperty = Omit<z.infer<typeof fieldSchema>, 'x-standard'> & {
+  /** 字段对应的标准媒体参数及取值换算（见 standard.ts） */
+  'x-standard'?: StandardMapping | undefined
+}
 export type MediaParams = Record<string, string | number | boolean>
 export interface MediaSchema {
   type: 'object'
   properties: Record<string, MediaProperty>
   required: string[]
-  'x-media'?: { unitsParam?: string | undefined } | undefined
-}
-
-// 部分服务商（如 kie 的 Seedance、Kling）把时长定义为字符串枚举 "5"/"10"；只接受纯数字字符串，按数值计量。
-const NUMERIC_STRING = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
-
-/** 计量字段的值：数字原样返回，纯数字字符串按数值返回，其余返回 undefined（视为无效）。 */
-export function mediaUnitsValue(value: unknown): number | undefined {
-  if (typeof value === 'number') return value
-  if (typeof value === 'string' && NUMERIC_STRING.test(value)) return Number(value)
-  return undefined
+  'x-media'?:
+    | {
+        unitsParam?: string | undefined
+        /** 没有时长字段的视频模型的固定时长（秒），只用于备用计量比较 */
+        fixedDuration?: number | undefined
+      }
+    | undefined
 }
 
 /** 显式计量字段须为数字，或取值全为纯数字字符串的枚举。 */
 function unitsField(field: Record<string, unknown> | undefined): boolean {
   if (!field) return false
   if (field.type === 'number' || field.type === 'integer') return true
-  return (
-    field.type === 'string' &&
-    Array.isArray(field.enum) &&
-    field.enum.length > 0 &&
-    field.enum.every((value) => typeof value === 'string' && NUMERIC_STRING.test(value))
-  )
+  return isNumericStringEnum(field)
 }
 
 /** 首版表单只支持平面标量字段；未知校验关键字必须拒绝，不能静默忽略而放行。 */
@@ -115,16 +126,47 @@ export function parseMediaSchema(schema: Record<string, unknown> | null): MediaS
     if (field.format === 'file' && field.type !== 'string') throw configurationError()
     properties[name] = field
   }
+  // 标准参数声明：未知参数、取值不合法或两个字段对应同一标准参数时拒绝，并指出字段与原因。
+  const standardOwners = new Map<StandardMediaParam, string>()
+  const normalized: Record<string, Record<string, unknown>> = {}
+  for (const [name, field] of Object.entries(properties)) {
+    if (!Object.hasOwn(field, 'x-standard')) {
+      normalized[name] = field
+      continue
+    }
+    let mapping: StandardMapping
+    try {
+      mapping = parseStandardMapping(field['x-standard'], field as MediaProperty)
+    } catch (error) {
+      if (error instanceof StandardMappingError) throw configurationError(name, error.reason)
+      throw error
+    }
+    const other = standardOwners.get(mapping.param)
+    if (other !== undefined)
+      throw configurationError(name, `${mapping.param} is already declared by ${other}`)
+    standardOwners.set(mapping.param, name)
+    normalized[name] = { ...field, 'x-standard': mapping }
+  }
   const media = schema['x-media']
   if (Object.hasOwn(schema, 'x-acceptance-fault'))
     parseAcceptanceFaultMetadata(schema['x-acceptance-fault'])
   if (
     media !== undefined &&
     (!plainObject(media) ||
-      Object.keys(media).some((key) => key !== 'unitsParam') ||
+      Object.keys(media).some((key) => key !== 'unitsParam' && key !== 'fixedDuration') ||
       (media.unitsParam !== undefined && typeof media.unitsParam !== 'string'))
   )
     throw configurationError()
+  if (plainObject(media) && media.fixedDuration !== undefined) {
+    if (!isFixedDuration(media.fixedDuration))
+      throw configurationError('x-media.fixedDuration', 'must be a positive number of seconds')
+    const durationField = standardOwners.get('duration')
+    if (durationField !== undefined)
+      throw configurationError(
+        'x-media.fixedDuration',
+        `cannot be combined with duration field ${durationField}`,
+      )
+  }
   const unitsParam = plainObject(media) ? media.unitsParam : undefined
   if (
     plainObject(media) &&
@@ -132,7 +174,11 @@ export function parseMediaSchema(schema: Record<string, unknown> | null): MediaS
     !unitsField(properties[String(unitsParam)])
   )
     throw configurationError()
-  const parsed = { ...schema, required: schema.required ?? [] } as unknown as MediaSchema
+  const parsed = {
+    ...schema,
+    ...(standardOwners.size > 0 ? { properties: normalized } : {}),
+    required: schema.required ?? [],
+  } as unknown as MediaSchema
   // 提前构建校验器，让正则等配置错误在表单打开时即可暴露。
   createMediaParamsValidator(parsed)
   return parsed
@@ -141,8 +187,9 @@ export function parseMediaSchema(schema: Record<string, unknown> | null): MediaS
 /** 浏览器与服务端共用 JSON Schema 转换，默认值和约束均以服务端语义为准。 */
 export function createMediaParamsValidator(schema: MediaSchema, kind?: 'image' | 'video') {
   const properties = Object.fromEntries(
-    Object.entries(schema.properties).map(([name, field]) => [
+    Object.entries(schema.properties).map(([name, { 'x-standard': _standard, ...field }]) => [
       name,
+      // 标准参数声明只用于换算，不交给 zod
       { ...field, ...(field.format === 'file' ? { format: 'uuid' } : {}) },
     ]),
   )
