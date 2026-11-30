@@ -6,6 +6,7 @@ import {
   FAILOVER_MODELS,
   type FailoverModelDefinition,
   falImage,
+  templateSchema,
   workersImage,
 } from './models.ts'
 
@@ -36,6 +37,13 @@ export interface FaultModelDefinition {
     outcome: 'succeeded' | 'failed'
     /** 提交时经后台设置临时从 ai.mediaProviders 移除的服务商（备用全部不可用），结束时恢复原值。 */
     removeProvider?: string
+    /** 失败场景中备用在受理时被跳过的原因；省略时为 `unavailable`。 */
+    skipped?: { failureKind: 'unavailable' | 'rejected_input'; code?: string; params?: string[] }
+    /**
+     * 受理时冻结的备用候选参数（`input.failover.candidates` 中备用那一项）应含的换算结果，
+     * 键为备用原生字段，值为换算后的取值；证据只记这些字段，不记提示词。
+     */
+    candidateParams?: Record<string, string | number | boolean>
   }
 }
 
@@ -79,8 +87,8 @@ export const FAULT_MODELS: readonly FaultModelDefinition[] = [
 
 /**
  * 媒体切换场景的主模型（D11）：专用 `acceptance-fault-*` 键、fal `fal-ai/flux/schnell`，故障只作用于首个尝试。
- * schema 只保留 prompt：备用 schema 必须覆盖主模型的每个字段（`assertModelFallbacks`），
- * Replicate 与 kie 的图片模型字段各不相同，其余字段用各自服务商的默认值（fal 默认 1 张）。
+ * 原四个场景的 schema 只保留 prompt，对应的备用为只接受 1:1 的旧验收模型（acceptance-replicate/kie-image），
+ * staging 已有同 key 行，保持不变。标准参数场景（std-*）改用完整 fal 模板，见 stdFailover。
  */
 const failoverPrimarySchema = (mode: AcceptanceFaultMode) => ({
   type: 'object',
@@ -123,6 +131,46 @@ const mediaFailover = (
 }
 
 /**
+ * 标准参数切换场景（provider-compatible-media-params 5.1）：主模型为完整 fal FLUX schnell 模板加
+ * `x-acceptance-fault`（fal-rate-limited，不调用 fal），用户以模板原生写法提交非默认取值，
+ * 证明受理时按标准参数换算出备用的原生参数，或在备用无法表达时记 `param_unsupported` 跳过。
+ */
+const stdFailover = (
+  scenario: string,
+  fallbackKey: string,
+  params: Record<string, unknown>,
+  index: number,
+  expected: Pick<
+    NonNullable<FaultModelDefinition['failover']>,
+    'outcome' | 'skipped' | 'candidateParams'
+  >,
+): FaultModelDefinition => {
+  const fallback = byKey(fallbackKey)
+  return {
+    key: `acceptance-fault-${scenario}`,
+    kind: 'image',
+    provider: falImage.provider,
+    providerModelId: falImage.providerModelId,
+    pricing: falImage.pricing,
+    sort: -1975 + index,
+    params: { prompt: falImage.params.prompt, ...params },
+    paramsSchema: {
+      ...templateSchema('fal-flux-schnell'),
+      'x-acceptance-fault': { mode: 'fal-rate-limited' },
+    },
+    mode: 'fal-rate-limited',
+    scenario,
+    fallbacks: [{ modelKey: fallback.key }],
+    failover: {
+      fallbackKey: fallback.key,
+      fallbackProvider: fallback.provider,
+      primaryFailure: 'rate_limited',
+      ...expected,
+    },
+  }
+}
+
+/**
  * 切换场景（add-media-provider-fallback D11）。二级切换（fal → Replicate → kie）由集成测试覆盖，
  * staging 不注入第二级故障（使用者 2026-11-29）。
  */
@@ -159,6 +207,30 @@ export const FAILOVER_SCENARIOS: readonly FaultModelDefinition[] = [
             },
           }
         })(),
+        // fal `landscape_16_9` → 标准 16:9 → Replicate / kie 的 `aspect_ratio: "16:9"`。
+        stdFailover(
+          'std-aspect-replicate',
+          'acceptance-std-replicate-image',
+          { image_size: 'landscape_16_9' },
+          0,
+          { outcome: 'succeeded', candidateParams: { aspect_ratio: '16:9' } },
+        ),
+        stdFailover(
+          'std-aspect-kie',
+          'acceptance-std-kie-image',
+          { image_size: 'landscape_16_9' },
+          1,
+          { outcome: 'succeeded', candidateParams: { aspect_ratio: '16:9' } },
+        ),
+        // 2 张：kie Nano Banana 固定出 1 张，计量不相等 → 受理时跳过；唯一备用被跳过，主模型限流后失败全退。
+        stdFailover('std-param-unsupported', 'acceptance-std-kie-image', { num_images: 2 }, 2, {
+          outcome: 'failed',
+          skipped: {
+            failureKind: 'rejected_input',
+            code: 'param_unsupported',
+            params: ['num_outputs'],
+          },
+        }),
       ]
     : []),
   {

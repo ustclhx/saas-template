@@ -28,6 +28,6 @@
 
 ## 5. Staging 验收
 
-- [ ] 5.1 验收模型改用完整模板：`acceptance-failover-image` 使用含 `image_size` 等字段的 fal 模板，`acceptance-failover-video` 使用 fal Wan 模板并声明 `fixedDuration`；本地夹具（`provider-media.local.config.ts`、`fault.local.config.ts`）通过
+- [x] 5.1 验收模型改用完整模板，使用新 key（避免与 staging 旧行冲突）：长期主模型 `acceptance-std-image`（fal FLUX schnell 模板，含 `image_size` 等字段）与 `acceptance-std-video`（fal Wan 模板，声明 `fixedDuration`），备用为 Replicate / kie 参考模板的 `acceptance-std-*`；旧 `acceptance-failover-*` 保留不用。新增切换场景 `std-aspect-replicate`、`std-aspect-kie`、`std-param-unsupported`（`fal-rate-limited` 故障主模型接受模板取值，张数上限 2）；本地夹具（`provider-media.local.config.ts`、`fault.local.config.ts`）通过
 - [ ] 5.2 staging 真实验收：用非默认画面比例提交长期主模型并注入 fal 限流，验证 Replicate 与 kie 收到换算后的参数并成功；用一个备用无法表达的取值验证 `param_unsupported` 跳过；证据写入 `EVIDENCE_DIR`
 - [ ] 5.3 升级说明 `docs/upgrades/<版本>.md`：非破坏、标注方式、回滚前须清理标注；按发版流程打 tag

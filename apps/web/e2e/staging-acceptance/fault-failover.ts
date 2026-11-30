@@ -114,15 +114,23 @@ export async function runMediaFailoverScenario(
       `任务 ${taskId} 回调不属于备用尝试`,
     )
   } else {
-    // 备用在受理时不可用：只有主尝试，被跳过的候选记为 unavailable。
+    // 备用在受理时被跳过（服务商不可用，或标准参数无法表达）：只有主尝试，跳过原因与预期一致。
+    const reason = expected.skipped ?? { failureKind: 'unavailable' }
     must(attempts.length === 1, `任务 ${taskId} 不应产生备用尝试`)
     must(
       skipped.some(
-        (item) => item.modelKey === expected.fallbackKey && item.failureKind === 'unavailable',
+        (item) =>
+          item.modelKey === expected.fallbackKey &&
+          item.failureKind === reason.failureKind &&
+          (reason.code === undefined || item.failureCode === reason.code) &&
+          (reason.params === undefined || isDeepStrictEqual(item.params, reason.params)),
       ),
-      `任务 ${taskId} 未记录备用 unavailable`,
+      `任务 ${taskId} 未记录备用 ${reason.code ?? reason.failureKind}`,
     )
   }
+  const candidateParams = expected.candidateParams
+    ? await frozenCandidateParams(workspace, taskId, expected.fallbackKey, expected.candidateParams)
+    : undefined
   const price = model.pricing.mode === 'per_call' ? model.pricing.credits : 0
   must(row.held === price, '媒体原预扣不匹配主模型定价')
   checkCharge(row, success ? price : 0)
@@ -145,6 +153,7 @@ export async function runMediaFailoverScenario(
     ...row,
     releasedCredits: row.held - row.captured,
     ...(providerSetting ? { providerSetting } : {}),
+    ...(candidateParams ? { candidateParams } : {}),
     // fal 旧尝试的晚到回调只记日志、返回 200，不进入数据库；这里只能记录观察结论，不能声称已观测到到达。
     lateCallback:
       model.mode === 'fal-failover-job-failed'
@@ -155,6 +164,34 @@ export async function runMediaFailoverScenario(
   }
   await evidence(`fault-${faultScenarioId(model)}`, result)
   return result
+}
+
+/**
+ * 受理时冻结的备用候选参数（provider-compatible-media-params 5.1）：只投影预期的原生字段，
+ * 不读取提示词等其余参数；证明主模型取值已按标准参数换算为备用写法。
+ */
+async function frozenCandidateParams(
+  workspace: FaultWorkspace,
+  taskId: string,
+  fallbackKey: string,
+  expected: Record<string, string | number | boolean>,
+) {
+  const fields = Object.keys(expected)
+  const projection = fields
+    .map((field) => `${sqlLiteral(field)},c->'params'->${sqlLiteral(field)}`)
+    .join(',')
+  const rows = await query<{
+    params: Record<string, unknown>
+  }>(`select json_build_object(${projection}) as params
+    from ai_task t, jsonb_array_elements(coalesce(t.input->'failover'->'candidates','[]'::jsonb)) c
+    where t.workspace_id=${sqlLiteral(workspace.workspaceId)} and t.id=${sqlLiteral(taskId)}
+    and c->>'modelKey'=${sqlLiteral(fallbackKey)}`)
+  must(rows.length === 1, `任务 ${taskId} 冻结的候选中缺少备用 ${fallbackKey}`)
+  must(
+    isDeepStrictEqual(rows[0]?.params, expected),
+    `任务 ${taskId} 备用 ${fallbackKey} 的候选参数未按标准参数换算`,
+  )
+  return { modelKey: fallbackKey, params: expected }
 }
 
 export async function runTextFailoverScenario(
