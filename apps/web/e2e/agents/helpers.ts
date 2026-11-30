@@ -5,7 +5,7 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import type { UIMessage } from 'ai'
 import { drizzle } from 'drizzle-orm/postgres-js'
-import { type fixtureDb, register, simulateClientIp } from '../fixtures.ts'
+import { fixtureDb, register, simulateClientIp } from '../fixtures.ts'
 import { chooseOption } from '../select.ts'
 
 // agents 本地 e2e 共用的步骤：注册、套餐与模型夹具、新建对话、发送消息与读取实例消息。
@@ -80,14 +80,14 @@ export async function modelFixture(sql: Sql) {
   await sql`insert into ai_model
     (id,key,kind,provider,provider_model_id,pricing,params_schema,supports_tools,sort)
     values (${modelId},${modelKey},'text','mock','agents-e2e',
-      ${JSON.stringify({
+      ${sql.json({
         mode: 'per_call',
         credits: 2,
         limits: { maxInputTokens: 20_000, maxOutputTokens: 1_000 },
-      })}::jsonb,'{}',true,-1000)`
+      })},'{}',true,-1000)`
   await sql`insert into plan (id,key,name,type,credits,features,sort,active)
     values (${planId},${modelKey},'Agents E2E','subscription',0,
-      ${JSON.stringify({ ...DEFAULT_FREE_FEATURES, models: [modelKey] })}::jsonb,1000,false)`
+      ${sql.json({ ...DEFAULT_FREE_FEATURES, models: [modelKey] })},1000,false)`
   await sql`insert into plan_price (id,plan_id,provider,provider_price_id,interval,amount,currency,active)
     values (${priceId},${planId},'stripe',${`e2e:${priceId}`},'month',0,'usd',false)`
   return {
@@ -96,13 +96,14 @@ export async function modelFixture(sql: Sql) {
     /** 给空间授予该套餐与积分 */
     async enable(workspaceId: string, credits: number) {
       await grantPlan(sql, workspaceId, planId, priceId)
-      if (credits > 0)
-        await grant(drizzle(sql) as Database, {
-          workspaceId,
-          source: 'admin',
-          sourceRef: modelKey,
-          amount: credits,
-        })
+      if (credits <= 0) return
+      // 另开客户端给 drizzle：包装 sql 会让它之后的 sql.json 失效（见 fixtureDb）
+      const db = drizzle(fixtureDb()) as Database
+      try {
+        await grant(db, { workspaceId, source: 'admin', sourceRef: modelKey, amount: credits })
+      } finally {
+        await db.$client.end()
+      }
     },
     grantPlan: (workspaceId: string) => grantPlan(sql, workspaceId, planId, priceId),
     disable: () => sql`update ai_model set enabled = false where id = ${modelId}`,

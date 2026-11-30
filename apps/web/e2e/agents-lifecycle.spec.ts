@@ -134,7 +134,7 @@ test('agent instances write back async task results without a new turn', async (
       const before = await ledger()
       const fileId = newId()
       await sql`update ai_task set status = 'succeeded', finished_at = now(),
-        output = ${JSON.stringify({ files: [{ id: fileId, mime: 'image/png' }] })}::jsonb
+        output = ${sql.json({ files: [{ id: fileId, mime: 'image/png' }] })}
         where id = ${taskId} and workspace_id = ${workspaceId}`
       const started = Date.now()
       await expect
