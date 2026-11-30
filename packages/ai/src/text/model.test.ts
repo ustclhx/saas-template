@@ -38,6 +38,12 @@ const providers = [
     key: 'DEEPSEEK_API_KEY',
     header: 'authorization',
   },
+  {
+    provider: 'openrouter',
+    path: 'openrouter/chat/completions',
+    key: 'OPENROUTER_API_KEY',
+    header: 'authorization',
+  },
 ] as const
 
 function model(provider: string): AvailableModel {
@@ -325,5 +331,29 @@ describe('DeepSeek 直连（#152）', () => {
     )
     expect(request?.headers.get('cf-aig-authorization')).toBe('Bearer gateway-token')
     expect(request?.headers.has('authorization')).toBe(false)
+  })
+
+  it('OpenRouter：direct 且有密钥时直连官方端点，不发送 cf-aig 头', async () => {
+    let request: Request | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        request = new Request(input, init)
+        return Response.json(response('openrouter'))
+      }),
+    )
+    await generateText({
+      model: defaultLanguageModelFactory(model('openrouter'), {
+        ...env,
+        AI_TEXT_EGRESS: 'direct',
+        OPENROUTER_API_KEY: 'or-key',
+      }),
+      prompt: 'hello',
+      maxRetries: 0,
+    })
+    expect(request?.url).toBe('https://openrouter.ai/api/v1/chat/completions')
+    expect(request?.headers.get('authorization')).toBe('Bearer or-key')
+    expect(request?.headers.has('cf-aig-authorization')).toBe(false)
+    expect(await request?.json()).toMatchObject({ model: 'model-id' })
   })
 })

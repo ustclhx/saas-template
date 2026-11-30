@@ -167,13 +167,13 @@ export const kieImage: FailoverModelDefinition = {
 
 /**
  * 文本故障主模型固定为 deepseek，备用须是另一家已配置的服务商（备用链要求服务商互不相同）。
- * 默认 Google AI Studio 经 AI Gateway；staging 未配置时用环境变量换成已配置的服务商与模型。
+ * 默认 OpenRouter（staging 配有 OPENROUTER_API_KEY，direct 直连，使用者 2026-11-30）；可用环境变量换成其他已配置服务商与模型。
  */
 export const failoverText: FailoverModelDefinition = {
   key: 'acceptance-failover-text',
   kind: 'text',
-  provider: process.env.STAGING_FAILOVER_TEXT_PROVIDER || 'google',
-  providerModelId: process.env.STAGING_FAILOVER_TEXT_MODEL || 'gemini-2.5-flash-lite',
+  provider: process.env.STAGING_FAILOVER_TEXT_PROVIDER || 'openrouter',
+  providerModelId: process.env.STAGING_FAILOVER_TEXT_MODEL || 'google/gemini-2.5-flash-lite',
   pricing: { mode: 'token', inputPer1k: 1, outputPer1k: 2, minCharge: 1 },
   sort: -988,
   params: {},

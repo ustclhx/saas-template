@@ -226,8 +226,8 @@ refund 分录。原 media 7.1/7.2 还包含 fal 视频成功产出；本套件�
 - 协调者已在 staging 运行时设置 `ai.mediaProviders` 中启用 `fal, workers-ai, replicate, kie`（显式列表），并写入 Replicate / kie 的 secrets（8.1）。
   套件只在 `fal-failover-unavailable-kie` 中临时移除 kie，finally 恢复原值；恢复失败时报错并给出原值，需在后台设置页手动恢复。
   设置跨 PoP 生效最长约 60 秒，staging 保存后等待 65 秒再提交。
-- 文本备用默认 Google AI Studio `gemini-2.5-flash-lite`（经 AI Gateway，须 Gateway 已配置 Google 密钥或有 `GOOGLE_API_KEY`）；
-  staging 未配置时用 `STAGING_FAILOVER_TEXT_PROVIDER` / `STAGING_FAILOVER_TEXT_MODEL` 换成另一家已配置服务商（不能是 deepseek：备用链要求服务商不同）。
+- 文本备用默认 OpenRouter `google/gemini-2.5-flash-lite`（staging web 与 jobs 需有 `OPENROUTER_API_KEY` secret，`AI_TEXT_EGRESS=direct` 时直连）；
+  需要换服务商时用 `STAGING_FAILOVER_TEXT_PROVIDER` / `STAGING_FAILOVER_TEXT_MODEL` 换成另一家已配置服务商（不能是 deepseek：备用链要求服务商不同）。
 - 管理员空间套餐 `features.models` 含所选场景的主模型 key 或 `*`（备用模型不需要权益）；agent 插件已启用。
 
 模型生命周期（协调者 2026-11-29）：只有 `acceptance-fault-*` 与故意指向未配置服务商的 `acceptance-agent-unconfigured` 在 finally 停用；

@@ -27,6 +27,8 @@ export interface TextModelEnv {
   readonly ANTHROPIC_API_KEY?: string | undefined
   readonly GOOGLE_API_KEY?: string | undefined
   readonly DEEPSEEK_API_KEY?: string | undefined
+  /** OpenRouter（OpenAI 兼容）；direct 时直连官方端点，否则经 Gateway 的 /openrouter */
+  readonly OPENROUTER_API_KEY?: string | undefined
 }
 
 export type LanguageModelFactory = (model: AvailableModel, env: TextModelEnv) => LanguageModel
@@ -34,6 +36,8 @@ export type LanguageModelFactory = (model: AvailableModel, env: TextModelEnv) =>
 export const AI_PROVIDER_NOT_CONFIGURED = 'AI_PROVIDER_NOT_CONFIGURED'
 
 const DEEPSEEK_DIRECT_BASE_URL = 'https://api.deepseek.com'
+// https://openrouter.ai/docs/api-reference/overview （核对 2026-11-30）
+const OPENROUTER_DIRECT_BASE_URL = 'https://openrouter.ai/api/v1'
 
 type OpenAiChatModel = ReturnType<ReturnType<typeof createOpenAI>['chat']>
 type OpenAiUsage = Awaited<ReturnType<OpenAiChatModel['doGenerate']>>['usage']
@@ -173,6 +177,12 @@ export const defaultLanguageModelFactory: LanguageModelFactory = (model, env) =>
       { baseURL: DEEPSEEK_DIRECT_BASE_URL, apiKey: deepseekKey },
       model.providerModelId,
     )
+  const openrouterKey = env.OPENROUTER_API_KEY?.trim()
+  if (model.provider === 'openrouter' && env.AI_TEXT_EGRESS === 'direct' && openrouterKey)
+    return openAiChat(
+      { baseURL: OPENROUTER_DIRECT_BASE_URL, apiKey: openrouterKey },
+      model.providerModelId,
+    )
   const accountId = env.AI_GATEWAY_ACCOUNT_ID?.trim()
   const gatewayId = env.AI_GATEWAY_ID?.trim()
   if (!accountId || !gatewayId) {
@@ -198,6 +208,12 @@ export const defaultLanguageModelFactory: LanguageModelFactory = (model, env) =>
           'x-goog-api-key',
         ),
       )(model.providerModelId)
+    case 'openrouter':
+      // https://developers.cloudflare.com/ai-gateway/usage/providers/openrouter/ （核对 2026-11-30）
+      return openAiChat(
+        gatewayOptions(`${baseURL}/openrouter`, env, env.OPENROUTER_API_KEY, 'authorization'),
+        model.providerModelId,
+      )
     case 'deepseek':
       return deepseekChat(
         gatewayOptions(`${baseURL}/deepseek`, env, env.DEEPSEEK_API_KEY, 'authorization'),
