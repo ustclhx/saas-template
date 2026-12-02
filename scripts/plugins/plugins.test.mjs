@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -11,6 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { defineTemplateConfig } from '@saas/config'
 import {
   GENERATED_FILES,
@@ -385,4 +389,23 @@ test('项目删除 Node 入口（只部署 Cloudflare）时不生成 Node 注册
   } finally {
     rmSync(cfRoot, { recursive: true, force: true })
   }
+})
+
+test('check-artifacts 在含空格与中文的路径下直接运行仍执行检查，不会静默通过', (t) => {
+  // macOS 的 tmpdir 在 /var 符号链接下，而 import.meta.url 是解析后的真实路径，先取真实路径再运行
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), '产物 检查 ')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  // 仓库根按脚本位置的 ../../ 推算，所以复制到 <根>/scripts/plugins/ 下，并在 web 产物里放入要求不存在的字符串
+  mkdirSync(join(dir, 'scripts', 'plugins'), { recursive: true })
+  const script = join(dir, 'scripts', 'plugins', 'check-artifacts.mjs')
+  copyFileSync(fileURLToPath(new URL('./check-artifacts.mjs', import.meta.url)), script)
+  mkdirSync(join(dir, 'apps', 'web', 'dist'), { recursive: true })
+  writeFileSync(join(dir, 'apps', 'web', 'dist', 'a.js'), 'PLUGIN_MARKER_ABSENT\n')
+  const child = spawnSync(
+    process.execPath,
+    [script, '--absent', 'PLUGIN_MARKER_ABSENT', '--only', 'web'],
+    { encoding: 'utf8' },
+  )
+  assert.equal(child.status, 1, child.stderr)
+  assert.match(child.stdout, /✗ web: PLUGIN_MARKER_ABSENT 命中 1 个文件（apps\/web\/dist\/a\.js）/)
 })
