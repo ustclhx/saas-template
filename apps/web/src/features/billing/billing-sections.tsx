@@ -15,8 +15,9 @@ import { getLocale } from '../../paraglide/runtime.js'
 import { useAppShellBarAvailable } from '../app-shell/bar.tsx'
 import type { DailyCreditsCheck } from '../credits/daily.server.ts'
 import { BillingCard } from './billing-skeleton.tsx'
+import { formatBillingDate } from './format.ts'
 
-export { BillingCard }
+export { BillingCard, formatBillingDate }
 
 /** 账单页积分摘要，字段与 `getCreditSummary` 一致 */
 export interface BillingCreditSummary {
@@ -93,11 +94,6 @@ export function defaultProvider(
 }
 
 export const formatCredits = (count: number) => new Intl.NumberFormat(getLocale()).format(count)
-
-export const formatBillingDate = (value: Date | string | null) =>
-  value
-    ? new Date(value).toLocaleDateString(getLocale(), { timeZone: 'UTC', dateStyle: 'medium' })
-    : m.billing_page_pending()
 
 const providerNames: Record<string, () => string> = {
   stripe: m.billing_page_provider_stripe,

@@ -20,5 +20,19 @@
   "usage_page_col_reference": "Reference",
   "usage_page_col_batch": "Batch",
   "usage_page_ledger_empty": "No credit activity yet.",
-  "usage_page_older_activity": "Older activity"
+  "usage_page_older_activity": "Older activity",
+  "usage_page_source_purchase": "Credit pack",
+  "usage_page_source_admin": "Admin grant",
+  "usage_page_source_refund": "Refund",
+  "usage_page_source_promo": "Promotion",
+  "usage_page_status_expired": "Expired",
+  "usage_page_status_revoked": "Revoked",
+  "usage_page_type_grant": "Grant",
+  "usage_page_type_consume": "Usage",
+  "usage_page_type_expire": "Expiry",
+  "usage_page_type_refund": "Refund",
+  "usage_page_type_revoke": "Revocation",
+  "usage_page_type_adjust": "Adjustment",
+  "usage_page_type_debt": "Debt",
+  "usage_page_type_debt_repay": "Debt repayment"
 }

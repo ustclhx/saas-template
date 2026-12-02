@@ -3,6 +3,7 @@ import { createFileRoute, notFound as featureNotFound } from '@tanstack/react-ro
 import { useEffect, useState } from 'react'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { getCustomerUsage } from '../../../features/billing/customer.functions.ts'
+import { formatBillingDate, formatBillingDateTime } from '../../../features/billing/format.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -14,6 +15,34 @@ export const Route = createFileRoute('/app/$slug/usage')({
   staleTime: 0,
   component: UsagePage,
 })
+
+// 批次来源、状态与流水类型是数据库枚举（packages/db/src/schema/credits.ts）；未知值原样显示
+const sourceLabels: Record<string, () => string> = {
+  subscription: m.billing_page_subscription,
+  purchase: m.usage_page_source_purchase,
+  signup: m.billing_page_signup,
+  daily: m.daily_credits_source,
+  admin: m.usage_page_source_admin,
+  refund: m.usage_page_source_refund,
+  promo: m.usage_page_source_promo,
+}
+const statusLabels: Record<string, () => string> = {
+  active: m.billing_page_status_active,
+  expired: m.usage_page_status_expired,
+  revoked: m.usage_page_status_revoked,
+}
+const typeLabels: Record<string, () => string> = {
+  grant: m.usage_page_type_grant,
+  consume: m.usage_page_type_consume,
+  expire: m.usage_page_type_expire,
+  refund: m.usage_page_type_refund,
+  revoke: m.usage_page_type_revoke,
+  adjust: m.usage_page_type_adjust,
+  debt: m.usage_page_type_debt,
+  debt_repay: m.usage_page_type_debt_repay,
+}
+const label = (labels: Record<string, () => string>, value: string) => labels[value]?.() ?? value
+
 function UsagePage() {
   const initial = Route.useLoaderData()
   const { slug } = Route.useParams()
@@ -74,15 +103,13 @@ function UsagePage() {
               <tbody>
                 {page.batches.items.map((batch) => (
                   <tr key={batch.id} className="border-b last:border-b-0">
-                    <td className="px-3 py-2">
-                      {batch.source === 'daily' ? m.daily_credits_source() : batch.source}
-                    </td>
+                    <td className="px-3 py-2">{label(sourceLabels, batch.source)}</td>
                     <td className="px-3 py-2">{batch.amount}</td>
                     <td className="px-3 py-2">{batch.remaining}</td>
-                    <td className="px-3 py-2">{batch.status}</td>
+                    <td className="px-3 py-2">{label(statusLabels, batch.status)}</td>
                     <td className="px-3 py-2">
                       {batch.expiresAt
-                        ? new Date(batch.expiresAt).toLocaleDateString('en-US', { timeZone: 'UTC' })
+                        ? formatBillingDate(batch.expiresAt)
                         : m.usage_page_no_expiry()}
                     </td>
                   </tr>
@@ -116,9 +143,9 @@ function UsagePage() {
               {page.ledger.items.map((item) => (
                 <tr key={item.id} className="border-b last:border-b-0">
                   <td className="whitespace-nowrap px-3 py-2">
-                    {new Date(item.createdAt).toLocaleString('en-US', { timeZone: 'UTC' })}
+                    {formatBillingDateTime(item.createdAt)}
                   </td>
-                  <td className="px-3 py-2">{item.type}</td>
+                  <td className="px-3 py-2">{label(typeLabels, item.type)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
                     {item.delta > 0 ? '+' : ''}
                     {item.delta}

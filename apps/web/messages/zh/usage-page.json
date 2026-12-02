@@ -20,5 +20,19 @@
   "usage_page_col_reference": "关联",
   "usage_page_col_batch": "批次",
   "usage_page_ledger_empty": "还没有积分流水。",
-  "usage_page_older_activity": "更早的流水"
+  "usage_page_older_activity": "更早的流水",
+  "usage_page_source_purchase": "积分包",
+  "usage_page_source_admin": "管理员发放",
+  "usage_page_source_refund": "退还",
+  "usage_page_source_promo": "活动赠送",
+  "usage_page_status_expired": "已过期",
+  "usage_page_status_revoked": "已撤销",
+  "usage_page_type_grant": "发放",
+  "usage_page_type_consume": "消耗",
+  "usage_page_type_expire": "过期",
+  "usage_page_type_refund": "退还",
+  "usage_page_type_revoke": "撤销",
+  "usage_page_type_adjust": "调整",
+  "usage_page_type_debt": "欠款",
+  "usage_page_type_debt_repay": "偿还欠款"
 }
