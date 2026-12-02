@@ -20,7 +20,7 @@ export function useStorage(db: Database, storage: Storage, copyOutput: MediaOutp
     completeUpload(db, storage, { workspaceId, fileId }),
     getFileDownload(db, storage, { workspaceId, fileId }),
     getSharedFileDownload(db, storage, 'token'),
-    cleanupFiles(db, storage),
+    cleanupFiles(db, storage, { workspaceIds: [workspaceId] }),
     persistMediaOutputs({
       db,
       storage,

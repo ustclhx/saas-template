@@ -6,6 +6,7 @@ import {
   purgeDeletedUserAiContent,
 } from '../src/ai-content-cleanup.ts'
 import {
+  DELETION_CLEANUP_CAP,
   DELETION_CLEANUP_PREFIX,
   deleteAccount,
   deleteTeamWorkspace,
@@ -612,15 +613,124 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     try {
       const kv = { delete: vi.fn(async () => {}) }
       expect(
-        await retryDeletionCleanup(a.db, kv, { now: new Date(Date.now() + 600_000) }),
+        await retryDeletionCleanup(a.db, kv, {
+          now: new Date(Date.now() + 600_000),
+          manifestIds: [id],
+        }),
       ).toMatchObject({ completed: 0, failed: 0, guard: { tripped: [{ reason: 'clock-skew' }] } })
-      const result = await retryDeletionCleanup(a.db, kv)
+      // 只处理本用例的清单：不限范围时会完成并删除并行的 deletion.test 留下的清单
+      const result = await retryDeletionCleanup(a.db, kv, { manifestIds: [id] })
       expect(result.guard.tripped).toContainEqual(
         expect.objectContaining({ reason: 'rows-out-of-range' }),
       )
       expect(await a.db.$client`select id from verification where id=${id}`).toHaveLength(1)
     } finally {
       await a.db.$client`delete from verification where id=${id}`
+    }
+  })
+
+  // 生产 cron 不传 manifestIds：两条候选查询须与加入该选项前逐字相同（文本取自加入前的实现）
+  const RETRY_EXPIRED = `
+    delete from verification where id in (select id from verification
+      where identifier like $1 and expires_at>=$2 and expires_at<=now()
+      order by expires_at, id limit $3)
+    returning id`
+  const RETRY_LIVE = `
+    select id,value from verification where identifier like $1 and expires_at>now()
+    order by expires_at, id limit $2`
+  const retryCandidates = (queries: { query: string; params: unknown[] }[]) => {
+    const found = queries.filter((q) =>
+      /delete from verification where id in|select id,value/.test(q.query),
+    )
+    queries.length = 0
+    expect(found).toHaveLength(2)
+    return found as [(typeof queries)[0], (typeof queries)[0]]
+  }
+
+  it('deletion credential manifests: without manifestIds the candidate queries are unchanged', async () => {
+    // 单连接上手动开启事务、最后回滚，且缓存删除全部失败：不完成任何清单、不留下删除，不影响并行用例
+    const { db, queries } = recordingDb({ max: 1 })
+    const kv = { delete: vi.fn(async () => Promise.reject(new Error('read only'))) }
+    // 一个已过期的清单：事务内会被过期删除选中，回滚后必须仍在，证明这次调用没有改动数据
+    const id = newId()
+    await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
+      values (${id},${DELETION_CLEANUP_PREFIX + id},'[]',now()-interval '1 minute',now(),now())`
+    queries.length = 0
+    await db.$client`begin`
+    try {
+      // cleanup-scope: unscoped-ok 在回滚的事务里执行且缓存删除全部失败，不改动任何数据
+      expect(await retryDeletionCleanup(db, kv)).toMatchObject({ completed: 0 })
+    } finally {
+      await db.$client`rollback`
+    }
+    expect(await db.$client`select id from verification where id=${id}`).toHaveLength(1)
+    await db.$client`delete from verification where id=${id}`
+    const [expired, live] = retryCandidates(queries)
+    expect(expired.query).toBe(RETRY_EXPIRED)
+    // postgres.js 把数字参数序列化为文本
+    expect(expired.params).toEqual([
+      `${DELETION_CLEANUP_PREFIX}%`,
+      BULK_JOB_TIME_FLOOR.toISOString(),
+      String(DELETION_CLEANUP_CAP),
+    ])
+    expect(live.query).toBe(RETRY_LIVE)
+    expect(live.params).toEqual([`${DELETION_CLEANUP_PREFIX}%`, expect.any(String)])
+    await db.$client.end()
+  })
+
+  it('deletion credential manifests: manifestIds only narrows candidates; other manifests and keys are untouched', async () => {
+    const { db, queries } = recordingDb()
+    const manifest = async (expiresIn: string, key: string) => {
+      const id = newId()
+      await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
+        values (${id},${DELETION_CLEANUP_PREFIX + id},${JSON.stringify([key])},now()+${expiresIn}::interval,now(),now())`
+      return id
+    }
+    const ids = {
+      expiredIn: await manifest('-1 minute', 'k-expired-in'),
+      expiredOut: await manifest('-1 minute', 'k-expired-out'),
+      liveIn: await manifest('1 hour', 'k-live-in'),
+      liveOut: await manifest('1 hour', 'k-live-out'),
+    }
+    const exists = async (id: string) =>
+      (await db.$client`select id from verification where id=${id}`).length === 1
+    try {
+      const kv = { delete: vi.fn(async (_key: string) => {}) }
+      const manifestIds = [ids.expiredIn, ids.liveIn]
+      expect(await retryDeletionCleanup(db, kv, { manifestIds })).toMatchObject({
+        completed: 1,
+        failed: 0,
+      })
+      // 收窄后两条查询各多一个 id 条件，其余文本不变
+      const [expired, live] = retryCandidates(queries)
+      expect(expired.query).toBe(`
+    delete from verification where id in (select id from verification
+      where identifier like $1 and expires_at>=$2 and expires_at<=now() and id in ($3,$4)
+      order by expires_at, id limit $5)
+    returning id`)
+      expect(expired.params.slice(2, 4)).toEqual(manifestIds)
+      expect(live.query).toBe(`
+    select id,value from verification where identifier like $1 and expires_at>now() and id in ($2,$3)
+    order by expires_at, id limit $4`)
+      expect(live.params.slice(1, 3)).toEqual(manifestIds)
+      // 缓存删除与过期删除只针对范围内的清单
+      expect(kv.delete.mock.calls).toEqual([['auth:k-live-in']])
+      expect(await exists(ids.expiredIn)).toBe(false)
+      expect(await exists(ids.liveIn)).toBe(false)
+      expect(await exists(ids.expiredOut)).toBe(true)
+      expect(await exists(ids.liveOut)).toBe(true)
+      // 空范围不选任何清单
+      expect(await retryDeletionCleanup(db, kv, { manifestIds: [] })).toMatchObject({
+        completed: 0,
+        failed: 0,
+      })
+      const [emptyExpired, emptyLive] = retryCandidates(queries)
+      expect(emptyExpired.query).toContain('now() and false\n')
+      expect(emptyLive.query).toContain('now() and false\n')
+      expect(kv.delete).toHaveBeenCalledTimes(1)
+    } finally {
+      await db.$client`delete from verification where id in ${db.$client(Object.values(ids))}`
+      await db.$client.end()
     }
   })
 })

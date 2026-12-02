@@ -262,10 +262,11 @@ describe('Studio 作品删除', () => {
       }),
     }
 
-    await cleanupFiles(db, storage, { workspaceRetentionDays: retentionDays, workspaceCap: 1 })
+    // 只处理本空间：并行测试文件共用一个库，不限范围时会读到别的用例留下的候选文件
+    const workspaceIds = [owner.workspaceId]
+    await cleanupFiles(db, storage, { workspaceRetentionDays: retentionDays, workspaceIds })
     expect(storage.delete).toHaveBeenCalledExactlyOnceWith(unlinked.r2Key)
     expect(await workRow(work.id)).toBeDefined()
-    // 只处理本空间：并行测试文件共用一个库
     expect(
       await cleanupExpiredWorkspaces(db, { retentionDays, workspaceIds: [owner.workspaceId] }),
     ).toMatchObject({ failed: 0 })
@@ -275,9 +276,8 @@ describe('Studio 作品删除', () => {
       await db.query.aiTask.findFirst({ where: (t, { eq }) => eq(t.id, taskId) }),
     ).toBeUndefined()
 
-    const fileCleanupOptions = { workspaceRetentionDays: retentionDays, workspaceCap: 1 }
-    await cleanupFiles(db, storage, fileCleanupOptions)
-    await cleanupFiles(db, storage, fileCleanupOptions)
+    await cleanupFiles(db, storage, { workspaceRetentionDays: retentionDays, workspaceIds })
+    await cleanupFiles(db, storage, { workspaceRetentionDays: retentionDays, workspaceIds })
     expect(storage.delete.mock.calls).toEqual([[unlinked.r2Key], [r2Key]])
     expect(
       await db.query.file.findFirst({ where: (f, { eq }) => eq(f.id, fileId) }),
