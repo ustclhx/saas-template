@@ -20,19 +20,19 @@
 
 ## 1. 检查框架（一个 PR）
 
-- [ ] 1.1 `check-ui.mjs` 的扫描范围加入 `plugins/*/src` 与 `plugins/*/routes`（design 决策 7）；
+- [x] 1.1 `check-ui.mjs` 的扫描范围加入 `plugins/*/src` 与 `plugins/*/routes`（design 决策 7）；
   删除 3 条指向 `apps/web/src/features/ai-media/tasks-page.tsx` 的失效登记，把插件中的 4 处任意值登记为 `pendingReplacement`。
-  验证：`pnpm check:ui` 通过，扫描文件数从 142 增加到约 180；`check-ui.test.mjs` 增加「插件文件写死颜色时失败」用例。〔现在〕
-- [ ] 1.2 失效登记检查与 `--prune-pending`（决策 5）：
+  验证：`pnpm check:ui` 通过，扫描文件数从 142 增加到约 180；`check-ui.test.mjs` 增加「插件文件写死颜色时失败」用例。〔现在〕（已完成：实测 142 → 180 个文件。）
+- [x] 1.2 失效登记检查与 `--prune-pending`（决策 5）：
   - 模板仓库中，数量多余或文件不存在都报错；衍生项目中模板清单只警告，项目清单照常报错；
   - `--prune-pending` 按实际匹配数收紧，并保持键的排序稳定。
 
-  验证：测试覆盖多余数量、文件不存在、衍生项目警告、prune 前后的内容。〔现在〕
-- [ ] 1.3 存量基线 `scripts/check-ui.pending-baseline.json` 与 `--snapshot-baseline <规则>`；
+  验证：测试覆盖多余数量、文件不存在、衍生项目警告、prune 前后的内容。〔现在〕（已完成；模板仓库中基线多于登记时同样提示 prune 收紧基线。）
+- [x] 1.3 存量基线 `scripts/check-ui.pending-baseline.json` 与 `--snapshot-baseline <规则>`；
   模板仓库中 `pendingReplacement` 超出基线即报错；测试断言基线各规则的总数等于常量。
-  本组先为 `arbitrary-class` 生成基线，共 4 条，与 1.1 一致。验证：新增一条基线之外的登记时，测试失败。〔现在〕
-- [ ] 1.4 `--write-pending <规则...>`，只在存在 `.template-base.json` 时可用。验证：测试中用临时衍生项目夹具写入后检查通过；在模板仓库中执行时拒绝并提示。〔现在〕
-- [ ] 1.5 `docs/design-system.md` §9.4 增加三个命令的用法，并写明「基线只减不增，放宽须使用者同意」。验证：`pnpm check` 通过。〔现在〕
+  本组先为 `arbitrary-class` 生成基线，共 4 条，与 1.1 一致。验证：新增一条基线之外的登记时，测试失败。〔现在〕（已完成：基线须覆盖全部现存登记，实际为 apps 3 处加插件 4 处，共 7 处，测试常量为 7。）
+- [x] 1.4 `--write-pending <规则...>`，只在存在 `.template-base.json` 时可用。验证：测试中用临时衍生项目夹具写入后检查通过；在模板仓库中执行时拒绝并提示。〔现在〕（已完成。）
+- [x] 1.5 `docs/design-system.md` §9.4 增加三个命令的用法，并写明「基线只减不增，放宽须使用者同意」。验证：`pnpm check` 通过。〔现在〕（已完成。）
 
 ## 2. 设计稿（设计师出稿，排在第 3 至 6 组之前）
 

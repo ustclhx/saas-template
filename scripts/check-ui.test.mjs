@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { checkWorkspace } from './check-deps.mjs'
-import { checkUi, findingsOf } from './check-ui.mjs'
+import { checkUi, findingsOf, prunePending, snapshotBaseline, writePending } from './check-ui.mjs'
 import { componentHashes, componentLockViolations, writeComponentLock } from './ui-lock.mjs'
 
 const generatorSkip = existsSync(new URL('../.template-base.json', import.meta.url))
@@ -35,7 +35,31 @@ function addLocalAllowance(root, group, file, entry) {
   writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`)
 }
 
-function workspace(t, files = {}, allow = {}) {
+// 基线总数常量：放宽基线须同时改这里，并经使用者同意（docs/design-system.md §9.4）。
+const PENDING_BASELINE_TOTALS = { 'arbitrary-class': 7 }
+
+function readJsonFile(root, file) {
+  return JSON.parse(readFileSync(join(root, file), 'utf8'))
+}
+
+// 夹具默认把待替换登记冻结为基线，模拟已按规则生成过基线的模板仓库。
+function baselineOfAllow(allow) {
+  const files = {}
+  for (const [file, entries] of Object.entries(allow.pendingReplacement ?? {})) {
+    for (const { rule, value, count } of entries) {
+      files[file] ??= {}
+      files[file][rule] ??= {}
+      files[file][rule][value] = (files[file][rule][value] ?? 0) + count
+    }
+  }
+  return { files }
+}
+
+function scanViolations(result) {
+  return result.violations.filter(({ rule }) => !rule.startsWith('pending-'))
+}
+
+function workspace(t, files = {}, allow = {}, baseline = baselineOfAllow(allow)) {
   const root = mkdtempSync(join(tmpdir(), 'check-ui-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const write = (file, contents) => {
@@ -44,6 +68,7 @@ function workspace(t, files = {}, allow = {}) {
     writeFileSync(path, typeof contents === 'string' ? contents : JSON.stringify(contents))
   }
   write('scripts/check-ui.allow.json', allow)
+  write('scripts/check-ui.pending-baseline.json', baseline)
   write('packages/ui/components.lock.json', {})
   write('packages/ui/src/project/.gitkeep', '')
   write(
@@ -148,10 +173,15 @@ test('tokens, bracket variants, comments and local business functions pass', () 
   )
 })
 
-test('all apps src TSX files are checked, excluding tests, generated files and packages', (t) => {
+test('apps src and plugin src/routes TSX files are checked, excluding tests, generated files and packages', (t) => {
   const { check } = workspace(t, {
     'apps/web/src/route.tsx': '<select />',
     'apps/other/src/feature/panel.tsx': 'alert("bad")',
+    'plugins/media/src/web/page.tsx': '<select />',
+    'plugins/studio/routes/admin/studio.tsx': '<select />',
+    'plugins/media/test/page.tsx': '<select />',
+    'plugins/media/src/page.test.tsx': '<select />',
+    'plugins/media/scripts/page.tsx': '<select />',
     'apps/web/src/page.test.tsx': '<select />',
     'apps/web/src/page.spec.tsx': '<select />',
     'apps/web/src/__tests__/page.tsx': '<select />',
@@ -165,12 +195,25 @@ test('all apps src TSX files are checked, excluding tests, generated files and p
     'packages/ui/src/components/select.tsx': '<select />',
   })
   const result = check()
-  assert.equal(result.files, 2)
-  assert.equal(result.violations.length, 2)
+  assert.equal(result.files, 4)
+  assert.equal(result.violations.length, 4)
   assert.deepEqual(result.violations.map(({ file }) => file).sort(), [
     'apps/other/src/feature/panel.tsx',
     'apps/web/src/route.tsx',
+    'plugins/media/src/web/page.tsx',
+    'plugins/studio/routes/admin/studio.tsx',
   ])
+})
+
+test('plugin pages with hard-coded colors fail and report the plugin file and line', (t) => {
+  const { check } = workspace(t, {
+    'plugins/studio/src/web/gallery.tsx': 'const a = 1\nconst view = <svg fill="#fff" />',
+  })
+  const [violation] = check().violations
+  assert.deepEqual(
+    { file: violation.file, line: violation.line, rule: violation.rule },
+    { file: 'plugins/studio/src/web/gallery.tsx', line: 2, rule: 'color-literal' },
+  )
 })
 
 test('formal exceptions and optional project exceptions allow only the registered file and rule', (t) => {
@@ -247,9 +290,268 @@ test('pending replacement permits only registered values and counts, including f
     count: 1,
     reason: '项目迁移',
   })
-  assert.equal(check().violations.length, 1)
+  assert.equal(scanViolations(check()).length, 1)
   write(file, '<div className="w-[14px]" />')
-  assert.equal(check().violations.length, 1)
+  assert.equal(scanViolations(check()).length, 1)
+})
+
+test('template repo rejects stale pending counts and missing files with a prune hint', (t) => {
+  const file = 'apps/web/src/page.tsx'
+  const gone = 'apps/web/src/features/old/page.tsx'
+  const { check, write } = workspace(
+    t,
+    { [file]: '<><select /><select /></>' },
+    {
+      pendingReplacement: {
+        [file]: [{ rule: 'native-select', value: '<select>', count: 2, reason: '存量' }],
+        [gone]: [{ rule: 'arbitrary-class', value: 'w-[13px]', count: 1, reason: '存量' }],
+      },
+    },
+  )
+  let result = check()
+  assert.deepEqual(
+    result.violations.map(({ file, rule }) => ({ file, rule })),
+    [{ file: gone, rule: 'pending-stale' }],
+  )
+  assert.match(result.violations[0].value, /文件不存在.*--prune-pending/)
+  write(file, '<select />')
+  result = check()
+  assert.equal(result.violations.length, 2)
+  assert.match(result.violations[0].value, /已替换 1 处（登记 2 处）.*--prune-pending/)
+})
+
+test('derived projects only warn about stale template entries but reject stale project entries', (t) => {
+  const file = 'apps/web/src/page.tsx'
+  const { root, check, write } = workspace(
+    t,
+    { [file]: '<div />' },
+    {
+      pendingReplacement: {
+        [file]: [{ rule: 'native-select', value: '<select>', count: 1, reason: '模板存量' }],
+      },
+    },
+  )
+  write('.template-base.json', { version: '0.12.0' })
+  let result = check()
+  assert.deepEqual(result.violations, [])
+  assert.equal(result.warnings.length, 1)
+  assert.match(result.warnings[0].value, /check-ui\.allow\.json .*已替换 1 处/)
+  addLocalAllowance(root, 'pendingReplacement', file, {
+    rule: 'arbitrary-class',
+    value: 'w-[13px]',
+    count: 1,
+    reason: '项目存量',
+  })
+  result = check()
+  assert.equal(result.warnings.length, 1)
+  assert.deepEqual(
+    result.violations.map(({ rule, value }) => ({
+      rule,
+      local: value.startsWith('check-ui.allow.local.json'),
+    })),
+    [{ rule: 'pending-stale', local: true }],
+  )
+})
+
+test('pending registrations beyond the frozen baseline fail in the template repo only', (t) => {
+  const file = 'apps/web/src/page.tsx'
+  const other = 'apps/web/src/other.tsx'
+  const entry = { rule: 'native-select', value: '<select>', count: 1, reason: '存量' }
+  const { root, check, write } = workspace(
+    t,
+    { [file]: '<><select /><select /></>', [other]: '<select />' },
+    { pendingReplacement: { [file]: [entry] } },
+  )
+  assert.equal(check().violations.length, 2)
+  // 新文件登记与扩大数量都超出基线
+  write('scripts/check-ui.allow.json', {
+    pendingReplacement: { [file]: [{ ...entry, count: 2 }], [other]: [entry] },
+  })
+  const violations = check().violations
+  assert.deepEqual(
+    violations.map(({ file, rule }) => ({ file, rule })),
+    [
+      { file, rule: 'pending-baseline' },
+      { file: other, rule: 'pending-baseline' },
+    ],
+  )
+  assert.match(violations[0].value, /登记 2 处，超出存量基线 1 处/)
+  write('.template-base.json', {})
+  assert.deepEqual(check().violations, [])
+  // 回到模板仓库：基线多于登记时要求收紧基线
+  unlinkSync(join(root, '.template-base.json'))
+  write('scripts/check-ui.allow.json', {})
+  assert.deepEqual(
+    check().violations.map(({ rule, value }) => [rule, /基线 1 处.*--prune-pending/.test(value)]),
+    [
+      ['native-select', false],
+      ['native-select', false],
+      ['native-select', false],
+      ['pending-stale', true],
+    ],
+  )
+})
+
+test('prune-pending tightens counts, drops stale entries, sorts files and tightens the baseline', (t) => {
+  const page = 'apps/web/src/page.tsx'
+  const allow = {
+    description: '说明保留',
+    exceptions: { 'apps/web/src/icon.tsx': [{ rule: 'color-literal', reason: '品牌色' }] },
+    pendingReplacement: {
+      'apps/web/src/z.tsx': [{ rule: 'native-select', value: '<select>', count: 1, reason: 'z' }],
+      [page]: [
+        { rule: 'native-select', value: '<select>', count: 3, reason: '下拉' },
+        { rule: 'arbitrary-class', value: 'w-[13px]', count: 1, reason: '宽度' },
+      ],
+      'apps/web/src/gone.tsx': [
+        { rule: 'native-select', value: '<select>', count: 1, reason: '删' },
+      ],
+      'apps/web/src/b.tsx': [{ rule: 'native-select', value: '<select>', count: 1, reason: 'b' }],
+    },
+  }
+  const { root, check } = workspace(
+    t,
+    {
+      [page]: '<><select /><div className="w-[14px]" /></>',
+      'apps/web/src/z.tsx': '<select />',
+      'apps/web/src/b.tsx': '<select />',
+      'apps/web/src/icon.tsx': '<svg fill="#fff" />',
+    },
+    allow,
+  )
+  assert.deepEqual(prunePending(root), ['check-ui.allow.json', 'check-ui.pending-baseline.json'])
+  const pruned = readJsonFile(root, 'scripts/check-ui.allow.json')
+  assert.deepEqual(Object.keys(pruned), ['description', 'exceptions', 'pendingReplacement'])
+  assert.deepEqual(pruned.exceptions, allow.exceptions)
+  assert.deepEqual(pruned.pendingReplacement, {
+    'apps/web/src/b.tsx': allow.pendingReplacement['apps/web/src/b.tsx'],
+    [page]: [{ rule: 'native-select', value: '<select>', count: 1, reason: '下拉' }],
+    'apps/web/src/z.tsx': allow.pendingReplacement['apps/web/src/z.tsx'],
+  })
+  assert.deepEqual(Object.keys(pruned.pendingReplacement), [
+    'apps/web/src/b.tsx',
+    page,
+    'apps/web/src/z.tsx',
+  ])
+  assert.deepEqual(readJsonFile(root, 'scripts/check-ui.pending-baseline.json').files, {
+    'apps/web/src/b.tsx': { 'native-select': { '<select>': 1 } },
+    [page]: { 'native-select': { '<select>': 1 } },
+    'apps/web/src/z.tsx': { 'native-select': { '<select>': 1 } },
+  })
+  assert.deepEqual(
+    check().violations.map(({ rule, value }) => [rule, value]),
+    [['arbitrary-class', 'w-[14px]']],
+  )
+  const before = readFileSync(join(root, 'scripts/check-ui.allow.json'), 'utf8')
+  assert.deepEqual(prunePending(root), [])
+  assert.equal(readFileSync(join(root, 'scripts/check-ui.allow.json'), 'utf8'), before)
+})
+
+test('prune-pending in derived projects only rewrites the project list', (t) => {
+  const file = 'apps/web/src/page.tsx'
+  const allow = {
+    pendingReplacement: {
+      [file]: [{ rule: 'native-select', value: '<select>', count: 2, reason: '模板存量' }],
+    },
+  }
+  const { root, write } = workspace(t, { [file]: '<select />' }, allow)
+  write('.template-base.json', {})
+  addLocalAllowance(root, 'pendingReplacement', 'apps/web/src/gone.tsx', {
+    rule: 'native-select',
+    value: '<select>',
+    count: 1,
+    reason: '项目存量',
+  })
+  assert.deepEqual(prunePending(root), ['check-ui.allow.local.json'])
+  assert.deepEqual(readJsonFile(root, 'scripts/check-ui.allow.json'), allow)
+  assert.deepEqual(readJsonFile(root, 'scripts/check-ui.allow.local.json').pendingReplacement, {})
+})
+
+test('snapshot-baseline freezes current findings of a rule and registers them as pending', (t) => {
+  const { root, check, write } = workspace(
+    t,
+    {
+      'apps/web/src/page.tsx': '<><select /><select /><div className="w-[13px]" /></>',
+      'plugins/media/src/web/b.tsx': '<select />',
+      'apps/web/src/icon.tsx': '<select />',
+    },
+    {
+      exceptions: { 'apps/web/src/icon.tsx': [{ rule: 'native-select', reason: '示例控件' }] },
+      pendingReplacement: {
+        'apps/web/src/gone.tsx': [
+          { rule: 'native-select', value: '<select>', count: 1, reason: '已删除文件的旧登记' },
+        ],
+      },
+    },
+    {},
+  )
+  assert.equal(snapshotBaseline(['native-select'], root), 3)
+  assert.deepEqual(readJsonFile(root, 'scripts/check-ui.pending-baseline.json').files, {
+    'apps/web/src/page.tsx': { 'native-select': { '<select>': 2 } },
+    'plugins/media/src/web/b.tsx': { 'native-select': { '<select>': 1 } },
+  })
+  const pending = readJsonFile(root, 'scripts/check-ui.allow.json').pendingReplacement
+  assert.equal(pending['apps/web/src/page.tsx'][0].count, 2)
+  assert.match(pending['apps/web/src/page.tsx'][0].reason, /native-select/)
+  // 失效的旧登记不进基线，按提示 prune 后通过
+  assert.deepEqual(
+    check().violations.map(({ rule }) => rule),
+    ['arbitrary-class', 'pending-stale', 'pending-baseline'],
+  )
+  prunePending(root)
+  assert.deepEqual(
+    check().violations.map(({ rule }) => rule),
+    ['arbitrary-class'],
+  )
+  write('.template-base.json', {})
+  assert.throws(() => snapshotBaseline(['native-select'], root), /只在模板仓库/)
+  assert.throws(() => snapshotBaseline(['unknown'], root), /未知规则/)
+})
+
+test('write-pending registers a derived project backlog and is refused in the template repo', (t) => {
+  const file = 'apps/web/src/page.tsx'
+  const { root, check, write } = workspace(t, {
+    [file]: '<><select /><select /><div className="w-[13px]" /></>',
+    'apps/web/src/dialog.tsx': 'window.confirm("x")',
+  })
+  assert.throws(() => writePending(['native-select'], root), /只在衍生项目.*--snapshot-baseline/)
+  assert.equal(existsSync(join(root, 'scripts/check-ui.allow.local.json')), false)
+  write('.template-base.json', { version: '0.12.0' })
+  addLocalAllowance(root, 'exceptions', 'apps/web/src/other.tsx', {
+    rule: 'color-literal',
+    reason: '项目插画',
+  })
+  assert.equal(writePending(['native-select', 'arbitrary-class'], root), 3)
+  const local = readJsonFile(root, 'scripts/check-ui.allow.local.json')
+  assert.deepEqual(local.exceptions['apps/web/src/other.tsx'].length, 1)
+  assert.deepEqual(
+    local.pendingReplacement[file].map(({ rule, value, count }) => [rule, value, count]),
+    [
+      ['native-select', '<select>', 2],
+      ['arbitrary-class', 'w-[13px]', 1],
+    ],
+  )
+  assert.match(local.pendingReplacement[file][0].reason, /模板 0\.12\.0 新规则的存量，同步时登记/)
+  assert.deepEqual(
+    check().violations.map(({ rule }) => rule),
+    ['browser-dialog'],
+  )
+  assert.equal(writePending(['browser-dialog'], root), 1)
+  assert.deepEqual(check().violations, [])
+  assert.equal(writePending(['browser-dialog'], root), 0)
+})
+
+test('the frozen pending baseline totals match the reviewed constants', () => {
+  const { files } = JSON.parse(
+    readFileSync(new URL('./check-ui.pending-baseline.json', import.meta.url), 'utf8'),
+  )
+  const totals = {}
+  for (const rules of Object.values(files)) {
+    for (const [rule, values] of Object.entries(rules)) {
+      for (const count of Object.values(values)) totals[rule] = (totals[rule] ?? 0) + count
+    }
+  }
+  assert.deepEqual(totals, PENDING_BASELINE_TOTALS)
 })
 
 test('exception registrations require a reason and pending registrations require a value and count', (t) => {
@@ -435,7 +737,13 @@ test('UI checks still run in projects without an available generator', {
   const root = mkdtempSync(join(tmpdir(), 'check-ui-without-generator-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'scripts'))
-  for (const file of ['check-ui.test.mjs', 'check-ui.mjs', 'check-deps.mjs', 'ui-lock.mjs']) {
+  for (const file of [
+    'check-ui.test.mjs',
+    'check-ui.mjs',
+    'check-deps.mjs',
+    'ui-lock.mjs',
+    'check-ui.pending-baseline.json',
+  ]) {
     copyFileSync(new URL(file, import.meta.url), join(root, 'scripts', file))
   }
   symlinkSync(
@@ -457,7 +765,7 @@ test('UI checks still run in projects without an available generator', {
       },
     )
     assert.equal(result.status, 0, result.stdout + result.stderr)
-    assert.match(result.stdout, /# pass 15\b/)
+    assert.match(result.stdout, /# pass 24\b/)
     assert.match(result.stdout, /# fail 0\b/)
     assert.match(result.stdout, /# skipped 2\b/)
     assert.ok(

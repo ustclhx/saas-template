@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript/unstable/ast'
@@ -167,10 +167,33 @@ export function findingsOf(text, file = 'source.tsx') {
   return scanSources({ [resolve('/check-ui', file)]: text })
 }
 
-function readAllowList(root, name, optional = false) {
+const TEMPLATE_LIST = 'check-ui.allow.json'
+const LOCAL_LIST = 'check-ui.allow.local.json'
+const BASELINE = 'check-ui.pending-baseline.json'
+const PRUNE_HINT = '请运行 node scripts/check-ui.mjs --prune-pending'
+
+function isDerived(root) {
+  return existsSync(join(root, '.template-base.json'))
+}
+
+function readJson(root, name, fallback) {
   const path = join(root, 'scripts', name)
-  if (optional && !existsSync(path)) return []
-  const config = JSON.parse(readFileSync(path, 'utf8'))
+  if (fallback !== undefined && !existsSync(path)) return fallback
+  return JSON.parse(readFileSync(path, 'utf8'))
+}
+
+function writeJson(root, name, value) {
+  writeFileSync(join(root, 'scripts', name), `${JSON.stringify(value, null, 2)}\n`)
+}
+
+// 文件键按字典序写回，分批替换的 PR 冲突时取 main 版本再 prune 即得相同结果。
+function sortedFiles(group) {
+  return Object.fromEntries(Object.entries(group).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+}
+
+function readAllowList(root, name, optional = false) {
+  const config = readJson(root, name, optional ? null : undefined)
+  if (!config) return { config: null, entries: [] }
   const entries = []
   for (const group of ['exceptions', 'pendingReplacement']) {
     for (const [file, allowances] of Object.entries(config[group] ?? {})) {
@@ -187,15 +210,93 @@ function readAllowList(root, name, optional = false) {
         ) {
           throw new Error(`${name}：${file} 的 ${group} 登记缺少有效规则、原因或待替换值/数量`)
         }
-        entries.push({ file, ...entry, remaining: entry.count ?? Infinity })
+        entries.push({ list: name, group, file, entry, remaining: entry.count ?? Infinity })
       }
     }
   }
-  return entries
+  return { config, entries }
+}
+
+// 基线按「文件 → 规则 → 原值 → 数量」冻结新规则引入时的存量，模板仓库中只减不增。
+function readBaseline(root) {
+  const baseline = readJson(root, BASELINE, { files: {} })
+  for (const [file, rules] of Object.entries(baseline.files ?? {})) {
+    for (const [rule, values] of Object.entries(rules)) {
+      if (
+        !Object.hasOwn(RULES, rule) ||
+        Object.values(values).some((count) => !Number.isInteger(count) || count < 1)
+      ) {
+        throw new Error(`${BASELINE}：${file} 的 ${rule} 基线规则或数量无效`)
+      }
+    }
+  }
+  baseline.files ??= {}
+  return baseline
+}
+
+function tripleKey(file, rule, value) {
+  return JSON.stringify([file, rule, value])
+}
+
+function baselineViolations(baseline, entries) {
+  const pending = new Map()
+  for (const { group, file, entry } of entries) {
+    if (group !== 'pendingReplacement') continue
+    const key = tripleKey(file, entry.rule, entry.value)
+    pending.set(key, (pending.get(key) ?? 0) + entry.count)
+  }
+  const violations = []
+  for (const [key, count] of pending) {
+    const [file, rule, value] = JSON.parse(key)
+    const frozen = baseline.files[file]?.[rule]?.[value] ?? 0
+    if (count > frozen) {
+      violations.push({
+        file,
+        line: 1,
+        column: 1,
+        rule: 'pending-baseline',
+        value: `[${rule}] ${value} 登记 ${count} 处，超出存量基线 ${frozen} 处；新违例应直接修复，基线只减不增（docs/design-system.md §9.4）`,
+      })
+    }
+  }
+  for (const [file, rules] of Object.entries(baseline.files)) {
+    for (const [rule, values] of Object.entries(rules)) {
+      for (const [value, frozen] of Object.entries(values)) {
+        const count = pending.get(tripleKey(file, rule, value)) ?? 0
+        if (frozen > count) {
+          violations.push({
+            file,
+            line: 1,
+            column: 1,
+            rule: 'pending-stale',
+            value: `[${rule}] ${value} 基线 ${frozen} 处，待替换登记只有 ${count} 处，${PRUNE_HINT} 收紧基线`,
+          })
+        }
+      }
+    }
+  }
+  return violations
+}
+
+function scannedFiles(root) {
+  const files = []
+  for (const parent of ['apps', 'plugins']) {
+    const dir = join(root, parent)
+    if (!existsSync(dir)) continue
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      // 插件页面属于模板 UI，路由目录与 src 一起受同一套规范约束。
+      for (const sub of parent === 'apps' ? ['src'] : ['src', 'routes']) {
+        files.push(...sourceFiles(join(dir, entry.name, sub)))
+      }
+    }
+  }
+  files.push(...sourceFiles(join(root, 'packages/ui/src/project')))
+  return files
 }
 
 function projectDirectoryViolations(root) {
-  if (existsSync(join(root, '.template-base.json'))) return []
+  if (isDerived(root)) return []
   const dir = 'packages/ui/src/project'
   const expected = { '.gitkeep': '', 'index.ts': PROJECT_INDEX }
   const path = join(root, dir)
@@ -219,37 +320,62 @@ function projectDirectoryViolations(root) {
   }))
 }
 
-export function checkUi(root = ROOT) {
-  const allowances = [
-    ...readAllowList(root, 'check-ui.allow.json'),
-    ...readAllowList(root, 'check-ui.allow.local.json', true),
-  ]
-  const apps = join(root, 'apps')
-  const files = existsSync(apps)
-    ? readdirSync(apps, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .flatMap((entry) => sourceFiles(join(apps, entry.name, 'src')))
-    : []
-  files.push(...sourceFiles(join(root, 'packages/ui/src/project')))
+function evaluate(root) {
+  const derived = isDerived(root)
+  const template = readAllowList(root, TEMPLATE_LIST)
+  const local = readAllowList(root, LOCAL_LIST, true)
+  const allowances = [...template.entries, ...local.entries]
+  const files = scannedFiles(root)
   const findings = scanSources(
     Object.fromEntries(files.map((file) => [file, readFileSync(file, 'utf8')])),
   ).map((finding) => ({ ...finding, file: relative(root, finding.file).split(sep).join('/') }))
-  const violations = findings.filter((finding) => {
+  const unmatched = findings.filter((finding) => {
     const allowance = allowances.find(
-      (entry) =>
-        entry.file === finding.file &&
+      ({ file, entry, remaining }) =>
+        file === finding.file &&
         entry.rule === finding.rule &&
         (entry.value === undefined || entry.value === finding.value) &&
-        entry.remaining > 0,
+        remaining > 0,
     )
     if (!allowance) return true
     allowance.remaining--
     return false
   })
+  return { derived, template, local, allowances, files, findings, unmatched }
+}
+
+function staleMessage(root, { list, file, entry, remaining }) {
+  const prefix = `${list} 登记的 [${entry.rule}] ${entry.value}`
+  return existsSync(join(root, file))
+    ? `${prefix} 已替换 ${remaining} 处（登记 ${entry.count} 处），${PRUNE_HINT}`
+    : `${prefix} 指向的文件不存在，${PRUNE_HINT}`
+}
+
+export function checkUi(root = ROOT) {
+  const state = evaluate(root)
+  const { derived, allowances } = state
+  const violations = []
+  const warnings = []
+  for (const allowance of allowances) {
+    if (allowance.group !== 'pendingReplacement' || allowance.remaining === 0) continue
+    const finding = {
+      file: allowance.file,
+      line: 1,
+      column: 1,
+      rule: 'pending-stale',
+      value: staleMessage(root, allowance),
+    }
+    // 衍生项目可能改过模板页面，模板清单的失效登记只提示，项目清单照常报错。
+    if (derived && allowance.list === TEMPLATE_LIST) warnings.push(finding)
+    else violations.push(finding)
+  }
+  if (!derived) violations.push(...baselineViolations(readBaseline(root), allowances))
   return {
-    files: files.length,
-    findings,
+    files: state.files.length,
+    findings: state.findings,
+    warnings,
     violations: [
+      ...state.unmatched,
       ...violations,
       ...componentLockViolations(root),
       ...projectDirectoryViolations(root),
@@ -257,21 +383,232 @@ export function checkUi(root = ROOT) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const uiPackage = JSON.parse(readFileSync(join(ROOT, 'packages/ui/package.json'), 'utf8')).name
-  const result = checkUi()
-  if (result.violations.length > 0) {
-    console.error(`UI 规范检查失败（${result.violations.length} 处）：`)
-    for (const { file, line, column, rule, value } of result.violations) {
-      const message = RULES[rule]?.replace('共享组件包', uiPackage)
-      console.error(
-        `  - ${file}:${line}:${column} [${rule}] ${value}${message ? `：${message}` : ''}`,
-      )
+function prunedGroup(group, allowances, list) {
+  const kept = {}
+  for (const [file, entries] of Object.entries(group ?? {})) {
+    const next = entries.flatMap((entry) => {
+      const allowance = allowances.find((item) => item.list === list && item.entry === entry)
+      const used = entry.count - allowance.remaining
+      return used > 0 ? [{ ...entry, count: used }] : []
+    })
+    if (next.length > 0) kept[file] = next
+  }
+  return sortedFiles(kept)
+}
+
+// 待替换登记按实际匹配数计，失效部分不计入。
+function usedPending(allowances) {
+  return allowances
+    .filter(({ group }) => group === 'pendingReplacement')
+    .map(({ group, file, entry, remaining }) => ({
+      group,
+      file,
+      entry: { rule: entry.rule, value: entry.value, count: entry.count - remaining },
+    }))
+    .filter(({ entry }) => entry.count > 0)
+}
+
+function baselineOf(allowances) {
+  const files = {}
+  for (const { group, file, entry } of allowances) {
+    if (group !== 'pendingReplacement') continue
+    files[file] ??= {}
+    files[file][entry.rule] ??= {}
+    files[file][entry.rule][entry.value] = (files[file][entry.rule][entry.value] ?? 0) + entry.count
+  }
+  return files
+}
+
+/**
+ * 按实际匹配数收紧待替换登记。模板仓库同时收紧模板清单、项目清单与基线；
+ * 衍生项目只改项目自有清单（模板清单随同步更新）。
+ */
+export function prunePending(root = ROOT) {
+  const state = evaluate(root)
+  const lists = [[LOCAL_LIST, state.local.config]]
+  if (!state.derived) lists.unshift([TEMPLATE_LIST, state.template.config])
+  const changed = []
+  for (const [name, config] of lists) {
+    if (!config) continue
+    const next = {
+      ...config,
+      pendingReplacement: prunedGroup(config.pendingReplacement, state.allowances, name),
     }
-    process.exitCode = 1
-  } else {
-    console.log(
-      `UI 规范检查通过：${result.files} 个文件，已登记 ${result.findings.length} 处例外/待替换`,
+    if (JSON.stringify(next) !== JSON.stringify(config)) {
+      writeJson(root, name, next)
+      changed.push(name)
+    }
+  }
+  if (!state.derived) {
+    const baseline = readBaseline(root)
+    const pending = baselineOf(usedPending(state.allowances))
+    const files = {}
+    for (const [file, rules] of Object.entries(baseline.files)) {
+      for (const [rule, values] of Object.entries(rules)) {
+        for (const [value, frozen] of Object.entries(values)) {
+          const count = Math.min(frozen, pending[file]?.[rule]?.[value] ?? 0)
+          if (count === 0) continue
+          files[file] ??= {}
+          files[file][rule] ??= {}
+          files[file][rule][value] = count
+        }
+      }
+    }
+    const next = { ...baseline, files: sortedFiles(files) }
+    if (JSON.stringify(next) !== JSON.stringify(baseline)) {
+      writeJson(root, BASELINE, next)
+      changed.push(BASELINE)
+    }
+  }
+  return changed
+}
+
+function counted(findings) {
+  const groups = new Map()
+  for (const { file, rule, value } of findings) {
+    const key = tripleKey(file, rule, value)
+    groups.set(key, (groups.get(key) ?? 0) + 1)
+  }
+  return [...groups].map(([key, count]) => {
+    const [file, rule, value] = JSON.parse(key)
+    return { file, rule, value, count }
+  })
+}
+
+function addPending(config, items, reason) {
+  config.pendingReplacement ??= {}
+  for (const { file, rule, value, count } of items) {
+    config.pendingReplacement[file] ??= []
+    const entries = config.pendingReplacement[file]
+    const existing = entries.find((entry) => entry.rule === rule && entry.value === value)
+    if (existing) existing.count += count
+    else entries.push({ rule, value, count, reason: reason(rule) })
+  }
+  config.pendingReplacement = sortedFiles(config.pendingReplacement)
+}
+
+function assertRules(rules) {
+  if (rules.length === 0) throw new Error('请至少指定一条规则')
+  for (const rule of rules) {
+    if (!Object.hasOwn(RULES, rule)) {
+      throw new Error(`未知规则 ${rule}，可用规则：${Object.keys(RULES).join('、')}`)
+    }
+  }
+}
+
+/**
+ * 模板仓库：把指定规则当前的全部存量（正式例外除外）冻结为基线，并补齐模板清单的待替换登记。
+ * 放宽基线须同时修改 check-ui.test.mjs 中的总数常量，并经使用者同意。
+ */
+export function snapshotBaseline(rules, root = ROOT) {
+  assertRules(rules)
+  if (isDerived(root)) {
+    throw new Error('--snapshot-baseline 只在模板仓库中使用；衍生项目请使用 --write-pending')
+  }
+  const state = evaluate(root)
+  const selected = new Set(rules)
+  const missing = counted(state.unmatched.filter(({ rule }) => selected.has(rule)))
+  const covered = [
+    ...usedPending(state.allowances).filter(({ entry }) => selected.has(entry.rule)),
+    ...missing.map(({ file, rule, value, count }) => ({
+      group: 'pendingReplacement',
+      file,
+      entry: { rule, value, count },
+    })),
+  ]
+  const config = state.template.config
+  addPending(
+    config,
+    missing,
+    (rule) => `规则 ${rule} 冻结基线时的存量，待替换（--snapshot-baseline 登记）。`,
+  )
+  writeJson(root, TEMPLATE_LIST, config)
+  const baseline = readBaseline(root)
+  const files = structuredClone(baseline.files)
+  for (const rulesOfFile of Object.values(files)) for (const rule of rules) delete rulesOfFile[rule]
+  for (const [file, rulesOfFile] of Object.entries(baselineOf(covered))) {
+    files[file] = { ...files[file], ...rulesOfFile }
+  }
+  for (const [file, rulesOfFile] of Object.entries(files)) {
+    if (Object.keys(rulesOfFile).length === 0) delete files[file]
+  }
+  writeJson(root, BASELINE, {
+    description:
+      baseline.description ??
+      '待替换存量基线：按文件 → 规则 → 原值 → 数量冻结新规则引入时的存量。模板仓库中 check-ui.allow.json 的 pendingReplacement 不得超出本基线；只减不增，放宽须使用者同意（docs/design-system.md §9.4）。',
+    files: sortedFiles(files),
+  })
+  return missing.reduce((total, { count }) => total + count, 0)
+}
+
+/** 衍生项目：把指定规则当前未登记的违例写入项目自有清单。 */
+export function writePending(rules, root = ROOT) {
+  assertRules(rules)
+  if (!isDerived(root)) {
+    throw new Error(
+      '--write-pending 只在衍生项目（存在 .template-base.json）中使用；模板仓库的存量须经 --snapshot-baseline 登记基线（docs/design-system.md §9.4）',
     )
+  }
+  const state = evaluate(root)
+  const selected = new Set(rules)
+  const missing = counted(state.unmatched.filter(({ rule }) => selected.has(rule)))
+  const { version } = JSON.parse(readFileSync(join(root, '.template-base.json'), 'utf8'))
+  const config = state.local.config ?? { exceptions: {}, pendingReplacement: {} }
+  addPending(
+    config,
+    missing,
+    () => `模板${typeof version === 'string' ? ` ${version}` : ''} 新规则的存量，同步时登记。`,
+  )
+  writeJson(root, LOCAL_LIST, config)
+  return missing.reduce((total, { count }) => total + count, 0)
+}
+
+function rulesAfter(args, flag) {
+  const index = args.indexOf(flag)
+  return args.slice(index + 1).filter((arg) => !arg.startsWith('--'))
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const args = process.argv.slice(2)
+  try {
+    if (args.includes('--prune-pending')) {
+      const changed = prunePending()
+      console.log(
+        changed.length ? `已收紧：${changed.join('、')}` : '待替换登记已与实际一致，无需收紧',
+      )
+    } else if (args.includes('--snapshot-baseline')) {
+      const added = snapshotBaseline(rulesAfter(args, '--snapshot-baseline'))
+      console.log(
+        `已写入 ${BASELINE}，新登记待替换 ${added} 处；请同步更新 check-ui.test.mjs 的基线总数常量`,
+      )
+    } else if (args.includes('--write-pending')) {
+      const added = writePending(rulesAfter(args, '--write-pending'))
+      console.log(`已写入 scripts/${LOCAL_LIST}，新登记待替换 ${added} 处`)
+    } else {
+      const uiPackage = JSON.parse(
+        readFileSync(join(ROOT, 'packages/ui/package.json'), 'utf8'),
+      ).name
+      const result = checkUi()
+      const print = (log, { file, line, column, rule, value }) => {
+        const message = RULES[rule]?.replace('共享组件包', uiPackage)
+        log(`  - ${file}:${line}:${column} [${rule}] ${value}${message ? `：${message}` : ''}`)
+      }
+      if (result.warnings.length > 0) {
+        console.warn(`模板清单中有 ${result.warnings.length} 条登记在本项目已失效（仅提示）：`)
+        for (const warning of result.warnings) print(console.warn, warning)
+      }
+      if (result.violations.length > 0) {
+        console.error(`UI 规范检查失败（${result.violations.length} 处）：`)
+        for (const violation of result.violations) print(console.error, violation)
+        process.exitCode = 1
+      } else {
+        console.log(
+          `UI 规范检查通过：${result.files} 个文件，已登记 ${result.findings.length} 处例外/待替换`,
+        )
+      }
+    }
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
   }
 }

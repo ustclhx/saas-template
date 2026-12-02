@@ -1,5 +1,5 @@
 {
-  "description": "exceptions 为正式逐文件/规则例外。pendingReplacement 为第 5 组待替换项，按规则、原值和数量限制，不豁免该文件新增违例。项目自有登记使用同结构的 check-ui.allow.local.json。",
+  "description": "exceptions 为正式逐文件/规则例外。pendingReplacement 为待替换存量，按规则、原值和数量限制，不豁免该文件新增违例；模板仓库中不得超出 check-ui.pending-baseline.json，替换后运行 --prune-pending 收紧（docs/design-system.md §9.4）。项目自有登记使用同结构的 check-ui.allow.local.json。",
   "exceptions": {
     "apps/web/src/routes/(auth)/login.tsx": [
       {
@@ -25,26 +25,6 @@
     ]
   },
   "pendingReplacement": {
-    "apps/web/src/features/ai-media/tasks-page.tsx": [
-      {
-        "rule": "arbitrary-class",
-        "value": "grid-cols-[auto_1fr]",
-        "count": 1,
-        "reason": "存量任意值工具类，待第 5 组改用设计 token 工具类或共享组件（基线第 291 行）。"
-      },
-      {
-        "rule": "arbitrary-class",
-        "value": "max-h-[32rem]",
-        "count": 1,
-        "reason": "存量任意值工具类，待第 5 组改用设计 token 工具类或共享组件（基线第 406 行）。"
-      },
-      {
-        "rule": "arbitrary-class",
-        "value": "max-h-[32rem]",
-        "count": 1,
-        "reason": "存量任意值工具类，待第 5 组改用设计 token 工具类或共享组件（基线第 415 行）。"
-      }
-    ],
     "apps/web/src/features/auth/auth-layout.tsx": [
       {
         "rule": "arbitrary-class",
@@ -67,6 +47,28 @@
         "value": "md:grid-cols-[14rem_1fr]",
         "count": 1,
         "reason": "存量任意值工具类，待第 5 组改用设计 token 工具类或共享组件（基线第 25 行）。"
+      }
+    ],
+    "plugins/media/src/web/ai-media/tasks-page.tsx": [
+      {
+        "rule": "arbitrary-class",
+        "value": "grid-cols-[auto_1fr]",
+        "count": 1,
+        "reason": "插件页面纳入扫描时的存量任意值工具类（由 apps/web/src/features/ai-media/tasks-page.tsx 移入插件），待改用设计 token 工具类。"
+      },
+      {
+        "rule": "arbitrary-class",
+        "value": "max-h-[32rem]",
+        "count": 2,
+        "reason": "插件页面纳入扫描时的存量任意值工具类（由 apps/web/src/features/ai-media/tasks-page.tsx 移入插件），待改用设计 token 工具类。"
+      }
+    ],
+    "plugins/studio/src/web/admin-studio-skeleton.tsx": [
+      {
+        "rule": "arbitrary-class",
+        "value": "grid-cols-[auto_1fr]",
+        "count": 1,
+        "reason": "插件页面纳入扫描时的存量任意值工具类，待改用设计 token 工具类。"
       }
     ]
   }
