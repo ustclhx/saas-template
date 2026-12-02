@@ -33,8 +33,10 @@ function accountOf(attributes) {
 }
 
 /** security -i 的命令行按空白与双引号分词；拒绝无法安全引用的值，而不是尝试转义。 */
+const canQuote = (value) => !/["\\\n\r]/.test(value)
+
 function quote(value) {
-  if (/["\\\n\r]/.test(value))
+  if (!canQuote(value))
     throw new KeychainError('unquotable', '值含引号、反斜杠或换行，不能经 security -i 写入')
   return `"${value}"`
 }
@@ -102,29 +104,54 @@ export function createKeychain({
     return { ok: true, value: remember(value), source: 'keychain' }
   }
 
-  /** 写入（或更新）account 为 growth 的条目，并读回核对。失败抛 KeychainError。 */
-  async function write(service, value) {
-    remember(value)
-    if (!available) throw new KeychainError('unavailable', '钥匙串只在 macOS 上可用，无法写入')
+  /**
+   * 写入前的预检（不写任何东西）：平台可用、没有同名多条、已有条目由本命令写入（account 为 growth）、
+   * 值能经 security -i 安全引用。签发令牌前先调用它，避免签发之后才发现写不进去。
+   * @returns {Promise<{ ok: true } | { ok: false, code: string, message: string }>}
+   */
+  async function checkWritable(service, value) {
+    if (!available)
+      return { ok: false, code: 'unavailable', message: '钥匙串只在 macOS 上可用，无法写入' }
+    if (value !== undefined && !canQuote(value))
+      return {
+        ok: false,
+        code: 'unquotable',
+        message: `要写入 ${service} 的值含引号、反斜杠或换行`,
+      }
     const copies = await count(service)
     if (copies !== undefined && copies > 1)
-      throw new KeychainError(
-        'duplicate',
-        `钥匙串中有 ${copies} 个名为 ${service} 的条目，请先删除多余的一条`,
-      )
-    if (copies === 1) {
+      return {
+        ok: false,
+        code: 'duplicate',
+        message: `钥匙串中有 ${copies} 个名为 ${service} 的条目，请先删除多余的一条`,
+      }
+    if (copies !== 0) {
       const existing = await run('security', ['find-generic-password', '-s', service])
-      const account = accountOf(existing.stdout)
-      if (existing.code === 0 && account !== KEYCHAIN_ACCOUNT)
-        throw new KeychainError(
-          'foreign',
-          `钥匙串条目 ${service} 不是本命令写入的（account 不是 ${KEYCHAIN_ACCOUNT}），请先删除或改名`,
-        )
+      if (existing.code === 0 && accountOf(existing.stdout) !== KEYCHAIN_ACCOUNT)
+        return {
+          ok: false,
+          code: 'foreign',
+          message: `钥匙串条目 ${service} 不是本命令写入的（account 不是 ${KEYCHAIN_ACCOUNT}），请先删除或改名`,
+        }
     }
+    return { ok: true }
+  }
+
+  /**
+   * 写入（或更新）account 为 growth 的条目，并读回核对。失败抛 KeychainError；
+   * error.changed 为 true 表示条目可能已经被改动（写入命令已执行），调用方需要恢复原值。
+   */
+  async function write(service, value) {
+    remember(value)
+    const check = await checkWritable(service, value)
+    if (!check.ok) throw new KeychainError(check.code, check.message)
     const command = `add-generic-password -U -a ${KEYCHAIN_ACCOUNT} -s ${quote(service)} -w ${quote(value)}\n`
     const result = await run('security', ['-i'], { input: command })
-    if (result.code !== 0) throw new KeychainError('write-failed', `写入钥匙串条目 ${service} 失败`)
     dumpPromise = undefined
+    if (result.code !== 0)
+      throw Object.assign(new KeychainError('write-failed', `写入钥匙串条目 ${service} 失败`), {
+        changed: true,
+      })
     const back = await run('security', [
       'find-generic-password',
       '-a',
@@ -134,8 +161,27 @@ export function createKeychain({
       '-w',
     ])
     if (back.code !== 0 || sha256(back.stdout.replace(/\n$/, '')) !== sha256(value))
-      throw new KeychainError('verify-failed', `钥匙串条目 ${service} 写入后读回不一致`)
+      throw Object.assign(
+        new KeychainError('verify-failed', `钥匙串条目 ${service} 写入后读回不一致`),
+        { changed: true },
+      )
   }
 
-  return { read, write }
+  /** 删除本命令写入的条目（account 为 growth）；不存在视为成功。参数不含密钥。 */
+  async function remove(service) {
+    if (!available) throw new KeychainError('unavailable', '钥匙串只在 macOS 上可用')
+    const result = await run('security', [
+      'delete-generic-password',
+      '-a',
+      KEYCHAIN_ACCOUNT,
+      '-s',
+      service,
+    ])
+    dumpPromise = undefined
+    // 44：条目不存在
+    if (result.code !== 0 && result.code !== 44)
+      throw new KeychainError('remove-failed', `删除钥匙串条目 ${service} 失败`)
+  }
+
+  return { read, write, remove, checkWritable }
 }

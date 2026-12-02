@@ -5,7 +5,7 @@ import { STATUS, STATUS_LABELS } from './steps.mjs'
 /**
  * add-growth-autoprovision 决策 10：标识清单。只含标识（端点、钥匙串条目名、site id、资源名、令牌前缀），
  * 不含密钥与个人信息。每次运行写到已忽略的 --manifest-dir；--apply 时另外更新仓库中的
- * 数据源文档 docs/growth-sources.md（随 PR 提交，增长官按它取数）。
+ * 数据源文档 docs/growth-sources.md（随 PR 提交，增长官按它取数）。仓库是公开的，文档中不写令牌前缀与到期日。
  */
 
 export const SOURCES_DOC = 'docs/growth-sources.md'
@@ -59,6 +59,7 @@ function cell(value) {
   if (typeof value === 'object')
     return (
       Object.entries(value)
+        .filter(([, item]) => item !== undefined && item !== null && item !== '')
         .map(([key, item]) => `\`${key}\` → \`${item}\``)
         .join('<br>') || '—'
     )
@@ -151,6 +152,24 @@ export function readSourcesDoc(text) {
 
 const withoutTime = ({ generatedAt, ...rest }) => JSON.stringify(rest)
 
+/** 只留在本机清单中、不进入公开仓库的字段（令牌前缀与到期日）。 */
+const PRIVATE_FIELDS = { adminMcp: ['tokenPrefix', 'expiresAt'] }
+
+/**
+ * 公开仓库中的数据源文档只含端点、钥匙串条目名、site id 与资源名。
+ * 步骤只记状态码，不带摘要（摘要可能含令牌前缀等本机信息）。
+ */
+export function publicManifest(manifest) {
+  const environments = structuredClone(manifest.environments ?? {})
+  for (const env of Object.values(environments))
+    for (const [source, fields] of Object.entries(PRIVATE_FIELDS))
+      if (env?.[source]) for (const field of fields) delete env[source][field]
+  const steps = Object.fromEntries(
+    Object.entries(manifest.steps ?? {}).map(([id, status]) => [id, String(status).split(': ')[0]]),
+  )
+  return { ...manifest, environments, steps }
+}
+
 /**
  * 写清单。leak 检查在任何写入之前进行。
  * @returns {{ files: string[], docUpdated: boolean }}
@@ -172,14 +191,15 @@ export function writeManifest(manifest, { root, manifestDir, apply, redact }) {
     try {
       previous = readSourcesDoc(readFileSync(docPath, 'utf8'))
     } catch {}
+    const current = publicManifest(manifest)
     // 只运行了部分步骤或部分环境时，保留文档中其他数据源的标识
     const next = previous
-      ? {
-          ...manifest,
-          environments: merge(structuredClone(previous.environments ?? {}), manifest.environments),
-          steps: { ...previous.steps, ...manifest.steps },
-        }
-      : manifest
+      ? publicManifest({
+          ...current,
+          environments: merge(structuredClone(previous.environments ?? {}), current.environments),
+          steps: { ...previous.steps, ...current.steps },
+        })
+      : current
     // 只有标识变化时才改写，避免每次运行仅因时间戳不同产生提交
     if (!previous || withoutTime(previous) !== withoutTime(next)) {
       mkdirSync(dirname(docPath), { recursive: true })

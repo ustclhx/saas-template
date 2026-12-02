@@ -13,7 +13,8 @@ import { notApplicable, STATUS } from '../lib/steps.mjs'
  *
  * 计划模式只读：核对管理员、按钥匙串中现有令牌的哈希查询状态、对 MCP 端点调用 ping。
  * --apply：签发（事务 + 审计）→ 新令牌 ping → 写钥匙串并读回 → 吊销旧的 growth-bot 令牌（事务 + 审计）。
- * ping 或钥匙串失败时立即吊销刚签发的新令牌，旧令牌与钥匙串保持原样。
+ * ping 或钥匙串失败时立即吊销刚签发的新令牌；钥匙串若已被改动则写回原值，旧令牌保持有效。
+ * 签发前先预检钥匙串条目可写、production 与 staging 不指向同一个数据库，避免在目标库签发之后才发现问题。
  */
 
 export const TOKEN_NAME = 'growth-bot'
@@ -121,7 +122,11 @@ async function insertAudit(sql, { adminId, action, tokenId, meta }) {
 }
 
 /** 单事务：锁定并复核管理员 → 插入令牌 → 写审计（meta 不含令牌值与哈希）。 */
-export async function issueToken(sql, { adminId, days, now }) {
+export async function issueToken(sql, { adminId, days, now, maxTokenDays }) {
+  // 与后台一致：1..min(365, maxTokenDays) 天，不只依赖入口的参数校验
+  const max = Math.min(365, maxTokenDays ?? 365)
+  if (!Number.isInteger(days) || days < 1 || days > max)
+    throw new Error(`令牌有效期必须是 1 到 ${max} 天的整数`)
   const token = generateAdminToken()
   const tokenHash = await hashAdminToken(token)
   const expiresAt = new Date(now + days * DAY_MS)
@@ -173,6 +178,37 @@ export async function revokeTokens(sql, { adminId, ids, reason }) {
     }
     return revoked
   })
+}
+
+/**
+ * 吊销钥匙串中残留的、属于其他管理员的旧令牌（它已被本次签发的新令牌替换）。
+ * 审计记在引导管理员名下，meta 说明原因；不写令牌值与哈希。
+ */
+export async function revokeReplacedToken(sql, { adminId, tokenId }) {
+  return sql.begin(async (tx) => {
+    const [row] = await tx`
+      update admin_api_token set revoked_at = now()
+      where id = ${tokenId} and revoked_at is null
+      returning id`
+    if (!row) return false
+    await insertAudit(tx, {
+      adminId,
+      action: 'admin.api_token.revoke',
+      tokenId,
+      meta: { via: 'cli', reason: 'replaced-in-keychain' },
+    })
+    return true
+  })
+}
+
+/** 连接串的「主机:端口/库名」，用于输出和防连错环境；不含用户名和密码。 */
+export function databaseIdentity(url) {
+  try {
+    const parsed = new URL(url)
+    return `${parsed.hostname.toLowerCase()}:${parsed.port || '5432'}${parsed.pathname || '/'}`
+  } catch {
+    return undefined
+  }
 }
 
 function manifestEntry(endpoint, keychain, token) {
@@ -241,6 +277,37 @@ export const adminTokenStep = {
     if (credentials.missing.length > 0)
       return { status: STATUS.blocked, summary: '缺少凭据', missing: credentials.missing }
 
+    // 防连错环境：输出数据库标识；同一次运行中 production 与 staging 指向同一个库时阻塞
+    const identity = databaseIdentity(credentials.databaseUrl)
+    ctx.log(`[${environment}] admin-token 数据库：${identity ?? '无法解析的连接串'}`)
+    for (const other of ctx.environments) {
+      if (other === environment) continue
+      const otherUrl = await ctx.keychain.read(keychainNames(ctx.project, other).database, {
+        envVar: databaseEnvVar(other),
+      })
+      if (otherUrl.ok && identity && databaseIdentity(otherUrl.value) === identity)
+        return {
+          status: STATUS.blocked,
+          summary: `${environment} 与 ${other} 的数据库连接串指向同一个库（${identity}）`,
+          missing: [
+            {
+              item: `${names.database} / ${keychainNames(ctx.project, other).database}`,
+              how: '核对两个环境的直连串，各自指向本环境的数据库',
+            },
+          ],
+        }
+    }
+
+    // 签发前预检钥匙串条目：手工存过的同名条目、重复条目等在这里就阻塞，不等到已经签发令牌之后
+    const writable = await ctx.keychain.checkWritable(names.token)
+    if (!writable.ok)
+      return {
+        status: STATUS.blocked,
+        summary: `钥匙串条目 ${names.token} 不能由本命令写入`,
+        missing: [{ item: names.token, how: writable.message }],
+      }
+
+    const ops = { issueToken, revokeTokens, revokeReplacedToken, ...ctx.tokenOps }
     const now = ctx.now()
     const days = ctx.options.days
     const sql = ctx.connectDatabase(credentials.databaseUrl)
@@ -269,6 +336,14 @@ export const adminTokenStep = {
         select id, prefix from admin_api_token
         where user_id = ${admin.id} and name = ${TOKEN_NAME} and revoked_at is null
         order by created_at`
+      // 钥匙串中的令牌属于其他管理员且仍有效：新令牌写入钥匙串后吊销它
+      const replaced =
+        current &&
+        current.user_id !== admin.id &&
+        !current.revoked_at &&
+        current.expires_at.getTime() > now
+          ? current
+          : undefined
 
       // 判定现有令牌是否可继续使用
       let reason
@@ -316,7 +391,7 @@ export const adminTokenStep = {
         })
         if (!ctx.options.apply)
           return { status: STATUS.planned, summary: '有残留的旧令牌', actions, manifest }
-        await revokeTokens(sql, { adminId: admin.id, ids: stale.map((row) => row.id) })
+        await ops.revokeTokens(sql, { adminId: admin.id, ids: stale.map((row) => row.id) })
         return {
           status: STATUS.done,
           summary: `已吊销 ${stale.length} 个残留的旧令牌`,
@@ -330,51 +405,84 @@ export const adminTokenStep = {
         `用新令牌调用 ${endpoint} 的 ping`,
         `写入钥匙串 ${names.token}`,
         ...active.map((row) => `吊销旧令牌 ${row.prefix}…`),
+        ...(replaced ? [`吊销钥匙串中原有的、属于其他管理员的令牌 ${replaced.prefix}…`] : []),
       ]
       if (!ctx.options.apply) return { status: STATUS.planned, summary: reason, actions }
 
-      const issued = await issueToken(sql, { adminId: admin.id, days, now })
+      const issued = await ops.issueToken(sql, {
+        adminId: admin.id,
+        days,
+        now,
+        maxTokenDays: ctx.targets.adminMcp.maxTokenDays,
+      })
       ctx.redact.add(issued.token)
-      const rollback = async (message) => {
+      const oldPrefix = credentials.existingToken
+        ? adminTokenPrefix(credentials.existingToken)
+        : undefined
+
+      // 回滚：吊销新令牌；钥匙串若已改动，写回原值（原来没有就删除）
+      const rollback = async (message, keychainChanged) => {
+        const notes = [message]
         try {
-          await revokeTokens(sql, { adminId: admin.id, ids: [issued.id], reason: 'rollback' })
+          await ops.revokeTokens(sql, { adminId: admin.id, ids: [issued.id], reason: 'rollback' })
+          notes.push(`已吊销新令牌 ${issued.prefix}…`)
         } catch {
-          return {
-            status: STATUS.failed,
-            summary: `${message}；新令牌 ${issued.prefix}… 回滚吊销也失败，请在后台手工吊销`,
-            actions,
+          notes.push(
+            `新令牌 ${issued.prefix}… 回滚吊销失败，请在后台 /admin/api-tokens 手工吊销该前缀`,
+          )
+        }
+        if (!keychainChanged) notes.push('钥匙串未改动')
+        else {
+          try {
+            if (credentials.existingToken)
+              await ctx.keychain.write(names.token, credentials.existingToken)
+            else await ctx.keychain.remove(names.token)
+            notes.push('钥匙串已恢复原值')
+          } catch {
+            notes.push(
+              oldPrefix
+                ? `钥匙串 ${names.token} 已被改动且无法恢复；原令牌 ${oldPrefix}… 仍然有效，请从后台重新签发或运行 --rotate`
+                : `钥匙串 ${names.token} 已被改动且无法删除，其中是已吊销的令牌，请手工删除该条目`,
+            )
           }
         }
-        return {
-          status: STATUS.failed,
-          summary: `${message}；已吊销新令牌 ${issued.prefix}…，旧令牌与钥匙串未改动`,
-          actions,
-        }
+        if (oldPrefix && !replaced) notes.push(`原令牌 ${oldPrefix}… 保持不变`)
+        return { status: STATUS.failed, summary: notes.join('；'), actions }
       }
       try {
         await pingMcp(ctx.fetch, endpoint, issued.token)
       } catch (error) {
-        return rollback(`新令牌 ping 失败（${error.message}）`)
+        return rollback(`新令牌 ping 失败（${error.message}）`, false)
       }
       try {
         await ctx.keychain.write(names.token, issued.token)
       } catch (error) {
-        return rollback(`写入钥匙串失败（${error.message}）`)
+        return rollback(`写入钥匙串失败（${error.message}）`, error.changed === true)
       }
       const manifest = manifestEntry(endpoint, names.token, issued)
+      const problems2 = []
       try {
-        await revokeTokens(sql, {
+        await ops.revokeTokens(sql, {
           adminId: admin.id,
           ids: active.map((row) => row.id).filter((id) => id !== issued.id),
         })
       } catch {
+        problems2.push('吊销旧令牌失败，再次运行会继续吊销')
+      }
+      if (replaced) {
+        try {
+          await ops.revokeReplacedToken(sql, { adminId: admin.id, tokenId: replaced.id })
+        } catch {
+          problems2.push(`吊销其他管理员的旧令牌失败，请在后台吊销前缀 ${replaced.prefix}…`)
+        }
+      }
+      if (problems2.length > 0)
         return {
           status: STATUS.failed,
-          summary: `新令牌 ${issued.prefix}… 已可用并写入钥匙串，但吊销旧令牌失败；再次运行会继续吊销`,
+          summary: `新令牌 ${issued.prefix}… 已可用并写入钥匙串，但${problems2.join('；')}`,
           actions,
           manifest,
         }
-      }
       return {
         status: STATUS.done,
         summary: `${reason}；已签发 ${issued.prefix}…`,

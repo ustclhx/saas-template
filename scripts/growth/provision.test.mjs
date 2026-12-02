@@ -202,6 +202,17 @@ describe('退出码', () => {
     assert.equal((await runWith([], makeRegistry({ a: 'blocked', b: 'failed' }))).code, 1)
   })
 
+  it('头部输出项目名来源；与仓库名不一致时警告', async () => {
+    const { out } = await runWith([], makeRegistry({ a: 'ok' }), {
+      exec: async () => ({ code: 0, stdout: 'https://github.com/o/other-repo.git', stderr: '' }),
+    })
+    assert.match(out, /项目 demo（来源：GROWTH_PROJECT）/)
+    assert.match(
+      out,
+      /警告：项目名 demo（来自 GROWTH_PROJECT）与 git origin 仓库名 other-repo 不一致/,
+    )
+  })
+
   it('输出中不含步骤读到的密钥', async () => {
     const leaky = {
       id: 'leaky',
@@ -246,6 +257,14 @@ describe('目标推导', () => {
       'ganjiday.com': 'ganjiday.com',
     })
     assert.deepEqual(target.pvuv.sites, { 'arcanumber.com': 'west', 'ganjiday.com': 'east' })
+  })
+
+  it('非本机的 APP_URL 必须是 https', () => {
+    assert.throws(() => environmentTarget('production', { APP_URL: 'http://example.com' }), /https/)
+    assert.equal(
+      environmentTarget('production', { APP_URL: 'http://127.0.0.1:3000' }).appUrl,
+      'http://127.0.0.1:3000',
+    )
   })
 
   it('localhost 不算访问域名；映射格式错误时报错', () => {
@@ -322,6 +341,14 @@ describe('项目名', () => {
       (await resolveProjectName({ root: ROOT, env: {}, run: git('', 2) })).name,
       'saas-template',
     )
+    assert.deepEqual((await resolveProjectName({ root: ROOT, env: {}, run: remote })).warnings, [])
+    const mismatch = await resolveProjectName({
+      root: ROOT,
+      env: { GROWTH_PROJECT: 'xuanxue' },
+      run: remote,
+    })
+    assert.equal(mismatch.source, 'GROWTH_PROJECT')
+    assert.match(mismatch.warnings[0], /与 git origin 仓库名 xuanxue-saas 不一致/)
     await assert.rejects(
       resolveProjectName({ root: ROOT, project: 'a b', env: {}, run: remote }),
       /不允许的字符/,

@@ -33,19 +33,39 @@ let sql
 let manifestDir
 const seeded = []
 
+/**
+ * 假钥匙串。failWrites：'before' 写入前失败（未改动）；'verify' 已写入但读回失败（已改动）；
+ * failRestore：恢复原值（再次写入或删除）也失败；unwritable：预检报「不是本命令写入的条目」。
+ */
 function fakeKeychain(initial = {}) {
   const store = new Map(Object.entries(initial))
   return {
     store,
     failWrites: false,
+    failRestore: false,
+    unwritable: false,
+    writes: 0,
     async read(service) {
       return store.has(service)
         ? { ok: true, value: store.get(service), source: 'keychain' }
         : { ok: false, reason: 'missing', message: `没有 ${service}` }
     },
+    async checkWritable(service) {
+      return this.unwritable
+        ? { ok: false, code: 'foreign', message: `钥匙串条目 ${service} 不是本命令写入的` }
+        : { ok: true }
+    },
     async write(service, value) {
-      if (this.failWrites) throw new Error('模拟写入失败')
+      this.writes += 1
+      if (this.writes > 1 && this.failRestore) throw new Error('模拟恢复失败')
+      if (this.failWrites === 'before' && this.writes === 1) throw new Error('模拟写入失败')
       store.set(service, value)
+      if (this.failWrites === 'verify' && this.writes === 1)
+        throw Object.assign(new Error('模拟读回不一致'), { code: 'verify-failed', changed: true })
+    },
+    async remove(service) {
+      if (this.failRestore) throw new Error('模拟删除失败')
+      store.delete(service)
     },
   }
 }
@@ -81,7 +101,15 @@ async function seedUser(overrides = {}) {
   return { id, email }
 }
 
-function makeCtx({ admin, keychain, mcp, apply = false, rotate = false, now = Date.now }) {
+function makeCtx({
+  admin,
+  keychain,
+  mcp,
+  apply = false,
+  rotate = false,
+  now = Date.now,
+  tokenOps,
+}) {
   keychain.store.set(names.database, appUrl)
   keychain.store.set(names.adminEmail, admin.email)
   return {
@@ -99,6 +127,7 @@ function makeCtx({ admin, keychain, mcp, apply = false, rotate = false, now = Da
     fetch: mcp.fetch,
     now,
     connectDatabase,
+    tokenOps,
   }
 }
 
@@ -146,7 +175,8 @@ describe('admin-token 集成', { skip }, () => {
 
     const plan = await runStep(makeCtx({ admin, keychain, mcp }))
     assert.equal(plan.status, 'planned')
-    assert.equal((await tokensOf(admin.id)).length, 0, '计划模式不写库')
+    assert.equal((await tokensOf(admin.id)).length, 0, '计划模式不写令牌表')
+    assert.equal((await auditsOf(admin.id)).length, 0, '计划模式不写审计')
 
     const done = await runStep(makeCtx({ admin, keychain, mcp, apply: true }))
     assert.equal(done.status, 'done', done.summary)
@@ -228,7 +258,7 @@ describe('admin-token 集成', { skip }, () => {
   it('钥匙串写入失败时回滚新令牌', async () => {
     const admin = await seedUser()
     const keychain = fakeKeychain()
-    keychain.failWrites = true
+    keychain.failWrites = 'before'
     const result = await runStep(makeCtx({ admin, keychain, mcp: fakeMcp(), apply: true }))
     assert.equal(result.status, 'failed')
     assert.match(result.summary, /写入钥匙串失败/)
@@ -265,5 +295,197 @@ describe('admin-token 集成', { skip }, () => {
     })
     assert.equal(code, 2)
     assert.match(err.join('\n'), /不能超过 30/)
+  })
+
+  it('钥匙串已写入但读回失败：吊销新令牌并写回原值', async () => {
+    const admin = await seedUser()
+    const keychain = fakeKeychain()
+    const mcp = fakeMcp()
+    await runStep(makeCtx({ admin, keychain, mcp, apply: true }))
+    const oldToken = keychain.store.get(names.token)
+    keychain.writes = 0
+    keychain.failWrites = 'verify'
+    const result = await runStep(makeCtx({ admin, keychain, mcp, apply: true, rotate: true }))
+    assert.equal(result.status, 'failed')
+    assert.match(result.summary, /钥匙串已恢复原值/)
+    assert.equal(keychain.store.get(names.token), oldToken)
+    const rows = await tokensOf(admin.id)
+    assert.equal(rows[0].revoked_at, null, '旧令牌仍有效')
+    assert.ok(rows[1].revoked_at, '新令牌已吊销')
+  })
+
+  it('读回失败且恢复也失败：摘要说明钥匙串已变并给出原令牌前缀', async () => {
+    const admin = await seedUser()
+    const keychain = fakeKeychain()
+    const mcp = fakeMcp()
+    await runStep(makeCtx({ admin, keychain, mcp, apply: true }))
+    const oldPrefix = keychain.store.get(names.token).slice(0, 12)
+    keychain.writes = 0
+    keychain.failWrites = 'verify'
+    keychain.failRestore = true
+    const result = await runStep(makeCtx({ admin, keychain, mcp, apply: true, rotate: true }))
+    assert.equal(result.status, 'failed')
+    assert.match(result.summary, /已被改动且无法恢复/)
+    assert.ok(result.summary.includes(oldPrefix))
+  })
+
+  it('首次签发时读回失败：删除写入的条目', async () => {
+    const admin = await seedUser()
+    const keychain = fakeKeychain()
+    keychain.failWrites = 'verify'
+    const result = await runStep(makeCtx({ admin, keychain, mcp: fakeMcp(), apply: true }))
+    assert.equal(result.status, 'failed')
+    assert.equal(keychain.store.has(names.token), false)
+  })
+
+  it('钥匙串条目不可写时在签发前阻塞（计划与执行模式都不写库）', async () => {
+    const admin = await seedUser()
+    for (const apply of [false, true]) {
+      const keychain = fakeKeychain()
+      keychain.unwritable = true
+      const result = await runStep(makeCtx({ admin, keychain, mcp: fakeMcp(), apply }))
+      assert.equal(result.status, 'blocked')
+      assert.match(result.missing[0].how, /不是本命令写入的/)
+    }
+    assert.equal((await tokensOf(admin.id)).length, 0)
+    assert.equal((await auditsOf(admin.id)).length, 0)
+  })
+
+  it('钥匙串中的令牌属于其他管理员：签发新令牌后吊销它', async () => {
+    const other = await seedUser()
+    const keychain = fakeKeychain()
+    const mcp = fakeMcp()
+    await runStep(makeCtx({ admin: other, keychain, mcp, apply: true }))
+    const [otherToken] = await tokensOf(other.id)
+
+    const admin = await seedUser()
+    const plan = await runStep(makeCtx({ admin, keychain, mcp }))
+    assert.equal(plan.status, 'planned')
+    assert.ok(plan.actions.some((action) => action.includes(otherToken.prefix)))
+
+    const done = await runStep(makeCtx({ admin, keychain, mcp, apply: true }))
+    assert.equal(done.status, 'done', done.summary)
+    const [after] = await tokensOf(other.id)
+    assert.ok(after.revoked_at, '其他管理员的旧令牌已吊销')
+    const audit = (await auditsOf(admin.id)).find((item) => item.target_id === otherToken.id)
+    assert.deepEqual(audit.meta, { via: 'cli', reason: 'replaced-in-keychain' })
+  })
+
+  it('吊销其他管理员的旧令牌失败时提示去后台吊销该前缀', async () => {
+    const other = await seedUser()
+    const keychain = fakeKeychain()
+    const mcp = fakeMcp()
+    await runStep(makeCtx({ admin: other, keychain, mcp, apply: true }))
+    const [otherToken] = await tokensOf(other.id)
+    const admin = await seedUser()
+    const result = await runStep(
+      makeCtx({
+        admin,
+        keychain,
+        mcp,
+        apply: true,
+        tokenOps: {
+          revokeReplacedToken: async () => {
+            throw new Error('模拟失败')
+          },
+        },
+      }),
+    )
+    assert.equal(result.status, 'failed')
+    assert.ok(result.summary.includes(`请在后台吊销前缀 ${otherToken.prefix}`))
+  })
+
+  it('吊销旧令牌失败：新令牌已可用，报 failed，再次运行补吊销', async () => {
+    const admin = await seedUser()
+    const keychain = fakeKeychain()
+    const mcp = fakeMcp()
+    await runStep(makeCtx({ admin, keychain, mcp, apply: true }))
+    let calls = 0
+    const failing = {
+      revokeTokens: async (...args) => {
+        calls += 1
+        throw new Error(`模拟失败 ${calls} ${args.length}`)
+      },
+    }
+    const result = await runStep(
+      makeCtx({ admin, keychain, mcp, apply: true, rotate: true, tokenOps: failing }),
+    )
+    assert.equal(result.status, 'failed')
+    assert.match(result.summary, /已可用并写入钥匙串/)
+    assert.equal((await tokensOf(admin.id)).filter((row) => !row.revoked_at).length, 2)
+
+    const again = await runStep(makeCtx({ admin, keychain, mcp, apply: true }))
+    assert.equal(again.status, 'done', again.summary)
+    assert.match(again.summary, /残留的旧令牌/)
+    assert.equal((await tokensOf(admin.id)).filter((row) => !row.revoked_at).length, 1)
+  })
+
+  it('回滚时吊销新令牌也失败：提示去后台吊销', async () => {
+    const admin = await seedUser()
+    const mcp = fakeMcp()
+    mcp.mode = 'fail'
+    const result = await runStep(
+      makeCtx({
+        admin,
+        keychain: fakeKeychain(),
+        mcp,
+        apply: true,
+        tokenOps: {
+          revokeTokens: async () => {
+            throw new Error('模拟失败')
+          },
+        },
+      }),
+    )
+    assert.equal(result.status, 'failed')
+    assert.match(result.summary, /回滚吊销失败，请在后台/)
+  })
+
+  it('现有令牌被端点 401 拒绝时轮换', async () => {
+    const admin = await seedUser()
+    const keychain = fakeKeychain()
+    const mcp = fakeMcp()
+    await runStep(makeCtx({ admin, keychain, mcp, apply: true }))
+    const oldToken = keychain.store.get(names.token)
+    // 端点拒绝旧令牌（例如部署环境与数据库不一致），新令牌照常验证
+    const denyOld = async (url, init) =>
+      init.headers.Authorization === `Bearer ${oldToken}`
+        ? new Response('unauthorized', { status: 401 })
+        : mcp.fetch(url, init)
+    const plan = await runStep({ ...makeCtx({ admin, keychain, mcp }), fetch: denyOld })
+    assert.equal(plan.status, 'planned')
+    assert.match(plan.summary, /HTTP 401/)
+    const done = await runStep({
+      ...makeCtx({ admin, keychain, mcp, apply: true }),
+      fetch: denyOld,
+    })
+    assert.equal(done.status, 'done', done.summary)
+    assert.notEqual(keychain.store.get(names.token), oldToken)
+    const rows = await tokensOf(admin.id)
+    assert.ok(rows[0].revoked_at, '旧令牌已吊销')
+  })
+
+  it('封禁的管理员阻塞，不写库', async () => {
+    const admin = await seedUser()
+    await sql`update "user" set banned = true where id = ${admin.id}`
+    const result = await runStep(
+      makeCtx({ admin, keychain: fakeKeychain(), mcp: fakeMcp(), apply: true }),
+    )
+    assert.equal(result.status, 'blocked')
+    assert.match(result.summary, /已被封禁/)
+    assert.equal((await tokensOf(admin.id)).length, 0)
+  })
+
+  it('production 与 staging 指向同一个库时阻塞', async () => {
+    const admin = await seedUser()
+    const keychain = fakeKeychain()
+    const ctx = makeCtx({ admin, keychain, mcp: fakeMcp(), apply: true })
+    keychain.store.set(keychainNames(project, 'staging').database, appUrl)
+    ctx.environments = ['production', 'staging']
+    ctx.targets.environments.staging = { appUrl: 'https://growth-it-staging.example' }
+    const result = await runStep(ctx)
+    assert.equal(result.status, 'blocked')
+    assert.match(result.summary, /指向同一个库/)
+    assert.equal((await tokensOf(admin.id)).length, 0)
   })
 })

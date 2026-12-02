@@ -187,9 +187,10 @@ export async function run(argv, deps = {}) {
 
   let targets
   let project
+  let projectInfo
   try {
-    project = (await resolveProjectName({ root, project: options.project, env, run: deps.exec }))
-      .name
+    projectInfo = await resolveProjectName({ root, project: options.project, env, run: deps.exec })
+    project = projectInfo.name
     targets =
       deps.targets ?? (await loadTargets({ root, appUrl: options.appUrl, appUrlEnv: options.env }))
     options.days = resolveDays(options.days, targets.adminMcp)
@@ -206,8 +207,9 @@ export async function run(argv, deps = {}) {
   const registry = deps.registry ?? REGISTRY
   const selected = selectSteps(registry, { only: options.only, skip: options.skip })
   log(
-    `growth:provision ${options.apply ? '执行模式' : '计划模式（加 --apply 才写入）'}；项目 ${project}；环境 ${options.environments.join('、')}`,
+    `growth:provision ${options.apply ? '执行模式' : '计划模式（加 --apply 才写入）'}；项目 ${project}（来源：${projectInfo.source}）；环境 ${options.environments.join('、')}`,
   )
+  for (const warning of projectInfo.warnings ?? []) log(`警告：${warning}`)
   const ctx = {
     root,
     project,
@@ -222,6 +224,7 @@ export async function run(argv, deps = {}) {
     fetch: deps.fetch ?? fetch,
     now: deps.now ?? Date.now,
     connectDatabase: deps.connectDatabase ?? connectDatabase,
+    tokenOps: deps.tokenOps,
   }
   const results = await runSteps(registry, selected, ctx)
   log('')

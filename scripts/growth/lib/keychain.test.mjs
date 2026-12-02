@@ -32,6 +32,13 @@ function fakeSecurity(items = []) {
         ? { code: 0, stdout: `${item.value}\n`, stderr: '' }
         : { code: 0, stdout: `    "acct"<blob>="${item.account}"\n`, stderr: '' }
     }
+    if (args[0] === 'delete-generic-password') {
+      const service = args[args.indexOf('-s') + 1]
+      const i = store.findIndex((x) => x.service === service && x.account === KEYCHAIN_ACCOUNT)
+      if (i < 0) return { code: 44, stdout: '', stderr: '' }
+      store.splice(i, 1)
+      return { code: 0, stdout: '', stderr: '' }
+    }
     if (args[0] === '-i') {
       const match = /^add-generic-password -U -a (\S+) -s "([^"]+)" -w "([^"]*)"\n$/.exec(input)
       assert.ok(match, 'security -i 输入格式')
@@ -153,5 +160,49 @@ describe('keychain 写入', () => {
       ),
       { code: 'unquotable' },
     )
+  })
+})
+
+describe('keychain 预检与删除', () => {
+  it('checkWritable 不写入任何东西，报出他人条目、重复与无法引用的值', async () => {
+    const fake = fakeSecurity([
+      { account: 'owner', service: 'foreign', value: 'value-1' },
+      { account: 'a', service: 'dup', value: 'value-1' },
+      { account: 'b', service: 'dup', value: 'value-2' },
+      { account: KEYCHAIN_ACCOUNT, service: 'mine', value: 'value-1' },
+    ])
+    const keychain = createKeychain({ run: fake.run, env: {}, platform: 'darwin' })
+    assert.equal((await keychain.checkWritable('foreign')).code, 'foreign')
+    assert.equal((await keychain.checkWritable('dup')).code, 'duplicate')
+    assert.equal((await keychain.checkWritable('mine', 'a"b')).code, 'unquotable')
+    assert.deepEqual(await keychain.checkWritable('mine', SECRET), { ok: true })
+    assert.deepEqual(await keychain.checkWritable('absent'), { ok: true })
+    assert.ok(!fake.calls.some((call) => call.args[0] === '-i'))
+    assert.equal(
+      (await createKeychain({ run: fake.run, platform: 'linux' }).checkWritable('x')).code,
+      'unavailable',
+    )
+  })
+
+  it('写入命令已执行后的失败带 changed 标记，预检失败不带', async () => {
+    const corrupt = fakeSecurity()
+    corrupt.run.corrupt = true
+    await assert.rejects(
+      createKeychain({ run: corrupt.run, env: {}, platform: 'darwin' }).write('s', SECRET),
+      (error) => error.code === 'verify-failed' && error.changed === true,
+    )
+    const foreign = fakeSecurity([{ account: 'owner', service: 's', value: 'value-1' }])
+    await assert.rejects(
+      createKeychain({ run: foreign.run, env: {}, platform: 'darwin' }).write('s', SECRET),
+      (error) => error.code === 'foreign' && error.changed === undefined,
+    )
+  })
+
+  it('remove 只删除本命令写入的条目，不存在视为成功', async () => {
+    const fake = fakeSecurity([{ account: KEYCHAIN_ACCOUNT, service: 's', value: SECRET }])
+    const keychain = createKeychain({ run: fake.run, env: {}, platform: 'darwin' })
+    await keychain.remove('s')
+    await keychain.remove('s')
+    assert.equal(fake.store.length, 0)
   })
 })

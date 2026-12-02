@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 import {
   buildManifest,
   ManifestLeakError,
+  publicManifest,
   readSourcesDoc,
   renderSourcesDoc,
   SOURCES_DOC,
@@ -133,5 +134,41 @@ describe('清单', () => {
     const manifest = build({})
     assert.deepEqual(readSourcesDoc(renderSourcesDoc(manifest)), manifest)
     assert.equal(readSourcesDoc('# no json'), null)
+  })
+
+  it('仓库文档不含令牌前缀、到期日与步骤摘要，本机清单保留', () => {
+    const root = mkdtempSync(join(tmpdir(), 'growth-public-'))
+    try {
+      const manifest = build({
+        production: {
+          adminMcp: {
+            endpoint: 'https://example.com/api/admin/mcp',
+            keychain: 'k',
+            tokenPrefix: 'xat_abcdefgh',
+            expiresAt: '2027-03-01T00:00:00.000Z',
+          },
+        },
+      })
+      assert.equal(publicManifest(manifest).steps.pvuv, 'blocked')
+      writeManifest(manifest, {
+        root,
+        manifestDir: join(root, 'out'),
+        apply: true,
+        redact: createRedactor(),
+      })
+      const text = readFileSync(join(root, SOURCES_DOC), 'utf8')
+      assert.ok(
+        !text.includes('xat_abcdefgh') &&
+          !text.includes('2027-03-01') &&
+          !text.includes('缺少凭据'),
+      )
+      assert.deepEqual(readSourcesDoc(text).environments.production.adminMcp, {
+        endpoint: 'https://example.com/api/admin/mcp',
+        keychain: 'k',
+      })
+      assert.match(readFileSync(join(root, 'out', 'demo.json'), 'utf8'), /xat_abcdefgh/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

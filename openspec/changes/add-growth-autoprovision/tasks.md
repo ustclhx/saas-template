@@ -45,7 +45,7 @@
 
 ## 5. 文档、生成器与升级说明（W5，依赖 1.1；命令行为以 design 为准）
 
-- [ ] 5.1 新建 `docs/runbooks/growth-provision.md`：用途、建站流程中的位置、凭据与钥匙串条目一览（design 决策 11，附出处和核对日期）、每一步的手工兜底、轮换与吊销方法、清单格式。更新 `docs/analytics.md` §4「新站开通」改为命令，新增 pvuv 小节；`docs/admin-mcp.md` 增加「命令行签发与轮换」；`docs/third-party.md` 增加 pvuv、Google Site Verification / Search Console、Bing Webmaster 的登记行，并更新 Plausible 行；`docs/07-infrastructure.md` 写明与 `deploy:resources` 的先后关系。验证：`pnpm check`（含第三方登记检查与 `agent-skills` 测试）通过。〔本地〕
+- [ ] 5.1 新建 `docs/runbooks/growth-provision.md`：用途、建站流程中的位置、凭据与钥匙串条目一览（design 决策 11，附出处和核对日期）、每一步的手工兜底、轮换与吊销方法、清单格式。更新 `docs/analytics.md` §4「新站开通」改为命令，新增 pvuv 小节；`docs/admin-mcp.md` 增加「命令行签发与轮换」；`docs/third-party.md` 增加 pvuv、Google Site Verification / Search Console、Bing Webmaster 的登记行，并更新 Plausible 行；`docs/07-infrastructure.md` 写明与 `deploy:resources` 的先后关系；runbook 写明同一项目、同一环境不要并发运行（两次运行可能互相吊销令牌）。验证：`pnpm check`（含第三方登记检查与 `agent-skills` 测试）通过。〔本地〕
 - [ ] 5.2 `scripts/create-project.mjs`：`PROJECT_SETUP.md` 的 GSC / Bing 段落改为「首次部署后运行 `pnpm growth:provision`（先计划）」，列出所需凭据和条目名，保留手工兜底和 sitemap 地址；`docs/create-project.md` 同步修改；生成器不把模板自己的 `docs/growth-sources.md` 带进新项目（design 决策 10）。验证：`pnpm test:create-project` 的清单快照更新后通过。〔本地〕
 - [ ] 5.3 在本 change 目录下起草升级说明 `upgrade-notes-draft.md`（`docs/upgrades/_template.md` 格式，`breaking: false`），内容见 design 决策 12，其中写明「已有自有 pvuv 实现的项目先删除，再启用模板变量」。验证：内容覆盖 design 决策 12 的全部要点。〔本地〕
 

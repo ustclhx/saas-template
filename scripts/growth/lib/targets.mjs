@@ -36,10 +36,11 @@ const PROJECT_NAME = /^[a-z0-9][a-z0-9._-]*$/
  * 取仓库名而不是包名：衍生项目的包名可能是简称（xuanxue），而增长官与主人按仓库名（xuanxue-saas）存取条目。
  */
 export async function resolveProjectName({ root, project, env = process.env, run = runCommand }) {
+  const origin = await gitOriginName(root, run)
   const candidates = [
     ['--project', project],
     ['GROWTH_PROJECT', env.GROWTH_PROJECT],
-    ['git origin', await gitOriginName(root, run)],
+    ['git origin', origin],
     ['package.json', readPackageName(root)],
   ]
   for (const [source, value] of candidates) {
@@ -47,7 +48,18 @@ export async function resolveProjectName({ root, project, env = process.env, run
     const name = String(value).toLowerCase()
     if (!PROJECT_NAME.test(name))
       throw new TargetConfigError(`项目名 ${value}（${source}）含不允许的字符`)
-    return { name, source }
+    const warnings = []
+    // 显式指定的项目名与当前仓库不一致，往往意味着在错误的仓库里运行、会写到别的项目的钥匙串条目
+    if (
+      origin &&
+      name !== origin.toLowerCase() &&
+      source !== 'git origin' &&
+      source !== 'package.json'
+    )
+      warnings.push(
+        `项目名 ${name}（来自 ${source}）与 git origin 仓库名 ${origin.toLowerCase()} 不一致，请确认没有连错项目`,
+      )
+    return { name, source, warnings }
   }
   throw new TargetConfigError('无法确定项目名：请传 --project')
 }
@@ -79,6 +91,18 @@ function readTemplateVersion(root) {
 /** 单个环境的目标：站点地址、生产访问域名、Plausible 与 pvuv 映射。 */
 export function environmentTarget(name, vars = {}, { appUrl } = {}) {
   const url = appUrl || vars.APP_URL || ''
+  if (url) {
+    let parsed
+    try {
+      parsed = new URL(url)
+    } catch {
+      throw new TargetConfigError(`env.${name} APP_URL 不是有效的地址`)
+    }
+    // 令牌会发往这个地址：除本机地址外一律要求 https
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
+    if (parsed.protocol !== 'https:' && !local)
+      throw new TargetConfigError(`env.${name} APP_URL 必须是 https 地址`)
+  }
   const plausible = parsePlausibleSites(vars.PLAUSIBLE_SITES)
   if (plausible.error) throw new TargetConfigError(`env.${name} PLAUSIBLE_SITES ${plausible.error}`)
   const pvuv = parsePlausibleSites(vars.PVUV_SITES)
@@ -110,9 +134,9 @@ async function loadAnalyticsDictionary(root) {
 async function loadAdminMcp(root, templateConfig) {
   const raw = templateConfig.plugins?.['admin-mcp']
   if (raw === undefined) return { enabled: false }
-  const configPath = join(root, 'plugins/admin-mcp/src/config.ts')
-  if (!existsSync(configPath)) return { enabled: false }
-  const { adminMcpConfigSchema } = await import(pathToFileURL(configPath).href)
+  if (!existsSync(join(root, 'plugins/admin-mcp/src/config.ts'))) return { enabled: false }
+  // 字面量路径，check-deps 才能看到这个导入（已在 pluginScriptImports 登记）
+  const { adminMcpConfigSchema } = await import('../../../plugins/admin-mcp/src/config.ts')
   return { enabled: true, maxTokenDays: adminMcpConfigSchema.parse(raw ?? {}).maxTokenDays }
 }
 

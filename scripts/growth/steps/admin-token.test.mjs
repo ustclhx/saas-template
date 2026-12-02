@@ -11,6 +11,8 @@ import { createRedactor } from '../lib/redact.mjs'
 import {
   adminProblems,
   adminTokenStep,
+  databaseIdentity,
+  issueToken,
   keychainNames,
   McpPingError,
   pingMcp,
@@ -115,7 +117,63 @@ describe('adminTokenStep 不触达数据库的分支', () => {
     connectDatabase: () => {
       throw new Error('不应连接数据库')
     },
+    log: () => {},
   }
+  const store = (entries) => ({
+    read: async (service) =>
+      service in entries
+        ? { ok: true, value: entries[service] }
+        : { ok: false, reason: 'missing', message: `没有 ${service}` },
+    checkWritable: async () => ({ ok: false, code: 'foreign', message: '不是本命令写入的条目' }),
+  })
+  const twoEnvTargets = {
+    adminMcp: { enabled: true, maxTokenDays: 365 },
+    environments: {
+      production: { appUrl: 'https://example.com' },
+      staging: { appUrl: 'https://staging.example.com' },
+    },
+  }
+
+  it('钥匙串条目不可写时在连接数据库之前阻塞', async () => {
+    const result = await adminTokenStep.run(
+      {
+        ...base,
+        environments: ['production'],
+        targets: twoEnvTargets,
+        keychain: store({
+          'growth-db-demo': 'postgres://app:pw@db.example:5432/prod',
+          'growth-admin-email': 'a@example.com',
+        }),
+      },
+      'production',
+    )
+    assert.equal(result.status, 'blocked')
+    assert.match(result.missing[0].how, /不是本命令写入的条目/)
+  })
+
+  it('输出数据库主机与库名；两个环境指向同一个库时在连接之前阻塞', async () => {
+    const logs = []
+    const url = 'postgres://app:secret-pw@DB.example:5432/shared'
+    const result = await adminTokenStep.run(
+      {
+        ...base,
+        log: (line) => logs.push(line),
+        environments: ['production', 'staging'],
+        targets: twoEnvTargets,
+        keychain: store({
+          'growth-db-demo': url,
+          'growth-db-demo-staging': `${url}?sslmode=require`,
+          'growth-admin-email': 'a@example.com',
+        }),
+      },
+      'staging',
+    )
+    assert.equal(result.status, 'blocked')
+    assert.match(result.summary, /指向同一个库（db\.example:5432\/shared）/)
+    assert.match(logs.join('\n'), /\[staging\] admin-token 数据库：db\.example:5432\/shared/)
+    assert.ok(!logs.join('\n').includes('secret-pw'))
+    assert.equal(databaseIdentity('postgres://u:p@h/db'), 'h:5432/db')
+  })
 
   it('插件未启用时不适用', async () => {
     const result = await adminTokenStep.run(
@@ -162,5 +220,24 @@ describe('adminTokenStep 不触达数据库的分支', () => {
     )
     assert.equal(result.status, 'blocked')
     assert.match(result.missing[0].how, /--app-url/)
+  })
+})
+
+describe('issueToken', () => {
+  const sql = {
+    begin: () => {
+      throw new Error('不应访问数据库')
+    },
+  }
+  it('有效期必须在 1..min(365, maxTokenDays) 之间，在访问数据库之前校验', async () => {
+    for (const days of [0, 31, 1.5])
+      await assert.rejects(
+        issueToken(sql, { adminId: 'x', days, now: Date.now(), maxTokenDays: 30 }),
+        /1 到 30 天/,
+      )
+    await assert.rejects(
+      issueToken(sql, { adminId: 'x', days: 400, now: Date.now() }),
+      /1 到 365 天/,
+    )
   })
 })

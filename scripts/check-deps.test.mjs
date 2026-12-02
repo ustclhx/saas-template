@@ -433,7 +433,11 @@ test('core plugin imports require generated files except in app integration test
     },
     {
       ...emptyRules(),
-      pluginScriptImports: { 'scripts/growth/allowed.mjs': ['../../plugins/media/src/core.ts'] },
+      pluginScriptImports: {
+        'scripts/growth/allowed.mjs': ['../../plugins/media/src/core.ts'],
+        // 值不是数组时不放行（字符串的 includes 是子串匹配）
+        'scripts/config.mjs': "import('../plugins/media/plugin.ts')",
+      },
     },
   )()
   assert.deepEqual(violations.map((message) => message.split(' → ')[0]).sort(), [
