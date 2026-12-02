@@ -47,7 +47,9 @@ export function ModelPicker({
           <SelectTrigger
             id={id}
             variant="borderless"
-            className="min-w-0 max-w-48 px-2 font-medium text-caption"
+            // 紧凑触发器外观 28 不变，触屏上点击区域以触发器为中心扩到 44（同 @saas/ui 的 touchHitClass；
+            // 紧凑密度的独立控件只扩点击区域，add-ui-touch-targets 方案第 4 点、#576 设计师评审）
+            className="relative min-w-0 max-w-48 px-2 font-medium text-caption pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-1/2"
             placeholder={MODEL_PICKER_COPY.label}
             valueLabel={current?.key}
           />

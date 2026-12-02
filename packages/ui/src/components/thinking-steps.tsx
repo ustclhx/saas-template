@@ -25,7 +25,13 @@ import {
 import { useIcons } from '../lib/icon-context.tsx'
 import { MotionFeatures } from '../lib/motion-features.tsx'
 import { useShape } from '../lib/shape-context.tsx'
-import { SizeProvider, type SizeVariant, typeClass, useSizeVariant } from '../lib/size-context.tsx'
+import {
+  SizeProvider,
+  type SizeVariant,
+  touchHitClass,
+  typeClass,
+  useSizeVariant,
+} from '../lib/size-context.tsx'
 import { spring } from '../lib/springs.ts'
 import { cn } from '../lib/utils.ts'
 import { ThinkingDots } from './thinking-indicator.tsx'
@@ -205,7 +211,9 @@ const ThinkingStepsHeader = forwardRef<HTMLButtonElement, ThinkingStepsHeaderPro
           ref={ref}
           data-thinking-steps-trigger=""
           className={cn(
-            'inline-flex h-7 max-w-full cursor-pointer select-none items-center gap-1.5 pr-2 pl-1.5 text-muted-foreground',
+            'relative inline-flex h-7 max-w-full cursor-pointer select-none items-center gap-1.5 pr-2 pl-1.5 text-muted-foreground',
+            // 模板改动：触屏上外观不变，点击区域扩到 44（add-ui-touch-targets 5.8）
+            touchHitClass,
             'inset-ring inset-ring-border outline-none transition-colors duration-80 hover:bg-hover hover:text-foreground',
             'focus-visible:outline-2 focus-visible:outline-(--focus-ring) focus-visible:outline-offset-2',
             compact ? typeClass('caption', 'default') : typeClass('subtitle', 'compact'),

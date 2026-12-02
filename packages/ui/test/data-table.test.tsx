@@ -12,6 +12,7 @@ import {
   type DataTableLabels,
   DetailList,
 } from '../src/index.ts'
+import { touchHitClass } from '../src/lib/size-context.tsx'
 
 // 筛选下拉为 Radix Select（tasks 4.2），弹层依赖这些浏览器 API
 Element.prototype.scrollIntoView ??= () => {}
@@ -304,6 +305,16 @@ describe('DataTable 行选择（add-media-studio 4.1）', () => {
       />
     )
   }
+
+  it('触屏上行选择与全选复选框的点击区域扩到 44×44（add-ui-touch-targets 5.8）', () => {
+    render(<Selectable />)
+    const boxes = screen.getAllByRole('checkbox')
+    expect(boxes).toHaveLength(4)
+    for (const box of boxes)
+      expect((box.getAttribute('class') ?? '').split(/\s+/)).toEqual(
+        expect.arrayContaining(touchHitClass.split(' ')),
+      )
+  })
 
   it('不传 selection 时没有复选框与操作栏', () => {
     render(

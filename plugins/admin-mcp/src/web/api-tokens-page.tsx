@@ -587,7 +587,8 @@ function CreateTokenDialog({
               aria-pressed={term === days}
               onClick={() => setDays(term)}
               className={cn(
-                'h-8 flex-1 whitespace-nowrap rounded-md px-1.5 font-medium sm:px-3 text-body outline-none transition-colors',
+                // 分段选项：触屏上高 44（设计规范 §4 触控目标）
+                'h-8 flex-1 whitespace-nowrap rounded-md px-1.5 font-medium sm:px-3 text-body outline-none transition-colors pointer-coarse:h-11',
                 'focus-visible:outline-2 focus-visible:outline-(--focus-ring) focus-visible:outline-offset-2',
                 term === days
                   ? 'bg-card shadow-surface-2'

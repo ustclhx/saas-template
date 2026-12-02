@@ -177,7 +177,7 @@
 
 逐项核对，结论写进 PR 描述（改了什么、为何不改）；每项附触屏截图。
 
-- [ ] 5.1 相邻小按钮间距小于 8（决策 5 规则 1、2）：
+- [x] 5.1 相邻小按钮间距小于 8（决策 5 规则 1、2）：
   - `plugins/studio/src/web/admin-studio-page.tsx:331`：`flex-wrap gap-1.5`，五个 sm 批量操作按钮；
   - `plugins/studio/src/web/ui/studio-view.tsx:931`：`flex-wrap gap-1.5`，sm 按钮；
   - `plugins/studio/src/web/ui/works-view.tsx:497`：`gap-1.5`，两个 compact 按钮，只在 md 以上显示，平板横屏会命中；
@@ -189,7 +189,9 @@
   ```
   再人工筛出含两个以上小号控件的行。
   验证：带 `-hit` 叠加的触屏截图中扩展区不盖住相邻按钮。
-- [ ] 5.2 390 宽下一行放三个以上常规按钮的位置（2026-12-02 AST 扫描结果）：
+  完成：billing.tsx 改为 Label 包住 Checkbox（整行可点、触屏行高随 4.3 的 Label 规则）；复核命令的其余命中都是文字、徽标或 grid 堆叠，
+  不含两个以上相邻小号控件；前三处在 PR #569 已改。touch-pages 每个触屏页面跑相交检查通过；截图与叠加图在证据库 `add-ui-touch-targets/pages/`。
+- [x] 5.2 390 宽下一行放三个以上常规按钮的位置（2026-12-02 AST 扫描结果）：
   - `apps/web/src/routes/(auth)/accept-invitation.tsx:36`、`apps/web/src/routes/app/$slug/billing.tsx:299`：按钮在互斥的条件分支中，不会同时渲染，核对后不改；
   - `plugins/studio/src/web/gallery/work-page.tsx:176`：手机操作栏已按设计稿手写 44（`h-11` / `size-11`），核对 390 宽不折行；
   - `apps/web/src/features/ui-preview/sections-basic.tsx:94,103`、`sections-overlay.tsx:298`：`/dev/ui` 预览，`flex-wrap`，只截图；
@@ -197,7 +199,8 @@
   - 13 处 DialogFooter / AlertDialogFooter 都不超过两个按钮。
 
   验证：以上页面的触屏截图无横向滚动、无意外折行。
-- [ ] 5.3 固定高度的顶部条与吸底操作栏：
+  完成：核对结论不变，不改代码；截图 `gallery-work`、`admin-workspace`、`ui-button`、`ui-toast`（证据库 `pages/`）无横向滚动与意外折行。
+- [x] 5.3 固定高度的顶部条与吸底操作栏：
   - `features/app-shell/sidebar-layout.tsx:162`：工作台顶部条 `h-14`，内含 SidebarTrigger、通知铃铛与 AppShellBar 放入的按钮；
   - `features/marketing/site-header.tsx:14`：营销页页头 `min-h-14`；
   - `features/ai/chat-page.tsx:102`、`plugins/agents/src/web/chat-page.tsx:201`：对话页标题行 `min-h-12`；
@@ -205,40 +208,65 @@
   - 吸底操作栏：`plugins/studio/src/web/ui/studio-view.tsx:600`、`plugins/admin-mcp/src/web/confirmation-page.tsx:304`、`plugins/agents/src/web/list-page.tsx:299`。
 
   验证：触屏截图中控件垂直居中、不被裁切，顶部条高度不变；有变化的写进 PR 交设计师判断。
-- [ ] 5.4 页面中自写的 `<button>`（决策 4）：
+  完成：工作台顶部条（56）、营销页页头、studio 吸底生成栏截图中控件居中、不裁切；对话页标题行的「全部对话」返回链接是自写的按钮样式链接
+  （`features/ai/chat-page.tsx`、`plugins/agents/src/web/chat-page.tsx`，28 / 手机 36），按 5.4 同样处理为触屏 44，标题行在触屏上随之由 48 变为约 52；
+  营销页页头随 5.8 的导航加高在手机上高约 16（设计师已定）。impersonation 横幅、admin-mcp 确认页、agents 列表吸底栏内都是常规或已手写 44 的按钮，按代码核对，未截图。
+- [x] 5.4 页面中自写的 `<button>`（决策 4）：
   - `features/app-shell/sidebar-layout.tsx:311,402`：空间入口与账户入口，`ENTRY_BLOCK` 的 `py-1.5` 约 36 高。加 `pointer-coarse:min-h-11`，与侧边栏条目一致；
   - `features/notifications/bell.tsx:377`、`plugins/admin-mcp/src/web/api-tokens-page.tsx:584`：核对高度，不足 44 的加 `pointer-coarse:min-h-11`；
   - `features/deletion/deletion-section.tsx:90`、`features/notifications/center.tsx:146`：下划线文字按钮，属于 Non-Goals，只记录。
 
   验证：工作台手机抽屉截图中底部两个入口高 44。
-- [ ] 5.5 页面层验证：`pnpm check`（含 `check:ui`）、`pnpm typecheck`、`pnpm test` 通过；插件全部启用与全部停用两种构建都通过（`pnpm build`）；第 2 组脚本截图交设计师评审。
-- [ ] 5.6 和输入框、选择器并排在同一行的按钮用常规尺寸，不用小号（设计师 2026-12-02 在 PR #569 评审中定的规则）：
+  完成：两个入口实测 48（名称与说明两行），加 `pointer-coarse:min-h-11` 作下限，收起的图标栏保持 36；通知行（只有标题时约 41）加触屏下限 44；
+  API 令牌期限分段按钮 32 → 触屏 `h-11`；两处下划线文字按钮只记录。
+- [x] 5.5 页面层验证：`pnpm check`（含 `check:ui`）、`pnpm typecheck`、`pnpm test` 通过；插件全部启用与全部停用两种构建都通过（`pnpm build`）；第 2 组脚本截图交设计师评审。
+  完成：`pnpm check`（含 `check:ui`，指纹无差异）、`pnpm typecheck` 17/17、`pnpm check:deps`、`pnpm test` 31/31 通过；插件全部启用的 `pnpm build` 通过
+  （首页包 214947 B / 220000 B），全部停用用生成器（`create-project --plugins "" --ai text`）产出的副本 `pnpm build` 通过（213644 B）；
+  touch-targets 与 touch-pages 共 85 项在本分支通过（含每个触屏页面的相交检查），截图交设计师看过。
+- [x] 5.6 和输入框、选择器并排在同一行的按钮用常规尺寸，不用小号（设计师 2026-12-02 在 PR #569 评审中定的规则）：
   - 后台各筛选条的 Apply、Reset 改为常规尺寸（鼠标上 32 → 36，与 36 高输入框对齐；触屏上 44 对 44）；
   - 行内操作、表格行尾、分页、页头的小号按钮不在此列，保持小号；
   - 规则写进 `docs/design-system.md` 的按钮用法。
 
   验证：改动前后的桌面与触屏截图交设计师。
-- [ ] 5.7 滚动容器边缘的小号按钮（规则 3）：绝对定位的 `::after` 计入滚动容器的可滚动区域，小号按钮贴着 `overflow-auto` /
+  完成：`DataTable` 筛选条的 Apply、Reset 去掉 `size="sm"`（全部后台列表生效），设计师看前后图通过（手机上 Reset 折到下一行可以接受）；
+  设计师另定参数映射行「Remove mapping」（`admin-model-fallbacks.tsx`）同样改常规尺寸、变体不变；规则写进 §4 触控目标。
+- [x] 5.7 滚动容器边缘的小号按钮（规则 3）：绝对定位的 `::after` 计入滚动容器的可滚动区域，小号按钮贴着 `overflow-auto` /
   `overflow-x-auto` 容器边缘时，触屏上会多出约 8px 滚动范围或滚动条。逐个列出这类容器（DataTable 外框、横向滚动的标签条与按钮条、
   对话与通知列表等），实测有无多出的滚动，有则给容器留出与扩展量相同的内边距（如 studio 预设条的 `pointer-coarse:py-2 pointer-coarse:-my-2`）。
   卡片 `overflow-hidden` 裁掉扩展区的情况一并记录（如 studio 作品卡片手机上「更多」按钮距右边缘 4px）。
 
   验证：清单、实测结果与处理方式写进 PR 描述，有改动的附触屏截图。
-- [ ] 5.8 不是按钮或方案 A 未覆盖的小目标（设计师 2026-12-02 要求）：先列清单与实测高度交设计师，由设计师定哪些加高或扩大点击区域，不自行处理：
+  完成：touch-pages 对每个触屏页面比较隐藏全部 `::after` 前后各滚动容器（含文档）的滚动尺寸，全部页面无多出的滚动（`*-scroll.json`），不改代码；
+  容器清单与卡片裁切记录见 PR 描述。平板 820 宽作品卡片「…」按钮被卡片裁掉（栅格问题，鼠标设备同样）由设计师定方案，另开 PR。
+- [x] 5.8 不是按钮或方案 A 未覆盖的小目标（设计师 2026-12-02 要求）：先列清单与实测高度交设计师，由设计师定哪些加高或扩大点击区域，不自行处理：
   - 文字链接形式的操作：登录页的 Forgot password?、Sign up（高度二十几像素）；
   - 导航链接：公开页页头的 Pricing、Blog、Guides，面包屑，后台在手机上折行排开的导航项（都不到 44 且排得很近）；
   - 推荐追问的药丸按钮（SuggestionChips，约 32 高）；
   - 对话中「Thought for … seconds」的展开按钮（28 高）。
 
   验证：清单（位置、实测高度、相邻间距）与触屏截图交设计师，设计师的决定记入本条。
-- [ ] 5.9 补一张触屏下 Tabs 的截图（`segmentItem` 触屏 36，加内边距 44）；第 4 组先做时由第 4 组带上。截图一律用「拉高视口截整页」，
+  设计师决定（2026-12-02）：Forgot password? 只向下扩到 44（上方紧挨密码框）；Sign up 等认证页文字链接、面包屑只纵向扩到 44；
+  推荐追问药丸、「Thought for」展开按钮扩到 44；页头导航链接触屏上内边距撑到 44（手机页头高约 16）；后台手机导航保持不动，
+  作为已知例外写进 §4（以后改为抽屉，需先出设计稿）；另加两处：studio「Task details」纵向扩到 44，DataTable 行选择与全选复选框扩到 44×44。
+  完成：以上全部实施，触屏相交检查通过；改动前后实测与截图见证据库 `pages/`。
+  #576 评审留给本组的事项（2026-12-02，一并在 #577 完成）：
+  - 对话输入区的紧凑模型选择器（`features/ai/model-picker.tsx`）外观 28 不变，触屏点击区域以触发器为中心扩到 44，与输入框、发送按钮相交检查通过；
+    7 个模型时弹层向上展开、可滚动（截图 `chat-model-picker-mobile-*`）；
+  - 对话页返回箭头实测 44×44（`chat-mobile-measure.json`）；多空间时抽屉顶部的空间切换为按钮、高 48（临时开启 `tenancy.multiTenant` 截图 `drawer-workspaces-mobile-*`）；
+  - §4 写明复选框扩展区向左右各伸出约 14、横排带标签的复选框之间至少 16；`/dev/ui` 复选框一行改 `gap-x-4`（截图 `ui-choice-mobile-*`）；
+  - 补「点 Label 文字只切换一次」「禁用时点整行不切换」两条行为断言；SidebarGroupAction / SidebarGroupActions 的触屏定位在注释中写出算式 8 + (44 − 24) / 2 = 18。
+- [x] 5.9 补一张触屏下 Tabs 的截图（`segmentItem` 触屏 36，加内边距 44）；第 4 组先做时由第 4 组带上。截图一律用「拉高视口截整页」，
   不用 Playwright 的 `fullPage`（会关掉触屏模拟，见 3.6）。
-  进展：第 4 组带上了触屏 Tabs 截图（证据库 `touch-targets/3fc0cd1f/tabs-mobile-*`，`/dev/ui#tabs`，拉高视口截取）；勾选留给第 5 组或协调者。
-- [ ] 5.10 第 3 组没截到的位置补触屏截图（带 `-hit` 叠加图），设计师看过后才能归档本 change（6.4）：
+  完成：`ui-tabs-mobile-{light,dark}[-hit].png`（证据库 `pages/`，本组截于第 4 组合并前，标签外观 36 依第 3 组 `segmentItem`）；第 4 组另有 `touch-targets/3fc0cd1f/tabs-mobile-*`。
+- [x] 5.10 第 3 组没截到的位置补触屏截图（带 `-hit` 叠加图），设计师看过后才能归档本 change（6.4）：
   - studio 四处：批量操作（`admin-studio-page.tsx`）、结果操作与预设条（`studio-view.tsx`）、作品筛选与作品卡片（`works-view.tsx`）；
     预设条那一行触屏上加了 `py-2 -my-2` 与 `gap-2`，是否被明显撑高要单独给设计师看；
   - 定价页的月付 / 年付切换（需要有年付价格的目录夹具）；
   - 通知铃铛弹层在平板宽度（md 以上）触屏下的样子。
+
+  完成：设计师 2026-12-02 看过：studio 后台批量操作、生成页预设条与结果操作（预设条一行未被撑高）、定价页切换、通知弹层平板均通过；
+  作品卡片在平板宽度的问题另开 PR（#574，见下一段）。截图在证据库 `pages/`。
 
   第 5 组发现（单独 PR，不对应新编号）：作品卡片在 820 宽（带侧边栏三列、卡片 156）时「…」被卡片裁掉、日期折成三行，鼠标设备同样存在。
   按设计师 2026-12-02 决定改为 lg 起 3 列、xl 起 4 列，日期在按钮行上方单独一行，「…」固定在右侧；

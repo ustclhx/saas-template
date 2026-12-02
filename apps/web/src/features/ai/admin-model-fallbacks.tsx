@@ -326,10 +326,10 @@ function ParamMapEditor({
               onChange={(event) => set(index, { to: event.target.value })}
             />
           </label>
+          {/* 与输入框并排的按钮用常规尺寸（设计规范 §4 触控目标） */}
           <Button
             type="button"
             variant="ghost"
-            size="sm"
             onClick={() => onChange(rows.filter((_, i) => i !== index))}
           >
             {m.admin_remove_param_mapping()}

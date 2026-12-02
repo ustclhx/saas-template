@@ -968,7 +968,8 @@ function Results({
                     <Link
                       to="/app/$slug/tasks/$taskId"
                       params={{ slug, taskId: run.taskId }}
-                      className="ml-auto text-caption text-muted-foreground hover:underline"
+                      // 触屏上点击区域纵向扩到 44、横向不扩（同 @saas/ui 的 touchHitYClass；add-ui-touch-targets 5.8）
+                      className="relative ml-auto text-caption text-muted-foreground hover:underline pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-1/2"
                     >
                       {m.studio_view_task()}
                     </Link>

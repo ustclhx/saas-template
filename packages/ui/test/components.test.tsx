@@ -172,6 +172,47 @@ describe('Checkbox（Fluid radix/checkbox）', () => {
     )
   })
 
+  it('整行可点：点 Label 文字只切换一次（不因 label 转发点击而切换两次）', () => {
+    const onCheckedChange = vi.fn()
+    function Row() {
+      const [checked, setChecked] = useState(false)
+      return (
+        <Label htmlFor="row-terms">
+          <Checkbox
+            id="row-terms"
+            checked={checked}
+            onCheckedChange={(value) => {
+              setChecked(value === true)
+              onCheckedChange(value)
+            }}
+          />
+          <span>Accept terms</span>
+        </Label>
+      )
+    }
+    render(<Row />)
+    fireEvent.click(screen.getByText('Accept terms'))
+    expect(onCheckedChange).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByRole('checkbox', { name: 'Accept terms' }).getAttribute('aria-checked'),
+    ).toBe('true')
+  })
+
+  it('整行可点：复选框禁用时点整行不切换', () => {
+    const onCheckedChange = vi.fn()
+    render(
+      <Label htmlFor="row-locked">
+        <Checkbox id="row-locked" disabled onCheckedChange={onCheckedChange} />
+        <span>Locked option</span>
+      </Label>,
+    )
+    fireEvent.click(screen.getByText('Locked option'))
+    expect(onCheckedChange).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('checkbox', { name: 'Locked option' }).getAttribute('aria-checked'),
+    ).toBe('false')
+  })
+
   it('静止边框用 --control-border，焦点环为 2px 描边加间隙', () => {
     const html = renderToString(<Checkbox aria-label="Agree" defaultChecked />)
     expect(html).toContain('border-control-border')

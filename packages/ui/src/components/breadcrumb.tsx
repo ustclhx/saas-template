@@ -2,6 +2,7 @@
 // Main、Mobile、Hub、States.dc.html）：公开页面包屑。只负责可见链接；BreadcrumbList JSON-LD 由页面层输出。
 import { ChevronRight } from 'lucide-react'
 import { forwardRef, type HTMLAttributes, type ReactNode } from 'react'
+import { touchHitYClass } from '../lib/size-context.tsx'
 import { cn } from '../lib/utils.ts'
 import {
   defaultRenderLink,
@@ -87,9 +88,11 @@ function BreadcrumbAncestor({
       <li className={cn('shrink-0', shrink && 'max-md:min-w-0 max-md:shrink')}>
         {renderLink({
           href: item.href,
-          // 手机上撑到 24px 触控高度（Mobile 画板 min-height: 24px）
+          // 手机上撑到 24px 触控高度（Mobile 画板 min-height: 24px）；触屏上点击区域纵向扩到 44、横向不扩
+          // （add-ui-touch-targets 5.8）。可截断的一项自身 overflow-hidden，会裁掉扩展区，保持 24
           className: cn(
-            'block whitespace-nowrap rounded-sm py-1 hover:underline underline-offset-3 md:py-0',
+            'relative block whitespace-nowrap rounded-sm py-1 hover:underline underline-offset-3 md:py-0',
+            touchHitYClass,
             shrink && 'max-md:truncate',
             linkFocusClass,
           ),

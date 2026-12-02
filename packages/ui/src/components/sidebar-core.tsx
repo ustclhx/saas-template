@@ -1712,6 +1712,9 @@ const SidebarGroupAction = forwardRef<HTMLButtonElement, SidebarGroupActionProps
                 // 24px box's centre 26px from the sidebar's inner edge — the axis
                 // the rows' badges and actions already sit on.
                 'absolute right-3.5 top-3 flex size-6 items-center justify-center text-muted-foreground outline-none',
+            // 模板改动：触屏上可折叠分组标题从分组内边距 top-2（8px）开始、高 44（pointer-coarse:h-11），
+            // 24px 的操作按钮垂直居中于标题：8 + (44 − 24) / 2 = 18px，即 top-4.5（鼠标上 8 + (32 − 24) / 2 = 12，即 top-3）。
+            // 改分组内边距或标题触屏高度时须同步这里与 SidebarGroupActions 的 pointer-coarse:h-11
             !inCluster && collapsibleGroup && 'pointer-coarse:top-4.5',
             // 模板改动：触屏（粗指针）上外观 size-6 不变，经 ::after 纵向扩到 44；多个分组操作横向只隔 4px，
             // 所以只做纵向扩展（add-ui-touch-targets 决策 5 规则 2）
@@ -1762,6 +1765,8 @@ const SidebarGroupActions = forwardRef<HTMLDivElement, SidebarGroupActionsProps>
           // sidebar's inner edge — the rows' badge/action axis, so the header's
           // controls line up with the column below them.
           'absolute right-3.5 top-2 z-10 flex h-8 items-center gap-1',
+          // 模板改动：与可折叠分组标题同起点（top-2）、同高（触屏 44），items-center 让操作按钮落在标题中线上
+          // （8 + (44 − 24) / 2 = 18px，与 SidebarGroupAction 的 pointer-coarse:top-4.5 一致）
           collapsibleGroup && 'pointer-coarse:h-11',
           iconCollapsed && 'invisible',
           className,

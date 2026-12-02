@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
-import { InputMessage } from '../src/chat.ts'
+import { InputMessage, ThinkingSteps, ThinkingStepsHeader } from '../src/chat.ts'
 import {
   Combobox,
   ComboboxContent,
@@ -14,6 +14,7 @@ import { CommandMenu, CommandMenuInput, CommandMenuList } from '../src/component
 import { RadioGroup, RadioItem } from '../src/components/radio-group.tsx'
 import { Tabs, TabsItem } from '../src/components/tabs.tsx'
 import {
+  Breadcrumb,
   Button,
   DropdownContent,
   DropdownMenu,
@@ -24,6 +25,7 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
+  SuggestionChips,
 } from '../src/index.ts'
 import {
   SizeProvider,
@@ -289,5 +291,24 @@ describe('触屏触控目标', () => {
       )
       expect(classes(screen.getByRole('radio', { name: 'Newest' }))).toContain(touchRowClass)
     })
+  })
+
+  it('非按钮的小目标（5.8）：药丸与「已思考」展开按钮扩到 44，面包屑链接只纵向扩展', () => {
+    const html = renderToString(
+      <>
+        <SuggestionChips suggestions={['Why?']} onSelect={() => {}} label="Follow-ups" />
+        <ThinkingSteps>
+          <ThinkingStepsHeader>Thought for 6 seconds</ThinkingStepsHeader>
+        </ThinkingSteps>
+        <Breadcrumb label="Breadcrumb" items={[{ label: 'Home', href: '/' }]} current="Pricing" />
+      </>,
+    )
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const [chip, header] = [...doc.querySelectorAll('button')].map(classes)
+    for (const cls of [chip, header])
+      expect(cls).toEqual(expect.arrayContaining(['relative', ...hitClasses]))
+    const link = classes(doc.querySelector('nav a'))
+    expect(link).toEqual(expect.arrayContaining(['relative', ...touchHitYClass.split(' ')]))
+    expect(link).not.toContain('pointer-coarse:after:min-w-11')
   })
 })

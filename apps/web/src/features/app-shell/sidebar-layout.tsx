@@ -271,8 +271,9 @@ function EntryText({
   )
 }
 
+// 触屏上行高下限 44，与侧边栏条目一致（设计规范 §4 触控目标）；收起的图标栏保持 36 见方
 const ENTRY_BLOCK =
-  'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-body in-data-[collapsible=icon]:size-9 in-data-[collapsible=icon]:justify-center in-data-[collapsible=icon]:p-0'
+  'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-body pointer-coarse:min-h-11 in-data-[collapsible=icon]:size-9 in-data-[collapsible=icon]:justify-center in-data-[collapsible=icon]:p-0 pointer-coarse:in-data-[collapsible=icon]:min-h-0'
 const ENTRY_BUTTON = `${ENTRY_BLOCK} outline-none transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--focus-ring)`
 
 function WorkspaceEntry({ page }: { page: WorkspacePage }) {

@@ -194,7 +194,8 @@ export function ChoiceSection() {
   const [digest, setDigest] = useState(false)
   return (
     <PreviewSection id="choice" title="Checkbox · Switch" description={m.ui_preview_choice_desc()}>
-      <Specimen label="Checkbox">
+      {/* 横排的带标签复选框之间留 16：触屏上方框的点击区域向左右各伸出约 14（设计规范 §4 触控目标） */}
+      <Specimen label="Checkbox" className="gap-x-4">
         <Label className="font-normal">
           <Checkbox defaultChecked={false} /> {m.ui_preview_unchecked()}
         </Label>

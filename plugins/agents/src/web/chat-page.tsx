@@ -203,7 +203,7 @@ function AgentChatHeader({
         to="/app/$slug/agents"
         params={{ slug }}
         aria-label={m.agents_all_chats()}
-        className="flex h-7 shrink-0 items-center gap-1 rounded-lg pr-2 pl-1 text-body text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-(--focus-ring) max-sm:size-11 max-sm:justify-center max-sm:p-0"
+        className="flex h-7 shrink-0 items-center gap-1 rounded-lg pr-2 pl-1 text-body text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-(--focus-ring) max-sm:size-11 max-sm:justify-center max-sm:p-0 pointer-coarse:h-11"
       >
         <ChevronLeft aria-hidden className="size-4" strokeWidth={1.5} />
         <span className="max-sm:hidden">{m.agents_all_chats()}</span>
