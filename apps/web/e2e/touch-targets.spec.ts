@@ -299,6 +299,8 @@ const mobilePages: ReadonlyArray<{
   open(page: Page): Promise<unknown>
   /** 触屏上的高度断言（任务 3.6），在截图前执行 */
   check?(page: Page): Promise<void>
+  /** 相交检查至少要找到的扩展区数量（默认 1） */
+  minHitTargets?: number
 }> = [
   { name: 'login', fullPage: true, open: openLogin, check: (page) => expectLoginHeights(page, 44) },
   {
@@ -441,6 +443,8 @@ const mobilePages: ReadonlyArray<{
     fullPage: false,
     open: openModelPicker,
     check: (page) => expectModelPickerRows(page, 44),
+    // 展开的 Select 是模态浮层，背景不接点击；选项行本身 44，没有扩展区
+    minHitTargets: 0,
   },
 ]
 
@@ -455,7 +459,7 @@ test.describe('触屏 390×844', () => {
   for (const scheme of ['light', 'dark'] as const) {
     test.describe(scheme, () => {
       test.use({ colorScheme: scheme })
-      for (const { name, fullPage, section, open, check } of mobilePages) {
+      for (const { name, fullPage, section, open, check, minHitTargets } of mobilePages) {
         test(name, async ({ page }) => {
           // 对话页要等模型列表的 KV 缓存过期（最长约 60 秒）
           if (name === 'model-picker') test.setTimeout(120_000)
@@ -463,7 +467,7 @@ test.describe('触屏 390×844', () => {
           await open(page)
           await check?.(page)
           // 每页都检查：小号按钮扩大的点击区域不盖住相邻控件的可见区域（规则 1、2）
-          await expectNoTouchHitOverlap(page)
+          await expectNoTouchHitOverlap(page, { minTargets: minHitTargets ?? 1 })
           await shoot(page, name, 'mobile', scheme, fullPage, section)
         })
       }
