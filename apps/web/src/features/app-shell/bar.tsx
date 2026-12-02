@@ -11,9 +11,12 @@ declare module '@tanstack/react-router' {
   interface StaticDataRouteOption {
     /**
      * false：页面自己渲染带 h1 标题的头部（如对话页的「全部对话」+ 标题行），侧边栏布局的顶部条不显示标题，
-     * 只保留菜单、通知与语言 / 主题切换（openspec add-ai-chat-components，设计稿 chat-components/Main.dc.html）
+     * 只保留菜单、通知与语言 / 主题切换（openspec add-ai-chat-components，设计稿 chat-components/Main.dc.html）。
+     * 'mobile'：顶部条标题（默认标题即导航项名称）只在抽屉断点（768px）以下显示，桌面由页面正文页头承担 h1，
+     * 页面在侧边栏布局下把正文页头加 max-md:hidden（如 agents 列表，设计稿 agents/List.dc.html、ListMobile.dc.html）。
+     * 按 CSS 断点切换，服务端首屏与水合后一致；DOM 中两个 h1 任一宽度下只有一个可见，另一个 display:none、不进无障碍树。
      */
-    shellTitle?: boolean
+    shellTitle?: boolean | 'mobile'
   }
 }
 

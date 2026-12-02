@@ -857,7 +857,11 @@ export function registerProjectAppNav() {
 写错路径时类型检查失败。当前项取路径相同或位于条目之下、路径最长的条目（`exact` 只匹配相同路径）。
 顶部布局保留原有链接，并在其后渲染项目新增的条目（模板条目 id 之外的）。
 
-顶部条的标题是页面 h1（默认为当前导航项名称），页面正文从 h2 开始，不再重复同名标题。页面需要把面包屑、操作按钮或进度条
+顶部条的标题是页面 h1（默认为当前导航项名称），页面正文从 h2 开始，不再重复同名标题。
+路由 `staticData.shellTitle` 控制顶部条标题：`false` 时顶部条不出标题、由正文页头承担 h1（对话页、agents 对话页）；
+`'mobile'` 时顶部条标题只在 768px 以下显示，768px 以上由正文页头承担 h1，页面在侧边栏布局下给正文页头加 `max-md:hidden`
+（agents 列表，设计稿 `agents/ListMobile.dc.html`）。`'mobile'` 按 CSS 断点切换，服务端首屏与水合后一致；两个 h1 都在 DOM 中，
+任一宽度下只有一个可见，另一个 `display: none` 不进无障碍树。页面需要把面包屑、操作按钮或进度条
 放进顶部条时渲染 `<AppShellBar title={…} actions={…} progress={…} />`（`features/app-shell/bar.tsx`）：内容经 portal
 挂到顶部条 h1 内的标题插槽、操作插槽与底边进度条位置，**水合后才出现**（服务端首屏与水合前显示默认标题）；标题插槽有内容时
 默认标题由 CSS 隐藏，页面卸载后自动恢复，同一页面可渲染多个 AppShellBar。
