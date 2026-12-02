@@ -49,9 +49,12 @@ describe('authErrorMessage（按错误码提示）', () => {
         : 'Human verification is temporarily unavailable. Please try again in a moment.',
     )
     expect(AUTH_ERROR_MESSAGES.TURNSTILE_UNAVAILABLE).not.toBe(AUTH_ERROR_MESSAGES.TURNSTILE_FAILED)
+    // 衍生项目的默认语言可能是 zh（生成器 --locale zh），期望值按默认语言选择
     overwriteGetLocale(() => baseLocale)
     expect(authErrorMessage({ status: 503, code: 'TURNSTILE_UNAVAILABLE' })).toBe(
-      'Human verification is temporarily unavailable. Please try again in a moment.',
+      String(baseLocale) === 'zh'
+        ? '验证服务暂时不可用，请稍后重试。'
+        : 'Human verification is temporarily unavailable. Please try again in a moment.',
     )
   })
 
