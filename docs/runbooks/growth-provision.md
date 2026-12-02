@@ -24,7 +24,7 @@ pnpm growth:provision --apply
 | `--manifest-dir <目录>` | 本机 JSON 和 Markdown 清单输出目录，默认已忽略的 `test-results/growth/`。 |
 | `--app-url <HTTPS 地址>` | 覆盖单个环境的 `APP_URL`，须同时指定 `--env production` 或 `--env staging`。自托管项目用它传入已部署的站点地址。 |
 | `--timezone <时区>` | 新建 Plausible 和 pvuv site 使用的时区，默认 `Etc/UTC`。 |
-| `--write-config` | 与 `--apply` 一起使用，把 pvuv 的公开 site ID 写入 web 的 production vars 和 `template.config.ts`。审阅配置差异后提交并重新部署。 |
+| `--write-config` | 把 pvuv 的公开 site ID 写入 web 的 production vars（单站写 `PVUV_SITE`，多站写 `PVUV_SITES`）和 `template.config.ts`。所有生产访问域名都已有 site 时，计划模式也会写入；还有域名需要新建时，须同时加 `--apply`。审阅配置差异后提交并重新部署。 |
 
 可选步骤依次为 `admin-token`、`plausible`、`pvuv`、`gsc`、`bing`、`indexnow`、`manifest`。`manifest` 除非显式跳过，否则也会随单步运行。GSC 和 Bing 会先检查 Cloudflare 凭据，已验证的资源可以继续检查站点地图。其他步骤不受单步阻塞或失败影响。
 
@@ -86,7 +86,7 @@ pnpm growth:provision --apply
 
 ### pvuv
 
-`pvuv` 按生产访问域名查站，复用已有 site，对缺失域名建站，并提示应填写的公开 site ID。自动接入失败时，在 pvuv 后台创建或选择对应站点，核对登记的域名，将站点提供的 ID 按单站或多站方式写入配置，再部署。 [模板配置](../analytics.md#8-pvuv-页面统计) · [pvuv API](https://api.pvuv.ai/docs/api.md) · [浏览器接入](https://api.pvuv.ai/docs/tracking.md)（2026-12-02 核对）
+`pvuv` 按生产访问域名查站，复用已有 site，对缺失域名建站，并提示应填写的公开 site ID。令牌无效（401）或达到每个账号 100 个站点的上限时，步骤失败，输出服务商错误码。令牌范围不足（403）或域名已被其他 pvuv 账号登记时，步骤阻塞。`features.analytics` 为 `false` 时，这一步不适用。自动接入失败时，在 pvuv 后台创建或选择对应站点，核对登记的域名，将站点提供的 ID 按单站或多站方式写入配置，再部署。 [模板配置](../analytics.md#8-pvuv-页面统计) · [pvuv API](https://api.pvuv.ai/docs/api.md) · [浏览器接入](https://api.pvuv.ai/docs/tracking.md)（2026-12-02 核对）
 
 ### Google Search Console
 
