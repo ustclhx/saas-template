@@ -93,6 +93,7 @@ let pending: Promise<boolean> | null = null
  * 才 import() 加载分包，由分包安装上报改写闸后插入。按 id 去重，水合与导航不会重复加载。
  * 失败关闭：分包加载失败（网络抖动、发版后旧分包失效）、安装抛错、装完后 fetch / sendBeacon 不是包装函数，
  * 或加载期间客户端跳进了应用区 / 敏感页，都不插入 f.js（sendPvuvEvent 也就不转发）；下次路由变化时重试（安装会补装剩余部分）。
+ * 站点配置以开始加载时读到的为准，加载完成时只重新检查路径。
  * `load` 仅供测试注入加载失败。
  */
 export function loadPvuv(
