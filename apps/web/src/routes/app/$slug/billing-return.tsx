@@ -1,6 +1,7 @@
 import { Button } from '@saas/ui'
 import { createFileRoute, notFound as featureNotFound, Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
+import { useAppShellBarAvailable } from '../../../features/app-shell/bar.tsx'
 import { confirmCustomerCheckout } from '../../../features/billing/customer.functions.ts'
 import { compactSearch, optionalEnum, optionalString } from '../../../features/routing/search.ts'
 import { m } from '../../../paraglide/messages.js'
@@ -19,6 +20,8 @@ export const Route = createFileRoute('/app/$slug/billing-return')({
       canceled: optionalString(search.canceled),
     }),
   component: BillingReturnPage,
+  // 侧边栏布局下本页没有导航项：顶部条标题由路由声明，服务端首屏即输出（设计规范 §6）
+  staticData: { shellPageTitle: () => m.billing_return_title() },
 })
 function BillingReturnPage() {
   const search = Route.useSearch()
@@ -28,6 +31,8 @@ function BillingReturnPage() {
   const [confirmed, setConfirmed] = useState(false)
   const [message, setMessage] = useState('')
   useEffect(() => setReady(true), [])
+  // 侧边栏布局下标题在顶部条 h1（staticData.shellPageTitle），正文不再重复（设计规范 §6）
+  const inShell = useAppShellBarAvailable()
   const providerRef = search.providerRef ?? search.token
   // PayPal 订阅回跳也携带 token，但只有一次性订单需要 capture。
   const canConfirm =
@@ -54,7 +59,9 @@ function BillingReturnPage() {
   }
   return (
     <div className="grid gap-4">
-      <h2 className="text-heading-lg font-semibold">{m.billing_return_title()}</h2>
+      {inShell ? null : (
+        <h2 className="text-heading-lg font-semibold">{m.billing_return_title()}</h2>
+      )}
       <p>{search.canceled === 'true' ? m.billing_return_canceled() : m.billing_return_pending()}</p>
       {canConfirm && (
         <Button disabled={!ready || busy || confirmed} onClick={() => void confirm()}>

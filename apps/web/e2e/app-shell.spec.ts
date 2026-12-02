@@ -1,13 +1,16 @@
 /// <reference lib="dom" />
 import { expect, type Page, test } from '@playwright/test'
+import { newId } from '@saas/shared'
 import templateConfig from '../../../template.config.ts'
-import { register, simulateClientIp } from './fixtures.ts'
+import { actor } from './billing-actions-helper.ts'
+import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 工作台侧边栏（openspec add-ui-design-system tasks 8.3）：两种 App 布局、折叠持久化、移动抽屉与 390px 无横向滚动。
 // 布局取自 template.config.ts 的 ui.appLayout，构建期决定；两种布局分别在对应配置下运行本文件。
 
 const sidebar = templateConfig.ui.appLayout === 'sidebar'
+const locales: readonly string[] = templateConfig.i18n.locales
 
 async function registerUser(page: Page) {
   await simulateClientIp(page)
@@ -172,6 +175,84 @@ test.describe('sidebar 布局', () => {
     await expect(h1).toHaveCount(1)
     await expect(bar.getByRole('heading', { level: 1 })).toHaveCount(0)
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('Agents')
+  })
+
+  test('没有导航项的子页面：顶部条标题由服务端输出，禁用脚本与非默认语言下也正确', async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.slow()
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `shell-title-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.com`
+    await register(page, email, 'Shell Tester')
+    const { userId, workspaceId, slug } = await actor(email)
+    const pages: { path: string; en: string; zh?: string }[] = []
+    if (templateConfig.billing.enabled)
+      pages.push({
+        path: `/app/${slug}/billing-return?provider=stripe`,
+        en: 'Checkout return',
+        zh: '结账返回',
+      })
+    if (templateConfig.plugins.media) {
+      // 任务详情的首屏只需要一条属于本空间的任务行
+      const taskId = newId()
+      const sql = fixtureDb()
+      try {
+        await sql`insert into ai_task (id,workspace_id,user_id,kind,model_key,pricing,status,input,
+          provider,provider_request_key,deadline_at,finished_at)
+          values (${taskId},${workspaceId},${userId},'image','e2e-shell-title',
+            ${sql.json({ mode: 'per_call', credits: 2 })},'canceled',${sql.json({ params: {} })},
+            'workers-ai',${taskId},now()+interval '2 hours',now())`
+      } finally {
+        await sql.end()
+      }
+      pages.push(
+        { path: `/app/${slug}/media/new`, en: 'Generate media', zh: '生成媒体' },
+        { path: `/app/${slug}/tasks/${taskId}`, en: 'Task details', zh: '任务详情' },
+      )
+    }
+    test.skip(pages.length === 0, '计费与媒体插件都未启用')
+
+    // 禁用脚本：页面只有服务端输出，没有水合与 AppShellBar
+    const withoutScript = async (check: (noScript: Page) => Promise<void>) => {
+      const context = await browser.newContext({
+        ...(baseURL ? { baseURL } : {}),
+        javaScriptEnabled: false,
+        storageState: await page.context().storageState(),
+      })
+      try {
+        await check(await context.newPage())
+      } finally {
+        await context.close()
+      }
+    }
+    await withoutScript(async (noScript) => {
+      for (const { path, en } of pages) {
+        const response = await noScript.goto(path)
+        expect(response?.status()).toBe(200)
+        await expect(noScript.getByRole('heading', { level: 1 })).toHaveText(en)
+        // staticData.shellPageTitle 只在路由定义上，不进入服务端脱水数据
+        expect(await response?.text()).not.toContain('shellPageTitle')
+      }
+    })
+
+    // 非默认语言：在顶部条切换语言（写入账号语言），服务端按该语言输出标题
+    if (!templateConfig.i18n.enabled || !locales.includes('zh')) return
+    const language = page.getByRole('button', { name: 'Language', exact: true }).first()
+    await expect(language).toBeEnabled({ timeout: 30_000 })
+    await language.click()
+    await page.getByRole('menuitem', { name: '中文', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh')
+    await withoutScript(async (noScript) => {
+      for (const { path, zh } of pages) {
+        if (!zh) continue
+        await noScript.goto(path)
+        await expect(noScript.locator('html')).toHaveAttribute('lang', 'zh')
+        await expect(noScript.getByRole('heading', { level: 1 })).toHaveText(zh)
+      }
+    })
   })
 })
 

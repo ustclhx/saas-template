@@ -4,7 +4,7 @@ import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import templateConfig from '../../../template.config.ts'
-import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
+import { expectPageTitle, fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('public pricing describes unavailable payments without a checkout success', async ({
@@ -70,7 +70,8 @@ test('PayPal return offers capture only for an uncanceled order', async ({ page 
       await page.goto(`${workspacePath}/billing-return?${query}`)
       // 「确认付款」在水合后才可用
       await hydrated(page)
-      await expect(page.getByRole('heading', { name: 'Checkout return' })).toBeVisible()
+      // 侧边栏布局下本页没有导航项，标题经 AppShellBar 进入顶部条 h1
+      await expectPageTitle(page, 'Checkout return')
       if (canConfirm) await expect(confirmPayment).toBeEnabled()
       else await expect(confirmPayment).toHaveCount(0)
     })

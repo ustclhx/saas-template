@@ -7,6 +7,7 @@ import type { Database } from '@saas/db'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { loadEnv } from 'vite'
+import templateConfig from '../../../template.config.ts'
 
 /**
  * 等待客户端水合完成：根布局的 effect 在整棵树水合后给 <html> 写入 data-hydrated（root-document.tsx）。
@@ -15,6 +16,32 @@ import { loadEnv } from 'vite'
  */
 export async function hydrated(page: Page) {
   await expect(page.locator('html[data-hydrated]')).toBeAttached({ timeout: 30_000 })
+}
+
+/**
+ * 页面标题（设计规范 §6）：侧边栏布局下只在顶部条的 h1（没有导航项的子页面经 AppShellBar 设置，水合后出现），
+ * 正文不再渲染页面级标题 `bodyTitle`；顶部布局下由正文渲染。
+ */
+export async function expectPageTitle(page: Page, title: string, bodyTitle = title) {
+  if (templateConfig.ui.appLayout !== 'sidebar') {
+    await expect(page.getByRole('heading', { name: bodyTitle, exact: true })).toBeVisible()
+    return
+  }
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(title)
+  await expect(page.getByRole('heading', { level: 2, name: bodyTitle, exact: true })).toHaveCount(0)
+}
+
+/** 标题层级不跳级（设计规范 §3.2）：可见标题按文档顺序，每一个最多比前一个深一级 */
+export async function expectHeadingsWithoutSkips(page: Page) {
+  const levels = await page
+    .locator('h1, h2, h3, h4, h5, h6')
+    .evaluateAll((elements) =>
+      elements
+        .filter((element) => element.getClientRects().length > 0)
+        .map((element) => Number(element.tagName.slice(1))),
+    )
+  const skips = levels.filter((level, index) => index > 0 && level > (levels[index - 1] ?? 0) + 1)
+  expect(skips, `标题层级：${levels.join(' → ')}`).toEqual([])
 }
 
 export const PASSWORD = 'correct-horse-battery'

@@ -11,6 +11,9 @@ export const Route = createFileRoute('/app/$slug/tasks/$taskId')({
   head: () => ({ meta: [{ title: m.media_tasks_detail() }] }),
   component: TaskDetail,
   notFoundComponent: TaskNotFound,
+  // 侧边栏布局下顶部条标题由路由声明（导航项是任务列表），服务端首屏即输出（设计规范 §6）；
+  // 任务不存在时外壳不取它，顶部条仍是导航项名称
+  staticData: { shellPageTitle: () => m.media_tasks_detail() },
 })
 
 function TaskNotFound() {

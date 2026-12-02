@@ -7,7 +7,14 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import type { MediaTask } from '../../../plugins/media/src/web/ai-media/tasks-client.ts'
 import templateConfig from '../../../template.config.ts'
-import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
+import {
+  expectHeadingsWithoutSkips,
+  expectPageTitle,
+  fixtureDb,
+  hydrated,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 import { workersAiSkipReason } from './workers-ai.ts'
@@ -180,6 +187,7 @@ test('submits, follows progress, previews and downloads a result, and manages it
       await expect(page.getByRole('listbox')).toHaveCount(0)
       await chooseOption(trigger, { value: model.key })
     }).toPass({ timeout: 90_000, intervals: [2_000, 5_000] })
+    await expectPageTitle(page, 'Generate media')
     await page.getByLabel('Prompt').fill('A forest')
     await expect(page.getByTestId('media-credit-estimate')).toHaveText('Estimated cost: 2 credits')
 
@@ -244,6 +252,8 @@ test('submits, follows progress, previews and downloads a result, and manages it
     const preview = results.getByRole('img', { name: 'Generated result 1' })
     await expect(preview).toBeVisible()
     await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1)
+    await expectPageTitle(page, 'Task details')
+    await expectHeadingsWithoutSkips(page)
     await page.screenshot({
       path: test.info().outputPath('media-task-completed.png'),
       fullPage: true,
@@ -314,6 +324,7 @@ test('pages through task cursors and opens details', async ({ page }) => {
   await hydrated(page)
   const table = page.getByRole('table', { name: 'Media tasks' })
   await expect(table.getByRole('row').filter({ hasText: recent.id })).toContainText('Running')
+  await expectPageTitle(page, 'Media tasks')
   await page.screenshot({ path: test.info().outputPath('media-task-list.png'), fullPage: true })
   await expect(page.getByRole('button', { name: 'Newer tasks' })).toBeDisabled()
   cursors.length = 0
@@ -327,6 +338,8 @@ test('pages through task cursors and opens details', async ({ page }) => {
   await table.getByRole('link', { name: older.id }).click()
   await expect(page).toHaveURL(new RegExp(`/app/${workspace.slug}/tasks/${older.id}$`))
   await expect(page.getByTestId('media-task-status')).toHaveText('Completed')
+  await expectPageTitle(page, 'Task details')
+  await expectHeadingsWithoutSkips(page)
 })
 
 test('restores pending external cancellation after reload and explains uncertain failures', async ({
@@ -425,6 +438,11 @@ test('missing, other-workspace and malformed task ids return 404', async ({ page
     const response = await page.goto(`/app/${other.slug}/tasks/${id}`)
     expect(response?.status()).toBe(404)
     await expect(page.getByRole('heading', { name: 'Task not found' })).toBeVisible()
+    // 侧边栏布局：不存在状态下顶部条不取路由的 shellPageTitle，仍是导航项名称
+    if (templateConfig.ui.appLayout === 'sidebar')
+      await expect(page.locator('header').getByRole('heading', { level: 1 })).toHaveText(
+        'Media tasks',
+      )
     await expect(page.getByRole('link', { name: 'Back to tasks' })).toHaveAttribute(
       'href',
       `/app/${other.slug}/tasks`,
