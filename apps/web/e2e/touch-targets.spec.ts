@@ -144,6 +144,17 @@ const mobilePages: ReadonlyArray<{
       await expect(page.getByRole('heading', { name: 'Members', level: 2 })).toBeVisible()
     },
   },
+  // 设置表单（方案第 7 点）：默认单租户下空间设置页没有表单控件，个人资料表单承担这一项
+  {
+    name: 'account',
+    fullPage: true,
+    async open(page) {
+      await signIn(page)
+      await page.goto('/account')
+      await hydrated(page)
+      await expect(page.getByRole('button', { name: 'Save profile' })).toBeEnabled()
+    },
+  },
   { name: 'admin-feedback', fullPage: true, open: openAdminFeedback },
   {
     name: 'pricing',

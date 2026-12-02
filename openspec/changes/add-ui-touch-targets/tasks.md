@@ -40,19 +40,20 @@
   - 页面：
     1. `/login`；
     2. `/app/$slug/settings`，用 `register()` 夹具；
-    3. `/admin/feedback`，用 `fixtureDb()` 写一条反馈，沿用 `admin-*.spec.ts` 的管理员夹具；
-    4. `/pricing`；
-    5. 工作台手机抽屉：点 `SidebarTrigger`；
-    6. 抽屉中打开的账户菜单。
+    3. `/account`（个人资料表单）：默认单租户下空间设置页没有表单控件，由它承担「设置表单」一项；
+    4. `/admin/feedback`，用 `fixtureDb()` 写一条反馈，沿用 `admin-*.spec.ts` 的管理员夹具；
+    5. `/pricing`；
+    6. 工作台手机抽屉：点 `SidebarTrigger`；
+    7. 抽屉中打开的账户菜单。
   - 每页浅色与深色各一张，桌面组截登录页与后台列表；
   - `TOUCH_HIT_OVERLAY=1` 时另存带点击区域叠加的 `-hit` 截图；
   - 截图写入 `${EVIDENCE_DIR:-test-results/evidence}/touch-targets/<git 短 SHA>/<页面>-<mobile|desktop>-<light|dark>[-hit].png`。
 
   本组只截图，不断言高度（高度断言由第 3 组加入）。
-  验证：`pnpm --filter @saas/web exec playwright test e2e/touch-targets.spec.ts` 在 main 上通过，并生成 14 张基线截图（触屏 6 页 × 2，桌面 2 页 × 浅色）；基线提交到证据库。〔现在〕
+  验证：`pnpm --filter @saas/web exec playwright test e2e/touch-targets.spec.ts` 在 main 上通过，并生成 16 张基线截图（触屏 7 页 × 2，桌面 2 页 × 浅色）；基线提交到证据库。〔现在〕
   完成：默认配置会被 Nightly 的完整 e2e 选中，改由独立的 `playwright.touch-targets.config.ts` 运行（默认配置忽略该用例），
-  命令为 `pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts`；在 main（37ddd752）上 14 项通过，
-  基线在证据库 `add-ui-touch-targets/touch-targets/37ddd752/`。
+  命令为 `pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts`；协调者要求补入 `/account` 后，
+  在 main（fc36409c）上 16 项通过，全部基线按该 SHA 重新生成，在证据库 `add-ui-touch-targets/touch-targets/fc36409c/`。
 
 ## 3. 核心：尺寸阶梯与 Button（一个 PR，依赖第 2 组）
 

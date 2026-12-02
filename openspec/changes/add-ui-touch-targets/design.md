@@ -270,12 +270,13 @@
   - 不用 `devices['iPhone 13']`：它默认 WebKit，CI 与本地只安装了 Chromium（`docs/ci.md`「install-chromium」）。
 - **页面**（浅色与深色各一张；深色用 `colorScheme: 'dark'`）：
   1. 登录页 `/login`；
-  2. 设置表单 `/app/$slug/settings`，经 `register()` 夹具建用户；
-  3. 后台列表 `/admin/feedback`：有筛选工具条（`data-table.tsx:353`）与行操作 sm 按钮（`routes/admin/feedback.tsx:227,256`）；用 `fixtureDb()` 写一条反馈，并沿用 `admin-*.spec.ts` 的管理员夹具；
-  4. 定价页 `/pricing`；
-  5. 工作台手机抽屉：`/app/$slug` 点 `SidebarTrigger`（`features/app-shell/sidebar-layout.tsx:163`）；
-  6. 打开的下拉菜单：在抽屉中打开账户菜单（`sidebar-layout.tsx:399`）；
-  7. 桌面对照：用默认桌面设备（无 hasTouch）在 1440×900 下截登录页与后台列表，断言 Button default 与 Input 的高度仍是 36。
+  2. 空间设置 `/app/$slug/settings`，经 `register()` 夹具建用户；默认单租户（`tenancy.multiTenant: false`）下只有席位与成员列表；
+  3. 设置表单 `/account`（个人资料表单：输入框与保存按钮），补足上一项在默认配置下没有表单控件的缺口；
+  4. 后台列表 `/admin/feedback`：有筛选工具条（`data-table.tsx:353`）与行操作 sm 按钮（`routes/admin/feedback.tsx:227,256`）；用 `fixtureDb()` 写一条反馈，并沿用 `admin-*.spec.ts` 的管理员夹具；
+  5. 定价页 `/pricing`；
+  6. 工作台手机抽屉：`/app/$slug` 点 `SidebarTrigger`（`features/app-shell/sidebar-layout.tsx:163`）；
+  7. 打开的下拉菜单：在抽屉中打开账户菜单（`sidebar-layout.tsx:399`）；
+  8. 桌面对照：用默认桌面设备（无 hasTouch）在 1440×900 下截登录页与后台列表，断言 Button default 与 Input 的高度仍是 36。
 - **断言**（触屏组）：
   - 登录页提交按钮与输入框的 `getBoundingClientRect().height === 44`；
   - 后台列表行操作按钮的高度仍是 32；
@@ -284,7 +285,7 @@
 - **证据目录**：
   - 截图写入 `${EVIDENCE_DIR:-test-results/evidence}/touch-targets/<git 短 SHA>/`，命名为 `<页面>-<mobile|desktop>-<light|dark>[-hit].png`；
   - 提交到私有证据库，PR 只引用路径。
-  - 第 2 组先在 main 上跑一次，作为「改动前」基线。
+  - 第 2 组先在 main 上跑一次，作为「改动前」基线：共 16 张（触屏 7 页 × 浅色与深色，桌面 2 页 × 浅色），`-hit` 叠加图另计。
 
 ### 9. 文档与指纹清单
 
