@@ -237,7 +237,7 @@ export function StudioWorksView({
       {works.length > 0 ? (
         <ul
           aria-label={m.studio_my_works()}
-          className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-4 lg:grid-cols-4"
+          className="grid grid-cols-2 gap-2.5 md:gap-4 lg:grid-cols-3 xl:grid-cols-4"
         >
           {works.map((item) => (
             <li key={item.fileId}>
@@ -500,15 +500,16 @@ function WorkCard({
             onDelete={canWrite ? onDelete : null}
           />
         </div>
-        {/* 触屏平板上间距加到 8：「更多」小图标按钮扩大的点击区域不盖住左侧按钮 */}
-        <div className="flex items-center gap-1.5 max-md:hidden pointer-coarse:gap-2">
-          <time
-            dateTime={item.createdAt}
-            className="flex-1 text-caption text-muted-foreground"
-            suppressHydrationWarning
-          >
-            {formatWorkTime(item.createdAt)}
-          </time>
+        {/* 日期单独一行不折行，按钮行只放主操作与「更多」：窄卡片上「更多」不再被卡片裁掉（设计师 2026-12-02） */}
+        <time
+          dateTime={item.createdAt}
+          className="truncate text-caption text-muted-foreground max-md:hidden"
+          suppressHydrationWarning
+        >
+          {formatWorkTime(item.createdAt)}
+        </time>
+        {/* 间距 8：「更多」小图标按钮在触屏上扩大的点击区域不盖住左侧按钮 */}
+        <div className="flex items-center gap-2 max-md:hidden">
           {canWrite ? (
             <>
               {primary ? (
@@ -522,7 +523,9 @@ function WorkCard({
                   {primary.label}
                 </Button>
               ) : null}
+              {/* 「更多」固定在右侧：已下架的作品没有主操作时也不移到左边 */}
               <WorkMenu
+                className="ml-auto"
                 label={m.studio_more_actions({ title })}
                 primary={null}
                 download={download}
