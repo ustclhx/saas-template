@@ -61,6 +61,11 @@ test('页面技能第 1 步检查原型索引，缺失时转入 ui-design', () =
     assert.match(first, /\n## 1\. (检查设计稿|判断是否需要设计稿)/, `${name} 第 1 步标题`)
     assert.match(first, /docs\/design\/prototypes\/README\.md/, `${name} 缺少项目原型索引`)
     assert.match(first, /docs\/design-system\/prototypes\/README\.md/, `${name} 缺少模板原型索引`)
+    assert.match(
+      first,
+      /`docs\/design-system\.md` §8\.2[^\n]*同名 PNG/,
+      `${name} 缺少 PNG 关卡引用`,
+    )
     if (name !== 'ui-design') assert.match(first, /转入 `ui-design`/)
   }
 })

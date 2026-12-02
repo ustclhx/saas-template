@@ -12,7 +12,8 @@ description: 为本模板新增需要登录的 app 空间页面或 admin 后台�
 先过设计稿关卡：
 
 1. 判断是否需要设计稿：新增页面与较大布局改动需要，文案、小样式与缺陷修复免；唯一标准见 `docs/design-system.md` §8.1，拿不准时向设计师或使用者确认。
-2. 需要时查原型索引（衍生项目 `docs/design/prototypes/README.md`，模板 `docs/design-system/prototypes/README.md`）：本页面有一行且该行的副本文件存在才算通过。
+2. 需要时查原型索引（衍生项目 `docs/design/prototypes/README.md`，模板 `docs/design-system/prototypes/README.md`）。
+   按 `docs/design-system.md` §8.2 核对本页面的索引行、画板源码与同名 PNG，存量副本的 PNG 豁免按该节执行。
    ```sh
    INDEX=$(test -f .template-base.json && echo docs/design/prototypes/README.md || echo docs/design-system/prototypes/README.md)
    grep -n '<页面或路由>' "$INDEX"

@@ -3,7 +3,8 @@
 模板自身已确认的设计稿副本与索引（流程见 `ui-design` 技能，规则见 [设计规范 §8.2](../../design-system.md#82-设计稿确认与原型索引)）。
 本目录属于模板维护资料，生成器不复制到衍生项目；衍生项目的索引在 `docs/design/prototypes/README.md`。
 
-关卡检查：本页面在下表中有一行，且「副本文件」（相对本目录）存在。确认者按设计规范 §8.2 分两类：
+按 [设计规范 §8.2](../../design-system.md#82-设计稿确认与原型索引) 核对本页面的索引行、画板源码与同名 PNG，存量副本的 PNG 豁免按该节执行。
+「副本文件」路径相对本目录。确认者按设计规范 §8.2 分两类：
 视觉方向、首页与核心流程的整体改版由使用者本人在会话中确认，写 `使用者：「<原话>」`；其余由设计师按设计规范确认，写 `设计师：<依据>`。
 确认后画布再改动须由原类别的确认者重新确认，并更新本行与副本。OpenSpec `design.md` 只引用本表的行。
 「画布链接」只是确认时的记录，Artifact 按账号私有，其他账号或开发者通常打不开；实现与验收一律以「副本文件」为准。
@@ -32,7 +33,7 @@
 
 副本格式：`ui-review/` 保存画布确认版本的画板源码（`*.dc.html`）与画布索引 `canvas.json`。源码依赖画布运行时，
 不能脱离 claude.ai 直接渲染，但完整包含布局、token 取值、文案与各状态分支（`state` / `dark` tweak），
-实现与验收按源码逐项对照；需要图片时由使用者从画布导出 PNG 放到同目录。
+实现与验收以副本为准，PNG 留存按 [设计规范 §8.2](../../design-system.md#82-设计稿确认与原型索引) 执行。
 | 语言提示条（水合后固定定位，桌面右下 / 手机底部，叠在 Ask AI 上方）与语言切换器（只列本页真实存在的语言版本） | https://claude.ai/artifact/BXaZ5WDiiv1cqBC11KumVY | 2026-11-20 | 使用者：在会话中选择 切换器 A（隐藏）、桌面右下、手机叠在 Ask AI 上方、接受全部变更提议 | multilingual-seo/Main.dc.html、multilingual-seo/MainDark.dc.html、multilingual-seo/Mobile.dc.html、multilingual-seo/MobileDark.dc.html、multilingual-seo/Switcher.dc.html、multilingual-seo/Motion.dc.html、multilingual-seo/Spec.dc.html | multilingual-seo（新组件 LanguagePrompt、Languages 图标、float-enter/exit 动画 160/120ms 与减弱动画版本、切换器改为链接 Dropdown、浮动控件总高 CSS 变量，均已同意）；已接受偏离：菜单行按规范 36px 且非当前项弱化、只有一个语言版本时切换器仍显示、无 Ask AI 时提示条距底 72px、ML-09 用 7 天浏览器登录标记（使用者 2026-11-20 确认） |
 | 后台敏感操作验证弹窗 StepUpDialog（按账号可用方式：验证器 / 备用码 / 邮箱验证码 / 密码；未发送、已发送与重发倒计时、错误与剩余次数、锁定、验证中、成功后自动继续、无可用方式、救援模式；顶部「已验证剩余时间」与救援警示条；手机底部面板） | https://claude.ai/artifact/34yAK9z9Fc5ZnCAVHRFYUx | 2026-11-25 | 使用者：「确认画布设计」 | admin-step-up/Main.dc.html、admin-step-up/DialogMobile.dc.html | add-admin-step-up（6 位验证码输入：@saas/ui 无 InputOTP 时按 UPSTREAM 接入，使用者随画布确认）；已接受偏离（使用者 2026-11-26 确认「确认全部六条建议，包括执行时不校验余额变化」）：「已验证剩余时间」改为正文右上 Badge（后台无顶部标题栏）、手机沿用内联导航而非汉堡菜单、方式切换用 Tabs 紧凑分段、无可用方式时显示 runbook 路径 `docs/runbooks/admin-step-up-rescue.md` |
 | 后台确认 AI 发起的操作 /admin/confirm/$id（摘要、现值 → 执行后表格、发起令牌与时间、剩余有效期；待确认、执行中、已完成、未执行：令牌已吊销 / 目标已变化、失败、已拒绝、已过期、非发起人只读可拒绝、不存在；手机底部操作栏） | https://claude.ai/artifact/34yAK9z9Fc5ZnCAVHRFYUx | 2026-11-25 | 使用者：「确认画布设计」 | admin-step-up/Confirm.dc.html、admin-step-up/ConfirmMobile.dc.html | add-admin-step-up（无新组件）；已接受偏离（使用者 2026-11-26 确认「确认全部六条建议，包括执行时不校验余额变化」）：时间显示 UTC 到分钟、积分调整显示「积分余额 当前（打开时实时）→ 执行后」并注明发起时余额且执行不比对余额、结果行显示处理时间与处理人而不显示验证方式 |
