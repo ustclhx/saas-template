@@ -16,7 +16,7 @@ import {
 const UI_DIR = fileURLToPath(new URL('../packages/ui', import.meta.url))
 
 /** 临时项目夹具：brand.css、template.config.ts 与可选的 check-ui.allow.local.json；组件包用本仓库的 */
-async function fixture(t, brand, { preset, allow, config } = {}) {
+async function fixture(t, brand, { preset, allow, config, files = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'brand-contrast-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'apps/web/src/styles'), { recursive: true })
@@ -31,6 +31,11 @@ async function fixture(t, brand, { preset, allow, config } = {}) {
   )
   if (allow) {
     writeFileSync(join(root, 'scripts/check-ui.allow.local.json'), JSON.stringify(allow))
+  }
+  // 其他文件（相对仓库根），用于 @import 夹具
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), content)
   }
   const result = await checkBrandContrast(root, { uiDir: UI_DIR })
   return { result, ...formatReport(result) }
@@ -457,7 +462,7 @@ test('直接读取配置对象：preset 前有嵌套对象时仍取到 preset，
   )
 })
 
-// ---- 第 2 轮评审：:is() / :where()、@import、嵌套层顺序、局部主题类 ----
+// ---- 第 2 轮评审：:is() / :where()、嵌套层顺序、局部主题类 ----
 
 test(':where() / :is() 中的 :root、html 按根元素展开，:where() 的优先级为 0', async (t) => {
   const plain = await fixture(t, `:root { ${BAD_MUTED} }\n`)
@@ -503,20 +508,183 @@ test(':where() / :is() 中的 :root、html 按根元素展开，:where() 的优�
   )
 })
 
-test('brand.css 中的 @import 报失败，提示把覆盖直接写进 brand.css', async (t) => {
-  for (const statement of ['@import "./theme.css"', '@import url(theme.css) layer(base)']) {
-    const { ok, text, result } = await fixture(t, `${statement};\n:root { --x: red; }\n`)
-    assert.equal(ok, false)
-    assert.deepEqual(violationKeys(result), [`brand.css ${statement}`])
-    assert.match(text, /导入文件中的覆盖不会被检查，请把覆盖直接写进 brand\.css/)
+// ---- @import 顺着读取 ----
+
+const STYLES = 'apps/web/src/styles'
+
+test('同一仓库内的相对导入顺着读取：屏幕生效的覆盖被检查，报告写明来自哪个文件', async (t) => {
+  const plain = await fixture(t, `:root { ${BAD_MUTED} }\n`)
+  for (const statement of [
+    '@import "./theme.css"',
+    "@import 'theme.css'",
+    '@import url(./theme.css)',
+    '@import url("theme.css") screen',
+    '@import "./theme.css" not print',
+    '@import "./theme.css" supports(display: grid)',
+  ]) {
+    const { ok, text, result } = await fixture(t, `${statement};\n`, {
+      files: { [`${STYLES}/theme.css`]: `:root { ${BAD_MUTED} }\n` },
+    })
+    assert.equal(ok, false, statement)
+    assert.deepEqual(violationKeys(result), violationKeys(plain.result), statement)
+    assert.deepEqual(result.imported, [`${STYLES}/theme.css`])
+    assert.match(
+      text,
+      /global light +muted-foreground \/ background：--muted-foreground 对 --background = 1\.83:1，阈值 4\.5:1（--muted-foreground 取自 apps\/web\/src\/styles\/theme\.css）/,
+    )
+    assert.match(text, /顺着读取的导入文件：apps\/web\/src\/styles\/theme\.css/)
   }
-  const allowed = await fixture(t, '@import "./print.css";\n', {
+  // 被导入文件中的相对导入按该文件所在目录解析；brand.css 中后写的规则胜过导入的规则
+  const nested = await fixture(t, '@import "../features/a/a.css";\n', {
+    files: {
+      'apps/web/src/features/a/a.css': '@import "./b/b.css";\n',
+      'apps/web/src/features/a/b/b.css': `:root { ${BAD_MUTED} }\n`,
+    },
+  })
+  assert.deepEqual(violationKeys(nested.result), violationKeys(plain.result))
+  assert.deepEqual(nested.result.imported, [
+    'apps/web/src/features/a/a.css',
+    'apps/web/src/features/a/b/b.css',
+  ])
+  const overridden = await fixture(
+    t,
+    '@import "./theme.css";\n:root { --muted-foreground: var(--foreground); }\n',
+    { files: { [`${STYLES}/theme.css`]: `:root { ${BAD_MUTED} }\n` } },
+  )
+  assert.ok(overridden.ok, overridden.text)
+})
+
+test('@import … print 与被导入文件内全为 @media print 时都不报，列入摘要', async (t) => {
+  const printOnly = await fixture(t, '@import "./print.css" print;\n', {
+    files: {
+      [`${STYLES}/print.css`]: `:root { ${BAD_MUTED} }\n.chart { --foreground: #ffffff; }\n`,
+    },
+  })
+  assert.ok(printOnly.ok, printOnly.text)
+  assert.deepEqual(printOnly.result.unchecked, [
+    `${STYLES}/print.css：@media print :root`,
+    `${STYLES}/print.css：@media print .chart`,
+  ])
+  // xuanxue 的 chart-print.css：文件内只有 @media print
+  const chartPrint = await fixture(t, '@import "../features/charts/chart-print.css";\n', {
+    files: {
+      'apps/web/src/features/charts/chart-print.css': `@media print {\n  .chart-frame { --accent: CanvasText; --on-accent: Canvas; }\n  :root { ${BAD_MUTED} }\n}\n`,
+    },
+  })
+  assert.ok(chartPrint.ok, chartPrint.text)
+  assert.match(
+    chartPrint.text,
+    /未检查的局部或条件规则：apps\/web\/src\/features\/charts\/chart-print\.css：@media print \.chart-frame；/,
+  )
+})
+
+test('带 layer(...) 的导入按该层参与层叠', async (t) => {
+  const bad = { files: { [`${STYLES}/theme.css`]: `:root { ${BAD_MUTED} }\n` } }
+  // 写进 base 层：与基线同层，源码顺序在后，覆盖基线
+  const base = await fixture(t, '@import "./theme.css" layer(base);\n', bad)
+  assert.equal(base.result.violations.length, 5)
+  // 未分层的 brand.css 规则胜过分层导入的规则
+  assert.ok(
+    (
+      await fixture(
+        t,
+        '@import "./theme.css" layer(base);\n:root { --muted-foreground: var(--foreground); }\n',
+        bad,
+      )
+    ).ok,
+  )
+  // 被导入文件中的子层排在 base 之前：基线胜出
+  const sub = await fixture(t, '@import url(theme.css) layer(base);\n', {
+    files: { [`${STYLES}/theme.css`]: `@layer x {\n  :root { ${BAD_MUTED} }\n}\n` },
+  })
+  assert.ok(sub.ok, sub.text)
+  // 匿名层排在 tailwind 各层之后，仍覆盖基线
+  assert.equal(
+    (await fixture(t, '@import "./theme.css" layer;\n', bad)).result.violations.length,
+    5,
+  )
+  assert.deepEqual(
+    parseCss(
+      '@import "./theme.css" layer(base);\n',
+      ['theme', 'base', 'components', 'utilities'],
+      {},
+    ).problems.map((p) => p.statement),
+    ['@import "./theme.css" layer(base)'],
+  )
+})
+
+test('导入时的其他条件按 at-rule 规则分类，失败与例外的范围写被导入文件', async (t) => {
+  const files = { [`${STYLES}/wide.css`]: `:root { ${BAD_MUTED} }\n` }
+  const { ok, text, result } = await fixture(t, '@import "./wide.css" (min-width: 640px);\n', {
+    files,
+  })
+  assert.equal(ok, false)
+  assert.deepEqual(violationKeys(result), [
+    `${STYLES}/wide.css 无法归入范围 @media (min-width: 640px) :root`,
+  ])
+  assert.match(text, /媒体查询 \(min-width: 640px\) 只在部分条件下生效/)
+  const allowed = await fixture(t, '@import "./wide.css" (min-width: 640px);\n', {
+    files,
+    allow: {
+      brandContrast: [
+        {
+          scope: `${STYLES}/wide.css`,
+          check: '无法归入范围 @media (min-width: 640px) :root',
+          reason: '只在宽屏调整',
+        },
+      ],
+    },
+  })
+  assert.ok(allowed.ok, allowed.text)
+})
+
+test('外部地址、绝对路径、越出仓库根、读不到的文件、循环导入与过深的导入都报失败', async (t) => {
+  for (const [statement, reason] of [
+    ['@import "https://cdn.example.com/theme.css"', /外部地址的导入不会被检查/],
+    ['@import url(//cdn.example.com/theme.css)', /外部地址的导入不会被检查/],
+    ['@import url(data:text/css,a)', /外部地址的导入不会被检查/],
+    ['@import "/styles/theme.css"', /绝对路径的导入不会被检查/],
+    ['@import "../../../../../outside.css"', /导入的文件在仓库之外/],
+    ['@import "./missing.css"', /读不到导入的文件 apps\/web\/src\/styles\/missing\.css/],
+  ]) {
+    const { ok, text, result } = await fixture(t, `${statement};\n`)
+    assert.equal(ok, false, statement)
+    assert.deepEqual(violationKeys(result), [`brand.css ${statement}`])
+    assert.match(text, reason)
+    assert.match(text, /请把覆盖直接写进 brand\.css，或登记例外/)
+  }
+  const cycle = await fixture(t, '@import "./a.css";\n', {
+    files: {
+      [`${STYLES}/a.css`]: '@import "./b.css";\n',
+      [`${STYLES}/b.css`]: '@import "./a.css";\n',
+    },
+  })
+  assert.deepEqual(violationKeys(cycle.result), [`${STYLES}/b.css @import "./a.css"`])
+  assert.match(
+    cycle.text,
+    /循环导入：apps\/web\/src\/styles\/brand\.css → apps\/web\/src\/styles\/a\.css → apps\/web\/src\/styles\/b\.css → apps\/web\/src\/styles\/a\.css/,
+  )
+  const self = await fixture(t, '@import "./brand.css";\n')
+  assert.match(self.text, /循环导入/)
+  /** @type {Record<string, string>} */
+  const chain = {}
+  for (let i = 1; i <= 8; i++) chain[`${STYLES}/d${i}.css`] = `@import "./d${i + 1}.css";\n`
+  const deep = await fixture(t, '@import "./d1.css";\n', { files: chain })
+  assert.deepEqual(violationKeys(deep.result), [`${STYLES}/d7.css @import "./d8.css"`])
+  assert.match(deep.text, /导入层级超过 8 层/)
+  // 写在其他规则之后的 @import 会被浏览器忽略
+  const late = await fixture(t, ':root { --x: red; }\n@import "./theme.css";\n', {
+    files: { [`${STYLES}/theme.css`]: '' },
+  })
+  assert.match(late.text, /@import 须写在文件开头、其他规则之前/)
+  // 例外按报告中的范围与语句登记
+  const allowed = await fixture(t, '@import "https://cdn.example.com/theme.css";\n', {
     allow: {
       brandContrast: [
         {
           scope: 'brand.css',
-          check: '@import "./print.css"',
-          reason: '只含 @media print 的打印 token',
+          check: '@import "https://cdn.example.com/theme.css"',
+          reason: '外部字体样式，不含颜色变量',
         },
       ],
     },
