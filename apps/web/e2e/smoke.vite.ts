@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import appConfig from '../vite.config.ts'
 
@@ -7,7 +8,7 @@ const localPaymentRuntime: Plugin = {
   enforce: 'pre',
   resolveId(source, importer) {
     if (source === './runtime.ts' && importer?.endsWith('/packages/billing/src/index.ts'))
-      return new URL('./smoke-payment-runtime.ts', import.meta.url).pathname
+      return fileURLToPath(new URL('./smoke-payment-runtime.ts', import.meta.url))
   },
 }
 

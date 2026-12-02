@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@playwright/test'
 import { loadEnv } from 'vite'
 import { paymentKeys } from '../../../../scripts/local-payment-env.mjs'
@@ -11,7 +12,7 @@ if (
   (process.env.STAGING_URL || process.env.NEON_READONLY_URL)
 )
   throw new Error('Unset remote target variables before selecting the local config')
-const env = loadEnv('worktree', new URL('../../../../', import.meta.url).pathname, '')
+const env = loadEnv('worktree', fileURLToPath(new URL('../../../../', import.meta.url)), '')
 const db = new URL(env.DATABASE_URL ?? 'http://missing')
 if (!['localhost', '127.0.0.1'].includes(db.hostname) || !db.pathname.startsWith('/saas_wt_'))
   throw new Error('Local acceptance requires an isolated worktree database')
@@ -36,7 +37,7 @@ export default defineConfig({
   globalSetup: './local-setup.ts',
   use: { ...base.use, baseURL: process.env.STAGING_URL },
   webServer: {
-    cwd: new URL('../../', import.meta.url).pathname,
+    cwd: fileURLToPath(new URL('../../', import.meta.url)),
     command:
       'pnpm exec vite dev --config e2e/staging-acceptance/local.vite.ts > ../../test-results/staging-acceptance-local.log 2>&1',
     url: `${process.env.STAGING_URL}/api/health`,

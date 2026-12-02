@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { simulateClientIp } from './fixtures.ts'
@@ -60,7 +61,8 @@ test('share card previews render every variant at 1200x630', async ({ page }) =>
 // 截图与 axe 结果写入证据目录（EVIDENCE_DIR，未设置时为已忽略的 test-results/evidence），与设计稿副本
 // docs/design-system/prototypes/chat-components/States.dc.html 人工对照。
 const chatEvidenceDir = resolve(
-  process.env.EVIDENCE_DIR ?? new URL('../../../test-results/evidence', import.meta.url).pathname,
+  process.env.EVIDENCE_DIR ??
+    fileURLToPath(new URL('../../../test-results/evidence', import.meta.url)),
   'ai-chat-components',
 )
 

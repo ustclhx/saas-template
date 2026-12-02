@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { projectCriticalCssAllowRules } from './critical-css.project.mjs'
 import {
   brandOverridesFontSans,
@@ -15,7 +16,7 @@ import {
   optimizeHtml,
 } from './marketing-html.mjs'
 
-const dist = new URL('../dist/', import.meta.url).pathname
+const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const root = join(dist, 'client')
 const optionsFile = join(dist, '.build/marketing-performance.json')
 // 配置文件缺失（直接对旧产物运行本脚本）时按默认值处理，与改动前一致

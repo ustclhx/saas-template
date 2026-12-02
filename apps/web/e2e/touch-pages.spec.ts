@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
 import { MODEL_CACHE_KEY } from '@saas/ai'
 import { grant } from '@saas/credits'
@@ -27,7 +28,7 @@ import { stubTurnstile } from './turnstile.ts'
 
 test.skip(!templateConfig.plugins.studio, 'studio 插件未启用时 studio 页面无从截图')
 
-const repoRoot = new URL('../../../', import.meta.url).pathname
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
 const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoRoot })
   .toString()
   .trim()

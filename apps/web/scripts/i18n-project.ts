@@ -5,6 +5,7 @@
 // 语言列表只在 template.config.ts 中维护。
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { type CompilerOptions, compile, paraglideVitePlugin } from '@inlang/paraglide-js'
 import { EMAIL_LOCALES } from '@saas/email/queue'
 import type { Plugin } from 'vite'
@@ -22,7 +23,7 @@ export interface MissingMessage {
   readonly key: string
 }
 
-const WEB_ROOT = new URL('..', import.meta.url).pathname
+const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
 // settings.json 中的相对路径以 project.inlang 的上级目录为基准；文案格式插件从本地加载，构建不依赖 CDN
 const MESSAGE_FORMAT_PLUGIN = './node_modules/@inlang/plugin-message-format/dist/index.js'
 

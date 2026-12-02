@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { expect, type Page, test } from '@playwright/test'
 import { createDb } from '@saas/db'
 import { loadEnv } from 'vite'
@@ -14,7 +15,7 @@ const CLOSE = /close notifications|关闭通知/i
 
 function notificationFixture() {
   const sql = fixtureDb()
-  const env = loadEnv('worktree', new URL('../../../', import.meta.url).pathname, '')
+  const env = loadEnv('worktree', fileURLToPath(new URL('../../../', import.meta.url)), '')
   const db = createDb({ connectionString: env.DATABASE_URL as string })
   return { sql, db }
 }

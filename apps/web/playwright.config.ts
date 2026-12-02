@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 import { loadEnv } from 'vite'
 import { paymentKeys } from '../../scripts/local-payment-env.mjs'
@@ -6,7 +7,7 @@ import { paymentKeys } from '../../scripts/local-payment-env.mjs'
 // 端口取自 Orca worktree 的 .env.worktree（docs/09-parallel-plan.md §2），不存在时用默认端口。
 // 离线 suite 使用独立 dev 子进程并清空支付绑定，避免读取根 dotenv 真值或复用旧 Worker。
 // 测试结束后只停止 Playwright 自己启动的进程。
-const repoRoot = new URL('../../', import.meta.url).pathname
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const worktreeEnv = loadEnv('worktree', repoRoot, '')
 const webPort = Number(worktreeEnv.WEB_PORT ?? 3000)
 const authLogPath = process.env.E2E_AUTH_LOG ?? '/tmp/p1-phase-e2e-auth.log'

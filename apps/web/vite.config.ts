@@ -12,7 +12,7 @@ import { prerenderEnvFallback } from './scripts/prerender-env.ts'
 import { pricingSnapshotPlugin } from './scripts/pricing-snapshot.ts'
 import { sitePlugins } from './scripts/vite-shared.ts'
 
-const repoRoot = new URL('../../', import.meta.url).pathname
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const performanceOptionsFile = fileURLToPath(
   new URL('./dist/.build/marketing-performance.json', import.meta.url),
 )

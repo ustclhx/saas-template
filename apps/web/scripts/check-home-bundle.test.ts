@@ -349,7 +349,7 @@ describe('首页包预算（add-marketing-critical-path）', () => {
       mkdirSync(join(root, path, '..'), { recursive: true })
       writeFileSync(join(root, path), content)
     }
-    const script = new URL('./check-home-bundle.mjs', import.meta.url).pathname
+    const script = fileURLToPath(new URL('./check-home-bundle.mjs', import.meta.url))
     const run = () =>
       spawnSync(process.execPath, [script, join(root, 'client'), join(root, 'server')], {
         encoding: 'utf8',
@@ -385,7 +385,7 @@ describe('首页包预算（add-marketing-critical-path）', () => {
       mkdirSync(join(root, path, '..'), { recursive: true })
       writeFileSync(join(root, path), content)
     }
-    const script = new URL('./check-home-bundle.mjs', import.meta.url).pathname
+    const script = fileURLToPath(new URL('./check-home-bundle.mjs', import.meta.url))
     const result = spawnSync(
       process.execPath,
       [script, join(root, 'client'), join(root, 'server')],
@@ -458,7 +458,7 @@ describe('服务端首页闭包（add-og-images 5.5）', () => {
       'index.html': '<script type="module" src="/assets/entry.js"></script>',
       'assets/entry.js': '',
     })
-    const script = new URL('./check-home-bundle.mjs', import.meta.url).pathname
+    const script = fileURLToPath(new URL('./check-home-bundle.mjs', import.meta.url))
     const result = spawnSync(process.execPath, [script, root, join(root, 'missing-server')], {
       encoding: 'utf8',
     })

@@ -1,8 +1,9 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import templateConfig from '../../../../template.config.ts'
 import appConfig from '../../vite.config.ts'
 
-const helper = new URL('./local-media.ts', import.meta.url).pathname
+const helper = fileURLToPath(new URL('./local-media.ts', import.meta.url))
 function replaceOnce(code: string, needle: string, replacement: string) {
   if (code.split(needle).length !== 2) throw new Error(`Local transform mismatch: ${needle}`)
   return code.replace(needle, replacement)
@@ -12,7 +13,7 @@ const mocks: Plugin = {
   enforce: 'pre',
   resolveId(source, importer) {
     if (source === './model.ts' && importer?.endsWith('/packages/ai/src/text/index.ts'))
-      return new URL('./local-text-model.ts', import.meta.url).pathname
+      return fileURLToPath(new URL('./local-text-model.ts', import.meta.url))
   },
   transform(code, id) {
     if (this.environment.name !== 'ssr' || !templateConfig.plugins.media) return

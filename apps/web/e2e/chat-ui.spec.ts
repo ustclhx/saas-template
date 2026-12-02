@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import {
@@ -18,7 +19,8 @@ import { stubTurnstile } from './turnstile.ts'
 // 本地没有真实模型：页面的 fetch 被替换为可控的 UI message 流；选择器只用结构与 data 属性，不依赖界面语言。
 
 const evidenceDir = resolve(
-  process.env.EVIDENCE_DIR ?? new URL('../../../test-results/evidence', import.meta.url).pathname,
+  process.env.EVIDENCE_DIR ??
+    fileURLToPath(new URL('../../../test-results/evidence', import.meta.url)),
   'add-ai-chat-components',
 )
 

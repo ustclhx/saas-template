@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { expect, type Page } from '@playwright/test'
 import type { Database } from '@saas/db'
@@ -18,7 +19,7 @@ export async function hydrated(page: Page) {
 
 export const PASSWORD = 'correct-horse-battery'
 export const APP_URL = /\/app\/u-[a-z0-9]+\/?$/
-const env = loadEnv('worktree', new URL('../../../', import.meta.url).pathname, '')
+const env = loadEnv('worktree', fileURLToPath(new URL('../../../', import.meta.url)), '')
 const require = createRequire(new URL('../../../packages/db/package.json', import.meta.url))
 // Never fall back to a shared checkout database.
 // jsonb 参数用 sql.json(x)：裸 postgres.js 客户端会把 JSON.stringify(x)::jsonb 再编码一次，存成 JSON 字符串。

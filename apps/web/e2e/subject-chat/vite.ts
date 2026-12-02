@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import appConfig from '../../vite.config.ts'
 
@@ -9,9 +10,9 @@ const harness: Plugin = {
   resolveId(source, importer) {
     if (!importer) return
     if (source === './subject-providers.ts' && importer.includes('/src/features/ai/'))
-      return new URL('./providers.ts', import.meta.url).pathname
+      return fileURLToPath(new URL('./providers.ts', import.meta.url))
     if (source.endsWith('features/ai/subject-chat.tsx') && importer.includes('/chat/context.tsx'))
-      return new URL('./harness.tsx', import.meta.url).pathname
+      return fileURLToPath(new URL('./harness.tsx', import.meta.url))
   },
 }
 

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
@@ -23,7 +24,7 @@ export default async function setup() {
       throw error
     })
     await migrate(drizzle(sql), {
-      migrationsFolder: new URL('../migrations', import.meta.url).pathname,
+      migrationsFolder: fileURLToPath(new URL('../migrations', import.meta.url)),
     })
     await sql`select pg_advisory_unlock(${MIGRATION_LOCK_ID})`
   } finally {

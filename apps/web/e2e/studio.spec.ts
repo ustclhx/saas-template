@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, type Page, type Route, test } from '@playwright/test'
 import { MODEL_CACHE_KEY } from '@saas/ai'
 import { grant } from '@saas/credits'
@@ -25,7 +26,8 @@ const kinds = (studio?.kinds ?? ['image', 'video']).filter(
   (kind) => templateConfig.ai[kind as 'image' | 'video'],
 )
 const EVIDENCE = resolve(
-  process.env.EVIDENCE_DIR ?? new URL('../../../test-results/evidence', import.meta.url).pathname,
+  process.env.EVIDENCE_DIR ??
+    fileURLToPath(new URL('../../../test-results/evidence', import.meta.url)),
   'add-media-studio/group-8',
 )
 

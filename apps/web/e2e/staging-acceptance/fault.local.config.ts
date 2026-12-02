@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import { defineConfig } from '@playwright/test'
 import { paymentKeys } from '../../../../scripts/local-payment-env.mjs'
@@ -46,7 +47,7 @@ const version = execFileSync('git', ['rev-parse', 'HEAD'], {
 }).trim()
 process.env.STAGING_FAULT_EXPECTED_SHA = version
 process.env.APP_VERSION = version
-const rootPath = () => new URL('../../../../', import.meta.url).pathname
+const rootPath = () => fileURLToPath(new URL('../../../../', import.meta.url))
 const credentials = readLocalAdminCredentials()
 process.env.STAGING_ADMIN_EMAIL =
   credentials?.email ??
@@ -84,7 +85,7 @@ export default defineConfig({
   // 本地无人工操作：单步操作 30 秒内无响应即失败并给出定位，不等到整套超时。
   use: { ...base.use, baseURL: origin, headless: true, actionTimeout: 30_000 },
   webServer: {
-    cwd: new URL('../../', import.meta.url).pathname,
+    cwd: fileURLToPath(new URL('../../', import.meta.url)),
     command: 'pnpm exec vite dev --config e2e/staging-acceptance/fault.local.vite.ts',
     url: `${origin}/api/health`,
     reuseExistingServer: false,

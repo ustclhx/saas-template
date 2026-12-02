@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { defineConfig, type Plugin } from 'vite'
@@ -17,8 +18,8 @@ if (
   throw new Error('Local fault Vite requires an isolated loopback database')
 for (const binding of ['HYPERDRIVE', 'HYPERDRIVE_CACHED'])
   process.env[`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_${binding}`] = database.toString()
-const runtimeHelper = new URL('./fault-local-runtime.ts', import.meta.url).pathname
-const mediaHelper = new URL('./fault-local-media.ts', import.meta.url).pathname
+const runtimeHelper = fileURLToPath(new URL('./fault-local-runtime.ts', import.meta.url))
+const mediaHelper = fileURLToPath(new URL('./fault-local-media.ts', import.meta.url))
 const mediaEnabled = Boolean(templateConfig.plugins.media)
 function replaceOnce(code: string, needle: string, replacement: string) {
   if (code.split(needle).length !== 2) throw new Error(`Local fault transform mismatch: ${needle}`)
@@ -29,7 +30,7 @@ const fixture: Plugin = {
   enforce: 'pre',
   resolveId(source, importer) {
     if (source === './model.ts' && importer?.endsWith('/packages/ai/src/text/index.ts'))
-      return new URL('./local-text-model.ts', import.meta.url).pathname
+      return fileURLToPath(new URL('./local-text-model.ts', import.meta.url))
   },
   transform(code, id) {
     if (this.environment.name !== 'ssr') return
@@ -61,7 +62,7 @@ const fixture: Plugin = {
       return replaceOnce(
         code,
         "import { handleFileDownload } from '../../../features/files/http.ts'",
-        `import { localDownload as handleFileDownload } from ${JSON.stringify(new URL('./local-media.ts', import.meta.url).pathname)}`,
+        `import { localDownload as handleFileDownload } from ${JSON.stringify(fileURLToPath(new URL('./local-media.ts', import.meta.url)))}`,
       )
   },
 }
