@@ -7,7 +7,7 @@
 
   | 组 | 依赖 | PR | 说明 |
   |---|---|---|---|
-  | 第 1 组 规划与确认 | 无 | 本规划 PR 与设计师答复 | 1.2 只阻塞 4.5 |
+  | 第 1 组 规划与确认 | 无 | 本规划 PR 与使用者答复 | 1.2 只阻塞 4.5 |
   | 第 2 组 截图脚本 | 无 | 1 个 | 〔现在〕只新增文件，先在 main 上跑出「改动前」基线 |
   | 第 3 组 核心 | 第 2 组 | 1 个 | `size-context.tsx` 与 Button，以及经 `control` 自动生效的组件、必须同时修的调用方 |
   | 第 4 组 行与列表 | 第 3 组；4.5 另依赖 1.2 | 1 个 | 侧边栏、分页、Checkbox / Switch / Label 行、组件内的紧凑按钮组 |
@@ -27,9 +27,11 @@
   - 在 `docs/design-system/prototypes/README.md` 登记一行，「所属 change」为 add-ui-touch-targets。
 
   验证：五个文件与设计师副本逐字节一致（`cmp`），内容中没有密钥、个人邮箱或账号信息。（本规划 PR 完成。）
-- [ ] 1.2 设计师确认 design 决策 6：紧凑密度下上下堆叠的列表行（选项、侧边栏条目、RadioGroup 行）在触屏上是否一律 44。
-  确认结果写进 design 决策 6 与规格；若采纳，规格第一条补「上下堆叠的选项行在任何密度下都至少 44px 高」。
-  验证：`openspec validate add-ui-touch-targets --strict` 通过。〔设计师；协调者转达〕
+- [ ] 1.2 确认 design 决策 6（紧凑密度下上下堆叠的列表行在触屏上一律 44）：
+  - 设计师 2026-12-02 已选 A，规格与 4.5 按 A 写；
+  - A 改变了使用者确认过的「紧凑密度外观不变」，按 §8.2 待使用者确认；
+  - 使用者不同意时改回 B：只改规格中的那一句与紧凑选择器场景，以及 4.5。
+  验证：`openspec validate add-ui-touch-targets --strict` 通过。〔使用者；协调者转达〕
 
 ## 2. 触屏截图脚本（一个 PR）
 
@@ -127,9 +129,9 @@
   - `daily-claim-notice.tsx:89`：`gap-1`，一个 sm 与一个 icon-sm。改 `pointer-coarse:gap-2`。
 
   验证：带 `-hit` 叠加的触屏截图中扩展区不盖住相邻按钮；设计师评审通过。
-- [ ] 4.5 按 1.2 的结论处理紧凑密度的列表行（决策 6）：
-  - 若采纳建议：`sizeMap` 增加 `row` 字段（default 同 `control`，compact 为 `h-7 pointer-coarse:h-11`）；Select 选项（`select.tsx:678`）、Combobox 选项（`combobox.tsx:1572`）、MenuItem（`menu-item.tsx:190`）、命令面板行（`command-menu.tsx:1365`）改读 `row`；侧边栏 sm / compact 条目与 RadioGroup compact 行加 `pointer-coarse:min-h-11`；
-  - 若不采纳：在 §4 触控目标一条中写明例外。
+- [ ] 4.5 紧凑密度的列表行（决策 6，设计师选 A，**等使用者确认后实现**）：
+  - A：`sizeMap` 增加 `row` 字段（default 同 `control`，compact 为 `h-7 pointer-coarse:h-11`）；Select 选项（`select.tsx:678`）、Combobox 选项（`combobox.tsx:1572`）、MenuItem（`menu-item.tsx:190`）、命令面板行（`command-menu.tsx:1365`）改读 `row`；侧边栏 sm / compact 条目与 RadioGroup compact 行加 `pointer-coarse:min-h-11`；
+  - 若使用者不同意、改回 B：不加 `row`，compact 列表行保持 28，在 §4 触控目标一条中写明例外。
 
   验证：对话页模型选择器（`features/ai/model-picker.tsx:42`）展开后的触屏截图；`touch-targets.test.tsx` 增加对应断言。〔1.2〕
 - [ ] 4.6 文档与指纹：

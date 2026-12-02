@@ -220,7 +220,7 @@
 - 本规划用一次性的 AST 扫描（同一父元素下 ≥ 2 个小号按钮且 gap 小于 8）得到 tasks 4.6、5.1 的清单，扫描工具不提交。
 - 实施时用 tasks 中给出的 grep 命令复核，再用触屏截图的点击区域叠加图（决策 8 的 `TOUCH_HIT_OVERLAY=1`）逐页目视核对。
 
-### 6. 紧凑密度下的列表行（待设计师确认，见 tasks 1.2）
+### 6. 紧凑密度下的列表行（设计师选 A，待使用者确认，见 tasks 1.2）
 
 - 方案第 4 点「紧凑模式外观不变，只把点击区域扩到 44」对按钮、单个开关等独立控件可行。
 - 但上下紧挨的列表行做不到：
@@ -236,9 +236,17 @@
 
 **代价**：`size-context.tsx` 注释所说「弹出行与触发器共用 `control`、高度一致」的约定在 compact 触屏下不再成立（触发器 28，选项 44）。
 
-确认后：
-- 若按建议执行，第 4 组加入 `row` 字段，规格第一条补一句「上下堆叠的选项行在任何密度下都至少 44px 高」；
-- 若不采纳，compact 列表行保持 28，并在规格中写明例外。
+**设计师 2026-12-02 选 A**：上下紧挨的列表行（Select、Combobox、Dropdown、命令面板的选项，侧边栏条目，RadioGroup 行）在触屏上不分密度一律 44；
+独立控件（按钮、输入框、单个开关等）在紧凑密度下仍按方案第 4 点外观不变、只扩点击区域。
+
+理由：
+- 堆叠的列表行之间没有间隙，扩大点击区域必然盖住邻行，违反规则 1，方案第 4 点对它们做不到；
+- 选项在弹出层里、侧边栏在手机上是抽屉，变高不影响页面布局；
+- 独立控件之间有间距，可以只扩点击区域，保住紧凑密度的外观。
+
+**待使用者确认**：
+- A 改变了使用者确认过的「紧凑密度外观不变」。受影响的模型选择器在对话生成这一核心流程中，按 §8.2 由使用者重新确认，设计师已提给使用者。
+- 规格与本节先按 A 写。若使用者不同意，改回 B（compact 列表行保持 28，在 §4 触控目标一条中写明例外），只改规格中的那一句与紧凑选择器场景、以及 tasks 4.5。
 
 ### 7. 测试
 
@@ -291,7 +299,7 @@
 | change | 改动的共享文件 | 与本 change 的重叠 | 处理 |
 |---|---|---|---|
 | `add-ui-scale-rules` 第 3 组（字号角色与 `native-font-size`） | `globals.css`、`lib/utils.ts`、`check-ui.mjs`、`/dev/ui` | 无文件重叠 | 互不阻塞 |
-| `add-ui-scale-rules` 第 4、5 组（§3.4 间距阶梯、`off-scale-spacing`） | `docs/design-system.md` §3.4、§6.3，`check-ui.mjs` | 本 change 引入 `pointer-coarse:gap-2`、`pointer-coarse:py-[11px]` 等类名 | `packages/ui/src/components` 不受 `check-ui` 扫描；页面中新增的 `pointer-coarse:gap-2` 在档位内。若 §3.4 的档位不含 2（8px），在规则 2 中改用档位内最近值。先合并的一方不受影响 |
+| `add-ui-scale-rules` 第 4、5 组（§3.4 间距阶梯、`off-scale-spacing`） | `docs/design-system.md` §3.4、§6.3，`check-ui.mjs` | 本 change 引入 `pointer-coarse:gap-2`、`pointer-coarse:py-[11px]` 等类名 | `packages/ui/src/components` 不受 `check-ui` 扫描；§3.4 已于 #559 合并，`2`（8px）在允许档位内，且语境表写明「按钮之间」用 8，与规则 1 一致；页面中新增的 `pointer-coarse:gap-2` 不会被 `off-scale-spacing` 拦截 |
 | `add-ui-scale-rules` 第 6 组（R1–R4 存量替换） | 后台、应用页、营销页、插件页面 | 本 change 第 5 组也改其中少数页面（tasks 5.2–5.4 列出的文件） | 两边都是小范围行内修改，后合并的一方 rebase 时手工合并。R1–R4 每批都要截图，**建议本 change 第 3 组先于 R1–R4 合并**，这样存量替换的截图已经是触屏新外观，设计师只需对照一次 |
 | `add-ui-state-components` 第 2 组（三个状态组件） | `packages/ui/src/components/page-states.tsx`（新）、`src/index.ts`、`UPSTREAM.md` 文件清单、`components.lock.json`、§4 新增小节与 §6.4 | `UPSTREAM.md` 与 `components.lock.json`；§4 同一节的不同段落 | `ErrorState` 的重试按钮用 Button，自动得到触屏行为。`components.lock.json` 冲突时重新生成；UPSTREAM.md 两边改的是不同的行，按行合并；§4 本 change 只加一条「规则」列表项、改 LanguageMenu 一句，不动对方的新小节 |
 | `add-brand-contrast-check` | §3.3 对比度一句、§9.1、§9.2 | §3.3 同一小节的不同位置（对方改表格下方的对比度一句，本 change 改表格中 density 一行） | 按行合并 |
@@ -349,7 +357,7 @@
   - 模板默认密度是 default，模板内只有 `/dev/ui` 预览使用 compact Input；
   - 在 §4 触控目标一条中写明「compact 档的输入框在触屏上点击区域为 28，项目在触屏为主的页面不要用 compact 输入框」；
   - 衍生项目两个都用 default 密度。
-- [紧凑密度的列表行按方案字面做会重叠] → 决策 6，待设计师确认（tasks 1.2），确认前不实施第 4 组的这一项。
+- [紧凑密度的列表行按方案字面做会重叠] → 决策 6：设计师选 A，待使用者确认（tasks 1.2），确认前不实施 4.5。
 - [`pointer-coarse` 判断与真实设备不一致：带触屏的 Windows 笔记本、iPad 外接鼠标] → 按主指针判断是有意的选择（决策 1）。
   外接鼠标的 iPad 主指针仍是 coarse，会显示 44，可以接受。
 - [调用方的 className 压低被触屏类名覆盖] → 决策 3、4 列出了模板中的全部位置；`touch-targets.test.tsx` 固定这条合并规则；升级说明给衍生项目 grep 命令。
