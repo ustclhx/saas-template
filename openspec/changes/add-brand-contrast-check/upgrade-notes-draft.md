@@ -25,12 +25,13 @@ breaking: true
    取值按浏览器的层叠合并：基线与预设在 `base` 层，brand.css 未分层的规则优先，`@layer` 按层的顺序参与，同层按选择器优先级与源码顺序。
    有具名站点时，`[data-site]` 通用规则只并入具名站点检查。
    - 作用于根元素但无法归入范围的覆盖**会失败**：如 `:root[data-theme="dark"]`、`body`、`@media (prefers-color-scheme: dark)` 或
-     `@media (min-width: …)` 中的 `:root`。深色只用 `.dark`；确实需要保留时按报告登记例外（范围为 `brand.css`）。
+     `@media (min-width: …)` 中的 `:root`。深色只用 `.dark`；确实需要保留时按报告登记例外（范围为 `apps/web/src/styles/brand.css`）。
    - `:is()` / `:where()` 按参数展开（`:where()` 优先级为 0）；`@layer` 的子层排在父层自身声明之前。
    - brand.css 中同一仓库内相对路径的 `@import` 会被顺着读取（递归，最多 8 层），导入时的条件当作外层条件：
      `@import "x.css" print` 只列入摘要，`layer(x)` 按层 x 参与层叠，其他媒体条件按上面的规则归类；被导入文件内部的
      `@media print` 等照常处理。报告写明规则来自哪个文件（相对仓库根），被导入文件中的失败以该文件路径为范围登记例外。
-     外部地址、绝对路径、仓库之外或读不到的文件、循环导入**会失败**：把覆盖直接写进 brand.css，或按报告登记例外。
+     外部地址、绝对路径、仓库之外（含经符号链接指向仓库之外）或读不到的文件、超过 1 MB 的文件、循环导入**会失败**：
+     把覆盖直接写进 brand.css，或按报告登记例外。
    - 局部作用域（如 `.bg-inverse`、`[data-surface]`、带后代选择器的规则）、`@media print` 与 `:lang()` 规则不检查，列在输出的摘要中；
      不带 `:root` 的类或属性选择器覆盖了检查用到的颜色变量时输出警告（不影响结果），提示它们若挂在 `html` 上做主题切换应改写。
 2. **失败输出**：范围、组合、两侧变量、当前比值（截断到两位小数）与阈值，例如
@@ -38,7 +39,8 @@ breaking: true
    无法解析的颜色值（如 `light-dark()`）报出变量名与取值。支持 3、4、6、8 位 hex，`rgb()` / `rgba()` / `hsl()` / `hsla()`，
    `oklch()` / `oklab()`（含百分比与 alpha），`var()` 默认值与 `color-mix()`；半透明背景叠在该范围的 `--background` 上计算。
 3. **例外**：项目在自有的 `scripts/check-ui.allow.local.json` 新增顶层键 `brandContrast`，每条写 `scope`（报告中的范围，
-   `*` 表示所有范围；「无法解析」须写具体范围）、`check`（报告中的组合名）、非空 `reason`，以及选填的 `floor`（登记时报告的比值）。
+   `*` 表示所有范围；「无法解析」须写具体范围；文件类范围写仓库相对路径，如 `apps/web/src/styles/brand.css`，`brand.css` 也按同义接受）、
+   `check`（报告中的组合名）、非空 `reason`，以及选填的 `floor`（登记时报告的比值）。
    登记了 `floor` 后，比值降到 `floor` 以下仍会失败；通过时输出每条例外对应的当前比值。不再匹配任何失败的例外会让检查失败并提示删除，
    清单只减不增。模板自身的 `check-ui.allow.json` 不登记此键。
 4. **共享组合**：对比度计算与检查组合从 `packages/ui/test/presets.test.ts` 移到 `packages/ui/tools/contrast.mjs`，

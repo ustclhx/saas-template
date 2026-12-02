@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -14,9 +14,12 @@ import {
 } from './check-brand-contrast.mjs'
 
 const UI_DIR = fileURLToPath(new URL('../packages/ui', import.meta.url))
+const STYLES = 'apps/web/src/styles'
+// brand.css 自身失败的范围（仓库相对路径）
+const BRAND = `${STYLES}/brand.css`
 
 /** 临时项目夹具：brand.css、template.config.ts 与可选的 check-ui.allow.local.json；组件包用本仓库的 */
-async function fixture(t, brand, { preset, allow, config, files = {} } = {}) {
+async function fixture(t, brand, { preset, allow, config, files = {}, setup } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'brand-contrast-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'apps/web/src/styles'), { recursive: true })
@@ -37,6 +40,7 @@ async function fixture(t, brand, { preset, allow, config, files = {} } = {}) {
     mkdirSync(join(root, path, '..'), { recursive: true })
     writeFileSync(join(root, path), content)
   }
+  setup?.(root)
   const result = await checkBrandContrast(root, { uiDir: UI_DIR })
   return { result, ...formatReport(result) }
 }
@@ -304,16 +308,26 @@ test('无法归入范围的根元素覆盖检查失败，提示改写或登记�
     const { ok, text, result } = await fixture(t, brand)
     assert.equal(ok, false, brand)
     assert.equal(result.violations.length, 1, text)
-    assert.equal(result.violations[0].scope, 'brand.css')
+    assert.equal(result.violations[0].scope, BRAND)
     assert.match(text, /无法归入范围 .*（覆盖 --foreground）/)
     assert.match(text, hint)
     assert.match(text, /改写为 :root、\.dark、:root\[data-site="…"\] 等支持的写法，或登记例外/)
   }
   const check = '无法归入范围 :root[data-theme="dark"]'
-  const allowed = await fixture(t, ':root[data-theme="dark"] { --foreground: #111111; }\n', {
+  // 推荐写仓库相对路径；旧写法 'brand.css' 按同义处理
+  for (const scope of [BRAND, 'brand.css']) {
+    const allowed = await fixture(t, ':root[data-theme="dark"] { --foreground: #111111; }\n', {
+      allow: { brandContrast: [{ scope, check, reason: '旧主题开关，无页面使用' }] },
+    })
+    assert.ok(allowed.ok, allowed.text)
+  }
+  const stale = await fixture(t, '', {
     allow: { brandContrast: [{ scope: 'brand.css', check, reason: '旧主题开关，无页面使用' }] },
   })
-  assert.ok(allowed.ok, allowed.text)
+  assert.match(
+    stale.text,
+    /brand\.css +无法归入范围 :root\[data-theme="dark"\]：已达标，请删除例外/,
+  )
 })
 
 test('局部与条件规则（局部选择器、:lang()、@media print）只列入摘要', async (t) => {
@@ -510,8 +524,6 @@ test(':where() / :is() 中的 :root、html 按根元素展开，:where() 的优�
 
 // ---- @import 顺着读取 ----
 
-const STYLES = 'apps/web/src/styles'
-
 test('同一仓库内的相对导入顺着读取：屏幕生效的覆盖被检查，报告写明来自哪个文件', async (t) => {
   const plain = await fixture(t, `:root { ${BAD_MUTED} }\n`)
   for (const statement of [
@@ -649,7 +661,7 @@ test('外部地址、绝对路径、越出仓库根、读不到的文件、循�
   ]) {
     const { ok, text, result } = await fixture(t, `${statement};\n`)
     assert.equal(ok, false, statement)
-    assert.deepEqual(violationKeys(result), [`brand.css ${statement}`])
+    assert.deepEqual(violationKeys(result), [`${BRAND} ${statement}`])
     assert.match(text, reason)
     assert.match(text, /请把覆盖直接写进 brand\.css，或登记例外/)
   }
@@ -682,7 +694,7 @@ test('外部地址、绝对路径、越出仓库根、读不到的文件、循�
     allow: {
       brandContrast: [
         {
-          scope: 'brand.css',
+          scope: BRAND,
           check: '@import "https://cdn.example.com/theme.css"',
           reason: '外部字体样式，不含颜色变量',
         },
@@ -690,6 +702,50 @@ test('外部地址、绝对路径、越出仓库根、读不到的文件、循�
     },
   })
   assert.ok(allowed.ok, allowed.text)
+})
+
+test('仓库内的符号链接指向仓库之外时按越界报失败；指向仓库内照常读取', async (t) => {
+  const outside = mkdtempSync(join(tmpdir(), 'brand-contrast-outside-'))
+  t.after(() => rmSync(outside, { recursive: true, force: true }))
+  writeFileSync(join(outside, 'theme.css'), `:root { ${BAD_MUTED} }\n`)
+  const setup = (root) => {
+    symlinkSync(join(outside, 'theme.css'), join(root, STYLES, 'link.css'))
+    symlinkSync(outside, join(root, STYLES, 'vendor'), 'dir')
+    symlinkSync(join(root, STYLES, 'real.css'), join(root, STYLES, 'alias.css'))
+  }
+  const files = { [`${STYLES}/real.css`]: `:root { ${BAD_MUTED} }\n` }
+  for (const [statement, label] of [
+    ['@import "./link.css"', 'link.css'],
+    ['@import "./vendor/theme.css"', 'vendor/theme.css'],
+  ]) {
+    const { ok, text, result } = await fixture(t, `${statement};\n`, { files, setup })
+    assert.equal(ok, false, statement)
+    assert.deepEqual(violationKeys(result), [`${BRAND} ${statement}`])
+    assert.match(text, new RegExp(`导入的文件 ${STYLES}/${label} 经符号链接指向仓库之外`))
+    assert.deepEqual(result.imported, [])
+  }
+  const plain = await fixture(t, `:root { ${BAD_MUTED} }\n`)
+  const alias = await fixture(t, '@import "./alias.css";\n', { files, setup })
+  assert.deepEqual(violationKeys(alias.result), violationKeys(plain.result))
+  assert.deepEqual(alias.result.imported, [`${STYLES}/alias.css`])
+})
+
+test('被导入文件超过 1 MB 报失败，范围为发起导入的文件', async (t) => {
+  const big = `/*${' '.repeat(1024 * 1024)}*/\n`
+  const { ok, text, result } = await fixture(t, '@import "./a.css";\n', {
+    files: {
+      [`${STYLES}/a.css`]: '@import "./big.css";\n',
+      [`${STYLES}/big.css`]: big,
+    },
+  })
+  assert.equal(ok, false)
+  assert.deepEqual(violationKeys(result), [`${STYLES}/a.css @import "./big.css"`])
+  assert.match(text, /导入的文件 apps\/web\/src\/styles\/big\.css 超过 1 MB（1048581 字节）/)
+  // 恰好 1 MB 仍读取
+  const exact = await fixture(t, '@import "./edge.css";\n', {
+    files: { [`${STYLES}/edge.css`]: `/*${' '.repeat(1024 * 1024 - 5)}*/\n` },
+  })
+  assert.ok(exact.ok, exact.text)
 })
 
 test('嵌套层：子层排在父层自身声明之前，base 内的子层排在 base 之前', async (t) => {

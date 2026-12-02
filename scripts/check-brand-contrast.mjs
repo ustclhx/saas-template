@@ -2,7 +2,7 @@
 // 品牌层对比度检查（openspec add-brand-contrast-check）：把 apps/web/src/styles/brand.css 与基线、当前主题预设
 // 按浏览器的层叠规则合并后，逐范围（全局与每个站点的浅色、深色）检查与预设测试相同的对比度组合。组合与计算在
 // packages/ui/tools/contrast.mjs，预设测试与本检查同源。规则说明见 docs/design-system.md §9.2。
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
@@ -22,8 +22,9 @@ const SCREEN_MEDIA = new Set(['', 'all', 'screen', 'only screen', 'not print'])
 const PRINT_MEDIA = new Set(['print', 'only print'])
 // app.css 先导入 tailwindcss，它按此顺序声明层；基线与预设在 base 层，brand.css 新声明的层排在其后
 const TAILWIND_LAYERS = ['theme', 'base', 'components', 'utilities']
-// @import 顺着读取的最大层数（brand.css 为第 1 层）
+// @import 顺着读取的最大层数（brand.css 为第 1 层）与单个被导入文件的大小上限
 const MAX_IMPORT_DEPTH = 8
+const MAX_IMPORT_BYTES = 1024 * 1024
 
 /** 比值截断到两位小数显示，避免「3.00:1 却不达标」 */
 export const formatRatio = (/** @type {number} */ ratio) =>
@@ -91,10 +92,10 @@ export function parseImport(statement) {
  * 层按 CSS Cascade Layers 规则排序：同级的层按首次出现排序，子层排在父层自身（未分层）声明之前。
  * @param {string} css
  * @param {string[]} [predeclared] 在本文件之前已声明的顶层层（app.css 先导入 tailwindcss）
- * @param {{ path?: string, root?: string, file?: string }} [options] path 为本文件的绝对路径，root 为仓库根；
- *   未给出时 @import 无法读取，记入 problems
+ * @param {{ path?: string, root?: string, file?: string }} [options] path 为本文件的绝对路径，root 为仓库根，
+ *   file 为报告中的文件名（仓库相对路径）；未给出 path 或 root 时 @import 无法读取，记入 problems
  */
-export function parseCss(css, predeclared = [], { path, root, file = 'brand.css' } = {}) {
+export function parseCss(css, predeclared = [], { path, root, file = BRAND } = {}) {
   /** @type {{ selector: string, decls: ReturnType<typeof customProperties>, context: string[], layer: string | null, order: number, file: string }[]} */
   const rules = []
   /** @type {{ file: string, statement: string }[]} */
@@ -202,13 +203,20 @@ export function parseCss(css, predeclared = [], { path, root, file = 'brand.css'
       return fail('外部地址的导入不会被检查')
     }
     if (isAbsolute(url) || url.startsWith('/')) return fail('绝对路径的导入不会被检查')
-    if (!from.path || !root) return fail('无法确定导入文件的位置')
+    if (!from.path || !root || !realRoot) return fail('无法确定导入文件的位置')
     const target = resolve(dirname(from.path), url)
-    const rel = relative(root, target)
-    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return fail('导入的文件在仓库之外')
-    const label = rel.split(sep).join('/')
-    if (from.chain.includes(target)) {
-      const cycle = [...from.chain, target].map((p) => relative(root, p).split(sep).join('/'))
+    if (!inside(root, target)) return fail('导入的文件在仓库之外')
+    const label = relative(root, target).split(sep).join('/')
+    // 越界按真实路径判断：仓库内的符号链接可能指向仓库之外
+    let real
+    try {
+      real = realpathSync(target)
+    } catch {
+      return fail(`读不到导入的文件 ${label}`)
+    }
+    if (!inside(realRoot, real)) return fail(`导入的文件 ${label} 经符号链接指向仓库之外`)
+    if (from.chain.includes(real)) {
+      const cycle = [...from.chain, real].map((p) => relative(realRoot, p).split(sep).join('/'))
       return fail(`循环导入：${cycle.join(' → ')}`)
     }
     if (from.chain.length >= MAX_IMPORT_DEPTH) {
@@ -216,7 +224,11 @@ export function parseCss(css, predeclared = [], { path, root, file = 'brand.css'
     }
     let source
     try {
-      source = readFileSync(target, 'utf8')
+      const size = statSync(real).size
+      if (size > MAX_IMPORT_BYTES) {
+        return fail(`导入的文件 ${label} 超过 ${MAX_IMPORT_BYTES / 1024 / 1024} MB（${size} 字节）`)
+      }
+      source = readFileSync(real, 'utf8')
     } catch {
       return fail(`读不到导入的文件 ${label}`)
     }
@@ -229,10 +241,26 @@ export function parseCss(css, predeclared = [], { path, root, file = 'brand.css'
     if (parsed.supports) context.push(`@supports ${parsed.supports}`)
     if (parsed.media) context.push(`@media ${parsed.media}`)
     if (!imported.includes(label)) imported.push(label)
-    walk(source, { file: label, path: target, chain: [...from.chain, target], layer, context })
+    walk(source, { file: label, path: target, chain: [...from.chain, real], layer, context })
   }
 
-  walk(css, { file, path, chain: path ? [path] : [], layer: null, context: [] })
+  /** @param {string} base @param {string} target */
+  const inside = (base, target) => {
+    const rel = relative(base, target)
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+  }
+  /** 真实路径；读不到时返回 null @param {string | undefined} p */
+  const realOrNull = (p) => {
+    if (!p) return null
+    try {
+      return realpathSync(p)
+    } catch {
+      return null
+    }
+  }
+  const realRoot = realOrNull(root)
+  const realPath = realOrNull(path)
+  walk(css, { file, path, chain: realPath ? [realPath] : [], layer: null, context: [] })
   // 后序遍历：子层先于父层自身的声明，未分层的声明在所有层之后
   /** @type {string[]} */
   const layers = []
@@ -463,7 +491,9 @@ function readExceptions(root) {
     if (entry.scope === '*' && entry.check.startsWith('无法解析 ')) {
       throw new Error(`${LOCAL_ALLOW}：「${entry.check}」的例外须写具体范围，不能用 *`)
     }
-    return { ...entry, matches: /** @type {{ scope: string, ratio?: number }[]} */ ([]) }
+    // scope 统一写仓库相对路径；旧写法 'brand.css' 与 BRAND 同义
+    const key = entry.scope === 'brand.css' ? BRAND : entry.scope
+    return { ...entry, key, matches: /** @type {{ scope: string, ratio?: number }[]} */ ([]) }
   })
 }
 
@@ -485,7 +515,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   )
   const brandPath = join(root, BRAND)
   const brand = existsSync(brandPath) ? readFileSync(brandPath, 'utf8') : ''
-  const parsed = parseCss(brand, TAILWIND_LAYERS, { path: brandPath, root })
+  const parsed = parseCss(brand, TAILWIND_LAYERS, { path: brandPath, root, file: BRAND })
   const layerOrder = parsed.layers
   const BASE = layerOrder.indexOf('base')
 
@@ -531,7 +561,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
     const context = classifyContext(rule.context)
     const shown = rule.context.filter((c) => !/^@(layer|supports)\b/i.test(c))
     // 被导入文件中的规则在报告中带上文件（相对仓库根），例外的 scope 写该文件
-    const source = rule.file === 'brand.css' ? '' : `${rule.file}：`
+    const source = rule.file === BRAND ? '' : `${rule.file}：`
     const names = rule.decls.map((d) => d.name).join('、')
     for (const selector of splitTopLevel(rule.selector, ',').filter(Boolean)) {
       const kind = classifySelector(selector)
@@ -624,7 +654,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
         if (d.site !== undefined && (site === undefined || (d.site !== null && d.site !== site)))
           continue
         vars[d.name] = d.value
-        if (d.file && d.file !== 'brand.css') origins[d.name] = d.file
+        if (d.file && d.file !== BRAND) origins[d.name] = d.file
         else delete origins[d.name]
       }
       /** @param {string[]} names */
@@ -674,7 +704,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   const exceptions = readExceptions(root)
   const violations = failures.flatMap((failure) => {
     const matches = exceptions.filter(
-      (e) => (e.scope === failure.scope || e.scope === '*') && e.check === failure.check,
+      (e) => (e.key === failure.scope || e.key === '*') && e.check === failure.check,
     )
     for (const e of matches) e.matches.push({ scope: failure.scope, ratio: failure.ratio })
     if (matches.length === 0) return [failure]
