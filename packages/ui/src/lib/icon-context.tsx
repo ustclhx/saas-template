@@ -22,6 +22,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  RotateCw,
   Search,
   X,
 } from 'lucide-react'
@@ -54,6 +55,7 @@ export type IconName =
   | 'panel-left'
   | 'panel-right'
   | 'plus'
+  | 'rotate-cw'
 
 export const defaultIcons: Record<IconName, IconComponent> = {
   x: X,
@@ -65,6 +67,7 @@ export const defaultIcons: Record<IconName, IconComponent> = {
   'panel-left': PanelLeft,
   'panel-right': PanelRight,
   plus: Plus,
+  'rotate-cw': RotateCw,
 }
 
 const IconContext = createContext<Record<IconName, IconComponent> | null>(null)

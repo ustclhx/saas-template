@@ -301,6 +301,7 @@ grep -nE '^export' packages/ui/src/index.ts
   | `LinkCardGrid` / `LinkList` | `title`；`LinkList` 的 `viewAll.label` | 区块标题与「查看全部」锚文本；各链接的锚文本取目标页 `titleMain` / `anchorShort` |
   | `LanguagePrompt` | `labels`（`region`、`message`、`action`、`close`） | 区域名称、一句话提示、链接文字与关闭按钮名称，全部用**建议语言**书写（`apps/web` 传 `m.*({}, { locale: 目标语言 })`） |
   | `LanguageMenu` | `label`；`items[].label` | 触发器的可读名称（「语言」）与各语言的自称 |
+  | `EmptyState` / `ErrorState` / `SkeletonGroup` | `title`（`description` 可选）；`ErrorState` 的 `retry.label`；`SkeletonGroup` 的 `label` | 空状态与错误块的一句话与说明、重试按钮文字、加载容器给读屏的说明（「正在加载报告」） |
   | 业务界面组件（8.6） | `label` / `labels` 等 | 见 [6.1](#61-业务界面组件) 接口表 |
 
   新组件引入新的可读文字时，同步更新本表与 `packages/ui/UPSTREAM.md`。
@@ -309,7 +310,7 @@ grep -nE '^export' packages/ui/src/index.ts
 - **图标**：业务页面从 `@saas/ui/icons` 按名称导入（如 `import { Folder } from '@saas/ui/icons'`），传给组件的图标槽位
   （`Button` 的 `leadingIcon`、`SidebarMenuButton` / `TabsItem` / `CommandMenu` 条目的 `icon` 等）；apps 不直接依赖
   lucide-react（`pnpm check:deps`）。入口只登记常用图标，项目需要更多时在 `packages/ui/src/project/` 中再导出。
-  组件内部的图标槽位（`UiRoot` 的默认图标表，会进入首页包）目前 9 个；**超过约 15 个或首页 JS 增量超过 5 KB 时**，
+  组件内部的图标槽位（`UiRoot` 的默认图标表，会进入首页包）目前 10 个；**超过约 15 个或首页 JS 增量超过 5 KB 时**，
   改为各组件自带回退图标、只在 `UiRoot` 传入替换项，不再扩充默认表。
 - **通知（Toast）**：`toast()` 来自零依赖的 store（`toast-store.ts`），任何地方都可调用；`<Toaster />` 含动效库
   （约 44 KB gzip），只在 app / admin 布局中用 `React.lazy` 挂载一次，**不放进根布局**，营销页不加载：
@@ -335,6 +336,34 @@ grep -nE '^export' packages/ui/src/index.ts
   不进入服务端 HTML（带 `data-language-prompt`，链接检查据此断言）。`LanguageMenu` 是语言切换器：触发器外观同 `SelectTrigger`，
   菜单项是普通 `<a href hreflang>`（当前项 `aria-current="page"` 与勾选），只传本页真实存在的语言版本；手机行高 44px。
   设计稿见原型索引 multilingual-seo 一行，预览 `/dev/ui#marketing`。
+- **页面状态（add-ui-state-components）**：空、加载、错误用 `EmptyState`、`Skeleton` / `SkeletonGroup`、`ErrorState`
+  （主入口导出，可摇树，不进首页包），何时用哪一个见 [6.4](#64-页面状态)。外观以设计稿 D5（原型索引「页面状态组件」一行）为准，
+  预览 `/dev/ui#page-states`。
+  - `size`：`page`（默认）用于整页，上下 64、左右 24（< 640px 为 48 / 16），标题为 h2、`text-title`，说明到操作 24；
+    `inline` 用于卡片与表格内，上下 32、左右 16，标题为 h3、`text-subtitle`，说明到操作 16。所在区块的标题层级不同时传
+    `headingLevel`（1–6，只改层级，字号仍随 `size`）。组件不画边框与底色，表格内由调用方在外层加 `border-t` 与表头分隔。
+  - 图标只传组件（如 `icon={FileText}`，从 `@saas/ui/icons` 导入），图标容器（`--chat-fill` 底、圆角与尺寸）由组件内置；
+    `ErrorState` 的图标固定为 circle-alert，重试按钮图标为 rotate-cw，两者都经 `UiRoot` 的图标表（可替换），只有错误图标用危险色。
+  - `EmptyState` 的 `action` 只接受一个元素：首次使用的整页空用主要按钮（可带 `leadingIcon`），卡片与表格内用
+    `<Button variant="outline" size="sm">`（< 640px 由组件抬到默认 36px 高）；筛选无结果一律是描边的「清除筛选」。
+    次要链接写进 `description`。
+  - `ErrorState` 的 `retry={{ label, onRetry, busy }}` 渲染描边重试按钮（带 rotate-cw），`busy` 时沿用 `Button` 的 `loading`
+    （转圈、禁用、宽度不变）；重试没有意义时（无权限、已删除）不传。交互后才出现的错误传 `announce`（`role="alert"`），
+    页面加载时就显示的错误不传。
+  - `Skeleton` 纯装饰（`aria-hidden`），尺寸由调用方用 token 工具类给（如 `className="h-4 w-2/3"`）；`shape` 为 `line`（默认，
+    圆角 6，高度随所替代的文字：body 16、caption 12、title 20–22）、`block`（圆角 8，按钮、图片、图表）、`circle`（头像）。
+    底色 `bg-active`，`motion-safe:animate-pulse`（2 秒），减少动态效果时静止。骨架外层必须有一个 `SkeletonGroup`
+    （`role="status"`，`label` 为可读名称；不带 `aria-busy`，组件加载完成即卸载，需要时由调用方把 `aria-busy` 放在被加载的区域上）；
+    按最终布局摆放，表格保留真实表头、表体 5 行、行高与真实行相同。
+
+    ```tsx
+    <SkeletonGroup label={m.reports_loading()}>
+      <div className="flex flex-col gap-3 p-5">
+        <Skeleton className="h-5 w-2/5" />
+        <Skeleton className="h-4 w-full" />
+      </div>
+    </SkeletonGroup>
+    ```
 - **弹层与底部面板**：触发按钮旁的非模态内容（列表、说明、轻量操作）用 `Popover`（`role="dialog"`，Escape / 点击外部关闭，
   焦点回到触发按钮；菜单项里不能再放按钮时不用 Dropdown）；手机上的对应形态用 `Sheet side="bottom"`（模态、锁定焦点，
   触控目标 ≥ 44px）。同一入口按 md 断点在两者之间切换时，打开期间不切换（见通知铃铛 `features/notifications/bell.tsx`）。
@@ -380,7 +409,8 @@ grep -nE '^export' packages/ui/src/index.ts
 已接入：Button、Input、Textarea、Select、Combobox、Checkbox、RadioGroup、Switch、Badge、Tooltip、Tabs、Dropdown（菜单）、Collapsible、
 Command Menu、Dialog、AlertDialog、Popover、Sheet、Toast、Sidebar、Card、Alert、Separator、Label、ScrollArea、DataTable、Form、
 Breadcrumb、Pagination、LinkCard（含 LinkCardGrid、SeriesNav）、LinkList（公开页内链，见下文）；Reader 系列经 `@saas/ui/reader` 子路径；
-业务界面组件（8.6）见 [6.1](#61-业务界面组件)；LanguagePrompt、LanguageMenu（multilingual-seo）。
+业务界面组件（8.6）见 [6.1](#61-业务界面组件)；LanguagePrompt、LanguageMenu（multilingual-seo）；
+EmptyState、Skeleton / SkeletonGroup、ErrorState（页面状态，见 [6.4](#64-页面状态)）。
 `Toaster` 含动效库（约 44 KB gzip），只在需要的页面挂载，不放进根布局；以后全站使用时按需动态加载。缺少的组件先在 `packages/ui` 补齐（模板）或在 `packages/ui/src/project/` 补齐（项目），
 再实现页面，不在页面里临时写一个。
 
@@ -786,8 +816,8 @@ export function registerProjectAppNav() {
 「查看全部通知」跳到工作台首页 `#notifications`，首页的通知折叠块读取锚点后展开并滚动到可见位置；侧边栏布局下还没有任何
 通知时不渲染这个折叠块，其他页面的内容区不再有通知块。
 
-每个页面都要设计并实现四种状态：正常、空、加载、错误；在 390px 宽无横向滚动，浅色与深色均正确。
-文字按 [§6.2 多语言溢出](#62-多语言溢出) 处理。根布局与公开页面的数据读取失败时降级，不让整页报错。
+每个页面都要设计并实现四种状态：正常、空、加载、错误，空、加载与错误的写法见 [§6.4 页面状态](#64-页面状态)；
+在 390px 宽无横向滚动，浅色与深色均正确。文字按 [§6.2 多语言溢出](#62-多语言溢出) 处理。根布局与公开页面的数据读取失败时降级，不让整页报错。
 
 ### 6.1 业务界面组件
 
@@ -961,6 +991,23 @@ PY
 - 容器写法固定为「居中 + 最大宽度 + 页面内边距」：`mx-auto w-full max-w-*` 加上 §3.4 的页面内边距；文字块在容器内再限一次宽度，
   不靠换行符控制行长。
 - 不写断点字号与任意宽度：字号随断点的变化由字号角色自己承担；宽度只取上表的档位，确有新需求时先改本表。
+
+### 6.4 页面状态
+
+空、加载、错误三种状态用 `@saas/ui` 的 `EmptyState`、`Skeleton` / `SkeletonGroup`、`ErrorState`（用法见 §4「页面状态」），
+不在页面里自写骨架或空态。设计稿 D5 见原型索引「页面状态组件」一行（`page-states/`），预览 `/dev/ui#page-states`。
+
+| 状态 | 用什么 | 规则 |
+|---|---|---|
+| 空：首次使用 | `EmptyState` | 结构固定为图标、一句话、至多一个主操作。标题说明为什么空，说明写下一步做什么；操作是「新建…」等开始动作（整页为主要按钮，卡片与表格内为描边按钮） |
+| 空：筛选后无结果 | `EmptyState` | 与首次使用分开写：标题说明没有符合条件的结果，说明建议放宽条件，唯一的操作是描边的「清除筛选」，不给「新建」 |
+| 加载：首屏数据 | `SkeletonGroup` + `Skeleton` | 按最终布局摆放骨架（卡片内行距、表格行高与真实一致，表格保留真实表头与 5 行），不用整页转圈；手机上表格按卡片列表画 |
+| 加载：操作中的等待 | 按钮忙碌态 | 用 `Button` 的 `loading` / `SubmitButton`，不另画骨架或遮罩 |
+| 错误：整页或区块读取失败 | `ErrorState` | 标题说明什么没读到，说明给原因或下一步；能重试时传 `retry`，重试没有意义时（无权限、已删除）不传；交互后才出现的错误传 `announce` |
+| 错误：表单提交 | `FieldErrors` 与 Toast | 不用 `ErrorState` |
+| 错误：公开页面数据读取失败 | 降级 | 按现有规则降级显示，不显示错误块 |
+
+三种状态都不加入场动画，出现与消失直接切换；骨架在减少动态效果时为静止底色。390px 宽下状态块不超出所在盒子，说明文字换行，按钮不换行不截断。
 
 ## 7. 组件预览页
 

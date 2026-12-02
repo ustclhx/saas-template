@@ -74,13 +74,14 @@
 | `src/components/language-prompt.tsx` | 无（模板新增，multilingual-seo 4.2） | — | 语言提示条，按设计稿 `multilingual-seo/`（Main、Mobile、Motion、Spec）实现：固定定位（桌面右下 360px，手机左右 12px），底部取 `--floating-stack-height` + 12px；纯 CSS 进入 / 退出（`animate-float-*`，减少动态效果只淡入淡出），关闭在退出动画结束后回调 `onDismiss`；容器带建议语言的 `lang` / `dir`、`data-language-prompt` 与 `data-link-zone="nav"`；`inline` 用于预览 |
 | `src/components/language-menu.tsx` | 无（模板新增，multilingual-seo 4.3） | — | 语言切换菜单：`DropdownMenu` + `MenuItem render={<a href hreflang>}`，触发器复用 `lib/select-trigger.ts` 的 `triggerVariants`（自 `select.tsx` 拆出，SelectTrigger 同用；外观相同且不把 Radix Select 带进首页包）；当前项 `aria-current="page"` 与前置勾选，其他项同宽占位；手机行高 44px |
 | `src/components/link-render.tsx` | 无（模板新增，seo-internal-linking 组 3） | — | 内链组件共用的 `renderLink`（默认原生 `<a>`，可换成路由 Link）、`LinkZone` 类型与链接焦点环 |
+| `src/components/page-states.tsx` | 无（模板新增，add-ui-state-components 2.1） | — | `EmptyState`、`Skeleton` / `SkeletonGroup`、`ErrorState`，按设计稿 `page-states/`（Main、Mobile、MobileDark、ReducedMotion、Spec）实现：`size` 为 `page` / `inline`，图标容器（`--chat-fill` 底）由组件内置；`EmptyState` 的 `action` 只接受一个元素，`inline` 时 < 640px 把直接子按钮抬到默认 36px 高；`ErrorState` 图标固定 circle-alert、重试图标 rotate-cw（均经 `useIcons`），重试为描边按钮 + `loading`，`announce` 时 `role="alert"`；`Skeleton` 为 `aria-hidden` 的 `bg-active` 块，`motion-safe:animate-pulse`；`SkeletonGroup` 为带 `aria-label` 的 `role="status"` 容器（不带 `aria-busy` 与重复的 sr-only 文字）；`headingLevel` 可改标题层级。只用现有 token |
 | `src/hooks/use-fluid-hover.ts` | `use-fluid-hover` | 2026-11 | 仅统一适配规则 |
 | `src/hooks/use-merge-split.tsx` | `use-merge-split` | 2026-11 | 仅统一适配规则（`SelectionBackgrounds` 包 `MotionFeatures`）；`bridgePair` 为 `noUncheckedIndexedAccess` 补判空 |
 | `src/hooks/use-keyboard-nav-gate.ts` | `use-keyboard-nav-gate` | 2026-11 | 仅统一适配规则 |
 | `src/hooks/use-touch-primary.tsx` | `use-touch-primary` | 2026-11 | 仅统一适配规则 |
 | `src/lib/elevated.tsx` | `elevated` | 2026-11 | 仅统一适配规则 |
 | `src/lib/font-weight.ts` | `font-weight` | 2026-11 | 仅统一适配规则 |
-| `src/lib/icon-context.tsx` | `icon-context` | 2026-11 | 图标槽位只保留已接入组件用到的 `x`、`chevron-down`、`chevron-right`、`check`、`circle-alert`、`search`、`plus`、`panel-left`、`panel-right`（上游 70 个全部导入，会随 `UiRoot` 进入首屏包）；接入新组件时按上游槽位名补充 |
+| `src/lib/icon-context.tsx` | `icon-context` | 2026-11 | 图标槽位只保留已接入组件用到的 `x`、`chevron-down`、`chevron-right`、`check`、`circle-alert`、`search`、`plus`、`rotate-cw`（page-states 重试按钮）、`panel-left`、`panel-right`（上游 70 个全部导入，会随 `UiRoot` 进入首屏包）；接入新组件时按上游槽位名补充 |
 | `src/components/reader.tsx`、`src/reader.ts` | 无（模板新增，tasks 8.4） | — | 长文阅读器 `Reader` 与组合件 `ReaderProgress`、`ReaderExportButton`、`useReaderController`（进度与文档信息放在外部 store，进度变化只重渲染进度条）；只经 `@saas/ui/reader` 子路径导出，不进主入口；目录、吸顶高亮、移动端目录下拉、打印样式；外观按 `docs/design-system/prototypes/ui-review/Reader*.dc.html`；目录与进度图标直接取 lucide（不进入 `UiRoot` 默认图标表），折叠箭头与错误图标用 `chevron-down`、`circle-alert` 槽位 |
 | `src/components/reader-markdown.tsx` | 无（模板新增，tasks 8.4） | — | react-markdown + remark-gfm 渲染层（`memo`），`skipHtml` + 元素白名单 + 协议白名单 + 图片策略，脚注文案经 `remarkRehypeOptions` 传入 |
 | `src/components/chat-markdown.tsx` | 无（模板新增，add-ai-chat-components 3.2–3.3） | — | 对话回复 Markdown（`ChatMarkdown`，只经 `@saas/ui/chat` 子路径导出）：与阅读器共用 `lib/markdown.ts` 的 `MARKDOWN_SAFE_OPTIONS`；紧凑对话排版（标题统一 subtitle 粗体，无 id）；图片固定不加载，显示替代文字小标签；外链 `rel="noopener noreferrer nofollow ugc"`；脚注 id 按消息 id 加前缀（含写死的 `footnote-label`）；代码块等宽不高亮，头部为语言名与复制按钮（`role="status"` 播报），代码块与表格为可聚焦的横向滚动区域；流式时按顶层块增量渲染（`splitMarkdownBlocks`），有脚注或引用定义时整段渲染；复制图标直接取 lucide |
@@ -154,6 +155,7 @@
 | `InputMessage` | `placeholder`、`labels` | `labels.message`（输入框可读名称）、`send`、`stop` |
 | `LanguagePrompt` | `labels` | `region`、`message`、`action`、`close`，用建议语言书写 |
 | `LanguageMenu` | `label`、`items[].label` | 触发器名称与各语言自称 |
+| `EmptyState` / `ErrorState` / `SkeletonGroup` | `title`；`ErrorState` 传 `retry` 时 `retry.label`；`SkeletonGroup` 的 `label` | 空状态与错误块的一句话（`description` 可选）、重试按钮文字、加载容器的可读名称 |
 
 ## SelectItem 的 `index`（tasks 4.5 评估结论：保留显式传入）
 

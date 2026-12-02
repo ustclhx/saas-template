@@ -1,0 +1,17 @@
+{
+ "v": 3,
+ "createdOnFiles": {"v": 1, "at": "2026-12-02T08:34:00Z"},
+ "title": "页面状态组件",
+ "launch": {"view": "canvas"},
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 2560, "title": "桌面总览 · 浅色（可切深色）", "is_interactive": true},
+  "Mobile.dc.html": {"x": 1360, "y": 0, "w": 390, "h": 3900, "title": "手机 390 · 浅色"},
+  "MobileDark.dc.html": {"x": 1830, "y": 0, "w": 390, "h": 3900, "title": "手机 390 · 深色"},
+  "ReducedMotion.dc.html": {"x": 2300, "y": 0, "w": 880, "h": 760, "title": "减少动态效果"},
+  "Spec.dc.html": {"x": 2300, "y": 880, "w": 880, "h": 1180, "title": "取值与规则"}
+ },
+ "order": ["Main.dc.html", "Mobile.dc.html", "MobileDark.dc.html", "ReducedMotion.dc.html", "Spec.dc.html"],
+ "notes": {},
+ "designSystems": []
+}

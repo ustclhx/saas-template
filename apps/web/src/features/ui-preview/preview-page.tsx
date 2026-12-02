@@ -17,6 +17,7 @@ import { templateConfig } from '../../server/template-config.ts'
 import { ThemeToggle } from '../theme/theme-toggle.tsx'
 import { LinkingSection } from './section-linking.tsx'
 import { MarketingSection } from './section-marketing.tsx'
+import { PageStatesSection } from './section-page-states.tsx'
 import { ShareCardsSection } from './section-share-cards.tsx'
 import { TypeScaleSection } from './section-type-scale.tsx'
 import {
@@ -66,6 +67,7 @@ const SECTIONS = [
   ['sidebar', 'Sidebar'],
   ['surface', 'Card · Alert'],
   ['data-table', 'DataTable'],
+  ['page-states', 'EmptyState · Skeleton · ErrorState'],
   ['form', 'Form'],
   ['reader', 'Reader'],
   ['chat', 'ChatMessage · ThinkingSteps · ToolCall · InputMessage · ChatMarkdown'],
@@ -164,6 +166,7 @@ export function UiPreviewPage() {
         <SidebarSection />
         <SurfaceSection />
         <DataTableSection />
+        <PageStatesSection />
         <FormSection />
         <Suspense fallback={null}>
           <ReaderSection />
