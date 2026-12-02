@@ -198,9 +198,13 @@ describe('AI content deletion in workerd', () => {
     cleanupShareCards.mockImplementation(async (workspaceId) => {
       if (workspaceId === target.id) throw new Error('storage unavailable')
     })
-    expect(await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards)).toMatchObject({
-      failed: 1,
-    })
+    // 走定时任务路径但只看本用例的空间：并行测试文件删号的个人空间不交给本用例的回调、不被写完成标记
+    const workspaceIds = [target.id, second.id, other.id]
+    expect(
+      await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards, undefined, {
+        workspaceIds,
+      }),
+    ).toMatchObject({ failed: 1 })
     expect(cleanupShareCards).toHaveBeenCalledWith(target.id)
     expect(cleanupShareCards).toHaveBeenCalledWith(second.id)
     expect(cleanupShareCards).not.toHaveBeenCalledWith(other.id)
@@ -211,12 +215,16 @@ describe('AI content deletion in workerd', () => {
     expect(await marks(second.id)).toHaveLength(1)
     cleanupShareCards.mockClear()
     cleanupShareCards.mockImplementation(async () => {})
-    await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards)
+    await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards, undefined, {
+      workspaceIds,
+    })
     expect(await marks(target.id)).toHaveLength(1)
     expect(cleanupShareCards).toHaveBeenCalledWith(target.id)
     expect(cleanupShareCards).not.toHaveBeenCalledWith(second.id)
     cleanupShareCards.mockClear()
-    await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards)
+    await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards, undefined, {
+      workspaceIds,
+    })
     expect(cleanupShareCards).not.toHaveBeenCalledWith(target.id)
     const [workspace] = await a.db
       .$client`select deleted_at>now()-interval '30 days' as retained from organization where id=${target.id}`
@@ -241,7 +249,10 @@ describe('AI content deletion in workerd', () => {
     const marks = () => a.db.$client`select id from audit_log where workspace_id=${target.id}
       and action='workspace.share-cards.cleanup.completed'`
     expect(await marks()).toHaveLength(0)
-    await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards, target.id)
+    // 定时任务路径（不指定 workspaceId），只看本空间
+    await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards, undefined, {
+      workspaceIds: [target.id],
+    })
     expect(indexes).toBe(0)
     expect(await marks()).toHaveLength(1)
   })
@@ -396,7 +407,12 @@ describe('AI content deletion in workerd', () => {
     await deleteAccount(member.options)
     // 删号事务只做账号匿名化；对话等由 jobs 清理分批删除
     expect(await counts(a, id, member.id)).toMatchObject({ conversations: 2, tasks: 2 })
-    const result = await purgeDeletedUserAiContent(a.db, { batchSize: 1, maxBatches: 1000 })
+    // 只清理本用例删号的用户：并行文件删号用户的团队内容不删、不计入，遗留用户不占批次
+    const result = await purgeDeletedUserAiContent(a.db, {
+      batchSize: 1,
+      maxBatches: 1000,
+      userIds: [member.id],
+    })
     expect(result.remaining).toBe(false)
 
     // 仍有 held 预扣的消息及其对话保留；任务与其余内容已删除
@@ -596,8 +612,16 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     await a.db
       .$client`update organization set deleted_at='1970-01-01T00:00:00Z' where id=${target.id}`
     const cleanupShareCards = vi.fn(async (_workspaceId: string) => {})
-    const result = await purgeDeletedPersonalWorkspaceShareCards(a.db, cleanupShareCards)
-    expect(cleanupShareCards).not.toHaveBeenCalledWith(target.id)
+    // 区间外探测仍按全库计算；候选只看本空间
+    const result = await purgeDeletedPersonalWorkspaceShareCards(
+      a.db,
+      cleanupShareCards,
+      undefined,
+      {
+        workspaceIds: [target.id],
+      },
+    )
+    expect(cleanupShareCards).not.toHaveBeenCalled()
     expect(result.guard?.tripped).toContainEqual(
       expect.objectContaining({ reason: 'rows-out-of-range' }),
     )
@@ -629,6 +653,166 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     }
   })
 
+  // 生产 cron 不传 workspaceIds：个人空间候选查询须与加入该选项前逐字相同（文本取自加入前的实现）。
+  // 第三行是原实现中 workspaceId 的空片段，只剩缩进空白；用 ${''} 保留这些行尾空格
+  const SHARE_CARD_CANDIDATES = `select o.id from organization o
+    where o.is_personal and o.deleted_at is not null
+      ${''}
+      and not exists(select 1 from audit_log l where l.workspace_id=o.id
+        and l.action='workspace.share-cards.cleanup.completed')
+      and o.deleted_at>=$1 and o.deleted_at<=now()
+    order by o.deleted_at, o.id
+    limit $2`
+  const shareCardCandidates = (queries: { query: string; params: unknown[] }[]) => {
+    const found = queries.filter((q) => q.query.startsWith('select o.id from organization o'))
+    queries.length = 0
+    expect(found).toHaveLength(1)
+    return found[0] as (typeof queries)[0]
+  }
+
+  it('personal share cards: without workspaceIds the candidate query is unchanged', async () => {
+    const { db, queries } = recordingDb()
+    // 回调全部失败：不写完成标记、不改动任何数据，只是把别的用例的空间 id 交给这个 mock
+    const cleanupShareCards = vi.fn(async (_workspaceId: string) => {
+      throw new Error('read only')
+    })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // cleanup-scope: unscoped-ok 回调全部失败，不写完成标记，不改动任何数据
+      expect(await purgeDeletedPersonalWorkspaceShareCards(db, cleanupShareCards)).toMatchObject({
+        cleaned: 0,
+        remaining: 0,
+      })
+    } finally {
+      error.mockRestore()
+      await db.$client.end()
+    }
+    const candidates = shareCardCandidates(queries)
+    expect(candidates.query).toBe(SHARE_CARD_CANDIDATES)
+    // postgres.js 把数字参数序列化为文本
+    expect(candidates.params).toEqual([BULK_JOB_TIME_FLOOR.toISOString(), '20'])
+  })
+
+  it('personal share cards: workspaceIds only narrows candidates; an earlier deleted workspace outside the scope is untouched', async () => {
+    const { db, queries } = recordingDb()
+    const a = app()
+    const outside = await actor(a, 'share-scope-outside')
+    const inside = await actor(a, 'share-scope-inside')
+    deletedIds.push(outside.id, inside.id)
+    for (const target of [outside, inside]) await deleteAccount(target.options)
+    // 范围外的空间删除得更早，不限范围时会先被选中
+    await a.db
+      .$client`update organization set deleted_at=now()-interval '1 minute' where id=${outside.id}`
+    const cleanupShareCards = vi.fn(async (_workspaceId: string) => {})
+    const marks = (workspaceId: string) => a.db
+      .$client`select id from audit_log where workspace_id=${workspaceId}
+      and action='workspace.share-cards.cleanup.completed'`
+    try {
+      expect(
+        await purgeDeletedPersonalWorkspaceShareCards(db, cleanupShareCards, undefined, {
+          workspaceIds: [inside.id],
+        }),
+      ).toMatchObject({ cleaned: 1, failed: 0 })
+      // 收窄后只多一个 id 条件，其余文本不变；上限仍是全局常量
+      const scoped = shareCardCandidates(queries)
+      expect(scoped.query).toBe(
+        SHARE_CARD_CANDIDATES.replace(
+          'o.deleted_at<=now()\n',
+          'o.deleted_at<=now() and o.id in ($2)\n',
+        ).replace('limit $2', 'limit $3'),
+      )
+      expect(scoped.params).toEqual([BULK_JOB_TIME_FLOOR.toISOString(), inside.id, '20'])
+      expect(cleanupShareCards.mock.calls).toEqual([[inside.id]])
+      expect(await marks(inside.id)).toHaveLength(1)
+      expect(await marks(outside.id)).toHaveLength(0)
+      // 空范围不选任何空间
+      expect(
+        await purgeDeletedPersonalWorkspaceShareCards(db, cleanupShareCards, undefined, {
+          workspaceIds: [],
+        }),
+      ).toMatchObject({ cleaned: 0 })
+      expect(shareCardCandidates(queries).query).toContain('o.deleted_at<=now() and false\n')
+      expect(cleanupShareCards).toHaveBeenCalledTimes(1)
+      expect(await marks(outside.id)).toHaveLength(0)
+    } finally {
+      await db.$client.end()
+    }
+  })
+
+  // 生产 cron 不传 userIds：已删号用户的候选查询须与加入该选项前逐字相同（文本取自加入前的实现）
+  const DELETED_USERS = `
+    select u.id from "user" u where u.email='deleted+'||u.id::text||'@invalid' and (
+      exists(select 1 from ai_conversation c join organization o on o.id=c.workspace_id
+        where c.user_id=u.id and not o.is_personal)
+      or exists(select 1 from ai_task t join organization o on o.id=t.workspace_id
+        where t.user_id=u.id and not o.is_personal)
+      or exists(select 1 from studio_work w join organization o on o.id=w.workspace_id
+        where w.user_id=u.id and not o.is_personal))
+    order by u.id`
+  const deletedUsers = (queries: { query: string; params: unknown[] }[]) => {
+    const found = queries.filter((q) => q.query.includes('select u.id from "user" u'))
+    queries.length = 0
+    expect(found).toHaveLength(1)
+    return found[0] as (typeof queries)[0]
+  }
+
+  it('deleted users: without userIds the candidate query is unchanged', async () => {
+    const { db, queries } = recordingDb()
+    try {
+      // cleanup-scope: unscoped-ok 批次上限为 0，只执行候选查询，不删除任何内容
+      const result = await purgeDeletedUserAiContent(db, { maxBatches: 0 })
+      expect(result).toMatchObject({ messages: 0, conversations: 0, tasks: 0 })
+    } finally {
+      await db.$client.end()
+    }
+    const candidates = deletedUsers(queries)
+    expect(candidates.query).toBe(DELETED_USERS)
+    expect(candidates.params).toEqual([])
+  })
+
+  it('deleted users: userIds only narrows candidates; an earlier deleted user outside the scope keeps their content', async () => {
+    const { db, queries } = recordingDb()
+    const a = app()
+    const owner = await actor(a, 'users-scope-owner')
+    // 先注册的用户 id 更小（UUIDv7），不限范围时会先被处理
+    const outside = await actor(a, 'users-scope-outside')
+    const inside = await actor(a, 'users-scope-inside')
+    deletedIds.push(outside.id, inside.id)
+    const id = await team(a, [
+      { id: owner.id, role: 'owner' },
+      { id: outside.id, role: 'member' },
+      { id: inside.id, role: 'member' },
+    ])
+    for (const member of [outside, inside]) {
+      await content(a, id, member.id)
+      await deleteAccount(member.options)
+    }
+    try {
+      expect(
+        await purgeDeletedUserAiContent(db, { maxBatches: 1, userIds: [inside.id] }),
+      ).toMatchObject({ users: 1, conversations: 1, tasks: 1, remaining: false })
+      // 收窄后只多一个 id 条件，其余文本不变
+      const scoped = deletedUsers(queries)
+      expect(scoped.query).toBe(
+        DELETED_USERS.replace('o.is_personal))\n', 'o.is_personal)) and u.id in ($1)\n'),
+      )
+      expect(scoped.params).toEqual([inside.id])
+      expect(await counts(a, id, inside.id)).toMatchObject({ conversations: 0, tasks: 0 })
+      expect(await counts(a, id, outside.id)).toMatchObject({ conversations: 1, tasks: 1 })
+      // 空范围不选任何用户
+      expect(await purgeDeletedUserAiContent(db, { userIds: [] })).toMatchObject({ users: 0 })
+      expect(deletedUsers(queries).query).toContain('o.is_personal)) and false\n')
+      expect(await counts(a, id, outside.id)).toMatchObject({ conversations: 1, tasks: 1 })
+      expect(await purgeDeletedUserAiContent(a.db, { userIds: [outside.id] })).toMatchObject({
+        users: 1,
+        conversations: 1,
+        tasks: 1,
+      })
+    } finally {
+      await db.$client.end()
+    }
+  })
+
   // 生产 cron 不传 manifestIds：两条候选查询须与加入该选项前逐字相同（文本取自加入前的实现）
   const RETRY_EXPIRED = `
     delete from verification where id in (select id from verification
@@ -648,18 +832,27 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
   }
 
   it('deletion credential manifests: without manifestIds the candidate queries are unchanged', async () => {
-    // 单连接上手动开启事务、最后回滚，且缓存删除全部失败：不完成任何清单、不留下删除，不影响并行用例
-    const { db, queries } = recordingDb({ max: 1 })
+    // 单连接上手动开启事务，先建同名临时表遮蔽真表（临时表在 search_path 中优先），最后回滚。
+    // 不限范围的过期删除（delete … returning）只作用于空的临时表：既不改动数据，也不会在回滚前
+    // 锁住全库已到期的清单行、阻塞并行文件对这些行的修改。缓存删除全部失败，作为第二道保险。
+    // app 账号没有建临时表的权限，这里用 migrator 连接；查询文本与账号无关。
+    const { db, queries } = recordingDb({ max: 1, migrator: true })
     const kv = { delete: vi.fn(async () => Promise.reject(new Error('read only'))) }
-    // 一个已过期的清单：事务内会被过期删除选中，回滚后必须仍在，证明这次调用没有改动数据
+    // 真表中一个已过期的清单：调用期间必须未被加锁，回滚后必须仍在
     const id = newId()
     await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
       values (${id},${DELETION_CLEANUP_PREFIX + id},'[]',now()-interval '1 minute',now(),now())`
-    queries.length = 0
+    const other = app().db
     await db.$client`begin`
     try {
-      // cleanup-scope: unscoped-ok 在回滚的事务里执行且缓存删除全部失败，不改动任何数据
-      expect(await retryDeletionCleanup(db, kv)).toMatchObject({ completed: 0 })
+      await db.$client`create temp table verification (like verification including all) on commit drop`
+      queries.length = 0
+      // cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表，缓存删除全部失败，不改动、不锁住任何真实行
+      expect(await retryDeletionCleanup(db, kv)).toMatchObject({ completed: 0, failed: 0 })
+      // 事务仍未结束：另一个连接能立即锁住真表中已到期的清单，说明这次调用没有锁住它
+      expect(
+        await other.$client`select id from verification where id=${id} for update nowait`,
+      ).toHaveLength(1)
     } finally {
       await db.$client`rollback`
     }

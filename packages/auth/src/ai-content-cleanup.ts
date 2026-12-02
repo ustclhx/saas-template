@@ -29,10 +29,29 @@ export async function purgeDeletedPersonalWorkspaceShareCards(
   db: Database,
   cleanupShareCards: CleanupWorkspaceShareCards,
   workspaceId?: string,
-  options?: { maxIndexes?: number; now?: Date },
+  options?: {
+    maxIndexes?: number
+    now?: Date
+    /**
+     * 仅供测试：把定时任务路径（未指定 workspaceId）的候选空间收窄到给定 id。并行运行的测试文件
+     * 共用一个库，不限范围时会处理别的用例刚删号的个人空间并写入完成标记，或让目标空间被更早的
+     * 遗留空间挤出本轮上限。生产调用（jobs 的 cron 与删号路径）不传，此时候选查询与未加此选项前
+     * 逐字相同；区间外探测、时钟检查、上限与报告仍按全库计算。传入时只会少选：清理回调与完成
+     * 标记都只针对范围内的空间。指定 workspaceId 时本选项不起作用。
+     * 测试中的调用必须传入（scripts/check-cleanup-scope.mjs 检查）。
+     */
+    workspaceIds?: readonly string[]
+  },
 ): Promise<{ cleaned: number; failed: number; remaining: number; guard?: BulkJobOutcome }> {
   const sql = db.$client
   const floor = BULK_JOB_TIME_FLOOR.toISOString()
+  // 范围条件紧跟在原条件之后、不带额外空白：不传 workspaceIds 时插入空片段，SQL 文本不变
+  const workspaceIds = options?.workspaceIds
+  const scope = workspaceIds
+    ? workspaceIds.length
+      ? sql` and o.id in ${sql([...workspaceIds])}`
+      : sql` and false`
+    : sql``
   const unfinished = sql`o.is_personal and o.deleted_at is not null
       ${workspaceId ? sql`and o.id=${workspaceId}` : sql``}
       and not exists(select 1 from audit_log l where l.workspace_id=o.id
@@ -52,7 +71,7 @@ export async function purgeDeletedPersonalWorkspaceShareCards(
   }
   const workspaces = await sql<{ id: string }[]>`select o.id from organization o
     where ${unfinished}
-      ${workspaceId ? sql`` : sql`and o.deleted_at>=${floor} and o.deleted_at<=now()`}
+      ${workspaceId ? sql`` : sql`and o.deleted_at>=${floor} and o.deleted_at<=now()${scope}`}
     order by o.deleted_at, o.id
     ${workspaceId ? sql`` : sql`limit ${PERSONAL_SHARE_CARDS_WORKSPACE_CAP}`}`
   const cleanupOptions =
@@ -209,7 +228,20 @@ export async function purgeDeletedUserAiContent(
     batchSize = AI_PURGE_BATCH_SIZE,
     maxBatches = AI_PURGE_MAX_BATCHES,
     now = new Date(),
-  }: { batchSize?: number; maxBatches?: number; now?: Date } = {},
+    userIds,
+  }: {
+    batchSize?: number
+    maxBatches?: number
+    now?: Date
+    /**
+     * 仅供测试：把候选的已删号用户收窄到给定 id。并行运行的测试文件共用一个库，不限范围时会删除
+     * 别的用例删号用户的团队内容；库里遗留的、因 held 预扣无法删完的已删号用户（id 更早）还会占用
+     * 批次，让 remaining 与“先删哪一批”的断言失败。生产调用（jobs 的 cron）不传，此时候选查询与
+     * 未加此选项前逐字相同；时钟检查与批次上限不变。传入时只会少选：只删除范围内用户的内容。
+     * 测试中的调用必须传入（scripts/check-cleanup-scope.mjs 检查）。
+     */
+    userIds?: readonly string[]
+  } = {},
 ) {
   // 按身份删除、没有时间截止；仍检查应用与数据库时钟，偏差过大说明运行环境异常，本轮不执行。
   // 一天内仍在生成的行由 purgeAiBatch 以数据库时钟跳过。
@@ -217,6 +249,12 @@ export async function purgeDeletedUserAiContent(
   const verdict = checkBulkJobTime({ appNow: now, dbNow: new Date(clock?.db_now ?? Number.NaN) })
   if (!verdict.ok)
     return { users: 0, ...emptyAiPurge(), remaining: false, guard: bulkJobSkipped(verdict.reason) }
+  // 范围条件紧跟在原条件之后、不带额外空白：不传 userIds 时插入空片段，SQL 文本不变
+  const scope = userIds
+    ? userIds.length
+      ? db.$client` and u.id in ${db.$client([...userIds])}`
+      : db.$client` and false`
+    : db.$client``
   // 占位邮箱与 deleteAccount 写入的格式一致，是"账号已删除"的唯一判据。
   const users = await db.$client<{ id: string }[]>`
     select u.id from "user" u where u.email='deleted+'||u.id::text||'@invalid' and (
@@ -225,7 +263,7 @@ export async function purgeDeletedUserAiContent(
       or exists(select 1 from ai_task t join organization o on o.id=t.workspace_id
         where t.user_id=u.id and not o.is_personal)
       or exists(select 1 from studio_work w join organization o on o.id=w.workspace_id
-        where w.user_id=u.id and not o.is_personal))
+        where w.user_id=u.id and not o.is_personal))${scope}
     order by u.id`
   const total = emptyAiPurge()
   let batches = 0

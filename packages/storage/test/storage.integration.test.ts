@@ -294,7 +294,9 @@ describe('file cleanup safeguards (add-ops-safeguards 1.2)', () => {
     const kept = await fixture({ workspaceId: corrupted })
     const removed = await fixture({ workspaceId: normal })
     const result = await cleanupFiles(db, storageEnv.FILES, { workspaceIds: [corrupted, normal] })
-    expect(result.guard.tripped).toContainEqual({ reason: 'rows-out-of-range', count: 1 })
+    // 区间外探测按设计统计全库：并行用例或遗留数据也可能带来删除时间早于下限的空间，只要求至少有本用例这 1 个
+    const outOfRange = result.guard.tripped.find(({ reason }) => reason === 'rows-out-of-range')
+    expect(outOfRange?.count).toBeGreaterThanOrEqual(1)
     expect(await exists(kept)).toBe(true)
     expect(await storageEnv.FILES.head(kept.r2Key)).not.toBeNull()
     expect(await exists(removed)).toBe(false)

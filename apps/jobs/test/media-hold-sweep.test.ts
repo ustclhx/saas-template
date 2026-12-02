@@ -113,7 +113,9 @@ async function state(f: Awaited<ReturnType<typeof fixture>>) {
 }
 
 async function sweep() {
-  const result = await runHoldSweep(db)
+  // 只结算本文件造的预扣：两个 hold-sweep 文件并行运行、共用一个库，不限范围时会处理对方的预扣，
+  // 库里更早到期的遗留预扣也会占满每轮上限
+  const result = await runHoldSweep(db, undefined, { workspaceIds: workspaces })
   expect(result.failures.filter((failure) => workspaces.includes(failure.workspaceId))).toEqual([])
 }
 

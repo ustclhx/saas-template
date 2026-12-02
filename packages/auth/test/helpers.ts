@@ -136,10 +136,19 @@ export interface SetupOptions {
   readonly maxSeats?: number
 }
 
-/** 记录每条发出 SQL 的数据库客户端，用于断言查询文本（postgres.js 的 debug 回调） */
-export function recordingDb(options: { max?: number } = {}) {
+/**
+ * 记录每条发出 SQL 的数据库客户端，用于断言查询文本（postgres.js 的 debug 回调）。
+ * migrator：改用 migrator 账号连接（app 账号没有建临时表的权限）。
+ */
+export function recordingDb({
+  migrator = false,
+  ...options
+}: {
+  max?: number
+  migrator?: boolean
+} = {}) {
   const queries: { query: string; params: unknown[] }[] = []
-  const db = createDb(env.HYPERDRIVE, {
+  const db = createDb(migrator ? env.HYPERDRIVE_MIGRATOR : env.HYPERDRIVE, {
     ...options,
     debug: (_connection, query, params) => queries.push({ query, params }),
   })
