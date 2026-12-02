@@ -105,8 +105,90 @@ function rgbToOklab([r, g, b]) {
 }
 
 /**
- * 解析为 sRGB（0–1）加不透明度；支持 var()、#hex、rgb()、oklch()、color-mix(in oklab|srgb, …)。
- * 失败时抛出 ColorParseError，variable 为取值无法解析（或未定义）的那个变量。
+ * 按顶层分隔符拆分（括号内的不拆）
+ * @param {string} text
+ * @param {string} separator 单个字符
+ */
+export function splitTopLevel(text, separator) {
+  const parts = ['']
+  let depth = 0
+  for (const ch of text) {
+    if (ch === '(') depth++
+    else if (ch === ')') depth--
+    if (ch === separator && depth === 0) parts.push('')
+    else parts[parts.length - 1] += ch
+  }
+  return parts.map((s) => s.trim())
+}
+
+/**
+ * 颜色函数的参数：现代写法 `a b c / alpha` 与旧写法 `a, b, c[, alpha]`
+ * @param {string} args
+ * @returns {{ channels: string[], alpha: string | undefined } | null}
+ */
+function colorArgs(args) {
+  const commas = splitTopLevel(args, ',')
+  if (commas.length > 1) {
+    if (commas.length < 3 || commas.length > 4 || commas.some((c) => !c || /\s/.test(c)))
+      return null
+    return { channels: commas.slice(0, 3), alpha: commas[3] }
+  }
+  const [main = '', alpha, ...rest] = args.split('/').map((s) => s.trim())
+  if (rest.length > 0 || alpha === '') return null
+  const channels = main.split(/\s+/).filter(Boolean)
+  return channels.length === 3 ? { channels, alpha } : null
+}
+
+/**
+ * 数值分量：number、百分比（按 percentScale 换算）、none 视为 0
+ * @param {string} token
+ * @param {number} percentScale 100% 对应的数值
+ */
+function numberOf(token, percentScale) {
+  if (token === 'none') return 0
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(token)
+  if (!m) return Number.NaN
+  return m[2] ? (Number(m[1]) / 100) * percentScale : Number(m[1])
+}
+
+/** 色相：number（度）、deg、rad、grad、turn；none 为 0 */
+function hueOf(/** @type {string} */ token) {
+  if (token === 'none') return 0
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(deg|rad|grad|turn)?$/i.exec(token)
+  if (!m) return Number.NaN
+  const n = Number(m[1])
+  const unit = (m[2] ?? 'deg').toLowerCase()
+  return unit === 'rad'
+    ? (n * 180) / Math.PI
+    : unit === 'grad'
+      ? n * 0.9
+      : unit === 'turn'
+        ? n * 360
+        : n
+}
+
+/** @param {string | undefined} token */
+const alphaOf = (token) => (token === undefined ? 1 : clamp(numberOf(token, 1)))
+
+/**
+ * @param {number} h 度
+ * @param {number} s 0–1
+ * @param {number} l 0–1
+ * @returns {[number, number, number]}
+ */
+function hslToRgb(h, s, l) {
+  /** @param {number} n */
+  const f = (n) => {
+    const k = (n + h / 30) % 12
+    return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))
+  }
+  return [f(0), f(8), f(4)]
+}
+
+/**
+ * 解析为 sRGB（0–1）加不透明度。支持：var()（含默认值）、transparent / black / white、#rgb / #rgba / #rrggbb / #rrggbbaa、
+ * rgb() / rgba() 与 hsl() / hsla()（现代与逗号写法、百分比、alpha）、oklch() / oklab()（百分比与 alpha）、
+ * color-mix(in oklab|srgb, …)。其他写法抛出 ColorParseError，variable 为取值无法解析（或未定义）的那个变量。
  * @param {string} value
  * @param {Vars} vars
  * @param {number} [depth]
@@ -115,45 +197,101 @@ function rgbToOklab([r, g, b]) {
  */
 export function parse(value, vars, depth = 0, owner = null) {
   const v = value.trim()
+  const fail = () => new ColorParseError(`无法解析的颜色 ${value}`, owner, value)
   if (depth > 20) throw new ColorParseError(`变量循环 ${value}`, owner, value)
-  const ref = /^var\((--[\w-]+)\)$/.exec(v)
-  if (ref) {
-    const name = /** @type {string} */ (ref[1])
-    const next = vars[name]
-    if (next === undefined) throw new ColorParseError(`未定义的变量 ${name}`, name, undefined)
-    return parse(next, vars, depth + 1, name)
+  const fn = /^([a-z-]+)\(([\s\S]*)\)$/i.exec(v)
+  const name = fn?.[1]?.toLowerCase()
+  const args = fn?.[2]?.trim() ?? ''
+  if (name === 'var') {
+    const [ref = '', ...fallback] = splitTopLevel(args, ',')
+    if (!/^--[\w-]+$/.test(ref)) throw fail()
+    const next = vars[ref]
+    if (next !== undefined) return parse(next, vars, depth + 1, ref)
+    if (fallback.length > 0) return parse(fallback.join(','), vars, depth + 1, owner)
+    throw new ColorParseError(`未定义的变量 ${ref}`, ref, undefined)
   }
-  if (v === 'transparent') return [0, 0, 0, 0]
-  if (v === 'black') return [0, 0, 0, 1]
-  if (v === 'white') return [1, 1, 1, 1]
-  const hex = /^#([0-9a-f]{6})$/i.exec(v)
+  const lower = v.toLowerCase()
+  if (lower === 'transparent') return [0, 0, 0, 0]
+  if (lower === 'black') return [0, 0, 0, 1]
+  if (lower === 'white') return [1, 1, 1, 1]
+  const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(v)?.[1]
   if (hex) {
-    const n = Number.parseInt(/** @type {string} */ (hex[1]), 16)
-    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, 1]
+    const full = hex.length <= 4 ? [...hex].map((ch) => ch + ch).join('') : hex
+    const [r, g, b, a = 255] = /** @type {string[]} */ (full.match(/../g)).map((h) =>
+      Number.parseInt(h, 16),
+    )
+    return [r / 255, g / 255, b / 255, a / 255]
   }
-  const rgb = /^rgb\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*(?:\/\s*([\d.]+))?\s*\)$/.exec(v)
-  if (rgb) {
-    const [r, g, b] = [rgb[1], rgb[2], rgb[3]].map((c) => Number(c) / 255)
-    return [
+  if (name === 'color-mix') return colorMix(args, vars, depth, owner, fail)
+  const parsed = name ? colorArgs(args) : null
+  if (!parsed) throw fail()
+  const { channels, alpha } = parsed
+  /** @type {Rgba | null} */
+  let color = null
+  if (name === 'rgb' || name === 'rgba') {
+    const [r, g, b] = channels.map((c) => clamp(numberOf(c, 255) / 255))
+    color = [
       /** @type {number} */ (r),
       /** @type {number} */ (g),
       /** @type {number} */ (b),
-      rgb[4] === undefined ? 1 : Number(rgb[4]),
+      alphaOf(alpha),
     ]
+  } else if (name === 'hsl' || name === 'hsla') {
+    const h = hueOf(/** @type {string} */ (channels[0]))
+    const [s, l] = channels.slice(1).map((c) => clamp(numberOf(c, 100) / 100))
+    color = [
+      ...hslToRgb(((h % 360) + 360) % 360, /** @type {number} */ (s), /** @type {number} */ (l)),
+      alphaOf(alpha),
+    ]
+  } else if (name === 'oklch') {
+    const l = numberOf(/** @type {string} */ (channels[0]), 1)
+    const c = numberOf(/** @type {string} */ (channels[1]), 0.4)
+    const h = (hueOf(/** @type {string} */ (channels[2])) * Math.PI) / 180
+    color = [...oklabToRgb(l, c * Math.cos(h), c * Math.sin(h)), alphaOf(alpha)]
+  } else if (name === 'oklab') {
+    const l = numberOf(/** @type {string} */ (channels[0]), 1)
+    const [a, b] = channels.slice(1).map((c) => numberOf(c, 0.4))
+    color = [...oklabToRgb(l, /** @type {number} */ (a), /** @type {number} */ (b)), alphaOf(alpha)]
   }
-  const oklch = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(v)
-  if (oklch) {
-    const [l, c, h] = [Number(oklch[1]), Number(oklch[2]), (Number(oklch[3]) * Math.PI) / 180]
-    return [...oklabToRgb(l, c * Math.cos(h), c * Math.sin(h)), 1]
+  if (!color || color.some((n) => Number.isNaN(n))) throw fail()
+  return color
+}
+
+/**
+ * color-mix(in oklab|srgb, A [p1], B [p2])：百分比按 CSS 规则归一化，合计不足 100% 时按比例降低不透明度
+ * @param {string} args
+ * @param {Vars} vars
+ * @param {number} depth
+ * @param {string | null} owner
+ * @param {() => ColorParseError} fail
+ * @returns {Rgba}
+ */
+function colorMix(args, vars, depth, owner, fail) {
+  const [space, first, second, ...rest] = splitTopLevel(args, ',')
+  const method = /^in\s+(oklab|srgb)$/i.exec(space ?? '')?.[1]?.toLowerCase()
+  if (!method || !first || !second || rest.length > 0) throw fail()
+  /** @param {string} part */
+  const split = (part) => {
+    const m = /^([\s\S]+?)\s+([\d.]+)%$/.exec(part) ?? /^([\d.]+)%\s+([\s\S]+)$/.exec(part)
+    if (!m) return { color: part, p: undefined }
+    return /^[\d.]+$/.test(/** @type {string} */ (m[1]))
+      ? { color: /** @type {string} */ (m[2]), p: Number(m[1]) / 100 }
+      : { color: /** @type {string} */ (m[1]), p: Number(m[2]) / 100 }
   }
-  const mix = /^color-mix\(in (oklab|srgb),\s*(.+?)\s+([\d.]+)%,\s*(.+)\)$/.exec(v)
-  if (mix)
-    return (mix[1] === 'srgb' ? mixSrgb : mixOklab)(
-      parse(/** @type {string} */ (mix[2]), vars, depth + 1, owner),
-      Number(mix[3]) / 100,
-      parse(/** @type {string} */ (mix[4]), vars, depth + 1, owner),
-    )
-  throw new ColorParseError(`无法解析的颜色 ${value}`, owner, value)
+  const a = split(first)
+  const b = split(second)
+  let p1 = a.p ?? (b.p === undefined ? 0.5 : 1 - b.p)
+  let p2 = b.p ?? 1 - p1
+  const sum = p1 + p2
+  if (sum <= 0) throw fail()
+  p1 /= sum
+  p2 /= sum
+  const mixed = (method === 'srgb' ? mixSrgb : mixOklab)(
+    parse(a.color, vars, depth + 1, owner),
+    p1,
+    parse(b.color, vars, depth + 1, owner),
+  )
+  return sum < 1 ? [mixed[0], mixed[1], mixed[2], mixed[3] * sum] : mixed
 }
 
 /**
@@ -225,12 +363,14 @@ const luminance = (c) =>
   0.2126 * srgbToLinear(c[0]) + 0.7152 * srgbToLinear(c[1]) + 0.0722 * srgbToLinear(c[2])
 
 /**
- * WCAG 对比度；底色先叠在白色上，前景再叠在底色上
+ * WCAG 对比度；底色先叠在页面背景上，前景再叠在底色上
  * @param {Rgba} fg
  * @param {Rgba} bg
+ * @param {Rgba} [backdrop] 页面背景，缺省为白色
  */
-export function contrast(fg, bg) {
-  const base = over(bg, [1, 1, 1, 1])
+export function contrast(fg, bg, backdrop = [1, 1, 1, 1]) {
+  // 半透明底色叠在页面背景（backdrop）上，页面背景本身再叠在白色上
+  const base = over(bg, over(backdrop, [1, 1, 1, 1]))
   const [hi, lo] = [luminance(over(fg, base)), luminance(base)].sort((x, y) => y - x)
   return /** @type {number} */ (hi + 0.05) / /** @type {number} */ (lo + 0.05)
 }
@@ -273,7 +413,8 @@ export function checks(vars, mode, badgeColors) {
   /** @param {string} name */
   const c = (name) => parse(`var(${name})`, vars)
   /** @param {Rgba} top */
-  const onPage = (top) => over(top, c('--background'))
+  // 页面背景本身半透明时先叠在白色上；半透明的面（卡片、弹窗）也先叠在页面上，再作为下层使用
+  const onPage = (top) => over(top, over(c('--background'), [1, 1, 1, 1]))
   // Button destructive：浅色 /10、悬停 /15；深色 /15、悬停 /20
   const [rest, hover] = mode === 'light' ? [0.1, 0.15] : [0.15, 0.2]
   /**
@@ -287,7 +428,7 @@ export function checks(vars, mode, badgeColors) {
    */
   const check = (name, min, fgVar, bgVar, fg, bg) => {
     try {
-      return { name, fgVar, bgVar, min, ratio: contrast(fg(), bg()) }
+      return { name, fgVar, bgVar, min, ratio: contrast(fg(), bg(), c('--background')) }
     } catch (error) {
       if (!(error instanceof ColorParseError)) throw error
       return { name, fgVar, bgVar, min, error }
@@ -387,7 +528,7 @@ export function checks(vars, mode, badgeColors) {
         '--switch-thumb-off',
         '--control-border',
         () => c('--switch-thumb-off'),
-        () => over(c('--control-border'), c(surface)),
+        () => over(c('--control-border'), onPage(c(surface))),
       ]),
     ),
     ui(pair('Switch 滑块 / 开启轨道', '--switch-thumb-on', '--fluid-accent')),

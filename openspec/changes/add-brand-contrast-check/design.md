@@ -35,25 +35,40 @@
 
 ### 2. 取值合并与检查范围
 
-- 预设：用正则从 `template.config.ts` 读取 `ui.preset`，缺省为 `neutral`。
-- 浅色 = 基线 `:root` → 预设 `:root[data-preset=…]` → brand.css 的浅色规则。
-  深色 = 浅色 → 基线 `.dark` → 预设深色 → brand.css 的深色规则。
-  这与层叠一致：brand.css 的 `:root` 值在深色下同样生效。
-- brand.css 的规则按选择器归一化后归入范围：
+- 预设：像 `scripts/plugins/plugins.mjs` 一样直接导入 `template.config.ts`，读取配置对象的 `ui.preset`；
+  未设置时为 `neutral`，取值不在四个预设内或配置无法导入时报错，不静默回退（第 1 轮评审 S4）。
+- 取值按浏览器的层叠规则合并（第 1 轮评审 M1）：
+  - 基线 `:root`、`.dark` 与预设 `:root[data-preset=…]`、`:root[data-preset=…].dark` 都在 `base` 层；
+  - brand.css 的规则：未分层的优先于分层的；`@layer` 中的规则按层的声明顺序参与（tailwind 先声明
+    `theme, base, components, utilities`，brand.css 新声明的层排在其后，写进 `base` 层的规则与基线同层比较优先级）；
+  - 同层内按选择器优先级、再按源码顺序；`!important` 在普通声明之后，层的顺序反转。
+  - 因此 brand.css 的 `:root` 值在深色下同样生效，`:root[data-site="x"]`（0,2,0）在深色下胜过全局 `.dark`（0,1,0）。
+- brand.css 中声明了自定义属性的规则按选择器归一化后归入范围（`html` 与 `:root` 等价）：
 
   | 选择器 | 归入 |
   |---|---|
   | `:root` | 全局浅色 |
   | `.dark`、`:root.dark` | 全局深色 |
-  | `:root[data-site]` | 每个站点的浅色（先于具名站点） |
+  | `:root[data-site]` | 每个站点的浅色 |
   | `:root[data-site].dark`、`:root.dark[data-site]` | 每个站点的深色 |
   | `:root[data-site="x"]` | 站点 x 的浅色 |
   | `:root[data-site="x"].dark`、`:root.dark[data-site="x"]` | 站点 x 的深色 |
 
-  - 站点名从具名选择器收集；没有具名站点但出现了 `:root[data-site]` 时，作为一个匿名站点检查。
-  - 选择器列表（逗号分隔）逐项归入。
-  - `@media not print`、`@media screen` 内的规则视为屏幕生效；`@media print` 与其他媒体查询内的规则不检查。
+  - 站点名从具名选择器收集。**只要有具名站点，`[data-site]` 通用规则就只并入每个具名站点检查**；
+    在 `html-attributes.ts` 中配置了、但 brand.css 没有具名覆盖的站点不会单独成为一个范围（第 1 轮评审 S5）。
+    没有具名站点但出现了 `:root[data-site]` 时，作为一个匿名站点检查。
+  - 选择器列表（逗号分隔，括号内的逗号不拆）逐项归入。
+  - 外层 at-rule：`@supports`、`@layer` 与 `@media screen`、`@media not print`、`@media all` 视为生效。
+- 无法归入范围的规则分两类：
+  - **局部或条件生效，只列入摘要**：带后代等组合符或不作用于根元素的选择器（`.bg-inverse`、`[data-surface]`）、
+    `:lang()`、`@media print`、`@scope`，以及嵌套在局部选择器中的规则。
+  - **检查失败**：作用于根元素（`:root`、`html`、`body`）但带不认识的条件（如 `:root[data-theme="dark"]`、`:root:not(.dark)`），
+    写在其他条件 at-rule 中的根元素规则（`@media (prefers-color-scheme: dark)`、`@media (min-width: …)`、`@container`），
+    以及嵌套在根元素选择器中的 CSS 嵌套规则。报告提示改写成支持的写法，或按 `brand.css` 范围登记例外。
 - 每个站点检查前先合并全局值，相当于「全局 → 站点」。
+- 半透明的背景（如深色下的玻璃态卡片）先叠在该范围的 `--background` 上再计算，而不是叠在白色上（第 1 轮评审 S2）。
+- 颜色解析支持 3、4、6、8 位 hex，`rgb()` / `rgba()` / `hsl()` / `hsla()` 的现代与逗号写法，`oklch()` / `oklab()` 的百分比与 alpha，
+  `var()` 的默认值与 `color-mix(in oklab|srgb, …)`；其他写法报「无法解析」，不跳过（第 1 轮评审 S1）。
 
 ### 3. 报告格式
 
@@ -62,23 +77,27 @@ brand.css 对比度检查失败（3 处）：
   - site=east dark  焦点环 / 主按钮：--focus-ring 对 --primary = 1.00:1，阈值 3:1
   - global light   muted-foreground / background：--muted-foreground 对 --background = 3.36:1，阈值 4.5:1
   - global light   无法解析 --brand-x 的取值「light-dark(#fff, #000)」
-登记例外：scripts/check-ui.allow.local.json 的 brandContrast（范围、对名、原因）
+  - brand.css      无法归入范围 :root[data-theme="dark"]（覆盖 --foreground）：根元素上的条件 [data-theme="dark"] 无法归入范围；改写为 …，或登记例外
+登记例外：scripts/check-ui.allow.local.json 的 brandContrast（范围 scope、对名 check、原因 reason，选填 floor 为登记时的比值；scope 可写 *）
 ```
 
-通过时输出检查了几个范围、几组，以及未检查的局部规则选择器。
+- 比值截断到两位小数显示（不四舍五入），避免出现「3.00:1 却不达标」。
+- 通过时输出检查了几个范围、几组、已登记例外与放行数，列出每条例外对应的当前比值，以及未检查的局部或条件规则。
 
 ### 4. 例外清单
 
 ```json
 {
   "brandContrast": [
-    { "scope": "site=east dark", "check": "焦点环 / 主按钮", "reason": "焦点环外移 2px，与按钮之间露出页面底色" }
+    { "scope": "site=east dark", "check": "焦点环 / 主按钮", "reason": "焦点环外移 2px，与按钮之间露出页面底色", "floor": 1.0 }
   ]
 }
 ```
 
 - 放在项目自有的 `check-ui.allow.local.json` 的新顶层键中。现有 `readAllowList` 会忽略这个键，因此不必修改 `check-ui.mjs`。
-- `scope` 支持 `*`，表示该组在所有范围放行。
+- `scope` 支持 `*`，表示该组在所有范围放行；「无法解析 --x」的例外必须写具体范围。
+- 选填 `floor`：登记时报告的比值（第 1 轮评审 S3）。当前比值低于 `floor` 时仍报错，防止例外掩盖进一步变差的颜色；
+  比值显示为截断值，登记显示值不会误报。
 - 不再匹配任何失败的例外会被报出（「已达标，请删除例外」），让清单只减不增。
 - 模板自身的 `check-ui.allow.json` 不设此键，模板品牌层永远为空。
 
@@ -112,8 +131,10 @@ brand.css 对比度检查失败（3 处）：
 
 ## Risks / Trade-offs
 
-- [正则解析 CSS，遇到复杂写法（嵌套、`@layer` 包裹的 brand 规则）可能误判] → 检查只处理上表列出的选择器；
-  其他规则列在摘要里而不是静默忽略。测试夹具覆盖 xuanxue 的 `@media not print` 与 `:root.dark[data-site]` 写法。
+- [按大括号与正则解析 CSS，遇到复杂写法可能误判] → `@layer`、`@supports` 按层叠规则计入；作用于根元素但无法归入范围的写法
+  直接失败，只有确实局部或条件生效的规则列入摘要，不会让浏览器中同样生效的覆盖静默通过。
+  测试夹具覆盖 xuanxue 的 `@media not print` 与 `:root.dark[data-site]` 写法，以及评审列出的 `@layer`、`@supports`、`html.dark`、
+  `[data-theme]`、`prefers-color-scheme` 写法。
 - [组合清单与组件实际用法漂移] → 清单只在共享模块维护，预设测试与项目检查同源。组件改用新 token 时须同步修改清单（写进 UPSTREAM.md 统一适配规则）。
 - [衍生项目大量登记例外后不再处理] → 例外必须写原因；同步报告列出例外数量，作为使用者的待办。
 

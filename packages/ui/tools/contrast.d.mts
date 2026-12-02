@@ -30,7 +30,8 @@ export declare function parse(
 export declare function mixOklab(a: Rgba, p: number, b: Rgba): Rgba
 export declare function mixSrgb(a: Rgba, p: number, b: Rgba): Rgba
 export declare function over(top: Rgba, bottom: Rgba): Rgba
-export declare function contrast(fg: Rgba, bg: Rgba): number
+export declare function contrast(fg: Rgba, bg: Rgba, backdrop?: Rgba): number
+export declare function splitTopLevel(text: string, separator: string): string[]
 export declare function badgeColorsFromSource(source: string): Record<string, string>
 export declare function checks(
   vars: Vars,

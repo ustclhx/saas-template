@@ -8,7 +8,7 @@ UI 规范检查 SHALL 对项目品牌 token 文件与基线、当前主题预设
 - **THEN** 对比度检查通过
 
 #### Scenario: 不达标的品牌色
-- **WHEN** 项目在品牌 token 文件的 `:root` 中把 `--muted-foreground` 设为 #8c8c8c
+- **WHEN** 项目在品牌 token 文件的 `:root` 中把 `--muted-foreground` 设为 #8c8c8c，且 `--background` 为 #ffffff
 - **THEN** 检查失败，报告「global light」范围中 `--muted-foreground` 对 `--background` 的比值约 3.36:1、阈值 4.5:1
 
 #### Scenario: 多站点的深色覆盖

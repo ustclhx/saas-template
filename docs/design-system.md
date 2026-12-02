@@ -1025,7 +1025,7 @@ PY
 |---|---|
 | `packages/ui/src/components`、`lib`、`hooks` | `apps/web/src/styles/brand.css` |
 | `packages/ui/src/styles/globals.css` 与 `presets/` | `packages/ui/src/project/`（经 `@saas/ui/project` 导出） |
-| `packages/ui/package.json`（含 `./project` 导出声明） | `scripts/check-ui.allow.local.json`（含 `brandContrast` 对比度例外） |
+| `packages/ui/package.json`（含 `./project` 导出声明） | `scripts/check-ui.allow.local.json`（含 `brandContrast` 对比度例外：范围、组合、原因与选填的 `floor`） |
 | `apps/web/src/styles/app.css`（已在最后导入 brand.css） | `docs/design/`（视觉规范、参考、原型副本与索引、forks 登记） |
 | 根布局 `apps/web/src/routes/__root.tsx` 与 `apps/web/src/features/theme/root-document.tsx`（项目经站点/主题属性扩展点定制） | `apps/web/src/features/ai/subject-providers.ts` |
 | `scripts/check-ui.mjs`、`scripts/check-brand-contrast.mjs`、`scripts/check-ui.allow.json`、`packages/ui/tools/` | `template.config.ts` 中 `ui` 段的取值 |
@@ -1050,22 +1050,29 @@ PY
 前一步能解决就不进入下一步：
 
 1. **token**：在 `brand.css` 覆盖变量（浅色与 `.dark` 成对给出），改色后运行 `pnpm check:ui`。
-   它把 `brand.css` 与基线、当前预设合并，按全局与每个站点（`:root[data-site="…"]`）的浅色、深色逐一检查对比度
-   （正文 ≥ 4.5:1，焦点环与控件 ≥ 3:1），不达标时列出范围、组合、两侧变量、比值与阈值。
+   它按浏览器的层叠规则把 `brand.css` 与基线、当前预设合并，按全局与每个站点（`:root[data-site="…"]`）的浅色、深色逐一检查对比度
+   （正文 ≥ 4.5:1，焦点环与控件 ≥ 3:1），不达标时列出范围、组合、两侧变量、比值（截断到两位小数）与阈值。
+   - 支持的写法：`:root` 或 `html`，加上 `.dark`、`[data-site]`、`[data-site="x"]` 的组合；规则可以写在 `@layer`、
+     `@supports`、`@media screen` / `@media not print` 中（`@layer` 按层的顺序参与层叠，未分层的规则优先）。
+   - 作用于根元素、但无法归入范围的覆盖会让检查失败，例如 `:root[data-theme="dark"]`、`body`、
+     `@media (prefers-color-scheme: dark)` 中的 `:root`（深色只用 `.dark`）。改写成支持的写法，或按报告登记例外。
+   - 局部作用域（如 `.bg-inverse`、`[data-surface]`、带后代选择器的规则）、`@media print` 与 `:lang()` 规则不检查，
+     列在检查输出的摘要中，由人工核对。
    - 修色优先。修色属于改变视觉方向（[§8.2](#82-设计稿确认与原型索引)），由使用者确认。
-   - 暂不修色时，在 `scripts/check-ui.allow.local.json` 的 `brandContrast` 中按报告登记例外，每条写明原因；
-     `scope` 写 `*` 表示该组合在所有范围放行。修色后不再需要的例外会让检查失败，须同时删除：
+   - 暂不修色时，在 `scripts/check-ui.allow.local.json` 的 `brandContrast` 中按报告登记例外：`scope`（报告中的范围，
+     `*` 表示所有范围；「无法解析」须写具体范围）、`check`（报告中的组合名）、`reason`（原因），以及选填的 `floor`
+     （登记时报告的比值）。登记了 `floor` 后，比值继续下降到 `floor` 以下仍会失败；检查通过时输出每条例外对应的当前比值。
+     修色后不再需要的例外会让检查失败，须同时删除：
 
      ```json
      {
        "brandContrast": [
-         { "scope": "site=east dark", "check": "焦点环 / 主按钮", "reason": "焦点环外移 2px，与按钮之间露出页面底色" }
+         { "scope": "site=east dark", "check": "焦点环 / 主按钮", "reason": "焦点环外移 2px，与按钮之间露出页面底色", "floor": 1.0 }
        ]
      }
      ```
 
-   - 只检查上述范围的变量；局部作用域（如 `.bg-inverse`、`[data-surface]`）、`@media print` 与 `:lang()` 规则不检查，
-     列在检查输出的摘要中，由人工核对。模板自身的 `check-ui.allow.json` 不登记对比度例外。
+   模板自身的 `check-ui.allow.json` 不登记对比度例外。
 2. **ui 配置**：调整 `template.config.ts` 的 `ui.preset` / `shape` / `density`。
 3. **project 包装**：在 `packages/ui/src/project/` 写组合或包装组件，经 `@saas/ui/project` 导出。
 4. **复制到 project 并登记**：把模板组件复制到 `packages/ui/src/project/` 后修改，并在 `docs/design/forks.md`
