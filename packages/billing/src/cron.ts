@@ -27,7 +27,21 @@ import {
   checkBulkJobTime,
   cutoffBefore,
 } from '@saas/shared/bulk-job'
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, min, or, sql } from 'drizzle-orm'
+import {
+  type AnyColumn,
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  min,
+  or,
+  sql,
+} from 'drizzle-orm'
 import { billingErrorMessage } from './errors.ts'
 import {
   applyBillingEvent,
@@ -50,6 +64,21 @@ export interface CronOptions {
   alert?: (failure: CronFailure) => void | Promise<void>
   /** 仅供测试缩小每轮上限；生产使用下方常量 */
   cap?: number
+}
+/**
+ * 仅供测试的空间范围（runCreditExpiration、runSubscriptionReconciliation、clearResolvedRefundContacts；
+ * 与 runHoldSweep 的同名选项一致）。并行运行的测试文件共用一个库，不限范围时会处理别的用例的行，
+ * 或让本用例的行被更早到期的遗留行挤出本轮上限。生产调用（jobs 的 cron）不传，此时候选查询与
+ * 未加此选项前逐字相同；区间外探测、时钟检查、上限与报告仍按全库计算。传入时只会少选：只给
+ * 候选查询多加一个空间条件，空数组什么也不选。测试中的调用必须传入（scripts/check-cleanup-scope.mjs 检查）。
+ */
+export interface CronScope {
+  workspaceIds?: readonly string[]
+}
+/** drizzle 的 and() 忽略 undefined：不传 workspaceIds 时返回 undefined，候选查询文本与参数不变 */
+function workspaceScope(column: AnyColumn, workspaceIds?: readonly string[]) {
+  if (!workspaceIds) return undefined
+  return workspaceIds.length ? inArray(column, [...workspaceIds]) : sql`false`
 }
 export interface CronResult {
   processed: number
@@ -93,7 +122,8 @@ async function failed(
 export async function runCreditExpiration(
   db: Database,
   now = new Date(),
-  options: CronOptions = {},
+  // workspaceIds 见 CronScope：范围外空间的积分不过期
+  options: CronOptions & CronScope = {},
 ): Promise<CronResult> {
   const { dbNow, outOfRange } = await probeBulkJob(
     db,
@@ -109,6 +139,7 @@ export async function runCreditExpiration(
         eq(creditGrant.status, 'active'),
         gte(creditGrant.expiresAt, BULK_JOB_TIME_FLOOR),
         lte(creditGrant.expiresAt, dbNow),
+        workspaceScope(creditGrant.workspaceId, options.workspaceIds),
       ),
     )
     .groupBy(creditGrant.workspaceId)
@@ -331,7 +362,8 @@ export async function runHoldSweep(
 export async function runSubscriptionReconciliation(
   db: Database,
   providers: BillingProviders,
-  options: CronOptions & { now?: () => Date } = {},
+  // workspaceIds 见 CronScope：范围外的订阅不读取远端、不同步、不取消
+  options: CronOptions & CronScope & { now?: () => Date } = {},
 ): Promise<CronResult> {
   const clock = options.now ?? (() => new Date())
   const elapsedCancel = and(
@@ -347,9 +379,12 @@ export async function runSubscriptionReconciliation(
     .select()
     .from(subscription)
     .where(
-      or(
-        inArray(subscription.status, ['active', 'trialing', 'past_due', 'paused']),
-        and(eq(subscription.status, 'canceled'), eq(subscription.cancelAtPeriodEnd, true)),
+      and(
+        or(
+          inArray(subscription.status, ['active', 'trialing', 'past_due', 'paused']),
+          and(eq(subscription.status, 'canceled'), eq(subscription.cancelAtPeriodEnd, true)),
+        ),
+        workspaceScope(subscription.workspaceId, options.workspaceIds),
       ),
     )
     .orderBy(sql`${subscription.currentPeriodEnd} asc nulls last`, asc(subscription.id))
@@ -456,7 +491,9 @@ export async function clearResolvedRefundContacts(
   {
     retentionDays = REFUND_CONTACT_RETENTION_DAYS,
     cap = REFUND_CONTACT_CLEANUP_CAP,
-  }: { retentionDays?: number; cap?: number } = {},
+    // 见 CronScope：范围外空间的联系方式不清理
+    workspaceIds,
+  }: { retentionDays?: number; cap?: number } & CronScope = {},
 ) {
   const resolvedAt = sql`case when ${refundRequest.status}='rejected'
     then coalesce(${refundRequest.reviewedAt}, ${refundRequest.updatedAt}) else ${refundRequest.updatedAt} end`
@@ -483,6 +520,7 @@ export async function clearResolvedRefundContacts(
         resolved,
         sql`${resolvedAt} >= ${bulkJobFloorSql}`,
         sql`${resolvedAt} < ${cutoff.toISOString()}::timestamptz`,
+        workspaceScope(refundRequest.workspaceId, workspaceIds),
       ),
     )
     .orderBy(asc(resolvedAt), asc(refundRequest.id))

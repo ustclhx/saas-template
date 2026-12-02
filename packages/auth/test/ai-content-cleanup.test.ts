@@ -836,6 +836,8 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     // 不限范围的过期删除（delete … returning）只作用于空的临时表：既不改动数据，也不会在回滚前
     // 锁住全库已到期的清单行、阻塞并行文件对这些行的修改。缓存删除全部失败，作为第二道保险。
     // app 账号没有建临时表的权限，这里用 migrator 连接；查询文本与账号无关。
+    // 建表（like verification）会在事务期间对真表 verification 持有 AccessShareLock，
+    // 同时跑迁移（需要更强的表锁）会被挡住，直到本用例回滚。
     const { db, queries } = recordingDb({ max: 1, migrator: true })
     const kv = { delete: vi.fn(async () => Promise.reject(new Error('read only'))) }
     // 真表中一个已过期的清单：调用期间必须未被加锁，回滚后必须仍在

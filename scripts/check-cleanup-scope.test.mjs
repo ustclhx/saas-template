@@ -265,6 +265,46 @@ test('purgeDeletedUserAiContent、runHoldSweep 与 purgeDeletedPersonalWorkspace
   )
 })
 
+test('billing 的 runCreditExpiration、runSubscriptionReconciliation 与 clearResolvedRefundContacts 按 workspaceIds 检查', () => {
+  const named = (problems) => problems.map((p) => `${p.name}:${p.reason}:${p.line}`)
+  assert.deepEqual(
+    named(
+      findScopeProblems(
+        [
+          'await runCreditExpiration(db, now, { cap: 1 })',
+          'await runCreditExpiration(db, now, { cap: 1, workspaceIds: [ws] })',
+          'await runSubscriptionReconciliation(db, { paypal: provider }, { now: () => now })',
+          'await runSubscriptionReconciliation(db, { paypal: provider }, { now: () => now, workspaceIds: [ws] })',
+          'await clearResolvedRefundContacts(db, now)',
+          'await clearResolvedRefundContacts(db, now, { workspaceIds: undefined })',
+          '// cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表',
+          'await clearResolvedRefundContacts(db, now, { cap: 0 })',
+          'const expire = runCreditExpiration',
+        ].join('\n'),
+      ),
+    ),
+    [
+      'runCreditExpiration:reference:9',
+      'runCreditExpiration:unscoped:1',
+      'runSubscriptionReconciliation:unscoped:3',
+      'clearResolvedRefundContacts:unscoped:5',
+      'clearResolvedRefundContacts:undefined-scope:6',
+    ],
+  )
+  // apps/jobs 的生产 cron 不传；传入即报错
+  assert.deepEqual(
+    inProduction(
+      'run: (c) => runCreditExpiration(c.db, c.now),',
+      'run: (c) => runCreditExpiration(c.db, c.now, { workspaceIds: [id] }),',
+      'runSubscriptionReconciliation(payments(c).db, payments(c).providers, { alert: c.alert, now: () => c.now })',
+      'runSubscriptionReconciliation(db, providers, { now: () => c.now, workspaceIds })',
+      'run: (c) => clearResolvedRefundContacts(payments(c).db, c.now),',
+      'run: (c) => clearResolvedRefundContacts(payments(c).db, c.now, { workspaceIds: [] }),',
+    ),
+    ['production-scope:2', 'production-scope:4', 'production-scope:6'],
+  )
+})
+
 test('仓库当前两个方向都没有问题', () => {
   assert.deepEqual(checkCleanupScope(), [])
 })

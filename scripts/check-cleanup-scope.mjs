@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 测试中的全库清理调用必须限定范围（fix/ai-cleanup-test-isolation；cleanupFiles 与 retryDeletionCleanup、
-// purgeDeletedUserAiContent、runHoldSweep 与 purgeDeletedPersonalWorkspaceShareCards 随后加入）。
+// purgeDeletedUserAiContent、runHoldSweep 与 purgeDeletedPersonalWorkspaceShareCards 随后加入；
+// billing 的 runCreditExpiration、runSubscriptionReconciliation、clearResolvedRefundContacts 最后加入）。
 // 各包集成测试共用一个库，vitest 并行运行测试文件、turbo 并行运行多个包；不限范围的清理会处理
 // 其他用例刚准备好的数据，让双方断言偶发失败（本地 9 个 worker 时约 20%，CI 3 个 worker 时罕见）。
 // 本检查在 pnpm check 中静态扫描测试文件：下列函数的调用参数里必须字面出现对应的范围选项。
@@ -21,6 +22,9 @@ export const SCOPED_CLEANUPS = [
   { name: 'purgeDeletedUserAiContent', option: 'userIds' },
   { name: 'runHoldSweep', option: 'workspaceIds' },
   { name: 'purgeDeletedPersonalWorkspaceShareCards', option: 'workspaceIds' },
+  { name: 'runCreditExpiration', option: 'workspaceIds' },
+  { name: 'runSubscriptionReconciliation', option: 'workspaceIds' },
+  { name: 'clearResolvedRefundContacts', option: 'workspaceIds' },
 ]
 
 const SCAN_DIRS = ['apps', 'packages', 'plugins']

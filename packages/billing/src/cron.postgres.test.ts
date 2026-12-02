@@ -110,9 +110,9 @@ beforeEach(async () => {
     paidAt: start,
   })
 })
-afterEach(async () => {
-  for (const dispose of disposers.splice(0)) dispose()
-  const holds = await db.select().from(creditHold).where(eq(creditHold.workspaceId, ws))
+/** 删除一个测试空间及其计费、积分数据 */
+const purgeWorkspace = async (workspaceId: string) => {
+  const holds = await db.select().from(creditHold).where(eq(creditHold.workspaceId, workspaceId))
   if (holds.length)
     await db.delete(creditHoldAllocation).where(
       inArray(
@@ -130,10 +130,24 @@ afterEach(async () => {
     subscription,
     billingCustomer,
   ])
-    await db.delete(table).where(eq(table.workspaceId, ws))
-  await migrator.delete(auditLog).where(eq(auditLog.workspaceId, ws))
-  await db.delete(member).where(eq(member.organizationId, ws))
-  await db.delete(organization).where(eq(organization.id, ws))
+    await db.delete(table).where(eq(table.workspaceId, workspaceId))
+  await migrator.delete(auditLog).where(eq(auditLog.workspaceId, workspaceId))
+  await db.delete(member).where(eq(member.organizationId, workspaceId))
+  await db.delete(organization).where(eq(organization.id, workspaceId))
+}
+/** 本用例造的范围外空间（验证 workspaceIds 只会少选），在 afterEach 中先于 ws 删除 */
+const others: string[] = []
+const otherWorkspace = async () => {
+  const other = id()
+  others.push(other)
+  await db.insert(organization).values({ id: other, name: 'Cron other', slug: other })
+  await db.insert(member).values({ id: id(), userId: uid, organizationId: other, role: 'owner' })
+  return other
+}
+afterEach(async () => {
+  for (const dispose of disposers.splice(0)) dispose()
+  for (const other of others.splice(0)) await purgeWorkspace(other)
+  await purgeWorkspace(ws)
   await db.delete(user).where(eq(user.id, uid))
   await db.delete(planPrice).where(eq(planPrice.planId, pid))
   await db.delete(plan).where(eq(plan.id, pid))
@@ -244,9 +258,9 @@ describe('billing cron on isolated PostgreSQL', () => {
       .update(creditGrant)
       .set({ expiresAt: new Date(now.getTime() - 1000) })
       .where(eq(creditGrant.id, batch.id))
-    await runCreditExpiration(db, now)
+    await runCreditExpiration(db, now, { workspaceIds: [ws] })
     const before = await ledger()
-    await runCreditExpiration(db, now)
+    await runCreditExpiration(db, now, { workspaceIds: [ws] })
     expect(await ledger()).toEqual(before)
     await release(db, { workspaceId: ws, holdId: reservation.id })
     expect(await getCreditBalance(db, ws)).toMatchObject({ available: 0, held: 0 })
@@ -347,7 +361,11 @@ describe('billing cron on isolated PostgreSQL', () => {
     try {
       expect(
         scopedFailures(
-          await runSubscriptionReconciliation(db, { paypal: provider }, { now: () => now }),
+          await runSubscriptionReconciliation(
+            db,
+            { paypal: provider },
+            { now: () => now, workspaceIds: [ws] },
+          ),
         ),
       ).toEqual([])
       const [sub] = await db.select().from(subscription).where(eq(subscription.id, sid))
@@ -362,12 +380,20 @@ describe('billing cron on isolated PostgreSQL', () => {
         .update(subscription)
         .set({ currentPeriodEnd: new Date(now.getTime() - 1000) })
         .where(eq(subscription.id, sid))
-      await runSubscriptionReconciliation(db, { paypal: provider }, { now: () => now })
+      await runSubscriptionReconciliation(
+        db,
+        { paypal: provider },
+        { now: () => now, workspaceIds: [ws] },
+      )
       expect(cancelSubscription).toHaveBeenCalledWith(sid, { atPeriodEnd: false })
       getSubscription.mockResolvedValue({ ...snapshot, providerSubscriptionId: id() })
       expect(
         scopedFailures(
-          await runSubscriptionReconciliation(db, { paypal: provider }, { now: () => now }),
+          await runSubscriptionReconciliation(
+            db,
+            { paypal: provider },
+            { now: () => now, workspaceIds: [ws] },
+          ),
         ),
       ).toHaveLength(1)
       expect(await db.select().from(payment).where(eq(payment.workspaceId, ws))).toHaveLength(1)
@@ -388,7 +414,7 @@ describe('billing cron on isolated PostgreSQL', () => {
       const mixed = await runSubscriptionReconciliation(
         db,
         { paypal: provider },
-        { now: () => now },
+        { now: () => now, workspaceIds: [ws] },
       )
       expect(scopedFailures(mixed)).toHaveLength(1)
       expect(mixed.processed).toBeGreaterThanOrEqual(1)
@@ -438,7 +464,11 @@ describe('billing cron on isolated PostgreSQL', () => {
     for (let round = 0; round < 2; round++)
       expect(
         scopedFailures(
-          await runSubscriptionReconciliation(db, { paypal: provider }, { now: () => now }),
+          await runSubscriptionReconciliation(
+            db,
+            { paypal: provider },
+            { now: () => now, workspaceIds: [ws] },
+          ),
         ),
       ).toEqual([])
     expect(cancelSubscription).toHaveBeenCalledTimes(1)
@@ -455,7 +485,11 @@ describe('billing cron on isolated PostgreSQL', () => {
       .where(eq(subscription.id, sid))
     expect(
       scopedFailures(
-        await runSubscriptionReconciliation(db, { paypal: provider }, { now: () => now }),
+        await runSubscriptionReconciliation(
+          db,
+          { paypal: provider },
+          { now: () => now, workspaceIds: [ws] },
+        ),
       ),
     ).toEqual([])
     expect(cancelSubscription).not.toHaveBeenCalled()
@@ -480,7 +514,7 @@ describe('billing cron on isolated PostgreSQL', () => {
       contactEmail: 'private@example.test',
     }))
     await db.insert(refundRequest).values(rows)
-    await clearResolvedRefundContacts(db, now)
+    await clearResolvedRefundContacts(db, now, { workspaceIds: [ws] })
     const contacts = await db.select().from(refundRequest).where(eq(refundRequest.workspaceId, ws))
     expect(
       contacts
@@ -651,6 +685,348 @@ describe('billing cron on isolated PostgreSQL', () => {
       await db.delete(organization).where(eq(organization.id, other))
     }
   })
+  // runCreditExpiration、runSubscriptionReconciliation、clearResolvedRefundContacts 的 workspaceIds（仅供测试）。
+  // 生产 cron 不传：候选查询须与加入该选项前逐字相同（文本取自加入前的实现，在其上运行本用例通过）。
+  const SUBSCRIPTION_STATUS =
+    '("subscription"."status" in ($1, $2, $3, $4) or ("subscription"."status" = $5 and "subscription"."cancel_at_period_end" = $6))'
+  const CANDIDATES = {
+    expiration:
+      'select "workspace_id" from "credit_grant" where ("credit_grant"."status" = $1 and "credit_grant"."expires_at" >= $2 and "credit_grant"."expires_at" <= $3) group by "credit_grant"."workspace_id" order by min("credit_grant"."expires_at") asc, "credit_grant"."workspace_id" asc limit $4',
+    // 列清单随表结构变化，与本选项无关，从 from 开始比较
+    subscription: ` from "subscription" where ${SUBSCRIPTION_STATUS} order by "subscription"."current_period_end" asc nulls last, "subscription"."id" asc`,
+    refund: `update "refund_request" set "contact_email" = $1, "updated_at" = $2 where ("refund_request"."id" in (select "id" from "refund_request" where (("refund_request"."contact_email" is not null and "refund_request"."status" in ($3, $4)) and case when "refund_request"."status"='rejected'
+    then coalesce("refund_request"."reviewed_at", "refund_request"."updated_at") else "refund_request"."updated_at" end >= $5::timestamptz and case when "refund_request"."status"='rejected'
+    then coalesce("refund_request"."reviewed_at", "refund_request"."updated_at") else "refund_request"."updated_at" end < $6::timestamptz) order by case when "refund_request"."status"='rejected'
+    then coalesce("refund_request"."reviewed_at", "refund_request"."updated_at") else "refund_request"."updated_at" end asc, "refund_request"."id" asc limit $7) and "refund_request"."contact_email" is not null) returning "id"`,
+  }
+  /** 记录查询；candidate 取出本轮唯一的候选查询（订阅的列清单之前的部分去掉） */
+  const recordCandidates = (connectionString: string, options: { max?: number } = {}) => {
+    const queries: { query: string; params: unknown[] }[] = []
+    const recorded = createDb(connectionString, {
+      ...options,
+      debug: (_connection, query, params) => queries.push({ query, params }),
+    })
+    const candidate = (kind: keyof typeof CANDIDATES) => {
+      const found = queries.filter(({ query }) =>
+        kind === 'expiration'
+          ? query.startsWith('select "workspace_id" from "credit_grant"')
+          : kind === 'subscription'
+            ? query.startsWith('select "id", ') && query.includes(' asc nulls last, ')
+            : query.startsWith('update "refund_request" set "contact_email"'),
+      )
+      queries.length = 0
+      expect(found).toHaveLength(1)
+      const [{ query, params }] = found as [(typeof queries)[0]]
+      return {
+        query: kind === 'subscription' ? query.slice(query.indexOf(' from "subscription"')) : query,
+        params,
+      }
+    }
+    return { db: recorded, candidate }
+  }
+  it('expiration, subscription reconciliation and refund contact cleanup: without workspaceIds the candidate queries are unchanged', async () => {
+    // 单连接上手动开启事务，先建同名临时表遮蔽三张真表（临时表在 search_path 中优先），最后回滚：
+    // 不限范围的调用只读到空表，不同步、不过期、不清理任何真实行，也不会锁住别的用例的行。
+    // 建表（like …）会在事务期间对三张真表持有 AccessShareLock，同时跑迁移会被挡住，直到本用例回滚。
+    // app 账号没有建临时表的权限，这里用 migrator 连接；查询文本与账号无关。
+    const { db: recorded, candidate } = recordCandidates(testEnv.MIGRATION_DATABASE_URL ?? '', {
+      max: 1,
+    })
+    const reconcile = vi.fn()
+    const provider = {
+      id: 'paypal',
+      getSubscription: reconcile,
+      cancelSubscription: reconcile,
+    } as unknown as PaymentProvider
+    await recorded.$client`begin`
+    try {
+      for (const table of ['credit_grant', 'subscription', 'refund_request'])
+        await recorded.$client.unsafe(
+          `create temp table ${table} (like ${table} including all) on commit drop`,
+        )
+      // cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表，上限为 0
+      expect(await runCreditExpiration(recorded, now, { cap: 0 })).toMatchObject({ processed: 0 })
+      const expiration = candidate('expiration')
+      expect(expiration.query).toBe(CANDIDATES.expiration)
+      // postgres.js 把数字参数序列化为文本
+      expect(expiration.params).toEqual(['active', expect.any(String), expect.any(String), '0'])
+      expect(
+        // cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表，不调用支付渠道
+        await runSubscriptionReconciliation(recorded, { paypal: provider }, { now: () => now }),
+      ).toMatchObject({ processed: 0, failures: [] })
+      const reconciliation = candidate('subscription')
+      expect(reconciliation.query).toBe(CANDIDATES.subscription)
+      expect(reconciliation.params).toEqual([
+        'active',
+        'trialing',
+        'past_due',
+        'paused',
+        'canceled',
+        't',
+      ])
+      expect(reconcile).not.toHaveBeenCalled()
+      // cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表，上限为 0
+      expect(await clearResolvedRefundContacts(recorded, now, { cap: 0 })).toMatchObject({
+        cleared: 0,
+      })
+      const refund = candidate('refund')
+      expect(refund.query).toBe(CANDIDATES.refund)
+      expect(refund.params).toEqual([
+        null,
+        expect.any(String),
+        'rejected',
+        'refunded',
+        expect.any(String),
+        expect.any(String),
+        '0',
+      ])
+    } finally {
+      await recorded.$client`rollback`
+      await recorded.$client.end()
+    }
+  })
+  it('credit expiration: workspaceIds only narrows candidates; an earlier expiry outside the scope stays active', async () => {
+    const { db: recorded, candidate } = recordCandidates(url)
+    const other = await otherWorkspace()
+    const due = async (workspaceId: string, expiresAt: Date) => {
+      const batch = await grant(db, { workspaceId, source: 'admin', sourceRef: id(), amount: 5 })
+      // Fixture-only time travel; production mutations remain in credits.
+      await db.update(creditGrant).set({ expiresAt }).where(eq(creditGrant.id, batch.id))
+      return batch
+    }
+    const outside = await due(other, new Date(now.getTime() - 3000))
+    const inside = await due(ws, new Date(now.getTime() - 1000))
+    const statuses = async () =>
+      Object.fromEntries(
+        (
+          await db
+            .select()
+            .from(creditGrant)
+            .where(inArray(creditGrant.id, [inside.id, outside.id]))
+        ).map((row) => [row.id, row.status]),
+      )
+    try {
+      expect(
+        await runCreditExpiration(recorded, now, { cap: 1, workspaceIds: [ws] }),
+      ).toMatchObject({ processed: 1, failures: [] })
+      // 收窄后只多一个空间条件，其余文本不变
+      const scoped = candidate('expiration')
+      expect(scoped.query).toBe(
+        CANDIDATES.expiration
+          .replace(
+            '"expires_at" <= $3)',
+            '"expires_at" <= $3 and "credit_grant"."workspace_id" in ($4))',
+          )
+          .replace('limit $4', 'limit $5'),
+      )
+      expect(scoped.params.slice(3)).toEqual([ws, '1'])
+      expect(await statuses()).toEqual({ [inside.id]: 'expired', [outside.id]: 'active' })
+      // 空范围与不存在的空间都不选任何批次
+      expect(await runCreditExpiration(recorded, now, { workspaceIds: [] })).toMatchObject({
+        processed: 0,
+        failures: [],
+      })
+      expect(candidate('expiration').query).toContain('"expires_at" <= $3 and false)')
+      expect(await runCreditExpiration(recorded, now, { workspaceIds: [id()] })).toMatchObject({
+        processed: 0,
+        failures: [],
+      })
+      expect((await statuses())[outside.id]).toBe('active')
+    } finally {
+      await recorded.$client.end()
+    }
+  })
+  it('subscription reconciliation: workspaceIds only narrows candidates; subscriptions outside the scope are not read, synced or cancelled', async () => {
+    const { db: recorded, candidate } = recordCandidates(url)
+    const other = await otherWorkspace()
+    await db.update(planPrice).set({ provider: 'paypal' }).where(eq(planPrice.id, price))
+    await db
+      .update(subscription)
+      .set({
+        provider: 'paypal',
+        status: 'canceled',
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: new Date(now.getTime() - 1000),
+      })
+      .where(eq(subscription.id, sid))
+    // 范围外：到期更早、同样待取消的 PayPal 订阅
+    const outside = id()
+    await db.insert(subscription).values({
+      id: outside,
+      workspaceId: other,
+      planId: pid,
+      planPriceId: price,
+      provider: 'paypal',
+      providerSubscriptionId: outside,
+      status: 'canceled',
+      cancelAtPeriodEnd: true,
+      currentPeriodStart: start,
+      currentPeriodEnd: new Date(now.getTime() - 2000),
+      lastEventAt: start,
+    })
+    const [before] = await db.select().from(subscription).where(eq(subscription.id, outside))
+    const cancelled = new Set<string>()
+    const getSubscription = vi.fn(
+      async (subscriptionId: string): Promise<SubscriptionSnapshot> => ({
+        providerSubscriptionId: subscriptionId,
+        providerCustomerId: null,
+        providerPriceId: price,
+        status: cancelled.has(subscriptionId) ? 'canceled' : 'paused',
+        remoteStatus: cancelled.has(subscriptionId) ? 'CANCELLED' : 'SUSPENDED',
+        currentPeriodStart: start,
+        currentPeriodEnd: new Date(now.getTime() - 1000),
+        cancelAtPeriodEnd: false,
+        canceledAt: null,
+        trialEnd: null,
+        pastDueSince: null,
+        metadata: null,
+        raw: {},
+      }),
+    )
+    const cancelSubscription = vi.fn(async (subscriptionId: string) => {
+      cancelled.add(subscriptionId)
+    })
+    const provider = {
+      id: 'paypal',
+      getSubscription,
+      cancelSubscription,
+    } as unknown as PaymentProvider
+    try {
+      const result = await runSubscriptionReconciliation(
+        recorded,
+        { paypal: provider },
+        { now: () => now, cap: 1, workspaceIds: [ws] },
+      )
+      expect(result).toMatchObject({ processed: 1, failures: [] })
+      expect(result.guard).toMatchObject({ processed: 1, capReached: false })
+      // 收窄后只多一个空间条件，其余文本不变
+      const scoped = candidate('subscription')
+      expect(scoped.query).toBe(
+        CANDIDATES.subscription.replace(
+          SUBSCRIPTION_STATUS,
+          `(${SUBSCRIPTION_STATUS} and "subscription"."workspace_id" in ($7))`,
+        ),
+      )
+      expect(scoped.params.slice(6)).toEqual([ws])
+      // 只读取、取消范围内的订阅；范围外的订阅不读远端、不同步、不建客户
+      const remoteIds = () => getSubscription.mock.calls.map(([subscriptionId]) => subscriptionId)
+      expect(new Set(remoteIds())).toEqual(new Set([sid]))
+      expect(cancelSubscription.mock.calls.map(([subscriptionId]) => subscriptionId)).toEqual([sid])
+      // 空范围与不存在的空间都不选任何订阅
+      getSubscription.mockClear()
+      expect(
+        await runSubscriptionReconciliation(
+          recorded,
+          { paypal: provider },
+          { now: () => now, workspaceIds: [] },
+        ),
+      ).toMatchObject({ processed: 0, failures: [] })
+      expect(candidate('subscription').query).toContain(' and false)')
+      expect(
+        await runSubscriptionReconciliation(
+          recorded,
+          { paypal: provider },
+          { now: () => now, workspaceIds: [id()] },
+        ),
+      ).toMatchObject({ processed: 0, failures: [] })
+      expect(getSubscription).not.toHaveBeenCalled()
+      expect(cancelSubscription).toHaveBeenCalledTimes(1)
+      expect((await db.select().from(subscription).where(eq(subscription.id, outside)))[0]).toEqual(
+        before,
+      )
+      expect(
+        await db.select().from(billingCustomer).where(eq(billingCustomer.workspaceId, other)),
+      ).toEqual([])
+    } finally {
+      await recorded.$client.end()
+    }
+  })
+  it('refund contact cleanup: workspaceIds only narrows candidates; an older contact outside the scope is kept', async () => {
+    const { db: recorded, candidate } = recordCandidates(url)
+    const other = await otherWorkspace()
+    // 范围外空间的已结束订阅与退款付款（不在订阅对账的候选里）
+    const otherSubscription = id()
+    await db.insert(subscription).values({
+      id: otherSubscription,
+      workspaceId: other,
+      planId: pid,
+      planPriceId: price,
+      provider: 'stripe',
+      providerSubscriptionId: otherSubscription,
+      status: 'canceled',
+      currentPeriodStart: start,
+      currentPeriodEnd: end,
+      lastEventAt: start,
+    })
+    const otherPayment = id()
+    await db.insert(payment).values({
+      id: otherPayment,
+      workspaceId: other,
+      subscriptionId: otherSubscription,
+      planPriceId: price,
+      provider: 'stripe',
+      providerPaymentId: otherPayment,
+      kind: 'initial',
+      status: 'refunded',
+      amount: 1000,
+      currency: 'USD',
+      paidAt: start,
+    })
+    const resolved = (workspaceId: string, paymentId: string, days: number) => {
+      const at = new Date(now.getTime() - days * 86_400_000)
+      return {
+        id: id(),
+        workspaceId,
+        userId: uid,
+        paymentId,
+        reason: 'test',
+        status: 'refunded' as const,
+        reviewedAt: at,
+        updatedAt: at,
+        contactEmail: 'private@example.test',
+      }
+    }
+    const outside = resolved(other, otherPayment, 40)
+    const inside = resolved(ws, paid, 35)
+    await db.insert(refundRequest).values([outside, inside])
+    const contacts = async () =>
+      Object.fromEntries(
+        (
+          await db
+            .select()
+            .from(refundRequest)
+            .where(inArray(refundRequest.id, [inside.id, outside.id]))
+        ).map((row) => [row.id, row.contactEmail]),
+      )
+    try {
+      expect(
+        await clearResolvedRefundContacts(recorded, now, { cap: 1, workspaceIds: [ws] }),
+      ).toMatchObject({ cleared: 1, guard: { capReached: true } })
+      // 收窄后只多一个空间条件，其余文本不变
+      const scoped = candidate('refund')
+      expect(scoped.query).toBe(
+        CANDIDATES.refund
+          .replace(
+            '< $6::timestamptz)',
+            '< $6::timestamptz and "refund_request"."workspace_id" in ($7))',
+          )
+          .replace('limit $7', 'limit $8'),
+      )
+      expect(scoped.params.slice(6)).toEqual([ws, '1'])
+      expect(await contacts()).toEqual({ [inside.id]: null, [outside.id]: 'private@example.test' })
+      // 空范围与不存在的空间都不清理任何联系方式
+      expect(await clearResolvedRefundContacts(recorded, now, { workspaceIds: [] })).toMatchObject({
+        cleared: 0,
+      })
+      expect(candidate('refund').query).toContain('< $6::timestamptz and false)')
+      expect(
+        await clearResolvedRefundContacts(recorded, now, { workspaceIds: [id()] }),
+      ).toMatchObject({ cleared: 0 })
+      expect((await contacts())[outside.id]).toBe('private@example.test')
+    } finally {
+      await recorded.$client.end()
+    }
+  })
   it('subscription reconciliation caps PayPal cancellations per round, earliest period end first', async () => {
     await db.update(planPrice).set({ provider: 'paypal' }).where(eq(planPrice.id, price))
     const earlier = new Date(now.getTime() - 2000)
@@ -702,16 +1078,21 @@ describe('billing cron on isolated PostgreSQL', () => {
       getSubscription: vi.fn(async (subscriptionId: string) => snapshot(subscriptionId)),
       cancelSubscription,
     } as unknown as PaymentProvider
+    // 上限与排序只在本空间内验证：库里更早到期的遗留行不会占掉 cap: 1 的唯一名额
     const first = await runSubscriptionReconciliation(
       db,
       { paypal: provider },
-      { now: () => now, cap: 1 },
+      { now: () => now, cap: 1, workspaceIds: [ws] },
     )
     expect(first.guard).toMatchObject({ processed: 1, capReached: true })
     expect(cancelSubscription.mock.calls.map(([subscriptionId]) => subscriptionId)).toEqual([
       second,
     ])
-    await runSubscriptionReconciliation(db, { paypal: provider }, { now: () => now, cap: 1 })
+    await runSubscriptionReconciliation(
+      db,
+      { paypal: provider },
+      { now: () => now, cap: 1, workspaceIds: [ws] },
+    )
     expect(cancelSubscription.mock.calls.map(([subscriptionId]) => subscriptionId)).toEqual([
       second,
       sid,
@@ -733,7 +1114,8 @@ describe('billing cron on isolated PostgreSQL', () => {
       .update(creditGrant)
       .set({ expiresAt: new Date(now.getTime() - 1000) })
       .where(eq(creditGrant.id, due.id))
-    const result = await runCreditExpiration(db, now, { cap: 1 })
+    // 上限与排序只在本空间内验证：库里更早到期的遗留行不会占掉 cap: 1 的唯一名额
+    const result = await runCreditExpiration(db, now, { cap: 1, workspaceIds: [ws] })
     expect(result.guard).toMatchObject({ processed: 1, capReached: true })
     expect(result.guard?.tripped).toContainEqual(
       expect.objectContaining({ reason: 'rows-out-of-range' }),
@@ -769,12 +1151,15 @@ describe('billing cron on isolated PostgreSQL', () => {
           (row) => [row.id, row.contactEmail],
         ),
       )
-    expect(await clearResolvedRefundContacts(db, now, { retentionDays: 0 })).toEqual({
+    expect(
+      await clearResolvedRefundContacts(db, now, { retentionDays: 0, workspaceIds: [ws] }),
+    ).toEqual({
       cleared: 0,
       guard: { processed: 0, capReached: false, tripped: [{ reason: 'retention-too-short' }] },
     })
     const [oldest, older, corrupted] = rows.map((row) => row.id) as [string, string, string]
-    const first = await clearResolvedRefundContacts(db, now, { cap: 1 })
+    // 上限与排序只在本空间内验证：库里更早到期的遗留行不会占掉 cap: 1 的唯一名额
+    const first = await clearResolvedRefundContacts(db, now, { cap: 1, workspaceIds: [ws] })
     expect(first).toMatchObject({ cleared: 1, guard: { capReached: true } })
     expect(first.guard.tripped).toContainEqual(
       expect.objectContaining({ reason: 'rows-out-of-range' }),
@@ -784,7 +1169,7 @@ describe('billing cron on isolated PostgreSQL', () => {
       [older]: 'private@example.test',
       [corrupted]: 'private@example.test',
     })
-    await clearResolvedRefundContacts(db, now)
+    await clearResolvedRefundContacts(db, now, { workspaceIds: [ws] })
     expect(await contacts()).toMatchObject({ [older]: null, [corrupted]: 'private@example.test' })
   })
   it('invariant mismatch is audited and observable', async () => {
