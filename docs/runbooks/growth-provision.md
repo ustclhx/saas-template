@@ -22,7 +22,7 @@ pnpm growth:provision --apply
 | `--days <天>` | 只设置管理员令牌期限。默认 90 天，受 `min(365, maxTokenDays)` 上限约束。 |
 | `--project <名称>` | 显式指定钥匙串条目后缀和清单文件名。 |
 | `--manifest-dir <目录>` | 本机 JSON 和 Markdown 清单输出目录，默认已忽略的 `test-results/growth/`。 |
-| `--app-url <HTTPS 地址>` | 覆盖单个环境的 `APP_URL`，须同时指定 `--env production` 或 `--env staging`。自托管项目用它传入已部署的站点地址。 |
+| `--app-url <HTTPS 地址>` | 覆盖单个环境的 `APP_URL`，须同时指定 `--env production` 或 `--env staging`。自托管项目用它传入已部署的站点地址。本仓库该环境已提交的 `APP_URL` 是公开 https 域名、且与 `--app-url` 的域名（去 `www`、不分大小写）不同时，视为在核对别的项目：输出给出提示，pvuv 只查 site ID、不建议写入本仓库配置，给了 `--write-config` 时 pvuv 报「阻塞」且不写任何文件，`manifest` 只写本机清单、不改写 `docs/growth-sources.md`。`APP_URL` 为空或 localhost 时不受影响。 |
 | `--timezone <时区>` | 新建 Plausible 和 pvuv site 使用的时区，默认 `Etc/UTC`。 |
 | `--write-config` | 与 `--apply` 一起使用时，把 pvuv 的公开 site ID 写入 web 的 production vars 和 `template.config.ts` 的 `analytics` 段。一律只写 `PVUV_SITES` 映射，单站也写成一项，在已有映射上合并；不写也不新建 `PVUV_SITE`，已有的兜底保留不动。不带 `--apply` 时不写文件，计划中列出将写入的文件、键、值和被保留的值。审阅配置差异后提交并重新部署。 |
 

@@ -8,6 +8,7 @@ import {
   resolvePlausibleSite,
 } from '../../production/check-wrangler-envs.mjs'
 import { notApplicable, STATUS } from '../lib/steps.mjs'
+import { foreignAppUrlNotice } from '../lib/targets.mjs'
 
 /**
  * add-growth-autoprovision 任务 3.4（design 决策 7）：为每个生产访问域名确保存在 pvuv.ai site，取得公开 site id。
@@ -346,6 +347,19 @@ export const pvuvStep = {
           },
         ],
       }
+    // --app-url 指向别的项目：本仓库的配置不是那个项目的配置，--write-config 不适用，不建站也不写文件
+    const foreign = foreignAppUrlNotice(target)
+    if (foreign && ctx.options.writeConfig)
+      return {
+        status: STATUS.blocked,
+        summary: '--app-url 指向别的项目，--write-config 不适用，未写任何文件',
+        missing: [
+          {
+            item: '--write-config',
+            how: `${foreign}。去掉 --write-config 重新运行，或在那个项目的仓库中运行`,
+          },
+        ],
+      }
     const token = await ctx.keychain.read(PVUV_KEYCHAIN, { envVar: PVUV_TOKEN_ENV })
     if (!token.ok)
       return {
@@ -402,13 +416,28 @@ export const pvuvStep = {
       if (absent.length > 0 && !ctx.options.apply)
         return {
           status: STATUS.planned,
-          summary: `${absent.length} 个域名还没有 pvuv 站点，加 --apply 新建后再写配置`,
-          actions: [...actions, '建站后把 site id 写入配置（加 --apply --write-config 自动写入）'],
+          summary: foreign
+            ? `${absent.length} 个域名还没有 pvuv 站点，加 --apply 新建`
+            : `${absent.length} 个域名还没有 pvuv 站点，加 --apply 新建后再写配置`,
+          actions: [
+            ...actions,
+            foreign ?? '建站后把 site id 写入配置（加 --apply --write-config 自动写入）',
+          ],
           manifest: manifest(),
         }
     } catch (error) {
       return { ...failure(error), actions, manifest: manifest() }
     }
+
+    const summary = hosts.map((host) => `${host}=${ids[host]}`).join('，')
+    // 别的项目的 site id 不与本仓库配置比较，也不建议写入本仓库
+    if (foreign)
+      return {
+        status: changed ? STATUS.done : STATUS.ok,
+        summary: `${summary}；--app-url 指向别的项目，不与本仓库配置比较`,
+        actions: [...actions, foreign],
+        manifest: manifest(),
+      }
 
     // 已提交配置：wrangler 的 production vars（Cloudflare 运行时）与 template.config.ts（selfhost 预渲染），各自核对
     const wranglerPath = join(ctx.root, WRANGLER)
@@ -448,7 +477,6 @@ export const pvuvStep = {
       }
       pending.push({ ...file, value: merged.value })
     }
-    const summary = hosts.map((host) => `${host}=${ids[host]}`).join('，')
     if (conflicts.length > 0)
       return {
         status: STATUS.blocked,

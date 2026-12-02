@@ -25,7 +25,13 @@ import {
   STATUS_LABELS,
   selectSteps,
 } from './lib/steps.mjs'
-import { ENVIRONMENTS, loadTargets, resolveProjectName, TargetConfigError } from './lib/targets.mjs'
+import {
+  ENVIRONMENTS,
+  foreignAppUrlNotice,
+  loadTargets,
+  resolveProjectName,
+  TargetConfigError,
+} from './lib/targets.mjs'
 import { connectDatabase } from './steps/admin-token.mjs'
 import { REGISTRY } from './steps/index.mjs'
 
@@ -232,6 +238,10 @@ export async function run(argv, deps = {}) {
     `growth:provision ${options.apply ? '执行模式' : '计划模式（加 --apply 才写入）'}；项目 ${project}（来源：${projectInfo.source}）；环境 ${options.environments.join('、')}`,
   )
   for (const warning of projectInfo.warnings ?? []) log(`警告：${warning}`)
+  for (const name of options.environments) {
+    const notice = foreignAppUrlNotice(targets.environments?.[name])
+    if (notice) log(`提示：${notice}`)
+  }
   const ctx = {
     root,
     project,
