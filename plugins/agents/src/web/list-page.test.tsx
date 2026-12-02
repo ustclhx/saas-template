@@ -87,6 +87,14 @@ afterEach(() => {
 })
 
 describe('agent 对话列表', () => {
+  it('页面标题在两种布局下都是 h1（heading-lg）', () => {
+    render(<AgentListPage slug="personal" page={page()} />)
+    const headings = screen.getAllByRole('heading', { level: 1 })
+    expect(headings).toHaveLength(1)
+    expect(headings[0]?.textContent).toBe(m.agents_title())
+    expect(headings[0]?.className).toContain('text-heading-lg')
+  })
+
   it('每行显示标题（空标题为新对话）、最近一轮状态、agent 与模型', () => {
     render(<AgentListPage slug="personal" page={page()} />)
     const list = screen.getByRole('list', { name: m.agents_list_label() })

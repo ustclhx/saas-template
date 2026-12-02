@@ -16,7 +16,6 @@ import {
 } from '@saas/ui'
 import { Bot, Ellipsis, Plus, Trash2 } from '@saas/ui/icons'
 import { Link, useRouter } from '@tanstack/react-router'
-import { useAppShellBarAvailable } from '@web/features/app-shell/bar.tsx'
 import { m } from '@web/paraglide/messages.js'
 import { getLocale } from '@web/paraglide/runtime.js'
 import { useEffect, useState } from 'react'
@@ -42,13 +41,12 @@ const COL = {
   action: 'shrink-0 md:w-8',
 } as const
 
-/** 页头（设计稿 List.dc.html）：标题、说明与「新建对话」；侧边栏布局下顶部条不显示标题，这里是 h1 */
+/** 页头（设计稿 List.dc.html）：标题、说明与「新建对话」；侧边栏布局下顶部条不显示标题，两种布局下这里都是页面 h1 */
 function ListHeader({ onNew, disabled }: { onNew: () => void; disabled: boolean }) {
-  const Heading = useAppShellBarAvailable() ? 'h1' : 'h2'
   return (
     <div className="flex items-center gap-3">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <Heading className="font-semibold text-heading-lg">{m.agents_title()}</Heading>
+        <h1 className="font-semibold text-heading-lg">{m.agents_title()}</h1>
         <p className="text-muted-foreground max-md:hidden">{m.agents_list_description()}</p>
       </div>
       <Button

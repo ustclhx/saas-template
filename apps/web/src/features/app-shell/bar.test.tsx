@@ -1,6 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { AppShellBar, AppShellBarContext, useAppShellBarAvailable } from './bar.tsx'
+import {
+  AppShellBar,
+  AppShellBarContext,
+  TopbarPageTitle,
+  useAppShellBarAvailable,
+} from './bar.tsx'
 
 function Probe() {
   return <span>{useAppShellBarAvailable() ? 'shell' : 'none'}</span>
@@ -26,5 +31,21 @@ describe('AppShellBar', () => {
       </AppShellBarContext.Provider>,
     )
     expect(html).toBe('<span>shell</span>')
+  })
+
+  it('页面标题：侧边栏布局下正文不重复顶部条的标题，顶部布局下渲染唯一的 h1（heading-lg）', () => {
+    const slots = { title: null, actions: null, progress: null }
+    const inShell = renderToStaticMarkup(
+      <AppShellBarContext.Provider value={slots}>
+        <TopbarPageTitle>API Keys</TopbarPageTitle>
+      </AppShellBarContext.Provider>,
+    )
+    expect(inShell).toBe('')
+    expect(renderToStaticMarkup(<TopbarPageTitle>API Keys</TopbarPageTitle>)).toBe(
+      '<h1 class="text-heading-lg font-semibold">API Keys</h1>',
+    )
+    expect(
+      renderToStaticMarkup(<TopbarPageTitle className="mb-6">Workspace settings</TopbarPageTitle>),
+    ).toBe('<h1 class="text-heading-lg font-semibold mb-6">Workspace settings</h1>')
   })
 })

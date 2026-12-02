@@ -96,8 +96,9 @@ function ConversationActions({ session }: { session: ChatSession }) {
  */
 function ChatPageHeader({ session }: { session: ChatSession }) {
   const state = useChatSessionState(session)
-  // 侧边栏布局：顶部条不显示标题（路由 staticData.shellTitle = false），对话标题是页面 h1；顶部布局的 h1 为空间名
-  const Heading = useAppShellBarAvailable() ? 'h1' : 'h2'
+  // 对话标题是页面 h1：侧边栏布局的顶部条不显示标题（路由 staticData.shellTitle = false），保持紧凑的 subtitle；
+  // 顶部布局下按应用页标题规则用 heading-lg（24）。两种布局都单行截断
+  const inShell = useAppShellBarAvailable()
   return (
     <div className="flex min-h-12 min-w-0 items-center gap-2 border-b pb-2">
       <Link
@@ -110,12 +111,15 @@ function ChatPageHeader({ session }: { session: ChatSession }) {
         <span className="max-sm:hidden">{m.chat_ui_all_chats()}</span>
       </Link>
       <span aria-hidden className="h-4 w-px shrink-0 bg-border max-sm:hidden" />
-      <Heading
-        className="ml-1 min-w-0 flex-1 truncate font-semibold text-subtitle"
+      <h1
+        className={cn(
+          'ml-1 min-w-0 flex-1 truncate font-semibold',
+          inShell ? 'text-subtitle' : 'text-heading-lg',
+        )}
         data-testid="conversation-title"
       >
         {state.title || m.chat_ui_untitled()}
-      </Heading>
+      </h1>
       <ConversationActions session={session} />
     </div>
   )

@@ -45,6 +45,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
 }))
 
+import { AppShellBarContext } from '../app-shell/bar.tsx'
 import { ChatPage } from './chat-page.tsx'
 
 const model: PickerModel = {
@@ -107,6 +108,33 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   overwriteGetLocale(() => baseLocale)
+})
+
+describe('页面标题', () => {
+  it('对话标题在两种布局下都是唯一的 h1：侧边栏布局 subtitle，顶部布局 heading-lg', () => {
+    renderPage()
+    const [topbar] = screen.getAllByRole('heading', { level: 1 })
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(topbar?.textContent).toBe('Test')
+    expect(topbar?.className).toContain('text-heading-lg')
+    expect(topbar?.className).toContain('truncate')
+    cleanup()
+    render(
+      <AppShellBarContext.Provider value={{ title: null, actions: null, progress: null }}>
+        <ChatPage
+          slug="personal"
+          conversation={{ id: 'c', title: 'Test' }}
+          storedMessages={[]}
+          models={[model]}
+          readOnly={false}
+        />
+      </AppShellBarContext.Provider>,
+    )
+    const [inShell] = screen.getAllByRole('heading', { level: 1 })
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(inShell?.className).toContain('text-subtitle')
+    expect(inShell?.className).toContain('truncate')
+  })
 })
 
 describe('Thinking 开关', () => {
