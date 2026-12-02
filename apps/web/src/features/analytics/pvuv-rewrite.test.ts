@@ -352,6 +352,29 @@ describe('rewritePvuvReport', () => {
     ).toBeNull()
   })
 
+  it('只是主机名的来源（另一站、本站带 www）照常保留，带路径或参数时仍按地址处理', () => {
+    const multi = { origin, hosts: ['arcanumber.com', 'ganjiday.com'] }
+    const kept = rewritePvuvReport(
+      JSON.stringify([
+        event({ e: 'tool_submit', u: `${origin}/`, p: { source: 'ganjiday.com', tool: 'x' } }),
+        event({ u: `${origin}/`, p: { source: 'www.arcanumber.com' } }),
+        event({ u: `${origin}/`, ft: { s: 'ganjiday.com', r: 'https://ganjiday.com/' } }),
+        event({ u: `${origin}/`, p: { source: 'arcanumber.com:443' } }),
+      ]),
+      multi,
+    ) as string
+    expect(JSON.parse(kept)).toHaveLength(4)
+    expect(JSON.parse(kept)[2].ft).toEqual({ s: 'ganjiday.com', r: 'https://ganjiday.com/' })
+    for (const source of [
+      `ganjiday.com/x?t=${FAKE}`,
+      `ganjiday.com?t=${FAKE}`,
+      'see arcanumber.com now',
+    ])
+      expect(
+        rewritePvuvReport(JSON.stringify(event({ u: `${origin}/`, p: { source } })), multi),
+      ).toBeNull()
+  })
+
   it('蜜罐参数 __pvhp 只在值为 1 时保留', () => {
     expect(rewritePvuvUrl(`${origin}/pricing?__pvhp=1&token=${FAKE}`, options)).toBe(
       `${origin}/pricing?__pvhp=1`,

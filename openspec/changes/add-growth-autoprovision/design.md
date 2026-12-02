@@ -394,10 +394,12 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
 修法（两层）：
 1. **主防线：上报请求改写**。改写规则是纯函数 `apps/web/src/features/analytics/pvuv-rewrite.ts`，传输闸是 `pvuv-transport.ts`，
    两个文件与 xuanxue-saas PR #322 的 `apps/web/src/features/site/` 同名文件逐字相同（模板原样采纳，两边共用一份实现；
-   当前对应 #322 按评审修改后的提交 b221bfbc，#322 合并后以最终提交为准）。
+   对应 #322 经三轮评审后的最终版：PR 最后一个提交 854dda30，合并提交 a6bd3d56）。
    - **传输闸**：插入 f.js 之前安装。按解析后的主机名（忽略大小写与末尾的点）判断是否发往上报主机。
      fetch / sendBeacon / fetchLater 发往上报主机的请求只放行 `<data-api>/in`，路径不同或带查询串、hash 时丢弃；sendBeacon 包在
      `Navigator.prototype` 上（`Navigator.prototype.sendBeacon.call` 同样经过）。每一步先检查是否已包过，全部装完才记为已安装；
+     包装函数记在模块私有的 WeakSet 中（不能伪造）；别的库在装闸后再包一层 fetch 时会再包一层传输闸，内外两层靠模块私有标记协作，
+     同一请求只改写、计数一次。元素地址属性先按浏览器规则去掉制表符与换行再判断整串（srcset、ping 另逐个候选判断）。
      调用方（`pvuv.ts` 的 `loadPvuv`）捕获安装中的异常，并在插入 f.js 前用 `pvuvTransportGuardActive()` 确认 fetch 与 sendBeacon 都已是包装函数，
      否则不插入、下次路由变化时重试（半装状态下加载 f.js 会失败开放）。
      正文交给改写函数，正文不是字符串、改写函数抛错或返回 null 时整个请求丢弃（fetch 返回本地 204，sendBeacon 返回 false）。
@@ -411,7 +413,8 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
      - 顶层字段白名单（`knownFields`，默认 f.js 现有的 23 个字段）之外的字段删除。
      - 其余字段出现地址类值时丢弃这一条事件；批量里只丢不合规的事件，全部丢弃时才返回 null。正文不是事件对象 / 事件数组（最多 100 条）时返回 null。
      「地址类值」先做 NFKC 规范化并去掉零宽与控制字符，再判断：带协议、`//`、以 `/` 或 `\` 开头、含 `://`、任意位置的 `?键=` 或 `#键=`、
-     `?/`、`#/`、`%2F` / `%3F` / `%5C`、不带协议的「主机/路径」、含本站任一主机名。路径脱敏：应用区只留前缀；令牌路径模式按段匹配
+     `?/`、`#/`、`%2F` / `%3F` / `%5C`、不带协议的「主机/路径」、含本站任一主机名；纯主机名（可带端口，不带路径、查询串、hash 与协议，
+     例如首触来源 `p.source`、`ft.s` 是另一个站的主机名）不算地址。路径脱敏：应用区只留前缀；令牌路径模式按段匹配
      （字面段不区分大小写，可带语言前缀）并折叠令牌段；UUID、≥ 20 字符的字母数字混合段与 JWT 形态折叠为 `:token`。
      丢弃经 `onDrop` 与传输闸计入 `window.__pvuvDropped`（requests、events、fields），e2e 断言正常场景下三项都是 0。
    - **模板的配置点**（`pvuv.ts` 的 `pvuvRewrite` 绑定）：`origin` 为当前 `location.origin`；`hosts` 为 `PVUV_SITES` 映射的全部主机及其 `www.` 形式；
@@ -425,7 +428,9 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
 验证：`pvuv-url.test.ts` 按 f.js 的 `data-exclude` 实现（原样照搬）核对排除范围（语言前缀为小写，`zh-Hant` → `/zh-hant`）；`pvuv-rewrite.test.ts` 与 `pvuv-transport.test.ts`（随 xuanxue 采纳，另保留模板用例）覆盖改写规则、丢弃、失败关闭与各类传输拦截；
 e2e `apps/web/e2e/pvuv.spec.ts`（`playwright.pvuv.config.ts`，开发服务器启用 `PVUV_SITE`，测试时只读下载真实 f.js，拦截上报地址、不向真实服务上报）
 依次直接打开各敏感页、客户端跳到普通公开页，打开带外部个人数据与 hash 的普通公开页，f.js 已加载时客户端跳进、跳出敏感页，
-以及自定义事件（`landing_path` 与 `href` 带令牌）、外链点击、not_found 三个场景（拦截装在浏览器上下文上，页面关闭时的 sendBeacon 也会截获）；
+以及自定义事件（`landing_path` 与 `href` 带令牌）、外链点击、not_found 三个场景，以及首触来源是另一个站
+（本地应答的外站页面用 `unsafe-url` 把含路径与查询的完整地址作为 referrer 带进来，断言 `r` 与 `ft.r` 只剩外站 origin、`ft.s` 与 `p.source` 的主机名照常保留）；
+拦截装在浏览器上下文上，页面关闭时的 sendBeacon 也会截获；
 断言确有上报到达，正文中没有令牌、邀请 id、邮箱，每个地址字段只剩 origin + 路径（查询串只有 `utm_*`、没有 hash），带 utm 的页面上报为 `/pricing?utm_source=e2e`，
 每个场景的丢弃计数都是 0。
 反向对照：把 `pvuv.ts` 传给传输闸的改写函数换成原样放行时，该用例失败（上报正文含令牌）。

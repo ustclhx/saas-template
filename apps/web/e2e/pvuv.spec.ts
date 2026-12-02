@@ -136,7 +136,7 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
     await expect(pvuvConfig(page)).toHaveCount(0)
     await expect(pvuvScript(page)).toHaveCount(0)
     await navigateClient(page, '/')
-    await expect(pvuvScript(page)).toHaveCount(1)
+    await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
     await flush(page)
     await expectNoDrops(page)
   }
@@ -152,7 +152,7 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
 
   // 4. f.js 已在运行时客户端跳进敏感页，再跳出（被排除页的地址会成为下一页的 referrer）
   await page.goto('/')
-  await expect(pvuvScript(page)).toHaveCount(1)
+  await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
   await flush(page)
   await expectNoDrops(page)
   await navigateClient(page, `/reset-password?token=${TOKEN}`)
@@ -229,4 +229,45 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
   expect(field(outbound ?? {}, 'p.href')).toBe('https://external.example')
   const notFound = events.find((event) => event.e === 'not_found')
   expect(String(notFound?.u)).toMatch(/\/no-such-page-e2e$/)
+})
+
+test('首触来源是另一个站：外站地址只留 origin，来源主机名照常保留，事件不被丢弃', async ({
+  page,
+}) => {
+  test.setTimeout(180_000)
+  const { reports } = await interceptPvuv(page)
+  await page.context().clearCookies()
+  const target = `/pricing?utm_source=other.example`
+  // 本站 origin 取自 Playwright 配置的 baseURL：不先打开本站页面，外站才是首次来源
+  const base = new URL(String(test.info().project.use.baseURL)).origin
+  await page.context().route('https://other.example/**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><meta name="referrer" content="unsafe-url"><a id="go" href="${base}${target}">go</a>`,
+    }),
+  )
+  await page.goto(`https://other.example/landing/${TOKEN}?q=${encodeURIComponent(PERSONAL)}`)
+  await page.click('#go')
+  await page.waitForURL((url) => `${url.pathname}${url.search}` === target)
+  // 确认浏览器确实把完整外站地址交给了页面，否则本用例证明不了改写
+  expect(await page.evaluate(() => document.referrer)).toContain(`/landing/${TOKEN}`)
+  await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
+  // 等 f.js 真正发出页面浏览与模板转发的 paywall_view（机器负载高时脚本加载较慢）
+  await expect
+    .poll(() => reports.some((body) => body.includes('paywall_view')), { timeout: 60_000 })
+    .toBe(true)
+  await expectNoDrops(page)
+  await page.goto('about:blank')
+
+  const events = parseReports(reports)
+  const pageview = events.find(
+    (event) => event.e === 'pageview' && String(event.u).endsWith(target),
+  )
+  expect(pageview?.r).toBe('https://other.example')
+  expect(field(pageview ?? {}, 'ft.r')).toBe('https://other.example')
+  expect(field(pageview ?? {}, 'ft.s')).toBe('other.example')
+  // 模板 trackEvent 转发的自定义事件：首触来源只是主机名，照常保留，事件不被丢弃
+  const paywall = events.find((event) => event.e === 'paywall_view')
+  expect(field(paywall ?? {}, 'p.source')).toBe('other.example')
 })

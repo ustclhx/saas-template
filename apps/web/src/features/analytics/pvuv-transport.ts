@@ -40,8 +40,15 @@ export interface PvuvDropCounts {
   fields: number
 }
 
-/** 包装函数上的标记，用于确认传输闸已装好 */
-const WRAPPED = Symbol.for('pvuv.transport.wrapped')
+/** 本模块创建的包装函数（模块私有，页面里的其他脚本无法伪造） */
+const wrappers = new WeakSet<object>()
+/**
+ * 已经过本模块改写的请求：外层包装把它放进 init，内层包装（别的库在装闸之后又包了一层 fetch，
+ * 重新安装时会再包一层，见 {@link installPvuvTransportGuard}）看到后直接放行，避免重复改写与重复计数。
+ */
+const PASSED = Symbol('pvuv.transport.passed')
+/** sendBeacon 是同步调用：外层包装调用下一层期间置位，内层包装直接放行 */
+let beaconPassing = false
 const DROPS_KEY = '__pvuvDropped'
 
 let installed = false
@@ -96,14 +103,12 @@ export function recordPvuvDrop(
 }
 
 function mark<T extends object>(value: T): T {
-  Object.defineProperty(value, WRAPPED, { value: true })
+  wrappers.add(value)
   return value
 }
 
 function isWrapped(value: unknown): boolean {
-  return (
-    typeof value === 'function' && (value as unknown as Record<symbol, unknown>)[WRAPPED] === true
-  )
+  return typeof value === 'function' && wrappers.has(value)
 }
 
 /** 请求地址：字符串、URL（按 href 读取，不依赖 instanceof）或 Request */
@@ -133,6 +138,9 @@ export function pvuvTransportGuardActive(
  * 安装闸（幂等）。`api` 为 f.js 的 data-api（上报地址的 origin）。`rewrite` 默认按当前 origin 与默认规则调用
  * {@link rewritePvuvReport}；项目应传入绑定了本站主机、语言等配置的改写函数。只拦截指向上报主机的请求，其他原样放行。
  * 每一步都先检查是否已包过；全部装完才记为已安装，中途抛错时下次调用会补装剩余部分。
+ * 别的库在装闸之后又包了一层 fetch（或 sendBeacon）时，当前的 fetch 不再是本模块的包装，无法确认它最终会调用到
+ * 本模块的包装（也可能直接调用它先前保存的原生 fetch），所以再次安装时按失败关闭再包一层；
+ * 内外两层通过 {@link PASSED} 标记协作，同一请求只改写、计数一次。
  */
 export function installPvuvTransportGuard(
   api: string,
@@ -167,11 +175,21 @@ export function installPvuvTransportGuard(
     }
     return hostIsReport(String(value))
   }
-  /** 元素属性：srcset / ping 是多值，逐个候选地址检查 */
-  const attributeToReport = (value: unknown): boolean =>
-    String(value)
-      .split(/[,\s]+/)
-      .some((candidate) => candidate !== '' && hostIsReport(candidate))
+  /**
+   * 元素属性：先按浏览器解析地址的规则去掉其中的制表符与换行（`in.pv\nuv.ai` 实际请求的是上报主机），
+   * 再判断整串；srcset / ping 是多值属性，另外逐个候选地址判断。
+   */
+  const attributeToReport = (value: unknown, multi: boolean): boolean => {
+    const text = String(value).replace(/[\t\n\r]/g, '')
+    if (hostIsReport(text.trim())) return true
+    return (
+      multi &&
+      String(value)
+        .split(/[,\s]+/)
+        .some((candidate) => candidate !== '' && hostIsReport(candidate))
+    )
+  }
+  const MULTI_VALUE = new Set(['srcset', 'ping'])
   const isReportEndpoint = (value: string | URL): boolean => {
     try {
       const url = new URL(value, here())
@@ -197,7 +215,8 @@ export function installPvuvTransportGuard(
     const originalFetch = target.fetch
     target.fetch = mark(async (input: FetchInput, init?: RequestInit) => {
       const url = requestUrl(input)
-      if (!toReport(url)) return originalFetch(input, init)
+      if (!toReport(url) || (init as Record<symbol, unknown> | undefined)?.[PASSED])
+        return originalFetch(input, init)
       // 丢弃时返回 204：f.js 只在 200 时读响应，不会重试
       const dropped = () => {
         drop()
@@ -220,8 +239,9 @@ export function installPvuvTransportGuard(
           keepalive: input.keepalive,
           ...init,
           body: rewritten,
-        })
-      return originalFetch(reportUrl, { ...init, body: rewritten })
+          [PASSED]: true,
+        } as RequestInit)
+      return originalFetch(reportUrl, { ...init, body: rewritten, [PASSED]: true } as RequestInit)
     }) as typeof fetch
   }
 
@@ -230,14 +250,19 @@ export function installPvuvTransportGuard(
     | undefined
   if (typeof originalFetchLater === 'function' && !isWrapped(originalFetchLater)) {
     target.fetchLater = mark((input: FetchInput, init?: RequestInit) => {
-      if (!toReport(requestUrl(input))) return originalFetchLater.call(target, input, init)
+      if (!toReport(requestUrl(input)) || (init as Record<symbol, unknown> | undefined)?.[PASSED])
+        return originalFetchLater.call(target, input, init)
       const rewritten =
         isReportEndpoint(requestUrl(input)) && !isRequest(input) ? safely(init?.body) : null
       if (rewritten === null) {
         drop()
         return { activated: false }
       }
-      return originalFetchLater.call(target, reportUrl, { ...init, body: rewritten })
+      return originalFetchLater.call(target, reportUrl, {
+        ...init,
+        body: rewritten,
+        [PASSED]: true,
+      })
     })
   }
 
@@ -245,7 +270,7 @@ export function installPvuvTransportGuard(
   // 实例上另有自有属性时（测试替身、扩展注入）同样包住
   const beaconWrapper = (original: Navigator['sendBeacon']) =>
     mark(function sendBeacon(this: Navigator, url: string | URL, data?: BodyInit | null) {
-      if (!toReport(url)) return original.call(this, url, data)
+      if (!toReport(url) || beaconPassing) return original.call(this, url, data)
       if (!isReportEndpoint(url)) {
         drop()
         return false
@@ -255,7 +280,12 @@ export function installPvuvTransportGuard(
         drop()
         return false
       }
-      return original.call(this, reportUrl, rewritten)
+      beaconPassing = true
+      try {
+        return original.call(this, reportUrl, rewritten)
+      } finally {
+        beaconPassing = false
+      }
     })
   const navigatorPrototype = (target.Navigator as { prototype?: Navigator } | undefined)?.prototype
   if (
@@ -302,7 +332,7 @@ export function installPvuvTransportGuard(
     Object.defineProperty(prototype, property, {
       ...descriptor,
       set: mark(function set(this: Element, value: unknown) {
-        if (attributeToReport(value)) {
+        if (attributeToReport(value, MULTI_VALUE.has(property.toLowerCase()))) {
           drop()
           return
         }
@@ -315,7 +345,8 @@ export function installPvuvTransportGuard(
   if (element && !isWrapped(element.setAttribute)) {
     const originalSetAttribute = element.setAttribute
     element.setAttribute = mark(function setAttribute(this: Element, name: string, value: string) {
-      if (ELEMENT_URL_ATTRIBUTES.has(String(name).toLowerCase()) && attributeToReport(value)) {
+      const lower = String(name).toLowerCase()
+      if (ELEMENT_URL_ATTRIBUTES.has(lower) && attributeToReport(value, MULTI_VALUE.has(lower))) {
         drop()
         return
       }
@@ -331,7 +362,7 @@ export function installPvuvTransportGuard(
       value: string,
     ) {
       const local = String(name).split(':').pop()?.toLowerCase() ?? ''
-      if (ELEMENT_URL_ATTRIBUTES.has(local) && attributeToReport(value)) {
+      if (ELEMENT_URL_ATTRIBUTES.has(local) && attributeToReport(value, MULTI_VALUE.has(local))) {
         drop()
         return
       }

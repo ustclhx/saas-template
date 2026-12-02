@@ -9,6 +9,7 @@
  * 3. 不该含地址的已知字段（{@link PVUV_SOFT_FIELDS}：错误消息、点击摘要、表单标识）：出现地址类值时只删该字段。
  * 4. 其余字段：出现地址类值时丢弃这一条事件；批量上报只丢不合规的事件，全部丢弃时整个请求返回 null。
  * 顶层字段名默认按 {@link PVUV_KNOWN_FIELDS} 白名单放行，不认识的顶层字段删除（f.js 变化由巡检脚本报警）。
+ * 白名单只管顶层：`ft`、`x`、`wv` 等容器内部的子字段名不受约束，但其中的值仍按上面的地址规则处理。
  * 正文不是 JSON、不是事件对象或事件数组时返回 null。每次删除字段、丢弃事件都会调用 `onDrop`，供调用方计数。
  *
  * 不改写的内容：utm_* 与 f.js 的 `ft.s/m/c`（来自 utm）只要值本身不像地址就原样保留，utm 值截到 100 字符。
@@ -111,6 +112,8 @@ const JWT = /^[\w-]{4,}\.[\w-]{4,}\.[\w-]+$/
 const LOCALE_LIKE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i
 const ADDRESS_SCHEME = /^(?:https?|wss?|data|blob|javascript|file|mailto|about):/i
 /** 不带协议的「主机/路径」：`example.com/x`、`a.b.co/…` */
+/** 只是一个主机名（可带端口），没有路径、查询串、hash 与协议 */
+const BARE_HOSTNAME = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.?(?::\d+)?$/i
 const BARE_HOST_PATH = /(?:^|[\s"'(<@\\])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?[/\\]/i
 
 /** NFKC 规范化（全角 `／？＝` 变回 ASCII）并去掉零宽与控制字符 */
@@ -136,7 +139,7 @@ function normalize(text: string): string {
  * - 任意位置含 `://`、`/…?…=`、`?键=` / `#键=`（只有查询串或 hash 的形态）、`?/`、`#/`、
  *   百分号编码的 `/`、`?`、`\`（`%2F`、`%3F`、`%5C`）；
  *   单独的 `#id`（f.js 的元素与表单标识）不算；
- * - 含不带协议的「主机/路径」，或含 `hosts` 中的任一主机名。
+ * - 含不带协议的「主机/路径」，或含 `hosts` 中的任一主机名（值只是一个主机名时除外：来源站点照常保留）。
  */
 export function looksLikeAddress(value: unknown, hosts: readonly string[] = []): boolean {
   if (typeof value !== 'string') return false
@@ -152,7 +155,8 @@ export function looksLikeAddress(value: unknown, hosts: readonly string[] = []):
     /[?#][^=\s]+=/.test(text) ||
     /%2f|%3f|%5c/i.test(text) ||
     BARE_HOST_PATH.test(text) ||
-    hosts.some((host) => host && lower.includes(host.toLowerCase()))
+    // 只是一个主机名（来源站点，如首触来源 `ganjiday.com`）不算地址；带路径、参数或协议的已由上面的规则判断
+    (!BARE_HOSTNAME.test(text) && hosts.some((host) => host && lower.includes(host.toLowerCase())))
   )
 }
 

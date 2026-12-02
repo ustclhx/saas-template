@@ -248,6 +248,76 @@ describe('installPvuvTransportGuard', () => {
     expect(pvuvTransportGuardActive(win as never)).toBe(true)
     if (original) Object.defineProperty(proto, 'sendBeacon', original)
   })
+
+  it('元素地址里夹换行或制表符时按浏览器规则判断整串，仍然拦截', () => {
+    const doc = ctx.win.document
+    for (const src of [
+      'https://in.pv\nuv.ai/p?d=1',
+      'https://in.pv\tuv.ai/p',
+      'https:\n//in.pvuv.ai/p',
+      ' //in.pvuv.ai/p',
+    ]) {
+      const img = doc.createElement('img')
+      img.src = src
+      expect(img.getAttribute('src'), JSON.stringify(src)).toBeNull()
+      const other = doc.createElement('img')
+      other.setAttribute('src', src)
+      expect(other.getAttribute('src'), JSON.stringify(src)).toBeNull()
+    }
+    // 多值属性逐个候选判断；普通的多值仍可写入
+    const img = doc.createElement('img')
+    img.setAttribute('srcset', `${origin}/a.png 1x, https://in.pvuv.ai/p 2x`)
+    expect(img.getAttribute('srcset')).toBeNull()
+    img.setAttribute('srcset', `${origin}/a.png 1x, ${origin}/b.png 2x`)
+    expect(img.getAttribute('srcset')).toBe(`${origin}/a.png 1x, ${origin}/b.png 2x`)
+  })
+
+  it('包装标记无法伪造：带全局 Symbol 标记的普通函数不算已装好', async () => {
+    resetPvuvTransportGuardForTest()
+    const { Window } = await import('happy-dom')
+    const win = new Window({ url: `${origin}/` }) as unknown as Window & typeof globalThis
+    const sent: unknown[] = []
+    const forged = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(init?.body)
+      return new win.Response(null)
+    }) as typeof win.fetch
+    Object.defineProperty(forged, Symbol.for('pvuv.transport.wrapped'), { value: true })
+    win.fetch = forged
+    expect(pvuvTransportGuardActive(win as never)).toBe(false)
+    installPvuvTransportGuard(API, (body) => rewritePvuvReport(body, { origin }), win as never)
+    await win.fetch(`${API}/in`, { method: 'POST', body: pageview(`${origin}/?token=${FAKE}`) })
+    expect(String(sent[0])).not.toContain(FAKE)
+  })
+
+  it('别的库在装闸之后又包一层 fetch：重新安装再包一层，同一请求只改写、计数一次', async () => {
+    const rewrites: string[] = []
+    resetPvuvTransportGuardForTest()
+    const { Window } = await import('happy-dom')
+    const win = new Window({ url: `${origin}/` }) as unknown as Window & typeof globalThis
+    const sent: unknown[] = []
+    win.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(init?.body)
+      return new win.Response(null)
+    }) as typeof win.fetch
+    const rewrite = (body: string) => {
+      rewrites.push(body)
+      return rewritePvuvReport(body, { origin })
+    }
+    installPvuvTransportGuard(API, rewrite, win as never)
+    const ours = win.fetch
+    win.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      ours(input, init)) as typeof win.fetch
+    expect(pvuvTransportGuardActive(win as never)).toBe(false)
+    installPvuvTransportGuard(API, rewrite, win as never)
+    expect(pvuvTransportGuardActive(win as never)).toBe(true)
+    await win.fetch(`${API}/in`, { method: 'POST', body: pageview(`${origin}/?token=${FAKE}`) })
+    expect(rewrites).toHaveLength(1)
+    expect(sent).toHaveLength(1)
+    expect(String(sent[0])).not.toContain(FAKE)
+    const before = pvuvDropCounts(win as never).requests
+    await win.fetch(`${API}/in`, { method: 'POST', body: 'garbage' })
+    expect(pvuvDropCounts(win as never).requests).toBe(before + 1)
+  })
 })
 
 // 模板原有用例（PR #558 第 1 轮），按统一实现调整：只放行 <api>/in，转发到规范的上报地址
