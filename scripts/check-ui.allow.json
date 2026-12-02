@@ -25,12 +25,144 @@
     ]
   },
   "pendingReplacement": {
+    "apps/web/src/features/admin/feature-models-form.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 3,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 6,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/admin/media-providers-form.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 5,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/admin/settings-operations-form.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 6,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/admin/ui.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 3,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/ai/admin-model-fallbacks.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 8,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/ai/conversation-list.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/ai/model-picker.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/ai/subject-chat.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/app-shell/topbar-layout.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
     "apps/web/src/features/auth/auth-layout.tsx": [
       {
         "rule": "arbitrary-class",
         "value": "focus-visible:ring-[3px]",
         "count": 1,
         "reason": "存量任意值工具类，待第 5 组改用设计 token 工具类或共享组件（基线第 37 行）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/auth/turnstile.tsx": [
@@ -39,6 +171,52 @@
         "value": "min-h-[65px]",
         "count": 1,
         "reason": "存量任意值工具类，待第 5 组改用设计 token 工具类或共享组件（基线第 126 行）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/deletion/deletion-section.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/growth/forms.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/i18n/language-controls.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 4,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/blog/blog-hub.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-4xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/blog/post-list.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/docs-layout.tsx": [
@@ -47,6 +225,530 @@
         "value": "md:grid-cols-[14rem_1fr]",
         "count": 1,
         "reason": "存量任意值工具类，待第 5 组改用设计 token 工具类或共享组件（基线第 25 行）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 4,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-3xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/not-found.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-4xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/pricing-page.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-4xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/rich-content.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-base",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "[&_h2]:text-xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "[&_h3]:text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "[&_code]:text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/cta.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-3xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/hero.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-4xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "sm:text-5xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/pricing.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 4,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-3xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/product-matrix.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-3xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/section.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-3xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/steps.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-3xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/testimonials.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/site-footer.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 3,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/site-header.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/settings/account-sections.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/share-cards/share-page.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xl",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-base",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/(auth)/login.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/(auth)/verify-email.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/account/index.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-3xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/audit.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/billing/index.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/billing/plans.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 5,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/billing/refunds.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 5,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/billing/webhooks.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/credits.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 3,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/feedback.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 6,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/index.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 4,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-base",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/metrics.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 5,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/models.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 26,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/route.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-xs",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 3,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/settings.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 6,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/users/$id.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 6,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/waitlist.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/admin/workspaces/$id.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 8,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/app/$slug/api-keys.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/app/$slug/billing-return.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/app/$slug/chat/$conversationId.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/app/$slug/usage.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/blog/$slug.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-4xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/guides/$slug.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-4xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/guides/index.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-4xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/legal/$slug.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-4xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/agents/src/web/list-page.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/media/src/web/ai-media/page.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/media/src/web/ai-media/parameter-form.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-sm",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "plugins/media/src/web/ai-media/tasks-page.tsx": [
@@ -61,6 +763,18 @@
         "value": "max-h-[32rem]",
         "count": 2,
         "reason": "插件页面纳入扫描时的存量任意值工具类（由 apps/web/src/features/ai-media/tasks-page.tsx 移入插件），待改用设计 token 工具类。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "text-lg",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "plugins/studio/src/web/admin-studio-skeleton.tsx": [
@@ -69,6 +783,34 @@
         "value": "grid-cols-[auto_1fr]",
         "count": 1,
         "reason": "插件页面纳入扫描时的存量任意值工具类，待改用设计 token 工具类。"
+      }
+    ],
+    "plugins/studio/src/web/gallery/gallery-page.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-2xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "sm:text-3xl",
+        "count": 1,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/studio/src/web/gallery/work-page.tsx": [
+      {
+        "rule": "native-font-size",
+        "value": "text-xl",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "native-font-size",
+        "value": "md:text-2xl",
+        "count": 2,
+        "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ]
   }

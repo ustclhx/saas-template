@@ -19,9 +19,12 @@ import { checkWorkspace } from './check-deps.mjs'
 import {
   checkUi,
   findingsOf,
+  fontRoleClasses,
   isTemplateRepo,
   prunePending,
+  ruleMessage,
   snapshotBaseline,
+  versionBefore,
   writePending,
 } from './check-ui.mjs'
 import { componentHashes, componentLockViolations, writeComponentLock } from './ui-lock.mjs'
@@ -46,20 +49,221 @@ function addLocalAllowance(root, group, file, entry) {
 // 收紧基线不用改这里；新增条目或增大数量（包括总数不变的换条目、同文件内挪数量）都必须同时改这里，
 // 并经使用者同意（docs/design-system.md §9.4）。
 const PENDING_BASELINE_LIMITS = {
+  'apps/web/src/features/admin/feature-models-form.tsx': {
+    'native-font-size': { 'text-sm': 3, 'text-xs': 6 },
+  },
+  'apps/web/src/features/admin/media-providers-form.tsx': {
+    'native-font-size': { 'text-sm': 5, 'text-xs': 2 },
+  },
+  'apps/web/src/features/admin/settings-operations-form.tsx': {
+    'native-font-size': { 'text-lg': 1, 'text-sm': 6 },
+  },
+  'apps/web/src/features/admin/ui.tsx': {
+    'native-font-size': { 'text-sm': 3, 'text-2xl': 1, 'text-lg': 1 },
+  },
+  'apps/web/src/features/ai/admin-model-fallbacks.tsx': {
+    'native-font-size': { 'text-sm': 8 },
+  },
+  'apps/web/src/features/ai/conversation-list.tsx': {
+    'native-font-size': { 'text-2xl': 1, 'text-xs': 1 },
+  },
+  'apps/web/src/features/ai/model-picker.tsx': {
+    'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/features/ai/subject-chat.tsx': {
+    'native-font-size': { 'text-2xl': 1 },
+  },
+  'apps/web/src/features/app-shell/topbar-layout.tsx': {
+    'native-font-size': { 'text-2xl': 1 },
+  },
   'apps/web/src/features/auth/auth-layout.tsx': {
     'arbitrary-class': { 'focus-visible:ring-[3px]': 1 },
+    'native-font-size': { 'text-lg': 1, 'text-2xl': 1, 'text-sm': 1, 'text-xs': 1 },
   },
-  'apps/web/src/features/auth/turnstile.tsx': { 'arbitrary-class': { 'min-h-[65px]': 1 } },
+  'apps/web/src/features/auth/turnstile.tsx': {
+    'arbitrary-class': { 'min-h-[65px]': 1 },
+    'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/features/deletion/deletion-section.tsx': {
+    'native-font-size': { 'text-xl': 1 },
+  },
+  'apps/web/src/features/growth/forms.tsx': {
+    'native-font-size': { 'text-xl': 1 },
+  },
+  'apps/web/src/features/i18n/language-controls.tsx': {
+    'native-font-size': { 'text-sm': 4 },
+  },
+  'apps/web/src/features/marketing/blog/blog-hub.tsx': {
+    'native-font-size': { 'text-4xl': 1 },
+  },
+  'apps/web/src/features/marketing/blog/post-list.tsx': {
+    'native-font-size': { 'text-xs': 1 },
+  },
   'apps/web/src/features/marketing/docs-layout.tsx': {
     'arbitrary-class': { 'md:grid-cols-[14rem_1fr]': 1 },
+    'native-font-size': { 'text-sm': 4, 'text-3xl': 1, 'text-lg': 1, 'text-xs': 1 },
+  },
+  'apps/web/src/features/marketing/not-found.tsx': {
+    'native-font-size': { 'text-4xl': 1 },
+  },
+  'apps/web/src/features/marketing/pricing-page.tsx': {
+    'native-font-size': { 'text-4xl': 1, 'text-lg': 1 },
+  },
+  'apps/web/src/features/marketing/rich-content.tsx': {
+    'native-font-size': {
+      'text-base': 1,
+      '[&_h2]:text-xl': 1,
+      '[&_h3]:text-lg': 1,
+      '[&_code]:text-sm': 1,
+    },
+  },
+  'apps/web/src/features/marketing/sections/cta.tsx': {
+    'native-font-size': { 'text-3xl': 1 },
+  },
+  'apps/web/src/features/marketing/sections/hero.tsx': {
+    'native-font-size': { 'text-xs': 1, 'text-4xl': 1, 'sm:text-5xl': 1, 'text-lg': 1 },
+  },
+  'apps/web/src/features/marketing/sections/pricing.tsx': {
+    'native-font-size': { 'text-sm': 4, 'text-3xl': 1 },
+  },
+  'apps/web/src/features/marketing/sections/product-matrix.tsx': {
+    'native-font-size': { 'text-3xl': 1 },
+  },
+  'apps/web/src/features/marketing/sections/section.tsx': {
+    'native-font-size': { 'text-3xl': 1 },
+  },
+  'apps/web/src/features/marketing/sections/steps.tsx': {
+    'native-font-size': { 'text-3xl': 1 },
+  },
+  'apps/web/src/features/marketing/sections/testimonials.tsx': {
+    'native-font-size': { 'text-sm': 2 },
+  },
+  'apps/web/src/features/marketing/site-footer.tsx': {
+    'native-font-size': { 'text-sm': 3, 'text-xs': 1 },
+  },
+  'apps/web/src/features/marketing/site-header.tsx': {
+    'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/features/settings/account-sections.tsx': {
+    'native-font-size': { 'text-lg': 1 },
+  },
+  'apps/web/src/features/share-cards/share-page.tsx': {
+    'native-font-size': { 'text-xl': 2, 'text-base': 1 },
+  },
+  'apps/web/src/routes/(auth)/login.tsx': {
+    'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/routes/(auth)/verify-email.tsx': {
+    'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/routes/account/index.tsx': {
+    'native-font-size': { 'text-3xl': 1 },
+  },
+  'apps/web/src/routes/admin/audit.tsx': {
+    'native-font-size': { 'text-xs': 1 },
+  },
+  'apps/web/src/routes/admin/billing/index.tsx': {
+    'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/routes/admin/billing/plans.tsx': {
+    'native-font-size': { 'text-lg': 1, 'text-sm': 5 },
+  },
+  'apps/web/src/routes/admin/billing/refunds.tsx': {
+    'native-font-size': { 'text-sm': 5 },
+  },
+  'apps/web/src/routes/admin/billing/webhooks.tsx': {
+    'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/routes/admin/credits.tsx': {
+    'native-font-size': { 'text-sm': 3 },
+  },
+  'apps/web/src/routes/admin/feedback.tsx': {
+    'native-font-size': { 'text-sm': 6, 'text-xs': 2 },
+  },
+  'apps/web/src/routes/admin/index.tsx': {
+    'native-font-size': { 'text-sm': 4, 'text-2xl': 1, 'text-base': 1 },
+  },
+  'apps/web/src/routes/admin/metrics.tsx': {
+    'native-font-size': { 'text-sm': 5, 'text-2xl': 1, 'text-lg': 2 },
+  },
+  'apps/web/src/routes/admin/models.tsx': {
+    'native-font-size': { 'text-sm': 26, 'text-lg': 1 },
+  },
+  'apps/web/src/routes/admin/route.tsx': {
+    'native-font-size': { 'text-lg': 1, 'text-xs': 2, 'text-sm': 3 },
+  },
+  'apps/web/src/routes/admin/settings.tsx': {
+    'native-font-size': { 'text-sm': 6 },
+  },
+  'apps/web/src/routes/admin/users/$id.tsx': {
+    'native-font-size': { 'text-sm': 6, 'text-lg': 1 },
+  },
+  'apps/web/src/routes/admin/waitlist.tsx': {
+    'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/routes/admin/workspaces/$id.tsx': {
+    'native-font-size': { 'text-sm': 8 },
+  },
+  'apps/web/src/routes/app/$slug/api-keys.tsx': {
+    'native-font-size': { 'text-xl': 1 },
+  },
+  'apps/web/src/routes/app/$slug/billing-return.tsx': {
+    'native-font-size': { 'text-2xl': 1 },
+  },
+  'apps/web/src/routes/app/$slug/chat/$conversationId.tsx': {
+    'native-font-size': { 'text-2xl': 1 },
+  },
+  'apps/web/src/routes/app/$slug/usage.tsx': {
+    'native-font-size': { 'text-2xl': 1 },
+  },
+  'apps/web/src/routes/blog/$slug.tsx': {
+    'native-font-size': { 'text-sm': 1, 'text-4xl': 1, 'text-lg': 1 },
+  },
+  'apps/web/src/routes/guides/$slug.tsx': {
+    'native-font-size': { 'text-4xl': 1, 'text-lg': 1, 'text-2xl': 1 },
+  },
+  'apps/web/src/routes/guides/index.tsx': {
+    'native-font-size': { 'text-4xl': 1 },
+  },
+  'apps/web/src/routes/legal/$slug.tsx': {
+    'native-font-size': { 'text-4xl': 1, 'text-sm': 1 },
+  },
+  'plugins/agents/src/web/list-page.tsx': {
+    'native-font-size': { 'text-xl': 1 },
+  },
+  'plugins/media/src/web/ai-media/page.tsx': {
+    'native-font-size': { 'text-2xl': 1, 'text-sm': 1 },
+  },
+  'plugins/media/src/web/ai-media/parameter-form.tsx': {
+    'native-font-size': { 'text-sm': 1 },
   },
   'plugins/media/src/web/ai-media/tasks-page.tsx': {
     'arbitrary-class': { 'grid-cols-[auto_1fr]': 1, 'max-h-[32rem]': 2 },
+    'native-font-size': { 'text-2xl': 2, 'text-lg': 1 },
   },
   'plugins/studio/src/web/admin-studio-skeleton.tsx': {
     'arbitrary-class': { 'grid-cols-[auto_1fr]': 1 },
   },
+  'plugins/studio/src/web/gallery/gallery-page.tsx': {
+    'native-font-size': { 'text-2xl': 1, 'sm:text-3xl': 1 },
+  },
+  'plugins/studio/src/web/gallery/work-page.tsx': {
+    'native-font-size': { 'text-xl': 2, 'md:text-2xl': 2 },
+  },
 }
+
+// 设计规范 §3.2 的九个字号角色（add-ui-scale-rules 设计稿 D1）
+const TYPE_ROLES = [
+  'hero',
+  'display',
+  'heading-lg',
+  'heading',
+  'title',
+  'subtitle',
+  'body',
+  'caption',
+  'micro',
+]
 
 function baselineBeyondLimits(files, limits = PENDING_BASELINE_LIMITS) {
   const beyond = []
@@ -154,6 +358,86 @@ test('arbitrary class values fail in plain, conditional, cn and template classNa
   )
   assert.equal(findings.filter(({ rule }) => rule === 'arbitrary-class').length, 7)
   assert.equal(findings.filter(({ rule }) => rule === 'color-literal').length, 1)
+})
+
+test('native font sizes fail with prefixes, line-height suffixes, templates and cn() arguments', () => {
+  const findings = findingsOf(
+    [
+      'const a = <p className="text-sm md:text-2xl hover:text-lg max-sm:text-xs @chat-message:text-base" />',
+      'const b = <p className="text-sm/6 text-2xl/tight !text-xs text-lg! [&_h3]:text-xl text-9xl" />',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: 保留待解析源码中的模板插值。
+      'const c = <p className={`${tone} text-xs ${active ? "sm:text-3xl" : "text-body"}`} />',
+      'const d = <p className={cn("text-xs", active && "lg:text-5xl", { "text-base": wide })} />',
+      'const style = cva("text-sm", { variants: { size: { lg: "text-4xl" } } })',
+    ].join('\n'),
+  )
+  assert.ok(findings.every(({ rule }) => rule === 'native-font-size'))
+  assert.deepEqual(
+    findings.map(({ value, line }) => [line, value]),
+    [
+      [1, 'text-sm'],
+      [1, 'md:text-2xl'],
+      [1, 'hover:text-lg'],
+      [1, 'max-sm:text-xs'],
+      [1, '@chat-message:text-base'],
+      [2, 'text-sm/6'],
+      [2, 'text-2xl/tight'],
+      [2, '!text-xs'],
+      [2, 'text-lg!'],
+      [2, '[&_h3]:text-xl'],
+      [2, 'text-9xl'],
+      [3, 'text-xs'],
+      [3, 'sm:text-3xl'],
+      [4, 'text-xs'],
+      [4, 'lg:text-5xl'],
+      [4, 'text-base'],
+      [5, 'text-sm'],
+      [5, 'text-4xl'],
+    ],
+  )
+})
+
+test('font size roles and other text utilities pass the native font size rule', () => {
+  assert.deepEqual(
+    findingsOf(
+      [
+        'const a = <p className="text-hero text-display text-heading-lg text-heading text-title" />',
+        'const b = <p className="text-subtitle text-body text-caption text-micro md:text-heading" />',
+        'const c = <p className="text-muted-foreground text-left text-balance text-smart text-xs-foo" />',
+        '// <p className="text-sm" />',
+      ].join('\n'),
+    ),
+    [],
+  )
+})
+
+test('native font size violations list the font roles from globals.css and the mapping table', (t) => {
+  const { root, check } = workspace(t, {
+    'apps/web/src/page.tsx': '<p className="md:text-sm" />',
+    'packages/ui/src/styles/globals.css':
+      '@theme inline {\n  --text-body: var(--fs-body);\n  --text-body--line-height: var(--lh-body);\n  --text-heading-lg: var(--fs-heading-lg);\n}\n',
+  })
+  assert.deepEqual(
+    check().violations.map(({ file, rule, value }) => [file, rule, value]),
+    [['apps/web/src/page.tsx', 'native-font-size', 'md:text-sm']],
+  )
+  assert.deepEqual(fontRoleClasses(root), ['text-body', 'text-heading-lg'])
+  assert.equal(
+    ruleMessage('native-font-size', root),
+    '请使用字号角色 text-body / text-heading-lg；原生字号 → 角色对照表见 docs/design-system.md §3.2',
+  )
+  assert.equal(ruleMessage('native-select', root, '@saas/ui'), '请使用@saas/ui的 Select')
+})
+
+test('the native font size message lists every role of this checkout', {
+  // biome-ignore lint/suspicious/noUndeclaredEnvVars: 仅控制独立测试子进程，不参与 Turbo 任务缓存。
+  skip: process.env.CHECK_UI_GENERATOR_REGRESSION_CHILD
+    ? '子进程只复制了部分脚本，没有 globals.css'
+    : false,
+}, () => {
+  const roles = fontRoleClasses()
+  for (const role of TYPE_ROLES) assert.ok(roles.includes(`text-${role}`), role)
+  assert.match(ruleMessage('native-font-size'), /^请使用字号角色 .*text-hero.*§3\.2$/)
 })
 
 test('native selects and browser dialogs fail and report positions', () => {
@@ -627,7 +911,7 @@ test('baseline limits reject swapped entries and moved counts even when totals a
   const media = 'plugins/media/src/web/ai-media/tasks-page.tsx'
   // 修掉 turnstile 的一处，同时在 docs-layout 新增一处，总数仍相同
   const swapped = structuredClone(limits)
-  delete swapped[turnstile]
+  delete swapped[turnstile]['arbitrary-class']
   swapped[docs]['arbitrary-class']['p-[13px]'] = 1
   assert.deepEqual(totalsOf(swapped), totalsOf(limits))
   assert.deepEqual(baselineBeyondLimits(swapped), [`${docs} [arbitrary-class] p-[13px]: 1 > 0`])
@@ -640,7 +924,7 @@ test('baseline limits reject swapped entries and moved counts even when totals a
   ])
   // 收紧（删条目、减数量）不需要改快照
   const tightened = structuredClone(limits)
-  delete tightened[turnstile]
+  delete tightened[turnstile]['arbitrary-class']
   tightened[media]['arbitrary-class']['max-h-[32rem]'] = 1
   assert.deepEqual(baselineBeyondLimits(tightened), [])
 })
@@ -912,9 +1196,9 @@ test('UI checks still run in projects without an available generator', {
       },
     )
     assert.equal(result.status, 0, result.stdout + result.stderr)
-    assert.match(result.stdout, /# pass 26\b/)
+    assert.match(result.stdout, /# pass 31\b/)
     assert.match(result.stdout, /# fail 0\b/)
-    assert.match(result.stdout, /# skipped 3\b/)
+    assert.match(result.stdout, /# skipped 4\b/)
     assert.ok(
       result.stdout.includes(
         `generated projects can export and use project components under UI and dependency checks # SKIP ${reason}`,
@@ -929,4 +1213,48 @@ test('UI checks still run in projects without an available generator', {
     'throw new Error("衍生项目不应导入生成器")',
   )
   assertGeneratorSkipped('当前仓库存在 .template-base.json，衍生项目跳过生成器集成用例')
+})
+
+test('versions compare by semver, including prerelease identifiers', () => {
+  const ordered = [
+    '0.11.4',
+    '0.12.0-alpha',
+    '0.12.0-alpha.1',
+    '0.12.0-alpha.beta',
+    '0.12.0-beta.2',
+    '0.12.0-beta.11',
+    '0.12.0-rc.1',
+    '0.12.0-rc.2',
+    '0.12.0',
+    '0.12.1',
+  ]
+  for (let index = 0; index < ordered.length - 1; index++) {
+    assert.equal(versionBefore(ordered[index], ordered[index + 1]), true, ordered[index])
+    assert.equal(versionBefore(ordered[index + 1], ordered[index]), false, ordered[index + 1])
+    assert.equal(versionBefore(ordered[index], ordered[index]), false)
+  }
+  assert.equal(versionBefore('0.12.0+build.1', '0.12.0'), false)
+  assert.equal(versionBefore('0.12', '0.12.0'), null)
+  assert.equal(versionBefore(undefined, '0.12.0'), null)
+})
+
+test('write-pending accepts native-font-size only while syncing from before its introducing version', (t) => {
+  const file = 'apps/web/src/page.tsx'
+  const { root, check, write } = workspace(t, { [file]: '<p className="text-sm sm:text-lg" />' })
+  write('.template-base.json', { version: '0.12.0-rc.1' })
+  assert.equal(
+    writePending(['native-font-size'], root, { since: { 'native-font-size': '0.12.0-rc.2' } }),
+    2,
+  )
+  write('.template-base.json', { version: '0.12.0-rc.2' })
+  assert.throws(
+    () =>
+      writePending(['native-font-size'], root, { since: { 'native-font-size': '0.12.0-rc.2' } }),
+    /不是本次同步新引入的规则/,
+  )
+  // 默认使用 check-ui.mjs 的 RULE_SINCE：同步前的基准可以登记
+  write('.template-base.json', { version: '0.11.4' })
+  write(file, '<p className="text-sm sm:text-lg text-xs" />')
+  assert.equal(writePending(['native-font-size'], root), 1)
+  assert.deepEqual(check().violations, [])
 })
