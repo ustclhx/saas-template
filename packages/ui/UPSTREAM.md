@@ -23,6 +23,9 @@
    `test/motion-imports.test.ts` 拦截完整 `motion` 导入，`test/motion-features.test.tsx` 不包 UiRoot 实际渲染各组件、断言动画在推进（`m.*` 不在 LazyMotion 之下时静止在 initial 且不报错，静态检查发现不了，如 SelectItem 的勾）。需要 layout / 拖拽动画的组件改用 domMax 前先评估包体积。
 9. 焦点环统一为 2px 描边加 2px 间隙（`outline-2 outline-offset-2 outline-(--focus-ring)`），上游多为 1px ring。
 10. 组件内不写英文默认文案：可读名称、占位文字等由应用按语言传入（见下文「必须传入的多语言文案」）。
+11. 组件改用新的颜色 token（或改变文字与底色的搭配）时，同步修改 `tools/contrast.mjs` 中 `checks` 的组合。
+    预设测试（`test/presets.test.ts`）与衍生项目的品牌层检查（`scripts/check-brand-contrast.mjs`，经 `pnpm check:ui`）共用这份组合，
+    漏改会让两者一起漂移（如 Badge 灰色改用 `--neutral-fill` 后仍按 `--accent` 计算）。
 
 ## 文件清单
 
