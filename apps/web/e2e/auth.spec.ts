@@ -1,13 +1,15 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, type Response, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
-import { siteverifyFixtureResults } from './fixtures.ts'
-import { DUMMY_TURNSTILE_TOKEN, stubTurnstile } from './turnstile.ts'
+import { message, simulateClientIp, siteverifyFixtureResults } from './fixtures.ts'
+import { DUMMY_TURNSTILE_TOKEN, SITEVERIFY_BRANCH_TOKENS, stubTurnstile } from './turnstile.ts'
 
 /**
  * tasks.md 7.2 的 e2e：
  * - 登录页只显示模板配置中启用的登录方式（默认配置关闭魔法链接）；
  * - 注册 → 进入 /app；退出后用邮箱密码登录 → 进入 /app（个人空间）；
- * - 认证请求带 Turnstile 令牌，接口错误按错误码提示。
+ * - 认证请求带 Turnstile 令牌，接口错误按错误码提示；
+ * - update-turnstile-unavailable 4.2：校验服务不可用时注册返回 503 并提示稍后重试，令牌被拒仍为 403，
+ *   换新令牌后注册成功。
  */
 
 const { auth } = templateConfig
@@ -127,6 +129,106 @@ test('Worker 内拦截 siteverify：测试假令牌注册 200，其他令牌 403
   } finally {
     await request.dispose()
   }
+})
+
+/** 注册页：填好表单，返回提交按钮与表单内提示，以及「点一次提交并等到注册接口响应」 */
+async function openRegisterForm(page: Page) {
+  await page.goto('/register')
+  const form = page.getByRole('form', { name: 'Create an account' })
+  await form.getByLabel('Name').fill('E2E User')
+  await form.getByLabel('Email').fill(uniqueEmail())
+  await form.getByLabel('Password').fill(PASSWORD)
+  const submit = form.getByRole('button', { name: message('auth_create_account') })
+  const submitOnce = async (timeout = 15_000) => {
+    const responded = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/auth/sign-up/email',
+      { timeout },
+    )
+    // 拿到新令牌前按钮禁用，click 会等它可用：每次提交都用重新获取的令牌
+    await submit.click()
+    return responded
+  }
+  return { form, submit, alert: form.getByRole('alert'), submitOnce }
+}
+
+async function expectSignUpError(response: Response, token: string, status: number, code: string) {
+  expect(response.request().headers()['x-turnstile-token']).toBe(token)
+  expect(response.status()).toBe(status)
+  expect(await response.json()).toMatchObject({ code })
+}
+
+test('注册时校验服务不可用：503 提示稍后重试，令牌被拒 403，换新令牌后注册成功', async ({
+  page,
+}) => {
+  test.skip(!auth.emailPassword || !auth.turnstile, '需要邮箱密码注册与 Turnstile')
+  test.skip(auth.requireEmailVerification, '强制验证邮箱时注册不直接返回会话')
+  test.skip(process.env.E2E_REAL_TURNSTILE === '1', '连真实 siteverify 时不拦截')
+  const { network, http500, reject } = SITEVERIFY_BRANCH_TOKENS
+  // 前三次回调依次发出故障令牌，之后每次 reset 恢复为假令牌
+  await stubTurnstile(page, { tokens: [network, http500, reject] })
+  // 本用例发 4 次注册请求：单独的客户端 IP，不占用其他用例的 RL_AUTH 额度
+  await simulateClientIp(page)
+  const before = siteverifyFixtureResults().length
+  const { submit, alert, submitOnce } = await openRegisterForm(page)
+  const unavailable = message('auth_error_turnstile_unavailable')
+
+  for (const [token, status, code, text] of [
+    [network, 503, 'TURNSTILE_UNAVAILABLE', unavailable],
+    [http500, 503, 'TURNSTILE_UNAVAILABLE', unavailable],
+    [reject, 403, 'TURNSTILE_FAILED', message('auth_error_turnstile_failed')],
+  ] as const) {
+    await expectSignUpError(await submitOnce(), token, status, code)
+    await expect(alert).toHaveText(text)
+    // 请求结束后按钮恢复（不再是 pending 文案），拿到新令牌后可再次提交
+    await expect(submit).toBeEnabled()
+    await expect(page).toHaveURL(/\/register$/)
+  }
+
+  // 同一邮箱再次提交成功：前三次都没有创建用户（否则这里会是邮箱已存在）
+  const accepted = await submitOnce()
+  expect(accepted.request().headers()['x-turnstile-token']).toBe(DUMMY_TURNSTILE_TOKEN)
+  expect(accepted.status()).toBe(200)
+  await expect(page).toHaveURL(APP_URL)
+  await expect
+    .poll(() => siteverifyFixtureResults().slice(before))
+    .toEqual(['network', 'http500', 'reject', true])
+})
+
+test('注册时校验服务挂起：8 s 超时后 9 s 内返回 503，按钮恢复，换新令牌后注册成功', async ({
+  page,
+}) => {
+  test.skip(!auth.emailPassword || !auth.turnstile, '需要邮箱密码注册与 Turnstile')
+  test.skip(auth.requireEmailVerification, '强制验证邮箱时注册不直接返回会话')
+  test.skip(process.env.E2E_REAL_TURNSTILE === '1', '连真实 siteverify 时不拦截')
+  const { hang } = SITEVERIFY_BRANCH_TOKENS
+  await stubTurnstile(page, { tokens: [hang] })
+  await simulateClientIp(page)
+  const before = siteverifyFixtureResults().length
+  const { form, submit, alert, submitOnce } = await openRegisterForm(page)
+  const pending = form.getByRole('button', { name: message('auth_creating_account') })
+
+  const started = Date.now()
+  const hung = submitOnce(9_000)
+  // 等待期间按钮停在 pending
+  await expect(pending).toBeVisible()
+  const response = await hung
+  const elapsed = Date.now() - started
+  await expectSignUpError(response, hang, 503, 'TURNSTILE_UNAVAILABLE')
+  // 走的是服务端真实的 8 s 超时（TURNSTILE_SITEVERIFY_TIMEOUT_MS），不是别的失败
+  expect(elapsed).toBeGreaterThanOrEqual(7_500)
+  expect(elapsed).toBeLessThan(9_000)
+  await expect(alert).toHaveText(message('auth_error_turnstile_unavailable'))
+  await expect(pending).toHaveCount(0)
+  await expect(submit).toBeEnabled()
+
+  // 超时时旧令牌可能已被核销；重试用的是新令牌，注册成功
+  const accepted = await submitOnce()
+  expect(accepted.request().headers()['x-turnstile-token']).toBe(DUMMY_TURNSTILE_TOKEN)
+  expect(accepted.status()).toBe(200)
+  await expect(page).toHaveURL(APP_URL)
+  await expect.poll(() => siteverifyFixtureResults().slice(before)).toEqual(['hang', true])
 })
 
 test('注册表单：只显示已失焦字段的错误，修正后一次点击即可提交', async ({ page }) => {
