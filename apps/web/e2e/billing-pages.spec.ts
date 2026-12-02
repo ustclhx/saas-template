@@ -230,3 +230,88 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
     await sql.end()
   }
 })
+
+test('用量页枚举值、日期与空间标签页标题跟随账号语言', async ({ page }) => {
+  // 断言模板自带的 en / zh 文案；衍生项目语言不同时跳过
+  const locales: readonly string[] = templateConfig.i18n.locales
+  test.skip(
+    !templateConfig.i18n.enabled || !locales.includes('zh'),
+    '需要启用多语言且包含 zh：用例断言的是模板自带的中英文文案',
+  )
+  const sql = fixtureDb()
+  try {
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    await register(page, `usage-i18n-${randomUUID()}@example.com`)
+    const slug = new URL(page.url()).pathname.split('/')[2] ?? ''
+    const [workspace] = await sql`select id from organization where slug=${slug}`
+    if (!workspace) throw new Error('Missing registered workspace')
+    const [account] = await sql`select user_id from member where organization_id=${workspace.id}`
+    if (!account) throw new Error('Missing workspace owner')
+    const url = readLocalEnv('DATABASE_URL')
+    if (!url) throw new Error('Missing isolated worktree database')
+    const db = createDb({ connectionString: url })
+    try {
+      await grant(db, {
+        workspaceId: String(workspace.id),
+        source: 'admin',
+        sourceRef: `usage-i18n:${randomUUID()}`,
+        amount: 100,
+        expiresAt: new Date(Date.UTC(2030, 0, 1)),
+      })
+      const reservation = await hold(db, {
+        workspaceId: String(workspace.id),
+        userId: String(account.user_id),
+        amount: 2,
+        refType: 'ai_message',
+        refId: randomUUID(),
+      })
+      await capture(db, {
+        workspaceId: String(workspace.id),
+        holdId: reservation.id,
+        actualAmount: 2,
+      })
+    } finally {
+      await db.$client.end()
+    }
+    const cases = [
+      {
+        locale: 'en',
+        title: / · Workspace$/,
+        batch: ['Admin grant', 'Active', 'Jan 1, 2030'],
+        ledger: ['Grant', 'Usage'],
+        // 日期按语言、固定 UTC，到分钟
+        date: /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M$/,
+      },
+      {
+        locale: 'zh',
+        title: / · 空间$/,
+        batch: ['管理员发放', '生效中', '2030年1月1日'],
+        ledger: ['发放', '消耗'],
+        date: /^\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/,
+      },
+    ]
+    for (const { locale, title, batch, ledger, date } of cases) {
+      await test.step(locale, async () => {
+        // 应用区按账号语言渲染（每次请求读会话中的 user.locale）
+        await sql`update "user" set locale=${locale} where id=${account.user_id}`
+        await page.goto(`/app/${slug}/usage`)
+        await expect(page.locator('html')).toHaveAttribute('lang', locale)
+        await expect(page).toHaveTitle(title)
+        const [batches, ledgerTable] = [
+          page.getByRole('table').nth(0),
+          page.getByRole('table').nth(1),
+        ]
+        for (const text of batch)
+          await expect(batches.getByRole('cell', { name: text, exact: true })).toBeVisible()
+        for (const text of ledger)
+          await expect(ledgerTable.getByRole('cell', { name: text, exact: true })).toBeVisible()
+        const dates = await ledgerTable.locator('tbody tr td:first-child').allTextContents()
+        expect(dates.length).toBeGreaterThan(0)
+        for (const text of dates) expect(text).toMatch(date)
+      })
+    }
+  } finally {
+    await sql.end()
+  }
+})

@@ -17,7 +17,7 @@ export const Route = createFileRoute('/app/$slug')({
   loader: ({ context }) => context.workspacePage,
   staleTime: 0,
   head: ({ loaderData }) => ({
-    meta: loaderData ? [{ title: `${loaderData.workspace.name} · Workspace` }] : [],
+    meta: loaderData ? [{ title: m.app_document_title({ name: loaderData.workspace.name }) }] : [],
   }),
   component: WorkspaceLayout,
   notFoundComponent: () => (
