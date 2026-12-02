@@ -50,5 +50,5 @@
   - 自托管的出口要求和日志检索方式。
 
   同时更新升级索引。〔本地〕`template-release.mjs check` 通过。（草稿，发版时定稿：已写 `docs/upgrades/update-turnstile-unavailable-draft.md` 与索引「待发布」行，版本号定后改名并跑 check）
-- [ ] 5.2 全量检查。〔本地〕`pnpm check`、`pnpm typecheck`、`pnpm check:deps`、`pnpm test` 通过。
+- [x] 5.2 全量检查。〔本地〕`pnpm check`、`pnpm typecheck`、`pnpm check:deps`、`pnpm test` 通过。（完成：2026-12-03 本地 Node 22，`pnpm test` 经 heavy.sh 31/31 任务通过）
 - [ ] 5.3 合并后在 staging 用真实令牌完成一次注册冒烟，确认通过分支没有回退，且日志里没有出现 `turnstile.siteverify.*` 事件。〔staging〕结果写入私有证据库。
