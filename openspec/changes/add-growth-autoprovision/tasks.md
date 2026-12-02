@@ -25,7 +25,8 @@
 
 - [x] 2.1 只读实测：在 `plausible-ecs` 上运行 design 决策 5 的只读表达式，查询模板 staging site `saas-template-staging` 的目标和属性。确认 `rpc` 的标准输出能回到本机，以及容器服务名、`/app/bin/plausible` 的路径。结论写回 design 决策 5 的「未核实」一段。不执行任何写入。〔本地；用已有的 SSH 访问〕（2026-12-02 完成：协调者只读实测，结论写回决策 5「已核实」一段；`IO.puts` 输出能回到本机，异常时退出码 1）
 - [x] 2.2 实现 `plausible` 步骤：两套固定表达式模板（只读、写入），参数用 base64 JSON 传递，解析结果，失败时输出手工清单。SSH 调用通过可注入的执行器完成。验证：Node test 用假执行器覆盖 site 不存在、只缺部分目标、全部就绪、SSH 失败、rpc 返回错误、环境没有配置 site 时报「不适用」，并断言生成的远端命令中只有 base64 字符集的参数。〔本地〕（2026-12-02 完成：`scripts/growth/steps/plausible.mjs` 与同名测试；`targets.analytics` 增加 `tool`，`features.analytics` 不是 `plausible` 时不适用；属主邮箱只在需要建站时读取；两套表达式另经 Elixir 1.18 假模块实跑、线上 Elixir 1.19 只解析不执行、函数导出核对；staging 只读冒烟为「已就绪」；评审后在本机临时 Plausible CE v3.2.1 上以原样表达式演练执行模式，见决策 5「本地实例演练」）
-- [ ] 2.3 在真实 staging 实例（`plausible-ecs`）上，用一个临时测试域名的 site（不用 `saas-template-staging`）以执行模式运行一次，覆盖新建 site、补目标、补属性三条路径；再运行一次确认无变化（`ok`）；核对实例后台显示 8 个目标、5 个属性；最后在后台手工删掉这个临时 site。证据写入 `EVIDENCE_DIR`。**任何对生产 site 的 `--apply`（含任务 7.3）之前必须先完成 2.3。** 由协调者安排执行。〔凭据 0.2；staging〕
+- [x] 2.3 在真实 staging 实例（`plausible-ecs`）上，用一个临时测试域名的 site（不用 `saas-template-staging`）以执行模式运行一次，覆盖新建 site、补目标、补属性三条路径；再运行一次确认无变化（`ok`）；核对实例后台显示 8 个目标、5 个属性；最后在后台手工删掉这个临时 site。证据写入 `EVIDENCE_DIR`。**任何对生产 site 的 `--apply`（含任务 7.3）之前必须先完成 2.3。** 由协调者安排执行。〔凭据 0.2；staging〕
+  完成记录（2026-12-03，main `fbd2341a`）：临时 site `growth-drill-20261203.invalid`（只在本地 worktree 临时改 staging 的 `PLAUSIBLE_DOMAIN`，未提交、演练后还原）。执行前后各出计划，只有临时 site 待执行；一次 `--apply` 新建 site 并补齐 8 个目标、5 个属性，再次运行为已就绪；用 rpc 只读核对临时 site 为 8 / 5，另外三个 site（arcanumber.com 15 / 5、ganjiday.com 15 / 5、saas-template-staging 12 / 5）与演练前相同。临时 site 经协调者确认后用 rpc `Plausible.Site.Removal.run` 删除（按域名完全相等取一条并核对 id，代替后台手工删除），删除后 site 清单与演练前一致。证据：`saas-template-evidence/add-growth-autoprovision/2.3-plausible-drill/`。
 - [x] 2.4 在 analytics 仓库 `deploy/README.md` 的「新站接入」与「升级」两节中，改为指向本命令，并要求升级实例前先用计划模式做冒烟（跨仓库改动，单独开 PR）。〔本地〕（2026-12-02 完成：analytics 仓库 PR ustclhx/analytics#2，base 为 `ops/selfhost-deploy`；升级一节另加升级后再冒烟一次）
 
 ## 3. pvuv（W3，依赖 1.1）
@@ -51,9 +52,12 @@
 
 ## 6. 集成与模板自身验收（协调者，依赖 2–5）
 
-- [ ] 6.1 在合并后的 main 上运行 `pnpm check`、`pnpm typecheck`、`pnpm test`、`pnpm test:create-project`、`openspec validate add-growth-autoprovision --strict`，全部通过。〔本地〕
-- [ ] 6.2 对模板 staging 运行 `growth:provision --env staging`（先计划，后执行）：签发 `growth-admin-mcp-saas-template-staging`，用该令牌在 Claude Code 中连接 MCP 并调用 `settings.list`；再次运行确认无动作；用 `--rotate` 演练一次轮换，确认后台列表显示旧令牌已吊销。证据写入 `EVIDENCE_DIR`。〔凭据 0.1、0.2；staging〕
-- [ ] 6.3 对一个真实的生产域名（主人指定，可以是 xuanxue 的一个域名，或者新站）完成 GSC、Bing、pvuv 三步，确认 GSC 资源的所有者是主人账号，Bing 显示已验证，两边都已提交站点地图；如果对新域名走了 Bing 的 DNS 验证，记录 CNAME 格式是否有效，并写回 design 决策 8；提交执行模式更新的 `docs/growth-sources.md`。〔凭据 0.3、0.4、0.5；生产〕
+- [x] 6.1 在合并后的 main 上运行 `pnpm check`、`pnpm typecheck`、`pnpm test`、`pnpm test:create-project`、`openspec validate add-growth-autoprovision --strict`，全部通过。〔本地〕
+  完成记录（2026-12-03，main `fbd2341a`，Node 22.23.3）：五项全部通过（`pnpm test` 31/31 个任务，经 heavy.sh）。
+- [x] 6.2 对模板 staging 运行 `growth:provision --env staging`（先计划，后执行）：签发 `growth-admin-mcp-saas-template-staging`，用该令牌在 Claude Code 中连接 MCP 并调用 `settings.list`；再次运行确认无动作；用 `--rotate` 演练一次轮换，确认后台列表显示旧令牌已吊销。证据写入 `EVIDENCE_DIR`。〔凭据 0.1、0.2；staging〕
+  完成记录（2026-12-03，main `fbd2341a`）：`growth-db-saas-template-staging` 取自本机 staging 环境文件的 app 角色非 pooled 直连串。计划后 `--only admin-token --apply` 签发并写入钥匙串；用该令牌以 JSON-RPC 直接调用 staging 的 MCP 端点（未经 Claude Code 客户端），`tools/list` 与 `settings.list` 均返回 200（13 条）；再次运行为已就绪；`--rotate --apply` 签发新令牌并吊销旧令牌，只读查询 `admin_api_token`（与后台 `/admin/api-tokens` 同源）确认旧令牌 revoked、新令牌有效。plausible 在 staging 为已就绪，pvuv、gsc、bing、indexnow 只作用于 production。证据：`saas-template-evidence/add-growth-autoprovision/6.2-staging-admin-token/`。
+- [x] 6.3 对一个真实的生产域名（主人指定，可以是 xuanxue 的一个域名，或者新站）完成 GSC、Bing、pvuv 三步，确认 GSC 资源的所有者是主人账号，Bing 显示已验证，两边都已提交站点地图；如果对新域名走了 Bing 的 DNS 验证，记录 CNAME 格式是否有效，并写回 design 决策 8；提交执行模式更新的 `docs/growth-sources.md`。〔凭据 0.3、0.4、0.5；生产〕
+  完成记录（2026-12-03，main `fbd2341a`）：协调者指定 `arcanumber.com`（xuanxue-saas 的生产域名，GSC 资源原本就在主人账号下）。从模板仓库以 `--app-url https://arcanumber.com --only pvuv,gsc,bing` 出计划：GSC、Bing 均为已就绪（不新增 DNS 记录、不重复提交站点地图），pvuv 站点已存在（id 与 xuanxue-saas 代码一致），计划没有需要写入的内容，未运行 `--apply`；pvuv 的 `--write-config` 不对模板配置执行。核对方式改为接口字段核对（已有接口证据，不需要人工看界面）：GSC `permissionLevel = siteOwner`，sitemaps 列表中 `sitemap.xml` 已提交、无错误；Bing `IsVerified = true`，`GetFeeds` 中站点地图状态为 Success。验证到：已验证站点的识别、幂等、不重复写入。未验证到：GSC 的 DNS TXT 与 Bing 的 CNAME 两条验证写入路径（需要新站，见 design 决策 8 与 runbook「尚未在真实域名上实测的路径」）。模板 `docs/growth-sources.md` 只提交 staging 清单，arcanumber.com 与 ganjiday.com 的清单在 7.4 从 xuanxue-saas 仓库生成。证据：`saas-template-evidence/add-growth-autoprovision/6.3-arcanumber-plan/`。
 
 ## 7. xuanxue-saas 两站补齐（在 xuanxue 仓库中执行，依赖模板发版）
 

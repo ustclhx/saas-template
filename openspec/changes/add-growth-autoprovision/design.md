@@ -303,6 +303,7 @@ ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校�
 - TXT 记录**保留不删**。Google 会定期复查，删掉记录就会丢失验证。
 - 找不到 zone（DNS 不在 Cloudflare）时该域名 `blocked`，输出需要手工添加的 TXT 记录名与值（`getToken` 不改变任何状态，计划模式也会调用它取值）。
 - Cloudflare 凭据取自钥匙串 `cloudflare-api-token`（环境变量 `GROWTH_CLOUDFLARE_API_TOKEN`），见决策 11。
+- **6.3 的结论（2026-12-03）**：`sc-domain:arcanumber.com` 原本已在主人账号下（`permissionLevel = siteOwner`），命令判为已就绪，没有调用 `getToken` / `webResource.insert`，没有新增 TXT。上面第 1–5 步的 DNS TXT 验证写入路径**仍未在真实域名上实测**，留待第一个新站，做法见 runbook「尚未在真实域名上实测的路径」。
 
 ### 7. 步骤 `pvuv` 与模板的 pvuv 配置
 
@@ -486,7 +487,9 @@ nightly 的 `test:e2e`、CI 的 smoke 与部署流水线的 `--project staging` 
 
 - `VerifySite` 返回 false 时，这一步报 `failed`。CNAME 保留，它对其他服务无害。
 - 同时输出兜底做法：GSC 步骤已经让主人账号拥有这个域名，所以在 Bing 后台用「从 GSC 导入」即可得到已验证站点。可以用 ego lite 浏览器操作，这一步需要主人登录。导入后重新运行本命令，它会走第 1 步，只补交站点地图。
-- 首次对新域名真实执行（任务 6.3）时，确认 CNAME 格式是否正确，然后把结论写回本节。
+- 首次对新域名真实执行时，确认 CNAME 格式是否正确，然后把结论写回本节。
+
+**6.3 的结论（2026-12-03）**：6.3 用的是已验证站点 `arcanumber.com`（从 GSC 导入、`IsVerified: true`），命令只走第 1 步，判为已就绪，没有新增 CNAME，也没有重复提交站点地图。所以 Bing 的 CNAME 验证写入路径（第 2–4 步）**仍未在真实域名上实测**，CNAME 格式是否有效留待第一个新站。决策 6 中 GSC 的 DNS TXT 验证写入路径同样未实测。第一个新站运行时的做法见 runbook「尚未在真实域名上实测的路径」。
 
 ### 9. 步骤 `indexnow`
 
