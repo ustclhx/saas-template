@@ -297,10 +297,13 @@ describe('pvuv 步骤', () => {
 describe('--write-config', () => {
   const biome = join(REPO, 'node_modules/.bin/biome')
 
-  /** 写配置后对副本跑 check-wrangler-envs 与 Biome 格式检查（pnpm check 的相关部分）。 */
-  function assertChecksPass(root) {
+  /**
+   * 写配置后对副本跑 check-wrangler-envs 与 Biome 格式检查（pnpm check 的相关部分）。
+   * 检查器可能带项目自己的生产规则（衍生项目会加），夹具不必满足它们：只要求写入不引入新的问题。
+   */
+  function assertChecksPass(root, wranglerBefore) {
     const web = parseJsonc(readFileSync(join(root, WRANGLER), 'utf8'))
-    assert.deepEqual(checkEnvs('web', web), [])
+    assert.deepEqual(checkEnvs('web', web), checkEnvs('web', parseJsonc(wranglerBefore)))
     // 副本在仓库之外，Biome 需要从标准输入读取并按仓库配置格式化，结果必须与文件原文相同
     for (const file of [WRANGLER, TEMPLATE]) {
       const text = readFileSync(join(root, file), 'utf8')
@@ -332,7 +335,7 @@ describe('--write-config', () => {
       .filter((line, i) => line !== wranglerBefore.split('\n')[i])
     assert.deepEqual(changed, ['        "PVUV_SITES": "example.org=site_xxx1",'])
     assert.deepEqual(readTemplatePvuv(templateAfter), { site: '', sites: 'example.org=site_xxx1' })
-    assertChecksPass(root)
+    assertChecksPass(root, wranglerBefore)
     assertNoLeak(result, ctx.logs, wranglerAfter, templateAfter)
 
     // 再运行一次：配置一致，不再写
@@ -363,7 +366,7 @@ describe('--write-config', () => {
       sites: 'a.example=site_a,b.example=site_b',
     })
     assert.doesNotMatch(templateAfter, /pvuvSite:/)
-    assertChecksPass(root)
+    assertChecksPass(root, wrangler)
   })
 
   it('多站：保留已有的 PVUV_SITE 兜底，计划与执行输出都写明保留的值', async () => {
@@ -397,7 +400,7 @@ describe('--write-config', () => {
       site: 'site_fb',
       sites: 'a.example=site_a,b.example=site_b',
     })
-    assertChecksPass(root)
+    assertChecksPass(root, wrangler)
   })
 
   it('单站：在已有映射上合并，其他域名的项保留，本域名指错时改正；已有映射格式错误时阻塞不写', async () => {
@@ -418,7 +421,7 @@ describe('--write-config', () => {
       )
       const vars = parseJsonc(snapshot(root)[0]).env.production.vars
       assert.deepEqual([vars.PVUV_SITE, vars.PVUV_SITES], ['', expected])
-      assertChecksPass(root)
+      assertChecksPass(root, withSites(existing))
     }
 
     // wrangler 中格式错误的映射在读取目标时就报参数错误；template.config.ts 的格式错误由本步骤阻塞

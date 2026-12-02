@@ -3,8 +3,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkEnvs, parseJsonc } from '../../production/check-wrangler-envs.mjs'
-import { FIXTURE_WRANGLER } from './fixture-repo.mjs'
 
 const GROWTH = fileURLToPath(new URL('..', import.meta.url))
 
@@ -31,11 +29,7 @@ function testFiles(dir) {
   })
 }
 
-describe('夹具仓库', () => {
-  it('夹具 wrangler.jsonc 自身通过 check-wrangler-envs', () => {
-    assert.deepEqual(checkEnvs('web', parseJsonc(FIXTURE_WRANGLER)), [])
-  })
-
+describe('衍生项目可直接运行', () => {
   it('测试与夹具不含会被生成器改写的模板标识', () => {
     const files = testFiles(GROWTH)
     assert.ok(files.length > 10)

@@ -10,8 +10,8 @@ import { dirname, join } from 'node:path'
  */
 
 /**
- * 最小的 apps/web/wrangler.jsonc：只含目标推导、pvuv 写配置与 check-wrangler-envs 读取的部分，
- * 自身通过该检查（限流绑定是它的必需项）。
+ * 最小的 apps/web/wrangler.jsonc：只含目标推导、pvuv 写配置与 check-wrangler-envs 读取的部分。
+ * 在模板里自身通过该检查（限流绑定是它的必需项）；衍生项目可能给检查器加生产规则，测试只比较写入前后。
  */
 export const FIXTURE_WRANGLER = `{
   // 增长命令单测夹具，不是部署配置
