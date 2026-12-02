@@ -193,7 +193,7 @@ describe('账单页分区（add-ui-design-system 8.7）', () => {
 
   it('页面主标题：工作台顶部条可用时不重复，顶部布局下渲染 h1', () => {
     expect(renderToStaticMarkup(<BillingPageTitle />)).toContain(
-      `<h1 class="font-semibold text-display">${m.billing_page_title()}</h1>`,
+      `<h1 class="font-semibold text-heading-lg">${m.billing_page_title()}</h1>`,
     )
     const inShell = renderToStaticMarkup(
       <AppShellBarContext.Provider value={{ title: null, actions: null, progress: null }}>
