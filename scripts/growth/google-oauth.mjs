@@ -15,6 +15,8 @@ import { runCommand } from './lib/exec.mjs'
  * - 桌面应用、回环地址回调与 PKCE：https://developers.google.com/identity/protocols/oauth2/native-app
  * - 授权端点 https://accounts.google.com/o/oauth2/v2/auth、令牌端点 https://oauth2.googleapis.com/token、
  *   刷新令牌与 invalid_grant：同上页「Refreshing an access token」「Token expiration」
+ * - openid email 与 ID token 的 aud / iss / email 声明：https://developers.google.com/identity/openid-connect/openid-connect
+ *   （「Validating an ID token」：直接从令牌端点经 HTTPS 取得的 ID token 可以不校验签名，但要核对 aud、iss 与 exp）
  * - Testing 状态下刷新令牌 7 天过期：https://developers.google.com/identity/protocols/oauth2#expiration
  * - scope：https://developers.google.com/site-verification/v1/getting_started 、
  *   https://developers.google.com/webmaster-tools/v1/how-tos/authorizing
@@ -24,10 +26,20 @@ export const GOOGLE_CLIENT_ITEM = 'growth-google-oauth-client'
 export const GOOGLE_CLIENT_ENV = 'GROWTH_GOOGLE_OAUTH_CLIENT'
 export const GOOGLE_REFRESH_ITEM = 'growth-google-refresh-token'
 export const GOOGLE_REFRESH_ENV = 'GROWTH_GOOGLE_REFRESH_TOKEN'
+/** 期望授权的 Google 账号（个人信息，不是密钥）：配置后授权账号必须一致，否则不写刷新令牌。 */
+export const GOOGLE_ACCOUNT_ITEM = 'growth-google-account'
+export const GOOGLE_ACCOUNT_ENV = 'GROWTH_GOOGLE_ACCOUNT'
+/** 业务需要的 scope：站点验证与 Search Console。 */
 export const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/siteverification',
   'https://www.googleapis.com/auth/webmasters',
 ]
+/**
+ * login 时另外申请 openid email，只用来从 ID token 读出授权账号的邮箱：回调地址只绑本机端口，
+ * 本机其他进程可能抢先回调，主人也可能有多个 Google 账号，写入刷新令牌前要确认是哪个账号（design 决策 6）。
+ */
+export const LOGIN_SCOPES = ['openid', 'email', ...GOOGLE_SCOPES]
+const ID_TOKEN_ISSUERS = ['https://accounts.google.com', 'accounts.google.com']
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token'
 const LOGIN_HINT = '重新运行 `pnpm growth:provision login google`，以主人账号授权'
@@ -108,7 +120,7 @@ export function buildAuthUrl({ clientId, redirectUri, state, challenge }) {
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: GOOGLE_SCOPES.join(' '),
+    scope: LOGIN_SCOPES.join(' '),
     access_type: 'offline',
     prompt: 'consent',
     state,
@@ -188,6 +200,8 @@ async function tokenRequest(fetch, params) {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(params).toString(),
+      // 请求体含 client_secret 与授权码 / 刷新令牌：不跟随重定向
+      redirect: 'error',
     })
   } catch (error) {
     throw new GoogleAuthError(
@@ -222,6 +236,7 @@ export async function exchangeCode({ fetch, client, code, verifier, redirectUri 
   return {
     refreshToken: payload.refresh_token,
     accessToken: payload.access_token,
+    idToken: payload.id_token,
     scopes: String(payload.scope ?? '')
       .split(' ')
       .filter(Boolean),
@@ -255,6 +270,32 @@ export async function getAccessToken({ fetch, client, refreshToken, redact }) {
   return payload.access_token
 }
 
+/**
+ * 从令牌端点返回的 ID token 读出授权账号邮箱。令牌经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校验签名，
+ * 但要核对 aud（本客户端）、iss（Google）、exp 与 email_verified。失败时的错误信息不含令牌内容。
+ */
+export function accountFromIdToken(idToken, clientId, now = Date.now()) {
+  let claims
+  try {
+    const [, payload] = String(idToken ?? '').split('.')
+    claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+  } catch {
+    throw new GoogleAuthError('Google 没有返回有效的 ID token，无法确认授权账号', {
+      code: 'bad_id_token',
+    })
+  }
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
+  if (!audiences.includes(clientId))
+    throw new GoogleAuthError('ID token 的 aud 不是本客户端', { code: 'bad_id_token' })
+  if (!ID_TOKEN_ISSUERS.includes(claims.iss))
+    throw new GoogleAuthError('ID token 的 iss 不是 Google', { code: 'bad_id_token' })
+  if (typeof claims.exp !== 'number' || claims.exp * 1000 <= now)
+    throw new GoogleAuthError('ID token 已过期', { code: 'bad_id_token' })
+  if (typeof claims.email !== 'string' || !claims.email || claims.email_verified === false)
+    throw new GoogleAuthError('ID token 中没有已验证的邮箱', { code: 'bad_id_token' })
+  return claims.email.toLowerCase()
+}
+
 async function openInBrowser(url) {
   if (process.platform !== 'darwin') return false
   // 授权地址只含 client_id、state 与 code_challenge，不含密钥，可以作为子进程参数
@@ -274,6 +315,7 @@ export async function loginGoogle({
   open = openInBrowser,
   listen = startCallbackServer,
   timeoutMs = 300_000,
+  now = Date.now,
 }) {
   const client = await readGoogleClient(keychain, redact)
   if (!client.ok)
@@ -308,6 +350,24 @@ export async function loginGoogle({
     })
     redact.add(tokens.accessToken)
     redact.add(tokens.refreshToken)
+    redact.add(tokens.idToken)
+    const account = accountFromIdToken(tokens.idToken, client.client.clientId, now())
+    // 邮箱是个人信息：只打印在本机终端，不写清单、仓库文档或日志文件。先打印，再读期望账号
+    // （钥匙串读到的值会登记到 redact，之后同一邮箱会显示为已隐藏）
+    log(`授权账号：${account}`)
+    const expected = await keychain.read(GOOGLE_ACCOUNT_ITEM, { envVar: GOOGLE_ACCOUNT_ENV })
+    if (!expected.ok && expected.reason !== 'missing')
+      throw new GoogleAuthError(`${expected.message}；无法核对授权账号，未写入钥匙串`)
+    if (expected.ok && expected.value.trim().toLowerCase() !== account)
+      throw new GoogleAuthError(
+        `授权账号与 ${GOOGLE_ACCOUNT_ITEM} 配置的账号不一致，未写入钥匙串：请在浏览器中切换到期望的 Google 账号后${LOGIN_HINT}`,
+        { code: 'account_mismatch' },
+      )
+    if (expected.ok) log(`授权账号与 ${GOOGLE_ACCOUNT_ITEM} 一致`)
+    else
+      log(
+        `提示：可以把期望的 Google 账号存入钥匙串 ${GOOGLE_ACCOUNT_ITEM}（或环境变量 ${GOOGLE_ACCOUNT_ENV}），之后 login 会拒绝其他账号`,
+      )
     const missingScopes = GOOGLE_SCOPES.filter((scope) => !tokens.scopes.includes(scope))
     if (missingScopes.length > 0)
       throw new GoogleAuthError(`授权时没有勾选 ${missingScopes.join('、')}：${LOGIN_HINT}`)

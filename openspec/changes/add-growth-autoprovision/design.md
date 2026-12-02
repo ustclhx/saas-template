@@ -273,6 +273,14 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 `pnpm growth:provision login google` 在本机 `127.0.0.1` 的随机端口上起回调，使用 PKCE，一次申请 `siteverification` 和 `webmasters` 两个 scope，
 拿到刷新令牌后写入钥匙串，全程不打印。之后每次运行都用刷新令牌换取短期访问令牌，只放在内存中。
 
+**确认授权账号**（评审 S2）：授权地址里的 state 与 code_challenge 会出现在 `open` 的参数和终端输出中，本机其他进程可能抢先访问回调地址，
+主人也可能登录了多个 Google 账号，因此 login 另外申请 `openid email` 两个 scope，**只用于**从令牌端点返回的 ID token 中读出授权账号邮箱。
+ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校验签名，但核对 `aud`（本客户端）、`iss`（`accounts.google.com`）、`exp` 与 `email_verified`
+（[OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)，2026-12-02）。邮箱打印在本机终端；
+配置了期望账号（钥匙串 `growth-google-account` / 环境变量 `GROWTH_GOOGLE_ACCOUNT`，见决策 11）时，授权账号必须与之一致（大小写不敏感），
+否则报错且不写入刷新令牌；未配置时只打印邮箱并提示可以配置。邮箱是个人信息，不进清单、`docs/growth-sources.md` 或日志文件。
+所有 Google（OAuth 与 API）、Bing、Cloudflare 请求都设置 `redirect: 'error'`，令牌或 key 不会随重定向发往别的地址。
+
 **流程**（只针对 production，按访问域名逐个处理）：
 
 1. 资源名取 `sc-domain:<Cloudflare zone 名>`，即注册域名，它覆盖全部子域名。如果访问域名本身是子域名（例如 `app.example.com`），
@@ -425,6 +433,7 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 | `pvuv-provision-token` | `PVUV_PROVISION_TOKEN` | pvuv 全站点令牌，用途为可建站 | **已存入** | pvuv |
 | `growth-google-oauth-client` | `GROWTH_GOOGLE_OAUTH_CLIENT` | 桌面 OAuth 客户端的 JSON（`client_id`、`client_secret`） | 主人在 GCP 创建 | gsc |
 | `growth-google-refresh-token` | `GROWTH_GOOGLE_REFRESH_TOKEN` | 主人账号的刷新令牌 | `login google` 生成 | gsc |
+| `growth-google-account`（可选） | `GROWTH_GOOGLE_ACCOUNT` | 期望授权的 Google 账号邮箱（个人信息，不是密钥）；配置后 login 只接受该账号 | 主人提供 | login google |
 | `cloudflare-api-token` | `GROWTH_CLOUDFLARE_API_TOKEN` | Cloudflare 通用 API 令牌，权限多于所需；命令只用 Zone Read 与 DNS Write | **已存入**（主人提供） | gsc、bing |
 | `bing-webmaster-api-key` | `BING_WEBMASTER_API_KEY` | Bing Webmaster API key | 协调者正在向主人要 | bing |
 
@@ -440,6 +449,11 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 因为令牌本身能做的远多于此，边界由代码保证：`scripts/deploy/cloudflare-api.mjs` 的 DNS 客户端在每个请求发出前核对白名单
 （`GET /user/tokens/verify`、`GET /zones`、`GET /zones/{id}/dns_records`、只含 TXT 或不开代理 CNAME 的 `POST /zones/{id}/dns_records`），
 其他方法与路径一律拒绝；客户端不提供修改、删除记录的函数，也不调用 Workers、KV 等其他接口。测试断言整个步骤不发出 PUT / PATCH / DELETE。
+新增记录还要核对名称与内容（评审 S1）：只能写入本客户端经 `findZone` 查到的 zone（zone 名取查询结果，不信任调用方）；记录名必须等于 zone 名或以 `.<zone 名>` 结尾；
+TXT 内容（去引号后）只能是 `google-site-verification=` 开头的验证值；CNAME 只能指向 `verify.bing.com` 且不开代理；TTL 只能为自动。
+bing 步骤另外要求 `DnsVerificationCode` 匹配 `^[0-9a-f]{32}\.<访问域名>$`（转小写后）并以 zone 名结尾，不匹配时报 `failed`、不写记录。
+zone 状态不是 `active` 时，gsc / bing 对该域名报 `blocked`，不写记录、不等 DoH（评审 S5）。
+`cloudflare-dns` 为 `failed`（令牌失效、网络错误）时，需要写 DNS 的 gsc / bing 域名报 `failed`；为 `blocked`（缺令牌）时报 `blocked`（评审 S4）。
 这个令牌不复用部署令牌，因为 production 部署令牌按已拍板事项保持只读。内部步骤 `cloudflare-dns` 用 `GET /user/tokens/verify` 校验它。
 
 ### 12. 衍生项目采纳

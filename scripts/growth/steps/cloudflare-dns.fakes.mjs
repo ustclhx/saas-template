@@ -284,7 +284,12 @@ export function combineFetch(...fakes) {
   const all = []
   async function fetch(input, init = {}) {
     const url = new URL(input)
-    all.push({ host: url.hostname, method: init.method ?? 'GET', url: String(url) })
+    all.push({
+      host: url.hostname,
+      method: init.method ?? 'GET',
+      url: String(url),
+      redirect: init.redirect,
+    })
     const handler = handlers[url.hostname]
     if (!handler) throw new Error(`unexpected host ${url.hostname}`)
     return handler(url, init)

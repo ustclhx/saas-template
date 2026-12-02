@@ -55,43 +55,37 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
     const cloudflare = fakeCloudflareDns({
       records: [
         // 旧记录可能不带引号，也算同值
-        { id: 'r0', zone_id: ZONE_ID, type: 'TXT', name: 'example.com', content: 'v=spf1 -all' },
+        {
+          id: 'r0',
+          zone_id: ZONE_ID,
+          type: 'TXT',
+          name: 'example.com',
+          content: 'google-site-verification=unquoted-old',
+        },
         {
           id: 'r1',
           zone_id: ZONE_ID,
           type: 'TXT',
           name: 'example.com',
-          content: '"google-site-verification=abc"',
+          content: '"google-site-verification=abcdefgh"',
         },
       ],
     })
     const { api } = client(cloudflare)
-    assert.deepEqual(
-      await api.ensureRecord(ZONE_ID, {
-        type: 'TXT',
-        name: 'example.com',
-        value: 'google-site-verification=abc',
-      }),
-      { created: false },
-    )
-    assert.deepEqual(
-      await api.ensureRecord(ZONE_ID, { type: 'TXT', name: 'example.com', value: 'v=spf1 -all' }),
-      { created: false },
-    )
-    const txt = await api.ensureRecord(ZONE_ID, {
-      type: 'TXT',
-      name: 'Example.com.',
-      value: 'google-site-verification=new',
-    })
-    assert.equal(txt.created, true)
-    const cname = await api.ensureRecord(ZONE_ID, {
+    const zone = await api.findZone('example.com')
+    const txt = (value, name = 'example.com') =>
+      api.ensureRecord(zone, { type: 'TXT', name, value })
+    assert.deepEqual(await txt('google-site-verification=abcdefgh'), { created: false })
+    assert.deepEqual(await txt('google-site-verification=unquoted-old'), { created: false })
+    assert.equal((await txt('google-site-verification=new-value', 'Example.com.')).created, true)
+    const cname = await api.ensureRecord(zone, {
       type: 'CNAME',
       name: 'abc.example.com',
       value: 'verify.bing.com.',
     })
     assert.equal(cname.created, true)
     assert.deepEqual(
-      await api.ensureRecord(ZONE_ID, {
+      await api.ensureRecord(zone, {
         type: 'CNAME',
         name: 'abc.example.com',
         value: 'VERIFY.bing.com',
@@ -100,7 +94,12 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
     )
     const posts = cloudflare.calls.filter((call) => call.method === 'POST').map((call) => call.body)
     assert.deepEqual(posts, [
-      { type: 'TXT', name: 'example.com', content: '"google-site-verification=new"', ttl: 1 },
+      {
+        type: 'TXT',
+        name: 'example.com',
+        content: '"google-site-verification=new-value"',
+        ttl: 1,
+      },
       {
         type: 'CNAME',
         name: 'abc.example.com',
@@ -112,6 +111,61 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
     assert.equal(normalizeTxt('"ab" "cd"'), 'abcd')
   })
 
+  it('越界的记录名、别的 CNAME 目标、任意 TXT 内容与未经 findZone 的 zone 都被拒绝，且不发请求', async () => {
+    const cloudflare = fakeCloudflareDns({
+      zones: [
+        { id: ZONE_ID, name: 'example.com', status: 'active' },
+        { id: OTHER_ZONE_ID, name: 'other.com', status: 'active' },
+      ],
+    })
+    const { api, net } = client(cloudflare)
+    const zone = await api.findZone('example.com')
+    const before = net.all.length
+    const rejected = [
+      ['TXT', 'evil.com', 'google-site-verification=abcdefgh'],
+      ['TXT', 'notexample.com', 'google-site-verification=abcdefgh'],
+      ['TXT', 'example.com.evil.com', 'google-site-verification=abcdefgh'],
+      ['TXT', 'example.com', 'v=spf1 include:evil.com -all'],
+      ['TXT', 'example.com', '"v=DMARC1; p=none"'],
+      ['TXT', 'example.com', 'google-site-verification=a b'],
+      ['TXT', 'example.com', 'google-site-verification=ab"cd'],
+      ['CNAME', 'x.example.com', 'evil.com'],
+      ['CNAME', 'x.example.com', 'verify.bing.com.evil.com'],
+      ['CNAME', 'x.other.com', 'verify.bing.com'],
+      ['A', 'x.example.com', '192.0.2.1'],
+    ]
+    for (const [type, name, value] of rejected)
+      await assert.rejects(
+        api.ensureRecord(zone, { type, name, value }),
+        CloudflareDnsGuardError,
+        `${type} ${name} ${value}`,
+      )
+    await assert.rejects(
+      api.createTxtRecord(zone, { name: 'evil.com', value: 'google-site-verification=abcdefgh' }),
+      CloudflareDnsGuardError,
+    )
+    await assert.rejects(
+      api.createCnameRecord(zone, { name: 'x.example.com', target: 'evil.com' }),
+      CloudflareDnsGuardError,
+    )
+    // 调用方伪造 zone 名：写入只认 findZone 查到的 id → 名称映射
+    await assert.rejects(
+      api.ensureRecord(
+        { id: OTHER_ZONE_ID, name: 'other.com' },
+        { type: 'TXT', name: 'other.com', value: 'google-site-verification=abcdefgh' },
+      ),
+      /经 findZone 查到的 zone/,
+    )
+    await assert.rejects(
+      api.ensureRecord(
+        { id: ZONE_ID, name: 'evil.com' },
+        { type: 'TXT', name: 'evil.com', value: 'google-site-verification=abcdefgh' },
+      ),
+      CloudflareDnsGuardError,
+    )
+    assert.equal(net.all.length, before)
+  })
+
   it('CNAME 与同名其他记录冲突时报错，不修改已有记录', async () => {
     const cloudflare = fakeCloudflareDns({
       records: [
@@ -119,8 +173,9 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
       ],
     })
     const { api } = client(cloudflare)
+    const zone = await api.findZone('example.com')
     await assert.rejects(
-      api.ensureRecord(ZONE_ID, {
+      api.ensureRecord(zone, {
         type: 'CNAME',
         name: 'www.example.com',
         value: 'verify.bing.com',
@@ -141,7 +196,13 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
       const attempt =
         deny === 'zone:list'
           ? api.findZone('example.com')
-          : api.ensureRecord(ZONE_ID, { type: 'TXT', name: 'example.com', value: 'x' })
+          : api.findZone('example.com').then((zone) =>
+              api.ensureRecord(zone, {
+                type: 'TXT',
+                name: 'example.com',
+                value: 'google-site-verification=abcdefgh',
+              }),
+            )
       await assert.rejects(attempt, (error) => {
         assert.ok(error instanceof CloudflareApiError)
         assert.equal(error.status, 403)
@@ -151,6 +212,27 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
         return true
       })
     }
+  })
+
+  it('所有请求（含 DoH）都不跟随重定向', async () => {
+    const cloudflare = fakeCloudflareDns()
+    const { api, net } = client(cloudflare)
+    await api.verifyToken()
+    const zone = await api.findZone('example.com')
+    await api.ensureRecord(zone, {
+      type: 'TXT',
+      name: 'example.com',
+      value: 'google-site-verification=abcdefgh',
+    })
+    await waitForDnsRecord({
+      name: 'example.com',
+      type: 'TXT',
+      value: 'google-site-verification=abcdefgh',
+      fetch: net.fetch,
+      ...fakeClock(),
+    })
+    assert.ok(net.all.length >= 5)
+    assert.ok(net.all.every((call) => call.redirect === 'error'))
   })
 
   it('令牌校验返回状态', async () => {
@@ -171,12 +253,26 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
       ['GET', `/zones/${ZONE_ID}/dns_records`],
     ]
     for (const [method, path] of allowed) assertDnsRequestAllowed(method, path)
-    assertDnsRequestAllowed('POST', `/zones/${ZONE_ID}/dns_records`, {
-      type: 'TXT',
-      name: 'a',
-      content: '"x"',
-      ttl: 1,
-    })
+    const post = `/zones/${ZONE_ID}/dns_records`
+    const context = { zoneName: 'example.com' }
+    assertDnsRequestAllowed(
+      'POST',
+      post,
+      { type: 'TXT', name: 'example.com', content: '"google-site-verification=abcdefgh"', ttl: 1 },
+      context,
+    )
+    assertDnsRequestAllowed(
+      'POST',
+      post,
+      {
+        type: 'CNAME',
+        name: `${'f'.repeat(32)}.app.example.com`,
+        content: 'verify.bing.com',
+        ttl: 1,
+        proxied: false,
+      },
+      context,
+    )
     const denied = [
       ['PUT', `/zones/${ZONE_ID}/dns_records/r1`],
       ['PATCH', `/zones/${ZONE_ID}/dns_records/r1`],
@@ -194,15 +290,35 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
         CloudflareDnsGuardError,
         `${method} ${path}`,
       )
-    const post = `/zones/${ZONE_ID}/dns_records`
+    const google = '"google-site-verification=abcdefgh"'
     for (const body of [
-      { type: 'A', name: 'a', content: '192.0.2.1', ttl: 1 },
-      { type: 'CNAME', name: 'a', content: 'b', ttl: 1, proxied: true },
-      { type: 'CNAME', name: 'a', content: 'b', ttl: 1 },
-      { type: 'TXT', name: 'a', content: '"x"', ttl: 1, id: 'r1' },
+      { type: 'A', name: 'example.com', content: '192.0.2.1', ttl: 1 },
+      { type: 'CNAME', name: 'x.example.com', content: 'verify.bing.com', ttl: 1, proxied: true },
+      { type: 'CNAME', name: 'x.example.com', content: 'verify.bing.com', ttl: 1 },
+      { type: 'CNAME', name: 'x.example.com', content: 'evil.com', ttl: 1, proxied: false },
+      { type: 'CNAME', name: 'x.evil.com', content: 'verify.bing.com', ttl: 1, proxied: false },
+      { type: 'TXT', name: 'example.com', content: google, ttl: 1, id: 'r1' },
+      { type: 'TXT', name: 'example.com', content: '"anything"', ttl: 1 },
+      { type: 'TXT', name: 'evil.com', content: google, ttl: 1 },
+      { type: 'TXT', name: 'example.com', content: google, ttl: 3600 },
       undefined,
     ])
-      assert.throws(() => assertDnsRequestAllowed('POST', post, body), CloudflareDnsGuardError)
+      assert.throws(
+        () => assertDnsRequestAllowed('POST', post, body, context),
+        CloudflareDnsGuardError,
+        JSON.stringify(body),
+      )
+    // 没有 zone 名时，任何新增都被拒绝
+    assert.throws(
+      () =>
+        assertDnsRequestAllowed('POST', post, {
+          type: 'TXT',
+          name: 'example.com',
+          content: google,
+          ttl: 1,
+        }),
+      CloudflareDnsGuardError,
+    )
     // 客户端只暴露白名单内的操作
     const cloudflare = fakeCloudflareDns()
     const { api, net } = client(cloudflare)
@@ -269,13 +385,18 @@ describe('DoH 轮询', () => {
   it('创建后几次查询才可见时继续轮询', async () => {
     const cloudflare = fakeCloudflareDns({ dohDelay: 3 })
     const { api } = client(cloudflare)
-    await api.ensureRecord(ZONE_ID, { type: 'TXT', name: 'example.com', value: 'late' })
+    const zone = await api.findZone('example.com')
+    await api.ensureRecord(zone, {
+      type: 'TXT',
+      name: 'example.com',
+      value: 'google-site-verification=late-value',
+    })
     const { fetch } = combineFetch(cloudflare)
     const clock = fakeClock()
     const result = await waitForDnsRecord({
       name: 'example.com',
       type: 'TXT',
-      value: 'late',
+      value: 'google-site-verification=late-value',
       fetch,
       ...clock,
     })

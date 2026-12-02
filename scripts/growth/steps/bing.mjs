@@ -1,5 +1,5 @@
 import { STATUS, worstStatus } from '../lib/steps.mjs'
-import { addVerificationRecord, dnsUnavailable } from './cloudflare-dns.mjs'
+import { addVerificationRecord, dnsUnavailable, inactiveZone } from './cloudflare-dns.mjs'
 
 /**
  * add-growth-autoprovision 任务 4.4（design 决策 8）：Bing Webmaster，走 JSON API。
@@ -49,6 +49,8 @@ export function createBingApi({ key, fetch }) {
         method: body ? 'POST' : 'GET',
         headers: body ? { 'content-type': 'application/json; charset=utf-8' } : {},
         body: body ? JSON.stringify(body) : undefined,
+        // key 在 URL 里：不跟随重定向，避免被带到别的地址
+        redirect: 'error',
       })
     } catch (error) {
       // fetch 的错误消息可能带出请求 URL（含 key），只保留错误类别
@@ -79,6 +81,16 @@ export function createBingApi({ key, fetch }) {
   }
 }
 
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** DnsVerificationCode 必须是 `<32 位十六进制>.<访问域名>`，并以 zone 名结尾（等于 zone 名或其子域名）。 */
+export function verificationNameValid(code, host, zoneName) {
+  const name = String(code ?? '').toLowerCase()
+  const zone = String(zoneName ?? '').toLowerCase()
+  if (!new RegExp(`^[0-9a-f]{32}\\.${escapeRegExp(host.toLowerCase())}$`).test(name)) return false
+  return Boolean(zone) && name.endsWith(`.${zone}`)
+}
+
 export const bingSiteUrl = (host) => `https://${host}/`
 const feedUrl = (host) => `https://${host}/sitemap.xml`
 const sameUrl = (a, b) =>
@@ -92,8 +104,12 @@ const sameUrl = (a, b) =>
 /** 读到的每个站点的验证码都登记到 redact，之后的任何输出都不会带出原值。 */
 function rememberCodes(ctx, sites) {
   for (const site of sites) {
-    if (site?.AuthenticationCode) ctx.redact.add(String(site.AuthenticationCode))
-    if (site?.DnsVerificationCode) ctx.redact.add(String(site.DnsVerificationCode))
+    // 原值与小写形式都登记（写 DNS 时记录名统一用小写）
+    for (const code of [site?.AuthenticationCode, site?.DnsVerificationCode])
+      if (code) {
+        ctx.redact.add(String(code))
+        ctx.redact.add(String(code).toLowerCase())
+      }
   }
   return sites
 }
@@ -125,13 +141,7 @@ async function syncFeeds(ctx, bing, host) {
 /** 新站或未验证站点：AddSite（新站）→ CNAME → DoH → VerifySite → SubmitFeed。 */
 async function verifyNewSite(ctx, bing, host, existing) {
   const siteUrl = bingSiteUrl(host)
-  if (!ctx.cloudflareDns)
-    return {
-      status: STATUS.blocked,
-      summary: `${host} 需要 DNS 验证`,
-      missing: [dnsUnavailable(ctx)],
-      actions: [GSC_IMPORT_FALLBACK],
-    }
+  if (!ctx.cloudflareDns) return { ...dnsUnavailable(ctx, host), actions: [GSC_IMPORT_FALLBACK] }
   const zone = await ctx.cloudflareDns.findZone(host)
   if (!zone)
     return {
@@ -139,6 +149,8 @@ async function verifyNewSite(ctx, bing, host, existing) {
       summary: `${host} 的 DNS 不在 Cloudflare`,
       missing: [{ item: `${host} 的 Bing 验证`, how: GSC_IMPORT_FALLBACK }],
     }
+  const inactive = inactiveZone(zone, host)
+  if (inactive) return { ...inactive, actions: [GSC_IMPORT_FALLBACK] }
   const plan = [
     ...(existing ? [] : [`AddSite ${siteUrl}`]),
     `在 Cloudflare zone ${zone.name} 新增 CNAME（DnsVerificationCode）→ ${BING_CNAME_TARGET}，不开代理，保留不删`,
@@ -158,11 +170,18 @@ async function verifyNewSite(ctx, bing, host, existing) {
     actions.push(`已 AddSite ${siteUrl}`)
   }
   const site = findSite(rememberCodes(ctx, await bing.getUserSites()), host)
-  const code = site?.DnsVerificationCode ? String(site.DnsVerificationCode) : ''
+  const code = site?.DnsVerificationCode ? String(site.DnsVerificationCode).toLowerCase() : ''
   if (!code)
     return {
       status: STATUS.failed,
       summary: `${host}：GetUserSites 没有返回 DnsVerificationCode`,
+      actions: [...actions, GSC_IMPORT_FALLBACK],
+    }
+  // 记录名来自第三方响应：只接受 <32 位十六进制>.<访问域名>，且必须落在该 zone 内，否则不写任何记录
+  if (!verificationNameValid(code, host, zone.name))
+    return {
+      status: STATUS.failed,
+      summary: `${host}：DnsVerificationCode 的形状不是「32 位十六进制.${host}」，未写 DNS`,
       actions: [...actions, GSC_IMPORT_FALLBACK],
     }
   const record = await addVerificationRecord(ctx, zone, {

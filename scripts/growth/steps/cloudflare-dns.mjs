@@ -17,13 +17,42 @@ import { STATUS } from '../lib/steps.mjs'
 export const CLOUDFLARE_TOKEN_ITEM = 'cloudflare-api-token'
 export const CLOUDFLARE_TOKEN_ENV = 'GROWTH_CLOUDFLARE_API_TOKEN'
 
-/** gsc / bing 需要写 DNS 但客户端不可用时，用这个缺失项说明原因。 */
-export function dnsUnavailable(ctx) {
+/**
+ * gsc / bing 的某个域名需要写 DNS 但客户端不可用时的结果，状态跟随 cloudflare-dns：
+ * cloudflare-dns failed（令牌失效、网络错误）时报 failed，blocked（缺令牌）时报 blocked。
+ */
+export function dnsUnavailable(ctx, host) {
   const result = ctx.results?.get('cloudflare-dns')
-  const reason = result ? `${result.summary}` : '未运行 cloudflare-dns'
+  const reason = result ? result.summary : '未运行 cloudflare-dns'
+  if (result?.status === STATUS.failed)
+    return {
+      status: STATUS.failed,
+      summary: `${host} 需要写 DNS 验证记录，但 Cloudflare 凭据校验失败（${reason}）`,
+    }
   return {
-    item: CLOUDFLARE_TOKEN_ITEM,
-    how: `需要写 DNS 验证记录，但 Cloudflare 凭据不可用（${reason}）。钥匙串条目 ${CLOUDFLARE_TOKEN_ITEM} 或环境变量 ${CLOUDFLARE_TOKEN_ENV}，令牌至少需要 Zone Read 与 DNS Write`,
+    status: STATUS.blocked,
+    summary: `${host} 需要 DNS 验证`,
+    missing: [
+      {
+        item: CLOUDFLARE_TOKEN_ITEM,
+        how: `需要写 DNS 验证记录，但 Cloudflare 凭据不可用（${reason}）。钥匙串条目 ${CLOUDFLARE_TOKEN_ITEM} 或环境变量 ${CLOUDFLARE_TOKEN_ENV}，令牌至少需要 Zone Read 与 DNS Write`,
+      },
+    ],
+  }
+}
+
+/** zone 未激活（名称服务器尚未切到 Cloudflare 等）时，新增的记录不会对外生效：直接阻塞，不写记录、不等 DoH。 */
+export function inactiveZone(zone, host) {
+  if (zone.status === 'active') return null
+  return {
+    status: STATUS.blocked,
+    summary: `${host} 所在的 Cloudflare zone ${zone.name} 状态为 ${zone.status ?? '未知'}，未激活`,
+    missing: [
+      {
+        item: `Cloudflare zone ${zone.name}`,
+        how: '在 Cloudflare 完成该 zone 的接入（把域名的名称服务器切到 Cloudflare，状态变为 active）后重新运行',
+      },
+    ],
   }
 }
 
@@ -71,7 +100,7 @@ export const cloudflareDnsStep = {
  * @returns {Promise<{ created: boolean, visible: boolean }>}
  */
 export async function addVerificationRecord(ctx, zone, { type, name, value }) {
-  const { created } = await ctx.cloudflareDns.ensureRecord(zone.id, { type, name, value })
+  const { created } = await ctx.cloudflareDns.ensureRecord(zone, { type, name, value })
   const wait = await (ctx.waitForDnsRecord ?? waitForDnsRecord)({
     name,
     type,

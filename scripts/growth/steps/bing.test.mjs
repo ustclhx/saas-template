@@ -199,6 +199,83 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
     assert.deepEqual(result.manifest.environments.production.bing.sites, ['https://a.com/'])
   })
 
+  it('DnsVerificationCode 形状不对或不属于该域名：失败，不写 CNAME', async () => {
+    for (const dns of [
+      `${'f'.repeat(32)}.evil.com`,
+      `${'f'.repeat(31)}.example.com`,
+      `${'g'.repeat(32)}.example.com`,
+      `${'f'.repeat(32)}.x.example.com`,
+      `${'f'.repeat(32)}.example.com.evil.com`,
+      'example.com',
+    ]) {
+      const env = setup({
+        bing: {
+          sites: [
+            {
+              Url: 'https://example.com/',
+              IsVerified: false,
+              AuthenticationCode: 'f'.repeat(32),
+              DnsVerificationCode: dns,
+            },
+          ],
+        },
+      })
+      const result = await runProvision(['--env', 'production', '--only', 'bing', '--apply'], {
+        fetch: env.net.fetch,
+        keychain: KEYCHAIN,
+      })
+      assert.match(result.out, /DnsVerificationCode 的形状不是/, dns)
+      assert.equal(result.code, 1)
+      assert.ok(
+        env.cloudflare.calls.every((call) => call.method === 'GET'),
+        dns,
+      )
+      assert.ok(!methods(env.bing).includes('VerifySite'))
+    }
+  })
+
+  it('Cloudflare 令牌校验失败且新站需要写 DNS：失败，退出码 1', async () => {
+    const env = setup({ cloudflare: { deny: { 'token:verify': 401 } } })
+    const result = await runProvision(['--env', 'production', '--only', 'bing'], {
+      fetch: env.net.fetch,
+      keychain: KEYCHAIN,
+    })
+    assert.match(
+      result.out,
+      /bing）：失败，example\.com 需要写 DNS 验证记录，但 Cloudflare 凭据校验失败/,
+    )
+    assert.equal(result.code, 1)
+  })
+
+  it('zone 未激活：阻塞，不 AddSite、不写 CNAME、不等 DoH', async () => {
+    const env = setup({
+      cloudflare: { zones: [{ id: ZONE_ID, name: 'example.com', status: 'pending' }] },
+    })
+    const result = await runProvision(['--env', 'production', '--only', 'bing', '--apply'], {
+      fetch: env.net.fetch,
+      keychain: KEYCHAIN,
+    })
+    assert.match(
+      result.out,
+      /bing）：阻塞，example\.com 所在的 Cloudflare zone example\.com 状态为 pending/,
+    )
+    assert.equal(result.code, 3)
+    assert.deepEqual(methods(env.bing), ['GetUserSites'])
+    assert.ok(env.cloudflare.calls.every((call) => call.method === 'GET' && call.service !== 'doh'))
+  })
+
+  it('Bing、Cloudflare 与 DoH 的请求都不跟随重定向', async () => {
+    const env = setup()
+    await runProvision(['--env', 'production', '--only', 'bing', '--apply'], {
+      fetch: env.net.fetch,
+      keychain: KEYCHAIN,
+    })
+    const hosts = new Set(env.net.all.map((call) => call.host))
+    for (const host of ['ssl.bing.com', 'api.cloudflare.com', 'cloudflare-dns.com'])
+      assert.ok(hosts.has(host), host)
+    assert.ok(env.net.all.every((call) => call.redirect === 'error'))
+  })
+
   it('--env staging 时不适用', async () => {
     const env = setup()
     const result = await runProvision(['--env', 'staging', '--only', 'bing'], {

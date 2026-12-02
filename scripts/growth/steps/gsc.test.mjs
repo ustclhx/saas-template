@@ -242,6 +242,53 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
     assert.equal(result.code, 1)
   })
 
+  it('Cloudflare 令牌校验失败（不是缺失）且需要写 DNS：该域名报失败，退出码 1', async () => {
+    const env = setup({ cloudflare: { deny: { 'token:verify': 401 } } })
+    const result = await runProvision(['--env', 'production', '--only', 'gsc'], {
+      fetch: env.net.fetch,
+      keychain: KEYCHAIN,
+    })
+    assert.match(
+      result.out,
+      /gsc）：失败，example\.com 需要写 DNS 验证记录，但 Cloudflare 凭据校验失败/,
+    )
+    assert.equal(result.code, 1)
+  })
+
+  it('zone 未激活：阻塞并说明原因，不写 TXT、不等 DoH', async () => {
+    const env = setup({
+      cloudflare: { zones: [{ id: ZONE_ID, name: 'example.com', status: 'pending' }] },
+    })
+    const result = await runProvision(['--env', 'production', '--only', 'gsc', '--apply'], {
+      fetch: env.net.fetch,
+      keychain: KEYCHAIN,
+    })
+    assert.match(
+      result.out,
+      /gsc）：阻塞，example\.com 所在的 Cloudflare zone example\.com 状态为 pending/,
+    )
+    assert.equal(result.code, 3)
+    assert.ok(env.cloudflare.calls.every((call) => call.method === 'GET' && call.service !== 'doh'))
+    assert.ok(!ops(env.google).some((op) => /getToken|insert|sites\.add/.test(op)))
+  })
+
+  it('Google、Cloudflare 与 DoH 的请求都不跟随重定向', async () => {
+    const env = setup()
+    await runProvision(['--env', 'production', '--only', 'gsc', '--apply'], {
+      fetch: env.net.fetch,
+      keychain: KEYCHAIN,
+    })
+    const hosts = new Set(env.net.all.map((call) => call.host))
+    for (const host of [
+      'oauth2.googleapis.com',
+      'www.googleapis.com',
+      'api.cloudflare.com',
+      'cloudflare-dns.com',
+    ])
+      assert.ok(hosts.has(host), host)
+    assert.ok(env.net.all.every((call) => call.redirect === 'error'))
+  })
+
   it('--env staging 时不适用，不访问任何外部系统', async () => {
     const env = setup()
     const result = await runProvision(['--env', 'staging', '--only', 'gsc'], {

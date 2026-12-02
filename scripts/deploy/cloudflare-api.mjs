@@ -252,7 +252,41 @@ export function createCloudflareApi({
  */
 
 const ZONE_ID = '[0-9a-f]{32}'
-/** DNS 客户端允许的请求：方法 + 路径（不含查询串）+ 请求体检查。 */
+/** 唯一允许的 CNAME 目标：Bing 的 DNS 验证（design 决策 8）。 */
+export const ALLOWED_CNAME_TARGET = 'verify.bing.com'
+/** 唯一允许的 TXT 内容：Google Site Verification 的 DNS_TXT 值（design 决策 6），去引号后判断。 */
+export const GOOGLE_TXT = /^google-site-verification=[A-Za-z0-9_-]{8,128}$/
+const RECORD_KEYS = ['type', 'name', 'content', 'ttl', 'proxied']
+
+/**
+ * 新增记录的内容检查：记录名必须是 zone 名本身或其子域名；TXT 只允许 Google 验证值；
+ * CNAME 只允许指向 verify.bing.com 且不开代理。返回不通过的原因，通过时返回 null。
+ */
+export function recordProblem(zoneName, body) {
+  const zone = normalizeHost(zoneName)
+  if (!zone || !zone.includes('.')) return '缺少 zone 名'
+  if (!body || typeof body !== 'object') return '缺少请求体'
+  if (!Object.keys(body).every((key) => RECORD_KEYS.includes(key))) return '请求体含不允许的字段'
+  const name = normalizeHost(body.name)
+  if (name !== zone && !name.endsWith(`.${zone}`)) return `记录名不在 zone ${zone} 内`
+  if (body.ttl !== 1) return 'TTL 必须为自动'
+  if (body.type === 'TXT') {
+    if (body.proxied !== undefined) return 'TXT 不能带 proxied'
+    return GOOGLE_TXT.test(normalizeTxt(body.content)) ? null : 'TXT 内容不是 Google 验证值'
+  }
+  if (body.type === 'CNAME') {
+    if (body.proxied !== false) return 'CNAME 必须不开代理'
+    return normalizeHost(body.content) === ALLOWED_CNAME_TARGET
+      ? null
+      : `CNAME 目标只能是 ${ALLOWED_CNAME_TARGET}`
+  }
+  return `不允许的记录类型 ${body.type}`
+}
+
+/**
+ * DNS 客户端允许的请求：方法 + 路径（不含查询串）+ 请求体检查。
+ * 新增记录时还要检查记录名与内容（recordProblem），因此需要调用方给出 zone 名。
+ */
 export const DNS_ALLOWED_REQUESTS = Object.freeze([
   { method: 'GET', path: /^\/user\/tokens\/verify$/ },
   { method: 'GET', path: /^\/zones$/ },
@@ -260,27 +294,33 @@ export const DNS_ALLOWED_REQUESTS = Object.freeze([
   {
     method: 'POST',
     path: new RegExp(`^/zones/${ZONE_ID}/dns_records$`),
-    // 只新增 TXT 或不开代理的 CNAME
-    body: (body) =>
-      (body?.type === 'TXT' || (body?.type === 'CNAME' && body.proxied === false)) &&
-      Object.keys(body).every((key) => ['type', 'name', 'content', 'ttl', 'proxied'].includes(key)),
+    body: (body, { zoneName } = {}) => recordProblem(zoneName, body) === null,
   },
 ])
 
 export class CloudflareDnsGuardError extends Error {
-  constructor(method, path) {
-    super(`拒绝 Cloudflare 请求 ${method} ${path}：不在增长接入的 DNS 白名单中`)
+  constructor(method, path, reason) {
+    super(
+      `拒绝 Cloudflare 请求 ${method} ${path}：不在增长接入的 DNS 白名单中${reason ? `（${reason}）` : ''}`,
+    )
     this.name = 'CloudflareDnsGuardError'
   }
 }
 
-/** 请求发出前的白名单检查；不通过时抛 CloudflareDnsGuardError。 */
-export function assertDnsRequestAllowed(method, path, body) {
+/** 请求发出前的白名单检查；不通过时抛 CloudflareDnsGuardError。新增记录时 context.zoneName 必填。 */
+export function assertDnsRequestAllowed(method, path, body, context = {}) {
   const allowed = DNS_ALLOWED_REQUESTS.some(
     (rule) =>
-      rule.method === method && rule.path.test(path) && (rule.body ? rule.body(body) : !body),
+      rule.method === method &&
+      rule.path.test(path) &&
+      (rule.body ? rule.body(body, context) : !body),
   )
-  if (!allowed) throw new CloudflareDnsGuardError(method, path)
+  if (!allowed)
+    throw new CloudflareDnsGuardError(
+      method,
+      path,
+      method === 'POST' && body ? recordProblem(context.zoneName, body) : undefined,
+    )
 }
 
 /** 访问域名可能是子域名：从最长到最短（至少两段）逐个作为 zone 名候选。 */
@@ -317,8 +357,8 @@ const normalizeValue = (type, value) =>
 export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base = API_BASE }) {
   if (!token) throw new Error('需要 Cloudflare API 令牌')
 
-  async function request(kind, action, method, path, { query, body } = {}) {
-    assertDnsRequestAllowed(method, path, body)
+  async function request(kind, action, method, path, { query, body, zoneName } = {}) {
+    assertDnsRequestAllowed(method, path, body, { zoneName })
     let response
     try {
       response = await fetch(`${base}${path}${query ? `?${query}` : ''}`, {
@@ -328,6 +368,8 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
           ...(body ? { 'content-type': 'application/json' } : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
+        // 不跟随重定向：令牌在请求头里，不能被转发到别的地址
+        redirect: 'error',
       })
     } catch (error) {
       throw new CloudflareApiError({
@@ -367,6 +409,15 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
     throw new CloudflareApiError({ kind, action: 'list', reason: `分页超过 ${MAX_PAGES} 页` })
   }
 
+  /** 只能向本客户端经 findZone 查到的 zone 写入；zone 名取查询结果，不信任调用方给的名字。 */
+  const knownZones = new Map()
+  const knownZone = (zone) => {
+    const name = knownZones.get(String(zone?.id))
+    if (!name)
+      throw new CloudflareDnsGuardError('POST', 'dns_records', '只能写入经 findZone 查到的 zone')
+    return { id: String(zone.id), name }
+  }
+
   const zonePath = (zoneId) => {
     if (!new RegExp(`^${ZONE_ID}$`).test(String(zoneId))) throw new Error('zone id 格式不正确')
     return `/zones/${zoneId}/dns_records`
@@ -386,6 +437,7 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
       )
       if (zones.length === 0) continue
       const zone = zones.find((item) => item.status === 'active') ?? zones[0]
+      knownZones.set(String(zone.id), normalizeHost(zone.name))
       return { id: zone.id, name: normalizeHost(zone.name), status: zone.status }
     }
     return null
@@ -406,8 +458,19 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
     }))
   }
 
-  async function createRecord(zoneId, body) {
-    const { result } = await request('dns', 'create', 'POST', zonePath(zoneId), { body })
+  /** 先在本地做内容检查（不通过时不发任何请求），请求层再核对一次白名单。 */
+  function checkRecord(zone, body) {
+    const problem = recordProblem(zone.name, body)
+    if (problem) throw new CloudflareDnsGuardError('POST', `/zones/${zone.id}/dns_records`, problem)
+  }
+
+  async function createRecord(zone, body) {
+    const target = knownZone(zone)
+    checkRecord(target, body)
+    const { result } = await request('dns', 'create', 'POST', zonePath(target.id), {
+      body,
+      zoneName: target.name,
+    })
     return {
       id: result?.id,
       type: result?.type ?? body.type,
@@ -416,35 +479,45 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
     }
   }
 
-  /** 新增 TXT 记录：内容加引号，TTL 自动。 */
-  function createTxtRecord(zoneId, { name, value }) {
-    if (/["\\]/.test(value)) throw new Error('TXT 值不能含引号或反斜杠')
-    return createRecord(zoneId, {
-      type: 'TXT',
-      name: normalizeHost(name),
-      content: `"${value}"`,
-      ttl: 1,
-    })
+  const txtBody = (name, value) => ({
+    type: 'TXT',
+    name: normalizeHost(name),
+    content: `"${normalizeTxt(value)}"`,
+    ttl: 1,
+  })
+  const cnameBody = (name, target) => ({
+    type: 'CNAME',
+    name: normalizeHost(name),
+    content: normalizeHost(target),
+    ttl: 1,
+    proxied: false,
+  })
+
+  /** 新增 TXT 记录（只限 Google 验证值）：内容加引号，TTL 自动。zone 为 findZone 的结果。 */
+  function createTxtRecord(zone, { name, value }) {
+    return createRecord(zone, txtBody(name, value))
   }
 
-  /** 新增 CNAME 记录：不开代理（验证方要看到真实目标），TTL 自动。 */
-  function createCnameRecord(zoneId, { name, target }) {
-    return createRecord(zoneId, {
-      type: 'CNAME',
-      name: normalizeHost(name),
-      content: normalizeHost(target),
-      ttl: 1,
-      proxied: false,
-    })
+  /** 新增 CNAME 记录（只限指向 verify.bing.com）：不开代理（验证方要看到真实目标），TTL 自动。 */
+  function createCnameRecord(zone, { name, target }) {
+    return createRecord(zone, cnameBody(name, target))
   }
 
   /**
    * 只新增：已有同名同值记录时不重复创建，返回 { created: false }。
    * CNAME 不能与同名的其他记录共存：同名已有其他记录时报错，不改动它们。
+   * 记录名、类型与内容先过 recordProblem，越界时不发任何请求。
    */
-  async function ensureRecord(zoneId, { type, name, value }) {
-    if (type !== 'TXT' && type !== 'CNAME') throw new Error(`不支持的记录类型 ${type}`)
-    const existing = await listRecords(zoneId, { name, type: type === 'TXT' ? 'TXT' : undefined })
+  async function ensureRecord(zone, { type, name, value }) {
+    if (type !== 'TXT' && type !== 'CNAME')
+      throw new CloudflareDnsGuardError('POST', 'dns_records', `不允许的记录类型 ${type}`)
+    const target = knownZone(zone)
+    const body = type === 'TXT' ? txtBody(name, value) : cnameBody(name, value)
+    checkRecord(target, body)
+    const existing = await listRecords(target.id, {
+      name: body.name,
+      type: type === 'TXT' ? 'TXT' : undefined,
+    })
     const wanted = normalizeValue(type, value)
     if (
       existing.some(
@@ -456,11 +529,7 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
       throw new Error(
         `该名称已有 ${[...new Set(existing.map((record) => record.type))].join('、')} 记录，CNAME 不能与之共存；命令不修改已有记录，请手工处理`,
       )
-    const record =
-      type === 'TXT'
-        ? await createTxtRecord(zoneId, { name, value })
-        : await createCnameRecord(zoneId, { name, target: value })
-    return { created: true, record }
+    return { created: true, record: await createRecord(target, body) }
   }
 
   return Object.freeze({
@@ -482,6 +551,7 @@ export async function queryDoh({ name, type, fetch = globalThis.fetch }) {
   const query = new URLSearchParams({ name: normalizeHost(name), type })
   const response = await fetch(`${DOH_ENDPOINT}?${query}`, {
     headers: { accept: 'application/dns-json' },
+    redirect: 'error',
   })
   if (!response.ok) throw new Error(`DoH 查询失败：HTTP ${response.status}`)
   const payload = await response.json()

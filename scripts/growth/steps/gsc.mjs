@@ -5,7 +5,7 @@ import {
   readGoogleCredentials,
 } from '../google-oauth.mjs'
 import { STATUS, worstStatus } from '../lib/steps.mjs'
-import { addVerificationRecord, dnsUnavailable } from './cloudflare-dns.mjs'
+import { addVerificationRecord, dnsUnavailable, inactiveZone } from './cloudflare-dns.mjs'
 
 /**
  * add-growth-autoprovision 任务 4.3（design 决策 6）：Google Search Console。
@@ -54,6 +54,8 @@ export function createGoogleApi({ fetch, accessToken }) {
           ...(body ? { 'content-type': 'application/json' } : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
+        // 访问令牌在请求头里：不跟随重定向
+        redirect: 'error',
       })
     } catch (error) {
       throw new GoogleApiError(operation, {
@@ -295,11 +297,7 @@ export const gscStep = {
         continue
       }
       if (!ctx.cloudflareDns) {
-        parts.push({
-          status: STATUS.blocked,
-          summary: `${host} 需要 DNS 验证`,
-          missing: [dnsUnavailable(ctx)],
-        })
+        parts.push(dnsUnavailable(ctx, host))
         continue
       }
       let zone
@@ -314,6 +312,11 @@ export const gscStep = {
       }
       if (!zone) {
         parts.push(await manualRecord(google, host))
+        continue
+      }
+      const inactive = inactiveZone(zone, host)
+      if (inactive) {
+        parts.push(inactive)
         continue
       }
       const group = byZone.get(zone.name) ?? { zone, hosts: [] }

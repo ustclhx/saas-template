@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import {
+  accountFromIdToken,
   buildAuthUrl,
   createPkce,
   GOOGLE_SCOPES,
   getAccessToken,
+  LOGIN_SCOPES,
   loginGoogle,
   parseClientJson,
   startCallbackServer,
@@ -21,21 +23,44 @@ const CLIENT_JSON = JSON.stringify({
 const REFRESH = '1//fake-refresh-token-0005'
 const ACCESS = 'ya29.fake-access-token-0005'
 
-/** 假令牌端点：记录表单；scope 可调。 */
-function fakeTokenEndpoint({ scope = GOOGLE_SCOPES.join(' '), refreshToken = REFRESH } = {}) {
+const CLIENT_ID = '555-fake.apps.googleusercontent.com'
+const NOW = Date.parse('2026-12-02T00:00:00Z')
+
+/** 不签名的假 ID token（只用于解析声明）。 */
+function idToken(claims = {}) {
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  return `${part({ alg: 'RS256' })}.${part({
+    iss: 'https://accounts.google.com',
+    aud: CLIENT_ID,
+    exp: NOW / 1000 + 3600,
+    email: 'Owner@Example.com',
+    email_verified: true,
+    ...claims,
+  })}.fake-signature`
+}
+
+/** 假令牌端点：记录表单与 redirect 选项；scope、ID token 可调。 */
+function fakeTokenEndpoint({
+  scope = LOGIN_SCOPES.join(' '),
+  refreshToken = REFRESH,
+  claims,
+} = {}) {
   const forms = []
+  const redirects = []
   async function fetch(input, init) {
     assert.equal(String(input), 'https://oauth2.googleapis.com/token')
+    redirects.push(init.redirect)
     const form = new URLSearchParams(init.body)
     forms.push(Object.fromEntries(form))
     return Response.json({
       access_token: ACCESS,
       ...(refreshToken ? { refresh_token: refreshToken } : {}),
+      id_token: idToken(claims),
       scope,
       token_type: 'Bearer',
     })
   }
-  return { fetch, forms }
+  return { fetch, forms, redirects }
 }
 
 /** 模拟浏览器：收到授权地址后直接请求回调（可篡改 state）。 */
@@ -75,7 +100,11 @@ describe('Google OAuth（add-growth-autoprovision 4.3）', () => {
       }),
     )
     assert.equal(url.origin + url.pathname, 'https://accounts.google.com/o/oauth2/v2/auth')
-    assert.deepEqual(url.searchParams.get('scope').split(' '), GOOGLE_SCOPES)
+    assert.deepEqual(url.searchParams.get('scope').split(' '), [
+      'openid',
+      'email',
+      ...GOOGLE_SCOPES,
+    ])
     assert.equal(url.searchParams.get('access_type'), 'offline')
     assert.equal(url.searchParams.get('prompt'), 'consent')
     assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
@@ -129,6 +158,7 @@ describe('Google OAuth（add-growth-autoprovision 4.3）', () => {
       fetch: token.fetch,
       open: browser.open,
       timeoutMs: 5_000,
+      now: () => NOW,
     })
     assert.deepEqual(browser.responses, [400, 200])
     assert.deepEqual(keychain.writes, [{ service: 'growth-google-refresh-token', value: REFRESH }])
@@ -143,6 +173,71 @@ describe('Google OAuth（add-growth-autoprovision 4.3）', () => {
     assert.match(output, /accounts\.google\.com/)
     for (const secret of [REFRESH, ACCESS, CLIENT_SECRET, form.code_verifier, 'good-code-0005'])
       assert.ok(!output.includes(secret))
+    // 未配置期望账号：打印授权账号邮箱，并提示可以配置
+    assert.match(output, /授权账号：owner@example\.com/)
+    assert.match(output, /可以把期望的 Google 账号存入钥匙串 growth-google-account/)
+    // 令牌端点不跟随重定向
+    assert.deepEqual(token.redirects, ['error'])
+  })
+
+  /** 以给定的钥匙串内容与 ID token 声明跑一次登录，返回写入记录、输出与错误。 */
+  async function loginWith(values, claims) {
+    const redact = createRedactor()
+    const keychain = fakeKeychain({ 'growth-google-oauth-client': CLIENT_JSON, ...values }, redact)
+    const logs = []
+    let error
+    try {
+      await loginGoogle({
+        keychain,
+        redact,
+        log: (text) => logs.push(redact.apply(text)),
+        fetch: fakeTokenEndpoint({ claims }).fetch,
+        open: fakeBrowser().open,
+        timeoutMs: 5_000,
+        now: () => NOW,
+      })
+    } catch (caught) {
+      error = caught
+    }
+    return { writes: keychain.writes, output: logs.join('\n'), error }
+  }
+
+  it('配置了期望账号且一致（大小写不敏感）：写入钥匙串', async () => {
+    const result = await loginWith({ 'growth-google-account': 'OWNER@example.COM' })
+    assert.equal(result.error, undefined)
+    assert.deepEqual(result.writes, [{ service: 'growth-google-refresh-token', value: REFRESH }])
+    assert.match(result.output, /授权账号：owner@example\.com/)
+    assert.match(result.output, /授权账号与 growth-google-account 一致/)
+  })
+
+  it('配置了期望账号但授权的是另一个账号：报错，不写钥匙串', async () => {
+    const result = await loginWith(
+      { 'growth-google-account': 'owner@example.com' },
+      { email: 'someone-else@example.org' },
+    )
+    assert.match(result.error?.message ?? '', /不一致，未写入钥匙串/)
+    assert.equal(result.error.code, 'account_mismatch')
+    assert.deepEqual(result.writes, [])
+    assert.match(result.output, /授权账号：someone-else@example\.org/)
+  })
+
+  it('ID token 的 aud、iss、exp 或邮箱不对：报错，不写钥匙串', async () => {
+    for (const claims of [
+      { aud: 'other-client.apps.googleusercontent.com' },
+      { iss: 'https://evil.example.com' },
+      { exp: NOW / 1000 - 10 },
+      { email_verified: false },
+      { email: undefined },
+    ]) {
+      const result = await loginWith({}, claims)
+      assert.match(result.error?.message ?? '', /ID token/, JSON.stringify(claims))
+      assert.deepEqual(result.writes, [])
+    }
+    assert.equal(
+      accountFromIdToken(idToken({ aud: [CLIENT_ID] }), CLIENT_ID, NOW),
+      'owner@example.com',
+    )
+    assert.throws(() => accountFromIdToken('not-a-jwt', CLIENT_ID, NOW), /有效的 ID token/)
   })
 
   it('没有勾选全部 scope 或没有返回刷新令牌时报错，不写钥匙串', async () => {
@@ -157,6 +252,7 @@ describe('Google OAuth（add-growth-autoprovision 4.3）', () => {
           fetch: fakeTokenEndpoint(options).fetch,
           open: fakeBrowser().open,
           timeoutMs: 5_000,
+          now: () => NOW,
         }),
         /login google/,
       )
