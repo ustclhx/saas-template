@@ -659,7 +659,7 @@ export function registerProjectAppNav() {
 通知时不渲染这个折叠块，其他页面的内容区不再有通知块。
 
 每个页面都要设计并实现四种状态：正常、空、加载、错误；在 390px 宽无横向滚动，浅色与深色均正确。
-根布局与公开页面的数据读取失败时降级，不让整页报错。
+文字按 [§6.2 多语言溢出](#62-多语言溢出) 处理。根布局与公开页面的数据读取失败时降级，不让整页报错。
 
 ### 6.1 业务界面组件
 
@@ -690,6 +690,80 @@ DailyClaimNotice」两节用中性示例数据展示全部状态。
 消息评分（`setMessageFeedback`；点踩原因为画板的四个选项，取值 `FEEDBACK_REASONS` 与服务端校验、`ai_message_feedback.reason` 的约束一致，刷新后还原，后台 `/admin/feedback` 可按原因筛选；共享对话勾选项写入 `ai_message_feedback.share_conversation`，只有同意的反馈后台才能查看被评回复与之前最近 3 条消息）与余额不足弹窗（`INSUFFICIENT_CREDITS` 的数值，入口跳到账单页 `#credit-packs` /
 `#subscriptions`，构建时套餐快照中明确没有订阅时不显示订阅入口；`CREDIT_DEBT` 等仍为账单链接）。`CreditEstimate`、`LockedFeature`、
 `DailyClaimNotice` 暂只在 `/dev/ui` 展示，由后续页面（账单页 8.7、长文阅读器 8.4 等）按需接入。
+
+### 6.2 多语言溢出
+
+新页面与改动的页面在 390px 宽下按下表检查，页面不得出现横向滚动。
+
+| 元素 | 默认行为 |
+|---|---|
+| 按钮（含带文字的图标按钮、表单提交按钮、工具条操作） | 文字不换行、不截断。容器为按钮让位，按钮组可换行排布，工具条可把溢出的操作收进菜单，手机上按钮可通栏。 |
+| 表头、徽标、标签页、侧边栏条目、面包屑 | 单行截断加省略号。可用键盘聚焦的元素用 Tooltip 提供完整文字，不可聚焦的用 `title`。 |
+| 标题（页面 h1–h3、卡片标题、对话框标题） | 允许换行，保留完整标题。长词与长链接用 `overflow-wrap: anywhere`。 |
+| 正文、说明文字 | 正常换行。长词与长链接用 `overflow-wrap: anywhere`。 |
+| 表单标签 | 标签可换行，为标签和输入框分别留出足够宽度。 |
+
+**溢出验收语言**取项目已启用语言中界面短文案平均显示宽度最大的一种。对所有已启用语言共有的文案键，
+去掉 `{占位符}` 和标签后，将默认语言中不超过 40 个字符的键计为短文案，主要覆盖按钮、标签与表头。
+东亚宽字符与全角字符（Unicode East Asian Width 的 W、F）按 1em 计，其余字符按 0.55em 计（Inter 平均字宽的近似值）。
+用显示宽度比较语言，并用各语言在短文案中最宽的键数作为辅证。
+
+模板选定 `en`，也是模板的默认语言。2026-12-02 核对，`en` 与 `zh` 共有 1569 个文案键，其中短文案 1230 个。
+
+| 语言 | 全部文案平均字符数 | 全部文案平均宽度 | 短文案平均宽度 | 短文案中最宽的键数 |
+|---|---|---|---|---|
+| en | 28.4 | 15.64em | 8.30em | 1148 |
+| zh | 9.7 | 9.08em | 5.06em | 82 |
+
+衍生项目把选定结果写入 `docs/design/visual-system.md`。启用语言变化时重新统计并更新选定结果。
+设计画板与验收截图按 [§8.2](#82-设计稿确认与原型索引) 使用这一语言。
+
+在项目根目录运行以下只读命令（需 Python 3）。参数依次为默认语言和其余已启用语言，关闭多语言时只传默认语言。
+宽度并列的键计入排在最前的语言，平均宽度并列时也按同一顺序选定。
+
+```sh
+python3 - en zh <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+from unicodedata import east_asian_width
+
+def read_messages(locale):
+    messages = {}
+    for path in sorted((Path("apps/web/messages") / locale).glob("*.json")):
+        for key, value in json.loads(path.read_text(encoding="utf-8")).items():
+            if key != "$schema" and isinstance(value, str):
+                messages[key] = re.sub(r"{[^{}]*}|</?\w[^<>]*>", "", value)
+    return messages
+
+def width(text):
+    return sum(100 if east_asian_width(char) in ("W", "F") else 55 for char in text)
+
+locales = sys.argv[1:]
+messages = {locale: read_messages(locale) for locale in locales}
+keys = set.intersection(*(set(entries) for entries in messages.values()))
+short = [key for key in keys if len(messages[locales[0]][key]) <= 40]
+if not short:
+    raise SystemExit("没有共有短文案，请检查默认语言与启用语言参数")
+
+widths = {locale: {key: width(messages[locale][key]) for key in keys} for locale in locales}
+widest = {locale: 0 for locale in locales}
+for key in short:
+    widest[max(locales, key=lambda locale: widths[locale][key])] += 1
+
+print(f"共有文案键 {len(keys)}，短文案键 {len(short)}")
+print("语言 | 全部文案平均字符数 | 全部文案平均宽度 | 短文案平均宽度 | 短文案中最宽的键数")
+short_totals = {}
+for locale in locales:
+    chars = sum(len(messages[locale][key]) for key in keys)
+    total_width = sum(widths[locale].values())
+    short_totals[locale] = sum(widths[locale][key] for key in short)
+    print(f"{locale} | {chars / len(keys):.1f} | {total_width / len(keys) / 100:.2f}em"
+          f" | {short_totals[locale] / len(short) / 100:.2f}em | {widest[locale]}")
+print(f"溢出验收语言 {max(locales, key=short_totals.get)}")
+PY
+```
 
 ## 7. 组件预览页
 
@@ -722,8 +796,18 @@ DailyClaimNotice」两节用中性示例数据展示全部状态。
 三个名字各管一件事：`docs/design-system.md`（本文，模板设计规范）、`docs/design-system/`（模板自己的设计稿副本，
 生成器不复制到衍生项目）、`docs/design/`（衍生项目自有的视觉规范、参考、原型副本与 forks 登记）。
 
-- **画布**：claude.ai 的 Design Artifact 类型。状态矩阵：正常态做桌面 / 移动 × 浅色 / 深色 4 块，空、加载、错误各 1 块
-  （移动 + 浅色）；画布支持 tweak 切换时可替代单独画板。套用现有页面模式的新页面可只画正常态与一个异常态。
+- **画布**用 claude.ai 的 Design Artifact 类型，按下表覆盖状态。画布支持 tweak 切换时，可用切换代替单独画板。
+
+  | 状态 | 画板 |
+  |---|---|
+  | 正常态 | 桌面 1440 与移动 390 各画浅色、深色，共 4 块。含按断点换形态的组件时，加 1 块 768 宽的浅色正常态。 |
+  | 空、加载、错误 | 移动浅色各 1 块，另补至少 1 块深色异常态。优先画深色错误态，检查危险色与淡底的对比度。 |
+  | 套用现有页面模式的新页面 | 覆盖正常态与 1 个深色异常态。 |
+
+  按断点换形态的组件包括工作台侧边栏（768 以下为抽屉）、阅读器目录与 `EmbeddedChat`（768 以下为底部抽屉）。
+  移动浅色正常态用 [§6.2 的溢出验收语言](#62-多语言溢出)。默认语言不同时，另画一块默认语言的移动画板或用 tweak 切换语言。
+  有 768 宽画板时，用 768×1024 浅色截图与之对照。验收时在溢出验收语言的路由前缀下至少截一张 390 宽的图。
+  默认语言使用无前缀地址的站点沿用该地址。应用区沿用无前缀路由，通过账号语言与会话切换文案，见 [多语言 SEO 规范](multilingual-seo.md#ml-02-不按语言跳转)。
 - **确认**（使用者 2026-12-02 决定）：「设计师」指项目中负责出设计稿与评审界面 PR 的常驻 agent。确认者按设计稿的内容分两类：
   - **使用者本人确认**：
     1. 新站（新衍生项目或多站点项目的新站点）的视觉方向，以及改变已有视觉方向（品牌 token、字体、多站点配色）；
@@ -741,9 +825,10 @@ DailyClaimNotice」两节用中性示例数据展示全部状态。
   - **不能出稿的 agent**（Codex、子代理、并行 worker，即不能创建 Artifact 或不承担设计师职责的 agent）不自行出稿，也不替使用者或设计师确认。
     缺设计稿时把页面清单、用户角色与数据来源交给设计师（经协调者或项目约定的渠道）请其出稿，不必停下等使用者；项目没有设计师时停止并报告。
   - 确认后画布再改动，须由原类别的确认者重新确认，并同步更新副本与索引。
-- **副本**：确认后保存可离线打开的副本，实现与验收以副本为准，链接失效不影响开发。做法（tasks 8.1 实跑结论）：用 Artifact 工具
-  `action: read` 的 `paths` 取回画布 `project/` 下的各画板 `*.dc.html` 与 `canvas.json`，原样存入副本目录的子目录；
-  源码依赖画布运行时，不能离线渲染，但包含布局、token、文案与状态分支，足以作为实现与验收依据。需要图片时请使用者从画布导出各画板 PNG 放在同目录。
+- **副本**在确认时保存。用 Artifact 工具 `action: read` 的 `paths` 取回画布 `project/` 下的各画板 `*.dc.html` 与
+  `canvas.json`，原样存入以画布命名的子目录。设计师同时为每块画板保存原尺寸 PNG，与对应的 `<画板>.dc.html` 同目录、同名
+  （`<画板>.png`）。项目没有设计师时由出稿的协调者导出。源码保留布局、token、文案和状态分支，PNG 用于离线查看与截图对照。
+  实现与验收以副本为准，画布链接失效时仍可继续。
   - 模板：`docs/design-system/prototypes/<画布>/<画板>.dc.html`
   - 衍生项目：`docs/design/prototypes/<画布>/<画板>.dc.html`
 - **原型索引**：副本目录下的 `README.md`（模板 `docs/design-system/prototypes/README.md`，项目 `docs/design/prototypes/README.md`），
@@ -755,7 +840,7 @@ DailyClaimNotice」两节用中性示例数据展示全部状态。
   「确认者与依据」的写法：使用者确认写 `使用者：「<原话>」`；设计师确认写 `设计师：<依据>`。
   2026-12-02 之前登记的行表头为「使用者确认原话」，均为使用者确认，改表头时在原话前补「使用者：」即可。
 
-- **关卡检查**：索引里有本页面这一行，且该行的副本文件存在。
+- **关卡检查**须找到本页面的索引行、该行指向的各个 `.dc.html` 及其同目录的同名 PNG。2026-12-02 之前登记的行豁免 PNG，改到对应页面时补齐。
 
 ### 8.3 参考来源
 

@@ -106,3 +106,22 @@ test('设计关卡：确认者分使用者与设计师，真机验收不是前�
   for (const name of ['new-page', 'new-static-page'])
     assert.match(skill(name), /不能出稿的 agent[^\n]*找设计师出稿/, `${name} 缺设计稿时应找设计师`)
 })
+
+test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 副本', () => {
+  const [, matrix, copy, acceptance] = skill('ui-design').split(/\n## (?:[456]\. |常见故障)/)
+  assert.match(matrix, /深色异常态/)
+  assert.match(matrix, /768 宽/)
+  assert.match(matrix, /溢出验收语言/)
+  assert.match(copy, /每块画板[^\n]*原尺寸 PNG/)
+  assert.match(
+    acceptance,
+    /playwright screenshot[^\n]*--viewport-size=768,1024[^\n]*--color-scheme=light/,
+  )
+  assert.match(
+    acceptance,
+    /playwright screenshot[^\n]*--viewport-size=390,844[^\n]*<溢出验收语言的页面地址>/,
+  )
+
+  const [, gate] = read('docs/design-system.md').split(/\n### 8\.[23] /)
+  assert.match(gate, /^- \*\*关卡检查\*\*[^\n]*\.dc\.html[^\n]*同名 PNG/m)
+})
