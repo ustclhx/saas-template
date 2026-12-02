@@ -350,6 +350,75 @@ test('multi-site pages: expected site follows the checked host through the inlin
   )
 })
 
+test('pvuv: config resolves to the expected site for the checked host, absent when unset, never loaded twice (add-growth-autoprovision 3.3)', async () => {
+  const inline = (config) =>
+    `<script type="application/json" id="saas-pvuv">${JSON.stringify(config)}</script>`
+  const good = {
+    sites: { 'own.example': 'site_own', 'other.example': 'site_other' },
+    fallback: '',
+    scriptUrl: 'https://www.pvuv.ai/f.js',
+    api: 'https://in.pvuv.ai',
+    exclude: '/app,/app/*',
+  }
+  const multi = { pvuvSites: 'www.own.example=site_own,other.example=site_other' }
+  const check = (head, options) => isolationProblems({ '/': [200, page(goodHead + head)] }, options)
+
+  // 未配置：页面没有 pvuv 时通过；出现配置时报错
+  assert.deepEqual(await isolationProblems({}, {}), [])
+  assert.match(
+    (await check(inline(good), {})).join(),
+    /pvuv config present but this environment has no pvuv site/,
+  )
+
+  // 多站：按被检查的域名解析
+  assert.deepEqual(await check(inline(good), multi), [])
+  const crossed = { ...good, sites: { 'own.example': 'site_other' } }
+  assert.match(
+    (await check(inline(crossed), multi)).join(),
+    /pvuv site for own\.example is site_other, not site_own/,
+  )
+  assert.match((await isolationProblems({}, multi)).join(), /pvuv config missing or invalid/)
+  const evil = { ...good, scriptUrl: 'https://evil.example/f.js' }
+  assert.match(
+    (await check(inline(evil), multi)).join(),
+    /pvuv script https:\/\/evil\.example\/f\.js is not on https:\/\/www\.pvuv\.ai/,
+  )
+
+  // 单站与未登记域名退回兜底
+  const single = { ...good, sites: {}, fallback: 'site_own' }
+  assert.deepEqual(await check(inline(single), { pvuvSite: 'site_own' }), [])
+  assert.match(
+    (await check(inline(single), { pvuvSite: 'site_x' })).join(),
+    /is site_own, not site_x/,
+  )
+  assert.deepEqual(
+    await check(
+      inline({ ...good, sites: { 'other.example': 'site_other' }, fallback: 'site_fb' }),
+      {
+        pvuvSite: 'site_fb',
+        pvuvSites: 'other.example=site_other',
+      },
+    ),
+    [],
+  )
+
+  // 两个 f.js 来源：模板配置 + 项目自有内联加载器，或两个静态脚本
+  const ownLoader = `<script>(function(){var s=document.createElement('script');s.src="https://www.pvuv.ai/f.js";document.head.appendChild(s)})()</script>`
+  assert.match((await check(inline(good) + ownLoader, multi)).join(), /found 2 pvuv loaders/)
+  const tag = '<script defer src="https://www.pvuv.ai/f.js" data-site="site_own"></script>'
+  assert.match((await check(tag + tag, {})).join(), /found 2 pvuv loaders/)
+  // 迁移期：项目自有加载器（xuanxue 形态，按 id 去重后插入 f.js）与模板单站配置并存，同样算重复
+  const xuanxueLoader = `<script>(function(){if(["own.example"].indexOf(location.hostname)<0||document.getElementById("xuanxue-pvuv"))return;var s=document.createElement('script');s.id="xuanxue-pvuv";s.src="https://www.pvuv.ai/f.js";document.head.appendChild(s)})()</script>`
+  assert.match(
+    (await check(inline(single) + xuanxueLoader, { pvuvSite: 'site_own' })).join(),
+    /found 2 pvuv loaders \(f\.js\), expected at most one/,
+  )
+  // 项目自有的单个加载器（迁移前）不触发模板的检查
+  assert.deepEqual(await check(ownLoader, {}), [])
+
+  assert.match((await isolationProblems({}, { pvuvSites: 'bad' })).join(), /PVUV_SITES/)
+})
+
 test('IndexNow submits only this site URLs, skips without a key and never fails the release', async () => {
   const calls = []
   const fetchImpl = async (url, init) => {
@@ -459,4 +528,35 @@ test('gate expectations follow the template analytics switch, not just the env v
   assert.equal(await expected('features: {"analytics":false,"blog":true}'), '')
   assert.equal(await expected("features: { analytics: 'posthog' }"), '')
   assert.equal(expectedFromWrangler('staging', root).plausibleSites, '')
+})
+
+test('gate expectations for pvuv follow the env vars and turn off only with analytics=false', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'site-isolation-pvuv-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'apps/web'), { recursive: true })
+  await writeFile(
+    join(root, 'apps/web/wrangler.jsonc'),
+    JSON.stringify({
+      env: {
+        production: {
+          vars: { APP_URL: SITE, PVUV_SITE: 'site_fb', PVUV_SITES: 'own.example=site_own' },
+        },
+      },
+    }),
+  )
+  const expected = async (config) => {
+    await writeFile(join(root, 'template.config.ts'), config)
+    const { pvuvSite, pvuvSites } = expectedFromWrangler('production', root)
+    return [pvuvSite, pvuvSites]
+  }
+  const on = ['site_fb', 'own.example=site_own']
+  assert.deepEqual(await expected("features: { analytics: 'plausible' }"), on)
+  assert.deepEqual(await expected("features: { analytics: 'posthog' }"), on)
+  assert.deepEqual(await expected('features: { blog: true }'), on)
+  assert.deepEqual(await expected('features: { analytics: false }'), ['', ''])
+  // 模板自己的配置：两个环境都为空值
+  for (const environment of ['staging', 'production']) {
+    const { pvuvSite, pvuvSites } = expectedFromWrangler(environment)
+    assert.deepEqual([pvuvSite, pvuvSites], ['', ''])
+  }
 })

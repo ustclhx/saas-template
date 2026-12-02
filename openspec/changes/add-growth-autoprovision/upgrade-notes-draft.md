@@ -17,7 +17,7 @@ breaking: false
 
 ## 配置变更
 
-- 可选的 `PVUV_SITE` 与 `PVUV_SITES` 分别用于单站 ID 和域名到 site ID 的映射。Cloudflare 写入 web 对应环境的 vars，自托管写入 `.env`。两个变量默认留空，空值保留现有页面输出，项目已有配置按 template-sync 规则合并。
+- 可选的 `PVUV_SITE` 与 `PVUV_SITES` 分别用于单站 ID 和域名到 site ID 的映射。Cloudflare 写入 web 对应环境的 vars，自托管写入 `.env`。两个变量默认留空。未配置时，页面 HTML、水合数据与 CSP 不变，也不发出任何 pvuv 请求；客户端包里会多出 pvuv 的几个字符串常量与判断代码。项目已有配置按 template-sync 规则合并。建议只配置 `PVUV_SITES` 映射：`PVUV_SITE` 兜底会让所有未登记的访问域名（预览地址、别名）都计入该 site。
 - 自托管预渲染用 `template.config.ts` 的 `analytics.pvuvSite` 与 `analytics.pvuvSites`，默认留空。
 - 部署绑定无增删。
 

@@ -1,4 +1,4 @@
-import { plausibleSite } from '@saas/config'
+import { plausibleSite, pvuvSite } from '@saas/config'
 import { AppError, toErrorResponse } from '@saas/shared'
 import { log, withLogContext } from '@saas/shared/log'
 import { createStartHandler, defaultStreamHandler } from '@tanstack/react-start/server'
@@ -76,6 +76,7 @@ export default {
       sentryDsn: process.env.SENTRY_DSN,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, process.env)?.origin,
       clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),
+      pvuv: pvuvSite(templateConfig.features.analytics, process.env) !== null,
       storageOrigin: process.env.S3_ENDPOINT,
     })
     headers.set('x-request-id', runtime.requestMeta.requestId)

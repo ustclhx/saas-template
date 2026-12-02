@@ -9,7 +9,7 @@
 // 启用插件（plugins.worker.gen.ts）的 fetch 前置处理在网关与 Start 之前依次调用，返回 Response 即结束；
 // 插件入口的具名导出（Durable Object 类等）由本入口原样导出，wrangler 绑定按类名引用。
 import { type AuthEmail, parseAuthEnv, type SendAuthEmail } from '@saas/auth'
-import { loadEnv, plausibleSite } from '@saas/config'
+import { loadEnv, plausibleSite, pvuvSite } from '@saas/config'
 import type { Database } from '@saas/db'
 import type { KeyValueStore, RequestMetadata } from '@saas/platform'
 import {
@@ -90,6 +90,7 @@ export default {
       sentryDsn: env.SENTRY_DSN,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, env)?.origin,
       clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),
+      pvuv: pvuvSite(templateConfig.features.analytics, env) !== null,
     }
     return withSecurityNonce(nonce, () =>
       withLogContext(context, async () => {
@@ -187,6 +188,8 @@ function createCloudflareWebRuntime(
     PLAUSIBLE_DOMAIN: env.PLAUSIBLE_DOMAIN,
     PLAUSIBLE_HOST: env.PLAUSIBLE_HOST,
     PLAUSIBLE_SITES: env.PLAUSIBLE_SITES,
+    PVUV_SITE: env.PVUV_SITE,
+    PVUV_SITES: env.PVUV_SITES,
     INDEXNOW_KEY: env.INDEXNOW_KEY,
     PAYMENT_MODE: env.PAYMENT_MODE,
     SENTRY_ENVIRONMENT: env.SENTRY_ENVIRONMENT,

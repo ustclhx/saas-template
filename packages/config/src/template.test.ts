@@ -340,6 +340,8 @@ describe('defineTemplateConfig', () => {
       plausibleDomain: '',
       plausibleHost: '',
       plausibleSites: '',
+      pvuvSite: '',
+      pvuvSites: '',
       clarityProjectId: '',
     })
     expect(config.ai).toEqual({

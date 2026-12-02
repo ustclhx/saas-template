@@ -85,6 +85,40 @@ function plausibleSiteIds(vars = {}) {
   )
 }
 
+/** pvuv 单站 site id 的格式：与映射值相同（packages/config/src/analytics.ts 的 SITE_PATTERN）。 */
+const PVUV_SITE_PATTERN = /^[^\s=,]+$/
+
+/** 一个环境会上报到的全部 pvuv site：映射值加上兜底 PVUV_SITE；映射无法解析时只取兜底。 */
+export function pvuvSiteIds(vars = {}) {
+  const parsed = parsePlausibleSites(vars.PVUV_SITES)
+  return new Set(
+    [...Object.values(parsed.sites ?? {}), vars.PVUV_SITE?.trim() ?? ''].filter(Boolean),
+  )
+}
+
+/**
+ * pvuv 配置（add-growth-autoprovision 决策 7）：PVUV_SITES 与 PLAUSIBLE_SITES 同一格式，PVUV_SITE 为单个 site id；
+ * staging 与 production 不得共用任何一个 pvuv site id，否则测试流量会计入生产站。
+ */
+export function checkPvuvVars(app, staging = {}, production = {}) {
+  const problems = []
+  for (const [environment, vars = {}] of [
+    ['staging', staging],
+    ['production', production],
+  ]) {
+    const parsed = parsePlausibleSites(vars.PVUV_SITES)
+    if (parsed.error) problems.push(`${app}: env.${environment} PVUV_SITES ${parsed.error}`)
+    const site = vars.PVUV_SITE?.trim()
+    if (site && !PVUV_SITE_PATTERN.test(site))
+      problems.push(`${app}: env.${environment} PVUV_SITE "${site}" is not a valid site id`)
+  }
+  const productionSites = pvuvSiteIds(production)
+  for (const site of pvuvSiteIds(staging))
+    if (productionSites.has(site))
+      problems.push(`${app}: staging and production share pvuv site ${site}`)
+  return problems
+}
+
 export function bindingNames(env = {}) {
   const names = [
     ...(env.ai ? [`ai:${env.ai.binding}`] : []),
@@ -160,6 +194,7 @@ export function checkEnvs(app, config) {
     if (productionSites.has(site) && !bothFallback)
       problems.push(`${app}: staging and production share Plausible site ${site}`)
   }
+  problems.push(...checkPvuvVars(app, staging.vars, production.vars))
   // 限流命名空间按账号计数：任意两个环境共用 namespace_id 会让计数串到一起。
   const environments = [
     ['top-level', config],

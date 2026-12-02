@@ -1,4 +1,4 @@
-import { plausibleSite } from '@saas/config'
+import { plausibleSite, pvuvSite } from '@saas/config'
 import type { NodeEnv } from '@saas/config/node'
 import { createNodeRequestMetadata, withNodeRequestContext } from '@saas/platform/node'
 import { log } from '@saas/shared/log'
@@ -31,6 +31,13 @@ export async function fetch(request: ServerRequest): Promise<Response> {
       })
     )?.origin,
     clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),
+    // 与 Plausible 相同：运行时环境变量优先，预渲染页读 template.config.ts 的 analytics.pvuvSite(s)
+    pvuv:
+      (pvuvSite(templateConfig.features.analytics, process.env) ??
+        pvuvSite(templateConfig.features.analytics, {
+          PVUV_SITE: templateConfig.analytics.pvuvSite,
+          PVUV_SITES: templateConfig.analytics.pvuvSites,
+        })) !== null,
     storageOrigin: process.env.S3_ENDPOINT,
   }
   const meta = (resources?.metadata ?? previewMetadata)(

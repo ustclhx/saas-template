@@ -105,6 +105,15 @@ const nodeEnvBaseSchema = /* @__PURE__ */ (() =>
       .string()
       .optional()
       .transform((value) => (value?.trim() ? value : undefined)),
+    // 可选的 pvuv.ai 页面统计（docs/analytics.md）；空串按未设置处理，格式由 pvuvSite 与发布门禁校验。
+    PVUV_SITE: z
+      .string()
+      .optional()
+      .transform((value) => (value?.trim() ? value : undefined)),
+    PVUV_SITES: z
+      .string()
+      .optional()
+      .transform((value) => (value?.trim() ? value : undefined)),
     INDEXNOW_KEY: z.string().optional(),
     TURNSTILE_SECRET_KEY: secret.optional(),
     STRIPE_SECRET_KEY: secret.optional(),

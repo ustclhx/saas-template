@@ -402,6 +402,12 @@ export interface TemplateConfig<L extends string = string> {
      * 一个部署服务多个域名时配置，动态页面以环境变量 PLAUSIBLE_SITES 为准（docs/analytics.md §4）。
      */
     readonly plausibleSites: string
+    /**
+     * 同上，只用于 selfhost 预渲染：可选的 pvuv.ai 页面统计。pvuvSite 为单站 site id（多站时兜底未登记域名），
+     * pvuvSites 为 `host=siteId,host=siteId` 映射；默认空串即不统计。动态页面以环境变量 PVUV_SITE / PVUV_SITES 为准。
+     */
+    readonly pvuvSite: string
+    readonly pvuvSites: string
     /** Clarity 热力图项目 ID，留空即关闭（默认）；会录制会话，不作为转化真相源，启用前更新隐私政策 */
     readonly clarityProjectId: string
   }
@@ -544,6 +550,8 @@ export const templateConfigDefaults = {
     plausibleDomain: '',
     plausibleHost: '',
     plausibleSites: '',
+    pvuvSite: '',
+    pvuvSites: '',
     clarityProjectId: '',
   },
 } as const satisfies Omit<TemplateConfig<DefaultLocale>, 'app'>

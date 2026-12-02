@@ -17,6 +17,7 @@ import { templateConfig } from '../../server/template-config.ts'
 import { isAppAreaPath } from '../i18n/app-area.ts'
 import { mayCapture } from './client.ts'
 import { type MultiSiteConfig, PLAUSIBLE_CONFIG_ID } from './head.ts'
+import { loadPvuv, sendPvuvEvent } from './pvuv.ts'
 
 interface PlausibleQueue {
   (event: string, options: { u: string; props: Record<string, string> }): void
@@ -119,6 +120,15 @@ export function startClarity(pathname: string) {
 }
 
 /**
+ * 可选的 pvuv.ai 页面统计：与 Cloudflare Web Analytics 一样是附加的流量统计，不需要同意弹窗，
+ * 但同样随 features.analytics = false 关闭并尊重 DNT / GPC；只在公开页面、头部有 #saas-pvuv 配置时插入脚本。
+ */
+export function startPvuv(pathname: string) {
+  if (templateConfig.features.analytics === false || !trackingAllowed()) return
+  loadPvuv(pathname)
+}
+
+/**
  * 统一埋点入口。注册与付款事件由服务端上报，类型上不接受；
  * 脚本未注入（未配置或本环境关闭）时静默跳过。
  */
@@ -132,6 +142,8 @@ export function trackEvent(event: ClientAnalyticsEvent, input: { plan?: string }
     plan: input.plan,
     device: analyticsDevice(navigator.userAgent),
   })
+  // 页面浏览由 f.js 自行统计；其余事件只在公开页面、解析到 site 时转发（规则见 pvuv.ts）
+  if (event !== 'page_view') sendPvuvEvent(event, { ...props })
   const target = window as AnalyticsWindow
   if (templateConfig.features.analytics === 'posthog') {
     // 页面浏览由 startPostHog 负责，避免重复计数。

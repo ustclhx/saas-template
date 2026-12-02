@@ -11,7 +11,7 @@ import { LanguageAssist } from '../features/i18n/language-assist.tsx'
 import { LanguageControls } from '../features/i18n/language-controls.tsx'
 import { privateMeta } from '../features/seo/metadata.ts'
 import {
-  getPlausibleSite,
+  getAnalyticsSites,
   getSafeImpersonation,
   getSeoOrigin,
 } from '../features/seo/origin.functions.ts'
@@ -26,13 +26,14 @@ export const Route = createRootRoute({
     htmlAttributes: getHtmlAttributes(location.pathname),
   }),
   loader: async () => {
-    const [impersonation, announcement, appUrl, plausible] = await Promise.all([
+    const [impersonation, announcement, appUrl, { plausible, pvuv }] = await Promise.all([
       getSafeImpersonation(),
       getAnnouncement(),
       getSeoOrigin(),
-      getPlausibleSite(),
+      getAnalyticsSites(),
     ])
-    return { impersonation, announcement, appUrl, plausible }
+    // 未配置 pvuv 时不加这个键：水合数据与未引入 pvuv 时逐字节相同
+    return { impersonation, announcement, appUrl, plausible, ...(pvuv ? { pvuv } : {}) }
   },
   staleTime: Infinity,
   head: ({ matches, loaderData }) => ({
@@ -54,6 +55,7 @@ export const Route = createRootRoute({
         matches.at(-1)?.pathname ?? '/',
         templateConfig,
         loaderData?.plausible,
+        loaderData && 'pvuv' in loaderData ? loaderData.pvuv : null,
       ),
     ],
   }),

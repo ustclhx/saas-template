@@ -45,6 +45,9 @@ export interface WebRuntime {
       readonly PLAUSIBLE_DOMAIN?: string | undefined
       readonly PLAUSIBLE_HOST?: string | undefined
       readonly PLAUSIBLE_SITES?: string | undefined
+      /** 可选的 pvuv.ai 页面统计（features/analytics/pvuv.ts）；未设置即不统计 */
+      readonly PVUV_SITE?: string | undefined
+      readonly PVUV_SITES?: string | undefined
       readonly INDEXNOW_KEY?: string | undefined
       /** 组件预览页 /dev/ui 开关，仅 `true` 时开放（features/ui-preview） */
       readonly UI_PREVIEW?: string | undefined

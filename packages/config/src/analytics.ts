@@ -90,3 +90,33 @@ export function plausibleSite(
     eventUrl: `${origin}/api/event`,
   }
 }
+
+/** pvuv.ai 的脚本与上报地址（https://api.pvuv.ai/docs/tracking.md，2026-12-02 核对）；CSP 按配置放行这两个 origin。 */
+export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
+export const PVUV_SCRIPT_ORIGIN = 'https://www.pvuv.ai'
+export const PVUV_API_ORIGIN = 'https://in.pvuv.ai'
+
+/** 浏览器可见的 pvuv 配置：与 Plausible 多站对称，按访问域名选择 site，未登记的域名退回 fallback。 */
+export interface PvuvSite {
+  /** 单站时的 site id；配置了 sites 时是未登记访问域名的兜底，空串表示不统计 */
+  readonly fallback: string
+  /** 访问域名（已规范化）→ site id；未配置 PVUV_SITES 时为空对象 */
+  readonly sites: Readonly<Record<string, string>>
+}
+
+/**
+ * 可选的 pvuv.ai 页面统计（add-growth-autoprovision 决策 7）。pvuv 是附加的流量统计，不参与 features.analytics 的单选，
+ * 但同样随 `features.analytics = false` 关闭。映射与 PLAUSIBLE_SITES 共用一个解析器；
+ * 未配置、映射或 site id 格式错误时返回 null：页面不输出配置、CSP 不放行 pvuv。
+ */
+export function pvuvSite(
+  analytics: 'plausible' | 'posthog' | false,
+  env: { PVUV_SITE?: string | undefined; PVUV_SITES?: string | undefined },
+): PvuvSite | null {
+  if (analytics === false) return null
+  const fallback = env.PVUV_SITE?.trim() ?? ''
+  const parsed = parsePlausibleSites(env.PVUV_SITES)
+  if ('error' in parsed || (fallback && !SITE_PATTERN.test(fallback))) return null
+  if (!fallback && Object.keys(parsed.sites).length === 0) return null
+  return { fallback, sites: parsed.sites }
+}

@@ -98,6 +98,9 @@
         "SENTRY_ENVIRONMENT": "staging",
         "PLAUSIBLE_DOMAIN": "saas-template-staging",
         "PLAUSIBLE_HOST": "https://stats.ganjiday.com",
+        // 可选的 pvuv.ai 页面统计（docs/analytics.md）：留空即不统计；staging 与 production 不得共用 site id
+        "PVUV_SITE": "",
+        "PVUV_SITES": "",
         "AI_FAULT_INJECTION": "enabled",
         "PAYMENT_MODE": "test",
         "UI_PREVIEW": "true",
@@ -159,6 +162,9 @@
         "SENTRY_ENVIRONMENT": "production",
         "PLAUSIBLE_DOMAIN": "",
         "PLAUSIBLE_HOST": "",
+        // pvuv 的公开 site id，可由 `pnpm growth:provision --only pvuv --write-config` 写入
+        "PVUV_SITE": "",
+        "PVUV_SITES": "",
         "APP_URL": "https://app.ezarouter.cc",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFXeXLLV-NITAkGX",
         "AI_TEXT_EGRESS": "direct",

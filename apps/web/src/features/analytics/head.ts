@@ -1,5 +1,6 @@
 import type { TemplateConfig } from '@saas/config'
 import { isAppAreaPath } from '../i18n/app-area.ts'
+import { pvuvHeadScript } from './pvuv.ts'
 
 const NOT_TRACKED = /^\/(?:admin|api)(?:\/|$)/
 
@@ -37,6 +38,7 @@ function plausibleScript(plausible: {
 /**
  * 无 Cookie 的流量统计只放在公开页面；未配置公开 token 时不输出脚本。
  * Plausible 负责产品漏斗，应用区也要加载，但不进入后台与接口路径。
+ * pvuv 是可选的附加流量统计，只在公开页面输出配置（pvuv.ts）；未配置时不输出任何内容。
  */
 export function analyticsHeadScripts(
   pathname: string,
@@ -46,6 +48,7 @@ export function analyticsHeadScripts(
     scriptUrl: string
     sites?: Readonly<Record<string, string>> | undefined
   } | null,
+  pvuv?: { fallback: string; sites: Readonly<Record<string, string>> } | null,
 ) {
   return [
     ...(plausible && !NOT_TRACKED.test(pathname) ? [plausibleScript(plausible)] : []),
@@ -62,5 +65,6 @@ export function analyticsHeadScripts(
             }),
           },
         ]),
+    ...pvuvHeadScript(pathname, pvuv),
   ]
 }
