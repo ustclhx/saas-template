@@ -36,7 +36,10 @@ function GuidePage() {
   const guide = Route.useLoaderData()
   return (
     <MarketingShell>
-      <article lang={guide.locale} className="mx-auto grid max-w-3xl gap-6 px-4 pt-10 pb-16">
+      <article
+        lang={guide.locale}
+        className="mx-auto grid max-w-3xl gap-6 px-4 pt-10 pb-16 md:px-8"
+      >
         <PageBreadcrumb trail={guide.links.breadcrumb} current={guide.title} />
         <h1 className="font-bold text-4xl tracking-tight">{guide.title}</h1>
         {/* 结论置顶：读者与 AI 助手都先看到答案，正文只做展开。 */}

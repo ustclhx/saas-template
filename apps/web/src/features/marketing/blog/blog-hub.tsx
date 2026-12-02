@@ -34,7 +34,7 @@ export function BlogHub({
   const heading = data.page > 1 ? m.marketing_linking_page_title({ title, page: data.page }) : title
   return (
     <MarketingShell>
-      <div className="mx-auto grid max-w-5xl gap-6 px-4 pt-10 pb-16">
+      <div className="mx-auto grid max-w-5xl gap-6 px-4 pt-10 pb-16 md:px-8">
         <PageBreadcrumb trail={data.breadcrumb} current={heading} />
         <header className="grid gap-2">
           <h1 className="font-bold text-4xl tracking-tight">{heading}</h1>

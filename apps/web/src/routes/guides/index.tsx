@@ -36,7 +36,7 @@ function GuideIndexPage() {
   const { guides, breadcrumb } = Route.useLoaderData()
   return (
     <MarketingShell>
-      <div className="mx-auto grid max-w-5xl gap-6 px-4 pt-10 pb-16">
+      <div className="mx-auto grid max-w-5xl gap-6 px-4 pt-10 pb-16 md:px-8">
         <PageBreadcrumb trail={breadcrumb} current={m.marketing_guides_title()} />
         <header className="grid gap-2">
           <h1 className="font-bold text-4xl tracking-tight">{m.marketing_guides_title()}</h1>
