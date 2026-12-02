@@ -9,6 +9,8 @@ export default defineConfig({
   testMatch: 'smoke.spec.ts',
   testIgnore: '**/staging/**',
   globalSetup: './e2e/smoke-setup.ts',
+  // 停用冒烟套餐，免得它留在本地 worktree 库里出现在定价页（CI 的 saas_ci_e2e 为一次性库）
+  globalTeardown: './e2e/smoke-teardown.ts',
   timeout: 60_000,
   globalTimeout: 240_000,
   reporter: [['list'], ['html', { open: 'never' }]],

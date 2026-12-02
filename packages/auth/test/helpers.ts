@@ -136,6 +136,15 @@ export interface SetupOptions {
   readonly maxSeats?: number
 }
 
+/** 记录每条发出 SQL 的数据库客户端，用于断言查询文本（postgres.js 的 debug 回调） */
+export function recordingDb() {
+  const queries: { query: string; params: unknown[] }[] = []
+  const db = createDb(env.HYPERDRIVE, {
+    debug: (_connection, query, params) => queries.push({ query, params }),
+  })
+  return { db, queries }
+}
+
 /**
  * 创建一个 auth 实例与发请求的辅助函数。默认带 KV（CACHE）与 RL_AUTH 绑定、Turnstile 测试令牌，
  * 以及本次 setup 独有的客户端 IP。
