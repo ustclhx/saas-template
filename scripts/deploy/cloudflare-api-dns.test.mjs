@@ -166,6 +166,111 @@ describe('Cloudflare DNS 客户端（add-growth-autoprovision 4.2）', () => {
     assert.equal(net.all.length, before)
   })
 
+  it('TXT 值含引号（会被拆成多段 TXT）与 zone 顶点的 CNAME 都被拒绝，且不发请求', async () => {
+    const cloudflare = fakeCloudflareDns({
+      zones: [{ id: ZONE_ID, name: 'example.com', status: 'active' }],
+    })
+    const { api, net } = client(cloudflare)
+    const zone = await api.findZone('example.com')
+    const before = net.all.length
+    for (const value of [
+      // 去引号合并后像 Google 验证值，但写出去是两段 TXT
+      'google-site-verification=abcd" "efgh1234',
+      // 调用方自己加了引号
+      '"google-site-verification=abcdefgh"',
+      'google-site-verification=abcdefgh"',
+    ]) {
+      await assert.rejects(
+        api.ensureRecord(zone, { type: 'TXT', name: 'example.com', value }),
+        /TXT 值不能含引号/,
+        value,
+      )
+      await assert.rejects(
+        api.createTxtRecord(zone, { name: 'example.com', value }),
+        /TXT 值不能含引号/,
+        value,
+      )
+    }
+    for (const name of ['example.com', 'EXAMPLE.com.'])
+      await assert.rejects(
+        api.ensureRecord(zone, { type: 'CNAME', name, value: 'verify.bing.com' }),
+        /CNAME 不能写在 zone 顶点 example\.com/,
+        name,
+      )
+    await assert.rejects(
+      api.createCnameRecord(zone, { name: 'example.com', target: 'verify.bing.com' }),
+      /zone 顶点/,
+    )
+    assert.equal(net.all.length, before)
+    // 请求层白名单同样拒绝：多段 TXT 内容与顶点 CNAME
+    const path = `/zones/${ZONE_ID}/dns_records`
+    assert.throws(
+      () =>
+        assertDnsRequestAllowed(
+          'POST',
+          path,
+          {
+            type: 'TXT',
+            name: 'example.com',
+            content: '"google-site-verification=abcd" "efgh1234"',
+            ttl: 1,
+          },
+          { zoneName: 'example.com' },
+        ),
+      /TXT 值不能含引号/,
+    )
+    assert.throws(
+      () =>
+        assertDnsRequestAllowed(
+          'POST',
+          path,
+          {
+            type: 'CNAME',
+            name: 'example.com',
+            content: 'verify.bing.com',
+            ttl: 1,
+            proxied: false,
+          },
+          { zoneName: 'example.com' },
+        ),
+      /zone 顶点/,
+    )
+    // 合法值不受影响：zone 根上的单段 TXT、子域名上的 CNAME
+    assert.doesNotThrow(() =>
+      assertDnsRequestAllowed(
+        'POST',
+        path,
+        {
+          type: 'TXT',
+          name: 'example.com',
+          content: '"google-site-verification=abcdefgh"',
+          ttl: 1,
+        },
+        { zoneName: 'example.com' },
+      ),
+    )
+    assert.doesNotThrow(() =>
+      assertDnsRequestAllowed(
+        'POST',
+        path,
+        {
+          type: 'CNAME',
+          name: 'x.example.com',
+          content: 'verify.bing.com',
+          ttl: 1,
+          proxied: false,
+        },
+        { zoneName: 'example.com' },
+      ),
+    )
+    // 拒绝信息不含令牌
+    const error = await api
+      .ensureRecord(zone, { type: 'CNAME', name: 'example.com', value: 'verify.bing.com' })
+      .catch((caught) => caught)
+    assert.ok(error instanceof CloudflareDnsGuardError)
+    assert.ok(!error.message.includes(TOKEN))
+  })
+
   it('CNAME 与同名其他记录冲突时报错，不修改已有记录', async () => {
     const cloudflare = fakeCloudflareDns({
       records: [

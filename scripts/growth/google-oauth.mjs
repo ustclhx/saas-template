@@ -18,6 +18,10 @@ import { runCommand } from './lib/exec.mjs'
  * - openid email 与 ID token 的 aud / iss / email 声明：https://developers.google.com/identity/openid-connect/openid-connect
  *   （「Validating an ID token」：直接从令牌端点经 HTTPS 取得的 ID token 可以不校验签名，但要核对 aud、iss 与 exp）
  * - Testing 状态下刷新令牌 7 天过期：https://developers.google.com/identity/protocols/oauth2#expiration
+ * - 吊销令牌（2026-12-02 核对）：https://developers.google.com/identity/protocols/oauth2/native-app 「Token revocation」：
+ *   向 https://oauth2.googleapis.com/revoke 发请求，令牌作为 token 参数，content-type 为 application/x-www-form-urlencoded，
+ *   成功 200、失败 400 加错误码。官方示例把 token 放在查询串；本实现按 RFC 7009 §2.1
+ *   （https://www.rfc-editor.org/rfc/rfc7009#section-2.1）用 POST 表单正文传递，令牌不进 URL。
  * - scope：https://developers.google.com/site-verification/v1/getting_started 、
  *   https://developers.google.com/webmaster-tools/v1/how-tos/authorizing
  */
@@ -42,6 +46,7 @@ export const LOGIN_SCOPES = ['openid', 'email', ...GOOGLE_SCOPES]
 const ID_TOKEN_ISSUERS = ['https://accounts.google.com', 'accounts.google.com']
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token'
+const REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke'
 const LOGIN_HINT = '重新运行 `pnpm growth:provision login google`，以主人账号授权'
 
 export class GoogleAuthError extends Error {
@@ -272,7 +277,7 @@ export async function getAccessToken({ fetch, client, refreshToken, redact }) {
 
 /**
  * 从令牌端点返回的 ID token 读出授权账号邮箱。令牌经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校验签名，
- * 但要核对 aud（本客户端）、iss（Google）、exp 与 email_verified。失败时的错误信息不含令牌内容。
+ * 但要核对 aud（本客户端）、iss（Google）、exp 与 email_verified（必须为 true）。失败时的错误信息不含令牌内容。
  */
 export function accountFromIdToken(idToken, clientId, now = Date.now()) {
   let claims
@@ -291,9 +296,36 @@ export function accountFromIdToken(idToken, clientId, now = Date.now()) {
     throw new GoogleAuthError('ID token 的 iss 不是 Google', { code: 'bad_id_token' })
   if (typeof claims.exp !== 'number' || claims.exp * 1000 <= now)
     throw new GoogleAuthError('ID token 已过期', { code: 'bad_id_token' })
-  if (typeof claims.email !== 'string' || !claims.email || claims.email_verified === false)
+  // email_verified 必须明确为 true：缺少该声明或取其他值都不能确认邮箱属于授权账号
+  if (typeof claims.email !== 'string' || !claims.email || claims.email_verified !== true)
     throw new GoogleAuthError('ID token 中没有已验证的邮箱', { code: 'bad_id_token' })
   return claims.email.toLowerCase()
+}
+
+/**
+ * 吊销刚签发的令牌（账号不一致时用，令牌不写入钥匙串）。令牌放在 POST 表单正文中，不进 URL，不跟随重定向。
+ * 不抛错：返回 { ok: true } 或 { ok: false, reason }，reason 只含 HTTP 状态、Google 的 error 短代码或网络错误名。
+ */
+export async function revokeToken({ fetch, token }) {
+  if (!token) return { ok: false, reason: '没有可吊销的令牌' }
+  let response
+  try {
+    response = await fetch(REVOKE_ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }).toString(),
+      redirect: 'error',
+    })
+  } catch (error) {
+    return { ok: false, reason: `网络错误（${error?.cause?.code ?? error?.name ?? 'unknown'}）` }
+  }
+  if (response.ok) return { ok: true }
+  let code
+  try {
+    const payload = await response.json()
+    if (typeof payload?.error === 'string') code = payload.error
+  } catch {}
+  return { ok: false, reason: `HTTP ${response.status}${code ? `（${code}）` : ''}` }
 }
 
 async function openInBrowser(url) {
@@ -358,11 +390,19 @@ export async function loginGoogle({
     const expected = await keychain.read(GOOGLE_ACCOUNT_ITEM, { envVar: GOOGLE_ACCOUNT_ENV })
     if (!expected.ok && expected.reason !== 'missing')
       throw new GoogleAuthError(`${expected.message}；无法核对授权账号，未写入钥匙串`)
-    if (expected.ok && expected.value.trim().toLowerCase() !== account)
+    if (expected.ok && expected.value.trim().toLowerCase() !== account) {
+      // 刷新令牌不写入钥匙串，但它在 Google 侧仍然有效：顺手吊销；失败只告警，仍按账号不一致报错
+      const revoked = await revokeToken({ fetch, token: tokens.refreshToken ?? tokens.accessToken })
+      log(
+        revoked.ok
+          ? '已吊销本次为该账号签发的令牌'
+          : `警告：吊销本次签发的令牌失败（${revoked.reason}），请到该 Google 账号的「第三方应用和服务」中移除此应用`,
+      )
       throw new GoogleAuthError(
         `授权账号与 ${GOOGLE_ACCOUNT_ITEM} 配置的账号不一致，未写入钥匙串：请在浏览器中切换到期望的 Google 账号后${LOGIN_HINT}`,
         { code: 'account_mismatch' },
       )
+    }
     if (expected.ok) log(`授权账号与 ${GOOGLE_ACCOUNT_ITEM} 一致`)
     else
       log(

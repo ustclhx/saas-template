@@ -259,8 +259,9 @@ export const GOOGLE_TXT = /^google-site-verification=[A-Za-z0-9_-]{8,128}$/
 const RECORD_KEYS = ['type', 'name', 'content', 'ttl', 'proxied']
 
 /**
- * 新增记录的内容检查：记录名必须是 zone 名本身或其子域名；TXT 只允许 Google 验证值；
- * CNAME 只允许指向 verify.bing.com 且不开代理。返回不通过的原因，通过时返回 null。
+ * 新增记录的内容检查：记录名必须是 zone 名本身或其子域名；TXT 只允许 Google 验证值，且内容只能是一段
+ * 带引号的值（值本身含引号会被 Cloudflare 拆成多段 TXT，直接拒绝）；CNAME 只允许指向 verify.bing.com、
+ * 不开代理，且记录名至少比 zone 多一级（zone 顶点不能有 CNAME）。返回不通过的原因，通过时返回 null。
  */
 export function recordProblem(zoneName, body) {
   const zone = normalizeHost(zoneName)
@@ -272,10 +273,13 @@ export function recordProblem(zoneName, body) {
   if (body.ttl !== 1) return 'TTL 必须为自动'
   if (body.type === 'TXT') {
     if (body.proxied !== undefined) return 'TXT 不能带 proxied'
-    return GOOGLE_TXT.test(normalizeTxt(body.content)) ? null : 'TXT 内容不是 Google 验证值'
+    const value = stripOuterQuotes(body.content)
+    if (value.includes('"')) return 'TXT 值不能含引号'
+    return GOOGLE_TXT.test(value) ? null : 'TXT 内容不是 Google 验证值'
   }
   if (body.type === 'CNAME') {
     if (body.proxied !== false) return 'CNAME 必须不开代理'
+    if (name === zone) return `CNAME 不能写在 zone 顶点 ${zone}`
     return normalizeHost(body.content) === ALLOWED_CNAME_TARGET
       ? null
       : `CNAME 目标只能是 ${ALLOWED_CNAME_TARGET}`
@@ -339,6 +343,12 @@ export function normalizeTxt(content) {
     match[1].replace(/\\(.)/g, '$1'),
   )
   return parts.join('')
+}
+
+/** 只去掉最外层的一对引号（新增记录时内容由 txtBody 加引号），不做多段合并。 */
+const stripOuterQuotes = (content) => {
+  const text = String(content ?? '').trim()
+  return text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1) : text
 }
 
 const normalizeHost = (value) =>
@@ -482,7 +492,8 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
   const txtBody = (name, value) => ({
     type: 'TXT',
     name: normalizeHost(name),
-    content: `"${normalizeTxt(value)}"`,
+    // 不先去引号：调用方给的值含引号时原样带进内容，由 recordProblem 拒绝，不发请求
+    content: `"${String(value ?? '').trim()}"`,
     ttl: 1,
   })
   const cnameBody = (name, target) => ({

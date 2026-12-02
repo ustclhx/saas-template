@@ -275,10 +275,11 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 
 **确认授权账号**（评审 S2）：授权地址里的 state 与 code_challenge 会出现在 `open` 的参数和终端输出中，本机其他进程可能抢先访问回调地址，
 主人也可能登录了多个 Google 账号，因此 login 另外申请 `openid email` 两个 scope，**只用于**从令牌端点返回的 ID token 中读出授权账号邮箱。
-ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校验签名，但核对 `aud`（本客户端）、`iss`（`accounts.google.com`）、`exp` 与 `email_verified`
+ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校验签名，但核对 `aud`（本客户端）、`iss`（`accounts.google.com`）、`exp` 与 `email_verified`（必须为 true，缺少即拒绝）
 （[OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)，2026-12-02）。邮箱打印在本机终端；
 配置了期望账号（钥匙串 `growth-google-account` / 环境变量 `GROWTH_GOOGLE_ACCOUNT`，见决策 11）时，授权账号必须与之一致（大小写不敏感），
-否则报错且不写入刷新令牌；未配置时只打印邮箱并提示可以配置。邮箱是个人信息，不进清单、`docs/growth-sources.md` 或日志文件。
+否则报错且不写入刷新令牌，并经 `POST https://oauth2.googleapis.com/revoke`（令牌放在表单正文，不进 URL）吊销刚签发的令牌，吊销失败只告警
+（[Token revocation](https://developers.google.com/identity/protocols/oauth2/native-app)，2026-12-02）；未配置时只打印邮箱并提示可以配置。邮箱是个人信息，不进清单、`docs/growth-sources.md` 或日志文件。
 所有 Google（OAuth 与 API）、Bing、Cloudflare 请求都设置 `redirect: 'error'`，令牌或 key 不会随重定向发往别的地址。
 
 **流程**（只针对 production，按访问域名逐个处理）：
@@ -450,7 +451,7 @@ ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校�
 （`GET /user/tokens/verify`、`GET /zones`、`GET /zones/{id}/dns_records`、只含 TXT 或不开代理 CNAME 的 `POST /zones/{id}/dns_records`），
 其他方法与路径一律拒绝；客户端不提供修改、删除记录的函数，也不调用 Workers、KV 等其他接口。测试断言整个步骤不发出 PUT / PATCH / DELETE。
 新增记录还要核对名称与内容（评审 S1）：只能写入本客户端经 `findZone` 查到的 zone（zone 名取查询结果，不信任调用方）；记录名必须等于 zone 名或以 `.<zone 名>` 结尾；
-TXT 内容（去引号后）只能是 `google-site-verification=` 开头的验证值；CNAME 只能指向 `verify.bing.com` 且不开代理；TTL 只能为自动。
+TXT 内容（去掉外层一对引号后）只能是 `google-site-verification=` 开头的验证值，值本身含引号时拒绝（否则会写出多段 TXT）；CNAME 只能指向 `verify.bing.com` 且不开代理，记录名不能等于 zone 名（zone 顶点不能有 CNAME）；TTL 只能为自动。
 bing 步骤另外要求 `DnsVerificationCode` 匹配 `^[0-9a-f]{32}\.<访问域名>$`（转小写后）并以 zone 名结尾，不匹配时报 `failed`、不写记录。
 zone 状态不是 `active` 时，gsc / bing 对该域名报 `blocked`，不写记录、不等 DoH（评审 S5）。
 `cloudflare-dns` 为 `failed`（令牌失效、网络错误）时，需要写 DNS 的 gsc / bing 域名报 `failed`；为 `blocked`（缺令牌）时报 `blocked`（评审 S4）。

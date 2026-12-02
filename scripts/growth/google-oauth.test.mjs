@@ -39,15 +39,37 @@ function idToken(claims = {}) {
   })}.fake-signature`
 }
 
-/** 假令牌端点：记录表单与 redirect 选项；scope、ID token 可调。 */
+/**
+ * 假令牌端点：记录表单与 redirect 选项；scope、ID token 可调。
+ * 吊销端点（revoke）按 revoke 选项返回：ok 为 200，invalid 为 400 invalid_token，network 为网络错误。
+ */
 function fakeTokenEndpoint({
   scope = LOGIN_SCOPES.join(' '),
   refreshToken = REFRESH,
   claims,
+  revoke = 'ok',
 } = {}) {
   const forms = []
   const redirects = []
+  const revokes = []
   async function fetch(input, init) {
+    if (String(input).startsWith('https://oauth2.googleapis.com/revoke')) {
+      revokes.push({
+        url: String(input),
+        method: init.method,
+        contentType: init.headers?.['content-type'],
+        redirect: init.redirect,
+        form: Object.fromEntries(new URLSearchParams(init.body)),
+      })
+      if (revoke === 'network')
+        throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })
+      if (revoke === 'invalid')
+        return Response.json(
+          { error: 'invalid_token', error_description: REFRESH },
+          { status: 400 },
+        )
+      return new Response(null, { status: 200 })
+    }
     assert.equal(String(input), 'https://oauth2.googleapis.com/token')
     redirects.push(init.redirect)
     const form = new URLSearchParams(init.body)
@@ -60,7 +82,7 @@ function fakeTokenEndpoint({
       token_type: 'Bearer',
     })
   }
-  return { fetch, forms, redirects }
+  return { fetch, forms, redirects, revokes }
 }
 
 /** 模拟浏览器：收到授权地址后直接请求回调（可篡改 state）。 */
@@ -181,17 +203,19 @@ describe('Google OAuth（add-growth-autoprovision 4.3）', () => {
   })
 
   /** 以给定的钥匙串内容与 ID token 声明跑一次登录，返回写入记录、输出与错误。 */
-  async function loginWith(values, claims) {
+  async function loginWith(values, claims, endpoint = {}) {
     const redact = createRedactor()
     const keychain = fakeKeychain({ 'growth-google-oauth-client': CLIENT_JSON, ...values }, redact)
+    const token = fakeTokenEndpoint({ claims, ...endpoint })
     const logs = []
     let error
     try {
       await loginGoogle({
         keychain,
         redact,
-        log: (text) => logs.push(redact.apply(text)),
-        fetch: fakeTokenEndpoint({ claims }).fetch,
+        // 记录原文（不经 redact），断言令牌本身就没有被拼进输出
+        log: (text) => logs.push(text),
+        fetch: token.fetch,
         open: fakeBrowser().open,
         timeoutMs: 5_000,
         now: () => NOW,
@@ -199,7 +223,14 @@ describe('Google OAuth（add-growth-autoprovision 4.3）', () => {
     } catch (caught) {
       error = caught
     }
-    return { writes: keychain.writes, output: logs.join('\n'), error }
+    return { writes: keychain.writes, output: logs.join('\n'), error, revokes: token.revokes }
+  }
+
+  /** 输出与错误信息中不含任何注入的假密钥。 */
+  function assertNoSecrets(result) {
+    const text = `${result.output}\n${result.error?.message ?? ''}`
+    for (const secret of [REFRESH, ACCESS, CLIENT_SECRET, 'good-code-0005'])
+      assert.ok(!text.includes(secret), secret)
   }
 
   it('配置了期望账号且一致（大小写不敏感）：写入钥匙串', async () => {
@@ -219,6 +250,44 @@ describe('Google OAuth（add-growth-autoprovision 4.3）', () => {
     assert.equal(result.error.code, 'account_mismatch')
     assert.deepEqual(result.writes, [])
     assert.match(result.output, /授权账号：someone-else@example\.org/)
+    // 顺手吊销刚签发的刷新令牌：POST 表单正文，令牌不进 URL，不跟随重定向
+    assert.deepEqual(result.revokes, [
+      {
+        url: 'https://oauth2.googleapis.com/revoke',
+        method: 'POST',
+        contentType: 'application/x-www-form-urlencoded',
+        redirect: 'error',
+        form: { token: REFRESH },
+      },
+    ])
+    assert.match(result.output, /已吊销本次为该账号签发的令牌/)
+    assertNoSecrets(result)
+  })
+
+  it('账号不一致且吊销失败：只告警，仍报 account_mismatch，输出不含令牌', async () => {
+    for (const revoke of ['invalid', 'network']) {
+      const result = await loginWith(
+        { 'growth-google-account': 'owner@example.com' },
+        { email: 'someone-else@example.org' },
+        { revoke },
+      )
+      assert.equal(result.error?.code, 'account_mismatch', revoke)
+      assert.deepEqual(result.writes, [])
+      assert.equal(result.revokes.length, 1)
+      assert.match(
+        result.output,
+        revoke === 'invalid'
+          ? /警告：吊销本次签发的令牌失败（HTTP 400（invalid_token））/
+          : /警告：吊销本次签发的令牌失败（网络错误（ECONNRESET））/,
+      )
+      assertNoSecrets(result)
+    }
+  })
+
+  it('账号一致时不调用吊销接口', async () => {
+    const result = await loginWith({ 'growth-google-account': 'owner@example.com' })
+    assert.equal(result.error, undefined)
+    assert.deepEqual(result.revokes, [])
   })
 
   it('ID token 的 aud、iss、exp 或邮箱不对：报错，不写钥匙串', async () => {
@@ -227,6 +296,9 @@ describe('Google OAuth（add-growth-autoprovision 4.3）', () => {
       { iss: 'https://evil.example.com' },
       { exp: NOW / 1000 - 10 },
       { email_verified: false },
+      // email_verified 必须明确为 true：缺少或为字符串都拒绝
+      { email_verified: undefined },
+      { email_verified: 'true' },
       { email: undefined },
     ]) {
       const result = await loginWith({}, claims)
