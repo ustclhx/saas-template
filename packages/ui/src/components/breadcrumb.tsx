@@ -91,7 +91,7 @@ function BreadcrumbAncestor({
           // 手机上撑到 24px 触控高度（Mobile 画板 min-height: 24px）；触屏上点击区域纵向扩到 44、横向不扩
           // （add-ui-touch-targets 5.8）。可截断的一项自身 overflow-hidden，会裁掉扩展区，保持 24
           className: cn(
-            'relative block whitespace-nowrap rounded-sm py-1 hover:underline underline-offset-3 md:py-0',
+            'pointer-coarse:relative block whitespace-nowrap rounded-sm py-1 hover:underline underline-offset-3 md:py-0',
             touchHitYClass,
             shrink && 'max-md:truncate',
             linkFocusClass,

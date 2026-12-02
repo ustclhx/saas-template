@@ -211,7 +211,7 @@ const ThinkingStepsHeader = forwardRef<HTMLButtonElement, ThinkingStepsHeaderPro
           ref={ref}
           data-thinking-steps-trigger=""
           className={cn(
-            'relative inline-flex h-7 max-w-full cursor-pointer select-none items-center gap-1.5 pr-2 pl-1.5 text-muted-foreground',
+            'pointer-coarse:relative inline-flex h-7 max-w-full cursor-pointer select-none items-center gap-1.5 pr-2 pl-1.5 text-muted-foreground',
             // 模板改动：触屏上外观不变，点击区域扩到 44（add-ui-touch-targets 5.8）
             touchHitClass,
             'inset-ring inset-ring-border outline-none transition-colors duration-80 hover:bg-hover hover:text-foreground',

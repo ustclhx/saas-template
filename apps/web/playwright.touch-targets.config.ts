@@ -9,7 +9,7 @@ if (process.env.STAGING_URL || process.env.PRODUCTION_URL)
 
 export default defineConfig({
   ...base,
-  testMatch: ['touch-targets.spec.ts', 'touch-pages.spec.ts'],
+  testMatch: ['touch-targets.spec.ts', 'touch-pages.spec.ts', 'touch-hit.spec.ts'],
   testIgnore: ['**/staging/**', '**/production/**'],
   // 价格目录夹具之外再停用冒烟套餐，定价页截图不受本地跑过的冒烟影响
   globalSetup: './e2e/touch-targets-setup.ts',

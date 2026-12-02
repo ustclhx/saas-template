@@ -226,7 +226,6 @@ let session: {
   conversationId: string
 }
 
-let activatedPrices: string[] = []
 let seededModels: string[] = []
 
 /** 原生 SQL 与 Drizzle 各用一个连接：同一个 postgres 客户端交给 createDb 后，sql.json 参数序列化会出错 */
@@ -274,14 +273,8 @@ test.beforeAll(async ({ browser }, testInfo) => {
     await sql`update "user" set role='admin' where id=${userId}`
     await grantStepUp(sql, userId)
 
-    // 定价页月付 / 年付切换：示例目录（e2e/catalog-setup.ts）的价格默认未生效，这里临时启用 stripe 的月付与年付，
-    // afterAll 恢复。公开价格目录在开发服务器内存中缓存 1 小时，所以必须在任何用例访问 /pricing 之前写入。
-    activatedPrices = (
-      await sql`update plan_price set active=true
-        where active=false and provider='stripe' and interval is not null
-          and plan_id in (select id from plan where key in ('pro','team') and active)
-        returning id`
-    ).map((row) => String(row.id))
+    // 定价页月付 / 年付切换用的年付价格由本配置的 globalSetup（e2e/touch-targets-setup.ts）在任何用例之前启用、
+    // 全部用例后恢复：开发服务器把公开价格目录缓存 1 小时，在这里改会依赖用例顺序
 
     // 通知：铃铛弹层里有未读行（行尾「标为已读」小图标按钮）
     for (const title of ['Export finished', 'Credits granted', 'Weekly summary'])
@@ -427,13 +420,11 @@ test.beforeAll(async ({ browser }, testInfo) => {
   }
 })
 
-// 用例结束后恢复共享的 worktree 库：停用本文件写入的模型（同 chat-fixtures 的 removeModel）并清掉模型列表缓存，
-// 价格恢复为未生效；同一次运行中随后的 touch-targets 用例（模型选择器）不受这些夹具影响
+// 用例结束后恢复共享的 worktree 库：停用本文件写入的模型（同 chat-fixtures 的 removeModel）并清掉模型列表缓存；
+// 同一次运行中随后的 touch-targets 用例（模型选择器）不受这些夹具影响
 test.afterAll(async () => {
   const sql = fixtureDb()
   try {
-    if (activatedPrices.length > 0)
-      await sql`update plan_price set active=false where id in ${sql(activatedPrices)}`
     if (seededModels.length > 0)
       await sql`update ai_model set enabled=false where key in ${sql(seededModels)}`
   } finally {
@@ -483,7 +474,8 @@ const cases: PageCase[] = [
       signUp: page.getByRole('link', { name: 'Sign up' }),
     }),
   },
-  // 5.8 公开页页头导航与面包屑；5.10 定价页月付 / 年付切换（目录夹具带年付价格，e2e/catalog-setup.ts）
+  // 5.8 公开页页头导航与面包屑；5.10 定价页月付 / 年付切换（目录夹具带年付价格，e2e/catalog-setup.ts；
+  // 年付价格由 e2e/touch-targets-setup.ts 在全部用例之前启用）
   {
     name: 'pricing-yearly',
     devices: ['mobile', 'desktop'],
@@ -518,6 +510,8 @@ const cases: PageCase[] = [
   {
     name: 'suggestion-chips',
     devices: ['mobile'],
+    // 只截这个区块：整个 /dev/ui 拉高视口后约 3.5 万像素高，图片查看器打不开（收尾 PR 重截）
+    section: '#business-chat',
     async open(page) {
       await page.goto('/dev/ui#business-chat')
       await hydrated(page)
@@ -531,6 +525,7 @@ const cases: PageCase[] = [
   {
     name: 'thinking-toggle',
     devices: ['mobile'],
+    section: '#chat',
     async open(page) {
       await page.goto('/dev/ui#chat')
       await expect(page.locator('#chat [data-preview-width="388"]')).toBeVisible({
@@ -755,6 +750,11 @@ const cases: PageCase[] = [
   {
     name: 'admin-fallback-mapping',
     devices: ['mobile', 'desktop'],
+    // 只截主模型这一节：worktree 库里多次运行累积的图片模型会让整页高达十万像素以上，设计师读不出尺寸（收尾 PR 重截）。
+    // session 在 beforeAll 中写入，用 getter 在用例运行时取
+    get section() {
+      return `#model-${session.imageModel.id}`
+    },
     async open(page) {
       await signIn(page)
       await page.goto(`/admin/models?kind=image#model-${session.imageModel.id}`)

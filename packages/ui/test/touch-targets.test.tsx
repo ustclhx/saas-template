@@ -21,6 +21,8 @@ import {
   DropdownTrigger,
   Input,
   MenuItem,
+  touchHitClass as publicTouchHitClass,
+  touchHitYClass as publicTouchHitYClass,
   Select,
   SelectContent,
   SelectItem,
@@ -293,7 +295,7 @@ describe('触屏触控目标', () => {
     })
   })
 
-  it('非按钮的小目标（5.8）：药丸与「已思考」展开按钮扩到 44，面包屑链接只纵向扩展', () => {
+  it('非按钮的小目标（5.8）：药丸与「已思考」展开按钮扩到 44，面包屑链接只纵向扩展；定位只在触屏上加', () => {
     const html = renderToString(
       <>
         <SuggestionChips suggestions={['Why?']} onSelect={() => {}} label="Follow-ups" />
@@ -306,9 +308,18 @@ describe('触屏触控目标', () => {
     const doc = new DOMParser().parseFromString(html, 'text/html')
     const [chip, header] = [...doc.querySelectorAll('button')].map(classes)
     for (const cls of [chip, header])
-      expect(cls).toEqual(expect.arrayContaining(['relative', ...hitClasses]))
+      expect(cls).toEqual(expect.arrayContaining(['pointer-coarse:relative', ...hitClasses]))
     const link = classes(doc.querySelector('nav a'))
-    expect(link).toEqual(expect.arrayContaining(['relative', ...touchHitYClass.split(' ')]))
+    expect(link).toEqual(
+      expect.arrayContaining(['pointer-coarse:relative', ...touchHitYClass.split(' ')]),
+    )
     expect(link).not.toContain('pointer-coarse:after:min-w-11')
+    // 鼠标设备零变化（收尾评审 S2）：三处都不带无条件的 relative
+    for (const cls of [chip, header, link]) expect(cls).not.toContain('relative')
+  })
+
+  it('包入口导出 touchHitClass、touchHitYClass，供页面里自写的小目标复用（收尾评审 S3）', () => {
+    expect(publicTouchHitClass).toBe(touchHitClass)
+    expect(publicTouchHitYClass).toBe(touchHitYClass)
   })
 })
