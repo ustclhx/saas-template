@@ -50,7 +50,7 @@ const heroCopy = {
 export function PricingHero({ kind = 'both' }: { kind?: PricingKind | undefined }) {
   const [title, subtitle] = heroCopy[kind]
   return (
-    <section className="px-4 pt-8 pb-10">
+    <section className="px-4 pt-8 pb-10 md:px-8">
       <div className="mx-auto grid max-w-3xl justify-items-center gap-4 text-center">
         <span className="rounded-full border px-3 py-1 text-caption text-muted-foreground">
           {m.pricing_page_eyebrow()}
@@ -93,7 +93,7 @@ export function PricingFacts({ packExpiry }: { packExpiry: number | null }) {
     },
   ]
   return (
-    <section aria-label={m.pricing_page_facts_label()} className="px-4 pb-10">
+    <section aria-label={m.pricing_page_facts_label()} className="px-4 pb-10 md:px-8">
       {/* 间隙露出边框色作分隔线，任意列数下都不需要按位置判断边框 */}
       <ul className="mx-auto grid max-w-6xl gap-px overflow-hidden rounded-xl bg-border shadow-surface-2 sm:grid-cols-2 lg:grid-cols-4">
         {facts.map(({ icon: Icon, title, desc }) => (
@@ -458,7 +458,7 @@ export function PricingFaq() {
     { q: m.pricing_page_faq_4_q(), a: m.pricing_page_faq_4_a(), open: false },
   ]
   return (
-    <section aria-labelledby="pricing-faq" className="px-4 pb-20">
+    <section aria-labelledby="pricing-faq" className="px-4 pb-20 md:px-8">
       <div className="mx-auto max-w-3xl">
         <h2 id="pricing-faq" className="text-center font-semibold text-display">
           {m.pricing_page_faq_title()}
@@ -484,7 +484,7 @@ export function PricingFaq() {
 
 export function PricingBody({ children }: { children: ReactNode }) {
   return (
-    <section aria-label={m.pricing_page_plans_label()} className="px-4 pb-18">
+    <section aria-label={m.pricing_page_plans_label()} className="px-4 pb-18 md:px-8">
       <div className="mx-auto max-w-6xl">{children}</div>
     </section>
   )

@@ -101,7 +101,7 @@ function AdminLayout() {
             </div>
           </aside>
         </div>
-        <main className="min-w-0 flex-1 p-4 sm:p-6">
+        <main className="min-w-0 max-w-7xl flex-1 p-4 sm:p-6">
           <div className="mb-4 flex justify-end empty:hidden">
             <StepUpVerifiedChip />
           </div>

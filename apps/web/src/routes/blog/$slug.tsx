@@ -41,7 +41,7 @@ function BlogPostPage() {
   const post = Route.useLoaderData()
   return (
     <MarketingShell>
-      <article lang={post.locale} className="mx-auto grid max-w-3xl gap-6 px-4 pt-10 pb-16">
+      <article lang={post.locale} className="mx-auto grid max-w-3xl gap-6 px-4 pt-10 pb-16 md:px-8">
         <PageBreadcrumb trail={post.links.breadcrumb} current={post.title} />
         <header className="grid gap-3">
           <p className="text-muted-foreground text-sm">

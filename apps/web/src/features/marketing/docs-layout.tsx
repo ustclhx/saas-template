@@ -27,7 +27,7 @@ interface DocsPageData {
 export function DocsLayout({ page, nav, searchIndex, links, current }: DocsPageData) {
   return (
     <MarketingShell>
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 md:grid-cols-[14rem_1fr]">
+      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 md:grid-cols-[14rem_1fr] md:px-8">
         <aside className="grid content-start gap-6">
           <DocsSearch index={searchIndex} />
           <nav aria-label={m.marketing_docs_nav_label()} className="grid gap-5">

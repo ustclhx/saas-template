@@ -5,7 +5,7 @@ import { m } from '../../../paraglide/messages.js'
 export function Hero() {
   return (
     <section className="py-24">
-      <div className="mx-auto grid max-w-3xl justify-items-center gap-6 px-4 text-center">
+      <div className="mx-auto grid max-w-3xl justify-items-center gap-6 px-4 text-center md:px-8">
         <span className="rounded-full border px-3 py-1 text-muted-foreground text-xs">
           {m.marketing_hero_badge()}
         </span>

@@ -121,7 +121,7 @@ function WorkspaceDetail() {
         ]}
       />
       {data.workspace.deletedAt && (
-        <div className={panelClass('danger', 'max-w-xl')}>
+        <div className={panelClass('danger', 'max-w-2xl')}>
           <p className="text-sm">{m.admin_restore_within_the_30_day_retention_period_only()} </p>
           <Label htmlFor="confirm-workspace-restore" className="font-normal text-sm leading-normal">
             <Checkbox

@@ -184,7 +184,7 @@ export function SidebarLayout({
             {/* 顶部条底边的进度条位置（AppShellBar 的 progress） */}
             <div ref={setProgressSlot} className="absolute inset-x-0 bottom-0" />
           </header>
-          <main className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-6 px-4 py-6 md:px-8 md:pb-10">
+          <main className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-6 px-4 py-6 md:px-8 md:pb-12">
             {page.readOnly ? <p role="status">{m.app_readonly()}</p> : null}
             <DailyCreditsNotice result={page.dailyCredits} />
             <div className="min-w-0">

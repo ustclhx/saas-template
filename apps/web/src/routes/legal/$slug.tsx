@@ -41,7 +41,7 @@ function LegalPage() {
   const page = Route.useLoaderData()
   return (
     <MarketingShell>
-      <article lang={page.locale} className="mx-auto grid max-w-3xl gap-4 px-4 pt-10 pb-16">
+      <article lang={page.locale} className="mx-auto grid max-w-3xl gap-4 px-4 pt-10 pb-16 md:px-8">
         <PageBreadcrumb trail={page.links.breadcrumb} current={page.title} className="mb-2" />
         <h1 className="font-bold text-4xl tracking-tight">{page.title}</h1>
         <p className="text-muted-foreground text-sm">

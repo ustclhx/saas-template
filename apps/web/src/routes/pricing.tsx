@@ -60,7 +60,7 @@ function PricingFrame({
 }) {
   return (
     <MarketingShell>
-      <StaticPageBreadcrumb path="/pricing" className="mx-auto max-w-6xl px-4 pt-10" />
+      <StaticPageBreadcrumb path="/pricing" className="mx-auto max-w-6xl px-4 pt-10 md:px-8" />
       <PricingHero kind={kind} />
       {facts}
       <PricingBody>{children}</PricingBody>

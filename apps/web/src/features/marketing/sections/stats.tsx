@@ -17,7 +17,7 @@ export function Stats({ items, source }: { items: readonly StatItem[]; source?: 
   const desktopCols = ['', 'md:grid-cols-1', 'md:grid-cols-2', 'md:grid-cols-3', 'md:grid-cols-4']
   return (
     <section aria-label={m.marketing_stats_label()} className="pb-6">
-      <div className="mx-auto grid max-w-6xl gap-2 px-4">
+      <div className="mx-auto grid max-w-6xl gap-2 px-4 md:px-8">
         <dl
           className={cn(
             'm-0 grid grid-cols-2 overflow-hidden rounded-xl bg-card shadow-surface-2',

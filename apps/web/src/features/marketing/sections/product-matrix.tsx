@@ -98,8 +98,8 @@ export function ProductMatrix({ products }: { products: readonly ProductItem[] }
 /** 区块外框与标题行：矩阵与开发环境的配置提示（products-empty-hint.tsx）共用 */
 export function ProductsSection({ children }: { children: ReactNode }) {
   return (
-    <section id="products" aria-labelledby="products-title" className="pb-24">
-      <div className="mx-auto grid max-w-6xl gap-8 px-4">
+    <section id="products" aria-labelledby="products-title" className="pb-16 md:pb-24">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 md:px-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="grid gap-2">
             <p className="font-medium text-caption text-muted-foreground">
