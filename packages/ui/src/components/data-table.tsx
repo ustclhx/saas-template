@@ -7,7 +7,7 @@ import {
   useTable,
 } from '@tanstack/react-table'
 import { type FormEvent, type ReactNode, useId, useMemo } from 'react'
-import { useSize } from '../lib/size-context.tsx'
+import { touchHitClass, useSize } from '../lib/size-context.tsx'
 import { cn } from '../lib/utils.ts'
 import { Button } from './button.tsx'
 import { Checkbox } from './checkbox.tsx'
@@ -177,6 +177,7 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
     else next.delete(id)
     selection.onSelectedChange(next)
   }
+  // 选择列：触屏上复选框点击区域扩到 44×44（行高足够，横向距下一列内容 ≥ 24，不盖住缩略图；add-ui-touch-targets 5.8）
   const selectCell = cn('w-10 align-middle', cellPadding)
 
   return (
@@ -227,7 +228,7 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
                       indeterminate={selectedOnPage.length > 0 && !allSelected}
                       disabled={selectable.length === 0}
                       onCheckedChange={toggleAll}
-                      className="align-middle"
+                      className={cn('align-middle', touchHitClass)}
                     />
                   </th>
                 ) : null}
@@ -277,7 +278,7 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
                             aria-label={selection.labels.selectRow(row.original)}
                             checked={isSelected}
                             onCheckedChange={(checked) => toggleRow(row.id, checked)}
-                            className="align-middle"
+                            className={cn('align-middle', touchHitClass)}
                           />
                         ) : null}
                       </td>
@@ -373,10 +374,9 @@ function DataTableFilters(props: {
           </div>
         )
       })}
-      <Button type="submit" size="sm">
-        {props.labels.applyFilters}
-      </Button>
-      <Button type="button" variant="ghost" size="sm" onClick={() => props.onChange?.({})}>
+      {/* 与输入框、选择器并排的按钮用常规尺寸，与字段同高（鼠标 36、触屏 44；设计规范 §4 触控目标） */}
+      <Button type="submit">{props.labels.applyFilters}</Button>
+      <Button type="button" variant="ghost" onClick={() => props.onChange?.({})}>
         {props.labels.resetFilters}
       </Button>
     </form>

@@ -4,7 +4,9 @@ import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { site } from './site.ts'
 
-const navLink = 'text-muted-foreground text-body transition-colors hover:text-foreground'
+// 触屏上链接自身上下内边距撑到 44（20 + 12 × 2），文字与左右间距不变；鼠标设备不变（add-ui-touch-targets 5.8）
+const navLink =
+  'text-muted-foreground text-body transition-colors hover:text-foreground pointer-coarse:py-3'
 
 // data-link-zone="nav"：链接图检查（scripts/check-links.mjs）据此把页头当作导航层，登录等入口不算正文链接
 export function SiteHeader() {

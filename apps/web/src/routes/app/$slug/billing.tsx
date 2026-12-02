@@ -418,19 +418,20 @@ function BillingPage() {
                 </div>
               )}
               {replacement && (
-                <div className="flex items-start gap-2">
+                // Label 包住 Checkbox：整行（触屏上行高 44）都可点（设计规范 §4 触控目标）
+                <Label htmlFor={confirmId} className="items-start font-normal">
                   <Checkbox
                     id={confirmId}
                     disabled={disabled}
                     checked={confirmed}
                     onCheckedChange={(value) => setConfirmed(value === true)}
                   />
-                  <Label htmlFor={confirmId} className="font-normal">
+                  <span>
                     {m.billing_page_switch_confirm({
                       date: formatBillingDate(replacement.currentPeriodEnd),
                     })}
-                  </Label>
-                </div>
+                  </span>
+                </Label>
               )}
               {intervalChange && renewing && (
                 <p className="text-muted-foreground">

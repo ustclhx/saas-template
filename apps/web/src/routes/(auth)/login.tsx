@@ -257,11 +257,12 @@ function PasswordSignIn({ siteKey }: { siteKey: string | null }) {
             />
           )}
         </form.AppField>
-        {/* 忘记密码贴在密码框下方右侧，比放在页脚更容易被找到 */}
+        {/* 忘记密码贴在密码框下方右侧，比放在页脚更容易被找到。触屏上点击区域只向下扩到 44 高：
+            上方紧挨密码框，不能向上扩（设计师 2026-12-02，add-ui-touch-targets 5.8） */}
         <div className="-mt-2 flex justify-end">
           <Link
             to="/forgot-password"
-            className="text-muted-foreground text-body underline-offset-4 hover:text-foreground hover:underline"
+            className="relative text-muted-foreground text-body underline-offset-4 hover:text-foreground hover:underline pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-0 pointer-coarse:after:min-h-11"
           >
             {COPY.forgotPassword}
           </Link>

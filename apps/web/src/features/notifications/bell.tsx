@@ -381,7 +381,8 @@ function PanelList({
               aria-disabled={busy || undefined}
               onClick={() => onOpen(row.id)}
               className={cn(
-                'flex min-w-0 flex-1 items-start gap-2 rounded-lg pl-3 text-left outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--focus-ring) aria-disabled:cursor-default',
+                // 只有标题的行约 36 高，触屏上下限 44（设计规范 §4 触控目标）
+                'flex min-w-0 flex-1 items-start gap-2 rounded-lg pl-3 text-left outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--focus-ring) aria-disabled:cursor-default pointer-coarse:min-h-11',
                 sheet ? 'py-3 pr-1' : 'py-2 pr-2',
               )}
             >
