@@ -24,19 +24,19 @@ const GOALS = [
   'payment_success',
 ]
 const PROPS = ['source', 'landing_path', 'locale', 'plan', 'device']
-const OWNER = 'owner.secret@example.com'
+const OWNER = 'owner.secret@example.org'
 
 function targetsWith(vars = {}, analytics = {}) {
   return {
     template: null,
     environments: {
       production: environmentTarget('production', {
-        APP_URL: 'https://example.com',
+        APP_URL: 'https://example.org',
         PLAUSIBLE_HOST: 'https://stats.example',
         ...vars.production,
       }),
       staging: environmentTarget('staging', {
-        APP_URL: 'https://staging.example.com',
+        APP_URL: 'https://staging.example.org',
         PLAUSIBLE_HOST: 'https://stats.example',
         ...vars.staging,
       }),
@@ -163,7 +163,7 @@ describe('sshSettings', () => {
   })
 
   it('接受 host 与 user@host', () => {
-    for (const host of ['plausible-ecs', 'stats.example.com', 'root@10.0.0.1', 'ops_1@stats-2'])
+    for (const host of ['plausible-ecs', 'stats.example.org', 'root@10.0.0.1', 'ops_1@stats-2'])
       assert.deepEqual(sshSettings({ GROWTH_PLAUSIBLE_SSH: host }).problems, [], host)
   })
 
@@ -243,7 +243,7 @@ describe('plausible 步骤', () => {
     assert.deepEqual(result.manifest, {
       plausible: {
         host: 'https://stats.example',
-        sites: { 'staging.example.com': 'demo-staging' },
+        sites: { 'staging.example.org': 'demo-staging' },
       },
     })
     assertNoLeak(result, calls)
@@ -383,7 +383,7 @@ describe('plausible 步骤', () => {
     const payload = decode(calls[1].args.at(-1))
     assert.equal(payload.owner, OWNER)
     assert.equal(payload.timezone, 'Asia/Taipei')
-    assert.deepEqual(result.manifest.plausible.sites, { 'example.com': 'demo' })
+    assert.deepEqual(result.manifest.plausible.sites, { 'example.org': 'demo' })
     assert.deepEqual(redact.findLeaks(result), [])
     assertNoLeak(result, calls)
   })

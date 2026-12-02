@@ -17,8 +17,8 @@ import { createRedactor } from './redact.mjs'
 const SECRET = 'xat_secretSecretSecretSecret_0123456789abcdefgh'
 const targets = {
   environments: {
-    production: { appUrl: 'https://example.com' },
-    staging: { appUrl: 'https://staging.example.com' },
+    production: { appUrl: 'https://example.org' },
+    staging: { appUrl: 'https://staging.example.org' },
   },
 }
 
@@ -43,7 +43,7 @@ function build(manifest, now = 0) {
 describe('清单', () => {
   it('按环境合并各步骤的标识，记录步骤状态', () => {
     const manifest = build({ production: { adminMcp: { keychain: 'growth-admin-mcp-demo' } } })
-    assert.equal(manifest.environments.production.appUrl, 'https://example.com')
+    assert.equal(manifest.environments.production.appUrl, 'https://example.org')
     assert.equal(manifest.environments.production.adminMcp.keychain, 'growth-admin-mcp-demo')
     assert.deepEqual(manifest.steps, { 'admin-token': 'ok', pvuv: 'blocked: 缺少凭据' })
   })
@@ -80,7 +80,7 @@ describe('清单', () => {
         redact: createRedactor(),
       }
       const first = build(
-        { production: { adminMcp: { keychain: 'k' }, pvuv: { sites: { 'example.com': 'id1' } } } },
+        { production: { adminMcp: { keychain: 'k' }, pvuv: { sites: { 'example.org': 'id1' } } } },
         0,
       )
       assert.equal(writeManifest(first, options).docUpdated, true)
@@ -107,7 +107,7 @@ describe('清单', () => {
       assert.equal(writeManifest(partial, options).docUpdated, true)
       const doc = readSourcesDoc(readFileSync(docPath, 'utf8'))
       assert.equal(doc.environments.production.adminMcp.keychain, 'k2')
-      assert.deepEqual(doc.environments.production.pvuv, { sites: { 'example.com': 'id1' } })
+      assert.deepEqual(doc.environments.production.pvuv, { sites: { 'example.org': 'id1' } })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -142,7 +142,7 @@ describe('清单', () => {
       const manifest = build({
         production: {
           adminMcp: {
-            endpoint: 'https://example.com/api/admin/mcp',
+            endpoint: 'https://example.org/api/admin/mcp',
             keychain: 'k',
             tokenPrefix: 'xat_abcdefgh',
             expiresAt: '2027-03-01T00:00:00.000Z',
@@ -163,7 +163,7 @@ describe('清单', () => {
           !text.includes('缺少凭据'),
       )
       assert.deepEqual(readSourcesDoc(text).environments.production.adminMcp, {
-        endpoint: 'https://example.com/api/admin/mcp',
+        endpoint: 'https://example.org/api/admin/mcp',
         keychain: 'k',
       })
       assert.match(readFileSync(join(root, 'out', 'demo.json'), 'utf8'), /xat_abcdefgh/)

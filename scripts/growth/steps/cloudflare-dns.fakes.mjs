@@ -24,7 +24,7 @@ const json = (status, body) =>
  * tokenStatus 为 /user/tokens/verify 返回的 status；dohDelay 为记录创建后 DoH 需要多少次查询才可见。
  */
 export function fakeCloudflareDns({
-  zones = [{ id: ZONE_ID, name: 'example.com', status: 'active' }],
+  zones = [{ id: ZONE_ID, name: 'example.org', status: 'active' }],
   records = [],
   deny = {},
   tokenStatus = 'active',
@@ -171,7 +171,7 @@ export function fakeGoogle({
       op = `insert:${body.site.identifier}`
       response =
         insertStatus === 200
-          ? json(200, { id: `dns://${body.site.identifier}`, owners: ['owner@example.com'] })
+          ? json(200, { id: `dns://${body.site.identifier}`, owners: ['owner@example.org'] })
           : json(insertStatus, { error: { errors: [{ reason: 'badRequest', message: 'echo' }] } })
     } else if (path === '/webmasters/v3/sites' && method === 'GET') {
       op = 'sites.list'
@@ -336,14 +336,14 @@ export function fakeClock(start = Date.parse('2026-12-02T00:00:00Z')) {
  */
 export async function runProvision(
   argv,
-  { fetch, keychain: values = {}, hosts = ['example.com'], env = {} } = {},
+  { fetch, keychain: values = {}, hosts = ['example.org'], env = {} } = {},
 ) {
   const redact = createRedactor()
   const keychain = fakeKeychain({ ...values }, redact)
   const output = []
   const dir = mkdtempSync(join(tmpdir(), 'growth-w4-'))
   const production = environmentTarget('production', {
-    APP_URL: `https://${hosts[0] ?? 'example.com'}`,
+    APP_URL: `https://${hosts[0] ?? 'example.org'}`,
     PLAUSIBLE_SITES: hosts.length > 1 ? hosts.map((host) => `${host}=${host}`).join(',') : '',
   })
   try {
@@ -354,7 +354,7 @@ export async function runProvision(
         template: null,
         environments: {
           production: hosts.length ? production : { ...production, hosts: [] },
-          staging: environmentTarget('staging', { APP_URL: 'https://staging.example.com' }),
+          staging: environmentTarget('staging', { APP_URL: 'https://staging.example.org' }),
         },
         adminMcp: { enabled: false },
         analytics: { enabled: true, goals: [], props: [] },

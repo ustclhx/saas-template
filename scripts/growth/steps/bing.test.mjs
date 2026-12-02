@@ -29,14 +29,14 @@ function setup({ bing = {}, cloudflare = {} } = {}) {
 }
 
 const methods = (bing) => bing.calls.map((call) => call.method)
-const secrets = (bing) => [CF_TOKEN, BING_KEY, CODE, bing.code, `${bing.code}.example.com`]
+const secrets = (bing) => [CF_TOKEN, BING_KEY, CODE, bing.code, `${bing.code}.example.org`]
 
 describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
   it('已验证且站点地图已提交：ok，只读', async () => {
     const env = setup({
       bing: {
-        sites: [verifiedSite('example.com')],
-        feeds: { 'https://example.com/': ['https://example.com/sitemap.xml'] },
+        sites: [verifiedSite('example.org')],
+        feeds: { 'https://example.org/': ['https://example.org/sitemap.xml'] },
       },
     })
     const result = await runProvision(['--env', 'production', '--only', 'bing', '--apply'], {
@@ -47,20 +47,20 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
     assert.deepEqual(methods(env.bing), ['GetUserSites', 'GetFeeds'])
     assert.ok(env.bing.calls.every((call) => call.key === BING_KEY))
     assert.deepEqual(result.manifest.environments.production.bing, {
-      sites: ['https://example.com/'],
+      sites: ['https://example.org/'],
       keychain: 'bing-webmaster-api-key',
     })
     assertNoSecrets(assert, result, secrets(env.bing))
   })
 
   it('已验证但缺站点地图：计划列出 SubmitFeed，执行时提交', async () => {
-    const bing = { sites: [verifiedSite('example.com')] }
+    const bing = { sites: [verifiedSite('example.org')] }
     const plan = setup({ bing })
     const planned = await runProvision(['--env', 'production', '--only', 'bing'], {
       fetch: plan.net.fetch,
       keychain: KEYCHAIN,
     })
-    assert.match(planned.out, /bing）：待执行，example\.com 已验证，缺站点地图/)
+    assert.match(planned.out, /bing）：待执行，example\.org 已验证，缺站点地图/)
     assert.deepEqual(methods(plan.bing), ['GetUserSites', 'GetFeeds'])
 
     const apply = setup({ bing })
@@ -71,8 +71,8 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
     assert.match(done.out, /bing）：已执行/)
     assert.deepEqual(methods(apply.bing), ['GetUserSites', 'GetFeeds', 'SubmitFeed'])
     assert.deepEqual(apply.bing.calls.at(-1).body, {
-      siteUrl: 'https://example.com/',
-      feedUrl: 'https://example.com/sitemap.xml',
+      siteUrl: 'https://example.org/',
+      feedUrl: 'https://example.org/sitemap.xml',
     })
     assertNoSecrets(assert, done, secrets(apply.bing))
   })
@@ -83,7 +83,7 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
       fetch: env.net.fetch,
       keychain: KEYCHAIN,
     })
-    assert.match(result.out, /bing）：已执行，example\.com 已验证并提交站点地图/)
+    assert.match(result.out, /bing）：已执行，example\.org 已验证并提交站点地图/)
     const timeline = env.net.all
       .map((call) => {
         const url = new URL(call.url)
@@ -107,7 +107,7 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
     const cname = env.cloudflare.calls.find((call) => call.method === 'POST').body
     assert.deepEqual(cname, {
       type: 'CNAME',
-      name: `${env.bing.code}.example.com`,
+      name: `${env.bing.code}.example.org`,
       content: 'verify.bing.com',
       ttl: 1,
       proxied: false,
@@ -123,8 +123,8 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
       fetch: env.net.fetch,
       keychain: KEYCHAIN,
     })
-    assert.match(result.out, /bing）：待执行，example\.com 尚未添加/)
-    assert.match(result.out, /AddSite https:\/\/example\.com\//)
+    assert.match(result.out, /bing）：待执行，example\.org 尚未添加/)
+    assert.match(result.out, /AddSite https:\/\/example\.org\//)
     assert.deepEqual(methods(env.bing), ['GetUserSites'])
     assert.ok(env.cloudflare.calls.every((call) => call.method === 'GET'))
   })
@@ -135,7 +135,7 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
       fetch: env.net.fetch,
       keychain: KEYCHAIN,
     })
-    assert.match(result.out, /bing）：失败，example\.com：VerifySite 返回 false（CNAME 已保留）/)
+    assert.match(result.out, /bing）：失败，example\.org：VerifySite 返回 false（CNAME 已保留）/)
     assert.match(result.out, /从 GSC 导入/)
     assert.equal(env.cloudflare.state.records.length, 1)
     assert.ok(!methods(env.bing).includes('SubmitFeed'))
@@ -202,17 +202,17 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
   it('DnsVerificationCode 形状不对或不属于该域名：失败，不写 CNAME', async () => {
     for (const dns of [
       `${'f'.repeat(32)}.evil.com`,
-      `${'f'.repeat(31)}.example.com`,
-      `${'g'.repeat(32)}.example.com`,
-      `${'f'.repeat(32)}.x.example.com`,
-      `${'f'.repeat(32)}.example.com.evil.com`,
-      'example.com',
+      `${'f'.repeat(31)}.example.org`,
+      `${'g'.repeat(32)}.example.org`,
+      `${'f'.repeat(32)}.x.example.org`,
+      `${'f'.repeat(32)}.example.org.evil.com`,
+      'example.org',
     ]) {
       const env = setup({
         bing: {
           sites: [
             {
-              Url: 'https://example.com/',
+              Url: 'https://example.org/',
               IsVerified: false,
               AuthenticationCode: 'f'.repeat(32),
               DnsVerificationCode: dns,
@@ -242,14 +242,14 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
     })
     assert.match(
       result.out,
-      /bing）：失败，example\.com 需要写 DNS 验证记录，但 Cloudflare 凭据校验失败/,
+      /bing）：失败，example\.org 需要写 DNS 验证记录，但 Cloudflare 凭据校验失败/,
     )
     assert.equal(result.code, 1)
   })
 
   it('zone 未激活：阻塞，不 AddSite、不写 CNAME、不等 DoH', async () => {
     const env = setup({
-      cloudflare: { zones: [{ id: ZONE_ID, name: 'example.com', status: 'pending' }] },
+      cloudflare: { zones: [{ id: ZONE_ID, name: 'example.org', status: 'pending' }] },
     })
     const result = await runProvision(['--env', 'production', '--only', 'bing', '--apply'], {
       fetch: env.net.fetch,
@@ -257,7 +257,7 @@ describe('bing 步骤（add-growth-autoprovision 4.4）', () => {
     })
     assert.match(
       result.out,
-      /bing）：阻塞，example\.com 所在的 Cloudflare zone example\.com 状态为 pending/,
+      /bing）：阻塞，example\.org 所在的 Cloudflare zone example\.org 状态为 pending/,
     )
     assert.equal(result.code, 3)
     assert.deepEqual(methods(env.bing), ['GetUserSites'])

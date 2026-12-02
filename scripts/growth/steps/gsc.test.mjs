@@ -40,8 +40,8 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
   it('资源已存在且主人是 owner、站点地图已提交：ok，不需要 DNS，也不调用 getToken', async () => {
     const env = setup({
       google: {
-        sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }],
-        sitemaps: { 'sc-domain:example.com': ['https://example.com/sitemap.xml'] },
+        sites: [{ siteUrl: 'sc-domain:example.org', permissionLevel: 'siteOwner' }],
+        sitemaps: { 'sc-domain:example.org': ['https://example.org/sitemap.xml'] },
       },
     })
     // 没有 Cloudflare 令牌：cloudflare-dns 阻塞，但已验证的站点不受影响
@@ -51,11 +51,11 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
       keychain: withoutCf,
     })
     assert.match(result.out, /Google Search Console（gsc）：已就绪/)
-    assert.deepEqual(ops(env.google), ['sites.list', 'sitemaps.list:sc-domain:example.com'])
+    assert.deepEqual(ops(env.google), ['sites.list', 'sitemaps.list:sc-domain:example.org'])
     assert.equal(env.cloudflare.calls.length, 0)
     assert.deepEqual(result.manifest.environments.production.gsc, {
-      resources: ['sc-domain:example.com'],
-      sitemaps: ['https://example.com/sitemap.xml'],
+      resources: ['sc-domain:example.org'],
+      sitemaps: ['https://example.org/sitemap.xml'],
       keychain: 'growth-google-refresh-token',
     })
     assertNoSecrets(assert, result, secrets(env.google))
@@ -63,7 +63,7 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
 
   it('资源已存在但缺站点地图：计划列出，执行时提交', async () => {
     const google = {
-      sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }],
+      sites: [{ siteUrl: 'sc-domain:example.org', permissionLevel: 'siteOwner' }],
     }
     const plan = setup({ google })
     const planned = await runProvision(['--env', 'production', '--only', 'gsc'], {
@@ -71,7 +71,7 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
       keychain: KEYCHAIN,
     })
     assert.match(planned.out, /gsc）：待执行/)
-    assert.match(planned.out, /提交站点地图 https:\/\/example\.com\/sitemap\.xml/)
+    assert.match(planned.out, /提交站点地图 https:\/\/example\.org\/sitemap\.xml/)
     assert.ok(!ops(plan.google).some((op) => op.startsWith('sitemaps.submit')))
 
     const apply = setup({ google })
@@ -82,19 +82,19 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
     assert.match(done.out, /gsc）：已执行/)
     assert.deepEqual(
       ops(apply.google).at(-1),
-      'sitemaps.submit:sc-domain:example.com:https://example.com/sitemap.xml',
+      'sitemaps.submit:sc-domain:example.org:https://example.org/sitemap.xml',
     )
     assertNoSecrets(assert, done, secrets(apply.google))
   })
 
   it('新建：同一 zone 下两个访问域名只建一个资源，按顺序 zone → getToken → TXT → DoH → insert → add → submit', async () => {
     const env = setup({
-      cloudflare: { zones: [{ id: ZONE_ID, name: 'example.com', status: 'active' }] },
+      cloudflare: { zones: [{ id: ZONE_ID, name: 'example.org', status: 'active' }] },
     })
     const result = await runProvision(['--env', 'production', '--only', 'gsc', '--apply'], {
       fetch: env.net.fetch,
       keychain: KEYCHAIN,
-      hosts: ['example.com', 'app.example.com'],
+      hosts: ['example.org', 'app.example.org'],
     })
     assert.match(result.out, /gsc）：已执行/)
     const timeline = env.net.all
@@ -117,23 +117,23 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
       'cf:POST /zones/Z/dns_records',
       'doh:TXT',
       'google:POST /siteVerification/v1/webResource',
-      'google:PUT /webmasters/v3/sites/sc-domain:example.com',
-      'google:PUT /webmasters/v3/sites/sc-domain:example.com/sitemaps/https://example.com/sitemap.xml',
-      'google:PUT /webmasters/v3/sites/sc-domain:example.com/sitemaps/https://app.example.com/sitemap.xml',
+      'google:PUT /webmasters/v3/sites/sc-domain:example.org',
+      'google:PUT /webmasters/v3/sites/sc-domain:example.org/sitemaps/https://example.org/sitemap.xml',
+      'google:PUT /webmasters/v3/sites/sc-domain:example.org/sitemaps/https://app.example.org/sitemap.xml',
     ])
     assert.equal(ops(env.google).filter((op) => op.startsWith('insert')).length, 1)
     assert.equal(ops(env.google).filter((op) => op.startsWith('sites.add')).length, 1)
     const txt = env.cloudflare.calls.find((call) => call.method === 'POST')
     assert.deepEqual(txt.body, {
       type: 'TXT',
-      name: 'example.com',
+      name: 'example.org',
       content: `"${env.google.verificationToken}"`,
       ttl: 1,
     })
     // 整个步骤不对 Cloudflare 发出 PUT / PATCH / DELETE
     assert.ok(env.cloudflare.calls.every((call) => ['GET', 'POST'].includes(call.method)))
     assert.deepEqual(result.manifest.environments.production.gsc.resources, [
-      'sc-domain:example.com',
+      'sc-domain:example.org',
     ])
     assert.equal(result.manifest.environments.production.gsc.sitemaps.length, 2)
     assertNoSecrets(assert, result, secrets(env.google))
@@ -142,7 +142,7 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
     const again = await runProvision(['--env', 'production', '--only', 'gsc', '--apply'], {
       fetch: env.net.fetch,
       keychain: KEYCHAIN,
-      hosts: ['example.com', 'app.example.com'],
+      hosts: ['example.org', 'app.example.org'],
     })
     assert.match(again.out, /gsc）：已就绪/)
     assert.equal(env.cloudflare.calls.filter((call) => call.method === 'POST').length, 1)
@@ -154,7 +154,7 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
       fetch: env.net.fetch,
       keychain: KEYCHAIN,
     })
-    assert.match(result.out, /gsc）：待执行，sc-domain:example\.com 待验证/)
+    assert.match(result.out, /gsc）：待执行，sc-domain:example\.org 待验证/)
     assert.match(result.out, /新增 Google 验证 TXT 记录/)
     assert.deepEqual(ops(env.google), ['sites.list'])
     assert.ok(env.cloudflare.calls.every((call) => call.method === 'GET'))
@@ -168,7 +168,7 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
             id: 'r0',
             zone_id: ZONE_ID,
             type: 'TXT',
-            name: 'example.com',
+            name: 'example.org',
             content: '"google-site-verification=fake-verification-value"',
           },
         ],
@@ -212,7 +212,7 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
       fetch: env.net.fetch,
       keychain: withoutCf,
     })
-    assert.match(result.out, /gsc）：阻塞，example\.com 需要 DNS 验证/)
+    assert.match(result.out, /gsc）：阻塞，example\.org 需要 DNS 验证/)
     assert.match(result.out, /缺少 cloudflare-api-token/)
   })
 
@@ -225,7 +225,7 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
     assert.match(result.out, /DNS 不在 Cloudflare/)
     assert.match(
       result.out,
-      /TXT 记录：名称 example\.com，值 google-site-verification=fake-verification-value/,
+      /TXT 记录：名称 example\.org，值 google-site-verification=fake-verification-value/,
     )
     assert.ok(env.cloudflare.calls.every((call) => call.method === 'GET'))
   })
@@ -250,14 +250,14 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
     })
     assert.match(
       result.out,
-      /gsc）：失败，example\.com 需要写 DNS 验证记录，但 Cloudflare 凭据校验失败/,
+      /gsc）：失败，example\.org 需要写 DNS 验证记录，但 Cloudflare 凭据校验失败/,
     )
     assert.equal(result.code, 1)
   })
 
   it('zone 未激活：阻塞并说明原因，不写 TXT、不等 DoH', async () => {
     const env = setup({
-      cloudflare: { zones: [{ id: ZONE_ID, name: 'example.com', status: 'pending' }] },
+      cloudflare: { zones: [{ id: ZONE_ID, name: 'example.org', status: 'pending' }] },
     })
     const result = await runProvision(['--env', 'production', '--only', 'gsc', '--apply'], {
       fetch: env.net.fetch,
@@ -265,7 +265,7 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
     })
     assert.match(
       result.out,
-      /gsc）：阻塞，example\.com 所在的 Cloudflare zone example\.com 状态为 pending/,
+      /gsc）：阻塞，example\.org 所在的 Cloudflare zone example\.org 状态为 pending/,
     )
     assert.equal(result.code, 3)
     assert.ok(env.cloudflare.calls.every((call) => call.method === 'GET' && call.service !== 'doh'))
@@ -301,15 +301,15 @@ describe('gsc 步骤（add-growth-autoprovision 4.3）', () => {
 
   it('ownedDomainFor 取覆盖该域名的最长 siteOwner 资源', () => {
     const entries = [
-      { siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' },
-      { siteUrl: 'sc-domain:shop.example.com', permissionLevel: 'siteOwner' },
+      { siteUrl: 'sc-domain:example.org', permissionLevel: 'siteOwner' },
+      { siteUrl: 'sc-domain:shop.example.org', permissionLevel: 'siteOwner' },
       { siteUrl: 'sc-domain:other.com', permissionLevel: 'siteFullUser' },
       { siteUrl: 'https://example.org/', permissionLevel: 'siteOwner' },
     ]
-    assert.equal(ownedDomainFor('a.shop.example.com', entries), 'shop.example.com')
-    assert.equal(ownedDomainFor('example.com', entries), 'example.com')
-    assert.equal(ownedDomainFor('notexample.com', entries), undefined)
+    assert.equal(ownedDomainFor('a.shop.example.org', entries), 'shop.example.org')
+    assert.equal(ownedDomainFor('example.org', entries), 'example.org')
+    assert.equal(ownedDomainFor('notexample.org', entries), undefined)
     assert.equal(ownedDomainFor('other.com', entries), undefined)
-    assert.equal(ownedDomainFor('example.org', entries), undefined)
+    assert.equal(ownedDomainFor('example.net', entries), undefined)
   })
 })
