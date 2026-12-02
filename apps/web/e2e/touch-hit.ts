@@ -148,7 +148,10 @@ export async function touchHitOverlaps(
           const top = Math.max(hit.top, r.top)
           const x = Math.min(hit.right, r.right) - left
           const y = Math.min(hit.bottom, r.bottom) - top
-          // 0.5px 以内是亚像素取整，算作贴边；跨层配对时较短方向上不超过 crossLayerTolerance 的也不算
+          // 0.5px 以内是亚像素取整，算作贴边；跨层配对时较短方向上不超过 crossLayerTolerance 的也不算。
+          // 比较用的是 getBoundingClientRect 的原始小数（不取整）；两处跨层交叠现在实测都是 1.0，
+          // 正好落在 <= 1 内，常量保持 1，不再放宽
+          // （更宽会放过扩展区伸出弹层边缘、真正盖住页面控件的情况）。
           const crossLayer = inFixedLayer(hit.el) !== inFixedLayer(other)
           if (crossLayer && Math.min(x, y) <= crossLayerTolerance) continue
           if (x > 0.5 && y > 0.5 && exposed(other, left, top, x, y))
