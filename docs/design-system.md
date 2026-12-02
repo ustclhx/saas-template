@@ -109,12 +109,14 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 | hero | `text-hero` | 36 / 40，视口 ≥ 640 为 48 / 52 | 32 / 36，视口 ≥ 640 为 40 / 44 | 营销首屏与营销页面的主标题，每页至多一个 |
 | display | `text-display` | 28 / 34 | 24 / 30 | 营销区块标题、文章标题、价格等大数字 |
 | heading-lg | `text-heading-lg` | 24 / 32 | 20 / 26 | 应用页与后台页的页面标题 |
-| heading | `text-heading` | 20 / 28 | 18 / 24 | 页面内的区块标题、长文二级标题、首屏导语 |
+| heading | `text-heading` | 20 / 28 | 18 / 24 | 下面还带一级标题的分节或卡片标题、长文二级标题、首屏导语 |
 | title | `text-title` | 16 / 22 | 15 / 20 | 卡片与分组标题、长文正文、导语 |
 | subtitle | `text-subtitle` | 14 / 20 | 13 / 18 | 小标题（配半粗） |
 | body | `text-body` | 14 / 20 | 12 / 18 | 界面正文、表格、表单 |
 | caption | `text-caption` | 12 / 16 | 11 / 14 | 说明文字、徽标、时间 |
 | micro | `text-micro` | 11 / 14 | 10 / 12 | 角标、键帽等极小文字 |
+
+**标题规则**（使用者 2026-12-03 确认）：应用页的页面标题用 heading-lg（24）。页面里的分节标题和卡片、面板标题用 title（16）。当一个分节或卡片下面还有一级标题时，上一级用 heading（20），相邻两级标题不同号。工作台首页的问候语不算页面标题，用 display。
 
 compact 一列只在组件内部生效（组件经 size-context 按密度取类）。页面上直接写的 text-<角色> 不随 ui.density 变化，始终取 default 值；hero 随视口的切换不受密度影响。
 
@@ -132,12 +134,22 @@ compact 一列只在组件内部生效（组件经 size-context 按密度取类�
 | `text-xs` | caption | 不用 micro；micro 只留给角标与键帽 |
 | `text-sm` | body | 带半粗的小标题也落 body，保留原有字重 |
 | `text-base` | title | 字号不变，行高 24 → 22；原有 `leading-*` 保留 |
-| `text-lg` | title；紧跟 hero 的两处导语落 heading | heading 的两处：`features/marketing/sections/hero.tsx`、`features/marketing/pricing-page.tsx` |
-| `text-xl` | heading | |
+| `text-lg` | title；紧跟 hero 的两处导语落 heading | heading 的两处：`features/marketing/sections/hero.tsx`、`features/marketing/pricing-page.tsx`。下列 7 处按标题规则另行取值 |
+| `text-xl` | heading | 下列 7 处按标题规则另行取值 |
 | `text-2xl` | heading-lg | |
-| `text-3xl` | display | 营销区块标题，30 → 28 |
+| `text-3xl` | display | 营销区块标题，30 → 28。下列 7 处按标题规则另行取值 |
 | `text-4xl` | 按页面落 hero 或 display | hero：`sections/hero.tsx`、`pricing-page.tsx`、`blog/blog-hub.tsx`、`routes/guides/index.tsx`、`not-found.tsx`；display：`routes/blog/$slug.tsx`、`routes/guides/$slug.tsx`、`routes/legal/$slug.tsx` |
 | `text-5xl` | hero | 与 `text-4xl` 成对出现（`text-4xl sm:text-5xl`）时两个类合并为一个 `text-hero` |
+
+按标题规则另行取值的 7 处（路径相对仓库根）：
+
+1. `plugins/agents/src/web/list-page.tsx` 列表页标题：heading → heading-lg。
+2. `apps/web/src/routes/account/index.tsx` 页面标题：display → heading-lg。
+3. `apps/web/src/routes/admin/models.tsx` 模型编辑卡标题（下面还有 legend 分节标题）：title → heading。
+4. `apps/web/src/features/billing/billing-sections.tsx` 的 `BillingSection` 分节标题（下面还有卡片标题）：title → heading。
+5. `apps/web/src/features/deletion/deletion-section.tsx` 删除账户卡片标题：heading → title。
+6. `apps/web/src/features/billing/billing-sections.tsx` 的 `BillingPageTitle`（顶部布局下的页面标题）：display → heading-lg。
+7. `apps/web/src/routes/app/$slug/api-keys.tsx` 页面标题：heading → heading-lg。
 
 路径相对 `apps/web/src`（`sections/` 指 `features/marketing/sections/`，`blog/` 指 `features/marketing/blog/`，`not-found.tsx` 在 `features/marketing/`）。
 文章标题（来自内容、可能很长）按画布推荐的 A 落 display，页面自己写死的短标题落 hero。

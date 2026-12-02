@@ -494,7 +494,7 @@ function ModelEditor({
       id={model ? `model-${model.id}` : 'new-model-editor'}
       className="grid min-w-0 gap-4 rounded-lg border bg-card p-6 text-card-foreground"
     >
-      <h3 className="font-semibold text-title">
+      <h3 className="font-semibold text-heading">
         {title}
         {model && !model.enabled && m.admin_disabled_suffix()}
       </h3>

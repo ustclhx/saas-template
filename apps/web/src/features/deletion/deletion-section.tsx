@@ -60,7 +60,7 @@ export function DeletionSection({
   }
   return (
     <section className="grid gap-3 rounded-lg border border-destructive p-6">
-      <h2 className="font-semibold text-heading">
+      <h2 className="font-semibold text-title">
         {workspace ? 'Delete team workspace' : 'Delete account'}
       </h2>
       <p>

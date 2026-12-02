@@ -139,7 +139,7 @@ export function BillingSection({
   return (
     <section id={id} aria-labelledby={`${id}-title`} className="grid scroll-mt-6 gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id={`${id}-title`} className="font-semibold text-title">
+        <h2 id={`${id}-title`} className="font-semibold text-heading">
           {title}
         </h2>
         {aside}
@@ -476,7 +476,7 @@ export function BillingPageTitle({ children }: { children?: ReactNode }) {
   if (useAppShellBarAvailable()) return children ? <div>{children}</div> : null
   return (
     <header className="grid gap-1">
-      <h1 className="font-semibold text-display">{m.billing_page_title()}</h1>
+      <h1 className="font-semibold text-heading-lg">{m.billing_page_title()}</h1>
       {children}
     </header>
   )
