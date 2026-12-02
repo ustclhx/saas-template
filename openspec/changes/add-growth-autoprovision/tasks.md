@@ -33,7 +33,7 @@
 - [x] 3.1 只读实测：用 `pvuv-provision-token` 对 xuanxue 的两个生产域名调用 `GET /v1/sites/lookup`，确认 site id 的字段名、`created` 字段，以及返回的 id 与 xuanxue 代码中的一致。把脱敏后的响应形状写进测试夹具，不含真实 id。结论写回 design 决策 7。〔凭据 0.6（已就绪）〕（2026-12-02 完成：协调者只读实测，site id 字段为 `site_id`，xuanxue 两域名与代码一致；结论写回决策 7，脱敏夹具为 `scripts/growth/steps/pvuv.fixtures.json`；POST 响应未实测，实现建站后再 lookup 取 id）
 - [x] 3.2 模板 pvuv 接入（design 决策 7）：`packages/config` 新增 `analytics.pvuvSite` / `analytics.pvuvSites` 和映射解析（复用 Plausible 映射解析器）；web 运行时读取 `PVUV_SITE` / `PVUV_SITES`；头部输出 `#saas-pvuv` 配置；客户端在通过 DNT / GPC 检查后插入 `f.js`；`trackEvent` 转发事件（只在公开页面、过滤保留名、队列上限 100、不调用 identify）；CSP 按配置放行；`wrangler.jsonc` 各环境增加空值变量。验证：单测覆盖未配置时头部与 CSP 逐字节不变、单站、多站、带 `www.` 与端口的域名、未登记域名退回兜底、`features.analytics=false`、应用区路径、DNT；`pnpm check`、`pnpm typecheck`、`pnpm test` 通过；`pnpm build` 后，未配置时预渲染首页与改动前相同。〔本地〕（2026-12-02 完成：配置解析为 `@saas/config` 的 `pvuvSite`；客户端在 `apps/web/src/features/analytics/pvuv.ts`；selfhost compose 与 `.env.example` 同步；未配置时预渲染首页的比对见 PR）
 - [x] 3.3 门禁：`check-wrangler-envs` 校验 pvuv 映射格式，并检查 staging 与 production 不共用 site id；`check-site-isolation` 核对 `#saas-pvuv` 为当前域名解析出的 site，期望为空时页面不得出现，同一页面出现两个 pvuv 脚本时报错。验证：两个脚本现有的 Node test 加上对应用例。〔本地〕（2026-12-02 完成：`check-site-isolation` 另检查同一页面多个 f.js 来源，包括项目自有的内联加载器）
-- [x] 3.4 实现 `pvuv` 步骤，以及 `--write-config`（只改 production 的 `PVUV_SITE(S)` 和 `template.config.ts` 的 `analytics.pvuvSite(s)`，保留注释）。验证：Node test 用假 `fetch` 覆盖域名已存在、新建、令牌 403（报「令牌范围不足」，阻塞）、超过 100 站的错误、写配置后 `pnpm check` 通过，以及不加开关时已跟踪文件不变。〔本地〕（2026-12-02 完成：`--write-config` 在计划模式下也可用，但只在全部域名都已有 site 时写入；写入后用 Biome 格式与 `check-wrangler-envs` 校验）
+- [x] 3.4 实现 `pvuv` 步骤，以及 `--write-config`（只改 production 的 `PVUV_SITE(S)` 和 `template.config.ts` 的 `analytics.pvuvSite(s)`，保留注释）。验证：Node test 用假 `fetch` 覆盖域名已存在、新建、令牌 403（报「令牌范围不足」，阻塞）、超过 100 站的错误、写配置后 `pnpm check` 通过，以及不加开关时已跟踪文件不变。〔本地〕（2026-12-02 完成：`--write-config` 须与 `--apply` 同时给出才写入，单独使用时只在计划中列出将写入的文件、键和值；单站只写 `PVUV_SITE`、多站只写 `PVUV_SITES`，另一个键保留已有值，保留后仍解析错误时阻塞不写；写入后用 Biome 格式与 `check-wrangler-envs` 校验）
 
 ## 4. 搜索引擎（W4，依赖 1.1）
 
@@ -58,6 +58,6 @@
 ## 7. xuanxue-saas 两站补齐（在 xuanxue 仓库中执行，依赖模板发版）
 
 - [ ] 7.1 用 template-sync 采纳包含本 change 的模板版本，在同步分支上运行 `growth:provision --env production`（计划模式），记录两个域名每一步的现状。验证：同步分支通过 xuanxue 自己的 `pnpm check` / `typecheck` / `test`。〔本地〕
-- [ ] 7.2 pvuv 迁移：用 `--write-config` 生成 `PVUV_SITES`（`arcanumber.com` 与 `ganjiday.com` 各自的 id，需要与现有代码中的一致），在同一个 PR 中删除 `apps/web/src/features/site/pvuv.ts`、它的调用点、CSP 项和测试，改由模板实现接管。验证：staging 与生产的 `check-site-isolation` 对两个域名都通过，每个页面只有一个 pvuv 脚本，pvuv 后台在部署后 24 小时内两站都有数据。〔凭据 0.6；生产〕
+- [ ] 7.2 pvuv 迁移：用 `--apply --write-config` 生成 `PVUV_SITES`（`arcanumber.com` 与 `ganjiday.com` 各自的 id，需要与现有代码中的一致），在同一个 PR 中删除 `apps/web/src/features/site/pvuv.ts`、它的调用点、CSP 项和测试，改由模板实现接管。验证：staging 与生产的 `check-site-isolation` 对两个域名都通过，每个页面只有一个 pvuv 脚本，pvuv 后台在部署后 24 小时内两站都有数据。〔凭据 0.6；生产〕
 - [ ] 7.3 签发 `growth-admin-mcp-xuanxue-saas`（production），staging 是否签发按 7.1 的计划结果决定；Plausible 补齐两个 site 缺少的目标和属性（staging 不适用）。验证：增长官 bot 用该令牌调用 `metrics.summary` 成功；再次运行命令时这两步都为 `ok`。〔凭据 0.1、0.2；生产〕
 - [ ] 7.4 对两个 zone 完成 GSC 与 Bing（已经验证过的应显示 `ok`，不写 DNS），提交两个站点地图，提交更新后的 `docs/growth-sources.md`。〔凭据 0.3、0.4、0.5；生产〕

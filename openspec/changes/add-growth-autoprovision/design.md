@@ -324,9 +324,13 @@ ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校�
 **步骤行为**：令牌取自钥匙串 `pvuv-provision-token`（主人已存入）。计划模式下对每个生产访问域名调用 `lookup`；
 `--apply` 对缺失的域名调用 `POST /v1/sites`，参数为 `{domain, name: <项目名>, timezone}`，因为接口本身在域名已存在时返回已有 site，重复执行是安全的。
 得到 site id 后，与已提交配置中的 `PVUV_SITE` / `PVUV_SITES` 比较。不一致时，计划中输出应该写入的值。
-加 `--write-config` 时，直接改写 `apps/web/wrangler.jsonc` 中 `env.production.vars` 的这两个键（沿用 `create-project.mjs` 修改 wrangler 文件的文本替换方式，保留注释），
-以及 `template.config.ts` 中的 `analytics.pvuvSite(s)`（供 selfhost 预渲染使用）。site id 本来就会出现在页面上，属于公开值，可以提交；
-改完之后由维护者提交并重新部署。
+`--write-config` 与 `--apply` 同时给出时才写入，因为写已跟踪文件也算写入，计划模式不写任何东西。
+写入时改 `apps/web/wrangler.jsonc` 的 `env.production.vars`（沿用 `create-project.mjs` 修改 wrangler 文件的文本替换方式，保留注释），
+以及 `template.config.ts` 的 `analytics.pvuvSite(s)`（供 selfhost 预渲染使用）。单站只写 `PVUV_SITE`，多站只写 `PVUV_SITES`，
+另一个键保留已有值（多站的兜底 `PVUV_SITE`、单站时已有的 `PVUV_SITES`）。如果保留已有值后仍有域名解析不到正确的 site
+（例如单站时 `PVUV_SITES` 把该域名映射到了别的 id），步骤报 `blocked`、不写，由维护者手工处理。
+不带 `--apply` 时（包括单独使用 `--write-config`，这不算参数错误），步骤照常出计划，在 actions 中列出将写入的文件、键、值和被保留的已有值。
+site id 本来就会出现在页面上，属于公开值，可以提交；改完之后由维护者提交并重新部署。
 
 **模板接入**（与 Plausible 多站对称）：
 
@@ -348,6 +352,8 @@ ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校�
 - **CSP**：只要 `PVUV_SITE` 或 `PVUV_SITES` 有一个非空，就在 `script-src` 中加 `https://www.pvuv.ai`，在 `connect-src` 中加 `https://in.pvuv.ai`。
 - **门禁**：`check-wrangler-envs` 校验映射格式，并要求 staging 与 production 不共用任何一个 pvuv site id。
   `check-site-isolation` 按被检查的域名，核对 `#saas-pvuv` 解析出的 site 是否符合期望；期望为空时，页面不得出现这段配置。
+  同一页面的 `f.js` 来源（静态脚本、项目自有的内联加载器、模板的 `#saas-pvuv` 配置）多于一个时报错，
+  因此已有自有实现的项目要先删除自有加载器，再启用模板变量（runbook 的「从项目自有实现迁移」）。
 - 与「分析工具单选」不冲突：`features.analytics` 仍然只选择产品漏斗工具。pvuv 和 Cloudflare Web Analytics 一样，是附加的流量统计，
   但同样受 `features.analytics=false` 和 DNT / GPC 约束。
 
@@ -481,7 +487,7 @@ pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GS
 1. 在同步分支上采纳模板版本，运行 `growth:provision --env production`（计划模式），记录每一步的现状。
 2. 签发 `growth-admin-mcp-xuanxue-saas`。只签 production 一个，staging 因为插件和数据库情况不同，按计划结果决定。
 3. Plausible：两个 site 已经存在。命令只会补齐缺少的目标和属性，staging 记为「不适用」（因为 `PLAUSIBLE_DOMAIN` 为空）。
-4. pvuv：用 `lookup` 确认两个域名对应的 id 与代码中写死的一致，然后用 `--write-config` 生成 `PVUV_SITES`，
+4. pvuv：用 `lookup` 确认两个域名对应的 id 与代码中写死的一致，然后用 `--apply --write-config` 生成 `PVUV_SITES`，
    同一个 PR 中删除 `features/site/pvuv.ts` 及其调用点和 CSP 项，改由模板实现接管。上线前用 `check-site-isolation` 核对两个域名。
 5. GSC 和 Bing：对两个 zone 执行；已经验证过的会显示 `ok`，不会重复写 DNS。
 6. 以执行模式运行后提交更新的 `docs/growth-sources.md`，增长官按它取数。

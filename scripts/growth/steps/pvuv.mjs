@@ -124,10 +124,18 @@ export function createPvuvClient({ fetch, token }) {
   }
 }
 
-/** 单站写 PVUV_SITE，多站写 PVUV_SITES 映射（另一个置空，未登记的域名不统计）。 */
-export function desiredConfig(hosts, sites) {
-  if (hosts.length === 1) return { PVUV_SITE: sites[hosts[0]], PVUV_SITES: '' }
-  return { PVUV_SITE: '', PVUV_SITES: hosts.map((host) => `${host}=${sites[host]}`).join(',') }
+/**
+ * 应写入的键与值：单站只写 PVUV_SITE，多站只写 PVUV_SITES 映射。另一个键保留已有值，
+ * 由维护者决定是否保留兜底（多站的 PVUV_SITE）或已有映射（单站的 PVUV_SITES）。
+ */
+export function configWrite(hosts, ids) {
+  return hosts.length === 1
+    ? { key: 'PVUV_SITE', templateKey: 'pvuvSite', value: ids[hosts[0]] }
+    : {
+        key: 'PVUV_SITES',
+        templateKey: 'pvuvSites',
+        value: hosts.map((host) => `${host}=${ids[host]}`).join(','),
+      }
 }
 
 /** 已提交的配置是否让每个访问域名都解析到 pvuv 返回的 site id（与运行时同一规则）。 */
@@ -197,12 +205,11 @@ export function writeWranglerPvuv(text, values) {
 }
 
 /**
- * 改写 template.config.ts 的 analytics.pvuvSite / pvuvSites（selfhost 预渲染读取）：已有的键替换值；
- * 没有 analytics 段时在配置末尾插入展开写法的一段，有则插在该段开头。改写后读回核对。
+ * 改写 template.config.ts 的 analytics.pvuvSite / pvuvSites（selfhost 预渲染读取），只改传入的键：已有的键替换值；
+ * 没有 analytics 段时在配置末尾插入展开写法的一段，有则插在该段开头。改写后读回核对，未传入的键保持不变。
  */
-export function writeTemplatePvuv(text, { pvuvSite, pvuvSites }) {
+export function writeTemplatePvuv(text, values) {
   let next = text
-  const values = { pvuvSite, pvuvSites }
   const missing = []
   for (const [key, value] of Object.entries(values)) {
     const pattern = new RegExp(`(\\b${key}\\s*:\\s*)(['"])[^'"]*\\2`)
@@ -226,8 +233,13 @@ export function writeTemplatePvuv(text, { pvuvSite, pvuvSites }) {
       next = `${next.slice(0, end.index)}\n  analytics: {\n${entries}  },${next.slice(end.index)}`
     }
   }
+  const before = readTemplatePvuv(text)
   const back = readTemplatePvuv(next)
-  if (back.site !== pvuvSite || back.sites !== pvuvSites)
+  const expected = {
+    site: values.pvuvSite ?? before.site,
+    sites: values.pvuvSites ?? before.sites,
+  }
+  if (back.site !== expected.site || back.sites !== expected.sites)
     throw new Error(`${TEMPLATE_CONFIG} 改写后读回不一致，未写入`)
   return next
 }
@@ -248,12 +260,6 @@ function failure(error) {
       missing: [{ item: PVUV_KEYCHAIN, how: TOKEN_HOW }],
     }
   return { status: STATUS.failed, summary: error.message }
-}
-
-function describeConfig({ PVUV_SITE, PVUV_SITES }) {
-  return PVUV_SITES
-    ? `PVUV_SITES="${PVUV_SITES}"、PVUV_SITE=""`
-    : `PVUV_SITE="${PVUV_SITE}"、PVUV_SITES=""`
 }
 
 export const pvuvStep = {
@@ -333,68 +339,109 @@ export const pvuvStep = {
         return {
           status: STATUS.planned,
           summary: `${absent.length} 个域名还没有 pvuv 站点，加 --apply 新建后再写配置`,
-          actions: [...actions, '建站后把 site id 写入配置（加 --write-config 自动写入）'],
+          actions: [...actions, '建站后把 site id 写入配置（加 --apply --write-config 自动写入）'],
           manifest: manifest(),
         }
     } catch (error) {
       return { ...failure(error), actions, manifest: manifest() }
     }
 
-    // 已提交配置：wrangler 的 production vars（Cloudflare 运行时）与 template.config.ts（selfhost 预渲染）
-    const desired = desiredConfig(hosts, ids)
+    // 已提交配置：wrangler 的 production vars（Cloudflare 运行时）与 template.config.ts（selfhost 预渲染），各自核对
+    const write = configWrite(hosts, ids)
+    const wranglerPath = join(ctx.root, WRANGLER)
     const templatePath = join(ctx.root, TEMPLATE_CONFIG)
+    const wranglerText = readFileSync(wranglerPath, 'utf8')
     const templateText = readFileSync(templatePath, 'utf8')
+    const wranglerVars = parseJsonc(wranglerText).env?.production?.vars ?? {}
     const templateValues = readTemplatePvuv(templateText)
-    const committed = target.pvuv ?? {}
-    const wranglerOk = configResolves(committed, hosts, ids)
-    const templateSites = parsePlausibleSites(templateValues.sites)
-    const templateOk =
-      !templateSites.error &&
-      configResolves({ site: templateValues.site, sites: templateSites.sites }, hosts, ids)
+    const files = [
+      {
+        kind: 'wrangler',
+        label: `${WRANGLER} env.production.vars`,
+        key: write.key,
+        site: wranglerVars.PVUV_SITE ?? '',
+        sites: wranglerVars.PVUV_SITES ?? '',
+        otherKey: write.key === 'PVUV_SITE' ? 'PVUV_SITES' : 'PVUV_SITE',
+      },
+      {
+        kind: 'template',
+        label: `${TEMPLATE_CONFIG} analytics`,
+        key: write.templateKey,
+        site: templateValues.site,
+        sites: templateValues.sites,
+        otherKey: write.templateKey === 'pvuvSite' ? 'pvuvSites' : 'pvuvSite',
+      },
+    ]
+    const resolves = (site, sites) => {
+      const parsed = parsePlausibleSites(sites)
+      return !parsed.error && configResolves({ site, sites: parsed.sites }, hosts, ids)
+    }
+    const pending = []
+    const conflicts = []
+    for (const file of files) {
+      if (resolves(file.site, file.sites)) continue
+      // 只改应写的键，另一个键保留已有值；保留后仍解析不到正确 site 的，交给维护者手工处理
+      const single = write.key === 'PVUV_SITE'
+      const after = single ? [write.value, file.sites] : [file.site, write.value]
+      const kept = single ? file.sites : file.site
+      if (!resolves(...after)) {
+        conflicts.push(
+          `${file.label}：保留已有 ${file.otherKey}="${kept}" 后仍有域名解析不到 pvuv 的 site，请手工修改`,
+        )
+        continue
+      }
+      pending.push({ ...file, kept })
+    }
     const summary = hosts.map((host) => `${host}=${ids[host]}`).join('，')
-    if (wranglerOk && templateOk)
+    if (conflicts.length > 0)
+      return {
+        status: STATUS.blocked,
+        summary: `${summary}；已提交的配置与 pvuv 不一致，且无法只改 ${write.key} 修正`,
+        actions,
+        missing: conflicts.map((how) => ({ item: 'pvuv 配置', how })),
+        manifest: manifest(),
+      }
+    if (pending.length === 0)
       return {
         status: changed ? STATUS.done : STATUS.ok,
         summary: `${summary}；配置一致`,
         actions,
         manifest: manifest(),
       }
-    const where = [
-      ...(wranglerOk ? [] : [`${WRANGLER} env.production.vars`]),
-      ...(templateOk ? [] : [`${TEMPLATE_CONFIG} analytics.pvuvSite(s)`]),
-    ].join('、')
-    if (!ctx.options.writeConfig)
+    const describe = (file) =>
+      `${file.label}.${file.key} = "${write.value}"${file.kept ? `（保留已有 ${file.otherKey}="${file.kept}"）` : ''}`
+    // 写已跟踪文件也算写入：只有 --apply 与 --write-config 同时给出时才写，其余情况只列出将写入的内容
+    if (!ctx.options.apply || !ctx.options.writeConfig) {
+      const hint = ctx.options.writeConfig
+        ? '计划模式不写文件，加 --apply 后写入'
+        : '加 --apply --write-config 自动写入'
       return {
         status: changed ? STATUS.done : STATUS.planned,
-        summary: `${summary}；已提交的配置与 pvuv 不一致（${where}）`,
-        actions: [
-          ...actions,
-          `把 ${where} 改为 ${describeConfig(desired)}（加 --write-config 自动写入）`,
-        ],
+        summary: `${summary}；已提交的配置与 pvuv 不一致`,
+        actions: [...actions, ...pending.map((file) => `将写入 ${describe(file)}`), hint],
         manifest: manifest(),
       }
-    for (const id of Object.values(ids))
-      if (!SITE_ID.test(id))
-        return { status: STATUS.failed, summary: `site id ${id} 格式异常，未写入` }
+    }
+    // site id 已在 lookup 时按 SITE_ID 校验，写入的只有公开 id 与规范化后的域名
     try {
-      const wranglerPath = join(ctx.root, WRANGLER)
-      const wranglerNext = writeWranglerPvuv(readFileSync(wranglerPath, 'utf8'), desired)
-      const templateNext = writeTemplatePvuv(templateText, {
-        pvuvSite: desired.PVUV_SITE,
-        pvuvSites: desired.PVUV_SITES,
-      })
-      writeFileSync(wranglerPath, wranglerNext)
-      writeFileSync(templatePath, templateNext)
+      const next = {}
+      for (const file of pending)
+        next[file.kind] =
+          file.kind === 'wrangler'
+            ? writeWranglerPvuv(wranglerText, { [write.key]: write.value })
+            : writeTemplatePvuv(templateText, { [write.templateKey]: write.value })
+      if (next.wrangler) writeFileSync(wranglerPath, next.wrangler)
+      if (next.template) writeFileSync(templatePath, next.template)
     } catch (error) {
       return { status: STATUS.failed, summary: `写配置失败：${error.message}`, actions }
     }
     ctx.log(
-      `pvuv：已把公开 site id 写入 ${WRANGLER} 与 ${TEMPLATE_CONFIG}，请提交并重新部署 production`,
+      `pvuv：已把公开 site id 写入 ${pending.map((file) => (file.kind === 'wrangler' ? WRANGLER : TEMPLATE_CONFIG)).join('、')}，请提交并重新部署 production`,
     )
     return {
       status: STATUS.done,
       summary: `${summary}；已写入配置，请提交并重新部署`,
-      actions: [...actions, `已写入 ${describeConfig(desired)}（${WRANGLER}、${TEMPLATE_CONFIG}）`],
+      actions: [...actions, ...pending.map((file) => `已写入 ${describe(file)}`)],
       manifest: manifest(),
     }
   },

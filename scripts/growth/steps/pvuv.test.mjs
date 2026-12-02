@@ -10,7 +10,7 @@ import { createRedactor } from '../lib/redact.mjs'
 import { environmentTarget } from '../lib/targets.mjs'
 import { run } from '../provision.mjs'
 import {
-  desiredConfig,
+  configWrite,
   pvuvStep,
   readTemplatePvuv,
   writeTemplatePvuv,
@@ -163,15 +163,23 @@ describe('pvuv 步骤', () => {
     assertNoLeak(result, ctx.logs)
   })
 
-  it('已存在但配置为空：计划中给出应写入的值，不加 --write-config 时已跟踪文件不变', async () => {
+  it('已存在但配置为空：只列出将写入的文件、键和值；缺 --apply 或 --write-config 时已跟踪文件不变', async () => {
     const root = tempRoot({ wrangler: singleSiteWrangler() })
     const before = snapshot(root)
     const { fetch } = fakePvuv({ registered: { 'example.com': 'site_xxx1' } })
-    for (const apply of [false, true]) {
-      const result = await pvuvStep.run(context({ root, fetch, apply }))
+    for (const [apply, writeConfig, hint] of [
+      [false, false, '加 --apply --write-config 自动写入'],
+      [true, false, '加 --apply --write-config 自动写入'],
+      // --write-config 单独使用不是参数错误：照常出计划，列出将写入的内容
+      [false, true, '计划模式不写文件，加 --apply 后写入'],
+    ]) {
+      const result = await pvuvStep.run(context({ root, fetch, apply, writeConfig }))
       assert.equal(result.status, 'planned')
-      assert.match(result.actions.join('\n'), /PVUV_SITE="site_xxx1"、PVUV_SITES=""/)
-      assert.match(result.actions.join('\n'), /--write-config/)
+      assert.deepEqual(result.actions, [
+        '将写入 apps/web/wrangler.jsonc env.production.vars.PVUV_SITE = "site_xxx1"',
+        '将写入 template.config.ts analytics.pvuvSite = "site_xxx1"',
+        hint,
+      ])
       assertNoLeak(result)
     }
     assert.deepEqual(snapshot(root), before)
@@ -310,7 +318,7 @@ describe('--write-config', () => {
     const root = tempRoot({ wrangler: singleSiteWrangler() })
     const [wranglerBefore] = snapshot(root)
     const { fetch } = fakePvuv({ registered: { 'example.com': 'site_xxx1' } })
-    const ctx = context({ root, fetch, writeConfig: true })
+    const ctx = context({ root, fetch, apply: true, writeConfig: true })
     const result = await pvuvStep.run(ctx)
     assert.equal(result.status, 'done', result.summary)
     assert.match(ctx.logs.join('\n'), /请提交并重新部署 production/)
@@ -329,12 +337,12 @@ describe('--write-config', () => {
     assertNoLeak(result, ctx.logs, wranglerAfter, templateAfter)
 
     // 再运行一次：配置一致，不再写
-    const again = await pvuvStep.run(context({ root, fetch, writeConfig: true }))
+    const again = await pvuvStep.run(context({ root, fetch, apply: true, writeConfig: true }))
     assert.equal(again.status, 'ok', again.summary)
     assert.deepEqual(snapshot(root), [wranglerAfter, templateAfter])
   })
 
-  it('多站：写 PVUV_SITES 映射；生产缺这两个键时插入', async () => {
+  it('多站：只写 PVUV_SITES 映射；生产缺这两个键时只插入 PVUV_SITES', async () => {
     const wrangler = readFileSync(join(REPO, WRANGLER), 'utf8')
       .replace(/\n\s*\/\/ pvuv 的公开 site id[^\n]*\n\s*"PVUV_SITE": "",\n\s*"PVUV_SITES": "",/, '')
       .replace(
@@ -344,17 +352,78 @@ describe('--write-config', () => {
     assert.ok(!/"production"[\s\S]*"PVUV_SITE"/.test(wrangler))
     const root = tempRoot({ wrangler })
     const { fetch } = fakePvuv({ registered: { 'a.example': 'site_a', 'b.example': 'site_b' } })
-    const result = await pvuvStep.run(context({ root, fetch, writeConfig: true }))
+    const result = await pvuvStep.run(context({ root, fetch, apply: true, writeConfig: true }))
     assert.equal(result.status, 'done', result.summary)
     const [wranglerAfter, templateAfter] = snapshot(root)
     const vars = parseJsonc(wranglerAfter).env.production.vars
     assert.equal(vars.PVUV_SITES, 'a.example=site_a,b.example=site_b')
-    assert.equal(vars.PVUV_SITE, '')
+    assert.equal('PVUV_SITE' in vars, false)
     assert.deepEqual(readTemplatePvuv(templateAfter), {
       site: '',
       sites: 'a.example=site_a,b.example=site_b',
     })
+    assert.doesNotMatch(templateAfter, /pvuvSite:/)
     assertChecksPass(root)
+  })
+
+  it('多站：保留已有的 PVUV_SITE 兜底，计划与执行输出都写明保留的值', async () => {
+    const wrangler = readFileSync(join(REPO, WRANGLER), 'utf8')
+      .replace(/("production"[\s\S]*?"PVUV_SITE": ")"/, '$1site_fb"')
+      .replace(
+        '"PLAUSIBLE_DOMAIN": "",',
+        '"PLAUSIBLE_DOMAIN": "",\n        "PLAUSIBLE_SITES": "a.example=a,b.example=b",',
+      )
+    const template = readFileSync(join(REPO, TEMPLATE), 'utf8').replace(
+      /\n\}\)\n$/,
+      "\n  analytics: {\n    pvuvSite: 'site_fb',\n  },\n})\n",
+    )
+    const root = tempRoot({ wrangler, template })
+    const { fetch } = fakePvuv({ registered: { 'a.example': 'site_a', 'b.example': 'site_b' } })
+    const plan = await pvuvStep.run(context({ root, fetch, writeConfig: true }))
+    assert.equal(plan.status, 'planned')
+    assert.deepEqual(plan.actions.slice(0, 2), [
+      '将写入 apps/web/wrangler.jsonc env.production.vars.PVUV_SITES = "a.example=site_a,b.example=site_b"（保留已有 PVUV_SITE="site_fb"）',
+      '将写入 template.config.ts analytics.pvuvSites = "a.example=site_a,b.example=site_b"（保留已有 pvuvSite="site_fb"）',
+    ])
+    const result = await pvuvStep.run(context({ root, fetch, apply: true, writeConfig: true }))
+    assert.equal(result.status, 'done', result.summary)
+    assert.match(result.actions.join('\n'), /已写入 .*（保留已有 PVUV_SITE="site_fb"）/)
+    const [wranglerAfter, templateAfter] = snapshot(root)
+    const vars = parseJsonc(wranglerAfter).env.production.vars
+    assert.equal(vars.PVUV_SITE, 'site_fb')
+    assert.equal(vars.PVUV_SITES, 'a.example=site_a,b.example=site_b')
+    assert.deepEqual(readTemplatePvuv(templateAfter), {
+      site: 'site_fb',
+      sites: 'a.example=site_a,b.example=site_b',
+    })
+    assertChecksPass(root)
+  })
+
+  it('单站：保留已有的 PVUV_SITES；保留后仍解析错误时阻塞且不写', async () => {
+    const withSites = (sites) =>
+      singleSiteWrangler().replace(/("production"[\s\S]*?"PVUV_SITES": ")"/, `$1${sites}"`)
+    const { fetch } = fakePvuv({ registered: { 'example.com': 'site_xxx1' } })
+
+    const root = tempRoot({ wrangler: withSites('other.example=site_o') })
+    const result = await pvuvStep.run(context({ root, fetch, apply: true, writeConfig: true }))
+    assert.equal(result.status, 'done', result.summary)
+    assert.match(
+      result.actions[0],
+      /已写入 apps\/web\/wrangler\.jsonc env\.production\.vars\.PVUV_SITE = "site_xxx1"（保留已有 PVUV_SITES="other\.example=site_o"）/,
+    )
+    const vars = parseJsonc(snapshot(root)[0]).env.production.vars
+    assert.deepEqual([vars.PVUV_SITE, vars.PVUV_SITES], ['site_xxx1', 'other.example=site_o'])
+    assertChecksPass(root)
+
+    // 已有映射把本域名指到别的 site：只改 PVUV_SITE 修不好，交给维护者
+    const conflict = tempRoot({ wrangler: withSites('example.com=site_wrong') })
+    const before = snapshot(conflict)
+    const blocked = await pvuvStep.run(
+      context({ root: conflict, fetch, apply: true, writeConfig: true }),
+    )
+    assert.equal(blocked.status, 'blocked')
+    assert.match(blocked.missing[0].how, /保留已有 PVUV_SITES="example\.com=site_wrong" 后仍有域名/)
+    assert.deepEqual(snapshot(conflict), before)
   })
 
   it('还有域名没有 site 时计划模式不写配置', async () => {
@@ -363,21 +432,24 @@ describe('--write-config', () => {
     const { fetch } = fakePvuv()
     const result = await pvuvStep.run(context({ root, fetch, writeConfig: true }))
     assert.equal(result.status, 'planned')
+    assert.match(result.actions.join('\n'), /加 --apply --write-config/)
     assert.deepEqual(snapshot(root), before)
   })
 })
 
 describe('配置改写函数', () => {
-  it('desiredConfig：单站写 PVUV_SITE，多站写映射', () => {
-    assert.deepEqual(desiredConfig(['a.example'], { 'a.example': 'x' }), {
-      PVUV_SITE: 'x',
-      PVUV_SITES: '',
+  it('configWrite：单站只写 PVUV_SITE，多站只写映射', () => {
+    assert.deepEqual(configWrite(['a.example'], { 'a.example': 'x' }), {
+      key: 'PVUV_SITE',
+      templateKey: 'pvuvSite',
+      value: 'x',
     })
     assert.deepEqual(
-      desiredConfig(['a.example', 'b.example'], { 'a.example': 'x', 'b.example': 'y' }),
+      configWrite(['a.example', 'b.example'], { 'a.example': 'x', 'b.example': 'y' }),
       {
-        PVUV_SITE: '',
-        PVUV_SITES: 'a.example=x,b.example=y',
+        key: 'PVUV_SITES',
+        templateKey: 'pvuvSites',
+        value: 'a.example=x,b.example=y',
       },
     )
   })
@@ -403,6 +475,13 @@ describe('配置改写函数', () => {
       /\n {2}analytics: \{\n {4}pvuvSite: 'x',/,
     )
     assert.throws(() => writeTemplatePvuv('export const x = 1\n', { pvuvSite: 'x', pvuvSites: '' }))
+    // 只改传入的键，另一个保持原值
+    assert.equal(
+      writeTemplatePvuv(existing.replace("pvuvSites: ''", "pvuvSites: 'a.example=y'"), {
+        pvuvSite: 'z',
+      }),
+      existing.replace('old', 'z').replace("pvuvSites: ''", "pvuvSites: 'a.example=y'"),
+    )
   })
 
   it('writeWranglerPvuv：没有 env.production 时报错，不改其他环境', () => {

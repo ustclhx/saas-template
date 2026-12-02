@@ -407,6 +407,12 @@ test('pvuv: config resolves to the expected site for the checked host, absent wh
   assert.match((await check(inline(good) + ownLoader, multi)).join(), /found 2 pvuv loaders/)
   const tag = '<script defer src="https://www.pvuv.ai/f.js" data-site="site_own"></script>'
   assert.match((await check(tag + tag, {})).join(), /found 2 pvuv loaders/)
+  // 迁移期：项目自有加载器（xuanxue 形态，按 id 去重后插入 f.js）与模板单站配置并存，同样算重复
+  const xuanxueLoader = `<script>(function(){if(["own.example"].indexOf(location.hostname)<0||document.getElementById("xuanxue-pvuv"))return;var s=document.createElement('script');s.id="xuanxue-pvuv";s.src="https://www.pvuv.ai/f.js";document.head.appendChild(s)})()</script>`
+  assert.match(
+    (await check(inline(single) + xuanxueLoader, { pvuvSite: 'site_own' })).join(),
+    /found 2 pvuv loaders \(f\.js\), expected at most one/,
+  )
   // 项目自有的单个加载器（迁移前）不触发模板的检查
   assert.deepEqual(await check(ownLoader, {}), [])
 
