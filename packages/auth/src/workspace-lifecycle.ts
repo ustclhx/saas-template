@@ -120,6 +120,7 @@ export async function cleanupExpiredWorkspaces(
     now = new Date(),
     retentionDays = WORKSPACE_RETENTION_DAYS,
     workspaceCap = EXPIRED_WORKSPACE_CAP,
+    workspaceIds,
   }: {
     batchSize?: number
     maxBatches?: number
@@ -129,6 +130,13 @@ export async function cleanupExpiredWorkspaces(
     /** 仅供测试替换保留期常量，验证误配时整轮不执行 */
     retentionDays?: number
     workspaceCap?: number
+    /**
+     * 仅供测试：把候选空间收窄到给定 id。并行运行的测试文件共用一个库，不限范围的清理会处理
+     * 别的用例刚到期的空间、让双方断言互相干扰。生产调用（jobs 的 cron）不传，此时候选查询与
+     * 未加此选项前逐字相同；时钟检查、区间外探测与上限报告仍按全库计算。
+     * 测试中的调用必须传入（scripts/check-cleanup-scope.mjs 检查）。
+     */
+    workspaceIds?: readonly string[]
   } = {},
 ) {
   const floor = BULK_JOB_TIME_FLOOR.toISOString()
@@ -150,11 +158,17 @@ export async function cleanupExpiredWorkspaces(
       guard: bulkJobSkipped(verdict.reason),
     }
   const before = cutoff.toISOString()
+  // 范围条件紧跟在原条件之后、不带额外空白：不传 workspaceIds 时插入空片段，SQL 文本不变
+  const scope = workspaceIds
+    ? workspaceIds.length
+      ? db.$client` and o.id in ${db.$client([...workspaceIds])}`
+      : db.$client` and false`
+    : db.$client``
   const candidates = await db.$client<{ id: string }[]>`select o.id from organization o
     where o.deleted_at>=${floor} and o.deleted_at<=${before}
       and (not exists(select 1 from audit_log l where l.workspace_id=o.id and l.action='workspace.cleanup.completed')
         or exists(select 1 from ai_conversation c where c.workspace_id=o.id)
-        or exists(select 1 from ai_task t where t.workspace_id=o.id))
+        or exists(select 1 from ai_task t where t.workspace_id=o.id))${scope}
     order by o.deleted_at, o.id
     limit ${workspaceCap}`
   let cleaned = 0

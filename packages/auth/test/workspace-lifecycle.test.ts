@@ -141,9 +141,15 @@ describe('workspace lifecycle in workerd', () => {
     await expect(restoreWorkspace({ ...admin.options, workspaceId: id })).rejects.toMatchObject({
       code: 'WORKSPACE_RETENTION_EXPIRED',
     })
-    // 同包其他测试文件会并行调用全库清理，可能先清掉本空间；只断言本空间的结果与幂等。
-    await cleanupExpiredWorkspaces(a.db)
-    await cleanupExpiredWorkspaces(a.db)
+    // 只清理本空间（并行测试文件共用一个库）：第一轮完成，第二轮幂等
+    expect(await cleanupExpiredWorkspaces(a.db, { workspaceIds: [id] })).toMatchObject({
+      cleaned: 1,
+      failed: 0,
+    })
+    expect(await cleanupExpiredWorkspaces(a.db, { workspaceIds: [id] })).toMatchObject({
+      cleaned: 0,
+      failed: 0,
+    })
     expect(
       await a.db.query.notification.findFirst({ where: (n, { eq }) => eq(n.workspaceId, id) }),
     ).toBeUndefined()

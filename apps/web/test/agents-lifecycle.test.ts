@@ -335,7 +335,7 @@ describe.skipIf(!enabled)('删团队空间：保留期内可恢复，期满由 j
       multiTenant: true,
     })
     await sql`update organization set deleted_at=now()-interval '31 days' where id=${workspaceId}`
-    await cleanupExpiredWorkspaces(db)
+    await cleanupExpiredWorkspaces(db, { workspaceIds: [workspaceId] })
     expect(await conversationRow(id)).toBeUndefined()
     expect(await turnCount(id)).toBe(0)
     expect(await reviewAgentConversation(db, { workspaceId, conversationId: id })).toEqual({

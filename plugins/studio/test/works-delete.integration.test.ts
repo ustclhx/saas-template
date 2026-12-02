@@ -256,7 +256,6 @@ describe('Studio 作品删除', () => {
       .set({ deletedAt: BULK_JOB_TIME_FLOOR })
       .where(eq(organization.id, owner.workspaceId))
     const retentionDays = Math.floor((Date.now() - BULK_JOB_TIME_FLOOR.getTime()) / 86_400_000) - 1
-    const options = { retentionDays, workspaceCap: 1 }
     const storage = {
       delete: vi.fn(async (key: string | string[]) => {
         if (key !== r2Key && key !== unlinked.r2Key) throw new Error('Fixture object only')
@@ -266,7 +265,10 @@ describe('Studio 作品删除', () => {
     await cleanupFiles(db, storage, { workspaceRetentionDays: retentionDays, workspaceCap: 1 })
     expect(storage.delete).toHaveBeenCalledExactlyOnceWith(unlinked.r2Key)
     expect(await workRow(work.id)).toBeDefined()
-    expect(await cleanupExpiredWorkspaces(db, options)).toMatchObject({ failed: 0 })
+    // 只处理本空间：并行测试文件共用一个库
+    expect(
+      await cleanupExpiredWorkspaces(db, { retentionDays, workspaceIds: [owner.workspaceId] }),
+    ).toMatchObject({ failed: 0 })
     expect(await workRow(work.id)).toBeUndefined()
     expect(await reports(work.id)).toEqual([])
     expect(

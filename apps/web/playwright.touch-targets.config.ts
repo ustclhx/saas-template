@@ -11,4 +11,6 @@ export default defineConfig({
   ...base,
   testMatch: 'touch-targets.spec.ts',
   testIgnore: ['**/staging/**', '**/production/**'],
+  // 价格目录夹具之外再停用冒烟套餐，定价页截图不受本地跑过的冒烟影响
+  globalSetup: './e2e/touch-targets-setup.ts',
 })
