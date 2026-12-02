@@ -122,7 +122,8 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 
 省略的键取默认值，未知取值在构建期报错。新建项目时可用生成器参数选预设，写入 `template.config.ts` 与
 `.template-base.json`：`pnpm create-project --name acme --domain acme.example --theme violet`（可选值见 `pnpm create-project --help`）。每个预设同时定义浅色与 `.dark`，对比度由
-`packages/ui/test/presets.test.ts` 断言：正文 ≥ 4.5:1，焦点环与背景、与主按钮 ≥ 3:1。
+`packages/ui/test/presets.test.ts` 断言：正文 ≥ 4.5:1，焦点环与背景、与主按钮 ≥ 3:1。项目品牌层（`brand.css`）与基线、
+当前预设合并后的取值由 `pnpm check:ui` 按同一组组合检查（见 [§9.2](#92-定制顺序)），组合与计算在 `packages/ui/tools/contrast.mjs`。
 明暗主题由 `themeInitScript` 在首屏前设置 `<html class="dark">`，`ThemeToggle` 提供浅色、深色与跟随系统。
 
 ### 3.4 间距阶梯
@@ -1024,10 +1025,10 @@ PY
 |---|---|
 | `packages/ui/src/components`、`lib`、`hooks` | `apps/web/src/styles/brand.css` |
 | `packages/ui/src/styles/globals.css` 与 `presets/` | `packages/ui/src/project/`（经 `@saas/ui/project` 导出） |
-| `packages/ui/package.json`（含 `./project` 导出声明） | `scripts/check-ui.allow.local.json` |
+| `packages/ui/package.json`（含 `./project` 导出声明） | `scripts/check-ui.allow.local.json`（含 `brandContrast` 对比度例外） |
 | `apps/web/src/styles/app.css`（已在最后导入 brand.css） | `docs/design/`（视觉规范、参考、原型副本与索引、forks 登记） |
 | 根布局 `apps/web/src/routes/__root.tsx` 与 `apps/web/src/features/theme/root-document.tsx`（项目经站点/主题属性扩展点定制） | `apps/web/src/features/ai/subject-providers.ts` |
-| `scripts/check-ui.mjs`、`scripts/check-ui.allow.json` | `template.config.ts` 中 `ui` 段的取值 |
+| `scripts/check-ui.mjs`、`scripts/check-brand-contrast.mjs`、`scripts/check-ui.allow.json`、`packages/ui/tools/` | `template.config.ts` 中 `ui` 段的取值 |
 | 组件指纹清单 `packages/ui/components.lock.json` | |
 | 预览页、技能、本文、`template.config.ts` 中 `ui` 段的结构 | |
 
@@ -1048,7 +1049,23 @@ PY
 项目不得直接修改模板组件文件（`components.lock.json` 校验会失败）。需要不同外观或行为时按顺序尝试，
 前一步能解决就不进入下一步：
 
-1. **token**：在 `brand.css` 覆盖变量（浅色与 `.dark` 成对给出，改色后核对对比度）。
+1. **token**：在 `brand.css` 覆盖变量（浅色与 `.dark` 成对给出），改色后运行 `pnpm check:ui`。
+   它把 `brand.css` 与基线、当前预设合并，按全局与每个站点（`:root[data-site="…"]`）的浅色、深色逐一检查对比度
+   （正文 ≥ 4.5:1，焦点环与控件 ≥ 3:1），不达标时列出范围、组合、两侧变量、比值与阈值。
+   - 修色优先。修色属于改变视觉方向（[§8.2](#82-设计稿确认与原型索引)），由使用者确认。
+   - 暂不修色时，在 `scripts/check-ui.allow.local.json` 的 `brandContrast` 中按报告登记例外，每条写明原因；
+     `scope` 写 `*` 表示该组合在所有范围放行。修色后不再需要的例外会让检查失败，须同时删除：
+
+     ```json
+     {
+       "brandContrast": [
+         { "scope": "site=east dark", "check": "焦点环 / 主按钮", "reason": "焦点环外移 2px，与按钮之间露出页面底色" }
+       ]
+     }
+     ```
+
+   - 只检查上述范围的变量；局部作用域（如 `.bg-inverse`、`[data-surface]`）、`@media print` 与 `:lang()` 规则不检查，
+     列在检查输出的摘要中，由人工核对。模板自身的 `check-ui.allow.json` 不登记对比度例外。
 2. **ui 配置**：调整 `template.config.ts` 的 `ui.preset` / `shape` / `density`。
 3. **project 包装**：在 `packages/ui/src/project/` 写组合或包装组件，经 `@saas/ui/project` 导出。
 4. **复制到 project 并登记**：把模板组件复制到 `packages/ui/src/project/` 后修改，并在 `docs/design/forks.md`
