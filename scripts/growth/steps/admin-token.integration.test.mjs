@@ -44,8 +44,17 @@ function fakeKeychain(initial = {}) {
     failWrites: false,
     failRestore: false,
     unwritable: false,
+    readError: false,
+    unknownExists: false,
+    removed: 0,
     writes: 0,
     async read(service) {
+      if (this.readError && service === names.token)
+        return {
+          ok: false,
+          reason: 'error',
+          message: `读取钥匙串条目 ${service} 失败（security 退出码 36）`,
+        }
       return store.has(service)
         ? { ok: true, value: store.get(service), source: 'keychain' }
         : { ok: false, reason: 'missing', message: `没有 ${service}` }
@@ -53,7 +62,7 @@ function fakeKeychain(initial = {}) {
     async checkWritable(service) {
       return this.unwritable
         ? { ok: false, code: 'foreign', message: `钥匙串条目 ${service} 不是本命令写入的` }
-        : { ok: true }
+        : { ok: true, exists: this.unknownExists ? undefined : store.has(service) }
     },
     async write(service, value) {
       this.writes += 1
@@ -64,6 +73,7 @@ function fakeKeychain(initial = {}) {
         throw Object.assign(new Error('模拟读回不一致'), { code: 'verify-failed', changed: true })
     },
     async remove(service) {
+      this.removed += 1
       if (this.failRestore) throw new Error('模拟删除失败')
       store.delete(service)
     },
@@ -487,5 +497,35 @@ describe('admin-token 集成', { skip }, () => {
     assert.equal(result.status, 'blocked')
     assert.match(result.summary, /指向同一个库/)
     assert.equal((await tokensOf(admin.id)).length, 0)
+  })
+
+  it('条目存在但读取失败：阻塞，不签发、不删除、不覆盖', async () => {
+    const admin = await seedUser()
+    const keychain = fakeKeychain()
+    const mcp = fakeMcp()
+    await runStep(makeCtx({ admin, keychain, mcp, apply: true }))
+    const token = keychain.store.get(names.token)
+    keychain.readError = true
+    keychain.writes = 0
+    for (const apply of [false, true]) {
+      const result = await runStep(makeCtx({ admin, keychain, mcp, apply, rotate: true }))
+      assert.equal(result.status, 'blocked')
+      assert.match(result.missing[0].how, /退出码 36/)
+    }
+    assert.equal((await tokensOf(admin.id)).length, 1, '没有签发新令牌')
+    assert.equal(keychain.writes, 0)
+    assert.equal(keychain.removed, 0)
+    assert.equal(keychain.store.get(names.token), token)
+  })
+
+  it('签发前无法确认条目是否存在时，回滚不删除条目', async () => {
+    const admin = await seedUser()
+    const keychain = fakeKeychain()
+    keychain.unknownExists = true
+    keychain.failWrites = 'verify'
+    const result = await runStep(makeCtx({ admin, keychain, mcp: fakeMcp(), apply: true }))
+    assert.equal(result.status, 'failed')
+    assert.match(result.summary, /无法确认原来是否有该条目，未删除/)
+    assert.equal(keychain.removed, 0)
   })
 })

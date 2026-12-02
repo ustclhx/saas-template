@@ -23,6 +23,13 @@ function fakeSecurity(items = []) {
           .join('\n'),
         stderr: '',
       }
+    if (
+      args[0] === 'find-generic-password' &&
+      run.readCode &&
+      args.includes('-w') &&
+      store.some((x) => x.service === args[args.indexOf('-s') + 1])
+    )
+      return { code: run.readCode, stdout: '', stderr: 'User interaction is not allowed.' }
     if (args[0] === 'find-generic-password') {
       const service = args[args.indexOf('-s') + 1]
       const account = args.includes('-a') ? args[args.indexOf('-a') + 1] : undefined
@@ -175,8 +182,8 @@ describe('keychain 预检与删除', () => {
     assert.equal((await keychain.checkWritable('foreign')).code, 'foreign')
     assert.equal((await keychain.checkWritable('dup')).code, 'duplicate')
     assert.equal((await keychain.checkWritable('mine', 'a"b')).code, 'unquotable')
-    assert.deepEqual(await keychain.checkWritable('mine', SECRET), { ok: true })
-    assert.deepEqual(await keychain.checkWritable('absent'), { ok: true })
+    assert.deepEqual(await keychain.checkWritable('mine', SECRET), { ok: true, exists: true })
+    assert.deepEqual(await keychain.checkWritable('absent'), { ok: true, exists: false })
     assert.ok(!fake.calls.some((call) => call.args[0] === '-i'))
     assert.equal(
       (await createKeychain({ run: fake.run, platform: 'linux' }).checkWritable('x')).code,
@@ -204,5 +211,24 @@ describe('keychain 预检与删除', () => {
     await keychain.remove('s')
     await keychain.remove('s')
     assert.equal(fake.store.length, 0)
+  })
+})
+
+describe('keychain 读取失败与存在性', () => {
+  it('只有退出码 44 视为不存在，其他非 0 返回 error', async () => {
+    const fake = fakeSecurity([{ account: KEYCHAIN_ACCOUNT, service: 's', value: SECRET }])
+    fake.run.readCode = 36
+    const keychain = createKeychain({ run: fake.run, env: {}, platform: 'darwin' })
+    const result = await keychain.read('s')
+    assert.equal(result.reason, 'error')
+    assert.match(result.message, /退出码 36/)
+    assert.equal((await keychain.read('absent')).reason, 'missing')
+  })
+
+  it('checkWritable 报告签发前条目是否存在', async () => {
+    const fake = fakeSecurity([{ account: KEYCHAIN_ACCOUNT, service: 's', value: SECRET }])
+    const keychain = createKeychain({ run: fake.run, env: {}, platform: 'darwin' })
+    assert.deepEqual(await keychain.checkWritable('s'), { ok: true, exists: true })
+    assert.deepEqual(await keychain.checkWritable('absent'), { ok: true, exists: false })
   })
 })

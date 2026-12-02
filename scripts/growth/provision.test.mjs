@@ -259,11 +259,10 @@ describe('目标推导', () => {
     assert.deepEqual(target.pvuv.sites, { 'arcanumber.com': 'west', 'ganjiday.com': 'east' })
   })
 
-  it('非本机的 APP_URL 必须是 https', () => {
-    assert.throws(() => environmentTarget('production', { APP_URL: 'http://example.com' }), /https/)
+  it('http 的 APP_URL 不影响目标推导（只由 admin-token 在发送令牌前阻塞）', () => {
     assert.equal(
-      environmentTarget('production', { APP_URL: 'http://127.0.0.1:3000' }).appUrl,
-      'http://127.0.0.1:3000',
+      environmentTarget('staging', { APP_URL: 'http://10.0.0.5' }).appUrl,
+      'http://10.0.0.5',
     )
   })
 

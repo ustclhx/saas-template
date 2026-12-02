@@ -30,6 +30,21 @@ export function connectDatabase(url) {
   return postgres(url, { max: 1, onnotice: () => {}, connect_timeout: 15 })
 }
 
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]']
+
+/** 令牌只发往 https 地址（本机地址除外）；不合规时返回原因。 */
+export function endpointUrlProblem(appUrl) {
+  let parsed
+  try {
+    parsed = new URL(appUrl)
+  } catch {
+    return 'APP_URL 不是有效的地址'
+  }
+  if (parsed.protocol !== 'https:' && !LOCAL_HOSTS.includes(parsed.hostname))
+    return `APP_URL 必须是 https 地址（当前为 ${parsed.protocol}//${parsed.host}），不向它发送令牌`
+  return undefined
+}
+
 const suffix = (environment) => (environment === 'staging' ? '-staging' : '')
 
 export const keychainNames = (project, environment) => ({
@@ -201,11 +216,13 @@ export async function revokeReplacedToken(sql, { adminId, tokenId }) {
   })
 }
 
-/** 连接串的「主机:端口/库名」，用于输出和防连错环境；不含用户名和密码。 */
+/** 连接串的「主机:端口/库名」，用于输出和防连错环境；不含用户名和密码。主机名去掉 Neon 的 -pooler 后缀。 */
 export function databaseIdentity(url) {
   try {
     const parsed = new URL(url)
-    return `${parsed.hostname.toLowerCase()}:${parsed.port || '5432'}${parsed.pathname || '/'}`
+    // Neon 的 pooled 与直连主机名只差第一段的 -pooler，同一个库换一种串也要认出来
+    const host = parsed.hostname.toLowerCase().replace(/^([^.]+)-pooler(?=\.|$)/, '$1')
+    return `${host}:${parsed.port || '5432'}${parsed.pathname || '/'}`
   } catch {
     return undefined
   }
@@ -268,6 +285,19 @@ export const adminTokenStep = {
           {
             item: `apps/web/wrangler.jsonc env.${environment}.vars.APP_URL`,
             how: 'selfhost 用 --app-url 传入',
+          },
+        ],
+      }
+    // 令牌会发往这个地址：除本机地址外必须是 https；只阻塞本步骤，不影响其他步骤
+    const urlProblem = endpointUrlProblem(target.appUrl)
+    if (urlProblem)
+      return {
+        status: STATUS.blocked,
+        summary: urlProblem,
+        missing: [
+          {
+            item: `apps/web/wrangler.jsonc env.${environment}.vars.APP_URL`,
+            how: '改为 https 地址；selfhost 用 --app-url 传入 https 地址',
           },
         ],
       }
@@ -432,7 +462,12 @@ export const adminTokenStep = {
           )
         }
         if (!keychainChanged) notes.push('钥匙串未改动')
-        else {
+        else if (!credentials.existingToken && writable.exists !== false) {
+          // 签发前没能确认条目不存在：不删除，避免误删原本可用的条目
+          notes.push(
+            `钥匙串 ${names.token} 可能已被改动；签发前无法确认原来是否有该条目，未删除，请手工核对（其中可能是已吊销的新令牌）`,
+          )
+        } else {
           try {
             if (credentials.existingToken)
               await ctx.keychain.write(names.token, credentials.existingToken)

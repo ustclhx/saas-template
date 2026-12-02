@@ -12,6 +12,7 @@ import {
   adminProblems,
   adminTokenStep,
   databaseIdentity,
+  endpointUrlProblem,
   issueToken,
   keychainNames,
   McpPingError,
@@ -239,5 +240,42 @@ describe('issueToken', () => {
       issueToken(sql, { adminId: 'x', days: 400, now: Date.now() }),
       /1 到 365 天/,
     )
+  })
+})
+
+describe('防连错与地址校验', () => {
+  it('Neon 的 pooled 与直连主机名视为同一个库', () => {
+    assert.equal(
+      databaseIdentity('postgres://u:p@ep-abc-123-pooler.ap-southeast-1.aws.neon.tech/neondb'),
+      databaseIdentity('postgres://u:p@ep-abc-123.ap-southeast-1.aws.neon.tech/neondb'),
+    )
+  })
+
+  it('令牌只发往 https 地址（本机除外）', () => {
+    assert.match(endpointUrlProblem('http://10.0.0.5'), /https/)
+    assert.equal(endpointUrlProblem('http://localhost:3000'), undefined)
+    assert.equal(endpointUrlProblem('https://example.com'), undefined)
+    assert.match(endpointUrlProblem('not a url'), /有效/)
+  })
+
+  it('http 的 APP_URL 只让本步骤阻塞，不读凭据', async () => {
+    const result = await adminTokenStep.run(
+      {
+        project: 'demo',
+        options: {},
+        targets: {
+          adminMcp: { enabled: true },
+          environments: { staging: { appUrl: 'http://10.0.0.5' } },
+        },
+        keychain: {
+          read: () => {
+            throw new Error('不应读取凭据')
+          },
+        },
+      },
+      'staging',
+    )
+    assert.equal(result.status, 'blocked')
+    assert.match(result.summary, /https/)
   })
 })

@@ -91,18 +91,6 @@ function readTemplateVersion(root) {
 /** 单个环境的目标：站点地址、生产访问域名、Plausible 与 pvuv 映射。 */
 export function environmentTarget(name, vars = {}, { appUrl } = {}) {
   const url = appUrl || vars.APP_URL || ''
-  if (url) {
-    let parsed
-    try {
-      parsed = new URL(url)
-    } catch {
-      throw new TargetConfigError(`env.${name} APP_URL 不是有效的地址`)
-    }
-    // 令牌会发往这个地址：除本机地址外一律要求 https
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
-    if (parsed.protocol !== 'https:' && !local)
-      throw new TargetConfigError(`env.${name} APP_URL 必须是 https 地址`)
-  }
   const plausible = parsePlausibleSites(vars.PLAUSIBLE_SITES)
   if (plausible.error) throw new TargetConfigError(`env.${name} PLAUSIBLE_SITES ${plausible.error}`)
   const pvuv = parsePlausibleSites(vars.PVUV_SITES)

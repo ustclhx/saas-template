@@ -20,6 +20,9 @@ export class KeychainError extends Error {
   }
 }
 
+/** security 的 errSecItemNotFound 退出码。 */
+const NOT_FOUND = 44
+
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 
 /** `security dump-keychain` 不带 -d 时只列属性，不解密、不弹授权框。 */
@@ -93,21 +96,30 @@ export function createKeychain({
         message: `钥匙串中有 ${copies} 个名为 ${service} 的条目，请删除多余的一条`,
       }
     const result = await run('security', ['find-generic-password', '-s', service, '-w'])
-    if (result.code !== 0)
+    // 只有 44（errSecItemNotFound）表示条目不存在；其他非 0（拒绝授权、钥匙串锁定、
+    // 无图形界面会话中的 36 / 51 等）表示条目可能存在但读不到，不能当作「没有」
+    if (result.code === NOT_FOUND)
       return {
         ok: false,
         reason: 'missing',
         message: `钥匙串中没有条目 ${service}${hint}`,
       }
+    if (result.code !== 0)
+      return {
+        ok: false,
+        reason: 'error',
+        message: `读取钥匙串条目 ${service} 失败（security 退出码 ${result.code}）：可能拒绝了授权、钥匙串已锁定，或在 SSH / 无图形界面的会话中运行`,
+      }
     const value = result.stdout.replace(/\n$/, '')
-    if (!value) return { ok: false, reason: 'missing', message: `钥匙串条目 ${service} 为空` }
+    if (!value) return { ok: false, reason: 'error', message: `钥匙串条目 ${service} 存在但为空` }
     return { ok: true, value: remember(value), source: 'keychain' }
   }
 
   /**
    * 写入前的预检（不写任何东西）：平台可用、没有同名多条、已有条目由本命令写入（account 为 growth）、
    * 值能经 security -i 安全引用。签发令牌前先调用它，避免签发之后才发现写不进去。
-   * @returns {Promise<{ ok: true } | { ok: false, code: string, message: string }>}
+   * exists 表示签发前条目是否存在：true / false 已确认，undefined 表示无法确定（回滚时不能据此删除）。
+   * @returns {Promise<{ ok: true, exists: boolean | undefined } | { ok: false, code: string, message: string }>}
    */
   async function checkWritable(service, value) {
     if (!available)
@@ -125,16 +137,18 @@ export function createKeychain({
         code: 'duplicate',
         message: `钥匙串中有 ${copies} 个名为 ${service} 的条目，请先删除多余的一条`,
       }
-    if (copies !== 0) {
-      const existing = await run('security', ['find-generic-password', '-s', service])
-      if (existing.code === 0 && accountOf(existing.stdout) !== KEYCHAIN_ACCOUNT)
-        return {
-          ok: false,
-          code: 'foreign',
-          message: `钥匙串条目 ${service} 不是本命令写入的（account 不是 ${KEYCHAIN_ACCOUNT}），请先删除或改名`,
-        }
-    }
-    return { ok: true }
+    if (copies === 0) return { ok: true, exists: false }
+    // 不带 -w 只读属性，不解密、不弹授权框
+    const existing = await run('security', ['find-generic-password', '-s', service])
+    if (existing.code === NOT_FOUND) return { ok: true, exists: false }
+    if (existing.code !== 0) return { ok: true, exists: copies === 1 ? true : undefined }
+    if (accountOf(existing.stdout) !== KEYCHAIN_ACCOUNT)
+      return {
+        ok: false,
+        code: 'foreign',
+        message: `钥匙串条目 ${service} 不是本命令写入的（account 不是 ${KEYCHAIN_ACCOUNT}），请先删除或改名`,
+      }
+    return { ok: true, exists: true }
   }
 
   /**
@@ -179,7 +193,7 @@ export function createKeychain({
     ])
     dumpPromise = undefined
     // 44：条目不存在
-    if (result.code !== 0 && result.code !== 44)
+    if (result.code !== 0 && result.code !== NOT_FOUND)
       throw new KeychainError('remove-failed', `删除钥匙串条目 ${service} 失败`)
   }
 
