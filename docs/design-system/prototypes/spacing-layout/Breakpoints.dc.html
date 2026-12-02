@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>断点与内容宽度</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;min-height:1880px;background:var(--bg);color:var(--fg)}
+.wrap{max-width:72rem;margin:0 auto;padding:32px 32px 48px;display:flex;flex-direction:column;gap:32px}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.cap{font-size:12px;line-height:16px}
+.sub{font-size:14px;line-height:20px;font-weight:600;margin:0}
+.ttl{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em;margin:0}
+.mfg{color:var(--mfg)}
+.panel{border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:16px;background:var(--card);box-shadow:var(--sh2)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:16px}
+.tbl{border-radius:8px;box-shadow:inset 0 0 0 1px var(--border);overflow:hidden;display:flex;flex-direction:column}
+.brow{display:grid;grid-template-columns:9rem minmax(0,1fr);gap:16px;padding:12px;align-items:start;box-shadow:inset 0 1px 0 var(--border)}
+.wrow{display:grid;grid-template-columns:minmax(0,13rem) 8rem 4rem minmax(0,14rem) minmax(0,1fr);gap:12px;padding:8px 12px;align-items:center;min-height:40px;box-shadow:inset 0 1px 0 var(--border)}
+.head{font-weight:500;color:var(--mfg);background:var(--muted);box-shadow:none;font-size:12px;line-height:16px;min-height:40px;align-items:center}
+.item{display:grid;grid-template-columns:10rem minmax(0,1fr);gap:12px}
+.bar{display:block;height:8px;border-radius:2px;background:var(--accent)}
+.track{display:block;width:100%;border-radius:2px;background:var(--muted)}
+.bp{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:500;background:var(--muted);white-space:nowrap;align-self:flex-start}
+sc-if,sc-for{display:contents}
+</style>
+</helmet>
+<div class="r" style="{{vars}}">
+<div class="wrap">
+
+  <div class="col" style="gap:6px">
+    <span class="cap mfg">设计规范 §6.3 · 设计稿 D4 · add-ui-scale-rules</span>
+    <h1 class="dsp">断点与内容宽度</h1>
+    <p class="mfg" style="margin:0;max-width:44rem">断点沿用 Tailwind 的四档，不新增。内容宽度只用 Tailwind 现有档位，不新增命名 token。下表列出每个断点上真正换形态的组件，设计稿含这些组件时要加对应宽度的画板。</p>
+  </div>
+
+  <section class="panel">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">断点表</h2>
+      <span class="cap mfg">「换形态」指结构变化（抽屉、折叠、列数、显示与隐藏），不含单纯的间距微调。已与 packages/ui 和 apps/web 的现有实现核对。</span>
+    </div>
+    <div class="tbl">
+      <div class="brow head"><span>断点</span><span>在这个宽度换形态的组件与页面</span></div>
+      <sc-for list="{{bps}}" as="b" hint-placeholder-count="5">
+        <div class="brow">
+          <div class="col" style="gap:6px">
+            <span class="sub">{{b.name}}</span>
+            <span class="bp">{{b.min}}</span>
+            <span class="mono mfg">{{b.prefix}}</span>
+          </div>
+          <div class="col" style="gap:8px">
+            <sc-for list="{{b.items}}" as="i" hint-placeholder-count="4">
+              <div class="item">
+                <span style="font-weight:500">{{i.what}}</span>
+                <span class="mfg">{{i.how}}</span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">内容最大宽度</h2>
+      <span class="cap mfg">每种页面模式一个值。蓝条按 1280 为满格示意相对宽度。除标注「现状 →」的两行外，其余与当前代码一致。</span>
+    </div>
+    <div class="tbl">
+      <div class="wrow head"><span>页面模式</span><span>类名</span><span>像素</span><span>相对宽度</span><span>说明与现状</span></div>
+      <sc-for list="{{widths}}" as="w" hint-placeholder-count="12">
+        <div class="wrow">
+          <span style="font-weight:500">{{w.mode}}</span>
+          <span class="mono">{{w.cls}}</span>
+          <span style="font-variant-numeric:tabular-nums">{{w.px}}</span>
+          <span class="track" aria-hidden="true"><span class="bar" style="{{w.bar}}"></span></span>
+          <span class="cap mfg">{{w.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2 class="ttl">对设计稿与验收的要求</h2>
+    <div class="col" style="gap:12px">
+      <div class="col" style="gap:2px">
+        <span class="sub">含 md 或 lg 一行里的组件时，加一块 768 宽的正常态画板</span>
+        <span class="mfg">768 是侧边栏刚展开、阅读器目录仍折叠、内容区最窄的宽度，最容易出挤压。示范见同一画布的「工作台 · 768 宽」「阅读器 · 768 宽」。</span>
+      </div>
+      <div class="col" style="gap:2px">
+        <span class="sub">容器写法固定为「居中 + 最大宽度 + 页面内边距」</span>
+        <span class="mfg">mx-auto w-full max-w-* 加上 §3.4 的页面内边距；文字块在容器内再限一次宽度，不靠换行符控制行长。</span>
+      </div>
+      <div class="col" style="gap:2px">
+        <span class="sub">不写断点字号与任意宽度</span>
+        <span class="mfg">字号随断点的变化由字号角色自己承担；宽度只取上表的档位，确有新需求时先改本表。</span>
+      </div>
+    </div>
+  </section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1880}}'>
+class Component extends DCLogic {
+renderVals() {
+var dark = this.props.dark ?? false;
+var v = dark
+  ? { bg:'#171717', card:'#252525', fg:'#f5f5f5', mfg:'#b0b0b0', muted:'#1e1e1e', border:'rgba(245,245,245,0.12)', accent:'#4f86f7', sh2:'0 0 0 1px rgba(0,0,0,0.3)' }
+  : { bg:'#fafafa', card:'#ffffff', fg:'#171717', mfg:'#6b6b6b', muted:'#f4f4f5', border:'rgba(23,23,23,0.12)', accent:'#3b82f6', sh2:'0 0 0 1px rgba(0,0,0,0.06), 0 1px 1px -0.5px rgba(0,0,0,0.06)' };
+var vars = Object.keys(v).map(function (k) { return '--' + k + ':' + v[k]; }).join(';');
+var bps = [
+  { name: 'sm', min: '≥ 640px', prefix: 'sm: / max-sm:', items: [
+    { what: 'DailyClaimNotice', how: '640 以下自动紧凑：去掉圆形图标底，按钮放不下时换行。' },
+    { what: 'DataTable 详情字段', how: '640 以上为「标签 12rem + 值」两列，以下上下堆叠。' },
+    { what: '后台页面内边距', how: 'p-4 → p-6。' },
+    { what: '应用页卡片栅格', how: '常见 1 列 → 2 列（sm:grid-cols-2）。' },
+    { what: '首页主标题', how: '字号在此切换；字号阶梯补档后改由 hero 角色自己切换，页面不再写断点字号。' }
+  ]},
+  { name: 'md', min: '≥ 768px', prefix: 'md: / max-md:', items: [
+    { what: '工作台侧边栏', how: '768 以下收为 300 宽的抽屉，顶部条出现菜单按钮；内容面板去掉 8px 外边距、圆角与阴影，铺满视口。' },
+    { what: '工作台内容区', how: '左右内边距 px-4 → px-8。' },
+    { what: '后台导航', how: '768 以下在页面顶部横排换行；以上为左侧 240 宽的吸顶竖栏。' },
+    { what: 'EmbeddedChat', how: '768 以下两种变体都变为悬浮按钮 + 模态底部抽屉。' },
+    { what: '通知铃铛', how: '768 以上为 384 宽的 Popover，以下为底部 Sheet。' },
+    { what: 'Pagination', how: '768 以下只显示上一页、当前页、下一页。' },
+    { what: 'Breadcrumb', how: '768 以下隐藏当前项，最后一级上级可截断。' },
+    { what: 'LinkCardGrid、LinkList、SeriesNav', how: '768 以下单列；LinkList 行高 44，「查看全部」移到列表之后。' },
+    { what: 'LanguagePrompt、LanguageMenu', how: '提示条 768 以上在右下、宽 360，以下左右各留 12；菜单在手机上行高 44。' },
+    { what: '公开页页脚', how: '768 以下语言与主题移入页脚设置行，只留 Ask AI 悬浮。' },
+    { what: 'Reader 顶栏与标题', how: '768 以下顶栏按钮收为 36 的图标按钮；标题 768 以上用 display。' },
+    { what: '营销区块', how: '上下内边距 64 → 96。' }
+  ]},
+  { name: 'lg', min: '≥ 1024px', prefix: 'lg: / max-lg:', items: [
+    { what: 'Reader 目录', how: '1024 以上为左侧 13rem 的吸顶目录，以下为正文上方的折叠下拉。' },
+    { what: 'Reader 容器', how: '左右内边距 px-4 → px-8，顶部留白加大。' },
+    { what: '卡片栅格', how: '常见 2 列 → 3 或 4 列（lg:grid-cols-3 / 4）。' }
+  ]},
+  { name: 'xl', min: '≥ 1280px', prefix: 'xl:', items: [
+    { what: '没有组件在此换形态', how: '只用于少量栅格加列（xl:grid-cols-4）。侧边栏的抽屉断点可配置为 640 / 768 / 1024 / 1280，模板取 768。' }
+  ]},
+  { name: '容器查询', min: '≥ 23rem（368px）', prefix: '@chat-message:', items: [
+    { what: 'ChatMessage', how: '按消息列自身宽度切换：窄于 23rem 时头像与推理按钮同一行、正文通栏，用户气泡最宽由 80% 放到 85%。' },
+    { what: 'InputMessage', how: '内边距按输入区自身宽度切换，不看视口。' }
+  ]}
+];
+var raw = [
+  ['工作台 · 侧边栏布局', 'max-w-6xl', 1152, '内容区容器，与现状一致。'],
+  ['工作台 · 顶部布局', 'max-w-4xl', 896, '现状保留。'],
+  ['后台列表与详情', 'max-w-7xl', 1280, '现状不设上限 → 加上限。只在视口宽于约 1570 时生效，避免超宽屏上表格行过长。'],
+  ['单列表单', 'max-w-2xl', 672, '设置页、后台详情中的表单。现状 2xl 四处、xl 两处 → 统一为 2xl。'],
+  ['登录与注册卡片', 'max-w-sm', 384, '与现状一致。'],
+  ['独立单任务表单页', 'max-w-lg', 512, '订阅、等候名单等，与现状一致。'],
+  ['文章页', 'max-w-3xl', 768, '博客、指南、法律页，与现状一致。'],
+  ['长文阅读器', '组件自带', 720, 'Reader 正文 45rem，外层容器 66rem，目录列 13rem；属于模板组件，不改。'],
+  ['内容集合列表页', 'max-w-5xl', 1024, '博客首页、指南首页，与现状一致。'],
+  ['营销区块容器', 'max-w-6xl', 1152, '含页头与页脚，与现状一致。'],
+  ['营销区块内的文字块', 'max-w-2xl', 672, '区块标题与副标题。首屏与常见问题为 max-w-3xl，现状保留。'],
+  ['对话消息列', 'max-w-180', 720, '与现状一致；是 Tailwind 的数值档，不是任意值。']
+];
+var widths = raw.map(function (w) {
+  return { mode: w[0], cls: w[1], px: String(w[2]), note: w[3], bar: 'width:' + (w[2] / 1280 * 100).toFixed(1) + '%' };
+});
+return { vars: vars, bps: bps, widths: widths };
+}
+}
+</script>
+</body>
+</html>
