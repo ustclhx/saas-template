@@ -5,7 +5,10 @@ import { cn } from '@saas/ui'
  * 排版样式只用主题变量对应的类名，深浅色自动适配。
  */
 const prose = [
-  'text-title leading-7',
+  // 正文常作为 grid 子项放进文档页与博客/指南的 article：grid 子项默认最小宽度为内容最小宽度，
+  // 最长的代码行会把整列撑出页面。min-w-0 让正文随列宽收缩，代码块在自己的盒子里横向滚动；
+  // wrap-break-word 让长链接与行内代码在正文中换行，不把页面撑宽。
+  'min-w-0 wrap-break-word text-title leading-7',
   '[&_h2]:mt-12 [&_h2]:mb-3 [&_h2]:font-semibold [&_h2]:text-heading',
   '[&_h3]:mt-8 [&_h3]:mb-2 [&_h3]:font-semibold [&_h3]:text-title',
   '[&_p]:my-4 [&_ul]:my-4 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-4 [&_ol]:list-decimal [&_ol]:pl-6',
