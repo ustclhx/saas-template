@@ -24,6 +24,12 @@ interface SizeClasses {
    *  模板改动：default 档在触屏（粗指针）上为 44px（`pointer-coarse:h-11`），compact 档不变；
    *  鼠标设备上不受影响。 */
   control: string
+  /** Height of stacked list/menu rows — select, combobox, dropdown and
+   *  command-menu options. Same as `control` on a mouse.
+   *  模板改动（openspec add-ui-touch-targets 决策 6）：上下紧挨的选项行在触屏上不分密度一律 44px——
+   *  行与行之间没有间隙，紧凑档无法只扩大点击区域而不盖住邻行；选项都在弹出层里，变高不影响页面布局。
+   *  因此紧凑档在触屏上「弹出行与触发器同高」不再成立（触发器 28，选项 44）。 */
+  row: string
   /** `control` as a number, for consumers that need raw pixels.
    *  模板改动：数值不随媒体查询变化，触屏上 default 档的实际高度为 44。 */
   controlHeight: number
@@ -66,6 +72,7 @@ const sizeMap: Record<SizeVariant, SizeClasses> = {
     variant: 'default',
     // 模板改动：触屏（粗指针）上为 44px 触控目标，鼠标设备不变
     control: 'h-9 pointer-coarse:h-11',
+    row: 'h-9 pointer-coarse:h-11',
     controlHeight: 36,
     segmentItem: 'h-7 pointer-coarse:h-9',
     segmentPad: 'p-1',
@@ -83,6 +90,7 @@ const sizeMap: Record<SizeVariant, SizeClasses> = {
   compact: {
     variant: 'compact',
     control: 'h-7',
+    row: 'h-7 pointer-coarse:h-11',
     controlHeight: 28,
     segmentItem: 'h-6',
     segmentPad: 'p-0.5',

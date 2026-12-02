@@ -130,19 +130,26 @@
 
 ## 4. 行与列表（一个 PR，依赖第 3 组）
 
-- [ ] 4.1 侧边栏（决策 3 表）：
+- [x] 4.1 侧边栏（决策 3 表）：
   - `sidebar-menu.tsx`：条目（:1109-1116）default、子条目（:1656）default、骨架（:1472）default 加 `pointer-coarse:h-11`；行操作（:1307-1308）加 `touchHitYClass`；
   - `sidebar-core.tsx`：分组操作（:1706-1710）加 `touchHitYClass`；可折叠分组标题（:1611）与搜索框（:1319）加 `pointer-coarse:h-11`。
 
   验证：工作台手机抽屉截图中导航项高 44，行操作可点区域不盖住相邻条目；`sidebar.test.tsx` 增加类名断言并通过。
-- [ ] 4.2 分页 `pagination.tsx:57,63`：`itemClass` 加 `pointer-coarse:h-11`，`numberClass` 加 `pointer-coarse:w-11`。
+  完成：sm 与紧凑密度的条目、子条目一并触屏 44（4.5）；行的 `--row-h` 触屏上随之为 44（徽标与行操作按它居中，lg 的 has- 规则更具体，仍为 48）；
+  可折叠分组的操作组触屏上随标题加高、单个分组操作下移到 `top-4.5`，与 44 高的标题居中。默认工作台与 `/dev/ui` 没有行操作、分组操作与可折叠分组，
+  这几处由 `sidebar.test.tsx` 断言类名；抽屉截图断言导航项高 44（`drawer-mobile-*`）。设计师评审待进行。
+- [x] 4.2 分页 `pagination.tsx:57,63`：`itemClass` 加 `pointer-coarse:h-11`，`numberClass` 加 `pointer-coarse:w-11`。
   验证：`linking.test.tsx` 增加类名断言并通过；博客 hub 第 2 页的触屏截图中三项在 390 宽内不折行。
-- [ ] 4.3 Checkbox、Label、Switch：
+  完成：模板默认只有两篇公开文章，博客 hub 没有第 2 页（`/blog/page/2` 为 404），改截 `/dev/ui#linking` 中同一 Pagination 的三组示例
+  （第 5 / 12、1 / 3、2 / 2 页），断言每组项高 44、同一行不折行（`pagination-mobile-*`）。设计师评审待进行。
+- [x] 4.3 Checkbox、Label、Switch：
   - `checkbox.tsx` 加 `touchHitClass`；
   - `label.tsx:10` 加 `pointer-coarse:has-[[data-slot=checkbox]]:min-h-11`；
   - `switch.tsx:324` default 加 `touchRowClass`，无标签时加 `touchHitClass`。
 
   验证：`components.test.tsx` 断言包住 Checkbox 的 Label 带触屏行高、不含 Checkbox 的 Label 不带；后台设置页（`routes/admin/settings.tsx:100`）触屏截图中复选框整行高 44。
+  完成：Switch 紧凑尺寸带标签的行不变（独立控件，决策 6）；截图 `admin-settings-mobile-*`（9 个复选框行都断言 44）与 `/dev/ui#choice`（`choice-mobile-*`）。
+  设计师评审待进行。
 - [x] 4.4 组件内间距不足 8 的小按钮组（决策 5 规则 2）：
   - `message-feedback.tsx:209`：`gap-0.5`，两个 icon-sm 与一个 compact 按钮。改 `pointer-coarse:gap-2`；若设计师不接受触屏上变宽，改用 `touchHitYClass`；
   - `daily-claim-notice.tsx:89`：`gap-1`，一个 sm 与一个 icon-sm。改 `pointer-coarse:gap-2`。
@@ -150,16 +157,21 @@
   验证：带 `-hit` 叠加的触屏截图中扩展区不盖住相邻按钮；设计师评审通过。
   完成：在第 3 组 PR #569 中按评审 R1 一并完成（两处都改 `pointer-coarse:gap-2`），`-hit` 叠加图 `business-chat`、`business-credits` 交设计师看。
   `UPSTREAM.md` 的 message-feedback、daily-claim-notice 两行已在该 PR 补写，4.6 不必重复。
-- [ ] 4.5 紧凑密度的列表行（决策 6，选 A，使用者已确认）：
+- [x] 4.5 紧凑密度的列表行（决策 6，选 A，使用者已确认）：
   - `sizeMap` 增加 `row` 字段（default 同 `control`，compact 为 `h-7 pointer-coarse:h-11`）；Select 选项（`select.tsx:678`）、Combobox 选项（`combobox.tsx:1572`）、MenuItem（`menu-item.tsx:190`）、命令面板行（`command-menu.tsx:1365`）改读 `row`；侧边栏 sm / compact 条目与 RadioGroup compact 行加 `pointer-coarse:min-h-11`；
 
   验证：对话页模型选择器（`features/ai/model-picker.tsx:42`）展开后的触屏截图；`touch-targets.test.tsx` 增加对应断言。
-- [ ] 4.6 文档与指纹：
+  完成：`row` 的 compact 档为 `h-7 pointer-coarse:h-11`；RadioGroup 紧凑行加 `touchRowClass`；侧边栏 sm / compact 条目与子条目加 `pointer-coarse:min-h-11`，
+  骨架同高。对话页截图 `model-picker-mobile-*` 断言触发器 28、选项行 44（测试写入一个模型）。设计师评审待进行。
+- [x] 4.6 文档与指纹：
   - `UPSTREAM.md` 中 sidebar-menu、sidebar-core、pagination、checkbox、label、switch、message-feedback、daily-claim-notice 各行补「模板改动」，以及 4.5 涉及的 select、combobox、menu-item、command-menu；
   - §4 触控目标一条补侧边栏与分页；
   - 运行 `pnpm ui:lock`。
 
   验证：`pnpm check`、`pnpm typecheck`、`pnpm test` 通过；第 2 组脚本的全部截图交设计师评审。
+  完成：UPSTREAM 补 sidebar-menu、sidebar-core、pagination、checkbox、switch、select、combobox、menu-item、command-menu、radio-group、size-context，
+  新增 label 一行（模板原有文件，此前未登记）；message-feedback、daily-claim-notice 已在 #569 补写。§4 触控目标补「行与列表」一条。
+  截图在证据库 `add-ui-touch-targets/touch-targets/3fc0cd1f/`（对照 main 基线 `da9ad0b6/`），交设计师评审（待评审）。
 
 ## 5. 页面排查（一个 PR，依赖第 3 组，可与第 4 组并行）
 
@@ -221,6 +233,7 @@
   验证：清单（位置、实测高度、相邻间距）与触屏截图交设计师，设计师的决定记入本条。
 - [ ] 5.9 补一张触屏下 Tabs 的截图（`segmentItem` 触屏 36，加内边距 44）；第 4 组先做时由第 4 组带上。截图一律用「拉高视口截整页」，
   不用 Playwright 的 `fullPage`（会关掉触屏模拟，见 3.6）。
+  进展：第 4 组带上了触屏 Tabs 截图（证据库 `touch-targets/3fc0cd1f/tabs-mobile-*`，`/dev/ui#tabs`，拉高视口截取）；勾选留给第 5 组或协调者。
 - [ ] 5.10 第 3 组没截到的位置补触屏截图（带 `-hit` 叠加图），设计师看过后才能归档本 change（6.4）：
   - studio 四处：批量操作（`admin-studio-page.tsx`）、结果操作与预设条（`studio-view.tsx`）、作品筛选与作品卡片（`works-view.tsx`）；
     预设条那一行触屏上加了 `py-2 -my-2` 与 `gap-2`，是否被明显撑高要单独给设计师看；

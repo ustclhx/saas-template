@@ -280,6 +280,12 @@ grep -nE '^export' packages/ui/src/index.ts
   - 取值：default 密度下 Button default / lg / icon、Input、SelectTrigger、Combobox 字段、Tabs 标签、菜单与下拉选项、
     命令面板行、DropdownSearch 在触屏上为 44（Textarea 最小 84，分段标签内项 36）；Button sm / compact / icon-sm / icon-compact
     与紧凑密度下的按钮外观不变，用 `touchHitClass` 把点击区域扩到 44×44。
+  - 行与列表（第 4 组）：上下紧挨的列表行——Select、Combobox、Dropdown、命令面板的选项（`sizeMap.row`），侧边栏条目与子条目，
+    RadioGroup 行——在触屏上不分密度一律 44（紧凑密度下触发器仍为 28、展开的选项为 44；行与行之间没有间隙，只扩点击区域会盖住邻行）。
+    侧边栏：default 密度的搜索框与可折叠分组标题 44，lg 条目保持 48；行操作与分组操作外观 24 不变，用 `touchHitYClass` 纵向扩满行高。
+    分页：项高 44、页码宽 44（手机只显示上一页、当前页、下一页，390 宽不折行）。
+    复选框与开关：Checkbox 方框不变、用 `touchHitClass` 扩到 44×44；包住 Checkbox 的 `Label` 整行 44（Checkbox 与 Label 写成兄弟元素时整行不可点，
+    改成 Label 包住）；Switch 默认尺寸整行 44，不带标签时另扩点击区域，紧凑尺寸带标签的行不变。
   - 规则 1：两个触控目标的可见外框之间不小于 8px（横向与纵向都算）。
   - 规则 2：间距不足 8 时按顺序选一种处理，不允许静默保留：只在触屏上加大间距（如 `gap-1 pointer-coarse:gap-2`）；
     不能加大时改用 `touchHitYClass`，在 PR 中写明是例外；都不合适时换成常规尺寸，需设计师确认。

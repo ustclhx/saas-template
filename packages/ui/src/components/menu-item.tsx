@@ -187,7 +187,8 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
       // Fixed height so the text-box trim on the label doesn't shrink the
       // row. shrink-0 because menu popups are max-height flex columns —
       // without it a long list compresses rows to fit instead of scrolling.
-      `relative z-10 flex ${sizeClasses.control} shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} cursor-pointer outline-none`,
+      // 模板改动：选项行读 sizeMap.row，触屏上不分密度为 44（add-ui-touch-targets 决策 6）
+      `relative z-10 flex ${sizeClasses.row} shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} cursor-pointer outline-none`,
       disabled && 'opacity-50 pointer-events-none',
       className,
     )

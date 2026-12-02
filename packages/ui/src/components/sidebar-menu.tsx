@@ -38,7 +38,13 @@ import { fontWeights } from '../lib/font-weight.ts'
 import type { IconComponent } from '../lib/icon-context.tsx'
 import { MotionFeatures } from '../lib/motion-features.tsx'
 import { useShape } from '../lib/shape-context.tsx'
-import { SizeProvider, type SizeVariant, typeClass, useSize } from '../lib/size-context.tsx'
+import {
+  SizeProvider,
+  type SizeVariant,
+  touchHitYClass,
+  typeClass,
+  useSize,
+} from '../lib/size-context.tsx'
 import { spring } from '../lib/springs.ts'
 import { cn } from '../lib/utils.ts'
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx'
@@ -795,15 +801,19 @@ function rowGutter(actionCount: number, hasBadge: boolean) {
 // every height but the one they were tuned for. Read through `:has()` on the
 // button's data-size, so it is right from the server render on, and mirrors
 // SidebarMenuButton / SidebarMenuSubButton's height classes.
+// 模板改动：触屏（粗指针）上除 lg 外的条目与子条目都是 44（add-ui-touch-targets 决策 3、6），--row-h 随之为 44；
+// lg 的 has- 规则选择器更具体，触屏上仍是 48。
 function rowHeightClass(isSubRow: boolean, variant: string) {
   return isSubRow
     ? cn(
         variant === 'compact' ? '[--row-h:24px]' : '[--row-h:28px]',
         'has-[>[data-size=sm]]:[--row-h:24px]',
+        'pointer-coarse:[--row-h:44px] pointer-coarse:has-[>[data-size=sm]]:[--row-h:44px]',
       )
     : cn(
         variant === 'compact' ? '[--row-h:28px]' : '[--row-h:32px]',
         'has-[>[data-size=sm]]:[--row-h:28px] has-[>[data-size=lg]]:[--row-h:48px]',
+        'pointer-coarse:[--row-h:44px] pointer-coarse:has-[>[data-size=sm]]:[--row-h:44px]',
       )
 }
 
@@ -1106,14 +1116,16 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
     }, [setButtonEl])
     const resolvedDot = dot ?? (status ? (status === 'idle' ? 'ring' : 'filled') : undefined)
     const lit = effectiveActive || (item?.isHovered ?? false)
+    // 模板改动：触屏（粗指针）上条目高 44；sm 与紧凑密度也是 44——上下紧挨的条目只扩点击区域会盖住邻行
+    // （add-ui-touch-targets 决策 6）。lg 已是 48，不变
     const heightClass =
       size === 'sm'
-        ? 'h-7'
+        ? 'h-7 pointer-coarse:min-h-11'
         : size === 'lg'
           ? 'h-12'
           : sizeClasses.variant === 'compact'
-            ? 'h-7'
-            : 'h-8'
+            ? 'h-7 pointer-coarse:min-h-11'
+            : 'h-8 pointer-coarse:h-11'
     const textClass = size === 'sm' ? typeClass('body', 'compact') : sizeClasses.text
 
     // Roving tabindex: the active rows' buttons are the menu's tab stops; with
@@ -1311,6 +1323,9 @@ const SidebarMenuAction = forwardRef<HTMLButtonElement, SidebarMenuActionProps>(
                 ? 'group-has-[>[data-sidebar=menu-badge]]/menu-sub-item:right-8.5'
                 : 'group-has-[>[data-sidebar=menu-badge]]/menu-item:right-8.5'),
             !inCluster && ACTION_TOP,
+            // 模板改动：触屏（粗指针）上外观 size-6 不变，经 ::after 纵向扩满 44 的行高；
+            // 同一行的多个操作横向只隔 4px，所以只做纵向扩展（add-ui-touch-targets 决策 5 规则 2）
+            touchHitYClass,
             'hover:bg-hover hover:text-foreground transition-[color,background-color,opacity] duration-80',
             ACTION_FOCUS,
             // One icon size across the sidebar: row actions match the leading
@@ -1469,7 +1484,8 @@ const SidebarMenuSkeleton = forwardRef<HTMLDivElement, SidebarMenuSkeletonProps>
         data-sidebar="menu-skeleton"
         className={cn(
           'flex items-center gap-2 px-2',
-          sizeClasses.variant === 'compact' ? 'h-7' : 'h-8',
+          // 模板改动：与条目同高，触屏（粗指针）上 44，加载完成时不跳动
+          sizeClasses.variant === 'compact' ? 'h-7 pointer-coarse:h-11' : 'h-8 pointer-coarse:h-11',
           className,
         )}
         {...props}
@@ -1653,7 +1669,10 @@ const SidebarMenuSubButton = forwardRef<HTMLAnchorElement, SidebarMenuSubButtonP
           className: cn(
             'relative z-10 flex w-full cursor-pointer select-none items-center gap-2 pl-2 text-left outline-none',
             'transition-[padding] duration-80 pr-[var(--row-gutter)] group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-focus-within/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
-            size === 'sm' ? 'h-6' : sizeClasses.variant === 'compact' ? 'h-6' : 'h-7',
+            // 模板改动：触屏（粗指针）上子条目不分尺寸与密度为 44（add-ui-touch-targets 决策 3、6）
+            size === 'sm' || sizeClasses.variant === 'compact'
+              ? 'h-6 pointer-coarse:min-h-11'
+              : 'h-7 pointer-coarse:h-11',
             shape.item,
             className,
           ),

@@ -54,14 +54,16 @@ export function paginationRange(page: number, pageCount: number): PaginationRang
   return range
 }
 
-const itemClass = 'inline-flex h-9 items-center justify-center rounded-lg text-body text-foreground'
+// 模板改动：触屏（粗指针）上分页项高 44、页码宽 44（add-ui-touch-targets）；手机只显示上一页、当前页、下一页，390 宽放得下
+const itemClass =
+  'inline-flex h-9 pointer-coarse:h-11 items-center justify-center rounded-lg text-body text-foreground'
 const linkClass = cn(
   itemClass,
   'transition-colors duration-80 hover:bg-hover active:bg-active',
   linkFocusClass,
 )
 const stepClass = 'gap-1 px-3'
-const numberClass = 'w-9'
+const numberClass = 'w-9 pointer-coarse:w-11'
 
 const Pagination = forwardRef<HTMLElement, PaginationProps>(
   (

@@ -1,8 +1,17 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InputMessage } from '../src/chat.ts'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from '../src/components/combobox.tsx'
+import { CommandMenu, CommandMenuInput, CommandMenuList } from '../src/components/command-menu.tsx'
+import { RadioGroup, RadioItem } from '../src/components/radio-group.tsx'
 import { Tabs, TabsItem } from '../src/components/tabs.tsx'
 import {
   Button,
@@ -12,10 +21,13 @@ import {
   Input,
   MenuItem,
   Select,
+  SelectContent,
+  SelectItem,
   SelectTrigger,
 } from '../src/index.ts'
 import {
   SizeProvider,
+  sizeMap,
   touchHitClass,
   touchHitYClass,
   touchRowClass,
@@ -176,5 +188,106 @@ describe('触屏触控目标', () => {
     const send = classes(screen.getByRole('button', { name: 'Send' }))
     expect(send).toEqual(expect.arrayContaining(['size-8', 'pointer-coarse:size-8', ...hitClasses]))
     expect(send).not.toContain('pointer-coarse:size-11')
+  })
+
+  describe('紧凑密度的列表行在触屏上同样 44（决策 6，选 A）', () => {
+    const coarseRow = 'pointer-coarse:h-11'
+
+    it('sizeMap.row：default 同 control，compact 为 h-7 加触屏 44；control 的 compact 档不变', () => {
+      expect(sizeMap.default.row).toBe(sizeMap.default.control)
+      expect(sizeMap.compact.row).toBe('h-7 pointer-coarse:h-11')
+      expect(sizeMap.compact.control).toBe('h-7')
+    })
+
+    it('紧凑 Select（对话页模型选择器）：触发器不变，展开后的选项行触屏 44', async () => {
+      render(
+        <Select size="compact">
+          <SelectTrigger placeholder="Model" aria-label="Model" />
+          <SelectContent>
+            <SelectItem index={0} value="a">
+              Model A
+            </SelectItem>
+          </SelectContent>
+        </Select>,
+      )
+      const trigger = screen.getByRole('combobox', { name: 'Model' })
+      expect(classes(trigger)).not.toContain(coarseRow)
+      trigger.focus()
+      fireEvent.keyDown(trigger, { key: 'Enter' })
+      const option = await screen.findByRole('option', { name: 'Model A' })
+      expect(classes(option)).toEqual(expect.arrayContaining(['h-7', coarseRow]))
+    })
+
+    it('紧凑 MenuItem、Combobox 选项、命令面板行、RadioGroup 行触屏 44', async () => {
+      render(
+        <SizeProvider size="compact">
+          <DropdownMenu defaultOpen>
+            <DropdownTrigger>Account</DropdownTrigger>
+            <DropdownContent>
+              <MenuItem index={0} label="Profile" />
+            </DropdownContent>
+          </DropdownMenu>
+        </SizeProvider>,
+      )
+      await screen.findByRole('menu')
+      expect(classes(screen.getByRole('menuitem', { name: 'Profile' }))).toEqual(
+        expect.arrayContaining(['h-7', coarseRow]),
+      )
+      cleanup()
+
+      const fruits = [{ value: 'apple', label: 'Apple' }]
+      render(
+        <SizeProvider size="compact">
+          <Combobox items={fruits}>
+            <ComboboxInput placeholder="Fruit" aria-label="Fruit" />
+            <ComboboxContent>
+              <ComboboxList>
+                {(item) =>
+                  typeof item === 'string' ? null : (
+                    <ComboboxItem value={item.value}>{item.label}</ComboboxItem>
+                  )
+                }
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
+        </SizeProvider>,
+      )
+      const input = screen.getByRole('combobox', { name: 'Fruit' })
+      expect(classes(input)).not.toContain(coarseRow)
+      fireEvent.change(input, { target: { value: 'a' } })
+      expect(classes(await screen.findByRole('option', { name: 'Apple' }))).toEqual(
+        expect.arrayContaining(['h-7', coarseRow]),
+      )
+      cleanup()
+
+      render(
+        <CommandMenu
+          size="compact"
+          items={[{ value: 'settings', label: 'Settings' }]}
+          labels={{
+            placeholder: 'Search',
+            suggestions: 'Suggestions',
+            tabs: 'Filter',
+            selectHint: 'Select',
+            tabsHint: 'Switch',
+            closeHint: 'Close',
+          }}
+        >
+          <CommandMenuInput />
+          <CommandMenuList />
+        </CommandMenu>,
+      )
+      expect(classes(screen.getByRole('option', { name: /Settings/ }))).toEqual(
+        expect.arrayContaining(['h-7', coarseRow]),
+      )
+      cleanup()
+
+      render(
+        <RadioGroup aria-label="Sort" selectedIndex={0} size="compact">
+          <RadioItem index={0} label="Newest" />
+        </RadioGroup>,
+      )
+      expect(classes(screen.getByRole('radio', { name: 'Newest' }))).toContain(touchRowClass)
+    })
   })
 })

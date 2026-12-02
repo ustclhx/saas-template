@@ -105,6 +105,16 @@ describe('Pagination', () => {
     expect(screen.getByRole('link', { name: '上一页' }).getAttribute('href')).toBe('/blog/page/2')
   })
 
+  it('触屏：分页项高 44、页码宽 44（类名，像素见 e2e）', () => {
+    render(<Pagination page={2} pageCount={3} hrefFor={hrefFor} labels={labels} />)
+    const cls = (el: Element | null) => (el?.getAttribute('class') ?? '').split(/\s+/)
+    const prev = cls(screen.getByRole('link', { name: '上一页' }))
+    expect(prev).toContain('pointer-coarse:h-11')
+    expect(prev).not.toContain('pointer-coarse:w-11')
+    const number = cls(screen.getByRole('link', { name: '第 1 页' }))
+    expect(number).toEqual(expect.arrayContaining(['pointer-coarse:h-11', 'pointer-coarse:w-11']))
+  })
+
   it('只有一页时不渲染', () => {
     const { container } = render(
       <Pagination page={1} pageCount={1} hrefFor={hrefFor} labels={labels} />,

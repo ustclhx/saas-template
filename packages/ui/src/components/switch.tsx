@@ -22,7 +22,7 @@ import {
 } from 'react'
 import { MotionFeatures } from '../lib/motion-features.tsx'
 import { useShape } from '../lib/shape-context.tsx'
-import { type SizeVariant, useSize } from '../lib/size-context.tsx'
+import { type SizeVariant, touchHitClass, touchRowClass, useSize } from '../lib/size-context.tsx'
 import { spring } from '../lib/springs.ts'
 import { cn } from '../lib/utils.ts'
 
@@ -322,6 +322,10 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           'relative z-10 flex items-center cursor-pointer select-none touch-pan-y',
           sizeClasses.gap,
           sizeClasses.variant === 'compact' ? 'py-1' : 'py-2',
+          // 模板改动：触屏（粗指针）上默认尺寸的整行行高不小于 44；不带标签（只有 aria-label）的开关行
+          // 另经 ::after 把点击区域扩到 44×44。紧凑尺寸的带标签行外观与点击区域不变（独立控件，决策 6）
+          sizeClasses.variant !== 'compact' && touchRowClass,
+          label === undefined && touchHitClass,
           disabled && 'opacity-50 pointer-events-none',
           className,
         )}
