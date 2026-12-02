@@ -104,8 +104,12 @@
 
 - 新规则合并时，由 `node scripts/check-ui.mjs --snapshot-baseline <规则>` 生成一次，按「文件 → 规则 → 原值 → 数量」记录当时的全部存量；之后只允许删减。
 - 模板仓库中，`pendingReplacement` 的每一条都必须被基线覆盖：同一文件、规则、原值，数量不超过基线。新文件或更大数量直接报错。
-- `check-ui.test.mjs` 断言基线中各规则的总数等于一个写死的常量（例如 `native-font-size` 为实测值）。
-  要放宽基线，必须同时改测试常量，评审时一眼可见。
+- `check-ui.test.mjs` 写死一份基线上限快照（文件 → 规则 → 原值 → 数量），断言基线的每个三元组都在快照中、数量不超过快照。
+  只比总数不够：总数不变时换条目或在同一文件内挪数量也会放宽基线。收紧不用改测试；
+  要放宽基线，必须同时改快照，评审时一眼可见。
+- 模板仓库按只有模板才有、生成器不交付的文件识别（`scripts/template-release.mjs`、`.github/workflows/template-release.yml`），
+  不看包名，fork 或改名后仍识别为模板。模板仓库中出现 `.template-base.json` 时报错，且仍按模板执行基线检查，
+  避免提交一个基准记录就切到衍生模式、跳过基线。
 
 **只减：失效登记报错**
 
@@ -119,7 +123,9 @@
 
 - `node scripts/check-ui.mjs --write-pending <规则...>` 把当前未登记的违例，按同一格式写入 `check-ui.allow.local.json` 的 `pendingReplacement`，
   原因写「模板 <版本> 新规则的存量，同步时登记」。
-- 命令只在存在 `.template-base.json` 时可用，模板仓库中拒绝执行，避免绕过基线。
+- 命令只在衍生项目中可用，模板仓库中拒绝执行，避免绕过基线。
+- 命令会登记该规则下的全部现有违例，包括项目新写的。因此只接受 `check-ui.mjs` 的 `RULE_SINCE` 中引入版本晚于 `.template-base.json` 版本的规则，
+  即只在同步引入该规则的那次使用（template-sync 在验证全部通过后才更新基准，同步期间仍是旧版本）。新规则合并时在 `RULE_SINCE` 登记下一个发布版本。
 
 **顺带清理**：现存 3 条指向 `apps/web/src/features/ai-media/tasks-page.tsx` 的失效登记由第 1 组删除；
 `plugins/media` 中对应的 3 处与 `plugins/studio` 的 1 处任意值，随扫描范围扩大登记进基线。
@@ -186,6 +192,11 @@
 - 模板清单的失效条目在衍生项目中只给警告（决策 5），不会因项目改过模板页面而变红。
 
 ## Risks / Trade-offs
+
+**已知限制**（第 1 组评审记录，不在本 change 处理）：
+
+- 扫描只覆盖 `.tsx`。`apps` 与 `plugins` 中 `.ts` 里的 cva 变体、样式常量等扫不到。
+- 失效检查只针对 `pendingReplacement`。`exceptions` 指向的文件已不存在或已不违规时不报错。
 
 - [使用者确认 D1、D2 需要时间，第 3、6 组因此等待] → 第 1 组与 D3、D4、D5 不受影响，可以先做。
 - [正则匹配可能误报文档字符串中的类名] → 用 `exceptions` 登记；扫描器测试覆盖带前缀、`/行高` 后缀与模板字符串的情形。

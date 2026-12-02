@@ -1,0 +1,31 @@
+{
+  "description": "待替换存量基线：按文件 → 规则 → 原值 → 数量冻结新规则引入时的存量。模板仓库中 check-ui.allow.json 的 pendingReplacement 不得超出本基线；只减不增，放宽须使用者同意（docs/design-system.md §9.4）。",
+  "files": {
+    "apps/web/src/features/auth/auth-layout.tsx": {
+      "arbitrary-class": {
+        "focus-visible:ring-[3px]": 1
+      }
+    },
+    "apps/web/src/features/auth/turnstile.tsx": {
+      "arbitrary-class": {
+        "min-h-[65px]": 1
+      }
+    },
+    "apps/web/src/features/marketing/docs-layout.tsx": {
+      "arbitrary-class": {
+        "md:grid-cols-[14rem_1fr]": 1
+      }
+    },
+    "plugins/media/src/web/ai-media/tasks-page.tsx": {
+      "arbitrary-class": {
+        "grid-cols-[auto_1fr]": 1,
+        "max-h-[32rem]": 2
+      }
+    },
+    "plugins/studio/src/web/admin-studio-skeleton.tsx": {
+      "arbitrary-class": {
+        "grid-cols-[auto_1fr]": 1
+      }
+    }
+  }
+}

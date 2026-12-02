@@ -20,19 +20,19 @@
 
 ## 1. 检查框架（一个 PR）
 
-- [ ] 1.1 `check-ui.mjs` 的扫描范围加入 `plugins/*/src` 与 `plugins/*/routes`（design 决策 7）；
+- [x] 1.1 `check-ui.mjs` 的扫描范围加入 `plugins/*/src` 与 `plugins/*/routes`（design 决策 7）；
   删除 3 条指向 `apps/web/src/features/ai-media/tasks-page.tsx` 的失效登记，把插件中的 4 处任意值登记为 `pendingReplacement`。
-  验证：`pnpm check:ui` 通过，扫描文件数从 142 增加到约 180；`check-ui.test.mjs` 增加「插件文件写死颜色时失败」用例。〔现在〕
-- [ ] 1.2 失效登记检查与 `--prune-pending`（决策 5）：
+  验证：`pnpm check:ui` 通过，扫描文件数从 142 增加到约 180；`check-ui.test.mjs` 增加「插件文件写死颜色时失败」用例。〔现在〕（已完成：实测 142 → 180 个文件。）
+- [x] 1.2 失效登记检查与 `--prune-pending`（决策 5）：
   - 模板仓库中，数量多余或文件不存在都报错；衍生项目中模板清单只警告，项目清单照常报错；
   - `--prune-pending` 按实际匹配数收紧，并保持键的排序稳定。
 
-  验证：测试覆盖多余数量、文件不存在、衍生项目警告、prune 前后的内容。〔现在〕
-- [ ] 1.3 存量基线 `scripts/check-ui.pending-baseline.json` 与 `--snapshot-baseline <规则>`；
-  模板仓库中 `pendingReplacement` 超出基线即报错；测试断言基线各规则的总数等于常量。
-  本组先为 `arbitrary-class` 生成基线，共 4 条，与 1.1 一致。验证：新增一条基线之外的登记时，测试失败。〔现在〕
-- [ ] 1.4 `--write-pending <规则...>`，只在存在 `.template-base.json` 时可用。验证：测试中用临时衍生项目夹具写入后检查通过；在模板仓库中执行时拒绝并提示。〔现在〕
-- [ ] 1.5 `docs/design-system.md` §9.4 增加三个命令的用法，并写明「基线只减不增，放宽须使用者同意」。验证：`pnpm check` 通过。〔现在〕
+  验证：测试覆盖多余数量、文件不存在、衍生项目警告、prune 前后的内容。〔现在〕（已完成；模板仓库中基线多于登记时同样提示 prune 收紧基线。）
+- [x] 1.3 存量基线 `scripts/check-ui.pending-baseline.json` 与 `--snapshot-baseline <规则>`；
+  模板仓库中 `pendingReplacement` 超出基线即报错；测试中写死基线上限快照（文件 → 规则 → 原值 → 数量），断言基线不超出快照。
+  本组先为 `arbitrary-class` 生成基线，共 7 条（apps 原有 3 条加插件 4 条）。验证：新增一条基线之外的登记、总数不变的换条目、同一文件内挪数量时，测试失败。〔现在〕（已完成；模板仓库中出现 `.template-base.json` 时报错，`--write-pending` 只接受本次同步新引入的规则。）
+- [x] 1.4 `--write-pending <规则...>`，只在存在 `.template-base.json` 时可用。验证：测试中用临时衍生项目夹具写入后检查通过；在模板仓库中执行时拒绝并提示。〔现在〕（已完成。）
+- [x] 1.5 `docs/design-system.md` §9.4 增加三个命令的用法，并写明「基线只减不增，放宽须使用者同意」。验证：`pnpm check` 通过。〔现在〕（已完成。）
 
 ## 2. 设计稿（设计师出稿，排在第 3 至 6 组之前）
 
@@ -54,7 +54,7 @@
 - [ ] 3.2 `/dev/ui` 增加「字号阶梯」一节：全部角色在 default 与 compact 下的样张，文案写在 `messages/<locale>/ui-preview.json`。
   验证：本地 `/dev/ui#type-scale` 在浅色与深色、两种密度下截图，与 D1 副本对照，证据写入 `EVIDENCE_DIR`。〔D1〕
 - [ ] 3.3 `docs/design-system.md` §3.2：字号阶梯一行改为列出全部角色，附 D2 的对照表。验证：文档中的角色与 `globals.css` 一致。〔D1、D2〕
-- [ ] 3.4 `native-font-size` 规则（决策 2）：用 `--snapshot-baseline native-font-size` 生成基线并写入 `pendingReplacement`，测试常量取实测总数（预计约 215，即 apps 202 加插件 13）。
+- [ ] 3.4 `native-font-size` 规则（决策 2）：用 `--snapshot-baseline native-font-size` 生成基线并写入 `pendingReplacement`，把基线写进测试中的上限快照（预计约 215 处，即 apps 202 加插件 13），并在 `RULE_SINCE` 登记引入版本。
   测试覆盖：带前缀、`/行高` 后缀、模板字符串、`cn()` 参数中的原生字号都报错，`text-body` 等角色不报错。
   验证：`pnpm check` 通过；在任一文件新加 `text-sm` 后 `pnpm check:ui` 失败并给出角色列表。〔第 1 组、D1〕
 
@@ -66,14 +66,14 @@
 
 ## 5. `off-scale-spacing` 规则（一个 PR，依赖第 1 组与第 4 组）
 
-- [ ] 5.1 按 §3.4 的档位实现规则（决策 3），覆盖 `p*`、`m*`、`gap*`、`space-x/y-*` 的数值档（含负值与前缀）；生成基线并写入 `pendingReplacement`，测试常量取实测总数。
+- [ ] 5.1 按 §3.4 的档位实现规则（决策 3），覆盖 `p*`、`m*`、`gap*`、`space-x/y-*` 的数值档（含负值与前缀）；生成基线并写入 `pendingReplacement`，把基线写进测试中的上限快照，并在 `RULE_SINCE` 登记引入版本。
   验证：`pnpm check` 通过；新加 `gap-7` 时报错并给出允许的档位；档位内的类不报错。〔第 4 组〕
 
 ## 6. 存量替换（R1 至 R4 各一个 PR，可以并行，依赖第 3 组与 D2）
 
 每批的完成条件：
 - 按 D2 对照表替换字号；若第 5 组已合并，按 §3.4 同时替换档位外间距；
-- 运行 `--prune-pending` 收紧清单与基线，并下调测试常量；
+- 运行 `--prune-pending` 收紧清单与基线（测试中的上限快照可随之收紧，不强制）；
 - 桌面与 390 宽、浅色与深色截图写入 `EVIDENCE_DIR`，由设计师评审；对照表没有覆盖的情况先问设计师；
 - `pnpm check`、`pnpm typecheck`、`pnpm test` 通过。
 
