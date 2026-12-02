@@ -189,6 +189,19 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     )
     expect(overflow).toBeLessThanOrEqual(0)
+    // 单元格有内边距（列文字不粘连），Credits 列右对齐，长引用编号不折行
+    const ledgerTable = tables.nth(1)
+    const credits = ledgerTable.getByRole('cell', { name: '-2', exact: true })
+    await expect(credits).toHaveCSS('text-align', 'right')
+    await expect(credits).toHaveCSS('padding-left', '12px')
+    await expect(ledgerTable.getByRole('columnheader', { name: 'Credits' })).toHaveCSS(
+      'text-align',
+      'right',
+    )
+    await expect(ledgerTable.getByRole('cell', { name: /^ai_message · / })).toHaveCSS(
+      'white-space',
+      'nowrap',
+    )
   } finally {
     await sql.end()
   }

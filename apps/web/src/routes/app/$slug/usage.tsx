@@ -55,26 +55,29 @@ function UsagePage() {
       {page.batches && (
         <section className="grid gap-3">
           <h3 className="font-semibold">Credit batches</h3>
-          {/* 表格比手机屏宽时在盒内横向滚动，不撑宽页面；w-full 保持宽屏下铺满 */}
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
+          {/* 表格比手机屏宽时在盒内横向滚动，不撑宽页面；w-full 保持宽屏下铺满。
+              单元格样式照账单页付款记录表；流水表日期不折行、长编号用小号等宽字，避免行高被挤高 */}
+          <div className="overflow-x-auto rounded-lg border bg-card">
+            <table className="w-full text-left">
+              <thead className="border-b text-caption text-muted-foreground">
                 <tr>
-                  <th>Source</th>
-                  <th>Granted</th>
-                  <th>Remaining</th>
-                  <th>Status</th>
-                  <th>Expiry</th>
+                  <th className="px-3 py-2 font-medium">Source</th>
+                  <th className="px-3 py-2 font-medium">Granted</th>
+                  <th className="px-3 py-2 font-medium">Remaining</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium">Expiry</th>
                 </tr>
               </thead>
               <tbody>
                 {page.batches.items.map((batch) => (
-                  <tr key={batch.id}>
-                    <td>{batch.source === 'daily' ? m.daily_credits_source() : batch.source}</td>
-                    <td>{batch.amount}</td>
-                    <td>{batch.remaining}</td>
-                    <td>{batch.status}</td>
-                    <td>
+                  <tr key={batch.id} className="border-b last:border-b-0">
+                    <td className="px-3 py-2">
+                      {batch.source === 'daily' ? m.daily_credits_source() : batch.source}
+                    </td>
+                    <td className="px-3 py-2">{batch.amount}</td>
+                    <td className="px-3 py-2">{batch.remaining}</td>
+                    <td className="px-3 py-2">{batch.status}</td>
+                    <td className="px-3 py-2">
                       {batch.expiresAt
                         ? new Date(batch.expiresAt).toLocaleDateString('en-US', { timeZone: 'UTC' })
                         : 'No expiry'}
@@ -95,31 +98,35 @@ function UsagePage() {
       )}
       <section className="grid gap-3">
         <h3 className="font-semibold">Credit ledger</h3>
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
+        <div className="overflow-x-auto rounded-lg border bg-card">
+          <table className="w-full text-left">
+            <thead className="border-b text-caption text-muted-foreground">
               <tr>
-                <th>Date</th>
-                <th>Type</th>
-                <th>Credits</th>
-                <th>Reference</th>
-                <th>Batch</th>
+                <th className="px-3 py-2 font-medium">Date</th>
+                <th className="px-3 py-2 font-medium">Type</th>
+                <th className="px-3 py-2 text-right font-medium">Credits</th>
+                <th className="px-3 py-2 font-medium">Reference</th>
+                <th className="px-3 py-2 font-medium">Batch</th>
               </tr>
             </thead>
             <tbody>
               {page.ledger.items.map((item) => (
-                <tr key={item.id}>
-                  <td>{new Date(item.createdAt).toLocaleString('en-US', { timeZone: 'UTC' })}</td>
-                  <td>{item.type}</td>
-                  <td>
+                <tr key={item.id} className="border-b last:border-b-0">
+                  <td className="whitespace-nowrap px-3 py-2">
+                    {new Date(item.createdAt).toLocaleString('en-US', { timeZone: 'UTC' })}
+                  </td>
+                  <td className="px-3 py-2">{item.type}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">
                     {item.delta > 0 ? '+' : ''}
                     {item.delta}
                   </td>
-                  <td>
+                  <td className="whitespace-nowrap px-3 py-2 font-mono text-caption">
                     {item.refType === 'daily' ? m.daily_credits_source() : item.refType}
                     {item.refType !== 'daily' && item.refId ? ` · ${item.refId}` : ''}
                   </td>
-                  <td>{item.grantId ?? '—'}</td>
+                  <td className="whitespace-nowrap px-3 py-2 font-mono text-caption">
+                    {item.grantId ?? '—'}
+                  </td>
                 </tr>
               ))}
             </tbody>
