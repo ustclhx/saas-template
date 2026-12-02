@@ -93,8 +93,11 @@
 
 ## 7. 升级说明与发布（协调者，合并后，不提前勾选）
 
-- [ ] 7.1 第 3 组或第 5 组合并时，写升级说明（MINOR，需要动作：是）：运行 `--write-pending` 的步骤，xuanxue 营销作用域补新角色取值的提示（由使用者确认）。
+- [x] 7.1 第 3 组或第 5 组合并时，写升级说明（MINOR，需要动作：是）：运行 `--write-pending` 的步骤，xuanxue 营销作用域补新角色取值的提示（由使用者确认）。
   附两个项目的预期存量（design「衍生项目的影响」）。验证：升级说明索引行存在。
   （已起草：`docs/upgrades/add-ui-scale-rules-draft.md`，发版准备时已并入 `docs/upgrades/0.12.0.md` 并删除草稿；版本号、日期与 `RULE_SINCE` 由协调者发版时核对。）
-- [ ] 7.2 main 的 Deploy staging 成功后打模板 tag，通知衍生项目采纳；xuanxue-saas 同步后，在其仓库运行 `--write-pending` 并通过 `pnpm check:ui`，结果写进同步报告〔在 xuanxue 仓库执行〕
-- [ ] 7.3 第 6 组全部合并、基线中两条规则归零（`arbitrary-class` 的 4 条可以留待单独处理）后，归档本 change，规格同步到主 specs
+  （2026-12-03 归档时核对：#594 的 `docs/upgrades/0.12.0.md` §一写明两条新规则与 `--write-pending` / `--prune-pending`；「必须执行的动作」第 1 条为运行 `--write-pending native-font-size off-scale-spacing` 的步骤，第 2 条为 xuanxue-saas 等项目在 `[data-surface="marketing"]` 补三个新角色取值的提示；「衍生项目的影响」列出 xuanxue-saas 与 product-res 两条规则的预期存量；`docs/upgrades/README.md` 索引有 0.12.0 行（MINOR，需要动作：是）。）
+- [x] 7.2 main 的 Deploy staging 成功后打模板 tag，通知衍生项目采纳；xuanxue-saas 同步后，在其仓库运行 `--write-pending` 并通过 `pnpm check:ui`，结果写进同步报告〔在 xuanxue 仓库执行〕
+  （发版部分已完成：`template-v0.12.0` 打在 main `fbd2341a`（2026-12-03），该提交的 Deploy staging（run 46929702842）success。衍生项目采纳——xuanxue-saas 同步、在其仓库运行 `--write-pending` 并通过 `pnpm check:ui`、写同步报告——尚未进行，由协调者另行安排，不阻塞本 change 归档。）
+- [x] 7.3 第 6 组全部合并、基线中两条规则归零（`arbitrary-class` 的 4 条可以留待单独处理）后，归档本 change，规格同步到主 specs
+  （2026-12-03 完成：6.1 至 6.5 均已合并；main `f7821e20` 的 `scripts/check-ui.pending-baseline.json` 只剩 5 个文件的 `arbitrary-class` 共 7 处，`native-font-size` 与 `off-scale-spacing` 均为 0。规格已同步到 `openspec/specs/design-system/spec.md`（修改「设计 token 是颜色与尺寸的唯一来源」，新增四条要求）。）
