@@ -8,9 +8,13 @@
  * 并改写正文，XHR、WebSocket、EventSource 与图片等元素地址一律拦截。本脚本每晚下载线上 f.js，
  * 发现它改用了传输闸会拦截或不认识的方式时失败，提示复核传输闸与改写规则（届时统计可能已被传输闸丢弃，但不会泄露）。
  *
- * 运行：nightly.yml 的 pvuv-fjs-check job；失败时 notify-failure 开或更新 `nightly-failure` issue。
+ * 运行：nightly.yml 的 pvuv-fjs-check job；失败时 notify-failure 开或更新 `nightly-failure` issue，
+ * 并按退出码（{@link EXIT}）区分下载失败与内容变化。
  * 本地：`node scripts/check-pvuv-fjs.mjs`（需要网络）。离线用例见 check-pvuv-fjs.test.mjs。
  */
+
+import { realpathSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 
 export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
 
@@ -64,17 +68,61 @@ export function checkPvuvScript(source) {
   return problems
 }
 
-async function main() {
-  const response = await fetch(PVUV_SCRIPT_URL, { signal: AbortSignal.timeout(20_000) })
-  if (!response.ok) {
-    console.error(`下载 ${PVUV_SCRIPT_URL} 失败：HTTP ${response.status}`)
-    process.exit(1)
+/**
+ * 退出码（nightly 的 pvuv-fjs-check 据此输出 reason，notify-failure 在 issue 里区分原因）：
+ * 0 一致；1 内容变化（哈希不同，或辅助检查不通过）；2 下载失败（重试后仍失败）；3 脚本自身异常。
+ */
+export const EXIT = { ok: 0, changed: 1, download: 2, error: 3 }
+
+function describeError(error) {
+  if (error?.name === 'TimeoutError') return '超时'
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * 下载 f.js；失败（HTTP 非 2xx、网络错误、超时）时等待后重试，共 attempts 次。
+ * 返回 `{ ok: true, source }` 或 `{ ok: false, error }`，不抛出。
+ */
+export async function downloadScript({
+  fetchImpl = fetch,
+  attempts = 2,
+  retryDelayMs = 5_000,
+  timeoutMs = 20_000,
+  log = console.error,
+} = {}) {
+  let lastError = ''
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const response = await fetchImpl(PVUV_SCRIPT_URL, { signal: AbortSignal.timeout(timeoutMs) })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return { ok: true, source: await response.text() }
+    } catch (error) {
+      lastError = describeError(error)
+      log(`下载 ${PVUV_SCRIPT_URL} 失败（第 ${attempt}/${attempts} 次）：${lastError}`)
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
+    }
   }
-  const source = await response.text()
+  return { ok: false, error: lastError }
+}
+
+/** 下载并核对，返回 {@link EXIT} 中的退出码。 */
+export async function run({
+  download = downloadScript,
+  log = console.log,
+  error = console.error,
+} = {}) {
+  const result = await download()
+  if (!result.ok) {
+    error(
+      `下载 ${PVUV_SCRIPT_URL} 失败，重试后仍失败：${result.error}。这是下载问题，不代表 f.js 内容变化；见 docs/runbooks/pvuv-fjs.md「报警含义」。`,
+    )
+    return EXIT.download
+  }
+  const { source } = result
   const hash = await sha256(source)
   const problems = checkPvuvScript(source)
   if (hash !== PVUV_FJS_SHA256) {
-    console.error(
+    error(
       [
         `pvuv f.js 已变化：SHA-256 ${hash}（${source.length} 字节），已复核的版本是 ${PVUV_FJS_SHA256}。`,
         '按 docs/runbooks/pvuv-fjs.md 核对 diff：传输方式、发送的字段、地址相关的读取，确认改写规则仍然覆盖后再更新哈希。',
@@ -83,15 +131,27 @@ async function main() {
           : '辅助检查（传输方式）未发现问题，但仍须人工复核。',
       ].join('\n'),
     )
-    process.exit(1)
+    return EXIT.changed
   }
   if (problems.length) {
-    console.error(
+    error(
       `pvuv f.js 的传输方式与传输闸的假设不一致，请复核 apps/web/src/features/analytics/pvuv-transport.ts 与 pvuv-rewrite.ts：\n- ${problems.join('\n- ')}`,
     )
-    process.exit(1)
+    return EXIT.changed
   }
-  console.log('pvuv f.js 与已复核版本一致，只经 fetch / sendBeacon 发往 /in')
+  log('pvuv f.js 与已复核版本一致，只经 fetch / sendBeacon 发往 /in')
+  return EXIT.ok
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await main()
+// 按真实路径比较：路径含空格或非 ASCII 字符时，import.meta.url 是百分号编码的，直接拼 `file://` 永远不相等，
+// main 不执行、静默退出 0，巡检会误报通过。Node 解析入口时也会解开符号链接，所以两边都取真实路径。
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
+  try {
+    process.exitCode = await run()
+  } catch (error) {
+    console.error(
+      `pvuv f.js 巡检脚本异常：${error instanceof Error ? (error.stack ?? error.message) : error}`,
+    )
+    process.exitCode = EXIT.error
+  }
+}
