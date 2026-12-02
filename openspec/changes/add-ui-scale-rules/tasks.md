@@ -95,6 +95,6 @@
 
 - [ ] 7.1 第 3 组或第 5 组合并时，写升级说明（MINOR，需要动作：是）：运行 `--write-pending` 的步骤，xuanxue 营销作用域补新角色取值的提示（由使用者确认）。
   附两个项目的预期存量（design「衍生项目的影响」）。验证：升级说明索引行存在。
-  （已起草：`docs/upgrades/add-ui-scale-rules-draft.md`，索引表加「待发布」一行；版本号、日期与 `RULE_SINCE` 由协调者发版时核对。）
+  （已起草：`docs/upgrades/add-ui-scale-rules-draft.md`，发版准备时已并入 `docs/upgrades/0.12.0.md` 并删除草稿；版本号、日期与 `RULE_SINCE` 由协调者发版时核对。）
 - [ ] 7.2 main 的 Deploy staging 成功后打模板 tag，通知衍生项目采纳；xuanxue-saas 同步后，在其仓库运行 `--write-pending` 并通过 `pnpm check:ui`，结果写进同步报告〔在 xuanxue 仓库执行〕
 - [ ] 7.3 第 6 组全部合并、基线中两条规则归零（`arbitrary-class` 的 4 条可以留待单独处理）后，归档本 change，规格同步到主 specs

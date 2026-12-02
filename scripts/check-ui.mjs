@@ -22,7 +22,7 @@ const RULES = {
 }
 // 规则引入的模板版本。衍生项目只能在同步引入该规则的那次（基准版本早于引入版本）用 --write-pending 登记存量；
 // 未登记的规则早于基准记录，存量应修复或按文件登记 exceptions。新规则合并时在此登记下一个发布版本。
-// 版本号为预计的下一个 MINOR；发版时按实际 tag 核对（见 add-ui-scale-rules tasks 7.1）。
+// 与升级说明 docs/upgrades/0.12.0.md 的版本一致；改版本号时同时改这里、该说明与 docs/design-system.md §9.4。
 const RULE_SINCE = { 'native-font-size': '0.12.0', 'off-scale-spacing': '0.12.0' }
 // 只有模板仓库才有、生成器不交付的文件（create-project.mjs 的 templateOnly），模板同步也不会带入衍生项目。
 // 按文件判断，模板改名或 fork 后仍识别为模板。
