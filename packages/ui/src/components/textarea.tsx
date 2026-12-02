@@ -48,7 +48,11 @@ const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
           // The first line sits where an Input's text does: (36 - 2 - 20) / 2
           // = 7px of padding, (28 - 2 - 18) / 2 = 4px compact. The minimum is
           // three body lines plus that padding and the border.
-          compact ? 'min-h-[64px] py-1' : 'min-h-[76px] py-[7px]',
+          // 模板改动：触屏（粗指针）上与 44 高的 Input 对齐：(44 - 2 - 20) / 2 = 11px 内边距，
+          // 最小高度为三行 60 + 22 + 边框 2 = 84；compact 不变
+          compact
+            ? 'min-h-[64px] py-1'
+            : 'min-h-[76px] py-[7px] pointer-coarse:min-h-[84px] pointer-coarse:py-[11px]',
           // It stops growing at ten lines and scrolls from there, so a long
           // paste can't push the form off screen; a className max-h overrides.
           compact ? 'max-h-[190px]' : 'max-h-[216px]',

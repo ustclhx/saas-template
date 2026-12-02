@@ -363,7 +363,13 @@ function FilterGroup<T extends string>({
   className?: string
 }) {
   return (
-    <fieldset className={cn('inline-flex gap-0.5 rounded-lg bg-secondary p-0.5', className)}>
+    // 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻选项（设计规范 §4 触控目标）
+    <fieldset
+      className={cn(
+        'inline-flex gap-0.5 rounded-lg bg-secondary p-0.5 pointer-coarse:gap-2',
+        className,
+      )}
+    >
       <legend className="sr-only">{label}</legend>
       {options.map((option) => {
         const selected = option.value === value
@@ -494,7 +500,8 @@ function WorkCard({
             onDelete={canWrite ? onDelete : null}
           />
         </div>
-        <div className="flex items-center gap-1.5 max-md:hidden">
+        {/* 触屏平板上间距加到 8：「更多」小图标按钮扩大的点击区域不盖住左侧按钮 */}
+        <div className="flex items-center gap-1.5 max-md:hidden pointer-coarse:gap-2">
           <time
             dateTime={item.createdAt}
             className="flex-1 text-caption text-muted-foreground"

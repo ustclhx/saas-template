@@ -5,6 +5,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
+import { expectNoTouchHitOverlap } from './touch-hit.ts'
 
 // 每次访问 /dev/ui 都会加载分享卡片预览，按用例隔离真实限流桶。
 test.beforeEach(async ({ page }) => {
@@ -244,3 +245,19 @@ for (const colorScheme of ['light', 'dark'] as const) {
     }
   })
 }
+
+// 触屏点击区域相交（add-ui-touch-targets 规则 1、2，评审 R1）：预览页渲染了几乎全部共享组件，
+// 在 390 宽触屏模拟下逐个检查小号按钮扩大的点击区域是否盖住相邻控件的可见区域。
+test.describe('touch hit areas', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  test('small buttons do not cover neighbouring controls on /dev/ui', async ({ page }) => {
+    await page.goto('/dev/ui')
+    await expect(page.getByRole('heading', { level: 1, name: 'Component preview' })).toBeVisible()
+    // 视口拉高到整页：懒加载的分节全部进入视口；不用 fullPage 截图，它会关掉触屏模拟
+    const height = await page.evaluate(() => document.documentElement.scrollHeight)
+    await page.setViewportSize({ width: 390, height })
+    await expect(page.locator('#chat [data-preview-width="388"]')).toBeVisible({ timeout: 30_000 })
+    // 2026-12-02 实测 81 个扩展区；下限留出预览页增减的余量，选择器或样式失效时（0 个）仍会失败
+    await expectNoTouchHitOverlap(page, { minTargets: 60 })
+  })
+})

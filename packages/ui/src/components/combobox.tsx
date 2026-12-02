@@ -1011,7 +1011,10 @@ const ComboboxChips = forwardRef<HTMLInputElement, ComboboxChipsProps>(
             // vertical padding is exactly what centers one 24px (20px
             // compact) row inside the ladder height.
             '!items-start',
-            compact ? 'min-h-7 py-[3px]' : 'min-h-9 py-[5px]',
+            // 模板改动：触屏（粗指针）上下限为 44，一行 24px 标签用 9px 内边距居中；compact 不变
+            compact
+              ? 'min-h-7 py-[3px]'
+              : 'min-h-9 py-[5px] pointer-coarse:min-h-11 pointer-coarse:py-[9px]',
             sizeClasses.gap,
             compact ? 'px-2' : 'px-2.5',
             compact ? 'min-w-[128px]' : 'min-w-[160px]',

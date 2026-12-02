@@ -3,15 +3,17 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { type BrowserContext, expect, type Page, test } from '@playwright/test'
+import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import { actor } from './billing-actions-helper.ts'
 import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
+import { expectNoTouchHitOverlap } from './touch-hit.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 触屏验收截图（openspec add-ui-touch-targets 任务 2.1、design 决策 8）：
 // 390 宽触屏模拟（pointer: coarse）与 1440 宽桌面对照，浅色与深色，截图写入证据目录供设计师评审。
-// 本组只截图，不断言控件高度；高度断言由第 3 组（任务 3.6）加入。
+// 高度断言（任务 3.6）：触屏上登录表单的输入框与提交按钮 44、后台行操作 sm 按钮仍为 32、
+// 菜单项不低于 44；桌面上常规按钮与输入框仍为 36。每个触屏页面另做点击区域相交检查（e2e/touch-hit.ts）。
 // 运行：pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts
 // TOUCH_HIT_OVERLAY=1 时每页另存一张带点击区域叠加的 `-hit` 截图，用于核对相邻控件规则。
 
@@ -48,15 +50,55 @@ async function expectPointer(page: Page, device: Device) {
   expect(coarse, `${device} 组的 pointer: coarse`).toBe(device === 'mobile')
 }
 
-async function shoot(page: Page, name: string, device: Device, scheme: Scheme, fullPage: boolean) {
+/**
+ * 整页截图。触屏组不能用 Playwright 的 fullPage：Chromium 截取视口之外的内容时会关掉触屏模拟，
+ * 截出的是鼠标外观，且之后 pointer: coarse 一直为 false（2026-12-02 用最小页面验证）。
+ * 改为把视口拉高到页面高度后截视口，截完恢复；桌面组保持 fullPage，与基线的截法一致。
+ */
+async function capture(
+  page: Page,
+  path: string,
+  device: Device,
+  fullPage: boolean,
+  section?: string,
+) {
+  const viewport = page.viewportSize()
+  if (!section && (!fullPage || device === 'desktop' || !viewport)) {
+    await page.screenshot({ path, fullPage, animations: 'disabled' })
+    return
+  }
+  if (!viewport) throw new Error('截图需要固定视口')
+  const height = await page.evaluate(() => document.documentElement.scrollHeight)
+  await page.setViewportSize({ width: viewport.width, height: Math.max(height, viewport.height) })
+  try {
+    await expectPointer(page, device)
+    // 只截一个区块时，整页已在视口内，元素截图不需要截取视口之外的内容
+    if (section) await page.locator(section).screenshot({ path, animations: 'disabled' })
+    else await page.screenshot({ path, animations: 'disabled' })
+  } finally {
+    await page.setViewportSize(viewport)
+  }
+}
+
+async function shoot(
+  page: Page,
+  name: string,
+  device: Device,
+  scheme: Scheme,
+  fullPage: boolean,
+  section?: string,
+) {
   await expectPointer(page, device)
   await page.evaluate(() => document.fonts.ready)
   mkdirSync(evidenceDir, { recursive: true })
   const base = join(evidenceDir, `${name}-${device}-${scheme}`)
-  await page.screenshot({ path: `${base}.png`, fullPage, animations: 'disabled' })
+  await capture(page, `${base}.png`, device, fullPage, section)
+  // 截图后再确认一次：指针类型在截图过程中被改掉时，这张截图不能当作触屏证据
+  await expectPointer(page, device)
   if (!hitOverlay) return
   await page.addStyleTag({ content: HIT_OVERLAY_CSS })
-  await page.screenshot({ path: `${base}-hit.png`, fullPage, animations: 'disabled' })
+  await capture(page, `${base}-hit.png`, device, fullPage, section)
+  await expectPointer(page, device)
 }
 
 // 管理员夹具只建一次：注册、提升为管理员并写一条带共享同意的反馈，
@@ -100,6 +142,34 @@ async function signIn(page: Page) {
   await page.context().addCookies(session.cookies)
 }
 
+/** 每个元素的布局高度（offsetHeight，CSS 像素）：弹出菜单的入场缩放仍在进行时
+ *  getBoundingClientRect 会带上 transform，量到的不是控件本身的高度 */
+async function heights(locator: Locator) {
+  await expect(locator.first()).toBeVisible()
+  return locator.evaluateAll((elements) =>
+    elements.map((element) => (element as HTMLElement).offsetHeight),
+  )
+}
+
+/** 登录表单的可见输入框与提交按钮：触屏 44、桌面 36 */
+async function expectLoginHeights(page: Page, height: number) {
+  const form = page.getByRole('form', { name: 'Sign in with password' })
+  const inputs = await heights(form.locator('input:visible'))
+  expect(inputs.length, '邮箱与密码输入框').toBeGreaterThanOrEqual(2)
+  for (const h of inputs) expect(h).toBe(height)
+  expect(await heights(form.locator('button[type="submit"]'))).toEqual([height])
+}
+
+/** 后台列表行操作是 sm 按钮：触屏上外观仍为 32，只扩大点击区域 */
+async function expectRowActionHeights(page: Page) {
+  const actions = page
+    .getByRole('row')
+    .getByRole('button', { name: /^(View conversation|Delete)$/ })
+  const values = await heights(actions)
+  expect(values.length).toBeGreaterThanOrEqual(2)
+  for (const h of values) expect(h).toBe(32)
+}
+
 async function openLogin(page: Page) {
   // 本地桩替换 Turnstile 脚本，不访问外部服务，各次截图一致
   await stubTurnstile(page)
@@ -130,9 +200,13 @@ async function openDrawer(page: Page) {
 const mobilePages: ReadonlyArray<{
   name: string
   fullPage: boolean
+  /** 只截页面中的一个区块（CSS 选择器） */
+  section?: string
   open(page: Page): Promise<unknown>
+  /** 触屏上的高度断言（任务 3.6），在截图前执行 */
+  check?(page: Page): Promise<void>
 }> = [
-  { name: 'login', fullPage: true, open: openLogin },
+  { name: 'login', fullPage: true, open: openLogin, check: (page) => expectLoginHeights(page, 44) },
   {
     name: 'settings',
     fullPage: true,
@@ -155,7 +229,12 @@ const mobilePages: ReadonlyArray<{
       await expect(page.getByRole('button', { name: 'Save profile' })).toBeEnabled()
     },
   },
-  { name: 'admin-feedback', fullPage: true, open: openAdminFeedback },
+  {
+    name: 'admin-feedback',
+    fullPage: true,
+    open: openAdminFeedback,
+    check: expectRowActionHeights,
+  },
   {
     name: 'pricing',
     fullPage: true,
@@ -163,6 +242,57 @@ const mobilePages: ReadonlyArray<{
       await page.goto('/pricing')
       await hydrated(page)
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    },
+  },
+  // 对话消息下方的复制、赞、踩（小图标按钮，触屏上间距 8，评审 R1）与嵌入式对话
+  {
+    name: 'business-chat',
+    fullPage: true,
+    section: '#business-chat',
+    async open(page) {
+      await page.goto('/dev/ui#business-chat')
+      await hydrated(page)
+      await expect(page.locator('#business-chat')).toBeVisible()
+    },
+  },
+  // 每日领取提示：sm 与 icon-sm 并排（触屏上间距 8，评审 R1）
+  {
+    name: 'business-credits',
+    fullPage: true,
+    section: '#business-credits',
+    async open(page) {
+      await page.goto('/dev/ui#business-credits')
+      await hydrated(page)
+      await expect(page.locator('#business-credits')).toBeVisible()
+    },
+  },
+  // 卡片内（inline）的空状态与错误状态：操作按钮为 sm，触屏上外观不变，只扩大点击区域
+  {
+    name: 'page-states',
+    fullPage: true,
+    section: '#page-states',
+    async open(page) {
+      await page.goto('/dev/ui#page-states')
+      await hydrated(page)
+      await expect(page.locator('#page-states')).toBeVisible()
+    },
+  },
+  // 对话输入区（任务 3.4）：发送按钮由调用方压低到 32，触屏上保持 32（与鼠标设备一致），只扩大点击区域
+  {
+    name: 'chat',
+    fullPage: true,
+    section: '#chat',
+    async open(page) {
+      await page.goto('/dev/ui#chat')
+      // 本节懒加载：等到最后一个示例出现（同 ui-preview.spec.ts）
+      await expect(page.locator('#chat [data-preview-width="388"]')).toBeVisible({
+        timeout: 30_000,
+      })
+    },
+    async check(page) {
+      const sends = await heights(page.locator('#chat [data-input-message] button[data-action]'))
+      expect(sends.length).toBeGreaterThan(0)
+      for (const h of sends) expect(h).toBe(32)
     },
   },
   // 抽屉与菜单是固定定位的浮层，截视口即可
@@ -174,6 +304,11 @@ const mobilePages: ReadonlyArray<{
       const drawer = await openDrawer(page)
       await drawer.getByRole('button', { name: `Account menu: ${NAME}` }).click()
       await expect(page.getByRole('menu')).toBeVisible()
+    },
+    async check(page) {
+      const items = await heights(page.getByRole('menu').getByRole('menuitem'))
+      expect(items.length).toBeGreaterThan(0)
+      for (const h of items) expect(h).toBeGreaterThanOrEqual(44)
     },
   },
 ]
@@ -189,11 +324,14 @@ test.describe('触屏 390×844', () => {
   for (const scheme of ['light', 'dark'] as const) {
     test.describe(scheme, () => {
       test.use({ colorScheme: scheme })
-      for (const { name, fullPage, open } of mobilePages) {
+      for (const { name, fullPage, section, open, check } of mobilePages) {
         test(name, async ({ page }) => {
           await expectPointer(page, 'mobile')
           await open(page)
-          await shoot(page, name, 'mobile', scheme, fullPage)
+          await check?.(page)
+          // 每页都检查：小号按钮扩大的点击区域不盖住相邻控件的可见区域（规则 1、2）
+          await expectNoTouchHitOverlap(page)
+          await shoot(page, name, 'mobile', scheme, fullPage, section)
         })
       }
     })
@@ -204,6 +342,8 @@ test.describe('桌面 1440×900', () => {
   test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' })
   test('login', async ({ page }) => {
     await openLogin(page)
+    await expectPointer(page, 'desktop')
+    await expectLoginHeights(page, 36)
     await shoot(page, 'login', 'desktop', 'light', true)
   })
   test('admin-feedback', async ({ page }) => {

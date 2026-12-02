@@ -6,7 +6,7 @@ import { Slot } from 'radix-ui'
 import type { ComponentProps } from 'react'
 import type { IconComponent } from '../lib/icon-context.tsx'
 import { useShape } from '../lib/shape-context.tsx'
-import { useSizeVariant } from '../lib/size-context.tsx'
+import { touchHitClass, useSizeVariant } from '../lib/size-context.tsx'
 import { cn } from '../lib/utils.ts'
 
 // 底色画在 ::before 上：它比按钮小 1px，再用同色 1px 外圈（ring）补回整个尺寸；按下时外圈收为 0，
@@ -14,6 +14,8 @@ import { cn } from '../lib/utils.ts'
 // 这里改为伪元素，按钮内部仍只有调用方的子元素，现有调用方与 SSR 断言不受影响。
 // 强调色取 --primary（上游取 --foreground），主题预设改它即可换色。悬停 / 按下用 color-mix
 // 掺黑加深（上游降不透明度），保证按钮文字在各状态下的对比度。
+// 模板改动：::before 是底色层，::after 留给触屏（粗指针）的点击区域（touchHitClass）：
+// 小于 44 的尺寸外观不变，点击区域以按钮为中心扩到不小于 44×44；鼠标设备上 ::after 不生成。
 const surface =
   'before:pointer-events-none before:absolute before:inset-px before:-z-10 before:rounded-[inherit] before:transition-[box-shadow,background-color] before:[transition-duration:180ms,80ms] before:[transition-timing-function:cubic-bezier(0.23,1,0.32,1),ease] active:before:[transition-duration:80ms,80ms]'
 
@@ -33,6 +35,11 @@ export const buttonVariants = cva(
     'aria-invalid:ring-1 aria-invalid:ring-destructive',
     "[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
     surface,
+    touchHitClass,
+    // 调用方用 static 去掉定位时，::after 会以外层定位元素为参照铺开，触屏上改为不生成扩展区。
+    // 只识别不带前缀的 `static` 类（`[&.static]` 按类名匹配）：`md:static`、`!static` 等写法不会命中，
+    // 这类调用方需要自己保证按钮是定位元素或去掉扩展区
+    'pointer-coarse:[&.static]:after:hidden',
   ],
   {
     variants: {
@@ -56,12 +63,13 @@ export const buttonVariants = cva(
         link: 'text-primary-text underline-offset-4 before:hidden hover:underline',
       },
       // 尺寸阶梯：default 36px、compact 28px（Fluid）；sm 32px、lg 40px 为模板原有尺寸，保持兼容
+      // 模板改动：触屏上 default、lg、icon 外观为 44；sm、compact 与小图标按钮外观不变，只扩点击区域
       size: {
-        default: 'h-9 gap-1.5 px-4 text-body has-[>svg]:px-3',
+        default: 'h-9 pointer-coarse:h-11 gap-1.5 px-4 text-body has-[>svg]:px-3',
         sm: 'h-8 gap-1.5 px-3 text-body has-[>svg]:px-2.5',
-        lg: 'h-10 gap-2 px-6 text-body has-[>svg]:px-4',
+        lg: 'h-10 pointer-coarse:h-11 gap-2 px-6 text-body has-[>svg]:px-4',
         compact: 'h-7 gap-1 px-3 text-(length:--fs-body-compact) leading-(--lh-body-compact)',
-        icon: 'size-9 p-0',
+        icon: 'size-9 pointer-coarse:size-11 p-0',
         'icon-compact': "size-7 p-0 [&_svg:not([class*='size-'])]:size-3.5",
         'icon-sm': "size-7 p-0 [&_svg:not([class*='size-'])]:size-3.5",
       },

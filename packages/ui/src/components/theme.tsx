@@ -105,7 +105,11 @@ export function ThemeToggle({ labels, storageKey, className }: ThemeToggleProps)
     <fieldset
       aria-label={labels.group}
       data-slot="theme-toggle"
-      className={cn('inline-flex gap-1 rounded-md border bg-background p-1', className)}
+      // 模板改动：触屏上间距加到 8，sm 按钮扩大的点击区域不盖住相邻选项（§4 触控目标规则 2）
+      className={cn(
+        'inline-flex gap-1 rounded-md border bg-background p-1 pointer-coarse:gap-2',
+        className,
+      )}
     >
       {THEMES.map((value) => (
         <Button

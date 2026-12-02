@@ -18,7 +18,7 @@ import { useFluidHover, useRegisterFluidHoverItem } from '../hooks/use-fluid-hov
 import { fontWeights } from '../lib/font-weight.ts'
 import { MotionFeatures } from '../lib/motion-features.tsx'
 import { useShape } from '../lib/shape-context.tsx'
-import { SizeProvider, type SizeVariant, useSize } from '../lib/size-context.tsx'
+import { SizeProvider, type SizeVariant, touchRowClass, useSize } from '../lib/size-context.tsx'
 import { spring } from '../lib/springs.ts'
 import { cn } from '../lib/utils.ts'
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx'
@@ -388,9 +388,9 @@ const RadioItem = forwardRef<HTMLDivElement, RadioItemProps>(
           // height (the padding alone stays under it, so the text-box trim on
           // the label can't shrink the row), and a long label wraps and grows
           // the row instead of spilling into the next one.
-          // 模板改动：默认尺寸在触屏（粗指针）上把行高下限提到 44px，满足触控目标尺寸
+          // 模板改动：默认尺寸在触屏（粗指针）上把行高下限提到 44px（touchRowClass），满足触控目标尺寸
           'relative z-10 flex items-center cursor-pointer outline-none',
-          compact ? 'min-h-7 py-2' : 'min-h-9 py-3 pointer-coarse:min-h-11',
+          compact ? 'min-h-7 py-2' : `min-h-9 py-3 ${touchRowClass}`,
           sizeClasses.gap,
           shape.item,
           sizeClasses.px,

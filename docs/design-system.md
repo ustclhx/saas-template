@@ -162,7 +162,7 @@ compact 一列只在组件内部生效（组件经 size-context 按密度取类�
 |---|---|---|
 | `preset` | `neutral`（默认）`blue` `violet` `green` | 强调色与焦点环；根布局在 SSR 时写入 `<html data-preset>`，首屏无闪烁 |
 | `shape` | `sharp` `rounded`（默认）`pill` | 按钮、选择器与弹窗的圆角形状，经 `UiRoot` 下发 |
-| `density` | `default`（默认，控件 36px）`compact`（28px） | 控件尺寸与字号阶梯 |
+| `density` | `default`（默认，控件 36px）`compact`（28px） | 控件尺寸与字号阶梯；触屏（粗指针）上 default 档常规控件为 44px，compact 档只扩大点击区域（[§4 触控目标](#4-组件用法)） |
 
 省略的键取默认值，未知取值在构建期报错。新建项目时可用生成器参数选预设，写入 `template.config.ts` 与
 `.template-base.json`：`pnpm create-project --name acme --domain acme.example --theme violet`（可选值见 `pnpm create-project --help`）。每个预设同时定义浅色与 `.dark`，对比度由
@@ -269,6 +269,27 @@ grep -nE '^export' packages/ui/src/index.ts
   不导出（随上游月度改名），只经 `UiRoot` 配置。
 - **按钮**：`Button` 保留 shadcn 变体（`default` `destructive` `outline` `secondary` `ghost` `link`）与尺寸；
   需要加载态时用 `loading`，图标用 `leadingIcon` / `trailingIcon`，不要在按钮里手写转圈。
+- **触控目标**（add-ui-touch-targets，设计稿见原型索引「控件触屏高度」一行，副本 `prototypes/touch-targets/`）：
+  - 判断方式：按指针类型（`pointer-coarse:` 变体，即 `@media (pointer: coarse)`），不按断点。手机与平板生效，
+    窄的电脑窗口与鼠标设备上任何控件都不变。类名集中在 `packages/ui/src/lib/size-context.tsx`：
+    `control` / `segmentItem` 的触屏档，以及 `touchHitClass`（以控件为中心、不小于 44×44 的 `::after` 点击区域）、
+    `touchHitYClass`（只做纵向扩展）、`touchRowClass`（带标签的整行行高下限 44）。
+  - 取值：default 密度下 Button default / lg / icon、Input、SelectTrigger、Combobox 字段、Tabs 标签、菜单与下拉选项、
+    命令面板行、DropdownSearch 在触屏上为 44（Textarea 最小 84，分段标签内项 36）；Button sm / compact / icon-sm / icon-compact
+    与紧凑密度下的按钮外观不变，用 `touchHitClass` 把点击区域扩到 44×44。
+  - 规则 1：两个触控目标的可见外框之间不小于 8px（横向与纵向都算）。
+  - 规则 2：间距不足 8 时按顺序选一种处理，不允许静默保留：只在触屏上加大间距（如 `gap-1 pointer-coarse:gap-2`）；
+    不能加大时改用 `touchHitYClass`，在 PR 中写明是例外；都不合适时换成常规尺寸，需设计师确认。
+  - 规则 3：`overflow-hidden` / `overflow-auto` 的祖先会裁掉扩展区，小号控件距这类容器的内边缘应不小于它的扩展量
+    （每边 (44 − 尺寸) / 2）。表格行操作按钮横向间距 ≥ 8（`gap-2`）；卡片内小按钮离卡片边缘 ≥ 8。
+  - 调用方用 `className` 压低常规控件（如 `size="icon" className="size-8"`）时，`cn()` 不会去掉组件的触屏类名，
+    触屏上会被放大回 44；要保持原样须同时写触屏值（`size-8 pointer-coarse:size-8`），点击区域仍由 `touchHitClass` 扩到 44。
+  - 限制：`<input>` / `<textarea>` 没有 `::after`，compact 档的输入框在触屏上点击区域只有 28；以触屏为主的页面不要用 compact 输入框。
+    扩展区以最近的定位祖先为参照，带 `touchHitClass` 的元素必须是定位元素（Button 自带 `relative`，`static` 时不生成扩展区）。
+  - 检查：`apps/web/e2e/touch-hit.ts` 在触屏模拟下求出每个扩展区，与其他可点控件的可见外框求交；`ui-preview.spec.ts` 对整个
+    `/dev/ui` 运行，`touch-targets.spec.ts` 对各验收页面运行。**只在 Nightly 的全量 e2e（与按需运行的 touch-targets）里跑，PR 的 CI 不跑**，
+    改了间距的 PR 要在本地跑一次。它只检查运行时渲染出来、可见的状态（未打开的浮层、悬停或展开后的状态、别的断点不在内），
+    扩展区盖住邻居外框就报，不看 DOM 顺序，宁可多报；新页面仍按规则 1 自查。
 - **选择**：用 `Select` 系列，不用原生 `<select>`。`SelectItem` 需要显式 `index`（从 0 起，与渲染顺序一致），
   它同时驱动悬停高亮注册与渲染期的高亮判断。
 - **确认**：删除等危险操作用确认对话框，不用 `confirm()`；取消后焦点回到触发按钮。确认对话框用
@@ -335,7 +356,7 @@ grep -nE '^export' packages/ui/src/index.ts
   由应用按实际控件设置，模板在 `apps/web/src/styles/app.css`），不写死像素；进入 / 退出用 `animate-float-enter` / `animate-float-exit`，
   减少动态效果时 `motion-reduce:animate-float-fade-in` / `-fade-out`。何时挂载、候选语言与关闭记录由应用负责，水合后才挂载，
   不进入服务端 HTML（带 `data-language-prompt`，链接检查据此断言）。`LanguageMenu` 是语言切换器：触发器外观同 `SelectTrigger`，
-  菜单项是普通 `<a href hreflang>`（当前项 `aria-current="page"` 与勾选），只传本页真实存在的语言版本；手机行高 44px。
+  菜单项是普通 `<a href hreflang>`（当前项 `aria-current="page"` 与勾选），只传本页真实存在的语言版本；触屏行高 44px。
   设计稿见原型索引 multilingual-seo 一行，预览 `/dev/ui#marketing`。
 - **页面状态（add-ui-state-components）**：空、加载、错误用 `EmptyState`、`Skeleton` / `SkeletonGroup`、`ErrorState`
   （主入口导出，可摇树，不进首页包），何时用哪一个见 [6.4](#64-页面状态)。外观以设计稿 D5（原型索引「页面状态组件」一行）为准，
@@ -346,7 +367,7 @@ grep -nE '^export' packages/ui/src/index.ts
   - 图标只传组件（如 `icon={FileText}`，从 `@saas/ui/icons` 导入），图标容器（`--chat-fill` 底、圆角与尺寸）由组件内置；
     `ErrorState` 的图标固定为 circle-alert，重试按钮图标为 rotate-cw，两者都经 `UiRoot` 的图标表（可替换），只有错误图标用危险色。
   - `EmptyState` 的 `action` 只接受一个元素：首次使用的整页空用主要按钮（可带 `leadingIcon`），卡片与表格内用
-    `<Button variant="outline" size="sm">`（< 640px 由组件抬到默认 36px 高）；筛选无结果一律是描边的「清除筛选」。
+    `<Button variant="outline" size="sm">`（触屏上外观不变、点击区域扩到 44，见本节「触控目标」）；筛选无结果一律是描边的「清除筛选」。
     次要链接写进 `description`。
   - `ErrorState` 的 `retry={{ label, onRetry, busy }}` 渲染描边重试按钮（带 rotate-cw），`busy` 时沿用 `Button` 的 `loading`
     （转圈、禁用、宽度不变）；重试没有意义时（无权限、已删除）不传。交互后才出现的错误传 `announce`（`role="alert"`），

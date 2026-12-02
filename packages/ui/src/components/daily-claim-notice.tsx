@@ -85,8 +85,8 @@ function DailyClaimNotice({
           <span className="text-caption text-destructive">{error}</span>
         ) : null}
       </div>
-      {/* 操作区作为一组换行，放不下时整体落到下一行右侧 */}
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      {/* 操作区作为一组换行，放不下时整体落到下一行右侧；触屏上间距加到 8，小号按钮扩大的点击区域不盖住相邻按钮 */}
+      <div className="ml-auto flex shrink-0 items-center gap-1 pointer-coarse:gap-2">
         {status === 'claimed' ? (
           <Badge color="green" className="shrink-0">
             <Check
