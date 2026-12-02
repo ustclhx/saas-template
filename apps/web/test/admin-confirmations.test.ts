@@ -702,7 +702,9 @@ describe('每日清理（cleanupAdminPendingActions）', () => {
       .returning({ id: adminPendingAction.id })
     const result = await cleanupAdminPendingActions(db)
     expect(result.expired).toBeGreaterThanOrEqual(1)
-    expect(result.guard.tripped).toEqual([])
+    // 只看本用例的行：区间外探测按全库计数，库里结束时间早于下限的遗留终态记录（不会被删除）会让
+    // 每一轮都带上 rows-out-of-range；本用例的四行都在区间内，不应触发其他防护（时钟、截止时间、保留期）。
+    expect(result.guard.tripped.filter(({ reason }) => reason !== 'rows-out-of-range')).toEqual([])
     expect(await record(overdue?.id ?? '')).toMatchObject({
       status: 'expired',
       secretCiphertext: null,

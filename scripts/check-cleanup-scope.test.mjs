@@ -305,6 +305,46 @@ test('billing 的 runCreditExpiration、runSubscriptionReconciliation 与 clearR
   )
 })
 
+test('billing 的 runPendingCompensations、runAnnualGrants 与 runCreditReconciliation 按 workspaceIds 检查', () => {
+  const named = (problems) => problems.map((p) => `${p.name}:${p.reason}:${p.line}`)
+  assert.deepEqual(
+    named(
+      findScopeProblems(
+        [
+          'await runPendingCompensations({ db, providers: { stripe: provider } })',
+          'await runPendingCompensations({ db, providers: { stripe: provider }, workspaceIds: [ws] })',
+          'await runAnnualGrants(db, now)',
+          'await runAnnualGrants(db, now, { workspaceIds: [ws] })',
+          'await runCreditReconciliation(db, { alert })',
+          'await runCreditReconciliation(db, { alert, workspaceIds: undefined })',
+          '// cleanup-scope: unscoped-ok 只作用于会话内的空临时表',
+          'await runCreditReconciliation(db)',
+          'const compensate = runPendingCompensations',
+        ].join('\n'),
+      ),
+    ),
+    [
+      'runPendingCompensations:reference:9',
+      'runPendingCompensations:unscoped:1',
+      'runAnnualGrants:unscoped:3',
+      'runCreditReconciliation:unscoped:5',
+      'runCreditReconciliation:undefined-scope:6',
+    ],
+  )
+  // apps/jobs 的生产 cron 不传；传入即报错
+  assert.deepEqual(
+    inProduction(
+      "['compensation', () => runPendingCompensations(context)],",
+      "['compensation', () => runPendingCompensations({ ...context, workspaceIds })],",
+      'runAnnualGrants(payments(c).db, c.now, { alert: c.alert })',
+      'runAnnualGrants(payments(c).db, c.now, { alert: c.alert, workspaceIds: [id] })',
+      'run: (c) => runCreditReconciliation(c.db, { alert: c.alert }),',
+      'run: (c) => runCreditReconciliation(c.db, { alert: c.alert, workspaceIds: [] }),',
+    ),
+    ['production-scope:2', 'production-scope:4', 'production-scope:6'],
+  )
+})
+
 test('仓库当前两个方向都没有问题', () => {
   assert.deepEqual(checkCleanupScope(), [])
 })

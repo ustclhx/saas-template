@@ -10,6 +10,7 @@ import {
 } from '@saas/db'
 import { BULK_JOB_TIME_FLOOR, bulkJobOutcome } from '@saas/shared/bulk-job'
 import { and, asc, eq, gte, isNull, lte, or, sql } from 'drizzle-orm'
+import { type CronScope, workspaceScope } from './cron-scope.ts'
 import { billingErrorMessage } from './errors.ts'
 import {
   type BillingProviders,
@@ -160,13 +161,16 @@ export const COMPENSATION_LIMIT = 25
  * Bounded leases and fenced checkpoints; all provider calls run after the claim transaction commits.
  * 只领取 created_at 在时间下限与数据库当前时间之间的任务；区间外的任务保留并告警（不调用外部取消）。
  */
-export async function runPendingCompensations(options: {
-  db: Database
-  providers: BillingProviders
-  limit?: number
-  leaseMs?: number
-  now?: () => Date
-}) {
+export async function runPendingCompensations(
+  // workspaceIds 见 CronScope：范围外空间的补偿不领取，不调用支付渠道（不查询、不取消、不退款）
+  options: CronScope & {
+    db: Database
+    providers: BillingProviders
+    limit?: number
+    leaseMs?: number
+    now?: () => Date
+  },
+) {
   const { db, providers } = options
   const limit = options.limit ?? COMPENSATION_LIMIT
   const leaseMs = options.leaseMs ?? 300_000
@@ -201,6 +205,7 @@ export async function runPendingCompensations(options: {
           claimable,
           gte(billingCompensation.createdAt, BULK_JOB_TIME_FLOOR),
           lte(billingCompensation.createdAt, sql`now()`),
+          workspaceScope(billingCompensation.workspaceId, options.workspaceIds),
         ),
       )
       .orderBy(asc(billingCompensation.createdAt), asc(billingCompensation.id))
