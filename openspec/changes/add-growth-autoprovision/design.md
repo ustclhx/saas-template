@@ -97,7 +97,7 @@ pnpm growth:provision login google        # 一次性 OAuth 授权，见决策 6
 |---|---|
 | 环境的站点地址（MCP 端点、站点地图） | `apps/web/wrangler.jsonc` 对应环境的 `APP_URL`；selfhost 没有已提交的环境值，用 `--app-url` 参数传入 |
 | 生产访问域名列表 | `PLAUSIBLE_SITES` 的键（多站）；未配置时取 `APP_URL` 的域名 |
-| Plausible site id | `PLAUSIBLE_DOMAIN` 与 `PLAUSIBLE_SITES` 的值；两者都为空时 `plausible` 步骤报 `blocked`（缺配置） |
+| Plausible site id | `PLAUSIBLE_DOMAIN` 与 `PLAUSIBLE_SITES` 的值；两者都为空时该环境的 `plausible` 步骤报「不适用」（与 spec 一致） |
 | pvuv 域名 | 生产访问域名列表 |
 | 管理员 MCP 是否启用 | `template.config.ts` 的 `plugins['admin-mcp']` |
 | 目标与属性清单 | `packages/shared/src/analytics.ts` 的 `ANALYTICS_EVENTS` 去掉 `page_view`，以及 `AnalyticsProps` 的键 |
@@ -190,8 +190,19 @@ base64 字符集不含引号、`#{` 和 shell 元字符，因此不存在注入�
 本机解析后得到每个 site 的 `existed`、`created`、`goals_added` 和 `props_added`。
 计划模式使用另一个只读表达式，它只查询，不调用 `create`、`find_or_create` 或 `allow`。
 
-**未核实的一点**：`rpc` 中 `IO.puts` 的输出是否回到调用端的标准输出。按 Elixir release 的 `rpc` 行为应该是回到调用端，
-但需要在线上实例上用只读表达式实测一次（任务 2.1）。如果输出不回来，就改为让表达式返回值，并通过 `rpc` 的打印模式取回。
+**已核实（2026-12-02，任务 2.1，在 `plausible-ecs` 上只读实测）**：
+
+- compose 目录 `/opt/plausible/deploy`，服务名 `plausible`（另有 `plausible_db`、`plausible_events_db`），镜像 `ghcr.io/plausible/community-edition:v3.2.1`，
+  容器内 `/app/bin/plausible rpc '<表达式>'` 可用。
+- 可用的调用形式：`ssh plausible-ecs 'cd /opt/plausible/deploy && docker compose exec -T plausible /app/bin/plausible rpc "<表达式>"' </dev/null`，
+  表达式内的双引号写成 `\"`，参数用 `Jason.decode!(Base.decode64!(\"<base64>\"))` 传入。
+- `IO.puts(Jason.encode!(结果))` 的输出**能**回到本机标准输出；表达式的返回值本身不打印。表达式抛异常时退出码为 1，
+  异常与堆栈出现在输出中，实现只保留「rpc 报错」与退出码，不回显输出。
+- 模板 staging site `saas-template-staging` 已存在（时区 Asia/Taipei），`allowed_event_props` 为 5 个属性，目标包含事件字典的 8 个事件目标，
+  另有 Plausible 自动建的 4 个非本模板目标（`Form: Submission`、`File Download`、`Outbound Link: Click`、`404`）。
+  计划判断只看本模板的 8 个事件目标与 5 个属性，其他目标不动、不报差异。
+- 已实测的只读表达式：`p = Jason.decode!(Base.decode64!(\"<b64>\")); s = Plausible.Sites.get_by_domain(p[\"domain\"]); r = if s, do: %{existed: true, goals: Enum.map(Plausible.Goals.for_site(s), fn g -> g.event_name end), props: s.allowed_event_props || []}, else: %{existed: false}; IO.puts(Jason.encode!(r))`。
+  实现（`scripts/growth/steps/plausible.mjs`）把它扩展为一次处理该环境的全部 site。
 
 **参数**：
 
@@ -199,7 +210,7 @@ base64 字符集不含引号、`#{` 和 shell 元字符，因此不存在注入�
 |---|---|---|
 | `GROWTH_PLAUSIBLE_SSH` | `plausible-ecs` | SSH 别名，本机 `~/.ssh/config` 中已有 |
 | `GROWTH_PLAUSIBLE_DIR` | `/opt/plausible/deploy` | compose 目录 |
-| `GROWTH_PLAUSIBLE_OWNER_EMAIL` | 无，必填 | 实例属主账号邮箱。不是密钥，但属于个人信息，不进仓库 |
+| `GROWTH_PLAUSIBLE_OWNER_EMAIL`（钥匙串 `growth-plausible-owner-email`） | 无；只在需要新建 site 时必填 | 实例属主账号邮箱。不是密钥，但属于个人信息，不进仓库、不打印；只在写入表达式的 base64 参数中出现 |
 | `--timezone` | `Etc/UTC` | 新建 site 的时区，已有 site 不修改 |
 
 **兜底**：SSH 不可用、rpc 报错，或者以后实例升级后函数签名变了，这一步就报 `failed`，同时输出需要在后台手工完成的清单：
@@ -444,5 +455,5 @@ pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GS
 
 - Bing DNS 验证的 CNAME 格式：任务 4.1 确认 JSON API 可用，但没能确认 CNAME 格式，留到任务 6.3 首次真实执行时确认。
 - pvuv 建站响应中 site id 的字段名：由任务 3.1 的只读 lookup 确定。
-- `bin/plausible rpc` 的标准输出能否回传：由任务 2.1 确定。
+- ~~`bin/plausible rpc` 的标准输出能否回传~~：任务 2.1 已确认能回传（2026-12-02），见决策 5。
 - Google 同意屏幕用 External + In production 还是 Internal：由主人在任务 0.3 中选择。

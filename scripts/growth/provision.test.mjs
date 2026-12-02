@@ -46,7 +46,7 @@ const fakeTargets = {
     staging: environmentTarget('staging', { APP_URL: 'https://staging.example.com' }),
   },
   adminMcp: { enabled: true, maxTokenDays: 365 },
-  analytics: { enabled: true, goals: [], props: [] },
+  analytics: { enabled: true, tool: 'plausible', goals: [], props: [] },
 }
 
 async function runWith(argv, registry, extra = {}) {
@@ -282,6 +282,7 @@ describe('目标推导', () => {
     assert.match(targets.environments.staging.appUrl, /^https:\/\//)
     assert.equal(targets.adminMcp.enabled, true)
     assert.ok(targets.adminMcp.maxTokenDays >= 1)
+    assert.equal(targets.analytics.tool, 'plausible')
     assert.ok(targets.analytics.goals.includes('sign_up'))
     assert.ok(!targets.analytics.goals.includes('page_view'))
     assert.deepEqual(targets.analytics.props, [
