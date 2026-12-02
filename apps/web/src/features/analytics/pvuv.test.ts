@@ -52,6 +52,9 @@ beforeEach(() => {
     vi.fn(async () => new Response('real')),
   )
   vi.stubGlobal('location', { href: 'https://a.example/' })
+  // 传输闸会包住 WebSocket / EventSource；测试中置空，避免改动 Node 的全局实现
+  vi.stubGlobal('WebSocket', undefined)
+  vi.stubGlobal('EventSource', undefined)
   resetPvuvTransportGuardForTest()
   vi.stubGlobal('document', {
     referrer: '',
@@ -166,17 +169,36 @@ describe('startPvuv', () => {
     expect(inserted()).toEqual([])
   })
 
-  it('插入 f.js 之前安装上报改写闸：改写函数接入前，发往上报地址的请求一律丢弃', async () => {
-    const original = globalThis.fetch
-    render('/', single)
+  it('插入 f.js 之前安装上报改写闸：按本站配置改写地址字段，无法改写的请求丢弃', async () => {
+    const original = vi.mocked(globalThis.fetch)
+    render('/', multi)
     startPvuv('/')
     expect(globalThis.fetch).not.toBe(original)
+    const body = JSON.stringify({
+      s: 'site_a',
+      e: 'pageview',
+      u: 'https://a.example/pricing?utm_source=news&email=x%40example.com#r=PVUV-TOKEN',
+      // 多站映射里的其他主机（含 www.）也算本站：保留脱敏路径
+      r: 'https://www.b.example/s/sample/PVUV-TOKEN?x=1',
+      ft: { r: 'https://search.example/q?token=PVUV-TOKEN' },
+    })
+    await globalThis.fetch('https://in.pvuv.ai/in', { method: 'POST', body })
+    expect(original).toHaveBeenCalledTimes(1)
+    const [url, init] = original.mock.calls[0] ?? []
+    expect(url).toBe('https://in.pvuv.ai/in')
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      u: 'https://a.example/pricing?utm_source=news',
+      r: 'https://www.b.example/s/sample/:token',
+      ft: { r: 'https://search.example' },
+    })
+    expect(String(init?.body)).not.toMatch(/PVUV-TOKEN|example\.com|#/)
+    // 结构不符（不是事件对象）：整条丢弃
     const dropped = await globalThis.fetch('https://in.pvuv.ai/in', {
       method: 'POST',
-      body: '{"u":"https://a.example/reset-password?token=PVUV-TOKEN"}',
+      body: '{"u":"/x"}',
     })
     expect(dropped.status).toBe(204)
-    expect(original).not.toHaveBeenCalled()
+    expect(original).toHaveBeenCalledTimes(1)
     expect(await (await globalThis.fetch('/api/health')).text()).toBe('real')
   })
 

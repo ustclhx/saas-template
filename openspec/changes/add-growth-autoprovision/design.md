@@ -392,18 +392,29 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
 | 任意公开页 | 外部带进来的 `?email=`、`#…` 等 | 由改写处理 |
 
 修法（两层）：
-1. **主防线：上报请求改写**（`apps/web/src/features/analytics/pvuv-transport.ts`）。插入 f.js 之前包住全局 `fetch` 与 `navigator.sendBeacon`，
-   发往上报地址（`data-api` 的 origin）的请求把 JSON 正文交给改写函数：本站地址只留 origin + pathname、查询串只留 `utm_*`、去掉 hash、
-   路径里的令牌折叠，外站地址只留 origin。失败关闭：正文不是字符串、解析不了、结构不符、出现没处理过的地址字段或改写函数抛错时，丢弃整个请求。
-   发往上报地址的 `XMLHttpRequest` 直接拒绝。改写函数由 xuanxue-saas 先实现为纯函数并带测试（那边是线上问题），模板原样采纳；
-   **接入前用最严格的占位：发往上报地址的请求一律丢弃**（配置了 pvuv 的部署此时不会有任何 pvuv 数据）。不做自建上报代理（会丢失访客 IP）。
+1. **主防线：上报请求改写**。改写规则是纯函数 `apps/web/src/features/analytics/pvuv-rewrite.ts`，传输闸是 `pvuv-transport.ts`，
+   两个文件与 xuanxue-saas PR #322 的 `apps/web/src/features/site/` 同名文件逐字相同（模板原样采纳，两边共用一份实现）。
+   - **传输闸**：插入 f.js 之前安装。fetch / sendBeacon 发往上报主机的请求只放行 `<data-api>/in`，路径不同或带查询串、hash 时丢弃；
+     正文交给改写函数，正文不是字符串、改写函数抛错或返回 null 时整个请求丢弃（fetch 返回本地 204，sendBeacon 返回 false）。
+     `XMLHttpRequest`、`WebSocket`、`EventSource` 指向上报主机时直接抛错；img / iframe / script / link / form / source 等元素的地址属性
+     （含 `setAttribute`）指向上报主机时不写入，挡住图片信标之类的方式（本站 CSP 是 Report-Only，不能依赖它拦截）。
+   - **改写规则**（`rewritePvuvReport(body, options)`）：只改写显式列出的地址字段（默认 `u`、`r`、`ft.r`、`p.referrer`、`p.href`、`p.url`、
+     `p.landing_path`；最后一个是模板 `analyticsProps` 给自定义事件加的首触落地路径）。本站地址只留 origin + 脱敏路径 + 允许的查询参数，丢 hash；
+     外站地址只留 origin；无法安全改写的字段删除。路径脱敏：应用区只留前缀；令牌路径模式按段匹配并折叠令牌段（可带语言前缀）；
+     UUID 与 ≥ 20 字符的字母数字混合段折叠为 `:token`。列表之外任何位置出现像地址的值（带协议、`//`、以 `/` 开头、含 `://` 或 `/…?…=`），
+     或正文不是事件对象 / 事件数组（最多 100 条）时返回 null，整个请求丢弃。
+   - **模板的配置点**（`pvuv.ts` 的 `pvuvRewrite` 绑定）：`origin` 为当前 `location.origin`；`hosts` 为 `PVUV_SITES` 映射的全部主机及其 `www.` 形式；
+     `tokenPaths` 为 `['/s/:type/:token']`；`keptQueryParams` 为五个 `utm_*`；`locales` 为模板配置的语言；`urlFields` 为上面的默认列表；
+     `appAreaPrefixes` 为 `APP_AREA_PREFIXES`。衍生项目增加带令牌的路径形态时改 `tokenPaths`，增加含地址的事件属性时改 `urlFields`。
+   - 不做自建上报代理（会丢失访客 IP，地区统计失真）。
 2. **第二层：敏感页**（`pvuv-url.ts`）。上表中标为「敏感页」的路由（含语言前缀）不输出 `#saas-pvuv`、不插入 f.js、不转发自定义事件，
    并加入 `data-exclude`（f.js 已在运行时客户端跳进来不发页面浏览）。不做「进出敏感页走整页跳转」，也不做 `replaceState` 去掉令牌（见上：对 f.js 无效）。
 
-验证：`pvuv-url.test.ts` 按 f.js 的 `data-exclude` 实现（原样照搬）核对排除范围；`pvuv-transport.test.ts` 覆盖丢弃、改写、失败关闭、XHR 拒绝；
+验证：`pvuv-url.test.ts` 按 f.js 的 `data-exclude` 实现（原样照搬）核对排除范围（语言前缀为小写，`zh-Hant` → `/zh-hant`）；`pvuv-rewrite.test.ts` 与 `pvuv-transport.test.ts`（随 xuanxue 采纳，另保留模板用例）覆盖改写规则、丢弃、失败关闭与各类传输拦截；
 e2e `apps/web/e2e/pvuv.spec.ts`（`playwright.pvuv.config.ts`，开发服务器启用 `PVUV_SITE`，测试时只读下载真实 f.js，拦截上报地址、不向真实服务上报）
-依次直接打开各敏感页、客户端跳到普通公开页，以及 f.js 已加载时客户端跳进、跳出敏感页，断言上报正文中没有令牌、邀请 id 与个人数据。
-反向对照：把占位改成原样放行时，该用例失败（上报正文含令牌）。
+依次直接打开各敏感页、客户端跳到普通公开页，打开带外部个人数据与 hash 的普通公开页，以及 f.js 已加载时客户端跳进、跳出敏感页；
+断言确有上报到达，正文中没有令牌、邀请 id、邮箱，每个地址字段只剩 origin + 路径（查询串只有 `utm_*`、没有 hash），带 utm 的页面上报为 `/pricing?utm_source=e2e`。
+反向对照：把 `pvuv.ts` 传给传输闸的改写函数换成原样放行时，该用例失败（上报正文含令牌）。
 该 e2e 只在本地运行（`pnpm --filter @saas/web exec playwright test -c playwright.pvuv.config.ts`，需要访问 www.pvuv.ai）：默认配置的 `testIgnore` 忽略 `pvuv.spec.ts`，
 nightly 的 `test:e2e`、CI 的 smoke 与部署流水线的 `--project staging` / `--project production` 都不会选中它（`playwright test --list` 核对，2026-12-02）。
 

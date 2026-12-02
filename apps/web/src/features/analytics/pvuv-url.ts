@@ -1,11 +1,11 @@
 import { APP_AREA_PREFIXES, isAppAreaPath } from '../i18n/app-area.ts'
 
 /**
- * pvuv 的敏感页（add-growth-autoprovision 决策 7「敏感地址」，与 xuanxue-saas 的修法一致）。
+ * pvuv 的敏感页（与模板 saas-template 的 pvuv-url.ts 导出一致，可互相替换）。
  *
  * f.js 每个事件都带当前完整地址（含查询串与 hash），客户端跳转时把上一个完整地址作为 referrer。
- * 主防线是上报请求改写（pvuv-transport.ts）；这里是第二层：敏感页不输出 #saas-pvuv、不插入 f.js，
- * 并加入 data-exclude，f.js 已在运行时客户端跳进来也不发页面浏览。本模块不依赖运行时，衍生项目可以照搬。
+ * 主防线是上报请求改写（pvuv-transport.ts + pvuv-rewrite.ts）；这里是第二层：敏感页不插入 f.js、不转发自定义事件，
+ * 并加入 data-exclude，f.js 已在运行时客户端跳进来也不发页面浏览。本模块只依赖 APP_AREA_PREFIXES。
  */
 
 /**
@@ -40,7 +40,7 @@ function withoutLocale(pathname: string, locales: readonly string[]): string {
     : pathname
 }
 
-/** 这个路径是否可以输出 pvuv 配置、插入 f.js：应用区与敏感页（含语言前缀形式）都不行。 */
+/** 这个路径是否可以插入 f.js、转发自定义事件：应用区与敏感页（含语言前缀形式）都不行。 */
 export function pvuvPathAllowed(pathname: string, locales: readonly string[] = []): boolean {
   if (isAppAreaPath(pathname)) return false
   const bare = withoutLocale(pathname, locales)
@@ -49,13 +49,14 @@ export function pvuvPathAllowed(pathname: string, locales: readonly string[] = [
 
 /**
  * f.js 的 data-exclude：被排除的页面不发页面浏览、离开、点击与表单事件（自定义事件与 referrer 不受影响，
- * 所以它只是第二层）。f.js 把每项转成首尾锚定、只匹配 pathname 的正则，`*` 变成 `.*`、可跨多段路径。
- * 每个前缀两项 `/app,/app/*`，避免误伤 `/apple`；敏感页另加每种语言前缀的形式。
+ * 所以它只是第二层）。f.js 把每项转成首尾锚定、区分大小写、只匹配 pathname 的正则，`*` 变成 `.*`、可跨多段路径。
+ * 每个前缀两项 `/app,/app/*`，避免误伤 `/apple`；敏感页另加每种语言前缀的形式（地址中的语言段是小写，
+ * `zh-Hant` → `/zh-hant`）。
  */
 export function pvuvExclude(locales: readonly string[] = []): string {
   const sensitive = PVUV_SENSITIVE_PATHS.flatMap((path) => [
     path,
-    ...locales.map((locale) => `/${locale}${path}`),
+    ...locales.map((locale) => `/${locale.toLowerCase()}${path}`),
   ])
   return [...APP_AREA_PREFIXES, ...sensitive].flatMap((prefix) => [prefix, `${prefix}/*`]).join(',')
 }

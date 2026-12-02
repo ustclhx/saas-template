@@ -6,28 +6,75 @@ import { expect, type Page, test } from '@playwright/test'
  *
  * - f.js：测试时从 www.pvuv.ai 只读下载真实脚本，经路由提供给页面（真实的 pageview / referrer / page_leave 行为）。
  * - 上报：拦截 https://in.pvuv.ai/** 并记录正文，返回 204，不向真实服务上报。
- * - 改写函数接入前（pvuv-transport.ts 的占位），上报请求在浏览器里就被丢弃，记录应为空；接入后这里会收到改写后的正文，
- *   断言保持不变。
+ * - 上报正文由传输闸（pvuv-transport.ts）按 pvuv-rewrite.ts 改写后才发出：地址字段只剩 origin + 路径（加 utm_*），
+ *   没有令牌、邀请 id、邮箱与 hash。
+ * - 反向对照：把 pvuv.ts 中传给 installPvuvTransportGuard 的改写函数换成原样放行，本用例应失败（上报正文含令牌）。
  */
 
 const TOKEN = 'PVUV-E2E-TOKEN-0001'
 const INVITE = '00000000-0000-7000-8000-00000000e2e0'
 const PERSONAL = 'pvuv-e2e-person@example.com'
 const SECRETS = [TOKEN, INVITE, PERSONAL, encodeURIComponent(PERSONAL)]
+/** f.js 事件里的地址字段（与 pvuv-rewrite.ts 的 PVUV_URL_FIELDS 对应） */
+const URL_FIELDS = ['u', 'r', 'ft.r', 'p.referrer', 'p.href', 'p.url', 'p.landing_path']
 
+function field(event: Record<string, unknown>, path: string): unknown {
+  return path
+    .split('.')
+    .reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], event)
+}
+
+/** 一个地址字段只能是 origin + 路径（站内路径形式也可），查询串只允许 utm_*，没有 hash */
+function assertCleanAddress(value: string, where: string) {
+  const url = new URL(value, 'http://relative.invalid')
+  expect(url.hash, `${where} 带 hash`).toBe('')
+  for (const name of url.searchParams.keys())
+    expect(name, `${where} 带查询参数 ${name}`).toMatch(
+      /^utm_(source|medium|campaign|term|content)$/,
+    )
+}
+
+/**
+ * 拦截装在浏览器上下文上（不是页面上）：页面关闭或跳走时 f.js 用 sendBeacon 发出的 page_leave
+ * 也会被截获，不会漏到真实服务。外站地址（外链点击的目标）同样在本地应答。
+ */
 async function interceptPvuv(page: Page) {
   const reports: string[] = []
   let scriptRequests = 0
-  await page.route('https://www.pvuv.ai/f.js', async (route) => {
+  const context = page.context()
+  await context.route('https://www.pvuv.ai/f.js', async (route) => {
     scriptRequests += 1
     await route.fulfill({ response: await route.fetch() })
   })
-  await page.route('https://in.pvuv.ai/**', async (route) => {
+  await context.route('https://in.pvuv.ai/**', async (route) => {
     reports.push(route.request().postData() ?? '')
     await route.fulfill({ status: 204 })
   })
-  // sendBeacon 在 Chromium 中同样经网络层发出，被上面的路由截获
+  await context.route('https://external.example/**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><title>x</title>',
+    }),
+  )
   return { reports, scripts: () => scriptRequests }
+}
+
+/** 逐条解析上报正文，检查令牌与个人数据，以及每个地址字段只剩 origin + 路径（查询串只有 utm_*、没有 hash） */
+function parseReports(reports: readonly string[]) {
+  expect(reports.length).toBeGreaterThan(0)
+  const events: Record<string, unknown>[] = []
+  for (const body of reports) {
+    for (const secret of SECRETS) expect(body, `上报正文含 ${secret}`).not.toContain(secret)
+    const parsed = JSON.parse(body) as Record<string, unknown> | Record<string, unknown>[]
+    events.push(...(Array.isArray(parsed) ? parsed : [parsed]))
+  }
+  for (const event of events)
+    for (const path of URL_FIELDS) {
+      const value = field(event, path)
+      if (typeof value === 'string') assertCleanAddress(value, `${String(event.e)}.${path}`)
+    }
+  return events
 }
 
 /** 走真实路由的客户端跳转（TanStack Router 在浏览器中挂在 self.__TSR_ROUTER__）。 */
@@ -69,19 +116,23 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
     `/accept-invitation?id=${INVITE}`,
     `/login?redirect=${encodeURIComponent(`/accept-invitation?id=${INVITE}`)}`,
     `/s/sample/${TOKEN}`,
-    `/pricing?email=${encodeURIComponent(PERSONAL)}#r=${TOKEN}`,
   ]) {
     await page.goto(path)
-    if (!path.startsWith('/pricing')) {
-      await expect(pvuvConfig(page)).toHaveCount(0)
-      await expect(pvuvScript(page)).toHaveCount(0)
-    }
+    await expect(pvuvConfig(page)).toHaveCount(0)
+    await expect(pvuvScript(page)).toHaveCount(0)
     await navigateClient(page, '/')
     await expect(pvuvScript(page)).toHaveCount(1)
     await flush(page)
   }
 
-  // 3. f.js 已在运行时客户端跳进敏感页，再跳出（被排除页的地址会成为下一页的 referrer）
+  // 3. 普通公开页带着外部传入的个人数据与 hash：页面照常统计，上报地址只剩路径与 utm_source
+  await page.goto(`/pricing?utm_source=e2e&email=${encodeURIComponent(PERSONAL)}#r=${TOKEN}`)
+  await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
+  await flush(page)
+  await navigateClient(page, '/')
+  await flush(page)
+
+  // 4. f.js 已在运行时客户端跳进敏感页，再跳出（被排除页的地址会成为下一页的 referrer）
   await page.goto('/')
   await expect(pvuvScript(page)).toHaveCount(1)
   await flush(page)
@@ -89,12 +140,70 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   await navigateClient(page, '/pricing')
   await flush(page)
 
-  // 4. 离开页面触发 page_leave（sendBeacon）
+  // 5. 离开页面触发 page_leave（sendBeacon）
   await page.goto('about:blank')
 
-  for (const body of reports)
-    for (const secret of SECRETS) expect(body, `上报正文含 ${secret}`).not.toContain(secret)
-  // 改写函数接入前一律丢弃：不应有任何请求到达上报地址。
-  // 反向对照（2026-12-02 本地）：把占位改成原样放行后，本用例在上面的断言处失败（上报正文含令牌）。
-  expect(reports).toEqual([])
+  // 确实有上报到达（证明本用例覆盖了改写后的真实请求），且每条正文都不含令牌与个人数据
+  const events = parseReports(reports)
+  // 正向：带 utm 的公开页只剩 origin + 路径 + utm_source
+  const pages = events.filter((event) => event.e === 'pageview').map((event) => event.u)
+  expect(pages.some((u) => typeof u === 'string' && u.endsWith('/pricing?utm_source=e2e'))).toBe(
+    true,
+  )
+})
+
+test('自定义事件、外链点击与 not_found：属性与来源里的地址同样改写，不含令牌与个人数据', async ({
+  page,
+}) => {
+  test.setTimeout(180_000)
+  const { reports } = await interceptPvuv(page)
+  await page.context().clearCookies()
+
+  // 首触落地在分享页：之后自定义事件的 landing_path 属性来自这个带令牌的路径
+  await page.goto(`/s/sample/${TOKEN}`)
+  await expect(pvuvScript(page)).toHaveCount(0)
+  await navigateClient(page, '/pricing')
+  await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
+  // 自定义事件：定价页的 paywall_view 由模板 trackEvent 转发；再直接调用 f.js 的接口发一条带地址属性的事件
+  await page.evaluate((token) => {
+    const pvuv = (window as unknown as { pvuv: (...args: unknown[]) => void }).pvuv
+    pvuv('event', 'e2e_custom', {
+      href: `${location.origin}/reset-password?token=${token}`,
+      landing_path: `/s/sample/${token}`,
+      plan: 'pro',
+    })
+  }, TOKEN)
+  await flush(page)
+
+  // 外链点击：f.js 记录外链完整地址（p.href），改写后只剩外站 origin
+  await page.evaluate((token) => {
+    const link = document.createElement('a')
+    link.id = 'e2e-outbound'
+    link.href = `https://external.example/callback?token=${token}#frag`
+    link.target = '_blank'
+    link.textContent = 'external'
+    document.body.appendChild(link)
+  }, TOKEN)
+  const popup = page.waitForEvent('popup')
+  await page.click('#e2e-outbound')
+  await (await popup).close()
+  await flush(page)
+
+  // not_found：来源（p.referrer）是上一个完整地址，带外部传入的邮箱；当前地址带令牌
+  await navigateClient(page, `/?email=${encodeURIComponent(PERSONAL)}`)
+  await navigateClient(page, `/no-such-page-e2e?token=${TOKEN}`)
+  await page.evaluate(() => (window as unknown as { pvuv: (name: string) => void }).pvuv('404'))
+  await flush(page)
+  await page.goto('about:blank')
+
+  const events = parseReports(reports)
+  const names = new Set(events.map((event) => event.e))
+  for (const name of ['paywall_view', 'e2e_custom', 'outbound_click', 'not_found'])
+    expect(names, `缺少 ${name} 事件`).toContain(name)
+  const custom = events.find((event) => event.e === 'e2e_custom')
+  expect(custom?.p).toMatchObject({ plan: 'pro', landing_path: '/s/sample/:token' })
+  const outbound = events.find((event) => event.e === 'outbound_click')
+  expect(field(outbound ?? {}, 'p.href')).toBe('https://external.example')
+  const notFound = events.find((event) => event.e === 'not_found')
+  expect(String(notFound?.u)).toMatch(/\/no-such-page-e2e$/)
 })

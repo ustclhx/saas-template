@@ -172,6 +172,6 @@ pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare �
 | `PVUV_SITE` / `analytics.pvuvSite` | 单站的 site ID。多站时作为未登记域名的兜底，留空则未登记的域名不统计。 |
 | `PVUV_SITES` / `analytics.pvuvSites` | 多站映射，格式为 `host=siteId,host=siteId`。域名比较规则沿用 Plausible，转小写并去掉端口、末尾的点和开头的 `www.`。 |
 
-浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、`/s/…`，含语言前缀）不加载脚本或上报。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求，只保留 origin、路径和 `utm_*` 参数，无法安全改写的请求整条丢弃。改写函数接入之前，发往上报地址的请求一律丢弃，配置了 pvuv 也不会有数据。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。符合条件的公开页加载一次 `f.js`，并通过 `trackEvent` 转发客户端自定义事件，过滤 pvuv 保留的事件名，加载前最多排队 100 条。上报不发送用户标识。
+浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、`/s/…`，含语言前缀）不加载脚本或上报。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求：本站地址只保留 origin、路径（分享页令牌、UUID 与长串标识折叠为 `:token`，应用区只留前缀）和 `utm_*` 参数，去掉 hash，外站地址只留 origin，无法安全改写的请求整条丢弃。改写规则在 `apps/web/src/features/analytics/pvuv-rewrite.ts`，带令牌的路径形态与含地址的事件属性在 `pvuv.ts` 的 `pvuvRewrite` 中配置。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。符合条件的公开页加载一次 `f.js`，并通过 `trackEvent` 转发客户端自定义事件，过滤 pvuv 保留的事件名，加载前最多排队 100 条。上报不发送用户标识。
 
 配置 pvuv 后，CSP 才在 `script-src` 放行 `https://www.pvuv.ai`，在 `connect-src` 放行 `https://in.pvuv.ai`。配置为空时页面和 CSP 沿用原输出。只建议配置 `PVUV_SITES` 映射：`PVUV_SITE` 兜底会让所有未登记的访问域名（预览地址、别名）都计入该 site。建站或查询 site ID 可用 `pnpm growth:provision --only pvuv`。 [接入步骤](runbooks/growth-provision.md#pvuv) · [pvuv 浏览器接入](https://api.pvuv.ai/docs/tracking.md)（2026-12-02 核对）

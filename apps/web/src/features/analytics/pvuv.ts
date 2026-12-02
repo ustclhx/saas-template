@@ -1,5 +1,12 @@
 import { PVUV_API_ORIGIN, PVUV_SCRIPT_URL, resolvePlausibleSite } from '@saas/config'
 import { templateConfig } from '../../server/template-config.ts'
+import { APP_AREA_PREFIXES } from '../i18n/app-area.ts'
+import {
+  PVUV_KEPT_QUERY_PARAMS,
+  PVUV_TOKEN_PATHS,
+  PVUV_URL_FIELDS,
+  rewritePvuvReport,
+} from './pvuv-rewrite.ts'
 import { installPvuvTransportGuard } from './pvuv-transport.ts'
 import { pvuvExclude, pvuvPathAllowed } from './pvuv-url.ts'
 
@@ -79,6 +86,24 @@ function currentSite(config: PvuvHeadConfig): string {
 }
 
 /**
+ * 上报正文改写（pvuv-rewrite.ts，与 xuanxue-saas 共用的纯函数）绑定本站配置：
+ * 当前 origin 与 PVUV_SITES 映射的全部主机（含 www. 形式）算本站，本站地址只留脱敏路径与 utm_*；
+ * 分享页 /s/:type/:token 折叠令牌；语言前缀按模板配置；应用区只留前缀。
+ */
+export function pvuvRewrite(body: string, config: PvuvHeadConfig): string | null {
+  const hosts = Object.keys(config.sites).flatMap((host) => [host, `www.${host}`])
+  return rewritePvuvReport(body, {
+    origin: window.location.origin,
+    hosts,
+    tokenPaths: PVUV_TOKEN_PATHS,
+    keptQueryParams: PVUV_KEPT_QUERY_PARAMS,
+    locales: locales(),
+    urlFields: PVUV_URL_FIELDS,
+    appAreaPrefixes: APP_AREA_PREFIXES,
+  })
+}
+
+/**
  * 插入一次 f.js（调用方已完成 DNT / GPC 与 features.analytics 检查）。只在公开、非敏感页面、解析到 site 时插入；
  * 插入前安装上报改写闸。按 id 去重，水合与导航不会重复加载。f.js 经 currentScript 读取 data-* 属性。
  */
@@ -87,7 +112,7 @@ export function loadPvuv(pathname: string) {
   const config = headConfig()
   const site = config ? currentSite(config) : ''
   if (!config || !site) return
-  installPvuvTransportGuard(config.api)
+  installPvuvTransportGuard(config.api, (body) => pvuvRewrite(body, config))
   const script = document.createElement('script')
   script.id = PVUV_SCRIPT_ID
   script.defer = true

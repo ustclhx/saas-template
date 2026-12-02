@@ -1,60 +1,225 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  installPvuvTransportGuard,
-  type PvuvTransportTarget,
-  resetPvuvTransportGuardForTest,
-  rewritePvuvReport,
-} from './pvuv-transport.ts'
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { rewritePvuvReport } from './pvuv-rewrite.ts'
+import { installPvuvTransportGuard, resetPvuvTransportGuardForTest } from './pvuv-transport.ts'
 
 const API = 'https://in.pvuv.ai'
-const BODY = JSON.stringify({
-  e: 'pageview',
-  u: 'https://a.example/reset-password?token=PVUV-TOKEN',
-  r: 'https://a.example/s/sample/PVUV-TOKEN',
-})
+const FAKE = 'FAKE-TOKEN-0001'
+const origin = 'https://arcanumber.com'
 
-function fakeTarget() {
-  const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('ok'))
-  const sendBeacon = vi.fn((_url: string | URL, _data?: BodyInit | null) => true)
-  const open = vi.fn()
-  const target = {
-    fetch,
-    navigator: { sendBeacon },
-    XMLHttpRequest: { prototype: { open } },
-    location: { href: 'https://a.example/pricing' },
-  }
-  return { target: target as unknown as PvuvTransportTarget, fetch, sendBeacon, open }
+/** 新建一个独立窗口（传输闸按窗口只安装一次），并记录真正发出的 fetch / beacon */
+async function guardedWindow() {
+  const { Window } = await import('happy-dom')
+  const win = new Window({ url: `${origin}/` }) as unknown as Window & typeof globalThis
+  const fetched: { url: string; body: unknown }[] = []
+  const beacons: { url: string; body: unknown }[] = []
+  win.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const isRequest = typeof input === 'object' && 'url' in input
+    fetched.push({
+      url: isRequest ? input.url : String(input),
+      body: init?.body ?? (isRequest ? await input.text() : undefined),
+    })
+    return new win.Response(null, { status: 200 })
+  }) as typeof win.fetch
+  Object.defineProperty(win.navigator, 'sendBeacon', {
+    configurable: true,
+    writable: true,
+    value: (url: string, data?: unknown) => {
+      beacons.push({ url, body: data })
+      return true
+    },
+  })
+  resetPvuvTransportGuardForTest()
+  installPvuvTransportGuard(
+    API,
+    (body) => rewritePvuvReport(body, { origin }),
+    win as unknown as Parameters<typeof installPvuvTransportGuard>[2],
+  )
+  return { win, fetched, beacons }
 }
 
-afterEach(() => resetPvuvTransportGuardForTest())
+const pageview = (u: string, r?: string) =>
+  JSON.stringify({ s: 'site', e: 'pageview', u, r, vid: 'v', sid: 's', ts: 1 })
 
-describe('pvuv 上报改写闸', () => {
-  it('改写函数接入前的占位：发往上报地址的 fetch 与 sendBeacon 一律丢弃', async () => {
-    expect(rewritePvuvReport(BODY)).toBeNull()
-    const { target, fetch, sendBeacon } = fakeTarget()
-    installPvuvTransportGuard(API, undefined, target)
-    const response = await target.fetch(`${API}/in`, { method: 'POST', body: BODY })
-    expect(response.status).toBe(204)
-    expect(target.navigator.sendBeacon(`${API}/in`, BODY)).toBe(false)
-    expect(
-      await target.fetch(new Request(`${API}/v`, { method: 'POST', body: BODY })),
-    ).toHaveProperty('status', 204)
-    expect(fetch).not.toHaveBeenCalled()
-    expect(sendBeacon).not.toHaveBeenCalled()
+describe('installPvuvTransportGuard', () => {
+  let ctx: Awaited<ReturnType<typeof guardedWindow>>
+  beforeEach(async () => {
+    ctx = await guardedWindow()
+  })
+  afterEach(() => {
+    ctx.win.close?.()
   })
 
-  it('改写后的正文才会发出；其他地址原样放行', async () => {
+  it('只安装一次：再次调用不会叠加包装', async () => {
+    const wrapped = ctx.win.fetch
+    installPvuvTransportGuard(API, () => null, ctx.win as never)
+    expect(ctx.win.fetch).toBe(wrapped)
+  })
+
+  it('默认改写函数按当前 origin 处理', async () => {
+    resetPvuvTransportGuardForTest()
+    const { Window } = await import('happy-dom')
+    const win = new Window({ url: `${origin}/pricing` }) as unknown as Window & typeof globalThis
+    const sent: unknown[] = []
+    win.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(init?.body)
+      return new win.Response(null)
+    }) as typeof win.fetch
+    installPvuvTransportGuard(API, undefined, win as never)
+    await win.fetch(`${API}/in`, { method: 'POST', body: pageview(`${origin}/?token=${FAKE}`) })
+    expect(JSON.parse(String(sent[0])).u).toBe(`${origin}/`)
+  })
+
+  it('fetch 到 /in 的正文被改写后才发出', async () => {
+    await ctx.win.fetch(`${API}/in`, {
+      method: 'POST',
+      body: pageview(`${origin}/`, `${origin}/reset-password?token=${FAKE}`),
+    })
+    expect(ctx.fetched).toHaveLength(1)
+    expect(ctx.fetched[0]?.url).toBe(`${API}/in`)
+    expect(String(ctx.fetched[0]?.body)).not.toContain(FAKE)
+    expect(JSON.parse(String(ctx.fetched[0]?.body)).r).toBe(`${origin}/reset-password`)
+  })
+
+  it('改写失败、非字符串正文、/in 以外的路径与带查询串的上报地址都丢弃，不发网络请求', async () => {
+    const responses = await Promise.all([
+      ctx.win.fetch(`${API}/in`, { method: 'POST', body: 'not json' }),
+      ctx.win.fetch(`${API}/in`, { method: 'POST', body: new ctx.win.Blob([pageview(origin)]) }),
+      ctx.win.fetch(`${API}/v`, { method: 'POST', body: pageview(origin) }),
+      ctx.win.fetch(`${API}/in?u=${FAKE}`, { method: 'POST', body: pageview(origin) }),
+      ctx.win.fetch(new ctx.win.URL(`${API}/collect`), { method: 'POST', body: pageview(origin) }),
+    ])
+    expect(responses.map((response) => response.status)).toEqual([204, 204, 204, 204, 204])
+    expect(ctx.fetched).toEqual([])
+  })
+
+  it('Request 对象的正文同样改写后才发出', async () => {
+    // f.js 与传输闸在同一 realm：用全局 Request 构造
+    await ctx.win.fetch(
+      new Request(`${API}/in`, {
+        method: 'POST',
+        body: pageview(`${origin}/s/sample/${FAKE}`),
+      }),
+    )
+    expect(ctx.fetched).toHaveLength(1)
+    expect(ctx.fetched[0]?.url).toBe(`${API}/in`)
+    expect(String(ctx.fetched[0]?.body)).not.toContain(FAKE)
+    expect(String(ctx.fetched[0]?.body)).toContain('/s/sample/:token')
+  })
+
+  it('其他地址的 fetch 原样放行', async () => {
+    await ctx.win.fetch(`${origin}/api/health?x=1`)
+    expect(ctx.fetched).toEqual([{ url: `${origin}/api/health?x=1`, body: undefined }])
+  })
+
+  it('sendBeacon 改写正文；非字符串或改写失败时不发送', () => {
+    expect(ctx.win.navigator.sendBeacon(`${API}/in`, pageview(`${origin}/s/sample/${FAKE}`))).toBe(
+      true,
+    )
+    expect(ctx.win.navigator.sendBeacon(`${API}/in`, 'garbage')).toBe(false)
+    expect(ctx.win.navigator.sendBeacon(`${API}/in`, new ctx.win.Blob([pageview(origin)]))).toBe(
+      false,
+    )
+    expect(ctx.beacons).toHaveLength(1)
+    expect(String(ctx.beacons[0]?.body)).not.toContain(FAKE)
+    expect(ctx.win.navigator.sendBeacon(`${origin}/api/x`, 'raw')).toBe(true)
+    expect(ctx.beacons).toHaveLength(2)
+  })
+
+  it('XMLHttpRequest、WebSocket 与 EventSource 指向上报主机时直接拒绝', () => {
+    const xhr = new ctx.win.XMLHttpRequest()
+    expect(() => xhr.open('POST', `${API}/in`)).toThrow(
+      /pvuv: request to the report host is blocked/,
+    )
+    expect(() => new ctx.win.WebSocket('wss://in.pvuv.ai/ws')).toThrow(
+      /pvuv: request to the report host is blocked/,
+    )
+    if (ctx.win.EventSource)
+      expect(() => new ctx.win.EventSource(`${API}/sse`)).toThrow(
+        /pvuv: request to the report host is blocked/,
+      )
+    // 其他地址照常
+    expect(() => new ctx.win.XMLHttpRequest().open('GET', `${origin}/api/health`)).not.toThrow()
+  })
+
+  it('图片信标、iframe、表单与 setAttribute 指向上报主机时不写入', () => {
+    const doc = ctx.win.document
+    const img = new ctx.win.Image()
+    img.src = `${API}/p.gif?u=${FAKE}`
+    expect(img.getAttribute('src')).toBeNull()
+    const frame = doc.createElement('iframe')
+    frame.src = `${API}/f?u=${FAKE}`
+    expect(frame.getAttribute('src')).toBeNull()
+    const form = doc.createElement('form')
+    form.action = `${API}/in`
+    expect(form.getAttribute('action')).toBeNull()
+    const other = doc.createElement('img')
+    other.setAttribute('src', `${API}/p.gif?u=${FAKE}`)
+    other.setAttribute('srcset', `${origin}/a.png 1x, ${API}/p.gif?u=${FAKE} 2x`)
+    expect(other.getAttribute('src')).toBeNull()
+    expect(other.getAttribute('srcset')).toBeNull()
+    const link = doc.createElement('link')
+    link.setAttribute('href', `${API}/prefetch`)
+    expect(link.getAttribute('href')).toBeNull()
+    // 本站与其他第三方的正常资源不受影响
+    const ok = doc.createElement('img')
+    ok.src = `${origin}/images/a.png`
+    ok.setAttribute('data-src', `${API}/x`)
+    expect(ok.getAttribute('src')).toBe(`${origin}/images/a.png`)
+    const script = doc.createElement('script')
+    script.src = 'https://www.pvuv.ai/f.js'
+    expect(script.getAttribute('src')).toBe('https://www.pvuv.ai/f.js')
+  })
+})
+
+// 模板原有用例（PR #558 第 1 轮），按统一实现调整：只放行 <api>/in，转发到规范的上报地址
+describe('installPvuvTransportGuard（模板用例：注入的目标对象）', () => {
+  const BODY = JSON.stringify({
+    s: 'site',
+    e: 'pageview',
+    u: 'https://a.example/reset-password?token=PVUV-TOKEN',
+    r: 'https://a.example/s/sample/PVUV-TOKEN',
+  })
+
+  function fakeTarget() {
+    const fetch = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('ok'),
+    )
+    const sendBeacon = vi.fn((_url: string | URL, _data?: BodyInit | null) => true)
+    const open = vi.fn()
+    const target = {
+      fetch,
+      navigator: { sendBeacon },
+      XMLHttpRequest: { prototype: { open } },
+      location: { href: 'https://a.example/pricing' },
+    }
+    return {
+      target: target as unknown as Parameters<typeof installPvuvTransportGuard>[2] & typeof target,
+      fetch,
+      sendBeacon,
+      open,
+    }
+  }
+  const rewrite = (body: string) => rewritePvuvReport(body, { origin: 'https://a.example' })
+
+  afterEach(() => resetPvuvTransportGuardForTest())
+
+  it('改写后的正文才会发出，令牌与路径令牌都不在其中；其他地址原样放行', async () => {
+    resetPvuvTransportGuardForTest()
     const { target, fetch, sendBeacon } = fakeTarget()
-    const rewrite = vi.fn((body: string) => body.replaceAll('?token=PVUV-TOKEN', ''))
     installPvuvTransportGuard(API, rewrite, target)
     await target.fetch(`${API}/in`, { method: 'POST', body: BODY })
-    expect(fetch.mock.calls[0]?.[1]?.body).not.toContain('PVUV-TOKEN?')
-    expect(fetch.mock.calls[0]?.[1]?.body).not.toContain('?token=')
+    const sent = String(fetch.mock.calls[0]?.[1]?.body)
+    expect(JSON.parse(sent)).toMatchObject({
+      u: 'https://a.example/reset-password',
+      r: 'https://a.example/s/sample/:token',
+    })
+    expect(sent).not.toContain('PVUV-TOKEN')
     await target.fetch(new Request(`${API}/in`, { method: 'POST', body: BODY }))
-    const request = fetch.mock.calls[1]?.[0] as Request
-    expect(await request.text()).not.toContain('?token=')
+    expect(fetch.mock.calls[1]?.[0]).toBe(`${API}/in`)
+    expect(String(fetch.mock.calls[1]?.[1]?.body)).not.toContain('PVUV-TOKEN')
     target.navigator.sendBeacon(`${API}/in`, BODY)
-    expect(sendBeacon.mock.calls[0]?.[1]).not.toContain('?token=')
+    expect(String(sendBeacon.mock.calls[0]?.[1])).not.toContain('PVUV-TOKEN')
 
     await target.fetch('/api/health')
     await target.fetch('https://other.example/in', { body: BODY })
@@ -65,7 +230,8 @@ describe('pvuv 上报改写闸', () => {
     expect(fetch.mock.calls[3]?.[1]?.body).toBe(BODY)
   })
 
-  it('失败关闭：正文不是字符串、改写函数抛错或返回 null 时丢弃整个请求', async () => {
+  it('失败关闭：正文不是字符串、改写函数抛错或返回 null、/in 以外的路径时丢弃整个请求', async () => {
+    resetPvuvTransportGuardForTest()
     const { target, fetch, sendBeacon } = fakeTarget()
     let mode: 'throw' | 'null' = 'throw'
     installPvuvTransportGuard(
@@ -83,24 +249,18 @@ describe('pvuv 上报改写闸', () => {
       (await target.fetch(`${API}/in`, { body: new URLSearchParams({ u: 'x' }) })).status,
     ).toBe(204)
     expect(target.navigator.sendBeacon(`${API}/in`, BODY)).toBe(false)
+    expect((await target.fetch(`${API}/v`, { body: BODY })).status).toBe(204)
     expect(fetch).not.toHaveBeenCalled()
     expect(sendBeacon).not.toHaveBeenCalled()
   })
 
   it('拒绝发往上报地址的 XMLHttpRequest，其他地址照常', () => {
+    resetPvuvTransportGuardForTest()
     const { target, open } = fakeTarget()
     installPvuvTransportGuard(API, (body) => body, target)
-    const xhr = target.XMLHttpRequest?.prototype as XMLHttpRequest
+    const xhr = target.XMLHttpRequest.prototype as unknown as XMLHttpRequest
     expect(() => xhr.open('POST', `${API}/in`)).toThrow(/blocked/)
     xhr.open('GET', '/api/health')
     expect(open).toHaveBeenCalledTimes(1)
-  })
-
-  it('只安装一次', () => {
-    const { target } = fakeTarget()
-    installPvuvTransportGuard(API, undefined, target)
-    const wrapped = target.fetch
-    installPvuvTransportGuard(API, undefined, target)
-    expect(target.fetch).toBe(wrapped)
   })
 })

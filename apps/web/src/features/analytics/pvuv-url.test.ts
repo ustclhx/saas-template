@@ -68,4 +68,12 @@ describe('pvuv 敏感页', () => {
     expect(exclude.split(',')).toContain('/app/*')
     expect(exclude).not.toContain('**')
   })
+
+  it('data-exclude 的语言前缀用小写：f.js 区分大小写，zh-Hant 的实际地址是 /zh-hant', () => {
+    const exclude = pvuvExclude(['en', 'zh-Hant'])
+    expect(fjsExcluded(exclude, '/zh-hant/reset-password')).toBe(true)
+    expect(fjsExcluded(exclude, '/zh-hant/s/sample/x')).toBe(true)
+    expect(exclude).not.toContain('zh-Hant')
+    expect(pvuvPathAllowed('/zh-hant/login', ['zh-Hant'])).toBe(false)
+  })
 })
