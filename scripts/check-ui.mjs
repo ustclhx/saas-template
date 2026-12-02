@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
-import { parseCss } from './check-brand-contrast.mjs'
+import { splitTopLevel } from '../packages/ui/tools/contrast.mjs'
+import { classifyContext, classifySelector, parseCss } from './check-brand-contrast.mjs'
 import { componentLockViolations } from './ui-lock.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -47,8 +48,9 @@ const COLOR =
 // 方括号变体（如 aria-[current=page]:text-primary）仍使用 token，只拦截工具值/属性值。
 // Tailwind v4 的 CSS 变量简写（p-(--gap)、z-(--z-sticky)）等同任意值，可绕过 token 与间距档位，一并拦截；
 // 只有括号里恰好是一个已声明的 token 变量、且不是间距类时放行（见 arbitraryAllowed）。
+// 末尾可带 Tailwind v4 的后置重要性标记 !（p-[13px]!、p-(--x)!）。
 const ARBITRARY_CLASS =
-  /(?<!\S)(?:[^\s]*-\[[^\]]+\]|[^\s]*-\([^\s]+\)|(?:[^\s]*:)?\[[^\]]+\])(?:\/[^\s]+)?(?=\s|$)/g
+  /(?<!\S)(?:[^\s]*-\[[^\]]+\]|[^\s]*-\([^\s]+\)|(?:[^\s]*:)?\[[^\]]+\])(?:\/[^\s]+)?!?(?=\s|$)/g
 // docs/design-system.md §3.4 的间距档位（Tailwind 间距单位）。
 export const SPACING_SCALE = [
   '0',
@@ -74,17 +76,25 @@ const SPACING_CLASS = new RegExp(`^${SPACING_UTILITY}-(\\d+(?:\\.\\d+)?|px)!?$`)
 const SPACING_VARIABLE = new RegExp(`^${SPACING_UTILITY}-\\(`)
 // 括号里只能是一个变量名；Tailwind 把 _ 换成空格，带默认值、运算、函数或多个值都不是单个 token。
 const VARIABLE_SHORTHAND = /^[^\s]*?-\((--[A-Za-z0-9-]+)\)!?$/
-// 可用变量简写引用的 token：基线与品牌层中声明的自定义属性（与 check-brand-contrast 同一套 CSS 解析）。
+// 可用变量简写引用的 token：基线与品牌层在根范围声明的自定义属性（与 check-brand-contrast 同一套 CSS 解析与范围分类）。
 const TOKEN_FILES = ['packages/ui/src/styles/globals.css', 'apps/web/src/styles/brand.css']
+// 字号与行高变量只能经字号角色类使用：text-(--fs-heading) 只取字号、不带行高，绕开了角色。
+const FONT_VARIABLE = /^!?(?:text|leading)-\(--(?:fs|lh)-/
 
-/** 读取已声明的 token 变量；基线文件读不到或解析失败时返回空集合，变量简写全部报错（失败关闭）。 */
+/**
+ * 读取已声明的 token 变量：只认根范围（:root、.dark、:root[data-site] 及其深色，屏幕上总是生效）的声明，
+ * 局部选择器、@media 等条件中的声明不算。基线文件读不到或解析失败时返回空集合，变量简写全部报错（失败关闭）。
+ */
 export function declaredTokens(root = ROOT) {
   const tokens = new Set()
   try {
     for (const [index, file] of TOKEN_FILES.entries()) {
       const path = join(root, file)
       if (index > 0 && !existsSync(path)) continue
-      for (const rule of parseCss(readFileSync(path, 'utf8')).rules) {
+      for (const rule of parseCss(readFileSync(path, 'utf8'), [], { path, root, file }).rules) {
+        if (classifyContext(rule.context).kind !== 'apply') continue
+        const selectors = splitTopLevel(rule.selector, ',').filter(Boolean)
+        if (!selectors.every((selector) => classifySelector(selector).kind === 'scope')) continue
         for (const { name } of rule.decls) tokens.add(name)
       }
     }
@@ -94,10 +104,10 @@ export function declaredTokens(root = ROOT) {
   return tokens
 }
 
-// 任意值一律报错；变量简写只在括号里是一个已声明 token、且不是间距类时放行（间距须走 §3.4 档位）。
+// 任意值一律报错；变量简写只在括号里是一个已声明 token、且不是间距类或字号/行高变量时放行（间距须走 §3.4 档位）。
 function arbitraryAllowed(token, tokens) {
   const utility = utilityOf(token)
-  if (SPACING_VARIABLE.test(utility)) return false
+  if (SPACING_VARIABLE.test(utility) || FONT_VARIABLE.test(utility)) return false
   const variable = utility.match(VARIABLE_SHORTHAND)?.[1]
   return Boolean(variable && tokens.has(variable))
 }
@@ -153,6 +163,9 @@ export function ruleMessage(rule, { value, root = ROOT, uiPackage = '共享组�
   if (rule === 'native-font-size') {
     const roles = fontRoleClasses(root)
     return `${message} ${roles.length ? roles.join(' / ') : '（未找到 globals.css）'}；原生字号 → 角色对照表见 ${TYPE_SCALE_DOC}。本规则扫描所有字符串，普通字符串里出现的字号类名也会报；确属误报时按文件登记 exceptions`
+  }
+  if (rule === 'arbitrary-class' && value !== undefined && FONT_VARIABLE.test(utilityOf(value))) {
+    return `${message}；字号与行高请用字号角色类（如 text-heading、text-body，见 ${TYPE_SCALE_DOC}），不要用 --fs-* / --lh-* 变量简写`
   }
   const step = rule === 'off-scale-spacing' && value !== undefined ? offScaleSpacing(value) : null
   if (!step) return message

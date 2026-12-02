@@ -688,7 +688,13 @@ test('off-scale spacing fails with prefixes and negatives in className, cn, temp
 })
 
 test('CSS variable shorthand passes only for one declared token outside spacing classes', (t) => {
-  const tokens = new Set(['--z-sticky', '--focus-ring'])
+  const tokens = new Set([
+    '--z-sticky',
+    '--focus-ring',
+    '--fs-heading',
+    '--lh-heading',
+    '--lh-body',
+  ])
   const arbitrary = (source) =>
     findingsOf(source, 'source.tsx', { tokens })
       .filter(({ rule }) => rule === 'arbitrary-class')
@@ -696,10 +702,41 @@ test('CSS variable shorthand passes only for one declared token outside spacing 
   // 已声明 token 的变量简写放行（含前缀）
   assert.deepEqual(
     arbitrary(
-      '<div className={cn("z-(--z-sticky) max-lg:z-(--z-sticky)", "focus-visible:outline-(--focus-ring)")} />',
+      '<div className={cn("z-(--z-sticky) max-lg:z-(--z-sticky)", "focus-visible:outline-(--focus-ring) z-(--z-sticky)!")} />',
     ),
     [],
   )
+  // 后置重要性标记 ! 不能绕过：任意值与变量简写都报
+  assert.deepEqual(
+    arbitrary(
+      '<div className="p-(--x)! md:p-(--x)! w-(--undeclared)! text-(length:--x)! p-[13px]! bg-[#000]/50!" />',
+    ),
+    [
+      'p-(--x)!',
+      'md:p-(--x)!',
+      'w-(--undeclared)!',
+      'text-(length:--x)!',
+      'p-[13px]!',
+      'bg-[#000]/50!',
+    ],
+  )
+  // 字号与行高变量即使已声明也报，提示改用字号角色类
+  assert.deepEqual(
+    arbitrary(
+      '<div className="text-(--fs-heading) md:text-(--lh-body) leading-(--lh-heading) leading-(--fs-heading)!" />',
+    ),
+    [
+      'text-(--fs-heading)',
+      'md:text-(--lh-body)',
+      'leading-(--lh-heading)',
+      'leading-(--fs-heading)!',
+    ],
+  )
+  assert.match(
+    ruleMessage('arbitrary-class', { value: 'md:text-(--fs-heading)' }),
+    /字号角色类（如 text-heading/,
+  )
+  assert.doesNotMatch(ruleMessage('arbitrary-class', { value: 'z-(--foo)' }), /字号角色/)
   assert.deepEqual(
     arbitrary(
       [
@@ -749,6 +786,36 @@ test('CSS variable shorthand passes only for one declared token outside spacing 
     check().violations.map(({ value }) => value),
     ['p-(--brand-ring)'],
   )
+  // 只认根范围（:root、.dark、:root[data-site] 及其深色，屏幕上总是生效）；局部选择器、@media 与其他条件中的声明不放行
+  write(
+    'apps/web/src/styles/brand.css',
+    [
+      '.dark { --dark-ring: red; }',
+      ':root[data-site="docs"].dark, [data-site] { --site-ring: red; }',
+      '@media screen { :root { --screen-ring: red; } }',
+      '.card { --brand-w: 13px; }',
+      ':root .card { --nested-w: 13px; }',
+      '@media (min-width: 768px) { :root { --wide-w: 13px; } }',
+      '@supports (display: grid) { @media (prefers-color-scheme: dark) { :root { --pref-w: 1px; } } }',
+      ':root, .card { --mixed-w: 13px; }',
+      ':root[data-theme="x"] { --theme-w: 13px; }',
+    ].join('\n'),
+  )
+  write(
+    file,
+    '<div className="outline-(--dark-ring) outline-(--site-ring) outline-(--screen-ring) w-(--brand-w) size-(--nested-w) h-(--wide-w) inset-(--pref-w) translate-x-(--mixed-w) w-(--theme-w)" />',
+  )
+  assert.deepEqual(
+    check().violations.map(({ value }) => value),
+    [
+      'w-(--brand-w)',
+      'size-(--nested-w)',
+      'h-(--wide-w)',
+      'inset-(--pref-w)',
+      'translate-x-(--mixed-w)',
+      'w-(--theme-w)',
+    ],
+  )
 })
 
 test('declared tokens come from the real baseline files', {
@@ -759,6 +826,8 @@ test('declared tokens come from the real baseline files', {
 }, () => {
   const tokens = declaredTokens()
   assert.ok(tokens.has('--z-sticky') && tokens.has('--focus-ring'))
+  // @keyframes 等条件块中的声明不算 token
+  assert.equal(tokens.has('--sf-start'), false)
 })
 
 test('a new off-scale spacing class fails the check and lists the allowed scale', (t) => {

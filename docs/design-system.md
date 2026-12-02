@@ -1217,7 +1217,7 @@ PY
 - 模板仓库按只有模板才有、生成器不交付的文件识别（`scripts/template-release.mjs` 等），不看包名，fork 或改名后仍然适用。
   模板仓库中出现 `.template-base.json` 时 `check:ui` 报错，并仍按模板执行基线检查。
 - `off-scale-spacing` 规则按 §3.4 的 13 个档位检查 `p*`、`m*`、`gap*`、`space-x/y-*` 的数值档（含方向变体、负值与变体前缀，任意值归 `arbitrary-class`），报错时列出允许的档位与相邻档；`RULE_SINCE` 登记为 0.12.0，衍生项目在同步到该版本时运行 `--write-pending off-scale-spacing` 登记存量。
-- `arbitrary-class` 把 Tailwind v4 的变量简写 `-(…)` 也当作任意值。只有括号里恰好是一个变量名，且它在 `packages/ui/src/styles/globals.css` 或 `apps/web/src/styles/brand.css` 中声明过时放行，如 `z-(--z-sticky)`、`focus-visible:outline-(--focus-ring)`；带默认值、运算、函数或多个值的一律报错，读不到基线样式文件时全部报错。间距类（`p*`、`m*`、`gap*`、`space-x/y-*`）用变量简写一律报错，即使变量已声明，间距只走 §3.4 的档位。**有意的边界**：衍生项目在 brand.css 中新声明的变量用于非间距类时会被放行，这不是漏洞；brand.css 归项目所有，新增变量按 §9.2 的定制顺序评审。
+- `arbitrary-class` 把 Tailwind v4 的变量简写 `-(…)` 也当作任意值（末尾带 `!` 重要性标记的写法同样检查）。只有括号里恰好是一个变量名，且它在 `packages/ui/src/styles/globals.css` 或 `apps/web/src/styles/brand.css` 的**根范围**中声明过时放行，如 `z-(--z-sticky)`、`focus-visible:outline-(--focus-ring)`。根范围与 brand.css 对比度检查认的范围一致：`:root`、`.dark`、`:root[data-site]` 及其深色，且屏幕上总是生效；局部选择器、`@media` 等条件中声明的变量不放行。带默认值、运算、函数或多个值的一律报错，读不到基线样式文件时全部报错。间距类（`p*`、`m*`、`gap*`、`space-x/y-*`）与字号、行高变量（`text-(--fs-*)`、`text-(--lh-*)`、`leading-(--lh-*)` 等）用变量简写一律报错，即使变量已声明：间距只走 §3.4 的档位，字号只用 §3.2 的字号角色类（如 `text-heading`）。**有意的边界**：衍生项目在 brand.css 根范围中新声明的变量用于非间距、非字号类时会被放行，这不是漏洞；brand.css 归项目所有，新增变量按 §9.2 的定制顺序评审。
 
 ## 10. 常用命令
 

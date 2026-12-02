@@ -407,7 +407,7 @@ function classifyPlain(selector) {
  * conditional（其他条件，如 prefers-color-scheme、min-width、@container）、nested（CSS 嵌套）
  * @param {string[]} context
  */
-function classifyContext(context) {
+export function classifyContext(context) {
   let result = 'apply'
   for (const prelude of context) {
     if (!prelude.startsWith('@')) {
