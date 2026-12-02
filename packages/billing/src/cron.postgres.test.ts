@@ -175,7 +175,7 @@ describe('billing cron on isolated PostgreSQL', () => {
       .update(subscription)
       .set({ planPriceId: changed, status: 'canceled', cancelAtPeriodEnd: true })
       .where(eq(subscription.id, sid))
-    expect(scopedFailures(await runAnnualGrants(db, now))).toEqual([])
+    expect(scopedFailures(await runAnnualGrants(db, now, { workspaceIds: [ws] }))).toEqual([])
     const first = await grants()
     expect(first).toHaveLength(3)
     expect(first.map((g) => g.sourceRef).sort()).toEqual([0, 1, 2].map((n) => `${paid}:${n}`))
@@ -184,10 +184,13 @@ describe('billing cron on isolated PostgreSQL', () => {
       new Date(subscriptionMonthAnchor(start, 2).getTime() + 86_400_000),
     )
     const before = await ledger()
-    await Promise.all([runAnnualGrants(db, now), runAnnualGrants(db, now)])
+    await Promise.all([
+      runAnnualGrants(db, now, { workspaceIds: [ws] }),
+      runAnnualGrants(db, now, { workspaceIds: [ws] }),
+    ])
     expect(await grants()).toEqual(first)
     expect(await ledger()).toEqual(before)
-    expect(scopedFailures(await runCreditReconciliation(db))).toEqual([])
+    expect(scopedFailures(await runCreditReconciliation(db, { workspaceIds: [ws] }))).toEqual([])
   })
   it('uses the injected cron clock for retrospective expiration, independent of the database clock', async () => {
     const futureStart = new Date('2030-01-31T12:00:00Z')
@@ -200,7 +203,11 @@ describe('billing cron on isolated PostgreSQL', () => {
       .update(subscription)
       .set({ currentPeriodStart: futureStart, currentPeriodEnd: futureEnd })
       .where(eq(subscription.id, sid))
-    expect(scopedFailures(await runAnnualGrants(db, new Date('2030-04-02T12:00:00Z')))).toEqual([])
+    expect(
+      scopedFailures(
+        await runAnnualGrants(db, new Date('2030-04-02T12:00:00Z'), { workspaceIds: [ws] }),
+      ),
+    ).toEqual([])
     const batches = await grants()
     expect(batches).toHaveLength(3)
     expect(batches.filter((g) => g.status === 'expired')).toHaveLength(2)
@@ -213,7 +220,7 @@ describe('billing cron on isolated PostgreSQL', () => {
         .update(subscription)
         .set({ status, cancelAtPeriodEnd: false })
         .where(eq(subscription.id, sid))
-      await runAnnualGrants(db, now)
+      await runAnnualGrants(db, now, { workspaceIds: [ws] })
       expect(await grants()).toEqual([])
     },
   )
@@ -222,20 +229,20 @@ describe('billing cron on isolated PostgreSQL', () => {
       .update(payment)
       .set({ periodStart: subscriptionMonthAnchor(now, 1) })
       .where(eq(payment.id, paid))
-    expect(scopedFailures(await runAnnualGrants(db, now))).toEqual([])
+    expect(scopedFailures(await runAnnualGrants(db, now, { workspaceIds: [ws] }))).toEqual([])
     expect(await grants()).toEqual([])
     await db
       .update(payment)
       .set({ periodStart: start, status: 'refunded', refundedAmount: 1000 })
       .where(eq(payment.id, paid))
-    expect(scopedFailures(await runAnnualGrants(db, now))).toEqual([])
+    expect(scopedFailures(await runAnnualGrants(db, now, { workspaceIds: [ws] }))).toEqual([])
     expect(await grants()).toEqual([])
     // 退款 50%：批次记录原始 10，按比例回收后保留 floor(10 × 0.5) = 5（Q6）
     await db
       .update(payment)
       .set({ status: 'partially_refunded', refundedAmount: 500 })
       .where(eq(payment.id, paid))
-    expect(scopedFailures(await runAnnualGrants(db, now))).toEqual([])
+    expect(scopedFailures(await runAnnualGrants(db, now, { workspaceIds: [ws] }))).toEqual([])
     const scaled = await grants()
     expect(scaled.length).toBeGreaterThan(0)
     expect(scaled.every((row) => row.amount === 10)).toBe(true)
@@ -264,7 +271,7 @@ describe('billing cron on isolated PostgreSQL', () => {
     expect(await ledger()).toEqual(before)
     await release(db, { workspaceId: ws, holdId: reservation.id })
     expect(await getCreditBalance(db, ws)).toMatchObject({ available: 0, held: 0 })
-    expect(scopedFailures(await runCreditReconciliation(db))).toEqual([])
+    expect(scopedFailures(await runCreditReconciliation(db, { workspaceIds: [ws] }))).toEqual([])
   })
   it('registered sweep settles once; unregistered, null expiry and failing handlers retain holds and alert', async () => {
     await grant(db, { workspaceId: ws, source: 'admin', sourceRef: id(), amount: 100 })
@@ -698,6 +705,17 @@ describe('billing cron on isolated PostgreSQL', () => {
     then coalesce("refund_request"."reviewed_at", "refund_request"."updated_at") else "refund_request"."updated_at" end >= $5::timestamptz and case when "refund_request"."status"='rejected'
     then coalesce("refund_request"."reviewed_at", "refund_request"."updated_at") else "refund_request"."updated_at" end < $6::timestamptz) order by case when "refund_request"."status"='rejected'
     then coalesce("refund_request"."reviewed_at", "refund_request"."updated_at") else "refund_request"."updated_at" end asc, "refund_request"."id" asc limit $7) and "refund_request"."contact_email" is not null) returning "id"`,
+    annual:
+      'select distinct "payment"."workspace_id" from "payment" inner join "plan_price" on "plan_price"."id" = "payment"."plan_price_id" where ("payment"."status" in ($1, $2) and "payment"."refunded_amount" < "payment"."amount" and "payment"."kind" in ($3, $4) and "plan_price"."interval" = $5 and "payment"."period_start" <= $6)',
+    reconciliation: 'select "id" from "organization"',
+  }
+  const CANDIDATE_QUERY: Record<keyof typeof CANDIDATES, (query: string) => boolean> = {
+    expiration: (query) => query.startsWith('select "workspace_id" from "credit_grant"'),
+    subscription: (query) =>
+      query.startsWith('select "id", ') && query.includes(' asc nulls last, '),
+    refund: (query) => query.startsWith('update "refund_request" set "contact_email"'),
+    annual: (query) => query.startsWith('select distinct "payment"."workspace_id" from "payment"'),
+    reconciliation: (query) => query.startsWith('select "id" from "organization"'),
   }
   /** 记录查询；candidate 取出本轮唯一的候选查询（订阅的列清单之前的部分去掉） */
   const recordCandidates = (connectionString: string, options: { max?: number } = {}) => {
@@ -707,13 +725,7 @@ describe('billing cron on isolated PostgreSQL', () => {
       debug: (_connection, query, params) => queries.push({ query, params }),
     })
     const candidate = (kind: keyof typeof CANDIDATES) => {
-      const found = queries.filter(({ query }) =>
-        kind === 'expiration'
-          ? query.startsWith('select "workspace_id" from "credit_grant"')
-          : kind === 'subscription'
-            ? query.startsWith('select "id", ') && query.includes(' asc nulls last, ')
-            : query.startsWith('update "refund_request" set "contact_email"'),
-      )
+      const found = queries.filter(({ query }) => CANDIDATE_QUERY[kind](query))
       queries.length = 0
       expect(found).toHaveLength(1)
       const [{ query, params }] = found as [(typeof queries)[0]]
@@ -1027,6 +1039,166 @@ describe('billing cron on isolated PostgreSQL', () => {
       await recorded.$client.end()
     }
   })
+  it('annual grants and credit reconciliation: without workspaceIds the candidate queries are unchanged', async () => {
+    // 做法同上：单连接手动开启事务，建同名临时表遮蔽 payment 与 organization，最后回滚。不限范围的调用
+    // 只读到空表，不发放、不过期、不对账任何真实空间，也不写审计或告警。
+    // 建表（like …）会在事务期间对两张真表持有 AccessShareLock，同时跑迁移会被挡住，直到本用例回滚。
+    // app 账号没有建临时表的权限，这里用 migrator 连接；查询文本与账号无关。
+    const { db: recorded, candidate } = recordCandidates(testEnv.MIGRATION_DATABASE_URL ?? '', {
+      max: 1,
+    })
+    const alert = vi.fn()
+    await recorded.$client`begin`
+    try {
+      for (const table of ['payment', 'organization'])
+        await recorded.$client.unsafe(
+          `create temp table ${table} (like ${table} including all) on commit drop`,
+        )
+      expect(
+        // cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表
+        await runAnnualGrants(recorded, now, { alert }),
+      ).toEqual({ processed: 0, failures: [] })
+      const annual = candidate('annual')
+      expect(annual.query).toBe(CANDIDATES.annual)
+      expect(annual.params).toEqual([
+        'succeeded',
+        'partially_refunded',
+        'initial',
+        'renewal',
+        'year',
+        expect.any(String),
+      ])
+      expect(
+        // cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表
+        await runCreditReconciliation(recorded, { alert }),
+      ).toEqual({ processed: 0, failures: [] })
+      const reconciliation = candidate('reconciliation')
+      expect(reconciliation.query).toBe(CANDIDATES.reconciliation)
+      expect(reconciliation.params).toEqual([])
+      expect(alert).not.toHaveBeenCalled()
+    } finally {
+      await recorded.$client`rollback`
+      await recorded.$client.end()
+    }
+  })
+  it('annual grants: workspaceIds only narrows candidates; an annual payment outside the scope gets no grants', async () => {
+    const { db: recorded, candidate } = recordCandidates(url)
+    const other = await otherWorkspace()
+    // 范围外：同一年付价格、同样已到发放月份的订阅与付款
+    const otherSubscription = id()
+    await db.insert(subscription).values({
+      id: otherSubscription,
+      workspaceId: other,
+      planId: pid,
+      planPriceId: price,
+      provider: 'stripe',
+      providerSubscriptionId: otherSubscription,
+      status: 'active',
+      currentPeriodStart: start,
+      currentPeriodEnd: end,
+      lastEventAt: start,
+    })
+    const otherPayment = id()
+    await db.insert(payment).values({
+      id: otherPayment,
+      workspaceId: other,
+      subscriptionId: otherSubscription,
+      planPriceId: price,
+      provider: 'stripe',
+      providerPaymentId: otherPayment,
+      kind: 'initial',
+      status: 'succeeded',
+      amount: 1000,
+      currency: 'USD',
+      periodStart: start,
+      periodEnd: end,
+      paidAt: start,
+    })
+    const otherGrants = () =>
+      db.select().from(creditGrant).where(eq(creditGrant.workspaceId, other))
+    const alert = vi.fn()
+    try {
+      expect(await runAnnualGrants(recorded, now, { alert, workspaceIds: [ws] })).toEqual({
+        processed: 3,
+        failures: [],
+      })
+      // 收窄后只多一个空间条件，其余文本不变
+      const scoped = candidate('annual')
+      expect(scoped.query).toBe(
+        CANDIDATES.annual.replace(
+          '"payment"."period_start" <= $6)',
+          '"payment"."period_start" <= $6 and "payment"."workspace_id" in ($7))',
+        ),
+      )
+      expect(scoped.params.slice(6)).toEqual([ws])
+      expect((await grants()).map((g) => g.sourceRef).sort()).toEqual(
+        [0, 1, 2].map((n) => `${paid}:${n}`),
+      )
+      expect(await otherGrants()).toEqual([])
+      // 空范围与不存在的空间都不选任何空间
+      expect(await runAnnualGrants(recorded, now, { alert, workspaceIds: [] })).toEqual({
+        processed: 0,
+        failures: [],
+      })
+      expect(candidate('annual').query).toContain('<= $6 and false)')
+      expect(await runAnnualGrants(recorded, now, { alert, workspaceIds: [id()] })).toEqual({
+        processed: 0,
+        failures: [],
+      })
+      expect(await otherGrants()).toEqual([])
+      expect(alert).not.toHaveBeenCalled()
+    } finally {
+      await recorded.$client.end()
+    }
+  })
+  it('credit reconciliation: workspaceIds only narrows candidates; a mismatch outside the scope is neither audited nor alerted', async () => {
+    const { db: recorded, candidate } = recordCandidates(url)
+    const other = await otherWorkspace()
+    await grant(db, { workspaceId: ws, source: 'admin', sourceRef: id(), amount: 10 })
+    // 范围外：账本与批次不一致的空间
+    await grant(db, { workspaceId: other, source: 'admin', sourceRef: id(), amount: 10 })
+    await db.insert(creditLedger).values({ workspaceId: other, type: 'adjust', delta: 1 })
+    const alert = vi.fn()
+    const failedAudits = () =>
+      db
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            inArray(auditLog.workspaceId, [ws, other]),
+            eq(auditLog.action, 'billing.cron.credit_reconciliation.failed'),
+          ),
+        )
+    try {
+      expect(await runCreditReconciliation(recorded, { alert, workspaceIds: [ws] })).toEqual({
+        processed: 1,
+        failures: [],
+      })
+      // 收窄后只多一个空间条件
+      const scoped = candidate('reconciliation')
+      expect(scoped.query).toBe(`${CANDIDATES.reconciliation} where "organization"."id" in ($1)`)
+      expect(scoped.params).toEqual([ws])
+      // 空范围与不存在的空间都不选任何空间
+      expect(await runCreditReconciliation(recorded, { alert, workspaceIds: [] })).toEqual({
+        processed: 0,
+        failures: [],
+      })
+      expect(candidate('reconciliation').query).toBe(`${CANDIDATES.reconciliation} where false`)
+      expect(await runCreditReconciliation(recorded, { alert, workspaceIds: [id()] })).toEqual({
+        processed: 0,
+        failures: [],
+      })
+      expect(alert).not.toHaveBeenCalled()
+      expect(await failedAudits()).toEqual([])
+      // 对照：范围内包含该空间时照常发现差异
+      const both = await runCreditReconciliation(recorded, { alert, workspaceIds: [ws, other] })
+      expect(both).toMatchObject({ processed: 1, failures: [{ workspaceId: other }] })
+      expect(alert).toHaveBeenCalledTimes(1)
+      expect((await failedAudits()).map((row) => row.workspaceId)).toEqual([other])
+    } finally {
+      await recorded.$client.end()
+    }
+  })
   it('subscription reconciliation caps PayPal cancellations per round, earliest period end first', async () => {
     await db.update(planPrice).set({ provider: 'paypal' }).where(eq(planPrice.id, price))
     const earlier = new Date(now.getTime() - 2000)
@@ -1176,9 +1348,12 @@ describe('billing cron on isolated PostgreSQL', () => {
     await grant(db, { workspaceId: ws, source: 'admin', sourceRef: id(), amount: 10 })
     await db.insert(creditLedger).values({ workspaceId: ws, type: 'adjust', delta: 1 })
     const alert = vi.fn()
-    const result = await runCreditReconciliation(db, { alert })
+    const result = await runCreditReconciliation(db, { alert, workspaceIds: [ws] })
     expect(scopedFailures(result)).toHaveLength(1)
-    expect(alert).toHaveBeenCalled()
+    // 只对账本空间：失败与告警恰好是本空间这一条
+    expect(result.failures).toHaveLength(1)
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: ws }))
     expect(
       await db
         .select()

@@ -27,21 +27,8 @@ import {
   checkBulkJobTime,
   cutoffBefore,
 } from '@saas/shared/bulk-job'
-import {
-  type AnyColumn,
-  and,
-  asc,
-  eq,
-  gte,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  lte,
-  min,
-  or,
-  sql,
-} from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, min, or, sql } from 'drizzle-orm'
+import { type CronScope, workspaceScope } from './cron-scope.ts'
 import { billingErrorMessage } from './errors.ts'
 import {
   applyBillingEvent,
@@ -65,23 +52,7 @@ export interface CronOptions {
   /** 仅供测试缩小每轮上限；生产使用下方常量 */
   cap?: number
 }
-/**
- * 仅供测试的空间范围（runCreditExpiration、runSubscriptionReconciliation、clearResolvedRefundContacts；
- * 与 runHoldSweep 的同名选项一致）。并行运行的测试文件共用一个库，不限范围时会处理别的用例的行，
- * 或让本用例的行被更早到期的遗留行挤出本轮上限。生产调用（jobs 的 cron）不传，此时候选查询与
- * 未加此选项前逐字相同；区间外探测、时钟检查、上限与报告仍按全库计算。传入时只会少选：只给
- * 候选查询多加一个空间条件，空数组什么也不选。测试中的调用必须传入（scripts/check-cleanup-scope.mjs 检查）。
- * 测试传入的数组须为本用例的空间 id（非空）；传 undefined 等于不限范围、按全库处理，所以测试调用里
- * 不要让 workspaceIds 取自可能为 undefined 的变量。
- */
-export interface CronScope {
-  workspaceIds?: readonly string[]
-}
-/** drizzle 的 and() 忽略 undefined：不传 workspaceIds 时返回 undefined，候选查询文本与参数不变 */
-function workspaceScope(column: AnyColumn, workspaceIds?: readonly string[]) {
-  if (!workspaceIds) return undefined
-  return workspaceIds.length ? inArray(column, [...workspaceIds]) : sql`false`
-}
+export type { CronScope } from './cron-scope.ts'
 export interface CronResult {
   processed: number
   failures: CronFailure[]
@@ -175,7 +146,8 @@ export async function runCreditExpiration(
 export async function runAnnualGrants(
   db: Database,
   now = new Date(),
-  options: CronOptions & { subscriptionCreditGraceHours?: number } = {},
+  // workspaceIds 见 CronScope：范围外空间的年付不发放、不过期
+  options: CronOptions & CronScope & { subscriptionCreditGraceHours?: number } = {},
 ): Promise<CronResult> {
   const workspaces = await db
     .selectDistinct({ workspaceId: payment.workspaceId })
@@ -189,6 +161,7 @@ export async function runAnnualGrants(
         inArray(payment.kind, ['initial', 'renewal']),
         eq(planPrice.interval, 'year'),
         lte(payment.periodStart, now),
+        workspaceScope(payment.workspaceId, options.workspaceIds),
       ),
     )
   const result: CronResult = { processed: 0, failures: [] }
@@ -463,9 +436,13 @@ export async function runSubscriptionReconciliation(
 
 export async function runCreditReconciliation(
   db: Database,
-  options: CronOptions = {},
+  // workspaceIds 见 CronScope：范围外空间不对账、不告警
+  options: CronOptions & CronScope = {},
 ): Promise<CronResult> {
-  const workspaces = await db.select({ workspaceId: organization.id }).from(organization)
+  const workspaces = await db
+    .select({ workspaceId: organization.id })
+    .from(organization)
+    .where(workspaceScope(organization.id, options.workspaceIds))
   const result: CronResult = { processed: 0, failures: [] }
   for (const { workspaceId } of workspaces) {
     try {
