@@ -1,0 +1,58 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-02T12:00:00Z"
+ },
+ "title": "间距、断点与内容宽度",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 2080,
+   "title": "D3 间距阶梯与标准间距"
+  },
+  "SpacingDemo.dc.html": {
+   "x": 1360,
+   "y": 0,
+   "w": 1440,
+   "h": 1760,
+   "title": "D3 四种页面上的示范"
+  },
+  "Breakpoints.dc.html": {
+   "x": 0,
+   "y": 2200,
+   "w": 1280,
+   "h": 1880,
+   "title": "D4 断点与内容宽度"
+  },
+  "Workbench768.dc.html": {
+   "x": 1360,
+   "y": 2200,
+   "w": 768,
+   "h": 1024,
+   "title": "D4 工作台 · 768 宽"
+  },
+  "Reader768.dc.html": {
+   "x": 2208,
+   "y": 2200,
+   "w": 768,
+   "h": 1024,
+   "title": "D4 阅读器 · 768 宽"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "SpacingDemo.dc.html",
+  "Breakpoints.dc.html",
+  "Workbench768.dc.html",
+  "Reader768.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

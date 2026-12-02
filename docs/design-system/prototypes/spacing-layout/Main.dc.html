@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>间距阶梯与标准间距</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;min-height:2080px}
+.wrap{max-width:72rem;margin:0 auto;padding:32px 32px 48px;display:flex;flex-direction:column;gap:32px}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.cap{font-size:12px;line-height:16px}
+.mic{font-size:11px;line-height:14px}
+.sub{font-size:14px;line-height:20px;font-weight:600}
+.ttl{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em;margin:0}
+.panel{border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:16px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:16px}
+.srow{display:grid;grid-template-columns:5rem 4rem 7rem minmax(0,1fr);align-items:center;gap:12px;min-height:36px;padding:6px 12px}
+.crow{display:grid;grid-template-columns:minmax(0,15rem) 4.5rem minmax(0,11rem) minmax(0,1fr);align-items:start;gap:12px;padding:8px 12px}
+.xrow{display:grid;grid-template-columns:6rem minmax(0,1fr);align-items:start;gap:12px;padding:8px 12px}
+.head{font-weight:500;min-height:40px;align-items:center}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+sc-if,sc-for{display:contents}
+</style>
+</helmet>
+<div class="r" style="background:{{t.bg}};color:{{t.fg}}">
+<div class="wrap">
+
+  <div class="col" style="gap:6px">
+    <span class="cap" style="color:{{t.mfg}}">设计规范 §3.4 · 设计稿 D3 · add-ui-scale-rules</span>
+    <h1 class="dsp">间距阶梯与标准间距</h1>
+    <p style="margin:0;color:{{t.mfg}};max-width:44rem">只选用 Tailwind 现有的间距档位，不新增 token。档位由 check:ui 拦截；「什么语境用几档」写进规范，由设计稿和界面评审把关。组件包内部的间距跟随上游，不在本表范围。</p>
+  </div>
+
+  <div class="g2" style="align-items:start">
+    <section class="panel" style="background:{{t.card}};box-shadow:{{t.sh2}}">
+      <div class="col" style="gap:4px">
+        <h2 class="ttl">允许的档位</h2>
+        <span class="cap" style="color:{{t.mfg}}">共 13 档，适用于 p、m、gap、space-x/y 及其方向变体、负值与断点前缀。</span>
+      </div>
+      <div class="col" style="border-radius:8px;box-shadow:inset 0 0 0 1px {{t.border}};overflow:hidden">
+        <div class="srow head cap" style="color:{{t.mfg}};background:{{t.muted}}">
+          <span>类名单位</span><span>像素</span><span>大小</span><span>主要用途</span>
+        </div>
+        <sc-for list="{{steps}}" as="s" hint-placeholder-count="13">
+          <div class="srow" style="box-shadow:inset 0 1px 0 {{t.border}}">
+            <span class="mono">{{s.unit}}</span>
+            <span style="font-variant-numeric:tabular-nums">{{s.px}}</span>
+            <span class="row" aria-hidden="true"><span style="{{s.bar}}"></span></span>
+            <span class="cap" style="color:{{t.mfg}}">{{s.use}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+
+    <div class="col" style="gap:16px">
+      <section class="panel" style="background:{{t.card}};box-shadow:{{t.sh2}}">
+        <div class="col" style="gap:4px">
+          <h2 class="ttl">档位外的数值怎么换</h2>
+          <span class="cap" style="color:{{t.mfg}}">模板存量约 76 处，按所在语境落到相邻档位，不新增档位。</span>
+        </div>
+        <div class="col" style="border-radius:8px;box-shadow:inset 0 0 0 1px {{t.border}};overflow:hidden">
+          <div class="xrow head cap" style="color:{{t.mfg}};background:{{t.muted}}">
+            <span>现有数值</span><span>替换为</span>
+          </div>
+          <sc-for list="{{swaps}}" as="w" hint-placeholder-count="6">
+            <div class="xrow" style="box-shadow:inset 0 1px 0 {{t.border}}">
+              <span class="mono">{{w.from}}</span>
+              <span>{{w.to}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+
+      <section class="panel" style="background:{{t.card}};box-shadow:{{t.sh2}}">
+        <h2 class="ttl">三条使用原则</h2>
+        <div class="col" style="gap:12px">
+          <div class="col" style="gap:2px">
+            <span class="sub">越外层越大</span>
+            <span style="color:{{t.mfg}}">控件内 4–8，字段与行 8–16，卡片与区块 16–32，营销区块 48–96。相邻两层至少差一档。</span>
+          </div>
+          <div class="col" style="gap:2px">
+            <span class="sub">同级用 gap，不用 margin 叠加</span>
+            <span style="color:{{t.mfg}}">兄弟元素的间距由父级的 gap 给出；margin 只用于 mx-auto 居中和负值对齐。</span>
+          </div>
+          <div class="col" style="gap:2px">
+            <span class="sub">断点只换档位，不换规则</span>
+            <span style="color:{{t.mfg}}">同一处间距在手机与桌面可以各取一档（如 p-4 → md:p-6），两端都必须在阶梯内。</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="col" style="gap:16px">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">各语境的标准间距</h2>
+      <span class="cap" style="color:{{t.mfg}}">「现状」一列标出与当前代码不同、需要在存量替换时调整的地方；未标注的即与现状一致。</span>
+    </div>
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="5">
+      <div class="panel" style="background:{{t.card}};box-shadow:{{t.sh2}};gap:12px">
+        <h3 class="sub" style="margin:0">{{g.name}}</h3>
+        <div class="col" style="border-radius:8px;box-shadow:inset 0 0 0 1px {{t.border}};overflow:hidden">
+          <div class="crow head cap" style="color:{{t.mfg}};background:{{t.muted}}">
+            <span>位置</span><span>像素</span><span>类名</span><span>说明与现状</span>
+          </div>
+          <sc-for list="{{g.rows}}" as="c" hint-placeholder-count="5">
+            <div class="crow" style="box-shadow:inset 0 1px 0 {{t.border}}">
+              <span>{{c.where}}</span>
+              <span style="font-variant-numeric:tabular-nums;font-weight:600">{{c.px}}</span>
+              <span class="mono">{{c.cls}}</span>
+              <span class="cap" style="color:{{t.mfg}}">{{c.note}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </sc-for>
+  </section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":2080}}'>
+class Component extends DCLogic {
+renderVals() {
+var dark = this.props.dark ?? false;
+var t = dark
+  ? { bg:'#171717', card:'#252525', fg:'#f5f5f5', mfg:'#b0b0b0', muted:'#1e1e1e', border:'rgba(245,245,245,0.12)', accent:'#4f86f7', sh2:'0 0 0 1px rgba(0,0,0,0.3)' }
+  : { bg:'#fafafa', card:'#ffffff', fg:'#171717', mfg:'#6b6b6b', muted:'#f4f4f5', border:'rgba(23,23,23,0.12)', accent:'#3b82f6', sh2:'0 0 0 1px rgba(0,0,0,0.06), 0 1px 1px -0.5px rgba(0,0,0,0.06)' };
+var raw = [
+  ['0', 0, '清除间距、贴边'],
+  ['px', 1, '分隔线对齐、描边补偿'],
+  ['0.5', 2, '徽标内、紧贴的图标与文字'],
+  ['1', 4, '标题与说明、菜单项之间'],
+  ['1.5', 6, '标签到控件、控件内图标与文字'],
+  ['2', 8, '按钮之间、行内元素、列表项之间'],
+  ['3', 12, '单元格左右内边距、紧凑分组'],
+  ['4', 16, '字段之间、卡片之间、手机页面内边距'],
+  ['6', 24, '卡片内边距、工作台区块之间'],
+  ['8', 32, '表单分组之间、桌面页面内边距'],
+  ['12', 48, '营销区块标题到内容'],
+  ['16', 64, '营销区块上下内边距（手机）'],
+  ['24', 96, '营销区块上下内边距（≥ 768）']
+];
+var steps = raw.map(function (s) {
+  var w = Math.max(s[1], 1);
+  return { unit: s[0], px: s[1] + ' px', use: s[2], bar: 'display:block;height:16px;border-radius:2px;width:' + w + 'px;background:' + (s[1] === 0 ? 'transparent' : t.accent) + ';box-shadow:' + (s[1] === 0 ? 'inset 0 0 0 1px ' + t.border : 'none') };
+});
+var swaps = [
+  { from: '2.5（10px）', to: '控件内用 2（8px）；分组之间用 3（12px）' },
+  { from: '5（20px）', to: '卡片、列表内用 4（16px）；卡片内边距、区块之间用 6（24px）' },
+  { from: '10（40px）', to: '应用页用 8（32px）；营销页用 12（48px）' },
+  { from: '20（80px）', to: '营销区块上下内边距：手机 16（64px），≥ 768 用 24（96px）' },
+  { from: '3.5、4.5、7、9', to: '就近取档：3.5 → 4，4.5 → 4，7 → 6 或 8，9 → 8' },
+  { from: '18、30、34 等', to: '属于尺寸而非间距时改用 size / h / w；确为间距时取 16 或 24' }
+];
+var groups = [
+  { name: '页面', rows: [
+    { where: '页面左右内边距 · 手机', px: '16', cls: 'px-4', note: '所有页面一致。' },
+    { where: '页面左右内边距 · ≥ 768（工作台、营销）', px: '32', cls: 'md:px-8', note: '工作台现状即此值。营销容器现状各宽度都是 px-4，规范补上 md:px-8。' },
+    { where: '页面内边距 · 后台', px: '16 → 24', cls: 'p-4 sm:p-6', note: '后台信息密度更高，保留现状。' },
+    { where: '工作台内容区上内边距', px: '24', cls: 'py-6', note: '与现状一致。' },
+    { where: '工作台内容区下内边距 · ≥ 768', px: '48', cls: 'md:pb-12', note: '现状 md:pb-10（40px，档位外）→ 12。' }
+  ]},
+  { name: '区块', rows: [
+    { where: '页面标题到第一个区块', px: '24', cls: 'gap-6', note: '侧边栏布局下标题在顶部条里，此时即内容区上内边距。' },
+    { where: '应用页区块之间', px: '24', cls: 'gap-6', note: '工作台内容区现状。' },
+    { where: '带小标题的大分组之间', px: '32', cls: 'gap-8', note: '设置页的多个分组、顶部布局的页面分段。' },
+    { where: '营销区块上下内边距', px: '64 → 96', cls: 'py-16 md:py-24', note: '现状 py-20（80px，档位外）→ 手机 16、≥ 768 用 24。' },
+    { where: '营销区块标题到内容', px: '48', cls: 'gap-12', note: '现状 gap-10（40px，档位外）→ 12。' },
+    { where: '营销标题到副标题', px: '12', cls: 'gap-3', note: '与现状一致。' }
+  ]},
+  { name: '卡片', rows: [
+    { where: '卡片内边距', px: '24', cls: 'p-6', note: 'Card 组件自带 px-6 py-6；自写面板取同值。' },
+    { where: '卡片内边距 · 手机与紧凑卡片', px: '16', cls: 'p-4', note: '列表中的小卡片、手机上的面板。' },
+    { where: '卡片标题到说明', px: '6', cls: 'gap-1.5', note: 'Card 头部自带。' },
+    { where: '卡片头部到内容', px: '24', cls: 'gap-6', note: 'Card 组件自带，不改；紧凑卡片用 16（gap-4）。' },
+    { where: '卡片内内容块之间', px: '16', cls: 'gap-4', note: '' },
+    { where: '卡片之间', px: '16', cls: 'gap-4', note: '应用页的卡片栅格。' },
+    { where: '营销卡片之间', px: '24', cls: 'gap-6', note: '产品矩阵、定价卡、文章卡。' }
+  ]},
+  { name: '表单行', rows: [
+    { where: '字段之间', px: '16', cls: 'gap-4', note: '与表单组件现状一致。' },
+    { where: '标签到控件', px: '6', cls: 'gap-1.5', note: '' },
+    { where: '控件到说明或错误文字', px: '6', cls: 'gap-1.5', note: '' },
+    { where: '表单分组之间', px: '32', cls: 'gap-8', note: '每个分组有自己的小标题时。' },
+    { where: '最后一个字段到操作区', px: '24', cls: 'gap-6', note: '' },
+    { where: '按钮之间', px: '8', cls: 'gap-2', note: '应用页现状最常用的一档（117 处）。' }
+  ]},
+  { name: '列表行', rows: [
+    { where: '表格单元格内边距', px: '12 × 8', cls: 'px-3 py-2', note: 'DataTable 现状；表头高 40。' },
+    { where: '行内元素之间（头像、名称、徽标）', px: '8', cls: 'gap-2', note: '' },
+    { where: '控件内图标与文字', px: '6', cls: 'gap-1.5', note: '' },
+    { where: '卡片式列表项之间', px: '8', cls: 'gap-2', note: '手机上表格改为卡片列表时。' },
+    { where: '工具条到表格', px: '16', cls: 'gap-4', note: '筛选、搜索与表格之间。' }
+  ]}
+];
+return { t: t, steps: steps, swaps: swaps, groups: groups };
+}
+}
+</script>
+</body>
+</html>

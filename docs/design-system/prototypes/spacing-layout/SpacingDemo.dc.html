@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>间距在四种页面上的示范</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;min-height:1760px;background:var(--bg);color:var(--fg)}
+button,input{font:inherit;color:inherit;margin:0}
+button{border:0;background:none;padding:0}
+.wrap{padding:32px;display:flex;flex-direction:column;gap:24px}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.cap{font-size:12px;line-height:16px}
+.mic{font-size:11px;line-height:14px}
+.sub{font-size:14px;line-height:20px;font-weight:600;margin:0}
+.ttl{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em;margin:0}
+.mfg{color:var(--mfg)}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.panel{border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:16px;background:var(--card);box-shadow:var(--sh2)}
+.frame{border-radius:8px;box-shadow:inset 0 0 0 1px var(--border);overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.card{background:var(--card);box-shadow:var(--sh2);border-radius:12px;display:flex;flex-direction:column}
+.sv{position:relative;flex:none;width:100%;background:var(--sp)}
+.sh{position:relative;flex:none;align-self:stretch;background:var(--sp)}
+.lb{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:11px;line-height:14px;font-weight:600;padding:0 4px;border-radius:3px;background:var(--card);color:var(--spt);white-space:nowrap;z-index:1;box-shadow:0 0 0 1px var(--sp)}
+.lb.e{left:auto;right:4px;transform:translateY(-50%)}
+.lb.t{top:10px;transform:translateX(-50%)}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 16px;border-radius:8px;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap}
+.btn-p{background:var(--primary);color:var(--pfg)}
+.btn-o{box-shadow:inset 0 0 0 1px var(--border)}
+.inp{height:36px;border-radius:8px;padding:0 12px;box-shadow:inset 0 0 0 1px var(--border);background:var(--card);display:flex;align-items:center;color:var(--mfg)}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:500;background:var(--muted);white-space:nowrap}
+.av{width:24px;height:24px;border-radius:9999px;background:var(--muted);flex:none}
+.th{height:40px;font-weight:500;color:var(--mfg);background:var(--muted)}
+.tr{display:grid;grid-template-columns:minmax(0,1fr) 6rem 6rem;align-items:center}
+.cell{display:flex;align-items:center;min-width:0}
+.legend{display:inline-flex;align-items:center;gap:6px}
+.sw{display:inline-block;width:24px;height:12px;background:var(--sp);border-radius:2px}
+.note{margin:0;color:var(--mfg);font-size:12px;line-height:16px}
+sc-if,sc-for{display:contents}
+</style>
+</helmet>
+<div class="r" style="{{vars}}">
+<div class="wrap">
+
+  <div class="row" style="justify-content:space-between;align-items:flex-end;gap:24px">
+    <div class="col" style="gap:6px">
+      <span class="cap mfg">设计规范 §3.4 · 设计稿 D3 · 示范</span>
+      <h1 class="dsp">间距在四种页面上的示范</h1>
+      <p class="mfg" style="margin:0;max-width:44rem">蓝色色块就是间距本身，数字是像素值，后面的类名是规范写法。示范只画到能看清间距关系为止，页面内容用中性示例。</p>
+    </div>
+    <span class="legend cap mfg"><span class="sw" aria-hidden="true"></span>间距（像素）</span>
+  </div>
+
+  <div class="g2">
+
+    <section class="panel">
+      <div class="col" style="gap:4px">
+        <h2 class="ttl">工作台页</h2>
+        <p class="note">内容区 px-8 py-6（手机 px-4）；区块之间 gap-6；卡片栅格 gap-4；卡片内边距 p-6。</p>
+      </div>
+      <div class="frame">
+        <div class="row" style="height:56px;padding:0 16px 0 24px;gap:8px;box-shadow:inset 0 -1px 0 var(--border);background:var(--card)">
+          <span class="ttl" style="flex:1">项目</span>
+          <span class="av" aria-hidden="true"></span>
+        </div>
+        <div class="sv" style="height:24px"><span class="lb">24 · py-6</span></div>
+        <div class="row" style="align-items:stretch">
+          <div class="sh" style="width:32px"><span class="lb t">32</span></div>
+          <div class="col" style="flex:1;min-width:0">
+            <div class="row" style="align-items:stretch">
+              <div class="card" style="flex:1;min-width:0;padding:16px;gap:4px">
+                <span class="cap mfg">进行中</span>
+                <span class="ttl">12</span>
+              </div>
+              <div class="sh" style="width:16px"><span class="lb">16</span></div>
+              <div class="card" style="flex:1;min-width:0;padding:16px;gap:4px">
+                <span class="cap mfg">本周完成</span>
+                <span class="ttl">5</span>
+              </div>
+              <div class="sh" style="width:16px"><span class="lb">16</span></div>
+              <div class="card" style="flex:1;min-width:0;padding:16px;gap:4px">
+                <span class="cap mfg">待评审</span>
+                <span class="ttl">3</span>
+              </div>
+            </div>
+            <div class="sv" style="height:24px"><span class="lb">24 · gap-6</span></div>
+            <div class="card">
+              <div class="sv" style="height:24px;border-radius:12px 12px 0 0"><span class="lb">24 · p-6</span></div>
+              <div class="row" style="align-items:stretch">
+                <div class="sh" style="width:24px"></div>
+                <div class="col" style="flex:1;min-width:0">
+                  <span class="ttl">最近的项目</span>
+                  <div class="sv" style="height:6px"><span class="lb e">6 · gap-1.5</span></div>
+                  <span class="cap mfg">按最后修改时间排序</span>
+                  <div class="sv" style="height:24px"><span class="lb">24 · 头部到内容</span></div>
+                  <div class="row" style="height:36px"><span class="av" aria-hidden="true"></span><div class="sh" style="width:8px"></div><span style="flex:1">季度报告</span><span class="cap mfg">2 小时前</span></div>
+                  <div class="sv" style="height:8px"><span class="lb e">8 · gap-2</span></div>
+                  <div class="row" style="height:36px"><span class="av" aria-hidden="true"></span><div class="sh" style="width:8px"></div><span style="flex:1">产品手册</span><span class="cap mfg">昨天</span></div>
+                </div>
+                <div class="sh" style="width:24px"></div>
+              </div>
+              <div class="sv" style="height:24px;border-radius:0 0 12px 12px"></div>
+            </div>
+          </div>
+          <div class="sh" style="width:32px"><span class="lb t">32</span></div>
+        </div>
+        <div class="sv" style="height:48px"><span class="lb">48 · md:pb-12</span></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="col" style="gap:4px">
+        <h2 class="ttl">后台列表</h2>
+        <p class="note">页面 p-6（手机 p-4）；标题到工具条 gap-6；工具条到表格 gap-4；单元格 px-3 py-2；表头高 40。</p>
+      </div>
+      <div class="frame">
+        <div class="sv" style="height:24px"><span class="lb">24 · p-6</span></div>
+        <div class="row" style="align-items:stretch">
+          <div class="sh" style="width:24px"><span class="lb t">24</span></div>
+          <div class="col" style="flex:1;min-width:0">
+            <h3 class="ttl">成员</h3>
+            <div class="sv" style="height:4px"><span class="lb e">4 · gap-1</span></div>
+            <span class="mfg">管理空间里的成员与角色</span>
+            <div class="sv" style="height:24px"><span class="lb">24 · gap-6</span></div>
+            <div class="row" style="align-items:stretch">
+              <div class="inp" style="flex:1;min-width:0">搜索成员</div>
+              <div class="sh" style="width:8px"><span class="lb">8</span></div>
+              <button type="button" class="btn btn-o">角色</button>
+              <div class="sh" style="width:8px"><span class="lb">8</span></div>
+              <button type="button" class="btn btn-p">邀请</button>
+            </div>
+            <div class="sv" style="height:16px"><span class="lb">16 · gap-4</span></div>
+            <div class="col" style="border-radius:8px;box-shadow:inset 0 0 0 1px var(--border);overflow:hidden;background:var(--card)">
+              <div class="tr th">
+                <div class="cell"><div class="sh" style="width:12px;height:40px"><span class="lb">12</span></div><span>成员</span></div>
+                <div class="cell"><div class="sh" style="width:12px;height:40px"></div><span>角色</span></div>
+                <div class="cell"><div class="sh" style="width:12px;height:40px"></div><span>加入时间</span></div>
+              </div>
+              <div class="sv" style="height:8px"><span class="lb e">8 · py-2</span></div>
+              <div class="tr">
+                <div class="cell"><div class="sh" style="width:12px;height:24px"></div><span class="av" aria-hidden="true"></span><div class="sh" style="width:8px;height:24px"><span class="lb">8</span></div><span>林一</span></div>
+                <div class="cell"><div class="sh" style="width:12px;height:24px"></div><span class="badge">管理员</span></div>
+                <div class="cell"><div class="sh" style="width:12px;height:24px"></div><span class="mfg">3 月 4 日</span></div>
+              </div>
+              <div class="sv" style="height:8px"></div>
+              <div style="height:1px;background:var(--border)"></div>
+              <div class="sv" style="height:8px"></div>
+              <div class="tr">
+                <div class="cell"><div class="sh" style="width:12px;height:24px"></div><span class="av" aria-hidden="true"></span><div class="sh" style="width:8px;height:24px"></div><span>周宁</span></div>
+                <div class="cell"><div class="sh" style="width:12px;height:24px"></div><span class="badge">成员</span></div>
+                <div class="cell"><div class="sh" style="width:12px;height:24px"></div><span class="mfg">5 月 18 日</span></div>
+              </div>
+              <div class="sv" style="height:8px"></div>
+            </div>
+          </div>
+          <div class="sh" style="width:24px"><span class="lb t">24</span></div>
+        </div>
+        <div class="sv" style="height:24px"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="col" style="gap:4px">
+        <h2 class="ttl">表单</h2>
+        <p class="note">标签到控件 gap-1.5；控件到说明 gap-1.5；字段之间 gap-4；分组之间 gap-8；到操作区 gap-6；按钮之间 gap-2。</p>
+      </div>
+      <div class="frame">
+        <div class="sv" style="height:24px"></div>
+        <div class="row" style="align-items:stretch">
+          <div class="sh" style="width:24px"></div>
+          <div class="col" style="flex:1;min-width:0;max-width:28rem">
+            <h3 class="sub">基本信息</h3>
+            <div class="sv" style="height:16px"><span class="lb">16 · gap-4</span></div>
+            <label class="sub" for="sd-name" style="font-weight:500">空间名称</label>
+            <div class="sv" style="height:6px"><span class="lb e">6 · gap-1.5</span></div>
+            <input id="sd-name" class="inp" style="border:0;color:var(--fg);width:100%" value="设计组">
+            <div class="sv" style="height:6px"><span class="lb e">6 · gap-1.5</span></div>
+            <span class="cap mfg">显示在侧边栏顶部，成员都能看到。</span>
+            <div class="sv" style="height:16px"><span class="lb">16 · gap-4</span></div>
+            <label class="sub" for="sd-slug" style="font-weight:500">访问地址</label>
+            <div class="sv" style="height:6px"></div>
+            <input id="sd-slug" class="inp" style="border:0;color:var(--fg);width:100%" value="design-team">
+            <div class="sv" style="height:32px"><span class="lb">32 · gap-8 · 分组之间</span></div>
+            <h3 class="sub">通知</h3>
+            <div class="sv" style="height:16px"><span class="lb">16 · gap-4</span></div>
+            <label class="sub" for="sd-mail" style="font-weight:500">通知邮箱</label>
+            <div class="sv" style="height:6px"></div>
+            <input id="sd-mail" class="inp" style="border:0;color:var(--fg);width:100%" value="team@example.com">
+            <div class="sv" style="height:24px"><span class="lb">24 · gap-6 · 到操作区</span></div>
+            <div class="row" style="align-items:stretch">
+              <button type="button" class="btn btn-p">保存</button>
+              <div class="sh" style="width:8px"><span class="lb">8</span></div>
+              <button type="button" class="btn btn-o">取消</button>
+            </div>
+          </div>
+          <div style="flex:1"></div>
+        </div>
+        <div class="sv" style="height:24px"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="col" style="gap:4px">
+        <h2 class="ttl">营销区块</h2>
+        <p class="note">区块 py-16 md:py-24（现状 py-20）；标题到副标题 gap-3；标题到内容 gap-12（现状 gap-10）；卡片之间 gap-6；卡片 p-6。</p>
+      </div>
+      <div class="frame">
+        <div class="sv" style="height:96px"><span class="lb">96 · md:py-24（手机 64 · py-16）</span></div>
+        <div class="row" style="align-items:stretch">
+          <div class="sh" style="width:32px"><span class="lb t">32</span></div>
+          <div class="col" style="flex:1;min-width:0;align-items:center">
+            <h3 class="dsp" style="text-align:center">三步开始</h3>
+            <div class="sv" style="height:12px"><span class="lb e">12 · gap-3</span></div>
+            <span class="mfg" style="text-align:center">从注册到拿到第一份结果，只需要几分钟。</span>
+            <div class="sv" style="height:48px"><span class="lb">48 · gap-12</span></div>
+            <div class="row" style="align-items:stretch;width:100%">
+              <div class="card" style="flex:1;min-width:0;padding:24px;gap:6px">
+                <span class="cap mfg">01</span>
+                <span class="sub">创建空间</span>
+                <span class="cap mfg">填一个名称即可。</span>
+              </div>
+              <div class="sh" style="width:24px"><span class="lb">24</span></div>
+              <div class="card" style="flex:1;min-width:0;padding:24px;gap:6px">
+                <span class="cap mfg">02</span>
+                <span class="sub">导入资料</span>
+                <span class="cap mfg">支持常见文档格式。</span>
+              </div>
+              <div class="sh" style="width:24px"><span class="lb">24</span></div>
+              <div class="card" style="flex:1;min-width:0;padding:24px;gap:6px">
+                <span class="cap mfg">03</span>
+                <span class="sub">开始提问</span>
+                <span class="cap mfg">结果可以导出。</span>
+              </div>
+            </div>
+          </div>
+          <div class="sh" style="width:32px"><span class="lb t">32</span></div>
+        </div>
+        <div class="sv" style="height:96px"><span class="lb">96 · md:py-24</span></div>
+      </div>
+    </section>
+
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":1760}}'>
+class Component extends DCLogic {
+renderVals() {
+var dark = this.props.dark ?? false;
+var v = dark
+  ? { bg:'#171717', card:'#252525', fg:'#f5f5f5', mfg:'#b0b0b0', muted:'#1e1e1e', border:'rgba(245,245,245,0.12)', primary:'#f5f5f5', pfg:'#171717', sp:'rgba(79,134,247,0.28)', spt:'#9dbdfb', sh2:'0 0 0 1px rgba(0,0,0,0.3)' }
+  : { bg:'#fafafa', card:'#ffffff', fg:'#171717', mfg:'#6b6b6b', muted:'#f4f4f5', border:'rgba(23,23,23,0.12)', primary:'#171717', pfg:'#fafafa', sp:'rgba(59,130,246,0.2)', spt:'#2a56a8', sh2:'0 0 0 1px rgba(0,0,0,0.06), 0 1px 1px -0.5px rgba(0,0,0,0.06)' };
+var vars = Object.keys(v).map(function (k) { return '--' + k + ':' + v[k]; }).join(';');
+return { vars: vars };
+}
+}
+</script>
+</body>
+</html>
