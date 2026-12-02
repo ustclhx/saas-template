@@ -331,12 +331,12 @@ describe('atomic deletion in workerd', () => {
     const response = await a.post('/deletion/account', {}, { cookie: owner.cookie })
     expect(response.status).toBe(503)
     expect(await response.json()).toMatchObject({ deletionCompleted: true })
-    expect(
-      (await a.db.query.verification.findMany()).some((v) =>
-        v.identifier.startsWith(DELETION_CLEANUP_PREFIX),
-      ),
-    ).toBe(true)
-    expect(await retryDeletionCleanup(a.db, kv)).toMatchObject({ failed: 1 })
+    // 本次删号的清单（缓存键含 active-sessions-<用户 id>）；重试只处理它，并行测试文件共用一个库
+    const manifests = await a.db.$client<{ id: string }[]>`select id from verification
+      where identifier like ${`${DELETION_CLEANUP_PREFIX}%`} and value like ${`%"active-sessions-${owner.id}"%`}`
+    expect(manifests).toHaveLength(1)
+    const manifestIds = manifests.map(({ id }) => id)
+    expect(await retryDeletionCleanup(a.db, kv, { manifestIds })).toMatchObject({ failed: 1 })
     expect((await a.post('/sign-up/email', signUpBody(owner.email))).status).toBe(200)
     if (otp?.type === 'otp')
       expect(
@@ -366,9 +366,15 @@ describe('atomic deletion in workerd', () => {
     // Simulate a newer cached value. Retry must never delete this reusable email key.
     await env.CACHE.put(`auth:verification:${row?.identifier}`, JSON.stringify(row))
     fail = false
-    expect(await retryDeletionCleanup(a.db, kv)).toMatchObject({ completed: 1, failed: 0 })
+    expect(await retryDeletionCleanup(a.db, kv, { manifestIds })).toMatchObject({
+      completed: 1,
+      failed: 0,
+    })
     expect(await env.CACHE.get(`auth:verification:${row?.identifier}`)).not.toBeNull()
-    expect(await retryDeletionCleanup(a.db, kv)).toMatchObject({ completed: 0, failed: 0 })
+    expect(await retryDeletionCleanup(a.db, kv, { manifestIds })).toMatchObject({
+      completed: 0,
+      failed: 0,
+    })
     if (replacement?.type === 'otp')
       expect(
         (await a.post('/sign-in/email-otp', { email: owner.email, otp: replacement.otp })).status,

@@ -89,7 +89,8 @@ describe('safe media persistence', () => {
     await scoped(db, ws).update(file, { deletedAt: new Date() }, eq(file.sourceTaskId, taskId))
     expect(await getStorageUsage(db, ws)).toBe(0)
     expect(await env.FILES.head(key(0))).not.toBeNull()
-    await cleanupFiles(db, env.FILES)
+    // 并行测试文件共用一个库：只处理本用例的空间
+    await cleanupFiles(db, env.FILES, { workspaceIds: [ws] })
     expect(await scoped(db, ws).count(file)).toBe(0)
     expect(await env.FILES.head(key(0))).toBeNull()
   })

@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { createDb, file, member, organization, scoped, user } from '@saas/db'
 import { newId } from '@saas/shared'
+import { BULK_JOB_TIME_FLOOR } from '@saas/shared/bulk-job'
 import { eq, inArray } from 'drizzle-orm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCloudflareStorage, FILES_BUCKETS, type StorageEnv } from '../src/cloudflare/index.ts'
@@ -9,6 +10,7 @@ import {
   completeUpload,
   createFileShare,
   declareUpload,
+  FILES_CLEANUP_WORKSPACE_CAP,
   getFileDownload,
   getSharedFileDownload,
   getStorageUsage,
@@ -203,7 +205,10 @@ describe('file cleanup', () => {
       .set({ deletedAt: new Date(now.getTime() - 31 * 86_400_000) })
       .where(eq(organization.id, otherWs))
     const expired = await fixture({ workspaceId: otherWs })
-    expect(await cleanupFiles(db, storageEnv.FILES, { now })).toMatchObject({
+    // 并行测试文件共用一个库：只处理本用例的两个空间
+    expect(
+      await cleanupFiles(db, storageEnv.FILES, { now, workspaceIds: [ws, otherWs] }),
+    ).toMatchObject({
       deleted: 2,
       failed: 0,
     })
@@ -217,10 +222,16 @@ describe('file cleanup', () => {
   it('keeps the database retry anchor when R2 deletion fails and succeeds on the next run', async () => {
     const row = await fixture({ status: 'pending', createdAt: new Date(Date.now() - 3_600_001) })
     const fail = { delete: vi.fn().mockRejectedValue(new Error('object delete failed')) }
-    expect(await cleanupFiles(db, fail)).toMatchObject({ deleted: 0, failed: 1 })
+    expect(await cleanupFiles(db, fail, { workspaceIds: [ws] })).toMatchObject({
+      deleted: 0,
+      failed: 1,
+    })
     expect(await scoped(db, ws).findById(file, row.id)).toBeDefined()
     expect(await storageEnv.FILES.head(row.r2Key)).not.toBeNull()
-    expect(await cleanupFiles(db, storageEnv.FILES)).toMatchObject({ deleted: 1, failed: 0 })
+    expect(await cleanupFiles(db, storageEnv.FILES, { workspaceIds: [ws] })).toMatchObject({
+      deleted: 1,
+      failed: 0,
+    })
     expect(await storageEnv.FILES.head(row.r2Key)).toBeNull()
   })
 })
@@ -252,12 +263,13 @@ describe('file cleanup safeguards (add-ops-safeguards 1.2)', () => {
     }
     const warn = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
-      // 每轮 2 个空间：最早到期的两个空间先处理
-      const first = await cleanupFiles(db, storageEnv.FILES, { workspaceCap: 2 })
+      // 每轮 2 个空间：最早到期的两个空间先处理（范围内排序，不依赖库中有没有更早的遗留数据）
+      const workspaceIds = [oldest, middle, newest]
+      const first = await cleanupFiles(db, storageEnv.FILES, { workspaceCap: 2, workspaceIds })
       expect(first.guard).toMatchObject({ capReached: true, tripped: [] })
       for (const row of [...files.oldest, ...files.middle]) expect(await exists(row)).toBe(false)
       for (const row of files.newest) expect(await exists(row)).toBe(true)
-      await cleanupFiles(db, storageEnv.FILES, { workspaceCap: 2 })
+      await cleanupFiles(db, storageEnv.FILES, { workspaceCap: 2, workspaceIds })
       for (const row of files.newest) expect(await exists(row)).toBe(false)
       // 对象上限：一个空间 3 个文件、每轮 2 个对象
       const big = await deletedWorkspace(new Date('2024-02-15T00:00:00Z'))
@@ -266,10 +278,10 @@ describe('file cleanup safeguards (add-ops-safeguards 1.2)', () => {
         await fixture({ workspaceId: big, createdAt: new Date('2025-01-02T00:00:00Z') }),
         await fixture({ workspaceId: big, createdAt: new Date('2025-01-03T00:00:00Z') }),
       ]
-      const capped = await cleanupFiles(db, storageEnv.FILES, { objectCap: 2 })
+      const capped = await cleanupFiles(db, storageEnv.FILES, { objectCap: 2, workspaceIds: [big] })
       expect(capped).toMatchObject({ deleted: 2, guard: { processed: 2, capReached: true } })
       expect(await Promise.all(rows.map(exists))).toEqual([false, false, true])
-      await cleanupFiles(db, storageEnv.FILES, { objectCap: 2 })
+      await cleanupFiles(db, storageEnv.FILES, { objectCap: 2, workspaceIds: [big] })
       expect(await exists(rows[2] as { id: string })).toBe(false)
     } finally {
       warn.mockRestore()
@@ -281,11 +293,115 @@ describe('file cleanup safeguards (add-ops-safeguards 1.2)', () => {
     const normal = await deletedWorkspace(new Date('2024-05-01T00:00:00Z'))
     const kept = await fixture({ workspaceId: corrupted })
     const removed = await fixture({ workspaceId: normal })
-    const result = await cleanupFiles(db, storageEnv.FILES)
+    const result = await cleanupFiles(db, storageEnv.FILES, { workspaceIds: [corrupted, normal] })
     expect(result.guard.tripped).toContainEqual({ reason: 'rows-out-of-range', count: 1 })
     expect(await exists(kept)).toBe(true)
     expect(await storageEnv.FILES.head(kept.r2Key)).not.toBeNull()
     expect(await exists(removed)).toBe(false)
+  })
+
+  /** 记录每条发出 SQL 的客户端（postgres.js 的 debug 回调），只取候选空间查询 */
+  function recordingDb() {
+    const queries: { query: string; params: unknown[] }[] = []
+    const recording = createDb(env.HYPERDRIVE, {
+      debug: (_connection, query, params) => queries.push({ query, params }),
+    })
+    const candidates = () => {
+      const found = queries.filter((q) => q.query.includes('select f.workspace_id from file f'))
+      queries.length = 0
+      expect(found).toHaveLength(1)
+      return found[0] as { query: string; params: unknown[] }
+    }
+    return { db: recording, candidates }
+  }
+  // 生产 cron 不传 workspaceIds：候选查询须与加入该选项前逐字相同（文本取自加入前的实现）
+  const UNSCOPED_CANDIDATES = `
+    select f.workspace_id from file f join organization o on o.id=f.workspace_id
+    where not exists(select 1 from studio_work w where w.file_id=f.id) and (
+      (f.status='pending' and f.created_at>=$1 and f.created_at<$2)
+      or (o.deleted_at>=$3 and o.deleted_at<=$4)
+      or (f.purpose='ai_output' and f.status='ready' and f.deleted_at>=$5 and f.deleted_at<=$6)
+    )
+    group by f.workspace_id
+    order by min(case
+      when o.deleted_at>=$7 and o.deleted_at<=$8 then o.deleted_at+$9*interval '1 millisecond'
+      when f.status='pending' then f.created_at+$10*interval '1 millisecond'
+      else f.deleted_at end), f.workspace_id
+    limit $11`
+
+  it('without workspaceIds the candidate query text and parameters are unchanged and nothing is deleted', async () => {
+    const { db: recording, candidates } = recordingDb()
+    try {
+      const bucket = { delete: vi.fn() }
+      // 对象上限 0：只执行探测与候选查询，循环开始即退出，不会动到并行用例的数据
+      // cleanup-scope: unscoped-ok 对象上限为 0，不读取也不删除任何文件
+      expect(await cleanupFiles(recording, bucket, { objectCap: 0 })).toMatchObject({
+        deleted: 0,
+        failed: 0,
+      })
+      const unscoped = candidates()
+      expect(unscoped.query).toBe(UNSCOPED_CANDIDATES)
+      const floor = BULK_JOB_TIME_FLOOR.toISOString()
+      const [, pending, , retained, , now] = unscoped.params
+      // postgres.js 把数字参数序列化为文本
+      expect(unscoped.params).toEqual([
+        floor,
+        pending,
+        floor,
+        retained,
+        floor,
+        now,
+        floor,
+        retained,
+        String(30 * 86_400_000),
+        String(3_600_000),
+        String(FILES_CLEANUP_WORKSPACE_CAP),
+      ])
+      expect(bucket.delete).not.toHaveBeenCalled()
+    } finally {
+      await recording.$client.end()
+    }
+  })
+
+  it('workspaceIds only narrows candidates: storage deletes stay inside the scope', async () => {
+    const { db: recording, candidates } = recordingDb()
+    try {
+      // 范围外的空间到期更早，不限范围时会排在第一位
+      const outside = await deletedWorkspace(new Date('2024-01-01T00:00:00Z'))
+      const inside = await deletedWorkspace(new Date('2024-02-01T00:00:00Z'))
+      const outsideRow = await fixture({ workspaceId: outside })
+      const insideRow = await fixture({ workspaceId: inside })
+      const bucket = { delete: vi.fn((key: string) => storageEnv.FILES.delete(key)) }
+      expect(await cleanupFiles(recording, bucket, { workspaceIds: [inside] })).toMatchObject({
+        deleted: 1,
+        failed: 0,
+      })
+      // 收窄后只多一个空间条件，其余文本不变、后续参数顺延一位
+      const scoped = candidates()
+      expect(scoped.query).toBe(
+        UNSCOPED_CANDIDATES.replace(
+          /\$(\d+)/g,
+          (_, n) => `$${Number(n) >= 7 ? Number(n) + 1 : n}`,
+        ).replace(')\n    group by', ') and f.workspace_id in ($7)\n    group by'),
+      )
+      expect(scoped.params[6]).toBe(inside)
+      expect(scoped.params).toHaveLength(12)
+      // 对象删除只针对候选集：范围外的记录与对象都还在
+      expect(bucket.delete.mock.calls).toEqual([[insideRow.r2Key]])
+      expect(await exists(insideRow)).toBe(false)
+      expect(await exists(outsideRow)).toBe(true)
+      expect(await storageEnv.FILES.head(outsideRow.r2Key)).not.toBeNull()
+      // 空范围不选任何空间
+      expect(await cleanupFiles(recording, bucket, { workspaceIds: [] })).toMatchObject({
+        deleted: 0,
+        failed: 0,
+      })
+      expect(candidates().query).toContain(') and false\n    group by')
+      expect(bucket.delete).toHaveBeenCalledTimes(1)
+      expect(await exists(outsideRow)).toBe(true)
+    } finally {
+      await recording.$client.end()
+    }
   })
 
   it.each([
@@ -300,7 +416,7 @@ describe('file cleanup safeguards (add-ops-safeguards 1.2)', () => {
       await fixture({ status: 'pending', createdAt: new Date(Date.now() - 2 * 3_600_000) }),
     ]
     const bucket = { delete: vi.fn() }
-    expect(await cleanupFiles(db, bucket, options)).toEqual({
+    expect(await cleanupFiles(db, bucket, { ...options, workspaceIds: [expired, ws] })).toEqual({
       deleted: 0,
       failed: 0,
       guard: { processed: 0, capReached: false, tripped: [{ reason }] },

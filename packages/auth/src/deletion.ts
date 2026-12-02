@@ -125,7 +125,20 @@ export const DELETION_CLEANUP_CAP = 200
 export async function retryDeletionCleanup(
   db: Database,
   kv: Pick<KeyValueStore, 'delete'>,
-  { now = new Date() }: { now?: Date } = {},
+  {
+    now = new Date(),
+    manifestIds,
+  }: {
+    now?: Date
+    /**
+     * 仅供测试：把候选清单收窄到给定 verification id。并行运行的测试文件共用一个库，不限范围的
+     * 重试会处理别的用例的清单、让双方的计数断言互相干扰。生产调用（jobs 的 cron）不传，此时两条
+     * 候选查询与未加此选项前逐字相同；区间外探测、时钟检查与上限报告仍按全库计算。传入时只会少选：
+     * 过期删除与缓存重试都只针对范围内的清单。
+     * 测试中的调用必须传入（scripts/check-cleanup-scope.mjs 检查）。
+     */
+    manifestIds?: readonly string[]
+  } = {},
 ) {
   const reserved = `${DELETION_CLEANUP_PREFIX}%`
   const floor = BULK_JOB_TIME_FLOOR.toISOString()
@@ -135,13 +148,20 @@ export async function retryDeletionCleanup(
   const dbNow = new Date(probe?.db_now ?? Number.NaN)
   const verdict = checkBulkJobTime({ appNow: now, dbNow })
   if (!verdict.ok) return { completed: 0, failed: 0, guard: bulkJobSkipped(verdict.reason) }
+  // 范围条件紧跟在原条件之后、不带额外空白：不传 manifestIds 时插入空片段，SQL 文本不变
+  const scope = () =>
+    manifestIds
+      ? manifestIds.length
+        ? db.$client` and id in ${db.$client([...manifestIds])}`
+        : db.$client` and false`
+      : db.$client``
   const expired = await db.$client<{ id: string }[]>`
     delete from verification where id in (select id from verification
-      where identifier like ${reserved} and expires_at>=${floor} and expires_at<=now()
+      where identifier like ${reserved} and expires_at>=${floor} and expires_at<=now()${scope()}
       order by expires_at, id limit ${DELETION_CLEANUP_CAP})
     returning id`
   const rows = await db.$client<{ id: string; value: string }[]>`
-    select id,value from verification where identifier like ${reserved} and expires_at>now()
+    select id,value from verification where identifier like ${reserved} and expires_at>now()${scope()}
     order by expires_at, id limit ${DELETION_CLEANUP_CAP - expired.length}`
   let completed = 0
   let failed = 0

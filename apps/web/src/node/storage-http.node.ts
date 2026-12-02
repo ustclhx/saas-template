@@ -218,9 +218,15 @@ it('rejects actual-size mismatch and preserves a cleanup anchor when deletion fa
   await scoped(db, workspaceId).updateById(file, failedId, {
     createdAt: new Date(Date.now() - 7_200_000),
   })
-  expect(await cleanupFiles(db, failing)).toMatchObject({ failed: 1 })
+  // 只处理本用例的空间：同一库里其他用例的候选文件不计入断言
+  expect(await cleanupFiles(db, failing, { workspaceIds: [workspaceId] })).toMatchObject({
+    failed: 1,
+  })
   expect((await scoped(db, workspaceId).findById(file, failedId)).deletedAt).not.toBeNull()
-  expect(await cleanupFiles(db, storage)).toMatchObject({ deleted: 1, failed: 0 })
+  expect(await cleanupFiles(db, storage, { workspaceIds: [workspaceId] })).toMatchObject({
+    deleted: 1,
+    failed: 0,
+  })
   expect(await storage.head(anchor.r2Key)).toBeNull()
 })
 

@@ -36,6 +36,14 @@ export interface FilesCleanupOptions {
   readonly workspaceRetentionDays?: number
   readonly workspaceCap?: number
   readonly objectCap?: number
+  /**
+   * 仅供测试：把候选空间收窄到给定 id。并行运行的测试文件共用一个库，不限范围的清理会处理
+   * 别的用例刚准备好的文件、让双方断言互相干扰。生产调用（jobs 的 cron）不传，此时候选查询与
+   * 未加此选项前逐字相同；区间外探测、时钟检查与上限报告仍按全库计算。传入时只会少选空间：
+   * 后续读取与对象删除都只在候选空间内进行，不会删除范围外的对象。
+   * 测试中的调用必须传入（scripts/check-cleanup-scope.mjs 检查）。
+   */
+  readonly workspaceIds?: readonly string[]
 }
 
 /**
@@ -76,6 +84,13 @@ export async function cleanupFiles(
   const pending = pendingBefore.toISOString()
   const retained = workspaceBefore.toISOString()
   const now = dbNow.toISOString()
+  // 范围条件紧跟在原条件之后、不带额外空白：不传 workspaceIds 时插入空片段，SQL 文本不变
+  const { workspaceIds } = options
+  const scope = workspaceIds
+    ? workspaceIds.length
+      ? db.$client` and f.workspace_id in ${db.$client([...workspaceIds])}`
+      : db.$client` and false`
+    : db.$client``
   // 系统任务只跨空间发现候选；文件读取与删除在下方通过 scoped 执行。
   // 到期时刻：未确认上传 = 创建 + 1 小时；过期空间 = 删除 + 保留期；废弃产出 = 标记删除时。
   const workspaces = await db.$client<{ workspace_id: string }[]>`
@@ -84,7 +99,7 @@ export async function cleanupFiles(
       (f.status='pending' and f.created_at>=${floor} and f.created_at<${pending})
       or (o.deleted_at>=${floor} and o.deleted_at<=${retained})
       or (f.purpose='ai_output' and f.status='ready' and f.deleted_at>=${floor} and f.deleted_at<=${now})
-    )
+    )${scope}
     group by f.workspace_id
     order by min(case
       when o.deleted_at>=${floor} and o.deleted_at<=${retained} then o.deleted_at+${workspaceRetentionMs}*interval '1 millisecond'

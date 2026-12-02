@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 测试中的全库清理调用必须限定范围（fix/ai-cleanup-test-isolation）。
+// 测试中的全库清理调用必须限定范围（fix/ai-cleanup-test-isolation，cleanupFiles 与 retryDeletionCleanup 随后加入）。
 // 各包集成测试共用一个库，vitest 并行运行测试文件、turbo 并行运行多个包；不限范围的清理会处理
 // 其他用例刚准备好的数据，让双方断言偶发失败（本地 9 个 worker 时约 20%，CI 3 个 worker 时罕见）。
 // 本检查在 pnpm check 中静态扫描测试文件：下列函数的调用参数里必须字面出现对应的范围选项。
@@ -13,7 +13,11 @@ import { pathToFileURL } from 'node:url'
 const ROOT = resolve(import.meta.dirname, '..')
 
 /** 需要限定范围的清理函数与其范围选项 */
-export const SCOPED_CLEANUPS = [{ name: 'cleanupExpiredWorkspaces', option: 'workspaceIds' }]
+export const SCOPED_CLEANUPS = [
+  { name: 'cleanupExpiredWorkspaces', option: 'workspaceIds' },
+  { name: 'cleanupFiles', option: 'workspaceIds' },
+  { name: 'retryDeletionCleanup', option: 'manifestIds' },
+]
 
 const SCAN_DIRS = ['apps', 'packages', 'plugins']
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.wrangler', '.output', '.turbo'])
@@ -28,11 +32,15 @@ function walk(dir) {
   })
 }
 
-/** 测试文件：*.test / *.spec / *.probe，或位于 test、e2e、probe 目录下 */
-export function isTestFile(path) {
+/**
+ * 测试文件：*.test / *.spec / *.probe，位于 test、e2e、probe 目录下，或从 vitest 导入
+ * （如 apps/web/src/node/*.node.ts 由单独的 vitest 配置运行，文件名不带 .test）
+ */
+export function isTestFile(path, text = '') {
   return (
     /\.(test|spec|probe)\.[cm]?[jt]sx?$/.test(path) ||
-    /(^|[/\\])(test|tests|e2e|probe)[/\\]/.test(path)
+    /(^|[/\\])(test|tests|e2e|probe)[/\\]/.test(path) ||
+    /\bfrom\s+['"]vitest['"]/.test(text)
   )
 }
 
@@ -111,7 +119,7 @@ export function checkCleanupScope(root = ROOT) {
       const file = relative(root, path)
       const text = readFileSync(path, 'utf8')
       if (!SCOPED_CLEANUPS.some(({ name }) => text.includes(name))) continue
-      for (const problem of findScopeProblems(text, { test: isTestFile(file) }))
+      for (const problem of findScopeProblems(text, { test: isTestFile(file, text) }))
         problems.push({ file, ...problem })
     }
   }

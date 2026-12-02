@@ -137,9 +137,10 @@ export interface SetupOptions {
 }
 
 /** 记录每条发出 SQL 的数据库客户端，用于断言查询文本（postgres.js 的 debug 回调） */
-export function recordingDb() {
+export function recordingDb(options: { max?: number } = {}) {
   const queries: { query: string; params: unknown[] }[] = []
   const db = createDb(env.HYPERDRIVE, {
+    ...options,
     debug: (_connection, query, params) => queries.push({ query, params }),
   })
   return { db, queries }
