@@ -10,7 +10,7 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import templateConfig from '../../../template.config.ts'
 import { FINAL_USAGE, LONG_TAIL, PREFIX, SHORT_TAIL } from './ai-chat-disconnect.model.ts'
-import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -127,7 +127,8 @@ async function assertAccounting(page: Page, f: Fixture, messageId: string, charg
   await page.goto(`/app/${f.slug}/usage`)
   const row = page.getByRole('row').filter({ hasText: messageId })
   await expect(row).toHaveCount(1)
-  await expect(row.getByRole('cell').nth(1)).toHaveText('consume')
+  // 流水类型按文案显示（usage.tsx 的 consume → usage_page_type_consume）
+  await expect(row.getByRole('cell').nth(1)).toHaveText(message('usage_page_type_consume'))
   await expect(row.getByRole('cell').nth(2)).toHaveText(String(-charge))
 }
 

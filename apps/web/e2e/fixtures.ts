@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
@@ -43,6 +43,21 @@ export async function expectHeadingsWithoutSkips(page: Page) {
     )
   const skips = levels.filter((level, index) => index > 0 && level > (levels[index - 1] ?? 0) + 1)
   expect(skips, `标题层级：${levels.join(' → ')}`).toEqual([])
+}
+
+/**
+ * 界面文案原文：从 messages/<语言>/*.json 按文案键取值，与页面引用同一个键，文案改了用例不必跟着改。
+ * 只用于不带参数的纯文本文案；默认取模板默认语言（e2e 浏览器未设偏好时页面按它渲染）。
+ */
+export function message(key: string, locale: string = templateConfig.i18n.defaultLocale) {
+  const dir = new URL(`../messages/${locale}/`, import.meta.url)
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.json'))) {
+    const value = (JSON.parse(readFileSync(new URL(file, dir), 'utf8')) as Record<string, unknown>)[
+      key
+    ]
+    if (typeof value === 'string') return value
+  }
+  throw new Error(`messages/${locale} 中没有纯文本文案 ${key}`)
 }
 
 export const PASSWORD = 'correct-horse-battery'
