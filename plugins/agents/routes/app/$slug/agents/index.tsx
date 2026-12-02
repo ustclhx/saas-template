@@ -11,8 +11,8 @@ export const Route = createFileRoute('/app/$slug/agents/')({
   component: AgentsPage,
   pendingComponent: AgentListSkeleton,
   errorComponent: AgentsError,
-  // 页头即页面标题（与对话页一致），顶部条不再重复「Agent」
-  staticData: { shellTitle: false },
+  // 桌面由正文页头承担页面 h1、顶部条不出标题；手机宽度标题回到顶部条（设计稿 ListMobile.dc.html）
+  staticData: { shellTitle: 'mobile' },
 })
 
 function AgentsPage() {

@@ -23,6 +23,7 @@ vi.mock('@tanstack/react-router', () => ({
   useRouter: () => router,
 }))
 
+import { AppShellBarContext } from '@web/features/app-shell/bar.tsx'
 import { createAgentConversation, deleteAgentConversation } from './agents.functions.ts'
 import { AgentListPage, type AgentListPageData } from './list-page.tsx'
 
@@ -93,6 +94,21 @@ describe('agent 对话列表', () => {
     expect(headings).toHaveLength(1)
     expect(headings[0]?.textContent).toBe(m.agents_title())
     expect(headings[0]?.className).toContain('text-heading-lg')
+  })
+
+  it('侧边栏布局下正文页头手机宽度隐藏（标题在顶部条），顶部布局两种宽度都保留', () => {
+    const slots = { title: null, actions: null, progress: null }
+    const { unmount } = render(
+      <AppShellBarContext.Provider value={slots}>
+        <AgentListPage slug="personal" page={page()} />
+      </AppShellBarContext.Provider>,
+    )
+    const header = screen.getByRole('heading', { level: 1 }).parentElement?.parentElement
+    expect(header?.className).toContain('max-md:hidden')
+    unmount()
+    render(<AgentListPage slug="personal" page={page()} />)
+    const topbar = screen.getByRole('heading', { level: 1 }).parentElement?.parentElement
+    expect(topbar?.className).not.toContain('max-md:hidden')
   })
 
   it('每行显示标题（空标题为新对话）、最近一轮状态、agent 与模型', () => {

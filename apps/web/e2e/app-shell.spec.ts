@@ -152,6 +152,27 @@ test.describe('sidebar 布局', () => {
       await noHorizontalScroll(page)
     }
   })
+
+  // shellTitle: 'mobile'（设计稿 agents/ListMobile.dc.html）：手机宽度标题在顶部条，桌面由正文页头承担；
+  // 两个 h1 都在 DOM 中，任一宽度下按角色只能查到一个
+  test('agents 列表：手机宽度唯一的 h1 在顶部条，桌面宽度唯一的 h1 在正文', async ({ page }) => {
+    test.skip(!templateConfig.plugins.agents, 'agents 插件未启用')
+    test.slow()
+    const base = await newUser(page)
+    await page.goto(`${base.replace(/\/$/, '')}/agents`)
+    const bar = page.locator('header')
+    const h1 = page.getByRole('heading', { level: 1 })
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(h1).toHaveCount(1)
+    await expect(bar.getByRole('heading', { level: 1 })).toHaveText('Agents')
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveCount(0)
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await expect(h1).toHaveCount(1)
+    await expect(bar.getByRole('heading', { level: 1 })).toHaveCount(0)
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('Agents')
+  })
 })
 
 test.describe('topbar 布局', () => {
