@@ -5,6 +5,7 @@
 // 本检查在 pnpm check 中静态扫描测试文件：下列函数的调用参数里必须字面出现对应的范围选项。
 // 局限：只看调用处的参数文本，不追踪变量与展开（`fn(db, opts)` 会被拦下，请把选项写在调用处）；
 // 确实无副作用的不限范围调用（如上限为 0 只为观察 SQL），在调用的上一行注明 `cleanup-scope: unscoped-ok <原因>`。
+// 反向：非测试文件调用时不得传范围选项（只供测试），防止生产代码误用后漏清。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -53,24 +54,51 @@ function argumentText(text, open) {
   return text.slice(open + 1)
 }
 
-/** 返回文本中未限定范围的调用：{ name, option, line } */
-export function findUnscopedCalls(text) {
+/** 豁免注释必须带非空原因：`cleanup-scope: unscoped-ok <原因>` */
+const ALLOW_WITH_REASON = /cleanup-scope: unscoped-ok\s+\S/
+
+/**
+ * 测试文件（test=true）：调用须字面传入范围选项且不能是 undefined；不允许脱离调用括号的引用
+ * （赋值给变量、作为对象属性值、.call/.apply/.bind），否则调用处无法检查。
+ * 非测试文件（test=false）：范围选项只供测试，生产代码传入即报错。
+ * 返回 { name, option, line, reason }，reason 为 alias / unscoped / undefined-scope / reference /
+ * allow-without-reason / production-scope。
+ */
+export function findScopeProblems(text, { test = true } = {}) {
   const lines = text.split('\n')
+  const lineOf = (index) => text.slice(0, index).split('\n').length
   const problems = []
   for (const { name, option } of SCOPED_CLEANUPS) {
-    // 改名导入会绕过按名称的扫描，直接拒绝
-    if (new RegExp(`\\b${name}\\s+as\\s+\\w`).test(text))
-      problems.push({ name, option, line: 0, reason: 'alias' })
+    const push = (line, reason) => problems.push({ name, option, line, reason })
+    if (test) {
+      // 改名导入会绕过按名称的扫描，直接拒绝
+      if (new RegExp(`\\b${name}\\s+as\\s+\\w`).test(text)) push(0, 'alias')
+      // 脱离调用括号的引用：.call/.apply/.bind、赋值（排除 == / === / =>）、对象属性值
+      const reference = new RegExp(
+        `\\b${name}\\s*\\.\\s*(?:call|apply|bind)\\b|(?<![=!<>])=\\s*${name}\\b(?!\\s*\\()|[^?\\s]\\s*:\\s*${name}\\b(?!\\s*\\()`,
+        'g',
+      )
+      for (const match of text.matchAll(reference)) push(lineOf(match.index), 'reference')
+    }
     const call = new RegExp(`\\b${name}\\s*\\(`, 'g')
     for (const match of text.matchAll(call)) {
       const before = text.slice(0, match.index)
       if (/\bfunction\s+$/.test(before)) continue
-      const line = before.split('\n').length
+      const line = lineOf(match.index)
       const args = argumentText(text, match.index + match[0].length - 1)
-      if (new RegExp(`\\b${option}\\b`).test(args)) continue
-      if ((lines[line - 2] ?? '').includes(ALLOW) || (lines[line - 1] ?? '').includes(ALLOW))
+      const scoped = new RegExp(`\\b${option}\\b`).test(args)
+      if (!test) {
+        if (scoped) push(line, 'production-scope')
         continue
-      problems.push({ name, option, line, reason: 'unscoped' })
+      }
+      if (scoped) {
+        if (new RegExp(`\\b${option}\\s*:\\s*(?:undefined|void\\s+0)\\b`).test(args))
+          push(line, 'undefined-scope')
+        continue
+      }
+      const marker = [lines[line - 2] ?? '', lines[line - 1] ?? ''].find((l) => l.includes(ALLOW))
+      if (!marker) push(line, 'unscoped')
+      else if (!ALLOW_WITH_REASON.test(marker)) push(line, 'allow-without-reason')
     }
   }
   return problems
@@ -81,24 +109,29 @@ export function checkCleanupScope(root = ROOT) {
   for (const dir of SCAN_DIRS) {
     for (const path of walk(join(root, dir))) {
       const file = relative(root, path)
-      if (!isTestFile(file)) continue
       const text = readFileSync(path, 'utf8')
       if (!SCOPED_CLEANUPS.some(({ name }) => text.includes(name))) continue
-      for (const problem of findUnscopedCalls(text)) problems.push({ file, ...problem })
+      for (const problem of findScopeProblems(text, { test: isTestFile(file) }))
+        problems.push({ file, ...problem })
     }
   }
   return problems
 }
 
+const MESSAGES = {
+  alias: (p) => `测试中不要改名导入 ${p.name}，否则无法检查范围`,
+  unscoped: (p) =>
+    `测试中调用 ${p.name} 须传 ${p.option}，只处理本用例的数据（或在上一行注明 ${ALLOW} <原因>）`,
+  'undefined-scope': (p) => `${p.option} 不能是 undefined，否则等于不限范围`,
+  reference: (p) => `测试中只能直接调用 ${p.name}，不要赋值、作为属性值或经 call/apply/bind 调用`,
+  'allow-without-reason': () => `${ALLOW} 后面须写明原因`,
+  'production-scope': (p) => `${p.option} 只供测试收窄范围，生产代码调用 ${p.name} 不得传入`,
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const problems = checkCleanupScope()
   if (problems.length) {
-    for (const p of problems)
-      console.error(
-        p.reason === 'alias'
-          ? `${p.file}: 测试中不要改名导入 ${p.name}，否则无法检查范围`
-          : `${p.file}:${p.line}: 测试中调用 ${p.name} 须传 ${p.option}，只处理本用例的数据（或在上一行注明 ${ALLOW} <原因>）`,
-      )
+    for (const p of problems) console.error(`${p.file}:${p.line}: ${MESSAGES[p.reason](p)}`)
     process.exit(1)
   }
   console.log('check-cleanup-scope: ok')
