@@ -107,6 +107,8 @@
 <!-- template-only:start -->
 - **staging-acceptance**：`e2e/staging-acceptance/` 的 14 份配置（7 份 `.local` 在本地隔离库运行），
   必须运行的时机见 [Staging 验收脚本](runbooks/staging-acceptance.md)「什么时候必须跑」。
+- **模板发版**：发版前经 heavy.sh 跑 `pnpm test:create-project:verify`（五种配置真实生成副本并安装、检查、构建），
+  并在发版准备 PR 的汇报里写明结果（每种配置通过与否、耗时）。
 <!-- template-only:end -->
 
 ## 7. 新增或修改 workflow 的检查清单
