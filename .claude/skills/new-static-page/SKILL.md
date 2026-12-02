@@ -11,13 +11,13 @@ description: 在本模板新增或修改公开静态页、法律页、博客与�
 
 先过设计稿关卡：
 
-1. 判断是否需要设计稿：新增独立页面、新营销区块或改变现有版式需要；在已有集合（legal、blog、docs、guides）中新增或修改文章、文案、小样式与缺陷修复免。唯一标准见 `docs/design-system.md` §8.1，拿不准时向使用者确认。
+1. 判断是否需要设计稿：新增独立页面、新营销区块或改变现有版式需要；在已有集合（legal、blog、docs、guides）中新增或修改文章、文案、小样式与缺陷修复免。唯一标准见 `docs/design-system.md` §8.1，拿不准时向设计师或使用者确认。
 2. 需要时查原型索引（衍生项目 `docs/design/prototypes/README.md`，模板 `docs/design-system/prototypes/README.md`）：本页面有一行且该行的副本文件存在才算通过。
    ```sh
    INDEX=$(test -f .template-base.json && echo docs/design/prototypes/README.md || echo docs/design-system/prototypes/README.md)
    grep -n '<页面或路由>' "$INDEX"
    ```
-3. 不通过时转入 `ui-design` 技能；在此之前不创建路由或组件文件。不能与使用者直接对话的 agent 停止并报告。
+3. 不通过时转入 `ui-design` 技能；在此之前不创建路由或组件文件。不能出稿的 agent（Codex、子代理、并行 worker）找设计师出稿，项目没有设计师时停止并报告。
 
 确认用户给出的 URL、集合、slug、启用语言、标题/描述、正文和上线时间。检查 `template.config.ts` 的 `marketing.enabled`、`i18n.enabled`、`i18n.locales`、默认语言，以及博客/文档功能开关。
 

@@ -85,3 +85,24 @@ test('设计规范文档以仓库为唯一来源、不登记 Artifact 链接，�
     assert.ok(existsSync(resolve(ROOT, 'docs', link)), `docs/design-system.md 链接不存在：${link}`)
   }
 })
+
+test('设计关卡：确认者分使用者与设计师，真机验收不是前置条件', () => {
+  const doc = read('docs/design-system.md')
+  const gate = doc.slice(doc.indexOf('\n## 8. 设计关卡'), doc.indexOf('\n## 9. '))
+  const design = skill('ui-design')
+  for (const [name, text] of [
+    ['docs/design-system.md §8', gate],
+    ['ui-design', design],
+  ]) {
+    // 使用者 2026-12-02 决定：三类由使用者确认，其余由设计师确认
+    for (const term of ['视觉方向', '首页的整体改版', '核心流程', '设计师', '确认者与依据'])
+      assert.ok(text.includes(term), `${name} 缺少「${term}」`)
+    assert.doesNotMatch(text, /使用者确认原话 \|/, `${name} 仍使用旧的索引表头`)
+    assert.match(text, /真机验收只在使用者要抽查时做/, `${name} 缺少真机验收规则`)
+  }
+  // 核心流程清单只在规范中定义，技能引用
+  for (const flow of ['注册与登录', '生成', '付费墙', '结账'])
+    assert.ok(gate.includes(flow), `设计规范核心流程缺少「${flow}」`)
+  for (const name of ['new-page', 'new-static-page'])
+    assert.match(skill(name), /不能出稿的 agent[^\n]*找设计师出稿/, `${name} 缺设计稿时应找设计师`)
+})
