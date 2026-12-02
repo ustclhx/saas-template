@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isMain } from '../../../scripts/lib/is-main.mjs'
 
 export const TYPE_SCALE_FILE = resolve(import.meta.dirname, '../src/lib/type-scale.ts')
 const START = '// <generated:type-classes>\n'
@@ -50,7 +51,7 @@ export function withGeneratedBlock(source, typeStyles) {
   return `${source.slice(0, start + START.length)}${renderTypeClasses(typeStyles)}${source.slice(end)}`
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const { typeStyles } = await import(pathToFileURL(TYPE_SCALE_FILE).href)
   const source = readFileSync(TYPE_SCALE_FILE, 'utf8')
   const next = withGeneratedBlock(source, typeStyles)

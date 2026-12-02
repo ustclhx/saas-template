@@ -4,9 +4,9 @@ import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { postprocessProject } from './create-project.mjs'
+import { isMain } from './lib/is-main.mjs'
 import { readBaseRecord, serializeBaseRecord } from './template-base.mjs'
 import { compareVersions, listReleases } from './template-release.mjs'
 import { cloneTemplate, generateAt, resolveCommit } from './template-sync/generate.mjs'
@@ -737,7 +737,7 @@ export async function main(argv) {
   return command(rest)
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).then(
     (code) => {
       process.exitCode = code

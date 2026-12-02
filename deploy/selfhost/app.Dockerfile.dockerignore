@@ -22,6 +22,10 @@ deploy/selfhost/*
 !scripts/
 scripts/*
 !scripts/sentry-node-maps.mjs
+# 上述脚本与 apps/web/scripts/check-node-requires.mjs 共用的入口判断
+!scripts/lib/
+scripts/lib/*
+!scripts/lib/is-main.mjs
 !scripts/plugins/
 !scripts/plugins/**
 scripts/plugins/*.test.mjs

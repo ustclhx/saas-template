@@ -9,7 +9,7 @@
 // 反向：非测试文件调用时不得传范围选项（只供测试），防止生产代码误用后漏清。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isMain } from './lib/is-main.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -161,7 +161,7 @@ const MESSAGES = {
   'production-scope': (p) => `${p.option} 只供测试收窄范围，生产代码调用 ${p.name} 不得传入`,
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isMain(import.meta.url)) {
   const problems = checkCleanupScope()
   if (problems.length) {
     for (const p of problems) console.error(`${p.file}:${p.line}: ${MESSAGES[p.reason](p)}`)

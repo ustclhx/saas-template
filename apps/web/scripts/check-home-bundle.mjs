@@ -11,8 +11,8 @@
 // 用法：node scripts/check-home-bundle.mjs [dist/client] [dist/server]；`pnpm build` 在预渲染后自动执行。
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import { isMain } from '../../../scripts/lib/is-main.mjs'
 
 /**
  * 首页不应出现的代码特征：mdast-util-to-hast 的 id 前缀、GFM 脚注区属性、阅读器自身的标记、
@@ -284,7 +284,7 @@ export function checkServerHomeBundle(serverDir) {
   return { files, routeEntries, ...scan(serverDir, files, RENDERER_MARKERS) }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const clientDir = resolve(process.argv[2] ?? join(dirname(process.argv[1]), '../dist/client'))
   const serverDir = resolve(process.argv[3] ?? join(clientDir, '../server'))
   const options = readPerformanceOptions(join(clientDir, '..'))

@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMain } from './lib/is-main.mjs'
 
 export const REGISTRY_PATH = 'docs/third-party.md'
 export const DEPS_PATH = 'scripts/third-party-deps.json'
@@ -165,7 +166,7 @@ export function checkThirdParty(root) {
   ]
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const root = resolve(fileURLToPath(import.meta.url), '../..')
   const problems = checkThirdParty(root)
   if (problems.length > 0) {

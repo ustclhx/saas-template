@@ -2,9 +2,9 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import * as ast from 'typescript/unstable/ast'
 import { API } from 'typescript/unstable/async'
+import { isMain } from './lib/is-main.mjs'
 
 export async function checkPaymentRuntime(root, paths) {
   const diagnostics = []
@@ -57,7 +57,7 @@ export async function checkPaymentRuntime(root, paths) {
   return diagnostics
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const root = resolve(process.argv[2] ?? resolve(import.meta.dirname, '..'))
   const paths = [
     ...new Set(

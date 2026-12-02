@@ -12,6 +12,7 @@ import {
   splitTopLevel,
   stripComments,
 } from '../packages/ui/tools/contrast.mjs'
+import { isMain } from './lib/is-main.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const BRAND = 'apps/web/src/styles/brand.css'
@@ -781,7 +782,7 @@ export function formatReport(result) {
   return { ok: problems === 0, text: lines.join('\n') }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const { ok, text } = formatReport(await checkBrandContrast())
   if (ok) console.log(text)
   else {

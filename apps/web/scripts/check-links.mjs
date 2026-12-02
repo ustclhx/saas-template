@@ -16,6 +16,7 @@ import https from 'node:https'
 import { createServer } from 'node:net'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { isMain } from '../../../scripts/lib/is-main.mjs'
 import {
   ACCEPT_LANGUAGE_VARIANTS,
   acceptLanguagePaths,
@@ -518,7 +519,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
+if (isMain(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error)
     process.exitCode = 1

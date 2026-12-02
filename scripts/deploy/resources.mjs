@@ -9,6 +9,7 @@
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import {
   CloudflareApiError,
@@ -349,7 +350,7 @@ export async function run({
   return 0
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const root = fileURLToPath(new URL('../../', import.meta.url))
   if (!existsSync(join(root, 'apps', 'web', 'wrangler.jsonc'))) {
     console.error('找不到 apps/web/wrangler.jsonc')

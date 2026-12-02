@@ -5,7 +5,7 @@
 // 任何不确定（缺数据、API 失败、事件不认识、树不一致）都回退 full；脚本自身从不因此失败。
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, lstatSync, readFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 
 export const WORKFLOW_FILE = 'ci.yml'
 export const TESTED_JOB_PREFIX = 'tested-tree '
@@ -274,6 +274,6 @@ async function main(argv, env) {
     appendFileSync(env.GITHUB_OUTPUT, `mode=${result.mode}\ntree=${result.tree}\n`)
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2), process.env)
 }

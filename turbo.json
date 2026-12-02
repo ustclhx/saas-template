@@ -1,7 +1,13 @@
 {
   "$schema": "https://turborepo.com/schema.json",
   "globalPassThroughEnv": ["ALLOW_TEST_ON_DEV_DATABASE"],
-  "globalDependencies": ["tsconfig.base.json", "template.config.ts", "scripts/local-payment-env.*"],
+  // scripts/lib/is-main.mjs：apps/*/scripts 与 packages/*/scripts 的入口判断按相对路径导入（docs/ci.md §3）
+  "globalDependencies": [
+    "tsconfig.base.json",
+    "template.config.ts",
+    "scripts/local-payment-env.*",
+    "scripts/lib/is-main.mjs"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

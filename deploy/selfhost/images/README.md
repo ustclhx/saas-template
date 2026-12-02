@@ -8,7 +8,7 @@ CI 与正式发布只交付 **linux/amd64**（无异构部署需求，停止 arm
 触发：main push（纯文档除外）与发布的 `workflow_call` 始终构建；PR 只在改动可能让镜像
 构建/运行与普通 CI 不同时构建（`deploy/selfhost/**`、本 workflow、根与各 workspace 的
 `package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、PG 镜像复制的 `infra/local/initdb/**`、
-镜像上下文中的 `scripts/sentry-node-maps.mjs` 与 `apps/*/scripts/build-node*.mjs`、
+镜像上下文中的 `scripts/sentry-node-maps.mjs`、`scripts/lib/is-main.mjs` 与 `apps/*/scripts/build-node*.mjs`、
 `apps/web/vite.node.config.ts`）。应用源码的 Node 构建由 CI 的 `build:node` 覆盖，
 合并后 main 仍全量构建。同一 PR 的新推送取消旧 run；main 与发布调用不取消。
 PR/main 只上传 build/smoke 证据 JSON；镜像 tar 只在发布调用中上传给同 run 的 publish 作业。

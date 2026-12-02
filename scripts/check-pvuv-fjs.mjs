@@ -13,8 +13,7 @@
  * 本地：`node scripts/check-pvuv-fjs.mjs`（需要网络）。离线用例见 check-pvuv-fjs.test.mjs。
  */
 
-import { realpathSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
+import { isMain } from './lib/is-main.mjs'
 
 export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
 
@@ -143,9 +142,7 @@ export async function run({
   return EXIT.ok
 }
 
-// 按真实路径比较：路径含空格或非 ASCII 字符时，import.meta.url 是百分号编码的，直接拼 `file://` 永远不相等，
-// main 不执行、静默退出 0，巡检会误报通过。Node 解析入口时也会解开符号链接，所以两边都取真实路径。
-if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   try {
     process.exitCode = await run()
   } catch (error) {

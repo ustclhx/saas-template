@@ -2,10 +2,10 @@
 // 依赖规则见 docs/02-project-structure.md；manifest 与源码均检查。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
+import { isMain } from './lib/is-main.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const REACT_PACKAGES = new Set([
@@ -641,7 +641,7 @@ export function checkWorkspace(
   return { violations, packages: packages.length, apps: apps.length, plugins: plugins.length }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const result = checkWorkspace()
   if (result.violations.length > 0) {
     console.error(`依赖方向检查失败（${result.violations.length} 处）：`)

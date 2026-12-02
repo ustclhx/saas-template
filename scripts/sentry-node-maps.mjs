@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMain } from './lib/is-main.mjs'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
 
@@ -133,7 +134,7 @@ export async function prepareNodeMaps({
   if (upload) run(['releases', 'finalize', release], uploadEnvironment)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const upload = process.argv.includes('--upload')
   const release =
     // biome-ignore lint/suspicious/noUndeclaredEnvVars: 上传脚本在 Turbo 缓存之外执行。

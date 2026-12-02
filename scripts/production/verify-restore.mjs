@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 
 /**
  * 恢复演练校验（add-cloud-production-neon 4.2）：对恢复出的临时目标只读执行检查，
@@ -114,7 +115,7 @@ export function verifyRestore({ url, roles, write = console.log, run = query }) 
   return failed === 0 ? 0 : 1
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const url = process.env.RESTORE_DATABASE_URL
   if (!url) {
     console.error('RESTORE_DATABASE_URL is required')

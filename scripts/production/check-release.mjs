@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { isMain } from '../lib/is-main.mjs'
 import { checkCi, ciRunsViaGh, isOnMainViaGit, policyEnv } from './release-policy.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -45,7 +44,7 @@ async function stagingRunsViaGh(sha) {
   return JSON.parse(stdout)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   process.exitCode = await checkRelease(process.argv[2], {
     isOnMain: isOnMainViaGit,
     stagingRuns: stagingRunsViaGh,

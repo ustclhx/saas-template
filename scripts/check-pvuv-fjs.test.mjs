@@ -97,6 +97,12 @@ test('路径含空格与中文时直接运行仍执行检查，不会静默通�
   mkdirSync(scriptDir)
   const script = join(scriptDir, 'check-pvuv-fjs.mjs')
   copyFileSync(fileURLToPath(new URL('./check-pvuv-fjs.mjs', import.meta.url)), script)
+  // 入口判断依赖 ./lib/is-main.mjs，随脚本一起复制
+  mkdirSync(join(scriptDir, 'lib'))
+  copyFileSync(
+    fileURLToPath(new URL('./lib/is-main.mjs', import.meta.url)),
+    join(scriptDir, 'lib', 'is-main.mjs'),
+  )
   // 预加载替换全局 fetch，返回一份内容不同的 f.js：不访问网络，main 执行时必然以内容变化退出
   const preload = join(dir, 'fake-fetch.mjs')
   writeFileSync(

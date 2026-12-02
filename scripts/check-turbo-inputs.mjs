@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isMain } from './lib/is-main.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CACHED_TASKS = ['build', 'typecheck', 'test']
@@ -243,7 +243,7 @@ export function readRepo(root = ROOT) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isMain(import.meta.url)) {
   const repo = readRepo(dirname(import.meta.dirname))
   const violations = [...findCacheHazards(repo), ...findEnvHazards(repo)]
   for (const line of violations) console.error(line)

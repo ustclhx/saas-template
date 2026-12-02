@@ -1,7 +1,6 @@
-import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 
 // 使用 db 工作区的同一份驱动与迁移器，避免根目录再安装一套依赖。
 const require = createRequire(join(process.cwd(), 'packages/db/package.json'))
@@ -38,10 +37,7 @@ export async function runMigrations({
   }
 }
 
-if (
-  process.argv[1] &&
-  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-) {
+if (isMain(import.meta.url)) {
   try {
     await runMigrations()
     console.log('Migrations completed (lock_timeout=5s, statement_timeout=15min)')

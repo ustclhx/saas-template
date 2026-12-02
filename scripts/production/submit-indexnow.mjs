@@ -1,5 +1,4 @@
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 import { sitemapUrls } from '../staging/check-site-isolation.mjs'
 
 /**
@@ -45,6 +44,6 @@ export async function submitIndexNow({ baseUrl, key, fetchImpl = fetch, write = 
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   await submitIndexNow({ baseUrl: process.argv[2], key: process.env.INDEXNOW_KEY })
 }
