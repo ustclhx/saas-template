@@ -67,6 +67,7 @@
   "studio_report_success": "已收到举报，感谢你的反馈。",
   "studio_report_failed": "举报没有提交成功，请稍后再试。",
   "studio_report_turnstile_required": "请先完成人机验证。",
+  "studio_report_turnstile_unavailable": "验证服务暂时不可用，举报没有提交成功，请稍后再试。",
   "studio_report_rate_limited": "举报太频繁了，请稍后再试。",
   "studio_report_sign_in_required": "登录后才能举报这个作品。",
   "studio_report_sign_in": "去登录",

@@ -67,6 +67,7 @@
   "studio_report_success": "Thanks, we've received your report.",
   "studio_report_failed": "The report wasn't sent. Please try again later.",
   "studio_report_turnstile_required": "Please complete the human verification first.",
+  "studio_report_turnstile_unavailable": "Human verification is temporarily unavailable, so the report wasn't sent. Please try again later.",
   "studio_report_rate_limited": "Too many reports. Please try again later.",
   "studio_report_sign_in_required": "Sign in to report this work.",
   "studio_report_sign_in": "Sign in",

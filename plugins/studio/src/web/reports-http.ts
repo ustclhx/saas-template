@@ -1,4 +1,9 @@
-import { TURNSTILE_TOKEN_HEADER, verifyTurnstile } from '@saas/auth'
+import {
+  type checkTurnstile,
+  requireTurnstile,
+  TURNSTILE_TOKEN_HEADER,
+  turnstileFailed,
+} from '@saas/auth'
 import { type Database, notFound, STUDIO_REPORT_REASONS } from '@saas/db'
 import { AppError, toErrorResponse } from '@saas/shared'
 import { log } from '@saas/shared/log'
@@ -26,7 +31,8 @@ interface ReportHttpDeps {
   turnstileSecret?: string | undefined
   getUserId: (headers: Headers) => Promise<string | null>
   limit: (key: string) => Promise<{ success: boolean }>
-  verifyTurnstile?: typeof verifyTurnstile
+  /** 仅测试注入，替换 siteverify 判定 */
+  checkTurnstile?: typeof checkTurnstile
   invalidate?: InvalidateStudioWork
 }
 
@@ -64,15 +70,14 @@ export async function handleStudioReport(request: Request, deps: ReportHttpDeps)
     if (userId !== null) {
       reporterKey = `u:${userId}`
     } else {
-      const token = request.headers.get(TURNSTILE_TOKEN_HEADER)
-      const verify = deps.verifyTurnstile ?? verifyTurnstile
-      if (
-        !ipHash ||
-        !deps.turnstileSecret ||
-        !token ||
-        !(await verify(deps.turnstileSecret, token, deps.clientIp))
+      // 缺少网络标识或密钥时不调用 siteverify，保持 403；令牌被拒 403，校验服务不可用 503
+      if (!ipHash || !deps.turnstileSecret) throw turnstileFailed()
+      await requireTurnstile(
+        deps.turnstileSecret,
+        request.headers.get(TURNSTILE_TOKEN_HEADER),
+        deps.clientIp,
+        { source: 'studio-report', check: deps.checkTurnstile },
       )
-        throw new AppError('TURNSTILE_FAILED', 'Human verification failed', { status: 403 })
       reporterKey = `ip:${ipHash}`
     }
 
@@ -89,7 +94,8 @@ export async function handleStudioReport(request: Request, deps: ReportHttpDeps)
     return Response.json({ ok: true }, { headers: responseHeaders })
   } catch (error) {
     const { status, body } = toErrorResponse(error)
-    if (status >= 500)
+    // 校验服务不可用已由 checkTurnstile 记 warn / error，这里不再重复记 error
+    if (status >= 500 && body.error.code !== 'TURNSTILE_UNAVAILABLE')
       log.error('studio.report.request_failed', {
         errorName: error instanceof Error ? error.name : typeof error,
       })

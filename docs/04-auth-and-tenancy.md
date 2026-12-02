@@ -66,11 +66,16 @@
 - Cookie：`SameSite=Lax`、`Secure`；使用自定义域名，web 与 API 同源，避免跨站 Cookie 问题。
 - **防刷**（`packages/auth/src/protection.ts`）：注册（`/sign-up/email`）、登录（`/sign-in/email`、`/sign-in/email-otp`、`/sign-in/magic-link`）、发送验证码（`/email-otp/send-verification-otp`）、找回密码（`/request-password-reset`、`/forget-password/email-otp`、`/email-otp/request-password-reset`）以及发送验证邮件（`/send-verification-email`）在接口执行前依次检查：
   1. 平台 `rateLimiter.limit('auth', key)` 按可信入口注入的客户端 IP 限流（CF 入口取 `cf-connecting-ip`，Node 入口按 TCP peer / trusted CIDR 解析，不读取客户端伪造的 CF/XFF 头）；
-  2. Turnstile（`auth.turnstile=true` 时）：请求头 `x-turnstile-token`，服务端调用 siteverify（带 `remoteip`），缺失、无效或 siteverify 不可达都返回 403 `TURNSTILE_FAILED`；已登录用户调用 `/send-verification-email` 时免检；
+  2. Turnstile（`auth.turnstile=true` 时）：请求头 `x-turnstile-token`，服务端经 `requireTurnstile`（`@saas/auth`）调用 siteverify（带 `remoteip`），等待上限 8 s（`TURNSTILE_SITEVERIFY_TIMEOUT_MS`，同一 signal 覆盖读取响应体）。只有 siteverify 返回 2xx 且 `success === true` 才放行，其余一律拒绝（fail closed）；已登录用户调用 `/send-verification-email` 时免检。失败分两类，响应体只有 `code` 与 `message`，不带 Cloudflare 的 error-codes：
+     - 令牌被拒 → 403 `TURNSTILE_FAILED`：令牌缺失、为空或超过 2048 字符（不调用 siteverify），以及 `success: false` 且错误码为 `invalid-input-response`、`timeout-or-duplicate`、`bad-request` 等（含未知错误码）。不新增日志。
+     - 校验服务不可用 → 503 `TURNSTILE_UNAVAILABLE`：超时、网络错误、非 2xx、响应不是 JSON 或 `success` 不是布尔值、`internal-error`，记 warn `turnstile.siteverify.unavailable`（字段 `source`、`reason`、`httpStatus`、`durationMs`、`errorName`）；我方密钥缺失或无效（`missing-input-secret`、`invalid-input-secret`）同样回 503，改记 error `turnstile.siteverify.misconfigured`（只带 `source` 与 `errorCodes`）。日志不含令牌、secret、IP 或异常 message。
+     - 仓库没有按状态码或 error 日志自动告警的规则；运维可在 Workers Logs 或容器日志上按 `event=turnstile.siteverify.misconfigured`（`level=error`）配置告警，按 `turnstile.siteverify.*` 检索不可用记录。自托管服务器需要能访问 `https://challenges.cloudflare.com`。
+     - 前端按 code 显示不同提示，并在任何失败后换新令牌，重试一定使用新令牌（超时时旧令牌可能已被核销）。等候名单/订阅（`apps/web/src/features/growth/http.ts`）与 studio 匿名举报（`plugins/studio/src/web/reports-http.ts`）使用同一判定。
+     - 出处：[Turnstile 服务端校验](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)（错误码、令牌最长 2048 字符、「Set reasonable timeouts」），2026-12-03 核对。
   3. `RL_AUTH` 按邮箱（规范化后 SHA-256）限流。
   验证码消费（`/email-otp/verify-email`、`/email-otp/reset-password`）与令牌重置密码（`/reset-password`）只检查 IP 与邮箱额度，不要求 Turnstile；`/sign-in/email-otp` 已属于登录入口，保留原 Turnstile 行为。所有入口共用 `auth:ip:<可信 IP>` 与 `auth:email:<规范化邮箱 SHA-256>`，切换端点不会获得新额度。令牌重置请求不含邮箱时仍检查 IP，验证码消费请求的邮箱由端点 schema 强制要求。
   未使用的 `/email-otp/check-verification-otp` 已加入 `disabledPaths`，HTTP 请求直接返回 404，不读取或修改验证码。Better Auth 1.7.7 的三个 OTP 消费入口通过数据库原子消费并重建递增计数，默认每个验证码最多三次有效猜测；独立实例并发错误猜测的 Postgres 集成测试验证累计尝试预算不会被竞争重置，耗尽后正确验证码也失效。该原子预算与平台限流分别负责单个验证码与入口流量。
-  超限返回 429 `RATE_LIMITED`；Node Valkey 不可达返回脱敏 503 `CACHE_UNAVAILABLE`，不放行或退回内存。关闭 Turnstile 时无需 secret/site key、不校验令牌，但保留 IP/邮箱限流。不通过时接口本身不执行，不会创建用户或发送邮件；服务端直接调用 `auth.api.*` 不经过这些检查。CF 限额在 `wrangler.jsonc` 的 `ratelimits` 中配置（当前每个 key 每 60 秒 10 次）。
+  超限返回 429 `RATE_LIMITED`；Node Valkey 不可达返回脱敏 503 `CACHE_UNAVAILABLE`，不放行或退回内存。Turnstile 校验服务不可用时只扣 IP 额度（邮箱额度在其后检查）。关闭 Turnstile 时无需 secret/site key、不校验令牌，但保留 IP/邮箱限流。不通过时接口本身不执行，不会创建用户或发送邮件；服务端直接调用 `auth.api.*` 不经过这些检查。CF 限额在 `wrangler.jsonc` 的 `ratelimits` 中配置（当前每个 key 每 60 秒 10 次）。
 - 本地开发与测试：Turnstile 使用 Cloudflare 官方测试 secret（`1x0000000000000000000000000000000AA` 始终通过、`2x0000000000000000000000000000000AA` 始终失败，见 `apps/web/.dev.vars.example`）；集成测试按官方文档的行为模拟 siteverify，不访问外部服务。`CACHE` 与 `RL_AUTH` 由 Miniflare 模拟。
 - 注意 Rate Limiting 绑定的计数是**按 Cloudflare 数据中心分别统计、最终一致**的，不是全局精确计数，只用来防刷和削峰。
 

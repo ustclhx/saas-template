@@ -2,6 +2,7 @@
   "auth_error_signup_disabled": "注册已关闭，请使用发送到邮箱的邀请链接。",
   "auth_error_rate_limited": "尝试次数过多，请稍等一分钟后重试。",
   "auth_error_turnstile_failed": "人机验证失败，请完成验证后重试。",
+  "auth_error_turnstile_unavailable": "验证服务暂时不可用，请稍后重试。",
   "auth_error_turnstile_pending": "请先完成人机验证。",
   "auth_error_email_not_verified": "请先验证邮箱，我们已向你发送新的验证链接。",
   "auth_error_invalid_email_or_password": "邮箱或密码不正确。",

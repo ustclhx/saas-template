@@ -83,7 +83,7 @@ function postReport(
     turnstileSecret,
     getUserId: async () => null,
     limit: async () => ({ success: true }),
-    verifyTurnstile: async () => true,
+    checkTurnstile: async () => ({ outcome: 'passed' }),
     ...overrides,
   })
 }
@@ -120,27 +120,59 @@ describe('Studio 举报', () => {
 
   it('Turnstile 校验返回失败时拒绝写入', async () => {
     const work = await workFixture()
-    const verifyTurnstile = vi.fn(async () => false)
-    const response = await postReport(work, { verifyTurnstile })
+    const checkTurnstile = vi.fn(async () => ({ outcome: 'rejected' as const }))
+    const response = await postReport(work, { checkTurnstile })
 
     expect(response.status).toBe(403)
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: 'TURNSTILE_FAILED' },
+    await expect(response.json()).resolves.toEqual({
+      error: { code: 'TURNSTILE_FAILED', message: 'Human verification failed' },
     })
-    expect(verifyTurnstile).toHaveBeenCalledExactlyOnceWith(
+    expect(checkTurnstile).toHaveBeenCalledExactlyOnceWith(
       turnstileSecret,
       turnstileToken,
       clientIp,
+      { source: 'studio-report' },
     )
     expect(await reportRows(work)).toEqual([])
     expect(await readWork(work)).toMatchObject({ reportCount: 0 })
   })
 
+  it.each([{ outcome: 'unavailable', reason: 'timeout' }, { outcome: 'misconfigured' }] as const)(
+    'Turnstile 校验服务不可用（$outcome）时返回 503 且不计入举报',
+    async (result) => {
+      const work = await workFixture()
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const checkTurnstile = vi.fn(async () => result)
+      const response = await postReport(work, { checkTurnstile })
+
+      expect(response.status).toBe(503)
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: 'TURNSTILE_UNAVAILABLE',
+          message: 'Human verification is temporarily unavailable. Please try again later.',
+        },
+      })
+      expect(await reportRows(work)).toEqual([])
+      expect(await readWork(work)).toMatchObject({ reportCount: 0 })
+      // 不可用由 checkTurnstile 记日志，这里不再记 studio.report.request_failed
+      expect(error.mock.calls.map((call) => String(call[0]))).not.toContainEqual(
+        expect.stringContaining('studio.report.request_failed'),
+      )
+      error.mockRestore()
+
+      // 恢复后换新令牌重试，举报成功
+      const retry = await postReport(work, {}, { token: 'fresh-token' })
+      expect(retry.status).toBe(200)
+      expect(await readWork(work)).toMatchObject({ reportCount: 1 })
+    },
+  )
+
   it('缺少 Turnstile 配置时拒绝访客，允许来自其他空间的登录用户举报', async () => {
     const work = await workFixture()
     const reporter = await workspaceFixture()
-    const verifyTurnstile = vi.fn(async () => true)
-    const options = { turnstileSecret: undefined, verifyTurnstile }
+    const checkTurnstile = vi.fn(async () => ({ outcome: 'passed' as const }))
+    const options = { turnstileSecret: undefined, checkTurnstile }
 
     expect((await postReport(work, options)).status).toBe(403)
     expect(await reportRows(work)).toEqual([])
@@ -151,7 +183,7 @@ describe('Studio 举报', () => {
       { token: null },
     )
     expect(response.status).toBe(200)
-    expect(verifyTurnstile).not.toHaveBeenCalled()
+    expect(checkTurnstile).not.toHaveBeenCalled()
     expect(await reportRows(work)).toEqual([
       expect.objectContaining({ reporterKey: `u:${reporter.userId}` }),
     ])

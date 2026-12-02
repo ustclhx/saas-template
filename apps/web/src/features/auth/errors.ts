@@ -14,6 +14,9 @@ export const AUTH_ERROR_MESSAGES = {
   get TURNSTILE_FAILED() {
     return m.auth_error_turnstile_failed()
   },
+  get TURNSTILE_UNAVAILABLE() {
+    return m.auth_error_turnstile_unavailable()
+  },
   get TURNSTILE_PENDING() {
     return m.auth_error_turnstile_pending()
   },

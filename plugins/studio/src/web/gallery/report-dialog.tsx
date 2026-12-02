@@ -41,14 +41,18 @@ function reasonLabel(reason: ReportReason) {
   }
 }
 
-export type ReportOutcome = 'ok' | 'turnstile' | 'rate-limited' | 'failed'
+export type ReportOutcome = 'ok' | 'turnstile' | 'unavailable' | 'rate-limited' | 'failed'
 
-/** 举报接口的结果分类：人机验证失败（403 TURNSTILE_FAILED）、限流（429）与其他失败 */
+/**
+ * 举报接口的结果分类：人机验证失败（403 TURNSTILE_FAILED）、验证服务暂时不可用
+ * （503 TURNSTILE_UNAVAILABLE）、限流（429）与其他失败
+ */
 export async function reportOutcome(response: Response): Promise<ReportOutcome> {
   if (response.ok) return 'ok'
   if (response.status === 429) return 'rate-limited'
   const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null
   if (body?.error?.code === 'TURNSTILE_FAILED') return 'turnstile'
+  if (response.status === 503 && body?.error?.code === 'TURNSTILE_UNAVAILABLE') return 'unavailable'
   return 'failed'
 }
 
@@ -148,7 +152,8 @@ function ReportForm({
         body: JSON.stringify({ workId, reason, ...(note.trim() && { note: note.trim() }) }),
       })
       const result = await reportOutcome(response)
-      if (result === 'turnstile' && context.signedIn) {
+      // 已登录用户不经人机验证；收到人机验证相关错误说明会话已失效
+      if ((result === 'turnstile' || result === 'unavailable') && context.signedIn) {
         onSessionLost()
         return
       }
@@ -179,11 +184,13 @@ function ReportForm({
   const error =
     outcome === 'turnstile'
       ? m.studio_report_turnstile_required()
-      : outcome === 'rate-limited'
-        ? m.studio_report_rate_limited()
-        : outcome === 'failed'
-          ? m.studio_report_failed()
-          : null
+      : outcome === 'unavailable'
+        ? m.studio_report_turnstile_unavailable()
+        : outcome === 'rate-limited'
+          ? m.studio_report_rate_limited()
+          : outcome === 'failed'
+            ? m.studio_report_failed()
+            : null
 
   return (
     <form

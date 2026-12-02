@@ -40,6 +40,21 @@ describe('authErrorMessage（按错误码提示）', () => {
     )
   })
 
+  it('503 TURNSTILE_UNAVAILABLE 提示验证服务暂时不可用，与验证失败区分', () => {
+    const locale = locales.find((locale) => String(locale) === 'zh') ?? baseLocale
+    overwriteGetLocale(() => locale)
+    expect(authErrorMessage({ status: 503, code: 'TURNSTILE_UNAVAILABLE' })).toBe(
+      String(locale) === 'zh'
+        ? '验证服务暂时不可用，请稍后重试。'
+        : 'Human verification is temporarily unavailable. Please try again in a moment.',
+    )
+    expect(AUTH_ERROR_MESSAGES.TURNSTILE_UNAVAILABLE).not.toBe(AUTH_ERROR_MESSAGES.TURNSTILE_FAILED)
+    overwriteGetLocale(() => baseLocale)
+    expect(authErrorMessage({ status: 503, code: 'TURNSTILE_UNAVAILABLE' })).toBe(
+      'Human verification is temporarily unavailable. Please try again in a moment.',
+    )
+  })
+
   it('回调 URL 中的错误码（字符串、小写）也能识别', () => {
     expect(authErrorMessage('INVALID_TOKEN')).toBe(AUTH_ERROR_MESSAGES.INVALID_TOKEN)
     expect(authErrorMessage('access_denied')).toBe(AUTH_ERROR_MESSAGES.ACCESS_DENIED)
