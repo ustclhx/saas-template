@@ -5,7 +5,7 @@ import { Checkbox as CheckboxPrimitive } from 'radix-ui'
 import { type ComponentPropsWithoutRef, type ComponentRef, forwardRef, useState } from 'react'
 import { MotionFeatures } from '../lib/motion-features.tsx'
 import { useShape } from '../lib/shape-context.tsx'
-import { type SizeVariant, useSize } from '../lib/size-context.tsx'
+import { type SizeVariant, touchHitClass, useSize } from '../lib/size-context.tsx'
 import { cn } from '../lib/utils.ts'
 
 // ---------------------------------------------------------------------------
@@ -91,6 +91,8 @@ const Checkbox = forwardRef<ComponentRef<typeof CheckboxPrimitive.Root>, Checkbo
           // 模板改动：焦点环改为 2px 描边加 2px 间隙（与 Button 一致），上游为 1px ring
           'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)',
           'disabled:pointer-events-none disabled:opacity-50',
+          // 模板改动：触屏（粗指针）上方框不变，经 ::after 把点击区域扩到 44×44（没有标签的复选框，如表格选择列）
+          touchHitClass,
           compact ? 'size-[14px]' : 'size-4',
           sharp ? 'rounded-none' : compact ? 'rounded-[4px]' : 'rounded-[5px]',
           className,

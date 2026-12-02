@@ -675,7 +675,8 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
           // the text-box trim on the item text doesn't shrink the row.
           // shrink-0: the popup is a max-height flex column, so without it
           // a long list compresses rows to fit instead of scrolling.
-          `relative z-10 flex ${sizeClasses.control} shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} ${sizeClasses.text} cursor-pointer outline-none select-none`,
+          // 模板改动：选项行读 sizeMap.row，触屏上不分密度为 44（add-ui-touch-targets 决策 6）
+          `relative z-10 flex ${sizeClasses.row} shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} ${sizeClasses.text} cursor-pointer outline-none select-none`,
           'transition-[color] duration-80',
           isActive || isChecked ? 'text-foreground' : 'text-muted-foreground',
           disabled && 'opacity-50 pointer-events-none',

@@ -30,7 +30,7 @@ import { useIcons } from '../lib/icon-context.tsx'
 import { isEditable, isInsidePopup } from '../lib/keyboard.ts'
 import { MotionFeatures } from '../lib/motion-features.tsx'
 import { useShape } from '../lib/shape-context.tsx'
-import { typeClass, useSize, useSizeVariant } from '../lib/size-context.tsx'
+import { touchHitYClass, typeClass, useSize, useSizeVariant } from '../lib/size-context.tsx'
 import { exitFallbackMs, spring } from '../lib/springs.ts'
 import { surfaceClasses } from '../lib/surface-classes.ts'
 import { SurfaceProvider, useSurface } from '../lib/surface-context.tsx'
@@ -1316,7 +1316,8 @@ const SidebarInput = forwardRef<HTMLInputElement, SidebarInputProps>(
           'hover:bg-hover hover:ring-(--field-border)',
           'focus:bg-card focus:ring-(--field-border)',
           'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)',
-          size.variant === 'compact' ? 'h-7' : 'h-8',
+          // 模板改动：默认尺寸在触屏（粗指针）上高 44；紧凑尺寸不变（输入框没有 ::after，无法只扩点击区域）
+          size.variant === 'compact' ? 'h-7' : 'h-8 pointer-coarse:h-11',
           size.field,
           shape.input,
           className,
@@ -1608,7 +1609,8 @@ const SidebarGroupLabel = forwardRef<HTMLDivElement, SidebarGroupLabelProps>(
                 ? ({ '--group-actions-pad': `${group.actionsCount * 28 + 6}px` } as CSSProperties)
                 : undefined,
             className: cn(
-              'flex h-8 w-full shrink-0 cursor-pointer select-none items-center gap-2 px-2 text-left text-muted-foreground outline-none',
+              // 模板改动：可折叠时标题是按钮，触屏（粗指针）上高 44（add-ui-touch-targets）
+              'flex h-8 pointer-coarse:h-11 w-full shrink-0 cursor-pointer select-none items-center gap-2 px-2 text-left text-muted-foreground outline-none',
               'transition-colors duration-80 hover:text-muted-foreground',
               group.actionsCount > 0 && 'pr-[var(--group-actions-pad)]',
               // 模板改动：焦点环 2px 描边加 2px 间隙（上游 1px ring）
@@ -1691,6 +1693,8 @@ const SidebarGroupAction = forwardRef<HTMLButtonElement, SidebarGroupActionProps
     const shape = useShape()
     const sizeClasses = useSize()
     const inCluster = useContext(GroupActionsContext)
+    // 可折叠分组的标题在触屏上是 44 高，单独的分组操作随之下移，保持与标题居中
+    const collapsibleGroup = useContext(SidebarGroupContext) !== null
     const iconCollapsed = useSidebarIconRail().collapsed
     const { template, content } = resolveSlotTemplate(render, asChild, children)
     return (
@@ -1708,6 +1712,10 @@ const SidebarGroupAction = forwardRef<HTMLButtonElement, SidebarGroupActionProps
                 // 24px box's centre 26px from the sidebar's inner edge — the axis
                 // the rows' badges and actions already sit on.
                 'absolute right-3.5 top-3 flex size-6 items-center justify-center text-muted-foreground outline-none',
+            !inCluster && collapsibleGroup && 'pointer-coarse:top-4.5',
+            // 模板改动：触屏（粗指针）上外观 size-6 不变，经 ::after 纵向扩到 44；多个分组操作横向只隔 4px，
+            // 所以只做纵向扩展（add-ui-touch-targets 决策 5 规则 2）
+            touchHitYClass,
             'hover:bg-hover hover:text-foreground transition-colors duration-80',
             // 模板改动：焦点环 2px 描边加 2px 间隙（上游 1px ring）
             'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)',
@@ -1743,6 +1751,8 @@ export type SidebarGroupActionsProps = HTMLAttributes<HTMLDivElement>
 const SidebarGroupActions = forwardRef<HTMLDivElement, SidebarGroupActionsProps>(
   ({ className, children, ...props }, ref) => {
     const iconCollapsed = useSidebarIconRail().collapsed
+    // 可折叠分组的标题在触屏上是 44 高，操作组随之加高，保持与标题居中
+    const collapsibleGroup = useContext(SidebarGroupContext) !== null
     return (
       <div
         ref={ref}
@@ -1752,6 +1762,7 @@ const SidebarGroupActions = forwardRef<HTMLDivElement, SidebarGroupActionsProps>
           // sidebar's inner edge — the rows' badge/action axis, so the header's
           // controls line up with the column below them.
           'absolute right-3.5 top-2 z-10 flex h-8 items-center gap-1',
+          collapsibleGroup && 'pointer-coarse:h-11',
           iconCollapsed && 'invisible',
           className,
         )}

@@ -388,9 +388,10 @@ const RadioItem = forwardRef<HTMLDivElement, RadioItemProps>(
           // height (the padding alone stays under it, so the text-box trim on
           // the label can't shrink the row), and a long label wraps and grows
           // the row instead of spilling into the next one.
-          // 模板改动：默认尺寸在触屏（粗指针）上把行高下限提到 44px（touchRowClass），满足触控目标尺寸
+          // 模板改动：触屏（粗指针）上把行高下限提到 44px（touchRowClass），满足触控目标尺寸；
+          // 紧凑尺寸同样提到 44：上下堆叠的行之间没有间隙，只扩点击区域会盖住邻行（add-ui-touch-targets 决策 6）
           'relative z-10 flex items-center cursor-pointer outline-none',
-          compact ? 'min-h-7 py-2' : `min-h-9 py-3 ${touchRowClass}`,
+          compact ? `min-h-7 py-2 ${touchRowClass}` : `min-h-9 py-3 ${touchRowClass}`,
           sizeClasses.gap,
           shape.item,
           sizeClasses.px,

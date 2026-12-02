@@ -7,16 +7,25 @@ import {
   type SidebarCollapsible,
   SidebarContent,
   SidebarGroup,
+  SidebarGroupAction,
+  SidebarGroupActions,
   SidebarGroupLabel,
+  SidebarInput,
   SidebarInset,
   type SidebarLabels,
   SidebarMenu,
+  SidebarMenuAction,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSkeleton,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarProvider,
   SidebarTrigger,
 } from '../src/components/sidebar.tsx'
+import { SizeProvider } from '../src/lib/size-context.tsx'
 
 Element.prototype.scrollIntoView ??= () => {}
 Element.prototype.hasPointerCapture ??= () => false
@@ -433,5 +442,103 @@ describe('工作台用法（tasks 8.3）', () => {
     fireEvent.click(again.querySelector('a[href="#chat"]') as HTMLAnchorElement, { metaKey: true })
     await wait(50)
     expect(screen.queryByRole('dialog')).not.toBeNull()
+  })
+})
+
+describe('触屏触控目标（add-ui-touch-targets 4.1、4.5）', () => {
+  // jsdom 不计算媒体查询，只断言类名；像素高度由 apps/web/e2e/touch-targets.spec.ts 在抽屉截图中核对
+  const cls = (el: Element | null) => (el?.getAttribute('class') ?? '').split(/\s+/)
+  const hitY = ['pointer-coarse:after:min-h-11', 'pointer-coarse:after:min-w-0']
+
+  function TouchNav({ size }: { size?: 'compact' }) {
+    return (
+      <SizeProvider size={size ?? 'default'}>
+        <SidebarProvider labels={labels}>
+          <Sidebar collapsible="none">
+            <SidebarContent>
+              <SidebarInput aria-label="搜索" />
+              <SidebarGroup collapsible>
+                <SidebarGroupLabel>项目</SidebarGroupLabel>
+                <SidebarGroupActions>
+                  <SidebarGroupAction aria-label="新建项目">+</SidebarGroupAction>
+                </SidebarGroupActions>
+                <SidebarMenu>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton icon={Icon}>概览</SidebarMenuButton>
+                    <SidebarMenuAction aria-label="更多">…</SidebarMenuAction>
+                    <SidebarMenuSub>
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton href="#a">子项</SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    </SidebarMenuSub>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton icon={Icon} size="sm">
+                      小号
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton icon={Icon} size="lg">
+                      大号
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuSkeleton />
+                  </SidebarMenuItem>
+                </SidebarMenu>
+              </SidebarGroup>
+            </SidebarContent>
+          </Sidebar>
+        </SidebarProvider>
+      </SizeProvider>
+    )
+  }
+
+  it('默认密度：条目、子条目、骨架、搜索框、可折叠分组标题触屏高 44；lg 不变；行操作与分组操作只纵向扩展', () => {
+    render(<TouchNav />)
+    expect(cls(menuButton('概览'))).toEqual(expect.arrayContaining(['h-8', 'pointer-coarse:h-11']))
+    expect(cls(menuButton('小号'))).toEqual(
+      expect.arrayContaining(['h-7', 'pointer-coarse:min-h-11']),
+    )
+    expect(cls(menuButton('大号')).some((c) => c.startsWith('pointer-coarse:'))).toBe(false)
+    expect(cls(screen.getByRole('link', { name: '子项' }))).toContain('pointer-coarse:h-11')
+    expect(cls(document.querySelector('[data-sidebar="menu-skeleton"]'))).toContain(
+      'pointer-coarse:h-11',
+    )
+    expect(cls(screen.getByRole('textbox', { name: '搜索' }))).toContain('pointer-coarse:h-11')
+    expect(cls(screen.getByRole('button', { name: '项目' }))).toContain('pointer-coarse:h-11')
+    // 行内的操作、分组操作外观 size-6 不变，扩展区只做纵向（横向只隔 4px）
+    for (const name of ['更多', '新建项目']) {
+      const action = cls(screen.getByRole('button', { name }))
+      expect(action).toContain('size-6')
+      expect(action).toEqual(expect.arrayContaining(hitY))
+      expect(action).not.toContain('pointer-coarse:after:min-w-11')
+    }
+    // 可折叠分组的操作组随标题加高，保持居中
+    expect(cls(document.querySelector('[data-sidebar="group-actions"]'))).toContain(
+      'pointer-coarse:h-11',
+    )
+    // 行的 --row-h 触屏上为 44，徽标与行操作按它居中
+    const row = menuButton('概览').closest('li')
+    expect(cls(row)).toEqual(
+      expect.arrayContaining([
+        'pointer-coarse:[--row-h:44px]',
+        'pointer-coarse:has-[>[data-size=sm]]:[--row-h:44px]',
+      ]),
+    )
+  })
+
+  it('紧凑密度：堆叠的条目与子条目触屏上同样 44（决策 6），搜索框不变', () => {
+    render(<TouchNav size="compact" />)
+    expect(cls(menuButton('概览'))).toEqual(
+      expect.arrayContaining(['h-7', 'pointer-coarse:min-h-11']),
+    )
+    expect(cls(screen.getByRole('link', { name: '子项' }))).toEqual(
+      expect.arrayContaining(['h-6', 'pointer-coarse:min-h-11']),
+    )
+    expect(cls(document.querySelector('[data-sidebar="menu-skeleton"]'))).toEqual(
+      expect.arrayContaining(['h-7', 'pointer-coarse:h-11']),
+    )
+    expect(cls(screen.getByRole('textbox', { name: '搜索' }))).not.toContain('pointer-coarse:h-11')
   })
 })

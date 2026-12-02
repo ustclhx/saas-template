@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import { actor } from './billing-actions-helper.ts'
+import { newConversation, removeModel, seedChatModel } from './chat-fixtures.ts'
 import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { expectNoTouchHitOverlap } from './touch-hit.ts'
 import { stubTurnstile } from './turnstile.ts'
@@ -14,6 +15,8 @@ import { stubTurnstile } from './turnstile.ts'
 // 390 宽触屏模拟（pointer: coarse）与 1440 宽桌面对照，浅色与深色，截图写入证据目录供设计师评审。
 // 高度断言（任务 3.6）：触屏上登录表单的输入框与提交按钮 44、后台行操作 sm 按钮仍为 32、
 // 菜单项不低于 44；桌面上常规按钮与输入框仍为 36。每个触屏页面另做点击区域相交检查（e2e/touch-hit.ts）。
+// 第 4 组（任务 4.1–4.5）：抽屉导航项 44、分页三项 44 且不折行、复选框整行 44、紧凑模型选择器的选项行 44；
+// 桌面组同样截这些页面，与改动前的基线逐像素对照。
 // 运行：pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts
 // TOUCH_HIT_OVERLAY=1 时每页另存一张带点击区域叠加的 `-hit` 截图，用于核对相邻控件规则。
 
@@ -63,6 +66,11 @@ async function capture(
   section?: string,
 ) {
   const viewport = page.viewportSize()
+  // 桌面组截视口内的浮层（如展开的选择器）：直接截元素，改视口会让弹出层关闭
+  if (section && device === 'desktop' && !fullPage) {
+    await page.locator(section).screenshot({ path, animations: 'disabled' })
+    return
+  }
   if (!section && (!fullPage || device === 'desktop' || !viewport)) {
     await page.screenshot({ path, fullPage, animations: 'disabled' })
     return
@@ -104,7 +112,11 @@ async function shoot(
 // 管理员夹具只建一次：注册、提升为管理员并写一条带共享同意的反馈，
 // 后台列表行里同时出现「查看对话」与「删除」两个 sm 行操作按钮。
 const NAME = 'Touch Tester'
-let session: { cookies: Awaited<ReturnType<BrowserContext['cookies']>>; slug: string }
+let session: {
+  cookies: Awaited<ReturnType<BrowserContext['cookies']>>
+  slug: string
+  modelIds: string[]
+}
 
 test.beforeAll(async ({ browser }, testInfo) => {
   test.setTimeout(90_000)
@@ -131,11 +143,17 @@ test.beforeAll(async ({ browser }, testInfo) => {
         comment, reason, share_conversation, shared_at, model_key)
       values (${newId()}, ${workspaceId}, ${messageId}, ${userId}, 'down', 'Touch target baseline feedback',
         'incomplete', true, now(), 'e2e-touch')`
-    session = { cookies: await context.cookies(), slug }
+    // 对话页的紧凑模型选择器（任务 4.5）：一个测试模型（每次写入各带一个套餐，空间只按其中一个套餐取模型）
+    const models = [await seedChatModel(slug)]
+    session = { cookies: await context.cookies(), slug, modelIds: models.map((m) => m.modelId) }
   } finally {
     await sql.end()
     await context.close()
   }
+})
+
+test.afterAll(async () => {
+  for (const id of session?.modelIds ?? []) await removeModel(id)
 })
 
 async function signIn(page: Page) {
@@ -168,6 +186,82 @@ async function expectRowActionHeights(page: Page) {
   const values = await heights(actions)
   expect(values.length).toBeGreaterThanOrEqual(2)
   for (const h of values) expect(h).toBe(32)
+}
+
+/** 抽屉里的侧边栏导航项（任务 4.1）：触屏 44 */
+async function expectDrawerRowHeights(page: Page) {
+  const drawer = page.getByRole('dialog', { name: 'Navigation' })
+  const rows = await heights(drawer.locator('[data-sidebar="menu-button"]'))
+  expect(rows.length, '抽屉导航项').toBeGreaterThan(0)
+  for (const h of rows) expect(h).toBe(44)
+}
+
+/** 分页（任务 4.2）：每一组分页的项高 44（页码宽 44），且在 390 宽内同一行、不折行 */
+async function expectPaginationRows(page: Page, height: number) {
+  const navs = page.locator('#linking nav[data-slot="pagination"]')
+  await expect(navs.first()).toBeVisible()
+  const rows = await navs.evaluateAll((elements) =>
+    elements.map((nav) =>
+      [...nav.querySelectorAll<HTMLElement>('a, [aria-current="page"]')]
+        .filter((el) => el.offsetParent !== null)
+        .map((el) => ({ top: el.offsetTop, height: el.offsetHeight, width: el.offsetWidth })),
+    ),
+  )
+  expect(rows.length).toBeGreaterThanOrEqual(3)
+  for (const items of rows) {
+    expect(items.length, '上一页、当前页、下一页').toBeGreaterThanOrEqual(2)
+    for (const item of items) expect(item.height).toBe(height)
+    expect(new Set(items.map((item) => item.top)).size, '不折行').toBe(1)
+  }
+}
+
+/** 后台设置页（任务 4.3）：包住复选框的 Label 整行触屏 44（鼠标设备由桌面截图与基线对照） */
+async function expectCheckboxRow(page: Page, height: number) {
+  const rows = await heights(page.locator('label:has([data-slot="checkbox"])'))
+  expect(rows.length, '注册开关与各项复选框').toBeGreaterThan(0)
+  for (const h of rows) expect(h).toBe(height)
+}
+
+/** 对话页的紧凑模型选择器（任务 4.5）：触发器保持紧凑尺寸 28，展开后的选项行触屏 44 */
+async function expectModelPickerRows(page: Page, row: number) {
+  const trigger = page.locator('[data-model-picker] [role="combobox"]')
+  expect(await heights(trigger)).toEqual([28])
+  const options = await heights(page.getByRole('listbox').getByRole('option'))
+  expect(options.length).toBeGreaterThan(0)
+  for (const h of options) expect(h).toBe(row)
+}
+
+async function openModelPicker(page: Page) {
+  await signIn(page)
+  await newConversation(page, session.slug)
+  const trigger = page.locator('[data-model-picker] [role="combobox"]')
+  // 模型列表经 KV 缓存（TTL 60 秒），刷新直到测试模型出现在选项中（同 chooseSeededModel）
+  await expect(async () => {
+    await page.reload()
+    await expect(trigger).toBeEnabled()
+    await expect(async () => {
+      if (!(await page.getByRole('listbox').isVisible())) await trigger.click({ timeout: 1_000 })
+      await expect(page.getByRole('listbox')).toBeVisible({ timeout: 500 })
+    }).toPass({ timeout: 10_000, intervals: [100, 250, 500] })
+    for (const id of session.modelIds)
+      expect(await page.locator(`[role="option"][data-value="${id}"]`).count()).toBe(1)
+  }).toPass({ timeout: 90_000, intervals: [2_000, 5_000] })
+  // 等弹出层的入场动画结束再截图
+  await page.waitForTimeout(400)
+}
+
+async function openAdminSettings(page: Page) {
+  await signIn(page)
+  await page.goto('/admin/settings')
+  await hydrated(page)
+  await expect(page.locator('label:has(#registration-enabled)')).toBeVisible()
+}
+
+/** /dev/ui 的一个区块（预览页按需加载，等区块出现） */
+async function openPreview(page: Page, id: string) {
+  await page.goto(`/dev/ui#${id}`)
+  await hydrated(page)
+  await expect(page.locator(`#${id}`)).toBeVisible()
 }
 
 async function openLogin(page: Page) {
@@ -296,7 +390,7 @@ const mobilePages: ReadonlyArray<{
     },
   },
   // 抽屉与菜单是固定定位的浮层，截视口即可
-  { name: 'drawer', fullPage: false, open: openDrawer },
+  { name: 'drawer', fullPage: false, open: openDrawer, check: expectDrawerRowHeights },
   {
     name: 'account-menu',
     fullPage: false,
@@ -310,6 +404,43 @@ const mobilePages: ReadonlyArray<{
       expect(items.length).toBeGreaterThan(0)
       for (const h of items) expect(h).toBeGreaterThanOrEqual(44)
     },
+  },
+  // 分页（任务 4.2）：模板默认只有两篇公开文章，博客 hub 没有第 2 页（/blog/page/2 为 404，见 seo.spec.ts），
+  // 改截 /dev/ui 中同一 Pagination 组件的三组示例（第 5 / 12 页、第 1 / 3 页、第 2 / 2 页）
+  {
+    name: 'pagination',
+    fullPage: true,
+    section: '#linking',
+    open: (page) => openPreview(page, 'linking'),
+    check: (page) => expectPaginationRows(page, 44),
+  },
+  // 后台设置页的复选框行（任务 4.3）
+  {
+    name: 'admin-settings',
+    fullPage: true,
+    open: openAdminSettings,
+    check: (page) => expectCheckboxRow(page, 44),
+  },
+  // Checkbox · Switch 预览（任务 4.3）：带标签的开关行与复选框行
+  {
+    name: 'choice',
+    fullPage: true,
+    section: '#choice',
+    open: (page) => openPreview(page, 'choice'),
+  },
+  // 触屏下的 Tabs（任务 5.9）：segmentItem 36 加 p-1 为 44，独立标签 44
+  {
+    name: 'tabs',
+    fullPage: true,
+    section: '#tabs',
+    open: (page) => openPreview(page, 'tabs'),
+  },
+  // 对话页的紧凑模型选择器展开后（任务 4.5）：弹出层固定定位，截视口
+  {
+    name: 'model-picker',
+    fullPage: false,
+    open: openModelPicker,
+    check: (page) => expectModelPickerRows(page, 44),
   },
 ]
 
@@ -326,6 +457,8 @@ test.describe('触屏 390×844', () => {
       test.use({ colorScheme: scheme })
       for (const { name, fullPage, section, open, check } of mobilePages) {
         test(name, async ({ page }) => {
+          // 对话页要等模型列表的 KV 缓存过期（最长约 60 秒）
+          if (name === 'model-picker') test.setTimeout(120_000)
           await expectPointer(page, 'mobile')
           await open(page)
           await check?.(page)
@@ -349,5 +482,30 @@ test.describe('桌面 1440×900', () => {
   test('admin-feedback', async ({ page }) => {
     await openAdminFeedback(page)
     await shoot(page, 'admin-feedback', 'desktop', 'light', true)
+  })
+  // 第 4 组改动的组件在鼠标设备上不变：与基线逐像素对照
+  test('pagination', async ({ page }) => {
+    await openPreview(page, 'linking')
+    await expectPaginationRows(page, 36)
+    await shoot(page, 'pagination', 'desktop', 'light', true, '#linking')
+  })
+  test('admin-settings', async ({ page }) => {
+    await openAdminSettings(page)
+    await shoot(page, 'admin-settings', 'desktop', 'light', true)
+  })
+  test('choice', async ({ page }) => {
+    await openPreview(page, 'choice')
+    await shoot(page, 'choice', 'desktop', 'light', true, '#choice')
+  })
+  test('tabs', async ({ page }) => {
+    await openPreview(page, 'tabs')
+    await shoot(page, 'tabs', 'desktop', 'light', true, '#tabs')
+  })
+  test('model-picker', async ({ page }) => {
+    test.setTimeout(120_000)
+    await openModelPicker(page)
+    await expectModelPickerRows(page, 28)
+    // 只截弹出的选项列表：对话页其余部分（对话列表、时间）每次运行都不同，无法与基线逐像素对照
+    await shoot(page, 'model-picker', 'desktop', 'light', false, '[role="listbox"]')
   })
 })

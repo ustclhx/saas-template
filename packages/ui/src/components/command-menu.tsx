@@ -1362,7 +1362,8 @@ const CommandMenuItem = memo(
             // Fixed height so the text-box trim on the label doesn't shrink
             // the row; shrink-0 because the list is a flex column.
             'relative z-10 flex shrink-0 items-center cursor-pointer select-none outline-none',
-            sizeClasses.control,
+            // 模板改动：选项行读 sizeMap.row，触屏上不分密度为 44（add-ui-touch-targets 决策 6）
+            sizeClasses.row,
             sizeClasses.gap,
             sizeClasses.itemPx,
             sizeClasses.text,
