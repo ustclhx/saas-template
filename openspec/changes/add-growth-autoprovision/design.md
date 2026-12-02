@@ -1,0 +1,408 @@
+## Context
+
+增长官 bot 读一个站的数据要用五样东西，现在都靠手工配置：
+
+| 数据源 | 现状 | 代码 / 文档 |
+|---|---|---|
+| 管理员 MCP 只读令牌 | 管理员在后台 `/admin/api-tokens` 手工创建（需要 step-up），复制后存进钥匙串 | `plugins/admin-mcp/src/web/tokens.ts`、`api-tokens.functions.ts`、`docs/admin-mcp.md` |
+| Plausible（自建社区版 v3.2.1，`https://stats.ganjiday.com`，SSH 别名 `plausible-ecs`） | 在实例后台手工添加 site、8 个目标、5 个自定义属性 | `docs/analytics.md` §4，analytics 仓库 `deploy/README.md`「新站接入」 |
+| pvuv.ai | 只有 xuanxue-saas 接入，代码归项目自有（`apps/web/src/features/site/pvuv.ts`，site id 写死在代码里），模板里没有 | — |
+| GSC / Bing | `PROJECT_SETUP.md` 写着手工验证、提交站点地图的步骤 | `scripts/create-project.mjs`、`docs/create-project.md` |
+| 标识清单 | 协调者手工整理后写进 raindown 知识库 | — |
+
+已有的相关能力：
+
+- `add-deploy-autoprovision`（1–4 组已合并，5 组的外部验收还没做）：`pnpm deploy:resources` 在部署前解析 Cloudflare 资源。
+  它奠定了本 change 沿用的几条约定：默认只出计划、`--apply` 才写入、API 模块注入 `fetch` 以便测试、错误只保留状态码和服务商错误码、不改动已提交配置。
+- 模板的 Plausible 多站映射 `PLAUSIBLE_SITES`（`host=site,...`）以及解析规则：转小写，去掉端口、结尾的点和开头的 `www.`。
+- `scripts/production/submit-indexnow.mjs`：生产发布成功后提交站点地图里的地址。
+- `scripts/plugins/plugins.mjs#loadTemplateConfig`：Node 26 原生去除 TS 类型，`.mjs` 脚本可以直接导入 `template.config.ts` 和没有路径别名的 `.ts` 模块。
+
+主人 2026-12-02 拍板：做成建站流程里的自动步骤；只含 `admin:read` 的令牌可以自动签发，不必每次确认。
+协调者确认的钥匙串条目名：`pvuv-provision-token`（已存入，全站点范围，可建站）、`bing-webmaster-api-key`（待主人提供）。
+
+## Goals / Non-Goals
+
+**Goals**
+
+- 一条总命令按顺序串起令牌、Plausible、pvuv、GSC / Bing、清单五步。命令可以重复执行，默认只出计划；
+  每一步可以单独运行或跳过；缺凭据的步骤报清楚缺什么，不影响其他步骤。
+- 任何密钥都不出现在终端输出、日志、进程参数或仓库里。本机钥匙串条目名和环境变量名在本文件列全。
+- 把 pvuv 做成模板的可选配置，新项目和 xuanxue 都走同一份实现。
+- 写清楚衍生项目怎么采纳，并单列 xuanxue 两站的补齐任务。
+
+**Non-Goals**
+
+- 不放进 CI，也不放进部署流水线。原因见决策 1。
+- 不做 Plausible 漏斗、收入目标（社区版没有这两项功能），也不管理 Plausible 用户和邀请。
+- 不自动删除第三方站点、目标或 DNS 记录。命令只增不删，唯一的例外是轮换时吊销本命令自己签发的旧令牌。
+- 不替增长官 bot 读取数据。bot 怎么用这些标识不在本 change 范围内。
+- selfhost 目标的数据库连接、站点结构与 Cloudflare 目标相同，命令同样适用；但 selfhost 的 GSC / Bing DNS 若不在 Cloudflare 上，
+  该步骤报「DNS 不在 Cloudflare」并给出需要手工添加的记录值，不支持其他 DNS 服务商。
+
+## Decisions
+
+### 1. 独立命令，接在 `deploy:resources` 和首次部署之后，不并进去
+
+新增 `pnpm growth:provision`（入口 `scripts/growth/provision.mjs`），由维护者或协调者在**本机**、在目标环境**首次部署成功之后**运行。
+
+不并进 `deploy:resources` 的原因：
+
+| 方面 | `deploy:resources` | `growth:provision` |
+|---|---|---|
+| 时机 | 构建前；资源不齐就不能部署 | 部署之后；需要已迁移的数据库、可访问的站点地图，以及能响应 MCP `ping` 的端点 |
+| 凭据 | CI 中的 Cloudflare 部署令牌（production 只读） | 主人个人账号的凭据（Google OAuth、Bing、pvuv、DNS 写权限、数据库直连串），只放本机钥匙串 |
+| 失败影响 | 阻断部署 | 只影响统计和收录，不阻断任何发布 |
+| 运行地点 | GitHub Actions | 本机（钥匙串只在 macOS 上；SSH 到 stats 服务器用本机密钥） |
+
+两者共享的是约定和底层代码：Cloudflare 请求封装沿用 `scripts/deploy/cloudflare-api.mjs` 的 `fetch` 注入和错误脱敏，
+在同一文件中新增 zones / dns_records 的查找与创建函数；参数风格、退出码和计划输出格式与 `deploy:resources` 保持一致。
+建站流程的顺序因此是：`create-project` → `deploy:resources`（staging 流水线）→ 首次部署 → **`growth:provision`**。
+`PROJECT_SETUP.md` 和 `docs/create-project.md` 按这个顺序写。
+
+### 2. 命令形态
+
+```
+pnpm growth:provision [--env production|staging|all] [--apply] [--only <步骤,...>] [--skip <步骤,...>]
+                      [--rotate] [--project <名称>] [--manifest-dir <目录>]
+pnpm growth:provision login google        # 一次性 OAuth 授权，见决策 6
+```
+
+- 步骤 id：`admin-token`、`plausible`、`pvuv`、`gsc`、`bing`、`indexnow`、`manifest`。`--only` 与 `--skip` 不能同时使用。
+  `manifest` 总会执行，除非被显式跳过；它只读取前面各步骤的结果。
+- `--env` 默认 `all`，即 staging 和 production 都处理。只有 `admin-token` 和 `plausible` 两步区分环境。`pvuv`、`gsc`、`bing`、`indexnow`
+  只作用于 production：staging 站不应该被收录，也不应该计入对外流量。用 `--env staging` 单独运行时，这四步记为「不适用」。
+- 默认是计划模式：每一步只做读取（查询现状、核对凭据是否存在且有效），输出将要执行的动作。加 `--apply` 才写入。
+- 每一步的结果状态只有五种：`ok`（已就绪，无需动作）、`planned`（计划模式下有待执行的动作）、`done`（本次已执行）、
+  `blocked`（缺凭据或缺配置，附带缺失项和取得方法）、`failed`（调用出错，附带状态码或服务商错误码）。
+  某一步 `blocked` 或 `failed` 时，后续不依赖它的步骤照常执行。依赖关系只有两条：`bing` 和 `gsc` 都依赖 Cloudflare DNS 凭据；
+  `manifest` 汇总所有步骤。
+- 退出码：`0` 表示没有 `failed` 也没有 `blocked`；`1` 表示有 `failed`；`2` 表示参数错误；`3` 表示只有 `blocked`。
+- 项目名默认取根 `package.json` 的 `name`（生成器会改写它），可用 `--project` 覆盖。
+
+**目标站点的推导**全部来自已提交的配置，命令自己不编造：
+
+| 用途 | 来源 |
+|---|---|
+| 环境的站点地址（MCP 端点、站点地图） | `apps/web/wrangler.jsonc` 对应环境的 `APP_URL`；selfhost 没有已提交的环境值，用 `--app-url` 参数传入 |
+| 生产访问域名列表 | `PLAUSIBLE_SITES` 的键（多站）；未配置时取 `APP_URL` 的域名 |
+| Plausible site id | `PLAUSIBLE_DOMAIN` 与 `PLAUSIBLE_SITES` 的值；两者都为空时 `plausible` 步骤报 `blocked`（缺配置） |
+| pvuv 域名 | 生产访问域名列表 |
+| 管理员 MCP 是否启用 | `template.config.ts` 的 `plugins['admin-mcp']` |
+| 目标与属性清单 | `packages/shared/src/analytics.ts` 的 `ANALYTICS_EVENTS` 去掉 `page_view`，以及 `AnalyticsProps` 的键 |
+
+### 3. 密钥处理
+
+- **存放**：所有凭据放在登录钥匙串的 generic password 中，以 `service`（即下文的「条目名」）区分。命令写入的条目 `account` 统一为 `growth`；主人手工存入的条目（如 `pvuv-provision-token`）的 `account` 不限，读取只按条目名匹配。
+  每个条目都可以用同名环境变量覆盖（便于非 macOS 或临时使用），优先级是环境变量高于钥匙串。
+- **读取**：`security find-generic-password -s <条目> -w`（只按条目名匹配；同名条目多于一个时报 `blocked` 并提示删除重复项）。输出只读入内存，不写文件。
+- **写入**：只有 `admin-token` 和 `login google` 会写钥匙串。写入通过 `security -i` 从标准输入读取命令，
+  这样密钥不会出现在任何进程的参数列表里（`ps` 看不到）。写入后再读回一次，比对哈希确认写成功。
+- **输出与日志**：统一经过一个 `redact` 层，它掌握本次运行读到或生成的全部密钥值，输出前逐一替换。
+  HTTP 错误只保留状态码和服务商的错误码字段，不带响应体。所有测试断言输出中不包含注入的假密钥。
+- **子进程**：传给 `ssh`、`security`、`dig` 的参数都不含密钥。Plausible 调用的参数（域名、目标名、属主邮箱）不是密钥，
+  以 base64 编码的 JSON 传递，见决策 5。
+- **仓库**：命令不写入任何已跟踪文件，唯一的例外是 pvuv 的 `--write-config`（只写公开的 site id，见决策 7）。
+  清单默认写到已忽略的 `test-results/growth/`。
+
+### 4. 步骤 `admin-token`：命令行签发只读令牌
+
+**做法**：把 `tokens.ts` 中的纯逻辑抽到 `plugins/admin-mcp/src/token-core.ts`，该文件没有路径别名，也不依赖 web 运行时。
+抽出的内容包括：生成令牌（`xat_` 加 32 字节 base64url）、SHA-256 摘要、前 12 位前缀、scope 校验，以及按 `maxTokenDays` 计算到期时间。
+后台的 `tokens.ts` 改为调用它，行为不变。命令行导入 `token-core.ts` 和 `template.config.ts`，读取部署实际生效的 `maxTokenDays`，
+然后用 `postgres` 驱动直连目标数据库执行写入。驱动沿用 `scripts/production/migrate.mjs` 的 `createRequire` 方式，从 db 工作区加载。
+
+**身份**：签发者是「引导管理员」，即 `GROWTH_ADMIN_EMAIL` 指定的用户。签发前先在同一事务里核对四个条件：该用户存在、`role = 'admin'`、未封禁、邮箱已验证。
+任一条件不满足就报 `blocked`。命令不会提升任何人的权限。
+
+**写入**（单个事务，连接使用 `app` 角色，它能插入令牌和审计行，但不能改写审计）：
+
+1. 插入 `admin_api_token`：`scopes = ['admin:read']`，名称固定为 `growth-bot`，有效期默认 90 天。
+   `--days` 可以调整，上限取 `min(365, maxTokenDays)`，与后台一致。
+2. 插入审计行：`action = 'admin.api_token.create'`，操作人是该管理员，`meta` 中有 `name`、`prefix`、`scopes`、`expiresAt` 和 `via: 'cli'`。
+   不写令牌值，也不写哈希。
+
+**绕过 step-up 的理由**：后台创建令牌要求 step-up，是为了防止被盗会话签出令牌。命令行能直连数据库，本身就要求持有比管理员会话更强的凭据
+（数据库直连串），而且只签发只读 scope。主人 2026-12-02 已同意自动签发只读令牌。`admin:write` 令牌不提供命令行签发入口。
+
+**幂等与轮换**：
+
+- 计划模式：读取钥匙串中现有的令牌，在内存中计算它的哈希，到数据库查询对应行的状态（是否存在、是否吊销、到期时间）。
+  然后对 `APP_URL/api/admin/mcp` 调用一次 `tools/call ping`。判定规则：
+  有效且距到期超过 14 天时记为 `ok`；
+  不存在、已吊销、已过期，或者距到期不足 14 天时记为 `planned`（需要轮换）；
+  加 `--rotate` 时强制记为 `planned`。
+- `--apply` 时按以下顺序执行：
+  1. 签发新令牌（第一个事务）。
+  2. 用新令牌调用 `ping`，期望返回 `pong`。
+  3. 写入钥匙串，并读回核对。
+  4. 吊销同一管理员名下名称为 `growth-bot` 且不是新令牌的全部令牌（第二个事务，每个令牌写一条 `admin.api_token.revoke` 审计，`meta.via = 'cli'`）。
+- 第 2 步或第 3 步失败时，立即吊销刚签发的新令牌，旧令牌和钥匙串保持原样，这一步报 `failed`。
+  第 4 步失败时报 `failed`，但新令牌已经可用；下次运行会继续吊销残留的旧令牌。
+- 插件未启用时报「不适用」。端点返回 404 时（已部署的版本没有这个插件）报 `blocked`。
+
+**钥匙串条目**：production 为 `growth-admin-mcp-<项目名>`，staging 为 `growth-admin-mcp-<项目名>-staging`。
+一个部署服务多个站时（如 xuanxue），每个环境只有一个令牌，因为 MCP 端点属于部署而不属于域名。端点记在清单里，取 `APP_URL` 对应的地址。
+
+### 5. 步骤 `plausible`：经 SSH 调用 `bin/plausible rpc`
+
+**核实结果**（2026-12-02，analytics 仓库拉取上游标签 `v3.2.1`，提交 `e4f5a87a`，对照源码；线上镜像为 `ghcr.io/plausible/community-edition:v3.2.1`）：
+
+- 官方 Sites API 在社区版中不可用，与初步评估一致。Plugins API（`/api/plugins`）在社区版中存在，可以建目标和属性，
+  但它的令牌是逐站在后台创建的，也不能建站，因此不采用。
+- 容器入口 `rel/docker-entrypoint.sh` 遇到未知子命令时执行 `exec "$@"`，所以可以运行
+  `docker compose exec -T plausible /app/bin/plausible rpc '<表达式>'`，在正在运行的节点中求值。
+- 下表是要调用的函数，都在 v3.2.1 源码中核对过：
+
+| 目的 | 函数（v3.2.1） | 说明 |
+|---|---|---|
+| 找属主 | `Plausible.Repo.get_by(Plausible.Auth.User, email: email)` | 属主是实例管理员账号，现有 site 都在它的个人 team 下 |
+| 查 site | `Plausible.Sites.get_by_domain(domain)` | 返回 `nil` 或 `%Site{}`；`domain` 字段就是 site_id |
+| 建 site | `Plausible.Sites.create(user, %{"domain" => d, "timezone" => tz})` | 内部用 `Ecto.Multi`，成功时返回 `{:ok, %{site: site}}`。`team` 为 `nil` 时调用 `Teams.get_or_create(user)`。社区版 `site_limit` 为 `:unlimited`。该函数本身不幂等，所以先调用 `get_by_domain` |
+| 建目标 | `Plausible.Goals.find_or_create(site, %{"goal_type" => "event", "event_name" => name})` | 走 upsert，可重复执行 |
+| 列目标 | `Plausible.Goals.for_site(site)` | 计划模式用 |
+| 自定义属性 | `Plausible.Props.allow(site, keys)` | 与现有列表合并后去重，可重复执行。依赖的 `Billing.Feature.Props.check_availability` 在社区版中可用：`Teams.on_trial?/1` 在社区版中恒为 `true`，所以拿到全部功能 |
+| 读属性 | `site.allowed_event_props` | 计划模式用 |
+
+**调用方式**：本机执行 `ssh <别名> 'cd <目录> && docker compose exec -T plausible /app/bin/plausible rpc "<表达式>"' </dev/null`。
+表达式是固定模板，参数写成 `Jason.decode!(Base.decode64!("<base64>"))`，内容是 `{ owner, timezone, sites: [...], goals: [...], props: [...] }`。
+base64 字符集不含引号、`#{` 和 shell 元字符，因此不存在注入。表达式最后用 `IO.puts(Jason.encode!(结果))` 输出 JSON，
+本机解析后得到每个 site 的 `existed`、`created`、`goals_added` 和 `props_added`。
+计划模式使用另一个只读表达式，它只查询，不调用 `create`、`find_or_create` 或 `allow`。
+
+**未核实的一点**：`rpc` 中 `IO.puts` 的输出是否回到调用端的标准输出。按 Elixir release 的 `rpc` 行为应该是回到调用端，
+但需要在线上实例上用只读表达式实测一次（任务 2.1）。如果输出不回来，就改为让表达式返回值，并通过 `rpc` 的打印模式取回。
+
+**参数**：
+
+| 变量 | 默认 | 含义 |
+|---|---|---|
+| `GROWTH_PLAUSIBLE_SSH` | `plausible-ecs` | SSH 别名，本机 `~/.ssh/config` 中已有 |
+| `GROWTH_PLAUSIBLE_DIR` | `/opt/plausible/deploy` | compose 目录 |
+| `GROWTH_PLAUSIBLE_OWNER_EMAIL` | 无，必填 | 实例属主账号邮箱。不是密钥，但属于个人信息，不进仓库 |
+| `--timezone` | `Etc/UTC` | 新建 site 的时区，已有 site 不修改 |
+
+**兜底**：SSH 不可用、rpc 报错，或者以后实例升级后函数签名变了，这一步就报 `failed`，同时输出需要在后台手工完成的清单：
+site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/analytics.md` §4 操作。实例升级时，用任务 2.4 加入的只读冒烟重新核对函数。
+
+### 6. 步骤 `gsc`：Google 用桌面 OAuth，资源所有权落在主人账号
+
+**核实结果**（Google 官方文档，2026-12-02）：
+
+- Site Verification API：`POST https://www.googleapis.com/siteVerification/v1/token`，请求体为
+  `{"site":{"type":"INET_DOMAIN","identifier":"<域名>"},"verificationMethod":"DNS_TXT"}`，返回 `{method, token}`，`token` 就是要写入 TXT 记录的值。
+  验证接口是 `POST .../webResource?verificationMethod=DNS_TXT`，请求体为同一个 `site`。
+  所需 scope 为 `https://www.googleapis.com/auth/siteverification`。
+  验证成功后，**当前授权的账号**成为所有者；`owners` 字段可以追加其他邮箱。
+  文档写明所有操作都需要用户授权，没有提到服务账号可以验证。
+  [getToken](https://developers.google.com/site-verification/v1/webResource/getToken) ·
+  [insert](https://developers.google.com/site-verification/v1/webResource/insert) ·
+  [update](https://developers.google.com/site-verification/v1/webResource/update)
+- Search Console API：`PUT https://www.googleapis.com/webmasters/v3/sites/{siteUrl}` 添加资源（`siteUrl` 为 `sc-domain:<域名>`，需要 URL 编码），
+  `PUT .../sites/{siteUrl}/sitemaps/{feedpath}` 提交站点地图，scope 为 `https://www.googleapis.com/auth/webmasters`。
+  [sites.add](https://developers.google.com/webmaster-tools/v1/sites/add) ·
+  [sitemaps.submit](https://developers.google.com/webmaster-tools/v1/sitemaps/submit)
+- OAuth 应用处于「Testing」发布状态、用户类型为 External 时，除了基本资料 scope 以外的刷新令牌 **7 天后过期**。
+  [OAuth 2.0 过期规则](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+**决定**：使用 **OAuth 桌面应用客户端**，以主人本人的 Google 账号授权，不使用服务账号。理由有三：
+
+1. 资源所有权会直接落在主人账号上，不需要再把人加为所有者。
+2. 文档没有说明服务账号能用 Site Verification；即便能用，所有权也会落在服务账号上，还要再转给主人。
+3. 主人只需授权一次。
+
+为了避免刷新令牌 7 天过期，OAuth 同意屏幕要设为 External 并**发布为 In production**。应用未经 Google 审核也可以由开发者本人使用，
+授权时会看到「未验证应用」提示，主人确认即可。另一种做法是用 Internal 类型，但前提是主人使用 Workspace 账号。
+主人选择哪一种，记在任务 0.3 的凭据清单里。
+
+`pnpm growth:provision login google` 在本机 `127.0.0.1` 的随机端口上起回调，使用 PKCE，一次申请 `siteverification` 和 `webmasters` 两个 scope，
+拿到刷新令牌后写入钥匙串，全程不打印。之后每次运行都用刷新令牌换取短期访问令牌，只放在内存中。
+
+**流程**（只针对 production，按访问域名逐个处理）：
+
+1. 资源名取 `sc-domain:<Cloudflare zone 名>`，即注册域名，它覆盖全部子域名。如果访问域名本身是子域名（例如 `app.example.com`），
+   资源仍然建在 zone 上，站点地图提交 `https://<访问域名>/sitemap.xml`。多个访问域名属于同一 zone 时，只建一个资源，提交多个站点地图。
+2. 计划模式：调用 `GET webmasters/v3/sites`。资源已存在且 `permissionLevel` 为 `siteOwner` 时记为 `ok`，否则列出要执行的动作。
+3. `--apply`：
+   1. 调用 `getToken` 取得 TXT 值。
+   2. 用 Cloudflare 按 zone 名查找 zone。
+   3. 在 zone 根上找内容相同的 TXT 记录，没有就创建（`content` 带引号，TTL 为自动）。
+   4. 用 DoH（`https://cloudflare-dns.com/dns-query`）轮询，直到这条 TXT 可见，最多等 5 分钟。不用本机 `dig`，因为本机的代理会返回 fake-ip。
+   5. 调用 `webResource.insert`。
+   6. 调用 `sites.add`。
+   7. 调用 `sitemaps.submit`。
+- TXT 记录**保留不删**。Google 会定期复查，删掉记录就会丢失验证。
+
+### 7. 步骤 `pvuv` 与模板的 pvuv 配置
+
+**核实结果**（[pvuv API 文档](https://api.pvuv.ai/docs/api.md)、[接入文档](https://api.pvuv.ai/docs/tracking.md)，2026-12-02，页面未标注版本）：
+
+- 认证方式为 `Authorization: Bearer pvuv_…`。建站需要「全站点」范围、用途为「read, edit funnels, create sites」的令牌。
+  只读令牌或单站点令牌调用会返回 403。
+- `POST /v1/sites` 的请求体为 `{domain | domains[], name?, timezone?}`。域名已存在时返回已有的 site，并带 `created: false`。每个账号最多 100 个 site。
+- 按域名查询：`GET /v1/sites/lookup?domain=`（同时匹配带和不带 `www.` 的形式）。列表：`GET /v1/sites`，也可以用来验证令牌（401 表示令牌无效）。
+- 脚本地址为 `https://www.pvuv.ai/f.js`，属性包括 `data-site`、`data-api="https://in.pvuv.ai"`、`data-exclude`（逗号分隔的 glob）。
+  CSP 需要放行 `script-src https://www.pvuv.ai` 和 `connect-src https://in.pvuv.ai`。页面域名必须是该 site 已登记的域名，否则事件会被拒绝。
+- **未核实**：文档没有给出 `POST /v1/sites` 响应中 site id 的字段名。任务 3.1 先用 `lookup` 读一次 xuanxue 已有的站点（只读），
+  确定字段名后写进测试夹具，再实现创建。
+
+**步骤行为**：令牌取自钥匙串 `pvuv-provision-token`（主人已存入）。计划模式下对每个生产访问域名调用 `lookup`；
+`--apply` 对缺失的域名调用 `POST /v1/sites`，参数为 `{domain, name: <项目名>, timezone}`，因为接口本身在域名已存在时返回已有 site，重复执行是安全的。
+得到 site id 后，与已提交配置中的 `PVUV_SITE` / `PVUV_SITES` 比较。不一致时，计划中输出应该写入的值。
+加 `--write-config` 时，直接改写 `apps/web/wrangler.jsonc` 中 `env.production.vars` 的这两个键（沿用 `create-project.mjs` 修改 wrangler 文件的文本替换方式，保留注释），
+以及 `template.config.ts` 中的 `analytics.pvuvSite(s)`（供 selfhost 预渲染使用）。site id 本来就会出现在页面上，属于公开值，可以提交；
+改完之后由维护者提交并重新部署。
+
+**模板接入**（与 Plausible 多站对称）：
+
+| 配置 | 位置 | 含义 |
+|---|---|---|
+| `PVUV_SITE` | web `wrangler.jsonc` 各环境 `vars` / selfhost `.env` | 单站时的 site id；多站时作为未登记域名的兜底，留空表示不统计 |
+| `PVUV_SITES` | 同上 | `host=siteId,...`，解析规则与 `PLAUSIBLE_SITES` 相同（共用一个解析器） |
+| `analytics.pvuvSite` / `analytics.pvuvSites` | `template.config.ts` | selfhost 预渲染时读取，与 `plausibleSites` 的做法一致；默认空串 |
+
+- 只有 web 需要这两个变量，因为 pvuv 没有服务端事件。jobs 不加。
+- **头部**：配置为空、`features.analytics === false`、或者是应用区路径（`APP_AREA_PREFIXES`）时，什么都不输出，页面与现在逐字节相同。
+  否则输出一段不执行的内联 JSON `<script type="application/json" id="saas-pvuv">{sites, fallback, scriptUrl, api, exclude}</script>`。
+  浏览器端在检查 DNT / GPC 之后，按 `location.hostname` 解析出 site，再插入一次 `f.js`，带上 `data-site`、`data-api` 和 `data-exclude`。
+  `data-exclude` 由 `APP_AREA_PREFIXES` 生成，每个前缀写两项 `/app,/app/*`，避免误伤 `/apple` 这样的路径。
+  单站和多站使用同一种输出，因为预渲染的 HTML 被所有域名共用。用 JSON 而不是可执行的内联脚本，是为了不放宽 CSP 的 `script-src`。
+- **事件**：`trackEvent` 在已有门禁之后，把客户端事件转发给 `window.pvuv`，只在公开页面、并且解析到了 site 时才转发。
+  `f.js` 对自定义事件不检查 `data-exclude`，所以要自己挡住应用区。遇到保留名（`pageview`、`page_view`、`page_leave`、`outbound_click`、`identify`）时不转发。
+  脚本加载前的事件进入队列，队列上限 100 条。永远不调用 `identify`。这些规则移植自 xuanxue 的实现。
+- **CSP**：只要 `PVUV_SITE` 或 `PVUV_SITES` 有一个非空，就在 `script-src` 中加 `https://www.pvuv.ai`，在 `connect-src` 中加 `https://in.pvuv.ai`。
+- **门禁**：`check-wrangler-envs` 校验映射格式，并要求 staging 与 production 不共用任何一个 pvuv site id。
+  `check-site-isolation` 按被检查的域名，核对 `#saas-pvuv` 解析出的 site 是否符合期望；期望为空时，页面不得出现这段配置。
+- 与「分析工具单选」不冲突：`features.analytics` 仍然只选择产品漏斗工具。pvuv 和 Cloudflare Web Analytics 一样，是附加的流量统计，
+  但同样受 `features.analytics=false` 和 DNT / GPC 约束。
+
+### 8. 步骤 `bing`
+
+**核实结果**（Microsoft Learn，2026-12-02）：
+
+- 认证有两种方式：一是 API key，每个用户只能有一个，作用于该用户的全部站点，在 Settings → API Access 中生成；二是 OAuth 2.0
+  （scope 为 `webmaster.manage`）。[Getting access](https://learn.microsoft.com/en-us/bingwebmaster/getting-access)
+- 接口均为 `POST https://ssl.bing.com/webmaster/api.svc/json/<方法>?apikey=<key>`：
+  `AddSite {siteUrl}`（站点已存在时不报错）、`VerifySite {siteUrl}`（返回 `{"d":true|false}`）、`SubmitFeed {siteUrl, feedUrl}`；
+  另有 `GET GetUserSites`，返回每个站点的 `Url`、`IsVerified`、`AuthenticationCode` 和 `DnsVerificationCode`
+  （示例值为 `<32 位十六进制>.example.com`）。
+  [IWebmasterApi](https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.iwebmasterapi?view=bing-webmaster-dotnet)
+- **风险**：Learn 首页写着「Legacy SOAP and POX APIs will be retired on August 31, 2026. Migrate to our REST APIs」。现在已经过了这个日期。
+  文档没有说明 JSON 端点算不算 legacy；退役说明页面抓不到正文，REST API 文档也没有找到。
+- **未核实**：
+  - DNS 验证用的记录类型。按 `DnsVerificationCode` 的形状推断，应该是 CNAME，名称为该值，指向 `verify.bing.com`，但官方帮助页抓不到正文。
+  - 「从 GSC 导入」功能：API 方法列表中没有导入接口，帮助页和博客中也没有找到依据。即使这个功能存在，也只能在后台界面操作。
+
+**决定**：先用 API key（条目 `bing-webmaster-api-key`），不用 OAuth。任务 4.1 是一个只读探针：用主人的 key 调用一次 `GetUserSites`，
+确认 JSON 端点仍然可用，并记下 `DnsVerificationCode` 的实际形状。探针结果决定后续分支：
+
+- JSON 端点可用：流程为 `GetUserSites`（计划）→ `AddSite("https://<域名>/")` → 再次调用 `GetUserSites` 读取 `DnsVerificationCode`
+  → 在 Cloudflare 中创建 CNAME（`<code>` → `verify.bing.com`，不开代理）→ 等 DoH 可见 → `VerifySite` → `SubmitFeed("https://<域名>/sitemap.xml")`。
+  CNAME 记录保留不删。
+- JSON 端点已退役：按退役说明改用 REST 或 OAuth，本步骤先报 `blocked`（「Bing API 已变更，见任务 4.1 结论」），不影响其他步骤。
+- 兜底：在 Bing 后台用「从 GSC 导入」（如果存在）或 DNS 验证手工完成，可以用 ego lite 浏览器操作。导入功能是否存在、导入后是否自动验证，以任务 4.1 中在后台实际看到的为准。
+
+### 9. 步骤 `indexnow`
+
+直接调用已有的 `submitIndexNow({ baseUrl, key })`，对每个生产访问域名执行一次。`INDEXNOW_KEY` 只从环境变量读取，不新增钥匙串条目。
+原因是生产发布流水线已经提交过；这里只是给新站上线当天手动补一次。未设置时记为「不适用」，不算 `blocked`。
+提交失败只告警，与现有行为一致。
+
+### 10. 步骤 `manifest`：标识清单
+
+清单写到 `--manifest-dir`（默认 `test-results/growth/`，已忽略），文件为 `<项目名>.json` 和 `<项目名>.md`，同时在终端打印 Markdown。
+清单只包含标识：
+
+```json
+{
+  "project": "xuanxue", "generatedAt": "…", "template": "<模板版本>",
+  "environments": {
+    "production": {
+      "appUrl": "https://arcanumber.com",
+      "adminMcp": { "endpoint": "https://arcanumber.com/api/admin/mcp", "keychain": "growth-admin-mcp-xuanxue", "scopes": ["admin:read"], "tokenPrefix": "xat_ab12cd34", "expiresAt": "…" },
+      "plausible": { "host": "https://stats.ganjiday.com", "sites": { "arcanumber.com": "arcanumber.com", "ganjiday.com": "ganjiday.com" } },
+      "pvuv": { "sites": { "arcanumber.com": "<site id>" }, "keychain": "pvuv-provision-token" },
+      "gsc": { "resources": ["sc-domain:arcanumber.com"], "sitemaps": ["https://arcanumber.com/sitemap.xml"], "keychain": "growth-google-refresh-token" },
+      "bing": { "sites": ["https://arcanumber.com/"], "keychain": "bing-webmaster-api-key" }
+    },
+    "staging": { "…": "…" }
+  },
+  "steps": { "admin-token": "ok", "plausible": "done", "pvuv": "blocked: …" }
+}
+```
+
+前缀属于标识而不是密钥（后台列表本来就显示前缀）。清单生成后，测试会扫描其中的全部字符串，确认不包含本次运行读到的任何密钥。
+协调者读取这份清单写进 raindown 知识库；命令本身不调用 raindown。
+
+### 11. 钥匙串条目与环境变量一览
+
+命令写入的条目 `account` 为 `growth`，读取只按条目名匹配。每个条目都可以用右列的环境变量覆盖。
+
+| 钥匙串条目名 | 环境变量覆盖 | 内容 | 来源 | 步骤 |
+|---|---|---|---|---|
+| `growth-admin-mcp-<项目名>` / `growth-admin-mcp-<项目名>-staging` | — | 管理员 MCP 只读令牌 | 命令生成 | admin-token（写）、增长官 bot（读） |
+| `growth-db-<项目名>` / `growth-db-<项目名>-staging` | `GROWTH_DATABASE_URL` | 目标环境 `app` 角色的非 pooled 直连串（TLS） | 主人提供（模板 production 可以复用 `.env.production-neon` 中的 `NEON_APP_URL`） | admin-token |
+| `growth-admin-email` | `GROWTH_ADMIN_EMAIL` | 引导管理员邮箱（个人信息，不是密钥） | 主人提供 | admin-token |
+| `growth-plausible-owner-email` | `GROWTH_PLAUSIBLE_OWNER_EMAIL` | Plausible 实例属主邮箱（个人信息） | 主人提供 | plausible |
+| `pvuv-provision-token` | `PVUV_PROVISION_TOKEN` | pvuv 全站点令牌，用途为可建站 | **已存入** | pvuv |
+| `growth-google-oauth-client` | `GROWTH_GOOGLE_OAUTH_CLIENT` | 桌面 OAuth 客户端的 JSON（`client_id`、`client_secret`） | 主人在 GCP 创建 | gsc |
+| `growth-google-refresh-token` | `GROWTH_GOOGLE_REFRESH_TOKEN` | 主人账号的刷新令牌 | `login google` 生成 | gsc |
+| `growth-cloudflare-dns-token` | `GROWTH_CLOUDFLARE_DNS_TOKEN` | Cloudflare API 令牌：Zone · Zone · Read 加 Zone · DNS · Edit | 主人创建 | gsc、bing |
+| `bing-webmaster-api-key` | `BING_WEBMASTER_API_KEY` | Bing Webmaster API key | 协调者正在向主人要 | bing |
+
+不放进钥匙串的非密钥参数：`GROWTH_PLAUSIBLE_SSH`、`GROWTH_PLAUSIBLE_DIR`、`INDEXNOW_KEY`（沿用现有的变量名，只从环境变量读取）。
+
+**Cloudflare 令牌的最小权限**（[权限说明](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)、
+[列出 zone](https://developers.cloudflare.com/api/resources/zones/methods/list/)（需要 Zone Read）、
+[创建 DNS 记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/)（需要 DNS Write），2026-12-02）：
+需要 Zone Read 和 DNS Edit 两项权限，资源范围选「账号下全部 zone」，这样以后的新站不需要重新发令牌。
+如果主人更希望逐 zone 授权，每加一个站就要编辑一次令牌。可以设置到期时间和来源 IP 限制。
+这个令牌不复用部署令牌，因为 production 部署令牌按已拍板事项保持只读。验证令牌可以调用 `GET /user/tokens/verify`。
+
+### 12. 衍生项目采纳
+
+- 采纳方式：`scripts/growth/`、根脚本、`token-core.ts`、pvuv 模板实现、门禁和文档都是模板文件，经 template-sync 进入衍生项目。
+  `wrangler.jsonc` 新增的 `PVUV_SITE` / `PVUV_SITES` 为空值，按「衍生项目自有配置不被覆盖」的规则合并，空值不改变任何页面输出。
+- 升级说明（下一个 minor 版本）：`breaking: false`，「必须执行的动作」写「无」。「配置变更」列出 pvuv 的两个可选变量。
+  另写一节「可选动作」：在本机运行 `growth:provision` 的计划模式；已有自有 pvuv 实现的项目，先按 xuanxue 迁移任务删除自有代码，再启用模板变量，
+  不要两套同时开，否则会重复加载 `f.js`。
+- 不新增数据库迁移，也不增删部署绑定。
+
+### 13. xuanxue 两站
+
+xuanxue 只有一个部署，生产服务 `arcanumber.com` 和 `ganjiday.com` 两个域名，`PLAUSIBLE_SITES` 已经配置；staging 的 `PLAUSIBLE_DOMAIN` 为空，不统计。
+pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GSC 和 Bing 是否已经手工验证过，需要在计划模式中确认。补齐步骤：
+
+1. 在同步分支上采纳模板版本，运行 `growth:provision --env production`（计划模式），记录每一步的现状。
+2. 签发 `growth-admin-mcp-xuanxue`。只签 production 一个，staging 因为插件和数据库情况不同，按计划结果决定。
+3. Plausible：两个 site 已经存在。命令只会补齐缺少的目标和属性，staging 记为「不适用」（因为 `PLAUSIBLE_DOMAIN` 为空）。
+4. pvuv：用 `lookup` 确认两个域名对应的 id 与代码中写死的一致，然后用 `--write-config` 生成 `PVUV_SITES`，
+   同一个 PR 中删除 `features/site/pvuv.ts` 及其调用点和 CSP 项，改由模板实现接管。上线前用 `check-site-isolation` 核对两个域名。
+5. GSC 和 Bing：对两个 zone 执行；已经验证过的会显示 `ok`，不会重复写 DNS。
+6. 输出清单，交给协调者写进知识库。
+
+## Risks / Trade-offs
+
+- [Plausible 升级后内部函数签名改变，rpc 写入失败] → 只依赖 6 个公开的上下文函数；升级实例前先运行计划模式（只读表达式）做冒烟；失败时报 `failed` 并给出手工清单，不会写入一半就沉默。
+- [Bing JSON API 已经退役] → 任务 4.1 先用只读探针确认；退役时这一步报 `blocked`，其他步骤不受影响；兜底是后台手工操作。
+- [Google OAuth 应用停留在 Testing 状态，刷新令牌 7 天后过期] → 任务 0.3 要求发布为 In production；刷新失败时报 `blocked`，提示重新运行 `login google`。
+- [命令行签发绕过了 step-up] → 只能签 `admin:read`；需要数据库直连串；每次签发和吊销都写审计，并带 `via: 'cli'`；后台照常显示这些令牌，可以随时吊销。
+- [轮换时吊销旧令牌，导致仍在使用旧令牌的 bot 会话中断] → 先验证新令牌、再写入钥匙串、最后才吊销，bot 下次读取钥匙串就会拿到新值；吊销前在计划中列出要吊销的令牌前缀。
+- [DNS 凭据范围是整个账号] → 只授予 DNS Edit 和 Zone Read；命令只新增 TXT 和 CNAME 记录，不修改、不删除已有记录；可以设置到期时间和 IP 限制。
+- [`--write-config` 改动已跟踪文件] → 默认不改；只写公开的 site id；改动经过 `pnpm check` 门禁，由人提交。
+- [pvuv 与 xuanxue 自有实现同时开启，`f.js` 加载两次] → 升级说明和迁移任务要求先删除自有实现；`check-site-isolation` 发现页面上有两个 pvuv 脚本时报错。
+- [清单泄露个人信息] → 清单不包含邮箱，只包含端点、条目名、site id、资源名和令牌前缀；写在已忽略的目录中。
+
+## Migration Plan
+
+1. 先合并无凭据的部分（第 1 组到第 3 组的代码和测试、第 5 组文档）。模板 staging 的行为不变，因为 pvuv 变量为空。
+2. 主人按任务 0.x 提供凭据后，用模板自己的 staging 和 production 做一次真实验收（第 6 组），证据写入 `EVIDENCE_DIR`。
+3. 发布模板 minor 版本，通知 xuanxue 同步，再执行第 7 组。
+4. 回滚：删除 `PVUV_SITE(S)` 就关闭 pvuv；命令只增不删，第三方侧的资源保留无害；令牌可以在后台吊销。
+
+## Open Questions
+
+- Bing JSON API 是否仍然可用、DNS 验证的记录格式：由任务 4.1 的探针确定。
+- pvuv 建站响应中 site id 的字段名：由任务 3.1 的只读 lookup 确定。
+- `bin/plausible rpc` 的标准输出能否回传：由任务 2.1 确定。
+- Google 同意屏幕用 External + In production 还是 Internal：由主人在任务 0.3 中选择。
