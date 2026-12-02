@@ -56,6 +56,8 @@ export function serverAnalyticsTarget(env: {
 }
 
 // Bindings and database clients belong to each invocation, never to module state.
+// 返回的对象不得含 workspaceIds：scripts/check-cleanup-scope.mjs 的生产方向规则只认调用处字面写出的
+// workspaceIds，整体传入本对象时查不出来。
 export function createBillingContext(env: BillingEnv) {
   const db = env.db.business()
   const { providers } = createPaymentRuntime(env.config, templateConfig.billing.providers, {
