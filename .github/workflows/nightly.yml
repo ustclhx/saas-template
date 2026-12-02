@@ -185,12 +185,26 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: pnpm test:create-project:verify
 
+  # pvuv f.js 巡检（scripts/check-pvuv-fjs.mjs，docs/runbooks/pvuv-fjs.md）：只读下载公开的 f.js 核对固定哈希与传输方式，
+  # 不需要凭据。只是报警：真正的保护是 apps/web/src/features/analytics/pvuv-transport.ts；变化时经 notify-failure 开 issue。
+  # 不放进 CI 的合并检查：结果随 pvuv 发版变化，与 PR 无关。写法与 xuanxue-saas 的同名 job 一致。
+  pvuv-fjs-check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node scripts/check-pvuv-fjs.mjs
+
   notify-failure:
-    needs: [e2e-full, e2e-multi-tenant, create-project-verify]
+    needs: [e2e-full, e2e-multi-tenant, create-project-verify, pvuv-fjs-check]
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       (needs.e2e-full.result == 'failure' || needs.e2e-multi-tenant.result == 'failure' ||
-       needs.create-project-verify.result == 'failure')
+       needs.create-project-verify.result == 'failure' || needs.pvuv-fjs-check.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
