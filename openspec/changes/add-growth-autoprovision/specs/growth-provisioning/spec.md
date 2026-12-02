@@ -75,7 +75,7 @@ pvuv 步骤 SHALL 为每个生产访问域名确保存在 pvuv site，并取得�
 - **THEN** 不新建站点，直接使用已有 site id
 
 ### Requirement: 搜索引擎资源验证与站点地图
-GSC 步骤 SHALL 为每个生产访问域名所在的注册域名确保存在一个已验证的域名资源，资源所有权 MUST 属于授权的主人账号；验证所需的 DNS 记录 SHALL 只新增、不修改或删除已有记录，验证后 MUST 保留。Bing 步骤 SHALL 为每个生产访问域名确保存在已验证的站点。两者都 SHALL 提交该域名的站点地图。这些步骤 MUST NOT 作用于 staging。
+GSC 步骤 SHALL 为每个生产访问域名所在的注册域名确保存在一个已验证的域名资源，资源所有权 MUST 属于授权的主人账号；验证所需的 DNS 记录 SHALL 只新增、不修改或删除已有记录，验证后 MUST 保留。Bing 步骤 SHALL 为每个生产访问域名确保存在已验证的站点。两者都 SHALL 提交该域名的站点地图。这些步骤 MUST NOT 作用于 staging。写 DNS 所用的 Cloudflare 令牌由主人提供、权限可能多于所需，命令对 Cloudflare 的调用 MUST 限于校验令牌、查询 zone、列出 DNS 记录和新增 TXT / CNAME 记录，MUST NOT 修改或删除任何已有记录，也 MUST NOT 调用其他 Cloudflare 接口。已验证的域名 MUST NOT 因缺少 Cloudflare 凭据而阻塞。
 
 #### Scenario: 新域名接入 GSC
 - **WHEN** 生产域名尚无 GSC 资源，执行模式运行
@@ -84,6 +84,10 @@ GSC 步骤 SHALL 为每个生产访问域名所在的注册域名确保存在一
 #### Scenario: 已验证的域名
 - **WHEN** 域名已经是主人账号下的已验证资源
 - **THEN** 不写 DNS，只确认站点地图已提交
+
+#### Scenario: Cloudflare 令牌权限多于所需
+- **WHEN** 以执行模式为新域名写入验证记录，令牌同时拥有修改记录或 Workers 等其他权限
+- **THEN** 命令只发出查询 zone、列出记录、新增 TXT 或 CNAME 记录的请求，不发出任何修改或删除请求
 
 ### Requirement: 标识清单
 命令 SHALL 在结束时输出一份清单，列出每个环境的端点、钥匙串条目名、令牌前缀与到期时间、各数据源的 site id 或资源名，以及每一步的状态。清单 MUST NOT 包含密钥或个人邮箱。每次运行 SHALL 把清单写到不被版本控制跟踪的目录；执行模式下 SHALL 另外更新项目仓库中的数据源文档，供维护者提交、增长官读取。该文档 MUST 只含端点、钥匙串条目名、site id 与资源名，MUST NOT 包含令牌前缀或到期时间。只运行了部分步骤时，文档中其他数据源的标识 MUST 保留；标识没有变化时 MUST NOT 改写文档。计划模式 MUST NOT 修改该文档。

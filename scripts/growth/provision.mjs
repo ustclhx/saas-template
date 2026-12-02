@@ -13,6 +13,7 @@
 import { realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loginGoogle } from './google-oauth.mjs'
 import { createKeychain } from './lib/keychain.mjs'
 import { createRedactor } from './lib/redact.mjs'
 import {
@@ -39,7 +40,7 @@ export const USAGE = `用法：pnpm growth:provision [--env production|staging|a
   .join('、')}`
 
 /** 子命令 login 的实现由各服务商模块提供（任务 4.3）。 */
-export const LOGIN_PROVIDERS = {}
+export const LOGIN_PROVIDERS = { google: loginGoogle }
 
 const VALUE_OPTIONS = {
   '--env': 'env',

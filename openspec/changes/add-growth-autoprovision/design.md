@@ -51,12 +51,12 @@
 | 方面 | `deploy:resources` | `growth:provision` |
 |---|---|---|
 | 时机 | 构建前；资源不齐就不能部署 | 部署之后；需要已迁移的数据库、可访问的站点地图，以及能响应 MCP `ping` 的端点 |
-| 凭据 | CI 中的 Cloudflare 部署令牌（production 只读） | 主人个人账号的凭据（Google OAuth、Bing、pvuv、DNS 写权限、数据库直连串），只放本机钥匙串 |
+| 凭据 | CI 中的 Cloudflare 部署令牌（production 只读） | 主人个人账号的凭据（Google OAuth、Bing、pvuv、Cloudflare 通用 API 令牌（命令只用它的 DNS 读写）、数据库直连串），只放本机钥匙串 |
 | 失败影响 | 阻断部署 | 只影响统计和收录，不阻断任何发布 |
 | 运行地点 | GitHub Actions | 本机（钥匙串只在 macOS 上；SSH 到 stats 服务器用本机密钥） |
 
 两者共享的是约定和底层代码：Cloudflare 请求封装沿用 `scripts/deploy/cloudflare-api.mjs` 的 `fetch` 注入和错误脱敏，
-在同一文件中新增 zones / dns_records 的查找与创建函数；参数风格、退出码和计划输出格式与 `deploy:resources` 保持一致。
+在同一文件中新增 zones / dns_records 的查找与创建函数（DNS 客户端只允许白名单内的请求，见决策 11）；参数风格、退出码和计划输出格式与 `deploy:resources` 保持一致。
 建站流程的顺序因此是：`create-project` → `deploy:resources`（staging 流水线）→ 首次部署 → **`growth:provision`**。
 `PROJECT_SETUP.md` 和 `docs/create-project.md` 按这个顺序写。
 
@@ -276,15 +276,19 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 1. 资源名取 `sc-domain:<Cloudflare zone 名>`，即注册域名，它覆盖全部子域名。如果访问域名本身是子域名（例如 `app.example.com`），
    资源仍然建在 zone 上，站点地图提交 `https://<访问域名>/sitemap.xml`。多个访问域名属于同一 zone 时，只建一个资源，提交多个站点地图。
 2. 计划模式：调用 `GET webmasters/v3/sites`。资源已存在且 `permissionLevel` 为 `siteOwner` 时记为 `ok`，否则列出要执行的动作。
+   主人账号已是覆盖该访问域名的 `sc-domain:` 资源的 `siteOwner` 时（例如 xuanxue 两站），只核对站点地图，**不需要 Cloudflare 凭据**；
+   其余域名才需要查 zone，此时 Cloudflare 凭据不可用就让该域名 `blocked`。
 3. `--apply`：
-   1. 调用 `getToken` 取得 TXT 值。
-   2. 用 Cloudflare 按 zone 名查找 zone。
+   1. 用 Cloudflare 按访问域名查找 zone（最长后缀匹配）。zone 要在 `getToken` 之前查到，因为 `getToken` 的 `identifier` 就是 zone 名（实现时调整的顺序，W4）。
+   2. 调用 `getToken` 取得 TXT 值。
    3. 在 zone 根上找内容相同的 TXT 记录，没有就创建（`content` 带引号，TTL 为自动）。
    4. 用 DoH（`https://cloudflare-dns.com/dns-query`）轮询，直到这条 TXT 可见，最多等 5 分钟。不用本机 `dig`，因为本机的代理会返回 fake-ip。
    5. 调用 `webResource.insert`。
    6. 调用 `sites.add`。
    7. 调用 `sitemaps.submit`。
 - TXT 记录**保留不删**。Google 会定期复查，删掉记录就会丢失验证。
+- 找不到 zone（DNS 不在 Cloudflare）时该域名 `blocked`，输出需要手工添加的 TXT 记录名与值（`getToken` 不改变任何状态，计划模式也会调用它取值）。
+- Cloudflare 凭据取自钥匙串 `cloudflare-api-token`（环境变量 `GROWTH_CLOUDFLARE_API_TOKEN`），见决策 11。
 
 ### 7. 步骤 `pvuv` 与模板的 pvuv 配置
 
@@ -358,7 +362,7 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 
 1. `GetUserSites`（计划模式）。站点已存在且 `IsVerified` 为 true 时，只用 `GetFeeds` 核对站点地图；缺少站点地图时调用 `SubmitFeed`。
 2. 站点不存在时，调用 `AddSite`，再调用 `GetUserSites` 读取 `DnsVerificationCode`。
-3. 在 Cloudflare 中创建 CNAME `<DnsVerificationCode>` → `verify.bing.com`，不开代理，只新增。
+3. 在 Cloudflare 中创建 CNAME `<DnsVerificationCode>` → `verify.bing.com`，不开代理，只新增（Cloudflare 凭据为钥匙串 `cloudflare-api-token`，见决策 11；已验证的站点不需要它）。
 4. 等 DoH 能查到这条 CNAME 后，调用 `VerifySite`，再调用 `SubmitFeed("https://<域名>/sitemap.xml")`。
 
 处理 CNAME 格式未确认的风险：
@@ -419,17 +423,22 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 | `pvuv-provision-token` | `PVUV_PROVISION_TOKEN` | pvuv 全站点令牌，用途为可建站 | **已存入** | pvuv |
 | `growth-google-oauth-client` | `GROWTH_GOOGLE_OAUTH_CLIENT` | 桌面 OAuth 客户端的 JSON（`client_id`、`client_secret`） | 主人在 GCP 创建 | gsc |
 | `growth-google-refresh-token` | `GROWTH_GOOGLE_REFRESH_TOKEN` | 主人账号的刷新令牌 | `login google` 生成 | gsc |
-| `growth-cloudflare-dns-token` | `GROWTH_CLOUDFLARE_DNS_TOKEN` | Cloudflare API 令牌：Zone · Zone · Read 加 Zone · DNS · Edit | 主人创建 | gsc、bing |
+| `cloudflare-api-token` | `GROWTH_CLOUDFLARE_API_TOKEN` | Cloudflare 通用 API 令牌，权限多于所需；命令只用 Zone Read 与 DNS Write | **已存入**（主人提供） | gsc、bing |
 | `bing-webmaster-api-key` | `BING_WEBMASTER_API_KEY` | Bing Webmaster API key | 协调者正在向主人要 | bing |
 
 不放进钥匙串的非密钥参数：`GROWTH_PLAUSIBLE_SSH`、`GROWTH_PLAUSIBLE_DIR`、`INDEXNOW_KEY`（沿用现有的变量名，只从环境变量读取）。
 
-**Cloudflare 令牌的最小权限**（[权限说明](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)、
-[列出 zone](https://developers.cloudflare.com/api/resources/zones/methods/list/)（需要 Zone Read）、
-[创建 DNS 记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/)（需要 DNS Write），2026-12-02）：
-需要 Zone Read 和 DNS Edit 两项权限，资源范围选「账号下全部 zone」，这样以后的新站不需要重新发令牌。
-如果主人更希望逐 zone 授权，每加一个站就要编辑一次令牌。可以设置到期时间和来源 IP 限制。
-这个令牌不复用部署令牌，因为 production 部署令牌按已拍板事项保持只读。验证令牌可以调用 `GET /user/tokens/verify`。
+**Cloudflare 令牌：由主人提供，权限多于所需，命令自己守住边界**（2026-12-02 协调者告知：主人换成了权限更全的通用令牌，钥匙串条目 `cloudflare-api-token`）。
+环境变量覆盖名用 `GROWTH_CLOUDFLARE_API_TOKEN`，不用 `CLOUDFLARE_API_TOKEN`，以免误读 wrangler 部署用的同名变量。
+命令实际需要的权限只有 Zone Read（查 zone）与 DNS Write（新增记录，控制台显示为 Zone · DNS · Edit），
+出处：[权限说明](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)、
+[列出 zone](https://developers.cloudflare.com/api/resources/zones/methods/list/)、
+[创建 DNS 记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/)、
+[校验令牌](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/)（2026-12-02）。
+因为令牌本身能做的远多于此，边界由代码保证：`scripts/deploy/cloudflare-api.mjs` 的 DNS 客户端在每个请求发出前核对白名单
+（`GET /user/tokens/verify`、`GET /zones`、`GET /zones/{id}/dns_records`、只含 TXT 或不开代理 CNAME 的 `POST /zones/{id}/dns_records`），
+其他方法与路径一律拒绝；客户端不提供修改、删除记录的函数，也不调用 Workers、KV 等其他接口。测试断言整个步骤不发出 PUT / PATCH / DELETE。
+这个令牌不复用部署令牌，因为 production 部署令牌按已拍板事项保持只读。内部步骤 `cloudflare-dns` 用 `GET /user/tokens/verify` 校验它。
 
 ### 12. 衍生项目采纳
 
@@ -461,7 +470,7 @@ pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GS
 - [Google OAuth 应用停留在 Testing 状态，刷新令牌 7 天后过期] → 任务 0.3 要求发布为 In production；刷新失败时报 `blocked`，提示重新运行 `login google`。
 - [命令行签发绕过了 step-up] → 只能签 `admin:read`；需要数据库直连串；每次签发和吊销都写审计，并带 `via: 'cli'`；后台照常显示这些令牌，可以随时吊销。
 - [轮换时吊销旧令牌，导致仍在使用旧令牌的 bot 会话中断] → 先验证新令牌、再写入钥匙串、最后才吊销，bot 下次读取钥匙串就会拿到新值；吊销前在计划中列出要吊销的令牌前缀。
-- [DNS 凭据范围是整个账号] → 只授予 DNS Edit 和 Zone Read；命令只新增 TXT 和 CNAME 记录，不修改、不删除已有记录；可以设置到期时间和 IP 限制。
+- [Cloudflare 令牌是主人提供的通用令牌，权限多于所需] → DNS 客户端按白名单限制请求（只查 zone、列记录、新增 TXT / CNAME、校验令牌），不修改、不删除已有记录，不调用其他接口，测试覆盖被拒绝的方法与路径；令牌只在本机钥匙串，不进输出与清单。
 - [`--write-config` 改动已跟踪文件] → 默认不改；只写公开的 site id；改动经过 `pnpm check` 门禁，由人提交。
 - [pvuv 与 xuanxue 自有实现同时开启，`f.js` 加载两次] → 升级说明和迁移任务要求先删除自有实现；`check-site-isolation` 发现页面上有两个 pvuv 脚本时报错。
 - [清单泄露个人信息] → 清单不包含邮箱，只包含端点、条目名、site id、资源名和令牌前缀；写在已忽略的目录中。
