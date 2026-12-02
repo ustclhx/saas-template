@@ -6,9 +6,11 @@
 //
 // 含 source map（sourcesContent 会带入源码），不存在的产物目录跳过并提示；--only web,jobs-node 只查部分产物。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const ROOT = new URL('../../', import.meta.url).pathname
+// 用 fileURLToPath 而不是 URL.pathname：后者保留百分号编码，仓库路径含空格或中文时找不到任何产物目录
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 export const ARTIFACTS = {
   web: 'apps/web/dist',
   'web-node': 'apps/web/.output',
@@ -47,7 +49,9 @@ export function scanArtifacts(needles, { root = ROOT, only = Object.keys(ARTIFAC
   return result
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// 是否被直接运行：import.meta.url 是百分号编码的，直接拼 `file://${argv[1]}` 在路径含空格或中文时
+// 永远不相等，脚本会什么都不查就以 0 退出；统一转成 file URL 再比较
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2)
   const mode = args[0]
   const onlyIndex = args.indexOf('--only')
