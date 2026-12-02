@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>字号阶梯</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.light{--bg:#fafafa;--card:#ffffff;--fg:#171717;--mfg:#6b6b6b;--muted:#f4f4f5;--bd:rgba(23,23,23,0.12);--sh:0 0 0 1px rgba(0,0,0,0.06),0 1px 1px -0.5px rgba(0,0,0,0.06);--acc:#3362b1;--accbg:rgba(59,130,246,0.1);--pri:#171717;--pfg:#fafafa;--fill:#e5e5e5}
+.dark{--bg:#171717;--card:#252525;--fg:#f5f5f5;--mfg:#b0b0b0;--muted:#1e1e1e;--bd:rgba(245,245,245,0.14);--sh:0 0 0 1px rgba(255,255,255,0.08);--acc:#7da7f9;--accbg:rgba(79,134,247,0.16);--pri:#f5f5f5;--pfg:#171717;--fill:#525252}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;background:var(--bg);color:var(--fg);min-height:1840px}
+.wrap{max-width:76rem;margin:0 auto;padding:40px 32px 48px;display:flex;flex-direction:column;gap:32px}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.cap{font-size:12px;line-height:16px;color:var(--mfg)}
+.sub{font-size:14px;line-height:20px;font-weight:600}
+.ttl{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em;margin:0}
+.panel{background:var(--card);box-shadow:var(--sh);border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:16px}
+.tr{display:grid;grid-template-columns:7.5rem 9rem 10.5rem 10.5rem minmax(0,1fr) 4rem;border-top:1px solid var(--bd)}
+.th{display:flex;align-items:center;min-height:40px;padding:8px 12px;font-weight:500;color:var(--mfg);font-size:12px;line-height:16px}
+.td{display:flex;align-items:center;min-height:40px;padding:8px 12px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:16px}
+.new{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:500;background:var(--accbg);color:var(--acc);white-space:nowrap}
+.old{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:500;background:var(--muted);color:var(--mfg);white-space:nowrap}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.spec{display:grid;grid-template-columns:6.5rem minmax(0,1fr);align-items:baseline;gap:16px;padding:12px 0;border-top:1px solid var(--bd)}
+.spec:first-of-type{border-top:0}
+.seg{display:inline-flex;padding:2px;border-radius:10px;gap:2px;background:var(--muted)}
+.seg button{font:inherit;color:var(--mfg);border:0;background:none;cursor:pointer;height:28px;padding:0 12px;border-radius:8px;font-weight:500}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--fg);box-shadow:var(--sh)}
+.frame{background:var(--bg);border-radius:12px;box-shadow:inset 0 0 0 1px var(--bd);padding:32px 24px;display:flex;flex-direction:column;gap:16px;align-items:flex-start}
+.btn{display:inline-flex;align-items:center;height:40px;padding:0 24px;border-radius:8px;background:var(--pri);color:var(--pfg);font-weight:500;border:0;font:inherit;font-weight:500}
+.pill{display:inline-flex;border-radius:9999px;box-shadow:inset 0 0 0 1px var(--bd);padding:4px 12px;font-size:12px;line-height:16px;color:var(--mfg)}
+ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+sc-if,sc-for{display:contents}
+</style>
+</helmet>
+<div class="{{rootClass}}">
+<div class="wrap">
+
+  <div class="row" style="justify-content:space-between;align-items:flex-end;gap:24px">
+    <div class="col" style="gap:6px">
+      <span class="cap">saas-template · add-ui-scale-rules · 设计稿 D1</span>
+      <h1 class="dsp">字号阶梯补档</h1>
+      <p style="margin:0;color:var(--mfg);max-width:46rem">现有六个角色的取值不变。在 title 16 与 display 28 之间补两档，在 display 之上补一档营销大标题，共新增三个角色：heading、heading-lg、hero。</p>
+    </div>
+    <div class="seg" role="group" aria-label="明暗">
+      <button type="button" aria-pressed="{{lightPressed}}" onClick="{{setLight}}">浅色</button>
+      <button type="button" aria-pressed="{{darkPressed}}" onClick="{{setDark}}">深色</button>
+    </div>
+  </div>
+
+  <section class="panel" style="gap:8px">
+    <h2 class="ttl" style="margin-bottom:8px">完整阶梯（九个角色）</h2>
+    <div class="tr" style="border-top:0">
+      <div class="th">角色</div><div class="th">工具类</div><div class="th">default 字号 / 行高</div><div class="th">compact 字号 / 行高</div><div class="th">用途</div><div class="th"></div>
+    </div>
+    <div class="tr"><div class="td sub">hero</div><div class="td mono">text-hero</div><div class="td">36 / 40，≥ 640 宽为 48 / 52</div><div class="td">32 / 36，≥ 640 宽为 40 / 44</div><div class="td">营销首屏与营销页面的主标题，每页至多一个</div><div class="td"><span class="new">新增</span></div></div>
+    <div class="tr"><div class="td sub">display</div><div class="td mono">text-display</div><div class="td">28 / 34</div><div class="td">24 / 30</div><div class="td">营销区块标题、文章标题、价格等大数字</div><div class="td"><span class="old">现有</span></div></div>
+    <div class="tr"><div class="td sub">heading-lg</div><div class="td mono">text-heading-lg</div><div class="td">24 / 32</div><div class="td">20 / 26</div><div class="td">应用页与后台页的页面标题</div><div class="td"><span class="new">新增</span></div></div>
+    <div class="tr"><div class="td sub">heading</div><div class="td mono">text-heading</div><div class="td">20 / 28</div><div class="td">18 / 24</div><div class="td">页面内的区块标题、长文二级标题、首屏导语</div><div class="td"><span class="new">新增</span></div></div>
+    <div class="tr"><div class="td sub">title</div><div class="td mono">text-title</div><div class="td">16 / 22</div><div class="td">15 / 20</div><div class="td">卡片与分组标题、长文正文、导语</div><div class="td"><span class="old">现有</span></div></div>
+    <div class="tr"><div class="td sub">subtitle</div><div class="td mono">text-subtitle</div><div class="td">14 / 20</div><div class="td">13 / 18</div><div class="td">小标题（配半粗）</div><div class="td"><span class="old">现有</span></div></div>
+    <div class="tr"><div class="td sub">body</div><div class="td mono">text-body</div><div class="td">14 / 20</div><div class="td">12 / 18</div><div class="td">界面正文、表格、表单</div><div class="td"><span class="old">现有</span></div></div>
+    <div class="tr"><div class="td sub">caption</div><div class="td mono">text-caption</div><div class="td">12 / 16</div><div class="td">11 / 14</div><div class="td">说明文字、徽标、时间</div><div class="td"><span class="old">现有</span></div></div>
+    <div class="tr"><div class="td sub">micro</div><div class="td mono">text-micro</div><div class="td">11 / 14</div><div class="td">10 / 12</div><div class="td">角标、键帽等极小文字</div><div class="td"><span class="old">现有</span></div></div>
+  </section>
+
+  <div class="g2">
+    <section class="panel" style="gap:4px">
+      <h2 class="ttl" style="margin-bottom:12px">样张 · default</h2>
+      <div class="spec"><span class="cap">hero<br>48 / 52</span><span style="font-size:48px;line-height:52px;font-weight:700;letter-spacing:-0.025em">把想法做成产品</span></div>
+      <div class="spec"><span class="cap">display<br>28 / 34</span><span style="font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em">三步开始使用 Build in 3 steps</span></div>
+      <div class="spec"><span class="cap">heading-lg<br>24 / 32</span><span style="font-size:24px;line-height:32px;font-weight:600">用量与账单 Usage &amp; billing</span></div>
+      <div class="spec"><span class="cap">heading<br>20 / 28</span><span style="font-size:20px;line-height:28px;font-weight:600">最近的项目 Recent projects</span></div>
+      <div class="spec"><span class="cap">title<br>16 / 22</span><span style="font-size:16px;line-height:22px;font-weight:600">团队成员 Team members</span></div>
+      <div class="spec"><span class="cap">subtitle<br>14 / 20</span><span style="font-size:14px;line-height:20px;font-weight:600">通知方式 Notification channel</span></div>
+      <div class="spec"><span class="cap">body<br>14 / 20</span><span style="font-size:14px;line-height:20px">每个空间可以邀请成员并分配角色。Invite members and assign roles.</span></div>
+      <div class="spec"><span class="cap">caption<br>12 / 16</span><span style="font-size:12px;line-height:16px;color:var(--mfg)">上次更新于 3 分钟前 · Updated 3 minutes ago</span></div>
+      <div class="spec"><span class="cap">micro<br>11 / 14</span><span style="font-size:11px;line-height:14px;color:var(--mfg)">99+ · BETA · ⌘K</span></div>
+    </section>
+    <section class="panel" style="gap:4px">
+      <h2 class="ttl" style="margin-bottom:12px">样张 · compact</h2>
+      <div class="spec"><span class="cap">hero<br>40 / 44</span><span style="font-size:40px;line-height:44px;font-weight:700;letter-spacing:-0.025em">把想法做成产品</span></div>
+      <div class="spec"><span class="cap">display<br>24 / 30</span><span style="font-size:24px;line-height:30px;font-weight:600;letter-spacing:-0.01em">三步开始使用 Build in 3 steps</span></div>
+      <div class="spec"><span class="cap">heading-lg<br>20 / 26</span><span style="font-size:20px;line-height:26px;font-weight:600">用量与账单 Usage &amp; billing</span></div>
+      <div class="spec"><span class="cap">heading<br>18 / 24</span><span style="font-size:18px;line-height:24px;font-weight:600">最近的项目 Recent projects</span></div>
+      <div class="spec"><span class="cap">title<br>15 / 20</span><span style="font-size:15px;line-height:20px;font-weight:600">团队成员 Team members</span></div>
+      <div class="spec"><span class="cap">subtitle<br>13 / 18</span><span style="font-size:13px;line-height:18px;font-weight:600">通知方式 Notification channel</span></div>
+      <div class="spec"><span class="cap">body<br>12 / 18</span><span style="font-size:12px;line-height:18px">每个空间可以邀请成员并分配角色。Invite members and assign roles.</span></div>
+      <div class="spec"><span class="cap">caption<br>11 / 14</span><span style="font-size:11px;line-height:14px;color:var(--mfg)">上次更新于 3 分钟前 · Updated 3 minutes ago</span></div>
+      <div class="spec"><span class="cap">micro<br>10 / 12</span><span style="font-size:10px;line-height:12px;color:var(--mfg)">99+ · BETA · ⌘K</span></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">hero 在手机与桌面的取值</h2>
+      <span class="cap">断点取 640（Tailwind 的 sm），与首页现在的 text-4xl sm:text-5xl 一致，所以首页首屏替换后大小不变。切换写在 globals.css 的媒体查询里，页面只写 text-hero。</span>
+    </div>
+    <div style="display:grid;grid-template-columns:390px minmax(0,1fr);gap:24px;align-items:start">
+      <div class="col" style="gap:8px">
+        <span class="cap">手机 390 宽 · hero 36 / 40 · 导语 heading 20 / 28</span>
+        <div class="frame">
+          <span class="pill">新功能上线</span>
+          <span style="font-size:36px;line-height:40px;font-weight:700;letter-spacing:-0.025em">更快把想法做成产品</span>
+          <span style="font-size:20px;line-height:28px;color:var(--mfg)">从注册到上线，一个模板搞定登录、计费和 AI。</span>
+          <button type="button" class="btn">免费开始</button>
+        </div>
+      </div>
+      <div class="col" style="gap:8px">
+        <span class="cap">桌面 ≥ 640 宽 · hero 48 / 52 · 导语 heading 20 / 28</span>
+        <div class="frame" style="align-items:center;text-align:center;padding:56px 32px">
+          <span class="pill">新功能上线</span>
+          <span style="font-size:48px;line-height:52px;font-weight:700;letter-spacing:-0.025em">更快把想法做成产品</span>
+          <span style="font-size:20px;line-height:28px;color:var(--mfg);max-width:36rem">从注册到上线，一个模板搞定登录、计费和 AI。</span>
+          <button type="button" class="btn">免费开始</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2 class="ttl">token 变更提议（需要主人确认）</h2>
+    <ul>
+      <li>基线 <span class="mono">globals.css</span> 新增三组变量：<span class="mono">--fs-heading / --lh-heading</span>、<span class="mono">--fs-heading-lg / --lh-heading-lg</span>、<span class="mono">--fs-hero / --lh-hero</span>，各带 <span class="mono">-compact</span> 值，取值见上表；对应工具类 <span class="mono">text-heading</span>、<span class="mono">text-heading-lg</span>、<span class="mono">text-hero</span>。</li>
+      <li>名称避开了 xuanxue-saas 已占用的 <span class="mono">text-lead</span>；<span class="mono">text-heading</span> 与它的 <span class="mono">font-heading</span> 属于不同命名空间，不冲突。</li>
+      <li>角色只管字号与行高。字重（半粗、粗）和字距（tracking-tight）仍由页面按现有写法给出，不并入角色。</li>
+      <li>现有六个角色的取值一律不改。字号与明暗无关，深色沿用同一组值。</li>
+      <li>xuanxue-saas 在营销作用域里覆盖了现有角色的字号；三个新角色在那里先取模板默认值，要不要另给取值，等它同步时再单独请你确认。</li>
+    </ul>
+  </section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1840}}'>
+class Component extends DCLogic {
+renderVals() {
+const dark = this.state && this.state.dark != null ? this.state.dark : (this.props.dark ?? false);
+return {
+rootClass: dark ? 'r dark' : 'r light',
+lightPressed: dark ? 'false' : 'true',
+darkPressed: dark ? 'true' : 'false',
+setLight: () => this.setState({ dark: false }),
+setDark: () => this.setState({ dark: true })
+};
+}
+}
+</script>
+</body>
+</html>

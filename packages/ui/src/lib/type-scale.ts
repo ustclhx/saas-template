@@ -52,7 +52,35 @@ const typeStyles = {
     default: { size: 11, leading: 14 },
     compact: { size: 10, leading: 12 },
   },
+  // 模板新增（add-ui-scale-rules 设计稿 D1，使用者 2026-12-02 确认）：补齐 title 16 与 display 28 之间的两档
+  // 和营销大标题。角色只管字号与行高，字重与字距由页面给出。
+  /** 页面内的区块标题、长文二级标题、首屏导语。 */
+  heading: {
+    default: { size: 20, leading: 28 },
+    compact: { size: 18, leading: 24 },
+  },
+  /** 应用页与后台页的页面标题。 */
+  'heading-lg': {
+    default: { size: 24, leading: 32 },
+    compact: { size: 20, leading: 26 },
+  },
+  /** 营销首屏与营销页面的主标题，每页至多一个。此处是手机取值，视口 ≥ 640 见 `wideTypeStyles`。 */
+  hero: {
+    default: { size: 36, leading: 40 },
+    compact: { size: 32, leading: 36 },
+  },
 } as const satisfies Record<string, Record<TypeScaleVariant, TypeScalePair>>
+
+// 模板新增：视口 ≥ 40rem（640px，Tailwind sm）时的取值，由 globals.css 的媒体查询切换同名变量，
+// 页面只写 text-hero，不写断点字号。
+const wideTypeStyles = {
+  hero: {
+    default: { size: 48, leading: 52 },
+    compact: { size: 40, leading: 44 },
+  },
+} as const satisfies Partial<
+  Record<keyof typeof typeStyles, Record<TypeScaleVariant, TypeScalePair>>
+>
 
 type TypeScaleRole = keyof typeof typeStyles
 
@@ -74,6 +102,7 @@ const typeScale = Object.fromEntries(
 // would be taken for a color and dropped next to `text-muted-foreground`).
 // Literal strings on purpose: Tailwind only generates classes it can read in
 // source. Written by scripts/generate-type-scale.mjs, do not edit by hand.
+// 模板：上游生成脚本未随源码分发，包内 packages/ui/scripts/generate-type-scale.mjs 按同一格式重写本区块。
 // <generated:type-classes>
 const typeClasses = {
   default: {
@@ -83,6 +112,9 @@ const typeClasses = {
     body: 'text-[length:var(--fs-body,14px)] leading-[var(--lh-body,20px)]',
     caption: 'text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)]',
     micro: 'text-[length:var(--fs-micro,11px)] leading-[var(--lh-micro,14px)]',
+    heading: 'text-[length:var(--fs-heading,20px)] leading-[var(--lh-heading,28px)]',
+    'heading-lg': 'text-[length:var(--fs-heading-lg,24px)] leading-[var(--lh-heading-lg,32px)]',
+    hero: 'text-[length:var(--fs-hero,36px)] leading-[var(--lh-hero,40px)]',
   },
   compact: {
     display:
@@ -94,6 +126,11 @@ const typeClasses = {
     caption:
       'text-[length:var(--fs-caption-compact,11px)] leading-[var(--lh-caption-compact,14px)]',
     micro: 'text-[length:var(--fs-micro-compact,10px)] leading-[var(--lh-micro-compact,12px)]',
+    heading:
+      'text-[length:var(--fs-heading-compact,18px)] leading-[var(--lh-heading-compact,24px)]',
+    'heading-lg':
+      'text-[length:var(--fs-heading-lg-compact,20px)] leading-[var(--lh-heading-lg-compact,26px)]',
+    hero: 'text-[length:var(--fs-hero-compact,32px)] leading-[var(--lh-hero-compact,36px)]',
   },
 } as const satisfies Record<TypeScaleVariant, Record<TypeScaleRole, string>>
 
@@ -111,4 +148,12 @@ function typeClass(role: TypeScaleRole, variant: TypeScaleVariant = 'default'): 
 const fieldTouchClass = 'pointer-coarse:text-[16px]'
 
 export type { TypeScalePair, TypeScaleRole, TypeScaleStep, TypeScaleVariant }
-export { fieldTouchClass, typeClass, typeClasses, typeScale, typeScaleRoles, typeStyles }
+export {
+  fieldTouchClass,
+  typeClass,
+  typeClasses,
+  typeScale,
+  typeScaleRoles,
+  typeStyles,
+  wideTypeStyles,
+}

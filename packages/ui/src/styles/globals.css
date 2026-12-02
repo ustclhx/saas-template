@@ -167,7 +167,7 @@
     /* Toast 在模态与提示之上：通知不被遮罩挡住 */
     --z-toast: 80;
 
-    /* ── 字号阶梯（Fluid type-scale）：六个角色 × default / compact ── */
+    /* ── 字号阶梯（Fluid type-scale 六个角色 + 模板新增三个）× default / compact ── */
     --fs-display: 28px;
     --lh-display: 34px;
     --fs-display-compact: 24px;
@@ -193,6 +193,30 @@
     --lh-micro: 14px;
     --fs-micro-compact: 10px;
     --lh-micro-compact: 12px;
+    /* 模板新增（add-ui-scale-rules 设计稿 D1）：title 与 display 之间的两档和营销大标题；
+       取值与 lib/type-scale.ts 的 typeStyles 一致（packages/ui/test/type-scale.test.ts 校验） */
+    --fs-heading: 20px;
+    --lh-heading: 28px;
+    --fs-heading-compact: 18px;
+    --lh-heading-compact: 24px;
+    --fs-heading-lg: 24px;
+    --lh-heading-lg: 32px;
+    --fs-heading-lg-compact: 20px;
+    --lh-heading-lg-compact: 26px;
+    /* hero 此处为手机取值，视口 ≥ 40rem 时由下方媒体查询切换；页面只写 text-hero，不写断点字号 */
+    --fs-hero: 36px;
+    --lh-hero: 40px;
+    --fs-hero-compact: 32px;
+    --lh-hero-compact: 36px;
+  }
+
+  @media (min-width: 40rem) {
+    :root {
+      --fs-hero: 48px;
+      --lh-hero: 52px;
+      --fs-hero-compact: 40px;
+      --lh-hero-compact: 44px;
+    }
   }
 
   .dark {
@@ -438,6 +462,12 @@
   --text-caption--line-height: var(--lh-caption);
   --text-micro: var(--fs-micro);
   --text-micro--line-height: var(--lh-micro);
+  --text-heading: var(--fs-heading);
+  --text-heading--line-height: var(--lh-heading);
+  --text-heading-lg: var(--fs-heading-lg);
+  --text-heading-lg--line-height: var(--lh-heading-lg);
+  --text-hero: var(--fs-hero);
+  --text-hero--line-height: var(--lh-hero);
 }
 
 @layer base {
