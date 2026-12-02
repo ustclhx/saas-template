@@ -374,5 +374,13 @@ export {
 export type { IconComponent, IconName } from './lib/icon-context.tsx'
 export type { ShapeVariant } from './lib/shape-context.tsx'
 export type { SizeVariant } from './lib/size-context.tsx'
+// 字号阶梯数据（只读常量）：预览页按 default / compact 两档并排展示全部角色
+export {
+  type TypeScaleRole,
+  typeClasses,
+  typeScaleRoles,
+  typeStyles,
+  wideTypeStyles,
+} from './lib/type-scale.ts'
 export { cn } from './lib/utils.ts'
 export { type ShareCardTheme, shareCardThemes } from './share-card-theme.ts'

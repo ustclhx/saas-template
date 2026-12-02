@@ -1,0 +1,17 @@
+{
+ "v": 3,
+ "createdOnFiles": {"v": 1, "at": "2026-12-02T10:00:00Z"},
+ "title": "字号阶梯补档与对照表",
+ "launch": {"view": "canvas"},
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 1840, "title": "D1 字号阶梯", "is_interactive": true},
+  "Mapping.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 1500, "title": "D2 原生字号对照表", "is_interactive": true},
+  "Compare.dc.html": {"x": 2720, "y": 0, "w": 1440, "h": 2040, "title": "D2 三个页面替换前后", "is_interactive": true}
+ },
+ "order": ["Main.dc.html", "Mapping.dc.html", "Compare.dc.html"],
+ "notes": {
+  "head": {"x": 0, "y": -300, "text": "D1 字号阶梯补档 · D2 原生字号对照表", "kind": "title1", "maxW": 4160}
+ },
+ "designSystems": []
+}

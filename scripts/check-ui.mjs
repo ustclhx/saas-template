@@ -15,10 +15,12 @@ const RULES = {
   'arbitrary-class': 'className 应使用 token 工具类，禁止任意值',
   'native-select': '请使用共享组件包的 Select',
   'browser-dialog': '请使用共享组件包的确认对话框',
+  'native-font-size': '请使用字号角色',
 }
 // 规则引入的模板版本。衍生项目只能在同步引入该规则的那次（基准版本早于引入版本）用 --write-pending 登记存量；
 // 未登记的规则早于基准记录，存量应修复或按文件登记 exceptions。新规则合并时在此登记下一个发布版本。
-const RULE_SINCE = {}
+// 版本号为预计的下一个 MINOR；发版时按实际 tag 核对（见 add-ui-scale-rules tasks 7.1）。
+const RULE_SINCE = { 'native-font-size': '0.12.0' }
 // 只有模板仓库才有、生成器不交付的文件（create-project.mjs 的 templateOnly），模板同步也不会带入衍生项目。
 // 按文件判断，模板改名或 fork 后仍识别为模板。
 const TEMPLATE_MARKERS = ['scripts/template-release.mjs', '.github/workflows/template-release.yml']
@@ -42,6 +44,49 @@ const COLOR =
   /(?<![\w#])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{4}|[\da-f]{3})(?![\w-])|\b(?:rgba?|hsla?|oklch)\([^)]*\)/gi
 // 方括号变体（如 aria-[current=page]:text-primary）仍使用 token，只拦截工具值/属性值。
 const ARBITRARY_CLASS = /(?<!\S)(?:[^\s]*-\[[^\]]+\]|(?:[^\s]*:)?\[[^\]]+\])(?:\/[^\s]+)?(?=\s|$)/g
+// Tailwind 原生字号（可带 /行高 与 ! 重要性标记）；前缀在 utilityOf 中去掉。
+const NATIVE_FONT_SIZE = /^!?text-(?:xs|sm|base|lg|xl|[2-9]xl)(?:\/[^\s!]+)?!?$/
+const GLOBALS_CSS = 'packages/ui/src/styles/globals.css'
+const TYPE_SCALE_DOC = 'docs/design-system.md §3.2'
+
+// 去掉变体前缀（md:、hover:、max-sm:、@chat-message:、[&:hover]: 等），方括号内的冒号不算分隔。
+function utilityOf(token) {
+  let depth = 0
+  let start = 0
+  for (let index = 0; index < token.length; index++) {
+    const char = token[index]
+    if (char === '[') depth++
+    else if (char === ']') depth = Math.max(0, depth - 1)
+    else if (char === ':' && depth === 0) start = index + 1
+  }
+  return token.slice(start)
+}
+
+function nativeFontSizes(text) {
+  return text.split(/\s+/).filter((token) => token && NATIVE_FONT_SIZE.test(utilityOf(token)))
+}
+
+/** 字号角色工具类，从基线 globals.css 的 @theme 映射读取，新增角色后提示自动更新。 */
+export function fontRoleClasses(root = ROOT) {
+  const path = join(root, GLOBALS_CSS)
+  if (!existsSync(path)) return []
+  const css = readFileSync(path, 'utf8')
+  return [
+    ...new Set(
+      [...css.matchAll(/^\s*--text-([a-z][a-z0-9]*(?:-[a-z0-9]+)*):/gm)].map(
+        ([, role]) => `text-${role}`,
+      ),
+    ),
+  ]
+}
+
+/** 违例说明；原生字号附上可用角色与对照表位置。 */
+export function ruleMessage(rule, root = ROOT, uiPackage = '共享组件包') {
+  const message = RULES[rule]?.replace('共享组件包', uiPackage)
+  if (rule !== 'native-font-size') return message
+  const roles = fontRoleClasses(root)
+  return `${message} ${roles.length ? roles.join(' / ') : '（未找到 globals.css）'}；原生字号 → 角色对照表见 ${TYPE_SCALE_DOC}。本规则扫描所有字符串，普通字符串里出现的字号类名也会报；确属误报时按文件登记 exceptions`
+}
 
 function sourceFiles(dir) {
   if (!existsSync(dir)) return []
@@ -98,6 +143,8 @@ function findingsOfSource(source, checker) {
   function visit(node) {
     if (isStringPart(node)) {
       for (const match of node.text.matchAll(COLOR)) add(node, 'color-literal', match[0])
+      // 与颜色一样扫描全部字符串片段，覆盖 className、cn()、cva() 与常量中的类名。
+      for (const value of nativeFontSizes(node.text)) add(node, 'native-font-size', value)
     }
     if (ts.isJsxAttribute(node) && node.name.text === 'className') scanClass(node)
     if (
@@ -201,20 +248,42 @@ function templateBaseViolations(root) {
   ]
 }
 
-function versionCore(version) {
-  const match = typeof version === 'string' && version.match(/^(\d+)\.(\d+)\.(\d+)(-.+)?$/)
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ? 0 : 1] : null
+function parseVersion(version) {
+  const match =
+    typeof version === 'string' &&
+    version.match(
+      /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/,
+    )
+  if (!match) return null
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    pre: match[4] ? match[4].split('.') : [],
+  }
 }
 
-// 预发布版本早于同号正式版；无法解析时返回 null。
-function versionBefore(left, right) {
-  const a = versionCore(left)
-  const b = versionCore(right)
-  if (!a || !b) return null
-  for (let index = 0; index < a.length; index++) {
-    if (a[index] !== b[index]) return a[index] < b[index]
+// semver §11：数字标识按数值比较，且低于字母数字标识；字母数字按 ASCII 比较；前缀相同时标识少的在前。
+function comparePrerelease(a, b) {
+  if (a.length === 0 || b.length === 0) return (a.length === 0) - (b.length === 0)
+  for (let index = 0; index < Math.min(a.length, b.length); index++) {
+    const [x, y] = [a[index], b[index]]
+    if (x === y) continue
+    const [xNumeric, yNumeric] = [/^\d+$/.test(x), /^\d+$/.test(y)]
+    if (xNumeric && yNumeric) return Number(x) - Number(y)
+    if (xNumeric !== yNumeric) return xNumeric ? -1 : 1
+    return x < y ? -1 : 1
   }
-  return false
+  return a.length - b.length
+}
+
+// 按 semver 判断 left 是否早于 right（预发布早于同号正式版，0.12.0-rc.1 早于 0.12.0-rc.2）；无法解析时返回 null。
+export function versionBefore(left, right) {
+  const a = parseVersion(left)
+  const b = parseVersion(right)
+  if (!a || !b) return null
+  for (let index = 0; index < a.core.length; index++) {
+    if (a.core[index] !== b.core[index]) return a.core[index] < b.core[index]
+  }
+  return comparePrerelease(a.pre, b.pre) < 0
 }
 
 function readJson(root, name, fallback) {
@@ -636,7 +705,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       ).name
       const result = checkUi()
       const print = (log, { file, line, column, rule, value }) => {
-        const message = RULES[rule]?.replace('共享组件包', uiPackage)
+        const message = ruleMessage(rule, ROOT, uiPackage)
         log(`  - ${file}:${line}:${column} [${rule}] ${value}${message ? `：${message}` : ''}`)
       }
       if (result.warnings.length > 0) {

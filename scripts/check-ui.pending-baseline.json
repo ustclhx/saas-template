@@ -1,30 +1,378 @@
 {
   "description": "待替换存量基线：按文件 → 规则 → 原值 → 数量冻结新规则引入时的存量。模板仓库中 check-ui.allow.json 的 pendingReplacement 不得超出本基线；只减不增，放宽须使用者同意（docs/design-system.md §9.4）。",
   "files": {
+    "apps/web/src/features/admin/feature-models-form.tsx": {
+      "native-font-size": {
+        "text-sm": 3,
+        "text-xs": 6
+      }
+    },
+    "apps/web/src/features/admin/media-providers-form.tsx": {
+      "native-font-size": {
+        "text-sm": 5,
+        "text-xs": 2
+      }
+    },
+    "apps/web/src/features/admin/settings-operations-form.tsx": {
+      "native-font-size": {
+        "text-lg": 1,
+        "text-sm": 6
+      }
+    },
+    "apps/web/src/features/admin/ui.tsx": {
+      "native-font-size": {
+        "text-sm": 3,
+        "text-2xl": 1,
+        "text-lg": 1
+      }
+    },
+    "apps/web/src/features/ai/admin-model-fallbacks.tsx": {
+      "native-font-size": {
+        "text-sm": 8
+      }
+    },
+    "apps/web/src/features/ai/conversation-list.tsx": {
+      "native-font-size": {
+        "text-2xl": 1,
+        "text-xs": 1
+      }
+    },
+    "apps/web/src/features/ai/model-picker.tsx": {
+      "native-font-size": {
+        "text-sm": 1
+      }
+    },
+    "apps/web/src/features/ai/subject-chat.tsx": {
+      "native-font-size": {
+        "text-2xl": 1
+      }
+    },
+    "apps/web/src/features/app-shell/topbar-layout.tsx": {
+      "native-font-size": {
+        "text-2xl": 1
+      }
+    },
     "apps/web/src/features/auth/auth-layout.tsx": {
       "arbitrary-class": {
         "focus-visible:ring-[3px]": 1
+      },
+      "native-font-size": {
+        "text-lg": 1,
+        "text-2xl": 1,
+        "text-sm": 1,
+        "text-xs": 1
       }
     },
     "apps/web/src/features/auth/turnstile.tsx": {
       "arbitrary-class": {
         "min-h-[65px]": 1
+      },
+      "native-font-size": {
+        "text-sm": 1
+      }
+    },
+    "apps/web/src/features/deletion/deletion-section.tsx": {
+      "native-font-size": {
+        "text-xl": 1
+      }
+    },
+    "apps/web/src/features/growth/forms.tsx": {
+      "native-font-size": {
+        "text-xl": 1
+      }
+    },
+    "apps/web/src/features/i18n/language-controls.tsx": {
+      "native-font-size": {
+        "text-sm": 4
+      }
+    },
+    "apps/web/src/features/marketing/blog/blog-hub.tsx": {
+      "native-font-size": {
+        "text-4xl": 1
+      }
+    },
+    "apps/web/src/features/marketing/blog/post-list.tsx": {
+      "native-font-size": {
+        "text-xs": 1
       }
     },
     "apps/web/src/features/marketing/docs-layout.tsx": {
       "arbitrary-class": {
         "md:grid-cols-[14rem_1fr]": 1
+      },
+      "native-font-size": {
+        "text-sm": 4,
+        "text-3xl": 1,
+        "text-lg": 1,
+        "text-xs": 1
+      }
+    },
+    "apps/web/src/features/marketing/not-found.tsx": {
+      "native-font-size": {
+        "text-4xl": 1
+      }
+    },
+    "apps/web/src/features/marketing/pricing-page.tsx": {
+      "native-font-size": {
+        "text-4xl": 1,
+        "text-lg": 1
+      }
+    },
+    "apps/web/src/features/marketing/rich-content.tsx": {
+      "native-font-size": {
+        "text-base": 1,
+        "[&_h2]:text-xl": 1,
+        "[&_h3]:text-lg": 1,
+        "[&_code]:text-sm": 1
+      }
+    },
+    "apps/web/src/features/marketing/sections/cta.tsx": {
+      "native-font-size": {
+        "text-3xl": 1
+      }
+    },
+    "apps/web/src/features/marketing/sections/hero.tsx": {
+      "native-font-size": {
+        "text-xs": 1,
+        "text-4xl": 1,
+        "sm:text-5xl": 1,
+        "text-lg": 1
+      }
+    },
+    "apps/web/src/features/marketing/sections/pricing.tsx": {
+      "native-font-size": {
+        "text-sm": 4,
+        "text-3xl": 1
+      }
+    },
+    "apps/web/src/features/marketing/sections/product-matrix.tsx": {
+      "native-font-size": {
+        "text-3xl": 1
+      }
+    },
+    "apps/web/src/features/marketing/sections/section.tsx": {
+      "native-font-size": {
+        "text-3xl": 1
+      }
+    },
+    "apps/web/src/features/marketing/sections/steps.tsx": {
+      "native-font-size": {
+        "text-3xl": 1
+      }
+    },
+    "apps/web/src/features/marketing/sections/testimonials.tsx": {
+      "native-font-size": {
+        "text-sm": 2
+      }
+    },
+    "apps/web/src/features/marketing/site-footer.tsx": {
+      "native-font-size": {
+        "text-sm": 3,
+        "text-xs": 1
+      }
+    },
+    "apps/web/src/features/marketing/site-header.tsx": {
+      "native-font-size": {
+        "text-sm": 1
+      }
+    },
+    "apps/web/src/features/settings/account-sections.tsx": {
+      "native-font-size": {
+        "text-lg": 1
+      }
+    },
+    "apps/web/src/features/share-cards/share-page.tsx": {
+      "native-font-size": {
+        "text-xl": 2,
+        "text-base": 1
+      }
+    },
+    "apps/web/src/routes/(auth)/login.tsx": {
+      "native-font-size": {
+        "text-sm": 1
+      }
+    },
+    "apps/web/src/routes/(auth)/verify-email.tsx": {
+      "native-font-size": {
+        "text-sm": 1
+      }
+    },
+    "apps/web/src/routes/account/index.tsx": {
+      "native-font-size": {
+        "text-3xl": 1
+      }
+    },
+    "apps/web/src/routes/admin/audit.tsx": {
+      "native-font-size": {
+        "text-xs": 1
+      }
+    },
+    "apps/web/src/routes/admin/billing/index.tsx": {
+      "native-font-size": {
+        "text-sm": 1
+      }
+    },
+    "apps/web/src/routes/admin/billing/plans.tsx": {
+      "native-font-size": {
+        "text-lg": 1,
+        "text-sm": 5
+      }
+    },
+    "apps/web/src/routes/admin/billing/refunds.tsx": {
+      "native-font-size": {
+        "text-sm": 5
+      }
+    },
+    "apps/web/src/routes/admin/billing/webhooks.tsx": {
+      "native-font-size": {
+        "text-sm": 1
+      }
+    },
+    "apps/web/src/routes/admin/credits.tsx": {
+      "native-font-size": {
+        "text-sm": 3
+      }
+    },
+    "apps/web/src/routes/admin/feedback.tsx": {
+      "native-font-size": {
+        "text-sm": 6,
+        "text-xs": 2
+      }
+    },
+    "apps/web/src/routes/admin/index.tsx": {
+      "native-font-size": {
+        "text-sm": 4,
+        "text-2xl": 1,
+        "text-base": 1
+      }
+    },
+    "apps/web/src/routes/admin/metrics.tsx": {
+      "native-font-size": {
+        "text-sm": 5,
+        "text-2xl": 1,
+        "text-lg": 2
+      }
+    },
+    "apps/web/src/routes/admin/models.tsx": {
+      "native-font-size": {
+        "text-sm": 26,
+        "text-lg": 1
+      }
+    },
+    "apps/web/src/routes/admin/route.tsx": {
+      "native-font-size": {
+        "text-lg": 1,
+        "text-xs": 2,
+        "text-sm": 3
+      }
+    },
+    "apps/web/src/routes/admin/settings.tsx": {
+      "native-font-size": {
+        "text-sm": 6
+      }
+    },
+    "apps/web/src/routes/admin/users/$id.tsx": {
+      "native-font-size": {
+        "text-sm": 6,
+        "text-lg": 1
+      }
+    },
+    "apps/web/src/routes/admin/waitlist.tsx": {
+      "native-font-size": {
+        "text-sm": 1
+      }
+    },
+    "apps/web/src/routes/admin/workspaces/$id.tsx": {
+      "native-font-size": {
+        "text-sm": 8
+      }
+    },
+    "apps/web/src/routes/app/$slug/api-keys.tsx": {
+      "native-font-size": {
+        "text-xl": 1
+      }
+    },
+    "apps/web/src/routes/app/$slug/billing-return.tsx": {
+      "native-font-size": {
+        "text-2xl": 1
+      }
+    },
+    "apps/web/src/routes/app/$slug/chat/$conversationId.tsx": {
+      "native-font-size": {
+        "text-2xl": 1
+      }
+    },
+    "apps/web/src/routes/app/$slug/usage.tsx": {
+      "native-font-size": {
+        "text-2xl": 1
+      }
+    },
+    "apps/web/src/routes/blog/$slug.tsx": {
+      "native-font-size": {
+        "text-sm": 1,
+        "text-4xl": 1,
+        "text-lg": 1
+      }
+    },
+    "apps/web/src/routes/guides/$slug.tsx": {
+      "native-font-size": {
+        "text-4xl": 1,
+        "text-lg": 1,
+        "text-2xl": 1
+      }
+    },
+    "apps/web/src/routes/guides/index.tsx": {
+      "native-font-size": {
+        "text-4xl": 1
+      }
+    },
+    "apps/web/src/routes/legal/$slug.tsx": {
+      "native-font-size": {
+        "text-4xl": 1,
+        "text-sm": 1
+      }
+    },
+    "plugins/agents/src/web/list-page.tsx": {
+      "native-font-size": {
+        "text-xl": 1
+      }
+    },
+    "plugins/media/src/web/ai-media/page.tsx": {
+      "native-font-size": {
+        "text-2xl": 1,
+        "text-sm": 1
+      }
+    },
+    "plugins/media/src/web/ai-media/parameter-form.tsx": {
+      "native-font-size": {
+        "text-sm": 1
       }
     },
     "plugins/media/src/web/ai-media/tasks-page.tsx": {
       "arbitrary-class": {
         "grid-cols-[auto_1fr]": 1,
         "max-h-[32rem]": 2
+      },
+      "native-font-size": {
+        "text-2xl": 2,
+        "text-lg": 1
       }
     },
     "plugins/studio/src/web/admin-studio-skeleton.tsx": {
       "arbitrary-class": {
         "grid-cols-[auto_1fr]": 1
+      }
+    },
+    "plugins/studio/src/web/gallery/gallery-page.tsx": {
+      "native-font-size": {
+        "text-2xl": 1,
+        "sm:text-3xl": 1
+      }
+    },
+    "plugins/studio/src/web/gallery/work-page.tsx": {
+      "native-font-size": {
+        "text-xl": 2,
+        "md:text-2xl": 2
       }
     }
   }

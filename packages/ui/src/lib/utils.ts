@@ -15,6 +15,10 @@ const twMerge = extendTailwindMerge({
         'text-body',
         'text-caption',
         'text-micro',
+        // 模板新增角色（add-ui-scale-rules）
+        'text-heading',
+        'text-heading-lg',
+        'text-hero',
       ],
     },
   },

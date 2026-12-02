@@ -103,6 +103,9 @@ function useTypeScale(override?: SizeVariant | null): Record<TypeScaleRole, numb
     body: typeScale.body[variant],
     caption: typeScale.caption[variant],
     micro: typeScale.micro[variant],
+    heading: typeScale.heading[variant],
+    'heading-lg': typeScale['heading-lg'][variant],
+    hero: typeScale.hero[variant],
   }
 }
 

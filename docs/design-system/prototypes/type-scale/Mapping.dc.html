@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>原生字号对照表</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.light{--bg:#fafafa;--card:#ffffff;--fg:#171717;--mfg:#6b6b6b;--muted:#f4f4f5;--bd:rgba(23,23,23,0.12);--sh:0 0 0 1px rgba(0,0,0,0.06),0 1px 1px -0.5px rgba(0,0,0,0.06);--acc:#3362b1;--accbg:rgba(59,130,246,0.1);--warn:#8a5a00;--warnbg:rgba(138,90,0,0.1)}
+.dark{--bg:#171717;--card:#252525;--fg:#f5f5f5;--mfg:#b0b0b0;--muted:#1e1e1e;--bd:rgba(245,245,245,0.14);--sh:0 0 0 1px rgba(255,255,255,0.08);--acc:#7da7f9;--accbg:rgba(79,134,247,0.16);--warn:#fcd34d;--warnbg:rgba(252,211,77,0.12)}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;background:var(--bg);color:var(--fg);min-height:1500px}
+.wrap{max-width:76rem;margin:0 auto;padding:40px 32px 48px;display:flex;flex-direction:column;gap:32px}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.cap{font-size:12px;line-height:16px;color:var(--mfg)}
+.sub{font-size:14px;line-height:20px;font-weight:600}
+.ttl{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em;margin:0}
+.panel{background:var(--card);box-shadow:var(--sh);border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:8px}
+.tr{display:grid;grid-template-columns:6.5rem 4.5rem 4rem 14rem 7.5rem minmax(0,1fr);border-top:1px solid var(--bd)}
+.th{display:flex;align-items:center;min-height:40px;padding:8px 12px;font-weight:500;color:var(--mfg);font-size:12px;line-height:16px}
+.td{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-height:44px;padding:8px 12px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:16px}
+.role{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:500;background:var(--accbg);color:var(--acc);white-space:nowrap}
+.same{color:var(--mfg)}
+.chg{color:var(--warn);font-weight:500}
+.judge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:500;background:var(--warnbg);color:var(--warn);white-space:nowrap}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.fl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+.fl span:nth-child(odd){overflow-wrap:anywhere}
+.seg{display:inline-flex;padding:2px;border-radius:10px;gap:2px;background:var(--muted)}
+.seg button{font:inherit;color:var(--mfg);border:0;background:none;cursor:pointer;height:28px;padding:0 12px;border-radius:8px;font-weight:500}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--fg);box-shadow:var(--sh)}
+ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+</style>
+</helmet>
+<div class="{{rootClass}}">
+<div class="wrap">
+
+  <div class="row" style="justify-content:space-between;align-items:flex-end;gap:24px">
+    <div class="col" style="gap:6px">
+      <span class="cap">saas-template · add-ui-scale-rules · 设计稿 D2</span>
+      <h1 class="dsp">原生字号 → 角色对照表</h1>
+      <p style="margin:0;color:var(--mfg);max-width:48rem">apps/web 里九种 Tailwind 原生字号共 202 处，按下表替换成角色。六种一一对应、大小不变；text-lg、text-3xl、text-4xl 没有同样大小的角色，需要你看一眼取舍。</p>
+    </div>
+    <div class="seg" role="group" aria-label="明暗">
+      <button type="button" aria-pressed="{{lightPressed}}" onClick="{{setLight}}">浅色</button>
+      <button type="button" aria-pressed="{{darkPressed}}" onClick="{{setDark}}">深色</button>
+    </div>
+  </div>
+
+  <section class="panel">
+    <h2 class="ttl" style="margin-bottom:8px">对照表</h2>
+    <div class="tr" style="border-top:0"><div class="th">原生类</div><div class="th">大小</div><div class="th">处数</div><div class="th">落到角色</div><div class="th">大小变化</div><div class="th">说明</div></div>
+    <div class="tr"><div class="td mono">text-xs</div><div class="td">12 / 16</div><div class="td">19</div><div class="td"><span class="role">caption</span></div><div class="td same">不变</div><div class="td">不用 micro；micro 只留给角标与键帽</div></div>
+    <div class="tr"><div class="td mono">text-sm</div><div class="td">14 / 20</div><div class="td">131</div><div class="td"><span class="role">body</span></div><div class="td same">不变</div><div class="td">带半粗的小标题也落 body，保留原有字重（subtitle 与 body 同大小）</div></div>
+    <div class="tr"><div class="td mono">text-base</div><div class="td">16 / 24</div><div class="td">3</div><div class="td"><span class="role">title</span></div><div class="td same">字号不变，行高 24 → 22</div><div class="td">长文正文原本带 leading-7 的保留，行高不变</div></div>
+    <div class="tr"><div class="td mono">text-lg</div><div class="td">18 / 28</div><div class="td">16</div><div class="td"><span class="role">title</span><span class="cap">14 处</span><span class="role">heading</span><span class="cap">2 处</span></div><div class="td chg">18 → 16，或 18 → 20</div><div class="td"><span class="judge">需取舍</span>默认落 title；只有紧跟 hero 的首屏导语落 heading</div></div>
+    <div class="tr"><div class="td mono">text-xl</div><div class="td">20 / 28</div><div class="td">6</div><div class="td"><span class="role">heading</span></div><div class="td same">不变</div><div class="td"></div></div>
+    <div class="tr"><div class="td mono">text-2xl</div><div class="td">24 / 32</div><div class="td">11</div><div class="td"><span class="role">heading-lg</span></div><div class="td same">不变</div><div class="td"></div></div>
+    <div class="tr"><div class="td mono">text-3xl</div><div class="td">30 / 36</div><div class="td">7</div><div class="td"><span class="role">display</span></div><div class="td chg">30 → 28</div><div class="td"><span class="judge">需取舍</span>营销区块标题，全部小 2px</div></div>
+    <div class="tr"><div class="td mono">text-4xl</div><div class="td">36 / 40</div><div class="td">8</div><div class="td"><span class="role">hero</span><span class="cap">5 处</span><span class="role">display</span><span class="cap">3 处</span></div><div class="td chg">桌面 36 → 48，或 36 → 28</div><div class="td"><span class="judge">需取舍</span>营销页面主标题落 hero（手机仍是 36）；文章标题落 display</div></div>
+    <div class="tr"><div class="td mono">text-5xl</div><div class="td">48 / 48</div><div class="td">1</div><div class="td"><span class="role">hero</span></div><div class="td same">行高 48 → 52</div><div class="td">只在首页与 text-4xl 成对出现（text-4xl sm:text-5xl），两个类合并成一个 text-hero</div></div>
+  </section>
+
+  <div class="col" style="gap:12px">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">需取舍的三种，逐文件落点</h2>
+      <span class="cap">路径相对 apps/web/src。实施时以扫描器生成的基线为准；下面没有列到的新情况，先问设计师。</span>
+    </div>
+    <div class="g3">
+      <section class="panel">
+        <span class="sub">text-lg（16 处）</span>
+        <div class="fl cap" style="color:var(--fg)">
+          <span>features/marketing/sections/hero.tsx 首屏导语</span><span class="role">heading</span>
+          <span>features/marketing/pricing-page.tsx 定价页导语</span><span class="role">heading</span>
+          <span>routes/blog/$slug.tsx 文章摘要</span><span class="role">title</span>
+          <span>routes/guides/$slug.tsx 指南摘要</span><span class="role">title</span>
+          <span>features/marketing/docs-layout.tsx</span><span class="role">title</span>
+          <span>features/marketing/rich-content.tsx 长文三级标题</span><span class="role">title</span>
+          <span>features/auth/auth-layout.tsx</span><span class="role">title</span>
+          <span>features/settings/account-sections.tsx</span><span class="role">title</span>
+          <span>features/admin/ui.tsx 后台分组标题</span><span class="role">title</span>
+          <span>features/admin/settings-operations-form.tsx</span><span class="role">title</span>
+          <span>routes/admin/route.tsx</span><span class="role">title</span>
+          <span>routes/admin/models.tsx</span><span class="role">title</span>
+          <span>routes/admin/metrics.tsx（2 处）</span><span class="role">title</span>
+          <span>routes/admin/billing/plans.tsx</span><span class="role">title</span>
+          <span>routes/admin/users/$id.tsx</span><span class="role">title</span>
+        </div>
+      </section>
+      <section class="panel">
+        <span class="sub">text-3xl（7 处）</span>
+        <div class="fl cap" style="color:var(--fg)">
+          <span>features/marketing/sections/section.tsx 区块标题</span><span class="role">display</span>
+          <span>features/marketing/sections/cta.tsx</span><span class="role">display</span>
+          <span>features/marketing/sections/pricing.tsx</span><span class="role">display</span>
+          <span>features/marketing/sections/product-matrix.tsx</span><span class="role">display</span>
+          <span>features/marketing/sections/steps.tsx</span><span class="role">display</span>
+          <span>features/marketing/docs-layout.tsx</span><span class="role">display</span>
+          <span>routes/account/index.tsx</span><span class="role">display</span>
+        </div>
+      </section>
+      <section class="panel">
+        <span class="sub">text-4xl 与 text-5xl（9 处）</span>
+        <div class="fl cap" style="color:var(--fg)">
+          <span>features/marketing/sections/hero.tsx 首页首屏（4xl + sm:5xl）</span><span class="role">hero</span>
+          <span>features/marketing/pricing-page.tsx 定价页标题</span><span class="role">hero</span>
+          <span>features/marketing/blog/blog-hub.tsx 博客列表页标题</span><span class="role">hero</span>
+          <span>routes/guides/index.tsx 指南列表页标题</span><span class="role">hero</span>
+          <span>features/marketing/not-found.tsx 404</span><span class="role">hero</span>
+          <span>routes/blog/$slug.tsx 文章标题</span><span class="role">display</span>
+          <span>routes/guides/$slug.tsx 指南标题</span><span class="role">display</span>
+          <span>routes/legal/$slug.tsx 法律页标题</span><span class="role">display</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="panel" style="gap:16px">
+    <h2 class="ttl">替换规则</h2>
+    <ul>
+      <li>只换字号类。原有的字重（font-semibold、font-bold）、字距（tracking-tight）、颜色类原样保留。</li>
+      <li>原有的行高覆盖（leading-7、leading-normal 等）原样保留；没有覆盖的，行高随角色。</li>
+      <li>带断点前缀的成对写法（如 text-4xl sm:text-5xl）合并成一个角色类，断点切换由角色自己负责。</li>
+      <li>文章类标题（来自内容、可能很长）落 display；页面自己写死的短标题（首页、定价、列表页、404）落 hero。</li>
+      <li>plugins/ 里的 13 处按同一张表处理。</li>
+    </ul>
+    <span class="cap">看得见的变化集中在三处：后台与设置页的分组标题小 2px；营销区块标题小 2px；定价页、博客与指南列表页、404 的主标题在桌面由 36 变 48，文章标题由 36 变 28。三个代表页面的前后对照见右边的画板。</span>
+  </section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1500}}'>
+class Component extends DCLogic {
+renderVals() {
+const dark = this.state && this.state.dark != null ? this.state.dark : (this.props.dark ?? false);
+return {
+rootClass: dark ? 'r dark' : 'r light',
+lightPressed: dark ? 'false' : 'true',
+darkPressed: dark ? 'true' : 'false',
+setLight: () => this.setState({ dark: false }),
+setDark: () => this.setState({ dark: true })
+};
+}
+}
+</script>
+</body>
+</html>

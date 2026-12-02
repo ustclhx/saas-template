@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>三个页面替换前后</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.light{--bg:#fafafa;--card:#ffffff;--fg:#171717;--mfg:#6b6b6b;--muted:#f4f4f5;--bd:rgba(23,23,23,0.12);--sh:0 0 0 1px rgba(0,0,0,0.06),0 1px 1px -0.5px rgba(0,0,0,0.06);--acc:#3362b1;--accbg:rgba(59,130,246,0.1);--pri:#171717;--pfg:#fafafa;--des:#b91c1c;--tint:rgba(0,0,0,0.08)}
+.dark{--bg:#171717;--card:#252525;--fg:#f5f5f5;--mfg:#b0b0b0;--muted:#1e1e1e;--bd:rgba(245,245,245,0.14);--sh:0 0 0 1px rgba(255,255,255,0.08);--acc:#7da7f9;--accbg:rgba(79,134,247,0.16);--pri:#f5f5f5;--pfg:#171717;--des:#fca5a5;--tint:rgba(255,255,255,0.14)}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;background:var(--bg);color:var(--fg);min-height:2040px}
+.wrap{max-width:90rem;margin:0 auto;padding:40px 32px 48px;display:flex;flex-direction:column;gap:40px}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.cap{font-size:12px;line-height:16px;color:var(--mfg)}
+.ttl{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em;margin:0}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;align-items:start}
+.shot{background:var(--card);box-shadow:var(--sh);border-radius:12px;padding:28px 28px 32px;display:flex;flex-direction:column;gap:16px;position:relative}
+.lab{display:inline-flex;align-items:center;height:22px;padding:0 10px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:600;align-self:flex-start}
+.lab.b{background:var(--muted);color:var(--mfg)}
+.lab.a{background:var(--accbg);color:var(--acc)}
+.tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;font-size:11px;line-height:14px;font-weight:600;background:var(--accbg);color:var(--acc);white-space:nowrap;letter-spacing:0;vertical-align:middle;margin-left:8px}
+.m{color:var(--mfg)}
+.f12{font-size:12px;line-height:16px}.f14{font-size:14px;line-height:20px}.f16{font-size:16px;line-height:22px}.f18{font-size:18px;line-height:28px}.f20{font-size:20px;line-height:28px}.f24{font-size:24px;line-height:32px}.f28{font-size:28px;line-height:34px}.f36{font-size:36px;line-height:40px}.f48{font-size:48px;line-height:52px}
+.sb{font-weight:600}.b{font-weight:700}.tt{letter-spacing:-0.025em}
+h3,h4,p{margin:0}
+.box{border-radius:8px;box-shadow:inset 0 0 0 1px var(--bd);padding:12px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:8px;font:inherit;font-weight:500;border:0}
+.btn.d{background:rgba(185,28,28,0.1);color:var(--des)}
+.btn.p{background:var(--pri);color:var(--pfg)}
+.pill{display:inline-flex;border-radius:9999px;box-shadow:inset 0 0 0 1px var(--bd);padding:4px 12px;font-size:12px;line-height:16px;color:var(--mfg);align-self:center}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:100%}
+.plan{border-radius:12px;box-shadow:inset 0 0 0 1px var(--bd);padding:16px;display:flex;flex-direction:column;gap:6px;text-align:left}
+.hr{height:1px;background:var(--bd);width:100%}
+.seg{display:inline-flex;padding:2px;border-radius:10px;gap:2px;background:var(--muted)}
+.seg button{font:inherit;color:var(--mfg);border:0;background:none;cursor:pointer;height:28px;padding:0 12px;border-radius:8px;font-weight:500}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--fg);box-shadow:var(--sh)}
+</style>
+</helmet>
+<div class="{{rootClass}}">
+<div class="wrap">
+
+  <div class="row" style="justify-content:space-between;align-items:flex-end;gap:24px">
+    <div class="col" style="gap:6px">
+      <span class="cap">saas-template · add-ui-scale-rules · 设计稿 D2</span>
+      <h1 class="dsp">三个代表页面：替换前后</h1>
+      <p class="m" style="max-width:48rem">左边是现在的样子，右边是按对照表替换后的样子。蓝色小标签标出大小有变化的地方，没有标签的文字大小不变。版式、间距、颜色都没有动。</p>
+    </div>
+    <div class="seg" role="group" aria-label="明暗">
+      <button type="button" aria-pressed="{{lightPressed}}" onClick="{{setLight}}">浅色</button>
+      <button type="button" aria-pressed="{{darkPressed}}" onClick="{{setDark}}">深色</button>
+    </div>
+  </div>
+
+  <section class="col" style="gap:12px">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">1 · 后台用户详情 /admin/users/$id</h2>
+      <span class="cap">只有分组标题从 18 变 16，与定价页、账单页已经在用的卡片标题一致。页面标题 24、正文 14 不变。</span>
+    </div>
+    <div class="g2">
+      <div class="shot">
+        <span class="lab b">替换前</span>
+        <div class="col" style="gap:4px">
+          <h3 class="f24 sb tt">用户详情</h3>
+          <p class="f14 m">查看账号信息、所在空间与积分余额。</p>
+        </div>
+        <div class="col" style="gap:8px">
+          <h4 class="f18 sb">所在空间</h4>
+          <div class="box f14"><span>示例团队 · 所有者</span><span class="m">专业版</span></div>
+          <div class="box f14"><span>个人空间 · 所有者</span><span class="m">免费版</span></div>
+        </div>
+        <div class="hr"></div>
+        <div class="col" style="gap:8px">
+          <h4 class="f18 sb" style="color:var(--des)">封禁管理</h4>
+          <p class="f14 m">封禁后该用户无法登录，已有会话立即失效。</p>
+          <button type="button" class="btn d" style="align-self:flex-start">封禁用户</button>
+        </div>
+      </div>
+      <div class="shot">
+        <span class="lab a">替换后</span>
+        <div class="col" style="gap:4px">
+          <h3 class="f24 sb tt">用户详情</h3>
+          <p class="f14 m">查看账号信息、所在空间与积分余额。</p>
+        </div>
+        <div class="col" style="gap:8px">
+          <h4 class="f16 sb">所在空间<span class="tag">title · 18 → 16</span></h4>
+          <div class="box f14"><span>示例团队 · 所有者</span><span class="m">专业版</span></div>
+          <div class="box f14"><span>个人空间 · 所有者</span><span class="m">免费版</span></div>
+        </div>
+        <div class="hr"></div>
+        <div class="col" style="gap:8px">
+          <h4 class="f16 sb" style="color:var(--des)">封禁管理<span class="tag">title · 18 → 16</span></h4>
+          <p class="f14 m">封禁后该用户无法登录，已有会话立即失效。</p>
+          <button type="button" class="btn d" style="align-self:flex-start">封禁用户</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="col" style="gap:12px">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">2 · 定价页 /pricing（桌面）</h2>
+      <span class="cap">主标题在桌面从 36 变 48，导语从 18 变 20，与首页首屏同一档。手机上主标题仍是 36。套餐卡片已经在用角色，不变。</span>
+    </div>
+    <div class="g2">
+      <div class="shot" style="align-items:center;text-align:center">
+        <span class="lab b">替换前</span>
+        <span class="pill">按需付费，随时取消</span>
+        <h3 class="f36 b tt">选择适合你的套餐</h3>
+        <p class="f18 m" style="max-width:30rem">订阅获得每月积分，也可以单独购买积分包。</p>
+        <div class="plans">
+          <div class="plan"><span class="f16 sb">免费版</span><span class="f28 sb">¥0</span><span class="f12 m">每月 100 积分</span></div>
+          <div class="plan"><span class="f16 sb">专业版</span><span class="f28 sb">¥99</span><span class="f12 m">每月 5,000 积分</span></div>
+          <div class="plan"><span class="f16 sb">团队版</span><span class="f28 sb">¥299</span><span class="f12 m">每月 20,000 积分</span></div>
+        </div>
+      </div>
+      <div class="shot" style="align-items:center;text-align:center">
+        <span class="lab a">替换后</span>
+        <span class="pill">按需付费，随时取消</span>
+        <h3 class="f48 b tt">选择适合你的套餐</h3>
+        <span class="tag" style="margin-left:0">hero · 36 → 48（手机 36 不变）</span>
+        <p class="f20 m" style="max-width:30rem">订阅获得每月积分，也可以单独购买积分包。</p>
+        <span class="tag" style="margin-left:0">heading · 18 → 20</span>
+        <div class="plans">
+          <div class="plan"><span class="f16 sb">免费版</span><span class="f28 sb">¥0</span><span class="f12 m">每月 100 积分</span></div>
+          <div class="plan"><span class="f16 sb">专业版</span><span class="f28 sb">¥99</span><span class="f12 m">每月 5,000 积分</span></div>
+          <div class="plan"><span class="f16 sb">团队版</span><span class="f28 sb">¥299</span><span class="f12 m">每月 20,000 积分</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="col" style="gap:12px">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">3 · 博客文章 /blog/$slug</h2>
+      <span class="cap">文章标题有两种落法，请你选。推荐 A：标题来自内容、常常很长，28 在手机上不会占掉半屏，桌面上也不会折成三四行。B 与定价页同一档，桌面更有气势，但长标题会折行很多。正文 16、二级标题 20 两种落法都不变。</span>
+    </div>
+    <div class="g3">
+      <div class="shot">
+        <span class="lab b">替换前</span>
+        <p class="f14 m">2026 年 11 月 20 日 · 6 分钟读完</p>
+        <h3 class="f36 b tt">如何为你的 SaaS 选择合适的计费模式：订阅、按量还是混合</h3>
+        <p class="f18 m">三种常见计费模式的适用场景，以及切换时要注意的事。</p>
+        <div class="hr"></div>
+        <h4 class="f20 sb">先看用量是否可预测</h4>
+        <p class="f16" style="line-height:28px">如果大多数客户每月的用量相近，订阅制的收入更稳定，客户也更容易做预算。</p>
+        <h4 class="f18 sb">混合模式的常见做法</h4>
+        <p class="f16" style="line-height:28px">套餐内含一定额度，超出部分按量计费。</p>
+      </div>
+      <div class="shot">
+        <span class="lab a">替换后 A（推荐）</span>
+        <p class="f14 m">2026 年 11 月 20 日 · 6 分钟读完</p>
+        <h3 class="f28 b tt">如何为你的 SaaS 选择合适的计费模式：订阅、按量还是混合</h3>
+        <span class="tag" style="margin-left:0;align-self:flex-start">display · 36 → 28</span>
+        <p class="f16 m">三种常见计费模式的适用场景，以及切换时要注意的事。<span class="tag">title · 18 → 16</span></p>
+        <div class="hr"></div>
+        <h4 class="f20 sb">先看用量是否可预测</h4>
+        <p class="f16" style="line-height:28px">如果大多数客户每月的用量相近，订阅制的收入更稳定，客户也更容易做预算。</p>
+        <h4 class="f16 sb">混合模式的常见做法<span class="tag">title · 18 → 16</span></h4>
+        <p class="f16" style="line-height:28px">套餐内含一定额度，超出部分按量计费。</p>
+      </div>
+      <div class="shot">
+        <span class="lab a">替换后 B（备选）</span>
+        <p class="f14 m">2026 年 11 月 20 日 · 6 分钟读完</p>
+        <h3 class="f48 b tt">如何为你的 SaaS 选择合适的计费模式：订阅、按量还是混合</h3>
+        <span class="tag" style="margin-left:0;align-self:flex-start">hero · 桌面 36 → 48，手机 36 不变</span>
+        <p class="f20 m">三种常见计费模式的适用场景，以及切换时要注意的事。<span class="tag">heading · 18 → 20</span></p>
+        <div class="hr"></div>
+        <h4 class="f20 sb">先看用量是否可预测</h4>
+        <p class="f16" style="line-height:28px">如果大多数客户每月的用量相近，订阅制的收入更稳定，客户也更容易做预算。</p>
+        <h4 class="f16 sb">混合模式的常见做法<span class="tag">title · 18 → 16</span></h4>
+        <p class="f16" style="line-height:28px">套餐内含一定额度，超出部分按量计费。</p>
+      </div>
+    </div>
+  </section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":2040}}'>
+class Component extends DCLogic {
+renderVals() {
+const dark = this.state && this.state.dark != null ? this.state.dark : (this.props.dark ?? false);
+return {
+rootClass: dark ? 'r dark' : 'r light',
+lightPressed: dark ? 'false' : 'true',
+darkPressed: dark ? 'true' : 'false',
+setLight: () => this.setState({ dark: false }),
+setDark: () => this.setState({ dark: true })
+};
+}
+}
+</script>
+</body>
+</html>
