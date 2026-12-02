@@ -7,10 +7,10 @@
 
   | 组 | 依赖 | PR | 说明 |
   |---|---|---|---|
-  | 第 1 组 规划与确认 | 无 | 本规划 PR 与使用者答复 | 1.2 只阻塞 4.5 |
+  | 第 1 组 规划与确认 | 无 | 本规划 PR | 已完成 |
   | 第 2 组 截图脚本 | 无 | 1 个 | 〔现在〕只新增文件，先在 main 上跑出「改动前」基线 |
   | 第 3 组 核心 | 第 2 组 | 1 个 | `size-context.tsx` 与 Button，以及经 `control` 自动生效的组件、必须同时修的调用方 |
-  | 第 4 组 行与列表 | 第 3 组；4.5 另依赖 1.2 | 1 个 | 侧边栏、分页、Checkbox / Switch / Label 行、组件内的紧凑按钮组 |
+  | 第 4 组 行与列表 | 第 3 组 | 1 个 | 侧边栏、分页、Checkbox / Switch / Label 行、组件内的紧凑按钮组 |
   | 第 5 组 页面排查 | 第 3 组 | 1 个 | 与第 4 组并行，只改 `apps/web/src` 与 `plugins/` |
   | 第 6 组 发布与衍生项目 | 第 3 至 5 组 | 协调者 | 不提前勾选 |
 
@@ -27,11 +27,10 @@
   - 在 `docs/design-system/prototypes/README.md` 登记一行，「所属 change」为 add-ui-touch-targets。
 
   验证：五个文件与设计师副本逐字节一致（`cmp`），内容中没有密钥、个人邮箱或账号信息。（本规划 PR 完成。）
-- [ ] 1.2 确认 design 决策 6（紧凑密度下上下堆叠的列表行在触屏上一律 44）：
-  - 设计师 2026-12-02 已选 A，规格与 4.5 按 A 写；
-  - A 改变了使用者确认过的「紧凑密度外观不变」，按 §8.2 待使用者确认；
-  - 使用者不同意时改回 B：只改规格中的那一句与紧凑选择器场景，以及 4.5。
-  验证：`openspec validate add-ui-touch-targets --strict` 通过。〔使用者；协调者转达〕
+- [x] 1.2 确认 design 决策 6（紧凑密度下上下堆叠的列表行在触屏上一律 44）：
+  - 设计师 2026-12-02 选 A；使用者同日确认「按你的建议执行吧」（在设计师的聊天中答复）；
+  - 规格与 4.5 按 A 定稿，原型索引「控件触屏高度」一行补记这一修订。
+  验证：`openspec validate add-ui-touch-targets --strict` 通过。〔使用者已确认〕
 
 ## 2. 触屏截图脚本（一个 PR）
 
@@ -109,7 +108,7 @@
 
   验证：`pnpm check`、`pnpm typecheck`、`pnpm check:deps`、`pnpm test` 通过；`pnpm check:ui` 中组件指纹无差异。
 
-## 4. 行与列表（一个 PR，依赖第 3 组；4.5 另依赖 1.2）
+## 4. 行与列表（一个 PR，依赖第 3 组）
 
 - [ ] 4.1 侧边栏（决策 3 表）：
   - `sidebar-menu.tsx`：条目（:1109-1116）default、子条目（:1656）default、骨架（:1472）default 加 `pointer-coarse:h-11`；行操作（:1307-1308）加 `touchHitYClass`；
@@ -129,13 +128,12 @@
   - `daily-claim-notice.tsx:89`：`gap-1`，一个 sm 与一个 icon-sm。改 `pointer-coarse:gap-2`。
 
   验证：带 `-hit` 叠加的触屏截图中扩展区不盖住相邻按钮；设计师评审通过。
-- [ ] 4.5 紧凑密度的列表行（决策 6，设计师选 A，**等使用者确认后实现**）：
-  - A：`sizeMap` 增加 `row` 字段（default 同 `control`，compact 为 `h-7 pointer-coarse:h-11`）；Select 选项（`select.tsx:678`）、Combobox 选项（`combobox.tsx:1572`）、MenuItem（`menu-item.tsx:190`）、命令面板行（`command-menu.tsx:1365`）改读 `row`；侧边栏 sm / compact 条目与 RadioGroup compact 行加 `pointer-coarse:min-h-11`；
-  - 若使用者不同意、改回 B：不加 `row`，compact 列表行保持 28，在 §4 触控目标一条中写明例外。
+- [ ] 4.5 紧凑密度的列表行（决策 6，选 A，使用者已确认）：
+  - `sizeMap` 增加 `row` 字段（default 同 `control`，compact 为 `h-7 pointer-coarse:h-11`）；Select 选项（`select.tsx:678`）、Combobox 选项（`combobox.tsx:1572`）、MenuItem（`menu-item.tsx:190`）、命令面板行（`command-menu.tsx:1365`）改读 `row`；侧边栏 sm / compact 条目与 RadioGroup compact 行加 `pointer-coarse:min-h-11`；
 
-  验证：对话页模型选择器（`features/ai/model-picker.tsx:42`）展开后的触屏截图；`touch-targets.test.tsx` 增加对应断言。〔1.2〕
+  验证：对话页模型选择器（`features/ai/model-picker.tsx:42`）展开后的触屏截图；`touch-targets.test.tsx` 增加对应断言。
 - [ ] 4.6 文档与指纹：
-  - `UPSTREAM.md` 中 sidebar-menu、sidebar-core、pagination、checkbox、label、switch、message-feedback、daily-claim-notice 各行补「模板改动」（4.5 采纳时再加 select、combobox、menu-item、command-menu）；
+  - `UPSTREAM.md` 中 sidebar-menu、sidebar-core、pagination、checkbox、label、switch、message-feedback、daily-claim-notice 各行补「模板改动」，以及 4.5 涉及的 select、combobox、menu-item、command-menu；
   - §4 触控目标一条补侧边栏与分页；
   - 运行 `pnpm ui:lock`。
 
