@@ -51,4 +51,4 @@
 
   同时更新升级索引。〔本地〕`template-release.mjs check` 通过。（草稿，发版时定稿：已写 `docs/upgrades/update-turnstile-unavailable-draft.md` 与索引「待发布」行，版本号定后改名并跑 check）
 - [x] 5.2 全量检查。〔本地〕`pnpm check`、`pnpm typecheck`、`pnpm check:deps`、`pnpm test` 通过。（完成：2026-12-03 本地 Node 22，`pnpm test` 经 heavy.sh 31/31 任务通过）
-- [ ] 5.3 合并后在 staging 用真实令牌完成一次注册冒烟，确认通过分支没有回退，且日志里没有出现 `turnstile.siteverify.*` 事件。〔staging〕结果写入私有证据库。
+- [x] 5.3 合并后在 staging 用真实令牌完成一次注册冒烟，确认通过分支没有回退，且日志里没有出现 `turnstile.siteverify.*` 事件。〔staging〕结果写入私有证据库。（完成，2026-12-03：#613 合并提交 `1f59b759` 的 Deploy staging 成功后，在 staging 注册新账号，注册接口 200、进入应用；只读 `wrangler tail` 期间 0 条 `turnstile.siteverify.*`。staging 用 Cloudflare 测试 site key，验证的是真实 siteverify 调用下通过分支没有回退。证据：`saas-template-evidence/update-turnstile-unavailable/5.3-staging-smoke/`。）
