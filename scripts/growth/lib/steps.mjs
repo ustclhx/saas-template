@@ -162,12 +162,23 @@ export async function runSteps(registry, selected, ctx) {
         : {}),
     })
   }
+  // 内部步骤（如 cloudflare-dns）的结果带上标记：照常显示原因，但不计入退出码与汇总；
+  // 真正依赖它的步骤（例如需要写 DNS 的 gsc / bing 域名）会自己报 blocked，退出码由它们体现
+  for (const step of registry)
+    if (step.internal && results.has(step.id)) results.get(step.id).internal = true
   return results
 }
 
-/** 退出码（决策 2）：0 没有 failed 也没有 blocked；1 有 failed；3 只有 blocked。参数错误（2）由入口处理。 */
+/** 计入退出码与结果汇总的结果：不含内部步骤。 */
+export const countedResults = (results) =>
+  [...results.values()].filter((result) => !result.internal)
+
+/**
+ * 退出码（决策 2）：0 没有 failed 也没有 blocked；1 有 failed；3 只有 blocked。参数错误（2）由入口处理。
+ * 内部步骤的 blocked / failed 不直接计入。
+ */
 export function exitCodeFor(results) {
-  const statuses = [...results.values()].map((result) => result.status)
+  const statuses = countedResults(results).map((result) => result.status)
   if (statuses.includes(STATUS.failed)) return 1
   if (statuses.includes(STATUS.blocked)) return 3
   return 0

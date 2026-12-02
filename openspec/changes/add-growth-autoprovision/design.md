@@ -84,6 +84,8 @@ pnpm growth:provision login google        # 一次性 OAuth 授权，见决策 6
   `uses` 为软依赖，只保证先运行，结果由步骤自己判断。`gsc` 和 `bing` 对 `cloudflare-dns` 用软依赖，因为已验证的站点不需要写 DNS（决策 6、8，任务 7.4）。
 - `--days` 只作用于 `admin-token`（决策 4）；`--timezone` 是新建 Plausible / pvuv site 的时区，默认 `Etc/UTC`；`--write-config` 见决策 7。
 - 退出码：`0` 表示没有 `failed` 也没有 `blocked`；`1` 表示有 `failed`；`2` 表示参数错误；`3` 表示只有 `blocked`。
+  内部步骤（`cloudflare-dns`）的 `blocked` / `failed` 照常显示原因，但不直接计入退出码和结果汇总：真正需要写 DNS 的 `gsc` / `bing` 域名会自己报 `blocked`，
+  退出码由它们体现；已验证的站点不会因为缺少 Cloudflare 凭据而让整次运行变成「仅阻塞」（W4 修订）。
 - **项目名**决定钥匙串条目的后缀（决策 11）和清单文件名。取值顺序：`--project` → 环境变量 `GROWTH_PROJECT` → git 远端 `origin` 的仓库名
   → 根 `package.json` 的 `name`。默认取仓库名而不是包名，因为衍生项目的包名可能是简称：xuanxue-saas 仓库的包名是 `xuanxue`，
   而增长官和主人按仓库名使用 `growth-admin-mcp-xuanxue-saas`、`growth-db-xuanxue-saas`。模板仓库的仓库名和包名都是 `saas-template`。

@@ -18,6 +18,7 @@ import { createKeychain } from './lib/keychain.mjs'
 import { createRedactor } from './lib/redact.mjs'
 import {
   ArgumentError,
+  countedResults,
   exitCodeFor,
   runSteps,
   STATUS,
@@ -251,11 +252,10 @@ export async function run(argv, deps = {}) {
   log('')
   for (const result of results.values()) log(formatResult(result))
   const code = exitCodeFor(results)
+  // 内部步骤照常显示在上面，但不计入汇总数（与退出码一致）
+  const counted = countedResults(results)
   const counts = Object.values(STATUS)
-    .map((status) => [
-      status,
-      [...results.values()].filter((result) => result.status === status).length,
-    ])
+    .map((status) => [status, counted.filter((result) => result.status === status).length])
     .filter(([, count]) => count > 0)
     .map(([status, count]) => `${STATUS_LABELS[status]} ${count}`)
   log(`\n结果：${counts.join('，')}；退出码 ${code}`)
