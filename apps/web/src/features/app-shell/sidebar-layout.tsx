@@ -353,7 +353,7 @@ function WorkspaceEntry({ page }: { page: WorkspacePage }) {
 function UpgradeEntry({ slug }: { slug: string }) {
   return (
     <>
-      <div className="flex flex-col gap-2.5 rounded-xl bg-card p-3 shadow-surface-2 in-data-[collapsible=icon]:hidden">
+      <div className="flex flex-col gap-3 rounded-xl bg-card p-3 shadow-surface-2 in-data-[collapsible=icon]:hidden">
         <div className="flex flex-col gap-0.5">
           <span className="flex items-center gap-1.5 font-semibold text-body">
             <Zap size={14} aria-hidden="true" />

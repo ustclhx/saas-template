@@ -194,7 +194,7 @@ export function entitlementPlanName(
 
 export function FreePlanCard({ action }: { action?: ReactNode }) {
   return (
-    <BillingCard className="px-6 py-5 shadow-surface-2 sm:flex sm:items-center sm:justify-between sm:gap-6">
+    <BillingCard className="px-6 py-6 shadow-surface-2 sm:flex sm:items-center sm:justify-between sm:gap-6">
       <div className="grid gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-semibold text-title">{m.billing_page_free_plan()}</h3>
@@ -444,7 +444,7 @@ export function PackOption({
   onBuy(): void
 }) {
   return (
-    <li className="grid gap-2 rounded-lg px-3.5 py-3 ring-1 ring-border">
+    <li className="grid gap-2 rounded-lg px-4 py-3 ring-1 ring-border">
       <span className="flex items-center justify-between gap-2">
         <span className="font-semibold text-subtitle">{name}</span>
         <span className="text-caption text-muted-foreground tabular-nums">

@@ -13,7 +13,7 @@ export function BillingCard({
 }: { className?: string; children: ReactNode } & React.ComponentProps<'div'>) {
   return (
     <div
-      className={cn('grid content-start gap-2.5 rounded-xl border bg-card px-5 py-4', className)}
+      className={cn('grid content-start gap-2 rounded-xl border bg-card px-4 py-4', className)}
       {...props}
     >
       {children}
@@ -28,7 +28,7 @@ export function BillingSkeleton() {
         <Bone className="h-7 w-48" />
         <Bone className="h-4 w-full max-w-lg" />
       </div>
-      <BillingCard className="px-6 py-5">
+      <BillingCard className="px-6 py-6">
         <Bone className="h-5 w-40" />
         <Bone className="h-3 w-full max-w-sm" />
       </BillingCard>

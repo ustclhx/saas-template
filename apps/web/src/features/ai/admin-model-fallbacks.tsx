@@ -152,7 +152,7 @@ export function FallbacksEditor({
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-3" aria-describedby={hintId}>
       <legend className="mb-3 font-medium">{m.admin_fallback_models()}</legend>
-      <p id={hintId} className="text-muted-foreground text-sm">
+      <p id={hintId} className="text-muted-foreground text-body">
         {m.admin_fallback_models_hint({ max: MAX_MODEL_FALLBACKS })}
       </p>
       {value.map((entry, index) => {
@@ -162,7 +162,7 @@ export function FallbacksEditor({
           // biome-ignore lint/suspicious/noArrayIndexKey: 行按位置编辑，没有稳定 ID；顺序变化时整体重绘即可。
           <div key={index} className="grid min-w-0 gap-3 rounded-md border p-4">
             <div className="grid gap-2">
-              <label className="font-medium text-sm" htmlFor={id}>
+              <label className="font-medium text-body" htmlFor={id}>
                 {m.admin_fallback_n({ n: index + 1 })}
               </label>
               <Select
@@ -214,7 +214,9 @@ export function FallbacksEditor({
         )
       })}
       {!hasCandidates && value.length === 0 ? (
-        <p className="text-muted-foreground text-sm">{m.admin_no_fallback_candidates({ kind })}</p>
+        <p className="text-muted-foreground text-body">
+          {m.admin_no_fallback_candidates({ kind })}
+        </p>
       ) : (
         <Button
           type="button"
@@ -255,7 +257,7 @@ function FallbackReport({
     report.unsupportedValues.length === 0 &&
     report.droppedFields.length === 0
   return (
-    <div className="grid min-w-0 gap-1 text-sm">
+    <div className="grid min-w-0 gap-1 text-body">
       <p className="font-medium">{m.admin_fallback_report()}</p>
       {report.errors.map(({ field, reason }) => (
         <p key={`${field}:${reason}`} className="text-destructive">
@@ -301,12 +303,12 @@ function ParamMapEditor({
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
   return (
     <div className="grid min-w-0 gap-2">
-      <p className="font-medium text-sm">{m.admin_fallback_param_map()}</p>
-      <p className="text-muted-foreground text-sm">{m.admin_fallback_param_map_hint()}</p>
+      <p className="font-medium text-body">{m.admin_fallback_param_map()}</p>
+      <p className="text-muted-foreground text-body">{m.admin_fallback_param_map_hint()}</p>
       {rows.map((row, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: 映射行按位置编辑，没有稳定 ID。
         <div key={index} className="flex flex-wrap items-end gap-2">
-          <label className="grid min-w-0 flex-1 gap-2 text-sm" htmlFor={`${id}-from-${index}`}>
+          <label className="grid min-w-0 flex-1 gap-2 text-body" htmlFor={`${id}-from-${index}`}>
             {m.admin_fallback_primary_param()}
             <Input
               id={`${id}-from-${index}`}
@@ -315,7 +317,7 @@ function ParamMapEditor({
               onChange={(event) => set(index, { from: event.target.value })}
             />
           </label>
-          <label className="grid min-w-0 flex-1 gap-2 text-sm" htmlFor={`${id}-to-${index}`}>
+          <label className="grid min-w-0 flex-1 gap-2 text-body" htmlFor={`${id}-to-${index}`}>
             {m.admin_fallback_target_param()}
             <Input
               id={`${id}-to-${index}`}

@@ -34,25 +34,25 @@ export function AuthLayout({
       {/* 应用名取模板配置，作为回到首页的出口；不是标题，页面只保留卡片内一个 h1 */}
       <Link
         to="/"
-        className="rounded-sm font-semibold text-foreground text-lg tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="rounded-sm font-semibold text-foreground text-title tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       >
         {templateConfig.app.name}
       </Link>
       <Card className="w-full max-w-sm">
         <CardHeader className="text-center">
-          <CardTitle className="text-2xl tracking-tight">
+          <CardTitle className="text-heading-lg tracking-tight">
             <h1>{title}</h1>
           </CardTitle>
           {description ? <CardDescription>{description}</CardDescription> : null}
         </CardHeader>
         <CardContent>
           {/* SSR controls stay disabled until event handlers are attached. */}
-          <fieldset disabled={!hydrated} className="grid min-w-0 gap-5">
+          <fieldset disabled={!hydrated} className="grid min-w-0 gap-4">
             {children}
           </fieldset>
         </CardContent>
         {footer ? (
-          <CardFooter className="flex-wrap justify-center border-t pt-6 text-center text-muted-foreground text-sm">
+          <CardFooter className="flex-wrap justify-center border-t pt-6 text-center text-muted-foreground text-body">
             {footer}
           </CardFooter>
         ) : null}
@@ -69,7 +69,7 @@ export function AuthLayout({
 /** 带文字的横向分隔线（如 OAuth 按钮与邮箱表单之间） */
 export function AuthDivider({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-center gap-3 text-muted-foreground text-xs">
+    <div className="flex items-center gap-3 text-muted-foreground text-caption">
       <Separator className="flex-1" />
       <span className="shrink-0">{children}</span>
       <Separator className="flex-1" />

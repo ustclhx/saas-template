@@ -45,7 +45,7 @@ function UsagePage() {
   return (
     <div className="grid gap-6">
       {/* 工作台顶部条已显示页面标题（h1），不再重复 */}
-      {inShell ? null : <h2 className="text-2xl font-semibold">Credit usage</h2>}
+      {inShell ? null : <h2 className="text-heading-lg font-semibold">Credit usage</h2>}
       {page.balance ? (
         <p>
           Available: {page.balance.available} · Held: {page.balance.held} · Debt:{' '}

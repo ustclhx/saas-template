@@ -324,7 +324,7 @@ function BillingPage() {
               return (
                 <BillingCard
                   key={sub.id}
-                  className="px-6 py-5 shadow-surface-2 md:flex md:items-center md:justify-between md:gap-6"
+                  className="px-6 py-6 shadow-surface-2 md:flex md:items-center md:justify-between md:gap-6"
                 >
                   <div className="grid gap-1.5">
                     <div className="flex flex-wrap items-center gap-2">

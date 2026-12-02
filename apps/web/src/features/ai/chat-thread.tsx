@@ -156,7 +156,7 @@ function replyMeta(message: ChatUIMessage, withModel: boolean): string | undefin
 /** 对话页没有消息时的空态（设计稿 Main.dc.html 的 empty） */
 export function ChatEmptyState({ children }: { children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-2.5 pt-16 text-center md:pt-30">
+    <div className="flex flex-col items-center gap-2 pt-16 text-center md:pt-24">
       <span
         aria-hidden
         className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground"
@@ -281,9 +281,9 @@ export function ChatThread({
     !busy && state.followUps && state.followUps.messageId === lastId ? state.followUps : null
 
   return (
-    <div ref={listRef} className={cn('@container flex min-w-0 flex-col gap-5', className)}>
+    <div ref={listRef} className={cn('@container flex min-w-0 flex-col gap-6', className)}>
       {messages.length > 0 ? (
-        <ol aria-label={m.chat_ui_messages()} className="flex min-w-0 flex-col gap-5">
+        <ol aria-label={m.chat_ui_messages()} className="flex min-w-0 flex-col gap-6">
           {messages.map((message) => {
             const live = busy && message === last && message.role === 'assistant'
             const messageStatus =
@@ -334,7 +334,7 @@ export function ChatThread({
               suggestions={openingSuggestions}
               disabled={busy || !canSend || !model}
               onSelect={sendSuggestion}
-              className="mt-2.5 justify-center"
+              className="mt-2 justify-center"
             />
           </ChatEmptyState>
         ))

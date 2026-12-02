@@ -381,7 +381,7 @@ export function SubjectChatView({
       }
       {...shellProps(shell)}
     >
-      <div data-subject-type={subject.type} className="flex min-w-0 flex-col gap-3.5">
+      <div data-subject-type={subject.type} className="flex min-w-0 flex-col gap-4">
         <FormAlert message={loadError} />
         {loading || !session ? (
           <p role="status" className="text-muted-foreground">
@@ -444,7 +444,7 @@ export function TemporarySubjectChat({
   return (
     <section className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-semibold text-2xl">{m.subject_chat_context_title()}</h1>
+        <h1 className="font-semibold text-heading-lg">{m.subject_chat_context_title()}</h1>
         {back}
       </div>
       {page.status === 'expired' ? (

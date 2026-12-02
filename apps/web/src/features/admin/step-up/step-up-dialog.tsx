@@ -383,7 +383,7 @@ function StepUpForm(props: StepUpDialogProps & { readonly desktop: boolean }) {
         </Alert>
       ) : null}
       {showInputs && isCode ? (
-        <div className="grid min-w-0 gap-2.5">
+        <div className="grid min-w-0 gap-2">
           <span id={codeLabelId} className="font-medium text-muted-foreground text-body">
             {method === 'totp'
               ? m.admin_step_up_code_label_totp()

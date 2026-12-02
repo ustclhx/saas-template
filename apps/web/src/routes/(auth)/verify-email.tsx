@@ -50,7 +50,7 @@ function VerifyEmailPage() {
     return (
       <AuthLayout title={COPY.failureTitle}>
         <FormAlert message={authErrorMessage(error)} />
-        <p className="text-muted-foreground text-sm">{COPY.failureHint}</p>
+        <p className="text-muted-foreground text-body">{COPY.failureHint}</p>
         <Button asChild variant="outline">
           <Link to="/login">{COPY.signIn}</Link>
         </Button>
