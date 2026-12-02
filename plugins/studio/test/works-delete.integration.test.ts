@@ -225,8 +225,10 @@ describe('Studio 作品删除', () => {
     await expect(deleteAccount(await authOptions(actor.userId))).resolves.toEqual({ deleted: true })
     expect(await workRow(earlier.work.id)).toBeDefined()
     expect(await workRow(later.work.id)).toBeDefined()
+    // 只清理本用例删号的用户：库里遗留的已删号用户（id 更早，常因 held 预扣删不完）会先占用批次
+    const userIds = [actor.userId]
     await expect(
-      purgeDeletedUserAiContent(db, { batchSize: 1, maxBatches: 1 }),
+      purgeDeletedUserAiContent(db, { batchSize: 1, maxBatches: 1, userIds }),
     ).resolves.toMatchObject({
       tasks: 0,
       remaining: true,
@@ -234,7 +236,7 @@ describe('Studio 作品删除', () => {
     expect(await workRow(earlier.work.id)).toBeUndefined()
     expect(await workRow(later.work.id)).toBeDefined()
 
-    await expect(purgeDeletedUserAiContent(db, { batchSize: 1 })).resolves.toMatchObject({
+    await expect(purgeDeletedUserAiContent(db, { batchSize: 1, userIds })).resolves.toMatchObject({
       tasks: 0,
       remaining: false,
     })

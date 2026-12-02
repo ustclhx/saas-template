@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { checkCleanupScope, findScopeProblems, isTestFile } from './check-cleanup-scope.mjs'
 
@@ -155,8 +158,16 @@ test('cleanupFiles 与 retryDeletionCleanup 按各自的范围选项检查，规
   )
 })
 
-test('从 vitest 导入的文件按测试规则检查（如 apps/web/src/node/*.node.ts）', () => {
+test('src/node 下或 .node.ts 文件从 vitest 做值导入时按测试规则检查', () => {
   assert.ok(isTestFile('apps/web/src/node/storage-http.node.ts', "import { it } from 'vitest'"))
+  assert.ok(isTestFile('apps/web/src/node/helper.ts', "import { expect, it } from 'vitest'"))
+  assert.ok(isTestFile('apps/jobs/src/smtp.node.ts', "import * as vitest from 'vitest'"))
+  assert.ok(
+    isTestFile(
+      'apps/web/src/node/sentry-http.node.ts',
+      ['import { type TestContext,', '  beforeAll,', "} from 'vitest'"].join('\n'),
+    ),
+  )
   assert.ok(
     !isTestFile('apps/web/src/node/runtime.ts', "import { defineConfig } from 'vitest/config'"),
   )
@@ -165,6 +176,92 @@ test('从 vitest 导入的文件按测试规则检查（如 apps/web/src/node/*.
       'apps/jobs/src/cron/files-cleanup.ts',
       "import { cleanupFiles } from '@saas/storage'",
     ),
+  )
+})
+
+test('只导入 vitest 类型、或不在 src/node 与 .node.ts 的文件仍按生产规则检查', () => {
+  for (const source of [
+    "import type { TestContext } from 'vitest'",
+    "import type {\n  TestContext,\n} from 'vitest'",
+    "import { type TestContext, type Mock } from 'vitest'",
+  ]) {
+    assert.ok(!isTestFile('apps/web/src/node/runtime.ts', source), source)
+    assert.ok(!isTestFile('apps/jobs/src/smtp.node.ts', source), source)
+  }
+  // 路径不在 src/node、也不是 .node.ts：即使做值导入也不按测试文件放行
+  assert.ok(!isTestFile('apps/jobs/src/cron/workspace-cleanup.ts', "import { vi } from 'vitest'"))
+  assert.ok(!isTestFile('packages/billing/src/cron.ts', "import { expect } from 'vitest'"))
+  // 反向规则仍然生效：生产文件只导入 vitest 类型、却传了只供测试的范围选项
+  const root = mkdtempSync(join(tmpdir(), 'cleanup-scope-'))
+  try {
+    const cron = join(root, 'apps/jobs/src/cron')
+    mkdirSync(cron, { recursive: true })
+    writeFileSync(
+      join(cron, 'hold-sweep.ts'),
+      [
+        "import type { Mock } from 'vitest'",
+        'export const run = (db) => runHoldSweep(db, undefined, { workspaceIds: [] })',
+      ].join('\n'),
+    )
+    const node = join(root, 'apps/web/src/node')
+    mkdirSync(node, { recursive: true })
+    writeFileSync(
+      join(node, 'cleanup.node.ts'),
+      [
+        "import { it } from 'vitest'",
+        "it('cleans', () => purgeDeletedUserAiContent(db, { userIds: [id] }))",
+      ].join('\n'),
+    )
+    assert.deepEqual(
+      checkCleanupScope(root).map((p) => `${p.file}:${p.name}:${p.reason}`),
+      ['apps/jobs/src/cron/hold-sweep.ts:runHoldSweep:production-scope'],
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('purgeDeletedUserAiContent、runHoldSweep 与 purgeDeletedPersonalWorkspaceShareCards 按各自的范围选项检查', () => {
+  const named = (problems) => problems.map((p) => `${p.name}:${p.reason}:${p.line}`)
+  assert.deepEqual(
+    named(
+      findScopeProblems(
+        [
+          'await purgeDeletedUserAiContent(db, { batchSize: 1 })',
+          'await purgeDeletedUserAiContent(db, { batchSize: 1, userIds: [member.id] })',
+          'await purgeDeletedUserAiContent(db, { workspaceIds: [ws] })',
+          'await runHoldSweep(db)',
+          'await runHoldSweep(db, now, { cap: 2, workspaceIds })',
+          'await runHoldSweep(db, now, { workspaceIds: undefined })',
+          '// cleanup-scope: unscoped-ok 上限为 0',
+          'await runHoldSweep(db, now, { cap: 0 })',
+          'await purgeDeletedPersonalWorkspaceShareCards(db, cleanup)',
+          'await purgeDeletedPersonalWorkspaceShareCards(db, cleanup, target.id)',
+          'await purgeDeletedPersonalWorkspaceShareCards(db, cleanup, undefined, { workspaceIds })',
+          'const sweep = runHoldSweep',
+        ].join('\n'),
+      ),
+    ),
+    [
+      'purgeDeletedUserAiContent:unscoped:1',
+      'purgeDeletedUserAiContent:unscoped:3',
+      'runHoldSweep:reference:12',
+      'runHoldSweep:unscoped:4',
+      'runHoldSweep:undefined-scope:6',
+      'purgeDeletedPersonalWorkspaceShareCards:unscoped:9',
+      'purgeDeletedPersonalWorkspaceShareCards:unscoped:10',
+    ],
+  )
+  assert.deepEqual(
+    inProduction(
+      'const { guard, ...deletedUsers } = await purgeDeletedUserAiContent(db)',
+      'await purgeDeletedUserAiContent(db, { userIds })',
+      'run: (c) => runHoldSweep(c.db, c.now),',
+      'run: (c) => runHoldSweep(c.db, c.now, { workspaceIds: [id] }),',
+      'await purgeDeletedPersonalWorkspaceShareCards(options.db, cleanup, fresh.user.id, { maxIndexes: 20 })',
+      'await purgeDeletedPersonalWorkspaceShareCards(db, cleanup, undefined, { workspaceIds })',
+    ),
+    ['production-scope:2', 'production-scope:4', 'production-scope:6'],
   )
 })
 

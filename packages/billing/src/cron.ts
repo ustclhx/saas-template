@@ -253,7 +253,16 @@ export function registerHoldSweeper(refType: CreditHold['refType'], handler: Hol
 export async function runHoldSweep(
   db: Database,
   now = new Date(),
-  options: CronOptions = {},
+  options: CronOptions & {
+    /**
+     * 仅供测试：把候选预扣收窄到给定空间。并行运行的测试文件共用一个库，不限范围时会结算别的
+     * 用例的到期预扣，或让本用例的预扣被更早到期的遗留预扣挤出本轮上限。生产调用（jobs 的 cron）
+     * 不传，此时候选查询与未加此选项前逐字相同；区间外探测、时钟检查、上限与报告仍按全库计算。
+     * 传入时只会少选、不会多释放：只有范围内空间的预扣会交给结算处理器。
+     * 测试中的调用必须传入（scripts/check-cleanup-scope.mjs 检查）。
+     */
+    workspaceIds?: readonly string[]
+  } = {},
 ): Promise<CronResult> {
   const { dbNow, outOfRange } = await probeBulkJob(
     db,
@@ -265,10 +274,17 @@ export async function runHoldSweep(
     gte(creditHold.expiresAt, BULK_JOB_TIME_FLOOR),
     lte(creditHold.expiresAt, dbNow),
   )
+  // drizzle 的 and() 忽略 undefined：不传 workspaceIds 时候选查询文本与参数不变
+  const { workspaceIds } = options
+  const scope = workspaceIds
+    ? workspaceIds.length
+      ? inArray(creditHold.workspaceId, [...workspaceIds])
+      : sql`false`
+    : undefined
   const holds = await db
     .select()
     .from(creditHold)
-    .where(and(eq(creditHold.status, 'held'), inRange))
+    .where(and(eq(creditHold.status, 'held'), inRange, scope))
     .orderBy(asc(creditHold.expiresAt), asc(creditHold.id))
     .limit(options.cap ?? HOLD_SWEEP_CAP)
   const result: CronResult = { processed: 0, failures: [] }

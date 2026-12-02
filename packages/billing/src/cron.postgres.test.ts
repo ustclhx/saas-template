@@ -21,6 +21,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearResolvedRefundContacts,
+  type HoldSweepHandler,
   registerHoldSweeper,
   runAnnualGrants,
   runCreditExpiration,
@@ -271,10 +272,12 @@ describe('billing cron on isolated PostgreSQL', () => {
       await release(db, { workspaceId: h.workspaceId, holdId: h.id }, tx)
     })
     disposers.push(dispose)
-    expect(scopedFailures(await runHoldSweep(db, now, { alert }))).toHaveLength(1)
+    // 只结算本空间的预扣：共用库里别的用例的到期预扣不交给本用例登记的处理器
+    const workspaceIds = [ws]
+    expect(scopedFailures(await runHoldSweep(db, now, { alert, workspaceIds }))).toHaveLength(1)
     expect(alert).toHaveBeenCalled()
     const before = await ledger()
-    await runHoldSweep(db, now)
+    await runHoldSweep(db, now, { workspaceIds })
     expect(await ledger()).toEqual(before)
     expect((await db.select().from(creditHold).where(eq(creditHold.id, a.id)))[0]?.status).toBe(
       'released',
@@ -286,7 +289,7 @@ describe('billing cron on isolated PostgreSQL', () => {
         throw new Error('business failed')
       }),
     )
-    expect(scopedFailures(await runHoldSweep(db, now))).toHaveLength(1)
+    expect(scopedFailures(await runHoldSweep(db, now, { workspaceIds }))).toHaveLength(1)
     expect(
       (
         await db
@@ -522,7 +525,9 @@ describe('billing cron on isolated PostgreSQL', () => {
           row.status,
         ]),
       )
-    const first = await runHoldSweep(db, now, { cap: 2 })
+    // 上限与排序只在本空间内验证，不依赖库里没有更早到期的遗留预扣
+    const workspaceIds = [ws]
+    const first = await runHoldSweep(db, now, { cap: 2, workspaceIds })
     expect(first.guard).toMatchObject({ processed: 2, capReached: true })
     expect(first.guard?.tripped).toContainEqual(
       expect.objectContaining({ reason: 'rows-out-of-range' }),
@@ -533,12 +538,118 @@ describe('billing cron on isolated PostgreSQL', () => {
       [later.id]: 'held',
       [corrupted.id]: 'held',
     })
-    await runHoldSweep(db, now, { cap: 2 })
+    await runHoldSweep(db, now, { cap: 2, workspaceIds })
     expect(await status()).toMatchObject({ [later.id]: 'released', [corrupted.id]: 'held' })
     // 应用时钟偏差超过 5 分钟：整轮不执行
-    expect((await runHoldSweep(db, new Date(now.getTime() + 600_000))).guard?.tripped).toEqual([
-      { reason: 'clock-skew' },
-    ])
+    expect(
+      (await runHoldSweep(db, new Date(now.getTime() + 600_000), { workspaceIds })).guard?.tripped,
+    ).toEqual([{ reason: 'clock-skew' }])
+  })
+  // 生产 cron 不传 workspaceIds：候选查询须与加入该选项前逐字相同（文本取自加入前的实现；
+  // 列清单随表结构变化，与本选项无关，从 from 开始比较）
+  const HOLD_CANDIDATES =
+    ' from "credit_hold" where ("credit_hold"."status" = $1 and ("credit_hold"."expires_at" >= $2 and "credit_hold"."expires_at" <= $3)) order by "credit_hold"."expires_at" asc, "credit_hold"."id" asc limit $4'
+  const recording = () => {
+    const queries: { query: string; params: unknown[] }[] = []
+    const recorded = createDb(
+      { connectionString: url },
+      { debug: (_connection, query, params) => queries.push({ query, params }) },
+    )
+    const candidates = () => {
+      const found = queries.filter(
+        (q) => q.query.startsWith('select "id", ') && q.query.includes('order by "credit_hold"'),
+      )
+      queries.length = 0
+      expect(found).toHaveLength(1)
+      const [{ query, params }] = found as [(typeof queries)[0]]
+      return { query: query.slice(query.indexOf(' from "credit_hold"')), params }
+    }
+    return { db: recorded, candidates }
+  }
+  it('hold sweep: without workspaceIds the candidate query is unchanged', async () => {
+    const { db: recorded, candidates } = recording()
+    try {
+      // cleanup-scope: unscoped-ok 上限为 0，只执行探测与候选查询，不结算任何预扣
+      expect(await runHoldSweep(recorded, now, { cap: 0 })).toMatchObject({ processed: 0 })
+      const query = candidates()
+      expect(query.query).toBe(HOLD_CANDIDATES)
+      // postgres.js 把数字参数序列化为文本
+      expect(query.params).toEqual(['held', expect.any(String), expect.any(String), '0'])
+    } finally {
+      await recorded.$client.end()
+    }
+  })
+  it('hold sweep: workspaceIds only narrows candidates; an earlier hold outside the scope stays held', async () => {
+    const { db: recorded, candidates } = recording()
+    const other = id()
+    await db.insert(organization).values({ id: other, name: 'Cron other', slug: other })
+    await db.insert(member).values({ id: id(), userId: uid, organizationId: other, role: 'owner' })
+    try {
+      const reserve = async (workspaceId: string, expiresAt: Date) => {
+        await grant(db, { workspaceId, source: 'admin', sourceRef: id(), amount: 10 })
+        return hold(db, {
+          workspaceId,
+          userId: uid,
+          amount: 1,
+          refType: 'ai_message',
+          refId: id(),
+          expiresAt,
+        })
+      }
+      const outside = await reserve(other, new Date(now.getTime() - 3000))
+      const inside = await reserve(ws, new Date(now.getTime() - 1000))
+      const handler = vi.fn(async ({ db, tx, hold: h }: Parameters<HoldSweepHandler>[0]) => {
+        await release(db, { workspaceId: h.workspaceId, holdId: h.id }, tx)
+      })
+      disposers.push(registerHoldSweeper('ai_message', handler))
+      expect(await runHoldSweep(recorded, now, { cap: 1, workspaceIds: [ws] })).toMatchObject({
+        processed: 1,
+        failures: [],
+      })
+      // 收窄后只多一个空间条件，其余文本不变
+      const scoped = candidates()
+      expect(scoped.query).toBe(
+        HOLD_CANDIDATES.replace(
+          '"expires_at" <= $3))',
+          '"expires_at" <= $3) and "credit_hold"."workspace_id" in ($4))',
+        ).replace('limit $4', 'limit $5'),
+      )
+      expect(scoped.params.slice(3)).toEqual([ws, '1'])
+      // 只有范围内的预扣交给处理器；范围外更早到期的预扣保持 held
+      expect(handler.mock.calls.map(([context]) => context.hold.id)).toEqual([inside.id])
+      const statuses = async () =>
+        Object.fromEntries(
+          (
+            await db
+              .select()
+              .from(creditHold)
+              .where(inArray(creditHold.id, [inside.id, outside.id]))
+          ).map((row) => [row.id, row.status]),
+        )
+      expect(await statuses()).toEqual({ [inside.id]: 'released', [outside.id]: 'held' })
+      // 空范围不选任何预扣
+      expect(await runHoldSweep(recorded, now, { workspaceIds: [] })).toMatchObject({
+        processed: 0,
+      })
+      expect(candidates().query).toContain('"expires_at" <= $3) and false)')
+      expect(handler).toHaveBeenCalledTimes(1)
+      expect((await statuses())[outside.id]).toBe('held')
+    } finally {
+      await recorded.$client.end()
+      const holds = await db.select().from(creditHold).where(eq(creditHold.workspaceId, other))
+      if (holds.length)
+        await db.delete(creditHoldAllocation).where(
+          inArray(
+            creditHoldAllocation.holdId,
+            holds.map((h) => h.id),
+          ),
+        )
+      for (const table of [creditLedger, creditHold, creditGrant])
+        await db.delete(table).where(eq(table.workspaceId, other))
+      await migrator.delete(auditLog).where(eq(auditLog.workspaceId, other))
+      await db.delete(member).where(eq(member.organizationId, other))
+      await db.delete(organization).where(eq(organization.id, other))
+    }
   })
   it('subscription reconciliation caps PayPal cancellations per round, earliest period end first', async () => {
     await db.update(planPrice).set({ provider: 'paypal' }).where(eq(planPrice.id, price))
