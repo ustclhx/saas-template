@@ -1,3 +1,4 @@
+import { cn } from '@saas/ui'
 import { createContext, type ReactNode, useContext } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -27,6 +28,21 @@ export const AppShellBarContext = createContext<AppShellBarSlots | null>(null)
 /** 是否在提供顶部条插槽的工作台壳里（顶部布局中为 false，页面应自行渲染自己的工具条） */
 export function useAppShellBarAvailable() {
   return useContext(AppShellBarContext) !== null
+}
+
+/**
+ * 页面标题（设计规范 §3.2、§6）：侧边栏布局下顶部条的标题就是页面 h1，正文不重复；
+ * 顶部布局没有该插槽，由页面自己渲染唯一的 h1（heading-lg，24）。
+ */
+export function TopbarPageTitle({
+  children,
+  className,
+}: {
+  children: ReactNode
+  className?: string
+}) {
+  if (useAppShellBarAvailable()) return null
+  return <h1 className={cn('text-heading-lg font-semibold', className)}>{children}</h1>
 }
 
 export interface AppShellBarProps {

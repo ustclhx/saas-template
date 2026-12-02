@@ -2,6 +2,7 @@ import { Button, DataTable, Input, Label } from '@saas/ui'
 import { createFileRoute, notFound, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { createKey, editKey, listKeys } from '../../../features/api-keys/functions.ts'
+import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { dataTableLabels } from '../../../features/i18n/table-labels.ts'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -40,7 +41,7 @@ function ApiKeysPage() {
   }
   return (
     <section className="grid gap-6">
-      <h2 className="text-heading-lg font-semibold">API Keys</h2>
+      <TopbarPageTitle>API Keys</TopbarPageTitle>
       <p>密钥仅在创建时显示完整值，请妥善保存。调用将使用当前空间的积分。</p>
       {error ? <p role="alert">{error}</p> : null}
       {secret ? (

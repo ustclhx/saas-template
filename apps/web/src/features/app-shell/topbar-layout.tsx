@@ -38,9 +38,10 @@ export function TopbarLayout({ page }: { page: WorkspacePage }) {
     <div className="mx-auto grid max-w-4xl gap-8 p-6">
       <header className="grid gap-4">
         <div className="flex items-center justify-between gap-4">
-          <h1 data-testid="workspace-name" className="text-heading-lg font-semibold">
+          {/* 一页只有一个 h1（页面自己的标题），空间名只是普通文字 */}
+          <p data-testid="workspace-name" className="font-semibold text-title">
             {page.workspace.name}
-          </h1>
+          </p>
           <NotificationBell />
         </div>
         <p>{page.workspace.isPersonal ? m.app_personal_workspace() : m.app_team_workspace()}</p>
@@ -100,7 +101,8 @@ export function TopbarLayout({ page }: { page: WorkspacePage }) {
             .map((item) => navLink(item, page.workspace.slug))}
         </nav>
       </header>
-      <main>
+      {/* min-w-0：网格子项默认不收窄，否则对话页这类单行截断的长标题会撑出横向滚动 */}
+      <main className="min-w-0">
         <Outlet />
       </main>
     </div>
