@@ -21,6 +21,7 @@ import {
 } from '@saas/ui'
 import { Ellipsis, ImageIcon } from '@saas/ui/icons'
 import { Link } from '@tanstack/react-router'
+import { TopbarPageTitle } from '@web/features/app-shell/bar.tsx'
 import { FormAlert, StatusAlert } from '@web/features/auth/auth-layout.tsx'
 import { m } from '@web/paraglide/messages.js'
 import { useState } from 'react'
@@ -163,6 +164,8 @@ export function StudioWorksView({
 
   return (
     <div className="grid gap-6">
+      {/* 顶部布局没有顶部条标题：页面 h1 用导航文案，放在说明文字与筛选之上；侧边栏布局下不渲染（设计规范 §3.2、§6） */}
+      <TopbarPageTitle>{m.studio_my_works()}</TopbarPageTitle>
       <div className="flex flex-wrap items-start gap-3">
         <p className="min-w-0 flex-1 text-muted-foreground max-md:hidden">
           {m.studio_works_description()}

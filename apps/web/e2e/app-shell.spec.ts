@@ -3,7 +3,13 @@ import { expect, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import templateConfig from '../../../template.config.ts'
 import { actor } from './billing-actions-helper.ts'
-import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import {
+  expectHeadingsWithoutSkips,
+  fixtureDb,
+  hydrated,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 工作台侧边栏（openspec add-ui-design-system tasks 8.3）：两种 App 布局、折叠持久化、移动抽屉与 390px 无横向滚动。
@@ -34,6 +40,17 @@ async function noHorizontalScroll(page: Page) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   )
   expect(overflow).toBeLessThanOrEqual(0)
+}
+
+/** 打开每页后断言：按角色只有一个 h1、文字正确，可见标题层级不跳级（设计规范 §3.2） */
+async function expectSingleH1(page: Page, pages: { path: string; h1: string; status?: number }[]) {
+  for (const { path, h1, status = 200 } of pages) {
+    const response = await page.goto(path)
+    expect(response?.status(), path).toBe(status)
+    await hydrated(page)
+    await expect(page.getByRole('heading', { level: 1 }), path).toHaveText(h1)
+    await expectHeadingsWithoutSkips(page)
+  }
 }
 
 test.describe('sidebar 布局', () => {
@@ -177,6 +194,23 @@ test.describe('sidebar 布局', () => {
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('Agents')
   })
 
+  test('顶部条不出标题的页面（shellTitle: false）：正文的 h1 是唯一的页面标题', async ({
+    page,
+  }) => {
+    test.slow()
+    const base = (await newUser(page)).replace(/\/$/, '')
+    const missing = newId()
+    const pages = [
+      { path: `${base}/chat/${missing}`, h1: 'Conversation not found', status: 404 },
+      // 临时上下文页：没有令牌即令牌无效状态
+      { path: `${base}/chat/context`, h1: 'Chat about this result' },
+    ]
+    if (templateConfig.plugins.agents)
+      pages.push({ path: `${base}/agents/${missing}`, h1: 'Conversation not found', status: 404 })
+    await expectSingleH1(page, pages)
+    await expect(page.locator('header').getByRole('heading', { level: 1 })).toHaveCount(0)
+  })
+
   test('没有导航项的子页面：顶部条标题由服务端输出，禁用脚本与非默认语言下也正确', async ({
     page,
     browser,
@@ -269,5 +303,67 @@ test.describe('topbar 布局', () => {
     await expect(page.getByTestId('workspace-name')).toHaveText('Personal')
     await page.setViewportSize({ width: 390, height: 844 })
     await noHorizontalScroll(page)
+  })
+
+  // 顶部布局没有顶部条标题：每页由正文渲染唯一的 h1（设计规范 §3.2、§6）
+  test('每页只有一个 h1，标题层级不跳级', async ({ page }) => {
+    test.setTimeout(240_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `shell-h1-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.com`
+    await register(page, email, 'Shell Tester')
+    const { userId, workspaceId, slug } = await actor(email)
+    const base = `/app/${slug}`
+    const missing = newId()
+    const pages: { path: string; h1: string; status?: number }[] = [
+      { path: base, h1: 'Home' },
+      { path: `/app/no-such-space-${missing}`, h1: 'Workspace not found', status: 404 },
+    ]
+    if (templateConfig.ai.text.enabled)
+      pages.push(
+        { path: `${base}/chat`, h1: 'Chats' },
+        { path: `${base}/chat/${missing}`, h1: 'Conversation not found', status: 404 },
+        { path: `${base}/chat/context`, h1: 'Chat about this result' },
+      )
+    if (templateConfig.billing.enabled)
+      pages.push(
+        { path: `${base}/billing-return?provider=stripe`, h1: 'Checkout return' },
+        { path: `${base}/billing-return?provider=stripe&canceled=true`, h1: 'Checkout return' },
+      )
+    const sql = fixtureDb()
+    try {
+      if (templateConfig.plugins.media) {
+        const taskId = newId()
+        await sql`insert into ai_task (id,workspace_id,user_id,kind,model_key,pricing,status,input,
+          provider,provider_request_key,deadline_at,finished_at)
+          values (${taskId},${workspaceId},${userId},'image','e2e-shell-h1',
+            ${sql.json({ mode: 'per_call', credits: 2 })},'canceled',${sql.json({ params: {} })},
+            'workers-ai',${taskId},now()+interval '2 hours',now())`
+        pages.push(
+          { path: `${base}/media/new`, h1: 'Generate media' },
+          { path: `${base}/tasks`, h1: 'Media tasks' },
+          { path: `${base}/tasks/${taskId}`, h1: 'Task details' },
+          { path: `${base}/tasks/${missing}`, h1: 'Task not found', status: 404 },
+        )
+      }
+      if (templateConfig.plugins.agents) {
+        const conversationId = newId()
+        await sql`insert into ai_conversation (id, workspace_id, user_id, title, model_key, kind, agent_id)
+          values (${conversationId}, ${workspaceId}, ${userId}, 'Research assistant run',
+            'e2e-shell-h1', 'agent', 'assistant')`
+        pages.push(
+          { path: `${base}/agents/${conversationId}`, h1: 'Research assistant run' },
+          { path: `${base}/agents/${missing}`, h1: 'Conversation not found', status: 404 },
+        )
+      }
+    } finally {
+      await sql.end()
+    }
+    if (templateConfig.plugins.studio)
+      pages.push(
+        { path: `${base}/studio`, h1: 'Create' },
+        { path: `${base}/studio/works`, h1: 'My works' },
+      )
+    await expectSingleH1(page, pages)
   })
 })

@@ -116,7 +116,7 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 | caption | `text-caption` | 12 / 16 | 11 / 14 | 说明文字、徽标、时间 |
 | micro | `text-micro` | 11 / 14 | 10 / 12 | 角标、键帽等极小文字 |
 
-**标题规则**（使用者 2026-12-03 确认）：应用页的页面标题用 heading-lg（24）。页面里的分节标题和卡片、面板标题用 title（16）。当一个分节或卡片下面还有一级标题时，上一级用 heading（20），相邻两级标题不同号。工作台首页的问候语不算页面标题，用 display；对话页工具行里的对话名称不按页面标题取值，用 subtitle 半粗。
+**标题规则**（使用者 2026-12-03 确认）：应用页的页面标题用 heading-lg（24）。页面里的分节标题和卡片、面板标题用 title（16）。当一个分节或卡片下面还有一级标题时，上一级用 heading（20），相邻两级标题不同号。工作台首页的问候语不算页面标题，用 display；对话页（包括 agents 对话页）工具行里的对话名称不按页面标题取值，用 subtitle 半粗。
 
 compact 一列只在组件内部生效（组件经 size-context 按密度取类）。页面上直接写的 text-<角色> 不随 ui.density 变化，始终取 default 值；hero 随视口的切换不受密度影响。
 
@@ -858,13 +858,15 @@ export function registerProjectAppNav() {
 顶部布局保留原有链接，并在其后渲染项目新增的条目（模板条目 id 之外的）。
 
 顶部条的标题是页面 h1（默认为当前导航项名称），页面正文从 h2 开始，不再重复同名标题。页头带说明和主操作的页面
-（agents 列表、对话页、agents 对话页）由正文页头承担页面 h1，顶部条不出标题，由路由 `staticData.shellTitle` 声明：
-`false` 时顶部条不出标题（对话页、agents 对话页）；`'mobile'` 时顶部条标题只在 768px 以下显示，768px 以上由正文页头承担 h1，
+（agents 列表、对话页、agents 对话页、临时上下文对话页）由正文页头承担页面 h1，顶部条不出标题，由路由 `staticData.shellTitle` 声明：
+`false` 时顶部条不出标题（对话页、agents 对话页、临时上下文对话页，含其不存在、令牌无效与已过期状态）；`'mobile'` 时顶部条标题只在 768px 以下显示，768px 以上由正文页头承担 h1，
 页面在侧边栏布局下给正文页头加 `max-md:hidden`（agents 列表，设计稿 `agents/ListMobile.dc.html`）。`'mobile'` 按 CSS 断点切换，
 服务端首屏与水合后一致；两个 h1 都在 DOM 中，任一宽度下只有一个可见，另一个 `display: none` 不进无障碍树。
 其余页面的标题只在顶部条：有导航项的页面用默认标题；没有导航项的子页面（任务详情、结账返回、生成媒体）在路由
 `staticData.shellPageTitle`（如 `() => m.media_tasks_detail()`）声明本页标题，服务端首屏即输出，水合前后一致、禁用脚本时也显示
 （`shellPageTitle` 只决定文字，`shellTitle` 为 `'mobile'` 时同样按它取值）；正文不再渲染页面级标题。
+顶部布局没有顶部条标题，每页由正文渲染唯一的 h1：上述标题只在顶部条的页面在正文写 `TopbarPageTitle`（只在顶部布局渲染，heading-lg 半粗），
+原本没有页面标题的首页、创作、我的作品同样用它，文字取导航文案。
 页面需要动态标题（如当前文档名、面包屑）、操作按钮或进度条
 放进顶部条时渲染 `<AppShellBar title={…} actions={…} progress={…} />`（`features/app-shell/bar.tsx`）：内容经 portal
 挂到顶部条 h1 内的标题插槽、操作插槽与底边进度条位置，**水合后才出现**（服务端首屏与水合前显示默认标题）；标题插槽有内容时

@@ -72,7 +72,7 @@ vi.mock('./subject-chat.functions.ts', () => ({
 }))
 vi.mock('./model-picker.functions.ts', () => ({ getPickerModels: vi.fn(async () => [model]) }))
 
-import { SubjectChat } from './subject-chat.tsx'
+import { SubjectChat, TemporarySubjectChat } from './subject-chat.tsx'
 
 // happy-dom 的 Web Animations 在取消时让 finished 拒绝（未处理）；去掉 animate，motion 改用脚本动画
 Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true })
@@ -328,5 +328,24 @@ describe('SubjectChat 嵌入式外壳', () => {
 
     await choose('Report chat')
     await waitFor(() => expect(panel.textContent).toContain('First half and the rest.'))
+  })
+})
+
+describe('临时上下文页的页面标题', () => {
+  // 路由 shellTitle: false，侧边栏布局的顶部条不出标题：三种状态都由正文渲染唯一的 h1（两种布局相同，设计规范 §6）
+  it.each([
+    ['令牌无效', { status: 'invalid' as const, readOnly: false }],
+    [
+      '已过期且没有对话',
+      { status: 'expired' as const, returnTo: '/app/personal', readOnly: false },
+    ],
+    ['令牌有效', { status: 'ok' as const, returnTo: '/app/personal', ...blank }],
+  ])('%s：唯一的 h1 为页面标题（heading-lg 半粗）', (_, page) => {
+    render(<TemporarySubjectChat slug="personal" token="t" page={page} models={[model]} />)
+    const headings = screen.getAllByRole('heading', { level: 1 })
+    expect(headings).toHaveLength(1)
+    expect(headings[0]?.textContent).toBe(m.subject_chat_context_title())
+    expect(headings[0]?.className).toContain('text-heading-lg')
+    expect(headings[0]?.className).toContain('font-semibold')
   })
 })

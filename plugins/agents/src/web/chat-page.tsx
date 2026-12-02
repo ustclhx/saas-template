@@ -196,7 +196,6 @@ function AgentChatHeader({
   modelKey: string
   readOnly: boolean
 }) {
-  const Heading = useAppShellBarAvailable() ? 'h1' : 'h2'
   return (
     <div className="flex min-h-12 min-w-0 items-center gap-2 border-b pb-2">
       <Link
@@ -210,9 +209,10 @@ function AgentChatHeader({
       </Link>
       <span aria-hidden className="h-4 w-px shrink-0 bg-border max-sm:hidden" />
       <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:flex-col max-sm:items-start max-sm:gap-0 sm:ml-1">
-        <Heading className="min-w-0 max-w-full truncate font-semibold text-subtitle">
+        {/* 工具行的对话名称是页面 h1（两种布局；顶部条不出标题），字号用 subtitle 半粗（设计规范 §3.2） */}
+        <h1 className="min-w-0 max-w-full truncate font-semibold text-subtitle">
           {title || m.agents_untitled()}
-        </Heading>
+        </h1>
         <span className="inline-flex h-4.5 shrink-0 items-center rounded-full bg-chat-fill px-1.5 font-medium text-caption text-muted-foreground max-sm:hidden">
           {agent.name}
         </span>
