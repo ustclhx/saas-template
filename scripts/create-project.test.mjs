@@ -1756,12 +1756,12 @@ generatorTest('Plausible 一站一 site，staging 不沿用生产域名，长期
     [
       '在本机项目根目录先运行 `pnpm growth:provision` 查看计划。核对目标和动作后，运行 `pnpm growth:provision --apply`。只部署了 staging 时，请在两条命令中选择 `--env staging`，自托管还需把 `--app-url` 改为对应地址。下列项目专用条目以 `acme` 为例，运行前核对命令显示的项目名。项目名以显式设置或 git origin 的仓库名优先。',
       '',
-      '- 管理员 MCP：数据库 app 角色非 pooled TLS 直连串放 `growth-db-acme`（staging 为 `growth-db-acme-staging`），引导管理员邮箱放 `growth-admin-email`。命令生成的只读令牌进入 `growth-admin-mcp-acme`（staging 为 `growth-admin-mcp-acme-staging`）。',
-      '- Plausible：准备实例 SSH 访问，把属主邮箱放入 `growth-plausible-owner-email`。',
-      '- pvuv：把可建站的全站点令牌放入 `pvuv-provision-token`。',
-      '- Google：把桌面 OAuth 客户端 JSON 放入 `growth-google-oauth-client`，运行 `pnpm growth:provision login google` 生成 `growth-google-refresh-token`。External 应用须发布为 In production，否则刷新令牌 7 天后过期。',
-      '- DNS：Cloudflare 通用 API 令牌放入 `cloudflare-api-token`，目标 zone 需要 Zone Read 与 DNS Edit。',
-      '- Bing：把 Webmaster API key 放入 `bing-webmaster-api-key`。',
+      '- 管理员 MCP 需要数据库 app 角色的非 pooled TLS 直连串，放入 `growth-db-acme`（staging 为 `growth-db-acme-staging`），引导管理员邮箱放 `growth-admin-email`。命令生成的只读令牌进入 `growth-admin-mcp-acme`（staging 为 `growth-admin-mcp-acme-staging`）。',
+      '- 准备 Plausible 实例的 SSH 访问，把属主邮箱放入 `growth-plausible-owner-email`。',
+      '- 将可建站的 pvuv 全站点令牌放入 `pvuv-provision-token`。',
+      '- 将 Google 桌面 OAuth 客户端 JSON 放入 `growth-google-oauth-client`，运行 `pnpm growth:provision login google` 生成 `growth-google-refresh-token`。External 应用须发布为 In production，否则刷新令牌 7 天后过期。',
+      '- 将 Cloudflare 通用 API 令牌放入 `cloudflare-api-token`，目标 zone 需要 Zone Read 与 DNS Edit。',
+      '- 将 Bing Webmaster API key 放入 `bing-webmaster-api-key`。',
     ].join('\n'),
   )
   for (const text of [

@@ -128,7 +128,7 @@ order by payments desc;
 
 首次部署成功后，运行 `pnpm growth:provision --only plausible` 查看计划，核对环境和 site 后用同一命令加 `--apply`。只开通一个环境时同时指定 `--env production` 或 `--env staging`。 [凭据与步骤](runbooks/growth-provision.md#plausible)
 
-SSH 或 RPC 不可用时，在 Plausible 实例后台手工开通：
+SSH 或 RPC 不可用时，按以下步骤在 Plausible 实例后台手工开通。
 
 1. 为已配置的生产和 staging site ID 分别添加站点。 [添加站点](https://plausible.io/docs/add-website)（2026-12-02 核对）
 2. 在 Goals 中添加 `sign_up`、`upload`、`generate_start`、`generate_success`、`generate_fail`、`paywall_view`、`checkout_start`、`payment_success`。添加后事件目标才会显示在仪表盘。 [目标](https://plausible.io/docs/goal-conversions)（2026-12-02 核对）
