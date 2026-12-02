@@ -150,6 +150,8 @@ jobs:
           node scripts/compile-messages.mjs
           node scripts/build-content.mjs
       - run: pnpm exec turbo run test --filter='!@saas/web'
+      # growth:provision 的 admin-token 步骤直连数据库签发令牌，用同一个临时库跑集成测试（不经 turbo）
+      - run: pnpm test:growth:db
 
   test-web:
     needs: changes

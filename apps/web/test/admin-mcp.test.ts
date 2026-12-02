@@ -23,11 +23,17 @@ import {
 import { newId } from '@saas/shared'
 import { eq, inArray, like } from 'drizzle-orm'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import {
+  adminTokenPrefix,
+  generateAdminToken,
+  hashAdminToken,
+} from '../../../plugins/admin-mcp/src/token-core.ts'
 import { respondToAdminMcp } from '../../../plugins/admin-mcp/src/web/mcp.ts'
 import {
   createAdminApiToken,
   listAdminApiTokens,
   revokeAdminApiToken,
+  verifyAdminApiToken,
 } from '../../../plugins/admin-mcp/src/web/tokens.ts'
 import { connectAdminMcpTestClient } from '../../../plugins/admin-mcp/test/client.ts'
 import {
@@ -1046,6 +1052,23 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
     await expectUnauthorized(await post())
     await expectUnauthorized(await post(`xat_${'A'.repeat(43)}`))
     expect(limit).not.toHaveBeenCalled()
+  })
+
+  it('接受命令行按 token-core 直接写入的令牌（growth:provision 的 admin-token 步骤）', async () => {
+    const { db, post, createAdmin } = setup()
+    const adminId = await createAdmin()
+    // 与 scripts/growth/steps/admin-token.mjs 相同：不经 createAdminApiToken，直接写行
+    const token = generateAdminToken()
+    await db.insert(adminApiToken).values({
+      userId: adminId,
+      name: 'growth-bot',
+      prefix: adminTokenPrefix(token),
+      tokenHash: await hashAdminToken(token),
+      scopes: ['admin:read'],
+      expiresAt: new Date(Date.now() + 90 * dayMs),
+    })
+    expect(await verifyAdminApiToken(db, token)).toMatchObject({ adminId, scopes: ['admin:read'] })
+    expect((await post(token)).status).toBe(200)
   })
 
   it.each(['过期', '吊销', '降级', '封禁'] as const)('立即拒绝%s后的令牌', async (state) => {

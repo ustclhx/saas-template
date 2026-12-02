@@ -8,7 +8,7 @@
 | Plausible（自建社区版 v3.2.1，`https://stats.ganjiday.com`，SSH 别名 `plausible-ecs`） | 在实例后台手工添加 site、8 个目标、5 个自定义属性 | `docs/analytics.md` §4，analytics 仓库 `deploy/README.md`「新站接入」 |
 | pvuv.ai | 只有 xuanxue-saas 接入，代码归项目自有（`apps/web/src/features/site/pvuv.ts`，site id 写死在代码里），模板里没有 | — |
 | GSC / Bing | `PROJECT_SETUP.md` 写着手工验证、提交站点地图的步骤 | `scripts/create-project.mjs`、`docs/create-project.md` |
-| 标识清单 | 协调者手工整理后写进 raindown 知识库 | — |
+| 标识清单 | 协调者手工整理，没有固定的存放位置 | — |
 
 已有的相关能力：
 
@@ -64,7 +64,8 @@
 
 ```
 pnpm growth:provision [--env production|staging|all] [--apply] [--only <步骤,...>] [--skip <步骤,...>]
-                      [--rotate] [--project <名称>] [--manifest-dir <目录>]
+                      [--rotate] [--days <天>] [--project <名称>] [--manifest-dir <目录>] [--app-url <地址>]
+                      [--timezone <时区>] [--write-config]
 pnpm growth:provision login google        # 一次性 OAuth 授权，见决策 6
 ```
 
@@ -75,10 +76,18 @@ pnpm growth:provision login google        # 一次性 OAuth 授权，见决策 6
 - 默认是计划模式：每一步只做读取（查询现状、核对凭据是否存在且有效），输出将要执行的动作。加 `--apply` 才写入。
 - 每一步的结果状态只有五种：`ok`（已就绪，无需动作）、`planned`（计划模式下有待执行的动作）、`done`（本次已执行）、
   `blocked`（缺凭据或缺配置，附带缺失项和取得方法）、`failed`（调用出错，附带状态码或服务商错误码）。
+  另有「不适用」（`n/a`，如插件未启用、只作用于 production 的步骤在 `--env staging` 时），它不是结果，不计入退出码。
   某一步 `blocked` 或 `failed` 时，后续不依赖它的步骤照常执行。依赖关系只有两条：`bing` 和 `gsc` 都依赖 Cloudflare DNS 凭据；
   `manifest` 汇总所有步骤。
+  实现（W1）：注册表 `scripts/growth/steps/index.mjs` 的顺序即运行顺序；Cloudflare DNS 凭据的核对是内部步骤 `cloudflare-dns`
+  （不能用 `--only` / `--skip` 点名，被依赖时自动带上）。依赖分两种：`deps` 为硬依赖，被依赖的步骤 `blocked` / `failed` 时本步骤直接 `blocked`；
+  `uses` 为软依赖，只保证先运行，结果由步骤自己判断。`gsc` 和 `bing` 对 `cloudflare-dns` 用软依赖，因为已验证的站点不需要写 DNS（决策 6、8，任务 7.4）。
+- `--days` 只作用于 `admin-token`（决策 4）；`--timezone` 是新建 Plausible / pvuv site 的时区，默认 `Etc/UTC`；`--write-config` 见决策 7。
 - 退出码：`0` 表示没有 `failed` 也没有 `blocked`；`1` 表示有 `failed`；`2` 表示参数错误；`3` 表示只有 `blocked`。
-- 项目名默认取根 `package.json` 的 `name`（生成器会改写它），可用 `--project` 覆盖。
+- **项目名**决定钥匙串条目的后缀（决策 11）和清单文件名。取值顺序：`--project` → 环境变量 `GROWTH_PROJECT` → git 远端 `origin` 的仓库名
+  → 根 `package.json` 的 `name`。默认取仓库名而不是包名，因为衍生项目的包名可能是简称：xuanxue-saas 仓库的包名是 `xuanxue`，
+  而增长官和主人按仓库名使用 `growth-admin-mcp-xuanxue-saas`、`growth-db-xuanxue-saas`。模板仓库的仓库名和包名都是 `saas-template`。
+  项目名只允许小写字母、数字、`.`、`_`、`-`。
 
 **目标站点的推导**全部来自已提交的配置，命令自己不编造：
 
@@ -102,8 +111,8 @@ pnpm growth:provision login google        # 一次性 OAuth 授权，见决策 6
   HTTP 错误只保留状态码和服务商的错误码字段，不带响应体。所有测试断言输出中不包含注入的假密钥。
 - **子进程**：传给 `ssh`、`security`、`dig` 的参数都不含密钥。Plausible 调用的参数（域名、目标名、属主邮箱）不是密钥，
   以 base64 编码的 JSON 传递，见决策 5。
-- **仓库**：命令不写入任何已跟踪文件，唯一的例外是 pvuv 的 `--write-config`（只写公开的 site id，见决策 7）。
-  清单默认写到已忽略的 `test-results/growth/`。
+- **仓库**：命令只在两处写已跟踪文件，都只含公开标识：pvuv 的 `--write-config`（公开的 site id，见决策 7），
+  以及执行模式下的数据源文档 `docs/growth-sources.md`（决策 10）。每次运行的清单另写到已忽略的 `test-results/growth/`。
 
 ### 4. 步骤 `admin-token`：命令行签发只读令牌
 
@@ -141,7 +150,7 @@ pnpm growth:provision login google        # 一次性 OAuth 授权，见决策 6
   第 4 步失败时报 `failed`，但新令牌已经可用；下次运行会继续吊销残留的旧令牌。
 - 插件未启用时报「不适用」。端点返回 404 时（已部署的版本没有这个插件）报 `blocked`。
 
-**钥匙串条目**：production 为 `growth-admin-mcp-<项目名>`，staging 为 `growth-admin-mcp-<项目名>-staging`。
+**钥匙串条目**：production 为 `growth-admin-mcp-<项目名>`，staging 为 `growth-admin-mcp-<项目名>-staging`（项目名见决策 2，xuanxue-saas 为 `growth-admin-mcp-xuanxue-saas`）。
 一个部署服务多个站时（如 xuanxue），每个环境只有一个令牌，因为 MCP 端点属于部署而不属于域名。端点记在清单里，取 `APP_URL` 对应的地址。
 
 ### 5. 步骤 `plausible`：经 SSH 调用 `bin/plausible rpc`
@@ -322,16 +331,21 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 
 ### 10. 步骤 `manifest`：标识清单
 
-清单写到 `--manifest-dir`（默认 `test-results/growth/`，已忽略），文件为 `<项目名>.json` 和 `<项目名>.md`，同时在终端打印 Markdown。
+每次运行都把清单写到 `--manifest-dir`（默认 `test-results/growth/`，已忽略），文件为 `<项目名>.json` 和 `<项目名>.md`，同时在终端打印 Markdown。
+执行模式（`--apply`）下，命令另外更新仓库中的数据源文档 **`docs/growth-sources.md`**，由维护者随 PR 提交，增长官按这个文件取数。
+文档内容为同一份清单：Markdown 表格加一段机器可读的 JSON（在 `<!-- growth-sources:json -->` 标记之间）。
+只运行了部分步骤或部分环境时，文档中其他数据源的标识保留不动；标识没有变化时不改写文件（不会只因时间戳产生提交）。
+计划模式不改这个文件。这个文件属于各个项目自己：template-sync 不同步它（`scripts/template-sync/merge.mjs` 的 `excludedPaths`），
+生成器也不把模板自己的这份带进新项目（任务 5.2）。
 清单只包含标识：
 
 ```json
 {
-  "project": "xuanxue", "generatedAt": "…", "template": "<模板版本>",
+  "project": "xuanxue-saas", "generatedAt": "…", "template": "<模板版本>",
   "environments": {
     "production": {
       "appUrl": "https://arcanumber.com",
-      "adminMcp": { "endpoint": "https://arcanumber.com/api/admin/mcp", "keychain": "growth-admin-mcp-xuanxue", "scopes": ["admin:read"], "tokenPrefix": "xat_ab12cd34", "expiresAt": "…" },
+      "adminMcp": { "endpoint": "https://arcanumber.com/api/admin/mcp", "keychain": "growth-admin-mcp-xuanxue-saas", "scopes": ["admin:read"], "tokenPrefix": "xat_ab12cd34", "expiresAt": "…" },
       "plausible": { "host": "https://stats.ganjiday.com", "sites": { "arcanumber.com": "arcanumber.com", "ganjiday.com": "ganjiday.com" } },
       "pvuv": { "sites": { "arcanumber.com": "<site id>" }, "keychain": "pvuv-provision-token" },
       "gsc": { "resources": ["sc-domain:arcanumber.com"], "sitemaps": ["https://arcanumber.com/sitemap.xml"], "keychain": "growth-google-refresh-token" },
@@ -344,16 +358,17 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 ```
 
 前缀属于标识而不是密钥（后台列表本来就显示前缀）。清单生成后，测试会扫描其中的全部字符串，确认不包含本次运行读到的任何密钥。
-协调者读取这份清单写进 raindown 知识库；命令本身不调用 raindown。
+清单不调用任何外部存储，增长官只读取仓库中的 `docs/growth-sources.md`。
 
 ### 11. 钥匙串条目与环境变量一览
 
 命令写入的条目 `account` 为 `growth`，读取只按条目名匹配。每个条目都可以用右列的环境变量覆盖。
+`<项目名>` 的取值顺序见决策 2（默认是 git 仓库名，xuanxue-saas 的条目为 `growth-admin-mcp-xuanxue-saas`、`growth-db-xuanxue-saas`）。
 
 | 钥匙串条目名 | 环境变量覆盖 | 内容 | 来源 | 步骤 |
 |---|---|---|---|---|
 | `growth-admin-mcp-<项目名>` / `growth-admin-mcp-<项目名>-staging` | — | 管理员 MCP 只读令牌 | 命令生成 | admin-token（写）、增长官 bot（读） |
-| `growth-db-<项目名>` / `growth-db-<项目名>-staging` | `GROWTH_DATABASE_URL` | 目标环境 `app` 角色的非 pooled 直连串（TLS） | 主人提供（模板 production 可以复用 `.env.production-neon` 中的 `NEON_APP_URL`） | admin-token |
+| `growth-db-<项目名>` / `growth-db-<项目名>-staging` | `GROWTH_DATABASE_URL` / `GROWTH_DATABASE_URL_STAGING` | 目标环境 `app` 角色的非 pooled 直连串（TLS） | 主人提供（模板 production 可以复用 `.env.production-neon` 中的 `NEON_APP_URL`） | admin-token |
 | `growth-admin-email` | `GROWTH_ADMIN_EMAIL` | 引导管理员邮箱（个人信息，不是密钥） | 主人提供 | admin-token |
 | `growth-plausible-owner-email` | `GROWTH_PLAUSIBLE_OWNER_EMAIL` | Plausible 实例属主邮箱（个人信息） | 主人提供 | plausible |
 | `pvuv-provision-token` | `PVUV_PROVISION_TOKEN` | pvuv 全站点令牌，用途为可建站 | **已存入** | pvuv |
@@ -386,12 +401,12 @@ xuanxue 只有一个部署，生产服务 `arcanumber.com` 和 `ganjiday.com` �
 pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GSC 和 Bing 是否已经手工验证过，需要在计划模式中确认。补齐步骤：
 
 1. 在同步分支上采纳模板版本，运行 `growth:provision --env production`（计划模式），记录每一步的现状。
-2. 签发 `growth-admin-mcp-xuanxue`。只签 production 一个，staging 因为插件和数据库情况不同，按计划结果决定。
+2. 签发 `growth-admin-mcp-xuanxue-saas`。只签 production 一个，staging 因为插件和数据库情况不同，按计划结果决定。
 3. Plausible：两个 site 已经存在。命令只会补齐缺少的目标和属性，staging 记为「不适用」（因为 `PLAUSIBLE_DOMAIN` 为空）。
 4. pvuv：用 `lookup` 确认两个域名对应的 id 与代码中写死的一致，然后用 `--write-config` 生成 `PVUV_SITES`，
    同一个 PR 中删除 `features/site/pvuv.ts` 及其调用点和 CSP 项，改由模板实现接管。上线前用 `check-site-isolation` 核对两个域名。
 5. GSC 和 Bing：对两个 zone 执行；已经验证过的会显示 `ok`，不会重复写 DNS。
-6. 输出清单，交给协调者写进知识库。
+6. 以执行模式运行后提交更新的 `docs/growth-sources.md`，增长官按它取数。
 
 ## Risks / Trade-offs
 

@@ -19,7 +19,7 @@ Google Search Console 与 Bing Webmaster 的已验证资源，以及一份记录
      Search Console API 添加 `sc-domain:` 资源并提交站点地图。Bing 通过 Webmaster API 添加站点、验证、提交站点地图。
      最后串上已有的 IndexNow 提交。
   5. **标识清单**：输出一份 JSON 和 Markdown 清单，只列标识（端点、钥匙串条目名、site id、资源名），不含任何密钥，
-     供协调者写进 raindown 知识库。
+     执行模式下同时写进项目仓库的 `docs/growth-sources.md`，随 PR 提交，增长官按这个文件取数。
 - 模板新增可选的 pvuv.ai 接入：配置项 `PVUV_SITE` / `PVUV_SITES`，预渲染场景另有 `analytics.pvuvSite(s)`。
   配置后才加载脚本，并同时放行 CSP，排除应用区路径，多站时按访问域名选择 site。不配置时页面输出和 CSP 与现在逐字节相同。
   xuanxue 现在用的是项目自有实现，改用模板实现的方式写在迁移任务里。
