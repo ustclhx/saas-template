@@ -39,11 +39,14 @@
   未设置时为 `neutral`，取值不在四个预设内或配置无法导入时报错，不静默回退（第 1 轮评审 S4）。
 - 取值按浏览器的层叠规则合并（第 1 轮评审 M1）：
   - 基线 `:root`、`.dark` 与预设 `:root[data-preset=…]`、`:root[data-preset=…].dark` 都在 `base` 层；
-  - brand.css 的规则：未分层的优先于分层的；`@layer` 中的规则按层的声明顺序参与（tailwind 先声明
-    `theme, base, components, utilities`，brand.css 新声明的层排在其后，写进 `base` 层的规则与基线同层比较优先级）；
+  - brand.css 的规则：未分层的优先于分层的；`@layer` 中的规则按 CSS Cascade Layers 的顺序参与（tailwind 先声明
+    `theme, base, components, utilities`，brand.css 新声明的层排在其后，写进 `base` 层的规则与基线同层比较优先级；
+    子层排在父层自身声明之前并留在父层的位置上，如 `base.x` 在 `base` 之前，第 2 轮评审 S-a）；
   - 同层内按选择器优先级、再按源码顺序；`!important` 在普通声明之后，层的顺序反转。
   - 因此 brand.css 的 `:root` 值在深色下同样生效，`:root[data-site="x"]`（0,2,0）在深色下胜过全局 `.dark`（0,1,0）。
-- brand.css 中声明了自定义属性的规则按选择器归一化后归入范围（`html` 与 `:root` 等价）：
+- brand.css 中声明了自定义属性的规则按选择器归一化后归入范围（`html` 与 `:root` 等价；`:is()` / `:where()` 按参数逐项展开，
+  各项都归入范围时取覆盖其余各项的那一项，优先级按原选择器计算，`:where()` 计 0；根元素与其他元素混写或无法确定范围时失败，
+  第 2 轮评审 M1a）：
 
   | 选择器 | 归入 |
   |---|---|
@@ -65,6 +68,10 @@
   - **检查失败**：作用于根元素（`:root`、`html`、`body`）但带不认识的条件（如 `:root[data-theme="dark"]`、`:root:not(.dark)`），
     写在其他条件 at-rule 中的根元素规则（`@media (prefers-color-scheme: dark)`、`@media (min-width: …)`、`@container`），
     以及嵌套在根元素选择器中的 CSS 嵌套规则。报告提示改写成支持的写法，或按 `brand.css` 范围登记例外。
+- `@import`：导入文件中的覆盖不经本检查读取，brand.css 中出现任何 `@import` 都报失败（范围 `brand.css`），
+  提示把覆盖直接写进 brand.css；导入的文件确实与对比度无关时登记例外（第 2 轮评审 M1b）。
+- 不带组合符的类或属性选择器（如 `.theme-warm`、`[data-theme="dark"]`）按局部规则列入摘要；若它们覆盖了检查读取的颜色变量
+  （含 `var()` 间接引用），输出警告，写明这些规则没有被检查，警告不让命令失败（第 2 轮评审 S-b）。
 - 每个站点检查前先合并全局值，相当于「全局 → 站点」。
 - 半透明的背景（如深色下的玻璃态卡片）先叠在该范围的 `--background` 上再计算，而不是叠在白色上（第 1 轮评审 S2）。
 - 颜色解析支持 3、4、6、8 位 hex，`rgb()` / `rgba()` / `hsl()` / `hsla()` 的现代与逗号写法，`oklch()` / `oklab()` 的百分比与 alpha，

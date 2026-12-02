@@ -47,44 +47,57 @@ function customProperties(body) {
 }
 
 /**
- * 按大括号遍历 CSS，返回声明了自定义属性的样式规则（含外层 at-rule 与样式规则）与层的声明顺序
+ * 按大括号遍历 CSS，返回声明了自定义属性的样式规则（含外层 at-rule 与样式规则）、层的顺序与 @import 语句。
+ * 层按 CSS Cascade Layers 规则排序：同级的层按首次出现排序，子层排在父层自身（未分层）声明之前。
  * @param {string} css
+ * @param {string[]} [predeclared] 在本文件之前已声明的顶层层（app.css 先导入 tailwindcss）
  */
-export function parseCss(css) {
+export function parseCss(css, predeclared = []) {
   const text = stripComments(css)
   /** @type {{ selector: string, decls: ReturnType<typeof customProperties>, context: string[], layer: string | null, order: number }[]} */
   const rules = []
-  /** @type {string[]} 层的完整名（a.b）按首次出现排序 */
-  const layers = []
+  /** @type {string[]} */
+  const imports = []
+  /** @type {Map<string, string[]>} 层的完整名（a.b）→ 子层完整名（按首次出现），'' 为顶层 */
+  const tree = new Map([['', []]])
   /** @type {{ prelude: string, start: number, layer: string | null }[]} */
   const stack = []
   let start = 0
   let anonymous = 0
-  /** @param {string} name */
-  const declareLayer = (name) => {
-    if (!layers.includes(name)) layers.push(name)
+  /** 声明层及其所有祖先（`@layer a.b` 同时声明 a） @param {string} full */
+  const declareLayer = (full) => {
+    const parts = full.split('.')
+    for (let i = 0; i < parts.length; i++) {
+      const parent = parts.slice(0, i).join('.')
+      const name = parts.slice(0, i + 1).join('.')
+      const children = tree.get(parent) ?? []
+      tree.set(parent, children)
+      if (!children.includes(name)) children.push(name)
+      if (!tree.has(name)) tree.set(name, [])
+    }
   }
-  const currentLayer = () => stack.at(-1)?.layer ?? null
+  for (const name of predeclared) declareLayer(name)
+  /** @param {string} name */
+  const qualified = (name) => {
+    const parent = stack.at(-1)?.layer ?? null
+    return parent ? `${parent}.${name}` : name
+  }
   const inStyleRule = () => stack.length > 0 && !stack.at(-1)?.prelude.startsWith('@')
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]
     if (ch === ';' && !inStyleRule()) {
-      // 顶层或 at-rule 块内的语句：只关心 `@layer a, b;` 的层顺序声明
-      const statement = text.slice(start, i).trim()
+      // 顶层或 at-rule 块内的语句：记录 `@layer a, b;` 的层顺序与 `@import`
+      const statement = text.slice(start, i).replace(/\s+/g, ' ').trim()
       const names = /^@layer\s+([\s\S]+)$/i.exec(statement)?.[1]
-      if (names) {
-        for (const name of names.split(',').map((n) => n.trim())) {
-          declareLayer(currentLayer() ? `${currentLayer()}.${name}` : name)
-        }
-      }
+      if (names) for (const name of names.split(',')) declareLayer(qualified(name.trim()))
+      if (/^@import\b/i.test(statement)) imports.push(statement)
       start = i + 1
     } else if (ch === '{') {
       const prelude = (text.slice(start, i).split(';').at(-1) ?? '').replace(/\s+/g, ' ').trim()
-      let layer = currentLayer()
+      let layer = stack.at(-1)?.layer ?? null
       const layerName = /^@layer\b\s*(.*)$/i.exec(prelude)
       if (layerName) {
-        const own = layerName[1]?.trim() || `<匿名层 ${++anonymous}>`
-        layer = layer ? `${layer}.${own}` : own
+        layer = qualified(layerName[1]?.trim() || `<匿名层 ${++anonymous}>`)
         declareLayer(layer)
       }
       stack.push({ prelude, start: i + 1, layer })
@@ -108,23 +121,108 @@ export function parseCss(css) {
       start = i + 1
     }
   }
-  return { rules, layers }
+  // 后序遍历：子层先于父层自身的声明，未分层的声明在所有层之后
+  /** @type {string[]} */
+  const layers = []
+  /** @param {string} name */
+  const visit = (name) => {
+    for (const child of tree.get(name) ?? []) visit(child)
+    if (name) layers.push(name)
+  }
+  visit('')
+  return { rules, layers, imports }
+}
+
+/**
+ * 选择器优先级（ids*10000 + classes*100 + types）：`:where()` 计 0，`:is()` / `:not()` / `:has()` 取参数中的最大值
+ * @param {string} selector
+ * @returns {number}
+ */
+export function specificityOf(selector) {
+  let total = 0
+  const re =
+    /(::?)([\w-]+)(\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?|\.[\w-]+|\[[^\]]*\]|#[\w-]+|\*|[a-z][\w-]*/gi
+  for (const m of selector.matchAll(re)) {
+    const [token, colons, name = '', args] = m
+    if (token.startsWith('#')) total += 10000
+    else if (token.startsWith('.') || token.startsWith('[')) total += 100
+    else if (token === '*') total += 0
+    else if (colons === '::') total += 1
+    else if (colons === ':') {
+      const fn = name.toLowerCase()
+      if (fn === 'where') continue
+      if (['is', 'matches', 'not', 'has', '-webkit-any'].includes(fn) && args) {
+        total += Math.max(
+          0,
+          ...splitTopLevel(args.slice(1, -1), ',').map((arg) => specificityOf(arg)),
+        )
+      } else total += 100
+    } else total += 1
+  }
+  return total
+}
+
+/** 找到选择器中第一个 :is() / :where() / :matches()，返回其位置与参数 */
+function findIsWhere(/** @type {string} */ s) {
+  const m = /:(is|where|matches|-webkit-any)\(/i.exec(s)
+  if (!m) return null
+  let depth = 0
+  for (let i = m.index + m[0].length - 1; i < s.length; i++) {
+    if (s[i] === '(') depth++
+    else if (s[i] === ')' && --depth === 0) {
+      return { start: m.index, end: i + 1, args: s.slice(m.index + m[0].length, i) }
+    }
+  }
+  return null
 }
 
 /**
  * 选择器分类：
  * - scope：可归入检查范围（`:root` / `html`、`.dark`、`[data-site]`、`[data-site="x"]` 的组合）
- * - local：局部作用域（带组合符，或不作用于根元素的类、属性选择器），列入摘要
+ * - local：局部作用域（带组合符，或不作用于根元素的类、属性选择器），列入摘要；
+ *   bare 表示不带组合符的单个类或属性选择器（可能直接挂在 html 上做主题切换）
  * - lang：带 `:lang()` 的语言条件，列入摘要
  * - unsupported：作用于根元素或 body、但带有不认识的条件（如 `[data-theme]`），检查失败
+ * `:is()` / `:where()` 按参数逐项展开分类：都归入范围时取覆盖其余各项的那一项，优先级按原选择器计算；
+ * 根元素与其他元素混在一起或无法确定范围时按 unsupported。
  * @param {string} selector
+ * @returns {{ kind: 'scope', dark: boolean, site: string | null | undefined, specificity: number } | { kind: 'local', bare: boolean } | { kind: 'lang' } | { kind: 'unsupported', reason: string }}
  */
 export function classifySelector(selector) {
+  const s = selector.trim()
+  const found = findIsWhere(s)
+  if (!found) return classifyPlain(s)
+  const options = splitTopLevel(found.args, ',')
+    .filter(Boolean)
+    .map((arg) => classifySelector(s.slice(0, found.start) + arg + s.slice(found.end)))
+  const unsupported = options.find((o) => o.kind === 'unsupported')
+  if (unsupported) return unsupported
+  const scopes = options.filter((o) => o.kind === 'scope')
+  if (scopes.length === 0) {
+    return options.some((o) => o.kind === 'lang')
+      ? { kind: 'lang' }
+      : { kind: 'local', bare: options.every((o) => o.kind === 'local' && o.bare) }
+  }
+  if (scopes.length !== options.length) {
+    return { kind: 'unsupported', reason: `${s} 同时匹配根元素与其他元素，请拆成两条规则` }
+  }
+  // 根元素匹配任一项即生效：取条件最少、覆盖其余各项的那一项
+  /** @param {{ dark: boolean, site: string | null | undefined }} x @param {{ dark: boolean, site: string | null | undefined }} y */
+  const covers = (x, y) =>
+    (!x.dark || y.dark) &&
+    (x.site === undefined || (x.site === null && y.site !== undefined) || x.site === y.site)
+  const widest = scopes.find((x) => scopes.every((y) => covers(x, y)))
+  if (!widest) return { kind: 'unsupported', reason: `无法确定 ${s} 的范围，请拆成多条规则` }
+  return { ...widest, specificity: specificityOf(s) }
+}
+
+/** 不含 :is() / :where() 的选择器分类，见 classifySelector @param {string} selector */
+function classifyPlain(selector) {
   const s = selector.trim()
   if (/:lang\(/i.test(s)) return { kind: 'lang' }
   // 去掉括号与方括号内的内容后再找组合符
   const flat = s.replace(/\[[^\]]*\]/g, '[]').replace(/\([^)]*\)/g, '()')
-  if (/[\s>+~]/.test(flat.trim())) return { kind: 'local' }
+  if (/[\s>+~]/.test(flat.trim())) return { kind: 'local', bare: false }
   const tokens =
     s.match(
       /::?[\w-]+(?:\([^)]*\))?|\.[\w-]+|\[\s*[\w-]+\s*(?:[~|^$*]?=\s*(?:"[^"]*"|'[^']*'|[^\]\s]+)\s*)?\]|#[\w-]+|\*|[a-z][\w-]*/gi,
@@ -152,8 +250,7 @@ export function classifySelector(selector) {
         site === undefined
           ? undefined
           : (/=\s*["']?([^"'\]]+?)["']?\s*\]$/.exec(site)?.[1] ?? null),
-      // 优先级：:root、类与属性计 (0,1,0)，html 计 (0,0,1)
-      specificity: lower.reduce((sum, t) => sum + (t === 'html' ? 1 : 100), 0),
+      specificity: specificityOf(s),
     }
   }
   if (roots > 0 || lower.includes('body')) {
@@ -162,7 +259,7 @@ export function classifySelector(selector) {
       reason: `根元素上的条件 ${tokens.filter((t) => !known(t.toLowerCase())).join('')} 无法归入范围`,
     }
   }
-  return { kind: 'local' }
+  return { kind: 'local', bare: lower.every((t) => /^[.[]/.test(t)) }
 }
 
 /**
@@ -276,11 +373,8 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   )
   const brandPath = join(root, BRAND)
   const brand = existsSync(brandPath) ? readFileSync(brandPath, 'utf8') : ''
-  const parsed = parseCss(brand)
-  const layerOrder = [
-    ...TAILWIND_LAYERS,
-    ...parsed.layers.filter((l) => !TAILWIND_LAYERS.includes(l)),
-  ]
+  const parsed = parseCss(brand, TAILWIND_LAYERS)
+  const layerOrder = parsed.layers
   const BASE = layerOrder.indexOf('base')
 
   /** @typedef {{ dark: boolean, site: string | null | undefined, specificity: number, layer: number, order: number, important: boolean, name: string, value: string }} Decl */
@@ -311,6 +405,16 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   /** @type {Failure[]} */
   const failures = []
   const unchecked = new Set()
+  /** 不带组合符的局部类、属性选择器（可能挂在 html 上做主题切换）：覆盖了检查用到的变量时给出警告 @type {{ selector: string, names: string[] }[]} */
+  const bareLocals = []
+  // @import 的文件不经本检查读取，其中的覆盖完全不会被检查
+  for (const statement of parsed.imports) {
+    failures.push({
+      scope: 'brand.css',
+      check: statement,
+      message: `${statement}：导入文件中的覆盖不会被检查，请把覆盖直接写进 brand.css`,
+    })
+  }
   for (const rule of parsed.rules) {
     const context = classifyContext(rule.context)
     const shown = rule.context.filter((c) => !/^@(layer|supports)\b/i.test(c))
@@ -324,7 +428,11 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
           context.kind === 'local' ||
           context.kind === 'print')
       ) {
-        unchecked.add([...shown, selector].join(' '))
+        const label = [...shown, selector].join(' ')
+        unchecked.add(label)
+        if (kind.kind === 'local' && kind.bare && context.kind === 'apply') {
+          bareLocals.push({ selector: label, names: rule.decls.map((d) => d.name) })
+        }
         continue
       }
       const reason =
@@ -387,6 +495,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   })
 
   const scopes = []
+  const used = new Set()
   let total = 0
   for (const site of sites) {
     for (const mode of /** @type {const} */ (['light', 'dark'])) {
@@ -399,7 +508,14 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
           continue
         vars[d.name] = d.value
       }
-      const results = checks(vars, mode, badgeColors)
+      // 记录检查读取过的变量（含 var() 间接引用），用于局部规则的警告
+      const tracked = new Proxy(vars, {
+        get(target, key) {
+          if (typeof key === 'string') used.add(key)
+          return target[key]
+        },
+      })
+      const results = checks(tracked, mode, badgeColors)
       scopes.push(scope)
       total += results.length
       const unparsed = new Set()
@@ -455,6 +571,9 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
     exceptions,
     stale: exceptions.filter((e) => e.matches.length === 0),
     unchecked: [...unchecked],
+    warnings: bareLocals
+      .map(({ selector, names }) => ({ selector, names: names.filter((n) => used.has(n)) }))
+      .filter((w) => w.names.length > 0),
   }
 }
 
@@ -491,6 +610,13 @@ export function formatReport(result) {
   }
   if (result.unchecked.length > 0) {
     lines.push(`未检查的局部或条件规则：${result.unchecked.join('；')}`)
+  }
+  if (result.warnings.length > 0) {
+    lines.push(
+      '警告（不影响结果）：以下局部规则覆盖了对比度检查用到的颜色变量，但没有被检查。若它们挂在 html 上做主题切换，',
+      '请改写为 :root、.dark、:root[data-site="…"] 等支持的写法；只作用于局部元素时请人工核对对比度：',
+    )
+    for (const w of result.warnings) lines.push(`  - ${w.selector}（${w.names.join('、')}）`)
   }
   return { ok: problems === 0, text: lines.join('\n') }
 }

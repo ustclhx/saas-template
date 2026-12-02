@@ -1052,12 +1052,16 @@ PY
 1. **token**：在 `brand.css` 覆盖变量（浅色与 `.dark` 成对给出），改色后运行 `pnpm check:ui`。
    它按浏览器的层叠规则把 `brand.css` 与基线、当前预设合并，按全局与每个站点（`:root[data-site="…"]`）的浅色、深色逐一检查对比度
    （正文 ≥ 4.5:1，焦点环与控件 ≥ 3:1），不达标时列出范围、组合、两侧变量、比值（截断到两位小数）与阈值。
-   - 支持的写法：`:root` 或 `html`，加上 `.dark`、`[data-site]`、`[data-site="x"]` 的组合；规则可以写在 `@layer`、
-     `@supports`、`@media screen` / `@media not print` 中（`@layer` 按层的顺序参与层叠，未分层的规则优先）。
-   - 作用于根元素、但无法归入范围的覆盖会让检查失败，例如 `:root[data-theme="dark"]`、`body`、
+   - 支持的写法：`:root` 或 `html`，加上 `.dark`、`[data-site]`、`[data-site="x"]` 的组合；`:is()` / `:where()` 按参数展开
+     （`:where()` 的优先级为 0）。规则可以写在 `@layer`、`@supports`、`@media screen` / `@media not print` 中
+     （`@layer` 按 CSS 层的顺序参与层叠：未分层的规则优先，子层排在父层自身的声明之前）。
+   - 作用于根元素、但无法归入范围的覆盖会让检查失败，例如 `:root[data-theme="dark"]`、`body`、`:is(:root, .card)`、
      `@media (prefers-color-scheme: dark)` 中的 `:root`（深色只用 `.dark`）。改写成支持的写法，或按报告登记例外。
+   - `brand.css` 中的 `@import` 会让检查失败：导入文件中的覆盖不会被检查，请把覆盖直接写进 `brand.css`；
+     导入的文件确实与对比度无关（如只含打印样式）时登记例外。
    - 局部作用域（如 `.bg-inverse`、`[data-surface]`、带后代选择器的规则）、`@media print` 与 `:lang()` 规则不检查，
-     列在检查输出的摘要中，由人工核对。
+     列在检查输出的摘要中，由人工核对。不带 `:root` 的类或属性选择器（如 `.theme-warm`、`[data-theme="dark"]`）
+     覆盖了检查用到的颜色变量时，输出会给出警告：这类规则常被直接挂在 `html` 上做主题切换，应改写为支持的写法。
    - 修色优先。修色属于改变视觉方向（[§8.2](#82-设计稿确认与原型索引)），由使用者确认。
    - 暂不修色时，在 `scripts/check-ui.allow.local.json` 的 `brandContrast` 中按报告登记例外：`scope`（报告中的范围，
      `*` 表示所有范围；「无法解析」须写具体范围）、`check`（报告中的组合名）、`reason`（原因），以及选填的 `floor`

@@ -28,7 +28,7 @@
   - `ui.preset: 'violet'` 时按预设合并。
 
   验证：`node --test scripts/check-brand-contrast.test.mjs` 通过。〔依赖 2.1〕
-  完成：24 个用例通过（含第 1 轮评审 M1、S1–S4 的写法）；颜色解析与半透明底色的单元用例在 `packages/ui/test/contrast.test.ts`（8 个）。
+  完成：28 个用例通过（含第 1、2 轮评审的写法）；颜色解析与半透明底色的单元用例在 `packages/ui/test/contrast.test.ts`（8 个）。
 - [x] 2.3 根 `package.json` 的 `check:ui` 按决策 5 串入检查与测试（只改这一行）。验证：`pnpm check` 通过。〔依赖 2.1、2.2〕
   完成：`pnpm check` 通过。
 

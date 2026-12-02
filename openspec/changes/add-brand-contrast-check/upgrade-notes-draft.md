@@ -26,7 +26,11 @@ breaking: true
    有具名站点时，`[data-site]` 通用规则只并入具名站点检查。
    - 作用于根元素但无法归入范围的覆盖**会失败**：如 `:root[data-theme="dark"]`、`body`、`@media (prefers-color-scheme: dark)` 或
      `@media (min-width: …)` 中的 `:root`。深色只用 `.dark`；确实需要保留时按报告登记例外（范围为 `brand.css`）。
-   - 局部作用域（如 `.bg-inverse`、`[data-surface]`、带后代选择器的规则）、`@media print` 与 `:lang()` 规则不检查，列在输出的摘要中。
+   - `:is()` / `:where()` 按参数展开（`:where()` 优先级为 0）；`@layer` 的子层排在父层自身声明之前。
+   - brand.css 中的 `@import` **会失败**：导入文件中的覆盖不会被检查，请把覆盖直接写进 brand.css；导入的文件确实与对比度无关
+     （如只含 `@media print` 的打印 token）时登记例外（`scope` 为 `brand.css`，`check` 为报告中的 `@import …` 语句）。
+   - 局部作用域（如 `.bg-inverse`、`[data-surface]`、带后代选择器的规则）、`@media print` 与 `:lang()` 规则不检查，列在输出的摘要中；
+     不带 `:root` 的类或属性选择器覆盖了检查用到的颜色变量时输出警告（不影响结果），提示它们若挂在 `html` 上做主题切换应改写。
 2. **失败输出**：范围、组合、两侧变量、当前比值（截断到两位小数）与阈值，例如
    `global light  muted-foreground / background：--muted-foreground 对 --background = 3.36:1，阈值 4.5:1`；
    无法解析的颜色值（如 `light-dark()`）报出变量名与取值。支持 3、4、6、8 位 hex，`rgb()` / `rgba()` / `hsl()` / `hsla()`，
@@ -76,12 +80,13 @@ breaking: true
 | 项目 / 范围 | 不达标组合（当前比值 / 阈值） | 处理建议 |
 |---|---|---|
 | xuanxue-saas（main d3ead4b3，模板 0.11.1，`ui.preset: 'neutral'`）全局 `:root` / `.dark` | 无 | — |
+| xuanxue-saas `brand.css` | `@import "../features/tools/charts/chart-print.css"` | 导入的文件只在 `@media print` 下重定义图形 token，与屏幕对比度无关；登记例外（`scope` 为 `brand.css`），原因写明只含打印样式 |
 | xuanxue-saas `site=east`、`site=west` 浅色 | 焦点环 / 主按钮 1.00 / 3 | 焦点环与主按钮同为墨色，焦点环外移 2px、与按钮之间露出页面底色，可写明原因登记例外 |
 | xuanxue-saas `site=east`、`site=west` 深色 | 焦点环 / 主按钮 1.00 / 3；Switch 滑块 / 开启轨道 1.17 / 3 | 焦点环同上。**Switch 是真问题**：`--fluid-accent` 指向近白的 `--primary`，`--switch-thumb-on` 仍为白色；需在深色中改滑块色（token 修改，由使用者确认），项目不用 Switch 时可登记例外 |
 | product-res（main bac5475，模板 0.7.2，`ui.preset: 'neutral'`）`global light`，12 组 | `--muted-foreground` 对背景 3.36、对 muted 3.08、对 surface-5 / surface-7 3.36、占位文字 3.07；主按钮文字 4.10；`--destructive` 文字 3.26、按钮 2.89 / 悬停 2.72、Alert 2.97；焦点环 / 背景 2.98；焦点环 / 主按钮 1.37 | Ant Design 默认色板在 WCAG AA 下的已知不足，都是真问题，交使用者决定修色 |
 | product-res `global dark`，1 组 | 焦点环 / 主按钮 1.50 / 3 | `--focus-ring` 指向与主按钮同色系的 `--fluid-accent` |
 
-- xuanxue-saas 每个站点 3 处（浅色 1、深色 2），共 6 处；product-res 共 13 处。product-res 当前停在 0.7.2，
+- xuanxue-saas 每个站点 3 处（浅色 1、深色 2）加 `@import` 1 处，共 7 处；摘要另有 `.bg-inverse` 覆盖 `--primary`、`--primary-foreground`、`--accent-ink` 的警告（局部反色块，人工核对即可）；product-res 共 13 处。product-res 当前停在 0.7.2，
   影响推迟到它同步到本版本时。
 - 设计阶段的试算还列出「Badge gray」一组（east 2.37、west 3.52），那是预设测试的过时组合，本版本已删除，不会出现。
 
