@@ -111,12 +111,14 @@ afterEach(() => {
 })
 
 describe('页面标题', () => {
-  it('对话标题在两种布局下都是唯一的 h1：侧边栏布局 subtitle，顶部布局 heading-lg', () => {
+  it('对话标题在两种布局下都是唯一的 h1，按工具行内容标题取 subtitle 半粗、单行截断', () => {
     renderPage()
     const [topbar] = screen.getAllByRole('heading', { level: 1 })
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(topbar?.textContent).toBe('Test')
-    expect(topbar?.className).toContain('text-heading-lg')
+    expect(topbar?.className).toContain('text-subtitle')
+    expect(topbar?.className).toContain('font-semibold')
+    expect(topbar?.className).not.toContain('text-heading-lg')
     expect(topbar?.className).toContain('truncate')
     cleanup()
     render(
@@ -133,6 +135,7 @@ describe('页面标题', () => {
     const [inShell] = screen.getAllByRole('heading', { level: 1 })
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(inShell?.className).toContain('text-subtitle')
+    expect(inShell?.className).toContain('font-semibold')
     expect(inShell?.className).toContain('truncate')
   })
 })
