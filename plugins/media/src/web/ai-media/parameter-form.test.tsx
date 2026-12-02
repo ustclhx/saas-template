@@ -126,7 +126,11 @@ describe('媒体 schema 参数组件', () => {
   it('文本约束和必填布尔 false 保留 schema 语义，清空数字不会变成零', () => {
     const html = render()
     expect(html).toContain('minLength="1" maxLength="200"')
-    expect(html).toContain('type="checkbox"')
+    // 必填布尔参数用共享 Checkbox（不是原生 checkbox），未勾选即 false，不加 required
+    const sound = html.match(/<button[^>]*role="checkbox"[^>]*>/)?.[0]
+    expect(sound).toContain('aria-checked="false"')
+    expect(sound).toContain('aria-required="false"')
+    expect(sound).toMatch(/id="[^"]*-sound"/)
     expect(validateMediaParams(schema, params, [ready]).success).toBe(true)
     const { duration: _duration, ...cleared } = params
     const restored = validateMediaParams(schema, cleared, [ready])

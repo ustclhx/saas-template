@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { type BrowserContext, expect, type Page, test } from '@playwright/test'
+import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import { actor } from './billing-actions-helper.ts'
 import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
@@ -11,7 +11,8 @@ import { stubTurnstile } from './turnstile.ts'
 
 // 触屏验收截图（openspec add-ui-touch-targets 任务 2.1、design 决策 8）：
 // 390 宽触屏模拟（pointer: coarse）与 1440 宽桌面对照，浅色与深色，截图写入证据目录供设计师评审。
-// 本组只截图，不断言控件高度；高度断言由第 3 组（任务 3.6）加入。
+// 高度断言（任务 3.6）：触屏上登录表单的输入框与提交按钮 44、后台行操作 sm 按钮仍为 32、
+// 菜单项不低于 44；桌面上常规按钮与输入框仍为 36。
 // 运行：pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts
 // TOUCH_HIT_OVERLAY=1 时每页另存一张带点击区域叠加的 `-hit` 截图，用于核对相邻控件规则。
 
@@ -100,6 +101,33 @@ async function signIn(page: Page) {
   await page.context().addCookies(session.cookies)
 }
 
+/** 每个元素渲染后的高度（getBoundingClientRect，CSS 像素） */
+async function heights(locator: Locator) {
+  await expect(locator.first()).toBeVisible()
+  return locator.evaluateAll((elements) =>
+    elements.map((element) => element.getBoundingClientRect().height),
+  )
+}
+
+/** 登录表单的可见输入框与提交按钮：触屏 44、桌面 36 */
+async function expectLoginHeights(page: Page, height: number) {
+  const form = page.getByRole('form', { name: 'Sign in with password' })
+  const inputs = await heights(form.locator('input:visible'))
+  expect(inputs.length, '邮箱与密码输入框').toBeGreaterThanOrEqual(2)
+  for (const h of inputs) expect(h).toBe(height)
+  expect(await heights(form.locator('button[type="submit"]'))).toEqual([height])
+}
+
+/** 后台列表行操作是 sm 按钮：触屏上外观仍为 32，只扩大点击区域 */
+async function expectRowActionHeights(page: Page) {
+  const actions = page
+    .getByRole('row')
+    .getByRole('button', { name: /^(View conversation|Delete)$/ })
+  const values = await heights(actions)
+  expect(values.length).toBeGreaterThanOrEqual(2)
+  for (const h of values) expect(h).toBe(32)
+}
+
 async function openLogin(page: Page) {
   // 本地桩替换 Turnstile 脚本，不访问外部服务，各次截图一致
   await stubTurnstile(page)
@@ -131,8 +159,10 @@ const mobilePages: ReadonlyArray<{
   name: string
   fullPage: boolean
   open(page: Page): Promise<unknown>
+  /** 触屏上的高度断言（任务 3.6），在截图前执行 */
+  check?(page: Page): Promise<void>
 }> = [
-  { name: 'login', fullPage: true, open: openLogin },
+  { name: 'login', fullPage: true, open: openLogin, check: (page) => expectLoginHeights(page, 44) },
   {
     name: 'settings',
     fullPage: true,
@@ -155,7 +185,12 @@ const mobilePages: ReadonlyArray<{
       await expect(page.getByRole('button', { name: 'Save profile' })).toBeEnabled()
     },
   },
-  { name: 'admin-feedback', fullPage: true, open: openAdminFeedback },
+  {
+    name: 'admin-feedback',
+    fullPage: true,
+    open: openAdminFeedback,
+    check: expectRowActionHeights,
+  },
   {
     name: 'pricing',
     fullPage: true,
@@ -175,6 +210,11 @@ const mobilePages: ReadonlyArray<{
       await drawer.getByRole('button', { name: `Account menu: ${NAME}` }).click()
       await expect(page.getByRole('menu')).toBeVisible()
     },
+    async check(page) {
+      const items = await heights(page.getByRole('menu').getByRole('menuitem'))
+      expect(items.length).toBeGreaterThan(0)
+      for (const h of items) expect(h).toBeGreaterThanOrEqual(44)
+    },
   },
 ]
 
@@ -189,10 +229,11 @@ test.describe('触屏 390×844', () => {
   for (const scheme of ['light', 'dark'] as const) {
     test.describe(scheme, () => {
       test.use({ colorScheme: scheme })
-      for (const { name, fullPage, open } of mobilePages) {
+      for (const { name, fullPage, open, check } of mobilePages) {
         test(name, async ({ page }) => {
           await expectPointer(page, 'mobile')
           await open(page)
+          await check?.(page)
           await shoot(page, name, 'mobile', scheme, fullPage)
         })
       }
@@ -204,6 +245,8 @@ test.describe('桌面 1440×900', () => {
   test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' })
   test('login', async ({ page }) => {
     await openLogin(page)
+    await expectPointer(page, 'desktop')
+    await expectLoginHeights(page, 36)
     await shoot(page, 'login', 'desktop', 'light', true)
   })
   test('admin-feedback', async ({ page }) => {

@@ -41,7 +41,8 @@ function Blank({ size = 16 }: IconComponentProps) {
 
 /**
  * 语言切换器：Dropdown 菜单，每项是指向该语言版本的普通链接（链接图检查只计 `<a href>`）。
- * 触发器显示当前语言（服务端输出即可见），水合前可传 `disabled`。手机上菜单行高 44px。
+ * 触发器显示当前语言（服务端输出即可见），水合前可传 `disabled`。触屏（粗指针）上菜单行高 44px，
+ * 来自 MenuItem 读取的 `control`，窄的电脑窗口仍为 36px。
  */
 export function LanguageMenu({
   label,
@@ -103,7 +104,6 @@ export function LanguageMenu({
             index={index}
             label={item.label}
             icon={item.current ? Check : Blank}
-            className="max-md:h-11"
             onClick={onItemClick ? (event) => onItemClick(item, event) : undefined}
             render={
               <a

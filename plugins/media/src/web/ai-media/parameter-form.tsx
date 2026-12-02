@@ -1,4 +1,5 @@
 import {
+  Checkbox,
   FieldErrors,
   Input,
   Label,
@@ -145,14 +146,14 @@ export function MediaParameterFields({
             </SelectContent>
           </Select>
         ) : field.type === 'boolean' ? (
-          <Input
+          // 提交读取 params 状态而不是原生表单字段，因此用共享 Checkbox：原生 checkbox 经 Input
+          // 会拿到 Input 的触屏 44 高（add-ui-touch-targets 3.4）。
+          // required 的布尔参数允许 false，不能用 required 强制勾选。
+          <Checkbox
             {...common}
-            // required 的布尔参数允许 false，不能用 HTML required 强制勾选。
             required={false}
-            type="checkbox"
-            className="h-4 w-4"
             checked={value === true}
-            onChange={(event) => onChange(name, event.target.checked)}
+            onCheckedChange={(checked) => onChange(name, checked)}
           />
         ) : field.type === 'number' || field.type === 'integer' ? (
           <Input

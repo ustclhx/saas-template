@@ -56,7 +56,8 @@ export function Input({ className, size, type, style, ...props }: InputProps) {
         sizeClasses.px,
         sizeClasses.field,
         // 文件选择框的文字从顶部排列，补上让文字落在中线的上下内边距：(36 - 2 - 20) / 2、(28 - 2 - 18) / 2
-        type === 'file' && (compact ? 'py-1' : 'py-[7px]'),
+        // 模板改动：触屏上 default 档高 44，文件按钮的内边距随之为 (44 - 2 - 20) / 2 = 11px
+        type === 'file' && (compact ? 'py-1' : 'py-[7px] pointer-coarse:py-[11px]'),
         className,
       )}
       style={{ fontVariationSettings: fontWeights.normal, ...style }}

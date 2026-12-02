@@ -269,7 +269,8 @@ function EmbeddedChat({
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="size-8 text-muted-foreground"
+                          // 模板改动：触屏上外观保持 32，点击区域由 touchHitClass 扩到 44×44
+                          className="size-8 pointer-coarse:size-8 text-muted-foreground"
                           aria-label={labels.close}
                         >
                           <X aria-hidden />

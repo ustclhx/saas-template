@@ -284,7 +284,9 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
                 type="button"
                 variant="primary"
                 size="icon"
-                className="size-8"
+                // 模板改动：触屏上外观保持 32（pointer-coarse:size-8 抵消 icon 档的触屏 44），
+                // 点击区域由 Button 的 touchHitClass 扩到 44×44
+                className="size-8 pointer-coarse:size-8"
                 data-action={mode}
                 aria-label={mode === 'stop' ? labels.stop : labels.send}
                 disabled={mode === 'stop' ? disabled || !onStop : !canSend}
