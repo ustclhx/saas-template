@@ -24,6 +24,7 @@
 | --- | --- | --- | --- | --- |
 | 待发布 | 待定 | MINOR | 是 | [字号与间距阶梯检查升级说明草稿](add-ui-scale-rules-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [设计关卡覆盖升级说明草稿](update-ui-design-gate-coverage-draft.md) |
+| 待发布 | 待定 | PATCH | 否 | [控件触屏高度升级说明草稿](add-ui-touch-targets-draft.md) |
 | 0.11.4 | 2026-12-02 | PATCH | 否 | [0.11.4](0.11.4.md) |
 | 0.11.3 | 2026-11-30 | PATCH | 否 | [0.11.3](0.11.3.md) |
 | 0.11.2 | 2026-11-30 | PATCH | 否 | [0.11.2](0.11.2.md) |

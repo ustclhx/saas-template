@@ -40,6 +40,7 @@ import {
   Tabs,
   TabsItem,
   Textarea,
+  touchHitYClass,
 } from '@saas/ui'
 import { ChevronDown, ImageIcon, Plus, Sparkles } from '@saas/ui/icons'
 import { Link } from '@tanstack/react-router'
@@ -968,8 +969,11 @@ function Results({
                     <Link
                       to="/app/$slug/tasks/$taskId"
                       params={{ slug, taskId: run.taskId }}
-                      // 触屏上点击区域纵向扩到 44、横向不扩（同 @saas/ui 的 touchHitYClass；add-ui-touch-targets 5.8）
-                      className="relative ml-auto text-caption text-muted-foreground hover:underline pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-1/2"
+                      // 触屏上点击区域纵向扩到 44、横向不扩（add-ui-touch-targets 5.8）；定位只在触屏上加，鼠标设备不变
+                      className={cn(
+                        'ml-auto text-caption text-muted-foreground hover:underline pointer-coarse:relative',
+                        touchHitYClass,
+                      )}
                     >
                       {m.studio_view_task()}
                     </Link>

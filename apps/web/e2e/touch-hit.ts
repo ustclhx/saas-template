@@ -9,7 +9,9 @@ import { expect, type Page } from '@playwright/test'
 // 局限：只检查调用时已渲染、可见的控件（折叠、未打开的浮层与别的断点下的布局不在内）；
 // 扩展区按 ::after 计算后的位置与尺寸求出（控件为定位元素时；否则按控件外框加 min-width / min-height 居中估算），
 // 不计滚动容器的裁切。
-// 一方在固定定位的浮层里（悬浮按钮、吸底栏）、另一方随页面滚动时不检查：两者是否相交取决于滚动位置，浮层本就盖在内容上。
+// 一方在固定定位的层里（悬浮按钮、吸底栏，也包括 Radix popper 弹层与非模态面板）、另一方随页面滚动时照常检查，
+// 只放过较短方向上重叠不超过 1px 的情况（CROSS_LAYER_TOLERANCE）：悬浮按钮贴着滚动内容时的取整交叠
+// （画廊页「Ask AI」与 /dev/ui 嵌入式对话的悬浮按钮各 1px）。小按钮的扩展区伸出非模态弹层边缘、盖住页面控件仍会查到。
 // 只要扩展区盖住邻居的可见外框就算一处，不看 DOM 顺序（实际点击落在顺序靠后的一个上），
 // 所以宁可多报：两个扩展区只在间隙里互相重叠不算，盖住对方外框才算。
 // 目标为空时检查会空转（类名改了或 ::after 取不到计算样式），所以同时断言找到的目标数。
@@ -33,10 +35,17 @@ const INTERACTIVE = [
   '[role="radio"]',
 ].join(',')
 
+/** 跨层（固定定位层与随页面滚动的内容）配对时，较短方向上不超过这个值的重叠不算一处（收尾评审 S1） */
+export const CROSS_LAYER_TOLERANCE = 1
+
 /** 返回检查到的扩展区数量与盖住相邻控件可见区域的每一处。只在 pointer: coarse 下有意义 */
-export async function touchHitOverlaps(page: Page, scope?: string) {
+export async function touchHitOverlaps(
+  page: Page,
+  scope?: string,
+  crossLayerTolerance = CROSS_LAYER_TOLERANCE,
+) {
   return page.evaluate(
-    ({ scope, interactive }) => {
+    ({ scope, interactive, crossLayerTolerance }) => {
       const root = scope ? document.querySelector(scope) : document.body
       if (!root) throw new Error(`${scope} not found`)
       // 判断遮挡时先让所有扩展区不接点击：否则被扩展区盖住中心的邻居会被当成「被遮挡」而漏检
@@ -125,7 +134,7 @@ export async function touchHitOverlaps(page: Page, scope?: string) {
         return !sampled
       }
       const found: string[] = []
-      /** 在固定定位的浮层里（悬浮按钮、吸底栏等）：它与随页面滚动的内容是否相交取决于滚动位置，不按相邻控件检查 */
+      /** 在固定定位的层里（悬浮按钮、吸底栏、Radix popper 弹层等）：与随页面滚动的内容配对时放宽 1px（见文件头） */
       const inFixedLayer = (el: Element) => {
         for (let node: Element | null = el; node; node = node.parentElement)
           if (getComputedStyle(node).position === 'fixed') return true
@@ -134,13 +143,14 @@ export async function touchHitOverlaps(page: Page, scope?: string) {
       for (const hit of targets)
         for (const other of others) {
           if (other === hit.el || other.contains(hit.el) || hit.el.contains(other)) continue
-          if (inFixedLayer(hit.el) !== inFixedLayer(other)) continue
           const r = other.getBoundingClientRect()
           const left = Math.max(hit.left, r.left)
           const top = Math.max(hit.top, r.top)
           const x = Math.min(hit.right, r.right) - left
           const y = Math.min(hit.bottom, r.bottom) - top
-          // 0.5px 以内是亚像素取整，算作贴边
+          // 0.5px 以内是亚像素取整，算作贴边；跨层配对时较短方向上不超过 crossLayerTolerance 的也不算
+          const crossLayer = inFixedLayer(hit.el) !== inFixedLayer(other)
+          if (crossLayer && Math.min(x, y) <= crossLayerTolerance) continue
           if (x > 0.5 && y > 0.5 && exposed(other, left, top, x, y))
             found.push(
               `${describe(hit.el)} 的点击区域盖住 ${describe(other)} ${x.toFixed(1)}×${y.toFixed(1)}px`,
@@ -149,7 +159,7 @@ export async function touchHitOverlaps(page: Page, scope?: string) {
       probe.remove()
       return { targets: targets.length, overlaps: found }
     },
-    { scope, interactive: INTERACTIVE },
+    { scope, interactive: INTERACTIVE, crossLayerTolerance },
   )
 }
 

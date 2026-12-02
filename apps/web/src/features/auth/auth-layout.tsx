@@ -7,7 +7,9 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  cn,
   Separator,
+  touchHitYClass,
 } from '@saas/ui'
 import { Link } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useState } from 'react'
@@ -78,9 +80,11 @@ export function AuthDivider({ children }: { children: ReactNode }) {
 }
 
 /** 页脚等处的文字链接统一样式 */
-// 触屏上点击区域纵向扩到 44、横向不扩（同 @saas/ui 的 touchHitYClass；设计师 2026-12-02，add-ui-touch-targets 5.8）
-export const authLinkClassName =
-  'relative font-medium text-foreground underline-offset-4 hover:underline focus-visible:underline pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-1/2'
+// 触屏上点击区域纵向扩到 44、横向不扩（设计师 2026-12-02，add-ui-touch-targets 5.8）；定位只在触屏上加，鼠标设备不变
+export const authLinkClassName = cn(
+  'font-medium text-foreground underline-offset-4 hover:underline focus-visible:underline pointer-coarse:relative',
+  touchHitYClass,
+)
 
 /** 表单级错误提示（接口错误按错误码给出的文案） */
 export function FormAlert({ message }: { message: string | null }) {

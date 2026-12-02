@@ -7,7 +7,7 @@ import { cn } from '../lib/utils.ts'
 // 药丸按钮：设计稿 .chip（32px 高、全圆角、1px 内描边）；窄屏时长问题换行而不是撑出横向滚动。
 // 触屏上外观不变，点击区域扩到 44（上下各 6，小于药丸间距 8；add-ui-touch-targets 5.8）
 export const chipClasses = cn(
-  'relative inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-left',
+  'pointer-coarse:relative inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-left',
   touchHitClass,
   'font-medium text-body text-foreground inset-ring-1 inset-ring-border',
   'transition-colors duration-80 hover:bg-hover active:bg-active',
