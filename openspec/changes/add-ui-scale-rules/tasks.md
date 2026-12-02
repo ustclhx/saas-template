@@ -36,15 +36,21 @@
 
 ## 2. 设计稿（设计师出稿，排在第 3 至 6 组之前）
 
-- [ ] 2.1 D1 与 D2（同一画布）：
+- [x] 2.1 D1 与 D2（同一画布）：
   - 新字号角色的名称与数值（default、compact，hero 的手机与桌面值），以及完整阶梯样张；
   - 原生字号 → 角色对照表，附 3 个代表页面替换前后的对照。
 
   保存副本与 PNG，登记原型索引。**由使用者确认**（新增 token）。〔设计师出稿；使用者确认；现在〕
-- [ ] 2.2 D3 间距阶梯：允许的档位，以及区块之间、卡片内、表单行、列表行的标准间距，四种页面上的示范。
+  （已完成：设计师出稿，使用者 2026-12-02 确认，原话见原型索引 type-scale 两行：「按钮的立项出方案，设计稿确认」（在 saas总管 的聊天中答复）；
+  文章标题落 display 另由使用者在设计师的聊天中确认：「两个问题都按你推荐的实现」。副本与 PNG 在 `docs/design-system/prototypes/type-scale/`（Main、Mapping、Compare）。）
+- [x] 2.2 D3 间距阶梯：允许的档位，以及区块之间、卡片内、表单行、列表行的标准间距，四种页面上的示范。
   由设计师确认；若提出新的间距 token，该部分改由使用者确认。〔设计师；现在〕
-- [ ] 2.3 D4 断点与内容宽度：断点表（每个断点下换形态的组件）、各页面模式的内容最大宽度、768 宽示范画板。
+  （已完成：设计师 2026-12-02 确认，见原型索引「间距阶梯与各语境标准间距」一行：只选用 Tailwind 现有间距档位，不新增 token，四种页面示范与工作台、后台、Card 组件现状核对一致；
+  副本在 `docs/design-system/prototypes/spacing-layout/`（Main、SpacingDemo）。§3.4 在评审中的修订以规范正文为准。）
+- [x] 2.3 D4 断点与内容宽度：断点表（每个断点下换形态的组件）、各页面模式的内容最大宽度、768 宽示范画板。
   只用 Tailwind 档位时由设计师确认；需要命名的宽度 token 时由使用者确认。〔设计师；现在，可与 2.2 同画布〕
+  （已完成：设计师 2026-12-02 确认，见原型索引「断点与内容宽度」一行：断点沿用 Tailwind 四档，内容宽度只用现有档位，不设命名 token，断点表已与 packages/ui 和 apps/web 实现核对；
+  副本在 `docs/design-system/prototypes/spacing-layout/`（Breakpoints、Workbench768、Reader768）。§6.3 在评审中的修订以规范正文为准。）
 
 ## 3. 字号阶梯与 `native-font-size` 规则（一个 PR，依赖第 1 组与 2.1）
 
@@ -81,11 +87,14 @@
 - [x] 6.2 R2：`features/admin/**`、`features/ai/admin-*`，加上其余应用页（约 59 处 / 21 个文件）。〔第 3 组、D2〕（已完成：字号 59 处 / 21 个文件按 D2 表替换；档位外间距 33 处替换、`chat-thread.tsx` 的 `@chat-message:pl-10` 经设计师同意登记为正式例外；`routes/__root.tsx` 的 `pb-20` 归 R3；`--prune-pending` 后基线减少 93 处（在 R1、R3 合并后的 main 上 native-font-size 72 → 13，off-scale-spacing 98 → 64）。截图在证据库 `add-ui-scale-rules/R2/`，设计师评审待定。）
 - [x] 6.3 R3：营销与公开页（约 49 处 / 21 个文件）。另需 `pnpm build` 预渲染成功，staging 首页、定价页、博客页的 Lighthouse SEO 与可访问性不低于替换前。〔第 3 组、D2〕（已完成：字号 49 处、间距 34 处，基线 native-font-size 215 → 166、off-scale-spacing 135 → 101；页脚让位改用 app.css 的 `pb-floating-stack`；预渲染 26 页前后只差 class，本地生产构建 Lighthouse 移动端 SEO 与可访问性前后均为 100；截图待设计师评审，证据库 `add-ui-scale-rules/R3/`。）
 - [x] 6.4 R4：`plugins/**`（约 13 处）。另需插件全部启用与全部停用两种构建都通过。〔第 3 组、D2〕（已完成：字号 13 处、间距 64 处，基线中插件只剩 `arbitrary-class` 4 条；对照表未覆盖的 7 处与对话页输入区 2 处由设计师 2026-12-02 定；截图交设计师评审，评审待定。）
-- [ ] 6.5 若第 5 组晚于某批合并，按同样的分组为该批补一轮间距替换（可以合并成一个 PR）。验证：基线中 `off-scale-spacing` 归零。〔第 5 组〕
+- [x] 6.5 若第 5 组晚于某批合并，按同样的分组为该批补一轮间距替换（可以合并成一个 PR）。验证：基线中 `off-scale-spacing` 归零。〔第 5 组〕
+  （不适用：第 5 组（#565）先于 R1 至 R4 四批合并，四批都同时替换了档位外间距，无需补轮。R4（#575）合并后在 main 上核对
+  `scripts/check-ui.pending-baseline.json`：只剩 5 个文件的 `arbitrary-class` 共 7 处，`off-scale-spacing` 与 `native-font-size` 均已为 0。）
 
 ## 7. 升级说明与发布（协调者，合并后，不提前勾选）
 
 - [ ] 7.1 第 3 组或第 5 组合并时，写升级说明（MINOR，需要动作：是）：运行 `--write-pending` 的步骤，xuanxue 营销作用域补新角色取值的提示（由使用者确认）。
   附两个项目的预期存量（design「衍生项目的影响」）。验证：升级说明索引行存在。
+  （已起草：`docs/upgrades/add-ui-scale-rules-draft.md`，索引表加「待发布」一行；版本号、日期与 `RULE_SINCE` 由协调者发版时核对。）
 - [ ] 7.2 main 的 Deploy staging 成功后打模板 tag，通知衍生项目采纳；xuanxue-saas 同步后，在其仓库运行 `--write-pending` 并通过 `pnpm check:ui`，结果写进同步报告〔在 xuanxue 仓库执行〕
 - [ ] 7.3 第 6 组全部合并、基线中两条规则归零（`arbitrary-class` 的 4 条可以留待单独处理）后，归档本 change，规格同步到主 specs
