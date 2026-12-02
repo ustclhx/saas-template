@@ -304,6 +304,11 @@ test('creates an image, publishes it, then unpublishes and deletes it in My work
   page,
 }) => {
   test.skip(!kinds.includes('image'), 'Image mode is disabled')
+  // 用例查找带名称的侧边栏导航与经 AppShellBar 放进顶部条的余额，这两处只在侧边栏布局存在
+  test.skip(
+    templateConfig.ui.appLayout !== 'sidebar',
+    '需要 sidebar 布局：侧边栏导航与顶部条余额只在侧边栏布局存在',
+  )
   test.setTimeout(240_000)
   await page.setViewportSize(VIEWPORTS.desktop)
   const workspace = await workspaceFixture(page)
@@ -434,6 +439,11 @@ test('image-to-video needs a reference image and blocks submission without enoug
   page,
 }) => {
   test.skip(!kinds.includes('video'), 'Video mode is disabled')
+  // 余额经 AppShellBar 放进顶部条，只在侧边栏布局存在
+  test.skip(
+    templateConfig.ui.appLayout !== 'sidebar',
+    '需要 sidebar 布局：顶部条余额只在侧边栏布局存在',
+  )
   test.setTimeout(240_000)
   await page.setViewportSize(VIEWPORTS.desktop)
   const workspace = await workspaceFixture(page)

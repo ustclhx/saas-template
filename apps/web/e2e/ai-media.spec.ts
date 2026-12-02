@@ -438,11 +438,15 @@ test('missing, other-workspace and malformed task ids return 404', async ({ page
     const response = await page.goto(`/app/${other.slug}/tasks/${id}`)
     expect(response?.status()).toBe(404)
     await expect(page.getByRole('heading', { name: 'Task not found' })).toBeVisible()
-    // 侧边栏布局：不存在状态下顶部条不取路由的 shellPageTitle，仍是导航项名称
-    if (templateConfig.ui.appLayout === 'sidebar')
+    // 侧边栏布局：不存在状态下顶部条不取路由的 shellPageTitle，仍是导航项名称；正文标题为 h2，字号 text-title（16）
+    if (templateConfig.ui.appLayout === 'sidebar') {
       await expect(page.locator('header').getByRole('heading', { level: 1 })).toHaveText(
         'Media tasks',
       )
+      const title = page.getByRole('heading', { level: 2, name: 'Task not found' })
+      await expect(title).toHaveCSS('font-size', '16px')
+      await expect(title).toHaveCSS('font-weight', '600')
+    } else await expect(page.getByRole('heading', { level: 1 })).toHaveText('Task not found')
     await expect(page.getByRole('link', { name: 'Back to tasks' })).toHaveAttribute(
       'href',
       `/app/${other.slug}/tasks`,

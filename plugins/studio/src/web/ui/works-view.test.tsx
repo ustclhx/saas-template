@@ -189,6 +189,10 @@ describe('我的作品', () => {
     expect(headings).toHaveLength(1)
     expect(headings[0]?.textContent).toBe(m.studio_my_works())
     expect(headings[0]?.className).toBe('text-heading-lg font-semibold')
+    // 说明行在 768 以下整行隐藏，不占网格间距（标题到筛选为 24）
+    expect(screen.getByText(m.studio_works_description()).parentElement?.className).toContain(
+      'max-md:hidden',
+    )
     view.unmount()
     render(
       <AppShellBarContext.Provider value={{ title: null, actions: null, progress: null }}>

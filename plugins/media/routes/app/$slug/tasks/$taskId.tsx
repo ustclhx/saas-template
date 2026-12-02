@@ -17,13 +17,20 @@ export const Route = createFileRoute('/app/$slug/tasks/$taskId')({
   staticData: { shellPageTitle: () => m.media_tasks_detail() },
 })
 
-/** 侧边栏布局下顶部条 h1 是导航项名称，这里是 h2；顶部布局下这里是页面 h1（设计规范 §6） */
+/**
+ * 侧边栏布局下顶部条 h1 是导航项名称，这里是 h2（text-title 16 半粗，不大于顶部条 h1）；
+ * 顶部布局下这里是页面 h1（heading-lg 24）。设计规范 §3.2、§6
+ */
 function TaskNotFound() {
   const { slug } = Route.useParams()
-  const Heading = useAppShellBarAvailable() ? 'h2' : 'h1'
+  const inShell = useAppShellBarAvailable()
   return (
     <section className="grid gap-2">
-      <Heading className="text-heading-lg font-semibold">{m.media_tasks_not_found_title()}</Heading>
+      {inShell ? (
+        <h2 className="font-semibold text-title">{m.media_tasks_not_found_title()}</h2>
+      ) : (
+        <h1 className="text-heading-lg font-semibold">{m.media_tasks_not_found_title()}</h1>
+      )}
       <p>{m.media_tasks_not_found()}</p>
       <Link to="/app/$slug/tasks" params={{ slug }} className="underline">
         {m.media_tasks_back()}

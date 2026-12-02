@@ -166,11 +166,10 @@ export function StudioWorksView({
     <div className="grid gap-6">
       {/* 顶部布局没有顶部条标题：页面 h1 用导航文案，放在说明文字与筛选之上；侧边栏布局下不渲染（设计规范 §3.2、§6） */}
       <TopbarPageTitle>{m.studio_my_works()}</TopbarPageTitle>
-      <div className="flex flex-wrap items-start gap-3">
-        <p className="min-w-0 flex-1 text-muted-foreground max-md:hidden">
-          {m.studio_works_description()}
-        </p>
-        <Button asChild className="max-md:hidden">
+      {/* 说明与创作入口整行在 768 以下隐藏，不再占一个网格间距（页面标题到筛选为 24） */}
+      <div className="flex flex-wrap items-start gap-3 max-md:hidden">
+        <p className="min-w-0 flex-1 text-muted-foreground">{m.studio_works_description()}</p>
+        <Button asChild>
           <Link to="/app/$slug/studio" params={{ slug }}>
             {m.studio_go_create()}
           </Link>
