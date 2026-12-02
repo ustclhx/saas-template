@@ -192,12 +192,37 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # reason 供 notify-failure 区分原因：changed（内容变化）、download（重试后仍下载失败）、error（脚本异常）。
+    outputs:
+      reason: ${{ steps.check.outputs.reason }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: node scripts/check-pvuv-fjs.mjs
+      # 退出码见脚本的 EXIT。先记下 reason、本步成功，下一步再让 job 失败，不依赖失败步骤的输出是否保留。
+      - name: Check f.js
+        id: check
+        run: |
+          set +e
+          node scripts/check-pvuv-fjs.mjs
+          code=$?
+          case "$code" in
+            0) reason=ok ;;
+            1) reason=changed ;;
+            2) reason=download ;;
+            *) reason=error ;;
+          esac
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+      - name: Fail on check result
+        if: steps.check.outputs.reason != 'ok'
+        env:
+          REASON: ${{ steps.check.outputs.reason }}
+          EXIT_CODE: ${{ steps.check.outputs.exit_code }}
+        run: |
+          echo "::error::pvuv f.js 巡检失败（reason=$REASON，退出码 $EXIT_CODE），见 docs/runbooks/pvuv-fjs.md"
+          exit 1
 
   notify-failure:
     needs: [e2e-full, e2e-multi-tenant, create-project-verify, pvuv-fjs-check]
@@ -215,13 +240,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           JOB_RESULTS: ${{ toJSON(needs) }}
+          PVUV_REASON: ${{ needs.pvuv-fjs-check.outputs.reason }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           failed_jobs=$(jq -r 'to_entries | map(select(.value.result == "failure") | .key) | join(", ")' <<< "$JOB_RESULTS")
           run_date=$(date -u +%F)
           title="[Nightly] ${run_date}: ${failed_jobs}"
           body_file="$RUNNER_TEMP/nightly-failure.md"
-          printf '日期（UTC）：%s\n\n失败 job：%s\n\n运行：%s\n\n请检查日志与 Playwright artifact，区分过时断言与真实缺陷；不得跳过、删除用例或增加 retry 掩盖失败。\n' "$run_date" "$failed_jobs" "$RUN_URL" > "$body_file"
+          printf '日期（UTC）：%s\n\n失败 job：%s\n\n运行：%s\n' "$run_date" "$failed_jobs" "$RUN_URL" > "$body_file"
+          # e2e 与生成器的指引不适用于 pvuv 巡检，按失败的 job 分别追加。
+          if jq -e 'to_entries | any(.value.result == "failure" and .key != "pvuv-fjs-check")' <<< "$JOB_RESULTS" > /dev/null; then
+            printf '\ne2e 与生成器验证：请检查日志与 Playwright artifact，区分过时断言与真实缺陷；不得跳过、删除用例或增加 retry 掩盖失败。\n' >> "$body_file"
+          fi
+          if jq -e '."pvuv-fjs-check".result == "failure"' <<< "$JOB_RESULTS" > /dev/null; then
+            case "$PVUV_REASON" in
+              changed) pvuv_note='线上 f.js 内容变化（哈希不同或辅助检查不通过），按 docs/runbooks/pvuv-fjs.md「收到报警后」核对，确认后再更新哈希。' ;;
+              download) pvuv_note='下载 f.js 失败（已重试一次），不代表内容变化；手动重跑 nightly，持续失败时见 docs/runbooks/pvuv-fjs.md「报警含义」。' ;;
+              *) pvuv_note='巡检脚本异常或原因未知，查看该 job 日志；见 docs/runbooks/pvuv-fjs.md。' ;;
+            esac
+            printf '\npvuv-fjs-check（reason=%s）：%s\n' "${PVUV_REASON:-unknown}" "$pvuv_note" >> "$body_file"
+          fi
           if [ "$(gh label list --limit 1000 --json name --jq 'any(.name == "nightly-failure")')" != true ]; then
             gh label create nightly-failure --color B60205 --description 'Nightly e2e or generator verification failure'
           fi
