@@ -57,20 +57,23 @@
 
 ## 3. 核心：尺寸阶梯与 Button（一个 PR，依赖第 2 组）
 
-- [ ] 3.1 `packages/ui/src/lib/size-context.tsx`（决策 2）：
+- [x] 3.1 `packages/ui/src/lib/size-context.tsx`（决策 2）：
   - 新增并导出 `touchHitClass`、`touchHitYClass`、`touchRowClass`；
   - default 档 `control` 改为 `h-9 pointer-coarse:h-11`，`segmentItem` 改为 `h-7 pointer-coarse:h-9`，compact 档不变；
   - `controlHeight` 与 `control` 的注释写明触屏取值。
 
   验证：`pnpm --filter @saas/ui typecheck` 通过。
-- [ ] 3.2 `button.tsx`（决策 3）：
+  完成：三个常量与 `fieldTouchClass` 一样从 `size-context.tsx` 导出（不进包主入口）。
+- [x] 3.2 `button.tsx`（决策 3）：
   - default 加 `pointer-coarse:h-11`，lg 加 `pointer-coarse:h-11`，icon 加 `pointer-coarse:size-11`；
   - 基础类加 `touchHitClass`；
   - 文件头注释说明 `::before` 是底色层、`::after` 是触屏点击区域。
   - 去掉 page-states 中卡片内按钮在 390 宽抬到 36 的 max-sm 覆盖（add-ui-state-components 遗留，由 pointer-coarse 统一处理）。
 
   验证：见 3.6。
-- [ ] 3.3 经 `control` 自动生效之外、本组必须同时改的组件：
+  完成：#560 合并后 rebase 一并去掉（`EmptyState` 的 `actionClassName` 与 `ErrorState` 重试按钮的 `max-sm:h-9 max-sm:pr-4`），
+  inline 的 sm 按钮在触屏上外观 32、点击区域 44；§4 页面状态一句与 UPSTREAM 同步改写；截图 `page-states-mobile-*`。
+- [x] 3.3 经 `control` 自动生效之外、本组必须同时改的组件：
   - `textarea.tsx:51` default 加 `pointer-coarse:min-h-[84px] pointer-coarse:py-[11px]`；
   - `combobox.tsx:1014` default 加 `pointer-coarse:min-h-11 pointer-coarse:py-[9px]`；
   - `input.tsx` 中 `type="file"` 的 `py-[7px]` 加 `pointer-coarse:py-[11px]`；
@@ -78,7 +81,7 @@
   - `radio-group.tsx:393` 改为引用 `touchRowClass`。
 
   验证：见 3.6。
-- [ ] 3.4 调用方压低尺寸的位置补「触屏保持原样」（决策 3、4）：
+- [x] 3.4 调用方压低尺寸的位置补「触屏保持原样」（决策 3、4）：
   - `packages/ui/src/components/input-message.tsx:282` 发送按钮加 `pointer-coarse:size-8`；
   - `packages/ui/src/components/embedded-chat.tsx:268` 关闭按钮加 `pointer-coarse:size-8`；
   - `apps/web/src/features/ai/subject-chat.tsx:287,323` 两个 icon 按钮加 `pointer-coarse:size-8`；
@@ -89,14 +92,17 @@
   grep -rnE '<(Button|Input|Textarea|SelectTrigger)\b[^>]*className=[^>]*\b(h|size|min-h)-[0-9]' apps/web/src plugins packages/ui/src --include='*.tsx'
   ```
   验证：触屏截图中对话页发送按钮、嵌入式对话面板关闭按钮与鼠标设备一致。
-- [ ] 3.5 `packages/ui/test/touch-targets.test.tsx`（决策 7）：
+  完成：复核命令只列出 `h-11` / `size-11` 的已达标位置，无新增；另用跨行 JSX 扫描确认同样无新增。媒体参数表单提交读取 React 状态
+  （`params`），不依赖原生表单字段，因此改用 `Checkbox`（鼠标设备上该处由原生复选框变为共享 Checkbox 外观）。
+  发送按钮在 `/dev/ui#chat` 的触屏截图中断言高 32；嵌入式面板关闭按钮由同一类名覆盖，未单独截图。
+- [x] 3.5 `packages/ui/test/touch-targets.test.tsx`（决策 7）：
   - default 档的 Input、SelectTrigger、Tabs 标签、MenuItem、Button default / lg / icon 含触屏高度类，compact 档不含；
   - Button sm / icon-sm / compact 含 `touchHitClass`；
   - `cn('h-9 pointer-coarse:h-11', 'h-8')` 保留 `pointer-coarse:h-11`；
   - 发送按钮含 `pointer-coarse:size-8`。
 
   验证：`pnpm --filter @saas/ui test` 通过。
-- [ ] 3.6 `e2e/touch-targets.spec.ts` 加入高度断言：
+- [x] 3.6 `e2e/touch-targets.spec.ts` 加入高度断言：
   - 触屏组：登录页输入框与提交按钮高 44；后台列表行操作按钮高 32；打开的菜单中每个 `[role=menuitem]` ≥ 44；
   - 桌面组：Button default 与 Input 高 36。
 
@@ -104,7 +110,11 @@
   - 本组分支上该 spec 通过，新截图写入证据库，与第 2 组基线逐张对照，并与设计稿副本 `Impact.dc.html` 的登录表单、成员列表、下拉菜单三组对照；
   - 桌面截图与基线无差异；
   - 设计师评审通过。
-- [ ] 3.7 文档与指纹（决策 9）：
+
+  完成（设计师评审待协调者确认）：另加断言 `/dev/ui#chat` 的发送按钮触屏高 32。第 2 组脚本的触屏整页截图用 `fullPage`，
+  Chromium 截取视口之外时会关掉触屏模拟（截出鼠标外观），改为拉高视口截取并在截图后再断言指针类型；
+  基线按修正后的脚本在 main a5650177 上重截。截图与对照说明在证据库 `add-ui-touch-targets/touch-targets/`。
+- [x] 3.7 文档与指纹（决策 9）：
   - `docs/design-system.md` §3.3 density 一行补触屏说明；
   - §4「规则」加「触控目标」一条：判断方式、各尺寸取值、规则 1–3、compact 输入框的限制，并引用原型索引 touch-targets 一行；
   - §4 LanguageMenu 一句改为「触屏行高 44px」；

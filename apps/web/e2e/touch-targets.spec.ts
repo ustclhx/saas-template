@@ -254,6 +254,24 @@ const mobilePages: ReadonlyArray<{
       await expect(page.locator('#page-states')).toBeVisible()
     },
   },
+  // 对话输入区（任务 3.4）：发送按钮由调用方压低到 32，触屏上保持 32（与鼠标设备一致），只扩大点击区域
+  {
+    name: 'chat',
+    fullPage: true,
+    section: '#chat',
+    async open(page) {
+      await page.goto('/dev/ui#chat')
+      // 本节懒加载：等到最后一个示例出现（同 ui-preview.spec.ts）
+      await expect(page.locator('#chat [data-preview-width="388"]')).toBeVisible({
+        timeout: 30_000,
+      })
+    },
+    async check(page) {
+      const sends = await heights(page.locator('#chat [data-input-message] button[data-action]'))
+      expect(sends.length).toBeGreaterThan(0)
+      for (const h of sends) expect(h).toBe(32)
+    },
+  },
   // 抽屉与菜单是固定定位的浮层，截视口即可
   { name: 'drawer', fullPage: false, open: openDrawer },
   {
