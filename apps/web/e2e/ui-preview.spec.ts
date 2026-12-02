@@ -257,6 +257,7 @@ test.describe('touch hit areas', () => {
     const height = await page.evaluate(() => document.documentElement.scrollHeight)
     await page.setViewportSize({ width: 390, height })
     await expect(page.locator('#chat [data-preview-width="388"]')).toBeVisible({ timeout: 30_000 })
-    await expectNoTouchHitOverlap(page)
+    // 2026-12-02 实测 81 个扩展区；下限留出预览页增减的余量，选择器或样式失效时（0 个）仍会失败
+    await expectNoTouchHitOverlap(page, { minTargets: 60 })
   })
 })

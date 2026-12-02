@@ -8,6 +8,9 @@ import { expect, type Page } from '@playwright/test'
 // 只算当前能接住点击的控件：被模态浮层挡在下面（pointer-events: none、inert、aria-hidden）或被别的元素盖住的不算。
 // 局限：只检查调用时已渲染、可见的控件（折叠、未打开的浮层与别的断点下的布局不在内）；
 // 扩展区按控件外框加 ::after 的 min-width / min-height 估算，不计滚动容器的裁切。
+// 只要扩展区盖住邻居的可见外框就算一处，不看 DOM 顺序（实际点击落在顺序靠后的一个上），
+// 所以宁可多报：两个扩展区只在间隙里互相重叠不算，盖住对方外框才算。
+// 目标为空时检查会空转（类名改了或 ::after 取不到计算样式），所以同时断言找到的目标数。
 
 const INTERACTIVE = [
   'a[href]',
@@ -28,7 +31,7 @@ const INTERACTIVE = [
   '[role="radio"]',
 ].join(',')
 
-/** 返回扩展区盖住相邻控件可见区域的每一处（空数组表示没有）。只在 pointer: coarse 下有意义 */
+/** 返回检查到的扩展区数量与盖住相邻控件可见区域的每一处。只在 pointer: coarse 下有意义 */
 export async function touchHitOverlaps(page: Page, scope?: string) {
   return page.evaluate(
     ({ scope, interactive }) => {
@@ -88,15 +91,21 @@ export async function touchHitOverlaps(page: Page, scope?: string) {
               `${describe(hit.el)} 的点击区域盖住 ${describe(other)} ${x.toFixed(1)}×${y.toFixed(1)}px`,
             )
         }
-      return found
+      return { targets: targets.length, overlaps: found }
     },
     { scope, interactive: INTERACTIVE },
   )
 }
 
-export async function expectNoTouchHitOverlap(page: Page, scope?: string) {
+/** `minTargets`：至少要检查到的扩展区数量，防止选择器或样式失效后检查空转 */
+export async function expectNoTouchHitOverlap(
+  page: Page,
+  { scope, minTargets = 1 }: { scope?: string; minTargets?: number } = {},
+) {
   const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
   expect(coarse, '相交检查需要 pointer: coarse').toBe(true)
-  const overlaps = await touchHitOverlaps(page, scope)
+  const { targets, overlaps } = await touchHitOverlaps(page, scope)
+  expect(targets, '检查到的触屏扩展区数量').toBeGreaterThanOrEqual(minTargets)
   expect(overlaps, overlaps.join('\n')).toEqual([])
+  return targets
 }

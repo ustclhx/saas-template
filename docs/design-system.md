@@ -287,7 +287,9 @@ grep -nE '^export' packages/ui/src/index.ts
   - 限制：`<input>` / `<textarea>` 没有 `::after`，compact 档的输入框在触屏上点击区域只有 28；以触屏为主的页面不要用 compact 输入框。
     扩展区以最近的定位祖先为参照，带 `touchHitClass` 的元素必须是定位元素（Button 自带 `relative`，`static` 时不生成扩展区）。
   - 检查：`apps/web/e2e/touch-hit.ts` 在触屏模拟下求出每个扩展区，与其他可点控件的可见外框求交；`ui-preview.spec.ts` 对整个
-    `/dev/ui` 运行（Nightly 完整 e2e），`touch-targets.spec.ts` 对各验收页面运行。只覆盖已渲染的界面，新页面仍按规则 1 自查。
+    `/dev/ui` 运行，`touch-targets.spec.ts` 对各验收页面运行。**只在 Nightly 的全量 e2e（与按需运行的 touch-targets）里跑，PR 的 CI 不跑**，
+    改了间距的 PR 要在本地跑一次。它只检查运行时渲染出来、可见的状态（未打开的浮层、悬停或展开后的状态、别的断点不在内），
+    扩展区盖住邻居外框就报，不看 DOM 顺序，宁可多报；新页面仍按规则 1 自查。
 - **选择**：用 `Select` 系列，不用原生 `<select>`。`SelectItem` 需要显式 `index`（从 0 起，与渲染顺序一致），
   它同时驱动悬停高亮注册与渲染期的高亮判断。
 - **确认**：删除等危险操作用确认对话框，不用 `confirm()`；取消后焦点回到触发按钮。确认对话框用
