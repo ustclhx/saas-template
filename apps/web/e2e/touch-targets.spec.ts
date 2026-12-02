@@ -255,6 +255,8 @@ async function openAdminSettings(page: Page) {
   await page.goto('/admin/settings')
   await hydrated(page)
   await expect(page.locator('label:has(#registration-enabled)')).toBeVisible()
+  // 运营通知表单在客户端读取已保存的设置后才可用；等它可用再截图，与基线的状态一致
+  await expect(page.getByRole('button', { name: 'Save operations notifications' })).toBeEnabled()
 }
 
 /** /dev/ui 的一个区块（预览页按需加载，等区块出现） */
