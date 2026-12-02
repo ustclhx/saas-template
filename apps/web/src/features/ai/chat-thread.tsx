@@ -334,7 +334,7 @@ export function ChatThread({
               suggestions={openingSuggestions}
               disabled={busy || !canSend || !model}
               onSelect={sendSuggestion}
-              className="mt-2 justify-center"
+              className="mt-3 justify-center"
             />
           </ChatEmptyState>
         ))
