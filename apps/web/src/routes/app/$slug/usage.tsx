@@ -57,32 +57,35 @@ function UsagePage() {
       {page.batches && (
         <section className="grid gap-3">
           <h3 className="font-semibold">Credit batches</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Source</th>
-                <th>Granted</th>
-                <th>Remaining</th>
-                <th>Status</th>
-                <th>Expiry</th>
-              </tr>
-            </thead>
-            <tbody>
-              {page.batches.items.map((batch) => (
-                <tr key={batch.id}>
-                  <td>{batch.source === 'daily' ? m.daily_credits_source() : batch.source}</td>
-                  <td>{batch.amount}</td>
-                  <td>{batch.remaining}</td>
-                  <td>{batch.status}</td>
-                  <td>
-                    {batch.expiresAt
-                      ? new Date(batch.expiresAt).toLocaleDateString('en-US', { timeZone: 'UTC' })
-                      : 'No expiry'}
-                  </td>
+          {/* 表格比手机屏宽时在盒内横向滚动，不撑宽页面；w-full 保持宽屏下铺满 */}
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Granted</th>
+                  <th>Remaining</th>
+                  <th>Status</th>
+                  <th>Expiry</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {page.batches.items.map((batch) => (
+                  <tr key={batch.id}>
+                    <td>{batch.source === 'daily' ? m.daily_credits_source() : batch.source}</td>
+                    <td>{batch.amount}</td>
+                    <td>{batch.remaining}</td>
+                    <td>{batch.status}</td>
+                    <td>
+                      {batch.expiresAt
+                        ? new Date(batch.expiresAt).toLocaleDateString('en-US', { timeZone: 'UTC' })
+                        : 'No expiry'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {page.batches.items.length === 0 && <p>No credit batches yet.</p>}
           <Button
             disabled={!ready || busy || !page.batches.nextCursor}
@@ -94,34 +97,36 @@ function UsagePage() {
       )}
       <section className="grid gap-3">
         <h3 className="font-semibold">Credit ledger</h3>
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Type</th>
-              <th>Credits</th>
-              <th>Reference</th>
-              <th>Batch</th>
-            </tr>
-          </thead>
-          <tbody>
-            {page.ledger.items.map((item) => (
-              <tr key={item.id}>
-                <td>{new Date(item.createdAt).toLocaleString('en-US', { timeZone: 'UTC' })}</td>
-                <td>{item.type}</td>
-                <td>
-                  {item.delta > 0 ? '+' : ''}
-                  {item.delta}
-                </td>
-                <td>
-                  {item.refType === 'daily' ? m.daily_credits_source() : item.refType}
-                  {item.refType !== 'daily' && item.refId ? ` · ${item.refId}` : ''}
-                </td>
-                <td>{item.grantId ?? '—'}</td>
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Type</th>
+                <th>Credits</th>
+                <th>Reference</th>
+                <th>Batch</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {page.ledger.items.map((item) => (
+                <tr key={item.id}>
+                  <td>{new Date(item.createdAt).toLocaleString('en-US', { timeZone: 'UTC' })}</td>
+                  <td>{item.type}</td>
+                  <td>
+                    {item.delta > 0 ? '+' : ''}
+                    {item.delta}
+                  </td>
+                  <td>
+                    {item.refType === 'daily' ? m.daily_credits_source() : item.refType}
+                    {item.refType !== 'daily' && item.refId ? ` · ${item.refId}` : ''}
+                  </td>
+                  <td>{item.grantId ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         {page.ledger.items.length === 0 && <p>No credit activity yet.</p>}
         <Button
           disabled={!ready || busy || !page.ledger.nextCursor}

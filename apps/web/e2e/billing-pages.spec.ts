@@ -126,3 +126,70 @@ test('ordinary members see their own ledger without workspace credits or billing
     await sql.end()
   }
 })
+
+test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横向滚动', async ({ page }) => {
+  const sql = fixtureDb()
+  try {
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    await register(page, `usage-overflow-${randomUUID()}@example.com`)
+    const slug = new URL(page.url()).pathname.split('/')[2] ?? ''
+    const [workspace] = await sql`select id from organization where slug=${slug}`
+    if (!workspace) throw new Error('Missing registered workspace')
+    const [account] = await sql`select user_id from member where organization_id=${workspace.id}`
+    if (!account) throw new Error('Missing workspace owner')
+    const url = readLocalEnv('DATABASE_URL')
+    if (!url) throw new Error('Missing isolated worktree database')
+    const db = createDb({ connectionString: url })
+    try {
+      // 带 UUID 引用与批次 ID 的流水，自然宽度超过 390px 的内容区
+      await grant(db, {
+        workspaceId: String(workspace.id),
+        source: 'admin',
+        sourceRef: `usage-overflow:${randomUUID()}`,
+        amount: 100,
+        expiresAt: new Date(Date.UTC(2030, 0, 1)),
+      })
+      const reservation = await hold(db, {
+        workspaceId: String(workspace.id),
+        userId: String(account.user_id),
+        amount: 2,
+        refType: 'ai_message',
+        refId: randomUUID(),
+      })
+      await capture(db, {
+        workspaceId: String(workspace.id),
+        holdId: reservation.id,
+        actualAmount: 2,
+      })
+    } finally {
+      await db.$client.end()
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`/app/${slug}/usage`)
+    await expect(page.getByRole('heading', { name: 'Credit batches' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Credit ledger' })).toBeVisible()
+    const tables = page.getByRole('table')
+    await expect(tables).toHaveCount(2)
+    const boxes = await tables.evaluateAll((els) =>
+      els.map((el) => {
+        const parent = el.parentElement as HTMLElement
+        return {
+          overflowX: getComputedStyle(parent).overflowX,
+          scrollWidth: parent.scrollWidth,
+          clientWidth: parent.clientWidth,
+        }
+      }),
+    )
+    // 两张表的外层都是横向滚动盒；流水表比盒子宽，溢出留在盒内
+    expect(boxes.map((box) => box.overflowX)).toEqual(['auto', 'auto'])
+    const ledger = boxes[1]
+    expect(ledger?.scrollWidth).toBeGreaterThan(ledger?.clientWidth ?? Number.POSITIVE_INFINITY)
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    )
+    expect(overflow).toBeLessThanOrEqual(0)
+  } finally {
+    await sql.end()
+  }
+})
