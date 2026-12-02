@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
 import { splitTopLevel } from '../packages/ui/tools/contrast.mjs'
 import { classifyContext, classifySelector, parseCss } from './check-brand-contrast.mjs'
+import { isMain } from './lib/is-main.mjs'
 import { componentLockViolations } from './ui-lock.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -775,7 +775,7 @@ function rulesAfter(args, flag) {
   return args.slice(index + 1).filter((arg) => !arg.startsWith('--'))
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2)
   try {
     if (args.includes('--prune-pending')) {

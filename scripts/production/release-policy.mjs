@@ -1,8 +1,7 @@
 import { execFile } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { isMain } from '../lib/is-main.mjs'
 
 const execFileAsync = promisify(execFile)
 const fullSha = /^[0-9a-f]{40}$/
@@ -119,7 +118,7 @@ export function checkSentry(
   return phase === 'testing' ? 0 : 1
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   if (process.argv[2] === 'sentry') {
     process.exitCode = checkSentry()
   } else {

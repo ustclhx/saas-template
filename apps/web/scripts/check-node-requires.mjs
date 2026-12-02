@@ -8,7 +8,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
 import { join, relative, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { isMain } from '../../../scripts/lib/is-main.mjs'
 
 const RUNTIME_REQUIRE = /\b__require\(\s*["']([^"']+)["']\s*\)/g
 
@@ -31,7 +32,7 @@ export function findRuntimeRequires(serverDir) {
   return violations
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isMain(import.meta.url)) {
   const serverDir = resolve(
     process.argv[2] ?? fileURLToPath(new URL('../.output/server', import.meta.url)),
   )

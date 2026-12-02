@@ -1216,6 +1216,9 @@ test('UI checks still run in projects without an available generator', {
   ]) {
     copyFileSync(new URL(file, import.meta.url), join(root, 'scripts', file))
   }
+  // 各脚本的入口判断共用 scripts/lib/is-main.mjs
+  mkdirSync(join(root, 'scripts/lib'))
+  copyFileSync(new URL('lib/is-main.mjs', import.meta.url), join(root, 'scripts/lib/is-main.mjs'))
   // check-ui 经 check-brand-contrast 复用其 CSS 解析
   mkdirSync(join(root, 'packages/ui/tools'), { recursive: true })
   copyFileSync(

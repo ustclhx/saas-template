@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isMain } from './lib/is-main.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 export const COMPONENT_LOCK = 'packages/ui/components.lock.json'
@@ -76,6 +76,6 @@ export function writeComponentLock(root = ROOT) {
   return Object.keys(hashes).length
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   console.log(`已更新组件指纹清单：${writeComponentLock()} 个文件`)
 }

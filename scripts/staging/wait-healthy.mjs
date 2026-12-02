@@ -1,6 +1,5 @@
-import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 
 export async function waitHealthy(
   url,
@@ -42,7 +41,7 @@ export async function waitHealthy(
   return 1
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const [url, expectedVersion] = process.argv.slice(2)
   if (!url || !expectedVersion) {
     console.error('Usage: node scripts/staging/wait-healthy.mjs <health URL> <expected version>')

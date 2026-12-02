@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { isMain } from '../lib/is-main.mjs'
 
 const execFileAsync = promisify(execFile)
 const fullSha = /^[0-9a-f]{40}$/
@@ -49,7 +48,7 @@ async function git(args) {
   return (await execFileAsync('git', args)).stdout.trim()
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   process.exitCode = await checkRollback(process.argv[2], {
     currentVersion: async () => {
       const url = new URL('/api/health', process.env.PRODUCTION_URL)

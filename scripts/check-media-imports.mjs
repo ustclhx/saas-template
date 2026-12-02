@@ -6,7 +6,7 @@
 // 类型导入在构建时擦除，不计入。服务商 ID、类型与配置判断用轻量的 media/catalog.ts。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isMain } from './lib/is-main.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -195,7 +195,7 @@ export function checkMediaImports(root = ROOT) {
     .flatMap((file) => checker.checkFile(file))
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isMain(import.meta.url)) {
   const errors = checkMediaImports()
   if (errors.length) {
     console.error(

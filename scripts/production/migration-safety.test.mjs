@@ -27,8 +27,15 @@ function fixture(sql) {
 test('a control script outside the checkout resolves target dependencies and redacts failure', () => {
   const dir = mkdtempSync(join(tmpdir(), 'migration-control-'))
   try {
-    const script = join(dir, 'migrate.mjs')
+    // 与部署流水线的 $RUNNER_TEMP/release-tools 一样保留 scripts/ 目录结构：入口判断导入 ../lib/is-main.mjs
+    mkdirSync(join(dir, 'scripts/production'), { recursive: true })
+    mkdirSync(join(dir, 'scripts/lib'))
+    const script = join(dir, 'scripts/production/migrate.mjs')
     writeFileSync(script, readFileSync(new URL('./migrate.mjs', import.meta.url)))
+    writeFileSync(
+      join(dir, 'scripts/lib/is-main.mjs'),
+      readFileSync(new URL('../lib/is-main.mjs', import.meta.url)),
+    )
     const env = { ...process.env }
     delete env.MIGRATION_DATABASE_URL
     const result = spawnSync(process.execPath, [script], { env, encoding: 'utf8' })

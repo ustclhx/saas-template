@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { pluginsForTarget, resolvePlugins } from '@saas/config'
+import { isMain } from './lib/is-main.mjs'
 import { loadPluginManifests, loadTemplateConfig, REPO_ROOT } from './plugins/plugins.mjs'
 import { parseJsonc } from './production/check-wrangler-envs.mjs'
 
@@ -115,7 +115,7 @@ export async function checkPlugins(root = REPO_ROOT) {
   return problems
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     const problems = await checkPlugins()
     for (const problem of problems) console.error(problem)

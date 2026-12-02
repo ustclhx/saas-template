@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -59,7 +59,7 @@ export function addedMigrations(base) {
     .filter(Boolean)
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     process.exitCode = lintMigrations(addedMigrations(process.argv[2])).code
   } catch (error) {

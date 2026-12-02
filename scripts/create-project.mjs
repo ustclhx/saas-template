@@ -15,9 +15,9 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline/promises'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { isPlaceholderId } from './deploy/resources-lib.mjs'
+import { isMain } from './lib/is-main.mjs'
 import { loadProjectPlugins, prunePluginBindings } from './plugins/project-plugins.mjs'
 import { configCall, staticCollection } from './plugins/static-config.mjs'
 import { parseJsonc } from './production/check-wrangler-envs.mjs'
@@ -1456,7 +1456,7 @@ export async function main() {
   if (!values['skip-check']) verifyProject(result.target)
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   main().catch((error) => {
     console.error(`创建失败：${error.message}`)
     process.exitCode = 1

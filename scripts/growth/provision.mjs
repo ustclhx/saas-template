@@ -10,9 +10,9 @@
  * 默认只出计划，加 --apply 才写入；步骤、状态、退出码与密钥处理见 openspec/changes/add-growth-autoprovision/design.md
  * 决策 2、3，操作说明见 docs/runbooks/growth-provision.md。
  */
-import { realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 import { loginGoogle } from './google-oauth.mjs'
 import { createKeychain } from './lib/keychain.mjs'
 import { createRedactor } from './lib/redact.mjs'
@@ -262,9 +262,6 @@ export async function run(argv, deps = {}) {
   return code
 }
 
-if (
-  process.argv[1] &&
-  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-) {
+if (isMain(import.meta.url)) {
   process.exitCode = await run(process.argv.slice(2), { root: resolve(REPO_ROOT) })
 }

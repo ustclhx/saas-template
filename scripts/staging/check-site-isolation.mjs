@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { isMain } from '../lib/is-main.mjs'
 import {
   parseJsonc,
   parsePlausibleSites,
@@ -278,7 +279,7 @@ export async function checkSiteIsolation({
   return problems
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const [environment, baseUrl] = process.argv.slice(2)
   if (!environment || !baseUrl) {
     console.error('usage: check-site-isolation.mjs <staging|production> <base-url>')
