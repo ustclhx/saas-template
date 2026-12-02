@@ -44,11 +44,11 @@
 
 ## 5. 发布与集成验证
 
-- [ ] 5.1 新增 `docs/upgrades/<版本>.md`，`breaking: true`，原因是删除了 `verifyTurnstile` 导出。内容按 design「Migration Plan」写：
+- [x] 5.1 新增 `docs/upgrades/<版本>.md`，`breaking: true`，原因是删除了 `verifyTurnstile` 导出。内容按 design「Migration Plan」写：
   - 必须执行的动作，以及模板内所有调用点；
   - 衍生项目补译文的建议（附 D6 的译文表）；
   - 自托管的出口要求和日志检索方式。
 
-  同时更新升级索引。〔本地〕`template-release.mjs check` 通过。（草稿，发版时定稿：已写 `docs/upgrades/update-turnstile-unavailable-draft.md` 与索引「待发布」行，版本号定后改名并跑 check）
+  同时更新升级索引。〔本地〕`template-release.mjs check` 通过。（完成：草稿于 #617 定稿为 `docs/upgrades/0.13.0.md` 并删除草稿，`breaking: true`；「必须执行的动作」第 1 条列出改法与模板内 4 处调用点，第 3 条与「配置变更」附 D6 译文表，「部署顺序」写自托管出口要求，「可选动作」第 4 条写日志检索与告警；索引 0.13.0 行为 MINOR、需要动作；`template-release.mjs check --version 0.13.0` 通过；`template-v0.13.0` 已于 2026-12-03 打在 `8bd8ce42`）
 - [x] 5.2 全量检查。〔本地〕`pnpm check`、`pnpm typecheck`、`pnpm check:deps`、`pnpm test` 通过。（完成：2026-12-03 本地 Node 22，`pnpm test` 经 heavy.sh 31/31 任务通过）
 - [x] 5.3 合并后在 staging 用真实令牌完成一次注册冒烟，确认通过分支没有回退，且日志里没有出现 `turnstile.siteverify.*` 事件。〔staging〕结果写入私有证据库。（完成，2026-12-03：#613 合并提交 `1f59b759` 的 Deploy staging 成功后，在 staging 注册新账号，注册接口 200、进入应用；只读 `wrangler tail` 期间 0 条 `turnstile.siteverify.*`。staging 用 Cloudflare 测试 site key，验证的是真实 siteverify 调用下通过分支没有回退。证据：`saas-template-evidence/update-turnstile-unavailable/5.3-staging-smoke/`。）
