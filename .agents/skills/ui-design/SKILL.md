@@ -42,8 +42,8 @@ echo "$INDEX"; cat "$INDEX" 2>/dev/null
 grep -n '<页面或路由>' "$INDEX"
 ```
 
-按 `docs/design-system.md` §8.2 核对本页面的索引行与画板源码，并逐块检查同名 PNG 或合规的 `PNG.md` 记录（含存量豁免）。通过时直接进入第 6 步；
-不通过时进入第 2 步（不能出稿的 agent 按上文找设计师）。
+按 `docs/design-system.md` §8.2 核对本页面的索引行、画板源码与同名 PNG。导出失败时核对 `PNG.md` 的未导出记录，存量豁免按该节执行。
+通过时直接进入第 6 步。不通过时进入第 2 步（不能出稿的 agent 按上文找设计师）。
 
 分享卡片（`docs/share-cards.md`）同样需要设计稿：新增卡片类型的版式（1200×630 图片）与项目自建的分享页按新页面处理；
 只改卡片文案、复用默认版式 `shareCardLayout` 且不改结构时免。模板已有的默认版式与通用分享页 `/s/$type/$token`
@@ -132,15 +132,14 @@ grep -n 'ui:' template.config.ts
    每个页面的索引行指向对应画板文件。设计师在确认时为每块画板保存原尺寸 PNG（项目没有设计师时由出稿的协调者导出）。
    源码保留布局、token、文案和状态分支，PNG 用于离线查看与截图对照。按以下步骤导出：
 
-   1. 用已登录画布所属账号的 Ego Lite 打开画布，从画板标题栏的 `Export artboard` 菜单优先选 `All artboards (.png)`，
-      一次下载含窄画板的 ZIP。整包失败或缺图时，对能逐块导出的画板选 `PNG 1×`。自动保存时先监听 download 事件，再选择菜单项。
-   2. 同一画布首次弹出「允许此 Artifact 下载文件？」时，用真实鼠标坐标点击「保存文件」。
-   3. macOS 上用 `ditto -x -k "<下载的 ZIP>" "<解压目录>"` 解压含中文文件名的整包。导出文件按画板标题命名，按源码文件名改为
-      `<画板>.png` 并放在 `<画板>.dc.html` 的同一目录。整包 PNG 为 2×，按画板的宽高缩回原尺寸后保存。
-      例如 1280×1840 的画板可用 `sips -z 1840 1280 "画板标题@2x.png" --out "<画板>.png"`。核对保存后的像素尺寸。
-   4. 导出只包含默认状态。用 tweak 切出的状态需要 PNG 时，先做成单独画板，再导出。
-   5. 窄画板（如 390 宽）可能没有逐块导出入口。两种方式均未取得 PNG 时，按 `docs/design-system.md` §8.2 在同目录的
-      `PNG.md` 逐块登记「未导出」和原因，确认和交接可继续。存量副本的 PNG 豁免也按该节执行。
+   1. 在 Agent Space 里登录画布所属的 claude.ai 账号。用 Ego Lite 打开单块画板的原型视图 `<画布链接>#play-<画板名>`。
+      画板名取文件名去掉 `.dc.html`，如 `Mobile.dc.html` 用 `#play-Mobile`。宽窄画板都走此入口。
+   2. 点击右上角的 `Export`（`button[aria-label="Export"]`），先监听 download 事件，再选 `PNG 1×`。
+      同一画布首次弹出「允许此 Artifact 下载文件？」时，用真实鼠标坐标点击「保存文件」。后续导出无需重复授权。
+   3. 收到下载后直接另存为同目录的 `<画板>.png`，核对像素尺寸与 `<画板>.dc.html` 对应的画板一致。
+      导出只包含画板默认状态。用 tweak 切出的状态需要 PNG 时，先做成单独画板，再导出。
+   4. 逐块导出确实失败时，按 `docs/design-system.md` §8.2 在同目录的 `PNG.md` 登记该画板「未导出」和失败原因，确认和交接可继续。
+      存量副本的 PNG 豁免也按该节执行。
 
    - 衍生项目：`docs/design/prototypes/<画布>/<画板>.dc.html`
    - 模板仓库：`docs/design-system/prototypes/<画布>/<画板>.dc.html`
@@ -206,7 +205,7 @@ pnpm --filter "$WEB_PACKAGE" exec playwright screenshot --viewport-size=390,844 
 |---|---|
 | 无法创建或打开 Design Artifact | 当前 agent 不支持时找设计师完成第 3–5 步（没有设计师时停止并报告，由协调者完成）；链接失效或属于其他账号时读取仓库副本继续，不申请共享 |
 | 原型索引没有本页面 | 需要设计稿：回到第 2 步；不能出稿的 agent 找设计师出稿，没有设计师时停止并报告 |
-| 副本缺 PNG | 按 §8.2 核对存量豁免与 `PNG.md` 的未导出记录。需要补齐时按第 5 步导出，窄画板两种方式均未取得时逐块登记原因后交接。 |
+| 副本缺 PNG | 按 §8.2 核对存量豁免与 `PNG.md` 的未导出记录。需要补齐时按第 5 步逐块导出，确实失败时登记画板与失败原因后交接。 |
 | 设计稿需要规范外颜色或字体 | 回到第 4 步单列变更提议，使用者确认后改 token，不在页面写死 |
 | `pnpm check:ui` 报颜色字面量或任意值 | 改用 token 工具类；确需例外（插画、第三方品牌图标）时在项目的 `scripts/check-ui.allow.local.json` 逐文件登记原因 |
 | `pnpm check:deps` 报页面导入了 `radix-ui` / `motion` | 把交互封装进 `packages/ui`（模板）或 `packages/ui/src/project/`（项目）后经导出入口使用 |
