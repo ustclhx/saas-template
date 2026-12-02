@@ -11,6 +11,7 @@ import * as ReactDOM from 'react-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { z } from 'zod'
 import templateConfig from '../../template.config.ts'
+import { remarkGfmTable } from './src/features/marketing/remark-gfm-table.ts'
 import { contentParents, sitePathPattern } from './src/features/seo/content-parents.ts'
 
 /**
@@ -27,12 +28,21 @@ function localeAndSlug(meta: Meta): { locale: string; slug: string } {
 
 type CompileContext = Parameters<typeof compileMDX>[0]
 
+/**
+ * 表格外包一层滚动盒：表格宽于正文时在盒内横向滚动，页面不滚动。
+ * 盒子只带标记属性，样式与正文其他元素一起写在 RichContent（rich-content.tsx）。
+ */
+const mdxComponents = {
+  table: (props: React.ComponentProps<'table'>) =>
+    React.createElement('div', { 'data-table': '' }, React.createElement('table', props)),
+}
+
 /** MDX → 静态 HTML（构建期在 Node 中执行） */
 async function renderMdx(context: CompileContext, document: { _meta: Meta; content: string }) {
-  const code = await compileMDX(context, document)
+  const code = await compileMDX(context, document, { remarkPlugins: [remarkGfmTable] })
   const scope = { React, ReactDOM, _jsx_runtime: jsxRuntime }
   const Component = new Function(...Object.keys(scope), code)(...Object.values(scope)).default
-  return renderToStaticMarkup(React.createElement(Component))
+  return renderToStaticMarkup(React.createElement(Component, { components: mdxComponents }))
 }
 
 /** 搜索索引用的纯文本：去掉标签并合并空白 */

@@ -71,6 +71,8 @@
     "cf-workers-og": "3.0.1",
     "esbuild": "^0.28.2",
     "happy-dom": "^20.14.5",
+    "mdast-util-gfm-table": "^2.0.1",
+    "micromark-extension-gfm-table": "^2.1.2",
     "nitro": "3.0.260903-beta",
     "openai": "^7.28.0",
     "postgres": "^3.4.9",

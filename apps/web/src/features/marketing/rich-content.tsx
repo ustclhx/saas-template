@@ -17,6 +17,14 @@ const prose = [
   '[&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-body',
   '[&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-4',
   '[&_pre_code]:bg-transparent [&_pre_code]:p-0',
+  // 表格（content-collections.ts 只开启 GFM 表格并包一层 data-table 滚动盒）：取值与阅读器
+  // （@saas/ui reader-markdown.tsx）的表格一致；上下外边距与代码块相同。窄屏下表格在盒内横向滚动，
+  // 表头不换行，避免某一列被挤成一个字一行。
+  '[&_[data-table]]:my-4 [&_[data-table]]:overflow-x-auto [&_[data-table]]:rounded-md [&_[data-table]]:border [&_[data-table]]:border-border print:[&_[data-table]]:overflow-visible',
+  '[&_table]:w-full [&_table]:border-collapse [&_table]:text-body [&_thead]:bg-muted/50',
+  '[&_tr]:border-border [&_tr]:border-b [&_tr:last-child]:border-b-0 print:[&_tr]:break-inside-avoid',
+  '[&_th]:whitespace-nowrap [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground',
+  '[&_td]:px-3 [&_td]:py-2 [&_td]:tabular-nums',
 ].join(' ')
 
 export function RichContent({ html, className }: { html: string; className?: string }) {
