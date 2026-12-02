@@ -42,8 +42,8 @@ echo "$INDEX"; cat "$INDEX" 2>/dev/null
 grep -n '<页面或路由>' "$INDEX"
 ```
 
-关卡通过 = 索引里有本页面这一行，且该行的副本文件存在。通过时直接进入第 6 步；不通过时进入第 2 步
-（不能出稿的 agent 按上文找设计师）。
+按 `docs/design-system.md` §8.2 核对本页面的索引行、画板源码与同名 PNG。两个导出入口都失败时核对 `PNG.md` 的未导出记录，存量豁免按该节执行。
+通过时直接进入第 6 步。不通过时进入第 2 步（不能出稿的 agent 按上文找设计师）。
 
 分享卡片（`docs/share-cards.md`）同样需要设计稿：新增卡片类型的版式（1200×630 图片）与项目自建的分享页按新页面处理；
 只改卡片文案、复用默认版式 `shareCardLayout` 且不改结构时免。模板已有的默认版式与通用分享页 `/s/$type/$token`
@@ -97,9 +97,13 @@ grep -n 'ui:' template.config.ts
 用 claude.ai 的 **Design** Artifact 类型产出画布（Claude Code 中 Artifact 工具 `action: quickstart`、`intent: design`，
 按返回的类型说明创建）。
 
-- **状态矩阵**：正常态做桌面（1440）/ 移动（390）× 浅色 / 深色 4 块；空、加载、错误各 1 块（移动 + 浅色）。
-  画布支持 tweak 切换时可用切换代替单独画板。不适用的状态（如纯静态页没有加载态）在画布中写明原因。
-- **套用现有页面模式的新页面**同样需要画布稿，可只画正常态与一个异常态。
+- **状态矩阵**按 `docs/design-system.md` §8.2 执行。正常态做桌面（1440）与移动（390）的浅色、深色各 1 块。
+  含按断点换形态的组件时，再画 1 块 768 宽的浅色正常态。空、加载、错误各画 1 块移动浅色，另外至少补 1 块深色异常态，
+  优先错误态。套用现有页面模式的新页面可只画正常态与 1 块深色异常态。
+  状态矩阵要求的每一块都做成单独画板，各有一张 PNG。tweak 切换只用于矩阵之外的补充状态。
+  不适用的状态（如纯静态页没有加载态）在画布中写明原因。
+- **溢出验收语言**用在移动浅色正常态。模板取 `en`，衍生项目读 `docs/design/visual-system.md`，未选定时按
+  `docs/design-system.md` §6.2 统计。默认语言不同时，另画一块默认语言的移动画板。
 - **只用规范内的元素**：颜色、圆角、字号、阴影取第 2 步确定的 token；组件取 `@saas/ui` 与 `@saas/ui/project` 已有组件。
 - **规范外需求**：需要新颜色、新字号或新组件时，在画布旁单列「token / 组件变更提议」，等待确认：
   新增或修改 token 由使用者确认，只用现有 token 组合出的新组件可由设计师确认；
@@ -126,8 +130,22 @@ grep -n 'ui:' template.config.ts
 
 1. **保存副本**：先用 Artifact 工具 `action: list`、`scope: "files"` 列出画布文件，再用 `action: read` 的 `paths`
    一次取回 `project/` 下的全部 `*.dc.html` 与 `project/canvas.json`，原样复制到副本目录下以画布命名的子目录，
-   每个页面的索引行指向对应画板文件。画板源码依赖画布运行时，不能断网渲染，但包含布局、token、文案与状态分支，
-   实现与验收按源码对照；需要图片时请使用者从画布导出 PNG 放在同目录。
+   每个页面的索引行指向对应画板文件。设计师在确认时为每块画板保存原尺寸 PNG（项目没有设计师时由出稿的协调者导出）。
+   源码保留布局、token、文案和状态分支，PNG 用于离线查看与截图对照。按以下步骤导出：
+
+   1. 在 Agent Space 里登录画布所属的 claude.ai 账号。用 Ego Lite 打开单块画板的原型视图 `<画布链接>#play-<画板名>`。
+      画板名取文件名去掉 `.dc.html`，如 `Mobile.dc.html` 用 `#play-Mobile`。宽窄画板都先尝试此入口。
+   2. 点击右上角的 `Export`（`button[aria-label="Export"]`），先监听 download 事件，再选 `PNG 1×`。
+      同一画布的首次授权弹窗「允许此 Artifact 下载文件？」可能在选择 `PNG 1×` 后晚几秒出现。等弹窗出现后，用真实鼠标坐标点击「保存文件」。
+      后续导出无需重复授权。
+   3. 原型视图找不到 `Export` 按钮或导出失败时，回到画布视图 `<画布链接>`，点击该画板标题栏的
+      `button[aria-label="Export artboard <画板标题>"]`，同样监听下载并选 `PNG 1×`，首次授权按上一步处理。
+      下载文件名为 `<画板标题>@1x.png`，另存为 `<画板>.png`。实测 390 宽的窄画板无法点击此按钮。
+   4. 将下载保存到画板源码同目录，文件名为 `<画板>.png`，核对像素尺寸与 `<画板>.dc.html` 对应的画板一致。
+      导出只包含画板默认状态。矩阵中的状态各用独立画板，tweak 切换留给矩阵之外的补充状态。
+   5. 两个入口都尝试后仍失败时，按 `docs/design-system.md` §8.2 在同目录的 `PNG.md` 登记该画板「未导出」和失败原因，确认和交接可继续。
+      存量副本的 PNG 豁免也按该节执行。
+
    - 衍生项目：`docs/design/prototypes/<画布>/<画板>.dc.html`
    - 模板仓库：`docs/design-system/prototypes/<画布>/<画板>.dc.html`
 2. **登记原型索引**（衍生项目 `docs/design/prototypes/README.md`，模板 `docs/design-system/prototypes/README.md`；
@@ -136,8 +154,8 @@ grep -n 'ui:' template.config.ts
 ```md
 | 页面 / 路由 | 画布链接 | 确认日期 | 确认者与依据 | 副本文件 | 所属 change |
 |---|---|---|---|---|---|
-| /app/$slug/reports | <画布链接> | YYYY-MM-DD | 设计师：套用列表页模式（§6），只用现有 token 与组件，非核心流程 | reports.html | add-reports |
-| /（首页整体改版） | <画布链接> | YYYY-MM-DD | 使用者：「<原话>」 | home.html | redesign-home |
+| /app/$slug/reports | <画布链接> | YYYY-MM-DD | 设计师：套用列表页模式（§6），只用现有 token 与组件，非核心流程 | reports/Main.dc.html | add-reports |
+| /（首页整体改版） | <画布链接> | YYYY-MM-DD | 使用者：「<原话>」 | home/Main.dc.html | redesign-home |
 ```
 
    已有索引的表头是「使用者确认原话」时改为「确认者与依据」，旧行均为使用者确认，在原话前补「使用者：」。
@@ -145,7 +163,7 @@ grep -n 'ui:' template.config.ts
 3. **OpenSpec**：有所属 change 时，在其 `design.md` 引用索引行（索引路径与页面名），不重复写链接与确认记录；
    已确认的 token / 组件变更提议写入该 design.md。
 
-完成标准：副本文件与索引行已提交；后续实现与验收以副本为准，链接失效不影响开发。
+完成标准：索引行、画板源码以及每块画板的 PNG 或 §8.2 允许的未导出记录已提交。后续实现与验收以副本为准，链接失效不影响开发。
 
 ## 6. 实现交接
 
@@ -158,7 +176,10 @@ grep -n 'ui:' template.config.ts
 - 不写死颜色、任意值尺寸、原生 `<select>`、`confirm()` / `alert()`；组件默认英文文案由应用层传入 `m.*()`。
 - 设计稿中的各状态都要实现；在 390px 宽无横向滚动，浅色与深色与副本一致。
 
-验收（`<页面地址>` 换成实际路由；`EVIDENCE_DIR` 未设置时用已忽略的 `test-results/evidence/`）：
+验收时用实际路由替换 `<页面地址>`。
+`<溢出验收语言的页面地址>` 填该语言的实际地址。公开页用该语言的路由前缀（例如 `/es/pricing`），默认语言走无前缀地址的站点沿用该地址。
+应用区使用无前缀地址与已切换到该语言的会话，截图命令用 `--load-storage` 加载会话。
+`EVIDENCE_DIR` 未设置时用已忽略的 `test-results/evidence/`。
 
 ```sh
 WEB_PACKAGE=$(node -p "JSON.parse(require('fs').readFileSync('apps/web/package.json','utf8')).name")
@@ -170,9 +191,13 @@ pnpm --filter "$WEB_PACKAGE" exec playwright screenshot --viewport-size=390,844 
 pnpm --filter "$WEB_PACKAGE" exec playwright screenshot --viewport-size=390,844 --full-page --color-scheme=dark "<页面地址>" "$OUT/mobile-dark.png"
 pnpm --filter "$WEB_PACKAGE" exec playwright screenshot --viewport-size=1440,900 --full-page "<页面地址>" "$OUT/desktop-light.png"
 pnpm --filter "$WEB_PACKAGE" exec playwright screenshot --viewport-size=1440,900 --full-page --color-scheme=dark "<页面地址>" "$OUT/desktop-dark.png"
+# 仅当副本里有 768 宽画板时执行
+pnpm --filter "$WEB_PACKAGE" exec playwright screenshot --viewport-size=768,1024 --full-page --color-scheme=light "<页面地址>" "$OUT/tablet-light.png"
+pnpm --filter "$WEB_PACKAGE" exec playwright screenshot --viewport-size=390,844 --full-page --color-scheme=light "<溢出验收语言的页面地址>" "$OUT/mobile-overflow-locale.png"
 ```
 
-截图与副本逐画板对照，差异逐项修正或记录为该设计稿的确认者确认过的偏离。需要登录的页面用 e2e 夹具或
+截图与副本逐画板对照，用对应的状态数据或夹具复现空、加载与错误画板。按 §6.2 核对溢出验收语言的截图。
+差异逐项修正或记录为该设计稿的确认者确认过的偏离。需要登录的页面用 e2e 夹具或
 `--load-storage` 加载会话；缺少条件时在交付中记为未验收。
 
 **手机验收**（`docs/design-system.md` §8.4）：需要在手机上验收的界面改动，默认由设计师在评审 PR 时用浏览器模拟手机宽度
@@ -186,6 +211,7 @@ pnpm --filter "$WEB_PACKAGE" exec playwright screenshot --viewport-size=1440,900
 |---|---|
 | 无法创建或打开 Design Artifact | 当前 agent 不支持时找设计师完成第 3–5 步（没有设计师时停止并报告，由协调者完成）；链接失效或属于其他账号时读取仓库副本继续，不申请共享 |
 | 原型索引没有本页面 | 需要设计稿：回到第 2 步；不能出稿的 agent 找设计师出稿，没有设计师时停止并报告 |
+| 副本缺 PNG | 按 §8.2 核对存量豁免与 `PNG.md` 的未导出记录。需要补齐时按第 5 步逐块导出，两个入口都尝试后仍失败时登记画板与失败原因后交接。 |
 | 设计稿需要规范外颜色或字体 | 回到第 4 步单列变更提议，使用者确认后改 token，不在页面写死 |
 | `pnpm check:ui` 报颜色字面量或任意值 | 改用 token 工具类；确需例外（插画、第三方品牌图标）时在项目的 `scripts/check-ui.allow.local.json` 逐文件登记原因 |
 | `pnpm check:deps` 报页面导入了 `radix-ui` / `motion` | 把交互封装进 `packages/ui`（模板）或 `packages/ui/src/project/`（项目）后经导出入口使用 |

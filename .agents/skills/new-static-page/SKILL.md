@@ -12,7 +12,8 @@ description: 在本模板新增或修改公开静态页、法律页、博客与�
 先过设计稿关卡：
 
 1. 判断是否需要设计稿：新增独立页面、新营销区块或改变现有版式需要；在已有集合（legal、blog、docs、guides）中新增或修改文章、文案、小样式与缺陷修复免。唯一标准见 `docs/design-system.md` §8.1，拿不准时向设计师或使用者确认。
-2. 需要时查原型索引（衍生项目 `docs/design/prototypes/README.md`，模板 `docs/design-system/prototypes/README.md`）：本页面有一行且该行的副本文件存在才算通过。
+2. 需要时查原型索引（衍生项目 `docs/design/prototypes/README.md`，模板 `docs/design-system/prototypes/README.md`）。
+   按 `docs/design-system.md` §8.2 核对本页面的索引行、画板源码与同名 PNG。两个导出入口都失败时核对 `PNG.md` 的未导出记录，存量豁免按该节执行。
    ```sh
    INDEX=$(test -f .template-base.json && echo docs/design/prototypes/README.md || echo docs/design-system/prototypes/README.md)
    grep -n '<页面或路由>' "$INDEX"
