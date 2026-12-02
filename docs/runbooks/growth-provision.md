@@ -54,8 +54,8 @@ pnpm growth:provision --apply
 | `growth-admin-email` | `GROWTH_ADMIN_EMAIL` | 维护者提供的引导管理员邮箱。 | `admin-token` |
 | `growth-plausible-owner-email` | `GROWTH_PLAUSIBLE_OWNER_EMAIL` | Plausible 实例属主邮箱。维护者还须有实例的 SSH 访问权。[Community Edition v3.2.1](https://github.com/plausible/community-edition/tree/v3.2.1) | `plausible` |
 | `pvuv-provision-token` | `PVUV_PROVISION_TOKEN` | 全站点、具备建站能力的令牌（read, edit funnels, create sites）。[pvuv API](https://api.pvuv.ai/docs/api.md) | `pvuv` |
-| `growth-google-oauth-client` | `GROWTH_GOOGLE_OAUTH_CLIENT` | 在 Google Cloud 创建的桌面应用 OAuth 客户端 JSON。[桌面应用 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) | `login google`、`gsc` |
-| `growth-google-refresh-token` | `GROWTH_GOOGLE_REFRESH_TOKEN` | 站点所有者完成 `pnpm growth:provision login google` 授权后生成。 | `gsc` |
+| `growth-google-oauth-client` | `GROWTH_GOOGLE_OAUTH_CLIENT` | 在 Google Cloud 创建的桌面应用 OAuth 客户端 JSON：顶层 `installed` 含 `client_id` 和 `client_secret`，可下载，也可从创建弹窗复制后组装，见下文 [Google 一次性授权](#google-一次性授权)。[管理 OAuth 客户端](https://support.google.com/cloud/answer/15549257?hl=en)（2026-12-03 核对） | `login google`、`gsc` |
+| `growth-google-refresh-token` | `GROWTH_GOOGLE_REFRESH_TOKEN` | 站点所有者完成 `pnpm growth:provision login google` 授权后生成。同意屏幕处于测试状态时 7 天后过期，需重跑该命令续期。 | `gsc` |
 | `growth-google-account`（可选） | `GROWTH_GOOGLE_ACCOUNT` | 期望授权的 Google 账号邮箱（个人信息，不是密钥）。配置后 `login google` 只接受该账号，大小写不敏感。 | `login google` |
 | `cloudflare-api-token` | `GROWTH_CLOUDFLARE_API_TOKEN` | 使用者提供的通用 Cloudflare API 令牌。目标 zone 需要 Zone Read 与 DNS Edit 权限。[Cloudflare 权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) | `gsc`、`bing` |
 | `bing-webmaster-api-key` | `BING_WEBMASTER_API_KEY` | 在 Bing Webmaster 的 Settings → API Access 生成。每个用户一个 key，作用于其所有站点。[Bing API 访问](https://learn.microsoft.com/en-us/bingwebmaster/getting-access) | `bing` |
@@ -66,11 +66,39 @@ pnpm growth:provision --apply
 
 ### Google 一次性授权
 
-在 Google Cloud 项目启用 Site Verification API 和 Search Console API，创建「桌面应用」OAuth 客户端并保存 JSON。外部（External）应用的 OAuth 同意屏幕须发布为 **In production**，留在 Testing 时，本流程所需 scope 的刷新令牌会在 **7 天**后过期。使用 Google Workspace 时也可选组织内部（Internal）应用。 [Site Verification API](https://developers.google.com/site-verification/v1/webResource/getToken) · [Search Console API](https://developers.google.com/webmaster-tools/v1/sites/add) · [发布状态](https://support.google.com/cloud/answer/15549945?hl=en) · [刷新令牌有效期](https://developers.google.com/identity/protocols/oauth2#expiration)（2026-12-02 核对）
+以下步骤按 2026-12-03 实际走通的流程写，各段注明官方出处；官方文档没有写到的界面细节注明「按 2026-12-03 实际操作」。
 
-运行 `pnpm growth:provision login google`，以将拥有 GSC 资源的 Google 账号授权。命令使用 PKCE 和 `127.0.0.1` 回调，申请站点验证和 Search Console 权限并写入本机刷新令牌。刷新令牌失效时用同一命令重新授权。 [桌面应用 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)（2026-12-02 核对）
+1. 在 Google Cloud 项目启用 Site Verification API 和 Search Console API。 [Site Verification API](https://developers.google.com/site-verification/v1/webResource/getToken) · [Search Console API](https://developers.google.com/webmaster-tools/v1/sites/add)（2026-12-03 核对）
+2. 配置 OAuth 同意屏幕：
+   - 用户类型选「外部」（External）。控制台只有「内部」「外部」两种，没有个人类型。「内部」（Internal）只适用于属于 Google Cloud 组织的项目（通常是 Google Workspace 组织账号），只有组织成员能授权，也没有下文的 7 天期限。使用 Workspace 组织账号时可以改选「内部」。
+   - 品牌信息填写应用名称、用户支持邮箱和开发者联系邮箱。创建的最后一步要勾选同意《Google API 服务：用户数据政策》（按 2026-12-03 实际操作）。
+   - 发布状态保持「测试」（Testing）。在目标对象（Audience）页把期望授权的 Google 账号（拥有 GSC 资源的账号）加为唯一的测试用户。测试状态下只有列入的测试用户能授权，上限 100 人。
+   - 不发布为正式版（In production）。外部应用发布前，品牌页必须填写应用首页、隐私权政策链接和授权网域，首页必须托管在自己已验证的域名上。不想每 7 天续期的项目，可以在具备这些条件后自行补齐品牌信息并发布，这是可选做法。
+
+   [目标对象与发布状态](https://support.google.com/cloud/answer/15549945?hl=en) · [品牌信息](https://support.google.com/cloud/answer/15549049?hl=en) · [首页与网域要求](https://support.google.com/cloud/answer/13464321?hl=en)（2026-12-03 核对）
+3. 创建「桌面应用」类型的 OAuth 客户端。创建后会弹出「OAuth 客户端已创建」，其中显示客户端 ID 和客户端密钥。可以下载 JSON，也可以分别复制这两个值，再手工组装成 JSON（按 2026-12-03 实际操作）。命令只要求顶层 `installed` 对象中的 `client_id` 和 `client_secret`，下载文件中的其他字段可有可无。顶层是 `web` 时，说明建成了「Web 应用」客户端，命令会拒绝。示例中的值是占位符：
+
+   ```json
+   { "installed": { "client_id": "<客户端 ID>.apps.googleusercontent.com", "client_secret": "<客户端密钥>" } }
+   ```
+
+   把整段 JSON 存入钥匙串条目 `growth-google-oauth-client`。完整密钥只在创建时能查看和下载，之后只显示末 4 位。如果当时没有保存，在该客户端的详情页添加一个新密钥（每个客户端最多两个），再按上面的格式组装。 [管理 OAuth 客户端](https://support.google.com/cloud/answer/15549257?hl=en)（2026-12-03 核对）
+4. 运行 `pnpm growth:provision login google`，用拥有 GSC 资源的 Google 账号授权。命令使用 PKCE 和 `127.0.0.1` 回调，请求的完整 scope 为 `openid email https://www.googleapis.com/auth/siteverification https://www.googleapis.com/auth/webmasters`。授权页会显示「此应用未经 Google 验证」，这是预期行为，确认是自己的项目后继续，并勾选全部请求的权限（按 2026-12-03 实际操作）。如果没有勾选站点验证或 Search Console 权限，命令会报错并且不写入刷新令牌。成功时，刷新令牌写入钥匙串条目 `growth-google-refresh-token`，命令以退出码 `0` 结束；失败时退出码为 `1`。 [桌面应用 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [未经验证的应用](https://support.google.com/cloud/answer/7454865?hl=en)（2026-12-03 核对）
 
 授权时另外申请 `openid email`，只用来确认是哪个账号授权的：命令从 ID token 读出邮箱（核对 aud、iss、有效期，并要求 `email_verified` 为 true）并打印在本机终端。本机其他进程可能抢先访问回调地址，主人也可能登录了多个 Google 账号，所以建议把期望账号存入 `growth-google-account`：配置后，授权账号不一致（大小写不敏感）时命令报错、不写入刷新令牌，并调用 Google 的吊销接口吊销刚签发的令牌（吊销失败只告警，此时到该账号的「第三方应用和服务」中手工移除此应用）；未配置时只打印邮箱并提示可以配置。邮箱不进入清单、`docs/growth-sources.md` 或日志文件。 [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [吊销令牌](https://developers.google.com/identity/protocols/oauth2/native-app)（2026-12-02 核对）
+
+#### 测试状态的 7 天续期
+
+外部类型且处于测试状态的应用，只要请求了名称、邮箱和基本资料以外的 scope，刷新令牌就会在授权 7 天后过期。本流程请求了站点验证和 Search Console，因此授权 7 天后过期。在过期前重新运行 `pnpm growth:provision login google` 续期，新刷新令牌会覆盖钥匙串中的旧值。如果设置了环境变量 `GROWTH_GOOGLE_REFRESH_TOKEN`，它优先于钥匙串，续期后需同时更新或删除这个变量。 [刷新令牌过期](https://developers.google.com/identity/protocols/oauth2#expiration) · [测试状态](https://support.google.com/cloud/answer/15549945?hl=en)（2026-12-03 核对）
+
+过期后，`gsc` 步骤用刷新令牌换访问令牌时，Google 令牌端点返回 `invalid_grant`。该步骤报阻塞，输出如下：
+
+```text
+! Google Search Console（gsc）：阻塞，Google 刷新令牌已失效
+    缺少 growth-google-refresh-token：Google 刷新令牌已失效（invalid_grant）：重新运行 `pnpm growth:provision login google`，以主人账号授权
+```
+
+没有其他步骤失败时，退出码为 `3`。钥匙串中没有刷新令牌时，该步骤同样报阻塞，摘要为「缺少 Google 凭据」，并提示运行 `login google` 生成。令牌端点返回其他错误时（例如客户端密钥错误或已删除时的 `invalid_client`），该步骤报失败，只显示 HTTP 状态码和 Google 错误码，退出码为 `1`；此时先按第 3 步核对钥匙串中的客户端 JSON。恢复方法：运行 `pnpm growth:provision login google` 重新授权，然后用 `pnpm growth:provision --only gsc` 重跑该步骤。
 
 ## 步骤与手工兜底
 

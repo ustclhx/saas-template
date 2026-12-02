@@ -266,9 +266,12 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 2. 文档没有说明服务账号能用 Site Verification；即便能用，所有权也会落在服务账号上，还要再转给主人。
 3. 主人只需授权一次。
 
-为了避免刷新令牌 7 天过期，OAuth 同意屏幕要设为 External 并**发布为 In production**。应用未经 Google 审核也可以由开发者本人使用，
-授权时会看到「未验证应用」提示，主人确认即可。另一种做法是用 Internal 类型，但前提是主人使用 Workspace 账号。
-主人选择哪一种，记在任务 0.3 的凭据清单里。
+OAuth 同意屏幕用 External 类型并**保持 Testing 状态**，主人账号是唯一的测试用户（2026-12-03 主人实际走通）。
+发布为 In production 要求品牌页填写应用首页、隐私权政策和授权网域，首页必须在已验证的自有域名上，模板不默认要求；
+代价是刷新令牌 7 天过期，需要定期重跑 `login google` 续期，过期时 `gsc` 报 `blocked` 并提示重新授权。
+授权时会看到「未经 Google 验证」提示，主人确认即可。具备上述品牌条件的项目可以自行发布；使用 Workspace 组织账号时也可以用 Internal 类型。
+[目标对象与发布状态](https://support.google.com/cloud/answer/15549945?hl=en) ·
+[品牌信息](https://support.google.com/cloud/answer/15549049?hl=en)（2026-12-03 核对）
 
 `pnpm growth:provision login google` 在本机 `127.0.0.1` 的随机端口上起回调，使用 PKCE，一次申请 `siteverification` 和 `webmasters` 两个 scope，
 拿到刷新令牌后写入钥匙串，全程不打印。之后每次运行都用刷新令牌换取短期访问令牌，只放在内存中。
@@ -587,7 +590,7 @@ pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GS
 - [Plausible 升级后内部函数签名改变，rpc 写入失败] → 只依赖 6 个公开的上下文函数；升级实例前先运行计划模式（只读表达式）做冒烟；失败时报 `failed` 并给出手工清单，不会写入一半就沉默。
 - [Bing 以后连 JSON API 也一并退役] → 实测 SOAP/POX 已返回 404，JSON 仍可用（任务 4.1，2026-12-02）。如果 JSON 也返回 404，这一步报 `blocked`，提示查看 Bing 的新接口，其他步骤不受影响；兜底是在后台用「从 GSC 导入」。
 - [Bing DNS 验证的 CNAME 格式未经官方确认] → `VerifySite` 返回 false 时报 `failed`，并给出「从 GSC 导入」的兜底；任务 6.3 首次真实执行时确认格式。
-- [Google OAuth 应用停留在 Testing 状态，刷新令牌 7 天后过期] → 任务 0.3 要求发布为 In production；刷新失败时报 `blocked`，提示重新运行 `login google`。
+- [Google OAuth 应用停留在 Testing 状态，刷新令牌 7 天后过期] → 接受 Testing 状态，runbook 写明 7 天内重跑 `login google` 续期；刷新失败（`invalid_grant`）时报 `blocked`，提示重新运行 `login google`。
 - [命令行签发绕过了 step-up] → 只能签 `admin:read`；需要数据库直连串；每次签发和吊销都写审计，并带 `via: 'cli'`；后台照常显示这些令牌，可以随时吊销。
 - [轮换时吊销旧令牌，导致仍在使用旧令牌的 bot 会话中断] → 先验证新令牌、再写入钥匙串、最后才吊销，bot 下次读取钥匙串就会拿到新值；吊销前在计划中列出要吊销的令牌前缀。
 - [Cloudflare 令牌是主人提供的通用令牌，权限多于所需] → DNS 客户端按白名单限制请求（只查 zone、列记录、新增 TXT / CNAME、校验令牌），不修改、不删除已有记录，不调用其他接口，测试覆盖被拒绝的方法与路径；令牌只在本机钥匙串，不进输出与清单。
@@ -607,4 +610,4 @@ pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GS
 - Bing DNS 验证的 CNAME 格式：任务 4.1 确认 JSON API 可用，但没能确认 CNAME 格式，留到任务 6.3 首次真实执行时确认。
 - pvuv 建站（`POST /v1/sites`）响应的形状：任务 3.1 只读实测确定了 `lookup` 的字段名 `site_id`，实现不依赖 POST 响应；首次真实建站时记录。
 - ~~`bin/plausible rpc` 的标准输出能否回传~~：任务 2.1 已确认能回传（2026-12-02），见决策 5。
-- Google 同意屏幕用 External + In production 还是 Internal：由主人在任务 0.3 中选择。
+- ~~Google 同意屏幕用 External + In production 还是 Internal~~：主人选 External + Testing（2026-12-03），见决策 6。
