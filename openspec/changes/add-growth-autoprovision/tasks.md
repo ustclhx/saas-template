@@ -58,6 +58,6 @@
 ## 7. xuanxue-saas 两站补齐（在 xuanxue 仓库中执行，依赖模板发版）
 
 - [ ] 7.1 用 template-sync 采纳包含本 change 的模板版本，在同步分支上运行 `growth:provision --env production`（计划模式），记录两个域名每一步的现状。验证：同步分支通过 xuanxue 自己的 `pnpm check` / `typecheck` / `test`。〔本地〕
-- [ ] 7.2 pvuv 迁移：用 `--apply --write-config` 生成 `PVUV_SITES`（`arcanumber.com` 与 `ganjiday.com` 各自的 id，需要与现有代码中的一致），在同一个 PR 中删除 `apps/web/src/features/site/pvuv.ts`、它的调用点、CSP 项和测试，改由模板实现接管。验证：staging 与生产的 `check-site-isolation` 对两个域名都通过，每个页面只有一个 pvuv 脚本，pvuv 后台在部署后 24 小时内两站都有数据。〔凭据 0.6；生产〕
+- [ ] 7.2 pvuv 迁移：用 `--apply --write-config` 生成 `PVUV_SITES`（`arcanumber.com` 与 `ganjiday.com` 各自的 id，需要与现有代码中的一致），在同一个 PR 中删除 `apps/web/src/features/site/pvuv.ts`、它的调用点、CSP 项和测试，改由模板实现接管。同步时采纳模板 `apps/web/src/features/analytics/` 的 pvuv 接入（含按需加载的分包 `pvuv-loader.ts`，以及按 `matches.at(-1).pathname` 在 layout effect 中启动的时机），替换 `apps/web/src/features/site/` 下的自有实现（`pvuv.ts`、`pvuv-loader.ts`、`pvuv-transport.ts`、`pvuv-rewrite.ts`、`pvuv-url.ts` 及其调用点）。验证：staging 与生产的 `check-site-isolation` 对两个域名都通过，每个页面只有一个 pvuv 脚本，pvuv 后台在部署后 24 小时内两站都有数据；替换后运行 xuanxue 的生产只读 pvuv e2e 并通过；核对客户端从敏感页导航到公开页时 f.js 延迟到下一次导航才插入的缺陷（模板 PR #585 发现并修复，只会少记页面浏览、不会泄露地址）在 xuanxue 线上是否存在，结论记在同步 PR 里。〔凭据 0.6；生产〕
 - [ ] 7.3 签发 `growth-admin-mcp-xuanxue-saas`（production），staging 是否签发按 7.1 的计划结果决定；Plausible 补齐两个 site 缺少的目标和属性（staging 不适用）。验证：增长官 bot 用该令牌调用 `metrics.summary` 成功；再次运行命令时这两步都为 `ok`。〔凭据 0.1、0.2；生产〕
 - [ ] 7.4 对两个 zone 完成 GSC 与 Bing（已经验证过的应显示 `ok`，不写 DNS），提交两个站点地图，提交更新后的 `docs/growth-sources.md`。〔凭据 0.3、0.4、0.5；生产〕
