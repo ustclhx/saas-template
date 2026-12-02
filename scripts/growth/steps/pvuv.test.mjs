@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { checkEnvs, parseJsonc } from '../../production/check-wrangler-envs.mjs'
+import { runCommand } from '../lib/exec.mjs'
 import { createRedactor } from '../lib/redact.mjs'
 import { environmentTarget } from '../lib/targets.mjs'
 import { run } from '../provision.mjs'
@@ -635,5 +636,83 @@ describe('经总命令运行 --only pvuv', () => {
       'site_xxx1',
     )
     assert.deepEqual(snapshot(root), before)
+  })
+})
+
+describe('经总命令运行 --apply：manifest 只认运行前就有的配置改动', () => {
+  /** 临时副本建成 git 仓库并提交，模拟干净的工作区；docs/growth-sources.md 先放占位内容。 */
+  function committedRoot() {
+    const root = tempRoot({ wrangler: singleSiteWrangler() })
+    mkdirSync(join(root, 'docs'))
+    writeFileSync(join(root, 'docs/growth-sources.md'), 'original\n')
+    const git = (...args) => execFileSync('git', ['-C', root, ...args], { stdio: 'ignore' })
+    git('init', '-q')
+    git('add', '-A')
+    git(
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'init',
+    )
+    return root
+  }
+
+  /** 只放行 git（查工作区状态），其他子进程（钥匙串等）一律按失败返回，不碰真实钥匙串。 */
+  const exec = async (command, args) =>
+    command === 'git' ? runCommand(command, args) : { code: 1, stdout: '', stderr: '' }
+
+  async function provision(root, argv) {
+    const { fetch } = fakePvuv({ registered: { 'example.com': 'site_xxx1' } })
+    const out = []
+    const code = await run(
+      ['--apply', ...argv, '--only', 'pvuv', '--project', 'demo', '--env', 'production'],
+      {
+        root,
+        env: { PVUV_PROVISION_TOKEN: TOKEN },
+        fetch,
+        exec,
+        targets: { ...targetsFor(root), template: null, adminMcp: { enabled: false } },
+        stdout: (line) => out.push(line),
+        stderr: (line) => out.push(line),
+      },
+    )
+    const text = out.join('\n')
+    assert.ok(!text.includes(TOKEN))
+    return { code, out: text, doc: readFileSync(join(root, 'docs/growth-sources.md'), 'utf8') }
+  }
+
+  it('运行前干净、pvuv 本次 --write-config 写了配置：仍更新 docs/growth-sources.md', async () => {
+    const root = committedRoot()
+    const result = await provision(root, ['--write-config'])
+    assert.equal(result.code, 0, result.out)
+    assert.match(result.out, /pvuv：已把公开 site id 写入 apps\/web\/wrangler\.jsonc/)
+    assert.doesNotMatch(result.out, /有未提交改动/)
+    assert.match(result.out, /docs\/growth-sources\.md 有变化，请提交/)
+    assert.match(result.doc, /growth-sources:json/)
+  })
+
+  it('运行前就有改动（未给 --write-config）：不更新文档并提示该文件', async () => {
+    const root = committedRoot()
+    writeFileSync(join(root, WRANGLER), `${readFileSync(join(root, WRANGLER), 'utf8')}\n`)
+    const result = await provision(root, [])
+    assert.equal(result.code, 0, result.out)
+    assert.match(result.out, /提示：apps\/web\/wrangler\.jsonc 有未提交改动/)
+    assert.equal(result.doc, 'original\n')
+  })
+
+  it('运行前有改动且 pvuv 本次也写了配置：不更新文档，只提示运行前就有改动的文件', async () => {
+    const root = committedRoot()
+    writeFileSync(join(root, TEMPLATE), `// 临时\n${readFileSync(join(root, TEMPLATE), 'utf8')}`)
+    const result = await provision(root, ['--write-config'])
+    assert.equal(result.code, 0, result.out)
+    assert.match(result.out, /pvuv：已把公开 site id 写入 apps\/web\/wrangler\.jsonc/)
+    assert.match(result.out, /提示：template\.config\.ts 有未提交改动，清单只写到本机/)
+    assert.doesNotMatch(result.out, /wrangler\.jsonc 有未提交改动/)
+    assert.equal(result.doc, 'original\n')
   })
 })

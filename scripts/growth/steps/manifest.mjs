@@ -16,8 +16,15 @@ export const CONFIG_FILES = ['apps/web/wrangler.jsonc', 'template.config.ts']
  * 查询配置文件是否有未提交改动（含未暂存、已暂存、未跟踪）。
  * @returns {Promise<{ known: false } | { known: true, dirty: string[] }>}
  */
-export async function dirtyConfigFiles(root, run = runCommand) {
-  const result = await run('git', ['-C', root, 'status', '--porcelain', '--', ...CONFIG_FILES])
+export async function dirtyConfigFiles(root, run) {
+  const result = await (run ?? runCommand)('git', [
+    '-C',
+    root,
+    'status',
+    '--porcelain',
+    '--',
+    ...CONFIG_FILES,
+  ])
   // git 不可用（127）或不在 git 仓库中（128）时无法判断
   if (result.code !== 0) return { known: false }
   const changed = result.stdout
@@ -31,7 +38,8 @@ export async function dirtyConfigFiles(root, run = runCommand) {
 /**
  * add-growth-autoprovision 决策 10：汇总前面各步骤的标识，写清单；--apply 时更新 docs/growth-sources.md。
  * --app-url 指向别的项目时（见 lib/targets.mjs foreignAppUrlNotice）只写本机清单，不改该文档。
- * 配置文件有未提交改动时同样只写本机清单：loadTargets 读的是工作区文件，临时改的域名不能进入公开文档。
+ * 配置文件在本次运行开始前就有未提交改动时同样只写本机清单：loadTargets 读的是工作区文件，临时改的域名
+ * 不能进入公开文档；pvuv --write-config 在本次运行中写入的改动不算（状态由 provision.mjs 在各步骤前取得）。
  */
 export const manifestStep = {
   id: 'manifest',
@@ -52,7 +60,8 @@ export const manifestStep = {
       .find(Boolean)
     let dirty = []
     if (ctx.options.apply && !foreign) {
-      const state = await dirtyConfigFiles(ctx.root, ctx.exec ?? runCommand)
+      // provision.mjs 在各步骤执行前取的状态；缺失时按无法判断处理
+      const state = ctx.configBaseline ?? { known: false }
       if (!state.known)
         ctx.log(
           `提示：无法判断 ${CONFIG_FILES.join('、')} 是否有未提交改动（git 不可用或不在 git 仓库中），按原行为改写 ${SOURCES_DOC}`,
