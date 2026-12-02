@@ -23,7 +23,7 @@ export function AgentListSkeleton() {
 /** 加载失败（路由 errorComponent，设计稿 List.dc.html 的 error）：重试重新执行 loader */
 export function AgentListError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="mx-auto flex w-full max-w-240 flex-col gap-5">
+    <div className="mx-auto flex w-full max-w-240 flex-col gap-6">
       <div role="alert" className="flex items-center gap-3 rounded-lg border bg-card px-4 py-3">
         <CircleAlert aria-hidden className="size-4 shrink-0 text-destructive" strokeWidth={1.5} />
         <span className="flex-1">{m.agents_list_error()}</span>

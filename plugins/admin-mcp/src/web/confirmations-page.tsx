@@ -118,7 +118,7 @@ export function ConfirmationsPage({
         <TabsItem index={1} className="flex-1" label={m.admin_confirm_tab_history()} />
       </Tabs>
       {empty ? (
-        <div className={panelClass('default', 'justify-items-center p-10 text-center')}>
+        <div className={panelClass('default', 'justify-items-center p-8 text-center')}>
           {view === 'pending' ? (
             <>
               <p className="font-semibold">{m.admin_confirm_empty_title()}</p>
@@ -176,7 +176,7 @@ export function ConfirmationsError({ onRetry }: { onRetry: () => void }) {
       title={m.admin_confirm_list_title()}
       description={m.admin_confirm_list_description()}
     >
-      <div role="alert" className={panelClass('default', 'justify-items-center p-10 text-center')}>
+      <div role="alert" className={panelClass('default', 'justify-items-center p-8 text-center')}>
         <p className="font-semibold">{m.admin_confirm_load_failed()}</p>
         <p className="text-muted-foreground text-body">{m.admin_confirm_load_failed_body()}</p>
         <Button type="button" variant="outline" onClick={onRetry}>

@@ -12,7 +12,7 @@ import { WorkCard } from './work-card.tsx'
 
 const segment = 'flex gap-0.5 rounded-lg bg-secondary p-0.5'
 const segmentItem =
-  'inline-flex h-9 items-center rounded-md px-3 text-caption font-medium text-muted-foreground transition-colors duration-80 hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring) aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-surface-2 sm:h-7.5 sm:px-3.5'
+  'inline-flex h-9 items-center rounded-md px-3 text-caption font-medium text-muted-foreground transition-colors duration-80 hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring) aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-surface-2 sm:h-7.5 sm:px-4'
 
 function SegmentLink({
   href,
@@ -90,11 +90,9 @@ function GalleryFilters({
 
 function GalleryHeader({ children }: { children?: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3.5 sm:gap-4">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1 sm:gap-1.5">
-        <h1 className="font-semibold text-2xl tracking-tight sm:text-3xl">
-          {m.studio_gallery_title()}
-        </h1>
+        <h1 className="font-semibold text-display tracking-tight">{m.studio_gallery_title()}</h1>
         <p className="text-caption text-muted-foreground sm:hidden">
           {m.studio_gallery_intro_short()}
         </p>
@@ -110,7 +108,7 @@ function GalleryHeader({ children }: { children?: ReactNode }) {
 export function GalleryFrame({ children }: { children: ReactNode }) {
   return (
     <MarketingShell>
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-3.5 px-4 pt-5 pb-10 sm:gap-5 sm:pt-8">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 pt-6 pb-12 sm:gap-6 sm:pt-8">
         {children}
       </div>
     </MarketingShell>
@@ -121,7 +119,7 @@ function StateBox({ children, alert }: { children: ReactNode; alert?: boolean })
   return (
     <div
       {...(alert && { role: 'alert' })}
-      className="flex flex-col items-center gap-2 rounded-xl border border-border px-4 py-16 text-center sm:gap-2.5 sm:px-6 sm:py-24"
+      className="flex flex-col items-center gap-2 rounded-xl border border-border px-4 py-16 text-center sm:px-6 sm:py-24"
     >
       {children}
     </div>
@@ -194,7 +192,7 @@ export function GalleryPage({ data, search }: { data: GalleryPageData; search: G
         <GalleryEmpty filtered={filtered} />
       ) : (
         <>
-          <div className="columns-2 gap-2.5 sm:columns-3 sm:gap-4 lg:columns-4">
+          <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4">
             {data.works.map((work, index) => (
               <WorkCard key={work.id} work={work} eager={index < 4} />
             ))}

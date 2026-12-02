@@ -97,12 +97,12 @@ export function WorkPage({ data }: { data: WorkPageData }) {
           <AlertDescription>{m.studio_work_pending_notice()}</AlertDescription>
         </Alert>
       )}
-      <div className="flex flex-col gap-3.5 md:flex-row md:items-start md:gap-8">
+      <div className="flex flex-col gap-4 md:flex-row md:items-start md:gap-8">
         <div className="min-w-0 md:flex-1">
           <WorkMedia work={work} />
         </div>
-        <aside className="flex flex-col gap-3.5 md:w-90 md:shrink-0 md:gap-4.5">
-          <h1 className="font-semibold text-xl tracking-tight md:text-2xl">{work.title}</h1>
+        <aside className="flex flex-col gap-4 md:w-90 md:shrink-0">
+          <h1 className="font-semibold text-heading-lg tracking-tight">{work.title}</h1>
           {/* 手机：元信息合为一行（设计稿 WorkMobile） */}
           <p className="text-caption text-muted-foreground md:hidden">
             {[work.displayName, size, formatPublishedDate(work.publishedAt)]
@@ -127,7 +127,7 @@ export function WorkPage({ data }: { data: WorkPageData }) {
               <dd className="tabular-nums">{formatPublishedDate(work.publishedAt)}</dd>
             </div>
           </dl>
-          <section className="flex flex-col gap-1.5 rounded-xl bg-secondary p-3 md:gap-2 md:p-3.5">
+          <section className="flex flex-col gap-1.5 rounded-xl bg-secondary p-3 md:gap-2 md:p-4">
             <div className="flex min-h-8 items-center">
               <h2 className="flex-1 font-medium text-caption">{m.studio_work_prompt()}</h2>
               {work.prompt && (
@@ -218,7 +218,7 @@ export function WorkPage({ data }: { data: WorkPageData }) {
               {m.studio_work_back_to_gallery()}
             </Link>
           </div>
-          <ul className="grid grid-cols-3 gap-2.5 sm:grid-cols-6 sm:gap-3">
+          <ul className="grid grid-cols-3 gap-3 sm:grid-cols-6">
             {related.map((item) => (
               <li key={item.id}>
                 <Link
@@ -242,9 +242,9 @@ export function WorkPage({ data }: { data: WorkPageData }) {
 export function WorkNotFound() {
   return (
     <GalleryFrame>
-      <div className="flex flex-col items-center gap-2.5 py-20 text-center sm:py-28">
+      <div className="flex flex-col items-center gap-2 py-16 text-center sm:py-24">
         <span className="text-caption text-muted-foreground">404</span>
-        <h1 className="font-semibold text-xl md:text-2xl">{m.studio_work_not_found_title()}</h1>
+        <h1 className="font-semibold text-heading-lg">{m.studio_work_not_found_title()}</h1>
         <p className="max-w-md text-body text-muted-foreground">{m.studio_work_not_found_body()}</p>
         <Button asChild className="mt-2">
           <Link to="/gallery">{m.studio_work_browse_gallery()}</Link>

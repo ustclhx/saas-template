@@ -487,7 +487,7 @@ export function StudioView({
                     </fieldset>
                   ) : null}
                   {Object.keys(parsed.extra.properties).length > 0 ? (
-                    <div className="grid gap-2.5 md:border-border md:border-t md:pt-1">
+                    <div className="grid gap-2 md:border-border md:border-t md:pt-1">
                       <CollapsibleTrigger className="flex h-8 items-center justify-between rounded-md font-medium text-caption max-md:hidden">
                         {m.studio_more_settings()}
                         <ChevronDown
@@ -557,7 +557,7 @@ export function StudioView({
           }}
         />
         {recent && recent.works.length > 0 ? (
-          <div className="grid gap-2.5 max-md:hidden">
+          <div className="grid gap-3 max-md:hidden">
             <div className="flex items-center">
               <h2 className="flex-1 font-semibold">{m.studio_recent()}</h2>
               <Link
@@ -568,7 +568,7 @@ export function StudioView({
                 {m.studio_view_all()}
               </Link>
             </div>
-            <ul className="grid grid-cols-3 gap-2.5 xl:grid-cols-6">
+            <ul className="grid grid-cols-3 gap-3 xl:grid-cols-6">
               {recent.works.slice(0, 6).map((item) => {
                 const work = published[item.fileId] ?? item.work
                 const label = item.work?.title || item.prompt || item.modelDisplayName
@@ -603,7 +603,7 @@ export function StudioView({
         {insufficient ? (
           <div
             role="alert"
-            className="flex items-center gap-2 rounded-lg bg-destructive-light px-3 py-2.5 text-destructive"
+            className="flex items-center gap-2 rounded-lg bg-destructive-light px-3 py-2 text-destructive"
           >
             <span className="flex-1">
               {m.studio_insufficient({
@@ -704,7 +704,7 @@ function ReferencePicker({
         {label}
       </span>
       {selected ? (
-        <div className="flex items-center gap-2.5 rounded-xl border border-border bg-card p-2">
+        <div className="flex items-center gap-2 rounded-xl border border-border bg-card p-2">
           <img
             src={studioFileUrl(workspaceId, selected.id)}
             alt={m.studio_reference_selected()}
@@ -863,7 +863,7 @@ function Results({
         ) : null}
       </div>
       {status === null ? (
-        <div className="grid min-h-48 place-content-center justify-items-center gap-2.5 rounded-xl border border-border p-4 text-center lg:min-h-96">
+        <div className="grid min-h-48 place-content-center justify-items-center gap-2 rounded-xl border border-border p-4 text-center lg:min-h-96">
           <span
             aria-hidden="true"
             className="grid size-10 place-content-center rounded-full bg-secondary max-md:hidden"

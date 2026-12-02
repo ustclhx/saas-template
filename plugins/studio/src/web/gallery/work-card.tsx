@@ -68,7 +68,7 @@ export function WorkCard({ work, eager }: { work: WorkCardData; eager?: boolean 
       aria-label={
         duration ? `${work.title} · ${m.studio_gallery_video_label({ duration })}` : work.title
       }
-      className="group mb-2.5 block break-inside-avoid rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring) sm:mb-4"
+      className="group mb-3 block break-inside-avoid rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring) sm:mb-4"
     >
       <span className="relative block overflow-hidden rounded-xl">
         <WorkThumb

@@ -251,7 +251,7 @@ function AgentEmptyState({
   onSelect: (text: string) => void
 }) {
   return (
-    <div className="flex flex-col items-center gap-2.5 pt-16 text-center md:pt-28">
+    <div className="flex flex-col items-center gap-2 pt-16 text-center md:pt-24">
       <span
         aria-hidden
         className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground"
@@ -280,7 +280,7 @@ function AgentEmptyState({
         suggestions={agent.suggestions}
         disabled={disabled}
         onSelect={onSelect}
-        className="mt-2.5 justify-center"
+        className="mt-3 justify-center"
       />
     </div>
   )
@@ -495,9 +495,9 @@ function AgentChat({
 
   return (
     <>
-      <div className="@container flex min-w-0 flex-1 flex-col gap-5 pb-4">
+      <div className="@container flex min-w-0 flex-1 flex-col gap-6 pb-4">
         {messages.length > 0 ? (
-          <ol aria-label={m.chat_ui_messages()} className="flex min-w-0 flex-col gap-5">
+          <ol aria-label={m.chat_ui_messages()} className="flex min-w-0 flex-col gap-6">
             {messages.map((message) => {
               const live = busy && message === last && message.role === 'assistant'
               const isLastReply = message === lastReply
@@ -621,11 +621,11 @@ function AgentComposerShell({ children }: { children: ReactNode }) {
   return (
     <div
       className={cn(
-        'sticky bottom-0 z-(--z-sticky) -mx-1 px-1 pt-2 pb-5',
+        'sticky bottom-0 z-(--z-sticky) -mx-1 px-1 pt-2 pb-4',
         inShell ? 'bg-surface-2' : 'bg-background',
       )}
     >
-      <div className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex min-w-0 flex-col gap-2">
         {children}
         <p className="text-center text-caption text-muted-foreground max-sm:hidden">
           {m.agents_disclaimer()}
@@ -701,7 +701,7 @@ export function AgentChatPage({ slug, page }: { slug: string; page: AgentChatPag
 
   return (
     <div
-      className="mx-auto flex min-h-chat-page w-full min-w-0 max-w-180 flex-col gap-5"
+      className="mx-auto flex min-h-chat-page w-full min-w-0 max-w-180 flex-col gap-6"
       data-agent-chat=""
     >
       <AgentChatHeader
