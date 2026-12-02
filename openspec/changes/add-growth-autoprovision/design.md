@@ -350,6 +350,13 @@ site id 本来就会出现在页面上，属于公开值，可以提交；改完
   `data-exclude` 由 `APP_AREA_PREFIXES` 与敏感页（含每种语言前缀）生成，每个前缀写两项 `/app,/app/*`，避免误伤 `/apple` 这样的路径；
   f.js 的 `*` 变成 `.*`、可跨多段路径，没有 `**` 写法。
   单站和多站使用同一种输出，因为预渲染的 HTML 被所有域名共用。用 JSON 而不是可执行的内联脚本，是为了不放宽 CSP 的 `script-src`。
+- **加载方式**（W3 后续 a，2026-12-02）：`pvuv.ts` 只含头部配置、site 解析与事件转发；传输闸、改写规则与插入 f.js 在分包 `pvuv-loader.ts` 中
+  （结构同 xuanxue-saas 的同名文件），`loadPvuv` 在解析到 site、通过 DNT / GPC 与应用区 / 敏感页判断后才 `import()` 它，未配置 pvuv 的项目不在水合包里下载这约 3.7 KB（gzip）。
+  加载期间的重复调用共用同一次加载；加载完成时再核对当前地址，期间客户端跳进了应用区或敏感页则不插入。
+  失败关闭：分包加载失败、传输闸安装抛错或 `pvuvTransportGuardActive()` 为 false 时不插入 f.js，下次路由变化时重试。
+  加载期间的自定义事件照常进入 `window.pvuv.q`（上限仍为 100）；加载结束而没有插入 f.js 时整个队列丢掉，之后 `sendPvuvEvent` 也不再转发。
+  客户端与根路由 `head()` 一样按已匹配路由的末项路径（`matches.at(-1).pathname`）、在 layout effect 中调用 `startPvuv`（与新 head、新页面同一次提交，且先于页面组件的 effect，定价页的 `paywall_view` 等事件因此能在加载期间排队），而不是导航一开始就变的 `location`：根路由 head 要等匹配解析完才输出新页面的 `#saas-pvuv`，
+  从敏感页（没有这段配置）客户端跳到公开页时，按 `location` 触发会读到旧 head（main 上原有的问题，本次 e2e 改为水合后断言时暴露）。
 - **事件**：`trackEvent` 在已有门禁之后，把客户端事件转发给 `window.pvuv`，只在本文档已插入 f.js、当前页面不是应用区或敏感页时才转发。
   `f.js` 对自定义事件不检查 `data-exclude`，所以要自己挡住应用区。遇到保留名（`pageview`、`page_view`、`page_leave`、`outbound_click`、`identify`）时不转发。
   脚本加载前的事件进入队列，队列上限 100 条。永远不调用 `identify`。这些规则移植自 xuanxue 的实现。
@@ -400,7 +407,7 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
      `Navigator.prototype` 上（`Navigator.prototype.sendBeacon.call` 同样经过）。每一步先检查是否已包过，全部装完才记为已安装；
      包装函数记在模块私有的 WeakSet 中（不能伪造）；别的库在装闸后再包一层 fetch 时会再包一层传输闸，内外两层靠模块私有标记协作，
      同一请求只改写、计数一次。元素地址属性先按浏览器规则去掉制表符与换行再判断整串（srcset、ping 另逐个候选判断）。
-     调用方（`pvuv.ts` 的 `loadPvuv`）捕获安装中的异常，并在插入 f.js 前用 `pvuvTransportGuardActive()` 确认 fetch 与 sendBeacon 都已是包装函数，
+     调用方（`pvuv-loader.ts` 的 `insertPvuvScript`，经 `pvuv.ts` 的 `loadPvuv` 调用）在安装抛错时由 `loadPvuv` 捕获，并在插入 f.js 前用 `pvuvTransportGuardActive()` 确认 fetch 与 sendBeacon 都已是包装函数，
      否则不插入、下次路由变化时重试（半装状态下加载 f.js 会失败开放）。
      正文交给改写函数，正文不是字符串、改写函数抛错或返回 null 时整个请求丢弃（fetch 返回本地 204，sendBeacon 返回 false）。
      `XMLHttpRequest`、`WebSocket`、`EventSource` 指向上报主机时直接抛错；img / iframe / script / link / form / source 等元素的地址属性
@@ -417,7 +424,7 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
      例如首触来源 `p.source`、`ft.s` 是另一个站的主机名）不算地址。路径脱敏：应用区只留前缀；令牌路径模式按段匹配
      （字面段不区分大小写，可带语言前缀）并折叠令牌段；UUID、≥ 20 字符的字母数字混合段与 JWT 形态折叠为 `:token`。
      丢弃经 `onDrop` 与传输闸计入 `window.__pvuvDropped`（requests、events、fields），e2e 断言正常场景下三项都是 0。
-   - **模板的配置点**（`pvuv.ts` 的 `pvuvRewrite` 绑定）：`origin` 为当前 `location.origin`；`hosts` 为 `PVUV_SITES` 映射的全部主机及其 `www.` 形式；
+   - **模板的配置点**（`pvuv-loader.ts` 的 `pvuvRewrite` 绑定）：`origin` 为当前 `location.origin`；`hosts` 为 `PVUV_SITES` 映射的全部主机及其 `www.` 形式；
      `tokenPaths` 为 `['/s/:type/:token']`；`keptQueryParams` 为五个 `utm_*`；`locales` 为模板配置的语言；`urlFields` 为上面的默认列表；
      `appAreaPrefixes` 为 `APP_AREA_PREFIXES`；`softFields`、`knownFields` 用默认值；`onDrop` 接到 `recordPvuvDrop`。
      衍生项目增加带令牌的路径形态时改 `tokenPaths`，增加含地址的事件属性时改 `urlFields`。
@@ -427,7 +434,7 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
 
 验证：`pvuv-url.test.ts` 按 f.js 的 `data-exclude` 实现（原样照搬）核对排除范围（语言前缀为小写，`zh-Hant` → `/zh-hant`）；`pvuv-rewrite.test.ts` 与 `pvuv-transport.test.ts`（随 xuanxue 采纳，另保留模板用例）覆盖改写规则、丢弃、失败关闭与各类传输拦截；
 e2e `apps/web/e2e/pvuv.spec.ts`（`playwright.pvuv.config.ts`，开发服务器启用 `PVUV_SITE`，测试时只读下载真实 f.js，拦截上报地址、不向真实服务上报）
-依次直接打开各敏感页、客户端跳到普通公开页，打开带外部个人数据与 hash 的普通公开页，f.js 已加载时客户端跳进、跳出敏感页，
+依次直接打开各敏感页（等水合完成、再等 1 秒后断言没有 f.js，水合前的断言证明不了客户端不插入）、客户端跳到普通公开页，打开带外部个人数据与 hash 的普通公开页，f.js 已加载时客户端跳进、跳出敏感页，
 以及自定义事件（`landing_path` 与 `href` 带令牌）、外链点击、not_found 三个场景，以及首触来源是另一个站
 （本地应答的外站页面用 `unsafe-url` 把含路径与查询的完整地址作为 referrer 带进来，断言 `r` 与 `ft.r` 只剩外站 origin、`ft.s` 与 `p.source` 的主机名照常保留）；
 拦截装在浏览器上下文上，页面关闭时的 sendBeacon 也会截获；

@@ -5,7 +5,7 @@ vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'en' }))
 
 import { templateConfig } from '../../server/template-config.ts'
 import { analyticsHeadScripts } from './head.ts'
-import { PVUV_CONFIG_ID, PVUV_EXCLUDE, pvuvHeadScript } from './pvuv.ts'
+import { loadPvuv, PVUV_CONFIG_ID, PVUV_EXCLUDE, pvuvHeadScript } from './pvuv.ts'
 import { resetPvuvTransportGuardForTest } from './pvuv-transport.ts'
 import { startPvuv, trackEvent } from './track.ts'
 
@@ -129,10 +129,11 @@ describe('pvuv 头部配置', () => {
 })
 
 describe('startPvuv', () => {
-  it('单站：插入一次 f.js，带 data-site / data-api / data-exclude', () => {
+  it('单站：插入一次 f.js，带 data-site / data-api / data-exclude', async () => {
     render('/', single)
-    startPvuv('/')
-    startPvuv('/pricing')
+    // 分包加载期间的第二次调用不重复加载；加载完成后按 id 去重
+    expect(await Promise.all([startPvuv('/'), startPvuv('/pricing')])).toEqual([true, false])
+    expect(await startPvuv('/')).toBe(false)
     expect(inserted()).toEqual([
       {
         setAttribute: expect.any(Function),
@@ -148,7 +149,7 @@ describe('startPvuv', () => {
     ])
   })
 
-  it('多站按访问域名选择 site，带 www. 与端口的域名同样命中', () => {
+  it('多站按访问域名选择 site，带 www. 与端口的域名同样命中', async () => {
     for (const [url, site] of [
       ['https://a.example/', 'site_a'],
       ['https://www.b.example:8443/pricing', 'site_b'],
@@ -157,22 +158,22 @@ describe('startPvuv', () => {
       elements = []
       go(url)
       render(browser.location.pathname, multi)
-      startPvuv(browser.location.pathname)
+      await startPvuv(browser.location.pathname)
       expect(inserted().map((element) => element.attrs['data-site'])).toEqual([site])
     }
   })
 
-  it('未登记域名且没有兜底时不插入', () => {
+  it('未登记域名且没有兜底时不插入', async () => {
     go('https://preview.workers.dev/')
     render('/', pvuvSite('plausible', { PVUV_SITES: 'a.example=site_a' }))
-    startPvuv('/')
+    await startPvuv('/')
     expect(inserted()).toEqual([])
   })
 
   it('插入 f.js 之前安装上报改写闸：按本站配置改写地址字段，无法改写的请求丢弃', async () => {
     const original = vi.mocked(globalThis.fetch)
     render('/', multi)
-    startPvuv('/')
+    await startPvuv('/')
     expect(globalThis.fetch).not.toBe(original)
     const body = JSON.stringify({
       s: 'site_a',
@@ -202,47 +203,111 @@ describe('startPvuv', () => {
     expect(await (await globalThis.fetch('/api/health')).text()).toBe('real')
   })
 
-  it('传输闸安装中途失败或未生效时不插入 f.js；之后重试补装成功再插入', () => {
+  it('传输闸安装中途失败或未生效时不插入 f.js；之后重试补装成功再插入', async () => {
     render('/', single)
     // sendBeacon 所在对象被冻结：包装赋值抛错，安装半途中止
     vi.stubGlobal('navigator', Object.freeze({ ...nav, sendBeacon: () => true }))
-    startPvuv('/')
+    await startPvuv('/')
     expect(inserted()).toEqual([])
     vi.stubGlobal('navigator', { ...nav, sendBeacon: () => true })
-    startPvuv('/pricing')
+    await startPvuv('/pricing')
     expect(inserted()).toHaveLength(1)
   })
 
-  it('应用区路径、敏感页、DNT、GPC 与 features.analytics=false 时不插入', () => {
+  it('分包加载失败时不插入 f.js、不转发事件；下次路由变化时重试', async () => {
     render('/', single)
-    startPvuv('/app/personal')
-    startPvuv('/reset-password')
-    startPvuv('/zh/s/sample/PVUV-TOKEN')
+    const original = globalThis.fetch
+    const failing = vi.fn(() => Promise.reject(new Error('chunk load failed')))
+    expect(await loadPvuv('/', failing)).toBe(false)
+    expect(failing).toHaveBeenCalledTimes(1)
+    expect(inserted()).toEqual([])
+    for (let i = 0; i < 150; i += 1) trackEvent('checkout_start')
+    expect(browser.pvuv).toBeUndefined()
+    expect(globalThis.fetch).toBe(original)
+    // 重试：分包可用时照常安装传输闸并插入
+    expect(await startPvuv('/pricing')).toBe(true)
+    expect(inserted()).toHaveLength(1)
+  })
+
+  it('分包加载期间的事件先排队（上限 100）：插入 f.js 后保留，加载失败时整个丢掉、之后不再转发', async () => {
+    render('/', single)
+    const loading = startPvuv('/')
+    trackEvent('checkout_start')
+    expect(await loading).toBe(true)
+    expect(queue()).toHaveLength(1)
+
+    elements = []
+    delete browser.pvuv
+    render('/', single)
+    let fail: (error: Error) => void = () => {}
+    const failing = loadPvuv('/', () => new Promise((_, reject) => (fail = reject)))
+    for (let i = 0; i < 150; i += 1) trackEvent('checkout_start')
+    expect(queue()).toHaveLength(100)
+    fail(new Error('chunk load failed'))
+    expect(await failing).toBe(false)
+    expect(inserted()).toEqual([])
+    expect(browser.pvuv).toBeUndefined()
+    trackEvent('checkout_start')
+    expect(browser.pvuv).toBeUndefined()
+  })
+
+  it('分包加载期间客户端跳进敏感页或应用区：不插入 f.js', async () => {
+    render('/', single)
+    const loading = startPvuv('/')
+    go('https://a.example/reset-password?token=PVUV-TOKEN')
+    expect(await loading).toBe(false)
+    go('https://a.example/app/personal')
+    expect(await startPvuv('/')).toBe(false)
+    expect(inserted()).toEqual([])
+    go('https://a.example/pricing')
+    expect(await startPvuv('/pricing')).toBe(true)
+  })
+
+  it('不需要插入时不加载分包：未配置、应用区 / 敏感页、解析不到 site、已插入', async () => {
+    const load = vi.fn(() => import('./pvuv-loader.ts'))
+    await loadPvuv('/', load)
+    render('/', pvuvSite('plausible', { PVUV_SITES: 'b.example=site_b' }))
+    await loadPvuv('/', load)
+    elements = []
+    render('/', single)
+    await loadPvuv('/app/personal', load)
+    await loadPvuv('/reset-password', load)
+    expect(load).not.toHaveBeenCalled()
+    expect(await loadPvuv('/', load)).toBe(true)
+    expect(await loadPvuv('/pricing', load)).toBe(false)
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('应用区路径、敏感页、DNT、GPC 与 features.analytics=false 时不插入', async () => {
+    render('/', single)
+    await startPvuv('/app/personal')
+    await startPvuv('/reset-password')
+    await startPvuv('/zh/s/sample/PVUV-TOKEN')
     nav.doNotTrack = '1'
-    startPvuv('/')
+    await startPvuv('/')
     nav.doNotTrack = null
     nav.globalPrivacyControl = true
-    startPvuv('/')
+    await startPvuv('/')
     nav.globalPrivacyControl = false
     const { features } = templateConfig
     Object.assign(templateConfig, { features: { ...features, analytics: false } })
     try {
-      startPvuv('/')
+      await startPvuv('/')
     } finally {
       Object.assign(templateConfig, { features })
     }
     expect(inserted()).toEqual([])
     // 头部没有配置（未配置 pvuv 的部署）时同样不插入
     elements = []
-    startPvuv('/')
+    await startPvuv('/')
     expect(inserted()).toEqual([])
   })
 })
 
 describe('trackEvent 转发给 pvuv', () => {
-  it('已插入 f.js 的公开页面转发产品事件，加载前入队；page_view 不转发；从不 identify', () => {
+  it('已插入 f.js 的公开页面转发产品事件，加载前入队；page_view 不转发；从不 identify', async () => {
     render('/', single)
-    startPvuv('/')
+    await startPvuv('/')
     trackEvent('page_view')
     trackEvent('checkout_start', { plan: 'pro' })
     expect(queue()).toEqual([
@@ -252,16 +317,16 @@ describe('trackEvent 转发给 pvuv', () => {
     expect(JSON.stringify(queue())).not.toMatch(/identify|user_?id/i)
   })
 
-  it('队列上限 100 条', () => {
+  it('队列上限 100 条', async () => {
     render('/', single)
-    startPvuv('/')
+    await startPvuv('/')
     for (let i = 0; i < 150; i += 1) trackEvent('checkout_start')
     expect(queue()).toHaveLength(100)
   })
 
-  it('客户端跳进敏感页或应用区后不转发（f.js 已加载也一样）', () => {
+  it('客户端跳进敏感页或应用区后不转发（f.js 已加载也一样）', async () => {
     render('/', single)
-    startPvuv('/')
+    await startPvuv('/')
     for (const path of [
       '/reset-password?token=PVUV-TOKEN',
       '/zh/login?redirect=x',

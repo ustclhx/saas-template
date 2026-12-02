@@ -122,10 +122,12 @@ export function startClarity(pathname: string) {
 /**
  * 可选的 pvuv.ai 页面统计：与 Cloudflare Web Analytics 一样是附加的流量统计，不需要同意弹窗，
  * 但同样随 features.analytics = false 关闭并尊重 DNT / GPC；只在公开页面、头部有 #saas-pvuv 配置时插入脚本。
+ * 传输闸分包按需加载，返回的 Promise 在插入（或放弃插入）后完成。
  */
-export function startPvuv(pathname: string) {
-  if (templateConfig.features.analytics === false || !trackingAllowed()) return
-  loadPvuv(pathname)
+export function startPvuv(pathname: string): Promise<boolean> {
+  if (templateConfig.features.analytics === false || !trackingAllowed())
+    return Promise.resolve(false)
+  return loadPvuv(pathname)
 }
 
 /**
