@@ -48,15 +48,15 @@
 
 ## 3. 字号阶梯与 `native-font-size` 规则（一个 PR，依赖第 1 组与 2.1）
 
-- [ ] 3.1 `globals.css` 增加 D1 的角色（`--fs-*`、`--lh-*` 及 `-compact`，hero 的媒体查询）与 `@theme inline` 映射；`lib/utils.ts` 的字号组加入新类名。
+- [x] 3.1 `globals.css` 增加 D1 的角色（`--fs-*`、`--lh-*` 及 `-compact`，hero 的媒体查询）与 `@theme inline` 映射；`lib/utils.ts` 的字号组加入新类名。
   在 `packages/ui/test` 中断言：每个角色在 default 与 compact 下都有值；`cn('<新角色>', 'text-muted-foreground')` 保留两者。
-  验证：`pnpm --filter @saas/ui test` 通过；`pnpm ui:lock` 无变化（组件未改）。〔D1〕
-- [ ] 3.2 `/dev/ui` 增加「字号阶梯」一节：全部角色在 default 与 compact 下的样张，文案写在 `messages/<locale>/ui-preview.json`。
-  验证：本地 `/dev/ui#type-scale` 在浅色与深色、两种密度下截图，与 D1 副本对照，证据写入 `EVIDENCE_DIR`。〔D1〕
-- [ ] 3.3 `docs/design-system.md` §3.2：字号阶梯一行改为列出全部角色，附 D2 的对照表。验证：文档中的角色与 `globals.css` 一致。〔D1、D2〕
-- [ ] 3.4 `native-font-size` 规则（决策 2）：用 `--snapshot-baseline native-font-size` 生成基线并写入 `pendingReplacement`，把基线写进测试中的上限快照（预计约 215 处，即 apps 202 加插件 13），并在 `RULE_SINCE` 登记引入版本。
+  验证：`pnpm --filter @saas/ui test` 通过；`pnpm ui:lock` 无变化（组件未改）。〔D1〕（已完成：角色加在 `type-scale.ts` 的 `typeStyles`，hero 宽屏值在 `wideTypeStyles`；上游生成脚本未分发，新增 `packages/ui/scripts/generate-type-scale.mjs` 重写 `typeClasses`；`ui:lock` 无变化。）
+- [x] 3.2 `/dev/ui` 增加「字号阶梯」一节：全部角色在 default 与 compact 下的样张，文案写在 `messages/<locale>/ui-preview.json`。
+  验证：本地 `/dev/ui#type-scale` 在浅色与深色、两种密度下截图，与 D1 副本对照，证据写入 `EVIDENCE_DIR`。〔D1〕（已完成：1280 与 390 宽、浅深色、两种密度共 8 张，与 Main.png 一致。）
+- [x] 3.3 `docs/design-system.md` §3.2：字号阶梯一行改为列出全部角色，附 D2 的对照表。验证：文档中的角色与 `globals.css` 一致。〔D1、D2〕（已完成：文章标题按 A 落 display。）
+- [x] 3.4 `native-font-size` 规则（决策 2）：用 `--snapshot-baseline native-font-size` 生成基线并写入 `pendingReplacement`，把基线写进测试中的上限快照（预计约 215 处，即 apps 202 加插件 13），并在 `RULE_SINCE` 登记引入版本。
   测试覆盖：带前缀、`/行高` 后缀、模板字符串、`cn()` 参数中的原生字号都报错，`text-body` 等角色不报错。
-  验证：`pnpm check` 通过；在任一文件新加 `text-sm` 后 `pnpm check:ui` 失败并给出角色列表。〔第 1 组、D1〕
+  验证：`pnpm check` 通过；在任一文件新加 `text-sm` 后 `pnpm check:ui` 失败并给出角色列表。〔第 1 组、D1〕（已完成：实测基线 215 处 / 63 个文件，apps 202 加插件 13；`RULE_SINCE` 暂记 0.12.0，发版时核对。）
 
 ## 4. 间距、断点与内容宽度成文（一个 PR，依赖 2.2、2.3）
 

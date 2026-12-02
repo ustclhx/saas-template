@@ -18,6 +18,7 @@ import { ThemeToggle } from '../theme/theme-toggle.tsx'
 import { LinkingSection } from './section-linking.tsx'
 import { MarketingSection } from './section-marketing.tsx'
 import { ShareCardsSection } from './section-share-cards.tsx'
+import { TypeScaleSection } from './section-type-scale.tsx'
 import {
   BadgeTooltipSection,
   ButtonSection,
@@ -50,6 +51,7 @@ const ChatComponentsSection = lazy(() =>
 
 /** 目录顺序与页面各节一致（锚点 id → 标题） */
 const SECTIONS = [
+  ['type-scale', 'Type scale'],
   ['button', 'Button'],
   ['fields', 'Input'],
   ['select', 'Select'],
@@ -147,6 +149,7 @@ export function UiPreviewPage() {
             </ul>
           </nav>
         </header>
+        <TypeScaleSection />
         <ButtonSection />
         <FieldsSection />
         <SelectSection />

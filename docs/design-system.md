@@ -91,13 +91,53 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 | 表面阶梯 | `--surface-1` … `--surface-8` | `bg-surface-1` … `bg-surface-8` | 浅色靠阴影分层，深色层级越高越亮 |
 | 阴影 | `--shadow-1` … `--shadow-8` | `shadow-surface-1` … `shadow-surface-8` | 与表面层级配对使用 |
 | 圆角 | `--radius` | `rounded-sm/md/lg/xl` | 基准值；控件 `rounded-lg`、容器 `rounded-xl`；按钮、选择器与弹窗的形状另由 `ui.shape` 控制 |
-| 字号阶梯 | `--fs-*` / `--lh-*`（display、title、subtitle、body、caption、micro，各含 `-compact`） | `text-display` `text-title` `text-subtitle` `text-body` `text-caption` `text-micro` | 页面只用这六个角色，不写任意字号 |
+| 字号阶梯 | `--fs-*` / `--lh-*`（hero、display、heading-lg、heading、title、subtitle、body、caption、micro，各含 `-compact`；hero 在视口 ≥ 40rem 时由媒体查询切换） | `text-hero` `text-display` `text-heading-lg` `text-heading` `text-title` `text-subtitle` `text-body` `text-caption` `text-micro` | 页面只用这九个角色，不写原生或任意字号（`check:ui` 的 `native-font-size`）；取值、用途与对照表见下文「字号阶梯」 |
 | 容器查询 | `--container-chat-message`（23rem） | `@chat-message:` | ChatMessage 助手消息的版式阈值，见 §6.1 |
 | 层级 | `--z-sticky` `--z-overlay` `--z-modal` `--z-popover` `--z-tooltip` `--z-toast` | — | 离开组件流的浮层只用这些值；Toast 在模态与提示之上 |
 | 控件 | `--control-border` `--field-border` `--switch-thumb-on` `--switch-thumb-off` | — | 复选框边框与开关关闭轨道、输入类边框、开关滑块 |
 | 字体 | `--font-sans` | `font-sans` | 自托管 Inter 可变字体（opsz），中文回退系统字体 |
 
 新增 token 先改基线（模板）或品牌层（项目），再用工具类引用；页面中不出现原始颜色值。
+
+**字号阶梯**（设计稿 D1、D2：[`type-scale/`](design-system/prototypes/type-scale/)，使用者 2026-12-02 确认）。
+角色只管字号与行高，字重（`font-semibold`、`font-bold`）与字距（`tracking-tight`）由页面给出；字号与明暗无关。
+取值的唯一来源是 `packages/ui/src/lib/type-scale.ts` 的 `typeStyles`（hero 的宽屏值在 `wideTypeStyles`），
+`globals.css` 的变量须与之一致（`packages/ui/test/type-scale.test.ts` 校验）；`/dev/ui#type-scale` 有全部角色的样张。
+
+| 角色 | 工具类 | default 字号 / 行高（px） | compact 字号 / 行高（px） | 用途 |
+|---|---|---|---|---|
+| hero | `text-hero` | 36 / 40，视口 ≥ 640 为 48 / 52 | 32 / 36，视口 ≥ 640 为 40 / 44 | 营销首屏与营销页面的主标题，每页至多一个 |
+| display | `text-display` | 28 / 34 | 24 / 30 | 营销区块标题、文章标题、价格等大数字 |
+| heading-lg | `text-heading-lg` | 24 / 32 | 20 / 26 | 应用页与后台页的页面标题 |
+| heading | `text-heading` | 20 / 28 | 18 / 24 | 页面内的区块标题、长文二级标题、首屏导语 |
+| title | `text-title` | 16 / 22 | 15 / 20 | 卡片与分组标题、长文正文、导语 |
+| subtitle | `text-subtitle` | 14 / 20 | 13 / 18 | 小标题（配半粗） |
+| body | `text-body` | 14 / 20 | 12 / 18 | 界面正文、表格、表单 |
+| caption | `text-caption` | 12 / 16 | 11 / 14 | 说明文字、徽标、时间 |
+| micro | `text-micro` | 11 / 14 | 10 / 12 | 角标、键帽等极小文字 |
+
+新增或修改角色属于新增 token，由使用者确认；改 `typeStyles` 后运行 `node packages/ui/scripts/generate-type-scale.mjs`
+重新生成 `typeClasses`，并同步 `globals.css` 与 `lib/utils.ts` 的 tailwind-merge 字号组。
+
+**原生字号 → 角色对照表**（D2）。存量替换只换字号类：原有的字重、字距、颜色类与行高覆盖（`leading-7`、`leading-normal` 等）原样保留，
+没有行高覆盖的随角色；带断点前缀的成对写法合并为一个角色类，断点切换由角色负责。`plugins/` 按同一张表处理。
+表中没有覆盖的情况先问设计师，不自行决定。
+
+| 原生类 | 落到角色 | 说明 |
+|---|---|---|
+| `text-xs` | caption | 不用 micro；micro 只留给角标与键帽 |
+| `text-sm` | body | 带半粗的小标题也落 body，保留原有字重 |
+| `text-base` | title | 字号不变，行高 24 → 22；原有 `leading-*` 保留 |
+| `text-lg` | title；紧跟 hero 的两处导语落 heading | heading 的两处：`features/marketing/sections/hero.tsx`、`features/marketing/pricing-page.tsx` |
+| `text-xl` | heading | |
+| `text-2xl` | heading-lg | |
+| `text-3xl` | display | 营销区块标题，30 → 28 |
+| `text-4xl` | 按页面落 hero 或 display | hero：`sections/hero.tsx`、`pricing-page.tsx`、`blog/blog-hub.tsx`、`routes/guides/index.tsx`、`not-found.tsx`；display：`routes/blog/$slug.tsx`、`routes/guides/$slug.tsx`、`routes/legal/$slug.tsx` |
+| `text-5xl` | hero | 与 `text-4xl` 成对出现（`text-4xl sm:text-5xl`）时两个类合并为一个 `text-hero` |
+
+路径相对 `apps/web/src`（`sections/` 指 `features/marketing/sections/`，`blog/` 指 `features/marketing/blog/`，`not-found.tsx` 在 `features/marketing/`）。
+文章标题（来自内容、可能很长）按画布推荐的 A 落 display，页面自己写死的短标题落 hero。
+以后改成 B（文章标题也落 hero）只需改 `routes/blog/$slug.tsx`、`routes/guides/$slug.tsx`、`routes/legal/$slug.tsx` 三处落点。
 
 **字体预加载**（add-marketing-critical-path）：根布局对 `apps/web/src/features/theme/fonts.project.ts` 的
 `projectFontPreloads(defaults)` 返回的每一项输出 `<link rel="preload" as="font">`，默认是模板的 Inter 拉丁子集（约 71KB）。
