@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -8,6 +8,7 @@ import { createRedactor } from './lib/redact.mjs'
 import { ArgumentError, exitCodeFor, runSteps, STATUS, selectSteps } from './lib/steps.mjs'
 import {
   environmentTarget,
+  foreignAppUrlNotice,
   loadTargets,
   repoNameFromRemote,
   resolveProjectName,
@@ -396,6 +397,114 @@ describe('目标推导', () => {
     })
     assert.equal(targets.environments.production.appUrl, 'https://self.example')
     assert.notEqual(targets.environments.staging.appUrl, 'https://self.example')
+  })
+})
+
+describe('--app-url 指向别的项目', () => {
+  const foreignOf = (committed, appUrl) =>
+    environmentTarget('production', { APP_URL: committed }, { appUrl }).foreignAppUrl
+
+  it('已提交的 APP_URL 是公开 https 域名且与 --app-url 不同：标记并给出提示', () => {
+    assert.deepEqual(foreignOf('https://app.ezarouter.cc', 'https://arcanumber.com'), {
+      appUrlHost: 'arcanumber.com',
+      committedHost: 'app.ezarouter.cc',
+    })
+    const target = environmentTarget(
+      'production',
+      { APP_URL: 'https://app.ezarouter.cc' },
+      { appUrl: 'https://arcanumber.com' },
+    )
+    assert.match(
+      foreignAppUrlNotice(target),
+      /--app-url 的域名 arcanumber\.com 与本仓库 env\.production 的 APP_URL（app\.ezarouter\.cc）不一致.*配置写入不适用/,
+    )
+  })
+
+  it('同一域名（去 www、大小写不同）、APP_URL 为空、http、localhost 或未给 --app-url：不标记', () => {
+    assert.equal(foreignOf('https://www.Example.com', 'https://example.com/path'), null)
+    assert.equal(foreignOf('', 'https://self.example'), null)
+    assert.equal(foreignOf(undefined, 'https://self.example'), null)
+    assert.equal(foreignOf('http://localhost:3000', 'https://self.example'), null)
+    assert.equal(foreignOf('https://localhost', 'https://self.example'), null)
+    assert.equal(foreignOf('https://127.0.0.1:8443', 'https://self.example'), null)
+    assert.equal(foreignOf('http://app.example.com', 'https://self.example'), null)
+    assert.equal(foreignOf('https://app.example.com', undefined), null)
+    assert.equal(foreignAppUrlNotice(environmentTarget('production', {})), undefined)
+  })
+
+  it('只作用于 --env 指定的环境', async () => {
+    const targets = await loadTargets({
+      root: ROOT,
+      appUrl: 'https://other-project.example',
+      appUrlEnv: 'staging',
+    })
+    assert.equal(targets.environments.staging.foreignAppUrl?.appUrlHost, 'other-project.example')
+    assert.equal(targets.environments.production.foreignAppUrl, null)
+  })
+
+  /** --apply 跑 manifest：本机清单照写；返回输出与 docs/growth-sources.md 是否被写。 */
+  async function applyManifest(targets, env = 'production') {
+    const root = mkdtempSync(join(tmpdir(), 'growth-foreign-'))
+    try {
+      mkdirSync(join(root, 'docs'))
+      writeFileSync(join(root, 'docs/growth-sources.md'), 'original\n')
+      const out = []
+      const code = await run(['--apply', '--env', env, '--project', 'demo'], {
+        root,
+        registry: [(await import('./steps/manifest.mjs')).manifestStep],
+        targets,
+        env: {},
+        keychain: {},
+        exec: async () => ({ code: 1, stdout: '', stderr: '' }),
+        stdout: (line) => out.push(line),
+        stderr: (line) => out.push(line),
+      })
+      return {
+        code,
+        out: out.join('\n'),
+        doc: readFileSync(join(root, 'docs/growth-sources.md'), 'utf8'),
+        manifest: existsSync(join(root, 'test-results/growth/demo.json')),
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  const withProduction = (vars, appUrl) => ({
+    ...fakeTargets,
+    environments: {
+      ...fakeTargets.environments,
+      production: environmentTarget('production', vars, { appUrl }),
+    },
+  })
+
+  it('不一致：输出提示，manifest 不改写 docs/growth-sources.md，本机清单照写', async () => {
+    const result = await applyManifest(
+      withProduction({ APP_URL: 'https://app.ezarouter.cc' }, 'https://arcanumber.com'),
+    )
+    assert.equal(result.code, 0)
+    assert.match(
+      result.out,
+      /提示：--app-url 的域名 arcanumber\.com 与本仓库 env\.production 的 APP_URL/,
+    )
+    assert.match(result.out, /--app-url 指向别的项目，不改 docs\/growth-sources\.md/)
+    assert.equal(result.doc, 'original\n')
+    assert.equal(result.manifest, true)
+  })
+
+  it('一致、APP_URL 为空或 localhost：行为不变，--apply 改写 docs/growth-sources.md', async () => {
+    for (const [vars, appUrl] of [
+      [{ APP_URL: 'https://www.example.com' }, 'https://example.com'],
+      [{ APP_URL: '' }, 'https://self.example'],
+      [{ APP_URL: 'http://localhost:3000' }, 'https://self.example'],
+    ]) {
+      const result = await applyManifest(withProduction(vars, appUrl))
+      assert.equal(result.code, 0)
+      assert.doesNotMatch(result.out, /提示：--app-url/)
+      assert.match(result.out, /docs\/growth-sources\.md 有变化，请提交/)
+      assert.match(result.doc, /growth-sources:json/)
+      assert.equal(result.manifest, true)
+    }
   })
 })
 

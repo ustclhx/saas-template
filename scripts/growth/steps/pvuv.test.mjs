@@ -448,6 +448,77 @@ describe('--write-config', () => {
   })
 })
 
+describe('--app-url 指向别的项目', () => {
+  /** 本仓库 production 的 APP_URL 为 example.com，--app-url 给另一个（或同一个）域名。 */
+  function appUrlTargets(root, appUrl) {
+    const vars = parseJsonc(readFileSync(join(root, WRANGLER), 'utf8')).env.production.vars
+    return {
+      analytics: { enabled: true },
+      environments: { production: environmentTarget('production', vars, { appUrl }) },
+    }
+  }
+
+  it('不一致且给了 --write-config：阻塞，不调用 pvuv、不写任何文件（计划与执行模式）', async () => {
+    const root = tempRoot({ wrangler: singleSiteWrangler() })
+    const before = snapshot(root)
+    const targets = appUrlTargets(root, 'https://other.example')
+    for (const apply of [false, true]) {
+      const pvuv = fakePvuv({ registered: { 'other.example': 'site_other' } })
+      const result = await pvuvStep.run(
+        context({ root, fetch: pvuv.fetch, apply, writeConfig: true, targets }),
+      )
+      assert.equal(result.status, 'blocked')
+      assert.match(result.missing[0].how, /--app-url 的域名 other\.example 与本仓库/)
+      assert.equal(pvuv.calls.length, 0)
+      assertNoLeak(result)
+    }
+    assert.deepEqual(snapshot(root), before)
+  })
+
+  it('不一致、未给 --write-config：只查 site id，给出提示，不建议写入本仓库配置', async () => {
+    const root = tempRoot({ wrangler: singleSiteWrangler() })
+    const before = snapshot(root)
+    const targets = appUrlTargets(root, 'https://other.example')
+    const { fetch } = fakePvuv({ registered: { 'other.example': 'site_other' } })
+    const result = await pvuvStep.run(context({ root, fetch, apply: true, targets }))
+    assert.equal(result.status, 'ok', result.summary)
+    assert.match(result.summary, /other\.example=site_other；--app-url 指向别的项目/)
+    assert.equal(result.actions.length, 1)
+    assert.match(result.actions[0], /配置写入不适用/)
+    assert.ok(!result.actions.some((action) => action.includes('将写入')))
+    assert.deepEqual(result.manifest.pvuv.sites, { 'other.example': 'site_other' })
+
+    // 还没有 site 时，计划里不再建议「建站后写入配置」
+    const plan = await pvuvStep.run(context({ root, fetch: fakePvuv().fetch, targets }))
+    assert.equal(plan.status, 'planned')
+    assert.ok(!plan.actions.some((action) => action.includes('--write-config 自动写入')))
+    assert.match(plan.actions.at(-1), /配置写入不适用/)
+    assert.deepEqual(snapshot(root), before)
+  })
+
+  it('一致或 APP_URL 为 localhost：行为不变，--apply --write-config 照常写配置', async () => {
+    for (const [wrangler, appUrl, host] of [
+      [singleSiteWrangler(), 'https://www.example.com', 'example.com'],
+      [
+        singleSiteWrangler('localhost:3000').replace('https://localhost', 'http://localhost'),
+        'https://self.example',
+        'self.example',
+      ],
+    ]) {
+      const root = tempRoot({ wrangler })
+      const targets = appUrlTargets(root, appUrl)
+      assert.equal(targets.environments.production.foreignAppUrl, null)
+      const { fetch } = fakePvuv({ registered: { [host]: 'site_xxx1' } })
+      const result = await pvuvStep.run(
+        context({ root, fetch, apply: true, writeConfig: true, targets }),
+      )
+      assert.equal(result.status, 'done', result.summary)
+      const web = parseJsonc(readFileSync(join(root, WRANGLER), 'utf8'))
+      assert.equal(web.env.production.vars.PVUV_SITES, `${host}=site_xxx1`)
+    }
+  })
+})
+
 describe('配置改写函数', () => {
   it('mergedSites：单站也写成映射，保留其他域名，格式错误时报错', () => {
     assert.deepEqual(mergedSites('', ['a.example'], { 'a.example': 'x' }), {

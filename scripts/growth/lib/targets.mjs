@@ -88,6 +88,40 @@ function readTemplateVersion(root) {
   }
 }
 
+const LOOPBACK = /^(?:localhost|.+\.localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/
+
+/** 公开的 https 地址返回规范化域名（去 www、小写）；空值、http、localhost 与回环地址返回 undefined。 */
+function publicHttpsHost(url) {
+  try {
+    const parsed = new URL(url)
+    const host = hostOf(url)
+    return parsed.protocol === 'https:' && host && !LOOPBACK.test(host) ? host : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * --app-url 是否指向别的项目：本仓库该环境的 APP_URL 是公开的 https 域名，且与 --app-url 的域名不同。
+ * 这时命令是在核对别的项目（例如从模板仓库核对衍生项目），本仓库的配置与数据源文档都不适用。
+ * APP_URL 为空或 localhost（自托管常见情况）时不算，--app-url 照常作为本项目的地址。
+ */
+function foreignAppUrl(committed, appUrl) {
+  if (!appUrl) return null
+  const committedHost = publicHttpsHost(committed)
+  const appUrlHost = hostOf(appUrl)
+  return committedHost && appUrlHost && committedHost !== appUrlHost
+    ? { appUrlHost, committedHost }
+    : null
+}
+
+/** 目标环境的 --app-url 指向别的项目时返回提示，否则返回 undefined；计划、执行输出与各步骤共用。 */
+export function foreignAppUrlNotice(target) {
+  const foreign = target?.foreignAppUrl
+  if (!foreign) return undefined
+  return `--app-url 的域名 ${foreign.appUrlHost} 与本仓库 env.${target.name} 的 APP_URL（${foreign.committedHost}）不一致，视为核对别的项目：配置写入不适用（不写 apps/web/wrangler.jsonc、template.config.ts 与 docs/growth-sources.md）`
+}
+
 /** 单个环境的目标：站点地址、生产访问域名、Plausible 与 pvuv 映射。 */
 export function environmentTarget(name, vars = {}, { appUrl } = {}) {
   const url = appUrl || vars.APP_URL || ''
@@ -108,6 +142,7 @@ export function environmentTarget(name, vars = {}, { appUrl } = {}) {
       sites: plausible.sites,
     },
     pvuv: { site: vars.PVUV_SITE || '', sites: pvuv.sites },
+    foreignAppUrl: foreignAppUrl(vars.APP_URL, appUrl),
   }
 }
 
