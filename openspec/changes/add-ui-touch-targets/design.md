@@ -262,9 +262,9 @@
 
 ### 8. 验收截图脚本
 
-- **位置**：`apps/web/e2e/touch-targets.spec.ts`，由现有的 `apps/web/playwright.config.ts` 运行。
-  - 只在本地运行。CI 只跑 smoke 配置（`docs/ci.md` §1），不增加 CI 时间。
-  - 运行命令：`pnpm --filter @saas/web exec playwright test e2e/touch-targets.spec.ts`。
+- **位置**：`apps/web/e2e/touch-targets.spec.ts`，由独立的 `apps/web/playwright.touch-targets.config.ts` 运行（沿用默认配置的本地服务与夹具）。
+  - 只在本地按需运行。默认配置忽略该用例：PR 的 CI 只跑 smoke 配置，Nightly 跑默认配置的完整 e2e，两者都不带上它。
+  - 运行命令：`pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts`。
 - **触屏模拟**：在 Chromium 下用 `test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })`。
   - 用例开头断言 `matchMedia('(pointer: coarse)').matches === true`，断言失败就停下，不出截图，避免把鼠标模式的截图当成触屏证据。
   - 不用 `devices['iPhone 13']`：它默认 WebKit，CI 与本地只安装了 Chromium（`docs/ci.md`「install-chromium」）。

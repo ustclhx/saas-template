@@ -34,7 +34,7 @@
 
 ## 2. 触屏截图脚本（一个 PR）
 
-- [ ] 2.1 新建 `apps/web/e2e/touch-targets.spec.ts`（design 决策 8）：
+- [x] 2.1 新建 `apps/web/e2e/touch-targets.spec.ts`（design 决策 8）：
   - 触屏组用 `test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })`，开头断言 `matchMedia('(pointer: coarse)').matches` 为 true；
   - 桌面组用默认桌面设备，1440×900；
   - 页面：
@@ -50,6 +50,9 @@
 
   本组只截图，不断言高度（高度断言由第 3 组加入）。
   验证：`pnpm --filter @saas/web exec playwright test e2e/touch-targets.spec.ts` 在 main 上通过，并生成 14 张基线截图（触屏 6 页 × 2，桌面 2 页 × 浅色）；基线提交到证据库。〔现在〕
+  完成：默认配置会被 Nightly 的完整 e2e 选中，改由独立的 `playwright.touch-targets.config.ts` 运行（默认配置忽略该用例），
+  命令为 `pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts`；在 main（37ddd752）上 14 项通过，
+  基线在证据库 `add-ui-touch-targets/touch-targets/37ddd752/`。
 
 ## 3. 核心：尺寸阶梯与 Button（一个 PR，依赖第 2 组）
 

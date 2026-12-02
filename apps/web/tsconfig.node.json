@@ -20,6 +20,7 @@
     "playwright.smoke.config.ts",
     "playwright.disconnect.config.ts",
     "playwright.stripe.config.ts",
+    "playwright.touch-targets.config.ts",
     "scripts",
     "src/version.d.ts",
     "test/global-setup.ts",
