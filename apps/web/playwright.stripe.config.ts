@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 import { loadEnv } from 'vite'
+import { logTo, serverLogPath } from './e2e/server-log.ts'
 import { liveTarget, stagingUrl } from './e2e-live/live-env.ts'
 
 // 真实 Stripe 测试模式的端到端验收（openspec add-billing-and-credits tasks.md 10.1，staging 场景复用于 11.1）。
@@ -14,7 +15,6 @@ import { liveTarget, stagingUrl } from './e2e-live/live-env.ts'
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const worktreeEnv = loadEnv('worktree', repoRoot, '')
 const webPort = Number(worktreeEnv.WEB_PORT ?? 3000)
-const authLogPath = process.env.E2E_AUTH_LOG ?? '/tmp/p2-stripe-live-auth.log'
 const local = liveTarget === 'local'
 
 export default defineConfig({
@@ -34,7 +34,7 @@ export default defineConfig({
   ...(local && {
     webServer: [
       {
-        command: `pnpm dev > '${authLogPath.replaceAll("'", "'\\''")}' 2>&1`,
+        command: logTo('pnpm dev', serverLogPath('stripe-live-auth')),
         url: `http://localhost:${webPort}/api/health`,
         reuseExistingServer: false,
         timeout: 120_000,

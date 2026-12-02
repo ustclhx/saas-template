@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test'
+import { logTo, serverLogPath } from './e2e/server-log.ts'
 import base from './playwright.config.ts'
 
 if (process.env.STAGING_URL || process.env.E2E_REAL_TURNSTILE === '1' || process.env.CLOUDFLARE_ENV)
@@ -17,7 +18,7 @@ export default defineConfig({
   use: { ...base.use, trace: 'off', video: 'off', screenshot: 'off', serviceWorkers: 'block' },
   webServer: {
     ...(Array.isArray(base.webServer) ? base.webServer[0] : base.webServer),
-    command: 'pnpm exec vite dev --config e2e/smoke.vite.ts > /tmp/ci-e2e-smoke.log 2>&1',
+    command: logTo('pnpm exec vite dev --config e2e/smoke.vite.ts', serverLogPath('e2e-smoke')),
     env: {
       ...(Array.isArray(base.webServer) ? base.webServer[0]?.env : base.webServer?.env),
       WRANGLER_SEND_METRICS: 'false',
