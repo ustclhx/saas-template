@@ -278,6 +278,9 @@
   单独发布为 PATCH；与 `add-ui-scale-rules` 第 3 或第 5 组同版本发布时随之为 MINOR。验证：`node scripts/template-release.mjs check --version <版本>` 通过，索引行存在。
   （已起草：`docs/upgrades/add-ui-touch-targets-draft.md`，发版准备时已并入 `docs/upgrades/0.12.0.md` 并删除草稿；另写明鼠标设备上唯一的例外（筛选条 Apply / Reset 与 Remove mapping 32 → 36）
   与收尾 PR 新导出的 `touchHitClass`、`touchHitYClass`。版本号、日期与 `template-release.mjs check` 由协调者发版时完成。）
-- [ ] 6.2 main 的 Deploy staging 成功后打模板 tag，通知衍生项目
+- [x] 6.2 main 的 Deploy staging 成功后打模板 tag，通知衍生项目
+  （发版部分已完成：随 `add-ui-scale-rules` 同版本发布为 MINOR，`template-v0.12.0` 打在 main `fbd2341a`（2026-12-03），Deploy staging（run 46929702842）success。通知衍生项目由协调者另行安排。）
 - [ ] 6.3 xuanxue-saas 同步时，用第 2 组的方式截手机关键页（首页、工具页表单、个人档案页、登录、工作台手机抽屉与账户菜单、对话页），浅色与深色，交设计师看。product-res 在同步到本版本时同样处理（配置页、类目列表与报告页、登录、工作台抽屉），并决定 7 处 `SelectTrigger className="h-8"` 是否加 `pointer-coarse:h-8`〔在各自仓库执行〕
-- [ ] 6.4 第 3 至 5 组全部合并后归档本 change，规格同步到主 specs
+  （未完成，归档时保留未勾：在衍生项目同步到 0.12.0 时执行，由协调者另行安排；升级说明「验证」第 3 条已列出两个项目要截的页面，「可选动作」第 3 条写明 product-res 的 7 处 `SelectTrigger`。）
+- [x] 6.4 第 3 至 5 组全部合并后归档本 change，规格同步到主 specs
+  （2026-12-03 完成：第 3 至 5 组均已合并；规格已同步到 `openspec/specs/design-system/spec.md`（新增三条触屏要求）。6.3 在衍生项目执行，带未勾项归档。）
