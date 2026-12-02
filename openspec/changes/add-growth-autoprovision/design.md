@@ -404,6 +404,8 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
 e2e `apps/web/e2e/pvuv.spec.ts`（`playwright.pvuv.config.ts`，开发服务器启用 `PVUV_SITE`，测试时只读下载真实 f.js，拦截上报地址、不向真实服务上报）
 依次直接打开各敏感页、客户端跳到普通公开页，以及 f.js 已加载时客户端跳进、跳出敏感页，断言上报正文中没有令牌、邀请 id 与个人数据。
 反向对照：把占位改成原样放行时，该用例失败（上报正文含令牌）。
+该 e2e 只在本地运行（`pnpm --filter @saas/web exec playwright test -c playwright.pvuv.config.ts`，需要访问 www.pvuv.ai）：默认配置的 `testIgnore` 忽略 `pvuv.spec.ts`，
+nightly 的 `test:e2e`、CI 的 smoke 与部署流水线的 `--project staging` / `--project production` 都不会选中它（`playwright test --list` 核对，2026-12-02）。
 
 **已知限制**：`check-wrangler-envs` 只校验 `apps/web/wrangler.jsonc` 的 `PVUV_SITE(S)`，不覆盖 `template.config.ts` 的 `analytics.pvuvSite(s)`（selfhost 预渲染用），
 后者的格式与 staging / production 隔离由维护者自行核对（PR #558 评审 S4）。
