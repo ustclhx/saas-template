@@ -18,6 +18,12 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # 各 e2e 步骤的结果（success / failure / skipped；前置步骤失败导致未运行时为空），供 notify-failure 写明哪一步失败。
+    outputs:
+      full: ${{ steps.full.outcome }}
+      subject-chat: ${{ steps.subject-chat.outcome }}
+      chat-disconnect: ${{ steps.chat-disconnect.outcome }}
+      agents: ${{ steps.agents.outcome }}
     # 服务与连接配置沿用 ci.yml/e2e-smoke；全量夹具要求独立库使用 saas_wt_ 前缀。
     services:
       postgres:
@@ -56,14 +62,42 @@ jobs:
       - run: pnpm build
       # 沿用默认配置的全部离线用例，不选用 Stripe/AI 联通配置，也不增加测试 retry。
       - name: Run full local e2e
+        id: full
         run: pnpm --filter @saas/web test:e2e --reporter=github,html
       # 嵌入式 SubjectChat（add-ai-chat-components 5.2）：独立 dev 配置登记测试对象类型，默认配置忽略该用例。
       # 前一步失败时仍运行，两份报告都保留。
+      # 以下各 e2e 步骤都写各自子目录（默认配置的输出在 test-results/、playwright-report/ 根），
+      # 只能排在全量步骤之后：Playwright 运行前会清空自己的输出目录。
       - name: Run embedded subject chat e2e
+        id: subject-chat
         if: success() || failure()
         run: pnpm --filter @saas/web exec playwright test -c playwright.subject-chat.config.ts --reporter=github,html --output test-results/subject-chat
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/subject-chat
+      # 对话断连与 hold 回收（docs/06-ai.md「对话断连回归用例」）：独立 Vite 配置注入脚本化模型；本地实测约 2 分钟。
+      - name: Run chat disconnect e2e
+        id: chat-disconnect
+        if: success() || failure()
+        run: pnpm --filter @saas/web exec playwright test -c playwright.disconnect.config.ts --reporter=github,html --output test-results/chat-disconnect
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/chat-disconnect
+      # Agents 插件（docs/06-ai.md「本地浏览器验收」）：按插件解析结果判断启用，与生成插件注册文件同一逻辑；
+      # 衍生项目未启用 agents 时跳过。本地实测约 2 分钟（含首次编译），放在本 job 内，不另起 runner。
+      - name: Decide agents coverage
+        id: agents-scope
+        if: success() || failure()
+        run: |
+          enabled=$(node --input-type=module -e "import { generatePlugins } from './scripts/plugins/plugins.mjs'; const { plugins } = await generatePlugins({ write: false, notify: () => {} }); console.log(plugins.some(({ manifest }) => manifest.id === 'agents'))")
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          if [ "$enabled" != true ]; then
+            echo "未启用 agents 插件，跳过 agents e2e" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run agents e2e
+        id: agents
+        if: (success() || failure()) && steps.agents-scope.outputs.enabled == 'true'
+        run: pnpm --filter @saas/web exec playwright test -c playwright.agents.config.ts --reporter=github,html --output test-results/agents
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/agents
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
@@ -243,11 +277,22 @@ jobs:
           PVUV_REASON: ${{ needs.pvuv-fjs-check.outputs.reason }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          failed_jobs=$(jq -r 'to_entries | map(select(.value.result == "failure") | .key) | join(", ")' <<< "$JOB_RESULTS")
+          # e2e-full 含多套 e2e 步骤，失败 job 后用括号列出其失败步骤（取自该 job 的 outputs），
+          # 如 e2e-full（chat-disconnect）。括号为空说明失败在 e2e 步骤之外（安装、构建等），看日志。
+          failed_jobs=$(jq -r 'to_entries | map(select(.value.result == "failure") | .key + (
+            [(.value.outputs // {}) | to_entries[] | select(.value == "failure") | .key]
+            | if length > 0 then "（" + join("、") + "）" else "" end)) | join(", ")' <<< "$JOB_RESULTS")
           run_date=$(date -u +%F)
           title="[Nightly] ${run_date}: ${failed_jobs}"
           body_file="$RUNNER_TEMP/nightly-failure.md"
           printf '日期（UTC）：%s\n\n失败 job：%s\n\n运行：%s\n' "$run_date" "$failed_jobs" "$RUN_URL" > "$body_file"
+          if jq -e '."e2e-full".result == "failure"' <<< "$JOB_RESULTS" > /dev/null; then
+            # 每一步各有报告目录：playwright-report/ 根为全量，其余在同名子目录（artifact playwright-full-report-and-traces）。
+            # 空值的 output 可能不出现在 needs 中，按固定步骤列表取值。
+            steps_line=$(jq -r '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents"]
+              | map(. as $k | "\($k)=\(($o[$k] // "") | if . == "" then "未运行" else . end)") | join("，")' <<< "$JOB_RESULTS")
+            printf '\ne2e-full 各步骤：%s。报告在 artifact 的 playwright-report/ 根目录（full）与同名子目录。\n' "$steps_line" >> "$body_file"
+          fi
           # e2e 与生成器的指引不适用于 pvuv 巡检，按失败的 job 分别追加。
           if jq -e 'to_entries | any(.value.result == "failure" and .key != "pvuv-fjs-check")' <<< "$JOB_RESULTS" > /dev/null; then
             printf '\ne2e 与生成器验证：请检查日志与 Playwright artifact，区分过时断言与真实缺陷；不得跳过、删除用例或增加 retry 掩盖失败。\n' >> "$body_file"

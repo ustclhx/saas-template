@@ -4,6 +4,24 @@
 
 本 PR 不运行 staging，不部署，也不勾选 OpenSpec。脚本通过不等于 media 7.1/7.2、chat 5.1、admin 6.1 或 observability 1.2 全部验收完成。
 
+## 什么时候必须跑
+
+验收脚本不在 PR CI 与 nightly 中运行（其他 e2e 配置见 [CI 规范 §6](../ci.md#6-e2e-配置一览)）。PR 改动命中下表时，
+有 `.local` 入口的先在本 worktree 隔离库跑本地入口，结果写进 PR 描述；合并且 main 自动发布到 staging 后，
+由协调者在同一 SHA 上跑对应的 staging 入口。发布模板 MINOR 版本前，至少在 staging 跑一次默认入口与 `fault.config.ts`。
+
+| 配置（`e2e/staging-acceptance/`） | 必须运行的改动 |
+| --- | --- |
+| `playwright.config.ts`（默认）/ `local.config.ts` | 媒体提交、预扣与结算，聊天接口，后台模型与积分调整，AI Gateway 或 Sentry 观测配置 |
+| `fault.config.ts` / `fault.local.config.ts`、`fault.management.local.config.ts` | 媒体或文本的失败、取消、退款、超时路径，故障注入，服务商切换（fallback）与标准参数 |
+| `provider-media.config.ts` / `provider-media.local.config.ts` | Replicate、kie 等服务商的提交、回调验签、转存与结算 |
+| `studio.config.ts` / `studio.local.config.ts` | Studio 创作、作品发布、公开画廊与媒体、举报与后台审核 |
+| `share-cards.config.ts` | 分享卡片与 OG 图片 |
+| `harden-ai.config.ts` / `harden-ai.local.config.ts` | AI 免费失败与免费取消的限额、窗口，不确定提交的处理 |
+| `harden-auth.config.ts` / `harden-auth.local.config.ts` | CSP 与安全头、删号与保留期清理、验证码与重置密码限流；会触发认证限流，排在其他验收之后最后跑 |
+
+只改文案、样式或与上表无关的模块时不需要运行。拿不准是否命中时按命中处理，并在 PR 中说明。
+
 ## 环境与执行（协调者）
 
 在已忽略的 `.env.local` 中填写以下变量；不要把值粘贴到命令、卡片或 PR：
