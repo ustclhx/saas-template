@@ -101,11 +101,12 @@ async function signIn(page: Page) {
   await page.context().addCookies(session.cookies)
 }
 
-/** 每个元素渲染后的高度（getBoundingClientRect，CSS 像素） */
+/** 每个元素的布局高度（offsetHeight，CSS 像素）：弹出菜单的入场缩放仍在进行时
+ *  getBoundingClientRect 会带上 transform，量到的不是控件本身的高度 */
 async function heights(locator: Locator) {
   await expect(locator.first()).toBeVisible()
   return locator.evaluateAll((elements) =>
-    elements.map((element) => element.getBoundingClientRect().height),
+    elements.map((element) => (element as HTMLElement).offsetHeight),
   )
 }
 
