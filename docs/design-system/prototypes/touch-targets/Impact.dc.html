@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>手机上的前后对照</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.light{--bg:#fafafa;--card:#ffffff;--fg:#171717;--mfg:#6b6b6b;--muted:#f4f4f5;--bd:rgba(23,23,23,0.12);--sh:0 0 0 1px rgba(0,0,0,0.06),0 1px 1px -0.5px rgba(0,0,0,0.06);--sh5:0 0 0 1px rgba(0,0,0,0.06),0 6px 12px -3px rgba(0,0,0,0.12);--acc:#3362b1;--accbg:rgba(59,130,246,0.1);--hit:rgba(59,130,246,0.16);--hitbd:rgba(59,130,246,0.7);--pri:#171717;--pfg:#fafafa;--fill:#e5e5e5;--on:#3b82f6}
+.dark{--bg:#171717;--card:#252525;--fg:#f5f5f5;--mfg:#b0b0b0;--muted:#1e1e1e;--bd:rgba(245,245,245,0.14);--sh:0 0 0 1px rgba(255,255,255,0.08);--sh5:0 0 0 1px rgba(255,255,255,0.1),0 6px 12px -3px rgba(0,0,0,0.5);--acc:#7da7f9;--accbg:rgba(79,134,247,0.16);--hit:rgba(79,134,247,0.2);--hitbd:rgba(125,167,249,0.8);--pri:#f5f5f5;--pfg:#171717;--fill:#525252;--on:#4f86f7}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;background:var(--bg);color:var(--fg);min-height:2000px}
+.wrap{max-width:80rem;margin:0 auto;padding:40px 32px 48px;display:flex;flex-direction:column;gap:40px}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.cap{font-size:12px;line-height:16px;color:var(--mfg)}
+.sub{font-size:14px;line-height:20px;font-weight:600}
+.ttl{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em;margin:0}
+.trio{display:grid;grid-template-columns:390px 390px minmax(0,1fr);gap:24px;align-items:start}
+.ph{width:390px;background:var(--bg);border-radius:16px;box-shadow:inset 0 0 0 1px var(--bd);padding:20px 16px;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+.lab{display:inline-flex;align-items:center;height:22px;padding:0 10px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:600;align-self:flex-start}
+.lab.b{background:var(--muted);color:var(--mfg)}
+.lab.a{background:var(--accbg);color:var(--acc)}
+.card{background:var(--card);box-shadow:var(--sh);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:16px}
+.f{display:flex;flex-direction:column;gap:6px}
+.lb{font-size:14px;line-height:20px;font-weight:500}
+.inp{border-radius:8px;box-shadow:inset 0 0 0 1px var(--bd);background:var(--card);padding:0 12px;display:flex;align-items:center;font-size:16px;line-height:20px;min-width:0}
+.ph36{height:36px}.ph44{height:44px}
+.btn{display:inline-flex;align-items:center;justify-content:center;border-radius:8px;font:inherit;font-weight:500;border:0;white-space:nowrap;position:relative;flex-shrink:0}
+.p{background:var(--pri);color:var(--pfg)}
+.o{background:transparent;color:var(--fg);box-shadow:inset 0 0 0 1px var(--bd)}
+.h36{height:36px;padding:0 16px}.h44{height:44px;padding:0 16px}.h32{height:32px;padding:0 12px}
+.hit{position:absolute;left:0;right:0;top:50%;height:44px;transform:translateY(-50%);background:var(--hit);outline:1px dashed var(--hitbd);border-radius:8px;pointer-events:none}
+.tabs{display:flex;padding:4px;border-radius:10px;background:var(--muted);gap:2px}
+.tab{flex:1;display:flex;align-items:center;justify-content:center;border-radius:8px;font-weight:500;color:var(--mfg)}
+.tab.on{background:var(--card);color:var(--fg);box-shadow:var(--sh)}
+.li{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--bd)}
+.av{width:32px;height:32px;border-radius:9999px;background:var(--fill);flex-shrink:0}
+.menu{background:var(--card);box-shadow:var(--sh5);border-radius:12px;padding:4px;display:flex;flex-direction:column;width:220px;align-self:flex-end}
+.mi{display:flex;align-items:center;padding:0 8px;border-radius:8px}
+.mi.hv{background:var(--muted)}
+.sw{width:36px;height:20px;border-radius:9999px;background:var(--on);position:relative;flex-shrink:0}
+.sw::after{content:"";position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:9999px;background:#fff}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:12px;position:relative}
+.note{display:flex;flex-direction:column;gap:8px;padding-top:30px}
+ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.seg{display:inline-flex;padding:2px;border-radius:10px;gap:2px;background:var(--muted)}
+.seg button{font:inherit;color:var(--mfg);border:0;background:none;cursor:pointer;height:28px;padding:0 12px;border-radius:8px;font-weight:500}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--fg);box-shadow:var(--sh)}
+h3,p{margin:0}
+</style>
+</helmet>
+<div class="{{rootClass}}">
+<div class="wrap">
+
+  <div class="row" style="justify-content:space-between;align-items:flex-end;gap:24px">
+    <div class="col" style="gap:6px">
+      <span class="cap">saas-template · 控件触屏高度 · 方案 A 的效果</span>
+      <h1 class="dsp">手机上的前后对照（390 宽）</h1>
+      <p style="color:var(--mfg);max-width:48rem">左边是现在，右边是方案 A。虚线蓝框是外观不变、只扩大的点击区域。示例数据为中性示例。</p>
+    </div>
+    <div class="seg" role="group" aria-label="明暗">
+      <button type="button" aria-pressed="{{lightPressed}}" onClick="{{setLight}}">浅色</button>
+      <button type="button" aria-pressed="{{darkPressed}}" onClick="{{setDark}}">深色</button>
+    </div>
+  </div>
+
+  <section class="col" style="gap:12px">
+    <h2 class="ttl">1 · 登录表单</h2>
+    <div class="trio">
+      <div class="col" style="gap:8px"><span class="lab b">现在</span>
+        <div class="ph"><div class="card">
+          <h3 class="ttl">登录</h3>
+          <div class="f"><span class="lb">邮箱</span><div class="inp ph36">name@example.com</div></div>
+          <div class="f"><span class="lb">密码</span><div class="inp ph36">••••••••</div></div>
+          <button type="button" class="btn p h36">登录</button>
+          <button type="button" class="btn o h36">使用邮箱验证码登录</button>
+        </div></div>
+      </div>
+      <div class="col" style="gap:8px"><span class="lab a">方案 A</span>
+        <div class="ph"><div class="card">
+          <h3 class="ttl">登录</h3>
+          <div class="f"><span class="lb">邮箱</span><div class="inp ph44">name@example.com</div></div>
+          <div class="f"><span class="lb">密码</span><div class="inp ph44">••••••••</div></div>
+          <button type="button" class="btn p h44">登录</button>
+          <button type="button" class="btn o h44">使用邮箱验证码登录</button>
+        </div></div>
+      </div>
+      <div class="note">
+        <span class="sub">变化</span>
+        <ul><li>两个输入框和两个按钮各高 8px，卡片一共高 32px。</li><li>输入框里 16px 的字不再显得挤。</li><li>间距、圆角、字号都不变。</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="col" style="gap:12px">
+    <h2 class="ttl">2 · 成员列表：标签页、工具条、行内小按钮</h2>
+    <div class="trio">
+      <div class="col" style="gap:8px"><span class="lab b">现在</span>
+        <div class="ph">
+          <div class="tabs" style="height:36px"><div class="tab on">成员</div><div class="tab">邀请中</div><div class="tab">角色</div></div>
+          <div class="row" style="gap:8px"><div class="inp ph36" style="flex:1;color:var(--mfg)">搜索成员</div><button type="button" class="btn p h36">邀请</button></div>
+          <div class="col">
+            <div class="li"><span class="av"></span><div class="col" style="flex:1;min-width:0"><span>林一</span><span class="cap">管理员</span></div><button type="button" class="btn o h32">编辑</button></div>
+            <div class="li"><span class="av"></span><div class="col" style="flex:1;min-width:0"><span>周宁</span><span class="cap">成员</span></div><button type="button" class="btn o h32">编辑</button></div>
+            <div class="li"><span class="av"></span><div class="col" style="flex:1;min-width:0"><span>陈安</span><span class="cap">成员</span></div><button type="button" class="btn o h32">编辑</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="col" style="gap:8px"><span class="lab a">方案 A</span>
+        <div class="ph">
+          <div class="tabs" style="height:44px"><div class="tab on">成员</div><div class="tab">邀请中</div><div class="tab">角色</div></div>
+          <div class="row" style="gap:8px"><div class="inp ph44" style="flex:1;color:var(--mfg)">搜索成员</div><button type="button" class="btn p h44">邀请</button></div>
+          <div class="col">
+            <div class="li"><span class="av"></span><div class="col" style="flex:1;min-width:0"><span>林一</span><span class="cap">管理员</span></div><button type="button" class="btn o h32">编辑<span class="hit"></span></button></div>
+            <div class="li"><span class="av"></span><div class="col" style="flex:1;min-width:0"><span>周宁</span><span class="cap">成员</span></div><button type="button" class="btn o h32">编辑<span class="hit"></span></button></div>
+            <div class="li"><span class="av"></span><div class="col" style="flex:1;min-width:0"><span>陈安</span><span class="cap">成员</span></div><button type="button" class="btn o h32">编辑<span class="hit"></span></button></div>
+          </div>
+        </div>
+      </div>
+      <div class="note">
+        <span class="sub">变化</span>
+        <ul><li>标签页和工具条各高 8px，搜索框与按钮仍然对齐。</li><li>列表行高度不变：行内的小按钮外观还是 32，点击区域扩到 44。</li><li>行高 57，上下两行的点击区域不重叠。</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="col" style="gap:12px">
+    <h2 class="ttl">3 · 下拉菜单与开关行</h2>
+    <div class="trio">
+      <div class="col" style="gap:8px"><span class="lab b">现在</span>
+        <div class="ph">
+          <div class="menu"><div class="mi hv" style="height:32px">账户设置</div><div class="mi" style="height:32px">切换空间</div><div class="mi" style="height:32px">帮助文档</div><div class="mi" style="height:32px">退出登录</div></div>
+          <div class="card" style="gap:12px">
+            <div class="srow"><span>邮件通知</span><span class="sw"></span></div>
+            <div class="srow"><span>每周摘要</span><span class="sw"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="col" style="gap:8px"><span class="lab a">方案 A</span>
+        <div class="ph">
+          <div class="menu"><div class="mi hv" style="height:44px">账户设置</div><div class="mi" style="height:44px">切换空间</div><div class="mi" style="height:44px">帮助文档</div><div class="mi" style="height:44px">退出登录</div></div>
+          <div class="card" style="gap:0">
+            <div class="srow" style="min-height:44px"><span>邮件通知</span><span class="sw"></span><span class="hit" style="border-radius:6px"></span></div>
+            <div class="srow" style="min-height:44px"><span>每周摘要</span><span class="sw"></span><span class="hit" style="border-radius:6px"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="note">
+        <span class="sub">变化</span>
+        <ul><li>菜单项从 32 变 44，四项的菜单一共高 48px。</li><li>开关本身不变，带标签的整行可点，行高不低于 44。</li></ul>
+      </div>
+    </div>
+  </section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":2000}}'>
+class Component extends DCLogic {
+renderVals() {
+const dark = this.state && this.state.dark != null ? this.state.dark : (this.props.dark ?? false);
+return {
+rootClass: dark ? 'r dark' : 'r light',
+lightPressed: dark ? 'false' : 'true',
+darkPressed: dark ? 'true' : 'false',
+setLight: () => this.setState({ dark: false }),
+setDark: () => this.setState({ dark: true })
+};
+}
+}
+</script>
+</body>
+</html>

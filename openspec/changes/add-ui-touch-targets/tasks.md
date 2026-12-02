@@ -1,0 +1,188 @@
+## 0. 分组、依赖与并行
+
+- 标记：〔现在〕规划合并后即可开始；〔第 N 组〕表示依赖该组合并；〔设计师〕〔协调者〕标明执行人或确认人。
+- 实现要等本规划 PR 合并后再排。每个界面 PR 都附第 2 组脚本生成的触屏模拟截图（390 宽，浅色与深色）与一张桌面对照截图，交设计师评审；
+  截图写入 `EVIDENCE_DIR`，PR 只引用路径。
+- 依赖关系：
+
+  | 组 | 依赖 | PR | 说明 |
+  |---|---|---|---|
+  | 第 1 组 规划与确认 | 无 | 本规划 PR 与设计师答复 | 1.2 只阻塞 4.5 |
+  | 第 2 组 截图脚本 | 无 | 1 个 | 〔现在〕只新增文件，先在 main 上跑出「改动前」基线 |
+  | 第 3 组 核心 | 第 2 组 | 1 个 | `size-context.tsx` 与 Button，以及经 `control` 自动生效的组件、必须同时修的调用方 |
+  | 第 4 组 行与列表 | 第 3 组；4.5 另依赖 1.2 | 1 个 | 侧边栏、分页、Checkbox / Switch / Label 行、组件内的紧凑按钮组 |
+  | 第 5 组 页面排查 | 第 3 组 | 1 个 | 与第 4 组并行，只改 `apps/web/src` 与 `plugins/` |
+  | 第 6 组 发布与衍生项目 | 第 3 至 5 组 | 协调者 | 不提前勾选 |
+
+- 共享文件：
+  - 第 3、4 组都改 `packages/ui` 与 `UPSTREAM.md`，按顺序合并；
+  - `components.lock.json` 冲突时按并行计划 §3 第 8 条运行 `pnpm ui:lock` 重新生成。
+- 章节占用：本 change 只改 `docs/design-system.md` 的 §3.3 density 一行与 §4 的触控说明（由第 3 组完成，第 4 组只补 §4 同一条）。
+- 与其他 change 的合并顺序见 design.md「与本线其他 change 的关系」。建议第 3 组先于 `add-ui-scale-rules` 第 6 组（R1–R4）合并。
+
+## 1. 规划与设计确认
+
+- [x] 1.1 原型副本与索引：
+  - 设计稿 `canvas.json`、`Main.dc.html`、`Impact.dc.html`、`Main.png`、`Impact.png` 原样复制到 `docs/design-system/prototypes/touch-targets/`；
+  - 在 `docs/design-system/prototypes/README.md` 登记一行，「所属 change」为 add-ui-touch-targets。
+
+  验证：五个文件与设计师副本逐字节一致（`cmp`），内容中没有密钥、个人邮箱或账号信息。（本规划 PR 完成。）
+- [ ] 1.2 设计师确认 design 决策 6：紧凑密度下上下堆叠的列表行（选项、侧边栏条目、RadioGroup 行）在触屏上是否一律 44。
+  确认结果写进 design 决策 6 与规格；若采纳，规格第一条补「上下堆叠的选项行在任何密度下都至少 44px 高」。
+  验证：`openspec validate add-ui-touch-targets --strict` 通过。〔设计师；协调者转达〕
+
+## 2. 触屏截图脚本（一个 PR）
+
+- [ ] 2.1 新建 `apps/web/e2e/touch-targets.spec.ts`（design 决策 8）：
+  - 触屏组用 `test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })`，开头断言 `matchMedia('(pointer: coarse)').matches` 为 true；
+  - 桌面组用默认桌面设备，1440×900；
+  - 页面：
+    1. `/login`；
+    2. `/app/$slug/settings`，用 `register()` 夹具；
+    3. `/admin/feedback`，用 `fixtureDb()` 写一条反馈，沿用 `admin-*.spec.ts` 的管理员夹具；
+    4. `/pricing`；
+    5. 工作台手机抽屉：点 `SidebarTrigger`；
+    6. 抽屉中打开的账户菜单。
+  - 每页浅色与深色各一张，桌面组截登录页与后台列表；
+  - `TOUCH_HIT_OVERLAY=1` 时另存带点击区域叠加的 `-hit` 截图；
+  - 截图写入 `${EVIDENCE_DIR:-test-results/evidence}/touch-targets/<git 短 SHA>/<页面>-<mobile|desktop>-<light|dark>[-hit].png`。
+
+  本组只截图，不断言高度（高度断言由第 3 组加入）。
+  验证：`pnpm --filter @saas/web exec playwright test e2e/touch-targets.spec.ts` 在 main 上通过，并生成 14 张基线截图（触屏 6 页 × 2，桌面 2 页 × 浅色）；基线提交到证据库。〔现在〕
+
+## 3. 核心：尺寸阶梯与 Button（一个 PR，依赖第 2 组）
+
+- [ ] 3.1 `packages/ui/src/lib/size-context.tsx`（决策 2）：
+  - 新增并导出 `touchHitClass`、`touchHitYClass`、`touchRowClass`；
+  - default 档 `control` 改为 `h-9 pointer-coarse:h-11`，`segmentItem` 改为 `h-7 pointer-coarse:h-9`，compact 档不变；
+  - `controlHeight` 与 `control` 的注释写明触屏取值。
+
+  验证：`pnpm --filter @saas/ui typecheck` 通过。
+- [ ] 3.2 `button.tsx`（决策 3）：
+  - default 加 `pointer-coarse:h-11`，lg 加 `pointer-coarse:h-11`，icon 加 `pointer-coarse:size-11`；
+  - 基础类加 `touchHitClass`；
+  - 文件头注释说明 `::before` 是底色层、`::after` 是触屏点击区域。
+
+  验证：见 3.6。
+- [ ] 3.3 经 `control` 自动生效之外、本组必须同时改的组件：
+  - `textarea.tsx:51` default 加 `pointer-coarse:min-h-[84px] pointer-coarse:py-[11px]`；
+  - `combobox.tsx:1014` default 加 `pointer-coarse:min-h-11 pointer-coarse:py-[9px]`；
+  - `input.tsx` 中 `type="file"` 的 `py-[7px]` 加 `pointer-coarse:py-[11px]`；
+  - `language-menu.tsx:106` 删除 `max-md:h-11`；
+  - `radio-group.tsx:393` 改为引用 `touchRowClass`。
+
+  验证：见 3.6。
+- [ ] 3.4 调用方压低尺寸的位置补「触屏保持原样」（决策 3、4）：
+  - `packages/ui/src/components/input-message.tsx:282` 发送按钮加 `pointer-coarse:size-8`；
+  - `packages/ui/src/components/embedded-chat.tsx:268` 关闭按钮加 `pointer-coarse:size-8`；
+  - `apps/web/src/features/ai/subject-chat.tsx:287,323` 两个 icon 按钮加 `pointer-coarse:size-8`；
+  - `plugins/media/src/web/ai-media/parameter-form.tsx:148` 的 `<Input type="checkbox" className="h-4 …">` 改用 `Checkbox`，或加 `pointer-coarse:h-4`。按表单提交是否依赖原生 `<input>` 决定，PR 中写明原因。
+
+  复核命令（实施时重跑，确认没有新增）：
+  ```sh
+  grep -rnE '<(Button|Input|Textarea|SelectTrigger)\b[^>]*className=[^>]*\b(h|size|min-h)-[0-9]' apps/web/src plugins packages/ui/src --include='*.tsx'
+  ```
+  验证：触屏截图中对话页发送按钮、嵌入式对话面板关闭按钮与鼠标设备一致。
+- [ ] 3.5 `packages/ui/test/touch-targets.test.tsx`（决策 7）：
+  - default 档的 Input、SelectTrigger、Tabs 标签、MenuItem、Button default / lg / icon 含触屏高度类，compact 档不含；
+  - Button sm / icon-sm / compact 含 `touchHitClass`；
+  - `cn('h-9 pointer-coarse:h-11', 'h-8')` 保留 `pointer-coarse:h-11`；
+  - 发送按钮含 `pointer-coarse:size-8`。
+
+  验证：`pnpm --filter @saas/ui test` 通过。
+- [ ] 3.6 `e2e/touch-targets.spec.ts` 加入高度断言：
+  - 触屏组：登录页输入框与提交按钮高 44；后台列表行操作按钮高 32；打开的菜单中每个 `[role=menuitem]` ≥ 44；
+  - 桌面组：Button default 与 Input 高 36。
+
+  验证：
+  - 本组分支上该 spec 通过，新截图写入证据库，与第 2 组基线逐张对照，并与设计稿副本 `Impact.dc.html` 的登录表单、成员列表、下拉菜单三组对照；
+  - 桌面截图与基线无差异；
+  - 设计师评审通过。
+- [ ] 3.7 文档与指纹（决策 9）：
+  - `docs/design-system.md` §3.3 density 一行补触屏说明；
+  - §4「规则」加「触控目标」一条：判断方式、各尺寸取值、规则 1–3、compact 输入框的限制，并引用原型索引 touch-targets 一行；
+  - §4 LanguageMenu 一句改为「触屏行高 44px」；
+  - `packages/ui/UPSTREAM.md` 中 size-context、button、textarea、combobox、input、language-menu、radio-group、input-message、embedded-chat 各行补「模板改动」；
+  - 运行 `pnpm ui:lock`。
+
+  验证：`pnpm check`、`pnpm typecheck`、`pnpm check:deps`、`pnpm test` 通过；`pnpm check:ui` 中组件指纹无差异。
+
+## 4. 行与列表（一个 PR，依赖第 3 组；4.5 另依赖 1.2）
+
+- [ ] 4.1 侧边栏（决策 3 表）：
+  - `sidebar-menu.tsx`：条目（:1109-1116）default、子条目（:1656）default、骨架（:1472）default 加 `pointer-coarse:h-11`；行操作（:1307-1308）加 `touchHitYClass`；
+  - `sidebar-core.tsx`：分组操作（:1706-1710）加 `touchHitYClass`；可折叠分组标题（:1611）与搜索框（:1319）加 `pointer-coarse:h-11`。
+
+  验证：工作台手机抽屉截图中导航项高 44，行操作可点区域不盖住相邻条目；`sidebar.test.tsx` 增加类名断言并通过。
+- [ ] 4.2 分页 `pagination.tsx:57,63`：`itemClass` 加 `pointer-coarse:h-11`，`numberClass` 加 `pointer-coarse:w-11`。
+  验证：`linking.test.tsx` 增加类名断言并通过；博客 hub 第 2 页的触屏截图中三项在 390 宽内不折行。
+- [ ] 4.3 Checkbox、Label、Switch：
+  - `checkbox.tsx` 加 `touchHitClass`；
+  - `label.tsx:10` 加 `pointer-coarse:has-[[data-slot=checkbox]]:min-h-11`；
+  - `switch.tsx:324` default 加 `touchRowClass`，无标签时加 `touchHitClass`。
+
+  验证：`components.test.tsx` 断言包住 Checkbox 的 Label 带触屏行高、不含 Checkbox 的 Label 不带；后台设置页（`routes/admin/settings.tsx:100`）触屏截图中复选框整行高 44。
+- [ ] 4.4 组件内间距不足 8 的小按钮组（决策 5 规则 2）：
+  - `message-feedback.tsx:209`：`gap-0.5`，两个 icon-sm 与一个 compact 按钮。改 `pointer-coarse:gap-2`；若设计师不接受触屏上变宽，改用 `touchHitYClass`；
+  - `daily-claim-notice.tsx:89`：`gap-1`，一个 sm 与一个 icon-sm。改 `pointer-coarse:gap-2`。
+
+  验证：带 `-hit` 叠加的触屏截图中扩展区不盖住相邻按钮；设计师评审通过。
+- [ ] 4.5 按 1.2 的结论处理紧凑密度的列表行（决策 6）：
+  - 若采纳建议：`sizeMap` 增加 `row` 字段（default 同 `control`，compact 为 `h-7 pointer-coarse:h-11`）；Select 选项（`select.tsx:678`）、Combobox 选项（`combobox.tsx:1572`）、MenuItem（`menu-item.tsx:190`）、命令面板行（`command-menu.tsx:1365`）改读 `row`；侧边栏 sm / compact 条目与 RadioGroup compact 行加 `pointer-coarse:min-h-11`；
+  - 若不采纳：在 §4 触控目标一条中写明例外。
+
+  验证：对话页模型选择器（`features/ai/model-picker.tsx:42`）展开后的触屏截图；`touch-targets.test.tsx` 增加对应断言。〔1.2〕
+- [ ] 4.6 文档与指纹：
+  - `UPSTREAM.md` 中 sidebar-menu、sidebar-core、pagination、checkbox、label、switch、message-feedback、daily-claim-notice 各行补「模板改动」（4.5 采纳时再加 select、combobox、menu-item、command-menu）；
+  - §4 触控目标一条补侧边栏与分页；
+  - 运行 `pnpm ui:lock`。
+
+  验证：`pnpm check`、`pnpm typecheck`、`pnpm test` 通过；第 2 组脚本的全部截图交设计师评审。
+
+## 5. 页面排查（一个 PR，依赖第 3 组，可与第 4 组并行）
+
+逐项核对，结论写进 PR 描述（改了什么、为何不改）；每项附触屏截图。
+
+- [ ] 5.1 相邻小按钮间距小于 8（决策 5 规则 1、2）：
+  - `plugins/studio/src/web/admin-studio-page.tsx:331`：`flex-wrap gap-1.5`，五个 sm 批量操作按钮；
+  - `plugins/studio/src/web/ui/studio-view.tsx:931`：`flex-wrap gap-1.5`，sm 按钮；
+  - `plugins/studio/src/web/ui/works-view.tsx:497`：`gap-1.5`，两个 compact 按钮，只在 md 以上显示，平板横屏会命中；
+  - `apps/web/src/routes/app/$slug/billing.tsx:421-432`：Checkbox 与 Label 是兄弟元素，改成 Label 包住 Checkbox，否则整行不可点。
+
+  前三处改 `pointer-coarse:gap-2`。复核命令：
+  ```sh
+  grep -rnE 'className="[^"]*\b(gap|gap-x|space-x)-(0|0\.5|1|1\.5|px)\b' apps/web/src plugins --include='*.tsx'
+  ```
+  再人工筛出含两个以上小号控件的行。
+  验证：带 `-hit` 叠加的触屏截图中扩展区不盖住相邻按钮。
+- [ ] 5.2 390 宽下一行放三个以上常规按钮的位置（2026-12-02 AST 扫描结果）：
+  - `apps/web/src/routes/(auth)/accept-invitation.tsx:36`、`apps/web/src/routes/app/$slug/billing.tsx:299`：按钮在互斥的条件分支中，不会同时渲染，核对后不改；
+  - `plugins/studio/src/web/gallery/work-page.tsx:176`：手机操作栏已按设计稿手写 44（`h-11` / `size-11`），核对 390 宽不折行；
+  - `apps/web/src/features/ui-preview/sections-basic.tsx:94,103`、`sections-overlay.tsx:298`：`/dev/ui` 预览，`flex-wrap`，只截图；
+  - `routes/admin/workspaces/$id.tsx:81` 等 `AdminPage` 的 actions 都是 sm，外观不变；
+  - 13 处 DialogFooter / AlertDialogFooter 都不超过两个按钮。
+
+  验证：以上页面的触屏截图无横向滚动、无意外折行。
+- [ ] 5.3 固定高度的顶部条与吸底操作栏：
+  - `features/app-shell/sidebar-layout.tsx:162`：工作台顶部条 `h-14`，内含 SidebarTrigger、通知铃铛与 AppShellBar 放入的按钮；
+  - `features/marketing/site-header.tsx:14`：营销页页头 `min-h-14`；
+  - `features/ai/chat-page.tsx:102`、`plugins/agents/src/web/chat-page.tsx:201`：对话页标题行 `min-h-12`；
+  - `features/admin/impersonation-banner.tsx:30`：sticky 横幅；
+  - 吸底操作栏：`plugins/studio/src/web/ui/studio-view.tsx:600`、`plugins/admin-mcp/src/web/confirmation-page.tsx:304`、`plugins/agents/src/web/list-page.tsx:299`。
+
+  验证：触屏截图中控件垂直居中、不被裁切，顶部条高度不变；有变化的写进 PR 交设计师判断。
+- [ ] 5.4 页面中自写的 `<button>`（决策 4）：
+  - `features/app-shell/sidebar-layout.tsx:311,402`：空间入口与账户入口，`ENTRY_BLOCK` 的 `py-1.5` 约 36 高。加 `pointer-coarse:min-h-11`，与侧边栏条目一致；
+  - `features/notifications/bell.tsx:377`、`plugins/admin-mcp/src/web/api-tokens-page.tsx:584`：核对高度，不足 44 的加 `pointer-coarse:min-h-11`；
+  - `features/deletion/deletion-section.tsx:90`、`features/notifications/center.tsx:146`：下划线文字按钮，属于 Non-Goals，只记录。
+
+  验证：工作台手机抽屉截图中底部两个入口高 44。
+- [ ] 5.5 页面层验证：`pnpm check`（含 `check:ui`）、`pnpm typecheck`、`pnpm test` 通过；插件全部启用与全部停用两种构建都通过（`pnpm build`）；第 2 组脚本截图交设计师评审。
+
+## 6. 发布与衍生项目（协调者，合并后，不提前勾选）
+
+- [ ] 6.1 写升级说明（design「升级说明的判断」）：`breaking: false`，「必须执行的动作」写「无」，概要与行为变化写明触屏外观变化、鼠标设备不变、两个 grep 命令与需要截图的页面。
+  单独发布为 PATCH；与 `add-ui-scale-rules` 第 3 或第 5 组同版本发布时随之为 MINOR。验证：`node scripts/template-release.mjs check --version <版本>` 通过，索引行存在。
+- [ ] 6.2 main 的 Deploy staging 成功后打模板 tag，通知衍生项目
+- [ ] 6.3 xuanxue-saas 同步时，用第 2 组的方式截手机关键页（首页、工具页表单、个人档案页、登录、工作台手机抽屉与账户菜单、对话页），浅色与深色，交设计师看。product-res 在同步到本版本时同样处理（配置页、类目列表与报告页、登录、工作台抽屉），并决定 7 处 `SelectTrigger className="h-8"` 是否加 `pointer-coarse:h-8`〔在各自仓库执行〕
+- [ ] 6.4 第 3 至 5 组全部合并后归档本 change，规格同步到主 specs

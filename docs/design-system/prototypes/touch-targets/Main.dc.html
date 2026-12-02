@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>控件触屏高度方案</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.light{--bg:#fafafa;--card:#ffffff;--fg:#171717;--mfg:#6b6b6b;--muted:#f4f4f5;--bd:rgba(23,23,23,0.12);--sh:0 0 0 1px rgba(0,0,0,0.06),0 1px 1px -0.5px rgba(0,0,0,0.06);--acc:#3362b1;--accbg:rgba(59,130,246,0.1);--hit:rgba(59,130,246,0.16);--hitbd:rgba(59,130,246,0.7);--pri:#171717;--pfg:#fafafa;--tint:rgba(0,0,0,0.08)}
+.dark{--bg:#171717;--card:#252525;--fg:#f5f5f5;--mfg:#b0b0b0;--muted:#1e1e1e;--bd:rgba(245,245,245,0.14);--sh:0 0 0 1px rgba(255,255,255,0.08);--acc:#7da7f9;--accbg:rgba(79,134,247,0.16);--hit:rgba(79,134,247,0.2);--hitbd:rgba(125,167,249,0.8);--pri:#f5f5f5;--pfg:#171717;--tint:rgba(255,255,255,0.14)}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;background:var(--bg);color:var(--fg);min-height:1900px}
+.wrap{max-width:76rem;margin:0 auto;padding:40px 32px 48px;display:flex;flex-direction:column;gap:32px}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.cap{font-size:12px;line-height:16px;color:var(--mfg)}
+.sub{font-size:14px;line-height:20px;font-weight:600}
+.ttl{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em;margin:0}
+.panel{background:var(--card);box-shadow:var(--sh);border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:16px}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;align-items:stretch}
+.rec{box-shadow:0 0 0 2px var(--hitbd)}
+.tagr{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:600;background:var(--accbg);color:var(--acc);align-self:flex-start}
+.tagn{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;line-height:16px;font-weight:600;background:var(--muted);color:var(--mfg);align-self:flex-start}
+.demo{background:var(--bg);border-radius:8px;box-shadow:inset 0 0 0 1px var(--bd);padding:16px;display:flex;flex-direction:column;gap:12px;min-height:150px;justify-content:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;border-radius:8px;font:inherit;font-weight:500;border:0;white-space:nowrap;position:relative}
+.p{background:var(--pri);color:var(--pfg)}
+.o{background:transparent;color:var(--fg);box-shadow:inset 0 0 0 1px var(--bd)}
+.h36{height:36px;padding:0 16px}.h44{height:44px;padding:0 16px}.h32{height:32px;padding:0 12px}.h28{height:28px;padding:0 12px;font-size:12px}
+.inp{border-radius:8px;box-shadow:inset 0 0 0 1px var(--bd);background:var(--card);padding:0 12px;display:flex;align-items:center;color:var(--mfg);font-size:16px;flex:1;min-width:0}
+.hit{position:absolute;left:0;right:0;top:50%;height:44px;transform:translateY(-50%);background:var(--hit);outline:1px dashed var(--hitbd);border-radius:8px;pointer-events:none}
+.hitq{position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(-50%,-50%);background:var(--hit);outline:1px dashed var(--hitbd);border-radius:8px;pointer-events:none}
+.tr{display:grid;grid-template-columns:13rem 8rem 10rem 10rem minmax(0,1fr);border-top:1px solid var(--bd)}
+.th{display:flex;align-items:center;min-height:40px;padding:8px 12px;font-weight:500;color:var(--mfg);font-size:12px;line-height:16px}
+.td{display:flex;align-items:center;min-height:44px;padding:8px 12px}
+.grow{color:var(--acc);font-weight:600}
+.seg{display:inline-flex;padding:2px;border-radius:10px;gap:2px;background:var(--muted)}
+.seg button{font:inherit;color:var(--mfg);border:0;background:none;cursor:pointer;height:28px;padding:0 12px;border-radius:8px;font-weight:500}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--fg);box-shadow:var(--sh)}
+ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.lg{display:inline-flex;align-items:center;gap:6px}
+.sw{width:16px;height:12px;border-radius:3px;background:var(--hit);outline:1px dashed var(--hitbd)}
+</style>
+</helmet>
+<div class="{{rootClass}}">
+<div class="wrap">
+
+  <div class="row" style="justify-content:space-between;align-items:flex-end;gap:24px">
+    <div class="col" style="gap:6px">
+      <span class="cap">saas-template · 控件触屏高度 · 方案稿</span>
+      <h1 class="dsp">控件触屏高度方案</h1>
+      <p style="margin:0;color:var(--mfg);max-width:48rem">规范要求触控目标不小于 44px，但按钮现在是 36 和 32，输入框、选择器、标签页也是 36。下面是三种做法和我推荐的一种。用鼠标的设备上，三种做法都不改变任何东西。</p>
+    </div>
+    <div class="col" style="gap:8px;align-items:flex-end">
+      <div class="seg" role="group" aria-label="明暗">
+        <button type="button" aria-pressed="{{lightPressed}}" onClick="{{setLight}}">浅色</button>
+        <button type="button" aria-pressed="{{darkPressed}}" onClick="{{setDark}}">深色</button>
+      </div>
+      <span class="lg cap"><span class="sw"></span>虚线蓝框 = 手指实际能点到的区域</span>
+    </div>
+  </div>
+
+  <div class="g3">
+    <section class="panel rec">
+      <span class="tagr">方案 A · 推荐</span>
+      <h2 class="ttl">常规控件长到 44，小号只扩大点击区域</h2>
+      <div class="demo">
+        <div class="row" style="gap:8px"><div class="inp" style="height:44px">搜索成员</div><button type="button" class="btn p h44">邀请</button></div>
+        <div class="row" style="gap:16px;justify-content:flex-end;padding:6px 0"><button type="button" class="btn o h32">编辑<span class="hit"></span></button><button type="button" class="btn o h32">移除<span class="hit"></span></button></div>
+      </div>
+      <ul class="cap" style="color:var(--fg)">
+        <li>36 高的按钮、输入框、选择器、标签页在触屏上一起变成 44，同一行仍然对齐。</li>
+        <li>32 和 28 的小按钮外观不变，点击区域扩大到 44。</li>
+        <li>表单更好点；表格行、卡片内的小按钮不会把布局撑开。</li>
+      </ul>
+    </section>
+    <section class="panel">
+      <span class="tagn">方案 B</span>
+      <h2 class="ttl">外观都不变，只扩大点击区域</h2>
+      <div class="demo">
+        <div class="row" style="gap:8px;padding:4px 0"><div class="inp" style="height:36px">搜索成员</div><button type="button" class="btn p h36">邀请<span class="hit"></span></button></div>
+        <div class="row" style="gap:16px;justify-content:flex-end;padding:6px 0"><button type="button" class="btn o h32">编辑<span class="hit"></span></button><button type="button" class="btn o h32">移除<span class="hit"></span></button></div>
+      </div>
+      <ul class="cap" style="color:var(--fg)">
+        <li>页面一点都不变，改动最小。</li>
+        <li>手机上控件看起来仍然偏小；输入框 36 高配 16px 的字偏挤。</li>
+        <li>上下紧挨的控件间距不足 8 时，点击区域会互相重叠，需要逐页排查。</li>
+      </ul>
+    </section>
+    <section class="panel">
+      <span class="tagn">方案 C</span>
+      <h2 class="ttl">所有尺寸都长到 44</h2>
+      <div class="demo">
+        <div class="row" style="gap:8px"><div class="inp" style="height:44px">搜索成员</div><button type="button" class="btn p h44">邀请</button></div>
+        <div class="row" style="gap:8px;justify-content:flex-end"><button type="button" class="btn o h44">编辑</button><button type="button" class="btn o h44">移除</button></div>
+      </div>
+      <ul class="cap" style="color:var(--fg)">
+        <li>规则最简单，看得见的大小就是能点的大小。</li>
+        <li>表格行操作、卡片内按钮、对话输入区的发送按钮都会变大，手机列表明显变松，部分工具条会折行。</li>
+        <li>小号和常规尺寸在触屏上没有区别。</li>
+      </ul>
+    </section>
+  </div>
+
+  <section class="panel" style="gap:8px">
+    <div class="col" style="gap:4px;margin-bottom:8px">
+      <h2 class="ttl">方案 A 下各控件的取值</h2>
+      <span class="cap">「触屏」指主要输入是手指的设备（CSS 的 pointer: coarse），手机和平板都算；不是按屏幕宽度判断，所以窄的电脑窗口不变，横屏平板也生效。RadioGroup 和输入框字号已经在用同样的判断方式。</span>
+    </div>
+    <div class="tr" style="border-top:0"><div class="th">控件</div><div class="th">鼠标（不变）</div><div class="th">触屏 · 外观</div><div class="th">触屏 · 点击区域</div><div class="th">说明</div></div>
+    <div class="tr"><div class="td sub">Button 常规、图标按钮</div><div class="td">36</div><div class="td grow">44</div><div class="td">44</div><div class="td">图标按钮 36×36 → 44×44</div></div>
+    <div class="tr"><div class="td sub">Button 大号（lg）</div><div class="td">40</div><div class="td grow">44</div><div class="td">44</div><div class="td">营销页的主操作</div></div>
+    <div class="tr"><div class="td sub">Button 小号（sm）</div><div class="td">32</div><div class="td">32</div><div class="td grow">44</div><div class="td">外观不变；左右相邻的小按钮间距不小于 8</div></div>
+    <div class="tr"><div class="td sub">小图标按钮（icon-sm）</div><div class="td">28</div><div class="td">28</div><div class="td grow">44 × 44</div><div class="td">如表格行尾、关闭按钮</div></div>
+    <div class="tr"><div class="td sub">Input、Select、Combobox</div><div class="td">36</div><div class="td grow">44</div><div class="td">44</div><div class="td">与按钮同高，搜索框加按钮的一行保持对齐；多行文本框最小高度同步</div></div>
+    <div class="tr"><div class="td sub">Tabs（分段）</div><div class="td">36，内项 28</div><div class="td grow">44，内项 36</div><div class="td">44</div><div class="td">整条长高，内项随之</div></div>
+    <div class="tr"><div class="td sub">菜单项、下拉选项</div><div class="td">32</div><div class="td grow">44</div><div class="td">44</div><div class="td">Dropdown、Select、Combobox、命令面板的行；语言菜单已是 44</div></div>
+    <div class="tr"><div class="td sub">侧边栏条目</div><div class="td">32</div><div class="td grow">44</div><div class="td">44</div><div class="td">手机抽屉里的导航项</div></div>
+    <div class="tr"><div class="td sub">分页</div><div class="td">36</div><div class="td grow">44</div><div class="td">44</div><div class="td"></div></div>
+    <div class="tr"><div class="td sub">Checkbox、Switch</div><div class="td">16、20</div><div class="td">不变</div><div class="td grow">整行不低于 44</div><div class="td">带标签的整行可点；RadioGroup 已经是这样</div></div>
+    <div class="tr"><div class="td sub">紧凑密度（density = compact）</div><div class="td">28</div><div class="td">28</div><div class="td grow">44</div><div class="td">紧凑是项目为鼠标密集操作选的，外观不变，只扩大点击区域</div></div>
+  </section>
+
+  <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px">
+    <section class="panel">
+      <h2 class="ttl">对现有页面的影响（只在触屏上）</h2>
+      <ul>
+        <li>会明显变化：登录与注册、设置表单、后台的筛选工具条、定价页与营销页的按钮、标签页、各种下拉菜单。一个六个字段的表单大约高 60px。</li>
+        <li>基本不变：表格行操作、卡片内的小按钮、对话输入区的发送按钮、徽标。</li>
+        <li>有风险的地方：390 宽下一行放了三个以上常规按钮的工具条可能折行；固定高度的顶部条（如果按 36 的控件算的）要一起核对。实施时按页面截图逐个看。</li>
+        <li>电脑上用鼠标：没有任何变化。</li>
+      </ul>
+    </section>
+    <section class="panel">
+      <h2 class="ttl">是否改动设计 token</h2>
+      <ul>
+        <li>不新增颜色、字号、间距 token，也不改现有 token 的取值。</li>
+        <li>44 用现有的高度档位（h-11）写在组件里，随触屏条件生效。</li>
+        <li>但它改变了模板组件在手机上的默认外观，登录、结账这些核心流程的页面都会受影响，所以按设计关卡请你确认。</li>
+        <li>衍生项目同步模板后自动生效；想保持旧外观的项目没有开关，需要的话可以另加一个配置项，这次不做。</li>
+      </ul>
+    </section>
+  </div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1900}}'>
+class Component extends DCLogic {
+renderVals() {
+const dark = this.state && this.state.dark != null ? this.state.dark : (this.props.dark ?? false);
+return {
+rootClass: dark ? 'r dark' : 'r light',
+lightPressed: dark ? 'false' : 'true',
+darkPressed: dark ? 'true' : 'false',
+setLight: () => this.setState({ dark: false }),
+setDark: () => this.setState({ dark: true })
+};
+}
+}
+</script>
+</body>
+</html>

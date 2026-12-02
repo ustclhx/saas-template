@@ -1,0 +1,14 @@
+{
+ "v": 3,
+ "createdOnFiles": {"v": 1, "at": "2026-12-02T12:00:00Z"},
+ "title": "控件触屏高度方案",
+ "launch": {"view": "canvas"},
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 1900, "title": "方案与各控件取值", "is_interactive": true},
+  "Impact.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 2000, "title": "手机上的前后对照", "is_interactive": true}
+ },
+ "order": ["Main.dc.html", "Impact.dc.html"],
+ "notes": {},
+ "designSystems": []
+}
