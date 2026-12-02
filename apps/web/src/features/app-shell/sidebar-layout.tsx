@@ -74,6 +74,14 @@ export function SidebarLayout({
       return values.includes('mobile') ? 'mobile' : true
     },
   })
+  // 没有导航项的子页面在路由 staticData.shellPageTitle 声明本页标题，服务端首屏即输出（取最深一个声明）；
+  // 该路由渲染「不存在」状态（notFound）时不取，顶部条回到导航项名称
+  const pageTitle = useRouterState({
+    select: (state) =>
+      state.matches.findLast(
+        (match) => match.staticData.shellPageTitle && match.status !== 'notFound',
+      )?.staticData.shellPageTitle,
+  })
   const slug = page.workspace.slug
   const groups = useMemo(
     () =>
@@ -169,7 +177,8 @@ export function SidebarLayout({
             <SidebarTrigger aria-label={m.app_shell_open_nav()} className="md:hidden">
               <Menu />
             </SidebarTrigger>
-            {/* 页面标题（h1）：默认为当前导航项名称；页面经 AppShellBar 放入标题时 CSS 隐藏默认标题。
+            {/* 页面标题（h1）：默认为路由声明的本页标题（shellPageTitle），否则当前导航项名称；
+                页面经 AppShellBar 放入标题时 CSS 隐藏默认标题。
                 路由声明 shellTitle: false 时不渲染（页面自己的头部是 h1）；'mobile' 时只在 md 以下显示，
                 md 以上由占位撑开右侧操作 */}
             {shellTitle === false ? (
@@ -183,7 +192,7 @@ export function SidebarLayout({
               >
                 <span ref={setTitleSlot} className="peer contents" />
                 <span className="truncate peer-[:not(:empty)]:hidden" data-testid="app-page-title">
-                  {activeItem ? activeItem.label() : page.workspace.name}
+                  {pageTitle ? pageTitle() : activeItem ? activeItem.label() : page.workspace.name}
                 </span>
               </h1>
             )}

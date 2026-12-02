@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
-import { fixtureDb } from './fixtures.ts'
+import { expectPageTitle, fixtureDb } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 
 // 对话页 e2e 的共用夹具（ai-chat.spec.ts、chat-ui.spec.ts）：测试模型、模拟 UI message 流与新建对话。
@@ -26,7 +26,7 @@ export async function newConversation(page: Page, slug: string) {
       { timeout: 90_000, intervals: [2_000, 5_000] },
     )
     .toBe(1)
-  await expect(page.getByRole('heading', { name: 'Chats' })).toBeVisible()
+  await expectPageTitle(page, 'Chat', 'Chats')
   await create.click()
   await expect(page).toHaveURL(new RegExp(`/app/${slug}/chat/${UUID}$`))
   return new URL(page.url()).pathname.split('/').at(-1) ?? ''
