@@ -113,6 +113,34 @@ describe('parseArgs', () => {
     assert.throws(() => resolveDays(31, { enabled: true, maxTokenDays: 30 }), /不能超过 30/)
   })
 
+  it('--timezone 必须是有效的 IANA 时区，默认 Etc/UTC', () => {
+    assert.equal(parseArgs([]).timezone, 'Etc/UTC')
+    assert.equal(parseArgs(['--timezone', 'Asia/Taipei']).timezone, 'Asia/Taipei')
+    assert.equal(parseArgs(['--timezone', 'Etc/UTC']).timezone, 'Etc/UTC')
+    for (const bad of ['Mars/Base', '+08:00', 'asia/taipei', 'Asia/Taipei"; rm', ''])
+      assert.throws(() => parseArgs(['--timezone', bad]), /IANA 时区|需要一个值/, bad)
+  })
+
+  it('无效的 --timezone 以参数错误退出（退出码 2），不运行任何步骤', async () => {
+    const ran = []
+    const registry = [
+      { id: 'plausible', scope: 'env', run: async () => ran.push('plausible') },
+      { id: 'manifest', scope: 'summary', run: async () => ran.push('manifest') },
+    ]
+    const err = []
+    const code = await run(['--timezone', 'Mars/Base'], {
+      root: ROOT,
+      registry,
+      targets: fakeTargets,
+      env: { GROWTH_PROJECT: 'demo' },
+      stdout: () => {},
+      stderr: (text) => err.push(text),
+    })
+    assert.equal(code, 2)
+    assert.deepEqual(ran, [])
+    assert.match(err.join('\n'), /IANA 时区/)
+  })
+
   it('login 子命令', () => {
     assert.deepEqual(parseArgs(['login', 'google']), { command: 'login', provider: 'google' })
     assert.throws(() => parseArgs(['login']), /未知命令/)

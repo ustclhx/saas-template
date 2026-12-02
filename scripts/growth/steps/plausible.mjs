@@ -43,7 +43,8 @@ export const WRITE_EXPRESSION = [
 ].join('; ')
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
-const SAFE_HOST = /^[A-Za-z0-9][A-Za-z0-9._@-]*$/
+/** 可选的 user@ 加 host，两段都以字母或数字开头（不能以 - 开头被 ssh 当成选项）。 */
+const SAFE_HOST = /^(?:[A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$/
 const SAFE_DIR = /^\/[A-Za-z0-9._/-]*$/
 
 export const encodePayload = (payload) =>
@@ -61,11 +62,17 @@ export function sshSettings(env = {}) {
   const host = env.GROWTH_PLAUSIBLE_SSH || DEFAULT_SSH
   const dir = env.GROWTH_PLAUSIBLE_DIR || DEFAULT_DIR
   const problems = []
-  if (!SAFE_HOST.test(host)) problems.push('GROWTH_PLAUSIBLE_SSH 只能含字母、数字和 . _ @ -')
+  if (!SAFE_HOST.test(host))
+    problems.push(
+      'GROWTH_PLAUSIBLE_SSH 只能是 [user@]host，两段都以字母或数字开头，只含字母、数字和 . _ -',
+    )
   if (!SAFE_DIR.test(dir))
     problems.push('GROWTH_PLAUSIBLE_DIR 必须是只含字母、数字和 . _ / - 的绝对路径')
   return { host, dir, problems }
 }
+
+/** 写入阶段失败时的提示：表达式逐个 site 执行，失败前的改动已经生效。 */
+export const PARTIAL_HINT = '部分改动可能已生效，请再以计划模式运行核对'
 
 export class PlausibleRpcError extends Error {
   constructor(message) {
@@ -99,6 +106,8 @@ async function callRpc(ctx, settings, expression, payload) {
     'BatchMode=yes',
     '-o',
     'ConnectTimeout=15',
+    // 选项到此为止：host 即使被改成以 - 开头也不会被当成 ssh 选项（SAFE_HOST 已先拦一次）
+    '--',
     settings.host,
     remoteCommand(expression, payload, settings.dir),
   ]
@@ -249,16 +258,29 @@ export const plausibleStep = {
       })
     } catch (error) {
       if (!(error instanceof PlausibleRpcError)) throw error
-      return { status: STATUS.failed, summary: error.message, actions: [...actions, ...manual] }
+      // 写入表达式逐个 site 执行，中途抛异常时前面的改动已经生效
+      return {
+        status: STATUS.failed,
+        summary: `${error.message}；${PARTIAL_HINT}`,
+        actions: [...actions, ...manual],
+      }
     }
+    const requested = pending.map(([domain]) => domain)
+    const byResult = new Map(written.map((site) => [site?.domain, site]))
     const done = []
     const errors = []
-    for (const site of written) {
+    // 远端结果必须逐个对上请求的 site：缺一个、多一个或带 error 都不能报 done
+    for (const domain of requested) {
+      const site = byResult.get(domain)
+      if (!site) {
+        errors.push(`${domain}：rpc 结果中没有这个 site`)
+        continue
+      }
       if (site.error) {
         errors.push(
           site.error === 'owner_not_found'
-            ? `${site.domain}：实例中找不到属主账号（核对 ${OWNER_KEYCHAIN}）`
-            : `${site.domain}：${site.error}`,
+            ? `${domain}：实例中找不到属主账号（核对 ${OWNER_KEYCHAIN}）`
+            : `${domain}：${site.error}`,
         )
         continue
       }
@@ -266,17 +288,20 @@ export const plausibleStep = {
       if (site.created) parts.push('已新建 site')
       if (site.goals_added?.length) parts.push(`已添加目标 ${site.goals_added.join('、')}`)
       if (site.props_added?.length) parts.push(`已启用属性 ${site.props_added.join('、')}`)
-      done.push(`${site.domain}：${parts.join('；') || '无变化'}`)
+      done.push(`${domain}：${parts.join('；') || '无变化'}`)
     }
+    const unexpected = written.filter((site) => !requested.includes(site?.domain))
+    if (unexpected.length > 0 || written.length !== requested.length)
+      errors.push(`rpc 结果有 ${written.length} 个 site，与请求的 ${requested.length} 个不一致`)
     if (errors.length > 0)
       return {
         status: STATUS.failed,
-        summary: errors.join('；'),
+        summary: `${errors.join('；')}；${PARTIAL_HINT}`,
         actions: [...done, ...manual],
       }
     return {
       status: STATUS.done,
-      summary: `已补齐 ${written.length} 个 site`,
+      summary: `已补齐 ${requested.length} 个 site`,
       actions: done,
       manifest: manifestFor(target),
     }

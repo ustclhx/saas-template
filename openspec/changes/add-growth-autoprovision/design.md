@@ -204,13 +204,35 @@ base64 字符集不含引号、`#{` 和 shell 元字符，因此不存在注入�
 - 已实测的只读表达式：`p = Jason.decode!(Base.decode64!(\"<b64>\")); s = Plausible.Sites.get_by_domain(p[\"domain\"]); r = if s, do: %{existed: true, goals: Enum.map(Plausible.Goals.for_site(s), fn g -> g.event_name end), props: s.allowed_event_props || []}, else: %{existed: false}; IO.puts(Jason.encode!(r))`。
   实现（`scripts/growth/steps/plausible.mjs`）把它扩展为一次处理该环境的全部 site。
 
+**本地实例演练（2026-12-02，不涉及线上实例与任何凭据）**：在本机用 docker 按 analytics 仓库 `ops/selfhost-deploy` 的 `deploy/compose.yml`
+起了一套临时的 Plausible CE（镜像 `ghcr.io/plausible/community-edition:v3.2.1`、ClickHouse 24.12、Postgres 16，临时卷，只监听 `127.0.0.1`），
+用 rpc 以 `Plausible.Auth.User.new` 建了一个属主用户，演练后已 `docker compose down -v` 删除容器与卷。
+
+- 方法：通过 `run()` 的可注入执行器，把 `ssh <别名> <远端命令>` 换成本机 `sh -c <远端命令>`（远端命令原样：`cd <目录> && docker compose exec -T plausible /app/bin/plausible rpc "<表达式>"`），
+  并核对远端命令中去掉 base64 后的表达式与 `READ_EXPRESSION` / `WRITE_EXPRESSION` 逐字相同。属主邮箱经环境变量 `GROWTH_PLAUSIBLE_OWNER_EMAIL` 注入。
+- 预置：`drill-partial.example`（只有 3 个目标、2 个属性）、`drill-props.example`（8 个目标外加一个非本模板的 `404` 目标、没有属性）；`drill-new.example` 不存在。
+  三个 site 写进同一个环境的 `PLAUSIBLE_SITES`，一次 rpc 处理。
+- 结果（`--env staging --only plausible --timezone Asia/Taipei`）：
+  - 计划模式：`planned`，三个 site 的缺项分别为「新建 site + 8 个目标 + 5 个属性」「5 个目标 + 3 个属性」「5 个属性」，与预置一致；
+  - 执行模式：`done`，三条路径（新建 site、补目标、补属性）都成功；新 site 时区为 `Asia/Taipei`，所在 team 的属主是该用户；`404` 目标保持不动；
+  - 再次运行计划模式与执行模式：都是 `ok`（执行模式只做一次只读查询，不调用写入表达式）；
+  - 属主邮箱在实例中不存在、又需要新建 site 时：写入结果带 `error: owner_not_found`，步骤报 `failed` 并给出手工清单；
+  - 表达式抛异常时 rpc 退出码为 1（另用 `raise` 实测）。
+- 返回形状与 Elixir 1.18 假模块演练一致：每个 site 一个对象，只读为 `domain`、`existed`、`goals`、`props`，写入为 `domain`、`existed`、`created`、`goals_added`、`props_added`（或 `error`）；
+  输出只有一行 JSON，没有其他日志行。差异只有两点，都不影响解析：JSON 键的顺序不同（Jason 不保证顺序）；`Goals.for_site` 按 id 倒序返回目标，并包含非本模板的目标。
+  没有需要修正的表达式。
+
+**属主邮箱的可见性**：属主邮箱只在需要新建 site 时出现在写入表达式的 base64 参数里，终端输出、清单和仓库中都没有它。但 base64 是 `ssh` 命令行参数的一部分，
+在本机和 stats 服务器上（`docker compose exec` 的进程参数）用 `ps` 都能看到并解码。邮箱不是密钥，这里接受这一点，不改为经标准输入传递；
+测试中「远端命令不含邮箱明文」的断言只说明命令行里没有明文、参数无法注入，不代表邮箱被隐藏。
+
 **参数**：
 
 | 变量 | 默认 | 含义 |
 |---|---|---|
 | `GROWTH_PLAUSIBLE_SSH` | `plausible-ecs` | SSH 别名，本机 `~/.ssh/config` 中已有 |
 | `GROWTH_PLAUSIBLE_DIR` | `/opt/plausible/deploy` | compose 目录 |
-| `GROWTH_PLAUSIBLE_OWNER_EMAIL`（钥匙串 `growth-plausible-owner-email`） | 无；只在需要新建 site 时必填 | 实例属主账号邮箱。不是密钥，但属于个人信息，不进仓库、不打印；只在写入表达式的 base64 参数中出现 |
+| `GROWTH_PLAUSIBLE_OWNER_EMAIL`（钥匙串 `growth-plausible-owner-email`） | 无；只在需要新建 site 时必填 | 实例属主账号邮箱。不是密钥，但属于个人信息，不进仓库、不打印；只在写入表达式的 base64 参数中出现（`ps` 可见并可解码，见上文「属主邮箱的可见性」） |
 | `--timezone` | `Etc/UTC` | 新建 site 的时区，已有 site 不修改 |
 
 **兜底**：SSH 不可用、rpc 报错，或者以后实例升级后函数签名变了，这一步就报 `failed`，同时输出需要在后台手工完成的清单：

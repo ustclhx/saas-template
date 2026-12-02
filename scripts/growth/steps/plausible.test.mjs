@@ -104,14 +104,18 @@ function makeCtx({ targets = targetsWith(), exec, apply = false, owner, env = {}
   }
 }
 
-/** 断言结果与全部远端命令中不出现属主邮箱原文，且 base64 参数只含 base64 字符集。 */
+/**
+ * 断言结果与全部远端命令中不出现属主邮箱明文，且 base64 参数只含 base64 字符集。
+ * 这只说明命令行里没有明文、参数无法注入，不代表邮箱被隐藏：base64 在 ssh 的进程参数中，
+ * 本机与 stats 服务器上用 ps 都能看到并解码（邮箱不是密钥，见 design 决策 5）。
+ */
 function assertNoLeak(result, calls) {
   assert.ok(!JSON.stringify(result).includes(OWNER), '结果中出现了属主邮箱')
   for (const { command, args, options } of calls) {
     assert.equal(command, 'ssh')
     assert.equal(options.input, '')
     const remote = args.at(-1)
-    assert.ok(!args.join(' ').includes(OWNER), '远端命令中出现了属主邮箱原文')
+    assert.ok(!args.join(' ').includes(OWNER), '远端命令中出现了属主邮箱明文')
     assert.match(payloadOf(remote), /^[A-Za-z0-9+/]+={0,2}$/)
     // 去掉 base64 参数后，剩下的部分就是固定模板
     const template = remote.replace(payloadOf(remote), '__PAYLOAD__')
@@ -158,8 +162,23 @@ describe('sshSettings', () => {
     assert.equal(sshSettings({ GROWTH_PLAUSIBLE_SSH: 'stats' }).host, 'stats')
   })
 
+  it('接受 host 与 user@host', () => {
+    for (const host of ['plausible-ecs', 'stats.example.com', 'root@10.0.0.1', 'ops_1@stats-2'])
+      assert.deepEqual(sshSettings({ GROWTH_PLAUSIBLE_SSH: host }).problems, [], host)
+  })
+
   it('拒绝可被当成 ssh 选项或拼进 shell 的值', () => {
-    assert.equal(sshSettings({ GROWTH_PLAUSIBLE_SSH: '-oProxyCommand=x' }).problems.length, 1)
+    for (const host of [
+      '-oProxyCommand=x',
+      'user@-oProxyCommand=x',
+      '@host',
+      'user@',
+      'a@b@c',
+      '.hidden',
+      'host name',
+      'host;id',
+    ])
+      assert.equal(sshSettings({ GROWTH_PLAUSIBLE_SSH: host }).problems.length, 1, host)
     assert.equal(sshSettings({ GROWTH_PLAUSIBLE_DIR: '/opt; rm -rf /' }).problems.length, 1)
     assert.equal(sshSettings({ GROWTH_PLAUSIBLE_DIR: 'relative' }).problems.length, 1)
   })
@@ -217,6 +236,7 @@ describe('plausible 步骤', () => {
       'BatchMode=yes',
       '-o',
       'ConnectTimeout=15',
+      '--',
       'plausible-ecs',
     ])
     assert.deepEqual(decode(calls[0].args.at(-1)), { sites: ['demo-staging'] })
@@ -389,6 +409,7 @@ describe('plausible 步骤', () => {
     const result = await plausibleStep.run(ctx, 'production')
     assert.equal(result.status, STATUS.failed)
     assert.match(result.summary, /找不到属主账号/)
+    assert.match(result.summary, /部分改动可能已生效/)
     assert.ok(result.actions.some((action) => action.includes('docs/analytics.md §4')))
     assertNoLeak(result, calls)
   })
@@ -454,8 +475,64 @@ describe('plausible 步骤', () => {
     })
     const result = await plausibleStep.run(ctx, 'staging')
     assert.equal(result.status, STATUS.failed)
-    assert.equal(result.summary, 'rpc 报错（退出码 1）')
+    // 写入中途失败时前面的改动可能已生效，提示再跑计划模式核对
+    assert.equal(result.summary, 'rpc 报错（退出码 1）；部分改动可能已生效，请再以计划模式运行核对')
     assert.ok(result.actions[0].startsWith('demo-staging：启用属性'))
+  })
+
+  describe('写入结果与请求的 site 逐个核对', () => {
+    const targets = targetsWith({ production: { PLAUSIBLE_SITES: 'a.com=a.com,b.com=b.com' } })
+    const added = (domain) => ({
+      domain,
+      existed: true,
+      created: false,
+      goals_added: [],
+      props_added: ['device'],
+    })
+    const runWith = async (write) => {
+      const { exec } = fakeExec({
+        read: ({ sites }) => ({
+          sites: sites.map((domain) => existing(domain, { props: PROPS.slice(0, 4) })),
+        }),
+        write,
+      })
+      return plausibleStep.run(makeCtx({ exec, targets, apply: true }).ctx, 'production')
+    }
+
+    it('结果少于请求：failed', async () => {
+      const result = await runWith(() => ({ sites: [added('a.com')] }))
+      assert.equal(result.status, STATUS.failed)
+      assert.match(result.summary, /b\.com：rpc 结果中没有这个 site/)
+      assert.match(result.summary, /部分改动可能已生效/)
+      assert.equal(result.manifest, undefined)
+    })
+
+    it('请求的域名不在结果里（数量相同）：failed', async () => {
+      const result = await runWith(() => ({ sites: [added('a.com'), added('c.com')] }))
+      assert.equal(result.status, STATUS.failed)
+      assert.match(result.summary, /b\.com：rpc 结果中没有这个 site/)
+      assert.match(result.summary, /不一致/)
+    })
+
+    it('结果为空：failed', async () => {
+      const result = await runWith(() => ({ sites: [] }))
+      assert.equal(result.status, STATUS.failed)
+    })
+
+    it('某个 site 带 error：failed，其余 site 的改动列在 actions 中', async () => {
+      const result = await runWith(() => ({
+        sites: [added('a.com'), { domain: 'b.com', existed: false, created: false, error: 'x' }],
+      }))
+      assert.equal(result.status, STATUS.failed)
+      assert.match(result.summary, /b\.com：x/)
+      assert.equal(result.actions[0], 'a.com：已启用属性 device')
+    })
+
+    it('逐个对上：done', async () => {
+      const result = await runWith(() => ({ sites: [added('b.com'), added('a.com')] }))
+      assert.equal(result.status, STATUS.done)
+      assert.deepEqual(result.actions, ['a.com：已启用属性 device', 'b.com：已启用属性 device'])
+    })
   })
 
   it('SSH 参数无效时阻塞，不调用 SSH', async () => {
