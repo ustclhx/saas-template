@@ -35,12 +35,12 @@
 
 ## 4. e2e（依赖第 1–3 组，以及主 e2e 的 siteverify 拦截 PR 合并）
 
-- [ ] 4.1 在主 e2e 的 siteverify 拦截器里增加分支令牌 `E2E.SITEVERIFY.HANG`、`NETWORK`、`HTTP500`、`REJECT`，行为按 D7；HANG 遵从 `init.signal`。让 `stubTurnstile(page, { token })` 第一次回调指定令牌，`reset()` 后恢复为通过令牌。〔本地〕现有 e2e 不受影响：`auth.spec.ts`、`smoke.spec.ts` 通过。
-- [ ] 4.2 在 `apps/web/e2e/auth.spec.ts` 增加两个注册用例，按 D7 断言：
+- [x] 4.1 在主 e2e 的 siteverify 拦截器里增加分支令牌 `E2E.SITEVERIFY.HANG`、`NETWORK`、`HTTP500`、`REJECT`，行为按 D7；HANG 遵从 `init.signal`。让 `stubTurnstile(page, { token })` 第一次回调指定令牌，`reset()` 后恢复为通过令牌。〔本地〕现有 e2e 不受影响：`auth.spec.ts`、`smoke.spec.ts` 通过。（完成：令牌常量为 `e2e/turnstile.ts` 的 `SITEVERIFY_BRANCH_TOKENS`；桩的参数是令牌队列 `stubTurnstile(page, { tokens })`，每次回调取一个，用完恢复假令牌，以便一个用例内依次测多个分支；主 e2e 全量 122 passed、3 skipped，smoke 6/6）
+- [x] 4.2 在 `apps/web/e2e/auth.spec.ts` 增加两个注册用例，按 D7 断言：
   - NETWORK 与 HTTP500 → 503，显示不可用文案，按钮恢复；REJECT → 403，显示原文案；之后用新令牌注册成功；
   - HANG → 9 s 内得到 503。
 
-  〔本地〕经 heavy.sh 运行这两个用例通过，证据写入 `EVIDENCE_DIR`。
+  〔本地〕经 heavy.sh 运行这两个用例通过，证据写入 `EVIDENCE_DIR`。（完成：两例均以同一邮箱最终注册成功，证明失败时未建用户；HANG 断言耗时 7.5–9 s，并在超时后换新令牌注册成功。证据：`saas-template-evidence/update-turnstile-unavailable/4-e2e/`）
 
 ## 5. 发布与集成验证
 

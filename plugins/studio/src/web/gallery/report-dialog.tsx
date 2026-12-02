@@ -152,7 +152,10 @@ function ReportForm({
         body: JSON.stringify({ workId, reason, ...(note.trim() && { note: note.trim() }) }),
       })
       const result = await reportOutcome(response)
-      // 已登录用户不经人机验证；收到人机验证相关错误说明会话已失效
+      // 已登录用户不经人机验证；收到人机验证相关错误说明会话已失效。
+      // unavailable 在这里基本走不到：已登录时不渲染小组件、请求不带令牌，会话失效后服务端
+      // 按匿名处理，缺令牌在调用 siteverify 之前就判为 403 TURNSTILE_FAILED，不会得到 503。
+      // 仍一并处理，免得将来令牌来源变化时把用户留在一个无法完成验证的对话框里。
       if ((result === 'turnstile' || result === 'unavailable') && context.signedIn) {
         onSessionLost()
         return

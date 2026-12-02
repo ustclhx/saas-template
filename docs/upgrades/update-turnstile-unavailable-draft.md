@@ -41,6 +41,25 @@ siteverify 挂起时注册请求会超过 2 分钟不返回；连不上时用户
 
    没有原地把 `verifyTurnstile` 改成返回对象，因为未更新的 `if (!(await verifyTurnstile(...)))` 会因对象恒为真而静默放行；
    删除后未更新的调用会在 typecheck 时报错。
+7. **本地 e2e 夹具**（只在 e2e 专用 Vite 配置的 dev 服务器中存在，生产构建不含；`scripts/check-payment-runtime.mjs`
+   禁止生产入口导入 `e2e/` 下的模块）：
+   - 本地 e2e 不再真实请求 Cloudflare siteverify：主 e2e、disconnect、subject-chat 的 dev 服务器在 Worker 内拦截
+     siteverify（`apps/web/e2e/siteverify-worker.ts`）。测试假令牌 `XXXX.DUMMY.TOKEN.XXXX` 通过，其他令牌返回 403，
+     注册与登录结果不再受网络或代理影响。需要连真实 Turnstile 时设置 `E2E_REAL_TURNSTILE=1`。
+   - 拦截器认得四个分支令牌（`e2e/turnstile.ts` 的 `SITEVERIFY_BRANCH_TOKENS`），用来在 e2e 里制造校验服务故障：
+     `E2E.SITEVERIFY.HANG`（挂起到服务端 8 s 超时）、`NETWORK`（连接失败）、`HTTP500`（返回 500）、`REJECT`（令牌被拒）。
+     `stubTurnstile(page, { tokens: [...] })` 让浏览器桩先依次发出这些令牌、每次 `reset()` 换下一个，用完后恢复假令牌。
+     `auth.spec.ts` 用它覆盖了注册页的 503 / 403 提示与换新令牌后注册成功。
+   - `siteverifyFixtureResults()` 的元素由布尔值扩展为「布尔值或分支名」（如 `'network'`）。
+   - 本地 e2e 的 dev 服务器日志（含开发邮件日志）从 `/tmp/p1-phase-e2e-auth.log` 等共用路径移到本 checkout 的
+     `apps/web/test-results/` 下：主套件写 `e2e-auth.log`，smoke、disconnect、subject-chat、stripe 各用自己的文件名。
+     同一台机器上多个 checkout 并行跑 e2e 时，不会再读到彼此的验证码或覆盖彼此的日志。日志在下一次运行开始时清空。
+     显式设置 `E2E_AUTH_LOG` 的用法不变。
+   - 夹具 `register()` / `login()` 等会先断言认证接口返回 200，失败信息写明状态码和错误码（例如
+     `sign-up 503 TURNSTILE_UNAVAILABLE`），或写明接口无响应。
+
+   衍生项目自己写的用例如果依赖旧的 `/tmp` 日志路径，改为从 `e2e/server-log.ts` 的 `serverLogPath()` 取路径；
+   自己的 e2e 用 Vite 配置若要拦截 siteverify，加入 `e2e/siteverify-fixture.ts` 的插件（参照 `e2e/local.vite.ts`）。
 
 ## 必须执行的动作
 

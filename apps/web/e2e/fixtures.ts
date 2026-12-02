@@ -9,6 +9,7 @@ import { newId } from '@saas/shared'
 import { loadEnv } from 'vite'
 import templateConfig from '../../../template.config.ts'
 import { serverLogPath } from './server-log.ts'
+import type { SiteverifyBranch } from './turnstile.ts'
 
 /**
  * 等待客户端水合完成：根布局的 effect 在整棵树水合后给 <html> 写入 data-hydrated（root-document.tsx）。
@@ -249,11 +250,15 @@ function authEmails() {
   return serverLog().match(/\[dev\] auth email \{[\s\S]*?\n\}/g) ?? []
 }
 
-/** Worker 内 siteverify 拦截（siteverify-worker.ts）至今作答的结果，按时间顺序 */
-export function siteverifyFixtureResults() {
-  return [...serverLog().matchAll(/\[e2e\] siteverify fixture (\{.*\})/g)].map(
-    (match) => (JSON.parse(match[1] ?? '{}') as { success: boolean }).success,
-  )
+/**
+ * Worker 内 siteverify 拦截（siteverify-worker.ts）至今作答的结果，按时间顺序：
+ * 普通令牌为 `success` 布尔值，分支令牌为分支名（如 `'network'`）。
+ */
+export function siteverifyFixtureResults(): (boolean | SiteverifyBranch)[] {
+  return [...serverLog().matchAll(/\[e2e\] siteverify fixture (\{.*\})/g)].map((match) => {
+    const entry = JSON.parse(match[1] ?? '{}') as { success?: boolean; branch?: SiteverifyBranch }
+    return entry.branch ?? entry.success ?? false
+  })
 }
 
 /** Consume only the existing local-development email logger, never forge a token. */
