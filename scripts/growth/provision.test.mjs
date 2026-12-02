@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runCommand } from './lib/exec.mjs'
+import { createFixtureRepo } from './lib/fixture-repo.mjs'
 import { createRedactor } from './lib/redact.mjs'
 import { ArgumentError, exitCodeFor, runSteps, STATUS, selectSteps } from './lib/steps.mjs'
 import {
@@ -24,6 +25,17 @@ import {
 } from './steps/cloudflare-dns.fakes.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
+
+/** 夹具仓库（package.json name 为 fixture-pkg，production APP_URL 为 https://example.org），全部用例结束后删除。 */
+const fixtureRoots = []
+after(() => {
+  for (const root of fixtureRoots) rmSync(root, { recursive: true, force: true })
+})
+function fixtureRoot(files) {
+  const root = createFixtureRepo(files)
+  fixtureRoots.push(root)
+  return root
+}
 const FAKE_SECRET = 'fake-secret-value-0123456789'
 
 function step(id, status, extra = {}) {
@@ -51,8 +63,8 @@ function makeRegistry(statuses) {
 const fakeTargets = {
   template: null,
   environments: {
-    production: environmentTarget('production', { APP_URL: 'https://example.com' }),
-    staging: environmentTarget('staging', { APP_URL: 'https://staging.example.com' }),
+    production: environmentTarget('production', { APP_URL: 'https://example.org' }),
+    staging: environmentTarget('staging', { APP_URL: 'https://staging.example.org' }),
   },
   adminMcp: { enabled: true, maxTokenDays: 365 },
   analytics: { enabled: true, tool: 'plausible', goals: [], props: [] },
@@ -64,7 +76,7 @@ async function runWith(argv, registry, extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'growth-'))
   try {
     const code = await run([...argv, '--manifest-dir', dir], {
-      root: ROOT,
+      root: fixtureRoot(),
       registry,
       targets: fakeTargets,
       env: { GROWTH_PROJECT: 'demo' },
@@ -138,7 +150,7 @@ describe('parseArgs', () => {
     ]
     const err = []
     const code = await run(['--timezone', 'Mars/Base'], {
-      root: ROOT,
+      root: fixtureRoot(),
       registry,
       targets: fakeTargets,
       env: { GROWTH_PROJECT: 'demo' },
@@ -262,16 +274,16 @@ describe('退出码', () => {
     }
     const verifiedBing = {
       sites: [
-        { Url: 'https://example.com/', IsVerified: true, AuthenticationCode: 'f'.repeat(32) },
+        { Url: 'https://example.org/', IsVerified: true, AuthenticationCode: 'f'.repeat(32) },
       ],
-      feeds: { 'https://example.com/': ['https://example.com/sitemap.xml'] },
+      feeds: { 'https://example.org/': ['https://example.org/sitemap.xml'] },
     }
 
     it('cloudflare-dns 阻塞而 gsc、bing 都已就绪：退出码 0', async () => {
       const net = combineFetch(
         fakeGoogle({
-          sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }],
-          sitemaps: { 'sc-domain:example.com': ['https://example.com/sitemap.xml'] },
+          sites: [{ siteUrl: 'sc-domain:example.org', permissionLevel: 'siteOwner' }],
+          sitemaps: { 'sc-domain:example.org': ['https://example.org/sitemap.xml'] },
         }),
         fakeBing(verifiedBing),
         fakeCloudflareDns(),
@@ -292,7 +304,7 @@ describe('退出码', () => {
         fetch: net.fetch,
         keychain: KEYCHAIN,
       })
-      assert.match(result.out, /gsc）：阻塞，example\.com 需要 DNS 验证/)
+      assert.match(result.out, /gsc）：阻塞，example\.org 需要 DNS 验证/)
       assert.match(result.out, /bing）：已就绪/)
       assert.equal(result.code, 3)
     })
@@ -333,12 +345,12 @@ describe('退出码', () => {
 describe('目标推导', () => {
   it('模板形态：单站取 APP_URL 的域名', () => {
     const target = environmentTarget('production', {
-      APP_URL: 'https://app.example.com/',
-      PLAUSIBLE_DOMAIN: 'example.com',
+      APP_URL: 'https://app.example.org/',
+      PLAUSIBLE_DOMAIN: 'example.org',
     })
-    assert.equal(target.appUrl, 'https://app.example.com')
-    assert.deepEqual(target.hosts, ['app.example.com'])
-    assert.equal(target.plausible.domain, 'example.com')
+    assert.equal(target.appUrl, 'https://app.example.org')
+    assert.deepEqual(target.hosts, ['app.example.org'])
+    assert.equal(target.plausible.domain, 'example.org')
   })
 
   it('xuanxue 形态：多站取 PLAUSIBLE_SITES 的键并规范化', () => {
@@ -373,31 +385,46 @@ describe('目标推导', () => {
     )
   })
 
-  it('读取本仓库已提交的配置', async () => {
-    const targets = await loadTargets({ root: ROOT })
-    assert.match(targets.environments.staging.appUrl, /^https:\/\//)
-    assert.equal(targets.adminMcp.enabled, true)
-    assert.ok(targets.adminMcp.maxTokenDays >= 1)
+  it('从已提交的配置读取目标（夹具仓库）', async () => {
+    const targets = await loadTargets({
+      root: fixtureRoot({ '.template-base.json': '{ "version": "1.2.3" }\n' }),
+    })
+    assert.equal(targets.template, '1.2.3')
+    assert.equal(targets.environments.production.appUrl, 'https://example.org')
+    assert.deepEqual(targets.environments.production.hosts, ['example.org'])
+    assert.equal(targets.environments.staging.appUrl, 'https://staging.example.org')
+    assert.deepEqual(targets.adminMcp, { enabled: true, maxTokenDays: 30 })
+    assert.equal(targets.analytics.enabled, true)
     assert.equal(targets.analytics.tool, 'plausible')
-    assert.ok(targets.analytics.goals.includes('sign_up'))
+    assert.deepEqual(targets.analytics.goals, ['sign_up', 'fixture_goal'])
+    assert.deepEqual(targets.analytics.props, ['source', 'locale'])
+  })
+
+  it('注入的 templateConfig 优先于 template.config.ts', async () => {
+    const targets = await loadTargets({
+      root: fixtureRoot(),
+      templateConfig: { features: { analytics: false } },
+    })
+    assert.deepEqual(targets.adminMcp, { enabled: false })
+    assert.equal(targets.analytics.enabled, false)
+  })
+
+  it('本仓库的配置可以读取（只核对结构，不比对具体值）', async () => {
+    const targets = await loadTargets({ root: ROOT })
+    assert.deepEqual(Object.keys(targets.environments), ['production', 'staging'])
+    assert.ok(Array.isArray(targets.analytics.goals))
     assert.ok(!targets.analytics.goals.includes('page_view'))
-    assert.deepEqual(targets.analytics.props, [
-      'source',
-      'landing_path',
-      'locale',
-      'plan',
-      'device',
-    ])
+    assert.ok(Array.isArray(targets.analytics.props))
   })
 
   it('--app-url 只作用于指定环境', async () => {
     const targets = await loadTargets({
-      root: ROOT,
+      root: fixtureRoot(),
       appUrl: 'https://self.example',
       appUrlEnv: 'production',
     })
     assert.equal(targets.environments.production.appUrl, 'https://self.example')
-    assert.notEqual(targets.environments.staging.appUrl, 'https://self.example')
+    assert.equal(targets.environments.staging.appUrl, 'https://staging.example.org')
   })
 })
 
@@ -422,20 +449,20 @@ describe('--app-url 指向别的项目', () => {
   })
 
   it('同一域名（去 www、大小写不同）、APP_URL 为空、http、localhost 或未给 --app-url：不标记', () => {
-    assert.equal(foreignOf('https://www.Example.com', 'https://example.com/path'), null)
+    assert.equal(foreignOf('https://www.Example.org', 'https://example.org/path'), null)
     assert.equal(foreignOf('', 'https://self.example'), null)
     assert.equal(foreignOf(undefined, 'https://self.example'), null)
     assert.equal(foreignOf('http://localhost:3000', 'https://self.example'), null)
     assert.equal(foreignOf('https://localhost', 'https://self.example'), null)
     assert.equal(foreignOf('https://127.0.0.1:8443', 'https://self.example'), null)
-    assert.equal(foreignOf('http://app.example.com', 'https://self.example'), null)
-    assert.equal(foreignOf('https://app.example.com', undefined), null)
+    assert.equal(foreignOf('http://app.example.org', 'https://self.example'), null)
+    assert.equal(foreignOf('https://app.example.org', undefined), null)
     assert.equal(foreignAppUrlNotice(environmentTarget('production', {})), undefined)
   })
 
   it('只作用于 --env 指定的环境', async () => {
     const targets = await loadTargets({
-      root: ROOT,
+      root: fixtureRoot(),
       appUrl: 'https://other-project.example',
       appUrlEnv: 'staging',
     })
@@ -495,7 +522,7 @@ describe('--app-url 指向别的项目', () => {
 
   it('一致、APP_URL 为空或 localhost：行为不变，--apply 改写 docs/growth-sources.md', async () => {
     for (const [vars, appUrl] of [
-      [{ APP_URL: 'https://www.example.com' }, 'https://example.com'],
+      [{ APP_URL: 'https://www.example.org' }, 'https://example.org'],
       [{ APP_URL: '' }, 'https://self.example'],
       [{ APP_URL: 'http://localhost:3000' }, 'https://self.example'],
     ]) {
@@ -614,7 +641,7 @@ describe('manifest：配置有未提交改动时不改写 docs/growth-sources.md
           '-c',
           'user.name=t',
           '-c',
-          'user.email=t@example.com',
+          'user.email=t@example.org',
           '-c',
           'commit.gpgsign=false',
           'commit',
@@ -641,7 +668,7 @@ describe('项目名', () => {
 
   it('从远端地址取仓库名', () => {
     assert.equal(repoNameFromRemote('https://github.com/o/xuanxue-saas.git\n'), 'xuanxue-saas')
-    assert.equal(repoNameFromRemote('git@github.com:o/saas-template.git'), 'saas-template')
+    assert.equal(repoNameFromRemote('git@github.com:o/template-repo.git'), 'template-repo')
     assert.equal(repoNameFromRemote(''), undefined)
   })
 
@@ -650,7 +677,7 @@ describe('项目名', () => {
     assert.equal(
       (
         await resolveProjectName({
-          root: ROOT,
+          root: fixtureRoot(),
           project: 'p',
           env: { GROWTH_PROJECT: 'e' },
           run: remote,
@@ -659,27 +686,31 @@ describe('项目名', () => {
       'p',
     )
     assert.equal(
-      (await resolveProjectName({ root: ROOT, env: { GROWTH_PROJECT: 'e' }, run: remote })).name,
+      (await resolveProjectName({ root: fixtureRoot(), env: { GROWTH_PROJECT: 'e' }, run: remote }))
+        .name,
       'e',
     )
     assert.equal(
-      (await resolveProjectName({ root: ROOT, env: {}, run: remote })).name,
+      (await resolveProjectName({ root: fixtureRoot(), env: {}, run: remote })).name,
       'xuanxue-saas',
     )
     assert.equal(
-      (await resolveProjectName({ root: ROOT, env: {}, run: git('', 2) })).name,
-      'saas-template',
+      (await resolveProjectName({ root: fixtureRoot(), env: {}, run: git('', 2) })).name,
+      'fixture-pkg',
     )
-    assert.deepEqual((await resolveProjectName({ root: ROOT, env: {}, run: remote })).warnings, [])
+    assert.deepEqual(
+      (await resolveProjectName({ root: fixtureRoot(), env: {}, run: remote })).warnings,
+      [],
+    )
     const mismatch = await resolveProjectName({
-      root: ROOT,
+      root: fixtureRoot(),
       env: { GROWTH_PROJECT: 'xuanxue' },
       run: remote,
     })
     assert.equal(mismatch.source, 'GROWTH_PROJECT')
     assert.match(mismatch.warnings[0], /与 git origin 仓库名 xuanxue-saas 不一致/)
     await assert.rejects(
-      resolveProjectName({ root: ROOT, project: 'a b', env: {}, run: remote }),
+      resolveProjectName({ root: fixtureRoot(), project: 'a b', env: {}, run: remote }),
       /不允许的字符/,
     )
   })
@@ -707,7 +738,7 @@ describe('清单', () => {
         (await import('./steps/manifest.mjs')).manifestStep,
       ]
       const code = await run(['--manifest-dir', dir], {
-        root: ROOT,
+        root: fixtureRoot(),
         registry,
         targets: fakeTargets,
         env: { GROWTH_PROJECT: 'demo' },

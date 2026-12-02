@@ -32,19 +32,13 @@ describe('token-core 可在 .mjs 中导入', () => {
 
 describe('keychainNames', () => {
   it('production 与 staging 条目名', () => {
-    assert.deepEqual(keychainNames('xuanxue-saas', 'production'), {
-      token: 'growth-admin-mcp-xuanxue-saas',
-      database: 'growth-db-xuanxue-saas',
+    assert.deepEqual(keychainNames('acme-site', 'production'), {
+      token: 'growth-admin-mcp-acme-site',
+      database: 'growth-db-acme-site',
       adminEmail: 'growth-admin-email',
     })
-    assert.equal(
-      keychainNames('xuanxue-saas', 'staging').token,
-      'growth-admin-mcp-xuanxue-saas-staging',
-    )
-    assert.equal(
-      keychainNames('xuanxue-saas', 'staging').database,
-      'growth-db-xuanxue-saas-staging',
-    )
+    assert.equal(keychainNames('acme-site', 'staging').token, 'growth-admin-mcp-acme-site-staging')
+    assert.equal(keychainNames('acme-site', 'staging').database, 'growth-db-acme-site-staging')
   })
 })
 
@@ -130,8 +124,8 @@ describe('adminTokenStep 不触达数据库的分支', () => {
   const twoEnvTargets = {
     adminMcp: { enabled: true, maxTokenDays: 365 },
     environments: {
-      production: { appUrl: 'https://example.com' },
-      staging: { appUrl: 'https://staging.example.com' },
+      production: { appUrl: 'https://example.org' },
+      staging: { appUrl: 'https://staging.example.org' },
     },
   }
 
@@ -143,7 +137,7 @@ describe('adminTokenStep 不触达数据库的分支', () => {
         targets: twoEnvTargets,
         keychain: store({
           'growth-db-demo': 'postgres://app:pw@db.example:5432/prod',
-          'growth-admin-email': 'a@example.com',
+          'growth-admin-email': 'a@example.org',
         }),
       },
       'production',
@@ -164,7 +158,7 @@ describe('adminTokenStep 不触达数据库的分支', () => {
         keychain: store({
           'growth-db-demo': url,
           'growth-db-demo-staging': `${url}?sslmode=require`,
-          'growth-admin-email': 'a@example.com',
+          'growth-admin-email': 'a@example.org',
         }),
       },
       'staging',
@@ -254,7 +248,7 @@ describe('防连错与地址校验', () => {
   it('令牌只发往 https 地址（本机除外）', () => {
     assert.match(endpointUrlProblem('http://10.0.0.5'), /https/)
     assert.equal(endpointUrlProblem('http://localhost:3000'), undefined)
-    assert.equal(endpointUrlProblem('https://example.com'), undefined)
+    assert.equal(endpointUrlProblem('https://example.org'), undefined)
     assert.match(endpointUrlProblem('not a url'), /有效/)
   })
 
