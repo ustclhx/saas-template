@@ -16,6 +16,12 @@ const RULES = {
   'native-select': '请使用共享组件包的 Select',
   'browser-dialog': '请使用共享组件包的确认对话框',
 }
+// 规则引入的模板版本。衍生项目只能在同步引入该规则的那次（基准版本早于引入版本）用 --write-pending 登记存量；
+// 未登记的规则早于基准记录，存量应修复或按文件登记 exceptions。新规则合并时在此登记下一个发布版本。
+const RULE_SINCE = {}
+// 只有模板仓库才有、生成器不交付的文件（create-project.mjs 的 templateOnly），模板同步也不会带入衍生项目。
+// 按文件判断，模板改名或 fork 后仍识别为模板。
+const TEMPLATE_MARKERS = ['scripts/template-release.mjs', '.github/workflows/template-release.yml']
 const EXCLUDED_DIRS = new Set([
   'node_modules',
   'dist',
@@ -172,8 +178,43 @@ const LOCAL_LIST = 'check-ui.allow.local.json'
 const BASELINE = 'check-ui.pending-baseline.json'
 const PRUNE_HINT = '请运行 node scripts/check-ui.mjs --prune-pending'
 
+export function isTemplateRepo(root = ROOT) {
+  return TEMPLATE_MARKERS.some((file) => existsSync(join(root, file)))
+}
+
+// 模板仓库即使误提交了 .template-base.json 也按模板处理，基线检查不能被绕过。
 function isDerived(root) {
-  return existsSync(join(root, '.template-base.json'))
+  return !isTemplateRepo(root) && existsSync(join(root, '.template-base.json'))
+}
+
+function templateBaseViolations(root) {
+  if (!isTemplateRepo(root) || !existsSync(join(root, '.template-base.json'))) return []
+  return [
+    {
+      file: '.template-base.json',
+      line: 1,
+      column: 1,
+      rule: 'template-base',
+      value:
+        '模板仓库中不应存在 .template-base.json（它只属于生成的衍生项目，会让检查误入衍生模式）；请删除该文件',
+    },
+  ]
+}
+
+function versionCore(version) {
+  const match = typeof version === 'string' && version.match(/^(\d+)\.(\d+)\.(\d+)(-.+)?$/)
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ? 0 : 1] : null
+}
+
+// 预发布版本早于同号正式版；无法解析时返回 null。
+function versionBefore(left, right) {
+  const a = versionCore(left)
+  const b = versionCore(right)
+  if (!a || !b) return null
+  for (let index = 0; index < a.length; index++) {
+    if (a[index] !== b[index]) return a[index] < b[index]
+  }
+  return false
 }
 
 function readJson(root, name, fallback) {
@@ -379,6 +420,7 @@ export function checkUi(root = ROOT) {
       ...violations,
       ...componentLockViolations(root),
       ...projectDirectoryViolations(root),
+      ...templateBaseViolations(root),
     ],
   }
 }
@@ -542,23 +584,27 @@ export function snapshotBaseline(rules, root = ROOT) {
 }
 
 /** 衍生项目：把指定规则当前未登记的违例写入项目自有清单。 */
-export function writePending(rules, root = ROOT) {
+export function writePending(rules, root = ROOT, { since = RULE_SINCE } = {}) {
   assertRules(rules)
   if (!isDerived(root)) {
     throw new Error(
       '--write-pending 只在衍生项目（存在 .template-base.json）中使用；模板仓库的存量须经 --snapshot-baseline 登记基线（docs/design-system.md §9.4）',
     )
   }
+  const { version } = JSON.parse(readFileSync(join(root, '.template-base.json'), 'utf8'))
+  // 只登记本次同步新引入的规则：基准记录在同步验证通过后才更新，同步期间仍是旧版本。
+  for (const rule of rules) {
+    if (!since[rule] || versionBefore(version, since[rule]) !== true) {
+      throw new Error(
+        `规则 ${rule} 不是本次同步新引入的规则（引入版本 ${since[rule] ?? '早于基准记录'}，当前基准 ${version ?? '未知'}）：项目中的违例应直接修复，确需保留的按文件登记 exceptions（docs/design-system.md §9.4）`,
+      )
+    }
+  }
   const state = evaluate(root)
   const selected = new Set(rules)
   const missing = counted(state.unmatched.filter(({ rule }) => selected.has(rule)))
-  const { version } = JSON.parse(readFileSync(join(root, '.template-base.json'), 'utf8'))
   const config = state.local.config ?? { exceptions: {}, pendingReplacement: {} }
-  addPending(
-    config,
-    missing,
-    () => `模板${typeof version === 'string' ? ` ${version}` : ''} 新规则的存量，同步时登记。`,
-  )
+  addPending(config, missing, () => `模板 ${version} 之后新规则的存量，同步时登记。`)
   writeJson(root, LOCAL_LIST, config)
   return missing.reduce((total, { count }) => total + count, 0)
 }

@@ -832,19 +832,24 @@ DailyClaimNotice」两节用中性示例数据展示全部状态。
 **待替换清单只减不增**。`pnpm check:ui` 扫描 `apps/*/src`、`plugins/*/src`、`plugins/*/routes` 与
 `packages/ui/src/project` 的 tsx。存量违例登记在例外清单的 `pendingReplacement`（按文件、规则、原值、数量），
 模板仓库中它们不得超出冻结的存量基线 `scripts/check-ui.pending-baseline.json`。
-**基线只减不增，放宽须使用者同意**：放宽时须同时修改 `scripts/check-ui.test.mjs` 中的基线总数常量，评审时可见。
+**基线只减不增，放宽须使用者同意**：`scripts/check-ui.test.mjs` 中写死一份基线上限快照（文件、规则、原值、数量），
+基线只能是它的子集且数量不超过它。收紧不用改测试；新增条目或增大数量（包括总数不变的换条目）须同时改快照，评审时可见。
 
 | 命令 | 用在哪里 | 作用 |
 |---|---|---|
 | `node scripts/check-ui.mjs --prune-pending` | 模板仓库与衍生项目 | 按实际匹配数收紧或删除 `pendingReplacement` 登记，文件键按字典序写回；模板仓库同时收紧模板清单、项目清单与基线，衍生项目只改 `check-ui.allow.local.json` |
-| `node scripts/check-ui.mjs --snapshot-baseline <规则...>` | 仅模板仓库，新规则合并时运行一次 | 把指定规则当前的全部存量（正式例外除外）写入基线，并补齐 `check-ui.allow.json` 的待替换登记；之后同步改测试常量 |
-| `node scripts/check-ui.mjs --write-pending <规则...>` | 仅衍生项目（存在 `.template-base.json`） | 把指定规则当前未登记的违例写入 `check-ui.allow.local.json` 的 `pendingReplacement`，原因注明模板版本；模板仓库中拒绝执行 |
+| `node scripts/check-ui.mjs --snapshot-baseline <规则...>` | 仅模板仓库，新规则合并时运行一次 | 把指定规则当前的全部存量（正式例外除外）写入基线，并补齐 `check-ui.allow.json` 的待替换登记；之后把新增条目写进测试中的上限快照 |
+| `node scripts/check-ui.mjs --write-pending <规则...>` | 仅衍生项目（存在 `.template-base.json`），且只在同步引入新规则的那次 | 把指定规则当前未登记的违例写入 `check-ui.allow.local.json` 的 `pendingReplacement`，原因注明模板版本；模板仓库中拒绝执行 |
 
 - 失效登记（登记数量多于实际匹配数，或文件已不存在）在模板仓库中报错并提示 `--prune-pending`；
   衍生项目中模板清单的失效登记只警告（项目可能改过模板页面），项目清单的失效登记照常报错。
 - 分批替换存量的 PR 都改清单与基线；rebase 冲突时取 main 的版本，再运行一次 `--prune-pending`，不手工合并。
 - 基线文件与 `check-ui.allow.json` 同属模板，随同步更新，衍生项目不改；衍生项目不做基线检查。
-  同步引入新规则时按升级说明运行 `--write-pending`，`pnpm check:ui` 通过后随同步提交。
+- `--write-pending` 只在同步引入新规则的那次提交中使用：按升级说明运行，`pnpm check:ui` 通过后随同步提交。
+  它会登记该规则下项目当前的全部违例，因此命令只接受 `check-ui.mjs` 的 `RULE_SINCE` 中引入版本晚于 `.template-base.json`
+  版本的规则（基准记录在同步验证通过后才更新）。之后项目新写的违例应直接修复，确需保留的按文件登记 `exceptions`。
+- 模板仓库按只有模板才有、生成器不交付的文件识别（`scripts/template-release.mjs` 等），不看包名，fork 或改名后仍然适用。
+  模板仓库中出现 `.template-base.json` 时 `check:ui` 报错，并仍按模板执行基线检查。
 
 ## 10. 常用命令
 
