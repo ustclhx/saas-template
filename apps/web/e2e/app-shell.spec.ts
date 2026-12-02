@@ -190,7 +190,11 @@ test.describe('sidebar 布局', () => {
     const { userId, workspaceId, slug } = await actor(email)
     const pages: { path: string; en: string; zh?: string }[] = []
     if (templateConfig.billing.enabled)
-      pages.push({ path: `/app/${slug}/billing-return?provider=stripe`, en: 'Checkout return' })
+      pages.push({
+        path: `/app/${slug}/billing-return?provider=stripe`,
+        en: 'Checkout return',
+        zh: '结账返回',
+      })
     if (templateConfig.plugins.media) {
       // 任务详情的首屏只需要一条属于本空间的任务行
       const taskId = newId()
