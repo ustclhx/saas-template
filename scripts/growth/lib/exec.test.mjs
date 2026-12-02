@@ -11,6 +11,17 @@ describe('runCommand', () => {
     }
   })
 
+  it('子进程只读一部分输入就以 0 退出时按失败返回', async () => {
+    const input = 'x'.repeat(4 * 1024 * 1024)
+    const result = await runCommand(
+      process.execPath,
+      ['-e', 'process.stdin.once("data", () => process.exit(0))'],
+      { input },
+    )
+    assert.equal(result.code, 1)
+    assert.match(result.stderr, /标准输入未完整写入/)
+  })
+
   it('不传 input 时不开标准输入管道', async () => {
     const result = await runCommand(process.execPath, [
       '-e',
