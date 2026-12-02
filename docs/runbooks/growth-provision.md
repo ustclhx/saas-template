@@ -143,6 +143,22 @@ xuanxue 等已有自有 pvuv 代码的项目，在同一个 PR 中先删除项�
 
 `indexnow` 对每个生产访问域名复用现有提交脚本，失败只告警。未设置 `INDEXNOW_KEY` 时为「不适用」。需要手工补交时，将密钥注入当前进程环境，在项目根目录运行 `node scripts/production/submit-indexnow.mjs https://example.com`。 [项目提交约定](../analytics.md#6-llmstxtindexnow-与答案页) · [IndexNow 文档](https://www.indexnow.org/documentation)（2026-12-02 核对）
 
+### 尚未在真实域名上实测的路径
+
+模板验收（任务 6.3，2026-12-03）用的是 GSC 与 Bing 都已验证的 `arcanumber.com`，命令判为已就绪，只核对了已验证站点的识别、幂等和不重复写入。下面两条验证写入路径还没有在真实域名上跑过：
+
+| 路径 | 涉及的写入 | 依据 |
+|---|---|---|
+| GSC 新资源的 DNS TXT 验证 | Cloudflare 新增 `google-site-verification=` TXT → `webResource.insert` → `sites.add` → `sitemaps.submit` | 官方 API 文档与单元测试 |
+| Bing 新站的 CNAME 验证 | `AddSite` → Cloudflare 新增 `<DnsVerificationCode>` CNAME → `verify.bing.com` → `VerifySite` → `SubmitFeed` | CNAME 格式只按 `GetUserSites` 返回的形状推断，官方没有文字说明 |
+
+第一个新站运行时：
+
+1. 先只出计划（不带 `--apply`），核对将新增的 TXT 与 CNAME 记录名、值和所在 zone，确认 zone 是该站自己的。
+2. 执行后核对：GSC 资源的 `permissionLevel` 为 `siteOwner`、站点地图已提交；Bing 的 `IsVerified` 为 true、`GetFeeds` 中有站点地图。把结论写回 [设计说明](../../openspec/changes/add-growth-autoprovision/design.md) 决策 6 与决策 8，并删去本表对应的行。
+3. GSC 验证失败（步骤报 `failed` 或等待公共 DNS 超时）：TXT 保留，按上文「Google Search Console」的手工兜底在 GSC 后台添加「网域」资源并验证。
+4. Bing `VerifySite` 返回 false：CNAME 保留（对其他服务无害），按上文「Bing Webmaster」的手工兜底使用「从 GSC 导入」，导入后重跑命令补交站点地图；同时在设计说明决策 8 记下这个 CNAME 格式无效。
+
 ## 清单与提交
 
 每次运行的 `manifest` 步骤把清单写入已忽略的 `test-results/growth/<项目名>.json` 和 `test-results/growth/<项目名>.md`，并在终端显示 Markdown。令牌前缀与到期日只写在本机清单中。凭据和个人邮箱不进入清单。
