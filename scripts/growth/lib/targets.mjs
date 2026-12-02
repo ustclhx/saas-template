@@ -148,6 +148,8 @@ export async function loadTargets({ root, appUrl, appUrlEnv, templateConfig } = 
     adminMcp: await loadAdminMcp(root, config),
     analytics: {
       enabled: config.features?.analytics !== false,
+      // 统计工具（'plausible' | 'posthog' | false）：plausible 步骤只在 'plausible' 时适用
+      tool: config.features?.analytics ?? false,
       ...(await loadAnalyticsDictionary(root)),
     },
   }

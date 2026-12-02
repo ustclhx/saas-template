@@ -23,10 +23,10 @@
 
 ## 2. Plausible（W2，依赖 1.1）
 
-- [ ] 2.1 只读实测：在 `plausible-ecs` 上运行 design 决策 5 的只读表达式，查询模板 staging site `saas-template-staging` 的目标和属性。确认 `rpc` 的标准输出能回到本机，以及容器服务名、`/app/bin/plausible` 的路径。结论写回 design 决策 5 的「未核实」一段。不执行任何写入。〔本地；用已有的 SSH 访问〕
-- [ ] 2.2 实现 `plausible` 步骤：两套固定表达式模板（只读、写入），参数用 base64 JSON 传递，解析结果，失败时输出手工清单。SSH 调用通过可注入的执行器完成。验证：Node test 用假执行器覆盖 site 不存在、只缺部分目标、全部就绪、SSH 失败、rpc 返回错误、环境没有配置 site 时报「不适用」，并断言生成的远端命令中只有 base64 字符集的参数。〔本地〕
-- [ ] 2.3 在模板 staging site `saas-template-staging` 上以执行模式运行，确认重复执行无变化，并核对实例后台显示 8 个目标、5 个属性。证据写入 `EVIDENCE_DIR`。〔凭据 0.2；staging〕
-- [ ] 2.4 在 analytics 仓库 `deploy/README.md` 的「新站接入」与「升级」两节中，改为指向本命令，并要求升级实例前先用计划模式做冒烟（跨仓库改动，单独开 PR）。〔本地〕
+- [x] 2.1 只读实测：在 `plausible-ecs` 上运行 design 决策 5 的只读表达式，查询模板 staging site `saas-template-staging` 的目标和属性。确认 `rpc` 的标准输出能回到本机，以及容器服务名、`/app/bin/plausible` 的路径。结论写回 design 决策 5 的「未核实」一段。不执行任何写入。〔本地；用已有的 SSH 访问〕（2026-12-02 完成：协调者只读实测，结论写回决策 5「已核实」一段；`IO.puts` 输出能回到本机，异常时退出码 1）
+- [x] 2.2 实现 `plausible` 步骤：两套固定表达式模板（只读、写入），参数用 base64 JSON 传递，解析结果，失败时输出手工清单。SSH 调用通过可注入的执行器完成。验证：Node test 用假执行器覆盖 site 不存在、只缺部分目标、全部就绪、SSH 失败、rpc 返回错误、环境没有配置 site 时报「不适用」，并断言生成的远端命令中只有 base64 字符集的参数。〔本地〕（2026-12-02 完成：`scripts/growth/steps/plausible.mjs` 与同名测试；`targets.analytics` 增加 `tool`，`features.analytics` 不是 `plausible` 时不适用；属主邮箱只在需要建站时读取；两套表达式另经 Elixir 1.18 假模块实跑、线上 Elixir 1.19 只解析不执行、函数导出核对；staging 只读冒烟为「已就绪」；评审后在本机临时 Plausible CE v3.2.1 上以原样表达式演练执行模式，见决策 5「本地实例演练」）
+- [ ] 2.3 在真实 staging 实例（`plausible-ecs`）上，用一个临时测试域名的 site（不用 `saas-template-staging`）以执行模式运行一次，覆盖新建 site、补目标、补属性三条路径；再运行一次确认无变化（`ok`）；核对实例后台显示 8 个目标、5 个属性；最后在后台手工删掉这个临时 site。证据写入 `EVIDENCE_DIR`。**任何对生产 site 的 `--apply`（含任务 7.3）之前必须先完成 2.3。** 由协调者安排执行。〔凭据 0.2；staging〕
+- [x] 2.4 在 analytics 仓库 `deploy/README.md` 的「新站接入」与「升级」两节中，改为指向本命令，并要求升级实例前先用计划模式做冒烟（跨仓库改动，单独开 PR）。〔本地〕（2026-12-02 完成：analytics 仓库 PR ustclhx/analytics#2，base 为 `ops/selfhost-deploy`；升级一节另加升级后再冒烟一次）
 
 ## 3. pvuv（W3，依赖 1.1）
 

@@ -104,6 +104,10 @@ export function parseArgs(argv) {
     if (!/^[1-9]\d*$/.test(raw.days)) throw new ArgumentError('--days 必须是正整数')
     days = Number(raw.days)
   }
+  if (raw.timezone !== undefined && !isValidTimeZone(raw.timezone))
+    throw new ArgumentError(
+      `--timezone ${raw.timezone} 不是有效的 IANA 时区（如 Asia/Taipei、Etc/UTC）`,
+    )
   const only = raw.only ? list(raw.only) : undefined
   const skip = raw.skip ? list(raw.skip) : undefined
   // 在这里校验步骤名，参数错误统一走退出码 2
@@ -123,6 +127,22 @@ export function parseArgs(argv) {
     appUrl: raw.appUrl,
     timezone: raw.timezone ?? 'Etc/UTC',
   }
+}
+
+/**
+ * --timezone 必须是 IANA 时区名（新建 Plausible / pvuv site 时使用，远端写入前就在本地拒绝）。
+ * Intl 能识别即可（含 Etc/UTC 这类别名），但不接受 `+08:00` 这类偏移量，也不接受只差大小写的写法
+ * （Intl 不区分大小写，Plausible 的时区库区分）。
+ */
+export function isValidTimeZone(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\-/]*$/.test(value)) return false
+  let resolved
+  try {
+    resolved = new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone
+  } catch {
+    return false
+  }
+  return resolved === value || resolved.toLowerCase() !== value.toLowerCase()
 }
 
 /** 令牌期限上限与后台一致：min(365, maxTokenDays)。 */
