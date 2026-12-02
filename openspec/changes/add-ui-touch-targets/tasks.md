@@ -276,7 +276,7 @@
 
 - [x] 6.1 写升级说明（design「升级说明的判断」）：`breaking: false`，「必须执行的动作」写「无」，概要与行为变化写明触屏外观变化、鼠标设备不变、两个 grep 命令与需要截图的页面。
   单独发布为 PATCH；与 `add-ui-scale-rules` 第 3 或第 5 组同版本发布时随之为 MINOR。验证：`node scripts/template-release.mjs check --version <版本>` 通过，索引行存在。
-  （已起草：`docs/upgrades/add-ui-touch-targets-draft.md`，索引表加「待发布」一行；另写明鼠标设备上唯一的例外（筛选条 Apply / Reset 与 Remove mapping 32 → 36）
+  （已起草：`docs/upgrades/add-ui-touch-targets-draft.md`，发版准备时已并入 `docs/upgrades/0.12.0.md` 并删除草稿；另写明鼠标设备上唯一的例外（筛选条 Apply / Reset 与 Remove mapping 32 → 36）
   与收尾 PR 新导出的 `touchHitClass`、`touchHitYClass`。版本号、日期与 `template-release.mjs check` 由协调者发版时完成。）
 - [ ] 6.2 main 的 Deploy staging 成功后打模板 tag，通知衍生项目
 - [ ] 6.3 xuanxue-saas 同步时，用第 2 组的方式截手机关键页（首页、工具页表单、个人档案页、登录、工作台手机抽屉与账户菜单、对话页），浅色与深色，交设计师看。product-res 在同步到本版本时同样处理（配置页、类目列表与报告页、登录、工作台抽屉），并决定 7 处 `SelectTrigger className="h-8"` 是否加 `pointer-coarse:h-8`〔在各自仓库执行〕
