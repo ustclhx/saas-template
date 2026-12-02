@@ -66,12 +66,12 @@ export function MediaProvidersForm({ setting }: { setting: AdminMediaProviderSet
           <h2 id="media-providers-title" className="font-semibold">
             {m.admin_media_providers()}
           </h2>
-          <p className="text-muted-foreground text-sm">{m.admin_media_providers_description()}</p>
+          <p className="text-muted-foreground text-body">{m.admin_media_providers_description()}</p>
         </div>
         {setting.fallback && (
-          <p className="text-sm text-warning">{m.admin_media_providers_fallback()}</p>
+          <p className="text-body text-warning">{m.admin_media_providers_fallback()}</p>
         )}
-        <Label htmlFor="media-providers-default" className="font-normal text-sm leading-normal">
+        <Label htmlFor="media-providers-default" className="font-normal text-body leading-normal">
           <Checkbox
             id="media-providers-default"
             checked={useDefault}
@@ -95,18 +95,18 @@ export function MediaProvidersForm({ setting }: { setting: AdminMediaProviderSet
               <div
                 key={provider.id}
                 className={cn(
-                  'flex min-w-0 flex-wrap items-center justify-between gap-2 py-2.5',
+                  'flex min-w-0 flex-wrap items-center justify-between gap-2 py-2',
                   index > 0 && 'border-t',
                 )}
               >
-                <Label htmlFor={id} className="font-normal text-sm leading-normal">
+                <Label htmlFor={id} className="font-normal text-body leading-normal">
                   <Checkbox
                     id={id}
                     checked={shown.includes(provider.id)}
                     onCheckedChange={(checked) => toggle(provider.id, checked)}
                   />
                   <span className="font-mono">{provider.id}</span>
-                  <span className="text-muted-foreground text-xs">
+                  <span className="text-muted-foreground text-caption">
                     {provider.kinds.map((kind) => kindLabel[kind]()).join(' · ')}
                   </span>
                 </Label>
@@ -119,13 +119,15 @@ export function MediaProvidersForm({ setting }: { setting: AdminMediaProviderSet
         </fieldset>
       </section>
       <div className="flex flex-col-reverse gap-3 md:flex-row md:items-center md:justify-end">
-        <span className="text-muted-foreground text-xs">{m.admin_media_providers_mcp_hint()}</span>
+        <span className="text-muted-foreground text-caption">
+          {m.admin_media_providers_mcp_hint()}
+        </span>
         <Button type="submit" disabled={disabled} className="md:w-fit">
           {m.admin_media_providers_save()}
         </Button>
       </div>
       {message && (
-        <p role="status" className="text-sm">
+        <p role="status" className="text-body">
           {message}
         </p>
       )}

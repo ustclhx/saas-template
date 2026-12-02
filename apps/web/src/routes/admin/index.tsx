@@ -57,7 +57,7 @@ function AdminOverview() {
           {groups.map((group) => (
             <Card key={group.id} className="gap-3 py-4">
               <CardHeader className="px-4">
-                <CardTitle className="text-title">{group.label}</CardTitle>
+                <CardTitle>{group.label}</CardTitle>
               </CardHeader>
               <CardContent className="px-4">
                 <ul className="grid gap-1 text-body">

@@ -65,7 +65,7 @@ export function ChatErrorAlert({
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border bg-card px-4 py-3"
+      className="flex flex-wrap items-start gap-x-2 gap-y-2 rounded-lg border bg-card px-4 py-3"
     >
       <CircleAlert aria-hidden className="mt-0.5 size-4 text-destructive" strokeWidth={1.5} />
       <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
@@ -77,7 +77,7 @@ export function ChatErrorAlert({
           <Button
             type="button"
             size="sm"
-            className="ml-7 sm:ml-0"
+            className="ml-6 sm:ml-0"
             onClick={() => setDialogOpen(true)}
           >
             {m.chat_ui_credits_reopen()}
@@ -91,7 +91,7 @@ export function ChatErrorAlert({
           />
         </>
       ) : code && BILLING_CODES.has(code) ? (
-        <Button size="sm" className="ml-7 sm:ml-0" asChild>
+        <Button size="sm" className="ml-6 sm:ml-0" asChild>
           <Link to="/app/$slug/billing" params={{ slug }}>
             {m.chat_ui_go_billing()}
           </Link>
@@ -179,7 +179,7 @@ export function ChatComposer({
   const notices = [state.stopError, state.startError].filter(Boolean) as string[]
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-2.5', className)}>
+    <div className={cn('flex min-w-0 flex-col gap-2', className)}>
       {error ? <ChatErrorAlert slug={session.slug} error={error} inputRef={inputRef} /> : null}
       {notices.map((notice) => (
         <p key={notice} role="alert" className="text-caption text-destructive">

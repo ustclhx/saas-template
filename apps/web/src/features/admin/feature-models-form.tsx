@@ -102,9 +102,9 @@ export function FeatureModelsForm({ items }: { items: readonly AdminFeatureModel
           <h2 id="feature-models-title" className="font-semibold">
             {m.admin_feature_models()}
           </h2>
-          <p className="text-muted-foreground text-sm">{m.admin_feature_models_description()}</p>
+          <p className="text-muted-foreground text-body">{m.admin_feature_models_description()}</p>
         </div>
-        <div className="hidden gap-4 border-b py-1.5 font-medium text-muted-foreground text-xs md:grid md:grid-cols-3">
+        <div className="hidden gap-4 border-b py-1.5 font-medium text-muted-foreground text-caption md:grid md:grid-cols-3">
           <span>{m.admin_feature_models_col_feature()}</span>
           <span>{m.admin_feature_models_col_model()}</span>
           <span>{m.admin_feature_models_col_resolved()}</span>
@@ -131,13 +131,13 @@ export function FeatureModelsForm({ items }: { items: readonly AdminFeatureModel
                 </div>
                 {/* 设置键与沿用说明分行；键名过长时截断并以 title 显示全名，沿用说明按词换行 */}
                 <span
-                  className="truncate font-mono text-muted-foreground text-xs"
+                  className="truncate font-mono text-muted-foreground text-caption"
                   title={`ai.model.${item.feature}`}
                 >
                   {`ai.model.${item.feature}`}
                 </span>
                 {item.inherit.length > 0 ? (
-                  <span className="text-muted-foreground text-xs">
+                  <span className="text-muted-foreground text-caption">
                     {m.admin_feature_models_inherit_note({ from: item.inherit.join(' → ') })}
                   </span>
                 ) : null}
@@ -171,7 +171,7 @@ export function FeatureModelsForm({ items }: { items: readonly AdminFeatureModel
                   {item.options.map((option, optionIndex) => (
                     <SelectItem key={option.key} index={optionIndex + 1} value={option.key}>
                       {option.key}
-                      <span className="ml-2 font-mono text-muted-foreground text-xs">
+                      <span className="ml-2 font-mono text-muted-foreground text-caption">
                         {option.provider}/{option.providerModelId}
                       </span>
                     </SelectItem>
@@ -186,7 +186,7 @@ export function FeatureModelsForm({ items }: { items: readonly AdminFeatureModel
                 <span className="grid min-w-0 gap-0.5">
                   <span
                     className={cn(
-                      'truncate font-medium text-sm',
+                      'truncate font-medium text-body',
                       resolution.tone === 'bad' && 'text-destructive',
                     )}
                   >
@@ -194,7 +194,7 @@ export function FeatureModelsForm({ items }: { items: readonly AdminFeatureModel
                   </span>
                   <span
                     className={cn(
-                      'text-xs',
+                      'text-caption',
                       resolution.tone === 'warn'
                         ? 'text-warning'
                         : resolution.tone === 'bad'
@@ -211,13 +211,15 @@ export function FeatureModelsForm({ items }: { items: readonly AdminFeatureModel
         })}
       </section>
       <div className="flex flex-col-reverse gap-3 md:flex-row md:items-center md:justify-end">
-        <span className="text-muted-foreground text-xs">{m.admin_feature_models_mcp_hint()}</span>
+        <span className="text-muted-foreground text-caption">
+          {m.admin_feature_models_mcp_hint()}
+        </span>
         <Button type="submit" disabled={disabled} className="md:w-fit">
           {m.admin_feature_models_save()}
         </Button>
       </div>
       {message && (
-        <p role="status" className="text-sm">
+        <p role="status" className="text-body">
           {message}
         </p>
       )}

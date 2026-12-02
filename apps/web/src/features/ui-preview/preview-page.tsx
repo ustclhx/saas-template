@@ -105,7 +105,7 @@ export function UiPreviewPage() {
 
   return (
     <UiRoot shape={shape} density={density}>
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-4 py-8 sm:px-6">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-8 sm:px-6">
         <header className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
             <h1 className="font-semibold text-title">{m.ui_preview_title()}</h1>

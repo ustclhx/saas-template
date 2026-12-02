@@ -55,7 +55,7 @@ function BillingReturnPage() {
   }
   return (
     <div className="grid gap-4">
-      <h2 className="text-2xl font-semibold">Checkout return</h2>
+      <h2 className="text-heading-lg font-semibold">Checkout return</h2>
       <p>
         {search.canceled === 'true'
           ? 'Checkout was canceled. You can return to billing to try again.'

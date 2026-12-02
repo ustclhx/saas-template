@@ -166,7 +166,7 @@ export function ChatPage({
 
   return (
     <div
-      className="mx-auto flex min-h-chat-page w-full min-w-0 max-w-180 flex-col gap-5"
+      className="mx-auto flex min-h-chat-page w-full min-w-0 max-w-180 flex-col gap-6"
       data-chat-page=""
     >
       <ChatPageHeader session={session} />
@@ -180,7 +180,7 @@ export function ChatPage({
       />
       <div
         className={cn(
-          'sticky bottom-0 z-(--z-sticky) -mx-1 px-1 pt-2 pb-5',
+          'sticky bottom-0 z-(--z-sticky) -mx-1 px-1 pt-2 pb-4',
           inShell ? 'bg-surface-2' : 'bg-background',
         )}
       >

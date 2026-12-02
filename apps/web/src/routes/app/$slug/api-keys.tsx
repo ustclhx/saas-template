@@ -40,7 +40,7 @@ function ApiKeysPage() {
   }
   return (
     <section className="grid gap-6">
-      <h2 className="text-xl font-semibold">API Keys</h2>
+      <h2 className="text-heading font-semibold">API Keys</h2>
       <p>密钥仅在创建时显示完整值，请妥善保存。调用将使用当前空间的积分。</p>
       {error ? <p role="alert">{error}</p> : null}
       {secret ? (
