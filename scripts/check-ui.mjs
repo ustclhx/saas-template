@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
+import { parseCss } from './check-brand-contrast.mjs'
 import { componentLockViolations } from './ui-lock.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -16,11 +17,12 @@ const RULES = {
   'native-select': '请使用共享组件包的 Select',
   'browser-dialog': '请使用共享组件包的确认对话框',
   'native-font-size': '请使用字号角色',
+  'off-scale-spacing': '间距只用阶梯内的档位',
 }
 // 规则引入的模板版本。衍生项目只能在同步引入该规则的那次（基准版本早于引入版本）用 --write-pending 登记存量；
 // 未登记的规则早于基准记录，存量应修复或按文件登记 exceptions。新规则合并时在此登记下一个发布版本。
 // 版本号为预计的下一个 MINOR；发版时按实际 tag 核对（见 add-ui-scale-rules tasks 7.1）。
-const RULE_SINCE = { 'native-font-size': '0.12.0' }
+const RULE_SINCE = { 'native-font-size': '0.12.0', 'off-scale-spacing': '0.12.0' }
 // 只有模板仓库才有、生成器不交付的文件（create-project.mjs 的 templateOnly），模板同步也不会带入衍生项目。
 // 按文件判断，模板改名或 fork 后仍识别为模板。
 const TEMPLATE_MARKERS = ['scripts/template-release.mjs', '.github/workflows/template-release.yml']
@@ -43,20 +45,81 @@ const EXCLUDED_DIRS = new Set([
 const COLOR =
   /(?<![\w#])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{4}|[\da-f]{3})(?![\w-])|\b(?:rgba?|hsla?|oklch)\([^)]*\)/gi
 // 方括号变体（如 aria-[current=page]:text-primary）仍使用 token，只拦截工具值/属性值。
-const ARBITRARY_CLASS = /(?<!\S)(?:[^\s]*-\[[^\]]+\]|(?:[^\s]*:)?\[[^\]]+\])(?:\/[^\s]+)?(?=\s|$)/g
+// Tailwind v4 的 CSS 变量简写（p-(--gap)、z-(--z-sticky)）等同任意值，可绕过 token 与间距档位，一并拦截；
+// 只有括号里恰好是一个已声明的 token 变量、且不是间距类时放行（见 arbitraryAllowed）。
+const ARBITRARY_CLASS =
+  /(?<!\S)(?:[^\s]*-\[[^\]]+\]|[^\s]*-\([^\s]+\)|(?:[^\s]*:)?\[[^\]]+\])(?:\/[^\s]+)?(?=\s|$)/g
+// docs/design-system.md §3.4 的间距档位（Tailwind 间距单位）。
+export const SPACING_SCALE = [
+  '0',
+  'px',
+  '0.5',
+  '1',
+  '1.5',
+  '2',
+  '3',
+  '4',
+  '6',
+  '8',
+  '12',
+  '16',
+  '24',
+]
+const SPACING_ALLOWED = new Set(SPACING_SCALE)
+const SPACING_STEPS = SPACING_SCALE.filter((step) => step !== 'px').map(Number)
+// 去掉变体前缀（utilityOf）后，匹配 p*、m*、gap*、space-x/y-* 的数值档（含 ! 与负值）；
+// 任意值（方括号）与变量简写不是数值档，由 arbitrary-class 处理。
+const SPACING_UTILITY = '!?-?(?:p[xytrblse]?|pb[se]|m[xytrblse]?|mb[se]|gap(?:-[xy])?|space-[xy])'
+const SPACING_CLASS = new RegExp(`^${SPACING_UTILITY}-(\\d+(?:\\.\\d+)?|px)!?$`)
+const SPACING_VARIABLE = new RegExp(`^${SPACING_UTILITY}-\\(`)
+// 括号里只能是一个变量名；Tailwind 把 _ 换成空格，带默认值、运算、函数或多个值都不是单个 token。
+const VARIABLE_SHORTHAND = /^[^\s]*?-\((--[A-Za-z0-9-]+)\)!?$/
+// 可用变量简写引用的 token：基线与品牌层中声明的自定义属性（与 check-brand-contrast 同一套 CSS 解析）。
+const TOKEN_FILES = ['packages/ui/src/styles/globals.css', 'apps/web/src/styles/brand.css']
+
+/** 读取已声明的 token 变量；基线文件读不到或解析失败时返回空集合，变量简写全部报错（失败关闭）。 */
+export function declaredTokens(root = ROOT) {
+  const tokens = new Set()
+  try {
+    for (const [index, file] of TOKEN_FILES.entries()) {
+      const path = join(root, file)
+      if (index > 0 && !existsSync(path)) continue
+      for (const rule of parseCss(readFileSync(path, 'utf8')).rules) {
+        for (const { name } of rule.decls) tokens.add(name)
+      }
+    }
+  } catch {
+    return new Set()
+  }
+  return tokens
+}
+
+// 任意值一律报错；变量简写只在括号里是一个已声明 token、且不是间距类时放行（间距须走 §3.4 档位）。
+function arbitraryAllowed(token, tokens) {
+  const utility = utilityOf(token)
+  if (SPACING_VARIABLE.test(utility)) return false
+  const variable = utility.match(VARIABLE_SHORTHAND)?.[1]
+  return Boolean(variable && tokens.has(variable))
+}
+
+function offScaleSpacing(token) {
+  const match = utilityOf(token).match(SPACING_CLASS)
+  return match && !SPACING_ALLOWED.has(match[1]) ? match[1] : null
+}
+
 // Tailwind 原生字号（可带 /行高 与 ! 重要性标记）；前缀在 utilityOf 中去掉。
 const NATIVE_FONT_SIZE = /^!?text-(?:xs|sm|base|lg|xl|[2-9]xl)(?:\/[^\s!]+)?!?$/
 const GLOBALS_CSS = 'packages/ui/src/styles/globals.css'
 const TYPE_SCALE_DOC = 'docs/design-system.md §3.2'
 
-// 去掉变体前缀（md:、hover:、max-sm:、@chat-message:、[&:hover]: 等），方括号内的冒号不算分隔。
+// 去掉变体前缀（md:、hover:、max-sm:、@chat-message:、[&:hover]:、supports-(--x): 等），方括号与圆括号内的冒号不算分隔。
 function utilityOf(token) {
   let depth = 0
   let start = 0
   for (let index = 0; index < token.length; index++) {
     const char = token[index]
-    if (char === '[') depth++
-    else if (char === ']') depth = Math.max(0, depth - 1)
+    if (char === '[' || char === '(') depth++
+    else if (char === ']' || char === ')') depth = Math.max(0, depth - 1)
     else if (char === ':' && depth === 0) start = index + 1
   }
   return token.slice(start)
@@ -80,12 +143,24 @@ export function fontRoleClasses(root = ROOT) {
   ]
 }
 
-/** 违例说明；原生字号附上可用角色与对照表位置。 */
-export function ruleMessage(rule, root = ROOT, uiPackage = '共享组件包') {
+/**
+ * 违例说明。native-font-size 附上可用角色与对照表位置；off-scale-spacing 按 §3.4 给出允许的档位与相邻档（需传 value）。
+ * @param {string} rule
+ * @param {{ value?: string, root?: string, uiPackage?: string }} [options]
+ */
+export function ruleMessage(rule, { value, root = ROOT, uiPackage = '共享组件包' } = {}) {
   const message = RULES[rule]?.replace('共享组件包', uiPackage)
-  if (rule !== 'native-font-size') return message
-  const roles = fontRoleClasses(root)
-  return `${message} ${roles.length ? roles.join(' / ') : '（未找到 globals.css）'}；原生字号 → 角色对照表见 ${TYPE_SCALE_DOC}。本规则扫描所有字符串，普通字符串里出现的字号类名也会报；确属误报时按文件登记 exceptions`
+  if (rule === 'native-font-size') {
+    const roles = fontRoleClasses(root)
+    return `${message} ${roles.length ? roles.join(' / ') : '（未找到 globals.css）'}；原生字号 → 角色对照表见 ${TYPE_SCALE_DOC}。本规则扫描所有字符串，普通字符串里出现的字号类名也会报；确属误报时按文件登记 exceptions`
+  }
+  const step = rule === 'off-scale-spacing' && value !== undefined ? offScaleSpacing(value) : null
+  if (!step) return message
+  const number = Number(step)
+  const lower = SPACING_STEPS.filter((item) => item < number).at(-1)
+  const upper = SPACING_STEPS.find((item) => item > number)
+  const near = [lower, upper].filter((item) => item !== undefined).join(' 或 ')
+  return `${message}：${SPACING_SCALE.join('、')}；${step} 不在阶梯内，按语境改用相邻档 ${near}（docs/design-system.md §3.4「档位外的数值怎么换」）`
 }
 
 function sourceFiles(dir) {
@@ -103,7 +178,7 @@ function sourceFiles(dir) {
   })
 }
 
-function findingsOfSource(source, checker) {
+function findingsOfSource(source, checker, tokens) {
   const findings = []
   const classNodes = new Set()
   function add(node, rule, value) {
@@ -124,7 +199,7 @@ function findingsOfSource(source, checker) {
     classNodes.add(node)
     if (isStringPart(node)) {
       for (const match of node.text.matchAll(ARBITRARY_CLASS)) {
-        add(node, 'arbitrary-class', match[0])
+        if (!arbitraryAllowed(match[0], tokens)) add(node, 'arbitrary-class', match[0])
       }
     }
     if (ts.isIdentifier(node)) {
@@ -143,8 +218,11 @@ function findingsOfSource(source, checker) {
   function visit(node) {
     if (isStringPart(node)) {
       for (const match of node.text.matchAll(COLOR)) add(node, 'color-literal', match[0])
-      // 与颜色一样扫描全部字符串片段，覆盖 className、cn()、cva() 与常量中的类名。
+      // 与颜色一样扫描全部字符串片段，覆盖 className、cn()、cva() 参数、模板字符串与样式常量中的类名。
       for (const value of nativeFontSizes(node.text)) add(node, 'native-font-size', value)
+      for (const token of node.text.split(/\s+/)) {
+        if (offScaleSpacing(token)) add(node, 'off-scale-spacing', token)
+      }
     }
     if (ts.isJsxAttribute(node) && node.name.text === 'className') scanClass(node)
     if (
@@ -185,7 +263,7 @@ function findingsOfSource(source, checker) {
 }
 
 // 与 check-deps 一样使用 TS 7 native parser，批量解析且不加载依赖。
-function scanSources(files) {
+function scanSources(files, tokens) {
   if (Object.keys(files).length === 0) return []
   const config = '/check-ui/tsconfig.json'
   const api = new API({
@@ -203,7 +281,7 @@ function scanSources(files) {
     try {
       const { program, checker } = snapshot.getProject(config)
       return Object.keys(files).flatMap((file) =>
-        findingsOfSource(program.getSourceFile(file), checker).map((finding) => ({
+        findingsOfSource(program.getSourceFile(file), checker, tokens).map((finding) => ({
           file,
           ...finding,
         })),
@@ -216,8 +294,8 @@ function scanSources(files) {
   }
 }
 
-export function findingsOf(text, file = 'source.tsx') {
-  return scanSources({ [resolve('/check-ui', file)]: text })
+export function findingsOf(text, file = 'source.tsx', { tokens = new Set() } = {}) {
+  return scanSources({ [resolve('/check-ui', file)]: text }, tokens)
 }
 
 const TEMPLATE_LIST = 'check-ui.allow.json'
@@ -438,6 +516,7 @@ function evaluate(root) {
   const files = scannedFiles(root)
   const findings = scanSources(
     Object.fromEntries(files.map((file) => [file, readFileSync(file, 'utf8')])),
+    declaredTokens(root),
   ).map((finding) => ({ ...finding, file: relative(root, finding.file).split(sep).join('/') }))
   const unmatched = findings.filter((finding) => {
     const allowance = allowances.find(
@@ -705,7 +784,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       ).name
       const result = checkUi()
       const print = (log, { file, line, column, rule, value }) => {
-        const message = ruleMessage(rule, ROOT, uiPackage)
+        const message = ruleMessage(rule, { value, root: ROOT, uiPackage })
         log(`  - ${file}:${line}:${column} [${rule}] ${value}${message ? `：${message}` : ''}`)
       }
       if (result.warnings.length > 0) {

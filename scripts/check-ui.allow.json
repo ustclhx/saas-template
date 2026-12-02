@@ -51,6 +51,12 @@
         "value": "text-xs",
         "count": 2,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/admin/settings-operations-form.tsx": [
@@ -65,6 +71,14 @@
         "value": "text-sm",
         "count": 6,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/admin/step-up/step-up-dialog.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/admin/ui.tsx": [
@@ -85,6 +99,12 @@
         "value": "text-lg",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "sm:p-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/ai/admin-model-fallbacks.tsx": [
@@ -93,6 +113,66 @@
         "value": "text-sm",
         "count": 8,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/ai/chat-composer.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "ml-7",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/ai/chat-page.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/ai/chat-thread.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "md:pt-30",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "mt-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "@chat-message:pl-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/ai/conversation-list.tsx": [
@@ -123,6 +203,20 @@
         "value": "text-2xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-3.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/app-shell/sidebar-layout.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/app-shell/topbar-layout.tsx": [
@@ -163,6 +257,12 @@
         "value": "text-xs",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/auth/turnstile.tsx": [
@@ -177,6 +277,40 @@
         "value": "text-sm",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/billing/billing-sections.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "px-3.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/billing/billing-skeleton.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "px-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/deletion/deletion-section.tsx": [
@@ -203,12 +337,26 @@
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
+    "apps/web/src/features/marketing/ai-entry.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "pr-4.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
     "apps/web/src/features/marketing/blog/blog-hub.tsx": [
       {
         "rule": "native-font-size",
         "value": "text-4xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/blog/post-list.tsx": [
@@ -217,6 +365,12 @@
         "value": "text-xs",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "px-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/docs-layout.tsx": [
@@ -249,6 +403,18 @@
         "value": "text-xs",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/not-found.tsx": [
@@ -271,6 +437,36 @@
         "value": "text-lg",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-10",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "px-5",
+        "count": 3,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 3,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-20",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-18",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/rich-content.tsx": [
@@ -297,6 +493,12 @@
         "value": "[&_code]:text-sm",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "[&_h2]:mt-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/sections/cta.tsx": [
@@ -305,6 +507,14 @@
         "value": "text-3xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/faq.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "px-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/sections/hero.tsx": [
@@ -353,6 +563,20 @@
         "value": "text-3xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/products-empty-hint.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/sections/section.tsx": [
@@ -361,6 +585,14 @@
         "value": "text-3xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/marketing/sections/stats.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/sections/steps.tsx": [
@@ -391,6 +623,24 @@
         "value": "text-xs",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-20",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "md:pb-34",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/marketing/site-header.tsx": [
@@ -399,6 +649,50 @@
         "value": "text-sm",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/notifications/bell.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "px-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-2.5",
+        "count": 3,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pr-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 3,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-9",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/features/settings/account-sections.tsx": [
@@ -421,6 +715,32 @@
         "value": "text-base",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-18",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/features/ui-preview/preview-page.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/routes/(auth)/login.tsx": [
@@ -437,6 +757,14 @@
         "value": "text-sm",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/__root.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-20",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/routes/account/index.tsx": [
@@ -567,6 +895,18 @@
         "value": "text-lg",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "p-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/routes/admin/route.tsx": [
@@ -595,6 +935,12 @@
         "value": "text-sm",
         "count": 6,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/routes/admin/users/$id.tsx": [
@@ -643,6 +989,14 @@
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
+    "apps/web/src/routes/app/$slug/billing.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
     "apps/web/src/routes/app/$slug/chat/$conversationId.tsx": [
       {
         "rule": "native-font-size",
@@ -677,6 +1031,12 @@
         "value": "text-lg",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/routes/guides/$slug.tsx": [
@@ -697,6 +1057,12 @@
         "value": "text-2xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/routes/guides/index.tsx": [
@@ -705,6 +1071,12 @@
         "value": "text-4xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "apps/web/src/routes/legal/$slug.tsx": [
@@ -719,6 +1091,86 @@
         "value": "text-sm",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "apps/web/src/routes/pricing.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/admin-mcp/src/web/api-tokens-page.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-2.5",
+        "count": 8,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "px-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 3,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-3.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/admin-mcp/src/web/confirmations-page.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "p-10",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/agents/src/web/chat-page.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "md:pt-28",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "mt-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 3,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "plugins/agents/src/web/list-page.tsx": [
@@ -727,6 +1179,54 @@
         "value": "text-xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-18",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/agents/src/web/list-states.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/agents/src/web/new-dialog.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "px-3.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/agents/src/web/tool-cards.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "p-3.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "plugins/media/src/web/ai-media/page.tsx": [
@@ -775,6 +1275,20 @@
         "value": "text-lg",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/studio/src/web/admin-studio-page.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "p-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "plugins/studio/src/web/admin-studio-skeleton.tsx": [
@@ -797,6 +1311,64 @@
         "value": "sm:text-3xl",
         "count": 1,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "sm:px-3.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-3.5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pt-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pb-10",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "sm:gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "sm:gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/studio/src/web/gallery/report-dialog.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-3.5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/studio/src/web/gallery/work-card.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "mb-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ],
     "plugins/studio/src/web/gallery/work-page.tsx": [
@@ -811,6 +1383,88 @@
         "value": "md:text-2xl",
         "count": 2,
         "reason": "规则 native-font-size 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-3.5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "md:gap-4.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "md:p-3.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-20",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "sm:py-28",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/studio/src/web/ui/studio-view.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 5,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      }
+    ],
+    "plugins/studio/src/web/ui/works-view.tsx": [
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "py-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "gap-2.5",
+        "count": 2,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "pl-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
+      },
+      {
+        "rule": "off-scale-spacing",
+        "value": "md:py-2.5",
+        "count": 1,
+        "reason": "规则 off-scale-spacing 冻结基线时的存量，待替换（--snapshot-baseline 登记）。"
       }
     ]
   }

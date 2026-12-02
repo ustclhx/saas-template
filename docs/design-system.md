@@ -175,7 +175,8 @@ compact 一列只在组件内部生效（组件经 size-context 按密度取类�
 设计稿 D3（设计师 2026-12-02 确认，原型索引「间距阶梯与各语境标准间距」一行，副本 `prototypes/spacing-layout/Main.dc.html`、
 `SpacingDemo.dc.html`）。只选用 Tailwind 现有的间距档位，不新增 token。档位适用于 `p*`、`m*`、`gap*`、`space-x/y-*`
 及其方向变体、负值与断点前缀；`packages/ui/src/components` 内部的间距跟随上游 Fluid，不在本表范围。
-档位外的数值将由 `check:ui` 拦截（add-ui-scale-rules 第 5 组）；「什么语境用几档」不做扫描，按下文的语境表由设计稿与界面评审把关。
+档位外的数值由 `pnpm check:ui` 的 `off-scale-spacing` 规则拦截（§9.4）；「什么语境用几档」不做扫描，按下文的语境表由设计稿与界面评审把关。
+间距类不要动态拼接（如 `` p-${n} ``、`` gap-${size} ``），检查发现不了，Tailwind 也生成不了；按条件切换时写出完整类名（如 `cn(compact ? 'p-4' : 'p-6')`）。
 
 **允许的档位**（共 13 档）：
 
@@ -1215,6 +1216,8 @@ PY
   版本的规则（基准记录在同步验证通过后才更新）。之后项目新写的违例应直接修复，确需保留的按文件登记 `exceptions`。
 - 模板仓库按只有模板才有、生成器不交付的文件识别（`scripts/template-release.mjs` 等），不看包名，fork 或改名后仍然适用。
   模板仓库中出现 `.template-base.json` 时 `check:ui` 报错，并仍按模板执行基线检查。
+- `off-scale-spacing` 规则按 §3.4 的 13 个档位检查 `p*`、`m*`、`gap*`、`space-x/y-*` 的数值档（含方向变体、负值与变体前缀，任意值归 `arbitrary-class`），报错时列出允许的档位与相邻档；`RULE_SINCE` 登记为 0.12.0，衍生项目在同步到该版本时运行 `--write-pending off-scale-spacing` 登记存量。
+- `arbitrary-class` 把 Tailwind v4 的变量简写 `-(…)` 也当作任意值。只有括号里恰好是一个变量名，且它在 `packages/ui/src/styles/globals.css` 或 `apps/web/src/styles/brand.css` 中声明过时放行，如 `z-(--z-sticky)`、`focus-visible:outline-(--focus-ring)`；带默认值、运算、函数或多个值的一律报错，读不到基线样式文件时全部报错。间距类（`p*`、`m*`、`gap*`、`space-x/y-*`）用变量简写一律报错，即使变量已声明，间距只走 §3.4 的档位。**有意的边界**：衍生项目在 brand.css 中新声明的变量用于非间距类时会被放行，这不是漏洞；brand.css 归项目所有，新增变量按 §9.2 的定制顺序评审。
 
 ## 10. 常用命令
 

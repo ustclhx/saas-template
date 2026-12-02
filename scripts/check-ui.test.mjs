@@ -18,11 +18,13 @@ import { fileURLToPath } from 'node:url'
 import { checkWorkspace } from './check-deps.mjs'
 import {
   checkUi,
+  declaredTokens,
   findingsOf,
   fontRoleClasses,
   isTemplateRepo,
   prunePending,
   ruleMessage,
+  SPACING_SCALE,
   snapshotBaseline,
   versionBefore,
   writePending,
@@ -54,15 +56,35 @@ const PENDING_BASELINE_LIMITS = {
   },
   'apps/web/src/features/admin/media-providers-form.tsx': {
     'native-font-size': { 'text-sm': 5, 'text-xs': 2 },
+    'off-scale-spacing': { 'py-2.5': 1 },
   },
   'apps/web/src/features/admin/settings-operations-form.tsx': {
     'native-font-size': { 'text-lg': 1, 'text-sm': 6 },
   },
+  'apps/web/src/features/admin/step-up/step-up-dialog.tsx': {
+    'off-scale-spacing': { 'gap-2.5': 1 },
+  },
   'apps/web/src/features/admin/ui.tsx': {
     'native-font-size': { 'text-sm': 3, 'text-2xl': 1, 'text-lg': 1 },
+    'off-scale-spacing': { 'sm:p-5': 1 },
   },
   'apps/web/src/features/ai/admin-model-fallbacks.tsx': {
     'native-font-size': { 'text-sm': 8 },
+  },
+  'apps/web/src/features/ai/chat-composer.tsx': {
+    'off-scale-spacing': { 'ml-7': 2, 'gap-2.5': 1 },
+  },
+  'apps/web/src/features/ai/chat-page.tsx': {
+    'off-scale-spacing': { 'gap-5': 1, 'pb-5': 1 },
+  },
+  'apps/web/src/features/ai/chat-thread.tsx': {
+    'off-scale-spacing': {
+      'gap-2.5': 1,
+      'md:pt-30': 1,
+      'gap-5': 2,
+      'mt-2.5': 1,
+      '@chat-message:pl-10': 1,
+    },
   },
   'apps/web/src/features/ai/conversation-list.tsx': {
     'native-font-size': { 'text-2xl': 1, 'text-xs': 1 },
@@ -72,6 +94,10 @@ const PENDING_BASELINE_LIMITS = {
   },
   'apps/web/src/features/ai/subject-chat.tsx': {
     'native-font-size': { 'text-2xl': 1 },
+    'off-scale-spacing': { 'gap-3.5': 1 },
+  },
+  'apps/web/src/features/app-shell/sidebar-layout.tsx': {
+    'off-scale-spacing': { 'gap-2.5': 1 },
   },
   'apps/web/src/features/app-shell/topbar-layout.tsx': {
     'native-font-size': { 'text-2xl': 1 },
@@ -79,10 +105,17 @@ const PENDING_BASELINE_LIMITS = {
   'apps/web/src/features/auth/auth-layout.tsx': {
     'arbitrary-class': { 'focus-visible:ring-[3px]': 1 },
     'native-font-size': { 'text-lg': 1, 'text-2xl': 1, 'text-sm': 1, 'text-xs': 1 },
+    'off-scale-spacing': { 'gap-5': 1 },
   },
   'apps/web/src/features/auth/turnstile.tsx': {
     'arbitrary-class': { 'min-h-[65px]': 1 },
     'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/features/billing/billing-sections.tsx': {
+    'off-scale-spacing': { 'py-5': 1, 'px-3.5': 1 },
+  },
+  'apps/web/src/features/billing/billing-skeleton.tsx': {
+    'off-scale-spacing': { 'gap-2.5': 1, 'px-5': 1, 'py-5': 1 },
   },
   'apps/web/src/features/deletion/deletion-section.tsx': {
     'native-font-size': { 'text-xl': 1 },
@@ -93,21 +126,28 @@ const PENDING_BASELINE_LIMITS = {
   'apps/web/src/features/i18n/language-controls.tsx': {
     'native-font-size': { 'text-sm': 4 },
   },
+  'apps/web/src/features/marketing/ai-entry.tsx': {
+    'off-scale-spacing': { 'pr-4.5': 1 },
+  },
   'apps/web/src/features/marketing/blog/blog-hub.tsx': {
     'native-font-size': { 'text-4xl': 1 },
+    'off-scale-spacing': { 'pt-10': 1 },
   },
   'apps/web/src/features/marketing/blog/post-list.tsx': {
     'native-font-size': { 'text-xs': 1 },
+    'off-scale-spacing': { 'px-2.5': 1 },
   },
   'apps/web/src/features/marketing/docs-layout.tsx': {
     'arbitrary-class': { 'md:grid-cols-[14rem_1fr]': 1 },
     'native-font-size': { 'text-sm': 4, 'text-3xl': 1, 'text-lg': 1, 'text-xs': 1 },
+    'off-scale-spacing': { 'gap-10': 1, 'gap-5': 1 },
   },
   'apps/web/src/features/marketing/not-found.tsx': {
     'native-font-size': { 'text-4xl': 1 },
   },
   'apps/web/src/features/marketing/pricing-page.tsx': {
     'native-font-size': { 'text-4xl': 1, 'text-lg': 1 },
+    'off-scale-spacing': { 'pb-10': 2, 'px-5': 3, 'gap-2.5': 3, 'pb-20': 1, 'pb-18': 1 },
   },
   'apps/web/src/features/marketing/rich-content.tsx': {
     'native-font-size': {
@@ -116,9 +156,13 @@ const PENDING_BASELINE_LIMITS = {
       '[&_h3]:text-lg': 1,
       '[&_code]:text-sm': 1,
     },
+    'off-scale-spacing': { '[&_h2]:mt-10': 1 },
   },
   'apps/web/src/features/marketing/sections/cta.tsx': {
     'native-font-size': { 'text-3xl': 1 },
+  },
+  'apps/web/src/features/marketing/sections/faq.tsx': {
+    'off-scale-spacing': { 'px-5': 1 },
   },
   'apps/web/src/features/marketing/sections/hero.tsx': {
     'native-font-size': { 'text-xs': 1, 'text-4xl': 1, 'sm:text-5xl': 1, 'text-lg': 1 },
@@ -128,9 +172,16 @@ const PENDING_BASELINE_LIMITS = {
   },
   'apps/web/src/features/marketing/sections/product-matrix.tsx': {
     'native-font-size': { 'text-3xl': 1 },
+    'off-scale-spacing': { 'pt-5': 1 },
+  },
+  'apps/web/src/features/marketing/sections/products-empty-hint.tsx': {
+    'off-scale-spacing': { 'gap-2.5': 1 },
   },
   'apps/web/src/features/marketing/sections/section.tsx': {
     'native-font-size': { 'text-3xl': 1 },
+  },
+  'apps/web/src/features/marketing/sections/stats.tsx': {
+    'off-scale-spacing': { 'py-5': 1 },
   },
   'apps/web/src/features/marketing/sections/steps.tsx': {
     'native-font-size': { 'text-3xl': 1 },
@@ -140,21 +191,40 @@ const PENDING_BASELINE_LIMITS = {
   },
   'apps/web/src/features/marketing/site-footer.tsx': {
     'native-font-size': { 'text-sm': 3, 'text-xs': 1 },
+    'off-scale-spacing': { 'pb-20': 1, 'md:pb-34': 1, 'py-10': 1 },
   },
   'apps/web/src/features/marketing/site-header.tsx': {
     'native-font-size': { 'text-sm': 1 },
+    'off-scale-spacing': { 'gap-5': 1 },
+  },
+  'apps/web/src/features/notifications/bell.tsx': {
+    'off-scale-spacing': {
+      'px-2.5': 1,
+      'py-2.5': 3,
+      'pr-2.5': 1,
+      'gap-2.5': 3,
+      'pb-9': 1,
+      'pb-5': 1,
+    },
   },
   'apps/web/src/features/settings/account-sections.tsx': {
     'native-font-size': { 'text-lg': 1 },
   },
   'apps/web/src/features/share-cards/share-page.tsx': {
     'native-font-size': { 'text-xl': 2, 'text-base': 1 },
+    'off-scale-spacing': { 'gap-5': 2, 'pb-10': 1, 'pt-18': 1 },
+  },
+  'apps/web/src/features/ui-preview/preview-page.tsx': {
+    'off-scale-spacing': { 'gap-10': 1 },
   },
   'apps/web/src/routes/(auth)/login.tsx': {
     'native-font-size': { 'text-sm': 1 },
   },
   'apps/web/src/routes/(auth)/verify-email.tsx': {
     'native-font-size': { 'text-sm': 1 },
+  },
+  'apps/web/src/routes/__root.tsx': {
+    'off-scale-spacing': { 'pb-20': 1 },
   },
   'apps/web/src/routes/account/index.tsx': {
     'native-font-size': { 'text-3xl': 1 },
@@ -188,12 +258,14 @@ const PENDING_BASELINE_LIMITS = {
   },
   'apps/web/src/routes/admin/models.tsx': {
     'native-font-size': { 'text-sm': 26, 'text-lg': 1 },
+    'off-scale-spacing': { 'gap-5': 1, 'p-5': 1 },
   },
   'apps/web/src/routes/admin/route.tsx': {
     'native-font-size': { 'text-lg': 1, 'text-xs': 2, 'text-sm': 3 },
   },
   'apps/web/src/routes/admin/settings.tsx': {
     'native-font-size': { 'text-sm': 6 },
+    'off-scale-spacing': { 'gap-5': 1 },
   },
   'apps/web/src/routes/admin/users/$id.tsx': {
     'native-font-size': { 'text-sm': 6, 'text-lg': 1 },
@@ -210,6 +282,9 @@ const PENDING_BASELINE_LIMITS = {
   'apps/web/src/routes/app/$slug/billing-return.tsx': {
     'native-font-size': { 'text-2xl': 1 },
   },
+  'apps/web/src/routes/app/$slug/billing.tsx': {
+    'off-scale-spacing': { 'py-5': 1 },
+  },
   'apps/web/src/routes/app/$slug/chat/$conversationId.tsx': {
     'native-font-size': { 'text-2xl': 1 },
   },
@@ -218,18 +293,44 @@ const PENDING_BASELINE_LIMITS = {
   },
   'apps/web/src/routes/blog/$slug.tsx': {
     'native-font-size': { 'text-sm': 1, 'text-4xl': 1, 'text-lg': 1 },
+    'off-scale-spacing': { 'pt-10': 1 },
   },
   'apps/web/src/routes/guides/$slug.tsx': {
     'native-font-size': { 'text-4xl': 1, 'text-lg': 1, 'text-2xl': 1 },
+    'off-scale-spacing': { 'pt-10': 1 },
   },
   'apps/web/src/routes/guides/index.tsx': {
     'native-font-size': { 'text-4xl': 1 },
+    'off-scale-spacing': { 'pt-10': 1 },
   },
   'apps/web/src/routes/legal/$slug.tsx': {
     'native-font-size': { 'text-4xl': 1, 'text-sm': 1 },
+    'off-scale-spacing': { 'pt-10': 1 },
+  },
+  'apps/web/src/routes/pricing.tsx': {
+    'off-scale-spacing': { 'pt-10': 1 },
+  },
+  'plugins/admin-mcp/src/web/api-tokens-page.tsx': {
+    'off-scale-spacing': { 'py-2.5': 8, 'px-2.5': 1, 'gap-2.5': 3, 'gap-3.5': 1 },
+  },
+  'plugins/admin-mcp/src/web/confirmations-page.tsx': {
+    'off-scale-spacing': { 'p-10': 2 },
+  },
+  'plugins/agents/src/web/chat-page.tsx': {
+    'off-scale-spacing': { 'gap-2.5': 2, 'md:pt-28': 1, 'mt-2.5': 1, 'gap-5': 3, 'pb-5': 1 },
   },
   'plugins/agents/src/web/list-page.tsx': {
     'native-font-size': { 'text-xl': 1 },
+    'off-scale-spacing': { 'gap-2.5': 1, 'py-18': 1, 'gap-5': 1 },
+  },
+  'plugins/agents/src/web/list-states.tsx': {
+    'off-scale-spacing': { 'gap-5': 1 },
+  },
+  'plugins/agents/src/web/new-dialog.tsx': {
+    'off-scale-spacing': { 'px-3.5': 1, 'gap-5': 1 },
+  },
+  'plugins/agents/src/web/tool-cards.tsx': {
+    'off-scale-spacing': { 'p-3.5': 1 },
   },
   'plugins/media/src/web/ai-media/page.tsx': {
     'native-font-size': { 'text-2xl': 1, 'text-sm': 1 },
@@ -240,15 +341,48 @@ const PENDING_BASELINE_LIMITS = {
   'plugins/media/src/web/ai-media/tasks-page.tsx': {
     'arbitrary-class': { 'grid-cols-[auto_1fr]': 1, 'max-h-[32rem]': 2 },
     'native-font-size': { 'text-2xl': 2, 'text-lg': 1 },
+    'off-scale-spacing': { 'gap-5': 2 },
+  },
+  'plugins/studio/src/web/admin-studio-page.tsx': {
+    'off-scale-spacing': { 'p-10': 1 },
   },
   'plugins/studio/src/web/admin-studio-skeleton.tsx': {
     'arbitrary-class': { 'grid-cols-[auto_1fr]': 1 },
   },
   'plugins/studio/src/web/gallery/gallery-page.tsx': {
     'native-font-size': { 'text-2xl': 1, 'sm:text-3xl': 1 },
+    'off-scale-spacing': {
+      'sm:px-3.5': 1,
+      'gap-3.5': 2,
+      'pt-5': 1,
+      'pb-10': 1,
+      'sm:gap-5': 1,
+      'sm:gap-2.5': 1,
+      'gap-2.5': 1,
+    },
+  },
+  'plugins/studio/src/web/gallery/report-dialog.tsx': {
+    'off-scale-spacing': { 'gap-3.5': 2 },
+  },
+  'plugins/studio/src/web/gallery/work-card.tsx': {
+    'off-scale-spacing': { 'mb-2.5': 1 },
   },
   'plugins/studio/src/web/gallery/work-page.tsx': {
     'native-font-size': { 'text-xl': 2, 'md:text-2xl': 2 },
+    'off-scale-spacing': {
+      'gap-3.5': 2,
+      'md:gap-4.5': 1,
+      'md:p-3.5': 1,
+      'gap-2.5': 2,
+      'py-20': 1,
+      'sm:py-28': 1,
+    },
+  },
+  'plugins/studio/src/web/ui/studio-view.tsx': {
+    'off-scale-spacing': { 'gap-2.5': 5, 'py-2.5': 1 },
+  },
+  'plugins/studio/src/web/ui/works-view.tsx': {
+    'off-scale-spacing': { 'gap-5': 1, 'py-2.5': 1, 'gap-2.5': 2, 'pl-2.5': 1, 'md:py-2.5': 1 },
   },
 }
 
@@ -423,10 +557,13 @@ test('native font size violations list the font roles from globals.css and the m
   )
   assert.deepEqual(fontRoleClasses(root), ['text-body', 'text-heading-lg'])
   assert.equal(
-    ruleMessage('native-font-size', root),
+    ruleMessage('native-font-size', { root }),
     '请使用字号角色 text-body / text-heading-lg；原生字号 → 角色对照表见 docs/design-system.md §3.2。本规则扫描所有字符串，普通字符串里出现的字号类名也会报；确属误报时按文件登记 exceptions',
   )
-  assert.equal(ruleMessage('native-select', root, '@saas/ui'), '请使用@saas/ui的 Select')
+  assert.equal(
+    ruleMessage('native-select', { root, uiPackage: '@saas/ui' }),
+    '请使用@saas/ui的 Select',
+  )
 })
 
 test('the native font size message lists every role of this checkout', {
@@ -501,6 +638,156 @@ test('tokens, bracket variants, comments and local business functions pass', () 
     findingsOf('function billing() { function confirm() {} confirm() } confirm()').length,
     1,
   )
+})
+
+test('off-scale spacing fails with prefixes and negatives in className, cn, templates and constants', () => {
+  const spacing = (source) =>
+    findingsOf(source)
+      .filter(({ rule }) => rule === 'off-scale-spacing')
+      .map(({ value }) => value)
+  assert.deepEqual(
+    spacing(
+      [
+        'const a = <div className="gap-7 md:px-10 hover:p-5 -mt-5 md:-mx-2.5 data-[state=open]:gap-x-9" />',
+        'const b = <div className={cn("space-y-5", active && "pt-3.5 !mb-7", { "sm:ps-5": wide })} />',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: 保留待解析源码中的模板插值。
+        'const c = <div className={`py-20 ${active ? "gap-y-10" : "gap-y-8"} pbs-18!`} />',
+        'const panel = "[&_h2]:mt-10 @chat-message:pl-7"',
+      ].join('\n'),
+    ),
+    [
+      'gap-7',
+      'md:px-10',
+      'hover:p-5',
+      '-mt-5',
+      'md:-mx-2.5',
+      'data-[state=open]:gap-x-9',
+      'space-y-5',
+      'pt-3.5',
+      '!mb-7',
+      'sm:ps-5',
+      'py-20',
+      'gap-y-10',
+      'pbs-18!',
+      '[&_h2]:mt-10',
+      '@chat-message:pl-7',
+    ],
+  )
+  // 档位内（含负值、前缀、px 与方向变体）、非数值档与任意值都不报 off-scale-spacing
+  assert.deepEqual(
+    spacing(
+      [
+        `const a = <div className="${SPACING_SCALE.map((step) => `p-${step}`).join(' ')}" />`,
+        'const b = <div className={cn("-mt-2 md:px-8 hover:p-2 sm:-mx-px gap-x-1.5 space-y-24 me-auto mx-auto")} />',
+        'const c = <div className="space-x-reverse p-(--gutter) gap-[13px] inset-5 w-5 size-10 top-2.5" />',
+        'const text = "step-5 map-10 gap-7x"',
+      ].join('\n'),
+    ),
+    [],
+  )
+})
+
+test('CSS variable shorthand passes only for one declared token outside spacing classes', (t) => {
+  const tokens = new Set(['--z-sticky', '--focus-ring'])
+  const arbitrary = (source) =>
+    findingsOf(source, 'source.tsx', { tokens })
+      .filter(({ rule }) => rule === 'arbitrary-class')
+      .map(({ value }) => value)
+  // 已声明 token 的变量简写放行（含前缀）
+  assert.deepEqual(
+    arbitrary(
+      '<div className={cn("z-(--z-sticky) max-lg:z-(--z-sticky)", "focus-visible:outline-(--focus-ring)")} />',
+    ),
+    [],
+  )
+  assert.deepEqual(
+    arbitrary(
+      [
+        // 未声明的变量；间距类即使用已声明 token 也报
+        '<div className="z-(--foo) p-(--z-sticky) md:gap-x-(--focus-ring) -mt-(--z-sticky) space-y-(--gap)" />',
+        // 括号里除一个变量名外还有别的：默认值、calc 等函数、两个变量、_（即空白）加其他字符
+        '<div className="w-(--z-sticky,4px) w-(calc(var(--z-sticky)*2)) h-(--z-sticky)_(--focus-ring) z-(--z-sticky_+_1) z-(theme(--z-sticky))" />',
+      ].join('\n'),
+    ),
+    [
+      'z-(--foo)',
+      'p-(--z-sticky)',
+      'md:gap-x-(--focus-ring)',
+      '-mt-(--z-sticky)',
+      'space-y-(--gap)',
+      'w-(--z-sticky,4px)',
+      'w-(calc(var(--z-sticky)*2))',
+      'h-(--z-sticky)_(--focus-ring)',
+      'z-(--z-sticky_+_1)',
+      'z-(theme(--z-sticky))',
+    ],
+  )
+  // 不传 token 集合时变量简写一律报错
+  assert.deepEqual(
+    findingsOf('<div className="z-(--z-sticky)" />').map(({ value }) => value),
+    ['z-(--z-sticky)'],
+  )
+  // 读取基线 globals.css 与 brand.css 中的声明；基线文件缺失时失败关闭
+  const file = 'apps/web/src/page.tsx'
+  const { check, write } = workspace(t, {
+    [file]: '<div className="z-(--z-sticky) outline-(--brand-ring)" />',
+  })
+  assert.deepEqual(
+    check().violations.map(({ value }) => value),
+    ['z-(--z-sticky)', 'outline-(--brand-ring)'],
+  )
+  write('packages/ui/src/styles/globals.css', '@layer base { :root { --z-sticky: 30; } }')
+  assert.deepEqual(
+    check().violations.map(({ value }) => value),
+    ['outline-(--brand-ring)'],
+  )
+  // 衍生项目在 brand.css 新声明的变量可用于非间距类（§9 写明的边界）
+  write('apps/web/src/styles/brand.css', ':root { --brand-ring: var(--focus-ring); }')
+  assert.deepEqual(check().violations, [])
+  write(file, '<div className="p-(--brand-ring)" />')
+  assert.deepEqual(
+    check().violations.map(({ value }) => value),
+    ['p-(--brand-ring)'],
+  )
+})
+
+test('declared tokens come from the real baseline files', {
+  // biome-ignore lint/suspicious/noUndeclaredEnvVars: 仅控制独立测试子进程，不参与 Turbo 任务缓存。
+  skip: process.env.CHECK_UI_GENERATOR_REGRESSION_CHILD
+    ? '子进程只复制了部分脚本，没有基线样式文件'
+    : false,
+}, () => {
+  const tokens = declaredTokens()
+  assert.ok(tokens.has('--z-sticky') && tokens.has('--focus-ring'))
+})
+
+test('a new off-scale spacing class fails the check and lists the allowed scale', (t) => {
+  const file = 'apps/web/src/page.tsx'
+  const { check, write } = workspace(t, { [file]: '<div className="flex gap-4" />' })
+  assert.deepEqual(check().violations, [])
+  write(file, '<div className="flex gap-4">\n  <div className={cn("gap-7")} />\n</div>')
+  const [violation, ...rest] = check().violations
+  assert.deepEqual(rest, [])
+  assert.deepEqual(
+    { file: violation.file, line: violation.line, rule: violation.rule, value: violation.value },
+    { file, line: 2, rule: 'off-scale-spacing', value: 'gap-7' },
+  )
+  const message = ruleMessage(violation.rule, { value: violation.value })
+  assert.match(message, /0、px、0\.5、1、1\.5、2、3、4、6、8、12、16、24/)
+  assert.match(message, /相邻档 6 或 8.*§3\.4/)
+  assert.match(
+    ruleMessage('off-scale-spacing', { value: 'md:-mt-2.5' }),
+    /2\.5 不在阶梯内.*相邻档 2 或 3/,
+  )
+  assert.match(ruleMessage('off-scale-spacing', { value: 'md:pt-30' }), /相邻档 24（/)
+})
+
+test('off-scale-spacing backlog can be registered when syncing the release that introduces it', (t) => {
+  const file = 'apps/web/src/page.tsx'
+  const { root, check, write } = workspace(t, { [file]: '<div className="gap-5 py-2.5" />' })
+  write('.template-base.json', { version: '0.11.4' })
+  assert.equal(writePending(['off-scale-spacing'], root), 2)
+  assert.deepEqual(check().violations, [])
 })
 
 test('apps src and plugin src/routes TSX files are checked, excluding tests, generated files and packages', (t) => {
@@ -1173,10 +1460,17 @@ test('UI checks still run in projects without an available generator', {
     'check-ui.mjs',
     'check-deps.mjs',
     'ui-lock.mjs',
+    'check-brand-contrast.mjs',
     'check-ui.pending-baseline.json',
   ]) {
     copyFileSync(new URL(file, import.meta.url), join(root, 'scripts', file))
   }
+  // check-ui 经 check-brand-contrast 复用其 CSS 解析
+  mkdirSync(join(root, 'packages/ui/tools'), { recursive: true })
+  copyFileSync(
+    new URL('../packages/ui/tools/contrast.mjs', import.meta.url),
+    join(root, 'packages/ui/tools/contrast.mjs'),
+  )
   symlinkSync(
     fileURLToPath(new URL('../node_modules', import.meta.url)),
     join(root, 'node_modules'),
@@ -1196,9 +1490,9 @@ test('UI checks still run in projects without an available generator', {
       },
     )
     assert.equal(result.status, 0, result.stdout + result.stderr)
-    assert.match(result.stdout, /# pass 31\b/)
+    assert.match(result.stdout, /# pass 35\b/)
     assert.match(result.stdout, /# fail 0\b/)
-    assert.match(result.stdout, /# skipped 4\b/)
+    assert.match(result.stdout, /# skipped 5\b/)
     assert.ok(
       result.stdout.includes(
         `generated projects can export and use project components under UI and dependency checks # SKIP ${reason}`,
