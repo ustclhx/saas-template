@@ -8,5 +8,5 @@
 
 ## 2. 发布与采纳（协调者，合并后，不提前勾选）
 
-- [ ] 2.1 main 的 Deploy staging 成功后打 `template-v0.11.4` 并通知衍生项目经 template-sync 采纳
-- [ ] 2.2 归档本 change，规格同步到主 specs
+- [x] 2.1 main 的 Deploy staging 成功后打 `template-v0.11.4` 并通知衍生项目经 template-sync 采纳
+- [x] 2.2 归档本 change，规格同步到主 specs
