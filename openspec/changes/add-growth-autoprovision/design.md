@@ -326,9 +326,10 @@ ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校�
 得到 site id 后，与已提交配置中的 `PVUV_SITE` / `PVUV_SITES` 比较。不一致时，计划中输出应该写入的值。
 `--write-config` 与 `--apply` 同时给出时才写入，因为写已跟踪文件也算写入，计划模式不写任何东西。
 写入时改 `apps/web/wrangler.jsonc` 的 `env.production.vars`（沿用 `create-project.mjs` 修改 wrangler 文件的文本替换方式，保留注释），
-以及 `template.config.ts` 的 `analytics.pvuvSite(s)`（供 selfhost 预渲染使用）。单站只写 `PVUV_SITE`，多站只写 `PVUV_SITES`，
-另一个键保留已有值（多站的兜底 `PVUV_SITE`、单站时已有的 `PVUV_SITES`）。如果保留已有值后仍有域名解析不到正确的 site
-（例如单站时 `PVUV_SITES` 把该域名映射到了别的 id），步骤报 `blocked`、不写，由维护者手工处理。
+以及 `template.config.ts` 的 `analytics.pvuvSites`（供 selfhost 预渲染使用；只在顶层 `analytics` 段内匹配，注释、字符串和其他段里的同名写法不读也不改）。
+一律只写 `PVUV_SITES` 映射，单站也写成一项；在已有映射上更新本次的域名，其他域名的项保留。不写也不新建 `PVUV_SITE`：
+兜底会让所有未登记的访问域名（workers.dev 预览、别名）都计入这个 site。已有的 `PVUV_SITE` 保留不动，并在输出中写明。
+已有映射格式错误时步骤报 `blocked`、不写。wrangler 与 `template.config.ts` 各自核对，只改不一致的那个文件。
 不带 `--apply` 时（包括单独使用 `--write-config`，这不算参数错误），步骤照常出计划，在 actions 中列出将写入的文件、键、值和被保留的已有值。
 site id 本来就会出现在页面上，属于公开值，可以提交；改完之后由维护者提交并重新部署。
 
@@ -341,21 +342,71 @@ site id 本来就会出现在页面上，属于公开值，可以提交；改完
 | `analytics.pvuvSite` / `analytics.pvuvSites` | `template.config.ts` | selfhost 预渲染时读取，与 `plausibleSites` 的做法一致；默认空串 |
 
 - 只有 web 需要这两个变量，因为 pvuv 没有服务端事件。jobs 不加。
-- **头部**：配置为空、`features.analytics === false`、或者是应用区路径（`APP_AREA_PREFIXES`）时，什么都不输出，页面与现在逐字节相同。
+- **头部**：配置为空、`features.analytics === false`、应用区路径（`APP_AREA_PREFIXES`）或敏感页（见下文「敏感地址」）时，什么都不输出；
+  未配置时页面与现在逐字节相同。根 loader 用一个服务器函数 `getAnalyticsSites` 同时取 Plausible 与 pvuv 配置，未配置 pvuv 时 loader 数据不带 `pvuv` 键，
+  客户端重跑根 loader 也不多发请求。
   否则输出一段不执行的内联 JSON `<script type="application/json" id="saas-pvuv">{sites, fallback, scriptUrl, api, exclude}</script>`。
   浏览器端在检查 DNT / GPC 之后，按 `location.hostname` 解析出 site，再插入一次 `f.js`，带上 `data-site`、`data-api` 和 `data-exclude`。
-  `data-exclude` 由 `APP_AREA_PREFIXES` 生成，每个前缀写两项 `/app,/app/*`，避免误伤 `/apple` 这样的路径。
+  `data-exclude` 由 `APP_AREA_PREFIXES` 与敏感页（含每种语言前缀）生成，每个前缀写两项 `/app,/app/*`，避免误伤 `/apple` 这样的路径；
+  f.js 的 `*` 变成 `.*`、可跨多段路径，没有 `**` 写法。
   单站和多站使用同一种输出，因为预渲染的 HTML 被所有域名共用。用 JSON 而不是可执行的内联脚本，是为了不放宽 CSP 的 `script-src`。
-- **事件**：`trackEvent` 在已有门禁之后，把客户端事件转发给 `window.pvuv`，只在公开页面、并且解析到了 site 时才转发。
+- **事件**：`trackEvent` 在已有门禁之后，把客户端事件转发给 `window.pvuv`，只在本文档已插入 f.js、当前页面不是应用区或敏感页时才转发。
   `f.js` 对自定义事件不检查 `data-exclude`，所以要自己挡住应用区。遇到保留名（`pageview`、`page_view`、`page_leave`、`outbound_click`、`identify`）时不转发。
   脚本加载前的事件进入队列，队列上限 100 条。永远不调用 `identify`。这些规则移植自 xuanxue 的实现。
-- **CSP**：只要 `PVUV_SITE` 或 `PVUV_SITES` 有一个非空，就在 `script-src` 中加 `https://www.pvuv.ai`，在 `connect-src` 中加 `https://in.pvuv.ai`。
+- **CSP**：只要 `PVUV_SITE` 或 `PVUV_SITES` 有一个非空，就在 `script-src` 中加 `https://www.pvuv.ai`，在 `connect-src` 中加 `https://in.pvuv.ai`；
+  `img-src`、`frame-src` 等其他指令不放行上报地址（f.js 只用 fetch 与 sendBeacon 上报）。
 - **门禁**：`check-wrangler-envs` 校验映射格式，并要求 staging 与 production 不共用任何一个 pvuv site id。
   `check-site-isolation` 按被检查的域名，核对 `#saas-pvuv` 解析出的 site 是否符合期望；期望为空时，页面不得出现这段配置。
   同一页面的 `f.js` 来源（静态脚本、项目自有的内联加载器、模板的 `#saas-pvuv` 配置）多于一个时报错，
   因此已有自有实现的项目要先删除自有加载器，再启用模板变量（runbook 的「从项目自有实现迁移」）。
 - 与「分析工具单选」不冲突：`features.analytics` 仍然只选择产品漏斗工具。pvuv 和 Cloudflare Web Analytics 一样，是附加的流量统计，
   但同样受 `features.analytics=false` 和 DNT / GPC 约束。
+
+**敏感地址**（PR #558 评审 M1，2026-12-02；修法与 xuanxue-saas 统一，由协调者确定）
+
+f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；xuanxue-saas 在生产上用假令牌实测确认）：
+- 每个事件（pageview、page_leave、not_found、自定义 event、identify）都带 `u`（完整 `location.href`，含查询串与 hash）和 `r`（上一个完整地址），
+  没有裁剪、脱敏或改写钩子；首次到访的 first-touch 还记录 `document.referrer`。
+- 只在初次加载与 pathname 变化时更新 `u`；同路径的 `replaceState`（例如读到令牌后从地址栏去掉）不更新，所以「去掉地址栏里的令牌」没有用。
+- pathname 变化时先把上一个完整地址记为 referrer 再判断排除，被 `data-exclude` 排除的页面照样成为下一页的 referrer；
+  被排除页面只是不发页面浏览、离开、点击与表单事件，自定义事件与 identify 不受排除影响。
+- 上报只用全局 `fetch(api + "/in" | "/v", {body: JSON 字符串})` 与 `navigator.sendBeacon(api + "/in", JSON 字符串)`，调用时才读取这两个属性；
+  不用 XMLHttpRequest、图片或 iframe。
+- 脚本自己不检查 DNT / GPC：是否加载脚本是唯一的门禁，模板在插入前检查。
+- 每个页面会往 body 里加一个隐藏链接（`<当前路径>?__pvhp=1`）。`check:links` 按 HTTP 抓取构建产物的 HTML、不执行脚本，
+  `check-site-isolation` 只看 head，所以这两项与 SEO 检查都看不到它；对执行脚本的爬虫，页面的 canonical 指向不带查询串的地址。
+
+模板中地址带令牌、一次性 id、回跳地址或个人数据的路由（代码核对，2026-12-02）：
+
+| 路由 | 敏感部分 | 处理 |
+|---|---|---|
+| `/reset-password`（可带语言前缀） | `?token=` 重置密码令牌（邮件链接） | 敏感页 |
+| `/accept-invitation` | `?id=` 空间邀请 id（邮件链接） | 敏感页 |
+| `/login`、`/register` | `?redirect=`（可含 `/accept-invitation?id=…`）、`?error=` | 敏感页 |
+| `/forgot-password` | 认证流程页，与上面同组 | 敏感页 |
+| `/verify-email` | `?error=`；令牌在 `/api/auth/verify-email`，服务端 302 后不带令牌 | 敏感页 |
+| `/s/<类型>/<令牌>` | 路径里的分享令牌 | 敏感页 |
+| `/api/auth/verify-email`、`/api/auth/magic-link/verify`、`/api/auth/callback/*`、`/api/newsletter/confirm`、`/api/newsletter/unsubscribe`、`/api/waitlist/invitation`、`/api/files/shared/<令牌>` | `?token=`、`code`/`state`、路径令牌 | 应用区（`/api`），不渲染页面；302 目标不带令牌 |
+| `/app/<空间>/billing-return` | 支付回跳的 `token`、`subscription_id`、`providerRef` | 应用区 |
+| `/app`、`/account`、`/admin` 内带查询串的页面 | 筛选条件（后台可能含邮箱） | 应用区；同一会话先开过公开页时，客户端跳回公开页会作为 `r` 上报，由改写处理 |
+| 任意公开页 | 外部带进来的 `?email=`、`#…` 等 | 由改写处理 |
+
+修法（两层）：
+1. **主防线：上报请求改写**（`apps/web/src/features/analytics/pvuv-transport.ts`）。插入 f.js 之前包住全局 `fetch` 与 `navigator.sendBeacon`，
+   发往上报地址（`data-api` 的 origin）的请求把 JSON 正文交给改写函数：本站地址只留 origin + pathname、查询串只留 `utm_*`、去掉 hash、
+   路径里的令牌折叠，外站地址只留 origin。失败关闭：正文不是字符串、解析不了、结构不符、出现没处理过的地址字段或改写函数抛错时，丢弃整个请求。
+   发往上报地址的 `XMLHttpRequest` 直接拒绝。改写函数由 xuanxue-saas 先实现为纯函数并带测试（那边是线上问题），模板原样采纳；
+   **接入前用最严格的占位：发往上报地址的请求一律丢弃**（配置了 pvuv 的部署此时不会有任何 pvuv 数据）。不做自建上报代理（会丢失访客 IP）。
+2. **第二层：敏感页**（`pvuv-url.ts`）。上表中标为「敏感页」的路由（含语言前缀）不输出 `#saas-pvuv`、不插入 f.js、不转发自定义事件，
+   并加入 `data-exclude`（f.js 已在运行时客户端跳进来不发页面浏览）。不做「进出敏感页走整页跳转」，也不做 `replaceState` 去掉令牌（见上：对 f.js 无效）。
+
+验证：`pvuv-url.test.ts` 按 f.js 的 `data-exclude` 实现（原样照搬）核对排除范围；`pvuv-transport.test.ts` 覆盖丢弃、改写、失败关闭、XHR 拒绝；
+e2e `apps/web/e2e/pvuv.spec.ts`（`playwright.pvuv.config.ts`，开发服务器启用 `PVUV_SITE`，测试时只读下载真实 f.js，拦截上报地址、不向真实服务上报）
+依次直接打开各敏感页、客户端跳到普通公开页，以及 f.js 已加载时客户端跳进、跳出敏感页，断言上报正文中没有令牌、邀请 id 与个人数据。
+反向对照：把占位改成原样放行时，该用例失败（上报正文含令牌）。
+
+**已知限制**：`check-wrangler-envs` 只校验 `apps/web/wrangler.jsonc` 的 `PVUV_SITE(S)`，不覆盖 `template.config.ts` 的 `analytics.pvuvSite(s)`（selfhost 预渲染用），
+后者的格式与 staging / production 隔离由维护者自行核对（PR #558 评审 S4）。
 
 ### 8. 步骤 `bing`
 

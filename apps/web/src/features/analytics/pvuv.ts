@@ -1,19 +1,22 @@
 import { PVUV_API_ORIGIN, PVUV_SCRIPT_URL, resolvePlausibleSite } from '@saas/config'
-import { APP_AREA_PREFIXES, isAppAreaPath } from '../i18n/app-area.ts'
+import { templateConfig } from '../../server/template-config.ts'
+import { installPvuvTransportGuard } from './pvuv-transport.ts'
+import { pvuvExclude, pvuvPathAllowed } from './pvuv-url.ts'
 
 /**
- * 可选的 pvuv.ai 页面统计（add-growth-autoprovision 决策 7，规则移植自 xuanxue 的项目自有实现）。
+ * 可选的 pvuv.ai 页面统计（add-growth-autoprovision 决策 7，事件规则移植自 xuanxue 的项目自有实现）。
  * 头部只输出不执行的内联 JSON，浏览器在 DNT / GPC 检查之后按 location.hostname 选出 site 再插入一次 f.js；
  * 预渲染 HTML 被所有访问域名共用，单站与多站使用同一种输出。发布门禁 check-site-isolation 按同一个 id 校验。
+ *
+ * 敏感地址：f.js 每个事件都带完整的当前地址与上一个地址。主防线是插入 f.js 之前安装的上报改写闸（pvuv-transport.ts），
+ * 第二层是敏感页（pvuv-url.ts）不输出 #saas-pvuv、不插入 f.js，并加入 data-exclude。
  */
 export const PVUV_CONFIG_ID = 'saas-pvuv'
 const PVUV_SCRIPT_ID = 'saas-pvuv-script'
 
-/**
- * f.js 默认监听 pushState：从公开页客户端跳进应用区后仍在运行，用 data-exclude（逗号分隔、`*` 通配、整段路径匹配）
- * 让应用区、后台与接口路径不上报页面浏览。前缀与 `/前缀/*` 分开写，避免 `/app*` 误伤 `/apple` 这类公开路径。
- */
-export const PVUV_EXCLUDE = APP_AREA_PREFIXES.flatMap((prefix) => [prefix, `${prefix}/*`]).join(',')
+const locales = (): readonly string[] => templateConfig.i18n.locales
+
+export const PVUV_EXCLUDE = pvuvExclude(templateConfig.i18n.locales)
 
 export interface PvuvHeadConfig {
   readonly sites: Readonly<Record<string, string>>
@@ -24,12 +27,15 @@ export interface PvuvHeadConfig {
   readonly exclude: string
 }
 
-/** 未配置或应用区路径时不输出任何内容，页面与未引入 pvuv 时逐字节相同。转义 `<` 防止内容提前结束 script。 */
+/**
+ * 未配置、应用区或敏感路由时不输出任何内容；未配置时页面与未引入 pvuv 时逐字节相同。
+ * 转义 `<` 防止内容提前结束 script。
+ */
 export function pvuvHeadScript(
   pathname: string,
   pvuv: { fallback: string; sites: Readonly<Record<string, string>> } | null | undefined,
 ) {
-  if (!pvuv || isAppAreaPath(pathname)) return []
+  if (!pvuv || !pvuvPathAllowed(pathname, locales())) return []
   const config: PvuvHeadConfig = {
     sites: pvuv.sites,
     fallback: pvuv.fallback,
@@ -73,14 +79,15 @@ function currentSite(config: PvuvHeadConfig): string {
 }
 
 /**
- * 插入一次 f.js（调用方已完成 DNT / GPC 与 features.analytics 检查）。只在公开页面、解析到 site 时插入；
- * 按 id 去重，水合与导航不会重复加载。f.js 经 currentScript 读取 data-* 属性。
+ * 插入一次 f.js（调用方已完成 DNT / GPC 与 features.analytics 检查）。只在公开、非敏感页面、解析到 site 时插入；
+ * 插入前安装上报改写闸。按 id 去重，水合与导航不会重复加载。f.js 经 currentScript 读取 data-* 属性。
  */
 export function loadPvuv(pathname: string) {
-  if (isAppAreaPath(pathname) || document.getElementById(PVUV_SCRIPT_ID)) return
+  if (!pvuvPathAllowed(pathname, locales()) || document.getElementById(PVUV_SCRIPT_ID)) return
   const config = headConfig()
   const site = config ? currentSite(config) : ''
   if (!config || !site) return
+  installPvuvTransportGuard(config.api)
   const script = document.createElement('script')
   script.id = PVUV_SCRIPT_ID
   script.defer = true
@@ -99,14 +106,12 @@ const RESERVED = new Set(['pageview', 'page_view', 'page_leave', 'outbound_click
 
 /**
  * 把客户端产品事件同步给 pvuv（由 track.ts 在 DNT / GPC 与提供方门禁之后调用）。f.js 对自定义事件不检查 data-exclude，
- * 这里必须自己挡住应用区。脚本加载前进入 window.pvuv.q，f.js 加载后按序回放；队列限长 100，
- * 页面未加载 f.js 时多余事件丢弃。从不调用 identify，不向第三方发送用户标识。
+ * 这里自己挡住：只在本文档已插入 f.js、当前页面不是应用区或敏感页时转发；事件里的地址字段由改写闸处理。
+ * 脚本加载前进入 window.pvuv.q，f.js 加载后按序回放；队列限长 100。从不调用 identify，不向第三方发送用户标识。
  */
 export function sendPvuvEvent(name: string, props: Readonly<Record<string, string>>) {
-  if (RESERVED.has(name) || isAppAreaPath(window.location.pathname)) return
-  const config = headConfig()
-  if (!config || !currentSite(config)) return
-  loadPvuv(window.location.pathname)
+  if (RESERVED.has(name) || !document.getElementById(PVUV_SCRIPT_ID)) return
+  if (!pvuvPathAllowed(window.location.pathname, locales())) return
   const target = window as Window & { pvuv?: PvuvQueue }
   const pvuv: PvuvQueue =
     target.pvuv ??

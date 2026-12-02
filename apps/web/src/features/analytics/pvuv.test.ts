@@ -6,6 +6,7 @@ vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'en' }))
 import { templateConfig } from '../../server/template-config.ts'
 import { analyticsHeadScripts } from './head.ts'
 import { PVUV_CONFIG_ID, PVUV_EXCLUDE, pvuvHeadScript } from './pvuv.ts'
+import { resetPvuvTransportGuardForTest } from './pvuv-transport.ts'
 import { startPvuv, trackEvent } from './track.ts'
 
 type Element = {
@@ -45,6 +46,13 @@ beforeEach(() => {
   nav = { userAgent: 'Mozilla/5.0 (Macintosh)', doNotTrack: null }
   vi.stubGlobal('window', browser)
   vi.stubGlobal('navigator', nav)
+  // 上报改写闸包住全局 fetch；用替身，测试结束由 unstubAllGlobals 还原
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('real')),
+  )
+  vi.stubGlobal('location', { href: 'https://a.example/' })
+  resetPvuvTransportGuardForTest()
   vi.stubGlobal('document', {
     referrer: '',
     cookie: '',
@@ -75,7 +83,7 @@ describe('pvuv 头部配置', () => {
     expect(pvuvSite('plausible', {})).toBeNull()
   })
 
-  it('公开页面输出不执行的 JSON，应用区、后台与接口不输出', () => {
+  it('公开页面输出不执行的 JSON，应用区、后台、接口与敏感页（含语言前缀）不输出', () => {
     const scripts = pvuvHeadScript('/pricing', multi)
     expect(scripts).toEqual([
       { type: 'application/json', id: PVUV_CONFIG_ID, children: expect.any(String) },
@@ -87,8 +95,25 @@ describe('pvuv 头部配置', () => {
       api: 'https://in.pvuv.ai',
       exclude: PVUV_EXCLUDE,
     })
-    for (const pathname of ['/app', '/app/personal/chat', '/account', '/admin/users', '/api/x'])
+    for (const pathname of [
+      '/app',
+      '/app/personal/chat',
+      '/account',
+      '/admin/users',
+      '/api/x',
+      '/reset-password',
+      '/zh/reset-password',
+      '/accept-invitation',
+      '/login',
+      '/en/register',
+      '/forgot-password',
+      '/verify-email',
+      '/s/sample/PVUV-TOKEN',
+      '/zh/s/sample/PVUV-TOKEN',
+    ])
       expect(pvuvHeadScript(pathname, multi)).toEqual([])
+    for (const pathname of ['/', '/zh/pricing', '/slides', '/blog/login-tips'])
+      expect(pvuvHeadScript(pathname, multi)).toHaveLength(1)
     expect(analyticsHeadScripts('/', templateConfig, null, single)).toEqual(
       pvuvHeadScript('/', single),
     )
@@ -97,20 +122,6 @@ describe('pvuv 头部配置', () => {
   it('转义 `<`，内容不能提前结束 script', () => {
     const scripts = pvuvHeadScript('/', { fallback: '', sites: { 'a.example': 'x</script>' } })
     expect(scripts[0]?.children).not.toContain('<')
-  })
-
-  it('data-exclude 每个应用区前缀两项，不误伤 /apple', () => {
-    expect(PVUV_EXCLUDE).toBe('/app,/app/*,/account,/account/*,/admin,/admin/*,/api,/api/*')
-    const excluded = (pathname: string) =>
-      PVUV_EXCLUDE.split(',').some((pattern) =>
-        new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(
-          pathname,
-        ),
-      )
-    for (const pathname of ['/app', '/app/x/y', '/account', '/admin/users', '/api/health'])
-      expect(excluded(pathname)).toBe(true)
-    for (const pathname of ['/', '/apple', '/apps', '/pricing', '/zh/app-guide'])
-      expect(excluded(pathname)).toBe(false)
   })
 })
 
@@ -155,9 +166,25 @@ describe('startPvuv', () => {
     expect(inserted()).toEqual([])
   })
 
-  it('应用区路径、DNT、GPC 与 features.analytics=false 时不插入', () => {
+  it('插入 f.js 之前安装上报改写闸：改写函数接入前，发往上报地址的请求一律丢弃', async () => {
+    const original = globalThis.fetch
+    render('/', single)
+    startPvuv('/')
+    expect(globalThis.fetch).not.toBe(original)
+    const dropped = await globalThis.fetch('https://in.pvuv.ai/in', {
+      method: 'POST',
+      body: '{"u":"https://a.example/reset-password?token=PVUV-TOKEN"}',
+    })
+    expect(dropped.status).toBe(204)
+    expect(original).not.toHaveBeenCalled()
+    expect(await (await globalThis.fetch('/api/health')).text()).toBe('real')
+  })
+
+  it('应用区路径、敏感页、DNT、GPC 与 features.analytics=false 时不插入', () => {
     render('/', single)
     startPvuv('/app/personal')
+    startPvuv('/reset-password')
+    startPvuv('/zh/s/sample/PVUV-TOKEN')
     nav.doNotTrack = '1'
     startPvuv('/')
     nav.doNotTrack = null
@@ -180,8 +207,9 @@ describe('startPvuv', () => {
 })
 
 describe('trackEvent 转发给 pvuv', () => {
-  it('公开页面转发产品事件，加载前入队；page_view 不转发；从不 identify', () => {
+  it('已插入 f.js 的公开页面转发产品事件，加载前入队；page_view 不转发；从不 identify', () => {
     render('/', single)
+    startPvuv('/')
     trackEvent('page_view')
     trackEvent('checkout_start', { plan: 'pro' })
     expect(queue()).toEqual([
@@ -193,12 +221,29 @@ describe('trackEvent 转发给 pvuv', () => {
 
   it('队列上限 100 条', () => {
     render('/', single)
+    startPvuv('/')
     for (let i = 0; i < 150; i += 1) trackEvent('checkout_start')
     expect(queue()).toHaveLength(100)
   })
 
-  it('应用区、DNT、未配置或解析不到 site 时不转发', () => {
+  it('客户端跳进敏感页或应用区后不转发（f.js 已加载也一样）', () => {
     render('/', single)
+    startPvuv('/')
+    for (const path of [
+      '/reset-password?token=PVUV-TOKEN',
+      '/zh/login?redirect=x',
+      '/app/personal',
+    ]) {
+      go(`https://a.example${path}`)
+      trackEvent('checkout_start')
+    }
+    expect(queue()).toEqual([])
+  })
+
+  it('应用区、DNT、未配置、未插入 f.js 或解析不到 site 时不转发', () => {
+    render('/', single)
+    trackEvent('checkout_start')
+    expect(browser.pvuv).toBeUndefined()
     go('https://a.example/app/personal')
     trackEvent('checkout_start')
     go('https://a.example/')

@@ -30,6 +30,8 @@ export default defineConfig({
     '**/agents-lifecycle.spec.ts',
     // 触屏验收截图只按需运行，由 playwright.touch-targets.config.ts 运行。
     '**/touch-targets.spec.ts',
+    // 需要启用 pvuv 的开发服务器，由 playwright.pvuv.config.ts 运行
+    '**/pvuv.spec.ts',
     ...(!productionURL ? ['**/production/**'] : []),
   ],
   // 认证入口按 IP 限流（RL_AUTH 每分钟 10 次），串行执行避免并发请求触发 429

@@ -24,7 +24,7 @@ pnpm growth:provision --apply
 | `--manifest-dir <目录>` | 本机 JSON 和 Markdown 清单输出目录，默认已忽略的 `test-results/growth/`。 |
 | `--app-url <HTTPS 地址>` | 覆盖单个环境的 `APP_URL`，须同时指定 `--env production` 或 `--env staging`。自托管项目用它传入已部署的站点地址。 |
 | `--timezone <时区>` | 新建 Plausible 和 pvuv site 使用的时区，默认 `Etc/UTC`。 |
-| `--write-config` | 与 `--apply` 一起使用时，把 pvuv 的公开 site ID 写入 web 的 production vars 和 `template.config.ts`。单站只写 `PVUV_SITE`，多站只写 `PVUV_SITES`，另一个键保留已有值。不带 `--apply` 时不写文件，计划中列出将写入的文件、键、值和被保留的值。审阅配置差异后提交并重新部署。 |
+| `--write-config` | 与 `--apply` 一起使用时，把 pvuv 的公开 site ID 写入 web 的 production vars 和 `template.config.ts` 的 `analytics` 段。一律只写 `PVUV_SITES` 映射，单站也写成一项，在已有映射上合并；不写也不新建 `PVUV_SITE`，已有的兜底保留不动。不带 `--apply` 时不写文件，计划中列出将写入的文件、键、值和被保留的值。审阅配置差异后提交并重新部署。 |
 
 可选步骤依次为 `admin-token`、`plausible`、`pvuv`、`gsc`、`bing`、`indexnow`、`manifest`。`manifest` 除非显式跳过，否则也会随单步运行。GSC 和 Bing 会先检查 Cloudflare 凭据，已验证的资源可以继续检查站点地图。其他步骤不受单步阻塞或失败影响。
 
@@ -86,14 +86,14 @@ pnpm growth:provision --apply
 
 ### pvuv
 
-`pvuv` 按生产访问域名查站，复用已有 site，对缺失域名建站，并提示应填写的公开 site ID。令牌无效（401）或达到每个账号 100 个站点的上限时，步骤失败，输出服务商错误码。令牌范围不足（403）或域名已被其他 pvuv 账号登记时，步骤阻塞。`features.analytics` 为 `false` 时，这一步不适用。保留已有值后仍有域名解析不到正确 site 时（例如单站时 `PVUV_SITES` 把该域名指到了别的 ID），步骤阻塞且不写，需要手工修改。自动接入失败时，在 pvuv 后台创建或选择对应站点，核对登记的域名，将站点提供的 ID 按单站或多站方式写入配置，再部署。 [模板配置](../analytics.md#8-pvuv-页面统计) · [pvuv API](https://api.pvuv.ai/docs/api.md) · [浏览器接入](https://api.pvuv.ai/docs/tracking.md)（2026-12-02 核对）
+`pvuv` 按生产访问域名查站，复用已有 site，对缺失域名建站，并提示应填写的公开 site ID。令牌无效（401）或达到每个账号 100 个站点的上限时，步骤失败，输出服务商错误码。令牌范围不足（403）或域名已被其他 pvuv 账号登记时，步骤阻塞。`features.analytics` 为 `false` 时，这一步不适用。已有的 `PVUV_SITES` 格式错误时，步骤阻塞且不写，需要手工修正。自动接入失败时，在 pvuv 后台创建或选择对应站点，核对登记的域名，将站点提供的 ID 按单站或多站方式写入配置，再部署。 [模板配置](../analytics.md#8-pvuv-页面统计) · [pvuv API](https://api.pvuv.ai/docs/api.md) · [浏览器接入](https://api.pvuv.ai/docs/tracking.md)（2026-12-02 核对）
 
 #### 从项目自有实现迁移
 
-xuanxue 等已有自有 pvuv 代码的项目，在同一个 PR 中先删除项目自有的加载器（内联脚本或 `f.js` 标签）、它的事件调用和 CSP 项，再启用模板变量。两套同时存在会重复加载 `f.js`，`check-site-isolation` 发现同一页面有多个 `f.js` 来源时会报错，自有加载器也计入。
+xuanxue 等已有自有 pvuv 代码的项目，在同一个 PR 中先删除项目自有的加载器（内联脚本或 `f.js` 标签）、它的事件调用、上报改写与 CSP 项，再启用模板变量。模板的实现同样在插入 `f.js` 前改写上报请求，并且不在敏感页加载脚本（[设计说明](../../openspec/changes/add-growth-autoprovision/design.md) 决策 7「敏感地址」）。两套同时存在会重复加载 `f.js`，`check-site-isolation` 发现同一页面有多个 `f.js` 来源时会报错，自有加载器也计入。
 
 1. 运行 `pnpm growth:provision --env production --only pvuv`，确认每个域名查到的 site ID 与自有代码中的一致。
-2. 运行 `pnpm growth:provision --env production --only pvuv --apply --write-config`，写入 `PVUV_SITES`（单站为 `PVUV_SITE`）。
+2. 运行 `pnpm growth:provision --env production --only pvuv --apply --write-config`，写入 `PVUV_SITES`。
 3. 删除自有加载器、事件调用、CSP 项和对应测试，与配置改动放在同一个 PR。
 4. 部署后发布流水线的 `check-site-isolation` 会对 `APP_URL` 核对 site 和 `f.js` 来源数量。其余访问域名用 `curl -s https://<域名>/` 查看首页 `<head>`：只能有一个 `id="saas-pvuv"` 配置，不能再有其他加载 `pvuv.ai/f.js` 的脚本。
 

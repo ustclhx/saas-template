@@ -125,17 +125,20 @@ export function createPvuvClient({ fetch, token }) {
 }
 
 /**
- * 应写入的键与值：单站只写 PVUV_SITE，多站只写 PVUV_SITES 映射。另一个键保留已有值，
- * 由维护者决定是否保留兜底（多站的 PVUV_SITE）或已有映射（单站的 PVUV_SITES）。
+ * 应写入的 PVUV_SITES：在已有映射上更新本次的访问域名，其他域名的项原样保留。一律只写映射，单站也写成一项，
+ * 不写也不新建 PVUV_SITE：兜底会让所有未登记的访问域名（workers.dev 预览、别名）都计入这个 site。
+ * 已有的 PVUV_SITE 由维护者决定是否保留，命令不动它。已有映射格式错误时返回 error。
  */
-export function configWrite(hosts, ids) {
-  return hosts.length === 1
-    ? { key: 'PVUV_SITE', templateKey: 'pvuvSite', value: ids[hosts[0]] }
-    : {
-        key: 'PVUV_SITES',
-        templateKey: 'pvuvSites',
-        value: hosts.map((host) => `${host}=${ids[host]}`).join(','),
-      }
+export function mergedSites(existing, hosts, ids) {
+  const parsed = parsePlausibleSites(existing)
+  if (parsed.error) return { error: parsed.error }
+  const sites = { ...parsed.sites }
+  for (const host of hosts) sites[host] = ids[host]
+  return {
+    value: Object.entries(sites)
+      .map(([host, id]) => `${host}=${id}`)
+      .join(','),
+  }
 }
 
 /** 已提交的配置是否让每个访问域名都解析到 pvuv 返回的 site id（与运行时同一规则）。 */
@@ -143,9 +146,62 @@ export function configResolves({ site = '', sites = {} }, hosts, ids) {
   return hosts.every((host) => resolvePlausibleSite(sites, site.trim(), host) === ids[host])
 }
 
+/**
+ * TypeScript 源码的「遮罩」：注释与字符串内容换成空格（换行保留、长度不变），只剩代码结构。
+ * 在遮罩上找键与括号，注释或字符串里出现同样的写法不会被当成配置。
+ */
+function maskSource(text) {
+  let out = ''
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]
+    if (char === '/' && (text[i + 1] === '/' || text[i + 1] === '*')) {
+      const line = text[i + 1] === '/'
+      const found = line ? text.indexOf('\n', i) : text.indexOf('*/', i + 2)
+      const stop = found < 0 ? text.length : line ? found : found + 2
+      out += text.slice(i, stop).replace(/[^\n]/g, ' ')
+      i = stop - 1
+    } else if (char === "'" || char === '"' || char === '`') {
+      let j = i + 1
+      while (j < text.length && text[j] !== char) j += text[j] === '\\' ? 2 : 1
+      out += char + text.slice(i + 1, j).replace(/[^\n]/g, ' ') + (j < text.length ? char : '')
+      i = j
+    } else out += char
+  }
+  return out
+}
+
+/** template.config.ts 顶层的 analytics 段（两格缩进的 `analytics: {`），返回遮罩文本与括号位置；没有时为 null。 */
+function analyticsBlock(text) {
+  const masked = maskSource(text)
+  const start = /^ {2}analytics\s*:\s*\{/m.exec(masked)
+  if (!start) return null
+  const open = start.index + start[0].length - 1
+  let depth = 0
+  for (let i = open; i < masked.length; i += 1) {
+    if (masked[i] === '{') depth += 1
+    else if (masked[i] === '}' && --depth === 0) return { masked, open, close: i }
+  }
+  throw new Error(`${TEMPLATE_CONFIG} 的 analytics 段没有闭合`)
+}
+
+/** analytics 段内某个键的字符串值位置（引号之间），只认代码里的键，不认注释与字符串中的同名写法。 */
+function findTemplateKey(text, key) {
+  const block = analyticsBlock(text)
+  if (!block) return null
+  const pattern = new RegExp(`(?:^|[\\s{,])${key}\\s*:\\s*(['"])`, 'g')
+  pattern.lastIndex = block.open + 1
+  const match = pattern.exec(block.masked)
+  if (!match || match.index >= block.close) return null
+  const from = match.index + match[0].length
+  return { from, to: text.indexOf(match[1], from) }
+}
+
 /** template.config.ts 中 analytics.pvuvSite / pvuvSites 的当前值（未写时为空串）。 */
 export function readTemplatePvuv(text) {
-  const value = (key) => new RegExp(`\\b${key}\\s*:\\s*(['"])([^'"]*)\\1`).exec(text)?.[2] ?? ''
+  const value = (key) => {
+    const found = findTemplateKey(text, key)
+    return found ? text.slice(found.from, found.to) : ''
+  }
   return { site: value('pvuvSite'), sites: value('pvuvSites') }
 }
 
@@ -205,27 +261,28 @@ export function writeWranglerPvuv(text, values) {
 }
 
 /**
- * 改写 template.config.ts 的 analytics.pvuvSite / pvuvSites（selfhost 预渲染读取），只改传入的键：已有的键替换值；
- * 没有 analytics 段时在配置末尾插入展开写法的一段，有则插在该段开头。改写后读回核对，未传入的键保持不变。
+ * 改写 template.config.ts 的 analytics.pvuvSite / pvuvSites（selfhost 预渲染读取），只改传入的键，且只在顶层 analytics 段内：
+ * 已有的键替换值；没有 analytics 段时在配置末尾插入展开写法的一段，有则插在该段开头。改写后读回核对，未传入的键保持不变。
  */
 export function writeTemplatePvuv(text, values) {
   let next = text
   const missing = []
   for (const [key, value] of Object.entries(values)) {
-    const pattern = new RegExp(`(\\b${key}\\s*:\\s*)(['"])[^'"]*\\2`)
-    if (pattern.test(next)) next = next.replace(pattern, `$1'${value}'`)
+    const found = findTemplateKey(next, key)
+    if (found) next = `${next.slice(0, found.from)}${value}${next.slice(found.to)}`
     else missing.push([key, value])
   }
   if (missing.length > 0) {
-    const analytics = /^( {2})analytics\s*:\s*\{([ \t]*\n)?/m.exec(next)
-    if (analytics) {
-      const at = analytics.index + analytics[0].length
-      const lines = analytics[2] !== undefined
-      const indent = lines ? (/^([ \t]*)\S/.exec(next.slice(at))?.[1] ?? '    ') : ''
+    const block = analyticsBlock(next)
+    if (block) {
+      const at = block.open + 1
+      const lines = /^[ \t]*\n/.test(next.slice(at))
+      const after = lines ? next.indexOf('\n', at) + 1 : at
+      const indent = lines ? (/^([ \t]*)\S/.exec(next.slice(after))?.[1] ?? '    ') : ''
       const entries = missing.map(([key, value]) =>
         lines ? `${indent}${key}: '${value}',\n` : ` ${key}: '${value}',`,
       )
-      next = `${next.slice(0, at)}${entries.join('')}${next.slice(at)}`
+      next = `${next.slice(0, after)}${entries.join('')}${next.slice(after)}`
     } else {
       const end = /\n\}\)\s*;?\s*$/.exec(next)
       if (!end) throw new Error(`${TEMPLATE_CONFIG} 末尾不是 defineTemplateConfig({ … })，未写入`)
@@ -241,6 +298,13 @@ export function writeTemplatePvuv(text, values) {
   }
   if (back.site !== expected.site || back.sites !== expected.sites)
     throw new Error(`${TEMPLATE_CONFIG} 改写后读回不一致，未写入`)
+  // 只允许 analytics 段内的变化：段外文本（含注释与示例）必须原样保留
+  const outside = (source) => {
+    const block = analyticsBlock(source)
+    return block ? source.slice(0, block.open) + source.slice(block.close) : source
+  }
+  if (analyticsBlock(text) && outside(text) !== outside(next))
+    throw new Error(`${TEMPLATE_CONFIG} 改写触及了 analytics 段之外的内容，未写入`)
   return next
 }
 
@@ -347,7 +411,6 @@ export const pvuvStep = {
     }
 
     // 已提交配置：wrangler 的 production vars（Cloudflare 运行时）与 template.config.ts（selfhost 预渲染），各自核对
-    const write = configWrite(hosts, ids)
     const wranglerPath = join(ctx.root, WRANGLER)
     const templatePath = join(ctx.root, TEMPLATE_CONFIG)
     const wranglerText = readFileSync(wranglerPath, 'utf8')
@@ -358,45 +421,38 @@ export const pvuvStep = {
       {
         kind: 'wrangler',
         label: `${WRANGLER} env.production.vars`,
-        key: write.key,
+        key: 'PVUV_SITES',
+        fallbackKey: 'PVUV_SITE',
         site: wranglerVars.PVUV_SITE ?? '',
         sites: wranglerVars.PVUV_SITES ?? '',
-        otherKey: write.key === 'PVUV_SITE' ? 'PVUV_SITES' : 'PVUV_SITE',
       },
       {
         kind: 'template',
         label: `${TEMPLATE_CONFIG} analytics`,
-        key: write.templateKey,
+        key: 'pvuvSites',
+        fallbackKey: 'pvuvSite',
         site: templateValues.site,
         sites: templateValues.sites,
-        otherKey: write.templateKey === 'pvuvSite' ? 'pvuvSites' : 'pvuvSite',
       },
     ]
-    const resolves = (site, sites) => {
-      const parsed = parsePlausibleSites(sites)
-      return !parsed.error && configResolves({ site, sites: parsed.sites }, hosts, ids)
-    }
     const pending = []
     const conflicts = []
     for (const file of files) {
-      if (resolves(file.site, file.sites)) continue
-      // 只改应写的键，另一个键保留已有值；保留后仍解析不到正确 site 的，交给维护者手工处理
-      const single = write.key === 'PVUV_SITE'
-      const after = single ? [write.value, file.sites] : [file.site, write.value]
-      const kept = single ? file.sites : file.site
-      if (!resolves(...after)) {
-        conflicts.push(
-          `${file.label}：保留已有 ${file.otherKey}="${kept}" 后仍有域名解析不到 pvuv 的 site，请手工修改`,
-        )
+      const parsed = parsePlausibleSites(file.sites)
+      if (!parsed.error && configResolves({ site: file.site, sites: parsed.sites }, hosts, ids))
+        continue
+      const merged = mergedSites(file.sites, hosts, ids)
+      if (merged.error) {
+        conflicts.push(`${file.label}.${file.key} 格式错误（${merged.error}），请先手工修正`)
         continue
       }
-      pending.push({ ...file, kept })
+      pending.push({ ...file, value: merged.value })
     }
     const summary = hosts.map((host) => `${host}=${ids[host]}`).join('，')
     if (conflicts.length > 0)
       return {
         status: STATUS.blocked,
-        summary: `${summary}；已提交的配置与 pvuv 不一致，且无法只改 ${write.key} 修正`,
+        summary: `${summary}；已提交的 pvuv 配置无法解析`,
         actions,
         missing: conflicts.map((how) => ({ item: 'pvuv 配置', how })),
         manifest: manifest(),
@@ -409,7 +465,7 @@ export const pvuvStep = {
         manifest: manifest(),
       }
     const describe = (file) =>
-      `${file.label}.${file.key} = "${write.value}"${file.kept ? `（保留已有 ${file.otherKey}="${file.kept}"）` : ''}`
+      `${file.label}.${file.key} = "${file.value}"${file.site ? `（保留已有 ${file.fallbackKey}="${file.site}"）` : ''}`
     // 写已跟踪文件也算写入：只有 --apply 与 --write-config 同时给出时才写，其余情况只列出将写入的内容
     if (!ctx.options.apply || !ctx.options.writeConfig) {
       const hint = ctx.options.writeConfig
@@ -428,8 +484,8 @@ export const pvuvStep = {
       for (const file of pending)
         next[file.kind] =
           file.kind === 'wrangler'
-            ? writeWranglerPvuv(wranglerText, { [write.key]: write.value })
-            : writeTemplatePvuv(templateText, { [write.templateKey]: write.value })
+            ? writeWranglerPvuv(wranglerText, { PVUV_SITES: file.value })
+            : writeTemplatePvuv(templateText, { pvuvSites: file.value })
       if (next.wrangler) writeFileSync(wranglerPath, next.wrangler)
       if (next.template) writeFileSync(templatePath, next.template)
     } catch (error) {

@@ -10,7 +10,7 @@ import { createRedactor } from '../lib/redact.mjs'
 import { environmentTarget } from '../lib/targets.mjs'
 import { run } from '../provision.mjs'
 import {
-  configWrite,
+  mergedSites,
   pvuvStep,
   readTemplatePvuv,
   writeTemplatePvuv,
@@ -176,8 +176,8 @@ describe('pvuv 步骤', () => {
       const result = await pvuvStep.run(context({ root, fetch, apply, writeConfig }))
       assert.equal(result.status, 'planned')
       assert.deepEqual(result.actions, [
-        '将写入 apps/web/wrangler.jsonc env.production.vars.PVUV_SITE = "site_xxx1"',
-        '将写入 template.config.ts analytics.pvuvSite = "site_xxx1"',
+        '将写入 apps/web/wrangler.jsonc env.production.vars.PVUV_SITES = "example.com=site_xxx1"',
+        '将写入 template.config.ts analytics.pvuvSites = "example.com=site_xxx1"',
         hint,
       ])
       assertNoLeak(result)
@@ -314,7 +314,7 @@ describe('--write-config', () => {
     }
   }
 
-  it('单站：只改 production 的 PVUV_SITE 与 template.config.ts，保留注释，检查通过', async () => {
+  it('单站：也只写 PVUV_SITES 映射（一项），不写 PVUV_SITE，保留注释，检查通过', async () => {
     const root = tempRoot({ wrangler: singleSiteWrangler() })
     const [wranglerBefore] = snapshot(root)
     const { fetch } = fakePvuv({ registered: { 'example.com': 'site_xxx1' } })
@@ -324,15 +324,15 @@ describe('--write-config', () => {
     assert.match(ctx.logs.join('\n'), /请提交并重新部署 production/)
     const [wranglerAfter, templateAfter] = snapshot(root)
     const web = parseJsonc(wranglerAfter)
-    assert.equal(web.env.production.vars.PVUV_SITE, 'site_xxx1')
-    assert.equal(web.env.production.vars.PVUV_SITES, '')
-    assert.equal(web.env.staging.vars.PVUV_SITE, '')
+    assert.equal(web.env.production.vars.PVUV_SITE, '')
+    assert.equal(web.env.production.vars.PVUV_SITES, 'example.com=site_xxx1')
+    assert.equal(web.env.staging.vars.PVUV_SITES, '')
     // 只有一行变化，注释都在
     const changed = wranglerAfter
       .split('\n')
       .filter((line, i) => line !== wranglerBefore.split('\n')[i])
-    assert.deepEqual(changed, ['        "PVUV_SITE": "site_xxx1",'])
-    assert.deepEqual(readTemplatePvuv(templateAfter), { site: 'site_xxx1', sites: '' })
+    assert.deepEqual(changed, ['        "PVUV_SITES": "example.com=site_xxx1",'])
+    assert.deepEqual(readTemplatePvuv(templateAfter), { site: '', sites: 'example.com=site_xxx1' })
     assertChecksPass(root)
     assertNoLeak(result, ctx.logs, wranglerAfter, templateAfter)
 
@@ -399,31 +399,42 @@ describe('--write-config', () => {
     assertChecksPass(root)
   })
 
-  it('单站：保留已有的 PVUV_SITES；保留后仍解析错误时阻塞且不写', async () => {
+  it('单站：在已有映射上合并，其他域名的项保留，本域名指错时改正；已有映射格式错误时阻塞不写', async () => {
     const withSites = (sites) =>
       singleSiteWrangler().replace(/("production"[\s\S]*?"PVUV_SITES": ")"/, `$1${sites}"`)
     const { fetch } = fakePvuv({ registered: { 'example.com': 'site_xxx1' } })
 
-    const root = tempRoot({ wrangler: withSites('other.example=site_o') })
-    const result = await pvuvStep.run(context({ root, fetch, apply: true, writeConfig: true }))
-    assert.equal(result.status, 'done', result.summary)
-    assert.match(
-      result.actions[0],
-      /已写入 apps\/web\/wrangler\.jsonc env\.production\.vars\.PVUV_SITE = "site_xxx1"（保留已有 PVUV_SITES="other\.example=site_o"）/,
-    )
-    const vars = parseJsonc(snapshot(root)[0]).env.production.vars
-    assert.deepEqual([vars.PVUV_SITE, vars.PVUV_SITES], ['site_xxx1', 'other.example=site_o'])
-    assertChecksPass(root)
+    for (const [existing, expected] of [
+      ['other.example=site_o', 'other.example=site_o,example.com=site_xxx1'],
+      ['example.com=site_wrong,other.example=site_o', 'example.com=site_xxx1,other.example=site_o'],
+    ]) {
+      const root = tempRoot({ wrangler: withSites(existing) })
+      const result = await pvuvStep.run(context({ root, fetch, apply: true, writeConfig: true }))
+      assert.equal(result.status, 'done', result.summary)
+      assert.equal(
+        result.actions[0],
+        `已写入 apps/web/wrangler.jsonc env.production.vars.PVUV_SITES = "${expected}"`,
+      )
+      const vars = parseJsonc(snapshot(root)[0]).env.production.vars
+      assert.deepEqual([vars.PVUV_SITE, vars.PVUV_SITES], ['', expected])
+      assertChecksPass(root)
+    }
 
-    // 已有映射把本域名指到别的 site：只改 PVUV_SITE 修不好，交给维护者
-    const conflict = tempRoot({ wrangler: withSites('example.com=site_wrong') })
-    const before = snapshot(conflict)
+    // wrangler 中格式错误的映射在读取目标时就报参数错误；template.config.ts 的格式错误由本步骤阻塞
+    const broken = tempRoot({
+      wrangler: singleSiteWrangler(),
+      template: readFileSync(join(REPO, TEMPLATE), 'utf8').replace(
+        /\n\}\)\n$/,
+        "\n  analytics: {\n    pvuvSites: 'example.com',\n  },\n})\n",
+      ),
+    })
+    const before = snapshot(broken)
     const blocked = await pvuvStep.run(
-      context({ root: conflict, fetch, apply: true, writeConfig: true }),
+      context({ root: broken, fetch, apply: true, writeConfig: true }),
     )
     assert.equal(blocked.status, 'blocked')
-    assert.match(blocked.missing[0].how, /保留已有 PVUV_SITES="example\.com=site_wrong" 后仍有域名/)
-    assert.deepEqual(snapshot(conflict), before)
+    assert.match(blocked.missing[0].how, /template\.config\.ts analytics\.pvuvSites 格式错误/)
+    assert.deepEqual(snapshot(broken), before)
   })
 
   it('还有域名没有 site 时计划模式不写配置', async () => {
@@ -438,19 +449,47 @@ describe('--write-config', () => {
 })
 
 describe('配置改写函数', () => {
-  it('configWrite：单站只写 PVUV_SITE，多站只写映射', () => {
-    assert.deepEqual(configWrite(['a.example'], { 'a.example': 'x' }), {
-      key: 'PVUV_SITE',
-      templateKey: 'pvuvSite',
-      value: 'x',
+  it('mergedSites：单站也写成映射，保留其他域名，格式错误时报错', () => {
+    assert.deepEqual(mergedSites('', ['a.example'], { 'a.example': 'x' }), {
+      value: 'a.example=x',
     })
     assert.deepEqual(
-      configWrite(['a.example', 'b.example'], { 'a.example': 'x', 'b.example': 'y' }),
-      {
-        key: 'PVUV_SITES',
-        templateKey: 'pvuvSites',
-        value: 'a.example=x,b.example=y',
-      },
+      mergedSites('c.example=z,a.example=old', ['a.example', 'b.example'], {
+        'a.example': 'x',
+        'b.example': 'y',
+      }),
+      { value: 'c.example=z,a.example=x,b.example=y' },
+    )
+    assert.ok(mergedSites('bad', ['a.example'], { 'a.example': 'x' }).error)
+  })
+
+  it('template.config.ts 只在顶层 analytics 段内匹配：注释、字符串与其他段的同名写法不被读取或改写', () => {
+    const text = [
+      'export default defineTemplateConfig({',
+      "  // 示例：analytics: { pvuvSite: 'example', pvuvSites: 'a.example=x' }",
+      '  app: { note: "pvuvSites: \'not-config\'" },',
+      '  analytics: {',
+      "    // pvuvSites: 'commented-out',",
+      "    pvuvSite: 'real',",
+      '  },',
+      '})',
+      '',
+    ].join('\n')
+    assert.deepEqual(readTemplatePvuv(text), { site: 'real', sites: '' })
+    const next = writeTemplatePvuv(text, { pvuvSites: 'a.example=site_a' })
+    assert.deepEqual(readTemplatePvuv(next), { site: 'real', sites: 'a.example=site_a' })
+    // 段外与段内注释原样保留，只多出一行
+    assert.deepEqual(
+      next.split('\n').filter((line) => !text.split('\n').includes(line)),
+      ["    pvuvSites: 'a.example=site_a',"],
+    )
+    // 没有顶层 analytics 段时，注释里的写法不算，读到空值
+    const commentOnly =
+      "export default defineTemplateConfig({\n  // analytics: {\n  //   pvuvSites: 'x',\n})\n"
+    assert.deepEqual(readTemplatePvuv(commentOnly), { site: '', sites: '' })
+    assert.match(
+      writeTemplatePvuv(commentOnly, { pvuvSites: 'a.example=s' }),
+      /\/\/ {3}pvuvSites: 'x',\n {2}analytics: \{\n {4}pvuvSites: 'a\.example=s',/,
     )
   })
 

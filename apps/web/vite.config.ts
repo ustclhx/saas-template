@@ -87,6 +87,9 @@ export default defineConfig(({ command }) => {
             // smoke e2e 设为 false，断言未开启时 /dev/ui 返回 404。
             if (process.env.UI_PREVIEW !== undefined)
               config.vars.UI_PREVIEW = process.env.UI_PREVIEW
+            // pvuv e2e（playwright.pvuv.config.ts）在本地开发服务器上启用 pvuv
+            for (const name of ['PVUV_SITE', 'PVUV_SITES'] as const)
+              if (process.env[name] !== undefined) config.vars[name] = process.env[name]
           }
           // 原地更新生效环境的绑定，避免 Vite 插件合并数组时追加重复绑定。
           const adminMcpBinding = config.ratelimits.find(({ name }) => name === 'RL_ADMIN_MCP')

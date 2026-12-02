@@ -5,14 +5,13 @@ import { getAnnouncement } from '../features/admin/settings-announcement.functio
 import { AnnouncementBanner } from '../features/admin/settings-announcement-banner.tsx'
 import { ProductAnalytics } from '../features/analytics/analytics.tsx'
 import { analyticsHeadScripts } from '../features/analytics/head.ts'
-import { getPvuvSite } from '../features/analytics/pvuv.functions.ts'
 import { RootError, RootNotFound } from '../features/app-shell/root-fallbacks.project.tsx'
 import { isAppAreaPath } from '../features/i18n/app-area.ts'
 import { LanguageAssist } from '../features/i18n/language-assist.tsx'
 import { LanguageControls } from '../features/i18n/language-controls.tsx'
 import { privateMeta } from '../features/seo/metadata.ts'
 import {
-  getPlausibleSite,
+  getAnalyticsSites,
   getSafeImpersonation,
   getSeoOrigin,
 } from '../features/seo/origin.functions.ts'
@@ -27,12 +26,11 @@ export const Route = createRootRoute({
     htmlAttributes: getHtmlAttributes(location.pathname),
   }),
   loader: async () => {
-    const [impersonation, announcement, appUrl, plausible, pvuv] = await Promise.all([
+    const [impersonation, announcement, appUrl, { plausible, pvuv }] = await Promise.all([
       getSafeImpersonation(),
       getAnnouncement(),
       getSeoOrigin(),
-      getPlausibleSite(),
-      getPvuvSite(),
+      getAnalyticsSites(),
     ])
     // 未配置 pvuv 时不加这个键：水合数据与未引入 pvuv 时逐字节相同
     return { impersonation, announcement, appUrl, plausible, ...(pvuv ? { pvuv } : {}) }

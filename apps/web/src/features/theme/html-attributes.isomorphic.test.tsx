@@ -30,7 +30,7 @@ vi.mock('./html-attributes.ts', () => ({ getProjectHtmlAttributes: vi.fn(() => (
 vi.mock('../seo/origin.functions.ts', () => ({
   getSafeImpersonation: vi.fn(),
   getSeoOrigin: vi.fn(),
-  getPlausibleSite: vi.fn(),
+  getAnalyticsSites: vi.fn(),
 }))
 vi.mock('../admin/settings-announcement.functions.ts', () => ({ getAnnouncement: vi.fn() }))
 vi.mock('@tanstack/react-router', async (importOriginal) => ({

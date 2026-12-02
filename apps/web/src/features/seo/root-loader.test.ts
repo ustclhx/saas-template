@@ -49,4 +49,16 @@ describe('根 loader 在数据库与认证故障时降级（public-site-availabi
       appUrl: 'https://example.test',
     })
   })
+
+  it('统计配置合在一次请求里；未配置 pvuv 时 loader 数据不带 pvuv 键（水合数据与引入前相同）', async () => {
+    const loader = Route.options.loader as unknown as () => Promise<Record<string, unknown>>
+    const data = await loader()
+    expect(data.plausible).toBeNull()
+    expect(Object.keys(data).sort()).toEqual([
+      'announcement',
+      'appUrl',
+      'impersonation',
+      'plausible',
+    ])
+  })
 })
