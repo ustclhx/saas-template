@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
 import { register, simulateClientIp } from './fixtures.ts'
@@ -13,7 +14,8 @@ test.beforeEach(async ({ page }) => {
 
 // #46/#65：全局浮动入口属于页面层，任何模态遮罩与面板都应盖过它们。
 const evidenceDir = resolve(
-  process.env.EVIDENCE_DIR ?? new URL('../../../test-results/evidence', import.meta.url).pathname,
+  process.env.EVIDENCE_DIR ??
+    fileURLToPath(new URL('../../../test-results/evidence', import.meta.url)),
   'prerelease-ui',
 )
 const themeControl = (page: Page) => page.locator('[data-slot="theme-toggle"].fixed')

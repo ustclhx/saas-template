@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import { expect, type Page, test } from '@playwright/test'
 import { aiTask, createDb, type Database, file, scoped, studioWork } from '@saas/db'
@@ -21,10 +22,11 @@ import { stubTurnstile } from './turnstile.ts'
 
 test.skip(!templateConfig.plugins.studio, 'The studio plugin is disabled')
 
-const env = loadEnv('worktree', new URL('../../../', import.meta.url).pathname, '')
-const webDir = new URL('../', import.meta.url).pathname
+const env = loadEnv('worktree', fileURLToPath(new URL('../../../', import.meta.url)), '')
+const webDir = fileURLToPath(new URL('../', import.meta.url))
 const evidenceDir = join(
-  process.env.EVIDENCE_DIR ?? new URL('../../../test-results/evidence', import.meta.url).pathname,
+  process.env.EVIDENCE_DIR ??
+    fileURLToPath(new URL('../../../test-results/evidence', import.meta.url)),
   'add-media-studio',
   'group-6',
 )

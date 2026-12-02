@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
 
 // 启动 `stripe listen` 把测试模式回调转发到本地 web，等待 Ready 后再开始测试；结束时只停止自己启动的进程。
@@ -18,7 +19,7 @@ const STRIPE_EVENTS = [
 ]
 
 export default async function globalSetup() {
-  const env = loadEnv('worktree', new URL('../../../', import.meta.url).pathname, '')
+  const env = loadEnv('worktree', fileURLToPath(new URL('../../../', import.meta.url)), '')
   const port = Number(env.WEB_PORT ?? 3000)
   const child: ChildProcess = spawn(
     'stripe',

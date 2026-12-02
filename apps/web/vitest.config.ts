@@ -1,4 +1,5 @@
 import { relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { cloudflareTest } from '@cloudflare/vitest-plugin'
 import { isPostgresSocketRejection } from '@saas/db/test/postgres-socket-rejection'
 import { resolveTestDatabase } from '@saas/db/test-database'
@@ -52,12 +53,12 @@ export default defineConfig({
         // 启用仅 Cloudflare 的插件（如 agents）时，Worker 入口链会导入 `cloudflare:*`；Node 中换成替身
         resolve: {
           alias: {
-            'cloudflare:workers': new URL(
-              './test/unit-stubs/cloudflare-workers.ts',
-              import.meta.url,
-            ).pathname,
-            'cloudflare:email': new URL('./test/unit-stubs/cloudflare-email.ts', import.meta.url)
-              .pathname,
+            'cloudflare:workers': fileURLToPath(
+              new URL('./test/unit-stubs/cloudflare-workers.ts', import.meta.url),
+            ),
+            'cloudflare:email': fileURLToPath(
+              new URL('./test/unit-stubs/cloudflare-email.ts', import.meta.url),
+            ),
           },
         },
         test: {

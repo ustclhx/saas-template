@@ -7,9 +7,10 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
 
-const WEB_ROOT = new URL('..', import.meta.url).pathname
+const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const previewAuthDefaults: Record<string, string> = {
   GITHUB_CLIENT_ID: 'fake-github-client-id',
   GOOGLE_CLIENT_ID: 'fake-google-client-id',

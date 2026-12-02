@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 import { loadEnv } from 'vite'
 import { liveTarget, stagingUrl } from './e2e-live/live-env.ts'
@@ -10,7 +11,7 @@ import { liveTarget, stagingUrl } from './e2e-live/live-env.ts'
 // - staging：设置 STAGING_URL（与只读核对用的 STAGING_READONLY_DATABASE_URL）；不起本地服务，
 //   回调由 Stripe 直接投递到 staging 登记的 webhook 地址。
 //   STAGING_URL=https://web-staging.saas-jobs.workers.dev pnpm --filter @saas/web exec playwright test -c playwright.stripe.config.ts
-const repoRoot = new URL('../../', import.meta.url).pathname
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const worktreeEnv = loadEnv('worktree', repoRoot, '')
 const webPort = Number(worktreeEnv.WEB_PORT ?? 3000)
 const authLogPath = process.env.E2E_AUTH_LOG ?? '/tmp/p2-stripe-live-auth.log'

@@ -1,14 +1,15 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createBuilder } from '@content-collections/core'
 import { afterAll, describe, expect, it } from 'vitest'
 
 // 草稿不进入生产构建（openspec add-marketing-i18n-seo tasks.md 3.3，specs/marketing-site「博客」）：
 // 按生产构建的 NODE_ENV 生成内容到临时目录，检查生成的数据里没有草稿；开发环境则保留草稿供预览。
-const configPath = new URL('../content-collections.ts', import.meta.url).pathname
-const appRoot = new URL('..', import.meta.url).pathname
+const configPath = fileURLToPath(new URL('../content-collections.ts', import.meta.url))
+const appRoot = fileURLToPath(new URL('..', import.meta.url))
 // 编译后的配置从这里解析依赖，临时目录需位于 apps/web 下（.content-collections 已 gitignore）
-const tempRoot = new URL('../.content-collections/test', import.meta.url).pathname
+const tempRoot = fileURLToPath(new URL('../.content-collections/test', import.meta.url))
 const outputs: string[] = []
 
 async function buildPosts(
@@ -54,7 +55,7 @@ afterAll(() => {
 })
 
 // 断言按仓库里实际的博客源文件推出，衍生项目替换或删除示例文章后同样成立
-const blogRoot = new URL('../content/blog', import.meta.url).pathname
+const blogRoot = fileURLToPath(new URL('../content/blog', import.meta.url))
 const sources = new Map(
   readdirSync(blogRoot, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.mdx'))

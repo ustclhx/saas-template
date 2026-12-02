@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import appConfig from '../vite.config.ts'
 
@@ -7,7 +8,7 @@ const mockFactory: Plugin = {
   enforce: 'pre',
   resolveId(source, importer) {
     if (source === './model.ts' && importer?.endsWith('/packages/ai/src/text/index.ts'))
-      return new URL('./ai-chat-disconnect.model.ts', import.meta.url).pathname
+      return fileURLToPath(new URL('./ai-chat-disconnect.model.ts', import.meta.url))
   },
 }
 

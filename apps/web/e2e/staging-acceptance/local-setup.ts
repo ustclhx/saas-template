@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 import { grant } from '@saas/credits'
 import { createDb } from '@saas/db'
@@ -11,7 +12,7 @@ import { ACCEPTANCE_MODELS } from './models.ts'
 export default async function setup() {
   const browser = await chromium.launch()
   const sql = fixtureDb()
-  const worktree = loadEnv('worktree', new URL('../../../../', import.meta.url).pathname, '')
+  const worktree = loadEnv('worktree', fileURLToPath(new URL('../../../../', import.meta.url)), '')
   const db = createDb({ connectionString: worktree.DATABASE_URL ?? '' })
   try {
     for (const role of ['ADMIN', 'USER']) {

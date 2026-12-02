@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import { actor } from './billing-actions-helper.ts'
@@ -20,7 +21,7 @@ import { stubTurnstile } from './turnstile.ts'
 // 运行：pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts
 // TOUCH_HIT_OVERLAY=1 时每页另存一张带点击区域叠加的 `-hit` 截图，用于核对相邻控件规则。
 
-const repoRoot = new URL('../../../', import.meta.url).pathname
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
 const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoRoot })
   .toString()
   .trim()

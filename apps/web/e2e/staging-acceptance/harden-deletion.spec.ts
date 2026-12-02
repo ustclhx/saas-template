@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import type { Page } from '@playwright/test'
 import { grant } from '@saas/credits'
 import { createDb, writeNotification } from '@saas/db'
@@ -129,7 +130,7 @@ async function passwordLogin(page: Page, account: 'a' | 'b') {
 /** 本地夹具：给指定空间授予验收模型权益与积分，不调用支付服务商（同 local-setup.ts）。 */
 async function seedLocalWorkspace(workspaceId: string, notificationUserId?: string) {
   const sql = fixtureDb()
-  const worktree = loadEnv('worktree', new URL('../../../../', import.meta.url).pathname, '')
+  const worktree = loadEnv('worktree', fileURLToPath(new URL('../../../../', import.meta.url)), '')
   const db = createDb({ connectionString: worktree.DATABASE_URL ?? '' })
   try {
     const key = `harden-deletion:${runId}`
@@ -582,7 +583,11 @@ test('删号后清理任务：团队空间中 B 的对话、消息与媒体任�
   if (local) {
     // 本地直接执行 jobs 的每日清理入口，与 staging cron 调用同一函数。
     const { runWorkspaceCleanup } = await import('../../../jobs/src/cron/workspace-cleanup.ts')
-    const worktree = loadEnv('worktree', new URL('../../../../', import.meta.url).pathname, '')
+    const worktree = loadEnv(
+      'worktree',
+      fileURLToPath(new URL('../../../../', import.meta.url)),
+      '',
+    )
     const db = createDb({ connectionString: worktree.DATABASE_URL ?? '' })
     try {
       // 本场景仅清理 AI 内容，不装配分享对象存储；误触 KV 时明确失败。

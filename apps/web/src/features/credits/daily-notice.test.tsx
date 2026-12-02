@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 import { build } from 'esbuild'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -35,7 +36,7 @@ describe('daily credit presentation', () => {
             root.render(createElement(DailyCreditsNotice, { result: event.detail }))
           })
         `,
-        resolveDir: new URL('.', import.meta.url).pathname,
+        resolveDir: fileURLToPath(new URL('.', import.meta.url)),
       },
       bundle: true,
       write: false,

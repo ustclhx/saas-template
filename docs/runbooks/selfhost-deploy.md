@@ -93,6 +93,18 @@ app健康不能代表backup成功；backup另查真实base/dump/WAL链状态。
 不会随PG回退。restore/drill已交付，见[恢复runbook](selfhost-restore.md)；旧版部署bundle不含恢复器，
 必须另取匹配材料。异机ownership仍待B签收，交协调者确认切流量，不对原卷降级。
 
+## 已知问题
+
+- **运行时入口经符号链接路径启动会静默退出**（2026-12-02 记录，未修）：
+  `apps/web/src/node/bootstrap.ts`（构建为 web 镜像的 `.output/server/index.mjs`）、
+  `packages/platform/src/node/job-engine-migrate.ts`（`dbos:migrate`）与 `packages/evals/src/cli.ts`
+  （`pnpm eval:prompts`）仍手写「是否直接运行」的判断：比较 `process.argv[1]` 与 `import.meta.url`，
+  不解析符号链接。Node 按真实路径加载入口，经符号链接的路径启动时两者不相等，入口代码不执行，
+  进程没有任何输出并以 0 退出。路径含空格或中文不受影响。当前镜像与本地命令都不经符号链接启动，
+  不受影响；以后改部署方式（例如经 `current -> releases/<sha>` 一类符号链接切换的 release 目录）
+  之前，先把这三个入口改为两边取真实路径再比较（做法同 `scripts/lib/is-main.mjs`）。
+  `pnpm check` 的入口判断检查（`scripts/check-entry-guards.mjs`）只覆盖各 `scripts` 目录，不覆盖这三个文件。
+
 <!-- template-only:start -->
 ## 证据与限制
 

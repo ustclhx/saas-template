@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 import { auditLog, createDb, scoped, studioReport, studioWork } from '@saas/db'
 import { and, eq } from 'drizzle-orm'
@@ -22,7 +23,8 @@ import { stubTurnstile } from './turnstile.ts'
 test.skip(!templateConfig.plugins?.studio, 'studio 插件未启用')
 
 const evidenceDir = resolve(
-  process.env.EVIDENCE_DIR ?? new URL('../../../test-results/evidence', import.meta.url).pathname,
+  process.env.EVIDENCE_DIR ??
+    fileURLToPath(new URL('../../../test-results/evidence', import.meta.url)),
   'add-media-studio',
   'admin-studio',
 )
