@@ -362,7 +362,7 @@ grep -nE '^export' packages/ui/src/index.ts
   - 图标只传组件（如 `icon={FileText}`，从 `@saas/ui/icons` 导入），图标容器（`--chat-fill` 底、圆角与尺寸）由组件内置；
     `ErrorState` 的图标固定为 circle-alert，重试按钮图标为 rotate-cw，两者都经 `UiRoot` 的图标表（可替换），只有错误图标用危险色。
   - `EmptyState` 的 `action` 只接受一个元素：首次使用的整页空用主要按钮（可带 `leadingIcon`），卡片与表格内用
-    `<Button variant="outline" size="sm">`（< 640px 由组件抬到默认 36px 高）；筛选无结果一律是描边的「清除筛选」。
+    `<Button variant="outline" size="sm">`（触屏上外观不变、点击区域扩到 44，见本节「触控目标」）；筛选无结果一律是描边的「清除筛选」。
     次要链接写进 `description`。
   - `ErrorState` 的 `retry={{ label, onRetry, busy }}` 渲染描边重试按钮（带 rotate-cw），`busy` 时沿用 `Button` 的 `loading`
     （转圈、禁用、宽度不变）；重试没有意义时（无权限、已删除）不传。交互后才出现的错误传 `announce`（`role="alert"`），

@@ -34,9 +34,6 @@ const layout = {
   },
 } as const
 
-// 空状态的操作由调用方传入：卡片内在桌面为 32px（size="sm"），390 宽统一抬到默认尺寸（36px 高、左右 16）
-const inlineEmptyAction = 'max-sm:*:data-[slot=button]:h-9 max-sm:*:data-[slot=button]:px-4'
-
 interface StateLayoutProps {
   readonly size: StateSize
   readonly icon?: IconComponent | undefined
@@ -45,7 +42,6 @@ interface StateLayoutProps {
   readonly headingLevel?: HeadingLevel | undefined
   readonly description?: ReactNode
   readonly action?: ReactNode
-  readonly actionClassName?: string
   readonly role?: 'alert'
   readonly slot: string
 }
@@ -58,7 +54,6 @@ function StateLayout({
   headingLevel,
   description,
   action,
-  actionClassName,
   role,
   slot,
 }: StateLayoutProps) {
@@ -95,7 +90,7 @@ function StateLayout({
           {description}
         </p>
       ) : null}
-      {action ? <div className={cn(styles.action, actionClassName)}>{action}</div> : null}
+      {action ? <div className={styles.action}>{action}</div> : null}
     </div>
   )
 }
@@ -137,7 +132,6 @@ function EmptyState({
       headingLevel={headingLevel}
       description={description}
       action={action}
-      {...(size === 'inline' ? { actionClassName: inlineEmptyAction } : {})}
     />
   )
 }
@@ -237,10 +231,8 @@ function ErrorState({
           <Button
             type="button"
             variant="outline"
-            // 卡片内在桌面为 32px，390 宽用默认 36px：高度与右侧留白改为默认尺寸的取值（左侧图标留白两者相同）
-            {...(size === 'inline'
-              ? { size: 'sm' as const, className: 'max-sm:h-9 max-sm:pr-4' }
-              : {})}
+            // 卡片内为 32px（sm）；触屏上外观不变，点击区域由 Button 的 touchHitClass 扩到 44
+            {...(size === 'inline' ? { size: 'sm' as const } : {})}
             leadingIcon={icons['rotate-cw']}
             loading={retry.busy ?? false}
             onClick={retry.onRetry}

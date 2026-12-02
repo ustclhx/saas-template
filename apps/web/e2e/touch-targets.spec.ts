@@ -54,33 +54,49 @@ async function expectPointer(page: Page, device: Device) {
  * 截出的是鼠标外观，且之后 pointer: coarse 一直为 false（2026-12-02 用最小页面验证）。
  * 改为把视口拉高到页面高度后截视口，截完恢复；桌面组保持 fullPage，与基线的截法一致。
  */
-async function capture(page: Page, path: string, device: Device, fullPage: boolean) {
+async function capture(
+  page: Page,
+  path: string,
+  device: Device,
+  fullPage: boolean,
+  section?: string,
+) {
   const viewport = page.viewportSize()
-  if (!fullPage || device === 'desktop' || !viewport) {
+  if (!section && (!fullPage || device === 'desktop' || !viewport)) {
     await page.screenshot({ path, fullPage, animations: 'disabled' })
     return
   }
+  if (!viewport) throw new Error('截图需要固定视口')
   const height = await page.evaluate(() => document.documentElement.scrollHeight)
   await page.setViewportSize({ width: viewport.width, height: Math.max(height, viewport.height) })
   try {
     await expectPointer(page, device)
-    await page.screenshot({ path, animations: 'disabled' })
+    // 只截一个区块时，整页已在视口内，元素截图不需要截取视口之外的内容
+    if (section) await page.locator(section).screenshot({ path, animations: 'disabled' })
+    else await page.screenshot({ path, animations: 'disabled' })
   } finally {
     await page.setViewportSize(viewport)
   }
 }
 
-async function shoot(page: Page, name: string, device: Device, scheme: Scheme, fullPage: boolean) {
+async function shoot(
+  page: Page,
+  name: string,
+  device: Device,
+  scheme: Scheme,
+  fullPage: boolean,
+  section?: string,
+) {
   await expectPointer(page, device)
   await page.evaluate(() => document.fonts.ready)
   mkdirSync(evidenceDir, { recursive: true })
   const base = join(evidenceDir, `${name}-${device}-${scheme}`)
-  await capture(page, `${base}.png`, device, fullPage)
+  await capture(page, `${base}.png`, device, fullPage, section)
   // 截图后再确认一次：指针类型在截图过程中被改掉时，这张截图不能当作触屏证据
   await expectPointer(page, device)
   if (!hitOverlay) return
   await page.addStyleTag({ content: HIT_OVERLAY_CSS })
-  await capture(page, `${base}-hit.png`, device, fullPage)
+  await capture(page, `${base}-hit.png`, device, fullPage, section)
   await expectPointer(page, device)
 }
 
@@ -183,6 +199,8 @@ async function openDrawer(page: Page) {
 const mobilePages: ReadonlyArray<{
   name: string
   fullPage: boolean
+  /** 只截页面中的一个区块（CSS 选择器） */
+  section?: string
   open(page: Page): Promise<unknown>
   /** 触屏上的高度断言（任务 3.6），在截图前执行 */
   check?(page: Page): Promise<void>
@@ -225,6 +243,17 @@ const mobilePages: ReadonlyArray<{
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     },
   },
+  // 卡片内（inline）的空状态与错误状态：操作按钮为 sm，触屏上外观不变，只扩大点击区域
+  {
+    name: 'page-states',
+    fullPage: true,
+    section: '#page-states',
+    async open(page) {
+      await page.goto('/dev/ui#page-states')
+      await hydrated(page)
+      await expect(page.locator('#page-states')).toBeVisible()
+    },
+  },
   // 抽屉与菜单是固定定位的浮层，截视口即可
   { name: 'drawer', fullPage: false, open: openDrawer },
   {
@@ -254,12 +283,12 @@ test.describe('触屏 390×844', () => {
   for (const scheme of ['light', 'dark'] as const) {
     test.describe(scheme, () => {
       test.use({ colorScheme: scheme })
-      for (const { name, fullPage, open, check } of mobilePages) {
+      for (const { name, fullPage, section, open, check } of mobilePages) {
         test(name, async ({ page }) => {
           await expectPointer(page, 'mobile')
           await open(page)
           await check?.(page)
-          await shoot(page, name, 'mobile', scheme, fullPage)
+          await shoot(page, name, 'mobile', scheme, fullPage, section)
         })
       }
     })
