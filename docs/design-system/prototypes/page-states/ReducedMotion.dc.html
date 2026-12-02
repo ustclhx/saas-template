@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>页面状态组件 · 减少动态效果</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;background:var(--bg);color:var(--fg)}
+.lt{--bg:#fafafa;--card:#ffffff;--fg:#171717;--mfg:#6b6b6b;--muted:#f4f4f5;--border:rgba(23,23,23,.12);--active:rgba(0,0,0,.07);--fill:rgba(23,23,23,.06);--dest:#b91c1c;--sh:rgba(0,0,0,.06)}
+h1,h2,h3,h4,p{margin:0}
+button{font:inherit;color:inherit;margin:0;border:0;background:none;padding:0;cursor:pointer}
+.ttl{font-size:16px;line-height:22px;font-weight:600}
+.sub{font-size:14px;line-height:20px;font-weight:600}
+.cap{font-size:12px;line-height:16px}
+.mfg{color:var(--mfg)}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.card{background:var(--card);border-radius:12px;box-shadow:0 0 0 1px var(--sh),0 1px 1px -0.5px var(--sh)}
+.sk{display:block;background:var(--active);border-radius:6px}
+.sk-c{border-radius:9999px}
+.sk-b{border-radius:8px}
+.pulse .sk{animation:pulse 2s cubic-bezier(.4,0,.6,1) infinite}
+.pulse .spin{animation:spin 1s linear infinite}
+@keyframes pulse{50%{opacity:.5}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;border-radius:8px;font-weight:500;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--border);cursor:default}
+.btn .hide{opacity:0}
+.btn .ctr{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.lbl{font-size:12px;line-height:16px;font-weight:500;color:var(--mfg)}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:16px;background:var(--fill);border-radius:4px;padding:1px 5px}
+ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+</style>
+</helmet>
+<div class="r lt" style="width:880px;min-height:760px;padding:40px;display:flex;flex-direction:column;gap:24px">
+
+  <div class="col" style="gap:4px">
+    <h1 class="ttl">减少动态效果</h1>
+    <p class="mfg">系统开启「减少动态效果」时，骨架屏是静止的同一底色，不闪动；重试按钮里的转圈停住，仍然显示。布局、尺寸与颜色都不变。</p>
+  </div>
+
+  <div class="g2">
+    <div class="col" style="gap:8px">
+      <span class="lbl">默认 · 脉冲（2s，不透明度 100% ↔ 50%）</span>
+      <div class="card col pulse" style="gap:12px;padding:20px" role="status" aria-busy="true" aria-label="正在加载">
+        <div class="row" style="gap:12px" aria-hidden="true"><span class="sk sk-c" style="width:36px;height:36px;flex:none"></span><div class="col" style="gap:6px;flex:1"><span class="sk" style="width:45%;height:16px"></span><span class="sk" style="width:30%;height:12px"></span></div></div>
+        <span class="sk" aria-hidden="true" style="width:100%;height:16px"></span>
+        <span class="sk" aria-hidden="true" style="width:66%;height:16px"></span>
+        <span class="sk sk-b" aria-hidden="true" style="width:100%;height:72px"></span>
+      </div>
+      <div class="row pulse" style="gap:12px;padding-top:4px">
+        <button type="button" class="btn" disabled aria-busy="true"><span class="hide">重试</span><span class="ctr"><svg class="spin" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></button>
+        <span class="cap mfg">重试中：转圈旋转</span>
+      </div>
+    </div>
+
+    <div class="col" style="gap:8px">
+      <span class="lbl">减少动态效果 · 静止</span>
+      <div class="card col" style="gap:12px;padding:20px" role="status" aria-busy="true" aria-label="正在加载">
+        <div class="row" style="gap:12px" aria-hidden="true"><span class="sk sk-c" style="width:36px;height:36px;flex:none"></span><div class="col" style="gap:6px;flex:1"><span class="sk" style="width:45%;height:16px"></span><span class="sk" style="width:30%;height:12px"></span></div></div>
+        <span class="sk" aria-hidden="true" style="width:100%;height:16px"></span>
+        <span class="sk" aria-hidden="true" style="width:66%;height:16px"></span>
+        <span class="sk sk-b" aria-hidden="true" style="width:100%;height:72px"></span>
+      </div>
+      <div class="row" style="gap:12px;padding-top:4px">
+        <button type="button" class="btn" disabled aria-busy="true"><span class="hide">重试</span><span class="ctr"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></button>
+        <span class="cap mfg">重试中：转圈静止，按钮仍为禁用</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card col" style="gap:12px;padding:20px">
+    <h2 class="sub">规则</h2>
+    <ul>
+      <li>Skeleton 用 <span class="code">motion-safe:animate-pulse</span>：只有系统未开启减少动态效果时才有动画，SSR 首帧即生效。</li>
+      <li>静止时底色仍是 <span class="code">bg-active</span>（不透明度 100%），不换颜色、不改尺寸。</li>
+      <li>重试按钮的忙碌态沿用 Button 的 <span class="code">loading</span>：文字占位不可见、转圈居中，按钮宽度不变。</li>
+      <li>EmptyState 与 ErrorState 没有入场动画，出现与消失都是直接切换，两种设置下相同。</li>
+      <li>加载超过预期时不追加别的动画；读屏只在 SkeletonGroup 上播报一次 <span class="code">label</span>。</li>
+    </ul>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -7,6 +7,7 @@
 // 对话页与嵌入式对话（openspec add-ai-chat-components）：复制回复、回到最新、历史对话、新对话、归档
 // 语言提示条（openspec multilingual-seo 4.2）：Languages
 // agent 对话（openspec add-ai-agents 6.2）：导航与头像 Bot、确认卡片 ShieldCheck、工具卡片 Wrench
+// 页面状态（openspec add-ui-state-components，设计稿 D5）：空状态图标 FileText、SearchX（筛选无结果）
 export {
   Archive,
   ArrowDown,
@@ -27,6 +28,7 @@ export {
   CreditCard,
   Ellipsis,
   File,
+  FileText,
   Folder,
   History,
   House,
@@ -47,6 +49,7 @@ export {
   Package,
   Plus,
   Search,
+  SearchX,
   Settings,
   ShieldCheck,
   SlidersHorizontal,

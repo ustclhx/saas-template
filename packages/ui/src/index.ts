@@ -207,6 +207,18 @@ export {
   type MessageFeedbackShareLabels,
   type MessageFeedbackValue,
 } from './components/message-feedback.tsx'
+// 页面状态组件（openspec add-ui-state-components，设计稿 D5）：空状态、骨架屏与错误块，文案无默认值
+export {
+  EmptyState,
+  type EmptyStateProps,
+  ErrorState,
+  type ErrorStateProps,
+  type ErrorStateRetry,
+  Skeleton,
+  SkeletonGroup,
+  type SkeletonGroupProps,
+  type SkeletonProps,
+} from './components/page-states.tsx'
 export {
   Pagination,
   type PaginationLabels,

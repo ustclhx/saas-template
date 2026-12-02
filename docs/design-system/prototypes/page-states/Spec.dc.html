@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>页面状态组件 · 取值与规则</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;background:#fafafa;color:#171717}
+h1,h2,p{margin:0}
+.ttl{font-size:16px;line-height:22px;font-weight:600}
+.sub{font-size:14px;line-height:20px;font-weight:600}
+.mfg{color:#6b6b6b}
+.card{background:#ffffff;border-radius:12px;box-shadow:0 0 0 1px rgba(0,0,0,.06),0 1px 1px -0.5px rgba(0,0,0,.06);overflow:hidden}
+.tr{display:grid;grid-template-columns:168px minmax(0,1fr) minmax(0,1fr)}
+.tr2{display:grid;grid-template-columns:168px minmax(0,1fr)}
+.th{padding:10px 16px;font-weight:500;color:#6b6b6b;font-size:12px;line-height:16px}
+.td{padding:10px 16px;border-top:1px solid rgba(23,23,23,.12)}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:16px;background:rgba(23,23,23,.06);border-radius:4px;padding:1px 5px}
+ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+</style>
+</helmet>
+<div class="r" style="width:880px;min-height:1180px;padding:40px;display:flex;flex-direction:column;gap:24px">
+
+  <div style="display:flex;flex-direction:column;gap:4px">
+    <h1 class="ttl">取值与规则</h1>
+    <p class="mfg">全部来自现有 token 与现有组件，没有新增 token。工具类写的是实现时应使用的名称。</p>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <h2 class="sub">EmptyState 与 ErrorState（结构相同）</h2>
+    <div class="card">
+      <div class="tr"><span class="th">项</span><span class="th">size="page"（整页）</span><span class="th">size="inline"（卡片、表格内）</span></div>
+      <div class="tr"><span class="td">上下留白</span><span class="td">64px（<span class="code">py-16</span>）；390 宽 48px（<span class="code">py-12</span>）</span><span class="td">32px（<span class="code">py-8</span>）</span></div>
+      <div class="tr"><span class="td">左右留白</span><span class="td">24px；390 宽 16px</span><span class="td">16px</span></div>
+      <div class="tr"><span class="td">图标容器</span><span class="td">48px，圆角 12（<span class="code">rounded-xl</span>），图标 24px</span><span class="td">36px，圆角 8（<span class="code">rounded-lg</span>），图标 18px</span></div>
+      <div class="tr"><span class="td">容器底色与图标色</span><span class="td">底 <span class="code">bg-chat-fill</span>（沿用现有 token --chat-fill，前景色 6%，不新增）；空状态图标 <span class="code">text-muted-foreground</span>，错误图标 <span class="code">text-destructive</span>；描边 1.5</span><span class="td">同左</span></div>
+      <div class="tr"><span class="td">标题</span><span class="td"><span class="code">text-title</span> 16/22 半粗，距图标 16px</span><span class="td"><span class="code">text-subtitle</span> 14/20 半粗，距图标 12px</span></div>
+      <div class="tr"><span class="td">说明</span><span class="td"><span class="code">text-body</span> <span class="code">text-muted-foreground</span>，距标题 4px，最宽 24rem</span><span class="td">同左，最宽 20rem</span></div>
+      <div class="tr"><span class="td">操作，距说明</span><span class="td">20px</span><span class="td">16px</span></div>
+      <div class="tr"><span class="td">EmptyState 操作</span><span class="td">首次使用：<span class="code">Button</span> default（主要），可带 leadingIcon；筛选无结果：outline「清除筛选」</span><span class="td">outline，<span class="code">size="sm"</span>（32px）；390 宽用默认尺寸（36px）</span></div>
+      <div class="tr"><span class="td">ErrorState 重试</span><span class="td">outline，默认尺寸，leadingIcon 为 rotate-cw；busy 用 <span class="code">loading</span></span><span class="td">outline，<span class="code">size="sm"</span>；390 宽用默认尺寸；busy 同左</span></div>
+      <div class="tr"><span class="td">对齐</span><span class="td">水平居中、文字居中；内容区从上方排起，不垂直居中到整屏</span><span class="td">水平居中；表格内占满表体区域，上边线与表头分隔</span></div>
+    </div>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <h2 class="sub">Skeleton</h2>
+    <div class="card">
+      <div class="tr2"><span class="th">项</span><span class="th">取值</span></div>
+      <div class="tr2"><span class="td">底色</span><span class="td"><span class="code">bg-active</span>（浅色黑 7%，深色白 10%），叠在所处表面上</span></div>
+      <div class="tr2"><span class="td">shape="line"</span><span class="td">圆角 6（<span class="code">rounded-md</span>）。高度随所替代的文字：body 16px、caption 12px、title 20–22px；宽度由调用方给，同组各行宽度不同</span></div>
+      <div class="tr2"><span class="td">shape="block"</span><span class="td">圆角 8（<span class="code">rounded-lg</span>）：按钮、图片、图表占位</span></div>
+      <div class="tr2"><span class="td">shape="circle"</span><span class="td">全圆：头像、图标占位</span></div>
+      <div class="tr2"><span class="td">动效</span><span class="td"><span class="code">motion-safe:animate-pulse</span>；减少动态效果时静止</span></div>
+      <div class="tr2"><span class="td">间距</span><span class="td">与最终布局一致：卡片内行距 12px，表格行高与真实行相同（37px），列表行 60px</span></div>
+      <div class="tr2"><span class="td">表格</span><span class="td">表头保留真实文字，表体 5 行骨架；手机上的卡片列表保留列表标题</span></div>
+    </div>
+  </div>
+
+  <div class="card" style="padding:20px;display:flex;flex-direction:column;gap:12px">
+    <h2 class="sub">用法规则</h2>
+    <ul>
+      <li>EmptyState 最多一个操作；需要次要链接时写进说明文字。</li>
+      <li>首次使用的空写「为什么空、下一步做什么」；筛选无结果的空只给「清除筛选」，不给「新建」。</li>
+      <li>ErrorState 只在图标上用危险色，标题与说明用正文色与次要色，不做大块彩底。重试没有意义时（无权限、已删除）不传 retry。</li>
+      <li>390 宽下状态块不超出所在盒子，说明文字换行，按钮不换行不截断。</li>
+      <li>深色下卡片为 #252525、页面底 #171717；次要文字 #b0b0b0、危险色 #fca5a5，在两种底上都 ≥ 4.5:1。</li>
+    </ul>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":1180}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

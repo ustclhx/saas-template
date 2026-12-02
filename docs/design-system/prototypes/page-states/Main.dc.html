@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>页面状态组件 · 桌面总览</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.r{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:20px;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;background:var(--bg);color:var(--fg)}
+.lt{--bg:#fafafa;--card:#ffffff;--fg:#171717;--mfg:#6b6b6b;--muted:#f4f4f5;--border:rgba(23,23,23,.12);--active:rgba(0,0,0,.07);--hover:rgba(0,0,0,.04);--fill:rgba(23,23,23,.06);--primary:#171717;--pfg:#fafafa;--dest:#b91c1c;--sh:rgba(0,0,0,.06)}
+.dk{--bg:#171717;--card:#252525;--fg:#f5f5f5;--mfg:#b0b0b0;--muted:#1e1e1e;--border:rgba(245,245,245,.12);--active:rgba(255,255,255,.1);--hover:rgba(255,255,255,.06);--fill:rgba(245,245,245,.06);--primary:#f5f5f5;--pfg:#171717;--dest:#fca5a5;--sh:rgba(0,0,0,.06)}
+h1,h2,h3,h4,p{margin:0}
+button{font:inherit;color:inherit;margin:0;border:0;background:none;padding:0;cursor:pointer}
+.dsp{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-0.01em}
+.ttl{font-size:16px;line-height:22px;font-weight:600}
+.sub{font-size:14px;line-height:20px;font-weight:600}
+.cap{font-size:12px;line-height:16px}
+.mfg{color:var(--mfg)}
+.col{display:flex;flex-direction:column}
+.row{display:flex;align-items:center}
+.card{background:var(--card);border-radius:12px;box-shadow:0 0 0 1px var(--sh),0 1px 1px -0.5px var(--sh)}
+.frame{border-radius:12px;box-shadow:inset 0 0 0 1px var(--border);overflow:hidden}
+.bar{display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 20px;border-bottom:1px solid var(--border)}
+.st{display:flex;flex-direction:column;align-items:center;text-align:center}
+.st-page{padding:64px 24px}
+.st-inline{padding:32px 16px}
+.ico{display:flex;align-items:center;justify-content:center;background:var(--fill);color:var(--mfg);flex:none}
+.ico-p{width:48px;height:48px;border-radius:12px}
+.ico-i{width:36px;height:36px;border-radius:8px}
+.err{color:var(--dest)}
+.st-page .t{margin-top:16px}
+.st-inline .t{margin-top:12px}
+.d{margin-top:4px;color:var(--mfg)}
+.st-page .d{max-width:24rem}
+.st-inline .d{max-width:20rem}
+.st-page .act{margin-top:20px}
+.st-inline .act{margin-top:16px}
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border-radius:8px;font-weight:500;white-space:nowrap}
+.btn-p{background:var(--primary);color:var(--pfg)}
+.btn-o{box-shadow:inset 0 0 0 1px var(--border)}
+.btn-sm{height:32px;padding:0 12px}
+.btn[disabled]{cursor:default}
+.btn .hide{opacity:0}
+.btn .ctr{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.sk{display:block;background:var(--active);border-radius:6px;animation:pulse 2s cubic-bezier(.4,0,.6,1) infinite}
+.sk-b{border-radius:8px}
+.sk-c{border-radius:9999px}
+.spin{animation:spin 1s linear infinite}
+@keyframes pulse{50%{opacity:.5}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.sk,.spin{animation:none}}
+.tr{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.2fr) minmax(0,1fr) 72px;align-items:center}
+.th{height:40px;padding:0 12px;font-weight:500;color:var(--mfg);display:flex;align-items:center;white-space:nowrap}
+.td{height:37px;padding:0 12px;display:flex;align-items:center;border-top:1px solid var(--border)}
+.tb{border-top:1px solid var(--border)}
+.chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:9999px;background:var(--fill);font-size:12px;line-height:16px;font-weight:500}
+.lbl{font-size:12px;line-height:16px;font-weight:500;color:var(--mfg)}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.seg{display:inline-flex;padding:2px;border-radius:10px;gap:2px;background:var(--muted)}
+.seg button{height:28px;padding:0 12px;border-radius:8px;font-weight:500}
+sc-if,sc-for{display:contents}
+</style>
+</helmet>
+<div class="r {{theme}}" style="width:1280px;min-height:2560px;padding:48px">
+
+  <div class="row" style="justify-content:space-between;align-items:flex-end;gap:24px">
+    <div class="col" style="gap:6px">
+      <span class="cap mfg">@saas/ui · page-states · 只用现有 token</span>
+      <h1 class="dsp">页面状态组件</h1>
+      <p class="mfg" style="max-width:44rem">EmptyState、Skeleton / SkeletonGroup、ErrorState 在整页、卡片内、表格内三种场景下的外观。整页用 size="page"，卡片与表格内用 size="inline"。</p>
+    </div>
+    <div class="seg" role="group" aria-label="明暗主题">
+      <button type="button" aria-pressed="{{lightPressed}}" onClick="{{setLight}}" style="{{lightStyle}}">浅色</button>
+      <button type="button" aria-pressed="{{darkPressed}}" onClick="{{setDark}}" style="{{darkStyle}}">深色</button>
+    </div>
+  </div>
+
+  <!-- ============ EmptyState ============ -->
+  <section class="col" style="gap:16px;margin-top:40px">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">EmptyState</h2>
+      <p class="mfg">图标、一句话、最多一个主操作。首次使用的空给「新建」，筛选无结果的空给「清除筛选」。</p>
+    </div>
+
+    <div class="col" style="gap:8px">
+      <span class="lbl">整页 · size="page" · 首次使用</span>
+      <div class="frame">
+        <div class="bar"><h3 class="ttl">报告</h3></div>
+        <div class="st st-page">
+          <span class="ico ico-p"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg></span>
+          <h3 class="ttl t">还没有报告</h3>
+          <p class="d">新建第一份报告后，它会出现在这里，空间里的成员都能查看。</p>
+          <div class="act"><button type="button" class="btn btn-p"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>新建报告</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="g2">
+      <div class="col" style="gap:8px">
+        <span class="lbl">卡片内 · size="inline" · 首次使用</span>
+        <div class="card">
+          <div class="row" style="justify-content:space-between;padding:16px 20px 0"><h3 class="sub">最近活动</h3></div>
+          <div class="st st-inline">
+            <span class="ico ico-i"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>
+            <h4 class="sub t">暂无活动</h4>
+            <p class="d">成员的操作记录会显示在这里。</p>
+            <div class="act"><button type="button" class="btn btn-o btn-sm">邀请成员</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col" style="gap:8px">
+        <span class="lbl">表格内 · size="inline" · 筛选无结果</span>
+        <div class="card" style="overflow:hidden">
+          <div class="row" style="gap:8px;padding:12px">
+            <span class="chip">状态：已停用</span>
+            <span class="chip">关键词：design</span>
+          </div>
+          <div class="tr tb"><span class="th">成员</span><span class="th">角色</span><span class="th">加入时间</span><span class="th"></span></div>
+          <div class="st st-inline tb">
+            <span class="ico ico-i"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+            <h4 class="sub t">没有符合条件的成员</h4>
+            <p class="d">试试换一个关键词，或放宽状态筛选。</p>
+            <div class="act"><button type="button" class="btn btn-o btn-sm">清除筛选</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Skeleton ============ -->
+  <section class="col" style="gap:16px;margin-top:56px">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">Skeleton / SkeletonGroup</h2>
+      <p class="mfg">按最终布局摆放。line 圆角 6、block 圆角 8、circle 全圆；底色 bg-active，motion-safe 时脉冲。SkeletonGroup 是 role="status" 的容器，label 只给读屏。</p>
+    </div>
+
+    <div class="col" style="gap:8px">
+      <span class="lbl">整页 · 标题行 + 两张卡片</span>
+      <div class="frame" role="status" aria-busy="true" aria-label="正在加载报告">
+        <div class="bar"><h3 class="ttl">报告</h3><span class="sk sk-b" aria-hidden="true" style="width:96px;height:36px"></span></div>
+        <div class="col" style="gap:24px;padding:24px 20px 32px" aria-hidden="true">
+          <div class="col" style="gap:8px">
+            <span class="sk" style="width:220px;height:22px"></span>
+            <span class="sk" style="width:360px;height:16px"></span>
+          </div>
+          <div class="g2">
+            <div class="card col" style="gap:12px;padding:20px">
+              <div class="row" style="gap:12px"><span class="sk sk-c" style="width:36px;height:36px;flex:none"></span><div class="col" style="gap:6px;flex:1"><span class="sk" style="width:45%;height:16px"></span><span class="sk" style="width:30%;height:12px"></span></div></div>
+              <span class="sk" style="width:100%;height:16px"></span>
+              <span class="sk" style="width:86%;height:16px"></span>
+              <span class="sk sk-b" style="width:100%;height:96px"></span>
+            </div>
+            <div class="card col" style="gap:12px;padding:20px">
+              <div class="row" style="gap:12px"><span class="sk sk-c" style="width:36px;height:36px;flex:none"></span><div class="col" style="gap:6px;flex:1"><span class="sk" style="width:38%;height:16px"></span><span class="sk" style="width:26%;height:12px"></span></div></div>
+              <span class="sk" style="width:94%;height:16px"></span>
+              <span class="sk" style="width:70%;height:16px"></span>
+              <span class="sk sk-b" style="width:100%;height:96px"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="g2">
+      <div class="col" style="gap:8px">
+        <span class="lbl">卡片内 · 标题线 + 三行文字</span>
+        <div class="card col" style="gap:12px;padding:20px" role="status" aria-busy="true" aria-label="正在加载最近活动">
+          <span class="sk" aria-hidden="true" style="width:40%;height:20px"></span>
+          <span class="sk" aria-hidden="true" style="width:100%;height:16px"></span>
+          <span class="sk" aria-hidden="true" style="width:66%;height:16px"></span>
+          <span class="sk" aria-hidden="true" style="width:50%;height:16px"></span>
+        </div>
+      </div>
+
+      <div class="col" style="gap:8px">
+        <span class="lbl">表格内 · 表头保留，5 行骨架</span>
+        <div class="card" style="overflow:hidden" role="status" aria-busy="true" aria-label="正在加载成员">
+          <div class="tr"><span class="th">成员</span><span class="th">角色</span><span class="th">加入时间</span><span class="th"></span></div>
+          <div class="tr" aria-hidden="true"><span class="td"><span class="sk" style="width:62%;height:16px"></span></span><span class="td"><span class="sk" style="width:48%;height:16px"></span></span><span class="td"><span class="sk" style="width:70%;height:16px"></span></span><span class="td"><span class="sk" style="width:24px;height:16px"></span></span></div>
+          <div class="tr" aria-hidden="true"><span class="td"><span class="sk" style="width:78%;height:16px"></span></span><span class="td"><span class="sk" style="width:36%;height:16px"></span></span><span class="td"><span class="sk" style="width:58%;height:16px"></span></span><span class="td"><span class="sk" style="width:24px;height:16px"></span></span></div>
+          <div class="tr" aria-hidden="true"><span class="td"><span class="sk" style="width:50%;height:16px"></span></span><span class="td"><span class="sk" style="width:56%;height:16px"></span></span><span class="td"><span class="sk" style="width:70%;height:16px"></span></span><span class="td"><span class="sk" style="width:24px;height:16px"></span></span></div>
+          <div class="tr" aria-hidden="true"><span class="td"><span class="sk" style="width:70%;height:16px"></span></span><span class="td"><span class="sk" style="width:40%;height:16px"></span></span><span class="td"><span class="sk" style="width:52%;height:16px"></span></span><span class="td"><span class="sk" style="width:24px;height:16px"></span></span></div>
+          <div class="tr" aria-hidden="true"><span class="td"><span class="sk" style="width:58%;height:16px"></span></span><span class="td"><span class="sk" style="width:48%;height:16px"></span></span><span class="td"><span class="sk" style="width:64%;height:16px"></span></span><span class="td"><span class="sk" style="width:24px;height:16px"></span></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ ErrorState ============ -->
+  <section class="col" style="gap:16px;margin-top:56px">
+    <div class="col" style="gap:4px">
+      <h2 class="ttl">ErrorState</h2>
+      <p class="mfg">危险色只用在图标上，不做大块彩底。重试是描边按钮，只在传入 retry 时出现；busy 时按钮内转圈并禁用。</p>
+    </div>
+
+    <div class="col" style="gap:8px">
+      <span class="lbl">整页 · size="page" · 带重试</span>
+      <div class="frame">
+        <div class="bar"><h3 class="ttl">报告</h3></div>
+        <div class="st st-page">
+          <span class="ico ico-p err"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
+          <h3 class="ttl t">报告加载失败</h3>
+          <p class="d">可能是网络不稳定或服务暂时不可用。你的数据没有丢失。</p>
+          <div class="act"><button type="button" class="btn btn-o"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>重试</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="g2">
+      <div class="col" style="gap:8px">
+        <span class="lbl">卡片内 · size="inline" · 重试中（busy）</span>
+        <div class="card">
+          <div class="row" style="justify-content:space-between;padding:16px 20px 0"><h3 class="sub">最近活动</h3></div>
+          <div class="st st-inline">
+            <span class="ico ico-i err"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
+            <h4 class="sub t">活动记录加载失败</h4>
+            <p class="d">请稍后重试。</p>
+            <div class="act"><button type="button" class="btn btn-o btn-sm" disabled aria-busy="true"><span class="hide">重试</span><span class="ctr"><svg class="spin" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col" style="gap:8px">
+        <span class="lbl">表格内 · size="inline" · 占满表体区域</span>
+        <div class="card" style="overflow:hidden">
+          <div class="tr"><span class="th">成员</span><span class="th">角色</span><span class="th">加入时间</span><span class="th"></span></div>
+          <div class="st st-inline tb">
+            <span class="ico ico-i err"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
+            <h4 class="sub t">成员列表加载失败</h4>
+            <p class="d">请检查网络后重试。</p>
+            <div class="act"><button type="button" class="btn btn-o btn-sm"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>重试</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col" style="gap:8px">
+      <span class="lbl">不传 retry · 只有说明（如权限不足，重试没有意义）</span>
+      <div class="card">
+        <div class="st st-inline">
+          <span class="ico ico-i err"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
+          <h4 class="sub t">无法查看这份报告</h4>
+          <p class="d">它可能已被删除，或你没有查看权限。请联系空间管理员。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":2560}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const dark = this.state && this.state.dark != null ? this.state.dark : (this.props.dark ?? false);
+    const on = 'background:var(--card);box-shadow:0 0 0 1px var(--sh),0 1px 1px -0.5px var(--sh);color:var(--fg)';
+    const off = 'color:var(--mfg)';
+    return {
+      theme: dark ? 'dk' : 'lt',
+      lightPressed: dark ? 'false' : 'true',
+      darkPressed: dark ? 'true' : 'false',
+      lightStyle: dark ? off : on,
+      darkStyle: dark ? on : off,
+      setLight: () => this.setState({ dark: false }),
+      setDark: () => this.setState({ dark: true })
+    };
+  }
+}
+</script>
+</body>
+</html>
