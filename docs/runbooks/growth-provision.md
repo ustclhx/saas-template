@@ -163,6 +163,6 @@ xuanxue 等已有自有 pvuv 代码的项目，在同一个 PR 中先删除项�
 
 每次运行的 `manifest` 步骤把清单写入已忽略的 `test-results/growth/<项目名>.json` 和 `test-results/growth/<项目名>.md`，并在终端显示 Markdown。令牌前缀与到期日只写在本机清单中。凭据和个人邮箱不进入清单。
 
-`--apply` 时还会更新项目的 `docs/growth-sources.md`。它有按环境分组的 Markdown 表格，以及由 `<!-- growth-sources:json -->` 和 `<!-- /growth-sources:json -->` 包围的 JSON 代码块。公开文档的数据源标识只含端点、钥匙串条目名、site ID 与资源名。步骤只记状态码。部分步骤或环境运行时保留其余数据源标识，标识未变时不因生成时间改写。计划模式只写本机清单。
+`--apply` 时还会更新项目的 `docs/growth-sources.md`。它有按环境分组的 Markdown 表格，以及由 `<!-- growth-sources:json -->` 和 `<!-- /growth-sources:json -->` 包围的 JSON 代码块。公开文档的数据源标识只含端点、钥匙串条目名、site ID 与资源名。步骤只记状态码。部分步骤或环境运行时保留其余数据源标识，标识未变时不因生成时间改写。计划模式只写本机清单。`apps/web/wrangler.jsonc` 或 `template.config.ts` 有未提交改动（含已暂存）时，`--apply` 也只写本机清单并提示是哪个文件，因为目标读的是工作区文件，临时改的域名不应进入公开文档；不在 git 仓库或 git 不可用时照常改写，并提示无法判断。
 
 维护者审阅 `docs/growth-sources.md` 的差异，确认内容可公开，随项目 PR 提交。增长官按该文件的 JSON 取数。每个项目自行维护这份文档，template-sync 不同步，生成新项目时也不继承源项目的清单。

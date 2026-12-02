@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { runCommand } from './lib/exec.mjs'
 import { createRedactor } from './lib/redact.mjs'
 import { ArgumentError, exitCodeFor, runSteps, STATUS, selectSteps } from './lib/steps.mjs'
 import {
@@ -505,6 +506,131 @@ describe('--app-url 指向别的项目', () => {
       assert.match(result.doc, /growth-sources:json/)
       assert.equal(result.manifest, true)
     }
+  })
+})
+
+describe('manifest：配置有未提交改动时不改写 docs/growth-sources.md', () => {
+  const targets = {
+    ...fakeTargets,
+    environments: { production: fakeTargets.environments.production },
+  }
+  const gitStatus = (stdout, code = 0) => {
+    const calls = []
+    const exec = async (command, args) => {
+      calls.push([command, args])
+      return { code, stdout, stderr: '' }
+    }
+    return { exec, calls }
+  }
+
+  async function applyWith(options) {
+    const root = mkdtempSync(join(tmpdir(), 'growth-dirty-'))
+    try {
+      mkdirSync(join(root, 'docs'))
+      writeFileSync(join(root, 'docs/growth-sources.md'), 'original\n')
+      await options.setup?.(root)
+      const out = []
+      const code = await run(['--apply', '--env', 'production', '--project', 'demo'], {
+        root,
+        registry: [(await import('./steps/manifest.mjs')).manifestStep],
+        targets,
+        env: {},
+        keychain: {},
+        exec: options.exec,
+        stdout: (line) => out.push(line),
+        stderr: (line) => out.push(line),
+      })
+      return {
+        root,
+        code,
+        out: out.join('\n'),
+        doc: readFileSync(join(root, 'docs/growth-sources.md'), 'utf8'),
+        manifest: existsSync(join(root, 'test-results/growth/demo.json')),
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  it('wrangler.jsonc 或 template.config.ts 有未提交改动：不改写，提示是哪个文件，本机清单照写', async () => {
+    for (const [stdout, file] of [
+      [' M apps/web/wrangler.jsonc\n', 'apps/web/wrangler.jsonc'],
+      ['M  template.config.ts\n', 'template.config.ts'],
+    ]) {
+      const { exec, calls } = gitStatus(stdout)
+      const result = await applyWith({ exec })
+      assert.equal(result.code, 0)
+      assert.equal(result.doc, 'original\n')
+      assert.equal(result.manifest, true)
+      assert.ok(result.out.includes(`提示：${file} 有未提交改动，清单只写到本机`))
+      assert.ok(result.out.includes(`${file} 有未提交改动，不改 docs/growth-sources.md`))
+      // 参数以数组传给 git，路径相对仓库根
+      const status = calls.find(([, args]) => args.includes('status'))
+      assert.deepEqual(status, [
+        'git',
+        [
+          '-C',
+          result.root,
+          'status',
+          '--porcelain',
+          '--',
+          'apps/web/wrangler.jsonc',
+          'template.config.ts',
+        ],
+      ])
+    }
+  })
+
+  it('两个配置都干净：照常改写', async () => {
+    const result = await applyWith({ exec: gitStatus('').exec })
+    assert.equal(result.code, 0)
+    assert.match(result.out, /docs\/growth-sources\.md 有变化，请提交/)
+    assert.doesNotMatch(result.out, /未提交改动/)
+    assert.match(result.doc, /growth-sources:json/)
+  })
+
+  it('git 不可用或不在 git 仓库中：照常改写并提示无法判断', async () => {
+    for (const code of [127, 128]) {
+      const result = await applyWith({ exec: gitStatus('', code).exec })
+      assert.equal(result.code, 0)
+      assert.match(result.out, /提示：无法判断 .*是否有未提交改动/)
+      assert.match(result.out, /docs\/growth-sources\.md 有变化，请提交/)
+      assert.match(result.doc, /growth-sources:json/)
+    }
+  })
+
+  it('真实 git：已提交后临时改 wrangler.jsonc 不改写；非仓库目录照常改写', async () => {
+    const git = (root, ...args) => runCommand('git', ['-C', root, ...args])
+    const dirty = await applyWith({
+      exec: runCommand,
+      setup: async (root) => {
+        mkdirSync(join(root, 'apps/web'), { recursive: true })
+        writeFileSync(join(root, 'apps/web/wrangler.jsonc'), '{}\n')
+        writeFileSync(join(root, 'template.config.ts'), 'export default {}\n')
+        await git(root, 'init', '-q')
+        await git(root, 'add', '-A')
+        await git(
+          root,
+          '-c',
+          'user.name=t',
+          '-c',
+          'user.email=t@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          'commit',
+          '-qm',
+          'init',
+        )
+        writeFileSync(join(root, 'apps/web/wrangler.jsonc'), '{ "temp": true }\n')
+      },
+    })
+    assert.equal(dirty.doc, 'original\n')
+    assert.match(dirty.out, /提示：apps\/web\/wrangler\.jsonc 有未提交改动/)
+    assert.doesNotMatch(dirty.out, /template\.config\.ts 有未提交改动/)
+    // 系统临时目录不在任何 git 仓库中：照常改写并提示
+    const outside = await applyWith({ exec: runCommand })
+    assert.match(outside.out, /提示：无法判断/)
+    assert.match(outside.doc, /growth-sources:json/)
   })
 })
 
