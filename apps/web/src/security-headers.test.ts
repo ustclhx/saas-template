@@ -104,3 +104,35 @@ describe('分析域名的 CSP', () => {
     expect(policy).toMatch(/connect-src [^;]*https:\/\/\*\.clarity\.ms/)
   })
 })
+
+describe('pvuv 的 CSP（add-growth-autoprovision 决策 7）', () => {
+  // 引入 pvuv 之前的策略原文：未配置 pvuv 时必须逐字节相同
+  const before = {
+    minimal:
+      "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+    full: "default-src 'self'; script-src 'self' 'nonce-n' https://challenges.cloudflare.com https://plausible.example https://www.clarity.ms https://*.clarity.ms; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://s3.example https://*.clarity.ms; media-src 'self' blob:  https://s3.example; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com https://s3.example https://plausible.example https://*.clarity.ms; frame-src https://challenges.cloudflare.com; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+  }
+  const full = {
+    https: true,
+    nonce: 'n',
+    analyticsOrigin: 'https://plausible.example',
+    clarity: true,
+    storageOrigin: 'https://s3.example',
+  }
+
+  it('未配置时与引入前逐字节相同，不含 pvuv 域名', () => {
+    for (const pvuv of [undefined, false]) {
+      expect(contentSecurityPolicy({ https: true, pvuv })).toBe(before.minimal)
+      expect(contentSecurityPolicy({ ...full, pvuv })).toBe(before.full)
+    }
+    expect(before.full).not.toContain('pvuv')
+  })
+
+  it('配置后 script-src 放行脚本域名，connect-src 放行上报域名', () => {
+    const policy = contentSecurityPolicy({ https: true, pvuv: true })
+    expect(policy).toMatch(/script-src [^;]*https:\/\/www\.pvuv\.ai/)
+    expect(policy).toMatch(/connect-src [^;]*https:\/\/in\.pvuv\.ai/)
+    expect(policy).not.toMatch(/script-src [^;]*in\.pvuv\.ai/)
+    expect(policy).not.toMatch(/connect-src [^;]*www\.pvuv\.ai/)
+  })
+})

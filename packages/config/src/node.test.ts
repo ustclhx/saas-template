@@ -258,6 +258,17 @@ describe('Node runtime config', () => {
     expect(load({ PLAUSIBLE_SITES: 'a.example=a' }).PLAUSIBLE_SITES).toBe('a.example=a')
   })
 
+  it('Compose 传入空 PVUV_SITE / PVUV_SITES 时按未设置处理，非空原样保留', () => {
+    const load = (env: Record<string, string>) =>
+      loadNodeEnv({ dotenvPath: false, env: { ...valid, ...env } })
+    const empty = load({ PVUV_SITE: '', PVUV_SITES: ' ' })
+    expect(empty.PVUV_SITE).toBeUndefined()
+    expect(empty.PVUV_SITES).toBeUndefined()
+    const set = load({ PVUV_SITE: 'site_a', PVUV_SITES: 'a.example=site_a' })
+    expect(set.PVUV_SITE).toBe('site_a')
+    expect(set.PVUV_SITES).toBe('a.example=site_a')
+  })
+
   it('Compose 传入空 PAYMENT_MODE 时按未设置处理，线上报缺失且不默认 test', () => {
     const load = (env: Record<string, string>) =>
       loadNodeEnv({ dotenvPath: false, env: { ...valid, ...env } })

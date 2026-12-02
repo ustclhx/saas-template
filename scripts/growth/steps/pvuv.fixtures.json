@@ -1,0 +1,38 @@
+{
+  "$comment": "add-growth-autoprovision 任务 3.1：2026-12-02 用 pvuv-provision-token 只读实测的响应形状（已脱敏：site id、域名、时间戳均为假值）。POST /v1/sites 的响应未实测，不在此列。",
+  "lookupFound": {
+    "status": 200,
+    "body": {
+      "domain": "example.com",
+      "sites": [
+        {
+          "site_id": "site_xxx1",
+          "name": "example.com",
+          "domains": ["example.com"],
+          "timezone": "Asia/Shanghai",
+          "created_at": 1700000000000
+        }
+      ],
+      "registered_elsewhere": false
+    }
+  },
+  "lookupMissing": {
+    "status": 200,
+    "body": { "domain": "new.example", "sites": [], "registered_elsewhere": false }
+  },
+  "listSites": {
+    "status": 200,
+    "body": {
+      "sites": [
+        {
+          "site_id": "site_xxx1",
+          "name": "example.com",
+          "domains": ["example.com"],
+          "timezone": "Asia/Shanghai",
+          "created_at": 1700000000000
+        }
+      ]
+    }
+  },
+  "badToken": { "status": 401, "body": { "error": "bad token" } }
+}

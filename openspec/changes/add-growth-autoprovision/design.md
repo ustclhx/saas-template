@@ -311,8 +311,15 @@ ID token 经 HTTPS 直接取自 Google 令牌端点，按 OIDC 规范可不校�
 - 按域名查询：`GET /v1/sites/lookup?domain=`（同时匹配带和不带 `www.` 的形式）。列表：`GET /v1/sites`，也可以用来验证令牌（401 表示令牌无效）。
 - 脚本地址为 `https://www.pvuv.ai/f.js`，属性包括 `data-site`、`data-api="https://in.pvuv.ai"`、`data-exclude`（逗号分隔的 glob）。
   CSP 需要放行 `script-src https://www.pvuv.ai` 和 `connect-src https://in.pvuv.ai`。页面域名必须是该 site 已登记的域名，否则事件会被拒绝。
-- **未核实**：文档没有给出 `POST /v1/sites` 响应中 site id 的字段名。任务 3.1 先用 `lookup` 读一次 xuanxue 已有的站点（只读），
-  确定字段名后写进测试夹具，再实现创建。
+- **只读实测**（任务 3.1，2026-12-02，协调者用 `pvuv-provision-token` 调用，脱敏形状见 `scripts/growth/steps/pvuv.fixtures.json`）：
+  - `GET /v1/sites/lookup?domain=<域名>` 返回 HTTP 200：`{ domain, sites: [{ site_id, name, domains, timezone, created_at }], registered_elsewhere }`，
+    site id 的字段名是 **`site_id`**，`created_at` 为数字时间戳。xuanxue 的两个生产域名 `arcanumber.com`、`ganjiday.com` 返回的 `site_id`
+    与 xuanxue 代码 `apps/web/src/features/site/pvuv.ts` 中写死的 id 一致。未登记的域名同样返回 200，`sites` 为空数组，`registered_elsewhere: false`。
+  - `GET /v1/sites` 返回 HTTP 200：`{ sites: [{ site_id, name, domains, timezone, created_at }] }`。无效令牌返回 HTTP 401：`{ "error": "bad token" }`，
+    即服务商错误码在 `error` 字段。
+  - **未实测**：`POST /v1/sites` 是写操作，不在只读实测范围内，其响应（含 `created` 字段与 id 的字段名）未经核实。
+    因此实现在建站后再调用一次 `lookup` 取 `site_id`，不依赖 POST 响应中 id 的字段名；`created` 字段只用于展示，缺失也不报错。
+    首次真实建站（任务 6.3 或 7.x）时记录 POST 响应形状并写回这里。
 
 **步骤行为**：令牌取自钥匙串 `pvuv-provision-token`（主人已存入）。计划模式下对每个生产访问域名调用 `lookup`；
 `--apply` 对缺失的域名调用 `POST /v1/sites`，参数为 `{domain, name: <项目名>, timezone}`，因为接口本身在域名已存在时返回已有 site，重复执行是安全的。
@@ -502,6 +509,6 @@ pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GS
 ## Open Questions
 
 - Bing DNS 验证的 CNAME 格式：任务 4.1 确认 JSON API 可用，但没能确认 CNAME 格式，留到任务 6.3 首次真实执行时确认。
-- pvuv 建站响应中 site id 的字段名：由任务 3.1 的只读 lookup 确定。
+- pvuv 建站（`POST /v1/sites`）响应的形状：任务 3.1 只读实测确定了 `lookup` 的字段名 `site_id`，实现不依赖 POST 响应；首次真实建站时记录。
 - ~~`bin/plausible rpc` 的标准输出能否回传~~：任务 2.1 已确认能回传（2026-12-02），见决策 5。
 - Google 同意屏幕用 External + In production 还是 Internal：由主人在任务 0.3 中选择。

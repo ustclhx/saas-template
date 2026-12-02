@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { parsePlausibleSites, plausibleSite, resolvePlausibleSite } from './analytics.ts'
+import { parsePlausibleSites, plausibleSite, pvuvSite, resolvePlausibleSite } from './analytics.ts'
 
 interface SitesCase {
   name: string
@@ -63,5 +63,48 @@ describe('plausibleSite 多站映射', () => {
     ).toBeNull()
     expect(plausibleSite('posthog', { ...env, PLAUSIBLE_SITES: 'a.example=a' })).toBeNull()
     expect(plausibleSite('plausible', { PLAUSIBLE_SITES: 'a.example=a' })).toBeNull()
+  })
+})
+
+describe('pvuvSite（add-growth-autoprovision 决策 7）', () => {
+  it('未配置、只有空白或 features.analytics=false 时不启用', () => {
+    expect(pvuvSite('plausible', {})).toBeNull()
+    expect(pvuvSite('plausible', { PVUV_SITE: ' ', PVUV_SITES: '  ' })).toBeNull()
+    expect(pvuvSite(false, { PVUV_SITE: 'site_a' })).toBeNull()
+    expect(pvuvSite(false, { PVUV_SITES: 'a.example=site_a' })).toBeNull()
+  })
+
+  it('单站：与产品漏斗工具的选择无关', () => {
+    for (const analytics of ['plausible', 'posthog'] as const)
+      expect(pvuvSite(analytics, { PVUV_SITE: ' site_a ' })).toEqual({
+        fallback: 'site_a',
+        sites: {},
+      })
+  })
+
+  it('多站共用 PLAUSIBLE_SITES 的解析器：带 www. 与端口的域名命中，未登记域名退回兜底', () => {
+    const site = pvuvSite('plausible', {
+      PVUV_SITE: 'site_fallback',
+      PVUV_SITES: 'www.A.example:443=site_a, b.example=site_b',
+    })
+    expect(site).toEqual({
+      fallback: 'site_fallback',
+      sites: { 'a.example': 'site_a', 'b.example': 'site_b' },
+    })
+    if (!site) throw new Error('unreachable')
+    expect(resolvePlausibleSite(site.sites, site.fallback, 'www.a.example')).toBe('site_a')
+    expect(resolvePlausibleSite(site.sites, site.fallback, 'B.example:8443')).toBe('site_b')
+    expect(resolvePlausibleSite(site.sites, site.fallback, 'preview.workers.dev')).toBe(
+      'site_fallback',
+    )
+    const noFallback = pvuvSite('plausible', { PVUV_SITES: 'a.example=site_a' })
+    expect(noFallback).toEqual({ fallback: '', sites: { 'a.example': 'site_a' } })
+    expect(resolvePlausibleSite(noFallback?.sites, '', 'other.example')).toBe('')
+  })
+
+  it('映射或 site id 格式错误时整体不启用', () => {
+    expect(pvuvSite('plausible', { PVUV_SITES: 'bad' })).toBeNull()
+    expect(pvuvSite('plausible', { PVUV_SITE: 'a b' })).toBeNull()
+    expect(pvuvSite('plausible', { PVUV_SITE: 'a=b', PVUV_SITES: 'a.example=site_a' })).toBeNull()
   })
 })

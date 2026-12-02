@@ -1,0 +1,220 @@
+import { pvuvSite } from '@saas/config'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'en' }))
+
+import { templateConfig } from '../../server/template-config.ts'
+import { analyticsHeadScripts } from './head.ts'
+import { PVUV_CONFIG_ID, PVUV_EXCLUDE, pvuvHeadScript } from './pvuv.ts'
+import { startPvuv, trackEvent } from './track.ts'
+
+type Element = {
+  id?: string
+  src?: string
+  defer?: boolean
+  textContent?: string
+  attrs: Record<string, string>
+}
+type Queued = ((...args: unknown[]) => void) & { q?: unknown[][] }
+
+let browser: { location: URL; pvuv?: Queued; plausible?: Queued }
+let nav: { userAgent: string; doNotTrack: string | null; globalPrivacyControl?: boolean }
+let elements: Element[]
+
+const single = pvuvSite('plausible', { PVUV_SITE: 'site_single' })
+const multi = pvuvSite('plausible', {
+  PVUV_SITE: 'site_fallback',
+  PVUV_SITES: 'a.example=site_a,b.example=site_b',
+})
+
+/** 把头部输出放进假 DOM，模拟 SSR HTML 中的 #saas-pvuv */
+function render(pathname: string, pvuv: typeof single) {
+  for (const script of pvuvHeadScript(pathname, pvuv))
+    elements.push({ id: script.id, textContent: script.children, attrs: {} })
+}
+
+const go = (url: string) => {
+  browser.location = new URL(url)
+}
+const inserted = () => elements.filter((element) => element.src)
+const queue = () => browser.pvuv?.q ?? []
+
+beforeEach(() => {
+  elements = []
+  browser = { location: new URL('https://a.example/') }
+  nav = { userAgent: 'Mozilla/5.0 (Macintosh)', doNotTrack: null }
+  vi.stubGlobal('window', browser)
+  vi.stubGlobal('navigator', nav)
+  vi.stubGlobal('document', {
+    referrer: '',
+    cookie: '',
+    getElementById: (id: string) => elements.find((element) => element.id === id) ?? null,
+    createElement: () => ({
+      attrs: {},
+      setAttribute(this: Element, name: string, value: string) {
+        this.attrs[name] = value
+      },
+    }),
+    head: { appendChild: (element: Element) => elements.push(element) },
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('pvuv 头部配置', () => {
+  it('未配置时 head 输出与引入 pvuv 前相同', () => {
+    const plausible = { domain: 'acme', scriptUrl: 'https://p.example/js/script.manual.js' }
+    for (const pathname of ['/', '/zh/pricing', '/app/personal'])
+      for (const pvuv of [undefined, null])
+        expect(analyticsHeadScripts(pathname, templateConfig, plausible, pvuv)).toEqual(
+          analyticsHeadScripts(pathname, templateConfig, plausible),
+        )
+    expect(pvuvHeadScript('/', null)).toEqual([])
+    expect(pvuvSite('plausible', {})).toBeNull()
+  })
+
+  it('公开页面输出不执行的 JSON，应用区、后台与接口不输出', () => {
+    const scripts = pvuvHeadScript('/pricing', multi)
+    expect(scripts).toEqual([
+      { type: 'application/json', id: PVUV_CONFIG_ID, children: expect.any(String) },
+    ])
+    expect(JSON.parse(scripts[0]?.children ?? '')).toEqual({
+      sites: { 'a.example': 'site_a', 'b.example': 'site_b' },
+      fallback: 'site_fallback',
+      scriptUrl: 'https://www.pvuv.ai/f.js',
+      api: 'https://in.pvuv.ai',
+      exclude: PVUV_EXCLUDE,
+    })
+    for (const pathname of ['/app', '/app/personal/chat', '/account', '/admin/users', '/api/x'])
+      expect(pvuvHeadScript(pathname, multi)).toEqual([])
+    expect(analyticsHeadScripts('/', templateConfig, null, single)).toEqual(
+      pvuvHeadScript('/', single),
+    )
+  })
+
+  it('转义 `<`，内容不能提前结束 script', () => {
+    const scripts = pvuvHeadScript('/', { fallback: '', sites: { 'a.example': 'x</script>' } })
+    expect(scripts[0]?.children).not.toContain('<')
+  })
+
+  it('data-exclude 每个应用区前缀两项，不误伤 /apple', () => {
+    expect(PVUV_EXCLUDE).toBe('/app,/app/*,/account,/account/*,/admin,/admin/*,/api,/api/*')
+    const excluded = (pathname: string) =>
+      PVUV_EXCLUDE.split(',').some((pattern) =>
+        new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(
+          pathname,
+        ),
+      )
+    for (const pathname of ['/app', '/app/x/y', '/account', '/admin/users', '/api/health'])
+      expect(excluded(pathname)).toBe(true)
+    for (const pathname of ['/', '/apple', '/apps', '/pricing', '/zh/app-guide'])
+      expect(excluded(pathname)).toBe(false)
+  })
+})
+
+describe('startPvuv', () => {
+  it('单站：插入一次 f.js，带 data-site / data-api / data-exclude', () => {
+    render('/', single)
+    startPvuv('/')
+    startPvuv('/pricing')
+    expect(inserted()).toEqual([
+      {
+        setAttribute: expect.any(Function),
+        id: 'saas-pvuv-script',
+        defer: true,
+        src: 'https://www.pvuv.ai/f.js',
+        attrs: {
+          'data-site': 'site_single',
+          'data-api': 'https://in.pvuv.ai',
+          'data-exclude': PVUV_EXCLUDE,
+        },
+      },
+    ])
+  })
+
+  it('多站按访问域名选择 site，带 www. 与端口的域名同样命中', () => {
+    for (const [url, site] of [
+      ['https://a.example/', 'site_a'],
+      ['https://www.b.example:8443/pricing', 'site_b'],
+      ['https://preview.workers.dev/', 'site_fallback'],
+    ] as const) {
+      elements = []
+      go(url)
+      render(browser.location.pathname, multi)
+      startPvuv(browser.location.pathname)
+      expect(inserted().map((element) => element.attrs['data-site'])).toEqual([site])
+    }
+  })
+
+  it('未登记域名且没有兜底时不插入', () => {
+    go('https://preview.workers.dev/')
+    render('/', pvuvSite('plausible', { PVUV_SITES: 'a.example=site_a' }))
+    startPvuv('/')
+    expect(inserted()).toEqual([])
+  })
+
+  it('应用区路径、DNT、GPC 与 features.analytics=false 时不插入', () => {
+    render('/', single)
+    startPvuv('/app/personal')
+    nav.doNotTrack = '1'
+    startPvuv('/')
+    nav.doNotTrack = null
+    nav.globalPrivacyControl = true
+    startPvuv('/')
+    nav.globalPrivacyControl = false
+    const { features } = templateConfig
+    Object.assign(templateConfig, { features: { ...features, analytics: false } })
+    try {
+      startPvuv('/')
+    } finally {
+      Object.assign(templateConfig, { features })
+    }
+    expect(inserted()).toEqual([])
+    // 头部没有配置（未配置 pvuv 的部署）时同样不插入
+    elements = []
+    startPvuv('/')
+    expect(inserted()).toEqual([])
+  })
+})
+
+describe('trackEvent 转发给 pvuv', () => {
+  it('公开页面转发产品事件，加载前入队；page_view 不转发；从不 identify', () => {
+    render('/', single)
+    trackEvent('page_view')
+    trackEvent('checkout_start', { plan: 'pro' })
+    expect(queue()).toEqual([
+      ['event', 'checkout_start', expect.objectContaining({ plan: 'pro', locale: 'en' })],
+    ])
+    expect(inserted()).toHaveLength(1)
+    expect(JSON.stringify(queue())).not.toMatch(/identify|user_?id/i)
+  })
+
+  it('队列上限 100 条', () => {
+    render('/', single)
+    for (let i = 0; i < 150; i += 1) trackEvent('checkout_start')
+    expect(queue()).toHaveLength(100)
+  })
+
+  it('应用区、DNT、未配置或解析不到 site 时不转发', () => {
+    render('/', single)
+    go('https://a.example/app/personal')
+    trackEvent('checkout_start')
+    go('https://a.example/')
+    nav.doNotTrack = '1'
+    trackEvent('checkout_start')
+    nav.doNotTrack = null
+    expect(browser.pvuv).toBeUndefined()
+
+    elements = []
+    trackEvent('checkout_start')
+    expect(browser.pvuv).toBeUndefined()
+
+    go('https://other.example/')
+    render('/', pvuvSite('plausible', { PVUV_SITES: 'a.example=site_a' }))
+    trackEvent('checkout_start')
+    expect(browser.pvuv).toBeUndefined()
+    expect(inserted()).toEqual([])
+  })
+})
