@@ -41,5 +41,7 @@ describe('顶部布局', () => {
     )
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1)
     expect(html).toContain('<h1 class="text-heading-lg font-semibold">Billing</h1>')
+    // 页面区可收窄，单行截断的长标题不撑出横向滚动
+    expect(html).toContain('<main class="min-w-0">')
   })
 })

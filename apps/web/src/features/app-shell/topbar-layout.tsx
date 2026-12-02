@@ -101,7 +101,8 @@ export function TopbarLayout({ page }: { page: WorkspacePage }) {
             .map((item) => navLink(item, page.workspace.slug))}
         </nav>
       </header>
-      <main>
+      {/* min-w-0：网格子项默认不收窄，否则对话页这类单行截断的长标题会撑出横向滚动 */}
+      <main className="min-w-0">
         <Outlet />
       </main>
     </div>
