@@ -54,7 +54,7 @@ function UsagePage() {
       )}
       {page.batches && (
         <section className="grid gap-3">
-          <h3 className="font-semibold">Credit batches</h3>
+          <h2 className="font-semibold">Credit batches</h2>
           {/* 表格比手机屏宽时在盒内横向滚动，不撑宽页面；w-full 保持宽屏下铺满。
               单元格样式照账单页付款记录表；流水表日期不折行、长编号用小号等宽字，避免行高被挤高 */}
           <div className="overflow-x-auto rounded-lg border bg-card">
@@ -97,7 +97,7 @@ function UsagePage() {
         </section>
       )}
       <section className="grid gap-3">
-        <h3 className="font-semibold">Credit ledger</h3>
+        <h2 className="font-semibold">Credit ledger</h2>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-left">
             <thead className="border-b text-caption text-muted-foreground">
@@ -124,7 +124,11 @@ function UsagePage() {
                     {item.refType === 'daily' ? m.daily_credits_source() : item.refType}
                     {item.refType !== 'daily' && item.refId ? ` · ${item.refId}` : ''}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2 font-mono text-caption">
+                  {/* 批次编号截断并在 title 给出完整值，宽屏侧边栏布局下流水表不必横向滚动 */}
+                  <td
+                    className="max-w-32 truncate px-3 py-2 font-mono text-caption"
+                    title={item.grantId ?? undefined}
+                  >
                     {item.grantId ?? '—'}
                   </td>
                 </tr>
