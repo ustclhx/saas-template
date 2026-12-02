@@ -1,7 +1,7 @@
 import { Button, Label, Select, SelectContent, SelectItem, SelectTrigger } from '@saas/ui'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { trackEvent } from '@web/features/analytics/track.ts'
-import { useAppShellBarAvailable } from '@web/features/app-shell/bar.tsx'
+import { TopbarPageTitle } from '@web/features/app-shell/bar.tsx'
 import { FormAlert } from '@web/features/auth/auth-layout.tsx'
 import { HydratedControls } from '@web/features/workspace/components.tsx'
 import { m } from '@web/paraglide/messages.js'
@@ -27,11 +27,10 @@ export function MediaSubmitPage({
   const [busy, setBusy] = useState(false)
   const [files, setFiles] = useState<MediaFile[]>(page.files)
   const model = page.models.find((model) => model.key === modelKey)
-  // 侧边栏布局下标题在顶部条 h1（路由 staticData.shellPageTitle），正文不再重复（设计规范 §6）
-  const inShell = useAppShellBarAvailable()
   return (
     <div className="grid gap-6">
-      {inShell ? null : <h2 className="text-heading-lg font-semibold">{m.media_title()}</h2>}
+      {/* 侧边栏布局下标题在顶部条 h1（路由 staticData.shellPageTitle），顶部布局下这里是页面 h1（设计规范 §6） */}
+      <TopbarPageTitle>{m.media_title()}</TopbarPageTitle>
       {model ? (
         <>
           <Label htmlFor="media-model">{m.media_model()}</Label>

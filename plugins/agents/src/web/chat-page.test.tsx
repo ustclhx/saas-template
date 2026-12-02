@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ChatUIMessage } from '@web/features/ai/conversation.ts'
 import type { PickerModel } from '@web/features/ai/model-picker.ts'
+import { AppShellBarContext } from '@web/features/app-shell/bar.tsx'
 import { m } from '@web/paraglide/messages.js'
 import { baseLocale, overwriteGetLocale } from '@web/paraglide/runtime.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -143,6 +144,31 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+describe('页面标题', () => {
+  it('工具行的对话名称在两种布局下都是唯一的 h1，取 subtitle 半粗、单行截断（设计规范 §3.2）', async () => {
+    for (const shell of [false, true]) {
+      const data = page()
+      const view = render(
+        shell ? (
+          <AppShellBarContext.Provider value={{ title: null, actions: null, progress: null }}>
+            <AgentChatPage slug="personal" page={data} />
+          </AppShellBarContext.Provider>
+        ) : (
+          <AgentChatPage slug="personal" page={data} />
+        ),
+      )
+      await waitFor(() => expect(state.chatOptions.length).toBeGreaterThan(0))
+      const headings = screen.getAllByRole('heading', { level: 1 })
+      expect(headings).toHaveLength(1)
+      expect(headings[0]?.textContent).toBe(m.agents_untitled())
+      expect(headings[0]?.className).toContain('text-subtitle')
+      expect(headings[0]?.className).toContain('font-semibold')
+      expect(headings[0]?.className).toContain('truncate')
+      view.unmount()
+    }
+  })
+})
+
 describe('连接', () => {
   it('按对话 id 连接 agent-conversation 实例，历史由实例端点读取', async () => {
     await renderPage()
@@ -260,7 +286,7 @@ describe('对话', () => {
         data: { slug: 'personal', conversationId: 'c1', title: '统计本空间的文件' },
       }),
     )
-    expect(screen.getByRole('heading', { level: 2, name: '统计本空间的文件' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: '统计本空间的文件' })).toBeTruthy()
   })
 
   it('只读空间不能发送', async () => {

@@ -1,4 +1,5 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
+import { TopbarPageTitle } from '@web/features/app-shell/bar.tsx'
 import { m } from '@web/paraglide/messages.js'
 import { templateConfig } from '@web/server/template-config.ts'
 import { enabledStudioKinds, STUDIO_KINDS, type StudioKind } from '../../../../src/kinds.ts'
@@ -39,5 +40,11 @@ export const Route = createFileRoute('/app/$slug/studio/')({
 function StudioPage() {
   const { page, recent } = Route.useLoaderData()
   const search = Route.useSearch()
-  return <StudioView key={page.workspaceId} page={page} recent={recent} search={search} />
+  return (
+    <>
+      {/* 顶部布局没有顶部条标题：页面 h1 用导航文案，通栏放在两栏之上；侧边栏布局下不渲染（设计规范 §3.2、§6） */}
+      <TopbarPageTitle className="mb-6">{m.studio_create()}</TopbarPageTitle>
+      <StudioView key={page.workspaceId} page={page} recent={recent} search={search} />
+    </>
+  )
 }

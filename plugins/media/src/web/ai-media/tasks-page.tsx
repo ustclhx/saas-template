@@ -1,7 +1,7 @@
 import { Button, Input, Label } from '@saas/ui'
 import { Link } from '@tanstack/react-router'
 import { trackEvent } from '@web/features/analytics/track.ts'
-import { useAppShellBarAvailable } from '@web/features/app-shell/bar.tsx'
+import { TopbarPageTitle } from '@web/features/app-shell/bar.tsx'
 import { createFileShareToken, revokeFileShareToken } from '@web/features/files/files.functions.ts'
 import type { WorkspacePage } from '@web/features/workspace/components.tsx'
 import { m } from '@web/paraglide/messages.js'
@@ -95,8 +95,6 @@ export function MediaTasksPage({ page }: { page: WorkspacePage }) {
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
-  // 侧边栏布局下顶部条的 h1 就是页面标题，正文不再重复（设计规范 §6）
-  const inShell = useAppShellBarAvailable()
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload 是用户手动刷新请求的触发计数。
   useEffect(() => {
     const request = new AbortController()
@@ -118,9 +116,8 @@ export function MediaTasksPage({ page }: { page: WorkspacePage }) {
   return (
     <section className="grid gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {inShell ? null : (
-          <h2 className="text-heading-lg font-semibold">{m.media_tasks_title()}</h2>
-        )}
+        {/* 侧边栏布局下顶部条的 h1 就是页面标题，顶部布局下这里是页面 h1（设计规范 §6） */}
+        <TopbarPageTitle>{m.media_tasks_title()}</TopbarPageTitle>
         <Link
           to="/app/$slug/media/new"
           params={{ slug: page.workspace.slug }}
@@ -208,8 +205,6 @@ export function MediaTaskDetailPage({ page, taskId }: { page: WorkspacePage; tas
   const [cancelNotice, setCancelNotice] = useState('')
   const polling = useRef<ReturnType<typeof pollMediaTask<MediaTask>> | null>(null)
   const lastStatus = useRef<MediaTask['status']>(undefined)
-  // 侧边栏布局下标题在顶部条 h1（路由 staticData.shellPageTitle），正文不再重复（设计规范 §6）
-  const inShell = useAppShellBarAvailable()
   useEffect(() => {
     const poll = pollMediaTask({
       load: (signal) => getMediaTask(page.workspace.id, taskId, signal),
@@ -283,7 +278,8 @@ export function MediaTaskDetailPage({ page, taskId }: { page: WorkspacePage; tas
       <Link to="/app/$slug/tasks" params={{ slug: page.workspace.slug }} className="underline">
         {m.media_tasks_back()}
       </Link>
-      {inShell ? null : <h2 className="text-heading-lg font-semibold">{m.media_tasks_detail()}</h2>}
+      {/* 侧边栏布局下标题在顶部条 h1（路由 staticData.shellPageTitle），顶部布局下这里是页面 h1（设计规范 §6） */}
+      <TopbarPageTitle>{m.media_tasks_detail()}</TopbarPageTitle>
       <p className="break-all">{taskId}</p>
       {error ? <p role="alert">{error}</p> : null}
       <Button disabled={busy} onClick={() => polling.current?.refresh()}>

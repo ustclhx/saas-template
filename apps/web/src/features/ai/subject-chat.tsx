@@ -418,9 +418,12 @@ export function TemporarySubjectChat({
     | ({ status: 'ok'; returnTo: string; readOnly: boolean } & SubjectChatData)
   models: readonly PickerModel[]
 }) {
+  // 路由 shellTitle: false：三种状态都由正文渲染唯一的页面 h1（两种布局相同，设计规范 §6）
+  const title = <h1 className="font-semibold text-heading-lg">{m.subject_chat_context_title()}</h1>
   if (page.status === 'invalid')
     return (
       <section className="grid gap-3">
+        {title}
         <FormAlert message={m.subject_chat_context_invalid()} />
         <Link to="/app/$slug/chat" params={{ slug }} className="underline">
           {m.subject_chat_context_back_app()}
@@ -436,6 +439,7 @@ export function TemporarySubjectChat({
   if (page.status === 'expired' && !page.subject)
     return (
       <section className="grid gap-3">
+        {title}
         <p role="status">{m.subject_chat_context_expired()}</p>
         {back}
       </section>
@@ -444,7 +448,7 @@ export function TemporarySubjectChat({
   return (
     <section className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-semibold text-heading-lg">{m.subject_chat_context_title()}</h1>
+        {title}
         {back}
       </div>
       {page.status === 'expired' ? (

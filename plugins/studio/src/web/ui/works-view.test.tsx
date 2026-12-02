@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { AppShellBarContext } from '@web/features/app-shell/bar.tsx'
 import { m } from '@web/paraglide/messages.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StudioWorkItem, StudioWorksPage } from '../works.functions.ts'
@@ -180,6 +181,25 @@ describe('我的作品', () => {
     expect(
       within(menu).getByRole('menuitem', { name: m.studio_download() }).getAttribute('href'),
     ).toBe(`${item(1).downloadUrl}&download=1`)
+  })
+
+  it('页面标题：顶部布局下正文渲染唯一的 h1（导航文案），侧边栏布局下由顶部条承担、正文不渲染', () => {
+    const view = render(<StudioWorksView page={page()} filters={{}} onFiltersChange={() => {}} />)
+    const headings = screen.getAllByRole('heading', { level: 1 })
+    expect(headings).toHaveLength(1)
+    expect(headings[0]?.textContent).toBe(m.studio_my_works())
+    expect(headings[0]?.className).toBe('text-heading-lg font-semibold')
+    // 说明行在 768 以下整行隐藏，不占网格间距（标题到筛选为 24）
+    expect(screen.getByText(m.studio_works_description()).parentElement?.className).toContain(
+      'max-md:hidden',
+    )
+    view.unmount()
+    render(
+      <AppShellBarContext.Provider value={{ title: null, actions: null, progress: null }}>
+        <StudioWorksView page={page()} filters={{}} onFiltersChange={() => {}} />
+      </AppShellBarContext.Provider>,
+    )
+    expect(screen.queryAllByRole('heading', { level: 1 })).toHaveLength(0)
   })
 
   it('空列表与筛选后为空显示不同说明，并提供创作入口', () => {

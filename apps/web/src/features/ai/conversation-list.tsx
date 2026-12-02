@@ -2,7 +2,7 @@ import { Button, Input, Label } from '@saas/ui'
 import { Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { m } from '../../paraglide/messages.js'
-import { useAppShellBarAvailable } from '../app-shell/bar.tsx'
+import { TopbarPageTitle } from '../app-shell/bar.tsx'
 import { FormAlert } from '../auth/auth-layout.tsx'
 import { HydratedControls } from '../workspace/components.tsx'
 import { CONVERSATION_TITLE_LENGTH } from './conversation.ts'
@@ -27,8 +27,6 @@ export function ConversationList({ slug, page }: { slug: string; page: Conversat
   const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
-  // 侧边栏布局下顶部条的 h1 就是页面标题，正文不再重复（设计规范 §6）
-  const inShell = useAppShellBarAvailable()
 
   async function create() {
     setPending(true)
@@ -48,7 +46,8 @@ export function ConversationList({ slug, page }: { slug: string; page: Conversat
   return (
     <HydratedControls>
       <div className="flex items-center justify-between gap-4">
-        {inShell ? null : <h2 className="text-heading-lg font-semibold">{m.chat_ui_chats()}</h2>}
+        {/* 侧边栏布局下顶部条的 h1 就是页面标题，顶部布局下这里是页面 h1（设计规范 §6） */}
+        <TopbarPageTitle>{m.chat_ui_chats()}</TopbarPageTitle>
         <Button
           className="ml-auto"
           disabled={pending || page.readOnly}

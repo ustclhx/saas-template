@@ -1,5 +1,4 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useAppShellBarAvailable } from '@web/features/app-shell/bar.tsx'
 import { m } from '@web/paraglide/messages.js'
 import { getAgentConversation } from '../../../../src/web/agents.functions.ts'
 import { AgentChatPage } from '../../../../src/web/chat-page.tsx'
@@ -21,12 +20,12 @@ export const Route = createFileRoute('/app/$slug/agents/$conversationId')({
   notFoundComponent: AgentConversationNotFound,
 })
 
+/** 顶部条不显示标题（staticData.shellTitle = false），两种布局下这里都是页面 h1，与对话不存在页一致 */
 function AgentConversationNotFound() {
   const { slug } = Route.useParams()
-  const Heading = useAppShellBarAvailable() ? 'h1' : 'h2'
   return (
     <section className="grid gap-2">
-      <Heading className="font-semibold text-title">{m.agents_not_found_title()}</Heading>
+      <h1 className="font-semibold text-heading-lg">{m.agents_not_found_title()}</h1>
       <p>{m.agents_not_found_body()}</p>
       <Link to="/app/$slug/agents" params={{ slug }} className="underline">
         {m.agents_all_chats()}

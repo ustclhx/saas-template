@@ -3,7 +3,6 @@ import { ChatPage } from '../../../../features/ai/chat-page.tsx'
 import { ChatPageSkeleton } from '../../../../features/ai/chat-page-skeleton.tsx'
 import { getConversation } from '../../../../features/ai/conversations.functions.ts'
 import { getPickerModels } from '../../../../features/ai/model-picker.functions.ts'
-import { useAppShellBarAvailable } from '../../../../features/app-shell/bar.tsx'
 import { m } from '../../../../paraglide/messages.js'
 
 export const Route = createFileRoute('/app/$slug/chat/$conversationId')({
@@ -27,13 +26,12 @@ export const Route = createFileRoute('/app/$slug/chat/$conversationId')({
   notFoundComponent: ConversationNotFound,
 })
 
-/** 顶部条不显示标题（staticData.shellTitle = false），侧边栏布局下这里是页面 h1 */
+/** 顶部条不显示标题（staticData.shellTitle = false），两种布局下这里都是页面 h1 */
 function ConversationNotFound() {
   const { slug } = Route.useParams()
-  const Heading = useAppShellBarAvailable() ? 'h1' : 'h2'
   return (
     <section className="grid gap-2">
-      <Heading className="text-heading-lg font-semibold">{m.chat_ui_not_found_title()}</Heading>
+      <h1 className="text-heading-lg font-semibold">{m.chat_ui_not_found_title()}</h1>
       <p>{m.chat_ui_not_found_body()}</p>
       <Link to="/app/$slug/chat" params={{ slug }} className="underline">
         {m.chat_ui_back_to_chats()}
