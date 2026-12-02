@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
+import templateConfig from '../../../template.config.ts'
 import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -141,15 +142,17 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
     const url = readLocalEnv('DATABASE_URL')
     if (!url) throw new Error('Missing isolated worktree database')
     const db = createDb({ connectionString: url })
+    let batchId = ''
     try {
       // 带 UUID 引用与批次 ID 的流水，自然宽度超过 390px 的内容区
-      await grant(db, {
+      const batch = await grant(db, {
         workspaceId: String(workspace.id),
         source: 'admin',
         sourceRef: `usage-overflow:${randomUUID()}`,
         amount: 100,
         expiresAt: new Date(Date.UTC(2030, 0, 1)),
       })
+      batchId = batch.id
       const reservation = await hold(db, {
         workspaceId: String(workspace.id),
         userId: String(account.user_id),
@@ -167,8 +170,15 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
     }
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(`/app/${slug}/usage`)
-    await expect(page.getByRole('heading', { name: 'Credit batches' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Credit ledger' })).toBeVisible()
+    // 标题层级不跳级：页面 h1 之下两个分节标题是 h2
+    await expect(page.getByRole('heading', { level: 2, name: 'Credit batches' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 2, name: 'Credit ledger' })).toBeVisible()
+    const levels = await page
+      .locator('h1:visible, h2:visible, h3:visible, h4:visible, h5:visible, h6:visible')
+      .evaluateAll((els) => els.map((el) => Number(el.tagName.slice(1))))
+    expect(levels[0]).toBe(1)
+    for (const [i, level] of levels.entries())
+      if (i > 0) expect(level).toBeLessThanOrEqual((levels[i - 1] ?? 0) + 1)
     const tables = page.getByRole('table')
     await expect(tables).toHaveCount(2)
     const boxes = await tables.evaluateAll((els) =>
@@ -189,6 +199,33 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     )
     expect(overflow).toBeLessThanOrEqual(0)
+    // 单元格有内边距（列文字不粘连），Credits 列右对齐，长引用编号不折行
+    const ledgerTable = tables.nth(1)
+    const credits = ledgerTable.getByRole('cell', { name: '-2', exact: true })
+    await expect(credits).toHaveCSS('text-align', 'right')
+    await expect(credits).toHaveCSS('padding-left', '12px')
+    await expect(ledgerTable.getByRole('columnheader', { name: 'Credits' })).toHaveCSS(
+      'text-align',
+      'right',
+    )
+    await expect(ledgerTable.getByRole('cell', { name: /^ai_message · / })).toHaveCSS(
+      'white-space',
+      'nowrap',
+    )
+    // 批次编号截断，完整值在 title
+    await expect(ledgerTable.locator(`td[title="${batchId}"]`)).toHaveText(batchId)
+    // 1280 侧边栏布局下流水表不再盒内横向滚动；顶部布局内容区更窄，仍在盒内滚动
+    if (templateConfig.ui.appLayout === 'sidebar') {
+      await page.setViewportSize({ width: 1280, height: 900 })
+      await expect
+        .poll(() =>
+          ledgerTable.evaluate((el) => {
+            const box = el.parentElement as HTMLElement
+            return box.scrollWidth - box.clientWidth
+          }),
+        )
+        .toBeLessThanOrEqual(0)
+    }
   } finally {
     await sql.end()
   }
