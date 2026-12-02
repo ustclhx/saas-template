@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { test } from 'node:test'
+import { TEMPLATE_ONLY_IDENTIFIERS } from './lib/template-identifiers.mjs'
 import { scanArtifacts } from './plugins/check-artifacts.mjs'
 import { GENERATED_FILES } from './plugins/plugins.mjs'
 import { configCall, staticCollection } from './plugins/static-config.mjs'
@@ -373,7 +374,7 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
               }
               assert.doesNotMatch(
                 inspectedContent,
-                /docs\/runbooks\/evidence|saas-template-evidence|product-res-ecs|170a06d37ad50396b19943eb6b77a21d|ezarouter\.cc|ustclhx|\/Users\/hxlee/,
+                TEMPLATE_ONLY_IDENTIFIERS,
                 `模板专属标识仍存在：${path}`,
               )
             }

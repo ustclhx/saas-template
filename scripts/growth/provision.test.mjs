@@ -355,16 +355,20 @@ describe('目标推导', () => {
 
   it('xuanxue 形态：多站取 PLAUSIBLE_SITES 的键并规范化', () => {
     const target = environmentTarget('production', {
-      APP_URL: 'https://arcanumber.com',
-      PLAUSIBLE_SITES: 'www.Arcanumber.com=arcanumber.com, ganjiday.com:443=ganjiday.com',
-      PVUV_SITES: 'arcanumber.com=west,ganjiday.com=east',
+      APP_URL: 'https://site-a.example.org',
+      PLAUSIBLE_SITES:
+        'www.Site-a.example.org=site-a.example.org, site-b.example.org:443=site-b.example.org',
+      PVUV_SITES: 'site-a.example.org=west,site-b.example.org=east',
     })
-    assert.deepEqual(target.hosts, ['arcanumber.com', 'ganjiday.com'])
+    assert.deepEqual(target.hosts, ['site-a.example.org', 'site-b.example.org'])
     assert.deepEqual(target.plausible.sites, {
-      'arcanumber.com': 'arcanumber.com',
-      'ganjiday.com': 'ganjiday.com',
+      'site-a.example.org': 'site-a.example.org',
+      'site-b.example.org': 'site-b.example.org',
     })
-    assert.deepEqual(target.pvuv.sites, { 'arcanumber.com': 'west', 'ganjiday.com': 'east' })
+    assert.deepEqual(target.pvuv.sites, {
+      'site-a.example.org': 'west',
+      'site-b.example.org': 'east',
+    })
   })
 
   it('http 的 APP_URL 不影响目标推导（只由 admin-token 在发送令牌前阻塞）', () => {
@@ -433,18 +437,18 @@ describe('--app-url 指向别的项目', () => {
     environmentTarget('production', { APP_URL: committed }, { appUrl }).foreignAppUrl
 
   it('已提交的 APP_URL 是公开 https 域名且与 --app-url 不同：标记并给出提示', () => {
-    assert.deepEqual(foreignOf('https://app.ezarouter.cc', 'https://arcanumber.com'), {
-      appUrlHost: 'arcanumber.com',
-      committedHost: 'app.ezarouter.cc',
+    assert.deepEqual(foreignOf('https://app.example.org', 'https://other.example.org'), {
+      appUrlHost: 'other.example.org',
+      committedHost: 'app.example.org',
     })
     const target = environmentTarget(
       'production',
-      { APP_URL: 'https://app.ezarouter.cc' },
-      { appUrl: 'https://arcanumber.com' },
+      { APP_URL: 'https://app.example.org' },
+      { appUrl: 'https://other.example.org' },
     )
     assert.match(
       foreignAppUrlNotice(target),
-      /--app-url 的域名 arcanumber\.com 与本仓库 env\.production 的 APP_URL（app\.ezarouter\.cc）不一致.*配置写入不适用/,
+      /--app-url 的域名 other\.example\.org 与本仓库 env\.production 的 APP_URL（app\.example\.org）不一致.*配置写入不适用/,
     )
   })
 
@@ -508,12 +512,12 @@ describe('--app-url 指向别的项目', () => {
 
   it('不一致：输出提示，manifest 不改写 docs/growth-sources.md，本机清单照写', async () => {
     const result = await applyManifest(
-      withProduction({ APP_URL: 'https://app.ezarouter.cc' }, 'https://arcanumber.com'),
+      withProduction({ APP_URL: 'https://app.example.org' }, 'https://other.example.org'),
     )
     assert.equal(result.code, 0)
     assert.match(
       result.out,
-      /提示：--app-url 的域名 arcanumber\.com 与本仓库 env\.production 的 APP_URL/,
+      /提示：--app-url 的域名 other\.example\.org 与本仓库 env\.production 的 APP_URL/,
     )
     assert.match(result.out, /--app-url 指向别的项目，不改 docs\/growth-sources\.md/)
     assert.equal(result.doc, 'original\n')

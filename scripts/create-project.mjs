@@ -103,6 +103,8 @@ const templateOnly = new Set([
   'scripts/template-sync/migrations.test.mjs',
   'scripts/template-release.mjs',
   'scripts/template-release.test.mjs',
+  'scripts/lib/template-identifiers.mjs',
+  'scripts/lib/template-identifiers.test.mjs',
   '.github/workflows/template-release.yml',
   '.github/workflows/template-release-checks.yml',
 ])
