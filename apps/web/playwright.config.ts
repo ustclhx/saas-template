@@ -2,16 +2,17 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 import { loadEnv } from 'vite'
 import { paymentKeys } from '../../scripts/local-payment-env.mjs'
+import { logTo, serverLogPath } from './e2e/server-log.ts'
 
 // 认证页面的 e2e（tasks.md 7.2）：在本地 `vite dev`（web）上运行；默认注册无需邮件消费者，
 // 端口取自 Orca worktree 的 .env.worktree（docs/09-parallel-plan.md §2），不存在时用默认端口。
 // 离线 suite 使用独立 dev 子进程并清空支付绑定，避免读取根 dotenv 真值或复用旧 Worker。
+// dev 服务器用 e2e/local.vite.ts，在 Worker 内拦截 Turnstile siteverify（e2e/siteverify-fixture.ts），
+// 设 E2E_REAL_TURNSTILE=1 时连真实服务；输出日志默认写在本 checkout（e2e/server-log.ts）。
 // 测试结束后只停止 Playwright 自己启动的进程。
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const worktreeEnv = loadEnv('worktree', repoRoot, '')
 const webPort = Number(worktreeEnv.WEB_PORT ?? 3000)
-const authLogPath = process.env.E2E_AUTH_LOG ?? '/tmp/p1-phase-e2e-auth.log'
-const quotedAuthLogPath = `'${authLogPath.replaceAll("'", "'\\''")}'`
 const stagingURL = process.env.STAGING_URL
 // 生产只读冒烟（add-cloud-production-neon 3.2）：只访问页面与健康接口，不注册、不支付、不写库
 const productionURL = process.env.PRODUCTION_URL
@@ -67,7 +68,7 @@ export default defineConfig({
     globalSetup: './e2e/catalog-setup.ts',
     webServer: [
       {
-        command: `pnpm dev > ${quotedAuthLogPath} 2>&1`,
+        command: logTo('pnpm exec vite dev --config e2e/local.vite.ts', serverLogPath()),
         url: `http://localhost:${webPort}/api/health`,
         reuseExistingServer: false,
         env: Object.fromEntries(paymentKeys.map((key) => [key, ''])),

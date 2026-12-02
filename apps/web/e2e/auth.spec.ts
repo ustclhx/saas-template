@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { siteverifyFixtureResults } from './fixtures.ts'
 import { DUMMY_TURNSTILE_TOKEN, stubTurnstile } from './turnstile.ts'
 
 /**
@@ -90,6 +91,42 @@ test('注册 → 进入 /app；退出后登录 → 进入 /app', async ({ page, 
   await expect(page).toHaveURL(APP_URL)
   await expect(page.getByTestId('current-user')).toContainText(email)
   await expect(page.getByText('Personal workspace', { exact: true })).toBeVisible()
+})
+
+test('Worker 内拦截 siteverify：测试假令牌注册 200，其他令牌 403 TURNSTILE_FAILED', async ({
+  playwright,
+  baseURL,
+}) => {
+  test.skip(!auth.emailPassword || !auth.turnstile, '需要邮箱密码注册与 Turnstile')
+  test.skip(auth.requireEmailVerification, '强制验证邮箱时注册不直接返回会话')
+  test.skip(process.env.E2E_REAL_TURNSTILE === '1', '连真实 siteverify 时不拦截')
+  // 单独的客户端 IP，不占用其他用例的 RL_AUTH 额度（本地 workerd 采用该请求头）
+  const request = await playwright.request.newContext({
+    ...(baseURL ? { baseURL } : {}),
+    extraHTTPHeaders: {
+      origin: baseURL ?? '',
+      'cf-connecting-ip': `198.51.100.${1 + Math.floor(Math.random() * 254)}`,
+    },
+  })
+  try {
+    const before = siteverifyFixtureResults().length
+    const signUp = (token: string) =>
+      request.post('/api/auth/sign-up/email', {
+        headers: { 'x-turnstile-token': token },
+        data: { email: uniqueEmail(), password: PASSWORD, name: 'Siteverify Fixture' },
+      })
+
+    const rejected = await signUp('XXXX.NOT.THE.DUMMY.TOKEN')
+    expect(rejected.status()).toBe(403)
+    expect(await rejected.json()).toMatchObject({ code: 'TURNSTILE_FAILED' })
+    const accepted = await signUp(DUMMY_TURNSTILE_TOKEN)
+    expect(accepted.status()).toBe(200)
+
+    // 两次结果都出自 Worker 内的拦截（dev 服务器日志），而不是外部 siteverify
+    await expect.poll(() => siteverifyFixtureResults().slice(before)).toEqual([false, true])
+  } finally {
+    await request.dispose()
+  }
 })
 
 test('注册表单：只显示已失焦字段的错误，修正后一次点击即可提交', async ({ page }) => {

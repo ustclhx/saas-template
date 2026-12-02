@@ -1,13 +1,14 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
-import { expect, type Page } from '@playwright/test'
+import { expect, type Page, type Response } from '@playwright/test'
 import type { Database } from '@saas/db'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { loadEnv } from 'vite'
 import templateConfig from '../../../template.config.ts'
+import { serverLogPath } from './server-log.ts'
 
 /**
  * 等待客户端水合完成：根布局的 effect 在整棵树水合后给 <html> 写入 data-hydrated（root-document.tsx）。
@@ -42,6 +43,21 @@ export async function expectHeadingsWithoutSkips(page: Page) {
     )
   const skips = levels.filter((level, index) => index > 0 && level > (levels[index - 1] ?? 0) + 1)
   expect(skips, `标题层级：${levels.join(' → ')}`).toEqual([])
+}
+
+/**
+ * 界面文案原文：从 messages/<语言>/*.json 按文案键取值，与页面引用同一个键，文案改了用例不必跟着改。
+ * 只用于不带参数的纯文本文案；默认取模板默认语言（e2e 浏览器未设偏好时页面按它渲染）。
+ */
+export function message(key: string, locale: string = templateConfig.i18n.defaultLocale) {
+  const dir = new URL(`../messages/${locale}/`, import.meta.url)
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.json'))) {
+    const value = (JSON.parse(readFileSync(new URL(file, dir), 'utf8')) as Record<string, unknown>)[
+      key
+    ]
+    if (typeof value === 'string') return value
+  }
+  throw new Error(`messages/${locale} 中没有纯文本文案 ${key}`)
 }
 
 export const PASSWORD = 'correct-horse-battery'
@@ -84,24 +100,83 @@ export async function seedWorkspaceSeats(slug: string) {
   }
 }
 
+/** Playwright 默认的断言超时；原先只等 URL 或文字的步骤，改为先等接口后，两步合计仍用这个预算 */
+const DEFAULT_EXPECT_TIMEOUT = 5_000
+
+/**
+ * 点击提交，并在 `budget` 毫秒内等到认证接口的响应且状态为 200；返回所余时间，后续断言用它，
+ * 点击之后的总等待与原先只等 URL 时相同。失败信息直接写明是接口返回了错误（状态与错误码，
+ * 例如「sign-up 403 TURNSTILE_FAILED」）还是接口一直没有响应，而不是笼统的「停在原页面」。
+ */
+async function submitAuth(
+  page: Page,
+  label: string,
+  endpoint: `/api/auth/${string}`,
+  submit: () => Promise<unknown>,
+  budget: number,
+): Promise<{ response: Response; remaining: number }> {
+  const responded = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === endpoint,
+    { timeout: 0 },
+  )
+  // 超出预算抛错后页面关闭，这个等待会随之失败；这里接住，免得成为未处理的拒绝
+  responded.catch(() => undefined)
+  await submit()
+  const started = Date.now()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const response = await Promise.race([
+    responded,
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), budget)
+    }),
+  ]).finally(() => clearTimeout(timer))
+  if (!response)
+    throw new Error(
+      `${label} 无响应：提交后 ${budget} ms 内 POST ${endpoint} 没有返回（dev 服务器日志：${serverLogPath()}）`,
+    )
+  if (response.status() !== 200) {
+    const body = (await response.json().catch(() => ({}))) as { code?: unknown; message?: unknown }
+    throw new Error(
+      `${label} ${response.status()} ${String(body.code ?? '')}: ${String(body.message ?? '')}（POST ${endpoint}）`,
+    )
+  }
+  return { response, remaining: Math.max(budget - (Date.now() - started), 1) }
+}
+
 export async function register(page: Page, email: string, name = 'Workspace Owner') {
   await page.goto('/register')
   const form = page.getByRole('form', { name: 'Create an account' })
   await form.getByLabel('Name', { exact: true }).fill(name)
   await form.getByLabel('Email', { exact: true }).fill(email)
   await form.getByLabel('Password', { exact: true }).fill(PASSWORD)
-  await form.getByRole('button', { name: 'Create account' }).click()
-  // 注册接口要做密码哈希并创建个人空间，成功后再整页加载 /app；dev server 在并行负载下
-  // 常超过默认 5 秒，此前表现为「停在 /register」，实际注册已成功、只是跳转尚未完成
-  await expect(page).toHaveURL(APP_URL, { timeout: 15_000 })
+  // 先等注册接口返回 200，再等整页跳到 /app，合计仍是点击后 15 秒。
+  // 此前这里的注释说「停在 /register」是注册已成功、只是跳转未完成，调查结论相反：失败的两次注册都没有成功——
+  // dev 服务器经本机代理真实请求 Turnstile siteverify，代理拨号超时时注册返回 403 TURNSTILE_FAILED，
+  // 连接挂起时注册请求一直不返回；成功的注册从响应到进入 /app 最多 0.8 秒。现在主 e2e 在 Worker 内拦截
+  // siteverify（siteverify-fixture.ts）。调查报告：~/.claude/codex-specs/saas-template/investigate/e2e-register-load-report.md
+  const { remaining } = await submitAuth(
+    page,
+    'sign-up',
+    '/api/auth/sign-up/email',
+    () => form.getByRole('button', { name: 'Create account' }).click(),
+    15_000,
+  )
+  await expect(page).toHaveURL(APP_URL, { timeout: remaining })
 }
 export async function login(page: Page, email: string, path = '/login') {
   await page.goto(path)
   const form = page.getByRole('form', { name: 'Sign in with password' })
   await form.getByLabel('Email', { exact: true }).fill(email)
   await form.getByLabel('Password', { exact: true }).fill(PASSWORD)
-  await form.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page).not.toHaveURL(/\/login(?:\?|$)/)
+  const { remaining } = await submitAuth(
+    page,
+    'sign-in',
+    '/api/auth/sign-in/email',
+    () => form.getByRole('button', { name: 'Sign in', exact: true }).click(),
+    DEFAULT_EXPECT_TIMEOUT,
+  )
+  await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: remaining })
 }
 /** Local workerd honors this header; separate simulated clients retain real 10/min limits. */
 export async function simulateClientIp(page: Page) {
@@ -118,15 +193,20 @@ export async function verifyInvitation(
 ) {
   await expect(page.getByText(workspaceName, { exact: false })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Accept invitation', exact: true })).toHaveCount(0)
-  const request = page.waitForRequest('**/api/auth/send-verification-email')
-  await page.getByRole('button', { name: 'Send verification email' }).click()
-  expect((await request).postDataJSON()).toEqual({
+  const { response, remaining } = await submitAuth(
+    page,
+    'send-verification-email',
+    '/api/auth/send-verification-email',
+    () => page.getByRole('button', { name: 'Send verification email' }).click(),
+    DEFAULT_EXPECT_TIMEOUT,
+  )
+  expect(response.request().postDataJSON()).toEqual({
     email,
     callbackURL: `/accept-invitation?id=${id}`,
   })
   await expect(
     page.getByText('Verification email sent. Check your inbox and open the link.'),
-  ).toBeVisible()
+  ).toBeVisible({ timeout: remaining })
   await page.goto(await emailLink(email))
   await expect(page).toHaveURL(new RegExp(`/accept-invitation\\?id=${id}$`))
   await expect(
@@ -138,20 +218,42 @@ export async function loginOtp(page: Page, email: string, path = '/login') {
   await page.goto(path)
   await page.getByRole('button', { name: 'Sign in with email code' }).click()
   await page.getByLabel('Email', { exact: true }).fill(email)
-  await page.getByRole('button', { name: 'Send code' }).click()
-  await expect(page.getByLabel('Verification code')).toBeVisible()
+  const sent = await submitAuth(
+    page,
+    'send-verification-otp',
+    '/api/auth/email-otp/send-verification-otp',
+    () => page.getByRole('button', { name: 'Send code' }).click(),
+    DEFAULT_EXPECT_TIMEOUT,
+  )
+  await expect(page.getByLabel('Verification code')).toBeVisible({ timeout: sent.remaining })
   await page.getByLabel('Verification code').fill(await emailCode(email))
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page).not.toHaveURL(/\/login(?:\?|$)/)
+  const { remaining } = await submitAuth(
+    page,
+    'sign-in email-otp',
+    '/api/auth/sign-in/email-otp',
+    () => page.getByRole('button', { name: 'Sign in', exact: true }).click(),
+    DEFAULT_EXPECT_TIMEOUT,
+  )
+  await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: remaining })
 }
 /**
- * Auth emails printed by the local-development logger. The dev server may colorize
- * `console.log` output (util.inspect colors, FORCE_COLOR), so ANSI sequences are stripped
- * before matching regardless of the environment.
+ * 本 checkout 的 dev 服务器日志（server-log.ts；显式设置 E2E_AUTH_LOG 时为设置的值）。dev 服务器可能给
+ * `console.log` 输出上色（util.inspect colors、FORCE_COLOR），匹配前一律去掉 ANSI 序列。
  */
+function serverLog() {
+  return stripVTControlCharacters(readFileSync(serverLogPath(), 'utf8'))
+}
+
+/** Auth emails printed by the local-development logger. */
 function authEmails() {
-  const log = readFileSync(process.env.E2E_AUTH_LOG ?? '/tmp/p1-phase-e2e-auth.log', 'utf8')
-  return stripVTControlCharacters(log).match(/\[dev\] auth email \{[\s\S]*?\n\}/g) ?? []
+  return serverLog().match(/\[dev\] auth email \{[\s\S]*?\n\}/g) ?? []
+}
+
+/** Worker 内 siteverify 拦截（siteverify-worker.ts）至今作答的结果，按时间顺序 */
+export function siteverifyFixtureResults() {
+  return [...serverLog().matchAll(/\[e2e\] siteverify fixture (\{.*\})/g)].map(
+    (match) => (JSON.parse(match[1] ?? '{}') as { success: boolean }).success,
+  )
 }
 
 /** Consume only the existing local-development email logger, never forge a token. */
