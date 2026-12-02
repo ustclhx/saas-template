@@ -278,29 +278,41 @@ site、8 个目标、5 个属性。可以用浏览器（ego lite）按 `docs/ana
 
 ### 8. 步骤 `bing`
 
-**核实结果**（Microsoft Learn，2026-12-02）：
+**核实结果**：先查了 Microsoft Learn（2026-12-02）；任务 4.1 又在同一天用主人的 key（钥匙串 `bing-webmaster-api-key`）做了只读探针，key 经 curl 的标准输入传递，没有出现在进程参数或输出里。
 
-- 认证有两种方式：一是 API key，每个用户只能有一个，作用于该用户的全部站点，在 Settings → API Access 中生成；二是 OAuth 2.0
-  （scope 为 `webmaster.manage`）。[Getting access](https://learn.microsoft.com/en-us/bingwebmaster/getting-access)
-- 接口均为 `POST https://ssl.bing.com/webmaster/api.svc/json/<方法>?apikey=<key>`：
-  `AddSite {siteUrl}`（站点已存在时不报错）、`VerifySite {siteUrl}`（返回 `{"d":true|false}`）、`SubmitFeed {siteUrl, feedUrl}`；
-  另有 `GET GetUserSites`，返回每个站点的 `Url`、`IsVerified`、`AuthenticationCode` 和 `DnsVerificationCode`
-  （示例值为 `<32 位十六进制>.example.com`）。
-  [IWebmasterApi](https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.iwebmasterapi?view=bing-webmaster-dotnet)
-- **风险**：Learn 首页写着「Legacy SOAP and POX APIs will be retired on August 31, 2026. Migrate to our REST APIs」。现在已经过了这个日期。
-  文档没有说明 JSON 端点算不算 legacy；退役说明页面抓不到正文，REST API 文档也没有找到。
-- **未核实**：
-  - DNS 验证用的记录类型。按 `DnsVerificationCode` 的形状推断，应该是 CNAME，名称为该值，指向 `verify.bing.com`，但官方帮助页抓不到正文。
-  - 「从 GSC 导入」功能：API 方法列表中没有导入接口，帮助页和博客中也没有找到依据。即使这个功能存在，也只能在后台界面操作。
+- **认证**：有两种方式。一是 API key，每个用户只能有一个，作用于该用户的全部站点，在 Settings → API Access 中生成。二是 OAuth 2.0，scope 为 `webmaster.manage`。[Getting access](https://learn.microsoft.com/en-us/bingwebmaster/getting-access)
+- **JSON 端点仍然可用**：`https://ssl.bing.com/webmaster/api.svc/json/<方法>?apikey=<key>` 的 `GetUserSites`、`GetFeeds`、`GetUrlSubmissionQuota`、`GetSiteRoles` 都返回 HTTP 200 和完整的 JSON。`www.bing.com` 主机也返回 200。
+  同一个 key 调用 `/pox/` 和 `/soap/` 端点都返回 404。所以已经退役的是 SOAP/POX，JSON 端点保留了下来。
+  [API protocols](https://learn.microsoft.com/en-us/bingwebmaster/api-protocols)（2026-08-10 更新）只写了「Legacy SOAP and POX APIs will be retired on August 31, 2026. Migrate to our REST APIs」，没有说明 JSON 是否就是这里的 REST。上面的结论来自实测，没有官方文字依据。
+  官方也没有给出另外一套 REST 端点，退役说明页只有标题，没有正文。
+- **写接口**：沿用 [IWebmasterApi](https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.iwebmasterapi?view=bing-webmaster-dotnet) 中的方法，都是 `POST .../json/<方法>?apikey=`，请求体为 JSON：
+  - `AddSite {"siteUrl":"https://<域名>/"}`：站点已存在时不报错。
+  - `VerifySite {"siteUrl"}`：返回 `{"d":true|false}`。
+  - `SubmitFeed {"siteUrl","feedUrl"}`
+  - 读取用 `GetUserSites` 和 `GetFeeds?siteUrl=`。
+  这几个写接口在探针中没有调用，按要求只做了读取。
+- **`GetUserSites` 返回的结构**（实测）：`d[]` 每项有 `__type`、`Url`（形如 `https://<域名>/`）、`IsVerified`、`AuthenticationCode`（32 位十六进制）、`DnsVerificationCode`（形如 `<同一个 32 位十六进制>.<域名>`）。
+  `GetFeeds` 每项有 `Url`、`Type`（如 `Sitemap Index`）、`Status`、`Submitted`、`LastCrawled`、`UrlCount`，用于判断站点地图是否已提交。
+- **DNS 验证记录的格式仍未确认**：`DnsVerificationCode` 的形状说明它是一个记录名，按惯例应该是 CNAME `<AuthenticationCode>.<域名>` → `verify.bing.com`。但官方帮助页只有标题，抓不到正文；Learn 也没有 DNS 验证页面。
+  主人已有的 `arcanumber.com` 和 `ganjiday.com` 在 DoH 中都查不到这个名字的 CNAME 或 TXT 记录，因为它们不是用 DNS 验证的（见下一条），所以也没有现成记录可以对照。
+- **「从 GSC 导入」**：后台有这个功能，但没有对应的 API。
+  依据是 `GetSiteRoles` 对这两个站点返回 `DelegatorEmail: "GSCImport"`，而且 `IsVerified: true`。这说明两站都是从 GSC 导入的，导入后自动成为已验证站点。
+  IWebmasterApi 的方法列表中没有导入方法，官方博客和帮助页也没有找到说明。
 
-**决定**：先用 API key（条目 `bing-webmaster-api-key`），不用 OAuth。任务 4.1 是一个只读探针：用主人的 key 调用一次 `GetUserSites`，
-确认 JSON 端点仍然可用，并记下 `DnsVerificationCode` 的实际形状。探针结果决定后续分支：
+**决定**：
 
-- JSON 端点可用：流程为 `GetUserSites`（计划）→ `AddSite("https://<域名>/")` → 再次调用 `GetUserSites` 读取 `DnsVerificationCode`
-  → 在 Cloudflare 中创建 CNAME（`<code>` → `verify.bing.com`，不开代理）→ 等 DoH 可见 → `VerifySite` → `SubmitFeed("https://<域名>/sitemap.xml")`。
-  CNAME 记录保留不删。
-- JSON 端点已退役：按退役说明改用 REST 或 OAuth，本步骤先报 `blocked`（「Bing API 已变更，见任务 4.1 结论」），不影响其他步骤。
-- 兜底：在 Bing 后台用「从 GSC 导入」（如果存在）或 DNS 验证手工完成，可以用 ego lite 浏览器操作。导入功能是否存在、导入后是否自动验证，以任务 4.1 中在后台实际看到的为准。
+继续用 API key 走 JSON API，不换 OAuth，也不标成阻塞。执行顺序：
+
+1. `GetUserSites`（计划模式）。站点已存在且 `IsVerified` 为 true 时，只用 `GetFeeds` 核对站点地图；缺少站点地图时调用 `SubmitFeed`。
+2. 站点不存在时，调用 `AddSite`，再调用 `GetUserSites` 读取 `DnsVerificationCode`。
+3. 在 Cloudflare 中创建 CNAME `<DnsVerificationCode>` → `verify.bing.com`，不开代理，只新增。
+4. 等 DoH 能查到这条 CNAME 后，调用 `VerifySite`，再调用 `SubmitFeed("https://<域名>/sitemap.xml")`。
+
+处理 CNAME 格式未确认的风险：
+
+- `VerifySite` 返回 false 时，这一步报 `failed`。CNAME 保留，它对其他服务无害。
+- 同时输出兜底做法：GSC 步骤已经让主人账号拥有这个域名，所以在 Bing 后台用「从 GSC 导入」即可得到已验证站点。可以用 ego lite 浏览器操作，这一步需要主人登录。导入后重新运行本命令，它会走第 1 步，只补交站点地图。
+- 首次对新域名真实执行（任务 6.3）时，确认 CNAME 格式是否正确，然后把结论写回本节。
 
 ### 9. 步骤 `indexnow`
 
@@ -384,7 +396,8 @@ pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GS
 ## Risks / Trade-offs
 
 - [Plausible 升级后内部函数签名改变，rpc 写入失败] → 只依赖 6 个公开的上下文函数；升级实例前先运行计划模式（只读表达式）做冒烟；失败时报 `failed` 并给出手工清单，不会写入一半就沉默。
-- [Bing JSON API 已经退役] → 任务 4.1 先用只读探针确认；退役时这一步报 `blocked`，其他步骤不受影响；兜底是后台手工操作。
+- [Bing 以后连 JSON API 也一并退役] → 实测 SOAP/POX 已返回 404，JSON 仍可用（任务 4.1，2026-12-02）。如果 JSON 也返回 404，这一步报 `blocked`，提示查看 Bing 的新接口，其他步骤不受影响；兜底是在后台用「从 GSC 导入」。
+- [Bing DNS 验证的 CNAME 格式未经官方确认] → `VerifySite` 返回 false 时报 `failed`，并给出「从 GSC 导入」的兜底；任务 6.3 首次真实执行时确认格式。
 - [Google OAuth 应用停留在 Testing 状态，刷新令牌 7 天后过期] → 任务 0.3 要求发布为 In production；刷新失败时报 `blocked`，提示重新运行 `login google`。
 - [命令行签发绕过了 step-up] → 只能签 `admin:read`；需要数据库直连串；每次签发和吊销都写审计，并带 `via: 'cli'`；后台照常显示这些令牌，可以随时吊销。
 - [轮换时吊销旧令牌，导致仍在使用旧令牌的 bot 会话中断] → 先验证新令牌、再写入钥匙串、最后才吊销，bot 下次读取钥匙串就会拿到新值；吊销前在计划中列出要吊销的令牌前缀。
@@ -402,7 +415,7 @@ pvuv 的 site id 由项目自有代码维护（`west` / `east` 两个 id），GS
 
 ## Open Questions
 
-- Bing JSON API 是否仍然可用、DNS 验证的记录格式：由任务 4.1 的探针确定。
+- Bing DNS 验证的 CNAME 格式：任务 4.1 确认 JSON API 可用，但没能确认 CNAME 格式，留到任务 6.3 首次真实执行时确认。
 - pvuv 建站响应中 site id 的字段名：由任务 3.1 的只读 lookup 确定。
 - `bin/plausible rpc` 的标准输出能否回传：由任务 2.1 确定。
 - Google 同意屏幕用 External + In production 还是 Internal：由主人在任务 0.3 中选择。

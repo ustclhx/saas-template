@@ -37,10 +37,10 @@
 
 ## 4. 搜索引擎（W4，依赖 1.1）
 
-- [ ] 4.1 Bing 只读探针：用 `bing-webmaster-api-key` 调用一次 `GetUserSites`，确认 JSON 端点在 2026-08-31 之后是否仍然可用，记录 `DnsVerificationCode` 的形状（脱敏）；在 Bing 后台查看是否有「从 GSC 导入」以及导入后是否自动验证。结论写回 design 决策 8，并据此选定 4.4 的分支。〔凭据 0.5〕
+- [x] 4.1 Bing 只读探针：用 `bing-webmaster-api-key` 调用一次 `GetUserSites`，确认 JSON 端点在 2026-08-31 之后是否仍然可用，记录 `DnsVerificationCode` 的形状（脱敏）；在 Bing 后台查看是否有「从 GSC 导入」以及导入后是否自动验证。结论写回 design 决策 8，并据此选定 4.4 的分支。〔凭据 0.5〕（2026-12-02 完成：JSON 端点的四个读方法均返回 200，同一个 key 调用 POX/SOAP 返回 404；`DnsVerificationCode` 的形状为 `<32 位十六进制>.<域名>`；两站的 `GetSiteRoles` 为 `GSCImport`，说明导入功能存在、导入后自动验证，但没有对应 API；CNAME 格式未经官方确认，见 design 决策 8）
 - [ ] 4.2 在 `scripts/deploy/cloudflare-api.mjs` 中新增：按名称查 zone、列出和创建 TXT / CNAME 记录（只新增），以及 DoH 轮询辅助函数（`cloudflare-dns.com`，最多 5 分钟，可注入时钟）。验证：Node test 覆盖子域名映射到 zone、已有同值记录时不重复创建、403 时提示缺少的权限名、TXT 内容加引号、轮询超时；`scripts/deploy` 现有测试不受影响。〔本地〕
 - [ ] 4.3 实现 `login google`（回调绑定 `127.0.0.1`、PKCE、写入钥匙串，全程不打印）和 `gsc` 步骤（design 决策 6）。验证：Node test 用假 OAuth 和假 Google API 覆盖资源已存在且主人是 owner、新建流程的调用顺序、刷新令牌失效时报阻塞并提示重新 `login`、同一 zone 下多个访问域名只建一个资源、staging 报「不适用」，并断言访问令牌和刷新令牌不出现在输出中。〔本地〕
-- [ ] 4.4 按 4.1 的结论实现 `bing` 步骤：API 可用时走 `AddSite` → CNAME → `VerifySite` → `SubmitFeed`；API 已退役时报阻塞并给出后台手工步骤。验证：Node test 用假 API 覆盖已验证、新站、验证返回 false（报失败并保留 CNAME）、key 无效。〔本地；依赖 4.1 的结论〕
+- [ ] 4.4 按 design 决策 8 实现 `bing` 步骤（走 JSON API）：已验证的站点只用 `GetFeeds` 核对站点地图，缺少时调用 `SubmitFeed`；新站依次 `AddSite` → 读取 `DnsVerificationCode` → 创建 CNAME 指向 `verify.bing.com` → DoH 可见 → `VerifySite` → `SubmitFeed`；`VerifySite` 返回 false 时报失败、保留 CNAME，并输出「从 GSC 导入」的浏览器兜底；JSON 端点返回 404 时报阻塞。验证：Node test 用假 API 覆盖已验证且站点地图已提交、已验证但缺站点地图、新站、验证返回 false、key 无效（401/403）、端点 404，并断言输出中没有 key 和验证码原值。〔本地〕
 - [ ] 4.5 `indexnow` 步骤：复用 `submitIndexNow`，未设置 `INDEXNOW_KEY` 时报「不适用」。验证：Node test。〔本地〕
 
 ## 5. 文档、生成器与升级说明（W5，依赖 1.1；命令行为以 design 为准）
@@ -53,7 +53,7 @@
 
 - [ ] 6.1 在合并后的 main 上运行 `pnpm check`、`pnpm typecheck`、`pnpm test`、`pnpm test:create-project`、`openspec validate add-growth-autoprovision --strict`，全部通过。〔本地〕
 - [ ] 6.2 对模板 staging 运行 `growth:provision --env staging`（先计划，后执行）：签发 `growth-admin-mcp-saas-template-staging`，用该令牌在 Claude Code 中连接 MCP 并调用 `settings.list`；再次运行确认无动作；用 `--rotate` 演练一次轮换，确认后台列表显示旧令牌已吊销。证据写入 `EVIDENCE_DIR`。〔凭据 0.1、0.2；staging〕
-- [ ] 6.3 对一个真实的生产域名（主人指定，可以是 xuanxue 的一个域名，或者新站）完成 GSC、Bing、pvuv 三步，确认 GSC 资源的所有者是主人账号，Bing 显示已验证，两边都已提交站点地图；把清单交给协调者写进知识库。〔凭据 0.3、0.4、0.5；生产〕
+- [ ] 6.3 对一个真实的生产域名（主人指定，可以是 xuanxue 的一个域名，或者新站）完成 GSC、Bing、pvuv 三步，确认 GSC 资源的所有者是主人账号，Bing 显示已验证，两边都已提交站点地图；如果对新域名走了 Bing 的 DNS 验证，记录 CNAME 格式是否有效，并写回 design 决策 8；把清单交给协调者写进知识库。〔凭据 0.3、0.4、0.5；生产〕
 
 ## 7. xuanxue-saas 两站补齐（在 xuanxue 仓库中执行，依赖模板发版）
 
