@@ -23,7 +23,7 @@ export function Section({
     >
       <div className="mx-auto grid max-w-6xl gap-12 px-4 md:px-8">
         <div className="mx-auto grid max-w-2xl gap-3 text-center">
-          <h2 id={id && `${id}-title`} className="font-bold text-3xl tracking-tight">
+          <h2 id={id && `${id}-title`} className="font-bold text-display tracking-tight">
             {title}
           </h2>
           {subtitle && <p className="text-muted-foreground">{subtitle}</p>}

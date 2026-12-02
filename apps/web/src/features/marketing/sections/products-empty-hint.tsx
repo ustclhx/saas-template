@@ -10,7 +10,7 @@ import { ProductsSection } from './product-matrix.tsx'
 export function ProductsEmptyHint() {
   return (
     <ProductsSection>
-      <div className="grid justify-items-center gap-2.5 rounded-xl border border-border border-dashed px-4 py-12 text-center">
+      <div className="grid justify-items-center gap-3 rounded-xl border border-border border-dashed px-4 py-12 text-center">
         <span
           aria-hidden="true"
           className="flex h-20 w-30 items-center justify-center rounded-xl bg-active text-muted-foreground"

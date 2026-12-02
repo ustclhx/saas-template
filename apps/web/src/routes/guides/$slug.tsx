@@ -38,17 +38,17 @@ function GuidePage() {
     <MarketingShell>
       <article
         lang={guide.locale}
-        className="mx-auto grid max-w-3xl gap-6 px-4 pt-10 pb-16 md:px-8"
+        className="mx-auto grid max-w-3xl gap-6 px-4 pt-12 pb-16 md:px-8"
       >
         <PageBreadcrumb trail={guide.links.breadcrumb} current={guide.title} />
-        <h1 className="font-bold text-4xl tracking-tight">{guide.title}</h1>
+        <h1 className="font-bold text-display tracking-tight">{guide.title}</h1>
         {/* 结论置顶：读者与 AI 助手都先看到答案，正文只做展开。 */}
-        <p data-testid="answer-summary" className="rounded-xl border p-4 text-lg">
+        <p data-testid="answer-summary" className="rounded-xl border p-4 text-title">
           {guide.answer_summary}
         </p>
         <RichContent html={guide.html} />
         <section className="grid gap-4">
-          <h2 className="font-semibold text-2xl">{m.marketing_guides_faq()}</h2>
+          <h2 className="font-semibold text-heading-lg">{m.marketing_guides_faq()}</h2>
           {guide.faq.map((item) => (
             <div key={item.q} className="grid gap-1">
               <h3 className="font-semibold">{item.q}</h3>

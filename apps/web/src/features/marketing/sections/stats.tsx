@@ -30,7 +30,7 @@ export function Stats({ items, source }: { items: readonly StatItem[]; source?: 
               // biome-ignore lint/suspicious/noArrayIndexKey: 配置顺序固定，标签允许重复
               key={index}
               className={cn(
-                'flex min-w-0 flex-col-reverse gap-1 border-border px-6 py-5',
+                'flex min-w-0 flex-col-reverse gap-1 border-border p-6',
                 // 窄屏 2 列：第二列画左分隔线，第二行起画上分隔线；桌面单行：除首项外画左分隔线
                 index % 2 === 1 && 'border-l',
                 index >= 2 && 'border-t',

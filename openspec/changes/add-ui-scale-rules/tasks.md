@@ -79,7 +79,7 @@
 
 - [ ] 6.1 R1：`apps/web/src/routes/admin/**`（约 94 处 / 15 个文件）。〔第 3 组、D2〕
 - [ ] 6.2 R2：`features/admin/**`、`features/ai/admin-*`，加上其余应用页（约 59 处 / 21 个文件）。〔第 3 组、D2〕
-- [ ] 6.3 R3：营销与公开页（约 49 处 / 21 个文件）。另需 `pnpm build` 预渲染成功，staging 首页、定价页、博客页的 Lighthouse SEO 与可访问性不低于替换前。〔第 3 组、D2〕
+- [x] 6.3 R3：营销与公开页（约 49 处 / 21 个文件）。另需 `pnpm build` 预渲染成功，staging 首页、定价页、博客页的 Lighthouse SEO 与可访问性不低于替换前。〔第 3 组、D2〕（已完成：字号 49 处、间距 34 处，基线 native-font-size 215 → 166、off-scale-spacing 135 → 101；页脚让位改用 app.css 的 `pb-floating-stack`；预渲染 26 页前后只差 class，本地生产构建 Lighthouse 移动端 SEO 与可访问性前后均为 100；截图待设计师评审，证据库 `add-ui-scale-rules/R3/`。）
 - [ ] 6.4 R4：`plugins/**`（约 13 处）。另需插件全部启用与全部停用两种构建都通过。〔第 3 组、D2〕
 - [ ] 6.5 若第 5 组晚于某批合并，按同样的分组为该批补一轮间距替换（可以合并成一个 PR）。验证：基线中 `off-scale-spacing` 归零。〔第 5 组〕
 

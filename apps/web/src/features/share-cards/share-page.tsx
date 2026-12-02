@@ -12,7 +12,7 @@ const site = templateConfig.app.name
 /** 设计稿 share-cards/SharePage(.Mobile).dc.html：复用营销页头尾；关闭营销站时只保留正文。 */
 function Shell({ children }: { children: ReactNode }) {
   const body = (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-6 pb-10 sm:gap-6 sm:px-8 sm:pt-12 sm:pb-16">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-6 pb-12 sm:gap-6 sm:px-8 sm:pt-12 sm:pb-16">
       {children}
     </div>
   )
@@ -26,7 +26,7 @@ function Shell({ children }: { children: ReactNode }) {
 export function SharePage({ view }: { view: Extract<SharePageView, { status: 'ok' }> }) {
   return (
     <Shell>
-      <article className="flex flex-col gap-5 sm:gap-6" data-share-page="ok">
+      <article className="flex flex-col gap-4 sm:gap-6" data-share-page="ok">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-caption text-muted-foreground">
           {view.label && <Badge size="compact">{view.label}</Badge>}
           <span>{m.share_page_shared_by({ site, date: view.sharedOn })}</span>
@@ -42,8 +42,10 @@ export function SharePage({ view }: { view: Extract<SharePageView, { status: 'ok
           />
         </div>
         <div className="flex flex-col gap-2">
-          <h1 className="font-semibold text-xl tracking-tight sm:text-display">{view.title}</h1>
-          <p className="text-base text-muted-foreground">{view.description}</p>
+          <h1 className="font-semibold text-heading tracking-tight sm:text-display">
+            {view.title}
+          </h1>
+          <p className="text-title text-muted-foreground">{view.description}</p>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
           <Button asChild size="lg">
@@ -77,13 +79,13 @@ export function SharePageGone({ reason }: { reason: SharePageGoneReason }) {
   return (
     <Shell>
       <div
-        className="flex flex-col items-center gap-4 pt-18 pb-12 text-center sm:pt-24 sm:pb-16"
+        className="flex flex-col items-center gap-4 pt-16 pb-12 text-center sm:pt-24 sm:pb-16"
         data-share-page={reason}
       >
         <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
           <Link2Off aria-hidden className="size-6" strokeWidth={1.75} />
         </div>
-        <h1 className="font-semibold text-xl">{title}</h1>
+        <h1 className="font-semibold text-heading">{title}</h1>
         <p className="max-w-md text-body text-muted-foreground">{body}</p>
         <Button asChild>
           <Link to={templateConfig.marketing.enabled ? '/' : '/app'}>{m.share_page_home()}</Link>

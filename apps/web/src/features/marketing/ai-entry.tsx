@@ -18,7 +18,7 @@ export function AiEntry({ href, inline = false }: { href: string; inline?: boole
       data-ai-entry={inline ? undefined : ''}
       aria-label={m.marketing_ai_entry_label()}
       className={cn(
-        'inline-flex h-12 items-center gap-2 rounded-full bg-primary pr-4.5 pl-4 font-medium text-body text-primary-foreground shadow-surface-5',
+        'inline-flex h-12 items-center gap-2 rounded-full bg-primary px-4 font-medium text-body text-primary-foreground shadow-surface-5',
         'transition-colors hover:bg-primary/90 motion-reduce:transition-none',
         'outline-none focus-visible:outline-2 focus-visible:outline-(--focus-ring) focus-visible:outline-offset-2 focus-visible:outline-solid',
         // md 及以上根布局右下角有浮动主题切换（right-4 bottom-4，高 42px），入口叠在它上方；

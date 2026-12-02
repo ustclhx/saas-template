@@ -5,7 +5,7 @@ import { templateConfig } from '../../server/template-config.ts'
 import { SiteSettings } from '../theme/site-settings.tsx'
 import { site } from './site.ts'
 
-const footerLink = 'text-muted-foreground text-sm hover:text-foreground'
+const footerLink = 'text-muted-foreground text-body hover:text-foreground'
 
 /**
  * 页脚区块：产品、资源与法律页链接。
@@ -21,12 +21,12 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
     <footer
       data-site-footer
       data-link-zone="nav"
-      className={cn('border-t pb-20', floatingEntry ? 'md:pb-34' : 'md:pb-0')}
+      className={cn('border-t pb-24', floatingEntry ? 'md:pb-floating-stack' : 'md:pb-0')}
     >
-      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-4 md:px-8">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:grid-cols-4 md:px-8">
         <div className="grid content-start gap-2">
           <p className="font-semibold">{site.name}</p>
-          <p className="text-muted-foreground text-sm">{m.common_site_tagline()}</p>
+          <p className="text-muted-foreground text-body">{m.common_site_tagline()}</p>
         </div>
         <FooterColumn title={m.marketing_footer_product()}>
           {templateConfig.billing.enabled && (
@@ -74,7 +74,7 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
       </div>
       <p
         className={cn(
-          'mx-auto max-w-6xl px-4 text-muted-foreground text-xs md:px-8',
+          'mx-auto max-w-6xl px-4 text-muted-foreground text-caption md:px-8',
           !floatingEntry && 'md:pb-8',
         )}
       >
@@ -87,7 +87,7 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
 function FooterColumn({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="grid content-start gap-2">
-      <p className="font-medium text-sm">{title}</p>
+      <p className="font-medium text-body">{title}</p>
       {children}
     </div>
   )

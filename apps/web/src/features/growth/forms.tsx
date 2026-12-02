@@ -14,7 +14,7 @@ export function GrowthForm({ feature }: { feature: 'waitlist' | 'newsletter' }) 
   }, [feature])
   return (
     <section className="mx-auto grid max-w-lg gap-4 px-6 py-8">
-      <h2 className="text-xl font-semibold">
+      <h2 className="text-heading font-semibold">
         {feature === 'waitlist' ? 'Join the waitlist' : 'Subscribe to our newsletter'}
       </h2>
       {options ? (

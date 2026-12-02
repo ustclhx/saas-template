@@ -4,7 +4,7 @@ import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { site } from './site.ts'
 
-const navLink = 'text-muted-foreground text-sm transition-colors hover:text-foreground'
+const navLink = 'text-muted-foreground text-body transition-colors hover:text-foreground'
 
 // data-link-zone="nav"：链接图检查（scripts/check-links.mjs）据此把页头当作导航层，登录等入口不算正文链接
 export function SiteHeader() {
@@ -17,7 +17,7 @@ export function SiteHeader() {
         </Link>
         <nav
           aria-label={m.marketing_nav_label()}
-          className="order-last flex w-full items-center gap-5 overflow-x-auto pb-1 sm:order-none sm:w-auto sm:flex-1 sm:overflow-visible sm:pb-0"
+          className="order-last flex w-full items-center gap-4 overflow-x-auto pb-1 sm:order-none sm:w-auto sm:flex-1 sm:overflow-visible sm:pb-0"
         >
           {templateConfig.billing.enabled && (
             <Link to="/pricing" className={navLink}>
