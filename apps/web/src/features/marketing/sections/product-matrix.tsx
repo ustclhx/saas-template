@@ -63,7 +63,7 @@ export function ProductMatrix({ products }: { products: readonly ProductItem[] }
                 </span>
               )}
             </div>
-            <div className="flex flex-1 flex-col gap-2 px-6 pt-5 pb-6">
+            <div className="flex flex-1 flex-col gap-2 p-6">
               <span
                 aria-hidden="true"
                 className="font-semibold text-caption text-muted-foreground tabular-nums"
@@ -105,7 +105,7 @@ export function ProductsSection({ children }: { children: ReactNode }) {
             <p className="font-medium text-caption text-muted-foreground">
               {m.marketing_products_eyebrow()}
             </p>
-            <h2 id="products-title" className="font-bold text-3xl tracking-tight">
+            <h2 id="products-title" className="font-bold text-display tracking-tight">
               {m.marketing_products_title()}
             </h2>
           </div>

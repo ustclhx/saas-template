@@ -120,82 +120,11 @@ const PENDING_BASELINE_LIMITS = {
   'apps/web/src/features/deletion/deletion-section.tsx': {
     'native-font-size': { 'text-xl': 1 },
   },
-  'apps/web/src/features/growth/forms.tsx': {
-    'native-font-size': { 'text-xl': 1 },
-  },
   'apps/web/src/features/i18n/language-controls.tsx': {
     'native-font-size': { 'text-sm': 4 },
   },
-  'apps/web/src/features/marketing/ai-entry.tsx': {
-    'off-scale-spacing': { 'pr-4.5': 1 },
-  },
-  'apps/web/src/features/marketing/blog/blog-hub.tsx': {
-    'native-font-size': { 'text-4xl': 1 },
-    'off-scale-spacing': { 'pt-10': 1 },
-  },
-  'apps/web/src/features/marketing/blog/post-list.tsx': {
-    'native-font-size': { 'text-xs': 1 },
-    'off-scale-spacing': { 'px-2.5': 1 },
-  },
   'apps/web/src/features/marketing/docs-layout.tsx': {
     'arbitrary-class': { 'md:grid-cols-[14rem_1fr]': 1 },
-    'native-font-size': { 'text-sm': 4, 'text-3xl': 1, 'text-lg': 1, 'text-xs': 1 },
-    'off-scale-spacing': { 'gap-10': 1, 'gap-5': 1 },
-  },
-  'apps/web/src/features/marketing/not-found.tsx': {
-    'native-font-size': { 'text-4xl': 1 },
-  },
-  'apps/web/src/features/marketing/pricing-page.tsx': {
-    'native-font-size': { 'text-4xl': 1, 'text-lg': 1 },
-    'off-scale-spacing': { 'pb-10': 2, 'px-5': 3, 'gap-2.5': 3, 'pb-20': 1, 'pb-18': 1 },
-  },
-  'apps/web/src/features/marketing/rich-content.tsx': {
-    'native-font-size': {
-      'text-base': 1,
-      '[&_h2]:text-xl': 1,
-      '[&_h3]:text-lg': 1,
-      '[&_code]:text-sm': 1,
-    },
-    'off-scale-spacing': { '[&_h2]:mt-10': 1 },
-  },
-  'apps/web/src/features/marketing/sections/cta.tsx': {
-    'native-font-size': { 'text-3xl': 1 },
-  },
-  'apps/web/src/features/marketing/sections/faq.tsx': {
-    'off-scale-spacing': { 'px-5': 1 },
-  },
-  'apps/web/src/features/marketing/sections/hero.tsx': {
-    'native-font-size': { 'text-xs': 1, 'text-4xl': 1, 'sm:text-5xl': 1, 'text-lg': 1 },
-  },
-  'apps/web/src/features/marketing/sections/pricing.tsx': {
-    'native-font-size': { 'text-sm': 4, 'text-3xl': 1 },
-  },
-  'apps/web/src/features/marketing/sections/product-matrix.tsx': {
-    'native-font-size': { 'text-3xl': 1 },
-    'off-scale-spacing': { 'pt-5': 1 },
-  },
-  'apps/web/src/features/marketing/sections/products-empty-hint.tsx': {
-    'off-scale-spacing': { 'gap-2.5': 1 },
-  },
-  'apps/web/src/features/marketing/sections/section.tsx': {
-    'native-font-size': { 'text-3xl': 1 },
-  },
-  'apps/web/src/features/marketing/sections/stats.tsx': {
-    'off-scale-spacing': { 'py-5': 1 },
-  },
-  'apps/web/src/features/marketing/sections/steps.tsx': {
-    'native-font-size': { 'text-3xl': 1 },
-  },
-  'apps/web/src/features/marketing/sections/testimonials.tsx': {
-    'native-font-size': { 'text-sm': 2 },
-  },
-  'apps/web/src/features/marketing/site-footer.tsx': {
-    'native-font-size': { 'text-sm': 3, 'text-xs': 1 },
-    'off-scale-spacing': { 'pb-20': 1, 'md:pb-34': 1, 'py-10': 1 },
-  },
-  'apps/web/src/features/marketing/site-header.tsx': {
-    'native-font-size': { 'text-sm': 1 },
-    'off-scale-spacing': { 'gap-5': 1 },
   },
   'apps/web/src/features/notifications/bell.tsx': {
     'off-scale-spacing': {
@@ -210,10 +139,6 @@ const PENDING_BASELINE_LIMITS = {
   'apps/web/src/features/settings/account-sections.tsx': {
     'native-font-size': { 'text-lg': 1 },
   },
-  'apps/web/src/features/share-cards/share-page.tsx': {
-    'native-font-size': { 'text-xl': 2, 'text-base': 1 },
-    'off-scale-spacing': { 'gap-5': 2, 'pb-10': 1, 'pt-18': 1 },
-  },
   'apps/web/src/features/ui-preview/preview-page.tsx': {
     'off-scale-spacing': { 'gap-10': 1 },
   },
@@ -222,9 +147,6 @@ const PENDING_BASELINE_LIMITS = {
   },
   'apps/web/src/routes/(auth)/verify-email.tsx': {
     'native-font-size': { 'text-sm': 1 },
-  },
-  'apps/web/src/routes/__root.tsx': {
-    'off-scale-spacing': { 'pb-20': 1 },
   },
   'apps/web/src/routes/account/index.tsx': {
     'native-font-size': { 'text-3xl': 1 },
@@ -290,25 +212,6 @@ const PENDING_BASELINE_LIMITS = {
   },
   'apps/web/src/routes/app/$slug/usage.tsx': {
     'native-font-size': { 'text-2xl': 1 },
-  },
-  'apps/web/src/routes/blog/$slug.tsx': {
-    'native-font-size': { 'text-sm': 1, 'text-4xl': 1, 'text-lg': 1 },
-    'off-scale-spacing': { 'pt-10': 1 },
-  },
-  'apps/web/src/routes/guides/$slug.tsx': {
-    'native-font-size': { 'text-4xl': 1, 'text-lg': 1, 'text-2xl': 1 },
-    'off-scale-spacing': { 'pt-10': 1 },
-  },
-  'apps/web/src/routes/guides/index.tsx': {
-    'native-font-size': { 'text-4xl': 1 },
-    'off-scale-spacing': { 'pt-10': 1 },
-  },
-  'apps/web/src/routes/legal/$slug.tsx': {
-    'native-font-size': { 'text-4xl': 1, 'text-sm': 1 },
-    'off-scale-spacing': { 'pt-10': 1 },
-  },
-  'apps/web/src/routes/pricing.tsx': {
-    'off-scale-spacing': { 'pt-10': 1 },
   },
   'plugins/admin-mcp/src/web/api-tokens-page.tsx': {
     'off-scale-spacing': { 'py-2.5': 8, 'px-2.5': 1, 'gap-2.5': 3, 'gap-3.5': 1 },

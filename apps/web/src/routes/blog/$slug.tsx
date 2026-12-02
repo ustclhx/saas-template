@@ -41,15 +41,15 @@ function BlogPostPage() {
   const post = Route.useLoaderData()
   return (
     <MarketingShell>
-      <article lang={post.locale} className="mx-auto grid max-w-3xl gap-6 px-4 pt-10 pb-16 md:px-8">
+      <article lang={post.locale} className="mx-auto grid max-w-3xl gap-6 px-4 pt-12 pb-16 md:px-8">
         <PageBreadcrumb trail={post.links.breadcrumb} current={post.title} />
         <header className="grid gap-3">
-          <p className="text-muted-foreground text-sm">
+          <p className="text-muted-foreground text-body">
             <time dateTime={post.date}>{formatDate(post.date, getLocale())}</time>
             {post.draft && ` · ${m.marketing_blog_draft()}`}
           </p>
-          <h1 className="font-bold text-4xl tracking-tight">{post.title}</h1>
-          <p className="text-lg text-muted-foreground">{post.summary}</p>
+          <h1 className="font-bold text-display tracking-tight">{post.title}</h1>
+          <p className="text-title text-muted-foreground">{post.summary}</p>
           <TagLinks tags={post.tags} />
         </header>
         {post.cover && <img src={post.cover} alt="" className="w-full rounded-xl border" />}

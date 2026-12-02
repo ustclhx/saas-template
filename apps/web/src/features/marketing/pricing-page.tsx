@@ -50,13 +50,13 @@ const heroCopy = {
 export function PricingHero({ kind = 'both' }: { kind?: PricingKind | undefined }) {
   const [title, subtitle] = heroCopy[kind]
   return (
-    <section className="px-4 pt-8 pb-10 md:px-8">
+    <section className="px-4 pt-8 pb-12 md:px-8">
       <div className="mx-auto grid max-w-3xl justify-items-center gap-4 text-center">
         <span className="rounded-full border px-3 py-1 text-caption text-muted-foreground">
           {m.pricing_page_eyebrow()}
         </span>
-        <h1 className="font-bold text-4xl tracking-tight">{title()}</h1>
-        <p className="max-w-2xl text-lg text-muted-foreground">{subtitle()}</p>
+        <h1 className="font-bold text-hero tracking-tight">{title()}</h1>
+        <p className="max-w-2xl text-heading text-muted-foreground">{subtitle()}</p>
       </div>
     </section>
   )
@@ -93,11 +93,11 @@ export function PricingFacts({ packExpiry }: { packExpiry: number | null }) {
     },
   ]
   return (
-    <section aria-label={m.pricing_page_facts_label()} className="px-4 pb-10 md:px-8">
+    <section aria-label={m.pricing_page_facts_label()} className="px-4 pb-12 md:px-8">
       {/* 间隙露出边框色作分隔线，任意列数下都不需要按位置判断边框 */}
       <ul className="mx-auto grid max-w-6xl gap-px overflow-hidden rounded-xl bg-border shadow-surface-2 sm:grid-cols-2 lg:grid-cols-4">
         {facts.map(({ icon: Icon, title, desc }) => (
-          <li key={title} className="flex gap-3 bg-card px-5 py-4">
+          <li key={title} className="flex gap-3 bg-card p-4">
             <span
               aria-hidden="true"
               className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-active"
@@ -335,7 +335,7 @@ function SubscriptionCard({
           </Link>
         )}
       </Button>
-      <ul className="grid gap-2.5 border-t pt-4">
+      <ul className="grid gap-2 border-t pt-4">
         {entitlements.map((item) => (
           <li key={item} className="flex items-start gap-2">
             <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
@@ -351,7 +351,7 @@ function PackRow({ plan }: { plan: PricingPlan }) {
   const locale = getLocale()
   const price = planPrice(plan, 'month')
   return (
-    <li className="flex items-center gap-3 rounded-xl bg-card px-5 py-4 shadow-surface-2">
+    <li className="flex items-center gap-3 rounded-xl bg-card p-4 shadow-surface-2">
       <div className="grid min-w-0 flex-1 gap-0.5">
         <h3 className="font-semibold text-subtitle">{plan.name}</h3>
         <p className="text-caption text-muted-foreground">
@@ -381,7 +381,7 @@ function PackRow({ plan }: { plan: PricingPlan }) {
 
 function PricingEmpty() {
   return (
-    <div className="grid justify-items-center gap-2.5 rounded-xl border border-dashed px-4 py-12 text-center">
+    <div className="grid justify-items-center gap-3 rounded-xl border border-dashed px-4 py-12 text-center">
       <span
         aria-hidden="true"
         className="flex h-20 w-30 items-center justify-center rounded-xl bg-active text-muted-foreground"
@@ -411,7 +411,7 @@ export function PricingSkeleton() {
               <Bone className="h-5 w-24" />
               <Bone className="h-8 w-30" />
               <Bone className="h-9 w-full" />
-              <div className="grid gap-2.5 border-t pt-4">
+              <div className="grid gap-2 border-t pt-4">
                 <Bone className="h-3 w-4/5" />
                 <Bone className="h-3 w-2/3" />
                 <Bone className="h-3 w-3/4" />
@@ -425,7 +425,7 @@ export function PricingSkeleton() {
         {[0, 1, 2].map((key) => (
           <div
             key={key}
-            className="flex items-center gap-3 rounded-xl bg-card px-5 py-4 shadow-surface-2"
+            className="flex items-center gap-3 rounded-xl bg-card p-4 shadow-surface-2"
           >
             <Bone className="h-4 flex-1" />
             <Bone className="h-5 w-14" />
@@ -459,7 +459,7 @@ export function PricingFaq() {
     { q: m.pricing_page_faq_4_q(), a: m.pricing_page_faq_4_a(), open: false },
   ]
   return (
-    <section aria-labelledby="pricing-faq" className="px-4 pb-20 md:px-8">
+    <section aria-labelledby="pricing-faq" className="px-4 pb-16 md:px-8 md:pb-24">
       <div className="mx-auto max-w-3xl">
         <h2 id="pricing-faq" className="text-center font-semibold text-display">
           {m.pricing_page_faq_title()}
@@ -485,7 +485,7 @@ export function PricingFaq() {
 
 export function PricingBody({ children }: { children: ReactNode }) {
   return (
-    <section aria-label={m.pricing_page_plans_label()} className="px-4 pb-18 md:px-8">
+    <section aria-label={m.pricing_page_plans_label()} className="px-4 pb-16 md:px-8">
       <div className="mx-auto max-w-6xl">{children}</div>
     </section>
   )

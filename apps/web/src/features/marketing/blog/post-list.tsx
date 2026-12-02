@@ -27,7 +27,7 @@ export function TagLinks({ tags }: { tags: readonly string[] }) {
           <Link
             to="/blog/tags/$tag"
             params={{ tag }}
-            className="rounded-full border px-2.5 py-0.5 text-muted-foreground text-xs hover:text-foreground"
+            className="rounded-full border px-2 py-0.5 text-muted-foreground text-caption hover:text-foreground"
           >
             {tag}
           </Link>

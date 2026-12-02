@@ -12,7 +12,7 @@ function StatusPage({ title, body, action }: { title: string; body: string; acti
   const marketing = templateConfig.marketing.enabled && !inApp
   const content = (
     <div className="mx-auto grid max-w-xl gap-4 px-4 py-24 text-center">
-      <h1 className="font-bold text-4xl tracking-tight">{title}</h1>
+      <h1 className="font-bold text-hero tracking-tight">{title}</h1>
       <p className="text-muted-foreground">{body}</p>
       <div className="flex flex-wrap justify-center gap-2">
         <Button asChild>

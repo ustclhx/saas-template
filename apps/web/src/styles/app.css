@@ -43,3 +43,9 @@
     --floating-stack-height: 4rem;
   }
 }
+
+/* 给右下浮动组让位的底部留白：浮动组高度再加 16px（md 及以上有 Ask AI 时 7.5rem + 1rem = 136px）。
+   这是随浮动组变化的尺寸，不是区块间距，不按 §3.4 的数值档写（SiteFooter 的 floatingEntry） */
+@utility pb-floating-stack {
+  padding-bottom: calc(var(--floating-stack-height) + 1rem);
+}

@@ -14,7 +14,7 @@ export function Faq() {
     <Section id="faq" title={m.marketing_faq_title()}>
       <div className="mx-auto grid w-full max-w-3xl divide-y rounded-xl border">
         {questions.map((item) => (
-          <details key={item.q()} className="group px-5 py-4">
+          <details key={item.q()} className="group p-4">
             <summary className="cursor-pointer list-none font-medium marker:hidden">
               {item.q()}
             </summary>

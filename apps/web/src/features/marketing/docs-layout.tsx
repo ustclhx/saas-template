@@ -27,13 +27,13 @@ interface DocsPageData {
 export function DocsLayout({ page, nav, searchIndex, links, current }: DocsPageData) {
   return (
     <MarketingShell>
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 md:grid-cols-[14rem_1fr] md:px-8">
+      <div className="mx-auto grid max-w-6xl gap-12 px-4 py-12 md:grid-cols-[14rem_1fr] md:px-8">
         <aside className="grid content-start gap-6">
           <DocsSearch index={searchIndex} />
-          <nav aria-label={m.marketing_docs_nav_label()} className="grid gap-5">
+          <nav aria-label={m.marketing_docs_nav_label()} className="grid gap-6">
             {nav.map((section) => (
               <div key={section.title} className="grid gap-1.5">
-                <p className="font-medium text-sm">{section.title}</p>
+                <p className="font-medium text-body">{section.title}</p>
                 <ul className="grid gap-1">
                   {section.items.map((item) => (
                     <li key={item.slug}>
@@ -41,7 +41,7 @@ export function DocsLayout({ page, nav, searchIndex, links, current }: DocsPageD
                         to="/docs/$slug"
                         params={{ slug: item.slug }}
                         aria-current={item.slug === page.slug ? 'page' : undefined}
-                        className="text-muted-foreground text-sm hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+                        className="text-muted-foreground text-body hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
                       >
                         {item.title}
                       </Link>
@@ -54,8 +54,8 @@ export function DocsLayout({ page, nav, searchIndex, links, current }: DocsPageD
         </aside>
         <article lang={page.locale} className="grid min-w-0 content-start gap-3">
           <PageBreadcrumb trail={links.breadcrumb} current={current} className="mb-3" />
-          <h1 className="font-bold text-3xl tracking-tight">{page.title}</h1>
-          <p className="text-lg text-muted-foreground">{page.description}</p>
+          <h1 className="font-bold text-display tracking-tight">{page.title}</h1>
+          <p className="text-title text-muted-foreground">{page.description}</p>
           <RichContent html={page.html} />
           <PageLinkSections links={links} />
         </article>
@@ -83,7 +83,7 @@ function DocsSearch({ index }: { index: readonly DocsSearchEntry[] }) {
       {query.trim() !== '' && (
         <ul aria-live="polite" className="grid gap-1 rounded-md border p-2">
           {results.length === 0 ? (
-            <li className="text-muted-foreground text-sm">{m.marketing_docs_search_empty()}</li>
+            <li className="text-muted-foreground text-body">{m.marketing_docs_search_empty()}</li>
           ) : (
             results.map((entry) => (
               <li key={entry.slug}>
@@ -91,10 +91,10 @@ function DocsSearch({ index }: { index: readonly DocsSearchEntry[] }) {
                   to="/docs/$slug"
                   params={{ slug: entry.slug }}
                   onClick={() => setQuery('')}
-                  className="grid rounded px-2 py-1 text-sm hover:bg-hover"
+                  className="grid rounded px-2 py-1 text-body hover:bg-hover"
                 >
                   <span className="font-medium">{entry.title}</span>
-                  <span className="text-muted-foreground text-xs">{entry.description}</span>
+                  <span className="text-muted-foreground text-caption">{entry.description}</span>
                 </Link>
               </li>
             ))
