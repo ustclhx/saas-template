@@ -702,7 +702,7 @@ function RemoveDialog({
 export function AdminStudioError({ onRetry }: { onRetry: () => void }) {
   return (
     <AdminPage title={m.studio_admin_title()} description={m.studio_admin_description()}>
-      <div role="alert" className={panelClass('default', 'justify-items-center p-10 text-center')}>
+      <div role="alert" className={panelClass('default', 'justify-items-center p-8 text-center')}>
         <p className="font-semibold">{m.studio_admin_load_failed()}</p>
         <p className="text-body text-muted-foreground">{m.studio_admin_load_failed_body()}</p>
         <Button type="button" variant="outline" onClick={onRetry}>

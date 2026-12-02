@@ -256,12 +256,12 @@ function TokenTable({ tokens, now, disabled, onRevoke }: ListProps) {
       <table className="w-full text-body" aria-label={m.admin_mcp_list_label()}>
         <thead className="text-left text-muted-foreground text-caption">
           <tr className="border-b">
-            <th className="py-2.5 pr-4 pl-4 font-medium">{m.admin_mcp_col_name()}</th>
-            <th className="w-36 py-2.5 pr-4 font-medium">{m.admin_mcp_col_prefix()}</th>
-            <th className="w-36 py-2.5 pr-4 font-medium">{m.admin_mcp_col_scopes()}</th>
-            <th className="w-40 py-2.5 pr-4 font-medium">{m.admin_mcp_col_expires()}</th>
-            <th className="w-32 py-2.5 pr-4 font-medium">{m.admin_mcp_col_last_used()}</th>
-            <th className="w-20 py-2.5 pr-3">
+            <th className="py-2 pr-4 pl-4 font-medium">{m.admin_mcp_col_name()}</th>
+            <th className="w-36 py-2 pr-4 font-medium">{m.admin_mcp_col_prefix()}</th>
+            <th className="w-36 py-2 pr-4 font-medium">{m.admin_mcp_col_scopes()}</th>
+            <th className="w-40 py-2 pr-4 font-medium">{m.admin_mcp_col_expires()}</th>
+            <th className="w-32 py-2 pr-4 font-medium">{m.admin_mcp_col_last_used()}</th>
+            <th className="w-20 py-2 pr-3">
               <span className="sr-only">{m.admin_mcp_col_actions()}</span>
             </th>
           </tr>
@@ -365,7 +365,7 @@ function TokenCards({ tokens, now, disabled, onRevoke }: ListProps) {
                   disabled={disabled}
                   aria-label={m.admin_mcp_revoke_label({ name: token.name })}
                   onClick={() => onRevoke(token)}
-                  className="px-2.5 text-destructive"
+                  className="px-2 text-destructive"
                 >
                   {m.admin_mcp_revoke()}
                 </Button>
@@ -400,7 +400,7 @@ function TokenCards({ tokens, now, disabled, onRevoke }: ListProps) {
 
 function EmptyTokens({ action }: { action: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-2.5 rounded-xl px-6 py-16 text-center inset-ring inset-ring-border">
+    <div className="flex flex-col items-center gap-2 rounded-xl px-6 py-16 text-center inset-ring inset-ring-border">
       <span
         aria-hidden="true"
         className="flex size-10 items-center justify-center rounded-full bg-secondary"
@@ -449,7 +449,7 @@ function ResponsiveDialog({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" showCloseButton={false}>
-        <div className="flex min-w-0 flex-col gap-3.5 px-4 pt-2 pb-6">
+        <div className="flex min-w-0 flex-col gap-4 px-4 pt-2 pb-6">
           <SheetTitle>{title}</SheetTitle>
           <SheetDescription className="text-caption">{description}</SheetDescription>
           {children}
@@ -551,7 +551,7 @@ function CreateTokenDialog({
           }}
         />
       </div>
-      <fieldset className="grid gap-2.5">
+      <fieldset className="grid gap-3">
         <legend className="mb-2 font-medium text-body">{m.admin_mcp_scopes()}</legend>
         <Label htmlFor={`${id}-read`} className="items-start font-normal">
           <Checkbox id={`${id}-read`} checked disabled className="mt-0.5" />
@@ -658,7 +658,7 @@ function CreatedTokenDialog({
     >
       <div
         role="status"
-        className="flex gap-2.5 rounded-lg bg-warning/10 px-3 py-2.5 text-body text-warning"
+        className="flex gap-2 rounded-lg bg-warning/10 px-3 py-2 text-body text-warning"
       >
         <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
         <span>{desktop ? m.admin_mcp_created_warning() : m.admin_mcp_created_warning_short()}</span>
@@ -677,7 +677,7 @@ function CreatedTokenDialog({
       <div className="grid gap-1.5">
         <span className="hidden font-medium text-body md:block">{m.admin_mcp_command()}</span>
         <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-start">
-          <code className="hidden min-w-0 flex-1 whitespace-pre-wrap break-all rounded-lg bg-secondary px-3 py-2.5 font-mono text-body md:block">
+          <code className="hidden min-w-0 flex-1 whitespace-pre-wrap break-all rounded-lg bg-secondary px-3 py-2 font-mono text-body md:block">
             {claudeCommand(server, endpoint, maskToken(token))}
           </code>
           <Button type="button" variant="outline" onClick={() => void onCopy('command', command)}>

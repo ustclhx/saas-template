@@ -48,7 +48,7 @@ function ListHeader({ onNew, disabled }: { onNew: () => void; disabled: boolean 
   return (
     <div className="flex items-center gap-3">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <Heading className="font-semibold text-xl">{m.agents_title()}</Heading>
+        <Heading className="font-semibold text-heading">{m.agents_title()}</Heading>
         <p className="text-muted-foreground max-md:hidden">{m.agents_list_description()}</p>
       </div>
       <Button
@@ -172,7 +172,7 @@ function ConversationRow({
 
 export function AgentListEmpty({ onNew, disabled }: { onNew: () => void; disabled: boolean }) {
   return (
-    <div className="flex flex-col items-center gap-2.5 rounded-xl px-6 py-18 text-center inset-ring inset-ring-border">
+    <div className="flex flex-col items-center gap-2 rounded-xl px-6 py-16 text-center inset-ring inset-ring-border">
       <span
         aria-hidden
         className="flex size-10 items-center justify-center rounded-full bg-chat-fill"
@@ -256,7 +256,7 @@ export function AgentListPage({ slug, page }: { slug: string; page: AgentListPag
   }
 
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-240 flex-col gap-5 max-md:min-h-chat-page">
+    <div className="mx-auto flex w-full min-w-0 max-w-240 flex-col gap-6 max-md:min-h-chat-page">
       <ListHeader onNew={openNew} disabled={page.readOnly} />
       {error ? (
         <p role="alert" className="text-caption text-destructive">

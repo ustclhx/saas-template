@@ -162,7 +162,7 @@ export function StudioWorksView({
   const filtered = filters.kind !== undefined || filters.visibility !== undefined
 
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-6">
       <div className="flex flex-wrap items-start gap-3">
         <p className="min-w-0 flex-1 text-muted-foreground max-md:hidden">
           {m.studio_works_description()}
@@ -174,7 +174,7 @@ export function StudioWorksView({
         </Button>
       </div>
       {page.canWrite ? null : (
-        <p role="note" className="rounded-lg bg-secondary px-3 py-2.5 text-muted-foreground">
+        <p role="note" className="rounded-lg bg-secondary px-3 py-2 text-muted-foreground">
           {m.studio_works_readonly()}
         </p>
       )}
@@ -237,7 +237,7 @@ export function StudioWorksView({
       {works.length > 0 ? (
         <ul
           aria-label={m.studio_my_works()}
-          className="grid grid-cols-2 gap-2.5 md:gap-4 lg:grid-cols-3 xl:grid-cols-4"
+          className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-3 xl:grid-cols-4"
         >
           {works.map((item) => (
             <li key={item.fileId}>
@@ -262,7 +262,7 @@ export function StudioWorksView({
           ))}
         </ul>
       ) : (
-        <div className="grid justify-items-center gap-2.5 rounded-xl border border-border px-6 py-24 text-center">
+        <div className="grid justify-items-center gap-2 rounded-xl border border-border px-6 py-24 text-center">
           <h2 className="font-semibold text-subtitle">
             {filtered ? m.studio_works_empty_filtered() : m.studio_works_empty_title()}
           </h2>
@@ -487,7 +487,7 @@ function WorkCard({
           </Badge>
         ) : null}
       </div>
-      <div className="grid gap-2 py-1 pr-1 pl-2.5 md:px-3 md:py-2.5">
+      <div className="grid gap-2 py-1 pr-1 pl-2 md:px-3 md:py-2">
         <div className="flex min-w-0 items-center gap-1">
           <span className="min-w-0 flex-1 truncate max-md:text-caption">{title}</span>
           {/* 手机：可写成员有完整操作；只读成员只有下载 */}

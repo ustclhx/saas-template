@@ -139,7 +139,7 @@ export function ApprovalCard({ part, disabled = false, onRespond }: ApprovalCard
       role="group"
       aria-labelledby={titleId}
       data-agent-approval={toolName}
-      className="flex flex-col gap-3 rounded-lg border bg-card p-3.5 shadow-sm sm:px-4"
+      className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-sm"
     >
       <div className="flex items-center gap-2">
         <ShieldCheck aria-hidden className="size-4 shrink-0" strokeWidth={1.5} />

@@ -80,7 +80,7 @@
 - [x] 6.1 R1：`apps/web/src/routes/admin/**`（约 94 处 / 15 个文件）。〔第 3 组、D2〕（已完成：字号 94 处按 D2 表替换（text-sm 80 → body、text-xs 5 → caption、text-lg 6 → title、text-2xl 2 → heading-lg、text-base 1 → title），间距 3 处（models 编辑卡 gap-5 → 4、p-5 → 6，settings 表单 gap-5 → 4）；基线 native-font-size 减 94、off-scale-spacing 减 3；截图入证据库 `add-ui-scale-rules/R1/`，设计师评审待定。）
 - [x] 6.2 R2：`features/admin/**`、`features/ai/admin-*`，加上其余应用页（约 59 处 / 21 个文件）。〔第 3 组、D2〕（已完成：字号 59 处 / 21 个文件按 D2 表替换；档位外间距 33 处替换、`chat-thread.tsx` 的 `@chat-message:pl-10` 经设计师同意登记为正式例外；`routes/__root.tsx` 的 `pb-20` 归 R3；`--prune-pending` 后基线减少 93 处（在 R1、R3 合并后的 main 上 native-font-size 72 → 13，off-scale-spacing 98 → 64）。截图在证据库 `add-ui-scale-rules/R2/`，设计师评审待定。）
 - [x] 6.3 R3：营销与公开页（约 49 处 / 21 个文件）。另需 `pnpm build` 预渲染成功，staging 首页、定价页、博客页的 Lighthouse SEO 与可访问性不低于替换前。〔第 3 组、D2〕（已完成：字号 49 处、间距 34 处，基线 native-font-size 215 → 166、off-scale-spacing 135 → 101；页脚让位改用 app.css 的 `pb-floating-stack`；预渲染 26 页前后只差 class，本地生产构建 Lighthouse 移动端 SEO 与可访问性前后均为 100；截图待设计师评审，证据库 `add-ui-scale-rules/R3/`。）
-- [ ] 6.4 R4：`plugins/**`（约 13 处）。另需插件全部启用与全部停用两种构建都通过。〔第 3 组、D2〕
+- [x] 6.4 R4：`plugins/**`（约 13 处）。另需插件全部启用与全部停用两种构建都通过。〔第 3 组、D2〕（已完成：字号 13 处、间距 64 处，基线中插件只剩 `arbitrary-class` 4 条；对照表未覆盖的 7 处与对话页输入区 2 处由设计师 2026-12-02 定；截图交设计师评审，评审待定。）
 - [ ] 6.5 若第 5 组晚于某批合并，按同样的分组为该批补一轮间距替换（可以合并成一个 PR）。验证：基线中 `off-scale-spacing` 归零。〔第 5 组〕
 
 ## 7. 升级说明与发布（协调者，合并后，不提前勾选）

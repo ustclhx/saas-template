@@ -60,7 +60,7 @@ function AgentPicker({
             aria-pressed={selected}
             onClick={() => onChange(agent.id)}
             className={cn(
-              'flex min-h-11 flex-col gap-1 rounded-lg px-3.5 py-3 text-left outline-none transition-colors',
+              'flex min-h-11 flex-col gap-1 rounded-lg px-4 py-3 text-left outline-none transition-colors',
               'focus-visible:outline-2 focus-visible:outline-(--focus-ring) focus-visible:outline-offset-2',
               selected
                 ? 'inset-ring-2 inset-ring-foreground'
@@ -160,7 +160,7 @@ export function NewAgentDialog({ slug, agents, models, open, onOpenChange }: New
             <DialogTitle>{m.agents_new_title()}</DialogTitle>
             <DialogDescription>{m.agents_new_description()}</DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-5">{body}</div>
+          <div className="flex flex-col gap-4">{body}</div>
           <DialogFooter>
             {cancelButton}
             {startButton}

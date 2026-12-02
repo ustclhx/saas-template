@@ -16,140 +16,15 @@
         "md:grid-cols-[14rem_1fr]": 1
       }
     },
-    "plugins/admin-mcp/src/web/api-tokens-page.tsx": {
-      "off-scale-spacing": {
-        "py-2.5": 8,
-        "px-2.5": 1,
-        "gap-2.5": 3,
-        "gap-3.5": 1
-      }
-    },
-    "plugins/admin-mcp/src/web/confirmations-page.tsx": {
-      "off-scale-spacing": {
-        "p-10": 2
-      }
-    },
-    "plugins/agents/src/web/chat-page.tsx": {
-      "off-scale-spacing": {
-        "gap-2.5": 2,
-        "md:pt-28": 1,
-        "mt-2.5": 1,
-        "gap-5": 3,
-        "pb-5": 1
-      }
-    },
-    "plugins/agents/src/web/list-page.tsx": {
-      "native-font-size": {
-        "text-xl": 1
-      },
-      "off-scale-spacing": {
-        "gap-2.5": 1,
-        "py-18": 1,
-        "gap-5": 1
-      }
-    },
-    "plugins/agents/src/web/list-states.tsx": {
-      "off-scale-spacing": {
-        "gap-5": 1
-      }
-    },
-    "plugins/agents/src/web/new-dialog.tsx": {
-      "off-scale-spacing": {
-        "px-3.5": 1,
-        "gap-5": 1
-      }
-    },
-    "plugins/agents/src/web/tool-cards.tsx": {
-      "off-scale-spacing": {
-        "p-3.5": 1
-      }
-    },
-    "plugins/media/src/web/ai-media/page.tsx": {
-      "native-font-size": {
-        "text-2xl": 1,
-        "text-sm": 1
-      }
-    },
-    "plugins/media/src/web/ai-media/parameter-form.tsx": {
-      "native-font-size": {
-        "text-sm": 1
-      }
-    },
     "plugins/media/src/web/ai-media/tasks-page.tsx": {
       "arbitrary-class": {
         "grid-cols-[auto_1fr]": 1,
         "max-h-[32rem]": 2
-      },
-      "native-font-size": {
-        "text-2xl": 2,
-        "text-lg": 1
-      },
-      "off-scale-spacing": {
-        "gap-5": 2
-      }
-    },
-    "plugins/studio/src/web/admin-studio-page.tsx": {
-      "off-scale-spacing": {
-        "p-10": 1
       }
     },
     "plugins/studio/src/web/admin-studio-skeleton.tsx": {
       "arbitrary-class": {
         "grid-cols-[auto_1fr]": 1
-      }
-    },
-    "plugins/studio/src/web/gallery/gallery-page.tsx": {
-      "native-font-size": {
-        "text-2xl": 1,
-        "sm:text-3xl": 1
-      },
-      "off-scale-spacing": {
-        "sm:px-3.5": 1,
-        "gap-3.5": 2,
-        "pt-5": 1,
-        "pb-10": 1,
-        "sm:gap-5": 1,
-        "sm:gap-2.5": 1,
-        "gap-2.5": 1
-      }
-    },
-    "plugins/studio/src/web/gallery/report-dialog.tsx": {
-      "off-scale-spacing": {
-        "gap-3.5": 2
-      }
-    },
-    "plugins/studio/src/web/gallery/work-card.tsx": {
-      "off-scale-spacing": {
-        "mb-2.5": 1
-      }
-    },
-    "plugins/studio/src/web/gallery/work-page.tsx": {
-      "native-font-size": {
-        "text-xl": 2,
-        "md:text-2xl": 2
-      },
-      "off-scale-spacing": {
-        "gap-3.5": 2,
-        "md:gap-4.5": 1,
-        "md:p-3.5": 1,
-        "gap-2.5": 2,
-        "py-20": 1,
-        "sm:py-28": 1
-      }
-    },
-    "plugins/studio/src/web/ui/studio-view.tsx": {
-      "off-scale-spacing": {
-        "gap-2.5": 5,
-        "py-2.5": 1
-      }
-    },
-    "plugins/studio/src/web/ui/works-view.tsx": {
-      "off-scale-spacing": {
-        "gap-5": 1,
-        "py-2.5": 1,
-        "gap-2.5": 2,
-        "pl-2.5": 1,
-        "md:py-2.5": 1
       }
     }
   }
