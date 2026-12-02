@@ -10,7 +10,7 @@
 
 - [ ] 0.1 目标环境数据库的 `app` 角色非 pooled 直连串，存入 `growth-db-<项目名>`（staging 为 `growth-db-<项目名>-staging`；项目名默认是 git 仓库名，如 `saas-template`、`xuanxue-saas`，见 design 决策 2）；引导管理员邮箱存入 `growth-admin-email`。模板 production 可以复用 `.env.production-neon` 中的 `NEON_APP_URL`。〔凭据〕
 - [ ] 0.2 Plausible 实例属主邮箱存入 `growth-plausible-owner-email`，并确认本机 `ssh plausible-ecs` 可用（已有）。〔凭据〕
-- [ ] 0.3 Google：在 GCP 新建项目，启用 Site Verification API 和 Google Search Console API；配置 OAuth 同意屏幕（External 并发布为 In production，或者 Internal，二选一）；创建「桌面应用」OAuth 客户端，把下载的 JSON 存入 `growth-google-oauth-client`；W4 合并后运行 `pnpm growth:provision login google`，以主人账号授权一次，生成 `growth-google-refresh-token`。〔凭据〕
+- [ ] 0.3 Google：在 GCP 新建项目，启用 Site Verification API 和 Google Search Console API；配置 OAuth 同意屏幕（用户类型选外部 External，保持测试 Testing 状态，把主人账号加为唯一的测试用户，授权 7 天过期，定期重跑 `login google` 续期；使用 Workspace 组织账号时可选内部 Internal；具备已验证域名上的首页与隐私权政策时可选发布为正式版）；创建「桌面应用」OAuth 客户端，把下载或手工组装的 JSON（顶层 `installed` 含 `client_id`、`client_secret`）存入 `growth-google-oauth-client`，步骤见 `docs/runbooks/growth-provision.md`「Google 一次性授权」；W4 合并后运行 `pnpm growth:provision login google`，以主人账号授权一次，生成 `growth-google-refresh-token`。〔凭据〕
 - [ ] 0.4 Cloudflare：主人提供的通用 API 令牌已存入 `cloudflare-api-token`（环境变量 `GROWTH_CLOUDFLARE_API_TOKEN`；2026-12-02 协调者告知，替换原计划的 `growth-cloudflare-dns-token`）。令牌权限多于所需，命令只用 Zone Read 与 DNS Write，边界由 DNS 客户端白名单保证（design 决策 11）。W4 已用它做过只读冒烟（`tokens/verify`、查 zone、列记录）。〔凭据〕
 - [ ] 0.5 Bing Webmaster：在 Settings → API Access 生成 API key，存入 `bing-webmaster-api-key`（协调者已在要）。〔凭据〕
 - [ ] 0.6 pvuv：全站点、可建站的令牌已存入 `pvuv-provision-token`（协调者 2026-12-02 告知，已就绪，只需在 3.1 中确认可用）。〔凭据〕
