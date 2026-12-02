@@ -23,7 +23,7 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
       data-link-zone="nav"
       className={cn('border-t pb-20', floatingEntry ? 'md:pb-34' : 'md:pb-0')}
     >
-      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-4">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-4 md:px-8">
         <div className="grid content-start gap-2">
           <p className="font-semibold">{site.name}</p>
           <p className="text-muted-foreground text-sm">{m.common_site_tagline()}</p>
@@ -74,7 +74,7 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
       </div>
       <p
         className={cn(
-          'mx-auto max-w-6xl px-4 text-muted-foreground text-xs',
+          'mx-auto max-w-6xl px-4 text-muted-foreground text-xs md:px-8',
           !floatingEntry && 'md:pb-8',
         )}
       >

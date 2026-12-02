@@ -143,7 +143,7 @@ function UserDetail() {
         </div>
       </AdminSection>
       <form
-        className={panelClass('danger', 'max-w-xl')}
+        className={panelClass('danger', 'max-w-2xl')}
         aria-label={m.admin_ban_management()}
         onSubmit={(event) => {
           event.preventDefault()

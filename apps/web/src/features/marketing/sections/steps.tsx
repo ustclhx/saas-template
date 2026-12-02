@@ -13,8 +13,8 @@ export interface StepItem {
 export function Steps({ steps }: { steps: readonly StepItem[] }) {
   if (steps.length === 0) return null
   return (
-    <section id="steps" aria-labelledby="steps-title" className="py-20">
-      <div className="mx-auto grid max-w-6xl gap-10 px-4">
+    <section id="steps" aria-labelledby="steps-title" className="py-16 md:py-24">
+      <div className="mx-auto grid max-w-6xl gap-12 px-4 md:px-8">
         <div className="grid justify-items-center gap-2 text-center">
           <p className="font-medium text-caption text-muted-foreground">
             {m.marketing_steps_eyebrow()}
