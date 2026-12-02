@@ -7,7 +7,11 @@ import { spawn } from 'node:child_process'
  */
 export function runCommand(command, args, { input, timeoutMs = 120_000 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    // 不需要标准输入时不开管道；需要时子进程可能在读完之前退出（例如参数错误），
+    // 此时写入会触发 EPIPE。结果以退出码为准，管道错误只吞掉，不能变成未处理的异常。
+    const child = spawn(command, args, {
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    })
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs)
@@ -25,6 +29,9 @@ export function runCommand(command, args, { input, timeoutMs = 120_000 } = {}) {
       clearTimeout(timer)
       resolve({ code: code ?? 1, stdout, stderr })
     })
-    child.stdin.end(input ?? '')
+    if (child.stdin) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(input)
+    }
   })
 }
