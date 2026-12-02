@@ -65,6 +65,7 @@ robots 与 sitemap 不加入路由，营销页不预渲染，也不生成营销 
 生成内容包含改名的包作用域、Worker / Queue / Workflow 名称、站点品牌、
 `template.config.ts`、根目录及两个 app 的 `.dev.vars.example` 和 `PROJECT_SETUP.md`。
 副本根目录还包含 `.template-base.json`，用于之后采纳模板更新，请将它一起提交到项目仓库。
+源模板的 `docs/growth-sources.md` 不随副本复制。首次接入后由新项目生成并维护自己的清单。
 记录的字段为 `schemaVersion`（当前为 1）、`repository`（去凭据的 HTTPS origin，无 origin 时为 null）、
 `commit`（源模板的完整 40 位 SHA）、`version`（HEAD 上最高的合法 `template-v<SemVer>`
 版本，未打模板 tag 时为 null）、`clean`（源工作区是否干净）、`params`（展开默认值的
@@ -218,6 +219,15 @@ production 流水线在构建前用只读资源权限执行 `pnpm deploy:resourc
 限流 namespace 为 Worker 绑定内的独立整数标识，清理时随临时 Worker 移除绑定。
 
 <!-- template-only:end -->
+
+## 首次部署后的增长接入
+
+启用了营销站的新项目，在 `create-project` → `deploy:resources`（Cloudflare）→ 首次部署成功后，按 `PROJECT_SETUP.md` 在本机先运行 `pnpm growth:provision` 查看计划，确认后加 `--apply`。只部署了 staging 时加 `--env staging`。自托管项目按清单用 `--env production --app-url <已部署的 HTTPS 地址>` 指定目标。
+
+清单列出各数据源所需的本机钥匙串条目，包括按新项目名生成的数据库连接和管理员令牌条目。若仓库名与生成时的项目名不同，核对命令输出的实际项目名及条目后缀。首次接入后审阅并提交 `docs/growth-sources.md`。
+
+自动接入不可用时，按清单在 GSC 验证网域、在 Bing 从 GSC 导入或手工验证，再核对两边都收到了本站的 `/sitemap.xml`。Plausible 和 pvuv 也有后台操作指引。 [增长接入手册](runbooks/growth-provision.md) · [Google 网域验证](https://support.google.com/webmasters/answer/9008080?hl=en) · [Bing 添加与验证](https://www.bing.com/webmasters/help/add-and-verify-site-12184f8b)（2026-12-02 核对）
+
 ## 采纳模板更新
 
 同步脚本以目标版本的模板为准，不运行项目里的旧副本。先克隆目标版本，再对项目执行同步：
@@ -240,7 +250,7 @@ node /tmp/template/scripts/template-sync.mjs sync --project . --to template-v0.3
 同步过程：
 
 1. 用基准提交和目标提交各自的生成器，按记录的参数各生成一份副本。已记录的插件选择也参与重建，未启用插件的源码照常合并。支持格式化的生成器也会格式化同步参照。旧版基准保留当时的生成结果，因此首次同步到支持格式化的版本会带入格式调整，可能与项目同一行的修改重叠。
-2. 在同步分支上逐个文件做三方合并。迁移目录、`.template-base.json`、`PROJECT_SETUP.md` 和 `pnpm-lock.yaml` 不参与合并。项目自有扩展只在首次生成或由模板新增时交付，生成时同步改名，之后由项目自行维护。模板删除的文件不会从项目中删除，只在报告中列出。
+2. 在同步分支上逐个文件做三方合并。迁移目录、`.template-base.json`、`PROJECT_SETUP.md`、`pnpm-lock.yaml` 和项目自有的 `docs/growth-sources.md` 不参与合并。项目自有扩展只在首次生成或由模板新增时交付，生成时同步改名，之后由项目自行维护。模板删除的文件不会从项目中删除，只在报告中列出。
 3. 模板新增的迁移追加到项目迁移序列末尾，见 [迁移约定](02-project-structure.md#4-编码约定)。模板改动或删除了已发布的迁移时，同步停止。
 4. 任一 `package.json` 有变化时，先 `pnpm install --no-frozen-lockfile` 重新解析锁文件，再用 `--frozen-lockfile` 确认；随后检查 `drizzle-kit generate` 无变化，再运行 `pnpm typecheck` 和 `pnpm test`。工具以 CI 模式、清除数据库连接串运行测试，只验单元测试。同步后要在本地跑集成测试时，按[本地集成测试数据库](02-project-structure.md#5-本地集成测试数据库)为同步目录准备空的隔离库。
 5. 全部通过后，在同步分支上提交基准记录的更新。工具不会推送，也不会合并。

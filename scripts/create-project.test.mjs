@@ -653,8 +653,9 @@ generatorTest('真实模板同源同参数在不同输出、umask 和环境下�
   }
 })
 
-generatorTest('模板专用测试与发布材料可选，副本保留运行脚本', async (t) => {
+generatorTest('副本跳过源项目清单、模板测试与发布材料，保留运行脚本', async (t) => {
   const excluded = [
+    'docs/growth-sources.md',
     'scripts/deploy/resources-lib.test.mjs',
     'scripts/deploy/resources.test.mjs',
     'scripts/template-base.test.mjs',
@@ -1733,6 +1734,7 @@ generatorTest('Plausible 一站一 site，staging 不沿用生产域名，长期
       output: join(temp, 'on'),
       'plausible-host': 'https://p.example/x',
       features: 'blog,guides',
+      plugins: 'admin-mcp',
     },
     source,
   )
@@ -1749,11 +1751,26 @@ generatorTest('Plausible 一站一 site，staging 不沿用生产域名，长期
   assert.match(config, /analytics: 'plausible'/)
   assert.match(config, /guides: true/)
   const setup = await readFile(join(on.target, 'PROJECT_SETUP.md'), 'utf8')
+  assert.equal(
+    setup.split('## 首次部署后的增长接入\n\n')[1]?.split('\n\n完成后审阅')[0],
+    [
+      '在本机项目根目录先运行 `pnpm growth:provision` 查看计划。核对目标和动作后，运行 `pnpm growth:provision --apply`。只部署了 staging 时，请在两条命令中选择 `--env staging`，自托管还需把 `--app-url` 改为对应地址。下列项目专用条目以 `acme` 为例，运行前核对命令显示的项目名。项目名以显式设置或 git origin 的仓库名优先。',
+      '',
+      '- 管理员 MCP 需要数据库 app 角色的非 pooled TLS 直连串，放入 `growth-db-acme`（staging 为 `growth-db-acme-staging`），引导管理员邮箱放 `growth-admin-email`。命令生成的只读令牌进入 `growth-admin-mcp-acme`（staging 为 `growth-admin-mcp-acme-staging`）。',
+      '- 准备 Plausible 实例的 SSH 访问，把属主邮箱放入 `growth-plausible-owner-email`。',
+      '- 将可建站的 pvuv 全站点令牌放入 `pvuv-provision-token`。',
+      '- 将 Google 桌面 OAuth 客户端 JSON 放入 `growth-google-oauth-client`，运行 `pnpm growth:provision login google` 生成 `growth-google-refresh-token`。External 应用须发布为 In production，否则刷新令牌 7 天后过期。',
+      '- 将 Cloudflare 通用 API 令牌放入 `cloudflare-api-token`，目标 zone 需要 Zone Read 与 DNS Edit。',
+      '- 将 Bing Webmaster API key 放入 `bing-webmaster-api-key`。',
+    ].join('\n'),
+  )
   for (const text of [
     'acme-staging',
     'https://p.example',
     'Google Search Console',
     'Bing Webmaster',
+    '从 GSC 导入',
+    'docs/growth-sources.md',
     'https://acme.example/sitemap.xml',
     'INDEXNOW_KEY',
     'app.supportEmail',

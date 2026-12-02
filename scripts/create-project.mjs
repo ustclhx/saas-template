@@ -177,6 +177,7 @@ function omit(path) {
   return (
     parts.some((part) => excluded.has(part)) ||
     path === '.template-base.json' ||
+    path === 'docs/growth-sources.md' ||
     /^apps\/(?:web|jobs)\/wrangler\.deploy\.json$/.test(path) ||
     templateOnly.has(path) ||
     templateOnlyDirectories.some(
@@ -679,7 +680,6 @@ function selfhostChecklist(options) {
     resources.push(...plausibleChecklist(options))
     vars.push('PLAUSIBLE_DOMAIN', 'PLAUSIBLE_HOST')
   }
-  if (options.marketing) resources.push(...searchChecklist(options))
   for (const provider of options.oauth) {
     resources.push(`${provider} OAuth 应用：登记新域名的回调 URL`)
     vars.push(`${provider.toUpperCase()}_CLIENT_ID`)
@@ -720,26 +720,57 @@ function plausibleChecklist(options) {
     options.plausibleHost ||
     '（未填写：在 web / jobs 的 wrangler vars 或 selfhost .env 配置 PLAUSIBLE_HOST 后才启用）'
   return [
-    `Plausible：在自建实例 ${host} 添加 site ${options.plausibleDomain}（生产）与 ${options.plausibleDomain}-staging（staging），两者不得共用`,
-    'Plausible 目标（Goals）：添加 sign_up、upload、generate_start、generate_success、generate_fail、paywall_view、checkout_start、payment_success；并在 Site settings 启用自定义属性 source、landing_path、locale、plan、device',
+    `为 Plausible 配置自建实例 ${host}，生产 site 为 ${options.plausibleDomain}，staging 为 ${options.plausibleDomain}-staging。首次部署后接入，手工步骤见 [Plausible 新站开通](docs/analytics.md#新站开通)`,
     'Plausible 开关：长期词站把 template.config.ts 的 features.analytics 改为 false（或生成时 --analytics off）；发布门禁 scripts/staging/check-site-isolation.mjs 会校验脚本 site 与本环境一致',
     'GEO 链接统一带 utm_source=chatgpt 等 UTM：AI 助手流量常无 referrer，不能只靠来源页判断',
   ]
 }
 
-function searchChecklist(options) {
+function growthChecklist(options) {
+  const command =
+    options.target === 'selfhost'
+      ? `pnpm growth:provision --env production --app-url ${options.url}`
+      : 'pnpm growth:provision'
   const sitemap = `${options.url}/sitemap.xml`
-  return [
-    `Google Search Console：添加网域资源 ${new URL(options.url).hostname}，用 DNS TXT 记录验证所有权，在“站点地图”提交 ${sitemap}`,
-    `Bing Webmaster Tools：添加 ${options.url}（可从 Search Console 导入），按提示验证，在 Sitemaps 提交 ${sitemap}`,
-    'IndexNow（可选）：生成密钥后写入 INDEXNOW_KEY（web 运行环境与生产部署 CI secret 相同），生产发布后自动提交站点地图地址',
-    '发布前：替换法律页顶部的模板声明，由法律专业人士审阅；app.supportEmail 必须是可收信的真实地址',
+  const credentials = [
+    ...(options.selectedPlugins.some(({ id }) => id === 'admin-mcp')
+      ? [
+          `- 管理员 MCP 需要数据库 app 角色的非 pooled TLS 直连串，放入 \`growth-db-${options.name}\`（staging 为 \`growth-db-${options.name}-staging\`），引导管理员邮箱放 \`growth-admin-email\`。命令生成的只读令牌进入 \`growth-admin-mcp-${options.name}\`（staging 为 \`growth-admin-mcp-${options.name}-staging\`）。`,
+        ]
+      : []),
+    ...(options.analytics === 'plausible'
+      ? ['- 准备 Plausible 实例的 SSH 访问，把属主邮箱放入 `growth-plausible-owner-email`。']
+      : []),
+    '- 将可建站的 pvuv 全站点令牌放入 `pvuv-provision-token`。',
+    '- 将 Google 桌面 OAuth 客户端 JSON 放入 `growth-google-oauth-client`，运行 `pnpm growth:provision login google` 生成 `growth-google-refresh-token`。External 应用须发布为 In production，否则刷新令牌 7 天后过期。',
+    '- 将 Cloudflare 通用 API 令牌放入 `cloudflare-api-token`，目标 zone 需要 Zone Read 与 DNS Edit。',
+    '- 将 Bing Webmaster API key 放入 `bing-webmaster-api-key`。',
   ]
+  return `## 首次部署后的增长接入
+
+在本机项目根目录先运行 \`${command}\` 查看计划。核对目标和动作后，运行 \`${command} --apply\`。只部署了 staging 时，请在两条命令中选择 \`--env staging\`，自托管还需把 \`--app-url\` 改为对应地址。下列项目专用条目以 \`${options.name}\` 为例，运行前核对命令显示的项目名。项目名以显式设置或 git origin 的仓库名优先。
+
+${credentials.join('\n')}
+
+完成后审阅并提交 \`docs/growth-sources.md\`。凭据的环境变量覆盖与官方出处见 [接入手册](docs/runbooks/growth-provision.md#钥匙串与环境变量)。
+
+自动接入不可用时，可按以下步骤手工处理。
+
+- 在 Google Search Console 为本站注册域名添加网域资源，按提示添加 DNS TXT 验证所有权，再在「站点地图」提交 \`${sitemap}\`。 [手工验证](https://support.google.com/webmasters/answer/9008080?hl=en) · [站点地图](https://support.google.com/webmasters/answer/7451001?hl=en)（2026-12-02 核对）
+- 在 Bing Webmaster 从 GSC 导入已验证站点，或手工添加 \`${options.url}\` 并按提示验证。在 Sitemaps 确认已导入或提交 \`${sitemap}\`。 [添加与验证](https://www.bing.com/webmasters/help/add-and-verify-site-12184f8b)（2026-12-02 核对）
+- 统计服务的后台操作见 [手工兜底](docs/runbooks/growth-provision.md#步骤与手工兜底)。
+
+IndexNow 可选。先为 web 配置 \`INDEXNOW_KEY\`。Cloudflare 的生产发布流程也需要同值的 CI secret。用增长命令补交时，将该值提供给本机进程。 [IndexNow 文档](https://www.indexnow.org/documentation)（2026-12-02 核对）
+`
 }
 
 export function setupChecklist(options) {
   const checklist =
     options.target === 'selfhost' ? selfhostChecklist(options) : cloudflareChecklist(options)
+  if (options.marketing)
+    checklist.resources.push(
+      '发布前请替换法律页顶部的模板声明并由法律专业人士审阅。app.supportEmail 必须是可收信的真实地址。',
+    )
   return { ...checklist, plugins: pluginChecklist(options) }
 }
 
@@ -764,7 +795,6 @@ function cloudflareChecklist(options) {
     'Sentry：为 web / jobs 配置 DSN；CI 上传 source map 并使用部署提交 SHA 作为 release',
   ]
   if (options.analytics === 'plausible') resources.push(...plausibleChecklist(options))
-  if (options.marketing) resources.push(...searchChecklist(options))
   const secrets = ['BETTER_AUTH_SECRET', 'BOOTSTRAP_ADMIN_EMAILS', 'RESEND_API_KEY', 'SENTRY_DSN']
   const vars = [
     'APP_URL',
@@ -1283,6 +1313,7 @@ ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
       report += `\n### ${id}\n\n${items.length ? items.join('\n') : '启用此插件。'}\n`
     }
   }
+  if (options.marketing) report += `\n${growthChecklist(options)}`
   await writeGenerated('PROJECT_SETUP.md', report)
   await postprocessProject(target, { source: sourcePath })
   for (const { id, reason } of options.skippedPlugins) console.warn(`已跳过插件 ${id}，${reason}`)
