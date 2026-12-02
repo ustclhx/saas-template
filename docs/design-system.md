@@ -116,6 +116,10 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 | caption | `text-caption` | 12 / 16 | 11 / 14 | 说明文字、徽标、时间 |
 | micro | `text-micro` | 11 / 14 | 10 / 12 | 角标、键帽等极小文字 |
 
+compact 一列只在组件内部生效（组件经 size-context 按密度取类）。页面上直接写的 text-<角色> 不随 ui.density 变化，始终取 default 值；hero 随视口的切换不受密度影响。
+
+字号类要写完整的类名，不要动态拼接（例如 `` text-${x} ``）：`check:ui` 发现不了这种写法，Tailwind 也不会生成拼出来的类。按条件切换时写出各个完整类名再选用。
+
 新增或修改角色属于新增 token，由使用者确认；改 `typeStyles` 后运行 `node packages/ui/scripts/generate-type-scale.mjs`
 重新生成 `typeClasses`，并同步 `globals.css` 与 `lib/utils.ts` 的 tailwind-merge 字号组。
 

@@ -424,7 +424,7 @@ test('native font size violations list the font roles from globals.css and the m
   assert.deepEqual(fontRoleClasses(root), ['text-body', 'text-heading-lg'])
   assert.equal(
     ruleMessage('native-font-size', root),
-    '请使用字号角色 text-body / text-heading-lg；原生字号 → 角色对照表见 docs/design-system.md §3.2',
+    '请使用字号角色 text-body / text-heading-lg；原生字号 → 角色对照表见 docs/design-system.md §3.2。本规则扫描所有字符串，普通字符串里出现的字号类名也会报；确属误报时按文件登记 exceptions',
   )
   assert.equal(ruleMessage('native-select', root, '@saas/ui'), '请使用@saas/ui的 Select')
 })
@@ -437,7 +437,7 @@ test('the native font size message lists every role of this checkout', {
 }, () => {
   const roles = fontRoleClasses()
   for (const role of TYPE_ROLES) assert.ok(roles.includes(`text-${role}`), role)
-  assert.match(ruleMessage('native-font-size'), /^请使用字号角色 .*text-hero.*§3\.2$/)
+  assert.match(ruleMessage('native-font-size'), /^请使用字号角色 .*text-hero.*§3\.2。.*exceptions$/)
 })
 
 test('native selects and browser dialogs fail and report positions', () => {

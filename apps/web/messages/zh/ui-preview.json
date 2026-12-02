@@ -133,7 +133,7 @@
   "ui_preview_open_sheet": "打开底部面板",
   "ui_preview_sheet_title": "共享项目",
   "ui_preview_sheet_body": "空间成员都可以查看 Atlas；邀请他人后才能编辑。",
-  "ui_preview_type_scale_desc": "字号角色只管字号与行高，字重与字距由页面给出。左右两列分别是 default 与 compact 密度；hero 在视口 ≥ 640 时切换为更大的一档。原生字号到角色的对照见设计规范 §3.2。",
+  "ui_preview_type_scale_desc": "字号角色只管字号与行高，字重与字距由页面给出。左右两列分别是 default 与 compact 密度，compact 只在组件内部按密度生效，页面上直接写的 text-<角色> 始终取 default 值；hero 在视口 ≥ 640 时切换为更大的一档。原生字号到角色的对照见设计规范 §3.2。",
   "ui_preview_type_scale_table": "全部角色",
   "ui_preview_type_scale_role": "角色",
   "ui_preview_type_scale_class": "工具类",

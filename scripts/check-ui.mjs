@@ -85,7 +85,7 @@ export function ruleMessage(rule, root = ROOT, uiPackage = '共享组件包') {
   const message = RULES[rule]?.replace('共享组件包', uiPackage)
   if (rule !== 'native-font-size') return message
   const roles = fontRoleClasses(root)
-  return `${message} ${roles.length ? roles.join(' / ') : '（未找到 globals.css）'}；原生字号 → 角色对照表见 ${TYPE_SCALE_DOC}`
+  return `${message} ${roles.length ? roles.join(' / ') : '（未找到 globals.css）'}；原生字号 → 角色对照表见 ${TYPE_SCALE_DOC}。本规则扫描所有字符串，普通字符串里出现的字号类名也会报；确属误报时按文件登记 exceptions`
 }
 
 function sourceFiles(dir) {
