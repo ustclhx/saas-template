@@ -47,7 +47,13 @@ const wrappers = new WeakSet<object>()
  * 重新安装时会再包一层，见 {@link installPvuvTransportGuard}）看到后直接放行，避免重复改写与重复计数。
  */
 const PASSED = Symbol('pvuv.transport.passed')
-/** sendBeacon 是同步调用：外层包装调用下一层期间置位，内层包装直接放行 */
+/**
+ * sendBeacon 的重入标记：外层包装把改写后的正文交给下一层期间置位，内层包装看到后直接放行。
+ * 依赖的假设：sendBeacon 及其外面各层包装都是同步调用，置位与复位之间不会让出执行权，
+ * 所以这期间不可能插入另一次 sendBeacon 调用。别的库若把 sendBeacon 包成异步再转发，
+ * 转发时标记已复位，内层会把已改写的正文再改写一次：结果幂等，只是丢弃计数可能多记，不会放行未改写的正文。
+ * 页面里的其他脚本无法读写这个模块私有变量。
+ */
 let beaconPassing = false
 const DROPS_KEY = '__pvuvDropped'
 
@@ -280,6 +286,7 @@ export function installPvuvTransportGuard(
         drop()
         return false
       }
+      // 只在同步调用下一层期间置位（见 beaconPassing 的说明）
       beaconPassing = true
       try {
         return original.call(this, reportUrl, rewritten)
