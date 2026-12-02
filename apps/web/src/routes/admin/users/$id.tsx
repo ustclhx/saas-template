@@ -23,7 +23,25 @@ import { templateConfig } from '../../../server/template-config.ts'
 export const Route = createFileRoute('/admin/users/$id')({
   loader: ({ params }) => getAdminUser({ data: { id: params.id } }),
   component: UserDetail,
+  // 不存在或非 UUID 的用户 id：404，沿用后台页框与空态
+  notFoundComponent: UserNotFound,
 })
+function UserNotFound() {
+  return (
+    <AdminPage
+      title={m.admin_user_details()}
+      actions={
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/admin/users" search={{ offset: 0 }}>
+            {m.admin_back_to_users()}
+          </Link>
+        </Button>
+      }
+    >
+      <EmptyState>{m.admin_user_not_found()}</EmptyState>
+    </AdminPage>
+  )
+}
 function UserDetail() {
   const data = Route.useLoaderData()
   const { admin } = Route.useRouteContext()

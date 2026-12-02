@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { FormAlert } from '../auth/auth-layout.tsx'
 import { HydratedControls } from '../workspace/components.tsx'
-import { CONVERSATION_TITLE_LENGTH, conversationTitle } from './conversation.ts'
+import { CONVERSATION_TITLE_LENGTH } from './conversation.ts'
 import {
   createConversation,
   type listConversations,
@@ -45,14 +45,14 @@ export function ConversationList({ slug, page }: { slug: string; page: Conversat
   return (
     <HydratedControls>
       <div className="flex items-center justify-between gap-4">
-        <h2 className="text-heading-lg font-semibold">Chats</h2>
+        <h2 className="text-heading-lg font-semibold">{m.chat_ui_chats()}</h2>
         <Button disabled={pending || page.readOnly} onClick={() => void create()}>
-          New chat
+          {m.chat_ui_new_chat()}
         </Button>
       </div>
       <FormAlert message={error} />
-      <section className="grid gap-3" aria-label="Conversations">
-        {page.active.length === 0 ? <p>No conversations yet.</p> : null}
+      <section className="grid gap-3" aria-label={m.chat_ui_list_label()}>
+        {page.active.length === 0 ? <p>{m.chat_ui_list_empty()}</p> : null}
         <ul className="grid gap-2">
           {page.active.map((item) => (
             <ConversationRow
@@ -66,8 +66,8 @@ export function ConversationList({ slug, page }: { slug: string; page: Conversat
         </ul>
       </section>
       {page.archived.length > 0 ? (
-        <section className="grid gap-3" aria-label="Archived conversations">
-          <h3 className="font-semibold">Archived</h3>
+        <section className="grid gap-3" aria-label={m.chat_ui_archived_label()}>
+          <h3 className="font-semibold">{m.chat_ui_archived()}</h3>
           <ul className="grid gap-2">
             {page.archived.map((item) => (
               <ConversationRow
@@ -100,7 +100,7 @@ function ConversationRow({
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(item.title)
   const [pending, setPending] = useState(false)
-  const name = conversationTitle(item.title)
+  const name = item.title || m.chat_ui_untitled()
 
   async function run(action: () => Promise<{ ok: true } | { ok: false; error: string }>) {
     setPending(true)
@@ -117,7 +117,7 @@ function ConversationRow({
     return (
       <li>
         <form
-          aria-label={`Rename ${name}`}
+          aria-label={m.chat_ui_rename_label({ name })}
           className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault()
@@ -129,7 +129,7 @@ function ConversationRow({
           }}
         >
           <p className="grid gap-1">
-            <Label htmlFor={`title-${item.id}`}>Conversation title</Label>
+            <Label htmlFor={`title-${item.id}`}>{m.chat_ui_title_label()}</Label>
             <Input
               id={`title-${item.id}`}
               value={title}
@@ -138,10 +138,10 @@ function ConversationRow({
             />
           </p>
           <Button type="submit" disabled={pending || !title.trim()}>
-            Save
+            {m.chat_ui_save()}
           </Button>
           <Button type="button" variant="ghost" onClick={() => setEditing(false)}>
-            Cancel
+            {m.common_cancel()}
           </Button>
         </form>
       </li>
@@ -174,7 +174,7 @@ function ConversationRow({
             setEditing(true)
           }}
         >
-          Rename
+          {m.chat_ui_rename()}
         </Button>
       )}
       <Button
@@ -189,7 +189,7 @@ function ConversationRow({
           )
         }
       >
-        {item.archived ? 'Unarchive' : 'Archive'}
+        {item.archived ? m.chat_ui_unarchive() : m.chat_ui_archive()}
       </Button>
     </li>
   )

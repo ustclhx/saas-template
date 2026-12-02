@@ -36,36 +36,39 @@ function UsagePage() {
           : { ...old, batches: result.batches, balance: result.balance },
       )
     } catch {
-      setMessage('Unable to load usage. Please try again.')
+      setMessage(m.usage_page_load_failed())
     } finally {
       setBusy(false)
     }
   }
   return (
     <div className="grid gap-6">
-      <TopbarPageTitle>Credit usage</TopbarPageTitle>
+      <TopbarPageTitle>{m.usage_page_title()}</TopbarPageTitle>
       {page.balance ? (
         <p>
-          Available: {page.balance.available} · Held: {page.balance.held} · Debt:{' '}
-          {page.balance.debt}
+          {m.usage_page_balance({
+            available: page.balance.available,
+            held: page.balance.held,
+            debt: page.balance.debt,
+          })}
         </p>
       ) : (
-        <p>Your own credit activity is shown below.</p>
+        <p>{m.usage_page_own_activity()}</p>
       )}
       {page.batches && (
         <section className="grid gap-3">
-          <h2 className="font-semibold">Credit batches</h2>
+          <h2 className="font-semibold">{m.usage_page_batches()}</h2>
           {/* 表格比手机屏宽时在盒内横向滚动，不撑宽页面；w-full 保持宽屏下铺满。
               单元格样式照账单页付款记录表；流水表日期不折行、长编号用小号等宽字，避免行高被挤高 */}
           <div className="overflow-x-auto rounded-lg border bg-card">
             <table className="w-full text-left">
               <thead className="border-b text-caption text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2 font-medium">Source</th>
-                  <th className="px-3 py-2 font-medium">Granted</th>
-                  <th className="px-3 py-2 font-medium">Remaining</th>
-                  <th className="px-3 py-2 font-medium">Status</th>
-                  <th className="px-3 py-2 font-medium">Expiry</th>
+                  <th className="px-3 py-2 font-medium">{m.usage_page_col_source()}</th>
+                  <th className="px-3 py-2 font-medium">{m.usage_page_col_granted()}</th>
+                  <th className="px-3 py-2 font-medium">{m.usage_page_col_remaining()}</th>
+                  <th className="px-3 py-2 font-medium">{m.usage_page_col_status()}</th>
+                  <th className="px-3 py-2 font-medium">{m.usage_page_col_expiry()}</th>
                 </tr>
               </thead>
               <tbody>
@@ -80,33 +83,33 @@ function UsagePage() {
                     <td className="px-3 py-2">
                       {batch.expiresAt
                         ? new Date(batch.expiresAt).toLocaleDateString('en-US', { timeZone: 'UTC' })
-                        : 'No expiry'}
+                        : m.usage_page_no_expiry()}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {page.batches.items.length === 0 && <p>No credit batches yet.</p>}
+          {page.batches.items.length === 0 && <p>{m.usage_page_batches_empty()}</p>}
           <Button
             disabled={!ready || busy || !page.batches.nextCursor}
             onClick={() => void next('batches')}
           >
-            Older batches
+            {m.usage_page_older_batches()}
           </Button>
         </section>
       )}
       <section className="grid gap-3">
-        <h2 className="font-semibold">Credit ledger</h2>
+        <h2 className="font-semibold">{m.usage_page_ledger()}</h2>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-left">
             <thead className="border-b text-caption text-muted-foreground">
               <tr>
-                <th className="px-3 py-2 font-medium">Date</th>
-                <th className="px-3 py-2 font-medium">Type</th>
-                <th className="px-3 py-2 text-right font-medium">Credits</th>
-                <th className="px-3 py-2 font-medium">Reference</th>
-                <th className="px-3 py-2 font-medium">Batch</th>
+                <th className="px-3 py-2 font-medium">{m.usage_page_col_date()}</th>
+                <th className="px-3 py-2 font-medium">{m.usage_page_col_type()}</th>
+                <th className="px-3 py-2 text-right font-medium">{m.usage_page_col_credits()}</th>
+                <th className="px-3 py-2 font-medium">{m.usage_page_col_reference()}</th>
+                <th className="px-3 py-2 font-medium">{m.usage_page_col_batch()}</th>
               </tr>
             </thead>
             <tbody>
@@ -136,12 +139,12 @@ function UsagePage() {
             </tbody>
           </table>
         </div>
-        {page.ledger.items.length === 0 && <p>No credit activity yet.</p>}
+        {page.ledger.items.length === 0 && <p>{m.usage_page_ledger_empty()}</p>}
         <Button
           disabled={!ready || busy || !page.ledger.nextCursor}
           onClick={() => void next('ledger')}
         >
-          Older activity
+          {m.usage_page_older_activity()}
         </Button>
       </section>
       {message && <p role="status">{message}</p>}

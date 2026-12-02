@@ -81,7 +81,7 @@ export const rejectAdminConfirmation = createServerFn({ method: 'POST' })
 
 // ---------------------------------------------------------------------------
 // 读取：确认页、待确认列表与导航计数（任务 4.3）。只读页面不要求重新验证（决策 5），
-// 视图不含执行参数与密文；记录不存在时返回 found: false，由页面展示「不存在」状态。
+// 视图不含执行参数与密文；记录不存在时抛出路由 notFound，页面返回 404 并展示「不存在」状态。
 // ---------------------------------------------------------------------------
 
 type View = NonNullable<Awaited<ReturnType<typeof getPendingAction>>>
@@ -121,14 +121,14 @@ async function liveCreditBalance(
 
 export const getAdminConfirmation = createServerFn({ method: 'GET' })
   .middleware([adminMiddleware])
-  .inputValidator(z.object({ id: z.string().max(64) }))
+  .inputValidator(z.object({ id: z.string() }))
   .handler(async ({ context, data }) => {
     const now = new Date()
     // 非 UUID 的链接直接视为不存在，不进数据库
     const view = z.uuid().safeParse(data.id).success
       ? await getPendingAction(context.db, data.id)
       : undefined
-    if (!view) return { found: false as const, now }
+    if (!view) throw notFound()
     const ids = [view.requestedBy, view.decidedBy].filter((id): id is string => id !== null)
     const people = await context.db
       .select({ id: user.id, email: user.email })
@@ -138,7 +138,6 @@ export const getAdminConfirmation = createServerFn({ method: 'GET' })
     return {
       // 待确认的积分调整：确认页按打开时的实时余额计算「当前 → 执行后」（发起时余额只作注明）
       liveBalance: await liveCreditBalance(context.db, view),
-      found: true as const,
       now,
       record: serializable(view),
       isOwner: view.requestedBy === context.admin.id,

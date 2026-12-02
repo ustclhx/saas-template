@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { adminMiddleware } from './admin.functions.ts'
 import { executeAdminAuthAction } from './impersonation.server.ts'
+import { adminRecordOr404 } from './record.ts'
 import { adminUserDetail, listAdminUsers } from './users.ts'
 
 export const getAdminUsers = createServerFn({ method: 'GET' })
@@ -15,8 +16,10 @@ export const getAdminUsers = createServerFn({ method: 'GET' })
 
 export const getAdminUser = createServerFn({ method: 'GET' })
   .middleware([adminMiddleware])
-  .validator(z.object({ id: z.uuid() }))
-  .handler(({ context, data }) => adminUserDetail(context.db, data.id))
+  .validator(z.object({ id: z.string() }))
+  .handler(({ context, data }) =>
+    adminRecordOr404(data.id, (id) => adminUserDetail(context.db, id)),
+  )
 
 export const setAdminUserBan = createServerFn({ method: 'POST' })
   .middleware([adminMiddleware])

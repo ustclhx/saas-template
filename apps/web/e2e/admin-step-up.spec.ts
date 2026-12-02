@@ -252,3 +252,22 @@ test('MCP 发起积分调整：打开确认链接、验证后确认，余额变�
     await sql.end()
   }
 })
+
+test('确认页：随机 UUID 与非 UUID 的链接返回 404，「不存在」面板可见，标签页标题不变', async ({
+  page,
+}) => {
+  const sql = fixtureDb()
+  try {
+    await makeAdmin(page, sql, 'step-up-missing')
+  } finally {
+    await sql.end()
+  }
+  for (const id of [randomUUID(), 'not-a-uuid']) {
+    const response = await page.goto(`/admin/confirm/${id}`)
+    expect(response?.status()).toBe(404)
+    await expect(page.getByText('Confirmation not found', { exact: true })).toBeVisible()
+    // 顶部返回按钮（aria-label）与面板内按钮同名
+    await expect(page.getByRole('link', { name: 'Back to confirmations' })).toHaveCount(2)
+    await expect(page).toHaveTitle('Confirm an AI-requested action')
+  }
+})

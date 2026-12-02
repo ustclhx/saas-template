@@ -78,5 +78,15 @@
   "chat_ui_unit_second": "秒",
   "chat_ui_not_found_title": "找不到这个对话",
   "chat_ui_not_found_body": "对话不存在，或你没有访问权限。",
-  "chat_ui_back_to_chats": "返回对话列表"
+  "chat_ui_back_to_chats": "返回对话列表",
+  "chat_ui_chats": "对话",
+  "chat_ui_list_label": "对话列表",
+  "chat_ui_list_empty": "还没有对话。",
+  "chat_ui_archived_label": "已归档的对话",
+  "chat_ui_archived": "已归档",
+  "chat_ui_rename": "重命名",
+  "chat_ui_rename_label": "重命名 {name}",
+  "chat_ui_title_label": "对话标题",
+  "chat_ui_save": "保存",
+  "chat_ui_unarchive": "取消归档"
 }

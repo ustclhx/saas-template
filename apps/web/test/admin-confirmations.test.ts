@@ -13,6 +13,7 @@ import {
 } from '@saas/db'
 import type { RateLimiter } from '@saas/platform'
 import { newId } from '@saas/shared'
+import { isNotFound } from '@tanstack/react-router'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { adminCache, cacheValues, createAdminTestDb } from './admin-test-resources.ts'
@@ -462,7 +463,7 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'] || !templateConfig.credits.
       // 发起后余额变化（另一笔发放）：确认页按打开时的实时余额计算「当前 → 执行后」
       await seed(5)
       const page = await view(admin.verified, id)
-      expect(page).toMatchObject({ found: true, liveBalance: 45 })
+      expect(page).toMatchObject({ liveBalance: 45 })
       expect(await confirm(admin.verified, id)).toMatchObject({ ok: true, status: 'done' })
       expect(await adminCreditBalance(db, workspace.id)).toBe(145)
       expect(
@@ -484,6 +485,12 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'] || !templateConfig.credits.
       })
       // 已结束的记录不再读实时余额
       expect(await view(admin.verified, id)).toMatchObject({ liveBalance: null })
+    })
+
+    it('不存在或非 UUID 的确认记录抛出路由 notFound（确认页返回 404）', async () => {
+      const admin = await createAdmin()
+      for (const id of [newId(), 'not-a-uuid'])
+        await expect(view(admin.verified, id)).rejects.toSatisfy(isNotFound)
     })
   },
 )

@@ -78,5 +78,15 @@
   "chat_ui_unit_second": "second",
   "chat_ui_not_found_title": "Conversation not found",
   "chat_ui_not_found_body": "This conversation does not exist or you do not have access to it.",
-  "chat_ui_back_to_chats": "Back to chats"
+  "chat_ui_back_to_chats": "Back to chats",
+  "chat_ui_chats": "Chats",
+  "chat_ui_list_label": "Conversations",
+  "chat_ui_list_empty": "No conversations yet.",
+  "chat_ui_archived_label": "Archived conversations",
+  "chat_ui_archived": "Archived",
+  "chat_ui_rename": "Rename",
+  "chat_ui_rename_label": "Rename {name}",
+  "chat_ui_title_label": "Conversation title",
+  "chat_ui_save": "Save",
+  "chat_ui_unarchive": "Unarchive"
 }
