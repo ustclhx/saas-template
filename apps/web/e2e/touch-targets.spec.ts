@@ -49,15 +49,39 @@ async function expectPointer(page: Page, device: Device) {
   expect(coarse, `${device} 组的 pointer: coarse`).toBe(device === 'mobile')
 }
 
+/**
+ * 整页截图。触屏组不能用 Playwright 的 fullPage：Chromium 截取视口之外的内容时会关掉触屏模拟，
+ * 截出的是鼠标外观，且之后 pointer: coarse 一直为 false（2026-12-02 用最小页面验证）。
+ * 改为把视口拉高到页面高度后截视口，截完恢复；桌面组保持 fullPage，与基线的截法一致。
+ */
+async function capture(page: Page, path: string, device: Device, fullPage: boolean) {
+  const viewport = page.viewportSize()
+  if (!fullPage || device === 'desktop' || !viewport) {
+    await page.screenshot({ path, fullPage, animations: 'disabled' })
+    return
+  }
+  const height = await page.evaluate(() => document.documentElement.scrollHeight)
+  await page.setViewportSize({ width: viewport.width, height: Math.max(height, viewport.height) })
+  try {
+    await expectPointer(page, device)
+    await page.screenshot({ path, animations: 'disabled' })
+  } finally {
+    await page.setViewportSize(viewport)
+  }
+}
+
 async function shoot(page: Page, name: string, device: Device, scheme: Scheme, fullPage: boolean) {
   await expectPointer(page, device)
   await page.evaluate(() => document.fonts.ready)
   mkdirSync(evidenceDir, { recursive: true })
   const base = join(evidenceDir, `${name}-${device}-${scheme}`)
-  await page.screenshot({ path: `${base}.png`, fullPage, animations: 'disabled' })
+  await capture(page, `${base}.png`, device, fullPage)
+  // 截图后再确认一次：指针类型在截图过程中被改掉时，这张截图不能当作触屏证据
+  await expectPointer(page, device)
   if (!hitOverlay) return
   await page.addStyleTag({ content: HIT_OVERLAY_CSS })
-  await page.screenshot({ path: `${base}-hit.png`, fullPage, animations: 'disabled' })
+  await capture(page, `${base}-hit.png`, device, fullPage)
+  await expectPointer(page, device)
 }
 
 // 管理员夹具只建一次：注册、提升为管理员并写一条带共享同意的反馈，
