@@ -36,6 +36,8 @@ export const buttonVariants = cva(
     "[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
     surface,
     touchHitClass,
+    // 调用方用 static 去掉定位时，::after 会以外层定位元素为参照铺开，触屏上改为不生成扩展区
+    'pointer-coarse:[&.static]:after:hidden',
   ],
   {
     variants: {

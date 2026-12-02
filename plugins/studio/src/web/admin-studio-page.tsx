@@ -328,7 +328,8 @@ export function AdminStudioPage({
       cell: (row) => {
         const disabled = busy !== null
         return (
-          <div className="flex flex-wrap items-center gap-1.5">
+          // 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻按钮（设计规范 §4 触控目标）
+          <div className="flex flex-wrap items-center gap-1.5 pointer-coarse:gap-2">
             {canRestore(row) ? (
               <Button
                 type="button"

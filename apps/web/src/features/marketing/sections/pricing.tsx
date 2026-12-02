@@ -70,7 +70,8 @@ export function Pricing({ plans: initialPlans }: { plans: readonly PricingPlan[]
       subtitle={m.marketing_pricing_subtitle()}
     >
       {hasYearly && (
-        <fieldset className="mx-auto flex rounded-lg border p-1">
+        // 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻选项（设计规范 §4 触控目标）
+        <fieldset className="mx-auto flex rounded-lg border p-1 pointer-coarse:gap-2">
           <legend className="sr-only">{m.marketing_pricing_title()}</legend>
           {(['month', 'year'] as const).map((value) => (
             <Button

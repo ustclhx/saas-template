@@ -209,7 +209,8 @@ function MessageFeedback({
       <div
         role="group"
         aria-label={labels.group}
-        className="-ml-1.5 flex flex-wrap items-center gap-0.5"
+        // 模板改动：触屏上小图标按钮的点击区域扩到 44×44，间距加到 8 才不会盖住相邻按钮（§4 触控目标规则 2）
+        className="-ml-1.5 flex flex-wrap items-center gap-0.5 pointer-coarse:gap-2"
       >
         {actions}
         <Button

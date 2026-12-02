@@ -7,12 +7,13 @@ import { type BrowserContext, expect, type Locator, type Page, test } from '@pla
 import { newId } from '@saas/shared'
 import { actor } from './billing-actions-helper.ts'
 import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
+import { expectNoTouchHitOverlap } from './touch-hit.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 触屏验收截图（openspec add-ui-touch-targets 任务 2.1、design 决策 8）：
 // 390 宽触屏模拟（pointer: coarse）与 1440 宽桌面对照，浅色与深色，截图写入证据目录供设计师评审。
 // 高度断言（任务 3.6）：触屏上登录表单的输入框与提交按钮 44、后台行操作 sm 按钮仍为 32、
-// 菜单项不低于 44；桌面上常规按钮与输入框仍为 36。
+// 菜单项不低于 44；桌面上常规按钮与输入框仍为 36。每个触屏页面另做点击区域相交检查（e2e/touch-hit.ts）。
 // 运行：pnpm --filter @saas/web exec playwright test -c playwright.touch-targets.config.ts
 // TOUCH_HIT_OVERLAY=1 时每页另存一张带点击区域叠加的 `-hit` 截图，用于核对相邻控件规则。
 
@@ -243,6 +244,28 @@ const mobilePages: ReadonlyArray<{
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     },
   },
+  // 对话消息下方的复制、赞、踩（小图标按钮，触屏上间距 8，评审 R1）与嵌入式对话
+  {
+    name: 'business-chat',
+    fullPage: true,
+    section: '#business-chat',
+    async open(page) {
+      await page.goto('/dev/ui#business-chat')
+      await hydrated(page)
+      await expect(page.locator('#business-chat')).toBeVisible()
+    },
+  },
+  // 每日领取提示：sm 与 icon-sm 并排（触屏上间距 8，评审 R1）
+  {
+    name: 'business-credits',
+    fullPage: true,
+    section: '#business-credits',
+    async open(page) {
+      await page.goto('/dev/ui#business-credits')
+      await hydrated(page)
+      await expect(page.locator('#business-credits')).toBeVisible()
+    },
+  },
   // 卡片内（inline）的空状态与错误状态：操作按钮为 sm，触屏上外观不变，只扩大点击区域
   {
     name: 'page-states',
@@ -306,6 +329,8 @@ test.describe('触屏 390×844', () => {
           await expectPointer(page, 'mobile')
           await open(page)
           await check?.(page)
+          // 每页都检查：小号按钮扩大的点击区域不盖住相邻控件的可见区域（规则 1、2）
+          await expectNoTouchHitOverlap(page)
           await shoot(page, name, 'mobile', scheme, fullPage, section)
         })
       }

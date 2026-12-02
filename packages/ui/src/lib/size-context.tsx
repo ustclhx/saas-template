@@ -99,12 +99,18 @@ const sizeMap: Record<SizeVariant, SizeClasses> = {
 // 模板改动：触屏（粗指针）触控目标的类名（openspec add-ui-touch-targets 决策 2）。
 // 外观小于 44 的控件不长高，而是用 ::after 把点击区域扩到不小于 44×44，以控件为中心；
 // 控件本身已不小于 44 时与控件重合，没有副作用。Button 的 ::before 是底色层，所以用 ::after。
-// 使用方须是定位元素（relative），扩展区才以控件为参照。
+// 使用方必须是定位元素（relative / absolute / fixed / sticky）：::after 以最近的定位祖先为参照，
+// 控件是 static 时扩展区会以外层某个定位元素为参照（size-full 取它的尺寸），盖住一大片无关区域。
+// Button 自带 relative，并在 className 含 static 时隐藏 ::after 兜底（button.tsx）。
+// 扩展区会盖住间距小于扩展量的相邻控件：相邻触控目标的可见外框之间至少 8px（§4 触控目标规则 1、2），
+// 由 apps/web/e2e/touch-hit.ts 的相交检查核对（ui-preview 与 touch-targets 两组 e2e）。
+// 绝对定位的 ::after 计入滚动容器的可滚动区域：贴着 overflow-auto 容器边缘时会多出滚动范围（规则 3）。
 const touchHitClass =
   'pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-1/2'
-/** 只做纵向扩展：用于横向排得很紧、不能加大间距的一组图标按钮，横向点击区域保持可见宽度 */
+/** 只做纵向扩展：用于横向排得很紧、不能加大间距的一组图标按钮，横向点击区域保持可见宽度。
+ *  `min-w-0` 让它经 `cn()` 叠在 Button（基础类带 touchHitClass）上时，去掉 touchHitClass 的横向 44 下限 */
 const touchHitYClass =
-  'pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:w-full pointer-coarse:after:h-full pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-1/2'
+  'pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-w-0 pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-1/2'
 /** 带标签的整行（RadioGroup 行、Switch 行、包住 Checkbox 的 Label）在触屏上的行高下限 */
 const touchRowClass = 'pointer-coarse:min-h-11'
 

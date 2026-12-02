@@ -373,7 +373,8 @@ function PanelList({
       {rows.map((row) => {
         const unread = !row.readAt
         return (
-          <li key={row.id} className="flex items-start gap-0.5">
+          // 触屏平板（md 以上用弹层）上「标为已读」是小图标按钮，间距加到 8 才不盖住左侧通知行
+          <li key={row.id} className="flex items-start gap-0.5 pointer-coarse:gap-2">
             <button
               type="button"
               id={`${rowIdPrefix}${row.id}`}

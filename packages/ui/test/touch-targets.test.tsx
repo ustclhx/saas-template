@@ -14,7 +14,12 @@ import {
   Select,
   SelectTrigger,
 } from '../src/index.ts'
-import { SizeProvider, touchHitClass, touchRowClass } from '../src/lib/size-context.tsx'
+import {
+  SizeProvider,
+  touchHitClass,
+  touchHitYClass,
+  touchRowClass,
+} from '../src/lib/size-context.tsx'
 import { cn } from '../src/lib/utils.ts'
 
 // 触屏触控目标（openspec add-ui-touch-targets 决策 7）：jsdom 不计算媒体查询，
@@ -128,6 +133,30 @@ describe('触屏触控目标', () => {
       'size-8',
       'pointer-coarse:size-8',
     ])
+  })
+
+  it('touchHitYClass 叠在 Button 上只做纵向扩展：去掉横向 44 下限', () => {
+    const cls = classes(
+      firstTag(
+        renderToString(
+          <Button size="icon-sm" className={touchHitYClass}>
+            Go
+          </Button>,
+        ),
+        'button',
+      ),
+    )
+    expect(cls).toEqual(
+      expect.arrayContaining(['pointer-coarse:after:min-w-0', 'pointer-coarse:after:min-h-11']),
+    )
+    expect(cls).not.toContain('pointer-coarse:after:min-w-11')
+  })
+
+  it('Button 被调用方设为 static 时触屏上不生成扩展区（::after 需要按钮是定位元素）', () => {
+    const cls = classes(firstTag(renderToString(<Button size="sm">Go</Button>), 'button'))
+    expect(cls).toEqual(
+      expect.arrayContaining(['relative', 'pointer-coarse:[&.static]:after:hidden']),
+    )
   })
 
   it('对话输入区的发送按钮在触屏上保持 32，点击区域仍扩到 44', () => {

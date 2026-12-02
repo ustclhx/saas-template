@@ -464,7 +464,9 @@ export function StudioView({
                       <legend className="mb-1.5 font-medium text-caption">
                         {m.studio_presets()}
                       </legend>
-                      <div className="flex gap-1.5 max-md:overflow-x-auto md:flex-wrap">
+                      {/* 触屏上间距加到 8；手机上是横向滚动条，上下各留 8 容纳按钮扩大的点击区域，
+                          否则扩展区会让滚动容器多出纵向滚动（负外边距抵消，版面不变） */}
+                      <div className="flex gap-1.5 max-md:overflow-x-auto md:flex-wrap pointer-coarse:-my-2 pointer-coarse:gap-2 pointer-coarse:py-2">
                         {presets.map((preset) => {
                           const selected = preset.id === presetId
                           return (
@@ -928,7 +930,8 @@ function Results({
                     className="h-auto max-h-120 w-full rounded-lg bg-secondary object-contain"
                   />
                 )}
-                <div className="flex flex-wrap items-center gap-1.5">
+                {/* 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻按钮 */}
+                <div className="flex flex-wrap items-center gap-1.5 pointer-coarse:gap-2">
                   {work ? (
                     <>
                       <Badge color={studioWorkBadge(work).color} data-testid="studio-result-state">

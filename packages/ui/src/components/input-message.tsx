@@ -270,6 +270,9 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
                 compact
                   ? 'gap-1 px-1.5 pt-1 pb-1.5'
                   : 'gap-1 px-1.5 pt-1 pb-1.5 @chat-message:gap-1.5 @chat-message:px-2 @chat-message:pt-1.5 @chat-message:pb-2',
+                // 模板改动：触屏上发送按钮与插槽中小号按钮的点击区域向上扩 6–8px，与输入框之间留足 8，
+                // 扩展区才不会盖住输入框底边（§4 触控目标规则 1）
+                'pointer-coarse:pt-2 @chat-message:pointer-coarse:pt-2',
               )}
             >
               <div className="flex min-w-0 items-center gap-1 @chat-message:gap-1.5">{leading}</div>

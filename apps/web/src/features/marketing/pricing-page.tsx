@@ -153,7 +153,8 @@ export function PricingGroups({
                 desc={m.pricing_page_subscriptions_desc()}
               />
               {hasYearly && (
-                <fieldset className="inline-flex gap-0.5 rounded-lg bg-muted p-0.5">
+                // 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻选项（设计规范 §4 触控目标）
+                <fieldset className="inline-flex gap-0.5 rounded-lg bg-muted p-0.5 pointer-coarse:gap-2">
                   <legend className="sr-only">{m.pricing_page_cycle()}</legend>
                   {(['month', 'year'] as const).map((value) => (
                     <Button

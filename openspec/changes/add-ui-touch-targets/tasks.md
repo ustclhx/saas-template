@@ -111,9 +111,14 @@
   - 桌面截图与基线无差异；
   - 设计师评审通过。
 
-  完成（设计师评审待协调者确认）：另加断言 `/dev/ui#chat` 的发送按钮触屏高 32。第 2 组脚本的触屏整页截图用 `fullPage`，
+  完成（设计师 2026-12-02 看图评审通过，协调者转达）：另加断言 `/dev/ui#chat` 的发送按钮触屏高 32。第 2 组脚本的触屏整页截图用 `fullPage`，
   Chromium 截取视口之外时会关掉触屏模拟（截出鼠标外观），改为拉高视口截取并在截图后再断言指针类型；
   基线按修正后的脚本在 main a5650177 上重截。截图与对照说明在证据库 `add-ui-touch-targets/touch-targets/`。
+  评审 R1（相邻小号按钮的扩展区盖住邻居）在本组一并处理：
+  - 全量扫描 packages/ui、apps/web、plugins 中小号 Button 与相邻控件间距小于 8 的位置，逐个按规则 1、2 处理（清单与处理方式见 PR #569 描述），
+    其中包括 4.4 的两处与 5.1 的三处 studio 位置；输入区工具条触屏上 `pt-2`，发送按钮扩展区不再盖住输入框底边；
+  - 新增 `e2e/touch-hit.ts` 相交检查：touch-targets 每个触屏页面、`ui-preview.spec.ts` 对整个 `/dev/ui`（Nightly 完整 e2e 会运行）；
+  - 登录页触屏 44 / 鼠标 36 的高度断言放进 CI 的 e2e-smoke（`smoke.spec.ts`，约 0.5 秒）。
 - [x] 3.7 文档与指纹（决策 9）：
   - `docs/design-system.md` §3.3 density 一行补触屏说明；
   - §4「规则」加「触控目标」一条：判断方式、各尺寸取值、规则 1–3、compact 输入框的限制，并引用原型索引 touch-targets 一行；
@@ -138,11 +143,13 @@
   - `switch.tsx:324` default 加 `touchRowClass`，无标签时加 `touchHitClass`。
 
   验证：`components.test.tsx` 断言包住 Checkbox 的 Label 带触屏行高、不含 Checkbox 的 Label 不带；后台设置页（`routes/admin/settings.tsx:100`）触屏截图中复选框整行高 44。
-- [ ] 4.4 组件内间距不足 8 的小按钮组（决策 5 规则 2）：
+- [x] 4.4 组件内间距不足 8 的小按钮组（决策 5 规则 2）：
   - `message-feedback.tsx:209`：`gap-0.5`，两个 icon-sm 与一个 compact 按钮。改 `pointer-coarse:gap-2`；若设计师不接受触屏上变宽，改用 `touchHitYClass`；
   - `daily-claim-notice.tsx:89`：`gap-1`，一个 sm 与一个 icon-sm。改 `pointer-coarse:gap-2`。
 
   验证：带 `-hit` 叠加的触屏截图中扩展区不盖住相邻按钮；设计师评审通过。
+  完成：在第 3 组 PR #569 中按评审 R1 一并完成（两处都改 `pointer-coarse:gap-2`），`-hit` 叠加图 `business-chat`、`business-credits` 交设计师看。
+  `UPSTREAM.md` 的 message-feedback、daily-claim-notice 两行已在该 PR 补写，4.6 不必重复。
 - [ ] 4.5 紧凑密度的列表行（决策 6，选 A，使用者已确认）：
   - `sizeMap` 增加 `row` 字段（default 同 `control`，compact 为 `h-7 pointer-coarse:h-11`）；Select 选项（`select.tsx:678`）、Combobox 选项（`combobox.tsx:1572`）、MenuItem（`menu-item.tsx:190`）、命令面板行（`command-menu.tsx:1365`）改读 `row`；侧边栏 sm / compact 条目与 RadioGroup compact 行加 `pointer-coarse:min-h-11`；
 
@@ -164,7 +171,7 @@
   - `plugins/studio/src/web/ui/works-view.tsx:497`：`gap-1.5`，两个 compact 按钮，只在 md 以上显示，平板横屏会命中；
   - `apps/web/src/routes/app/$slug/billing.tsx:421-432`：Checkbox 与 Label 是兄弟元素，改成 Label 包住 Checkbox，否则整行不可点。
 
-  前三处改 `pointer-coarse:gap-2`。复核命令：
+  前三处改 `pointer-coarse:gap-2`（已在第 3 组 PR #569 中按评审 R1 完成，本组只剩 billing.tsx 一处与复核）。复核命令：
   ```sh
   grep -rnE 'className="[^"]*\b(gap|gap-x|space-x)-(0|0\.5|1|1\.5|px)\b' apps/web/src plugins --include='*.tsx'
   ```
@@ -193,6 +200,25 @@
 
   验证：工作台手机抽屉截图中底部两个入口高 44。
 - [ ] 5.5 页面层验证：`pnpm check`（含 `check:ui`）、`pnpm typecheck`、`pnpm test` 通过；插件全部启用与全部停用两种构建都通过（`pnpm build`）；第 2 组脚本截图交设计师评审。
+- [ ] 5.6 和输入框、选择器并排在同一行的按钮用常规尺寸，不用小号（设计师 2026-12-02 在 PR #569 评审中定的规则）：
+  - 后台各筛选条的 Apply、Reset 改为常规尺寸（鼠标上 32 → 36，与 36 高输入框对齐；触屏上 44 对 44）；
+  - 行内操作、表格行尾、分页、页头的小号按钮不在此列，保持小号；
+  - 规则写进 `docs/design-system.md` 的按钮用法。
+
+  验证：改动前后的桌面与触屏截图交设计师。
+- [ ] 5.7 滚动容器边缘的小号按钮（规则 3）：绝对定位的 `::after` 计入滚动容器的可滚动区域，小号按钮贴着 `overflow-auto` /
+  `overflow-x-auto` 容器边缘时，触屏上会多出约 8px 滚动范围或滚动条。逐个列出这类容器（DataTable 外框、横向滚动的标签条与按钮条、
+  对话与通知列表等），实测有无多出的滚动，有则给容器留出与扩展量相同的内边距（如 studio 预设条的 `pointer-coarse:py-2 pointer-coarse:-my-2`）。
+  卡片 `overflow-hidden` 裁掉扩展区的情况一并记录（如 studio 作品卡片手机上「更多」按钮距右边缘 4px）。
+
+  验证：清单、实测结果与处理方式写进 PR 描述，有改动的附触屏截图。
+- [ ] 5.8 不是按钮的小目标（方案 A 未覆盖，设计师 2026-12-02 要求）：先列清单与实测高度交设计师，由设计师定哪些加高或扩大点击区域，不自行处理：
+  - 文字链接形式的操作：登录页的 Forgot password?、Sign up（高度二十几像素）；
+  - 导航链接：公开页页头的 Pricing、Blog、Guides，面包屑，后台在手机上折行排开的导航项（都不到 44 且排得很近）。
+
+  验证：清单（位置、实测高度、相邻间距）与触屏截图交设计师，设计师的决定记入本条。
+- [ ] 5.9 补一张触屏下 Tabs 的截图（`segmentItem` 触屏 36，加内边距 44）；第 4 组先做时由第 4 组带上。截图一律用「拉高视口截整页」，
+  不用 Playwright 的 `fullPage`（会关掉触屏模拟，见 3.6）。
 
 ## 6. 发布与衍生项目（协调者，合并后，不提前勾选）
 
