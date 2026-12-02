@@ -5,7 +5,7 @@ import {
   mediaFallbackReport,
   parseMediaSchema,
 } from '@saas/ai/client'
-import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger } from '@saas/ui'
+import { Button, cn, Input, Select, SelectContent, SelectItem, SelectTrigger } from '@saas/ui'
 import { useId, useMemo } from 'react'
 import { m } from '../../paraglide/messages.js'
 
@@ -305,37 +305,56 @@ function ParamMapEditor({
     <div className="grid min-w-0 gap-2">
       <p className="font-medium text-body">{m.admin_fallback_param_map()}</p>
       <p className="text-muted-foreground text-body">{m.admin_fallback_param_map_hint()}</p>
-      {rows.map((row, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: 映射行按位置编辑，没有稳定 ID。
-        <div key={index} className="flex flex-wrap items-end gap-2">
-          <label className="grid min-w-0 flex-1 gap-2 text-body" htmlFor={`${id}-from-${index}`}>
-            {m.admin_fallback_primary_param()}
-            <Input
-              id={`${id}-from-${index}`}
-              className="font-mono"
-              value={row.from}
-              onChange={(event) => set(index, { from: event.target.value })}
-            />
-          </label>
-          <label className="grid min-w-0 flex-1 gap-2 text-body" htmlFor={`${id}-to-${index}`}>
-            {m.admin_fallback_target_param()}
-            <Input
-              id={`${id}-to-${index}`}
-              className="font-mono"
-              value={row.to}
-              onChange={(event) => set(index, { to: event.target.value })}
-            />
-          </label>
-          {/* 与输入框并排的按钮用常规尺寸（设计规范 §4 触控目标） */}
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => onChange(rows.filter((_, i) => i !== index))}
-          >
-            {m.admin_remove_param_mapping()}
-          </Button>
+      {/* 640 以下每条映射上下堆叠（两个输入框并排时各只有六十多像素宽），映射之间 gap-4 加分隔线；
+          640 及以上保持一行，间距与原来一致。没有映射时不渲染外层，免得多出一档 gap */}
+      {rows.length > 0 && (
+        <div className="grid min-w-0 gap-4 sm:gap-2">
+          {rows.map((row, index) => (
+            <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: 映射行按位置编辑，没有稳定 ID。
+              key={index}
+              className={cn(
+                'flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:gap-2',
+                index > 0 && 'border-t pt-4 sm:border-t-0 sm:pt-0',
+              )}
+            >
+              <label
+                className="grid min-w-0 gap-1.5 text-body sm:flex-1 sm:gap-2"
+                htmlFor={`${id}-from-${index}`}
+              >
+                {m.admin_fallback_primary_param()}
+                <Input
+                  id={`${id}-from-${index}`}
+                  className="font-mono"
+                  value={row.from}
+                  onChange={(event) => set(index, { from: event.target.value })}
+                />
+              </label>
+              <label
+                className="grid min-w-0 gap-1.5 text-body sm:flex-1 sm:gap-2"
+                htmlFor={`${id}-to-${index}`}
+              >
+                {m.admin_fallback_target_param()}
+                <Input
+                  id={`${id}-to-${index}`}
+                  className="font-mono"
+                  value={row.to}
+                  onChange={(event) => set(index, { to: event.target.value })}
+                />
+              </label>
+              {/* 常规尺寸（设计规范 §4 触控目标）：桌面与输入框并排；手机上另起一行靠左，也不另分大小 */}
+              <Button
+                type="button"
+                variant="ghost"
+                className="self-start sm:self-auto"
+                onClick={() => onChange(rows.filter((_, i) => i !== index))}
+              >
+                {m.admin_remove_param_mapping()}
+              </Button>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       <Button
         type="button"
         variant="outline"

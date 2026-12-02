@@ -18,6 +18,14 @@ export default async function touchTargetsSetup() {
   // catalog-setup 已确认 DATABASE_URL 指向隔离的 worktree 库
   await deactivateSmokeCatalog(readLocalEnv('DATABASE_URL') as string)
 
+  // 进程被强杀（kill -9、终端直接关闭）时返回的恢复函数不会执行：这些价格留在启用状态，
+  // 下一次运行的 update 只挑 active=false 的行，不会记下这些已启用的价格，结束后也不会恢复，需要手动停用。
+  // 不按上面的固定条件统一停用，免得把开发者自己手动启用的价格也停掉；先列出再按 id 停用要恢复的：
+  //   docker compose -f infra/local/docker-compose.yml exec -T postgres psql -U postgres -d <worktree 库名> -c \
+  //     "select pp.id, p.key, pp.interval, pp.active from plan_price pp join plan p on p.id = pp.plan_id
+  //      where p.key in ('pro','team') and pp.provider = 'stripe' and pp.interval is not null"
+  //   …  -c "update plan_price set active = false where id in ('<id>', '<id>')"
+  // 库名见 .env.worktree 的 DATABASE_URL；开发服务器缓存价格目录 1 小时，停用后重启它。
   const sql = fixtureDb()
   let activated: string[]
   try {
