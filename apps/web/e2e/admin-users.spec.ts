@@ -299,5 +299,7 @@ test('不存在或非 UUID 的用户与空间详情返回 404，页框与返回�
       expect(response?.status()).toBe(404)
       await expect(page.getByText(message, { exact: true })).toBeVisible()
       await expect(page.getByRole('link', { name: back })).toBeVisible()
+      // 404 时标签页标题仍是后台详情页原来的标题
+      await expect(page).toHaveTitle('Admin')
     }
 })
