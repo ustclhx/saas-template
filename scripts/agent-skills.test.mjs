@@ -63,7 +63,7 @@ test('页面技能第 1 步检查原型索引，缺失时转入 ui-design', () =
     assert.match(first, /docs\/design-system\/prototypes\/README\.md/, `${name} 缺少模板原型索引`)
     assert.match(
       first,
-      /`docs\/design-system\.md` §8\.2[^\n]*同名 PNG/,
+      /`docs\/design-system\.md` §8\.2[^\n]*同名 PNG 或[^\n]*`PNG\.md`[^\n]*存量豁免/,
       `${name} 缺少 PNG 关卡引用`,
     )
     if (name !== 'ui-design') assert.match(first, /转入 `ui-design`/)
@@ -118,6 +118,8 @@ test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 
   assert.match(matrix, /768 宽/)
   assert.match(matrix, /溢出验收语言/)
   assert.match(copy, /每块画板[^\n]*原尺寸 PNG/)
+  assert.match(copy, /All artboards \(\.png\)[\s\S]*PNG 1×/)
+  assert.match(copy, /`PNG\.md`[^\n]*「未导出」和原因/)
   assert.match(
     acceptance,
     /playwright screenshot[^\n]*--viewport-size=768,1024[^\n]*--color-scheme=light/,
@@ -128,5 +130,10 @@ test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 
   )
 
   const [, gate] = read('docs/design-system.md').split(/\n### 8\.[23] /)
-  assert.match(gate, /^- \*\*关卡检查\*\*[^\n]*\.dc\.html[^\n]*同名 PNG/m)
+  assert.match(gate, /^- \*\*关卡检查\*\*[^\n]*\.dc\.html[^\n]*同名 PNG[^\n]*`PNG\.md`/m)
+  assert.match(gate, /2026-12-02 之前登记的行豁免 PNG/)
+  if (!derived) {
+    const index = read('docs/design-system/prototypes/README.md')
+    assert.match(index, /\[设计规范 §8\.2\][^\n]*同名 PNG 或[^\n]*`PNG\.md`[^\n]*存量豁免/)
+  }
 })
