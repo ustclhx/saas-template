@@ -1,5 +1,6 @@
 import type { RateLimiter } from '@saas/platform'
 import { AppError } from '@saas/shared'
+import { log } from '@saas/shared/log'
 import type { BetterAuthPlugin } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 
@@ -7,6 +8,7 @@ import { APIError, createAuthMiddleware } from 'better-auth/api'
  * 认证入口防刷（specs/user-auth「认证入口防刷」，docs/04-auth-and-tenancy.md §1）：
  * 注册、登录、发送验证码 / 魔法链接、找回密码在执行前依次检查
  * 1. RL_AUTH 按 IP 限流；2. Turnstile 令牌（启用时）；3. RL_AUTH 按邮箱限流。
+ * Turnstile 令牌被拒返回 403 `TURNSTILE_FAILED`，校验服务不可用返回 503 `TURNSTILE_UNAVAILABLE`，两者都不放行。
  * 验证邮箱与重置密码的消费接口只检查同一组 IP / 邮箱额度，不要求 Turnstile。
  * 任一不通过即返回错误，接口本身不执行，因此不会创建用户或发送邮件。
  * 只拦截经 `auth.handler` 进入的 HTTP 请求；服务端直接调用 `auth.api.*` 视为可信调用。
@@ -54,6 +56,8 @@ export interface AuthProtectionOptions {
   readonly turnstileSecret: string | null
   /** 可信运行时入口解析的本请求 IP；业务不读取转发头。 */
   readonly clientIp?: string | null | undefined
+  /** 仅测试注入 siteverify 超时；业务调用方不传 */
+  readonly turnstileTimeoutMs?: number | undefined
 }
 
 const encoder = new TextEncoder()
@@ -71,24 +75,154 @@ function tooManyRequests(): never {
   })
 }
 
-/** 调用 Turnstile siteverify；网络错误或非 2xx 视为校验失败（fail closed）。 */
-export async function verifyTurnstile(
+/**
+ * siteverify 的等待上限（design D1）：同一个 signal 覆盖请求与读取响应体。
+ * 官方文档要求设置合理超时但未给出数值；8 s 保住实测 7.6 s 的成功长尾，整条请求约 8.5 s 内返回。
+ */
+export const TURNSTILE_SITEVERIFY_TIMEOUT_MS = 8_000
+/** 官方 Token characteristics：令牌最长 2048 字符；超长令牌完全由调用方控制，直接拒绝。 */
+const TURNSTILE_TOKEN_MAX_LENGTH = 2048
+/** 我方密钥缺失或无效：攻击者无法触发，按不可用处理并记 error（design D2 方案 B）。 */
+const MISCONFIGURED_CODES = new Set(['missing-input-secret', 'invalid-input-secret'])
+
+/** 调用入口，只用于日志的 `source` 字段 */
+export type TurnstileSource = 'auth' | 'growth' | 'studio-report'
+export type TurnstileUnavailableReason =
+  | 'timeout'
+  | 'network'
+  | 'http_status'
+  | 'invalid_response'
+  | 'internal_error'
+
+/** design D2：只有 `passed` 放行；其余一律拒绝（fail closed）。 */
+export type TurnstileResult =
+  | { readonly outcome: 'passed' }
+  | { readonly outcome: 'rejected' }
+  | { readonly outcome: 'unavailable'; readonly reason: TurnstileUnavailableReason }
+  | { readonly outcome: 'misconfigured' }
+
+export interface CheckTurnstileOptions {
+  readonly source: TurnstileSource
+  /** 仅测试注入；业务调用方不传，使用全局 fetch */
+  readonly fetch?: typeof fetch | undefined
+  /** 仅测试注入；业务调用方不传，使用 TURNSTILE_SITEVERIFY_TIMEOUT_MS */
+  readonly timeoutMs?: number | undefined
+}
+
+/**
+ * 调用 Turnstile siteverify 并分类（design D2）：
+ * - `passed`：HTTP 2xx 且 `success === true`，这是唯一放行的分支；
+ * - `misconfigured`：error-codes 含我方密钥错误（优先级最高）；
+ * - `unavailable`：超时、网络异常、非 2xx、响应不是 JSON 或 `success` 不是布尔值、`internal-error`；
+ * - `rejected`：其余 `success: false`（含未知错误码），以及令牌缺失、为空或超长（不调用 siteverify）。
+ * 日志只记入口、分类原因、HTTP 状态、耗时、异常类名与密钥错误码，不记令牌、secret、IP 或异常 message。
+ */
+export async function checkTurnstile(
   secret: string,
-  token: string,
+  token: string | null | undefined,
   remoteIp: string | null,
-): Promise<boolean> {
+  options: CheckTurnstileOptions,
+): Promise<TurnstileResult> {
+  if (!token || token.length > TURNSTILE_TOKEN_MAX_LENGTH) return { outcome: 'rejected' }
+  const { source } = options
   const body = new FormData()
   body.set('secret', secret)
   body.set('response', token)
   if (remoteIp) body.set('remoteip', remoteIp)
-  try {
-    const res = await fetch(TURNSTILE_SITEVERIFY_URL, { method: 'POST', body })
-    if (!res.ok) return false
-    const result = (await res.json()) as { success?: unknown }
-    return result.success === true
-  } catch {
-    return false
+  const signal = AbortSignal.timeout(options.timeoutMs ?? TURNSTILE_SITEVERIFY_TIMEOUT_MS)
+  const started = Date.now()
+  const unavailable = (
+    reason: TurnstileUnavailableReason,
+    fields: { httpStatus?: number; errorName?: string } = {},
+  ): TurnstileResult => {
+    log.warn('turnstile.siteverify.unavailable', {
+      source,
+      reason,
+      ...fields,
+      durationMs: Date.now() - started,
+    })
+    return { outcome: 'unavailable', reason }
   }
+
+  let res: Response
+  try {
+    res = await (options.fetch ?? fetch)(TURNSTILE_SITEVERIFY_URL, {
+      method: 'POST',
+      body,
+      signal,
+    })
+  } catch (error) {
+    return unavailable(signal.aborted ? 'timeout' : 'network', { errorName: errorName(error) })
+  }
+  if (!res.ok) {
+    // 释放连接；响应体内容不读取也不记录
+    await res.body?.cancel().catch(() => {})
+    return unavailable('http_status', { httpStatus: res.status })
+  }
+  let result: unknown
+  try {
+    result = await res.json()
+  } catch (error) {
+    if (signal.aborted) return unavailable('timeout', { errorName: errorName(error) })
+    return unavailable(error instanceof SyntaxError ? 'invalid_response' : 'network', {
+      httpStatus: res.status,
+      errorName: errorName(error),
+    })
+  }
+  const success = (result as { success?: unknown } | null)?.success
+  if (typeof success !== 'boolean')
+    return unavailable('invalid_response', { httpStatus: res.status })
+  if (success) return { outcome: 'passed' }
+
+  const rawCodes = (result as { 'error-codes'?: unknown })['error-codes']
+  const codes = Array.isArray(rawCodes)
+    ? rawCodes.filter((code): code is string => typeof code === 'string')
+    : []
+  const misconfigured = codes.filter((code) => MISCONFIGURED_CODES.has(code))
+  if (misconfigured.length > 0) {
+    log.error('turnstile.siteverify.misconfigured', { source, errorCodes: misconfigured })
+    return { outcome: 'misconfigured' }
+  }
+  if (codes.includes('internal-error'))
+    return unavailable('internal_error', { httpStatus: res.status })
+  return { outcome: 'rejected' }
+}
+
+/** 只记异常类名：message 可能带上游 URL 或返回内容 */
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error
+}
+
+export interface RequireTurnstileOptions extends CheckTurnstileOptions {
+  /** 仅测试注入，替换 checkTurnstile */
+  readonly check?: typeof checkTurnstile | undefined
+}
+
+/**
+ * 在 checkTurnstile 的基础上，非 `passed` 时抛出 AppError（design D2 / D3）：
+ * 令牌被拒 → 403 `TURNSTILE_FAILED`；服务不可用或我方密钥错误 → 503 `TURNSTILE_UNAVAILABLE`。
+ * 响应体只有 code 与 message，不带 Cloudflare 的 error-codes，因此无法借此探测令牌状态。
+ */
+export async function requireTurnstile(
+  secret: string,
+  token: string | null | undefined,
+  remoteIp: string | null,
+  options: RequireTurnstileOptions,
+): Promise<void> {
+  const { check = checkTurnstile, ...checkOptions } = options
+  const result = await check(secret, token, remoteIp, checkOptions)
+  if (result.outcome === 'passed') return
+  if (result.outcome === 'rejected') throw turnstileFailed()
+  throw new AppError(
+    'TURNSTILE_UNAVAILABLE',
+    'Human verification is temporarily unavailable. Please try again later.',
+    { status: 503 },
+  )
+}
+
+/** 403 `TURNSTILE_FAILED`：调用方在不调用 siteverify 的前置条件不满足时也用它 */
+export function turnstileFailed(): AppError {
+  return new AppError('TURNSTILE_FAILED', 'Human verification failed', { status: 403 })
 }
 
 export function authProtection(options: AuthProtectionOptions) {
@@ -127,15 +261,19 @@ export function authProtection(options: AuthProtectionOptions) {
                 ),
               )
             if (protectedPaths.has(ctx.path ?? '') && turnstileSecret !== null && !signedIn) {
-              const token = headers.get(TURNSTILE_TOKEN_HEADER)
-              const passed =
-                token !== null &&
-                token !== '' &&
-                (await verifyTurnstile(turnstileSecret, token, ip === 'unknown' ? null : ip))
-              if (!passed) {
-                throw APIError.from('FORBIDDEN', {
-                  code: 'TURNSTILE_FAILED',
-                  message: 'Human verification failed',
+              try {
+                await requireTurnstile(
+                  turnstileSecret,
+                  headers.get(TURNSTILE_TOKEN_HEADER),
+                  ip === 'unknown' ? null : ip,
+                  { source: 'auth', timeoutMs: options.turnstileTimeoutMs },
+                )
+              } catch (error) {
+                // 与 allow() 处理限流 503 相同：AppError 转为 Better Auth 的 APIError，code 与 message 不变
+                if (!(error instanceof AppError)) throw error
+                throw APIError.from(error.status === 503 ? 'SERVICE_UNAVAILABLE' : 'FORBIDDEN', {
+                  code: error.code,
+                  message: error.message,
                 })
               }
             }

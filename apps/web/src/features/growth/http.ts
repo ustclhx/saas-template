@@ -1,4 +1,4 @@
-import { verifyTurnstile } from '@saas/auth'
+import { requireTurnstile, TURNSTILE_TOKEN_HEADER, turnstileFailed } from '@saas/auth'
 import { normalizeSignupEmail } from '@saas/billing'
 import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
@@ -76,13 +76,14 @@ export async function submitGrowth(
     if (!(await runtime.rateLimiter.limit('auth', `${feature}:email:${hash}`)).success)
       throw new AppError('RATE_LIMITED', 'Try again later', { status: 429 })
     if (ctx.config.auth.turnstile) {
-      const token = request.headers.get('x-turnstile-token')
-      if (
-        !runtime.config.TURNSTILE_SECRET_KEY ||
-        !token ||
-        !(await verifyTurnstile(runtime.config.TURNSTILE_SECRET_KEY, token, ip))
+      // 缺少密钥时没有调用 siteverify，保持 403；令牌被拒 403，校验服务不可用 503（requireTurnstile）
+      if (!runtime.config.TURNSTILE_SECRET_KEY) throw turnstileFailed()
+      await requireTurnstile(
+        runtime.config.TURNSTILE_SECRET_KEY,
+        request.headers.get(TURNSTILE_TOKEN_HEADER),
+        ip,
+        { source: 'growth' },
       )
-        throw new AppError('TURNSTILE_FAILED', 'Human verification failed', { status: 403 })
     }
     if (feature === 'waitlist') await joinWaitlist(ctx, email)
     else await subscribeNewsletter(ctx, email)

@@ -2,6 +2,7 @@
   "auth_error_signup_disabled": "Registration is closed. Use the invitation link sent to your email.",
   "auth_error_rate_limited": "Too many attempts. Please wait a minute and try again.",
   "auth_error_turnstile_failed": "Human verification failed. Please complete the check and try again.",
+  "auth_error_turnstile_unavailable": "Human verification is temporarily unavailable. Please try again in a moment.",
   "auth_error_turnstile_pending": "Please complete the human verification first.",
   "auth_error_email_not_verified": "Please verify your email address first. We have sent you a new verification link.",
   "auth_error_invalid_email_or_password": "Incorrect email or password.",

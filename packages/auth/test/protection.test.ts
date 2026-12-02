@@ -9,7 +9,9 @@ import {
   PASSWORD,
   setup,
   signUpBody,
+  TURNSTILE_DUMMY_TOKEN,
   TURNSTILE_FAIL_SECRET,
+  TURNSTILE_PASS_SECRET,
   testUsers,
 } from './helpers.ts'
 
@@ -55,12 +57,24 @@ describe('Turnstile', () => {
     expect(siteverify).toHaveBeenCalledTimes(1)
   })
 
-  it('siteverify 不可达时按失败处理（fail closed）', async () => {
-    siteverify.mockRejectedValue(new TypeError('network down'))
+  it('令牌缺失、无效时的 403 响应体只有 code 与 message，不带 Cloudflare 错误码', async () => {
+    const s = setup({ env: { TURNSTILE_SECRET_KEY: TURNSTILE_FAIL_SECRET } })
+    const res = await s.post('/sign-up/email', signUpBody(users.email('bad-token-body')))
+    expect(res.status).toBe(403)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(body).toMatchObject({ code: 'TURNSTILE_FAILED', message: 'Human verification failed' })
+    expect(JSON.stringify(body)).not.toContain('invalid-input-response')
+  })
+
+  it('令牌超过 2048 字符时直接拒绝，不调用 siteverify', async () => {
     const s = setup()
-    const address = users.email('verify-down')
-    expect((await s.post('/sign-up/email', signUpBody(address))).status).toBe(403)
+    const address = users.email('long-token')
+    const res = await s.post('/sign-up/email', signUpBody(address), {
+      [TURNSTILE_TOKEN_HEADER]: 'x'.repeat(2049),
+    })
+    expect(res.status).toBe(403)
     expect(await findUser(s, address)).toBeUndefined()
+    expect(siteverify).not.toHaveBeenCalled()
   })
 
   it('令牌有效（始终通过的测试 secret）时注册、登录、发送验证码、找回密码正常', async () => {
@@ -114,6 +128,218 @@ describe('Turnstile', () => {
     const res = await s.get('/get-session', noToken)
     expect(res.status).toBe(200)
     expect(siteverify).not.toHaveBeenCalled()
+  })
+})
+
+// 校验服务不可用与令牌被拒（update-turnstile-unavailable design D2 / D7）：
+// 只有 siteverify 明确返回 success: true 才执行接口；不可用回 503，令牌被拒回 403。
+describe('Turnstile 校验服务不可用', () => {
+  const SECRET = TURNSTILE_PASS_SECRET
+
+  /** 记录所有限流键，用于断言失败时没有消耗邮箱额度 */
+  function recordingLimiter() {
+    const keys: string[] = []
+    const inner = countingRateLimiter(100)
+    return {
+      keys,
+      limiter: {
+        async limit(policy: string, key: string) {
+          keys.push(key)
+          return inner.limit(policy, key)
+        },
+      },
+    }
+  }
+
+  function captureLogs() {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const lines = () => [...warn.mock.calls, ...error.mock.calls].map((call) => String(call[0]))
+    const events = (prefix: string) =>
+      lines()
+        .filter((line) => line.includes('"event":"turnstile.siteverify.'))
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((entry) => String(entry.event).startsWith(prefix))
+    return { lines, events }
+  }
+
+  const hang: Parameters<typeof siteverify.mockImplementation>[0] = (_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+    })
+
+  type Mode = {
+    name: string
+    impl: Parameters<typeof siteverify.mockImplementation>[0]
+    status: number
+    code: string
+    event?: { level: 'warn' | 'error'; event: string; fields: Record<string, unknown> }
+  }
+  const modes: Mode[] = [
+    {
+      name: '超时',
+      impl: hang,
+      status: 503,
+      code: 'TURNSTILE_UNAVAILABLE',
+      event: {
+        level: 'warn',
+        event: 'turnstile.siteverify.unavailable',
+        fields: { reason: 'timeout', errorName: 'TimeoutError' },
+      },
+    },
+    {
+      name: '网络错误',
+      impl: async () => {
+        throw new TypeError('network down')
+      },
+      status: 503,
+      code: 'TURNSTILE_UNAVAILABLE',
+      event: {
+        level: 'warn',
+        event: 'turnstile.siteverify.unavailable',
+        fields: { reason: 'network', errorName: 'TypeError' },
+      },
+    },
+    ...[500, 429].map(
+      (httpStatus): Mode => ({
+        name: `HTTP ${httpStatus}`,
+        impl: async () => new Response('upstream error', { status: httpStatus }),
+        status: 503,
+        code: 'TURNSTILE_UNAVAILABLE',
+        event: {
+          level: 'warn',
+          event: 'turnstile.siteverify.unavailable',
+          fields: { reason: 'http_status', httpStatus },
+        },
+      }),
+    ),
+    {
+      name: '响应体不是 JSON',
+      impl: async () => new Response('<html></html>', { status: 200 }),
+      status: 503,
+      code: 'TURNSTILE_UNAVAILABLE',
+      event: {
+        level: 'warn',
+        event: 'turnstile.siteverify.unavailable',
+        fields: { reason: 'invalid_response' },
+      },
+    },
+    {
+      name: 'success 为字符串 "true"',
+      impl: async () => Response.json({ success: 'true' }),
+      status: 503,
+      code: 'TURNSTILE_UNAVAILABLE',
+      event: {
+        level: 'warn',
+        event: 'turnstile.siteverify.unavailable',
+        fields: { reason: 'invalid_response' },
+      },
+    },
+    {
+      name: 'internal-error',
+      impl: async () => Response.json({ success: false, 'error-codes': ['internal-error'] }),
+      status: 503,
+      code: 'TURNSTILE_UNAVAILABLE',
+      event: {
+        level: 'warn',
+        event: 'turnstile.siteverify.unavailable',
+        fields: { reason: 'internal_error' },
+      },
+    },
+    {
+      name: 'invalid-input-secret',
+      impl: async () => Response.json({ success: false, 'error-codes': ['invalid-input-secret'] }),
+      status: 503,
+      code: 'TURNSTILE_UNAVAILABLE',
+      event: {
+        level: 'error',
+        event: 'turnstile.siteverify.misconfigured',
+        fields: { errorCodes: ['invalid-input-secret'] },
+      },
+    },
+    {
+      name: 'success:false 加 invalid-input-response',
+      impl: async () =>
+        Response.json({ success: false, 'error-codes': ['invalid-input-response'] }),
+      status: 403,
+      code: 'TURNSTILE_FAILED',
+    },
+  ]
+
+  it.each(modes)(
+    '$name：注册返回 $status $code，不创建用户、不扣邮箱额度，日志分类正确且不含敏感信息',
+    async (mode) => {
+      siteverify.mockImplementation(mode.impl)
+      const logs = captureLogs()
+      const { keys, limiter } = recordingLimiter()
+      const s = setup({ rateLimiter: limiter, turnstileTimeoutMs: 50 })
+      const address = users.email('unavailable')
+      const started = Date.now()
+      const res = await s.post('/sign-up/email', signUpBody(address))
+      expect(Date.now() - started).toBeLessThan(5_000)
+      expect(res.status).toBe(mode.status)
+      const body = (await res.json()) as Record<string, unknown>
+      expect(body.code).toBe(mode.code)
+      expect(JSON.stringify(body)).not.toMatch(/error-codes|input-secret|internal-error/)
+      expect(await findUser(s, address)).toBeUndefined()
+      expect(s.sent).toEqual([])
+      expect(keys.some((key) => key.startsWith('auth:email:'))).toBe(false)
+      expect(siteverify).toHaveBeenCalledTimes(1)
+
+      const entries = logs.events('turnstile.siteverify.')
+      if (mode.event) {
+        expect(entries).toEqual([
+          expect.objectContaining({
+            level: mode.event.level,
+            event: mode.event.event,
+            source: 'auth',
+            ...mode.event.fields,
+          }),
+        ])
+        if (mode.event.event === 'turnstile.siteverify.unavailable')
+          expect(typeof entries[0]?.durationMs).toBe('number')
+      } else {
+        expect(entries).toEqual([])
+      }
+      for (const line of logs.lines()) {
+        expect(line).not.toContain(TURNSTILE_DUMMY_TOKEN)
+        expect(line).not.toContain(SECRET)
+        expect(line).not.toContain(s.ip)
+      }
+    },
+  )
+
+  it('不可用时发送登录验证码、找回密码、魔法链接都返回 503 且不发邮件', async () => {
+    siteverify.mockImplementation(async () => {
+      throw new TypeError('network down')
+    })
+    captureLogs()
+    const s = setup({ config: { auth: { magicLink: true } }, rateLimiter: countingRateLimiter() })
+    const address = users.email('unavailable-mail')
+    const responses = [
+      await s.post('/email-otp/send-verification-otp', { email: address, type: 'sign-in' }),
+      await s.post('/request-password-reset', { email: address }),
+      await s.post('/sign-in/magic-link', { email: address }),
+    ]
+    for (const res of responses) {
+      expect(res.status).toBe(503)
+      expect(((await res.json()) as { code: string }).code).toBe('TURNSTILE_UNAVAILABLE')
+    }
+    expect(s.sent).toEqual([])
+  })
+
+  it('不可用后换新令牌重试，服务恢复时注册成功', async () => {
+    siteverify.mockImplementationOnce(async () => new Response('', { status: 500 }))
+    captureLogs()
+    const s = setup({ rateLimiter: countingRateLimiter() })
+    const address = users.email('recover')
+    expect((await s.post('/sign-up/email', signUpBody(address))).status).toBe(503)
+    expect(await findUser(s, address)).toBeUndefined()
+    const retry = await s.post('/sign-up/email', signUpBody(address), {
+      [TURNSTILE_TOKEN_HEADER]: 'fresh-token',
+    })
+    expect(retry.status).toBe(200)
+    expect(await findUser(s, address)).toBeDefined()
   })
 })
 

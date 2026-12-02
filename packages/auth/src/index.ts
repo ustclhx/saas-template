@@ -56,7 +56,17 @@ export {
   PERSONAL_WORKSPACE_NAME,
   personalSlug,
 } from './personal-workspace.ts'
-export { TURNSTILE_TOKEN_HEADER, verifyTurnstile } from './protection.ts'
+export {
+  type CheckTurnstileOptions,
+  checkTurnstile,
+  type RequireTurnstileOptions,
+  requireTurnstile,
+  TURNSTILE_SITEVERIFY_TIMEOUT_MS,
+  TURNSTILE_TOKEN_HEADER,
+  type TurnstileResult,
+  type TurnstileSource,
+  turnstileFailed,
+} from './protection.ts'
 export { SESSION_COOKIE_CACHE_MAX_AGE } from './session.ts'
 export type { ResolveMaxSeats } from './team-workspaces.ts'
 export {

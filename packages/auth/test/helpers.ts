@@ -134,6 +134,8 @@ export interface SetupOptions {
   readonly rateLimiter?: RateLimiter | undefined
   readonly db?: Database
   readonly maxSeats?: number
+  /** siteverify 超时（默认 8 s）；超时用例取很小的值 */
+  readonly turnstileTimeoutMs?: number
 }
 
 /**
@@ -172,6 +174,7 @@ export function setup(options: SetupOptions = {}) {
       clientIp,
       config: defineTemplateConfig({ app, ...options.config }),
       resolveMaxSeats: async () => options.maxSeats ?? null,
+      turnstileTimeoutMs: options.turnstileTimeoutMs,
       sendEmail: async (message) => {
         sent.push(message)
       },

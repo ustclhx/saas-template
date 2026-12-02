@@ -6,7 +6,7 @@ import type { EmailQueueMessage } from '@saas/email/queue'
 import { AppError, newId } from '@saas/shared'
 import { APIError } from 'better-auth/api'
 import { eq, like } from 'drizzle-orm'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { runAdminAction } from '../src/features/admin/action.ts'
 import { type GrowthRuntime, newsletterLink, submitGrowth } from '../src/features/growth/http.ts'
 import {
@@ -120,6 +120,10 @@ async function invite(address: string) {
   return new URL(message.props.url).searchParams.get('token') ?? ''
 }
 
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 afterAll(async () => {
   await db.delete(setting).where(eq(setting.key, 'auth.signupEnabled'))
   await db.delete(waitlist).where(like(waitlist.email, `%@${domain}`))
@@ -158,6 +162,79 @@ describe('Waitlist', () => {
     expect((await submitGrowth(request(email()), 'waitlist', runtime, protectedCtx)).status).toBe(
       403,
     )
+  })
+
+  it('Turnstile unavailable returns 503 with an English message; rejected token returns 403; neither inserts', async () => {
+    const protectedCtx = {
+      ...ctx,
+      config: { ...config, auth: { ...config.auth, turnstile: true } },
+    }
+    const protectedRuntime: GrowthRuntime = {
+      ...runtime,
+      config: { ...runtime.config, TURNSTILE_SECRET_KEY: 'turnstile-secret' },
+    }
+    const original = globalThis.fetch
+    let siteverify: () => Response | Promise<Response> = () => Response.json({ success: true })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (!url.includes('challenges.cloudflare.com')) return original(input, init)
+      return siteverify()
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const submit = (address: string, feature: 'waitlist' | 'newsletter' = 'waitlist') => {
+      const req = request(address)
+      req.headers.set('x-turnstile-token', 'token')
+      return submitGrowth(req, feature, protectedRuntime, protectedCtx)
+    }
+
+    siteverify = () => new Response('', { status: 500 })
+    for (const feature of ['waitlist', 'newsletter'] as const) {
+      const address = email()
+      const res = await submit(address, feature)
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({
+        error: {
+          code: 'TURNSTILE_UNAVAILABLE',
+          message: 'Human verification is temporarily unavailable. Please try again later.',
+        },
+      })
+      expect(await db.select().from(waitlist).where(eq(waitlist.email, address))).toHaveLength(0)
+      expect(
+        await db.select().from(newsletterSubscriber).where(eq(newsletterSubscriber.email, address)),
+      ).toHaveLength(0)
+    }
+
+    siteverify = () => {
+      throw new TypeError('network down')
+    }
+    expect((await submit(email())).status).toBe(503)
+
+    siteverify = () => Response.json({ success: false, 'error-codes': ['invalid-input-response'] })
+    const rejected = email()
+    const res = await submit(rejected)
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({
+      error: { code: 'TURNSTILE_FAILED', message: 'Human verification failed' },
+    })
+    expect(await db.select().from(waitlist).where(eq(waitlist.email, rejected))).toHaveLength(0)
+
+    siteverify = () => Response.json({ success: true })
+    const passed = email()
+    expect((await submit(passed)).status).toBe(200)
+    expect(await db.select().from(waitlist).where(eq(waitlist.email, passed))).toHaveLength(1)
+    const form = fetch.mock.calls.at(-1)?.[1]?.body as FormData
+    expect([form.get('secret'), form.get('response'), form.get('remoteip')]).toEqual([
+      'turnstile-secret',
+      'token',
+      '192.0.2.1',
+    ])
+
+    // 缺少密钥时不调用 siteverify，仍为 403
+    const calls = fetch.mock.calls.length
+    const missingSecret = request(email())
+    missingSecret.headers.set('x-turnstile-token', 'token')
+    expect((await submitGrowth(missingSecret, 'waitlist', runtime, protectedCtx)).status).toBe(403)
+    expect(fetch.mock.calls.length).toBe(calls)
   })
 
   it('uses trusted runtime IP for rate limiting with Turnstile disabled and ignores forwarded headers', async () => {

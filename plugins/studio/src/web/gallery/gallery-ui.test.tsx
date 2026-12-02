@@ -270,6 +270,70 @@ describe('举报', () => {
     expect(await within(dialog).findByTestId('turnstile')).toBeTruthy()
   })
 
+  it('打开时判定已登录、提交时会话已失效（TURNSTILE_UNAVAILABLE）：同样改为显示人机验证', async () => {
+    api.context.mockResolvedValue({ signedIn: true, turnstileSiteKey: 'site-key' })
+    api.fetch.mockResolvedValue(
+      Response.json({ error: { code: 'TURNSTILE_UNAVAILABLE' } }, { status: 503 }),
+    )
+    render(<WorkPage data={work()} />)
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: m.studio_work_report() })[0] as Element)
+    })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByTestId('turnstile')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('radio', { name: m.studio_report_reason_spam() }))
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: m.studio_report_submit() }))
+    })
+    expect(await within(dialog).findByTestId('turnstile')).toBeTruthy()
+  })
+
+  it('未登录、验证服务暂时不可用（503）：提示不可用并换新令牌，重试使用新令牌', async () => {
+    let issued = 0
+    let onToken: ((token: string) => void) | undefined
+    const widget = {
+      render: vi.fn((_el: HTMLElement, options: { callback: (token: string) => void }) => {
+        onToken = options.callback
+        onToken(`token-${++issued}`)
+        return 'widget-1'
+      }),
+      reset: vi.fn(() => onToken?.(`token-${++issued}`)),
+      remove: vi.fn(),
+    }
+    vi.stubGlobal('turnstile', widget)
+    api.context.mockResolvedValue({ signedIn: false, turnstileSiteKey: 'site-key' })
+    api.fetch
+      .mockResolvedValueOnce(
+        Response.json({ error: { code: 'TURNSTILE_UNAVAILABLE' } }, { status: 503 }),
+      )
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+    render(<WorkPage data={work()} />)
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: m.studio_work_report() })[0] as Element)
+    })
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByTestId('turnstile')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('radio', { name: m.studio_report_reason_spam() }))
+    const submit = () =>
+      act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: m.studio_report_submit() }))
+      })
+
+    await submit()
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      m.studio_report_turnstile_unavailable(),
+    )
+    expect(m.studio_report_turnstile_unavailable()).not.toBe(m.studio_report_turnstile_required())
+    expect(widget.reset).toHaveBeenCalledExactlyOnceWith('widget-1')
+
+    await submit()
+    const headers = api.fetch.mock.calls.map(
+      ([, init]) => (init as RequestInit).headers as Record<string, string>,
+    )
+    expect(headers.map((h) => h['x-turnstile-token'])).toEqual(['token-1', 'token-2'])
+    expect(await within(dialog).findByText(m.studio_report_success())).toBeTruthy()
+  })
+
   it('未登录且未配置 Turnstile：提示登录后举报', async () => {
     api.context.mockResolvedValue({ signedIn: false, turnstileSiteKey: null })
     render(<WorkPage data={work()} />)
@@ -287,6 +351,16 @@ describe('举报', () => {
     expect(
       await reportOutcome(Response.json({ error: { code: 'TURNSTILE_FAILED' } }, { status: 403 })),
     ).toBe('turnstile')
+    expect(
+      await reportOutcome(
+        Response.json({ error: { code: 'TURNSTILE_UNAVAILABLE' } }, { status: 503 }),
+      ),
+    ).toBe('unavailable')
+    expect(
+      await reportOutcome(
+        Response.json({ error: { code: 'STUDIO_UNAVAILABLE' } }, { status: 503 }),
+      ),
+    ).toBe('failed')
     expect(
       await reportOutcome(Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 })),
     ).toBe('failed')
