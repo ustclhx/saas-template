@@ -94,6 +94,21 @@ async function navigateClient(page: Page, href: string) {
 const FLUSH_MS = 3_500
 const flush = (page: Page) => page.waitForTimeout(FLUSH_MS)
 
+/**
+ * 正常场景下传输闸与改写函数不应丢弃任何东西（window.__pvuvDropped，按文档计数）：
+ * 丢弃意味着统计悄悄缺失，或 f.js 发出了改写规则没见过的内容。
+ */
+async function expectNoDrops(page: Page) {
+  const counts = await page.evaluate(
+    () => (window as unknown as { __pvuvDropped?: Record<string, number> }).__pvuvDropped ?? {},
+  )
+  expect({ requests: 0, events: 0, fields: 0, ...counts }, '丢弃计数').toEqual({
+    requests: 0,
+    events: 0,
+    fields: 0,
+  })
+}
+
 const pvuvScript = (page: Page) => page.locator('#saas-pvuv-script')
 const pvuvConfig = (page: Page) => page.locator('#saas-pvuv')
 
@@ -123,22 +138,27 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
     await navigateClient(page, '/')
     await expect(pvuvScript(page)).toHaveCount(1)
     await flush(page)
+    await expectNoDrops(page)
   }
 
   // 3. 普通公开页带着外部传入的个人数据与 hash：页面照常统计，上报地址只剩路径与 utm_source
   await page.goto(`/pricing?utm_source=e2e&email=${encodeURIComponent(PERSONAL)}#r=${TOKEN}`)
   await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
   await flush(page)
+  await expectNoDrops(page)
   await navigateClient(page, '/')
   await flush(page)
+  await expectNoDrops(page)
 
   // 4. f.js 已在运行时客户端跳进敏感页，再跳出（被排除页的地址会成为下一页的 referrer）
   await page.goto('/')
   await expect(pvuvScript(page)).toHaveCount(1)
   await flush(page)
+  await expectNoDrops(page)
   await navigateClient(page, `/reset-password?token=${TOKEN}`)
   await navigateClient(page, '/pricing')
   await flush(page)
+  await expectNoDrops(page)
 
   // 5. 离开页面触发 page_leave（sendBeacon）
   await page.goto('about:blank')
@@ -174,6 +194,7 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
     })
   }, TOKEN)
   await flush(page)
+  await expectNoDrops(page)
 
   // 外链点击：f.js 记录外链完整地址（p.href），改写后只剩外站 origin
   await page.evaluate((token) => {
@@ -188,12 +209,14 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
   await page.click('#e2e-outbound')
   await (await popup).close()
   await flush(page)
+  await expectNoDrops(page)
 
   // not_found：来源（p.referrer）是上一个完整地址，带外部传入的邮箱；当前地址带令牌
   await navigateClient(page, `/?email=${encodeURIComponent(PERSONAL)}`)
   await navigateClient(page, `/no-such-page-e2e?token=${TOKEN}`)
   await page.evaluate(() => (window as unknown as { pvuv: (name: string) => void }).pvuv('404'))
   await flush(page)
+  await expectNoDrops(page)
   await page.goto('about:blank')
 
   const events = parseReports(reports)

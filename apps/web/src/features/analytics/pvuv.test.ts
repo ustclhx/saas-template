@@ -202,6 +202,17 @@ describe('startPvuv', () => {
     expect(await (await globalThis.fetch('/api/health')).text()).toBe('real')
   })
 
+  it('传输闸安装中途失败或未生效时不插入 f.js；之后重试补装成功再插入', () => {
+    render('/', single)
+    // sendBeacon 所在对象被冻结：包装赋值抛错，安装半途中止
+    vi.stubGlobal('navigator', Object.freeze({ ...nav, sendBeacon: () => true }))
+    startPvuv('/')
+    expect(inserted()).toEqual([])
+    vi.stubGlobal('navigator', { ...nav, sendBeacon: () => true })
+    startPvuv('/pricing')
+    expect(inserted()).toHaveLength(1)
+  })
+
   it('应用区路径、敏感页、DNT、GPC 与 features.analytics=false 时不插入', () => {
     render('/', single)
     startPvuv('/app/personal')

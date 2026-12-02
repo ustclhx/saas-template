@@ -75,6 +75,12 @@ describe('rewritePvuvPath', () => {
     expect(rewritePvuvPath(`/zh-hant/s/sample/${FAKE}`)).toBe('/zh-hant/s/sample/:token')
     expect(rewritePvuvPath(`/ko/s/sample/${FAKE}/x`)).toBe('/ko/s/sample/:token')
     expect(rewritePvuvPath(`/x/${FAKE_ID}`)).toBe('/x/:token')
+    expect(rewritePvuvPath('/x/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl')).toBe(
+      '/x/:token',
+    )
+    expect(rewritePvuvPath(`/S/Sample/${FAKE}`)).toBe(
+      '/S/:token'.replace(':token', 'Sample/:token'),
+    )
     expect(rewritePvuvPath('/x/AbCdEf0123456789xyzQ')).toBe('/x/:token')
     // 普通内容路径不变
     expect(rewritePvuvPath('/blog/what-does-life-path-number-7-mean')).toBe(
@@ -97,8 +103,19 @@ describe('looksLikeAddress', () => {
       'data:text/plain,1',
       'failed https://a.b/x',
       'see form@/reset?token=1',
+      `?token=${FAKE}`,
+      `#r=${FAKE}`,
+      `x #r=${FAKE}`,
+      `arcanumber.com/s/x/${FAKE}`,
+      `%2Freset-password%3Ftoken%3D${FAKE}`,
+      `／reset-password？token＝${FAKE}`,
+      `x\\arcanumber.com\\reset?token=${FAKE}`,
+      `\u200b/reset?token=${FAKE}`,
     ])
       expect(looksLikeAddress(value)).toBe(true)
+    // 含本站主机名
+    expect(looksLikeAddress('see arcanumber page', ['arcanumber.com'])).toBe(false)
+    expect(looksLikeAddress('open arcanumber.com now', ['arcanumber.com'])).toBe(true)
     for (const value of ['en-US', '12:30', 'desktop', 'TypeError: x', 'Asia/Taipei', 1, null])
       expect(looksLikeAddress(value)).toBe(false)
   })
@@ -124,17 +141,24 @@ describe('rewritePvuvReport', () => {
     })
   })
 
-  it('批量数组逐个改写；任何一项不合法时整个请求丢弃', () => {
-    const ok = rewritePvuvReport(
+  it('批量只丢不合规的那一条事件；全部丢弃时返回 null', () => {
+    const drops: string[] = []
+    const out = rewritePvuvReport(
       JSON.stringify([
         event({ e: 'page_leave', u: `${origin}/s/sample/${FAKE}` }),
         event({ u: `${origin}/`, r: `${origin}/s/sample/${FAKE}` }),
+        event({ e: 'custom', u: `${origin}/`, p: { other: `/s/sample/${FAKE}` } }),
+        { e: 'no-site' },
       ]),
-      options,
+      { ...options, onDrop: (kind, path) => drops.push(`${kind}:${path}`) },
     )
-    expect(ok).not.toContain(FAKE)
-    expect(JSON.parse(ok as string)).toHaveLength(2)
-    expect(rewritePvuvReport(JSON.stringify([event({}), { e: 'x' }]), options)).toBeNull()
+    expect(out).not.toContain(FAKE)
+    expect(JSON.parse(out as string).map((item: { e: string }) => item.e)).toEqual([
+      'page_leave',
+      'pageview',
+    ])
+    expect(drops).toEqual(['event:2', 'event:3'])
+    expect(rewritePvuvReport(JSON.stringify([{ e: 'x' }]), options)).toBeNull()
     expect(rewritePvuvReport('[]', options)).toBeNull()
   })
 
@@ -240,34 +264,99 @@ describe('rewritePvuvReport', () => {
       expect(out).not.toContain(secret)
   })
 
-  it('列表之外任何位置出现地址类值时整个请求丢弃', () => {
+  it('非软字段出现地址类值时丢弃该事件', () => {
     for (const fields of [
-      { loc: `${origin}/?token=${FAKE}` },
-      { meta: { a: { b: `/x?t=${FAKE}` } } },
       { lang: `/x?token=${FAKE}` },
       { x: { x8: 1, x9: `https://a.b/?${FAKE}` } },
       { p: { other: `/s/sample/${FAKE}` } },
-      { p: { err: [{ m: `failed ${origin}/reset-password?token=${FAKE}`, n: 1 }] } },
       { p: { nested: { deep: `https://x.example/?t=${FAKE}` } } },
+      { ft: { s: `?token=${FAKE}` } },
     ])
       expect(
         rewritePvuvReport(JSON.stringify(event({ u: `${origin}/`, ...fields })), options),
       ).toBeNull()
-    // 列表可由调用方收窄：未列出的 p.href 同样触发丢弃
+    // 列表可由调用方收窄：未列出的 p.href 按普通字段处理
     expect(
       rewritePvuvReport(
         JSON.stringify(event({ u: `${origin}/`, p: { href: 'https://partner.example/' } })),
         { origin, urlFields: ['u', 'r'] },
       ),
     ).toBeNull()
-    expect(
+  })
+
+  it('软字段（错误、点击摘要、表单标识）出现地址类值时只删该字段，事件保留', () => {
+    const drops: string[] = []
+    const out = rewritePvuvReport(
+      JSON.stringify(
+        event({
+          e: 'page_leave',
+          u: `${origin}/pricing`,
+          d: 1200,
+          p: {
+            err: [
+              {
+                m: 'Failed to fetch dynamically imported module: https://arcanumber.com/assets/a.js',
+                n: 1,
+              },
+            ],
+            ck: [{ s: `a.link|https://example.com/?t=${FAKE}`, n: 1 }],
+            form: `#${FAKE}?token=x`,
+            mm: [1, 2],
+          },
+        }),
+      ),
+      { ...options, onDrop: (kind, path) => drops.push(`${kind}:${path}`) },
+    ) as string
+    expect(out).not.toContain(FAKE)
+    expect(JSON.parse(out)).toMatchObject({ e: 'page_leave', d: 1200, p: { mm: [1, 2] } })
+    expect(JSON.parse(out).p).not.toHaveProperty('err')
+    expect(JSON.parse(out).p).not.toHaveProperty('ck')
+    expect(drops).toEqual(['field:p.err', 'field:p.ck', 'field:p.form'])
+  })
+
+  it('表单标识 form@<路径> 的路径按地址脱敏', () => {
+    const rewrite = (form: string) =>
       JSON.parse(
         rewritePvuvReport(
-          JSON.stringify(event({ u: `${origin}/`, newMetric: 3 })),
+          JSON.stringify(event({ e: 'form_start', u: `${origin}/`, p: { form } })),
           options,
         ) as string,
+      ).p.form
+    expect(rewrite(`form@/s/sample/${FAKE}`)).toBe('form@/s/sample/:token')
+    expect(rewrite('form@/s/sample/SECRETshort')).toBe('form@/s/sample/:token')
+    expect(rewrite(`form@/admin/users/${FAKE_ID}`)).toBe('form@/admin')
+    expect(rewrite('form@/pricing')).toBe('form@/pricing')
+    expect(rewrite('form[newsletter]')).toBe('form[newsletter]')
+    expect(rewrite('#signup')).toBe('#signup')
+  })
+
+  it('不认识的顶层字段删除；关闭白名单时按普通字段处理', () => {
+    const drops: string[] = []
+    const out = JSON.parse(
+      rewritePvuvReport(JSON.stringify(event({ u: `${origin}/`, newMetric: 3, q: `?t=${FAKE}` })), {
+        ...options,
+        onDrop: (kind, path) => drops.push(`${kind}:${path}`),
+      }) as string,
+    )
+    expect(out).not.toHaveProperty('newMetric')
+    expect(out).not.toHaveProperty('q')
+    expect(drops).toEqual(['field:newMetric', 'field:q'])
+    const open = { ...options, knownFields: false as const }
+    expect(
+      JSON.parse(
+        rewritePvuvReport(JSON.stringify(event({ u: `${origin}/`, newMetric: 3 })), open) as string,
       ),
     ).toMatchObject({ newMetric: 3 })
+    expect(
+      rewritePvuvReport(JSON.stringify(event({ u: `${origin}/`, q: `?t=${FAKE}` })), open),
+    ).toBeNull()
+  })
+
+  it('蜜罐参数 __pvhp 只在值为 1 时保留', () => {
+    expect(rewritePvuvUrl(`${origin}/pricing?__pvhp=1&token=${FAKE}`, options)).toBe(
+      `${origin}/pricing?__pvhp=1`,
+    )
+    expect(rewritePvuvUrl(`${origin}/pricing?__pvhp=${FAKE}`, options)).toBe(`${origin}/pricing`)
   })
 
   it('多站主机都算本站，保留脱敏路径；令牌路径模式与语言前缀可配置', () => {

@@ -7,7 +7,11 @@ import {
   PVUV_URL_FIELDS,
   rewritePvuvReport,
 } from './pvuv-rewrite.ts'
-import { installPvuvTransportGuard } from './pvuv-transport.ts'
+import {
+  installPvuvTransportGuard,
+  pvuvTransportGuardActive,
+  recordPvuvDrop,
+} from './pvuv-transport.ts'
 import { pvuvExclude, pvuvPathAllowed } from './pvuv-url.ts'
 
 /**
@@ -88,7 +92,8 @@ function currentSite(config: PvuvHeadConfig): string {
 /**
  * 上报正文改写（pvuv-rewrite.ts，与 xuanxue-saas 共用的纯函数）绑定本站配置：
  * 当前 origin 与 PVUV_SITES 映射的全部主机（含 www. 形式）算本站，本站地址只留脱敏路径与 utm_*；
- * 分享页 /s/:type/:token 折叠令牌；语言前缀按模板配置；应用区只留前缀。
+ * 分享页 /s/:type/:token 折叠令牌；语言前缀按模板配置；应用区只留前缀。查询参数保留 utm_* 与 pvuv 的蜜罐 __pvhp=1；
+ * 字段白名单与软字段用默认值。改写时丢弃的事件与字段计入 window.__pvuvDropped（e2e 断言正常场景为 0）。
  */
 export function pvuvRewrite(body: string, config: PvuvHeadConfig): string | null {
   const hosts = Object.keys(config.sites).flatMap((host) => [host, `www.${host}`])
@@ -100,6 +105,7 @@ export function pvuvRewrite(body: string, config: PvuvHeadConfig): string | null
     locales: locales(),
     urlFields: PVUV_URL_FIELDS,
     appAreaPrefixes: APP_AREA_PREFIXES,
+    onDrop: (kind) => recordPvuvDrop(kind === 'event' ? 'events' : 'fields'),
   })
 }
 
@@ -112,7 +118,14 @@ export function loadPvuv(pathname: string) {
   const config = headConfig()
   const site = config ? currentSite(config) : ''
   if (!config || !site) return
-  installPvuvTransportGuard(config.api, (body) => pvuvRewrite(body, config))
+  // 安装中途可能抛错（navigator 被冻结等），或装完后 fetch / sendBeacon 不是包装函数：都不插入 f.js，
+  // 半装状态下加载会失败开放；下次路由变化时重试（安装会补装剩余部分）
+  try {
+    installPvuvTransportGuard(config.api, (body) => pvuvRewrite(body, config))
+  } catch {
+    return
+  }
+  if (!pvuvTransportGuardActive()) return
   const script = document.createElement('script')
   script.id = PVUV_SCRIPT_ID
   script.defer = true

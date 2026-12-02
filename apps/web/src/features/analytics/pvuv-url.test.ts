@@ -75,5 +75,8 @@ describe('pvuv 敏感页', () => {
     expect(fjsExcluded(exclude, '/zh-hant/s/sample/x')).toBe(true)
     expect(exclude).not.toContain('zh-Hant')
     expect(pvuvPathAllowed('/zh-hant/login', ['zh-Hant'])).toBe(false)
+    // 路由不区分大小写：大小写不同的敏感路径同样不允许（data-exclude 区分大小写，由改写兜底）
+    for (const path of ['/Reset-Password', '/LOGIN', '/zh-Hant/Login', '/S/sample/x'])
+      expect(pvuvPathAllowed(path, ['en', 'zh-Hant']), path).toBe(false)
   })
 })

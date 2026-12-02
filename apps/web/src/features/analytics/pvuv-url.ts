@@ -40,10 +40,12 @@ function withoutLocale(pathname: string, locales: readonly string[]): string {
     : pathname
 }
 
-/** 这个路径是否可以插入 f.js、转发自定义事件：应用区与敏感页（含语言前缀形式）都不行。 */
+/** 这个路径是否可以插入 f.js、转发自定义事件：应用区与敏感页（含语言前缀形式、任意大小写）都不行。 */
 export function pvuvPathAllowed(pathname: string, locales: readonly string[] = []): boolean {
-  if (isAppAreaPath(pathname)) return false
-  const bare = withoutLocale(pathname, locales)
+  // 路由不区分大小写（生产上 /Reset-Password 同样返回 200），先转小写再判断
+  const lower = pathname.toLowerCase()
+  if (isAppAreaPath(lower)) return false
+  const bare = withoutLocale(lower, locales)
   return !PVUV_SENSITIVE_PATHS.some((prefix) => underPrefix(bare, prefix))
 }
 
@@ -52,6 +54,8 @@ export function pvuvPathAllowed(pathname: string, locales: readonly string[] = [
  * 所以它只是第二层）。f.js 把每项转成首尾锚定、区分大小写、只匹配 pathname 的正则，`*` 变成 `.*`、可跨多段路径。
  * 每个前缀两项 `/app,/app/*`，避免误伤 `/apple`；敏感页另加每种语言前缀的形式（地址中的语言段是小写，
  * `zh-Hant` → `/zh-hant`）。
+ * f.js 的匹配区分大小写，大小写不同的路径（`/Reset-Password`、`/zh-Hant/login`）不在这一层的覆盖范围内：
+ * 客户端跳进这些地址时页面浏览照常发出，地址由改写函数脱敏（pvuv-rewrite.ts），这一层只是补充。
  */
 export function pvuvExclude(locales: readonly string[] = []): string {
   const sensitive = PVUV_SENSITIVE_PATHS.flatMap((path) => [

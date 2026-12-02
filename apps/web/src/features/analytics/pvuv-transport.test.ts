@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rewritePvuvReport } from './pvuv-rewrite.ts'
-import { installPvuvTransportGuard, resetPvuvTransportGuardForTest } from './pvuv-transport.ts'
+import {
+  installPvuvTransportGuard,
+  pvuvDropCounts,
+  pvuvTransportGuardActive,
+  resetPvuvTransportGuardForTest,
+} from './pvuv-transport.ts'
 
 const API = 'https://in.pvuv.ai'
 const FAKE = 'FAKE-TOKEN-0001'
@@ -169,6 +174,79 @@ describe('installPvuvTransportGuard', () => {
     const script = doc.createElement('script')
     script.src = 'https://www.pvuv.ai/f.js'
     expect(script.getAttribute('src')).toBe('https://www.pvuv.ai/f.js')
+  })
+
+  it('站点自己的请求即使地址里含上报主机名也原样放行（按解析后的主机名判断）', async () => {
+    await ctx.win.fetch(`${origin}/api/x?next=https://in.pvuv.ai/in`)
+    expect(ctx.fetched.map((item) => item.url)).toEqual([
+      `${origin}/api/x?next=https://in.pvuv.ai/in`,
+    ])
+    const img = ctx.win.document.createElement('img')
+    img.src = `${origin}/a.png?from=in.pvuv.ai`
+    expect(img.getAttribute('src')).toBe(`${origin}/a.png?from=in.pvuv.ai`)
+    // 大小写与末尾点同样识别为上报主机
+    expect((await ctx.win.fetch('https://IN.PVUV.AI./collect')).status).toBe(204)
+  })
+
+  it('sendBeacon 包在 Navigator.prototype 上，call 调用也经过改写', () => {
+    const proto = (ctx.win as unknown as { Navigator: { prototype: Navigator } }).Navigator
+      .prototype
+    expect(pvuvTransportGuardActive(ctx.win as never)).toBe(true)
+    // 原型上的原始实现不发网络请求（happy-dom），这里只确认被包住且对上报地址失败关闭
+    expect(proto.sendBeacon.call(ctx.win.navigator, `${API}/in`, 'garbage')).toBe(false)
+    expect(proto.sendBeacon.call(ctx.win.navigator, `${API}/collect`, pageview(origin))).toBe(false)
+  })
+
+  it('存在 fetchLater 时同样改写或丢弃', async () => {
+    resetPvuvTransportGuardForTest()
+    const { Window } = await import('happy-dom')
+    const win = new Window({ url: `${origin}/` }) as unknown as Window & typeof globalThis
+    const later: unknown[] = []
+    ;(win as unknown as Record<string, unknown>).fetchLater = (url: string, init?: RequestInit) => {
+      later.push([url, init?.body])
+      return { activated: true }
+    }
+    installPvuvTransportGuard(API, (body) => rewritePvuvReport(body, { origin }), win as never)
+    const fetchLater = (win as unknown as { fetchLater: (u: string, i?: RequestInit) => unknown })
+      .fetchLater
+    expect(fetchLater(`${API}/in`, { body: 'garbage' })).toEqual({ activated: false })
+    fetchLater(`${API}/in`, { method: 'POST', body: pageview(`${origin}/?token=${FAKE}`) })
+    expect(later).toHaveLength(1)
+    expect(String((later[0] as unknown[])[1])).not.toContain(FAKE)
+  })
+
+  it('丢弃次数记在 __pvuvDropped', async () => {
+    const before = { ...pvuvDropCounts(ctx.win as never) }
+    await ctx.win.fetch(`${API}/in`, { method: 'POST', body: 'not json' })
+    ctx.win.navigator.sendBeacon(`${API}/in`, new ctx.win.Blob(['x']))
+    expect(pvuvDropCounts(ctx.win as never).requests).toBe(before.requests + 2)
+  })
+
+  it('安装中途失败时不记为已安装，下次调用补装；未装好时 pvuvTransportGuardActive 为 false', async () => {
+    resetPvuvTransportGuardForTest()
+    const { Window } = await import('happy-dom')
+    const win = new Window({ url: `${origin}/` }) as unknown as Window & typeof globalThis
+    const proto = (win as unknown as { Navigator: { prototype: Navigator } }).Navigator.prototype
+    const original = Object.getOwnPropertyDescriptor(proto, 'sendBeacon')
+    // 模拟 navigator 被冻结：sendBeacon 赋值抛错
+    // happy-dom 的类在窗口之间共享，原型上可能已是包装函数：换成一个未包装的实现
+    const plain = () => true
+    Object.defineProperty(proto, 'sendBeacon', {
+      configurable: true,
+      get: () => plain,
+      set: () => {
+        throw new TypeError('frozen')
+      },
+    })
+    expect(() => installPvuvTransportGuard(API, () => null, win as never)).toThrow('frozen')
+    expect(pvuvTransportGuardActive(win as never)).toBe(false)
+    // 恢复后再次调用：已包的 fetch 不重复包装，补装 sendBeacon
+    const wrappedFetch = win.fetch
+    Object.defineProperty(proto, 'sendBeacon', { configurable: true, writable: true, value: plain })
+    installPvuvTransportGuard(API, () => null, win as never)
+    expect(win.fetch).toBe(wrappedFetch)
+    expect(pvuvTransportGuardActive(win as never)).toBe(true)
+    if (original) Object.defineProperty(proto, 'sendBeacon', original)
   })
 })
 
