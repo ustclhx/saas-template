@@ -62,7 +62,7 @@ pnpm growth:provision --apply
 
 以上官方文档于 2026-12-02 核对。`GROWTH_PLAUSIBLE_SSH`（默认 `plausible-ecs`）和 `GROWTH_PLAUSIBLE_DIR`（默认 `/opt/plausible/deploy`）由环境变量设置。可选的 `INDEXNOW_KEY` 也只从进程环境读取。
 
-使用者提供的 Cloudflare 通用令牌权限多于 DNS 步骤所需。命令只用它查询 zone、列 DNS 记录、新增 TXT / CNAME 与校验令牌，不修改或删除已有记录。代码按白名单在每个请求发出前核对：新增记录的名称必须是该 zone 名或其子域名，且 zone 必须是本次经名称查到的；TXT 只能是 `google-site-verification=` 开头的验证值；CNAME 只能指向 `verify.bing.com` 且不开代理；Bing 返回的验证记录名必须是「32 位十六进制.访问域名」。zone 状态不是 active 时，GSC 与 Bing 对该域名报阻塞，不写记录。所有 Cloudflare、Google、Bing 请求都不跟随重定向。 [查询 zone](https://developers.cloudflare.com/api/resources/zones/methods/list/) · [列记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/) · [创建记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/) · [校验令牌](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/)（2026-12-02 核对）
+使用者提供的 Cloudflare 通用令牌权限多于 DNS 步骤所需。命令只用它查询 zone、列 DNS 记录、新增 TXT / CNAME 与校验令牌，不修改或删除已有记录。代码按白名单在每个请求发出前核对：新增记录的名称必须是该 zone 名或其子域名，且 zone 必须是本次经名称查到的；TXT 只能是 `google-site-verification=` 开头的验证值，值本身不能含引号（否则会写出多段 TXT）；CNAME 只能指向 `verify.bing.com` 且不开代理，记录名至少比 zone 多一级（不能写在 zone 顶点）；Bing 返回的验证记录名必须是「32 位十六进制.访问域名」。zone 状态不是 active 时，GSC 与 Bing 对该域名报阻塞，不写记录。所有 Cloudflare、Google、Bing 请求都不跟随重定向。 [查询 zone](https://developers.cloudflare.com/api/resources/zones/methods/list/) · [列记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/) · [创建记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/) · [校验令牌](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/)（2026-12-02 核对）
 
 ### Google 一次性授权
 
@@ -70,7 +70,7 @@ pnpm growth:provision --apply
 
 运行 `pnpm growth:provision login google`，以将拥有 GSC 资源的 Google 账号授权。命令使用 PKCE 和 `127.0.0.1` 回调，申请站点验证和 Search Console 权限并写入本机刷新令牌。刷新令牌失效时用同一命令重新授权。 [桌面应用 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)（2026-12-02 核对）
 
-授权时另外申请 `openid email`，只用来确认是哪个账号授权的：命令从 ID token 读出邮箱（核对 aud、iss、有效期与邮箱已验证）并打印在本机终端。本机其他进程可能抢先访问回调地址，主人也可能登录了多个 Google 账号，所以建议把期望账号存入 `growth-google-account`：配置后，授权账号不一致（大小写不敏感）时命令报错、不写入刷新令牌；未配置时只打印邮箱并提示可以配置。邮箱不进入清单、`docs/growth-sources.md` 或日志文件。 [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)（2026-12-02 核对）
+授权时另外申请 `openid email`，只用来确认是哪个账号授权的：命令从 ID token 读出邮箱（核对 aud、iss、有效期，并要求 `email_verified` 为 true）并打印在本机终端。本机其他进程可能抢先访问回调地址，主人也可能登录了多个 Google 账号，所以建议把期望账号存入 `growth-google-account`：配置后，授权账号不一致（大小写不敏感）时命令报错、不写入刷新令牌，并调用 Google 的吊销接口吊销刚签发的令牌（吊销失败只告警，此时到该账号的「第三方应用和服务」中手工移除此应用）；未配置时只打印邮箱并提示可以配置。邮箱不进入清单、`docs/growth-sources.md` 或日志文件。 [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [吊销令牌](https://developers.google.com/identity/protocols/oauth2/native-app)（2026-12-02 核对）
 
 ## 步骤与手工兜底
 
