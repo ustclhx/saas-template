@@ -1,17 +1,5 @@
 import { PVUV_API_ORIGIN, PVUV_SCRIPT_URL, resolvePlausibleSite } from '@saas/config'
 import { templateConfig } from '../../server/template-config.ts'
-import { APP_AREA_PREFIXES } from '../i18n/app-area.ts'
-import {
-  PVUV_KEPT_QUERY_PARAMS,
-  PVUV_TOKEN_PATHS,
-  PVUV_URL_FIELDS,
-  rewritePvuvReport,
-} from './pvuv-rewrite.ts'
-import {
-  installPvuvTransportGuard,
-  pvuvTransportGuardActive,
-  recordPvuvDrop,
-} from './pvuv-transport.ts'
 import { pvuvExclude, pvuvPathAllowed } from './pvuv-url.ts'
 
 /**
@@ -21,9 +9,10 @@ import { pvuvExclude, pvuvPathAllowed } from './pvuv-url.ts'
  *
  * 敏感地址：f.js 每个事件都带完整的当前地址与上一个地址。主防线是插入 f.js 之前安装的上报改写闸（pvuv-transport.ts），
  * 第二层是敏感页（pvuv-url.ts）不输出 #saas-pvuv、不插入 f.js，并加入 data-exclude。
+ * 传输闸与改写规则在加载分包 pvuv-loader.ts 中，经 import() 按需加载，本模块不静态导入它们（未配置时不进水合包）。
  */
 export const PVUV_CONFIG_ID = 'saas-pvuv'
-const PVUV_SCRIPT_ID = 'saas-pvuv-script'
+export const PVUV_SCRIPT_ID = 'saas-pvuv-script'
 
 const locales = (): readonly string[] => templateConfig.i18n.locales
 
@@ -89,54 +78,51 @@ function currentSite(config: PvuvHeadConfig): string {
   return resolvePlausibleSite(config.sites, config.fallback, window.location.hostname)
 }
 
-/**
- * 上报正文改写（pvuv-rewrite.ts，与 xuanxue-saas 共用的纯函数）绑定本站配置：
- * 当前 origin 与 PVUV_SITES 映射的全部主机（含 www. 形式）算本站，本站地址只留脱敏路径与 utm_*；
- * 分享页 /s/:type/:token 折叠令牌；语言前缀按模板配置；应用区只留前缀。查询参数保留 utm_* 与 pvuv 的蜜罐 __pvhp=1；
- * 字段白名单与软字段用默认值。改写时丢弃的事件与字段计入 window.__pvuvDropped（e2e 断言正常场景为 0）。
- */
-export function pvuvRewrite(body: string, config: PvuvHeadConfig): string | null {
-  const hosts = Object.keys(config.sites).flatMap((host) => [host, `www.${host}`])
-  return rewritePvuvReport(body, {
-    origin: window.location.origin,
-    hosts,
-    tokenPaths: PVUV_TOKEN_PATHS,
-    keptQueryParams: PVUV_KEPT_QUERY_PARAMS,
-    locales: locales(),
-    urlFields: PVUV_URL_FIELDS,
-    appAreaPrefixes: APP_AREA_PREFIXES,
-    onDrop: (kind) => recordPvuvDrop(kind === 'event' ? 'events' : 'fields'),
-  })
-}
+type PvuvQueue = ((...args: unknown[]) => void) & { q?: unknown[][] }
+/** 本模块创建的排队函数（f.js 加载后会替换 window.pvuv）；加载失败时据此只清理自己的队列 */
+let queueStub: PvuvQueue | null = null
+
+type PvuvLoader = typeof import('./pvuv-loader.ts')
+const importPvuvLoader = (): Promise<PvuvLoader> => import('./pvuv-loader.ts')
+
+/** 进行中的分包加载：期间的路由变化不重复加载；结束后清空，之后靠 f.js 的 id 去重 */
+let pending: Promise<boolean> | null = null
 
 /**
- * 插入一次 f.js（调用方已完成 DNT / GPC 与 features.analytics 检查）。只在公开、非敏感页面、解析到 site 时插入；
- * 插入前安装上报改写闸。按 id 去重，水合与导航不会重复加载。f.js 经 currentScript 读取 data-* 属性。
+ * 插入一次 f.js（调用方已完成 DNT / GPC 与 features.analytics 检查），返回是否插入。只在公开、非敏感页面、解析到 site 时
+ * 才 import() 加载分包，由分包安装上报改写闸后插入。按 id 去重，水合与导航不会重复加载。
+ * 失败关闭：分包加载失败（网络抖动、发版后旧分包失效）、安装抛错、装完后 fetch / sendBeacon 不是包装函数，
+ * 或加载期间客户端跳进了应用区 / 敏感页，都不插入 f.js（sendPvuvEvent 也就不转发）；下次路由变化时重试（安装会补装剩余部分）。
+ * `load` 仅供测试注入加载失败。
  */
-export function loadPvuv(pathname: string) {
-  if (!pvuvPathAllowed(pathname, locales()) || document.getElementById(PVUV_SCRIPT_ID)) return
+export function loadPvuv(
+  pathname: string,
+  load: () => Promise<PvuvLoader> = importPvuvLoader,
+): Promise<boolean> {
+  if (pending) return pending.then(() => false)
+  if (!pvuvPathAllowed(pathname, locales()) || document.getElementById(PVUV_SCRIPT_ID))
+    return Promise.resolve(false)
   const config = headConfig()
   const site = config ? currentSite(config) : ''
-  if (!config || !site) return
-  // 安装中途可能抛错（navigator 被冻结等），或装完后 fetch / sendBeacon 不是包装函数：都不插入 f.js，
-  // 半装状态下加载会失败开放；下次路由变化时重试（安装会补装剩余部分）
-  try {
-    installPvuvTransportGuard(config.api, (body) => pvuvRewrite(body, config))
-  } catch {
-    return
-  }
-  if (!pvuvTransportGuardActive()) return
-  const script = document.createElement('script')
-  script.id = PVUV_SCRIPT_ID
-  script.defer = true
-  script.src = config.scriptUrl
-  script.setAttribute('data-site', site)
-  script.setAttribute('data-api', config.api)
-  script.setAttribute('data-exclude', config.exclude)
-  document.head.appendChild(script)
+  if (!config || !site) return Promise.resolve(false)
+  pending = load()
+    .then(({ insertPvuvScript }) =>
+      pvuvPathAllowed(window.location.pathname, locales())
+        ? insertPvuvScript(config, site, PVUV_SCRIPT_ID)
+        : false,
+    )
+    .catch(() => false)
+    .finally(() => {
+      pending = null
+      // 没有插入 f.js：加载期间排队的事件不会被消费，连同队列一起丢掉（失败关闭）
+      const target = window as Window & { pvuv?: PvuvQueue }
+      if (!document.getElementById(PVUV_SCRIPT_ID) && target.pvuv === queueStub) {
+        delete target.pvuv
+        queueStub = null
+      }
+    })
+  return pending
 }
-
-type PvuvQueue = ((...args: unknown[]) => void) & { q?: unknown[][] }
 
 const MAX_QUEUED = 100
 /** f.js 自行产生或保留的事件名，自定义事件使用时会被忽略 */
@@ -144,22 +130,25 @@ const RESERVED = new Set(['pageview', 'page_view', 'page_leave', 'outbound_click
 
 /**
  * 把客户端产品事件同步给 pvuv（由 track.ts 在 DNT / GPC 与提供方门禁之后调用）。f.js 对自定义事件不检查 data-exclude，
- * 这里自己挡住：只在本文档已插入 f.js、当前页面不是应用区或敏感页时转发；事件里的地址字段由改写闸处理。
- * 脚本加载前进入 window.pvuv.q，f.js 加载后按序回放；队列限长 100。从不调用 identify，不向第三方发送用户标识。
+ * 这里自己挡住：只在本文档已插入 f.js 或正在加载分包、当前页面不是应用区或敏感页时转发；事件里的地址字段由改写闸处理。
+ * 脚本加载前进入 window.pvuv.q，f.js 加载后按序回放；队列限长 100；分包加载失败、没有插入 f.js 时队列整个丢掉。
+ * 从不调用 identify，不向第三方发送用户标识。
  */
 export function sendPvuvEvent(name: string, props: Readonly<Record<string, string>>) {
-  if (RESERVED.has(name) || !document.getElementById(PVUV_SCRIPT_ID)) return
+  if (RESERVED.has(name) || !(pending || document.getElementById(PVUV_SCRIPT_ID))) return
   if (!pvuvPathAllowed(window.location.pathname, locales())) return
   const target = window as Window & { pvuv?: PvuvQueue }
-  const pvuv: PvuvQueue =
-    target.pvuv ??
-    Object.assign(
+  if (!target.pvuv) {
+    const stub: PvuvQueue = Object.assign(
       (...args: unknown[]) => {
-        pvuv.q = pvuv.q ?? []
-        if (pvuv.q.length < MAX_QUEUED) pvuv.q.push(args)
+        stub.q = stub.q ?? []
+        if (stub.q.length < MAX_QUEUED) stub.q.push(args)
       },
       { q: [] as unknown[][] },
     )
-  target.pvuv = pvuv
+    target.pvuv = stub
+    queueStub = stub
+  }
+  const pvuv = target.pvuv
   pvuv('event', name.slice(0, 64), { ...props })
 }

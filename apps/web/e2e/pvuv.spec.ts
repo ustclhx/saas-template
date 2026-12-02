@@ -8,7 +8,7 @@ import { expect, type Page, test } from '@playwright/test'
  * - 上报：拦截 https://in.pvuv.ai/** 并记录正文，返回 204，不向真实服务上报。
  * - 上报正文由传输闸（pvuv-transport.ts）按 pvuv-rewrite.ts 改写后才发出：地址字段只剩 origin + 路径（加 utm_*），
  *   没有令牌、邀请 id、邮箱与 hash。
- * - 反向对照：把 pvuv.ts 中传给 installPvuvTransportGuard 的改写函数换成原样放行，本用例应失败（上报正文含令牌）。
+ * - 反向对照：把 pvuv-loader.ts 中传给 installPvuvTransportGuard 的改写函数换成原样放行，本用例应失败（上报正文含令牌）。
  */
 
 const TOKEN = 'PVUV-E2E-TOKEN-0001'
@@ -110,6 +110,18 @@ async function expectNoDrops(page: Page) {
 }
 
 const pvuvScript = (page: Page) => page.locator('#saas-pvuv-script')
+
+/**
+ * 敏感页的负向断言要等水合之后再做：f.js 由客户端插入，水合前断言「没有脚本」恒成立、证明不了什么。
+ * 先等路由挂到 window 上（水合完成），再留出分包加载与插入的时间，之后 f.js 脚本数量仍为 0。
+ * 反向对照：让 loadPvuv 在敏感页也插入时，本断言失败。
+ */
+async function expectNoScriptAfterHydration(page: Page) {
+  await page.waitForFunction(() => '__TSR_ROUTER__' in window, undefined, { timeout: 60_000 })
+  await page.waitForTimeout(1_000)
+  expect(await pvuvScript(page).count()).toBe(0)
+  expect(await page.locator('script[src*="pvuv.ai/f.js"]').count()).toBe(0)
+}
 const pvuvConfig = (page: Page) => page.locator('#saas-pvuv')
 
 test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上报正文没有令牌与个人数据', async ({
@@ -134,7 +146,7 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   ]) {
     await page.goto(path)
     await expect(pvuvConfig(page)).toHaveCount(0)
-    await expect(pvuvScript(page)).toHaveCount(0)
+    await expectNoScriptAfterHydration(page)
     await navigateClient(page, '/')
     await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
     await flush(page)
@@ -181,7 +193,7 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
 
   // 首触落地在分享页：之后自定义事件的 landing_path 属性来自这个带令牌的路径
   await page.goto(`/s/sample/${TOKEN}`)
-  await expect(pvuvScript(page)).toHaveCount(0)
+  await expectNoScriptAfterHydration(page)
   await navigateClient(page, '/pricing')
   await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
   // 自定义事件：定价页的 paywall_view 由模板 trackEvent 转发；再直接调用 f.js 的接口发一条带地址属性的事件

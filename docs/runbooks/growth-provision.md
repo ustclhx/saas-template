@@ -90,7 +90,7 @@ pnpm growth:provision --apply
 
 #### 从项目自有实现迁移
 
-xuanxue 等已有自有 pvuv 代码的项目，在同一个 PR 中先删除项目自有的加载器（内联脚本或 `f.js` 标签）、它的事件调用、自有的上报改写与 CSP 项，再启用模板变量。项目特有的带令牌路径或含地址的事件属性，加到 `pvuv.ts` 的 `pvuvRewrite` 的 `tokenPaths`、`urlFields` 中。模板的实现在插入 `f.js` 前改写上报请求（`pvuv-rewrite.ts` 与 `pvuv-transport.ts` 与 xuanxue 的同名文件相同），并且不在敏感页加载脚本（[设计说明](../../openspec/changes/add-growth-autoprovision/design.md) 决策 7「敏感地址」）。两套同时存在会重复加载 `f.js`，`check-site-isolation` 发现同一页面有多个 `f.js` 来源时会报错，自有加载器也计入。
+xuanxue 等已有自有 pvuv 代码的项目，在同一个 PR 中先删除项目自有的加载器（内联脚本或 `f.js` 标签）、它的事件调用、自有的上报改写与 CSP 项，再启用模板变量。项目特有的带令牌路径或含地址的事件属性，加到 `pvuv-loader.ts` 的 `pvuvRewrite` 的 `tokenPaths`、`urlFields` 中。模板的实现在插入 `f.js` 前改写上报请求（`pvuv-rewrite.ts` 与 `pvuv-transport.ts` 与 xuanxue 的同名文件相同），并且不在敏感页加载脚本（[设计说明](../../openspec/changes/add-growth-autoprovision/design.md) 决策 7「敏感地址」）。两套同时存在会重复加载 `f.js`，`check-site-isolation` 发现同一页面有多个 `f.js` 来源时会报错，自有加载器也计入。
 
 1. 运行 `pnpm growth:provision --env production --only pvuv`，确认每个域名查到的 site ID 与自有代码中的一致。
 2. 运行 `pnpm growth:provision --env production --only pvuv --apply --write-config`，写入 `PVUV_SITES`。
