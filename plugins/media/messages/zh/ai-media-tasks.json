@@ -17,6 +17,7 @@
   "media_tasks_refresh": "刷新",
   "media_tasks_load_error": "任务加载失败，请刷新重试。",
   "media_tasks_not_found": "任务不存在或你已无权访问。",
+  "media_tasks_not_found_title": "任务不存在",
   "media_tasks_newer": "较新的任务",
   "media_tasks_older": "较早的任务",
   "media_tasks_back": "返回任务列表",

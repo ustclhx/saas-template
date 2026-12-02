@@ -94,6 +94,17 @@ test('text chat pages exclude agent conversations', async ({ page }) => {
   }
 })
 
+test('missing and malformed conversation ids return 404', async ({ page }) => {
+  await register(page, `chat-missing-${randomUUID()}@example.com`)
+  const slug = slugOf(page)
+  // 不是 UUID 的地址按不存在处理，与不存在的对话一致（不当作参数错误返回 500）
+  for (const id of [newId(), 'not-a-conversation']) {
+    const response = await page.goto(`/app/${slug}/chat/${id}`)
+    expect(response?.status()).toBe(404)
+    await expect(page.getByRole('heading', { name: 'Conversation not found' })).toBeVisible()
+  }
+})
+
 test('another member of the workspace gets 404 for a conversation', async ({ page }) => {
   const ownerEmail = `chat-owner-${randomUUID()}@example.com`
   const otherEmail = `chat-other-${randomUUID()}@example.com`

@@ -38,9 +38,8 @@ function useNow(serverNow: Date | string) {
   return now
 }
 
-export function ConfirmationPage({ data }: { data: Data }) {
-  const now = useNow(data.now)
-  const back = (
+function BackToList() {
+  return (
     <Button asChild variant="ghost" size="sm">
       <Link
         to="/admin/confirmations"
@@ -51,22 +50,29 @@ export function ConfirmationPage({ data }: { data: Data }) {
       </Link>
     </Button>
   )
-  if (!data.found)
-    return (
-      <AdminPage title={m.admin_confirm_page_title()} actions={back}>
-        <div className={panelClass('default', 'justify-items-center p-8 text-center')}>
-          <p className="font-semibold text-title">{m.admin_confirm_not_found_title()}</p>
-          <p className="text-muted-foreground text-body">{m.admin_confirm_not_found_body()}</p>
-          <Button asChild variant="outline">
-            <Link to="/admin/confirmations" search={{ offset: 0 }}>
-              {m.admin_confirm_back_to_list()}
-            </Link>
-          </Button>
-        </div>
-      </AdminPage>
-    )
+}
+
+/** 记录不存在（含非 UUID 链接）：路由的 notFoundComponent，页面返回 404 */
+export function ConfirmationNotFound() {
   return (
-    <AdminPage title={m.admin_confirm_page_title()} actions={back} className="max-w-3xl">
+    <AdminPage title={m.admin_confirm_page_title()} actions={<BackToList />}>
+      <div className={panelClass('default', 'justify-items-center p-8 text-center')}>
+        <p className="font-semibold text-title">{m.admin_confirm_not_found_title()}</p>
+        <p className="text-muted-foreground text-body">{m.admin_confirm_not_found_body()}</p>
+        <Button asChild variant="outline">
+          <Link to="/admin/confirmations" search={{ offset: 0 }}>
+            {m.admin_confirm_back_to_list()}
+          </Link>
+        </Button>
+      </div>
+    </AdminPage>
+  )
+}
+
+export function ConfirmationPage({ data }: { data: Data }) {
+  const now = useNow(data.now)
+  return (
+    <AdminPage title={m.admin_confirm_page_title()} actions={<BackToList />} className="max-w-3xl">
       <ConfirmationDetail
         record={data.record}
         now={now}

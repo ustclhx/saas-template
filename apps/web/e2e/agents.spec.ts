@@ -212,6 +212,9 @@ test('agents run tools, wait for approval, stop and reconnect with real local st
         await expect(
           otherPage.getByRole('heading', { name: 'Conversation not found' }),
         ).toBeVisible()
+        // 不是 UUID 的地址同样按不存在处理（404，不是参数错误的 500）
+        const malformed = await otherPage.goto(`/app/${owner.slug}/agents/not-a-conversation`)
+        expect(malformed?.status()).toBe(404)
         const deniedMessages = await otherPage.request.get(messagesPath(id))
         expect(deniedMessages.status()).toBe(404)
         expect(await deniedMessages.json()).toMatchObject({ error: { code: 'NOT_FOUND' } })

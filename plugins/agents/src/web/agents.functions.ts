@@ -33,6 +33,8 @@ import { type AgentTurnView, toTurnView } from './turns.ts'
 
 const workspace = z.object({ slug: z.string().min(1).max(64) })
 const conversationInput = workspace.extend({ conversationId: z.uuid() })
+/** 对话页读取：地址栏里的 id 可能不是 UUID，按不存在处理（404），不当作参数错误（500） */
+const conversationPageInput = workspace.extend({ conversationId: z.string() })
 
 /** 列表最多返回的对话数（与文本对话一致） */
 const LIST_LIMIT = 100
@@ -225,8 +227,9 @@ export const listAgentConversations = createServerFn({ method: 'GET' })
 
 export const getAgentConversation = createServerFn({ method: 'GET' })
   .middleware([withBilling, withWorkspace])
-  .inputValidator(conversationInput)
+  .inputValidator(conversationPageInput)
   .handler(async ({ context, data }) => {
+    if (!z.uuid().safeParse(data.conversationId).success) throw notFound()
     const conversation = await ownConversation(context, data.conversationId)
     if (!conversation) throw notFound()
     const [models, { turns, balance }] = await Promise.all([

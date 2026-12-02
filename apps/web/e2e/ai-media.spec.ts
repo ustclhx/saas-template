@@ -73,6 +73,24 @@ function taskFixture(
   }
 }
 
+/**
+ * 详情页首屏会在服务端确认任务存在（不存在返回 404），任务接口仍由浏览器 mock；
+ * 这里只写入同 id 的终态任务行，状态与内容以 mock 为准。
+ */
+async function persistTasks(...tasks: MediaTask[]) {
+  const sql = fixtureDb()
+  try {
+    for (const task of tasks)
+      await sql`insert into ai_task (id,workspace_id,user_id,kind,model_key,pricing,status,input,
+        provider,provider_request_key,deadline_at,finished_at)
+        values (${task.id},${task.workspaceId},${task.userId},${task.kind},${task.modelKey},
+          ${sql.json({ mode: 'per_call', credits: 2 })},'canceled',${sql.json({ params: {} })},
+          'workers-ai',${task.id},now()+interval '2 hours',now())`
+  } finally {
+    await sql.end()
+  }
+}
+
 async function seedMediaModel(workspaceId: string) {
   const sql = fixtureDb()
   const key = `e2e-media-${randomUUID().slice(0, 8)}`
@@ -166,6 +184,7 @@ test('submits, follows progress, previews and downloads a result, and manages it
     await expect(page.getByTestId('media-credit-estimate')).toHaveText('Estimated cost: 2 credits')
 
     const task = taskFixture(workspace, { modelKey: model.key })
+    await persistTasks(task)
     const submitted: unknown[] = []
     await page.route('**/api/ai/tasks', async (route) => {
       expect(route.request().method()).toBe('POST')
@@ -274,6 +293,7 @@ test('pages through task cursors and opens details', async ({ page }) => {
   const workspace = await workspaceFixture(page)
   const recent = taskFixture(workspace, { status: 'running' })
   const older = taskFixture(workspace, { status: 'succeeded', creditsCharged: 2, canCancel: false })
+  await persistTasks(older)
   const cursors: (string | null)[] = []
   await page.route('**/api/ai/tasks?*', async (route) => {
     const query = new URL(route.request().url()).searchParams
@@ -314,6 +334,7 @@ test('restores pending external cancellation after reload and explains uncertain
 }) => {
   const workspace = await workspaceFixture(page)
   let task = taskFixture(workspace)
+  await persistTasks(task)
   await page.route(`**/api/ai/tasks/${task.id}?*`, (route) => route.fulfill({ json: { task } }))
   const cancelBodies: unknown[] = []
   await page.route(`**/api/ai/tasks/${task.id}/cancel?*`, (route) =>
@@ -378,6 +399,7 @@ test('restores pending external cancellation after reload and explains uncertain
     errorCode: 'MEDIA_SUBMISSION_UNCERTAIN',
     errorMessage: 'Submission response was lost.',
   })
+  await persistTasks(failed)
   await page.route(`**/api/ai/tasks/${failed.id}?*`, (route) =>
     route.fulfill({ json: { task: failed } }),
   )
@@ -390,4 +412,22 @@ test('restores pending external cancellation after reload and explains uncertain
   )
   await expect(page.getByRole('alert')).toContainText('Submission response was lost.')
   await expect(page.getByRole('button', { name: 'Cancel task' })).toHaveCount(0)
+})
+
+test('missing, other-workspace and malformed task ids return 404', async ({ page }) => {
+  const workspace = await workspaceFixture(page)
+  await page.context().clearCookies()
+  // 另一个空间的任务与不存在的任务对外不可区分
+  const other = await workspaceFixture(page)
+  const foreign = taskFixture(workspace)
+  await persistTasks(foreign)
+  for (const id of [newId(), foreign.id, 'not-a-task']) {
+    const response = await page.goto(`/app/${other.slug}/tasks/${id}`)
+    expect(response?.status()).toBe(404)
+    await expect(page.getByRole('heading', { name: 'Task not found' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Back to tasks' })).toHaveAttribute(
+      'href',
+      `/app/${other.slug}/tasks`,
+    )
+  }
 })

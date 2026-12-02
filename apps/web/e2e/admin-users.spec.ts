@@ -286,3 +286,18 @@ test('空间详情展示积分、重叠订阅，并恢复原 owner 的访问', a
     await context.close()
   }
 })
+
+test('不存在或非 UUID 的用户与空间详情返回 404，页框与返回入口保留', async ({ page }) => {
+  await makeAdmin(page)
+  const cases = [
+    { path: '/admin/users', message: 'User not found.', back: 'Back to users' },
+    { path: '/admin/workspaces', message: 'Workspace not found.', back: 'Back to workspaces' },
+  ]
+  for (const { path, message, back } of cases)
+    for (const id of [randomUUID(), 'not-a-uuid']) {
+      const response = await page.goto(`${path}/${id}`)
+      expect(response?.status()).toBe(404)
+      await expect(page.getByText(message, { exact: true })).toBeVisible()
+      await expect(page.getByRole('link', { name: back })).toBeVisible()
+    }
+})

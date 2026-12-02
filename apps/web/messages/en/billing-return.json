@@ -1,0 +1,11 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "billing_return_title": "Checkout return",
+  "billing_return_canceled": "Checkout was canceled. You can return to billing to try again.",
+  "billing_return_pending": "Your plan and credits update after payment is verified. Returning here does not confirm that payment succeeded.",
+  "billing_return_confirm": "Confirm payment",
+  "billing_return_confirm_submitted": "Payment confirmation submitted. Your plan and credits update after payment is verified.",
+  "billing_return_confirm_rejected": "Unable to confirm this payment. Return to billing or try again.",
+  "billing_return_confirm_failed": "Unable to confirm payment. Please try again.",
+  "billing_return_back": "Return to billing"
+}

@@ -7,6 +7,7 @@ import { withCredits } from '../../server/feature-gates.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { adminMiddleware } from './admin.functions.ts'
+import { adminRecordOr404 } from './record.ts'
 import { executeAdminWorkspaceRestore } from './workspaces.server.ts'
 import {
   adminWorkspaceDetail,
@@ -27,13 +28,10 @@ export const getAdminWorkspaces = createServerFn({ method: 'GET' })
 
 export const getAdminWorkspace = createServerFn({ method: 'GET' })
   .middleware([adminMiddleware])
-  .validator(z.object({ id: z.uuid() }))
+  .validator(z.object({ id: z.string() }))
   .handler(({ context, data }) =>
-    adminWorkspaceDetail(
-      context.db,
-      data.id,
-      templateConfig.billing.pastDueGraceDays,
-      templateConfig,
+    adminRecordOr404(data.id, (id) =>
+      adminWorkspaceDetail(context.db, id, templateConfig.billing.pastDueGraceDays, templateConfig),
     ),
   )
 

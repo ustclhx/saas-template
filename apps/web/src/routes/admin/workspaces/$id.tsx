@@ -20,7 +20,25 @@ import { templateConfig } from '../../../server/template-config.ts'
 export const Route = createFileRoute('/admin/workspaces/$id')({
   loader: ({ params }) => getAdminWorkspace({ data: { id: params.id } }),
   component: WorkspaceDetail,
+  // 不存在或非 UUID 的空间 id：404，沿用后台页框与空态
+  notFoundComponent: WorkspaceNotFound,
 })
+function WorkspaceNotFound() {
+  return (
+    <AdminPage
+      title={m.admin_workspace_details()}
+      actions={
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/admin/workspaces" search={{ offset: 0 }}>
+            {m.admin_back_to_workspaces()}
+          </Link>
+        </Button>
+      }
+    >
+      <EmptyState>{m.admin_workspace_not_found()}</EmptyState>
+    </AdminPage>
+  )
+}
 function WorkspaceDetail() {
   const data = Route.useLoaderData()
   const router = useRouter()

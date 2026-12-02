@@ -19,6 +19,8 @@ import { feedbackForMessages } from './feedback.server.ts'
 
 const workspace = z.object({ slug: z.string().min(1).max(64) })
 const conversationInput = workspace.extend({ conversationId: z.uuid() })
+/** 对话页读取：地址栏里的 id 可能不是 UUID，按不存在处理（404），不当作参数错误（500） */
+const conversationPageInput = workspace.extend({ conversationId: z.string() })
 
 /** 列表每组最多返回的对话数 */
 const LIST_LIMIT = 100
@@ -101,8 +103,9 @@ export const listConversations = createServerFn({ method: 'GET' })
 
 export const getConversation = createServerFn({ method: 'GET' })
   .middleware([withBilling, withWorkspace])
-  .inputValidator(conversationInput)
+  .inputValidator(conversationPageInput)
   .handler(async ({ context, data }) => {
+    if (!z.uuid().safeParse(data.conversationId).success) throw notFound()
     const s = scoped(context.db, context.workspace.id)
     const [conversation] = await s
       .select(aiConversation, {

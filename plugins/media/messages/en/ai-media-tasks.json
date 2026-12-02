@@ -17,6 +17,7 @@
   "media_tasks_refresh": "Refresh",
   "media_tasks_load_error": "Could not load tasks. Please refresh to retry.",
   "media_tasks_not_found": "Task not found or you no longer have access.",
+  "media_tasks_not_found_title": "Task not found",
   "media_tasks_newer": "Newer tasks",
   "media_tasks_older": "Older tasks",
   "media_tasks_back": "Back to tasks",

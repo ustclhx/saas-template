@@ -1,11 +1,30 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { m } from '@web/paraglide/messages.js'
+import { checkMediaTaskPage } from '../../../../src/web/ai-media/page.functions.ts'
 import { MediaTaskDetailPage } from '../../../../src/web/ai-media/tasks-page.tsx'
 
 export const Route = createFileRoute('/app/$slug/tasks/$taskId')({
+  // 只确认任务存在，详情仍由页面轮询；不存在时 404（与对话不存在一致）
+  loader: ({ params }) =>
+    checkMediaTaskPage({ data: { slug: params.slug, taskId: params.taskId } }),
+  staleTime: 0,
   head: () => ({ meta: [{ title: m.media_tasks_detail() }] }),
   component: TaskDetail,
+  notFoundComponent: TaskNotFound,
 })
+
+function TaskNotFound() {
+  const { slug } = Route.useParams()
+  return (
+    <section className="grid gap-2">
+      <h2 className="text-heading-lg font-semibold">{m.media_tasks_not_found_title()}</h2>
+      <p>{m.media_tasks_not_found()}</p>
+      <Link to="/app/$slug/tasks" params={{ slug }} className="underline">
+        {m.media_tasks_back()}
+      </Link>
+    </section>
+  )
+}
 
 function TaskDetail() {
   const { workspacePage } = Route.useRouteContext()

@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { m } from '@web/paraglide/messages.js'
-import { ConfirmationPage } from '../../src/web/confirmation-page.tsx'
+import { ConfirmationNotFound, ConfirmationPage } from '../../src/web/confirmation-page.tsx'
 import { getAdminConfirmation } from '../../src/web/confirmations.functions.ts'
 
 // 后台确认 AI 发起的操作（openspec add-admin-step-up 任务 4.3）。MCP 返回的 confirmUrl 指向这里；
@@ -10,6 +10,8 @@ export const Route = createFileRoute('/admin/confirm/$id')({
   staleTime: 0,
   head: () => ({ meta: [{ title: m.admin_confirm_page_title() }] }),
   component: ConfirmRoute,
+  // 记录不存在时 404，页面仍显示「不存在」状态与返回列表入口
+  notFoundComponent: ConfirmationNotFound,
 })
 
 function ConfirmRoute() {

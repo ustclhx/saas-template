@@ -3,6 +3,7 @@ import { createFileRoute, notFound as featureNotFound, Link } from '@tanstack/re
 import { useEffect, useState } from 'react'
 import { confirmCustomerCheckout } from '../../../features/billing/customer.functions.ts'
 import { compactSearch, optionalEnum, optionalString } from '../../../features/routing/search.ts'
+import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
 export const Route = createFileRoute('/app/$slug/billing-return')({
@@ -43,32 +44,26 @@ function BillingReturnPage() {
       })
       setConfirmed(result.ok)
       setMessage(
-        result.ok
-          ? 'Payment confirmation submitted. Your plan and credits update after payment is verified.'
-          : 'Unable to confirm this payment. Return to billing or try again.',
+        result.ok ? m.billing_return_confirm_submitted() : m.billing_return_confirm_rejected(),
       )
     } catch {
-      setMessage('Unable to confirm payment. Please try again.')
+      setMessage(m.billing_return_confirm_failed())
     } finally {
       setBusy(false)
     }
   }
   return (
     <div className="grid gap-4">
-      <h2 className="text-heading-lg font-semibold">Checkout return</h2>
-      <p>
-        {search.canceled === 'true'
-          ? 'Checkout was canceled. You can return to billing to try again.'
-          : 'Your plan and credits update after payment is verified. Returning here does not confirm that payment succeeded.'}
-      </p>
+      <h2 className="text-heading-lg font-semibold">{m.billing_return_title()}</h2>
+      <p>{search.canceled === 'true' ? m.billing_return_canceled() : m.billing_return_pending()}</p>
       {canConfirm && (
         <Button disabled={!ready || busy || confirmed} onClick={() => void confirm()}>
-          Confirm payment
+          {m.billing_return_confirm()}
         </Button>
       )}
       {message && <p role="status">{message}</p>}
       <Link to="/app/$slug/billing" params={{ slug }} className="underline">
-        Return to billing
+        {m.billing_return_back()}
       </Link>
     </div>
   )
