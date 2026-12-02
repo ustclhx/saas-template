@@ -2,8 +2,8 @@
 // 品牌层对比度检查（openspec add-brand-contrast-check）：把 apps/web/src/styles/brand.css 与基线、当前主题预设
 // 按浏览器的层叠规则合并后，逐范围（全局与每个站点的浅色、深色）检查与预设测试相同的对比度组合。组合与计算在
 // packages/ui/tools/contrast.mjs，预设测试与本检查同源。规则说明见 docs/design-system.md §9.2。
-import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   badgeColorsFromSource,
@@ -22,6 +22,9 @@ const SCREEN_MEDIA = new Set(['', 'all', 'screen', 'only screen', 'not print'])
 const PRINT_MEDIA = new Set(['print', 'only print'])
 // app.css 先导入 tailwindcss，它按此顺序声明层；基线与预设在 base 层，brand.css 新声明的层排在其后
 const TAILWIND_LAYERS = ['theme', 'base', 'components', 'utilities']
+// @import 顺着读取的最大层数（brand.css 为第 1 层）与单个被导入文件的大小上限
+const MAX_IMPORT_DEPTH = 8
+const MAX_IMPORT_BYTES = 1024 * 1024
 
 /** 比值截断到两位小数显示，避免「3.00:1 却不达标」 */
 export const formatRatio = (/** @type {number} */ ratio) =>
@@ -47,22 +50,62 @@ function customProperties(body) {
 }
 
 /**
- * 按大括号遍历 CSS，返回声明了自定义属性的样式规则（含外层 at-rule 与样式规则）、层的顺序与 @import 语句。
+ * 解析 @import 语句：`@import <url> [layer | layer(name)] [supports(…)] [媒体查询]`
+ * @param {string} statement
+ * @returns {{ url: string, layer: string | null | undefined, supports: string | null, media: string } | null}
+ * layer 为 undefined 表示不分层，null 表示匿名层
+ */
+export function parseImport(statement) {
+  const m =
+    /^@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|"([^"]*)"|'([^']*)')\s*([\s\S]*)$/i.exec(
+      statement,
+    )
+  if (!m) return null
+  const url = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? ''
+  let rest = (m[6] ?? '').trim()
+  /** @type {string | null | undefined} */
+  let layer
+  const layerMatch = /^layer(?:\(\s*([^)]*?)\s*\))?(?=\s|$)/i.exec(rest)
+  if (layerMatch) {
+    layer = layerMatch[1] || null
+    rest = rest.slice(layerMatch[0].length).trim()
+  }
+  let supports = null
+  if (/^supports\(/i.test(rest)) {
+    let depth = 0
+    for (let i = 'supports'.length; i < rest.length; i++) {
+      if (rest[i] === '(') depth++
+      else if (rest[i] === ')' && --depth === 0) {
+        supports = rest.slice('supports'.length, i + 1)
+        rest = rest.slice(i + 1).trim()
+        break
+      }
+    }
+  }
+  return { url, layer, supports, media: rest }
+}
+
+/**
+ * 按大括号遍历 CSS，返回声明了自定义属性的样式规则（含外层 at-rule 与样式规则、所在文件）、层的顺序、
+ * @import 语句与导入问题。同一仓库内的相对路径 @import 顺着读取（导入时的 layer、supports 与媒体条件作为外层上下文），
+ * 外部 URL、绝对路径、越出仓库根、读不到的文件、循环导入与超过深度的导入记入 problems。
  * 层按 CSS Cascade Layers 规则排序：同级的层按首次出现排序，子层排在父层自身（未分层）声明之前。
  * @param {string} css
  * @param {string[]} [predeclared] 在本文件之前已声明的顶层层（app.css 先导入 tailwindcss）
+ * @param {{ path?: string, root?: string, file?: string }} [options] path 为本文件的绝对路径，root 为仓库根，
+ *   file 为报告中的文件名（仓库相对路径）；未给出 path 或 root 时 @import 无法读取，记入 problems
  */
-export function parseCss(css, predeclared = []) {
-  const text = stripComments(css)
-  /** @type {{ selector: string, decls: ReturnType<typeof customProperties>, context: string[], layer: string | null, order: number }[]} */
+export function parseCss(css, predeclared = [], { path, root, file = BRAND } = {}) {
+  /** @type {{ selector: string, decls: ReturnType<typeof customProperties>, context: string[], layer: string | null, order: number, file: string }[]} */
   const rules = []
-  /** @type {string[]} */
+  /** @type {{ file: string, statement: string }[]} */
   const imports = []
+  /** @type {{ file: string, statement: string, message: string }[]} */
+  const problems = []
+  /** 顺着读取的导入文件（相对仓库根） @type {string[]} */
+  const imported = []
   /** @type {Map<string, string[]>} 层的完整名（a.b）→ 子层完整名（按首次出现），'' 为顶层 */
   const tree = new Map([['', []]])
-  /** @type {{ prelude: string, start: number, layer: string | null }[]} */
-  const stack = []
-  let start = 0
   let anonymous = 0
   /** 声明层及其所有祖先（`@layer a.b` 同时声明 a） @param {string} full */
   const declareLayer = (full) => {
@@ -77,50 +120,147 @@ export function parseCss(css, predeclared = []) {
     }
   }
   for (const name of predeclared) declareLayer(name)
-  /** @param {string} name */
-  const qualified = (name) => {
-    const parent = stack.at(-1)?.layer ?? null
-    return parent ? `${parent}.${name}` : name
-  }
-  const inStyleRule = () => stack.length > 0 && !stack.at(-1)?.prelude.startsWith('@')
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (ch === ';' && !inStyleRule()) {
-      // 顶层或 at-rule 块内的语句：记录 `@layer a, b;` 的层顺序与 `@import`
-      const statement = text.slice(start, i).replace(/\s+/g, ' ').trim()
-      const names = /^@layer\s+([\s\S]+)$/i.exec(statement)?.[1]
-      if (names) for (const name of names.split(',')) declareLayer(qualified(name.trim()))
-      if (/^@import\b/i.test(statement)) imports.push(statement)
-      start = i + 1
-    } else if (ch === '{') {
-      const prelude = (text.slice(start, i).split(';').at(-1) ?? '').replace(/\s+/g, ' ').trim()
-      let layer = stack.at(-1)?.layer ?? null
-      const layerName = /^@layer\b\s*(.*)$/i.exec(prelude)
-      if (layerName) {
-        layer = qualified(layerName[1]?.trim() || `<匿名层 ${++anonymous}>`)
-        declareLayer(layer)
-      }
-      stack.push({ prelude, start: i + 1, layer })
-      start = i + 1
-    } else if (ch === '}') {
-      const open = stack.pop()
-      if (open && !open.prelude.startsWith('@')) {
-        // 只取本层声明；嵌套规则单独记录（其外层样式规则进入 context）
-        const body = text.slice(open.start, i).replace(/[^{};]*\{[\s\S]*\}/g, '')
-        const decls = customProperties(body)
-        if (decls.length > 0) {
-          rules.push({
-            selector: open.prelude,
-            decls,
-            context: stack.map((s) => s.prelude),
-            layer: open.layer,
-            order: rules.length,
-          })
+  /** @param {string | null} parent @param {string} name */
+  const qualify = (parent, name) => (parent ? `${parent}.${name}` : name)
+
+  /**
+   * @param {string} source
+   * @param {{ file: string, path?: string, chain: string[], layer: string | null, context: string[] }} at
+   */
+  const walk = (source, at) => {
+    const text = stripComments(source)
+    /** @type {{ prelude: string, start: number, layer: string | null }[]} */
+    const stack = []
+    let start = 0
+    // @import 须位于其他规则之前（@charset 与 @layer 语句除外），否则浏览器忽略
+    let importsAllowed = true
+    const inStyleRule = () => stack.length > 0 && !stack.at(-1)?.prelude.startsWith('@')
+    const currentLayer = () => stack.at(-1)?.layer ?? at.layer
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i]
+      if (ch === ';' && !inStyleRule()) {
+        // 顶层或 at-rule 块内的语句：记录 `@layer a, b;` 的层顺序与 `@import`
+        const statement = text.slice(start, i).replace(/\s+/g, ' ').trim()
+        const names = /^@layer\s+([\s\S]+)$/i.exec(statement)?.[1]
+        if (names)
+          for (const name of names.split(',')) declareLayer(qualify(currentLayer(), name.trim()))
+        if (/^@import\b/i.test(statement)) {
+          imports.push({ file: at.file, statement })
+          if (stack.length > 0 || !importsAllowed) {
+            problems.push({
+              file: at.file,
+              statement,
+              message: '@import 须写在文件开头、其他规则之前，否则浏览器会忽略它',
+            })
+          } else follow(statement, at)
+        } else if (statement && !/^@(layer|charset)\b/i.test(statement)) importsAllowed = false
+        start = i + 1
+      } else if (ch === '{') {
+        const prelude = (text.slice(start, i).split(';').at(-1) ?? '').replace(/\s+/g, ' ').trim()
+        let layer = currentLayer()
+        const layerName = /^@layer\b\s*(.*)$/i.exec(prelude)
+        if (layerName) {
+          layer = qualify(layer, layerName[1]?.trim() || `<匿名层 ${++anonymous}>`)
+          declareLayer(layer)
         }
+        stack.push({ prelude, start: i + 1, layer })
+        importsAllowed = false
+        start = i + 1
+      } else if (ch === '}') {
+        const open = stack.pop()
+        if (open && !open.prelude.startsWith('@')) {
+          // 只取本层声明；嵌套规则单独记录（其外层样式规则进入 context）
+          const body = text.slice(open.start, i).replace(/[^{};]*\{[\s\S]*\}/g, '')
+          const decls = customProperties(body)
+          if (decls.length > 0) {
+            rules.push({
+              selector: open.prelude,
+              decls,
+              context: [...at.context, ...stack.map((s) => s.prelude)],
+              layer: open.layer,
+              order: rules.length,
+              file: at.file,
+            })
+          }
+        }
+        start = i + 1
       }
-      start = i + 1
     }
   }
+
+  /**
+   * 顺着读取同一仓库内的相对路径导入；导入时的 layer、supports 与媒体条件成为被导入文件的外层上下文
+   * @param {string} statement
+   * @param {{ file: string, path?: string, chain: string[], layer: string | null, context: string[] }} from
+   */
+  const follow = (statement, from) => {
+    const fail = (/** @type {string} */ message) =>
+      problems.push({ file: from.file, statement, message })
+    const parsed = parseImport(statement)
+    if (!parsed) return fail('无法解析的 @import 语句')
+    const url = parsed.url.replace(/[?#].*$/, '')
+    if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(parsed.url)) {
+      return fail('外部地址的导入不会被检查')
+    }
+    if (isAbsolute(url) || url.startsWith('/')) return fail('绝对路径的导入不会被检查')
+    if (!from.path || !root || !realRoot) return fail('无法确定导入文件的位置')
+    const target = resolve(dirname(from.path), url)
+    if (!inside(root, target)) return fail('导入的文件在仓库之外')
+    const label = relative(root, target).split(sep).join('/')
+    // 越界按真实路径判断：仓库内的符号链接可能指向仓库之外
+    let real
+    try {
+      real = realpathSync(target)
+    } catch {
+      return fail(`读不到导入的文件 ${label}`)
+    }
+    if (!inside(realRoot, real)) return fail(`导入的文件 ${label} 经符号链接指向仓库之外`)
+    if (from.chain.includes(real)) {
+      const cycle = [...from.chain, real].map((p) => relative(realRoot, p).split(sep).join('/'))
+      return fail(`循环导入：${cycle.join(' → ')}`)
+    }
+    if (from.chain.length >= MAX_IMPORT_DEPTH) {
+      return fail(`导入层级超过 ${MAX_IMPORT_DEPTH} 层`)
+    }
+    let source
+    try {
+      const size = statSync(real).size
+      if (size > MAX_IMPORT_BYTES) {
+        return fail(`导入的文件 ${label} 超过 ${MAX_IMPORT_BYTES / 1024 / 1024} MB（${size} 字节）`)
+      }
+      source = readFileSync(real, 'utf8')
+    } catch {
+      return fail(`读不到导入的文件 ${label}`)
+    }
+    let layer = from.layer
+    if (parsed.layer !== undefined) {
+      layer = qualify(layer, parsed.layer ?? `<匿名层 ${++anonymous}>`)
+      declareLayer(layer)
+    }
+    const context = [...from.context]
+    if (parsed.supports) context.push(`@supports ${parsed.supports}`)
+    if (parsed.media) context.push(`@media ${parsed.media}`)
+    if (!imported.includes(label)) imported.push(label)
+    walk(source, { file: label, path: target, chain: [...from.chain, real], layer, context })
+  }
+
+  /** @param {string} base @param {string} target */
+  const inside = (base, target) => {
+    const rel = relative(base, target)
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+  }
+  /** 真实路径；读不到时返回 null @param {string | undefined} p */
+  const realOrNull = (p) => {
+    if (!p) return null
+    try {
+      return realpathSync(p)
+    } catch {
+      return null
+    }
+  }
+  const realRoot = realOrNull(root)
+  const realPath = realOrNull(path)
+  walk(css, { file, path, chain: realPath ? [realPath] : [], layer: null, context: [] })
   // 后序遍历：子层先于父层自身的声明，未分层的声明在所有层之后
   /** @type {string[]} */
   const layers = []
@@ -130,7 +270,7 @@ export function parseCss(css, predeclared = []) {
     if (name) layers.push(name)
   }
   visit('')
-  return { rules, layers, imports }
+  return { rules, layers, imports, problems, imported }
 }
 
 /**
@@ -351,7 +491,9 @@ function readExceptions(root) {
     if (entry.scope === '*' && entry.check.startsWith('无法解析 ')) {
       throw new Error(`${LOCAL_ALLOW}：「${entry.check}」的例外须写具体范围，不能用 *`)
     }
-    return { ...entry, matches: /** @type {{ scope: string, ratio?: number }[]} */ ([]) }
+    // scope 统一写仓库相对路径；旧写法 'brand.css' 与 BRAND 同义
+    const key = entry.scope === 'brand.css' ? BRAND : entry.scope
+    return { ...entry, key, matches: /** @type {{ scope: string, ratio?: number }[]} */ ([]) }
   })
 }
 
@@ -373,11 +515,11 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   )
   const brandPath = join(root, BRAND)
   const brand = existsSync(brandPath) ? readFileSync(brandPath, 'utf8') : ''
-  const parsed = parseCss(brand, TAILWIND_LAYERS)
+  const parsed = parseCss(brand, TAILWIND_LAYERS, { path: brandPath, root, file: BRAND })
   const layerOrder = parsed.layers
   const BASE = layerOrder.indexOf('base')
 
-  /** @typedef {{ dark: boolean, site: string | null | undefined, specificity: number, layer: number, order: number, important: boolean, name: string, value: string }} Decl */
+  /** @typedef {{ dark: boolean, site: string | null | undefined, specificity: number, layer: number, order: number, important: boolean, name: string, value: string, file?: string }} Decl */
   /** @type {Decl[]} */
   const decls = []
   /** @param {Record<string, string>} vars @param {Omit<Decl, 'name' | 'value' | 'important' | 'layer'>} where */
@@ -407,17 +549,19 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   const unchecked = new Set()
   /** 不带组合符的局部类、属性选择器（可能挂在 html 上做主题切换）：覆盖了检查用到的变量时给出警告 @type {{ selector: string, names: string[] }[]} */
   const bareLocals = []
-  // @import 的文件不经本检查读取，其中的覆盖完全不会被检查
-  for (const statement of parsed.imports) {
+  // 同一仓库内的相对导入已顺着读取；外部地址、绝对路径、越出仓库根、读不到的文件与循环导入不会被检查
+  for (const problem of parsed.problems) {
     failures.push({
-      scope: 'brand.css',
-      check: statement,
-      message: `${statement}：导入文件中的覆盖不会被检查，请把覆盖直接写进 brand.css`,
+      scope: problem.file,
+      check: problem.statement,
+      message: `${problem.statement}：${problem.message}；导入文件中的覆盖不会被检查，请把覆盖直接写进 brand.css，或登记例外`,
     })
   }
   for (const rule of parsed.rules) {
     const context = classifyContext(rule.context)
     const shown = rule.context.filter((c) => !/^@(layer|supports)\b/i.test(c))
+    // 被导入文件中的规则在报告中带上文件（相对仓库根），例外的 scope 写该文件
+    const source = rule.file === BRAND ? '' : `${rule.file}：`
     const names = rule.decls.map((d) => d.name).join('、')
     for (const selector of splitTopLevel(rule.selector, ',').filter(Boolean)) {
       const kind = classifySelector(selector)
@@ -428,7 +572,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
           context.kind === 'local' ||
           context.kind === 'print')
       ) {
-        const label = [...shown, selector].join(' ')
+        const label = source + [...shown, selector].join(' ')
         unchecked.add(label)
         if (kind.kind === 'local' && kind.bare && context.kind === 'apply') {
           bareLocals.push({ selector: label, names: rule.decls.map((d) => d.name) })
@@ -446,7 +590,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
       if (reason !== null || kind.kind !== 'scope') {
         const where = [...rule.context, selector].join(' ')
         failures.push({
-          scope: 'brand.css',
+          scope: rule.file,
           check: `无法归入范围 ${where}`,
           message: `无法归入范围 ${where}（覆盖 ${names}）：${reason}；改写为 :root、.dark、:root[data-site="…"] 等支持的写法，或登记例外`,
         })
@@ -463,6 +607,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
           important: d.important,
           name: d.name,
           value: d.value,
+          file: rule.file,
         })
       }
     }
@@ -502,11 +647,22 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
       const scope = `${site === undefined ? 'global' : site === null ? 'site' : `site=${site}`} ${mode}`
       /** @type {Record<string, string>} */
       const vars = {}
+      /** 取值来自被导入文件的变量 → 文件 @type {Record<string, string>} */
+      const origins = {}
       for (const d of sorted) {
         if (d.dark && mode !== 'dark') continue
         if (d.site !== undefined && (site === undefined || (d.site !== null && d.site !== site)))
           continue
         vars[d.name] = d.value
+        if (d.file && d.file !== BRAND) origins[d.name] = d.file
+        else delete origins[d.name]
+      }
+      /** @param {string[]} names */
+      const from = (...names) => {
+        const list = [...new Set(names)]
+          .filter((n) => origins[n])
+          .map((n) => `${n} 取自 ${origins[n]}`)
+        return list.length > 0 ? `（${list.join('，')}）` : ''
       }
       // 记录检查读取过的变量（含 var() 间接引用），用于局部规则的警告
       const tracked = new Proxy(vars, {
@@ -530,7 +686,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
             message:
               check.error.value === undefined
                 ? `未定义的变量 ${variable}（${check.name}）`
-                : `无法解析 ${variable} 的取值「${check.error.value}」`,
+                : `无法解析 ${variable} 的取值「${check.error.value}」${from(variable)}`,
           })
         } else if ((check.ratio ?? 0) < check.min) {
           failures.push({
@@ -538,7 +694,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
             check: check.name,
             ratio: check.ratio,
             min: check.min,
-            message: `${check.name}：${check.fgVar} 对 ${check.bgVar} = ${formatRatio(check.ratio ?? 0)}:1，阈值 ${check.min}:1`,
+            message: `${check.name}：${check.fgVar} 对 ${check.bgVar} = ${formatRatio(check.ratio ?? 0)}:1，阈值 ${check.min}:1${from(check.fgVar, check.bgVar)}`,
           })
         }
       }
@@ -548,7 +704,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   const exceptions = readExceptions(root)
   const violations = failures.flatMap((failure) => {
     const matches = exceptions.filter(
-      (e) => (e.scope === failure.scope || e.scope === '*') && e.check === failure.check,
+      (e) => (e.key === failure.scope || e.key === '*') && e.check === failure.check,
     )
     for (const e of matches) e.matches.push({ scope: failure.scope, ratio: failure.ratio })
     if (matches.length === 0) return [failure]
@@ -571,6 +727,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
     exceptions,
     stale: exceptions.filter((e) => e.matches.length === 0),
     unchecked: [...unchecked],
+    imported: parsed.imported,
     warnings: bareLocals
       .map(({ selector, names }) => ({ selector, names: names.filter((n) => used.has(n)) }))
       .filter((w) => w.names.length > 0),
@@ -607,6 +764,9 @@ export function formatReport(result) {
       const floor = e.floor === undefined ? '未登记 floor' : `floor ${e.floor}:1`
       lines.push(`  - ${e.scope.padEnd(16)} ${e.check}：${current}（${floor}）`)
     }
+  }
+  if (result.imported.length > 0) {
+    lines.push(`顺着读取的导入文件：${result.imported.join('、')}`)
   }
   if (result.unchecked.length > 0) {
     lines.push(`未检查的局部或条件规则：${result.unchecked.join('；')}`)

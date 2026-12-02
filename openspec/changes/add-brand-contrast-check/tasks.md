@@ -29,6 +29,7 @@
 
   验证：`node --test scripts/check-brand-contrast.test.mjs` 通过。〔依赖 2.1〕
   完成：28 个用例通过（含第 1、2 轮评审的写法）；颜色解析与半透明底色的单元用例在 `packages/ui/test/contrast.test.ts`（8 个）。
+  后续（#557 评审建议）：同一仓库内的相对 `@import` 改为顺着读取（design 决策 2），真实路径判断越界（符号链接）、被导入文件 1 MB 上限、文件类例外范围统一为仓库相对路径（旧写法 `brand.css` 兼容），用例增至 34 个；本机重跑 xuanxue-saas 6 处（`chart-print.css` 只在 print 下生效）、product-res 13 处。
 - [x] 2.3 根 `package.json` 的 `check:ui` 按决策 5 串入检查与测试（只改这一行）。验证：`pnpm check` 通过。〔依赖 2.1、2.2〕
   完成：`pnpm check` 通过。
 

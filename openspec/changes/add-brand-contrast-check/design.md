@@ -67,9 +67,19 @@
     `:lang()`、`@media print`、`@scope`，以及嵌套在局部选择器中的规则。
   - **检查失败**：作用于根元素（`:root`、`html`、`body`）但带不认识的条件（如 `:root[data-theme="dark"]`、`:root:not(.dark)`），
     写在其他条件 at-rule 中的根元素规则（`@media (prefers-color-scheme: dark)`、`@media (min-width: …)`、`@container`），
-    以及嵌套在根元素选择器中的 CSS 嵌套规则。报告提示改写成支持的写法，或按 `brand.css` 范围登记例外。
-- `@import`：导入文件中的覆盖不经本检查读取，brand.css 中出现任何 `@import` 都报失败（范围 `brand.css`），
-  提示把覆盖直接写进 brand.css；导入的文件确实与对比度无关时登记例外（第 2 轮评审 M1b）。
+    以及嵌套在根元素选择器中的 CSS 嵌套规则。报告提示改写成支持的写法，或按 `apps/web/src/styles/brand.css` 范围登记例外。
+- `@import`（第 2 轮评审 M1b；PR #557 合并后按评审建议改为顺着读取）：
+  - 同一仓库内的相对路径（`"./x.css"`、`url(./x.css)`、不带 `./` 的相对写法，可带 `layer(…)`、`supports(…)` 与媒体条件）
+    顺着读取，递归处理被导入文件中的 `@import`（相对该文件所在目录），最多 8 层。被导入文件的规则排在导入语句的位置上参与层叠。
+  - 导入时的条件作为外层上下文：媒体条件按上面的 at-rule 规则分类（`print` 整个文件只进摘要，与 `@media print` 一致；
+    `screen`、`not print` 照常检查；`(min-width: …)` 等无法归入范围的报失败）；`layer(x)` 按层 x 处理（写在已分层文件中时为子层），
+    不带名字的 `layer` 为匿名层；`supports(…)` 视为生效。被导入文件内部的 `@media print` 等仍按上面的规则处理。
+  - 外部 URL（`http(s):`、`//`、`data:`）、绝对路径、越出仓库根（目标与仓库根都先取真实路径再比较，仓库内的符号链接
+    指向仓库之外同样算越界）、读不到的文件、超过 1 MB 的文件、循环导入、超过层数的导入，
+    以及写在其他规则之后（浏览器会忽略）的 `@import` 报失败，范围为写这条 `@import` 的文件，组合名为该语句；
+    提示把覆盖写进 brand.css 或登记例外。
+  - 报告写明规则来自哪个文件（相对仓库根）：被导入文件中无法归入范围的规则，范围为该文件，例外的 `scope` 写该文件；
+    摘要中的规则带文件前缀；对比度失败的两侧变量取自被导入文件时注明「取自 <文件>」。通过时列出顺着读取的文件。
 - 不带组合符的类或属性选择器（如 `.theme-warm`、`[data-theme="dark"]`）按局部规则列入摘要；若它们覆盖了检查读取的颜色变量
   （含 `var()` 间接引用），输出警告，写明这些规则没有被检查，警告不让命令失败（第 2 轮评审 S-b）。
 - 每个站点检查前先合并全局值，相当于「全局 → 站点」。
@@ -84,7 +94,7 @@ brand.css 对比度检查失败（3 处）：
   - site=east dark  焦点环 / 主按钮：--focus-ring 对 --primary = 1.00:1，阈值 3:1
   - global light   muted-foreground / background：--muted-foreground 对 --background = 3.36:1，阈值 4.5:1
   - global light   无法解析 --brand-x 的取值「light-dark(#fff, #000)」
-  - brand.css      无法归入范围 :root[data-theme="dark"]（覆盖 --foreground）：根元素上的条件 [data-theme="dark"] 无法归入范围；改写为 …，或登记例外
+  - apps/web/src/styles/brand.css  无法归入范围 :root[data-theme="dark"]（覆盖 --foreground）：根元素上的条件 [data-theme="dark"] 无法归入范围；改写为 …，或登记例外
 登记例外：scripts/check-ui.allow.local.json 的 brandContrast（范围 scope、对名 check、原因 reason，选填 floor 为登记时的比值；scope 可写 *）
 ```
 
@@ -103,6 +113,8 @@ brand.css 对比度检查失败（3 处）：
 
 - 放在项目自有的 `check-ui.allow.local.json` 的新顶层键中。现有 `readAllowList` 会忽略这个键，因此不必修改 `check-ui.mjs`。
 - `scope` 支持 `*`，表示该组在所有范围放行；「无法解析 --x」的例外必须写具体范围。
+- 文件类范围（`@import` 与无法归入范围的规则）统一写仓库相对路径：brand.css 自身为 `apps/web/src/styles/brand.css`，被导入文件为其路径。
+  旧写法 `brand.css` 读取时与 `apps/web/src/styles/brand.css` 同义，保持兼容。
 - 选填 `floor`：登记时报告的比值（第 1 轮评审 S3）。当前比值低于 `floor` 时仍报错，防止例外掩盖进一步变差的颜色；
   比值显示为截断值，登记显示值不会误报。
 - 不再匹配任何失败的例外会被报出（「已达标，请删除例外」），让清单只减不增。

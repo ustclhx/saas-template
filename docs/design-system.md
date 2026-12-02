@@ -1069,7 +1069,7 @@ PY
 |---|---|
 | `packages/ui/src/components`、`lib`、`hooks` | `apps/web/src/styles/brand.css` |
 | `packages/ui/src/styles/globals.css` 与 `presets/` | `packages/ui/src/project/`（经 `@saas/ui/project` 导出） |
-| `packages/ui/package.json`（含 `./project` 导出声明） | `scripts/check-ui.allow.local.json`（含 `brandContrast` 对比度例外：范围、组合、原因与选填的 `floor`） |
+| `packages/ui/package.json`（含 `./project` 导出声明） | `scripts/check-ui.allow.local.json`（含 `brandContrast` 对比度例外：范围、组合、原因与选填的 `floor`；文件类范围写仓库相对路径，如 `apps/web/src/styles/brand.css`） |
 | `apps/web/src/styles/app.css`（已在最后导入 brand.css） | `docs/design/`（视觉规范、参考、原型副本与索引、forks 登记） |
 | 根布局 `apps/web/src/routes/__root.tsx` 与 `apps/web/src/features/theme/root-document.tsx`（项目经站点/主题属性扩展点定制） | `apps/web/src/features/ai/subject-providers.ts` |
 | `scripts/check-ui.mjs`、`scripts/check-brand-contrast.mjs`、`scripts/check-ui.allow.json`、`packages/ui/tools/` | `template.config.ts` 中 `ui` 段的取值 |
@@ -1101,14 +1101,17 @@ PY
      （`@layer` 按 CSS 层的顺序参与层叠：未分层的规则优先，子层排在父层自身的声明之前）。
    - 作用于根元素、但无法归入范围的覆盖会让检查失败，例如 `:root[data-theme="dark"]`、`body`、`:is(:root, .card)`、
      `@media (prefers-color-scheme: dark)` 中的 `:root`（深色只用 `.dark`）。改写成支持的写法，或按报告登记例外。
-   - `brand.css` 中的 `@import` 会让检查失败：导入文件中的覆盖不会被检查，请把覆盖直接写进 `brand.css`；
-     导入的文件确实与对比度无关（如只含打印样式）时登记例外。
+   - `brand.css` 中同一仓库内相对路径的 `@import` 会被顺着读取（递归，最多 8 层），导入时的条件当作外层条件：
+     `@import "./x.css" print` 整个按打印样式处理（只列入摘要），`layer(x)` 按层 x 参与层叠，其他媒体条件按上面的规则归类。
+     报告与摘要写明规则来自哪个文件，被导入文件中的失败按该文件的路径（相对仓库根）登记例外。
+     外部地址（`http(s):`、`//`、`data:`）、绝对路径、仓库之外（含经符号链接指向仓库之外）或读不到的文件、超过 1 MB 的文件、
+     循环导入会让检查失败：把覆盖直接写进 `brand.css`，或按报告登记例外。
    - 局部作用域（如 `.bg-inverse`、`[data-surface]`、带后代选择器的规则）、`@media print` 与 `:lang()` 规则不检查，
      列在检查输出的摘要中，由人工核对。不带 `:root` 的类或属性选择器（如 `.theme-warm`、`[data-theme="dark"]`）
      覆盖了检查用到的颜色变量时，输出会给出警告：这类规则常被直接挂在 `html` 上做主题切换，应改写为支持的写法。
    - 修色优先。修色属于改变视觉方向（[§8.2](#82-设计稿确认与原型索引)），由使用者确认。
    - 暂不修色时，在 `scripts/check-ui.allow.local.json` 的 `brandContrast` 中按报告登记例外：`scope`（报告中的范围，
-     `*` 表示所有范围；「无法解析」须写具体范围）、`check`（报告中的组合名）、`reason`（原因），以及选填的 `floor`
+     `*` 表示所有范围；「无法解析」须写具体范围；文件类范围写仓库相对路径，如 `apps/web/src/styles/brand.css`，旧写法 `brand.css` 仍按同义处理）、`check`（报告中的组合名）、`reason`（原因），以及选填的 `floor`
      （登记时报告的比值）。登记了 `floor` 后，比值继续下降到 `floor` 以下仍会失败；检查通过时输出每条例外对应的当前比值。
      修色后不再需要的例外会让检查失败，须同时删除：
 
