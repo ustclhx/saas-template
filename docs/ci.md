@@ -74,7 +74,42 @@
 - PR 与 main 只上传证据 JSON；镜像 tar 只在发布调用时上传。
 - `Selfhost disabled features` 在 PR 上只在模板配置、`packages/config`、生成器、该测试自身或 selfhost 材料变更时运行。
 
-## 6. 新增或修改 workflow 的检查清单
+## 6. e2e 配置一览
+
+配置文件都在 `apps/web/`。默认配置 `playwright.config.ts` 的 `testIgnore` 排除下表其他配置负责的用例；
+新增独立配置时同步本表，并写明它在 PR CI、nightly 还是按需运行。
+
+| 配置 | PR CI | nightly | 其他 |
+| --- | --- | --- | --- |
+| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell | `staging` project 在 `deploy-staging`，`production` project 在 `deploy-production`（`v*` tag） |
+| `playwright.smoke.config.ts` | `e2e-smoke` | 否 | — |
+| `playwright.subject-chat.config.ts` | 否 | `e2e-full` 的一步 | — |
+| `playwright.disconnect.config.ts` | 否 | `e2e-full` 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
+| `playwright.agents.config.ts` | 否 | `e2e-full` 的一步；插件解析结果中没有 agents 时跳过 | 改 agents 插件或升级其 SDK 时本地先跑 |
+| `playwright.selfhost.config.ts` | `Selfhost disabled features`（按路径触发） | 否 | main push 全量 |
+| `playwright.pvuv.config.ts` | 否 | 否（nightly 只跑 `pvuv-fjs-check` 哈希巡检） | 按需，时机见下 |
+| `playwright.touch-targets.config.ts` | 否 | 否 | 按需截图，时机见下 |
+| `playwright.stripe.config.ts`（`e2e-live/`） | 否 | 否 | 需要真实 Stripe 测试凭据与 `stripe listen`，时机见下 |
+
+- `e2e-full` 的各步骤互不影响：前一步失败时后续照常运行，每步有自己的 `--output` 与 HTML 报告子目录
+  （全量在 `test-results/`、`playwright-report/` 根，其余在同名子目录，失败时一并上传）。只能在全量步骤之后追加新步骤，
+  Playwright 运行前会清空自己的输出目录。`notify-failure` 的 issue 标题列出失败步骤，如 `e2e-full（chat-disconnect）`，
+  正文写出每步结果；括号为空说明失败在安装、构建等 e2e 之外的步骤。
+- 在 `e2e-full` 中，disconnect 与 agents 本地实测各约 2 分钟（agents 含首次编译，webServer 超时 240 秒），
+  不另起 runner，省去重复的安装与迁移。
+
+按需配置不进 CI，下列改动在本地运行并在 PR 描述写明结果：
+
+- **pvuv**：改 pvuv 接入、CSP 或统计脚本时（命令与完整时机见 [pvuv f.js 巡检](runbooks/pvuv-fjs.md)）。
+- **touch-targets**：改触控尺寸、共享 UI 组件布局或触控规则时（[设计规范](design-system.md)「触控目标」）。
+- **stripe**：改支付 Provider、结账、Webhook 或订阅变更逻辑时；发版前必须跑（[支付联通](runbooks/p2-payment-integration.md)「Stripe 首付自动化用例」）。
+
+<!-- template-only:start -->
+- **staging-acceptance**：`e2e/staging-acceptance/` 的 14 份配置（7 份 `.local` 在本地隔离库运行），
+  必须运行的时机见 [Staging 验收脚本](runbooks/staging-acceptance.md)「什么时候必须跑」。
+<!-- template-only:end -->
+
+## 7. 新增或修改 workflow 的检查清单
 
 - 有 `pull_request` 触发时：需要路径过滤吗？过滤后 main 是否仍全量覆盖？
 - 设置了正确的 `concurrency`（PR 取消、main 不取消）。
