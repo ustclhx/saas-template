@@ -13,6 +13,13 @@ import {
   resolveProjectName,
 } from './lib/targets.mjs'
 import { parseArgs, resolveDays, run } from './provision.mjs'
+import {
+  combineFetch,
+  fakeBing,
+  fakeCloudflareDns,
+  fakeGoogle,
+  runProvision,
+} from './steps/cloudflare-dns.fakes.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const FAKE_SECRET = 'fake-secret-value-0123456789'
@@ -228,6 +235,65 @@ describe('退出码', () => {
     assert.equal((await runWith([], makeRegistry({ a: 'ok' }))).code, 0)
     assert.equal((await runWith([], makeRegistry({ a: 'blocked' }))).code, 3)
     assert.equal((await runWith([], makeRegistry({ a: 'blocked', b: 'failed' }))).code, 1)
+  })
+
+  it('内部步骤的 blocked / failed 不计入退出码与汇总，但照常显示原因', async () => {
+    const internal = (status) => step('dns', status, { internal: true })
+    const manifest = makeRegistry({}).at(-1)
+    const blocked = await runWith([], [internal('blocked'), step('a', 'ok'), manifest])
+    assert.equal(blocked.code, 0)
+    assert.match(blocked.out, /dns（dns）：阻塞/)
+    assert.match(blocked.out, /结果：已就绪 2；退出码 0/)
+    assert.equal((await runWith([], [internal('failed'), step('a', 'blocked'), manifest])).code, 3)
+  })
+
+  describe('cloudflare-dns 与 gsc / bing（真实注册表，假外部系统）', () => {
+    const KEYCHAIN = {
+      'growth-google-oauth-client': JSON.stringify({
+        installed: {
+          client_id: 'cid.apps.googleusercontent.com',
+          client_secret: 'GOCSPX-exit-0001',
+        },
+      }),
+      'growth-google-refresh-token': '1//refresh-exit-0001',
+      'bing-webmaster-api-key': 'bing-key-exit-0001',
+    }
+    const verifiedBing = {
+      sites: [
+        { Url: 'https://example.com/', IsVerified: true, AuthenticationCode: 'f'.repeat(32) },
+      ],
+      feeds: { 'https://example.com/': ['https://example.com/sitemap.xml'] },
+    }
+
+    it('cloudflare-dns 阻塞而 gsc、bing 都已就绪：退出码 0', async () => {
+      const net = combineFetch(
+        fakeGoogle({
+          sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }],
+          sitemaps: { 'sc-domain:example.com': ['https://example.com/sitemap.xml'] },
+        }),
+        fakeBing(verifiedBing),
+        fakeCloudflareDns(),
+      )
+      const result = await runProvision(['--env', 'production', '--only', 'gsc,bing'], {
+        fetch: net.fetch,
+        keychain: KEYCHAIN,
+      })
+      assert.match(result.out, /Cloudflare DNS 凭据（cloudflare-dns）：阻塞/)
+      assert.match(result.out, /gsc）：已就绪/)
+      assert.match(result.out, /bing）：已就绪/)
+      assert.equal(result.code, 0)
+    })
+
+    it('cloudflare-dns 阻塞且 gsc 需要写 DNS：退出码 3', async () => {
+      const net = combineFetch(fakeGoogle(), fakeBing(verifiedBing), fakeCloudflareDns())
+      const result = await runProvision(['--env', 'production', '--only', 'gsc,bing'], {
+        fetch: net.fetch,
+        keychain: KEYCHAIN,
+      })
+      assert.match(result.out, /gsc）：阻塞，example\.com 需要 DNS 验证/)
+      assert.match(result.out, /bing）：已就绪/)
+      assert.equal(result.code, 3)
+    })
   })
 
   it('头部输出项目名来源；与仓库名不一致时警告', async () => {

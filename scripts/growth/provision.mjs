@@ -13,10 +13,12 @@
 import { realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loginGoogle } from './google-oauth.mjs'
 import { createKeychain } from './lib/keychain.mjs'
 import { createRedactor } from './lib/redact.mjs'
 import {
   ArgumentError,
+  countedResults,
   exitCodeFor,
   runSteps,
   STATUS,
@@ -39,7 +41,7 @@ export const USAGE = `用法：pnpm growth:provision [--env production|staging|a
   .join('、')}`
 
 /** 子命令 login 的实现由各服务商模块提供（任务 4.3）。 */
-export const LOGIN_PROVIDERS = {}
+export const LOGIN_PROVIDERS = { google: loginGoogle }
 
 const VALUE_OPTIONS = {
   '--env': 'env',
@@ -250,11 +252,10 @@ export async function run(argv, deps = {}) {
   log('')
   for (const result of results.values()) log(formatResult(result))
   const code = exitCodeFor(results)
+  // 内部步骤照常显示在上面，但不计入汇总数（与退出码一致）
+  const counted = countedResults(results)
   const counts = Object.values(STATUS)
-    .map((status) => [
-      status,
-      [...results.values()].filter((result) => result.status === status).length,
-    ])
+    .map((status) => [status, counted.filter((result) => result.status === status).length])
     .filter(([, count]) => count > 0)
     .map(([status, count]) => `${STATUS_LABELS[status]} ${count}`)
   log(`\n结果：${counts.join('，')}；退出码 ${code}`)

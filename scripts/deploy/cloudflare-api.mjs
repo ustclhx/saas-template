@@ -24,13 +24,27 @@ export const PERMISSIONS = {
   r2: { list: 'Workers R2 Storage Read', create: 'Workers R2 Storage Write' },
   queue: { list: 'Queues Read', create: 'Queues Write' },
   hyperdrive: { list: 'Hyperdrive Read', create: 'Hyperdrive Write' },
+  // add-growth-autoprovision 4.2：增长数据源接入的 DNS 客户端（见文件后半部分）
+  zone: { list: 'Zone Read' },
+  dns: { list: 'DNS Read', create: 'DNS Write' },
+  token: { verify: '（无需额外权限）' },
 }
 
-const LABELS = { kv: 'KV', r2: 'R2', queue: 'Queues', hyperdrive: 'Hyperdrive' }
+const LABELS = {
+  kv: 'KV',
+  r2: 'R2',
+  queue: 'Queues',
+  hyperdrive: 'Hyperdrive',
+  zone: 'Zone',
+  dns: 'DNS 记录',
+  token: 'API 令牌',
+  guard: 'Cloudflare 请求',
+}
+const ACTION_LABELS = { create: '创建', list: '列表', verify: '校验', request: '' }
 
 export class CloudflareApiError extends Error {
   constructor({ kind, action, status, codes = [], reason }) {
-    const label = `${LABELS[kind] ?? kind} ${action === 'create' ? '创建' : '列表'}`
+    const label = `${LABELS[kind] ?? kind} ${ACTION_LABELS[action] ?? action}`.trim()
     let message
     if (status === 403)
       message = `${label}被拒绝（HTTP 403）：API 令牌缺少「${PERMISSIONS[kind]?.[action] ?? '对应'}」权限`
@@ -213,5 +227,365 @@ export function createCloudflareApi({
           throw new Error(`不支持的资源种类 ${kind}`)
       }
     },
+  }
+}
+
+/*
+ * add-growth-autoprovision 4.2：增长数据源接入（scripts/growth）用的 Cloudflare DNS 客户端与 DoH 轮询。
+ *
+ * 令牌是主人提供的通用令牌（钥匙串 cloudflare-api-token），权限多于所需（design 决策 11），所以客户端自己守住边界：
+ * 只允许 DNS_ALLOWED_REQUESTS 中的方法与路径——校验令牌、按名称查 zone、列出 DNS 记录、新增 TXT / CNAME 记录。
+ * 每个请求发出前都核对白名单；不修改、不删除任何已有记录（没有 PUT / PATCH / DELETE），也不调用 Workers、KV 等其他接口。
+ *
+ * 接口核对自官方 API 参考与文档（2026-12-02）：
+ * - 校验令牌：https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/
+ *   GET /user/tokens/verify，result.status 为 active / disabled / expired；无需额外权限。
+ * - 列出 zone：https://developers.cloudflare.com/api/resources/zones/methods/list/
+ *   GET /zones?name=<名称>（精确匹配），per_page 5–50；需要 Zone Read。
+ * - 列出记录：https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/
+ *   GET /zones/{zone_id}/dns_records?type=&name.exact=；需要 DNS Read。
+ * - 新增记录：https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/
+ *   POST /zones/{zone_id}/dns_records，ttl 为 1 表示自动；需要 DNS Write（控制台显示为 Zone · DNS · Edit）。
+ * - TXT 内容带引号：https://developers.cloudflare.com/dns/manage-dns-records/reference/dns-record-types/#txt
+ * - DoH JSON：https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/
+ *   GET https://cloudflare-dns.com/dns-query?name=&type=，accept: application/dns-json；Answer[].type 16 为 TXT、5 为 CNAME。
+ */
+
+const ZONE_ID = '[0-9a-f]{32}'
+/** 唯一允许的 CNAME 目标：Bing 的 DNS 验证（design 决策 8）。 */
+export const ALLOWED_CNAME_TARGET = 'verify.bing.com'
+/** 唯一允许的 TXT 内容：Google Site Verification 的 DNS_TXT 值（design 决策 6），去引号后判断。 */
+export const GOOGLE_TXT = /^google-site-verification=[A-Za-z0-9_-]{8,128}$/
+const RECORD_KEYS = ['type', 'name', 'content', 'ttl', 'proxied']
+
+/**
+ * 新增记录的内容检查：记录名必须是 zone 名本身或其子域名；TXT 只允许 Google 验证值；
+ * CNAME 只允许指向 verify.bing.com 且不开代理。返回不通过的原因，通过时返回 null。
+ */
+export function recordProblem(zoneName, body) {
+  const zone = normalizeHost(zoneName)
+  if (!zone || !zone.includes('.')) return '缺少 zone 名'
+  if (!body || typeof body !== 'object') return '缺少请求体'
+  if (!Object.keys(body).every((key) => RECORD_KEYS.includes(key))) return '请求体含不允许的字段'
+  const name = normalizeHost(body.name)
+  if (name !== zone && !name.endsWith(`.${zone}`)) return `记录名不在 zone ${zone} 内`
+  if (body.ttl !== 1) return 'TTL 必须为自动'
+  if (body.type === 'TXT') {
+    if (body.proxied !== undefined) return 'TXT 不能带 proxied'
+    return GOOGLE_TXT.test(normalizeTxt(body.content)) ? null : 'TXT 内容不是 Google 验证值'
+  }
+  if (body.type === 'CNAME') {
+    if (body.proxied !== false) return 'CNAME 必须不开代理'
+    return normalizeHost(body.content) === ALLOWED_CNAME_TARGET
+      ? null
+      : `CNAME 目标只能是 ${ALLOWED_CNAME_TARGET}`
+  }
+  return `不允许的记录类型 ${body.type}`
+}
+
+/**
+ * DNS 客户端允许的请求：方法 + 路径（不含查询串）+ 请求体检查。
+ * 新增记录时还要检查记录名与内容（recordProblem），因此需要调用方给出 zone 名。
+ */
+export const DNS_ALLOWED_REQUESTS = Object.freeze([
+  { method: 'GET', path: /^\/user\/tokens\/verify$/ },
+  { method: 'GET', path: /^\/zones$/ },
+  { method: 'GET', path: new RegExp(`^/zones/${ZONE_ID}/dns_records$`) },
+  {
+    method: 'POST',
+    path: new RegExp(`^/zones/${ZONE_ID}/dns_records$`),
+    body: (body, { zoneName } = {}) => recordProblem(zoneName, body) === null,
+  },
+])
+
+export class CloudflareDnsGuardError extends Error {
+  constructor(method, path, reason) {
+    super(
+      `拒绝 Cloudflare 请求 ${method} ${path}：不在增长接入的 DNS 白名单中${reason ? `（${reason}）` : ''}`,
+    )
+    this.name = 'CloudflareDnsGuardError'
+  }
+}
+
+/** 请求发出前的白名单检查；不通过时抛 CloudflareDnsGuardError。新增记录时 context.zoneName 必填。 */
+export function assertDnsRequestAllowed(method, path, body, context = {}) {
+  const allowed = DNS_ALLOWED_REQUESTS.some(
+    (rule) =>
+      rule.method === method &&
+      rule.path.test(path) &&
+      (rule.body ? rule.body(body, context) : !body),
+  )
+  if (!allowed)
+    throw new CloudflareDnsGuardError(
+      method,
+      path,
+      method === 'POST' && body ? recordProblem(context.zoneName, body) : undefined,
+    )
+}
+
+/** 访问域名可能是子域名：从最长到最短（至少两段）逐个作为 zone 名候选。 */
+export function zoneCandidates(hostname) {
+  const labels = String(hostname).toLowerCase().replace(/\.$/, '').split('.').filter(Boolean)
+  const candidates = []
+  for (let i = 0; i <= labels.length - 2; i += 1) candidates.push(labels.slice(i).join('.'))
+  return candidates
+}
+
+/** TXT 内容统一成不带引号的值：Cloudflare 新记录带引号，旧记录可能不带；长值可能分成多段。 */
+export function normalizeTxt(content) {
+  const text = String(content ?? '').trim()
+  if (!text.startsWith('"')) return text
+  const parts = [...text.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) =>
+    match[1].replace(/\\(.)/g, '$1'),
+  )
+  return parts.join('')
+}
+
+const normalizeHost = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, '')
+
+const normalizeValue = (type, value) =>
+  type === 'TXT' ? normalizeTxt(value) : normalizeHost(value)
+
+/**
+ * 创建 DNS 客户端。返回的对象只暴露白名单内的操作，令牌只在闭包中，不出现在返回值里。
+ * `fetch` 可注入，测试用假实现。
+ */
+export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base = API_BASE }) {
+  if (!token) throw new Error('需要 Cloudflare API 令牌')
+
+  async function request(kind, action, method, path, { query, body, zoneName } = {}) {
+    assertDnsRequestAllowed(method, path, body, { zoneName })
+    let response
+    try {
+      response = await fetch(`${base}${path}${query ? `?${query}` : ''}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body ? { 'content-type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        // 不跟随重定向：令牌在请求头里，不能被转发到别的地址
+        redirect: 'error',
+      })
+    } catch (error) {
+      throw new CloudflareApiError({
+        kind,
+        action,
+        reason: `网络错误（${error?.cause?.code ?? error?.name ?? 'unknown'}）`,
+      })
+    }
+    let payload = null
+    try {
+      payload = await response.json()
+    } catch {}
+    const codes = (payload?.errors ?? [])
+      .map((item) => item?.code)
+      .filter((code) => code !== undefined)
+    if (!response.ok || payload?.success === false)
+      throw new CloudflareApiError({ kind, action, status: response.status || undefined, codes })
+    return payload ?? {}
+  }
+
+  async function listAll(kind, path, params, perPage) {
+    const items = []
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const query = new URLSearchParams({
+        ...params,
+        page: String(page),
+        per_page: String(perPage),
+      })
+      const payload = await request(kind, 'list', 'GET', path, { query })
+      const result = Array.isArray(payload.result) ? payload.result : []
+      items.push(...result)
+      const info = payload.result_info ?? {}
+      if (result.length === 0 || result.length < (info.per_page ?? perPage)) return items
+      if (typeof info.total_count === 'number' && items.length >= info.total_count) return items
+      if (typeof info.total_pages === 'number' && page >= info.total_pages) return items
+    }
+    throw new CloudflareApiError({ kind, action: 'list', reason: `分页超过 ${MAX_PAGES} 页` })
+  }
+
+  /** 只能向本客户端经 findZone 查到的 zone 写入；zone 名取查询结果，不信任调用方给的名字。 */
+  const knownZones = new Map()
+  const knownZone = (zone) => {
+    const name = knownZones.get(String(zone?.id))
+    if (!name)
+      throw new CloudflareDnsGuardError('POST', 'dns_records', '只能写入经 findZone 查到的 zone')
+    return { id: String(zone.id), name }
+  }
+
+  const zonePath = (zoneId) => {
+    if (!new RegExp(`^${ZONE_ID}$`).test(String(zoneId))) throw new Error('zone id 格式不正确')
+    return `/zones/${zoneId}/dns_records`
+  }
+
+  /** 校验令牌；返回 { status }，status 为 active / disabled / expired。 */
+  async function verifyToken() {
+    const { result } = await request('token', 'verify', 'GET', '/user/tokens/verify')
+    return { status: result?.status ?? 'unknown', expiresOn: result?.expires_on ?? null }
+  }
+
+  /** 按访问域名找 zone：最长后缀优先；同名多个时优先 active。找不到返回 null。 */
+  async function findZone(hostname) {
+    for (const name of zoneCandidates(hostname)) {
+      const zones = (await listAll('zone', '/zones', { name }, 50)).filter(
+        (zone) => normalizeHost(zone.name) === name,
+      )
+      if (zones.length === 0) continue
+      const zone = zones.find((item) => item.status === 'active') ?? zones[0]
+      knownZones.set(String(zone.id), normalizeHost(zone.name))
+      return { id: zone.id, name: normalizeHost(zone.name), status: zone.status }
+    }
+    return null
+  }
+
+  /** 列出 zone 中指定名称（与类型）的记录。 */
+  async function listRecords(zoneId, { name, type } = {}) {
+    const params = {}
+    if (type) params.type = type
+    if (name) params['name.exact'] = normalizeHost(name)
+    const records = await listAll('dns', zonePath(zoneId), params, 100)
+    return records.map((record) => ({
+      id: record.id,
+      type: record.type,
+      name: normalizeHost(record.name),
+      content: record.content,
+      proxied: record.proxied ?? false,
+    }))
+  }
+
+  /** 先在本地做内容检查（不通过时不发任何请求），请求层再核对一次白名单。 */
+  function checkRecord(zone, body) {
+    const problem = recordProblem(zone.name, body)
+    if (problem) throw new CloudflareDnsGuardError('POST', `/zones/${zone.id}/dns_records`, problem)
+  }
+
+  async function createRecord(zone, body) {
+    const target = knownZone(zone)
+    checkRecord(target, body)
+    const { result } = await request('dns', 'create', 'POST', zonePath(target.id), {
+      body,
+      zoneName: target.name,
+    })
+    return {
+      id: result?.id,
+      type: result?.type ?? body.type,
+      name: normalizeHost(result?.name ?? body.name),
+      content: result?.content ?? body.content,
+    }
+  }
+
+  const txtBody = (name, value) => ({
+    type: 'TXT',
+    name: normalizeHost(name),
+    content: `"${normalizeTxt(value)}"`,
+    ttl: 1,
+  })
+  const cnameBody = (name, target) => ({
+    type: 'CNAME',
+    name: normalizeHost(name),
+    content: normalizeHost(target),
+    ttl: 1,
+    proxied: false,
+  })
+
+  /** 新增 TXT 记录（只限 Google 验证值）：内容加引号，TTL 自动。zone 为 findZone 的结果。 */
+  function createTxtRecord(zone, { name, value }) {
+    return createRecord(zone, txtBody(name, value))
+  }
+
+  /** 新增 CNAME 记录（只限指向 verify.bing.com）：不开代理（验证方要看到真实目标），TTL 自动。 */
+  function createCnameRecord(zone, { name, target }) {
+    return createRecord(zone, cnameBody(name, target))
+  }
+
+  /**
+   * 只新增：已有同名同值记录时不重复创建，返回 { created: false }。
+   * CNAME 不能与同名的其他记录共存：同名已有其他记录时报错，不改动它们。
+   * 记录名、类型与内容先过 recordProblem，越界时不发任何请求。
+   */
+  async function ensureRecord(zone, { type, name, value }) {
+    if (type !== 'TXT' && type !== 'CNAME')
+      throw new CloudflareDnsGuardError('POST', 'dns_records', `不允许的记录类型 ${type}`)
+    const target = knownZone(zone)
+    const body = type === 'TXT' ? txtBody(name, value) : cnameBody(name, value)
+    checkRecord(target, body)
+    const existing = await listRecords(target.id, {
+      name: body.name,
+      type: type === 'TXT' ? 'TXT' : undefined,
+    })
+    const wanted = normalizeValue(type, value)
+    if (
+      existing.some(
+        (record) => record.type === type && normalizeValue(type, record.content) === wanted,
+      )
+    )
+      return { created: false }
+    if (type === 'CNAME' && existing.length > 0)
+      throw new Error(
+        `该名称已有 ${[...new Set(existing.map((record) => record.type))].join('、')} 记录，CNAME 不能与之共存；命令不修改已有记录，请手工处理`,
+      )
+    return { created: true, record: await createRecord(target, body) }
+  }
+
+  return Object.freeze({
+    verifyToken,
+    findZone,
+    listRecords,
+    createTxtRecord,
+    createCnameRecord,
+    ensureRecord,
+  })
+}
+
+export const DOH_ENDPOINT = 'https://cloudflare-dns.com/dns-query'
+const DNS_TYPE_CODES = { TXT: 16, CNAME: 5 }
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** 经 DoH 查询一个名称的记录值（已规范化：TXT 去引号、CNAME 去结尾的点并转小写）。 */
+export async function queryDoh({ name, type, fetch = globalThis.fetch }) {
+  const query = new URLSearchParams({ name: normalizeHost(name), type })
+  const response = await fetch(`${DOH_ENDPOINT}?${query}`, {
+    headers: { accept: 'application/dns-json' },
+    redirect: 'error',
+  })
+  if (!response.ok) throw new Error(`DoH 查询失败：HTTP ${response.status}`)
+  const payload = await response.json()
+  return (payload?.Answer ?? [])
+    .filter((answer) => answer?.type === DNS_TYPE_CODES[type])
+    .map((answer) => normalizeValue(type, answer.data))
+}
+
+/**
+ * 轮询 DoH 直到记录可见，最多 timeoutMs（默认 5 分钟）。不用本机 dig：本机代理会返回 fake-ip（design 决策 6）。
+ * 时钟与 sleep 可注入。查询出错按「暂不可见」处理并继续轮询。
+ * @returns {Promise<{ visible: boolean, attempts: number, waitedMs: number }>}
+ */
+export async function waitForDnsRecord({
+  name,
+  type,
+  value,
+  fetch = globalThis.fetch,
+  now = Date.now,
+  sleep = defaultSleep,
+  timeoutMs = 300_000,
+  intervalMs = 10_000,
+}) {
+  const wanted = normalizeValue(type, value)
+  const started = now()
+  let attempts = 0
+  for (;;) {
+    attempts += 1
+    try {
+      if ((await queryDoh({ name, type, fetch })).includes(wanted))
+        return { visible: true, attempts, waitedMs: now() - started }
+    } catch {}
+    const waited = now() - started
+    if (waited + intervalMs > timeoutMs) return { visible: false, attempts, waitedMs: waited }
+    await sleep(intervalMs)
   }
 }

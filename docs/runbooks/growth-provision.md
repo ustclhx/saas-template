@@ -56,18 +56,21 @@ pnpm growth:provision --apply
 | `pvuv-provision-token` | `PVUV_PROVISION_TOKEN` | 全站点、具备建站能力的令牌（read, edit funnels, create sites）。[pvuv API](https://api.pvuv.ai/docs/api.md) | `pvuv` |
 | `growth-google-oauth-client` | `GROWTH_GOOGLE_OAUTH_CLIENT` | 在 Google Cloud 创建的桌面应用 OAuth 客户端 JSON。[桌面应用 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) | `login google`、`gsc` |
 | `growth-google-refresh-token` | `GROWTH_GOOGLE_REFRESH_TOKEN` | 站点所有者完成 `pnpm growth:provision login google` 授权后生成。 | `gsc` |
+| `growth-google-account`（可选） | `GROWTH_GOOGLE_ACCOUNT` | 期望授权的 Google 账号邮箱（个人信息，不是密钥）。配置后 `login google` 只接受该账号，大小写不敏感。 | `login google` |
 | `cloudflare-api-token` | `GROWTH_CLOUDFLARE_API_TOKEN` | 使用者提供的通用 Cloudflare API 令牌。目标 zone 需要 Zone Read 与 DNS Edit 权限。[Cloudflare 权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) | `gsc`、`bing` |
 | `bing-webmaster-api-key` | `BING_WEBMASTER_API_KEY` | 在 Bing Webmaster 的 Settings → API Access 生成。每个用户一个 key，作用于其所有站点。[Bing API 访问](https://learn.microsoft.com/en-us/bingwebmaster/getting-access) | `bing` |
 
 以上官方文档于 2026-12-02 核对。`GROWTH_PLAUSIBLE_SSH`（默认 `plausible-ecs`）和 `GROWTH_PLAUSIBLE_DIR`（默认 `/opt/plausible/deploy`）由环境变量设置。可选的 `INDEXNOW_KEY` 也只从进程环境读取。
 
-使用者提供的 Cloudflare 通用令牌权限多于 DNS 步骤所需。命令只用它查询 zone、列 DNS 记录、新增 TXT / CNAME 与校验令牌，不修改或删除已有记录。 [查询 zone](https://developers.cloudflare.com/api/resources/zones/methods/list/) · [列记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/) · [创建记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/) · [校验令牌](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/)（2026-12-02 核对）
+使用者提供的 Cloudflare 通用令牌权限多于 DNS 步骤所需。命令只用它查询 zone、列 DNS 记录、新增 TXT / CNAME 与校验令牌，不修改或删除已有记录。代码按白名单在每个请求发出前核对：新增记录的名称必须是该 zone 名或其子域名，且 zone 必须是本次经名称查到的；TXT 只能是 `google-site-verification=` 开头的验证值；CNAME 只能指向 `verify.bing.com` 且不开代理；Bing 返回的验证记录名必须是「32 位十六进制.访问域名」。zone 状态不是 active 时，GSC 与 Bing 对该域名报阻塞，不写记录。所有 Cloudflare、Google、Bing 请求都不跟随重定向。 [查询 zone](https://developers.cloudflare.com/api/resources/zones/methods/list/) · [列记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/) · [创建记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/) · [校验令牌](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/)（2026-12-02 核对）
 
 ### Google 一次性授权
 
 在 Google Cloud 项目启用 Site Verification API 和 Search Console API，创建「桌面应用」OAuth 客户端并保存 JSON。外部（External）应用的 OAuth 同意屏幕须发布为 **In production**，留在 Testing 时，本流程所需 scope 的刷新令牌会在 **7 天**后过期。使用 Google Workspace 时也可选组织内部（Internal）应用。 [Site Verification API](https://developers.google.com/site-verification/v1/webResource/getToken) · [Search Console API](https://developers.google.com/webmaster-tools/v1/sites/add) · [发布状态](https://support.google.com/cloud/answer/15549945?hl=en) · [刷新令牌有效期](https://developers.google.com/identity/protocols/oauth2#expiration)（2026-12-02 核对）
 
 运行 `pnpm growth:provision login google`，以将拥有 GSC 资源的 Google 账号授权。命令使用 PKCE 和 `127.0.0.1` 回调，申请站点验证和 Search Console 权限并写入本机刷新令牌。刷新令牌失效时用同一命令重新授权。 [桌面应用 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)（2026-12-02 核对）
+
+授权时另外申请 `openid email`，只用来确认是哪个账号授权的：命令从 ID token 读出邮箱（核对 aud、iss、有效期与邮箱已验证）并打印在本机终端。本机其他进程可能抢先访问回调地址，主人也可能登录了多个 Google 账号，所以建议把期望账号存入 `growth-google-account`：配置后，授权账号不一致（大小写不敏感）时命令报错、不写入刷新令牌；未配置时只打印邮箱并提示可以配置。邮箱不进入清单、`docs/growth-sources.md` 或日志文件。 [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)（2026-12-02 核对）
 
 ## 步骤与手工兜底
 

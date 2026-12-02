@@ -11,7 +11,7 @@
 - [ ] 0.1 目标环境数据库的 `app` 角色非 pooled 直连串，存入 `growth-db-<项目名>`（staging 为 `growth-db-<项目名>-staging`；项目名默认是 git 仓库名，如 `saas-template`、`xuanxue-saas`，见 design 决策 2）；引导管理员邮箱存入 `growth-admin-email`。模板 production 可以复用 `.env.production-neon` 中的 `NEON_APP_URL`。〔凭据〕
 - [ ] 0.2 Plausible 实例属主邮箱存入 `growth-plausible-owner-email`，并确认本机 `ssh plausible-ecs` 可用（已有）。〔凭据〕
 - [ ] 0.3 Google：在 GCP 新建项目，启用 Site Verification API 和 Google Search Console API；配置 OAuth 同意屏幕（External 并发布为 In production，或者 Internal，二选一）；创建「桌面应用」OAuth 客户端，把下载的 JSON 存入 `growth-google-oauth-client`；W4 合并后运行 `pnpm growth:provision login google`，以主人账号授权一次，生成 `growth-google-refresh-token`。〔凭据〕
-- [ ] 0.4 Cloudflare：创建 API 令牌，权限为 Zone · Zone · Read 加 Zone · DNS · Edit，资源选账号下全部 zone（或逐个 zone），建议设置到期时间；存入 `growth-cloudflare-dns-token`。〔凭据〕
+- [ ] 0.4 Cloudflare：主人提供的通用 API 令牌已存入 `cloudflare-api-token`（环境变量 `GROWTH_CLOUDFLARE_API_TOKEN`；2026-12-02 协调者告知，替换原计划的 `growth-cloudflare-dns-token`）。令牌权限多于所需，命令只用 Zone Read 与 DNS Write，边界由 DNS 客户端白名单保证（design 决策 11）。W4 已用它做过只读冒烟（`tokens/verify`、查 zone、列记录）。〔凭据〕
 - [ ] 0.5 Bing Webmaster：在 Settings → API Access 生成 API key，存入 `bing-webmaster-api-key`（协调者已在要）。〔凭据〕
 - [ ] 0.6 pvuv：全站点、可建站的令牌已存入 `pvuv-provision-token`（协调者 2026-12-02 告知，已就绪，只需在 3.1 中确认可用）。〔凭据〕
 
@@ -38,10 +38,10 @@
 ## 4. 搜索引擎（W4，依赖 1.1）
 
 - [x] 4.1 Bing 只读探针：用 `bing-webmaster-api-key` 调用一次 `GetUserSites`，确认 JSON 端点在 2026-08-31 之后是否仍然可用，记录 `DnsVerificationCode` 的形状（脱敏）；在 Bing 后台查看是否有「从 GSC 导入」以及导入后是否自动验证。结论写回 design 决策 8，并据此选定 4.4 的分支。〔凭据 0.5〕（2026-12-02 完成：JSON 端点的四个读方法均返回 200，同一个 key 调用 POX/SOAP 返回 404；`DnsVerificationCode` 的形状为 `<32 位十六进制>.<域名>`；两站的 `GetSiteRoles` 为 `GSCImport`，说明导入功能存在、导入后自动验证，但没有对应 API；CNAME 格式未经官方确认，见 design 决策 8）
-- [ ] 4.2 在 `scripts/deploy/cloudflare-api.mjs` 中新增：按名称查 zone、列出和创建 TXT / CNAME 记录（只新增），以及 DoH 轮询辅助函数（`cloudflare-dns.com`，最多 5 分钟，可注入时钟）。验证：Node test 覆盖子域名映射到 zone、已有同值记录时不重复创建、403 时提示缺少的权限名、TXT 内容加引号、轮询超时；`scripts/deploy` 现有测试不受影响。〔本地〕
-- [ ] 4.3 实现 `login google`（回调绑定 `127.0.0.1`、PKCE、写入钥匙串，全程不打印）和 `gsc` 步骤（design 决策 6）。验证：Node test 用假 OAuth 和假 Google API 覆盖资源已存在且主人是 owner、新建流程的调用顺序、刷新令牌失效时报阻塞并提示重新 `login`、同一 zone 下多个访问域名只建一个资源、staging 报「不适用」，并断言访问令牌和刷新令牌不出现在输出中。〔本地〕
-- [ ] 4.4 按 design 决策 8 实现 `bing` 步骤（走 JSON API）：已验证的站点只用 `GetFeeds` 核对站点地图，缺少时调用 `SubmitFeed`；新站依次 `AddSite` → 读取 `DnsVerificationCode` → 创建 CNAME 指向 `verify.bing.com` → DoH 可见 → `VerifySite` → `SubmitFeed`；`VerifySite` 返回 false 时报失败、保留 CNAME，并输出「从 GSC 导入」的浏览器兜底；JSON 端点返回 404 时报阻塞。验证：Node test 用假 API 覆盖已验证且站点地图已提交、已验证但缺站点地图、新站、验证返回 false、key 无效（401/403）、端点 404，并断言输出中没有 key 和验证码原值。〔本地〕
-- [ ] 4.5 `indexnow` 步骤：复用 `submitIndexNow`，未设置 `INDEXNOW_KEY` 时报「不适用」。验证：Node test。〔本地〕
+- [x] 4.2 在 `scripts/deploy/cloudflare-api.mjs` 中新增：按名称查 zone、列出和创建 TXT / CNAME 记录（只新增），以及 DoH 轮询辅助函数（`cloudflare-dns.com`，最多 5 分钟，可注入时钟）。验证：Node test 覆盖子域名映射到 zone、已有同值记录时不重复创建、403 时提示缺少的权限名、TXT 内容加引号、轮询超时；`scripts/deploy` 现有测试不受影响。〔本地〕（2026-12-02 完成：`createCloudflareDnsApi` 按白名单限制请求，只查 zone、列记录、新增 TXT / 不开代理的 CNAME、校验令牌，测试断言其他方法与路径被拒绝；内部步骤 `cloudflare-dns` 读 `cloudflare-api-token` 并把客户端放到 `ctx.cloudflareDns`；真实只读冒烟通过：`tokens/verify` 为 active，`app.ezarouter.cc` 映射到 zone `ezarouter.cc`）
+- [x] 4.3 实现 `login google`（回调绑定 `127.0.0.1`、PKCE、写入钥匙串，全程不打印）和 `gsc` 步骤（design 决策 6）。验证：Node test 用假 OAuth 和假 Google API 覆盖资源已存在且主人是 owner、新建流程的调用顺序、刷新令牌失效时报阻塞并提示重新 `login`、同一 zone 下多个访问域名只建一个资源、staging 报「不适用」，并断言访问令牌和刷新令牌不出现在输出中。〔本地〕（2026-12-02 完成：主人已是覆盖该域名的 siteOwner 时不需要 Cloudflare 凭据；查 zone 移到 `getToken` 之前，因为 identifier 就是 zone 名，见 design 决策 6；Google 凭据尚未提供，只做了假 API 测试，`login google` 的真实授权留到任务 0.3 / 6.3）
+- [x] 4.4 按 design 决策 8 实现 `bing` 步骤（走 JSON API）：已验证的站点只用 `GetFeeds` 核对站点地图，缺少时调用 `SubmitFeed`；新站依次 `AddSite` → 读取 `DnsVerificationCode` → 创建 CNAME 指向 `verify.bing.com` → DoH 可见 → `VerifySite` → `SubmitFeed`；`VerifySite` 返回 false 时报失败、保留 CNAME，并输出「从 GSC 导入」的浏览器兜底；JSON 端点返回 404 时报阻塞。验证：Node test 用假 API 覆盖已验证且站点地图已提交、已验证但缺站点地图、新站、验证返回 false、key 无效（401/403）、端点 404，并断言输出中没有 key 和验证码原值。〔本地〕（2026-12-02 完成：真实只读冒烟：模板 production 计划为「待执行」（`app.ezarouter.cc` 未添加）；按 xuanxue 两个域名只读核对为「已就绪」，只调用了 `GetUserSites` / `GetFeeds`；写操作留到任务 6.3）
+- [x] 4.5 `indexnow` 步骤：复用 `submitIndexNow`，未设置 `INDEXNOW_KEY` 时报「不适用」。验证：Node test。〔本地〕（2026-12-02 完成）
 
 ## 5. 文档、生成器与升级说明（W5，依赖 1.1；命令行为以 design 为准）
 
