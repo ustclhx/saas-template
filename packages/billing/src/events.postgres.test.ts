@@ -491,7 +491,7 @@ describe('billing event consumer on PostgreSQL', () => {
     const reconciled = await runSubscriptionReconciliation(
       db,
       { stripe: provider },
-      { now: () => at(6) },
+      { now: () => at(6), workspaceIds: [ws] },
     )
     expect(reconciled.failures.filter((f) => f.workspaceId === ws)).toEqual([])
     expect((await subs())[0]).toMatchObject({ status: 'past_due', pastDueSince: at(1) })
