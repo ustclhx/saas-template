@@ -255,13 +255,13 @@ function TokenTable({ tokens, now, disabled, onRevoke }: ListProps) {
     <div className="hidden overflow-hidden rounded-xl bg-card inset-ring inset-ring-border md:block">
       <table className="w-full text-body" aria-label={m.admin_mcp_list_label()}>
         <thead className="text-left text-muted-foreground text-caption">
-          <tr className="border-b">
-            <th className="py-2 pr-4 pl-4 font-medium">{m.admin_mcp_col_name()}</th>
-            <th className="w-36 py-2 pr-4 font-medium">{m.admin_mcp_col_prefix()}</th>
-            <th className="w-36 py-2 pr-4 font-medium">{m.admin_mcp_col_scopes()}</th>
-            <th className="w-40 py-2 pr-4 font-medium">{m.admin_mcp_col_expires()}</th>
-            <th className="w-32 py-2 pr-4 font-medium">{m.admin_mcp_col_last_used()}</th>
-            <th className="w-20 py-2 pr-3">
+          <tr className="h-10 border-b">
+            <th className="pr-4 pl-4 font-medium">{m.admin_mcp_col_name()}</th>
+            <th className="w-36 pr-4 font-medium">{m.admin_mcp_col_prefix()}</th>
+            <th className="w-36 pr-4 font-medium">{m.admin_mcp_col_scopes()}</th>
+            <th className="w-40 pr-4 font-medium">{m.admin_mcp_col_expires()}</th>
+            <th className="w-32 pr-4 font-medium">{m.admin_mcp_col_last_used()}</th>
+            <th className="w-20 pr-3">
               <span className="sr-only">{m.admin_mcp_col_actions()}</span>
             </th>
           </tr>
