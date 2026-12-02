@@ -132,5 +132,14 @@
     "apps/jobs/test/node-media.integration.test.ts": ["node"],
     "apps/jobs/test/fixtures/media-node-env.ts": ["node"],
     "apps/jobs/test/fixtures/media-node-storage.ts": ["node"]
+  },
+  "pluginScriptImportsNote": "脚本逐文件登记可导入的插件纯逻辑模块（无路径别名、无 web 运行时）。add-growth-autoprovision 决策 4：命令行签发管理员令牌与后台共用 token-core。",
+  "pluginScriptImports": {
+    "scripts/growth/steps/admin-token.mjs": ["../../../plugins/admin-mcp/src/token-core.ts"],
+    "scripts/growth/steps/admin-token.test.mjs": ["../../../plugins/admin-mcp/src/token-core.ts"],
+    "scripts/growth/steps/admin-token.integration.test.mjs": [
+      "../../../plugins/admin-mcp/src/token-core.ts"
+    ],
+    "scripts/growth/lib/targets.mjs": ["../../../plugins/admin-mcp/src/config.ts"]
   }
 }

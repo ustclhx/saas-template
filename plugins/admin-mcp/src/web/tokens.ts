@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer'
 import { adminApiToken, type Database, user } from '@saas/db'
 import { AppError } from '@saas/shared'
 import { type AdminTransaction, isActiveAdmin } from '@web/features/admin/action.ts'
@@ -6,14 +5,21 @@ import { templateConfig } from '@web/server/template-config.ts'
 import { and, desc, eq, gt, gte, isNull, lte, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { adminMcpConfigSchema } from '../config.ts'
+import {
+  ADMIN_TOKEN_SCOPES,
+  adminTokenPrefix,
+  DAY_MS,
+  defaultAdminTokenExpiry,
+  generateAdminToken,
+  hashAdminToken,
+  isAdminTokenExpiryAllowed,
+  isAdminTokenFormat,
+  isValidAdminTokenScopes,
+} from '../token-core.ts'
 import { TOKEN_NAME_MAX } from './api-tokens.ts'
 
-const DAY_MS = 86_400_000
 const TOUCH_INTERVAL_MS = 60_000
-const tokenPattern = /^xat_[A-Za-z0-9_-]{43}$/
-const tokenScopes = z
-  .array(z.enum(['admin:read', 'admin:write']))
-  .refine((scopes) => scopes.includes('admin:read') && new Set(scopes).size === scopes.length)
+const tokenScopes = z.array(z.enum(ADMIN_TOKEN_SCOPES)).refine(isValidAdminTokenScopes)
 
 export type AdminTokenScope = z.output<typeof tokenScopes>[number]
 
@@ -35,11 +41,6 @@ const tokenMetadata = {
   createdAt: adminApiToken.createdAt,
 }
 
-async function hashToken(token: string) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-  return Buffer.from(digest).toString('hex')
-}
-
 /** adminId 取自 runAdminAction 的实时管理员上下文，调用方在同一事务写审计。 */
 export async function createAdminApiToken(
   db: Pick<AdminTransaction, 'insert'>,
@@ -52,18 +53,18 @@ export async function createAdminApiToken(
 
   const now = Date.now()
   const { maxTokenDays } = adminMcpConfigSchema.parse(templateConfig.plugins['admin-mcp'] ?? {})
-  const expiresAt = parsed.data.expiresAt ?? new Date(now + Math.min(90, maxTokenDays) * DAY_MS)
-  if (expiresAt.getTime() <= now || expiresAt.getTime() > now + maxTokenDays * DAY_MS)
+  const expiresAt = parsed.data.expiresAt ?? defaultAdminTokenExpiry(now, maxTokenDays)
+  if (!isAdminTokenExpiryAllowed(expiresAt, now, maxTokenDays))
     throw new AppError('ADMIN_API_TOKEN_INVALID', 'Token expiration is outside the allowed range')
 
-  const token = `xat_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')}`
+  const token = generateAdminToken()
   const [metadata] = await db
     .insert(adminApiToken)
     .values({
       userId: adminId,
       name: parsed.data.name,
-      prefix: token.slice(0, 12),
-      tokenHash: await hashToken(token),
+      prefix: adminTokenPrefix(token),
+      tokenHash: await hashAdminToken(token),
       scopes: parsed.data.scopes,
       expiresAt,
     })
@@ -104,7 +105,7 @@ export async function revokeAdminApiToken(db: AdminTransaction, adminId: string,
 }
 
 export async function verifyAdminApiToken(db: Database, token: string) {
-  if (!tokenPattern.test(token)) return null
+  if (!isAdminTokenFormat(token)) return null
   const [row] = await db
     .select({
       id: adminApiToken.id,
@@ -116,7 +117,7 @@ export async function verifyAdminApiToken(db: Database, token: string) {
     .innerJoin(user, eq(adminApiToken.userId, user.id))
     .where(
       and(
-        eq(adminApiToken.tokenHash, await hashToken(token)),
+        eq(adminApiToken.tokenHash, await hashAdminToken(token)),
         isNull(adminApiToken.revokedAt),
         gt(adminApiToken.expiresAt, new Date()),
       ),

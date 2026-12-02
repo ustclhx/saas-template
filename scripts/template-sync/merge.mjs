@@ -9,6 +9,8 @@ export const excludedPaths = [
   '.template-base.json',
   'PROJECT_SETUP.md',
   'pnpm-lock.yaml',
+  // growth:provision 写的本项目数据源清单（add-growth-autoprovision 决策 10），每个项目各自维护
+  'docs/growth-sources.md',
 ]
 // 新版首次交付占位文件；后续同步不覆盖项目已接管的注册与品牌。
 export const projectOwnedPaths = new Set([

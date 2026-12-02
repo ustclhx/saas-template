@@ -409,24 +409,37 @@ test('evals is only allowed as a root dependency, never in app or package manife
 
 test('core plugin imports require generated files except in app integration tests', (t) => {
   const dep = '@renamed/plugin-media'
-  const violations = workspace(t, {
-    'packages/ui/package.json': manifest('@renamed/ui'),
-    'packages/billing/package.json': manifest('@renamed/billing'),
-    'apps/web/package.json': manifest('@renamed/web', { [dep]: 'workspace:*' }),
-    'apps/jobs/package.json': manifest('@renamed/jobs', { [dep]: 'workspace:*' }),
-    'plugins/media/package.json': manifest(dep),
-    'apps/web/src/index.ts': `import '${dep}/web'`,
-    'apps/web/src/route.ts': "export * from '../../../plugins/media/routes/images.ts'",
-    'apps/web/src/plugins.gen.ts': "export * from '../../../plugins/media/routes/images.ts'",
-    'apps/jobs/src/index.ts': `type Jobs = import('${dep}/jobs').Jobs`,
-    'apps/jobs/src/plugins.gen.ts': `export * from '${dep}/jobs'`,
-    'packages/billing/src/plugin.ts': "require('../../../plugins/media/src/service.ts')",
-    'scripts/config.mjs': "import('../plugins/media/plugin.ts')",
-    'scripts/config.test.mjs': "import('../plugins/media/plugin.ts')",
-    'apps/web/test/media.ts': `import '${dep}/web'`,
-    'apps/jobs/test/media.ts': "import '../../../plugins/media/src/jobs/jobs.ts'",
-    'apps/web/e2e/media.ts': "import '../../../plugins/media/routes/images.ts'",
-  })()
+  const violations = workspace(
+    t,
+    {
+      'packages/ui/package.json': manifest('@renamed/ui'),
+      'packages/billing/package.json': manifest('@renamed/billing'),
+      'apps/web/package.json': manifest('@renamed/web', { [dep]: 'workspace:*' }),
+      'apps/jobs/package.json': manifest('@renamed/jobs', { [dep]: 'workspace:*' }),
+      'plugins/media/package.json': manifest(dep),
+      'apps/web/src/index.ts': `import '${dep}/web'`,
+      'apps/web/src/route.ts': "export * from '../../../plugins/media/routes/images.ts'",
+      'apps/web/src/plugins.gen.ts': "export * from '../../../plugins/media/routes/images.ts'",
+      'apps/jobs/src/index.ts': `type Jobs = import('${dep}/jobs').Jobs`,
+      'apps/jobs/src/plugins.gen.ts': `export * from '${dep}/jobs'`,
+      'packages/billing/src/plugin.ts': "require('../../../plugins/media/src/service.ts')",
+      'scripts/config.mjs': "import('../plugins/media/plugin.ts')",
+      'scripts/config.test.mjs': "import('../plugins/media/plugin.ts')",
+      'apps/web/test/media.ts': `import '${dep}/web'`,
+      'apps/jobs/test/media.ts': "import '../../../plugins/media/src/jobs/jobs.ts'",
+      'apps/web/e2e/media.ts': "import '../../../plugins/media/routes/images.ts'",
+      'scripts/growth/allowed.mjs':
+        "import '../../plugins/media/src/core.ts'\nimport '../../plugins/media/src/other.ts'",
+    },
+    {
+      ...emptyRules(),
+      pluginScriptImports: {
+        'scripts/growth/allowed.mjs': ['../../plugins/media/src/core.ts'],
+        // 值不是数组时不放行（字符串的 includes 是子串匹配）
+        'scripts/config.mjs': "import('../plugins/media/plugin.ts')",
+      },
+    },
+  )()
   assert.deepEqual(violations.map((message) => message.split(' → ')[0]).sort(), [
     'apps/jobs/src/index.ts:1',
     'apps/web/src/index.ts:1',
@@ -434,6 +447,7 @@ test('core plugin imports require generated files except in app integration test
     'packages/billing/src/plugin.ts:1',
     'scripts/config.mjs:1',
     'scripts/config.test.mjs:1',
+    'scripts/growth/allowed.mjs:2',
   ])
 })
 

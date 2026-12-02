@@ -516,6 +516,11 @@ export function checkWorkspace(
     if (file.endsWith('.gen.ts')) continue
     const rel = relative(root, file).split(sep).join('/')
     for (const { specifier, line } of parsed.get(file).imports) {
+      // 命令行脚本只可逐文件登记导入插件的纯逻辑模块（如 growth:provision 签发管理员令牌）
+      const allowed = Object.hasOwn(rules.pluginScriptImports ?? {}, rel)
+        ? rules.pluginScriptImports[rel]
+        : undefined
+      if (Array.isArray(allowed) && allowed.includes(specifier)) continue
       const required = pluginIdOf(packageNameOf(specifier), pathImport(file, specifier))
       checkPluginDependency(undefined, required, `${rel}:${line}`, specifier)
     }

@@ -1,0 +1,398 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createRedactor } from './lib/redact.mjs'
+import { ArgumentError, exitCodeFor, runSteps, STATUS, selectSteps } from './lib/steps.mjs'
+import {
+  environmentTarget,
+  loadTargets,
+  repoNameFromRemote,
+  resolveProjectName,
+} from './lib/targets.mjs'
+import { parseArgs, resolveDays, run } from './provision.mjs'
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url))
+const FAKE_SECRET = 'fake-secret-value-0123456789'
+
+function step(id, status, extra = {}) {
+  return {
+    id,
+    label: id,
+    scope: 'production',
+    run: async () => ({ status, summary: id }),
+    ...extra,
+  }
+}
+
+function makeRegistry(statuses) {
+  return [
+    ...Object.entries(statuses).map(([id, status]) => step(id, status)),
+    {
+      id: 'manifest',
+      label: 'manifest',
+      scope: 'summary',
+      run: async () => ({ status: 'ok', summary: '' }),
+    },
+  ]
+}
+
+const fakeTargets = {
+  template: null,
+  environments: {
+    production: environmentTarget('production', { APP_URL: 'https://example.com' }),
+    staging: environmentTarget('staging', { APP_URL: 'https://staging.example.com' }),
+  },
+  adminMcp: { enabled: true, maxTokenDays: 365 },
+  analytics: { enabled: true, goals: [], props: [] },
+}
+
+async function runWith(argv, registry, extra = {}) {
+  const out = []
+  const err = []
+  const dir = mkdtempSync(join(tmpdir(), 'growth-'))
+  try {
+    const code = await run([...argv, '--manifest-dir', dir], {
+      root: ROOT,
+      registry,
+      targets: fakeTargets,
+      env: { GROWTH_PROJECT: 'demo' },
+      keychain: {
+        read: async () => ({ ok: false, reason: 'missing', message: 'missing' }),
+        write: async () => {},
+      },
+      exec: async () => ({ code: 1, stdout: '', stderr: '' }),
+      stdout: (text) => out.push(text),
+      stderr: (text) => err.push(text),
+      ...extra,
+    })
+    return { code, out: out.join('\n'), err: err.join('\n') }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+describe('parseArgs', () => {
+  it('默认计划模式、两个环境', () => {
+    const options = parseArgs([])
+    assert.deepEqual(options.environments, ['production', 'staging'])
+    assert.equal(options.apply, false)
+    assert.equal(options.timezone, 'Etc/UTC')
+  })
+
+  it('--only 与 --skip 互斥', () => {
+    assert.throws(() => parseArgs(['--only', 'pvuv', '--skip', 'gsc']), /不能同时使用/)
+  })
+
+  it('拒绝未知参数、未知步骤、内部步骤和错误的环境', () => {
+    assert.throws(() => parseArgs(['--force']), ArgumentError)
+    assert.throws(() => parseArgs(['--only', 'nope']), /未知步骤 nope/)
+    assert.throws(() => parseArgs(['--skip', 'cloudflare-dns']), /未知步骤/)
+    assert.throws(() => parseArgs(['--env', 'dev']), /--env/)
+    assert.throws(() => parseArgs(['--env']), /需要一个值/)
+  })
+
+  it('--app-url 需要单一环境且为 https', () => {
+    assert.throws(() => parseArgs(['--app-url', 'https://a.example']), /--env/)
+    assert.throws(
+      () => parseArgs(['--env', 'production', '--app-url', 'http://a.example']),
+      /https/,
+    )
+    assert.equal(
+      parseArgs(['--env=production', '--app-url=https://a.example']).appUrl,
+      'https://a.example',
+    )
+  })
+
+  it('--days 必须是正整数，上限取 maxTokenDays', () => {
+    assert.throws(() => parseArgs(['--days', '0']), /正整数/)
+    assert.equal(resolveDays(undefined, { enabled: true, maxTokenDays: 30 }), 30)
+    assert.equal(resolveDays(undefined, { enabled: true, maxTokenDays: 365 }), 90)
+    assert.throws(() => resolveDays(31, { enabled: true, maxTokenDays: 30 }), /不能超过 30/)
+  })
+
+  it('login 子命令', () => {
+    assert.deepEqual(parseArgs(['login', 'google']), { command: 'login', provider: 'google' })
+    assert.throws(() => parseArgs(['login']), /未知命令/)
+  })
+})
+
+describe('步骤选择与依赖', () => {
+  const registry = [
+    step('a', 'ok'),
+    step('dns', 'ok', { internal: true }),
+    step('b', 'ok', { deps: ['dns'] }),
+    step('c', 'ok', { uses: ['dns'] }),
+    step('manifest', 'ok', { scope: 'summary' }),
+  ]
+
+  it('--only 带上依赖与 manifest', () => {
+    assert.deepEqual(selectSteps(registry, { only: ['b'] }), ['dns', 'b', 'manifest'])
+    assert.deepEqual(selectSteps(registry, { only: ['c'] }), ['dns', 'c', 'manifest'])
+  })
+
+  it('--skip manifest 时不运行 manifest', () => {
+    assert.deepEqual(selectSteps(registry, { skip: ['manifest'] }), ['a', 'dns', 'b', 'c'])
+  })
+
+  it('硬依赖阻塞会传递，软依赖不会', async () => {
+    const chain = [
+      step('dns', 'blocked', { internal: true }),
+      step('b', 'ok', { deps: ['dns'] }),
+      step('d', 'ok', { deps: ['b'] }),
+      step('c', 'ok', { uses: ['dns'] }),
+    ]
+    const results = await runSteps(chain, ['dns', 'b', 'd', 'c'], {
+      environments: ['production'],
+      redact: createRedactor(),
+    })
+    assert.equal(results.get('b').status, STATUS.blocked)
+    assert.match(results.get('b').summary, /依赖的步骤 dns 未就绪/)
+    assert.equal(results.get('d').status, STATUS.blocked)
+    assert.equal(results.get('c').status, STATUS.ok)
+  })
+
+  it('步骤抛错记为 failed，错误信息经过 redact', async () => {
+    const redact = createRedactor()
+    redact.add(FAKE_SECRET)
+    const boom = {
+      id: 'x',
+      scope: 'production',
+      run: async () => {
+        throw new Error(`bad ${FAKE_SECRET}`)
+      },
+    }
+    const results = await runSteps([boom], ['x'], { environments: ['production'], redact })
+    assert.equal(results.get('x').status, STATUS.failed)
+    assert.doesNotMatch(results.get('x').summary, new RegExp(FAKE_SECRET))
+  })
+
+  it('环境步骤分别运行并合并为最严重的状态', async () => {
+    const envStep = {
+      id: 'e',
+      scope: 'env',
+      run: async (_ctx, env) => ({ status: env === 'staging' ? 'blocked' : 'ok', summary: env }),
+    }
+    const results = await runSteps([envStep], ['e'], { environments: ['production', 'staging'] })
+    assert.equal(results.get('e').status, STATUS.blocked)
+    assert.deepEqual(Object.keys(results.get('e').envs), ['production', 'staging'])
+  })
+
+  it('只作用于 production 的步骤在 --env staging 时不适用', async () => {
+    const results = await runSteps([step('p', 'ok')], ['p'], { environments: ['staging'] })
+    assert.equal(results.get('p').status, STATUS.na)
+  })
+})
+
+describe('退出码', () => {
+  const codeFor = (statuses) =>
+    exitCodeFor(new Map(statuses.map((status, i) => [String(i), { status }])))
+  it('0 / 1 / 3', () => {
+    assert.equal(codeFor(['ok', 'done', 'planned', 'n/a']), 0)
+    assert.equal(codeFor(['ok', 'blocked', 'failed']), 1)
+    assert.equal(codeFor(['ok', 'blocked']), 3)
+  })
+
+  it('run 的参数错误返回 2，正常结果按状态返回', async () => {
+    assert.equal((await runWith(['--only', 'x', '--skip', 'y'], makeRegistry({}))).code, 2)
+    assert.equal((await runWith([], makeRegistry({ a: 'ok' }))).code, 0)
+    assert.equal((await runWith([], makeRegistry({ a: 'blocked' }))).code, 3)
+    assert.equal((await runWith([], makeRegistry({ a: 'blocked', b: 'failed' }))).code, 1)
+  })
+
+  it('头部输出项目名来源；与仓库名不一致时警告', async () => {
+    const { out } = await runWith([], makeRegistry({ a: 'ok' }), {
+      exec: async () => ({ code: 0, stdout: 'https://github.com/o/other-repo.git', stderr: '' }),
+    })
+    assert.match(out, /项目 demo（来源：GROWTH_PROJECT）/)
+    assert.match(
+      out,
+      /警告：项目名 demo（来自 GROWTH_PROJECT）与 git origin 仓库名 other-repo 不一致/,
+    )
+  })
+
+  it('输出中不含步骤读到的密钥', async () => {
+    const leaky = {
+      id: 'leaky',
+      label: 'leaky',
+      scope: 'production',
+      run: async (ctx) => {
+        ctx.redact.add(FAKE_SECRET)
+        ctx.log(`token=${FAKE_SECRET}`)
+        return {
+          status: 'failed',
+          summary: `HTTP 500 ${FAKE_SECRET}`,
+          actions: [`use ${FAKE_SECRET}`],
+        }
+      },
+    }
+    const { code, out } = await runWith([], [leaky])
+    assert.equal(code, 1)
+    assert.ok(!out.includes(FAKE_SECRET))
+  })
+})
+
+describe('目标推导', () => {
+  it('模板形态：单站取 APP_URL 的域名', () => {
+    const target = environmentTarget('production', {
+      APP_URL: 'https://app.example.com/',
+      PLAUSIBLE_DOMAIN: 'example.com',
+    })
+    assert.equal(target.appUrl, 'https://app.example.com')
+    assert.deepEqual(target.hosts, ['app.example.com'])
+    assert.equal(target.plausible.domain, 'example.com')
+  })
+
+  it('xuanxue 形态：多站取 PLAUSIBLE_SITES 的键并规范化', () => {
+    const target = environmentTarget('production', {
+      APP_URL: 'https://arcanumber.com',
+      PLAUSIBLE_SITES: 'www.Arcanumber.com=arcanumber.com, ganjiday.com:443=ganjiday.com',
+      PVUV_SITES: 'arcanumber.com=west,ganjiday.com=east',
+    })
+    assert.deepEqual(target.hosts, ['arcanumber.com', 'ganjiday.com'])
+    assert.deepEqual(target.plausible.sites, {
+      'arcanumber.com': 'arcanumber.com',
+      'ganjiday.com': 'ganjiday.com',
+    })
+    assert.deepEqual(target.pvuv.sites, { 'arcanumber.com': 'west', 'ganjiday.com': 'east' })
+  })
+
+  it('http 的 APP_URL 不影响目标推导（只由 admin-token 在发送令牌前阻塞）', () => {
+    assert.equal(
+      environmentTarget('staging', { APP_URL: 'http://10.0.0.5' }).appUrl,
+      'http://10.0.0.5',
+    )
+  })
+
+  it('localhost 不算访问域名；映射格式错误时报错', () => {
+    assert.deepEqual(
+      environmentTarget('production', { APP_URL: 'http://localhost:3000' }).hosts,
+      [],
+    )
+    assert.throws(
+      () => environmentTarget('production', { PLAUSIBLE_SITES: 'oops' }),
+      /PLAUSIBLE_SITES/,
+    )
+  })
+
+  it('读取本仓库已提交的配置', async () => {
+    const targets = await loadTargets({ root: ROOT })
+    assert.match(targets.environments.staging.appUrl, /^https:\/\//)
+    assert.equal(targets.adminMcp.enabled, true)
+    assert.ok(targets.adminMcp.maxTokenDays >= 1)
+    assert.ok(targets.analytics.goals.includes('sign_up'))
+    assert.ok(!targets.analytics.goals.includes('page_view'))
+    assert.deepEqual(targets.analytics.props, [
+      'source',
+      'landing_path',
+      'locale',
+      'plan',
+      'device',
+    ])
+  })
+
+  it('--app-url 只作用于指定环境', async () => {
+    const targets = await loadTargets({
+      root: ROOT,
+      appUrl: 'https://self.example',
+      appUrlEnv: 'production',
+    })
+    assert.equal(targets.environments.production.appUrl, 'https://self.example')
+    assert.notEqual(targets.environments.staging.appUrl, 'https://self.example')
+  })
+})
+
+describe('项目名', () => {
+  const git =
+    (stdout, code = 0) =>
+    async () => ({ code, stdout, stderr: '' })
+
+  it('从远端地址取仓库名', () => {
+    assert.equal(repoNameFromRemote('https://github.com/o/xuanxue-saas.git\n'), 'xuanxue-saas')
+    assert.equal(repoNameFromRemote('git@github.com:o/saas-template.git'), 'saas-template')
+    assert.equal(repoNameFromRemote(''), undefined)
+  })
+
+  it('优先级：--project > GROWTH_PROJECT > git origin > package.json', async () => {
+    const remote = git('https://github.com/o/xuanxue-saas.git')
+    assert.equal(
+      (
+        await resolveProjectName({
+          root: ROOT,
+          project: 'p',
+          env: { GROWTH_PROJECT: 'e' },
+          run: remote,
+        })
+      ).name,
+      'p',
+    )
+    assert.equal(
+      (await resolveProjectName({ root: ROOT, env: { GROWTH_PROJECT: 'e' }, run: remote })).name,
+      'e',
+    )
+    assert.equal(
+      (await resolveProjectName({ root: ROOT, env: {}, run: remote })).name,
+      'xuanxue-saas',
+    )
+    assert.equal(
+      (await resolveProjectName({ root: ROOT, env: {}, run: git('', 2) })).name,
+      'saas-template',
+    )
+    assert.deepEqual((await resolveProjectName({ root: ROOT, env: {}, run: remote })).warnings, [])
+    const mismatch = await resolveProjectName({
+      root: ROOT,
+      env: { GROWTH_PROJECT: 'xuanxue' },
+      run: remote,
+    })
+    assert.equal(mismatch.source, 'GROWTH_PROJECT')
+    assert.match(mismatch.warnings[0], /与 git origin 仓库名 xuanxue-saas 不一致/)
+    await assert.rejects(
+      resolveProjectName({ root: ROOT, project: 'a b', env: {}, run: remote }),
+      /不允许的字符/,
+    )
+  })
+})
+
+describe('清单', () => {
+  it('计划模式写入清单目录，内容不含密钥', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'growth-manifest-'))
+    try {
+      const registry = [
+        {
+          id: 'admin-token',
+          scope: 'env',
+          run: async (ctx, env) => {
+            ctx.redact.add(FAKE_SECRET)
+            return {
+              status: 'ok',
+              summary: 'ok',
+              manifest: {
+                adminMcp: { keychain: `growth-admin-mcp-demo-${env}`, tokenPrefix: 'xat_abcdefgh' },
+              },
+            }
+          },
+        },
+        (await import('./steps/manifest.mjs')).manifestStep,
+      ]
+      const code = await run(['--manifest-dir', dir], {
+        root: ROOT,
+        registry,
+        targets: fakeTargets,
+        env: { GROWTH_PROJECT: 'demo' },
+        keychain: {},
+        exec: async () => ({ code: 1, stdout: '', stderr: '' }),
+        stdout: () => {},
+        stderr: () => {},
+      })
+      assert.equal(code, 0)
+      const manifest = JSON.parse(readFileSync(join(dir, 'demo.json'), 'utf8'))
+      assert.equal(manifest.environments.staging.adminMcp.keychain, 'growth-admin-mcp-demo-staging')
+      assert.equal(manifest.steps['admin-token'], 'ok')
+      assert.ok(!readFileSync(join(dir, 'demo.md'), 'utf8').includes(FAKE_SECRET))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
