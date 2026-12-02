@@ -7,6 +7,35 @@ import { Button, EmptyState, ErrorState, Skeleton, SkeletonGroup, UiRoot } from 
 afterEach(() => cleanup())
 
 describe('EmptyState', () => {
+  it('图标容器对读屏隐藏：可读内容只有标题与说明', () => {
+    const { container } = render(
+      <EmptyState icon={FileText} title="还没有报告" description="新建后会出现在这里。" />,
+    )
+    const icon = container.querySelector('[data-slot="empty-state"] > span')
+    expect(icon?.getAttribute('aria-hidden')).toBe('true')
+    expect(icon?.querySelector('svg')).toBeTruthy()
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+
+  it('headingLevel 指定标题层级，默认 page 为 h2、inline 为 h3', () => {
+    render(
+      <>
+        <EmptyState title="默认整页" />
+        <EmptyState size="inline" title="默认卡片内" />
+        <EmptyState size="inline" headingLevel={4} title="四级" />
+        <ErrorState headingLevel={3} title="三级错误" />
+      </>,
+    )
+    expect(screen.getByRole('heading', { level: 2, name: '默认整页' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 3, name: '默认卡片内' })).toBeTruthy()
+    const level4 = screen.getByRole('heading', { level: 4, name: '四级' })
+    // 字号仍随 size，不随层级
+    expect(level4.className).toContain('text-subtitle')
+    expect(screen.getByRole('heading', { level: 3, name: '三级错误' }).className).toContain(
+      'text-title',
+    )
+  })
+
   it('显示图标、一句话与唯一的主操作，没有英文默认文字', () => {
     const { container } = render(
       <UiRoot>
@@ -86,6 +115,19 @@ describe('ErrorState', () => {
     expect(onRetry).toHaveBeenCalledTimes(1)
   })
 
+  it('busy 时重试按钮带 aria-busy，图标取自图标表', () => {
+    render(
+      <ErrorState
+        size="inline"
+        title="活动记录加载失败"
+        retry={{ label: '重试', onRetry: () => {}, busy: true }}
+      />,
+    )
+    const button = screen.getByRole('button', { name: '重试' })
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    expect(button.hasAttribute('disabled')).toBe(true)
+  })
+
   it('announce 为 true 时以 role="alert" 播报', () => {
     render(<ErrorState size="inline" title="活动记录加载失败" announce />)
     expect(screen.getByRole('alert').textContent).toContain('活动记录加载失败')
@@ -98,7 +140,7 @@ describe('ErrorState', () => {
 })
 
 describe('Skeleton / SkeletonGroup', () => {
-  it('骨架对读屏隐藏，容器带 role="status"、aria-busy 与可读名称', () => {
+  it('骨架对读屏隐藏，容器带 role="status" 与可读名称，不带 aria-busy 与重复的 sr-only 文字', () => {
     const { container } = render(
       <SkeletonGroup label="正在加载报告">
         <Skeleton className="h-4 w-1/2" />
@@ -107,7 +149,10 @@ describe('Skeleton / SkeletonGroup', () => {
       </SkeletonGroup>,
     )
     const group = screen.getByRole('status', { name: '正在加载报告' })
-    expect(group.getAttribute('aria-busy')).toBe('true')
+    // 组件加载完成即卸载：一直为 true 的 aria-busy 会让部分读屏不播报；label 只作可读名称，不再重复成文字
+    expect(group.hasAttribute('aria-busy')).toBe(false)
+    expect(group.querySelector('.sr-only')).toBeNull()
+    expect(group.textContent).toBe('')
     const blocks = container.querySelectorAll('[data-slot="skeleton"]')
     expect(blocks).toHaveLength(3)
     for (const block of blocks) expect(block.getAttribute('aria-hidden')).toBe('true')

@@ -310,7 +310,7 @@ grep -nE '^export' packages/ui/src/index.ts
 - **图标**：业务页面从 `@saas/ui/icons` 按名称导入（如 `import { Folder } from '@saas/ui/icons'`），传给组件的图标槽位
   （`Button` 的 `leadingIcon`、`SidebarMenuButton` / `TabsItem` / `CommandMenu` 条目的 `icon` 等）；apps 不直接依赖
   lucide-react（`pnpm check:deps`）。入口只登记常用图标，项目需要更多时在 `packages/ui/src/project/` 中再导出。
-  组件内部的图标槽位（`UiRoot` 的默认图标表，会进入首页包）目前 9 个；**超过约 15 个或首页 JS 增量超过 5 KB 时**，
+  组件内部的图标槽位（`UiRoot` 的默认图标表，会进入首页包）目前 10 个；**超过约 15 个或首页 JS 增量超过 5 KB 时**，
   改为各组件自带回退图标、只在 `UiRoot` 传入替换项，不再扩充默认表。
 - **通知（Toast）**：`toast()` 来自零依赖的 store（`toast-store.ts`），任何地方都可调用；`<Toaster />` 含动效库
   （约 44 KB gzip），只在 app / admin 布局中用 `React.lazy` 挂载一次，**不放进根布局**，营销页不加载：
@@ -339,10 +339,11 @@ grep -nE '^export' packages/ui/src/index.ts
 - **页面状态（add-ui-state-components）**：空、加载、错误用 `EmptyState`、`Skeleton` / `SkeletonGroup`、`ErrorState`
   （主入口导出，可摇树，不进首页包），何时用哪一个见 [6.4](#64-页面状态)。外观以设计稿 D5（原型索引「页面状态组件」一行）为准，
   预览 `/dev/ui#page-states`。
-  - `size`：`page`（默认）用于整页，上下 64、左右 24（< 640px 为 48 / 16），标题为 h2、`text-title`；`inline` 用于卡片与表格内，
-    上下 32、左右 16，标题为 h3、`text-subtitle`。组件不画边框与底色，表格内由调用方在外层加 `border-t` 与表头分隔。
+  - `size`：`page`（默认）用于整页，上下 64、左右 24（< 640px 为 48 / 16），标题为 h2、`text-title`，说明到操作 24；
+    `inline` 用于卡片与表格内，上下 32、左右 16，标题为 h3、`text-subtitle`，说明到操作 16。所在区块的标题层级不同时传
+    `headingLevel`（1–6，只改层级，字号仍随 `size`）。组件不画边框与底色，表格内由调用方在外层加 `border-t` 与表头分隔。
   - 图标只传组件（如 `icon={FileText}`，从 `@saas/ui/icons` 导入），图标容器（`--chat-fill` 底、圆角与尺寸）由组件内置；
-    `ErrorState` 的图标固定为 circle-alert，只有图标用危险色。
+    `ErrorState` 的图标固定为 circle-alert，重试按钮图标为 rotate-cw，两者都经 `UiRoot` 的图标表（可替换），只有错误图标用危险色。
   - `EmptyState` 的 `action` 只接受一个元素：首次使用的整页空用主要按钮（可带 `leadingIcon`），卡片与表格内用
     `<Button variant="outline" size="sm">`（< 640px 由组件抬到默认 36px 高）；筛选无结果一律是描边的「清除筛选」。
     次要链接写进 `description`。
@@ -352,7 +353,8 @@ grep -nE '^export' packages/ui/src/index.ts
   - `Skeleton` 纯装饰（`aria-hidden`），尺寸由调用方用 token 工具类给（如 `className="h-4 w-2/3"`）；`shape` 为 `line`（默认，
     圆角 6，高度随所替代的文字：body 16、caption 12、title 20–22）、`block`（圆角 8，按钮、图片、图表）、`circle`（头像）。
     底色 `bg-active`，`motion-safe:animate-pulse`（2 秒），减少动态效果时静止。骨架外层必须有一个 `SkeletonGroup`
-    （`role="status"`、`aria-busy`，`label` 为可读名称并播报一次）；按最终布局摆放，表格保留真实表头、表体 5 行、行高与真实行相同。
+    （`role="status"`，`label` 为可读名称；不带 `aria-busy`，组件加载完成即卸载，需要时由调用方把 `aria-busy` 放在被加载的区域上）；
+    按最终布局摆放，表格保留真实表头、表体 5 行、行高与真实行相同。
 
     ```tsx
     <SkeletonGroup label={m.reports_loading()}>

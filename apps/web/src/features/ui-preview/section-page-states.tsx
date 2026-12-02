@@ -11,7 +11,7 @@ import { PreviewSection, Specimen } from './layout.tsx'
 function PageFrame({ action, children }: { action?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col">
-      <div className="flex h-12 items-center justify-between gap-3 border-b px-4 sm:h-13 sm:px-5">
+      <div className="flex h-12 items-center justify-between gap-3 border-b px-4 sm:h-13 sm:px-6">
         <h3 className="m-0 font-semibold text-title">{m.ui_preview_states_reports()}</h3>
         {action}
       </div>
@@ -22,7 +22,7 @@ function PageFrame({ action, children }: { action?: ReactNode; children: ReactNo
 
 function CardHeading({ children }: { children: ReactNode }) {
   return (
-    <div className="px-5 pt-4">
+    <div className="px-4 pt-4 sm:px-6">
       <h3 className="m-0 font-semibold text-subtitle">{children}</h3>
     </div>
   )
@@ -75,7 +75,7 @@ const LIST_ROWS = [
 
 function SkeletonCard({ widths }: { widths: readonly [string, string, string, string] }) {
   return (
-    <div className="flex flex-col gap-3 rounded-xl border bg-card p-5">
+    <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:p-6">
       <div className="flex items-center gap-3">
         <Skeleton shape="circle" className="size-9 shrink-0" />
         <div className="flex flex-1 flex-col gap-1.5">
@@ -167,7 +167,7 @@ function SkeletonSpecimens() {
       >
         <SkeletonGroup label={m.ui_preview_states_loading_reports()}>
           <PageFrame action={<Skeleton shape="block" className="h-9 w-24" />}>
-            <div className="flex flex-col gap-6 px-4 pt-6 pb-8 sm:px-5">
+            <div className="flex flex-col gap-6 px-4 pt-6 pb-8 sm:px-6">
               <div className="flex flex-col gap-2">
                 <Skeleton className="h-5.5 w-55 max-w-3/5" />
                 <Skeleton className="h-4 w-90 max-w-full" />
@@ -182,7 +182,7 @@ function SkeletonSpecimens() {
       </Specimen>
       <Specimen label={m.ui_preview_states_skeleton_card()} className="block p-0">
         <SkeletonGroup label={m.ui_preview_states_loading_activity()}>
-          <div className="flex flex-col gap-3 p-5">
+          <div className="flex flex-col gap-3 p-4 sm:p-6">
             <Skeleton className="h-5 w-2/5" />
             <Skeleton className="h-4 w-full" />
             <Skeleton className="h-4 w-2/3" />
@@ -220,7 +220,7 @@ function SkeletonSpecimens() {
             {LIST_ROWS.map(([first, second]) => (
               <div
                 key={`${first}-${second}`}
-                className="flex min-h-15 items-center gap-3 border-t px-4 py-2.5"
+                className="flex min-h-15 items-center gap-3 border-t px-4 py-3"
               >
                 <Skeleton shape="circle" className="size-8 shrink-0" />
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">

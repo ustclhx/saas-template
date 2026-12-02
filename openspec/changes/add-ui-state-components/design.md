@@ -33,10 +33,14 @@
 |---|---|---|
 | `EmptyState` | `title`（一句话，必填）、`description?`、`icon?`、`action?`（一个主操作节点）、`size?: 'page' \| 'inline'` | 结构固定为图标、一句话、一个主操作，最多一个操作。需要次要链接时放在 `description` 中 |
 | `Skeleton` | `className`（尺寸由调用方用 token 工具类决定）、`shape?: 'line' \| 'block' \| 'circle'` | 纯装饰，`aria-hidden` |
-| `SkeletonGroup` | `label`（必填，读屏用）、`children` | 外层容器带 `role="status"` 与 `aria-busy`，把 `label` 作为可读名称 |
+| `SkeletonGroup` | `label`（必填，读屏用）、`children` | 外层容器带 `role="status"`，把 `label` 作为可读名称；不带 `aria-busy`，也不另放与 `label` 相同的 sr-only 文字（见下文） |
 | `ErrorState` | `title`、`description?`、`retry?: { label: string; onRetry: () => void; busy?: boolean }`、`size?: 'page' \| 'inline'`、`announce?: boolean` | 重试按钮只在传入 `retry` 时出现，`busy` 时按钮忙碌。`announce` 为 true（交互后才出现的错误）时用 `role="alert"`；页面加载时就显示的错误不播报 |
 
 - 文案全部必填，没有默认值，与 `DialogContent` 的 `closeLabel` 同样处理。
+- `SkeletonGroup` 不带 `aria-busy`（实现阶段评审修订，2026-12-02）：组件在加载完成时即卸载，`aria-busy` 一直为 true 没有意义，
+  部分读屏还会等 busy 结束才播报 live region，结果一次也不播报。sr-only 文字与 `aria-label` 相同时有的读屏会读两遍，也不放。
+  调用方若要标记「这块区域在加载」，把 `aria-busy` 放在被加载的区域（最终内容的容器）上，而不是骨架容器上。
+- 标题层级默认 `page` 为 h2、`inline` 为 h3，可用可选属性 `headingLevel` 指定（实现阶段评审增加，字号仍随 `size`）。
 - `Skeleton` 用 `motion-safe:animate-pulse`：系统开启减少动态效果时为静止底色，不闪动。底色沿用 `bg-active`，最终以 D5 为准。
 - 三个组件放在 `src/components/page-states.tsx`，从主入口具名导出。不进入 `@saas/ui/chat` 等子路径。
 

@@ -1,13 +1,13 @@
 // 模板新增（openspec add-ui-state-components，设计稿 D5：docs/design-system/prototypes/page-states/，取值以 Spec 画板为准）：
 // 页面状态组件。EmptyState 与 ErrorState 结构相同（图标容器、一句话、说明、至多一个操作），Skeleton 为装饰性占位，
 // SkeletonGroup 是向读屏报告「加载中」的容器。文案全部由调用方传入，没有默认值；只用现有 token，不新增 token。
-import { RotateCw } from 'lucide-react'
 import type { ReactElement, ReactNode } from 'react'
 import { type IconComponent, useIcons } from '../lib/icon-context.tsx'
 import { cn } from '../lib/utils.ts'
 import { Button } from './button.tsx'
 
 type StateSize = 'page' | 'inline'
+type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
 
 // page：上下 64、左右 24，390 宽收为 48 / 16；inline：上下 32、左右 16（卡片与表格内）
 const layout = {
@@ -16,15 +16,19 @@ const layout = {
     // 图标容器 48px、圆角 12，图标 24px
     icon: 'size-12 rounded-xl',
     iconSize: 24,
-    title: 'mt-4 text-title',
+    title: 'text-title',
+    // 图标到标题 16
+    titleGap: 'mt-4',
     description: 'max-w-sm',
-    action: 'mt-5',
+    // 说明到操作 24（设计师 2026-12-02 由画板的 20 改定：20 不在间距阶梯内）
+    action: 'mt-6',
   },
   inline: {
     root: 'px-4 py-8',
     icon: 'size-9 rounded-lg',
     iconSize: 18,
-    title: 'mt-3 text-subtitle',
+    title: 'text-subtitle',
+    titleGap: 'mt-3',
     description: 'max-w-xs',
     action: 'mt-4',
   },
@@ -38,6 +42,7 @@ interface StateLayoutProps {
   readonly icon?: IconComponent | undefined
   readonly tone: 'muted' | 'destructive'
   readonly title: string
+  readonly headingLevel?: HeadingLevel | undefined
   readonly description?: ReactNode
   readonly action?: ReactNode
   readonly actionClassName?: string
@@ -50,6 +55,7 @@ function StateLayout({
   icon: Icon,
   tone,
   title,
+  headingLevel,
   description,
   action,
   actionClassName,
@@ -57,8 +63,8 @@ function StateLayout({
   slot,
 }: StateLayoutProps) {
   const styles = layout[size]
-  // 整页标题为二级标题，卡片与表格内为三级标题，与所在区块的标题层级衔接
-  const Title = size === 'page' ? 'h2' : 'h3'
+  // 默认整页为二级标题、卡片与表格内为三级标题；所在区块的标题层级不同时由调用方指定。字号随 size，不随层级
+  const Title = `h${headingLevel ?? (size === 'page' ? 2 : 3)}` as const
   return (
     <div
       data-slot={slot}
@@ -79,7 +85,9 @@ function StateLayout({
           <Icon size={styles.iconSize} strokeWidth={1.5} />
         </span>
       ) : null}
-      <Title className={cn('m-0 font-semibold text-foreground', Icon && styles.title)}>
+      <Title
+        className={cn('m-0 font-semibold text-foreground', styles.title, Icon && styles.titleGap)}
+      >
         {title}
       </Title>
       {description ? (
@@ -106,10 +114,19 @@ interface EmptyStateProps {
   readonly action?: ReactElement
   /** `page`（默认）整页；`inline` 卡片或表格内 */
   readonly size?: StateSize
+  /** 标题层级，默认 `page` 为 2、`inline` 为 3 */
+  readonly headingLevel?: HeadingLevel
 }
 
 /** 空状态：图标、一句话与至多一个主操作 */
-function EmptyState({ title, description, icon, action, size = 'page' }: EmptyStateProps) {
+function EmptyState({
+  title,
+  description,
+  icon,
+  action,
+  size = 'page',
+  headingLevel,
+}: EmptyStateProps) {
   return (
     <StateLayout
       slot="empty-state"
@@ -117,6 +134,7 @@ function EmptyState({ title, description, icon, action, size = 'page' }: EmptySt
       icon={icon}
       tone="muted"
       title={title}
+      headingLevel={headingLevel}
       description={description}
       action={action}
       {...(size === 'inline' ? { actionClassName: inlineEmptyAction } : {})}
@@ -159,11 +177,14 @@ interface SkeletonGroupProps {
   readonly children: ReactNode
 }
 
-/** 加载容器：`role="status"` 与 `aria-busy`，`label` 作为可读名称并播报一次 */
+/**
+ * 加载容器：`role="status"`，`label` 为可读名称。不带 `aria-busy`：组件在加载完成时即卸载，一直为 true 没有意义，
+ * 部分读屏还会等 busy 结束才播报；也不另放 sr-only 文字，避免与 `aria-label` 重复朗读。
+ * 需要标记「这块区域在加载」时，调用方把 `aria-busy` 放在被加载的区域上。
+ */
 function SkeletonGroup({ label, children }: SkeletonGroupProps) {
   return (
-    <div data-slot="skeleton-group" role="status" aria-busy="true" aria-label={label}>
-      <span className="sr-only">{label}</span>
+    <div data-slot="skeleton-group" role="status" aria-label={label}>
       {children}
     </div>
   )
@@ -187,10 +208,19 @@ interface ErrorStateProps {
   readonly size?: StateSize
   /** 交互后才出现的错误设为 true，以 `role="alert"` 播报；页面加载时就显示的错误不播报 */
   readonly announce?: boolean
+  /** 标题层级，默认 `page` 为 2、`inline` 为 3 */
+  readonly headingLevel?: HeadingLevel
 }
 
 /** 错误块：危险色只用在图标上，可选重试 */
-function ErrorState({ title, description, retry, size = 'page', announce }: ErrorStateProps) {
+function ErrorState({
+  title,
+  description,
+  retry,
+  size = 'page',
+  announce,
+  headingLevel,
+}: ErrorStateProps) {
   const icons = useIcons()
   return (
     <StateLayout
@@ -199,6 +229,7 @@ function ErrorState({ title, description, retry, size = 'page', announce }: Erro
       icon={icons['circle-alert']}
       tone="destructive"
       title={title}
+      headingLevel={headingLevel}
       description={description}
       {...(announce ? { role: 'alert' as const } : {})}
       action={
@@ -210,7 +241,7 @@ function ErrorState({ title, description, retry, size = 'page', announce }: Erro
             {...(size === 'inline'
               ? { size: 'sm' as const, className: 'max-sm:h-9 max-sm:pr-4' }
               : {})}
-            leadingIcon={RotateCw}
+            leadingIcon={icons['rotate-cw']}
             loading={retry.busy ?? false}
             onClick={retry.onRetry}
           >

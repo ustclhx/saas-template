@@ -67,6 +67,7 @@
   - default 加 `pointer-coarse:h-11`，lg 加 `pointer-coarse:h-11`，icon 加 `pointer-coarse:size-11`；
   - 基础类加 `touchHitClass`；
   - 文件头注释说明 `::before` 是底色层、`::after` 是触屏点击区域。
+  - 去掉 page-states 中卡片内按钮在 390 宽抬到 36 的 max-sm 覆盖（add-ui-state-components 遗留，由 pointer-coarse 统一处理）。
 
   验证：见 3.6。
 - [ ] 3.3 经 `control` 自动生效之外、本组必须同时改的组件：
