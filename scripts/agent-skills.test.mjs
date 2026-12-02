@@ -63,7 +63,7 @@ test('页面技能第 1 步检查原型索引，缺失时转入 ui-design', () =
     assert.match(first, /docs\/design-system\/prototypes\/README\.md/, `${name} 缺少模板原型索引`)
     assert.match(
       first,
-      /`docs\/design-system\.md` §8\.2[^\n]*同名 PNG[^\n]*导出失败[^\n]*`PNG\.md`[^\n]*存量豁免/,
+      /`docs\/design-system\.md` §8\.2[^\n]*同名 PNG[^\n]*两个导出入口都失败[^\n]*`PNG\.md`[^\n]*存量豁免/,
       `${name} 缺少 PNG 关卡引用`,
     )
     if (name !== 'ui-design') assert.match(first, /转入 `ui-design`/)
@@ -117,25 +117,33 @@ test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 
   assert.match(matrix, /深色异常态/)
   assert.match(matrix, /768 宽/)
   assert.match(matrix, /溢出验收语言/)
+  assert.match(matrix, /每一块都做成单独画板，各有一张 PNG。tweak 切换只用于矩阵之外/)
   assert.match(copy, /每块画板[^\n]*原尺寸 PNG/)
   assert.match(copy, /#play-<画板名>[\s\S]*`Export`[\s\S]*PNG 1×/)
-  assert.match(copy, /逐块导出确实失败[^\n]*`PNG\.md`[^\n]*「未导出」和失败原因/)
-  assert.doesNotMatch(copy, /All artboards|Export artboard/)
+  assert.match(copy, /原型视图找不到 `Export`[^\n]*回到画布视图[^\n]*\n[^\n]*Export artboard/)
+  assert.match(copy, /两个入口都尝试后仍失败[^\n]*`PNG\.md`[^\n]*「未导出」和失败原因/)
+  assert.doesNotMatch(copy, /All artboards/)
   assert.match(
     acceptance,
-    /playwright screenshot[^\n]*--viewport-size=768,1024[^\n]*--color-scheme=light/,
+    /^# 仅当副本里有 768 宽画板时执行\n[^\n]*playwright screenshot[^\n]*--viewport-size=768,1024[^\n]*--color-scheme=light/m,
   )
   assert.match(
     acceptance,
     /playwright screenshot[^\n]*--viewport-size=390,844[^\n]*<溢出验收语言的页面地址>/,
   )
 
-  const [, gate] = read('docs/design-system.md').split(/\n### 8\.[23] /)
+  const doc = read('docs/design-system.md')
+  const [, gate] = doc.split(/\n### 8\.[23] /)
+  assert.match(gate, /每一块都做成单独画板，各有一张 PNG。\s*tweak 切换只用于矩阵之外/)
   assert.match(gate, /^- \*\*关卡检查\*\*[^\n]*\.dc\.html[^\n]*同名 PNG/m)
-  assert.match(gate, /尝试导出后确实失败[^\n]*`PNG\.md`[^\n]*实际失败原因/)
+  assert.match(gate, /两个入口都尝试后仍未取得 PNG[^\n]*`PNG\.md`[^\n]*实际失败原因/)
   assert.match(gate, /2026-12-02 之前登记的行豁免 PNG/)
+  assert.match(doc, /^\| 表头、徽标、标签页[^\n]*区分相邻条目[^\n]*标签栏横向滚动/m)
   if (!derived) {
     const index = read('docs/design-system/prototypes/README.md')
-    assert.match(index, /\[设计规范 §8\.2\][^\n]*同名 PNG。\n导出失败[^\n]*`PNG\.md`[^\n]*存量豁免/)
+    assert.match(
+      index,
+      /\[设计规范 §8\.2\][^\n]*同名 PNG。\n两个导出入口都失败[^\n]*`PNG\.md`[^\n]*存量豁免/,
+    )
   }
 })
