@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { normalizeParams, readBaseRecord, serializeBaseRecord } from './template-base.mjs'
 import { cloneTemplate, generateAt } from './template-sync/generate.mjs'
 import { diffLockPackages } from './template-sync/report.mjs'
-import { PreflightError, runSync } from './template-sync.mjs'
+import { failureText, PreflightError, runSync } from './template-sync.mjs'
 
 // 同步用例使用自己的生成器桩，通用基准夹具不依赖模板生成器。
 const params = normalizeParams({ name: 'acme', url: 'https://acme.example' })
@@ -168,13 +168,19 @@ async function fakeProject(t, template, commit = template.first, record = {}) {
 }
 
 /** Stub for pnpm: records calls, fakes drizzle-kit output and can fail chosen commands. */
-function stubRunner({ fail = [], generatedSnapshot = null, lockAfterInstall = null } = {}) {
+function stubRunner({
+  fail = [],
+  generatedSnapshot = null,
+  lockAfterInstall = null,
+  drizzleFailure = null,
+} = {}) {
   const calls = []
   let generated = 0
   const runner = (command, args, { cwd }) => {
     const label = [command, ...args].join(' ')
     calls.push(label)
     if (args.includes('drizzle-kit')) {
+      if (drizzleFailure) return { status: 1, output: drizzleFailure }
       // 第一次 generate 模拟合并后 schema 产生的新 snapshot，之后模拟「无变化」。
       const config = readFileSync(args[args.indexOf('--config') + 1], 'utf8')
       const out = resolve(cwd, 'packages/db', JSON.parse(config.match(/out: ("[^"]*")/)[1]))
@@ -295,12 +301,54 @@ test('--branch advances a completed sync on the same branch and leaves main unto
     runner: stubRunner({ fail: ['pnpm build'] }).runner,
   })
   assert.equal(failed.status, 'failed')
+  // 失败步骤的完整输出写在报告旁，报告里给出路径
+  const build = failed.report.checks.find((check) => check.command === 'pnpm build')
+  const logPath = build.detail.match(/完整输出：(\S+\.log)/)?.[1]
+  assert.ok(logPath, build.detail)
+  assert.equal(await readFile(logPath, 'utf8'), 'pnpm build failed')
+  assert.match(await readFile(failed.reportPath, 'utf8'), /完整输出：/)
+  // 迁移验证（进程内步骤）失败时同样保留完整的多行输出
+  const drizzleFailed = await runSync({
+    ...options,
+    branch,
+    to: last,
+    runner: stubRunner({
+      drizzleFailure: 'Error: schema load failed\n  at packages/db/src/schema.ts:1',
+    }).runner,
+  })
+  assert.equal(drizzleFailed.status, 'failed')
+  const generate = drizzleFailed.report.checks.find(
+    (check) => check.command === 'drizzle-kit generate' && check.status === 'fail',
+  )
+  const generateLog = generate.detail.match(/完整输出：(\S+\.log)/)?.[1]
+  assert.ok(generateLog, generate.detail)
+  assert.equal(
+    await readFile(generateLog, 'utf8'),
+    'Error: schema load failed\n  at packages/db/src/schema.ts:1',
+  )
   const resumed = await runSync({ ...options, branch, to: last })
   assert.equal(resumed.status, 'synced')
   assert.equal(resumed.report.resumed, true)
   assert.equal((await readBaseRecord(project.dir)).commit, last)
   assert.equal(git(project.dir, 'rev-parse', 'main'), main)
   assert.deepEqual(await branches(project.dir), ['main', branch])
+})
+
+test('failureText keeps database diagnostics wrapped in the cause chain', () => {
+  // Drizzle 把数据库错误包在外层错误的 cause 里
+  const database = Object.assign(new Error('relation "plan" already exists'), {
+    code: '42P07',
+    detail: 'Key (name)=(plan) already exists.',
+    hint: 'drop the table first',
+  })
+  const wrapped = new Error('Failed query: create table "plan"', { cause: database })
+  const text = failureText(wrapped)
+  assert.match(text, /Failed query: create table "plan"/)
+  assert.match(text, /Caused by:/)
+  assert.match(text, /relation "plan" already exists/)
+  assert.match(text, /code: 42P07/)
+  assert.match(text, /detail: Key \(name\)=\(plan\) already exists\./)
+  assert.match(text, /hint: drop the table first/)
 })
 
 test('--branch checks commits outside main and accepts a sync tip already merged into main', async (t) => {

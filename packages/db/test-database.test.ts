@@ -133,6 +133,48 @@ describe('resolveTestDatabase', () => {
     ).toBeDefined()
   })
 
+  it('按连接实际使用的库名判断：database 参数覆盖路径，有歧义的写法直接报错', () => {
+    const resolveWith = (app: string, migrator: string) =>
+      resolveTestDatabase('t', { env: {}, read: reader({ [APP]: app, [MIGRATOR]: migrator }) })
+    const both = (query: string, db = 'saas_wt_x') => [
+      `${url('app', db)}${query}`,
+      `${url('migrator', db)}${query}`,
+    ]
+    const rejected = (query: string, db?: string) => {
+      const [app, migrator] = both(query, db)
+      expect(() => resolveWith(app as string, migrator as string)).toThrowError(TestDatabaseError)
+    }
+    // postgres.js 对重复的 database 取最后一个、dbname 另行传给服务端：检查与驱动可能不是同一个库
+    rejected('?database=saas_wt_x&database=saas_dev')
+    rejected('?dbname=saas_wt_x')
+    rejected('?DATABASE=saas_wt_x')
+    rejected('?database=saas_wt_x&dbname=saas_dev')
+    rejected('?database=')
+    // 路径与参数不一致：驱动连参数里的库
+    rejected('?database=saas_dev')
+    rejected('?database=saas_wt_y')
+    // 路径里的百分号编码：驱动按原样请求（review%5Ftest），不能当作 review_test 校验
+    expect(() =>
+      resolveWith(
+        'postgres://app:app@localhost:5432/saas%5Fwt%5Fx',
+        'postgres://migrator:migrator@localhost:5432/saas%5Fwt%5Fx',
+      ),
+    ).toThrowError(expect.objectContaining({ message: expect.stringContaining('百分号编码') }))
+    // 路径为空时按参数里的库名检查与打印
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    resolveWith(
+      'postgres://app:app@localhost:5432/?database=saas_wt_y',
+      'postgres://migrator:migrator@localhost:5432/?database=saas_wt_y',
+    )
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('saas_wt_y'))
+    // 路径与参数一致时照常接受
+    const [app, migrator] = both('?sslmode=require&database=saas_wt_x')
+    expect(resolveWith(app as string, migrator as string)).toEqual({
+      appUrl: app,
+      migratorUrl: migrator,
+    })
+  })
+
   it('显式配置非隔离库时失败', () => {
     expect(() =>
       resolveTestDatabase('t', { env: {}, read: reader(pair('saas_dev')) }),
@@ -195,6 +237,18 @@ describe('resolveTestDatabase', () => {
       appUrl: url('app', 'project_test', 'localhost:5433'),
       migratorUrl: url('migrator', 'project_test', 'localhost:5433'),
     })
+  })
+
+  it('CI 模式不读工作区的 .env.worktree，只认显式环境变量，并打印所用库名', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const db = pair('saas_wt_sync')
+    writeFileSync(join(root, '.env.worktree'), `${APP}=${db[APP]}\n${MIGRATOR}=${db[MIGRATOR]}\n`)
+    // 模板同步工具以 CI 模式跑验证：工作区库里可能留着其他测试数据，不能连上
+    expect(resolveTestDatabase('t', { env: { CI: 'true' }, root })).toBeUndefined()
+    const expected = { appUrl: db[APP], migratorUrl: db[MIGRATOR] }
+    expect(resolveTestDatabase('t', { env: {}, root })).toEqual(expected)
+    expect(resolveTestDatabase('t', { env: { CI: 'true', ...db }, root })).toEqual(expected)
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('saas_wt_sync'))
   })
 
   it('devFallback：CI 无连接串时跳过集成测试', () => {

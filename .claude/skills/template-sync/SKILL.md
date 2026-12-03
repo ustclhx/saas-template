@@ -78,7 +78,10 @@ node "$TEMPLATE_DIR/scripts/template-sync.mjs" sync --project . --to <目标> \
   `pnpm dedupe`，提交 `pnpm-lock.yaml` 的变更后重跑同步。类型检查和单元测试通过后，工具运行
   `pnpm build` 验证生产构建。
 - 验证失败时修复并提交后重跑；基准记录只在无冲突且验证全部通过时更新到目标。
-- 工具内的 `pnpm test` 以 CI 模式运行并清除数据库连接串，只覆盖单元测试。在同步分支上手动运行
+- 工具内的 `pnpm test` 以 CI 模式运行并清除数据库连接串，只覆盖单元测试；CI 模式下测试不读取工作区的
+  `.env.worktree`，不会连上留有其他数据的工作区库。手动用 `CI=1 pnpm test` 只跑单元测试时，当前 shell 不能
+  设置那两项连接串（设置了就会照常跑集成测试）；`--verify-db` 只验证迁移路径，不跑集成测试。验证步骤失败时，报告给出完整输出的日志路径
+  （与报告同目录），排查先读该日志；集成测试日志会打印所用库名。在同步分支上手动运行
   `pnpm test`（复现失败或补跑集成测试）前，必须先为当前目录准备隔离库：库名 `<项目>_wt_<名称>` 或
   `<项目>_test`，按 `infra/local/initdb/02-db-grants.sql` 授权，连接串写入仓库根已忽略的 `.env.worktree`
   或在当前 shell 导出 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`（app）与

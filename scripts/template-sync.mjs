@@ -46,6 +46,7 @@ import { planUpgrades, reconcileMigrations } from './template-sync/upgrades.mjs'
 /** @type {Runner} */
 export function defaultRunner(command, args, { cwd }) {
   // 与生成器自检一致：CI 模式只跑单元测试，清除数据库连接，避免对使用者的本地库执行集成测试。
+  // CI 模式下测试库只认显式环境变量，不读工作区的 .env.worktree（packages/db/test-database.ts）。
   const env = { ...process.env, CI: 'true', TURBO_ENV_MODE: 'loose', TURBO_TELEMETRY_DISABLED: '1' }
   for (const key of Object.keys(env)) {
     if (/DATABASE_URL|HYPERDRIVE_LOCAL_CONNECTION_STRING/.test(key)) delete env[key]
@@ -59,6 +60,33 @@ export function defaultRunner(command, args, { cwd }) {
   })
   if (result.error) return { status: null, output: result.error.message }
   return { status: result.status, output: `${result.stdout}\n${result.stderr}` }
+}
+
+/**
+ * 没有命令输出的失败（数据库迁移等进程内步骤）：保留错误堆栈与数据库返回的说明字段。
+ * Drizzle 会把数据库错误包在外层错误的 cause 里，沿 cause 链逐层记录。
+ */
+export function failureText(error) {
+  const lines = []
+  const seen = new Set()
+  for (let current = error; current !== undefined && current !== null; current = current.cause) {
+    if (seen.has(current)) break
+    seen.add(current)
+    if (lines.length) lines.push('Caused by:')
+    lines.push(current.stack ?? String(current))
+    for (const key of [
+      'code',
+      'detail',
+      'hint',
+      'where',
+      'schema_name',
+      'table_name',
+      'constraint_name',
+    ])
+      if (current[key] !== undefined) lines.push(`${key}: ${current[key]}`)
+    if (typeof current !== 'object') break
+  }
+  return lines.join('\n')
 }
 
 const lastLine = (text) =>
@@ -450,6 +478,8 @@ export async function runSync(options) {
       upgrades,
       migrationComparison: reconcileMigrations(upgrades, plan),
     }
+    /** 失败步骤的完整输出：报告只写最后一行，完整输出与报告放在一起 */
+    const failureLogs = []
     const finish = async (status) => {
       const reportPath = resolve(
         options.report ??
@@ -460,6 +490,14 @@ export async function runSync(options) {
           ),
       )
       await mkdir(dirname(reportPath), { recursive: true })
+      for (const [index, failure] of failureLogs.entries()) {
+        const logPath = reportPath.replace(/\.md$/, '') + `.${index + 1}-${failure.slug}.log`
+        await writeFile(logPath, failure.output)
+        failure.check.detail = [failure.check.detail, `完整输出：${logPath}`]
+          .filter(Boolean)
+          .join('。')
+        log(`${failure.check.name}失败，完整输出：${logPath}`)
+      }
       await writeFile(reportPath, renderReport(report))
       log(`同步报告：${reportPath}`)
       return { status, branch, reportPath, report }
@@ -503,13 +541,19 @@ export async function runSync(options) {
       log(`运行 ${label}`)
       const result = runner(command, args, { cwd: project })
       const ok = result.status === 0
-      report.checks.push({
+      const check = {
         name,
         command: label,
         status: ok ? 'pass' : 'fail',
         detail: ok ? undefined : [lastLine(result.output), failureHint].filter(Boolean).join('。'),
-      })
+      }
+      report.checks.push(check)
       if (!ok) {
+        failureLogs.push({
+          check,
+          slug: args.join('-').replace(/[^\w-]+/g, '') || command,
+          output: result.output,
+        })
         failed = true
         if (failureHint) log(failureHint)
       }
@@ -529,7 +573,13 @@ export async function runSync(options) {
         report.checks.push({ name, command, status: 'pass', detail })
       } catch (error) {
         failed = true
-        report.checks.push({ name, command, status: 'fail', detail: error.message })
+        const check = { name, command, status: 'fail', detail: error.message }
+        report.checks.push(check)
+        failureLogs.push({
+          check,
+          slug: command.replace(/[^\w-]+/g, '-'),
+          output: error.output ?? failureText(error),
+        })
       }
     }
 
@@ -564,7 +614,10 @@ export async function runSync(options) {
             cwd: project,
           },
         )
-        if (format.status !== 0) throw new Error(`biome format 失败：${lastLine(format.output)}`)
+        if (format.status !== 0)
+          throw Object.assign(new Error(`biome format 失败：${lastLine(format.output)}`), {
+            output: format.output,
+          })
         return written.length ? undefined : '模板迁移未改变 schema，沿用上一个 snapshot'
       })
     }

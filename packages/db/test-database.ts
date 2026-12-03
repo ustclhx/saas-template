@@ -28,8 +28,34 @@ export class TestDatabaseError extends Error {
   override name = 'TestDatabaseError'
 }
 
+/**
+ * 连接实际使用的库名。postgres.js 用查询参数 database（重复时取最后一个）覆盖路径里的库名，
+ * dbname 等别名则另行传给服务端；为让隔离检查、日志与驱动实际连的库一致，只接受两种无歧义写法：
+ * 库名只写在路径里，或只写一个 database 参数（路径为空或与之相同）。其余写法直接报错。
+ */
 export function databaseName(url: string): string {
-  return decodeURIComponent(new URL(url).pathname.replace(/^\//, ''))
+  const parsed = new URL(url)
+  const rawPath = parsed.pathname.replace(/^\//, '')
+  // 驱动不解码路径里的百分号编码（%5F 原样作为库名），这里也不猜：带编码的库名直接报错
+  if (rawPath.includes('%'))
+    throw new TestDatabaseError(
+      `连接串路径的库名 ${rawPath} 含百分号编码，驱动会按原样请求该名称。请改成不带编码的库名（如 review_test）。`,
+    )
+  const path = rawPath
+  const params = [...parsed.searchParams].filter(([key]) => /^(database|dbname)$/i.test(key))
+  if (params.length === 0) return path
+  const fix = '请只在路径里写库名（…/<库名>），或只保留一个 database 参数且与路径一致。'
+  if (params.length > 1 || params[0]?.[0] !== 'database')
+    throw new TestDatabaseError(
+      `连接串里的库名参数（${params.map(([key]) => key).join('、')}）有重复或使用了别名，无法确定实际连接的库。${fix}`,
+    )
+  const value = params[0][1]
+  if (!value) throw new TestDatabaseError(`连接串的 database 参数为空。${fix}`)
+  if (path && path !== value)
+    throw new TestDatabaseError(
+      `连接串路径的库名 ${path} 与 database 参数 ${value} 不一致，驱动会连接参数里的库。${fix}`,
+    )
+  return value
 }
 
 /**
@@ -88,7 +114,7 @@ function composeDevelopmentUrl(root: string): URL {
 }
 
 function sameDatabase(app: URL, migrator: URL): boolean {
-  return app.host === migrator.host && app.pathname === migrator.pathname
+  return app.host === migrator.host && databaseName(app.href) === databaseName(migrator.href)
 }
 
 function withRole(source: URL, role: 'app' | 'migrator'): URL {
@@ -260,7 +286,10 @@ export function resolveTestDatabase(
 ): TestDatabase | undefined {
   const env = options.env ?? process.env
   const root = options.root ?? repoRoot()
-  const read = options.read ?? ((name) => readLocalEnv(name, env, root))
+  // CI 模式只认显式传入的连接串：不读工作区的 .env.worktree，否则「CI=1 只跑单元测试」会连上该工作区的库
+  // （模板同步工具的验证即以 CI 模式运行，曾因此在留有其他数据的工作区库上跑集成测试而随机失败）。
+  const read =
+    options.read ?? ((name) => (env.CI ? env[name] || undefined : readLocalEnv(name, env, root)))
   const appUrl = read(HYPERDRIVE_ENV)
   const migratorUrl = read(MIGRATION_ENV)
   if (!appUrl && !migratorUrl) {
@@ -284,5 +313,7 @@ export function resolveTestDatabase(
       isolationHelp(label, `${HYPERDRIVE_ENV} 与 ${MIGRATION_ENV} 必须同时配置`, root),
     )
   assertIsolatedTestDatabase({ app: appUrl, migrator: migratorUrl }, label, env, root)
+  // 打印所用库名，测试失败时可从日志确认连的是哪个库
+  console.info(`[${label}] 使用测试库 ${databaseName(appUrl)}（${new URL(appUrl).host}）`)
   return { appUrl, migratorUrl }
 }
