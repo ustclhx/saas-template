@@ -153,6 +153,13 @@ describe('resolveTestDatabase', () => {
     // 路径与参数不一致：驱动连参数里的库
     rejected('?database=saas_dev')
     rejected('?database=saas_wt_y')
+    // 路径里的百分号编码：驱动按原样请求（review%5Ftest），不能当作 review_test 校验
+    expect(() =>
+      resolveWith(
+        'postgres://app:app@localhost:5432/saas%5Fwt%5Fx',
+        'postgres://migrator:migrator@localhost:5432/saas%5Fwt%5Fx',
+      ),
+    ).toThrowError(expect.objectContaining({ message: expect.stringContaining('百分号编码') }))
     // 路径为空时按参数里的库名检查与打印
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     resolveWith(

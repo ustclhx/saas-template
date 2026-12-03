@@ -35,7 +35,13 @@ export class TestDatabaseError extends Error {
  */
 export function databaseName(url: string): string {
   const parsed = new URL(url)
-  const path = decodeURIComponent(parsed.pathname.replace(/^\//, ''))
+  const rawPath = parsed.pathname.replace(/^\//, '')
+  // 驱动不解码路径里的百分号编码（%5F 原样作为库名），这里也不猜：带编码的库名直接报错
+  if (rawPath.includes('%'))
+    throw new TestDatabaseError(
+      `连接串路径的库名 ${rawPath} 含百分号编码，驱动会按原样请求该名称。请改成不带编码的库名（如 review_test）。`,
+    )
+  const path = rawPath
   const params = [...parsed.searchParams].filter(([key]) => /^(database|dbname)$/i.test(key))
   if (params.length === 0) return path
   const fix = '请只在路径里写库名（…/<库名>），或只保留一个 database 参数且与路径一致。'
