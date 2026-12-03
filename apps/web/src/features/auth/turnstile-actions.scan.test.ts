@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { AUTH_TURNSTILE_ACTIONS, TURNSTILE_ACTIONS, type TurnstileAction } from '@saas/auth'
+// TypeScript 7 只提供词法扫描器的 JS 接口（unstable），足够按语法拆实参并跳过注释
+import { SyntaxKind } from 'typescript/unstable/ast'
+import { createScanner } from 'typescript/unstable/ast/scanner'
 import { describe, expect, it } from 'vitest'
 
 // update-turnstile-action：服务端按入口核对 siteverify 返回的动作名，前端 useTurnstile 传的动作名
@@ -85,27 +88,45 @@ function files(dir: string): string[] {
     .map((file) => relative(ROOT, join(absolute, file)).split(sep).join('/'))
 }
 
-/** 从 `(` 之后读出顶层逗号分隔的参数文本，直到匹配的 `)` */
-function readArgs(source: string, open: number): string[] {
-  const args: string[] = []
+/**
+ * 用 TypeScript 自带的词法扫描器读出调用的实参（跳过注释与空白），每个实参为其词法单元，
+ * 按顶层逗号拆分。`open` 是调用的 `(` 在源码中的位置。实参只是普通表达式，从 `(` 开始扫描不受文件里 JSX 的影响。
+ */
+function callArgs(source: string, open: number): string[][] {
+  const scanner = createScanner(true, 0, source, open)
+  if (scanner.scan() !== SyntaxKind.OpenParenToken) throw new Error('调用位置不是左括号')
+  const args: string[][] = [[]]
   let depth = 0
-  let current = ''
-  for (let i = open + 1; i < source.length; i++) {
-    const char = source[i] as string
-    if (char === '(' || char === '[' || char === '{') depth++
-    if (char === ')' || char === ']' || char === '}') {
-      if (depth === 0) {
-        args.push(current.trim())
-        return args.filter((arg) => arg !== '')
-      }
+  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
+    if (OPEN.has(kind)) depth++
+    if (CLOSE.has(kind)) {
+      if (depth === 0) return args.filter((arg) => arg.length > 0)
       depth--
     }
-    if (char === ',' && depth === 0) {
-      args.push(current.trim())
-      current = ''
-    } else current += char
+    if (kind === SyntaxKind.CommaToken && depth === 0) args.push([])
+    else args.at(-1)?.push(scanner.getTokenText())
   }
-  throw new Error('useTurnstile 调用缺少右括号')
+  throw new Error('调用缺少右括号')
+}
+const OPEN = new Set([
+  SyntaxKind.OpenParenToken,
+  SyntaxKind.OpenBracketToken,
+  SyntaxKind.OpenBraceToken,
+])
+const CLOSE = new Set([
+  SyntaxKind.CloseParenToken,
+  SyntaxKind.CloseBracketToken,
+  SyntaxKind.CloseBraceToken,
+])
+
+/** 源码中某个函数的全部调用位置（返回各自 `(` 的下标），跳过注释里提到的同名调用 */
+function callSites(source: string, pattern: RegExp): number[] {
+  return [...source.matchAll(pattern)]
+    .filter((match) => {
+      const line = source.slice(source.lastIndexOf('\n', match.index) + 1, match.index).trim()
+      return !line.startsWith('//') && !line.startsWith('*') && !line.startsWith('/*')
+    })
+    .map((match) => match.index + match[0].length - 1)
 }
 
 interface ClientCall {
@@ -120,39 +141,36 @@ function clientCalls(): ClientCall[] {
   for (const file of [...new Set(UI_DIRS.flatMap(files))]) {
     if (file === 'apps/web/src/features/auth/turnstile.tsx') continue
     const source = readFileSync(join(ROOT, file), 'utf8')
-    const starts = [...source.matchAll(/\buseTurnstile\(/g)].map((match) => match.index)
-    starts.forEach((start, i) => {
-      const open = start + 'useTurnstile'.length
+    const opens = callSites(source, /\buseTurnstile\(/g)
+    opens.forEach((open, i) => {
       calls.push({
         file,
-        arg: readArgs(source, open)[1],
-        segment: source.slice(start, starts[i + 1] ?? source.length),
+        arg: callArgs(source, open)[1]?.join(' '),
+        segment: source.slice(open, opens[i + 1] ?? source.length),
       })
     })
   }
   return calls
 }
 
-/** 按顶层逗号拆开 `{ ... }` 对象字面量的各项 */
-function objectEntries(text: string): string[] {
-  const trimmed = text.trim()
-  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return []
-  return readArgs(`(${trimmed.slice(1, -1)})`, 0)
-}
-
 /**
- * 服务端文件里每处 requireTurnstile / checkTurnstile 调用第 4 个实参中 `expectedAction` 的完整写法；
- * 没有该项或 options 不是对象字面量时记为 `(缺失)`。
+ * 一段源码里每处 requireTurnstile / checkTurnstile 调用第 4 个实参中 `expectedAction` 的完整写法
+ * （词法单元以空格连接，注释不计）；没有该项或 options 不是对象字面量时记为 `(缺失)`。
  */
-function serverExpectedActions(file: string): string[] {
-  const source = readFileSync(join(ROOT, file), 'utf8')
-  return [...source.matchAll(/\b(?:requireTurnstile|checkTurnstile)\(/g)].map((match) => {
-    const options = readArgs(source, match.index + match[0].length - 1)[3] ?? ''
-    const entry = objectEntries(options).find((item) => /^expectedAction\b/.test(item))
-    const value = entry?.match(/^expectedAction\s*:\s*([\s\S]+)$/)?.[1]?.trim()
-    return value ?? '(缺失)'
+function expectedActionsIn(source: string): string[] {
+  return callSites(source, /\b(?:requireTurnstile|checkTurnstile)\(/g).map((open) => {
+    const options = callArgs(source, open)[3] ?? []
+    if (options[0] !== '{' || options.at(-1) !== '}') return '(缺失)'
+    const properties = callArgs(`(${options.slice(1, -1).join(' ')})`, 0)
+    const property = properties.find((tokens) => tokens[0] === 'expectedAction')
+    if (property === undefined) return '(缺失)'
+    // 简写 `{ expectedAction }` 等同于 `expectedAction: expectedAction`
+    return property.length === 1 ? 'expectedAction' : property.slice(2).join(' ')
   })
 }
+
+const serverExpectedActions = (file: string) =>
+  expectedActionsIn(readFileSync(join(ROOT, file), 'utf8'))
 
 const literal = (arg: string) => /^'([\w-]+)'$/.exec(arg)?.[1]
 
@@ -207,6 +225,25 @@ describe('Turnstile 动作名前后端一致', () => {
           `expectedAction: ${entry.serverArg}（不要写表达式或改名）。${HOW_TO_FIX}`,
       ).toEqual(values.length > 0 ? values.map(() => entry.serverArg) : [entry.serverArg])
     }
+  })
+
+  it('读取 expectedAction 时跳过注释，表达式按完整实参比对', () => {
+    const call = (options: string) =>
+      expectedActionsIn(`await requireTurnstile(secret, token, ip, ${options})`)
+    expect(
+      call(`{
+        source: 'growth',
+        // 与前端 useTurnstile 的动作名一致
+        expectedAction: /* 表单名即动作名 */ feature,
+      }`),
+    ).toEqual(['feature'])
+    expect(
+      call("{ source: 'growth', expectedAction: feature === 'newsletter' ? 'waitlist' : feature }"),
+    ).toEqual(["feature === 'newsletter' ? 'waitlist' : feature"])
+    expect(call("{ source: 'growth' }")).toEqual(['(缺失)'])
+    expect(call('options')).toEqual(['(缺失)'])
+    expect(call('{ expectedAction }')).toEqual(['expectedAction'])
+    expect(expectedActionsIn('// 不要直接 requireTurnstile(a, b, c, {})')).toEqual([])
   })
 
   it('服务端调用 requireTurnstile / checkTurnstile 的文件都已登记', () => {
