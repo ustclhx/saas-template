@@ -1,6 +1,7 @@
 import { betterAuth } from 'better-auth'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TURNSTILE_TOKEN_HEADER } from '../src/index.ts'
+import { AUTH_TURNSTILE_ACTIONS, TURNSTILE_ACTIONS, TURNSTILE_TOKEN_HEADER } from '../src/index.ts'
+import { PROTECTED_AUTH_PATHS, TURNSTILE_SITEVERIFY_URL } from '../src/protection.ts'
 import {
   cookieHeader,
   countingRateLimiter,
@@ -128,6 +129,76 @@ describe('Turnstile', () => {
     const res = await s.get('/get-session', noToken)
     expect(res.status).toBe(200)
     expect(siteverify).not.toHaveBeenCalled()
+  })
+})
+
+// 动作名核对（update-turnstile-action design D3）：生产 secret 下 siteverify 返回的 action
+// 必须等于该接口在 AUTH_TURNSTILE_ACTIONS 中的动作名。模拟的 siteverify 把令牌 `action:<名>` 回显为 action。
+describe('Turnstile 动作名', () => {
+  const PROD_SECRET = 'prod-like-secret-not-a-test-key'
+  beforeEach(() => {
+    siteverify.mockRestore()
+    const original = globalThis.fetch
+    siteverify = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url !== TURNSTILE_SITEVERIFY_URL) return original(input, init)
+      const form = init?.body instanceof FormData ? init.body : new FormData()
+      const token = String(form.get('response'))
+      return Response.json(
+        token.startsWith('action:')
+          ? { success: true, action: token.slice('action:'.length) }
+          : { success: true },
+      )
+    })
+  })
+  const token = (action: string) => ({
+    [TURNSTILE_TOKEN_HEADER]: action === '' ? 'no-action' : `action:${action}`,
+  })
+
+  it('每个受保护接口都有动作名，且属于 TURNSTILE_ACTIONS', () => {
+    expect(Object.keys(AUTH_TURNSTILE_ACTIONS).sort()).toEqual([...PROTECTED_AUTH_PATHS].sort())
+    for (const action of Object.values(AUTH_TURNSTILE_ACTIONS))
+      expect(TURNSTILE_ACTIONS).toContain(action)
+  })
+
+  it('动作名一致时注册与登录正常（不误拒绝）', async () => {
+    const s = setup({ env: { TURNSTILE_SECRET_KEY: PROD_SECRET } })
+    const address = users.email('action-ok')
+    expect((await s.post('/sign-up/email', signUpBody(address), token('sign-up'))).status).toBe(200)
+    expect(
+      (await s.post('/sign-in/email', { email: address, password: PASSWORD }, token('sign-in')))
+        .status,
+    ).toBe(200)
+  })
+
+  it('拿别的入口的令牌、或令牌不带动作名时被拒，不创建用户、不发邮件（不误跳过）', async () => {
+    const s = setup({
+      config: { auth: { magicLink: true } },
+      env: { TURNSTILE_SECRET_KEY: PROD_SECRET },
+    })
+    const address = users.email('action-mismatch')
+    const signUp = await s.post('/sign-up/email', signUpBody(address), token('sign-in'))
+    expect(signUp.status).toBe(403)
+    expect(((await signUp.json()) as { code: string }).code).toBe('TURNSTILE_FAILED')
+    expect(await findUser(s, address)).toBeUndefined()
+    expect((await s.post('/sign-up/email', signUpBody(address), token(''))).status).toBe(403)
+
+    expect((await s.post('/sign-up/email', signUpBody(address), token('sign-up'))).status).toBe(200)
+    const sent = s.sent.length
+    const headers = (action: string) => ({ ...token(action), 'cf-connecting-ip': nextIp() })
+    const attempts = [
+      s.post('/sign-in/email', { email: address, password: PASSWORD }, headers('sign-up')),
+      s.post(
+        '/email-otp/send-verification-otp',
+        { email: address, type: 'sign-in' },
+        headers('sign-in'),
+      ),
+      s.post('/request-password-reset', { email: address }, headers('send-otp')),
+      s.post('/sign-in/magic-link', { email: address }, headers('reset-password')),
+      s.post('/send-verification-email', { email: address }, headers('sign-up')),
+    ]
+    for (const res of await Promise.all(attempts)) expect(res.status).toBe(403)
+    expect(s.sent.length).toBe(sent)
   })
 })
 

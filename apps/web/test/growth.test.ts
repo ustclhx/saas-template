@@ -218,7 +218,13 @@ describe('Waitlist', () => {
     })
     expect(await db.select().from(waitlist).where(eq(waitlist.email, rejected))).toHaveLength(0)
 
-    siteverify = () => Response.json({ success: true })
+    // 动作名核对（update-turnstile-action）：另一个表单的令牌被拒，同名放行
+    siteverify = () => Response.json({ success: true, action: 'newsletter' })
+    const crossForm = email()
+    expect((await submit(crossForm, 'waitlist')).status).toBe(403)
+    expect(await db.select().from(waitlist).where(eq(waitlist.email, crossForm))).toHaveLength(0)
+
+    siteverify = () => Response.json({ success: true, action: 'waitlist' })
     const passed = email()
     expect((await submit(passed)).status).toBe(200)
     expect(await db.select().from(waitlist).where(eq(waitlist.email, passed))).toHaveLength(1)

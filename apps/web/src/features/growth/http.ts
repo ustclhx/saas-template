@@ -82,7 +82,7 @@ export async function submitGrowth(
         runtime.config.TURNSTILE_SECRET_KEY,
         request.headers.get(TURNSTILE_TOKEN_HEADER),
         ip,
-        { source: 'growth' },
+        { source: 'growth', expectedAction: feature },
       )
     }
     if (feature === 'waitlist') await joinWaitlist(ctx, email)

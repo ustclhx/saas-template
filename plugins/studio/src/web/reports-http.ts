@@ -76,7 +76,7 @@ export async function handleStudioReport(request: Request, deps: ReportHttpDeps)
         deps.turnstileSecret,
         request.headers.get(TURNSTILE_TOKEN_HEADER),
         deps.clientIp,
-        { source: 'studio-report', check: deps.checkTurnstile },
+        { source: 'studio-report', expectedAction: 'studio_report', check: deps.checkTurnstile },
       )
       reporterKey = `ip:${ipHash}`
     }

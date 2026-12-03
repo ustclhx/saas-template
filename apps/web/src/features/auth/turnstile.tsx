@@ -1,3 +1,4 @@
+import type { TurnstileAction } from '@saas/auth/turnstile-actions'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 
@@ -15,7 +16,7 @@ export const TURNSTILE_SCRIPT_URL =
 
 interface TurnstileRenderOptions {
   sitekey: string
-  action?: string
+  action: TurnstileAction
   callback: (token: string) => void
   'expired-callback': () => void
   'error-callback': () => void
@@ -67,7 +68,11 @@ export interface TurnstileState {
   readonly widget: React.ReactNode
 }
 
-export function useTurnstile(siteKey: string | null, action?: string): TurnstileState {
+/**
+ * `action` 必填：服务端按入口核对 siteverify 返回的动作名（@saas/auth 的 TURNSTILE_ACTIONS，
+ * 认证接口见 AUTH_TURNSTILE_ACTIONS），传错或漏传时令牌会被拒绝。
+ */
+export function useTurnstile(siteKey: string | null, action: TurnstileAction): TurnstileState {
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetIdRef = useRef<string | undefined>(undefined)
   const [token, setToken] = useState<string | null>(null)
@@ -81,7 +86,7 @@ export function useTurnstile(siteKey: string | null, action?: string): Turnstile
         if (cancelled || !containerRef.current) return
         widgetIdRef.current = api.render(containerRef.current, {
           sitekey: siteKey,
-          ...(action !== undefined && { action }),
+          action,
           callback: (value) => {
             setFailed(false)
             setToken(value)

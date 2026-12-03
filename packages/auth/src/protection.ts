@@ -3,12 +3,13 @@ import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import type { BetterAuthPlugin } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
+import type { TurnstileAction } from './turnstile-actions.ts'
 
 /**
  * 认证入口防刷（specs/user-auth「认证入口防刷」，docs/04-auth-and-tenancy.md §1）：
  * 注册、登录、发送验证码 / 魔法链接、找回密码在执行前依次检查
  * 1. RL_AUTH 按 IP 限流；2. Turnstile 令牌（启用时）；3. RL_AUTH 按邮箱限流。
- * Turnstile 令牌被拒返回 403 `TURNSTILE_FAILED`，校验服务不可用返回 503 `TURNSTILE_UNAVAILABLE`，两者都不放行。
+ * Turnstile 令牌被拒（含动作名与接口不符）返回 403 `TURNSTILE_FAILED`，校验服务不可用返回 503 `TURNSTILE_UNAVAILABLE`，两者都不放行。
  * 验证邮箱与重置密码的消费接口只检查同一组 IP / 邮箱额度，不要求 Turnstile。
  * 任一不通过即返回错误，接口本身不执行，因此不会创建用户或发送邮件。
  * 只拦截经 `auth.handler` 进入的 HTTP 请求；服务端直接调用 `auth.api.*` 视为可信调用。
@@ -34,6 +35,22 @@ export const PROTECTED_AUTH_PATHS = [
   // 带有效签名会话 Cookie 的请求（已登录用户）不要求 Turnstile
   '/send-verification-email',
 ] as const
+
+/**
+ * 每个受保护接口期望的 Turnstile 动作名，与前端 useTurnstile 的第二个参数一一对应
+ * （update-turnstile-action design D3）。没有匿名前端入口的接口也给出动作名：拿别的入口的令牌调用它会被拒绝。
+ */
+export const AUTH_TURNSTILE_ACTIONS = {
+  '/sign-up/email': 'sign-up',
+  '/sign-in/email': 'sign-in',
+  '/sign-in/email-otp': 'sign-in-otp',
+  '/sign-in/magic-link': 'magic-link',
+  '/email-otp/send-verification-otp': 'send-otp',
+  '/request-password-reset': 'reset-password',
+  '/forget-password/email-otp': 'reset-password',
+  '/email-otp/request-password-reset': 'reset-password',
+  '/send-verification-email': 'verify-email',
+} as const satisfies Record<(typeof PROTECTED_AUTH_PATHS)[number], TurnstileAction>
 
 /** 消费凭据时复用发信入口的额度；已受保护的登录路径保留原 Turnstile 行为。 */
 export const RATE_LIMIT_ONLY_AUTH_PATHS = [
@@ -82,6 +99,11 @@ function tooManyRequests(): never {
 export const TURNSTILE_SITEVERIFY_TIMEOUT_MS = 8_000
 /** 官方 Token characteristics：令牌最长 2048 字符；超长令牌完全由调用方控制，直接拒绝。 */
 const TURNSTILE_TOKEN_MAX_LENGTH = 2048
+/**
+ * Cloudflare 官方「始终通过」测试 secret。它的成功响应不含 `action`（官方 Testing 文档，2026-12-03 核对并实测），
+ * 只有在用这个 secret、且响应确实没有 `action` 时才不核对动作名（update-turnstile-action design D2）。
+ */
+export const TURNSTILE_TEST_PASS_SECRET = '1x0000000000000000000000000000000AA'
 /** 我方密钥缺失或无效：攻击者无法触发，按不可用处理并记 error（design D2 方案 B）。 */
 const MISCONFIGURED_CODES = new Set(['missing-input-secret', 'invalid-input-secret'])
 
@@ -103,6 +125,8 @@ export type TurnstileResult =
 
 export interface CheckTurnstileOptions {
   readonly source: TurnstileSource
+  /** 本入口期望的动作名，须与前端 useTurnstile 传入的一致；siteverify 返回的 `action` 不同即 `rejected` */
+  readonly expectedAction: TurnstileAction
   /** 仅测试注入；业务调用方不传，使用全局 fetch */
   readonly fetch?: typeof fetch | undefined
   /** 仅测试注入；业务调用方不传，使用 TURNSTILE_SITEVERIFY_TIMEOUT_MS */
@@ -111,10 +135,12 @@ export interface CheckTurnstileOptions {
 
 /**
  * 调用 Turnstile siteverify 并分类（design D2）：
- * - `passed`：HTTP 2xx 且 `success === true`，这是唯一放行的分支；
+ * - `passed`：HTTP 2xx、`success === true` 且 `action` 等于 `expectedAction`，这是唯一放行的分支；
+ *   仅官方始终通过的测试 secret 在响应不含 `action` 时免核对（design D2）；
  * - `misconfigured`：error-codes 含我方密钥错误（优先级最高）；
  * - `unavailable`：超时、网络异常、非 2xx、响应不是 JSON 或 `success` 不是布尔值、`internal-error`；
- * - `rejected`：其余 `success: false`（含未知错误码），以及令牌缺失、为空或超长（不调用 siteverify）。
+ * - `rejected`：其余 `success: false`（含未知错误码）、动作名不符或缺失，以及令牌缺失、为空或超长（不调用 siteverify）。
+ *   动作名不符不记日志（与令牌被拒相同）。
  * 日志只记入口、分类原因、HTTP 状态、耗时、异常类名与密钥错误码，不记令牌、secret、IP 或异常 message。
  */
 export async function checkTurnstile(
@@ -172,7 +198,12 @@ export async function checkTurnstile(
   const success = (result as { success?: unknown } | null)?.success
   if (typeof success !== 'boolean')
     return unavailable('invalid_response', { httpStatus: res.status })
-  if (success) return { outcome: 'passed' }
+  if (success) {
+    const action = (result as { action?: unknown }).action
+    if (action === options.expectedAction) return { outcome: 'passed' }
+    if (action === undefined && secret === TURNSTILE_TEST_PASS_SECRET) return { outcome: 'passed' }
+    return { outcome: 'rejected' }
+  }
 
   const rawCodes = (result as { 'error-codes'?: unknown })['error-codes']
   const codes = Array.isArray(rawCodes)
@@ -226,7 +257,7 @@ export function turnstileFailed(): AppError {
 }
 
 export function authProtection(options: AuthProtectionOptions) {
-  const protectedPaths = new Set<string>(PROTECTED_AUTH_PATHS)
+  const actionByPath = new Map<string, TurnstileAction>(Object.entries(AUTH_TURNSTILE_ACTIONS))
   const paths = new Set<string>([...PROTECTED_AUTH_PATHS, ...RATE_LIMIT_ONLY_AUTH_PATHS])
   const { rateLimiter, turnstileSecret } = options
   const ip = options.clientIp ?? 'unknown'
@@ -260,13 +291,14 @@ export function authProtection(options: AuthProtectionOptions) {
                   ctx.context.secret,
                 ),
               )
-            if (protectedPaths.has(ctx.path ?? '') && turnstileSecret !== null && !signedIn) {
+            const expectedAction = actionByPath.get(ctx.path ?? '')
+            if (expectedAction !== undefined && turnstileSecret !== null && !signedIn) {
               try {
                 await requireTurnstile(
                   turnstileSecret,
                   headers.get(TURNSTILE_TOKEN_HEADER),
                   ip === 'unknown' ? null : ip,
-                  { source: 'auth', timeoutMs: options.turnstileTimeoutMs },
+                  { source: 'auth', expectedAction, timeoutMs: options.turnstileTimeoutMs },
                 )
               } catch (error) {
                 // 与 allow() 处理限流 503 相同：AppError 转为 Better Auth 的 APIError，code 与 message 不变
