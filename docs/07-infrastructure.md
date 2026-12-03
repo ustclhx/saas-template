@@ -447,7 +447,7 @@ pnpm --filter @saas/web test:e2e:smoke
 - `create-project-verify`：运行 `pnpm test:create-project:verify`，验证生成项目的真实副本；衍生项目不包含该模板维护脚本，自动省略此步骤。
 - `pvuv-fjs-check`：运行 `node scripts/check-pvuv-fjs.mjs`，只读下载 pvuv 的 `f.js`，核对固定的 SHA-256 与传输方式，不需要凭据。变化时按 [pvuv f.js 巡检](runbooks/pvuv-fjs.md) 核对后更新哈希。
 
-失败时上传 Playwright report 与 trace，保留 14 天。失败通知自动创建带 `nightly-failure` 标签的 issue；如果已有未关闭且带同标签的 issue，则追加评论。通知包含运行日期、失败 job 和 Actions run 链接。
+失败时上传 Playwright report 与 trace，保留 14 天。job 失败或超时、被取消时，自动创建带 `nightly-failure` 标签的 issue；如果已有未关闭且带同标签的 issue，则追加评论。通知包含运行日期、未通过的 job（标明失败还是超时或被取消）和 Actions run 链接。
 
 在仓库 **Actions → Nightly** 查看运行结果，先按失败 job 下载报告与 trace，再判断是界面或行为变化造成的过时断言，还是真实功能缺陷；修正断言或业务实现，不删除有效用例或增加 retry 掩盖失败。衍生项目同步模板后会继承此 workflow，可按需删除文件或调整 `schedule`。
 

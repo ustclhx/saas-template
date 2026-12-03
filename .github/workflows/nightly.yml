@@ -258,12 +258,12 @@ jobs:
           echo "::error::pvuv f.js 巡检失败（reason=$REASON，退出码 $EXIT_CODE），见 docs/runbooks/pvuv-fjs.md"
           exit 1
 
+  # job 失败（failure）或超时、被取消（cancelled，timeout-minutes 到点也是这个结果）都开问题单，标题与正文分别写明。
   notify-failure:
     needs: [e2e-full, e2e-multi-tenant, create-project-verify, pvuv-fjs-check]
     if: >-
       always() && github.ref == 'refs/heads/main' &&
-      (needs.e2e-full.result == 'failure' || needs.e2e-multi-tenant.result == 'failure' ||
-       needs.create-project-verify.result == 'failure' || needs.pvuv-fjs-check.result == 'failure')
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -277,25 +277,42 @@ jobs:
           PVUV_REASON: ${{ needs.pvuv-fjs-check.outputs.reason }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # e2e-full 含多套 e2e 步骤，失败 job 后用括号列出其失败步骤（取自该 job 的 outputs），
-          # 如 e2e-full（chat-disconnect）。括号为空说明失败在 e2e 步骤之外（安装、构建等），看日志。
-          failed_jobs=$(jq -r 'to_entries | map(select(.value.result == "failure") | .key + (
-            [(.value.outputs // {}) | to_entries[] | select(.value == "failure") | .key]
-            | if length > 0 then "（" + join("、") + "）" else "" end)) | join(", ")' <<< "$JOB_RESULTS")
+          # e2e-full 含多套 e2e 步骤，未通过的 job 后用括号列出其失败或中断的步骤（取自该 job 的 outputs），
+          # 如「e2e-full（chat-disconnect） 失败」。括号为空说明问题在 e2e 步骤之外（安装、构建等），看日志。
+          # 每个 job 后标明「失败」或「超时或被取消」（result 为 cancelled：超过 timeout-minutes，或运行被取消）。
+          bad_jobs=$(jq -r 'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled") | .key + (
+            [(.value.outputs // {}) | to_entries[] | select(.value == "failure" or .value == "cancelled") | .key]
+            | if length > 0 then "（" + join("、") + "）" else "" end)
+            + (if .value.result == "cancelled" then " 超时或被取消" else " 失败" end)) | join(", ")' <<< "$JOB_RESULTS")
           run_date=$(date -u +%F)
-          title="[Nightly] ${run_date}: ${failed_jobs}"
+          title="[Nightly] ${run_date}: ${bad_jobs}"
           body_file="$RUNNER_TEMP/nightly-failure.md"
-          printf '日期（UTC）：%s\n\n失败 job：%s\n\n运行：%s\n' "$run_date" "$failed_jobs" "$RUN_URL" > "$body_file"
-          if jq -e '."e2e-full".result == "failure"' <<< "$JOB_RESULTS" > /dev/null; then
+          printf '日期（UTC）：%s\n\n未通过的 job：%s\n\n运行：%s\n' "$run_date" "$bad_jobs" "$RUN_URL" > "$body_file"
+          if jq -e 'any(.[]; .result == "cancelled")' <<< "$JOB_RESULTS" > /dev/null; then
+            printf '\n超时或被取消：job 没有跑完（超过 timeout-minutes，或运行被手动取消），结果不完整。看日志里最后在跑的步骤和耗时，常见原因是用例变慢或卡住、累计超过时限；不要只调大时限掩盖。\n' >> "$body_file"
+          fi
+          if jq -e '."e2e-full".result == "failure" or ."e2e-full".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
             # 每一步各有报告目录：playwright-report/ 根为全量，其余在同名子目录（artifact playwright-full-report-and-traces）。
             # 空值的 output 可能不出现在 needs 中，按固定步骤列表取值。
-            steps_line=$(jq -r '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents"]
-              | map(. as $k | "\($k)=\(($o[$k] // "") | if . == "" then "未运行" else . end)") | join("，")' <<< "$JOB_RESULTS")
-            printf '\ne2e-full 各步骤：%s。报告在 artifact 的 playwright-report/ 根目录（full）与同名子目录。\n' "$steps_line" >> "$body_file"
+            # 取消（含超时）时 job 可能来不及写出步骤结果，缺失的记为「无结果」而不是「未运行」；
+            # 报告只在失败时上传，取消时以日志为准
+            if jq -e '."e2e-full".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
+              missing='无结果'
+              report_note='job 超时或被取消，报告可能没有上传，先看该 job 的日志；已上传时在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
+            else
+              missing='未运行'
+              report_note='报告在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
+            fi
+            steps_line=$(jq -r --arg missing "$missing" '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents"]
+              | map(. as $k | "\($k)=\(($o[$k] // "") | if . == "" then $missing else . end)") | join("，")' <<< "$JOB_RESULTS")
+            printf '\ne2e-full 各步骤：%s。%s\n' "$steps_line" "$report_note" >> "$body_file"
           fi
           # e2e 与生成器的指引不适用于 pvuv 巡检，按失败的 job 分别追加。
-          if jq -e 'to_entries | any(.value.result == "failure" and .key != "pvuv-fjs-check")' <<< "$JOB_RESULTS" > /dev/null; then
-            printf '\ne2e 与生成器验证：请检查日志与 Playwright artifact，区分过时断言与真实缺陷；不得跳过、删除用例或增加 retry 掩盖失败。\n' >> "$body_file"
+          if jq -e 'to_entries | any((.value.result == "failure" or .value.result == "cancelled") and .key != "pvuv-fjs-check")' <<< "$JOB_RESULTS" > /dev/null; then
+            printf '\ne2e 与生成器验证：请检查日志与 Playwright artifact（如已上传），区分过时断言与真实缺陷；不得跳过、删除用例或增加 retry 掩盖失败。\n' >> "$body_file"
+          fi
+          if jq -e '."pvuv-fjs-check".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
+            printf '\npvuv-fjs-check 超时或被取消：巡检没有跑完，不代表 f.js 变化；手动重跑 nightly，持续超时时查看该 job 日志。\n' >> "$body_file"
           fi
           if jq -e '."pvuv-fjs-check".result == "failure"' <<< "$JOB_RESULTS" > /dev/null; then
             case "$PVUV_REASON" in

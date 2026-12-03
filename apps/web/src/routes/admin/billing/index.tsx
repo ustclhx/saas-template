@@ -37,7 +37,7 @@ function BillingAdmin() {
           {data.readiness.map((item) => (
             <li key={item.id} className="break-words">
               {item.id}:{' '}
-              <span className={item.available ? 'text-success' : 'text-muted-foreground'}>
+              <span className={item.available ? 'text-success-text' : 'text-muted-foreground'}>
                 {item.available
                   ? m.admin_configured()
                   : m.admin_unavailable_provider_is_not_configured()}

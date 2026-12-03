@@ -15,6 +15,7 @@ import {
   DropdownMenu,
   DropdownTrigger,
   MenuItem,
+  statusTone,
 } from '@saas/ui'
 import { InputMessage } from '@saas/ui/chat'
 import { Bot, ChevronLeft, CircleAlert, Ellipsis, Trash2 } from '@saas/ui/icons'
@@ -213,7 +214,12 @@ function AgentChatHeader({
         <h1 className="min-w-0 max-w-full truncate font-semibold text-subtitle">
           {title || m.agents_untitled()}
         </h1>
-        <span className="inline-flex h-4.5 shrink-0 items-center rounded-full bg-chat-fill px-1.5 font-medium text-caption text-muted-foreground max-sm:hidden">
+        <span
+          className={cn(
+            'inline-flex h-4.5 shrink-0 items-center rounded-full px-1.5 font-medium text-caption max-sm:hidden',
+            statusTone.neutral,
+          )}
+        >
           {agent.name}
         </span>
         <span className="text-caption text-muted-foreground sm:hidden">
@@ -268,7 +274,10 @@ function AgentEmptyState({
           {agent.tools.map((tool) => (
             <li
               key={tool}
-              className="inline-flex h-4.5 items-center rounded-full bg-chat-fill px-1.5 font-mono text-caption text-muted-foreground"
+              className={cn(
+                'inline-flex h-4.5 items-center rounded-full px-1.5 font-mono text-caption',
+                statusTone.neutral,
+              )}
             >
               {tool}
             </li>

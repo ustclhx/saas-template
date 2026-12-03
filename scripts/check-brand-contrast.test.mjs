@@ -88,6 +88,8 @@ test(':root 的 --muted-foreground #8c8c8c 失败，报出变量、比值与阈�
   )
   assert.match(text, /muted-foreground \/ muted：--muted-foreground 对 --muted = 3\.05:1/)
   assert.match(text, /占位文字 \/ 悬停的输入框：--muted-foreground 对 --hover = 3\.07:1/)
+  // 先引导修来源颜色，再说登记例外
+  assert.ok(text.indexOf('修正：改来源颜色') < text.indexOf('登记例外：'))
   assert.match(text, /登记例外：scripts\/check-ui\.allow\.local\.json 的 brandContrast/)
   assert.deepEqual([...new Set(result.violations.map((v) => v.scope))], ['global light'])
 })
@@ -250,11 +252,14 @@ test("ui.preset: 'violet' 时按预设合并", async (t) => {
 // ---- 浏览器中同样生效的写法（评审 M1）----
 
 const BAD_MUTED = '--muted-foreground: #bbbbbb;'
+// muted-foreground 参与的组合数：页面、muted 底、弹窗两层与悬停输入框 5 组，加上中性状态配色（透明底）在页面、卡片、
+// surface-2、surface-3 上静止与悬停 8 组
+const BAD_MUTED_VIOLATIONS = 13
 const violationKeys = (result) => result.violations.map((v) => `${v.scope} ${v.check}`)
 
 test('@layer 与 @supports 内的 :root 覆盖与直接写在 :root 中一样检查', async (t) => {
   const plain = await fixture(t, `:root { ${BAD_MUTED} }\n`)
-  assert.equal(plain.result.violations.length, 5)
+  assert.equal(plain.result.violations.length, BAD_MUTED_VIOLATIONS)
   for (const brand of [
     `@layer base {\n  :root { ${BAD_MUTED} }\n}\n`,
     `@layer brand {\n  :root { ${BAD_MUTED} }\n}\n`,
@@ -272,7 +277,7 @@ test('html 与 :root 等价：html.dark 归入全局深色', async (t) => {
   assert.deepEqual([...new Set(result.violations.map((v) => v.scope))], ['global dark'])
   assert.ok(violationKeys(result).includes('global dark 正文 foreground / background'))
   const html = await fixture(t, `html { ${BAD_MUTED} }\n`)
-  assert.equal(html.result.violations.length, 5)
+  assert.equal(html.result.violations.length, BAD_MUTED_VIOLATIONS)
 })
 
 test('层叠：未分层规则胜过分层规则，层之间按声明顺序，base 层内预设的优先级更高', async (t) => {
@@ -281,14 +286,14 @@ test('层叠：未分层规则胜过分层规则，层之间按声明顺序，ba
   assert.ok((await fixture(t, `@layer brand {\n  :root { ${BAD_MUTED} }\n}\n${good}\n`)).ok)
   // 先声明 b、a，a 在后，a 胜出
   const ordered = `@layer b, a;\n@layer a { :root { ${BAD_MUTED} } }\n@layer b { :root { --muted-foreground: var(--foreground); } }\n`
-  assert.equal((await fixture(t, ordered)).result.violations.length, 5)
+  assert.equal((await fixture(t, ordered)).result.violations.length, BAD_MUTED_VIOLATIONS)
   // 写进 base 层的 :root（0,1,0）不敌 violet 预设的 :root[data-preset]（0,2,0）；未分层时覆盖预设
   const accent = '--fluid-accent: #f0f0f0;'
   assert.ok((await fixture(t, `@layer base { :root { ${accent} } }\n`, { preset: 'violet' })).ok)
   assert.equal((await fixture(t, `:root { ${accent} }\n`, { preset: 'violet' })).ok, false)
   // !important 胜过未分层的普通声明
   const important = `:root { --muted-foreground: var(--foreground); }\n@layer brand { :root { --muted-foreground: #bbbbbb !important; } }\n`
-  assert.equal((await fixture(t, important)).result.violations.length, 5)
+  assert.equal((await fixture(t, important)).result.violations.length, BAD_MUTED_VIOLATIONS)
 })
 
 test('无法归入范围的根元素覆盖检查失败，提示改写或登记例外', async (t) => {
@@ -365,7 +370,7 @@ test('brand.css 中的多种颜色写法按值检查', async (t) => {
     'var(--brand-undefined, #bbbbbb)',
   ]) {
     const { result } = await fixture(t, `:root { --muted-foreground: ${value}; }\n`)
-    assert.equal(result.violations.length, 5, value)
+    assert.equal(result.violations.length, BAD_MUTED_VIOLATIONS, value)
   }
   const oklch = await fixture(t, ':root { --muted-foreground: oklch(80% 0 0 / 1); }\n')
   assert.ok(oklch.result.violations.length > 0)
@@ -495,7 +500,7 @@ test(':where() / :is() 中的 :root、html 按根元素展开，:where() 的优�
   assert.equal(
     (await fixture(t, `:root { ${good} }\n:is(:root, html) { ${BAD_MUTED} }\n`)).result.violations
       .length,
-    5,
+    BAD_MUTED_VIOLATIONS,
   )
   const dark = await fixture(t, ':where(:root).dark { --foreground: #111111; }\n')
   assert.deepEqual([...new Set(dark.result.violations.map((v) => v.scope))], ['global dark'])
@@ -594,7 +599,7 @@ test('带 layer(...) 的导入按该层参与层叠', async (t) => {
   const bad = { files: { [`${STYLES}/theme.css`]: `:root { ${BAD_MUTED} }\n` } }
   // 写进 base 层：与基线同层，源码顺序在后，覆盖基线
   const base = await fixture(t, '@import "./theme.css" layer(base);\n', bad)
-  assert.equal(base.result.violations.length, 5)
+  assert.equal(base.result.violations.length, BAD_MUTED_VIOLATIONS)
   // 未分层的 brand.css 规则胜过分层导入的规则
   assert.ok(
     (
@@ -613,7 +618,7 @@ test('带 layer(...) 的导入按该层参与层叠', async (t) => {
   // 匿名层排在 tailwind 各层之后，仍覆盖基线
   assert.equal(
     (await fixture(t, '@import "./theme.css" layer;\n', bad)).result.violations.length,
-    5,
+    BAD_MUTED_VIOLATIONS,
   )
   assert.deepEqual(
     parseCss(
@@ -784,7 +789,7 @@ test('嵌套层：子层排在父层自身声明之前，base 内的子层排在
   )
   assert.equal(
     (await fixture(t, `@layer base {\n  :root { ${BAD_MUTED} }\n}\n`)).result.violations.length,
-    5,
+    BAD_MUTED_VIOLATIONS,
   )
 })
 
@@ -809,4 +814,20 @@ test('不带 :root 的类或属性选择器覆盖检查用到的颜色变量时�
   )
   // 模板仓库与空品牌层没有警告
   assert.deepEqual((await fixture(t, '')).result.warnings, [])
+})
+
+// 评审第 2 轮：徽标实际所在的表面与 Studio 提示的卡片叠色
+test('状态徽标按实际所在表面检查：嵌入对话侧栏（--surface-3）深色改色后悬停徽标不达标', async (t) => {
+  const { result } = await fixture(t, '.dark { --surface-3: #333333; --card: #252525; }\n')
+  const keys = violationKeys(result)
+  assert.ok(keys.includes('global dark 状态配色 accent / --surface-3 悬停'), keys.join('\n'))
+  assert.ok(keys.includes('global dark 状态配色 danger / --surface-3 悬停'), keys.join('\n'))
+})
+
+test('浅红底半透明时按卡片叠色检查 Studio 积分不足提示', async (t) => {
+  const { result } = await fixture(t, '.dark { --destructive-light: rgb(255 255 255 / 20%); }\n')
+  assert.ok(
+    violationKeys(result).includes('global dark destructive / destructive-light on card'),
+    violationKeys(result).join('\n'),
+  )
 })

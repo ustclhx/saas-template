@@ -13,6 +13,7 @@ import {
   DropdownMenu,
   DropdownTrigger,
   MenuItem,
+  statusTone,
 } from '@saas/ui'
 import { Bot, Ellipsis, Plus, Trash2 } from '@saas/ui/icons'
 import { Link, useRouter } from '@tanstack/react-router'
@@ -143,7 +144,12 @@ function ConversationRow({
         </span>
       </div>
       <span className={cn(COL.agent, 'max-md:hidden')}>
-        <span className="inline-flex h-5 items-center rounded-full bg-chat-fill px-2 font-medium text-caption text-muted-foreground">
+        <span
+          className={cn(
+            'inline-flex h-5 items-center rounded-full px-2 font-medium text-caption',
+            statusTone.neutral,
+          )}
+        >
           {agentName}
         </span>
       </span>

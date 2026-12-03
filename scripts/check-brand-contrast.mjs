@@ -10,6 +10,7 @@ import {
   block,
   checks,
   splitTopLevel,
+  statusTonesFromSource,
   stripComments,
 } from '../packages/ui/tools/contrast.mjs'
 import { isMain } from './lib/is-main.mjs'
@@ -514,6 +515,9 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   const badgeColors = badgeColorsFromSource(
     readFileSync(join(uiDir, 'src/components/badge.tsx'), 'utf8'),
   )
+  const statusTones = statusTonesFromSource(
+    readFileSync(join(uiDir, 'src/lib/status-tone.ts'), 'utf8'),
+  )
   const brandPath = join(root, BRAND)
   const brand = existsSync(brandPath) ? readFileSync(brandPath, 'utf8') : ''
   const parsed = parseCss(brand, TAILWIND_LAYERS, { path: brandPath, root, file: BRAND })
@@ -672,7 +676,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
           return target[key]
         },
       })
-      const results = checks(tracked, mode, badgeColors)
+      const results = checks(tracked, mode, badgeColors, statusTones)
       scopes.push(scope)
       total += results.length
       const unparsed = new Set()
@@ -747,7 +751,8 @@ export function formatReport(result) {
     }
     if (result.violations.length > 0) {
       lines.push(
-        `登记例外：${LOCAL_ALLOW} 的 brandContrast（范围 scope、对名 check、原因 reason，选填 floor 为登记时的比值；scope 可写 *）`,
+        `修正：改来源颜色，即 brand.css 中对应的变量（浅色与 .dark 成对）；状态配色不达标时改 packages/ui/src/lib/status-tone.ts 的类名或对应 token`,
+        `确实无法修改时才登记例外：${LOCAL_ALLOW} 的 brandContrast（范围 scope、对名 check、原因 reason，选填 floor 为登记时的比值；scope 可写 *）`,
       )
     }
   } else {

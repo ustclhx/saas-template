@@ -23,6 +23,7 @@ import {
   SheetContent,
   SheetDescription,
   SheetTitle,
+  statusTone,
 } from '@saas/ui'
 import { CircleAlert, Copy, KeyRound, Plus } from '@saas/ui/icons'
 import { useRouter } from '@tanstack/react-router'
@@ -659,7 +660,7 @@ function CreatedTokenDialog({
     >
       <div
         role="status"
-        className="flex gap-2 rounded-lg bg-warning/10 px-3 py-2 text-body text-warning"
+        className={cn('flex gap-2 rounded-lg px-3 py-2 text-body', statusTone.warning)}
       >
         <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
         <span>{desktop ? m.admin_mcp_created_warning() : m.admin_mcp_created_warning_short()}</span>
