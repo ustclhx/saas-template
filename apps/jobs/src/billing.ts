@@ -22,7 +22,12 @@ import { plausibleSite } from '@saas/config'
 import { auditLog, type Database, webhookEvent } from '@saas/db'
 import type { EmailQueueMessage } from '@saas/email/queue'
 import type { DatabaseAccess, KeyValueStore, QueueProducer } from '@saas/platform'
-import { type BulkJobDefinition, defineBulkJob, utcDay } from '@saas/shared/bulk-job'
+import {
+  type BulkJobDefinition,
+  bulkJobOutcome,
+  defineBulkJob,
+  utcDay,
+} from '@saas/shared/bulk-job'
 import { log } from '@saas/shared/log'
 import { and, asc, eq, inArray, notExists, sql } from 'drizzle-orm'
 import templateConfig from '../../../template.config.ts'
@@ -157,7 +162,11 @@ export async function recoverBillingDeliveries(context: BillingContext) {
       failures.push(row.id)
     }
   }
-  return { failures }
+  // 取满一轮上限说明可能还有积压：结果日志记为提前结束。任务声明为 kind: 'none'，不发上限告警。
+  return {
+    failures,
+    guard: bulkJobOutcome({ processed: rows.length, cap: BILLING_RECOVERY_LIMIT }),
+  }
 }
 
 export interface BillingScheduleFeatures {
@@ -316,6 +325,23 @@ export const BILLING_JOBS: readonly BillingJob[] = [
     cron: BILLING_RETRY_CRON,
     requires: ['billing'],
   },
+  // 退款联系邮箱清理只访问本地数据库、不调用外部服务，排在每日触发器最前：不被后面可能很慢的
+  // 订阅对账（逐条读取支付平台）拖到平台 15 分钟上限而跳过。
+  {
+    ...defineBulkJob<BillingJobContext, JobResult & WithGuard>({
+      id: 'refund_contact_cleanup',
+      safety: {
+        kind: 'delete',
+        cap: REFUND_CONTACT_CLEANUP_CAP,
+        capUnit: '条联系邮箱',
+        order: '处理完成时间升序，再按 ID',
+        timeGuard: `截止时间 = 数据库时钟 − 30 天（最小保留期 1 天），偏差 ≤5 分钟；完成时间早于下限的行不清空并告警`,
+      },
+      run: (c) => clearResolvedRefundContacts(payments(c).db, c.now),
+    }),
+    cron: BILLING_DAILY_CRON,
+    requires: ['billing'],
+  },
   {
     ...defineBulkJob<BillingJobContext, JobResult & WithGuard>({
       id: 'subscription_reconciliation',
@@ -350,22 +376,42 @@ export const BILLING_JOBS: readonly BillingJob[] = [
     cron: BILLING_DAILY_CRON,
     requires: ['credits'],
   },
-  {
-    ...defineBulkJob<BillingJobContext, JobResult & WithGuard>({
-      id: 'refund_contact_cleanup',
-      safety: {
-        kind: 'delete',
-        cap: REFUND_CONTACT_CLEANUP_CAP,
-        capUnit: '条联系邮箱',
-        order: '处理完成时间升序，再按 ID',
-        timeGuard: `截止时间 = 数据库时钟 − 30 天（最小保留期 1 天），偏差 ≤5 分钟；完成时间早于下限的行不清空并告警`,
-      },
-      run: (c) => clearResolvedRefundContacts(payments(c).db, c.now),
-    }),
-    cron: BILLING_DAILY_CRON,
-    requires: ['billing'],
-  },
 ]
+
+/**
+ * 任务结果分三类，失败口径与 runBillingJobs 的「Billing jobs failed」汇总一致：
+ * failed 抛错或有失败条目；stopped 本轮没做完、剩余留到下一轮（时间防护跳过整轮或到达每轮上限，
+ * 只跳过区间外个别行的不算）；其余为 completed。
+ */
+export function billingJobOutcome(
+  result: (JobResult & WithGuard) | undefined,
+): 'completed' | 'stopped' | 'failed' {
+  if (!result) return 'failed'
+  const failures =
+    ('failures' in result ? (result.failures?.length ?? 0) : 0) +
+    ('failed' in result ? (result.failed ?? 0) : 0)
+  if (failures > 0) return 'failed'
+  const guard = result.guard
+  if (guard?.capReached || guard?.tripped.some((trip) => trip.reason !== 'rows-out-of-range'))
+    return 'stopped'
+  return 'completed'
+}
+
+/** 记录每个计费任务的结果与耗时，便于定位拖慢整轮的任务；异常原样抛出由 runBillingJobs 汇总 */
+async function timed(job: string, run: () => Promise<JobResult & WithGuard>) {
+  const startedAt = Date.now()
+  let result: (JobResult & WithGuard) | undefined
+  try {
+    result = await run()
+    return result
+  } finally {
+    log.info('billing.job_finished', {
+      job,
+      outcome: billingJobOutcome(result),
+      durationMs: Date.now() - startedAt,
+    })
+  }
+}
 
 export async function runBillingSchedule(
   cron: string,
@@ -377,22 +423,18 @@ export async function runBillingSchedule(
     throw new Error('Unknown billing cron')
   // 只有积分功能时不初始化支付 Provider；关闭的业务也不访问数据库。
   const billing = features.billing ? createBillingContext(env) : undefined
-  const now = new Date()
-  const alerts = reconciliationAlerts(env.eventsQueue, now)
-  const context: BillingJobContext = {
-    db: billing?.db ?? env.db.business(),
-    billing,
-    now,
-    alert: alerts.alert,
-  }
+  const alerts = reconciliationAlerts(env.eventsQueue, new Date())
+  const shared = { db: billing?.db ?? env.db.business(), billing, alert: alerts.alert }
   const jobs = BILLING_JOBS.filter(
     (job) => job.cron === cron && job.requires.every((feature) => features[feature]),
   ).map(
     (job) =>
-      [job.id, () => runBulkJob(job, context, env.eventsQueue)] as [
-        string,
-        () => Promise<JobResult>,
-      ],
+      [
+        job.id,
+        // 应用时间在每个任务开始时各取一次：同一触发器内的任务串行，前面任务耗时超过时钟偏差
+        // 阈值（5 分钟）时，沿用整轮开头的时间会让后面任务的时间防护误判为时钟偏差。
+        () => timed(job.id, () => runBulkJob(job, { ...shared, now: new Date() }, env.eventsQueue)),
+      ] as [string, () => Promise<JobResult>],
   )
   try {
     return await runBillingJobs(jobs)

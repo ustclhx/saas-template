@@ -53,11 +53,14 @@ vi.mock('../src/cron/workspace-cleanup.ts', () => ({
   runWorkspaceCleanup: vi.fn(),
 }))
 
+import { BULK_JOB_MAX_CLOCK_SKEW_MS, checkBulkJobTime } from '@saas/shared/bulk-job'
 import { logJobObserver } from '@saas/shared/log'
 import {
   BILLING_DAILY_CRON,
   BILLING_HOURLY_CRON,
+  BILLING_JOBS,
   BILLING_RETRY_CRON,
+  billingJobOutcome,
   createBillingContext,
   postprocessBillingDelivery,
   RECONCILIATION_ALERT_CAP,
@@ -152,6 +155,107 @@ describe('billing jobs', () => {
     expect(mocks.runtime).toHaveBeenCalledWith(env.config, ['stripe', 'paypal'], {
       cache: env.cache,
       db,
+    })
+  })
+  it('gives every job a fresh app clock so slow predecessors never trip the clock-skew guard', async () => {
+    // 预发 04:00 整轮曾跑 10 分钟以上，当时排在最后的 refund_contact_cleanup 拿整轮开头的时间被误拦
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-03T04:00:00Z'))
+      const verdicts: [string, boolean][] = []
+      const slowJob =
+        (name: string, nowOf: (args: unknown[]) => Date) =>
+        async (...args: unknown[]) => {
+          // 数据库时钟取调用时的真实时间，对照任务拿到的应用时间
+          verdicts.push([name, checkBulkJobTime({ appNow: nowOf(args), dbNow: new Date() }).ok])
+          vi.setSystemTime(Date.now() + BULK_JOB_MAX_CLOCK_SKEW_MS + 60_000)
+          return name === 'cleanup' ? { cleared: 0 } : { processed: 0, failures: [] }
+        }
+      const second = (args: unknown[]) => args[1] as Date
+      mocks.expiration.mockImplementation(slowJob('expiration', second))
+      mocks.annual.mockImplementation(slowJob('annual', second))
+      mocks.hold.mockImplementation(slowJob('hold', second))
+      mocks.cleanup.mockImplementation(slowJob('cleanup', second))
+      mocks.subscription.mockImplementation(
+        slowJob('subscription', (args) => (args[2] as { now: () => Date }).now()),
+      )
+      for (const cron of [BILLING_HOURLY_CRON, BILLING_RETRY_CRON, BILLING_DAILY_CRON])
+        await runBillingSchedule(cron, env)
+      expect(verdicts.map(([name]) => name).sort()).toEqual(
+        ['annual', 'cleanup', 'expiration', 'hold', 'subscription'].sort(),
+      )
+      expect(verdicts.filter(([, ok]) => !ok)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('runs refund contact cleanup first in the daily trigger, ahead of remote reconciliation', () => {
+    // 订阅对账逐条读取支付平台、可能很慢；只访问本地库的清理排在最前，不被拖到平台时长上限
+    const daily = BILLING_JOBS.filter((job) => job.cron === BILLING_DAILY_CRON).map((job) => job.id)
+    expect(daily[0]).toBe('refund_contact_cleanup')
+  })
+  it('reports each job as completed, stopped or failed', () => {
+    const guard = (
+      tripped: { reason: 'clock-skew' | 'rows-out-of-range' }[],
+      capReached = false,
+    ) => ({
+      processed: 0,
+      capReached,
+      tripped,
+    })
+    expect(billingJobOutcome({ failures: [] })).toBe('completed')
+    expect(billingJobOutcome({ cleared: 3 })).toBe('completed')
+    // 只跳过区间外个别行，其余照常处理
+    expect(billingJobOutcome({ cleared: 3, guard: guard([{ reason: 'rows-out-of-range' }]) })).toBe(
+      'completed',
+    )
+    // 时间防护跳过整轮、到达每轮上限：剩余留到下一轮
+    expect(billingJobOutcome({ cleared: 0, guard: guard([{ reason: 'clock-skew' }]) })).toBe(
+      'stopped',
+    )
+    expect(billingJobOutcome({ failures: [], guard: guard([], true) })).toBe('stopped')
+    expect(billingJobOutcome({ failures: [{}], guard: guard([], true) })).toBe('failed')
+    expect(billingJobOutcome({ failed: 1 })).toBe('failed')
+    expect(billingJobOutcome(undefined)).toBe('failed')
+  })
+  it('logs each scheduled job outcome without identifiers, including recovery stopped at its cap', async () => {
+    const lines: Record<string, unknown>[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => {
+      lines.push(JSON.parse(line))
+    })
+    const finished = () =>
+      Object.fromEntries(
+        lines
+          .filter((line) => line.event === 'billing.job_finished')
+          .map(({ job, outcome, durationMs, ...rest }) => {
+            // 载荷只有任务、结果、耗时与日志上下文，没有结果里的订阅、空间或用户编号
+            expect(Object.keys(rest).sort()).toEqual(['event', 'level'])
+            expect(typeof durationMs).toBe('number')
+            return [job, outcome]
+          }),
+      )
+    // 回调补跑取满 100 条（均已补跑过，直接跳过）：可能还有积压，记为提前结束
+    db.results.push(Array.from({ length: 100 }, (_, index) => ({ id: `${index}` })))
+    for (let index = 0; index < 100; index++)
+      db.results.push([{ id: `${index}`, status: 'ignored' }], [{ id: 'marker' }])
+    await runBillingSchedule(BILLING_RETRY_CRON, env)
+    expect(finished()).toEqual({
+      hold_sweep: 'completed',
+      delivery_recovery: 'stopped',
+      compensation: 'completed',
+      refund_notifications: 'completed',
+    })
+    lines.length = 0
+    mocks.cleanup.mockResolvedValue({
+      cleared: 0,
+      guard: { processed: 0, capReached: false, tripped: [{ reason: 'clock-skew' }] },
+    })
+    mocks.subscription.mockResolvedValue({ processed: 0, failures: [{ workspaceId: id }] })
+    await expect(runBillingSchedule(BILLING_DAILY_CRON, env)).rejects.toThrow()
+    expect(finished()).toEqual({
+      refund_contact_cleanup: 'stopped',
+      subscription_reconciliation: 'failed',
+      credit_reconciliation: 'completed',
     })
   })
   it('acks invalid envelopes without initializing providers or touching the database', async () => {
@@ -276,7 +380,10 @@ describe('billing jobs', () => {
   })
   it('bounds notification-gap recovery and records only successful postprocessing', async () => {
     db.results.push([{ id }], [{ id, status: 'processed' }], [])
-    expect(await recoverBillingDeliveries(createBillingContext(env))).toEqual({ failures: [] })
+    expect(await recoverBillingDeliveries(createBillingContext(env))).toMatchObject({
+      failures: [],
+      guard: { processed: 1, capReached: false },
+    })
     expect(db.query.limit).toHaveBeenCalledWith(100)
     expect(db.insert).toHaveBeenCalledOnce()
     const mail = mocks.flush.mock.calls[0]?.[0]
