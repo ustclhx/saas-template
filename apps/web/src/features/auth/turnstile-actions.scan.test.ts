@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { join, posix, relative, sep } from 'node:path'
 import { AUTH_TURNSTILE_ACTIONS, TURNSTILE_ACTIONS, type TurnstileAction } from '@saas/auth'
 // TypeScript 7 的 JS 接口只有 unstable 子路径；用 oxc-parser 的稳定接口按 TS/TSX 语法解析，
 // 调用与属性都从语法树读取：注释、模板插值、JSX 都不会被误读。
@@ -91,6 +91,8 @@ function files(dir: string): string[] {
 type Call = Extract<Node, { type: 'CallExpression' }>
 
 interface Parsed {
+  /** 相对仓库根目录的文件路径，用来解析相对导入 */
+  file: string
   source: string
   program: Extract<Node, { type: 'Program' }>
   /** 全部调用，按源码位置排序 */
@@ -155,6 +157,10 @@ function parse(source: string, file = 'inline.tsx'): Parsed {
     },
     FunctionExpression: fn,
     ArrowFunctionExpression: fn,
+    // catch (e) 的绑定只在 catch 块内有效
+    CatchClause: (node) => {
+      for (const name of patternNames(node.param)) params.push({ name, scope: node.body })
+    },
     VariableDeclarator: (node) => {
       for (const name of patternNames(node.id)) variables.push({ name, at: node.start })
       const init = node.init
@@ -168,6 +174,7 @@ function parse(source: string, file = 'inline.tsx'): Parsed {
   }).visit(result.program)
   calls.sort((a, b) => a.start - b.start)
   const parsed = {
+    file,
     source,
     program: result.program,
     calls,
@@ -218,11 +225,11 @@ function calleePath(node: Node): string | undefined {
  * 给出 `from` 时只认从匹配模块导入的写法（不含同名）。只看导入语句，不做符号解析；
  * 先赋给变量再调用等写法见合并请求说明的已知边界。
  */
-function localNames(parsed: Parsed, name: string, from?: RegExp): Set<string> {
+function localNames(parsed: Parsed, name: string, from?: (source: string) => boolean): Set<string> {
   const names = new Set(from ? [] : [name])
   for (const statement of parsed.program.body) {
     if (statement.type !== 'ImportDeclaration') continue
-    if (from && !from.test(statement.source.value)) continue
+    if (from && !from(statement.source.value)) continue
     for (const specifier of statement.specifiers) {
       if (specifier.type === 'ImportNamespaceSpecifier')
         names.add(`${specifier.local.name}.${name}`)
@@ -290,7 +297,14 @@ function enclosingFunction(parsed: Parsed, at: number) {
 }
 
 /** 认证客户端只认从 auth-client 模块导入的 authClient（含别名、命名空间） */
-const AUTH_CLIENT_MODULE = /(^|\/)auth-client(\.ts)?$/
+const AUTH_CLIENT_FILE = 'apps/web/src/features/auth/auth-client.ts'
+
+/** 相对导入解析后的真实路径恰好是项目的 auth-client 模块（别的目录里同名文件不算） */
+const importsAuthClient = (file: string) => (source: string) => {
+  if (!source.startsWith('.')) return false
+  const target = posix.normalize(posix.join(posix.dirname(file), source))
+  return (target.endsWith('.ts') ? target : `${target}.ts`) === AUTH_CLIENT_FILE
+}
 
 /**
  * 在 authClient 上调用的方法路径，去掉接收对象部分。接收对象的根名字在调用处被参数或局部变量
@@ -312,7 +326,7 @@ function authMethod(parsed: Parsed, call: Call, clients: Set<string>): string | 
 
 function clientCallsIn(source: string, file: string): ClientCall[] {
   const parsed = parse(source, file)
-  const clients = localNames(parsed, 'authClient', AUTH_CLIENT_MODULE)
+  const clients = localNames(parsed, 'authClient', importsAuthClient(parsed.file))
   const inside = (range: Range, outer: Range) =>
     range.start >= outer.start && range.end <= outer.end
   return callsTo(parsed, ['useTurnstile']).map((site) => {
@@ -508,7 +522,7 @@ await (auth?.requireTurnstile)(a, b, c, { expectedAction: 'five' })`),
   it('认证方法只认 authClient 上的调用，且只在 useTurnstile 所在的组件函数里找', () => {
     const resolveIn = (source: string) =>
       clientCallsIn(
-        `import { authClient } from './auth-client.ts'\n${source}`,
+        `import { authClient } from '../../features/auth/auth-client.ts'\n${source}`,
         'apps/web/src/routes/(auth)/inline.tsx',
       ).map(resolve)
     // 别的对象上的同名方法不算认证调用
@@ -546,19 +560,61 @@ function Form(${signature}) {
 }`,
         'apps/web/src/routes/(auth)/inline.tsx',
       ).map(resolve)[0]
-    expect(form("import { authClient } from './auth-client.ts'")).toEqual({ actions: ['sign-in'] })
+    expect(form("import { authClient } from '../../features/auth/auth-client.ts'")).toEqual({
+      actions: ['sign-in'],
+    })
     // 组件参数覆盖了导入名：调用的已不是导入的 authClient
     expect(
-      form("import { authClient } from './auth-client.ts'", '{ authClient }: Props'),
+      form(
+        "import { authClient } from '../../features/auth/auth-client.ts'",
+        '{ authClient }: Props',
+      ),
     ).toHaveProperty('error')
     // 从别的模块导入的同名对象不算
     expect(form("import { authClient } from './telemetry.ts'")).toHaveProperty('error')
   })
 
+  it('只认解析后真实路径为项目 auth-client 模块的导入', () => {
+    const form = (head: string) =>
+      clientCallsIn(
+        `${head}
+function Form() {
+  const turnstile = useTurnstile(siteKey, 'sign-in')
+  return () => authClient().signIn.email({})
+}`,
+        'apps/web/src/routes/(auth)/inline.tsx',
+      ).map(resolve)[0]
+    expect(form("import { authClient } from '../../features/auth/auth-client.ts'")).toEqual({
+      actions: ['sign-in'],
+    })
+    // 别的目录里同名的 auth-client 模块不算
+    expect(form("import { authClient } from './fake/auth-client.ts'")).toHaveProperty('error')
+  })
+
+  it('catch 子句绑定的同名变量遮蔽 authClient 时不算认证调用', () => {
+    // catch 子句绑定了同名变量：catch 块里调用的已不是导入的 authClient
+    expect(
+      clientCallsIn(
+        `import { authClient } from '../../features/auth/auth-client.ts'
+function Form() {
+  const turnstile = useTurnstile(siteKey, 'sign-in')
+  return async () => {
+    try {
+      await load()
+    } catch (authClient) {
+      await authClient.signIn.email({})
+    }
+  }
+}`,
+        'apps/web/src/routes/(auth)/inline.tsx',
+      ).map(resolve)[0],
+    ).toHaveProperty('error')
+  })
+
   it('嵌套声明的组件是独立范围，外层组件不认它里面的认证调用', () => {
     const resolveIn = (child: string) =>
       clientCallsIn(
-        `import { authClient } from './auth-client.ts'
+        `import { authClient } from '../../features/auth/auth-client.ts'
 function Form() {
   const turnstile = useTurnstile(siteKey, 'sign-in')
   ${child}
