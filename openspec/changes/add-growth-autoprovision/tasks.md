@@ -8,12 +8,12 @@
   根 `package.json` 的 `check` 测试列表只由 W1 修改，W1 改成 glob `scripts/growth/**/*.test.mjs`，之后各组不需要再改它。
 - 主人要提供的凭据（条目名见 design 决策 11）：
 
-- [ ] 0.1 目标环境数据库的 `app` 角色非 pooled 直连串，存入 `growth-db-<项目名>`（staging 为 `growth-db-<项目名>-staging`；项目名默认是 git 仓库名，如 `saas-template`、`xuanxue-saas`，见 design 决策 2）；引导管理员邮箱存入 `growth-admin-email`。模板 production 可以复用 `.env.production-neon` 中的 `NEON_APP_URL`。〔凭据〕
-- [ ] 0.2 Plausible 实例属主邮箱存入 `growth-plausible-owner-email`，并确认本机 `ssh plausible-ecs` 可用（已有）。〔凭据〕
-- [ ] 0.3 Google：在 GCP 新建项目，启用 Site Verification API 和 Google Search Console API；配置 OAuth 同意屏幕（用户类型选外部 External，保持测试 Testing 状态，把主人账号加为唯一的测试用户，授权 7 天过期，定期重跑 `login google` 续期；使用 Workspace 组织账号时可选内部 Internal；具备已验证域名上的首页与隐私权政策时可选发布为正式版）；创建「桌面应用」OAuth 客户端，把下载或手工组装的 JSON（顶层 `installed` 含 `client_id`、`client_secret`）存入 `growth-google-oauth-client`，步骤见 `docs/runbooks/growth-provision.md`「Google 一次性授权」；W4 合并后运行 `pnpm growth:provision login google`，以主人账号授权一次，生成 `growth-google-refresh-token`。〔凭据〕
-- [ ] 0.4 Cloudflare：主人提供的通用 API 令牌已存入 `cloudflare-api-token`（环境变量 `GROWTH_CLOUDFLARE_API_TOKEN`；2026-12-02 协调者告知，替换原计划的 `growth-cloudflare-dns-token`）。令牌权限多于所需，命令只用 Zone Read 与 DNS Write，边界由 DNS 客户端白名单保证（design 决策 11）。W4 已用它做过只读冒烟（`tokens/verify`、查 zone、列记录）。〔凭据〕
-- [ ] 0.5 Bing Webmaster：在 Settings → API Access 生成 API key，存入 `bing-webmaster-api-key`（协调者已在要）。〔凭据〕
-- [ ] 0.6 pvuv：全站点、可建站的令牌已存入 `pvuv-provision-token`（协调者 2026-12-02 告知，已就绪，只需在 3.1 中确认可用）。〔凭据〕
+- [x] 0.1 目标环境数据库的 `app` 角色非 pooled 直连串，存入 `growth-db-<项目名>`（staging 为 `growth-db-<项目名>-staging`；项目名默认是 git 仓库名，如 `saas-template`、`xuanxue-saas`，见 design 决策 2）；引导管理员邮箱存入 `growth-admin-email`。模板 production 可以复用 `.env.production-neon` 中的 `NEON_APP_URL`。〔凭据〕（2026-12-03 核对：growth-db-xuanxue-saas、growth-db-saas-template-staging、growth-admin-email 均在钥匙串）
+- [x] 0.2 Plausible 实例属主邮箱存入 `growth-plausible-owner-email`，并确认本机 `ssh plausible-ecs` 可用（已有）。〔凭据〕（2026-12-03 核对：条目在钥匙串，xuanxue 生产 plausible 步骤经 SSH 读取成功）
+- [x] 0.3 Google：在 GCP 新建项目，启用 Site Verification API 和 Google Search Console API；配置 OAuth 同意屏幕（用户类型选外部 External，保持测试 Testing 状态，把主人账号加为唯一的测试用户，授权 7 天过期，定期重跑 `login google` 续期；使用 Workspace 组织账号时可选内部 Internal；具备已验证域名上的首页与隐私权政策时可选发布为正式版）；创建「桌面应用」OAuth 客户端，把下载或手工组装的 JSON（顶层 `installed` 含 `client_id`、`client_secret`）存入 `growth-google-oauth-client`，步骤见 `docs/runbooks/growth-provision.md`「Google 一次性授权」；W4 合并后运行 `pnpm growth:provision login google`，以主人账号授权一次，生成 `growth-google-refresh-token`。〔凭据〕（2026-12-03 核对：growth-google-oauth-client、growth-google-refresh-token 在钥匙串，gsc 步骤已就绪）
+- [x] 0.4 Cloudflare：主人提供的通用 API 令牌已存入 `cloudflare-api-token`（环境变量 `GROWTH_CLOUDFLARE_API_TOKEN`；2026-12-02 协调者告知，替换原计划的 `growth-cloudflare-dns-token`）。令牌权限多于所需，命令只用 Zone Read 与 DNS Write，边界由 DNS 客户端白名单保证（design 决策 11）。W4 已用它做过只读冒烟（`tokens/verify`、查 zone、列记录）。〔凭据〕（2026-12-03 核对：条目在钥匙串，cloudflare-dns 步骤令牌有效）
+- [x] 0.5 Bing Webmaster：在 Settings → API Access 生成 API key，存入 `bing-webmaster-api-key`（协调者已在要）。〔凭据〕（2026-12-03 核对：条目在钥匙串，bing 步骤已就绪）
+- [x] 0.6 pvuv：全站点、可建站的令牌已存入 `pvuv-provision-token`（协调者 2026-12-02 告知，已就绪，只需在 3.1 中确认可用）。〔凭据〕（2026-12-03 核对：条目在钥匙串）
 
 ## 1. 命令框架与管理员令牌（W1）
 
@@ -63,5 +63,5 @@
 
 - [ ] 7.1 用 template-sync 采纳包含本 change 的模板版本，在同步分支上运行 `growth:provision --env production`（计划模式），记录两个域名每一步的现状。验证：同步分支通过 xuanxue 自己的 `pnpm check` / `typecheck` / `test`。〔本地〕
 - [ ] 7.2 pvuv 迁移：用 `--apply --write-config` 生成 `PVUV_SITES`（`arcanumber.com` 与 `ganjiday.com` 各自的 id，需要与现有代码中的一致），在同一个 PR 中删除 `apps/web/src/features/site/pvuv.ts`、它的调用点、CSP 项和测试，改由模板实现接管。同步时采纳模板 `apps/web/src/features/analytics/` 的 pvuv 接入（含按需加载的分包 `pvuv-loader.ts`，以及按 `matches.at(-1).pathname` 在 layout effect 中启动的时机），替换 `apps/web/src/features/site/` 下的自有实现（`pvuv.ts`、`pvuv-loader.ts`、`pvuv-transport.ts`、`pvuv-rewrite.ts`、`pvuv-url.ts` 及其调用点）。验证：staging 与生产的 `check-site-isolation` 对两个域名都通过，每个页面只有一个 pvuv 脚本，pvuv 后台在部署后 24 小时内两站都有数据；替换后运行 xuanxue 的生产只读 pvuv e2e 并通过；核对客户端从敏感页导航到公开页时 f.js 延迟到下一次导航才插入的缺陷（模板 PR #585 发现并修复，只会少记页面浏览、不会泄露地址）在 xuanxue 线上是否存在，结论记在同步 PR 里。〔凭据 0.6；生产〕
-- [ ] 7.3 签发 `growth-admin-mcp-xuanxue-saas`（production），staging 是否签发按 7.1 的计划结果决定；Plausible 补齐两个 site 缺少的目标和属性（staging 不适用）。验证：增长官 bot 用该令牌调用 `metrics.summary` 成功；再次运行命令时这两步都为 `ok`。〔凭据 0.1、0.2；生产〕
-- [ ] 7.4 对两个 zone 完成 GSC 与 Bing（已经验证过的应显示 `ok`，不写 DNS），提交两个站点地图，提交更新后的 `docs/growth-sources.md`。〔凭据 0.3、0.4、0.5；生产〕
+- [x] 7.3 签发 `growth-admin-mcp-xuanxue-saas`（production），staging 是否签发按 7.1 的计划结果决定；Plausible 补齐两个 site 缺少的目标和属性（staging 不适用）。验证：增长官 bot 用该令牌调用 `metrics.summary` 成功；再次运行命令时这两步都为 `ok`。〔凭据 0.1、0.2；生产〕（2026-12-03 在 xuanxue 执行：签发 production 只读令牌并存入钥匙串，用它调用 metrics.summary 成功；staging 未签发；Plausible 两个 site 核对为已就绪，无写入；再次运行两步均为 ok）
+- [x] 7.4 对两个 zone 完成 GSC 与 Bing（已经验证过的应显示 `ok`，不写 DNS），提交两个站点地图，提交更新后的 `docs/growth-sources.md`。〔凭据 0.3、0.4、0.5；生产〕（2026-12-03 在 xuanxue 执行：两个 zone 的 GSC 与 Bing 均已验证、站点地图已提交，显示 ok，未写 DNS，未走 TXT/CNAME 验证路径；docs/growth-sources.md 经 xuanxue-saas#326 提交）
