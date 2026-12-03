@@ -394,7 +394,7 @@ export function badgeColorsFromSource(source) {
 /**
  * @typedef {object} StatusTone
  * @property {string} fg 文字色变量
- * @property {string} bg 淡底色变量
+ * @property {string | null} bg 淡底色变量；透明底为 null
  * @property {number} light 浅色下淡底的不透明度（0–1）
  * @property {number} dark 深色下淡底的不透明度（0–1）
  * @property {boolean} hover 是否会叠在悬停底色上（hoverStatusTones）
@@ -413,13 +413,19 @@ export function statusTonesFromSource(source) {
   const tones = {}
   for (const m of body.matchAll(/^\s*([\w-]+)\s*:\s*'([^']+)'/gm)) {
     const [, name, classes] = /** @type {[string, string, string]} */ (/** @type {unknown} */ (m))
-    /** @type {Partial<Record<'fg' | 'bg' | 'darkBg', [string, number]>>} */
+    /** @type {Partial<Record<'fg' | 'bg' | 'darkBg', [string | null, number]>>} */
     const parts = {}
     for (const cls of classes.split(/\s+/)) {
+      // 描边不参与文字对比度（文字本身传达状态）
+      if (cls === 'inset-ring' || cls === 'inset-ring-border') continue
+      if (cls === 'bg-transparent') {
+        parts.bg = [null, 0]
+        continue
+      }
       const hit = /^(dark:bg|bg|text)-([a-z][\w-]*?)(?:\/(\d+))?$/.exec(cls)
       if (!hit)
         throw new Error(
-          `statusTone.${name} 的类名 ${cls} 无法检查对比度：只允许 bg-、text-、dark:bg-`,
+          `statusTone.${name} 的类名 ${cls} 无法检查对比度：只允许 bg-、text-、dark:bg-、bg-transparent 与 inset-ring 描边`,
         )
       const key = hit[1] === 'text' ? 'fg' : hit[1] === 'bg' ? 'bg' : 'darkBg'
       // 文字透明度会让对比度低于按不透明文字算出的值；状态文字一律用不透明的文字色
@@ -429,11 +435,14 @@ export function statusTonesFromSource(source) {
       parts[key] = [`--${hit[2]}`, hit[3] === undefined ? 1 : Number(hit[3]) / 100]
     }
     if (!parts.fg || !parts.bg) throw new Error(`statusTone.${name} 需要同时有 bg- 与 text-`)
+    if (parts.bg[0] === null && parts.darkBg) {
+      throw new Error(`statusTone.${name} 为透明底时不能再写 dark:bg-`)
+    }
     if (parts.darkBg && parts.darkBg[0] !== parts.bg[0]) {
       throw new Error(`statusTone.${name} 的 dark:bg- 须与 bg- 同色，只改透明度`)
     }
     tones[name] = {
-      fg: parts.fg[0],
+      fg: /** @type {string} */ (parts.fg[0]),
       bg: parts.bg[0],
       light: parts.bg[1],
       dark: (parts.darkBg ?? parts.bg)[1],
@@ -606,20 +615,27 @@ export function checks(vars, mode, badgeColors, statusTones) {
           () => parse(`color-mix(in srgb, ${value} 15%, var(--background))`, vars),
         ]),
       ),
-    // 状态徽标与提示条（工具调用、对话结束状态、Agent 审批等）：小字在自身淡底上，淡底叠在页面或卡片上；
+    // 状态徽标与提示条（工具调用、对话结束状态、Agent 审批等）：小字在自身淡底上，淡底叠在徽标实际所在的表面上——
+    // 页面、卡片、应用对话区（--surface-2，chat-page 在应用框架内）与嵌入对话侧栏（--surface-3，EmbeddedChat）；
     // hoverStatusTones 中的项（可展开的工具卡片头部）悬停时在徽标下多叠一层 --hover，同样要达标
     ...Object.entries(statusTones).flatMap(([name, tone]) => {
       const opacity = tone[mode]
-      return /** @type {const} */ (['--background', '--card']).flatMap((surface) =>
+      return /** @type {const} */ ([
+        '--background',
+        '--card',
+        '--surface-2',
+        '--surface-3',
+      ]).flatMap((surface) =>
         (tone.hover ? [false, true] : [false]).map((hovered) =>
           text([
             `状态配色 ${name} / ${surface}${hovered ? ' 悬停' : ''}`,
             tone.fg,
-            `${tone.bg} 的 ${Math.round(opacity * 100)}% 淡底${hovered ? ' + --hover' : ''}`,
+            `${tone.bg === null ? '透明底' : `${tone.bg} 的 ${Math.round(opacity * 100)}% 淡底`}${hovered ? ' + --hover' : ''}`,
             () => c(tone.fg),
             () => {
               const ground = onPage(c(surface))
-              return over(alpha(c(tone.bg), opacity), hovered ? over(c('--hover'), ground) : ground)
+              const under = hovered ? over(c('--hover'), ground) : ground
+              return tone.bg === null ? under : over(alpha(c(tone.bg), opacity), under)
             },
           ]),
         ),
@@ -630,11 +646,18 @@ export function checks(vars, mode, badgeColors, statusTones) {
     text(pair('Alert success / card', '--success-text', '--card')),
     ui(pair('成功图标 / background', '--success', '--background')),
     ui(pair('成功图标 / card', '--success', '--card')),
-    // 危险色文字在浅红实心底上（Studio 积分不足提示等）
+    // 危险色文字在浅红底上（Studio 积分不足提示：桌面在页面上，手机在吸底的卡片上；浅红底半透明时两者不同）
     text(
       pair('destructive / destructive-light', '--destructive', '--destructive-light', {
         onPage: true,
       }),
     ),
+    text([
+      'destructive / destructive-light on card',
+      '--destructive',
+      '--destructive-light',
+      () => c('--destructive'),
+      () => over(c('--destructive-light'), onPage(c('--card'))),
+    ]),
   ]
 }

@@ -95,7 +95,7 @@
   （全量在 `test-results/`、`playwright-report/` 根，其余在同名子目录，失败时一并上传）。只能在全量步骤之后追加新步骤，
   Playwright 运行前会清空自己的输出目录。`notify-failure` 的 issue 标题列出失败步骤，如 `e2e-full（chat-disconnect） 失败`，
   正文写出每步结果；括号为空说明失败在安装、构建等 e2e 之外的步骤。job 超时或被取消（结果为 `cancelled`）同样开 issue，
-  标为「超时或被取消」，正文提示看最后在跑的步骤与耗时。取消时 job 可能来不及写出步骤结果（正文记为「无结果」），
+  标为「超时或被取消」，正文提示看最后在跑的步骤与耗时。取消时 job 可能来不及写出步骤结果（正文记为「无结果」，标题也可能没有括号里的步骤名），
   Playwright 报告也只在失败时上传，以该 job 的日志为准。
 - 在 `e2e-full` 中，disconnect 与 agents 本地实测各约 2 分钟（agents 含首次编译，webServer 超时 240 秒），
   不另起 runner，省去重复的安装与迁移。

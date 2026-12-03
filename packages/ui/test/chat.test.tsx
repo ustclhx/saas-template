@@ -296,13 +296,12 @@ describe('ToolCall', () => {
     expect(trigger.className.split(/\s+/)).toContain('rounded-b-none')
   })
 
-  it('没有详情时宽度随内容，中性徽标用 --chat-fill', () => {
+  it('没有详情时宽度随内容，中性徽标为透明底加描边', () => {
     const { container } = render(<ToolCall name="工具" state="pending" labels={labels} />)
     const root = container.querySelector('[data-tool-call]') as HTMLElement
     expect(root.className.split(/\s+/)).not.toContain('w-full')
-    expect(container.querySelector('[data-tool-state="pending"]')?.className).toContain(
-      'bg-chat-fill',
-    )
+    const badge = container.querySelector('[data-tool-state="pending"]')?.className.split(/\s+/)
+    expect(badge).toEqual(expect.arrayContaining(['bg-transparent', 'inset-ring-border']))
   })
 
   it('受控 open：点击只回调 onOpenChange，展开状态以 open 为准', () => {

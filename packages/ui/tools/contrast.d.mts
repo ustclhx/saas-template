@@ -35,7 +35,7 @@ export declare function splitTopLevel(text: string, separator: string): string[]
 export declare function badgeColorsFromSource(source: string): Record<string, string>
 export interface StatusTone {
   fg: string
-  bg: string
+  bg: string | null
   light: number
   dark: number
   hover: boolean

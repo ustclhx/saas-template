@@ -252,8 +252,9 @@ test("ui.preset: 'violet' 时按预设合并", async (t) => {
 // ---- 浏览器中同样生效的写法（评审 M1）----
 
 const BAD_MUTED = '--muted-foreground: #bbbbbb;'
-// muted-foreground 参与的组合数：页面、muted 底、弹窗两层与悬停输入框
-const BAD_MUTED_VIOLATIONS = 5
+// muted-foreground 参与的组合数：页面、muted 底、弹窗两层与悬停输入框 5 组，加上中性状态配色（透明底）在页面、卡片、
+// surface-2、surface-3 上静止与悬停 8 组
+const BAD_MUTED_VIOLATIONS = 13
 const violationKeys = (result) => result.violations.map((v) => `${v.scope} ${v.check}`)
 
 test('@layer 与 @supports 内的 :root 覆盖与直接写在 :root 中一样检查', async (t) => {
@@ -813,4 +814,20 @@ test('不带 :root 的类或属性选择器覆盖检查用到的颜色变量时�
   )
   // 模板仓库与空品牌层没有警告
   assert.deepEqual((await fixture(t, '')).result.warnings, [])
+})
+
+// 评审第 2 轮：徽标实际所在的表面与 Studio 提示的卡片叠色
+test('状态徽标按实际所在表面检查：嵌入对话侧栏（--surface-3）深色改色后悬停徽标不达标', async (t) => {
+  const { result } = await fixture(t, '.dark { --surface-3: #333333; --card: #252525; }\n')
+  const keys = violationKeys(result)
+  assert.ok(keys.includes('global dark 状态配色 accent / --surface-3 悬停'), keys.join('\n'))
+  assert.ok(keys.includes('global dark 状态配色 danger / --surface-3 悬停'), keys.join('\n'))
+})
+
+test('浅红底半透明时按卡片叠色检查 Studio 积分不足提示', async (t) => {
+  const { result } = await fixture(t, '.dark { --destructive-light: rgb(255 255 255 / 20%); }\n')
+  assert.ok(
+    violationKeys(result).includes('global dark destructive / destructive-light on card'),
+    violationKeys(result).join('\n'),
+  )
 })

@@ -309,7 +309,7 @@ jobs:
           fi
           # e2e 与生成器的指引不适用于 pvuv 巡检，按失败的 job 分别追加。
           if jq -e 'to_entries | any((.value.result == "failure" or .value.result == "cancelled") and .key != "pvuv-fjs-check")' <<< "$JOB_RESULTS" > /dev/null; then
-            printf '\ne2e 与生成器验证：请检查日志与 Playwright artifact，区分过时断言与真实缺陷；不得跳过、删除用例或增加 retry 掩盖失败。\n' >> "$body_file"
+            printf '\ne2e 与生成器验证：请检查日志与 Playwright artifact（如已上传），区分过时断言与真实缺陷；不得跳过、删除用例或增加 retry 掩盖失败。\n' >> "$body_file"
           fi
           if jq -e '."pvuv-fjs-check".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
             printf '\npvuv-fjs-check 超时或被取消：巡检没有跑完，不代表 f.js 变化；手动重跑 nightly，持续超时时查看该 job 日志。\n' >> "$body_file"

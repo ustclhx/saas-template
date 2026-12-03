@@ -70,6 +70,14 @@ describe('主题预设', () => {
       dark: 0.15,
       hover: true,
     })
+    // 中性：透明底，次要文字直接落在页面、卡片或悬停底上
+    expect(statusTones.neutral).toEqual({
+      fg: '--muted-foreground',
+      bg: null,
+      light: 0,
+      dark: 0,
+      hover: true,
+    })
     expect(
       Object.entries(statusTones)
         .filter(([, tone]) => tone.hover)
