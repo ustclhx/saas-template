@@ -75,6 +75,7 @@
     "micromark-extension-gfm-table": "^2.1.2",
     "nitro": "3.0.260903-beta",
     "openai": "^7.28.0",
+    "oxc-parser": "0.152.0",
     "postgres": "^3.4.9",
     "srvx": "1.0.5",
     "tailwindcss": "^4.3.3",
