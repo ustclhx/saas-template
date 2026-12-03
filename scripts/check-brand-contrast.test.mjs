@@ -88,6 +88,8 @@ test(':root 的 --muted-foreground #8c8c8c 失败，报出变量、比值与阈�
   )
   assert.match(text, /muted-foreground \/ muted：--muted-foreground 对 --muted = 3\.05:1/)
   assert.match(text, /占位文字 \/ 悬停的输入框：--muted-foreground 对 --hover = 3\.07:1/)
+  // 先引导修来源颜色，再说登记例外
+  assert.ok(text.indexOf('修正：改来源颜色') < text.indexOf('登记例外：'))
   assert.match(text, /登记例外：scripts\/check-ui\.allow\.local\.json 的 brandContrast/)
   assert.deepEqual([...new Set(result.violations.map((v) => v.scope))], ['global light'])
 })
@@ -250,8 +252,8 @@ test("ui.preset: 'violet' 时按预设合并", async (t) => {
 // ---- 浏览器中同样生效的写法（评审 M1）----
 
 const BAD_MUTED = '--muted-foreground: #bbbbbb;'
-// muted-foreground 参与的组合数：页面、muted 底、弹窗两层与悬停输入框 5 组，加上中性状态配色（statusTone.neutral）在页面与卡片上 2 组
-const BAD_MUTED_VIOLATIONS = 7
+// muted-foreground 参与的组合数：页面、muted 底、弹窗两层与悬停输入框
+const BAD_MUTED_VIOLATIONS = 5
 const violationKeys = (result) => result.violations.map((v) => `${v.scope} ${v.check}`)
 
 test('@layer 与 @supports 内的 :root 覆盖与直接写在 :root 中一样检查', async (t) => {

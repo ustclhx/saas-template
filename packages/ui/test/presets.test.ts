@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { badgeColors } from '../src/components/badge.tsx'
 import { UI_PRESETS } from '../src/index.ts'
-import { statusTone } from '../src/lib/status-tone.ts'
+import { hoverStatusTones, statusTone } from '../src/lib/status-tone.ts'
 import {
   badgeColorsFromSource,
   block,
@@ -68,15 +68,43 @@ describe('主题预设', () => {
       bg: '--success',
       light: 0.1,
       dark: 0.15,
+      hover: true,
     })
+    expect(
+      Object.entries(statusTones)
+        .filter(([, tone]) => tone.hover)
+        .map(([name]) => name),
+    ).toEqual([...hoverStatusTones])
+  })
+
+  // 状态色文字带透明度时对比度检查算不到（评审：Alert 成功说明 text-success/90 只有 4.14:1）。
+  // 唯一的例外 Alert 危险说明 text-destructive/90 由上面的「Alert text-destructive/90 / card」一组检查。
+  it('组件里的状态色文字不带透明度（已检查的组合除外）', () => {
+    const dir = new URL('../src/', import.meta.url)
+    const found = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+      .filter((file) => /\.tsx?$/.test(file))
+      .flatMap((file) =>
+        [
+          ...readFileSync(new URL(file, dir), 'utf8').matchAll(
+            /text-(?:success|success-text|warning|destructive|fluid-accent-text)\/\d+/g,
+          ),
+        ].map((m) => `${file}: ${m[0]}`),
+      )
+    expect(found).toEqual(['components/alert.tsx: text-destructive/90'])
   })
 
   it('状态配色只接受可检查的类名', () => {
     expect(() =>
       statusTonesFromSource(
-        "export const statusTone = {\n  x: 'bg-success/10 text-success ring-1',\n}",
+        "export const statusTone = {\n  x: 'bg-success/10 text-success ring-1',\n}\nexport const hoverStatusTones = [] as const",
       ),
     ).toThrow(/ring-1/)
+    // 文字透明度不计入对比度，必须拒绝（评审：text-success-text/10 实测只有 1.16:1 却能通过）
+    expect(() =>
+      statusTonesFromSource(
+        "export const statusTone = {\n  x: 'bg-success/10 text-success-text/10',\n}\nexport const hoverStatusTones = [] as const",
+      ),
+    ).toThrow(/不能带透明度/)
   })
 
   for (const preset of UI_PRESETS) {

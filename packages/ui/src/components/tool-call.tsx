@@ -12,7 +12,7 @@ import { MotionFeatures } from '../lib/motion-features.tsx'
 import { useShape } from '../lib/shape-context.tsx'
 import { type SizeVariant, typeClass, useSizeVariant } from '../lib/size-context.tsx'
 import { spring } from '../lib/springs.ts'
-import { statusTone } from '../lib/status-tone.ts'
+import { type HoverStatusTone, statusTone } from '../lib/status-tone.ts'
 import { cn } from '../lib/utils.ts'
 import { CollapsePanel } from './thinking-steps.tsx'
 
@@ -40,11 +40,12 @@ interface ToolCallProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 // 配色在 lib/status-tone.ts，对比度由 presets.test.ts 与 brand.css 检查覆盖
-const BADGE: Record<ToolCallState, string> = {
-  pending: statusTone.neutral,
-  running: statusTone.accent,
-  done: statusTone.success,
-  error: statusTone.danger,
+// 头部可悬停，徽标只能取悬停时也检查过的配色（HoverStatusTone）
+const BADGE: Record<ToolCallState, HoverStatusTone> = {
+  pending: 'neutral',
+  running: 'accent',
+  done: 'success',
+  error: 'danger',
 }
 
 const ToolCall = forwardRef<HTMLDivElement, ToolCallProps>(
@@ -95,7 +96,7 @@ const ToolCall = forwardRef<HTMLDivElement, ToolCallProps>(
           className={cn(
             'inline-flex h-4.5 shrink-0 items-center gap-1 rounded-full px-1.5 font-medium',
             typeClass('caption'),
-            BADGE[state],
+            statusTone[BADGE[state]],
           )}
         >
           {state === 'done' && <Check aria-hidden="true" size={11} strokeWidth={2.5} />}

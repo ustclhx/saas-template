@@ -38,6 +38,7 @@ export interface StatusTone {
   bg: string
   light: number
   dark: number
+  hover: boolean
 }
 export declare function statusTonesFromSource(source: string): Record<string, StatusTone>
 export declare function checks(

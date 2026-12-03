@@ -121,8 +121,8 @@
     --fluid-accent: #3b82f6;
     --focus-ring: var(--fluid-accent);
     /* 模板新增（add-ai-chat-components）：强调色作小字（工具调用「执行中」徽标）。与正文色混合：浅色更深、深色更亮，
-       随预设换色且 ≥ 4.5:1 */
-    --fluid-accent-text: color-mix(in oklab, var(--fluid-accent) 72%, var(--foreground));
+       随预设换色；取 64% 使徽标叠上工具卡片的悬停底色后仍 ≥ 4.5:1（72% 时 green 浅色、neutral 深色只有约 4.25:1） */
+    --fluid-accent-text: color-mix(in oklab, var(--fluid-accent) 64%, var(--foreground));
     /* 模板新增（add-ai-chat-components）：对话中的中性填充（用户气泡、中性状态徽标、不可用的输入框）。
        半透明前景色叠在所处表面上：深色下 --secondary 与卡片同为 #252525，用它会在卡片（嵌入式面板）上看不出底色；
        叠加后浅色约 #f1f1f1（设计稿 #f4f4f5），深色在卡片上约 #313131（设计稿 #2c2c2c–#333） */

@@ -397,11 +397,12 @@ export function badgeColorsFromSource(source) {
  * @property {string} bg 淡底色变量
  * @property {number} light 浅色下淡底的不透明度（0–1）
  * @property {number} dark 深色下淡底的不透明度（0–1）
+ * @property {boolean} hover 是否会叠在悬停底色上（hoverStatusTones）
  */
 
 /**
  * 从 lib/status-tone.ts 源码读取状态配色并解析成「文字色 + 浅色 / 深色淡底」。
- * 每项只接受 `bg-<色>[/<透明度>] text-<色> [dark:bg-<色>/<透明度>]`，其余写法报错，防止配色绕过检查。
+ * 每项只接受 `bg-<色>[/<透明度>] text-<色> [dark:bg-<色>/<透明度>]`，文字不带透明度；其余写法报错，防止配色绕过检查。
  * @param {string} source
  * @returns {Record<string, StatusTone>}
  */
@@ -421,6 +422,10 @@ export function statusTonesFromSource(source) {
           `statusTone.${name} 的类名 ${cls} 无法检查对比度：只允许 bg-、text-、dark:bg-`,
         )
       const key = hit[1] === 'text' ? 'fg' : hit[1] === 'bg' ? 'bg' : 'darkBg'
+      // 文字透明度会让对比度低于按不透明文字算出的值；状态文字一律用不透明的文字色
+      if (key === 'fg' && hit[3] !== undefined) {
+        throw new Error(`statusTone.${name} 的文字类 ${cls} 不能带透明度，改用不透明的文字色`)
+      }
       parts[key] = [`--${hit[2]}`, hit[3] === undefined ? 1 : Number(hit[3]) / 100]
     }
     if (!parts.fg || !parts.bg) throw new Error(`statusTone.${name} 需要同时有 bg- 与 text-`)
@@ -432,9 +437,17 @@ export function statusTonesFromSource(source) {
       bg: parts.bg[0],
       light: parts.bg[1],
       dark: (parts.darkBg ?? parts.bg)[1],
+      hover: false,
     }
   }
   if (Object.keys(tones).length === 0) throw new Error('statusTone 为空')
+  const hoverList = /export const hoverStatusTones = \[([^\]]*)\]/.exec(source)?.[1]
+  if (hoverList === undefined) throw new Error('status-tone.ts 中找不到 hoverStatusTones')
+  for (const [, name] of hoverList.matchAll(/'([\w-]+)'/g)) {
+    const tone = tones[/** @type {string} */ (name)]
+    if (!tone) throw new Error(`hoverStatusTones 中的 ${name} 不在 statusTone 里`)
+    tone.hover = true
+  }
   return tones
 }
 
@@ -593,18 +606,35 @@ export function checks(vars, mode, badgeColors, statusTones) {
           () => parse(`color-mix(in srgb, ${value} 15%, var(--background))`, vars),
         ]),
       ),
-    // 状态徽标与提示条（工具调用、对话结束状态、Agent 审批等）：小字在自身淡底上，淡底叠在页面或卡片上
+    // 状态徽标与提示条（工具调用、对话结束状态、Agent 审批等）：小字在自身淡底上，淡底叠在页面或卡片上；
+    // hoverStatusTones 中的项（可展开的工具卡片头部）悬停时在徽标下多叠一层 --hover，同样要达标
     ...Object.entries(statusTones).flatMap(([name, tone]) => {
       const opacity = tone[mode]
-      return /** @type {const} */ (['--background', '--card']).map((surface) =>
-        text([
-          `状态配色 ${name} / ${surface}`,
-          tone.fg,
-          `${tone.bg} 的 ${Math.round(opacity * 100)}% 淡底`,
-          () => c(tone.fg),
-          () => over(alpha(c(tone.bg), opacity), onPage(c(surface))),
-        ]),
+      return /** @type {const} */ (['--background', '--card']).flatMap((surface) =>
+        (tone.hover ? [false, true] : [false]).map((hovered) =>
+          text([
+            `状态配色 ${name} / ${surface}${hovered ? ' 悬停' : ''}`,
+            tone.fg,
+            `${tone.bg} 的 ${Math.round(opacity * 100)}% 淡底${hovered ? ' + --hover' : ''}`,
+            () => c(tone.fg),
+            () => {
+              const ground = onPage(c(surface))
+              return over(alpha(c(tone.bg), opacity), hovered ? over(c('--hover'), ground) : ground)
+            },
+          ]),
+        ),
       )
     }),
+    // 成功色作文字（Alert success、后台「已配置」等）用 --success-text；--success 只作图标（≥ 3:1）
+    text(pair('success-text / background', '--success-text', '--background')),
+    text(pair('Alert success / card', '--success-text', '--card')),
+    ui(pair('成功图标 / background', '--success', '--background')),
+    ui(pair('成功图标 / card', '--success', '--card')),
+    // 危险色文字在浅红实心底上（Studio 积分不足提示等）
+    text(
+      pair('destructive / destructive-light', '--destructive', '--destructive-light', {
+        onPage: true,
+      }),
+    ),
   ]
 }

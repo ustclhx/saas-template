@@ -83,11 +83,11 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 | 次级 | `--secondary(-foreground)` `--muted` `--muted-foreground` | `bg-secondary` `bg-muted` `text-muted-foreground` | 次要底色、说明文字（在 muted 与高层表面上满足 4.5:1） |
 | 较重强调底 | `--accent` `--accent-foreground` | `bg-accent` | Fluid 原值，较重；普通悬停与当前项改用 `bg-hover` / `bg-active` |
 | 中性填充 | `--neutral-fill` | `bg-neutral-fill` | 灰色实心 Badge 等中性底（与 `--accent` 默认同值但独立）；品牌层改 `--accent` 不影响它，一般不需要覆盖 |
-| 状态 | `--destructive` `--destructive-light` `--success` `--success-text` `--warning` | `text-destructive` `bg-destructive-light` `text-success` `text-success-text` `text-warning` | 危险、成功与提醒（对话「未完成」，浅 `#8a5a00` / 深 `#fcd34d`）。`--destructive`、`--warning` 作文字时（含自身 10%–15% 淡底上）满足 4.5:1；`--success` 在淡底上不足，小字用 `--success-text`（成功色 72% 与正文色混合，随 `--success` 变）。状态徽标与提示条的配色统一取 `statusTone`（`packages/ui/src/lib/status-tone.ts`，`@saas/ui` 导出），每项在页面与卡片上的对比度由预设测试与 `pnpm check:ui` 检查 |
+| 状态 | `--destructive` `--destructive-light` `--success` `--success-text` `--warning` | `text-destructive` `bg-destructive-light` `text-success` `text-success-text` `text-warning` | 危险、成功与提醒（对话「未完成」，浅 `#8a5a00` / 深 `#fcd34d`）。`--destructive`、`--warning` 作文字时（含自身 10%–15% 淡底上）满足 4.5:1；`--success` 在淡底上不足，文字（成功提示、徽标、「已配置」等）用 `--success-text`（成功色 72% 与正文色混合，默认浅约 `#1a622e` / 深约 `#71d783`，随 `--success` 变），`--success` 只作图标。状态徽标与提示条的配色统一取 `statusTone`（`packages/ui/src/lib/status-tone.ts`，`@saas/ui` 导出），文字不带透明度；每项在页面与卡片上（工具卡片徽标另算悬停底色）的对比度由预设测试与 `pnpm check:ui` 检查 |
 | 边框与输入 | `--border` `--input` | `border-border` `border-input` | 边框由前景色混出，随明暗自动变化 |
-| 对话填充 | `--chat-fill` | `bg-chat-fill` | 前景色 6% 半透明：用户气泡、中性状态徽标、不可用的输入框。叠在所处表面上，卡片上同样可见（深色下 `--secondary` 与卡片同色） |
+| 对话填充 | `--chat-fill` | `bg-chat-fill` | 前景色 6% 半透明：用户气泡、中性状态徽标（文字用正文色）、不可用的输入框。叠在所处表面上，卡片上同样可见（深色下 `--secondary` 与卡片同色） |
 | 交互态 | `--hover` `--active` `--selected` `--tint` `--tint-hover` | `bg-hover` `bg-active` `bg-selected` `bg-tint` | 悬停、按下、选中与按钮底色层 |
-| 焦点与品牌强调 | `--fluid-accent` `--fluid-accent-text` `--focus-ring` `--ring` | `bg-fluid-accent` `text-fluid-accent-text` `ring-ring` | 唯一的品牌强调色：开关、选区与焦点环；焦点环与背景、与主按钮 ≥ 3:1。`--fluid-accent-text` 为强调色作小字（强调色 72% 与正文色混合，默认浅约 `#3362b1` / 深约 `#7da7f9`，浅色更深、深色更亮，随预设换色） |
+| 焦点与品牌强调 | `--fluid-accent` `--fluid-accent-text` `--focus-ring` `--ring` | `bg-fluid-accent` `text-fluid-accent-text` `ring-ring` | 唯一的品牌强调色：开关、选区与焦点环；焦点环与背景、与主按钮 ≥ 3:1。`--fluid-accent-text` 为强调色作小字（强调色 64% 与正文色混合，默认浅约 `#305a9e` / 深约 `#8ab0fa`，浅色更深、深色更亮，随预设换色） |
 | 表面阶梯 | `--surface-1` … `--surface-8` | `bg-surface-1` … `bg-surface-8` | 浅色靠阴影分层，深色层级越高越亮 |
 | 阴影 | `--shadow-1` … `--shadow-8` | `shadow-surface-1` … `shadow-surface-8` | 与表面层级配对使用 |
 | 圆角 | `--radius` | `rounded-sm/md/lg/xl` | 基准值；控件 `rounded-lg`、容器 `rounded-xl`；按钮、选择器与弹窗的形状另由 `ui.shape` 控制 |

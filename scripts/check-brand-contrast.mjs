@@ -751,7 +751,8 @@ export function formatReport(result) {
     }
     if (result.violations.length > 0) {
       lines.push(
-        `登记例外：${LOCAL_ALLOW} 的 brandContrast（范围 scope、对名 check、原因 reason，选填 floor 为登记时的比值；scope 可写 *）`,
+        `修正：改来源颜色，即 brand.css 中对应的变量（浅色与 .dark 成对）；状态配色不达标时改 packages/ui/src/lib/status-tone.ts 的类名或对应 token`,
+        `确实无法修改时才登记例外：${LOCAL_ALLOW} 的 brandContrast（范围 scope、对名 check、原因 reason，选填 floor 为登记时的比值；scope 可写 *）`,
       )
     }
   } else {

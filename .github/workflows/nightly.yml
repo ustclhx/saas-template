@@ -294,9 +294,18 @@ jobs:
           if jq -e '."e2e-full".result == "failure" or ."e2e-full".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
             # 每一步各有报告目录：playwright-report/ 根为全量，其余在同名子目录（artifact playwright-full-report-and-traces）。
             # 空值的 output 可能不出现在 needs 中，按固定步骤列表取值。
-            steps_line=$(jq -r '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents"]
-              | map(. as $k | "\($k)=\(($o[$k] // "") | if . == "" then "未运行" else . end)") | join("，")' <<< "$JOB_RESULTS")
-            printf '\ne2e-full 各步骤：%s。报告在 artifact 的 playwright-report/ 根目录（full）与同名子目录。\n' "$steps_line" >> "$body_file"
+            # 取消（含超时）时 job 可能来不及写出步骤结果，缺失的记为「无结果」而不是「未运行」；
+            # 报告只在失败时上传，取消时以日志为准
+            if jq -e '."e2e-full".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
+              missing='无结果'
+              report_note='job 超时或被取消，报告可能没有上传，先看该 job 的日志；已上传时在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
+            else
+              missing='未运行'
+              report_note='报告在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
+            fi
+            steps_line=$(jq -r --arg missing "$missing" '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents"]
+              | map(. as $k | "\($k)=\(($o[$k] // "") | if . == "" then $missing else . end)") | join("，")' <<< "$JOB_RESULTS")
+            printf '\ne2e-full 各步骤：%s。%s\n' "$steps_line" "$report_note" >> "$body_file"
           fi
           # e2e 与生成器的指引不适用于 pvuv 巡检，按失败的 job 分别追加。
           if jq -e 'to_entries | any((.value.result == "failure" or .value.result == "cancelled") and .key != "pvuv-fjs-check")' <<< "$JOB_RESULTS" > /dev/null; then
