@@ -33,8 +33,16 @@ export declare function over(top: Rgba, bottom: Rgba): Rgba
 export declare function contrast(fg: Rgba, bg: Rgba, backdrop?: Rgba): number
 export declare function splitTopLevel(text: string, separator: string): string[]
 export declare function badgeColorsFromSource(source: string): Record<string, string>
+export interface StatusTone {
+  fg: string
+  bg: string
+  light: number
+  dark: number
+}
+export declare function statusTonesFromSource(source: string): Record<string, StatusTone>
 export declare function checks(
   vars: Vars,
   mode: 'light' | 'dark',
   badgeColors: Record<string, string>,
+  statusTones: Record<string, StatusTone>,
 ): Check[]

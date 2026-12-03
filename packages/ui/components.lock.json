@@ -6,7 +6,7 @@
   "src/components/button.tsx": "b4abe1538170e56b0a10153ec29959e4b4d9d9f861537d178e2f239afb1933ee",
   "src/components/card.tsx": "942ed43d735923896519cb930c9654358135293a5ba954a4f6c97085215910d7",
   "src/components/chat-markdown.tsx": "e3da4a5d09c8aee4c50a791d6d745e3ab69a6cb07185630bd355d6881ad4a64c",
-  "src/components/chat-message.tsx": "f676062fa7f59fecc8f4ed7eaa7c75b42ebda609d42fbaad88cc4cfd01320704",
+  "src/components/chat-message.tsx": "04b678f1b54b3df198c22ceddb019fe1c8dd11ffe5ecb2596c947959a956b773",
   "src/components/checkbox.tsx": "1e37e60e23000e0d04b6aaf3a16201c661f223d0d45e555e0466c5e171d49c36",
   "src/components/collapsible.tsx": "e49042d36eaa972e128573b54f89d5780463ac29c0f863b46571563fb709a1e4",
   "src/components/combobox.tsx": "f566a3fa82786eba044b88e3a342520ddfac7662bc80f50d5189c9253b9f83ee",
@@ -57,7 +57,7 @@
   "src/components/thinking-steps.tsx": "a631dc50c8764d97ff81a66e16bdc5966f4f77896db45c703ce4094913d64ae8",
   "src/components/toast-store.ts": "67f32a6838a6c92745ebd34f1a1008406fe7532352ade6a19764027308bb255a",
   "src/components/toast.tsx": "363b56cd638054b0ae60d26953e3eb6f240753881691efb495929fe4cba4059c",
-  "src/components/tool-call.tsx": "d3761dae1d39a4968f52ede4041ff1ab8afb5b4e69537d042a682eaa910ff8b0",
+  "src/components/tool-call.tsx": "25ab7d2db76c1f49672aac641329d49ba410ed048ebbd6244244af29bc4cfc6c",
   "src/components/tooltip.tsx": "64a3024d487d2530d7ddf28c1df11df7b6806e3d9e64648eeb28b97573e52ab4",
   "src/components/ui-root.tsx": "388773935b84c08a0d0a0a7520831fc456f402e21fe3ee8e12afad52e0ac3cbd"
 }

@@ -22,6 +22,7 @@ import { MotionFeatures } from '../lib/motion-features.tsx'
 import { useShape } from '../lib/shape-context.tsx'
 import { type SizeVariant, typeClass, useSizeVariant } from '../lib/size-context.tsx'
 import { spring } from '../lib/springs.ts'
+import { statusTone } from '../lib/status-tone.ts'
 import { cn } from '../lib/utils.ts'
 
 type ChatMessageRole = 'user' | 'assistant'
@@ -66,12 +67,12 @@ type ChatMessageProps = Omit<
     size?: SizeVariant
   }
 
+// 配色在 lib/status-tone.ts，对比度由 presets.test.ts 与 brand.css 检查覆盖
 const STATUS_BADGE: Record<ChatMessageEndStatus, string> = {
-  // 中性填充用 --chat-fill（半透明前景色）：深色下 --secondary 与卡片同色，嵌入式面板里会看不出底色
-  aborted: 'bg-chat-fill text-muted-foreground',
-  retrying: 'bg-chat-fill text-muted-foreground',
-  incomplete: 'bg-warning/10 text-warning dark:bg-warning/15',
-  failed: 'bg-destructive/10 text-destructive dark:bg-destructive/15',
+  aborted: statusTone.neutral,
+  retrying: statusTone.neutral,
+  incomplete: statusTone.warning,
+  failed: statusTone.danger,
 }
 
 function StatusIcon({ status }: { status: ChatMessageEndStatus }) {

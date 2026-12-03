@@ -392,6 +392,53 @@ export function badgeColorsFromSource(source) {
 }
 
 /**
+ * @typedef {object} StatusTone
+ * @property {string} fg 文字色变量
+ * @property {string} bg 淡底色变量
+ * @property {number} light 浅色下淡底的不透明度（0–1）
+ * @property {number} dark 深色下淡底的不透明度（0–1）
+ */
+
+/**
+ * 从 lib/status-tone.ts 源码读取状态配色并解析成「文字色 + 浅色 / 深色淡底」。
+ * 每项只接受 `bg-<色>[/<透明度>] text-<色> [dark:bg-<色>/<透明度>]`，其余写法报错，防止配色绕过检查。
+ * @param {string} source
+ * @returns {Record<string, StatusTone>}
+ */
+export function statusTonesFromSource(source) {
+  const body = /export const statusTone = \{([\s\S]*?)\n\}/.exec(source)?.[1]
+  if (!body) throw new Error('status-tone.ts 中找不到 statusTone')
+  /** @type {Record<string, StatusTone>} */
+  const tones = {}
+  for (const m of body.matchAll(/^\s*([\w-]+)\s*:\s*'([^']+)'/gm)) {
+    const [, name, classes] = /** @type {[string, string, string]} */ (/** @type {unknown} */ (m))
+    /** @type {Partial<Record<'fg' | 'bg' | 'darkBg', [string, number]>>} */
+    const parts = {}
+    for (const cls of classes.split(/\s+/)) {
+      const hit = /^(dark:bg|bg|text)-([a-z][\w-]*?)(?:\/(\d+))?$/.exec(cls)
+      if (!hit)
+        throw new Error(
+          `statusTone.${name} 的类名 ${cls} 无法检查对比度：只允许 bg-、text-、dark:bg-`,
+        )
+      const key = hit[1] === 'text' ? 'fg' : hit[1] === 'bg' ? 'bg' : 'darkBg'
+      parts[key] = [`--${hit[2]}`, hit[3] === undefined ? 1 : Number(hit[3]) / 100]
+    }
+    if (!parts.fg || !parts.bg) throw new Error(`statusTone.${name} 需要同时有 bg- 与 text-`)
+    if (parts.darkBg && parts.darkBg[0] !== parts.bg[0]) {
+      throw new Error(`statusTone.${name} 的 dark:bg- 须与 bg- 同色，只改透明度`)
+    }
+    tones[name] = {
+      fg: parts.fg[0],
+      bg: parts.bg[0],
+      light: parts.bg[1],
+      dark: (parts.darkBg ?? parts.bg)[1],
+    }
+  }
+  if (Object.keys(tones).length === 0) throw new Error('statusTone 为空')
+  return tones
+}
+
+/**
  * @typedef {object} Check
  * @property {string} name 组合名
  * @property {string} fgVar 前景变量
@@ -407,9 +454,10 @@ export function badgeColorsFromSource(source) {
  * @param {Vars} vars
  * @param {'light' | 'dark'} mode
  * @param {Record<string, string>} badgeColors badge.tsx 的 badgeColors
+ * @param {Record<string, StatusTone>} statusTones lib/status-tone.ts 的状态配色
  * @returns {Check[]}
  */
-export function checks(vars, mode, badgeColors) {
+export function checks(vars, mode, badgeColors, statusTones) {
   /** @param {string} name */
   const c = (name) => parse(`var(${name})`, vars)
   /** @param {Rgba} top */
@@ -545,5 +593,18 @@ export function checks(vars, mode, badgeColors) {
           () => parse(`color-mix(in srgb, ${value} 15%, var(--background))`, vars),
         ]),
       ),
+    // 状态徽标与提示条（工具调用、对话结束状态、Agent 审批等）：小字在自身淡底上，淡底叠在页面或卡片上
+    ...Object.entries(statusTones).flatMap(([name, tone]) => {
+      const opacity = tone[mode]
+      return /** @type {const} */ (['--background', '--card']).map((surface) =>
+        text([
+          `状态配色 ${name} / ${surface}`,
+          tone.fg,
+          `${tone.bg} 的 ${Math.round(opacity * 100)}% 淡底`,
+          () => c(tone.fg),
+          () => over(alpha(c(tone.bg), opacity), onPage(c(surface))),
+        ]),
+      )
+    }),
   ]
 }

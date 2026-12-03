@@ -3,7 +3,14 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { badgeColors } from '../src/components/badge.tsx'
 import { UI_PRESETS } from '../src/index.ts'
-import { badgeColorsFromSource, block, checks, stripComments } from '../tools/contrast.mjs'
+import { statusTone } from '../src/lib/status-tone.ts'
+import {
+  badgeColorsFromSource,
+  block,
+  checks,
+  statusTonesFromSource,
+  stripComments,
+} from '../tools/contrast.mjs'
 
 // 主题预设的对比度：从 globals.css 与 presets/*.css 读取变量，按「基线 → 预设」「浅色 → .dark」的层叠顺序
 // 解析，半透明色与 color-mix 先与底色混合，再按 WCAG 相对亮度计算。正文 ≥ 4.5:1，焦点环 ≥ 3:1。
@@ -50,6 +57,28 @@ describe('主题预设', () => {
     expect(badgeColorsFromSource(source)).toEqual(badgeColors)
   })
 
+  // 状态配色只经 statusTone 检查：源码解析出的项与导出一致，且每项都解析成了文字色与淡底
+  const statusTones = statusTonesFromSource(
+    readFileSync(new URL('../src/lib/status-tone.ts', import.meta.url), 'utf8'),
+  )
+  it('检查脚本从 status-tone.ts 源码读到的状态配色与导出一致', () => {
+    expect(Object.keys(statusTones)).toEqual(Object.keys(statusTone))
+    expect(statusTones.success).toEqual({
+      fg: '--success-text',
+      bg: '--success',
+      light: 0.1,
+      dark: 0.15,
+    })
+  })
+
+  it('状态配色只接受可检查的类名', () => {
+    expect(() =>
+      statusTonesFromSource(
+        "export const statusTone = {\n  x: 'bg-success/10 text-success ring-1',\n}",
+      ),
+    ).toThrow(/ring-1/)
+  })
+
   for (const preset of UI_PRESETS) {
     for (const mode of ['light', 'dark'] as const) {
       it(`${preset} ${mode}：正文 ≥ 4.5:1，焦点环 ≥ 3:1`, () => {
@@ -67,7 +96,7 @@ describe('主题预设', () => {
             expect(dark).toHaveProperty(name)
           }
         }
-        for (const check of checks(vars, mode, badgeColors)) {
+        for (const check of checks(vars, mode, badgeColors, statusTones)) {
           expect(check.error, check.name).toBeUndefined()
           const ratio = check.ratio ?? 0
           expect(ratio, `${check.name} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(check.min)

@@ -99,6 +99,9 @@
     --destructive-light: #fef2f2;
     /* 成功色沿用模板原值（作文字时满足 4.5:1） */
     --success: oklch(0.527 0.154 150.069);
+    /* 模板新增：成功色作小字（工具调用「已完成」徽标等状态配色，lib/status-tone.ts）。--success 在自身淡底上不足 4.5:1，
+       与正文色混合：浅色更深、深色更亮，随 brand.css 改的 --success 一起变 */
+    --success-text: color-mix(in oklab, var(--success) 72%, var(--foreground));
     /* 模板新增（add-ai-chat-components）：提醒色，对话「未完成」状态等。设计稿取 yellow-700（#a16207），
        在自身 10% 淡底上只有约 4.2:1，略加深到 ≥ 4.5:1（页面底与卡片底上约 4.9–5.2:1） */
     --warning: #8a5a00;
@@ -403,6 +406,7 @@
   --color-destructive: var(--destructive);
   --color-destructive-light: var(--destructive-light);
   --color-success: var(--success);
+  --color-success-text: var(--success-text);
   --color-warning: var(--warning);
   --color-border: var(--border);
   --color-input: var(--input);

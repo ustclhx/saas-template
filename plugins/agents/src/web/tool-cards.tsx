@@ -1,4 +1,4 @@
-import { Button, cn } from '@saas/ui'
+import { Button, cn, statusTone } from '@saas/ui'
 import { ToolCall, type ToolCallState } from '@saas/ui/chat'
 import { ShieldCheck } from '@saas/ui/icons'
 import {
@@ -146,7 +146,12 @@ export function ApprovalCard({ part, disabled = false, onRespond }: ApprovalCard
         <span id={titleId} className="min-w-0 flex-1 font-semibold">
           {m.agents_approval_title({ tool: label })}
         </span>
-        <span className="inline-flex h-4.5 shrink-0 items-center rounded-full bg-warning/10 px-1.5 font-medium text-caption text-warning dark:bg-warning/15">
+        <span
+          className={cn(
+            'inline-flex h-4.5 shrink-0 items-center rounded-full px-1.5 font-medium text-caption',
+            statusTone.warning,
+          )}
+        >
           {m.agents_approval_badge()}
         </span>
       </div>

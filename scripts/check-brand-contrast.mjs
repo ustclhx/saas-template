@@ -10,6 +10,7 @@ import {
   block,
   checks,
   splitTopLevel,
+  statusTonesFromSource,
   stripComments,
 } from '../packages/ui/tools/contrast.mjs'
 import { isMain } from './lib/is-main.mjs'
@@ -514,6 +515,9 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
   const badgeColors = badgeColorsFromSource(
     readFileSync(join(uiDir, 'src/components/badge.tsx'), 'utf8'),
   )
+  const statusTones = statusTonesFromSource(
+    readFileSync(join(uiDir, 'src/lib/status-tone.ts'), 'utf8'),
+  )
   const brandPath = join(root, BRAND)
   const brand = existsSync(brandPath) ? readFileSync(brandPath, 'utf8') : ''
   const parsed = parseCss(brand, TAILWIND_LAYERS, { path: brandPath, root, file: BRAND })
@@ -672,7 +676,7 @@ export async function checkBrandContrast(root = ROOT, { uiDir = join(root, 'pack
           return target[key]
         },
       })
-      const results = checks(tracked, mode, badgeColors)
+      const results = checks(tracked, mode, badgeColors, statusTones)
       scopes.push(scope)
       total += results.length
       const unparsed = new Set()
