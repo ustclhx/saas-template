@@ -274,7 +274,7 @@ export default {
 Vitest 通过 `resolveTestDatabase()` 解析测试连接串，每项优先读取进程环境，再读取 `.env.worktree`。
 设置了 `CI` 时只读取进程环境，不读取 `.env.worktree`：当前 shell 没有设置 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` 与 `MIGRATION_DATABASE_URL` 时，`CI=1 pnpm test` 与模板同步工具的验证（工具会清除这两项）只跑单元测试；
 进程环境里配置了这两项时，CI 模式照常用它们跑集成测试。单独运行的 Node 集成配置（如 `apps/jobs` 的 `test:node:integration`）不经此解析，仍读取 `.env.worktree`。
-解析到连接串时打印实际使用的库名（连接串查询参数 `database` / `dbname` 会覆盖路径里的库名，隔离检查与日志都按实际库名），测试失败时可从日志确认连的是哪个库。
+解析到连接串时打印实际使用的库名，测试失败时可从日志确认连的是哪个库。库名只接受两种写法：只写在路径里，或只写一个 `database` 查询参数（路径为空或与之相同）；重复的 `database`、`dbname` 等别名、空值或与路径不一致的参数都会报错，避免隔离检查与驱动实际连接的库不一致。
 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` 使用 `app` 账号，`MIGRATION_DATABASE_URL`
 使用 `migrator` 账号，两者须指向同一隔离库。库名可用 `<项目>_wt_<名称>` 或 `<项目>_test`（可加后缀），CI 另接受 `<项目>_ci`（可加后缀）。
 

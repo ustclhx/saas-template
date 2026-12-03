@@ -62,12 +62,31 @@ export function defaultRunner(command, args, { cwd }) {
   return { status: result.status, output: `${result.stdout}\n${result.stderr}` }
 }
 
-/** 没有命令输出的失败（数据库迁移等进程内步骤）：保留错误堆栈与数据库返回的说明字段 */
-function failureText(error) {
-  const fields = ['code', 'detail', 'hint', 'where', 'schema_name', 'table_name', 'constraint_name']
-    .filter((key) => error?.[key] !== undefined)
-    .map((key) => `${key}: ${error[key]}`)
-  return [error?.stack ?? String(error), ...fields].join('\n')
+/**
+ * 没有命令输出的失败（数据库迁移等进程内步骤）：保留错误堆栈与数据库返回的说明字段。
+ * Drizzle 会把数据库错误包在外层错误的 cause 里，沿 cause 链逐层记录。
+ */
+export function failureText(error) {
+  const lines = []
+  const seen = new Set()
+  for (let current = error; current !== undefined && current !== null; current = current.cause) {
+    if (seen.has(current)) break
+    seen.add(current)
+    if (lines.length) lines.push('Caused by:')
+    lines.push(current.stack ?? String(current))
+    for (const key of [
+      'code',
+      'detail',
+      'hint',
+      'where',
+      'schema_name',
+      'table_name',
+      'constraint_name',
+    ])
+      if (current[key] !== undefined) lines.push(`${key}: ${current[key]}`)
+    if (typeof current !== 'object') break
+  }
+  return lines.join('\n')
 }
 
 const lastLine = (text) =>

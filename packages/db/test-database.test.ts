@@ -133,29 +133,39 @@ describe('resolveTestDatabase', () => {
     ).toBeDefined()
   })
 
-  it('按连接实际使用的库名判断：查询参数 database / dbname 覆盖路径', () => {
-    // postgres.js 把查询参数里的库名发给服务端：路径写隔离库、参数指向开发库时必须拒绝
-    for (const key of ['database', 'dbname', 'DBNAME'])
-      expect(() =>
-        resolveTestDatabase('t', {
-          env: {},
-          read: reader({
-            [APP]: `${url('app', 'saas_wt_x')}?${key}=saas_dev`,
-            [MIGRATOR]: `${url('migrator', 'saas_wt_x')}?${key}=saas_dev`,
-          }),
-        }),
-      ).toThrowError(expect.objectContaining({ message: expect.stringContaining('saas_dev') }))
-    // 反过来，参数指向隔离库时按参数里的库名打印
+  it('按连接实际使用的库名判断：database 参数覆盖路径，有歧义的写法直接报错', () => {
+    const resolveWith = (app: string, migrator: string) =>
+      resolveTestDatabase('t', { env: {}, read: reader({ [APP]: app, [MIGRATOR]: migrator }) })
+    const both = (query: string, db = 'saas_wt_x') => [
+      `${url('app', db)}${query}`,
+      `${url('migrator', db)}${query}`,
+    ]
+    const rejected = (query: string, db?: string) => {
+      const [app, migrator] = both(query, db)
+      expect(() => resolveWith(app as string, migrator as string)).toThrowError(TestDatabaseError)
+    }
+    // postgres.js 对重复的 database 取最后一个、dbname 另行传给服务端：检查与驱动可能不是同一个库
+    rejected('?database=saas_wt_x&database=saas_dev')
+    rejected('?dbname=saas_wt_x')
+    rejected('?DATABASE=saas_wt_x')
+    rejected('?database=saas_wt_x&dbname=saas_dev')
+    rejected('?database=')
+    // 路径与参数不一致：驱动连参数里的库
+    rejected('?database=saas_dev')
+    rejected('?database=saas_wt_y')
+    // 路径为空时按参数里的库名检查与打印
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
-    resolveTestDatabase('t', {
-      env: {},
-      read: reader({
-        [APP]: `${url('app', 'saas_dev')}?database=saas_wt_y`,
-        [MIGRATOR]: `${url('migrator', 'saas_dev')}?database=saas_wt_y`,
-      }),
-    })
+    resolveWith(
+      'postgres://app:app@localhost:5432/?database=saas_wt_y',
+      'postgres://migrator:migrator@localhost:5432/?database=saas_wt_y',
+    )
     expect(info).toHaveBeenCalledWith(expect.stringContaining('saas_wt_y'))
-    expect(info).not.toHaveBeenCalledWith(expect.stringContaining('saas_dev'))
+    // 路径与参数一致时照常接受
+    const [app, migrator] = both('?sslmode=require&database=saas_wt_x')
+    expect(resolveWith(app as string, migrator as string)).toEqual({
+      appUrl: app,
+      migratorUrl: migrator,
+    })
   })
 
   it('显式配置非隔离库时失败', () => {

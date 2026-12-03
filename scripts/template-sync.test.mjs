@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { normalizeParams, readBaseRecord, serializeBaseRecord } from './template-base.mjs'
 import { cloneTemplate, generateAt } from './template-sync/generate.mjs'
 import { diffLockPackages } from './template-sync/report.mjs'
-import { PreflightError, runSync } from './template-sync.mjs'
+import { failureText, PreflightError, runSync } from './template-sync.mjs'
 
 // 同步用例使用自己的生成器桩，通用基准夹具不依赖模板生成器。
 const params = normalizeParams({ name: 'acme', url: 'https://acme.example' })
@@ -332,6 +332,23 @@ test('--branch advances a completed sync on the same branch and leaves main unto
   assert.equal((await readBaseRecord(project.dir)).commit, last)
   assert.equal(git(project.dir, 'rev-parse', 'main'), main)
   assert.deepEqual(await branches(project.dir), ['main', branch])
+})
+
+test('failureText keeps database diagnostics wrapped in the cause chain', () => {
+  // Drizzle 把数据库错误包在外层错误的 cause 里
+  const database = Object.assign(new Error('relation "plan" already exists'), {
+    code: '42P07',
+    detail: 'Key (name)=(plan) already exists.',
+    hint: 'drop the table first',
+  })
+  const wrapped = new Error('Failed query: create table "plan"', { cause: database })
+  const text = failureText(wrapped)
+  assert.match(text, /Failed query: create table "plan"/)
+  assert.match(text, /Caused by:/)
+  assert.match(text, /relation "plan" already exists/)
+  assert.match(text, /code: 42P07/)
+  assert.match(text, /detail: Key \(name\)=\(plan\) already exists\./)
+  assert.match(text, /hint: drop the table first/)
 })
 
 test('--branch checks commits outside main and accepts a sync tip already merged into main', async (t) => {

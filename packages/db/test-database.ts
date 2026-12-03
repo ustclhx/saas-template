@@ -29,14 +29,27 @@ export class TestDatabaseError extends Error {
 }
 
 /**
- * 连接实际使用的库名：postgres.js 会把查询参数 database / dbname 传给服务端并覆盖路径里的库名，
- * 隔离检查与日志都按实际生效的库名判断，避免路径写隔离库、参数指向开发库时检查被绕过、日志报错库名。
+ * 连接实际使用的库名。postgres.js 用查询参数 database（重复时取最后一个）覆盖路径里的库名，
+ * dbname 等别名则另行传给服务端；为让隔离检查、日志与驱动实际连的库一致，只接受两种无歧义写法：
+ * 库名只写在路径里，或只写一个 database 参数（路径为空或与之相同）。其余写法直接报错。
  */
 export function databaseName(url: string): string {
   const parsed = new URL(url)
-  for (const [key, value] of parsed.searchParams)
-    if (/^(database|dbname)$/i.test(key) && value) return value
-  return decodeURIComponent(parsed.pathname.replace(/^\//, ''))
+  const path = decodeURIComponent(parsed.pathname.replace(/^\//, ''))
+  const params = [...parsed.searchParams].filter(([key]) => /^(database|dbname)$/i.test(key))
+  if (params.length === 0) return path
+  const fix = '请只在路径里写库名（…/<库名>），或只保留一个 database 参数且与路径一致。'
+  if (params.length > 1 || params[0]?.[0] !== 'database')
+    throw new TestDatabaseError(
+      `连接串里的库名参数（${params.map(([key]) => key).join('、')}）有重复或使用了别名，无法确定实际连接的库。${fix}`,
+    )
+  const value = params[0][1]
+  if (!value) throw new TestDatabaseError(`连接串的 database 参数为空。${fix}`)
+  if (path && path !== value)
+    throw new TestDatabaseError(
+      `连接串路径的库名 ${path} 与 database 参数 ${value} 不一致，驱动会连接参数里的库。${fix}`,
+    )
+  return value
 }
 
 /**
