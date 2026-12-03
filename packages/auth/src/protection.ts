@@ -200,7 +200,9 @@ export async function checkTurnstile(
     return unavailable('invalid_response', { httpStatus: res.status })
   if (success) {
     const action = (result as { action?: unknown }).action
-    if (action === options.expectedAction) return { outcome: 'passed' }
+    // 先确认是字符串：沿用旧签名、未传 expectedAction 的 JS 调用方不能因 undefined === undefined 放行
+    if (typeof action === 'string' && action === options.expectedAction)
+      return { outcome: 'passed' }
     if (action === undefined && secret === TURNSTILE_TEST_PASS_SECRET) return { outcome: 'passed' }
     return { outcome: 'rejected' }
   }

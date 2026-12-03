@@ -63,7 +63,7 @@ function useTurnstile(siteKey: string | null, action: TurnstileAction): Turnstil
 
 ## Risks / Trade-offs
 
-- 测试与 staging 用测试 secret，动作名核对本身只在生产生效 → 由单元测试（生产 secret 的放行与拒绝两头）、认证集成测试与扫描测试覆盖；上线后生产冒烟注册一次即可确认。
+- 本地与 staging 用 `1x…AA` 测试 secret，其成功响应不含 `action`，按 D2 免核对（响应若带 `action` 仍核对），所以动作名写错在这两处看不出来 → 由单元测试（生产 secret 的放行与拒绝两头）、认证集成测试与扫描测试覆盖；上线后生产冒烟注册一次即可确认。
 - 衍生项目若有未传动作名的自有入口，同步后 typecheck 失败而不是生产静默 403。
 
 ## Rollback

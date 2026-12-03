@@ -133,6 +133,27 @@ function clientCalls(): ClientCall[] {
   return calls
 }
 
+/** 按顶层逗号拆开 `{ ... }` 对象字面量的各项 */
+function objectEntries(text: string): string[] {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return []
+  return readArgs(`(${trimmed.slice(1, -1)})`, 0)
+}
+
+/**
+ * 服务端文件里每处 requireTurnstile / checkTurnstile 调用第 4 个实参中 `expectedAction` 的完整写法；
+ * 没有该项或 options 不是对象字面量时记为 `(缺失)`。
+ */
+function serverExpectedActions(file: string): string[] {
+  const source = readFileSync(join(ROOT, file), 'utf8')
+  return [...source.matchAll(/\b(?:requireTurnstile|checkTurnstile)\(/g)].map((match) => {
+    const options = readArgs(source, match.index + match[0].length - 1)[3] ?? ''
+    const entry = objectEntries(options).find((item) => /^expectedAction\b/.test(item))
+    const value = entry?.match(/^expectedAction\s*:\s*([\s\S]+)$/)?.[1]?.trim()
+    return value ?? '(缺失)'
+  })
+}
+
 const literal = (arg: string) => /^'([\w-]+)'$/.exec(arg)?.[1]
 
 /** 一处前端调用对应的动作名；对不上时返回说明怎么改的错误 */
@@ -177,13 +198,14 @@ describe('Turnstile 动作名前后端一致', () => {
     },
   )
 
-  it('非认证入口的服务端用同一个动作名', () => {
+  it('非认证入口的服务端用同一个动作名（按实际调用的完整实参比对）', () => {
     for (const entry of OTHER_ENTRIES) {
-      const source = readFileSync(join(ROOT, entry.server), 'utf8')
+      const values = serverExpectedActions(entry.server)
       expect(
-        source.includes(`expectedAction: ${entry.serverArg}`),
-        `${entry.server} 应以 expectedAction: ${entry.serverArg} 调用 requireTurnstile。${HOW_TO_FIX}`,
-      ).toBe(true)
+        values,
+        `${entry.server} 每处 requireTurnstile / checkTurnstile 的 options 都应原样写 ` +
+          `expectedAction: ${entry.serverArg}（不要写表达式或改名）。${HOW_TO_FIX}`,
+      ).toEqual(values.length > 0 ? values.map(() => entry.serverArg) : [entry.serverArg])
     }
   })
 

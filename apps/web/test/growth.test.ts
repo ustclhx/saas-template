@@ -224,6 +224,26 @@ describe('Waitlist', () => {
     expect((await submit(crossForm, 'waitlist')).status).toBe(403)
     expect(await db.select().from(waitlist).where(eq(waitlist.email, crossForm))).toHaveLength(0)
 
+    // 反向：等候名单的令牌不能提交订阅；订阅用同名令牌放行
+    siteverify = () => Response.json({ success: true, action: 'waitlist' })
+    const crossNewsletter = email()
+    expect((await submit(crossNewsletter, 'newsletter')).status).toBe(403)
+    expect(
+      await db
+        .select()
+        .from(newsletterSubscriber)
+        .where(eq(newsletterSubscriber.email, crossNewsletter)),
+    ).toHaveLength(0)
+    siteverify = () => Response.json({ success: true, action: 'newsletter' })
+    const subscriber = email()
+    expect((await submit(subscriber, 'newsletter')).status).toBe(200)
+    expect(
+      await db
+        .select()
+        .from(newsletterSubscriber)
+        .where(eq(newsletterSubscriber.email, subscriber)),
+    ).toHaveLength(1)
+
     siteverify = () => Response.json({ success: true, action: 'waitlist' })
     const passed = email()
     expect((await submit(passed)).status).toBe(200)

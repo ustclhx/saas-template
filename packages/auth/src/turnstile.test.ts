@@ -244,6 +244,13 @@ describe('checkTurnstile 动作名核对', () => {
     expect(log.error()).toEqual([])
   })
 
+  it('生产 secret：调用方未传 expectedAction（旧签名的 JS 调用）且响应不含动作名 → rejected', async () => {
+    const options = { source: 'auth', fetch: json({ success: true }) } as unknown as Parameters<
+      typeof checkTurnstile
+    >[3]
+    expect(await checkTurnstile(SECRET, TOKEN, IP, options)).toEqual({ outcome: 'rejected' })
+  })
+
   it('官方始终通过的测试 secret：响应不含动作名时放行（与实测响应一致）', async () => {
     const body = {
       success: true,
