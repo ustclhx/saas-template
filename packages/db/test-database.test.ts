@@ -133,6 +133,31 @@ describe('resolveTestDatabase', () => {
     ).toBeDefined()
   })
 
+  it('按连接实际使用的库名判断：查询参数 database / dbname 覆盖路径', () => {
+    // postgres.js 把查询参数里的库名发给服务端：路径写隔离库、参数指向开发库时必须拒绝
+    for (const key of ['database', 'dbname', 'DBNAME'])
+      expect(() =>
+        resolveTestDatabase('t', {
+          env: {},
+          read: reader({
+            [APP]: `${url('app', 'saas_wt_x')}?${key}=saas_dev`,
+            [MIGRATOR]: `${url('migrator', 'saas_wt_x')}?${key}=saas_dev`,
+          }),
+        }),
+      ).toThrowError(expect.objectContaining({ message: expect.stringContaining('saas_dev') }))
+    // 反过来，参数指向隔离库时按参数里的库名打印
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    resolveTestDatabase('t', {
+      env: {},
+      read: reader({
+        [APP]: `${url('app', 'saas_dev')}?database=saas_wt_y`,
+        [MIGRATOR]: `${url('migrator', 'saas_dev')}?database=saas_wt_y`,
+      }),
+    })
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('saas_wt_y'))
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining('saas_dev'))
+  })
+
   it('显式配置非隔离库时失败', () => {
     expect(() =>
       resolveTestDatabase('t', { env: {}, read: reader(pair('saas_dev')) }),

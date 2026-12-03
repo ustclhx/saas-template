@@ -62,6 +62,14 @@ export function defaultRunner(command, args, { cwd }) {
   return { status: result.status, output: `${result.stdout}\n${result.stderr}` }
 }
 
+/** 没有命令输出的失败（数据库迁移等进程内步骤）：保留错误堆栈与数据库返回的说明字段 */
+function failureText(error) {
+  const fields = ['code', 'detail', 'hint', 'where', 'schema_name', 'table_name', 'constraint_name']
+    .filter((key) => error?.[key] !== undefined)
+    .map((key) => `${key}: ${error[key]}`)
+  return [error?.stack ?? String(error), ...fields].join('\n')
+}
+
 const lastLine = (text) =>
   text
     .split('\n')
@@ -546,7 +554,13 @@ export async function runSync(options) {
         report.checks.push({ name, command, status: 'pass', detail })
       } catch (error) {
         failed = true
-        report.checks.push({ name, command, status: 'fail', detail: error.message })
+        const check = { name, command, status: 'fail', detail: error.message }
+        report.checks.push(check)
+        failureLogs.push({
+          check,
+          slug: command.replace(/[^\w-]+/g, '-'),
+          output: error.output ?? failureText(error),
+        })
       }
     }
 
@@ -581,7 +595,10 @@ export async function runSync(options) {
             cwd: project,
           },
         )
-        if (format.status !== 0) throw new Error(`biome format 失败：${lastLine(format.output)}`)
+        if (format.status !== 0)
+          throw Object.assign(new Error(`biome format 失败：${lastLine(format.output)}`), {
+            output: format.output,
+          })
         return written.length ? undefined : '模板迁移未改变 schema，沿用上一个 snapshot'
       })
     }

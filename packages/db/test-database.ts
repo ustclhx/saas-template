@@ -28,8 +28,15 @@ export class TestDatabaseError extends Error {
   override name = 'TestDatabaseError'
 }
 
+/**
+ * 连接实际使用的库名：postgres.js 会把查询参数 database / dbname 传给服务端并覆盖路径里的库名，
+ * 隔离检查与日志都按实际生效的库名判断，避免路径写隔离库、参数指向开发库时检查被绕过、日志报错库名。
+ */
 export function databaseName(url: string): string {
-  return decodeURIComponent(new URL(url).pathname.replace(/^\//, ''))
+  const parsed = new URL(url)
+  for (const [key, value] of parsed.searchParams)
+    if (/^(database|dbname)$/i.test(key) && value) return value
+  return decodeURIComponent(parsed.pathname.replace(/^\//, ''))
 }
 
 /**
@@ -88,7 +95,7 @@ function composeDevelopmentUrl(root: string): URL {
 }
 
 function sameDatabase(app: URL, migrator: URL): boolean {
-  return app.host === migrator.host && app.pathname === migrator.pathname
+  return app.host === migrator.host && databaseName(app.href) === databaseName(migrator.href)
 }
 
 function withRole(source: URL, role: 'app' | 'migrator'): URL {

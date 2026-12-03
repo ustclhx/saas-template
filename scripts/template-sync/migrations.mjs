@@ -166,8 +166,10 @@ export async function drizzleGenerate(project, source, run) {
         cwd: project,
       },
     )
+    // 报告只写一行原因，完整输出随错误带回，由同步工具写入失败日志
+    const failure = (message) => Object.assign(new Error(message), { output: result.output })
     if (result.status !== 0)
-      throw new Error(`drizzle-kit generate 失败：${result.output.trim().split('\n').at(-1)}`)
+      throw failure(`drizzle-kit generate 失败：${result.output.trim().split('\n').at(-1)}`)
     const created = (await readdir(join(out, 'meta'))).filter(
       (name) => name.endsWith('_snapshot.json') && !before.has(name),
     )
@@ -175,7 +177,7 @@ export async function drizzleGenerate(project, source, run) {
       // drizzle-kit 0.31 在 schema 加载失败时也以 0 退出，只有明确的「无变化」才算通过。
       if (!result.output.includes('No schema changes')) {
         const error = result.output.split('\n').find((line) => /error/i.test(line))
-        throw new Error(`drizzle-kit generate 未完成：${(error ?? lastLine(result.output)).trim()}`)
+        throw failure(`drizzle-kit generate 未完成：${(error ?? lastLine(result.output)).trim()}`)
       }
       return null
     }

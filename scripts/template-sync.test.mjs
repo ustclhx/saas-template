@@ -168,13 +168,19 @@ async function fakeProject(t, template, commit = template.first, record = {}) {
 }
 
 /** Stub for pnpm: records calls, fakes drizzle-kit output and can fail chosen commands. */
-function stubRunner({ fail = [], generatedSnapshot = null, lockAfterInstall = null } = {}) {
+function stubRunner({
+  fail = [],
+  generatedSnapshot = null,
+  lockAfterInstall = null,
+  drizzleFailure = null,
+} = {}) {
   const calls = []
   let generated = 0
   const runner = (command, args, { cwd }) => {
     const label = [command, ...args].join(' ')
     calls.push(label)
     if (args.includes('drizzle-kit')) {
+      if (drizzleFailure) return { status: 1, output: drizzleFailure }
       // 第一次 generate 模拟合并后 schema 产生的新 snapshot，之后模拟「无变化」。
       const config = readFileSync(args[args.indexOf('--config') + 1], 'utf8')
       const out = resolve(cwd, 'packages/db', JSON.parse(config.match(/out: ("[^"]*")/)[1]))
@@ -301,6 +307,25 @@ test('--branch advances a completed sync on the same branch and leaves main unto
   assert.ok(logPath, build.detail)
   assert.equal(await readFile(logPath, 'utf8'), 'pnpm build failed')
   assert.match(await readFile(failed.reportPath, 'utf8'), /完整输出：/)
+  // 迁移验证（进程内步骤）失败时同样保留完整的多行输出
+  const drizzleFailed = await runSync({
+    ...options,
+    branch,
+    to: last,
+    runner: stubRunner({
+      drizzleFailure: 'Error: schema load failed\n  at packages/db/src/schema.ts:1',
+    }).runner,
+  })
+  assert.equal(drizzleFailed.status, 'failed')
+  const generate = drizzleFailed.report.checks.find(
+    (check) => check.command === 'drizzle-kit generate' && check.status === 'fail',
+  )
+  const generateLog = generate.detail.match(/完整输出：(\S+\.log)/)?.[1]
+  assert.ok(generateLog, generate.detail)
+  assert.equal(
+    await readFile(generateLog, 'utf8'),
+    'Error: schema load failed\n  at packages/db/src/schema.ts:1',
+  )
   const resumed = await runSync({ ...options, branch, to: last })
   assert.equal(resumed.status, 'synced')
   assert.equal(resumed.report.resumed, true)
