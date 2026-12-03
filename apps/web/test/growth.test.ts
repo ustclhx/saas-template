@@ -218,7 +218,7 @@ describe('Waitlist', () => {
     })
     expect(await db.select().from(waitlist).where(eq(waitlist.email, rejected))).toHaveLength(0)
 
-    siteverify = () => Response.json({ success: true })
+    siteverify = () => Response.json({ success: true, action: 'waitlist' })
     const passed = email()
     expect((await submit(passed)).status).toBe(200)
     expect(await db.select().from(waitlist).where(eq(waitlist.email, passed))).toHaveLength(1)
@@ -235,6 +235,52 @@ describe('Waitlist', () => {
     missingSecret.headers.set('x-turnstile-token', 'token')
     expect((await submitGrowth(missingSecret, 'waitlist', runtime, protectedCtx)).status).toBe(403)
     expect(fetch.mock.calls.length).toBe(calls)
+  })
+
+  // update-turnstile-action：生产 secret 下每个表单只接受为它签发的令牌（siteverify 返回的 action）
+  it('Turnstile action: waitlist and newsletter each accept only their own token', async () => {
+    const protectedCtx = {
+      ...ctx,
+      config: { ...config, auth: { ...config.auth, turnstile: true } },
+    }
+    const protectedRuntime: GrowthRuntime = {
+      ...runtime,
+      config: { ...runtime.config, TURNSTILE_SECRET_KEY: 'turnstile-secret' },
+    }
+    const original = globalThis.fetch
+    let action = ''
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (!url.includes('challenges.cloudflare.com')) return original(input, init)
+      return Response.json({ success: true, action })
+    })
+    const submit = async (feature: 'waitlist' | 'newsletter', tokenAction: string) => {
+      action = tokenAction
+      const address = email()
+      const req = request(address)
+      req.headers.set('x-turnstile-token', 'token')
+      const res = await submitGrowth(req, feature, protectedRuntime, protectedCtx)
+      const table = feature === 'waitlist' ? waitlist : newsletterSubscriber
+      const rows = await db.select().from(table).where(eq(table.email, address))
+      return { status: res.status, rows: rows.length }
+    }
+
+    expect(
+      await submit('waitlist', 'waitlist'),
+      '等候名单必须期望 waitlist：同名令牌应放行',
+    ).toEqual({ status: 200, rows: 1 })
+    expect(
+      await submit('waitlist', 'newsletter'),
+      '等候名单必须期望 waitlist：订阅表单的令牌应被拒（403）且不写入',
+    ).toEqual({ status: 403, rows: 0 })
+    expect(
+      await submit('newsletter', 'newsletter'),
+      '订阅必须期望 newsletter：同名令牌应放行',
+    ).toEqual({ status: 200, rows: 1 })
+    expect(
+      await submit('newsletter', 'waitlist'),
+      '订阅必须期望 newsletter，应拒绝 waitlist 令牌（403）且不写入',
+    ).toEqual({ status: 403, rows: 0 })
   })
 
   it('uses trusted runtime IP for rate limiting with Turnstile disabled and ignores forwarded headers', async () => {

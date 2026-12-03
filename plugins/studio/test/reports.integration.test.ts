@@ -131,7 +131,7 @@ describe('Studio 举报', () => {
       turnstileSecret,
       turnstileToken,
       clientIp,
-      { source: 'studio-report' },
+      { source: 'studio-report', expectedAction: 'studio_report' },
     )
     expect(await reportRows(work)).toEqual([])
     expect(await readWork(work)).toMatchObject({ reportCount: 0 })

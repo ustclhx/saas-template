@@ -5,6 +5,7 @@ import {
   requireTurnstile,
   TURNSTILE_SITEVERIFY_TIMEOUT_MS,
   TURNSTILE_SITEVERIFY_URL,
+  TURNSTILE_TEST_PASS_SECRET,
 } from './protection.ts'
 
 // siteverify 结果分类（design D2）：注入 fetch，不访问外部服务。
@@ -36,7 +37,7 @@ function logs() {
 
 const json = (body: unknown, status = 200) => vi.fn(async () => Response.json(body, { status }))
 const check = (fetch: typeof globalThis.fetch, token: string | null = TOKEN) =>
-  checkTurnstile(SECRET, token, IP, { source: 'auth', fetch })
+  checkTurnstile(SECRET, token, IP, { source: 'auth', expectedAction: 'sign-in', fetch })
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -45,7 +46,7 @@ afterEach(() => {
 describe('checkTurnstile', () => {
   it('2xx 且 success === true 时放行，请求带 secret、令牌、IP 与超时 signal', async () => {
     const log = logs()
-    const fetch = json({ success: true })
+    const fetch = json({ success: true, action: 'sign-in' })
     expect(await check(fetch)).toEqual({ outcome: 'passed' })
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe(TURNSTILE_SITEVERIFY_URL)
@@ -72,6 +73,7 @@ describe('checkTurnstile', () => {
     const started = Date.now()
     const result = await checkTurnstile(SECRET, TOKEN, IP, {
       source: 'growth',
+      expectedAction: 'waitlist',
       fetch,
       timeoutMs: 50,
     })
@@ -99,7 +101,12 @@ describe('checkTurnstile', () => {
       })
       return new Response(stream, { status: 200 })
     })
-    const result = await checkTurnstile(SECRET, TOKEN, IP, { source: 'auth', fetch, timeoutMs: 50 })
+    const result = await checkTurnstile(SECRET, TOKEN, IP, {
+      source: 'auth',
+      expectedAction: 'sign-in',
+      fetch,
+      timeoutMs: 50,
+    })
     expect(result).toEqual({ outcome: 'unavailable', reason: 'timeout' })
     expect(log.warn()[0]).toMatchObject({ reason: 'timeout' })
   })
@@ -201,14 +208,83 @@ describe('checkTurnstile', () => {
   })
 
   it('2048 字符的令牌仍调用 siteverify', async () => {
-    const fetch = json({ success: true })
+    const fetch = json({ success: true, action: 'sign-in' })
     expect(await check(fetch, 'x'.repeat(2048))).toEqual({ outcome: 'passed' })
+  })
+})
+
+// update-turnstile-action design D2：只有官方始终通过的测试 secret、且响应不含 action 时免核对。
+describe('checkTurnstile 动作名核对', () => {
+  const checkWith = (secret: string, body: unknown) =>
+    checkTurnstile(secret, TOKEN, IP, {
+      source: 'auth',
+      expectedAction: 'sign-in',
+      fetch: json(body),
+    })
+
+  it('生产 secret：动作名一致时放行（不误拒绝）', async () => {
+    expect(await checkWith(SECRET, { success: true, action: 'sign-in', hostname: 'x' })).toEqual({
+      outcome: 'passed',
+    })
+  })
+
+  it.each([
+    ['动作名属于另一个入口', { success: true, action: 'sign-up' }],
+    ['动作名为空字符串', { success: true, action: '' }],
+    ['响应不含动作名', { success: true }],
+    ['动作名不是字符串', { success: true, action: null }],
+    [
+      '响应自称测试 key 结果但不含动作名',
+      { success: true, metadata: { result_with_testing_key: true } },
+    ],
+  ])('生产 secret：%s → rejected（不误跳过），不记日志', async (_name, body) => {
+    const log = logs()
+    expect(await checkWith(SECRET, body)).toEqual({ outcome: 'rejected' })
+    expect(log.warn()).toEqual([])
+    expect(log.error()).toEqual([])
+  })
+
+  it('生产 secret：调用方未传 expectedAction（旧签名的 JS 调用）且响应不含动作名 → rejected', async () => {
+    const options = { source: 'auth', fetch: json({ success: true }) } as unknown as Parameters<
+      typeof checkTurnstile
+    >[3]
+    expect(await checkTurnstile(SECRET, TOKEN, IP, options)).toEqual({ outcome: 'rejected' })
+  })
+
+  it('官方始终通过的测试 secret：响应不含动作名时放行（与实测响应一致）', async () => {
+    const body = {
+      success: true,
+      'error-codes': [],
+      challenge_ts: '2026-12-03T04:04:22.072Z',
+      hostname: 'example.com',
+      metadata: { result_with_testing_key: true },
+    }
+    expect(await checkWith(TURNSTILE_TEST_PASS_SECRET, body)).toEqual({ outcome: 'passed' })
+  })
+
+  it('官方测试 secret：响应带了不一致的动作名时仍拒绝', async () => {
+    expect(
+      await checkWith(TURNSTILE_TEST_PASS_SECRET, { success: true, action: 'sign-up' }),
+    ).toEqual({ outcome: 'rejected' })
+  })
+
+  it('始终失败的测试 secret 照旧 rejected', async () => {
+    expect(
+      await checkWith('2x0000000000000000000000000000000AA', {
+        success: false,
+        'error-codes': ['invalid-input-response'],
+      }),
+    ).toEqual({ outcome: 'rejected' })
   })
 })
 
 describe('requireTurnstile', () => {
   const require = (result: Awaited<ReturnType<typeof checkTurnstile>>) =>
-    requireTurnstile(SECRET, TOKEN, IP, { source: 'studio-report', check: async () => result })
+    requireTurnstile(SECRET, TOKEN, IP, {
+      source: 'studio-report',
+      expectedAction: 'studio_report',
+      check: async () => result,
+    })
 
   it('passed 时不抛错', async () => {
     await expect(require({ outcome: 'passed' })).resolves.toBeUndefined()
@@ -248,12 +324,14 @@ describe('requireTurnstile', () => {
     const fetch = vi.fn()
     await requireTurnstile(SECRET, TOKEN, null, {
       source: 'growth',
+      expectedAction: 'newsletter',
       check,
       fetch,
       timeoutMs: 10,
     })
     expect(check).toHaveBeenCalledExactlyOnceWith(SECRET, TOKEN, null, {
       source: 'growth',
+      expectedAction: 'newsletter',
       fetch,
       timeoutMs: 10,
     })
