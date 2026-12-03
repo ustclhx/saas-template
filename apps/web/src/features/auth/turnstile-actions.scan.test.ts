@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { AUTH_TURNSTILE_ACTIONS, TURNSTILE_ACTIONS, type TurnstileAction } from '@saas/auth'
-// TypeScript 7 只提供词法扫描器的 JS 接口（unstable），足够按语法拆实参并跳过注释
-import { SyntaxKind } from 'typescript/unstable/ast'
-import { createScanner } from 'typescript/unstable/ast/scanner'
+// TypeScript 7 的 JS 接口只有 unstable 子路径；用 oxc-parser 的稳定接口按 TS/TSX 语法解析，
+// 调用与属性都从语法树读取：注释、模板插值、JSX 都不会被误读。
+import { type Node, parseSync, Visitor } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
 
 // update-turnstile-action：服务端按入口核对 siteverify 返回的动作名，前端 useTurnstile 传的动作名
@@ -23,17 +23,17 @@ const UI_DIRS = [
 ]
 const SERVER_DIRS = ['apps/web/src', ...plugins.map((plugin) => `plugins/${plugin}/src`)]
 
-/** authClient 方法 → Better Auth 接口路径（长的写在前面，避免 requestPasswordReset 先匹配） */
+/** authClient 方法（被调用成员的末尾路径）→ Better Auth 接口路径 */
 const AUTH_CLIENT_PATHS: readonly [string, keyof typeof AUTH_TURNSTILE_ACTIONS][] = [
-  ['emailOtp.requestPasswordReset(', '/email-otp/request-password-reset'],
-  ['emailOtp.sendVerificationOtp(', '/email-otp/send-verification-otp'],
-  ['forgetPassword.emailOtp(', '/forget-password/email-otp'],
-  ['signUp.email(', '/sign-up/email'],
-  ['signIn.email(', '/sign-in/email'],
-  ['signIn.emailOtp(', '/sign-in/email-otp'],
-  ['signIn.magicLink(', '/sign-in/magic-link'],
-  ['requestPasswordReset(', '/request-password-reset'],
-  ['sendVerificationEmail(', '/send-verification-email'],
+  ['emailOtp.requestPasswordReset', '/email-otp/request-password-reset'],
+  ['emailOtp.sendVerificationOtp', '/email-otp/send-verification-otp'],
+  ['forgetPassword.emailOtp', '/forget-password/email-otp'],
+  ['signUp.email', '/sign-up/email'],
+  ['signIn.email', '/sign-in/email'],
+  ['signIn.emailOtp', '/sign-in/email-otp'],
+  ['signIn.magicLink', '/sign-in/magic-link'],
+  ['requestPasswordReset', '/request-password-reset'],
+  ['sendVerificationEmail', '/send-verification-email'],
 ]
 
 /**
@@ -88,65 +88,77 @@ function files(dir: string): string[] {
     .map((file) => relative(ROOT, join(absolute, file)).split(sep).join('/'))
 }
 
-/**
- * 用 TypeScript 自带的词法扫描器读出调用的实参（跳过注释与空白），每个实参为其词法单元，
- * 按顶层逗号拆分。`open` 是调用的 `(` 在源码中的位置。实参只是普通表达式，从 `(` 开始扫描不受文件里 JSX 的影响。
- */
-function callArgs(source: string, open: number): string[][] {
-  const scanner = createScanner(true, 0, source, open)
-  if (scanner.scan() !== SyntaxKind.OpenParenToken) throw new Error('调用位置不是左括号')
-  const args: string[][] = [[]]
-  let depth = 0
-  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
-    if (OPEN.has(kind)) depth++
-    if (CLOSE.has(kind)) {
-      if (depth === 0) return args.filter((arg) => arg.length > 0)
-      depth--
-    }
-    if (kind === SyntaxKind.CommaToken && depth === 0) args.push([])
-    else args.at(-1)?.push(scanner.getTokenText())
-  }
-  throw new Error('调用缺少右括号')
-}
-const OPEN = new Set([
-  SyntaxKind.OpenParenToken,
-  SyntaxKind.OpenBracketToken,
-  SyntaxKind.OpenBraceToken,
-])
-const CLOSE = new Set([
-  SyntaxKind.CloseParenToken,
-  SyntaxKind.CloseBracketToken,
-  SyntaxKind.CloseBraceToken,
-])
+type Call = Extract<Node, { type: 'CallExpression' }>
 
-/** 源码中某个函数的全部调用位置（返回各自 `(` 的下标），跳过注释里提到的同名调用 */
-function callSites(source: string, pattern: RegExp): number[] {
-  return [...source.matchAll(pattern)]
-    .filter((match) => {
-      const line = source.slice(source.lastIndexOf('\n', match.index) + 1, match.index).trim()
-      return !line.startsWith('//') && !line.startsWith('*') && !line.startsWith('/*')
-    })
-    .map((match) => match.index + match[0].length - 1)
+interface Parsed {
+  source: string
+  /** 全部调用，按源码位置排序 */
+  calls: Call[]
+  comments: readonly { start: number; end: number }[]
+}
+
+/** 按文件扩展名解析为 TS 或 TSX；语法错误直接失败，避免漏扫 */
+function parse(source: string, file = 'inline.ts'): Parsed {
+  const result = parseSync(file, source)
+  if (result.errors.length > 0)
+    throw new Error(`${file} 解析失败：${result.errors.map((error) => error.message).join('; ')}`)
+  const calls: Call[] = []
+  new Visitor({ CallExpression: (node) => void calls.push(node) }).visit(result.program)
+  calls.sort((a, b) => a.start - b.start)
+  return { source, calls, comments: result.comments }
+}
+
+/** 被调用者的点号路径，如 `authClient().signIn.email`；不是标识符、调用或成员访问时为空 */
+function calleePath(node: Node): string | undefined {
+  if (node.type === 'Identifier') return node.name
+  if (node.type === 'CallExpression') {
+    const callee = calleePath(node.callee)
+    return callee === undefined ? undefined : `${callee}()`
+  }
+  if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
+    const object = calleePath(node.object)
+    return object === undefined ? undefined : `${object}.${node.property.name}`
+  }
+  return undefined
+}
+
+const callsTo = (parsed: Parsed, names: readonly string[]) =>
+  parsed.calls.filter((call) => names.includes(calleePath(call.callee) ?? ''))
+
+/** 节点的源码写法：去掉其中的注释，空白合并为一个空格 */
+function text(parsed: Parsed, node: { start: number; end: number }): string {
+  let out = ''
+  let at = node.start
+  for (const comment of parsed.comments) {
+    if (comment.end <= node.start || comment.start >= node.end) continue
+    out += `${parsed.source.slice(at, comment.start)} `
+    at = comment.end
+  }
+  return `${out}${parsed.source.slice(at, node.end)}`.replace(/\s+/g, ' ').trim()
 }
 
 interface ClientCall {
   file: string
   arg: string | undefined
-  /** 本次调用到同文件下一处 useTurnstile 之间的源码（即同一个表单组件） */
-  segment: string
+  /** 本次调用到同文件下一处 useTurnstile 之间（即同一个表单组件）调用到的成员路径 */
+  callees: string[]
 }
 
 function clientCalls(): ClientCall[] {
   const calls: ClientCall[] = []
   for (const file of [...new Set(UI_DIRS.flatMap(files))]) {
     if (file === 'apps/web/src/features/auth/turnstile.tsx') continue
-    const source = readFileSync(join(ROOT, file), 'utf8')
-    const opens = callSites(source, /\buseTurnstile\(/g)
-    opens.forEach((open, i) => {
+    const parsed = parse(readFileSync(join(ROOT, file), 'utf8'), file)
+    const sites = callsTo(parsed, ['useTurnstile'])
+    sites.forEach((site, i) => {
+      const end = sites[i + 1]?.start ?? parsed.source.length
+      const action = site.arguments[1]
       calls.push({
         file,
-        arg: callArgs(source, open)[1]?.join(' '),
-        segment: source.slice(open, opens[i + 1] ?? source.length),
+        arg: action === undefined ? undefined : text(parsed, action),
+        callees: parsed.calls
+          .filter((call) => call.start >= site.start && call.start < end)
+          .flatMap((call) => calleePath(call.callee) ?? []),
       })
     })
   }
@@ -155,22 +167,28 @@ function clientCalls(): ClientCall[] {
 
 /**
  * 一段源码里每处 requireTurnstile / checkTurnstile 调用第 4 个实参中 `expectedAction` 的完整写法
- * （词法单元以空格连接，注释不计）；没有该项或 options 不是对象字面量时记为 `(缺失)`。
+ * （注释不计）；没有该项或 options 不是对象字面量时记为 `(缺失)`。
  */
-function expectedActionsIn(source: string): string[] {
-  return callSites(source, /\b(?:requireTurnstile|checkTurnstile)\(/g).map((open) => {
-    const options = callArgs(source, open)[3] ?? []
-    if (options[0] !== '{' || options.at(-1) !== '}') return '(缺失)'
-    const properties = callArgs(`(${options.slice(1, -1).join(' ')})`, 0)
-    const property = properties.find((tokens) => tokens[0] === 'expectedAction')
-    if (property === undefined) return '(缺失)'
+function expectedActionsIn(source: string, file?: string): string[] {
+  const parsed = parse(source, file)
+  return callsTo(parsed, ['requireTurnstile', 'checkTurnstile']).map((call) => {
+    const options = call.arguments[3]
+    if (options?.type !== 'ObjectExpression') return '(缺失)'
+    const property = options.properties.find(
+      (entry) =>
+        entry.type === 'Property' &&
+        !entry.computed &&
+        entry.key.type === 'Identifier' &&
+        entry.key.name === 'expectedAction',
+    )
+    if (property?.type !== 'Property') return '(缺失)'
     // 简写 `{ expectedAction }` 等同于 `expectedAction: expectedAction`
-    return property.length === 1 ? 'expectedAction' : property.slice(2).join(' ')
+    return text(parsed, property.value)
   })
 }
 
 const serverExpectedActions = (file: string) =>
-  expectedActionsIn(readFileSync(join(ROOT, file), 'utf8'))
+  expectedActionsIn(readFileSync(join(ROOT, file), 'utf8'), file)
 
 const literal = (arg: string) => /^'([\w-]+)'$/.exec(arg)?.[1]
 
@@ -184,9 +202,11 @@ function resolve(call: ClientCall): { actions: readonly string[] } | { error: st
       ? { actions: other.actions }
       : { error: `${call.file} 的动作名写法与 OTHER_ENTRIES 登记的不同。${HOW_TO_FIX}` }
   const paths = new Set(
-    AUTH_CLIENT_PATHS.filter(([method]) => call.segment.includes(method)).map(([, path]) => path),
+    AUTH_CLIENT_PATHS.filter(([method]) =>
+      call.callees.some((callee) => callee === method || callee.endsWith(`.${method}`)),
+    ).map(([, path]) => path),
   )
-  // requestPasswordReset( 也会匹配到 emailOtp.requestPasswordReset(，去掉被包含的短匹配
+  // requestPasswordReset 也会匹配到 emailOtp.requestPasswordReset，去掉被包含的短匹配
   if (paths.has('/email-otp/request-password-reset')) paths.delete('/request-password-reset')
   const [path, ...rest] = paths
   if (path === undefined || rest.length > 0)
@@ -246,11 +266,37 @@ describe('Turnstile 动作名前后端一致', () => {
     expect(expectedActionsIn('// 不要直接 requireTurnstile(a, b, c, {})')).toEqual([])
   })
 
+  it('行首块注释结束后，同一行的真实调用要统计', () => {
+    expect(
+      expectedActionsIn(
+        "/* 先校验 */ await requireTurnstile(a, b, c, { expectedAction: 'login' })",
+      ),
+    ).toEqual(["'login'"])
+  })
+
+  it('多行块注释里没有星号前缀的示例调用不算', () => {
+    expect(
+      expectedActionsIn(`/*
+  示例：
+  requireTurnstile(secret, token, ip, { expectedAction: 'example' })
+*/
+export const x = 1`),
+    ).toEqual([])
+  })
+
+  it('实参里的模板插值含括号与逗号时，仍读对后面的实参', () => {
+    expect(
+      expectedActionsIn(
+        "await requireTurnstile(a, `${token(1, 2)})`, c, { expectedAction: 'signup' })",
+      ),
+    ).toEqual(["'signup'"])
+  })
+
   it('服务端调用 requireTurnstile / checkTurnstile 的文件都已登记', () => {
     const servers = new Set(OTHER_ENTRIES.map((entry) => entry.server))
     for (const file of [...new Set(SERVER_DIRS.flatMap(files))]) {
-      const source = readFileSync(join(ROOT, file), 'utf8')
-      if (!/\b(requireTurnstile|checkTurnstile)\(/.test(source)) continue
+      const parsed = parse(readFileSync(join(ROOT, file), 'utf8'), file)
+      if (callsTo(parsed, ['requireTurnstile', 'checkTurnstile']).length === 0) continue
       expect(
         servers.has(file),
         `${file} 校验了 Turnstile 但没有登记到 OTHER_ENTRIES。${HOW_TO_FIX}`,
