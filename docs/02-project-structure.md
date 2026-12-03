@@ -272,13 +272,15 @@ export default {
 ## 5. 本地集成测试数据库
 
 Vitest 通过 `resolveTestDatabase()` 解析测试连接串，每项优先读取进程环境，再读取 `.env.worktree`。
+设置了 `CI` 时只读取进程环境，不读取 `.env.worktree`：`CI=1 pnpm test` 与模板同步工具的验证在工作区里也只跑单元测试。
+解析到连接串时打印所用库名，测试失败时可从日志确认连的是哪个库。
 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` 使用 `app` 账号，`MIGRATION_DATABASE_URL`
 使用 `migrator` 账号，两者须指向同一隔离库。库名可用 `<项目>_wt_<名称>` 或 `<项目>_test`（可加后缀），CI 另接受 `<项目>_ci`（可加后缀）。
 
 两处均未配置时，启用了 `devFallback` 的测试配置在本地使用 `<项目>_test`。连接参数优先采用
 `apps/web/.dev.vars` 或根目录 `.env` 中指向 `_dev` 库的配置，其次读取本地 Compose 的 `POSTGRES_DB` 与字面端口映射，最后使用模板默认值。
 需要指定不同的隔离库或运行要求 `required: true` 的测试时，配置上面的一对连接串。
-CI 不推导本地测试连接串，未配置时只运行允许离线执行的测试。
+CI 不推导本地测试连接串，也不读取 `.env.worktree`，未在进程环境配置时只运行允许离线执行的测试。
 
 主 checkout 首次运行前，启动本地 PostgreSQL 并创建空的 `<项目>_test` 库。
 使用项目自带的 Compose 时，在仓库根运行以下命令。

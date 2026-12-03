@@ -46,6 +46,7 @@ import { planUpgrades, reconcileMigrations } from './template-sync/upgrades.mjs'
 /** @type {Runner} */
 export function defaultRunner(command, args, { cwd }) {
   // 与生成器自检一致：CI 模式只跑单元测试，清除数据库连接，避免对使用者的本地库执行集成测试。
+  // CI 模式下测试库只认显式环境变量，不读工作区的 .env.worktree（packages/db/test-database.ts）。
   const env = { ...process.env, CI: 'true', TURBO_ENV_MODE: 'loose', TURBO_TELEMETRY_DISABLED: '1' }
   for (const key of Object.keys(env)) {
     if (/DATABASE_URL|HYPERDRIVE_LOCAL_CONNECTION_STRING/.test(key)) delete env[key]
@@ -450,6 +451,8 @@ export async function runSync(options) {
       upgrades,
       migrationComparison: reconcileMigrations(upgrades, plan),
     }
+    /** 失败步骤的完整输出：报告只写最后一行，完整输出与报告放在一起 */
+    const failureLogs = []
     const finish = async (status) => {
       const reportPath = resolve(
         options.report ??
@@ -460,6 +463,14 @@ export async function runSync(options) {
           ),
       )
       await mkdir(dirname(reportPath), { recursive: true })
+      for (const [index, failure] of failureLogs.entries()) {
+        const logPath = reportPath.replace(/\.md$/, '') + `.${index + 1}-${failure.slug}.log`
+        await writeFile(logPath, failure.output)
+        failure.check.detail = [failure.check.detail, `完整输出：${logPath}`]
+          .filter(Boolean)
+          .join('。')
+        log(`${failure.check.name}失败，完整输出：${logPath}`)
+      }
       await writeFile(reportPath, renderReport(report))
       log(`同步报告：${reportPath}`)
       return { status, branch, reportPath, report }
@@ -503,13 +514,19 @@ export async function runSync(options) {
       log(`运行 ${label}`)
       const result = runner(command, args, { cwd: project })
       const ok = result.status === 0
-      report.checks.push({
+      const check = {
         name,
         command: label,
         status: ok ? 'pass' : 'fail',
         detail: ok ? undefined : [lastLine(result.output), failureHint].filter(Boolean).join('。'),
-      })
+      }
+      report.checks.push(check)
       if (!ok) {
+        failureLogs.push({
+          check,
+          slug: args.join('-').replace(/[^\w-]+/g, '') || command,
+          output: result.output,
+        })
         failed = true
         if (failureHint) log(failureHint)
       }

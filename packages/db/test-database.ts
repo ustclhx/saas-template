@@ -260,7 +260,10 @@ export function resolveTestDatabase(
 ): TestDatabase | undefined {
   const env = options.env ?? process.env
   const root = options.root ?? repoRoot()
-  const read = options.read ?? ((name) => readLocalEnv(name, env, root))
+  // CI 模式只认显式传入的连接串：不读工作区的 .env.worktree，否则「CI=1 只跑单元测试」会连上该工作区的库
+  // （模板同步工具的验证即以 CI 模式运行，曾因此在留有其他数据的工作区库上跑集成测试而随机失败）。
+  const read =
+    options.read ?? ((name) => (env.CI ? env[name] || undefined : readLocalEnv(name, env, root)))
   const appUrl = read(HYPERDRIVE_ENV)
   const migratorUrl = read(MIGRATION_ENV)
   if (!appUrl && !migratorUrl) {
@@ -284,5 +287,7 @@ export function resolveTestDatabase(
       isolationHelp(label, `${HYPERDRIVE_ENV} 与 ${MIGRATION_ENV} 必须同时配置`, root),
     )
   assertIsolatedTestDatabase({ app: appUrl, migrator: migratorUrl }, label, env, root)
+  // 打印所用库名，测试失败时可从日志确认连的是哪个库
+  console.info(`[${label}] 使用测试库 ${databaseName(appUrl)}（${new URL(appUrl).host}）`)
   return { appUrl, migratorUrl }
 }

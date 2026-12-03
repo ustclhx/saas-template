@@ -295,6 +295,12 @@ test('--branch advances a completed sync on the same branch and leaves main unto
     runner: stubRunner({ fail: ['pnpm build'] }).runner,
   })
   assert.equal(failed.status, 'failed')
+  // 失败步骤的完整输出写在报告旁，报告里给出路径
+  const build = failed.report.checks.find((check) => check.command === 'pnpm build')
+  const logPath = build.detail.match(/完整输出：(\S+\.log)/)?.[1]
+  assert.ok(logPath, build.detail)
+  assert.equal(await readFile(logPath, 'utf8'), 'pnpm build failed')
+  assert.match(await readFile(failed.reportPath, 'utf8'), /完整输出：/)
   const resumed = await runSync({ ...options, branch, to: last })
   assert.equal(resumed.status, 'synced')
   assert.equal(resumed.report.resumed, true)

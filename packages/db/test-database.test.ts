@@ -197,6 +197,18 @@ describe('resolveTestDatabase', () => {
     })
   })
 
+  it('CI 模式不读工作区的 .env.worktree，只认显式环境变量，并打印所用库名', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const db = pair('saas_wt_sync')
+    writeFileSync(join(root, '.env.worktree'), `${APP}=${db[APP]}\n${MIGRATOR}=${db[MIGRATOR]}\n`)
+    // 模板同步工具以 CI 模式跑验证：工作区库里可能留着其他测试数据，不能连上
+    expect(resolveTestDatabase('t', { env: { CI: 'true' }, root })).toBeUndefined()
+    const expected = { appUrl: db[APP], migratorUrl: db[MIGRATOR] }
+    expect(resolveTestDatabase('t', { env: {}, root })).toEqual(expected)
+    expect(resolveTestDatabase('t', { env: { CI: 'true', ...db }, root })).toEqual(expected)
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('saas_wt_sync'))
+  })
+
   it('devFallback：CI 无连接串时跳过集成测试', () => {
     writeFileSync(join(root, '.env'), `DATABASE_URL=${url('app', 'xuanxue_dev')}\n`)
     expect(
