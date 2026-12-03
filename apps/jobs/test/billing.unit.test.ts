@@ -218,6 +218,46 @@ describe('billing jobs', () => {
     expect(billingJobOutcome({ failed: 1 })).toBe('failed')
     expect(billingJobOutcome(undefined)).toBe('failed')
   })
+  it('logs each scheduled job outcome without identifiers, including recovery stopped at its cap', async () => {
+    const lines: Record<string, unknown>[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => {
+      lines.push(JSON.parse(line))
+    })
+    const finished = () =>
+      Object.fromEntries(
+        lines
+          .filter((line) => line.event === 'billing.job_finished')
+          .map(({ job, outcome, durationMs, ...rest }) => {
+            // 载荷只有任务、结果、耗时与日志上下文，没有结果里的订阅、空间或用户编号
+            expect(Object.keys(rest).sort()).toEqual(['event', 'level'])
+            expect(typeof durationMs).toBe('number')
+            return [job, outcome]
+          }),
+      )
+    // 回调补跑取满 100 条（均已补跑过，直接跳过）：可能还有积压，记为提前结束
+    db.results.push(Array.from({ length: 100 }, (_, index) => ({ id: `${index}` })))
+    for (let index = 0; index < 100; index++)
+      db.results.push([{ id: `${index}`, status: 'ignored' }], [{ id: 'marker' }])
+    await runBillingSchedule(BILLING_RETRY_CRON, env)
+    expect(finished()).toEqual({
+      hold_sweep: 'completed',
+      delivery_recovery: 'stopped',
+      compensation: 'completed',
+      refund_notifications: 'completed',
+    })
+    lines.length = 0
+    mocks.cleanup.mockResolvedValue({
+      cleared: 0,
+      guard: { processed: 0, capReached: false, tripped: [{ reason: 'clock-skew' }] },
+    })
+    mocks.subscription.mockResolvedValue({ processed: 0, failures: [{ workspaceId: id }] })
+    await expect(runBillingSchedule(BILLING_DAILY_CRON, env)).rejects.toThrow()
+    expect(finished()).toEqual({
+      refund_contact_cleanup: 'stopped',
+      subscription_reconciliation: 'failed',
+      credit_reconciliation: 'completed',
+    })
+  })
   it('acks invalid envelopes without initializing providers or touching the database', async () => {
     const messages = [
       message(null),
@@ -340,7 +380,10 @@ describe('billing jobs', () => {
   })
   it('bounds notification-gap recovery and records only successful postprocessing', async () => {
     db.results.push([{ id }], [{ id, status: 'processed' }], [])
-    expect(await recoverBillingDeliveries(createBillingContext(env))).toEqual({ failures: [] })
+    expect(await recoverBillingDeliveries(createBillingContext(env))).toMatchObject({
+      failures: [],
+      guard: { processed: 1, capReached: false },
+    })
     expect(db.query.limit).toHaveBeenCalledWith(100)
     expect(db.insert).toHaveBeenCalledOnce()
     const mail = mocks.flush.mock.calls[0]?.[0]

@@ -22,7 +22,12 @@ import { plausibleSite } from '@saas/config'
 import { auditLog, type Database, webhookEvent } from '@saas/db'
 import type { EmailQueueMessage } from '@saas/email/queue'
 import type { DatabaseAccess, KeyValueStore, QueueProducer } from '@saas/platform'
-import { type BulkJobDefinition, defineBulkJob, utcDay } from '@saas/shared/bulk-job'
+import {
+  type BulkJobDefinition,
+  bulkJobOutcome,
+  defineBulkJob,
+  utcDay,
+} from '@saas/shared/bulk-job'
 import { log } from '@saas/shared/log'
 import { and, asc, eq, inArray, notExists, sql } from 'drizzle-orm'
 import templateConfig from '../../../template.config.ts'
@@ -157,7 +162,11 @@ export async function recoverBillingDeliveries(context: BillingContext) {
       failures.push(row.id)
     }
   }
-  return { failures }
+  // 取满一轮上限说明可能还有积压：结果日志记为提前结束。任务声明为 kind: 'none'，不发上限告警。
+  return {
+    failures,
+    guard: bulkJobOutcome({ processed: rows.length, cap: BILLING_RECOVERY_LIMIT }),
+  }
 }
 
 export interface BillingScheduleFeatures {
@@ -316,7 +325,7 @@ export const BILLING_JOBS: readonly BillingJob[] = [
     cron: BILLING_RETRY_CRON,
     requires: ['billing'],
   },
-  // 退款联系邮箱清理只访问本地数据库、几秒内结束，排在每日触发器最前：不被后面可能很慢的
+  // 退款联系邮箱清理只访问本地数据库、不调用外部服务，排在每日触发器最前：不被后面可能很慢的
   // 订阅对账（逐条读取支付平台）拖到平台 15 分钟上限而跳过。
   {
     ...defineBulkJob<BillingJobContext, JobResult & WithGuard>({
