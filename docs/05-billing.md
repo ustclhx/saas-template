@@ -414,9 +414,27 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 生产切换前逐项完成以下清单；本 change 只交付代码与离线验证，未配置 live 凭据或执行真实收款：
 
 - [ ] 解决 [路线图 Q9](./08-roadmap.md#待决事项)：确认 Stripe 正式收款主体及支持地区、账户归属；若选择仅 PayPal 或 MoR，按最终方案配置启用的 provider。代码支持 live 不代表主体已获批准。
-- [ ] 为生产配置独立数据库、KV、队列、域名与价格对象。不要复用测试数据库的 customer、subscription、payment、price ID；现有 `billing:sync` 仍要求 `BILLING_SYNC_MODE=test`，不能用它创建 live 价格。
+- [ ] 为生产配置独立数据库、KV、队列、域名与价格对象。不要复用测试数据库的 customer、subscription、payment、price ID；`billing:sync` 仍要求 `BILLING_SYNC_MODE=test`，不能用它创建 live 价格。Stripe live 价格用 `billing:sync-stripe-live`（见下文「Stripe live 价格映射」），先演练、经使用者确认后再写入。
 - [ ] 在生产 web **和** jobs 配置 `SENTRY_ENVIRONMENT=production`、`PAYMENT_MODE=live`；staging 继续 `PAYMENT_MODE=test`，不修改 staging secrets。生产配置由上线任务单独建立。
 - [ ] 分别为两个 Worker 配置生产 `STRIPE_SECRET_KEY`（优先有足够业务权限的 `rk_live_`）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
 - [ ] 在 Stripe live 环境登记 `https://<生产域名>/api/billing/webhooks/stripe`，订阅 §2 的事件并匹配固定 API 版本；取此 live endpoint 的 signing secret。不要复用 test endpoint 或本地 `stripe listen` secret；签名不通过或事件模式错配都会拒绝入账。
 - [ ] 在 PayPal live 应用取得生产 `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET`，登记 `https://<生产域名>/api/billing/webhooks/paypal` 并订阅 §2 所需事件，将此 live webhook ID 配到两个 Worker 的 `PAYPAL_WEBHOOK_ID`。Sandbox 应用、账号、ID 与当前验收 runbook 保持独立。
 - [ ] 上线负责人完成受控真实付款、订阅、退款、回调和 Jobs 对账验收，核对后台 live 标识、账务幂等和积分。回滚到已验证部署；已有 live 账务的数据库不能直接切回 test。
+
+### Stripe live 价格映射（`billing:sync-stripe-live`）
+
+按目录（`packages/billing/src/catalog.ts`，衍生项目改成自己的价目）在 Stripe live 账户创建 Product / Price，并把 Price ID 写回 `plan_price`。生产库需已跑过 `billing:seed`（Stripe 占位行）。脚本只读显式注入的进程环境，不读 `.env.local`；目标库名必须与 `BILLING_SYNC_DATABASE_CONFIRM` 一致。
+
+```sh
+# 演练：只列出现状和将创建的价格，不调用 Stripe、不写库，不需要 Stripe 密钥（可用只读库连接）
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<只读库 URL> \
+BILLING_SYNC_DATABASE_CONFIRM=<库名> pnpm billing:sync-stripe-live
+# 写入：应用库连接 + live 密钥（sk_live_ 或 rk_live_，需 Products / Prices 写权限）
+STRIPE_SECRET_KEY=… CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<应用库 URL> \
+BILLING_SYNC_DATABASE_CONFIRM=<库名> BILLING_SYNC_CONFIRM=stripe-live pnpm billing:sync-stripe-live
+```
+
+- 写入会在 live 账户创建对象：先把演练输出交给使用者确认，再执行写入。
+- 重跑幂等：已映射的价格按原 Price ID 核对，不改指向；目录外的历史占位单独标注，不计入新增，也不会创建。
+- 只处理 Stripe。PayPal 积分包是一次性订单，没有远端 Plan（见 P2 验收记录）；PayPal live 订阅价格不在本脚本范围。
+
