@@ -45,6 +45,7 @@ import { AppError, newId, toErrorResponse } from '@saas/shared'
 import { log, setLogContext } from '@saas/shared/log'
 import { and, eq, inArray, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { requireFeature } from '../../server/feature-gates.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { resolveWorkspaceBySlug } from '../../server/workspace-context.ts'
 import { sessionFaultAccess } from './fault-access.ts'
@@ -212,6 +213,8 @@ export async function startWorkspaceChat(
   },
   deps: WorkspaceChatDeps,
 ) {
+  // 站内对话与公开补全接口共用这里；文字对话关闭时不进业务处理（路由层已先 404，这里兜住新入口）
+  requireFeature('aiText')
   const { db } = deps
   const textConfig = deps.textConfig ?? templateConfig.ai.text
   if (input.thinking !== undefined && !textConfig.thinking.userToggle)

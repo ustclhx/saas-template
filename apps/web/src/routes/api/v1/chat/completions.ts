@@ -2,6 +2,7 @@ import { AppError } from '@saas/shared'
 import { createFileRoute } from '@tanstack/react-router'
 import { getAiHttpDeps } from '../../../../features/ai/runtime.ts'
 import { apiError, handleCompletions } from '../../../../features/api-keys/completions.ts'
+import { disabledFeatureResponse } from '../../../../server/feature-gates.ts'
 import { templateConfig } from '../../../../server/template-config.ts'
 
 const unsupported = () =>
@@ -23,7 +24,8 @@ export const Route = createFileRoute('/api/v1/chat/completions')({
       DELETE: unsupported,
       OPTIONS: unsupported,
       POST: ({ request }) => {
-        if (!templateConfig.billing.enabled) return new Response('Not Found', { status: 404 })
+        const disabled = disabledFeatureResponse('billing', 'aiText')
+        if (disabled) return disabled
         return handleCompletions(request, { ...getAiHttpDeps(), config: templateConfig })
       },
     },

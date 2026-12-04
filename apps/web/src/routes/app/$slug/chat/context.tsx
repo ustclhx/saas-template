@@ -1,13 +1,18 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, notFound } from '@tanstack/react-router'
 import { getPickerModels } from '../../../../features/ai/model-picker.functions.ts'
 import { getTemporarySubjectChat } from '../../../../features/ai/subject-chat.functions.ts'
 import { TemporarySubjectChat } from '../../../../features/ai/subject-chat.tsx'
+import { templateConfig } from '../../../../server/template-config.ts'
 
 /**
  * 临时上下文对话页（add-subject-chat design 决策 4）：地址只带签名令牌，上下文正文留在服务端 KV。
  * 令牌无效时提示并返回对话列表；过期时引导回签发时的原页面。
  */
 export const Route = createFileRoute('/app/$slug/chat/context')({
+  // 文字对话关闭时整组对话页不存在（服务端入口同样 404，见 server/feature-gates.ts）
+  beforeLoad: () => {
+    if (!templateConfig.billing.enabled || !templateConfig.ai.text.enabled) throw notFound()
+  },
   validateSearch: (search: Record<string, unknown>) => ({
     token: typeof search.token === 'string' ? search.token.slice(0, 1024) : '',
   }),
