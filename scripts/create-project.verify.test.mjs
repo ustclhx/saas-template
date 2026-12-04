@@ -169,8 +169,10 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
     },
     {
       id: 'cf',
-      label: 'Cloudflare 显式选择 --plugins agents',
+      label: 'Cloudflare 显式选择 --plugins agents，只编译英文',
       locale: 'en',
+      // 只英文、关多语言的组合：测试里写死其他语言（如 'zh'）会让副本类型检查失败
+      i18n: 'false',
       plugins: 'agents',
       expectedPlugins: ['agents', 'media'],
     },

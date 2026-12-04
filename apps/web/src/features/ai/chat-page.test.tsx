@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
-import { baseLocale, overwriteGetLocale } from '../../paraglide/runtime.js'
+import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { fakeChatServer, startReply } from './chat-test-stream.ts'
 import type { StoredMessage } from './conversation.ts'
 import type { PickerModel } from './model-picker.ts'
@@ -253,8 +253,10 @@ describe('消息状态', () => {
     expect(incomplete?.textContent).toContain(m.chat_ui_status_incomplete())
   })
 
-  it('中文界面的状态文字为中文', () => {
-    overwriteGetLocale(() => 'zh')
+  // 只编译单一语言的衍生项目没有中文：按实际编译的语言取，不写死字面量（写死会让副本类型检查失败）
+  const zh = locales.find((locale) => String(locale) === 'zh')
+  it.skipIf(!zh)('中文界面的状态文字为中文', () => {
+    overwriteGetLocale(() => zh ?? baseLocale)
     renderPage({ stored: [reply('a1', '回答', 'failed'), reply('a2', '回答', 'aborted')] })
     const [failed, stopped] = assistantItems()
     expect(failed?.textContent).toContain('失败')
