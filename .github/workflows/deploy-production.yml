@@ -159,6 +159,14 @@ jobs:
           fi
           find apps/web/dist/client -type f -name '*.map' -delete
 
+      # IndexNow 只提交这一版新增和 lastmod 变化的网址（docs/analytics.md §6）：部署前记下线上站点地图，
+      # 部署后对比提交。脚本取自 main 的发布工具，失败只告警；未配置 INDEXNOW_KEY 时跳过。
+      - name: Snapshot sitemap for IndexNow
+        continue-on-error: true
+        env:
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
+        run: node "$RELEASE_TOOLS/submit-indexnow.mjs" snapshot "$RUNNER_TEMP/indexnow-before.json" "$PRODUCTION_URL"
+
       - name: Migrate production database
         env:
           MIGRATION_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
@@ -202,11 +210,12 @@ jobs:
           APP_VERSION: ${{ env.DEPLOY_SHA }}
         run: pnpm --filter @saas/web exec playwright test --project production
 
-      # 收录加速，脚本内部吞掉失败；未配置 INDEXNOW_KEY 时跳过（docs/analytics.md）
-      - name: Submit URLs to IndexNow
+      # 只提交部署前后站点地图对比出的新增与 lastmod 变化的网址；失败只告警，不挡发版（docs/analytics.md §6）
+      - name: Submit new and updated URLs to IndexNow
+        continue-on-error: true
         env:
           INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
-        run: node scripts/production/submit-indexnow.mjs "$PRODUCTION_URL"
+        run: node "$RELEASE_TOOLS/submit-indexnow.mjs" changed "$RUNNER_TEMP/indexnow-before.json" "$PRODUCTION_URL"
 
       - name: Upload smoke traces
         if: failure()
