@@ -1,0 +1,94 @@
+# 运营通知渠道与每日心跳
+
+运营通知（`payment.succeeded`、`refund.requested`、`webhook.failed`、`reconciliation.failed`、`queue.dead_letter`、
+`ops.bulk_job.guard_tripped`、`admin.step_up.rescue`，以及每日心跳 `ops.heartbeat`）由 jobs 的 events 队列消费者
+投递到后台配置的渠道。入口：后台 **设置 → 运营通知**。三个渠道互相独立，未配置的渠道直接跳过：
+
+| 渠道 | 需要填写 | 何时投递 |
+|---|---|---|
+| Telegram | Bot token + Chat ID | 两项都有 |
+| Discord | Webhook URL（`discord.com/api/webhooks/...`） | 有 URL |
+| 通用 HTTPS webhook | Webhook 地址，密钥可选 | 有地址 |
+
+地址和密钥只存数据库 `setting` 表，不进 KV 缓存、不回显，审计记录中为 `[REDACTED]`；保存后立即生效。
+输入框留空表示保留已配置值，勾选「清除」才会删除。后台保存与管理员 MCP 的 `settings.set` 共用同一套校验；
+后台保存需要管理员二次验证，经管理员 MCP 改动这些密钥类设置需管理员确认后才写入。
+
+## 接入通用 HTTPS webhook（如运维 bot）
+
+1. 在接收端（运维 bot 的 webhook 触发器等）复制它给出的 **Webhook 地址**；如果它另给了发送方密钥，一并复制。
+2. 后台「HTTPS Webhook」一栏：地址填入「Webhook 地址」。**接收端地址里已带凭据时，密钥留空**：
+   同时带两份凭据会被部分接收端拒收（如返回 400 ambiguous_credential）。接收端要求 `Authorization: Bearer` 时才填密钥。
+3. 地址必须是公网域名的 `https://`，不带端口、用户名密码或 `#` 片段；IP 字面量、`localhost`、
+   `.internal` / `.local` 等内网后缀会被拒绝。密钥只接受 8–512 位可见 ASCII 字符。
+4. 保存后状态显示「已配置」。只填了密钥、没有地址时显示「需配置地址」，不会投递。
+
+## 请求格式
+
+```http
+POST <Webhook 地址>
+Content-Type: application/json
+Authorization: Bearer <密钥>        （只在填了密钥时发送）
+Idempotency-Key: <event>:<sourceId>
+
+{
+  "v": 1,
+  "id": "<event>:<sourceId>",
+  "event": "refund.requested",
+  "sourceId": "<退款申请 ID>",
+  "workspaceId": "<可选>",
+  "amount": 199,
+  "currency": "USD",
+  "text": "New refund request\nReference: ...\n..."
+}
+```
+
+- `amount` 为最小货币单位整数；`workspaceId`、`amount`、`currency`、`count` 等字段视事件可能缺省。
+- `text` 与 Telegram / Discord 的消息文案相同，可直接转发；结构化字段供接收端解析。
+- 接收端应按 `id`（或 `Idempotency-Key`）去重：队列重试与死信重放可能重复投递。
+
+## 失败与重试
+
+- 2xx 才算成功。3xx 不跟随（视为失败），单次请求 5 秒超时。
+- **4xx（408、429 除外）是渠道配置错误**（地址或凭据不对），记为 `OPERATIONS_<渠道>_REJECTED`，不可重试：
+  这条通知直接进死信，日志记 `operations.channel_rejected`（只含渠道和状态码）。死信消费者为它发「死信」告警时
+  若同一渠道再次拒收，死信已落库即确认，不会每分钟重投到同一个坏渠道。改正后台配置后，之后的通知恢复投递。
+- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`），消息按队列策略重试，耗尽后进入死信。
+- 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`（targetId 为 `<event>:<sourceId>`），
+  重试只补发尚未成功的渠道。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
+
+## 每日心跳 `ops.heartbeat`
+
+渠道坏了时告警本身也发不出来，所以每天发一条心跳：**收不到心跳就说明渠道或定时任务出了问题**。
+
+- **时间**：每天 UTC 03:00（北京时间 11:00），挂在已有的每日维护触发器（`0 3 * * *`，与空间清理、每日指标同组）上，
+  不另占 Cron 触发器，避开 04:00 的每日计费任务。按 UTC 日去重（`sourceId` 为 `heartbeat:<YYYY-MM-DD>`），同一天重跑不会重复送达。
+- **路径**：与告警完全相同（events 队列 → 已配置的全部渠道），使用同一份渠道配置。
+- **字段**（只有计数与时间，不含空间、用户或渠道地址）：
+
+| 字段 | 含义 |
+|---|---|
+| `delivered24h` | 过去 24 小时成功送达次数（审计 `operations.sent.*`，一条通知送到两个渠道记 2） |
+| `failed24h` | 过去 24 小时最终投递失败、进入死信的运营通知条数（含心跳本身） |
+| `deadLetters` | 当前保存的死信条数（全部队列） |
+| `lastDeliveredAt` | 最近一次成功送达的时间（ISO 8601 UTC）；从未送达为 `null` |
+
+```json
+{
+  "v": 1,
+  "id": "ops.heartbeat:heartbeat:2026-12-04",
+  "event": "ops.heartbeat",
+  "sourceId": "heartbeat:2026-12-04",
+  "delivered24h": 12,
+  "failed24h": 1,
+  "deadLetters": 3,
+  "lastDeliveredAt": "2026-12-03T10:15:02.123Z",
+  "text": "Daily alert channel heartbeat (not an alert)\nReference: heartbeat:2026-12-04\nDelivered (24h): 12\nFailed (24h): 1\nDead letters: 3\nLast delivered: 2026-12-03T10:15:02.123Z"
+}
+```
+
+- 心跳统计在发送前计算，所以 `delivered24h` 与 `lastDeliveredAt` 不含当天这条心跳本身。
+- 心跳本身投递失败照常进入死信（计入次日的 `failed24h`），但**不再连带发送「死信」告警**：渠道坏了时那条告警同样发不出去，
+  第二天收不到心跳就是信号。
+
+staging / 生产的地址与密钥由运营者在各自环境后台手工填写，不写入仓库或 Wrangler 配置。

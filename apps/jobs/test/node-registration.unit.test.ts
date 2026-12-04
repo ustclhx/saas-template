@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   deletion: vi.fn(),
   workspace: vi.fn(),
   metrics: vi.fn(),
+  operationsHeartbeat: vi.fn(),
   heartbeat: vi.fn(),
   chat: vi.fn(() => vi.fn()),
   media: vi.fn(() => vi.fn()),
@@ -37,6 +38,9 @@ vi.mock('../src/cron/workspace-cleanup.ts', () => ({
   runWorkspaceCleanup: mocks.workspace,
 }))
 vi.mock('../src/cron/metrics-daily.ts', () => ({ runMetricsDaily: mocks.metrics }))
+vi.mock('../src/cron/operations-heartbeat.ts', () => ({
+  runOperationsHeartbeat: mocks.operationsHeartbeat,
+}))
 vi.mock('../src/cron/admin-confirmations-cleanup.ts', () => ({
   runAdminConfirmationsCleanup: vi.fn(),
 }))
@@ -108,6 +112,9 @@ it('keeps core UTC schedules and heartbeat with billing, credits and AI disabled
   expect(mocks.deletion).toHaveBeenCalledWith(context)
   expect(mocks.heartbeat).toHaveBeenCalledOnce()
   expect(mocks.metrics).toHaveBeenCalledWith(context, scheduledAt.getTime())
+  // 运营通知心跳挂在每日 03:00 维护触发器上，不另占触发器
+  expect(mocks.operationsHeartbeat).toHaveBeenCalledOnce()
+  expect(mocks.operationsHeartbeat).toHaveBeenCalledWith(context)
   dispose()
 })
 

@@ -40,7 +40,7 @@
 2. 开关生效后，后台所有页面顶部显示红色救援警示条。名单内的管理员在验证弹窗中多出「救援验证码」，
    验证码发往其已验证邮箱，10 分钟内有效。
 3. 每次救援验证都会：写审计 `admin.step_up.verified`（`meta.method = rescue`），并向运营通知渠道
-   （Telegram / Discord，见后台「运营设置」）发送一条 `admin.step_up.rescue` 通知。收到通知后确认是预期中的操作。
+   （Telegram / Discord / 通用 HTTPS webhook，见后台「运营通知」与 [运营通知渠道](operations-notifications.md)）发送一条 `admin.step_up.rescue` 通知。收到通知后确认是预期中的操作。
 4. 管理员完成需要的操作后，到账号设置重置两步验证（重新绑定验证器并保存新的备用码）。
 
 ### 关闭救援开关（必须执行）

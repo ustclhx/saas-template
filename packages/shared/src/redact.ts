@@ -13,6 +13,8 @@ const SENSITIVE_KEYS = new Set([
   'operations.discordwebhookurl',
   'telegrambottoken',
   'operations.telegrambottoken',
+  // 通用 webhook 地址的路径或查询串可能内嵌接收端令牌，按密钥处理。
+  'operations.webhookurl',
   'proxyauthorization',
   'cookie',
   'setcookie',

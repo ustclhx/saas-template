@@ -98,6 +98,30 @@ describe('运行时设置定义', () => {
       'Invalid runtime setting',
     )
   })
+
+  it('通用 Webhook 只接受公网 HTTPS 域名的默认端口，密钥可留空', () => {
+    for (const key of ['operations.webhookUrl', 'operations.webhookSecret'] as const)
+      expect(getSettingDefinition(key)?.secret).toBe(true)
+    for (const bad of [
+      'http://hooks.example.com/x',
+      'https://127.0.0.1/x',
+      'https://localhost/x',
+      'https://svc.internal/x',
+      'https://hooks.example.com:8443/x',
+      'https://user:pass@hooks.example.com/x',
+      'https://hooks.example.com/x#fragment',
+    ])
+      expect(() => validateSettingValue('operations.webhookUrl', bad), bad).toThrow(
+        'Invalid runtime setting',
+      )
+    expect(
+      validateSettingValue('operations.webhookUrl', 'https://hooks.example.com/h/id/key?x=1'),
+    ).toBe('https://hooks.example.com/h/id/key?x=1')
+    expect(validateSettingValue('operations.webhookSecret', '')).toBe('')
+    expect(() => validateSettingValue('operations.webhookSecret', 'has space key')).toThrow(
+      'Invalid runtime setting',
+    )
+  })
 })
 
 // 读取回落时写 console.warn 结构化日志；每个用例重置「每键一次」的记录
