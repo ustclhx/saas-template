@@ -80,7 +80,7 @@ const en: CopyBuilders = {
     heading: 'You are invited',
     greeting: greetingEn(recipientName),
     paragraphs: [
-      'Use this link to create your account, even while registration is closed. This invitation expires in 7 days.',
+      'Use this link to create your account while sign-ups are closed. This invite expires in 7 days.',
     ],
     action: { label: 'Create account', url },
     linkHint: 'Copy this link if the button does not work:',
@@ -91,9 +91,7 @@ const en: CopyBuilders = {
     preview: 'Confirm to receive our newsletter.',
     heading: 'Confirm your subscription',
     greeting: greetingEn(recipientName),
-    paragraphs: [
-      'Click below to subscribe. You will only receive newsletters after confirming. This link expires in 24 hours.',
-    ],
+    paragraphs: ['Click below to confirm your subscription. This link expires in 24 hours.'],
     action: { label: 'Confirm subscription', url },
     linkHint: 'Copy this link if the button does not work:',
     footer: 'If you did not subscribe, ignore this email.',
@@ -113,13 +111,17 @@ const en: CopyBuilders = {
     { status, amount, currency, note, supportEmail },
     { appName, recipientName },
   ) => ({
-    subject: `Your ${appName} refund request: ${status}`,
-    preview: `Your refund request is ${status}.`,
+    subject: `Your ${appName} refund request: ${{ approved: 'approved', rejected: 'declined', refunded: 'refund issued' }[status]}`,
+    preview: {
+      approved: 'Your refund request was approved.',
+      rejected: 'Your refund request was declined.',
+      refunded: 'Your refund has been issued.',
+    }[status],
     heading: 'Refund request update',
     greeting: greetingEn(recipientName),
     paragraphs: [
       status === 'approved'
-        ? 'Your request was approved. The refund is not yet confirmed by the payment provider.'
+        ? 'Your refund request was approved. We are waiting for the payment provider to confirm it.'
         : status === 'refunded'
           ? 'The payment provider has confirmed your refund.'
           : 'Your refund request was rejected.',
@@ -128,7 +130,7 @@ const en: CopyBuilders = {
       `For help, contact ${supportEmail}.`,
     ],
     linkHint: '',
-    footer: 'This update remains available by email if you have deleted your account.',
+    footer: "You'll still get refund updates at this email even after deleting your account.",
   }),
 
   'verify-email': ({ url }, { appName, recipientName }) => ({
@@ -136,12 +138,10 @@ const en: CopyBuilders = {
     preview: `Confirm your email address to finish setting up your ${appName} account.`,
     heading: 'Verify your email',
     greeting: greetingEn(recipientName),
-    paragraphs: [
-      `Thanks for signing up for ${appName}. Please confirm your email address by clicking the button below.`,
-    ],
+    paragraphs: [`Click below to verify your email for ${appName}.`],
     action: { label: 'Verify email', url },
-    linkHint: 'If the button does not work, copy and paste this link into your browser:',
-    footer: `If you did not create a ${appName} account, you can safely ignore this email.`,
+    linkHint: 'Copy this link if the button does not work:',
+    footer: `If you did not create a ${appName} account, ignore this email.`,
   }),
   otp: ({ otp, purpose, expiresInMinutes }, { appName, recipientName }) => {
     const purposeText = {
@@ -165,11 +165,11 @@ const en: CopyBuilders = {
   },
   'admin-step-up-code': ({ otp, expiresInMinutes }, { appName, recipientName }) => ({
     subject: `${otp} is your ${appName} admin verification code`,
-    preview: 'Confirm it is you before a sensitive admin action.',
+    preview: 'Enter this code to confirm your admin action.',
     heading: 'Confirm a sensitive admin action',
     greeting: greetingEn(recipientName),
     paragraphs: [
-      `Someone signed in as you in the ${appName} admin console is about to perform a sensitive action. Enter the code below to confirm it is you. It expires in ${minutesEn(expiresInMinutes)} and works only in the browser session that requested it.`,
+      `Enter the code below to confirm a sensitive action in the ${appName} admin console. It expires in ${minutesEn(expiresInMinutes)} and only works in the browser where you requested it.`,
     ],
     code: otp,
     linkHint: '',
@@ -185,8 +185,8 @@ const en: CopyBuilders = {
       `Click the button below to sign in. This link expires in ${minutesEn(expiresInMinutes)} and can only be used once.`,
     ],
     action: { label: 'Sign in', url },
-    linkHint: 'If the button does not work, copy and paste this link into your browser:',
-    footer: 'If you did not request this link, you can safely ignore this email.',
+    linkHint: 'Copy this link if the button does not work:',
+    footer: 'If you did not request this link, ignore this email.',
   }),
   'reset-password': ({ url, expiresInMinutes }, { appName, recipientName }) => ({
     subject: `Reset your ${appName} password`,
@@ -194,10 +194,10 @@ const en: CopyBuilders = {
     heading: 'Reset your password',
     greeting: greetingEn(recipientName),
     paragraphs: [
-      `We received a request to reset the password for your ${appName} account. Click the button below to choose a new password. This link expires in ${minutesEn(expiresInMinutes)}.`,
+      `Click below to set a new password for your ${appName} account. This link expires in ${minutesEn(expiresInMinutes)}.`,
     ],
     action: { label: 'Reset password', url },
-    linkHint: 'If the button does not work, copy and paste this link into your browser:',
+    linkHint: 'Copy this link if the button does not work:',
     footer:
       'If you did not request a password reset, you can ignore this email; your password will not change.',
   }),
@@ -214,7 +214,7 @@ const en: CopyBuilders = {
       `This invitation expires in ${daysEn(expiresInDays)}.`,
     ],
     action: { label: 'Accept invitation', url },
-    linkHint: 'If the button does not work, copy and paste this link into your browser:',
+    linkHint: 'Copy this link if the button does not work:',
     footer: 'If you were not expecting this invitation, you can ignore this email.',
   }),
 }
@@ -222,20 +222,20 @@ const en: CopyBuilders = {
 const zh: CopyBuilders = {
   'waitlist-invitation': ({ url }, { appName, recipientName }) => ({
     subject: `邀请你注册 ${appName}`,
-    preview: '你的注册邀请已就绪。',
+    preview: '现在可以创建你的账号了。',
     heading: '注册邀请',
     greeting: greetingZh(recipientName),
-    paragraphs: ['即使注册尚未开放，你也可以通过此链接创建账号。邀请 7 天内有效。'],
+    paragraphs: ['公开注册尚未开放，你可以通过此链接直接创建账号。邀请 7 天内有效。'],
     action: { label: '创建账号', url },
     linkHint: '如果按钮无法点击，请复制此链接：',
     footer: '如果你没有加入等候名单，请忽略这封邮件。',
   }),
   'newsletter-confirmation': ({ url }, { appName, recipientName }) => ({
-    subject: `确认订阅 ${appName} 通讯`,
-    preview: '确认后才能收到邮件通讯。',
+    subject: `确认订阅 ${appName} 邮件`,
+    preview: '确认后才会收到我们的订阅邮件。',
     heading: '确认订阅',
     greeting: greetingZh(recipientName),
-    paragraphs: ['请点击下方按钮确认订阅。确认后才会收到通讯邮件。链接 24 小时内有效。'],
+    paragraphs: ['点击下方按钮确认订阅，确认后才会收到订阅邮件。链接 24 小时内有效。'],
     action: { label: '确认订阅', url },
     linkHint: '如果按钮无法点击，请复制此链接：',
     footer: '如果你没有订阅，请忽略这封邮件。',
@@ -270,7 +270,7 @@ const zh: CopyBuilders = {
       `如需帮助，请联系 ${supportEmail}。`,
     ],
     linkHint: '',
-    footer: '删除账号后，退款结果仍会发送至申请时保存的联系邮箱。',
+    footer: '即使删除账号，退款进度仍会发送到申请时留的邮箱。',
   }),
 
   'verify-email': ({ url }, { appName, recipientName }) => ({
@@ -278,9 +278,9 @@ const zh: CopyBuilders = {
     preview: `确认邮箱地址，完成 ${appName} 账号注册。`,
     heading: '验证你的邮箱',
     greeting: greetingZh(recipientName),
-    paragraphs: [`感谢注册 ${appName}。请点击下方按钮确认你的邮箱地址。`],
+    paragraphs: [`请点击下方按钮验证你的 ${appName} 邮箱。`],
     action: { label: '验证邮箱', url },
-    linkHint: '如果按钮无法点击，请将以下链接复制到浏览器中打开：',
+    linkHint: '如果按钮无法点击，请复制此链接：',
     footer: `如果你没有注册 ${appName} 账号，请忽略这封邮件。`,
   }),
   otp: ({ otp, purpose, expiresInMinutes }, { appName, recipientName }) => {
@@ -294,7 +294,7 @@ const zh: CopyBuilders = {
       preview: `使用此验证码${purposeText}。`,
       heading: '你的验证码',
       greeting: greetingZh(recipientName),
-      paragraphs: [`请使用以下验证码${purposeText}，验证码 ${expiresInMinutes} 分钟内有效。`],
+      paragraphs: [`请使用以下验证码${purposeText}，${expiresInMinutes} 分钟内有效。`],
       code: otp,
       linkHint: '',
       footer: '请勿将验证码告诉任何人。如果这不是你本人的操作，请忽略这封邮件。',
@@ -302,11 +302,11 @@ const zh: CopyBuilders = {
   },
   'admin-step-up-code': ({ otp, expiresInMinutes }, { appName, recipientName }) => ({
     subject: `${otp} 是你的 ${appName} 后台操作验证码`,
-    preview: '执行敏感后台操作前，请确认是你本人。',
+    preview: '输入验证码以确认本次后台操作。',
     heading: '确认敏感后台操作',
     greeting: greetingZh(recipientName),
     paragraphs: [
-      `有人以你的身份在 ${appName} 后台准备执行敏感操作。请输入以下验证码确认是你本人。验证码 ${expiresInMinutes} 分钟内有效，只能在申请它的浏览器会话中使用。`,
+      `请输入以下验证码，确认在 ${appName} 后台执行的敏感操作。验证码 ${expiresInMinutes} 分钟内有效，仅限当前发起请求的浏览器使用。`,
     ],
     code: otp,
     linkHint: '',
@@ -320,7 +320,7 @@ const zh: CopyBuilders = {
     greeting: greetingZh(recipientName),
     paragraphs: [`点击下方按钮即可登录。链接 ${expiresInMinutes} 分钟内有效，且只能使用一次。`],
     action: { label: '登录', url },
-    linkHint: '如果按钮无法点击，请将以下链接复制到浏览器中打开：',
+    linkHint: '如果按钮无法点击，请复制此链接：',
     footer: '如果这不是你本人的操作，请忽略这封邮件。',
   }),
   'reset-password': ({ url, expiresInMinutes }, { appName, recipientName }) => ({
@@ -329,26 +329,26 @@ const zh: CopyBuilders = {
     heading: '重置密码',
     greeting: greetingZh(recipientName),
     paragraphs: [
-      `我们收到了重置你 ${appName} 账号密码的请求。请点击下方按钮设置新密码，链接 ${expiresInMinutes} 分钟内有效。`,
+      `请点击下方按钮为你的 ${appName} 账号设置新密码，链接 ${expiresInMinutes} 分钟内有效。`,
     ],
     action: { label: '重置密码', url },
-    linkHint: '如果按钮无法点击，请将以下链接复制到浏览器中打开：',
+    linkHint: '如果按钮无法点击，请复制此链接：',
     footer: '如果这不是你本人的操作，请忽略这封邮件，你的密码不会改变。',
   }),
   'workspace-invitation': (
     { url, workspaceName, inviterName, role, expiresInDays },
     { appName, recipientName },
   ) => ({
-    subject: `${inviterName} 邀请你加入 ${appName} 上的 ${workspaceName}`,
-    preview: `加入 ${appName} 上的 ${workspaceName} 空间。`,
+    subject: `${inviterName} 邀请你加入 ${appName} 的 ${workspaceName}`,
+    preview: `加入 ${appName} 的 ${workspaceName} 空间。`,
     heading: `加入 ${workspaceName}`,
     greeting: greetingZh(recipientName),
     paragraphs: [
-      `${inviterName} 邀请你以${{ owner: '所有者', admin: '管理员', member: '成员' }[role]}身份加入 ${appName} 上的 ${workspaceName} 空间。`,
+      `${inviterName} 邀请你以${{ owner: '所有者', admin: '管理员', member: '成员' }[role]}身份加入 ${appName} 的 ${workspaceName} 空间。`,
       `邀请 ${expiresInDays} 天内有效。`,
     ],
     action: { label: '接受邀请', url },
-    linkHint: '如果按钮无法点击，请将以下链接复制到浏览器中打开：',
+    linkHint: '如果按钮无法点击，请复制此链接：',
     footer: '如果你不认识邀请人，请忽略这封邮件。',
   }),
 }

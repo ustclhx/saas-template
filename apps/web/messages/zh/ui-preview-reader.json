@@ -1,6 +1,6 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
-  "ui_preview_reader_desc": "长文阅读器：安全 Markdown、自动目录、吸顶高亮、阅读进度、打印与导出 PDF。下方为容器内滚动的示例，完整页面在独立预览中查看。",
+  "ui_preview_reader_desc": "长文 Markdown 阅读器。打开整页预览查看页面布局。",
   "ui_preview_reader_open_full": "打开整页预览",
   "ui_preview_reader_states": "阅读器状态",
   "ui_preview_reader_state_ready": "正常",
@@ -27,5 +27,5 @@
   "ui_preview_reader_footnotes": "脚注",
   "ui_preview_reader_footnote_back": "返回正文",
   "ui_preview_reader_shell_bar": "外壳顶栏（bar=false）",
-  "ui_preview_reader_shell_title": "外壳顶栏：进度条与导出按钮由页面放置"
+  "ui_preview_reader_shell_title": "自定义顶栏"
 }

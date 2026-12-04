@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { message } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 const invitation = '/accept-invitation?id=01900000-0000-7000-8000-000000000001'
@@ -34,9 +35,9 @@ test('magic-link initiation resumes the validated invitation', async ({ page }) 
     await route.fulfill({ json: { status: true } })
   })
   await page.goto(`/login?redirect=${encodeURIComponent(invitation)}`)
-  await page.getByRole('button', { name: 'Sign in with magic link' }).click()
+  await page.getByRole('button', { name: message('auth_sign_in_with_magic_link') }).click()
   await page.getByLabel('Email', { exact: true }).fill('callback@example.com')
-  await page.getByRole('button', { name: 'Send magic link' }).click()
+  await page.getByRole('button', { name: message('auth_send_magic_link') }).click()
   await expect(page.getByRole('status')).toContainText('Check callback@example.com')
   expect(callback).toBe(invitation)
 })

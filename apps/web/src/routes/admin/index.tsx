@@ -24,7 +24,7 @@ function AdminOverview() {
   const { metrics } = Route.useLoaderData()
   const groups = getAdminNavGroups().filter((group) => group.label)
   return (
-    <AdminPage title={copy.heading} description={copy.description}>
+    <AdminPage title={copy.heading}>
       {metrics ? (
         <div className="grid gap-3">
           <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">

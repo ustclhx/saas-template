@@ -1,6 +1,6 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
-  "ui_preview_reader_desc": "Long-form reader: safe Markdown, automatic contents, sticky highlight, reading progress, print and PDF export. The sample below scrolls inside a container; open the full-page preview to see the page layout.",
+  "ui_preview_reader_desc": "Long-form Markdown reader. Open the full-page preview to see the page layout.",
   "ui_preview_reader_open_full": "Open full-page preview",
   "ui_preview_reader_states": "Reader states",
   "ui_preview_reader_state_ready": "Normal",
@@ -27,5 +27,5 @@
   "ui_preview_reader_footnotes": "Footnotes",
   "ui_preview_reader_footnote_back": "Back to text",
   "ui_preview_reader_shell_bar": "Shell top bar (bar=false)",
-  "ui_preview_reader_shell_title": "Shell top bar: the page places progress and export"
+  "ui_preview_reader_shell_title": "Custom top bar"
 }

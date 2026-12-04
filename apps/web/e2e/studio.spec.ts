@@ -12,7 +12,7 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import templateConfig from '../../../template.config.ts'
 import { reply, requestData } from './billing-actions-helper.ts'
-import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -333,7 +333,7 @@ test('creates an image, publishes it, then unpublishes and deletes it in My work
 
     await page.getByLabel('Prompt', { exact: true }).fill('A cabin in the mountains at dawn')
     await expect(page.getByTestId('studio-estimate')).toHaveText(
-      'Estimated cost 4 credits, not charged if it fails',
+      `${message('studio_estimate_prefix')} 4 ${message('studio_estimate_suffix')}`,
     )
     await page.getByRole('button', { name: 'More settings' }).click()
     await expect(page.getByRole('combobox', { name: 'Aspect ratio' })).toBeVisible()

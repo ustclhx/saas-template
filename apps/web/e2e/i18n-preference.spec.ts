@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { message } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { DUMMY_TURNSTILE_TOKEN } from './turnstile.ts'
 
@@ -177,7 +178,9 @@ test('换设备登录后应用区跟随账号语言，营销页继续按 URL，�
       .getByRole('heading', { name: '语言与时区', exact: true })
       .locator('..')
     await chooseOption(preferences.getByRole('combobox', { name: '语言', exact: true }), 'en')
-    await preferences.getByRole('button', { name: '保存偏好' }).click()
+    await preferences
+      .getByRole('button', { name: message('account_preferences_submit', 'zh') })
+      .click()
     // 现有账号设置表单保存后，账号和应用首屏均使用英文。
     await expect(secondPage.locator('html')).toHaveAttribute('lang', 'en')
     await secondPage.goto('/app')

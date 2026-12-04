@@ -1,10 +1,10 @@
 {
-  "auth_error_signup_disabled": "Registration is closed. Use the invitation link sent to your email.",
+  "auth_error_signup_disabled": "Sign-ups are closed. Use the invite link sent to your email.",
   "auth_error_rate_limited": "Too many attempts. Please wait a minute and try again.",
   "auth_error_turnstile_failed": "Human verification failed. Please complete the check and try again.",
   "auth_error_turnstile_unavailable": "Human verification is temporarily unavailable. Please try again in a moment.",
   "auth_error_turnstile_pending": "Please complete the human verification first.",
-  "auth_error_email_not_verified": "Please verify your email address first. We have sent you a new verification link.",
+  "auth_error_email_not_verified": "Verify your email first. We've sent a new verification link.",
   "auth_error_invalid_email_or_password": "Incorrect email or password.",
   "auth_error_invalid_email": "Enter a valid email address.",
   "auth_error_invalid_password": "Incorrect password.",
@@ -26,6 +26,6 @@
   "auth_error_not_found": "This sign-in method is not available.",
   "auth_error_access_denied": "Sign-in was cancelled.",
   "auth_error_state_mismatch": "Sign-in failed. Please try again.",
-  "auth_error_unable_to_get_user_info": "Could not read your account details from the provider.",
+  "auth_error_unable_to_get_user_info": "Couldn't get your account info. Please try again.",
   "auth_error_unknown": "Something went wrong. Please try again."
 }

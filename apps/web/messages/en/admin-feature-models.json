@@ -1,7 +1,7 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "admin_feature_models": "Feature models",
-  "admin_feature_models_description": "Each feature registered by the project picks its own model. When none is selected, or the selected model is disabled, the model chosen by another feature is used in the registered fallback order. Plan model access is still checked as before.",
+  "admin_feature_models_description": "Choose a model for each feature. If unset or disabled, it falls back to another feature's model in order. Plan model access still applies.",
   "admin_feature_models_col_feature": "Feature",
   "admin_feature_models_col_model": "Model",
   "admin_feature_models_col_resolved": "Currently in use",
@@ -14,7 +14,7 @@
   "admin_feature_models_unset_hint": "This feature is unavailable until a model is selected",
   "admin_feature_models_unset_inherit": "Fallback {from} has no usable model either",
   "admin_feature_models_explicit": "Selected",
-  "admin_feature_models_explicit_with_inherit": "Selected (fallback not used)",
+  "admin_feature_models_explicit_with_inherit": "Selected (overrides fallback)",
   "admin_feature_models_inherited": "Not selected, using {from}",
   "admin_feature_models_disabled_inherited": "Selected model is disabled, using {from}",
   "admin_feature_models_mcp_hint": "Can also be changed with the Admin MCP settings.set tool, which is audited too.",
