@@ -127,8 +127,8 @@ backups/backup-data/、releases/release-state/、state/.state/ 等运行目录�
 无论成功或失败均清理测试目录；不向源树注入测试密钥。
 
 <!-- template-only:start -->
-完整副本验证使用 `pnpm test:create-project:verify`，覆盖五种配置：Cloudflare 显式选择 `--plugins studio` 或
-`--plugins agents`（均连带 `media`）、Cloudflare 仅关闭计费（自动关闭 AI，保留积分）、selfhost 默认插件，
+完整副本验证使用 `pnpm test:create-project:verify`，覆盖五种配置：Cloudflare 显式选择 `--plugins studio`（只英文、关闭多语言，
+测试写死其他语言会在此失败）或 `--plugins agents`（均连带 `media`）、Cloudflare 仅关闭计费（自动关闭 AI，保留积分）、selfhost 默认插件，
 以及从 selfhost 副本再次生成的全关组合（计费、积分、营销、i18n、AI 与插件）。各副本检查模板原名称与排除目录，
 安装依赖并运行 check、typecheck、单元测试和部署目标的构建。Cloudflare 副本验证无凭据的 staging plan 报告缺凭据、
 退出 1 且保持已跟踪文件未变。selfhost 默认插件副本配置 `plugins.studio.kinds: ['image']`，验证图片创作与导航，

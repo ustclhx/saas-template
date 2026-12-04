@@ -1,14 +1,11 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { defaultLocale, otherLocales, urlPrefix } from './locales.ts'
 
 // 营销站（openspec add-marketing-i18n-seo tasks.md 3.1、3.3、3.4、3.5）：首页区块、博客、法律页与文档站，
 // 默认语言与其他语言路径都可访问。数据库停止时的访问与草稿的生产构建检查见 PR 说明与 scripts/content.test.ts。
-const { defaultLocale } = templateConfig.i18n
-const otherLocales = templateConfig.i18n.locales.filter((locale) => locale !== defaultLocale)
-const prefixes = ['', ...otherLocales.map((locale) => `/${locale}`)]
-
-for (const prefix of prefixes) {
-  const lang = prefix === '' ? defaultLocale : prefix.slice(1)
+for (const lang of [defaultLocale, ...otherLocales]) {
+  const prefix = urlPrefix(lang)
 
   test(`首页各区块（${lang}）`, async ({ page }) => {
     const response = await page.goto(prefix || '/')

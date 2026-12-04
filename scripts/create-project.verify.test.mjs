@@ -162,8 +162,10 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
   for (const { id, label, expectedPlugins, imageStudio, ...scenario } of [
     {
       id: 'cf-studio',
-      label: 'Cloudflare 显式选择 --plugins studio',
+      label: 'Cloudflare 显式选择 --plugins studio，只编译英文',
       locale: 'en',
+      // 只英文、关多语言的组合：测试里写死其他语言（如 'zh'、'/zh/' 前缀）会让副本类型检查或单元测试失败
+      i18n: 'false',
       plugins: 'studio',
       expectedPlugins: ['media', 'studio'],
     },

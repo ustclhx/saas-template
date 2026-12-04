@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { defaultLocale, enabledLocales, urlPrefix } from './locales.ts'
 
-const { locales, defaultLocale } = templateConfig.i18n
+// 页面、站点地图和分享图只输出实际启用的语言（关多语言时只有默认语言）
+const locales = enabledLocales
 const publicPaths = ['/', '/pricing', '/legal/privacy', '/legal/terms', '/legal/refund']
 if (templateConfig.features.blog)
   publicPaths.push(
@@ -21,7 +23,7 @@ for (const locale of locales) {
     const titles = new Set<string>()
     const canonicals = new Set<string>()
     for (const path of publicPaths) {
-      const prefix = locale === defaultLocale ? '' : `/${locale}`
+      const prefix = urlPrefix(locale)
       const response = await page.goto(`${prefix}${path === '/' ? '' : path}` || '/')
       expect(response?.status(), path).toBe(200)
       const title = await page.title()
@@ -47,10 +49,8 @@ for (const locale of locales) {
       await expect(page.locator('meta[name="robots"][content*="noindex"]')).toHaveCount(0)
     }
     // 客户端导航也必须更换 canonical 与标题。
-    await page.goto(locale === defaultLocale ? '/' : `/${locale}`)
-    await page
-      .locator(`header a[href="${locale === defaultLocale ? '' : `/${locale}`}/pricing"]`)
-      .click()
+    await page.goto(urlPrefix(locale) || '/')
+    await page.locator(`header a[href="${urlPrefix(locale)}/pricing"]`).click()
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', /\/pricing$/)
   })
 }
@@ -62,7 +62,9 @@ const otherLocale = locales.find((locale) => locale !== defaultLocale)
 test('缺少译文的文章：其他语言 404，原文 hreflang 只列真实译文', async ({ page }) => {
   test.skip(!templateConfig.features.blog || !otherLocale, '需要博客与至少两种语言')
   test.skip(templateConfig.i18n.untranslated === 'fallback', "项目使用 'fallback'，由单元测试覆盖")
-  expect((await page.goto(`/${otherLocale}/blog/draft-example`))?.status()).toBe(404)
+  expect(
+    (await page.goto(`${urlPrefix(otherLocale ?? defaultLocale)}/blog/draft-example`))?.status(),
+  ).toBe(404)
   const response = await page.goto('/blog/draft-example')
   expect(response?.status()).toBe(200)
   await expect(page.locator('h1')).toHaveText('Draft example')
@@ -79,11 +81,11 @@ test('缺少译文的文章：其他语言 404，原文 hreflang 只列真实译
     canonical ?? '',
   )
   // 有译文的文章照常互相关联，canonical 指向自身
-  await page.goto(`/${otherLocale}/blog/welcome`)
+  await page.goto(`${urlPrefix(otherLocale ?? defaultLocale)}/blog/welcome`)
   await expect(page.locator(`link[rel="alternate"][hreflang="${otherLocale}"]`)).toHaveCount(1)
   expect(
     new URL((await page.locator('link[rel="canonical"]').getAttribute('href')) ?? '').pathname,
-  ).toBe(`/${otherLocale}/blog/welcome`)
+  ).toBe(`${urlPrefix(otherLocale ?? defaultLocale)}/blog/welcome`)
 })
 
 // 面包屑与内链区块（seo-internal-linking 3.1–3.3）：真实 <a href>、与面包屑一致的 BreadcrumbList、
@@ -91,7 +93,7 @@ test('缺少译文的文章：其他语言 404，原文 hreflang 只列真实译
 for (const locale of locales) {
   test(`面包屑、BreadcrumbList 与相关区块（${locale}）`, async ({ page }) => {
     test.skip(!templateConfig.features.blog, '需要博客')
-    const prefix = locale === defaultLocale ? '' : `/${locale}`
+    const prefix = urlPrefix(locale)
     await page.goto(`${prefix}/blog/welcome`)
     const crumbs = page.locator('nav[data-slot="breadcrumb"][data-link-zone="nav"]')
     await expect(crumbs.locator('a')).toHaveCount(2)
@@ -141,7 +143,7 @@ test('地图发布过滤、robots 与 构建期 PNG 输出', async ({ request })
   expect(response.status()).toBe(200)
   const xml = await response.text()
   for (const locale of locales) {
-    const prefix = locale === defaultLocale ? '' : `/${locale}`
+    const prefix = urlPrefix(locale)
     if (templateConfig.features.blog) expect(xml).toContain(`${prefix}/blog/welcome</loc>`)
   }
   for (const path of ['/app', '/admin', '/api', 'draft-example', 'scheduled-example'])
@@ -151,10 +153,8 @@ test('地图发布过滤、robots 与 构建期 PNG 输出', async ({ request })
   expect(/^Sitemap: https?:\/\/[^/]+\/sitemap-gallery\.xml$/m.test(rules)).toBe(
     Object.hasOwn(templateConfig.plugins, 'studio'),
   )
-  for (const path of ['/legal/terms', '/zh/legal/terms']) {
-    const image = await request.get(
-      `/og/${path.startsWith('/zh/') ? 'zh' : 'en'}${path.replace(/^\/zh/, '')}.png`,
-    )
+  for (const locale of locales) {
+    const image = await request.get(`/og/${locale}/legal/terms.png`)
     expect(image.status()).toBe(200)
     expect(image.headers()['content-type']).toBe('image/png')
     const data = await image.body()
@@ -162,5 +162,5 @@ test('地图发布过滤、robots 与 构建期 PNG 输出', async ({ request })
     expect(data.readUInt32BE(16)).toBe(1200)
     expect(data.readUInt32BE(20)).toBe(630)
   }
-  expect((await request.get('/og/en/blog/draft-example.png')).status()).toBe(404)
+  expect((await request.get(`/og/${defaultLocale}/blog/draft-example.png`)).status()).toBe(404)
 })

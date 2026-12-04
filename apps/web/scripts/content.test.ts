@@ -2,7 +2,10 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createBuilder } from '@content-collections/core'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+
+// 内容构建用例要编译整站内容，建项目验证矩阵并行构建副本、机器负载高时会超过默认 5 秒，这里只放宽时限，不改断言
+vi.setConfig({ testTimeout: 20_000 })
 
 // 草稿不进入生产构建（openspec add-marketing-i18n-seo tasks.md 3.3，specs/marketing-site「博客」）：
 // 按生产构建的 NODE_ENV 生成内容到临时目录，检查生成的数据里没有草稿；开发环境则保留草稿供预览。

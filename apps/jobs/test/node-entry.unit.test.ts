@@ -162,7 +162,9 @@ afterEach(async () => {
 })
 
 it('prepares registered consumers before launch and drains tasks and engine before closing resources', async () => {
-  active = await startNodeJobs(config, options)
+  // 本用例验证正常排空后的关闭顺序，不验证超时：共享配置的 100 毫秒关停时限在机器负载高时会先到期
+  // （建项目验证矩阵复现过），这里放宽到 5 秒；超时路径由下方「超时」用例用假时钟覆盖
+  active = await startNodeJobs({ ...config, SHUTDOWN_TIMEOUT_MS: 5_000 }, options)
   expect(fixture.events).toEqual([
     'queue.register:email',
     'queue.register:events',
@@ -180,7 +182,7 @@ it('prepares registered consumers before launch and drains tasks and engine befo
       ownershipDirectory: options.ownershipDirectory,
       applicationVersion: options.applicationVersion,
       nativePoolMax: 3,
-      shutdownTimeoutMs: 100,
+      shutdownTimeoutMs: 5_000,
     }),
   )
   expect(fixture.createDb).toHaveBeenCalledWith(config.DATABASE_URL, { max: 3 })

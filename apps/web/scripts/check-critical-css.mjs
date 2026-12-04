@@ -10,7 +10,20 @@ import { chromium } from '@playwright/test'
 
 const [base = 'http://localhost:3000', out = 'test-results/critical-css', list] =
   process.argv.slice(2)
-const paths = list ? list.split(',') : ['/', '/zh', '/blog', '/blog/welcome', '/legal/privacy']
+// 默认路径按实际编译的语言生成：关多语言的项目没有其他语言前缀（访问会得到 404 而不是预渲染页）
+const { baseLocale, locales } = await import('../src/paraglide/runtime.js')
+const { localePrefix } = await import('../src/features/i18n/locale-url.ts')
+const paths = list
+  ? list.split(',')
+  : [
+      '/',
+      ...locales
+        .filter((locale) => locale !== baseLocale)
+        .map((locale) => `/${localePrefix(locale)}`),
+      '/blog',
+      '/blog/welcome',
+      '/legal/privacy',
+    ]
 const viewports = [
   { name: 'mobile', width: 390, height: 844 },
   { name: 'desktop', width: 1280, height: 900 },
