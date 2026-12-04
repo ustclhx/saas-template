@@ -37,6 +37,11 @@ export interface SeoPage {
    * 每个语言版本都要出现在清单中并声明同一组地址，构建期校验（linking.ts）。未声明时按同路径加前缀关联。
    */
   alternates?: Readonly<Record<string, string>> | undefined
+  /**
+   * 正文的真实更新日期（内容 frontmatter 的 updatedAt，文章未写时取发布日期），站点地图输出为 lastmod。
+   * 没有内容文件的页面（静态页、列表页、标签页、分页）不设，不用构建时间。
+   */
+  lastmod?: string | undefined
 }
 
 /** 页面声明的完整语言版本组（含自身）；未声明 `alternates` 时返回 undefined */
