@@ -16,7 +16,7 @@ import {
   organization,
   twoFactor,
 } from 'better-auth/plugins'
-import { and, eq, gt } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { accountSettings, userSettingsFields } from './account-settings.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
 import type { CleanupWorkspaceShareCards } from './ai-content-cleanup.ts'
@@ -90,6 +90,11 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       '/api-key/delete',
       '/api-key/get',
       '/api-key/list',
+      // 「退出其他设备」与「设备列表」按缓存里的设备列表枚举会话：缓存写入失败时会漏登记，撤销时漏掉会话却返回成功。
+      // 模板与衍生项目都没有页面用到，关闭（404）。要做设备管理，按数据库会话列出和撤销，不能直接重新打开这两个接口
+      // （session-cache-failure.test.ts 守护）。改密码里的 revokeOtherSessions 参数走改密接口自己的撤销，不受影响。
+      '/revoke-other-sessions',
+      '/list-sessions',
     ],
     secret: vars.BETTER_AUTH_SECRET,
     database: drizzleAdapter(db, { provider: 'pg', schema }),
@@ -104,14 +109,6 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
             .where(eq(schema.session.token, token))
             .limit(1)
         ).length > 0,
-      activeSessions: async (userId) =>
-        (
-          await db
-            .select({ token: schema.session.token, expiresAt: schema.session.expiresAt })
-            .from(schema.session)
-            .where(and(eq(schema.session.userId, userId), gt(schema.session.expiresAt, new Date())))
-            .orderBy(schema.session.expiresAt)
-        ).map((row) => ({ token: row.token, expiresAt: row.expiresAt.getTime() })),
     }),
     advanced: {
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },

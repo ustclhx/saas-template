@@ -13,7 +13,7 @@ import {
   withoutCookieCache,
 } from './helpers.ts'
 
-// 缓存故障时撤销会话（技术主管事项 151）：Better Auth 撤销单条会话（退出登录、撤销单条 / 其他会话）先清 KV
+// 缓存故障时撤销会话（技术主管事项 151）：Better Auth 撤销单条会话（退出登录、撤销单条会话）先清 KV
 // 再删数据库行，清 KV 抛错时数据库会话仍有效，退出登录却返回成功。会话副本与设备列表两类键写删失败改为
 // 只记日志、按成功返回，数据库照常删除；留下的副本依赖「KV 会话副本按数据库确认」（session-cache-guard.test.ts）拒绝。
 
@@ -132,40 +132,38 @@ describe('缓存故障时撤销会话：数据库会话照常删除', () => {
     expect(await dbRows(user.token)).toBe(1)
   })
 
-  it('撤销其他会话（缓存删除全部失败）：返回成功，其他数据库会话已删、旧令牌被拒，当前会话保留', async () => {
+  it('撤销全部会话（缓存删除全部失败）：返回成功，数据库会话全部删除、旧令牌被拒', async () => {
     logged()
-    const user = await signUp('revoke-others')
-    const others = [await signIn(user.email), await signIn(user.email)]
-    const rest = await app(broken()).post('/revoke-other-sessions', {}, { cookie: user.cookie })
-    expect(rest.status).toBe(200)
-    for (const other of others) await expectRevoked(other.token, other.cookie)
-    expect(await dbRows(user.token)).toBe(1)
+    const user = await signUp('revoke-all')
+    const other = await signIn(user.email)
+    const all = await app(broken()).post('/revoke-sessions', {}, { cookie: user.cookie })
+    expect(all.status).toBe(200)
+    for (const session of [user, other]) await expectRevoked(session.token, session.cookie)
   })
 
-  it('设备列表写入失败时登录的会话：缓存恢复后撤销其他会话照样撤掉（设备列表按数据库生成）', async () => {
+  it('改密码并退出其他设备（缓存删除全部失败）：新密码生效，其他数据库会话已删、旧令牌被拒', async () => {
     logged()
-    const user = await signUp('device-list')
-    // 第二台设备登录时设备列表写不进去（会话副本照常写入）
-    const missed = await app(broken({ del: () => false, put: deviceListOnly })).post(
-      '/sign-in/email',
-      { email: user.email, password: PASSWORD },
+    const user = await signUp('change-password')
+    const other = await signIn(user.email)
+    const changed = await app(broken()).post(
+      '/change-password',
+      {
+        currentPassword: PASSWORD,
+        newPassword: 'another-long-password-9',
+        revokeOtherSessions: true,
+      },
+      { cookie: user.cookie },
     )
-    expect(missed.status).toBe(200)
-    const second = {
-      token: ((await missed.json()) as { token: string }).token,
-      cookie: cookieHeader(missed),
-    }
-    // 缓存恢复，第三台设备正常登录、设备列表写入成功
-    const third = await signIn(user.email)
-    // 设备列表按数据库生成：漏登记的会话也在列表里
-    const list = await app().get('/list-sessions', { cookie: withoutCookieCache(user.cookie) })
-    const tokens = ((await list.json()) as { token: string }[]).map(({ token }) => token)
-    expect(tokens).toEqual(expect.arrayContaining([user.token, second.token, third.token]))
-    const rest = await app().post('/revoke-other-sessions', {}, { cookie: user.cookie })
-    expect(rest.status).toBe(200)
-    for (const revoked of [second, third]) await expectRevoked(revoked.token, revoked.cookie)
-    const remaining = await app().db.$client`select token from session where user_id=${user.userId}`
-    expect(remaining.map(({ token }) => token)).toEqual([user.token])
+    expect(changed.status).toBe(200)
+    await expectRevoked(other.token, other.cookie)
+    expect(
+      (
+        await app().post('/sign-in/email', {
+          email: user.email,
+          password: 'another-long-password-9',
+        })
+      ).status,
+    ).toBe(200)
   })
 
   it('找回密码（缓存全部删不掉）：仍如实失败，密码与会话都不变（验证值键不在放宽范围）', async () => {
@@ -195,14 +193,29 @@ describe('缓存故障时撤销会话：数据库会话照常删除', () => {
   })
 })
 
+describe('按缓存设备列表枚举会话的接口保持关闭', () => {
+  it('「退出其他设备」与「设备列表」返回 404', async () => {
+    const user = await signUp('disabled-paths')
+    for (const [method, path] of [
+      ['POST', '/revoke-other-sessions'],
+      ['GET', '/list-sessions'],
+    ] as const) {
+      const response = await app().request(method, path, method === 'POST' ? {} : undefined, {
+        cookie: user.cookie,
+      })
+      expect(
+        response.status,
+        `${path}：这两个接口按缓存清单撤销会漏会话，要开先改成以数据库为准`,
+      ).toBe(404)
+    }
+  })
+})
+
 describe('只放宽会话副本与设备列表两类键', () => {
   it('其他键删除或写入失败仍抛错；没有数据库确认时也不放宽', async () => {
     logged()
     const failing = broken({ del: () => true, put: () => true })
-    const guarded = kvSecondaryStorage(failing, {
-      exists: async () => true,
-      activeSessions: async () => [],
-    })
+    const guarded = kvSecondaryStorage(failing, { exists: async () => true })
     await expect(guarded.delete('verification:reset-password:x')).rejects.toThrow('kv down')
     await expect(guarded.delete('api-key:abc')).rejects.toThrow('kv down')
     await expect(guarded.set('verification:x', 'v', 60)).rejects.toThrow('kv down')
