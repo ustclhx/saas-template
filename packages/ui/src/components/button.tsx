@@ -175,7 +175,8 @@ export function Button({
           iconLeft: !iconOnly && !!LeadingIcon,
           iconRight: !iconOnly && !!TrailingIcon,
         }),
-        variant !== 'link' && shape.button,
+        // 链接样式不画底色，默认圆角取样式层原值（revert-layer）；品牌层设了 --button-radius 时同样跟随
+        variant === 'link' ? 'rounded-[var(--button-radius,revert-layer)]' : shape.button,
         className,
       )}
       {...props}

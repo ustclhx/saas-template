@@ -3,7 +3,7 @@
   "src/components/alert.tsx": "2da43d7ee95c7155b1428ee2491a4308674edaeea62f7603b337370f7163030d",
   "src/components/badge.tsx": "9f8db3e370af26a6f997ea57d3ee71f4189f278f9230bba02e96574601385709",
   "src/components/breadcrumb.tsx": "243719db37e13fc50500e8429cd26350afa9e9f8d285e82b14158c380bfcd6c0",
-  "src/components/button.tsx": "b4abe1538170e56b0a10153ec29959e4b4d9d9f861537d178e2f239afb1933ee",
+  "src/components/button.tsx": "99242f13fbd4062c05f364715bd5acec8fe95ac27e17e0edb4a7dff9cd9c6961",
   "src/components/card.tsx": "942ed43d735923896519cb930c9654358135293a5ba954a4f6c97085215910d7",
   "src/components/chat-markdown.tsx": "e3da4a5d09c8aee4c50a791d6d745e3ab69a6cb07185630bd355d6881ad4a64c",
   "src/components/chat-message.tsx": "04b678f1b54b3df198c22ceddb019fe1c8dd11ffe5ecb2596c947959a956b773",

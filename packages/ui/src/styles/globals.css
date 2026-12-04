@@ -35,6 +35,7 @@
     color-scheme: light;
     /* 圆角基准：Fluid rounded 形状的控件 8px（rounded-lg）、容器 12px（rounded-xl） */
     --radius: 0.5rem;
+    /* --button-radius 不在基线设置：按钮按 ui.shape 取默认圆角，品牌层设了就覆盖（如全圆角 9999px） */
 
     /* ── 表面阶梯（Fluid surfaces）：浅色两级灰底后全白，靠阴影区分层级 ── */
     --surface-1: #fafafa;
