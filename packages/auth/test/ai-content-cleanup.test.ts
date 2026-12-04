@@ -1,3 +1,4 @@
+import type { Database } from '@saas/db'
 import { newId } from '@saas/shared'
 import { BULK_JOB_TIME_FLOOR } from '@saas/shared/bulk-job'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -628,29 +629,43 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     await a.db.$client`update organization set deleted_at=now() where id=${target.id}`
   })
 
-  it('deletion credential manifests: an expiry before the floor is kept and reported; clock skew skips the round', async () => {
-    const a = app()
-    const id = newId()
-    await a.db
-      .$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
-      values (${id},${DELETION_CLEANUP_PREFIX + id},'[]','1970-01-01T00:00:00Z',now(),now())`
+  // 删除清单测试在临时表里放过期清单：登录库每次查验证记录都会顺手删掉整张真表的过期行，
+  // 并行的认证测试随时可能删掉真表里的过期清单。单连接上手动开启事务，建同名临时表遮蔽真表
+  // （只有本连接可见），用例结束回滚。app 账号没有建临时表的权限，这里用 migrator 连接。
+  const withShadowVerification = async (
+    run: (db: Database, queries: { query: string; params: unknown[] }[]) => Promise<void>,
+  ) => {
+    const { db, queries } = recordingDb({ max: 1, migrator: true })
+    await db.$client`begin`
     try {
+      await db.$client`create temp table verification (like verification including all) on commit drop`
+      queries.length = 0
+      await run(db, queries)
+    } finally {
+      await db.$client`rollback`
+      await db.$client.end()
+    }
+  }
+
+  it('deletion credential manifests: an expiry before the floor is kept and reported; clock skew skips the round', async () => {
+    await withShadowVerification(async (db) => {
+      const id = newId()
+      await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
+        values (${id},${DELETION_CLEANUP_PREFIX + id},'[]','1970-01-01T00:00:00Z',now(),now())`
       const kv = { delete: vi.fn(async () => {}) }
       expect(
-        await retryDeletionCleanup(a.db, kv, {
+        await retryDeletionCleanup(db, kv, {
           now: new Date(Date.now() + 600_000),
           manifestIds: [id],
         }),
       ).toMatchObject({ completed: 0, failed: 0, guard: { tripped: [{ reason: 'clock-skew' }] } })
       // 只处理本用例的清单：不限范围时会完成并删除并行的 deletion.test 留下的清单
-      const result = await retryDeletionCleanup(a.db, kv, { manifestIds: [id] })
+      const result = await retryDeletionCleanup(db, kv, { manifestIds: [id] })
       expect(result.guard.tripped).toContainEqual(
         expect.objectContaining({ reason: 'rows-out-of-range' }),
       )
-      expect(await a.db.$client`select id from verification where id=${id}`).toHaveLength(1)
-    } finally {
-      await a.db.$client`delete from verification where id=${id}`
-    }
+      expect(await db.$client`select id from verification where id=${id}`).toHaveLength(1)
+    })
   })
 
   // 生产 cron 不传 workspaceIds：个人空间候选查询须与加入该选项前逐字相同（文本取自加入前的实现）。
@@ -833,25 +848,34 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
 
   it('deletion credential manifests: without manifestIds the candidate queries are unchanged', async () => {
     // 单连接上手动开启事务，先建同名临时表遮蔽真表（临时表在 search_path 中优先），最后回滚。
-    // 不限范围的过期删除（delete … returning）只作用于空的临时表：既不改动数据，也不会在回滚前
-    // 锁住全库已到期的清单行、阻塞并行文件对这些行的修改。缓存删除全部失败，作为第二道保险。
+    // 不限范围的过期删除（delete … returning）只作用于临时表：既不改动数据，也不会在回滚前
+    // 锁住真表的清单行、阻塞并行文件对这些行的修改。缓存删除全部失败，作为第二道保险。
+    // 真表里只放未过期的清单：登录库每次查验证记录都会顺手删掉整张表的过期行，并行的认证测试
+    // 随时可能删掉真表里的过期行。过期清单放在临时表里（只有本连接可见），用它确认删除确实落在临时表。
     // app 账号没有建临时表的权限，这里用 migrator 连接；查询文本与账号无关。
     // 建表（like verification）会在事务期间对真表 verification 持有 AccessShareLock，
     // 同时跑迁移（需要更强的表锁）会被挡住，直到本用例回滚。
     const { db, queries } = recordingDb({ max: 1, migrator: true })
     const kv = { delete: vi.fn(async () => Promise.reject(new Error('read only'))) }
-    // 真表中一个已过期的清单：调用期间必须未被加锁，回滚后必须仍在
+    // 真表中一个未过期的清单：调用期间必须未被读取处理、未被加锁，回滚后必须仍在
     const id = newId()
     await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
-      values (${id},${DELETION_CLEANUP_PREFIX + id},'[]',now()-interval '1 minute',now(),now())`
+      values (${id},${DELETION_CLEANUP_PREFIX + id},'["fixture"]',now()+interval '1 hour',now(),now())`
     const other = app().db
     await db.$client`begin`
     try {
       await db.$client`create temp table verification (like verification including all) on commit drop`
+      const expiredId = newId()
+      await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
+        values (${expiredId},${DELETION_CLEANUP_PREFIX + expiredId},'[]',now()-interval '1 minute',now(),now())`
       queries.length = 0
-      // cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表，缓存删除全部失败，不改动、不锁住任何真实行
+      // cleanup-scope: unscoped-ok 只作用于回滚的事务内的临时表，缓存删除全部失败，不改动、不锁住任何真实行
       expect(await retryDeletionCleanup(db, kv)).toMatchObject({ completed: 0, failed: 0 })
-      // 事务仍未结束：另一个连接能立即锁住真表中已到期的清单，说明这次调用没有锁住它
+      // 过期删除落在临时表：临时表里的过期清单已被删除
+      expect(await db.$client`select id from verification`).toHaveLength(0)
+      // 真表的清单没有被当作待重试清单处理
+      expect(kv.delete).not.toHaveBeenCalled()
+      // 事务仍未结束：另一个连接能立即锁住真表中的清单，说明这次调用没有锁住它
       expect(
         await other.$client`select id from verification where id=${id} for update nowait`,
       ).toHaveLength(1)
@@ -874,22 +898,21 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
   })
 
   it('deletion credential manifests: manifestIds only narrows candidates; other manifests and keys are untouched', async () => {
-    const { db, queries } = recordingDb()
-    const manifest = async (expiresIn: string, key: string) => {
-      const id = newId()
-      await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
-        values (${id},${DELETION_CLEANUP_PREFIX + id},${JSON.stringify([key])},now()+${expiresIn}::interval,now(),now())`
-      return id
-    }
-    const ids = {
-      expiredIn: await manifest('-1 minute', 'k-expired-in'),
-      expiredOut: await manifest('-1 minute', 'k-expired-out'),
-      liveIn: await manifest('1 hour', 'k-live-in'),
-      liveOut: await manifest('1 hour', 'k-live-out'),
-    }
-    const exists = async (id: string) =>
-      (await db.$client`select id from verification where id=${id}`).length === 1
-    try {
+    await withShadowVerification(async (db, queries) => {
+      const manifest = async (expiresIn: string, key: string) => {
+        const id = newId()
+        await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
+          values (${id},${DELETION_CLEANUP_PREFIX + id},${JSON.stringify([key])},now()+${expiresIn}::interval,now(),now())`
+        return id
+      }
+      const ids = {
+        expiredIn: await manifest('-1 minute', 'k-expired-in'),
+        expiredOut: await manifest('-1 minute', 'k-expired-out'),
+        liveIn: await manifest('1 hour', 'k-live-in'),
+        liveOut: await manifest('1 hour', 'k-live-out'),
+      }
+      const exists = async (id: string) =>
+        (await db.$client`select id from verification where id=${id}`).length === 1
       const kv = { delete: vi.fn(async (_key: string) => {}) }
       const manifestIds = [ids.expiredIn, ids.liveIn]
       expect(await retryDeletionCleanup(db, kv, { manifestIds })).toMatchObject({
@@ -923,9 +946,6 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
       expect(emptyExpired.query).toContain('now() and false\n')
       expect(emptyLive.query).toContain('now() and false\n')
       expect(kv.delete).toHaveBeenCalledTimes(1)
-    } finally {
-      await db.$client`delete from verification where id in ${db.$client(Object.values(ids))}`
-      await db.$client.end()
-    }
+    })
   })
 })
