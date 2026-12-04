@@ -363,7 +363,7 @@ export async function deliverOperations(
     // 升级当天旧版已按「投递 ID:尝试次数」送达过的渠道，同日也算已送达
     const start = new Date(`${day}T00:00:00.000Z`)
     const legacy = await db
-      .select({ action: auditLog.action })
+      .select({ action: auditLog.action, targetId: auditLog.targetId })
       .from(auditLog)
       .where(
         and(
@@ -374,9 +374,14 @@ export async function deliverOperations(
           lt(auditLog.createdAt, new Date(start.getTime() + 86_400_000)),
         ),
       )
-    for (const { action } of legacy) actions.add(action)
+    // 只认旧格式「投递 ID:尝试次数」（后缀为纯数字）；前一天的新格式键不能压掉当天的告警
+    const prefix = `${event.event}:${event.sourceId.slice(0, separator)}:`
+    for (const row of legacy)
+      if (row.targetId?.startsWith(prefix) && /^\d+$/.test(row.targetId.slice(prefix.length)))
+        actions.add(row.action)
   }
   const unconfirmed: OperationsChannel[] = []
+  const uncertain: OperationsChannel[] = []
   const record = (action: string) => ({
     action,
     targetType: 'operations_event',
@@ -424,6 +429,7 @@ export async function deliverOperations(
               ? releasedAction(channel)
               : uncertainAction(channel)
           await db.insert(auditLog).values(record(action))
+          if (action === uncertainAction(channel)) uncertain.push(channel)
         }
         transient.push(error)
       }
@@ -431,6 +437,12 @@ export async function deliverOperations(
     }
     await db.insert(auditLog).values(record(sentAction(channel)))
   }
+  // 暂时失败全是「结果无法确认」时单独标出：队列到了重试上限按无法确认结束，不进死信
+  if (transient.length && uncertain.length === transient.length)
+    throw new AppError('OPERATIONS_DELIVERY_UNCONFIRMED', 'Operations delivery is unconfirmed', {
+      status: 503,
+      details: { unconfirmed: uncertain },
+    })
   if (transient.length) throw transient[0]
   if (rejected.length) throw rejected[0]
   return { unconfirmed }

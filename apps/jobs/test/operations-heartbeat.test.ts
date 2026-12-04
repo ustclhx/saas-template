@@ -197,7 +197,8 @@ it.each([429, 503])(
       .mockResolvedValue(new Response(null, { status: 204 }))
     try {
       await expect(deliverOperations(db, event)).rejects.toMatchObject({
-        code: 'OPERATIONS_WEBHOOK_DELIVERY_FAILED',
+        code:
+          status === 429 ? 'OPERATIONS_WEBHOOK_DELIVERY_FAILED' : 'OPERATIONS_DELIVERY_UNCONFIRMED',
       })
       // 503：结果无法确认，同日不再发，返回「无法确认」交给队列记日志，不算送达
       expect(await deliverOperations(db, event)).toEqual({
@@ -250,6 +251,45 @@ it('发布过渡期：旧版来源键与新版同日只发一次，已有旧版�
       .slice(0, 10)
     await deliverOperations(db, { event: 'webhook.failed', sourceId: `${legacy}:${tomorrow}` })
     expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+it('前一天的新格式积压在次日送达，不会压掉当天的告警', async () => {
+  const today = new Date().toISOString().slice(0, 10)
+  const yesterday = new Date(Date.parse(`${today}T00:00:00.000Z`) - 86_400_000)
+    .toISOString()
+    .slice(0, 10)
+  const backlog = `${marker}-backlog`
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => new Response(null, { status: 204 }))
+  try {
+    // 昨天入队的消息今天才处理：送达审计的 created_at 是今天
+    await deliverOperations(db, { event: 'webhook.failed', sourceId: `${backlog}:${yesterday}` })
+    await deliverOperations(db, { event: 'webhook.failed', sourceId: `${backlog}:${today}` })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+it('五次 429 之后第六次遇到 503：抛「无法确认」，交给队列按无法确认结束', async () => {
+  const event = { event: 'webhook.failed' as const, sourceId: `${marker}-429x5:2026-12-04` }
+  const fetch = vi.spyOn(globalThis, 'fetch')
+  for (let i = 0; i < 5; i++) fetch.mockResolvedValueOnce(new Response(null, { status: 429 }))
+  fetch.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  try {
+    for (let i = 0; i < 5; i++)
+      await expect(deliverOperations(db, event)).rejects.toMatchObject({
+        code: 'OPERATIONS_WEBHOOK_DELIVERY_FAILED',
+      })
+    await expect(deliverOperations(db, event)).rejects.toMatchObject({
+      code: 'OPERATIONS_DELIVERY_UNCONFIRMED',
+      details: { unconfirmed: ['webhook'] },
+    })
+    expect(fetch).toHaveBeenCalledTimes(6)
   } finally {
     fetch.mockRestore()
   }

@@ -23,6 +23,19 @@ import {
 
 const EVENTS_MAX_ATTEMPTS = 6
 
+/**
+ * 最后一次尝试仍只是「结果无法确认」（如前几次 429、这次 503）：返回这些渠道，队列按无法确认结束、不进死信；
+ * 其他情况返回 null，照队列策略重试或进死信。
+ */
+export function unconfirmedOnLastAttempt(
+  error: unknown,
+  attempts: number,
+): OperationsChannel[] | null {
+  if (attempts < EVENTS_MAX_ATTEMPTS) return null
+  if (!isAppError(error) || error.code !== 'OPERATIONS_DELIVERY_UNCONFIRMED') return null
+  return (error.details?.unconfirmed ?? []) as OperationsChannel[]
+}
+
 export async function handleBillingBatch(
   batch: QueueBatch<unknown>,
   env: BillingEnv,
@@ -78,7 +91,9 @@ export async function handleBillingBatch(
                         unconfirmed.push({ sourceId: event.sourceId, channels: result.unconfirmed })
                     },
                     (error: unknown) => {
-                      errors.push(error)
+                      const channels = unconfirmedOnLastAttempt(error, message.attempts)
+                      if (channels) unconfirmed.push({ sourceId: event.sourceId, channels })
+                      else errors.push(error)
                     },
                   )
                 }

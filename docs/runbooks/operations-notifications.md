@@ -74,7 +74,13 @@ Idempotency-Key: <event>:<sourceId>
   不记 `operations.delivered`，也不进死信。排查：在日志里搜 `operations.unconfirmed`，或查审计
   `select created_at, action, target_id from audit_log where action like 'operations.uncertain.%' order by created_at desc limit 50`；
   到对应渠道（Telegram 群、Discord 频道、webhook 接收端日志）确认当天是否收到这条告警。没收到就说明那天的这条告警丢了，
-  按 `target_id` 里的登记 ID 到后台「付款通知」看失败原因；次日仍失败会用新键重新通知。
+  按 `target_id` 里的登记 ID（`webhook.failed:<登记 ID>:<日期>` 中间那段）查这条付款通知的失败原因（只读）：
+  `select provider, provider_event_id, type, status, attempts, error, received_at, processed_at from webhook_event where id = '<登记 ID>'`。
+  后台「Webhook 事件」页（`/admin/billing/webhooks`）只能按空间筛选，列表显示的是支付平台的事件 ID（`provider_event_id`），
+  不能直接按登记 ID 搜；先用上面的查询拿到 `provider_event_id`，再到该页或支付平台后台对照。次日仍失败会用新键重新通知。
+- **到了队列重试上限**（第 6 次尝试）：`webhook.failed` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
+  按无法确认结束：确认消息、记 `operations.unconfirmed`，不进死信、不发「死信」告警，当天不再重发；还有明确失败的渠道时照常进死信。
+  其他运营事件到上限照常进死信。
 
 ## 每日心跳 `ops.heartbeat`
 

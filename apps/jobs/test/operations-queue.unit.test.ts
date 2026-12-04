@@ -1,4 +1,5 @@
 import type { QueueBatch } from '@saas/platform'
+import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -12,7 +13,7 @@ vi.mock('../src/notifications/operations.ts', async (original) => ({
 
 import type { BillingEnv } from '../src/billing.ts'
 import { normalizeOperationsEvent } from '../src/notifications/operations.ts'
-import { handleBillingBatch } from '../src/queues/billing.ts'
+import { handleBillingBatch, unconfirmedOnLastAttempt } from '../src/queues/billing.ts'
 
 const env = { db: { business: () => ({}) } } as unknown as BillingEnv
 const enqueuedAt = new Date('2026-12-04T23:30:00.000Z')
@@ -67,4 +68,17 @@ it('无法确认的渠道：确认队列消息、不重试，但只记「无法�
       },
     ],
   })
+})
+
+it('只剩「无法确认」的失败：未到上限照常重试，到了上限按无法确认结束（不进死信）', () => {
+  const unconfirmed = new AppError('OPERATIONS_DELIVERY_UNCONFIRMED', 'unconfirmed', {
+    status: 503,
+    details: { unconfirmed: ['webhook'] },
+  })
+  expect(unconfirmedOnLastAttempt(unconfirmed, 1)).toBeNull()
+  expect(unconfirmedOnLastAttempt(unconfirmed, 5)).toBeNull()
+  expect(unconfirmedOnLastAttempt(unconfirmed, 6)).toEqual(['webhook'])
+  // 其他失败照旧走队列策略（重试或死信）
+  const other = new AppError('OPERATIONS_WEBHOOK_DELIVERY_FAILED', 'failed', { status: 503 })
+  expect(unconfirmedOnLastAttempt(other, 6)).toBeNull()
 })
