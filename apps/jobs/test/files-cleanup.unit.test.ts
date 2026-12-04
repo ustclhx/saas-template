@@ -25,6 +25,7 @@ vi.mock('../src/cron/heartbeat.ts', () => ({
   runHeartbeat: mocks.heartbeat,
 }))
 vi.mock('../src/cron/metrics-daily.ts', () => ({ runMetricsDaily: mocks.metrics }))
+vi.mock('../src/cron/operations-heartbeat.ts', () => ({ runOperationsHeartbeat: vi.fn() }))
 vi.mock('../src/cron/admin-confirmations-cleanup.ts', () => ({
   runAdminConfirmationsCleanup: vi.fn(),
 }))

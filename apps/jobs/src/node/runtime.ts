@@ -25,9 +25,11 @@ import { createNodeStorage } from '@saas/storage/node'
 import templateConfig from '../../../../template.config.ts'
 import { serverAnalyticsTarget } from '../billing.ts'
 import { consumeJobsBatch, type JobsContext } from '../handlers.ts'
+import { useWebhookFetch } from '../notifications/operations.ts'
 import { pluginQueueNames } from '../plugins/register.ts'
 import nodePlugins from '../plugins.node.gen.ts'
 import type { NodePluginWorkflows } from './plugins.ts'
+import { publicFetch } from './public-fetch.ts'
 import { getNodeJobFeatures, registerNodeJobsSchedules } from './registration.ts'
 
 export interface NodeJobsOptions {
@@ -43,6 +45,8 @@ export interface NodeJobsOptions {
 
 /** 先完成持久注册，再 launch/start；业务与 native 池由同一停机流程按顺序关闭。 */
 export async function startNodeJobs(config: NodeEnv, options: NodeJobsOptions) {
+  // 通用 webhook 只连公网地址（设置校验只看域名外观，域名仍可能解析到内网）
+  useWebhookFetch(publicFetch)
   // 显式通道及存储配置必须在业务连接池创建前完成校验，SMTP 不会跨通道回退。
   const emailTransport = nodeEmailTransportConfig(config)
   const storageConfig = nodeStorageConfig(config)

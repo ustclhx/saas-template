@@ -107,6 +107,8 @@ it('运维通知的 RequestInit 可在 workerd 中发出', async () => {
         telegramBotToken: '',
         telegramChatId: '',
         discordWebhookUrl: 'https://discord.com/api/webhooks/1/test-placeholder',
+        webhookUrl: '',
+        webhookSecret: '',
       },
       { event: 'webhook.failed', sourceId: 'delivery-1' },
     ),

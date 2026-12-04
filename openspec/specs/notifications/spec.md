@@ -19,11 +19,19 @@
 - **THEN** 未读数归零
 
 ### Requirement: 内部运营通知
-在配置了通知渠道时，系统 SHALL 把新付款、新退款申请、回调处理失败、积分对账失败等事件推送到运营者的 Telegram 或 Discord；推送失败 MUST NOT 影响触发它的业务流程。
+在配置了通知渠道时，系统 SHALL 把新付款、新退款申请、回调处理失败、积分对账失败等事件推送到运营者的 Telegram、Discord 或通用 HTTPS webhook；推送失败 MUST NOT 影响触发它的业务流程。渠道配置错误（4xx，408、429 除外）MUST NOT 被反复重试。系统 SHALL 每天经同一路径发送一条不含个人数据的心跳（`ops.heartbeat`），心跳本身投递失败 MUST NOT 连带发送死信告警。
 
 #### Scenario: 新退款申请
 - **WHEN** 用户提交退款申请且配置了 Discord 渠道
 - **THEN** 运营频道收到包含空间与金额的消息
+
+#### Scenario: 通用 webhook 地址已含凭据
+- **WHEN** 只配置了通用 webhook 地址、密钥留空
+- **THEN** 通知照常投递，请求不带 Authorization 头
+
+#### Scenario: 每日心跳
+- **WHEN** 每天 UTC 03:00 的维护任务运行
+- **THEN** 已配置的渠道收到 `ops.heartbeat`，带过去 24 小时成功数、失败数、死信条数与最近一次送达时间
 
 #### Scenario: 推送渠道不可用
 - **WHEN** Telegram 接口超时

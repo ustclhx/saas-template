@@ -13,7 +13,11 @@ import {
 } from '@saas/shared/log'
 import { type BillingEnv, createBillingContext, postprocessBillingDelivery } from '../billing.ts'
 import { deliverServerAnalytics } from '../notifications/analytics.ts'
-import { deliverOperations, parseOperationsMessage } from '../notifications/operations.ts'
+import {
+  combinedOperationsFailure,
+  deliverOperations,
+  parseOperationsMessage,
+} from '../notifications/operations.ts'
 
 const EVENTS_MAX_ATTEMPTS = 6
 
@@ -61,8 +65,13 @@ export async function handleBillingBatch(
                 log.info('billing.postprocessed', { id: message.id, deliveryId: body.deliveryId })
               } else if (operations) {
                 operationsDb ??= env.db.business()
+                // 同一条消息里的通知逐个投递，一条失败不挡后面的；都试过后再按合成的失败处理
+                const errors: unknown[] = []
                 for (const event of operations.operations)
-                  await deliverOperations(operationsDb, event)
+                  await deliverOperations(operationsDb, event).catch((error: unknown) => {
+                    errors.push(error)
+                  })
+                if (errors.length) throw combinedOperationsFailure(errors)
                 log.info('operations.delivered', { id: message.id })
               } else if (analytics) {
                 operationsDb ??= env.db.business()

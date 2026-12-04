@@ -97,6 +97,10 @@ export const CORE_JOBS = {
     id: 'metrics-daily',
     safety: { kind: 'none', reason: '只汇总前一日指标并覆盖写 metrics_daily' },
   },
+  'operations-heartbeat': {
+    id: 'operations-heartbeat',
+    safety: { kind: 'none', reason: '每天经运营通知发一条心跳，按 UTC 日去重' },
+  },
 } as const satisfies Record<string, BulkJobDescriptor & { children?: readonly BulkJobDescriptor[] }>
 
 export type CoreJobId = keyof typeof CORE_JOBS
@@ -105,7 +109,12 @@ export type CoreJobId = keyof typeof CORE_JOBS
 export const CORE_TASK_GROUP_JOBS: Readonly<Record<string, readonly CoreJobId[]>> = {
   '*/5 * * * *': ['deletion-cleanup', 'heartbeat'],
   '*/10 * * * *': ['billing', 'files-cleanup'],
-  '0 3 * * *': ['workspace-maintenance', 'admin-confirmations-cleanup', 'metrics-daily'],
+  '0 3 * * *': [
+    'workspace-maintenance',
+    'admin-confirmations-cleanup',
+    'metrics-daily',
+    'operations-heartbeat',
+  ],
   '0 * * * *': ['billing'],
   '0 4 * * *': ['billing'],
 }

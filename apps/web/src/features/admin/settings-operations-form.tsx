@@ -13,6 +13,10 @@ export function OperationsSettingsForm() {
   const [webhook, setWebhook] = useState('')
   const [clearToken, setClearToken] = useState(false)
   const [clearWebhook, setClearWebhook] = useState(false)
+  const [httpsUrl, setHttpsUrl] = useState('')
+  const [httpsKey, setHttpsKey] = useState('')
+  const [clearHttps, setClearHttps] = useState(false)
+  const [clearHttpsKey, setClearHttpsKey] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   useEffect(() => {
@@ -38,6 +42,16 @@ export function OperationsSettingsForm() {
             : webhook
               ? { discordWebhookUrl: webhook }
               : {}),
+          ...(clearHttps
+            ? { webhookUrl: null, webhookSecret: null }
+            : {
+                ...(httpsUrl ? { webhookUrl: httpsUrl } : {}),
+                ...(clearHttpsKey
+                  ? { webhookSecret: null }
+                  : httpsKey
+                    ? { webhookSecret: httpsKey }
+                    : {}),
+              }),
         },
       })
       if (isStepUpCancelled(result)) return
@@ -45,6 +59,10 @@ export function OperationsSettingsForm() {
       setWebhook('')
       setClearToken(false)
       setClearWebhook(false)
+      setHttpsUrl('')
+      setHttpsKey('')
+      setClearHttps(false)
+      setClearHttpsKey(false)
       setSaved(await getOperationsSettings())
       setMessage(m.admin_operations_settings_saved())
     } catch {
@@ -113,6 +131,57 @@ export function OperationsSettingsForm() {
                 onCheckedChange={setClearWebhook}
               />
               {m.admin_clear_discord_webhook()}
+            </Label>
+          </div>
+          <div className="grid content-start gap-3">
+            <p className="text-body">
+              {m.admin_https_webhook()}{' '}
+              {saved?.webhookUrlConfigured
+                ? m.admin_configured()
+                : saved?.webhookSecretConfigured
+                  ? m.admin_https_webhook_needs_url()
+                  : m.admin_not_configured()}
+            </p>
+            <Field label={m.admin_https_webhook_url()} htmlFor="https-webhook-url">
+              <Input
+                id="https-webhook-url"
+                type="password"
+                autoComplete="new-password"
+                value={httpsUrl}
+                onChange={(event) => setHttpsUrl(event.target.value)}
+              />
+            </Field>
+            <Field
+              label={m.admin_https_webhook_key()}
+              htmlFor="https-webhook-key"
+              description={m.admin_https_webhook_key_hint()}
+            >
+              <Input
+                id="https-webhook-key"
+                type="password"
+                autoComplete="new-password"
+                value={httpsKey}
+                onChange={(event) => setHttpsKey(event.target.value)}
+              />
+            </Field>
+            <Label htmlFor="clear-https-webhook" className="font-normal text-body leading-normal">
+              <Checkbox
+                id="clear-https-webhook"
+                checked={clearHttps}
+                onCheckedChange={setClearHttps}
+              />
+              {m.admin_clear_https_webhook()}
+            </Label>
+            <Label
+              htmlFor="clear-https-webhook-key"
+              className="font-normal text-body leading-normal"
+            >
+              <Checkbox
+                id="clear-https-webhook-key"
+                checked={clearHttpsKey}
+                onCheckedChange={setClearHttpsKey}
+              />
+              {m.admin_clear_https_webhook_key()}
             </Label>
           </div>
         </div>

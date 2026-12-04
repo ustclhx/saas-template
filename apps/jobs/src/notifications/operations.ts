@@ -1,7 +1,8 @@
 // biome-ignore-all lint/plugin: 运营通知在后台跨空间消费，只访问系统审计标记与设置。
 import { auditLog, type Database, dbSettingStore, getSetting } from '@saas/db'
-import { AppError } from '@saas/shared'
-import { and, eq } from 'drizzle-orm'
+import { AppError, isAppError } from '@saas/shared'
+import { log } from '@saas/shared/log'
+import { and, eq, inArray } from 'drizzle-orm'
 
 export interface OperationsEvent {
   event:
@@ -12,12 +13,21 @@ export interface OperationsEvent {
     | 'queue.dead_letter'
     | 'ops.bulk_job.guard_tripped'
     | 'admin.step_up.rescue'
+    | 'ops.heartbeat'
   sourceId: string
   workspaceId?: string
   amount?: number
   currency?: string
   /** 批量任务防护告警的计数（区间外行数等）；不含用户数据 */
   count?: number
+  /** 每日心跳（ops.heartbeat）：过去 24 小时成功送达次数（按渠道计） */
+  delivered24h?: number
+  /** 每日心跳：过去 24 小时最终投递失败（进入死信）的运营通知条数 */
+  failed24h?: number
+  /** 每日心跳：当前保存的死信条数（全部队列） */
+  deadLetters?: number
+  /** 每日心跳：最近一次成功送达的时间（ISO 8601 UTC）；从未送达时为 null */
+  lastDeliveredAt?: string | null
 }
 export interface OperationsQueueMessage {
   v: 1
@@ -33,7 +43,15 @@ const events = new Set([
   'queue.dead_letter',
   'ops.bulk_job.guard_tripped',
   'admin.step_up.rescue',
+  'ops.heartbeat',
 ])
+const COUNT_FIELDS = ['count', 'delivered24h', 'failed24h', 'deadLetters'] as const
+const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0
+const isTimestamp = (value: unknown) =>
+  value === null ||
+  (typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) &&
+    Number.isFinite(Date.parse(value)))
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** 附加字段是可选的，旧版 billing 消息仍由原消费者处理。 */
@@ -61,7 +79,8 @@ export function parseOperationsMessage(value: unknown) {
       (e.amount !== undefined && (!Number.isSafeInteger(e.amount) || (e.amount as number) < 0)) ||
       (e.currency !== undefined &&
         (typeof e.currency !== 'string' || !/^[A-Za-z]{3}$/.test(e.currency))) ||
-      (e.count !== undefined && (!Number.isSafeInteger(e.count) || (e.count as number) < 0))
+      COUNT_FIELDS.some((key) => e[key] !== undefined && !isCount(e[key])) ||
+      (e.lastDeliveredAt !== undefined && !isTimestamp(e.lastDeliveredAt))
     )
       return null
     operations.push({
@@ -70,7 +89,12 @@ export function parseOperationsMessage(value: unknown) {
       ...(e.workspaceId === undefined ? {} : { workspaceId: e.workspaceId as string }),
       ...(e.amount === undefined ? {} : { amount: e.amount as number }),
       ...(e.currency === undefined ? {} : { currency: e.currency as string }),
-      ...(e.count === undefined ? {} : { count: e.count as number }),
+      ...Object.fromEntries(
+        COUNT_FIELDS.filter((key) => e[key] !== undefined).map((key) => [key, e[key] as number]),
+      ),
+      ...(e.lastDeliveredAt === undefined
+        ? {}
+        : { lastDeliveredAt: e.lastDeliveredAt as string | null }),
     })
   }
   const requestId =
@@ -84,17 +108,28 @@ export interface OperationsChannels {
   telegramBotToken: string
   telegramChatId: string
   discordWebhookUrl: string
+  webhookUrl: string
+  webhookSecret: string
 }
 export async function readOperationsChannels(db: Database): Promise<OperationsChannels> {
   // 密钥不写 KV，只有发送端持有明文。
   const ctx = { store: dbSettingStore(db) }
-  const [telegramBotToken, telegramChatId, discordWebhookUrl] = await Promise.all([
-    getSetting(ctx, 'operations.telegramBotToken'),
-    getSetting(ctx, 'operations.telegramChatId'),
-    getSetting(ctx, 'operations.discordWebhookUrl'),
-  ])
+  const [telegramBotToken, telegramChatId, discordWebhookUrl, webhookUrl, webhookSecret] =
+    await Promise.all([
+      getSetting(ctx, 'operations.telegramBotToken'),
+      getSetting(ctx, 'operations.telegramChatId'),
+      getSetting(ctx, 'operations.discordWebhookUrl'),
+      getSetting(ctx, 'operations.webhookUrl'),
+      getSetting(ctx, 'operations.webhookSecret'),
+    ])
   // 与后台读取一致，保留数字形式 chat ID 的字符串契约。
-  return { telegramBotToken, telegramChatId: String(telegramChatId), discordWebhookUrl }
+  return {
+    telegramBotToken,
+    telegramChatId: String(telegramChatId),
+    discordWebhookUrl,
+    webhookUrl,
+    webhookSecret,
+  }
 }
 const labels = {
   'payment.succeeded': 'New payment',
@@ -106,11 +141,53 @@ const labels = {
   // 救援开关开启期间每次救援验证都通知：确认是本人操作，并提醒问题解决后删除 ADMIN_STEP_UP_RESCUE
   'admin.step_up.rescue':
     'Admin re-verified via rescue email code (ADMIN_STEP_UP_RESCUE is on); confirm it was expected and remove the switch when done',
+  // 每日心跳不是告警：收到说明渠道通，长时间收不到说明渠道或定时任务出了问题
+  'ops.heartbeat': 'Daily alert channel heartbeat (not an alert)',
+}
+
+export type OperationsChannel = 'telegram' | 'discord' | 'webhook'
+
+type OperationsFetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal },
+) => Promise<Response>
+/**
+ * 通用 webhook 的出站请求。Cloudflare 上用平台 fetch（出站经 Cloudflare 网络，不在部署主机的内网）；
+ * 自托管启动时换成只连公网地址的实现（apps/jobs/src/node/public-fetch.ts）。Telegram 与 Discord 地址固定，不受影响。
+ */
+let webhookFetch: OperationsFetch = (url, init) => fetch(url, { ...init, redirect: 'manual' })
+export function useWebhookFetch(fetchImpl: OperationsFetch) {
+  webhookFetch = fetchImpl
+}
+
+/** 通用 webhook 有地址即投递，密钥可选 */
+const configured = (channel: OperationsChannel, channels: OperationsChannels) =>
+  channel === 'telegram'
+    ? Boolean(channels.telegramBotToken && channels.telegramChatId)
+    : channel === 'discord'
+      ? Boolean(channels.discordWebhookUrl)
+      : Boolean(channels.webhookUrl)
+
+/**
+ * 通用 webhook 的 JSON 契约：结构化字段供接收端解析，text 与聊天渠道文案一致；id 供接收端去重。
+ * 密钥可选：接收端地址已含凭据时留空，不带 Authorization 头——同时带两份凭据会被部分接收端拒收。
+ */
+function webhookRequest(channels: OperationsChannels, event: OperationsEvent, text: string) {
+  const id = `${event.event}:${event.sourceId}`
+  return {
+    url: channels.webhookUrl,
+    headers: {
+      'content-type': 'application/json',
+      ...(channels.webhookSecret ? { authorization: `Bearer ${channels.webhookSecret}` } : {}),
+      'idempotency-key': id,
+    },
+    body: { v: 1, id, ...event, text },
+  }
 }
 
 /** 网络异常只暴露渠道和状态；异常文本可能带含 token 的请求 URL，不能透传。 */
 export async function sendOperationsChannel(
-  channel: 'telegram' | 'discord',
+  channel: OperationsChannel,
   channels: OperationsChannels,
   event: OperationsEvent,
   timeoutMs = 5000,
@@ -123,30 +200,56 @@ export async function sendOperationsChannel(
       ? [`Amount: ${event.amount} ${event.currency ?? ''} (minor units)`]
       : []),
     ...(event.count !== undefined ? [`Count: ${event.count}`] : []),
+    ...(event.delivered24h !== undefined ? [`Delivered (24h): ${event.delivered24h}`] : []),
+    ...(event.failed24h !== undefined ? [`Failed (24h): ${event.failed24h}`] : []),
+    ...(event.deadLetters !== undefined ? [`Dead letters: ${event.deadLetters}`] : []),
+    ...(event.lastDeliveredAt !== undefined
+      ? [`Last delivered: ${event.lastDeliveredAt ?? 'never'}`]
+      : []),
   ].join('\n')
-  const url =
-    channel === 'telegram'
-      ? `https://api.telegram.org/bot${channels.telegramBotToken}/sendMessage`
-      : `${channels.discordWebhookUrl}?wait=true`
+  const request =
+    channel === 'webhook'
+      ? webhookRequest(channels, event, text)
+      : {
+          url:
+            channel === 'telegram'
+              ? `https://api.telegram.org/bot${channels.telegramBotToken}/sendMessage`
+              : `${channels.discordWebhookUrl}?wait=true`,
+          headers: { 'content-type': 'application/json' },
+          body:
+            channel === 'telegram'
+              ? { chat_id: channels.telegramChatId, text }
+              : { content: text, allowed_mentions: { parse: [] } },
+        }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let rejected: number | undefined
   try {
-    const response = await fetch(url, {
+    const init = {
       method: 'POST',
-      // workerd 不支持 redirect: 'error'；manual 下 3xx 由 !response.ok 视为失败。
-      redirect: 'manual',
       signal: controller.signal,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(
-        channel === 'telegram'
-          ? { chat_id: channels.telegramChatId, text }
-          : { content: text, allowed_mentions: { parse: [] } },
-      ),
-    })
+      headers: request.headers,
+      body: JSON.stringify(request.body),
+    }
+    // workerd 不支持 redirect: 'error'；manual 下 3xx 由 !response.ok 视为失败。
+    const response =
+      channel === 'webhook'
+        ? await webhookFetch(request.url, init)
+        : await fetch(request.url, { ...init, redirect: 'manual' })
+    // 4xx（408、429 除外）是渠道配置错误（凭据、地址），重试不会变好：标记为不可重试，
+    // 事件队列直接进死信，死信消费者也不再对同一坏渠道反复重投（events-dead-letter.ts）。
+    if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status))
+      rejected = response.status
     if (!response.ok) throw new Error('HTTP failure')
     if (channel === 'telegram' && !((await response.json()) as { ok?: boolean }).ok)
       throw new Error('API failure')
-  } catch {
+  } catch (error) {
+    // 自托管上地址解析到本机、内网等非公网地址：同样是配置错误，不重试
+    if (error instanceof Error && error.name === 'NonPublicAddressError') rejected = 0
+    if (rejected !== undefined) {
+      log.error('operations.channel_rejected', { channel, status: rejected })
+      throw rejectedError(channel)
+    }
     throw new AppError(
       `OPERATIONS_${channel.toUpperCase()}_DELIVERY_FAILED`,
       `Operations ${channel} delivery failed`,
@@ -157,30 +260,84 @@ export async function sendOperationsChannel(
   }
 }
 
-/** 各渠道分别记录成功，重试只重发尚未成功的渠道；终态失败进入持久死信；告警本身的失败由死信消费者独立重试。 */
+/** 渠道配置错误（4xx，408、429 除外）：重试无意义 */
+export function isOperationsChannelRejected(error: unknown): boolean {
+  return isAppError(error) && /^OPERATIONS_[A-Z]+_REJECTED$/.test(error.code)
+}
+
+/**
+ * 多个失败合成一个：只要有暂时失败就按暂时失败抛出（消息重试，已成功的渠道凭审计标记不再重发）；
+ * 全部是渠道拒收（配置错误）时抛出拒收，按终态处理。
+ */
+export function combinedOperationsFailure(errors: readonly unknown[]): unknown {
+  return errors.find((error) => !isOperationsChannelRejected(error)) ?? errors[0]
+}
+
+const CHANNELS = ['telegram', 'discord', 'webhook'] as const
+const sentAction = (channel: OperationsChannel) => `operations.sent.${channel}`
+/** 渠道拒收（配置错误）也按通知、按渠道记下：重试时不再打扰这个坏渠道 */
+const rejectedAction = (channel: OperationsChannel) => `operations.rejected.${channel}`
+
+function rejectedError(channel: OperationsChannel) {
+  return new AppError(
+    `OPERATIONS_${channel.toUpperCase()}_REJECTED`,
+    `Operations ${channel} rejected the request; check the channel configuration`,
+    { status: 422 },
+  )
+}
+
+/**
+ * 各渠道分别投递、分别记录结果：一个渠道失败不影响其他渠道收到这条通知。成功和拒收（4xx，408、429 除外）
+ * 都按通知、按渠道写审计；重试只再试暂时失败的渠道，已成功的和已拒收的都跳过。全部渠道都试过之后，
+ * 有暂时失败就整条重试；只剩拒收（含之前记下的）就按终态处理，进入持久死信。
+ * 告警本身的失败由死信消费者独立重试，同样只重试暂时失败的渠道。
+ */
 export async function deliverOperations(db: Database, event: OperationsEvent) {
   const channels = await readOperationsChannels(db)
-  for (const channel of ['telegram', 'discord'] as const) {
-    if (
-      channel === 'telegram'
-        ? !(channels.telegramBotToken && channels.telegramChatId)
-        : !channels.discordWebhookUrl
-    )
-      continue
-    const action = `operations.sent.${channel}`
-    const targetId = `${event.event}:${event.sourceId}`
-    const [sent] = await db
-      .select({ id: auditLog.id })
-      .from(auditLog)
-      .where(and(eq(auditLog.action, action), eq(auditLog.targetId, targetId)))
-      .limit(1)
-    if (sent) continue
-    await sendOperationsChannel(channel, channels, event)
-    await db.insert(auditLog).values({
+  const targetId = `${event.event}:${event.sourceId}`
+  const recorded = new Set(
+    (
+      await db
+        .select({ action: auditLog.action })
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.targetId, targetId),
+            inArray(auditLog.action, [
+              ...CHANNELS.map(sentAction),
+              ...CHANNELS.map(rejectedAction),
+            ]),
+          ),
+        )
+    ).map((row) => row.action),
+  )
+  const record = (action: string) =>
+    db.insert(auditLog).values({
       action,
       targetType: 'operations_event',
       targetId,
       ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),
     })
+  const transient: unknown[] = []
+  const rejected: unknown[] = []
+  for (const channel of CHANNELS) {
+    if (!configured(channel, channels)) continue
+    if (recorded.has(sentAction(channel))) continue
+    if (recorded.has(rejectedAction(channel))) {
+      rejected.push(rejectedError(channel))
+      continue
+    }
+    try {
+      await sendOperationsChannel(channel, channels, event)
+    } catch (error) {
+      if (isOperationsChannelRejected(error)) {
+        await record(rejectedAction(channel))
+        rejected.push(error)
+      } else transient.push(error)
+      continue
+    }
+    await record(sentAction(channel))
   }
+  if (transient.length) throw transient[0]
+  if (rejected.length) throw rejected[0]
 }
