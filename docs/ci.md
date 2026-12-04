@@ -5,7 +5,9 @@
 
 ## 1. 合并前必须通过的检查
 
-- **必须通过**：`CI` workflow 的全部 job（含 `tested-tree <tree>`）与 `Template release checks`。
+- **必须通过**：`CI` workflow 的全部 job（含 `tested-tree <tree>`）、`Template release checks` 与 `PR description`。
+  `PR description` 检查说明里的「界面文字 Neon 复审」一栏（`scripts/ci/check-pr-ui-text.mjs`，模板见 `.github/pull_request_template.md`）：
+  每个合并请求都要有这一栏；改了文案文件、邮件文字或页面里写死的字符串时不能只写「无」，要写改了什么、Neon 原始意见在哪、采纳与不采纳的理由。改说明后自动重跑。
 - **触发时必须通过**：`Selfhost images`、`Selfhost disabled features`、`Selfhost deployment gates`。
   它们按路径触发，没有触发不阻塞合并；main 上总会全量运行。
 - 仓库不设分支保护，协调者按上述规则判断「全绿」后合并，不等未触发或与本 PR 无关的检查。
