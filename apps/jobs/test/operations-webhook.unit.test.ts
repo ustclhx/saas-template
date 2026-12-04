@@ -35,13 +35,15 @@ const event = {
   currency: 'USD',
 }
 
-// 审计查询返回空（尚未发送），插入记录到 inserted，便于断言审计内容。
+// 审计查询返回之前写入的记录（同一条通知），插入记录到 inserted，便于断言审计内容。
 function fakeDb() {
-  const inserted: unknown[] = []
+  const inserted: { action: string }[] = []
   const db = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
+    select: () => ({
+      from: () => ({ where: async () => inserted.map(({ action }) => ({ action })) }),
+    }),
     insert: (table: unknown) => ({
-      values: async (value: unknown) => {
+      values: async (value: { action: string }) => {
         expect(table).toBe(auditLog)
         inserted.push(value)
       },
@@ -135,6 +137,39 @@ it('投递成功后按渠道审计 operations.sent.webhook，审计与日志不�
   const visible = JSON.stringify({ inserted, logs: logs.flatMap((spy) => spy.mock.calls) })
   expect(visible).not.toContain(secret)
   expect(visible).not.toContain('private-routine')
+})
+
+it('混合失败：拒收的渠道记下后不再请求，重试只试暂时失败的渠道，最后按拒收终止', async () => {
+  const discordUrl = 'https://discord.com/api/webhooks/1/fixture'
+  settings.set('operations.discordWebhookUrl', discordUrl)
+  settings.set('operations.webhookUrl', url)
+  let webhookCalls = 0
+  const http = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).startsWith(discordUrl)) return new Response(null, { status: 401 })
+    return new Response(null, { status: ++webhookCalls === 1 ? 503 : 204 })
+  })
+  const discordCalls = () =>
+    http.mock.calls.filter(([input]) => String(input).startsWith(discordUrl)).length
+  const { db, inserted } = fakeDb()
+  // 第一次：Discord 拒收、Webhook 暂时失败 → 整条按暂时失败重试
+  await expect(deliverOperations(db, event)).rejects.toMatchObject({
+    code: 'OPERATIONS_WEBHOOK_DELIVERY_FAILED',
+  })
+  // 第二次：Discord 不再请求，Webhook 成功 → 只剩拒收，按永久失败终止
+  await expect(deliverOperations(db, event)).rejects.toMatchObject({
+    code: 'OPERATIONS_DISCORD_REJECTED',
+    status: 422,
+  })
+  // 第三次（如被再次投递）：不发任何请求
+  await expect(deliverOperations(db, event)).rejects.toMatchObject({
+    code: 'OPERATIONS_DISCORD_REJECTED',
+  })
+  expect(discordCalls()).toBe(1)
+  expect(webhookCalls).toBe(2)
+  expect(inserted.map(({ action }) => action)).toEqual([
+    'operations.rejected.discord',
+    'operations.sent.webhook',
+  ])
 })
 
 it('只配置地址（密钥留空）即算已配置并投递', async () => {

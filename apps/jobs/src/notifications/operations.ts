@@ -2,7 +2,7 @@
 import { auditLog, type Database, dbSettingStore, getSetting } from '@saas/db'
 import { AppError, isAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 
 export interface OperationsEvent {
   event:
@@ -248,11 +248,7 @@ export async function sendOperationsChannel(
     if (error instanceof Error && error.name === 'NonPublicAddressError') rejected = 0
     if (rejected !== undefined) {
       log.error('operations.channel_rejected', { channel, status: rejected })
-      throw new AppError(
-        `OPERATIONS_${channel.toUpperCase()}_REJECTED`,
-        `Operations ${channel} rejected the request; check the channel configuration`,
-        { status: 422 },
-      )
+      throw rejectedError(channel)
     }
     throw new AppError(
       `OPERATIONS_${channel.toUpperCase()}_DELIVERY_FAILED`,
@@ -277,36 +273,71 @@ export function combinedOperationsFailure(errors: readonly unknown[]): unknown {
   return errors.find((error) => !isOperationsChannelRejected(error)) ?? errors[0]
 }
 
+const CHANNELS = ['telegram', 'discord', 'webhook'] as const
+const sentAction = (channel: OperationsChannel) => `operations.sent.${channel}`
+/** 渠道拒收（配置错误）也按通知、按渠道记下：重试时不再打扰这个坏渠道 */
+const rejectedAction = (channel: OperationsChannel) => `operations.rejected.${channel}`
+
+function rejectedError(channel: OperationsChannel) {
+  return new AppError(
+    `OPERATIONS_${channel.toUpperCase()}_REJECTED`,
+    `Operations ${channel} rejected the request; check the channel configuration`,
+    { status: 422 },
+  )
+}
+
 /**
- * 各渠道分别投递、分别记录成功：一个渠道失败不影响其他渠道收到这条通知；全部渠道都试过之后，
- * 有失败再按 combinedOperationsFailure 抛出。重试只重发尚未成功的渠道；终态失败进入持久死信；
- * 告警本身的失败由死信消费者独立重试。
+ * 各渠道分别投递、分别记录结果：一个渠道失败不影响其他渠道收到这条通知。成功和拒收（4xx，408、429 除外）
+ * 都按通知、按渠道写审计；重试只再试暂时失败的渠道，已成功的和已拒收的都跳过。全部渠道都试过之后，
+ * 有暂时失败就整条重试；只剩拒收（含之前记下的）就按终态处理，进入持久死信。
+ * 告警本身的失败由死信消费者独立重试，同样只重试暂时失败的渠道。
  */
 export async function deliverOperations(db: Database, event: OperationsEvent) {
   const channels = await readOperationsChannels(db)
-  const errors: unknown[] = []
-  for (const channel of ['telegram', 'discord', 'webhook'] as const) {
-    if (!configured(channel, channels)) continue
-    const action = `operations.sent.${channel}`
-    const targetId = `${event.event}:${event.sourceId}`
-    const [sent] = await db
-      .select({ id: auditLog.id })
-      .from(auditLog)
-      .where(and(eq(auditLog.action, action), eq(auditLog.targetId, targetId)))
-      .limit(1)
-    if (sent) continue
-    try {
-      await sendOperationsChannel(channel, channels, event)
-    } catch (error) {
-      errors.push(error)
-      continue
-    }
-    await db.insert(auditLog).values({
+  const targetId = `${event.event}:${event.sourceId}`
+  const recorded = new Set(
+    (
+      await db
+        .select({ action: auditLog.action })
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.targetId, targetId),
+            inArray(auditLog.action, [
+              ...CHANNELS.map(sentAction),
+              ...CHANNELS.map(rejectedAction),
+            ]),
+          ),
+        )
+    ).map((row) => row.action),
+  )
+  const record = (action: string) =>
+    db.insert(auditLog).values({
       action,
       targetType: 'operations_event',
       targetId,
       ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),
     })
+  const transient: unknown[] = []
+  const rejected: unknown[] = []
+  for (const channel of CHANNELS) {
+    if (!configured(channel, channels)) continue
+    if (recorded.has(sentAction(channel))) continue
+    if (recorded.has(rejectedAction(channel))) {
+      rejected.push(rejectedError(channel))
+      continue
+    }
+    try {
+      await sendOperationsChannel(channel, channels, event)
+    } catch (error) {
+      if (isOperationsChannelRejected(error)) {
+        await record(rejectedAction(channel))
+        rejected.push(error)
+      } else transient.push(error)
+      continue
+    }
+    await record(sentAction(channel))
   }
-  if (errors.length) throw combinedOperationsFailure(errors)
+  if (transient.length) throw transient[0]
+  if (rejected.length) throw rejected[0]
 }

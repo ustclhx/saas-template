@@ -23,7 +23,8 @@
 3. 地址必须是公网域名的 `https://`，不带端口、用户名密码或 `#` 片段；IP 字面量、`localhost`、
    `.internal` / `.local` 等内网后缀会被拒绝。密钥只接受 8–512 位可见 ASCII 字符。
    自托管部署在发送时还会自己解析域名，只连通过校验的公网地址；域名解析到本机、内网、链路本地（含云厂商元数据地址）等
-   非公网地址时按渠道配置错误处理（`OPERATIONS_WEBHOOK_REJECTED`，不重试）。Cloudflare 部署的出站请求经 Cloudflare 网络发出，不在部署主机的内网。
+   非公网地址时按渠道配置错误处理（`OPERATIONS_WEBHOOK_REJECTED`，不重试）。非公网按 IANA 特殊用途地址登记表判定
+   （含文档、基准测试、6to4、Teredo 等网段）。Cloudflare 部署的出站请求经 Cloudflare 网络发出，不在部署主机的内网。
 4. 保存后状态显示「已配置」。只填了密钥、没有地址时显示「需配置地址」，不会投递。
 
 ## 请求格式
@@ -57,10 +58,10 @@ Idempotency-Key: <event>:<sourceId>
   这条通知直接进死信，日志记 `operations.channel_rejected`（只含渠道和状态码）。死信消费者为它发「死信」告警时
   若同一渠道再次拒收，死信已落库即确认，不会每分钟重投到同一个坏渠道。改正后台配置后，之后的通知恢复投递。
 - 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`），消息按队列策略重试，耗尽后进入死信。
-- 同一条通知依次尝试全部已配置渠道，一个渠道失败不影响其他渠道收到；都试过之后，有暂时失败就整条重试（已成功的渠道不再重发），
+- 同一条通知依次尝试全部已配置渠道，一个渠道失败不影响其他渠道收到；都试过之后，有暂时失败就整条重试，
   只剩拒收就按终态进死信。
-- 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`（targetId 为 `<event>:<sourceId>`），
-  重试只补发尚未成功的渠道。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
+- 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`，拒收后写一条 `operations.rejected.<渠道>`
+  （targetId 都是 `<event>:<sourceId>`）。重试只补发暂时失败的渠道：已成功的不重发，已拒收的不再请求。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
 
 ## 每日心跳 `ops.heartbeat`
 
