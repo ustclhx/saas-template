@@ -143,6 +143,7 @@ describe('Node auth with real Postgres and shared Valkey', () => {
       )
       expect(unconfirmed.status).toBe(500)
       expect(await unconfirmed.json()).toMatchObject({ code: 'FAILED_TO_GET_SESSION' })
+      expect(unconfirmed.headers.getSetCookie()).toEqual([])
     } finally {
       logged.mockRestore()
     }

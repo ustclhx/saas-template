@@ -1,4 +1,4 @@
-import { recordCacheCleanup, requireFreshSession, sessionTokenOfCacheKey } from '@saas/auth'
+import { requireFreshSession } from '@saas/auth'
 import { type Database, session, user } from '@saas/db'
 import type { KeyValueStore } from '@saas/platform'
 import { AppError } from '@saas/shared'
@@ -20,12 +20,9 @@ const bodySchema = (body: unknown) => {
   return { userId: parsed.data.userId, reason: parsed.data.banReason ?? '' }
 }
 
-/**
- * KV 写入在数据库提交后执行；失败仍由实时数据库守卫阻止失效会话。会话副本删不掉时记删除清单
- * （与删号相同，jobs 在 24 小时内尽力重试）；事务回滚时不执行 flush，不清 KV 也不记清单。
- */
-function stagedCache(cache: KeyValueStore, db: Database) {
-  const pending: { run: () => Promise<void>; deletes?: string }[] = []
+/** KV 写入在数据库提交后执行；失败仍由实时数据库守卫阻止失效会话。 */
+function stagedCache(cache: KeyValueStore) {
+  const pending: (() => Promise<void>)[] = []
   function get(key: string): Promise<string | null>
   function get<T>(key: string, type: 'json'): Promise<T | null>
   async function get<T>(key: string, type?: 'json'): Promise<T | string | null> {
@@ -35,34 +32,23 @@ function stagedCache(cache: KeyValueStore, db: Database) {
   const staged: KeyValueStore = {
     get,
     put: async (...args: Parameters<KeyValueStore['put']>) => {
-      pending.push({ run: () => cache.put(...args) })
+      pending.push(() => cache.put(...args))
     },
     delete: async (key: string) => {
-      pending.push({ run: () => cache.delete(key), deletes: key })
+      pending.push(() => cache.delete(key))
     },
   }
   return {
     cache: staged,
     flush: async () => {
-      const failedSessions: string[] = []
       for (const action of pending) {
         try {
-          await action.run()
+          await action()
         } catch (error) {
           log.warn('admin.auth.cache_cleanup_failed', {
             error: error instanceof Error ? error.message : String(error),
           })
-          const token = action.deletes && sessionTokenOfCacheKey(action.deletes)
-          if (token) failedSessions.push(token)
         }
-      }
-      if (!failedSessions.length) return
-      try {
-        await recordCacheCleanup(db, failedSessions)
-      } catch (error) {
-        log.error('admin.auth.cache_cleanup_record_failed', {
-          errorName: error instanceof Error ? error.name : typeof error,
-        })
       }
     },
   }
@@ -109,7 +95,7 @@ export async function executeAdminAuthAction(options: {
   const adminId = stopping ? fresh.session.impersonatedBy : fresh.user.id
   if (!adminId) throw new AppError('NOT_FOUND', 'Not Found', { status: 404 })
   const input = stopping ? { userId: fresh.user.id, reason: '' } : bodySchema(options.body)
-  const cache = stagedCache(sourceCache, db)
+  const cache = stagedCache(sourceCache)
   const response = await withAdminAction(
     // 结束模拟时只有被模拟用户的会话；该动作从不要求重新验证。
     { db, admin: { id: adminId }, ip, session: { id: fresh.session.id, userId: fresh.user.id } },

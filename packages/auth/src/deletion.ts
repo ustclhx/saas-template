@@ -16,7 +16,6 @@ import {
   purgeDeletedPersonalWorkspaceShareCards,
 } from './ai-content-cleanup.ts'
 import { type AuthContextSource, requireFreshSession } from './fresh-session.ts'
-import { isSessionCacheKey } from './session.ts'
 
 export type DeletionKind = 'account' | 'workspace'
 export type DeletionTransaction = Parameters<Parameters<Database['$client']['begin']>[1]>[0]
@@ -99,18 +98,6 @@ async function saveCleanup(
   await sql`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
     values (${id},${DELETION_CLEANUP_PREFIX + id},${JSON.stringify([...new Set(keys)])},now()+interval '24 hours',now(),now())`
   return id
-}
-/**
- * 在事务外记一条会话副本删除清单（保留 24 小时，由 jobs 的 retryDeletionCleanup 尽力重试），用于
- * Better Auth 自己清 KV 失败的场景（封号、撤销会话等）。只接受会话 token（不带 `auth:` 前缀，
- * 与 saveCleanup 一致），不记会话列表键与验证值键。
- */
-export async function recordCacheCleanup(db: Database, tokens: readonly string[]) {
-  const keys = tokens.filter(isSessionCacheKey)
-  if (!keys.length) return
-  const id = newId()
-  await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
-    values (${id},${DELETION_CLEANUP_PREFIX + id},${JSON.stringify([...new Set(keys)])},now()+interval '24 hours',now(),now())`
 }
 async function runCleanup(
   db: Database,

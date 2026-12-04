@@ -20,29 +20,10 @@ const SECONDS_PER_DAY = 24 * 60 * 60
 const KEY_PREFIX = 'auth:'
 
 /**
- * 会话副本以数据库为准的两个钩子（由 createAuth 用数据库实现）：
- * - `exists`：KV 命中会话副本时确认数据库里这条会话还在；
- * - `recordFailedDelete`：清会话副本失败时记删除清单，由 jobs 的定时任务在 24 小时内尽力重试（与删号一致）。
+ * 会话副本以数据库为准（由 createAuth 用数据库实现）：KV 命中会话副本时确认数据库里这条会话还在。
  */
 export interface SessionCacheGuard {
   exists(token: string): Promise<boolean>
-  recordFailedDelete(tokens: readonly string[]): Promise<void>
-}
-
-/**
- * Better Auth 存在 secondaryStorage 里的会话副本键（即会话 token）。会话列表键 `active-sessions-<用户>`
- * 与验证值键 `verification:…` 不是：清单只记会话副本，重试时不会整键删掉用户重新登录后写入的会话列表，
- * 也不会混入验证码。
- */
-export function isSessionCacheKey(key: string): boolean {
-  return key !== '' && !key.includes(':') && !key.startsWith('active-sessions-')
-}
-
-/** 带 `auth:` 前缀的完整 KV 键对应的会话 token；不是会话副本键时返回 null */
-export function sessionTokenOfCacheKey(fullKey: string): string | null {
-  if (!fullKey.startsWith(KEY_PREFIX)) return null
-  const key = fullKey.slice(KEY_PREFIX.length)
-  return isSessionCacheKey(key) ? key : null
 }
 
 /** KV 值是否是以 `key` 为 token 的会话副本 `{ session, user }`（列表键、验证键等其他值都不是） */
@@ -93,17 +74,7 @@ export function kvSecondaryStorage(kv: KeyValueStore, guard?: SessionCacheGuard)
         ttl === undefined ? {} : { expirationTtl: Math.max(Math.ceil(ttl), 1) },
       )
     },
-    delete: async (key) => {
-      try {
-        await kv.delete(KEY_PREFIX + key)
-      } catch (error) {
-        if (!guard || !isSessionCacheKey(key)) throw error
-        // Better Auth 撤销多条会话时逐个清副本，第一条抛错就结束整批，清 KV 失败也只记日志、不重试。
-        // 会话副本删不掉时记清单交给定时任务重试，并按成功返回，让同一批其余会话照常清理；
-        // 清单写入前副本已由 get 按数据库拒绝，不会被放行或续期
-        await guard.recordFailedDelete([key])
-      }
-    },
+    delete: (key) => kv.delete(KEY_PREFIX + key),
   }
 }
 

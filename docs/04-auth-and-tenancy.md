@@ -29,8 +29,8 @@
   1. `session.cookieCache`（签名 Cookie，`maxAge` 5 分钟）：普通 Better Auth 会话读取可不读 KV、不查库；应用页面使用下述实时守卫。
   2. `secondaryStorage` 接 KV（绑定 `CACHE`，键前缀 `auth:`）：cookie 缓存过期后读 KV；KV 命中的会话副本再按数据库确认这条会话还在（`select 1 from session where token=…`），不在就删掉副本、按未命中处理，数据库不可达时不放行；KV 未命中时回退查库。Better Auth 读会话时 KV 命中就直接采信、续期也只看 KV 副本，不确认的话，清 KV 失败留下的副本会被放行，并在每个续期点被续长。只在 KV 命中会话副本时查库，没带会话的请求不增加查库。
   3. 同时保留数据库中的 session 表（`session.storeSessionInDatabase`），作为吊销与审计的事实来源。
-  - 吊销必须经 Better Auth（退出登录、撤销会话、封禁、改密码等），它同时删除数据库行与 KV 副本。清会话副本失败时记一条 `deletion-cleanup:` 清单（与删号相同，保留 24 小时，由 jobs 尽力重试），只记会话副本键，不记会话列表键与验证值键：Better Auth 直接清 KV 时失败的那条记清单、同批其余照常清理；后台封号经暂存缓存在事务提交后清理，删不掉的整批记清单，回滚时不清也不记。只在数据库中删除会话行（如手写 SQL）留下的 KV 副本不会被放行，下次读到时按数据库删除。
-  - 数据库不可达时，KV 副本无法确认，取会话等接口在 Cookie 缓存过期后返回 500，不再由副本兜底；不清 Cookie，数据库恢复后照常。
+  - 吊销必须经 Better Auth，它同时删除数据库行与 KV 副本。撤销入口：用户撤销单条会话、撤销其他会话、撤销全部会话、退出登录、改密码（撤销其他会话）、找回密码重置、改邮箱等账号变更后的会话换发、删号（`/deletion/account`）、后台封号、结束模拟登录；Better Auth 的后台独立撤销接口（`/admin/revoke-user-session(s)`）在模板里保持关闭（404）。其中撤销单条 / 其他会话与退出登录先清 KV 再删数据库，清 KV 失败时请求失败、数据库会话保留；按用户撤销全部会话的入口（撤销全部、封号、找回密码等）先删数据库、提交后清 KV，清 KV 失败只记日志，留下的副本由上面的数据库确认拒绝，读到时删除，否则随会话 TTL 过期。只在数据库中删除会话行（如手写 SQL）留下的 KV 副本同样不会被放行。
+  - 数据库不可达时，KV 副本无法确认：Cookie 缓存过期后，或请求跳过 Cookie 缓存时（前端续期 `renewSession()` 即如此），取会话等接口返回 500（`FAILED_TO_GET_SESSION`），不再由副本兜底；不清 Cookie，已打开的页面不被踢出，数据库恢复后照常。
   - 验证码、魔法链接、重置密码等验证值只从数据库签发、读取并原子消费（`verification.storeInDatabase`）。删除插件排除 secondaryStorage 的 `verification:` 键，防止旧缓存验证码绑定到同邮箱重新注册的账号；历史 KV 验证值不再读取，按原 TTL 到期。会话缓存仍保留。
   - Better Auth 1.7.7 的 OTP / 魔法链接单次消费预留使用非 UUID 主键，不能直接写入本项目的 UUID 列。`verificationReservation` 在请求执行前替换内部预留方法：按原始 identifier 获取事务锁，未过期预留只允许一个请求成功，新行用 UUIDv7；过期预留可重新使用。真实未验证邮箱的 OTP / 魔法链接登录保留 Better Auth 的凭据清理行为，不通过预先设置已验证来绕过。
   - 业务 TTL 向上取整为至少 1 秒；CF adapter 按 KV 约束提升至至少 60 秒，Node Valkey 保留秒级 TTL。两端共用 `auth:` 键前缀，Node 环境/用途命名空间由 cache adapter 隔离。
@@ -217,7 +217,7 @@ MCP 等无会话的调用一律不能以「无会话」绕过（AI 发起的敏�
 - `POST /api/auth/deletion/account` 要求十分钟内的真实登录；用户仍是团队唯一 owner 时拒绝并返回空间列表。个人空间软删、退出团队，用户邮箱改为 `deleted+{id}@invalid`，清空姓名、头像、语言和时区，删除密码/OAuth、会话、2FA、API Key 和属于该用户的验证值，永久封禁匿名账号。同一邮箱可重新注册全新账号。
 - 删除钩子 `registerDeletionStep` 分为事务前的外部检查与事务内数据库执行；失败不会绕过检查，事务内失败回滚数据库变更。审计和财务引用继续指向原 user/organization 行。
 
-删除事务同时把待失效的会话键写入专用 `verification.identifier=deletion-cleanup:<id>` 临时清理记录，保留 24 小时。KV 操作在事务提交后执行；失败明确返回 `deletionCompleted=true`，不会把已经完成的删除误报为回滚。jobs 的 `CACHE` 与 web 共用命名空间，五分钟内重试；成功移除记录，过期记录丢弃，缓存本身按会话 TTL 到期。原会话在数据库已吊销，应用和敏感操作立即拒绝；Better Auth 自带接口在签名 Cookie 缓存（约五分钟）过期后拒绝（KV 副本按数据库确认，不会被续期）。清理记录不含验证码键，不影响同邮箱新账号的验证值，也不写入永久审计日志。
+删除事务同时把待失效的会话键写入专用 `verification.identifier=deletion-cleanup:<id>` 临时清理记录，保留 24 小时。KV 操作在事务提交后执行；失败明确返回 `deletionCompleted=true`，不会把已经完成的删除误报为回滚。jobs 的 `CACHE` 与 web 共用命名空间，由 jobs 的定时任务在保留期内尽力重试；成功移除记录，过期记录丢弃，缓存本身按会话 TTL 到期。原会话在数据库已吊销，应用和敏感操作立即拒绝；Better Auth 自带接口在签名 Cookie 缓存（约五分钟）过期后拒绝（KV 副本按数据库确认，不会被续期）。清理记录不含验证码键，不影响同邮箱新账号的验证值，也不写入永久审计日志。
 
 **P1 恢复与到期清理**（`packages/auth/src/workspace-lifecycle.ts`）：
 - `workspaceLifecyclePlugin(db, config.tenancy.maxWorkspacesPerUser)` 由 `createAuth` 挂载，提供 `POST /api/auth/admin/restore-workspace`（`{ workspaceId }`）；函数 `restoreWorkspace` 同样使用签名 Cookie 的数据库会话。仅当前平台 admin 可以恢复，拒绝模拟登录；事务内再次校验并锁住管理员会话和用户行，封禁、吊销或降权立即生效。
