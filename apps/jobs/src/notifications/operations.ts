@@ -147,6 +147,19 @@ const labels = {
 
 export type OperationsChannel = 'telegram' | 'discord' | 'webhook'
 
+type OperationsFetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal },
+) => Promise<Response>
+/**
+ * 通用 webhook 的出站请求。Cloudflare 上用平台 fetch（出站经 Cloudflare 网络，不在部署主机的内网）；
+ * 自托管启动时换成只连公网地址的实现（apps/jobs/src/node/public-fetch.ts）。Telegram 与 Discord 地址固定，不受影响。
+ */
+let webhookFetch: OperationsFetch = (url, init) => fetch(url, { ...init, redirect: 'manual' })
+export function useWebhookFetch(fetchImpl: OperationsFetch) {
+  webhookFetch = fetchImpl
+}
+
 /** 通用 webhook 有地址即投递，密钥可选 */
 const configured = (channel: OperationsChannel, channels: OperationsChannels) =>
   channel === 'telegram'
@@ -212,14 +225,17 @@ export async function sendOperationsChannel(
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   let rejected: number | undefined
   try {
-    const response = await fetch(request.url, {
+    const init = {
       method: 'POST',
-      // workerd 不支持 redirect: 'error'；manual 下 3xx 由 !response.ok 视为失败。
-      redirect: 'manual',
       signal: controller.signal,
       headers: request.headers,
       body: JSON.stringify(request.body),
-    })
+    }
+    // workerd 不支持 redirect: 'error'；manual 下 3xx 由 !response.ok 视为失败。
+    const response =
+      channel === 'webhook'
+        ? await webhookFetch(request.url, init)
+        : await fetch(request.url, { ...init, redirect: 'manual' })
     // 4xx（408、429 除外）是渠道配置错误（凭据、地址），重试不会变好：标记为不可重试，
     // 事件队列直接进死信，死信消费者也不再对同一坏渠道反复重投（events-dead-letter.ts）。
     if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status))
@@ -227,7 +243,9 @@ export async function sendOperationsChannel(
     if (!response.ok) throw new Error('HTTP failure')
     if (channel === 'telegram' && !((await response.json()) as { ok?: boolean }).ok)
       throw new Error('API failure')
-  } catch {
+  } catch (error) {
+    // 自托管上地址解析到本机、内网等非公网地址：同样是配置错误，不重试
+    if (error instanceof Error && error.name === 'NonPublicAddressError') rejected = 0
     if (rejected !== undefined) {
       log.error('operations.channel_rejected', { channel, status: rejected })
       throw new AppError(
@@ -251,9 +269,22 @@ export function isOperationsChannelRejected(error: unknown): boolean {
   return isAppError(error) && /^OPERATIONS_[A-Z]+_REJECTED$/.test(error.code)
 }
 
-/** 各渠道分别记录成功，重试只重发尚未成功的渠道；终态失败进入持久死信；告警本身的失败由死信消费者独立重试。 */
+/**
+ * 多个失败合成一个：只要有暂时失败就按暂时失败抛出（消息重试，已成功的渠道凭审计标记不再重发）；
+ * 全部是渠道拒收（配置错误）时抛出拒收，按终态处理。
+ */
+export function combinedOperationsFailure(errors: readonly unknown[]): unknown {
+  return errors.find((error) => !isOperationsChannelRejected(error)) ?? errors[0]
+}
+
+/**
+ * 各渠道分别投递、分别记录成功：一个渠道失败不影响其他渠道收到这条通知；全部渠道都试过之后，
+ * 有失败再按 combinedOperationsFailure 抛出。重试只重发尚未成功的渠道；终态失败进入持久死信；
+ * 告警本身的失败由死信消费者独立重试。
+ */
 export async function deliverOperations(db: Database, event: OperationsEvent) {
   const channels = await readOperationsChannels(db)
+  const errors: unknown[] = []
   for (const channel of ['telegram', 'discord', 'webhook'] as const) {
     if (!configured(channel, channels)) continue
     const action = `operations.sent.${channel}`
@@ -264,7 +295,12 @@ export async function deliverOperations(db: Database, event: OperationsEvent) {
       .where(and(eq(auditLog.action, action), eq(auditLog.targetId, targetId)))
       .limit(1)
     if (sent) continue
-    await sendOperationsChannel(channel, channels, event)
+    try {
+      await sendOperationsChannel(channel, channels, event)
+    } catch (error) {
+      errors.push(error)
+      continue
+    }
     await db.insert(auditLog).values({
       action,
       targetType: 'operations_event',
@@ -272,4 +308,5 @@ export async function deliverOperations(db: Database, event: OperationsEvent) {
       ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),
     })
   }
+  if (errors.length) throw combinedOperationsFailure(errors)
 }

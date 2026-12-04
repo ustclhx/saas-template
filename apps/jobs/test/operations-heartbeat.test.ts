@@ -9,10 +9,10 @@ const db = createDb(env.HYPERDRIVE)
 const migrator = createDb(env.HYPERDRIVE_MIGRATOR).$client
 const marker = `heartbeat-test-${newId()}`
 const queue = `cloudflare:${marker}`
-const messages = [newId(), newId(), newId()]
+const messages = [newId(), newId(), newId(), newId()]
 
 afterAll(async () => {
-  await migrator`delete from audit_log where target_id like ${`${marker}%`}`
+  await migrator`delete from audit_log where target_id like ${`%${marker}%`}`
   await migrator`delete from job_engine.dead_letter where message_id in ${migrator(messages)}`
   await migrator`delete from job_engine.message where id in ${migrator(messages)}`
   await migrator`delete from job_engine.queue where name = ${queue}`
@@ -31,6 +31,10 @@ it('counts deliveries and operations dead letters of the last 24 hours, and all 
   ] as const)
     await sql`insert into audit_log (id,action,target_type,target_id,created_at)
       values (${newId()},${action},'operations_event',${`${marker}:${action}`},now() - ${age}::interval)`
+  // 心跳自己的送达（刚刚发出）不计入送达数，也不能把「最近送达」拉到现在：
+  // 否则渠道断了一天、刚恢复那天看不出中断
+  await sql`insert into audit_log (id,action,target_type,target_id,created_at)
+    values (${newId()},'operations.sent.webhook','operations_event',${`ops.heartbeat:${marker}`},now())`
   await sql`insert into job_engine.queue (name,policy) values (${queue},'{}')`
   // 死信：24 小时内的运营通知计入失败数；非运营通知只计入死信总数；30 小时前的运营通知不计入失败数
   for (const [index, body, age] of [
@@ -41,6 +45,8 @@ it('counts deliveries and operations dead letters of the last 24 hours, and all 
       { body: { v: 1, operations: [{ event: 'webhook.failed', sourceId: marker }] } },
       '30 hours',
     ],
+    // 自托管任务引擎直接存原消息（没有 body.body 包装），同样计入失败数
+    [3, { v: 1, operations: [{ event: 'ops.heartbeat', sourceId: marker }] }, '1 hour'],
   ] as const) {
     const id = messages[index] as string
     await sql`insert into job_engine.message (id,queue,body,state,attempts)
@@ -50,8 +56,10 @@ it('counts deliveries and operations dead letters of the last 24 hours, and all 
   }
   const after = await operationsDeliveryStats(db)
   expect(after.delivered24h - before.delivered24h).toBe(2)
-  expect(after.failed24h - before.failed24h).toBe(1)
-  expect(after.deadLetters - before.deadLetters).toBe(3)
-  expect(after.lastDeliveredAt).not.toBeNull()
-  expect(Date.parse(after.lastDeliveredAt ?? '')).toBeGreaterThan(Date.now() - 2 * 3_600_000)
+  expect(after.failed24h - before.failed24h).toBe(2)
+  expect(after.deadLetters - before.deadLetters).toBe(4)
+  // 最近一次告警送达是 1 小时前那条，不是刚发出的心跳
+  const last = Date.parse(after.lastDeliveredAt ?? '')
+  expect(last).toBeGreaterThan(Date.now() - 2 * 3_600_000)
+  expect(last).toBeLessThan(Date.now() - 30 * 60_000)
 })

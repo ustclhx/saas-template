@@ -17,10 +17,13 @@
 ## 接入通用 HTTPS webhook（如运维 bot）
 
 1. 在接收端（运维 bot 的 webhook 触发器等）复制它给出的 **Webhook 地址**；如果它另给了发送方密钥，一并复制。
-2. 后台「HTTPS Webhook」一栏：地址填入「Webhook 地址」。**接收端地址里已带凭据时，密钥留空**：
+2. 后台「HTTPS Webhook」一栏：地址填入「Webhook 地址」，**有地址即投递**。接收端地址里已带凭据时，密钥留空：
    同时带两份凭据会被部分接收端拒收（如返回 400 ambiguous_credential）。接收端要求 `Authorization: Bearer` 时才填密钥。
+   密钥输入框留空表示保留原值：从「地址 + 密钥」换成自带凭据的地址时，勾选「只清除 Webhook 密钥」，否则旧密钥仍会随请求发送。
 3. 地址必须是公网域名的 `https://`，不带端口、用户名密码或 `#` 片段；IP 字面量、`localhost`、
    `.internal` / `.local` 等内网后缀会被拒绝。密钥只接受 8–512 位可见 ASCII 字符。
+   自托管部署在发送时还会自己解析域名，只连通过校验的公网地址；域名解析到本机、内网、链路本地（含云厂商元数据地址）等
+   非公网地址时按渠道配置错误处理（`OPERATIONS_WEBHOOK_REJECTED`，不重试）。Cloudflare 部署的出站请求经 Cloudflare 网络发出，不在部署主机的内网。
 4. 保存后状态显示「已配置」。只填了密钥、没有地址时显示「需配置地址」，不会投递。
 
 ## 请求格式
@@ -54,6 +57,8 @@ Idempotency-Key: <event>:<sourceId>
   这条通知直接进死信，日志记 `operations.channel_rejected`（只含渠道和状态码）。死信消费者为它发「死信」告警时
   若同一渠道再次拒收，死信已落库即确认，不会每分钟重投到同一个坏渠道。改正后台配置后，之后的通知恢复投递。
 - 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`），消息按队列策略重试，耗尽后进入死信。
+- 同一条通知依次尝试全部已配置渠道，一个渠道失败不影响其他渠道收到；都试过之后，有暂时失败就整条重试（已成功的渠道不再重发），
+  只剩拒收就按终态进死信。
 - 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`（targetId 为 `<event>:<sourceId>`），
   重试只补发尚未成功的渠道。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
 
@@ -68,10 +73,10 @@ Idempotency-Key: <event>:<sourceId>
 
 | 字段 | 含义 |
 |---|---|
-| `delivered24h` | 过去 24 小时成功送达次数（审计 `operations.sent.*`，一条通知送到两个渠道记 2） |
-| `failed24h` | 过去 24 小时最终投递失败、进入死信的运营通知条数（含心跳本身） |
+| `delivered24h` | 过去 24 小时成功送达次数（审计 `operations.sent.*`，一条通知送到两个渠道记 2；心跳自己的送达不计） |
+| `failed24h` | 过去 24 小时最终投递失败、进入死信的运营通知（按队列消息计，一条消息可含多条通知；含心跳本身） |
 | `deadLetters` | 当前保存的死信条数（全部队列） |
-| `lastDeliveredAt` | 最近一次成功送达的时间（ISO 8601 UTC）；从未送达为 `null` |
+| `lastDeliveredAt` | 最近一次成功送达告警的时间（ISO 8601 UTC，心跳自己的送达不计）；从未送达为 `null` |
 
 ```json
 {
@@ -87,7 +92,7 @@ Idempotency-Key: <event>:<sourceId>
 }
 ```
 
-- 心跳统计在发送前计算，所以 `delivered24h` 与 `lastDeliveredAt` 不含当天这条心跳本身。
+- 心跳自己的送达不计入 `delivered24h` 与 `lastDeliveredAt`：渠道断了一天、刚恢复的那天，`lastDeliveredAt` 仍停在中断前最后一条告警，能看出中断。
 - 心跳本身投递失败照常进入死信（计入次日的 `failed24h`），但**不再连带发送「死信」告警**：渠道坏了时那条告警同样发不出去，
   第二天收不到心跳就是信号。
 

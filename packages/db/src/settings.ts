@@ -125,18 +125,18 @@ export const templateSettings = {
       '运营通知使用的 HTTPS Webhook URL，支持 discord.com 和 discordapp.com，空字符串表示清除',
     secret: true,
   }),
-  /** 通用 HTTPS webhook（如运维 bot）；与密钥同时配置才投递，密钥以 Bearer 发送。 */
+  /** 通用 HTTPS webhook（如运维 bot）；有地址即投递，填了密钥才以 Bearer 发送。 */
   'operations.webhookUrl': defineSetting({
     schema: z.union([z.literal(''), publicHttpsUrl]),
     default: '',
-    description: '运营通知使用的通用 HTTPS Webhook 地址，与密钥同时配置才投递，空字符串表示清除',
+    description: '运营通知使用的通用 HTTPS Webhook 地址，有地址即投递，空字符串表示清除',
     secret: true,
   }),
   'operations.webhookSecret': defineSetting({
     // 作为 Bearer 放入请求头，只接受可见 ASCII。
     schema: z.union([z.literal(''), z.string().regex(/^[\x21-\x7E]{8,512}$/)]),
     default: '',
-    description: '通用 Webhook 的 Bearer 密钥，空字符串表示清除',
+    description: '通用 Webhook 的可选 Bearer 密钥，地址已含凭据时留空，空字符串表示清除',
     secret: true,
   }),
   'ai.freeFailures': defineSetting({
