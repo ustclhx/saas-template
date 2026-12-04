@@ -1085,6 +1085,7 @@ export async function createProject(input, source = root) {
             delete manifest.scripts?.['test:create-project:verify']
             text = `${JSON.stringify(manifest, null, 2)}\n`
           }
+          if (path === 'pnpm-lock.yaml') text = sortLockfileImporters(text)
           if (path === 'template.config.ts') text = templateConfig(text, options)
           if (/^apps\/(web|jobs)\/wrangler.jsonc$/.test(path)) {
             text = wranglerConfig(text, options, path.split('/')[1])
@@ -1255,11 +1256,10 @@ export async function createProject(input, source = root) {
       (key) => `${key}=${key === 'APP_URL' ? options.url : key === 'PAYMENT_MODE' ? 'test' : ''}`,
     )
     .join('\n')
-  const example = `# 密钥为空，APP_URL 为公开默认值；复制到对应 app 的 .dev.vars 后填写。\n${vars}\n`
+  // 根目录只写本项目要配的密钥与变量清单；apps/web、apps/jobs 的 .dev.vars.example 保留模板内容（含本地假值与说明）。
+  // 不能用这份空值清单覆盖它们：复制成 .dev.vars 后空值会盖掉 wrangler.jsonc 的 vars，本地开发与浏览器测试启动即失败。
+  const example = `# 本项目需要配置的密钥与变量清单（值为空，APP_URL 为公开默认值）。\n# 本地开发复制 apps/web、apps/jobs 各自的 .dev.vars.example，不要直接复制本文件。\n${vars}\n`
   await writeGenerated('.dev.vars.example', example)
-  for (const app of ['web', 'jobs']) {
-    await writeGenerated(`apps/${app}/.dev.vars.example`, example)
-  }
   const cloudflareResources = checklist.automaticResources
     ? `## 基础设施与账号
 
@@ -1337,14 +1337,57 @@ ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
   return { target, options, checklist, report }
 }
 
+/**
+ * 改名后重新排序锁文件各工作区包的依赖条目。包名改名会改变排序（如 `@saas/*` 改成 `@memewhirl/*` 后应排在
+ * `@modelcontextprotocol/*` 之前），只改名不排序时副本的 `pnpm dedupe --check` 报「锁文件会被改写」。
+ * pnpm 按包名的字符码顺序排列，这里只调整 importers 段内依赖小节的顺序，解析结果不变。
+ */
+export function sortLockfileImporters(text) {
+  const lines = text.split('\n')
+  const out = []
+  let inImporters = false
+  let section = null
+  const flush = () => {
+    if (!section) return
+    section.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    for (const entry of section) out.push(...entry.lines)
+    section = null
+  }
+  for (const line of lines) {
+    if (/^\S/.test(line)) {
+      flush()
+      inImporters = line === 'importers:'
+      out.push(line)
+      continue
+    }
+    if (inImporters && section && /^ {6}\S/.test(line)) {
+      section.push({ key: line.trim().replace(/:$/, '').replace(/^'|'$/g, ''), lines: [line] })
+      continue
+    }
+    if (inImporters && section && /^ {8}/.test(line)) {
+      section.at(-1)?.lines.push(line)
+      continue
+    }
+    flush()
+    out.push(line)
+    if (inImporters && /^ {4}(dependencies|devDependencies|optionalDependencies):$/.test(line))
+      section = []
+  }
+  flush()
+  return out.join('\n')
+}
+
 export function verifyProject(
   target,
-  { nodeBuild = false, cloudflareBuild = false, webBuild = false } = {},
+  { nodeBuild = false, cloudflareBuild = false, webBuild = false, database = false } = {},
 ) {
   // 清除调用者的数据库真值，CI 模式关闭本地库 fallback；不对模板数据库执行测试。
   const env = { ...process.env, CI: 'true', TURBO_ENV_MODE: 'loose', TURBO_TELEMETRY_DISABLED: '1' }
   // 矩阵由 node --test 启动，副本中的各级测试需要自己的运行器。
   delete env.NODE_TEST_CONTEXT
+  // database 为 true 时（建项目验证矩阵在 CI 提供了测试库）另用连接串跑副本 web 包的测试（含媒体等集成测试）。
+  // 只跑 web：计费等包的集成测试要求库名与项目名对应（<项目>_ci / <项目>_wt_*），验证矩阵没有这样的库。
+  const databaseEnv = { ...env }
   for (const key of Object.keys(env)) {
     if (/DATABASE_URL|HYPERDRIVE_LOCAL_CONNECTION_STRING/.test(key)) delete env[key]
   }
@@ -1360,6 +1403,8 @@ export function verifyProject(
   // 完整矩阵逐包执行测试，避免多个 Node 构建探针争抢 CPU；保持用例断言与时限不变。
   const commands = [
     ['install', '--frozen-lockfile'],
+    // 与生成项目 CI 的锁文件检查一致：改名后锁文件不能需要改写
+    ['dedupe', '--check'],
     // web 生产构建只依赖安装，直接验证无预渲染产物的全关副本。
     ...(webBuild ? [['--dir', 'apps/web', 'build']] : []),
     ...(build ? [['check']] : []),
@@ -1368,11 +1413,13 @@ export function verifyProject(
   ]
   if (cloudflareBuild) commands.push(['build'])
   if (nodeBuild) commands.push(['build:node'])
-  for (const args of commands) {
-    const result = spawnSync('pnpm', args, { cwd: target, env, stdio: 'inherit' })
+  const run = (args, runEnv) => {
+    const result = spawnSync('pnpm', args, { cwd: target, env: runEnv, stdio: 'inherit' })
     if (result.error) throw result.error
     if (result.status !== 0) throw new Error(`副本 pnpm ${args.join(' ')} 失败（${result.status}）`)
   }
+  for (const args of commands) run(args, env)
+  if (database) run(['--dir', 'apps/web', 'test'], databaseEnv)
 }
 
 const help = `用法：pnpm create-project [参数]\n无参数时交互输入；非交互必须提供 --name 与 --domain。\n  --name acme --domain acme.example --target cloudflare|selfhost --output /tmp/acme\n  --image-namespace ghcr.io/owner/acme（selfhost，默认 ghcr.io/configure-owner/acme）\n  --locale en|zh --support-email support@acme.example\n  --theme ${themeNames.join('|')}（默认 neutral）\n  --analytics plausible|off（默认 plausible；长期词站可 off）--plausible-domain acme --plausible-host https://plausible.example\n  --ai text,image,video --features blog,docs,waitlist,newsletter,publicApi\n  --plugins studio,agents（省略时按目标和依赖筛选模板默认插件；图片或视频自动启用 media）\n  --media-providers fal,workers-ai,replicate（默认 fal,workers-ai）\n  --billing stripe,paypal --billing-enabled true|false --credits-enabled true|false\n  --marketing true|false --i18n true|false --oauth google,github\n  --turnstile true|false --multi-tenant true|false\n旧 --target <path> 已迁移至 --output <path>；部署目标默认 cloudflare。\n列表参数传空字符串可关闭全部。启用计费时默认全开 AI，关闭计费时默认关闭 AI。\n默认 billing / oauth 列表全开，features=blog。\n生成后使用 Biome 格式化并整理 import。默认安装依赖并运行 typecheck 与单元测试；--skip-check 只跳过安装与自检。\n  --help 显示帮助\n`

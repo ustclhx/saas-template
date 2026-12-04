@@ -14,6 +14,8 @@ import { fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
+test.skip(!templateConfig.ai.text.enabled, 'AI text chat is disabled')
+
 // tasks 2.7：实际 POST 路由 + waitUntil + DB 结算，仅模型工厂由测试 Vite 配置替换。
 // Miniflare 不会复现平台 30 秒静默取消：长流挂起后直接运行 DB-only 回收器。
 const PRICING: Pricing = { mode: 'token', inputPer1k: 10, outputPer1k: 20, minCharge: 1 }

@@ -4,9 +4,12 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
+import templateConfig from '../../../template.config.ts'
 import { removeModel, seedChatModel, slugOf } from './chat-fixtures.ts'
 import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
+
+test.skip(!templateConfig.ai.text.enabled, 'AI text chat is disabled')
 
 // 嵌入式 SubjectChat（openspec add-ai-chat-components tasks 5.2）：390px 下打开底部抽屉发送，生成中关闭，
 // 再打开看到已完成的回复与草稿；桌面 inline 卡片与 panel 面板。浅色与深色截图与 chat-components/Embedded、

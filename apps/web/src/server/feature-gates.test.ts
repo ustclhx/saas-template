@@ -3,7 +3,11 @@ import type { Database } from '@saas/db'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  template: { billing: { enabled: false }, credits: { enabled: false } },
+  template: {
+    billing: { enabled: false },
+    credits: { enabled: false },
+    ai: { text: { enabled: false } },
+  },
   auth: vi.fn((_env: unknown, _db: unknown, deps: CreateAuthDeps) => deps),
   grant: vi.fn(),
 }))
@@ -22,6 +26,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.template.billing.enabled = false
   mocks.template.credits.enabled = false
+  mocks.template.ai.text.enabled = false
 })
 
 it('resolves workspace membership seats without billing plans or seed when billing is disabled', async () => {
@@ -48,12 +53,13 @@ it('keeps authentication configured and skips default credit grants after email 
   expect(mocks.grant).toHaveBeenCalledOnce()
 })
 
-it('denies disabled billing and credits entrypoints with 404', () => {
-  for (const feature of ['billing', 'credits'] as const) {
+it('denies disabled billing, credits and AI text entrypoints with 404', () => {
+  for (const feature of ['billing', 'credits', 'aiText'] as const) {
     expect(() => requireFeature(feature)).toThrow(
       expect.objectContaining({ code: 'NOT_FOUND', status: 404 }),
     )
-    mocks.template[feature].enabled = true
+    if (feature === 'aiText') mocks.template.ai.text.enabled = true
+    else mocks.template[feature].enabled = true
     expect(() => requireFeature(feature)).not.toThrow()
   }
 })

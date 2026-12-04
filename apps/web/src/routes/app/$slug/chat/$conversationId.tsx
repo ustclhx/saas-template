@@ -1,11 +1,16 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute, Link, notFound } from '@tanstack/react-router'
 import { ChatPage } from '../../../../features/ai/chat-page.tsx'
 import { ChatPageSkeleton } from '../../../../features/ai/chat-page-skeleton.tsx'
 import { getConversation } from '../../../../features/ai/conversations.functions.ts'
 import { getPickerModels } from '../../../../features/ai/model-picker.functions.ts'
 import { m } from '../../../../paraglide/messages.js'
+import { templateConfig } from '../../../../server/template-config.ts'
 
 export const Route = createFileRoute('/app/$slug/chat/$conversationId')({
+  // 文字对话关闭时整组对话页不存在（服务端入口同样 404，见 server/feature-gates.ts）
+  beforeLoad: () => {
+    if (!templateConfig.billing.enabled || !templateConfig.ai.text.enabled) throw notFound()
+  },
   loader: async ({ params }) => {
     const input = { slug: params.slug, conversationId: params.conversationId }
     const [page, models] = await Promise.all([
