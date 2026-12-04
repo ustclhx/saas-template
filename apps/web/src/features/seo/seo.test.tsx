@@ -176,6 +176,72 @@ describe('公开页面 SEO（4.1–4.3）', () => {
     })
   })
 
+  it('lastmod 只取内容 frontmatter 的真实更新日期，没有内容文件的页面不输出', () => {
+    const defaultLocale = templateConfig.i18n.defaultLocale
+    const listed = publicPages(
+      {
+        posts: [
+          // 没写 updatedAt：发布后未改，取发布日期
+          { ...content.posts[0], locale: defaultLocale, tags: ['t'] } as (typeof content.posts)[0],
+          {
+            ...content.posts[0],
+            slug: 'edited',
+            locale: defaultLocale,
+            updatedAt: '2026-03-04',
+          } as (typeof content.posts)[0],
+        ],
+        legal: [
+          {
+            slug: 'terms',
+            locale: defaultLocale,
+            title: 'Terms',
+            description: 'Terms of service',
+            updatedAt: '2026-02-02',
+          },
+        ],
+        docs: [
+          { slug: 'guide', locale: defaultLocale, title: 'Guide', description: 'Setup' },
+          {
+            slug: 'dated',
+            locale: defaultLocale,
+            title: 'Dated',
+            description: 'Setup',
+            updatedAt: '2026-05-06',
+          },
+        ],
+        guides: [
+          {
+            slug: 'answer',
+            locale: defaultLocale,
+            title: 'Answer',
+            answer_summary: 'Yes.',
+            draft: false,
+            updatedAt: '2026-07-08',
+          },
+        ],
+      },
+      new Date('2026-10-01'),
+      { ...config, features: { ...config.features, guides: true } },
+    ).filter((page) => page.locale === defaultLocale)
+    const lastmod = Object.fromEntries(listed.map((page) => [page.path, page.lastmod]))
+    expect(lastmod).toMatchObject({
+      '/blog/published': '2026-01-01',
+      '/blog/edited': '2026-03-04',
+      '/legal/terms': '2026-02-02',
+      '/docs/dated': '2026-05-06',
+      '/guides/answer': '2026-07-08',
+    })
+    // 文档没写 updatedAt、静态页、列表页与标签页：不输出，也不拿构建时间顶替
+    for (const path of ['/docs/guide', '/', '/blog', '/blog/tags/t', '/docs', '/guides'])
+      expect(lastmod[path], path).toBeUndefined()
+    const xml = sitemap(listed, origin)
+    const entry = (path: string) =>
+      xml.match(new RegExp(`<url><loc>${origin}${path}</loc>(.*?)</url>`))?.[1] ?? ''
+    expect(entry('/blog/edited')).toMatch(/^<lastmod>2026-03-04<\/lastmod>/)
+    expect(entry('/docs/guide')).not.toContain('<lastmod>')
+    expect(entry('/blog')).not.toContain('<lastmod>')
+  })
+
   it('地图包含已发布文章的全部语言，排除草稿、未来文章与关闭的功能', () => {
     const xml = sitemap(pages, origin)
     for (const locale of locales) {

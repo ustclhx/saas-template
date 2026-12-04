@@ -104,6 +104,8 @@ const posts = defineCollection({
     summary: z.string(),
     /** 发布时间（ISO 日期或日期时间）；晚于当前时间的文章在到期前不出现 */
     date: isoDate,
+    /** 正文最后一次实质修改的日期；省略时视为发布后未改，站点地图 lastmod 取 date */
+    updatedAt: isoDate.optional(),
     cover: z.string().optional(),
     tags: z.array(z.string()).default([]),
     draft: z.boolean().default(false),
@@ -161,6 +163,8 @@ const docs = defineCollection({
     order: z.number().default(0),
     /** 依赖的功能开关：对应开关关闭时该页不进入构建产物（如公开 API 文档依赖 features.publicApi） */
     requires: z.enum(['publicApi']).optional(),
+    /** 正文最后一次实质修改的日期，站点地图输出为 lastmod；省略时不输出 */
+    updatedAt: isoDate.optional(),
     ...linking,
     content: z.string(),
   }),
