@@ -22,6 +22,7 @@ export async function handlePaymentWebhook(request: Request, providerId: string)
     const web = getWebRuntime()
     const db = web.db
     const runtime = createPaymentRuntime(web.config, templateConfig.billing.providers, {
+      appId: templateConfig.billing.appId,
       cache: web.cache,
       db,
     })

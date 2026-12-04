@@ -20,6 +20,7 @@ function options(db: Parameters<typeof listRefundablePayments>[0]['db']) {
   let runtime: ReturnType<typeof createPaymentRuntime>
   try {
     runtime = createPaymentRuntime(getWebRuntime().config, templateConfig.billing.providers, {
+      appId: templateConfig.billing.appId,
       cache: getWebRuntime().cache,
       db,
     })

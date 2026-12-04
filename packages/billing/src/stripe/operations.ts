@@ -24,21 +24,28 @@ function priceId(price: PlanPrice): string {
   return price.providerPriceId
 }
 
-function requestOptions(idempotencyKey: string): Stripe.RequestOptions {
-  if (!idempotencyKey.trim() || idempotencyKey.length > 255) {
+function requestOptions(key: string, prefix = ''): Stripe.RequestOptions {
+  const idempotencyKey = `${prefix}${key}`
+  if (!key.trim() || idempotencyKey.length > 255) {
     throw new Error('A nonempty stable idempotency key of at most 255 characters is required')
   }
   return { idempotencyKey }
 }
 
-export async function createStripeCheckout(stripe: Stripe, input: CheckoutInput) {
-  const options = requestOptions(input.idempotencyKey)
-  const metadata = parseStripeMetadata({
+export async function createStripeCheckout(
+  stripe: Stripe,
+  input: CheckoutInput,
+  appId?: string | null,
+) {
+  // 新旧创建参数使用不同键，避免发布或回滚时因同键异参被 Stripe 拒绝。
+  const options = requestOptions(input.idempotencyKey, 'v2:')
+  const association = parseStripeMetadata({
     workspaceId: input.workspaceId,
     planPriceId: input.price.id,
     userId: input.userId,
   })
-  if (!metadata) throw new Error('Checkout source metadata must contain UUIDs')
+  if (!association) throw new Error('Checkout source metadata must contain UUIDs')
+  const metadata = { ...association, ...(appId ? { app: appId } : {}) }
   if ((input.mode === 'subscription') !== (input.price.interval !== null)) {
     throw new Error('Checkout mode must match the price interval')
   }
@@ -58,10 +65,10 @@ export async function createStripeCheckout(stripe: Stripe, input: CheckoutInput)
             customer_email: input.customerEmail,
             ...(input.mode === 'one_time' ? { customer_creation: 'always' as const } : {}),
           }),
-      metadata: { ...metadata },
+      metadata,
       ...(input.mode === 'subscription'
-        ? { subscription_data: { metadata: { ...metadata } } }
-        : { payment_intent_data: { metadata: { ...metadata } } }),
+        ? { subscription_data: { metadata } }
+        : { payment_intent_data: { metadata } }),
     },
     options,
   )
@@ -364,9 +371,9 @@ export async function syncStripePlan(stripe: Stripe, input: PlanSyncInput) {
 }
 
 /** Compose these operations with retrieval and verification in the next adapter slice. */
-export function createStripeOperations(stripe: Stripe): StripeOperations {
+export function createStripeOperations(stripe: Stripe, appId?: string | null): StripeOperations {
   return {
-    createCheckout: (input) => createStripeCheckout(stripe, input),
+    createCheckout: (input) => createStripeCheckout(stripe, input, appId),
     getPortalUrl: async (customerId, returnUrl) =>
       (await stripe.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl }))
         .url,

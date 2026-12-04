@@ -1,6 +1,6 @@
 import type { BillingProviders, WebhookResult } from '@saas/billing'
 import type { Database } from '@saas/db'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const process = vi.hoisted(() => vi.fn())
 vi.mock('@saas/billing', async (importOriginal) => {
@@ -29,6 +29,10 @@ const request = () =>
     body: '{"id":"fixture"}',
   })
 beforeEach(() => process.mockReset())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 it('does not acknowledge unavailable providers or malformed deliveries', async () => {
   expect(
     (await handleBillingWebhook(request(), 'stripe', { ...options, providers: {} })).status,
@@ -61,6 +65,34 @@ it('acknowledges committed payments even when post-commit queue delivery needs r
   expect(response.status).toBe(200)
   expect(await response.json()).toEqual({ received: true })
 })
+
+it('uses the same failure source ID until the UTC date changes', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const send = vi.fn()
+  for (const [attempt, timestamp] of [
+    '2026-12-04T00:01:00Z',
+    '2026-12-04T23:59:59Z',
+    '2026-12-05T00:00:00Z',
+  ].entries()) {
+    vi.setSystemTime(new Date(timestamp))
+    process.mockResolvedValueOnce({
+      status: 'failed',
+      retryable: true,
+      delivery: { id: 'daily-delivery', attempts: attempt + 1 },
+    })
+    const response = await handleBillingWebhook(request(), 'stripe', {
+      ...options,
+      queue: { send },
+    })
+    expect(response.status).toBe(500)
+  }
+  expect(send.mock.calls.map(([message]) => message.operations)).toEqual([
+    [{ event: 'webhook.failed', sourceId: 'daily-delivery:2026-12-04' }],
+    [{ event: 'webhook.failed', sourceId: 'daily-delivery:2026-12-04' }],
+    [{ event: 'webhook.failed', sourceId: 'daily-delivery:2026-12-05' }],
+  ])
+})
 it('enqueues the post-commit message with the request ID that its logs carry', async () => {
   const requestId = newRequestId()
   const send = vi.fn()
@@ -83,6 +115,8 @@ it('enqueues the post-commit message with the request ID that its logs carry', a
 })
 
 it('adds payment operations only after commit and leaves failed callback responses unchanged when enqueue fails', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-04T12:00:00Z'))
   const send = vi.fn()
   process.mockImplementationOnce(async ({ notify }) => {
     await notify({
@@ -133,7 +167,7 @@ it('adds payment operations only after commit and leaves failed callback respons
   ).toBe(500)
   expect(send.mock.calls[2]?.[0]).toMatchObject({
     v: 1,
-    operations: [{ event: 'webhook.failed', sourceId: 'failed-delivery:2' }],
+    operations: [{ event: 'webhook.failed', sourceId: 'failed-delivery:2026-12-04' }],
   })
 })
 
@@ -159,6 +193,8 @@ it('keeps the billing delivery and callback result when only the operations enqu
 })
 
 it('acknowledges non-retryable failures after alerting so the provider stops redelivering', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-04T12:00:00Z'))
   const send = vi.fn()
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
   process.mockResolvedValueOnce({
@@ -172,7 +208,7 @@ it('acknowledges non-retryable failures after alerting so the provider stops red
   expect(await response.json()).toEqual({ received: true })
   expect(send.mock.calls[0]?.[0]).toMatchObject({
     v: 1,
-    operations: [{ event: 'webhook.failed', sourceId: 'eur-delivery:1' }],
+    operations: [{ event: 'webhook.failed', sourceId: 'eur-delivery:2026-12-04' }],
   })
   expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
     event: 'billing.webhook_failed',

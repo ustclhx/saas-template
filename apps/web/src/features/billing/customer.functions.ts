@@ -29,6 +29,7 @@ const provider = z.enum(['stripe', 'paypal', 'creem', 'paddle', 'polar'])
 function runtime(db: Database) {
   try {
     return createPaymentRuntime(getWebRuntime().config, templateConfig.billing.providers, {
+      appId: templateConfig.billing.appId,
       cache: getWebRuntime().cache,
       db,
     })

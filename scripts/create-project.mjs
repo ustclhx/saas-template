@@ -499,6 +499,21 @@ function templateConfig(source, options) {
         `$1\n  ${section}: { enabled: ${enabled} },`,
       )
   }
+  const billingField = configCall(result, 'defineTemplateConfig').members.find(
+    ({ key }) => key === 'billing',
+  )
+  const billing = staticCollection(result, billingField.valueStart)
+  const appId = billing.members.find(({ key }) => key === 'appId')
+  // 保留短名，长名带上完整名称的哈希，避免公共前缀直接产生相同付款标识。
+  const name = options.name
+  const billingAppId =
+    name.length <= 16
+      ? `'${name.padEnd(2, '0')}'`
+      : `'${name.slice(0, 11)}-${createHash('sha256').update(name).digest('hex').slice(0, 4)}'`
+  const afterEnabled = billing.members[0].end
+  result = appId
+    ? `${result.slice(0, appId.valueStart)}${billingAppId}${result.slice(appId.end)}`
+    : `${result.slice(0, afterEnabled)}, appId: ${billingAppId}${result.slice(afterEnabled)}`
   result = result.replace(
     /(text:\s*\{\s*enabled:)\s*(?:true|false)/,
     `$1 ${options.ai.includes('text')}`,

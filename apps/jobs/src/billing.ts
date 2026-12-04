@@ -66,6 +66,7 @@ export function serverAnalyticsTarget(env: {
 export function createBillingContext(env: BillingEnv) {
   const db = env.db.business()
   const { providers } = createPaymentRuntime(env.config, templateConfig.billing.providers, {
+    appId: templateConfig.billing.appId,
     cache: env.cache,
     db,
   })

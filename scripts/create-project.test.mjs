@@ -186,6 +186,39 @@ test('生成器主题与预设 CSS 文件、配置允许值保持一致', async 
   assert.deepEqual([...themeNames].sort(), configThemes.sort())
 })
 
+generatorTest('付款项目标识随生成名称更新，并符合长度限制', async (t) => {
+  const f = await fixture(t)
+  const path = 'template.config.ts'
+  const first = await createProject(f.input, f.source)
+  const firstConfig = await readFile(join(first.target, path), 'utf8')
+  assert.match(firstConfig, /billing: \{[^}]*appId: 'acme'/)
+
+  const sourceConfig = await readFile(join(f.source, path), 'utf8')
+  await f.file(path, sourceConfig.replace("billing: { providers: ['stripe'] }, ", ''))
+  const defaultBilling = await createProject(
+    { ...f.input, name: 'default-billing', output: join(f.dir, 'default-billing') },
+    f.source,
+  )
+  assert.match(
+    await readFile(join(defaultBilling.target, path), 'utf8'),
+    /billing: \{ enabled: true, appId: 'default-billing' \}/,
+  )
+
+  await f.file(path, sourceConfig.replace('billing: {', "billing: { appId: 'myapp',"))
+  for (const [name, appId] of [
+    ['a', 'a0'],
+    ['long-project-name', 'long-projec-cb44'],
+    ['long-project-name-other', 'long-projec-761e'],
+  ]) {
+    const result = await createProject({ ...f.input, name, output: join(f.dir, name) }, f.source)
+    const config = await readFile(join(result.target, path), 'utf8')
+    assert.deepEqual(
+      Array.from(config.matchAll(/\bappId: '([^']+)'/g), (match) => match[1]),
+      [appId],
+    )
+  }
+})
+
 generatorTest('四套主题写入配置和基准；省略时使用 neutral', async (t) => {
   const f = await fixture(t)
   for (const theme of [undefined, ...themeNames]) {
