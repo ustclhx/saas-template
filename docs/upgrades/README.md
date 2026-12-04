@@ -25,6 +25,7 @@
 | 待发布 | 待定 | MINOR | 是 | [运营通知通用 webhook 与每日心跳升级说明草稿](ops-webhook-heartbeat-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [生产发版只向 IndexNow 提交新增和改过的网址升级说明草稿](indexnow-incremental-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [模板同步验证改用干净环境升级说明草稿](sync-verify-ci-db-draft.md) |
+| 待发布 | 待定 | PATCH | 否 | [Stripe live 价格映射脚本升级说明草稿](stripe-live-sync-draft.md) |
 | 0.14.0 | 2026-12-03 | MINOR | 是 | [0.14.0](0.14.0.md) |
 | 0.13.0 | 2026-12-03 | MINOR | 是 | [0.13.0](0.13.0.md) |
 | 0.12.0 | 2026-12-03 | MINOR | 是 | [0.12.0](0.12.0.md) |
