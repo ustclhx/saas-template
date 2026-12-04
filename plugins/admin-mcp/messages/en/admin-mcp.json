@@ -1,6 +1,6 @@
 {
   "admin_mcp_title": "API tokens",
-  "admin_mcp_description": "Let MCP clients such as Claude Code read the admin console and change runtime settings and AI models as you. Tokens belong to you only, and the full value is shown once, at creation.",
+  "admin_mcp_description": "Let MCP clients access the admin console as you. Each token is shown in full only once.",
   "admin_mcp_description_short": "Let MCP clients read and write the admin console as you. The full token is shown once, at creation.",
   "admin_mcp_create": "Create token",
   "admin_mcp_endpoint": "MCP endpoint",
@@ -34,7 +34,7 @@
   "admin_mcp_mobile_meta_expired": "Expired {date}",
   "admin_mcp_footnote": "Tokens stop working as soon as their owner is demoted or banned. Revoked and expired tokens are removed from this list after 30 days.",
   "admin_mcp_empty_title": "No API tokens yet",
-  "admin_mcp_empty_body": "Create a token, then add the endpoint above in an MCP client such as Claude Code to let an agent read the admin console and configure models and settings.",
+  "admin_mcp_empty_body": "Create a token and add the endpoint above to your MCP client to get started.",
   "admin_mcp_load_failed": "Could not load tokens. Reload the page to try again.",
   "admin_mcp_retry": "Retry",
   "admin_mcp_create_title": "Create API token",
@@ -61,9 +61,9 @@
   "admin_mcp_command": "Add in Claude Code",
   "admin_mcp_copy_command": "Copy command",
   "admin_mcp_copy_command_mobile": "Copy Claude Code command",
-  "admin_mcp_saved_close": "I've saved it, close",
+  "admin_mcp_saved_close": "I've saved it",
   "admin_mcp_revoke_title": "Revoke “{name}”?",
-  "admin_mcp_revoke_body": "MCP clients using this token lose access immediately. This cannot be undone and is recorded in the audit log.",
+  "admin_mcp_revoke_body": "Clients using this token will lose access immediately. This can't be undone and is recorded in the audit log.",
   "admin_mcp_revoke_confirm": "Revoke token",
   "admin_mcp_revoke_failed": "Could not revoke the token. Reload the page and try again."
 }

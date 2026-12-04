@@ -862,7 +862,7 @@ export function registerProjectAppNav() {
 `false` 时顶部条不出标题（对话页、agents 对话页、临时上下文对话页，含其不存在、令牌无效与已过期状态）；`'mobile'` 时顶部条标题只在 768px 以下显示，768px 以上由正文页头承担 h1，
 页面在侧边栏布局下给正文页头加 `max-md:hidden`（agents 列表，设计稿 `agents/ListMobile.dc.html`）。`'mobile'` 按 CSS 断点切换，
 服务端首屏与水合后一致；两个 h1 都在 DOM 中，任一宽度下只有一个可见，另一个 `display: none` 不进无障碍树。
-其余页面的标题只在顶部条：有导航项的页面用默认标题；没有导航项的子页面（任务详情、结账返回、生成媒体）在路由
+其余页面的标题只在顶部条：有导航项的页面用默认标题；没有导航项的子页面（任务详情、支付状态（结账返回）、生成媒体）在路由
 `staticData.shellPageTitle`（如 `() => m.media_tasks_detail()`）声明本页标题，服务端首屏即输出，水合前后一致、禁用脚本时也显示
 （`shellPageTitle` 只决定文字，`shellTitle` 为 `'mobile'` 时同样按它取值）；正文不再渲染页面级标题。
 顶部布局没有顶部条标题，每页由正文渲染唯一的 h1：上述标题只在顶部条的页面在正文写 `TopbarPageTitle`（只在顶部布局渲染，heading-lg 半粗），

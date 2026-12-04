@@ -66,6 +66,82 @@ describe('customer data visibility', () => {
     expect(getCreditLedger).toHaveBeenCalledWith(db, 'workspace', { limit: 25 })
     expect(page.balance).toEqual({ available: 12, held: 2, debt: 0 })
   })
+  it('returns only known labels, never internal references or batch numbers', async () => {
+    vi.mocked(getCreditLedger).mockResolvedValue({
+      items: [
+        {
+          id: 'l1',
+          type: 'consume',
+          delta: -2,
+          grantId: 'grant-uuid',
+          refType: 'ai_message',
+          refId: 'msg-uuid',
+          createdAt: new Date(0),
+        },
+        {
+          id: 'l2',
+          type: 'grant',
+          delta: 5,
+          grantId: 'grant-uuid',
+          refType: 'constructor',
+          refId: null,
+          createdAt: new Date(0),
+        },
+        {
+          id: 'l3',
+          type: 'grant',
+          delta: 5,
+          grantId: null,
+          refType: null,
+          refId: null,
+          createdAt: new Date(0),
+        },
+      ],
+      nextCursor: null,
+    } as unknown as Awaited<ReturnType<typeof getCreditLedger>>)
+    vi.mocked(getCreditBatches).mockResolvedValue({
+      items: [
+        {
+          id: 'batch-uuid',
+          source: 'signup',
+          amount: 15,
+          remaining: 15,
+          status: 'active',
+          expiresAt: null,
+        },
+        {
+          id: 'batch-uuid-2',
+          source: 'mystery',
+          amount: 1,
+          remaining: 1,
+          status: 'active',
+          expiresAt: null,
+        },
+      ],
+      nextCursor: null,
+    } as unknown as Awaited<ReturnType<typeof getCreditBatches>>)
+    const page = await customerUsage(
+      db,
+      'workspace',
+      'owner-user',
+      'owner',
+      { limit: 25 },
+      'ledger',
+    )
+    expect(page.ledger.items.map((item) => item.detail)).toEqual(['ai_message', null, null])
+    expect(page.batches?.items.map((batch) => batch.source)).toEqual(['signup', null])
+    const json = JSON.stringify(page)
+    for (const internal of [
+      'grant-uuid',
+      'msg-uuid',
+      'batch-uuid',
+      'refId',
+      'grantId',
+      'refType',
+      'mystery',
+    ])
+      expect(json).not.toContain(internal)
+  })
   it.each(['member', 'admin'])('does not query payment or refund history for %s', async (role) => {
     const select = vi.fn(() => ({
       innerJoin: () => ({

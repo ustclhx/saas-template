@@ -9,7 +9,7 @@ Acme
 
 登录 https://acme.test/api/auth/magic-link/verify?token=tok_magic
 
-如果按钮无法点击，请将以下链接复制到浏览器中打开：
+如果按钮无法点击，请复制此链接：
 
 https://acme.test/api/auth/magic-link/verify?token=tok_magic
 

@@ -4,7 +4,14 @@ import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import templateConfig from '../../../template.config.ts'
-import { expectPageTitle, fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
+import {
+  expectPageTitle,
+  fixtureDb,
+  hydrated,
+  message,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('public pricing describes unavailable payments without a checkout success', async ({
@@ -71,7 +78,7 @@ test('PayPal return offers capture only for an uncanceled order', async ({ page 
       // 「确认付款」在水合后才可用
       await hydrated(page)
       // 侧边栏布局下本页没有导航项，标题经 AppShellBar 进入顶部条 h1
-      await expectPageTitle(page, 'Checkout return')
+      await expectPageTitle(page, message('billing_return_title'))
       if (canConfirm) await expect(confirmPayment).toBeEnabled()
       else await expect(confirmPayment).toHaveCount(0)
     })
@@ -116,7 +123,7 @@ test('ordinary members see their own ledger without workspace credits or billing
       await db.$client.end()
     }
     await page.goto(`/app/${slug}/usage`)
-    await expect(page.getByText('Your own credit activity is shown below.')).toBeVisible()
+    await expect(page.getByText(message('usage_page_own_activity'))).toBeVisible()
     await expect(page.getByText(`ai_message · ${usageRef}`)).toBeVisible()
     expect(await page.content()).not.toContain('workspace-private-reference')
     await expect(page.getByRole('heading', { name: 'Credit batches' })).toHaveCount(0)
@@ -173,7 +180,9 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
     await page.goto(`/app/${slug}/usage`)
     // 标题层级不跳级：页面 h1 之下两个分节标题是 h2
     await expect(page.getByRole('heading', { level: 2, name: 'Credit batches' })).toBeVisible()
-    await expect(page.getByRole('heading', { level: 2, name: 'Credit ledger' })).toBeVisible()
+    await expect(
+      page.getByRole('heading', { level: 2, name: message('usage_page_ledger') }),
+    ).toBeVisible()
     const levels = await page
       .locator('h1:visible, h2:visible, h3:visible, h4:visible, h5:visible, h6:visible')
       .evaluateAll((els) => els.map((el) => Number(el.tagName.slice(1))))
@@ -279,8 +288,8 @@ test('用量页枚举值、日期与空间标签页标题跟随账号语言', as
       {
         locale: 'en',
         title: / · Workspace$/,
-        batch: ['Admin grant', 'Active', 'Jan 1, 2030'],
-        ledger: ['Grant', 'Usage'],
+        batch: [message('usage_page_source_admin', 'en'), 'Active', 'Jan 1, 2030'],
+        ledger: [message('usage_page_type_grant', 'en'), 'Usage'],
         // 日期按语言、固定 UTC，到分钟
         date: /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M$/,
       },

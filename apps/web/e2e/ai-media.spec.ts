@@ -12,6 +12,7 @@ import {
   expectPageTitle,
   fixtureDb,
   hydrated,
+  message,
   register,
   simulateClientIp,
 } from './fixtures.ts'
@@ -272,13 +273,13 @@ test('submits, follows progress, previews and downloads a result, and manages it
     expect(readFileSync(downloadedPath).equals(RESULT_PNG)).toBe(true)
     await expect(page.getByRole('button', { name: 'Cancel task' })).toHaveCount(0)
 
-    await results.getByRole('button', { name: 'Generate public share link' }).click()
+    await results.getByRole('button', { name: message('media_tasks_share') }).click()
     const share = results.getByLabel('Public share link', { exact: true })
     await expect(share).toHaveValue(/\/api\/files\/shared\/[0-9a-f-]{36}$/)
     const shareUrl = await share.inputValue()
     const [shared] = await sql`select public_token from file where id = ${fileId}`
     expect(new URL(shareUrl).pathname.endsWith(String(shared?.public_token))).toBe(true)
-    await results.getByRole('button', { name: 'Revoke public share link' }).click()
+    await results.getByRole('button', { name: message('media_tasks_revoke') }).click()
     await expect(results.getByText('The public share link has been revoked.')).toBeVisible()
     await expect(share).toHaveCount(0)
     const [revoked] = await sql`select public_token from file where id = ${fileId}`
@@ -389,18 +390,18 @@ test('restores pending external cancellation after reload and explains uncertain
     'Each workspace gets one free cancellation of a started task',
   )
   expect(cancelBodies).toEqual([])
-  await page.getByRole('button', { name: 'Confirm cancellation' }).click()
+  await page.getByRole('button', { name: message('studio_cancel_confirm') }).click()
   await expect(page.getByTestId('media-task-status')).toHaveText('Canceled')
-  const pending = page.getByText(
-    'The task is canceled. External cancellation is still pending; you can retry it.',
-  )
+  const pending = page.getByText(message('media_tasks_cancel_pending'))
   await expect(pending).toBeVisible()
   await page.reload()
   await hydrated(page)
   await expect(pending).toBeVisible()
-  await page.getByRole('button', { name: 'Retry external cancellation' }).click()
+  await page.getByRole('button', { name: message('media_tasks_cancel_retry') }).click()
   await expect(pending).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Retry external cancellation' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: message('media_tasks_cancel_retry') })).toHaveCount(
+    0,
+  )
   expect(cancelBodies).toEqual([
     { workspaceId: workspace.workspaceId },
     { workspaceId: workspace.workspaceId },

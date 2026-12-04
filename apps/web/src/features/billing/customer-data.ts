@@ -17,6 +17,7 @@ import {
 import { getEntitlements } from '@saas/entitlements'
 import { asc, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { creditSource, ledgerDetail } from './ledger-detail.ts'
 import { billingSubscriptionSummary } from './summary.ts'
 
 export const creditPageSchema = z.object({
@@ -175,13 +176,12 @@ export async function customerUsage(
   })
   const safeLedger = {
     ...ledger,
-    items: ledger.items.map(({ id, type, delta, grantId, refType, refId, createdAt }) => ({
+    // 只返回页面需要的说明（ledger-detail.ts），不返回内部引用编号与批次编号
+    items: ledger.items.map(({ id, type, delta, refType, createdAt }) => ({
       id,
       type,
       delta,
-      grantId,
-      refType,
-      refId,
+      detail: ledgerDetail(refType),
       createdAt,
     })),
   }
@@ -201,9 +201,8 @@ export async function customerUsage(
     batches: batches
       ? {
           ...batches,
-          items: batches.items.map(({ id, source, amount, remaining, status, expiresAt }) => ({
-            id,
-            source,
+          items: batches.items.map(({ source, amount, remaining, status, expiresAt }) => ({
+            source: creditSource(source),
             amount,
             remaining,
             status,

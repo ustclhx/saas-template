@@ -22,9 +22,6 @@ const COPY = {
   get title() {
     return m.auth_create_an_account()
   },
-  get description() {
-    return m.auth_sign_up_with_your_email_address()
-  },
   get name() {
     return m.auth_name()
   },
@@ -87,7 +84,6 @@ function RegisterPage() {
   return (
     <AuthLayout
       title={COPY.title}
-      description={COPY.description}
       footer={
         <p>
           {COPY.haveAccount}{' '}
