@@ -66,9 +66,15 @@ describe('会话三层', () => {
     // （已删会话靠 KV 副本续期的问题，事项 134；session-cache-guard.test.ts）
     const noDb = setup({ db: createDb(env.HYPERDRIVE_REFUSED) })
     const refused = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const unconfirmed = await noDb.get('/get-session', { cookie: tokenOnly })
-    expect(unconfirmed.status === 200 ? await unconfirmed.json() : null).toBeNull()
-    refused.mockRestore()
+    try {
+      const unconfirmed = await noDb.get('/get-session', { cookie: tokenOnly })
+      expect(unconfirmed.status).toBe(500)
+      expect(await unconfirmed.json()).toMatchObject({ code: 'FAILED_TO_GET_SESSION' })
+      // 不清 Cookie
+      expect(unconfirmed.headers.getSetCookie()).toEqual([])
+    } finally {
+      refused.mockRestore()
+    }
     expect(await env.CACHE.get(`auth:${token}`)).toContain(token)
 
     // 对照：KV 中没有该会话时必须查库，数据库不可达就取不到

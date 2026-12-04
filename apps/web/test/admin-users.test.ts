@@ -1,4 +1,10 @@
-import { createAuth, parseAuthEnv, requireFreshSession } from '@saas/auth'
+import {
+  createAuth,
+  DELETION_CLEANUP_PREFIX,
+  parseAuthEnv,
+  requireFreshSession,
+  retryDeletionCleanup,
+} from '@saas/auth'
 import { defineTemplateConfig } from '@saas/config'
 import type { KeyValueStore } from '@saas/platform'
 import { newId } from '@saas/shared'
@@ -37,9 +43,9 @@ const auth = createAuth({ APP_URL, BETTER_AUTH_SECRET: SECRET }, db, {
   sendEmail: async () => {},
 })
 // 测试资源由目标夹具装配，HTTP 权限仍经过生产包装器。
-function createRuntime() {
+function createRuntime(runtimeCache: KeyValueStore = adminCache) {
   const requestMeta = { clientIp: '203.0.113.9', requestId: newId() }
-  const createAuth = (database: typeof db, cache: KeyValueStore = adminCache) =>
+  const createAuth = (database: typeof db, cache: KeyValueStore = runtimeCache) =>
     createWebAuth(runtimeConfig, database, {
       cache,
       rateLimiter,
@@ -50,7 +56,7 @@ function createRuntime() {
     config: parseAuthEnv(runtimeConfig, templateConfig),
     db,
     publicDb: db,
-    cache: adminCache,
+    cache: runtimeCache,
     rateLimiter,
     requestMeta,
     emailQueue: { available: false },
@@ -101,14 +107,46 @@ async function actor(role = 'user') {
     }),
   }
 }
-function action(headers: Headers, path: string, body?: unknown) {
+function action(headers: Headers, path: string, body?: unknown, cache?: KeyValueStore) {
   return executeAdminAuthAction({
     db,
-    runtime: createRuntime(),
+    runtime: createRuntime(cache),
     headers,
     path,
     ...(body ? { body } : {}),
   })
+}
+
+/** 用带缓存的认证实例再登录一次：会话副本写进测试缓存 */
+const cachedAuth = createAuth({ APP_URL, BETTER_AUTH_SECRET: SECRET }, db, {
+  config: defineTemplateConfig({
+    app: { name: 'TestApp', url: APP_URL, supportEmail: 'support@example.com' },
+    auth: { oauth: [], turnstile: false },
+  }),
+  cache: adminCache,
+  sendEmail: async () => {},
+})
+async function cachedSignIn(email: string) {
+  const response = await cachedAuth.handler(
+    new Request(`${APP_URL}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { origin: APP_URL, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: 'correct-horse-battery' }),
+    }),
+  )
+  expect(response.status).toBe(200)
+  return ((await response.json()) as { token: string }).token
+}
+const sessionCleanupManifests = (tokens: readonly string[]) =>
+  db.$client<{ id: string; value: string }[]>`select id,value from verification
+    where identifier like ${`${DELETION_CLEANUP_PREFIX}%`}
+    and exists (select 1 from jsonb_array_elements_text(value::jsonb) k where k in ${db.$client([...tokens])})`
+/** 清 KV 一律失败的缓存（读写照常） */
+const failingCache: KeyValueStore = {
+  ...adminCache,
+  delete: async () => {
+    throw new Error('kv down')
+  },
 }
 
 afterAll(async () => {
@@ -204,12 +242,42 @@ describe('用户与空间后台', () => {
       { actor_user_id: admin.id, action: 'user.unbanned', meta: { reason: 'Reviewed appeal' } },
     ])
   })
+  it('封禁后清缓存失败：会话副本记清单，定时任务重试时清掉', async () => {
+    const admin = await actor('admin')
+    const target = await actor()
+    const tokens = [await cachedSignIn(target.email), await cachedSignIn(target.email)]
+    for (const token of tokens) expect(cache.has(`auth:${token}`)).toBe(true)
+    await action(
+      admin.headers,
+      '/admin/ban-user',
+      { userId: target.id, banReason: 'Cache outage' },
+      failingCache,
+    )
+    expect(await db.$client`select id from session where user_id=${target.id}`).toHaveLength(0)
+    expect(
+      await db.$client`select action from audit_log where target_id=${target.id} and action='user.banned'`,
+    ).toHaveLength(1)
+    // 副本删不掉，整批会话都记进清单（只有会话副本键）
+    for (const token of tokens) expect(cache.has(`auth:${token}`)).toBe(true)
+    const manifests = await sessionCleanupManifests(tokens)
+    expect(manifests.flatMap(({ value }) => JSON.parse(value) as string[]).sort()).toEqual(
+      [...tokens].sort(),
+    )
+    expect(
+      await retryDeletionCleanup(db, adminCache, { manifestIds: manifests.map(({ id }) => id) }),
+    ).toMatchObject({ completed: manifests.length, failed: 0 })
+    for (const token of tokens) expect(cache.has(`auth:${token}`)).toBe(false)
+    expect(await sessionCleanupManifests(tokens)).toHaveLength(0)
+  })
   it('审计写入失败时，原生封禁 / 模拟会话与缓存副作用一起回滚', async () => {
     const admin = await actor('admin')
     const target = await actor()
     const migrator = createAdminTestDb('migrator').$client
     const trigger = `test_reject_admin_${newId().replaceAll('-', '')}`
     const cachedBefore = new Map(cache)
+    const targetTokens = (
+      await db.$client<{ token: string }[]>`select token from session where user_id=${target.id}`
+    ).map(({ token }) => token)
     try {
       await migrator.unsafe(
         `create function ${trigger}() returns trigger language plpgsql as $$ begin if NEW.target_id = '${target.id}' then raise exception 'test audit rejected'; end if; return NEW; end $$`,
@@ -219,7 +287,12 @@ describe('用户与空间后台', () => {
       )
       for (const path of ['/admin/ban-user', '/admin/impersonate-user'])
         await expect(
-          action(admin.headers, path, { userId: target.id, banReason: 'Rollback test' }),
+          action(
+            admin.headers,
+            path,
+            { userId: target.id, banReason: 'Rollback test' },
+            failingCache,
+          ),
         ).rejects.toThrow()
       expect((await requireFreshSession({ db, auth, headers: target.headers })).user.banned).toBe(
         false,
@@ -228,6 +301,8 @@ describe('用户与空间后台', () => {
         await db.$client`select id from session where user_id=${target.id} and impersonated_by is not null`,
       ).toHaveLength(0)
       expect(cache).toEqual(cachedBefore)
+      // 回滚时不清缓存，即使缓存删除会失败也不记清单
+      expect(await sessionCleanupManifests(targetTokens)).toHaveLength(0)
       expect(await db.$client`select id from audit_log where target_id=${target.id}`).toHaveLength(
         0,
       )

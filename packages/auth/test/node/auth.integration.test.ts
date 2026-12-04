@@ -135,11 +135,17 @@ describe('Node auth with real Postgres and shared Valkey', () => {
     expect(await cached.json()).toMatchObject({ session: { token: victim.token } })
     // 数据库不可达时副本无法确认，不放行，也不删副本（事项 134，session-cache-guard.test.ts）
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const unconfirmed = await auth(peer, ip, refused).handler(
-      new Request(`${appUrl}/api/auth/get-session`, { headers: { cookie: cookies(login, true) } }),
-    )
-    expect(unconfirmed.status === 200 ? await unconfirmed.json() : null).toBeNull()
-    logged.mockRestore()
+    try {
+      const unconfirmed = await auth(peer, ip, refused).handler(
+        new Request(`${appUrl}/api/auth/get-session`, {
+          headers: { cookie: cookies(login, true) },
+        }),
+      )
+      expect(unconfirmed.status).toBe(500)
+      expect(await unconfirmed.json()).toMatchObject({ code: 'FAILED_TO_GET_SESSION' })
+    } finally {
+      logged.mockRestore()
+    }
     expect(await peer.kv('auth').get(`auth:${victim.token}`)).toContain(victim.token)
 
     await db.$client`delete from session where token=${initial.token}`

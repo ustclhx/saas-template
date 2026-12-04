@@ -37,6 +37,7 @@ export {
   deleteAccount,
   deleteTeamWorkspace,
   deletionPlugin,
+  recordCacheCleanup,
   registerDeletionStep,
   retryDeletionCleanup,
 } from './deletion.ts'
@@ -68,7 +69,7 @@ export {
   type TurnstileSource,
   turnstileFailed,
 } from './protection.ts'
-export { SESSION_COOKIE_CACHE_MAX_AGE } from './session.ts'
+export { SESSION_COOKIE_CACHE_MAX_AGE, sessionTokenOfCacheKey } from './session.ts'
 export type { ResolveMaxSeats } from './team-workspaces.ts'
 export { TURNSTILE_ACTIONS, type TurnstileAction } from './turnstile-actions.ts'
 export {

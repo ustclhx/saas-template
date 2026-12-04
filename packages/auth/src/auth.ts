@@ -96,9 +96,9 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
     ...sessionStorageOptions(deps.cache, config.auth.sessionDays, {
       exists: async (token) =>
         (await db.$client`select 1 from session where token=${token} limit 1`).length > 0,
-      recordFailedDelete: async (key) => {
+      recordFailedDelete: async (tokens) => {
         try {
-          await recordCacheCleanup(db, [key])
+          await recordCacheCleanup(db, tokens)
         } catch (error) {
           log.error('auth.cache_cleanup.record_failed', {
             errorName: error instanceof Error ? error.name : typeof error,
