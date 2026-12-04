@@ -1,4 +1,5 @@
 import type { KeyValueStore } from '@saas/platform'
+import { log } from '@saas/shared/log'
 import type { BetterAuthOptions, SecondaryStorage } from 'better-auth'
 
 /**
@@ -26,6 +27,8 @@ export interface SessionCacheGuard {
   exists(token: string): Promise<boolean>
 }
 
+const DEVICE_LIST_PREFIX = 'active-sessions-'
+
 /** KV 值是否是以 `key` 为 token 的会话副本 `{ session, user }`（列表键、验证键等其他值都不是） */
 function isSessionCopy(key: string, value: string): boolean {
   try {
@@ -44,7 +47,7 @@ function isSessionCopy(key: string, value: string): boolean {
  * 传入 guard 时，KV 命中的会话副本要在数据库里仍有这条会话才交给 Better Auth。Better Auth 读会话时
  * KV 命中就直接采信，续期时也只看 KV 副本：删号、封号、撤销会话时删了数据库会话而清 KV 失败，
  * 留下的副本会被放行，并在每个续期点被续长到新的有效期。数据库里没有时删掉副本、按未命中处理。
- * 只在 KV 命中会话副本时查库：没带会话的请求不会读到会话键，不增加查库。
+ * 会话副本的数据库确认只在 KV 命中会话副本时发生：没带会话的请求不会读到会话键，不因此增加查库。
  */
 export function kvSecondaryStorage(kv: KeyValueStore, guard?: SessionCacheGuard): SecondaryStorage {
   return {
@@ -68,14 +71,50 @@ export function kvSecondaryStorage(kv: KeyValueStore, guard?: SessionCacheGuard)
       throw new Error('KV secondaryStorage does not support atomic increment')
     },
     set: async (key, value, ttl) => {
-      await kv.put(
-        KEY_PREFIX + key,
-        value,
-        ttl === undefined ? {} : { expirationTtl: Math.max(Math.ceil(ttl), 1) },
-      )
+      try {
+        await kv.put(
+          KEY_PREFIX + key,
+          value,
+          ttl === undefined ? {} : { expirationTtl: Math.max(Math.ceil(ttl), 1) },
+        )
+      } catch (error) {
+        if (!guard || sessionCacheKind(key) !== 'device-list') throw error
+        cacheFailure('set', key)
+      }
     },
-    delete: (key) => kv.delete(KEY_PREFIX + key),
+    delete: async (key) => {
+      try {
+        await kv.delete(KEY_PREFIX + key)
+      } catch (error) {
+        if (!guard || !sessionCacheKind(key)) throw error
+        cacheFailure('delete', key)
+      }
+    },
   }
+}
+
+/**
+ * 会话相关的两类 KV 键：会话副本（键是会话 token）与设备列表 `active-sessions-<用户>`。
+ * 其他键（验证值等）返回 null，清理或写入失败照旧抛错。
+ */
+function sessionCacheKind(key: string): 'session-copy' | 'device-list' | null {
+  if (key.startsWith(DEVICE_LIST_PREFIX)) return 'device-list'
+  return SESSION_TOKEN.test(key) ? 'session-copy' : null
+}
+/** Better Auth 生成的会话 token：32 位字母数字 */
+const SESSION_TOKEN = /^[A-Za-z0-9]{32}$/
+
+/**
+ * 会话缓存写删失败时不抛错，只记错误日志（不带 token）。前提是 guard（数据库确认）：
+ * - 会话副本：只放宽删除。Better Auth 撤销单条会话（退出登录、撤销单条会话）先清 KV 再删数据库行，
+ *   清 KV 抛错就删不到数据库，退出登录会返回成功而数据库会话仍有效。留下的副本由 get 的数据库确认拒绝，
+ *   读到时尝试删除，持续删不掉就等它自身过期。副本写入（登录时）照旧抛错。
+ * - 设备列表 `active-sessions-<用户>`：写入与删除都放宽（退出时还有其他会话会先改写列表，写不进去同样会挡住删库）。
+ *   列表可能因此漏登记会话，所以按列表枚举会话的「退出其他设备」「设备列表」两个接口已关闭（auth.ts 的 disabledPaths）。
+ * 没有 guard 时不放宽，避免留下会被采信的副本。
+ */
+function cacheFailure(operation: 'set' | 'delete', key: string) {
+  log.error('auth.session_cache_write_failed', { operation, kind: sessionCacheKind(key) })
 }
 
 /** `createAuth` 中与会话存储相关的选项；没有 KV 绑定时只用 Cookie 缓存 + 数据库。 */

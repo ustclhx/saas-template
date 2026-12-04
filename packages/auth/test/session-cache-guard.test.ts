@@ -129,8 +129,8 @@ describe('KV 会话副本以数据库为准', () => {
     await a.db.$client`update "user" set banned=false where id=${user.userId}`
   })
 
-  // 撤销单条会话 / 其他会话、退出登录：Better Auth 先清缓存再删数据库，清缓存失败时整个请求失败、数据库会话保留，
-  // 不会留下「数据库已删、缓存还在」的副本。按用户撤销全部会话（撤销全部、封号、找回密码、改邮箱等）先删数据库，
+  // 撤销单条会话、退出登录：Better Auth 先清缓存再删数据库，清缓存失败时只记日志、照常删数据库
+  // （session-cache-failure.test.ts），留下的副本同样由数据库确认拒绝。按用户撤销全部会话（撤销全部、封号、找回密码、改邮箱等）先删数据库，
   // 提交后清缓存，失败只记日志，才会留下副本，这里用用户自助的「撤销全部会话」验证。
   it('撤销全部会话（用户自助入口，清缓存全部失败）：副本取不到会话、不被续长，只看缓存的接口也拒绝', async () => {
     const a = app()
@@ -147,7 +147,6 @@ describe('KV 会话副本以数据库为准', () => {
     for (const session of [user, other])
       await expectNeitherServedNorRenewed(session.token, session.cookie)
     for (const [method, path, body] of [
-      ['GET', '/list-sessions', undefined],
       ['POST', '/update-user', { name: 'Renamed' }],
       ['GET', '/organization/list', undefined],
     ] as const) {
@@ -164,7 +163,9 @@ describe('KV 会话副本以数据库为准', () => {
     const user = await signUp(a, 'live')
     queries.length = 0
     expect(await sessionAt(a, withoutCookieCache(user.cookie), Date.now())).not.toBeNull()
-    expect(queries.filter((q) => q.query.includes('from session where token'))).toHaveLength(1)
+    expect(
+      queries.filter((q) => q.query.includes('from "session" where "session"."token" = $1')),
+    ).toHaveLength(1)
     queries.length = 0
     const visitor = await a.get('/get-session')
     expect(await visitor.text()).toBe('null')
