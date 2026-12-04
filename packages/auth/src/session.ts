@@ -1,4 +1,5 @@
 import type { KeyValueStore } from '@saas/platform'
+import { log } from '@saas/shared/log'
 import type { BetterAuthOptions, SecondaryStorage } from 'better-auth'
 
 /**
@@ -68,14 +69,47 @@ export function kvSecondaryStorage(kv: KeyValueStore, guard?: SessionCacheGuard)
       throw new Error('KV secondaryStorage does not support atomic increment')
     },
     set: async (key, value, ttl) => {
-      await kv.put(
-        KEY_PREFIX + key,
-        value,
-        ttl === undefined ? {} : { expirationTtl: Math.max(Math.ceil(ttl), 1) },
-      )
+      try {
+        await kv.put(
+          KEY_PREFIX + key,
+          value,
+          ttl === undefined ? {} : { expirationTtl: Math.max(Math.ceil(ttl), 1) },
+        )
+      } catch (error) {
+        if (!guard || sessionCacheKind(key) !== 'device-list') throw error
+        cacheFailure('set', key)
+      }
     },
-    delete: (key) => kv.delete(KEY_PREFIX + key),
+    delete: async (key) => {
+      try {
+        await kv.delete(KEY_PREFIX + key)
+      } catch (error) {
+        if (!guard || !sessionCacheKind(key)) throw error
+        cacheFailure('delete', key)
+      }
+    },
   }
+}
+
+/**
+ * 会话相关的两类 KV 键：会话副本（键是会话 token）与设备列表 `active-sessions-<用户>`。
+ * 其他键（验证值等）返回 null，清理或写入失败照旧抛错。
+ */
+function sessionCacheKind(key: string): 'session-copy' | 'device-list' | null {
+  if (key.startsWith('active-sessions-')) return 'device-list'
+  return SESSION_TOKEN.test(key) ? 'session-copy' : null
+}
+/** Better Auth 生成的会话 token：32 位字母数字 */
+const SESSION_TOKEN = /^[A-Za-z0-9]{32}$/
+
+/**
+ * 会话缓存写删失败时不抛错，只记错误日志（不带 token）。Better Auth 撤销单条会话（退出登录、撤销单条 / 其他会话）
+ * 先清 KV 再删数据库行，清 KV 抛错就删不到数据库：退出登录会返回成功而数据库会话仍有效。
+ * 这里放行后数据库照常删除；留下的副本由 get 的数据库确认拒绝（依赖 guard），读到即删除，否则随会话 TTL 过期。
+ * 没有 guard（无数据库确认）时不放宽，避免留下会被采信的副本。
+ */
+function cacheFailure(operation: 'set' | 'delete', key: string) {
+  log.error('auth.session_cache_write_failed', { operation, kind: sessionCacheKind(key) })
 }
 
 /** `createAuth` 中与会话存储相关的选项；没有 KV 绑定时只用 Cookie 缓存 + 数据库。 */
