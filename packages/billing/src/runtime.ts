@@ -11,8 +11,7 @@ import {
 } from './paypal/index.ts'
 import { createPayPalSaleLookup } from './paypal/recorded-sale.ts'
 import type { VerifiedWebhook } from './provider.ts'
-import { createStripeWebhookNormalizer } from './stripe/adapter.ts'
-import { createStripeProvider } from './stripe/provider.ts'
+import { createStripeProvider, createStripeWebhookNormalizer } from './stripe/adapter.ts'
 
 export interface PaymentRuntimeEnv extends PaymentModeEnv {
   STRIPE_SECRET_KEY?: string

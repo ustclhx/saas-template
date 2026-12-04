@@ -34,5 +34,8 @@ export * from './refunds.ts'
 export * from './runtime.ts'
 export * from './services.ts'
 export * from './signup.ts'
-export { createStripeWebhookNormalizer } from './stripe/adapter.ts'
-export { createStripeProvider, type StripeProviderOptions } from './stripe/provider.ts'
+export {
+  createStripeProvider,
+  createStripeWebhookNormalizer,
+  type StripeProviderOptions,
+} from './stripe/adapter.ts'
