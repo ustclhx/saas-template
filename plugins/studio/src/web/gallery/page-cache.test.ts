@@ -35,8 +35,9 @@ describe('公开页缓存规则', () => {
   })
 
   it('缓存键：站点来源 + 部署版本 + 规范化路径；画廊只保留规范化筛选，作品页忽略查询', () => {
+    // 显式传入语言集合：只编译单一语言的衍生项目没有 zh 前缀，不能依赖项目配置
     const key = (url: string, version = 'abc') =>
-      pageCacheKey(new URL(url), 'https://example.com', version)
+      pageCacheKey(new URL(url), 'https://example.com', version, locales)
     expect(key('https://example.com/gallery?kind=video')).toBe(
       'https://example.com/__studio-cache/abc/gallery?kind=video',
     )
@@ -59,7 +60,7 @@ describe('公开页缓存规则', () => {
     expect(key('https://example.com/gallery', 'def')).not.toBe(key('https://example.com/gallery'))
     expect(key('https://example.com/pricing')).toBeUndefined()
     // 失效覆盖带跟踪参数的作品页（同一个键）
-    expect(workPageCacheKeys('https://example.com', 'a-b12', 'abc')).toEqual(
+    expect(workPageCacheKeys('https://example.com', 'a-b12', 'abc', locales)).toEqual(
       expect.arrayContaining([
         key('https://example.com/gallery/a-b12?utm_source=x'),
         key('https://example.com/zh/gallery/a-b12'),
