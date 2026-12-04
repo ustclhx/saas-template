@@ -93,7 +93,7 @@
 | `src/lib/motion-features.tsx` | 无（模板新增） | — | `LazyMotion features={domAnimation}` 的封装，见统一适配规则 8 |
 | `src/lib/omit.ts` | `omit` | 2026-11 | 仅统一适配规则 |
 | `src/lib/popup.ts` | `popup` | 2026-11 | 仅统一适配规则 |
-| `src/lib/shape-context.tsx` | `shape-context` | 2026-11 | `ShapeProvider` 新增受控 `shape`；rounded 时 `--shape-input-radius` 取 `var(--radius)` |
+| `src/lib/shape-context.tsx` | `shape-context` | 2026-11 | `ShapeProvider` 新增受控 `shape`；rounded 时 `--shape-input-radius` 取 `var(--radius)`；按钮圆角先读品牌层 `--button-radius`，未设时按形状取原默认值 |
 | `src/lib/size-context.tsx` | `size-context` | 2026-11 | `useTypeScale` 加入模板新增的三个字号角色；新增并导出触屏常量 `touchHitClass`、`touchHitYClass`、`touchRowClass`（`touchHitYClass` 带 `after:min-w-0`，叠在 Button 上时去掉横向 44 下限；前两个另经包入口 `src/index.ts` 导出，供页面里自写的小目标复用），default 档 `control` 为 `h-9 pointer-coarse:h-11`、`segmentItem` 为 `h-7 pointer-coarse:h-9`（compact 档不变，`controlHeight` 数值不变）；新增 `row` 字段（上下紧挨的选项行高度：default 同 `control`，compact 为 `h-7 pointer-coarse:h-11`，即触屏上不分密度为 44；Select、Combobox、MenuItem、命令面板的选项行读它） |
 | `src/lib/springs.ts` | `springs` | 2026-11 | 仅统一适配规则 |
 | `src/lib/surface-classes.ts` | `surface-classes` | 2026-11 | 仅统一适配规则 |
