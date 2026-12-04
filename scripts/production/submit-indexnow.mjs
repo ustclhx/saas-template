@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { isMain } from '../lib/is-main.mjs'
+import { LEGACY, NAMED } from './html-entities.mjs'
 
 /**
  * IndexNow 提交（docs/analytics.md §6）。收录加速不是发布条件：未配置密钥时跳过，失败只告警，始终以 0 退出。
@@ -26,8 +27,8 @@ class StepError extends Error {
 }
 
 /**
- * 超时信号用普通计时器：Node 的 AbortSignal.timeout 不会让进程等它，挂起的请求可能永远等不到中止
- * （测试里的假请求即如此）。每个入口用自己的一组计时器，结束时统一清掉，不拖延进程退出。
+ * 超时信号用普通计时器：Node 的 AbortSignal.timeout 不会让进程等它，挂起的请求可能永远等不到中止。
+ * 每个入口用自己的一组计时器，结束时统一清掉，不拖延进程退出。
  */
 function timers() {
   const pending = new Set()
@@ -57,28 +58,78 @@ const reason = (error) =>
         : error.message
       : 'unknown'
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-const LASTMOD = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/
+const XML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+const XML_REFERENCE = /&(?:#x([0-9a-fA-F]+)|#([0-9]+)|(amp|lt|gt|quot|apos));/y
+const xmlChar = (code) =>
+  code === 0x9 ||
+  code === 0xa ||
+  code === 0xd ||
+  (code >= 0x20 && code <= 0xd7ff) ||
+  (code >= 0xe000 && code <= 0xfffd) ||
+  (code >= 0x10000 && code <= 0x10ffff)
 
-/** 解码字符引用（&#105; &#x69; &amp; 等）；strict 时遇到无法解码的 & 抛错（XML 不允许裸 &） */
-function decode(text, strict = false) {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);?/gi, (raw, ref) => {
-    if (ref[0] === '#') {
-      const code =
-        ref[1] === 'x' || ref[1] === 'X' ? Number.parseInt(ref.slice(2), 16) : Number(ref.slice(1))
-      return Number.isInteger(code) && code > 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : raw
+/**
+ * 按 XML 1.0 规则解码文本或属性值：& 只能开始 5 个预定义实体或合法的数字字符引用，
+ * 不允许出现 XML 不接受的字符；任何不符抛错。
+ */
+function decodeXml(text) {
+  let out = ''
+  let position = 0
+  for (let index = text.indexOf('&'); index !== -1; index = text.indexOf('&', position)) {
+    out += text.slice(position, index)
+    XML_REFERENCE.lastIndex = index
+    const match = XML_REFERENCE.exec(text)
+    if (!match) throw new Error(`invalid character reference ${text.slice(index, index + 12)}`)
+    const [raw, hex, decimal, named] = match
+    if (named) out += XML_ENTITIES[named]
+    else {
+      const code = hex ? Number.parseInt(hex, 16) : Number(decimal)
+      if (!xmlChar(code)) throw new Error(`invalid character reference ${raw}`)
+      out += String.fromCodePoint(code)
     }
-    if (ref.toLowerCase() in ENTITIES && (!strict || raw.endsWith(';')))
-      return ENTITIES[ref.toLowerCase()]
-    if (strict) throw new Error(`invalid character reference ${raw}`)
-    return raw
-  })
+    position = index + raw.length
+  }
+  out += text.slice(position)
+  for (const char of out)
+    if (!xmlChar(char.codePointAt(0))) throw new Error('contains a character XML does not allow')
+  return out
+}
+
+const LASTMOD =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2}):(\d{2})))?$/
+
+/** lastmod 是否为真实存在的日历日期（W3C Datetime 的日期或带时区的时间戳） */
+export function validLastmod(value) {
+  const match = LASTMOD.exec(value)
+  if (!match) return false
+  const [
+    ,
+    year,
+    month,
+    day,
+    hour = '0',
+    minute = '0',
+    second = '0',
+    zoneHour = '0',
+    zoneMinute = '0',
+  ] = match.map((part) => part ?? undefined)
+  const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate()
+  return (
+    Number(month) >= 1 &&
+    Number(month) <= 12 &&
+    Number(day) >= 1 &&
+    Number(day) <= days &&
+    Number(hour) <= 23 &&
+    Number(minute) <= 59 &&
+    Number(second) <= 59 &&
+    Number(zoneHour) <= 23 &&
+    Number(zoneMinute) <= 59
+  )
 }
 
 const TOKEN =
   /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>|([^<]+)|</y
+const ATTRIBUTE = /\s+([^\s=/>]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g
 
 /** 严格解析 XML 为元素树：标签必须成对且层级正确，只有一个根，根外不得有文本；任何不符抛错 */
 export function parseXml(xml) {
@@ -91,17 +142,25 @@ export function parseXml(xml) {
     const match = TOKEN.exec(xml)
     if (!match) throw new Error('malformed markup')
     position = TOKEN.lastIndex
-    const [raw, cdata, closing, name, , selfClosing, text] = match
+    const [raw, cdata, closing, name, attrs, selfClosing, text] = match
     const current = stack.at(-1)
     if (raw.startsWith('<!--') || raw.startsWith('<?')) continue
     if (cdata !== undefined || text !== undefined) {
-      const value = cdata ?? decode(text, true)
+      if (text?.includes(']]>')) throw new Error('text contains ]]>')
+      const value = cdata ?? decodeXml(text)
       if (current === top) {
         if (value.trim()) throw new Error('text outside the root element')
       } else current.text += value
       continue
     }
     if (!name) throw new Error('malformed markup')
+    if (closing && (attrs || selfClosing)) throw new Error(`closing tag </${name}> has attributes`)
+    const seen = new Set()
+    for (const [, attr, double, single] of (attrs ?? '').matchAll(ATTRIBUTE)) {
+      if (seen.has(attr)) throw new Error(`<${name}> repeats attribute ${attr}`)
+      seen.add(attr)
+      decodeXml(double ?? single)
+    }
     if (closing) {
       if (current.name !== name) throw new Error(`unexpected </${name}>`)
       stack.pop()
@@ -156,7 +215,7 @@ export function parseSitemap(xml, source, expect = 'any') {
     const loc = locs[0].text.trim()
     if (!absolute(loc)) throw new Error(`${where} <loc> is not an absolute URL`)
     const lastmod = lastmods[0]?.text.trim() ?? ''
-    if (lastmod && !LASTMOD.test(lastmod)) throw new Error(`${where} <lastmod> is not a date`)
+    if (lastmod && !validLastmod(lastmod)) throw new Error(`${where} <lastmod> is not a date`)
     if (entry.children.some((child) => local(child.name) === 'loc' && child.name !== 'loc'))
       throw new Error(`${where} has an unexpected <loc>`)
     return { loc, lastmod }
@@ -175,7 +234,8 @@ export async function readSitemap({ baseUrl, fetchImpl = fetch, signal }) {
   const read = async (url, expect) => {
     const path = new URL(url).pathname
     const response = await fetchImpl(url, { signal: signal ?? AbortSignal.timeout(TIMEOUT) })
-    if (!response.ok) throw new Error(`${path} status ${response.status}`)
+    // 只认 200：206 等部分内容或其他成功状态都可能是不完整的地图
+    if (response.status !== 200) throw new Error(`${path} status ${response.status}`)
     return parseSitemap(await response.text(), path, expect)
   }
   const root = await read(`${origin}/sitemap.xml`, 'any')
@@ -218,7 +278,7 @@ export function snapshotProblem(value, origin) {
   for (const [loc, lastmod] of entries) {
     if (absolute(loc)?.origin !== origin)
       return `urls has an entry that is not a URL on this site: ${loc.slice(0, 80)}`
-    if (typeof lastmod !== 'string' || (lastmod && !LASTMOD.test(lastmod)))
+    if (typeof lastmod !== 'string' || (lastmod && !validLastmod(lastmod)))
       return `urls has an invalid lastmod for ${loc}`
   }
   return ''
@@ -238,13 +298,39 @@ export function changedUrls(before, after) {
   return { added, updated }
 }
 
+/**
+ * 按 HTML 规范解码属性值里的字符引用：数字引用（0、代理区和超出范围的换成 U+FFFD），
+ * 完整的命名引用表（含 &Tab; 等），以及可省略分号的旧式引用；属性里旧式引用后面紧跟字母、数字或 = 时不解码。
+ */
+export function decodeHtml(value) {
+  return value.replace(
+    /&(?:#[xX]([0-9a-fA-F]+);?|#([0-9]+);?|([A-Za-z][A-Za-z0-9]*)(;?))/g,
+    (raw, hex, decimal, name, semicolon, offset) => {
+      if (hex !== undefined || decimal !== undefined) {
+        const code = hex !== undefined ? Number.parseInt(hex, 16) : Number(decimal)
+        return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
+          ? '�'
+          : String.fromCodePoint(code)
+      }
+      if (semicolon && Object.hasOwn(NAMED, name)) return NAMED[name]
+      const legacy = LEGACY_BY_LENGTH.find((candidate) => name.startsWith(candidate))
+      if (!legacy) return raw
+      const next =
+        name.length > legacy.length ? name[legacy.length] : semicolon || value[offset + raw.length]
+      if (next !== undefined && /[A-Za-z0-9=]/.test(next)) return raw
+      return NAMED[legacy] + raw.slice(1 + legacy.length)
+    },
+  )
+}
+const LEGACY_BY_LENGTH = [...LEGACY].sort((a, b) => b.length - a.length)
+
 /** 读取 HTML 标签的全部属性：引号内可含 >，值解码字符引用，属性名转小写；同名取第一个（与浏览器一致） */
 function attributes(tag) {
   const attrs = {}
   const pattern = /([^\s"'=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
   for (const [, name, double, single, bare] of tag.replace(/^<meta/i, '').matchAll(pattern)) {
     const key = name.toLowerCase()
-    if (!(key in attrs)) attrs[key] = decode(double ?? single ?? bare ?? '')
+    if (!(key in attrs)) attrs[key] = decodeHtml(double ?? single ?? bare ?? '')
   }
   return attrs
 }
