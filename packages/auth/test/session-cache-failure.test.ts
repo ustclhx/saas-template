@@ -85,6 +85,7 @@ describe('缓存故障时撤销会话：数据库会话照常删除', () => {
     const user = await signUp('signout-all')
     const response = await app(broken()).post('/sign-out', {}, { cookie: user.cookie })
     expect(response.status).toBe(200)
+    expect(response.headers.getSetCookie().some((c) => /session_token=;/.test(c))).toBe(true)
     // 依赖 A：数据库会话已删、缓存副本还在时，旧令牌也被拒
     expect(await env.CACHE.get(`auth:${user.token}`)).not.toBeNull()
     await expectRevoked(user.token, user.cookie)
@@ -117,9 +118,9 @@ describe('缓存故障时撤销会话：数据库会话照常删除', () => {
     expect(await dbRows(other.token)).toBe(1)
   })
 
-  it('撤销单条会话、撤销其他会话：返回成功，被撤销的数据库会话已删、旧令牌被拒', async () => {
+  it('撤销单条会话（会话副本删不掉）：返回成功，被撤销的数据库会话已删、旧令牌被拒', async () => {
     logged()
-    const user = await signUp('revoke')
+    const user = await signUp('revoke-one')
     const one = await signIn(user.email)
     const single = await app(broken({ del: sessionTokenOnly })).post(
       '/revoke-session',
@@ -128,11 +129,43 @@ describe('缓存故障时撤销会话：数据库会话照常删除', () => {
     )
     expect(single.status).toBe(200)
     await expectRevoked(one.token, one.cookie)
+    expect(await dbRows(user.token)).toBe(1)
+  })
+
+  it('撤销其他会话（缓存删除全部失败）：返回成功，其他数据库会话已删、旧令牌被拒，当前会话保留', async () => {
+    logged()
+    const user = await signUp('revoke-others')
     const others = [await signIn(user.email), await signIn(user.email)]
     const rest = await app(broken()).post('/revoke-other-sessions', {}, { cookie: user.cookie })
     expect(rest.status).toBe(200)
     for (const other of others) await expectRevoked(other.token, other.cookie)
     expect(await dbRows(user.token)).toBe(1)
+  })
+
+  it('设备列表写入失败时登录的会话：缓存恢复后撤销其他会话照样撤掉（设备列表按数据库生成）', async () => {
+    logged()
+    const user = await signUp('device-list')
+    // 第二台设备登录时设备列表写不进去（会话副本照常写入）
+    const missed = await app(broken({ del: () => false, put: deviceListOnly })).post(
+      '/sign-in/email',
+      { email: user.email, password: PASSWORD },
+    )
+    expect(missed.status).toBe(200)
+    const second = {
+      token: ((await missed.json()) as { token: string }).token,
+      cookie: cookieHeader(missed),
+    }
+    // 缓存恢复，第三台设备正常登录、设备列表写入成功
+    const third = await signIn(user.email)
+    // 设备列表按数据库生成：漏登记的会话也在列表里
+    const list = await app().get('/list-sessions', { cookie: withoutCookieCache(user.cookie) })
+    const tokens = ((await list.json()) as { token: string }[]).map(({ token }) => token)
+    expect(tokens).toEqual(expect.arrayContaining([user.token, second.token, third.token]))
+    const rest = await app().post('/revoke-other-sessions', {}, { cookie: user.cookie })
+    expect(rest.status).toBe(200)
+    for (const revoked of [second, third]) await expectRevoked(revoked.token, revoked.cookie)
+    const remaining = await app().db.$client`select token from session where user_id=${user.userId}`
+    expect(remaining.map(({ token }) => token)).toEqual([user.token])
   })
 
   it('找回密码（缓存全部删不掉）：仍如实失败，密码与会话都不变（验证值键不在放宽范围）', async () => {
@@ -150,6 +183,14 @@ describe('缓存故障时撤销会话：数据库会话照常删除', () => {
     expect(
       (await app().post('/sign-in/email', { email: user.email, password: PASSWORD })).status,
     ).toBe(200)
+    expect(
+      (
+        await app().post('/sign-in/email', {
+          email: user.email,
+          password: 'another-long-password-9',
+        })
+      ).status,
+    ).toBe(401)
     expect(await dbRows(before.token)).toBe(1)
   })
 })
@@ -158,7 +199,10 @@ describe('只放宽会话副本与设备列表两类键', () => {
   it('其他键删除或写入失败仍抛错；没有数据库确认时也不放宽', async () => {
     logged()
     const failing = broken({ del: () => true, put: () => true })
-    const guarded = kvSecondaryStorage(failing, { exists: async () => true })
+    const guarded = kvSecondaryStorage(failing, {
+      exists: async () => true,
+      activeSessions: async () => [],
+    })
     await expect(guarded.delete('verification:reset-password:x')).rejects.toThrow('kv down')
     await expect(guarded.delete('api-key:abc')).rejects.toThrow('kv down')
     await expect(guarded.set('verification:x', 'v', 60)).rejects.toThrow('kv down')

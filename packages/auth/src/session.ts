@@ -25,7 +25,14 @@ const KEY_PREFIX = 'auth:'
  */
 export interface SessionCacheGuard {
   exists(token: string): Promise<boolean>
+  /**
+   * 用户在数据库中的有效会话（设备列表）。设备列表一律按数据库生成、不读 KV 里那份：KV 设备列表写入失败时
+   * 会漏登记会话，「撤销其他会话」等按设备列表撤销的入口就会漏撤（接口仍返回成功）。
+   */
+  activeSessions(userId: string): Promise<{ token: string; expiresAt: number }[]>
 }
+
+const DEVICE_LIST_PREFIX = 'active-sessions-'
 
 /** KV 值是否是以 `key` 为 token 的会话副本 `{ session, user }`（列表键、验证键等其他值都不是） */
 function isSessionCopy(key: string, value: string): boolean {
@@ -50,6 +57,8 @@ function isSessionCopy(key: string, value: string): boolean {
 export function kvSecondaryStorage(kv: KeyValueStore, guard?: SessionCacheGuard): SecondaryStorage {
   return {
     get: async (key) => {
+      if (guard && key.startsWith(DEVICE_LIST_PREFIX))
+        return JSON.stringify(await guard.activeSessions(key.slice(DEVICE_LIST_PREFIX.length)))
       const value = await kv.get(KEY_PREFIX + key)
       if (value === null || !guard || !isSessionCopy(key, value)) return value
       if (await guard.exists(key)) return value
@@ -96,17 +105,19 @@ export function kvSecondaryStorage(kv: KeyValueStore, guard?: SessionCacheGuard)
  * 其他键（验证值等）返回 null，清理或写入失败照旧抛错。
  */
 function sessionCacheKind(key: string): 'session-copy' | 'device-list' | null {
-  if (key.startsWith('active-sessions-')) return 'device-list'
+  if (key.startsWith(DEVICE_LIST_PREFIX)) return 'device-list'
   return SESSION_TOKEN.test(key) ? 'session-copy' : null
 }
 /** Better Auth 生成的会话 token：32 位字母数字 */
 const SESSION_TOKEN = /^[A-Za-z0-9]{32}$/
 
 /**
- * 会话缓存写删失败时不抛错，只记错误日志（不带 token）。Better Auth 撤销单条会话（退出登录、撤销单条 / 其他会话）
- * 先清 KV 再删数据库行，清 KV 抛错就删不到数据库：退出登录会返回成功而数据库会话仍有效。
- * 这里放行后数据库照常删除；留下的副本由 get 的数据库确认拒绝（依赖 guard），读到即删除，否则随会话 TTL 过期。
- * 没有 guard（无数据库确认）时不放宽，避免留下会被采信的副本。
+ * 会话缓存写删失败时不抛错，只记错误日志（不带 token）。前提是 guard（数据库确认）：
+ * - 会话副本：只放宽删除。Better Auth 撤销单条会话（退出登录、撤销单条 / 其他会话）先清 KV 再删数据库行，
+ *   清 KV 抛错就删不到数据库，退出登录会返回成功而数据库会话仍有效。留下的副本由 get 的数据库确认拒绝。
+ *   副本写入（登录时）照旧抛错。
+ * - 设备列表：写入与删除都放宽。读取一律按数据库生成（见 get），KV 里那份写没写成功不影响撤销范围。
+ * 没有 guard 时不放宽，避免留下会被采信的副本。
  */
 function cacheFailure(operation: 'set' | 'delete', key: string) {
   log.error('auth.session_cache_write_failed', { operation, kind: sessionCacheKind(key) })

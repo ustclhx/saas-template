@@ -16,6 +16,7 @@ import {
   organization,
   twoFactor,
 } from 'better-auth/plugins'
+import { and, eq, gt } from 'drizzle-orm'
 import { accountSettings, userSettingsFields } from './account-settings.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
 import type { CleanupWorkspaceShareCards } from './ai-content-cleanup.ts'
@@ -94,8 +95,23 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
     database: drizzleAdapter(db, { provider: 'pg', schema }),
     // 会话三层：Cookie 缓存 → KV → 数据库（session.ts）
     ...sessionStorageOptions(deps.cache, config.auth.sessionDays, {
+      // 用查询构造器：后台封号等入口在事务里创建认证实例，传入的是事务对象（没有原始 SQL 客户端）
       exists: async (token) =>
-        (await db.$client`select 1 from session where token=${token} limit 1`).length > 0,
+        (
+          await db
+            .select({ id: schema.session.id })
+            .from(schema.session)
+            .where(eq(schema.session.token, token))
+            .limit(1)
+        ).length > 0,
+      activeSessions: async (userId) =>
+        (
+          await db
+            .select({ token: schema.session.token, expiresAt: schema.session.expiresAt })
+            .from(schema.session)
+            .where(and(eq(schema.session.userId, userId), gt(schema.session.expiresAt, new Date())))
+            .orderBy(schema.session.expiresAt)
+        ).map((row) => ({ token: row.token, expiresAt: row.expiresAt.getTime() })),
     }),
     advanced: {
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },

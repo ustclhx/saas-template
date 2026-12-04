@@ -164,7 +164,9 @@ describe('KV 会话副本以数据库为准', () => {
     const user = await signUp(a, 'live')
     queries.length = 0
     expect(await sessionAt(a, withoutCookieCache(user.cookie), Date.now())).not.toBeNull()
-    expect(queries.filter((q) => q.query.includes('from session where token'))).toHaveLength(1)
+    expect(
+      queries.filter((q) => q.query.includes('from "session" where "session"."token" = $1')),
+    ).toHaveLength(1)
     queries.length = 0
     const visitor = await a.get('/get-session')
     expect(await visitor.text()).toBe('null')
