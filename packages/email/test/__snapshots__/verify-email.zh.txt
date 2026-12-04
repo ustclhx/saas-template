@@ -5,11 +5,11 @@ Acme
 
 Ada，你好：
 
-感谢注册 Acme。请点击下方按钮确认你的邮箱地址。
+请点击下方按钮验证你的 Acme 邮箱。
 
 验证邮箱 https://acme.test/api/auth/verify-email?token=tok_verify
 
-如果按钮无法点击，请将以下链接复制到浏览器中打开：
+如果按钮无法点击，请复制此链接：
 
 https://acme.test/api/auth/verify-email?token=tok_verify
 

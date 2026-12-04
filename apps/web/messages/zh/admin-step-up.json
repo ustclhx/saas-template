@@ -23,7 +23,7 @@
   "admin_step_up_backup_label": "备用码",
   "admin_step_up_backup_hint": "每个备用码只能用一次。",
   "admin_step_up_password_label": "登录密码",
-  "admin_step_up_rescue_note": "救援模式：你的邮箱在引导名单内，可以用邮箱验证码代替两步验证。此次验证会写入审计并通知运营。",
+  "admin_step_up_rescue_note": "救援模式：可用邮箱验证码代替两步验证。本次验证会记入审计日志并通知运营。",
   "admin_step_up_error_code": "验证码不正确。",
   "admin_step_up_error_code_remaining": "验证码不正确，还可以再试 {count} 次。",
   "admin_step_up_error_password": "密码不正确。",

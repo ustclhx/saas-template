@@ -1,7 +1,7 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "admin_media_providers": "Media providers",
-  "admin_media_providers_description": "Image and video providers that new tasks may use (setting ai.mediaProviders). A provider is used only when it is enabled here and its keys are configured. Disabling a provider does not affect jobs already submitted to it: they are still polled, receive callbacks, and settle.",
+  "admin_media_providers_description": "Enabled providers with configured keys handle new image and video jobs. Disabling one won't affect jobs already in progress.",
   "admin_media_providers_use_default": "Use the template default ({providers})",
   "admin_media_providers_fallback": "The saved value no longer matches the setting definition; the template default is in use. Save to replace it.",
   "admin_media_providers_save": "Save media providers",

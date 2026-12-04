@@ -48,7 +48,7 @@ test('登录页只显示启用的登录方式', async ({ page }) => {
     auth.emailPassword ? 1 : 0,
   )
   await expectShown('Sign in with email code', auth.emailOtp)
-  await expectShown('Sign in with magic link', auth.magicLink)
+  await expectShown(message('auth_sign_in_with_magic_link'), auth.magicLink)
   await expectShown('Continue with Google', auth.oauth.includes('google'))
   await expectShown('Continue with GitHub', auth.oauth.includes('github'))
   // 默认配置关闭魔法链接：页面中不出现任何魔法链接入口

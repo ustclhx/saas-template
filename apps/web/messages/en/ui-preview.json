@@ -133,7 +133,7 @@
   "ui_preview_open_sheet": "Open bottom sheet",
   "ui_preview_sheet_title": "Share project",
   "ui_preview_sheet_body": "Anyone in the workspace can view Atlas. Invite people to let them edit.",
-  "ui_preview_type_scale_desc": "Type roles set only font size and line height; pages add weight and tracking. The two columns show the default and compact densities; compact applies only inside components that pick classes by density, while text-<role> written directly on a page always uses the default value; hero steps up at viewports of 640px and wider. The design guide §3.2 maps native sizes to roles.",
+  "ui_preview_type_scale_desc": "Type roles set font size and line height only; pages set weight and tracking. See design guide §3.2 for size mappings.",
   "ui_preview_type_scale_table": "All roles",
   "ui_preview_type_scale_role": "Role",
   "ui_preview_type_scale_class": "Utility",
