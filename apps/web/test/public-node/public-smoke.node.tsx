@@ -7,6 +7,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { localePath } from '../../src/features/i18n/locale-url.ts'
 import { localizeRequest } from '../../src/features/i18n/request.server.ts'
 import { readMarketingPricing } from '../../src/features/marketing/pricing.server.ts'
 import { marketingPlans } from '../../src/features/marketing/pricing-data.ts'
@@ -61,7 +62,7 @@ async function main() {
   for (const locale of locales) {
     const response = await localizeRequest(
       // 默认语言无前缀（/en/pricing 会 301 到 /pricing，openspec multilingual-seo 2.2）
-      new Request(`https://public.example${locale === baseLocale ? '' : `/${locale}`}/pricing`),
+      new Request(`https://public.example${localePath('/pricing', locale, baseLocale)}`),
       runtime,
       async () => {
         assert.equal(getLocale(), locale)

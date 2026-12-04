@@ -1,6 +1,12 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
-import { defaultLocale, disabledLocales, i18nEnabled, otherLocales } from './locales.ts'
+import {
+  defaultLocale,
+  disabledLocales,
+  i18nEnabled,
+  localePrefix,
+  otherLocales,
+} from './locales.ts'
 
 // 语言路由（openspec add-marketing-i18n-seo tasks.md 1.1，multilingual-seo 2.2/2.4）：默认语言无前缀、
 // 其他配置语言加小写前缀、未配置的前缀 404；应用区不加语言前缀；公开页不按请求头或 Cookie 跳转。
@@ -14,7 +20,11 @@ test('关多语言时只有无前缀入口可用，配置过的语言前缀返�
   expect(home?.status()).toBe(200)
   await expect(page.locator('html')).toHaveAttribute('lang', defaultLocale)
   for (const locale of [defaultLocale, ...disabledLocales])
-    for (const path of [`/${locale}`, `/${locale}/pricing`, `/${locale.toUpperCase()}/pricing`])
+    for (const path of [
+      `/${localePrefix(locale)}`,
+      `/${localePrefix(locale)}/pricing`,
+      `/${locale.toUpperCase()}/pricing`,
+    ])
       expect((await request.get(path, { maxRedirects: 0 })).status(), path).toBe(404)
 })
 
@@ -43,7 +53,7 @@ test('默认语言使用无前缀地址，带默认语言前缀的地址 301 到
 test('大小写不同的语言前缀 301 到小写前缀', async ({ request }) => {
   test.skip(otherLocales.length === 0, '没有非默认语言')
   for (const locale of otherLocales) {
-    const prefix = locale.toLowerCase()
+    const prefix = localePrefix(locale)
     const response = await request.get(`/${prefix.toUpperCase()}/pricing`, { maxRedirects: 0 })
     expect(response.status()).toBe(301)
     expect(response.headers().location).toBe(`/${prefix}/pricing`)
@@ -54,7 +64,7 @@ test('公开页在不同 Accept-Language 与 Cookie 下状态、Location 与 htm
   request,
 }) => {
   const other = otherLocales[0]
-  const paths = ['/', '/pricing', ...(other ? [`/${other.toLowerCase()}`] : [])]
+  const paths = ['/', '/pricing', ...(other ? [`/${localePrefix(other)}`] : [])]
   const variants: Record<string, string>[] = [
     { 'Accept-Language': 'zh-CN,zh;q=0.9' },
     { 'Accept-Language': 'en-US,en;q=0.9' },
@@ -89,16 +99,17 @@ for (const locale of otherLocales) {
   test(`其他配置语言 /${locale}/... 以该语言显示`, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
-    const home = await page.goto(`/${locale}`)
+    const prefix = localePrefix(locale)
+    const home = await page.goto(`/${prefix}`)
     expect(home?.status()).toBe(200)
     await expect(page.locator('html')).toHaveAttribute('lang', locale)
 
-    const pricing = await page.goto(`/${locale}/pricing`)
+    const pricing = await page.goto(`/${prefix}/pricing`)
     expect(pricing?.status()).toBe(200)
     await expect(page.locator('html')).toHaveAttribute('lang', locale)
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     // 水合后地址不变（客户端路由同样去掉 / 加回语言前缀）
-    await expect(page).toHaveURL(new RegExp(`/${locale}/pricing$`))
+    await expect(page).toHaveURL(new RegExp(`/${prefix}/pricing$`))
     expect(errors).toEqual([])
   })
 }
@@ -113,8 +124,9 @@ test('未配置的语言前缀返回 404', async ({ request }) => {
 test('应用区不加语言前缀：带前缀访问返回 404', async ({ request }) => {
   for (const locale of locales) {
     for (const path of ['/app', '/account', '/admin', '/api/health']) {
-      const response = await request.get(`/${locale}${path}`, { maxRedirects: 0 })
-      expect(response.status(), `/${locale}${path}`).toBe(404)
+      const url = `/${localePrefix(locale)}${path}`
+      const response = await request.get(url, { maxRedirects: 0 })
+      expect(response.status(), url).toBe(404)
     }
   }
   expect((await request.get('/api/health')).status()).toBe(200)

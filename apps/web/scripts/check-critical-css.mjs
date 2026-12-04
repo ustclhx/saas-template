@@ -16,7 +16,9 @@ const paths = list
   ? list.split(',')
   : [
       '/',
-      ...locales.filter((locale) => locale !== baseLocale).map((locale) => `/${locale}`),
+      ...locales
+        .filter((locale) => locale !== baseLocale)
+        .map((locale) => `/${locale.toLowerCase()}`),
       '/blog',
       '/blog/welcome',
       '/legal/privacy',
