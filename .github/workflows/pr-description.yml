@@ -1,0 +1,32 @@
+name: PR description
+
+# 合并请求说明的固定栏目（docs/ci.md §1）：改说明也要重跑，所以单独一个 workflow 监听 edited。
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-description-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui-text-review:
+    name: 界面文字 Neon 复审
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # 只依赖 Node 内置模块，不安装工作区。说明经环境变量传入，不拼进脚本。
+      - name: Check the 界面文字 Neon 复审 section
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci/check-pr-ui-text.mjs "$BASE_SHA" HEAD
