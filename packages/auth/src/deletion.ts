@@ -121,6 +121,8 @@ export const DELETION_CLEANUP_CAP = 200
  * Retry only reserved manifests. No KV/network operations occur inside a DB transaction.
  * 每轮最多 200 个清单，按 expires_at 升序：先删除已过期清单，再重试未过期清单。
  * 应用与数据库时钟偏差超过 5 分钟时不执行；expires_at 早于下限的清单不删除并告警。
+ * 清单存在 verification 表里：Better Auth 默认在 findVerificationValue 查库后清理 verification 表中的
+ * 所有过期记录，因此这里不能依赖过期清单仍然存在（过期清单本来也只删除、不重试）。
  */
 export async function retryDeletionCleanup(
   db: Database,
