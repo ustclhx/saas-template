@@ -629,8 +629,8 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     await a.db.$client`update organization set deleted_at=now() where id=${target.id}`
   })
 
-  // 删除清单测试在临时表里放过期清单：登录库每次查验证记录都会顺手删掉整张真表的过期行，
-  // 并行的认证测试随时可能删掉真表里的过期清单。单连接上手动开启事务，建同名临时表遮蔽真表
+  // 删除清单测试在临时表里放过期清单：Better Auth 默认在 findVerificationValue 查库后清理
+  // verification 表中的所有过期记录，并行的认证测试随时可能删掉真表里的过期清单。单连接上手动开启事务，建同名临时表遮蔽真表
   // （只有本连接可见），用例结束回滚。app 账号没有建临时表的权限，这里用 migrator 连接。
   const withShadowVerification = async (
     run: (db: Database, queries: { query: string; params: unknown[] }[]) => Promise<void>,
@@ -850,8 +850,8 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     // 单连接上手动开启事务，先建同名临时表遮蔽真表（临时表在 search_path 中优先），最后回滚。
     // 不限范围的过期删除（delete … returning）只作用于临时表：既不改动数据，也不会在回滚前
     // 锁住真表的清单行、阻塞并行文件对这些行的修改。缓存删除全部失败，作为第二道保险。
-    // 真表里只放未过期的清单：登录库每次查验证记录都会顺手删掉整张表的过期行，并行的认证测试
-    // 随时可能删掉真表里的过期行。过期清单放在临时表里（只有本连接可见），用它确认删除确实落在临时表。
+    // 真表里只放未过期的清单：Better Auth 默认在 findVerificationValue 查库后清理 verification 表中的
+    // 所有过期记录，并行的认证测试随时可能删掉真表里的过期行。过期清单放在临时表里（只有本连接可见），用它确认删除确实落在临时表。
     // app 账号没有建临时表的权限，这里用 migrator 连接；查询文本与账号无关。
     // 建表（like verification）会在事务期间对真表 verification 持有 AccessShareLock，
     // 同时跑迁移（需要更强的表锁）会被挡住，直到本用例回滚。
@@ -862,6 +862,7 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
       values (${id},${DELETION_CLEANUP_PREFIX + id},'["fixture"]',now()+interval '1 hour',now(),now())`
     const other = app().db
+    let survived = 0
     await db.$client`begin`
     try {
       await db.$client`create temp table verification (like verification including all) on commit drop`
@@ -879,11 +880,20 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
       expect(
         await other.$client`select id from verification where id=${id} for update nowait`,
       ).toHaveLength(1)
+      // 本连接对真表只持有建临时表取得的 AccessShareLock：任何对真表行加锁的查询（含过期行）
+      // 都会多出 RowShareLock / RowExclusiveLock
+      expect(
+        await db.$client`select mode from pg_locks
+          where pid=pg_backend_pid() and relation='public.verification'::regclass`,
+      ).toEqual([{ mode: 'AccessShareLock' }])
     } finally {
+      // 先回滚，再清理真表夹具，最后关闭连接：断言失败时也不留下测试记录
       await db.$client`rollback`
+      survived = (await db.$client`select id from verification where id=${id}`).length
+      await db.$client`delete from verification where id=${id}`
+      await db.$client.end()
     }
-    expect(await db.$client`select id from verification where id=${id}`).toHaveLength(1)
-    await db.$client`delete from verification where id=${id}`
+    expect(survived).toBe(1)
     const [expired, live] = retryCandidates(queries)
     expect(expired.query).toBe(RETRY_EXPIRED)
     // postgres.js 把数字参数序列化为文本
@@ -894,7 +904,6 @@ describe('cleanup safeguards (add-ops-safeguards 1.2)', () => {
     ])
     expect(live.query).toBe(RETRY_LIVE)
     expect(live.params).toEqual([`${DELETION_CLEANUP_PREFIX}%`, expect.any(String)])
-    await db.$client.end()
   })
 
   it('deletion credential manifests: manifestIds only narrows candidates; other manifests and keys are untouched', async () => {
