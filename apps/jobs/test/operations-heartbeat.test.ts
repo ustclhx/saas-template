@@ -63,3 +63,14 @@ it('counts deliveries and operations dead letters of the last 24 hours, and all 
   expect(last).toBeGreaterThan(Date.now() - 2 * 3_600_000)
   expect(last).toBeLessThan(Date.now() - 30 * 60_000)
 })
+
+it('excludes the heartbeat’s own deliveries from delivered24h and lastDeliveredAt', async () => {
+  // 审查复验用例：只写一条 23 小时 59 分钟前的成功心跳，两项成功指标都不能变
+  const before = await operationsDeliveryStats(db)
+  for (const action of ['operations.sent.webhook', 'operations.sent.telegram'])
+    await migrator`insert into audit_log (id,action,target_type,target_id,created_at)
+      values (${newId()},${action},'operations_event',${`ops.heartbeat:heartbeat:${marker}`},now() - interval '23 hours 59 minutes')`
+  const after = await operationsDeliveryStats(db)
+  expect(after.delivered24h).toBe(before.delivered24h)
+  expect(after.lastDeliveredAt).toBe(before.lastDeliveredAt)
+})
