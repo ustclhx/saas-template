@@ -1,5 +1,18 @@
 import { withSecurityNonce } from '@web/security-context.server.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+// 缓存键的语言前缀取自项目配置。只编译单一语言的衍生项目不识别 /zh/ 前缀，这里替换配置模块为明确的
+// 中英文多语言配置，两个入口仍按生产调用方式从配置取语言前缀（配置读取路径照样被覆盖）
+vi.mock('@web/server/template-config.ts', async (original) => {
+  const { templateConfig } = await original<typeof import('@web/server/template-config.ts')>()
+  return {
+    templateConfig: {
+      ...templateConfig,
+      i18n: { ...templateConfig.i18n, enabled: true, locales: ['en', 'zh'], defaultLocale: 'en' },
+    },
+  }
+})
+
 import {
   CACHED_NONCE_HEADER,
   cacheControl,
@@ -35,9 +48,8 @@ describe('公开页缓存规则', () => {
   })
 
   it('缓存键：站点来源 + 部署版本 + 规范化路径；画廊只保留规范化筛选，作品页忽略查询', () => {
-    // 显式传入语言集合：只编译单一语言的衍生项目没有 zh 前缀，不能依赖项目配置
     const key = (url: string, version = 'abc') =>
-      pageCacheKey(new URL(url), 'https://example.com', version, locales)
+      pageCacheKey(new URL(url), 'https://example.com', version)
     expect(key('https://example.com/gallery?kind=video')).toBe(
       'https://example.com/__studio-cache/abc/gallery?kind=video',
     )
@@ -60,7 +72,7 @@ describe('公开页缓存规则', () => {
     expect(key('https://example.com/gallery', 'def')).not.toBe(key('https://example.com/gallery'))
     expect(key('https://example.com/pricing')).toBeUndefined()
     // 失效覆盖带跟踪参数的作品页（同一个键）
-    expect(workPageCacheKeys('https://example.com', 'a-b12', 'abc', locales)).toEqual(
+    expect(workPageCacheKeys('https://example.com', 'a-b12', 'abc')).toEqual(
       expect.arrayContaining([
         key('https://example.com/gallery/a-b12?utm_source=x'),
         key('https://example.com/zh/gallery/a-b12'),

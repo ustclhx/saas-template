@@ -1,14 +1,25 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { defaultLocale, disabledLocales, i18nEnabled, otherLocales } from './locales.ts'
 
 // 语言路由（openspec add-marketing-i18n-seo tasks.md 1.1，multilingual-seo 2.2/2.4）：默认语言无前缀、
 // 其他配置语言加小写前缀、未配置的前缀 404；应用区不加语言前缀；公开页不按请求头或 Cookie 跳转。
-const { defaultLocale } = templateConfig.i18n
+// 关多语言的项目只编译默认语言：只有无前缀入口可用，配置过的语言前缀（含默认语言）都返回 404。
 const locales: readonly string[] = templateConfig.i18n.locales
-const otherLocales = locales.filter((locale) => locale !== defaultLocale)
 const unconfigured = ['fr', 'de', 'ja', 'es'].find((locale) => !locales.includes(locale))
 
+test('关多语言时只有无前缀入口可用，配置过的语言前缀返回 404', async ({ page, request }) => {
+  test.skip(i18nEnabled, '多语言已启用')
+  const home = await page.goto('/pricing')
+  expect(home?.status()).toBe(200)
+  await expect(page.locator('html')).toHaveAttribute('lang', defaultLocale)
+  for (const locale of [defaultLocale, ...disabledLocales])
+    for (const path of [`/${locale}`, `/${locale}/pricing`, `/${locale.toUpperCase()}/pricing`])
+      expect((await request.get(path, { maxRedirects: 0 })).status(), path).toBe(404)
+})
+
 test('默认语言使用无前缀地址，带默认语言前缀的地址 301 到无前缀地址', async ({ page, request }) => {
+  test.skip(!i18nEnabled, '关多语言时默认语言前缀返回 404，见上一条')
   await page.goto('/pricing')
   await expect(page.locator('html')).toHaveAttribute('lang', defaultLocale)
   await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')

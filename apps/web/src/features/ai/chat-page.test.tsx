@@ -253,15 +253,20 @@ describe('消息状态', () => {
     expect(incomplete?.textContent).toContain(m.chat_ui_status_incomplete())
   })
 
-  // 只编译单一语言的衍生项目没有中文：按实际编译的语言取，不写死字面量（写死会让副本类型检查失败）
-  const zh = locales.find((locale) => String(locale) === 'zh')
-  it.skipIf(!zh)('中文界面的状态文字为中文', () => {
-    overwriteGetLocale(() => zh ?? baseLocale)
-    renderPage({ stored: [reply('a1', '回答', 'failed'), reply('a2', '回答', 'aborted')] })
+  // 按实际编译的语言逐一切换：只编译单一语言的衍生项目也验证这三项；预期值显式取目标语言，
+  // 非默认语言还要求与默认语言的文案不同，页面一直渲染默认语言时测试不会通过
+  it.each([...locales])('界面语言为 %s 时，失败、已停止与发送按钮使用该语言的文案', (locale) => {
+    overwriteGetLocale(() => locale)
+    const failedText = m.chat_ui_status_failed({}, { locale })
+    const stoppedText = m.chat_ui_status_stopped({}, { locale })
+    const sendText = m.chat_ui_send({}, { locale })
+    if (locale !== baseLocale)
+      expect(failedText).not.toBe(m.chat_ui_status_failed({}, { locale: baseLocale }))
+    renderPage({ stored: [reply('a1', 'Answer', 'failed'), reply('a2', 'Answer', 'aborted')] })
     const [failed, stopped] = assistantItems()
-    expect(failed?.textContent).toContain('失败')
-    expect(stopped?.textContent).toContain('已停止')
-    expect(screen.getByRole('button', { name: '发送' })).toBeTruthy()
+    expect(failed?.textContent).toContain(failedText)
+    expect(stopped?.textContent).toContain(stoppedText)
+    expect(screen.getByRole('button', { name: sendText })).toBeTruthy()
   })
 })
 

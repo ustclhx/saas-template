@@ -79,23 +79,16 @@ export function pageCacheKey(
   url: URL,
   siteOrigin: string,
   version = DEPLOY_VERSION,
-  locales: ReadonlySet<string> = localePrefixes,
 ): string | undefined {
-  const path = normalizedCachePath(url, locales)
+  const path = normalizedCachePath(url)
   return path && `${siteOrigin}/__studio-cache/${encodeURIComponent(version)}${path}`
 }
 
 /** 作品页在各语言前缀下的缓存键（状态变化时逐个删除本机房副本） */
-export function workPageCacheKeys(
-  siteOrigin: string,
-  slug: string,
-  version = DEPLOY_VERSION,
-  locales: ReadonlySet<string> = localePrefixes,
-) {
+export function workPageCacheKeys(siteOrigin: string, slug: string, version = DEPLOY_VERSION) {
   const path = `/gallery/${encodeURIComponent(slug)}`
-  return ['', ...Array.from(locales, (prefix) => `/${prefix}`)].flatMap(
-    (prefix) =>
-      pageCacheKey(new URL(`${prefix}${path}`, siteOrigin), siteOrigin, version, locales) ?? [],
+  return ['', ...Array.from(localePrefixes, (prefix) => `/${prefix}`)].flatMap(
+    (prefix) => pageCacheKey(new URL(`${prefix}${path}`, siteOrigin), siteOrigin, version) ?? [],
   )
 }
 

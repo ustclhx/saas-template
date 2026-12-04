@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { defaultLocale, enabledLocales } from './locales.ts'
 
-const { locales, defaultLocale } = templateConfig.i18n
+// 页面、站点地图和分享图只输出实际启用的语言（关多语言时只有默认语言）
+const locales = enabledLocales
 const publicPaths = ['/', '/pricing', '/legal/privacy', '/legal/terms', '/legal/refund']
 if (templateConfig.features.blog)
   publicPaths.push(
@@ -151,10 +153,8 @@ test('地图发布过滤、robots 与 构建期 PNG 输出', async ({ request })
   expect(/^Sitemap: https?:\/\/[^/]+\/sitemap-gallery\.xml$/m.test(rules)).toBe(
     Object.hasOwn(templateConfig.plugins, 'studio'),
   )
-  for (const path of ['/legal/terms', '/zh/legal/terms']) {
-    const image = await request.get(
-      `/og/${path.startsWith('/zh/') ? 'zh' : 'en'}${path.replace(/^\/zh/, '')}.png`,
-    )
+  for (const locale of locales) {
+    const image = await request.get(`/og/${locale}/legal/terms.png`)
     expect(image.status()).toBe(200)
     expect(image.headers()['content-type']).toBe('image/png')
     const data = await image.body()
@@ -162,5 +162,5 @@ test('地图发布过滤、robots 与 构建期 PNG 输出', async ({ request })
     expect(data.readUInt32BE(16)).toBe(1200)
     expect(data.readUInt32BE(20)).toBe(630)
   }
-  expect((await request.get('/og/en/blog/draft-example.png')).status()).toBe(404)
+  expect((await request.get(`/og/${defaultLocale}/blog/draft-example.png`)).status()).toBe(404)
 })
