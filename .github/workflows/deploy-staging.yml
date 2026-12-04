@@ -113,17 +113,7 @@ jobs:
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
-        run: |
-          test -n "$SENTRY_AUTH_TOKEN" && test -n "$SENTRY_ORG" && test -n "$SENTRY_PROJECT"
-          test -f apps/web/dist/server/index.js.map
-          test -f apps/jobs/dist/index.js.map
-          pnpm exec sentry-cli releases new "$SENTRY_RELEASE"
-          pnpm exec sentry-cli sourcemaps inject apps/web/dist/server
-          pnpm exec sentry-cli sourcemaps inject apps/jobs/dist
-          pnpm exec sentry-cli sourcemaps upload --release "$SENTRY_RELEASE" --dist web --validate --strict --wait apps/web/dist/server
-          pnpm exec sentry-cli sourcemaps upload --release "$SENTRY_RELEASE" --dist jobs --validate --strict --wait apps/jobs/dist
-          # 浏览器暂未接入 SDK，客户端 map 不需要部署；避免被静态 assets 公开。
-          find apps/web/dist/client -type f -name '*.map' -delete
+        run: bash scripts/deploy/sentry-release.sh upload
 
       - name: Deploy built jobs
         env:
@@ -181,4 +171,5 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
-        run: pnpm exec sentry-cli releases finalize "$DEPLOY_SHA"
+          SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
+        run: bash scripts/deploy/sentry-release.sh finalize

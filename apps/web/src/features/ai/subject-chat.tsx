@@ -11,6 +11,7 @@ import { History, SquarePen } from '@saas/ui/icons'
 import { Link } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
+import { templateConfig } from '../../server/template-config.ts'
 import { FormAlert } from '../auth/auth-layout.tsx'
 import { ChatComposer } from './chat-composer.tsx'
 import { SuggestionChips } from './chat-extras.tsx'
@@ -91,7 +92,13 @@ const shellLabels = (title: string) => ({
   close: m.chat_ui_close(),
 })
 
-export function SubjectChat({
+/** 嵌入其他页面的对话入口；文字对话关闭时不渲染（服务端入口此时 404） */
+export function SubjectChat(props: SubjectChatProps) {
+  if (!templateConfig.ai.text.enabled) return null
+  return <EnabledSubjectChat {...props} />
+}
+
+function EnabledSubjectChat({
   slug,
   subjectType,
   subjectId,

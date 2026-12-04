@@ -9,6 +9,7 @@ import type { SubjectChatData } from './subject-chat.server.ts'
 
 const state = vi.hoisted(() => ({
   text: {
+    enabled: true,
     thinking: { default: 'off', userToggle: false },
     reasoning: { display: false },
     followUps: { enabled: false },

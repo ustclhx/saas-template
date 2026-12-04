@@ -26,7 +26,7 @@ import { themeNames } from './template-base.mjs'
 const generatorSkip = existsSync(new URL('./create-project.mjs', import.meta.url))
   ? false
   : '衍生项目已移除 scripts/create-project.mjs，跳过生成器用例'
-const { createProject, postprocessProject, projectOptions } = generatorSkip
+const { createProject, postprocessProject, projectOptions, sortLockfileImporters } = generatorSkip
   ? {}
   : await import('./create-project.mjs')
 const generatorTest = (name, run) => test(name, { skip: generatorSkip }, run)
@@ -40,6 +40,11 @@ async function fixture(t) {
     await writeFile(join(source, path), content)
   }
   await file('package.json', JSON.stringify({ name: 'fixture-template' }))
+  // 模板自带的应用本地配置示例：生成器保留原内容，不再用空值清单覆盖
+  await file(
+    'apps/web/.dev.vars.example',
+    '# 本地认证密钥模板\nPAYMENT_MODE=test\nBETTER_AUTH_SECRET=\nBOOTSTRAP_ADMIN_EMAILS=\n',
+  )
   await file('packages/config/package.json', JSON.stringify({ name: '@fixture/config' }))
   await file(
     'packages/db/migrations/meta/_journal.json',
@@ -871,6 +876,26 @@ generatorTest('生成副本改名与配置，排除各级密钥、链接和产�
     await readFile(join(result.target, 'apps/web/.dev.vars.example'), 'utf8'),
     /^BOOTSTRAP_ADMIN_EMAILS=$/m,
   )
+  // 本地 .dev.vars 从各应用的 .dev.vars.example 复制：其中生效的键不能与 wrangler.jsonc 的 vars 同名，
+  // 否则空值会盖掉 wrangler 变量，本地开发与浏览器测试启动即失败（MemeWhirl 生成后发现）
+  for (const app of ['web', 'jobs']) {
+    const examplePath = join(result.target, `apps/${app}/.dev.vars.example`)
+    if (!existsSync(examplePath)) continue
+    const vars = Object.keys(
+      parseJsonc(await readFile(join(result.target, `apps/${app}/wrangler.jsonc`), 'utf8')).vars ??
+        {},
+    )
+    const emptyOverrides = (await readFile(examplePath, 'utf8'))
+      .split('\n')
+      .map((line) => /^([A-Z0-9_]+)=(.*)$/.exec(line))
+      .filter((match) => match && match[2] === '' && vars.includes(match[1] ?? ''))
+      .map((match) => match?.[1])
+    assert.deepEqual(
+      emptyOverrides,
+      [],
+      `apps/${app}/.dev.vars.example 不能用空值覆盖 wrangler vars`,
+    )
+  }
   assert.doesNotMatch(result.report, /R2_SECRET_ACCESS_KEY/)
   const worker = await readFile(join(result.target, 'apps/jobs/src/index.ts'), 'utf8')
   assert.match(worker, /new Set\(\['acme-email', 'acme-email-staging'\]\)/)
@@ -1804,4 +1829,14 @@ generatorTest('Plausible 一站一 site，staging 不沿用生产域名，长期
       projectOptions({ name: 'acme', domain: 'a.example', 'plausible-host': 'http://p.example' }),
     /--plausible-host/,
   )
+})
+
+generatorTest('改名后锁文件依赖按新包名重排，模板自身不变', async () => {
+  const lock = await readFile(fileURLToPath(new URL('../pnpm-lock.yaml', import.meta.url)), 'utf8')
+  assert.equal(sortLockfileImporters(lock), lock)
+  // @saas 改成 @memewhirl 后应排在 @modelcontextprotocol 之前（MemeWhirl 生成后 pnpm dedupe --check 报红）
+  const renamed = sortLockfileImporters(lock.replaceAll('@saas/', '@memewhirl/'))
+  const block = renamed.slice(renamed.indexOf('\n  plugins/admin-mcp:'))
+  assert.ok(block.indexOf("'@memewhirl/ai':") < block.indexOf("'@modelcontextprotocol/server':"))
+  assert.equal(renamed.length, lock.replaceAll('@saas/', '@memewhirl/').length)
 })
