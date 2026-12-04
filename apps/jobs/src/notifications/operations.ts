@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { auditLog, type Database, dbSettingStore, getSetting } from '@saas/db'
 import { AppError, isAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, gte, inArray, like, lt, ne } from 'drizzle-orm'
 
 export interface OperationsEvent {
   event:
@@ -289,6 +289,29 @@ const sentAction = (channel: OperationsChannel) => `operations.sent.${channel}`
 const rejectedAction = (channel: OperationsChannel) => `operations.rejected.${channel}`
 
 const releasedAction = (channel: OperationsChannel) => `operations.released.${channel}`
+/** 发送结果无法确认（超时、断线、5xx）：保留认领，同日不再发；与送达（sent）分开记 */
+const uncertainAction = (channel: OperationsChannel) => `operations.uncertain.${channel}`
+
+const UTC_DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * 旧版 Web 的付款失败告警来源键是「投递 ID:尝试次数」。发布过渡期（先发 jobs、Web 还是旧版，或旧消息积压）
+ * 在队列入口统一换成「投递 ID:消息入队的 UTC 日期」，让新旧格式同日共用一个去重键。
+ */
+export function normalizeOperationsEvent(
+  event: OperationsEvent,
+  enqueuedAt: Date,
+): OperationsEvent {
+  if (event.event !== 'webhook.failed') return event
+  const match = /^(.+):(\d+)$/.exec(event.sourceId)
+  if (!match?.[1]) return event
+  return { ...event, sourceId: `${match[1]}:${enqueuedAt.toISOString().slice(0, 10)}` }
+}
+
+/** 单条通知的投递结果：无法确认的渠道不算送达，由队列单独记日志 */
+export interface OperationsDelivery {
+  unconfirmed: OperationsChannel[]
+}
 
 function claimId(targetId: string, channel: OperationsChannel, attempt: number): string {
   const hash = createHash('sha256')
@@ -313,7 +336,10 @@ function rejectedError(channel: OperationsChannel) {
  * 有暂时失败就整条重试；只剩拒收（含之前记下的）就按终态处理，进入持久死信。
  * 告警本身的失败由死信消费者独立重试，同样只重试暂时失败的渠道。
  */
-export async function deliverOperations(db: Database, event: OperationsEvent) {
+export async function deliverOperations(
+  db: Database,
+  event: OperationsEvent,
+): Promise<OperationsDelivery> {
   const channels = await readOperationsChannels(db)
   const targetId = `${event.event}:${event.sourceId}`
   const daily = event.event === 'webhook.failed'
@@ -326,11 +352,31 @@ export async function deliverOperations(db: Database, event: OperationsEvent) {
         inArray(auditLog.action, [
           ...CHANNELS.map(sentAction),
           ...CHANNELS.map(rejectedAction),
-          ...(daily ? CHANNELS.map(releasedAction) : []),
+          ...(daily ? [...CHANNELS.map(releasedAction), ...CHANNELS.map(uncertainAction)] : []),
         ]),
       ),
     )
   const actions = new Set(recorded.map(({ action }) => action))
+  const separator = event.sourceId.lastIndexOf(':')
+  const day = event.sourceId.slice(separator + 1)
+  if (daily && separator > 0 && UTC_DAY.test(day)) {
+    // 升级当天旧版已按「投递 ID:尝试次数」送达过的渠道，同日也算已送达
+    const start = new Date(`${day}T00:00:00.000Z`)
+    const legacy = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(
+        and(
+          like(auditLog.targetId, `${event.event}:${event.sourceId.slice(0, separator)}:%`),
+          ne(auditLog.targetId, targetId),
+          inArray(auditLog.action, CHANNELS.map(sentAction)),
+          gte(auditLog.createdAt, start),
+          lt(auditLog.createdAt, new Date(start.getTime() + 86_400_000)),
+        ),
+      )
+    for (const { action } of legacy) actions.add(action)
+  }
+  const unconfirmed: OperationsChannel[] = []
   const record = (action: string) => ({
     action,
     targetType: 'operations_event',
@@ -358,7 +404,11 @@ export async function deliverOperations(db: Database, event: OperationsEvent) {
         })
         .onConflictDoNothing({ target: auditLog.id })
         .returning({ id: auditLog.id })
-      if (!claim) continue
+      // 当天已有认领：之前发送结果无法确认，或另一个消费者正在发。都不再发，也不算送达
+      if (!claim) {
+        unconfirmed.push(channel)
+        continue
+      }
     }
     try {
       await sendOperationsChannel(channel, channels, event)
@@ -372,7 +422,7 @@ export async function deliverOperations(db: Database, event: OperationsEvent) {
           const action =
             isAppError(error) && error.details?.confirmedUnsent
               ? releasedAction(channel)
-              : `operations.uncertain.${channel}`
+              : uncertainAction(channel)
           await db.insert(auditLog).values(record(action))
         }
         transient.push(error)
@@ -383,4 +433,5 @@ export async function deliverOperations(db: Database, event: OperationsEvent) {
   }
   if (transient.length) throw transient[0]
   if (rejected.length) throw rejected[0]
+  return { unconfirmed }
 }

@@ -4,7 +4,11 @@ import { newId } from '@saas/shared'
 import { eq, inArray } from 'drizzle-orm'
 import { afterAll, expect, it, vi } from 'vitest'
 import { operationsDeliveryStats } from '../src/cron/operations-heartbeat.ts'
-import { deliverOperations, parseOperationsMessage } from '../src/notifications/operations.ts'
+import {
+  deliverOperations,
+  normalizeOperationsEvent,
+  parseOperationsMessage,
+} from '../src/notifications/operations.ts'
 
 vi.mock('@saas/db', async (original) => ({
   ...(await original<typeof import('@saas/db')>()),
@@ -195,7 +199,10 @@ it.each([429, 503])(
       await expect(deliverOperations(db, event)).rejects.toMatchObject({
         code: 'OPERATIONS_WEBHOOK_DELIVERY_FAILED',
       })
-      await deliverOperations(db, event)
+      // 503：结果无法确认，同日不再发，返回「无法确认」交给队列记日志，不算送达
+      expect(await deliverOperations(db, event)).toEqual({
+        unconfirmed: status === 429 ? [] : ['webhook'],
+      })
       expect(fetch).toHaveBeenCalledTimes(status === 429 ? 2 : 1)
       const rows = await db
         .select({ action: auditLog.action })
@@ -213,3 +220,37 @@ it.each([429, 503])(
     }
   },
 )
+
+it('发布过渡期：旧版来源键与新版同日只发一次，已有旧版送达记录也算，次日照发', async () => {
+  const today = new Date().toISOString().slice(0, 10)
+  const enqueuedAt = new Date(`${today}T12:00:00.000Z`)
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => new Response(null, { status: 204 }))
+  try {
+    const mixed = `${marker}-mixed`
+    for (const sourceId of [`${mixed}:1`, `${mixed}:2`, `${mixed}:${today}`])
+      await deliverOperations(
+        db,
+        normalizeOperationsEvent({ event: 'webhook.failed', sourceId }, enqueuedAt),
+      )
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    // 旧版 Web + 旧版 jobs 当天已按「投递 ID:尝试次数」送达过
+    const legacy = `${marker}-legacy`
+    await db.insert(auditLog).values({
+      action: 'operations.sent.webhook',
+      targetType: 'operations_event',
+      targetId: `webhook.failed:${legacy}:1`,
+    })
+    await deliverOperations(db, { event: 'webhook.failed', sourceId: `${legacy}:${today}` })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const tomorrow = new Date(Date.parse(`${today}T00:00:00.000Z`) + 86_400_000)
+      .toISOString()
+      .slice(0, 10)
+    await deliverOperations(db, { event: 'webhook.failed', sourceId: `${legacy}:${tomorrow}` })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    fetch.mockRestore()
+  }
+})

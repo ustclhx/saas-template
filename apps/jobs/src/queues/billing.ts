@@ -16,6 +16,8 @@ import { deliverServerAnalytics } from '../notifications/analytics.ts'
 import {
   combinedOperationsFailure,
   deliverOperations,
+  normalizeOperationsEvent,
+  type OperationsChannel,
   parseOperationsMessage,
 } from '../notifications/operations.ts'
 
@@ -67,12 +69,25 @@ export async function handleBillingBatch(
                 operationsDb ??= env.db.business()
                 // 同一条消息里的通知逐个投递，一条失败不挡后面的；都试过后再按合成的失败处理
                 const errors: unknown[] = []
-                for (const event of operations.operations)
-                  await deliverOperations(operationsDb, event).catch((error: unknown) => {
-                    errors.push(error)
-                  })
+                const unconfirmed: { sourceId: string; channels: OperationsChannel[] }[] = []
+                for (const raw of operations.operations) {
+                  const event = normalizeOperationsEvent(raw, message.timestamp)
+                  await deliverOperations(operationsDb, event).then(
+                    (result) => {
+                      if (result.unconfirmed.length)
+                        unconfirmed.push({ sourceId: event.sourceId, channels: result.unconfirmed })
+                    },
+                    (error: unknown) => {
+                      errors.push(error)
+                    },
+                  )
+                }
                 if (errors.length) throw combinedOperationsFailure(errors)
-                log.info('operations.delivered', { id: message.id })
+                // 无法确认的渠道当天不再重发（避免重复告警），确认队列消息但不记成送达；
+                // 排查见 docs/runbooks/operations-notifications.md「发送结果无法确认」
+                if (unconfirmed.length)
+                  log.warn('operations.unconfirmed', { id: message.id, events: unconfirmed })
+                else log.info('operations.delivered', { id: message.id })
               } else if (analytics) {
                 operationsDb ??= env.db.business()
                 await deliverServerAnalytics(operationsDb, env.analytics, analytics.analytics)
