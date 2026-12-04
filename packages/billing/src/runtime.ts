@@ -11,7 +11,8 @@ import {
 } from './paypal/index.ts'
 import { createPayPalSaleLookup } from './paypal/recorded-sale.ts'
 import type { VerifiedWebhook } from './provider.ts'
-import { createStripeProvider, createStripeWebhookNormalizer } from './stripe/adapter.ts'
+import { createStripeWebhookNormalizer } from './stripe/adapter.ts'
+import { createStripeProvider } from './stripe/provider.ts'
 
 export interface PaymentRuntimeEnv extends PaymentModeEnv {
   STRIPE_SECRET_KEY?: string
@@ -29,6 +30,7 @@ export function createPaymentRuntime(
   env: PaymentRuntimeEnv,
   enabled: TemplateConfig['billing']['providers'],
   options: {
+    appId?: string | null
     db?: Database
     fetch?: typeof fetch
     cache?: PayPalTokenCache
@@ -89,6 +91,7 @@ export function createPaymentRuntime(
       providers.stripe = createStripeProvider({
         secretKey: env.STRIPE_SECRET_KEY,
         webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+        appId: options.appId ?? null,
         expectedMode: mode,
         ...(options.fetch && { fetch: options.fetch }),
       })

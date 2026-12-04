@@ -1,8 +1,16 @@
 import { env } from 'cloudflare:workers'
-import { createDb } from '@saas/db'
+import { auditLog, createDb } from '@saas/db'
 import { newId } from '@saas/shared'
-import { afterAll, expect, it } from 'vitest'
+import { eq, inArray } from 'drizzle-orm'
+import { afterAll, expect, it, vi } from 'vitest'
 import { operationsDeliveryStats } from '../src/cron/operations-heartbeat.ts'
+import { deliverOperations, parseOperationsMessage } from '../src/notifications/operations.ts'
+
+vi.mock('@saas/db', async (original) => ({
+  ...(await original<typeof import('@saas/db')>()),
+  getSetting: async (_ctx: unknown, key: string) =>
+    key === 'operations.webhookUrl' ? 'https://offline.example.test/operations' : '',
+}))
 
 // 统计口径是全库计数：其他用例也可能写审计或死信，这里按插入前后的差值断言。
 const db = createDb(env.HYPERDRIVE)
@@ -74,3 +82,134 @@ it('excludes the heartbeat’s own deliveries from delivered24h and lastDelivere
   expect(after.delivered24h).toBe(before.delivered24h)
   expect(after.lastDeliveredAt).toBe(before.lastDeliveredAt)
 })
+
+it('records one audit for three same-day webhook failures and another on the next UTC day', async () => {
+  const deliveryId = `${marker}-delivery`
+  const first = `${deliveryId}:2026-12-04`
+  const next = `${deliveryId}:2026-12-05`
+  const targetIds = [`webhook.failed:${first}`, `webhook.failed:${next}`]
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => new Response(null, { status: 204 }))
+  const deliver = async (sourceId: string) => {
+    const message = parseOperationsMessage({
+      v: 1,
+      operations: [{ event: 'webhook.failed', sourceId }],
+    })
+    const event = message?.operations[0]
+    if (!event) throw new Error('Expected a valid operations queue event')
+    await deliverOperations(db, event)
+  }
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) await deliver(first)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const sent = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(eq(auditLog.targetId, targetIds[0] as string))
+    expect(sent.map(({ action }) => action).sort()).toEqual([
+      'operations.claimed.webhook',
+      'operations.sent.webhook',
+    ])
+
+    await deliver(next)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const all = await db
+      .select({ targetId: auditLog.targetId })
+      .from(auditLog)
+      .where(inArray(auditLog.targetId, targetIds))
+    expect(all.map(({ targetId }) => targetId).sort()).toEqual([
+      targetIds[0],
+      targetIds[0],
+      targetIds[1],
+      targetIds[1],
+    ])
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+it('claims one webhook failure across concurrent consumers and allows the next UTC day', async () => {
+  const sameDay = {
+    event: 'webhook.failed' as const,
+    sourceId: `${marker}-concurrent:2026-12-04`,
+  }
+  const otherConsumer = createDb(env.HYPERDRIVE)
+  let finishFirst!: (response: Response) => void
+  let started!: () => void
+  const firstStarted = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const firstResponse = new Promise<Response>((resolve) => {
+    finishFirst = resolve
+  })
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(() => {
+      started()
+      return firstResponse
+    })
+    .mockImplementation(async () => new Response(null, { status: 204 }))
+  const first = deliverOperations(db, sameDay)
+  try {
+    await Promise.race([firstStarted, first])
+    await deliverOperations(otherConsumer, sameDay)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    finishFirst(new Response(null, { status: 204 }))
+    await first
+    await deliverOperations(otherConsumer, {
+      ...sameDay,
+      sourceId: `${marker}-concurrent:2026-12-05`,
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const rows = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(
+        inArray(auditLog.targetId, [
+          `webhook.failed:${sameDay.sourceId}`,
+          `webhook.failed:${marker}-concurrent:2026-12-05`,
+        ]),
+      )
+    expect(rows.filter(({ action }) => action === 'operations.sent.webhook')).toHaveLength(2)
+  } finally {
+    finishFirst(new Response(null, { status: 204 }))
+    await Promise.allSettled([first])
+    fetch.mockRestore()
+    await otherConsumer.close()
+  }
+})
+
+it.each([429, 503])(
+  'retries only a confirmed unsent daily webhook failure (HTTP %s)',
+  async (status) => {
+    const event = {
+      event: 'webhook.failed' as const,
+      sourceId: `${marker}-failed-${status}:2026-12-04`,
+    }
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValue(new Response(null, { status: 204 }))
+    try {
+      await expect(deliverOperations(db, event)).rejects.toMatchObject({
+        code: 'OPERATIONS_WEBHOOK_DELIVERY_FAILED',
+      })
+      await deliverOperations(db, event)
+      expect(fetch).toHaveBeenCalledTimes(status === 429 ? 2 : 1)
+      const rows = await db
+        .select({ action: auditLog.action })
+        .from(auditLog)
+        .where(eq(auditLog.targetId, `webhook.failed:${event.sourceId}`))
+      expect(
+        rows.some(
+          ({ action }) =>
+            action ===
+            (status === 429 ? 'operations.released.webhook' : 'operations.uncertain.webhook'),
+        ),
+      ).toBe(true)
+    } finally {
+      fetch.mockRestore()
+    }
+  },
+)

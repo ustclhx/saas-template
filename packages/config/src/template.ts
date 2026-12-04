@@ -285,6 +285,8 @@ export interface TemplateConfig<L extends string = string> {
   }
   readonly billing: {
     readonly enabled: boolean
+    /** 项目标识，只写入 Stripe 结账元数据。 */
+    readonly appId: string | null
     /** 结账页展示顺序 */
     readonly providers: readonly PaymentProvider[]
     /** ISO 4217 小写货币代码 */
@@ -478,6 +480,7 @@ export const templateConfigDefaults = {
   },
   billing: {
     enabled: true,
+    appId: null,
     providers: ['stripe', 'paypal'],
     currency: 'usd',
     signupBonusCredits: 100,
@@ -832,6 +835,12 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
       'template config: marketing.performance.homeScriptGzipBudget must be a positive integer or null',
     )
 
+  const { appId } = config.billing
+  if (appId !== null && (typeof appId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,15}$/.test(appId))) {
+    throw new RangeError(
+      'template config: billing.appId must be null or 2–16 lowercase letters, digits or hyphens, starting with a letter or digit',
+    )
+  }
   if (config.billing.enabled && !config.credits.enabled) {
     throw new RangeError('template config: billing.enabled requires credits.enabled')
   }

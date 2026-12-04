@@ -91,7 +91,7 @@ export async function handleBillingWebhook(
           { send: (message) => options.queue.send(message) },
           {
             event: 'webhook.failed',
-            sourceId: `${result.delivery.id}:${result.delivery.attempts}`,
+            sourceId: `${result.delivery.id}:${new Date().toISOString().slice(0, 10)}`,
           },
         )
       if (!retryable) return Response.json({ received: true })

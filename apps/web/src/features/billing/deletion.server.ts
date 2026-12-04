@@ -20,6 +20,7 @@ export function createBillingDeletionSteps(
     {
       async before(context) {
         const { providers } = createPaymentRuntime(config, templateConfig.billing.providers, {
+          appId: templateConfig.billing.appId,
           cache,
           db,
         })

@@ -1,4 +1,5 @@
 // biome-ignore-all lint/plugin: 运营通知在后台跨空间消费，只访问系统审计标记与设置。
+import { createHash } from 'node:crypto'
 import { auditLog, type Database, dbSettingStore, getSetting } from '@saas/db'
 import { AppError, isAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
@@ -224,6 +225,7 @@ export async function sendOperationsChannel(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   let rejected: number | undefined
+  let confirmedUnsent = false
   try {
     const init = {
       method: 'POST',
@@ -240,9 +242,17 @@ export async function sendOperationsChannel(
     // 事件队列直接进死信，死信消费者也不再对同一坏渠道反复重投（events-dead-letter.ts）。
     if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status))
       rejected = response.status
-    if (!response.ok) throw new Error('HTTP failure')
-    if (channel === 'telegram' && !((await response.json()) as { ok?: boolean }).ok)
-      throw new Error('API failure')
+    if (!response.ok) {
+      confirmedUnsent = response.status === 429
+      throw new Error('HTTP failure')
+    }
+    if (channel === 'telegram') {
+      const result = (await response.json()) as { ok?: boolean }
+      if (!result.ok) {
+        confirmedUnsent = result.ok === false
+        throw new Error('API failure')
+      }
+    }
   } catch (error) {
     // 自托管上地址解析到本机、内网等非公网地址：同样是配置错误，不重试
     if (error instanceof Error && error.name === 'NonPublicAddressError') rejected = 0
@@ -253,7 +263,7 @@ export async function sendOperationsChannel(
     throw new AppError(
       `OPERATIONS_${channel.toUpperCase()}_DELIVERY_FAILED`,
       `Operations ${channel} delivery failed`,
-      { status: 503 },
+      { status: 503, details: { confirmedUnsent } },
     )
   } finally {
     clearTimeout(timer)
@@ -278,6 +288,17 @@ const sentAction = (channel: OperationsChannel) => `operations.sent.${channel}`
 /** 渠道拒收（配置错误）也按通知、按渠道记下：重试时不再打扰这个坏渠道 */
 const rejectedAction = (channel: OperationsChannel) => `operations.rejected.${channel}`
 
+const releasedAction = (channel: OperationsChannel) => `operations.released.${channel}`
+
+function claimId(targetId: string, channel: OperationsChannel, attempt: number): string {
+  const hash = createHash('sha256')
+    .update(JSON.stringify(['operations.claim', targetId, channel, attempt]))
+    .digest('hex')
+  const day = Date.parse(targetId.slice(-10))
+  const time = (Number.isFinite(day) ? day : 0).toString(16).padStart(12, '0')
+  return `${time.slice(0, 8)}-${time.slice(8)}-7${hash.slice(0, 3)}-8${hash.slice(3, 6)}-${hash.slice(6, 18)}`
+}
+
 function rejectedError(channel: OperationsChannel) {
   return new AppError(
     `OPERATIONS_${channel.toUpperCase()}_REJECTED`,
@@ -288,55 +309,77 @@ function rejectedError(channel: OperationsChannel) {
 
 /**
  * 各渠道分别投递、分别记录结果：一个渠道失败不影响其他渠道收到这条通知。成功和拒收（4xx，408、429 除外）
- * 都按通知、按渠道写审计；重试只再试暂时失败的渠道，已成功的和已拒收的都跳过。全部渠道都试过之后，
+ * 都按通知、按渠道写审计；各渠道按自己的发送结果决定是否重试。全部渠道都试过之后，
  * 有暂时失败就整条重试；只剩拒收（含之前记下的）就按终态处理，进入持久死信。
  * 告警本身的失败由死信消费者独立重试，同样只重试暂时失败的渠道。
  */
 export async function deliverOperations(db: Database, event: OperationsEvent) {
   const channels = await readOperationsChannels(db)
   const targetId = `${event.event}:${event.sourceId}`
-  const recorded = new Set(
-    (
-      await db
-        .select({ action: auditLog.action })
-        .from(auditLog)
-        .where(
-          and(
-            eq(auditLog.targetId, targetId),
-            inArray(auditLog.action, [
-              ...CHANNELS.map(sentAction),
-              ...CHANNELS.map(rejectedAction),
-            ]),
-          ),
-        )
-    ).map((row) => row.action),
-  )
-  const record = (action: string) =>
-    db.insert(auditLog).values({
-      action,
-      targetType: 'operations_event',
-      targetId,
-      ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),
-    })
+  const daily = event.event === 'webhook.failed'
+  const recorded = await db
+    .select({ action: auditLog.action })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.targetId, targetId),
+        inArray(auditLog.action, [
+          ...CHANNELS.map(sentAction),
+          ...CHANNELS.map(rejectedAction),
+          ...(daily ? CHANNELS.map(releasedAction) : []),
+        ]),
+      ),
+    )
+  const actions = new Set(recorded.map(({ action }) => action))
+  const record = (action: string) => ({
+    action,
+    targetType: 'operations_event',
+    targetId,
+    ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),
+  })
   const transient: unknown[] = []
   const rejected: unknown[] = []
   for (const channel of CHANNELS) {
     if (!configured(channel, channels)) continue
-    if (recorded.has(sentAction(channel))) continue
-    if (recorded.has(rejectedAction(channel))) {
+    if (actions.has(sentAction(channel))) continue
+    if (actions.has(rejectedAction(channel))) {
       rejected.push(rejectedError(channel))
       continue
+    }
+    if (daily) {
+      // 已登记的投递 ID 和 UTC 日来自 sourceId，渠道与事件一起决定认领主键。
+      // 审计只追加。明确未发送时用释放记录推进认领序号，次日则自然换键。
+      const attempt = recorded.filter(({ action }) => action === releasedAction(channel)).length
+      const [claim] = await db
+        .insert(auditLog)
+        .values({
+          ...record(`operations.claimed.${channel}`),
+          id: claimId(targetId, channel, attempt),
+        })
+        .onConflictDoNothing({ target: auditLog.id })
+        .returning({ id: auditLog.id })
+      if (!claim) continue
     }
     try {
       await sendOperationsChannel(channel, channels, event)
     } catch (error) {
       if (isOperationsChannelRejected(error)) {
-        await record(rejectedAction(channel))
+        await db.insert(auditLog).values(record(rejectedAction(channel)))
         rejected.push(error)
-      } else transient.push(error)
+      } else {
+        if (daily) {
+          // 超时、断线、服务端异常或进程退出时无法知道接收端是否已收下，保留认领避免重复。
+          const action =
+            isAppError(error) && error.details?.confirmedUnsent
+              ? releasedAction(channel)
+              : `operations.uncertain.${channel}`
+          await db.insert(auditLog).values(record(action))
+        }
+        transient.push(error)
+      }
       continue
     }
-    await record(sentAction(channel))
+    await db.insert(auditLog).values(record(sentAction(channel)))
   }
   if (transient.length) throw transient[0]
   if (rejected.length) throw rejected[0]
