@@ -19,7 +19,7 @@ import {
 import { accountSettings, userSettingsFields } from './account-settings.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
 import type { CleanupWorkspaceShareCards } from './ai-content-cleanup.ts'
-import { type DeletionStep, deletionPlugin } from './deletion.ts'
+import { type DeletionStep, deletionPlugin, recordCacheCleanup } from './deletion.ts'
 import type { SendAuthEmail } from './email.ts'
 import { emailVerificationOptions } from './email-verification.ts'
 import { type AuthEnv, parseAuthEnv } from './env.ts'
@@ -93,7 +93,19 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
     secret: vars.BETTER_AUTH_SECRET,
     database: drizzleAdapter(db, { provider: 'pg', schema }),
     // 会话三层：Cookie 缓存 → KV → 数据库（session.ts）
-    ...sessionStorageOptions(deps.cache, config.auth.sessionDays),
+    ...sessionStorageOptions(deps.cache, config.auth.sessionDays, {
+      exists: async (token) =>
+        (await db.$client`select 1 from session where token=${token} limit 1`).length > 0,
+      recordFailedDelete: async (key) => {
+        try {
+          await recordCacheCleanup(db, [key])
+        } catch (error) {
+          log.error('auth.cache_cleanup.record_failed', {
+            errorName: error instanceof Error ? error.name : typeof error,
+          })
+        }
+      },
+    }),
     advanced: {
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
       // 主键统一为 UUIDv7（design.md 决策 2），列类型为 uuid

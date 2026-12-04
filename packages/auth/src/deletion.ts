@@ -99,6 +99,16 @@ async function saveCleanup(
     values (${id},${DELETION_CLEANUP_PREFIX + id},${JSON.stringify([...new Set(keys)])},now()+interval '24 hours',now(),now())`
   return id
 }
+/**
+ * 在事务外记一条只含 KV 键的删除清单（24 小时内由 retryDeletionCleanup 重试），用于 Better Auth
+ * 自己清 KV 失败的场景（封号、后台踢下线等）。键不带 `auth:` 前缀，与 saveCleanup 一致。
+ */
+export async function recordCacheCleanup(db: Database, keys: readonly string[]) {
+  if (!keys.length) return
+  const id = newId()
+  await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
+    values (${id},${DELETION_CLEANUP_PREFIX + id},${JSON.stringify([...new Set(keys)])},now()+interval '24 hours',now(),now())`
+}
 async function runCleanup(
   db: Database,
   kv: Pick<KeyValueStore, 'delete'>,
