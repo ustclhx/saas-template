@@ -11,7 +11,7 @@
 
 ## 1. 项目
 
-核对组织与区域，创建独立项目 `saas-production`、Postgres 17、数据库 `saas_production`；确认默认分支与非 pooled endpoint，不从 staging 复制资源 ID 或凭据。以下参数先由项目负责人选择，`--no-secrets` 避免输出密码：
+核对组织与区域，创建独立项目 `saas-production`、Postgres 17（与 staging 同一主版本即可；逻辑备份按服务器主版本选导出工具，新建项目用 18 也可以，把下面的 `--pg-version` 一并改掉）、数据库 `saas_production`；确认默认分支与非 pooled endpoint，不从 staging 复制资源 ID 或凭据。以下参数先由项目负责人选择，`--no-secrets` 避免输出密码：
 
 ```sh
 neonctl projects create --org-id "${NEON_ORG_ID:?选择本项目组织}" --name saas-production \
@@ -75,6 +75,15 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 ## 2. 受限角色与凭据
 
 按 [staging-neon §1](staging-neon.md#1-建库受限角色与本地凭据) 以 **SQL** 创建 `migrator` / `app` / `readonly`（NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOREPLICATION、NOBYPASSRLS），`GRANT migrator TO neondb_owner` → `ALTER DATABASE saas_production OWNER TO migrator` → `REVOKE migrator FROM neondb_owner`；再以 migrator 执行 `infra/local/initdb/02-db-grants.sql`。
+
+> **必做，别漏：给 readonly 授 `pg_read_all_data`。** 生产逻辑备份以 readonly 导出，没有这一步每日备份会因 `permission denied for schema drizzle` 失败。以 `neondb_owner` 执行一次并回读：
+>
+> ```sql
+> GRANT pg_read_all_data TO readonly;
+> SELECT pg_has_role('readonly', 'pg_read_all_data', 'member');  -- 应为 t
+> ```
+>
+> `pg_read_all_data`（PG14+ 内置）可读全部 schema 与序列，仍不能写。开启每日备份（仓库变量 `PRODUCTION_BACKUP_SCHEDULE=true`）前先手动跑一次备份任务确认成功。
 
 **Neon 密码设置**：Neon 控制面拒绝预先计算的 SCRAM 校验值（`ALTER ROLE ... PASSWORD 'SCRAM-SHA-256$...'` 返回 `Neon only supports being given plaintext passwords`），psql `\password` 同样在客户端加密，因此不可用。设置方式：脚本用 `crypto.randomBytes(32)` 生成 64 位十六进制密码，`ALTER ROLE ... PASSWORD '<明文>'` 只经 psql **stdin** 与 TLS 发送；连接参数通过 `PG*` 环境变量传入，连接串与密码不出现在命令参数、shell 历史或输出中。默认 owner 连接串由 `neonctl connection-string main --role-name neondb_owner` 取得后只在脚本内存中使用。
 
