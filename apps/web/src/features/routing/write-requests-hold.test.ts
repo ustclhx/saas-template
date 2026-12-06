@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest'
 // （features/routing/chunk-reload.ts）。这里按语法树找出这些服务端写函数的每一个实际调用点，要求它在
 // holdReloadDuring(() => …) 里，或在交给「把参数原样交给 holdReloadDuring 的本地包装函数」（如后台退款页的 act）的函数里。
 // 只看包装函数名会被绕过：例如后台退款审批直接调用 review(...)、不经 act（#643 第 3 轮审查的反例）。
+// 已知局限：只认 function 声明的包装函数，且入参须原样直接交给 holdReloadDuring；经变量转存、用箭头函数常量
+// 定义的包装、或跨文件的包装都不认（会被报成未受保护，需要时改写成上面的形式），不会因此漏报。
 
 /** 服务端写函数（直接调用，或经 useStepUpCall 包装后调用） */
 const WRITE_FUNCTIONS = [
@@ -63,38 +65,43 @@ function unprotectedWriteCalls(source: string) {
     if (calleeName(init) === 'useStepUpCall' && target?.type === 'Identifier')
       if (writes.has(target.name as string)) writes.add(id.name as string)
   })
-  // 本地包装函数：参数原样交给 holdReloadDuring（async function act(action) { … holdReloadDuring(action) … }）
-  const wrappers = new Set(['holdReloadDuring'])
+  // 本地包装函数：某个入参只被原样交给 holdReloadDuring（async function act(action) { … holdReloadDuring(action) … }）。
+  // 记下是第几个入参：只有交到这个位置的回调才算受保护；同一入参在函数体里还有别的用法（如直接 action()）就不算。
+  const wrappers = new Map<string, Set<number>>([['holdReloadDuring', new Set([0])]])
   walk(program, (node) => {
     const id = node.id as Node | undefined
     if (node.type !== 'FunctionDeclaration' || id?.type !== 'Identifier') return
-    const params = new Set(
-      (node.params as Node[]).flatMap((p) => (p.type === 'Identifier' ? [p.name as string] : [])),
-    )
-    walk(node.body as Node, (inner) => {
-      if (
-        calleeName(inner) === 'holdReloadDuring' &&
-        (inner.arguments as Node[]).some(
-          (arg) => arg.type === 'Identifier' && params.has(arg.name as string),
+    const forwarded = new Set<number>()
+    ;(node.params as Node[]).forEach((param, index) => {
+      if (param.type !== 'Identifier') return
+      let passed = 0
+      let other = 0
+      walk(node.body as Node, (inner, ancestors) => {
+        if (inner.type !== 'Identifier' || inner.name !== param.name) return
+        const parent = ancestors[ancestors.length - 1]
+        if (
+          parent &&
+          calleeName(parent) === 'holdReloadDuring' &&
+          (parent.arguments as Node[]).includes(inner)
         )
-      )
-        wrappers.add(id.name as string)
+          passed++
+        else other++
+      })
+      if (passed > 0 && other === 0) forwarded.add(index)
     })
+    if (forwarded.size) wrappers.set(id.name as string, forwarded)
   })
   const bad: string[] = []
   walk(program, (node, ancestors) => {
     const name = calleeName(node)
     if (!name || !writes.has(name)) return
-    // 某一层外围函数是作为参数交给 holdReloadDuring 或包装函数的
+    // 某一层外围函数，正是交到 holdReloadDuring 或包装函数「被转交的那个入参位置」上的回调
     const chain = [...ancestors, node]
     const guarded = chain.some((at, index) => {
       const parent = chain[index - 1]
-      return (
-        isFunction(at) &&
-        parent !== undefined &&
-        wrappers.has(calleeName(parent) ?? '') &&
-        (parent.arguments as Node[]).includes(at)
-      )
+      if (!isFunction(at) || parent === undefined) return false
+      const positions = wrappers.get(calleeName(parent) ?? '')
+      return positions?.has((parent.arguments as Node[]).indexOf(at)) ?? false
     })
     if (!guarded) bad.push(`${lineOf(node.start)} ${name}`)
   })
@@ -128,6 +135,33 @@ describe('写请求挂起期间不被自动刷新打断', () => {
     )
     expect(bypass).not.toBe(source)
     expect(unprotectedWriteCalls(bypass)).toEqual([expect.stringMatching(/ review$/)])
+  })
+
+  it('反例：包装函数把另一个回调交给 holdReloadDuring、自己直接执行结账回调，会被拦下', () => {
+    const page = (wrapper: string) =>
+      `${wrapper}\nasync function go() {\n  await act(() => checkoutCustomer({}), () => Promise.resolve())\n}`
+    // 第二个入参被转交，第一个（结账）直接执行
+    expect(
+      unprotectedWriteCalls(
+        page(
+          'async function act(action, other) { await holdReloadDuring(other); return action() }',
+        ),
+      ),
+    ).toEqual(['3 checkoutCustomer'])
+    // 同一个入参既转交又直接执行
+    expect(
+      unprotectedWriteCalls(
+        page('async function act(action) { await action(); return holdReloadDuring(action) }'),
+      ),
+    ).toEqual(['3 checkoutCustomer'])
+    // 正常写法：结账回调就是被转交的那个入参
+    expect(
+      unprotectedWriteCalls(
+        page(
+          'async function act(action, other) { await other(); return holdReloadDuring(action) }',
+        ),
+      ),
+    ).toEqual([])
   })
 
   it('反例：直接 await 写函数、或包在只看名字像的别的函数里，都会被拦下', () => {
