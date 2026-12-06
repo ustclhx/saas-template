@@ -107,11 +107,53 @@ describe('redactConnectionText', () => {
     [`connect app:${secret}@${host} failed`],
     [`connection to server at "${host}" (10.0.0.8), port 5432 failed: refused`],
     [`hostaddr=${host}`],
+    // 大写或混写的协议名与参数名、短口令
+    [`POSTGRES://app:x@${host}/app`],
+    [`PostgreSQL://app:${secret}@${host}/app`],
+    [`postgreSQL://${host}/app?Password=${secret}`],
+    [`PASSWORD = ${secret}`],
+    [`pgpassword=${secret}`],
+    [`HOST=${host} HostAddr=${host}`],
+    [`Connection to server at "${host}" (10.0.0.8), port 5432 failed: refused`],
   ])('遮挡连接信息：%s', (input) => {
     const output = redactConnectionText(input)
     expect(output).not.toContain(secret)
     expect(output).not.toContain(host)
     expect(output).not.toBe(input)
+  })
+  it('短口令（1–2 个字符）的「用户名:口令@主机」也遮', () => {
+    for (const short of ['a', 'ab']) {
+      const output = redactConnectionText(`login app:${short}@${host} failed`)
+      expect(output).not.toContain(`:${short}@`)
+      expect(output).not.toContain(host)
+    }
+  })
+  it('负责人定的规则样例：大小写、短口令、等号两边空格都遮', () => {
+    const cases: [string, string[]][] = [
+      ['POSTGRES://u:ab@h/db', ['u:ab@', 'h/db']],
+      ['PostgreSQL://reader:x@db.host/x', ['reader:x@', 'db.host']],
+      ['error u:p1@db.neon.tech', ['p1@', 'db.neon.tech']],
+      ['PASSWORD=zz Host=db.x pgpassword=q HOSTADDR=1.2.3.4', ['zz', 'db.x', '=q', '1.2.3.4']],
+      [
+        'PASSWORD = zz Host = db.x pgpassword = q HOSTADDR = 1.2.3.4',
+        [' zz', 'db.x', '= q', '1.2.3.4'],
+      ],
+    ]
+    for (const [input, leaks] of cases) {
+      const output = redactConnectionText(input)
+      for (const leak of leaks) expect(output, input).not.toContain(leak)
+      expect(output).toContain(REDACTED)
+    }
+  })
+  it('时间、时间戳、URL 端口这类带冒号的普通文字不误遮', () => {
+    for (const plain of [
+      '12:30',
+      'started at 12:30, done at 13:05',
+      '2026-12-06T12:30:00.000Z',
+      'https://example.com:8080/path',
+      'ratio 3:2 for user@example.com',
+    ])
+      expect(redactConnectionText(plain)).toBe(plain)
   })
   it('普通文字原样保留', () => {
     expect(redactConnectionText('Synced 5 live Stripe price mappings.')).toBe(
