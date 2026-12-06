@@ -68,6 +68,19 @@ export interface LiveSyncRow {
   interval: string | null
 }
 
+/**
+ * 只把格式确定的价格编号原样打印：Stripe Price ID（price_ 开头）与本地占位（unsynced:<提供方>:<编号>）；
+ * 其他内容（误填的连接串、带引号的文本等）一律不回显，打印固定标记，遮挡只作为第二道防线。
+ */
+export const UNRECOGNIZED_PRICE_ID = '[unrecognized price id]'
+
+export function shownMapping(mapping: string): string {
+  return /^price_[A-Za-z0-9_]{1,255}$/.test(mapping) ||
+    /^unsynced:[a-z]+:[A-Za-z0-9-]{1,64}$/.test(mapping)
+    ? mapping
+    : UNRECOGNIZED_PRICE_ID
+}
+
 const label = (row: LiveSyncRow) =>
   `${row.key} ${row.currency} ${row.amount}${row.interval ? ` /${row.interval}` : ''}`
 
@@ -102,12 +115,13 @@ export function describeLiveSync(
   const unsynced = (row: LiveSyncRow) => row.mapping.startsWith('unsynced:')
   const inCatalog = (row: LiveSyncRow) => catalog.has(tupleKey(row))
   const pending = rows.filter((row) => unsynced(row) && inCatalog(row))
-  const status = (row: LiveSyncRow) =>
-    !inCatalog(row)
-      ? `${row.mapping} (not in catalog, historical, ignored)`
-      : unsynced(row)
-        ? 'unsynced'
-        : row.mapping
+  // 先校验整体格式再分支：格式不对的占位（如 unsynced:stripe:bad id）同样只打固定标记
+  const status = (row: LiveSyncRow) => {
+    const shown = shownMapping(row.mapping)
+    if (!inCatalog(row)) return `${shown} (not in catalog, historical, ignored)`
+    if (shown === UNRECOGNIZED_PRICE_ID) return shown
+    return unsynced(row) ? 'unsynced' : shown
+  }
   const problems: string[] = []
   for (const tuple of catalog) {
     const count = rows.filter((row) => tupleKey(row) === tuple).length
@@ -191,9 +205,13 @@ export function failureLines(error: unknown): string[] {
   return ['Live Stripe sync failed']
 }
 
-if (isMain(import.meta.url)) {
-  // 所有标准输出与错误输出都过一道连接信息遮挡；未捕获错误也只打印固定文本
+/**
+ * 命令行入口：先给全部标准输出与错误输出装上连接信息遮挡，未捕获错误也只打印固定文本。
+ * afterGuard 只供测试包装入口（scripts/test/）在遮挡装好后打印探针，正式入口不传。
+ */
+export async function main(options: { afterGuard?: () => void } = {}) {
   redactConsoleOutput()
+  options.afterGuard?.()
   const unexpected = () => {
     console.error('Live Stripe sync failed (unexpected error)')
     process.exit(1)
@@ -215,3 +233,5 @@ if (isMain(import.meta.url)) {
     process.exitCode = 1
   }
 }
+
+if (isMain(import.meta.url)) await main()

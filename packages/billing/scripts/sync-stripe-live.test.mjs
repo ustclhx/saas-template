@@ -233,8 +233,9 @@ const SCRIPT = fileURLToPath(new URL('./sync-stripe-live.ts', import.meta.url))
 const FAKE_SECRET = 'Fict1onalPass'
 const FAKE_HOST = 'secret-db.internal.example'
 const nested = `postgres://leak:${FAKE_SECRET}@${FAKE_HOST}:5432/prod`
-function runCli(env) {
-  const result = spawnSync(process.execPath, ['--experimental-strip-types', SCRIPT], {
+const PROBE_SCRIPT = fileURLToPath(new URL('./test/sync-stripe-live-probe.ts', import.meta.url))
+function runCli(env, script = SCRIPT) {
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', script], {
     env: { PATH: process.env.PATH, ...env },
     encoding: 'utf8',
     timeout: 60_000,
@@ -294,4 +295,39 @@ test('命令行收尾：目录候选冲突打印目录项、对象编号和手�
   assert.match(lines, /set plan_price\.provider_price_id to the chosen Price ID/)
   assertNoLeak(lines)
   assert.deepEqual(failureLines(new Error(`driver ${nested}`)), ['Live Stripe sync failed'])
+})
+
+test('价格编号只按确定格式原样打印，其他内容（误填的连接串、带引号的文本）打印固定标记', async () => {
+  const { shownMapping } = await import('./sync-stripe-live.ts')
+  assert.equal(shownMapping('price_1Pq2Rs3T'), 'price_1Pq2Rs3T')
+  assert.equal(
+    shownMapping('unsynced:stripe:01937a9e-1b2c-7d3e-8f40-5a6b7c8d9e0f'),
+    'unsynced:stripe:01937a9e-1b2c-7d3e-8f40-5a6b7c8d9e0f',
+  )
+  for (const bad of ["postgres://u:a'b@h/db", "price_x' or 1", 'price_', 'unsynced:stripe:a b', ''])
+    assert.equal(shownMapping(bad), '[unrecognized price id]')
+})
+
+test('目录里格式不对的占位编号（如 unsynced:stripe:bad id）同样只打固定标记，不按占位显示', () => {
+  const rows = completeCatalogRows()
+  rows[0] = { ...rows[0], mapping: "unsynced:stripe:bad id'x" }
+  const lines = describeLiveSync(rows).lines.join('\n')
+  assert.ok(lines.includes('[unrecognized price id]'), lines)
+  assert.ok(!lines.includes("bad id'x"), lines)
+})
+
+test('正式入口的启动函数装上了输出遮挡：测试包装入口在遮挡后打印虚构连接串，输出已遮挡（main() 少了 redactConsoleOutput() 就会露出）', () => {
+  const quoted = `postgresql://leak:ab'${FAKE_SECRET}@${FAKE_HOST}/prod`
+  const { out } = runCli({ REDACTION_PROBE: quoted }, PROBE_SCRIPT)
+  assert.ok(out.includes('redaction probe: [REDACTED]'), out)
+  assertNoLeak(out, "ab'")
+})
+
+test('正式入口不认探针：设了探针变量也不打印探针值', () => {
+  const { out } = runCli({
+    REDACTION_PROBE: 'probe-marker',
+    BILLING_SYNC_REDACTION_PROBE: 'probe-marker',
+  })
+  assert.ok(!out.includes('probe-marker'), out)
+  assert.ok(!out.includes('redaction probe'), out)
 })

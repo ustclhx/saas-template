@@ -75,24 +75,52 @@ export function stripLineComment(line) {
 const MODULE_SPECIFIER = /^(?:@[\w.-]+\/[\w./-]*|\.{1,2}\/\S*|node:\S+|[\w.-]+\/[\w./-]+)$/
 
 /** 一行里的候选文字：引号字符串、模板字符串的固定开头、正则字面量 ^ 之后的固定前缀（/^…$/ 全是固定文字时按整句） */
+/**
+ * 正则 ^ 之后的固定文字：转义的标点（\. \" \(）还原成字面字符，遇到元字符或 \d 这类字符类就停。
+ * whole：固定文字之后正好只剩结尾的 $，即整个正则等于整句比较。
+ */
+export function regexLiteralText(body) {
+  let text = ''
+  let i = 0
+  while (i < body.length) {
+    const ch = body[i]
+    if (ch === '\\') {
+      const next = body[i + 1] ?? ''
+      if (!next || /[A-Za-z0-9]/.test(next)) break
+      text += next
+      i += 2
+      continue
+    }
+    if ('[](){}*+?|.^$'.includes(ch)) break
+    text += ch
+    i++
+  }
+  return { text, whole: body.slice(i) === '$' }
+}
+
+const ANCHORED_REGEX = /(?:^|[(,=:!&|?\s])\/\^((?:[^/\\\n]|\\.)+)\/[dgimsuy]*/g
+
 export function literalsInLine(raw) {
   const trimmed = raw.trim()
   if (/^(\/\/|\*|\/\*|import\b|export\s.*\bfrom\b)/.test(trimmed)) return []
   const line = stripLineComment(raw)
   const out = []
-  for (const match of line.matchAll(
+  // 先取正则字面量，再把它们从行里抹掉：正则里的引号（/^This note says "Cancel"$/）不当字符串截取
+  let masked = line
+  for (const match of line.matchAll(ANCHORED_REGEX)) {
+    const { text, whole } = regexLiteralText(match[1] ?? '')
+    // /^张$/ 这类首尾都锚定、中间全是固定文字的正则等于整句比较，按完整文案比
+    out.push({ text, exact: whole, whole })
+    const at = match.index ?? 0
+    masked = `${masked.slice(0, at)}${' '.repeat(match[0].length)}${masked.slice(at + match[0].length)}`
+  }
+  for (const match of masked.matchAll(
     /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\\n]|\\.)*)`/g,
   )) {
     const body = match[1] ?? match[2] ?? match[3] ?? ''
     const text = (match[3] !== undefined ? body.split('${')[0] : body).replace(/\\(.)/g, '$1')
     if (MODULE_SPECIFIER.test(text)) continue
     out.push({ text, exact: match[3] === undefined || !body.includes('${') })
-  }
-  for (const match of line.matchAll(/(?:^|[(,=:!&|?\s])\/\^((?:[^/\\\n]|\\.)+)\/[dgimsuy]*/g)) {
-    const body = match[1] ?? ''
-    const prefix = /^[^\\[\]().*+?{}|$^]*/.exec(body)?.[0] ?? ''
-    // /^张$/ 这类首尾都锚定、中间全是固定文字的正则等于整句比较，按完整文案比
-    out.push({ text: prefix, exact: body.slice(prefix.length) === '$' })
   }
   return out
 }
@@ -108,6 +136,8 @@ export function matchMessage(candidate, messages) {
   // 全小写、无空格的英文像标识符或数据取值（如 'image'、'unavailable'），不当界面文字
   if (/^[a-z][a-z0-9_.:/-]*$/.test(text)) return undefined
   if (messages.has(text)) return messages.get(text)
+  // 首尾锚定的完整正则（如 /^Internal note$/）只匹配整句：整句对不上就不算，不再退回按开头比
+  if (candidate.whole) return undefined
   if (text.length >= PREFIX_MIN)
     for (const [value, key] of messages) if (value.startsWith(text)) return key
   return undefined
@@ -325,7 +355,7 @@ if (isMain(import.meta.url)) {
         `${ALLOW}：新增例外 ${entry.file} 的「${entry.text}」没有写进合并请求说明。例外只许减少；确是测试数据，在说明里单独列出文件路径与原文。`,
       )
     if (result.grown.length || result.exemptions.length) process.exit(1)
-    console.log(`测试写死界面文字基线未超过${source}`)
+    console.log(`测试写死界面文字基线未超过 ${source}`)
     process.exit(0)
   }
   let result

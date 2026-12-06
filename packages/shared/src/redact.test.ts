@@ -145,6 +145,50 @@ describe('redactConnectionText', () => {
       expect(output).toContain(REDACTED)
     }
   })
+  it('口令里有单引号时连接串整段遮掉，不在引号处截断露出后半段和主机', () => {
+    for (const input of [
+      "dsn postgres://app:ab'cd@db.internal.example/prod end",
+      "PostgreSQL://reader:'x'y@db.host/x",
+      "url='postgresql://u:p'q@h.example/db'",
+      "login app:pa'ss@db.neon.tech failed",
+    ]) {
+      const output = redactConnectionText(input)
+      for (const leaked of [
+        'cd@',
+        'db.internal.example',
+        'db.host',
+        'h.example',
+        'db.neon.tech',
+        "'y@",
+        'q@',
+      ])
+        expect(output).not.toContain(leaked)
+      expect(output).toContain('[REDACTED]')
+    }
+  })
+
+  it('关键字格式里引号包住的口令（含转义引号和空格）整段遮住', () => {
+    for (const [input, leaked] of [
+      ["host=db password='ab\\'cd' dbname=x", "cd'"],
+      ["PASSWORD = 'with space\\'quote tail' user=app", 'tail'],
+      ["pgpassword='p\\'q' sslmode=require", "q'"],
+      ["password=ab'cd dbname=x", 'cd'],
+      ["password='ab\\'c postgres://x d' dbname=x", 'ab'],
+    ] as const) {
+      const output = redactConnectionText(input)
+      expect(output).toContain('[REDACTED]')
+      expect(output).not.toContain(leaked)
+    }
+    expect(redactConnectionText("password='ab\\'cd' dbname=x")).toBe('password=[REDACTED] dbname=x')
+    // 引号里的口令含 postgres:// 字样时也整段遮住（引号规则须先于网址规则）
+    expect(redactConnectionText("password='ab\\'c postgres://x' dbname=x")).toBe(
+      'password=[REDACTED] dbname=x',
+    )
+    expect(redactConnectionText("password='ab\\'c postgres://x d' dbname=x")).toBe(
+      'password=[REDACTED] dbname=x',
+    )
+  })
+
   it('时间、时间戳、URL 端口这类带冒号的普通文字不误遮', () => {
     for (const plain of [
       '12:30',
