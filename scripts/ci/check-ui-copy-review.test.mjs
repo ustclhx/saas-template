@@ -123,7 +123,8 @@ const assertFailsWithFix = (result, pattern) => {
   if (pattern) assert.match(result.message, pattern)
 }
 
-const flagged = (changes) => findUiCopyChanges(changes.files, changes.diff).map((hit) => hit.path)
+const flagged = (changes) =>
+  findUiCopyChanges(changes.files, changes.diff, changes.sources).map((hit) => hit.path)
 
 // ---------- 说明里的复审栏 ----------
 
@@ -377,4 +378,60 @@ test('行内提取：类名、开发者报错、use client、注释不算文案'
     copyValuesInTsxLine('<button onClick={() => save(a > b)}>Save changes</button>'),
     ['Save changes'],
   )
+})
+
+// ---------- 注释不算界面文字 ----------
+
+const MENU = `export function AccountMenu() {
+  /**
+   * 账户菜单：已登录显示头像，未登录显示登录按钮
+   */
+  return (
+    <nav>
+      {/*
+        头像与菜单按钮
+      */}
+      <button type="button">Sign in</button>
+      {/* 菜单 */}
+    </nav>
+  )
+  /*
+  旧版说明
+  */
+}
+`
+const MENU_PATH = 'apps/web/src/features/site/account-menu.tsx'
+const menuChange = (from, to) =>
+  realChanges(() => ({ [MENU_PATH]: MENU.replace(from, to) }), { ...BASE_FILES, [MENU_PATH]: MENU })
+
+test('只改注释不要求复审：跨行注释中间加一行（带 * 或不带）、JSX 跨行注释、单行与 JSX 单行注释', () => {
+  const cases = [
+    [
+      '   * 账户菜单：已登录显示头像，未登录显示登录按钮\n',
+      '   * 账户菜单：已登录显示头像，未登录显示登录按钮\n   * 加载会话前不渲染按钮，避免闪一下「登录」\n',
+    ],
+    ['  旧版说明\n', '  旧版说明\n  加载会话前不渲染按钮\n'],
+    ['        头像与菜单按钮\n', '        头像与菜单按钮，点开显示设置与退出\n'],
+    ['{/* 菜单 */}', '{/* 菜单：设置与退出 */}'],
+    ['  return (\n', '  // 先等会话加载完\n  return (\n'],
+  ]
+  for (const [from, to] of cases) {
+    assert.ok(MENU.includes(from), from)
+    assert.deepEqual(flagged(menuChange(from, to)), [], to)
+  }
+})
+
+test('同一文件改了真实界面文字仍要求复审', () => {
+  assert.deepEqual(flagged(menuChange('Sign in</button>', 'Log in</button>')), [MENU_PATH])
+})
+
+test('没有完整文件内容时，以 * 开头的行按跨行注释的中间行处理', () => {
+  const diff = [
+    `diff --git a/${MENU_PATH} b/${MENU_PATH}`,
+    `--- a/${MENU_PATH}`,
+    `+++ b/${MENU_PATH}`,
+    '@@ -3,0 +4 @@',
+    '+   * 加载会话前不渲染按钮，避免闪一下「登录」',
+  ].join('\n')
+  assert.deepEqual(findUiCopyChanges([MENU_PATH], diff), [])
 })
