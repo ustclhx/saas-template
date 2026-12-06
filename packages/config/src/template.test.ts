@@ -22,6 +22,7 @@ describe('defineTemplateConfig', () => {
     expect(config).toEqual({ app, ...templateConfigDefaults })
     expect(config.billing.enabled).toBe(true)
     expect(config.billing.appId).toBeNull()
+    expect(config.billing.statementSuffix).toBeNull()
     expect(config.credits.enabled).toBe(true)
     expect(config.credits.dailyEnabled).toBe(false)
     expect(config.shareCards.defaultTtlDays).toBe(90)
@@ -50,6 +51,24 @@ describe('defineTemplateConfig', () => {
     'rejects the invalid billing app ID %j',
     (appId) => {
       expect(() => defineTemplateConfig({ app, billing: { appId } })).toThrow(/billing\.appId/)
+    },
+  )
+
+  it.each(['GANJIDAY', 'ARCANUMBER', 'AB', 'MY SITE 2'])(
+    'accepts the statement suffix %j',
+    (statementSuffix) => {
+      expect(
+        defineTemplateConfig({ app, billing: { statementSuffix } }).billing.statementSuffix,
+      ).toBe(statementSuffix)
+    },
+  )
+
+  it.each(['', 'A', 'ganjiday', 'ARCANUMBERS', ' GANJI', 'GANJI ', '1234', 'GANJI*DAY', '甘吉'])(
+    'rejects the invalid statement suffix %j',
+    (statementSuffix) => {
+      expect(() => defineTemplateConfig({ app, billing: { statementSuffix } })).toThrow(
+        /billing\.statementSuffix/,
+      )
     },
   )
 

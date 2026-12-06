@@ -408,7 +408,58 @@ async function findCreatedPrice(stripe: Stripe, input: PlanSyncInput, productId:
   return candidate ?? null
 }
 
-export async function syncStripePlan(stripe: Stripe, input: PlanSyncInput) {
+/**
+ * 订阅商品的卡账单描述（完整描述，5–22 个字符，不能含 `<>\\'"*`）：账户缩短前缀加站名后缀，
+ * 如「LUCINUM GANJIDAY」。只用于之后新建的订阅商品，已有商品不改。
+ */
+export function subscriptionStatementDescriptor(prefix: string, suffix: string): string {
+  const descriptor = `${prefix.trim()} ${suffix}`
+  if (descriptor.length < 5 || descriptor.length > 22 || /[<>\\'"*]/.test(descriptor))
+    throw new Error(
+      `Stripe statement descriptor "${descriptor}" must be 5–22 characters without <>\\'"*; shorten billing.statementSuffix`,
+    )
+  return descriptor
+}
+
+/**
+ * 账户的有效缩短前缀：显式设了 statement_descriptor_prefix 就用它；没设时 Stripe 取静态描述的前 10 个字符
+ * （https://docs.stripe.com/get-started/account/statement-descriptors#set-the-static-statement-descriptor-or-prefix）。
+ */
+export function effectiveStatementPrefix(settings: {
+  prefix?: string | null
+  descriptor?: string | null
+}): string | null {
+  const explicit = settings.prefix?.trim()
+  if (explicit) return explicit
+  const shortened = settings.descriptor?.slice(0, 10).trim()
+  return shortened || null
+}
+
+/** 读 Stripe 账户的有效缩短前缀（只读请求）；正式价格同步写入前也用它核对演练时给的前缀 */
+export async function readStripeStatementPrefix(stripe: Stripe): Promise<string | null> {
+  const account = await stripe.accounts.retrieveCurrent()
+  return effectiveStatementPrefix({
+    prefix: account.settings?.card_payments?.statement_descriptor_prefix ?? null,
+    descriptor: account.settings?.payments?.statement_descriptor ?? null,
+  })
+}
+
+async function accountStatementPrefix(stripe: Stripe): Promise<string> {
+  const prefix = await readStripeStatementPrefix(stripe)
+  if (!prefix)
+    throw new Error(
+      'Stripe account has no statement descriptor or shortened prefix; set them in the Stripe Dashboard, or set billing.statementSuffix to null',
+    )
+  return prefix
+}
+
+export async function syncStripePlan(
+  stripe: Stripe,
+  input: PlanSyncInput,
+  statementSuffix?: string | null,
+  /** 已确认的账户缩短前缀：正式同步在写入前核对过一次，整次执行用它生成所有描述，不再读账户 */
+  statementPrefix?: string | null,
+) {
   const options = requestOptions(input.idempotencyKey)
   if ((input.plan.type === 'subscription') !== (input.price.interval !== null)) {
     throw new Error('Plan type must match the price interval')
@@ -435,6 +486,15 @@ export async function syncStripePlan(stripe: Stripe, input: PlanSyncInput) {
         id: productId,
         name: input.plan.name,
         metadata: { planId: input.plan.id },
+        // 卡账单站名：之后新建的订阅商品带「账户缩短前缀 后缀」；已有商品不改，积分包不带
+        ...(input.plan.type === 'subscription' && statementSuffix
+          ? {
+              statement_descriptor: subscriptionStatementDescriptor(
+                statementPrefix ?? (await accountStatementPrefix(stripe)),
+                statementSuffix,
+              ),
+            }
+          : {}),
       },
       { idempotencyKey: `saas:product:${input.plan.id}` },
     )
@@ -456,7 +516,13 @@ export async function syncStripePlan(stripe: Stripe, input: PlanSyncInput) {
 }
 
 /** Compose these operations with retrieval and verification in the next adapter slice. */
-export function createStripeOperations(stripe: Stripe, appId?: string | null): StripeOperations {
+/** statementSuffix / statementPrefix 只用于价格同步新建的订阅商品描述，结账不用 */
+export function createStripeOperations(
+  stripe: Stripe,
+  appId?: string | null,
+  statementSuffix?: string | null,
+  statementPrefix?: string | null,
+): StripeOperations {
   return {
     createCheckout: (input) => createStripeCheckout(stripe, input, appId),
     getPortalUrl: async (customerId, returnUrl) =>
@@ -466,6 +532,6 @@ export function createStripeOperations(stripe: Stripe, appId?: string | null): S
     resumeSubscription: (subId) => resumeStripeSubscription(stripe, subId),
     changePlan: (subId, newPrice, opts) => changeStripePlan(stripe, subId, newPrice, opts),
     refund: (input) => refundStripePayment(stripe, input),
-    syncPlan: (input) => syncStripePlan(stripe, input),
+    syncPlan: (input) => syncStripePlan(stripe, input, statementSuffix, statementPrefix),
   }
 }

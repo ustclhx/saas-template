@@ -7,6 +7,11 @@ import { isMain } from '../../../scripts/lib/is-main.mjs'
 import { EXAMPLE_CATALOG, syncCatalog } from '../src/catalog.ts'
 import { CatalogMappingConflictError } from '../src/provider.ts'
 import { createStripeProvider } from '../src/stripe/adapter.ts'
+import { createStripeClient } from '../src/stripe/client.ts'
+import {
+  readStripeStatementPrefix,
+  subscriptionStatementDescriptor,
+} from '../src/stripe/operations.ts'
 
 /**
  * 正式环境 Stripe 价格映射（移植自 xuanxue-saas 的 billing:sync-stripe-live，去掉其多币种本地化商品）：
@@ -23,6 +28,10 @@ import { createStripeProvider } from '../src/stripe/adapter.ts'
  *   （在售与已归档都查、逐页查完），幂等记录过期也不会多建；多个候选时停下并打印目录项、候选与手动选定的步骤。
  *   Stripe 上已归档的价格不会被重新标为可售。目录外的价格（含整档移除的套餐）单独标注、不计入新增。
  * - 标准输出与错误输出统一遮挡连接信息（@saas/shared 的 redactConsoleOutput）；库名歧义只给固定提示。
+ * - 订阅卡账单站名（template.config.ts 的 billing.statementSuffix）：新建的订阅商品带「账户缩短前缀 后缀」描述，已有商品保持原样，
+ *   积分包不带。演练不读 Stripe 账户：目录内价格全部已映射的标保持原样；还有占位价格的标本地无法确认、写入时以远端为准，并按
+ *   BILLING_SYNC_STATEMENT_PREFIX（已核对的账户缩短前缀）给出若新建时的描述；描述不合格（5–22 个字符、不含 <>\\'"*）标为问题。
+ *   写入只读一次账户前缀，与显式前缀不一致、缺前缀或描述不合格都在首次写请求前退出，核对过的前缀用于整次执行。
  * - 只读显式注入的进程环境（不读 .env.local），生产密钥不落盘。
  * 在正式账户第一次写入前，先把演练输出给使用者确认（会在 live 账户创建对象）。
  */
@@ -54,9 +63,17 @@ export function liveSyncConfig(env: NodeJS.ProcessEnv = process.env) {
   }
   if (!database || env.BILLING_SYNC_DATABASE_CONFIRM !== database)
     throw new Error('BILLING_SYNC_DATABASE_CONFIRM must match the target database name')
+  // 已核对的账户缩短前缀（可选）：演练据此预览最终描述，写入时与账户实际前缀核对
+  const statementPrefix = env.BILLING_SYNC_STATEMENT_PREFIX?.trim() || null
   return apply
-    ? { apply: true as const, secretKey: secretKey as string, connectionString, database }
-    : { apply: false as const, connectionString, database }
+    ? {
+        apply: true as const,
+        secretKey: secretKey as string,
+        connectionString,
+        database,
+        statementPrefix,
+      }
+    : { apply: false as const, connectionString, database, statementPrefix }
 }
 
 export interface LiveSyncRow {
@@ -66,6 +83,75 @@ export interface LiveSyncRow {
   mapping: string
   /** 订阅周期；积分包为 null */
   interval: string | null
+  /** 套餐类型（subscription / credit_pack）；只有订阅商品带卡账单描述 */
+  type?: string
+}
+
+/** 本地价格全是占位时：演练不读 Stripe，确认不了商品是否已在 Stripe 上 */
+export const UNCONFIRMED =
+  'some catalog prices are not mapped locally, cannot confirm locally whether the Stripe product exists; Stripe decides at write time (an existing product is kept as is)'
+
+export interface DescriptorOptions {
+  /** template.config.ts 的 billing.statementSuffix；null 表示不设描述 */
+  suffix: string | null
+  /** 已核对的账户缩短前缀；null 表示演练时未提供 */
+  prefix: string | null
+}
+
+/**
+ * 每个目录内订阅套餐的商品描述：目录内价格全部已映射的套餐不会新建商品，保持原样；
+ * 只要还有一条目录内价格是占位，同步就可能新建商品（手工映射的价格可能挂在别的商品编号下，
+ * 占位价格仍会去找自己的确定性商品编号），演练只读本地库，确认不了 Stripe 上是否已有商品：
+ * 标为「本地无法确认，写入时以远端为准」，只给出「若新建」时的描述（与写入时创建商品用同一个 subscriptionStatementDescriptor），
+ * 远端已有的商品写入时保持原样；描述不合格记为问题。
+ */
+export function describeStatementDescriptors(
+  rows: readonly LiveSyncRow[],
+  options: DescriptorOptions,
+  catalog: ReadonlySet<string> = catalogTuples(),
+): { lines: string[]; problems: string[]; newProducts: string[] } {
+  if (!options.suffix)
+    return {
+      lines: ['Statement descriptor: billing.statementSuffix is not set; new products get none.'],
+      problems: [],
+      newProducts: [],
+    }
+  const keys = [
+    ...new Set(
+      rows
+        .filter((row) => row.type === 'subscription' && catalog.has(tupleKey(row)))
+        .map((row) => row.key),
+    ),
+  ]
+  const lines = [`Statement descriptors for subscription products (suffix "${options.suffix}"):`]
+  const problems: string[] = []
+  const newProducts: string[] = []
+  for (const key of keys) {
+    const pending = rows.some(
+      (row) => row.key === key && catalog.has(tupleKey(row)) && row.mapping.startsWith('unsynced:'),
+    )
+    if (!pending) {
+      lines.push(`  ${key}: existing product, kept as is`)
+      continue
+    }
+    newProducts.push(key)
+    if (!options.prefix) {
+      lines.push(
+        `  ${key}: ${UNCONFIRMED}; if created it gets a descriptor from the account prefix (no BILLING_SYNC_STATEMENT_PREFIX given)`,
+      )
+      continue
+    }
+    try {
+      lines.push(
+        `  ${key}: ${UNCONFIRMED}; if created: "${subscriptionStatementDescriptor(options.prefix, options.suffix)}"`,
+      )
+    } catch {
+      const problem = `Statement descriptor for ${key} "${options.prefix.trim()} ${options.suffix}" must be 5-22 characters without <>\\'"*`
+      lines.push(`  ${key}: ${UNCONFIRMED}; descriptor if created is invalid`)
+      problems.push(problem)
+    }
+  }
+  return { lines, problems, newProducts }
 }
 
 /**
@@ -145,15 +231,22 @@ type LiveSyncConfig = ReturnType<typeof liveSyncConfig>
 interface LiveSyncDeps {
   connect: (connectionString: string) => ReturnType<typeof createDb>
   provider: typeof createStripeProvider
+  /** 只读 Stripe 账户的有效缩短前缀 */
+  accountPrefix: (secretKey: string) => Promise<string | null>
   log: (line: string) => void
 }
+
+const readAccountPrefix = (secretKey: string) =>
+  readStripeStatementPrefix(createStripeClient(secretKey))
 
 /** 先核实实际连接的库，再列清单；写入前确认目录完整，再构造 Stripe 客户端 */
 export async function runLiveSync(
   config: LiveSyncConfig,
+  statementSuffix: string | null,
   deps: LiveSyncDeps = {
     connect: (connectionString) => createDb({ connectionString }),
     provider: createStripeProvider,
+    accountPrefix: readAccountPrefix,
     log: (line) => console.log(line),
   },
 ) {
@@ -171,6 +264,7 @@ export async function runLiveSync(
         amount: planPrice.amount,
         mapping: planPrice.providerPriceId,
         interval: planPrice.interval,
+        type: plan.type,
       })
       .from(planPrice)
       .innerJoin(plan, eq(plan.id, planPrice.planId))
@@ -178,16 +272,53 @@ export async function runLiveSync(
       .orderBy(plan.key, planPrice.currency, planPrice.amount)
     const report = describeLiveSync(rows)
     for (const line of report.lines) deps.log(line)
+    const descriptors = describeStatementDescriptors(rows, {
+      suffix: statementSuffix,
+      prefix: config.statementPrefix,
+    })
+    for (const line of descriptors.lines) deps.log(line)
+    for (const problem of descriptors.problems) deps.log(`! ${problem}`)
     if (report.problems.length)
       throw new LiveSyncError('Catalog prices are missing or duplicated; fix them before syncing')
+    if (descriptors.problems.length)
+      throw new LiveSyncError(
+        'Statement descriptor is invalid; shorten billing.statementSuffix before syncing',
+      )
     if (!config.apply) {
       deps.log('Dry run: set BILLING_SYNC_CONFIRM=stripe-live to create live mappings.')
       return
+    }
+    // 只要可能新建订阅商品（任一目录内订阅价格还是占位），就在任何 Stripe 写请求和库写入前只读一次账户前缀：
+    // 与演练时核对过的前缀不一致、缺前缀或描述不合格都在这里退出；核对通过的前缀交给适配器，整次执行只用它
+    let confirmedPrefix: string | null = null
+    if (statementSuffix && descriptors.newProducts.length) {
+      const actual = await deps.accountPrefix(config.secretKey)
+      if (!actual)
+        throw new LiveSyncError(
+          'Stripe account has no statement descriptor or shortened prefix; set it in the Stripe Dashboard or set billing.statementSuffix to null',
+        )
+      if (config.statementPrefix && config.statementPrefix !== actual)
+        throw new LiveSyncError(
+          `BILLING_SYNC_STATEMENT_PREFIX "${config.statementPrefix}" does not match the Stripe account prefix "${actual}"; rerun the dry run with the account prefix`,
+        )
+      const checked = describeStatementDescriptors(rows, {
+        suffix: statementSuffix,
+        prefix: actual,
+      })
+      if (checked.problems.length)
+        throw new LiveSyncError(
+          'Statement descriptor is invalid; shorten billing.statementSuffix before syncing',
+        )
+      for (const line of checked.lines) deps.log(line)
+      confirmedPrefix = actual
     }
     const stripe = deps.provider({
       secretKey: config.secretKey,
       webhookSecret: '',
       expectedMode: 'live',
+      // 后缀只和已确认的前缀一起交给适配器：适配器在正式同步里不会自己读账户
+      statementSuffix: confirmedPrefix ? statementSuffix : null,
+      statementPrefix: confirmedPrefix,
     })
     deps.log(`Synced ${await syncCatalog(db, [stripe], deps.log)} live Stripe price mappings.`)
   } finally {
@@ -227,7 +358,9 @@ export async function main(options: { afterGuard?: () => void } = {}) {
     process.exit(1)
   }
   try {
-    await runLiveSync(config)
+    // 卡账单站名后缀取根配置（与测试模式的 billing:sync 一致）
+    const { default: templateConfig } = await import('../../../template.config.ts')
+    await runLiveSync(config, templateConfig.billing.statementSuffix)
   } catch (error) {
     for (const line of failureLines(error)) console.error(line)
     process.exitCode = 1

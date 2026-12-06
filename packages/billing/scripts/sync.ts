@@ -16,8 +16,14 @@ if (!secretKey?.startsWith('sk_test_') || !clientId || !clientSecret)
 const url = readLocalEnv('CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE')
 if (!url) throw new Error('Missing local billing database URL')
 const tokens = new Map<string, { value: string; expiresAt: number }>()
+// 卡账单站名后缀取根配置：之后新建的订阅商品带「账户缩短前缀 后缀」描述（已有商品不改）
+const { default: templateConfig } = await import('../../../template.config.ts')
 const providers = [
-  createStripeProvider({ secretKey, webhookSecret: '' }),
+  createStripeProvider({
+    secretKey,
+    webhookSecret: '',
+    statementSuffix: templateConfig.billing.statementSuffix,
+  }),
   createPayPalProvider({
     environment: 'sandbox',
     clientId,
