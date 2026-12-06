@@ -92,7 +92,8 @@ export function literalsInLine(raw) {
     const body = match[1] ?? ''
     const prefix = /^[^\\[\]().*+?{}|$^]*/.exec(body)?.[0] ?? ''
     // /^张$/ 这类首尾都锚定、中间全是固定文字的正则等于整句比较，按完整文案比
-    out.push({ text: prefix, exact: body.slice(prefix.length) === '$' })
+    const whole = body.slice(prefix.length) === '$'
+    out.push({ text: prefix, exact: whole, whole })
   }
   return out
 }
@@ -108,6 +109,8 @@ export function matchMessage(candidate, messages) {
   // 全小写、无空格的英文像标识符或数据取值（如 'image'、'unavailable'），不当界面文字
   if (/^[a-z][a-z0-9_.:/-]*$/.test(text)) return undefined
   if (messages.has(text)) return messages.get(text)
+  // 首尾锚定的完整正则（如 /^Internal note$/）只匹配整句：整句对不上就不算，不再退回按开头比
+  if (candidate.whole) return undefined
   if (text.length >= PREFIX_MIN)
     for (const [value, key] of messages) if (value.startsWith(text)) return key
   return undefined
@@ -325,7 +328,7 @@ if (isMain(import.meta.url)) {
         `${ALLOW}：新增例外 ${entry.file} 的「${entry.text}」没有写进合并请求说明。例外只许减少；确是测试数据，在说明里单独列出文件路径与原文。`,
       )
     if (result.grown.length || result.exemptions.length) process.exit(1)
-    console.log(`测试写死界面文字基线未超过${source}`)
+    console.log(`测试写死界面文字基线未超过 ${source}`)
     process.exit(0)
   }
   let result
