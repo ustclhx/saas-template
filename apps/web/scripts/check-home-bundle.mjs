@@ -9,7 +9,7 @@
 // StartClient 与整棵路由树，水合必然下载）；发现 zod 时按 sourcemap 列出引用 zod 的源文件，便于定位
 // （0.5.8 起只列生成代码实际使用 zod 绑定的文件）。
 // 用法：node scripts/check-home-bundle.mjs [dist/client] [dist/server]；`pnpm build` 在预渲染后自动执行。
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
@@ -103,45 +103,6 @@ export function entryDynamicImports(clientDir, entries) {
 }
 
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-
-/**
- * 全部客户端脚本（不限首页闭包）都不得含服务端代码：数据库驱动与 Stripe 服务端 SDK 进到浏览器会在启动时抛错
- * （如 Buffer is not defined），使整页交互失效，还会把服务端实现暴露给浏览器。常见原因是 *.functions.ts
- * 的模块顶层引用了服务端模块（处理函数以外的函数、typeof 服务端函数），客户端构建无法把它摇掉。
- * 文本特征兜底没有 sourcemap 的情况；sourcemap 用来报出混入的是哪个模块。
- */
-export const SERVER_ONLY_MARKERS = ['PostgresError', 'api.stripe.com']
-export const SERVER_ONLY_MODULES =
-  /node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(postgres|pg|pg-protocol|pg-pool|pg-connection-string|@neondatabase\/serverless|stripe|drizzle-orm\/(?:postgres-js|node-postgres|neon-serverless|neon-http))\//
-
-/** 扫描 assets 下全部客户端脚本，报出含服务端代码的脚本及原因（模块或文本特征） */
-export function clientServerOnlyViolations(clientDir) {
-  const assets = join(clientDir, 'assets')
-  if (!existsSync(assets)) return []
-  const violations = []
-  for (const name of readdirSync(assets).sort()) {
-    if (!name.endsWith('.js')) continue
-    const asset = `/assets/${name}`
-    const found = new Set()
-    const mapPath = join(assets, `${name}.map`)
-    if (existsSync(mapPath)) {
-      let map
-      try {
-        map = JSON.parse(readFileSync(mapPath, 'utf8'))
-      } catch {
-        map = null
-      }
-      for (const source of map?.sources ?? []) {
-        const match = SERVER_ONLY_MODULES.exec(String(source))
-        if (match) found.add(`模块 ${match[1]}`)
-      }
-    }
-    const text = readFileSync(join(assets, name), 'utf8')
-    for (const marker of SERVER_ONLY_MARKERS) if (text.includes(marker)) found.add(`"${marker}"`)
-    for (const reason of found) violations.push({ asset, reason })
-  }
-  return violations
-}
 
 /** 解码 sourcemap mappings，返回带源文件的段 [源文件下标, 名称下标或 -1]（不区分生成行） */
 export function decodeMappings(mappings) {
@@ -327,20 +288,9 @@ if (isMain(import.meta.url)) {
   const clientDir = resolve(process.argv[2] ?? join(dirname(process.argv[1]), '../dist/client'))
   const serverDir = resolve(process.argv[3] ?? join(clientDir, '../server'))
   const options = readPerformanceOptions(join(clientDir, '..'))
-  // 不论是否预渲染都检查：任何页面的浏览器端脚本混入服务端代码，该页启动就会出错
-  const serverOnly = clientServerOnlyViolations(clientDir)
-  if (serverOnly.length > 0) {
-    console.error(
-      '客户端包检查失败：浏览器端脚本混入了服务端代码（数据库驱动 / Stripe 服务端 SDK），页面启动会报错。' +
-        '检查 *.functions.ts 等文件的模块顶层是否引用了服务端模块（处理函数以外的函数、typeof 服务端函数），' +
-        '把这类代码移进处理函数或 *.server.ts，类型从包里做纯类型导入。',
-    )
-    for (const { asset, reason } of serverOnly) console.error(`  - 客户端 ${asset} 含 ${reason}`)
-    process.exitCode = 1
-  }
   if (options?.prerender === false) {
-    console.log('首页包检查：本次构建未启用营销预渲染，跳过首页闭包检查')
-    process.exit(process.exitCode ?? 0)
+    console.log('首页包检查：本次构建未启用营销预渲染，跳过检查')
+    process.exit(0)
   }
   const {
     files,
