@@ -415,7 +415,8 @@ test('restores pending external cancellation after reload and explains uncertain
     status: 'failed',
     canCancel: false,
     errorCode: 'MEDIA_SUBMISSION_UNCERTAIN',
-    errorMessage: 'Submission response was lost.',
+    // 历史任务库里存的英文原因；页面在这个状态只显示本地化说明
+    errorMessage: 'Submission outcome is uncertain; credits were returned',
   })
   await persistTasks(failed)
   await page.route(`**/api/ai/tasks/${failed.id}?*`, (route) =>
@@ -426,7 +427,7 @@ test('restores pending external cancellation after reload and explains uncertain
   await expect(page.getByTestId('media-task-status')).toHaveText('Failed')
   await expect(page.getByRole('alert')).toContainText(message('media_tasks_refunded'))
   await expect(page.getByRole('alert')).toContainText(message('media_tasks_uncertain'))
-  await expect(page.getByRole('alert')).toContainText('Submission response was lost.')
+  await expect(page.getByRole('alert')).not.toContainText('credits were returned')
   await expect(page.getByRole('button', { name: message('media_tasks_cancel') })).toHaveCount(0)
 })
 

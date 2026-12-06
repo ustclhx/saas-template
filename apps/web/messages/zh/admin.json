@@ -351,7 +351,7 @@
   "admin_payment_amount": "金额",
   "admin_text_schema_defaults": "文本 · x-text 默认参数",
   "admin_ai_free_failure_count": "每个空间的 AI 免费失败次数",
-  "admin_ai_free_failure_count_description": "对话回复没有可见正文就失败时，窗口内在此次数以内不扣费；超出后按最后一次上游尝试的用量扣费（不超过预扣）。填 0 表示每次都扣费。",
+  "admin_ai_free_failure_count_description": "只在模板配置 ai.text.failedReplyRefund 为 no-visible-output（默认）时生效。对话回复没有可见正文就失败时，滚动窗口内在此次数以内不扣费；超出后，按次计价的模型扣固定价格，按用量计价的模型按最后一次上游尝试的用量扣费，都不超过预扣。配置为 all 时所有失败回复都不扣费，此限额不起作用。填 0 表示每次这类失败都扣费。",
   "admin_ai_free_failure_window_minutes": "免费失败计数窗口（分钟）",
   "admin_ai_free_failure_window_description": "统计免费失败次数的滚动窗口，默认 60 分钟。",
   "admin_fallback_models": "备用模型",

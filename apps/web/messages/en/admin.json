@@ -351,7 +351,7 @@
   "admin_payment_amount": "Amount",
   "admin_text_schema_defaults": "Text · x-text defaults",
   "admin_ai_free_failure_count": "Free failed AI replies per workspace",
-  "admin_ai_free_failure_count_description": "Chat replies that fail without visible text aren't charged, up to this limit per window. Later failures are charged for the last upstream attempt (never more than the hold). Set to 0 to charge every such failure.",
+  "admin_ai_free_failure_count_description": "Applies only when ai.text.failedReplyRefund is no-visible-output (the default). Chat replies that fail without visible text aren't charged, up to this limit per rolling window. Beyond it, per-call models charge their fixed price and token-priced models charge for the last upstream attempt's usage, both capped at the hold. When set to all, no failed reply is charged and this limit has no effect. Set to 0 to charge every such failure.",
   "admin_ai_free_failure_window_minutes": "Free failure window (minutes)",
   "admin_ai_free_failure_window_description": "Rolling window for counting free failures. Default 60 minutes.",
   "admin_fallback_models": "Fallback models",
