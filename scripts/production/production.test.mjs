@@ -109,9 +109,15 @@ function run(overrides = {}) {
   const lines = []
   const deps = {
     isOnMain: async () => true,
-    stagingRuns: async () => [{ head_sha: sha, conclusion: 'success' }],
+    stagingRuns: async () => [{ head_sha: sha, status: 'completed', conclusion: 'success' }],
     ciRuns: async () => [
-      { head_sha: sha, head_branch: 'main', event: 'push', conclusion: 'success' },
+      {
+        head_sha: sha,
+        head_branch: 'main',
+        event: 'push',
+        status: 'completed',
+        conclusion: 'success',
+      },
     ],
     write: (line) => lines.push(line),
     ...overrides,
@@ -144,8 +150,9 @@ test('rejects a commit without a successful staging deployment of the same SHA',
   const other = 'b'.repeat(40)
   for (const runs of [
     [],
-    [{ head_sha: sha, conclusion: 'failure' }],
-    [{ head_sha: other, conclusion: 'success' }],
+    [{ head_sha: sha, status: 'completed', conclusion: 'failure' }],
+    [{ head_sha: other, status: 'completed', conclusion: 'success' }],
+    [{ head_sha: sha, status: 'in_progress', conclusion: null }],
   ]) {
     const { code, lines } = await run({ stagingRuns: async () => runs })
     assert.equal(code, 1)

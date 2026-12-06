@@ -5,12 +5,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { stagingRunsViaGh } from './check-release.mjs'
 import { checkRollback } from './check-rollback.mjs'
-import { checkCi, checkSentry } from './release-policy.mjs'
+import { checkCi, checkSentry, ciRunsViaGh, workflowRunsViaGh } from './release-policy.mjs'
 
 const sha = 'a'.repeat(40)
 const current = 'b'.repeat(40)
-const success = { head_sha: sha, head_branch: 'main', event: 'push', conclusion: 'success' }
+const success = {
+  head_sha: sha,
+  head_branch: 'main',
+  event: 'push',
+  status: 'completed',
+  conclusion: 'success',
+}
 const quiet = { write: () => {}, summary: () => {} }
 
 test('CI defaults to live and accepts only successful main push runs for the exact SHA', async () => {
@@ -20,6 +27,8 @@ test('CI defaults to live and accepts only successful main push runs for the exa
     [{ ...success, head_branch: 'feature' }],
     [{ ...success, event: 'pull_request' }],
     [{ ...success, conclusion: 'failure' }],
+    [{ ...success, status: 'in_progress', conclusion: null }],
+    [{ ...success, status: 'queued', conclusion: 'success' }],
   ]) {
     assert.equal(await checkCi(sha, { ...quiet, ciRuns: async () => runs }), 1)
   }
@@ -208,4 +217,70 @@ test('rollback CLI uses real git history from an old checkout without release sc
   const rejected = invoke(unsafe)
   assert.equal(rejected.status, 1, rejected.stderr)
   assert.match(rejected.stderr, /0002_unsafe.sql lacks -- rollback-safe/)
+})
+
+// ---------- 读取运行记录：按 head_sha、逐页读完、不用 status=success 筛选 ----------
+
+/** gh 命令替身：记录实际参数，按页输出（--paginate 配 --jq 时每条一行、跨页连续） */
+function ghStub(pages) {
+  const calls = []
+  const exec = async (command, args) => {
+    calls.push([command, ...args])
+    return {
+      stdout: pages.map((page) => page.map((run) => `${JSON.stringify(run)}\n`).join('')).join(''),
+    }
+  }
+  return { calls, exec }
+}
+
+test('读运行记录：按 head_sha 查询、--paginate 逐页读完，请求里没有 status=success 筛选', async () => {
+  process.env.GITHUB_REPOSITORY = 'owner/repo'
+  const page1 = Array.from({ length: 100 }, () => ({ ...success, conclusion: 'failure' }))
+  const page2 = [success]
+  const ci = ghStub([page1, page2])
+  const runs = await ciRunsViaGh(sha, ci.exec)
+  assert.equal(runs.length, 101)
+  const [command, ...args] = ci.calls[0] ?? []
+  assert.equal(command, 'gh')
+  assert.ok(args.includes('--paginate'))
+  const url = args.find((arg) => arg.startsWith('repos/'))
+  assert.match(url ?? '', /^repos\/owner\/repo\/actions\/workflows\/ci\.yml\/runs\?/)
+  const query = new URLSearchParams((url ?? '').split('?')[1])
+  assert.equal(query.get('head_sha'), sha)
+  assert.equal(query.get('branch'), 'main')
+  assert.equal(query.get('event'), 'push')
+  assert.equal(query.get('status'), null)
+  // 第 101 条（第 2 页）的成功记录要算上
+  assert.equal(await checkCi(sha, { ...quiet, ciRuns: () => ciRunsViaGh(sha, ci.exec) }), 0)
+
+  const staging = ghStub([[{ head_sha: sha, status: 'completed', conclusion: 'success' }]])
+  await stagingRunsViaGh(sha, staging.exec)
+  const stagingUrl = staging.calls[0]?.find((arg) => arg.startsWith('repos/'))
+  assert.match(stagingUrl ?? '', /workflows\/deploy-staging\.yml\/runs\?/)
+  assert.equal(new URLSearchParams((stagingUrl ?? '').split('?')[1]).get('status'), null)
+  assert.ok(staging.calls[0]?.includes('--paginate'))
+})
+
+test('同一提交多次运行：有一次已完成且成功即通过；只有进行中或失败、或成功的是别的提交都不通过', async () => {
+  process.env.GITHUB_REPOSITORY = 'owner/repo'
+  const decide = (pages) => {
+    const stub = ghStub(pages)
+    return checkCi(sha, { ...quiet, ciRuns: () => ciRunsViaGh(sha, stub.exec) })
+  }
+  assert.equal(
+    await decide([
+      [
+        { ...success, conclusion: 'failure' },
+        { ...success, conclusion: 'cancelled' },
+      ],
+      [success],
+    ]),
+    0,
+  )
+  assert.equal(await decide([[{ ...success, status: 'in_progress', conclusion: null }]]), 1)
+  assert.equal(
+    await decide([[{ ...success, conclusion: 'failure' }], [{ ...success, head_sha: current }]]),
+    1,
+  )
+  assert.equal(await decide([]), 1)
 })
