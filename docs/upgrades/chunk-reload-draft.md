@@ -15,11 +15,11 @@ breaking: false
 PATCH，兼容。发布后约一分钟内，新版页面向另一个 Cloudflare 节点取脚本分块可能还是 404，页面停在不能交互的状态（xuanxue v0.1.62 发版实测约 40 秒）。现在脚本取不到时页面自动刷新一次（`apps/web/src/features/routing/chunk-reload.ts`）：
 
 - 覆盖三处入口，共用同一份刷新额度（会话存储 `chunk-reload:at`，5 分钟内全站只刷一次）：路由与页面的动态分块（Vite 的 `vite:preloadError`）、`client.tsx` 动态导入的启动分块、静态页首帧后加载器插入的入口脚本（`scripts/marketing-html.mjs` 的 `onerror`）。TanStack Router 懒加载组件原本会再自刷一次，现在由这里统一决定、不再重复刷新。
-- 只有「取不到脚本文件」才刷新；模块执行时抛的普通错误、浏览器报告离线、当前页面填了一半的表单、结账 / 退款 / 确认付款提交进行中（`useHoldReload`）、会话存储不可用时都不刷新，保留当前页面，原错误交回页面原有处理（路由错误页等），由用户在安全时自己刷新。
+- 只有「取不到脚本文件」才刷新；模块执行时抛的普通错误、浏览器报告离线、当前页面填了一半的表单、结账、订阅管理、退款申请、后台退款审核、付款回跳确认的写请求还挂着时（`holdReloadDuring` 包住请求，请求结束才解除，与页面挂载卸载无关）、会话存储不可用时都不刷新，保留当前页面，原错误交回页面原有处理（路由错误页等），由用户在安全时自己刷新。
 
 ## 必须执行的动作
 
-无。自己改过 `apps/web/src/client.tsx` 的项目，同步时保留 `installChunkReload()` 的安装位置（在任何动态导入之前），并让启动导入容忍 `undefined`（决定刷新时那次导入以 `undefined` 完成）；自己写了结账、退款等提交流程的页面，提交进行中用 `useHoldReload(busy)` 登记。
+无。自己改过 `apps/web/src/client.tsx` 的项目，同步时保留 `installChunkReload()` 的安装位置（在任何动态导入之前），并让启动导入容忍 `undefined`（决定刷新时那次导入以 `undefined` 完成）；自己写了结账、退款等提交流程的页面，写请求用 `holdReloadDuring(() => 请求)` 包住。
 
 ## 配置变更
 

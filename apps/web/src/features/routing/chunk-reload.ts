@@ -4,7 +4,7 @@
 // 只在下面全部成立时刷新，否则把原错误交回页面原有的处理（路由错误页等），保留当前页面：
 // - 是「取不到脚本文件」（浏览器的动态导入失败消息），不是模块执行时抛的普通错误；
 // - 浏览器没报告离线（离线时刷新只会换成浏览器错误页）；
-// - 当前页面没有填了一半的表单、没有进行中的写操作（结账、退款等用 useHoldReload 登记）；
+// - 当前页面没有填了一半的表单、没有进行中的写请求（结账、退款等用 holdReloadDuring 包住）；
 // - 全站共用的刷新记录（会话存储 RELOAD_KEY）在 RELOAD_WINDOW_MS 内没有刷过——启动入口和路由分块走同一份额度。
 //
 // TanStack Router 的懒加载组件遇到同类错误会按 `tanstack_router_reload:<错误消息>` 自己再刷一次。
@@ -35,7 +35,7 @@ export function isChunkLoadError(error: unknown): error is Error {
 let holds = 0
 let editedPath: string | null = null
 
-/** 登记一段不能被自动刷新打断的写操作（结账、退款、确认付款等）；返回解除函数 */
+/** 登记一段不能被自动刷新打断的写操作；返回解除函数。业务代码用 holdReloadDuring 包住写请求 */
 export function holdReload(): () => void {
   holds++
   let released = false
@@ -43,6 +43,19 @@ export function holdReload(): () => void {
     if (released) return
     released = true
     holds--
+  }
+}
+
+/**
+ * 写请求（结账、退款申请、后台退款审核、付款回跳确认等）发出时登记、请求结束才解除，
+ * 与组件挂载卸载无关：请求还挂着时离开页面，脚本分块失效也不会自动刷新打断它。
+ */
+export async function holdReloadDuring<T>(request: () => Promise<T>): Promise<T> {
+  const release = holdReload()
+  try {
+    return await request()
+  } finally {
+    release()
   }
 }
 

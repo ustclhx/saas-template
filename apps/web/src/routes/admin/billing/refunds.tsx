@@ -22,7 +22,7 @@ import {
   reviewAdminRefund,
 } from '../../../features/billing/admin.functions.ts'
 import { adminMoney } from '../../../features/billing/admin-display.ts'
-import { useHoldReload } from '../../../features/routing/use-hold-reload.ts'
+import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -79,8 +79,6 @@ function Refund({ row }: { row: RefundRow }) {
   const [refundId, setRefundId] = useState('')
   const [proof, setProof] = useState('')
   const [busy, setBusy] = useState(false)
-  // 提交进行中不让脚本分块失效触发的自动刷新打断（features/routing/chunk-reload.ts）
-  useHoldReload(busy)
   const [message, setMessage] = useState('')
   // 退款通过与手动退款为敏感操作：未重新验证时当场弹窗，通过后用同一份参数（金额、备注）自动提交
   const review = useStepUpCall(reviewAdminRefund, { action: m.admin_refund({ id: row.id }) })
@@ -94,7 +92,8 @@ function Refund({ row }: { row: RefundRow }) {
   ) {
     setBusy(true)
     try {
-      const result = await action()
+      // 请求挂起期间不让脚本分块失效触发的自动刷新打断（即使已离开本页）
+      const result = await holdReloadDuring(action)
       // 取消验证：未执行，已填写的金额与备注保留
       if (isStepUpCancelled(result)) return
       setMessage(
