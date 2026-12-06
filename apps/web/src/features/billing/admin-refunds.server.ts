@@ -15,13 +15,16 @@ import { templateConfig } from '../../server/template-config.ts'
 // 后台退款与回调重放使用的支付运行时与退款服务选项。后台退款页与 admin-mcp 的确认执行
 // （退款审核经管理员确认后执行，add-admin-step-up 任务 3.4）共用，只能在 server function handler 内调用。
 
+export function createAdminPaymentRuntime(db: Database) {
+  return createPaymentRuntime(getWebRuntime().config, templateConfig.billing.providers, {
+    appId: templateConfig.billing.appId,
+    cache: getWebRuntime().cache,
+    db,
+  })
+}
 export function adminPaymentRuntime(db: Database) {
   try {
-    return createPaymentRuntime(getWebRuntime().config, templateConfig.billing.providers, {
-      appId: templateConfig.billing.appId,
-      cache: getWebRuntime().cache,
-      db,
-    })
+    return createAdminPaymentRuntime(db)
   } catch (error) {
     if (error instanceof AppError && error.status === 503) setResponseStatus(503)
     throw error

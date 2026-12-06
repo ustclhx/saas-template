@@ -416,7 +416,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 <!-- template-only:end -->
 ## 8. 支付模式与生产切换清单
 
-`createPaymentRuntime` 是 Web、Jobs 和认证删除步骤共用的支付工厂。非敏感 Worker var `PAYMENT_MODE` 只接受 `test` / `live`，两端 Wrangler 顶层与 `env.staging` 均显式设为 `test`；仓库不提供 production 环境配置。只有 `SENTRY_ENVIRONMENT=development` 缺少模式时默认 test，staging、production 和未知环境缺失模式时关闭支付：HTTP 支付入口返回 503，Jobs 事件失败并交给既有重试机制。结构化日志 `billing.runtime_invalid` 只包含安全字段名与模式，公开营销定价降级为支付不可用。
+`createPaymentRuntime` 是 Web、Jobs 和认证删除步骤共用的支付工厂。非敏感 Worker var `PAYMENT_MODE` 只接受 `test` / `live`，两端 Wrangler 顶层与 `env.staging` 均显式设为 `test`；仓库不提供 production 环境配置。只有 `SENTRY_ENVIRONMENT=development` 缺少模式时默认 test，staging、production 和未知环境缺失模式时关闭支付：结账、支付回调、退款申请与执行、回调重放等写入入口返回 503，Jobs 事件失败并交给既有重试机制；只读页面照常显示——空间账单页（余额、用量、可退款付款，购买入口关闭）、后台账单 / 回调 / 退款列表（支付模式显示为「未配置或配置无效」，渠道全部不可用，重放与执行退款入口关闭），与公开定价页同一做法（`apps/web/src/features/billing/payment-readiness.ts`）。结构化日志 `billing.runtime_invalid` 只包含安全字段名与模式，公开营销定价降级为支付不可用。
 
 | 模式 | Stripe Secret Key | PayPal API origin |
 |---|---|---|

@@ -31,7 +31,7 @@ function BillingAdmin() {
       <div className="grid gap-2 rounded-lg border bg-card p-4 text-body">
         <p>
           <span className="text-muted-foreground">{m.admin_payment_mode()}</span>{' '}
-          <span className="font-medium">{data.mode}</span>
+          <span className="font-medium">{data.mode ?? m.admin_payment_mode_unset()}</span>
         </p>
         <ul className="grid gap-1">
           {data.readiness.map((item) => (
