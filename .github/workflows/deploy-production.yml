@@ -97,8 +97,9 @@ jobs:
           cache: pnpm
 
       # 生产域名先核对：新项目的生产自定义域名与 PRODUCTION_URL 由生成器设为占位值，忘了改时
-      # 首发会在挂自定义域名时失败，而迁移已经跑完；占位或与 APP_URL 不一致就在这里停下
+      # 首发会在挂自定义域名时失败，而迁移已经跑完；占位、非 https 站点根地址或与 APP_URL 不一致就在这里停下
       - name: Check production domain
+        id: domain
         run: node "$RELEASE_TOOLS/check-production-domain.mjs" --root "$GITHUB_WORKSPACE"
 
       - run: pnpm install --frozen-lockfile
@@ -223,8 +224,9 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # 域名检查失败时还没迁移也没部署，不需要回滚（脚本已说明怎么改）
       - name: Rollback hint
-        if: failure()
+        if: failure() && steps.domain.outcome != 'failure'
         run: >-
           echo "::error::Production deploy failed. Roll back by re-running this workflow on the previous tag:
           gh workflow run deploy-production.yml --ref main -f tag=<previous-tag>. Schema is not rolled back; see docs/runbooks/production-neon.md."

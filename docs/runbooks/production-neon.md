@@ -47,7 +47,7 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 
 ## 1a. 生产域名
 
-核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。web `env.production.routes` 使用 `custom_domain: true`，`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也指向同一域名；新项目这三处在生成时是占位值，生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位或不一致会在迁移前失败；已有同名 DNS 记录先核对用途，不直接覆盖。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
+核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。web `env.production.routes` 使用 `custom_domain: true`，`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也是同一个 https 主域根地址。新项目生成时自定义域名和 `PRODUCTION_URL` 是占位值，`APP_URL` 按 `--domain` 写入，上线前核对它是否就是生产主域；需要 www 跳转时，`routes` 可再加主域对应的裸域或 www 一条。生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位、非 https 站点根地址、缺主域路由或彼此不一致会在迁移前失败，此时不需要回滚；已有同名 DNS 记录先核对用途，不直接覆盖。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
 
 域名同时用于 Google/GitHub OAuth 回调 `/api/auth/callback/<provider>`、Turnstile 允许的 hostname、支付 webhook `/api/billing/webhooks/<provider>`、生产只读冒烟 URL 与文件桶 CORS。邮件发件域在服务商验证，按要求设置 SPF/DKIM 等 DNS 记录。staging 使用独立 URL 与测试凭据。
 

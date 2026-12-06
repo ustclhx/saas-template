@@ -190,9 +190,11 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 3. 在 GitHub `staging` environment 配置项目的部署和迁移凭据。需要自动创建资源时，解析使用的令牌需有
    `Workers KV Storage Write`、`Workers R2 Storage Write`、`Queues Write` 和 `Hyperdrive Read`。
    设置 `.github/workflows/deploy-staging.yml` 的 `STAGING_URL`，并核对 staging 的 `APP_URL`。
-   上线前把 `apps/web/wrangler.jsonc` 生产段 `routes` 的 `configure-production-domain.invalid` 改为生产自定义域名
-   （与生产 `APP_URL` 的主机一致），并把 `.github/workflows/deploy-production.yml` 的 `PRODUCTION_URL` 改为 `https://<生产域名>`；
-   生产发布第一步（`scripts/production/check-production-domain.mjs`）会检查，占位或不一致会在迁移前失败。
+   上线前定好生产主域：核对 `apps/web/wrangler.jsonc` 生产段 `vars.APP_URL` 是 `https://<生产主域>`（生成时按 `--domain` 写入，
+   主域不同就改）；把生产段 `routes` 的 `configure-production-domain.invalid` 改为生产主域并保留 `custom_domain: true`
+   （需要 www 跳转时可再加对应的裸域或 www 一条）；把 `.github/workflows/deploy-production.yml` 的 `PRODUCTION_URL` 改为同一个
+   `https://<生产主域>`。生产发布第一步（`scripts/production/check-production-domain.mjs`）会检查，占位、非 https 站点根地址或
+   彼此不一致会在迁移前失败。
    按 `PROJECT_SETUP.md` 分别配置 web 和 jobs 的 Worker secrets、`SENTRY_DSN` 与发件设置。
    CI 将完整提交 SHA 用于 `APP_VERSION` 和 Sentry release，Sentry 上传凭据仅用于 source map。 [Sentry runbook](runbooks/sentry.md)
    [KV 创建权限](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/create/) ·
