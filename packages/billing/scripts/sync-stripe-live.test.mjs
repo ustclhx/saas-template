@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { plan } from '@saas/db'
-import { EXAMPLE_CATALOG } from '../src/catalog.ts'
 import {
   AMBIGUOUS_DATABASE,
   catalogTuples,
@@ -608,11 +607,27 @@ function mixedCatalog() {
       mapping: price.providerPriceId,
     })),
   )
-  // syncCatalog 的查询顺序：每个有价格的套餐先查套餐，再逐条查价格
-  const queue = plans.flatMap((p) => [
-    [p],
-    ...p.prices.map((price) => [{ ...price, planId: p.id }]),
-  ])
+  // 套餐条款检查（演练一次、syncCatalog 开头一次）：按目录顺序逐个查套餐，条款与目录一致，不再查价格
+  const terms = () =>
+    EXAMPLE_CATALOG.map((entry) => [
+      {
+        id: `terms-${entry.key}`,
+        key: entry.key,
+        type: entry.type,
+        credits: entry.credits,
+        creditExpiryDays: entry.creditExpiryDays,
+        rollover: entry.rollover,
+      },
+    ])
+  // syncCatalog 的查询顺序：每个有价格的套餐先查套餐，再逐条查价格，新价可售时再查同槽位的其他价格（这里没有）
+  const queue = [
+    ...terms(),
+    ...terms(),
+    ...plans.flatMap((p) => [
+      [p],
+      ...p.prices.flatMap((price) => [[{ ...price, planId: p.id }], []]),
+    ]),
+  ]
   const writes = []
   const where = () => {
     const result = queue.shift() ?? []
@@ -637,7 +652,8 @@ function mixedCatalog() {
           },
         }),
       }),
-    }),
+    }), // 本地切换在一个事务里完成；替身直接在同一个对象上执行
+    transaction: async (fn) => fn(db),
   }
   return { db, plans, writes }
 }
@@ -766,6 +782,7 @@ test('混合映射写入：账户前缀与演练确认的不一致，在首个 S
   assert.equal(stripe.calls.account, 1)
   assert.equal(stripe.calls.writes, 0)
   assert.equal(writes.length, 0)
+})
 
 test('部分旧价没能归档：命令行打印固定提示和数量，提示重跑', async () => {
   const { CatalogArchiveIncompleteError } = await import('../src/catalog.ts')
@@ -792,7 +809,7 @@ test('演练标出套餐条款变化：已有同步过价格的套餐改了积�
   })
   const lines = []
   await assert.rejects(
-    runLiveSync(config, {
+    runLiveSync(config, null, {
       connect: () => fake.db,
       provider: () => {
         throw new Error('no Stripe expected')
