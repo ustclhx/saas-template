@@ -338,7 +338,9 @@ test('creates an image, publishes it, then unpublishes and deletes it in My work
     await page.getByRole('button', { name: 'More settings' }).click()
     await expect(page.getByRole('combobox', { name: 'Aspect ratio' })).toBeVisible()
     await page.getByRole('button', { name: 'Generate', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: 'Generating, usually' })).toBeVisible()
+    await expect(
+      page.getByRole('status').filter({ hasText: message('studio_running') }),
+    ).toBeVisible()
     await shoot(page, 'studio-running', ['desktop'])
     expect(provider.submitted).toEqual([
       expect.objectContaining({
@@ -363,7 +365,7 @@ test('creates an image, publishes it, then unpublishes and deletes it in My work
     const dialog = page.getByRole('dialog', { name: 'Publish to gallery' })
     await expect(dialog.getByLabel('Title')).toHaveValue('A cabin in the mountains at dawn')
     await expect(dialog.getByTestId('studio-publish-quota')).toHaveText(
-      '20 / 20 publications left today',
+      message('studio_publish_quota').replace('{remaining}', '20').replace('{limit}', '20'),
     )
     await dialog.getByLabel('Title').fill('Mountain cabin')
     await dialog.getByRole('button', { name: 'Publish', exact: true }).click()
@@ -375,7 +377,7 @@ test('creates an image, publishes it, then unpublishes and deletes it in My work
     const card = page.getByRole('article', { name: 'Mountain cabin' })
     await expect(card.getByTestId('studio-work-state')).toHaveText('In review')
     await expect(page.getByTestId('studio-works-quota')).toHaveText(
-      '19 / 20 publications left today',
+      message('studio_publish_quota').replace('{remaining}', '19').replace('{limit}', '20'),
     )
     // SSR 首屏先于水合可见：重试点击直到筛选生效
     await expect(async () => {
@@ -475,7 +477,9 @@ test('image-to-video needs a reference image and blocks submission without enoug
     await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue(prompt)
     // 余额 0：提示余额不足并给出充值入口，生成按钮不可用
     const alert = page.getByRole('alert').filter({ hasText: 'Not enough credits' })
-    await expect(alert).toContainText('this needs 20, you have 0')
+    await expect(alert).toContainText(
+      message('studio_insufficient').replace('{cost}', '20').replace('{balance}', '0'),
+    )
     await expect(alert.getByRole('link', { name: 'Top up' })).toHaveAttribute(
       'href',
       `/app/${workspace.slug}/billing#credit-packs`,
@@ -496,7 +500,9 @@ test('image-to-video needs a reference image and blocks submission without enoug
     )
     await expect(page.getByRole('img', { name: 'Selected reference image' })).toBeVisible()
     await page.getByRole('button', { name: 'Generate', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: 'Generating, usually' })).toBeVisible()
+    await expect(
+      page.getByRole('status').filter({ hasText: message('studio_running') }),
+    ).toBeVisible()
     expect(provider.submitted).toEqual([
       expect.objectContaining({
         mode: 'video',

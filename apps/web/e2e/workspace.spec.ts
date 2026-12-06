@@ -7,6 +7,7 @@ import {
   fixtureDb,
   login,
   loginOtp,
+  message,
   seedWorkspaceSeats,
   simulateClientIp,
   verifyInvitation,
@@ -152,7 +153,7 @@ test('workspace creation, invitation entry and personal switching obey tenancy f
   await transferButton.click()
   const transferDialog = page.getByRole('alertdialog', { name: 'Transfer ownership?' })
   await expect(transferDialog).toContainText(
-    'Transfer ownership to Invited Member? You will become an admin.',
+    message('workspace_transfer_confirm_description').replace('{name}', 'Invited Member'),
   )
   await transferDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(transferDialog).toHaveCount(0)
@@ -183,7 +184,9 @@ test('workspace creation, invitation entry and personal switching obey tenancy f
   const removeButton = oldOwner.getByRole('button', { name: 'Remove', exact: true })
   await removeButton.click()
   const removeDialog = page.getByRole('alertdialog', { name: 'Remove member?' })
-  await expect(removeDialog).toContainText('Remove Workspace Owner from this workspace?')
+  await expect(removeDialog).toContainText(
+    message('workspace_remove_confirm_description').replace('{name}', 'Workspace Owner'),
+  )
   await removeDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(removeDialog).toHaveCount(0)
   await expect(removeButton).toBeFocused()

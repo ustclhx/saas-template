@@ -222,9 +222,9 @@ test('chat page picks a model, streams replies, stops and explains errors', asyn
 
     // 2. 错误码显示为可读提示
     for (const [status, code, text, billing] of [
-      [503, 'AI_PROVIDER_NOT_CONFIGURED', 'AI replies are not set up on this server yet.', 0],
-      [402, 'INSUFFICIENT_CREDITS', 'Not enough credits for this message.', 1],
-      [429, 'RATE_LIMITED', 'Too many messages.', 0],
+      [503, 'AI_PROVIDER_NOT_CONFIGURED', copy('chat_error_ai_provider_not_configured'), 0],
+      [402, 'INSUFFICIENT_CREDITS', copy('chat_error_insufficient_credits'), 1],
+      [429, 'RATE_LIMITED', copy('chat_error_rate_limited'), 0],
     ] as const) {
       await page.route('**/api/ai/chat', (route) =>
         route.fulfill({ status, json: { error: { code, message: code } } }),
