@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest'
 // holdReloadDuring(() => …) 里，或在交给「把参数原样交给 holdReloadDuring 的本地包装函数」（如后台退款页的 act）的函数里。
 // 只看包装函数名会被绕过：例如后台退款审批直接调用 review(...)、不经 act（#643 第 3 轮审查的反例）。
 // 认作包装的名字在文件里被内层同名覆盖时直接报错（不做作用域分析）。
-// 已知局限：只认 function 声明的包装函数，且入参须原样直接交给 holdReloadDuring；经变量转存、用箭头函数常量
+// 已知局限：带默认值的同名参数（如 function go(act = …)）仍可绕过同名覆盖检查。
+// 只认 function 声明的包装函数，且入参须原样直接交给 holdReloadDuring；经变量转存、用箭头函数常量
 // 定义的包装、或跨文件的包装都不认（会被报成未受保护，需要时改写成上面的形式），不会因此漏报。
 
 /** 服务端写函数（直接调用，或经 useStepUpCall 包装后调用） */
