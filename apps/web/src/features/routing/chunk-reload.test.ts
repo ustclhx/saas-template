@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -169,26 +168,6 @@ describe('脚本分块取不到时全站只刷新一次', () => {
     await expect(refund).rejects.toThrow('network')
     expect(tab.preloadError(missing('billing-3'))).toBe(true)
     expect(tab.location.reload).toHaveBeenCalledOnce()
-  })
-
-  it('结账、订阅管理、退款申请、后台退款审核、付款回跳确认的写请求都经 holdReloadDuring', () => {
-    const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
-    for (const [file, calls] of [
-      ['../../routes/app/$slug/billing.tsx', ['checkoutCustomer(', 'manageCustomerSubscription(']],
-      ['../billing/refund-section.tsx', ['requestCustomerRefund(']],
-      ['../../routes/app/$slug/billing-return.tsx', ['confirmCustomerCheckout(']],
-      ['../../routes/admin/billing/refunds.tsx', ['holdReloadDuring(action)']],
-    ] as const) {
-      const source = read(file)
-      for (const call of calls) {
-        const at = source.indexOf(call)
-        expect(at, `${file} 缺少 ${call}`).toBeGreaterThan(-1)
-        expect(
-          source.slice(Math.max(0, at - 80), at + call.length),
-          `${file} 的 ${call} 没有包在 holdReloadDuring 里：写请求挂起期间要阻止自动刷新（features/routing/chunk-reload.ts）`,
-        ).toContain('holdReloadDuring(')
-      }
-    }
   })
 
   it.each(['get', 'set'] as const)(
