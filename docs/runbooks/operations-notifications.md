@@ -64,13 +64,11 @@ Idempotency-Key: <event>:<sourceId>
 - 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`，拒收后写一条 `operations.rejected.<渠道>`
   （targetId 都是 `<event>:<sourceId>`）。已成功和已拒收的渠道会跳过。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
 - **按日认领（`webhook.failed`、`cache.failing`、`ops.heartbeat`）**：三者的来源编号都以 UTC 日期结尾（`webhook.failed` 是「登记 ID:日期」，`cache.failing` 是「`read` 或 `write`:日期」，心跳是 `heartbeat:<日期>`），
-  在发送前按事件、来源编号和渠道原子认领，**每个渠道每个 UTC 日最多送达一次**。两个消费者同时收到同一通知时，只有拿到认领的消费者发送；
-  另一个不发，按暂时失败交给队列稍后重试（不按成功确认），重试时看到已送达就跳过。
+  在发送前按事件、来源编号和渠道原子认领，**每个渠道每个 UTC 日最多送达一次**。两个消费者同时收到同一通知时，只有拿到认领的消费者发送。
   认领写入可追加的审计表并复用其唯一主键。明确未送达的暂时失败（如渠道返回 429）写释放记录，可在同日重新认领。
-  超时、断线、服务端结果不确定时保留认领并记 `operations.uncertain.<渠道>`，当天不再发。
-  **认领后没有任何结果记录**（认领提交后、发送前进程中断，或明确未发送后写释放记录失败）：认领 2 分钟内（`OPERATIONS_CLAIM_STALE_SECONDS`，单次发送超时 5 秒）按暂时失败交给队列重试；
-  超过 2 分钟视为失效，下一次重试写一条固定主键的释放记录（`meta.reason = stale_claim`，日志 `operations.claim_recovered`）后重新认领并补发。队列重试间隔 30、60、120、240、480 秒，第三次重试时已超过失效时长。
-  例外：发送成功后、写送达记录前进程中断时，接收端已收到但没有记录，失效后会再发一次（同日最多重复一次）；最后一次重试时认领仍在有效期内，按无法确认结束（记 `operations.unconfirmed`），当天这个渠道可能漏发。
+  超时、断线、服务端结果不确定时保留认领并记 `operations.uncertain.<渠道>`。进程退出或发送后审计写入中断也保留原认领，以免重复通知。
+  **代价**：认领之后、发送之前进程被打断（或明确未发送后写释放记录失败）时，这条认领没有结果、也不会失效，当天这个渠道不再发送这条通知；
+  对心跳来说就是当天这个渠道漏一次心跳，运维会看到当天没收到，次日换新键照常发送。
   渠道明确拒收沿用拒收审计和死信处理。下一 UTC 日仍失败时使用新键，可再次通知。其他运营事件沿用原有渠道重试规则。
   `webhook.failed` 的 `sourceId` 使用通知登记 ID 和日期（`<deliveryId>:<YYYY-MM-DD>`）。发布过渡期旧版 Web 发出的 `<deliveryId>:<尝试次数>`
   在 jobs 队列入口换成「登记 ID:消息入队的 UTC 日期」，当天旧版已按旧键送达的渠道也算已送达，所以新旧版本混跑时同日仍只发一次。
@@ -84,7 +82,7 @@ Idempotency-Key: <event>:<sourceId>
   `select provider, provider_event_id, type, status, attempts, error, received_at, processed_at from webhook_event where id = '<登记 ID>'`。
   后台「Webhook 事件」页（`/admin/billing/webhooks`）只能按空间筛选，列表显示的是支付平台的事件 ID（`provider_event_id`），
   不能直接按登记 ID 搜；先用上面的查询拿到 `provider_event_id`，再到该页或支付平台后台对照。次日仍失败会用新键重新通知。
-- **到了队列重试上限**（第 6 次尝试）：`webhook.failed` 与 `cache.failing` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
+- **到了队列重试上限**（第 6 次尝试）：`webhook.failed`、`cache.failing`、`ops.heartbeat` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
   按无法确认结束：确认消息、记 `operations.unconfirmed`，不进死信、不发「死信」告警，当天不再重发；还有明确失败的渠道时照常进死信。
   其他运营事件到上限照常进死信。
 
@@ -140,7 +138,7 @@ Idempotency-Key: <event>:<sourceId>
 
 - 心跳自己的送达不计入 `delivered24h` 与 `lastDeliveredAt`：渠道断了一天、刚恢复的那天，`lastDeliveredAt` 仍停在中断前最后一条告警，能看出中断。
 - 心跳按日认领，规则同上面「失败与重试」：渠道拒收（配置错误）直接进死信，明确未送达（429 等）重试耗尽后进死信，两者都计入次日的 `failed24h`；
-  发送结果无法确认（超时、断线、5xx）按无法确认结束，不进死信、不计入 `failed24h`。心跳进死信时**不再连带发送「死信」告警**：渠道坏了时那条告警同样发不出去，
-  第二天收不到心跳就是信号。
+  发送结果无法确认（超时、断线、5xx）按无法确认结束，不进死信、不计入 `failed24h`；认领后、发送前被打断时当天这个渠道漏一次。
+  心跳进死信时**不再连带发送「死信」告警**：渠道坏了时那条告警同样发不出去，第二天收不到心跳就是信号。
 
 staging / 生产的地址与密钥由运营者在各自环境后台手工填写，不写入仓库或 Wrangler 配置。
