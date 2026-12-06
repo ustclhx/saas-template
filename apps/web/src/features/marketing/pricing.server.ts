@@ -1,7 +1,7 @@
 import { createPaymentRuntime } from '@saas/billing'
-import { AppError } from '@saas/shared'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
+import { readinessOrClosed } from '../billing/payment-readiness.server.ts'
 import { createPricingCache } from './pricing-data.ts'
 import { readPricingCatalog } from './pricing-read.ts'
 import { pricingSnapshot } from './pricing-snapshot.ts'
@@ -13,17 +13,13 @@ export async function readMarketingPricing(
   runtime: Pick<WebRuntime, 'publicDb' | 'config' | 'cache'>,
 ) {
   const catalog = await readCached(() => readPricingCatalog(runtime.publicDb))
-  let providers: ReturnType<typeof createPaymentRuntime>['readiness']
-  try {
-    providers = createPaymentRuntime(runtime.config, templateConfig.billing.providers, {
+  // 公开页面保留定价内容，支付未配置或配置错误时关闭全部购买入口。
+  const providers = readinessOrClosed(() =>
+    createPaymentRuntime(runtime.config, templateConfig.billing.providers, {
       appId: templateConfig.billing.appId,
       cache: runtime.cache,
-    }).readiness
-  } catch (error) {
-    if (!(error instanceof AppError) || error.status !== 503) throw error
-    // 公开页面保留定价内容，支付配置错误时关闭全部购买入口。
-    providers = templateConfig.billing.providers.map((id) => ({ id, available: false }))
-  }
+    }),
+  )
   return {
     ...catalog,
     providers,

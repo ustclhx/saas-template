@@ -49,7 +49,15 @@ export const getCustomerRefunds = createServerFn({ method: 'GET' })
   .inputValidator(workspace)
   .handler(async ({ context }) => {
     if (context.member.role !== 'owner') return null
-    const payments = await listRefundablePayments(options(context.db), {
+    // 列出可退款付款只读本地记录，不需要支付渠道、不发通知：收款关闭时账单页照常显示；
+    // 提交退款仍走 options()，支付未配置时按 503 拒绝
+    const listing = {
+      db: context.db,
+      providers: {},
+      config: templateConfig.billing,
+      notify: async () => {},
+    }
+    const payments = await listRefundablePayments(listing, {
       userId: context.user.id,
       workspaceId: context.workspace.id,
     })

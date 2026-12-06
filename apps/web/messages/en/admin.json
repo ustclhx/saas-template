@@ -160,6 +160,7 @@
   "admin_billing_administration": "Billing administration",
   "admin_payment_mode": "Payment mode:",
   "admin_configured": "Configured",
+  "admin_payment_mode_unset": "Not configured or invalid — payments disabled",
   "admin_unavailable_provider_is_not_configured": "Unavailable — provider is not configured",
   "admin_payments": "Payments",
   "admin_refunded": "Refunded",
