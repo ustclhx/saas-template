@@ -233,8 +233,9 @@ const SCRIPT = fileURLToPath(new URL('./sync-stripe-live.ts', import.meta.url))
 const FAKE_SECRET = 'Fict1onalPass'
 const FAKE_HOST = 'secret-db.internal.example'
 const nested = `postgres://leak:${FAKE_SECRET}@${FAKE_HOST}:5432/prod`
-function runCli(env) {
-  const result = spawnSync(process.execPath, ['--experimental-strip-types', SCRIPT], {
+const PROBE_SCRIPT = fileURLToPath(new URL('./test/sync-stripe-live-probe.ts', import.meta.url))
+function runCli(env, script = SCRIPT) {
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', script], {
     env: { PATH: process.env.PATH, ...env },
     encoding: 'utf8',
     timeout: 60_000,
@@ -315,9 +316,18 @@ test('目录里格式不对的占位编号（如 unsynced:stripe:bad id）同样
   assert.ok(!lines.includes("bad id'x"), lines)
 })
 
-test('入口装上了输出遮挡：只供测试的探针经真实入口打印虚构连接串，输出已遮挡（入口少了 redactConsoleOutput() 就会露出）', () => {
+test('正式入口的启动函数装上了输出遮挡：测试包装入口在遮挡后打印虚构连接串，输出已遮挡（main() 少了 redactConsoleOutput() 就会露出）', () => {
   const quoted = `postgresql://leak:ab'${FAKE_SECRET}@${FAKE_HOST}/prod`
-  const { out } = runCli({ BILLING_SYNC_REDACTION_PROBE: quoted })
+  const { out } = runCli({ REDACTION_PROBE: quoted }, PROBE_SCRIPT)
   assert.ok(out.includes('redaction probe: [REDACTED]'), out)
   assertNoLeak(out, "ab'")
+})
+
+test('正式入口不认探针：设了探针变量也不打印探针值', () => {
+  const { out } = runCli({
+    REDACTION_PROBE: 'probe-marker',
+    BILLING_SYNC_REDACTION_PROBE: 'probe-marker',
+  })
+  assert.ok(!out.includes('probe-marker'), out)
+  assert.ok(!out.includes('redaction probe'), out)
 })

@@ -205,12 +205,13 @@ export function failureLines(error: unknown): string[] {
   return ['Live Stripe sync failed']
 }
 
-if (isMain(import.meta.url)) {
-  // 所有标准输出与错误输出都过一道连接信息遮挡；未捕获错误也只打印固定文本
+/**
+ * 命令行入口：先给全部标准输出与错误输出装上连接信息遮挡，未捕获错误也只打印固定文本。
+ * afterGuard 只供测试包装入口（scripts/test/）在遮挡装好后打印探针，正式入口不传。
+ */
+export async function main(options: { afterGuard?: () => void } = {}) {
   redactConsoleOutput()
-  // 只供测试：确认入口确实装上了遮挡（命令行用例经它打印一条虚构连接串，入口少了上一行就会原样露出）
-  if (process.env.BILLING_SYNC_REDACTION_PROBE)
-    console.log(`redaction probe: ${process.env.BILLING_SYNC_REDACTION_PROBE}`)
+  options.afterGuard?.()
   const unexpected = () => {
     console.error('Live Stripe sync failed (unexpected error)')
     process.exit(1)
@@ -232,3 +233,5 @@ if (isMain(import.meta.url)) {
     process.exitCode = 1
   }
 }
+
+if (isMain(import.meta.url)) await main()
