@@ -438,7 +438,8 @@ export async function deliverOperations(
     await db.insert(auditLog).values(record(sentAction(channel)))
   }
   // 暂时失败全是「结果无法确认」时单独标出：队列到了重试上限按无法确认结束，不进死信
-  if (transient.length && uncertain.length === transient.length)
+  // 有渠道明确拒收时照原策略（拒收进死信），不能被别的渠道的「无法确认」一起确认掉
+  if (transient.length && uncertain.length === transient.length && rejected.length === 0)
     throw new AppError('OPERATIONS_DELIVERY_UNCONFIRMED', 'Operations delivery is unconfirmed', {
       status: 503,
       details: { unconfirmed: uncertain },

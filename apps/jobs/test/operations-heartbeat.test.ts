@@ -10,10 +10,15 @@ import {
   parseOperationsMessage,
 } from '../src/notifications/operations.ts'
 
+const settings = vi.hoisted(
+  () =>
+    ({
+      'operations.webhookUrl': 'https://offline.example.test/operations',
+    }) as Record<string, string>,
+)
 vi.mock('@saas/db', async (original) => ({
   ...(await original<typeof import('@saas/db')>()),
-  getSetting: async (_ctx: unknown, key: string) =>
-    key === 'operations.webhookUrl' ? 'https://offline.example.test/operations' : '',
+  getSetting: async (_ctx: unknown, key: string) => settings[key] ?? '',
 }))
 
 // 统计口径是全库计数：其他用例也可能写审计或死信，这里按插入前后的差值断言。
@@ -292,5 +297,28 @@ it('五次 429 之后第六次遇到 503：抛「无法确认」，交给队列�
     expect(fetch).toHaveBeenCalledTimes(6)
   } finally {
     fetch.mockRestore()
+  }
+})
+
+it('同一告警一个渠道无法确认、另一个渠道明确拒收：不按无法确认结束，照原策略交给死信', async () => {
+  const event = { event: 'webhook.failed' as const, sourceId: `${marker}-mixed-fail:2026-12-04` }
+  settings['operations.discordWebhookUrl'] = 'https://discord.example.test/api/webhooks/1/x'
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input) =>
+      String(input).includes('discord')
+        ? new Response(null, { status: 400 })
+        : new Response(null, { status: 503 }),
+    )
+  try {
+    const error = await deliverOperations(db, event).then(
+      () => null,
+      (e: unknown) => e,
+    )
+    expect(error).not.toBeNull()
+    expect(error).not.toMatchObject({ code: 'OPERATIONS_DELIVERY_UNCONFIRMED' })
+  } finally {
+    fetch.mockRestore()
+    delete settings['operations.discordWebhookUrl']
   }
 })
