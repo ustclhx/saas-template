@@ -211,6 +211,8 @@ test('Neon 原始意见必须是文件路径或链接', () => {
     '/Users/me/evidence/neon/',
     '$EVIDENCE_DIR/neon.md',
     '证据库：证据/2026-12-04/复审.md',
+    '私有记录 `$EVIDENCE_DIR/pages/copy-review.md`（Gemini 4 Neon，两次）',
+    'evidence/neon.md(第二轮)',
   ])
     assert.deepEqual(withNeon(neon), [], neon)
 })
