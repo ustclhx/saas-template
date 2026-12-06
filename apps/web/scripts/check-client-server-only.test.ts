@@ -54,15 +54,27 @@ describe('客户端包不得打包服务端依赖', () => {
     ])
   })
 
-  it('缺少或无法解析 sourcemap 的脚本只放行纯转发，含实际代码时报出', () => {
+  it('缺少、无法解析或来源列表为空的 sourcemap：只放行纯转发，含实际代码时报出', () => {
     dir = mkdtempSync(join(tmpdir(), 'client-server-only-'))
     script('assets/forward-1.js', 'import{p as e}from"./client-1.js";export{e as getCount};')
     script('assets/code-2.js', 'const b=Buffer.allocUnsafe(1);export{b};')
     script('assets/broken-3.js', 'const b=Buffer.allocUnsafe(1);export{b};', '{not json')
     script('assets/forward-broken-4.js', 'export{a}from"./a.js";', '{not json')
+    // 能读成 JSON、但来源列表为空或含 null / 空字符串的映射同样无法核对来源
+    script('assets/empty-5.js', 'const b=Buffer.allocUnsafe(1);export{b};', [])
+    script(
+      'assets/null-6.js',
+      'const b=Buffer.allocUnsafe(1);export{b};',
+      JSON.stringify({ version: 3, sources: [null], mappings: 'AAAA' }),
+    )
+    script('assets/blank-7.js', 'const b=Buffer.allocUnsafe(1);export{b};', [''])
+    script('assets/forward-empty-8.js', 'export{a}from"./a.js";', [])
     expect(findServerOnlyModules(dir)).toEqual([
+      { file: join('assets', 'blank-7.js'), reason: 'invalid-sourcemap' },
       { file: join('assets', 'broken-3.js'), reason: 'invalid-sourcemap' },
       { file: join('assets', 'code-2.js'), reason: 'missing-sourcemap' },
+      { file: join('assets', 'empty-5.js'), reason: 'invalid-sourcemap' },
+      { file: join('assets', 'null-6.js'), reason: 'invalid-sourcemap' },
     ])
   })
 

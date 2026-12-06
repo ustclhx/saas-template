@@ -3,7 +3,7 @@
 // （如 postgres 的 Buffer.allocUnsafe），抛 Buffer is not defined，整页交互失效，还会把服务端实现暴露给浏览器。
 // 常见原因：*.functions.ts 等会进客户端的文件，模块顶层引用了服务端模块（处理函数以外的函数、typeof 服务端函数）。
 // 只按 sourcemap 判断（代码里的普通文字不算）；扫描客户端产物目录下全部 .js / .mjs（含子目录，不受营销预渲染开关影响）；
-// 缺少或无法解析 sourcemap 的脚本，除纯 import/export 转发外一律报出，避免因缺映射漏判。
+// 缺少、无法解析或来源列表为空（含 null、空字符串）的 sourcemap，除纯 import/export 转发外一律报出，避免因缺映射漏判。
 // 用法：node scripts/check-client-server-only.mjs [客户端产物目录]；Cloudflare 构建（dist/client）与
 // 自托管构建（.output/public，在清理公开 sourcemap 之前）都会执行。
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -45,10 +45,17 @@ export function isForwardOnly(code) {
   return statements.every((part) => FORWARD_STATEMENT.test(part))
 }
 
+/**
+ * 读出可用来核对来源的 sourcemap：sources 必须是非空数组，且每一项都是非空字符串。
+ * 空列表、null 或空字符串的来源对应不到文件，无法核对打包了什么，按「没有映射」处理。
+ */
 function readMap(path) {
   try {
     const map = JSON.parse(readFileSync(path, 'utf8'))
-    return Array.isArray(map?.sources) ? map : null
+    const sources = map?.sources
+    if (!Array.isArray(sources) || sources.length === 0) return null
+    if (!sources.every((source) => typeof source === 'string' && source.trim() !== '')) return null
+    return map
   } catch {
     return null
   }
@@ -111,7 +118,7 @@ if (isMain(import.meta.url)) {
         v.reason === 'missing-sourcemap'
           ? `  - ${v.file}：缺少 sourcemap，无法核对打包来源`
           : v.reason === 'invalid-sourcemap'
-            ? `  - ${v.file}：sourcemap 无法解析，无法核对打包来源`
+            ? `  - ${v.file}：sourcemap 无法解析或来源列表为空，无法核对打包来源`
             : `  - ${v.file}：含 ${v.package}（${v.source}）`,
       )
     process.exitCode = 1
