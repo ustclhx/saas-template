@@ -207,12 +207,14 @@ function diffPath(raw, prefix) {
   return path.startsWith(prefix) ? path.slice(prefix.length) : path
 }
 
-/** 解析 `git diff -U0`：每个文件的删去行与新增行 */
+/** 解析 `git diff -U0`：每个文件的删去行与新增行，以及它们在改动前后文件里的行号 */
 export function parseDiff(diff) {
   const files = new Map()
   let current = null
   let oldPath = null
   let inHeader = false
+  let oldNo = 0
+  let newNo = 0
   for (const line of diff.split('\n')) {
     if (line.startsWith('diff --git ')) {
       inHeader = true
@@ -223,25 +225,48 @@ export function parseDiff(diff) {
     } else if (inHeader && line.startsWith('+++ ')) {
       const path = diffPath(line.slice(4), 'b/') ?? oldPath
       if (path) {
-        if (!files.has(path)) files.set(path, { removed: [], added: [] })
+        if (!files.has(path))
+          files.set(path, { removed: [], added: [], removedAt: [], addedAt: [] })
         current = files.get(path)
       }
     } else if (line.startsWith('@@')) {
       inHeader = false
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+      oldNo = Number(hunk?.[1] ?? 0)
+      newNo = Number(hunk?.[2] ?? 0)
     } else if (!inHeader && current && line.startsWith('-')) {
       current.removed.push(line.slice(1))
+      current.removedAt.push(oldNo++)
     } else if (!inHeader && current && line.startsWith('+')) {
       current.added.push(line.slice(1))
+      current.addedAt.push(newNo++)
     }
   }
   return files
 }
 
-function copyWords(lines, extract) {
+/**
+ * 整个文件逐行算出「这一行开头是否在跨行注释里」（下标从 1 起，对应行号）。
+ * diff 只给改动行，跨行注释（含 JSX 的 {/* … *\/}）中间的行看不到开头的 /*，要靠完整文件判断。
+ */
+export function commentStates(content) {
+  const states = [false]
+  let inComment = false
+  for (const line of content.split('\n')) {
+    states.push(inComment)
+    inComment = stripComments(line, inComment)[1]
+  }
+  return states
+}
+
+function copyWords(lines, extract, startsInComment) {
   const counts = new Map()
   let inComment = false
   let continuation = false
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
+    // 有完整文件时按文件里的位置判断；没有时把以 * 开头的行（跨行注释的中间行）也当注释
+    if (startsInComment) inComment = startsInComment[index] ?? inComment
+    else if (!inComment && /^\s*\*(?!\*?\/)/.test(line)) continue
     const [code, still] = stripComments(line, inComment)
     inComment = still
     const values = extract(code, continuation)
@@ -256,9 +281,14 @@ function copyWords(lines, extract) {
 }
 
 /** 删去与新增的文案词（含次数）不同则返回第一个不同的词 */
-function firstCopyDifference({ removed, added }, extract) {
-  const before = copyWords(removed, extract)
-  const after = copyWords(added, extract)
+function firstCopyDifference({ removed, added, removedAt, addedAt }, extract, source) {
+  const at = (states, lines) => states && lines?.map((line) => states[line] ?? false)
+  const before = copyWords(
+    removed,
+    extract,
+    at(source?.before && commentStates(source.before), removedAt),
+  )
+  const after = copyWords(added, extract, at(source?.after && commentStates(source.after), addedAt))
   for (const [word, count] of after)
     if (before.get(word) !== count) return { word, kind: '新增或改为' }
   for (const [word, count] of before)
@@ -266,8 +296,11 @@ function firstCopyDifference({ removed, added }, extract) {
   return null
 }
 
-/** 返回改了界面文字的文件及原因 */
-export function findUiCopyChanges(files, diff = '') {
+/**
+ * 返回改了界面文字的文件及原因。sources：路径 → { before, after } 完整文件内容，
+ * 用来判断改动行是否在跨行注释里；缺省时退回只看改动行本身。
+ */
+export function findUiCopyChanges(files, diff = '', sources = new Map()) {
   const parsed = parseDiff(diff)
   const hits = []
   for (const path of files) {
@@ -282,7 +315,7 @@ export function findUiCopyChanges(files, diff = '') {
         : null
     const change = extract && parsed.get(path)
     if (!change) continue
-    const difference = firstCopyDifference(change, extract)
+    const difference = firstCopyDifference(change, extract, sources.get(path))
     if (difference)
       hits.push({ path, reason: `${difference.kind}文字「${difference.word.slice(0, 60)}」` })
   }
@@ -373,8 +406,8 @@ const FIX = [
 ].join('\n')
 
 /** @returns {{ ok: boolean, message: string }} */
-export function checkUiCopyReview({ body, files, diff = '' }) {
-  const hits = findUiCopyChanges(files, diff)
+export function checkUiCopyReview({ body, files, diff = '', sources }) {
+  const hits = findUiCopyChanges(files, diff, sources)
   if (hits.length === 0) return { ok: true, message: '本次没有改界面文字，不要求复审记录。' }
   const list = hits.map((hit) => `  - ${hit.path}（${hit.reason}）`).join('\n')
   const section = extractSection(body)
@@ -408,7 +441,19 @@ export function collectChanges(base, cwd = process.cwd()) {
     ['diff', '-U0', '--no-color', '--no-ext-diff', range, '--', ...DIFF_PATHSPECS],
     cwd,
   )
-  return { files, diff }
+  // 改动前后的完整文件：判断改动行是否落在跨行注释里（三点 diff 的「改动前」是合并基点）
+  const mergeBase = git(['merge-base', base, 'HEAD'], cwd).trim()
+  const show = (ref, path) => {
+    try {
+      return git(['show', `${ref}:${path}`], cwd)
+    } catch {
+      return ''
+    }
+  }
+  const sources = new Map()
+  for (const path of parseDiff(diff).keys())
+    sources.set(path, { before: show(mergeBase, path), after: show('HEAD', path) })
+  return { files, diff, sources }
 }
 
 function main(argv, env) {
@@ -419,8 +464,8 @@ function main(argv, env) {
     )
     process.exit(2)
   }
-  const { files, diff } = collectChanges(values.base)
-  const result = checkUiCopyReview({ body: env.PR_BODY ?? '', files, diff })
+  const { files, diff, sources } = collectChanges(values.base)
+  const result = checkUiCopyReview({ body: env.PR_BODY ?? '', files, diff, sources })
   if (result.ok) {
     console.log(result.message)
   } else {
