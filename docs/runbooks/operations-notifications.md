@@ -57,20 +57,22 @@ Idempotency-Key: <event>:<sourceId>
 - **4xx（408、429 除外）是渠道配置错误**（地址或凭据不对），记为 `OPERATIONS_<渠道>_REJECTED`，不可重试：
   这条通知直接进死信，日志记 `operations.channel_rejected`（只含渠道和状态码）。死信消费者为它发「死信」告警时
   若同一渠道再次拒收，死信已落库即确认，不会每分钟重投到同一个坏渠道。改正后台配置后，之后的通知恢复投递。
-- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`）。按日认领的两种告警（`webhook.failed`、`cache.failing`）以外的事件按队列策略重试，耗尽后进入死信；
-  这两种告警只有明确没发出（429、Telegram 返回 `ok: false`）才在同日重发，其余见下面「发送结果无法确认」。
+- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`）。按日认领的三种事件（`webhook.failed`、`cache.failing`、`ops.heartbeat`）以外的事件按队列策略重试，耗尽后进入死信；
+  这三种事件只有明确没发出（429、Telegram 返回 `ok: false`）才在同日重发，重试耗尽仍没发出就进死信；其余见下面「发送结果无法确认」。
 - 同一条通知依次尝试全部已配置渠道，一个渠道失败不影响其他渠道收到；都试过之后，有暂时失败就整条重试，
   只剩拒收就按终态进死信。
 - 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`，拒收后写一条 `operations.rejected.<渠道>`
   （targetId 都是 `<event>:<sourceId>`）。已成功和已拒收的渠道会跳过。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
-- **按日认领（`webhook.failed` 与 `cache.failing`）**：两者的来源编号都以 UTC 日期结尾（`webhook.failed` 是「登记 ID:日期」，`cache.failing` 是「`read` 或 `write`:日期」），
-  在发送前按事件、来源编号和渠道原子认领。两个消费者同时收到同一通知时，只有拿到认领的消费者发送。
+- **按日认领（`webhook.failed`、`cache.failing`、`ops.heartbeat`）**：三者的来源编号都以 UTC 日期结尾（`webhook.failed` 是「登记 ID:日期」，`cache.failing` 是「`read` 或 `write`:日期」，心跳是 `heartbeat:<日期>`），
+  在发送前按事件、来源编号和渠道原子认领，**每个渠道每个 UTC 日最多送达一次**。两个消费者同时收到同一通知时，只有拿到认领的消费者发送。
   认领写入可追加的审计表并复用其唯一主键。明确未送达的暂时失败（如渠道返回 429）写释放记录，可在同日重新认领。
   超时、断线、服务端结果不确定时保留认领并记 `operations.uncertain.<渠道>`。进程退出或发送后审计写入中断也保留原认领，以免重复通知。
+  **代价**：认领之后、发送之前进程被打断（或明确未发送后写释放记录失败）时，这条认领没有结果、也不会失效，当天这个渠道不再发送这条通知；
+  对心跳来说就是当天这个渠道漏一次心跳，运维会看到当天没收到，次日换新键照常发送。
   渠道明确拒收沿用拒收审计和死信处理。下一 UTC 日仍失败时使用新键，可再次通知。其他运营事件沿用原有渠道重试规则。
   `webhook.failed` 的 `sourceId` 使用通知登记 ID 和日期（`<deliveryId>:<YYYY-MM-DD>`）。发布过渡期旧版 Web 发出的 `<deliveryId>:<尝试次数>`
   在 jobs 队列入口换成「登记 ID:消息入队的 UTC 日期」，当天旧版已按旧键送达的渠道也算已送达，所以新旧版本混跑时同日仍只发一次。
-- **发送结果无法确认（`webhook.failed` 与 `cache.failing`）**：第一次遇到超时、断线或 5xx 时记 `operations.uncertain.<渠道>` 并让队列重试一次；
+- **发送结果无法确认（`webhook.failed`、`cache.failing`、`ops.heartbeat`）**：第一次遇到超时、断线或 5xx 时记 `operations.uncertain.<渠道>` 并让队列重试一次；
   重试时该渠道当天已有认领，不再发送（避免重复告警），队列确认消息并记 `operations.unconfirmed`（日志带来源键和渠道），
   不记 `operations.delivered`，也不进死信。排查：在日志里搜 `operations.unconfirmed`，或查审计
   `select created_at, action, target_id from audit_log where action like 'operations.uncertain.%' order by created_at desc limit 50`；
@@ -80,7 +82,7 @@ Idempotency-Key: <event>:<sourceId>
   `select provider, provider_event_id, type, status, attempts, error, received_at, processed_at from webhook_event where id = '<登记 ID>'`。
   后台「Webhook 事件」页（`/admin/billing/webhooks`）只能按空间筛选，列表显示的是支付平台的事件 ID（`provider_event_id`），
   不能直接按登记 ID 搜；先用上面的查询拿到 `provider_event_id`，再到该页或支付平台后台对照。次日仍失败会用新键重新通知。
-- **到了队列重试上限**（第 6 次尝试）：`webhook.failed` 与 `cache.failing` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
+- **到了队列重试上限**（第 6 次尝试）：`webhook.failed`、`cache.failing`、`ops.heartbeat` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
   按无法确认结束：确认消息、记 `operations.unconfirmed`，不进死信、不发「死信」告警，当天不再重发；还有明确失败的渠道时照常进死信。
   其他运营事件到上限照常进死信。
 
@@ -109,7 +111,7 @@ Idempotency-Key: <event>:<sourceId>
 渠道坏了时告警本身也发不出来，所以每天发一条心跳：**收不到心跳就说明渠道或定时任务出了问题**。
 
 - **时间**：每天 UTC 03:00（北京时间 11:00），挂在已有的每日维护触发器（`0 3 * * *`，与空间清理、每日指标同组）上，
-  不另占 Cron 触发器，避开 04:00 的每日计费任务。按 UTC 日去重（`sourceId` 为 `heartbeat:<YYYY-MM-DD>`），同一天重跑不会重复送达。
+  不另占 Cron 触发器，避开 04:00 的每日计费任务。按 UTC 日去重（`sourceId` 为 `heartbeat:<YYYY-MM-DD>`）：与付款失败、缓存告警相同，发送前按「日期 + 渠道」原子认领，同一天重跑或并发重投都只送达一次；发送结果无法确认（超时、断线、5xx）时当天不再补发。
 - **路径**：与告警完全相同（events 队列 → 已配置的全部渠道），使用同一份渠道配置。
 - **字段**（只有计数与时间，不含空间、用户或渠道地址）：
 
@@ -135,7 +137,8 @@ Idempotency-Key: <event>:<sourceId>
 ```
 
 - 心跳自己的送达不计入 `delivered24h` 与 `lastDeliveredAt`：渠道断了一天、刚恢复的那天，`lastDeliveredAt` 仍停在中断前最后一条告警，能看出中断。
-- 心跳本身投递失败照常进入死信（计入次日的 `failed24h`），但**不再连带发送「死信」告警**：渠道坏了时那条告警同样发不出去，
-  第二天收不到心跳就是信号。
+- 心跳按日认领，规则同上面「失败与重试」：渠道拒收（配置错误）直接进死信，明确未送达（429 等）重试耗尽后进死信，两者都计入次日的 `failed24h`；
+  发送结果无法确认（超时、断线、5xx）按无法确认结束，不进死信、不计入 `failed24h`；认领后、发送前被打断时当天这个渠道漏一次。
+  心跳进死信时**不再连带发送「死信」告警**：渠道坏了时那条告警同样发不出去，第二天收不到心跳就是信号。
 
 staging / 生产的地址与密钥由运营者在各自环境后台手工填写，不写入仓库或 Wrangler 配置。
