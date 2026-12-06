@@ -175,3 +175,17 @@ test('对照目标提交：目标还没有基线时以目标上的实际扫描�
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('首尾锚定的正则按整句比：/^张$/ 命中单字文案，/^Cancel$/ 与整句相同；只锚开头仍按前缀', () => {
+  const [single] = literalsInLine('expect(unit).toMatch(/^张$/)')
+  assert.deepEqual(single, { text: '张', exact: true })
+  assert.equal(matchMessage(single, messages), 'chat_ui_unit_image')
+  const [whole] = literalsInLine(
+    'getByRole("button", { name: /^Cancel$/ })'.replace('"button", ', ''),
+  )
+  assert.equal(whole?.exact, true)
+  assert.equal(matchMessage(whole, messages), 'common_cancel')
+  const [prefixOnly] = literalsInLine('getByLabel(/^Internal/)')
+  assert.equal(prefixOnly?.exact, false)
+  assert.equal(matchMessage(prefixOnly, messages), undefined)
+})

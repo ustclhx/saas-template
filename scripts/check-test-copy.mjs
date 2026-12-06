@@ -74,7 +74,7 @@ export function stripLineComment(line) {
 /** 模块名与路径（import、vi.mock、typeof import 的参数）不是界面文字 */
 const MODULE_SPECIFIER = /^(?:@[\w.-]+\/[\w./-]*|\.{1,2}\/\S*|node:\S+|[\w.-]+\/[\w./-]+)$/
 
-/** 一行里的候选文字：引号字符串、模板字符串的固定开头、正则字面量 ^ 之后的固定前缀 */
+/** 一行里的候选文字：引号字符串、模板字符串的固定开头、正则字面量 ^ 之后的固定前缀（/^…$/ 全是固定文字时按整句） */
 export function literalsInLine(raw) {
   const trimmed = raw.trim()
   if (/^(\/\/|\*|\/\*|import\b|export\s.*\bfrom\b)/.test(trimmed)) return []
@@ -89,8 +89,10 @@ export function literalsInLine(raw) {
     out.push({ text, exact: match[3] === undefined || !body.includes('${') })
   }
   for (const match of line.matchAll(/(?:^|[(,=:!&|?\s])\/\^((?:[^/\\\n]|\\.)+)\/[dgimsuy]*/g)) {
-    const prefix = /^[^\\[\]().*+?{}|$^]*/.exec(match[1] ?? '')?.[0] ?? ''
-    out.push({ text: prefix, exact: false })
+    const body = match[1] ?? ''
+    const prefix = /^[^\\[\]().*+?{}|$^]*/.exec(body)?.[0] ?? ''
+    // /^张$/ 这类首尾都锚定、中间全是固定文字的正则等于整句比较，按完整文案比
+    out.push({ text: prefix, exact: body.slice(prefix.length) === '$' })
   }
   return out
 }
