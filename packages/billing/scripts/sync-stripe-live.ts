@@ -29,7 +29,7 @@ import {
  *   Stripe 上已归档的价格不会被重新标为可售。目录外的价格（含整档移除的套餐）单独标注、不计入新增。
  * - 标准输出与错误输出统一遮挡连接信息（@saas/shared 的 redactConsoleOutput）；库名歧义只给固定提示。
  * - 订阅卡账单站名（template.config.ts 的 billing.statementSuffix）：新建的订阅商品带「账户缩短前缀 后缀」描述，已有商品保持原样，
- *   积分包不带。演练不读 Stripe 账户：本地已有映射的标保持原样；本地全是占位的标本地无法确认、写入时以远端为准，并按
+ *   积分包不带。演练不读 Stripe 账户：目录内价格全部已映射的标保持原样；还有占位价格的标本地无法确认、写入时以远端为准，并按
  *   BILLING_SYNC_STATEMENT_PREFIX（已核对的账户缩短前缀）给出若新建时的描述；描述不合格（5–22 个字符、不含 <>\\'"*）标为问题。
  *   写入只读一次账户前缀，与显式前缀不一致、缺前缀或描述不合格都在首次写请求前退出，核对过的前缀用于整次执行。
  * - 只读显式注入的进程环境（不读 .env.local），生产密钥不落盘。
@@ -89,7 +89,7 @@ export interface LiveSyncRow {
 
 /** 本地价格全是占位时：演练不读 Stripe，确认不了商品是否已在 Stripe 上 */
 export const UNCONFIRMED =
-  'no local mapping, cannot confirm locally whether the Stripe product exists; Stripe decides at write time (an existing product is kept as is)'
+  'some catalog prices are not mapped locally, cannot confirm locally whether the Stripe product exists; Stripe decides at write time (an existing product is kept as is)'
 
 export interface DescriptorOptions {
   /** template.config.ts 的 billing.statementSuffix；null 表示不设描述 */
@@ -99,8 +99,9 @@ export interface DescriptorOptions {
 }
 
 /**
- * 每个目录内订阅套餐的商品描述：本地已有映射价格的套餐，商品已在 Stripe 上，保持原样；
- * 本地价格全是占位的套餐，演练只读本地库，确认不了 Stripe 上是否已有商品（例如上次写入中断）：
+ * 每个目录内订阅套餐的商品描述：目录内价格全部已映射的套餐不会新建商品，保持原样；
+ * 只要还有一条目录内价格是占位，同步就可能新建商品（手工映射的价格可能挂在别的商品编号下，
+ * 占位价格仍会去找自己的确定性商品编号），演练只读本地库，确认不了 Stripe 上是否已有商品：
  * 标为「本地无法确认，写入时以远端为准」，只给出「若新建」时的描述（与写入时创建商品用同一个 subscriptionStatementDescriptor），
  * 远端已有的商品写入时保持原样；描述不合格记为问题。
  */
@@ -126,8 +127,10 @@ export function describeStatementDescriptors(
   const problems: string[] = []
   const newProducts: string[] = []
   for (const key of keys) {
-    const mapped = rows.some((row) => row.key === key && !row.mapping.startsWith('unsynced:'))
-    if (mapped) {
+    const pending = rows.some(
+      (row) => row.key === key && catalog.has(tupleKey(row)) && row.mapping.startsWith('unsynced:'),
+    )
+    if (!pending) {
       lines.push(`  ${key}: existing product, kept as is`)
       continue
     }
@@ -285,8 +288,8 @@ export async function runLiveSync(
       deps.log('Dry run: set BILLING_SYNC_CONFIRM=stripe-live to create live mappings.')
       return
     }
-    // 写入前只读一次账户前缀：与演练时核对过的前缀不一致、缺前缀或描述不合格都在首次写请求前退出；
-    // 核对通过的前缀交给适配器，整次执行用它生成所有新商品的描述，不再读账户
+    // 只要可能新建订阅商品（任一目录内订阅价格还是占位），就在任何 Stripe 写请求和库写入前只读一次账户前缀：
+    // 与演练时核对过的前缀不一致、缺前缀或描述不合格都在这里退出；核对通过的前缀交给适配器，整次执行只用它
     let confirmedPrefix: string | null = null
     if (statementSuffix && descriptors.newProducts.length) {
       const actual = await deps.accountPrefix(config.secretKey)
@@ -313,7 +316,8 @@ export async function runLiveSync(
       secretKey: config.secretKey,
       webhookSecret: '',
       expectedMode: 'live',
-      statementSuffix,
+      // 后缀只和已确认的前缀一起交给适配器：适配器在正式同步里不会自己读账户
+      statementSuffix: confirmedPrefix ? statementSuffix : null,
       statementPrefix: confirmedPrefix,
     })
     deps.log(`Synced ${await syncCatalog(db, [stripe], deps.log)} live Stripe price mappings.`)

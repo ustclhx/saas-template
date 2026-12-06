@@ -447,7 +447,9 @@ CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<只读库 URL> \
 BILLING_SYNC_STATEMENT_PREFIX=<账户缩短前缀，可选> \
 BILLING_SYNC_DATABASE_CONFIRM=<库名> pnpm billing:sync-stripe-live
 # 写入：应用库连接 + live 密钥（sk_live_ 或 rk_live_，需 Products / Prices 写权限）
+# 设了 billing.statementSuffix 时带上演练确认过的同一个前缀：账户前缀与它不一致就在首次写请求前退出
 STRIPE_SECRET_KEY=… CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<应用库 URL> \
+BILLING_SYNC_STATEMENT_PREFIX=<演练确认的前缀> \
 BILLING_SYNC_DATABASE_CONFIRM=<库名> BILLING_SYNC_CONFIRM=stripe-live pnpm billing:sync-stripe-live
 ```
 
@@ -458,5 +460,5 @@ BILLING_SYNC_DATABASE_CONFIRM=<库名> BILLING_SYNC_CONFIRM=stripe-live pnpm bil
 - 输出遮挡：脚本的标准输出与错误输出统一遮挡连接串、口令、`用户名:口令@主机` 与 `host=` 的值；库名有歧义时只给固定提示，不回显输入；驱动与 Stripe 错误只打印固定文本。
 - Stripe 上已归档的价格不会被重新标为可售：只有远端可售且套餐启用才启用本地价格，否则保留原 Price ID、本地保持停用并提示。
 - 目录外的价格（当前套餐的旧金额、整档移除或无价套餐的旧占位）标为历史，不计入新增，也不会创建。
-- **卡账单站名**（`billing.statementSuffix`，见上文「Stripe 实现要点」）：新建的订阅商品带「账户缩短前缀 后缀」描述，与测试同步用同一个计算函数；已有商品保持原样，积分包商品不带。演练不读 Stripe 账户，按订阅套餐列一次：本地已有映射价格的标 `existing product, kept as is`；本地价格全是占位的，演练确认不了 Stripe 上是否已有商品（例如上次写入中断），标为本地无法确认、写入时以远端为准，并给出「若新建」时的描述（给了 `BILLING_SYNC_STATEMENT_PREFIX` 时算出字样，没给时说明写入时按账户前缀计算）；描述不合格（5–22 个字符、不含 `<>\'"*`）标为问题并退出。写入时只读一次账户的有效缩短前缀：与演练时给的前缀不一致、账户没有前缀或描述不合格，都在首次写请求前退出；核对通过的前缀用于这次执行的所有新商品，不再读账户。Stripe 上已有的商品沿用、描述保持原样。
+- **卡账单站名**（`billing.statementSuffix`，见上文「Stripe 实现要点」）：新建的订阅商品带「账户缩短前缀 后缀」描述，与测试同步用同一个计算函数；已有商品保持原样，积分包商品不带。演练不读 Stripe 账户，按订阅套餐列一次：目录内价格全部已映射的标 `existing product, kept as is`；只要还有一条目录内价格是占位（包括月付已手工映射到别的商品、年付还是占位这类混合情况，占位价格仍会去找自己的确定性商品编号），同步就可能新建商品，演练确认不了 Stripe 上是否已有，标为本地无法确认、写入时以远端为准，并给出「若新建」时的描述（给了 `BILLING_SYNC_STATEMENT_PREFIX` 时算出字样，没给时说明写入时按账户前缀计算）；描述不合格（5–22 个字符、不含 `<>\'"*`）标为问题并退出。只要可能新建订阅商品，写入时就在任何 Stripe 写请求和库写入前只读一次账户的有效缩短前缀：与演练时给的前缀不一致、账户没有前缀或描述不合格都在这里退出；核对通过的前缀用于这次执行的所有新商品，Stripe 适配器不再自己读账户。写入命令请带上演练确认的同一个 `BILLING_SYNC_STATEMENT_PREFIX`。Stripe 上已有的商品沿用、描述保持原样。
 - 只处理 Stripe。PayPal 积分包是一次性订单，没有远端 Plan（见 P2 验收记录）；PayPal live 订阅价格不在本脚本范围。

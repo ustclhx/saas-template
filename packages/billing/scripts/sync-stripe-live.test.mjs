@@ -530,3 +530,197 @@ test('演练：Stripe 上已有商品、本地价格仍全是占位——标为�
   assert.match(report.lines[1] ?? '', /an existing product is kept as is/)
   assert.doesNotMatch(report.lines[1] ?? '', /new product ->/)
 })
+
+// —— 混合映射：同一订阅套餐月付已手工映射（挂在别的商品编号下）、年付还是占位 ——
+const { EXAMPLE_CATALOG } = await import('../src/catalog.ts')
+const { createStripeProvider } = await import('../src/stripe/adapter.ts')
+
+/** 按目录顺序应答 syncCatalog 的查询：pro、team 的月付已手工映射，其余还是占位 */
+function mixedCatalog() {
+  const plans = EXAMPLE_CATALOG.filter((entry) => entry.prices.length).map((entry, index) => ({
+    id: `019a0000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+    key: entry.key,
+    name: entry.name,
+    type: entry.type,
+    active: true,
+    prices: entry.prices.map((price, i) => ({
+      id: `019a0000-0000-7000-8000-0000000002${index}${i}`,
+      interval: price.interval,
+      amount: price.amount,
+      currency: 'USD',
+      active: false,
+      providerPriceId:
+        entry.type === 'subscription' && price.interval === 'month'
+          ? `price_manual_${entry.key}`
+          : `unsynced:stripe:${entry.key}-${i}`,
+    })),
+  }))
+  const listing = plans.flatMap((p) =>
+    p.prices.map((price) => ({
+      key: p.key,
+      currency: 'USD',
+      amount: price.amount,
+      interval: price.interval,
+      type: p.type,
+      mapping: price.providerPriceId,
+    })),
+  )
+  // syncCatalog 的查询顺序：每个有价格的套餐先查套餐，再逐条查价格
+  const queue = plans.flatMap((p) => [
+    [p],
+    ...p.prices.map((price) => [{ ...price, planId: p.id }]),
+  ])
+  const writes = []
+  const where = () => {
+    const result = queue.shift() ?? []
+    return Object.assign(Promise.resolve(result), { orderBy: async () => listing })
+  }
+  const db = {
+    $client: Object.assign(async () => [{ current: 'myapp' }], { end: async () => {} }),
+    select: (fields) =>
+      fields
+        ? {
+            from: () => ({
+              innerJoin: () => ({ where: () => ({ orderBy: async () => listing }) }),
+            }),
+          }
+        : { from: () => ({ where }) },
+    update: () => ({
+      set: (values) => ({
+        where: () => ({
+          returning: async () => {
+            writes.push(values)
+            return [values]
+          },
+        }),
+      }),
+    }),
+  }
+  return { db, plans, writes }
+}
+
+/** 离线 Stripe：手工价格挂在别的商品下；确定性商品编号一开始都不存在；记录读账户次数与新建商品的描述 */
+function offlineStripe(plans, accountPrefixes) {
+  const created = new Map()
+  const calls = { account: 0, writes: 0, descriptors: [] }
+  const byManual = new Map(
+    plans.flatMap((p) =>
+      p.prices
+        .filter((price) => price.providerPriceId.startsWith('price_manual_'))
+        .map((price) => [price.providerPriceId, { plan: p, price }]),
+    ),
+  )
+  const fetchFn = async (input, init) => {
+    const url = new URL(String(input))
+    const method = init?.method ?? 'GET'
+    const body = new URLSearchParams(String(init?.body ?? ''))
+    if (url.pathname === '/v1/account') {
+      calls.account++
+      const prefix = accountPrefixes[Math.min(calls.account - 1, accountPrefixes.length - 1)]
+      return Response.json({
+        id: 'acct_x',
+        settings: { card_payments: { statement_descriptor_prefix: prefix } },
+      })
+    }
+    const manual = /^\/v1\/prices\/(price_manual_\w+)$/.exec(url.pathname)
+    if (method === 'GET' && manual) {
+      const { plan, price } = byManual.get(manual[1])
+      return Response.json({
+        id: manual[1],
+        object: 'price',
+        active: true,
+        product: `prod_manual_${plan.key}`,
+        unit_amount: price.amount,
+        currency: 'usd',
+        recurring: { interval: price.interval, interval_count: 1 },
+        metadata: { planId: plan.id, planPriceId: price.id },
+      })
+    }
+    if (method === 'GET' && url.pathname === '/v1/prices')
+      return Response.json({ object: 'list', data: [], has_more: false })
+    const product = /^\/v1\/products\/(\w+)$/.exec(url.pathname)
+    if (method === 'GET' && product)
+      return created.has(product[1])
+        ? Response.json(created.get(product[1]))
+        : Response.json(
+            { error: { type: 'invalid_request_error', code: 'resource_missing', message: 'x' } },
+            { status: 404 },
+          )
+    if (method === 'POST' && url.pathname === '/v1/products') {
+      calls.writes++
+      const id = body.get('id')
+      created.set(id, { id, object: 'product' })
+      if (body.has('statement_descriptor')) calls.descriptors.push(body.get('statement_descriptor'))
+      return Response.json(created.get(id))
+    }
+    if (method === 'POST' && url.pathname === '/v1/prices') {
+      calls.writes++
+      return Response.json({ id: `price_new_${calls.writes}`, object: 'price', active: true })
+    }
+    throw new Error(`Unexpected offline request: ${method} ${url.pathname}`)
+  }
+  return { fetchFn, calls }
+}
+
+const mixedDeps = (db, fetchFn, logs = []) => ({
+  connect: () => db,
+  provider: (options) => createStripeProvider({ ...options, fetch: fetchFn }),
+  accountPrefix: async (secretKey) => {
+    const { createStripeClient } = await import('../src/stripe/client.ts')
+    const { readStripeStatementPrefix } = await import('../src/stripe/operations.ts')
+    return readStripeStatementPrefix(createStripeClient(secretKey, fetchFn))
+  },
+  log: (line) => logs.push(line),
+})
+
+test('混合映射（月付已手工映射、年付是占位）：演练标本地无法确认并预览字样', () => {
+  const { db } = mixedCatalog()
+  const rows = []
+  return db
+    .select({})
+    .from()
+    .innerJoin()
+    .where()
+    .orderBy()
+    .then((listing) => {
+      rows.push(...listing)
+      const report = describeStatementDescriptors(rows, {
+        suffix: 'ARCANUMBER',
+        prefix: 'LONG MERCH',
+      })
+      assert.deepEqual(report.newProducts.sort(), ['pro', 'team'])
+      assert.ok(report.lines.every((line) => !line.endsWith('existing product, kept as is')))
+      assert.ok(report.lines.some((line) => line.endsWith('if created: "LONG MERCH ARCANUMBER"')))
+    })
+})
+
+test('混合映射写入：只读一次账户，新建订阅商品的描述等于确认的前缀加后缀（账户之后再变也不用）', async () => {
+  const { db, plans, writes } = mixedCatalog()
+  const stripe = offlineStripe(plans, ['LONG MERCH', 'CHANGED'])
+  const config = liveSyncConfig({
+    ...base,
+    BILLING_SYNC_CONFIRM: 'stripe-live',
+    BILLING_SYNC_STATEMENT_PREFIX: 'LONG MERCH',
+  })
+  await runLiveSync(config, 'ARCANUMBER', mixedDeps(db, stripe.fetchFn))
+  assert.equal(stripe.calls.account, 1)
+  assert.deepEqual(stripe.calls.descriptors, ['LONG MERCH ARCANUMBER', 'LONG MERCH ARCANUMBER'])
+  assert.ok(writes.length > 0)
+})
+
+test('混合映射写入：账户前缀与演练确认的不一致，在首个 Stripe 写请求和库写入前退出', async () => {
+  const { db, plans, writes } = mixedCatalog()
+  const stripe = offlineStripe(plans, ['ACTUAL'])
+  const config = liveSyncConfig({
+    ...base,
+    BILLING_SYNC_CONFIRM: 'stripe-live',
+    BILLING_SYNC_STATEMENT_PREFIX: 'LONG MERCH',
+  })
+  await assert.rejects(
+    runLiveSync(config, 'ARCANUMBER', mixedDeps(db, stripe.fetchFn)),
+    /does not match the Stripe account prefix "ACTUAL"/,
+  )
+  assert.equal(stripe.calls.account, 1)
+  assert.equal(stripe.calls.writes, 0)
+  assert.equal(writes.length, 0)
+})
