@@ -16,14 +16,26 @@ const FIX = '改成本地化说明（m.xxx），不要把内部错误码显示�
 const root = fileURLToPath(new URL('../../../../../', import.meta.url))
 const CODE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g
 
-/** 欠账：文案里出现的配置名（后台给运维看的环境变量名，不是错误码）。只许减少 */
-const COPY_DEBT = new Map<string, string>([
+/**
+ * 欠账：文案里允许出现的配置名（后台给运维看的环境变量名，不是错误码），按「键 + 允许的词」逐词豁免。
+ * 这些键里再出现别的全大写加下划线词照样报错。只许减少
+ */
+const COPY_DEBT = new Map<string, { words: readonly string[]; reason: string }>([
   [
     'admin_step_up_none_body',
-    '后台说明要管理员去配置的环境变量名 BOOTSTRAP_ADMIN_EMAILS、ADMIN_STEP_UP_RESCUE',
+    {
+      words: ['BOOTSTRAP_ADMIN_EMAILS', 'ADMIN_STEP_UP_RESCUE'],
+      reason: '后台说明要管理员去配置的环境变量名',
+    },
   ],
-  ['admin_step_up_rescue_banner', '同上，救援模式横幅里的环境变量名'],
-  ['admin_step_up_rescue_banner_short', '同上'],
+  [
+    'admin_step_up_rescue_banner',
+    {
+      words: ['BOOTSTRAP_ADMIN_EMAILS', 'ADMIN_STEP_UP_RESCUE'],
+      reason: '救援模式横幅里的环境变量名',
+    },
+  ],
+  ['admin_step_up_rescue_banner_short', { words: ['ADMIN_STEP_UP_RESCUE'], reason: '同上' }],
 ])
 /** 欠账：页面直接渲染错误码的位置（文件 → 原因）。只许减少 */
 const JSX_DEBT = new Map<string, string>([])
@@ -61,31 +73,44 @@ function walk(node: Node, visit: (node: Node, parent: Node | undefined) => void,
       if (isNode(child)) walk(child, visit, node)
 }
 
-/** 错误对象的常见变量名：`.code` 只在这些对象上算错误码（`copy.code` 之类的文案、代码块变量 code 不算） */
-const ERROR_OBJECT = /err|fail|result|response|res$|task|problem|issue|status/i
+/**
+ * 错误对象的常见名字：`.code` 只在这些对象上算错误码（`copy.code` 之类的文案、代码块变量 code 不算）。
+ * 看整条属性链：`error.cause?.code`、`err.data.code`、`result.error.code`、`cause.code` 都算
+ */
+const ERROR_OBJECT = /err|fail|result|response|res$|task|problem|issue|status|cause/i
 
-/** 是否就是一个错误码：`x.errorCode`、`错误对象.code`、变量 errorCode */
+const isMember = (node: Node | undefined) =>
+  node?.type === 'MemberExpression' || node?.type === 'StaticMemberExpression'
+/** 属性链上出现的名字：`error.cause?.data` → error、cause、data */
+function chainNames(node: Node | undefined): string[] {
+  if (!node) return []
+  if (node.type === 'Identifier') return [node.name as string]
+  if (node.type === 'ChainExpression' || node.type === 'ParenthesizedExpression')
+    return chainNames(node.expression as Node)
+  if (isMember(node)) {
+    const property = node.property as Node | undefined
+    return [
+      ...chainNames(node.object as Node),
+      ...(property?.type === 'Identifier' && !node.computed ? [property.name as string] : []),
+    ]
+  }
+  return []
+}
+
+/** 是否就是一个错误码：`x.errorCode`、错误对象属性链上的 `.code`、变量 errorCode */
 function isCodeExpression(node: Node | undefined): boolean {
   if (!node) return false
   if (node.type === 'Identifier') return node.name === 'errorCode'
-  if (node.type === 'MemberExpression' || node.type === 'StaticMemberExpression') {
-    const property = node.property as Node | undefined
-    if (node.computed || property?.type !== 'Identifier') return false
-    if (property.name === 'errorCode') return true
-    if (property.name !== 'code') return false
-    const object = node.object as Node | undefined
-    const name =
-      object?.type === 'Identifier'
-        ? (object.name as string)
-        : object?.type === 'MemberExpression' || object?.type === 'StaticMemberExpression'
-          ? ((object.property as Node | undefined)?.name as string | undefined)
-          : undefined
-    return name !== undefined && ERROR_OBJECT.test(name)
-  }
   if (node.type === 'ChainExpression' || node.type === 'ParenthesizedExpression')
     return isCodeExpression(node.expression as Node)
-  return false
+  if (!isMember(node)) return false
+  const property = node.property as Node | undefined
+  if (node.computed || property?.type !== 'Identifier') return false
+  if (property.name === 'errorCode') return true
+  if (property.name !== 'code') return false
+  return chainNames(node.object as Node).some((name) => ERROR_OBJECT.test(name))
 }
+
 /** JSX 正文里会被渲染出来的部分：三元两支、&& / || 右侧、模板字符串里的插值 */
 function renderedParts(node: Node | undefined): Node[] {
   if (!node) return []
@@ -127,17 +152,22 @@ describe('界面不显示内部错误码', () => {
       ),
     ]
     for (const file of messageFiles) {
-      const messages = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+      const source = readFileSync(file, 'utf8')
+      const messages = JSON.parse(source) as Record<string, unknown>
+      const lines = source.split('\n')
       for (const [key, value] of Object.entries(messages)) {
-        if (COPY_DEBT.has(key)) continue
+        const allowed = COPY_DEBT.get(key)?.words ?? []
+        // 报 JSON 里这个键所在的行
+        const line = lines.findIndex((text) => text.includes(`${JSON.stringify(key)}:`)) + 1
         for (const text of strings(value))
           for (const code of text.match(CODE) ?? [])
-            offenders.push(`${rel(file)} → ${key}：${code}`)
+            if (!allowed.includes(code)) offenders.push(`${rel(file)}:${line} → ${key}：${code}`)
       }
     }
     // 邮件文字只看字符串和模板字符串里的字面部分（注释、类型名不算）
     const email = join(root, 'packages/email/src/messages.ts')
-    const { program } = parseSync('messages.ts', readFileSync(email, 'utf8'))
+    const emailSource = readFileSync(email, 'utf8')
+    const { program } = parseSync('messages.ts', emailSource)
     walk(program as unknown as Node, (node) => {
       const text =
         node.type === 'StringLiteral' || (node.type === 'Literal' && typeof node.value === 'string')
@@ -145,27 +175,26 @@ describe('界面不显示内部错误码', () => {
           : node.type === 'TemplateElement'
             ? ((node.value as { cooked?: string }).cooked ?? '')
             : ''
-      for (const code of text.match(CODE) ?? []) offenders.push(`${rel(email)}：${code}`)
+      for (const code of text.match(CODE) ?? [])
+        offenders.push(
+          `${rel(email)}:${emailSource.slice(0, node.start).split('\n').length}：${code}`,
+        )
     })
     expect(offenders, `文案里出现了内部码：${FIX}`).toEqual([])
   })
 
-  it('欠账清单里的文案键仍然存在（删掉或改好后从清单移除）', () => {
-    const all = files(join(root, 'apps/web/messages/en'), (name) => name.endsWith('.json'))
-      .map((file) => readFileSync(file, 'utf8'))
-      .join('\n')
-    for (const key of COPY_DEBT.keys()) {
-      expect(all, `${key} 已不存在，从 COPY_DEBT 里删掉`).toContain(`"${key}"`)
-      const values = files(join(root, 'apps/web/messages'), (name) =>
-        name.endsWith('.json'),
-      ).flatMap((file) =>
-        strings((JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)[key]),
-      )
-      expect(
-        values.some((text) => CODE.test(text)),
-        `${key} 已不含内部码，从 COPY_DEBT 里删掉`,
-      ).toBe(true)
-      CODE.lastIndex = 0
+  it('欠账清单里豁免的词仍然存在（删掉或改好后从清单移除）', () => {
+    const all = files(join(root, 'apps/web/messages'), (name) => name.endsWith('.json')).map(
+      (file) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>,
+    )
+    for (const [key, { words }] of COPY_DEBT) {
+      const values = all.flatMap((messages) => strings(messages[key]))
+      expect(values.length, `${key} 已不存在，从 COPY_DEBT 里删掉`).toBeGreaterThan(0)
+      for (const word of words)
+        expect(
+          values.some((text) => text.includes(word)),
+          `${key} 已不含 ${word}，从 COPY_DEBT 里删掉这个词`,
+        ).toBe(true)
     }
   })
 
@@ -198,6 +227,9 @@ describe('界面不显示内部错误码', () => {
     expect(jsxCodeLines(page('{`失败：${error.code}`}'))).toEqual([3])
     expect(jsxCodeLines(page('{show && errorCode}'))).toEqual([3])
     expect(jsxCodeLines(page('{result.error.code}'))).toEqual([3])
+    expect(jsxCodeLines(page('{error.cause?.code}'))).toEqual([3])
+    expect(jsxCodeLines(page('{err.data.code}'))).toEqual([3])
+    expect(jsxCodeLines(page('{cause.code}'))).toEqual([3])
     // 文案对象的 code 字段、代码块里的 code 变量：不算
     expect(jsxCodeLines(page('<Label>{copy.code}</Label>'))).toEqual([])
     expect(jsxCodeLines(page('<code>{code}</code>'))).toEqual([])
