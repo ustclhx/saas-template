@@ -306,3 +306,18 @@ test('价格编号只按确定格式原样打印，其他内容（误填的连�
   for (const bad of ["postgres://u:a'b@h/db", "price_x' or 1", 'price_', 'unsynced:stripe:a b', ''])
     assert.equal(shownMapping(bad), '[unrecognized price id]')
 })
+
+test('目录里格式不对的占位编号（如 unsynced:stripe:bad id）同样只打固定标记，不按占位显示', () => {
+  const rows = completeCatalogRows()
+  rows[0] = { ...rows[0], mapping: "unsynced:stripe:bad id'x" }
+  const lines = describeLiveSync(rows).lines.join('\n')
+  assert.ok(lines.includes('[unrecognized price id]'), lines)
+  assert.ok(!lines.includes("bad id'x"), lines)
+})
+
+test('入口装上了输出遮挡：只供测试的探针经真实入口打印虚构连接串，输出已遮挡（入口少了 redactConsoleOutput() 就会露出）', () => {
+  const quoted = `postgresql://leak:ab'${FAKE_SECRET}@${FAKE_HOST}/prod`
+  const { out } = runCli({ BILLING_SYNC_REDACTION_PROBE: quoted })
+  assert.ok(out.includes('redaction probe: [REDACTED]'), out)
+  assertNoLeak(out, "ab'")
+})

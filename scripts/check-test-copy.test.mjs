@@ -24,6 +24,7 @@ const messages = new Map([
   ['image', 'media_kind_image'],
   ['关闭', 'common_close'],
   ['张', 'chat_ui_unit_image'],
+  ['Internal note.', 'studio_admin_note_short'],
   ['@reviewcopy/ui 组件预览：所有页面状态与业务组件', 'ui_preview_intro'],
 ])
 const hit = (text, exact = true) => matchMessage({ text, exact }, messages)
@@ -198,4 +199,19 @@ test('首尾锚定的完整正则只按整句比：只是某条文案开头时�
   assert.equal(matchMessage(prefix, messages), 'studio_admin_remove_note')
   const [quoted] = literalsInLine("getByText('Internal note')")
   assert.equal(matchMessage(quoted, messages), 'studio_admin_remove_note')
+})
+
+test('整句正则先按正则语法还原再比：转义标点还原成字面字符；内含引号不截取其中一段', () => {
+  const [escaped] = literalsInLine('getByLabel(/^Internal note\\.$/)')
+  assert.deepEqual(escaped, { text: 'Internal note.', exact: true, whole: true })
+  assert.equal(matchMessage(escaped, messages), 'studio_admin_note_short')
+  const candidates = literalsInLine('getByText(/^This note says "Cancel"$/)')
+  assert.deepEqual(candidates, [{ text: 'This note says "Cancel"', exact: true, whole: true }])
+  assert.equal(matchMessage(candidates[0], messages), undefined)
+  // 字符类（\d）之前停止，不当整句
+  assert.deepEqual(literalsInLine('getByText(/^Cancel\\d$/)')[0], {
+    text: 'Cancel',
+    exact: false,
+    whole: false,
+  })
 })
