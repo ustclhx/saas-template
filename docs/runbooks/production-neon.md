@@ -47,7 +47,7 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 
 ## 1a. 生产域名
 
-核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。web `env.production.routes` 使用 `custom_domain: true`，`APP_URL` 与实际 HTTPS 域名一致；已有同名 DNS 记录先核对用途，不直接覆盖。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
+核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。web `env.production.routes` 使用 `custom_domain: true`，`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也是同一个主域；两处地址都逐字写成 `https://<小写主机名>`（不带末尾斜杠、端口、路径、问号、井号或末尾点——部署后的健康检查和站点隔离检查按这个写法拼地址、比主机），`routes` 的域名同样小写、不带末尾点。新项目生成时自定义域名和 `PRODUCTION_URL` 是占位值，`APP_URL` 按 `--domain` 写入，上线前核对它是否就是生产主域；需要 www 跳转时，`routes` 可再加主域对应的裸域或 www 一条。生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位、写法不对、缺主域路由或彼此不一致会在迁移前失败，此时不需要回滚；已有同名 DNS 记录先核对用途，不直接覆盖。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
 
 域名同时用于 Google/GitHub OAuth 回调 `/api/auth/callback/<provider>`、Turnstile 允许的 hostname、支付 webhook `/api/billing/webhooks/<provider>`、生产只读冒烟 URL 与文件桶 CORS。邮件发件域在服务商验证，按要求设置 SPF/DKIM 等 DNS 记录。staging 使用独立 URL 与测试凭据。
 
@@ -228,7 +228,7 @@ wrangler 无法创建 API token（无对应命令，OAuth 可选范围不含 API
 
 仓库变量 `RELEASE_PHASE` 仅取 `testing` 或 `live`，未设置按 `live`。测试阶段可以绕过 CI；正式上线后只有紧急修复可绕过。CI 必须是本仓库 `main` 分支上同一完整 SHA 的成功 `CI` push 运行，PR 检查不算。生产始终要求目标 tag 的提交在 main 历史上、已成功发布 staging，并经 `production` environment 审批；这些条件不能绕过。
 
-正常发布：对已验证的提交推送 `v*` tag。批准后先只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署 web、校验 `/api/health` 完整 SHA，最后执行只读 Playwright 冒烟。两个构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
+正常发布：对已验证的提交推送 `v*` tag。批准后先核对生产域名（自定义域名、`APP_URL` 与 `PRODUCTION_URL` 一致且不是占位值），再只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署 web、校验 `/api/health` 完整 SHA，最后执行只读 Playwright 冒烟。两个构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
 
 手动操作从 **main 的当前工作流** 运行并指定目标 tag，避免旧 tag 自带的旧工作流缺少新检查。`production` environment 的 deployment branches/tags 需同时允许 `main` 与 `v*`，保留必需审批人。维护者应先确认目标 tag 与摘要中的解析 SHA 一致。
 
