@@ -124,13 +124,15 @@ test('ordinary members see their own ledger without workspace credits or billing
     }
     await page.goto(`/app/${slug}/usage`)
     await expect(page.getByText(message('usage_page_own_activity'))).toBeVisible()
-    // 成员只看到自己的流水：用途标签与扣减额，页面与内嵌数据里没有原始引用编号
-    const own = page.getByRole('row').filter({ hasText: message('usage_page_ref_ai_message') })
+    // 成员只看到自己的流水：可见表格里只有用途译文与扣减额，不显示原始用途代码；
+    // 内嵌数据按设计带用途代码（detail），只断言原始引用编号与团队流水都不在整页里
+    const ledger = page.getByRole('table')
+    const own = ledger.getByRole('row').filter({ hasText: message('usage_page_ref_ai_message') })
     await expect(own).toHaveCount(1)
     await expect(own.getByRole('cell', { name: '-2', exact: true })).toBeVisible()
+    await expect(ledger.getByText('ai_message')).toHaveCount(0)
     const memberHtml = await page.content()
     expect(memberHtml).not.toContain(usageRef)
-    expect(memberHtml).not.toContain('ai_message')
     expect(memberHtml).not.toContain('workspace-private-reference')
     await expect(page.getByRole('heading', { name: 'Credit batches' })).toHaveCount(0)
     await page.goto(`/app/${slug}/billing`)

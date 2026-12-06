@@ -45,7 +45,7 @@
   "pricing_page_empty_desc": "Sign up now to get free credits.",
   "pricing_page_faq_title": "Frequently asked questions",
   "pricing_page_faq_1_q": "What is the difference between subscription credits and credit packs?",
-  "pricing_page_faq_1_a": "Subscription credits arrive every month, including on yearly plans. Each month's credits expire {hours} hours after that month ends; if your plan includes rollover, unused credits carry over under your plan's rules. Credit packs are a one-time purchase, each with its own expiry terms.",
+  "pricing_page_faq_1_a": "Subscription credits are issued monthly, including on yearly plans. Each batch expires {hours} hours after its monthly cycle ends (counted from your payment date, not by calendar month). If your plan includes rollover, unused credits carry over under your plan's rules. Credit packs are a one-time purchase, each with its own expiration period.",
   "pricing_page_faq_2_q": "Which credits are used first when I hold both?",
   "pricing_page_faq_2_a": "Credits that expire soonest are used first. Credits with no expiry are used last.",
   "pricing_page_faq_3_q": "Can I cancel my subscription anytime?",
