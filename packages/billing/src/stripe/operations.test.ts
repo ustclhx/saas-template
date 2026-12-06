@@ -9,6 +9,7 @@ import {
 } from '../provider.ts'
 import { createPaymentRuntime } from '../runtime.ts'
 import { createStripeClient, STRIPE_API_VERSION } from './client.ts'
+import { guardRequests } from './fixtures/guard-requests.ts'
 import { parseStripeMetadata } from './metadata.ts'
 import {
   createStripeOperations,
@@ -152,7 +153,7 @@ function mockStripe(replies: MockReply[]) {
   return {
     operations: createStripeOperations(createStripeClient('sk_test_offline_only', fetchFn)),
     fetch: fetchFn,
-    requests,
+    requests: guardRequests(requests),
     complete: () => expect(requests).toHaveLength(replies.length),
   }
 }
@@ -381,10 +382,14 @@ describe('Stripe subscription management', () => {
     await mock.operations.changePlan('sub_test', targetPrice, { atPeriodEnd: true })
     // Both retrieves represent an unscheduled subscription after cancel/resume.
     await mock.operations.changePlan('sub_test', targetPrice, { atPeriodEnd: true })
-    expect(mock.requests[1]?.headers.get('idempotency-key')).not.toBe(
-      mock.requests[6]?.headers.get('idempotency-key'),
-    )
     mock.complete()
+    // 两次改期各自新建一个 schedule：第 2 个和第 5 个请求，请求键不能相同
+    expect(mock.requests[1]?.path).toBe('/v1/subscription_schedules')
+    expect(mock.requests[4]?.path).toBe('/v1/subscription_schedules')
+    expect(mock.requests[1]?.headers.get('idempotency-key')).toBeTruthy()
+    expect(mock.requests[1]?.headers.get('idempotency-key')).not.toBe(
+      mock.requests[4]?.headers.get('idempotency-key'),
+    )
   })
 
   it.each([true, false])(

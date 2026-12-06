@@ -1,6 +1,7 @@
 import Stripe from 'stripe'
 import { describe, expect, it } from 'vitest'
 import { createStripeClient, STRIPE_API_VERSION } from './client.ts'
+import { guardRequests } from './fixtures/guard-requests.ts'
 import { classifyStripeBillingReason, createStripeSnapshots } from './snapshots.ts'
 
 const metadata = {
@@ -155,7 +156,7 @@ function mockStripe(replies: Reply[]) {
   const stripe = createStripeClient('sk_test_offline_only', fetchFn)
   return {
     snapshots: createStripeSnapshots(stripe),
-    requests,
+    requests: guardRequests(requests),
     complete: () => expect(requests).toHaveLength(replies.length),
   }
 }
