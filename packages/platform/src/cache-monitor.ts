@@ -3,25 +3,27 @@ import type { KeyValueStore } from './capabilities.ts'
 // 缓存（KV / Valkey）读写连续失败告警：会话缓存等写删失败按设计只记日志、请求照常返回，
 // 缓存坏了没人知道。这里在缓存外包一层计数，同一类操作失败到阈值就交给调用方发运营通知。
 //
-// 怎么算：同一类（读 / 写，写含删除）最近 CACHE_FAILURE_WINDOW_MS 内有 CACHE_FAILURE_THRESHOLD 次失败、
-// 期间没有一次成功。每类只保留窗口内的失败时间，超窗的逐笔移除，一有成功就清空。
-// 理由：单次失败多是瞬时抖动（Cloudflare KV 偶发超时、Valkey 重连）；10 分钟内 5 次失败且没有成功基本是持续故障。
+// 怎么算：同一类（读 / 写，写含删除）最近 CACHE_FAILURE_THRESHOLD 次失败都落在 CACHE_FAILURE_WINDOW_MS 内、
+// 期间没有一次成功。每类只留最近 CACHE_FAILURE_THRESHOLD 个失败时间（固定容量，持续故障时每次失败的开销不变），
+// 一有成功就清空。理由：单次失败多是瞬时抖动（Cloudflare KV 偶发超时、Valkey 重连）；10 分钟内 5 次失败且没有成功基本是持续故障。
 // 计数按进程（Workers 隔离环境）各自算，低流量时可能晚一些才触发。
 //
-// 上报：同一类同一时刻只有一条在途；投递成功才记为当日已报（之后当天不再报），
-// 投递失败清掉在途，CACHE_ALERT_RETRY_MS 后同类再失败可重试。跨进程去重由运营通知按「类型:日期」认领。
+// 上报：同一类同一时刻只有一次在途尝试；发送有期限（CACHE_ALERT_SEND_TIMEOUT_MS），到期按失败处理；
+// 成功才记下「该类最近成功上报的 UTC 日期」（每类只留一个日期），当天不再报；失败或超时后 CACHE_ALERT_RETRY_MS 内不重试。
+// 迟到的结果只认它自己那次尝试，不覆盖之后的新尝试。跨进程去重由运营通知按「类型:日期」认领。
 
 export const CACHE_FAILURE_THRESHOLD = 5
 export const CACHE_FAILURE_WINDOW_MS = 10 * 60_000
 export const CACHE_ALERT_RETRY_MS = 60_000
+export const CACHE_ALERT_SEND_TIMEOUT_MS = 10_000
 
 export type CacheOperationKind = 'read' | 'write'
 
 export interface CacheFailureAlert {
   kind: CacheOperationKind
-  /** 时间窗内的失败次数 */
+  /** 触发判定的失败次数（即阈值：最近这么多次失败都在时间窗内） */
   count: number
-  /** 从窗口内第一次失败到触发的分钟数（向上取整，至少 1） */
+  /** 这几次失败从第一次到最后一次的分钟数（向上取整，至少 1） */
   windowMinutes: number
   /** 触发时的 UTC 日期 YYYY-MM-DD */
   day: string
@@ -30,7 +32,7 @@ export interface CacheFailureAlert {
 export interface CacheFailureMonitor {
   /** 记一次结果；够阈值、当天未报、无在途且不在重试间隔内时返回告警，并记为在途 */
   record(kind: CacheOperationKind, ok: boolean): CacheFailureAlert | null
-  /** 告警投递结果：成功记为当日已报；失败清在途，间隔后允许重试 */
+  /** 告警投递结果：只认当前在途的那次尝试；成功记为当日已报，失败（含超时）进入重试间隔 */
   settle(alert: CacheFailureAlert, delivered: boolean): void
 }
 
@@ -42,9 +44,9 @@ export function createCacheFailureMonitor(
   const retryMs = options.retryMs ?? CACHE_ALERT_RETRY_MS
   const now = options.now ?? Date.now
   const failures = new Map<CacheOperationKind, number[]>()
-  const inFlight = new Set<CacheOperationKind>()
+  const inFlight = new Map<CacheOperationKind, CacheFailureAlert>()
   const retryAt = new Map<CacheOperationKind, number>()
-  const reported = new Set<string>()
+  const reportedDay = new Map<CacheOperationKind, string>()
   return {
     record(kind, ok) {
       if (ok) {
@@ -52,24 +54,28 @@ export function createCacheFailureMonitor(
         return null
       }
       const at = now()
-      const recent = (failures.get(kind) ?? []).filter((time) => at - time <= windowMs)
+      const recent = failures.get(kind) ?? []
       recent.push(at)
+      if (recent.length > threshold) recent.shift()
       failures.set(kind, recent)
-      if (recent.length < threshold) return null
+      const first = recent[0] as number
+      if (recent.length < threshold || at - first > windowMs) return null
       const day = new Date(at).toISOString().slice(0, 10)
-      if (reported.has(`${kind}:${day}`) || inFlight.has(kind)) return null
+      if (reportedDay.get(kind) === day || inFlight.has(kind)) return null
       if (at < (retryAt.get(kind) ?? 0)) return null
-      inFlight.add(kind)
-      return {
+      const alert: CacheFailureAlert = {
         kind,
         count: recent.length,
-        windowMinutes: Math.max(1, Math.ceil((at - (recent[0] as number)) / 60_000)),
+        windowMinutes: Math.max(1, Math.ceil((at - first) / 60_000)),
         day,
       }
+      inFlight.set(kind, alert)
+      return alert
     },
     settle(alert, delivered) {
+      if (inFlight.get(alert.kind) !== alert) return
       inFlight.delete(alert.kind)
-      if (delivered) reported.add(`${alert.kind}:${alert.day}`)
+      if (delivered) reportedDay.set(alert.kind, alert.day)
       else retryAt.set(alert.kind, now() + retryMs)
     },
   }
@@ -91,21 +97,32 @@ export function cacheFailingEvent(alert: CacheFailureAlert) {
 /**
  * 给缓存包一层计数：get 记为读，put / delete 记为写；结果与异常原样返回 / 抛出。
  * 告警只带操作类型、次数和时间窗，不带键名（会话缓存的键就是令牌）。
- * send 失败（抛错或拒绝）视为未投递；keepAlive 用来让运行时等投递完成（Workers 的 waitUntil）。
+ * send 收到期限（毫秒），应让底层操作到期结束（如 Node 队列的语句超时）；到期仍未返回也按失败处理。
+ * send 失败（抛错、拒绝或超时）视为未投递；keepAlive 用来让运行时等投递完成（Workers 的 waitUntil）。
  */
 export function monitorKeyValueStore(
   kv: KeyValueStore,
   monitor: CacheFailureMonitor,
-  send: (alert: CacheFailureAlert) => Promise<void>,
+  send: (alert: CacheFailureAlert, timeoutMs: number) => Promise<void>,
   keepAlive?: (pending: Promise<void>) => void,
+  sendTimeoutMs = CACHE_ALERT_SEND_TIMEOUT_MS,
 ): KeyValueStore {
   function report(alert: CacheFailureAlert) {
-    const pending = Promise.resolve()
-      .then(() => send(alert))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Cache alert send timed out')), sendTimeoutMs)
+    })
+    const pending = Promise.race([
+      Promise.resolve().then(() => send(alert, sendTimeoutMs)),
+      deadline,
+    ])
       .then(
         () => monitor.settle(alert, true),
         () => monitor.settle(alert, false),
       )
+      .finally(() => {
+        if (timer !== undefined) clearTimeout(timer)
+      })
     try {
       keepAlive?.(pending)
     } catch {}

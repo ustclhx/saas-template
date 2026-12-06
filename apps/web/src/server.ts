@@ -225,7 +225,9 @@ function createCloudflareWebRuntime(
     createCloudflareKv(env.CACHE),
     cacheMonitor,
     cacheAlertSender(
-      alertQueue && { send: (message) => alertQueue.send(message as OperationsQueueMessage) },
+      alertQueue && {
+        send: (message, options) => alertQueue.send(message as OperationsQueueMessage, options),
+      },
     ),
     (pending) => ctx.waitUntil(pending),
   )

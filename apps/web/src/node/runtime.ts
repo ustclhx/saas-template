@@ -182,7 +182,7 @@ export async function createNodeWebProcess(
     monitorKeyValueStore(
       kv,
       cacheMonitor,
-      cacheAlertSender({ send: (message) => eventsQueue.send(message) }),
+      cacheAlertSender({ send: (message, options) => eventsQueue.send(message, options) }),
     )
   const requestRuntime = (requestMeta: RequestMetadata): WebRuntime => {
     const authCache = monitored(cache.kv('auth'))

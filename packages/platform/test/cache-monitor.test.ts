@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   CACHE_ALERT_RETRY_MS,
+  CACHE_ALERT_SEND_TIMEOUT_MS,
   CACHE_FAILURE_THRESHOLD,
   CACHE_FAILURE_WINDOW_MS,
   createCacheFailureMonitor,
@@ -88,6 +89,72 @@ describe('缓存读写连续失败的判定', () => {
   })
 })
 
+describe('迟到的投递结果', () => {
+  it('旧尝试的结果不覆盖新尝试：旧的成功不记已报，也不解除新尝试的在途', () => {
+    let now = DAY
+    const monitor = createCacheFailureMonitor({ now: () => now })
+    for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++) monitor.record('write', false)
+    const first = monitor.record('write', false)!
+    monitor.settle(first, false)
+    now += CACHE_ALERT_RETRY_MS
+    const second = monitor.record('write', false)!
+    expect(second).not.toBeNull()
+    monitor.settle(first, true)
+    expect(monitor.record('write', false)).toBeNull()
+    monitor.settle(second, false)
+    now += CACHE_ALERT_RETRY_MS
+    expect(monitor.record('write', false)).not.toBeNull()
+  })
+})
+
+describe('固定容量', () => {
+  it('10 分钟内 4 万次同类失败：每次开销不随失败数增长，只在第 5 次告警一次', () => {
+    let now = DAY
+    const monitor = createCacheFailureMonitor({ now: () => now })
+    let alerts = 0
+    const started = performance.now()
+    for (let i = 0; i < 40_000; i++) {
+      now = DAY + Math.floor((i * CACHE_FAILURE_WINDOW_MS) / 40_000)
+      const alert = monitor.record('write', false)
+      if (alert) {
+        alerts++
+        expect(alert.count).toBe(CACHE_FAILURE_THRESHOLD)
+        monitor.settle(alert, true)
+      }
+    }
+    expect(alerts).toBe(1)
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
+  it('入队一直失败时，间隔后重试的告警次数仍是阈值，不是累计失败数', () => {
+    let now = DAY
+    const monitor = createCacheFailureMonitor({ now: () => now })
+    for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++) monitor.record('read', false)
+    monitor.settle(monitor.record('read', false)!, false)
+    for (let i = 0; i < 20_000; i++) expect(monitor.record('read', false)).toBeNull()
+    now += CACHE_ALERT_RETRY_MS
+    expect(monitor.record('read', false)).toMatchObject({ count: CACHE_FAILURE_THRESHOLD })
+  })
+
+  it('连续运行 1000 天：读写每天各报一次', () => {
+    let now = DAY
+    const monitor = createCacheFailureMonitor({ now: () => now })
+    let alerts = 0
+    for (let day = 0; day < 1000; day++) {
+      now = DAY + day * 24 * 3600_000
+      for (const kind of ['read', 'write'] as const)
+        for (let i = 0; i < CACHE_FAILURE_THRESHOLD * 2; i++) {
+          const alert = monitor.record(kind, false)
+          if (alert) {
+            alerts++
+            monitor.settle(alert, true)
+          }
+        }
+    }
+    expect(alerts).toBe(2000)
+  })
+})
+
 describe('给缓存包一层计数', () => {
   const token = 'Abc123SessionTokenThatMustNotLeak'
   function failing(): KeyValueStore {
@@ -162,6 +229,57 @@ describe('给缓存包一层计数', () => {
     for (let i = 0; i < 10; i++) await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
     await Promise.all(kept)
     expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('发送到期不返回按失败处理：间隔后重试；迟到的结果不覆盖新一次尝试', async () => {
+    vi.useFakeTimers({ now: DAY })
+    try {
+      const monitor = createCacheFailureMonitor()
+      const settle = vi.spyOn(monitor, 'settle')
+      const hung: { resolve: () => void }[] = []
+      const timeouts: number[] = []
+      const send = vi.fn(
+        (_alert: unknown, timeoutMs: number) =>
+          new Promise<void>((resolve) => {
+            timeouts.push(timeoutMs)
+            hung.push({ resolve })
+          }),
+      )
+      const kv = monitorKeyValueStore(failing(), monitor, send)
+      for (let i = 0; i < CACHE_FAILURE_THRESHOLD; i++)
+        await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+      expect(send).toHaveBeenCalledOnce()
+      expect(timeouts).toEqual([CACHE_ALERT_SEND_TIMEOUT_MS])
+      await vi.advanceTimersByTimeAsync(CACHE_ALERT_SEND_TIMEOUT_MS)
+      expect(settle).toHaveBeenLastCalledWith(expect.anything(), false)
+      // 间隔内不重试，间隔后再失败重试（第二次尝试也挂住）
+      await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+      expect(send).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(CACHE_ALERT_RETRY_MS)
+      await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+      expect(send).toHaveBeenCalledTimes(2)
+      // 第一次迟到成功：不把当天记为已报，也不解除第二次的在途
+      hung[0]?.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+      expect(send).toHaveBeenCalledTimes(2)
+      // 第二次也到期失败：若迟到的第一次被当成已报，这里就不会再重试
+      await vi.advanceTimersByTimeAsync(CACHE_ALERT_SEND_TIMEOUT_MS + CACHE_ALERT_RETRY_MS)
+      await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+      expect(send).toHaveBeenCalledTimes(3)
+      // 第三次成功后当天不再报；次日可再报
+      hung[2]?.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(CACHE_ALERT_RETRY_MS)
+      await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+      expect(send).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(24 * 3600_000)
+      for (let i = 0; i < CACHE_FAILURE_THRESHOLD; i++)
+        await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+      expect(send).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('读取正常时原样返回，告警投递同步抛错也不影响缓存调用', async () => {

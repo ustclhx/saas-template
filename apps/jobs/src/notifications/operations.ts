@@ -21,9 +21,9 @@ export interface OperationsEvent {
   workspaceId?: string
   amount?: number
   currency?: string
-  /** 批量任务防护告警的计数（区间外行数等）；缓存告警的连续失败次数；不含用户数据 */
+  /** 批量任务防护告警的计数（区间外行数等）；缓存告警触发判定的失败次数（阈值）；不含用户数据 */
   count?: number
-  /** 缓存告警：从第一次失败到触发的分钟数 */
+  /** 缓存告警：触发判定的几次失败从第一次到最后一次的分钟数 */
   windowMinutes?: number
   /** 每日心跳（ops.heartbeat）：过去 24 小时成功送达次数（按渠道计） */
   delivered24h?: number

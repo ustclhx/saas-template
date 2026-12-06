@@ -12,7 +12,7 @@ breaking: false
 
 ## 概要
 
-PATCH，兼容。新增运营通知 `cache.failing`：web 与 jobs 的缓存（Cloudflare KV `CACHE`；自托管 Valkey 的 `auth`、`settings`）同一类操作（读；写含删除）最近 10 分钟内 5 次失败、期间没有成功时，发到后台配置的运营通知渠道，每类每渠道每天一条。内容只有操作类型与日期、次数和时间窗，不带键名或令牌。一部分缓存写删失败原本只记日志、请求照常返回，现在持续故障时会有人知道。说明见 `docs/runbooks/operations-notifications.md`「缓存读写连续失败」。
+PATCH，兼容。新增运营通知 `cache.failing`：web 与 jobs 的缓存（Cloudflare KV `CACHE`；自托管 Valkey 的 `auth`、`settings`）同一类操作（读；写含删除）最近 5 次失败都在 10 分钟内、期间没有成功时，发到后台配置的运营通知渠道，每类每渠道每天一条。内容只有操作类型与日期、次数和时间窗，不带键名或令牌。一部分缓存写删失败原本只记日志、请求照常返回，现在持续故障时会有人知道。说明见 `docs/runbooks/operations-notifications.md`「缓存读写连续失败」。
 
 ## 必须执行的动作
 

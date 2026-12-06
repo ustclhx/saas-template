@@ -5,7 +5,9 @@ export function createCloudflareQueue<T>(
 ): QueueProducer<T> {
   return {
     async send(body, options) {
-      await binding.send(body, options)
+      // timeoutMs 只对 Node 队列有效，不传给 Cloudflare 绑定
+      const { timeoutMs: _timeoutMs, ...rest } = options ?? {}
+      await binding.send(body, options && rest)
     },
     async sendBatch(messages) {
       await binding.sendBatch(messages)
