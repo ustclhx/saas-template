@@ -1,5 +1,5 @@
 {
-  "description": "测试写死界面文字的存量（文件 → 写死的原文 → 次数），2026-12-06 冻结；只许减少：修掉后运行 node scripts/check-test-copy.mjs --shrink-baseline。新代码一处也不许有。",
+  "description": "测试写死界面文字的存量（文件 → 写死的原文 → 次数）；只许减少：修掉后运行 node scripts/check-test-copy.mjs --shrink-baseline。新代码一处也不许有。",
   "files": {
     "apps/jobs/test/billing.unit.test.ts": {
       "Date": 1,
@@ -1268,6 +1268,7 @@
       "正在加载报告": 2,
       "没有符合条件的成员": 2,
       "活动记录加载失败": 3,
+      "空": 1,
       "还没有报告": 4,
       "重试": 7
     },

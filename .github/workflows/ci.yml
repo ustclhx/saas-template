@@ -78,11 +78,15 @@ jobs:
       - run: pnpm check:deps
       # pnpm check 与生成器测试会读取 docs/、技能与 openspec 文件，文档变更也必须运行
       - run: pnpm check
-      # 测试写死界面文字的存量基线只许减少：对照合并请求的基准提交（推送时对照推送前的提交）
+      # 测试写死界面文字的存量基线只许减少：对照合并请求的目标提交（推送时对照推送前的提交）；
+      # 目标还没有基线时以目标提交上的实际扫描结果为上限
       - name: Test copy baseline must not grow
         env:
           COPY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # 新增的测试数据例外须在合并请求说明里逐条列出文件路径与原文
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
+          # 新建分支的首次推送没有推送前提交（全 0），只有这种情况跳过；读不到其他提交时脚本报错
           if [ -z "$COPY_BASE" ] || [[ "$COPY_BASE" =~ ^0+$ ]]; then
             echo "没有基准提交，跳过"
             exit 0

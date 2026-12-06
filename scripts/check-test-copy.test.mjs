@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
+  checkAgainstBase,
   compare,
   grownEntries,
   isTestFile,
   literalsInLine,
   matchMessage,
   PREFIX_MIN,
+  run,
+  scanText,
+  unlistedNewExemptions,
 } from './check-test-copy.mjs'
 
 const messages = new Map([
@@ -15,6 +23,8 @@ const messages = new Map([
   ['Cancel', 'common_cancel'],
   ['image', 'media_kind_image'],
   ['关闭', 'common_close'],
+  ['张', 'chat_ui_unit_image'],
+  ['@reviewcopy/ui 组件预览：所有页面状态与业务组件', 'ui_preview_intro'],
 ])
 const hit = (text, exact = true) => matchMessage({ text, exact }, messages)
 
@@ -86,4 +96,82 @@ test('基线对照基准：任何一项变大（新文件、新原文、次数�
   assert.deepEqual(grownEntries({ 'b.test.ts': { Cancel: 1 } }, base), [
     { file: 'b.test.ts', text: 'Cancel', before: 0, count: 1 },
   ])
+})
+
+test('生成项目改名后的模块名碰巧是中文文案开头：import、vi.mock、typeof import 的模块名都不算', () => {
+  const content = [
+    "import { Button } from '@reviewcopy/ui'",
+    "vi.mock('@reviewcopy/ui', async (importOriginal) => ({",
+    "  ...(await importOriginal<typeof import('@reviewcopy/ui')>()),",
+    "const mod = await import('../../paraglide/messages.js')",
+  ].join('\n')
+  assert.deepEqual(scanText('x.test.tsx', content, messages), [])
+})
+
+test('行尾注释里的字符串不算；字符串里的 // 不当注释', () => {
+  assert.deepEqual(
+    literalsInLine("const n = 1 // 原来是 'Cancel'").map((c) => c.text),
+    [],
+  )
+  assert.deepEqual(
+    literalsInLine("goto('https://x.test/a') // 'Cancel'").map((c) => c.text),
+    ['https://x.test/a'],
+  )
+})
+
+test('单字中文整条文案也算（如「张」）；英文单字母不算', () => {
+  assert.equal(hit('张'), 'chat_ui_unit_image')
+  assert.equal(matchMessage({ text: '张', exact: false }, messages), undefined)
+})
+
+test('带参数的文案提示补参数', () => {
+  const [found] = scanText('a.test.ts', "expect(x).toBe('Switch workspace, current: ')", messages)
+  assert.equal(found?.params, true)
+})
+
+test('例外清单相比目标新增的条目，须在合并请求说明里同时写出文件与原文', () => {
+  const base = [{ file: 'a.test.ts', text: 'Cancel', reason: 'r' }]
+  const added = { file: 'b.test.ts', text: 'Save', reason: 'r' }
+  assert.deepEqual(unlistedNewExemptions([...base, added], base, ''), [added])
+  assert.deepEqual(unlistedNewExemptions([...base, added], base, 'b.test.ts「Save」'), [])
+  assert.deepEqual(unlistedNewExemptions([...base, added], base, 'Save'), [added])
+  assert.deepEqual(unlistedNewExemptions(base, base, ''), [])
+})
+
+test('对照目标提交：目标还没有基线时以目标上的实际扫描为上限；冻结不能重写；读不到目标报错', () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-test-copy-repo-'))
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' })
+  const write = (path, text) => {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  try {
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'test')
+    write(
+      'apps/web/messages/en/a.json',
+      JSON.stringify({ save: 'Save changes', go: 'Go home now' }),
+    )
+    write('apps/web/e2e/a.spec.ts', "page.getByText('Go home now')\n")
+    mkdirSync(join(root, 'scripts'))
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    const base = git('rev-parse', 'HEAD').toString().trim()
+    // 本次新写死一句，并在首次冻结时把它也收进基线
+    write(
+      'apps/web/e2e/a.spec.ts',
+      "page.getByText('Go home now')\npage.getByText('Save changes')\n",
+    )
+    run(root, { freeze: true })
+    assert.throws(() => run(root, { freeze: true }), /已存在/)
+    const result = checkAgainstBase(root, base)
+    assert.equal(result.firstAdoption, true)
+    assert.deepEqual(result.grown, [
+      { file: 'apps/web/e2e/a.spec.ts', text: 'Save changes', before: 0, count: 1 },
+    ])
+    assert.match(checkAgainstBase(root, 'deadbeef').error ?? '', /读不到目标提交/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

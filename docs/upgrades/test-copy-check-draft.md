@@ -14,14 +14,14 @@ breaking: false
 
 PATCH，兼容。`pnpm check` 新增 `scripts/check-test-copy.mjs`：端到端（`apps/web/e2e`、`plugins/*/e2e`）和单元测试（`*.test.ts`、`*.test.tsx`）里的字符串、模板字符串的固定开头、正则 `^` 之后的固定前缀，若与 `messages/en` 或 `messages/zh` 里任一文案完全相同，或长度至少 12 个字符且是某条文案的开头，就报错，报出文件、行号和文案键。改法：单元测试用 `m.<键>()`，端到端用 `e2e/fixtures.ts` 的 `message('<键>')`。这样改文案时测试跟着变，不会等夜间检查才发现。
 
-模板现有的写死处记在 `scripts/check-test-copy.baseline.json`（文件 → 原文 → 次数），只许减少：CI 的 `lint` 任务新增一步 `node scripts/check-test-copy.mjs --base <基准提交>`，基线任何一项比基准提交上的大都失败（包括 `--freeze-baseline` 和手改）；与文案碰巧相同的测试数据登记在 `scripts/check-test-copy.allow.json`（文件、原文、原因）。
+模板现有的写死处记在 `scripts/check-test-copy.baseline.json`（文件 → 原文 → 次数），只许减少：CI 的 `lint` 任务新增一步 `node scripts/check-test-copy.mjs --base <目标提交>`，目标已有基线时任何一项变大都失败；目标还没有基线（首次采用）时，基线不得超过在目标提交上实际扫描的结果，本次新写死的文字收不进基线；读不到目标提交直接报错。与文案碰巧相同的测试数据登记在 `scripts/check-test-copy.allow.json`（文件、原文、原因），相比目标新增的例外须在合并请求说明里逐条写出文件路径与原文，否则同一步失败。
 
 ## 必须执行的动作
 
 同步后运行一次 `node scripts/check-test-copy.mjs`。项目自己的测试若有写死的界面文字会报错，二选一：
 
 1. 改用文案键（推荐）；
-2. 首次采用本检查时运行一次 `node scripts/check-test-copy.mjs --freeze-baseline`，把项目当前存量记进基线（基准提交上还没有基线文件时，CI 的对照会跳过）；之后只许减少，CI 对照基准提交拦住任何放大。
+2. 首次采用本检查时运行一次 `node scripts/check-test-copy.mjs --freeze-baseline`，把项目当前存量记进基线；已有基线文件时这条命令拒绝执行。合并前 CI 会在目标提交上实际扫描一次，基线超出的部分（本次新写死的）仍会失败。同步会带来模板的基线文件：在同步分支上先删掉它再冻结，项目自己的存量随之记入；合并前对照的是项目目标提交上的实际扫描，同步本身新写死的部分仍会被拦下。
 
 ## 配置变更
 
@@ -46,4 +46,5 @@ PATCH，兼容。`pnpm check` 新增 `scripts/check-test-copy.mjs`：端到端�
 ## 已知问题
 
 - 按单行字面量识别：跨行拼接的字符串、来自变量或函数参数的文字不会被发现。
-- 全小写、没有空格的英文（如 `image`、`unavailable`）当作标识符或数据，不检查。
+- 全小写、没有空格的英文（如 `image`、`unavailable`）当作标识符或数据，不检查；模块名与路径（`@项目名/ui`、`./x.ts`）、行尾注释不检查。
+- 与文案完全相同的普通测试数据（如列名 `Date`）也会命中，计入基线或登记例外。
