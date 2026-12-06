@@ -1,0 +1,1427 @@
+{
+  "description": "测试写死界面文字的存量（文件 → 写死的原文 → 次数），2026-12-06 冻结；只许减少：修掉后运行 node scripts/check-test-copy.mjs --shrink-baseline。新代码一处也不许有。",
+  "files": {
+    "apps/jobs/test/billing.unit.test.ts": {
+      "Date": 1,
+      "Invalid": 2
+    },
+    "apps/jobs/test/files-cleanup.unit.test.ts": {
+      "Billing failed": 1
+    },
+    "apps/jobs/test/jobs.test.ts": {
+      "Cancel": 2
+    },
+    "apps/jobs/test/media-settlement.test.ts": {
+      "Generation failed": 1
+    },
+    "apps/web/e2e/admin-audit-metrics.spec.ts": {
+      "Apply": 1,
+      "Audit log": 3,
+      "Business metrics": 2,
+      "Next": 1,
+      "To (UTC)": 1
+    },
+    "apps/web/e2e/admin-billing.spec.ts": {
+      "Billing administration": 3,
+      "Refund reviews": 2,
+      "Reject refund": 2,
+      "Review note": 2
+    },
+    "apps/web/e2e/admin-credits.spec.ts": {
+      "Add credits": 2,
+      "Adjustment applied.": 1,
+      "Amount": 2,
+      "Cancel": 1,
+      "Credit adjustments": 1,
+      "One-time purchases": 1,
+      "Reason": 3,
+      "Revoke batch": 2,
+      "Revoke the remaining credits?": 1,
+      "Subscriptions": 1,
+      "Webhook events": 1,
+      "Workspace ID": 1
+    },
+    "apps/web/e2e/admin-model-params.spec.ts": {
+      "Choose an option": 1,
+      "Create model": 3,
+      "Credits per call": 1,
+      "Generate": 2,
+      "Image": 1,
+      "Insert reference template": 2,
+      "Key": 1,
+      "Kind": 2,
+      "Model": 1,
+      "New model": 4,
+      "Parameters schema (JSON)": 4,
+      "Plan tags (comma separated)": 1,
+      "Provider": 3,
+      "Provider model ID": 1,
+      "Reference image": 2,
+      "Save changes": 1,
+      "Saved.": 1,
+      "Sort": 1,
+      "Video": 1
+    },
+    "apps/web/e2e/admin-models.spec.ts": {
+      "AI models": 3,
+      "Apply": 2,
+      "Charge on": 1,
+      "Copy model": 1,
+      "Copy parameters schema (JSON)": 1,
+      "Create model": 4,
+      "Credits per call": 3,
+      "Default": 1,
+      "Disable": 2,
+      "Enable": 1,
+      "Image": 1,
+      "Key": 1,
+      "Key descending": 1,
+      "Max input tokens": 1,
+      "Max output tokens": 1,
+      "Model type": 2,
+      "New model": 2,
+      "Order models": 1,
+      "Parameters schema (JSON)": 5,
+      "Per call": 1,
+      "Per token": 1,
+      "Pricing mode": 1,
+      "Provider": 1,
+      "Provider model ID": 1,
+      "Save changes": 2,
+      "Saved.": 1,
+      "Text": 1
+    },
+    "apps/web/e2e/admin-plans.spec.ts": {
+      "All models (*)": 2,
+      "Credit pack: these selections do not grant model access.": 1,
+      "Plan model access": 1,
+      "Save model access": 2,
+      "Saved.": 1
+    },
+    "apps/web/e2e/admin-settings.spec.ts": {
+      "Disposable email domains": 3,
+      "Registration enabled": 3,
+      "Runtime settings": 4,
+      "Save settings": 2,
+      "Saved.": 2,
+      "Site announcement": 5
+    },
+    "apps/web/e2e/admin-step-up.spec.ts": {
+      "Account password": 1,
+      "Approve full refund": 1,
+      "Approve partial refund": 1,
+      "Back to confirmations": 1,
+      "Balance at request": 1,
+      "Confirm an AI-requested action": 2,
+      "Confirm and run": 2,
+      "Confirm it's you": 2,
+      "Confirmation not found": 1,
+      "Confirmations": 1,
+      "Credit balance": 1,
+      "Done.": 1,
+      "Email code": 2,
+      "Partial amount (USD cents)": 2,
+      "Refund reviews": 1,
+      "Review note": 1,
+      "Send code": 1,
+      "Sign out": 1,
+      "Verify and continue": 2
+    },
+    "apps/web/e2e/admin-users.spec.ts": {
+      "Admin": 1,
+      "Apply": 2,
+      "Back to users": 1,
+      "Back to workspaces": 1,
+      "Ban user": 2,
+      "Credit batches": 1,
+      "Deleted": 1,
+      "I confirm restoring this workspace": 1,
+      "I confirm this user status change": 2,
+      "Impersonate user": 2,
+      "Impersonation": 2,
+      "Platform admin": 1,
+      "Reason": 2,
+      "Recent credit ledger": 1,
+      "Restore workspace": 1,
+      "Search users": 1,
+      "Search workspaces": 1,
+      "Sensitive actions": 3,
+      "Status": 1,
+      "Stop impersonating": 1,
+      "Unban user": 1,
+      "User banned.": 1,
+      "User not found.": 1,
+      "User unbanned.": 1,
+      "Workspace not found": 1,
+      "Workspace not found.": 1,
+      "Workspace restored. Original owners can access it again.": 1
+    },
+    "apps/web/e2e/agents-lifecycle.spec.ts": {
+      "Agent conversations": 1,
+      "Conversation actions:": 1,
+      "Delete conversation": 2
+    },
+    "apps/web/e2e/agents.spec.ts": {
+      "Approval needed: ": 1,
+      "Approve and run": 1,
+      "Check the time": 1,
+      "Conversation not found": 1,
+      "Deny": 1,
+      "Stop": 1,
+      "Stopped": 1
+    },
+    "apps/web/e2e/agents/helpers.ts": {
+      "Message": 1,
+      "Model": 1,
+      "New agent conversation": 1,
+      "New conversation": 1,
+      "Send": 1,
+      "Start conversation": 1
+    },
+    "apps/web/e2e/ai-chat-disconnect.spec.ts": {
+      "Assistant": 3,
+      "Incomplete": 2,
+      "Message": 1,
+      "Model": 1,
+      "New chat": 1,
+      "Send": 1,
+      "Stop": 1,
+      "This reply failed.": 2
+    },
+    "apps/web/e2e/ai-chat.spec.ts": {
+      "All chats": 1,
+      "Archive": 1,
+      "Archived conversations": 1,
+      "Assistant": 2,
+      "Buy credit packs": 1,
+      "Chat": 1,
+      "Conversation not found": 2,
+      "Conversation title": 1,
+      "Conversations": 1,
+      "Go to billing": 1,
+      "Insufficient credits": 1,
+      "Message": 4,
+      "Messages": 2,
+      "Model": 2,
+      "New chat": 2,
+      "No conversations yet.": 2,
+      "Rename": 1,
+      "Save": 1,
+      "Send": 8,
+      "Stop": 3,
+      "Stopped": 3,
+      "This reply failed.": 1,
+      "Top up credits": 1,
+      "Try again": 1,
+      "Unarchive": 1,
+      "You": 2
+    },
+    "apps/web/e2e/ai-media.spec.ts": {
+      "Back to tasks": 1,
+      "Completed": 3,
+      "Download result": 2,
+      "Failed": 1,
+      "Generate": 1,
+      "Generate media": 1,
+      "Media tasks": 3,
+      "Model": 1,
+      "Newer tasks": 2,
+      "Older tasks": 3,
+      "Prompt": 2,
+      "Public share link": 1,
+      "Queued": 1,
+      "Results": 1,
+      "Running": 2,
+      "Task details": 2,
+      "Task not found": 3,
+      "The public share link has been revoked.": 1
+    },
+    "apps/web/e2e/ai-text-disabled.spec.ts": {
+      "Chat": 1
+    },
+    "apps/web/e2e/analytics.spec.ts": {
+      "Back to home": 1,
+      "Subscribe to ": 1
+    },
+    "apps/web/e2e/app-shell.spec.ts": {
+      "Agents": 2,
+      "Billing": 1,
+      "Chat": 1,
+      "Chat about this result": 2,
+      "Chats": 1,
+      "Collapse sidebar": 1,
+      "Conversation not found": 4,
+      "Create": 1,
+      "Credit usage": 1,
+      "Expand sidebar": 1,
+      "Generate media": 1,
+      "Home": 4,
+      "Language": 1,
+      "Media tasks": 1,
+      "My works": 1,
+      "Navigation": 1,
+      "Open navigation": 1,
+      "Personal": 4,
+      "Settings": 1,
+      "Task details": 2,
+      "Task not found": 1,
+      "Tools": 1,
+      "Upgrade your plan": 1,
+      "Usage": 5,
+      "View plans": 2,
+      "Workspace": 1,
+      "Workspace not found": 1,
+      "Workspace settings": 2,
+      "任务详情": 1
+    },
+    "apps/web/e2e/auth.spec.ts": {
+      "Continue with GitHub": 1,
+      "Continue with Google": 1,
+      "Create account": 3,
+      "Create an account": 4,
+      "Email": 5,
+      "Email verified": 1,
+      "Enter a valid email address": 3,
+      "Enter your name": 1,
+      "Incorrect email or password.": 1,
+      "Name": 4,
+      "Password": 5,
+      "Password must be at least 8 characters": 4,
+      "Personal workspace": 3,
+      "Request a new link": 1,
+      "Send code": 1,
+      "Sign in": 2,
+      "Sign in with email code": 3,
+      "Sign in with password": 2,
+      "This link has expired.": 1,
+      "This link is invalid or has already been used.": 1,
+      "Verification failed": 1
+    },
+    "apps/web/e2e/billing-actions.spec.ts": {
+      "Admin sections": 1,
+      "Approve partial refund": 1,
+      "Billing": 2,
+      "Contact email": 1,
+      "Partial amount (USD cents)": 1,
+      "Payment": 1,
+      "Reason": 1,
+      "Refund reviews": 1,
+      "Resume subscription": 2,
+      "Retry approved refund API": 2,
+      "Review note": 1
+    },
+    "apps/web/e2e/billing-pages.spec.ts": {
+      "Active": 1,
+      "Billing": 1,
+      "Confirm payment": 1,
+      "Continue to checkout": 1,
+      "Credit batches": 2,
+      "Credits": 1,
+      "Language": 1,
+      "Payment history": 1,
+      "Usage": 1,
+      "发放": 1,
+      "消耗": 1,
+      "生效中": 1,
+      "管理员发放": 1
+    },
+    "apps/web/e2e/billing-sections.spec.ts": {
+      "Billing": 1,
+      "Buy credit packs": 1,
+      "Credit balance": 1,
+      "Credit packs": 1,
+      "Free credits": 2,
+      "Free plan": 1,
+      "Not subscribed": 1,
+      "Subscription": 1
+    },
+    "apps/web/e2e/chat-business-ui.spec.ts": {
+      "AI reply feedback": 2,
+      "Apply": 3,
+      "Assistant": 2,
+      "Edit feedback": 2,
+      "Helpful": 1,
+      "Inaccurate": 1,
+      "Incomplete": 1,
+      "Message": 2,
+      "Messages": 3,
+      "No citation": 8,
+      "Not helpful": 2,
+      "Not shared": 1,
+      "Rate this reply": 1,
+      "Rated reply": 1,
+      "Reason": 2,
+      "Send feedback": 2,
+      "Shared": 2,
+      "Shared conversation": 1,
+      "Tell us more (optional)": 4,
+      "Thanks for your feedback.": 1,
+      "Too long": 2,
+      "View conversation": 1,
+      "What could be better?": 3
+    },
+    "apps/web/e2e/chat-fixtures.ts": {
+      "Chat": 1,
+      "Chats": 1,
+      "New chat": 1
+    },
+    "apps/web/e2e/deletion.spec.ts": {
+      "Accept invitation": 1,
+      "Email": 1,
+      "Incorrect email or password.": 1,
+      "Password": 1,
+      "Send verification email": 1,
+      "Sign in": 1,
+      "Sign in with password": 1,
+      "Verification email sent. Check your inbox and open the link.": 1,
+      "Workspace not found": 1,
+      "Your email address is verified.": 1
+    },
+    "apps/web/e2e/fixtures.ts": {
+      "Accept invitation": 1,
+      "Create account": 1,
+      "Create an account": 1,
+      "Email": 3,
+      "Name": 1,
+      "Password": 2,
+      "Send code": 1,
+      "Send verification email": 1,
+      "Sign in": 2,
+      "Sign in with email code": 1,
+      "Sign in with password": 1,
+      "Verification code": 2,
+      "Verification email sent. Check your inbox and open the link.": 1,
+      "You are invited to ": 1
+    },
+    "apps/web/e2e/floating-controls.spec.ts": {
+      "Ask AI": 1,
+      "Cancel": 1,
+      "Delete project": 1,
+      "Language": 1,
+      "Navigation": 1,
+      "Open navigation": 1,
+      "Open without floating button": 1,
+      "Rename project": 1,
+      "Rename…": 1
+    },
+    "apps/web/e2e/i18n-preference.spec.ts": {
+      "Language": 2,
+      "Personal workspace": 2,
+      "个人空间": 2,
+      "语言": 2,
+      "语言与时区": 1,
+      "账号设置": 1
+    },
+    "apps/web/e2e/marketing.spec.ts": {
+      "申请退款": 1
+    },
+    "apps/web/e2e/notifications.spec.ts": {
+      "Clear Discord webhook": 2,
+      "Clear Telegram token": 2,
+      "Discord webhook URL": 2,
+      "Operations notifications": 1,
+      "Operations settings saved.": 2,
+      "Save operations notifications": 2,
+      "Telegram bot token": 2,
+      "Telegram chat ID": 3
+    },
+    "apps/web/e2e/redirect.spec.ts": {
+      "Continue with Google": 1,
+      "Email": 1
+    },
+    "apps/web/e2e/selfhost/auth-workspace.selfhost.ts": {
+      "Continue": 1,
+      "Create account": 1,
+      "Create an account": 1,
+      "Email": 1,
+      "Email verified": 1,
+      "Invite member": 2,
+      "Name": 1,
+      "Password": 1,
+      "Personal": 2,
+      "Personal workspace": 1,
+      "Sign in": 1,
+      "Sign in with password": 1,
+      "Team workspace": 1,
+      "Verify your email first. We've sent a new verification link.": 1,
+      "We sent a verification link to ": 1,
+      "Workspace settings": 1,
+      "个人空间": 1,
+      "使用密码登录": 1,
+      "创建账号": 2,
+      "团队空间": 1,
+      "姓名": 1,
+      "密码": 1,
+      "登录": 1,
+      "空间设置": 1,
+      "继续": 1,
+      "请先验证邮箱，已重新发送验证链接。": 1,
+      "邮箱": 1,
+      "邮箱已验证": 1
+    },
+    "apps/web/e2e/smoke.spec.ts": {
+      "Billing": 1,
+      "Payment method": 1,
+      "Personal workspace": 1,
+      "Return to billing": 1,
+      "Sign in with password": 1
+    },
+    "apps/web/e2e/staging-acceptance/accounts.ts": {
+      "Account password": 1,
+      "Add credits": 2,
+      "Amount": 2,
+      "Confirm it's you": 1,
+      "Create account": 1,
+      "Create an account": 1,
+      "Email": 1,
+      "Name": 1,
+      "Password": 2,
+      "Reason": 2,
+      "Verify and continue": 1
+    },
+    "apps/web/e2e/staging-acceptance/admin.spec.ts": {
+      "Add credits": 2,
+      "Amount": 2,
+      "Apply": 1,
+      "Ban user": 1,
+      "I confirm this user status change": 1,
+      "Impersonate user": 1,
+      "Impersonation": 1,
+      "Reason": 3,
+      "Runtime settings": 2,
+      "Save settings": 2,
+      "Saved. Changes apply": 2,
+      "Search users": 1,
+      "Site announcement": 3,
+      "Stop impersonating": 1,
+      "Unban user": 1,
+      "User banned.": 1,
+      "User details": 1,
+      "User unbanned.": 1
+    },
+    "apps/web/e2e/staging-acceptance/chat.spec.ts": {
+      "All chats": 1,
+      "Assistant": 2,
+      "Conversation title": 1,
+      "Incomplete": 1,
+      "Message": 1,
+      "Model": 1,
+      "New chat": 1,
+      "Rename": 1,
+      "Save": 1,
+      "Send": 1,
+      "Stop": 3,
+      "Stopped": 1
+    },
+    "apps/web/e2e/staging-acceptance/fault-failover.ts": {
+      "Media providers": 1,
+      "Message": 1,
+      "Model": 1,
+      "New agent conversation": 1,
+      "New conversation": 1,
+      "Save media providers": 1,
+      "Send": 1,
+      "Start conversation": 1
+    },
+    "apps/web/e2e/staging-acceptance/fault-local-setup.ts": {
+      "Create account": 1,
+      "Create an account": 1,
+      "Email": 1,
+      "Name": 1,
+      "Password": 1
+    },
+    "apps/web/e2e/staging-acceptance/fault-models.ts": {
+      "Disable": 1,
+      "Enable": 1,
+      "Saved.": 2
+    },
+    "apps/web/e2e/staging-acceptance/fault-support.ts": {
+      "Conversation title": 1,
+      "Message": 1,
+      "Model": 1,
+      "New chat": 1,
+      "Rename": 1,
+      "Save": 1,
+      "Send": 1
+    },
+    "apps/web/e2e/staging-acceptance/harden-ai-support.ts": {
+      "Cancel task": 1,
+      "Cancel this task?": 1,
+      "Free failed AI replies per workspace": 1,
+      "Free failure window (minutes)": 1,
+      "Message": 1,
+      "Model": 1,
+      "New chat": 1,
+      "Runtime settings": 1,
+      "Save settings": 1,
+      "Saved. Changes apply within about 60 seconds.": 1,
+      "Send": 1
+    },
+    "apps/web/e2e/staging-acceptance/harden-auth.spec.ts": {
+      "Email": 1,
+      "Send code": 1,
+      "Sign in": 1,
+      "Sign in with email code": 2,
+      "Verification code": 2
+    },
+    "apps/web/e2e/staging-acceptance/harden-deletion.spec.ts": {
+      "Email": 1,
+      "Message": 1,
+      "Model": 1,
+      "New chat": 1,
+      "Password": 1,
+      "Send": 1,
+      "Sign in": 1,
+      "Sign in with password": 1
+    },
+    "apps/web/e2e/staging-acceptance/local-setup.ts": {
+      "Create account": 1,
+      "Create an account": 1,
+      "Email": 1,
+      "Name": 1,
+      "Password": 1
+    },
+    "apps/web/e2e/staging-acceptance/models.ts": {
+      "Add fallback model": 1,
+      "AI models": 1,
+      "Charge on": 1,
+      "Create model": 1,
+      "Credits per call": 3,
+      "Enabled": 1,
+      "Input credits / 1k": 2,
+      "Key": 1,
+      "Kind": 1,
+      "Max input tokens": 1,
+      "Max output tokens": 1,
+      "Minimum charge": 1,
+      "Multipliers (JSON, optional)": 1,
+      "New model": 2,
+      "Output credits / 1k": 1,
+      "Parameters schema (JSON)": 1,
+      "Plan tags (comma separated)": 1,
+      "Pricing mode": 1,
+      "Prompt": 1,
+      "Provider model ID": 1,
+      "Saved.": 2,
+      "Sort": 1,
+      "Supports tool calls": 1
+    },
+    "apps/web/e2e/staging-acceptance/support.ts": {
+      "Email": 1,
+      "Password": 1,
+      "Sign in": 1,
+      "Sign in with password": 1
+    },
+    "apps/web/e2e/staging/smoke.spec.ts": {
+      "Create account": 1,
+      "Create an account": 1,
+      "Email": 1,
+      "Name": 2,
+      "Password": 1,
+      "Personal workspace": 1
+    },
+    "apps/web/e2e/studio-gallery.spec.ts": {
+      "No works match these filters": 1,
+      "Report": 1,
+      "We can't find this work": 1
+    },
+    "apps/web/e2e/studio-moderation.spec.ts": {
+      "Approve selected": 1,
+      "Content review": 1,
+      "Copyright infringement": 1,
+      "Hidden": 3,
+      "Pending": 1,
+      "Remove": 3,
+      "Removed": 2,
+      "Reported": 2,
+      "Restore": 1,
+      "Sign out": 1,
+      "Works under review": 1
+    },
+    "apps/web/e2e/studio.spec.ts": {
+      "All": 1,
+      "Cancel": 2,
+      "Create": 1,
+      "Delete": 2,
+      "Delete this work?": 1,
+      "Generate": 4,
+      "Generation settings": 1,
+      "Image": 1,
+      "In review": 4,
+      "Model": 1,
+      "More settings": 1,
+      "My works": 1,
+      "No works yet": 1,
+      "Not enough credits": 1,
+      "Private": 1,
+      "Prompt": 4,
+      "Publish": 4,
+      "Publish to gallery": 6,
+      "Reference image (required for image-to-video)": 2,
+      "Results": 1,
+      "Selected reference image": 1,
+      "Title": 3,
+      "Top up": 1,
+      "Unpublish": 1,
+      "Video": 1,
+      "Visibility": 1
+    },
+    "apps/web/e2e/subject-chat/providers.ts": {
+      "Ask about this report": 1,
+      "Quarterly report": 1,
+      "列出三个主要风险": 1,
+      "季度报告": 1,
+      "就这份报告提问": 1,
+      "这份报告的核心结论是什么？": 1
+    },
+    "apps/web/e2e/touch-hit.spec.ts": {
+      "Ask AI": 2,
+      "Load more": 1,
+      "Save": 1
+    },
+    "apps/web/e2e/touch-pages.spec.ts": {
+      "Account menu: ": 1,
+      "Add fallback model": 1,
+      "Add mapping": 1,
+      "Admin sections": 1,
+      "All chats": 1,
+      "Approve": 1,
+      "Billing period": 1,
+      "Breadcrumb": 1,
+      "Create token": 1,
+      "Expires in": 2,
+      "Forgot password?": 1,
+      "Generate": 1,
+      "Model": 1,
+      "Navigation": 4,
+      "Open navigation": 2,
+      "Prompt": 3,
+      "Recent notifications": 1,
+      "Remove mapping": 2,
+      "Results": 2,
+      "Sign out": 1,
+      "Sign up": 1,
+      "Style presets": 1,
+      "Task details": 1,
+      "Works under review": 2,
+      "Yearly": 1
+    },
+    "apps/web/e2e/touch-targets.spec.ts": {
+      "Account menu: ": 1,
+      "Members": 1,
+      "Navigation": 2,
+      "Open navigation": 1,
+      "Save operations notifications": 1,
+      "Save profile": 1,
+      "Sign in with password": 2,
+      "Workspace settings": 1
+    },
+    "apps/web/e2e/ui-preview.spec.ts": {
+      "Component preview": 3,
+      "Preset": 1
+    },
+    "apps/web/e2e/workspace.spec.ts": {
+      "Accept invitation": 1,
+      "Admin": 1,
+      "Cancel": 3,
+      "Create account": 2,
+      "Create an account": 2,
+      "Email": 2,
+      "Invite member": 4,
+      "Name": 2,
+      "Password": 2,
+      "Personal": 1,
+      "Remove": 5,
+      "Remove member?": 1,
+      "Save profile": 1,
+      "Send verification email": 1,
+      "Sign in with the email address that received this invitation.": 1,
+      "Switch workspace": 3,
+      "Team features are disabled. This workspace is read-only.": 1,
+      "Transfer ownership": 3,
+      "Transfer ownership?": 1,
+      "Verification email sent. Check your inbox and open the link.": 1,
+      "Workspace settings": 3,
+      "You do not have permission to manage these members.": 1,
+      "Your email address is verified.": 1
+    },
+    "apps/web/scripts/check-links-graph.test.ts": {
+      "Ask AI": 1,
+      "Blog": 4,
+      "Guides": 3,
+      "Home": 9,
+      "Pricing": 2,
+      "Title": 1,
+      "首页": 8
+    },
+    "apps/web/scripts/check-links.test.ts": {
+      "Home": 1,
+      "Pricing": 1
+    },
+    "apps/web/scripts/i18n-project.test.ts": {
+      "Cancel": 2,
+      "Pricing": 1,
+      "Save": 4,
+      "保存": 5,
+      "定价": 2
+    },
+    "apps/web/scripts/staging-acceptance.test.ts": {
+      "Amount": 1
+    },
+    "apps/web/src/features/admin/record.test.ts": {
+      "User not found": 1
+    },
+    "apps/web/src/features/admin/step-up/step-up.test.tsx": {
+      "Amount": 2,
+      "Credit adjustment": 2
+    },
+    "apps/web/src/features/ai/chat-page.test.tsx": {
+      "Insufficient credits": 1,
+      "复制回复": 1
+    },
+    "apps/web/src/features/ai/conversation.test.ts": {
+      "Thinking": 1
+    },
+    "apps/web/src/features/ai/subject-chat.test.tsx": {
+      "Ask about this report": 3,
+      "Quarterly report": 2
+    },
+    "apps/web/src/features/ai/subject-context.test.ts": {
+      "Result": 1
+    },
+    "apps/web/src/features/api-keys/completions.test.ts": {
+      "Denied": 1
+    },
+    "apps/web/src/features/app-shell/nav.test.ts": {
+      "首页": 2
+    },
+    "apps/web/src/features/app-shell/topbar-layout.test.tsx": {
+      "Personal": 1
+    },
+    "apps/web/src/features/auth/errors.test.ts": {
+      "Human verification is temporarily unavailable. Please try again in a moment.": 2,
+      "Incorrect email or password.": 1,
+      "Something went wrong. Please try again.": 1,
+      "操作失败，请重试。": 1,
+      "邮箱或密码不正确。": 1,
+      "验证服务暂时不可用，请稍后重试。": 2
+    },
+    "apps/web/src/features/billing/ledger-detail.test.ts": {
+      "Signup bonus": 2
+    },
+    "apps/web/src/features/credits/daily-notice.test.tsx": {
+      "User": 1
+    },
+    "apps/web/src/features/marketing/blocks.test.tsx": {
+      "Rating": 2,
+      "Second": 2,
+      "Users": 2
+    },
+    "apps/web/src/features/marketing/content.test.ts": {
+      "Guides": 3
+    },
+    "apps/web/src/features/seo/page-links.test.ts": {
+      "Blog": 4,
+      "Home": 3,
+      "博客": 2,
+      "面包屑": 1,
+      "首页": 2
+    },
+    "apps/web/src/features/seo/seo.test.tsx": {
+      "Draft": 2,
+      "Shared": 2,
+      "服务条款": 1
+    },
+    "apps/web/src/features/settings/account-sections.test.tsx": {
+      "User": 1
+    },
+    "apps/web/src/features/share-cards/fonts.test.tsx": {
+      "Report": 2,
+      "报告": 1
+    },
+    "apps/web/src/features/share-cards/layout.test.tsx": {
+      "Pricing": 3,
+      "Quarterly report": 1,
+      "Report": 3
+    },
+    "apps/web/src/features/share-cards/share-page.test.tsx": {
+      "Report": 4
+    },
+    "apps/web/src/node/share-card-renderer.fonts.test.tsx": {
+      "Report": 1
+    },
+    "apps/web/src/node/share-card-renderer.test.tsx": {
+      "Report": 1
+    },
+    "apps/web/src/server/cloudflare/env.test.ts": {
+      "AI": 1
+    },
+    "apps/web/src/server/cloudflare/security-entry.test.ts": {
+      "Denied": 1
+    },
+    "apps/web/src/server/cloudflare/sentry.test.ts": {
+      "Denied": 1
+    },
+    "apps/web/src/server/sentry.test.ts": {
+      "Denied": 1
+    },
+    "apps/web/test/admin-billing.test.ts": {
+      "一次性购买": 1,
+      "订阅": 1,
+      "退款审核": 1
+    },
+    "apps/web/test/admin-mcp.test.ts": {
+      "Update model ": 1,
+      "吊销": 2,
+      "过期": 2
+    },
+    "apps/web/test/admin-models.test.ts": {
+      "Copy failed": 1
+    },
+    "apps/web/test/admin-users.test.ts": {
+      "Sensitive actions": 1
+    },
+    "apps/web/test/ai-media-tasks.test.ts": {
+      "Insufficient credits": 1
+    },
+    "apps/web/test/ai-subject-chat.test.ts": {
+      "Result": 2,
+      "文档": 2
+    },
+    "apps/web/test/auth-email.test.ts": {
+      "Owner": 1,
+      "Team": 1,
+      "重置密码": 1
+    },
+    "apps/web/test/daily-workspace.test.ts": {
+      "Personal": 1,
+      "Team": 1
+    },
+    "apps/web/test/growth.test.ts": {
+      "Human verification failed": 1,
+      "Waitlist": 1
+    },
+    "apps/web/test/notifications.test.ts": {
+      "Done": 1,
+      "Next": 1,
+      "Private": 1
+    },
+    "apps/web/test/public-api.test.ts": {
+      "No": 1
+    },
+    "apps/web/test/workspace-context.test.ts": {
+      "Team": 1
+    },
+    "packages/ai/src/media/fal.test.ts": {
+      "Generation failed": 1
+    },
+    "packages/ai/src/media/kie.test.ts": {
+      "Insufficient credits": 1
+    },
+    "packages/ai/src/media/workers-ai.test.ts": {
+      "Error": 1
+    },
+    "packages/ai/src/text/prompt.test.ts": {
+      "Report": 1
+    },
+    "packages/auth/src/turnstile.test.ts": {
+      "Human verification failed": 1
+    },
+    "packages/auth/test/account-settings.test.ts": {
+      "Date": 1
+    },
+    "packages/auth/test/auth.test.ts": {
+      "Team": 2,
+      "两步验证": 1,
+      "邮箱验证码": 1
+    },
+    "packages/auth/test/protection.test.ts": {
+      "Human verification failed": 1
+    },
+    "packages/auth/test/session-cache-guard.test.ts": {
+      "Date": 1
+    },
+    "packages/auth/test/session.test.ts": {
+      "Date": 2
+    },
+    "packages/auth/test/team-workspaces.test.ts": {
+      "Other": 1,
+      "Team": 3
+    },
+    "packages/billing/src/compensation.postgres.test.ts": {
+      "Other": 1
+    },
+    "packages/billing/src/deletion.postgres.test.ts": {
+      "Admin": 1,
+      "Plan": 1
+    },
+    "packages/billing/src/events.postgres.test.ts": {
+      "Other": 1
+    },
+    "packages/billing/src/paypal/snapshots.test.ts": {
+      "Previous": 1
+    },
+    "packages/billing/src/refunds.postgres.test.ts": {
+      "Admin": 1,
+      "Credits": 1,
+      "Other": 1
+    },
+    "packages/billing/src/services.postgres.test.ts": {
+      "Owner": 1,
+      "Team": 3
+    },
+    "packages/billing/src/signup.postgres.test.ts": {
+      "Personal": 1
+    },
+    "packages/config/src/node.test.ts": {
+      "Tool": 1
+    },
+    "packages/config/src/plugins.test.ts": {
+      "AI": 2
+    },
+    "packages/config/src/template.test.ts": {
+      "Open": 2,
+      "Users": 5,
+      "查看详情": 1,
+      "用户": 2,
+      "详情": 3
+    },
+    "packages/credits/test/credits.test.ts": {
+      "Credits": 6,
+      "Other": 1
+    },
+    "packages/credits/test/daily.test.ts": {
+      "Personal": 1
+    },
+    "packages/credits/test/lifecycle.test.ts": {
+      "Credits": 2,
+      "Other": 1
+    },
+    "packages/credits/test/queries.test.ts": {
+      "Credits": 2,
+      "Date": 1,
+      "Other": 2,
+      "Subscription": 1
+    },
+    "packages/db/test/billing-credits.test.ts": {
+      "Billing": 2,
+      "Other": 1
+    },
+    "packages/db/test/schema.test.ts": {
+      "Other": 1,
+      "Personal": 3
+    },
+    "packages/email/src/resend.test.ts": {
+      "Verify your email": 2
+    },
+    "packages/email/test/render.test.ts": {
+      "Team": 1
+    },
+    "packages/evals/src/checks.test.ts": {
+      "建议": 1
+    },
+    "packages/platform/test/cloudflare.test.ts": {
+      "Error": 1
+    },
+    "packages/shared/src/errors.test.ts": {
+      "Debt": 1,
+      "Insufficient credits": 1,
+      "Not enough credits": 2
+    },
+    "packages/shared/src/redact.test.ts": {
+      "Error": 1
+    },
+    "packages/storage/test/storage.integration.test.ts": {
+      "Expired": 1,
+      "Other": 1
+    },
+    "packages/ui/test/business.test.tsx": {
+      "不准确": 1,
+      "不完整": 4,
+      "今日已领取": 2,
+      "今日登录奖励可领取": 4,
+      "会员": 2,
+      "修改反馈": 5,
+      "关闭": 5,
+      "关闭提示": 2,
+      "升级到专业版": 2,
+      "发送": 2,
+      "取消": 2,
+      "就报告提问": 9,
+      "就这份报告提问": 7,
+      "已领取今日奖励": 1,
+      "当前余额": 1,
+      "批量导出报告": 2,
+      "推荐问题": 4,
+      "提交反馈": 2,
+      "有帮助": 9,
+      "本次预计消耗": 1,
+      "没帮助": 6,
+      "消息": 2,
+      "积分不足": 4,
+      "继续追问": 3,
+      "补充说明（可选）": 8,
+      "订阅": 3,
+      "评价这条回答": 1,
+      "购买积分包": 2,
+      "这条回答哪里不满意？": 5,
+      "领取 10 积分": 5,
+      "领取失败，请重试。": 2
+    },
+    "packages/ui/test/chat-markdown.test.tsx": {
+      "图片": 1,
+      "图片：{alt}": 1,
+      "复制": 6,
+      "复制失败": 4,
+      "已复制": 3,
+      "脚注": 2,
+      "表格，可横向滚动": 1,
+      "返回正文": 1
+    },
+    "packages/ui/test/chat.reduced-motion.test.tsx": {
+      "准备中": 1,
+      "出错": 1,
+      "工具": 1,
+      "已完成": 1,
+      "思考中…": 1,
+      "执行中": 1,
+      "正在思考": 2,
+      "重试中": 1
+    },
+    "packages/ui/test/chat.test.tsx": {
+      "InputMessage": 1,
+      "ThinkingIndicator": 1,
+      "ThinkingSteps": 1,
+      "停止生成": 3,
+      "内容": 6,
+      "准备中": 1,
+      "出错": 1,
+      "发送": 6,
+      "复制回复": 2,
+      "失败": 1,
+      "工具": 2,
+      "已停止": 1,
+      "已完成": 1,
+      "已思考 6 秒": 3,
+      "思考中…": 2,
+      "执行中": 1,
+      "未完成": 1,
+      "查询报告数据": 3,
+      "正在思考": 4,
+      "消息": 2,
+      "通用模型": 1,
+      "重试中": 1
+    },
+    "packages/ui/test/collapsible.test.tsx": {
+      "更多设置": 1
+    },
+    "packages/ui/test/combobox.ssr.test.tsx": {
+      "清除": 1
+    },
+    "packages/ui/test/combobox.test.tsx": {
+      "清除": 2
+    },
+    "packages/ui/test/command-menu.reduced-motion.test.tsx": {
+      "关闭": 1,
+      "切换": 1,
+      "建议": 1,
+      "选择": 1
+    },
+    "packages/ui/test/command-menu.ssr.test.tsx": {
+      "全部": 1,
+      "关闭": 1,
+      "切换": 1,
+      "命令面板": 2,
+      "建议": 1,
+      "选择": 1
+    },
+    "packages/ui/test/command-menu.test.tsx": {
+      "Home": 1,
+      "全部": 1,
+      "关闭": 3,
+      "切换": 3,
+      "命令面板": 2,
+      "导航": 3,
+      "建议": 2,
+      "打开": 2,
+      "新建项目": 4,
+      "设置": 5,
+      "选择": 2,
+      "项目": 4
+    },
+    "packages/ui/test/components.test.tsx": {
+      "All": 2,
+      "Copy": 1,
+      "Copy link": 4,
+      "Delete": 5,
+      "Email": 2,
+      "Enabled": 3,
+      "Name": 2,
+      "Notes": 1,
+      "Revoke": 1,
+      "Settings": 4,
+      "关闭": 2,
+      "删除": 3,
+      "取消": 2
+    },
+    "packages/ui/test/data-table.test.tsx": {
+      "Actions": 1,
+      "Admin": 4,
+      "All": 2,
+      "Apply": 1,
+      "Banned": 2,
+      "Cancel": 1,
+      "Clear selection": 2,
+      "Email": 2,
+      "Filters": 3,
+      "Name": 2,
+      "Next": 9,
+      "No records found.": 1,
+      "Pagination": 1,
+      "Previous": 3,
+      "Reset": 2,
+      "Role": 5,
+      "Search": 2,
+      "Select all": 3,
+      "User": 1
+    },
+    "packages/ui/test/dropdown.reduced-motion.test.tsx": {
+      "Actions": 1,
+      "Rename": 1
+    },
+    "packages/ui/test/dropdown.test.tsx": {
+      "Actions": 5,
+      "Archive": 3,
+      "Columns": 1,
+      "Delete": 5,
+      "Duplicate": 5,
+      "Email": 5,
+      "Home": 2,
+      "Inbox": 5,
+      "List": 10,
+      "Move to": 2,
+      "Name": 5,
+      "Plan": 1,
+      "Rename": 13,
+      "排序": 1,
+      "搜索": 1
+    },
+    "packages/ui/test/fluid.test.tsx": {
+      "Model": 2,
+      "Open": 1,
+      "Plan": 5,
+      "Rename project": 1,
+      "关闭": 2
+    },
+    "packages/ui/test/form.test.tsx": {
+      "At least 8 characters": 8,
+      "Email": 6,
+      "Enter a valid email": 5,
+      "Password": 6,
+      "Sign in": 1,
+      "Signing in…": 2
+    },
+    "packages/ui/test/language.test.tsx": {
+      "Language": 3,
+      "关闭语言提示": 3,
+      "本页有中文版本": 2,
+      "查看中文版": 2
+    },
+    "packages/ui/test/linking.test.tsx": {
+      "Breadcrumb": 1,
+      "Pagination": 1,
+      "上一篇": 2,
+      "上一页": 6,
+      "下一篇": 3,
+      "下一页": 4,
+      "全部": 1,
+      "分页": 2,
+      "博客": 3,
+      "相关文章": 3,
+      "系列导航": 5,
+      "说明": 1,
+      "输出格式模板": 1,
+      "面包屑": 5,
+      "首页": 3
+    },
+    "packages/ui/test/motion-features.test.tsx": {
+      "Copy": 1,
+      "Copy link": 2,
+      "准备中": 1,
+      "出错": 1,
+      "原因": 1,
+      "发送": 1,
+      "套餐": 2,
+      "已完成": 1,
+      "已思考 6 秒": 1,
+      "执行中": 1,
+      "查询报告数据": 1,
+      "正在思考": 1,
+      "消息": 1,
+      "选择套餐": 1
+    },
+    "packages/ui/test/page-states.test.tsx": {
+      "失败": 1,
+      "报告加载失败": 2,
+      "新建报告": 1,
+      "无法查看这份报告": 1,
+      "正在加载报告": 2,
+      "没有符合条件的成员": 2,
+      "活动记录加载失败": 3,
+      "还没有报告": 4,
+      "重试": 7
+    },
+    "packages/ui/test/popover-sheet.test.tsx": {
+      "Open": 4,
+      "关闭": 4,
+      "完成": 4,
+      "通知": 5
+    },
+    "packages/ui/test/radio-group.test.tsx": {
+      "举报": 2,
+      "侵犯版权": 2,
+      "最新": 1,
+      "原因": 1,
+      "排序": 1,
+      "暴力血腥": 3,
+      "色情低俗": 4
+    },
+    "packages/ui/test/reader.test.tsx": {
+      "Back to text": 1,
+      "Contents": 1,
+      "Download PDF": 3,
+      "Export PDF": 7,
+      "Failed": 2,
+      "Footnotes": 1,
+      "Loading": 2,
+      "Notes": 2,
+      "Reading progress": 1,
+      "Retry": 2
+    },
+    "packages/ui/test/reduced-motion.test.tsx": {
+      "Copy": 1,
+      "Copy link": 2,
+      "关闭": 1,
+      "套餐": 2,
+      "选择套餐": 1
+    },
+    "packages/ui/test/sidebar.reduced-motion.test.tsx": {
+      "拖动调整宽度": 1,
+      "点击收起": 1
+    },
+    "packages/ui/test/sidebar.test.tsx": {
+      "Home": 1,
+      "工作区": 2,
+      "成员": 7,
+      "拖动调整宽度": 1,
+      "搜索": 5,
+      "新建项目": 2,
+      "概览": 6,
+      "点击收起": 1,
+      "空间设置": 2,
+      "设置": 2,
+      "账单": 4,
+      "项目": 1
+    },
+    "packages/ui/test/ssr.test.tsx": {
+      "Email": 1,
+      "Enter a valid email": 2
+    },
+    "packages/ui/test/tabs.reduced-motion.test.tsx": {
+      "概览": 1
+    },
+    "packages/ui/test/tabs.test.tsx": {
+      "Home": 1,
+      "概览": 2
+    },
+    "packages/ui/test/theme.test.tsx": {
+      "Dark": 4,
+      "Light": 2,
+      "System": 3,
+      "Theme": 1
+    },
+    "packages/ui/test/toast.reduced-motion.test.tsx": {
+      "关闭": 1,
+      "通知": 2
+    },
+    "packages/ui/test/toast.test.tsx": {
+      "关闭": 4,
+      "失败": 1,
+      "已删除": 1,
+      "撤销": 2,
+      "通知": 2,
+      "通知（{hotkey}）": 1,
+      "重试": 2
+    },
+    "packages/ui/test/touch-targets.test.tsx": {
+      "Breadcrumb": 1,
+      "Close": 1,
+      "Email": 1,
+      "Home": 1,
+      "Message": 1,
+      "Model": 3,
+      "Overview": 2,
+      "Plan": 2,
+      "Pricing": 1,
+      "Profile": 4,
+      "Search": 1,
+      "Select": 1,
+      "Send": 2,
+      "Settings": 1,
+      "Sort": 1,
+      "Stop": 1,
+      "Suggestions": 1,
+      "Switch": 1,
+      "Usage": 1
+    },
+    "plugins/agents/src/web/chat-page.test.tsx": {
+      "对话": 1
+    },
+    "plugins/agents/src/web/format.test.ts": {
+      "最近活动": 1
+    },
+    "plugins/media/src/web/ai-media/parameter-form.test.tsx": {
+      "Duration": 1,
+      "Prompt": 1
+    },
+    "plugins/studio/src/web/admin-studio-page.test.tsx": {
+      "Second": 6
+    },
+    "plugins/studio/src/web/gallery/gallery-seo.test.ts": {
+      "Gallery": 1
+    },
+    "plugins/studio/src/web/gallery/gallery-ui.test.tsx": {
+      "Other": 2,
+      "举报": 1
+    },
+    "plugins/studio/src/web/ui/studio-view.test.tsx": {
+      "Image": 1,
+      "Insufficient": 1,
+      "Prompt": 2
+    },
+    "plugins/studio/src/web/ui/works-view.test.tsx": {
+      "More actions": 1,
+      "我的作品": 1
+    },
+    "plugins/studio/test/public-works.integration.test.ts": {
+      "Workspace": 1
+    },
+    "plugins/studio/test/publish.integration.test.ts": {
+      "Rejected": 1,
+      "Removed": 1,
+      "Review": 1,
+      "Second": 1,
+      "侵权": 2,
+      "标题": 1
+    },
+    "plugins/studio/test/reports.integration.test.ts": {
+      "Human verification failed": 1
+    },
+    "plugins/studio/test/works-delete.integration.test.ts": {
+      "Published work": 1
+    },
+    "plugins/studio/test/works.integration.test.ts": {
+      "侵权": 2
+    }
+  }
+}
