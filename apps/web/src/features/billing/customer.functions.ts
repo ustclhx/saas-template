@@ -23,7 +23,7 @@ import {
   customerCatalog,
   customerUsage,
 } from './customer-data.ts'
-import { readinessOrClosed } from './payment-readiness.ts'
+import { readinessOrClosed } from './payment-readiness.server.ts'
 
 const workspace = z.object({ slug: z.string().min(1).max(64) })
 const provider = z.enum(['stripe', 'paypal', 'creem', 'paddle', 'polar'])

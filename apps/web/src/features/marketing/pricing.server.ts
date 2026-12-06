@@ -1,7 +1,7 @@
 import { createPaymentRuntime } from '@saas/billing'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
-import { readinessOrClosed } from '../billing/payment-readiness.ts'
+import { readinessOrClosed } from '../billing/payment-readiness.server.ts'
 import { createPricingCache } from './pricing-data.ts'
 import { readPricingCatalog } from './pricing-read.ts'
 import { pricingSnapshot } from './pricing-snapshot.ts'

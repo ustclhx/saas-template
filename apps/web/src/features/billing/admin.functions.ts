@@ -34,7 +34,7 @@ import {
   adminRefundOptions as refundOptions,
   adminPaymentRuntime as runtime,
 } from './admin-refunds.server.ts'
-import { paymentRuntimeOrNull, readinessOrClosed } from './payment-readiness.ts'
+import { paymentRuntimeOrNull, readinessOrClosed } from './payment-readiness.server.ts'
 
 const page = z.object({
   offset: z.number().int().min(0).max(100_000).default(0),
