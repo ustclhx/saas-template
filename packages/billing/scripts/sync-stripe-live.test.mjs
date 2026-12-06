@@ -6,9 +6,11 @@ import {
   AMBIGUOUS_DATABASE,
   catalogTuples,
   describeLiveSync,
+  describeStatementDescriptors,
   failureLines,
   liveSyncConfig,
   runLiveSync,
+  UNCONFIRMED,
 } from './sync-stripe-live.ts'
 
 const base = {
@@ -25,7 +27,12 @@ test('默认演练；写入才要求 live 密钥；目标库名必须确认', ()
     apply: false,
     connectionString: base.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE,
     database: 'myapp',
+    statementPrefix: null,
   })
+  assert.equal(
+    liveSyncConfig({ ...base, BILLING_SYNC_STATEMENT_PREFIX: ' LUCINUM ' }).statementPrefix,
+    'LUCINUM',
+  )
   for (const key of [undefined, 'sk_test_offline', 'pk_live_offline'])
     assert.throws(
       () =>
@@ -80,6 +87,7 @@ function completeCatalogRows() {
       currency,
       amount: Number(amount),
       interval: interval || null,
+      type: interval ? 'subscription' : 'credit_pack',
       mapping: `price_live_${index}`,
     }
   })
@@ -130,7 +138,7 @@ test('实际连接的库与确认名不一致：在列清单、构造 Stripe 客
   let stripeClients = 0
   const lines = []
   await assert.rejects(
-    runLiveSync(config, {
+    runLiveSync(config, null, {
       connect: () => fake.db,
       provider: () => {
         stripeClients++
@@ -208,7 +216,7 @@ test('目录项缺失或重复：演练标明，写入在首次 Stripe 请求前
   const fake = fakeDb('myapp', [])
   let stripeClients = 0
   await assert.rejects(
-    runLiveSync(config, {
+    runLiveSync(config, null, {
       connect: () => fake.db,
       provider: () => {
         stripeClients++
@@ -330,4 +338,195 @@ test('正式入口不认探针：设了探针变量也不打印探针值', () =>
   })
   assert.ok(!out.includes('probe-marker'), out)
   assert.ok(!out.includes('redaction probe'), out)
+})
+
+// —— 卡账单站名描述（billing.statementSuffix）——
+const subRow = (key, mapping, amount = 1900) => ({
+  key,
+  currency: 'USD',
+  amount,
+  interval: 'month',
+  type: 'subscription',
+  mapping,
+})
+const subCatalog = new Set(['pro|USD|1900|month', 'team|USD|4900|month', 'credits|USD|1000|'])
+const subRows = [
+  subRow('pro', 'price_live_pro'),
+  subRow('team', 'unsynced:stripe:team', 4900),
+  { ...row('credits', 1000, null, 'unsynced:stripe:c'), type: 'credit_pack' },
+]
+
+test('演练描述：给了前缀时待新建的订阅商品列出最终描述，已有商品保持原样，积分包不列', () => {
+  const report = describeStatementDescriptors(
+    subRows,
+    { suffix: 'GANJIDAY', prefix: 'LUCINUM' },
+    subCatalog,
+  )
+  assert.deepEqual(report.problems, [])
+  assert.deepEqual(report.newProducts, ['team'])
+  assert.deepEqual(report.lines, [
+    'Statement descriptors for subscription products (suffix "GANJIDAY"):',
+    '  pro: existing product, kept as is',
+    `  team: ${UNCONFIRMED}; if created: "LUCINUM GANJIDAY"`,
+  ])
+})
+
+test('演练描述：没给前缀时标明写入时按账户前缀计算；未设后缀时说明不设描述', () => {
+  const noPrefix = describeStatementDescriptors(
+    subRows,
+    { suffix: 'GANJIDAY', prefix: null },
+    subCatalog,
+  )
+  assert.ok(
+    noPrefix.lines.includes(
+      `  team: ${UNCONFIRMED}; if created it gets a descriptor from the account prefix (no BILLING_SYNC_STATEMENT_PREFIX given)`,
+    ),
+  )
+  assert.deepEqual(noPrefix.problems, [])
+  const off = describeStatementDescriptors(subRows, { suffix: null, prefix: 'LUCINUM' }, subCatalog)
+  assert.deepEqual(off.lines, [
+    'Statement descriptor: billing.statementSuffix is not set; new products get none.',
+  ])
+  assert.deepEqual(off.newProducts, [])
+})
+
+test('演练描述：最终描述不合格（超过 22 个字符）标为问题', () => {
+  const report = describeStatementDescriptors(
+    subRows,
+    { suffix: 'GANJIDAY', prefix: 'VERY LONG MERCHANT' },
+    subCatalog,
+  )
+  assert.ok(report.lines.includes(`  team: ${UNCONFIRMED}; descriptor if created is invalid`))
+  assert.equal(report.problems.length, 1)
+  assert.match(report.problems[0] ?? '', /must be 5-22 characters/)
+})
+
+/** 有新建订阅商品的完整目录：第一个订阅套餐全部还是占位 */
+function catalogWithNewProduct() {
+  const rows = completeCatalogRows()
+  const firstSub = rows.find((r) => r.type === 'subscription')?.key
+  return rows.map((r) =>
+    r.key === firstSub ? { ...r, mapping: `unsynced:stripe:${r.amount}` } : r,
+  )
+}
+
+test('演练：命令行入口打印描述预览，不读 Stripe 账户、不建客户端、不写库', async () => {
+  const config = liveSyncConfig({ ...base, BILLING_SYNC_STATEMENT_PREFIX: 'LUCINUM' })
+  const fake = fakeDb('myapp', catalogWithNewProduct())
+  const lines = []
+  let stripeCalls = 0
+  await runLiveSync(config, 'GANJIDAY', {
+    connect: () => fake.db,
+    provider: () => {
+      stripeCalls++
+      throw new Error('no Stripe expected')
+    },
+    accountPrefix: async () => {
+      stripeCalls++
+      return 'LUCINUM'
+    },
+    log: (line) => lines.push(line),
+  })
+  assert.equal(stripeCalls, 0)
+  assert.equal(fake.calls.writes, 0)
+  assert.ok(lines.some((line) => line.endsWith('; if created: "LUCINUM GANJIDAY"')))
+  assert.ok(lines.some((line) => line.endsWith('existing product, kept as is')))
+})
+
+test('写入：账户实际前缀与演练时给的前缀不一致，在首次写请求前退出', async () => {
+  const config = liveSyncConfig({
+    ...base,
+    BILLING_SYNC_CONFIRM: 'stripe-live',
+    BILLING_SYNC_STATEMENT_PREFIX: 'LUCINUM',
+  })
+  const fake = fakeDb('myapp', catalogWithNewProduct())
+  let providers = 0
+  let reads = 0
+  await assert.rejects(
+    runLiveSync(config, 'GANJIDAY', {
+      connect: () => fake.db,
+      provider: () => {
+        providers++
+        throw new Error('no Stripe writes expected')
+      },
+      accountPrefix: async () => {
+        reads++
+        return 'OTHERCO'
+      },
+      log: () => {},
+    }),
+    /does not match the Stripe account prefix "OTHERCO"/,
+  )
+  assert.equal(reads, 1)
+  assert.equal(providers, 0)
+  assert.equal(fake.calls.writes, 0)
+})
+
+test('写入：按账户实际前缀算出的描述不合格或账户没有前缀，在首次写请求前退出', async () => {
+  const config = liveSyncConfig({ ...base, BILLING_SYNC_CONFIRM: 'stripe-live' })
+  for (const [prefix, message] of [
+    ['VERY LONG MERCHANT', /Statement descriptor is invalid/],
+    [null, /no statement descriptor or shortened prefix/],
+  ]) {
+    const fake = fakeDb('myapp', catalogWithNewProduct())
+    let providers = 0
+    await assert.rejects(
+      runLiveSync(config, 'GANJIDAY', {
+        connect: () => fake.db,
+        provider: () => {
+          providers++
+          throw new Error('no Stripe writes expected')
+        },
+        accountPrefix: async () => prefix,
+        log: () => {},
+      }),
+      message,
+    )
+    assert.equal(providers, 0)
+    assert.equal(fake.calls.writes, 0)
+  }
+})
+
+test('写入：前缀核对通过后把站名后缀交给 Stripe 适配器（新建订阅商品带描述）', async () => {
+  const config = liveSyncConfig({
+    ...base,
+    BILLING_SYNC_CONFIRM: 'stripe-live',
+    BILLING_SYNC_STATEMENT_PREFIX: 'LUCINUM',
+  })
+  const fake = fakeDb('myapp', catalogWithNewProduct())
+  let options
+  let reads = 0
+  await assert.rejects(
+    runLiveSync(config, 'GANJIDAY', {
+      connect: () => fake.db,
+      provider: (received) => {
+        options = received
+        throw new Error('stop after constructing the provider')
+      },
+      accountPrefix: async () => {
+        reads++
+        return 'LUCINUM'
+      },
+      log: () => {},
+    }),
+    /stop after constructing the provider/,
+  )
+  assert.equal(options?.statementSuffix, 'GANJIDAY')
+  assert.equal(options?.expectedMode, 'live')
+  // 写入前核对过的前缀交给适配器：整次执行用它生成描述，不再读账户
+  assert.equal(options?.statementPrefix, 'LUCINUM')
+  assert.equal(reads, 1)
+})
+
+test('演练：Stripe 上已有商品、本地价格仍全是占位——标为本地无法确认、写入时以远端为准，不把描述当成定局', () => {
+  // 上次写入在 Stripe 建好商品后中断：本地看起来与全新套餐一样，演练只能如实说明
+  const report = describeStatementDescriptors(
+    [subRow('pro', 'unsynced:stripe:pro')],
+    { suffix: 'GANJIDAY', prefix: 'LUCINUM' },
+    subCatalog,
+  )
+  assert.equal(report.lines.length, 2)
+  assert.match(report.lines[1] ?? '', /cannot confirm locally whether the Stripe product exists/)
+  assert.match(report.lines[1] ?? '', /an existing product is kept as is/)
+  assert.doesNotMatch(report.lines[1] ?? '', /new product ->/)
 })

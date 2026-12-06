@@ -24,6 +24,7 @@ PATCH，兼容。新增 `pnpm billing:sync-stripe-live`：按目录在 Stripe li
 
 - `BILLING_SYNC_DATABASE_CONFIRM`：目标库名，必须与连接串和实际连接的库一致；
 - `BILLING_SYNC_CONFIRM=stripe-live`：设了才写入，否则只演练；
+- `BILLING_SYNC_STATEMENT_PREFIX`（可选）：设了 `billing.statementSuffix` 时，给出在 Stripe 后台核对过的账户缩短前缀，演练预览新建订阅商品的最终卡账单描述；写入时与账户实际前缀不一致就在首次写请求前退出（见「订阅卡账单显示站名」升级说明）；
 - 另需连接串 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`，写入时还需 live 密钥 `STRIPE_SECRET_KEY`（`sk_live_` / `rk_live_`）。
 
 ## 数据库变更

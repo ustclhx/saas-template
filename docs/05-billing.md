@@ -102,6 +102,14 @@ type NormalizedEvent =
   项目标识仅供 Stripe 结账对象辨认来源，不用于判断支付通知归属，PayPal 沿用原有字段。
   Stripe 结账在原幂等键前加 `v2:`，发布与回滚各用对应版本的键。同一版本用相同的参数重试时，Stripe 可返回该版本的已有会话。
   2026-12-04 核对。[Stripe 结账元数据](https://docs.stripe.com/metadata#set-metadata-indirectly) · [Stripe 幂等请求](https://docs.stripe.com/api/idempotent_requests)
+- **订阅的卡账单站名**（`billing.statementSuffix`，默认 `null` 不加）：多个站共用一个 Stripe 账户时设成本站名（2–10 个大写拉丁字母、数字或空格，至少一个字母）。
+  只作用于价格同步（测试模式 `billing:sync` 与正式环境 `billing:sync-stripe-live`）**之后新建**的订阅商品：商品描述设为「账户缩短前缀 后缀」，
+  订阅首付与续费的账单按它显示。账户的有效缩短前缀：显式设了 `statement_descriptor_prefix` 就用它，没设时取静态描述前 10 个字符；
+  完整描述须 5–22 个字符、不含 `<>\'"*`，超长时报错让缩短后缀。已有商品与已有订阅不改，需要时在 Stripe 后台手动改。
+  一次性付款（积分包）的结账不带站名、不受这个配置影响；PayPal 也不带。独立 Stripe 账户的站点用账户自己的名称，保持 `null`。
+  已有自己一次性付款站名逻辑的衍生项目（如 xuanxue-saas 按站点给积分包结账加 `statement_descriptor_suffix`）同步模板时保留自己那段。
+  只影响买家卡账单上显示的字样，扣款金额、时机、入账与退款不变。
+  2026-12-06 核对。[Stripe 账单描述](https://docs.stripe.com/get-started/account/statement-descriptors) · [Product statement_descriptor](https://docs.stripe.com/api/products/create#create_product-statement_descriptor)
 - 自助管理直接用 Customer Portal（`getPortalUrl`）。
 - **周期末取消的两种形态**：应用经 API 取消时 Stripe 置 `cancel_at_period_end=true`；Customer Portal 的「周期末取消」
   （API `2026-09-30.endive` 实测）改为设置 `cancel_at`=当前周期末，`cancel_at_period_end` 仍为 false、`canceled_at` 已有值。
@@ -434,7 +442,9 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 
 ```sh
 # 演练：只列出现状和将创建的价格，不调用 Stripe、不写库，不需要 Stripe 密钥（可用只读库连接）
+# 设了 billing.statementSuffix 时，可另给已在 Stripe 后台核对过的账户缩短前缀，预览新建商品的最终卡账单描述
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<只读库 URL> \
+BILLING_SYNC_STATEMENT_PREFIX=<账户缩短前缀，可选> \
 BILLING_SYNC_DATABASE_CONFIRM=<库名> pnpm billing:sync-stripe-live
 # 写入：应用库连接 + live 密钥（sk_live_ 或 rk_live_，需 Products / Prices 写权限）
 STRIPE_SECRET_KEY=… CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<应用库 URL> \
@@ -448,4 +458,5 @@ BILLING_SYNC_DATABASE_CONFIRM=<库名> BILLING_SYNC_CONFIRM=stripe-live pnpm bil
 - 输出遮挡：脚本的标准输出与错误输出统一遮挡连接串、口令、`用户名:口令@主机` 与 `host=` 的值；库名有歧义时只给固定提示，不回显输入；驱动与 Stripe 错误只打印固定文本。
 - Stripe 上已归档的价格不会被重新标为可售：只有远端可售且套餐启用才启用本地价格，否则保留原 Price ID、本地保持停用并提示。
 - 目录外的价格（当前套餐的旧金额、整档移除或无价套餐的旧占位）标为历史，不计入新增，也不会创建。
+- **卡账单站名**（`billing.statementSuffix`，见上文「Stripe 实现要点」）：新建的订阅商品带「账户缩短前缀 后缀」描述，与测试同步用同一个计算函数；已有商品保持原样，积分包商品不带。演练不读 Stripe 账户，按订阅套餐列一次：本地已有映射价格的标 `existing product, kept as is`；本地价格全是占位的，演练确认不了 Stripe 上是否已有商品（例如上次写入中断），标为本地无法确认、写入时以远端为准，并给出「若新建」时的描述（给了 `BILLING_SYNC_STATEMENT_PREFIX` 时算出字样，没给时说明写入时按账户前缀计算）；描述不合格（5–22 个字符、不含 `<>\'"*`）标为问题并退出。写入时只读一次账户的有效缩短前缀：与演练时给的前缀不一致、账户没有前缀或描述不合格，都在首次写请求前退出；核对通过的前缀用于这次执行的所有新商品，不再读账户。Stripe 上已有的商品沿用、描述保持原样。
 - 只处理 Stripe。PayPal 积分包是一次性订单，没有远端 Plan（见 P2 验收记录）；PayPal live 订阅价格不在本脚本范围。
