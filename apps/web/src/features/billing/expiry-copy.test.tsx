@@ -4,6 +4,7 @@ import { m } from '../../paraglide/messages.js'
 import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { groupPricingPlans, type PricingPlan, packExpiryDays } from '../marketing/pricing-data.ts'
 import { PricingFacts, PricingGroups } from '../marketing/pricing-page.tsx'
+import { PackOption } from './billing-sections.tsx'
 import {
   batchExpiry,
   billingPackExpiry,
@@ -81,5 +82,28 @@ describe.each(locales)('其他页面的有效期取文案（%s）', (locale) => 
     expect(Object.values(pricingPacksCopy(7)).join(' ')).not.toMatch(PERMANENCE)
     expect(batchExpiry('2030-01-01', () => 'Jan 1, 2030')).toBe('Jan 1, 2030')
     expect(batchExpiry(null, () => 'x')).toBe(m.usage_page_no_expiry())
+  })
+})
+
+describe.each(locales)('账单页积分包购买行的实际渲染（%s）', (locale) => {
+  const row = (creditExpiryDays: number | null) =>
+    text(
+      renderToStaticMarkup(
+        <PackOption
+          plan={{ name: 'Pack', credits: 500, creditExpiryDays }}
+          price="$10"
+          disabled={false}
+          onBuy={() => {}}
+        />,
+      ),
+    )
+
+  it('有期限的套餐显示期限、不说「不过期」；无期限才说「不过期」', () => {
+    overwriteGetLocale(() => locale)
+    for (const days of [1, 30, 365]) {
+      expect(row(days)).toContain(m.billing_page_pack_expiry({ count: days }))
+      expect(row(days)).not.toMatch(PERMANENCE)
+    }
+    expect(row(null)).toContain(m.billing_page_pack_permanent())
   })
 })

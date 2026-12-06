@@ -423,21 +423,23 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 /** 积分包购买卡片：价格随所选支付方式变化，不受订阅周期影响 */
+/**
+ * 账单页的积分包购买行。传整个套餐而不是现成的有效期文字：有效期只能由套餐的 creditExpiryDays 推出，
+ * 调用处无法把有期限的积分包误标成「不过期」（expiry-copy.test.tsx 渲染验证）。
+ */
 export function PackOption({
-  name,
-  credits,
+  plan,
   price,
-  expiry,
   disabled,
   onBuy,
 }: {
-  name: string
-  credits: number
+  plan: { name: string; credits: number; creditExpiryDays: number | null }
   price: string
-  expiry: string
   disabled: boolean
   onBuy(): void
 }) {
+  const { name, credits } = plan
+  const expiry = billingPackExpiry(plan.creditExpiryDays)
   return (
     <li className="grid gap-2 rounded-lg px-4 py-3 ring-1 ring-border">
       <span className="flex items-center justify-between gap-2">
