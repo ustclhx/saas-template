@@ -47,7 +47,7 @@ describe('defineTemplateConfig', () => {
     expect(defineTemplateConfig({ app, billing: { appId } }).billing.appId).toBe(appId)
   })
 
-  it.each(['', 'a', '-project', 'a_B', 'MyApp', 'project-123456789'])(
+  it.each(['', 'a', '-project', 'a_B', 'Project', 'project-123456789'])(
     'rejects the invalid billing app ID %j',
     (appId) => {
       expect(() => defineTemplateConfig({ app, billing: { appId } })).toThrow(/billing\.appId/)
