@@ -33,23 +33,27 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
 2. **模板跟着更新。** 在模板开一个 PR：`PVUV_FJS_SHA256` 改为同一个哈希值，注释写同样的复核日期与字节数；
    如果 xuanxue-saas 的 PR 改了 `FORBIDDEN` 规则、`PVUV_KNOWN_FIELDS`、`PVUV_URL_FIELDS` 或传输闸，模板做同样的改动（两边的 `pvuv-rewrite.ts`、`pvuv-transport.ts` 保持相同）。
    模板 PR 描述引用 xuanxue-saas 的 PR，并在 xuanxue-saas 的 PR 上留言回链模板 PR。模板这边仍要跑一次下面的 e2e。
+   合并前按「收到报警后」第 5 步把这一版原件存进模板的私有证据库（xuanxue-saas 已留存的原件逐字节相同，可直接复制并核对哈希）。
 3. 其他衍生项目通过 template-sync 取得新哈希；在同步之前它们的 nightly 也会报警，可以照第 2 步先单独更新。
 
 只在模板这边收到报警、xuanxue-saas 没有报警时，先确认两边的固定哈希是否相同（`git log -p -- scripts/check-pvuv-fjs.mjs`），不要只改一边。
 
 ## 收到报警后
 
-1. 下载新旧两版并格式化（只读，不向 in.pvuv.ai 发送任何请求）：
+1. 下载新版，与上一份认可原件做差异（只读，不向 in.pvuv.ai 发送任何请求）。认可过的原件按版本存在私有证据库
+   `saas-template-evidence:pvuv-fjs/`（`<复核日期>-<SHA-256 前 12 位>.js` 与 `.pretty.js`，`README.md` 的表格第一行是当前认可版本）：
 
    ```sh
    mkdir -p "$TMPDIR/pvuv-fjs" && cd "$TMPDIR/pvuv-fjs"
    curl -s https://www.pvuv.ai/f.js -o new.js
    shasum -a 256 new.js                                   # 与报警中的新哈希一致
-   git -C <仓库> log -p -- scripts/check-pvuv-fjs.mjs      # 找到上一版的哈希与日期，旧版本以本地留存或上次复核记录为准
    npx --yes prettier@3.3.3 --parser babel new.js > new.pretty.js
+   OLD=<证据库>/pvuv-fjs/<上一份>.pretty.js                # 文件名里的哈希前缀与 PVUV_FJS_SHA256 一致
+   diff -u "$OLD" new.pretty.js > fjs.diff
    ```
 
-   旧版本如果没有留存，就直接通读新版本里与下面几项有关的代码。
+   先逐段读差异，再按第 2 步通读新版里与各项有关的代码。证据库里找不到与当前 `PVUV_FJS_SHA256` 对应的原件时，在 PR 描述里写明
+   「上一版没有留存」，直接通读新版。
 
 2. 逐项核对：
    - **传输方式**：发送仍只用全局 `fetch(api + "/in", { body: JSON 字符串 })` 与 `navigator.sendBeacon(api + "/in", JSON 字符串)`。
@@ -63,6 +67,9 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
 3. 有行为变化时先改代码与测试；无论有没有行为变化，都运行下面的 pvuv e2e。
 4. 确认无误后更新哈希：把 `scripts/check-pvuv-fjs.mjs` 的 `PVUV_FJS_SHA256` 改为新值，注释里写复核日期与字节数，
    在 PR 描述中写明核对了哪几项、结论是什么，以及 e2e 的结果。`node scripts/check-pvuv-fjs.mjs` 通过后合并。
+5. 同时留存新认可的原件：把 `new.js` 与 `new.pretty.js` 存进私有证据库 `pvuv-fjs/`，命名为 `<复核日期>-<SHA-256 前 12 位>.js` 与
+   `.pretty.js`，在其 `README.md` 表格顶部加一行（日期、完整哈希、字节数、认可的模板 PR），提交并推送证据库；PR 描述只引用证据库路径。
+   没有留存原件，下次报警就无法做差异。
 
 ## pvuv e2e
 
