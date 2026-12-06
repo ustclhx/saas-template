@@ -124,7 +124,8 @@ export async function run({
     error(
       [
         `pvuv f.js 已变化：SHA-256 ${hash}（${source.length} 字节），已复核的版本是 ${PVUV_FJS_SHA256}。`,
-        '按 docs/runbooks/pvuv-fjs.md 核对 diff：传输方式、发送的字段、地址相关的读取，确认改写规则仍然覆盖后再更新哈希。',
+        `上一份认可原件在私有证据库 saas-template-evidence 的 pvuv-fjs/ 目录（文件名含 ${PVUV_FJS_SHA256.slice(0, 12)}），先与新版做差异。`,
+        '按 docs/runbooks/pvuv-fjs.md「收到报警后」核对：传输方式、发送的字段、地址相关的读取，确认改写规则仍然覆盖后再更新哈希，并留存新原件。',
         problems.length
           ? `辅助检查同时发现：\n- ${problems.join('\n- ')}`
           : '辅助检查（传输方式）未发现问题，但仍须人工复核。',
