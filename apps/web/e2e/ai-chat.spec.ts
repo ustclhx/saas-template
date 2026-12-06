@@ -10,7 +10,7 @@ import {
   slugOf,
   uiStream,
 } from './chat-fixtures.ts'
-import { fixtureDb, login, register, simulateClientIp } from './fixtures.ts'
+import { message as copy, fixtureDb, login, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -251,7 +251,7 @@ test('chat page picks a model, streams replies, stops and explains errors', asyn
     )
     await message.fill('Trigger the credits dialog')
     await page.getByRole('button', { name: 'Send' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Insufficient credits' })
+    const dialog = page.getByRole('dialog', { name: copy('billing_credit_guide_title') })
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('30 credits')
     await expect(dialog).toContainText('10 credits')

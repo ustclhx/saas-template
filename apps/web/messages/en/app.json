@@ -1,6 +1,6 @@
 {
   "app_workspace_not_found": "Workspace not found",
-  "app_workspace_no_access": "This workspace does not exist or you do not have access to it.",
+  "app_workspace_no_access": "This workspace doesn't exist or you don't have access.",
   "app_go_workspace": "Go to my workspace",
   "app_document_title": "{name} · Workspace",
   "app_personal_workspace": "Personal workspace",

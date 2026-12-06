@@ -3,7 +3,13 @@ import { createFileRoute, notFound as featureNotFound } from '@tanstack/react-ro
 import { useEffect, useState } from 'react'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { getCustomerUsage } from '../../../features/billing/customer.functions.ts'
+import { batchExpiry } from '../../../features/billing/expiry-copy.ts'
 import { formatBillingDate, formatBillingDateTime } from '../../../features/billing/format.ts'
+import {
+  type CreditSource,
+  type LedgerDetail,
+  usageLabel,
+} from '../../../features/billing/ledger-detail.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -16,8 +22,9 @@ export const Route = createFileRoute('/app/$slug/usage')({
   component: UsagePage,
 })
 
-// 批次来源、状态与流水类型是数据库枚举（packages/db/src/schema/credits.ts）；未知值原样显示
-const sourceLabels: Record<string, () => string> = {
+// 批次来源、流水说明只接收接口收窄后的已知值（features/billing/ledger-detail.ts）；状态与流水类型是数据库枚举。
+// 任何未登记、空值或与对象内建属性同名的值都显示「—」，不把内部值露给用户
+const sourceLabels: Record<CreditSource, () => string> = {
   subscription: m.billing_page_subscription,
   purchase: m.usage_page_source_purchase,
   signup: m.billing_page_signup,
@@ -25,6 +32,12 @@ const sourceLabels: Record<string, () => string> = {
   admin: m.usage_page_source_admin,
   refund: m.usage_page_source_refund,
   promo: m.usage_page_source_promo,
+}
+const detailLabels: Record<LedgerDetail, () => string> = {
+  ...sourceLabels,
+  ai_message: m.usage_page_ref_ai_message,
+  ai_task: m.usage_page_ref_ai_task,
+  agent_turn: m.usage_page_ref_agent_turn,
 }
 const statusLabels: Record<string, () => string> = {
   active: m.billing_page_status_active,
@@ -41,7 +54,6 @@ const typeLabels: Record<string, () => string> = {
   debt: m.usage_page_type_debt,
   debt_repay: m.usage_page_type_debt_repay,
 }
-const label = (labels: Record<string, () => string>, value: string) => labels[value]?.() ?? value
 
 function UsagePage() {
   const initial = Route.useLoaderData()
@@ -101,17 +113,15 @@ function UsagePage() {
                 </tr>
               </thead>
               <tbody>
-                {page.batches.items.map((batch) => (
-                  <tr key={batch.id} className="border-b last:border-b-0">
-                    <td className="px-3 py-2">{label(sourceLabels, batch.source)}</td>
+                {page.batches.items.map((batch, index) => (
+                  // 接口不返回批次编号；列表只在翻页时整体追加，序号即可作为 key
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 行没有稳定的对外标识
+                  <tr key={index} className="border-b last:border-b-0">
+                    <td className="px-3 py-2">{usageLabel(sourceLabels, batch.source)}</td>
                     <td className="px-3 py-2">{batch.amount}</td>
                     <td className="px-3 py-2">{batch.remaining}</td>
-                    <td className="px-3 py-2">{label(statusLabels, batch.status)}</td>
-                    <td className="px-3 py-2">
-                      {batch.expiresAt
-                        ? formatBillingDate(batch.expiresAt)
-                        : m.usage_page_no_expiry()}
-                    </td>
+                    <td className="px-3 py-2">{usageLabel(statusLabels, batch.status)}</td>
+                    <td className="px-3 py-2">{batchExpiry(batch.expiresAt, formatBillingDate)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -135,8 +145,7 @@ function UsagePage() {
                 <th className="px-3 py-2 font-medium">{m.usage_page_col_date()}</th>
                 <th className="px-3 py-2 font-medium">{m.usage_page_col_type()}</th>
                 <th className="px-3 py-2 text-right font-medium">{m.usage_page_col_credits()}</th>
-                <th className="px-3 py-2 font-medium">{m.usage_page_col_reference()}</th>
-                <th className="px-3 py-2 font-medium">{m.usage_page_col_batch()}</th>
+                <th className="px-3 py-2 font-medium">{m.usage_page_col_detail()}</th>
               </tr>
             </thead>
             <tbody>
@@ -145,22 +154,12 @@ function UsagePage() {
                   <td className="whitespace-nowrap px-3 py-2">
                     {formatBillingDateTime(item.createdAt)}
                   </td>
-                  <td className="px-3 py-2">{label(typeLabels, item.type)}</td>
+                  <td className="px-3 py-2">{usageLabel(typeLabels, item.type)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
                     {item.delta > 0 ? '+' : ''}
                     {item.delta}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2 font-mono text-caption">
-                    {item.refType === 'daily' ? m.daily_credits_source() : item.refType}
-                    {item.refType !== 'daily' && item.refId ? ` · ${item.refId}` : ''}
-                  </td>
-                  {/* 批次编号截断并在 title 给出完整值，宽屏侧边栏布局下流水表不必横向滚动 */}
-                  <td
-                    className="max-w-32 truncate px-3 py-2 font-mono text-caption"
-                    title={item.grantId ?? undefined}
-                  >
-                    {item.grantId ?? '—'}
-                  </td>
+                  <td className="px-3 py-2">{usageLabel(detailLabels, item.detail)}</td>
                 </tr>
               ))}
             </tbody>

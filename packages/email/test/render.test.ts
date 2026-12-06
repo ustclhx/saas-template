@@ -91,7 +91,7 @@ it('distinguishes approved refunds from verified completion in email', async () 
   const context = { locale: 'en', appName: APP_NAME }
   const approved = await renderEmail('refund-update', { ...props, status: 'approved' }, context)
   const completed = await renderEmail('refund-update', { ...props, status: 'refunded' }, context)
-  expect(approved.text).toContain('not yet confirmed')
+  expect(approved.text).toContain('waiting for the payment provider to confirm')
   expect(completed.text).toContain('provider has confirmed')
   expect(approved.text).toContain('4.00 USD')
 })

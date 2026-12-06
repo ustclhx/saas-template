@@ -13,7 +13,7 @@
   "marketing_products_empty_body": "在 template.config.ts 的 marketing.products 中添加产品项，构建时按编号顺序渲染。此提示只在开发环境显示。",
   "marketing_ai_entry": "问问 AI",
   "marketing_ai_entry_label": "问问 AI 助手",
-  "ui_preview_marketing_desc": "由 template.config.ts 驱动的首页区块：背书数值配置后才渲染，产品按顺序编号，悬浮 AI 入口跳转配置的页面。",
+  "ui_preview_marketing_desc": "在 template.config.ts 中配置的首页区块。",
   "ui_preview_marketing_stat_users": "注册用户",
   "ui_preview_marketing_stat_users_value": "[用户数]",
   "ui_preview_marketing_stat_runs": "累计生成",

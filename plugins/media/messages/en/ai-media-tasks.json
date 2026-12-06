@@ -23,29 +23,29 @@
   "media_tasks_back": "Back to tasks",
   "media_tasks_cancel": "Cancel task",
   "media_tasks_canceling": "Canceling…",
-  "media_tasks_cancel_retry": "Retry external cancellation",
+  "media_tasks_cancel_retry": "Retry cancellation",
   "media_tasks_cancel_error": "Could not cancel the task. Please retry.",
-  "media_tasks_cancel_pending": "The task is canceled. External cancellation is still pending; you can retry it.",
-  "media_tasks_refunded": "The task failed. Reserved credits have been returned.",
-  "media_tasks_uncertain": "The provider does not support idempotent submissions and no callback for this submission arrived within the waiting period, so we could not confirm whether it accepted the request. We stopped the task and returned your credits to avoid duplicate submissions.",
-  "media_tasks_failure_reason": "The provider could not complete this task.",
+  "media_tasks_cancel_pending": "Task canceled, but stopping generation hasn't finished yet. You can retry.",
+  "media_tasks_refunded": "Task failed. You weren't charged.",
+  "media_tasks_uncertain": "We couldn't confirm your request in time, so we stopped the task to avoid running it twice. You weren't charged.",
+  "media_tasks_failure_reason": "Could not complete this task.",
   "media_tasks_results": "Results",
   "media_tasks_no_results": "No results are available.",
   "media_tasks_output": "Generated result {index}",
   "media_tasks_duration": "{seconds} seconds",
   "media_tasks_download": "Download result",
   "media_tasks_preview_error": "Preview could not load. Try refreshing or downloading the result.",
-  "media_tasks_share": "Generate public share link",
-  "media_tasks_revoke": "Revoke public share link",
+  "media_tasks_share": "Create public link",
+  "media_tasks_revoke": "Revoke public link",
   "media_tasks_share_link": "Public share link",
-  "media_tasks_share_public": "Anyone with this link can access this result until you revoke it.",
+  "media_tasks_share_public": "Anyone with this link can view this result until you revoke it.",
   "media_tasks_share_revoked": "The public share link has been revoked.",
   "media_tasks_share_error": "Could not update the share link. Please retry.",
-  "media_tasks_confirming": "Confirming the submission: waiting for the provider callback. Reserved credits stay on hold and are returned in full if the submission is not confirmed in time.",
-  "media_tasks_cancel_checking": "Checking cancellation terms…",
+  "media_tasks_confirming": "Confirming your request. Credits for this task are on hold; if it isn't confirmed in time, you won't be charged.",
+  "media_tasks_cancel_checking": "Checking cancellation details…",
   "media_tasks_cancel_confirm_title": "Cancel this task?",
-  "media_tasks_cancel_unstarted": "The provider has not started generating. Canceling returns all reserved credits and does not use your free cancellation.",
-  "media_tasks_cancel_free_started": "The provider has already started generating. Each workspace gets one free cancellation of a started task; this cancellation uses it and returns all reserved credits. Later cancellations of started tasks are charged in full.",
+  "media_tasks_cancel_unstarted": "Generation hasn't started yet. You won't be charged, and this won't use your free cancellation.",
+  "media_tasks_cancel_free_started": "Generation has started. Canceling now uses your workspace's one free cancellation, so you won't be charged. Future cancellations after generation starts are charged in full.",
   "media_tasks_cancel_charged": [
     {
       "declarations": ["input credits", "local creditsPlural = credits: plural"],
@@ -58,8 +58,8 @@
   ],
   "media_tasks_cancel_confirm": "Confirm cancellation",
   "media_tasks_cancel_keep": "Keep generating",
-  "media_tasks_cancel_preview_error": "Could not load the cancellation terms. Please retry.",
-  "media_tasks_cancel_result_refunded": "The task is canceled and reserved credits have been returned.",
+  "media_tasks_cancel_preview_error": "Could not load cancellation details. Please try again.",
+  "media_tasks_cancel_result_refunded": "Task canceled. You weren't charged.",
   "media_tasks_cancel_result_charged": [
     {
       "declarations": ["input credits", "local creditsPlural = credits: plural"],
@@ -70,5 +70,5 @@
       }
     }
   ],
-  "media_tasks_cancel_changed": "The provider status changed while you were confirming; the charge shown above is final."
+  "media_tasks_cancel_changed": "Task status changed while you were confirming. The charge shown above is final."
 }

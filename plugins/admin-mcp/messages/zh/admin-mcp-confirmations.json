@@ -18,7 +18,7 @@
   "admin_confirm_review": "查看并确认",
   "admin_confirm_view": "查看",
   "admin_confirm_empty_title": "没有待确认的操作",
-  "admin_confirm_empty_body": "AI 调用敏感工具时会出现在这里，并给你一条确认链接。",
+  "admin_confirm_empty_body": "AI 调用敏感工具时，待确认的请求会出现在这里。",
   "admin_confirm_history_empty": "还没有处理过的操作。",
   "admin_confirm_load_failed": "列表加载失败",
   "admin_confirm_load_failed_body": "请稍后重试。",

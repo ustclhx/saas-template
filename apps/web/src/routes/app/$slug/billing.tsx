@@ -505,14 +505,8 @@ function BillingPage() {
               {providerPacks.map(({ plan, price }) => (
                 <PackOption
                   key={plan.id}
-                  name={plan.name}
-                  credits={plan.credits}
+                  plan={plan}
                   price={money(price.amount, price.currency)}
-                  expiry={
-                    plan.creditExpiryDays === null
-                      ? m.billing_page_pack_permanent()
-                      : m.billing_page_pack_expiry({ count: plan.creditExpiryDays })
-                  }
                   disabled={disabled || !price.available}
                   onBuy={() => void checkout(price)}
                 />

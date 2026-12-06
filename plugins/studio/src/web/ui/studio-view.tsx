@@ -988,7 +988,9 @@ function Results({
           <p className="font-semibold">
             {status === 'canceled' ? m.studio_canceled_title() : m.studio_failed_title()}
           </p>
-          <p className="text-muted-foreground">{m.studio_failed_body()}</p>
+          <p className="text-muted-foreground">
+            {status === 'canceled' ? m.studio_canceled_body() : m.studio_failed_body()}
+          </p>
         </div>
       )}
 

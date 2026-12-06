@@ -22,4 +22,4 @@ exports[`templates (zh) > 'reset-password' > subject 1`] = `"重置你的 Acme �
 
 exports[`templates (zh) > 'verify-email' > subject 1`] = `"验证你的 Acme 邮箱"`;
 
-exports[`templates (zh) > 'workspace-invitation' > subject 1`] = `"Grace 邀请你加入 Acme 上的 Research Lab"`;
+exports[`templates (zh) > 'workspace-invitation' > subject 1`] = `"Grace 邀请你加入 Acme 的 Research Lab"`;

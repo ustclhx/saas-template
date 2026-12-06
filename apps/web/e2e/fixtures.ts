@@ -47,16 +47,27 @@ export async function expectHeadingsWithoutSkips(page: Page) {
 }
 
 /**
- * 界面文案原文：从 messages/<语言>/*.json 按文案键取值，与页面引用同一个键，文案改了用例不必跟着改。
+ * 界面文案原文：从 apps/web 与各插件的 messages/<语言>/*.json 按文案键取值，与页面引用同一个键，文案改了用例不必跟着改。
  * 只用于不带参数的纯文本文案；默认取模板默认语言（e2e 浏览器未设偏好时页面按它渲染）。
  */
 export function message(key: string, locale: string = templateConfig.i18n.defaultLocale) {
-  const dir = new URL(`../messages/${locale}/`, import.meta.url)
-  for (const file of readdirSync(dir).filter((name) => name.endsWith('.json'))) {
-    const value = (JSON.parse(readFileSync(new URL(file, dir), 'utf8')) as Record<string, unknown>)[
-      key
-    ]
-    if (typeof value === 'string') return value
+  const root = new URL('../../../', import.meta.url)
+  const dirs = [new URL(`apps/web/messages/${locale}/`, root)]
+  for (const plugin of readdirSync(new URL('plugins/', root)))
+    dirs.push(new URL(`plugins/${plugin}/messages/${locale}/`, root))
+  for (const dir of dirs) {
+    let files: string[]
+    try {
+      files = readdirSync(dir).filter((name) => name.endsWith('.json'))
+    } catch {
+      continue
+    }
+    for (const file of files) {
+      const value = (
+        JSON.parse(readFileSync(new URL(file, dir), 'utf8')) as Record<string, unknown>
+      )[key]
+      if (typeof value === 'string') return value
+    }
   }
   throw new Error(`messages/${locale} 中没有纯文本文案 ${key}`)
 }

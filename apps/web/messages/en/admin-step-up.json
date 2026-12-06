@@ -23,7 +23,7 @@
   "admin_step_up_backup_label": "Backup code",
   "admin_step_up_backup_hint": "Each backup code works once.",
   "admin_step_up_password_label": "Account password",
-  "admin_step_up_rescue_note": "Rescue mode: your email is on the bootstrap list, so you can use an email code instead of two-factor authentication. This verification is audited and operations are notified.",
+  "admin_step_up_rescue_note": "Rescue mode: verify with an email code instead of 2FA. This is audited and operations will be notified.",
   "admin_step_up_error_code": "That code is incorrect.",
   "admin_step_up_error_code_remaining": "That code is incorrect. {count} attempts left.",
   "admin_step_up_error_password": "That password is incorrect.",

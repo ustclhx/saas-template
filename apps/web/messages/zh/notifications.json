@@ -10,9 +10,9 @@
   "notifications_mark_read_hint": "标为已读",
   "notifications_loading": "正在加载通知",
   "notifications_empty_title": "暂无通知",
-  "notifications_empty_desc": "任务完成、账单变动和团队邀请会出现在这里。",
+  "notifications_empty_desc": "任务完成、账单变动和团队邀请会显示在这里。",
   "notifications_error_title": "通知加载失败",
-  "notifications_error_desc": "网络或服务暂时不可用，通知不会丢失。",
+  "notifications_error_desc": "请检查网络或稍后重试，通知不会丢失。",
   "notifications_retry": "重试",
   "notifications_latest": "仅显示最近 {count} 条",
   "notifications_latest_short": "最近 {count} 条",
@@ -25,6 +25,6 @@
   "notifications_column_status": "状态",
   "notifications_status_read": "已读",
   "notifications_status_unread": "未读",
-  "notifications_unavailable": "通知暂时不可用，请刷新重试。",
+  "notifications_unavailable": "通知加载失败，请刷新重试。",
   "notifications_just_now": "刚刚"
 }

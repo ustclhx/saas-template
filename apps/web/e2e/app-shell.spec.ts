@@ -7,6 +7,7 @@ import {
   expectHeadingsWithoutSkips,
   fixtureDb,
   hydrated,
+  message,
   register,
   simulateClientIp,
 } from './fixtures.ts'
@@ -226,8 +227,8 @@ test.describe('sidebar 布局', () => {
     if (templateConfig.billing.enabled)
       pages.push({
         path: `/app/${slug}/billing-return?provider=stripe`,
-        en: 'Checkout return',
-        zh: '结账返回',
+        en: message('billing_return_title', 'en'),
+        zh: message('billing_return_title', 'zh'),
       })
     if (templateConfig.plugins.media) {
       // 任务详情的首屏只需要一条属于本空间的任务行
@@ -243,7 +244,11 @@ test.describe('sidebar 布局', () => {
         await sql.end()
       }
       pages.push(
-        { path: `/app/${slug}/media/new`, en: 'Generate media', zh: '生成媒体' },
+        {
+          path: `/app/${slug}/media/new`,
+          en: message('media_title', 'en'),
+          zh: message('media_title', 'zh'),
+        },
         { path: `/app/${slug}/tasks/${taskId}`, en: 'Task details', zh: '任务详情' },
       )
     }
@@ -327,8 +332,11 @@ test.describe('topbar 布局', () => {
       )
     if (templateConfig.billing.enabled)
       pages.push(
-        { path: `${base}/billing-return?provider=stripe`, h1: 'Checkout return' },
-        { path: `${base}/billing-return?provider=stripe&canceled=true`, h1: 'Checkout return' },
+        { path: `${base}/billing-return?provider=stripe`, h1: message('billing_return_title') },
+        {
+          path: `${base}/billing-return?provider=stripe&canceled=true`,
+          h1: message('billing_return_title'),
+        },
       )
     const sql = fixtureDb()
     try {

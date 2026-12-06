@@ -12,6 +12,7 @@ import {
   expectPageTitle,
   fixtureDb,
   hydrated,
+  message,
   register,
   simulateClientIp,
 } from './fixtures.ts'
@@ -270,15 +271,15 @@ test('submits, follows progress, previews and downloads a result, and manages it
     const downloadedPath = await downloaded.path()
     if (!downloadedPath) throw new Error('Result download missing')
     expect(readFileSync(downloadedPath).equals(RESULT_PNG)).toBe(true)
-    await expect(page.getByRole('button', { name: 'Cancel task' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: message('media_tasks_cancel') })).toHaveCount(0)
 
-    await results.getByRole('button', { name: 'Generate public share link' }).click()
+    await results.getByRole('button', { name: message('media_tasks_share') }).click()
     const share = results.getByLabel('Public share link', { exact: true })
     await expect(share).toHaveValue(/\/api\/files\/shared\/[0-9a-f-]{36}$/)
     const shareUrl = await share.inputValue()
     const [shared] = await sql`select public_token from file where id = ${fileId}`
     expect(new URL(shareUrl).pathname.endsWith(String(shared?.public_token))).toBe(true)
-    await results.getByRole('button', { name: 'Revoke public share link' }).click()
+    await results.getByRole('button', { name: message('media_tasks_revoke') }).click()
     await expect(results.getByText('The public share link has been revoked.')).toBeVisible()
     await expect(share).toHaveCount(0)
     const [revoked] = await sql`select public_token from file where id = ${fileId}`
@@ -383,24 +384,28 @@ test('restores pending external cancellation after reload and explains uncertain
   })
   await page.goto(`/app/${workspace.slug}/tasks/${task.id}`)
   await hydrated(page)
-  await page.getByRole('button', { name: 'Cancel task', exact: true }).click()
+  await page.getByRole('button', { name: message('media_tasks_cancel'), exact: true }).click()
   // 先展示取消计费说明，确认后才执行取消。
   await expect(page.getByRole('alertdialog')).toContainText(
-    'Each workspace gets one free cancellation of a started task',
+    message('media_tasks_cancel_free_started'),
   )
   expect(cancelBodies).toEqual([])
-  await page.getByRole('button', { name: 'Confirm cancellation' }).click()
-  await expect(page.getByTestId('media-task-status')).toHaveText('Canceled')
-  const pending = page.getByText(
-    'The task is canceled. External cancellation is still pending; you can retry it.',
-  )
+  // 媒体任务详情的确认按钮（不是 Studio 的同名操作）
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: message('media_tasks_cancel_confirm'), exact: true })
+    .click()
+  await expect(page.getByTestId('media-task-status')).toHaveText(message('media_tasks_canceled'))
+  const pending = page.getByText(message('media_tasks_cancel_pending'))
   await expect(pending).toBeVisible()
   await page.reload()
   await hydrated(page)
   await expect(pending).toBeVisible()
-  await page.getByRole('button', { name: 'Retry external cancellation' }).click()
+  await page.getByRole('button', { name: message('media_tasks_cancel_retry') }).click()
   await expect(pending).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Retry external cancellation' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: message('media_tasks_cancel_retry') })).toHaveCount(
+    0,
+  )
   expect(cancelBodies).toEqual([
     { workspaceId: workspace.workspaceId },
     { workspaceId: workspace.workspaceId },
@@ -410,7 +415,8 @@ test('restores pending external cancellation after reload and explains uncertain
     status: 'failed',
     canCancel: false,
     errorCode: 'MEDIA_SUBMISSION_UNCERTAIN',
-    errorMessage: 'Submission response was lost.',
+    // 历史任务库里存的英文原因；页面在这个状态只显示本地化说明
+    errorMessage: 'Submission outcome is uncertain; credits were returned',
   })
   await persistTasks(failed)
   await page.route(`**/api/ai/tasks/${failed.id}?*`, (route) =>
@@ -419,12 +425,12 @@ test('restores pending external cancellation after reload and explains uncertain
   await page.goto(`/app/${workspace.slug}/tasks/${failed.id}`)
   await hydrated(page)
   await expect(page.getByTestId('media-task-status')).toHaveText('Failed')
-  await expect(page.getByRole('alert')).toContainText('Reserved credits have been returned.')
-  await expect(page.getByRole('alert')).toContainText(
-    'The provider does not support idempotent submissions',
-  )
-  await expect(page.getByRole('alert')).toContainText('Submission response was lost.')
-  await expect(page.getByRole('button', { name: 'Cancel task' })).toHaveCount(0)
+  await expect(page.getByRole('alert')).toContainText(message('media_tasks_refunded'))
+  await expect(page.getByRole('alert')).toContainText(message('media_tasks_uncertain'))
+  await expect(page.getByRole('alert')).not.toContainText('credits were returned')
+  // 这个状态不显示内部错误码
+  await expect(page.getByRole('alert')).not.toContainText('MEDIA_SUBMISSION_UNCERTAIN')
+  await expect(page.getByRole('button', { name: message('media_tasks_cancel') })).toHaveCount(0)
 })
 
 test('missing, other-workspace and malformed task ids return 404', async ({ page }) => {

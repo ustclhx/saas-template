@@ -332,16 +332,7 @@ export function MediaTaskDetailPage({ page, taskId }: { page: WorkspacePage; tas
           ) : null}
           {cancelNotice ? <p role="status">{cancelNotice}</p> : null}
           {cancelPending ? <p role="status">{m.media_tasks_cancel_pending()}</p> : null}
-          {task.status === 'failed' ? (
-            <div role="alert" className="grid gap-2">
-              <p>{m.media_tasks_refunded()}</p>
-              {task.errorCode === 'MEDIA_SUBMISSION_UNCERTAIN' ? (
-                <p>{m.media_tasks_uncertain()}</p>
-              ) : null}
-              <p>{task.errorMessage ?? m.media_tasks_failure_reason()}</p>
-              {task.errorCode ? <p>{task.errorCode}</p> : null}
-            </div>
-          ) : null}
+          {task.status === 'failed' ? <FailedTaskNotice task={task} /> : null}
           {task.status === 'succeeded' ? (
             <section className="grid gap-4" aria-label={m.media_tasks_results()}>
               <h2 className="text-title font-semibold">{m.media_tasks_results()}</h2>
@@ -360,6 +351,28 @@ export function MediaTaskDetailPage({ page, taskId }: { page: WorkspacePage; tas
         </>
       ) : null}
     </section>
+  )
+}
+
+/**
+ * 失败任务的说明。提交结果无法确认时只显示本地化说明，不显示库里的英文原因；任何失败都不显示内部错误码：
+ * 历史任务存的是「credits were returned」，而预扣可能已过期、不一定回到余额。
+ */
+export function FailedTaskNotice({
+  task,
+}: {
+  task: Pick<MediaTask, 'errorCode' | 'errorMessage'>
+}) {
+  const uncertain = task.errorCode === 'MEDIA_SUBMISSION_UNCERTAIN'
+  return (
+    <div role="alert" className="grid gap-2">
+      <p>{m.media_tasks_refunded()}</p>
+      {uncertain ? (
+        <p>{m.media_tasks_uncertain()}</p>
+      ) : (
+        <p>{task.errorMessage ?? m.media_tasks_failure_reason()}</p>
+      )}
+    </div>
   )
 }
 

@@ -29,6 +29,7 @@
 | 待发布 | 待定 | MINOR | 是 | [已删会话不能靠缓存续期升级说明草稿](session-cache-guard-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [发布后脚本分块短时 404 时自动刷新一次升级说明草稿](chunk-reload-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [生成的项目第一次推送就是绿的升级说明草稿](generated-project-green-draft.md) |
+| 待发布 | 待定 | PATCH | 否 | [界面文字复审升级说明草稿](ui-text-review-draft.md) |
 | 0.14.0 | 2026-12-03 | MINOR | 是 | [0.14.0](0.14.0.md) |
 | 0.13.0 | 2026-12-03 | MINOR | 是 | [0.13.0](0.13.0.md) |
 | 0.12.0 | 2026-12-03 | MINOR | 是 | [0.12.0](0.12.0.md) |

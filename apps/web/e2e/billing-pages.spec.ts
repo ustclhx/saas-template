@@ -4,7 +4,14 @@ import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import templateConfig from '../../../template.config.ts'
-import { expectPageTitle, fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
+import {
+  expectPageTitle,
+  fixtureDb,
+  hydrated,
+  message,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('public pricing describes unavailable payments without a checkout success', async ({
@@ -13,12 +20,12 @@ test('public pricing describes unavailable payments without a checkout success',
   await page.goto('/pricing')
   // 首屏标题随套餐分组变化（订阅与积分包 / 只有订阅 / 只有积分包），只断言 h1 存在
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Frequently asked questions' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: message('pricing_page_faq_title') })).toBeVisible()
   // 本地离线 suite 不配置支付密钥：有套餐时给出不可用说明，没有套餐时显示空状态
   await expect(
     page
-      .getByText('Payments are currently unavailable', { exact: false })
-      .or(page.getByRole('heading', { name: 'Plans are coming soon' })),
+      .getByText(message('pricing_page_payments_unavailable'), { exact: false })
+      .or(page.getByRole('heading', { name: message('pricing_page_empty_title') })),
   ).toBeVisible()
   await expect(page.getByRole('button', { name: /checkout|pay now/i })).toHaveCount(0)
 })
@@ -71,7 +78,7 @@ test('PayPal return offers capture only for an uncanceled order', async ({ page 
       // 「确认付款」在水合后才可用
       await hydrated(page)
       // 侧边栏布局下本页没有导航项，标题经 AppShellBar 进入顶部条 h1
-      await expectPageTitle(page, 'Checkout return')
+      await expectPageTitle(page, message('billing_return_title'))
       if (canConfirm) await expect(confirmPayment).toBeEnabled()
       else await expect(confirmPayment).toHaveCount(0)
     })
@@ -116,9 +123,17 @@ test('ordinary members see their own ledger without workspace credits or billing
       await db.$client.end()
     }
     await page.goto(`/app/${slug}/usage`)
-    await expect(page.getByText('Your own credit activity is shown below.')).toBeVisible()
-    await expect(page.getByText(`ai_message · ${usageRef}`)).toBeVisible()
-    expect(await page.content()).not.toContain('workspace-private-reference')
+    await expect(page.getByText(message('usage_page_own_activity'))).toBeVisible()
+    // 成员只看到自己的流水：可见表格里只有用途译文与扣减额，不显示原始用途代码；
+    // 内嵌数据按设计带用途代码（detail），只断言原始引用编号与团队流水都不在整页里
+    const ledger = page.getByRole('table')
+    const own = ledger.getByRole('row').filter({ hasText: message('usage_page_ref_ai_message') })
+    await expect(own).toHaveCount(1)
+    await expect(own.getByRole('cell', { name: '-2', exact: true })).toBeVisible()
+    await expect(ledger.getByText('ai_message')).toHaveCount(0)
+    const memberHtml = await page.content()
+    expect(memberHtml).not.toContain(usageRef)
+    expect(memberHtml).not.toContain('workspace-private-reference')
     await expect(page.getByRole('heading', { name: 'Credit batches' })).toHaveCount(0)
     await page.goto(`/app/${slug}/billing`)
     await expect(page.getByRole('heading', { name: 'Billing', exact: true })).toBeVisible()
@@ -144,8 +159,9 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
     if (!url) throw new Error('Missing isolated worktree database')
     const db = createDb({ connectionString: url })
     let batchId = ''
+    const usageRef = randomUUID()
     try {
-      // 带 UUID 引用与批次 ID 的流水，自然宽度超过 390px 的内容区
+      // 带 UUID 引用与批次 ID 的流水（页面只显示说明，不显示这两个编号）
       const batch = await grant(db, {
         workspaceId: String(workspace.id),
         source: 'admin',
@@ -159,7 +175,7 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
         userId: String(account.user_id),
         amount: 2,
         refType: 'ai_message',
-        refId: randomUUID(),
+        refId: usageRef,
       })
       await capture(db, {
         workspaceId: String(workspace.id),
@@ -173,7 +189,9 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
     await page.goto(`/app/${slug}/usage`)
     // 标题层级不跳级：页面 h1 之下两个分节标题是 h2
     await expect(page.getByRole('heading', { level: 2, name: 'Credit batches' })).toBeVisible()
-    await expect(page.getByRole('heading', { level: 2, name: 'Credit ledger' })).toBeVisible()
+    await expect(
+      page.getByRole('heading', { level: 2, name: message('usage_page_ledger') }),
+    ).toBeVisible()
     const levels = await page
       .locator('h1:visible, h2:visible, h3:visible, h4:visible, h5:visible, h6:visible')
       .evaluateAll((els) => els.map((el) => Number(el.tagName.slice(1))))
@@ -209,12 +227,13 @@ test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横�
       'text-align',
       'right',
     )
-    await expect(ledgerTable.getByRole('cell', { name: /^ai_message · / })).toHaveCSS(
-      'white-space',
-      'nowrap',
-    )
-    // 批次编号截断，完整值在 title
-    await expect(ledgerTable.locator(`td[title="${batchId}"]`)).toHaveText(batchId)
+    // 说明列显示用途标签；页面与内嵌数据里没有原始引用和批次编号
+    await expect(
+      ledgerTable.getByRole('cell', { name: message('usage_page_ref_ai_message'), exact: true }),
+    ).toBeVisible()
+    const html = await page.content()
+    expect(html).not.toContain(usageRef)
+    expect(html).not.toContain(batchId)
     // 1280 侧边栏布局下流水表不再盒内横向滚动；顶部布局内容区更窄，仍在盒内滚动
     if (templateConfig.ui.appLayout === 'sidebar') {
       await page.setViewportSize({ width: 1280, height: 900 })
@@ -279,8 +298,8 @@ test('用量页枚举值、日期与空间标签页标题跟随账号语言', as
       {
         locale: 'en',
         title: / · Workspace$/,
-        batch: ['Admin grant', 'Active', 'Jan 1, 2030'],
-        ledger: ['Grant', 'Usage'],
+        batch: [message('usage_page_source_admin', 'en'), 'Active', 'Jan 1, 2030'],
+        ledger: [message('usage_page_type_grant', 'en'), 'Usage'],
         // 日期按语言、固定 UTC，到分钟
         date: /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M$/,
       },

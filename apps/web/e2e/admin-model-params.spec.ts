@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
-import { fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, grantStepUp, message, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 import { workersAiSkipReason } from './workers-ai.ts'
@@ -210,7 +210,7 @@ test('saved media parameter schemas drive submit fields, defaults and validation
     await chooseOption(reference, { value: readyFileId })
     await expect(reference).toContainText(readyFileId)
     await chooseOption(reference, { value: EMPTY_MEDIA_PARAMETER })
-    await expect(reference).toHaveText('Choose a confirmed file')
+    await expect(reference).toHaveText(message('media_file'))
     await expect(page.getByTestId('media-credit-estimate')).toHaveText('Estimated cost: 2 credits')
     const submitted: unknown[] = []
     await page.route('**/api/ai/tasks', async (route) => {
