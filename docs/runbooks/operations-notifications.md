@@ -57,11 +57,30 @@ Idempotency-Key: <event>:<sourceId>
 - **4xx（408、429 除外）是渠道配置错误**（地址或凭据不对），记为 `OPERATIONS_<渠道>_REJECTED`，不可重试：
   这条通知直接进死信，日志记 `operations.channel_rejected`（只含渠道和状态码）。死信消费者为它发「死信」告警时
   若同一渠道再次拒收，死信已落库即确认，不会每分钟重投到同一个坏渠道。改正后台配置后，之后的通知恢复投递。
-- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`），消息按队列策略重试，耗尽后进入死信。
+- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`）。`webhook.failed` 以外的事件按队列策略重试，耗尽后进入死信；
+  `webhook.failed` 只有明确没发出（429、Telegram 返回 `ok: false`）才在同日重发，其余见下面「发送结果无法确认」。
 - 同一条通知依次尝试全部已配置渠道，一个渠道失败不影响其他渠道收到；都试过之后，有暂时失败就整条重试，
   只剩拒收就按终态进死信。
 - 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`，拒收后写一条 `operations.rejected.<渠道>`
-  （targetId 都是 `<event>:<sourceId>`）。重试只补发暂时失败的渠道：已成功的不重发，已拒收的不再请求。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
+  （targetId 都是 `<event>:<sourceId>`）。已成功和已拒收的渠道会跳过。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
+- `webhook.failed` 在发送前按事件、投递 ID、失败发生的 UTC 日和渠道原子认领。两个消费者同时收到同一通知时，只有拿到认领的消费者发送。
+  认领写入可追加的审计表并复用其唯一主键。明确未送达的暂时失败（如渠道返回 429）写释放记录，可在同日重新认领。
+  超时、断线、服务端结果不确定时保留认领并记 `operations.uncertain.<渠道>`。进程退出或发送后审计写入中断也保留原认领，以免重复通知。
+  渠道明确拒收沿用拒收审计和死信处理。下一 UTC 日仍处理失败时使用新键，可再次通知。其他运营事件沿用原有渠道重试规则。
+  `sourceId` 使用通知登记 ID 和日期（`<deliveryId>:<YYYY-MM-DD>`）。发布过渡期旧版 Web 发出的 `<deliveryId>:<尝试次数>`
+  在 jobs 队列入口换成「登记 ID:消息入队的 UTC 日期」，当天旧版已按旧键送达的渠道也算已送达，所以新旧版本混跑时同日仍只发一次。
+- **发送结果无法确认（只有 `webhook.failed`）**：第一次遇到超时、断线或 5xx 时记 `operations.uncertain.<渠道>` 并让队列重试一次；
+  重试时该渠道当天已有认领，不再发送（避免重复告警），队列确认消息并记 `operations.unconfirmed`（日志带来源键和渠道），
+  不记 `operations.delivered`，也不进死信。排查：在日志里搜 `operations.unconfirmed`，或查审计
+  `select created_at, action, target_id from audit_log where action like 'operations.uncertain.%' order by created_at desc limit 50`；
+  到对应渠道（Telegram 群、Discord 频道、webhook 接收端日志）确认当天是否收到这条告警。没收到就说明那天的这条告警丢了，
+  按 `target_id` 里的登记 ID（`webhook.failed:<登记 ID>:<日期>` 中间那段）查这条付款通知的失败原因（只读）：
+  `select provider, provider_event_id, type, status, attempts, error, received_at, processed_at from webhook_event where id = '<登记 ID>'`。
+  后台「Webhook 事件」页（`/admin/billing/webhooks`）只能按空间筛选，列表显示的是支付平台的事件 ID（`provider_event_id`），
+  不能直接按登记 ID 搜；先用上面的查询拿到 `provider_event_id`，再到该页或支付平台后台对照。次日仍失败会用新键重新通知。
+- **到了队列重试上限**（第 6 次尝试）：`webhook.failed` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
+  按无法确认结束：确认消息、记 `operations.unconfirmed`，不进死信、不发「死信」告警，当天不再重发；还有明确失败的渠道时照常进死信。
+  其他运营事件到上限照常进死信。
 
 ## 每日心跳 `ops.heartbeat`
 

@@ -18,6 +18,7 @@ import { templateConfig } from '../../server/template-config.ts'
 export function adminPaymentRuntime(db: Database) {
   try {
     return createPaymentRuntime(getWebRuntime().config, templateConfig.billing.providers, {
+      appId: templateConfig.billing.appId,
       cache: getWebRuntime().cache,
       db,
     })

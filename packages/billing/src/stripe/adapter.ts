@@ -25,6 +25,8 @@ import {
 export interface StripeProviderOptions {
   secretKey: string
   webhookSecret: string
+  /** 项目标记，只写进结账元数据（template.config.ts 的 billing.appId） */
+  appId?: string | null
   fetch?: typeof fetch
   expectedMode?: PaymentMode
 }
@@ -232,7 +234,7 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
   return {
     id: 'stripe',
     capabilities: { portal: true, changePlan: true, refundsViaApi: true, merchantOfRecord: false },
-    ...createStripeOperations(stripe),
+    ...createStripeOperations(stripe, options.appId),
     ...createStripeSnapshots(stripe),
     async verifyWebhook(request, rawBody) {
       const signature = request.headers.get('stripe-signature')

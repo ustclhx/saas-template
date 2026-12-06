@@ -76,6 +76,8 @@ Stripe 账号应选择专用 sandbox / 测试模式，密钥、事件 destinatio
 
 ## 3. 平台 Webhook
 
+Stripe 与 PayPal 的通知沿用原有验签、登记和账务处理流程。根配置 `billing.appId` 只写入 Stripe 结账元数据，不用于判断通知归属，PayPal 保留原有字段。
+
 ### Stripe
 
 当前测试环境的既有 HTTPS destination 已经 API 核对；新环境需在 Workbench / Webhooks 创建，已有匹配 endpoint 时直接复用：
@@ -134,6 +136,14 @@ CUSTOMER.DISPUTE.CREATED
 ### HTTP 判定
 
 未知 provider 404；未配置 provider 503；非法 JSON / 验签失败 400；超过 1 MiB 413；业务、远端请求或数据库失败 500。已提交付款即使队列发送失败仍返回 200，由 jobs 恢复通知。200 只说明接收成功：不支持的事件可以 `ignored`，必须同时检查事件和付款/积分记录。当前处理包含同步远端读取和事务，不是收到即异步入账；记录实际延迟和平台重试，勿把超时当作一定未付款。
+
+### 结账标记与告警验证
+
+结账创建参数和幂等键由离线 Stripe 请求夹具覆盖。
+
+- 核对 Stripe 一次性结账的会话和付款、订阅结账的会话和订阅均包含 `app`，并验证原有入账和积分记录。2026-12-04 核对。[Stripe 结账元数据](https://docs.stripe.com/metadata#set-metadata-indirectly)
+- 用同一结账意图重试时，核对同版本复用会话，跨版本使用各自的幂等键。回滚后仍能处理带 `app` 的订单和订阅。2026-12-04 核对。[Stripe 幂等请求](https://docs.stripe.com/api/idempotent_requests)
+- 同一投递在同一个 UTC 自然日串行或并发处理失败时，每个运营渠道最多收到一条告警。跨日仍失败时可再次收到。见 [运营通知](operations-notifications.md)。
 
 ## 4. 价格同步与幂等复验（1.3）
 

@@ -16,6 +16,7 @@ export async function readMarketingPricing(
   let providers: ReturnType<typeof createPaymentRuntime>['readiness']
   try {
     providers = createPaymentRuntime(runtime.config, templateConfig.billing.providers, {
+      appId: templateConfig.billing.appId,
       cache: runtime.cache,
     }).readiness
   } catch (error) {
