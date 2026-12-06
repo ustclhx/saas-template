@@ -42,8 +42,8 @@ export function RefundSection({
   useEffect(() => setReady(true), [])
   if (!page) return null
   const eligible = page.payments.filter((p) => !pendingPayments.includes(p.id))
-  // 收款关闭时服务端拒绝提交：有可退款付款也不给表单，只说明暂不可在线申请
-  const blocked = !page.canSubmit && eligible.length > 0
+  // 收款关闭时服务端拒绝提交：不论有没有可退款付款都不给表单，只说明暂不可在线申请并给客服邮箱
+  const blocked = !page.canSubmit
   const payments = page.canSubmit ? eligible : []
   const selectedPayment = payments.find((payment) => payment.id === paymentId)
   async function submit(event: React.FormEvent<HTMLFormElement>) {

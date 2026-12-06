@@ -42,10 +42,14 @@ describe('退款申请入口按收款是否可用开放', () => {
     expect(html).not.toContain(text(m.refund_section_contact_note()))
   })
 
-  it('收款关闭但没有可退款付款：只说没有可申请的付款，不出关闭提示', () => {
+  it('收款关闭且没有可退款付款：同样提示暂不可在线申请并给客服邮箱，没有表单', () => {
     const html = render(false, [])
-    expect(html).toContain(text(m.refund_section_none()))
-    expect(html).not.toContain(`href="mailto:${email}"`)
+    expect(html).toContain(text(m.refund_section_window({ days: 14 })))
+    for (const part of unavailable.filter(Boolean)) expect(html).toContain(part)
+    expect(html).toContain(`href="mailto:${email}"`)
+    expect(html).not.toContain('<form')
+    expect(html).not.toContain(text(m.refund_section_none()))
+    expect(html).not.toContain(text(m.refund_section_contact_note()))
   })
 
   it('收款可用：照常显示申请表单和联系邮箱说明', () => {
