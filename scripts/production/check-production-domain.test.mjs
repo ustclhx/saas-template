@@ -14,7 +14,7 @@ const check = ({
     productionUrl: url,
   }).join('\n')
 
-test('主域一致时通过；裸域加 www 跳转（任一为主域）也通过；地址末尾的 / 与域名末尾的点按规范处理', () => {
+test('主域一致时通过；裸域加 www 跳转（任一为主域）也通过', () => {
   assert.equal(check(), '')
   assert.equal(
     check({
@@ -27,14 +27,35 @@ test('主域一致时通过；裸域加 www 跳转（任一为主域）也通过
   assert.equal(
     check({
       routes: routes('www.acme.dev', 'acme.dev'),
-      app: 'https://www.acme.dev/',
+      app: 'https://www.acme.dev',
       url: 'https://www.acme.dev',
     }),
     '',
   )
-  assert.equal(
-    check({ routes: routes('acme.dev.'), app: 'https://acme.dev', url: 'https://acme.dev.' }),
-    '',
+})
+
+test('地址必须逐字是 https://<小写主机名>：末尾斜杠、空查询、空片段、端口、末尾点、大写都报出并给出应写成的样子', () => {
+  for (const url of [
+    'https://app.acme.dev/',
+    'https://app.acme.dev?',
+    'https://app.acme.dev#',
+    'https://app.acme.dev:443',
+    'https://app.acme.dev:8443',
+    'https://app.acme.dev.',
+    'https://App.Acme.dev',
+  ])
+    assert.match(check({ url }), /PRODUCTION_URL：要逐字写成 https:\/\/app\.acme\.dev（/, url)
+  assert.match(
+    check({ app: 'https://app.acme.dev/' }),
+    /APP_URL：要逐字写成 https:\/\/app\.acme\.dev（/,
+  )
+  assert.match(
+    check({ routes: routes('app.acme.dev.') }),
+    /routes 里的 app\.acme\.dev\. 要写成 app\.acme\.dev/,
+  )
+  assert.match(
+    check({ routes: routes('App.acme.dev') }),
+    /routes 里的 App\.acme\.dev 要写成 app\.acme\.dev/,
   )
 })
 
@@ -49,21 +70,25 @@ test('占位值（含末尾带点的写法）报出', () => {
   )
   const dotted = check({
     routes: routes('app.invalid.'),
-    app: 'https://app.invalid.',
-    url: 'https://app.invalid.',
+    app: 'https://app.invalid',
+    url: 'https://app.invalid',
   })
   assert.match(dotted, /APP_URL：主机 app\.invalid 是占位值/)
   assert.match(dotted, /PRODUCTION_URL：主机 app\.invalid 是占位值/)
   assert.match(dotted, /routes 里的 app\.invalid 是占位值/)
+  assert.match(check({ url: 'https://app.invalid.' }), /要逐字写成 https:\/\/app\.invalid（/)
 })
 
-test('地址必须是 https 站点根地址', () => {
-  assert.match(check({ url: 'ftp://app.acme.dev' }), /PRODUCTION_URL：必须使用 https/)
+test('非 https、带路径查询、缺地址都报出', () => {
   assert.match(
-    check({ url: 'https://app.acme.dev/billing?x=1' }),
-    /PRODUCTION_URL：必须是站点根地址/,
+    check({ url: 'ftp://app.acme.dev' }),
+    /PRODUCTION_URL：要逐字写成 https:\/\/app\.acme\.dev（/,
   )
-  assert.match(check({ app: 'http://app.acme.dev' }), /APP_URL：必须使用 https/)
+  assert.match(check({ url: 'https://app.acme.dev/billing?x=1' }), /PRODUCTION_URL：要逐字写成/)
+  assert.match(
+    check({ app: 'http://app.acme.dev' }),
+    /APP_URL：要逐字写成 https:\/\/app\.acme\.dev（/,
+  )
   assert.match(check({ url: '' }), /PRODUCTION_URL：不是有效地址/)
 })
 

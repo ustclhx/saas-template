@@ -193,8 +193,8 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
    上线前定好生产主域：核对 `apps/web/wrangler.jsonc` 生产段 `vars.APP_URL` 是 `https://<生产主域>`（生成时按 `--domain` 写入，
    主域不同就改）；把生产段 `routes` 的 `configure-production-domain.invalid` 改为生产主域并保留 `custom_domain: true`
    （需要 www 跳转时可再加对应的裸域或 www 一条）；把 `.github/workflows/deploy-production.yml` 的 `PRODUCTION_URL` 改为同一个
-   `https://<生产主域>`。生产发布第一步（`scripts/production/check-production-domain.mjs`）会检查，占位、非 https 站点根地址或
-   彼此不一致会在迁移前失败。
+   `https://<生产主域>`。两处地址都要逐字写成 `https://<小写主机名>`，不带末尾斜杠、端口、路径、问号、井号或末尾点；`routes` 的域名同样小写、
+   不带末尾点。生产发布第一步（`scripts/production/check-production-domain.mjs`）会检查，不合格会在迁移前失败并给出应写成的样子。
    按 `PROJECT_SETUP.md` 分别配置 web 和 jobs 的 Worker secrets、`SENTRY_DSN` 与发件设置。
    CI 将完整提交 SHA 用于 `APP_VERSION` 和 Sentry release，Sentry 上传凭据仅用于 source map。 [Sentry runbook](runbooks/sentry.md)
    [KV 创建权限](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/create/) ·
