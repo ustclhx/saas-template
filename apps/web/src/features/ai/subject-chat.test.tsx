@@ -16,7 +16,9 @@ const state = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('../../server/template-config.ts', () => ({ templateConfig: { ai: { text: state.text } } }))
+vi.mock('../../server/template-config.ts', () => ({
+  templateConfig: { billing: { enabled: true }, ai: { text: state.text } },
+}))
 vi.mock('../analytics/track.ts', () => ({ trackEvent: vi.fn() }))
 vi.mock('./conversations.functions.ts', () => ({
   renameConversation: vi.fn(),

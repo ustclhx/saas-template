@@ -155,6 +155,8 @@ export async function handleCompletions(
       },
       {
         ...deps,
+        // 公开补全与站内对话用同一份文字开关与策略（项目配置）
+        textConfig: deps.textConfig ?? deps.config.ai.text,
         rateLimiter: undefined,
         entitlements: async () => context.entitlements,
         faultAccess: { enabled: false, platformAdmin: false },

@@ -8,6 +8,7 @@ import {
 } from '@saas/ui/icons'
 import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
+import { aiTextEnabled } from '../ai/text-enabled.ts'
 import { type AppNavContext, registerAppNav } from './nav.ts'
 
 // 模板自带的导航条目，可见性与原顶部布局一致（模板开关 + 角色）；项目条目写在 nav.project.ts。
@@ -42,7 +43,7 @@ export function registerDefaultAppNav() {
         icon: MessageSquare,
         to: '/app/$slug/chat',
         order: 10,
-        visible: () => templateConfig.ai.text.enabled,
+        visible: aiTextEnabled,
       },
     ],
   })

@@ -146,7 +146,8 @@ jobs:
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
         run: |
           # live 的完整配置已在构建前校验；testing 允许缺配置并保留警告。
-          bash scripts/deploy/sentry-release.sh upload
+          # 脚本取自 main 的发布工具：回滚到加脚本之前的版本时目标目录里没有它；工作目录仍是目标版本（读其构建产物）
+          bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" upload
 
       # IndexNow 只提交这一版新增和 lastmod 变化的网址（docs/analytics.md §6）：部署前记下线上站点地图，
       # 部署后对比提交。脚本取自 main 的发布工具，失败只告警；未配置 INDEXNOW_KEY 时跳过。
@@ -229,4 +230,4 @@ jobs:
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
-        run: bash scripts/deploy/sentry-release.sh finalize
+        run: bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" finalize

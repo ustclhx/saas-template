@@ -1,14 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { handleChatRequest } from '../../../features/ai/chat.ts'
 import { getAiHttpDeps } from '../../../features/ai/runtime.ts'
-import { disabledFeatureResponse } from '../../../server/feature-gates.ts'
+import { aiTextEnabled } from '../../../features/ai/text-enabled.ts'
 
 export const Route = createFileRoute('/api/ai/chat')({
   server: {
     handlers: {
       POST: ({ request }) => {
-        const disabled = disabledFeatureResponse('billing', 'aiText')
-        if (disabled) return disabled
+        if (!aiTextEnabled()) return new Response('Not Found', { status: 404 })
         return handleChatRequest(request, getAiHttpDeps())
       },
     },

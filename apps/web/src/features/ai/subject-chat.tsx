@@ -11,7 +11,6 @@ import { History, SquarePen } from '@saas/ui/icons'
 import { Link } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
-import { templateConfig } from '../../server/template-config.ts'
 import { FormAlert } from '../auth/auth-layout.tsx'
 import { ChatComposer } from './chat-composer.tsx'
 import { SuggestionChips } from './chat-extras.tsx'
@@ -25,6 +24,7 @@ import {
   startTemporarySubjectConversation,
 } from './subject-chat.functions.ts'
 import type { SubjectChatData } from './subject-chat.server.ts'
+import { aiTextEnabled } from './text-enabled.ts'
 
 /**
  * 嵌入式对象对话（add-subject-chat tasks.md 6.1；外壳与组件见 openspec add-ai-chat-components design D7，
@@ -94,7 +94,7 @@ const shellLabels = (title: string) => ({
 
 /** 嵌入其他页面的对话入口；文字对话关闭时不渲染（服务端入口此时 404） */
 export function SubjectChat(props: SubjectChatProps) {
-  if (!templateConfig.ai.text.enabled) return null
+  if (!aiTextEnabled()) return null
   return <EnabledSubjectChat {...props} />
 }
 

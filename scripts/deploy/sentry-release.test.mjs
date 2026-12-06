@@ -84,7 +84,23 @@ test('部署流水线只经这个脚本调用 sentry-cli', () => {
       /sentry-cli/,
       `${workflow} 直接调用了 sentry-cli：改用 bash scripts/deploy/sentry-release.sh upload|finalize，没接 Sentry 时才能跳过`,
     )
-    assert.match(text, /scripts\/deploy\/sentry-release\.sh upload/)
-    assert.match(text, /scripts\/deploy\/sentry-release\.sh finalize/)
+    // 生产从 main 的发布工具目录运行（回滚到旧版本时目标目录可能没有这个脚本），预发直接用本次提交的
+    const script =
+      workflow === 'deploy-production.yml'
+        ? '"\\$RELEASE_TOOLS/\\.\\./deploy/sentry-release\\.sh"'
+        : 'scripts/deploy/sentry-release\\.sh'
+    for (const mode of ['upload', 'finalize'])
+      assert.match(
+        text,
+        new RegExp(`bash ${script} ${mode}`),
+        `${workflow} 的 Sentry ${mode} 步骤必须调用 ${workflow === 'deploy-production.yml' ? '"$RELEASE_TOOLS/../deploy/sentry-release.sh"（回滚兼容）' : 'scripts/deploy/sentry-release.sh'}`,
+      )
   }
+})
+
+test('回滚到没有这个脚本的旧版本：从发布工具目录调用，工作目录是目标版本，照常跳过并清理客户端 map', () => {
+  // run() 的工作目录是一个只有构建产物、没有 scripts/ 的目录，脚本按绝对路径调用，等同生产回滚
+  const result = run('upload', {})
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.clientMapLeft, false)
 })

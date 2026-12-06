@@ -17,9 +17,11 @@ vi.mock('@saas/billing', () => ({ grantSignupBonus: mocks.grant }))
 vi.mock('@tanstack/react-start', () => ({
   createMiddleware: () => ({ server: (handler: unknown) => handler }),
 }))
+const status = vi.hoisted(() => vi.fn())
+vi.mock('@tanstack/react-start/server', () => ({ setResponseStatus: status }))
 
 import { createWebAuth } from './auth.ts'
-import { requireFeature } from './feature-gates.ts'
+import { rejectWithoutAiText, requireFeature, withAiText } from './feature-gates.ts'
 import { resolveWorkspaceMaxSeats } from './workspace-data.ts'
 
 beforeEach(() => {
@@ -53,13 +55,37 @@ it('keeps authentication configured and skips default credit grants after email 
   expect(mocks.grant).toHaveBeenCalledOnce()
 })
 
-it('denies disabled billing, credits and AI text entrypoints with 404', () => {
-  for (const feature of ['billing', 'credits', 'aiText'] as const) {
+it('denies disabled billing and credits entrypoints with 404', () => {
+  for (const feature of ['billing', 'credits'] as const) {
     expect(() => requireFeature(feature)).toThrow(
       expect.objectContaining({ code: 'NOT_FOUND', status: 404 }),
     )
-    if (feature === 'aiText') mocks.template.ai.text.enabled = true
-    else mocks.template[feature].enabled = true
+    mocks.template[feature].enabled = true
     expect(() => requireFeature(feature)).not.toThrow()
   }
+})
+
+// server function 抛错时框架默认回 HTTP 200（错误放在响应体），文字对话关闭时必须先把响应状态设成 404
+it('rejects AI text server functions with an HTTP 404 status unless billing and AI text are both on', async () => {
+  for (const [billing, text] of [
+    [false, false],
+    [true, false],
+    [false, true],
+  ] as const) {
+    status.mockClear()
+    mocks.template.billing.enabled = billing
+    mocks.template.ai.text.enabled = text
+    await expect(rejectWithoutAiText()).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 })
+    expect(status).toHaveBeenCalledWith(404)
+    const next = vi.fn(async () => 'next')
+    await expect(
+      (withAiText as unknown as (ctx: { next: typeof next }) => Promise<unknown>)({ next }),
+    ).rejects.toMatchObject({ status: 404 })
+    expect(next).not.toHaveBeenCalled()
+  }
+  status.mockClear()
+  mocks.template.billing.enabled = true
+  mocks.template.ai.text.enabled = true
+  await expect(rejectWithoutAiText()).resolves.toBeUndefined()
+  expect(status).not.toHaveBeenCalled()
 })

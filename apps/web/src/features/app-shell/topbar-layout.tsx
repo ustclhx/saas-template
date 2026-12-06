@@ -1,6 +1,7 @@
 import { Link, Outlet } from '@tanstack/react-router'
 import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
+import { aiTextEnabled } from '../ai/text-enabled.ts'
 import { DailyCreditsNotice } from '../credits/daily-notice.tsx'
 import { NotificationBell } from '../notifications/bell.tsx'
 import { type WorkspacePage, WorkspaceSwitcher } from '../workspace/components.tsx'
@@ -65,7 +66,7 @@ export function TopbarLayout({ page }: { page: WorkspacePage }) {
               API Keys
             </Link>
           ) : null}
-          {templateConfig.ai.text.enabled && (
+          {aiTextEnabled() && (
             <Link to="/app/$slug/chat" params={{ slug: page.workspace.slug }} className="underline">
               {m.app_chat()}
             </Link>
