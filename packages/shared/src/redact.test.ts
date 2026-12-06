@@ -173,12 +173,20 @@ describe('redactConnectionText', () => {
       ["PASSWORD = 'with space\\'quote tail' user=app", 'tail'],
       ["pgpassword='p\\'q' sslmode=require", "q'"],
       ["password=ab'cd dbname=x", 'cd'],
+      ["password='ab\\'c postgres://x d' dbname=x", 'ab'],
     ] as const) {
       const output = redactConnectionText(input)
       expect(output).toContain('[REDACTED]')
       expect(output).not.toContain(leaked)
     }
     expect(redactConnectionText("password='ab\\'cd' dbname=x")).toBe('password=[REDACTED] dbname=x')
+    // 引号里的口令含 postgres:// 字样时也整段遮住（引号规则须先于网址规则）
+    expect(redactConnectionText("password='ab\\'c postgres://x' dbname=x")).toBe(
+      'password=[REDACTED] dbname=x',
+    )
+    expect(redactConnectionText("password='ab\\'c postgres://x d' dbname=x")).toBe(
+      'password=[REDACTED] dbname=x',
+    )
   })
 
   it('时间、时间戳、URL 端口这类带冒号的普通文字不误遮', () => {

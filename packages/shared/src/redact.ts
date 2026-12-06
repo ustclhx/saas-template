@@ -126,9 +126,10 @@ export function redactConnectionText(text: string): string {
   // 连接串只在空白或双引号处结束：单引号是合法的口令字符，在它处截断会露出口令后半段和主机
   return (
     text
-      .replace(/postgres(?:ql)?:\/\/[^\s"]*/gi, REDACTED)
+      // 先于网址规则：引号里的口令可能含 postgres:// 字样，网址规则先跑会吃掉闭合引号、露出口令前半段。
       // 关键字格式里引号包住的值（password='ab\'cd ef'，可含转义引号和空格）整段遮住；未加引号的值到空白、& 或双引号为止
       .replace(/(password\s*=\s*)'(?:[^'\\]|\\.)*'/gi, `$1${REDACTED}`)
+      .replace(/postgres(?:ql)?:\/\/[^\s"]*/gi, REDACTED)
       .replace(/(password\s*=\s*)[^\s&"'][^\s&"]*/gi, `$1${REDACTED}`)
       .replace(/(pgpassword\s*=\s*)\S*/gi, `$1${REDACTED}`)
       .replace(/[A-Za-z0-9_.-]+:[^@\s/]+@[A-Za-z0-9.-]+/g, REDACTED)
