@@ -5,7 +5,7 @@ import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { getLocale } from '../../paraglide/runtime.js'
-import { withBilling } from '../../server/feature-gates.ts'
+import { withAiText } from '../../server/feature-gates.ts'
 import { withWorkspace } from '../../server/middleware.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
@@ -62,7 +62,7 @@ function contextDeps() {
 
 /** 嵌入式对象对话的数据；未注册、不存在或无权访问的对象返回 404 */
 export const getSubjectChat = createServerFn({ method: 'GET' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(
     z.strictObject({ slug, subject: subjectRef, conversationId: z.uuid().optional() }),
   )
@@ -79,7 +79,7 @@ export const getSubjectChat = createServerFn({ method: 'GET' })
 
 /** 为对象新建对话（上下文由服务端构建并写成首条 system 消息） */
 export const startSubjectConversation = createServerFn({ method: 'POST' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(z.strictObject({ slug, subject: subjectRef }))
   .handler(({ context, data }) =>
     mutation(context.workspaceReadOnly, async () => {
@@ -90,7 +90,7 @@ export const startSubjectConversation = createServerFn({ method: 'POST' })
 
 /** 临时上下文页：令牌无效、过期（附返回地址）或有效时的对话数据 */
 export const getTemporarySubjectChat = createServerFn({ method: 'GET' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(z.strictObject({ slug, token }))
   .handler(async ({ context, data }) => {
     const { loadTemporarySubjectChat } = await import('./subject-chat.server.ts')
@@ -100,7 +100,7 @@ export const getTemporarySubjectChat = createServerFn({ method: 'GET' })
 
 /** 凭临时上下文令牌新建对话 */
 export const startTemporarySubjectConversation = createServerFn({ method: 'POST' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(z.strictObject({ slug, token }))
   .handler(({ context, data }) =>
     mutation(context.workspaceReadOnly, async () => {
@@ -111,7 +111,7 @@ export const startTemporarySubjectConversation = createServerFn({ method: 'POST'
 
 /** 设置、修改或撤销对助手回复的评分 */
 export const setMessageFeedback = createServerFn({ method: 'POST' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(feedbackInputSchema)
   .handler(({ context, data }) =>
     mutation(context.workspaceReadOnly, async () => {
@@ -125,7 +125,7 @@ export const setMessageFeedback = createServerFn({ method: 'POST' })
 
 /** 某条助手回复的后续推荐问题；配置关闭时返回空列表 */
 export const getFollowUps = createServerFn({ method: 'POST' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(z.strictObject({ slug, messageId: z.uuid() }))
   .handler(async ({ context, data }) => {
     if (!templateConfig.ai.text.followUps.enabled || context.workspaceReadOnly)

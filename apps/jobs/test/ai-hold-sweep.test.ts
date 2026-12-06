@@ -15,6 +15,15 @@ import { afterAll, expect, it, vi } from 'vitest'
 import { BILLING_RETRY_CRON } from '../src/billing.ts'
 import worker from '../src/index.ts'
 
+// 用例验证文字对话（ai_message）预扣的回收：处理器只在开启文字对话时注册（src/index.ts），
+// 生成的项目可能关掉它，这里固定按开启验证处理器本身
+vi.mock('../../../template.config.ts', async (importOriginal) => {
+  const { default: config } = await importOriginal<typeof import('../../../template.config.ts')>()
+  return {
+    default: { ...config, ai: { ...config.ai, text: { ...config.ai.text, enabled: true } } },
+  }
+})
+
 // tasks.md 2.6：jobs 启动时注册的 `ai_message` 兜底处理器，经 BILLING_RETRY_CRON 的 hold sweep
 // 结算超时未结算的对话预扣：有正文按检查点，无正文（包括仅 reasoning）全额释放。
 

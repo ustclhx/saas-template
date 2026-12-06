@@ -63,7 +63,7 @@ robots 与 sitemap 不加入路由，营销页不预渲染，也不生成营销 
 `--skip-check` 仍执行格式化，只跳过安装和自检。失败时脚本返回非零状态并保留副本方便排查。
 
 生成内容包含改名的包作用域、Worker / Queue / Workflow 名称、站点品牌、
-`template.config.ts`、根目录及两个 app 的 `.dev.vars.example` 和 `PROJECT_SETUP.md`。
+`template.config.ts`、根目录与 `apps/web` 的 `.dev.vars.example`（`apps/web` 的原样保留模板内容）和 `PROJECT_SETUP.md`。
 副本根目录还包含 `.template-base.json`，用于之后采纳模板更新，请将它一起提交到项目仓库。
 源模板的 `docs/growth-sources.md` 不随副本复制。首次接入后由新项目生成并维护自己的清单。
 记录的字段为 `schemaVersion`（当前为 1）、`repository`（去凭据的 HTTPS origin，无 origin 时为 null）、

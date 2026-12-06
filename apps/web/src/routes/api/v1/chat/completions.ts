@@ -1,6 +1,7 @@
 import { AppError } from '@saas/shared'
 import { createFileRoute } from '@tanstack/react-router'
 import { getAiHttpDeps } from '../../../../features/ai/runtime.ts'
+import { aiTextEnabled } from '../../../../features/ai/text-enabled.ts'
 import { apiError, handleCompletions } from '../../../../features/api-keys/completions.ts'
 import { templateConfig } from '../../../../server/template-config.ts'
 
@@ -23,7 +24,7 @@ export const Route = createFileRoute('/api/v1/chat/completions')({
       DELETE: unsupported,
       OPTIONS: unsupported,
       POST: ({ request }) => {
-        if (!templateConfig.billing.enabled) return new Response('Not Found', { status: 404 })
+        if (!aiTextEnabled()) return new Response('Not Found', { status: 404 })
         return handleCompletions(request, { ...getAiHttpDeps(), config: templateConfig })
       },
     },

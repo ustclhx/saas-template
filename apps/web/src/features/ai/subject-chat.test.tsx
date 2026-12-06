@@ -9,13 +9,16 @@ import type { SubjectChatData } from './subject-chat.server.ts'
 
 const state = vi.hoisted(() => ({
   text: {
+    enabled: true,
     thinking: { default: 'off', userToggle: false },
     reasoning: { display: false },
     followUps: { enabled: false },
   },
 }))
 
-vi.mock('../../server/template-config.ts', () => ({ templateConfig: { ai: { text: state.text } } }))
+vi.mock('../../server/template-config.ts', () => ({
+  templateConfig: { billing: { enabled: true }, ai: { text: state.text } },
+}))
 vi.mock('../analytics/track.ts', () => ({ trackEvent: vi.fn() }))
 vi.mock('./conversations.functions.ts', () => ({
   renameConversation: vi.fn(),

@@ -146,18 +146,8 @@ jobs:
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
         run: |
           # live 的完整配置已在构建前校验；testing 允许缺配置并保留警告。
-          if [ -n "$SENTRY_AUTH_TOKEN" ] && [ -n "$SENTRY_ORG" ] && [ -n "$SENTRY_PROJECT" ]; then
-            test -f apps/web/dist/server/index.js.map
-            test -f apps/jobs/dist/index.js.map
-            pnpm exec sentry-cli releases new "$SENTRY_RELEASE"
-            pnpm exec sentry-cli sourcemaps inject apps/web/dist/server
-            pnpm exec sentry-cli sourcemaps inject apps/jobs/dist
-            pnpm exec sentry-cli sourcemaps upload --release "$SENTRY_RELEASE" --dist web --validate --strict --wait apps/web/dist/server
-            pnpm exec sentry-cli sourcemaps upload --release "$SENTRY_RELEASE" --dist jobs --validate --strict --wait apps/jobs/dist
-          else
-            echo "::warning::Production Sentry secrets are not configured; skipping source map upload"
-          fi
-          find apps/web/dist/client -type f -name '*.map' -delete
+          # 脚本取自 main 的发布工具：回滚到加脚本之前的版本时目标目录里没有它；工作目录仍是目标版本（读其构建产物）
+          bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" upload
 
       # IndexNow 只提交这一版新增和 lastmod 变化的网址（docs/analytics.md §6）：部署前记下线上站点地图，
       # 部署后对比提交。脚本取自 main 的发布工具，失败只告警；未配置 INDEXNOW_KEY 时跳过。
@@ -239,7 +229,5 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
-        run: |
-          if [ -n "$SENTRY_AUTH_TOKEN" ] && [ -n "$SENTRY_ORG" ] && [ -n "$SENTRY_PROJECT" ]; then
-            pnpm exec sentry-cli releases finalize "$DEPLOY_SHA"
-          fi
+          SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
+        run: bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" finalize

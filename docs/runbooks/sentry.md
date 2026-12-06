@@ -29,6 +29,8 @@ PR CI 不读取 staging secrets，也不上传 source map。
 4. jobs 使用 `dist/index.js --env staging --no-bundle --var APP_VERSION:<完整SHA>`；web 使用 Vite 输出的 `dist/server/wrangler.json --no-bundle`。部署直接读取注入过 debug ID 的 JS，不能再次构建。
 5. 版本健康检查与 staging 冒烟成功后 `releases finalize <完整SHA>`。失败运行不 finalize；修复后从 main 重新运行，不能跳过上传步骤。
 
+上传与 finalize 都经 `scripts/deploy/sentry-release.sh`（预发与生产共用）：三项 GitHub secret 都没配时视为项目没接 Sentry，跳过并告警、不挡部署；只配一部分时报错退出。
+
 Sentry 的 release / SDK release 必须完全相同；dist 分别固定为 `web`、`jobs`，避免同名产物冲突。
 Debug ID 注入后的 JS 注释 `debugId` 应与相应 map 的 `debugId`（CLI 3）或 `debug_id` 相同。上传前检查两个入口 map 存在，缺失即停止。
 
