@@ -309,12 +309,24 @@ it.each([
   },
 )
 
-it('未配置时写入仍拒绝：结账和退款申请返回原格式并设 503', async () => {
-  mocks.env.SENTRY_ENVIRONMENT = 'production'
+it.each([
+  ['未配置（生产收款关闭、不设 PAYMENT_MODE）', { SENTRY_ENVIRONMENT: 'production' }],
+  ['配置无效', { PAYMENT_MODE: 'invalid' }],
+] as const)('%s：写入仍拒绝，结账和退款申请返回原格式并设 503，不写入', async (_label, env) => {
+  Object.assign(mocks.env, env)
   expect(await call(checkoutCustomer, { context: owner, data: {} })).toEqual({
     ok: false,
     error: 'BILLING_UNAVAILABLE',
   })
   expect(mocks.status).toHaveBeenCalledWith(503)
   expect(mocks.checkout).not.toHaveBeenCalled()
+  mocks.status.mockClear()
+  // 与退款列表 canSubmit=false 同一判断：服务端提交退款同样按 503 拒绝，不提交申请
+  expect(await call(requestCustomerRefund, { context: owner, data: {} })).toEqual({
+    ok: false,
+    error: 'BILLING_UNAVAILABLE',
+  })
+  expect(mocks.status).toHaveBeenCalledWith(503)
+  expect(mocks.refund).not.toHaveBeenCalled()
+  expect(mocks.db.transaction).not.toHaveBeenCalled()
 })
