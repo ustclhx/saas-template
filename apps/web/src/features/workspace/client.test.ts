@@ -33,9 +33,7 @@ describe('workspace actions', () => {
       vi.fn().mockResolvedValue(Response.json({ code: 'SESSION_REQUIRED' }, { status: 401 })),
     )
     await expect(activateWorkspace({ id: 'team-id', slug: 'team' })).rejects.toThrow(
-      String(locale) === 'zh'
-        ? '会话已过期，请重新登录。'
-        : 'Your session has expired. Sign in again.',
+      m.workspace_error_session_required(),
     )
     expect(assign).not.toHaveBeenCalled()
   })

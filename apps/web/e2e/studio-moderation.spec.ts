@@ -12,7 +12,7 @@ import {
   seedStudioWorkspace,
 } from '../../../plugins/studio/test/works-fixtures.ts'
 import templateConfig from '../../../template.config.ts'
-import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // openspec add-media-studio 任务 7.4：举报达到阈值自动隐藏 → 后台「被举报」栏恢复 → 回到画廊；
@@ -172,7 +172,7 @@ test('举报隐藏后恢复、下架原因与批量通过', async ({ page }) => 
     await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toBeDisabled()
     await dialog.getByRole('combobox').click()
     await page.getByRole('option', { name: 'Copyright infringement' }).click()
-    await dialog.getByLabel(/^Note/).fill('Rights holder letter')
+    await dialog.getByLabel(message('studio_admin_remove_note')).fill('Rights holder letter')
     await shoot(page, 'remove-dialog')
     await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
     await expect(dialog).toHaveCount(0)
