@@ -283,6 +283,8 @@ it.each([
     ).toEqual(expected)
     const refunds = await call(getCustomerRefunds, { context: owner, data: { slug: 'team' } })
     expect(refunds.payments).toEqual([])
+    // 退款列表照常返回；能否提交与服务端提交同一判断：整体收款不可用才关，单个渠道没配不关
+    expect(refunds.canSubmit).toBe(available[0] || available[1])
     const admin = await call(getAdminBilling, { context: { db: mocks.db }, data: { offset: 0 } })
     expect(
       (admin.readiness as { id: string; available: boolean }[]).map(({ id, available }) => ({
