@@ -188,3 +188,45 @@ it('heartbeat retries committed deletion invalidation using the shared CACHE bin
     await db.$client`delete from verification where id=${id}`
   }
 })
+
+it('心跳里的删号清理遇到缓存连续删除失败：任务照常报错，经事件队列只发一条 cache.failing', async () => {
+  const db = createDb(env.HYPERDRIVE)
+  const id = crypto.randomUUID()
+  const keys = Array.from({ length: 5 }, (_, i) => `revoked-${id}-${i}`)
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const sent: unknown[] = []
+  const failing = {
+    get: async () => {
+      throw new Error('kv unavailable')
+    },
+    put: async () => {
+      throw new Error('kv unavailable')
+    },
+    delete: async () => {
+      throw new Error('kv unavailable')
+    },
+  }
+  await db.$client`insert into verification (id,identifier,value,expires_at,created_at,updated_at)
+    values (${id},${`deletion-cleanup:${id}`},${JSON.stringify(keys)},now()+interval '1 hour',now(),now())`
+  try {
+    const broken = {
+      ...env,
+      CACHE: failing,
+      EVENTS_QUEUE: { send: async (message: unknown) => void sent.push(message) },
+    } as unknown as typeof env
+    await expect(
+      worker.scheduled(createScheduledController({ cron: HEARTBEAT_CRON }), broken),
+    ).rejects.toThrow()
+    const alerts = sent.flatMap(
+      (message) => (message as { operations: { event: string; sourceId: string }[] }).operations,
+    )
+    const cache = alerts.filter((event) => event.event === 'cache.failing')
+    expect(cache).toHaveLength(1)
+    expect(cache[0]?.sourceId).toMatch(/^write:\d{4}-\d{2}-\d{2}$/)
+    expect(JSON.stringify(sent)).not.toContain('revoked-')
+  } finally {
+    await db.$client`delete from verification where id=${id}`
+  }
+})

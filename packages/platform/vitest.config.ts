@@ -9,6 +9,7 @@ export default defineConfig({
           name: 'node',
           include: [
             'test/node.test.ts',
+            'test/cache-monitor.test.ts',
             'test/node/request.test.ts',
             'test/node/background.test.ts',
             'test/node/task-health.test.ts',

@@ -27,6 +27,8 @@ export const REPO_CONFIG = {
     /^plugins\/[^/]+\/messages\//,
     /^packages\/email\/src\/messages\.ts$/,
     /^packages\/email\/src\/[^/]+\.tsx$/,
+    // 后台任务发到运营通知渠道（Telegram、Discord、Webhook）的正文
+    /^apps\/jobs\/src\/notifications\/operations-copy\.ts$/,
   ],
   // 只看展示字段字符串值的配置文件（仓库相对路径）
   configFiles: ['template.config.ts'],
