@@ -1,0 +1,35 @@
+name: PR description
+
+# 改了界面文字的合并请求，说明里必须记录 Neon 复审（规则与判断方法见 scripts/ci/check-ui-copy-review.mjs）。
+# edited 让修改说明后自动重跑。
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ui-copy-review:
+    name: UI copy review recorded
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check UI copy review section
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          # 说明经环境变量传入，不拼进脚本，避免注入
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          node scripts/ci/check-ui-copy-review.mjs --base "origin/$BASE_REF"
