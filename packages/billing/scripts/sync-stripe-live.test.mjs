@@ -295,3 +295,14 @@ test('命令行收尾：目录候选冲突打印目录项、对象编号和手�
   assertNoLeak(lines)
   assert.deepEqual(failureLines(new Error(`driver ${nested}`)), ['Live Stripe sync failed'])
 })
+
+test('价格编号只按确定格式原样打印，其他内容（误填的连接串、带引号的文本）打印固定标记', async () => {
+  const { shownMapping } = await import('./sync-stripe-live.ts')
+  assert.equal(shownMapping('price_1Pq2Rs3T'), 'price_1Pq2Rs3T')
+  assert.equal(
+    shownMapping('unsynced:stripe:01937a9e-1b2c-7d3e-8f40-5a6b7c8d9e0f'),
+    'unsynced:stripe:01937a9e-1b2c-7d3e-8f40-5a6b7c8d9e0f',
+  )
+  for (const bad of ["postgres://u:a'b@h/db", "price_x' or 1", 'price_', 'unsynced:stripe:a b', ''])
+    assert.equal(shownMapping(bad), '[unrecognized price id]')
+})

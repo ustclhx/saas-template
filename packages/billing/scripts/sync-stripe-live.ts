@@ -68,6 +68,17 @@ export interface LiveSyncRow {
   interval: string | null
 }
 
+/**
+ * 只把格式确定的价格编号原样打印：Stripe Price ID（price_ 开头）与本地占位（unsynced:<提供方>:<编号>）；
+ * 其他内容（误填的连接串、带引号的文本等）一律不回显，打印固定标记，遮挡只作为第二道防线。
+ */
+export function shownMapping(mapping: string): string {
+  return /^price_[A-Za-z0-9_]{1,255}$/.test(mapping) ||
+    /^unsynced:[a-z]+:[A-Za-z0-9-]{1,64}$/.test(mapping)
+    ? mapping
+    : '[unrecognized price id]'
+}
+
 const label = (row: LiveSyncRow) =>
   `${row.key} ${row.currency} ${row.amount}${row.interval ? ` /${row.interval}` : ''}`
 
@@ -104,10 +115,10 @@ export function describeLiveSync(
   const pending = rows.filter((row) => unsynced(row) && inCatalog(row))
   const status = (row: LiveSyncRow) =>
     !inCatalog(row)
-      ? `${row.mapping} (not in catalog, historical, ignored)`
+      ? `${shownMapping(row.mapping)} (not in catalog, historical, ignored)`
       : unsynced(row)
         ? 'unsynced'
-        : row.mapping
+        : shownMapping(row.mapping)
   const problems: string[] = []
   for (const tuple of catalog) {
     const count = rows.filter((row) => tupleKey(row) === tuple).length

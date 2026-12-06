@@ -145,6 +145,28 @@ describe('redactConnectionText', () => {
       expect(output).toContain(REDACTED)
     }
   })
+  it('口令里有单引号时连接串整段遮掉，不在引号处截断露出后半段和主机', () => {
+    for (const input of [
+      "dsn postgres://app:ab'cd@db.internal.example/prod end",
+      "PostgreSQL://reader:'x'y@db.host/x",
+      "url='postgresql://u:p'q@h.example/db'",
+      "login app:pa'ss@db.neon.tech failed",
+    ]) {
+      const output = redactConnectionText(input)
+      for (const leaked of [
+        'cd@',
+        'db.internal.example',
+        'db.host',
+        'h.example',
+        'db.neon.tech',
+        "'y@",
+        'q@',
+      ])
+        expect(output).not.toContain(leaked)
+      expect(output).toContain('[REDACTED]')
+    }
+  })
+
   it('时间、时间戳、URL 端口这类带冒号的普通文字不误遮', () => {
     for (const plain of [
       '12:30',

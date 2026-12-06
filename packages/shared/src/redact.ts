@@ -123,8 +123,9 @@ function walkEntries(
 export function redactConnectionText(text: string): string {
   // 与本机只读查库脚本的 redact 一致：一律不区分大小写，参数名的等号两边可有空格；
   // 「用户名:口令@主机」不限口令长度（必须带 @ 和主机，12:30、时间戳、URL 端口不会被误遮）
+  // 连接串只在空白或双引号处结束：单引号是合法的口令字符，在它处截断会露出口令后半段和主机
   return text
-    .replace(/postgres(?:ql)?:\/\/[^\s"']*/gi, REDACTED)
+    .replace(/postgres(?:ql)?:\/\/[^\s"]*/gi, REDACTED)
     .replace(/(password\s*=\s*)[^\s&"']*/gi, `$1${REDACTED}`)
     .replace(/(pgpassword\s*=\s*)\S*/gi, `$1${REDACTED}`)
     .replace(/[A-Za-z0-9_.-]+:[^@\s/]+@[A-Za-z0-9.-]+/g, REDACTED)
