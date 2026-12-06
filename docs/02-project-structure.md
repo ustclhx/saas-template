@@ -173,6 +173,8 @@ server function 的 schema 写在 `.validator()` / `.inputValidator()` 调用内
 在客户端构建中视为无副作用（`apps/web/scripts/client-pure-schemas.ts`），未被引用即摇掉，但参数里调用了 schema 变量方法
 （如 `secret.optional()`）时需用 `/* @__PURE__ */ (() => z.object({...}))()` 包裹。`criticalCss: 'used'` 时另输出 `<noscript>` 引入完整样式表，关闭 JS 的访客样式完整。
 
+根布局 `head` 的 `scripts` 由项目自己增加条目时，服务端与浏览器端必须逐条输出相同内容，不能有空脚本或内容相同的两条：路由按内容合并相同脚本，一端多出或少掉一条，其后的脚本整体错位，水合报 React #418。由 `apps/web/src/features/routing/root-head-scripts.test.ts` 守着。
+
 `template.config.ts` 草案：
 
 ```ts
