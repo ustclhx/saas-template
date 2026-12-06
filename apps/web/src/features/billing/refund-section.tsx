@@ -1,8 +1,18 @@
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, Textarea } from '@saas/ui'
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  Textarea,
+} from '@saas/ui'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale } from '../../paraglide/runtime.js'
+import { templateConfig } from '../../server/template-config.ts'
 import { formatPrice } from '../marketing/sections/pricing.tsx'
 import { holdReloadDuring } from '../routing/chunk-reload.ts'
 import { providerName } from './billing-sections.tsx'
@@ -31,7 +41,10 @@ export function RefundSection({
   const router = useRouter()
   useEffect(() => setReady(true), [])
   if (!page) return null
-  const payments = page.payments.filter((p) => !pendingPayments.includes(p.id))
+  const eligible = page.payments.filter((p) => !pendingPayments.includes(p.id))
+  // 收款关闭时服务端拒绝提交：不论有没有可退款付款都不给表单，只说明暂不可在线申请并给客服邮箱
+  const blocked = !page.canSubmit
+  const payments = page.canSubmit ? eligible : []
   const selectedPayment = payments.find((payment) => payment.id === paymentId)
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -64,7 +77,9 @@ export function RefundSection({
     <section className="grid gap-3 rounded-xl border p-6">
       <h3 className="font-semibold">{m.refund_section_title()}</h3>
       <p>{m.refund_section_window({ days: page.windowDays })}</p>
-      <p>{m.refund_section_contact_note()}</p>
+      {/* 联系邮箱说明对应表单里的联系邮箱，表单不显示时一并隐藏，避免和客服邮箱混淆 */}
+      {!blocked && <p>{m.refund_section_contact_note()}</p>}
+      {blocked && <RefundUnavailable email={templateConfig.app.supportEmail} />}
       {payments.length > 0 ? (
         <form
           onSubmit={(e) => void submit(e)}
@@ -126,9 +141,27 @@ export function RefundSection({
           </Button>
         </form>
       ) : (
-        <p>{m.refund_section_none()}</p>
+        !blocked && <p>{m.refund_section_none()}</p>
       )}
       {message && <p role="status">{message}</p>}
     </section>
+  )
+}
+
+/** 收款关闭时的提示：客服邮箱可点击发邮件 */
+function RefundUnavailable({ email }: { email: string }) {
+  const [before, after = ''] = m.refund_section_unavailable({ email }).split(email)
+  return (
+    <Alert>
+      <AlertDescription>
+        <p>
+          {before}
+          <a className="underline" href={`mailto:${email}`}>
+            {email}
+          </a>
+          {after}
+        </p>
+      </AlertDescription>
+    </Alert>
   )
 }

@@ -106,6 +106,7 @@
   "refund_section_reason": "Reason",
   "refund_section_contact_email": "Contact email",
   "refund_section_submit": "Submit refund request",
+  "refund_section_unavailable": "Online refund requests are temporarily unavailable. Please try again later, or email {email} for help.",
   "refund_section_none": "No payments are eligible for a new refund request right now.",
   "refund_section_submitted": "Refund request submitted. We'll send the decision to your contact email."
 }

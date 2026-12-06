@@ -14,6 +14,7 @@ import { withRealSession, withWorkspace } from '../../server/middleware.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { enqueueRefundOperations } from '../notifications/operations.ts'
+import { paymentRuntimeOrNull } from './payment-readiness.server.ts'
 
 const workspace = z.object({ slug: z.string().min(1).max(64) })
 function options(db: Parameters<typeof listRefundablePayments>[0]['db']) {
@@ -64,6 +65,16 @@ export const getCustomerRefunds = createServerFn({ method: 'GET' })
     return {
       contactEmail: context.user.email,
       windowDays: templateConfig.billing.refundWindowDays,
+      // 与提交时 options() 同一判断：整体收款不可用（支付未配置或配置无效）时提交按 503 拒绝，入口先关掉；
+      // 单个渠道没配不关——退款在后台审批时才向渠道执行
+      canSubmit:
+        paymentRuntimeOrNull(() =>
+          createPaymentRuntime(getWebRuntime().config, templateConfig.billing.providers, {
+            appId: templateConfig.billing.appId,
+            cache: getWebRuntime().cache,
+            db: context.db,
+          }),
+        ) !== null,
       payments: payments.slice(0, 100).map((p) => ({
         id: p.id,
         provider: p.provider,

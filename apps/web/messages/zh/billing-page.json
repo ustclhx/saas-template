@@ -106,6 +106,7 @@
   "refund_section_reason": "原因",
   "refund_section_contact_email": "联系邮箱",
   "refund_section_submit": "提交退款申请",
+  "refund_section_unavailable": "暂时无法在线提交退款申请。请稍后再试，或发邮件至 {email} 联系我们。",
   "refund_section_none": "目前没有可以提交新退款申请的付款。",
   "refund_section_submitted": "退款申请已提交，结果会发送到你的联系邮箱。"
 }
