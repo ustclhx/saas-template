@@ -8,6 +8,7 @@ import {
   budgetViolation,
   checkHomeBundle,
   checkServerHomeBundle,
+  clientServerOnlyViolations,
   decodeMappings,
   entryDynamicImports,
   entryScripts,
@@ -31,6 +32,47 @@ function fixture(files: Record<string, string>) {
 afterEach(() => {
   if (dir) rmSync(dir, { recursive: true, force: true })
   dir = ''
+})
+
+describe('客户端包不含服务端代码', () => {
+  it('任一客户端脚本（不限首页闭包）含数据库驱动或 Stripe 服务端 SDK 时报出脚本与模块', () => {
+    const root = fixture({
+      'index.html': '<script type="module" src="/assets/entry.js"></script>',
+      'assets/entry.js': '',
+      'assets/billing.js': 'class PostgresError extends Error{};const h="api.stripe.com";',
+      'assets/billing.js.map': JSON.stringify({
+        version: 3,
+        sources: [
+          '../../../../../node_modules/.pnpm/postgres@3.4.9/node_modules/postgres/src/connection.js',
+          '../../../../../node_modules/.pnpm/stripe@23.0.0/node_modules/stripe/esm/stripe.esm.node.js',
+          '../../../src/features/billing/refund.functions.ts',
+        ],
+        mappings: '',
+      }),
+      'assets/pg.js': 'export{}',
+      'assets/pg.js.map': JSON.stringify({
+        version: 3,
+        sources: ['../../../../../node_modules/.pnpm/pg@8.16.0/node_modules/pg/lib/client.js'],
+        mappings: '',
+      }),
+      'assets/clean.js': 'const s="stripe";const p="postgres";',
+      'assets/clean.js.map': JSON.stringify({
+        version: 3,
+        sources: [
+          '../../../src/features/billing/stripe-labels.ts',
+          '../../../../../node_modules/.pnpm/zod@4.6.5/node_modules/zod/v4/core/util.js',
+        ],
+        mappings: '',
+      }),
+    })
+    expect(clientServerOnlyViolations(root)).toEqual([
+      { asset: '/assets/billing.js', reason: '模块 postgres' },
+      { asset: '/assets/billing.js', reason: '模块 stripe' },
+      { asset: '/assets/billing.js', reason: '"PostgresError"' },
+      { asset: '/assets/billing.js', reason: '"api.stripe.com"' },
+      { asset: '/assets/pg.js', reason: '模块 pg' },
+    ])
+  })
 })
 
 describe('营销预渲染构建后处理', () => {
