@@ -15,12 +15,15 @@ export interface OperationsEvent {
     | 'ops.bulk_job.guard_tripped'
     | 'admin.step_up.rescue'
     | 'ops.heartbeat'
+    | 'cache.failing'
   sourceId: string
   workspaceId?: string
   amount?: number
   currency?: string
-  /** 批量任务防护告警的计数（区间外行数等）；不含用户数据 */
+  /** 批量任务防护告警的计数（区间外行数等）；缓存告警的连续失败次数；不含用户数据 */
   count?: number
+  /** 缓存告警：从第一次失败到触发的分钟数 */
+  windowMinutes?: number
   /** 每日心跳（ops.heartbeat）：过去 24 小时成功送达次数（按渠道计） */
   delivered24h?: number
   /** 每日心跳：过去 24 小时最终投递失败（进入死信）的运营通知条数 */
@@ -45,8 +48,9 @@ const events = new Set([
   'ops.bulk_job.guard_tripped',
   'admin.step_up.rescue',
   'ops.heartbeat',
+  'cache.failing',
 ])
-const COUNT_FIELDS = ['count', 'delivered24h', 'failed24h', 'deadLetters'] as const
+const COUNT_FIELDS = ['count', 'windowMinutes', 'delivered24h', 'failed24h', 'deadLetters'] as const
 const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0
 const isTimestamp = (value: unknown) =>
   value === null ||
@@ -144,6 +148,9 @@ const labels = {
     'Admin re-verified via rescue email code (ADMIN_STEP_UP_RESCUE is on); confirm it was expected and remove the switch when done',
   // 每日心跳不是告警：收到说明渠道通，长时间收不到说明渠道或定时任务出了问题
   'ops.heartbeat': 'Daily alert channel heartbeat (not an alert)',
+  // 来源编号是「read|write:UTC 日期」：只有操作类型，不带键名（会话缓存的键就是令牌）
+  'cache.failing':
+    'Cache keeps failing (KV / Valkey); sign-out and session revocation still complete in the database, check the cache service',
 }
 
 export type OperationsChannel = 'telegram' | 'discord' | 'webhook'
@@ -201,6 +208,7 @@ export async function sendOperationsChannel(
       ? [`Amount: ${event.amount} ${event.currency ?? ''} (minor units)`]
       : []),
     ...(event.count !== undefined ? [`Count: ${event.count}`] : []),
+    ...(event.windowMinutes !== undefined ? [`Within: ${event.windowMinutes} min`] : []),
     ...(event.delivered24h !== undefined ? [`Delivered (24h): ${event.delivered24h}`] : []),
     ...(event.failed24h !== undefined ? [`Failed (24h): ${event.failed24h}`] : []),
     ...(event.deadLetters !== undefined ? [`Dead letters: ${event.deadLetters}`] : []),
@@ -342,7 +350,8 @@ export async function deliverOperations(
 ): Promise<OperationsDelivery> {
   const channels = await readOperationsChannels(db)
   const targetId = `${event.event}:${event.sourceId}`
-  const daily = event.event === 'webhook.failed'
+  // 按日去重的告警：同一来源每个渠道每个 UTC 日一条（来源编号末尾是日期）
+  const daily = event.event === 'webhook.failed' || event.event === 'cache.failing'
   const recorded = await db
     .select({ action: auditLog.action })
     .from(auditLog)
@@ -359,7 +368,7 @@ export async function deliverOperations(
   const actions = new Set(recorded.map(({ action }) => action))
   const separator = event.sourceId.lastIndexOf(':')
   const day = event.sourceId.slice(separator + 1)
-  if (daily && separator > 0 && UTC_DAY.test(day)) {
+  if (event.event === 'webhook.failed' && separator > 0 && UTC_DAY.test(day)) {
     // 升级当天旧版已按「投递 ID:尝试次数」送达过的渠道，同日也算已送达
     const start = new Date(`${day}T00:00:00.000Z`)
     const legacy = await db

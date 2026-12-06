@@ -1,7 +1,7 @@
 # 运营通知渠道与每日心跳
 
 运营通知（`payment.succeeded`、`refund.requested`、`webhook.failed`、`reconciliation.failed`、`queue.dead_letter`、
-`ops.bulk_job.guard_tripped`、`admin.step_up.rescue`，以及每日心跳 `ops.heartbeat`）由 jobs 的 events 队列消费者
+`ops.bulk_job.guard_tripped`、`admin.step_up.rescue`、`cache.failing`，以及每日心跳 `ops.heartbeat`）由 jobs 的 events 队列消费者
 投递到后台配置的渠道。入口：后台 **设置 → 运营通知**。三个渠道互相独立，未配置的渠道直接跳过：
 
 | 渠道 | 需要填写 | 何时投递 |
@@ -81,6 +81,21 @@ Idempotency-Key: <event>:<sourceId>
 - **到了队列重试上限**（第 6 次尝试）：`webhook.failed` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
   按无法确认结束：确认消息、记 `operations.unconfirmed`，不进死信、不发「死信」告警，当天不再重发；还有明确失败的渠道时照常进死信。
   其他运营事件到上限照常进死信。
+
+## 缓存读写连续失败 `cache.failing`
+
+会话缓存等写删失败按设计只记日志、请求照常完成（退出登录、撤销会话仍按数据库生效），缓存坏了没人知道，所以加这条告警。
+
+- **触发**：web 在缓存（Cloudflare KV `CACHE`、自托管的 Valkey）外包一层计数（`@saas/platform` 的 `monitorKeyValueStore`）。
+  同一类操作（读；写含删除）在 10 分钟内**连续 5 次**失败、中间没有一次成功，就发一条。单次失败多是瞬时抖动，一有成功就清零；
+  10 分钟内连着 5 次都失败基本是持续故障。计数按进程（Workers 隔离环境）各自算，流量很低时可能晚一些才触发。
+- **去重**：来源编号是「`read` 或 `write`:UTC 日期」，与 `webhook.failed` 一样在发送前按渠道认领，**每类每渠道每天一条**；
+  同一进程同一天同一类也只上报一次。
+- **内容**：只有操作类型、连续失败次数（`count`）和从第一次失败到触发的分钟数（`windowMinutes`），**不带键名**（会话缓存的键就是令牌）。
+- **收到后**：Cloudflare 后台看 KV 的状态与 Workers 日志里的 `auth.session_cache_write_failed`；自托管看 Valkey 是否在线
+  （`/api/health` 的 cache 依赖）。缓存恢复后不用处理已经发生的失败：会话以数据库为准，残留副本读到时会被拒绝并清掉。
+- **健康检查**：Cloudflare 的 `/api/health` 不加 KV 检查。健康检查会被拨测频繁调用，每次读写 KV 有费用，KV 的故障也常是个别地区、
+  短时的，放进健康检查容易误报；持续故障由这条告警通知。自托管的健康检查原本就包含 Valkey。
 
 ## 每日心跳 `ops.heartbeat`
 
