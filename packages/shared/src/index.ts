@@ -16,7 +16,13 @@ export {
   toErrorResponse,
 } from './errors.ts'
 export { isUuidV7, newId } from './id.ts'
-export { isSensitiveKey, REDACTED, redact } from './redact.ts'
+export {
+  isSensitiveKey,
+  REDACTED,
+  redact,
+  redactConnectionText,
+  redactConsoleOutput,
+} from './redact.ts'
 export {
   isRetryGiveUpError,
   isWorkersTransientMessage,

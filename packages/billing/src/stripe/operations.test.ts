@@ -1,7 +1,12 @@
 import type { PlanPrice } from '@saas/db/schema'
 import Stripe from 'stripe'
 import { describe, expect, it } from 'vitest'
-import type { CheckoutInput, PlanSyncInput, RefundInput } from '../provider.ts'
+import {
+  CatalogMappingConflictError,
+  type CheckoutInput,
+  type PlanSyncInput,
+  type RefundInput,
+} from '../provider.ts'
 import { createPaymentRuntime } from '../runtime.ts'
 import { createStripeClient, STRIPE_API_VERSION } from './client.ts'
 import { parseStripeMetadata } from './metadata.ts'
@@ -113,7 +118,13 @@ interface MockReply {
 
 /** The SDK serializes real HTTP requests; every unexpected request fails offline. */
 function mockStripe(replies: MockReply[]) {
-  const requests: { method: string; path: string; headers: Headers; body: URLSearchParams }[] = []
+  const requests: {
+    method: string
+    path: string
+    headers: Headers
+    body: URLSearchParams
+    query: URLSearchParams
+  }[] = []
   const fetchFn: typeof fetch = async (input, init) => {
     const url = new URL(String(input))
     const method = init?.method ?? 'GET'
@@ -123,6 +134,7 @@ function mockStripe(replies: MockReply[]) {
       path: url.pathname,
       headers: new Headers(init?.headers),
       body: new URLSearchParams(String(init?.body ?? '')),
+      query: url.searchParams,
     })
     if (!reply || reply.path !== url.pathname || reply.method !== method) {
       throw new Error(`Unexpected offline request: ${method} ${url.pathname}`)
@@ -365,7 +377,7 @@ describe('Stripe subscription management', () => {
     // Both retrieves represent an unscheduled subscription after cancel/resume.
     await mock.operations.changePlan('sub_test', targetPrice, { atPeriodEnd: true })
     expect(mock.requests[1]?.headers.get('idempotency-key')).not.toBe(
-      mock.requests[4]?.headers.get('idempotency-key'),
+      mock.requests[6]?.headers.get('idempotency-key'),
     )
     mock.complete()
   })
@@ -557,11 +569,14 @@ describe('Stripe refunds and immutable plan prices', () => {
   })
 
   const productId = `saas_plan_${planId.replaceAll('-', '')}`
-  /** 占位时先按查找键、再按商品与本地标识找回已建价格；这里都没找到 */
-  const noRemotePrice: MockReply[] = [
-    { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [], has_more: false } },
-    { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [], has_more: false } },
-  ]
+  /** 一页价格列表 */
+  const page = (data: unknown[], hasMore = false): MockReply => ({
+    method: 'GET',
+    path: '/v1/prices',
+    body: { object: 'list', data, has_more: hasMore },
+  })
+  /** 占位时先按查找键、再按商品与本地标识找回已建价格（在售、已归档各查一次）；这里都没找到 */
+  const noRemotePrice: MockReply[] = [page([]), page([]), page([]), page([])]
   const remoteCreated = { ...remotePrice, id: 'price_created', product: productId, active: true }
 
   it('creates a product only when absent and creates a price under a stable sync key', async () => {
@@ -586,14 +601,14 @@ describe('Stripe refunds and immutable plan prices', () => {
       providerPriceId: 'price_new',
       active: true,
     })
-    expect(mock.requests[3]?.headers.get('idempotency-key')).toBe(`saas:product:${planId}`)
-    expect(mock.requests[4]?.headers.get('idempotency-key')).toBe(sync.idempotencyKey)
-    expect(mock.requests[4]?.body.get('product')).toBe(productId)
-    expect(mock.requests[4]?.body.get('unit_amount')).toBe('2000')
-    expect(mock.requests[4]?.body.get('recurring[interval]')).toBe('month')
-    expect(mock.requests[4]?.body.get('metadata[planPriceId]')).toBe(planPriceId)
+    expect(mock.requests[5]?.headers.get('idempotency-key')).toBe(`saas:product:${planId}`)
+    expect(mock.requests[6]?.headers.get('idempotency-key')).toBe(sync.idempotencyKey)
+    expect(mock.requests[6]?.body.get('product')).toBe(productId)
+    expect(mock.requests[6]?.body.get('unit_amount')).toBe('2000')
+    expect(mock.requests[6]?.body.get('recurring[interval]')).toBe('month')
+    expect(mock.requests[6]?.body.get('metadata[planPriceId]')).toBe(planPriceId)
     // 长期查找键：幂等记录过期后重跑也能找回这条价格
-    expect(mock.requests[4]?.body.get('lookup_key')).toBe(`saas_plan_price_${planPriceId}`)
+    expect(mock.requests[6]?.body.get('lookup_key')).toBe(`saas_plan_price_${planPriceId}`)
     mock.complete()
   })
 
@@ -608,8 +623,8 @@ describe('Stripe refunds and immutable plan prices', () => {
       plan: { ...sync.plan, type: 'credit_pack' },
       price: { ...sync.price, interval: null },
     })
-    expect(mock.requests[3]?.body.get('product')).toBe(productId)
-    expect(mock.requests[3]?.body.has('recurring[interval]')).toBe(false)
+    expect(mock.requests[5]?.body.get('product')).toBe(productId)
+    expect(mock.requests[5]?.body.has('recurring[interval]')).toBe(false)
     mock.complete()
   })
 
@@ -630,48 +645,110 @@ describe('Stripe refunds and immutable plan prices', () => {
   })
 
   it('Stripe 已建、本地回写没提交且幂等记录已过期：按查找键找回原价格，不再新建', async () => {
-    const mock = mockStripe([
-      { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [remoteCreated] } },
-    ])
+    const mock = mockStripe([page([remoteCreated]), page([])])
     const result = await mock.operations.syncPlan(sync).catch((error: unknown) => error)
     // 先断言只查不建：找回失效时这里直接报出跳过查找、转去建商品和价格的请求
-    expect(mock.requests.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /v1/prices'])
+    expect(mock.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      'GET /v1/prices',
+      'GET /v1/prices',
+    ])
+    expect(mock.requests.map((r) => r.query.get('active'))).toEqual(['true', 'false'])
+    expect(mock.requests[0]?.query.get('lookup_keys[0]')).toBe(`saas_plan_price_${planPriceId}`)
     expect(result).toEqual({ providerPriceId: 'price_created', active: true })
     expect(mock.requests[0]?.headers.get('idempotency-key')).toBeNull()
     mock.complete()
   })
 
   it('没有查找键的旧价格：按商品与本地标识找回；多个候选时停下让人核对；不一致时拒绝', async () => {
-    const legacy = mockStripe([
-      { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [] } },
-      { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [remoteCreated] } },
-    ])
+    const legacy = mockStripe([page([]), page([]), page([remoteCreated]), page([])])
     const recovered = await legacy.operations.syncPlan(sync).catch((error: unknown) => error)
-    expect(legacy.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
-      'GET /v1/prices',
-      'GET /v1/prices',
-    ])
+    expect(legacy.requests.map((r) => `${r.method} ${r.path}`)).toEqual(
+      Array(4).fill('GET /v1/prices'),
+    )
+    expect(legacy.requests[2]?.query.get('product')).toBe(productId)
     expect(recovered).toMatchObject({ providerPriceId: 'price_created' })
     legacy.complete()
     const twice = mockStripe([
-      { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [] } },
-      {
-        method: 'GET',
-        path: '/v1/prices',
-        body: { object: 'list', data: [remoteCreated, { ...remoteCreated, id: 'price_dup' }] },
-      },
+      page([]),
+      page([]),
+      page([remoteCreated, { ...remoteCreated, id: 'price_dup' }]),
     ])
-    await expect(twice.operations.syncPlan(sync)).rejects.toThrow('map one manually')
+    const error = await twice.operations.syncPlan(sync).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(CatalogMappingConflictError)
+    expect(error).toMatchObject({
+      container: productId,
+      candidates: ['price_created', 'price_dup'],
+    })
     twice.complete()
-    const drifted = mockStripe([
-      {
-        method: 'GET',
-        path: '/v1/prices',
-        body: { object: 'list', data: [{ ...remoteCreated, unit_amount: 999 }] },
-      },
-    ])
+    const drifted = mockStripe([page([{ ...remoteCreated, unit_amount: 999 }]), page([])])
     await expect(drifted.operations.syncPlan(sync)).rejects.toThrow('Immutable')
     drifted.complete()
+  })
+
+  it('已归档的旧价格（无查找键或有查找键）：找回原编号、回报不可售，不新建', async () => {
+    const archived = { ...remoteCreated, id: 'price_archived', active: false }
+    const noKey = mockStripe([page([]), page([]), page([]), page([archived])])
+    expect(await noKey.operations.syncPlan(sync)).toEqual({
+      providerPriceId: 'price_archived',
+      active: false,
+    })
+    expect(noKey.requests.map((r) => r.query.get('active'))).toEqual([
+      'true',
+      'false',
+      'true',
+      'false',
+    ])
+    noKey.complete()
+    const keyed = mockStripe([page([]), page([archived])])
+    expect(await keyed.operations.syncPlan(sync)).toEqual({
+      providerPriceId: 'price_archived',
+      active: false,
+    })
+    keyed.complete()
+  })
+
+  it('旧价格在后续页：逐页查完再决定，不新建', async () => {
+    const newer = Array.from({ length: 100 }, (_, index) => ({
+      ...remoteCreated,
+      id: `price_other_${index}`,
+      metadata: { planId, planPriceId: 'another-local-price' },
+    }))
+    const mock = mockStripe([
+      page([]),
+      page([]),
+      page(newer, true),
+      page([remoteCreated]),
+      page([]),
+    ])
+    expect(await mock.operations.syncPlan(sync)).toEqual({
+      providerPriceId: 'price_created',
+      active: true,
+    })
+    expect(mock.requests[3]?.query.get('starting_after')).toBe('price_other_99')
+    mock.complete()
+  })
+
+  it('候选分散在两页或在售与已归档各一条：停下让人核对，不采用第一条', async () => {
+    const crossPage = mockStripe([
+      page([]),
+      page([]),
+      page([remoteCreated], true),
+      page([{ ...remoteCreated, id: 'price_dup' }]),
+    ])
+    await expect(crossPage.operations.syncPlan(sync)).rejects.toBeInstanceOf(
+      CatalogMappingConflictError,
+    )
+    crossPage.complete()
+    const crossState = mockStripe([
+      page([]),
+      page([]),
+      page([remoteCreated]),
+      page([{ ...remoteCreated, id: 'price_old', active: false }]),
+    ])
+    await expect(crossState.operations.syncPlan(sync)).rejects.toMatchObject({
+      candidates: ['price_created', 'price_old'],
+    })
+    crossState.complete()
   })
 
   it('并发重跑：查找键唯一，第二条创建被 Stripe 拒绝，不会多建', async () => {

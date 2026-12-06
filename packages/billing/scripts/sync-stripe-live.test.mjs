@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { catalogTuples, describeLiveSync, liveSyncConfig, runLiveSync } from './sync-stripe-live.ts'
+import { fileURLToPath } from 'node:url'
+import {
+  AMBIGUOUS_DATABASE,
+  catalogTuples,
+  describeLiveSync,
+  failureLines,
+  liveSyncConfig,
+  runLiveSync,
+} from './sync-stripe-live.ts'
 
 const base = {
   STRIPE_SECRET_KEY: 'rk_live_offline',
@@ -217,4 +226,72 @@ test('目录元组与模板价目一致（衍生项目改价目后演练随之�
   const tuples = catalogTuples()
   assert.ok(tuples.size > 0)
   for (const tuple of tuples) assert.match(tuple, /^[a-z0-9_-]+\|USD\|\d+\|(month|year)?$/)
+})
+
+// 命令行实跑：把带虚构口令的连接串分别塞进库名、查询参数，以及让驱动连接失败，标准输出与错误输出都不含口令和主机
+const SCRIPT = fileURLToPath(new URL('./sync-stripe-live.ts', import.meta.url))
+const FAKE_SECRET = 'Fict1onalPass'
+const FAKE_HOST = 'secret-db.internal.example'
+const nested = `postgres://leak:${FAKE_SECRET}@${FAKE_HOST}:5432/prod`
+function runCli(env) {
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', SCRIPT], {
+    env: { PATH: process.env.PATH, ...env },
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  return { status: result.status, out: `${result.stdout}\n${result.stderr}`, stderr: result.stderr }
+}
+const assertNoLeak = (out, ...extra) => {
+  for (const text of [FAKE_SECRET, FAKE_HOST, 'leak:', ...extra])
+    assert.ok(!out.includes(text), `输出不应含 ${text}：${out}`)
+}
+
+test('命令行：库名里塞进带口令的连接串，只给固定提示，不回显输入', () => {
+  const url = `postgres://app@127.0.0.1:1/${encodeURIComponent(nested)}`
+  const { status, out, stderr } = runCli({
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: url,
+    BILLING_SYNC_DATABASE_CONFIRM: nested,
+  })
+  assert.equal(status, 1)
+  assert.equal(stderr.trim(), AMBIGUOUS_DATABASE)
+  assertNoLeak(out)
+})
+
+test('命令行：database 查询参数里误填带口令的连接串，只给固定提示，不回显输入', () => {
+  const url = `postgres://app@127.0.0.1:1/myapp?database=${nested}`
+  const { status, out, stderr } = runCli({
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: url,
+    BILLING_SYNC_DATABASE_CONFIRM: 'myapp',
+  })
+  assert.equal(status, 1)
+  assert.equal(stderr.trim(), AMBIGUOUS_DATABASE)
+  assertNoLeak(out)
+})
+
+test('命令行：连接串带口令、驱动连接失败，只打印固定文本', () => {
+  const { status, out, stderr } = runCli({
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: `postgres://leak:${FAKE_SECRET}@127.0.0.1:1/myapp`,
+    BILLING_SYNC_DATABASE_CONFIRM: 'myapp',
+  })
+  assert.equal(status, 1)
+  assert.equal(stderr.trim(), 'Live Stripe sync failed')
+  assertNoLeak(out, '127.0.0.1')
+})
+
+test('命令行收尾：目录候选冲突打印目录项、对象编号和手动选定的操作；其他错误只给固定文本', async () => {
+  const { CatalogMappingConflictError } = await import('../src/provider.ts')
+  const conflict = new CatalogMappingConflictError({
+    provider: 'stripe',
+    planPriceId: '0190a0a0-0000-7000-8000-000000000001',
+    container: 'saas_plan_abc',
+    candidates: ['price_a', 'price_b', `${nested}`],
+  })
+  conflict.catalogItem = 'pro month 2000'
+  const lines = failureLines(conflict).join('\n')
+  assert.match(lines, /Catalog item pro month 2000/)
+  assert.match(lines, /price_a, price_b, \(unrecognized id\)/)
+  assert.match(lines, /saas_plan_abc/)
+  assert.match(lines, /set plan_price\.provider_price_id to the chosen Price ID/)
+  assertNoLeak(lines)
+  assert.deepEqual(failureLines(new Error(`driver ${nested}`)), ['Live Stripe sync failed'])
 })

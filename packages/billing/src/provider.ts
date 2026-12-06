@@ -10,6 +10,43 @@ import type {
 /** Invalid delivery authentication; transport/enrichment failures remain retryable errors. */
 export class WebhookVerificationError extends Error {}
 
+const PUBLIC_ID = /^[A-Za-z0-9_-]{1,100}$/
+const publicId = (value: string) => (PUBLIC_ID.test(value) ? value : '(unrecognized id)')
+
+/**
+ * 本地价格在支付平台上对应到多条候选价格，同步停下让人核对。
+ * 消息只含经校验的对象编号（不合格式的编号换成占位），可以原样打印给执行人；
+ * catalogItem 由目录同步补上（如「pro month 2000」）。
+ */
+export class CatalogMappingConflictError extends Error {
+  readonly provider: string
+  readonly planPriceId: string
+  readonly container: string
+  readonly candidates: readonly string[]
+  catalogItem?: string
+  constructor(input: {
+    provider: string
+    planPriceId: string
+    container: string
+    candidates: readonly string[]
+  }) {
+    super('Several provider prices match one local catalog price')
+    this.name = 'CatalogMappingConflictError'
+    this.provider = publicId(input.provider)
+    this.planPriceId = publicId(input.planPriceId)
+    this.container = publicId(input.container)
+    this.candidates = input.candidates.map(publicId)
+  }
+
+  /** 给执行人的处理提示：目录项、对象编号与手动选定的操作 */
+  instructions(): string[] {
+    return [
+      `Catalog item ${this.catalogItem ?? '(unknown)'} (local plan_price ${this.planPriceId}) matches ${this.candidates.length} ${this.provider} prices on ${this.container}: ${this.candidates.join(', ')}.`,
+      `Check each price's current use in the ${this.provider} dashboard and choose one. Then set plan_price.provider_price_id to the chosen Price ID for local plan_price ${this.planPriceId}, archive the unused ones, and rerun the sync.`,
+    ]
+  }
+}
+
 export type { PaymentProviderId } from '@saas/db/schema'
 
 export interface ProviderCapabilities {

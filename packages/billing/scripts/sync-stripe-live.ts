@@ -1,9 +1,11 @@
 #!/usr/bin/env -S node --experimental-strip-types
 import { createDb, plan, planPrice } from '@saas/db'
 import { databaseName } from '@saas/db/test-database'
+import { redactConsoleOutput } from '@saas/shared'
 import { eq } from 'drizzle-orm'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import { EXAMPLE_CATALOG, syncCatalog } from '../src/catalog.ts'
+import { CatalogMappingConflictError } from '../src/provider.ts'
 import { createStripeProvider } from '../src/stripe/adapter.ts'
 
 /**
@@ -17,11 +19,16 @@ import { createStripeProvider } from '../src/stripe/adapter.ts'
  *   连接串里库名有歧义（路径与 database 参数冲突、重复或别名参数、百分号编码）直接拒绝，连上后再用 current_database()
  *   核实实际连接的库，核实前不打印清单、不构造 Stripe 客户端、不写库。
  * - 每个目录项在库里必须有且仅有一条 Stripe 价格记录（先跑 billing:seed）；缺失或重复时演练标明，写入在首次 Stripe 请求前退出。
- * - 重跑幂等：已映射的价格按原 Price ID 核对，不会改指向；本地还是占位时先按查找键（plan_price.id）找回 Stripe 上已建的价格，
- *   幂等记录过期也不会多建；Stripe 上已归档的价格不会被重新标为可售。目录外的价格（含整档移除的套餐）单独标注、不计入新增。
+ * - 重跑幂等：已映射的价格按原 Price ID 核对，不会改指向；本地还是占位时按查找键或商品与本地标识找回 Stripe 上已建的价格
+ *   （在售与已归档都查、逐页查完），幂等记录过期也不会多建；多个候选时停下并打印目录项、候选与手动选定的步骤。
+ *   Stripe 上已归档的价格不会被重新标为可售。目录外的价格（含整档移除的套餐）单独标注、不计入新增。
+ * - 标准输出与错误输出统一遮挡连接信息（@saas/shared 的 redactConsoleOutput）；库名歧义只给固定提示。
  * - 只读显式注入的进程环境（不读 .env.local），生产密钥不落盘。
  * 在正式账户第一次写入前，先把演练输出给使用者确认（会在 live 账户创建对象）。
  */
+export const AMBIGUOUS_DATABASE =
+  'Ambiguous billing database name in the URL: write the database name only in the URL path, with no database or dbname parameter and no percent-encoding'
+
 export function liveSyncConfig(env: NodeJS.ProcessEnv = process.env) {
   const apply = env.BILLING_SYNC_CONFIRM === 'stripe-live'
   const secretKey = env.STRIPE_SECRET_KEY
@@ -38,13 +45,12 @@ export function liveSyncConfig(env: NodeJS.ProcessEnv = process.env) {
   if (!['postgres:', 'postgresql:'].includes(target.protocol))
     throw new Error('Expected a PostgreSQL billing database URL')
   // 与驱动实际连接的库名一致（packages/db/test-database.ts 的规则）：路径与 database 参数冲突、重复或别名参数、编码路径都拒绝
+  // 只给固定提示：测试库规则的报错会带出参数原文（可能是误填的另一条连接串及口令）
   let database: string
   try {
     database = databaseName(connectionString)
-  } catch (error) {
-    throw new Error(
-      `Ambiguous billing database name in the URL: ${error instanceof Error ? error.message : 'unknown'}`,
-    )
+  } catch {
+    throw new Error(AMBIGUOUS_DATABASE)
   }
   if (!database || env.BILLING_SYNC_DATABASE_CONFIRM !== database)
     throw new Error('BILLING_SYNC_DATABASE_CONFIRM must match the target database name')
@@ -178,7 +184,22 @@ export async function runLiveSync(
 /** 只含固定文本的错误，可以原样打印 */
 export class LiveSyncError extends Error {}
 
+/** 命令行收尾：本脚本的固定文本原样打印；目录候选冲突打印处理提示；其他驱动与 Stripe 错误只打印固定文本 */
+export function failureLines(error: unknown): string[] {
+  if (error instanceof LiveSyncError) return [error.message]
+  if (error instanceof CatalogMappingConflictError) return error.instructions()
+  return ['Live Stripe sync failed']
+}
+
 if (isMain(import.meta.url)) {
+  // 所有标准输出与错误输出都过一道连接信息遮挡；未捕获错误也只打印固定文本
+  redactConsoleOutput()
+  const unexpected = () => {
+    console.error('Live Stripe sync failed (unexpected error)')
+    process.exit(1)
+  }
+  process.on('uncaughtException', unexpected)
+  process.on('unhandledRejection', unexpected)
   let config: ReturnType<typeof liveSyncConfig>
   try {
     // 校验错误只含固定文本；驱动与 Stripe 错误可能含连接信息或请求细节，不直接打印。
@@ -190,8 +211,7 @@ if (isMain(import.meta.url)) {
   try {
     await runLiveSync(config)
   } catch (error) {
-    // 驱动与 Stripe 错误可能含连接信息或请求细节，只打印本脚本的固定文本
-    console.error(error instanceof LiveSyncError ? error.message : 'Live Stripe sync failed')
+    for (const line of failureLines(error)) console.error(line)
     process.exitCode = 1
   }
 }

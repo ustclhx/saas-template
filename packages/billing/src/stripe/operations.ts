@@ -1,6 +1,12 @@
 import type { PlanPrice } from '@saas/db/schema'
 import Stripe from 'stripe'
-import type { CheckoutInput, PaymentProvider, PlanSyncInput, RefundInput } from '../provider.ts'
+import {
+  CatalogMappingConflictError,
+  type CheckoutInput,
+  type PaymentProvider,
+  type PlanSyncInput,
+  type RefundInput,
+} from '../provider.ts'
 import { parseStripeMetadata } from './metadata.ts'
 import { stripeCancelsAtPeriodEnd } from './snapshots.ts'
 
@@ -338,28 +344,65 @@ function assertSamePrice(existing: Stripe.Price, input: PlanSyncInput, productId
 }
 
 /**
+ * 在售与已归档的价格都要查（Stripe 的价格列表按 active 过滤，两种状态分别查），逐页查完；
+ * 收集到两条匹配就停，交给调用方判定冲突。
+ */
+async function matchingPrices(
+  stripe: Stripe,
+  params: Stripe.PriceListParams,
+  match: (price: Stripe.Price) => boolean,
+): Promise<Stripe.Price[]> {
+  const found: Stripe.Price[] = []
+  for (const active of [true, false]) {
+    let startingAfter: string | undefined
+    for (;;) {
+      const page = await stripe.prices.list({
+        ...params,
+        active,
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      })
+      for (const price of page.data) {
+        if (!match(price)) continue
+        found.push(price)
+        if (found.length > 1) return found
+      }
+      const last = page.data.at(-1)
+      if (!page.has_more || !last) break
+      startingAfter = last.id
+    }
+  }
+  return found
+}
+
+/**
  * 本地还是占位时找回远端已建的价格（Stripe 已建好、本地回写没提交，且幂等记录可能已过期）：
- * 先按查找键找；没有查找键的旧价格按确定的商品和本地标识元数据找，多个候选时停下让人核对。
+ * 先按查找键找；没有查找键的旧价格按确定的商品和本地标识元数据找。在售与已归档都算，
+ * 找到已归档的保留原编号（调用方据 active=false 让本地保持停用）；多个候选时停下让人核对。
  */
 async function findCreatedPrice(stripe: Stripe, input: PlanSyncInput, productId: string) {
-  const byKey = await stripe.prices.list({
-    lookup_keys: [stripeLookupKey(input.price.id)],
-    limit: 1,
-  })
-  const keyed = byKey.data[0]
-  if (keyed) {
-    assertSamePrice(keyed, input, productId)
-    return keyed
-  }
-  const onProduct = await stripe.prices.list({ product: productId, limit: 100 })
-  const candidates = onProduct.data.filter(
-    (price) =>
-      price.metadata.planPriceId === input.price.id && price.metadata.planId === input.plan.id,
+  const conflict = (candidates: Stripe.Price[]) =>
+    new CatalogMappingConflictError({
+      provider: 'stripe',
+      planPriceId: input.price.id,
+      container: productId,
+      candidates: candidates.map((price) => price.id),
+    })
+  const keyed = await matchingPrices(
+    stripe,
+    { lookup_keys: [stripeLookupKey(input.price.id)] },
+    () => true,
   )
-  if (candidates.length > 1)
-    throw new Error(
-      `Multiple Stripe prices on ${productId} carry planPriceId ${input.price.id}; archive the extras in Stripe and map one manually`,
-    )
+  if (keyed.length > 1) throw conflict(keyed)
+  const candidates = keyed.length
+    ? keyed
+    : await matchingPrices(
+        stripe,
+        { product: productId },
+        (price) =>
+          price.metadata.planPriceId === input.price.id && price.metadata.planId === input.plan.id,
+      )
+  if (candidates.length > 1) throw conflict(candidates)
   const [candidate] = candidates
   if (candidate) assertSamePrice(candidate, input, productId)
   return candidate ?? null

@@ -3,7 +3,11 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { SQL } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { seedCatalog, syncCatalog } from './catalog.ts'
-import type { PaymentProvider, PlanSyncInput } from './provider.ts'
+import {
+  CatalogMappingConflictError,
+  type PaymentProvider,
+  type PlanSyncInput,
+} from './provider.ts'
 
 vi.mock('drizzle-orm', async (original) => ({
   ...(await original<typeof import('drizzle-orm')>()),
@@ -183,6 +187,27 @@ describe('offline catalog', () => {
     expect(pack.active).toBe(false)
     expect(warnings).toEqual([expect.stringContaining(`${mapped}`)])
     expect(warnings[0]).toContain('archived')
+  })
+
+  it('候选冲突：补上目录项后原样抛出，这一项不回写、保持停用', async () => {
+    const state = memoryDb()
+    await seedCatalog(state.db)
+    const stripe = provider('stripe')
+    vi.mocked(stripe.syncPlan).mockRejectedValueOnce(
+      new CatalogMappingConflictError({
+        provider: 'stripe',
+        planPriceId: 'local-price',
+        container: 'saas_plan_x',
+        candidates: ['price_a', 'price_b'],
+      }),
+    )
+    const error = await syncCatalog(state.db, [stripe]).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(CatalogMappingConflictError)
+    expect((error as CatalogMappingConflictError).catalogItem).toMatch(
+      /^\w+ (month|year|one-time) \d+$/,
+    )
+    expect((error as CatalogMappingConflictError).instructions()[0]).toContain('price_a, price_b')
+    expect(state.prices.every((p) => !p.active)).toBe(true)
   })
 
   it('propagates immutable remote mismatch without recreating or rewriting the mapping', async () => {

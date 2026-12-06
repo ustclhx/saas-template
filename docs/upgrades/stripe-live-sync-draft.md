@@ -12,11 +12,11 @@ breaking: false
 
 ## 概要
 
-PATCH，兼容。新增 `pnpm billing:sync-stripe-live`：按目录在 Stripe live 账户创建 Product / Price 并写回 `plan_price`（移植自 xuanxue-saas，去掉其多币种本地化商品）。以前模板只有测试模式的 `billing:sync`，上线时只能在 Stripe 后台手工建价格再写回 ID。默认只演练，写入需要 `BILLING_SYNC_CONFIRM=stripe-live`、live 密钥，并核对目标库名（连接串里库名有歧义直接拒绝，连上后再用 `current_database()` 核实）。每个目录项在库里必须有且仅有一条价格记录，否则写入前退出；重跑按查找键找回已建价格、不多建；Stripe 已归档的价格不会被重新标为可售。
+PATCH，兼容。新增 `pnpm billing:sync-stripe-live`：按目录在 Stripe live 账户创建 Product / Price 并写回 `plan_price`（移植自 xuanxue-saas，去掉其多币种本地化商品）。以前模板只有测试模式的 `billing:sync`，上线时只能在 Stripe 后台手工建价格再写回 ID。默认只演练，写入需要 `BILLING_SYNC_CONFIRM=stripe-live`、live 密钥，并核对目标库名（连接串里库名有歧义直接拒绝，连上后再用 `current_database()` 核实）。每个目录项在库里必须有且仅有一条价格记录，否则写入前退出；重跑按查找键或商品与本地标识找回已建价格（含已归档、逐页查完），不多建；多个候选时停下并打印目录项、候选 Price ID 与手动选定的步骤；Stripe 已归档的价格不会被重新标为可售。输出统一遮挡连接信息。
 
 ## 必须执行的动作
 
-无。上线前要建 Stripe live 价格时，按 `docs/05-billing.md`「Stripe live 价格映射」先演练、经使用者确认后写入。自己移植过 xuanxue 版本的项目，以自己的为准。
+无。上线前要建 Stripe live 价格时，按 `docs/05-billing.md`「Stripe live 价格映射」先演练、经使用者确认后写入。在 Stripe 后台手工建过价格、本地仍是占位的老项目，首次写入前先按该节「既有手工价格的首次接入」补齐本地映射与元数据，否则脚本会另建等价价格。自己移植过 xuanxue 版本的项目，以自己的为准。
 
 ## 配置变更
 
@@ -36,7 +36,7 @@ PATCH，兼容。新增 `pnpm billing:sync-stripe-live`：按目录在 Stripe li
 
 ## 验证
 
-- `node --test packages/billing/scripts/sync-stripe-live.test.mjs`（随 `pnpm check` 运行）：默认演练、写入才要求 live 密钥、库名歧义拒绝与实际库核实、演练清单（含历史占位）、目录缺失或重复时写入前退出。
+- `node --test packages/billing/scripts/sync-stripe-live.test.mjs`（随 `pnpm check` 运行）：默认演练、写入才要求 live 密钥、库名歧义拒绝与实际库核实、演练清单（含历史占位）、目录缺失或重复时写入前退出、命令行输出不含连接串口令与主机、候选冲突提示。
 - 对本地库演练一次，输出与 `plan_price` 一致。
 
 ## 回滚

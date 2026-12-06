@@ -2,7 +2,7 @@ import { type Database, type Plan, type PlanPrice, plan, planPrice } from '@saas
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { and, eq, isNull, sql } from 'drizzle-orm'
-import type { PaymentProvider } from './provider.ts'
+import { CatalogMappingConflictError, type PaymentProvider } from './provider.ts'
 
 /** Template examples in USD cents, not approved business prices. Model permissions are managed in the admin console. */
 export const EXAMPLE_CATALOG = [
@@ -163,12 +163,19 @@ export async function syncCatalog(
           : price.providerPriceId
         // Remote I/O is deliberately outside a database transaction. Desired activation is
         // separate from local readiness: placeholders must remain inactive on failure.
-        const remote = await provider.syncPlan({
-          plan: localPlan as Plan,
-          price: { ...price, active: true },
-          ...(existingId ? { providerPriceId: existingId } : {}),
-          idempotencyKey: `catalog:${provider.id}:${price.id}`,
-        })
+        const remote = await provider
+          .syncPlan({
+            plan: localPlan as Plan,
+            price: { ...price, active: true },
+            ...(existingId ? { providerPriceId: existingId } : {}),
+            idempotencyKey: `catalog:${provider.id}:${price.id}`,
+          })
+          .catch((error: unknown) => {
+            // 候选冲突补上目录项，方便执行人对照
+            if (error instanceof CatalogMappingConflictError)
+              error.catalogItem = `${example.key} ${intended.interval ?? 'one-time'} ${intended.amount}`
+            throw error
+          })
         if (!remote.providerPriceId || remote.providerPriceId.startsWith('unsynced:'))
           throw new Error('Provider returned an invalid catalog mapping')
         if (existingId && remote.providerPriceId !== existingId)
