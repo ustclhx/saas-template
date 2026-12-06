@@ -25,6 +25,7 @@
 | 待发布 | 待定 | MINOR | 是 | [Stripe 结账标记与付款失败告警升级说明草稿](stripe-checkout-tag-draft.md) |
 | 待发布 | 待定 | MINOR | 是 | [运营通知通用 webhook 与每日心跳升级说明草稿](ops-webhook-heartbeat-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [生产发版只向 IndexNow 提交新增和改过的网址升级说明草稿](indexnow-incremental-draft.md) |
+| 待发布 | 待定 | PATCH | 否 | [测试里不许写死界面文字升级说明草稿](test-copy-check-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [模板同步验证改用干净环境升级说明草稿](sync-verify-ci-db-draft.md) |
 | 待发布 | 待定 | MINOR | 是 | [已删会话不能靠缓存续期升级说明草稿](session-cache-guard-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [发布后脚本分块短时 404 时自动刷新一次升级说明草稿](chunk-reload-draft.md) |
