@@ -189,6 +189,123 @@ it('claims one webhook failure across concurrent consumers and allows the next U
   }
 })
 
+it('每日心跳同一天并发重投只发一次，次日照发', async () => {
+  const sameDay = {
+    event: 'ops.heartbeat' as const,
+    sourceId: `${marker}-heartbeat:2026-12-04`,
+    delivered24h: 0,
+    failed24h: 0,
+    deadLetters: 0,
+    lastDeliveredAt: null,
+  }
+  const otherConsumer = createDb(env.HYPERDRIVE)
+  let finishFirst!: (response: Response) => void
+  let started!: () => void
+  const firstStarted = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const firstResponse = new Promise<Response>((resolve) => {
+    finishFirst = resolve
+  })
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(() => {
+      started()
+      return firstResponse
+    })
+    .mockImplementation(async () => new Response(null, { status: 204 }))
+  const first = deliverOperations(db, sameDay)
+  try {
+    // 第一份还在发送时，同一天的第二份到达另一个消费者：不再发送
+    await Promise.race([firstStarted, first])
+    await deliverOperations(otherConsumer, sameDay)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    finishFirst(new Response(null, { status: 204 }))
+    await first
+    // 第一份送达后顺序重投同样不发
+    await deliverOperations(otherConsumer, sameDay)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await deliverOperations(otherConsumer, {
+      ...sameDay,
+      sourceId: `${marker}-heartbeat:2026-12-05`,
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const rows = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(
+        inArray(auditLog.targetId, [
+          `ops.heartbeat:${sameDay.sourceId}`,
+          `ops.heartbeat:${marker}-heartbeat:2026-12-05`,
+        ]),
+      )
+    expect(rows.filter(({ action }) => action === 'operations.sent.webhook')).toHaveLength(2)
+  } finally {
+    finishFirst(new Response(null, { status: 204 }))
+    await Promise.allSettled([first])
+    fetch.mockRestore()
+    await otherConsumer.close()
+  }
+})
+
+it('每日心跳同一天并发重投时不同渠道各发一次', async () => {
+  const event = {
+    event: 'ops.heartbeat' as const,
+    sourceId: `${marker}-heartbeat-channels:2026-12-04`,
+    delivered24h: 0,
+    failed24h: 0,
+    deadLetters: 0,
+    lastDeliveredAt: null,
+  }
+  const discord = 'https://discord.example.test/api/webhooks/1/heartbeat'
+  settings['operations.discordWebhookUrl'] = discord
+  const otherConsumer = createDb(env.HYPERDRIVE)
+  let finishDiscord!: (response: Response) => void
+  let started!: () => void
+  const discordStarted = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const discordResponse = new Promise<Response>((resolve) => {
+    finishDiscord = resolve
+  })
+  let discordCalled = false
+  // 第一个消费者先发 Discord 并卡住；另一个消费者同时处理同一天的心跳
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    // 只有第一次 Discord 请求卡住：没有认领时另一个消费者会再发一次 Discord，断言能直接看到第二次
+    if (String(input).startsWith(discord) && !discordCalled) {
+      discordCalled = true
+      started()
+      return discordResponse
+    }
+    return new Response(null, { status: 204 })
+  })
+  const calls = (prefix: string) =>
+    fetch.mock.calls.filter(([input]) => String(input).startsWith(prefix)).length
+  const first = deliverOperations(db, event)
+  try {
+    await Promise.race([discordStarted, first])
+    await deliverOperations(otherConsumer, event)
+    finishDiscord(new Response(null, { status: 204 }))
+    await first
+    expect(calls(discord)).toBe(1)
+    expect(calls('https://offline.example.test/operations')).toBe(1)
+    const rows = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(eq(auditLog.targetId, `ops.heartbeat:${event.sourceId}`))
+    const sent = rows
+      .map(({ action }) => action)
+      .filter((action) => action.startsWith('operations.sent.'))
+    expect(sent.sort()).toEqual(['operations.sent.discord', 'operations.sent.webhook'])
+  } finally {
+    finishDiscord(new Response(null, { status: 204 }))
+    await Promise.allSettled([first])
+    fetch.mockRestore()
+    delete settings['operations.discordWebhookUrl']
+    await otherConsumer.close()
+  }
+})
+
 it.each([429, 503])(
   'retries only a confirmed unsent daily webhook failure (HTTP %s)',
   async (status) => {
