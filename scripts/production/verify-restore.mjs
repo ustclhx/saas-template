@@ -20,11 +20,15 @@ export function migrationCount(journal) {
   return entries.length
 }
 
+/** 生产 Neon 库的 Postgres 主版本（docs/runbooks/production-neon.md §1）；生产升级主版本时同步改这里和 restore.md */
+export const PRODUCTION_PG_MAJOR = 17
+
 export function buildChecks({ expectedMigrations, roles = false }) {
   const checks = [
     {
-      name: 'pg17',
-      sql: "SELECT current_setting('server_version_num')::int BETWEEN 170000 AND 179999",
+      // 恢复目标不能低于生产库主版本：备份按服务器主版本导出，较低版本的 pg_restore 读不了较新版本的备份
+      name: 'pg_version',
+      sql: `SELECT current_setting('server_version_num')::int >= ${PRODUCTION_PG_MAJOR * 10000}`,
     },
     {
       name: 'migrations',

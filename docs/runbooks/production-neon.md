@@ -11,7 +11,7 @@
 
 ## 1. 项目
 
-核对组织与区域，创建独立项目 `saas-production`、Postgres 17（与 staging 同一主版本即可；逻辑备份按服务器主版本选导出工具，新建项目用 18 也可以，把下面的 `--pg-version` 一并改掉）、数据库 `saas_production`；确认默认分支与非 pooled endpoint，不从 staging 复制资源 ID 或凭据。以下参数先由项目负责人选择，`--no-secrets` 避免输出密码：
+核对组织与区域，创建独立项目 `saas-production`、Postgres 17（与 staging 同一主版本即可；逻辑备份按服务器主版本选导出工具，新建项目用 18 也可以，把下面的 `--pg-version` 和 `scripts/production/verify-restore.mjs` 的 `PRODUCTION_PG_MAJOR` 一并改掉，测试会核对两者一致）、数据库 `saas_production`；确认默认分支与非 pooled endpoint，不从 staging 复制资源 ID 或凭据。以下参数先由项目负责人选择，`--no-secrets` 避免输出密码：
 
 ```sh
 neonctl projects create --org-id "${NEON_ORG_ID:?选择本项目组织}" --name saas-production \

@@ -61,7 +61,7 @@ RESTORE_DATABASE_URL=<只在环境变量中> node scripts/production/verify-rest
 
 `scripts/production/verify-restore.mjs` 在只读事务中逐项输出 `{"check","ok"}`，任一失败退出码为 1：
 
-- `pg17`：服务端为 PostgreSQL 17。
+- `pg_version`：服务端主版本不低于生产库（模板生产为 Postgres 17，`verify-restore.mjs` 的 `PRODUCTION_PG_MAJOR`；项目生产用 18 时把它和 production runbook §1 一起改）。
 - `migrations`：`drizzle.__drizzle_migrations` 行数等于 `packages/db/migrations/meta/_journal.json` 条目数。
 - `business_tables`、`constraints`：public 表存在，所有约束已验证。
 - `credits_balance`：每个空间 ledger 合计 = active 剩余 + held − debt（与 `reconcileWorkspaceCredits`、自托管恢复演练相同）。
