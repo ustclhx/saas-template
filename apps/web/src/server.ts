@@ -44,8 +44,7 @@ import { assertSignupAdmission } from './features/growth/service.ts'
 import { gateLocaleRequest } from './features/i18n/gate.ts'
 import { localizeRequest } from './features/i18n/request.server.ts'
 import {
-  cacheFailingEvent,
-  enqueueOperations,
+  cacheAlertSender,
   type OperationsQueueMessage,
 } from './features/notifications/operations.ts'
 import { createPluginAiWorkflow, runPluginFetch } from './features/plugins/extensions.ts'
@@ -221,16 +220,15 @@ function createCloudflareWebRuntime(
   const databases = createCloudflareDatabase(env)
   const files = createCloudflareStorage(env)
   // 缓存读写连续失败时发运营通知（每类每天一条，不带键名）；计数跨请求在本隔离环境里累计
-  const cache = monitorKeyValueStore(createCloudflareKv(env.CACHE), cacheMonitor, (alert) => {
-    if (!env.EVENTS_QUEUE) return
-    const events = createCloudflareQueue(env.EVENTS_QUEUE)
-    ctx.waitUntil(
-      enqueueOperations(
-        { send: (message) => events.send(message as OperationsQueueMessage) },
-        cacheFailingEvent(alert),
-      ),
-    )
-  })
+  const alertQueue = env.EVENTS_QUEUE && createCloudflareQueue(env.EVENTS_QUEUE)
+  const cache = monitorKeyValueStore(
+    createCloudflareKv(env.CACHE),
+    cacheMonitor,
+    cacheAlertSender(
+      alertQueue && { send: (message) => alertQueue.send(message as OperationsQueueMessage) },
+    ),
+    (pending) => ctx.waitUntil(pending),
+  )
   const rateLimiter = createCloudflareRateLimiter(env)
   const queue = createCloudflareQueue(env.EMAIL_QUEUE)
   const workersAi = env.AI

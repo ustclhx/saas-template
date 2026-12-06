@@ -26,7 +26,7 @@ import { handleAuthRequest } from '../features/admin/impersonation-http.ts'
 import { createSignUpRecorder } from '../features/analytics/server.ts'
 import { createBillingDeletionSteps } from '../features/billing/deletion.server.ts'
 import { assertSignupAdmission } from '../features/growth/service.ts'
-import { cacheFailingEvent, enqueueOperations } from '../features/notifications/operations.ts'
+import { cacheAlertSender } from '../features/notifications/operations.ts'
 import { createPluginAiWorkflow } from '../features/plugins/extensions.ts'
 import { nodePlugins } from '../plugins.node.gen.ts'
 import { createWebAuth } from '../server/auth.ts'
@@ -179,12 +179,11 @@ export async function createNodeWebProcess(
   // 缓存（Valkey）读写连续失败时发运营通知（每类每天一条，不带键名）；计数跨请求在本进程里累计
   const cacheMonitor = createCacheFailureMonitor()
   const monitored = (kv: KeyValueStore) =>
-    monitorKeyValueStore(kv, cacheMonitor, (alert) => {
-      void enqueueOperations(
-        { send: (message) => eventsQueue.send(message) },
-        cacheFailingEvent(alert),
-      )
-    })
+    monitorKeyValueStore(
+      kv,
+      cacheMonitor,
+      cacheAlertSender({ send: (message) => eventsQueue.send(message) }),
+    )
   const requestRuntime = (requestMeta: RequestMetadata): WebRuntime => {
     const authCache = monitored(cache.kv('auth'))
     const createAuth = (database: Database, secondaryCache: KeyValueStore = authCache) =>

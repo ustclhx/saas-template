@@ -57,43 +57,49 @@ Idempotency-Key: <event>:<sourceId>
 - **4xx（408、429 除外）是渠道配置错误**（地址或凭据不对），记为 `OPERATIONS_<渠道>_REJECTED`，不可重试：
   这条通知直接进死信，日志记 `operations.channel_rejected`（只含渠道和状态码）。死信消费者为它发「死信」告警时
   若同一渠道再次拒收，死信已落库即确认，不会每分钟重投到同一个坏渠道。改正后台配置后，之后的通知恢复投递。
-- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`）。`webhook.failed` 以外的事件按队列策略重试，耗尽后进入死信；
-  `webhook.failed` 只有明确没发出（429、Telegram 返回 `ok: false`）才在同日重发，其余见下面「发送结果无法确认」。
+- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`）。按日认领的两种告警（`webhook.failed`、`cache.failing`）以外的事件按队列策略重试，耗尽后进入死信；
+  这两种告警只有明确没发出（429、Telegram 返回 `ok: false`）才在同日重发，其余见下面「发送结果无法确认」。
 - 同一条通知依次尝试全部已配置渠道，一个渠道失败不影响其他渠道收到；都试过之后，有暂时失败就整条重试，
   只剩拒收就按终态进死信。
 - 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`，拒收后写一条 `operations.rejected.<渠道>`
   （targetId 都是 `<event>:<sourceId>`）。已成功和已拒收的渠道会跳过。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
-- `webhook.failed` 在发送前按事件、投递 ID、失败发生的 UTC 日和渠道原子认领。两个消费者同时收到同一通知时，只有拿到认领的消费者发送。
+- **按日认领（`webhook.failed` 与 `cache.failing`）**：两者的来源编号都以 UTC 日期结尾（`webhook.failed` 是「登记 ID:日期」，`cache.failing` 是「`read` 或 `write`:日期」），
+  在发送前按事件、来源编号和渠道原子认领。两个消费者同时收到同一通知时，只有拿到认领的消费者发送。
   认领写入可追加的审计表并复用其唯一主键。明确未送达的暂时失败（如渠道返回 429）写释放记录，可在同日重新认领。
   超时、断线、服务端结果不确定时保留认领并记 `operations.uncertain.<渠道>`。进程退出或发送后审计写入中断也保留原认领，以免重复通知。
-  渠道明确拒收沿用拒收审计和死信处理。下一 UTC 日仍处理失败时使用新键，可再次通知。其他运营事件沿用原有渠道重试规则。
-  `sourceId` 使用通知登记 ID 和日期（`<deliveryId>:<YYYY-MM-DD>`）。发布过渡期旧版 Web 发出的 `<deliveryId>:<尝试次数>`
+  渠道明确拒收沿用拒收审计和死信处理。下一 UTC 日仍失败时使用新键，可再次通知。其他运营事件沿用原有渠道重试规则。
+  `webhook.failed` 的 `sourceId` 使用通知登记 ID 和日期（`<deliveryId>:<YYYY-MM-DD>`）。发布过渡期旧版 Web 发出的 `<deliveryId>:<尝试次数>`
   在 jobs 队列入口换成「登记 ID:消息入队的 UTC 日期」，当天旧版已按旧键送达的渠道也算已送达，所以新旧版本混跑时同日仍只发一次。
-- **发送结果无法确认（只有 `webhook.failed`）**：第一次遇到超时、断线或 5xx 时记 `operations.uncertain.<渠道>` 并让队列重试一次；
+- **发送结果无法确认（`webhook.failed` 与 `cache.failing`）**：第一次遇到超时、断线或 5xx 时记 `operations.uncertain.<渠道>` 并让队列重试一次；
   重试时该渠道当天已有认领，不再发送（避免重复告警），队列确认消息并记 `operations.unconfirmed`（日志带来源键和渠道），
   不记 `operations.delivered`，也不进死信。排查：在日志里搜 `operations.unconfirmed`，或查审计
   `select created_at, action, target_id from audit_log where action like 'operations.uncertain.%' order by created_at desc limit 50`；
-  到对应渠道（Telegram 群、Discord 频道、webhook 接收端日志）确认当天是否收到这条告警。没收到就说明那天的这条告警丢了，
-  按 `target_id` 里的登记 ID（`webhook.failed:<登记 ID>:<日期>` 中间那段）查这条付款通知的失败原因（只读）：
+  到对应渠道（Telegram 群、Discord 频道、webhook 接收端日志）确认当天是否收到这条告警。没收到就说明那天的这条告警丢了：
+  `cache.failing:<read|write>:<日期>` 直接按下面「缓存读写连续失败」的「收到后」排查缓存；
+  付款告警 `webhook.failed` 按 `target_id` 里的登记 ID（`webhook.failed:<登记 ID>:<日期>` 中间那段）查这条付款通知的失败原因（只读）：
   `select provider, provider_event_id, type, status, attempts, error, received_at, processed_at from webhook_event where id = '<登记 ID>'`。
   后台「Webhook 事件」页（`/admin/billing/webhooks`）只能按空间筛选，列表显示的是支付平台的事件 ID（`provider_event_id`），
   不能直接按登记 ID 搜；先用上面的查询拿到 `provider_event_id`，再到该页或支付平台后台对照。次日仍失败会用新键重新通知。
-- **到了队列重试上限**（第 6 次尝试）：`webhook.failed` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
+- **到了队列重试上限**（第 6 次尝试）：`webhook.failed` 与 `cache.failing` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
   按无法确认结束：确认消息、记 `operations.unconfirmed`，不进死信、不发「死信」告警，当天不再重发；还有明确失败的渠道时照常进死信。
   其他运营事件到上限照常进死信。
 
 ## 缓存读写连续失败 `cache.failing`
 
-会话缓存等写删失败按设计只记日志、请求照常完成（退出登录、撤销会话仍按数据库生效），缓存坏了没人知道，所以加这条告警。
+一部分缓存写删失败按设计只记日志、请求照常返回（范围见 `docs/04-auth-and-tenancy.md` 会话缓存一节），缓存坏了没人知道，所以加这条告警。
 
-- **触发**：web 在缓存（Cloudflare KV `CACHE`、自托管的 Valkey）外包一层计数（`@saas/platform` 的 `monitorKeyValueStore`）。
-  同一类操作（读；写含删除）在 10 分钟内**连续 5 次**失败、中间没有一次成功，就发一条。单次失败多是瞬时抖动，一有成功就清零；
-  10 分钟内连着 5 次都失败基本是持续故障。计数按进程（Workers 隔离环境）各自算，流量很低时可能晚一些才触发。
-- **去重**：来源编号是「`read` 或 `write`:UTC 日期」，与 `webhook.failed` 一样在发送前按渠道认领，**每类每渠道每天一条**；
-  同一进程同一天同一类也只上报一次。
-- **内容**：只有操作类型、连续失败次数（`count`）和从第一次失败到触发的分钟数（`windowMinutes`），**不带键名**（会话缓存的键就是令牌）。
+- **触发**：web 与 jobs 在缓存（Cloudflare KV `CACHE`；自托管 Valkey 的 `auth`、`settings` 两个命名空间）外包一层计数
+  （`@saas/platform` 的 `monitorKeyValueStore`）。同一类操作（读；写含删除）最近 10 分钟内有 **5 次**失败、期间没有一次成功，就发一条。
+  每类只保留 10 分钟内的失败时间，超窗的逐笔移除；一有成功就清空。单次失败多是瞬时抖动，10 分钟内 5 次失败且没有成功基本是持续故障。
+  计数按进程（Workers 隔离环境）各自算，流量很低时可能晚一些才触发。
+- **去重与重试**：同一进程同一类同时只有一条在途；入队成功才记为当天已报，之后当天不再报；入队失败（队列缺失或拒绝，日志
+  `operations.enqueue_failed`）1 分钟后同类再失败会重试。跨进程由上面的「按日认领」保证**每类每渠道每天一条**，
+  遇到发送结果无法确认时同样按上面的规则处理。
+- **内容**：标题「Cache operations failing repeatedly (KV / Valkey)」、`Reference`（操作类型与 UTC 日期，`write` 含删除）、
+  `Count`（本进程时间窗内的失败次数，不是全站总数）和 `Within`（从窗口内第一次失败到触发的分钟数，至少 1），
+  **不带键名**（会话缓存的键就是令牌）。当天同类不再重复提醒，故障持续时以缓存服务自身的状态为准。
 - **收到后**：Cloudflare 后台看 KV 的状态与 Workers 日志里的 `auth.session_cache_write_failed`；自托管看 Valkey 是否在线
-  （`/api/health` 的 cache 依赖）。缓存恢复后不用处理已经发生的失败：会话以数据库为准，残留副本读到时会被拒绝并清掉。
+  （`/api/health` 的 cache 依赖）。会话以数据库为准，缓存里残留的会话副本读到时会被拒绝并清掉；删号的缓存清单由 jobs 心跳继续重试。
 - **健康检查**：Cloudflare 的 `/api/health` 不加 KV 检查。健康检查会被拨测频繁调用，每次读写 KV 有费用，KV 的故障也常是个别地区、
   短时的，放进健康检查容易误报；持续故障由这条告警通知。自托管的健康检查原本就包含 Valkey。
 

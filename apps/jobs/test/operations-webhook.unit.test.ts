@@ -256,7 +256,7 @@ it('缓存连续失败告警：解析通过，正文只有类型、次数和时�
   if (!cacheEvent) throw new Error('expected a cache event')
   await sendOperationsChannel('webhook', channels, cacheEvent)
   const body = JSON.parse(String(http.mock.calls[0]?.[1]?.body)) as { text: string }
-  expect(body.text).toContain('Cache keeps failing')
+  expect(body.text).toContain('Cache operations failing repeatedly (KV / Valkey)')
   expect(body.text).toContain('Reference: write:2026-12-06')
   expect(body.text).toContain('Count: 5')
   expect(body.text).toContain('Within: 3 min')

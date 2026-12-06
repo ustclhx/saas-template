@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  CACHE_ALERT_RETRY_MS,
   CACHE_FAILURE_THRESHOLD,
   CACHE_FAILURE_WINDOW_MS,
   createCacheFailureMonitor,
@@ -8,9 +9,10 @@ import {
 } from '../src/index.ts'
 
 const DAY = Date.parse('2026-12-06T08:00:00Z')
+const MINUTE = 60_000
 
 describe('缓存读写连续失败的判定', () => {
-  it('同一类连续失败到阈值才告警一次；中间有一次成功就清零', () => {
+  it('同一类失败到阈值才告警；中间有一次成功就清零；投递成功后当天不再报', () => {
     let now = DAY
     const monitor = createCacheFailureMonitor({ now: () => now })
     for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++) {
@@ -20,33 +22,69 @@ describe('缓存读写连续失败的判定', () => {
     expect(monitor.record('write', true)).toBeNull()
     for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++)
       expect(monitor.record('write', false)).toBeNull()
-    now += 60_000
-    expect(monitor.record('write', false)).toEqual({
+    now += MINUTE
+    const alert = monitor.record('write', false)
+    expect(alert).toEqual({
       kind: 'write',
       count: CACHE_FAILURE_THRESHOLD,
       windowMinutes: 1,
       day: '2026-12-06',
     })
-    // 同一天同一类不再报
+    monitor.settle(alert!, true)
     for (let i = 0; i < 20; i++) expect(monitor.record('write', false)).toBeNull()
   })
 
-  it('失败间隔超过时间窗就重新计数；读与写分开计；次日可再报', () => {
+  it('只移除超窗的失败：第 0、2、4、6、11、12 分钟失败，第 12 分钟告警', () => {
+    let now = DAY
+    const monitor = createCacheFailureMonitor({ now: () => now })
+    for (const minute of [0, 2, 4, 6, 11]) {
+      now = DAY + minute * MINUTE
+      expect(monitor.record('write', false)).toBeNull()
+    }
+    now = DAY + 12 * MINUTE
+    expect(monitor.record('write', false)).toMatchObject({ count: 5, windowMinutes: 10 })
+  })
+
+  it('正好 10 分钟仍在窗内；全部超窗后重新计数；读与写分开计；次日可再报', () => {
     let now = DAY
     const monitor = createCacheFailureMonitor({ now: () => now })
     for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++) monitor.record('read', false)
+    now += CACHE_FAILURE_WINDOW_MS
+    const edge = monitor.record('read', false)
+    expect(edge).toMatchObject({ kind: 'read', count: 5, windowMinutes: 10 })
+    monitor.settle(edge!, true)
+
+    const fresh = createCacheFailureMonitor({ now: () => now })
+    for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++) fresh.record('read', false)
     now += CACHE_FAILURE_WINDOW_MS + 1
-    expect(monitor.record('read', false)).toBeNull()
-    for (let i = 1; i < CACHE_FAILURE_THRESHOLD - 1; i++) monitor.record('read', false)
-    expect(monitor.record('read', false)).toMatchObject({
-      kind: 'read',
-      count: CACHE_FAILURE_THRESHOLD,
-    })
+    expect(fresh.record('read', false)).toBeNull()
+    for (let i = 1; i < CACHE_FAILURE_THRESHOLD - 1; i++) fresh.record('read', false)
+    const read = fresh.record('read', false)
+    expect(read).toMatchObject({ kind: 'read', count: CACHE_FAILURE_THRESHOLD })
+    fresh.settle(read!, true)
     // 写入的计数没受读影响
-    expect(monitor.record('write', false)).toBeNull()
+    expect(fresh.record('write', false)).toBeNull()
     now += 24 * 3600_000
-    for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++) monitor.record('read', false)
-    expect(monitor.record('read', false)).toMatchObject({ kind: 'read', day: '2026-12-07' })
+    for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++) fresh.record('read', false)
+    expect(fresh.record('read', false)).toMatchObject({ kind: 'read', day: '2026-12-07' })
+  })
+
+  it('在途时不重复告警；投递失败后间隔内不重试，间隔后同类再失败可重试', () => {
+    let now = DAY
+    const monitor = createCacheFailureMonitor({ now: () => now })
+    for (let i = 1; i < CACHE_FAILURE_THRESHOLD; i++) monitor.record('write', false)
+    const first = monitor.record('write', false)
+    expect(first).not.toBeNull()
+    for (let i = 0; i < 10; i++) expect(monitor.record('write', false)).toBeNull()
+    monitor.settle(first!, false)
+    now += CACHE_ALERT_RETRY_MS - 1
+    expect(monitor.record('write', false)).toBeNull()
+    now += 1
+    const retry = monitor.record('write', false)
+    expect(retry).toMatchObject({ kind: 'write', day: '2026-12-06' })
+    monitor.settle(retry!, true)
+    now += CACHE_ALERT_RETRY_MS
+    expect(monitor.record('write', false)).toBeNull()
   })
 })
 
@@ -66,16 +104,28 @@ describe('给缓存包一层计数', () => {
     }
   }
 
-  it('结果与异常原样返回，连续失败到阈值时告警只带类型、次数和时间窗，不带键名或令牌', async () => {
+  it('结果与异常原样返回；并发失败只投递一次，告警只带类型、次数和时间窗，不带键名或令牌', async () => {
     const alerts: unknown[] = []
-    const kv = monitorKeyValueStore(failing(), createCacheFailureMonitor(), (alert) =>
-      alerts.push(alert),
+    const kept: Promise<void>[] = []
+    const kv = monitorKeyValueStore(
+      failing(),
+      createCacheFailureMonitor(),
+      async (alert) => {
+        alerts.push(alert)
+      },
+      (pending) => kept.push(pending),
     )
-    for (let i = 0; i < CACHE_FAILURE_THRESHOLD; i++) {
-      await expect(kv.delete(`auth:${token}`)).rejects.toThrow('kv down')
+    await Promise.all(
+      Array.from({ length: 20 }, () =>
+        expect(kv.delete(`auth:${token}`)).rejects.toThrow('kv down'),
+      ),
+    )
+    await Promise.all(kept)
+    for (let i = 0; i < CACHE_FAILURE_THRESHOLD; i++)
       await expect(kv.put(`auth:${token}`, '{}')).rejects.toThrow('kv down')
-    }
+    await Promise.all(kept)
     expect(alerts).toHaveLength(1)
+    expect(kept).toHaveLength(1)
     expect(Object.keys(alerts[0] as object).sort()).toEqual([
       'count',
       'day',
@@ -86,7 +136,35 @@ describe('给缓存包一层计数', () => {
     expect(JSON.stringify(alerts)).not.toContain('auth:')
   })
 
-  it('读取正常时原样返回，告警回调抛错也不影响缓存调用', async () => {
+  it('入队被拒后同进程按间隔重试，成功后当天不再报；缓存调用的异常不变', async () => {
+    let now = DAY
+    let queueUp = false
+    const send = vi.fn(async () => {
+      if (!queueUp) throw new Error('queue down')
+    })
+    const kept: Promise<void>[] = []
+    const kv = monitorKeyValueStore(
+      failing(),
+      createCacheFailureMonitor({ now: () => now }),
+      send,
+      (pending) => kept.push(pending),
+    )
+    for (let i = 0; i < CACHE_FAILURE_THRESHOLD; i++)
+      await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+    await Promise.all(kept)
+    expect(send).toHaveBeenCalledOnce()
+    queueUp = true
+    now += CACHE_ALERT_RETRY_MS
+    for (let i = 0; i < 10; i++) await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+    await Promise.all(kept)
+    expect(send).toHaveBeenCalledTimes(2)
+    now += CACHE_ALERT_RETRY_MS
+    for (let i = 0; i < 10; i++) await expect(kv.put('k', 'v')).rejects.toThrow('kv down')
+    await Promise.all(kept)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('读取正常时原样返回，告警投递同步抛错也不影响缓存调用', async () => {
     const store = new Map([['k', 'v']])
     const ok: KeyValueStore = {
       get: (async (key: string) => store.get(key) ?? null) as KeyValueStore['get'],
@@ -97,19 +175,22 @@ describe('给缓存包一层计数', () => {
         store.delete(key)
       },
     }
-    const onAlert = vi.fn(() => {
+    const send = vi.fn(() => {
       throw new Error('queue down')
     })
-    const kv = monitorKeyValueStore(ok, createCacheFailureMonitor({ threshold: 1 }), onAlert)
+    const kv = monitorKeyValueStore(ok, createCacheFailureMonitor({ threshold: 1 }), send)
     expect(await kv.get('k')).toBe('v')
     await kv.put('x', '1')
     expect(store.get('x')).toBe('1')
+    const kept: Promise<void>[] = []
     const broken = monitorKeyValueStore(
       failing(),
       createCacheFailureMonitor({ threshold: 1 }),
-      onAlert,
+      send,
+      (pending) => kept.push(pending),
     )
     await expect(broken.get('k')).rejects.toThrow('kv down')
-    expect(onAlert).toHaveBeenCalledOnce()
+    await Promise.all(kept)
+    expect(send).toHaveBeenCalledOnce()
   })
 })

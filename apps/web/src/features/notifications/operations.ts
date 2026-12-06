@@ -1,5 +1,5 @@
 import { type Database, payment, type RefundRequest, scoped } from '@saas/db'
-import type { CacheFailureAlert } from '@saas/platform'
+import { type CacheFailureAlert, cacheFailingEvent } from '@saas/platform'
 import { log, withRequestId } from '@saas/shared/log'
 
 export interface OperationsEvent {
@@ -26,13 +26,19 @@ export interface OperationsQueueMessage {
   requestId?: string
 }
 
+type OperationsQueue = {
+  send(message: unknown, options: { contentType: 'json' }): Promise<unknown>
+}
+
+/** 投递一条运营通知，队列拒绝时抛错（调用方要知道是否已入队时使用，如缓存失败告警的重试）。 */
+export async function sendOperations(queue: OperationsQueue, event: OperationsEvent) {
+  await queue.send(withRequestId({ v: 1, operations: [event] }), { contentType: 'json' })
+}
+
 /** 业务已提交后仅投递队列，失败不改变业务结果；消费者独立处理外部超时。 */
-export async function enqueueOperations(
-  queue: { send(message: unknown, options: { contentType: 'json' }): Promise<unknown> },
-  event: OperationsEvent,
-) {
+export async function enqueueOperations(queue: OperationsQueue, event: OperationsEvent) {
   try {
-    await queue.send(withRequestId({ v: 1, operations: [event] }), { contentType: 'json' })
+    await sendOperations(queue, event)
   } catch {
     log.warn('operations.enqueue_failed', { event: event.event, sourceId: event.sourceId })
   }
@@ -40,7 +46,7 @@ export async function enqueueOperations(
 
 export async function enqueueRefundOperations(
   db: Database,
-  queue: Parameters<typeof enqueueOperations>[0],
+  queue: OperationsQueue,
   request: RefundRequest,
 ) {
   try {
@@ -57,15 +63,15 @@ export async function enqueueRefundOperations(
   }
 }
 
-/**
- * 缓存读写连续失败的运营通知（@saas/platform 的 monitorKeyValueStore 触发）：来源编号「read|write:UTC 日期」，
- * 运营通知按它每渠道每天一条；只带类型、次数和时间窗，不带键名或令牌。
- */
-export function cacheFailingEvent(alert: CacheFailureAlert): OperationsEvent {
-  return {
-    event: 'cache.failing',
-    sourceId: `${alert.kind}:${alert.day}`,
-    count: alert.count,
-    windowMinutes: alert.windowMinutes,
+/** 缓存失败告警的投递：队列缺失或拒绝时记日志并抛错，让监控记为未投递、间隔后重试。 */
+export function cacheAlertSender(queue: OperationsQueue | undefined) {
+  return async (alert: CacheFailureAlert) => {
+    try {
+      if (!queue) throw new Error('Events queue unavailable')
+      await sendOperations(queue, cacheFailingEvent(alert))
+    } catch (error) {
+      log.warn('operations.enqueue_failed', { event: 'cache.failing', sourceId: alert.kind })
+      throw error
+    }
   }
 }
