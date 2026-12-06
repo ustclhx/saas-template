@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   },
   handled: vi.fn(() => new Response('handled')),
   status: vi.fn(),
-  workspace: vi.fn(async () => 'workspace reached'),
+  workspace: vi.fn(async (_ctx?: unknown): Promise<unknown> => 'workspace reached'),
 }))
 vi.mock('../../server/template-config.ts', () => ({ templateConfig: mocks.template }))
 vi.mock('@tanstack/react-router', () => ({
@@ -21,7 +21,11 @@ vi.mock('@tanstack/react-router', () => ({
   notFound: () => new Error('not found'),
 }))
 type Middleware = (ctx: { next: () => Promise<unknown> }) => Promise<unknown>
-type Recorded = { middleware: unknown[]; handler: (ctx: unknown) => Promise<unknown> }
+type Recorded = {
+  middleware: unknown[]
+  validator?: { parse: (data: unknown) => unknown } | undefined
+  handler: (ctx: unknown) => Promise<unknown>
+}
 // server function 构建器替身：记下中间件与处理函数，测试按框架的顺序执行
 vi.mock('@tanstack/react-start', () => ({
   createMiddleware: () => ({ server: (handler: unknown) => handler }),
@@ -32,7 +36,10 @@ vi.mock('@tanstack/react-start', () => ({
         recorded.middleware = list
         return builder
       },
-      inputValidator: () => builder,
+      inputValidator: (schema: Recorded['validator']) => {
+        recorded.validator = schema
+        return builder
+      },
       validator: () => builder,
       handler: (handler: Recorded['handler']) => {
         recorded.handler = handler
@@ -96,11 +103,14 @@ describe('文字对话关闭', () => {
   })
 
   /** 按框架顺序执行中间件：走到空间中间件即说明通过了文字开关 */
-  async function runMiddleware(fn: { recorded: Recorded }) {
+  async function runMiddleware(fn: { recorded: Recorded }, input?: unknown) {
     const chain = [...fn.recorded.middleware] as Middleware[]
+    // 与框架一致：先按 inputValidator 校验（补默认值），再按顺序执行中间件，最后进处理函数
+    const data = input === undefined ? {} : (fn.recorded.validator?.parse(input) ?? input)
     const next = async (): Promise<unknown> => {
       const middleware = chain.shift()
-      if (!middleware) return fn.recorded.handler({})
+      if (!middleware)
+        return fn.recorded.handler({ data, context: { db: {}, workspace: { id: 'w' } } })
       return middleware({ next })
     }
     return next()
@@ -185,6 +195,34 @@ describe('文字对话关闭', () => {
     mocks.status.mockClear()
     await expect(call('text')).rejects.not.toMatchObject({ status: 404 })
     expect(mocks.status).not.toHaveBeenCalled()
+  })
+
+  it('选文字模型经完整中间件：文字关（不论计费开关）时默认与显式 text 都是 HTTP 404', {
+    timeout: 60_000,
+  }, async () => {
+    const { getPickerModels } = (await import('./model-picker.functions.ts')) as unknown as {
+      getPickerModels: { recorded: Recorded }
+    }
+    // 选模的文字开关在处理函数里判断：空间中间件这里放行到处理函数
+    mocks.workspace.mockImplementation(async (ctx) =>
+      (ctx as { next: () => Promise<unknown> }).next(),
+    )
+    for (const billing of [true, false]) {
+      mocks.template.billing.enabled = billing
+      mocks.template.ai.text.enabled = false
+      for (const input of [{ slug: 's' }, { slug: 's', kind: 'text' }]) {
+        mocks.status.mockClear()
+        mocks.workspace.mockClear()
+        await expect(
+          runMiddleware(getPickerModels, input),
+          JSON.stringify({ billing, input }),
+        ).rejects.toMatchObject({
+          status: 404,
+        })
+        expect(mocks.status, JSON.stringify({ billing, input })).toHaveBeenCalledWith(404)
+      }
+    }
+    mocks.workspace.mockImplementation(async () => 'workspace reached')
   })
 
   it('三个对话页在文字对话关闭时按根路由的未找到处理（页面直达由 e2e ai-text-disabled.spec.ts 覆盖）', () => {

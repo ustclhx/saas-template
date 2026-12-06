@@ -21,7 +21,14 @@ const status = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-start/server', () => ({ setResponseStatus: status }))
 
 import { createWebAuth } from './auth.ts'
-import { rejectWithoutAiText, requireFeature, withAiText } from './feature-gates.ts'
+import {
+  rejectWithoutAiText,
+  rejectWithoutFeature,
+  requireFeature,
+  withAiText,
+  withBilling,
+  withCredits,
+} from './feature-gates.ts'
 import { resolveWorkspaceMaxSeats } from './workspace-data.ts'
 
 beforeEach(() => {
@@ -88,4 +95,24 @@ it('rejects AI text server functions with an HTTP 404 status unless billing and 
   mocks.template.ai.text.enabled = true
   await expect(rejectWithoutAiText()).resolves.toBeUndefined()
   expect(status).not.toHaveBeenCalled()
+})
+
+it('计费、积分关闭时 server function 中间件同样设 HTTP 404 再拒绝', async () => {
+  for (const [feature, middleware] of [
+    ['billing', withBilling],
+    ['credits', withCredits],
+  ] as const) {
+    status.mockClear()
+    mocks.template[feature].enabled = false
+    const next = vi.fn(async () => 'next')
+    await expect(
+      (middleware as unknown as (ctx: { next: typeof next }) => Promise<unknown>)({ next }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 })
+    expect(status).toHaveBeenCalledWith(404)
+    expect(next).not.toHaveBeenCalled()
+    mocks.template[feature].enabled = true
+    status.mockClear()
+    await expect(rejectWithoutFeature(feature)).resolves.toBeUndefined()
+    expect(status).not.toHaveBeenCalled()
+  }
 })

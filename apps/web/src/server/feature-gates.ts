@@ -28,15 +28,23 @@ export async function rejectWithoutAiText() {
   requireAiText()
 }
 
-export const withBilling = createMiddleware({ type: 'function' }).server(({ next }) => {
-  requireFeature('billing')
+/** 计费、积分关闭时 server function 同样回真正的 HTTP 404（原因同 rejectWithoutAiText） */
+export async function rejectWithoutFeature(feature: 'billing' | 'credits') {
+  if (templateConfig[feature].enabled) return
+  const { setResponseStatus } = await import('@tanstack/react-start/server')
+  setResponseStatus(404)
+  requireFeature(feature)
+}
+
+export const withBilling = createMiddleware({ type: 'function' }).server(async ({ next }) => {
+  await rejectWithoutFeature('billing')
   return next()
 })
 export const withAiText = createMiddleware({ type: 'function' }).server(async ({ next }) => {
   await rejectWithoutAiText()
   return next()
 })
-export const withCredits = createMiddleware({ type: 'function' }).server(({ next }) => {
-  requireFeature('credits')
+export const withCredits = createMiddleware({ type: 'function' }).server(async ({ next }) => {
+  await rejectWithoutFeature('credits')
   return next()
 })

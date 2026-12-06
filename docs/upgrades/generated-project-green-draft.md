@@ -15,7 +15,7 @@ breaking: false
 PATCH，兼容。修了生成新项目时的七处缺陷（MemeWhirl 生成后碰到），已有项目同步后的变化：
 
 1. 预发与生产部署的 Sentry 上传与完成两步都改走 `scripts/deploy/sentry-release.sh`（生产从 main 的发布工具目录调用，回滚到没有这个脚本的旧版本也能跑）：三项 GitHub secret（`SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT`）都没配时跳过并告警，不再让预发部署失败；只配一部分时报错退出。三项都配的项目行为不变。
-2. 文字对话关闭（`ai.text.enabled` 为 `false`，或计费关闭）时：三个对话页返回 404 并显示通用的未找到页；`/api/ai/chat`（含两个停止接口）、`/api/v1/chat/completions` 返回 404；会话管理、对象与临时上下文对话的服务端函数和选文字模型的 HTTP 状态都是 404（以前是 200 里带错误）；导航和嵌入页面的 `SubjectChat` 不显示。开着文字对话的项目不受影响。
+2. 文字对话关闭（`ai.text.enabled` 为 `false`，或计费关闭）时：三个对话页返回 404 并显示通用的未找到页；`/api/ai/chat`（含两个停止接口）、`/api/v1/chat/completions` 返回 404；会话管理、对象与临时上下文对话的服务端函数和选文字模型（省略 kind 与显式 text）的 HTTP 状态都是 404（以前是 200 里带错误）；计费、积分关闭时用到 `withBilling` / `withCredits` 的服务端函数同样回 HTTP 404；导航和嵌入页面的 `SubjectChat` 不显示。开着文字对话的项目不受影响。
 3. 关掉文字对话的项目，对话相关的 e2e 自动跳过、改跑 `ai-text-disabled.spec.ts`；对话相关的 web 集成测试与 jobs 的 AI 预扣回收测试都显式开启文字能力来验证对话本身。
 4. 生成器：锁文件排序去重；`apps/web/.dev.vars.example` 原样保留模板内容（含本地假值与说明），不再生成空值骨架，也不再凭空生成 jobs 的示例。媒体与公开 API 的测试固定按模板默认的媒体能力（图片和视频、默认服务商）和实际文件桶路径验证，项目只开视频或换服务商也能通过。
 
@@ -42,7 +42,7 @@ PATCH，兼容。修了生成新项目时的七处缺陷（MemeWhirl 生成后�
 
 ## 验证
 
-没接 Sentry 的项目：合并后看预发部署的 Sentry 步骤显示警告并通过。关掉文字对话的项目：跑 `apps/web/e2e/ai-text-disabled.spec.ts`（登录后三个对话页、四个接口和页面内调用的服务端函数都是 HTTP 404），或手动登录访问 `/app/<空间>/chat` 看到通用的未找到页。
+没接 Sentry 的项目：合并后看预发部署的 Sentry 步骤显示警告并通过。关掉文字对话的项目：跑 `apps/web/e2e/ai-text-disabled.spec.ts`（文字或计费任一关闭时都会跑：登录后三个对话页、四个接口和页面内调用的服务端函数都是 HTTP 404），或手动登录访问 `/app/<空间>/chat` 看到通用的未找到页。
 
 ## 回滚
 

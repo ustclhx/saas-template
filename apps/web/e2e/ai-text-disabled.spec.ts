@@ -10,8 +10,8 @@ import { stubTurnstile } from './turnstile.ts'
 // 调用发送与停止接口都按不存在处理（404），导航里也没有对话入口。开启文字对话的项目跳过本文件，
 // 对话本身由 ai-chat.spec.ts 等覆盖。
 test.skip(
-  templateConfig.ai.text.enabled || !templateConfig.billing.enabled,
-  'ai.text is enabled, or billing is off (the chat pages and APIs never exist then)',
+  templateConfig.ai.text.enabled && templateConfig.billing.enabled,
+  'AI text chat is enabled (it is off whenever ai.text or billing is off)',
 )
 
 test.beforeEach(async ({ page }) => {
