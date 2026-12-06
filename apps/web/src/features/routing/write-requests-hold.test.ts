@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 // （features/routing/chunk-reload.ts）。这里按语法树找出这些服务端写函数的每一个实际调用点，要求它在
 // holdReloadDuring(() => …) 里，或在交给「把参数原样交给 holdReloadDuring 的本地包装函数」（如后台退款页的 act）的函数里。
 // 只看包装函数名会被绕过：例如后台退款审批直接调用 review(...)、不经 act（#643 第 3 轮审查的反例）。
+// 认作包装的名字在文件里被内层同名覆盖时直接报错（不做作用域分析）。
 // 已知局限：只认 function 声明的包装函数，且入参须原样直接交给 holdReloadDuring；经变量转存、用箭头函数常量
 // 定义的包装、或跨文件的包装都不认（会被报成未受保护，需要时改写成上面的形式），不会因此漏报。
 
@@ -92,6 +93,23 @@ function unprotectedWriteCalls(source: string) {
     if (forwarded.size) wrappers.set(id.name as string, forwarded)
   })
   const bad: string[] = []
+  // 守卫按名字认包装函数，不做作用域分析：认作包装的名字（含 holdReloadDuring）在文件里只能有那一处声明，
+  // 内层再用 const / let / var / 参数 / 函数声明同名覆盖就直接报错
+  const declared = new Map<string, number[]>()
+  const declare = (id: Node | undefined) => {
+    if (id?.type !== 'Identifier' || !wrappers.has(id.name as string)) return
+    declared.set(id.name as string, [...(declared.get(id.name as string) ?? []), id.start])
+  }
+  walk(program, (node) => {
+    if (node.type === 'FunctionDeclaration' || node.type === 'VariableDeclarator')
+      declare(node.id as Node)
+    if (node.type === 'FunctionDeclaration' || isFunction(node))
+      for (const param of node.params as Node[]) declare(param)
+  })
+  for (const [name, starts] of declared)
+    if (starts.length > (name === 'holdReloadDuring' ? 0 : 1))
+      for (const start of starts.slice(name === 'holdReloadDuring' ? 0 : 1))
+        bad.push(`${lineOf(start)} 包装函数不要同名覆盖：${name}`)
   walk(program, (node, ancestors) => {
     const name = calleeName(node)
     if (!name || !writes.has(name)) return
@@ -117,7 +135,8 @@ describe('写请求挂起期间不被自动刷新打断', () => {
       expect(
         unprotectedWriteCalls(source),
         `${path} 有写请求没包在 holdReloadDuring 里：改成 await holdReloadDuring(() => 写函数(...))，` +
-          '或交给参数原样转给 holdReloadDuring 的本地函数（见 routes/admin/billing/refunds.tsx 的 act）',
+          '或交给参数原样转给 holdReloadDuring 的本地函数（见 routes/admin/billing/refunds.tsx 的 act）；' +
+          '包装函数不要同名覆盖（内层再声明同名变量、参数或函数）',
       ).toEqual([])
     }
   })
@@ -162,6 +181,28 @@ describe('写请求挂起期间不被自动刷新打断', () => {
         ),
       ),
     ).toEqual([])
+  })
+
+  it('反例：内层用同名箭头常量覆盖包装函数并直接执行回调，会被拦下', () => {
+    const source = [
+      'async function act(action) { return holdReloadDuring(action) }',
+      'async function go() {',
+      '  const act = (fn) => fn()',
+      '  await act(() => checkoutCustomer({}))',
+      '}',
+    ].join('\n')
+    expect(unprotectedWriteCalls(source)).toEqual(['3 包装函数不要同名覆盖：act'])
+    // 参数、内层函数声明同名，或覆盖 holdReloadDuring 本身，同样报错
+    expect(
+      unprotectedWriteCalls(
+        'async function act(action) { return holdReloadDuring(action) }\nfunction go(act) {}',
+      ),
+    ).toEqual(['2 包装函数不要同名覆盖：act'])
+    expect(
+      unprotectedWriteCalls(
+        'const holdReloadDuring = (fn) => fn()\nawait holdReloadDuring(() => checkoutCustomer({}))',
+      ),
+    ).toEqual(['1 包装函数不要同名覆盖：holdReloadDuring'])
   })
 
   it('反例：直接 await 写函数、或包在只看名字像的别的函数里，都会被拦下', () => {
