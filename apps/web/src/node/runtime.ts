@@ -28,7 +28,7 @@ import { createBillingDeletionSteps } from '../features/billing/deletion.server.
 import { assertSignupAdmission } from '../features/growth/service.ts'
 import { cacheAlertSender } from '../features/notifications/operations.ts'
 import { createPluginAiWorkflow } from '../features/plugins/extensions.ts'
-import { nodePlugins } from '../plugins.node.gen.ts'
+import nodePlugins from '../plugins.node-server.gen.ts'
 import { createWebAuth } from '../server/auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from '../server/auth-email.ts'
 import type { WebRuntime } from '../server/runtime.ts'

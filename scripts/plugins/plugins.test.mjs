@@ -132,19 +132,26 @@ test('启用：生成文件导入启用插件入口，Worker / jobs 原样导出
   // Node 产物排除仅 Cloudflare 的插件并提示
   for (const file of [
     GENERATED_FILES.webNode,
+    GENERATED_FILES.webNodeServer,
     GENERATED_FILES.jobsNode,
     GENERATED_FILES.stylesNode,
   ])
     assert.doesNotMatch(files[file], /cf-only|cfOnly/, file)
   assert.match(
-    files[GENERATED_FILES.webNode],
-    /export const nodePlugins[^\n]*\n {2}\{ id: 'both', entry: bothWebNode \}/,
+    files[GENERATED_FILES.webNodeServer],
+    /const nodePlugins[^\n]*\n {2}\{ id: 'both', entry: bothWebNode \}/,
   )
+  // 别名目标会被浏览器代码导入：只能有 web 入口，不能带 Node 服务端入口
+  assert.doesNotMatch(files[GENERATED_FILES.webNode], /WebNode|nodePlugins|webNode/)
   assert.match(files[GENERATED_FILES.jobsNode], /\{ id: 'both', entry: bothJobsNode \}/)
   // Node 入口类型来自 node/plugins.ts，共用契约不含 Node 配置类型
   assert.match(
+    files[GENERATED_FILES.webNodeServer],
+    /import type \{ WebNodePluginRegistration \} from '\.\/node\/plugins\.ts'/,
+  )
+  assert.match(
     files[GENERATED_FILES.webNode],
-    /import type \{ WebPluginRegistration \} from '\.\/features\/plugins\/contract\.ts'\nimport type \{ WebNodePluginRegistration \} from '\.\/node\/plugins\.ts'/,
+    /import type \{ WebPluginRegistration \} from '\.\/features\/plugins\/contract\.ts'/,
   )
   assert.deepEqual(
     excluded.map(({ manifest }) => manifest.id),
@@ -174,7 +181,7 @@ test('Studio 启停控制 Cloudflare 与 Node 的注册入口和文案', async (
   assert.match(enabled.files[GENERATED_FILES.web], /id: 'studio', entry: studioWeb\b/)
   assert.match(enabled.files[GENERATED_FILES.worker], /id: 'studio', entry: studioWorker\b/)
   assert.match(enabled.files[GENERATED_FILES.webNode], /id: 'studio', entry: studioWeb\b/)
-  assert.match(enabled.files[GENERATED_FILES.webNode], /id: 'studio', entry: studioWebNode\b/)
+  assert.match(enabled.files[GENERATED_FILES.webNodeServer], /id: 'studio', entry: studioWebNode\b/)
 
   for (const [path, content] of Object.entries(disabled.files)) {
     assert.doesNotMatch(content, /plugins\/studio\b|id: 'studio'/, path)
