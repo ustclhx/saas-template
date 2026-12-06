@@ -152,6 +152,31 @@ function readJson(root, path, fallback) {
   }
 }
 
+/** 与基准分支的基线相比变大的条目（新文件、新原文或次数增加）；合并前检查用它拦住放大基线 */
+export function grownEntries(current, base) {
+  const grown = []
+  for (const [file, texts] of Object.entries(current))
+    for (const [text, count] of Object.entries(texts)) {
+      const before = base[file]?.[text] ?? 0
+      if (count > before) grown.push({ file, text, before, count })
+    }
+  return grown
+}
+
+/** 读基准提交上的基线；基准上还没有这个文件（首次采用本检查）时返回 undefined */
+export function baselineAt(root, ref) {
+  try {
+    const text = execFileSync('git', ['show', `${ref}:${BASELINE}`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return JSON.parse(text).files ?? {}
+  } catch {
+    return undefined
+  }
+}
+
 export function run(root, { shrink = false, freeze = false } = {}) {
   const messages = readMessages(root)
   const allow = readJson(root, ALLOW, { entries: [] }).entries ?? []
@@ -186,6 +211,24 @@ export function run(root, { shrink = false, freeze = false } = {}) {
 
 if (isMain(import.meta.url)) {
   const root = process.cwd()
+  const baseIndex = process.argv.indexOf('--base')
+  if (baseIndex > 0) {
+    // 合并前检查：基线只许减少，对照基准提交上的基线，任何一项变大都失败（含 --freeze-baseline 与手改）
+    const ref = process.argv[baseIndex + 1] ?? ''
+    const base = baselineAt(root, ref)
+    if (!base) {
+      console.log(`基准 ${ref} 上还没有 ${BASELINE}，首次采用，跳过基线对照`)
+      process.exit(0)
+    }
+    const grown = grownEntries(readJson(root, BASELINE, { files: {} }).files ?? {}, base)
+    for (const entry of grown)
+      console.error(
+        `${BASELINE}：${entry.file} 的「${entry.text}」由 ${entry.before} 处增加到 ${entry.count} 处。基线只许减少：把新写死的文字改用文案键；确需放宽须经负责人同意。`,
+      )
+    if (grown.length) process.exit(1)
+    console.log(`测试写死界面文字基线未变大（对照 ${ref}）`)
+    process.exit(0)
+  }
   const { over, stale, total } = run(root, {
     shrink: process.argv.includes('--shrink-baseline'),
     freeze: process.argv.includes('--freeze-baseline'),

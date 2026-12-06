@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   compare,
+  grownEntries,
   isTestFile,
   literalsInLine,
   matchMessage,
@@ -70,4 +71,19 @@ test('基线按原文记、只许减少：超出报出每一处，少于基线�
   // 基线按原文记：同一句换成别的文案键（生成项目去掉插件后）不算新增
   const renamed = hits.map((h) => ({ ...h, key: 'other_cancel' }))
   assert.equal(compare(renamed, { 'a.test.ts': { Cancel: 2 } }).over.length, 0)
+})
+
+test('基线对照基准：任何一项变大（新文件、新原文、次数增加）都报出；减少或不变不报', () => {
+  const base = { 'a.test.ts': { Cancel: 2 } }
+  assert.deepEqual(grownEntries({ 'a.test.ts': { Cancel: 2 } }, base), [])
+  assert.deepEqual(grownEntries({ 'a.test.ts': { Cancel: 1 } }, base), [])
+  assert.deepEqual(grownEntries({ 'a.test.ts': { Cancel: 3 } }, base), [
+    { file: 'a.test.ts', text: 'Cancel', before: 2, count: 3 },
+  ])
+  assert.deepEqual(grownEntries({ 'a.test.ts': { Cancel: 2, Send: 1 } }, base), [
+    { file: 'a.test.ts', text: 'Send', before: 0, count: 1 },
+  ])
+  assert.deepEqual(grownEntries({ 'b.test.ts': { Cancel: 1 } }, base), [
+    { file: 'b.test.ts', text: 'Cancel', before: 0, count: 1 },
+  ])
 })

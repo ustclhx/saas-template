@@ -14,18 +14,18 @@ breaking: false
 
 PATCH，兼容。`pnpm check` 新增 `scripts/check-test-copy.mjs`：端到端（`apps/web/e2e`、`plugins/*/e2e`）和单元测试（`*.test.ts`、`*.test.tsx`）里的字符串、模板字符串的固定开头、正则 `^` 之后的固定前缀，若与 `messages/en` 或 `messages/zh` 里任一文案完全相同，或长度至少 12 个字符且是某条文案的开头，就报错，报出文件、行号和文案键。改法：单元测试用 `m.<键>()`，端到端用 `e2e/fixtures.ts` 的 `message('<键>')`。这样改文案时测试跟着变，不会等夜间检查才发现。
 
-模板现有的写死处记在 `scripts/check-test-copy.baseline.json`（文件 → 原文 → 次数），只许减少；与文案碰巧相同的测试数据登记在 `scripts/check-test-copy.allow.json`（文件、原文、原因）。
+模板现有的写死处记在 `scripts/check-test-copy.baseline.json`（文件 → 原文 → 次数），只许减少：CI 的 `lint` 任务新增一步 `node scripts/check-test-copy.mjs --base <基准提交>`，基线任何一项比基准提交上的大都失败（包括 `--freeze-baseline` 和手改）；与文案碰巧相同的测试数据登记在 `scripts/check-test-copy.allow.json`（文件、原文、原因）。
 
 ## 必须执行的动作
 
 同步后运行一次 `node scripts/check-test-copy.mjs`。项目自己的测试若有写死的界面文字会报错，二选一：
 
 1. 改用文案键（推荐）；
-2. 首次采用本检查时运行一次 `node scripts/check-test-copy.mjs --freeze-baseline`，把项目当前存量记进基线，之后只许减少。基线文件的改动会出现在合并请求里，之后放宽须经负责人同意。
+2. 首次采用本检查时运行一次 `node scripts/check-test-copy.mjs --freeze-baseline`，把项目当前存量记进基线（基准提交上还没有基线文件时，CI 的对照会跳过）；之后只许减少，CI 对照基准提交拦住任何放大。
 
 ## 配置变更
 
-无
+`.github/workflows/ci.yml` 的 `lint` 任务在 `pnpm check` 后新增「Test copy baseline must not grow」一步；衍生项目同步时一并采纳。
 
 ## 数据库变更
 
@@ -41,7 +41,7 @@ PATCH，兼容。`pnpm check` 新增 `scripts/check-test-copy.mjs`：端到端�
 
 ## 回滚
 
-从根 `package.json` 的 `check` 中去掉 `node scripts/check-test-copy.mjs` 与其测试文件。
+从根 `package.json` 的 `check` 中去掉 `node scripts/check-test-copy.mjs` 与其测试文件，并删去 `.github/workflows/ci.yml` 中「Test copy baseline must not grow」一步。
 
 ## 已知问题
 
