@@ -430,7 +430,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 
 ### Stripe live 价格映射（`billing:sync-stripe-live`）
 
-按目录（`packages/billing/src/catalog.ts`，衍生项目改成自己的价目）在 Stripe live 账户创建 Product / Price，并把 Price ID 写回 `plan_price`。生产库需已跑过 `billing:seed`（Stripe 占位行）。脚本只读显式注入的进程环境，不读 `.env.local`；目标库名必须与 `BILLING_SYNC_DATABASE_CONFIRM` 一致。
+按目录（`packages/billing/src/catalog.ts`，衍生项目改成自己的价目）在 Stripe live 账户创建 Product / Price，并把 Price ID 写回 `plan_price`。生产库需已跑过 `billing:seed`：每个目录项必须有且仅有一条 Stripe 价格记录，缺失或重复时演练标明，写入在首次 Stripe 请求前退出。脚本只读显式注入的进程环境，不读 `.env.local`；目标库名必须与 `BILLING_SYNC_DATABASE_CONFIRM` 一致——连接串里库名有歧义（路径与 `database` 参数冲突、重复或别名参数、百分号编码）直接拒绝，连上后再用 `current_database()` 核实，核实前不列清单、不构造 Stripe 客户端、不写库。
 
 ```sh
 # 演练：只列出现状和将创建的价格，不调用 Stripe、不写库，不需要 Stripe 密钥（可用只读库连接）
@@ -442,6 +442,7 @@ BILLING_SYNC_DATABASE_CONFIRM=<库名> BILLING_SYNC_CONFIRM=stripe-live pnpm bil
 ```
 
 - 写入会在 live 账户创建对象：先把演练输出交给使用者确认，再执行写入。
-- 重跑幂等：已映射的价格按原 Price ID 核对，不改指向；目录外的历史占位单独标注，不计入新增，也不会创建。
+- 重跑幂等：已映射的价格按原 Price ID 核对，不改指向。本地还是占位时先按查找键 `saas_plan_price_<plan_price.id>` 找回 Stripe 上已建的价格（Stripe 已建、本地回写没提交且幂等记录已过期也不会多建）；没有查找键的旧价格按商品与本地标识找回，多个候选时停下提示人工核对。查找键唯一，并发重跑的第二条创建会被 Stripe 拒绝。
+- Stripe 上已归档的价格不会被重新标为可售：只有远端可售且套餐启用才启用本地价格，否则保留原 Price ID、本地保持停用并提示。
+- 目录外的价格（当前套餐的旧金额、整档移除或无价套餐的旧占位）标为历史，不计入新增，也不会创建。
 - 只处理 Stripe。PayPal 积分包是一次性订单，没有远端 Plan（见 P2 验收记录）；PayPal live 订阅价格不在本脚本范围。
-

@@ -1,6 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types
 import { createDb, plan, planPrice } from '@saas/db'
-import { and, eq, inArray } from 'drizzle-orm'
+import { databaseName } from '@saas/db/test-database'
+import { eq } from 'drizzle-orm'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import { EXAMPLE_CATALOG, syncCatalog } from '../src/catalog.ts'
 import { createStripeProvider } from '../src/stripe/adapter.ts'
@@ -12,8 +13,12 @@ import { createStripeProvider } from '../src/stripe/adapter.ts'
  *
  * - 默认只演练：未设置 BILLING_SYNC_CONFIRM=stripe-live 时只读库列出现状和将创建的价格，不调用 Stripe、不写库，
  *   因此演练不需要 Stripe 密钥（可用只读库连接）。
- * - 写入才要求 sk_live_ / rk_live_ 密钥；目标库名必须与 BILLING_SYNC_DATABASE_CONFIRM 一致，防止写错库。
- * - 重跑幂等：已映射的价格交给 syncCatalog 按原 Price ID 核对，不会改指向；目录外的旧占位单独标注、不计入新增。
+ * - 写入才要求 sk_live_ / rk_live_ 密钥；目标库名必须与 BILLING_SYNC_DATABASE_CONFIRM 一致，防止写错库：
+ *   连接串里库名有歧义（路径与 database 参数冲突、重复或别名参数、百分号编码）直接拒绝，连上后再用 current_database()
+ *   核实实际连接的库，核实前不打印清单、不构造 Stripe 客户端、不写库。
+ * - 每个目录项在库里必须有且仅有一条 Stripe 价格记录（先跑 billing:seed）；缺失或重复时演练标明，写入在首次 Stripe 请求前退出。
+ * - 重跑幂等：已映射的价格按原 Price ID 核对，不会改指向；本地还是占位时先按查找键（plan_price.id）找回 Stripe 上已建的价格，
+ *   幂等记录过期也不会多建；Stripe 上已归档的价格不会被重新标为可售。目录外的价格（含整档移除的套餐）单独标注、不计入新增。
  * - 只读显式注入的进程环境（不读 .env.local），生产密钥不落盘。
  * 在正式账户第一次写入前，先把演练输出给使用者确认（会在 live 账户创建对象）。
  */
@@ -32,12 +37,20 @@ export function liveSyncConfig(env: NodeJS.ProcessEnv = process.env) {
   }
   if (!['postgres:', 'postgresql:'].includes(target.protocol))
     throw new Error('Expected a PostgreSQL billing database URL')
-  const database = decodeURIComponent(target.pathname.slice(1))
+  // 与驱动实际连接的库名一致（packages/db/test-database.ts 的规则）：路径与 database 参数冲突、重复或别名参数、编码路径都拒绝
+  let database: string
+  try {
+    database = databaseName(connectionString)
+  } catch (error) {
+    throw new Error(
+      `Ambiguous billing database name in the URL: ${error instanceof Error ? error.message : 'unknown'}`,
+    )
+  }
   if (!database || env.BILLING_SYNC_DATABASE_CONFIRM !== database)
     throw new Error('BILLING_SYNC_DATABASE_CONFIRM must match the target database name')
   return apply
-    ? { apply: true as const, secretKey: secretKey as string, connectionString }
-    : { apply: false as const, connectionString }
+    ? { apply: true as const, secretKey: secretKey as string, connectionString, database }
+    : { apply: false as const, connectionString, database }
 }
 
 export interface LiveSyncRow {
@@ -71,30 +84,66 @@ export function catalogTuples(): Set<string> {
   )
 }
 
-/** 现状清单与演练要创建的价格；只用数据库数据，不调用 Stripe。目录外的未映射占位单独标注且不计入新增 */
+/**
+ * 演练清单与写入前检查（只用数据库数据，不调用 Stripe）：
+ * - 库里每条 Stripe 价格：目录内的列出 Price ID 或「unsynced」，目录外的（含整档移除或无价套餐的旧占位）标注为历史、不计入新增；
+ * - 反向核对每个目录项有且仅有一条记录：缺失或重复写进 problems，写入入口据此在首次 Stripe 请求前退出。
+ */
 export function describeLiveSync(
   rows: readonly LiveSyncRow[],
-  catalog?: ReadonlySet<string>,
-): string[] {
+  catalog: ReadonlySet<string> = catalogTuples(),
+): { lines: string[]; problems: string[] } {
   const unsynced = (row: LiveSyncRow) => row.mapping.startsWith('unsynced:')
-  const inCatalog = (row: LiveSyncRow) => !catalog || catalog.has(tupleKey(row))
+  const inCatalog = (row: LiveSyncRow) => catalog.has(tupleKey(row))
   const pending = rows.filter((row) => unsynced(row) && inCatalog(row))
   const status = (row: LiveSyncRow) =>
-    !unsynced(row)
-      ? row.mapping
-      : inCatalog(row)
+    !inCatalog(row)
+      ? `${row.mapping} (not in catalog, historical, ignored)`
+      : unsynced(row)
         ? 'unsynced'
-        : 'unsynced (not in catalog, ignored)'
-  return [
-    ...rows.map((row) => `${label(row)} ${status(row)}`),
-    `Would create ${pending.length} live Stripe prices:`,
-    ...pending.map((row) => `  + ${label(row)}`),
-  ]
+        : row.mapping
+  const problems: string[] = []
+  for (const tuple of catalog) {
+    const count = rows.filter((row) => tupleKey(row) === tuple).length
+    const [key, currency, amount, interval] = tuple.split('|')
+    const name = `${key} ${currency} ${amount}${interval ? ` /${interval}` : ''}`
+    if (count === 0) problems.push(`Missing catalog price ${name}: run billing:seed first`)
+    if (count > 1) problems.push(`Duplicate catalog price ${name}: ${count} rows, keep exactly one`)
+  }
+  return {
+    lines: [
+      ...rows.map((row) => `${label(row)} ${status(row)}`),
+      `Would create ${pending.length} live Stripe prices:`,
+      ...pending.map((row) => `  + ${label(row)}`),
+      ...problems.map((problem) => `! ${problem}`),
+    ],
+    problems,
+  }
 }
 
-async function run(config: ReturnType<typeof liveSyncConfig>) {
-  const db = createDb({ connectionString: config.connectionString })
+type LiveSyncConfig = ReturnType<typeof liveSyncConfig>
+interface LiveSyncDeps {
+  connect: (connectionString: string) => ReturnType<typeof createDb>
+  provider: typeof createStripeProvider
+  log: (line: string) => void
+}
+
+/** 先核实实际连接的库，再列清单；写入前确认目录完整，再构造 Stripe 客户端 */
+export async function runLiveSync(
+  config: LiveSyncConfig,
+  deps: LiveSyncDeps = {
+    connect: (connectionString) => createDb({ connectionString }),
+    provider: createStripeProvider,
+    log: (line) => console.log(line),
+  },
+) {
+  const db = deps.connect(config.connectionString)
   try {
+    const [connected] = await db.$client<
+      { current: string }[]
+    >`select current_database() as current`
+    if (connected?.current !== config.database)
+      throw new LiveSyncError('Connected database does not match BILLING_SYNC_DATABASE_CONFIRM')
     const rows = await db
       .select({
         key: plan.key,
@@ -105,31 +154,29 @@ async function run(config: ReturnType<typeof liveSyncConfig>) {
       })
       .from(planPrice)
       .innerJoin(plan, eq(plan.id, planPrice.planId))
-      .where(
-        and(
-          eq(planPrice.provider, 'stripe'),
-          inArray(
-            plan.key,
-            EXAMPLE_CATALOG.filter((entry) => entry.prices.length > 0).map((entry) => entry.key),
-          ),
-        ),
-      )
+      .where(eq(planPrice.provider, 'stripe'))
       .orderBy(plan.key, planPrice.currency, planPrice.amount)
-    for (const line of describeLiveSync(rows, catalogTuples())) console.log(line)
+    const report = describeLiveSync(rows)
+    for (const line of report.lines) deps.log(line)
+    if (report.problems.length)
+      throw new LiveSyncError('Catalog prices are missing or duplicated; fix them before syncing')
     if (!config.apply) {
-      console.log('Dry run: set BILLING_SYNC_CONFIRM=stripe-live to create live mappings.')
+      deps.log('Dry run: set BILLING_SYNC_CONFIRM=stripe-live to create live mappings.')
       return
     }
-    const stripe = createStripeProvider({
+    const stripe = deps.provider({
       secretKey: config.secretKey,
       webhookSecret: '',
       expectedMode: 'live',
     })
-    console.log(`Synced ${await syncCatalog(db, [stripe])} live Stripe price mappings.`)
+    deps.log(`Synced ${await syncCatalog(db, [stripe], deps.log)} live Stripe price mappings.`)
   } finally {
     await db.$client.end()
   }
 }
+
+/** 只含固定文本的错误，可以原样打印 */
+export class LiveSyncError extends Error {}
 
 if (isMain(import.meta.url)) {
   let config: ReturnType<typeof liveSyncConfig>
@@ -141,9 +188,10 @@ if (isMain(import.meta.url)) {
     process.exit(1)
   }
   try {
-    await run(config)
-  } catch {
-    console.error('Live Stripe sync failed')
+    await runLiveSync(config)
+  } catch (error) {
+    // 驱动与 Stripe 错误可能含连接信息或请求细节，只打印本脚本的固定文本
+    console.error(error instanceof LiveSyncError ? error.message : 'Live Stripe sync failed')
     process.exitCode = 1
   }
 }

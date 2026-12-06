@@ -208,5 +208,9 @@ export interface PaymentProvider {
   getSubscription(subId: string): Promise<SubscriptionSnapshot>
   getOrder(orderId: string): Promise<OrderSnapshot>
   getPayment(payment: PaymentReference): Promise<PaymentSnapshot>
-  syncPlan(input: PlanSyncInput): Promise<{ providerPriceId: string }>
+  /**
+   * active：远端价格是否仍可售（Stripe 归档的价格为 false）；不提供时按可售处理。
+   * 同步只在远端可售且套餐启用时启用本地价格。
+   */
+  syncPlan(input: PlanSyncInput): Promise<{ providerPriceId: string; active?: boolean }>
 }

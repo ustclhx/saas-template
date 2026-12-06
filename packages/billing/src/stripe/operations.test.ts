@@ -556,9 +556,17 @@ describe('Stripe refunds and immutable plan prices', () => {
     mock.complete()
   })
 
+  const productId = `saas_plan_${planId.replaceAll('-', '')}`
+  /** 占位时先按查找键、再按商品与本地标识找回已建价格；这里都没找到 */
+  const noRemotePrice: MockReply[] = [
+    { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [], has_more: false } },
+    { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [], has_more: false } },
+  ]
+  const remoteCreated = { ...remotePrice, id: 'price_created', product: productId, active: true }
+
   it('creates a product only when absent and creates a price under a stable sync key', async () => {
-    const productId = `saas_plan_${planId.replaceAll('-', '')}`
     const mock = mockStripe([
+      ...noRemotePrice,
       {
         method: 'GET',
         path: `/v1/products/${productId}`,
@@ -572,21 +580,26 @@ describe('Stripe refunds and immutable plan prices', () => {
         },
       },
       { method: 'POST', path: '/v1/products', body: { id: productId } },
-      { method: 'POST', path: '/v1/prices', body: { id: 'price_new' } },
+      { method: 'POST', path: '/v1/prices', body: { id: 'price_new', active: true } },
     ])
-    expect(await mock.operations.syncPlan(sync)).toEqual({ providerPriceId: 'price_new' })
-    expect(mock.requests[1]?.headers.get('idempotency-key')).toBe(`saas:product:${planId}`)
-    expect(mock.requests[2]?.headers.get('idempotency-key')).toBe(sync.idempotencyKey)
-    expect(mock.requests[2]?.body.get('product')).toBe(productId)
-    expect(mock.requests[2]?.body.get('unit_amount')).toBe('2000')
-    expect(mock.requests[2]?.body.get('recurring[interval]')).toBe('month')
-    expect(mock.requests[2]?.body.get('metadata[planPriceId]')).toBe(planPriceId)
+    expect(await mock.operations.syncPlan(sync)).toEqual({
+      providerPriceId: 'price_new',
+      active: true,
+    })
+    expect(mock.requests[3]?.headers.get('idempotency-key')).toBe(`saas:product:${planId}`)
+    expect(mock.requests[4]?.headers.get('idempotency-key')).toBe(sync.idempotencyKey)
+    expect(mock.requests[4]?.body.get('product')).toBe(productId)
+    expect(mock.requests[4]?.body.get('unit_amount')).toBe('2000')
+    expect(mock.requests[4]?.body.get('recurring[interval]')).toBe('month')
+    expect(mock.requests[4]?.body.get('metadata[planPriceId]')).toBe(planPriceId)
+    // 长期查找键：幂等记录过期后重跑也能找回这条价格
+    expect(mock.requests[4]?.body.get('lookup_key')).toBe(`saas_plan_price_${planPriceId}`)
     mock.complete()
   })
 
   it('reuses the product when adding a one-time credit pack price', async () => {
-    const productId = `saas_plan_${planId.replaceAll('-', '')}`
     const mock = mockStripe([
+      ...noRemotePrice,
       { method: 'GET', path: `/v1/products/${productId}`, body: { id: productId } },
       { method: 'POST', path: '/v1/prices', body: { id: 'price_pack' } },
     ])
@@ -595,16 +608,17 @@ describe('Stripe refunds and immutable plan prices', () => {
       plan: { ...sync.plan, type: 'credit_pack' },
       price: { ...sync.price, interval: null },
     })
-    expect(mock.requests[1]?.body.get('product')).toBe(productId)
-    expect(mock.requests[1]?.body.has('recurring[interval]')).toBe(false)
+    expect(mock.requests[3]?.body.get('product')).toBe(productId)
+    expect(mock.requests[3]?.body.has('recurring[interval]')).toBe(false)
     mock.complete()
   })
 
   it('propagates Stripe errors without masking them as product absence', async () => {
     const mock = mockStripe([
+      ...noRemotePrice,
       {
         method: 'GET',
-        path: `/v1/products/saas_plan_${planId.replaceAll('-', '')}`,
+        path: `/v1/products/${productId}`,
         status: 401,
         body: { error: { type: 'authentication_error', message: 'Invalid offline test key' } },
       },
@@ -612,6 +626,79 @@ describe('Stripe refunds and immutable plan prices', () => {
     await expect(mock.operations.syncPlan(sync)).rejects.toBeInstanceOf(
       Stripe.errors.StripeAuthenticationError,
     )
+    mock.complete()
+  })
+
+  it('Stripe 已建、本地回写没提交且幂等记录已过期：按查找键找回原价格，不再新建', async () => {
+    const mock = mockStripe([
+      { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [remoteCreated] } },
+    ])
+    expect(await mock.operations.syncPlan(sync)).toEqual({
+      providerPriceId: 'price_created',
+      active: true,
+    })
+    expect(mock.requests[0]?.headers.get('idempotency-key')).toBeNull()
+    mock.complete()
+  })
+
+  it('没有查找键的旧价格：按商品与本地标识找回；多个候选时停下让人核对；不一致时拒绝', async () => {
+    const legacy = mockStripe([
+      { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [] } },
+      { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [remoteCreated] } },
+    ])
+    expect((await legacy.operations.syncPlan(sync)).providerPriceId).toBe('price_created')
+    legacy.complete()
+    const twice = mockStripe([
+      { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [] } },
+      {
+        method: 'GET',
+        path: '/v1/prices',
+        body: { object: 'list', data: [remoteCreated, { ...remoteCreated, id: 'price_dup' }] },
+      },
+    ])
+    await expect(twice.operations.syncPlan(sync)).rejects.toThrow('map one manually')
+    twice.complete()
+    const drifted = mockStripe([
+      {
+        method: 'GET',
+        path: '/v1/prices',
+        body: { object: 'list', data: [{ ...remoteCreated, unit_amount: 999 }] },
+      },
+    ])
+    await expect(drifted.operations.syncPlan(sync)).rejects.toThrow('Immutable')
+    drifted.complete()
+  })
+
+  it('并发重跑：查找键唯一，第二条创建被 Stripe 拒绝，不会多建', async () => {
+    const mock = mockStripe([
+      ...noRemotePrice,
+      { method: 'GET', path: `/v1/products/${productId}`, body: { id: productId } },
+      {
+        method: 'POST',
+        path: '/v1/prices',
+        status: 400,
+        body: {
+          error: {
+            type: 'invalid_request_error',
+            message: 'A price with lookup key saas_plan_price_x already exists.',
+          },
+        },
+      },
+    ])
+    await expect(mock.operations.syncPlan(sync)).rejects.toBeInstanceOf(
+      Stripe.errors.StripeInvalidRequestError,
+    )
+    mock.complete()
+  })
+
+  it('已映射价格回报远端可售状态（Stripe 已归档为 false）', async () => {
+    const mock = mockStripe([
+      { method: 'GET', path: '/v1/prices/price_current', body: { ...remotePrice, active: false } },
+    ])
+    expect(await mock.operations.syncPlan({ ...sync, providerPriceId: 'price_current' })).toEqual({
+      providerPriceId: 'price_current',
+      active: false,
+    })
     mock.complete()
   })
 })

@@ -318,26 +318,66 @@ export async function refundStripePayment(stripe: Stripe, input: RefundInput) {
   return { providerRefundId: refund.id }
 }
 
+/** 每个本地价格在 Stripe 上的长期查找键：幂等记录过期后重跑也能按它找回已建的价格 */
+export const stripeLookupKey = (planPriceId: string) => `saas_plan_price_${planPriceId}`
+
+/** 远端价格与本地价格逐项一致：商品、金额、币种、周期与本地标识 */
+function assertSamePrice(existing: Stripe.Price, input: PlanSyncInput, productId?: string) {
+  const product = typeof existing.product === 'string' ? existing.product : existing.product?.id
+  if (
+    (productId !== undefined && product !== productId) ||
+    existing.unit_amount !== input.price.amount ||
+    existing.currency !== input.price.currency.toLowerCase() ||
+    (existing.recurring?.interval ?? null) !== input.price.interval ||
+    (existing.recurring?.interval_count ?? 1) !== 1 ||
+    existing.metadata.planId !== input.plan.id ||
+    existing.metadata.planPriceId !== input.price.id
+  ) {
+    throw new Error('Immutable Stripe price mapping does not match the local price')
+  }
+}
+
+/**
+ * 本地还是占位时找回远端已建的价格（Stripe 已建好、本地回写没提交，且幂等记录可能已过期）：
+ * 先按查找键找；没有查找键的旧价格按确定的商品和本地标识元数据找，多个候选时停下让人核对。
+ */
+async function findCreatedPrice(stripe: Stripe, input: PlanSyncInput, productId: string) {
+  const byKey = await stripe.prices.list({
+    lookup_keys: [stripeLookupKey(input.price.id)],
+    limit: 1,
+  })
+  const keyed = byKey.data[0]
+  if (keyed) {
+    assertSamePrice(keyed, input, productId)
+    return keyed
+  }
+  const onProduct = await stripe.prices.list({ product: productId, limit: 100 })
+  const candidates = onProduct.data.filter(
+    (price) =>
+      price.metadata.planPriceId === input.price.id && price.metadata.planId === input.plan.id,
+  )
+  if (candidates.length > 1)
+    throw new Error(
+      `Multiple Stripe prices on ${productId} carry planPriceId ${input.price.id}; archive the extras in Stripe and map one manually`,
+    )
+  const [candidate] = candidates
+  if (candidate) assertSamePrice(candidate, input, productId)
+  return candidate ?? null
+}
+
 export async function syncStripePlan(stripe: Stripe, input: PlanSyncInput) {
   const options = requestOptions(input.idempotencyKey)
   if ((input.plan.type === 'subscription') !== (input.price.interval !== null)) {
     throw new Error('Plan type must match the price interval')
   }
+  const productId = `saas_plan_${input.plan.id.replaceAll('-', '')}`
   if (input.providerPriceId) {
     const existing = await stripe.prices.retrieve(input.providerPriceId)
-    if (
-      existing.unit_amount !== input.price.amount ||
-      existing.currency !== input.price.currency.toLowerCase() ||
-      (existing.recurring?.interval ?? null) !== input.price.interval ||
-      (existing.recurring?.interval_count ?? 1) !== 1 ||
-      existing.metadata.planId !== input.plan.id ||
-      existing.metadata.planPriceId !== input.price.id
-    ) {
-      throw new Error('Immutable Stripe price mapping does not match the local price')
-    }
-    return { providerPriceId: existing.id }
+    assertSamePrice(existing, input)
+    return { providerPriceId: existing.id, active: existing.active }
   }
-  const productId = `saas_plan_${input.plan.id.replaceAll('-', '')}`
+  const created = await findCreatedPrice(stripe, input, productId)
+  if (created) return { providerPriceId: created.id, active: created.active }
   try {
     await stripe.products.retrieve(productId)
   } catch (error) {
@@ -362,12 +402,14 @@ export async function syncStripePlan(stripe: Stripe, input: PlanSyncInput) {
       currency: input.price.currency.toLowerCase(),
       unit_amount: input.price.amount,
       active: input.plan.active && input.price.active,
+      // 查找键唯一：并发重跑时第二条创建被 Stripe 拒绝，不会多建
+      lookup_key: stripeLookupKey(input.price.id),
       ...(input.price.interval ? { recurring: { interval: input.price.interval } } : {}),
       metadata: { planId: input.plan.id, planPriceId: input.price.id },
     },
     options,
   )
-  return { providerPriceId: price.id }
+  return { providerPriceId: price.id, active: price.active }
 }
 
 /** Compose these operations with retrieval and verification in the next adapter slice. */

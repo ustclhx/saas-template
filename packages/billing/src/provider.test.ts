@@ -89,7 +89,7 @@ describe('payment provider contract types', () => {
     >()
     expectTypeOf<PaymentProvider['getPayment']>().returns.toEqualTypeOf<Promise<PaymentSnapshot>>()
     expectTypeOf<PaymentProvider['syncPlan']>().returns.toEqualTypeOf<
-      Promise<{ providerPriceId: string }>
+      Promise<{ providerPriceId: string; active?: boolean }>
     >()
     expectTypeOf<NonNullable<PaymentProvider['refund']>>().parameter(0).toEqualTypeOf<RefundInput>()
   })

@@ -162,6 +162,29 @@ describe('offline catalog', () => {
     expect(state.prices.filter((p) => p.active)).toHaveLength(5)
   })
 
+  it('Stripe 已归档的价格：重跑保留原 Price ID、本地保持停用并提示（本地与远端都已停用后重跑）', async () => {
+    const state = memoryDb()
+    await seedCatalog(state.db)
+    await syncCatalog(state.db, [provider('stripe')], () => {})
+    const pack = state.prices.find((p) => p.provider === 'stripe' && p.interval === null)
+    if (!pack) throw new Error('missing stripe pack price')
+    const mapped = pack.providerPriceId
+    pack.active = false
+    const archived = {
+      id: 'stripe',
+      syncPlan: vi.fn(async (input: PlanSyncInput) => ({
+        providerPriceId: input.providerPriceId ?? `stripe:${input.price.id}`,
+        active: input.price.id !== pack.id,
+      })),
+    } as unknown as PaymentProvider
+    const warnings: string[] = []
+    await syncCatalog(state.db, [archived], (message) => warnings.push(message))
+    expect(pack.providerPriceId).toBe(mapped)
+    expect(pack.active).toBe(false)
+    expect(warnings).toEqual([expect.stringContaining(`${mapped}`)])
+    expect(warnings[0]).toContain('archived')
+  })
+
   it('propagates immutable remote mismatch without recreating or rewriting the mapping', async () => {
     const state = memoryDb()
     await seedCatalog(state.db)

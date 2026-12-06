@@ -12,7 +12,7 @@ breaking: false
 
 ## 概要
 
-PATCH，兼容。新增 `pnpm billing:sync-stripe-live`：按目录在 Stripe live 账户创建 Product / Price 并写回 `plan_price`（移植自 xuanxue-saas，去掉其多币种本地化商品）。以前模板只有测试模式的 `billing:sync`，上线时只能在 Stripe 后台手工建价格再写回 ID。默认只演练，写入需要 `BILLING_SYNC_CONFIRM=stripe-live`、live 密钥，并核对目标库名。
+PATCH，兼容。新增 `pnpm billing:sync-stripe-live`：按目录在 Stripe live 账户创建 Product / Price 并写回 `plan_price`（移植自 xuanxue-saas，去掉其多币种本地化商品）。以前模板只有测试模式的 `billing:sync`，上线时只能在 Stripe 后台手工建价格再写回 ID。默认只演练，写入需要 `BILLING_SYNC_CONFIRM=stripe-live`、live 密钥，并核对目标库名（连接串里库名有歧义直接拒绝，连上后再用 `current_database()` 核实）。每个目录项在库里必须有且仅有一条价格记录，否则写入前退出；重跑按查找键找回已建价格、不多建；Stripe 已归档的价格不会被重新标为可售。
 
 ## 必须执行的动作
 
@@ -20,7 +20,11 @@ PATCH，兼容。新增 `pnpm billing:sync-stripe-live`：按目录在 Stripe li
 
 ## 配置变更
 
-无新增环境变量或密钥；脚本运行时临时注入的变量见文档。
+服务部署无需新增绑定或密钥。脚本运行时由执行人临时注入（不写进任何配置文件）：
+
+- `BILLING_SYNC_DATABASE_CONFIRM`：目标库名，必须与连接串和实际连接的库一致；
+- `BILLING_SYNC_CONFIRM=stripe-live`：设了才写入，否则只演练；
+- 另需连接串 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`，写入时还需 live 密钥 `STRIPE_SECRET_KEY`（`sk_live_` / `rk_live_`）。
 
 ## 数据库变更
 
@@ -32,12 +36,12 @@ PATCH，兼容。新增 `pnpm billing:sync-stripe-live`：按目录在 Stripe li
 
 ## 验证
 
-- `node --test packages/billing/scripts/sync-stripe-live.test.mjs`（随 `pnpm check` 运行）：默认演练、写入才要求 live 密钥、库名确认、演练清单与目录元组。
+- `node --test packages/billing/scripts/sync-stripe-live.test.mjs`（随 `pnpm check` 运行）：默认演练、写入才要求 live 密钥、库名歧义拒绝与实际库核实、演练清单（含历史占位）、目录缺失或重复时写入前退出。
 - 对本地库演练一次，输出与 `plan_price` 一致。
 
 ## 回滚
 
-脚本不随部署运行，删除即可；已在 live 账户创建的对象需在 Stripe 后台归档。
+脚本不随部署运行，删除即可。已经写入的：先停用本地销售入口（后台把对应 `plan_price` 设为停用），再到 Stripe 后台归档远端价格；保留历史 Price ID，已有付款、订阅与退款账务仍按它对账，不要删除或改写。
 
 ## 已知问题
 
