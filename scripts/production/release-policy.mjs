@@ -24,16 +24,36 @@ export function policyEnv(env = process.env) {
   }
 }
 
-export async function ciRunsViaGh(sha) {
+/**
+ * 读某个 workflow 在指定提交上的全部运行记录：按 head_sha 查询并逐页读完。
+ * 不用 status=success 筛选——GitHub 的这个筛选会滞后，运行成功一个多小时后仍可能查不到；
+ * 是否成功由调用方按 status=completed 且 conclusion=success 显式判断（runSucceeded）。
+ */
+export async function workflowRunsViaGh(workflow, sha, extra = {}, exec = execFileAsync) {
   const repo = process.env.GITHUB_REPOSITORY
   if (!repo) throw new Error('GITHUB_REPOSITORY is required')
-  const { stdout } = await execFileAsync('gh', [
+  const query = new URLSearchParams({ head_sha: sha, ...extra, per_page: '100' })
+  const { stdout } = await exec('gh', [
     'api',
-    `repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&event=push&status=success&per_page=100`,
+    '--paginate',
+    `repos/${repo}/actions/workflows/${workflow}/runs?${query}`,
     '--jq',
-    '[.workflow_runs[] | {head_sha, head_branch, event, conclusion}]',
+    '.workflow_runs[] | {head_sha, head_branch, event, status, conclusion}',
   ])
-  return JSON.parse(stdout)
+  // --paginate 配 --jq 时每条记录一行（跨页连续输出）
+  return stdout
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line))
+}
+
+/** 运行已结束且成功；进行中（status 不是 completed）或其他结论都不算 */
+export function runSucceeded(run) {
+  return run.status === 'completed' && run.conclusion === 'success'
+}
+
+export function ciRunsViaGh(sha, exec = execFileAsync) {
+  return workflowRunsViaGh('ci.yml', sha, { branch: 'main', event: 'push' }, exec)
 }
 
 export async function isOnMainViaGit(sha) {
@@ -89,7 +109,7 @@ export async function checkCi(
         run.head_sha === sha &&
         run.head_branch === 'main' &&
         run.event === 'push' &&
-        run.conclusion === 'success',
+        runSucceeded(run),
     )
   ) {
     write(`release check: ${sha} has no successful CI push run on main`)
