@@ -4,7 +4,14 @@ import { databaseName } from '@saas/db/test-database'
 import { redactConsoleOutput } from '@saas/shared'
 import { eq } from 'drizzle-orm'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
-import { EXAMPLE_CATALOG, syncCatalog } from '../src/catalog.ts'
+import {
+  CatalogArchiveIncompleteError,
+  catalogTermsProblems,
+  EXAMPLE_CATALOG,
+  shownMapping,
+  syncCatalog,
+  UNRECOGNIZED_PRICE_ID,
+} from '../src/catalog.ts'
 import { CatalogMappingConflictError } from '../src/provider.ts'
 import { createStripeProvider } from '../src/stripe/adapter.ts'
 import { createStripeClient } from '../src/stripe/client.ts'
@@ -85,6 +92,10 @@ export interface LiveSyncRow {
   interval: string | null
   /** 套餐类型（subscription / credit_pack）；只有订阅商品带卡账单描述 */
   type?: string
+  /** 本地是否仍在出售 */
+  active?: boolean
+  /** 套餐是否启用；停用的套餐新价不可售，不会替换旧价 */
+  planActive?: boolean
 }
 
 /** 本地价格全是占位时：演练不读 Stripe，确认不了商品是否已在 Stripe 上 */
@@ -154,18 +165,8 @@ export function describeStatementDescriptors(
   return { lines, problems, newProducts }
 }
 
-/**
- * 只把格式确定的价格编号原样打印：Stripe Price ID（price_ 开头）与本地占位（unsynced:<提供方>:<编号>）；
- * 其他内容（误填的连接串、带引号的文本等）一律不回显，打印固定标记，遮挡只作为第二道防线。
- */
-export const UNRECOGNIZED_PRICE_ID = '[unrecognized price id]'
-
-export function shownMapping(mapping: string): string {
-  return /^price_[A-Za-z0-9_]{1,255}$/.test(mapping) ||
-    /^unsynced:[a-z]+:[A-Za-z0-9-]{1,64}$/.test(mapping)
-    ? mapping
-    : UNRECOGNIZED_PRICE_ID
-}
+// 价格编号的显示规则与写入时的提示共用（catalog.ts）
+export { shownMapping, UNRECOGNIZED_PRICE_ID } from '../src/catalog.ts'
 
 const label = (row: LiveSyncRow) =>
   `${row.key} ${row.currency} ${row.amount}${row.interval ? ` /${row.interval}` : ''}`
@@ -192,7 +193,9 @@ export function catalogTuples(): Set<string> {
 /**
  * 演练清单与写入前检查（只用数据库数据，不调用 Stripe）：
  * - 库里每条 Stripe 价格：目录内的列出 Price ID 或「unsynced」，目录外的（含整档移除或无价套餐的旧占位）标注为历史、不计入新增；
- * - 反向核对每个目录项有且仅有一条记录：缺失或重复写进 problems，写入入口据此在首次 Stripe 请求前退出。
+ * - 反向核对每个目录项有且仅有一条记录：缺失或重复写进 problems，写入入口据此在首次 Stripe 请求前退出；
+ * - 调价：仍在出售、套餐启用、同套餐同周期同币种却不在目录里的旧价，列为「候选」：只读演练看不到远端状态，
+ *   写入时只有新价可售（套餐启用且远端未归档）才先停用本地、再归档远端。
  */
 export function describeLiveSync(
   rows: readonly LiveSyncRow[],
@@ -201,12 +204,30 @@ export function describeLiveSync(
   const unsynced = (row: LiveSyncRow) => row.mapping.startsWith('unsynced:')
   const inCatalog = (row: LiveSyncRow) => catalog.has(tupleKey(row))
   const pending = rows.filter((row) => unsynced(row) && inCatalog(row))
+  const slot = (row: Pick<LiveSyncRow, 'key' | 'currency' | 'interval'>) =>
+    `${row.key}|${row.currency}|${row.interval ?? ''}`
+  const catalogSlots = new Set([...catalog].map((tuple) => tuple.replace(/\|\d+\|/, '|')))
+  const sameSlot = (row: LiveSyncRow) =>
+    row.planActive !== false && !inCatalog(row) && catalogSlots.has(slot(row))
+  const replaced = rows.filter((row) => row.active === true && sameSlot(row))
+  // 本地已停用、远端可能仍在售的旧价：写入时同样会读远端状态，在售才归档（上次归档失败或被中断时补上）
+  const recheck = rows.filter(
+    (row) => row.active === false && sameSlot(row) && /^price_/.test(shownMapping(row.mapping)),
+  )
   // 先校验整体格式再分支：格式不对的占位（如 unsynced:stripe:bad id）同样只打固定标记
   const status = (row: LiveSyncRow) => {
     const shown = shownMapping(row.mapping)
+    if (replaced.includes(row))
+      return `${shown} (replacement candidate; stops selling only if the new price is sellable at write time)`
+    if (recheck.includes(row))
+      return `${shown} (inactive here; re-checked on Stripe at write time and archived if still active)`
     if (!inCatalog(row)) return `${shown} (not in catalog, historical, ignored)`
     if (shown === UNRECOGNIZED_PRICE_ID) return shown
-    return unsynced(row) ? 'unsynced' : shown
+    if (unsynced(row)) return 'unsynced'
+    // 已映射却没在卖（回滚到旧价、或回滚后再调价的目标价）：同步只在平台仍可售时才切换到它
+    if (row.active === false)
+      return `${shown} (mapped but not on sale here; switched to only if the provider still sells it — when rolling back, re-enable it on the provider first)`
+    return shown
   }
   const problems: string[] = []
   for (const tuple of catalog) {
@@ -221,6 +242,10 @@ export function describeLiveSync(
       ...rows.map((row) => `${label(row)} ${status(row)}`),
       `Would create ${pending.length} live Stripe prices:`,
       ...pending.map((row) => `  + ${label(row)}`),
+      `Would retire up to ${replaced.length} replaced prices (candidates: only when the new price is sellable at write time; local sale stops first, then the Stripe price is archived with its ID kept; existing subscriptions keep renewing):`,
+      ...replaced.map((row) => `  - ${label(row)} ${shownMapping(row.mapping)}`),
+      `Would re-check ${recheck.length} inactive replaced prices on Stripe (archived only if still active there):`,
+      ...recheck.map((row) => `  ? ${label(row)} ${shownMapping(row.mapping)}`),
       ...problems.map((problem) => `! ${problem}`),
     ],
     problems,
@@ -265,6 +290,8 @@ export async function runLiveSync(
         mapping: planPrice.providerPriceId,
         interval: planPrice.interval,
         type: plan.type,
+        active: planPrice.active,
+        planActive: plan.active,
       })
       .from(planPrice)
       .innerJoin(plan, eq(plan.id, planPrice.planId))
@@ -283,6 +310,13 @@ export async function runLiveSync(
     if (descriptors.problems.length)
       throw new LiveSyncError(
         'Statement descriptor is invalid; shorten billing.statementSuffix before syncing',
+      )
+    // 套餐已有同步过的价格时只许改金额：积分、有效期、续存或类型变了就停下（演练同样标出）
+    const termProblems = await catalogTermsProblems(db)
+    for (const problem of termProblems) deps.log(`! ${problem}`)
+    if (termProblems.length)
+      throw new LiveSyncError(
+        'Plan terms changed on plans with synced prices; repricing may only change amounts, create a new plan to change credits',
       )
     if (!config.apply) {
       deps.log('Dry run: set BILLING_SYNC_CONFIRM=stripe-live to create live mappings.')
@@ -333,6 +367,8 @@ export class LiveSyncError extends Error {}
 export function failureLines(error: unknown): string[] {
   if (error instanceof LiveSyncError) return [error.message]
   if (error instanceof CatalogMappingConflictError) return error.instructions()
+  // 本地已切换、部分旧价没能归档：消息只含固定文本和数量，提示重跑
+  if (error instanceof CatalogArchiveIncompleteError) return [error.message]
   return ['Live Stripe sync failed']
 }
 

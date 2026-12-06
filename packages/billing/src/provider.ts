@@ -250,4 +250,10 @@ export interface PaymentProvider {
    * 同步只在远端可售且套餐启用时启用本地价格。
    */
   syncPlan(input: PlanSyncInput): Promise<{ providerPriceId: string; active?: boolean }>
+  /**
+   * 调价时归档被替换的旧价格（只停用，不删除、不改编号；已有订阅照旧按旧价续费）。
+   * 先读远端状态，已归档就跳过；幂等键由调用方按「旧价:新价:本次运行」生成。
+   * 不提供时由同步在本地切换提交后打印操作提示，请人在支付平台后台手动停用。
+   */
+  archivePrice?(input: { providerPriceId: string; idempotencyKey: string }): Promise<void>
 }

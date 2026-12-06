@@ -94,9 +94,12 @@ describe('catalog on isolated PostgreSQL', () => {
           .returning()
         const stripe = provider('stripe')
         const paypal = provider('paypal')
-        vi.mocked(stripe.syncPlan)
-          .mockImplementationOnce(async (i) => ({ providerPriceId: `mock:stripe:${i.price.id}` }))
-          .mockRejectedValueOnce(new Error('partial failure'))
+        // 只数上架同步：第二条上架同步失败（调价后对同槽位旧价的停用同步不计入）
+        let listings = 0
+        vi.mocked(stripe.syncPlan).mockImplementation(async (i) => {
+          if (i.price.active && ++listings === 2) throw new Error('partial failure')
+          return { providerPriceId: i.providerPriceId ?? `mock:stripe:${i.price.id}` }
+        })
         await expect(syncCatalog(fixture, [stripe, paypal])).rejects.toThrow('partial failure')
         prices = await tx
           .select()
