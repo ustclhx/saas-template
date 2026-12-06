@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { auditLog, createDb } from '@saas/db'
 import { newId } from '@saas/shared'
 import { eq, inArray } from 'drizzle-orm'
-import { afterAll, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { operationsDeliveryStats } from '../src/cron/operations-heartbeat.ts'
 import {
   deliverOperations,
@@ -162,7 +162,10 @@ it('claims one webhook failure across concurrent consumers and allows the next U
   const first = deliverOperations(db, sameDay)
   try {
     await Promise.race([firstStarted, first])
-    await deliverOperations(otherConsumer, sameDay)
+    // 另一个消费者正在发：这次不发，交给队列稍后重试（不按成功确认）
+    await expect(deliverOperations(otherConsumer, sameDay)).rejects.toMatchObject({
+      code: 'OPERATIONS_DELIVERY_UNCONFIRMED',
+    })
     expect(fetch).toHaveBeenCalledTimes(1)
     finishFirst(new Response(null, { status: 204 }))
     await first
@@ -218,7 +221,10 @@ it('每日心跳同一天并发重投只发一次，次日照发', async () => {
   try {
     // 第一份还在发送时，同一天的第二份到达另一个消费者：不再发送
     await Promise.race([firstStarted, first])
-    await deliverOperations(otherConsumer, sameDay)
+    // 另一个消费者正在发：这次不发，交给队列稍后重试（不按成功确认）
+    await expect(deliverOperations(otherConsumer, sameDay)).rejects.toMatchObject({
+      code: 'OPERATIONS_DELIVERY_UNCONFIRMED',
+    })
     expect(fetch).toHaveBeenCalledTimes(1)
     finishFirst(new Response(null, { status: 204 }))
     await first
@@ -284,7 +290,10 @@ it('每日心跳同一天并发重投时不同渠道各发一次', async () => {
   const first = deliverOperations(db, event)
   try {
     await Promise.race([discordStarted, first])
-    await deliverOperations(otherConsumer, event)
+    // Discord 被第一个消费者占着：本次只发通用 webhook，Discord 交给重试
+    await expect(deliverOperations(otherConsumer, event)).rejects.toMatchObject({
+      code: 'OPERATIONS_DELIVERY_UNCONFIRMED',
+    })
     finishDiscord(new Response(null, { status: 204 }))
     await first
     expect(calls(discord)).toBe(1)
@@ -463,4 +472,135 @@ it('缓存连续失败告警按类型与 UTC 日去重：多个进程同一天�
   } finally {
     fetch.mockRestore()
   }
+})
+
+/**
+ * 让指定审计动作的写入出错：`after` 模拟数据库已提交、调用方却收到错误（复现「认领提交后、发送前中断」）；
+ * `before` 模拟写入本身失败（复现「明确未发送后写释放记录失败」）。
+ */
+function failWrite(
+  target: ReturnType<typeof createDb>,
+  action: string,
+  when: 'before' | 'after' = 'after',
+) {
+  const lost = () => new Error('connection lost after write')
+  const wrap = (query: object): object =>
+    new Proxy(query, {
+      get(builder, key) {
+        const value = Reflect.get(builder, key)
+        if (key === 'then')
+          return (_resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
+            (builder as PromiseLike<unknown>).then(() => reject(lost()), reject)
+        return typeof value === 'function'
+          ? (...args: unknown[]) => wrap(value.apply(builder, args))
+          : value
+      },
+    })
+  return new Proxy(target, {
+    get(db, key) {
+      const value = Reflect.get(db, key)
+      if (key !== 'insert') return typeof value === 'function' ? value.bind(db) : value
+      return (table: unknown) => {
+        const builder = db.insert(table as typeof auditLog)
+        return new Proxy(builder, {
+          get(b, k) {
+            const v = Reflect.get(b, k)
+            if (k !== 'values') return typeof v === 'function' ? v.bind(b) : v
+            return (row: { action?: string }) => {
+              if (row.action === action && when === 'before') throw lost()
+              const query = b.values(row as typeof auditLog.$inferInsert)
+              return row.action === action ? wrap(query) : query
+            }
+          },
+        })
+      }
+    },
+  }) as typeof target
+}
+
+/** 把这条通知的认领往前推 3 分钟（超过失效时长 2 分钟）；审计表只追加，app 角色不能改，用迁移角色 */
+async function ageClaims(targetId: string) {
+  await migrator`update audit_log set created_at = created_at - interval '3 minutes'
+    where target_id = ${targetId} and action like 'operations.claimed.%'`
+}
+
+const dailyEvents = [
+  [
+    '付款回调失败',
+    { event: 'webhook.failed' as const, sourceId: `${marker}-stale-webhook:2026-12-04` },
+  ],
+  [
+    '缓存告警',
+    { event: 'cache.failing' as const, sourceId: `write-${marker}-stale:2026-12-04`, count: 5 },
+  ],
+  [
+    '每日心跳',
+    {
+      event: 'ops.heartbeat' as const,
+      sourceId: `${marker}-stale-heartbeat:2026-12-04`,
+      delivered24h: 0,
+      failed24h: 0,
+      deadLetters: 0,
+      lastDeliveredAt: null,
+    },
+  ],
+] as const
+
+describe.each(dailyEvents)('%s：认领后中断，同日仍能补发一次', (_label, base) => {
+  it('认领提交后、发送前中断：有效期内交给重试不发，认领失效后补发，之后不再重复', async () => {
+    const event = { ...base, sourceId: base.sourceId.replace('stale', 'stale-claim') }
+    const targetId = `${event.event}:${event.sourceId}`
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(null, { status: 204 }))
+    try {
+      await expect(
+        deliverOperations(failWrite(db, 'operations.claimed.webhook'), event),
+      ).rejects.toThrow('connection lost after write')
+      expect(fetch).not.toHaveBeenCalled()
+      // 认领还在有效期内：不发，返回暂时失败让队列重试（不按成功确认）
+      await expect(deliverOperations(db, event)).rejects.toMatchObject({
+        code: 'OPERATIONS_DELIVERY_UNCONFIRMED',
+      })
+      expect(fetch).not.toHaveBeenCalled()
+      await ageClaims(targetId)
+      await deliverOperations(db, event)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      await deliverOperations(db, event)
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
+  it('对方明确回 429 后写释放记录失败：交给重试，认领失效后补发一次', async () => {
+    const event = { ...base, sourceId: base.sourceId.replace('stale', 'stale-release') }
+    const targetId = `${event.event}:${event.sourceId}`
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValue(new Response(null, { status: 204 }))
+    try {
+      await expect(
+        deliverOperations(failWrite(db, 'operations.released.webhook', 'before'), event),
+      ).rejects.toThrow('connection lost after write')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      await expect(deliverOperations(db, event)).rejects.toMatchObject({
+        code: 'OPERATIONS_DELIVERY_UNCONFIRMED',
+      })
+      expect(fetch).toHaveBeenCalledTimes(1)
+      await ageClaims(targetId)
+      await deliverOperations(db, event)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      await deliverOperations(db, event)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      const rows = await db
+        .select({ action: auditLog.action })
+        .from(auditLog)
+        .where(eq(auditLog.targetId, targetId))
+      expect(rows.filter(({ action }) => action === 'operations.sent.webhook')).toHaveLength(1)
+    } finally {
+      fetch.mockRestore()
+    }
+  })
 })

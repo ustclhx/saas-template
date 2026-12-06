@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { auditLog, type Database, dbSettingStore, getSetting } from '@saas/db'
 import { AppError, isAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
-import { and, eq, gte, inArray, like, lt, ne } from 'drizzle-orm'
+import { and, eq, gte, inArray, like, lt, ne, sql } from 'drizzle-orm'
 import { operationsText } from './operations-copy.ts'
 
 export interface OperationsEvent {
@@ -291,9 +291,21 @@ export interface OperationsDelivery {
   unconfirmed: OperationsChannel[]
 }
 
-function claimId(targetId: string, channel: OperationsChannel, attempt: number): string {
+/**
+ * 认领超过这个时长仍没有任何结果记录（送达、拒收、释放、无法确认）时视为失效：认领提交后、发送前进程中断，
+ * 或明确未发送后写释放记录失败。单次发送超时 5 秒，取宽松得多的 2 分钟；事件队列重试间隔 30、60、120、240、480 秒，
+ * 第三次重试时已超过它，同日能补发。
+ */
+export const OPERATIONS_CLAIM_STALE_SECONDS = 120
+
+function claimId(
+  targetId: string,
+  channel: OperationsChannel,
+  attempt: number,
+  kind: 'claim' | 'release' = 'claim',
+): string {
   const hash = createHash('sha256')
-    .update(JSON.stringify(['operations.claim', targetId, channel, attempt]))
+    .update(JSON.stringify([`operations.${kind}`, targetId, channel, attempt]))
     .digest('hex')
   const day = Date.parse(targetId.slice(-10))
   const time = (Number.isFinite(day) ? day : 0).toString(16).padStart(12, '0')
@@ -306,6 +318,77 @@ function rejectedError(channel: OperationsChannel) {
     `Operations ${channel} rejected the request; check the channel configuration`,
     { status: 422 },
   )
+}
+
+function claimPendingError(channel: OperationsChannel) {
+  return new AppError(
+    'OPERATIONS_DELIVERY_PENDING',
+    `Operations ${channel} delivery is claimed by another attempt`,
+    { status: 503 },
+  )
+}
+
+/**
+ * 按「日期 + 渠道」原子认领一次发送机会。返回 `claimed` 时由本次发送；`sent` 是另一个消费者已送达；
+ * `uncertain` 是之前发送结果无法确认（当天不再发）；`pending` 是认领还在有效期内且没有结果（另一个消费者正在发，
+ * 或刚中断），交给队列重试。认领超过 {@link OPERATIONS_CLAIM_STALE_SECONDS} 秒仍没有结果时视为失效：
+ * 写一条固定主键的释放记录（多个消费者同时恢复只写一条）推进序号，再重新认领。
+ */
+async function claimDaily(
+  db: Database,
+  record: (action: string) => typeof auditLog.$inferInsert,
+  targetId: string,
+  channel: OperationsChannel,
+  attempt: number,
+): Promise<'claimed' | 'sent' | 'uncertain' | 'pending'> {
+  const insertClaim = async (n: number) =>
+    (
+      await db
+        .insert(auditLog)
+        .values({ ...record(`operations.claimed.${channel}`), id: claimId(targetId, channel, n) })
+        .onConflictDoNothing({ target: auditLog.id })
+        .returning({ id: auditLog.id })
+    ).length > 0
+  if (await insertClaim(attempt)) return 'claimed'
+  // 认领冲突：重新读这一渠道的结果（开头读到的可能已过时）
+  const outcomes = (
+    await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.targetId, targetId),
+          inArray(auditLog.action, [
+            sentAction(channel),
+            uncertainAction(channel),
+            releasedAction(channel),
+          ]),
+        ),
+      )
+  ).map(({ action }) => action)
+  if (outcomes.includes(sentAction(channel))) return 'sent'
+  if (outcomes.includes(uncertainAction(channel))) return 'uncertain'
+  // 开头读完之后别的消费者已释放并推进了序号：按旧序号恢复会多推进一次，交给重试按新序号认领
+  if (outcomes.filter((action) => action === releasedAction(channel)).length !== attempt)
+    return 'pending'
+  const [held] = await db
+    .select({
+      stale: sql<boolean>`${auditLog.createdAt} < now() - make_interval(secs => ${OPERATIONS_CLAIM_STALE_SECONDS})`,
+    })
+    .from(auditLog)
+    .where(eq(auditLog.id, claimId(targetId, channel, attempt)))
+  // 认领仍在有效期内：另一个消费者可能正在发，交给重试
+  if (!held?.stale) return 'pending'
+  await db
+    .insert(auditLog)
+    .values({
+      ...record(releasedAction(channel)),
+      id: claimId(targetId, channel, attempt, 'release'),
+      meta: { reason: 'stale_claim' },
+    })
+    .onConflictDoNothing({ target: auditLog.id })
+  log.warn('operations.claim_recovered', { targetId, channel, attempt })
+  return (await insertClaim(attempt + 1)) ? 'claimed' : 'pending'
 }
 
 /**
@@ -384,19 +467,19 @@ export async function deliverOperations(
       // 已登记的投递 ID 和 UTC 日来自 sourceId，渠道与事件一起决定认领主键。
       // 审计只追加。明确未发送时用释放记录推进认领序号，次日则自然换键。
       const attempt = recorded.filter(({ action }) => action === releasedAction(channel)).length
-      const [claim] = await db
-        .insert(auditLog)
-        .values({
-          ...record(`operations.claimed.${channel}`),
-          id: claimId(targetId, channel, attempt),
-        })
-        .onConflictDoNothing({ target: auditLog.id })
-        .returning({ id: auditLog.id })
-      // 当天已有认领：之前发送结果无法确认，或另一个消费者正在发。都不再发，也不算送达
-      if (!claim) {
+      const claim = await claimDaily(db, record, targetId, channel, attempt)
+      // 之前发送结果无法确认：当天不再发，也不算送达
+      if (claim === 'uncertain') {
         unconfirmed.push(channel)
         continue
       }
+      // 另一个消费者正在发，或认领后中断但还没到失效时长：这次不发，交给队列稍后重试，不按成功确认
+      if (claim === 'pending') {
+        uncertain.push(channel)
+        transient.push(claimPendingError(channel))
+        continue
+      }
+      if (claim === 'sent') continue
     }
     try {
       await sendOperationsChannel(channel, channels, event)
