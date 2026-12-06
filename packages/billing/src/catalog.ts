@@ -2,7 +2,7 @@ import { type Database, type Plan, type PlanPrice, plan, planPrice } from '@saas
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { and, eq, isNull, sql } from 'drizzle-orm'
-import type { PaymentProvider } from './provider.ts'
+import { CatalogMappingConflictError, type PaymentProvider } from './provider.ts'
 
 /** Template examples in USD cents, not approved business prices. Model permissions are managed in the admin console. */
 export const EXAMPLE_CATALOG = [
@@ -141,6 +141,8 @@ export async function seedCatalog(db: Database): Promise<void> {
 export async function syncCatalog(
   db: Database,
   providers: readonly PaymentProvider[],
+  // 远端价格已归档、本地却准备出售时的提示；默认打到标准错误
+  warn: (message: string) => void = (message) => console.warn(message),
 ): Promise<number> {
   let synced = 0
   for (const provider of providers) {
@@ -161,23 +163,36 @@ export async function syncCatalog(
           : price.providerPriceId
         // Remote I/O is deliberately outside a database transaction. Desired activation is
         // separate from local readiness: placeholders must remain inactive on failure.
-        const remote = await provider.syncPlan({
-          plan: localPlan as Plan,
-          price: { ...price, active: true },
-          ...(existingId ? { providerPriceId: existingId } : {}),
-          idempotencyKey: `catalog:${provider.id}:${price.id}`,
-        })
+        const remote = await provider
+          .syncPlan({
+            plan: localPlan as Plan,
+            price: { ...price, active: true },
+            ...(existingId ? { providerPriceId: existingId } : {}),
+            idempotencyKey: `catalog:${provider.id}:${price.id}`,
+          })
+          .catch((error: unknown) => {
+            // 候选冲突补上目录项，方便执行人对照
+            if (error instanceof CatalogMappingConflictError)
+              error.catalogItem = `${example.key} ${intended.interval ?? 'one-time'} ${intended.amount}`
+            throw error
+          })
         if (!remote.providerPriceId || remote.providerPriceId.startsWith('unsynced:'))
           throw new Error('Provider returned an invalid catalog mapping')
         if (existingId && remote.providerPriceId !== existingId)
           throw new Error('Provider changed an immutable catalog mapping')
-        if (price.providerPriceId === remote.providerPriceId && price.active === localPlan.active) {
+        // 只有远端仍可售且套餐启用才启用本地价格；Stripe 已归档的价格保留原 Price ID，本地保持停用
+        const sellable = localPlan.active && remote.active !== false
+        if (localPlan.active && remote.active === false)
+          warn(
+            `${provider.id} price ${remote.providerPriceId} for ${example.key} is archived on the provider; local price stays inactive. Reactivate it in the provider dashboard (or replace the catalog price) before selling.`,
+          )
+        if (price.providerPriceId === remote.providerPriceId && price.active === sellable) {
           synced++
           continue
         }
         const updated = await db
           .update(planPrice)
-          .set({ providerPriceId: remote.providerPriceId, active: localPlan.active })
+          .set({ providerPriceId: remote.providerPriceId, active: sellable })
           .where(
             and(eq(planPrice.id, price.id), eq(planPrice.providerPriceId, price.providerPriceId)),
           )

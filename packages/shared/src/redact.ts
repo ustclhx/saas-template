@@ -114,3 +114,53 @@ function walkEntries(
   }
   return result
 }
+
+/**
+ * 文本里的数据库连接信息一律遮挡（规则与本机只读查库脚本的输出遮挡一致）：
+ * postgres:// / postgresql:// 连接串、password= 与 PGPASSWORD=、「用户名:口令@主机」、驱动报错里的服务器地址、host= / hostaddr= 的值。
+ * 用于命令行脚本的标准输出与错误输出。
+ */
+export function redactConnectionText(text: string): string {
+  // 与本机只读查库脚本的 redact 一致：一律不区分大小写，参数名的等号两边可有空格；
+  // 「用户名:口令@主机」不限口令长度（必须带 @ 和主机，12:30、时间戳、URL 端口不会被误遮）
+  return text
+    .replace(/postgres(?:ql)?:\/\/[^\s"']*/gi, REDACTED)
+    .replace(/(password\s*=\s*)[^\s&"']*/gi, `$1${REDACTED}`)
+    .replace(/(pgpassword\s*=\s*)\S*/gi, `$1${REDACTED}`)
+    .replace(/[A-Za-z0-9_.-]+:[^@\s/]+@[A-Za-z0-9.-]+/g, REDACTED)
+    .replace(
+      /connection to server at "[^"]*" \([^)]*\), port \d+ failed: /gi,
+      'connection failed: ',
+    )
+    .replace(/(host(?:addr)?\s*=\s*)\S*/gi, `$1${REDACTED}`)
+}
+
+type ConsoleMethod = 'log' | 'info' | 'warn' | 'error' | 'debug'
+// 不依赖运行环境的 console 类型（部分包的编译配置不含 DOM / Node 类型）
+type ConsoleLike = Record<ConsoleMethod, (...args: unknown[]) => void>
+
+/** 把控制台输出都过一遍 redactConnectionText（命令行脚本入口调用一次）；返回还原函数 */
+export function redactConsoleOutput(
+  target: ConsoleLike = (globalThis as unknown as { console: ConsoleLike }).console,
+): () => void {
+  const methods: ConsoleMethod[] = ['log', 'info', 'warn', 'error', 'debug']
+  const originals = methods.map((method) => [method, target[method]] as const)
+  const text = (value: unknown) => {
+    if (typeof value === 'string') return value
+    if (value instanceof Error) return value.stack ?? `${value.name}: ${value.message}`
+    try {
+      return JSON.stringify(value) ?? String(value)
+    } catch {
+      return String(value)
+    }
+  }
+  for (const [method, original] of originals)
+    target[method] = (...args: unknown[]) =>
+      original.apply(
+        target,
+        args.map((arg) => redactConnectionText(text(arg))),
+      )
+  return () => {
+    for (const [method, original] of originals) target[method] = original
+  }
+}

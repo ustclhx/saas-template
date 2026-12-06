@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { isSensitiveKey, REDACTED, redact } from './redact.ts'
+import {
+  isSensitiveKey,
+  REDACTED,
+  redact,
+  redactConnectionText,
+  redactConsoleOutput,
+} from './redact.ts'
 
 describe('redact', () => {
   it('removes credentials and conversation content from an error event', () => {
@@ -87,4 +93,90 @@ it('运营通知密钥的普通与 setting 键名均被脱敏', () => {
   }
   expect(JSON.stringify(redact(value))).not.toMatch(/telegram-secret|discord-secret|webhook-secret/)
   expect(Object.values(redact(value) as Record<string, unknown>)).toEqual(Array(6).fill(REDACTED))
+})
+
+describe('redactConnectionText', () => {
+  const secret = 'Fict1onalPass'
+  const host = 'db-secret.internal.example'
+  it.each([
+    [`postgres://app:${secret}@${host}:5432/app`],
+    [`postgresql://app:${secret}@${host}/app?sslmode=require`],
+    [`postgres://${host}/app?sslmode=require&secret=${secret}`],
+    [`password=${secret} host=${host} dbname=app`],
+    [`PGPASSWORD=${secret} psql -h x`],
+    [`connect app:${secret}@${host} failed`],
+    [`connection to server at "${host}" (10.0.0.8), port 5432 failed: refused`],
+    [`hostaddr=${host}`],
+    // 大写或混写的协议名与参数名、短口令
+    [`POSTGRES://app:x@${host}/app`],
+    [`PostgreSQL://app:${secret}@${host}/app`],
+    [`postgreSQL://${host}/app?Password=${secret}`],
+    [`PASSWORD = ${secret}`],
+    [`pgpassword=${secret}`],
+    [`HOST=${host} HostAddr=${host}`],
+    [`Connection to server at "${host}" (10.0.0.8), port 5432 failed: refused`],
+  ])('遮挡连接信息：%s', (input) => {
+    const output = redactConnectionText(input)
+    expect(output).not.toContain(secret)
+    expect(output).not.toContain(host)
+    expect(output).not.toBe(input)
+  })
+  it('短口令（1–2 个字符）的「用户名:口令@主机」也遮', () => {
+    for (const short of ['a', 'ab']) {
+      const output = redactConnectionText(`login app:${short}@${host} failed`)
+      expect(output).not.toContain(`:${short}@`)
+      expect(output).not.toContain(host)
+    }
+  })
+  it('负责人定的规则样例：大小写、短口令、等号两边空格都遮', () => {
+    const cases: [string, string[]][] = [
+      ['POSTGRES://u:ab@h/db', ['u:ab@', 'h/db']],
+      ['PostgreSQL://reader:x@db.host/x', ['reader:x@', 'db.host']],
+      ['error u:p1@db.neon.tech', ['p1@', 'db.neon.tech']],
+      ['PASSWORD=zz Host=db.x pgpassword=q HOSTADDR=1.2.3.4', ['zz', 'db.x', '=q', '1.2.3.4']],
+      [
+        'PASSWORD = zz Host = db.x pgpassword = q HOSTADDR = 1.2.3.4',
+        [' zz', 'db.x', '= q', '1.2.3.4'],
+      ],
+    ]
+    for (const [input, leaks] of cases) {
+      const output = redactConnectionText(input)
+      for (const leak of leaks) expect(output, input).not.toContain(leak)
+      expect(output).toContain(REDACTED)
+    }
+  })
+  it('时间、时间戳、URL 端口这类带冒号的普通文字不误遮', () => {
+    for (const plain of [
+      '12:30',
+      'started at 12:30, done at 13:05',
+      '2026-12-06T12:30:00.000Z',
+      'https://example.com:8080/path',
+      'ratio 3:2 for user@example.com',
+    ])
+      expect(redactConnectionText(plain)).toBe(plain)
+  })
+  it('普通文字原样保留', () => {
+    expect(redactConnectionText('Synced 5 live Stripe price mappings.')).toBe(
+      'Synced 5 live Stripe price mappings.',
+    )
+  })
+  it('控制台的字符串、错误对象和其他值都过遮挡；还原后恢复原方法', () => {
+    const lines: string[] = []
+    const target = {
+      log: (...args: unknown[]) => lines.push(args.join(' ')),
+      info: (...args: unknown[]) => lines.push(args.join(' ')),
+      warn: (...args: unknown[]) => lines.push(args.join(' ')),
+      error: (...args: unknown[]) => lines.push(args.join(' ')),
+      debug: (...args: unknown[]) => lines.push(args.join(' ')),
+    }
+    const original = target.log
+    const restore = redactConsoleOutput(target)
+    target.log(`url postgres://app:${secret}@${host}/app`)
+    target.error(new Error(`failed for app:${secret}@${host}`))
+    target.warn({ url: `postgres://app:${secret}@${host}/app` })
+    expect(lines.join('\n')).not.toContain(secret)
+    expect(lines.join('\n')).not.toContain(host)
+    restore()
+    expect(target.log).toBe(original)
+  })
 })
