@@ -98,9 +98,11 @@ web 的 `apps/web/vite.config.ts`、jobs 的 `apps/jobs/scripts/dev.mjs` 从 `.e
 
 ```sh
 cp -n apps/web/.dev.vars.example apps/web/.dev.vars
-cp -n apps/jobs/.dev.vars.example apps/jobs/.dev.vars
 cp -n .env.example .env.local
 ```
+
+`apps/jobs` 没有示例文件，不用复制：本地 dev 启动时会把根 `.env.local` 的支付五项同步进 `apps/jobs/.dev.vars`；
+jobs 另需的密钥（按 `PROJECT_SETUP.md`）直接写进 `apps/jobs/.dev.vars`。
 
 设置 BETTER_AUTH_SECRET；本地默认 EMAIL_TRANSPORT=log 不调用邮件服务，完成真实邮箱验证需可达邮件通道。
 认证/AI 放相应 app `.dev.vars`；支付五项由根 `.env.local` 管理，dev 脚本只同步支付管理区块，

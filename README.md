@@ -90,9 +90,11 @@ pnpm --filter <项目作用域>/db db:migrate
 
 ```sh
 cp -n apps/web/.dev.vars.example apps/web/.dev.vars
-cp -n apps/jobs/.dev.vars.example apps/jobs/.dev.vars
 cp -n .env.example .env.local
 ```
+
+`apps/jobs` 没有示例文件，不用复制：本地 dev 启动时会把根 `.env.local` 的支付五项同步进 `apps/jobs/.dev.vars`；
+jobs 另需的密钥（按 `PROJECT_SETUP.md`）直接写进 `apps/jobs/.dev.vars`。
 
 至少填写 `BETTER_AUTH_SECRET` 与 `BOOTSTRAP_ADMIN_EMAILS`（你的管理员邮箱，web `.dev.vars`）；
 支付测试密钥写根 `.env.local`；按需补 OAuth、AI、fal、R2 等密钥（见 `PROJECT_SETUP.md`）。
