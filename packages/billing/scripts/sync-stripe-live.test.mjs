@@ -62,6 +62,24 @@ test('库名有歧义的连接串一律拒绝：路径与 database 参数冲突�
   assert.equal(liveSyncConfig(url('postgres://app@db.example/?database=myapp')).database, 'myapp')
 })
 
+/** 当前目录的每一项各一条、均已映射的价格记录 */
+function completeCatalogRows() {
+  return [...catalogTuples()].map((tuple, index) => {
+    const [key, currency, amount, interval] = tuple.split('|')
+    return {
+      key,
+      currency,
+      amount: Number(amount),
+      interval: interval || null,
+      mapping: `price_live_${index}`,
+    }
+  })
+}
+
+test('目录完整的库：演练不报缺失或重复（反证基线）', () => {
+  assert.deepEqual(describeLiveSync(completeCatalogRows()).problems, [])
+})
+
 /** 假数据库：current_database() 返回 connected；记录查询与写入 */
 function fakeDb(connected, rows = []) {
   const calls = { selects: 0, writes: 0, ended: false }
@@ -98,7 +116,8 @@ function fakeDb(connected, rows = []) {
 
 test('实际连接的库与确认名不一致：在列清单、构造 Stripe 客户端和任何写入前退出', async () => {
   const config = liveSyncConfig({ ...base, BILLING_SYNC_CONFIRM: 'stripe-live' })
-  const fake = fakeDb('saas_wt_other')
+  // 库里目录完整：失败只能来自库名核实，而不是缺项
+  const fake = fakeDb('saas_wt_other', completeCatalogRows())
   let stripeClients = 0
   const lines = []
   await assert.rejects(

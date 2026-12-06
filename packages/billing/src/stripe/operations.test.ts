@@ -633,10 +633,10 @@ describe('Stripe refunds and immutable plan prices', () => {
     const mock = mockStripe([
       { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [remoteCreated] } },
     ])
-    expect(await mock.operations.syncPlan(sync)).toEqual({
-      providerPriceId: 'price_created',
-      active: true,
-    })
+    const result = await mock.operations.syncPlan(sync).catch((error: unknown) => error)
+    // 先断言只查不建：找回失效时这里直接报出跳过查找、转去建商品和价格的请求
+    expect(mock.requests.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /v1/prices'])
+    expect(result).toEqual({ providerPriceId: 'price_created', active: true })
     expect(mock.requests[0]?.headers.get('idempotency-key')).toBeNull()
     mock.complete()
   })
@@ -646,7 +646,12 @@ describe('Stripe refunds and immutable plan prices', () => {
       { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [] } },
       { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [remoteCreated] } },
     ])
-    expect((await legacy.operations.syncPlan(sync)).providerPriceId).toBe('price_created')
+    const recovered = await legacy.operations.syncPlan(sync).catch((error: unknown) => error)
+    expect(legacy.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      'GET /v1/prices',
+      'GET /v1/prices',
+    ])
+    expect(recovered).toMatchObject({ providerPriceId: 'price_created' })
     legacy.complete()
     const twice = mockStripe([
       { method: 'GET', path: '/v1/prices', body: { object: 'list', data: [] } },
