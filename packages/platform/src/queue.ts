@@ -5,6 +5,11 @@ export type DatabaseTransaction = Parameters<Parameters<Database['transaction']>
 
 export interface QueueSendOptions {
   delaySeconds?: number
+  /**
+   * 发送期限（毫秒）：Node 队列用语句超时让写入到期报错（含等锁）；Cloudflare Queues 没有这个参数，
+   * 由调用方自己的期限兜底（缓存失败告警即如此）。
+   */
+  timeoutMs?: number
 }
 export interface QueueProducer<T> {
   send(body: T, options?: QueueSendOptions): Promise<void>

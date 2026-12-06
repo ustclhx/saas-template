@@ -1,6 +1,7 @@
 import type { MessageFeedbackProps } from '@saas/ui'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { m } from '../../paraglide/messages.js'
 import { MessageFeedback } from './chat-extras.tsx'
 import { FEEDBACK_SHARED_PRIOR_MESSAGES } from './feedback.ts'
 
@@ -22,7 +23,7 @@ describe('MessageFeedback wiring', () => {
     const onChange = vi.fn(async () => {})
     renderToStaticMarkup(<MessageFeedback messageId="m" value={null} onChange={onChange} />)
     const props = captured.at(-1)
-    expect(props?.shareLabels?.label).toMatch(/Share this reply|共享这条回复/)
+    expect(props?.shareLabels?.label).toBe(m.subject_chat_feedback_share())
     expect(props?.shareLabels?.description).toContain(String(FEEDBACK_SHARED_PRIOR_MESSAGES))
     // 组件回调未带同意时按不同意处理
     await props?.onChange({ rating: 'down', comment: null, reason: null })

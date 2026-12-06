@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createDb, jobDeadLetter, jobMessage, jobStart } from '@saas/db'
-import { and, eq } from 'drizzle-orm'
+import { createDb, jobDeadLetter, jobMessage, jobQueue, jobStart } from '@saas/db'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { migrateNodeJobEngine } from '../../src/node/job-engine-migrate.ts'
 import { createNodeQueueProducer } from '../../src/node/job-queue.ts'
@@ -138,6 +138,39 @@ describe('Node queue with real PostgreSQL and independent jobs processes', () =>
         .where(and(eq(effects.runId, runId), eq(effects.key, 'rollback-business'))),
     ).toHaveLength(0)
     await child.stop()
+  })
+
+  it('带期限的发送：写入等锁超过期限时报错，不一直挂住；锁释放后照常写入', async () => {
+    const name = queueName('deadline')
+    const queue = producer(name)
+    // 只测生产者写入，不启动消费进程：直接登记队列行满足外键
+    await db.insert(jobQueue).values({ name, policy: {} }).onConflictDoNothing()
+    let locked!: () => void
+    let release!: () => void
+    const lockedPromise = new Promise<void>((resolve) => {
+      locked = resolve
+    })
+    const releasePromise = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const holder = db.transaction(async (tx) => {
+      await tx.execute(sql`lock table ${jobMessage} in access exclusive mode`)
+      locked()
+      await releasePromise
+    })
+    await lockedPromise
+    try {
+      const started = Date.now()
+      await expect(
+        queue.producer.send({ key: `${name}-late` }, { timeoutMs: 500 }),
+      ).rejects.toThrow()
+      expect(Date.now() - started).toBeLessThan(5_000)
+    } finally {
+      release()
+      await holder
+    }
+    await queue.producer.send({ key: `${name}-ok` }, { timeoutMs: 5_000 })
+    expect(await messages(name)).toHaveLength(1)
   })
 
   it('delivers a real ten-message mixed batch and exhausts only its failed member on the production timeline', async () => {

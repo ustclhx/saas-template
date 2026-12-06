@@ -31,6 +31,7 @@
 | 待发布 | 待定 | PATCH | 否 | [生成的项目第一次推送就是绿的升级说明草稿](generated-project-green-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [界面文字复审升级说明草稿](ui-text-review-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [Stripe live 价格映射脚本升级说明草稿](stripe-live-sync-draft.md) |
+| 待发布 | 待定 | PATCH | 否 | [缓存读写连续失败告警升级说明草稿](cache-failure-alert-draft.md) |
 | 0.14.0 | 2026-12-03 | MINOR | 是 | [0.14.0](0.14.0.md) |
 | 0.13.0 | 2026-12-03 | MINOR | 是 | [0.13.0](0.13.0.md) |
 | 0.12.0 | 2026-12-03 | MINOR | 是 | [0.12.0](0.12.0.md) |

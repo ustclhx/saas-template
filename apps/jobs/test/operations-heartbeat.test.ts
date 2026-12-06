@@ -322,3 +322,28 @@ it('同一告警一个渠道无法确认、另一个渠道明确拒收：不按�
     delete settings['operations.discordWebhookUrl']
   }
 })
+
+it('缓存连续失败告警按类型与 UTC 日去重：多个进程同一天各报一次，只送达一条；次日再送', async () => {
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => new Response(null, { status: 204 }))
+  try {
+    const kind = `write-${marker}`
+    for (let i = 0; i < 3; i++)
+      await deliverOperations(db, {
+        event: 'cache.failing',
+        sourceId: `${kind}:2026-12-06`,
+        count: 5,
+        windowMinutes: 2,
+      })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await deliverOperations(db, {
+      event: 'cache.failing',
+      sourceId: `${kind}:2026-12-07`,
+      count: 5,
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    fetch.mockRestore()
+  }
+})

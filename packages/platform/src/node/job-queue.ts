@@ -603,7 +603,16 @@ export function createNodeQueueProducer<T>(db: Database, name: string) {
     })
   }
   const producer: QueueProducer<T> = {
-    send: (body, options) => insert(db, body, delaySeconds(options)),
+    send: (body, options) =>
+      options?.timeoutMs === undefined
+        ? insert(db, body, delaySeconds(options))
+        : // 带期限的发送：本事务内设语句超时，写入（含等锁）到期报错，连接不被长时间占住
+          db.transaction(async (tx) => {
+            await tx.execute(
+              sql`select set_config('statement_timeout', ${String(Math.max(1, Math.ceil(options.timeoutMs ?? 0)))}, true)`,
+            )
+            await insert(tx, body, delaySeconds(options))
+          }),
     sendBatch: (messages) =>
       db.transaction(async (tx) => {
         for (const message of messages) await insert(tx, message.body, delaySeconds(message))

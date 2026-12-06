@@ -237,3 +237,28 @@ it('心跳字段不合法时整条消息被拒', () => {
       }),
     ).toBeNull()
 })
+
+it('缓存连续失败告警：解析通过，正文只有类型、次数和时间窗，不带键名或令牌', async () => {
+  const message = parseOperationsMessage({
+    v: 1,
+    operations: [
+      { event: 'cache.failing', sourceId: 'write:2026-12-06', count: 5, windowMinutes: 3 },
+    ],
+  })
+  const cacheEvent = message?.operations[0]
+  expect(cacheEvent).toEqual({
+    event: 'cache.failing',
+    sourceId: 'write:2026-12-06',
+    count: 5,
+    windowMinutes: 3,
+  })
+  const http = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+  if (!cacheEvent) throw new Error('expected a cache event')
+  await sendOperationsChannel('webhook', channels, cacheEvent)
+  const body = JSON.parse(String(http.mock.calls[0]?.[1]?.body)) as { text: string }
+  expect(body.text).toContain('Cache operations failing repeatedly (KV / Valkey)')
+  expect(body.text).toContain('Reference: write:2026-12-06')
+  expect(body.text).toContain('Count: 5')
+  expect(body.text).toContain('Within: 3 min')
+  expect(body.text).not.toMatch(/auth:|active-sessions-|[A-Za-z0-9]{32}/)
+})

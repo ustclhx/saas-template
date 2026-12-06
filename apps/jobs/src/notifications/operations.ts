@@ -4,6 +4,7 @@ import { auditLog, type Database, dbSettingStore, getSetting } from '@saas/db'
 import { AppError, isAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { and, eq, gte, inArray, like, lt, ne } from 'drizzle-orm'
+import { operationsText } from './operations-copy.ts'
 
 export interface OperationsEvent {
   event:
@@ -15,12 +16,15 @@ export interface OperationsEvent {
     | 'ops.bulk_job.guard_tripped'
     | 'admin.step_up.rescue'
     | 'ops.heartbeat'
+    | 'cache.failing'
   sourceId: string
   workspaceId?: string
   amount?: number
   currency?: string
-  /** 批量任务防护告警的计数（区间外行数等）；不含用户数据 */
+  /** 批量任务防护告警的计数（区间外行数等）；缓存告警触发判定的失败次数（阈值）；不含用户数据 */
   count?: number
+  /** 缓存告警：触发判定的几次失败从第一次到最后一次的分钟数 */
+  windowMinutes?: number
   /** 每日心跳（ops.heartbeat）：过去 24 小时成功送达次数（按渠道计） */
   delivered24h?: number
   /** 每日心跳：过去 24 小时最终投递失败（进入死信）的运营通知条数 */
@@ -45,8 +49,9 @@ const events = new Set([
   'ops.bulk_job.guard_tripped',
   'admin.step_up.rescue',
   'ops.heartbeat',
+  'cache.failing',
 ])
-const COUNT_FIELDS = ['count', 'delivered24h', 'failed24h', 'deadLetters'] as const
+const COUNT_FIELDS = ['count', 'windowMinutes', 'delivered24h', 'failed24h', 'deadLetters'] as const
 const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0
 const isTimestamp = (value: unknown) =>
   value === null ||
@@ -132,19 +137,6 @@ export async function readOperationsChannels(db: Database): Promise<OperationsCh
     webhookSecret,
   }
 }
-const labels = {
-  'payment.succeeded': 'New payment',
-  'refund.requested': 'New refund request',
-  'webhook.failed': 'Webhook processing failed',
-  'reconciliation.failed': 'Reconciliation failed',
-  'queue.dead_letter': 'Events queue dead letter',
-  'ops.bulk_job.guard_tripped': 'Bulk job guard tripped; nothing unsafe was deleted or sent',
-  // 救援开关开启期间每次救援验证都通知：确认是本人操作，并提醒问题解决后删除 ADMIN_STEP_UP_RESCUE
-  'admin.step_up.rescue':
-    'Admin re-verified via rescue email code (ADMIN_STEP_UP_RESCUE is on); confirm it was expected and remove the switch when done',
-  // 每日心跳不是告警：收到说明渠道通，长时间收不到说明渠道或定时任务出了问题
-  'ops.heartbeat': 'Daily alert channel heartbeat (not an alert)',
-}
 
 export type OperationsChannel = 'telegram' | 'discord' | 'webhook'
 
@@ -193,21 +185,7 @@ export async function sendOperationsChannel(
   event: OperationsEvent,
   timeoutMs = 5000,
 ) {
-  const text = [
-    labels[event.event],
-    `Reference: ${event.sourceId}`,
-    ...(event.workspaceId ? [`Workspace: ${event.workspaceId}`] : []),
-    ...(event.amount !== undefined
-      ? [`Amount: ${event.amount} ${event.currency ?? ''} (minor units)`]
-      : []),
-    ...(event.count !== undefined ? [`Count: ${event.count}`] : []),
-    ...(event.delivered24h !== undefined ? [`Delivered (24h): ${event.delivered24h}`] : []),
-    ...(event.failed24h !== undefined ? [`Failed (24h): ${event.failed24h}`] : []),
-    ...(event.deadLetters !== undefined ? [`Dead letters: ${event.deadLetters}`] : []),
-    ...(event.lastDeliveredAt !== undefined
-      ? [`Last delivered: ${event.lastDeliveredAt ?? 'never'}`]
-      : []),
-  ].join('\n')
+  const text = operationsText(event)
   const request =
     channel === 'webhook'
       ? webhookRequest(channels, event, text)
@@ -342,7 +320,8 @@ export async function deliverOperations(
 ): Promise<OperationsDelivery> {
   const channels = await readOperationsChannels(db)
   const targetId = `${event.event}:${event.sourceId}`
-  const daily = event.event === 'webhook.failed'
+  // 按日去重的告警：同一来源每个渠道每个 UTC 日一条（来源编号末尾是日期）
+  const daily = event.event === 'webhook.failed' || event.event === 'cache.failing'
   const recorded = await db
     .select({ action: auditLog.action })
     .from(auditLog)
@@ -359,7 +338,7 @@ export async function deliverOperations(
   const actions = new Set(recorded.map(({ action }) => action))
   const separator = event.sourceId.lastIndexOf(':')
   const day = event.sourceId.slice(separator + 1)
-  if (daily && separator > 0 && UTC_DAY.test(day)) {
+  if (event.event === 'webhook.failed' && separator > 0 && UTC_DAY.test(day)) {
     // 升级当天旧版已按「投递 ID:尝试次数」送达过的渠道，同日也算已送达
     const start = new Date(`${day}T00:00:00.000Z`)
     const legacy = await db
