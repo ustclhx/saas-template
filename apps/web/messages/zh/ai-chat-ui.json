@@ -30,7 +30,7 @@
   "chat_ui_disclaimer": "回答由 AI 生成，请核对重要信息。",
   "chat_ui_read_only": "当前空间仅可查看。",
   "chat_ui_jump_latest": "回到最新",
-  "chat_ui_go_billing": "前往计费",
+  "chat_ui_go_billing": "查看账单与积分",
   "chat_ui_stop_failed": "未能停止回复，可能仍在后台继续生成。",
   "chat_ui_copy_reply": "复制回复",
   "chat_ui_copied": "已复制",

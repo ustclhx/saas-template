@@ -9,15 +9,17 @@ const root = fileURLToPath(new URL('../../../../../', import.meta.url))
 const PERMANENCE =
   /never expire|don't expire|doesn't expire|do not expire|does not expire|永不过期|不会过期|长期有效|永久有效|不过期/i
 /** 允许说「不过期」的文案键：只在有效期为空（null）的条件分支里使用 */
-const ALLOWED = new Set([
+/** 顾客能看到的「不过期」文案键：只在 expiry-copy.ts 按有效期为空取用 */
+const CUSTOMER_KEYS = [
   'billing_page_pack_permanent',
   'pricing_page_fact_pack_title',
+  'pricing_page_fact_pack_desc',
   'pricing_page_packs_desc',
   'pricing_page_pack_permanent',
   'usage_page_no_expiry',
-  'admin_never',
-  'admin_confirm_row_never',
-])
+]
+/** 后台表格里到期时间为空时显示的「不过期」（只给管理员看，按 expiresAt 为空显示） */
+const ALLOWED = new Set([...CUSTOMER_KEYS, 'admin_never', 'admin_confirm_row_never'])
 
 function messageFiles(): string[] {
   const dirs = [join(root, 'apps/web/messages')]
@@ -57,27 +59,23 @@ describe('「不过期」说法与有效期配置一致', () => {
     expect(
       offenders,
       '这些文案写了「不过期」但没有按有效期配置判断：积分包有效期由套餐 creditExpiryDays 决定，' +
-        '改成不提有效期的说法，或拆成两条文案并按 creditExpiryDays === null 分支显示后，把键加入 ALLOWED',
+        '改成不提有效期的说法，或拆成两条文案、在 features/billing/expiry-copy.ts 按有效期为空取用后，把键加入 CUSTOMER_KEYS',
     ).toEqual([])
   })
 
-  it('登记过的键只在有效期为空的分支里使用', () => {
+  it('顾客看到的「不过期」文案只在 expiry-copy.ts 里按有效期取用', () => {
+    // 页面调用处不能自己判断有效期：判断写反（如 === null 写成 !== null）会对有期限的积分包说「不过期」
     const files = [join(root, 'apps/web/src'), join(root, 'plugins')].flatMap(sourceFiles)
     const offenders: string[] = []
     for (const file of files) {
-      const lines = readFileSync(file, 'utf8').split('\n')
-      lines.forEach((line, index) => {
-        for (const key of ALLOWED) {
-          if (!line.includes(`m.${key}(`)) continue
-          const context = lines.slice(Math.max(0, index - 3), index + 1).join('\n')
-          if (!/null|expiresAt\)?\s*\?\??|ExpiryDays\s*\?/.test(context))
-            offenders.push(`${file.slice(root.length)}:${index + 1} → ${key}`)
-        }
-      })
+      if (file.endsWith('/features/billing/expiry-copy.ts')) continue
+      const text = readFileSync(file, 'utf8')
+      for (const key of CUSTOMER_KEYS)
+        if (text.includes(`m.${key}(`)) offenders.push(`${file.slice(root.length)} → ${key}`)
     }
     expect(
       offenders,
-      '「不过期」文案只能在有效期为空时显示：在调用处按 creditExpiryDays / expiresAt === null 判断后再用',
+      '「不过期」文案只能经 features/billing/expiry-copy.ts 的函数取用（按有效期为空判断），页面里改调这些函数',
     ).toEqual([])
   })
 })

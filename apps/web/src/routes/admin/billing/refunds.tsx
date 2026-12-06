@@ -41,15 +41,7 @@ function Refunds() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
-    <AdminPage
-      title={m.admin_refund_reviews()}
-      description={
-        <>
-          {m.admin_original_and_remaining_credits_include_held_or_revoked()} <br />
-          {m.admin_a_full_refund_revokes_all_remaining_credits_for()}
-        </>
-      }
-    >
+    <AdminPage title={m.admin_refund_reviews()}>
       <DataTable
         labels={adminTableLabels()}
         label={m.admin_refund_requests()}
@@ -68,6 +60,11 @@ function Refunds() {
           void navigate({ search: filtersToSearch(['workspaceId'], values) })
         }
       />
+      {/* 退款规则放在表格下方的正文里，页头只留标题 */}
+      <div className="grid gap-1 text-caption text-muted-foreground">
+        <p>{m.admin_original_and_remaining_credits_include_held_or_revoked()}</p>
+        <p>{m.admin_a_full_refund_revokes_all_remaining_credits_for()}</p>
+      </div>
     </AdminPage>
   )
 }

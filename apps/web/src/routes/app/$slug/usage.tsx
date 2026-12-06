@@ -3,6 +3,7 @@ import { createFileRoute, notFound as featureNotFound } from '@tanstack/react-ro
 import { useEffect, useState } from 'react'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { getCustomerUsage } from '../../../features/billing/customer.functions.ts'
+import { batchExpiry } from '../../../features/billing/expiry-copy.ts'
 import { formatBillingDate, formatBillingDateTime } from '../../../features/billing/format.ts'
 import {
   type CreditSource,
@@ -21,7 +22,6 @@ export const Route = createFileRoute('/app/$slug/usage')({
   component: UsagePage,
 })
 
-// 批次来源、状态与流水类型是数据库枚举（packages/db/src/schema/credits.ts）；未知值原样显示
 // 批次来源、流水说明只接收接口收窄后的已知值（features/billing/ledger-detail.ts）；状态与流水类型是数据库枚举。
 // 任何未登记、空值或与对象内建属性同名的值都显示「—」，不把内部值露给用户
 const sourceLabels: Record<CreditSource, () => string> = {
@@ -121,11 +121,7 @@ function UsagePage() {
                     <td className="px-3 py-2">{batch.amount}</td>
                     <td className="px-3 py-2">{batch.remaining}</td>
                     <td className="px-3 py-2">{usageLabel(statusLabels, batch.status)}</td>
-                    <td className="px-3 py-2">
-                      {batch.expiresAt
-                        ? formatBillingDate(batch.expiresAt)
-                        : m.usage_page_no_expiry()}
-                    </td>
+                    <td className="px-3 py-2">{batchExpiry(batch.expiresAt, formatBillingDate)}</td>
                   </tr>
                 ))}
               </tbody>

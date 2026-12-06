@@ -78,7 +78,7 @@
   "billing_page_sub_hint": "Subscribe to receive credits every month.",
   "billing_page_no_plans_for_provider": "No plans are available with this payment method.",
   "billing_page_no_packs_for_provider": "No credit packs are available with this payment method.",
-  "billing_page_provider_stripe": "Card",
+  "billing_page_provider_stripe": "Stripe",
   "billing_page_provider_paypal": "PayPal",
   "billing_page_provider_creem": "Creem",
   "billing_page_provider_paddle": "Paddle",
@@ -100,12 +100,12 @@
   "billing_page_daily_claim": "Claim today's credits",
   "refund_section_title": "Request a refund",
   "refund_section_window": "You can request a refund for payments made in the last {days} days. Refunds require approval; canceling a subscription or deleting your account won't trigger an automatic refund.",
-  "refund_section_contact_note": "We keep your contact email so we can send the decision even if you delete your account, and clear it 30 days after the decision.",
+  "refund_section_contact_note": "We keep your contact email so we can notify you of the outcome even if you delete your account. It's cleared 30 days after your refund request is closed.",
   "refund_section_payment": "Payment",
   "refund_section_choose_payment": "Choose a payment",
   "refund_section_reason": "Reason",
   "refund_section_contact_email": "Contact email",
   "refund_section_submit": "Submit refund request",
-  "refund_section_none": "No payments are eligible for a refund right now.",
+  "refund_section_none": "No payments are eligible for a new refund request right now.",
   "refund_section_submitted": "Refund request submitted. We'll send the decision to your contact email."
 }

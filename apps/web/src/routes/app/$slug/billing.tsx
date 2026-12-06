@@ -34,6 +34,7 @@ import {
   getCustomerBilling,
   manageCustomerSubscription,
 } from '../../../features/billing/customer.functions.ts'
+import { billingPackExpiry } from '../../../features/billing/expiry-copy.ts'
 import { getCustomerRefunds } from '../../../features/billing/refund.functions.ts'
 import { RefundSection } from '../../../features/billing/refund-section.tsx'
 import { packExpiryDays } from '../../../features/marketing/pricing-data.ts'
@@ -508,11 +509,7 @@ function BillingPage() {
                   name={plan.name}
                   credits={plan.credits}
                   price={money(price.amount, price.currency)}
-                  expiry={
-                    plan.creditExpiryDays === null
-                      ? m.billing_page_pack_permanent()
-                      : m.billing_page_pack_expiry({ count: plan.creditExpiryDays })
-                  }
+                  expiry={billingPackExpiry(plan.creditExpiryDays)}
                   disabled={disabled || !price.available}
                   onBuy={() => void checkout(price)}
                 />
