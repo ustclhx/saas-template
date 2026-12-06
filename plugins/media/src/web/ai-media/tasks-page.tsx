@@ -355,7 +355,7 @@ export function MediaTaskDetailPage({ page, taskId }: { page: WorkspacePage; tas
 }
 
 /**
- * 失败任务的说明。提交结果无法确认时只显示本地化说明，不显示库里的英文原因：
+ * 失败任务的说明。提交结果无法确认时只显示本地化说明，不显示库里的英文原因；任何失败都不显示内部错误码：
  * 历史任务存的是「credits were returned」，而预扣可能已过期、不一定回到余额。
  */
 export function FailedTaskNotice({
@@ -372,7 +372,6 @@ export function FailedTaskNotice({
       ) : (
         <p>{task.errorMessage ?? m.media_tasks_failure_reason()}</p>
       )}
-      {task.errorCode ? <p>{task.errorCode}</p> : null}
     </div>
   )
 }

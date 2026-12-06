@@ -428,6 +428,8 @@ test('restores pending external cancellation after reload and explains uncertain
   await expect(page.getByRole('alert')).toContainText(message('media_tasks_refunded'))
   await expect(page.getByRole('alert')).toContainText(message('media_tasks_uncertain'))
   await expect(page.getByRole('alert')).not.toContainText('credits were returned')
+  // 这个状态不显示内部错误码
+  await expect(page.getByRole('alert')).not.toContainText('MEDIA_SUBMISSION_UNCERTAIN')
   await expect(page.getByRole('button', { name: message('media_tasks_cancel') })).toHaveCount(0)
 })
 
