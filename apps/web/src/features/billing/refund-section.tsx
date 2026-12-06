@@ -2,6 +2,7 @@ import { Button, Select, SelectContent, SelectItem, SelectTrigger, Textarea } fr
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
+import { holdReloadDuring } from '../routing/chunk-reload.ts'
 import { type getCustomerRefunds, requestCustomerRefund } from './refund.functions.ts'
 
 export function RefundSection({
@@ -33,9 +34,10 @@ export function RefundSection({
     setBusy(true)
     setMessage('')
     try {
-      const result = await requestCustomerRefund({
-        data: { slug, paymentId, reason, contactEmail },
-      })
+      // 请求挂起期间不让脚本分块失效触发的自动刷新打断（即使已离开本页）
+      const result = await holdReloadDuring(() =>
+        requestCustomerRefund({ data: { slug, paymentId, reason, contactEmail } }),
+      )
       setMessage(
         result.ok
           ? 'Refund request submitted. The decision will be sent to your contact email.'

@@ -22,6 +22,7 @@ import {
   reviewAdminRefund,
 } from '../../../features/billing/admin.functions.ts'
 import { adminMoney } from '../../../features/billing/admin-display.ts'
+import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -91,7 +92,8 @@ function Refund({ row }: { row: RefundRow }) {
   ) {
     setBusy(true)
     try {
-      const result = await action()
+      // 请求挂起期间不让脚本分块失效触发的自动刷新打断（即使已离开本页）
+      const result = await holdReloadDuring(action)
       // 取消验证：未执行，已填写的金额与备注保留
       if (isStepUpCancelled(result)) return
       setMessage(

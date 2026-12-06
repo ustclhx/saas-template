@@ -3,6 +3,7 @@ import { createFileRoute, notFound as featureNotFound, Link } from '@tanstack/re
 import { useEffect, useState } from 'react'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { confirmCustomerCheckout } from '../../../features/billing/customer.functions.ts'
+import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { compactSearch, optionalEnum, optionalString } from '../../../features/routing/search.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
@@ -42,9 +43,11 @@ function BillingReturnPage() {
     if (!canConfirm || !search.provider || !providerRef) return
     setBusy(true)
     try {
-      const result = await confirmCustomerCheckout({
-        data: { slug, provider: search.provider, providerRef },
-      })
+      // 请求挂起期间不让脚本分块失效触发的自动刷新打断（即使已点「返回账单」离开本页）
+      const provider = search.provider
+      const result = await holdReloadDuring(() =>
+        confirmCustomerCheckout({ data: { slug, provider, providerRef } }),
+      )
       setConfirmed(result.ok)
       setMessage(
         result.ok ? m.billing_return_confirm_submitted() : m.billing_return_confirm_rejected(),

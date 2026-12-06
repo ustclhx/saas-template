@@ -38,6 +38,7 @@ import { getCustomerRefunds } from '../../../features/billing/refund.functions.t
 import { RefundSection } from '../../../features/billing/refund-section.tsx'
 import { packExpiryDays } from '../../../features/marketing/pricing-data.ts'
 import { formatPrice } from '../../../features/marketing/sections/pricing.tsx'
+import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { m } from '../../../paraglide/messages.js'
 import { getLocale } from '../../../paraglide/runtime.js'
 import { templateConfig } from '../../../server/template-config.ts'
@@ -183,14 +184,17 @@ function BillingPage() {
     setBusy(true)
     setMessage('')
     try {
-      const result = await manageCustomerSubscription({
-        data: {
-          slug,
-          subscriptionId,
-          action,
-          ...(action === 'change' ? { planPriceId: priceId } : {}),
-        },
-      })
+      // 请求挂起期间不让脚本分块失效触发的自动刷新打断（即使已离开本页）
+      const result = await holdReloadDuring(() =>
+        manageCustomerSubscription({
+          data: {
+            slug,
+            subscriptionId,
+            action,
+            ...(action === 'change' ? { planPriceId: priceId } : {}),
+          },
+        }),
+      )
       if (!result.ok) {
         setMessage(errorMessage(result.error))
         return
@@ -220,17 +224,21 @@ function BillingPage() {
     setMessage('')
     trackEvent('checkout_start', { plan: planOf(target.planId)?.key ?? '' })
     try {
-      const result = await checkoutCustomer({
-        data: {
-          slug,
-          provider: target.provider,
-          planPriceId: target.id,
-          idempotencyKey: intent.current.uuid,
-          ...(replacingId
-            ? { confirmSwitch: confirmed, expectedOldSubscriptionId: replacingId }
-            : {}),
-        },
-      })
+      const idempotencyKey = intent.current.uuid
+      // 请求挂起期间不让脚本分块失效触发的自动刷新打断（刷新会丢掉结账标识，重按会另建支付会话）
+      const result = await holdReloadDuring(() =>
+        checkoutCustomer({
+          data: {
+            slug,
+            provider: target.provider,
+            planPriceId: target.id,
+            idempotencyKey,
+            ...(replacingId
+              ? { confirmSwitch: confirmed, expectedOldSubscriptionId: replacingId }
+              : {}),
+          },
+        }),
+      )
       if (result.ok) window.location.assign(result.result.url)
       else setMessage(errorMessage(result.error))
     } catch {
