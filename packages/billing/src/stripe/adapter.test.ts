@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createPaymentRuntime } from '../runtime.ts'
 import { createStripeProvider, createStripeWebhookNormalizer } from './adapter.ts'
 import { STRIPE_API_VERSION } from './client.ts'
+import { guardRequests } from './fixtures/guard-requests.ts'
 
 // Synthetic current-API fixtures, not recorded Stripe deliveries.
 const metadata = {
@@ -198,7 +199,7 @@ function mockProvider(replies: { path: string; body: unknown }[] = []) {
   })
   return {
     provider,
-    requests,
+    requests: guardRequests(requests),
     complete: () => expect(requests).toHaveLength(replies.length),
     async verify(type: string, object: unknown) {
       const payload = await signed(type, object)
