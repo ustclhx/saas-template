@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { confirmCustomerCheckout } from '../../../features/billing/customer.functions.ts'
 import { compactSearch, optionalEnum, optionalString } from '../../../features/routing/search.ts'
+import { useHoldReload } from '../../../features/routing/use-hold-reload.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -28,6 +29,8 @@ function BillingReturnPage() {
   const { slug } = Route.useParams()
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
+  // 提交进行中不让脚本分块失效触发的自动刷新打断（features/routing/chunk-reload.ts）
+  useHoldReload(busy)
   const [confirmed, setConfirmed] = useState(false)
   const [message, setMessage] = useState('')
   useEffect(() => setReady(true), [])

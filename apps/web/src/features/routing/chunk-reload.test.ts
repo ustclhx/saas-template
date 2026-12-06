@@ -1,62 +1,204 @@
-import { describe, expect, it, vi } from 'vitest'
-import { installChunkReload, RELOAD_KEY, RELOAD_WINDOW_MS, reloadOnce } from './chunk-reload.ts'
+import { runInNewContext } from 'node:vm'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterPaintLoader,
+  RELOAD_KEY as LOADER_RELOAD_KEY,
+  RELOAD_WINDOW_MS as LOADER_RELOAD_WINDOW_MS,
+} from '../../../scripts/marketing-html.mjs'
+import {
+  holdReload,
+  installChunkReload,
+  isChunkLoadError,
+  RELOAD_KEY,
+  RELOAD_WINDOW_MS,
+  reloadForChunkError,
+} from './chunk-reload.ts'
 
-function fakeWindow(storage: Storage | null = new Map() as never) {
-  const events = new EventTarget()
+const missing = (chunk: string) =>
+  new TypeError(`Failed to fetch dynamically imported module: https://app.test/assets/${chunk}.js`)
+
+/** 会话存储替身：fail 为 'get' / 'set' 时对应操作抛错（隐私模式、存储被禁用） */
+function storage(fail?: 'get' | 'set') {
   const store = new Map<string, string>()
-  const sessionStorage =
-    storage === null
-      ? ({
-          getItem: () => {
-            throw new Error('denied')
-          },
-          setItem: () => {
-            throw new Error('denied')
-          },
-        } as unknown as Storage)
-      : ({
-          getItem: (key: string) => store.get(key) ?? null,
-          setItem: (key: string, value: string) => store.set(key, value),
-        } as unknown as Storage)
   return {
-    addEventListener: events.addEventListener.bind(events),
-    dispatch: () => {
-      const event = new Event('vite:preloadError', { cancelable: true })
-      events.dispatchEvent(event)
-      return event
-    },
-    sessionStorage,
     store,
-    location: { reload: vi.fn() },
+    api: {
+      getItem: (key: string) => {
+        if (fail === 'get') throw new Error('denied')
+        return store.get(key) ?? null
+      },
+      setItem: (key: string, value: string) => {
+        if (fail === 'set') throw new Error('quota')
+        store.set(key, value)
+      },
+    } as unknown as Storage,
   }
 }
 
-describe('脚本分块加载失败时自动刷新一次', () => {
-  it('第一次分块 404 刷新并阻止报错，刷新后又失败不再刷（不会无限刷新）', () => {
-    const win = fakeWindow()
-    installChunkReload(win as never)
-    expect(win.dispatch().defaultPrevented).toBe(true)
-    expect(win.location.reload).toHaveBeenCalledOnce()
-    expect(win.store.get(RELOAD_KEY)).toBeTruthy()
-    // 刷新后的页面（同一会话）再次失败：不刷，交给页面原有的错误处理
-    expect(win.dispatch().defaultPrevented).toBe(false)
-    expect(win.dispatch().defaultPrevented).toBe(false)
-    expect(win.location.reload).toHaveBeenCalledOnce()
+function page(options: { fail?: 'get' | 'set'; onLine?: boolean; pathname?: string } = {}) {
+  const events = new EventTarget()
+  const { store, api } = storage(options.fail)
+  const location = { reload: vi.fn(), pathname: options.pathname ?? '/pricing' }
+  const target = {
+    addEventListener: events.addEventListener.bind(events),
+    sessionStorage: api,
+    location,
+    navigator: { onLine: options.onLine ?? true },
+  }
+  installChunkReload(target as never)
+  return {
+    target,
+    store,
+    location,
+    /** Vite 预加载包装派发的事件：原错误放在 payload */
+    preloadError(error: unknown) {
+      const event = Object.assign(new Event('vite:preloadError', { cancelable: true }), {
+        payload: error,
+      })
+      events.dispatchEvent(event)
+      return event.defaultPrevented
+    },
+    /** 用户在表单字段里输入 */
+    typeInForm() {
+      const field = { closest: (selector: string) => (selector === 'form' ? {} : null) }
+      const event = new Event('input')
+      Object.defineProperty(event, 'target', { value: field })
+      events.dispatchEvent(event)
+    },
+    /** 照搬 TanStack Router 1.170 lazyRouteComponent 的自刷判断：没有它的记录且仍识别为缺块才刷新 */
+    routerWouldReload(error: Error) {
+      if (!isChunkLoadError(error)) return false
+      try {
+        return !api.getItem(`tanstack_router_reload:${error.message}`)
+      } catch {
+        return true
+      }
+    },
+  }
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('脚本分块取不到时全站只刷新一次', () => {
+  it('两个不同分块先后缺失：只刷一次，之后交回原错误，路由也不会再自刷', () => {
+    const tab = page()
+    const pricing = missing('pricing-1')
+    expect(tab.preloadError(pricing)).toBe(true)
+    expect(tab.location.reload).toHaveBeenCalledOnce()
+    // 刷新后的页面里，同一个分块和另一个分块仍缺失
+    for (const error of [missing('pricing-1'), missing('start-1')]) {
+      expect(tab.preloadError(error)).toBe(false)
+      expect(tab.routerWouldReload(error)).toBe(false)
+    }
+    expect(tab.location.reload).toHaveBeenCalledOnce()
   })
 
-  it('隔了一个时间窗再碰到（下一次发布）可以再刷一次', () => {
-    const win = fakeWindow()
+  it('隔了一个时间窗（下一次发布）可以再刷一次；首帧加载器与这里共用同一份额度', () => {
+    const tab = page()
     const start = 1_000_000
-    expect(reloadOnce(win as never, start)).toBe(true)
-    expect(reloadOnce(win as never, start + RELOAD_WINDOW_MS - 1)).toBe(false)
-    expect(reloadOnce(win as never, start + RELOAD_WINDOW_MS)).toBe(true)
-    expect(win.location.reload).toHaveBeenCalledTimes(2)
+    expect(reloadForChunkError(tab.target as never, missing('a'), start)).toBe(true)
+    expect(
+      reloadForChunkError(tab.target as never, missing('b'), start + RELOAD_WINDOW_MS - 1),
+    ).toBe(false)
+    expect(reloadForChunkError(tab.target as never, missing('c'), start + RELOAD_WINDOW_MS)).toBe(
+      true,
+    )
+    expect(LOADER_RELOAD_KEY).toBe(RELOAD_KEY)
+    expect(LOADER_RELOAD_WINDOW_MS).toBe(RELOAD_WINDOW_MS)
   })
 
-  it('会话存储不可用时不刷新（无法防止反复刷新）', () => {
-    const win = fakeWindow(null)
-    installChunkReload(win as never)
-    expect(win.dispatch().defaultPrevented).toBe(false)
-    expect(win.location.reload).not.toHaveBeenCalled()
+  it('模块执行时抛的普通错误不刷新，也不占额度', () => {
+    const tab = page()
+    expect(tab.preloadError(new Error('boom in module body'))).toBe(false)
+    expect(tab.location.reload).not.toHaveBeenCalled()
+    expect(tab.store.has(RELOAD_KEY)).toBe(false)
+  })
+
+  it('浏览器报告离线时保留当前页面，不占额度，路由也不自刷', () => {
+    const tab = page({ onLine: false })
+    const error = missing('pricing-1')
+    expect(tab.preloadError(error)).toBe(false)
+    expect(tab.location.reload).not.toHaveBeenCalled()
+    expect(tab.store.has(RELOAD_KEY)).toBe(false)
+    expect(tab.routerWouldReload(error)).toBe(false)
+  })
+
+  it('当前页面填了表单：不刷新（注册时填好的姓名不会被清空）；换到别的页面后恢复', () => {
+    const tab = page({ pathname: '/register' })
+    tab.typeInForm()
+    const error = missing('register-1')
+    expect(tab.preloadError(error)).toBe(false)
+    expect(tab.location.reload).not.toHaveBeenCalled()
+    expect(tab.routerWouldReload(error)).toBe(false)
+    tab.location.pathname = '/pricing'
+    expect(tab.preloadError(missing('pricing-1'))).toBe(true)
+  })
+
+  it('结账、退款等写操作进行中：不刷新，写请求不会被刷新打断后重发；结束后恢复', () => {
+    const tab = page()
+    const checkout = vi.fn()
+    const release = holdReload()
+    checkout()
+    expect(tab.preloadError(missing('billing-1'))).toBe(false)
+    expect(tab.location.reload).not.toHaveBeenCalled()
+    release()
+    release()
+    expect(checkout).toHaveBeenCalledOnce()
+    expect(tab.preloadError(missing('billing-2'))).toBe(true)
+  })
+
+  it.each(['get', 'set'] as const)(
+    '会话存储%s失败：不刷新、不另抛存储异常，原错误交回原有处理且路由不再识别成缺块',
+    (fail) => {
+      const tab = page({ fail })
+      const error = missing('pricing-1')
+      expect(() => tab.preloadError(error)).not.toThrow()
+      expect(tab.location.reload).not.toHaveBeenCalled()
+      expect(tab.routerWouldReload(error)).toBe(false)
+      expect(error.message).toContain('pricing-1')
+    },
+  )
+})
+
+describe('首帧后加载器：入口脚本取不到时按同一份额度刷新', () => {
+  function runLoader(options: { onLine?: boolean } = {}) {
+    const scripts: { onerror?: () => void }[] = []
+    const { store, api } = storage()
+    const reload = vi.fn()
+    const document = {
+      readyState: 'complete',
+      head: { appendChild: (node: { onerror?: () => void }) => scripts.push(node) },
+      createElement: () => ({}),
+    }
+    const source = afterPaintLoader({ scripts: ['/assets/index-1.js'] }).replace(
+      /^<script>|<\/script>$/g,
+      '',
+    )
+    runInNewContext(source, {
+      document,
+      navigator: { onLine: options.onLine ?? true },
+      sessionStorage: api,
+      location: { reload },
+      setTimeout: (fn: () => void) => fn(),
+      addEventListener: () => {},
+      window: {},
+      Date,
+    })
+    return { scripts, store, reload }
+  }
+
+  it('入口脚本 404：刷新一次；刷新后仍 404 不再刷', () => {
+    const first = runLoader()
+    first.scripts[0]?.onerror?.()
+    expect(first.reload).toHaveBeenCalledOnce()
+    expect(first.store.has(RELOAD_KEY)).toBe(true)
+    first.scripts[0]?.onerror?.()
+    expect(first.reload).toHaveBeenCalledOnce()
+  })
+
+  it('离线时不刷新', () => {
+    const offline = runLoader({ onLine: false })
+    offline.scripts[0]?.onerror?.()
+    expect(offline.reload).not.toHaveBeenCalled()
   })
 })

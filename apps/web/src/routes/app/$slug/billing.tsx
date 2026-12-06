@@ -38,6 +38,7 @@ import { getCustomerRefunds } from '../../../features/billing/refund.functions.t
 import { RefundSection } from '../../../features/billing/refund-section.tsx'
 import { packExpiryDays } from '../../../features/marketing/pricing-data.ts'
 import { formatPrice } from '../../../features/marketing/sections/pricing.tsx'
+import { useHoldReload } from '../../../features/routing/use-hold-reload.ts'
 import { m } from '../../../paraglide/messages.js'
 import { getLocale } from '../../../paraglide/runtime.js'
 import { templateConfig } from '../../../server/template-config.ts'
@@ -84,6 +85,8 @@ function BillingPage() {
   const router = useRouter()
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
+  // 提交进行中不让脚本分块失效触发的自动刷新打断（features/routing/chunk-reload.ts）
+  useHoldReload(busy)
   const [message, setMessage] = useState('')
   const [provider, setProvider] = useState(() =>
     defaultProvider(page.catalog.providers, page.catalog.prices),
