@@ -783,6 +783,39 @@ describe('Stripe refunds and immutable plan prices', () => {
     mock.complete()
   })
 
+  it('调价归档旧价：先读远端状态，在售才写 active=false 并带调用方给的幂等键；已归档只读不写；非 Stripe 编号不发请求', async () => {
+    const mock = mockStripe([
+      {
+        method: 'GET',
+        path: '/v1/prices/price_old',
+        body: { ...remotePrice, id: 'price_old', active: true },
+      },
+      {
+        method: 'POST',
+        path: '/v1/prices/price_old',
+        body: { ...remotePrice, id: 'price_old', active: false },
+      },
+      {
+        method: 'GET',
+        path: '/v1/prices/price_gone',
+        body: { ...remotePrice, id: 'price_gone', active: false },
+      },
+    ])
+    await mock.operations.archivePrice({
+      providerPriceId: 'price_old',
+      idempotencyKey: 'catalog:archive:stripe:old-id:new-id:run-1',
+    })
+    const post = mock.requests[1]
+    expect([...(post?.body.keys() ?? [])]).toEqual(['active'])
+    expect(post?.body.get('active')).toBe('false')
+    expect(post?.headers.get('idempotency-key')).toBe('catalog:archive:stripe:old-id:new-id:run-1')
+    await mock.operations.archivePrice({ providerPriceId: 'price_gone', idempotencyKey: 'k2' })
+    await expect(
+      mock.operations.archivePrice({ providerPriceId: 'unsynced:stripe:x', idempotencyKey: 'k' }),
+    ).rejects.toThrow('Expected a Stripe Price ID')
+    mock.complete()
+  })
+
   it('已映射价格回报远端可售状态（Stripe 已归档为 false）', async () => {
     const mock = mockStripe([
       { method: 'GET', path: '/v1/prices/price_current', body: { ...remotePrice, active: false } },

@@ -20,6 +20,7 @@ export type StripeOperations = Required<
     | 'changePlan'
     | 'refund'
     | 'syncPlan'
+    | 'archivePrice'
   >
 >
 
@@ -515,6 +516,25 @@ export async function syncStripePlan(
   return { providerPriceId: price.id, active: price.active }
 }
 
+/**
+ * 调价后归档被替换的旧价格：只停用（active=false），保留编号，已有订阅不受影响。
+ * 先读远端真实状态，已归档就不再写（回滚后再次调价、上次请求被缓存成失败时都按实际状态处理）。
+ */
+async function archiveStripePrice(
+  stripe: Stripe,
+  input: { providerPriceId: string; idempotencyKey: string },
+) {
+  if (!/^price_[A-Za-z0-9_]+$/.test(input.providerPriceId))
+    throw new Error('Expected a Stripe Price ID to archive')
+  const current = await stripe.prices.retrieve(input.providerPriceId)
+  if (!current.active) return
+  await stripe.prices.update(
+    input.providerPriceId,
+    { active: false },
+    requestOptions(input.idempotencyKey),
+  )
+}
+
 /** Compose these operations with retrieval and verification in the next adapter slice. */
 /** statementSuffix / statementPrefix 只用于价格同步新建的订阅商品描述，结账不用 */
 export function createStripeOperations(
@@ -533,5 +553,6 @@ export function createStripeOperations(
     changePlan: (subId, newPrice, opts) => changeStripePlan(stripe, subId, newPrice, opts),
     refund: (input) => refundStripePayment(stripe, input),
     syncPlan: (input) => syncStripePlan(stripe, input, statementSuffix, statementPrefix),
+    archivePrice: (input) => archiveStripePrice(stripe, input),
   }
 }

@@ -192,11 +192,26 @@ export async function prepareBillingEvents(
       throw error
     }
     if (!metadata) throw new Error('Missing billing association')
+    // 首次关联也核对付款事件自带的发票行价格：与平台对象当前价格不一致时拒绝，不猜关联到哪条
+    const invoicePriceId =
+      event.type === 'payment.succeeded'
+        ? (event.payment as typeof event.payment & { providerPriceId?: string | null })
+            .providerPriceId
+        : null
+    if (invoicePriceId && snapshot.providerPriceId && invoicePriceId !== snapshot.providerPriceId)
+      throw new Error('Payment provider price provenance mismatch')
+    // 平台已验签的结账/付款是既成事实：价格在结账后被停用（如调价停用旧价、临时关闭售卖）只影响新结账，
+    // 不能让已付款订单无法入库或使后续退款失去关联；按这条旧价自带的套餐与积分成交。
+    // 只有带着可信平台价格编号（发票行或平台对象）、且与本地映射一致时才放宽在售要求；
+    // 没有价格编号时按原规则要求在售，避免只凭元数据和金额记到停用价或未同步的占位上。
+    const trustedPriceId = invoicePriceId ?? snapshot.providerPriceId ?? null
     const priced = await priceFor(
       db,
       metadata.planPriceId,
       event.provider,
-      snapshot.providerPriceId,
+      trustedPriceId,
+      undefined,
+      !trustedPriceId,
     )
     if ((kind === 'subscription') !== (priced.plan.type === 'subscription'))
       throw new Error('Billing object plan mismatch')

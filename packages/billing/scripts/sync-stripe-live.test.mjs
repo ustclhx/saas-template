@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { plan } from '@saas/db'
 import {
   AMBIGUOUS_DATABASE,
   catalogTuples,
@@ -98,18 +99,25 @@ test('目录完整的库：演练不报缺失或重复（反证基线）', () =>
 })
 
 /** 假数据库：current_database() 返回 connected；记录查询与写入 */
-function fakeDb(connected, rows = []) {
+function fakeDb(connected, rows = [], terms = { plans: [], prices: [] }) {
   const calls = { selects: 0, writes: 0, ended: false }
   const client = Object.assign(async () => [{ current: connected }], {
     end: async () => {
       calls.ended = true
     },
   })
+  let table
   const chain = {
-    from: () => chain,
+    from: (t) => {
+      table = t
+      return chain
+    },
     innerJoin: () => chain,
     where: () => chain,
     orderBy: async () => rows,
+    // 套餐条款检查直接等待 where()：替身库里没有套餐行，按「无条款变化」处理
+    // biome-ignore lint/suspicious/noThenProperty: 模拟 drizzle 查询构造器可等待
+    then: (resolve) => resolve(table === plan ? terms.plans : terms.prices),
   }
   return {
     calls,
@@ -182,6 +190,40 @@ test('演练清单：已映射列出 Price ID，目录内未映射计入新增�
     'credits USD 1000 price_live_1',
     'Would create 1 live Stripe prices:',
     '  + pro USD 1900 /month',
+    'Would retire up to 0 replaced prices (candidates: only when the new price is sellable at write time; local sale stops first, then the Stripe price is archived with its ID kept; existing subscriptions keep renewing):',
+    'Would re-check 0 inactive replaced prices on Stripe (archived only if still active there):',
+  ])
+})
+
+test('调价演练：仍在出售的同套餐同周期旧价列为候选（以新价可售为前提）；已停用、套餐已停用或别的周期仍是历史；编号按格式显示', () => {
+  const report = describeLiveSync(
+    [
+      row('pro', 1900, 'month', 'unsynced:stripe:a'),
+      { ...row('pro', 1500, 'month', 'price_old_pro'), active: true },
+      { ...row('pro', 1200, 'month', 'price_older_pro'), active: false },
+      { ...row('pro', 1400, 'year', 'price_other_interval'), active: true },
+      { ...row('credits', 900, null, "postgres://u:a'b@h/db"), active: true },
+      { ...row('pro', 1700, 'month', 'price_plan_off'), active: true, planActive: false },
+      row('credits', 1000, null, 'price_live_1'),
+    ],
+    catalog,
+  )
+  assert.deepEqual(report.problems, [])
+  assert.deepEqual(report.lines, [
+    'pro USD 1900 /month unsynced',
+    'pro USD 1500 /month price_old_pro (replacement candidate; stops selling only if the new price is sellable at write time)',
+    'pro USD 1200 /month price_older_pro (inactive here; re-checked on Stripe at write time and archived if still active)',
+    'pro USD 1400 /year price_other_interval (not in catalog, historical, ignored)',
+    'credits USD 900 [unrecognized price id] (replacement candidate; stops selling only if the new price is sellable at write time)',
+    'pro USD 1700 /month price_plan_off (not in catalog, historical, ignored)',
+    'credits USD 1000 price_live_1',
+    'Would create 1 live Stripe prices:',
+    '  + pro USD 1900 /month',
+    'Would retire up to 2 replaced prices (candidates: only when the new price is sellable at write time; local sale stops first, then the Stripe price is archived with its ID kept; existing subscriptions keep renewing):',
+    '  - pro USD 1500 /month price_old_pro',
+    '  - credits USD 900 [unrecognized price id]',
+    'Would re-check 1 inactive replaced prices on Stripe (archived only if still active there):',
+    '  ? pro USD 1200 /month price_older_pro',
   ])
 })
 
@@ -565,11 +607,27 @@ function mixedCatalog() {
       mapping: price.providerPriceId,
     })),
   )
-  // syncCatalog 的查询顺序：每个有价格的套餐先查套餐，再逐条查价格
-  const queue = plans.flatMap((p) => [
-    [p],
-    ...p.prices.map((price) => [{ ...price, planId: p.id }]),
-  ])
+  // 套餐条款检查（演练一次、syncCatalog 开头一次）：按目录顺序逐个查套餐，条款与目录一致，不再查价格
+  const terms = () =>
+    EXAMPLE_CATALOG.map((entry) => [
+      {
+        id: `terms-${entry.key}`,
+        key: entry.key,
+        type: entry.type,
+        credits: entry.credits,
+        creditExpiryDays: entry.creditExpiryDays,
+        rollover: entry.rollover,
+      },
+    ])
+  // syncCatalog 的查询顺序：每个有价格的套餐先查套餐，再逐条查价格，新价可售时再查同槽位的其他价格（这里没有）
+  const queue = [
+    ...terms(),
+    ...terms(),
+    ...plans.flatMap((p) => [
+      [p],
+      ...p.prices.flatMap((price) => [[{ ...price, planId: p.id }], []]),
+    ]),
+  ]
   const writes = []
   const where = () => {
     const result = queue.shift() ?? []
@@ -594,7 +652,8 @@ function mixedCatalog() {
           },
         }),
       }),
-    }),
+    }), // 本地切换在一个事务里完成；替身直接在同一个对象上执行
+    transaction: async (fn) => fn(db),
   }
   return { db, plans, writes }
 }
@@ -723,4 +782,65 @@ test('混合映射写入：账户前缀与演练确认的不一致，在首个 S
   assert.equal(stripe.calls.account, 1)
   assert.equal(stripe.calls.writes, 0)
   assert.equal(writes.length, 0)
+})
+
+test('部分旧价没能归档：命令行打印固定提示和数量，提示重跑', async () => {
+  const { CatalogArchiveIncompleteError } = await import('../src/catalog.ts')
+  assert.deepEqual(failureLines(new CatalogArchiveIncompleteError(2)), [
+    '2 replaced price(s) were not archived on the payment provider; local prices are already switched. Rerun the sync to retry archiving.',
+  ])
+})
+
+test('演练标出套餐条款变化：已有同步过价格的套餐改了积分，打印问题并在任何 Stripe 请求前退出', async () => {
+  const config = liveSyncConfig(base)
+  const pro = EXAMPLE_CATALOG.find((entry) => entry.key === 'pro')
+  const fake = fakeDb('myapp', completeCatalogRows(), {
+    plans: [
+      {
+        id: 'plan-pro',
+        key: 'pro',
+        type: pro.type,
+        credits: pro.credits + 1,
+        creditExpiryDays: pro.creditExpiryDays,
+        rollover: pro.rollover,
+      },
+    ],
+    prices: [{ providerPriceId: 'price_live_pro' }],
+  })
+  const lines = []
+  await assert.rejects(
+    runLiveSync(config, null, {
+      connect: () => fake.db,
+      provider: () => {
+        throw new Error('no Stripe expected')
+      },
+      log: (line) => lines.push(line),
+    }),
+    /Plan terms changed on plans with synced prices/,
+  )
+  assert.ok(
+    lines.some((line) =>
+      /^! Plan pro: credits \d+ -> \d+, but the plan already has synced prices/.test(line),
+    ),
+    lines.join('\n'),
+  )
+  assert.equal(fake.calls.writes, 0)
+})
+
+test('回滚演练：目录里的价格已映射但本地没在卖，标出要先在平台重新启用', () => {
+  const report = describeLiveSync(
+    [
+      { ...row('pro', 1900, 'month', 'price_target'), active: false },
+      { ...row('pro', 2500, 'month', 'price_current_new'), active: true },
+      row('credits', 1000, null, 'price_live_1'),
+    ],
+    catalog,
+  )
+  assert.ok(
+    report.lines.includes(
+      'pro USD 1900 /month price_target (mapped but not on sale here; switched to only if the provider still sells it — when rolling back, re-enable it on the provider first)',
+    ),
+    report.lines.join('\n'),
+  )
+  assert.ok(report.lines.includes('  - pro USD 2500 /month price_current_new'))
 })
