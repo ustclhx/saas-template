@@ -4,6 +4,7 @@ import { readLocalEnv } from '@saas/db/worktree-env'
 import { syncCatalog } from '../src/catalog.ts'
 import { createPayPalProvider } from '../src/paypal/index.ts'
 import { createStripeProvider } from '../src/stripe/adapter.ts'
+import { failureLines } from './sync-failure.ts'
 
 // This CLI has no production/live path. Credentials are supplied only at the later gate.
 if (readLocalEnv('BILLING_SYNC_MODE') !== 'test')
@@ -45,6 +46,10 @@ try {
   console.log(
     `Synced ${await syncCatalog(db, providers)} template example price mappings in test/sandbox mode.`,
   )
+} catch (error) {
+  // 与正式命令同一套安全输出：不打印原始异常和 cause（可能含连接信息或支付平台的说明文字）
+  for (const line of failureLines(error, 'Billing sync failed')) console.error(line)
+  process.exitCode = 1
 } finally {
   await db.$client.end()
 }

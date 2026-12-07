@@ -283,6 +283,7 @@ const SCRIPT = fileURLToPath(new URL('./sync-stripe-live.ts', import.meta.url))
 const FAKE_SECRET = 'Fict1onalPass'
 const FAKE_HOST = 'secret-db.internal.example'
 const nested = `postgres://leak:${FAKE_SECRET}@${FAKE_HOST}:5432/prod`
+const TEST_SYNC_SCRIPT = fileURLToPath(new URL('./sync.ts', import.meta.url))
 const PROBE_SCRIPT = fileURLToPath(new URL('./test/sync-stripe-live-probe.ts', import.meta.url))
 function runCli(env, script = SCRIPT) {
   const result = spawnSync(process.execPath, ['--experimental-strip-types', script], {
@@ -347,21 +348,61 @@ test('命令行收尾：目录候选冲突打印目录项、对象编号和手�
   assert.deepEqual(failureLines(new Error(`driver ${nested}`)), ['Live Stripe sync failed'])
 })
 
-test('命令行收尾：某一步 Stripe 请求失败，打印步骤、目录项、对象编号和错误码，不打印 Stripe 的说明文字', async () => {
+test('命令行收尾：某一步 Stripe 请求失败，按字段校验编号，打印步骤、目录项和错误码，不打印原错误', async () => {
   const { CatalogSyncStepError } = await import('../src/provider.ts')
+  const product = `saas_plan_${'a'.repeat(32)}`
   const failed = new CatalogSyncStepError({
     provider: 'stripe',
     step: 'create the product',
-    objectId: 'saas_plan_abc',
+    product,
     planPriceId: '0190a0a0-0000-7000-8000-000000000001',
-    reason: 'parameter_invalid_string',
+    reason: 'parameter_missing',
     cause: new Error(`stripe said ${nested}`),
   })
   failed.catalogItem = 'pro month 2000'
   const lines = failureLines(failed).join('\n')
   assert.match(lines, /Catalog item pro month 2000/)
-  assert.match(lines, /step "create the product" for saas_plan_abc \(parameter_invalid_string\)/)
+  assert.ok(lines.includes(`step "create the product" for product ${product} (parameter_missing)`))
   assertNoLeak(lines)
+  // 误填的映射值（字母加连字符的私密标记）、不合格式的商品编号与错误码都换成固定标记
+  const odd = new CatalogSyncStepError({
+    provider: 'stripe',
+    step: 'look up the mapped price',
+    price: 'acme-private-token',
+    product: 'acme-other-token',
+    planPriceId: 'acme-third-token',
+    reason: 'Private-Code',
+    cause: new Error('detail-text'),
+  })
+  const oddLines = failureLines(odd).join('\n')
+  for (const leaked of [
+    'acme-private-token',
+    'acme-other-token',
+    'acme-third-token',
+    'Private-Code',
+    'detail-text',
+  ])
+    assert.ok(!oddLines.includes(leaked), oddLines)
+  assert.match(
+    oddLines,
+    /\[unrecognized price id\].*\[unrecognized product id\] \(unrecognized_error\)/,
+  )
+})
+
+test('测试模式命令：失败时只打印安全的固定文本并以非零状态退出，不打印原始异常和 cause', () => {
+  const { status, out, stderr } = runCli(
+    {
+      BILLING_SYNC_MODE: 'test',
+      STRIPE_SECRET_KEY: 'sk_test_offline',
+      PAYPAL_CLIENT_ID: 'offline',
+      PAYPAL_CLIENT_SECRET: 'offline',
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: `postgres://leak:${FAKE_SECRET}@127.0.0.1:1/myapp`,
+    },
+    TEST_SYNC_SCRIPT,
+  )
+  assert.equal(status, 1)
+  assert.equal(stderr.trim(), 'Billing sync failed')
+  assertNoLeak(out, '127.0.0.1', 'ECONNREFUSED', 'cause')
 })
 
 test('价格编号只按确定格式原样打印，其他内容（误填的连接串、带引号的文本）打印固定标记', async () => {
@@ -860,4 +901,37 @@ test('回滚演练：目录里的价格已映射但本地没在卖，标出要�
     report.lines.join('\n'),
   )
   assert.ok(report.lines.includes('  - pro USD 2500 /month price_current_new'))
+})
+
+test('写入：读账户账单前缀时 Stripe 报错，写明步骤、受影响套餐和安全错误码，Stripe 与库都零写入', async () => {
+  const { db, plans, writes } = mixedCatalog()
+  const stripe = offlineStripe(plans, ['LONG MERCH'])
+  const denied = async (input, init) =>
+    new URL(String(input)).pathname === '/v1/account'
+      ? Response.json(
+          {
+            error: {
+              type: 'invalid_request_error',
+              code: 'secret_key_required',
+              message: `detail-text ${nested}`,
+            },
+          },
+          { status: 403 },
+        )
+      : stripe.fetchFn(input, init)
+  const config = liveSyncConfig({
+    ...base,
+    BILLING_SYNC_CONFIRM: 'stripe-live',
+    BILLING_SYNC_STATEMENT_PREFIX: 'LONG MERCH',
+  })
+  const error = await runLiveSync(config, 'ARCANUMBER', mixedDeps(db, denied)).catch((e) => e)
+  const lines = failureLines(error).join('\n')
+  assert.match(
+    lines,
+    /step "read the account statement prefix" for the Stripe account \(secret_key_required\)/,
+  )
+  assert.match(lines, /affected subscription plans: pro, team/)
+  assertNoLeak(lines, 'detail-text')
+  assert.equal(stripe.calls.writes, 0)
+  assert.equal(writes.length, 0)
 })

@@ -232,9 +232,9 @@ describe('offline catalog', () => {
       new CatalogSyncStepError({
         provider: 'stripe',
         step: 'create the product',
-        objectId: 'saas_plan_x',
-        planPriceId: 'local-price',
-        reason: 'parameter_invalid_string',
+        product: `saas_plan_${'0'.repeat(32)}`,
+        planPriceId: '019a0000-0000-7000-8000-000000000004',
+        reason: 'parameter_missing',
         cause: new Error('remote detail'),
       }),
     )
@@ -242,9 +242,11 @@ describe('offline catalog', () => {
     expect(error).toBeInstanceOf(CatalogSyncStepError)
     const [line] = (error as CatalogSyncStepError).instructions()
     expect(line).toMatch(
-      /^Catalog item \w+ (month|year|one-time) \d+ \(local plan_price local-price\)/,
+      /^Catalog item \w+ (month|year|one-time) \d+ \(local plan_price 019a0000-0000-7000-8000-000000000004\)/,
     )
-    expect(line).toContain('step "create the product" for saas_plan_x (parameter_invalid_string)')
+    expect(line).toContain(
+      `step "create the product" for product saas_plan_${'0'.repeat(32)} (parameter_missing)`,
+    )
     expect(line).not.toContain('remote detail')
     expect(state.prices.every((p) => !p.active)).toBe(true)
   })

@@ -47,6 +47,21 @@ export class CatalogMappingConflictError extends Error {
   }
 }
 
+/**
+ * 只把格式确定的价格编号原样打印：Stripe Price ID（price_ 开头）、PayPal 计划（P- 开头）与本地占位
+ * （unsynced:<提供方>:<编号>）；其他内容（误填的连接串、带引号的文本等）一律不回显，打印固定标记。
+ * 演练输出与写入时的提示共用这条规则，控制台遮挡只作为第二道防线。
+ */
+export const UNRECOGNIZED_PRICE_ID = '[unrecognized price id]'
+
+export function shownMapping(mapping: string): string {
+  return /^price_[A-Za-z0-9_]{1,255}$/.test(mapping) ||
+    /^P-[A-Z0-9]{1,64}$/.test(mapping) ||
+    /^unsynced:[a-z]+:[A-Za-z0-9-]{1,64}$/.test(mapping)
+    ? mapping
+    : UNRECOGNIZED_PRICE_ID
+}
+
 /** 价格同步里调用支付平台的步骤，错误提示原样打印这些固定文本 */
 export type CatalogSyncStep =
   | 'look up the mapped price'
@@ -56,37 +71,62 @@ export type CatalogSyncStep =
   | 'create the product'
   | 'create the price'
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** 各字段按自己的确定格式校验，不合格式的一律换成固定标记，不回显 */
+const shownProduct = (id: string) =>
+  /^saas_plan_[0-9a-f]{32}$/.test(id) ? id : '[unrecognized product id]'
+const shownLookupKey = (key: string) =>
+  /^saas_plan_price_[0-9a-f-]{36}$/.test(key) ? key : '[unrecognized lookup key]'
+const shownPlanPrice = (id: string) => (UUID.test(id) ? id : '[unrecognized plan_price id]')
+/** 错误码由适配器先按认可的公开代码筛过；这里再按格式兜底 */
+const shownReason = (reason: string) =>
+  /^[a-z][a-z0-9_]{0,63}$/.test(reason) ? reason : 'unrecognized_error'
+
 /**
- * 价格同步在某一步调用支付平台失败：写清哪一步、哪个对象和平台的错误码。
- * 消息只含固定步骤名、经校验的编号与错误码（不含平台返回的说明文字和请求细节），可以原样打印；
- * 原错误留在 cause 里。catalogItem 由目录同步补上。
+ * 价格同步在某一步调用支付平台失败：写清哪一步、哪个商品或价格和平台的错误码。
+ * 每个编号按字段的确定格式校验（价格沿用 shownMapping），不打印平台返回的说明文字和请求细节，
+ * 消息可以原样打印；原错误留在 cause 里，命令行入口不打印它。catalogItem 由目录同步补上。
  */
 export class CatalogSyncStepError extends Error {
   readonly provider: string
   readonly step: CatalogSyncStep
-  readonly objectId: string
   readonly planPriceId: string
+  readonly product?: string
+  readonly price?: string
+  readonly lookupKey?: string
   readonly reason: string
   catalogItem?: string
   constructor(input: {
-    provider: string
+    provider: 'stripe'
     step: CatalogSyncStep
-    objectId: string
     planPriceId: string
+    product?: string
+    price?: string
+    lookupKey?: string
     reason: string
     cause: unknown
   }) {
-    const provider = publicId(input.provider)
-    const objectId = publicId(input.objectId)
-    const reason = publicId(input.reason)
-    super(`${provider} request failed at step "${input.step}" for ${objectId} (${reason})`, {
+    const price = input.price === undefined ? undefined : shownMapping(input.price)
+    const lookupKey = input.lookupKey === undefined ? undefined : shownLookupKey(input.lookupKey)
+    const product = input.product === undefined ? undefined : shownProduct(input.product)
+    const reason = shownReason(input.reason)
+    const objects = [
+      price && `price ${price}`,
+      lookupKey && `lookup key ${lookupKey}`,
+      product && `product ${product}`,
+    ]
+      .filter(Boolean)
+      .join(' on ')
+    super(`${input.provider} request failed at step "${input.step}" for ${objects} (${reason})`, {
       cause: input.cause,
     })
     this.name = 'CatalogSyncStepError'
-    this.provider = provider
+    this.provider = input.provider
     this.step = input.step
-    this.objectId = objectId
-    this.planPriceId = publicId(input.planPriceId)
+    this.planPriceId = shownPlanPrice(input.planPriceId)
+    if (price !== undefined) this.price = price
+    if (lookupKey !== undefined) this.lookupKey = lookupKey
+    if (product !== undefined) this.product = product
     this.reason = reason
   }
 
