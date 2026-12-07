@@ -20,7 +20,7 @@
 - **告警**：防护触发时记录 `job.guard_tripped` 错误日志，并经运维通知发送
   `ops.bulk_job.guard_tripped`。sourceId 为 `bulk_job:<任务>:<原因>:<UTC 日>`，同一任务同一原因每天最多一条；
   载荷只含任务标识、原因与计数，不含用户数据。
-- **计费任务结果日志**：每个计费子任务结束记录 `billing.job_finished`（任务、`outcome`、耗时）。
+- **计费任务结果日志**：每个计费子任务结束记录 `billing.job_finished`（任务、`outcome`、`counts` 处理量、耗时）。`counts` 只含结果里的数字字段（如清理的 `cleared`、对账的 `processed`）、数组的条数（如 `failures`）和防护已处理数 `guardProcessed`，不带订阅、空间或用户编号。
   `failed` 为抛错或有失败条目（与「Billing jobs failed」汇总同一口径）；`stopped` 为本轮没做完、剩余留到下一轮
   （时间防护跳过整轮或到达每轮上限；只跳过区间外个别行的不算）；其余为 `completed`。
 - **每日计费触发器的顺序**：只访问本地库的 `refund_contact_cleanup` 排在最前，不被后面逐条读取支付平台的
