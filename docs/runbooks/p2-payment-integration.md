@@ -193,7 +193,7 @@ seed 会 upsert 示例套餐，不能当成不会覆盖配置的只读操作。�
   - 本地数据库要先迁移并上架目录，且只能写当前工作区的隔离库：`billing:seed` / `billing:sync` 优先读进程环境和根目录 `.env.local` 里的连接，可能指向 staging。先确认 `.env.local` 不含数据库连接（只放支付测试凭据），再显式用本工作区 `.env.worktree` 的连接执行：`MIGRATION_DATABASE_URL=<.env.worktree 里同名值> pnpm --filter @saas/db db:migrate`；`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<.env.worktree 里同名值> pnpm billing:seed`；同一连接加 `BILLING_SYNC_MODE=test` 执行 `pnpm billing:sync`。
   - 凭据分两类：目录同步要 `.env.local` 里的 Stripe 测试密钥和 PayPal 沙箱凭据（`PAYPAL_CLIENT_ID`、`PAYPAL_CLIENT_SECRET`）；`stripe listen` 要已登录的 Stripe CLI，或提供同一测试账号的 `STRIPE_API_KEY`（与 `stripe-listen.ts` 开头说明一致）。
   - **2026-12-07 实测本地跑不通**：`stripe listen` 只能按账户默认 API 版本或 `--latest`（Stripe 端当前最新版本）推送事件，不能指定版本（[Stripe CLI listen](https://docs.stripe.com/cli/listen)，2026-12-07 核对）。当天 CLI 1.53.1 的 `--latest` 推送的是 `2026-11-18.endive`，与代码锁定的 `STRIPE_API_VERSION`（`2026-09-30.endive`）不同，本地回调全部按版本不符拒收（500），付款不入账。在 staging 跑（staging 端点固定为锁定版本），或升级 `STRIPE_API_VERSION` 后再在本地跑。同日实测 Stripe 托管结账页把整个付款表单放进一层 iframe，`e2e-live/stripe-checkout.ts` 已兼容新旧两版。
-- staging：设置 `STAGING_URL` 与 `STAGING_READONLY_DATABASE_URL`（必须是 `readonly` 账号）后执行同一命令。不启动本地服务和 `stripe listen`，回调由 Stripe 投递到 staging 登记的 webhook；用例只读核对数据库。
+- staging：设置 `STAGING_URL` 与 `STAGING_READONLY_DATABASE_URL`（必须是 `readonly` 账号）后执行同一命令。换套餐用例（`stripe-plan-changes.spec.ts`）还要直接读 Stripe 订阅，需另在进程环境提供与 staging 同一测试账号的 `STRIPE_SECRET_KEY`（`sk_test_`）；月付↔年付切换用例在 staging 按设计跳过。不启动本地服务和 `stripe listen`，回调由 Stripe 投递到 staging 登记的 webhook；用例只读核对数据库。
 
 当前线上 Worker 已连接 Neon，使用同一受保护文件中的 readonly 直连配置执行 staging 用例；以后变更绑定时仍需核对线上 Worker 与只读查询指向同一目标库：
 
