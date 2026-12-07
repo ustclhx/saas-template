@@ -11,7 +11,7 @@ breaking: false
 
 PATCH，兼容。`docs/05-billing.md` 生产清单的 Stripe 受限密钥权限表补全，并在 `pnpm check` 里与代码自动核对：
 
-- 表里写明 Subscriptions 写的全部用途（订阅回调与每日对账读订阅，取消、恢复、立即换套餐，删号时取消订阅；订阅计划也归这一项，Stripe 后台不单列：周期末降级、月付↔年付切换，取消和立即换套餐时释放已有计划），客户门户写照旧，并写明缺各项权限时哪些操作失败：缺 Subscriptions 写，取消、恢复、立即换套餐、删号时取消订阅和周期末换档（降级、月付↔年付）都会失败；缺客户门户写，账单页打不开门户。每日订阅对账只需 Subscriptions 读。价格同步脚本另需 Products 写、Prices 写；设了 `billing.statementSuffix` 且可能新建订阅商品时还需 Account 读。
+- 表里写明 Subscriptions 写的全部用途（订阅回调与每日对账读订阅，打开客户门户前读订阅；取消、恢复、立即换套餐，删号与换支付平台时取消订阅、后台补偿取消；订阅计划也归这一项，Stripe 后台不单列：周期末降级、月付↔年付切换，取消和立即换套餐时释放已有计划），客户门户写照旧，并写明缺各项权限时哪些操作失败：缺 Subscriptions 写，取消、恢复、立即换套餐、删号与换支付平台时取消订阅、后台补偿取消和周期末换档（降级、月付↔年付）都会失败；缺 Subscriptions 读，账单页打不开客户门户，依赖读订阅的回调处理和每日对账也会失败；缺客户门户写，账单页打不开门户。每日订阅对账只需 Subscriptions 读。价格同步脚本另需 Products 写、Prices 写；设了 `billing.statementSuffix` 且可能新建订阅商品时还需 Account 读。
 - 新增检查 `packages/billing/scripts/stripe-key-permissions.test.mjs`（`pnpm check` 运行，只改文档时也会跑）：用语法树找出计费包对 Stripe 客户端的真实调用（含别名，不算注释），按作用域解析客户端与解构出的资源，按所在函数分成网站运行和价格同步两类，并检查网站代码不引用同步专用函数，与清单逐方法双向核对，再核对权限表逐项登记、级别够用、没有多余行，开收款前核对脚本要用的 Webhook Endpoints 读也在表里。
 
 ## 必须执行的动作
