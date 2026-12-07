@@ -10,9 +10,9 @@ export function messageStart(key: string, after = ''): RegExp {
 
 /** 账单页报价选项：「套餐名 … · 金额 / 周期」，周期文字取文案键（billing_page_per_month / per_year） */
 export function priceOption(plan: string, amount: string, interval: 'month' | 'year'): RegExp {
-  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const per = message(interval === 'month' ? 'billing_page_per_month' : 'billing_page_per_year')
-  return new RegExp(`^${plan}\\b.* · ${escape(amount)} ${escape(per)}$`)
+  return new RegExp(`^${plan}\\b.* · ${escapeRegExp(amount)} ${escapeRegExp(per)}$`)
 }
 
 // Stripe 托管结账页的操作，供 10.1 与 staging 的 11.1 场景复用。
