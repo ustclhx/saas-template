@@ -9,14 +9,15 @@ import {
   expectBillingReturn,
   messageStart,
   payOnStripeCheckout,
+  priceOption,
   startStripeCheckout,
 } from './stripe-checkout.ts'
 
-const PRO_MONTHLY = /^Pro\b.* · \$19\.00 \/ month$/
-const PRO_YEARLY = /^Pro\b.* · \$190\.00 \/ year$/
-const TEAM_MONTHLY = /^Team\b.* · \$49\.00 \/ month$/
+const PRO_MONTHLY = priceOption('Pro', '$19.00', 'month')
+const PRO_YEARLY = priceOption('Pro', '$190.00', 'year')
+const TEAM_MONTHLY = priceOption('Team', '$49.00', 'month')
 // 积分包按钮的无障碍名称为「Buy {套餐名}」
-const CREDIT_PACK = /^Buy Credit pack\b/
+const CREDIT_PACK = messageStart('billing_page_buy_label', 'Credit pack\\b')
 const WEBHOOK_WAIT = { timeout: 90_000, intervals: [2000] }
 
 // 托管页面含联系方式及带 token 的 URL，验收仅保存白名单账务证据。

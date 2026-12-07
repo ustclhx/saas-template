@@ -8,11 +8,12 @@ import {
   expectBillingReturn,
   messageStart,
   payOnStripeCheckout,
+  priceOption,
   startStripeCheckout,
 } from './stripe-checkout.ts'
 
-const PRO_MONTHLY = /^Pro\b.* · \$19\.00 \/ month$/
-const TEAM_MONTHLY = /^Team\b.* · \$49\.00 \/ month$/
+const PRO_MONTHLY = priceOption('Pro', '$19.00', 'month')
+const TEAM_MONTHLY = priceOption('Team', '$49.00', 'month')
 const WEBHOOK_WAIT = { timeout: 90_000, intervals: [2000] }
 const STRIPE_API_VERSION = '2026-09-30.endive'
 

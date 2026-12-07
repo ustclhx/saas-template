@@ -1,14 +1,15 @@
 import { expect, test } from '@playwright/test'
-import { register } from '../e2e/fixtures.ts'
+import { message, register } from '../e2e/fixtures.ts'
 import { liveDb } from './live-env.ts'
 import {
   expectBillingReturn,
   messageStart,
   payOnStripeCheckout,
+  priceOption,
   startStripeCheckout,
 } from './stripe-checkout.ts'
 
-const PRO_MONTHLY = /^Pro\b.* · \$19\.00 \/ month$/
+const PRO_MONTHLY = priceOption('Pro', '$19.00', 'month')
 
 // tasks.md 10.1：从定价页进入，在 Stripe 托管结账页用官方测试卡付款，回跳应用后
 // 由真实签名回调入账：付款 succeeded，且首付只发放一份订阅积分（Pro 每月 1000）。
@@ -24,7 +25,7 @@ test('Stripe 测试卡订阅：从定价页结账、回跳与回调入账只发�
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: /^Pro\b/ }) })
   await expect(pro.getByText('$19', { exact: true })).toBeVisible()
-  await expect(pro.getByText('/ month', { exact: true })).toBeVisible()
+  await expect(pro.getByText(message('pricing_page_per_month'), { exact: true })).toBeVisible()
   await pro
     .getByRole('link', { name: messageStart('pricing_page_subscribe_label', 'Pro\\b') })
     .click()

@@ -14,6 +14,7 @@ import {
   expectBillingReturn,
   messageStart,
   payOnStripeCheckout,
+  priceOption,
   startStripeCheckout,
 } from './stripe-checkout.ts'
 import {
@@ -35,8 +36,8 @@ import {
 // 已有 billing_customer 映射时才复用（packages/billing/src/services.ts checkout）。因此本地预先写入
 // 本 worktree 隔离库的 billing_customer 映射接入；staging 不能写库，这组用例在 staging 跳过，
 // 改由 stripe-test-clock-experiment.ts 做平台侧实验（见 PR 说明）。
-const PRO_MONTHLY = /^Pro\b.* · \$19\.00 \/ month$/
-const PRO_YEARLY = /^Pro\b.* · \$190\.00 \/ year$/
+const PRO_MONTHLY = priceOption('Pro', '$19.00', 'month')
+const PRO_YEARLY = priceOption('Pro', '$190.00', 'year')
 const INTERVAL_NOTICE = messageStart('billing_change_interval_notice')
 const SCHEDULED = message('billing_change_scheduled')
 const WEBHOOK_WAIT = { timeout: 120_000, intervals: [2000] }
