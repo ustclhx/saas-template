@@ -465,14 +465,15 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 - [ ] 在生产 web **和** jobs 配置 `SENTRY_ENVIRONMENT=production`、`PAYMENT_MODE=live`；staging 继续 `PAYMENT_MODE=test`，不修改 staging secrets。生产配置由上线任务单独建立。
 - [ ] 分别为两个 Worker 配置生产 `STRIPE_SECRET_KEY`（优先用受限密钥 `rk_live_`，权限见下表）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
 
-  受限密钥的权限（网站运行用；权限名以 Stripe 后台受限密钥编辑页为准，表里给出对应接口便于对照；写权限包含读）：
+  受限密钥的权限（网站运行用；权限名以 Stripe 后台受限密钥编辑页为准，表里给出对应接口便于对照；写权限包含读）。这张表由 `packages/billing/src/stripe/key-permissions.test.ts` 与代码里实际调用的 Stripe 接口核对，代码新增调用而表没跟上时测试失败：
 
   | 权限 | 级别 | 网站用到的接口 |
   | --- | --- | --- |
   | Checkout Sessions | 写 | 建结账会话，读结账会话 |
   | Customers | 写 | 结账前为空间建客户、写邮箱 |
   | 客户门户（Customer portal） | 写 | 打开客户门户 |
-  | Subscriptions（含订阅计划 schedules） | 写 | 读订阅；取消、恢复、换套餐、周期末换周期 |
+  | Subscriptions | 写 | 订阅回调与对账读订阅；取消、恢复、立即换套餐；删号时取消订阅 |
+  | Subscription schedules | 写 | 周期末降级、月付↔年付切换（建、改、读、释放订阅计划）；后台没有单独这一项时随 Subscriptions |
   | Invoices | 读 | 订阅入账读发票、发票行与发票付款（`/v1/invoice_payments`） |
   | Payment Intents | 读 | 积分包入账读付款 |
   | Prices | 读 | 升档差价入账读价格 |
