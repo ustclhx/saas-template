@@ -27,17 +27,22 @@ export async function startStripeCheckout(page: Page, slug: string, price: RegEx
  * 两处都等，先出现卡号输入框的就是表单所在的位置。
  */
 async function checkoutForm(page: Page): Promise<Page | FrameLocator> {
-  const candidates: (Page | FrameLocator)[] = [page, page.frameLocator('iframe').first()]
   const card = (scope: Page | FrameLocator): Locator =>
     scope
       .getByRole('textbox', { name: 'Card number' })
       .or(scope.getByPlaceholder('1234 1234 1234 1234'))
+      .first()
   const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
+    // 页面本身和每个直属 iframe 都找一遍（顶层可能有多个 iframe，付款表单不一定排第一）
+    const frames = await page.locator('iframe').count()
+    const candidates: (Page | FrameLocator)[] = [
+      page,
+      ...Array.from({ length: frames }, (_, i) => page.frameLocator('iframe').nth(i)),
+    ]
     for (const scope of candidates)
       if (
         await card(scope)
-          .first()
           .isVisible()
           .catch(() => false)
       )
@@ -55,8 +60,13 @@ export async function payOnStripeCheckout(
 ) {
   const form = await checkoutForm(page)
   // 已有 Stripe Customer 时邮箱只读展示（输入框禁用或没有输入框）；只在可编辑时填写
-  const emailBox = form.getByRole('textbox', { name: 'Email' })
-  if (await emailBox.isEditable().catch(() => false)) await emailBox.fill(email)
+  // 可选字段不存在时 isEditable / isChecked 会一直等：先看是否可见，再带短超时判断
+  const emailBox = form.getByRole('textbox', { name: 'Email' }).first()
+  if (
+    (await emailBox.isVisible().catch(() => false)) &&
+    (await emailBox.isEditable({ timeout: 2_000 }).catch(() => false))
+  )
+    await emailBox.fill(email)
   const field = (name: RegExp, placeholder: string | RegExp) =>
     form.getByRole('textbox', { name }).or(form.getByPlaceholder(placeholder)).first()
   // 卡号输入后 Stripe 会格式化并跳焦点：逐项填写并确认值留住了，没留住就重填
@@ -76,8 +86,12 @@ export async function payOnStripeCheckout(
   const zip = field(/ZIP|Postal/i, /ZIP|Postal/i)
   if (await zip.isVisible().catch(() => false)) await zip.fill('94103')
   // Link「保存信息」默认勾选时要求手机号，测试中取消勾选
-  const saveInfo = form.getByRole('checkbox', { name: /Save my information/i })
-  if (await saveInfo.isChecked().catch(() => false)) await saveInfo.uncheck()
+  const saveInfo = form.getByRole('checkbox', { name: /Save my information/i }).first()
+  if (
+    (await saveInfo.isVisible().catch(() => false)) &&
+    (await saveInfo.isChecked({ timeout: 2_000 }).catch(() => false))
+  )
+    await saveInfo.uncheck()
   // 提交按钮：旧版有固定 testid；新版按钮名为 Subscribe / Pay（不能匹配到「Pay securely with Link」）
   await form
     .getByTestId('hosted-payment-submit-button')
