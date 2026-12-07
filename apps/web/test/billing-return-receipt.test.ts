@@ -1,6 +1,9 @@
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { checkoutReceived } from '../src/features/billing/customer-data.ts'
+import {
+  checkoutReceived,
+  stripeCheckoutSubscription,
+} from '../src/features/billing/customer-data.ts'
 import { createAdminTestDb } from './admin-test-resources.ts'
 
 const db = createAdminTestDb()
@@ -110,12 +113,28 @@ describe('付款回跳页按这一笔查是否入账', () => {
       } as never),
     ).toBe(false)
   })
-  it('按结账编号找 Stripe 订阅的查询用上部分索引，不顺序扫描通知表', async () => {
-    const sqlText = `explain (format json) select payload->'data'->'object'->>'subscription' from webhook_event where provider = 'stripe' and type = 'checkout.session.completed' and (payload->'data'->'object'->>'id') = 'cs_sub_paid' and received_at > now() - interval '1 day' and status = 'processed' limit 1`
-    const plan = await db.$client.begin(async (tx) => {
-      await tx`set local enable_seqscan = off`
-      return tx.unsafe(sqlText)
-    })
-    expect(JSON.stringify(plan)).toContain('webhook_event_stripe_checkout_session_idx')
+  it('按结账编号找 Stripe 订阅：生产生成的查询与绑定参数在一万条通知上走新索引', async () => {
+    // 有代表性的固定数据：各类通知一万条（其中少量 Stripe 结账完成），统计信息更新后再看计划
+    const bulk = newId()
+    await db.$client`insert into webhook_event(id,provider,provider_event_id,type,payload,status,received_at)
+      select gen_random_uuid(), case when n % 3 = 0 then 'paypal' else 'stripe' end, ${bulk} || '-' || n,
+        case when n % 50 = 0 then 'checkout.session.completed' when n % 2 = 0 then 'invoice.paid' else 'customer.subscription.updated' end,
+        jsonb_build_object('id', 'evt_' || n, 'data', jsonb_build_object('object', jsonb_build_object('id', 'cs_bulk_' || n, 'subscription', 'sub_bulk_' || n))),
+        'processed', now() - (n || ' minutes')::interval
+      from generate_series(1, 10000) n`
+    try {
+      await db.$client`analyze webhook_event`
+      const query = stripeCheckoutSubscription(db, 'cs_sub_paid').toSQL()
+      const plan = await db.$client.unsafe(
+        `explain (format json) ${query.sql}`,
+        query.params as never[],
+      )
+      expect(JSON.stringify(plan)).toContain('webhook_event_stripe_checkout_session_idx')
+      expect((await stripeCheckoutSubscription(db, 'cs_sub_paid'))[0]?.subscription).toBe(
+        'sub_paid',
+      )
+    } finally {
+      await db.$client`delete from webhook_event where provider_event_id like ${`${bulk}-%`}`
+    }
   })
 })

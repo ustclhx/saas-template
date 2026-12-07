@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   checkoutKey,
+  RETURN_POLL_MS,
+  RETURN_SLOW_MS,
   RETURN_STOP_MS,
   receiptQuery,
   returnStatus,
@@ -8,6 +10,14 @@ import {
 } from './return-status.ts'
 
 const opened = Date.parse('2026-12-07T05:40:30Z')
+
+describe('回跳页的时间要求', () => {
+  it('每 3 秒查一次、45 秒变慢提示、10 分钟停止', () => {
+    expect(RETURN_POLL_MS).toBe(3_000)
+    expect(RETURN_SLOW_MS).toBe(45_000)
+    expect(RETURN_STOP_MS).toBe(600_000)
+  })
+})
 
 describe('returnStatus', () => {
   it('reports received for this checkout even after the slow notice', () => {
@@ -21,9 +31,9 @@ describe('returnStatus', () => {
   })
 
   it('stops polling at the deadline even after the tab slept past it', () => {
-    expect(shouldPoll(opened, opened + RETURN_STOP_MS - 1)).toBe(true)
-    expect(shouldPoll(opened, opened + RETURN_STOP_MS)).toBe(false)
-    expect(shouldPoll(opened, opened + RETURN_STOP_MS + 60_000)).toBe(false)
+    expect(shouldPoll(opened, opened + 600_000 - 1)).toBe(true)
+    expect(shouldPoll(opened, opened + 600_000)).toBe(false)
+    expect(shouldPoll(opened, opened + 660_000)).toBe(false)
   })
 })
 

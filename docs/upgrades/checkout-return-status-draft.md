@@ -31,8 +31,8 @@ PATCH，兼容。
 
 - 类别：扩展
 - 兼容上一版本代码：是
-- 锁表与耗时：`CREATE INDEX` 建索引期间阻塞 `webhook_event` 的写入（读不受影响）。索引只含 Stripe 的 `checkout.session.completed` 通知，通常数秒内完成。锁等待上限 5 秒，单条语句上限 30 秒。
-- 回滚：回退应用代码，保留索引。
+- 锁表与耗时：drizzle 迁移在事务内执行，不能并发建索引；`CREATE INDEX` 期间阻塞 `webhook_event` 的写入（读不受影响）。该表每笔付款事件一行、通常很小，构建只扫描一次、数秒内完成，期间到达的付款通知短暂等待，失败的由 Stripe 重投。锁等待上限 5 秒，单条语句上限 30 秒；超时则迁移失败、部署停止，表很大的项目改在低峰期执行。
+- 回滚：回退应用代码，保留索引（迁移标了 `rollback-safe`，旧代码不依赖它）。
 
 在 `webhook_event` 上新增部分表达式索引 `webhook_event_stripe_checkout_session_idx`（结账编号 + 接收时间），供付款回跳页按结账编号找订阅。
 

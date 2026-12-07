@@ -3,7 +3,11 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import { PaymentStatus } from './payment-status.tsx'
-import { RETURN_POLL_MS, RETURN_SLOW_MS, RETURN_STOP_MS } from './return-status.ts'
+
+// 产品要求直接写成数字：每 3 秒查一次、45 秒变慢提示、10 分钟停止（不引用实现里的常量，改了数值这里会失败）
+const RETURN_POLL_MS = 3_000
+const RETURN_SLOW_MS = 45_000
+const RETURN_STOP_MS = 10 * 60_000
 
 const api = vi.hoisted(() => ({ getCheckoutReceipt: vi.fn() }))
 vi.mock('./customer.functions.ts', () => api)

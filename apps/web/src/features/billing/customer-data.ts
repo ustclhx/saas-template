@@ -217,6 +217,26 @@ export async function customerUsage(
 }
 
 /**
+ * 按 Stripe 结账编号找一天内已处理的结账完成通知里的订阅编号。
+ * 条件与部分索引 webhook_event_stripe_checkout_session_idx 一致（平台与类型写成字面量，规划器才能用上索引）；
+ * 单独导出是为了让集成测试对生产实际生成的查询核对执行计划。
+ */
+export function stripeCheckoutSubscription(db: Database, checkoutSessionId: string) {
+  return db
+    .select({
+      subscription: sql<string | null>`${webhookEvent.payload}->'data'->'object'->>'subscription'`,
+    })
+    .from(webhookEvent)
+    .where(
+      sql`${webhookEvent.provider} = 'stripe' and ${webhookEvent.type} = 'checkout.session.completed'
+        and (${webhookEvent.payload}->'data'->'object'->>'id') = ${checkoutSessionId}
+        and ${webhookEvent.receivedAt} > now() - interval '1 day'
+        and ${webhookEvent.status} = 'processed'`,
+    )
+    .limit(1)
+}
+
+/**
  * 付款回跳页查「这一笔」是否已入账（退款后仍算到过账），只看本空间：
  * - 一次性付款：按平台订单或结账编号（Stripe 结账编号、PayPal 订单）查本空间的购买记录；
  * - Stripe 订阅：只认结账编号，订阅从一天内已处理的 checkout.session.completed 通知取得（不接受页面传来的订阅编号，
@@ -241,21 +261,7 @@ export async function checkoutReceived(
   }
   let providerSubscriptionId: string | undefined
   if (input.provider === 'stripe') {
-    // 条件与部分索引 webhook_event_stripe_checkout_session_idx 一致（平台与类型写成字面量，规划器才能用上索引）
-    const [completed] = await db
-      .select({
-        subscription: sql<
-          string | null
-        >`${webhookEvent.payload}->'data'->'object'->>'subscription'`,
-      })
-      .from(webhookEvent)
-      .where(
-        sql`${webhookEvent.provider} = 'stripe' and ${webhookEvent.type} = 'checkout.session.completed'
-          and (${webhookEvent.payload}->'data'->'object'->>'id') = ${input.providerRef}
-          and ${webhookEvent.receivedAt} > now() - interval '1 day'
-          and ${webhookEvent.status} = 'processed'`,
-      )
-      .limit(1)
+    const [completed] = await stripeCheckoutSubscription(db, input.providerRef)
     providerSubscriptionId = completed?.subscription ?? undefined
   } else providerSubscriptionId = input.subscriptionId
   if (!providerSubscriptionId) return false
