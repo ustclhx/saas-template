@@ -190,6 +190,8 @@ seed 会 upsert 示例套餐，不能当成不会覆盖配置的只读操作。�
 `apps/web/e2e-live/` 是真实 Stripe 测试模式的 Playwright 用例（`playwright.stripe.config.ts`），覆盖上表「首付与回跳」的 Stripe 月付：从 `/pricing` 进入、托管结账页测试卡付款、回跳，并核对付款 `initial:succeeded`、唯一的订阅积分批次与订阅 active。托管结账页的操作封装在 `e2e-live/stripe-checkout.ts`，其他 Stripe 场景复用。
 
 - 本地：在 Orca worktree 中执行 `pnpm --filter @saas/web test:e2e:stripe`。需要根目录 `.env.local` 的测试凭据和已登录的 Stripe CLI，`STRIPE_WEBHOOK_SECRET` 与 `stripe listen --print-secret` 一致；只连接 worktree 隔离库。
+  - 本地数据库要先迁移并上架目录：`pnpm --filter @saas/db db:migrate`、`pnpm billing:seed`、`BILLING_SYNC_MODE=test pnpm billing:sync`。未登录 Stripe CLI 时把测试密钥经环境变量 `STRIPE_API_KEY` 传给命令。
+  - **2026-12-07 起本地跑不通**：`stripe listen` 只能按账户默认版本或 `--latest` 推送事件，CLI 1.53.1 的 `--latest` 已是 `2026-11-18.endive`，与代码锁定的 `STRIPE_API_VERSION`（`2026-09-30.endive`）不同，本地回调全部按版本不符拒收（500），付款不入账。在 staging 跑（staging 端点固定为锁定版本），或升级 `STRIPE_API_VERSION` 后再在本地跑。同日实测 Stripe 托管结账页把整个付款表单放进一层 iframe，`e2e-live/stripe-checkout.ts` 已兼容新旧两版。
 - staging：设置 `STAGING_URL` 与 `STAGING_READONLY_DATABASE_URL`（必须是 `readonly` 账号）后执行同一命令。不启动本地服务和 `stripe listen`，回调由 Stripe 投递到 staging 登记的 webhook；用例只读核对数据库。
 
 当前线上 Worker 已连接 Neon，使用同一受保护文件中的 readonly 直连配置执行 staging 用例；以后变更绑定时仍需核对线上 Worker 与只读查询指向同一目标库：

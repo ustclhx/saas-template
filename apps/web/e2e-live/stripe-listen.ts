@@ -26,7 +26,8 @@ export default async function globalSetup() {
     [
       'listen',
       // 账号默认 API 版本（2026-08-26.dahlia）与代码锁定的 2026-09-30.endive 不同，默认格式的事件会被拒收；
-      // CLI 1.53 的 --latest 即 endive。升级 CLI 后若最新版本前移，需同步核对。
+      // CLI 1.53 的 --latest 曾是 2026-09-30.endive；2026-12-07 实测已前移到 2026-11-18.endive，本地回调会被拒收，
+      // 见 docs/runbooks/p2-payment-integration.md「Stripe 首付自动化用例」。
       '--latest',
       '--events',
       STRIPE_EVENTS.join(','),
