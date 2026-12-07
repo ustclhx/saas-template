@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { plan } from '@saas/db'
@@ -283,7 +284,25 @@ const SCRIPT = fileURLToPath(new URL('./sync-stripe-live.ts', import.meta.url))
 const FAKE_SECRET = 'Fict1onalPass'
 const FAKE_HOST = 'secret-db.internal.example'
 const nested = `postgres://leak:${FAKE_SECRET}@${FAKE_HOST}:5432/prod`
-const TEST_SYNC_SCRIPT = fileURLToPath(new URL('./sync.ts', import.meta.url))
+const BILLING_DIR = fileURLToPath(new URL('..', import.meta.url))
+/** 按 package.json 里 sync 的实际命令跑测试模式入口（工作目录与 pnpm 运行时一致），不另拼参数 */
+function runSyncEntry(env) {
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const [command, ...args] = manifest.scripts.sync.split(' ')
+  assert.equal(command, 'node')
+  const result = spawnSync(process.execPath, args, {
+    cwd: BILLING_DIR,
+    env: { PATH: process.env.PATH, ...env },
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  return {
+    status: result.status,
+    out: `${result.stdout}\n${result.stderr}`,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  }
+}
 const PROBE_SCRIPT = fileURLToPath(new URL('./test/sync-stripe-live-probe.ts', import.meta.url))
 function runCli(env, script = SCRIPT) {
   const result = spawnSync(process.execPath, ['--experimental-strip-types', script], {
@@ -390,44 +409,43 @@ test('命令行收尾：某一步 Stripe 请求失败，按字段校验编号，
 })
 
 test('测试模式命令：失败时只打印安全的固定文本并以非零状态退出，不打印原始异常和 cause', () => {
-  const { status, out, stderr } = runCli(
-    {
-      BILLING_SYNC_MODE: 'test',
-      STRIPE_SECRET_KEY: 'sk_test_offline',
-      PAYPAL_CLIENT_ID: 'offline',
-      PAYPAL_CLIENT_SECRET: 'offline',
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: `postgres://leak:${FAKE_SECRET}@127.0.0.1:1/myapp`,
-    },
-    TEST_SYNC_SCRIPT,
-  )
+  const { status, out, stderr } = runSyncEntry({
+    BILLING_SYNC_MODE: 'test',
+    STRIPE_SECRET_KEY: 'sk_test_offline',
+    PAYPAL_CLIENT_ID: 'offline',
+    PAYPAL_CLIENT_SECRET: 'offline',
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: `postgres://leak:${FAKE_SECRET}@127.0.0.1:1/myapp`,
+  })
   assert.equal(status, 1)
   assert.equal(stderr.trim(), 'Billing sync failed')
   assertNoLeak(out, '127.0.0.1', 'ECONNREFUSED', 'cause')
 })
 
-test('测试模式命令：子进程用例与 package.json 的实际入口一致；本地环境文件是目录或读不了时只打印固定文本', async () => {
-  const { readFileSync, mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs')
+test('测试模式命令：按实际入口运行，根目录 .env.local 是目录时只打印固定文本并以 1 退出', (t) => {
+  const envFile = fileURLToPath(new URL('../../../.env.local', import.meta.url))
+  // 本机已有真实 .env.local 时不动它，跳过；CI 与干净工作区没有这个文件，临时建成目录再删掉
+  if (existsSync(envFile)) return t.skip('a real .env.local exists in this checkout')
+  mkdirSync(envFile)
+  try {
+    const { status, stdout, stderr } = runSyncEntry({})
+    assert.equal(status, 1)
+    assert.equal(stdout, '')
+    assert.equal(
+      stderr,
+      'Could not read .env.local; make it a readable KEY=value file or remove it\n',
+    )
+  } finally {
+    rmdirSync(envFile)
+  }
+})
+
+test('读本地环境文件：不存在跳过，已在进程环境里的变量不被文件覆盖', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  // 子进程用例直接跑这条命令；入口若改回 node 参数读环境文件，这里会失败
-  assert.equal(manifest.scripts.sync, 'node --experimental-strip-types scripts/sync.ts')
-  const { loadOptionalEnvFile, failureLines: lines } = await import('./sync-failure.ts')
+  const { loadOptionalEnvFile } = await import('./sync-failure.ts')
   const dir = mkdtempSync(join(tmpdir(), 'billing-env-'))
   loadOptionalEnvFile(join(dir, 'missing.env'))
-  const asDir = join(dir, 'as-dir.env')
-  mkdirSync(asDir)
-  const error = (() => {
-    try {
-      loadOptionalEnvFile(asDir)
-    } catch (caught) {
-      return caught
-    }
-  })()
-  assert.deepEqual(lines(error, 'Billing sync failed'), [
-    'Could not read .env.local; make it a readable KEY=value file or remove it',
-  ])
-  // 已在进程环境里的变量不被文件覆盖
   const file = join(dir, 'ok.env')
   writeFileSync(file, 'BILLING_ENV_PROBE=from-file\n')
   process.env.BILLING_ENV_PROBE = 'preset'
@@ -437,16 +455,13 @@ test('测试模式命令：子进程用例与 package.json 的实际入口一致
 })
 
 test('测试模式命令：连接串端口无效（客户端初始化就失败）时同样只打印固定文本，不回显连接串', () => {
-  const { status, out, stderr } = runCli(
-    {
-      BILLING_SYNC_MODE: 'test',
-      STRIPE_SECRET_KEY: 'sk_test_offline',
-      PAYPAL_CLIENT_ID: 'offline',
-      PAYPAL_CLIENT_SECRET: 'offline',
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: `postgres://leak:${FAKE_SECRET}@127.0.0.1:99999999/myapp`,
-    },
-    TEST_SYNC_SCRIPT,
-  )
+  const { status, out, stderr } = runSyncEntry({
+    BILLING_SYNC_MODE: 'test',
+    STRIPE_SECRET_KEY: 'sk_test_offline',
+    PAYPAL_CLIENT_ID: 'offline',
+    PAYPAL_CLIENT_SECRET: 'offline',
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: `postgres://leak:${FAKE_SECRET}@127.0.0.1:99999999/myapp`,
+  })
   assert.equal(status, 1)
   assert.equal(stderr.trim(), 'Billing sync failed')
   assertNoLeak(out, '127.0.0.1', 'ERR_INVALID_URL', '99999999')
