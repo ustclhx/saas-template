@@ -1,4 +1,5 @@
 import { expect, type FrameLocator, type Locator, type Page } from '@playwright/test'
+import { message } from '../e2e/fixtures.ts'
 import { chooseOption } from '../e2e/select.ts'
 
 // Stripe 托管结账页的操作，供 10.1 与 staging 的 11.1 场景复用。
@@ -14,11 +15,17 @@ export const STRIPE_TEST_CARDS = {
  */
 export async function startStripeCheckout(page: Page, slug: string, price: RegExp) {
   await page.goto(`/app/${slug}/billing`)
-  await chooseOption(page.getByRole('combobox', { name: 'Payment method', exact: true }), {
-    value: 'stripe',
-  })
-  await chooseOption(page.getByRole('combobox', { name: 'Plan', exact: true }), price)
-  await page.getByRole('button', { name: 'Continue to checkout' }).click()
+  await chooseOption(
+    page.getByRole('combobox', { name: message('billing_page_payment_method'), exact: true }),
+    {
+      value: 'stripe',
+    },
+  )
+  await chooseOption(
+    page.getByRole('combobox', { name: message('billing_page_plan'), exact: true }),
+    price,
+  )
+  await page.getByRole('button', { name: message('billing_page_checkout') }).click()
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 })
 }
 
@@ -106,9 +113,12 @@ export async function payOnStripeCheckout(
  */
 export async function buyPackOnStripe(page: Page, slug: string, pack: RegExp) {
   await page.goto(`/app/${slug}/billing`)
-  await chooseOption(page.getByRole('combobox', { name: 'Payment method', exact: true }), {
-    value: 'stripe',
-  })
+  await chooseOption(
+    page.getByRole('combobox', { name: message('billing_page_payment_method'), exact: true }),
+    {
+      value: 'stripe',
+    },
+  )
   const packs = page.getByRole('region', { name: 'Buy credit packs' })
   await packs.getByRole('button', { name: pack }).click()
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 })
@@ -122,17 +132,22 @@ export async function expectBillingReturn(page: Page, slug: string) {
 
 /** 已有 Stripe 订阅时在账单页选择目标报价并点击 Change plan，返回所选 plan_price id */
 export async function chooseChange(page: Page, price: RegExp, notice?: RegExp) {
-  await chooseOption(page.getByRole('combobox', { name: 'Payment method', exact: true }), {
-    value: 'stripe',
-  })
+  await chooseOption(
+    page.getByRole('combobox', { name: message('billing_page_payment_method'), exact: true }),
+    {
+      value: 'stripe',
+    },
+  )
   const planPriceId = await chooseOption(
-    page.getByRole('combobox', { name: 'Plan', exact: true }),
+    page.getByRole('combobox', { name: message('billing_page_plan'), exact: true }),
     price,
   )
   if (!planPriceId) throw new Error('Plan-change acceptance target price is missing')
   // 周期变更须在确认前展示生效时间说明
   if (notice) await expect(page.getByText(notice)).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Change plan', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: 'Change plan', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: message('billing_page_change_plan'), exact: true }),
+  ).toBeEnabled()
+  await page.getByRole('button', { name: message('billing_page_change_plan'), exact: true }).click()
   return planPriceId
 }

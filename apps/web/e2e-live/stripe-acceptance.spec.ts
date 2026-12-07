@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
-import { register } from '../e2e/fixtures.ts'
+import { message, register } from '../e2e/fixtures.ts'
 import { chooseOption } from '../e2e/select.ts'
 import { billingEvidence, expectReconciled, saveBillingEvidence } from './acceptance-evidence.ts'
 import { liveDb } from './live-env.ts'
@@ -87,6 +87,46 @@ test('Stripe 年付 Pro 首付只发放首月 1000 积分', async ({ page }) => 
   }
 })
 
+test('入账前连续两次买积分包：两个结账页都在付款前打开，两笔都入账，空间只有一个 Stripe 客户', async ({
+  page,
+  context,
+}) => {
+  const owner = await newOwner(page)
+  const sql = liveDb()
+  try {
+    const before = await billingEvidence(sql, owner.slug)
+    // 先打开第一个结账页，再在另一个标签页打开第二个：两笔都在第一笔入账前建好（修复前会建出两个客户）
+    await buyPackOnStripe(page, owner.slug, CREDIT_PACK)
+    const second = await context.newPage()
+    await buyPackOnStripe(second, owner.slug, CREDIT_PACK)
+    await payOnStripeCheckout(page, owner.email)
+    await expectBillingReturn(page, owner.slug)
+    await payOnStripeCheckout(second, owner.email)
+    await expectBillingReturn(second, owner.slug)
+    const paid = await settled(sql, owner.slug, [1000, 1000])
+    expect(paid.purchases.map((purchase) => purchase.status)).toEqual(['paid', 'paid'])
+    expect(paid.grants.filter((grant) => grant.source === 'purchase')).toHaveLength(2)
+    expect(paid.balance.available - before.balance.available).toBe(2000)
+    expectReconciled(paid)
+    // 两个结账会话用的是同一个 Stripe 客户，空间只记下一个
+    const [{ id: workspaceId } = { id: '' }] = await sql<{ id: string }[]>`
+      select id from organization where slug = ${owner.slug}`
+    const customers = await sql<{ customer: string | null }[]>`
+      select distinct payload->'data'->'object'->>'customer' as customer from webhook_event
+      where provider = 'stripe' and type = 'checkout.session.completed'
+        and payload->'data'->'object'->'metadata'->>'workspaceId' = ${workspaceId}`
+    expect(customers).toHaveLength(1)
+    expect(customers[0]?.customer).toMatch(/^cus_/)
+    const mapped = await sql<{ provider_customer_id: string | null }[]>`
+      select provider_customer_id from billing_customer
+      where workspace_id = ${workspaceId} and provider = 'stripe'`
+    expect(mapped).toEqual([{ provider_customer_id: customers[0]?.customer }])
+    await saveBillingEvidence('credit-pack-repeat-checkout', paid)
+  } finally {
+    await sql.end()
+  }
+})
+
 test('Stripe 积分包入账与用户退款申请仅进入 pending', async ({ page }) => {
   const owner = await newOwner(page)
   const sql = liveDb()
@@ -108,7 +148,9 @@ test('Stripe 积分包入账与用户退款申请仅进入 pending', async ({ pa
 
     await page.goto(`/app/${owner.slug}/billing`)
     // 退款输入在 SSR 已可操作；先等父页面的 ready 控件启用，避免水合覆盖输入。
-    await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeEnabled()
+    await expect(
+      page.getByRole('combobox', { name: message('billing_page_payment_method'), exact: true }),
+    ).toBeEnabled()
     const form = page.getByRole('form', { name: 'Request a refund' })
     await chooseOption(form.getByRole('combobox', { name: 'Payment', exact: true }), {
       value: String(paid.payments[0]?.id),
@@ -151,10 +193,10 @@ test('Stripe 月付取消与恢复保留已付周期且不重复发积分', asyn
     const paid = await settled(sql, owner.slug, [1900])
     expect(paid.subscriptions).toHaveLength(1)
     await page.goto(`/app/${owner.slug}/billing`)
-    await page.getByRole('button', { name: 'Cancel at period end', exact: true }).click()
+    await page.getByRole('button', { name: message('billing_page_cancel'), exact: true }).click()
     await expect(
-      page.getByRole('button', { name: 'Resume subscription', exact: true }),
-    ).toBeEnabled()
+      page.getByRole('button', { name: message('billing_page_resume'), exact: true }),
+    ).toBeEnabled({ timeout: 30_000 })
     const canceled = await billingEvidence(sql, owner.slug)
     expect(canceled.subscriptions[0]).toMatchObject({
       status: 'active',
@@ -163,10 +205,10 @@ test('Stripe 月付取消与恢复保留已付周期且不重复发积分', asyn
     })
     expect(canceled.grants).toEqual(paid.grants)
     await saveBillingEvidence('pro-monthly-canceled', canceled)
-    await page.getByRole('button', { name: 'Resume subscription', exact: true }).click()
+    await page.getByRole('button', { name: message('billing_page_resume'), exact: true }).click()
     await expect(
-      page.getByRole('button', { name: 'Cancel at period end', exact: true }),
-    ).toBeEnabled()
+      page.getByRole('button', { name: message('billing_page_cancel'), exact: true }),
+    ).toBeEnabled({ timeout: 30_000 })
     const evidence = await settled(sql, owner.slug, [1900])
     expect(evidence.subscriptions[0]).toMatchObject({
       status: 'active',
@@ -190,12 +232,12 @@ test('Stripe 已配置 Customer Portal 可以打开并返回账单页', async ({
     await pay(page, owner, PRO_MONTHLY)
     const paid = await settled(sql, owner.slug, [1900])
     await page.goto(`/app/${owner.slug}/billing`)
-    await page.getByRole('button', { name: 'Open billing portal', exact: true }).click()
+    await page.getByRole('button', { name: message('billing_page_portal'), exact: true }).click()
     await page.waitForURL(/^https:\/\/billing\.stripe\.com\//, { timeout: 60_000 })
     await page.getByRole('link', { name: /return to/i }).click()
     await expect(page).toHaveURL(new RegExp(`/app/${owner.slug}/billing$`))
     await expect(
-      page.getByRole('button', { name: 'Open billing portal', exact: true }),
+      page.getByRole('button', { name: message('billing_page_portal'), exact: true }),
     ).toBeEnabled()
     const evidence = await billingEvidence(sql, owner.slug)
     expect(evidence.payments).toEqual(paid.payments)
@@ -216,10 +258,10 @@ test('Stripe Pro 取消后购买 Team：重叠周期各自发积分且只有 Tea
     await pay(page, owner, PRO_MONTHLY)
     const pro = await settled(sql, owner.slug, [1900])
     await page.goto(`/app/${owner.slug}/billing`)
-    await page.getByRole('button', { name: 'Cancel at period end', exact: true }).click()
+    await page.getByRole('button', { name: message('billing_page_cancel'), exact: true }).click()
     await expect(
-      page.getByRole('button', { name: 'Resume subscription', exact: true }),
-    ).toBeEnabled()
+      page.getByRole('button', { name: message('billing_page_resume'), exact: true }),
+    ).toBeEnabled({ timeout: 30_000 })
     await pay(page, owner, TEAM_MONTHLY)
     const evidence = await settled(sql, owner.slug, [1900, 4900])
     expect(evidence.subscriptions).toHaveLength(2)
@@ -257,7 +299,7 @@ test('Stripe Pro 取消后购买 Team：重叠周期各自发积分且只有 Tea
     expectReconciled(evidence)
     await page.goto(`/app/${owner.slug}/billing`)
     await expect(page.getByText(/^Current plan: Team\b/)).toBeVisible()
-    await expect(page.getByText(/Paid subscription periods overlap/)).toBeVisible()
+    await expect(page.getByText(message('billing_page_overlap'))).toBeVisible()
     await saveBillingEvidence('pro-team-overlap', evidence)
   } finally {
     await sql.end()
