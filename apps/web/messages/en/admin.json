@@ -381,7 +381,7 @@
   "admin_refund_status_rejected": "Rejected",
   "admin_refund_status_unknown": "Unknown",
   "admin_refund_action_done": "Done. Status: {status}.",
-  "admin_refund_email_queued": "Send requested. If already sent for this status, it won't be sent again.",
+  "admin_refund_email_queued": "Done. An email for this status will be sent if not already submitted. Otherwise, it won't be retried.",
   "admin_refund_error_already_approved": "This payment already has an approved refund that hasn't been completed. Finish that one first.",
   "admin_refund_error_already_decided": "This request was already handled and can't be changed. See the current status above.",
   "admin_refund_error_not_approved": "Only approved requests can be marked as complete.",

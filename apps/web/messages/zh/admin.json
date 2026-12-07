@@ -381,7 +381,7 @@
   "admin_refund_status_rejected": "已拒绝",
   "admin_refund_status_unknown": "未知",
   "admin_refund_action_done": "操作已完成。当前状态：{status}。",
-  "admin_refund_email_queued": "已提交发送；当前状态的邮件若已发过，不会重复发送。",
+  "admin_refund_email_queued": "已处理。当前状态的邮件如未提交过发送，将会发出；已提交过的不会重发。",
   "admin_refund_error_already_approved": "这笔付款已有已批准但未完成的退款，请先处理。",
   "admin_refund_error_already_decided": "这笔申请已处理，无法更改，请查看上方当前状态。",
   "admin_refund_error_not_approved": "只有已批准的申请才能标记退款完成。",

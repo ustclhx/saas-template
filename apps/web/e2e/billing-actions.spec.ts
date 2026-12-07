@@ -214,12 +214,12 @@ for (const realSubmission of [true, false])
             message('admin_refund_status_approved'),
           ),
         )
-        await expect(
-          article.getByText(
-            `${message('admin_status_inline')} ${message('admin_refund_status_approved')}`,
-            { exact: false },
-          ),
-        ).toBeVisible()
+        // 区分大小写：卡片状态段落里是「Approved」这样的文字，不是状态值 approved
+        const statusLine = article.getByText(message('admin_status_inline'), { exact: false })
+        await expect(statusLine).toContainText(
+          `${message('admin_status_inline')} ${message('admin_refund_status_approved')}`,
+        )
+        await expect(statusLine).not.toContainText(/\bapproved\b/)
         expect(calls).toEqual([
           {
             providerPaymentId: paymentId,

@@ -27,9 +27,25 @@ describe('后台退款页结果提示', () => {
     for (const code of CODES) expect(adminRefundErrorMessage(code)).not.toContain(code)
     expect(adminRefundErrorMessage('BILLING_UNAVAILABLE')).toBe(m.admin_refund_error_unavailable())
     expect(adminRefundErrorMessage('SOMETHING_NEW')).toBe(m.admin_refund_error_unavailable())
-    expect(adminRefundErrorMessage('REFUND_ALREADY_SETTLED')).toBe(
-      m.admin_refund_error_already_decided(),
-    )
+  })
+
+  it('每个已知错误码对应自己的说明', () => {
+    const expected: Record<string, string> = {
+      REFUND_ALREADY_APPROVED: m.admin_refund_error_already_approved(),
+      REFUND_DECISION_IMMUTABLE: m.admin_refund_error_already_decided(),
+      REFUND_ALREADY_SETTLED: m.admin_refund_error_already_decided(),
+      REFUND_NOT_APPROVED: m.admin_refund_error_not_approved(),
+      REFUND_NOT_REVIEWED: m.admin_refund_error_not_reviewed(),
+      MANUAL_REFUND_NOT_ALLOWED: m.admin_refund_error_manual_not_allowed(),
+      PAYMENT_NOT_REFUNDABLE: m.admin_refund_error_not_refundable(),
+      INVALID_REFUND_AMOUNT: m.admin_refund_error_invalid_input(),
+      INVALID_REFUND_INPUT: m.admin_refund_error_invalid_input(),
+      REFUND_CONTACT_UNAVAILABLE: m.admin_refund_error_contact_cleared(),
+      BILLING_UNAVAILABLE: m.admin_refund_error_unavailable(),
+      SOMETHING_NEW: m.admin_refund_error_unavailable(),
+    }
+    for (const [code, text] of Object.entries(expected))
+      expect(adminRefundErrorMessage(code), code).toBe(text)
   })
 
   it('成功提示与状态用文字，不显示状态值；重发邮件单独说明', () => {
@@ -40,7 +56,19 @@ describe('后台退款页结果提示', () => {
       m.admin_refund_action_done({ status: m.admin_refunded() }),
     )
     expect(adminRefundDoneMessage('email_queued')).toBe(m.admin_refund_email_queued())
-    for (const status of ['pending', 'approved', 'rejected', 'refunded', 'weird'])
-      expect(adminRefundStatusLabel(status)).not.toBe(status)
+    expect(
+      Object.fromEntries(
+        ['pending', 'approved', 'rejected', 'refunded', 'weird'].map((status) => [
+          status,
+          adminRefundStatusLabel(status),
+        ]),
+      ),
+    ).toEqual({
+      pending: m.admin_refund_status_pending(),
+      approved: m.admin_refund_status_approved(),
+      rejected: m.admin_refund_status_rejected(),
+      refunded: m.admin_refunded(),
+      weird: m.admin_refund_status_unknown(),
+    })
   })
 })
