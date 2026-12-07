@@ -23,7 +23,7 @@ breaking: true
 
 ## 必须执行的动作
 
-1. 部署前在 Stripe 后台（开发人员 → API 密钥）核对每个环境（测试、预发、生产）的受限密钥：Customers 一项必须是「写」，没有就加上。用 `sk_` 完整密钥的跳过。（适用：billing-enabled=true）官方说明：[受限 API 密钥](https://docs.stripe.com/keys/restricted-api-keys) · [Create a customer](https://docs.stripe.com/api/customers/create)，2026-12-07 核对。
+1. 部署前在 Stripe 后台（开发人员 → API 密钥）核对每个环境（测试、预发、生产）的受限密钥：Customers 一项必须是「写」，没有就加上。用 `sk_` 完整密钥的跳过。官方说明：[受限 API 密钥](https://docs.stripe.com/keys/restricted-api-keys) · [Create a customer](https://docs.stripe.com/api/customers/create)，2026-12-07 核对。（适用：billing-enabled=true; billing=stripe）
 2. 自己改过 `createCheckout` 或 Stripe 结账参数的项目：保留「结账前先建并记下客户、结账带 `customer`」这段，不要回退成 `customer_email`。
 3. 修复前已经卡住的付款（入账失败、错误为 `Billing customer association mismatch`）：部署后在管理后台的 Webhook 记录里重放那条失败的事件，或等 Stripe 自动重投，入账后核对积分。
 

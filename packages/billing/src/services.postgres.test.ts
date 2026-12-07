@@ -343,6 +343,130 @@ describe('trusted billing services on PostgreSQL', () => {
     expect(await subs()).toHaveLength(2)
   })
 
+  it('同一空间两个 Stripe 客户：积分包（客户 A）与订阅（客户 B）依次入账都到账，默认客户仍为 A，订阅门户打开 B', async () => {
+    const now = new Date()
+    remote = {
+      ...remote,
+      providerCustomerId: 'cus_B',
+      currentPeriodStart: now,
+      currentPeriodEnd: new Date(now.getTime() + 30 * 86_400_000),
+    }
+    const pack = id(),
+      packPrice = id()
+    extraPlans.push(pack)
+    await db.insert(plan).values({
+      id: pack,
+      key: pack,
+      name: 'Extra credits',
+      type: 'credit_pack',
+      credits: 100,
+      creditExpiryDays: null,
+      sort: 100,
+      features: {
+        models: [],
+        maxConcurrentTasks: 1,
+        maxSeats: 1,
+        storageGb: 1,
+        publicApi: false,
+        priorityQueue: false,
+        watermark: false,
+      },
+    })
+    await db.insert(planPrice).values({
+      id: packPrice,
+      planId: pack,
+      provider: 'stripe',
+      providerPriceId: `price_${packPrice}`,
+      interval: null,
+      amount: 500,
+      currency: 'USD',
+    })
+    const orderId = `cs_${id()}`
+    const stripe = ctx.providers.stripe as PaymentProvider
+    stripe.getOrder = vi.fn(
+      async (providerOrderId: string): Promise<OrderSnapshot> => ({
+        providerOrderId,
+        providerCustomerId: 'cus_A',
+        providerPriceId: `price_${packPrice}`,
+        status: 'paid',
+        amount: 500,
+        currency: 'USD',
+        metadata: { workspaceId: ws, userId: uid, planPriceId: packPrice },
+        raw: {},
+      }),
+    )
+    const packPayment: NormalizedEvent = {
+      provider: 'stripe',
+      type: 'payment.succeeded',
+      occurredAt: now,
+      raw: {},
+      payment: {
+        providerPaymentId: `pi_${id()}`,
+        providerOrderId: orderId,
+        providerPriceId: `price_${packPrice}`,
+        kind: 'one_time',
+        period: null,
+        providerCustomerId: 'cus_A',
+        amount: 500,
+        currency: 'USD',
+        paidAt: now,
+        refundedAmount: null,
+        status: 'succeeded',
+        metadata: null,
+        raw: {},
+      },
+    }
+    const subscribed: NormalizedEvent = {
+      provider: 'stripe',
+      type: 'checkout.completed',
+      occurredAt: now,
+      raw: {},
+      providerCheckoutId: `cs_${id()}`,
+      providerCustomerId: 'cus_B',
+      metadata: { workspaceId: ws, userId: uid, planPriceId: sp },
+      mode: 'subscription',
+      providerSubscriptionId: remote.providerSubscriptionId,
+    }
+    const initial: NormalizedEvent = {
+      provider: 'stripe',
+      type: 'payment.succeeded',
+      occurredAt: now,
+      raw: {},
+      payment: {
+        providerPaymentId: `pi_${id()}`,
+        providerSubscriptionId: remote.providerSubscriptionId,
+        providerPriceId: `price_${sp}`,
+        kind: 'initial',
+        period: { start: remote.currentPeriodStart as Date, end: remote.currentPeriodEnd as Date },
+        providerCustomerId: 'cus_B',
+        amount: 1000,
+        currency: 'USD',
+        paidAt: now,
+        refundedAmount: null,
+        status: 'succeeded',
+        metadata: null,
+        raw: {},
+      },
+    }
+    for (const event of [packPayment, subscribed, initial]) {
+      const prepared = await prepareBillingEvents([event], db, ctx.providers)
+      await db.transaction((tx) => applyBillingEvent(tx, event, prepared))
+    }
+    expect(await db.select().from(payment).where(eq(payment.workspaceId, ws))).toHaveLength(2)
+    const grants = await db.select().from(creditGrant).where(eq(creditGrant.workspaceId, ws))
+    expect(grants.map((g) => g.amount).sort((a, b) => a - b)).toEqual([10, 100])
+    expect(
+      await db.select().from(billingCustomer).where(eq(billingCustomer.workspaceId, ws)),
+    ).toEqual([expect.objectContaining({ providerCustomerId: 'cus_A' })])
+    const [sub] = await subs()
+    expect(sub?.providerSubscriptionId).toBe(remote.providerSubscriptionId)
+    await getPortalUrl(ctx, {
+      ...actor(),
+      subscriptionId: sub?.id as string,
+      returnUrl: 'https://example.test/billing',
+    })
+    expect(stripe.getPortalUrl).toHaveBeenCalledWith('cus_B', 'https://example.test/billing')
+  })
   it('Stripe subscription and credit-pack payments coexist without cancellation or duplicate grants', async () => {
     const now = new Date()
     remote = {
