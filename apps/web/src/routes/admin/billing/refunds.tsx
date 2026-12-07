@@ -22,6 +22,11 @@ import {
   reviewAdminRefund,
 } from '../../../features/billing/admin.functions.ts'
 import { adminMoney } from '../../../features/billing/admin-display.ts'
+import {
+  adminRefundDoneMessage,
+  adminRefundErrorMessage,
+  adminRefundStatusLabel,
+} from '../../../features/billing/admin-refund-messages.ts'
 import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
@@ -94,9 +99,7 @@ function Refund({ row }: { row: RefundRow }) {
       // 取消验证：未执行，已填写的金额与备注保留
       if (isStepUpCancelled(result)) return
       setMessage(
-        result.ok
-          ? result.status
-          : m.admin_action_unavailable_the_decision_may_already_be_saved({ error: result.error }),
+        result.ok ? adminRefundDoneMessage(result.status) : adminRefundErrorMessage(result.error),
       )
       await router.invalidate()
     } catch {
@@ -128,7 +131,7 @@ function Refund({ row }: { row: RefundRow }) {
           <Link to="/admin/workspaces/$id" params={{ id: row.workspaceId }} className="underline">
             {row.workspaceId}
           </Link>{' '}
-          · {row.provider} {m.admin_status_inline()} {row.status}
+          · {row.provider} {m.admin_status_inline()} {adminRefundStatusLabel(row.status)}
         </p>
         <p>
           {m.admin_reason_label()} {row.reason}
