@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
 
 // 启动 `stripe listen` 把测试模式回调转发到本地 web，等待 Ready 后再开始测试；结束时只停止自己启动的进程。
-// 需要已登录的 Stripe CLI（stripe login），且根目录 .env.local 的 STRIPE_WEBHOOK_SECRET 与
+// 需要已登录的 Stripe CLI（stripe login），或提供同一测试账号的 STRIPE_API_KEY；且根目录 .env.local 的 STRIPE_WEBHOOK_SECRET 与
 // `stripe listen --print-secret` 一致（本地回调用该 secret 验签）。
 // 与 normalizeStripeEvent 支持的快照事件一致（docs/runbooks/p2-payment-integration.md §3）
 const STRIPE_EVENTS = [

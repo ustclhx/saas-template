@@ -66,7 +66,7 @@ export async function payOnStripeCheckout(
     (await emailBox.isVisible().catch(() => false)) &&
     (await emailBox.isEditable({ timeout: 2_000 }).catch(() => false))
   )
-    await emailBox.fill(email)
+    await emailBox.fill(email, { timeout: 2_000 })
   const field = (name: RegExp, placeholder: string | RegExp) =>
     form.getByRole('textbox', { name }).or(form.getByPlaceholder(placeholder)).first()
   // 卡号输入后 Stripe 会格式化并跳焦点：逐项填写并确认值留住了，没留住就重填
@@ -91,7 +91,7 @@ export async function payOnStripeCheckout(
     (await saveInfo.isVisible().catch(() => false)) &&
     (await saveInfo.isChecked({ timeout: 2_000 }).catch(() => false))
   )
-    await saveInfo.uncheck()
+    await saveInfo.uncheck({ timeout: 2_000 })
   // 提交按钮：旧版有固定 testid；新版按钮名为 Subscribe / Pay（不能匹配到「Pay securely with Link」）
   await form
     .getByTestId('hosted-payment-submit-button')
