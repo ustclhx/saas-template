@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -185,6 +185,23 @@ test('parseUpgradeDoc returns conditional and unconditional ordered actions', ()
   assert.deepEqual(parsed.actions[0].conditions, { target: 'selfhost', 'billing-enabled': 'true' })
   assert.deepEqual(parsed.actions[1].conditions, {})
   assert.match(parsed.actions[0].text, /配置绑定/)
+})
+
+test('pending upgrade drafts pass the release parser once version fields are filled', () => {
+  // 草稿发版时原样并入正式说明：现在就按发布校验解析，格式错（如动作节里写了小标题、适用条件不在句末）在合并前就失败
+  const dir = fileURLToPath(new URL('../docs/upgrades/', import.meta.url))
+  const drafts = readdirSync(dir).filter((name) => name.endsWith('-draft.md'))
+  for (const name of drafts) {
+    const text = readFileSync(path.join(dir, name), 'utf8')
+      .replace('<由协调者发版时确定>', '0.99.0')
+      .replace('<上一模板版本>', '0.98.0')
+      .replace('YYYY-MM-DD', '2026-01-01')
+    assert.deepEqual(
+      parseUpgradeDoc(text).errors,
+      [],
+      `${name} 不符合升级说明格式，按 docs/upgrades/_template.md 改`,
+    )
+  }
 })
 
 test('release helpers sort SemVer and select only releases inside the commit interval', (t) => {

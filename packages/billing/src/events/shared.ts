@@ -161,8 +161,6 @@ export async function customer(
     .where(
       and(eq(billingCustomer.workspaceId, workspaceId), eq(billingCustomer.provider, provider)),
     )
-  if (existing?.providerCustomerId && customerId && existing.providerCustomerId !== customerId)
-    throw new Error('Billing customer association mismatch')
   if (customerId) {
     const [other] = await tx
       .select()
@@ -176,6 +174,10 @@ export async function customer(
       )
     if (other) throw new Error('Billing customer already associated')
   }
+  // 空间已记下另一个客户（这个客户没有记在别的空间名下）：修复前入账前连续结账会让 Stripe 给同一空间建出第二个客户。
+  // 付款按元数据或已有关联归到空间，照常入账；空间仍用已记下的客户（门户等），不改写。
+  if (existing?.providerCustomerId && customerId && existing.providerCustomerId !== customerId)
+    return
   if (!existing)
     await tx
       .insert(billingCustomer)

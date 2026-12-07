@@ -193,7 +193,7 @@ describe('Stripe checkout and transport', () => {
       })
       const request = mock.requests[0]
       expect(request?.headers.get('stripe-version')).toBe(STRIPE_API_VERSION)
-      expect(request?.headers.get('idempotency-key')).toBe(`v2:${input.idempotencyKey}`)
+      expect(request?.headers.get('idempotency-key')).toBe(`v3:${input.idempotencyKey}`)
       expect(request?.body.get('mode')).toBe(mode === 'one_time' ? 'payment' : mode)
       expect(request?.body.get('managed_payments[enabled]')).toBe('false')
       expect(request?.body.get('adaptive_pricing[enabled]')).toBe('false')
@@ -239,7 +239,7 @@ describe('Stripe checkout and transport', () => {
     expect(first.providerRef).toBe('cs_new_version')
     expect(await operations.createCheckout(input)).toEqual(first)
     expect(requests).toHaveLength(2)
-    expect(requests[0]?.key).toBe(`v2:${oldKey}`)
+    expect(requests[0]?.key).toBe(`v3:${oldKey}`)
     expect(requests[1]).toEqual(requests[0])
   })
 
@@ -275,6 +275,50 @@ describe('Stripe checkout and transport', () => {
     expect(parseStripeMetadata({ ...metadata, workspaceId: 'not-uuid' })).toBeNull()
     expect(parseStripeMetadata(metadata)).toEqual(metadata)
     mock.complete()
+  })
+})
+
+describe('结账前建 Stripe 客户', () => {
+  it('创建请求只带按空间不变的参数（幂等键按空间），邮箱随后单独写到客户上', async () => {
+    const created = { id: 'cus_workspace', object: 'customer', email: null }
+    const mock = mockStripe([
+      { method: 'POST', path: '/v1/customers', body: created },
+      { method: 'POST', path: '/v1/customers/cus_workspace', body: created },
+      { method: 'POST', path: '/v1/customers', body: created },
+      { method: 'POST', path: '/v1/customers/cus_workspace', body: created },
+    ])
+    const operations = createStripeOperations(
+      createStripeClient('sk_test_offline_only', mock.fetch),
+      'app-test',
+    )
+    expect(await operations.ensureCustomer({ workspaceId, email: 'one@example.com' })).toBe(
+      'cus_workspace',
+    )
+    // 同一空间的另一位所有者：同一个幂等键、同样的创建参数，得到同一个客户
+    expect(await operations.ensureCustomer({ workspaceId, email: 'two@example.com' })).toBe(
+      'cus_workspace',
+    )
+    const [createA, updateA, createB, updateB] = mock.requests
+    for (const create of [createA, createB]) {
+      expect(create?.headers.get('idempotency-key')).toBe(`saas:customer:${workspaceId}`)
+      expect([...(create?.body.keys() ?? [])].sort()).toEqual([
+        'metadata[app]',
+        'metadata[workspaceId]',
+      ])
+      expect(create?.body.get('metadata[workspaceId]')).toBe(workspaceId)
+    }
+    expect(createB?.body.toString()).toBe(createA?.body.toString())
+    expect(updateA?.body.get('email')).toBe('one@example.com')
+    expect(updateB?.body.get('email')).toBe('two@example.com')
+    mock.complete()
+    await expect(
+      createStripeOperations(createStripeClient('sk_test_offline_only', mock.fetch)).ensureCustomer(
+        {
+          workspaceId: 'not-a-uuid',
+          email: 'buyer@example.com',
+        },
+      ),
+    ).rejects.toThrow('UUID')
   })
 })
 

@@ -475,6 +475,56 @@ describe('billing event consumer on PostgreSQL', () => {
     await expect(apply([paid()])).rejects.toThrow('Invalid active billing price association')
     expect(await payments()).toHaveLength(0)
   })
+  /** 积分包：两笔一次性订单，第二笔带着同一空间的第二个 Stripe 客户（修复前入账前连续结账留下的） */
+  async function twoCustomerOrders() {
+    await db
+      .update(plan)
+      .set({ type: 'credit_pack', creditExpiryDays: 365 })
+      .where(eq(plan.id, planId))
+    await db.update(planPrice).set({ interval: null }).where(eq(planPrice.id, priceId))
+    const secondOrder = `order-${id()}`
+    const secondCustomer = `customer-b-${ws}`
+    vi.mocked(provider.getOrder).mockImplementation(
+      async (ref: string) =>
+        ({
+          providerOrderId: ref,
+          providerCustomerId: ref === secondOrder ? secondCustomer : `customer-${ws}`,
+          providerPriceId: priceId,
+          status: 'paid',
+          amount: 1000,
+          currency: 'USD',
+          metadata: metadata(),
+          raw: {},
+        }) as never,
+    )
+    const first = paid({ kind: 'one_time', providerOrderId: orderId, period: null })
+    const second = paid({
+      kind: 'one_time',
+      providerOrderId: secondOrder,
+      period: null,
+      providerCustomerId: secondCustomer,
+    })
+    return { first, second, secondCustomer }
+  }
+  it('同一空间留下第二个 Stripe 客户：两笔一次性付款都入账，空间仍记第一个客户', async () => {
+    const { first, second } = await twoCustomerOrders()
+    await apply([first])
+    await apply([second])
+    expect(await payments()).toHaveLength(2)
+    expect(await grants()).toHaveLength(2)
+    expect(
+      await db.select().from(billingCustomer).where(eq(billingCustomer.workspaceId, ws)),
+    ).toEqual([expect.objectContaining({ providerCustomerId: `customer-${ws}` })])
+  })
+  it('第二个客户已记在别的空间名下：仍拒绝入账', async () => {
+    const { first, second, secondCustomer } = await twoCustomerOrders()
+    await db
+      .insert(billingCustomer)
+      .values({ workspaceId: otherWs, provider: 'stripe', providerCustomerId: secondCustomer })
+    await apply([first])
+    await expect(apply([second])).rejects.toThrow('Billing customer already associated')
+    expect(await payments()).toHaveLength(1)
+  })
   it('distinct webhook deliveries for one payment grant once, checkout does not grant', async () => {
     await apply([await checkout()])
     expect(await grants()).toHaveLength(0)
