@@ -100,6 +100,22 @@ describe('付款回跳页按这一笔查是否入账', () => {
   it('PayPal 订阅：按回跳带的订阅编号查', async () => {
     expect(await received({ provider: 'paypal', subscriptionId: 'I-PAID' })).toBe(true)
     expect(await received({ provider: 'paypal', subscriptionId: 'I-MISSING' })).toBe(false)
-    expect(await received({ provider: 'stripe', subscriptionId: 'I-PAID' })).toBe(false)
+  })
+  it('Stripe 混传：未匹配的结账编号配上本空间已付款订阅，也不算到账（Stripe 不接受订阅编号）', async () => {
+    expect(
+      await received({
+        provider: 'stripe',
+        providerRef: 'cs_missing',
+        subscriptionId: 'sub_paid',
+      } as never),
+    ).toBe(false)
+  })
+  it('按结账编号找 Stripe 订阅的查询用上部分索引，不顺序扫描通知表', async () => {
+    const sqlText = `explain (format json) select payload->'data'->'object'->>'subscription' from webhook_event where provider = 'stripe' and type = 'checkout.session.completed' and (payload->'data'->'object'->>'id') = 'cs_sub_paid' and received_at > now() - interval '1 day' and status = 'processed' limit 1`
+    const plan = await db.$client.begin(async (tx) => {
+      await tx`set local enable_seqscan = off`
+      return tx.unsafe(sqlText)
+    })
+    expect(JSON.stringify(plan)).toContain('webhook_event_stripe_checkout_session_idx')
   })
 })

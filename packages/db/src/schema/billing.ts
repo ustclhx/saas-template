@@ -309,6 +309,10 @@ export const webhookEvent = pgTable(
   },
   (t) => [
     unique('webhook_event_provider_event_unique').on(t.provider, t.providerEventId),
+    // 付款回跳页按结账编号找 Stripe 订阅：只索引已收到的结账完成通知（结账编号 + 接收时间），避免轮询时全表扫描
+    index('webhook_event_stripe_checkout_session_idx')
+      .on(sql`(${t.payload}->'data'->'object'->>'id')`, t.receivedAt)
+      .where(sql`${t.provider} = 'stripe' and ${t.type} = 'checkout.session.completed'`),
     check('webhook_event_attempts_nonnegative', sql`${t.attempts} >= 0`),
   ],
 )

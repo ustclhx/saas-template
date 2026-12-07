@@ -1,0 +1,1 @@
+CREATE INDEX "webhook_event_stripe_checkout_session_idx" ON "webhook_event" USING btree (("payload"->'data'->'object'->>'id'),"received_at") WHERE "webhook_event"."provider" = 'stripe' and "webhook_event"."type" = 'checkout.session.completed';

@@ -2,15 +2,12 @@ import { Button } from '@saas/ui'
 import { createFileRoute, notFound as featureNotFound, Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
+import { confirmCustomerCheckout } from '../../../features/billing/customer.functions.ts'
+import { PaymentStatus } from '../../../features/billing/payment-status.tsx'
 import {
-  confirmCustomerCheckout,
-  getCheckoutReceipt,
-} from '../../../features/billing/customer.functions.ts'
-import {
-  RETURN_POLL_MS,
-  RETURN_SLOW_MS,
-  returnStatus,
-  shouldPoll,
+  checkoutKey,
+  needsPayPalConfirm,
+  receiptQuery,
 } from '../../../features/billing/return-status.ts'
 import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { compactSearch, optionalEnum, optionalString } from '../../../features/routing/search.ts'
@@ -37,8 +34,7 @@ function BillingReturnPage() {
   const search = Route.useSearch()
   const { slug } = Route.useParams()
   // 同一路由换了一笔结账时整页重新挂载：到账、确认与提示状态都不沿用上一笔
-  const checkout = `${slug}:${search.provider ?? ''}:${search.providerRef ?? search.token ?? ''}:${search.subscription_id ?? ''}`
-  return <BillingReturn key={checkout} />
+  return <BillingReturn key={checkoutKey(slug, search)} />
 }
 function BillingReturn() {
   const search = Route.useSearch()
@@ -50,11 +46,8 @@ function BillingReturn() {
   useEffect(() => setReady(true), [])
   const providerRef = search.providerRef ?? search.token
   // PayPal 订阅回跳也携带 token，但只有一次性订单需要 capture。
-  const canConfirm =
-    search.provider === 'paypal' &&
-    search.canceled !== 'true' &&
-    search.subscription_id === undefined &&
-    Boolean(providerRef)
+  const canConfirm = needsPayPalConfirm(search)
+  const query = receiptQuery(slug, search, confirmed)
   async function confirm() {
     if (!canConfirm || !search.provider || !providerRef) return
     setBusy(true)
@@ -80,15 +73,8 @@ function BillingReturn() {
       <TopbarPageTitle>{m.billing_return_title()}</TopbarPageTitle>
       {search.canceled === 'true' ? (
         <p>{m.billing_return_canceled()}</p>
-      ) : (search.provider === 'stripe' || search.provider === 'paypal') &&
-        (providerRef || search.subscription_id) &&
-        (!canConfirm || confirmed) ? (
-        <PaymentStatus
-          slug={slug}
-          provider={search.provider}
-          {...(providerRef ? { providerRef } : {})}
-          {...(search.subscription_id ? { subscriptionId: search.subscription_id } : {})}
-        />
+      ) : query ? (
+        <PaymentStatus query={query} supportEmail={templateConfig.app.supportEmail} />
       ) : (
         <p>{m.billing_return_pending()}</p>
       )}
@@ -102,70 +88,5 @@ function BillingReturn() {
         {m.billing_return_back()}
       </Link>
     </div>
-  )
-}
-
-/** 按本次结账（或订阅）编号确认是否入账；慢的时候讲清楚不用重复付款、离开也会到账、多久没到找谁 */
-function PaymentStatus({
-  slug,
-  provider,
-  providerRef,
-  subscriptionId,
-}: {
-  slug: string
-  provider: 'stripe' | 'paypal'
-  providerRef?: string
-  subscriptionId?: string
-}) {
-  const [received, setReceived] = useState(false)
-  const [slow, setSlow] = useState(false)
-  useEffect(() => {
-    const openedAt = Date.now()
-    let stopped = false
-    let pollTimer: ReturnType<typeof setTimeout> | undefined
-    // 慢提示单独计时，不等卡住的请求返回
-    const slowTimer = setTimeout(() => setSlow(true), RETURN_SLOW_MS)
-    async function check() {
-      if (stopped || !shouldPoll(openedAt, Date.now())) return
-      try {
-        const result = await getCheckoutReceipt({
-          data: {
-            slug,
-            provider,
-            ...(providerRef ? { providerRef } : {}),
-            ...(subscriptionId ? { subscriptionId } : {}),
-          },
-        })
-        if (stopped) return
-        if (result.received) {
-          setReceived(true)
-          clearTimeout(slowTimer)
-          return
-        }
-      } catch {
-        // 读取失败不打断等待，下一轮再查
-      }
-      if (!stopped) pollTimer = setTimeout(() => void check(), RETURN_POLL_MS)
-    }
-    void check()
-    return () => {
-      stopped = true
-      clearTimeout(slowTimer)
-      if (pollTimer) clearTimeout(pollTimer)
-    }
-  }, [slug, provider, providerRef, subscriptionId])
-  const status = returnStatus(received, slow)
-  if (status === 'received') return <p role="status">{m.billing_return_received()}</p>
-  if (status === 'checking') return <p role="status">{m.billing_return_checking()}</p>
-  const email = templateConfig.app.supportEmail
-  const [before, after = ''] = m.billing_return_slow({ email }).split(email)
-  return (
-    <p role="status">
-      {before}
-      <a className="underline" href={`mailto:${email}`}>
-        {email}
-      </a>
-      {after}
-    </p>
   )
 }

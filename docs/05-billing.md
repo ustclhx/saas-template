@@ -475,10 +475,11 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
   | Subscriptions（含订阅计划 schedules） | 写 | 读订阅；取消、恢复、换套餐、周期末换周期 |
   | Invoices | 读 | 订阅入账读发票、发票行与发票付款（`/v1/invoice_payments`） |
   | Payment Intents | 读 | 积分包入账读付款 |
+  | Prices | 读 | 升档差价入账读价格 |
   | Charges and Refunds | 写 | 读收费（争议），后台退款与退款核对 |
   | Webhook Endpoints | 读 | 只供下面的开收款前核对 |
 
-  价格同步 `billing:sync-stripe-live` 另需 Products、Prices 写（可用单独的密钥）。缺读权限时付款通知处理失败、积分不到账（例如缺 Invoices 读，订阅入账读不了发票）。2026-12-07 核对。[受限密钥](https://docs.stripe.com/keys/restricted-api-keys)
+  价格同步 `billing:sync-stripe-live` 另需 Products 写、Prices 写（可用单独的密钥）。缺读权限时付款通知处理失败、积分不到账（例如缺 Invoices 读，订阅入账读不了发票）。2026-12-07 核对。[受限密钥](https://docs.stripe.com/keys/restricted-api-keys)
 - [ ] 在 Stripe live 环境登记 `https://<生产域名>/api/billing/webhooks/stripe`，订阅 §2 的事件并匹配固定 API 版本（`STRIPE_API_VERSION`，见 `packages/billing/src/stripe/client.ts`）；后台新建端点常常只能选账户默认版本，选不到时用接口建（`POST /v1/webhook_endpoints` 带 `api_version`）。取此 live endpoint 的 signing secret。不要复用 test endpoint 或本地 `stripe listen` secret；签名不通过或事件模式错配都会拒绝入账。
 - [ ] 开收款前、换端点、换签名密钥或换密钥后跑 `pnpm billing:check-stripe-webhook`（环境变量 `STRIPE_SECRET_KEY`、`APP_URL`，只读）：核对通知端点唯一、API 版本与代码锁定一致、事件齐全，并逐项探测上表的读权限；有问题时逐条打印并以 1 退出。
 - [ ] 在 PayPal live 应用取得生产 `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET`，登记 `https://<生产域名>/api/billing/webhooks/paypal` 并订阅 §2 所需事件，将此 live webhook ID 配到两个 Worker 的 `PAYPAL_WEBHOOK_ID`。Sandbox 应用、账号、ID 与当前验收 runbook 保持独立。

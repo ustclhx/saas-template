@@ -193,18 +193,28 @@ export const manageCustomerSubscription = createServerFn({ method: 'POST' })
 export const getCheckoutReceipt = createServerFn({ method: 'GET' })
   .middleware([withBilling, withWorkspace])
   .inputValidator(
-    workspace.extend({
-      provider,
-      providerRef: z.string().min(1).max(255).optional(),
-      subscriptionId: z.string().min(1).max(255).optional(),
-    }),
+    // Stripe 只收结账编号；PayPal 收订单（token）或订阅编号
+    z.discriminatedUnion('provider', [
+      workspace.extend({ provider: z.literal('stripe'), providerRef: z.string().min(1).max(255) }),
+      workspace.extend({
+        provider: z.literal('paypal'),
+        providerRef: z.string().min(1).max(255).optional(),
+        subscriptionId: z.string().min(1).max(255).optional(),
+      }),
+    ]),
   )
   .handler(async ({ context, data }) => ({
-    received: await checkoutReceived(context.db, context.workspace.id, {
-      provider: data.provider,
-      ...(data.providerRef ? { providerRef: data.providerRef } : {}),
-      ...(data.subscriptionId ? { subscriptionId: data.subscriptionId } : {}),
-    }),
+    received: await checkoutReceived(
+      context.db,
+      context.workspace.id,
+      data.provider === 'stripe'
+        ? { provider: 'stripe', providerRef: data.providerRef }
+        : {
+            provider: 'paypal',
+            ...(data.providerRef ? { providerRef: data.providerRef } : {}),
+            ...(data.subscriptionId ? { subscriptionId: data.subscriptionId } : {}),
+          },
+    ),
   }))
 export const confirmCustomerCheckout = createServerFn({ method: 'POST' })
   .middleware([withBilling, withWorkspace, withRealSession])

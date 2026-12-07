@@ -79,6 +79,9 @@ export const STRIPE_READ_PROBES = [
   { path: 'invoice_payments', resource: 'Invoices' },
   { path: 'subscriptions', resource: 'Subscriptions' },
   { path: 'subscription_schedules', resource: 'Subscriptions' },
+  // 升档差价入账读价格（stripe/snapshots.ts），退款通知缺完整清单时读退款列表（stripe/adapter.ts）
+  { path: 'prices', resource: 'Prices' },
+  { path: 'refunds', resource: 'Charges and Refunds' },
 ] as const
 
 export interface StripeProbeResult {
@@ -106,47 +109,52 @@ function errorCode(body: unknown): string | undefined {
   return typeof value === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(value) ? value : undefined
 }
 
-async function main() {
-  redactConsoleOutput()
-  const secretKey = process.env.STRIPE_SECRET_KEY
-  const appUrl = process.env.APP_URL
-  if (!secretKey || !appUrl) {
-    console.error('STRIPE_SECRET_KEY and APP_URL are required')
-    process.exitCode = 1
-    return
-  }
-  if (!/^(sk|rk)_live_/.test(secretKey)) {
-    console.error('A live-mode Stripe key is required')
-    process.exitCode = 1
-    return
-  }
-  const headers = { authorization: `Bearer ${secretKey}`, 'stripe-version': STRIPE_API_VERSION }
-  const response = await fetch('https://api.stripe.com/v1/webhook_endpoints?limit=100', { headers })
+/**
+ * 实际核对：列端点、逐项探测读权限，返回问题清单（空表示通过）。fetchFn 只供离线测试替换。
+ * 只用 GET；输出只含状态码和格式合法的错误码，不含 Stripe 的说明文字。
+ */
+export async function runStripeChecks(
+  env: { secretKey: string | undefined; appUrl: string | undefined },
+  fetchFn: typeof fetch = fetch,
+): Promise<string[]> {
+  if (!env.secretKey || !env.appUrl) return ['STRIPE_SECRET_KEY and APP_URL are required']
+  if (!/^(sk|rk)_live_/.test(env.secretKey)) return ['A live-mode Stripe key is required']
+  const headers = { authorization: `Bearer ${env.secretKey}`, 'stripe-version': STRIPE_API_VERSION }
+  const response = await fetchFn('https://api.stripe.com/v1/webhook_endpoints?limit=100', {
+    headers,
+  })
   const body = (await response.json().catch(() => null)) as {
     data?: StripeWebhookEndpointView[]
     has_more?: boolean
   } | null
   if (!response.ok || !body?.data) {
     const code = errorCode(body)
-    console.error(
+    return [
       `Stripe webhook endpoint list failed (HTTP ${response.status}${code ? `, ${code}` : ''}); the key needs Webhook Endpoints Read`,
-    )
-    process.exitCode = 1
-    return
+    ]
   }
   // 一页 100 个仍未读完时不下结论，避免漏看后面的重复端点
-  if (body.has_more) {
-    console.error('More than 100 Stripe webhook endpoints: clean up unused endpoints first')
-    process.exitCode = 1
-    return
-  }
+  if (body.has_more)
+    return ['More than 100 Stripe webhook endpoints: clean up unused endpoints first']
   const probes: StripeProbeResult[] = []
   for (const probe of STRIPE_READ_PROBES) {
-    const res = await fetch(`https://api.stripe.com/v1/${probe.path}?limit=1`, { headers })
+    const res = await fetchFn(`https://api.stripe.com/v1/${probe.path}?limit=1`, { headers })
     const json = await res.json().catch(() => null)
-    probes.push({ ...probe, status: res.status, code: errorCode(json) })
+    probes.push({
+      ...probe,
+      status: res.status,
+      ...(errorCode(json) ? { code: errorCode(json) } : {}),
+    })
   }
-  const problems = [...stripeWebhookProblems(body.data, appUrl), ...stripeKeyProblems(probes)]
+  return [...stripeWebhookProblems(body.data, env.appUrl), ...stripeKeyProblems(probes)]
+}
+
+async function main() {
+  redactConsoleOutput()
+  const problems = await runStripeChecks({
+    secretKey: process.env.STRIPE_SECRET_KEY,
+    appUrl: process.env.APP_URL,
+  })
   if (problems.length) {
     for (const problem of problems) console.error(problem)
     process.exitCode = 1
