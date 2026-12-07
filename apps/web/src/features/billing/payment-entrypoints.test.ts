@@ -217,7 +217,8 @@ it('checkout audit uses the trusted runtime IP and configured return URL', async
     expect.anything(),
     expect.objectContaining({
       ip: '198.51.100.42',
-      successUrl: 'https://configured.test/app/team/billing-return?provider=stripe',
+      successUrl:
+        'https://configured.test/app/team/billing-return?provider=stripe&providerRef={CHECKOUT_SESSION_ID}',
     }),
   )
 })

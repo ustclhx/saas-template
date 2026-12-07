@@ -11,7 +11,8 @@
     "test": "vitest run",
     "seed": "node --env-file-if-exists=../../.env.local --experimental-strip-types scripts/seed.ts",
     "sync": "node --experimental-strip-types scripts/sync.ts",
-    "sync:stripe-live": "node --experimental-strip-types scripts/sync-stripe-live.ts"
+    "sync:stripe-live": "node --experimental-strip-types scripts/sync-stripe-live.ts",
+    "check:stripe-webhook": "node --experimental-strip-types scripts/check-stripe-webhook.ts"
   },
   "dependencies": {
     "@saas/db": "workspace:*",

@@ -7,5 +7,8 @@
   "billing_return_confirm_submitted": "Confirmation submitted. Your plan and credits will update once payment is verified.",
   "billing_return_confirm_rejected": "Unable to confirm this payment. Return to billing or try again.",
   "billing_return_confirm_failed": "Unable to confirm payment. Please try again.",
-  "billing_return_back": "Return to billing"
+  "billing_return_back": "Return to billing",
+  "billing_return_checking": "Confirming your payment… This usually takes a few seconds.",
+  "billing_return_received": "Payment received. Your account has been updated.",
+  "billing_return_slow": "Your payment is taking longer than usual to confirm. Please don’t pay again. If you were charged, your account will update automatically, even if you leave this page. If your account hasn’t updated after an hour, email {email}."
 }

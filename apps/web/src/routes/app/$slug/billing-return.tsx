@@ -3,6 +3,12 @@ import { createFileRoute, notFound as featureNotFound, Link } from '@tanstack/re
 import { useEffect, useState } from 'react'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { confirmCustomerCheckout } from '../../../features/billing/customer.functions.ts'
+import { PaymentStatus } from '../../../features/billing/payment-status.tsx'
+import {
+  checkoutKey,
+  needsPayPalConfirm,
+  receiptQuery,
+} from '../../../features/billing/return-status.ts'
 import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { compactSearch, optionalEnum, optionalString } from '../../../features/routing/search.ts'
 import { m } from '../../../paraglide/messages.js'
@@ -27,6 +33,12 @@ export const Route = createFileRoute('/app/$slug/billing-return')({
 function BillingReturnPage() {
   const search = Route.useSearch()
   const { slug } = Route.useParams()
+  // 同一路由换了一笔结账时整页重新挂载：到账、确认与提示状态都不沿用上一笔
+  return <BillingReturn key={checkoutKey(slug, search)} />
+}
+function BillingReturn() {
+  const search = Route.useSearch()
+  const { slug } = Route.useParams()
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
@@ -34,11 +46,8 @@ function BillingReturnPage() {
   useEffect(() => setReady(true), [])
   const providerRef = search.providerRef ?? search.token
   // PayPal 订阅回跳也携带 token，但只有一次性订单需要 capture。
-  const canConfirm =
-    search.provider === 'paypal' &&
-    search.canceled !== 'true' &&
-    search.subscription_id === undefined &&
-    Boolean(providerRef)
+  const canConfirm = needsPayPalConfirm(search)
+  const query = receiptQuery(slug, search, confirmed)
   async function confirm() {
     if (!canConfirm || !search.provider || !providerRef) return
     setBusy(true)
@@ -62,7 +71,13 @@ function BillingReturnPage() {
     <div className="grid gap-4">
       {/* 侧边栏布局下标题在顶部条 h1（staticData.shellPageTitle），顶部布局下这里是页面 h1（设计规范 §6） */}
       <TopbarPageTitle>{m.billing_return_title()}</TopbarPageTitle>
-      <p>{search.canceled === 'true' ? m.billing_return_canceled() : m.billing_return_pending()}</p>
+      {search.canceled === 'true' ? (
+        <p>{m.billing_return_canceled()}</p>
+      ) : query ? (
+        <PaymentStatus query={query} supportEmail={templateConfig.app.supportEmail} />
+      ) : (
+        <p>{m.billing_return_pending()}</p>
+      )}
       {canConfirm && (
         <Button disabled={!ready || busy || confirmed} onClick={() => void confirm()}>
           {m.billing_return_confirm()}

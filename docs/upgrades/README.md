@@ -26,6 +26,7 @@
 | 待发布 | 待定 | PATCH | 否 | [收款关闭时退款申请区不出表单升级说明草稿](refund-closed-form-draft.md) |
 | 待发布 | 待定 | MINOR | 是 | [入账前再结账不再建出第二个 Stripe 客户升级说明草稿](stripe-one-customer-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [价格同步首次建价自动建商品升级说明草稿](stripe-first-price-draft.md) |
+| 待发布 | 待定 | PATCH | 否 | [付款回跳页自动确认到账、开收款前核对升级说明草稿](checkout-return-status-draft.md) |
 | 0.15.0 | 2026-12-07 | MINOR | 是 | [0.15.0](0.15.0.md) |
 | 0.14.0 | 2026-12-03 | MINOR | 是 | [0.14.0](0.14.0.md) |
 | 0.13.0 | 2026-12-03 | MINOR | 是 | [0.13.0](0.13.0.md) |
