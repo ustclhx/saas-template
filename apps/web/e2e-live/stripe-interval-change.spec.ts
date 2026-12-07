@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
-import { register } from '../e2e/fixtures.ts'
+import { message, register } from '../e2e/fixtures.ts'
 import {
   type BillingEvidence,
   billingEvidence,
@@ -12,6 +12,7 @@ import { liveDb, liveTarget } from './live-env.ts'
 import {
   chooseChange,
   expectBillingReturn,
+  messageStart,
   payOnStripeCheckout,
   startStripeCheckout,
 } from './stripe-checkout.ts'
@@ -36,9 +37,8 @@ import {
 // 改由 stripe-test-clock-experiment.ts 做平台侧实验（见 PR 说明）。
 const PRO_MONTHLY = /^Pro\b.* · \$19\.00 \/ month$/
 const PRO_YEARLY = /^Pro\b.* · \$190\.00 \/ year$/
-const INTERVAL_NOTICE =
-  /^Switching between monthly and annual billing takes effect at the end of your current billing period/
-const SCHEDULED = 'Plan change scheduled for the end of your current billing period.'
+const INTERVAL_NOTICE = messageStart('billing_change_interval_notice')
+const SCHEDULED = message('billing_change_scheduled')
 const WEBHOOK_WAIT = { timeout: 120_000, intervals: [2000] }
 const DAY = 86_400
 
@@ -129,11 +129,11 @@ async function scheduleIntervalChange(
   if (!subscription) throw new Error('Interval-change acceptance subscription is missing')
   const before = await subscriptionSummary(String(subscription.provider_subscription_id))
   await page.goto(`/app/${owner.slug}/billing`)
-  await expect(page.getByText(/^Current plan: Pro\b/)).toBeVisible()
+  await expect(page.getByText(messageStart('billing_page_current_plan', 'Pro\\b'))).toBeVisible()
   const targetPriceId = await chooseChange(page, target, INTERVAL_NOTICE)
   // 页面可能同时有每日领取等其他状态区域，按文字筛选
   await expect(page.getByRole('status').filter({ hasText: SCHEDULED })).toBeVisible()
-  await expect(page.getByText(/^Current plan: Pro\b/)).toBeVisible()
+  await expect(page.getByText(messageStart('billing_page_current_plan', 'Pro\\b'))).toBeVisible()
   const [mapping] = await sql`select provider_price_id, interval from plan_price
     where id = ${targetPriceId} and provider = 'stripe'`
   if (!mapping) throw new Error('Interval-change target price mapping is missing')

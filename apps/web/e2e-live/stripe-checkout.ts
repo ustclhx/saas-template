@@ -2,6 +2,12 @@ import { expect, type FrameLocator, type Locator, type Page } from '@playwright/
 import { message } from '../e2e/fixtures.ts'
 import { chooseOption } from '../e2e/select.ts'
 
+/** 带占位符的文案取占位符之前的一段，转成从开头匹配的正则（如「Current plan: {plan}」后接套餐名） */
+export function messageStart(key: string, after = ''): RegExp {
+  const head = message(key).split('{')[0] ?? ''
+  return new RegExp(`^${head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${after}`)
+}
+
 // Stripe 托管结账页的操作，供 10.1 与 staging 的 11.1 场景复用。
 // 只用于测试模式：卡号为 Stripe 官方测试卡，服务端运行时也只接受 sk_test_ 密钥。
 export const STRIPE_TEST_CARDS = {
@@ -119,7 +125,7 @@ export async function buyPackOnStripe(page: Page, slug: string, pack: RegExp) {
       value: 'stripe',
     },
   )
-  const packs = page.getByRole('region', { name: 'Buy credit packs' })
+  const packs = page.getByRole('region', { name: message('billing_page_packs_title') })
   await packs.getByRole('button', { name: pack }).click()
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 })
 }

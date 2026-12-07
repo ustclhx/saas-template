@@ -1,7 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { register } from '../e2e/fixtures.ts'
 import { liveDb } from './live-env.ts'
-import { expectBillingReturn, payOnStripeCheckout, startStripeCheckout } from './stripe-checkout.ts'
+import {
+  expectBillingReturn,
+  messageStart,
+  payOnStripeCheckout,
+  startStripeCheckout,
+} from './stripe-checkout.ts'
 
 const PRO_MONTHLY = /^Pro\b.* · \$19\.00 \/ month$/
 
@@ -20,7 +25,9 @@ test('Stripe 测试卡订阅：从定价页结账、回跳与回调入账只发�
     .filter({ has: page.getByRole('heading', { name: /^Pro\b/ }) })
   await expect(pro.getByText('$19', { exact: true })).toBeVisible()
   await expect(pro.getByText('/ month', { exact: true })).toBeVisible()
-  await pro.getByRole('link', { name: /^Subscribe to Pro\b/ }).click()
+  await pro
+    .getByRole('link', { name: messageStart('pricing_page_subscribe_label', 'Pro\\b') })
+    .click()
   await expect(page).toHaveURL(new RegExp(`/app/${slug}`))
 
   await startStripeCheckout(page, slug, PRO_MONTHLY)

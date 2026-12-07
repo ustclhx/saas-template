@@ -7,6 +7,7 @@ import { liveDb } from './live-env.ts'
 import {
   buyPackOnStripe,
   expectBillingReturn,
+  messageStart,
   payOnStripeCheckout,
   startStripeCheckout,
 } from './stripe-checkout.ts'
@@ -108,19 +109,30 @@ test('入账前连续两次买积分包：两个结账页都在付款前打开�
     expect(paid.grants.filter((grant) => grant.source === 'purchase')).toHaveLength(2)
     expect(paid.balance.available - before.balance.available).toBe(2000)
     expectReconciled(paid)
-    // 两个结账会话用的是同一个 Stripe 客户，空间只记下一个
+    // 逐笔核对：每笔购买的结账完成通知各一条、用的是同一个 Stripe 客户；每笔付款各发 1000 积分
+    const sessions = paid.purchases.map((purchase) => purchase.provider_order_id)
+    expect(new Set(sessions).size).toBe(2)
+    const customers: string[] = []
+    for (const session of sessions) {
+      const rows = await sql<{ customer: string | null }[]>`
+        select payload->'data'->'object'->>'customer' as customer from webhook_event
+        where provider = 'stripe' and type = 'checkout.session.completed'
+          and payload->'data'->'object'->>'id' = ${session}`
+      expect(rows, String(session)).toHaveLength(1)
+      customers.push(String(rows[0]?.customer))
+    }
+    expect(customers[0]).toMatch(/^cus_/)
+    expect(customers[1]).toBe(customers[0])
+    for (const payment of paid.payments)
+      expect(
+        paid.grants.filter((grant) => grant.payment_id === payment.id).map((grant) => grant.amount),
+      ).toEqual([1000])
     const [{ id: workspaceId } = { id: '' }] = await sql<{ id: string }[]>`
       select id from organization where slug = ${owner.slug}`
-    const customers = await sql<{ customer: string | null }[]>`
-      select distinct payload->'data'->'object'->>'customer' as customer from webhook_event
-      where provider = 'stripe' and type = 'checkout.session.completed'
-        and payload->'data'->'object'->'metadata'->>'workspaceId' = ${workspaceId}`
-    expect(customers).toHaveLength(1)
-    expect(customers[0]?.customer).toMatch(/^cus_/)
     const mapped = await sql<{ provider_customer_id: string | null }[]>`
       select provider_customer_id from billing_customer
       where workspace_id = ${workspaceId} and provider = 'stripe'`
-    expect(mapped).toEqual([{ provider_customer_id: customers[0]?.customer }])
+    expect(mapped).toEqual([{ provider_customer_id: customers[0] }])
     await saveBillingEvidence('credit-pack-repeat-checkout', paid)
   } finally {
     await sql.end()
@@ -151,17 +163,22 @@ test('Stripe 积分包入账与用户退款申请仅进入 pending', async ({ pa
     await expect(
       page.getByRole('combobox', { name: message('billing_page_payment_method'), exact: true }),
     ).toBeEnabled()
-    const form = page.getByRole('form', { name: 'Request a refund' })
-    await chooseOption(form.getByRole('combobox', { name: 'Payment', exact: true }), {
-      value: String(paid.payments[0]?.id),
-    })
-    await form.getByLabel('Reason').fill('Stripe staging acceptance refund request')
-    await form.getByLabel('Contact email').fill(owner.email)
-    await expect(form.getByRole('button', { name: 'Submit refund request' })).toBeEnabled()
-    await form.getByRole('button', { name: 'Submit refund request' }).click()
+    const form = page.getByRole('form', { name: message('refund_section_title') })
+    await chooseOption(
+      form.getByRole('combobox', { name: message('refund_section_payment'), exact: true }),
+      {
+        value: String(paid.payments[0]?.id),
+      },
+    )
+    await form
+      .getByLabel(message('refund_section_reason'))
+      .fill('Stripe staging acceptance refund request')
+    await form.getByLabel(message('refund_section_contact_email')).fill(owner.email)
+    await expect(form.getByRole('button', { name: message('refund_section_submit') })).toBeEnabled()
+    await form.getByRole('button', { name: message('refund_section_submit') }).click()
     // 页面可能同时有每日领取等其他状态区域，按文字筛选
     await expect(
-      page.getByRole('status').filter({ hasText: /Refund request submitted/ }),
+      page.getByRole('status').filter({ hasText: message('refund_section_submitted') }),
     ).toBeVisible()
     await expect
       .poll(async () => {
@@ -298,7 +315,7 @@ test('Stripe Pro 取消后购买 Team：重叠周期各自发积分且只有 Tea
     expect(evidence.balance.available - before.balance.available).toBe(6000)
     expectReconciled(evidence)
     await page.goto(`/app/${owner.slug}/billing`)
-    await expect(page.getByText(/^Current plan: Team\b/)).toBeVisible()
+    await expect(page.getByText(messageStart('billing_page_current_plan', 'Team\\b'))).toBeVisible()
     await expect(page.getByText(message('billing_page_overlap'))).toBeVisible()
     await saveBillingEvidence('pro-team-overlap', evidence)
   } finally {
