@@ -9,14 +9,15 @@ breaking: false
 
 ## 概要
 
-PATCH，兼容。`docs/05-billing.md` 生产清单的 Stripe 受限密钥权限表补全并改为自动核对：
+PATCH，兼容。`docs/05-billing.md` 生产清单的 Stripe 受限密钥权限表补全，并在 `pnpm check` 里与代码自动核对：
 
-- 表里分开列出 Subscriptions 写（订阅回调与对账读订阅，取消、恢复、立即换套餐，删号时取消订阅）与 Subscription schedules 写（周期末降级、月付↔年付切换），客户门户写照旧列出。0.16.0 升级说明「必须执行的动作」第 1 条只点名了 Customers 写，其余各项要按这张表逐项核对。
-- 新增测试 `packages/billing/src/stripe/key-permissions.test.ts`：扫描 `packages/billing/src/stripe/` 里实际调用的 Stripe 接口，核对权限表登记了每一项且级别够用、没有多余行；只在价格同步脚本里用的接口（建价、改价、建商品、读账户）由表下方那句「另需 Products 写、Prices 写」说明。代码新增 Stripe 调用而权限表没跟上时测试失败。
+- 表里分开列出 Subscriptions 写（订阅回调与每日对账读订阅，取消、恢复、立即换套餐，删号时取消订阅）与 Subscription schedules 写（周期末降级、月付↔年付切换；取消和立即换套餐时也会释放已有计划），客户门户写照旧，并写明缺各项权限时哪些操作失败。价格同步脚本另需 Products 写、Prices 写；设了 `billing.statementSuffix` 且可能新建订阅商品时还需 Account 读。
+- 新增检查 `packages/billing/scripts/stripe-key-permissions.test.mjs`（`pnpm check` 运行，只改文档时也会跑）：用语法树找出计费包对 Stripe 客户端的真实调用（含别名，不算注释），按所在函数分成网站运行和价格同步两类，与清单逐方法双向核对，再核对权限表逐项登记、级别够用、没有多余行，开收款前核对脚本要用的 Webhook Endpoints 读也在表里。
+- `billing:check-stripe-webhook` 探测订阅计划失败时提示加 Subscription schedules 读。
 
 ## 必须执行的动作
 
-1. 用受限密钥（`rk_live_`）收款的项目：按 `docs/05-billing.md` 生产清单的权限表逐项核对正式收款密钥，特别是 Subscriptions 写、Subscription schedules 写（后台没有单独这一项时随 Subscriptions）和客户门户写；缺了的话买订阅后的回调、取消、恢复、换套餐、对账和打开客户门户会失败。官方说明：[受限 API 密钥](https://docs.stripe.com/keys/restricted-api-keys)，2026-12-07 核对。（适用：billing-enabled=true; billing=stripe）
+无
 
 ## 配置变更
 
@@ -32,7 +33,7 @@ PATCH，兼容。`docs/05-billing.md` 生产清单的 Stripe 受限密钥权限�
 
 ## 验证
 
-`pnpm --filter @saas/billing test` 里的权限表核对通过；正式开收款前 `pnpm billing:check-stripe-webhook` 输出 OK（它只能探测读权限，写权限按表核对）。
+`pnpm check` 里的权限表核对通过。用受限密钥（`rk_live_`）收款的项目按权限表逐项核对正式收款密钥，特别是 Subscriptions 写、Subscription schedules 写和客户门户写（0.16.0 升级说明的动作 1 只点名了 Customers 写）；正式开收款前 `pnpm billing:check-stripe-webhook` 输出 OK（它只能探测读权限，写权限按表核对）。官方说明：[受限 API 密钥](https://docs.stripe.com/keys/restricted-api-keys)，2026-12-07 核对。
 
 ## 回滚
 
