@@ -2,7 +2,11 @@ import { type Database, type Plan, type PlanPrice, plan, planPrice } from '@saas
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { and, eq, isNull, sql } from 'drizzle-orm'
-import { CatalogMappingConflictError, type PaymentProvider } from './provider.ts'
+import {
+  CatalogMappingConflictError,
+  CatalogSyncStepError,
+  type PaymentProvider,
+} from './provider.ts'
 
 /**
  * 只把格式确定的价格编号原样打印：Stripe Price ID（price_ 开头）、PayPal 计划（P- 开头）与本地占位
@@ -249,8 +253,11 @@ export async function syncCatalog(
             idempotencyKey: `catalog:${provider.id}:${price.id}`,
           })
           .catch((error: unknown) => {
-            // 候选冲突补上目录项，方便执行人对照
-            if (error instanceof CatalogMappingConflictError)
+            // 候选冲突和某一步请求失败都补上目录项，方便执行人对照
+            if (
+              error instanceof CatalogMappingConflictError ||
+              error instanceof CatalogSyncStepError
+            )
               error.catalogItem = `${example.key} ${intended.interval ?? 'one-time'} ${intended.amount}`
             throw error
           })

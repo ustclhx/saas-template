@@ -12,7 +12,7 @@ import {
   syncCatalog,
   UNRECOGNIZED_PRICE_ID,
 } from '../src/catalog.ts'
-import { CatalogMappingConflictError } from '../src/provider.ts'
+import { CatalogMappingConflictError, CatalogSyncStepError } from '../src/provider.ts'
 import { createStripeProvider } from '../src/stripe/adapter.ts'
 import { createStripeClient } from '../src/stripe/client.ts'
 import {
@@ -363,10 +363,12 @@ export async function runLiveSync(
 /** 只含固定文本的错误，可以原样打印 */
 export class LiveSyncError extends Error {}
 
-/** 命令行收尾：本脚本的固定文本原样打印；目录候选冲突打印处理提示；其他驱动与 Stripe 错误只打印固定文本 */
+/** 命令行收尾：本脚本的固定文本原样打印；目录候选冲突打印处理提示；同步某一步请求失败打印步骤和对象；其他驱动与 Stripe 错误只打印固定文本 */
 export function failureLines(error: unknown): string[] {
   if (error instanceof LiveSyncError) return [error.message]
   if (error instanceof CatalogMappingConflictError) return error.instructions()
+  // 某一步 Stripe 请求失败：打印步骤、目录项、对象编号和错误码（不含 Stripe 返回的说明文字）
+  if (error instanceof CatalogSyncStepError) return error.instructions()
   // 本地已切换、部分旧价没能归档：消息只含固定文本和数量，提示重跑
   if (error instanceof CatalogArchiveIncompleteError) return [error.message]
   return ['Live Stripe sync failed']

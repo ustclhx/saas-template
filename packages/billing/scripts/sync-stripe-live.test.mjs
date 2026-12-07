@@ -347,6 +347,23 @@ test('命令行收尾：目录候选冲突打印目录项、对象编号和手�
   assert.deepEqual(failureLines(new Error(`driver ${nested}`)), ['Live Stripe sync failed'])
 })
 
+test('命令行收尾：某一步 Stripe 请求失败，打印步骤、目录项、对象编号和错误码，不打印 Stripe 的说明文字', async () => {
+  const { CatalogSyncStepError } = await import('../src/provider.ts')
+  const failed = new CatalogSyncStepError({
+    provider: 'stripe',
+    step: 'create the product',
+    objectId: 'saas_plan_abc',
+    planPriceId: '0190a0a0-0000-7000-8000-000000000001',
+    reason: 'parameter_invalid_string',
+    cause: new Error(`stripe said ${nested}`),
+  })
+  failed.catalogItem = 'pro month 2000'
+  const lines = failureLines(failed).join('\n')
+  assert.match(lines, /Catalog item pro month 2000/)
+  assert.match(lines, /step "create the product" for saas_plan_abc \(parameter_invalid_string\)/)
+  assertNoLeak(lines)
+})
+
 test('价格编号只按确定格式原样打印，其他内容（误填的连接串、带引号的文本）打印固定标记', async () => {
   const { shownMapping } = await import('./sync-stripe-live.ts')
   assert.equal(shownMapping('price_1Pq2Rs3T'), 'price_1Pq2Rs3T')

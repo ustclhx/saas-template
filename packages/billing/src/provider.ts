@@ -47,6 +47,56 @@ export class CatalogMappingConflictError extends Error {
   }
 }
 
+/** 价格同步里调用支付平台的步骤，错误提示原样打印这些固定文本 */
+export type CatalogSyncStep =
+  | 'look up the mapped price'
+  | 'find created prices by lookup key'
+  | 'find created prices on the product'
+  | 'look up the product'
+  | 'create the product'
+  | 'create the price'
+
+/**
+ * 价格同步在某一步调用支付平台失败：写清哪一步、哪个对象和平台的错误码。
+ * 消息只含固定步骤名、经校验的编号与错误码（不含平台返回的说明文字和请求细节），可以原样打印；
+ * 原错误留在 cause 里。catalogItem 由目录同步补上。
+ */
+export class CatalogSyncStepError extends Error {
+  readonly provider: string
+  readonly step: CatalogSyncStep
+  readonly objectId: string
+  readonly planPriceId: string
+  readonly reason: string
+  catalogItem?: string
+  constructor(input: {
+    provider: string
+    step: CatalogSyncStep
+    objectId: string
+    planPriceId: string
+    reason: string
+    cause: unknown
+  }) {
+    const provider = publicId(input.provider)
+    const objectId = publicId(input.objectId)
+    const reason = publicId(input.reason)
+    super(`${provider} request failed at step "${input.step}" for ${objectId} (${reason})`, {
+      cause: input.cause,
+    })
+    this.name = 'CatalogSyncStepError'
+    this.provider = provider
+    this.step = input.step
+    this.objectId = objectId
+    this.planPriceId = publicId(input.planPriceId)
+    this.reason = reason
+  }
+
+  instructions(): string[] {
+    return [
+      `Catalog item ${this.catalogItem ?? '(unknown)'} (local plan_price ${this.planPriceId}): ${this.message}.`,
+    ]
+  }
+}
+
 export type { PaymentProviderId } from '@saas/db/schema'
 
 export interface ProviderCapabilities {

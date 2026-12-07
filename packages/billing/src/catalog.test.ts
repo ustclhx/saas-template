@@ -11,6 +11,7 @@ import {
 } from './catalog.ts'
 import {
   CatalogMappingConflictError,
+  CatalogSyncStepError,
   type PaymentProvider,
   type PlanSyncInput,
 } from './provider.ts'
@@ -220,6 +221,31 @@ describe('offline catalog', () => {
       /^\w+ (month|year|one-time) \d+$/,
     )
     expect((error as CatalogMappingConflictError).instructions()[0]).toContain('price_a, price_b')
+    expect(state.prices.every((p) => !p.active)).toBe(true)
+  })
+
+  it('某一步请求失败：补上目录项后原样抛出，提示写明目录项、步骤和对象编号', async () => {
+    const state = memoryDb()
+    await seedCatalog(state.db)
+    const stripe = provider('stripe')
+    vi.mocked(stripe.syncPlan).mockRejectedValueOnce(
+      new CatalogSyncStepError({
+        provider: 'stripe',
+        step: 'create the product',
+        objectId: 'saas_plan_x',
+        planPriceId: 'local-price',
+        reason: 'parameter_invalid_string',
+        cause: new Error('remote detail'),
+      }),
+    )
+    const error = await syncCatalog(state.db, [stripe]).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(CatalogSyncStepError)
+    const [line] = (error as CatalogSyncStepError).instructions()
+    expect(line).toMatch(
+      /^Catalog item \w+ (month|year|one-time) \d+ \(local plan_price local-price\)/,
+    )
+    expect(line).toContain('step "create the product" for saas_plan_x (parameter_invalid_string)')
+    expect(line).not.toContain('remote detail')
     expect(state.prices.every((p) => !p.active)).toBe(true)
   })
 

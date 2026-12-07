@@ -2,6 +2,8 @@ import type { PlanPrice } from '@saas/db/schema'
 import Stripe from 'stripe'
 import {
   CatalogMappingConflictError,
+  type CatalogSyncStep,
+  CatalogSyncStepError,
   type CheckoutInput,
   type PaymentProvider,
   type PlanSyncInput,
@@ -376,6 +378,31 @@ async function matchingPrices(
   return found
 }
 
+const isResourceMissing = (error: unknown) =>
+  error instanceof Stripe.errors.StripeInvalidRequestError && error.code === 'resource_missing'
+
+/** 价格同步里的一次 Stripe 请求：Stripe 报错时换成写清步骤、对象和错误码的错误；本地核对的错误原样抛出 */
+async function syncStep<T>(
+  step: CatalogSyncStep,
+  objectId: string,
+  input: PlanSyncInput,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    if (!(error instanceof Stripe.errors.StripeError)) throw error
+    throw new CatalogSyncStepError({
+      provider: 'stripe',
+      step,
+      objectId,
+      planPriceId: input.price.id,
+      reason: error.code ?? error.type,
+      cause: error,
+    })
+  }
+}
+
 /**
  * 本地还是占位时找回远端已建的价格（Stripe 已建好、本地回写没提交，且幂等记录可能已过期）：
  * 先按查找键找；没有查找键的旧价格按确定的商品和本地标识元数据找。在售与已归档都算，
@@ -389,19 +416,25 @@ async function findCreatedPrice(stripe: Stripe, input: PlanSyncInput, productId:
       container: productId,
       candidates: candidates.map((price) => price.id),
     })
-  const keyed = await matchingPrices(
-    stripe,
-    { lookup_keys: [stripeLookupKey(input.price.id)] },
-    () => true,
+  const lookupKey = stripeLookupKey(input.price.id)
+  const keyed = await syncStep('find created prices by lookup key', lookupKey, input, () =>
+    matchingPrices(stripe, { lookup_keys: [lookupKey] }, () => true),
   )
   if (keyed.length > 1) throw conflict(keyed)
   const candidates = keyed.length
     ? keyed
-    : await matchingPrices(
-        stripe,
-        { product: productId },
-        (price) =>
-          price.metadata.planPriceId === input.price.id && price.metadata.planId === input.plan.id,
+    : await syncStep('find created prices on the product', productId, input, () =>
+        matchingPrices(
+          stripe,
+          { product: productId },
+          (price) =>
+            price.metadata.planPriceId === input.price.id &&
+            price.metadata.planId === input.plan.id,
+        ).catch((error: unknown) => {
+          // 首次建价时商品还不存在：Stripe 按不存在的商品查价格直接报 resource_missing，视为没有已建价格
+          if (isResourceMissing(error)) return []
+          throw error
+        }),
       )
   if (candidates.length > 1) throw conflict(candidates)
   const [candidate] = candidates
@@ -467,51 +500,59 @@ export async function syncStripePlan(
   }
   const productId = `saas_plan_${input.plan.id.replaceAll('-', '')}`
   if (input.providerPriceId) {
-    const existing = await stripe.prices.retrieve(input.providerPriceId)
+    const mapped = input.providerPriceId
+    const existing = await syncStep('look up the mapped price', mapped, input, () =>
+      stripe.prices.retrieve(mapped),
+    )
     assertSamePrice(existing, input)
     return { providerPriceId: existing.id, active: existing.active }
   }
   const created = await findCreatedPrice(stripe, input, productId)
   if (created) return { providerPriceId: created.id, active: created.active }
-  try {
-    await stripe.products.retrieve(productId)
-  } catch (error) {
-    if (
-      !(error instanceof Stripe.errors.StripeInvalidRequestError) ||
-      error.code !== 'resource_missing'
-    ) {
-      throw error
-    }
-    await stripe.products.create(
-      {
-        id: productId,
-        name: input.plan.name,
-        metadata: { planId: input.plan.id },
-        // 卡账单站名：之后新建的订阅商品带「账户缩短前缀 后缀」；已有商品不改，积分包不带
-        ...(input.plan.type === 'subscription' && statementSuffix
-          ? {
-              statement_descriptor: subscriptionStatementDescriptor(
-                statementPrefix ?? (await accountStatementPrefix(stripe)),
-                statementSuffix,
-              ),
-            }
-          : {}),
+  const productExists = await syncStep('look up the product', productId, input, () =>
+    stripe.products.retrieve(productId).then(
+      () => true,
+      (error: unknown) => {
+        if (isResourceMissing(error)) return false
+        throw error
       },
-      { idempotencyKey: `saas:product:${input.plan.id}` },
+    ),
+  )
+  if (!productExists) {
+    await syncStep('create the product', productId, input, async () =>
+      stripe.products.create(
+        {
+          id: productId,
+          name: input.plan.name,
+          metadata: { planId: input.plan.id },
+          // 卡账单站名：之后新建的订阅商品带「账户缩短前缀 后缀」；已有商品不改，积分包不带
+          ...(input.plan.type === 'subscription' && statementSuffix
+            ? {
+                statement_descriptor: subscriptionStatementDescriptor(
+                  statementPrefix ?? (await accountStatementPrefix(stripe)),
+                  statementSuffix,
+                ),
+              }
+            : {}),
+        },
+        { idempotencyKey: `saas:product:${input.plan.id}` },
+      ),
     )
   }
-  const price = await stripe.prices.create(
-    {
-      product: productId,
-      currency: input.price.currency.toLowerCase(),
-      unit_amount: input.price.amount,
-      active: input.plan.active && input.price.active,
-      // 查找键唯一：并发重跑时第二条创建被 Stripe 拒绝，不会多建
-      lookup_key: stripeLookupKey(input.price.id),
-      ...(input.price.interval ? { recurring: { interval: input.price.interval } } : {}),
-      metadata: { planId: input.plan.id, planPriceId: input.price.id },
-    },
-    options,
+  const price = await syncStep('create the price', productId, input, () =>
+    stripe.prices.create(
+      {
+        product: productId,
+        currency: input.price.currency.toLowerCase(),
+        unit_amount: input.price.amount,
+        active: input.plan.active && input.price.active,
+        // 查找键唯一：并发重跑时第二条创建被 Stripe 拒绝，不会多建
+        lookup_key: stripeLookupKey(input.price.id),
+        ...(input.price.interval ? { recurring: { interval: input.price.interval } } : {}),
+        metadata: { planId: input.plan.id, planPriceId: input.price.id },
+      },
+      options,
+    ),
   )
   return { providerPriceId: price.id, active: price.active }
 }
