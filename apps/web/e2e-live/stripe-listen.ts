@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
 
 // 启动 `stripe listen` 把测试模式回调转发到本地 web，等待 Ready 后再开始测试；结束时只停止自己启动的进程。
-// 需要已登录的 Stripe CLI（stripe login），且根目录 .env.local 的 STRIPE_WEBHOOK_SECRET 与
+// 需要已登录的 Stripe CLI（stripe login），或提供同一测试账号的 STRIPE_API_KEY；且根目录 .env.local 的 STRIPE_WEBHOOK_SECRET 与
 // `stripe listen --print-secret` 一致（本地回调用该 secret 验签）。
 // 与 normalizeStripeEvent 支持的快照事件一致（docs/runbooks/p2-payment-integration.md §3）
 const STRIPE_EVENTS = [
@@ -26,7 +26,8 @@ export default async function globalSetup() {
     [
       'listen',
       // 账号默认 API 版本（2026-08-26.dahlia）与代码锁定的 2026-09-30.endive 不同，默认格式的事件会被拒收；
-      // CLI 1.53 的 --latest 即 endive。升级 CLI 后若最新版本前移，需同步核对。
+      // --latest 取 Stripe 端当前最新版本（https://docs.stripe.com/cli/listen），不能指定版本。曾是 2026-09-30.endive；
+      // 2026-12-07 实测（CLI 1.53.1）已是 2026-11-18.endive，本地回调会被拒收，见 docs/runbooks/p2-payment-integration.md「Stripe 首付自动化用例」。
       '--latest',
       '--events',
       STRIPE_EVENTS.join(','),

@@ -37,7 +37,8 @@ describe('退款申请入口按收款是否可用开放', () => {
     for (const part of unavailable.filter(Boolean)) expect(html).toContain(part)
     expect(html).toContain(`href="mailto:${email}"`)
     expect(html).not.toContain('<form')
-    expect(html).not.toContain(m.refund_section_submit())
+    // 不按提交按钮文字判断：中文提示「暂时无法在线提交退款申请」本身含有按钮文字，生成的中文项目会误判
+    expect(html).not.toContain('<button')
     expect(html).not.toContain(text(m.refund_section_none()))
     expect(html).not.toContain(text(m.refund_section_contact_note()))
   })
