@@ -405,6 +405,22 @@ test('测试模式命令：失败时只打印安全的固定文本并以非零�
   assertNoLeak(out, '127.0.0.1', 'ECONNREFUSED', 'cause')
 })
 
+test('测试模式命令：连接串端口无效（客户端初始化就失败）时同样只打印固定文本，不回显连接串', () => {
+  const { status, out, stderr } = runCli(
+    {
+      BILLING_SYNC_MODE: 'test',
+      STRIPE_SECRET_KEY: 'sk_test_offline',
+      PAYPAL_CLIENT_ID: 'offline',
+      PAYPAL_CLIENT_SECRET: 'offline',
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: `postgres://leak:${FAKE_SECRET}@127.0.0.1:99999999/myapp`,
+    },
+    TEST_SYNC_SCRIPT,
+  )
+  assert.equal(status, 1)
+  assert.equal(stderr.trim(), 'Billing sync failed')
+  assertNoLeak(out, '127.0.0.1', 'ERR_INVALID_URL', '99999999')
+})
+
 test('价格编号只按确定格式原样打印，其他内容（误填的连接串、带引号的文本）打印固定标记', async () => {
   const { shownMapping } = await import('./sync-stripe-live.ts')
   assert.equal(shownMapping('price_1Pq2Rs3T'), 'price_1Pq2Rs3T')

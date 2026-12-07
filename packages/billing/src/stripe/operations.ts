@@ -483,10 +483,12 @@ async function findCreatedPrice(stripe: Stripe, input: PlanSyncInput, productId:
             price.metadata.planPriceId === input.price.id &&
             price.metadata.planId === input.plan.id,
           // 首次建价时商品还不存在，Stripe 按不存在的商品查价格直接报 resource_missing：
-          // 只在第一页、Stripe 指明缺的是 product 时视为没有已建价格；没指明时单独查商品也确认不存在才算
+          // 只在第一页、Stripe 指明缺的是 product 时视为没有已建价格；没指明字段时单独查商品也确认不存在才算，指明别的字段照常失败
           async (error) => {
             if (!isResourceMissing(error)) return false
             if (error.param === 'product') return true
+            // 指明的是别的字段：不是商品不存在，照常失败
+            if (error.param) return false
             return stripe.products.retrieve(productId).then(
               () => false,
               (retrieveError: unknown) => {

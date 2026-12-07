@@ -818,6 +818,35 @@ describe('Stripe refunds and immutable plan prices', () => {
     mock.complete()
   })
 
+  it('按商品查价第一页报资源不存在、指明的是别的字段：不查商品、不建，带步骤和商品编号失败', async () => {
+    const mock = mockStripe([
+      page([]),
+      page([]),
+      {
+        method: 'GET',
+        path: '/v1/prices',
+        status: 404,
+        body: {
+          error: {
+            type: 'invalid_request_error',
+            code: 'resource_missing',
+            param: 'price',
+            message: 'x',
+          },
+        },
+      },
+    ])
+    await expect(mock.operations.syncPlan(sync)).rejects.toMatchObject({
+      step: 'find created prices on the product',
+      product: productId,
+      reason: 'resource_missing',
+    })
+    expect(mock.requests.map((r) => `${r.method} ${r.path}`)).toEqual(
+      Array(3).fill('GET /v1/prices'),
+    )
+    mock.complete()
+  })
+
   it('按商品查价第一页报资源不存在但没指明缺什么：单独查商品确认不存在才继续建，商品存在就失败', async () => {
     const unnamed: MockReply = {
       method: 'GET',
