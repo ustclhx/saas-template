@@ -100,7 +100,7 @@ type NormalizedEvent =
 - 创建结账时，同一次请求在 Checkout Session 的 `metadata` 及对应的单次付款 `payment_intent_data.metadata` 或订阅
   `subscription_data.metadata` 写入三个关联编号 `workspaceId`、`planPriceId`、`userId` 和项目标识 `app`（来自 `billing.appId`）。
   项目标识仅供 Stripe 结账对象辨认来源，不用于判断支付通知归属，PayPal 沿用原有字段。
-  Stripe 结账在原幂等键前加 `v2:`，发布与回滚各用对应版本的键。同一版本用相同的参数重试时，Stripe 可返回该版本的已有会话。
+  Stripe 结账在原幂等键前加 `v3:`（`v2:` 起加了项目标识，`v3:` 起总是带空间客户、不再带 `customer_email`），发布与回滚各用对应版本的键。同一版本用相同的参数重试时，Stripe 可返回该版本的已有会话。
   2026-12-04 核对。[Stripe 结账元数据](https://docs.stripe.com/metadata#set-metadata-indirectly) · [Stripe 幂等请求](https://docs.stripe.com/api/idempotent_requests)
 - **订阅的卡账单站名**（`billing.statementSuffix`，默认 `null` 不加）：多个站共用一个 Stripe 账户时设成本站名（2–10 个大写拉丁字母、数字或空格，至少一个字母）。
   只作用于价格同步（测试模式 `billing:sync` 与正式环境 `billing:sync-stripe-live`）**之后新建**的订阅商品：商品描述设为「账户缩短前缀 后缀」，
@@ -110,8 +110,8 @@ type NormalizedEvent =
   已有自己一次性付款站名逻辑的衍生项目（如 xuanxue-saas 按站点给积分包结账加 `statement_descriptor_suffix`）同步模板时保留自己那段。
   只影响买家卡账单上显示的字样，扣款金额、时机、入账与退款不变。
   2026-12-06 核对。[Stripe 账单描述](https://docs.stripe.com/get-started/account/statement-descriptors) · [Product statement_descriptor](https://docs.stripe.com/api/products/create#create_product-statement_descriptor)
-- **每个空间一个 Stripe 客户**：结账前先为空间建好客户并记到 `billing_customer`，再建结账会话（`ensureCustomer`，幂等键 `saas:customer:<workspaceId>`，客户带 `workspaceId` 元数据）。第一笔还没入账时再结账、或并发两次结账，都用同一个客户；远端请求在事务外，记库在空间计费锁内，已有记录的以库里为准。因此 Stripe 密钥需要 Customers 写权限（受限密钥 `rk_` 要勾上）。修复前入账前连续结账可能给同一空间留下第二个客户：这类付款按元数据或已有关联照常入账，空间仍用已记下的客户；第二个客户若已记在别的空间名下，仍拒绝。2026-12-07 核对。[Create a customer](https://docs.stripe.com/api/customers/create) · [幂等请求](https://docs.stripe.com/api/idempotent_requests)
-- 自助管理直接用 Customer Portal（`getPortalUrl`）。
+- **每个空间一个 Stripe 客户**：结账前先为空间建好客户并记到 `billing_customer`，再建结账会话（`ensureCustomer`：幂等键 `saas:customer:<workspaceId>`，创建请求只带空间元数据，邮箱随后单独写到客户上，避免同一空间不同所有者同键异参被拒）。第一笔还没入账时再结账、或并发两次结账，都用同一个客户；远端请求在事务外，记库在空间计费锁内，已有记录的以库里为准。因此 Stripe 密钥需要 Customers 写权限（受限密钥 `rk_` 要勾上）。修复前入账前连续结账可能给同一空间留下第二个客户：这类付款按元数据或已有关联照常入账，空间默认客户不变；第二个客户若已记在别的空间名下，仍拒绝。2026-12-07 核对。[Create a customer](https://docs.stripe.com/api/customers/create) · [受限密钥](https://docs.stripe.com/keys/restricted-api-keys) · [幂等请求](https://docs.stripe.com/api/idempotent_requests)
+- 自助管理直接用 Customer Portal（`getPortalUrl`）：打开订阅在 Stripe 上实际所属的客户（读远端订阅），该客户记在别的空间名下时拒绝；平台没给客户时用空间默认客户。
 - **周期末取消的两种形态**：应用经 API 取消时 Stripe 置 `cancel_at_period_end=true`；Customer Portal 的「周期末取消」
   （API `2026-09-30.endive` 实测）改为设置 `cancel_at`=当前周期末，`cancel_at_period_end` 仍为 false、`canceled_at` 已有值。
   `stripeCancelsAtPeriodEnd`（`packages/billing/src/stripe/snapshots.ts`）把 `cancel_at_period_end || cancel_at <= 订阅项 current_period_end`

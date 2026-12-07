@@ -12,7 +12,7 @@ import {
   user,
 } from '@saas/db'
 import { AppError } from '@saas/shared'
-import { and, eq, inArray, isNull, or } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm'
 import { type BillingProviders, lockWorkspaceBilling } from './events.ts'
 import { nextPastDueSince } from './past-due.ts'
 import type { WebhookTransaction } from './pipeline.ts'
@@ -418,6 +418,23 @@ export async function getPortalUrl(
   const provider = providerFor(ctx, sub.provider)
   if (!provider.capabilities.portal || !provider.getPortalUrl)
     fail('BILLING_PORTAL_UNAVAILABLE', 'Provider has no customer portal', 400)
+  // 门户打开这条订阅在平台上实际所属的客户：修复前入账前连续结账可能给空间留下第二个客户，
+  // 订阅挂在第二个客户上时，空间默认客户的门户里看不到它。客户记在别的空间名下时拒绝。
+  const remote = await provider.getSubscription(sub.providerSubscriptionId)
+  if (remote.providerCustomerId) {
+    const [other] = await ctx.db
+      .select({ id: billingCustomer.id })
+      .from(billingCustomer)
+      .where(
+        and(
+          eq(billingCustomer.provider, sub.provider),
+          eq(billingCustomer.providerCustomerId, remote.providerCustomerId),
+          ne(billingCustomer.workspaceId, input.workspaceId),
+        ),
+      )
+    if (other) fail('BILLING_CUSTOMER_NOT_FOUND', 'Billing customer unavailable', 404)
+    return provider.getPortalUrl(remote.providerCustomerId, input.returnUrl)
+  }
   const [customer] = await ctx.db
     .select()
     .from(billingCustomer)
