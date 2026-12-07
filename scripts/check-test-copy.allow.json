@@ -1,4 +1,15 @@
 {
   "description": "与界面文案碰巧相同的测试数据（不是在断言界面文字）。每条写明文件、原文与原因；只为真正的测试数据登记，断言界面文字一律改用文案键。",
-  "entries": []
+  "entries": [
+    {
+      "file": "packages/billing/scripts/stripe-key-permissions.test.mjs",
+      "text": "Products",
+      "reason": "Stripe 后台受限密钥的权限名（与 docs/05-billing.md 权限表核对），不是本项目界面文字"
+    },
+    {
+      "file": "packages/billing/scripts/stripe-key-permissions.test.mjs",
+      "text": "Subscriptions",
+      "reason": "Stripe 后台受限密钥的权限名（与 docs/05-billing.md 权限表核对），不是本项目界面文字"
+    }
+  ]
 }

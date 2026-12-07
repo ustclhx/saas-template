@@ -465,21 +465,23 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 - [ ] 在生产 web **和** jobs 配置 `SENTRY_ENVIRONMENT=production`、`PAYMENT_MODE=live`；staging 继续 `PAYMENT_MODE=test`，不修改 staging secrets。生产配置由上线任务单独建立。
 - [ ] 分别为两个 Worker 配置生产 `STRIPE_SECRET_KEY`（优先用受限密钥 `rk_live_`，权限见下表）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
 
-  受限密钥的权限（网站运行用；权限名以 Stripe 后台受限密钥编辑页为准，表里给出对应接口便于对照；写权限包含读）：
+  受限密钥的权限（网站运行用；权限名以 Stripe 后台受限密钥编辑页为准，表里给出对应接口便于对照；写权限包含读）。这张表由 `packages/billing/scripts/stripe-key-permissions.test.mjs`（`pnpm check` 里运行）与代码对 Stripe 的真实调用逐方法核对，代码增删 Stripe 调用而表没跟上时检查失败：
 
   | 权限 | 级别 | 网站用到的接口 |
   | --- | --- | --- |
   | Checkout Sessions | 写 | 建结账会话，读结账会话 |
   | Customers | 写 | 结账前为空间建客户、写邮箱 |
   | 客户门户（Customer portal） | 写 | 打开客户门户 |
-  | Subscriptions（含订阅计划 schedules） | 写 | 读订阅；取消、恢复、换套餐、周期末换周期 |
+  | Subscriptions | 写 | 订阅回调与每日对账读订阅（只读）；取消（含删号时取消）、恢复、立即换套餐 |
+  | Subscription schedules | 写 | 周期末降级、月付↔年付切换时建、改、读订阅计划；取消（含删号时取消）、立即换套餐时释放已有计划 |
   | Invoices | 读 | 订阅入账读发票、发票行与发票付款（`/v1/invoice_payments`） |
   | Payment Intents | 读 | 积分包入账读付款 |
   | Prices | 读 | 升档差价入账读价格 |
   | Charges and Refunds | 写 | 读收费（争议），后台退款与退款核对 |
   | Webhook Endpoints | 读 | 只供下面的开收款前核对 |
 
-  价格同步 `billing:sync-stripe-live` 另需 Products 写、Prices 写（可用单独的密钥）。缺读权限时付款通知处理失败、积分不到账（例如缺 Invoices 读，订阅入账读不了发票）。2026-12-07 核对。[受限密钥](https://docs.stripe.com/keys/restricted-api-keys)
+  缺写权限时对应操作报错：缺 Subscriptions 写，用户取消、恢复、换套餐和删号时取消订阅失败；缺 Subscription schedules 写，周期末降级和月付↔年付切换失败，已有计划的订阅取消和立即换套餐也会失败；缺客户门户写，账单页打不开门户。缺读权限时付款通知处理失败、积分不到账（例如缺 Invoices 读，订阅入账读不了发票），每日订阅对账（只读订阅）也会失败。
+  价格同步 `billing:sync-stripe-live` 另需 Products 写、Prices 写；设了 `billing.statementSuffix` 且可能新建订阅商品时，写入前还要读一次账户的卡账单前缀，需 Account 读（可用单独的密钥）。 2026-12-07 核对。[受限密钥](https://docs.stripe.com/keys/restricted-api-keys)
 - [ ] 在 Stripe live 环境登记 `https://<生产域名>/api/billing/webhooks/stripe`，订阅 §2 的事件并匹配固定 API 版本（`STRIPE_API_VERSION`，见 `packages/billing/src/stripe/client.ts`）；后台新建端点常常只能选账户默认版本，选不到时用接口建（`POST /v1/webhook_endpoints` 带 `api_version`）。取此 live endpoint 的 signing secret。不要复用 test endpoint 或本地 `stripe listen` secret；签名不通过或事件模式错配都会拒绝入账。
 - [ ] 开收款前、换端点、换签名密钥或换密钥后跑 `pnpm billing:check-stripe-webhook`（环境变量 `STRIPE_SECRET_KEY`、`APP_URL`，只读）：核对通知端点唯一、API 版本与代码锁定一致、事件齐全，并逐项探测上表的读权限；有问题时逐条打印并以 1 退出。
 - [ ] 在 PayPal live 应用取得生产 `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET`，登记 `https://<生产域名>/api/billing/webhooks/paypal` 并订阅 §2 所需事件，将此 live webhook ID 配到两个 Worker 的 `PAYPAL_WEBHOOK_ID`。Sandbox 应用、账号、ID 与当前验收 runbook 保持独立。
@@ -495,7 +497,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<只读库 URL> \
 BILLING_SYNC_STATEMENT_PREFIX=<账户缩短前缀，可选> \
 BILLING_SYNC_DATABASE_CONFIRM=<库名> pnpm billing:sync-stripe-live
-# 写入：应用库连接 + live 密钥（sk_live_ 或 rk_live_，需 Products / Prices 写权限）
+# 写入：应用库连接 + live 密钥（sk_live_ 或 rk_live_，需 Products / Prices 写权限；设了 billing.statementSuffix 且可能新建订阅商品时另需 Account 读）
 # 设了 billing.statementSuffix 时带上演练确认过的同一个前缀：账户前缀与它不一致就在首次写请求前退出
 STRIPE_SECRET_KEY=… CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<应用库 URL> \
 BILLING_SYNC_STATEMENT_PREFIX=<演练确认的前缀> \

@@ -27,6 +27,7 @@
     "@saas/email": "workspace:*"
   },
   "devDependencies": {
+    "oxc-parser": "0.152.0",
     "vitest": "^4.1.11"
   }
 }

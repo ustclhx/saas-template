@@ -78,7 +78,7 @@ export const STRIPE_READ_PROBES = [
   { path: 'invoices', resource: 'Invoices' },
   { path: 'invoice_payments', resource: 'Invoices' },
   { path: 'subscriptions', resource: 'Subscriptions' },
-  { path: 'subscription_schedules', resource: 'Subscriptions' },
+  { path: 'subscription_schedules', resource: 'Subscription schedules' },
   // 升档差价入账读价格（stripe/snapshots.ts），退款通知缺完整清单时读退款列表（stripe/adapter.ts）
   { path: 'prices', resource: 'Prices' },
   { path: 'refunds', resource: 'Charges and Refunds' },
