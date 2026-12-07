@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { STRIPE_READ_PROBES } from './check-stripe-webhook.ts'
-import { analyzeStripeUsage } from './stripe-calls.mjs'
+import { analyzeStripeUsage, syncEntryViolations } from './stripe-calls.mjs'
 
 // 受限密钥权限表（docs/05-billing.md 生产清单）与代码里对 Stripe 的真实调用逐方法双向核对：
 // 代码新增、删除或挪动一种 Stripe 调用，这里的清单和权限表都要跟着改，否则正式环境的受限密钥会缺权限
@@ -92,4 +92,8 @@ test('核对脚本探测的读权限都对应权限表里的行', () => {
 
 test('网站代码不引用只在价格同步里执行的函数（否则网站会用到同步才要的权限）', () => {
   assert.deepEqual(syncReferences, [])
+})
+
+test('价格同步入口（syncPlan、archivePrice、syncCatalog）只在 catalog.ts 与价格同步脚本里使用', () => {
+  assert.deepEqual(syncEntryViolations(), [])
 })

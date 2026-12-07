@@ -114,6 +114,13 @@ export function analyzeStripeUsage() {
         }
       } else if (pattern.type === 'AssignmentPattern') declare(pattern.left, pattern.right, scope)
     }
+    // 同步专用函数按导入绑定识别：import { readStripeStatementPrefix as readPrefix } 之后的 readPrefix 同样算
+    const syncLocals = new Map([...SYNC_FUNCTIONS].map((name) => [name, name]))
+    for (const statement of program.body ?? [])
+      if (statement.type === 'ImportDeclaration')
+        for (const spec of statement.specifiers ?? [])
+          if (spec.type === 'ImportSpecifier' && SYNC_FUNCTIONS.has(spec.imported?.name ?? ''))
+            syncLocals.set(spec.local.name, spec.imported.name)
     const fnNames = []
     const visit = (node, ancestors) => {
       const isFunction = FUNCTION.has(node.type)
@@ -146,7 +153,7 @@ export function analyzeStripeUsage() {
         }
       }
       // 同步专用函数被引用的地方：只许在同步函数里、脚本里，或 createStripeOperations 的同步入口属性上
-      if (node.type === 'Identifier' && SYNC_FUNCTIONS.has(node.name)) {
+      if (node.type === 'Identifier' && syncLocals.has(node.name)) {
         const parent = ancestors.at(-1)
         const declaring =
           (parent?.type === 'FunctionDeclaration' && parent.id === node) ||
@@ -160,7 +167,7 @@ export function analyzeStripeUsage() {
         )
         const fn = fnNames.at(-1) ?? null
         if (!declaring && !inScripts && !syncEntry && !SYNC_FUNCTIONS.has(fn ?? ''))
-          syncReferences.push({ name: node.name, file, fn })
+          syncReferences.push({ name: syncLocals.get(node.name), file, fn })
       }
       for (const value of Object.values(node)) {
         for (const child of Array.isArray(value) ? value : [value])
@@ -178,3 +185,80 @@ export function analyzeStripeUsage() {
 }
 
 export const stripeCalls = () => analyzeStripeUsage().calls
+
+const repo = fileURLToPath(new URL('../../../', import.meta.url))
+/** 价格同步入口：只许在 catalog.ts（syncCatalog）与价格同步脚本里用；syncCatalog 只许脚本调用 */
+const SYNC_ENTRY_ALLOWED = new Map([
+  ['syncPlan', ['packages/billing/src/catalog.ts']],
+  ['archivePrice', ['packages/billing/src/catalog.ts']],
+  ['syncCatalog', ['packages/billing/src/catalog.ts']],
+])
+
+function repoSources(dir) {
+  const out = []
+  for (const name of readdirSync(dir)) {
+    if (
+      ['node_modules', '.git', 'dist', '.output', '.wrangler', '.turbo', 'test-results'].includes(
+        name,
+      )
+    )
+      continue
+    const path = join(dir, name)
+    if (statSync(path).isDirectory()) out.push(...repoSources(path))
+    else if (/\.(ts|tsx|mts|mjs)$/.test(name) && !/\.test\.(ts|tsx|mjs)$/.test(name)) out.push(path)
+  }
+  return out
+}
+
+/** 全仓库（apps、packages、plugins，测试与 e2e 除外）里在允许位置之外使用价格同步入口的地方 */
+export function syncEntryViolations() {
+  const violations = []
+  for (const top of ['apps', 'packages', 'plugins']) {
+    for (const path of repoSources(join(repo, top))) {
+      const file = relative(repo, path)
+      if (/\/(e2e|e2e-live|test)\//.test(file) || /\/scripts\//.test(file)) continue
+      const text = readFileSync(path, 'utf8')
+      if (!/syncPlan|archivePrice|syncCatalog/.test(text)) continue
+      const { program } = parseSync(path, text)
+      const walkAll = (node, ancestors) => {
+        let name = null
+        if (
+          node.type === 'MemberExpression' &&
+          !node.computed &&
+          node.property?.type === 'Identifier'
+        )
+          name = node.property.name
+        else if (node.type === 'Identifier') name = node.name
+        const parent = ancestors.at(-1)
+        const isKey =
+          (parent?.type === 'Property' && parent.key === node && !parent.computed) ||
+          parent?.type === 'TSPropertySignature' ||
+          parent?.type === 'TSMethodSignature' ||
+          (parent?.type === 'MemberExpression' && parent.property === node)
+        // 支付平台适配器实现入口本身（函数定义、createXxxOperations 里的 syncPlan: / archivePrice: 属性值）不算使用
+        const defining =
+          (parent?.type === 'FunctionDeclaration' && parent.id === node) ||
+          ancestors.some(
+            (a) =>
+              a.type === 'Property' &&
+              !a.computed &&
+              a.key?.type === 'Identifier' &&
+              SYNC_ENTRY_ALLOWED.has(a.key.name),
+          )
+        if (
+          name &&
+          SYNC_ENTRY_ALLOWED.has(name) &&
+          !isKey &&
+          !defining &&
+          !SYNC_ENTRY_ALLOWED.get(name).includes(file)
+        )
+          violations.push({ name, file })
+        for (const value of Object.values(node))
+          for (const child of Array.isArray(value) ? value : [value])
+            if (isNode(child)) walkAll(child, [...ancestors, node])
+      }
+      walkAll(program, [])
+    }
+  }
+  return violations
+}
