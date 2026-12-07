@@ -8,7 +8,7 @@ import { analyzeStripeUsage, syncEntryViolations } from './stripe-calls.mjs'
 // 代码新增、删除或挪动一种 Stripe 调用，这里的清单和权限表都要跟着改，否则正式环境的受限密钥会缺权限
 // （付款通知处理失败、订阅操作报错）或留着用不到的权限。
 
-/** 网站运行时的每种调用 → 后台权限名与级别 */
+/** 网站运行时的每种调用 → 后台权限名与级别（订阅计划 subscriptionSchedules 归 Subscriptions，后台不单列） */
 const RUNTIME = {
   'checkout.sessions.create': ['Checkout Sessions', '写'],
   'checkout.sessions.list': ['Checkout Sessions', '读'],
@@ -19,10 +19,10 @@ const RUNTIME = {
   'subscriptions.retrieve': ['Subscriptions', '读'],
   'subscriptions.update': ['Subscriptions', '写'],
   'subscriptions.cancel': ['Subscriptions', '写'],
-  'subscriptionSchedules.create': ['Subscription schedules', '写'],
-  'subscriptionSchedules.retrieve': ['Subscription schedules', '读'],
-  'subscriptionSchedules.update': ['Subscription schedules', '写'],
-  'subscriptionSchedules.release': ['Subscription schedules', '写'],
+  'subscriptionSchedules.create': ['Subscriptions', '写'],
+  'subscriptionSchedules.retrieve': ['Subscriptions', '读'],
+  'subscriptionSchedules.update': ['Subscriptions', '写'],
+  'subscriptionSchedules.release': ['Subscriptions', '写'],
   'invoices.retrieve': ['Invoices', '读'],
   'invoices.listLineItems': ['Invoices', '读'],
   'invoicePayments.list': ['Invoices', '读'],

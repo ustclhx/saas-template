@@ -140,3 +140,13 @@ test('实际核对：缺密钥或不是正式模式密钥时不发请求', async
   )
   assert.equal(stripe.requests.length, 0)
 })
+
+test('实际核对：订阅计划读取被拒时提示加 Subscriptions 读（订阅计划归 Subscriptions，后台不单列）', async () => {
+  const stripe = offlineStripe(['subscription_schedules'])
+  const problems = await runStripeChecks(env, stripe.fetchFn)
+  assert.equal(problems.length, 1)
+  assert.match(
+    problems[0],
+    /cannot read Subscriptions \(\/v1\/subscription_schedules\): grant Subscriptions Read/,
+  )
+})
