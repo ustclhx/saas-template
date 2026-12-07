@@ -18,3 +18,18 @@ export function failureLines(error: unknown, fallback = 'Live Stripe sync failed
   if (error instanceof CatalogTermsChangedError) return error.message.split('\n')
   return [fallback]
 }
+
+/**
+ * 读取可选的本地环境文件（测试模式 billing:sync 用）：不存在就跳过；存在但读不了（是目录、没权限、格式不对）
+ * 时抛出只含固定文本的错误，走命令的安全出口。已在进程环境里的变量不被文件覆盖。
+ */
+export function loadOptionalEnvFile(path: string | URL): void {
+  try {
+    process.loadEnvFile(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw new LiveSyncError(
+      'Could not read .env.local; make it a readable KEY=value file or remove it',
+    )
+  }
+}

@@ -405,6 +405,37 @@ test('测试模式命令：失败时只打印安全的固定文本并以非零�
   assertNoLeak(out, '127.0.0.1', 'ECONNREFUSED', 'cause')
 })
 
+test('测试模式命令：子进程用例与 package.json 的实际入口一致；本地环境文件是目录或读不了时只打印固定文本', async () => {
+  const { readFileSync, mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  // 子进程用例直接跑这条命令；入口若改回 node 参数读环境文件，这里会失败
+  assert.equal(manifest.scripts.sync, 'node --experimental-strip-types scripts/sync.ts')
+  const { loadOptionalEnvFile, failureLines: lines } = await import('./sync-failure.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'billing-env-'))
+  loadOptionalEnvFile(join(dir, 'missing.env'))
+  const asDir = join(dir, 'as-dir.env')
+  mkdirSync(asDir)
+  const error = (() => {
+    try {
+      loadOptionalEnvFile(asDir)
+    } catch (caught) {
+      return caught
+    }
+  })()
+  assert.deepEqual(lines(error, 'Billing sync failed'), [
+    'Could not read .env.local; make it a readable KEY=value file or remove it',
+  ])
+  // 已在进程环境里的变量不被文件覆盖
+  const file = join(dir, 'ok.env')
+  writeFileSync(file, 'BILLING_ENV_PROBE=from-file\n')
+  process.env.BILLING_ENV_PROBE = 'preset'
+  loadOptionalEnvFile(file)
+  assert.equal(process.env.BILLING_ENV_PROBE, 'preset')
+  delete process.env.BILLING_ENV_PROBE
+})
+
 test('测试模式命令：连接串端口无效（客户端初始化就失败）时同样只打印固定文本，不回显连接串', () => {
   const { status, out, stderr } = runCli(
     {

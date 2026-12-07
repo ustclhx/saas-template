@@ -4,11 +4,13 @@ import { readLocalEnv } from '@saas/db/worktree-env'
 import { syncCatalog } from '../src/catalog.ts'
 import { createPayPalProvider } from '../src/paypal/index.ts'
 import { createStripeProvider } from '../src/stripe/adapter.ts'
-import { failureLines, LiveSyncError } from './sync-failure.ts'
+import { failureLines, LiveSyncError, loadOptionalEnvFile } from './sync-failure.ts'
 
 // This CLI has no production/live path. Credentials are supplied only at the later gate.
 // 配置读取、客户端初始化、同步和关闭都走同一个安全出口：不打印原始异常和 cause（连接串、口令、支付平台的说明文字）
 async function run() {
+  // 本地 .env.local 在脚本里读（不用 node --env-file-if-exists）：文件有问题时也走下面的安全出口
+  loadOptionalEnvFile(new URL('../../../.env.local', import.meta.url))
   if (readLocalEnv('BILLING_SYNC_MODE') !== 'test')
     throw new LiveSyncError('BILLING_SYNC_MODE=test is required; live/production sync is forbidden')
   const secretKey = readLocalEnv('STRIPE_SECRET_KEY')
