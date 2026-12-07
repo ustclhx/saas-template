@@ -278,6 +278,41 @@ describe('Stripe checkout and transport', () => {
   })
 })
 
+describe('结账前建 Stripe 客户', () => {
+  it('按空间编号做幂等键建客户，带空间与应用标识；同一空间重复调用发同一个键', async () => {
+    const mock = mockStripe(
+      Array.from({ length: 2 }, () => ({
+        method: 'POST',
+        path: '/v1/customers',
+        body: { id: 'cus_workspace', object: 'customer' },
+      })),
+    )
+    const operations = createStripeOperations(
+      createStripeClient('sk_test_offline_only', mock.fetch),
+      'app-test',
+    )
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(await operations.ensureCustomer({ workspaceId, email: 'buyer@example.com' })).toBe(
+        'cus_workspace',
+      )
+    for (const request of mock.requests) {
+      expect(request.headers.get('idempotency-key')).toBe(`saas:customer:${workspaceId}`)
+      expect(request.body.get('email')).toBe('buyer@example.com')
+      expect(request.body.get('metadata[workspaceId]')).toBe(workspaceId)
+      expect(request.body.get('metadata[app]')).toBe('app-test')
+    }
+    mock.complete()
+    await expect(
+      createStripeOperations(createStripeClient('sk_test_offline_only', mock.fetch)).ensureCustomer(
+        {
+          workspaceId: 'not-a-uuid',
+          email: 'buyer@example.com',
+        },
+      ),
+    ).rejects.toThrow('UUID')
+  })
+})
+
 describe('Stripe subscription management', () => {
   it('upgrades the existing item with immediate proration and preserves quantity', async () => {
     const mock = mockStripe([

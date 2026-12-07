@@ -93,6 +93,15 @@ function mockProvider(provider: 'stripe' | 'paypal'): PaymentProvider {
       noTransaction()
       return 'https://mock.test/portal'
     }),
+    ...(provider === 'stripe'
+      ? {
+          // 远端每次都给新编号（最坏情况）：本地只能落下一个，结账都用库里那个
+          ensureCustomer: vi.fn(async () => {
+            noTransaction()
+            return `cus_${crypto.randomUUID()}`
+          }),
+        }
+      : {}),
     ...(provider === 'paypal'
       ? {
           confirmCheckout: vi.fn(async () => {
@@ -463,6 +472,64 @@ describe('trusted billing services on PostgreSQL', () => {
     })
   })
 
+  it('入账前连续两次结账：结账前先建并记下同一个 Stripe 客户，两次结账都用它', async () => {
+    await db
+      .update(plan)
+      .set({ type: 'credit_pack', creditExpiryDays: 365 })
+      .where(eq(plan.id, pid))
+    await db.update(planPrice).set({ interval: null }).where(eq(planPrice.id, sp))
+    const stripe = ctx.providers.stripe as PaymentProvider
+    await createCheckout(ctx, checkout())
+    await createCheckout(ctx, checkout())
+    const stored = await db
+      .select()
+      .from(billingCustomer)
+      .where(eq(billingCustomer.workspaceId, ws))
+    expect(stored).toHaveLength(1)
+    const customerId = stored[0]?.providerCustomerId
+    expect(customerId).toMatch(/^cus_/)
+    expect(stripe.ensureCustomer).toHaveBeenCalledTimes(1)
+    expect(stripe.ensureCustomer).toHaveBeenCalledWith({
+      workspaceId: ws,
+      email: `${uid}@test.example`,
+    })
+    const calls = vi.mocked(stripe.createCheckout).mock.calls
+    expect(calls.map(([input]) => input.providerCustomerId)).toEqual([customerId, customerId])
+  })
+  it('并发两次结账：远端给了两个不同编号，本地只落下一个，两次结账都用它', async () => {
+    await db
+      .update(plan)
+      .set({ type: 'credit_pack', creditExpiryDays: 365 })
+      .where(eq(plan.id, pid))
+    await db.update(planPrice).set({ interval: null }).where(eq(planPrice.id, sp))
+    const stripe = ctx.providers.stripe as PaymentProvider
+    await Promise.all([createCheckout(ctx, checkout()), createCheckout(ctx, checkout())])
+    const stored = await db
+      .select()
+      .from(billingCustomer)
+      .where(eq(billingCustomer.workspaceId, ws))
+    expect(stored).toHaveLength(1)
+    const calls = vi.mocked(stripe.createCheckout).mock.calls
+    expect(calls.map(([input]) => input.providerCustomerId)).toEqual([
+      stored[0]?.providerCustomerId,
+      stored[0]?.providerCustomerId,
+    ])
+  })
+  it('空间已记下 Stripe 客户：不再建，直接用；PayPal 不建客户', async () => {
+    await db
+      .insert(billingCustomer)
+      .values({ workspaceId: ws, provider: 'stripe', providerCustomerId: 'cus_existing' })
+    const stripe = ctx.providers.stripe as PaymentProvider
+    await createCheckout(ctx, checkout())
+    expect(stripe.ensureCustomer).not.toHaveBeenCalled()
+    expect(vi.mocked(stripe.createCheckout).mock.calls[0]?.[0].providerCustomerId).toBe(
+      'cus_existing',
+    )
+    await createCheckout(ctx, checkout('paypal'))
+    expect(
+      vi.mocked((ctx.providers.paypal as PaymentProvider).createCheckout).mock.calls[0]?.[0],
+    ).not.toHaveProperty('providerCustomerId')
+  })
   it('rejects same-provider renewing checkout and requires explicit expected-old switch confirmation', async () => {
     await seedSub()
     await expect(createCheckout(ctx, checkout())).rejects.toMatchObject({

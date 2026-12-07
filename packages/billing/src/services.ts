@@ -237,6 +237,39 @@ export async function createCheckout(ctx: BillingServiceContext, input: CreateCh
         eq(billingCustomer.provider, input.provider),
       ),
     )
+  // 结账前先建好并记下空间的平台客户：第一笔还没入账时再结账，也用同一个客户。
+  // 远端请求在事务外；记库在空间计费锁内，已有记录的以库里为准，并发两次结账只会落下一个客户。
+  let providerCustomerId = customer?.providerCustomerId ?? null
+  if (!providerCustomerId && provider.ensureCustomer) {
+    const created = await provider.ensureCustomer({
+      workspaceId: input.workspaceId,
+      email: account.email,
+    })
+    providerCustomerId = await locked(ctx, input, async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(billingCustomer)
+        .where(
+          and(
+            eq(billingCustomer.workspaceId, input.workspaceId),
+            eq(billingCustomer.provider, input.provider),
+          ),
+        )
+      if (row?.providerCustomerId) return row.providerCustomerId
+      if (row)
+        await tx
+          .update(billingCustomer)
+          .set({ providerCustomerId: created })
+          .where(eq(billingCustomer.id, row.id))
+      else
+        await tx.insert(billingCustomer).values({
+          workspaceId: input.workspaceId,
+          provider: input.provider,
+          providerCustomerId: created,
+        })
+      return created
+    })
+  }
   const result = await provider.createCheckout({
     workspaceId: input.workspaceId,
     userId: input.userId,
@@ -245,7 +278,7 @@ export async function createCheckout(ctx: BillingServiceContext, input: CreateCh
     successUrl: input.successUrl,
     cancelUrl: input.cancelUrl,
     customerEmail: account.email,
-    ...(customer?.providerCustomerId ? { providerCustomerId: customer.providerCustomerId } : {}),
+    ...(providerCustomerId ? { providerCustomerId } : {}),
     idempotencyKey: `checkout:${input.workspaceId}:${input.idempotencyKey}`,
   })
   // PayPal returns an order ID; Stripe returns a session ID and is associated by webhook.

@@ -16,6 +16,7 @@ export type StripeOperations = Required<
   Pick<
     PaymentProvider,
     | 'createCheckout'
+    | 'ensureCustomer'
     | 'getPortalUrl'
     | 'cancelSubscription'
     | 'resumeSubscription'
@@ -83,6 +84,28 @@ export async function createStripeCheckout(
   )
   if (!session.url) throw new Error('Stripe hosted Checkout session has no URL')
   return { url: session.url, providerRef: session.id }
+}
+
+/**
+ * 结账前为空间建 Stripe 客户：幂等键只含空间编号，入账前连续或并发结账得到同一个客户
+ * （Stripe 对同键并发请求回 409，SDK 自动重试）。没有这一步时，每次结账都由 Stripe 新建客户，
+ * 第二笔付款带着另一个客户入账，和空间已记下的客户对不上。
+ */
+export async function createStripeCustomer(
+  stripe: Stripe,
+  input: { workspaceId: string; email: string },
+  appId?: string | null,
+): Promise<string> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.workspaceId))
+    throw new Error('Stripe customer workspace must be a UUID')
+  const created = await stripe.customers.create(
+    {
+      email: input.email,
+      metadata: { workspaceId: input.workspaceId, ...(appId ? { app: appId } : {}) },
+    },
+    requestOptions(`saas:customer:${input.workspaceId}`),
+  )
+  return created.id
 }
 
 function objectId(object: string | { id: string }): string {
@@ -649,6 +672,7 @@ export function createStripeOperations(
 ): StripeOperations {
   return {
     createCheckout: (input) => createStripeCheckout(stripe, input, appId),
+    ensureCustomer: (input) => createStripeCustomer(stripe, input, appId),
     getPortalUrl: async (customerId, returnUrl) =>
       (await stripe.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl }))
         .url,

@@ -324,6 +324,11 @@ export interface PaymentProvider {
   readonly id: PaymentProviderId
   readonly capabilities: ProviderCapabilities
   createCheckout(input: CheckoutInput): Promise<{ url: string; providerRef: string }>
+  /**
+   * 结账前为空间建好平台客户并返回编号（Stripe）。同一空间重复或并发调用得到同一客户（幂等键按空间）；
+   * 调用方在空间计费锁内把它记到 billing_customer，已记过的以库里为准。PayPal 没有空间级客户，不实现。
+   */
+  ensureCustomer?(input: { workspaceId: string; email: string }): Promise<string>
   /** PayPal capture advances remote state; only verified payment events grant credits. */
   confirmCheckout?(providerRef: string, options: { idempotencyKey: string }): Promise<void>
   verifyWebhook(req: Request, rawBody: string): Promise<VerifiedWebhook>
