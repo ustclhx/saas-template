@@ -193,7 +193,7 @@ describe('Stripe checkout and transport', () => {
       })
       const request = mock.requests[0]
       expect(request?.headers.get('stripe-version')).toBe(STRIPE_API_VERSION)
-      expect(request?.headers.get('idempotency-key')).toBe(`v3:${input.idempotencyKey}`)
+      expect(request?.headers.get('idempotency-key')).toBe(`v4:${input.idempotencyKey}`)
       expect(request?.body.get('mode')).toBe(mode === 'one_time' ? 'payment' : mode)
       expect(request?.body.get('managed_payments[enabled]')).toBe('false')
       expect(request?.body.get('adaptive_pricing[enabled]')).toBe('false')
@@ -239,7 +239,7 @@ describe('Stripe checkout and transport', () => {
     expect(first.providerRef).toBe('cs_new_version')
     expect(await operations.createCheckout(input)).toEqual(first)
     expect(requests).toHaveLength(2)
-    expect(requests[0]?.key).toBe(`v3:${oldKey}`)
+    expect(requests[0]?.key).toBe(`v4:${oldKey}`)
     expect(requests[1]).toEqual(requests[0])
   })
 

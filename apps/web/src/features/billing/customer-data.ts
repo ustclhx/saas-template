@@ -1,3 +1,4 @@
+import type { PaymentProviderId } from '@saas/billing'
 import {
   type CreditPageInput,
   getCreditBalance,
@@ -10,12 +11,14 @@ import {
   payment,
   plan,
   planPrice,
+  purchase,
   refundRequest,
   scoped,
   subscription,
+  webhookEvent,
 } from '@saas/db'
 import { getEntitlements } from '@saas/entitlements'
-import { asc, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { creditSource, ledgerDetail } from './ledger-detail.ts'
 import { billingSubscriptionSummary } from './summary.ts'
@@ -211,4 +214,56 @@ export async function customerUsage(
         }
       : null,
   }
+}
+
+/**
+ * 付款回跳页查「这一笔」是否已入账（退款后仍算到过账），只看本空间：
+ * - 一次性付款：按平台订单或结账编号（Stripe 结账编号、PayPal 订单）查本空间的购买记录；
+ * - 订阅：PayPal 回跳带订阅编号；Stripe 回跳只有结账编号，按一天内已处理的 checkout.session.completed 通知找到订阅编号。
+ *   订阅在本空间名下且已有付款记录才算到账（建关联不发积分，首笔付款入账才发）。
+ */
+export async function checkoutReceived(
+  db: Database,
+  workspaceId: string,
+  input: { provider: PaymentProviderId; providerRef?: string; subscriptionId?: string },
+) {
+  const scope = scoped(db, workspaceId)
+  if (input.providerRef) {
+    const [order] = await scope.select(purchase, {
+      fields: { status: purchase.status },
+      where: sql`${purchase.provider} = ${input.provider} and ${purchase.providerOrderId} = ${input.providerRef}`,
+    })
+    if (order) return order.status === 'paid' || order.status === 'refunded'
+  }
+  let providerSubscriptionId = input.subscriptionId
+  if (!providerSubscriptionId && input.provider === 'stripe' && input.providerRef) {
+    const [completed] = await db
+      .select({
+        subscription: sql<
+          string | null
+        >`${webhookEvent.payload}->'data'->'object'->>'subscription'`,
+      })
+      .from(webhookEvent)
+      .where(
+        and(
+          eq(webhookEvent.provider, 'stripe'),
+          eq(webhookEvent.type, 'checkout.session.completed'),
+          eq(webhookEvent.status, 'processed'),
+          sql`${webhookEvent.receivedAt} > now() - interval '1 day'`,
+          sql`${webhookEvent.payload}->'data'->'object'->>'id' = ${input.providerRef}`,
+        ),
+      )
+      .limit(1)
+    providerSubscriptionId = completed?.subscription ?? undefined
+  }
+  if (!providerSubscriptionId) return false
+  // 条件放进 scoped 的 where：再链 .where() 会覆盖空间过滤
+  const [paid] = await scope
+    .select(subscription, {
+      fields: { id: payment.id },
+      where: sql`${subscription.provider} = ${input.provider} and ${subscription.providerSubscriptionId} = ${providerSubscriptionId}`,
+    })
+    .innerJoin(payment, eq(payment.subscriptionId, subscription.id))
+    .limit(1)
+  return Boolean(paid)
 }
