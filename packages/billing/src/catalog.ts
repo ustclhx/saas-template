@@ -2,22 +2,15 @@ import { type Database, type Plan, type PlanPrice, plan, planPrice } from '@saas
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { and, eq, isNull, sql } from 'drizzle-orm'
-import { CatalogMappingConflictError, type PaymentProvider } from './provider.ts'
+import {
+  CatalogMappingConflictError,
+  CatalogSyncStepError,
+  type PaymentProvider,
+  shownMapping,
+} from './provider.ts'
 
-/**
- * 只把格式确定的价格编号原样打印：Stripe Price ID（price_ 开头）、PayPal 计划（P- 开头）与本地占位
- * （unsynced:<提供方>:<编号>）；其他内容（误填的连接串、带引号的文本等）一律不回显，打印固定标记。
- * 演练输出与写入时的提示共用这条规则，控制台遮挡只作为第二道防线。
- */
-export const UNRECOGNIZED_PRICE_ID = '[unrecognized price id]'
-
-export function shownMapping(mapping: string): string {
-  return /^price_[A-Za-z0-9_]{1,255}$/.test(mapping) ||
-    /^P-[A-Z0-9]{1,64}$/.test(mapping) ||
-    /^unsynced:[a-z]+:[A-Za-z0-9-]{1,64}$/.test(mapping)
-    ? mapping
-    : UNRECOGNIZED_PRICE_ID
-}
+// 价格编号的显示规则放在 provider.ts，与同步报错共用
+export { shownMapping, UNRECOGNIZED_PRICE_ID } from './provider.ts'
 
 /** 本地已切换、但部分被替换的旧价没能在支付平台上归档；重跑同步会补归档。消息只含固定文本和数量 */
 export class CatalogArchiveIncompleteError extends Error {
@@ -249,8 +242,11 @@ export async function syncCatalog(
             idempotencyKey: `catalog:${provider.id}:${price.id}`,
           })
           .catch((error: unknown) => {
-            // 候选冲突补上目录项，方便执行人对照
-            if (error instanceof CatalogMappingConflictError)
+            // 候选冲突和某一步请求失败都补上目录项，方便执行人对照
+            if (
+              error instanceof CatalogMappingConflictError ||
+              error instanceof CatalogSyncStepError
+            )
               error.catalogItem = `${example.key} ${intended.interval ?? 'one-time'} ${intended.amount}`
             throw error
           })

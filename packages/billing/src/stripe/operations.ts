@@ -2,6 +2,8 @@ import type { PlanPrice } from '@saas/db/schema'
 import Stripe from 'stripe'
 import {
   CatalogMappingConflictError,
+  type CatalogSyncStep,
+  CatalogSyncStepError,
   type CheckoutInput,
   type PaymentProvider,
   type PlanSyncInput,
@@ -346,23 +348,32 @@ function assertSamePrice(existing: Stripe.Price, input: PlanSyncInput, productId
 
 /**
  * 在售与已归档的价格都要查（Stripe 的价格列表按 active 过滤，两种状态分别查），逐页查完；
- * 收集到两条匹配就停，交给调用方判定冲突。
+ * 收集到两条匹配就停，交给调用方判定冲突。firstPageMissing 只在还没发出任何其他请求的第一页报错时询问：
+ * 返回 true 表示要查的容器（商品）确实不存在、按没有匹配处理；翻页开始后的任何报错照常抛出。
  */
 async function matchingPrices(
   stripe: Stripe,
   params: Stripe.PriceListParams,
   match: (price: Stripe.Price) => boolean,
+  firstPageMissing?: (error: unknown) => Promise<boolean>,
 ): Promise<Stripe.Price[]> {
   const found: Stripe.Price[] = []
+  let first = true
   for (const active of [true, false]) {
     let startingAfter: string | undefined
     for (;;) {
-      const page = await stripe.prices.list({
+      const request = {
         ...params,
         active,
         limit: 100,
         ...(startingAfter ? { starting_after: startingAfter } : {}),
+      }
+      const page = await stripe.prices.list(request).catch(async (error: unknown) => {
+        if (first && firstPageMissing && (await firstPageMissing(error))) return null
+        throw error
       })
+      if (!page) return []
+      first = false
       for (const price of page.data) {
         if (!match(price)) continue
         found.push(price)
@@ -374,6 +385,71 @@ async function matchingPrices(
     }
   }
   return found
+}
+
+const isResourceMissing = (error: unknown): error is Stripe.errors.StripeInvalidRequestError =>
+  error instanceof Stripe.errors.StripeInvalidRequestError && error.code === 'resource_missing'
+
+/**
+ * 认可原样打印的 Stripe 公开错误码（https://docs.stripe.com/error-codes，2026-12-07 核对）：
+ * 只收价格同步与读账户可能遇到的。其他代码或没有代码时打印 SDK 的固定错误类型。
+ */
+const STRIPE_PUBLIC_CODES = new Set([
+  'resource_missing',
+  'resource_already_exists',
+  'secret_key_required',
+  'api_key_expired',
+  'livemode_mismatch',
+  'parameter_invalid_empty',
+  'parameter_invalid_integer',
+  'parameter_invalid_string_blank',
+  'parameter_invalid_string_empty',
+  'parameter_missing',
+  'parameter_unknown',
+  'parameters_exclusive',
+  'idempotency_key_in_use',
+  'lock_timeout',
+  'rate_limit',
+  'account_invalid',
+])
+const STRIPE_ERROR_TYPES: Record<string, string> = {
+  StripeInvalidRequestError: 'invalid_request_error',
+  StripeAuthenticationError: 'authentication_error',
+  StripePermissionError: 'permission_error',
+  StripeRateLimitError: 'rate_limit_error',
+  StripeAPIError: 'api_error',
+  StripeConnectionError: 'connection_error',
+  StripeIdempotencyError: 'idempotency_error',
+}
+
+/** Stripe 报错的安全错误码：认可的公开代码或固定错误类型；不是 Stripe 报错时返回 null */
+export function stripeErrorCode(error: unknown): string | null {
+  if (!(error instanceof Stripe.errors.StripeError)) return null
+  if (error.code && STRIPE_PUBLIC_CODES.has(error.code)) return error.code
+  return STRIPE_ERROR_TYPES[error.type] ?? 'stripe_error'
+}
+
+/** 价格同步里的一次 Stripe 请求：Stripe 报错时换成写清步骤、对象和错误码的错误；本地核对的错误原样抛出 */
+async function syncStep<T>(
+  step: CatalogSyncStep,
+  objects: { product?: string; price?: string; lookupKey?: string },
+  input: PlanSyncInput,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    const reason = stripeErrorCode(error)
+    if (reason === null) throw error
+    throw new CatalogSyncStepError({
+      provider: 'stripe',
+      step,
+      planPriceId: input.price.id,
+      ...objects,
+      reason,
+      cause: error,
+    })
+  }
 }
 
 /**
@@ -389,19 +465,39 @@ async function findCreatedPrice(stripe: Stripe, input: PlanSyncInput, productId:
       container: productId,
       candidates: candidates.map((price) => price.id),
     })
-  const keyed = await matchingPrices(
-    stripe,
-    { lookup_keys: [stripeLookupKey(input.price.id)] },
-    () => true,
+  const lookupKey = stripeLookupKey(input.price.id)
+  const keyed = await syncStep(
+    'find created prices by lookup key',
+    { lookupKey, product: productId },
+    input,
+    () => matchingPrices(stripe, { lookup_keys: [lookupKey] }, () => true),
   )
   if (keyed.length > 1) throw conflict(keyed)
   const candidates = keyed.length
     ? keyed
-    : await matchingPrices(
-        stripe,
-        { product: productId },
-        (price) =>
-          price.metadata.planPriceId === input.price.id && price.metadata.planId === input.plan.id,
+    : await syncStep('find created prices on the product', { product: productId }, input, () =>
+        matchingPrices(
+          stripe,
+          { product: productId },
+          (price) =>
+            price.metadata.planPriceId === input.price.id &&
+            price.metadata.planId === input.plan.id,
+          // 首次建价时商品还不存在，Stripe 按不存在的商品查价格直接报 resource_missing：
+          // 只在第一页、Stripe 指明缺的是 product 时视为没有已建价格；没指明字段时单独查商品也确认不存在才算，指明别的字段照常失败
+          async (error) => {
+            if (!isResourceMissing(error)) return false
+            if (error.param === 'product') return true
+            // 指明的是别的字段：不是商品不存在，照常失败
+            if (error.param) return false
+            return stripe.products.retrieve(productId).then(
+              () => false,
+              (retrieveError: unknown) => {
+                if (isResourceMissing(retrieveError)) return true
+                throw retrieveError
+              },
+            )
+          },
+        ),
       )
   if (candidates.length > 1) throw conflict(candidates)
   const [candidate] = candidates
@@ -467,51 +563,59 @@ export async function syncStripePlan(
   }
   const productId = `saas_plan_${input.plan.id.replaceAll('-', '')}`
   if (input.providerPriceId) {
-    const existing = await stripe.prices.retrieve(input.providerPriceId)
+    const mapped = input.providerPriceId
+    const existing = await syncStep('look up the mapped price', { price: mapped }, input, () =>
+      stripe.prices.retrieve(mapped),
+    )
     assertSamePrice(existing, input)
     return { providerPriceId: existing.id, active: existing.active }
   }
   const created = await findCreatedPrice(stripe, input, productId)
   if (created) return { providerPriceId: created.id, active: created.active }
-  try {
-    await stripe.products.retrieve(productId)
-  } catch (error) {
-    if (
-      !(error instanceof Stripe.errors.StripeInvalidRequestError) ||
-      error.code !== 'resource_missing'
-    ) {
-      throw error
-    }
-    await stripe.products.create(
-      {
-        id: productId,
-        name: input.plan.name,
-        metadata: { planId: input.plan.id },
-        // 卡账单站名：之后新建的订阅商品带「账户缩短前缀 后缀」；已有商品不改，积分包不带
-        ...(input.plan.type === 'subscription' && statementSuffix
-          ? {
-              statement_descriptor: subscriptionStatementDescriptor(
-                statementPrefix ?? (await accountStatementPrefix(stripe)),
-                statementSuffix,
-              ),
-            }
-          : {}),
+  const productExists = await syncStep('look up the product', { product: productId }, input, () =>
+    stripe.products.retrieve(productId).then(
+      () => true,
+      (error: unknown) => {
+        if (isResourceMissing(error)) return false
+        throw error
       },
-      { idempotencyKey: `saas:product:${input.plan.id}` },
+    ),
+  )
+  if (!productExists) {
+    await syncStep('create the product', { product: productId }, input, async () =>
+      stripe.products.create(
+        {
+          id: productId,
+          name: input.plan.name,
+          metadata: { planId: input.plan.id },
+          // 卡账单站名：之后新建的订阅商品带「账户缩短前缀 后缀」；已有商品不改，积分包不带
+          ...(input.plan.type === 'subscription' && statementSuffix
+            ? {
+                statement_descriptor: subscriptionStatementDescriptor(
+                  statementPrefix ?? (await accountStatementPrefix(stripe)),
+                  statementSuffix,
+                ),
+              }
+            : {}),
+        },
+        { idempotencyKey: `saas:product:${input.plan.id}` },
+      ),
     )
   }
-  const price = await stripe.prices.create(
-    {
-      product: productId,
-      currency: input.price.currency.toLowerCase(),
-      unit_amount: input.price.amount,
-      active: input.plan.active && input.price.active,
-      // 查找键唯一：并发重跑时第二条创建被 Stripe 拒绝，不会多建
-      lookup_key: stripeLookupKey(input.price.id),
-      ...(input.price.interval ? { recurring: { interval: input.price.interval } } : {}),
-      metadata: { planId: input.plan.id, planPriceId: input.price.id },
-    },
-    options,
+  const price = await syncStep('create the price', { product: productId }, input, () =>
+    stripe.prices.create(
+      {
+        product: productId,
+        currency: input.price.currency.toLowerCase(),
+        unit_amount: input.price.amount,
+        active: input.plan.active && input.price.active,
+        // 查找键唯一：并发重跑时第二条创建被 Stripe 拒绝，不会多建
+        lookup_key: stripeLookupKey(input.price.id),
+        ...(input.price.interval ? { recurring: { interval: input.price.interval } } : {}),
+        metadata: { planId: input.plan.id, planPriceId: input.price.id },
+      },
+      options,
+    ),
   )
   return { providerPriceId: price.id, active: price.active }
 }

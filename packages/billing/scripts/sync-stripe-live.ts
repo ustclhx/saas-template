@@ -5,20 +5,22 @@ import { redactConsoleOutput } from '@saas/shared'
 import { eq } from 'drizzle-orm'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import {
-  CatalogArchiveIncompleteError,
   catalogTermsProblems,
   EXAMPLE_CATALOG,
   shownMapping,
   syncCatalog,
   UNRECOGNIZED_PRICE_ID,
 } from '../src/catalog.ts'
-import { CatalogMappingConflictError } from '../src/provider.ts'
 import { createStripeProvider } from '../src/stripe/adapter.ts'
 import { createStripeClient } from '../src/stripe/client.ts'
 import {
   readStripeStatementPrefix,
+  stripeErrorCode,
   subscriptionStatementDescriptor,
 } from '../src/stripe/operations.ts'
+import { failureLines, LiveSyncError } from './sync-failure.ts'
+
+export { failureLines, LiveSyncError }
 
 /**
  * 正式环境 Stripe 价格映射（移植自 xuanxue-saas 的 billing:sync-stripe-live，去掉其多币种本地化商品）：
@@ -326,7 +328,14 @@ export async function runLiveSync(
     // 与演练时核对过的前缀不一致、缺前缀或描述不合格都在这里退出；核对通过的前缀交给适配器，整次执行只用它
     let confirmedPrefix: string | null = null
     if (statementSuffix && descriptors.newProducts.length) {
-      const actual = await deps.accountPrefix(config.secretKey)
+      const actual = await deps.accountPrefix(config.secretKey).catch((error: unknown) => {
+        // 读账户前缀是写入前的只读请求：Stripe 报错时写明步骤、受影响的订阅套餐和安全错误码，此时还没有任何写入
+        const code = stripeErrorCode(error)
+        if (code === null) throw error
+        throw new LiveSyncError(
+          `Stripe request failed at step "read the account statement prefix" for the Stripe account (${code}); affected subscription plans: ${descriptors.newProducts.join(', ')}. Nothing was written.`,
+        )
+      })
       if (!actual)
         throw new LiveSyncError(
           'Stripe account has no statement descriptor or shortened prefix; set it in the Stripe Dashboard or set billing.statementSuffix to null',
@@ -358,18 +367,6 @@ export async function runLiveSync(
   } finally {
     await db.$client.end()
   }
-}
-
-/** 只含固定文本的错误，可以原样打印 */
-export class LiveSyncError extends Error {}
-
-/** 命令行收尾：本脚本的固定文本原样打印；目录候选冲突打印处理提示；其他驱动与 Stripe 错误只打印固定文本 */
-export function failureLines(error: unknown): string[] {
-  if (error instanceof LiveSyncError) return [error.message]
-  if (error instanceof CatalogMappingConflictError) return error.instructions()
-  // 本地已切换、部分旧价没能归档：消息只含固定文本和数量，提示重跑
-  if (error instanceof CatalogArchiveIncompleteError) return [error.message]
-  return ['Live Stripe sync failed']
 }
 
 /**
