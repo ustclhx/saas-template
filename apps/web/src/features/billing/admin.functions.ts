@@ -258,7 +258,8 @@ export const retryAdminRefundEmail = createServerFn({ method: 'POST' })
           })
         })
         await retryRefundNotification(options, { ...data, userId: context.admin.id })
-        return 'Email queued or already delivered'
+        // 状态值交给页面换成文字，不直接显示
+        return 'email_queued'
       }),
     ),
   )

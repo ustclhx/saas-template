@@ -207,7 +207,19 @@ for (const realSubmission of [true, false])
         await article.getByLabel('Review note').fill('Partial review offline')
         await article.getByLabel('Partial amount (USD cents)').fill('400')
         await article.getByRole('button', { name: 'Approve partial refund' }).click()
-        await expect(article.getByText('Status: approved', { exact: false })).toBeVisible()
+        // 结果提示与卡片上的状态都显示文字，不显示状态值 approved
+        await expect(article.getByRole('status')).toHaveText(
+          message('admin_refund_action_done').replace(
+            '{status}',
+            message('admin_refund_status_approved'),
+          ),
+        )
+        await expect(
+          article.getByText(
+            `${message('admin_status_inline')} ${message('admin_refund_status_approved')}`,
+            { exact: false },
+          ),
+        ).toBeVisible()
         expect(calls).toEqual([
           {
             providerPaymentId: paymentId,
