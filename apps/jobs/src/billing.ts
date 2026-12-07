@@ -398,7 +398,23 @@ export function billingJobOutcome(
   return 'completed'
 }
 
-/** 记录每个计费任务的结果与耗时，便于定位拖慢整轮的任务；异常原样抛出由 runBillingJobs 汇总 */
+/**
+ * 结果里的处理量：数字字段原样记，数组只记条数（失败明细等含订阅、空间编号，不进日志）；guard 只记已处理数。
+ * 用来核对每项任务这一轮实际处理了多少，例如退款联系邮箱清理的 cleared。
+ */
+export function billingJobCounts(result: (JobResult & WithGuard) | undefined) {
+  const counts: Record<string, number> = {}
+  if (!result) return counts
+  for (const [key, value] of Object.entries(result)) {
+    if (key === 'guard') continue
+    if (typeof value === 'number') counts[key] = value
+    else if (Array.isArray(value)) counts[key] = value.length
+  }
+  if (result.guard) counts.guardProcessed = result.guard.processed
+  return counts
+}
+
+/** 记录每个计费任务的结果、处理量与耗时，便于定位拖慢整轮的任务；异常原样抛出由 runBillingJobs 汇总 */
 async function timed(job: string, run: () => Promise<JobResult & WithGuard>) {
   const startedAt = Date.now()
   let result: (JobResult & WithGuard) | undefined
@@ -409,6 +425,7 @@ async function timed(job: string, run: () => Promise<JobResult & WithGuard>) {
     log.info('billing.job_finished', {
       job,
       outcome: billingJobOutcome(result),
+      counts: billingJobCounts(result),
       durationMs: Date.now() - startedAt,
     })
   }
