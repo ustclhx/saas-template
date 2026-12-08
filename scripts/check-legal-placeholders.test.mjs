@@ -50,3 +50,13 @@ test('跨行的英文声明、繁中「本頁為範例」、法语声明都能�
   assert.equal(found.length, 3)
   assert.ok(!found.some((p) => p.includes('zh/terms.mdx')))
 })
+
+test('中文声明拆成两行也能认出；英文正文里的 template 一词不误伤', () => {
+  const root = project({
+    'zh-Hant/terms.mdx': '> 本頁為\n> 範例，發布前請審閱。\n',
+    'en/terms.mdx': 'This is a template marketplace where you can buy designs.\n',
+  })
+  const found = findPlaceholders(root)
+  assert.equal(found.length, 1)
+  assert.ok(found[0].startsWith('apps/web/content/legal/zh-Hant/terms.mdx:1'))
+})

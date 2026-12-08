@@ -34,7 +34,7 @@ breaking: true
 
 ## 回滚
 
-回退本版的 `scripts/check-legal-placeholders.mjs` 及其在 `package.json` 的 `check` 脚本中的调用即可；法律页正文去掉的只是提示行，不需要恢复。
+回退本版的 `scripts/check-legal-placeholders.mjs`、`scripts/check-legal-placeholders.test.mjs`，以及 `package.json` 的 `check` 脚本中对这两个文件的调用（检查本身和 `node --test` 列表里的测试）即可；法律页正文去掉的只是提示行，不需要恢复。
 
 ## 已知问题
 
