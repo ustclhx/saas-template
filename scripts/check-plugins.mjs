@@ -16,6 +16,7 @@ function checkManifestPaths(loaded) {
       ]),
       ...(manifest.routes ? [['routes.dir', manifest.routes.dir, 'directory']] : []),
       ...(manifest.messages ? [['messages', manifest.messages, 'directory']] : []),
+      ...(manifest.adminMessages ? [['adminMessages', manifest.adminMessages, 'directory']] : []),
     ]
     for (const [field, path, kind] of paths) {
       const info = statSync(join(dir, path), { throwIfNoEntry: false })

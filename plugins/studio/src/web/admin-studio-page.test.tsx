@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { m } from '@web/paraglide/messages.js'
-import { baseLocale, overwriteGetLocale } from '@web/paraglide/runtime.js'
+import { m } from '@web/paraglide-admin/messages.js'
+import { baseLocale, overwriteGetLocale } from '@web/paraglide-admin/runtime.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AdminStudioPage,
@@ -334,8 +334,8 @@ describe('AdminStudioPage', () => {
   })
 
   it('下架原因读取时翻译原因码，自由文本原样显示', async () => {
-    const { studioRemovalReasonLabel } = await import('./removal-reason.ts')
-    expect(studioRemovalReasonLabel('hate')).toBe(m.studio_removal_reason_hate())
-    expect(studioRemovalReasonLabel('Fake brand')).toBe('Fake brand')
+    const { adminRemovalReasonLabel } = await import('./admin-removal-reason.ts')
+    expect(adminRemovalReasonLabel('hate')).toBe(m.studio_removal_reason_hate())
+    expect(adminRemovalReasonLabel('Fake brand')).toBe('Fake brand')
   })
 })

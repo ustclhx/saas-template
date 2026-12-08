@@ -1,0 +1,14 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "common_cancel": "Cancel",
+  "subject_chat_loading": "Loading conversation…",
+  "subject_chat_feedback_reason_inaccurate": "Inaccurate",
+  "subject_chat_feedback_reason_incomplete": "Incomplete",
+  "subject_chat_feedback_reason_no_source": "No citation",
+  "subject_chat_feedback_reason_too_long": "Too long",
+  "theme_toggle_label": "Theme",
+  "theme_light": "Light",
+  "theme_dark": "Dark",
+  "theme_system": "System",
+  "admin_language": "Admin language"
+}

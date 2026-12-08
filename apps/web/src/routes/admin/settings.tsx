@@ -11,7 +11,7 @@ import { OperationsSettingsForm } from '../../features/admin/settings-operations
 import { isStepUpCancelled } from '../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../features/admin/step-up/step-up-provider.tsx'
 import { AdminPage, Field, panelClass } from '../../features/admin/ui.tsx'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 
 export const Route = createFileRoute('/admin/settings')({
   loader: async () => {

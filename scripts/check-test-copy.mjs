@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 测试里不许写死界面文字：端到端（apps/web/e2e、plugins/*/e2e）与单元测试（*.test.ts / *.test.tsx）中的
-// 字符串字面量、模板字符串的固定开头、正则字面量的固定前缀，若与 messages/en 或 messages/zh 里任一文案值完全相同，
+// 字符串字面量、模板字符串的固定开头、正则字面量的固定前缀，若与 messages/、messages-admin/ 的 en 或 zh 里任一文案值完全相同，
 // 或长度 ≥ 12 且是某条文案的开头，就报错。改文案时这些断言不会跟着变，只能等夜间检查发现。
 // 改法：单元测试用 m.<键>()，端到端用 e2e/fixtures.ts 的 message('<键>')（读文案文件）。
 //
@@ -27,9 +27,12 @@ const LOCALES = ['en', 'zh']
 export function readMessages(root) {
   const dirs = []
   for (const locale of LOCALES) {
-    dirs.push(join(root, 'apps/web/messages', locale))
-    for (const plugin of safeReaddir(join(root, 'plugins')))
-      dirs.push(join(root, 'plugins', plugin, 'messages', locale))
+    // 站点文案与后台文案（messages-admin，后台单独的中英文工程）
+    for (const kind of ['messages', 'messages-admin']) {
+      dirs.push(join(root, 'apps/web', kind, locale))
+      for (const plugin of safeReaddir(join(root, 'plugins')))
+        dirs.push(join(root, 'plugins', plugin, kind, locale))
+    }
   }
   const values = new Map()
   for (const dir of dirs)

@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { checkAdminCopy, checkImports, checkMessages } from './check-admin-copy.mjs'
+
+function project(files) {
+  const root = mkdtempSync(join(tmpdir(), 'admin-copy-'))
+  for (const [path, body] of Object.entries(files)) {
+    const full = join(root, path)
+    mkdirSync(join(full, '..'), { recursive: true })
+    writeFileSync(full, typeof body === 'string' ? body : JSON.stringify(body))
+  }
+  return root
+}
+
+const ADMIN_M = "import { m } from '../../paraglide-admin/messages.js'\n"
+const SITE_M = "import { m } from '../../paraglide/messages.js'\n"
+
+test('后台路由与它用到的模块只许用后台文案', () => {
+  const root = project({
+    'apps/web/src/routes/admin/users.tsx': `${ADMIN_M}import { label } from '../../features/billing/admin-labels.ts'\n`,
+    'apps/web/src/features/billing/admin-labels.ts': SITE_M,
+    'apps/web/src/routes/admin/ok.tsx': ADMIN_M,
+    'plugins/demo/routes/admin/demo.tsx':
+      "import { Page } from '../../src/web/admin-page.tsx'\nimport { m } from '@web/paraglide/messages.js'\n",
+    'plugins/demo/src/web/admin-page.tsx': "import { m } from '@web/paraglide/runtime.js'\n",
+  })
+  const problems = checkImports(root)
+  assert.equal(problems.length, 3, problems.join('\n'))
+  assert.ok(problems.some((p) => p.startsWith('apps/web/src/features/billing/admin-labels.ts:')))
+  assert.ok(problems.some((p) => p.startsWith('plugins/demo/routes/admin/demo.tsx:')))
+  assert.ok(problems.some((p) => p.startsWith('plugins/demo/src/web/admin-page.tsx:')))
+  assert.match(problems[0], /paraglide-admin/)
+})
+
+test('共用组件（后台传入文字）可以带站点文案作默认值', () => {
+  const root = project({
+    'apps/web/src/routes/admin/route.tsx':
+      "import { m } from '../../paraglide-admin/messages.js'\nimport { ThemeToggle } from '../../features/theme/theme-toggle.tsx'\n",
+    'apps/web/src/features/theme/theme-toggle.tsx': SITE_M,
+  })
+  assert.deepEqual(checkImports(root), [])
+})
+
+test('站点代码不许引用后台文案；插件入口与测试除外', () => {
+  const root = project({
+    'apps/web/src/routes/__root.tsx': "import { m } from '../paraglide-admin/messages.js'\n",
+    'apps/web/src/features/app-shell/banner.tsx': SITE_M,
+    'plugins/demo/src/web/web.ts': "import { m } from '@web/paraglide-admin/messages.js'\n",
+    'apps/web/src/features/ai/admin-models.test.tsx': ADMIN_M,
+  })
+  const problems = checkImports(root)
+  assert.deepEqual(
+    problems.map((p) => p.split(':')[0]),
+    ['apps/web/src/routes/__root.tsx'],
+  )
+})
+
+test('后台目录里的测试按后台文案断言', () => {
+  const root = project({
+    'apps/web/src/features/admin/form.tsx': ADMIN_M,
+    'apps/web/src/features/admin/form.test.tsx': SITE_M,
+  })
+  assert.equal(checkImports(root).length, 1)
+})
+
+test('站点文案里不许有 admin_ 键，报错指向 messages-admin', () => {
+  const root = project({
+    'apps/web/messages/en/common.json': { $schema: 'x', common_ok: 'OK', admin_title: 'Admin' },
+    'plugins/demo/messages/zh/demo.json': { admin_a: 'a', admin_b: 'b' },
+  })
+  const problems = checkMessages(root)
+  assert.equal(problems.length, 2)
+  assert.match(problems[0], /apps\/web\/messages-admin\/\{en,zh\}/)
+  assert.match(problems[1], /plugins\/demo\/messages-admin\/\{en,zh\}/)
+})
+
+test('后台文案中英文的文件与键要一一对应，只有 en 与 zh', () => {
+  const root = project({
+    'apps/web/messages-admin/en/admin.json': { $schema: 'x', admin_a: 'A', admin_b: 'B' },
+    'apps/web/messages-admin/zh/admin.json': { $schema: 'x', admin_a: '甲' },
+    'apps/web/messages-admin/en/only-en.json': { admin_c: 'C' },
+    'plugins/demo/messages-admin/ja/demo.json': { admin_d: 'D' },
+  })
+  const problems = checkMessages(root)
+  assert.ok(problems.some((p) => /zh\/admin\.json: 缺少 admin_b/.test(p)))
+  assert.ok(problems.some((p) => /zh\/only-en\.json: 缺少文件/.test(p)))
+  assert.ok(problems.some((p) => /plugins\/demo\/messages-admin\/ja: 后台只有 en 与 zh/.test(p)))
+})
+
+test('本仓库通过', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  assert.deepEqual(checkAdminCopy(root), [])
+})

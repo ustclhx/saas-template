@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { ADMIN_PAGE_SIZE, adminListPage, adminListSearch } from '../../features/admin/list.ts'
 import { AdminPage, adminTableLabels, formatDateTime } from '../../features/admin/ui.tsx'
 import { getAdminWaitlist, inviteAdminWaitlist } from '../../features/growth/growth.functions.ts'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 export const Route = createFileRoute('/admin/waitlist')({
   validateSearch: (search) => ({ offset: adminListSearch([])(search).offset }),
   loaderDeps: ({ search }) => search,

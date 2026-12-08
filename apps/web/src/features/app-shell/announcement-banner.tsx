@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
-import { getAnnouncement } from './settings-announcement.functions.ts'
+import { getAnnouncement } from '../admin/settings-announcement.functions.ts'
 
 export const ANNOUNCEMENT_POLL_INTERVAL_MS = 60_000
 
@@ -47,7 +47,7 @@ export function AnnouncementBanner({ initial }: { initial: string }) {
   if (!announcement) return null
   return (
     <aside
-      aria-label={m.admin_site_announcement()}
+      aria-label={m.site_announcement()}
       role="status"
       className="border-b bg-muted px-6 py-3 text-center whitespace-pre-wrap"
     >

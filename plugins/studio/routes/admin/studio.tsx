@@ -1,6 +1,6 @@
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { adminListSearch } from '@web/features/admin/list.ts'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 import { AdminStudioError, AdminStudioPage } from '../../src/web/admin-studio-page.tsx'
 import { isStudioReviewQueue } from '../../src/web/admin-studio-queues.ts'
 import { AdminStudioSkeleton } from '../../src/web/admin-studio-skeleton.tsx'

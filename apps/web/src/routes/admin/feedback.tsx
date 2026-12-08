@@ -23,12 +23,24 @@ import {
   offsetOfPage,
 } from '../../features/admin/list.ts'
 import { AdminPage, adminTableLabels, formatDateTime, Panel } from '../../features/admin/ui.tsx'
-import { feedbackReasonLabel } from '../../features/ai/chat-extras.tsx'
-import { FEEDBACK_REASONS, FEEDBACK_SHARED_PRIOR_MESSAGES } from '../../features/ai/feedback.ts'
-import { m } from '../../paraglide/messages.js'
+import {
+  FEEDBACK_REASONS,
+  FEEDBACK_SHARED_PRIOR_MESSAGES,
+  type FeedbackReason,
+} from '../../features/ai/feedback.ts'
+import { m } from '../../paraglide-admin/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 const filters = ['rating', 'reason', 'shared', 'model', 'subjectType', 'from', 'to'] as const
+
+// 点踩原因的后台文字（与对话页的原因选项同一组原因码）
+const reasonLabels: Record<FeedbackReason, () => string> = {
+  inaccurate: () => m.subject_chat_feedback_reason_inaccurate(),
+  incomplete: () => m.subject_chat_feedback_reason_incomplete(),
+  no_source: () => m.subject_chat_feedback_reason_no_source(),
+  too_long: () => m.subject_chat_feedback_reason_too_long(),
+}
+const feedbackReasonLabel = (reason: FeedbackReason) => reasonLabels[reason]()
 
 export const Route = createFileRoute('/admin/feedback')({
   beforeLoad: () => {

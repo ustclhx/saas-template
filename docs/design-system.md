@@ -585,7 +585,7 @@ admin 页面把 `Textarea` 的导入从 `features/admin/ui.tsx` 改为 `@saas/ui
   `value={mediaProviders.includes(draft.provider) ? draft.provider : ''}`。
 - **placeholder 必传**：有「请选择…」文案就用它；值总是存在的选择框传字段标签的文案（如 `m.admin_kind()`）。
 - **文案来源**：跟随该页面现有方式。页面用 `m.*()` 时复用或新增 `apps/web/messages/{en,zh}/<feature>.json`
-  中的键（两种语言同时加）；通用的「取消」用 `m.common_cancel()`。页面仍是英文字面量的（如
+  （后台页面为 `apps/web/messages-admin/{en,zh}/<feature>.json`）中的键（两种语言同时加）；通用的「取消」用 `m.common_cancel()`。页面仍是英文字面量的（如
   `features/workspace/components.tsx`），沿用同风格字面量，不在替换时顺带国际化。
 - **标签与外层元素**：触发器是 `<button>`，不要放进 `<label>` 里。把 `<label …>文字 <select …/></label>` 改为上面的
   「`div` + 兄弟 `label htmlFor` + `SelectTrigger id`」结构：原 label 的布局类（`grid gap-2`）留在 `div`，文字类

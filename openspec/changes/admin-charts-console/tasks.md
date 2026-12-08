@@ -49,11 +49,11 @@
 
 ## 3. 后台语言脱钩（apps/web，一个 PR，先合）
 
-- [ ] 3.1 后台 Paraglide 工程：`apps/web/admin.inlang`（固定 en、zh），产物 `src/paraglide-admin/`（gitignore）；`scripts/i18n-project.ts` 同时编译两个工程，公开工程语言列表不变。缺失文案检查对后台工程按 en、zh 两种检查。
-- [ ] 3.2 文案搬家：`messages/{en,zh}/admin*.json` → `messages-admin/{en,zh}/`；插件 `studio-admin.json`、`admin-mcp.json`、`admin-mcp-confirmations.json` → `plugins/<id>/messages-admin/{en,zh}/`；后台页面引用的通用键复制为后台工程的键。后台代码（`routes/admin/**`、`features/admin/**`、插件后台页面、`features/admin/copy.ts`）全部改为从 `paraglide-admin` 导入。
+- [x] 3.1 后台 Paraglide 工程：`apps/web/admin.inlang`（固定 en、zh），产物 `src/paraglide-admin/`（gitignore）；`scripts/i18n-project.ts` 同时编译两个工程，公开工程语言列表不变。缺失文案检查对后台工程按 en、zh 两种检查。
+- [x] 3.2 文案搬家：`messages/{en,zh}/admin*.json` → `messages-admin/{en,zh}/`；插件 `studio-admin.json`、`admin-mcp.json`、`admin-mcp-confirmations.json` → `plugins/<id>/messages-admin/{en,zh}/`；后台页面引用的通用键复制为后台工程的键。后台代码（`routes/admin/**`、`features/admin/**`、插件后台页面、`features/admin/copy.ts`）全部改为从 `paraglide-admin` 导入。
   一起改：`features/billing` 中只给后台用的文案（如 admin-refund-messages、admin-display）；e2e `message()` 帮助函数支持后台键；`scripts/check-test-copy.mjs` 认后台工程的键。
-- [ ] 3.3 语言解析与切换：请求中间件对 `/admin/*` 和来自后台的服务端调用按 cookie `admin_locale` → Accept-Language → en（design 决策 4）；后台侧栏底部常驻语言切换（只写 cookie，不改 user.locale）；后台响应 `private, no-store` 与 `Vary`。
-- [ ] 3.4 守卫：`scripts/check-admin-copy.mjs` 接入 `pnpm check`：后台代码只许导入 `paraglide-admin`；公开工程 messages 不许有 `admin_` 前缀键；报错写明该搬到哪个目录。带自测（`node --test`）。
+- [x] 3.3 语言解析与切换：请求中间件对 `/admin/*` 和来自后台的服务端调用按 cookie `admin_locale` → Accept-Language → en（design 决策 4）；后台侧栏底部常驻语言切换（只写 cookie，不改 user.locale）；后台响应 `private, no-store` 与 `Vary`。
+- [x] 3.4 守卫：`scripts/check-admin-copy.mjs` 接入 `pnpm check`：后台代码只许导入 `paraglide-admin`；公开工程 messages 不许有 `admin_` 前缀键；报错写明该搬到哪个目录。带自测（`node --test`）。
   验收（整批）：`i18n.enabled:false`（复制 MemeWhirl 的 i18n 配置跑一次构建）时 `/zh` 404、预渲染和站点地图不变、首页 JS 体积与 main 相同（e2e 或构建断言）；中文浏览器打开 /admin 为中文，切英文刷新保持，账号语言不变；`zh-TW` 浏览器为中文；`pnpm typecheck`、`pnpm test`、后台全部 e2e 通过。
 
 ## 4. 概况页（依赖 1、2、3）

@@ -21,6 +21,7 @@ saas-template/
 │  │  │  └─ styles/
 │  │  ├─ content/                 # MDX：博客、文档、法律页
 │  │  ├─ messages/                # Paraglide 文案，按功能拆分：<locale>/<feature>.json
+│  │  ├─ messages-admin/          # 后台文案（单独的工程，固定 en、zh）：{en,zh}/<feature>.json
 │  │  ├─ .dev.vars.example       # 本地认证模板；支付配置使用根目录 .env.example
 │  │  └─ wrangler.jsonc
 │  └─ jobs/                       # 纯 Worker：Workflows / Queue 消费者 / Cron
@@ -141,7 +142,10 @@ saas-template/
 启用计费和积分。团队工具可关闭计费、积分和所有 AI，保留认证、空间、邮件、运维事件与
 成功 heartbeat，无需支付密钥或 `billing:seed`。关闭开关不删除历史账本。
 关闭营销后首页转向 `/app`，公开营销路由与预渲染关闭；关闭 i18n 后只编译默认语言，
-不注册语言前缀入口，不读取语言偏好，也不展示语言切换。完整组合以真实副本 Node 构建及
+不注册语言前缀入口，不读取语言偏好，也不展示语言切换。
+后台不受影响：后台文案单独编成 `src/paraglide-admin`（`apps/web/messages-admin/` 与插件的 `messages-admin/`），
+固定中英文，语言按后台侧栏的语言切换（Cookie `admin_locale`）→ 浏览器语言（任何中文变体都用中文）→ 英文，
+不读也不改账号的前台语言；后台代码只从 `paraglide-admin` 导入文案，由 `pnpm check` 的 `scripts/check-admin-copy.mjs` 守着。完整组合以真实副本 Node 构建及
 空卷 Compose 登录/空间/heartbeat 验证，步骤见 [创建项目](create-project.md)。
 
 `billing.appId` 只写入 Stripe 结账元数据，支付通知照原流程处理。启用计费时，根配置测试要求填写

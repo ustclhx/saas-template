@@ -1,4 +1,4 @@
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 
 // 后台退款页给管理员看的结果提示：服务端返回的是状态值和错误码，这里换成人话，页面上不出现内部码。
 

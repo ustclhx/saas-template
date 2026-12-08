@@ -10,8 +10,8 @@ import { usePageAlternates } from './page-alternates.ts'
 import { saveLanguagePreference } from './preference.functions.ts'
 import { rememberLocale } from './preference.ts'
 
-/** 语言的自称（如「中文」「English」） */
-function languageName(locale: string): string {
+/** 语言的自称（如「中文」「English」）；后台语言切换同样使用 */
+export function languageName(locale: string): string {
   return new Intl.DisplayNames([locale], { type: 'language' }).of(locale) ?? locale
 }
 

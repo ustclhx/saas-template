@@ -2,6 +2,11 @@ import { Badge, Button, Separator } from '@saas/ui'
 import { createFileRoute, Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { getAdminViewer } from '../../features/admin/admin.functions.ts'
+import {
+  AdminLanguageMenu,
+  AdminThemeToggle,
+  useAdminDocumentLang,
+} from '../../features/admin/admin-preferences.tsx'
 import { ADMIN_COPY } from '../../features/admin/copy.ts'
 import { getAdminNavGroups } from '../../features/admin/nav.ts'
 import { getStepUpStatus } from '../../features/admin/step-up/step-up.functions.ts'
@@ -11,11 +16,8 @@ import {
   StepUpVerifiedChip,
 } from '../../features/admin/step-up/step-up-provider.tsx'
 import { signOut as signOutClient } from '../../features/auth/auth-client.ts'
-import { LanguageControls } from '../../features/i18n/language-controls.tsx'
 import { useSignedInHint } from '../../features/i18n/signed-in.ts'
-import { ThemeToggle } from '../../features/theme/theme-toggle.tsx'
-import { m } from '../../paraglide/messages.js'
-import { templateConfig } from '../../server/template-config.ts'
+import { m } from '../../paraglide-admin/messages.js'
 
 // 后台布局：守卫在 server function 中执行（requireFreshSession + admin 角色），
 // 不满足时整个 /admin/** 返回 404（tasks.md 5.1）。
@@ -37,6 +39,7 @@ export const Route = createFileRoute('/admin')({
 
 function AdminLayout() {
   useSignedInHint()
+  useAdminDocumentLang()
   const { admin } = Route.useRouteContext()
   const isLoading = useRouterState({ select: (state) => state.isLoading })
   const { stepUp, navCounts } = Route.useLoaderData()
@@ -91,8 +94,8 @@ function AdminLayout() {
             <div className="mt-auto flex flex-col gap-3">
               <Separator />
               <div className="flex flex-wrap items-center gap-2">
-                {templateConfig.i18n.enabled && <LanguageControls placement="inline" />}
-                <ThemeToggle />
+                <AdminLanguageMenu />
+                <AdminThemeToggle />
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button asChild variant="outline" size="sm">

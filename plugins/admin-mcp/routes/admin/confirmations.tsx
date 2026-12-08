@@ -1,6 +1,6 @@
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { adminListSearch } from '@web/features/admin/list.ts'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 import { listAdminConfirmations } from '../../src/web/confirmations.functions.ts'
 import { ConfirmationsError, ConfirmationsPage } from '../../src/web/confirmations-page.tsx'
 import { ConfirmationsSkeleton } from '../../src/web/confirmations-skeleton.tsx'

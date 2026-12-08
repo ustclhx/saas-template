@@ -42,6 +42,8 @@ const EXCLUDED_DIRS = new Set([
   'generated',
   '__generated__',
   'paraglide',
+  'admin.inlang',
+  'paraglide-admin',
 ])
 const COLOR =
   /(?<![\w#])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{4}|[\da-f]{3})(?![\w-])|\b(?:rgba?|hsla?|oklch)\([^)]*\)/gi

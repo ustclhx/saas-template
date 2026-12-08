@@ -9,7 +9,7 @@ import {
   offsetOfPage,
 } from '../../features/admin/list.ts'
 import { AdminPage, adminTableLabels } from '../../features/admin/ui.tsx'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 
 const filters = ['actor', 'workspaceId', 'action', 'from', 'to'] as const
 export const Route = createFileRoute('/admin/audit')({

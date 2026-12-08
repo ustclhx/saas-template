@@ -7,7 +7,7 @@ import {
 } from '@saas/ai/client'
 import { Button, cn, Input, Select, SelectContent, SelectItem, SelectTrigger } from '@saas/ui'
 import { useId, useMemo } from 'react'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 
 type Kind = 'text' | 'image' | 'video'
 

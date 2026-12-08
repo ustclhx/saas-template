@@ -13,10 +13,13 @@ import { fileURLToPath } from 'node:url'
 import { compile } from '@inlang/paraglide-js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
+  ADMIN_I18N,
   activeLocales,
+  adminParaglideOptions,
   findMissingMessages,
   formatMissingMessages,
   paraglideOptions,
+  writeAdminInlangProject,
   writeInlangProject,
 } from './i18n-project.ts'
 
@@ -246,4 +249,60 @@ it('只编译启用插件的文案目录，关闭插件时 Paraglide 输出中�
   } finally {
     rmSync(pluginRoot, { recursive: true, force: true })
   }
+})
+
+describe('后台单独的 Paraglide 工程（admin-charts-console 3.1）', () => {
+  it('语言固定中英文，与站点多语言开关无关；按后台 Cookie → 浏览器语言 → 英文', async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), 'saas-i18n-admin-'))
+    try {
+      symlinkSync(
+        fileURLToPath(new URL('../node_modules', import.meta.url)),
+        join(webRoot, 'node_modules'),
+      )
+      const pluginAdmin = join(webRoot, 'plugin-admin')
+      for (const [dir, feature, messages] of [
+        [
+          join(webRoot, 'messages-admin'),
+          'admin',
+          { en: { admin_title: 'Fixture title' }, zh: { admin_title: '夹具标题' } },
+        ],
+        [pluginAdmin, 'example-admin', { en: { example_admin: 'Fixture review' }, zh: {} }],
+      ] as const) {
+        for (const [locale, values] of Object.entries(messages)) {
+          mkdirSync(join(dir, locale), { recursive: true })
+          writeFileSync(join(dir, locale, `${feature}.json`), JSON.stringify(values))
+        }
+      }
+      // 站点为单语言（只编译英文）时，后台工程仍是中英文
+      writeInlangProject({ ...i18n, enabled: false, locales: ['en'] }, webRoot)
+      writeAdminInlangProject(webRoot, [pluginAdmin])
+      const settings = JSON.parse(readFileSync(join(webRoot, 'admin.inlang/settings.json'), 'utf8'))
+      expect(settings.locales).toEqual(['en', 'zh'])
+      expect(settings['plugin.inlang.messageFormat'].pathPattern).toEqual([
+        './messages-admin/{locale}/admin.json',
+        './plugin-admin/{locale}/example-admin.json',
+      ])
+      expect(findMissingMessages(ADMIN_I18N, webRoot, [pluginAdmin], 'messages-admin')).toEqual([
+        { locale: 'zh', feature: 'example-admin', key: 'example_admin' },
+      ])
+      const options = adminParaglideOptions(webRoot)
+      expect(options.strategy).toEqual(['cookie', 'preferredLanguage', 'baseLocale'])
+      expect(options.cookieName).toBe('admin_locale')
+      await compile({ ...options, emitTsDeclarations: false })
+      const admin = await import(join(webRoot, 'src/paraglide-admin/runtime.js'))
+      const header = (value: string) =>
+        admin.extractLocaleFromRequest(
+          new Request('https://example.com/admin', { headers: { 'accept-language': value } }),
+        )
+      expect(header('zh-TW,zh;q=0.9')).toBe('zh')
+      expect(header('fr-FR,en;q=0.5')).toBe('en')
+      expect(header('ja')).toBe('en')
+      const cookie = new Request('https://example.com/admin', {
+        headers: { cookie: 'admin_locale=en', 'accept-language': 'zh-CN' },
+      })
+      expect(admin.extractLocaleFromRequest(cookie)).toBe('en')
+    } finally {
+      rmSync(webRoot, { recursive: true, force: true })
+    }
+  })
 })

@@ -14,6 +14,7 @@ plugins/<id>/
   src/jobs/             # Cloudflare jobs 入口及其代码
   src/node/             # Node Web 和 jobs 入口
   messages/<locale>/    # 每个语言下按功能拆分的 JSON
+  messages-admin/{en,zh}/  # 后台页面的文案（后台单独的中英文工程）
   test/                 # 插件测试
 ```
 
@@ -29,6 +30,7 @@ plugins/<id>/
 | `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`rate_limit`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
 | `secrets` | 声明所需的密钥名称。实际值按环境配置。 |
 | `messages` | 文案目录，例如 `messages`。目录内使用 `<locale>/<feature>.json`。 |
+| `adminMessages` | 后台文案目录，例如 `messages-admin`。目录内固定 `en/`、`zh/` 两种语言，与站点开放的语言无关。插件后台页面（`routes/admin/**` 及其引用的模块）从 `@web/paraglide-admin/messages.js` 导入，不用站点文案；`adminNav` 的 `label` 同样取后台文案。 |
 | `config` | 校验 `plugins.<id>` 的 Zod schema。省略时启用值填 `{}`。 |
 
 ## 扩展点

@@ -2,6 +2,7 @@ import { LayoutGrid, Sparkles } from '@saas/ui/icons'
 import { createServerOnlyFn } from '@tanstack/react-start'
 import type { WebPluginModule } from '@web/features/plugins/contract.ts'
 import { m } from '@web/paraglide/messages.js'
+import { m as adminM } from '@web/paraglide-admin/messages.js'
 import { templateConfig } from '@web/server/template-config.ts'
 import { enabledStudioKinds } from '../kinds.ts'
 import { studioWorksList, studioWorksModerate } from './admin-mcp-tools.ts'
@@ -48,7 +49,7 @@ export default {
       group: 'operations',
       to: '/admin/studio',
       search: { offset: 0 },
-      label: m.studio_admin_nav,
+      label: adminM.studio_admin_nav,
       order: 80,
       count: () =>
         import('./moderation.functions.ts').then(({ getAdminStudioWorkCount }) =>

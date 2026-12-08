@@ -48,6 +48,8 @@ const excluded = new Set([
   '.content-collections',
   'project.inlang',
   'paraglide',
+  'admin.inlang',
+  'paraglide-admin',
   'playwright-report',
   'test-results',
   'image-artifacts',

@@ -49,7 +49,7 @@ cat apps/web/package.json template.config.ts
 
 `validateSearch` 仿照 audit 页面显式包装：`(search: Record<string, unknown>) => adminListSearch(filters)(search)`，让路由能推导 offset 和筛选类型；直接传泛型工厂返回值可能使 search/deps 推成 `{}`。
 
-文案放 `apps/web/messages/<locale>/<功能>.json`，从 `template.config.ts` 确定实际启用语言；i18n 关闭仍使用默认语言的 Paraglide 调用。补齐标题、空态、错误、表格列、分页/筛选 `labels` 与导航文案，通过 `src/paraglide/messages.js` 调用。编译入口见 `apps/web/scripts/compile-messages.mjs`，生成目录和 `routeTree.gen.ts` 由 typecheck 更新。
+文案放 `apps/web/messages/<locale>/<功能>.json`，从 `template.config.ts` 确定实际启用语言（admin 页面例外：文案放 `apps/web/messages-admin/{en,zh}/<功能>.json`，固定中英文，从 `src/paraglide-admin/messages.js` 导入，`pnpm check` 的 `check-admin-copy` 守着）；i18n 关闭仍使用默认语言的 Paraglide 调用。补齐标题、空态、错误、表格列、分页/筛选 `labels` 与导航文案，通过 `src/paraglide/messages.js` 调用。编译入口见 `apps/web/scripts/compile-messages.mjs`，生成目录和 `routeTree.gen.ts` 由 typecheck 更新。
 
 后台导航更新 `features/admin/nav.ts`；空间导航更新 `routes/app/$slug/route.tsx`。使用类型化 Link、正确 params/search 与功能开关。复用现有加载/错误处理，新增公开或根布局数据读取保持数据库不可达时的降级约定。
 

@@ -45,7 +45,9 @@ scripts/plugins/*.test.mjs
 **/test-results
 **/playwright-report
 **/src/paraglide
+**/src/paraglide-admin
 **/project.inlang
+**/admin.inlang
 **/.content-collections
 **/routeTree.gen.ts
 **/plugins*.gen.ts

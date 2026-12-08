@@ -1,5 +1,5 @@
 import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 import { getAdminApiTokens } from '../../src/web/api-tokens-list.functions.ts'
 import { ApiTokensPage } from '../../src/web/api-tokens-page.tsx'
 import { ApiTokensError } from '../../src/web/api-tokens-states.tsx'

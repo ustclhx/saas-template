@@ -8,7 +8,7 @@ import {
 } from '../../../features/admin/list.ts'
 import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
 import { getAdminSubscriptions } from '../../../features/billing/admin.functions.ts'
-import { m } from '../../../paraglide/messages.js'
+import { m } from '../../../paraglide-admin/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
 export const Route = createFileRoute('/admin/billing/subscriptions')({

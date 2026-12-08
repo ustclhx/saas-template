@@ -17,7 +17,7 @@ import {
   setAdminUserBan,
   startAdminImpersonation,
 } from '../../../features/admin/users.functions.ts'
-import { m } from '../../../paraglide/messages.js'
+import { m } from '../../../paraglide-admin/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
 export const Route = createFileRoute('/admin/users/$id')({

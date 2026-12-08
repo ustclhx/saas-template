@@ -57,6 +57,10 @@ export declare function pluginMessageDirs(
   plugins: readonly EnabledPlugin[],
   target: PluginTarget,
 ): string[]
+export declare function pluginAdminMessageDirs(
+  plugins: readonly EnabledPlugin[],
+  target: PluginTarget,
+): string[]
 export declare function generatePlugins(options?: {
   root?: string
   config?: TemplateConfig<string>

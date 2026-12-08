@@ -89,6 +89,8 @@ export interface PluginManifest {
   readonly secrets?: readonly string[]
   /** 文案目录，结构同 apps/web/messages：<dir>/<locale>/<feature>.json */
   readonly messages?: string
+  /** 后台文案目录（后台单独的中英文工程）：<dir>/{en,zh}/<feature>.json；后台页面只用这里的文案 */
+  readonly adminMessages?: string
   /** `plugins.<id>` 配置段的 schema；省略时配置段必须为空对象 */
   readonly config?: z.ZodType
 }
@@ -145,6 +147,8 @@ export function pluginManifestIssues(manifest: PluginManifest): string[] {
       at('entries', "declares Node entries but targets lacks 'node'")
   if (manifest.messages !== undefined && !relativePath(manifest.messages))
     at('messages', 'must be a relative path')
+  if (manifest.adminMessages !== undefined && !relativePath(manifest.adminMessages))
+    at('adminMessages', 'must be a relative path')
   for (const side of ['web', 'jobs'] as const) {
     const names = new Set<string>()
     for (const binding of manifest.bindings?.[side] ?? []) {

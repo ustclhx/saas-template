@@ -4,7 +4,11 @@ import { cloudflareTest } from '@cloudflare/vitest-plugin'
 import { isPostgresSocketRejection } from '@saas/db/test/postgres-socket-rejection'
 import { resolveTestDatabase } from '@saas/db/test-database'
 import { defineConfig } from 'vitest/config'
-import { generatePlugins, pluginMessageDirs } from '../../scripts/plugins/plugins.mjs'
+import {
+  generatePlugins,
+  pluginAdminMessageDirs,
+  pluginMessageDirs,
+} from '../../scripts/plugins/plugins.mjs'
 import templateConfig from '../../template.config.ts'
 import { i18nMessages } from './scripts/i18n-project.ts'
 import { webAlias } from './scripts/web-alias.ts'
@@ -48,6 +52,7 @@ export default defineConfig({
             i18n: templateConfig.i18n,
             appAreaPrefixes: APP_AREA_PREFIXES,
             messageDirs: pluginMessageDirs(enabledPlugins, 'cloudflare'),
+            adminMessageDirs: pluginAdminMessageDirs(enabledPlugins, 'cloudflare'),
           }),
         ],
         // 启用仅 Cloudflare 的插件（如 agents）时，Worker 入口链会导入 `cloudflare:*`；Node 中换成替身
