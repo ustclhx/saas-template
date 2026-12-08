@@ -31,7 +31,7 @@ for (const locale of locales) {
       // 标题加不加站名按显示宽度定：短标题必须带站名，带不下的长标题可以不带
       const ogTitle = await page.locator('meta[property="og:title"]').getAttribute('content')
       expect(ogTitle, path).toBe(title)
-      if (!title.endsWith(` | ${templateConfig.app.name}`))
+      if (title !== templateConfig.app.name && !title.endsWith(` | ${templateConfig.app.name}`))
         expect(fitsWithBrand(`${title} | ${templateConfig.app.name}`), path).toBe(false)
       expect(titles.has(title), path).toBe(false)
       titles.add(title)

@@ -22,7 +22,8 @@ describe('页面标题加站名', () => {
     expect(withBrand('Acme', 'Acme')).toBe('Acme')
   })
   it('计宽前连续空白算一个、首尾空白不算，与体检一致', () => {
-    const t = `${'x'.repeat(50)}   y`
+    // 不处理空白时宽 64（超过 60），处理后宽 60，应当加站名
+    const t = `  ${'x'.repeat(47)}     y  `
     expect(withBrand(t, 'Ab')).toBe(`${t} | Ab`)
   })
   it('项目可以换分隔符', () => {
