@@ -48,22 +48,16 @@ export function findPlaceholders(root) {
       errors.push(`${relative(root, file)}: 读不了（${error?.code ?? error}）`)
       continue
     }
-    const lines = text.split('\n')
-    // 段落：连续的非空行；引用块的「> 」前缀去掉后合并
-    let start = 0
-    for (let i = 0; i <= lines.length; i++) {
-      if (i < lines.length && lines[i].trim() !== '') continue
-      if (i > start) {
-        // 去掉引用前缀和全部空白再比：只容许换行、空格上的差异，文字必须逐字一致
-        const paragraph = lines
-          .slice(start, i)
-          .map((l) => l.replace(/^\s*>\s?/, ''))
-          .join('')
-          .replace(/\s+/g, '')
-        if (MARKERS.some((m) => paragraph.includes(m.replace(/\s+/g, ''))))
-          problems.push(`${relative(root, file)}:${start + 1}: ${paragraph.slice(0, 80)}`)
-      }
-      start = i + 1
+    // 整个文件去掉引用前缀和全部空白再比：只容许换行、空行、空格上的差异，文字必须逐字一致
+    const lines = text.split('\n').map((l) => l.replace(/^\s*>\s?/, ''))
+    const squeezed = lines.join('').replace(/\s+/g, '')
+    for (const marker of MARKERS) {
+      const target = marker.replace(/\s+/g, '')
+      if (!squeezed.includes(target)) continue
+      // 报告提示开头所在的行
+      const head = target.slice(0, 8)
+      const line = lines.findIndex((l) => l.replace(/\s+/g, '').includes(head))
+      problems.push(`${relative(root, file)}:${line + 1}: ${marker}`)
     }
   }
   return [...errors, ...problems]
