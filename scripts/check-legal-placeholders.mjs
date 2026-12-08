@@ -49,15 +49,18 @@ export function findPlaceholders(root) {
       continue
     }
     // 整个文件去掉引用前缀和全部空白再比：只容许换行、空行、空格上的差异，文字必须逐字一致
-    const lines = text.split('\n').map((l) => l.replace(/^\s*>\s?/, ''))
-    const squeezed = lines.join('').replace(/\s+/g, '')
+    // 整个文件去掉引用前缀和全部空白再比：只容许换行、空行、空格上的差异，文字必须逐字一致。
+    // 同时记下压缩后每个字来自第几行，用来报告提示开头所在的行
+    let squeezed = ''
+    const lineOf = []
+    text.split('\n').forEach((raw, n) => {
+      const chars = raw.replace(/^\s*>\s?/, '').replace(/\s+/g, '')
+      squeezed += chars
+      for (let k = 0; k < chars.length; k++) lineOf.push(n + 1)
+    })
     for (const marker of MARKERS) {
-      const target = marker.replace(/\s+/g, '')
-      if (!squeezed.includes(target)) continue
-      // 报告提示开头所在的行
-      const head = target.slice(0, 8)
-      const line = lines.findIndex((l) => l.replace(/\s+/g, '').includes(head))
-      problems.push(`${relative(root, file)}:${line + 1}: ${marker}`)
+      const at = squeezed.indexOf(marker.replace(/\s+/g, ''))
+      if (at >= 0) problems.push(`${relative(root, file)}:${lineOf[at]}: ${marker}`)
     }
   }
   return [...errors, ...problems]

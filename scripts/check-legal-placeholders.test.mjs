@@ -21,12 +21,14 @@ test('底稿原句被拦住（含多站点子目录、跨行）', () => {
     'zh/privacy.mdx': '# 隐私\n\n> 本页为模板示例，发布前请由法律专业人士审阅。\n',
     'east/zh/terms.mdx': '> 本页为模板示例，\n> 发布前请由法律专业人士审阅。\n',
     'en/refund.mdx':
-      '> This is a template. Review it with a legal\n> professional before publishing.\n',
+      '# Refund\n\n> This\n\n> is a template.\n\n> Review it with a legal\n> professional before publishing.\n',
     'en/privacy.mdx': '# Privacy\n\nWe collect your email.\n',
   })
   const found = findPlaceholders(root)
   assert.equal(found.length, 3)
   assert.ok(found.some((p) => p.startsWith('apps/web/content/legal/east/zh/terms.mdx:1')))
+  // 提示被拆散到多行、中间夹空行时，报告开头那一行
+  assert.ok(found.some((p) => p.startsWith('apps/web/content/legal/en/refund.mdx:3:')))
 })
 
 test('正文里别的说法一律不管', () => {
