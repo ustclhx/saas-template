@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { findPlaceholders } from './check-legal-placeholders.mjs'
+
+function project(files) {
+  const root = mkdtempSync(join(tmpdir(), 'legal-'))
+  for (const [p, body] of Object.entries(files)) {
+    const full = join(root, 'apps/web/content/legal', p)
+    mkdirSync(join(full, '..'), { recursive: true })
+    writeFileSync(full, body)
+  }
+  return root
+}
+
+test('带模板占位提示的法律页被拦住（含多站点子目录和各语言）', () => {
+  const root = project({
+    'zh/privacy.mdx': '# 隐私\n\n> 本页为模板示例，发布前请由法律专业人士审阅。\n',
+    'east/zh-Hant/terms.mdx': '> 本頁為範本示例\n',
+    'en/refund.mdx':
+      '> This is a template. Review it with a legal professional before publishing.\n',
+    'en/privacy.mdx': '# Privacy\n\nWe collect your email.\n',
+  })
+  const found = findPlaceholders(root)
+  assert.equal(found.length, 3)
+  assert.ok(found.some((p) => p.startsWith('apps/web/content/legal/east/zh-Hant/terms.mdx:1')))
+})
+
+test('正式法律页通过', () => {
+  const root = project({ 'en/privacy.mdx': '# Privacy\n\nWe collect your email.\n' })
+  assert.deepEqual(findPlaceholders(root), [])
+})
+
+test('母版自己的法律页没有占位提示', () => {
+  assert.deepEqual(findPlaceholders(fileURLToPath(new URL('..', import.meta.url))), [])
+})
