@@ -15,7 +15,7 @@
 - 4–7 在 3 合并后开工，彼此可并行：4 只改 `routes/admin/index.tsx`、`metrics.tsx` 与概况组件；5 改布局、`nav.ts`、插件契约；6 改列表页与 billing 查询；7 只改模型页。
 - 迁移由协调方在批 1 开工前生成（列见 design 决策 1、2），worker 不生成迁移。
 - 每批界面文字合并前交 Neon 复审；测试里不写死文案；证据写 `EVIDENCE_DIR`。
-- 设计稿：design 决策 12 的对照表。新增页内标签条、模型编辑页、列表改动没有单独设计稿，按现有组件做，截图给设计师确认。
+- 设计稿：design 决策 12 的对照表；协调方已定事项见 design 决策 13。新增页内标签条、模型编辑页、列表改动没有单独设计稿，按现有组件做，截图给设计师确认。
 
 ## 1. 数据与接口（母版后端，一个 PR）
 
@@ -45,7 +45,7 @@
   验收：单测：排序点击切换升降序；空值占位；窄屏隐藏列的类存在。
 - [ ] 2.4 `/dev/ui` 加「图表」一节（文案在 `messages/<locale>/ui-preview.json`），用示例数据渲染全部组件，浅深色、390 宽、空数据各一套。
   验收：截图与设计稿 Main / SiteDark / SiteMobile / SiteEmpty 对照，证据入库，设计师确认。
-- [ ] 2.5 设计稿入库：把 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/project/` 与 png 复制到 `docs/design-system/prototypes/admin-charts/`，登记 `prototypes/README.md`（PNG 待设计师补导后替换）。
+- [ ] 2.5 设计稿入库：把 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/project/` 与 png 复制到 `docs/design-system/prototypes/admin-charts/`，登记 `prototypes/README.md`。用设计师按已定 3 补改侧栏（第 8 项「开发者」）并重新导出的 PNG，不用旧图；新图未到时本项不勾。
 
 ## 3. 后台语言脱钩（apps/web，一个 PR，先合）
 
@@ -58,7 +58,7 @@
 
 ## 4. 概况页（依赖 1、2、3）
 
-- [ ] 4.1 `routes/admin/index.tsx` 按设计稿 Main（浅）、SiteDark（深）、SiteMobile（手机）、SiteEmpty（新站）重做：时间范围（地址参数 `range`，默认 30）、待处理一排、5 个数字卡（算法进悬停提示）、4 张图、漏斗、留存、页脚口径；去掉 Shortcuts。loader `Promise.allSettled` 取 dashboard 与 pending，失败区块用 `ErrorState` + 重试。不加轮询。
+- [ ] 4.1 `routes/admin/index.tsx` 按设计稿 Main（浅）、SiteDark（深）、SiteMobile（手机）、SiteEmpty（新站）重做：时间范围（地址参数 `range`，默认 30）、待处理一排、5 个数字卡（算法进悬停提示）、4 张图、漏斗、留存、页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」（design 决策 9）；付费转化按漏斗口径（已定 1）；去掉 Shortcuts。loader `Promise.allSettled` 取 dashboard 与 pending，失败区块用 `ErrorState` + 重试。不加轮询。
   文案：新文件 `messages-admin/{en,zh}/admin-dashboard.json`。
 - [ ] 4.2 `/admin/metrics` 改为跳转 `/admin`（保留超额按模型分布：放进积分卡片悬停说明或积分图的提示），删掉旧页面内容；`admin-audit-metrics.spec.ts` 相应改写。
   验收：e2e：种子数据下数字与图表与 dashboard 返回一致；7/30/90 切换；90 天悬停显示周起止；空库显示空状态；模拟读取失败时区块报错、侧栏可用、公开首页 200；静置 3 分钟无新请求。截图（浅、深、390、空库）对照设计稿，设计师确认。
@@ -97,7 +97,7 @@
 
 ## 9. 子引擎 pvuv_report（saas-console 仓库，独立）
 
-- [ ] 9.1 `src/worker/hub/server.ts` 加 `pvuv_report { site, report, params? }`（design 决策 11）；`src/shared/sites.ts` 加 `pvuvSiteId`；Worker 密钥 `PVUV_TOKEN`（新建密钥，需主人批准）；`engine_status` 能力清单同步。
+- [ ] 9.1 `src/worker/hub/server.ts` 加 `pvuv_report { site, report, params? }`（design 决策 11）；`src/shared/sites.ts` 加 `pvuvSiteId`；令牌复用增长 bot 已有的 PVUV 全站点只读令牌（钥匙串 `growth-pvuv-token`），写成总控台 Worker secret，不新签；`engine_status` 能力清单同步。
   验收：经主引擎对 xuanxue、MemeWhirl 各调一次 `overview` 与 `timeseries` 返回真实数据；未登记 PVUV 的站返回 `not_supported` 说明；单测覆盖参数透传与错误。
 
 ## 10. 发版与衍生站同步（协调方）

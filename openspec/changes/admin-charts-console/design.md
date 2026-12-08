@@ -132,7 +132,7 @@ interface WebPluginModule { adminNav?; adminSections?: readonly AdminSectionDecl
 | `--chart-guide` | `rgb(23 23 23 / 0.4)` | `rgb(245 245 245 / 0.4)` |
 | `--chart-ramp-1..6` | `#cce3fd #9dc8f7 #6aabf1 #338ced #1b64be #0e3d7e` | 同左 |
 
-留存格 1–4 档深字、5–6 档白字。`packages/ui/tools/contrast.mjs` 加：系列色对卡片 ≥ 3:1，留存格文字 ≥ 4.5:1。总控台多站时第 3 个站起的颜色：设计稿只有两色，先按两色循环并加纹理区分，第三个站上线前再请设计师补色。
+留存格 1–4 档深字、5–6 档白字。`packages/ui/tools/contrast.mjs` 加：系列色对卡片 ≥ 3:1，留存格文字 ≥ 4.5:1。总控台按站分色目前只有两个站，用蓝、橙两色；第三个站的颜色以后再补（已定 7），本次不做。
 
 总控台复用：saas-console 加 `scripts/sync-charts.mjs`，从本地母版复制 `packages/ui/src/charts/` 与图表 token 到 `src/web/charts/`，文件头写来源提交；测试比对副本哈希与记录一致，防止手改。
 
@@ -146,7 +146,7 @@ DataTable 增量：列 `sortKey?`、`hideOnMobile?`；表 `sort?`、`onSortChang
 
 ### 9. 时间显示
 
-`template.config.ts` 加 `admin: { timeZone: string }`（默认 `'UTC'`；母版示例与两站设 `'Asia/Shanghai'`）。`features/admin/ui.tsx` 的 `formatDateTime` 改为按此时区输出「MM-DD HH:mm」（非今年加年份），服务端与客户端用同一个函数；后台所有时间显示改调它。概况页脚说明按 UTC 日汇总（见待定 2）。
+`template.config.ts` 加 `admin: { timeZone: string }`（默认 `'UTC'`；母版示例与两站设 `'Asia/Shanghai'`）。`features/admin/ui.tsx` 的 `formatDateTime` 改为按此时区输出「MM-DD HH:mm」（非今年加年份），服务端与客户端用同一个函数；后台所有时间显示改调它。汇总按 UTC 日切分（已定 2），概况页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」，日期取 `dataThrough` 按 `admin.timeZone` 换算；`admin.timeZone` 不是北京时间的站按同一句式换成该时区的时刻。
 
 ### 10. 总控台
 
@@ -157,7 +157,7 @@ DataTable 增量：列 `sortKey?`、`hideOnMobile?`；表 `sort?`、`onSortChang
 
 ### 11. 子引擎 pvuv_report
 
-在 `src/worker/hub/server.ts` 加工具 `pvuv_report`，参数与哥飞主引擎同名工具一致：`{ site, report, params? }`，report 取值 `overview|realtime|timeseries|breakdown|quality|vitals|funnels|funnel|crawlers|ai_referrals|experiments|experiment|event_inventory`。`site` 按现有子引擎站点解析；对应站的 PVUV 站点 ID 来自站点登记（`src/shared/sites.ts` 加 `pvuvSiteId`），令牌用总控台 Worker 密钥 `PVUV_TOKEN`（全站点只读令牌）。返回 PVUV 原样结果；站点没接 PVUV 时返回 `not_supported` 并说明。工具列表与说明同步到子引擎 `engine_status` 的能力清单。
+在 `src/worker/hub/server.ts` 加工具 `pvuv_report`，参数与哥飞主引擎同名工具一致：`{ site, report, params? }`，report 取值 `overview|realtime|timeseries|breakdown|quality|vitals|funnels|funnel|crawlers|ai_referrals|experiments|experiment|event_inventory`。`site` 按现有子引擎站点解析；对应站的 PVUV 站点 ID 来自站点登记（`src/shared/sites.ts` 加 `pvuvSiteId`），令牌复用增长 bot 已有的 PVUV 全站点只读令牌（钥匙串 `growth-pvuv-token`），作为总控台 Worker 的 secret 写入，不新签令牌（已定 6）。返回 PVUV 原样结果；站点没接 PVUV 时返回 `not_supported` 并说明。工具列表与说明同步到子引擎 `engine_status` 的能力清单。
 
 ### 12. 设计稿对应
 
@@ -168,10 +168,20 @@ DataTable 增量：列 `sortKey?`、`hideOnMobile?`；表 `sort?`、`onSortChang
 | 后台概况 手机（含抽屉菜单按钮、表头不换行） | SiteMobile |
 | 后台概况 新站无数据 | SiteEmpty |
 | 总控台总览 浅 / 深 | Console / ConsoleDark |
-| 侧栏 8 栏目 | Main 侧栏（栏目以清单文字为准，见待定 1） |
+| 侧栏 8 栏目 | Main 侧栏，按清单文字：第 8 项是「开发者」，没有单独「积分」（已定 3，设计师补改设计稿） |
 | 列表、模型页、页内标签条 | 无单独设计稿：按 design-system 现有组件做，属较小布局改动，由设计师看截图确认 |
 
-设计稿源码副本与 PNG 从 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/` 入库并登记原型索引；PNG 是设计师三处小改之前导出的，以画布源码为准，入库前请设计师补导。
+设计稿源码副本与 PNG 从 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/` 入库并登记原型索引；设计师按已定 3 补改侧栏，并把含三处小改（纵轴上限留空、留存浅色格深字、手机表头不换行）的图重新导出后再入库。
+
+### 13. 已定（协调方，2026-12-09）
+
+1. 付费转化 = 这段时间注册的人里，至今付过钱的比例（与漏斗第 3 步一致，不超过 100%）。
+2. 按 UTC 日汇总；单条时间显示北京时间；页脚写「数据到 08:00（北京时间），每天 11:00 更新」。
+3. 导航第 8 项按清单用「开发者」，积分并进「用户」；设计师补改设计稿并重新导出三处小改后的图。
+4. 作品待审核 = 待审核 + 已隐藏；投诉待处理 = 有未处理举报的作品数；各进各的标签页，不去重。
+5. 总控台用同步脚本复制图表组件（决策 7），不发私有包。
+6. pvuv_report 复用增长 bot 已有的 PVUV 只读令牌，不新建。
+7. 总控台第三个站的颜色以后再补。
 
 ## Risks / Trade-offs
 
@@ -180,7 +190,7 @@ DataTable 增量：列 `sortKey?`、`hideOnMobile?`；表 `sort?`、`onSortChang
 - [汇总任务变重] → 漏斗只刷新近 90 天两个计数、留存只算 12 周；补历史每轮 31 天并有时间防护；新增两个时间索引。上线后看一次 03:00 那轮的耗时。
 - [订单邮箱进入总控台] → `orders.list` 移出缓存并加测试；`metrics.dashboard` 不含个人信息。
 - [净收入为负的天] → 柱子从 0 画，悬停写明，口径在页脚说明。
-- [设计稿栏目与清单不一致] → 按清单做，设计师确认后补改设计稿。
+- [设计稿栏目与清单不一致] → 已定按清单做，设计师补改设计稿。
 
 ## Migration Plan
 
