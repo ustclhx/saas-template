@@ -1,0 +1,141 @@
+// 后台列表的付款人邮箱、搜索、排序与导出表格（admin-charts-console 任务 1.5）
+import { newId } from '@saas/shared'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { buildAdminExport, EXPORT_TRUNCATED_HEADER } from '../src/features/admin/export.server.ts'
+import { ADMIN_EXPORT_LIMIT } from '../src/features/admin/list.ts'
+import { listAdminUsers } from '../src/features/admin/users.ts'
+import {
+  listAdminPayments,
+  listAdminPurchases,
+  listAdminRefunds,
+  listAdminSubscriptions,
+} from '../src/features/billing/admin-data.ts'
+import { templateConfig } from '../src/server/template-config.ts'
+import { createAdminTestDb } from './admin-test-resources.ts'
+
+const db = createAdminTestDb()
+const fixture = newId()
+const adminId = newId()
+const payerId = newId()
+const formulaId = newId()
+const workspaceId = newId()
+const bulkWorkspaceId = newId()
+const planId = newId()
+const priceId = newId()
+const purchases = [newId(), newId()]
+const payments = [newId(), newId()]
+const subscriptionId = newId()
+const payerEmail = `payer.${fixture}@export.test`
+const context = { db, admin: { id: adminId }, ip: '203.0.113.9' }
+
+beforeAll(async () => {
+  const sql = db.$client
+  await sql`insert into "user" (id,name,email,role) values (${adminId},'Admin',${`admin.${fixture}@export.test`},'admin')`
+  await sql`insert into "user" (id,name,email,created_at) values (${payerId},'Payer',${payerEmail},'2004-01-01T00:00:00Z')`
+  await sql`insert into "user" (id,name,email,created_at) values (${formulaId},'=1+1',${`formula.${fixture}@export.test`},'2004-01-02T00:00:00Z')`
+  for (const id of [workspaceId, bulkWorkspaceId])
+    await sql`insert into organization (id,name,slug) values (${id},'Export',${id})`
+  await sql`insert into member (id,organization_id,user_id,role) values (${newId()},${workspaceId},${payerId},'owner')`
+  await sql`insert into plan (id,key,name,type,credits,features) values (${planId},${planId},'Export','credit_pack',1,'{}')`
+  await sql`insert into plan_price (id,plan_id,provider,provider_price_id,amount,currency) values (${priceId},${planId},'stripe',${priceId},500,'USD')`
+  for (const [index, id] of purchases.entries()) {
+    const amount = index === 0 ? 500 : 900
+    await sql`insert into purchase (id,workspace_id,user_id,plan_id,plan_price_id,provider,provider_order_id,status,amount,currency,created_at)
+      values (${id},${workspaceId},${payerId},${planId},${priceId},'stripe',${id},${index === 0 ? 'paid' : 'pending'},${amount},'USD',${`2004-02-0${index + 1}T00:00:00Z`})`
+    await sql`insert into payment (id,workspace_id,provider,provider_payment_id,purchase_id,kind,amount,currency,paid_at)
+      values (${payments[index] ?? ''},${workspaceId},'stripe',${`pi_${fixture}_${index}`},${id},'one_time',${amount},'USD',${`2004-02-0${index + 1}T00:00:00Z`})`
+  }
+  await sql`insert into subscription (id,workspace_id,plan_id,plan_price_id,provider,provider_subscription_id,status,last_event_at) values (${subscriptionId},${workspaceId},${planId},${priceId},'stripe',${subscriptionId},'canceled',now())`
+  await sql`insert into refund_request (id,workspace_id,user_id,payment_id,reason) values (${newId()},${workspaceId},${payerId},${payments[0] ?? ''},'Export')`
+  // 导出上限：多一行
+  await sql`insert into purchase (id,workspace_id,user_id,plan_id,plan_price_id,provider,provider_order_id,status,amount,currency)
+    select gen_random_uuid(),${bulkWorkspaceId},${payerId},${planId},${priceId},'stripe',${`${fixture}-`} || n,'paid',100,'USD'
+    from generate_series(1, ${ADMIN_EXPORT_LIMIT + 1}) n`
+})
+
+afterAll(async () => {
+  const sql = createAdminTestDb('migrator').$client
+  const spaces = [workspaceId, bulkWorkspaceId]
+  await sql`delete from audit_log where actor_user_id=${adminId}`
+  await sql`delete from refund_request where workspace_id in ${sql(spaces)}`
+  await sql`delete from payment where workspace_id in ${sql(spaces)}`
+  await sql`delete from purchase where workspace_id in ${sql(spaces)}`
+  await sql`delete from subscription where workspace_id in ${sql(spaces)}`
+  await sql`delete from plan_price where id=${priceId}`
+  await sql`delete from plan where id=${planId}`
+  await sql`delete from member where organization_id in ${sql(spaces)}`
+  await sql`delete from organization where id in ${sql(spaces)}`
+  await sql`delete from "user" where id in ${sql([adminId, payerId, formulaId])}`
+})
+
+describe.skipIf(!templateConfig.billing.enabled)('后台账务列表的付款人与搜索排序', () => {
+  it('按付款人邮箱搜到付款、订阅与退款，行里带付款人邮箱和时间', async () => {
+    const q = `payer.${fixture}`
+    const found = await listAdminPayments(db, { offset: 0, q })
+    expect(found.rows.map((row) => row.id).sort()).toEqual([...payments].sort())
+    expect(found.rows[0]).toMatchObject({ payerEmail, paidAt: expect.any(Date) })
+    expect((await listAdminSubscriptions(db, { offset: 0, q })).rows).toMatchObject([
+      { id: subscriptionId, payerEmail },
+    ])
+    expect((await listAdminRefunds(db, { offset: 0, q, status: 'pending' })).rows).toMatchObject([
+      { payerEmail, createdAt: expect.any(Date) },
+    ])
+    // 平台订单号精确匹配；通配符按字面处理
+    expect((await listAdminPayments(db, { offset: 0, q: `pi_${fixture}_1` })).rows).toMatchObject([
+      { id: payments[1] },
+    ])
+    expect((await listAdminPayments(db, { offset: 0, q: '%' })).rows.length).toBeLessThanOrEqual(50)
+  })
+
+  it('时间与金额排序，一次性购买可按状态筛选', async () => {
+    const base = { offset: 0, workspaceId }
+    const ids = async (sort: 'time.asc' | 'time.desc' | 'amount.asc' | 'amount.desc') =>
+      (await listAdminPurchases(db, { ...base, sort })).rows.map((row) => row.id)
+    expect(await ids('time.asc')).toEqual(purchases)
+    expect(await ids('time.desc')).toEqual([...purchases].reverse())
+    expect(await ids('amount.desc')).toEqual([purchases[1], purchases[0]])
+    expect((await listAdminPurchases(db, { ...base, status: 'paid' })).rows).toMatchObject([
+      { id: purchases[0], payerEmail, createdAt: expect.any(Date) },
+    ])
+  })
+
+  it('导出超过上限时只出上限行并在响应头写明，带 BOM，写一条不含内容的操作记录', async () => {
+    const response = await buildAdminExport(
+      context,
+      'purchases',
+      new URLSearchParams({ q: bulkWorkspaceId }),
+    )
+    expect(response.headers.get(EXPORT_TRUNCATED_HEADER)).toBe(String(ADMIN_EXPORT_LIMIT))
+    expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8')
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    const lines = new TextDecoder().decode(bytes).trimEnd().split('\r\n')
+    expect(lines).toHaveLength(ADMIN_EXPORT_LIMIT + 1)
+    const audits = await db.$client<{ meta: Record<string, unknown> }[]>`
+      select meta from audit_log where actor_user_id=${adminId} and action='admin.export'`
+    expect(audits).toEqual([
+      {
+        meta: { filter: { q: bulkWorkspaceId }, rows: ADMIN_EXPORT_LIMIT, truncated: true },
+      },
+    ])
+  })
+})
+
+describe('用户列表与导出', () => {
+  it('注册时间排序，导出时公式开头的单元格被转义', async () => {
+    const q = `.${fixture}@export.test`
+    const asc = await listAdminUsers(db, { offset: 0, q, sort: 'time.asc' })
+    expect(asc.rows.map((row) => row.id).slice(0, 2)).toEqual([payerId, formulaId])
+    const response = await buildAdminExport(
+      context,
+      'users',
+      new URLSearchParams({ q: `formula.${fixture}` }),
+    )
+    expect(response.headers.get(EXPORT_TRUNCATED_HEADER)).toBeNull()
+    const text = await response.text()
+    expect(text).toContain(`${formulaId},formula.${fixture}@export.test,'=1+1,2004-01-02 00:00`)
+    const [audit] = await db.$client<{ meta: unknown }[]>`
+      select meta from audit_log where actor_user_id=${adminId} and target_id='users'`
+    expect(JSON.stringify(audit?.meta)).not.toContain('=1+1')
+  })
+})

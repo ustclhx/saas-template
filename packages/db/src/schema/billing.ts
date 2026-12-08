@@ -212,6 +212,8 @@ export const payment = pgTable(
   (t) => [
     unique('payment_provider_payment_unique').on(t.provider, t.providerPaymentId),
     index('payment_workspace_id_id_idx').on(t.workspaceId, t.id.desc()),
+    // 每日汇总与后台概况按付款时间取区间（admin-charts-console 决策 1）
+    index('payment_paid_at_idx').on(t.paidAt),
     check('payment_amount_nonnegative', sql`${t.amount} >= 0`),
     check(
       'payment_period_pair',
@@ -248,6 +250,8 @@ export const paymentRefund = pgTable(
   (t) => [
     unique('payment_refund_provider_refund_unique').on(t.provider, t.providerRefundId),
     index('payment_refund_workspace_id_id_idx').on(t.workspaceId, t.id.desc()),
+    // 每日汇总按退款时间扣减收入（admin-charts-console 决策 1）
+    index('payment_refund_created_at_idx').on(t.createdAt),
     check('payment_refund_amount_positive', sql`${t.amount} > 0`),
   ],
 )

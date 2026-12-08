@@ -61,11 +61,13 @@ claude mcp add --transport http --scope local admin-mcp https://app.example.com/
 | `users.search` | `admin:read` | `{ offset?, limit?, q? }`。按邮箱、姓名或 ID 搜索用户。 |
 | `users.get` | `admin:read` | `{ id }`。读取单个用户及其空间、登录方式。 |
 | `workspaces.list` | `admin:read` | `{ offset?, limit?, q?, status? }`。按名称、slug、ID 或状态（`active`、`deleted`）筛选空间。 |
-| `orders.list` | `admin:read` | `{ offset?, limit?, workspaceId? }`。查询后台的一次性购买订单，需启用计费。 |
+| `orders.list` | `admin:read` | `{ offset?, limit?, workspaceId?, q?, status?, sort? }`。查询后台的一次性购买订单，每行带付款人邮箱 `payerEmail` 与创建时间 `createdAt`，需启用计费。`q` 按付款人邮箱（包含）、订单号、平台订单号或空间编号搜索；`status` 为 `all`（默认）、`paid`、`pending`、`refunded`、`failed`；`sort` 为 `time_desc`（默认）、`time_asc`、`amount_desc`、`amount_asc`。 |
 | `credits.ledger` | `admin:read` | `{ offset?, limit?, workspaceId }`。读取指定空间的积分流水，每条带所属批次的 `grantId`（无批次时为 null），需启用积分。 |
 | `credits.grants` | `admin:read` | `{ offset?, limit?, workspaceId, status? }`。读取指定空间的积分批次（来源、总额、剩余、状态、过期时间），`status` 可选 `active`/`expired`/`revoked`；`credits.adjust` 收回时的 `grantId` 取自这里。需启用积分。 |
 | `audit.list` | `admin:read` | `{ offset?, limit?, actor?, workspaceId?, action?, from?, to? }`。查询审计日志。只对 `log.meta` 脱敏，项目在行上附加的字段（如多站点的 `site`）原样返回。 |
 | `metrics.summary` | `admin:read` | `{ from?, to? }`。读取后台业务指标汇总，默认最近七个完整 UTC 日。 |
+| `metrics.dashboard` | `admin:read` | `{ range? }`。读取与后台概况同一份数据：`range` 为 7、30（默认）或 90 天（90 天按周合并）。返回 5 个关键数字（本期、上期、较上期变化与走势）、按天或按周的序列、注册到付款漏斗、最近 4 个注册周的留存、数据截止时间 `dataThrough` 与首个汇总日 `firstMetricDay`。金额按币种分开、不换算，不含邮箱或用户编号。 |
+| `ops.pending` | `admin:read` | `{}`。现取待处理数量：退款待审（启用计费时）及启用插件提供的项（作品待审核、投诉待处理、待本人确认）。每项含 `id`、`label`、`to`、`count`，读取失败的项 `count` 为 `null`。 |
 | `confirmations.get` | `admin:read` | `{ id }`。查询需要管理员确认的操作的状态（`pending`、`done`、`failed`、`rejected`、`expired`）、摘要与结果。只能查询同一管理员的令牌发起的记录，不返回执行参数与密钥。 |
 | `settings.set` | `admin:write` | `{ key, value, dryRun? }`。校验并保存登记的设置，返回新旧值。密钥值在结果中脱敏。`ai.mediaProviders`（媒体服务商启用列表，`null` 沿用模板配置）另拒绝未登记的服务商 ID，错误信息指出该 ID。[启用列表](06-ai.md#启用列表运行时设置-aimediaproviders)。**改动密钥类设置时返回 `needs_owner_confirm`，经管理员确认后才写入。** |
 | `models.update` | `admin:write` | `{ key, displayName?, enabled?, paramsSchema?, pricing?, fallbacks?, dryRun? }`。修改已有模型，至少提供一个可修改字段。显示名去掉首尾空白后最多 60 个字符，传空字符串或 `null` 清除，省略则保留现值。参数 schema 和定价分别传入完整 JSON 对象，结果包含各字段的新旧值。`fallbacks` 整体替换备用链（传 `[]` 清除）：至多 2 个已登记模型，与主模型同类型、服务商与主模型及彼此不同；媒体参数按字段的 `x-standard` 标注经标准媒体参数换算（画面比例、时长秒数、张数等），其余参数可用 `paramMap` 改名为备用字段（如 `{ "image_size": "size" }`），标准对应优先于 `paramMap`；主文本模型支持工具调用时备用也须支持。校验与后台模型编辑页共用，只有兼容性报告有 `errors` 时才返回 `MODEL_FALLBACK_INVALID` 并指出模型与字段；取值无法表达与专属字段只作提示。校验了备用链时（改 `fallbacks`、`paramsSchema` 或 `pricing`，含 `dryRun`）结果带 `fallbackReports`，结构同 `models.get`；改 `paramsSchema` 或定价时现有备用链按新配置重新校验。**定价改变时返回 `needs_owner_confirm`，经管理员确认后才写入**。只改显示名、启停、参数或备用链时直接写入（备用不改变用户价格）。需启用计费。 |

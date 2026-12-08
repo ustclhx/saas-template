@@ -1,0 +1,203 @@
+import { AppError } from '@saas/shared'
+import { z } from 'zod'
+import { m } from '../../paraglide/messages.js'
+import { getWebRuntime } from '../../server/runtime.ts'
+import { templateConfig } from '../../server/template-config.ts'
+import { listAdminPayments, listAdminPurchases } from '../billing/admin-data.ts'
+import { adminMoney } from '../billing/admin-display.ts'
+import { AdminAccessRevokedError, type AdminActionContext, runAdminAction } from './action.ts'
+import { isAdminNotFound, requireAdmin } from './guard.ts'
+import { ADMIN_EXPORT_LIMIT, ADMIN_SORTS } from './list.ts'
+import { listAdminUsers } from './users.ts'
+
+/**
+ * 后台导出表格（admin-charts-console 决策 8）：按列表当前的搜索、状态与排序导出，最多
+ * ADMIN_EXPORT_LIMIT 行，超出时响应头 `X-Export-Truncated` 写明上限，由页面提示。
+ * UTF-8 带 BOM（表格软件按 UTF-8 打开中文）；以 = + - @ 开头的单元格前加 '，防止被当成公式执行。
+ * 每次导出写一条操作记录 `admin.export`，只记筛选条件与行数，不记内容。
+ */
+
+export const EXPORT_TRUNCATED_HEADER = 'X-Export-Truncated'
+
+const filters = z.object({
+  q: z.string().trim().max(200).optional().catch(undefined),
+  sort: z.enum(ADMIN_SORTS).optional().catch(undefined),
+  status: z.string().trim().max(40).optional().catch(undefined),
+})
+type Filters = z.infer<typeof filters>
+
+/** 单元格转义：公式前缀加 '，含逗号、引号或换行时整格加引号 */
+export function csvCell(value: unknown): string {
+  let text = value === null || value === undefined ? '' : String(value)
+  if (/^[=+\-@]/.test(text)) text = `'${text}`
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+}
+
+const csvLine = (cells: readonly unknown[]) => `${cells.map(csvCell).join(',')}\r\n`
+const time = (value: Date | string | null | undefined) =>
+  value ? new Date(value).toISOString().replace('T', ' ').slice(0, 16) : ''
+
+type Table = { header: string[]; rows: unknown[][]; truncated: boolean }
+
+const purchaseStatuses = ['pending', 'paid', 'refunded', 'failed'] as const
+const paymentStatuses = ['succeeded', 'refunded', 'partially_refunded', 'disputed'] as const
+const oneOf = <T extends string>(values: readonly T[], value: string | undefined) =>
+  (values as readonly string[]).includes(value ?? '') ? (value as T) : undefined
+
+const tables = {
+  async orders(db, filter: Filters): Promise<Table> {
+    const { rows, hasMore } = await listAdminPayments(db, {
+      offset: 0,
+      limit: ADMIN_EXPORT_LIMIT,
+      q: filter.q,
+      sort: filter.sort,
+      status: oneOf(paymentStatuses, filter.status),
+    })
+    return {
+      header: [
+        m.admin_id(),
+        m.admin_email(),
+        m.admin_workspace(),
+        m.admin_provider(),
+        m.admin_kind(),
+        m.admin_status(),
+        m.admin_amount(),
+        m.admin_refunded(),
+        m.admin_paid_at(),
+      ],
+      rows: rows.map((row) => [
+        row.id,
+        row.payerEmail,
+        row.workspaceId,
+        row.provider,
+        row.kind,
+        row.status,
+        adminMoney(row.amount, row.currency),
+        adminMoney(row.refundedAmount, row.currency),
+        time(row.paidAt),
+      ]),
+      truncated: hasMore,
+    }
+  },
+  async purchases(db, filter: Filters): Promise<Table> {
+    // 与列表页一致：默认只导出已付成，status=all 导出全部
+    const status =
+      filter.status === 'all' ? undefined : (oneOf(purchaseStatuses, filter.status) ?? 'paid')
+    const { rows, hasMore } = await listAdminPurchases(db, {
+      offset: 0,
+      limit: ADMIN_EXPORT_LIMIT,
+      q: filter.q,
+      sort: filter.sort,
+      status,
+    })
+    return {
+      header: [
+        m.admin_id(),
+        m.admin_email(),
+        m.admin_workspace(),
+        m.admin_provider(),
+        m.admin_status(),
+        m.admin_amount(),
+        m.admin_paid_at(),
+      ],
+      rows: rows.map((row) => [
+        row.id,
+        row.payerEmail,
+        row.workspaceId,
+        row.provider,
+        row.status,
+        adminMoney(row.amount, row.currency),
+        time(row.paidAt),
+      ]),
+      truncated: hasMore,
+    }
+  },
+  async users(db, filter: Filters): Promise<Table> {
+    const { rows, hasMore } = await listAdminUsers(db, {
+      offset: 0,
+      limit: ADMIN_EXPORT_LIMIT,
+      q: filter.q,
+      sort: filter.sort,
+    })
+    return {
+      header: [m.admin_id(), m.admin_email(), m.admin_name(), m.admin_joined()],
+      rows: rows.map((row) => [row.id, row.email, row.name, time(row.createdAt)]),
+      truncated: hasMore,
+    }
+  },
+} satisfies Record<
+  string,
+  (db: ReturnType<typeof getWebRuntime>['db'], filter: Filters) => Promise<Table>
+>
+
+export type TableName = keyof typeof tables
+const notFound = () => Response.json({ code: 'NOT_FOUND', message: 'Not Found' }, { status: 404 })
+
+const BOM = String.fromCharCode(0xfeff)
+
+/**
+ * 生成导出：读取、写操作记录、流式输出。调用方已完成管理员守卫；
+ * 写操作记录时包装会在事务内再次确认管理员仍有效。
+ */
+export async function buildAdminExport(
+  context: AdminActionContext,
+  name: TableName,
+  params: URLSearchParams,
+): Promise<Response> {
+  const filter = filters.parse(Object.fromEntries(params))
+  const table = await tables[name](context.db, filter)
+  await runAdminAction(context, 'admin.export', ({ audit }) =>
+    audit({
+      action: 'admin.export',
+      targetType: 'export',
+      targetId: name,
+      meta: { filter, rows: table.rows.length, truncated: table.truncated },
+    }),
+  )
+  const encoder = new TextEncoder()
+  const lines = [csvLine(table.header), ...table.rows.map(csvLine)]
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(BOM))
+      // 分块写出，避免一次拼出整份大字符串
+      for (let index = 0; index < lines.length; index += 500)
+        controller.enqueue(encoder.encode(lines.slice(index, index + 500).join('')))
+      controller.close()
+    },
+  })
+  const day = new Date().toISOString().slice(0, 10)
+  return new Response(body, {
+    headers: {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="${name}-${day}.csv"`,
+      'cache-control': 'private, no-store',
+      ...(table.truncated && { [EXPORT_TRUNCATED_HEADER]: String(ADMIN_EXPORT_LIMIT) }),
+    },
+  })
+}
+
+export async function handleAdminExport(request: Request, file: string): Promise<Response> {
+  const name = /^(orders|purchases|users)\.csv$/.exec(file)?.[1] as TableName | undefined
+  if (!name) return notFound()
+  const runtime = getWebRuntime()
+  const { db, auth } = runtime
+  try {
+    const fresh = await requireAdmin({ db, auth, headers: request.headers })
+    if (name !== 'users' && !templateConfig.billing.enabled) return notFound()
+    return await buildAdminExport(
+      {
+        db,
+        admin: { id: fresh.user.id },
+        ip: runtime.requestMeta.clientIp,
+        session: { id: fresh.session.id, userId: fresh.user.id },
+      },
+      name,
+      new URL(request.url).searchParams,
+    )
+  } catch (error) {
+    if (isAdminNotFound(error) || error instanceof AdminAccessRevokedError) return notFound()
+    if (error instanceof AppError && error.status < 500)
+      return Response.json({ code: error.code, message: error.message }, { status: error.status })
+    throw error
+  }
+}

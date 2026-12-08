@@ -26,6 +26,12 @@ describe('后台列表的 search 参数', () => {
     expect(parse({ q: 'x'.repeat(500) }).q).toHaveLength(200)
   })
 
+  it('排序只接受时间或金额的升降序，其余丢弃', () => {
+    const sorted = adminListSearch(['q', 'sort'])
+    expect(sorted({ sort: 'amount.asc' })).toEqual({ offset: 0, sort: 'amount.asc' })
+    expect(sorted({ sort: 'email.desc', q: 'a@b.c' })).toEqual({ offset: 0, q: 'a@b.c' })
+  })
+
   it('提交筛选后回到第一页', () => {
     expect(filtersToSearch(['q', 'status'], { q: 'ada', status: 'active', junk: '1' })).toEqual({
       offset: 0,

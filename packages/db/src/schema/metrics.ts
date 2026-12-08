@@ -1,4 +1,19 @@
-import { bigint, date, integer, jsonb, pgTable, timestamp } from 'drizzle-orm/pg-core'
+import {
+  bigint,
+  date,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  smallint,
+  timestamp,
+} from 'drizzle-orm/pg-core'
+
+/** 币种 → 最小单位金额 */
+export type MetricsMoney = Record<string, number>
+
+/** 当前汇总口径的版本；小于它的历史行由每日汇总分批补算（admin-charts-console 决策 2） */
+export const METRICS_VERSION = 2
 
 /** UTC 日级指标；金额单位为 cents，按币种保留，避免隐式汇率换算。 */
 export const metricsDaily = pgTable('metrics_daily', {
@@ -7,7 +22,7 @@ export const metricsDaily = pgTable('metrics_daily', {
   totalUsers: integer('total_users').notNull(),
   totalWorkspaces: integer('total_workspaces').notNull(),
   paidWorkspaces: integer('paid_workspaces').notNull(),
-  mrrByCurrency: jsonb('mrr_by_currency').$type<Record<string, number>>().notNull(),
+  mrrByCurrency: jsonb('mrr_by_currency').$type<MetricsMoney>().notNull(),
   creditsConsumed: integer('credits_consumed').notNull(),
   dailyGrantCount: integer('daily_grant_count').notNull().default(0),
   dailyGrantCredits: bigint('daily_grant_credits', { mode: 'number' }).notNull().default(0),
@@ -16,10 +31,41 @@ export const metricsDaily = pgTable('metrics_daily', {
   textCompleted: integer('text_completed').notNull(),
   textFailed: integer('text_failed').notNull(),
   textAborted: integer('text_aborted').notNull(),
-  // P4 接入 ai_task 后填充这两个字段；null 表示尚未纳入统计。
+  // 版本 1 的行未统计媒体任务（null）；版本 2 起写入当日结束的图片 / 视频任务数。
   mediaSucceeded: integer('media_succeeded'),
   mediaFailed: integer('media_failed'),
+  // 版本 2 起：按付款时间计的毛收入与按退款时间计的退款，按原付款类型分为一次性与订阅。
+  revenueOneTime: jsonb('revenue_one_time').$type<MetricsMoney>().notNull().default({}),
+  revenueSubscription: jsonb('revenue_subscription').$type<MetricsMoney>().notNull().default({}),
+  refundsOneTime: jsonb('refunds_one_time').$type<MetricsMoney>().notNull().default({}),
+  refundsSubscription: jsonb('refunds_subscription').$type<MetricsMoney>().notNull().default({}),
+  /** 当日有净实付的去重用户；区间人数不能逐日相加，由读取方现算 */
+  payingUsers: integer('paying_users').notNull().default(0),
+  /** 当日发放与调增的积分（grant / adjust 中 delta > 0） */
+  creditsGranted: bigint('credits_granted', { mode: 'number' }).notNull().default(0),
+  /** 当日注册的用户中至今有过成功生成 / 净实付的人数；每次汇总刷新近 90 天 */
+  cohortActivated: integer('cohort_activated').notNull().default(0),
+  cohortPaid: integer('cohort_paid').notNull().default(0),
+  metricsVersion: smallint('metrics_version').notNull().default(1),
   dataThrough: timestamp('data_through', { withTimezone: true }).notNull(),
   computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
 })
 export type MetricsDaily = typeof metricsDaily.$inferSelect
+
+/**
+ * 按 ISO 周（周一起）的注册同期群留存：第 week_offset 周仍活跃的人数。
+ * 每次汇总重算近 12 个注册周的第 1–4 周，尚未过完的周不写行。
+ */
+export const metricsCohortWeekly = pgTable(
+  'metrics_cohort_weekly',
+  {
+    cohortWeek: date('cohort_week').notNull(),
+    weekOffset: smallint('week_offset').notNull(),
+    cohortSize: integer('cohort_size').notNull(),
+    retained: integer('retained').notNull(),
+    dataThrough: timestamp('data_through', { withTimezone: true }).notNull(),
+    computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.cohortWeek, t.weekOffset] })],
+)
+export type MetricsCohortWeekly = typeof metricsCohortWeekly.$inferSelect

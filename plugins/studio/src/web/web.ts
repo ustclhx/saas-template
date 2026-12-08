@@ -5,6 +5,7 @@ import { m } from '@web/paraglide/messages.js'
 import { templateConfig } from '@web/server/template-config.ts'
 import { enabledStudioKinds } from '../kinds.ts'
 import { studioWorksList, studioWorksModerate } from './admin-mcp-tools.ts'
+import { countStudioAwaitingReview, countStudioOpenReports } from './admin-pending.ts'
 
 // 没有启用的模式（插件配置与模板 AI 开关求交为空）时两个入口都不显示，页面同样返回 404。
 const studio = () => enabledStudioKinds(templateConfig).length > 0
@@ -54,6 +55,25 @@ export default {
         import('./moderation.functions.ts').then(({ getAdminStudioWorkCount }) =>
           getAdminStudioWorkCount(),
         ),
+    },
+  ],
+  // 后台概况「待处理」（admin-charts-console 任务 1.4）；文案沿用审核页分栏名，概况页改版时换成专用文案
+  adminPending: [
+    {
+      id: 'studio-review',
+      label: m.studio_admin_tab_pending,
+      to: '/admin/studio',
+      search: { offset: 0 },
+      visible: studio,
+      count: countStudioAwaitingReview,
+    },
+    {
+      id: 'studio-reports',
+      label: m.studio_admin_tab_reported,
+      to: '/admin/studio',
+      search: { offset: 0, queue: 'reported' },
+      visible: studio,
+      count: countStudioOpenReports,
     },
   ],
 } satisfies WebPluginModule

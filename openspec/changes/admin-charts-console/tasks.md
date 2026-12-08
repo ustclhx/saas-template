@@ -19,20 +19,20 @@
 
 ## 1. 数据与接口（母版后端，一个 PR）
 
-- [ ] 1.1 每日汇总写新列：`apps/jobs/src/cron/metrics-daily.ts` 按 design 决策 1 写收入四列、`paying_users`、`credits_granted`、`media_succeeded/failed`、`metrics_version=2`；同轮刷新近 90 天 `cohort_activated/cohort_paid`、重算近 12 周 `metrics_cohort_weekly`。同步改 drizzle schema（packages/db/src/schema/metrics.ts）。
+- [x] 1.1 每日汇总写新列：`apps/jobs/src/cron/metrics-daily.ts` 按 design 决策 1 写收入四列、`paying_users`、`credits_granted`、`media_succeeded/failed`、`metrics_version=2`；同轮刷新近 90 天 `cohort_activated/cohort_paid`、重算近 12 周 `metrics_cohort_weekly`。同步改 drizzle schema（packages/db/src/schema/metrics.ts）。
   验收：`apps/jobs` 测试用种子覆盖一次性、订阅三种 kind、部分与全额退款、跨天退款、发出积分、图片视频成功失败、文字与 Agent 生成、漏斗三步、第 1–4 周留存（含未过完的周），逐项与手算一致；同一天跑两次结果相同。
-- [ ] 1.2 补历史：同一任务里按 design 决策 2 每轮最多 31 天、最早优先、时间防护（`@saas/shared/bulk-job`）；只写新列、media 列和版本号，不改 MRR、付费空间。登记 `docs/bulk-jobs.md`。
+- [x] 1.2 补历史：同一任务里按 design 决策 2 每轮最多 31 天、最早优先、时间防护（`@saas/shared/bulk-job`）；只写新列、media 列和版本号，不改 MRR、付费空间。登记 `docs/bulk-jobs.md`。
   验收：测试中准备 90 天旧版本行，跑 3 轮后全部为版本 2，MRR 历史值不变；第 4 轮不写任何行。
-- [ ] 1.3 `features/admin/dashboard.ts`：`readAdminDashboard(db, { range })` 与 `readAdminPending(db)`，返回结构按 design 决策 3；90 天按 ISO 周合并（比率先合并分子分母再除）；上期为 0 时涨跌为 null。旧 `readAdminMetrics` 的调用方（metrics.tsx、MCP metrics.summary）不动。
+- [x] 1.3 `features/admin/dashboard.ts`：`readAdminDashboard(db, { range })` 与 `readAdminPending(db)`，返回结构按 design 决策 3；90 天按 ISO 周合并（比率先合并分子分母再除）；上期为 0 时涨跌为 null。旧 `readAdminMetrics` 的调用方（metrics.tsx、MCP metrics.summary）不动。
   验收：单测覆盖 7/30/90、周合并首尾不满 7 天、上期为 0、多币种、空库（全部 0 / null，不抛错）。
-- [ ] 1.4 插件待处理钩子的核心侧：`plugins/contract.ts` 增加 `adminPending`（design 决策 6，只加不删；`group` 的改动在批 5），`readAdminPending` 汇总核心「退款待审」与插件项，各项独立失败为 null；studio 提供「作品待审核」「投诉待处理」，admin-mcp 提供「待本人确认」。
+- [x] 1.4 插件待处理钩子的核心侧：`plugins/contract.ts` 增加 `adminPending`（design 决策 6，只加不删；`group` 的改动在批 5），`readAdminPending` 汇总核心「退款待审」与插件项，各项独立失败为 null；studio 提供「作品待审核」「投诉待处理」，admin-mcp 提供「待本人确认」。
   验收：单测：某插件计数抛错时其余照常；插件未启用时不出现。
-- [ ] 1.5 订单与用户查询：`features/billing/admin-data.ts` 等付款、订阅、一次性购买、退款、回调查询加付款人邮箱（一次性用 purchase.user_id，其余经空间 owner）和时间字段、`q`（邮箱 / 订单号 / 空间编号）、`sort`（时间、金额）、一次性购买 `status` 默认已付成；用户查询加注册时间排序。`features/admin/list.ts` 列表参数加 `sort`、`q`。导出接口 `/admin/export/{orders|users}.csv`（design 决策 8），写操作记录 `admin.export`。
+- [x] 1.5 订单与用户查询：`features/billing/admin-data.ts` 等付款、订阅、一次性购买、退款、回调查询加付款人邮箱（一次性用 purchase.user_id，其余经空间 owner）和时间字段、`q`（邮箱 / 订单号 / 空间编号）、`sort`（时间、金额）、一次性购买 `status` 默认已付成；用户查询加注册时间排序。`features/admin/list.ts` 列表参数加 `sort`、`q`。导出接口 `/admin/export/{orders|users}.csv`（design 决策 8），写操作记录 `admin.export`。
   一起改：`admin.functions.ts` 的筛选校验（原来只认 UUID 的 workspaceId 改为 q）。
   验收：集成测试：按邮箱搜到对应付款；排序正确；导出 10,001 行时只出 10,000 行并提示；`=1+1` 单元格被转义；BOM 存在；操作记录有一条且不含内容。
-- [ ] 1.6 MCP：`plugins/admin-mcp/src/web/tools/business.ts` 新增 `metrics.dashboard { range }`、`ops.pending {}`（admin:read）；`orders.list` 加 `q/status/sort` 与 `payerEmail/createdAt`，不传新参数时行与原来一致。同步 `docs/admin-mcp.md` 工具表。
+- [x] 1.6 MCP：`plugins/admin-mcp/src/web/tools/business.ts` 新增 `metrics.dashboard { range }`、`ops.pending {}`（admin:read）；`orders.list` 加 `q/status/sort` 与 `payerEmail/createdAt`，不传新参数时行与原来一致。同步 `docs/admin-mcp.md` 工具表。
   验收：`mcp.guard.test.ts` 通过；只读令牌能调新工具；`metrics.dashboard` 返回里没有邮箱和用户编号（测试断言）。
-- [ ] 1.7 两个索引 `payment(paid_at)`、`payment_refund(created_at)` 已在迁移里；确认汇总查询用上（本地 EXPLAIN 截图进证据）。
+- [x] 1.7 两个索引 `payment(paid_at)`、`payment_refund(created_at)` 已在迁移里；确认汇总查询用上（本地 EXPLAIN 截图进证据）。
 
 ## 2. 图表组件与颜色 token（packages/ui，一个 PR）
 

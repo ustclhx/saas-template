@@ -56,7 +56,9 @@ beforeAll(async () => {
 })
 afterAll(async () => {
   const sql = createDb(env.HYPERDRIVE_MIGRATOR).$client
-  await sql`delete from metrics_daily where day=${day}`
+  // Cron 那一轮会补算近 90 天缺行的历史并重算近 12 周留存
+  await sql`delete from metrics_daily where day > '2000-11-01' and day <= ${day}`
+  await sql`delete from metrics_cohort_weekly where cohort_week > '2000-11-01' and cohort_week <= ${day}`
   await sql`delete from ai_message where conversation_id=${conversationId}`
   await sql`delete from ai_conversation where id=${conversationId}`
   await sql`delete from credit_hold where workspace_id in ${sql(spaces)}`
@@ -83,8 +85,9 @@ it('固定种子按 UTC 边界、月化价格、去重空间与结算时间汇�
     text_completed: 2,
     text_failed: 1,
     text_aborted: 1,
-    media_succeeded: null,
-    media_failed: null,
+    media_succeeded: 0,
+    media_failed: 0,
+    metrics_version: 2,
   })
   expect(new Date(String(result?.data_through)).toISOString()).toBe('2001-02-04T00:00:00.000Z')
   await db.$client`update metrics_daily set credits_consumed=999,daily_grant_count=999,daily_grant_credits=999 where day=${day}`

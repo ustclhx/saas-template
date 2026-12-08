@@ -15,7 +15,8 @@ export const Route = createFileRoute('/admin/billing/subscriptions')({
   beforeLoad: () => {
     if (!templateConfig.billing.enabled) throw featureNotFound()
   },
-  validateSearch: (search: Record<string, unknown>) => adminListSearch(['workspaceId'])(search),
+  validateSearch: (search: Record<string, unknown>) =>
+    adminListSearch(['q', 'status', 'sort'])(search),
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => getAdminSubscriptions({ data: deps }),
   component: List,
@@ -56,13 +57,19 @@ function List() {
           },
         ]}
         page={adminListPage(search.offset, data)}
-        filters={[{ id: 'workspaceId', label: m.admin_workspace_id() }]}
-        filterValues={{ workspaceId: search.workspaceId }}
+        filters={[{ id: 'q', label: m.admin_workspace_id() }]}
+        filterValues={{ q: search.q }}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }
         onFiltersChange={(values) =>
-          void navigate({ search: filtersToSearch(['workspaceId'], values) })
+          void navigate({
+            search: filtersToSearch(['q', 'status', 'sort'], {
+              ...values,
+              status: search.status ?? '',
+              sort: search.sort ?? '',
+            }),
+          })
         }
       />
     </AdminPage>

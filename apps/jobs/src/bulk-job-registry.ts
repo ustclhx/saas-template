@@ -95,7 +95,11 @@ export const CORE_JOBS = {
   },
   'metrics-daily': {
     id: 'metrics-daily',
-    safety: { kind: 'none', reason: '只汇总前一日指标并覆盖写 metrics_daily' },
+    safety: {
+      kind: 'none',
+      reason:
+        '只覆盖写自身的汇总表 metrics_daily 与 metrics_cohort_weekly：汇总前一日，并按最早优先每轮最多补算 31 天历史（数据库时钟偏差 ≤5 分钟才补）',
+    },
   },
   'operations-heartbeat': {
     id: 'operations-heartbeat',

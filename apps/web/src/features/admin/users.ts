@@ -1,7 +1,7 @@
 import { account, type Database, member, organization, user } from '@saas/db'
 import { AppError } from '@saas/shared'
-import { desc, eq, ilike, or, sql } from 'drizzle-orm'
-import { ADMIN_PAGE_SIZE, adminListSearch } from './list.ts'
+import { asc, desc, eq, ilike, or, sql } from 'drizzle-orm'
+import { ADMIN_PAGE_SIZE, type AdminSort, adminListSearch } from './list.ts'
 
 const userListFields = {
   id: user.id,
@@ -9,13 +9,21 @@ const userListFields = {
   name: user.name,
   role: user.role,
   banned: user.banned,
+  createdAt: user.createdAt,
 }
 
 export async function listAdminUsers(
   db: Database,
-  input: { offset?: number; limit?: number; q?: string | undefined },
+  input: {
+    offset?: number
+    limit?: number
+    q?: string | undefined
+    /** 按注册时间排序；用户没有金额，金额排序按时间处理 */
+    sort?: AdminSort | undefined
+  },
 ) {
-  const { offset, q } = adminListSearch(['q'])(input)
+  const { offset, q, sort } = adminListSearch(['q', 'sort'])(input)
+  const by = sort?.endsWith('.asc') ? asc : desc
   const limit = input.limit ?? ADMIN_PAGE_SIZE
   const where = q
     ? or(
@@ -28,7 +36,7 @@ export async function listAdminUsers(
     .select(userListFields)
     .from(user)
     .where(where)
-    .orderBy(desc(user.createdAt), desc(user.id))
+    .orderBy(by(user.createdAt), by(user.id))
     .offset(offset)
     .limit(limit + 1)
   return { rows: rows.slice(0, limit), hasMore: rows.length > limit }
@@ -38,7 +46,6 @@ export async function adminUserDetail(db: Database, id: string) {
   const [target] = await db
     .select({
       ...userListFields,
-      createdAt: user.createdAt,
       banReason: user.banReason,
       banExpires: user.banExpires,
     })
