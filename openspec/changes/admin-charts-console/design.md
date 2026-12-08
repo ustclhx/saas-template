@@ -1,0 +1,201 @@
+# Design
+
+## Context
+
+动机见 proposal.md。合成过程（Claude 稿、Gemini 稿的对照与取舍）见协调方的 `~/.claude/codex-specs/saas-template/admin-charts/proposal-merged.md`。和设计相关的现状：
+
+- `metrics_daily`（packages/db/src/schema/metrics.ts）只有 MRR 快照，没有一次性收入、订阅实收、退款、付款人数、发出积分；`media_succeeded/failed` 有列但 `apps/jobs/src/cron/metrics-daily.ts` 的 INSERT 没写。汇总挂在 `0 3 * * *`，按 UTC 日汇总前一天。`readAdminMetrics` 已返回逐日行。
+- payment、subscription 只有 `workspace_id`，经 `member(role='owner')` 关联到人；purchase 有 `user_id`。payment.paid_at、payment_refund.created_at 没索引。
+- 后台文案和公开页同在一个 Paraglide 工程（`apps/web/scripts/i18n-project.ts`），`i18n.enabled:false` 时只编译默认语言；后台语言随账号语言。
+- 后台导航 `features/admin/nav.ts`（核心 16 项）+ 插件 `adminNav`（`AdminNavGroupId = 'people'|'billing'|'ai'|'operations'`，已有 `count` 钩子）。手机上侧栏整块堆在内容上方（`routes/admin/route.tsx:46-112`）。
+- `DataTable`（packages/ui）只有分页、筛选；`FilterSelect` 空值时显示第一项（data-table.tsx:401），模型页 kind 选项缺「全部」（models.tsx:323）。
+- 总控台 saas-console：React + Vite + 纯 CSS，无 Tailwind；`CACHED_TOOLS` 含 `orders.list`；子引擎 `src/worker/hub/server.ts` 无 `pvuv_report`。
+- 约束：迁移由协调方生成、只做扩展；批量写入的后台任务按 `@saas/shared/bulk-job` 声明并登记；不加定时任务和轮询（Neon 缩到零，`docs/runbooks/production-neon.md` §4）；公开页面可用性不依赖后台。
+
+## Goals / Non-Goals
+
+**Goals:**
+- 概况页、MCP 和总控台读同一份数据、同一个函数，口径只写一处。
+- 页面只读预先汇总好的小表，打开概况时查询量固定，不随用户数增长。
+- 后台语言改动不碰公开页的构建产物。
+- 图表组件一份源码，母版后台和总控台都用。
+
+**Non-Goals:**
+- 不做实时指标；概况最新到前一个完整 UTC 日（待处理数是实时的）。
+- 不做汇率换算、不按站点（同一部署内多域名）拆指标。
+- 不改后台写操作的流程和权限。
+
+## Decisions
+
+### 1. 指标预计算进汇总表，页面只读
+
+`metrics_daily` 加列：`revenue_one_time`、`revenue_subscription`、`refunds_one_time`、`refunds_subscription`（jsonb，币种 → 最小单位，默认 `{}`）、`paying_users` int、`credits_granted` bigint、`cohort_activated` int、`cohort_paid` int（默认 0）、`metrics_version`（见决策 2）；`media_succeeded/failed` 开始写。新表 `metrics_cohort_weekly(cohort_week date, week_offset smallint, cohort_size int, retained int, data_through timestamptz, computed_at timestamptz)`，主键 `(cohort_week, week_offset)`。索引 `payment(paid_at)`、`payment_refund(created_at)`。
+
+口径：
+- 毛收入按 `payment.paid_at` 落在该 UTC 日；`kind='one_time'` 计一次性，`initial/renewal/adjustment` 计订阅。退款按 `payment_refund.created_at`，按原 payment 的 kind 归类。
+- `paying_users`：该日有净实付（amount > refunded_amount）的去重用户；一次性取 purchase.user_id，订阅取空间 owner。区间付款人数不能把每天相加，由 `readAdminDashboard` 对区间现算去重（只扫区间内 payment，有索引）。
+- `credits_granted`：credit_ledger 当日 delta > 0 的 grant/adjust 合计。
+- 漏斗按注册日存：`cohort_activated` = 该日注册用户中至今有过一次成功生成（ai_task succeeded、ai_message 助手 completed、ai_agent_turn completed）的人数；`cohort_paid` = 至今有过一次净实付的人数。每次汇总刷新近 90 天这两列。各注册日人群互斥，区间直接求和，总控台跨站也能相加。
+- 留存：ISO 周同期群，活跃 = 该周有 ai_task / ai_message(user) / ai_agent_turn / credit_ledger consume 任一记录。每次汇总重算近 12 个注册周 × 第 1–4 周，未过完的周不写行（页面留空）。
+
+备选：打开概况时现查漏斗和留存（Claude 初稿）。不选：每次打开要扫生成记录和账本，用户多了变慢；总控台跨站相加也要多一轮。汇总在已有的 03:00 触发器里做，不新增唤醒。
+
+### 2. 历史在汇总任务里分批补齐
+
+`metrics_daily` 另加 `metrics_version smallint not null default 1`，新代码写入的行记为 2。每次汇总在算完前一天后，找近 90 天内版本小于 2 的行，从最早的开始补最多 31 天，只更新新列、media 两列和版本号（没有行的天按正常汇总补整行，MRR 与付费空间记 0 并在图上不画）。按 bulk-job 声明：每轮上限 31 天、最早优先、单轮时间防护；登记 docs/bulk-jobs.md。补满即停，无需人工操作。
+
+备选：一次性回填脚本（Gemini 稿）。不选：衍生站跑在 Cloudflare 上，脚本要有人拿生产库连接串手跑，每个站都要做一次。
+
+### 3. 一个读取函数供三处使用
+
+`apps/web/src/features/admin/dashboard.ts`：`readAdminDashboard(db, { range: 7 | 30 | 90 }) → AdminDashboard`。
+
+```ts
+type Money = Record<string, number> // 币种 → 最小单位
+interface AdminDashboard {
+  range: 7 | 30 | 90
+  bucket: 'day' | 'week'
+  dataThrough: string | null      // 最新汇总日结束时刻 ISO
+  firstMetricDay: string | null   // 有数据的第一天（总控台算「上线第 N 天」）
+  kpis: {
+    registrations: Kpi<number>; revenue: Kpi<Money>; payingUsers: Kpi<number>
+    paidConversion: Kpi<number | null>; creditsConsumed: Kpi<number>
+  }                                // Kpi<T> = { value: T; previous: T; spark: number[] }
+  series: Array<{ start: string; end: string; registrations: number;
+    revenueOneTime: Money; revenueSubscription: Money; refunds: Money;
+    creditsConsumed: number; creditsGranted: number;
+    generationsSucceeded: number; generationsFailed: number }>
+  funnel: { registered: number; activated: number; paid: number }
+  retention: Array<{ cohortWeek: string; size: number; weeks: (number | null)[] }> // 4 个比例
+  mrr: Money                       // 当天快照，保留给悬停说明
+  overage: { total: number; byModel: Record<string, number> }
+}
+```
+
+`readAdminPending(db) → Array<{ id: string; count: number | null; to: string }>`：核心提供退款待审，其余来自插件 `adminPending`（决策 6），各项独立 try，失败为 null。
+
+后台概况 loader 用 `Promise.allSettled` 分别取两者。MCP：`metrics.dashboard { range }` 直接返回 `AdminDashboard`；`ops.pending {}` 返回 `{ items }`。`metrics.summary` 不动。`orders.list` 新增可选 `q`（邮箱、订单号或空间编号）、`status: 'paid'|'all'|'pending'|'refunded'|'failed'`（默认 `all`，与原行为一致）、`sort: 'time_desc'|'time_asc'|'amount_desc'|'amount_asc'`；每行加 `payerEmail: string | null`、`createdAt: string`。docs/admin-mcp.md 工具表同步（mcp.guard.test.ts 核对）。
+
+### 4. 后台单独一个 Paraglide 工程
+
+新工程 `apps/web/admin.inlang`，语言固定 `['en','zh']`、基准 en，产物 `src/paraglide-admin/`。核心后台文案从 `messages/{en,zh}/admin*.json` 移到 `messages-admin/{en,zh}/`；插件后台文案移到 `plugins/<id>/messages-admin/{en,zh}/`（studio-admin、admin-mcp、admin-mcp-confirmations）。后台用到的通用文案（common、theme、errors 中后台页面实际引用的键）复制成后台工程里的键，不跨工程引用。
+
+语言解析（请求中间件，对 `/admin/*` 以及来自后台页面的服务端调用）：cookie `admin_locale` → `Accept-Language` 中第一个 en 或 zh*（zh 任何变体 → zh）→ en。后台语言切换只写 cookie，不改 `user.locale`。后台响应 `Cache-Control: private, no-store` 并 `Vary: Cookie, Accept-Language`。
+
+守卫：新增 `scripts/check-admin-copy.mjs`（接入 `pnpm check`）：`routes/admin/**`、`features/admin/**`、插件后台页面只许导入 `paraglide-admin`；公开工程的 messages 里不许出现 `admin_` 前缀的键。测试 `message('<键>')` 的 e2e 帮助函数按键前缀查对应工程。
+
+备选：把 zh 编进公开工程、只在路由层区分（Gemini 稿）。不选：每个文案函数都会带上 zh，公开页包体变大（玄学首页 JS 余量约 300 字节），而且路由、预渲染、站点地图、邮件语言校验都要分两套语言列表。
+
+### 5. 导航：8 个栏目 + 页内标签，旧地址保留
+
+`nav.ts` 改为栏目表：`overview | users | orders | review | models | settings | audit | developer`。每个栏目有入口地址和页内标签列表：
+
+| 栏目 | 页内标签（现有地址） |
+|---|---|
+| 概况 | `/admin` |
+| 用户 | 用户 `/admin/users`、空间 `/admin/workspaces`、积分 `/admin/credits`、候补名单 `/admin/waitlist` |
+| 订单与退款 | 付款 `/admin/billing`、一次性购买 `/admin/billing/purchases`、订阅 `/admin/billing/subscriptions`、退款审核 `/admin/billing/refunds` |
+| 作品审核 | `/admin/studio`（studio 插件声明的栏目） |
+| 模型 | 模型 `/admin/models`、套餐可用模型 `/admin/billing/plans`、回复反馈 `/admin/feedback` |
+| 设置 | `/admin/settings` |
+| 操作记录 | `/admin/audit` |
+| 开发者 | Webhook 事件 `/admin/billing/webhooks`、API 令牌 `/admin/api-tokens`、待本人确认 `/admin/confirmations` |
+
+只有 `/admin/metrics` 跳到 `/admin`。页内标签条是一个共享组件 `AdminSectionTabs`，由布局按当前路径找到栏目后渲染，页面自己不写。栏目全部标签都关闭（如关计费）时栏目隐藏。侧栏栏目徽标显示该栏目下各标签 count 之和。手机（< md）：顶部 44px 菜单按钮打开左侧 `Sheet`，内含栏目、后台语言、深浅色、返回应用、登出；点链接关闭并把焦点还给按钮。
+
+备选：合并成 `?tab=` 并重定向旧地址（Gemini 稿）。不选：要改 12 个路由和站内、总控台、MCP 返回里的链接，效果相同。
+
+### 6. 插件契约
+
+```ts
+type AdminSectionId = 'users' | 'orders' | 'models' | 'settings' | 'audit' | 'developer'
+interface AdminNavEntry { section: AdminSectionId | string; to; search?; label; order?; count? }
+interface AdminSectionDecl { id: string; label: () => string; to; order: number; count? }
+interface AdminPendingDecl { id: string; label: () => string; to; search?; count: () => Promise<number> }
+interface WebPluginModule { adminNav?; adminSections?: readonly AdminSectionDecl[]; adminPending?: readonly AdminPendingDecl[]; ... }
+```
+
+`group` 字段删除（**BREAKING**），类型检查直接报错；docs/plugins.md 写对照：people→users、billing→orders、ai→models、operations→developer 或 audit。studio 声明栏目 `review` 并提供待处理两项：作品待审核（pending + hidden，进待审核标签）、投诉待处理（有未处理举报的作品数，进被举报标签）。admin-mcp 把 API 令牌、待本人确认挂到 `developer`，并提供待处理「待本人确认」。
+
+### 7. 图表组件不依赖 Tailwind
+
+`packages/ui/src/charts/`，导出 `@saas/ui/charts` 与 `@saas/ui/charts.css`：`KpiCard`、`Sparkline`、`StackedBarChart`、`DualLineChart`、`FunnelCard`、`RetentionTable`、`PendingStrip`、`RangeTabs`，纯函数 `bucketByWeek`、`niceMax`（纵轴上限留空后取整）、`formatDelta`。样式只用 CSS 变量（`--chart-*` 与现有 `--card`、`--foreground` 等），类名带 `sc-` 前缀；文字全部由调用方传入（没有默认英文）。不引第三方图表库。
+
+新 token（packages/ui/src/styles/globals.css，取自设计稿 Main.dc.html）：
+
+| token | 浅 | 深 |
+|---|---|---|
+| `--chart-1`（蓝） | `#257de0` | `#338ced` |
+| `--chart-2`（橙） | `#f47230` | `#e76624` |
+| `--chart-spark` | `#8f8f8f` | `#8a8a8a` |
+| `--chart-grid` | `rgb(23 23 23 / 0.08)` | `rgb(245 245 245 / 0.1)` |
+| `--chart-guide` | `rgb(23 23 23 / 0.4)` | `rgb(245 245 245 / 0.4)` |
+| `--chart-ramp-1..6` | `#cce3fd #9dc8f7 #6aabf1 #338ced #1b64be #0e3d7e` | 同左 |
+
+留存格 1–4 档深字、5–6 档白字。`packages/ui/tools/contrast.mjs` 加：系列色对卡片 ≥ 3:1，留存格文字 ≥ 4.5:1。总控台按站分色目前只有两个站，用蓝、橙两色；第三个站的颜色以后再补（已定 7），本次不做。
+
+总控台复用：saas-console 加 `scripts/sync-charts.mjs`，从本地母版复制 `packages/ui/src/charts/` 与图表 token 到 `src/web/charts/`，文件头写来源提交；测试比对副本哈希与记录一致，防止手改。
+
+备选：把 @saas/ui 发成私有包。不选：要给总控台本地和 CI 配读包令牌、给母版加发包流水线，只为一个消费者。
+
+### 8. 表格与导出
+
+DataTable 增量：列 `sortKey?`、`hideOnMobile?`；表 `sort?`、`onSortChange?`、`toolbarActions?`；外层横向滚动、表头不换行。排序写在地址参数 `sort=paidAt.desc`，服务端排序；`features/admin/list.ts` 的列表参数加 `sort` 与 `q`。`FilterSelect` 值为空且无空值选项时显示占位、提交时不带该参数。
+
+导出：`GET /admin/export/{orders|users}.csv?<当前筛选>`，服务端流式生成，上限 10,000 行，UTF-8 BOM，`= + - @` 开头加 `'`，写操作记录（动作 `admin.export`，记录筛选条件与行数，不记内容）。
+
+### 9. 时间显示
+
+`template.config.ts` 加 `admin: { timeZone: string }`（默认 `'UTC'`；母版示例与两站设 `'Asia/Shanghai'`）。`features/admin/ui.tsx` 的 `formatDateTime` 改为按此时区输出「MM-DD HH:mm」（非今年加年份），服务端与客户端用同一个函数；后台所有时间显示改调它。汇总按 UTC 日切分（已定 2），概况页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」，日期取 `dataThrough` 按 `admin.timeZone` 换算；`admin.timeZone` 不是北京时间的站按同一句式换成该时区的时刻。
+
+### 10. 总控台
+
+- Worker `/api/overview?range=7|30|90`（默认 30）：并行对各站调 `metrics.dashboard` 与 `ops.pending`，单站 5 秒超时；失败的站从汇总剔除并在结果里列出，页面顶部提示「X 暂时连不上，汇总不含它」。总览不再拉作品列表。`metrics.dashboard` 进缓存（15 分钟），`ops.pending` 不缓存，`orders.list` 移出 `CACHED_TOOLS`。
+- 总览：全部站点 / 单站切换 + 时间范围 + 待处理汇总（每项各站相加）+ 5 个数字 + 4 张按站点分色的图 + 各站对比表（站点、状态、新注册、收入、付费转化、积分用掉、生成成功率、待处理；`firstMetricDay` 晚于区间起点时标「上线第 N 天」，点站名进单站概况）+ 页脚口径。
+- 单站概况复用同一套组件；订单页邮箱和时间、默认只看已付成、时间金额排序、手机隐藏编号；设置页中文说明当标题、程序名进提示；作品审核补「上一页」，所有列表超过 50 条分页；页脚浅色 / 深色 / 跟随系统三档，首屏前脚本防闪。
+- 多币种：按币种分别相加；只有一种币种时直接显示，否则图表按币种切换，不换算。
+
+### 11. 子引擎 pvuv_report
+
+在 `src/worker/hub/server.ts` 加工具 `pvuv_report`，参数与哥飞主引擎同名工具一致：`{ site, report, params? }`，report 取值 `overview|realtime|timeseries|breakdown|quality|vitals|funnels|funnel|crawlers|ai_referrals|experiments|experiment|event_inventory`。`site` 按现有子引擎站点解析；对应站的 PVUV 站点 ID 来自站点登记（`src/shared/sites.ts` 加 `pvuvSiteId`），令牌复用增长 bot 已有的 PVUV 全站点只读令牌（钥匙串 `growth-pvuv-token`），作为总控台 Worker 的 secret 写入，不新签令牌（已定 6）。返回 PVUV 原样结果；站点没接 PVUV 时返回 `not_supported` 并说明。工具列表与说明同步到子引擎 `engine_status` 的能力清单。
+
+### 12. 设计稿对应
+
+| 页面 | 设计稿（`docs/design-system/prototypes/admin-charts/`） |
+|---|---|
+| 后台概况 桌面浅色 | Main |
+| 后台概况 桌面深色 | SiteDark |
+| 后台概况 手机（含抽屉菜单按钮、表头不换行） | SiteMobile |
+| 后台概况 新站无数据 | SiteEmpty |
+| 总控台总览 浅 / 深 | Console / ConsoleDark |
+| 侧栏 8 栏目 | Main 侧栏，按清单文字：第 8 项是「开发者」，没有单独「积分」（已定 3，设计师补改设计稿） |
+| 列表、模型页、页内标签条 | 无单独设计稿：按 design-system 现有组件做，属较小布局改动，由设计师看截图确认 |
+
+设计稿源码副本与 PNG 从 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/` 入库并登记原型索引；设计师按已定 3 补改侧栏，并把含三处小改（纵轴上限留空、留存浅色格深字、手机表头不换行）的图重新导出后再入库。
+
+### 13. 已定（协调方，2026-12-09）
+
+1. 付费转化 = 这段时间注册的人里，至今付过钱的比例（与漏斗第 3 步一致，不超过 100%）。
+2. 按 UTC 日汇总；单条时间显示北京时间；页脚写「数据到 08:00（北京时间），每天 11:00 更新」。
+3. 导航第 8 项按清单用「开发者」，积分并进「用户」；设计师补改设计稿并重新导出三处小改后的图。
+4. 作品待审核 = 待审核 + 已隐藏；投诉待处理 = 有未处理举报的作品数；各进各的标签页，不去重。
+5. 总控台用同步脚本复制图表组件（决策 7），不发私有包。
+6. pvuv_report 复用增长 bot 已有的 PVUV 只读令牌，不新建。
+7. 总控台第三个站的颜色以后再补。
+
+## Risks / Trade-offs
+
+- [后台语言拆工程波及所有后台文件] → 单独一个合并请求先合；守卫脚本防回退；全量 e2e；公开首页包体断言不变。
+- [插件契约破坏性改动] → 类型检查报错指向新栏目；docs/plugins.md 与升级说明给对照；模板发 MINOR。
+- [汇总任务变重] → 漏斗只刷新近 90 天两个计数、留存只算 12 周；补历史每轮 31 天并有时间防护；新增两个时间索引。上线后看一次 03:00 那轮的耗时。
+- [订单邮箱进入总控台] → `orders.list` 移出缓存并加测试；`metrics.dashboard` 不含个人信息。
+- [净收入为负的天] → 柱子从 0 画，悬停写明，口径在页脚说明。
+- [设计稿栏目与清单不一致] → 已定按清单做，设计师补改设计稿。
+
+## Migration Plan
+
+1. 协调方按批次 1 的列表生成一个扩展迁移（首行 rollback-safe 注释）。
+2. 母版按 tasks 合并 1–7 批，发 template MINOR，升级说明写：迁移、插件分组对照、`admin.timeZone`、后台文案目录搬迁（衍生站自己加过的后台语言文件如 `zh-Hans/admin*.json` 删除）、历史会在 3 天内自动补齐。
+3. MemeWhirl 先同步：预发迁移、部署、看概况与中文后台 → 生产。再 xuanxue。
+4. 两站生产补满 90 天后，总控台上线；pvuv_report 可独立上线。
+5. 回滚：Worker 退到上一版本；迁移只加不删，旧代码不读新列，不做反向 SQL。
