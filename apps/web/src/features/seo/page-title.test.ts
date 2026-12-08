@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { displayWidth, withBrand } from './page-title.ts'
+import { displayWidth, fitsWithBrand, withBrand } from './page-title.ts'
 
 describe('页面标题加站名', () => {
   it('放得下就加站名', () => {
@@ -30,6 +30,11 @@ describe('页面标题加站名', () => {
     // 原样宽 63，只把连续空白算一个时宽 61，再去掉开头空白后宽 60，应当加站名
     const t = `   ${'x'.repeat(55)}`
     expect(withBrand(t, 'Ab')).toBe(`${t} | Ab`)
+  })
+  it('已拼好的完整标题末尾空白不算', () => {
+    // 末尾三个空格：只合并连续空白时宽 61，去掉末尾空白后宽 60，放得下
+    expect(fitsWithBrand(`${'x'.repeat(60)}   `)).toBe(true)
+    expect(fitsWithBrand(`${'x'.repeat(61)}`)).toBe(false)
   })
   it('项目可以换分隔符', () => {
     expect(withBrand('短页', '干支日', { separator: '｜' })).toBe('短页｜干支日')
