@@ -6,24 +6,11 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMain } from './lib/is-main.mjs'
 
-// 只认「整页是模板示例」这类声明，不认正文里正常出现的「模板」「示例」等词（避免误伤条款内容）
+// 只拦母版底稿里那几句固定的提示原文（逐字），正文里别的说法一律不管。
+// 母版只在英文和中文底稿里放过这句；以后底稿加了别的语言的提示，就把原文逐字加进来。
 export const MARKERS = [
-  // 段落开头的整句「This is a template.」；正文里的「This is a template marketplace」「If this is a template, …」不算
-  /^This (page )?is a template\s*(?:[.!。]|$)/i,
-  /Review it with a legal professional before publishing/i,
-  /本页为模板示例/,
-  /本页为模板范例/,
-  /本頁為範本示例/,
-  /本頁為範例/,
-  /本頁為模板示例/,
-  /このページはテンプレート/,
-  /これはテンプレートです/,
-  /이 페이지는 템플릿/,
-  /이것은 템플릿입니다/,
-  /Esta (página )?es una plantilla/i,
-  /Ceci est un modèle/i,
-  /Cette page est un modèle/i,
-  /Dies ist eine Vorlage/i,
+  'This is a template. Review it with a legal professional before publishing.',
+  '本页为模板示例，发布前请由法律专业人士审阅。',
 ]
 
 function* walk(dir, errors) {
@@ -67,17 +54,13 @@ export function findPlaceholders(root) {
     for (let i = 0; i <= lines.length; i++) {
       if (i < lines.length && lines[i].trim() !== '') continue
       if (i > start) {
+        // 去掉引用前缀和全部空白再比：只容许换行、空格上的差异，文字必须逐字一致
         const paragraph = lines
           .slice(start, i)
-          .map((l) => l.replace(/^\s*>\s?/, '').trim())
-          .join(' ')
-          .replace(/\s+/g, ' ')
-          // 中文、日文跨行时合并处不该有空格，去掉后「本頁為／範例」拆两行也能认出（韩文词间本来有空格，不动）
-          .replace(
-            /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu,
-            '',
-          )
-        if (MARKERS.some((m) => m.test(paragraph)))
+          .map((l) => l.replace(/^\s*>\s?/, ''))
+          .join('')
+          .replace(/\s+/g, '')
+        if (MARKERS.some((m) => paragraph.includes(m.replace(/\s+/g, ''))))
           problems.push(`${relative(root, file)}:${start + 1}: ${paragraph.slice(0, 80)}`)
       }
       start = i + 1
