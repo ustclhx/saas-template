@@ -9,7 +9,7 @@ import { isMain } from './lib/is-main.mjs'
 // 只认「整页是模板示例」这类声明，不认正文里正常出现的「模板」「示例」等词（避免误伤条款内容）
 export const MARKERS = [
   // 段落开头的整句「This is a template.」；正文里的「This is a template marketplace」「If this is a template, …」不算
-  /^This (page )?is a template\s*[.,;:!]/i,
+  /^This (page )?is a template\s*(?:[.!。]|$)/i,
   /Review it with a legal professional before publishing/i,
   /本页为模板示例/,
   /本页为模板范例/,

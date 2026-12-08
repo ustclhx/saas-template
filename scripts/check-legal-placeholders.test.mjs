@@ -64,7 +64,7 @@ test('中文声明拆成两行也能认出；英文正文里的 template 一词�
 test('韩文声明照常认出；英文段落中间的 this is a template 不误伤', () => {
   const root = project({
     'ko/privacy.mdx': '> 이 페이지는 템플릿입니다.\n',
-    'en/terms.mdx': 'If this is a template, select the original file instead.\n',
+    'en/terms.mdx': 'If this is a template, select the original file instead.\n\nThis is a template, which you may reuse.\n',
   })
   const found = findPlaceholders(root)
   assert.equal(found.length, 1)
