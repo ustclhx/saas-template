@@ -786,7 +786,7 @@ export function setupChecklist(options) {
     options.target === 'selfhost' ? selfhostChecklist(options) : cloudflareChecklist(options)
   if (options.marketing)
     checklist.resources.push(
-      '发布前请替换法律页顶部的模板声明并由法律专业人士审阅。app.supportEmail 必须是可收信的真实地址。',
+      '法律页（apps/web/content/legal/）使用默认内容，发布前请按本站实际情况核对正文与更新日期（必要时请法律专业人士审阅），并确保 app.supportEmail 为可收信的真实地址（会直接显示在法律页中）。',
     )
   return { ...checklist, plugins: pluginChecklist(options) }
 }
