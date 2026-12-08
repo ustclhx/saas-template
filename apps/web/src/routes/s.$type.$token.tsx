@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { withBrand } from '../features/seo/page-title.ts'
 import { getSharePage } from '../features/share-cards/page.functions.ts'
 import { SharePage, SharePageGone } from '../features/share-cards/share-page.tsx'
 import { templateConfig } from '../server/template-config.ts'
@@ -22,7 +23,10 @@ export const Route = createFileRoute('/s/$type/$token')({
   head: ({ loaderData }) =>
     loaderData?.status === 'ok'
       ? {
-          meta: [{ title: `${loaderData.title} | ${templateConfig.app.name}` }, ...loaderData.meta],
+          meta: [
+            { title: withBrand(loaderData.title, templateConfig.app.name) },
+            ...loaderData.meta,
+          ],
         }
       : { meta: [noindex] },
   component: SharePageRoute,
