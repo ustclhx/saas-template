@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { fitsWithBrand } from '../src/features/seo/page-title.ts'
 import { defaultLocale, enabledLocales, urlPrefix } from './locales.ts'
 
 // 页面、站点地图和分享图只输出实际启用的语言（关多语言时只有默认语言）
@@ -27,7 +28,11 @@ for (const locale of locales) {
       const response = await page.goto(`${prefix}${path === '/' ? '' : path}` || '/')
       expect(response?.status(), path).toBe(200)
       const title = await page.title()
-      expect(title, path).toContain(templateConfig.app.name)
+      // 标题加不加站名按显示宽度定：短标题必须带站名，带不下的长标题可以不带
+      const ogTitle = await page.locator('meta[property="og:title"]').getAttribute('content')
+      expect(ogTitle, path).toBe(title)
+      if (title !== templateConfig.app.name && !title.endsWith(` | ${templateConfig.app.name}`))
+        expect(fitsWithBrand(`${title} | ${templateConfig.app.name}`), path).toBe(false)
       expect(titles.has(title), path).toBe(false)
       titles.add(title)
       const canonical = await page.locator('link[rel="canonical"]').getAttribute('href')

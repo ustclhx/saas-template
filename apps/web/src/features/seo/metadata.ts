@@ -3,6 +3,7 @@ import { templateConfig } from '../../server/template-config.ts'
 import { isAppAreaPath } from '../i18n/app-area.ts'
 import { localePath, pageXDefaultLocale } from '../i18n/locale-url.ts'
 import { homePageCopy } from './home-copy.ts'
+import { withBrand } from './page-title.ts'
 
 /**
  * 公开页面清单的一项（openspec seo-internal-linking design 决策 1）。地址类字段（`path`、`parent`、
@@ -203,7 +204,7 @@ export function pageHead(
     appUrl,
     localizedPath(page.path, fallbackSourceLocale(page) ?? page.locale),
   )
-  const title = `${page.title} | ${templateConfig.app.name}`
+  const title = withBrand(page.title, templateConfig.app.name)
   const image = page.cover
     ? absoluteUrl(appUrl, page.cover)
     : absoluteUrl(appUrl, ogImagePath(page))

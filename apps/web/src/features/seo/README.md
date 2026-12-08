@@ -77,3 +77,7 @@ pnpm exec wrangler deploy --dry-run --outdir /tmp/seo-worker
 也可粘贴预渲染 HTML；检查解析出的 BlogPosting、Product/Offer 与页面文案和价格一致。
 Organization/WebSite 不一定获得富媒体展示资格，可同时用 https://validator.schema.org/ 检查其结构。
 空套餐目录不输出产品，人工复核定价页应使用已有真实套餐数据的环境。
+
+## 页面标题与站名
+
+`pageHead` 和分享页、作品集页的标题经 `page-title.ts` 的 `withBrand(title, brand)` 组成：「标题 | 站名」的显示宽度（中文、日文、韩文和全角字符一个算两个）不超过 60 时加站名，否则只用标题，免得搜索结果把正文截掉。项目自己拼标题的地方（如多站点项目按站点和语言取品牌名、用全角分隔符）保留自己的分隔符、品牌和去重逻辑，先拼出完整标题，再用 `fitsWithBrand(完整标题)` 判断放不放得下。

@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { withBrand } from '../features/seo/page-title.ts'
 import { getSharePage } from '../features/share-cards/page.functions.ts'
 import { SharePage, SharePageGone } from '../features/share-cards/share-page.tsx'
 import { templateConfig } from '../server/template-config.ts'
@@ -22,7 +23,20 @@ export const Route = createFileRoute('/s/$type/$token')({
   head: ({ loaderData }) =>
     loaderData?.status === 'ok'
       ? {
-          meta: [{ title: `${loaderData.title} | ${templateConfig.app.name}` }, ...loaderData.meta],
+          // 网页标题和分享标题用同一个结果，长标题都不加站名
+          meta: (() => {
+            const title = withBrand(loaderData.title, templateConfig.app.name)
+            return [
+              { title },
+              ...loaderData.meta.map((m) =>
+                'property' in m && m.property === 'og:title'
+                  ? { ...m, content: title }
+                  : 'name' in m && m.name === 'twitter:title'
+                    ? { ...m, content: title }
+                    : m,
+              ),
+            ]
+          })(),
         }
       : { meta: [noindex] },
   component: SharePageRoute,
