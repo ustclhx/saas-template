@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// CI 计划：决定 .github/workflows/ci.yml 本次运行 full / docs / reuse 中的哪一种。
+// CI 计划：决定 .github/workflows/ci.yml 本次运行 full / fast / docs / reuse 中的哪一种。
 // - docs：变更全部是不进入构建与包测试的文档，只跑 lint 类检查（仍会读取 docs 与技能文件）。
+// - fast：PR 还没打「可以合并」标签，只跑快检查（lint、类型检查、单元与包测试）；
+//   打标签后（及其后每次推送）走 full，整套检查在合并前跑一次（docs/ci.md §2）。
 // - reuse：main 上的 push 提交与其 PR 已成功全量测试过的合并树完全相同，跳过重复测试。
 // 任何不确定（缺数据、API 失败、事件不认识、树不一致）都回退 full；脚本自身从不因此失败。
 import { execFileSync } from 'node:child_process'
@@ -9,6 +11,8 @@ import { isMain } from '../lib/is-main.mjs'
 
 export const WORKFLOW_FILE = 'ci.yml'
 export const TESTED_JOB_PREFIX = 'tested-tree '
+// 合并前整套检查的触发标签；改名时同步 docs/ci.md 与 GitHub 仓库里的标签
+export const READY_LABEL = '可以合并'
 const FULL_SHA = /^[0-9a-f]{40}$/
 const DOCS_PATHS_CONFIG = '.github/ci-docs-paths.json'
 
@@ -127,16 +131,27 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
 /**
  * @param {{
  *   event: string, ref: string, sha: string, repo: string,
- *   prHead?: string, before?: string,
+ *   prHead?: string, before?: string, prLabels?: string[],
  *   git: { parents: (rev: string) => string[], tree: (rev: string) => string,
  *          changed: (from: string, to: string) => string[], isAncestor: (a: string, b: string) => boolean,
  *          exists: (rev: string) => boolean, readDocsPathsConfig?: () => string | undefined },
  *   api: Parameters<typeof findReuse>[0]['api'],
  *   onWarning?: (message: string) => void,
  * }} input
- * @returns {Promise<{ mode: 'full' | 'docs' | 'reuse', tree: string, reason: string, run?: string }>}
+ * @returns {Promise<{ mode: 'full' | 'fast' | 'docs' | 'reuse', tree: string, reason: string, run?: string }>}
  */
-export async function plan({ event, ref, sha, repo, prHead, before, git, api, onWarning }) {
+export async function plan({
+  event,
+  ref,
+  sha,
+  repo,
+  prHead,
+  before,
+  prLabels,
+  git,
+  api,
+  onWarning,
+}) {
   let tree = ''
   try {
     tree = git.tree(sha)
@@ -160,6 +175,14 @@ export async function plan({ event, ref, sha, repo, prHead, before, git, api, on
     const extraDirs = parseDocsPaths(git.readDocsPathsConfig?.(), onWarning)
     if (classify(paths, extraDirs) === 'docs')
       return { mode: 'docs', tree, reason: `${paths.length} 个变更文件都是文档` }
+    if (event === 'pull_request')
+      return prLabels?.includes(READY_LABEL)
+        ? { mode: 'full', tree, reason: `已打「${READY_LABEL}」标签，跑合并前整套检查` }
+        : {
+            mode: 'fast',
+            tree,
+            reason: `${paths.length} 个变更文件包含代码或配置；未打「${READY_LABEL}」标签，只跑快检查`,
+          }
     if (event !== 'push' || ref !== 'refs/heads/main')
       return { mode: 'full', tree, reason: `${paths.length} 个变更文件包含代码或配置` }
     const reuse = await findReuse({ repo, sha, tree, api })
@@ -226,6 +249,16 @@ export function ghApi(repo) {
   }
 }
 
+/** PR_LABELS 是 toJSON(github.event.pull_request.labels.*.name)；读不出时按没有标签（fast，不会少跑合并前检查） */
+export function parseLabels(json) {
+  try {
+    const labels = JSON.parse(json ?? '[]')
+    return Array.isArray(labels) ? labels.filter((label) => typeof label === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 function report(env, line) {
   console.log(line)
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`)
@@ -265,6 +298,7 @@ async function main(argv, env) {
     repo,
     prHead: env.PR_HEAD_SHA,
     before: env.PUSH_BEFORE,
+    prLabels: parseLabels(env.PR_LABELS),
     git: localGit,
     api,
     onWarning: (message) => report(env, `警告：${message}`),

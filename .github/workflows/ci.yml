@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # labeled：打「可以合并」标签时跑合并前整套检查（scripts/ci/plan.mjs 的 READY_LABEL，docs/ci.md §2）
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -27,7 +29,8 @@ env:
 
 jobs:
   # 计划规则与安全条件见 scripts/ci/plan.mjs：
-  # full 跑全部 job；docs 只跑 lint；reuse 表示 PR 已在同一棵树上全量通过，跳过其余全部 job。
+  # full 跑全部 job；fast（PR 未打「可以合并」）只跑 lint、build 的类型检查、test-packages 与 test-web 的单元测试；
+  # docs 只跑 lint；reuse 表示 PR 已在同一棵树上全量通过，跳过其余全部 job。
   # 被 if 跳过的 job 不影响运行结论，workflow_run 与发布门禁看到的仍是 success。
   changes:
     runs-on: ubuntu-latest
@@ -50,6 +53,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PUSH_BEFORE: ${{ github.event.before }}
           CI_PLAN_PROBE_SHA: ${{ inputs.probe_sha }}
         run: node scripts/ci/plan.mjs
@@ -96,7 +100,7 @@ jobs:
 
   build:
     needs: changes
-    if: needs.changes.outputs.mode == 'full'
+    if: needs.changes.outputs.mode == 'full' || needs.changes.outputs.mode == 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -111,18 +115,21 @@ jobs:
           key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm typecheck
+      # 生产构建与链接图只在合并前整套检查（full）里跑；fast 只做类型检查
       # turbo run build：没有 build 脚本的包会被跳过
-      - run: pnpm build
+      - if: needs.changes.outputs.mode == 'full'
+        run: pnpm build
       # 构建后链接图检查（docs/seo-internal-linking.md）：复用上一步的 web 生产构建产物启动 vite preview 抓取，
       # 不重复构建、不需要数据库；模式取 template.config.ts 的 seo.linking.mode（模板为 enforce）
       - name: Check internal link graph
+        if: needs.changes.outputs.mode == 'full'
         run: pnpm --filter @saas/web check:links
 
   # pnpm test 拆成两个 job：web 的 vitest 最慢，且它与 jobs 共享 jobs.lastCronAt 键而在同一库中串行；
   # 各用独立的临时 Postgres 后可以并行。两个 job 合起来仍是 turbo run test 的全部任务。
   test-packages:
     needs: changes
-    if: needs.changes.outputs.mode == 'full'
+    if: needs.changes.outputs.mode == 'full' || needs.changes.outputs.mode == 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # 集成测试（db、auth、billing、credits、entitlements、storage、jobs）使用的本地 Postgres，
@@ -142,15 +149,16 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     env:
-      # 设置后各包的 vitest.config.ts 才会运行集成测试（CI 中缺省时跳过）；各包 test 任务须在 turbo.json 透传
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:5432/saas_ci
-      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:5432/saas_ci
+      # 设置后各包的 vitest.config.ts 才会运行集成测试（CI 中缺省或为空时跳过）；各包 test 任务须在 turbo.json 透传。
+      # fast 模式只跑单元测试：连接串留空，集成测试留给合并前的 full。
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: ${{ needs.changes.outputs.mode == 'full' && 'postgres://app:app@localhost:5432/saas_ci' || '' }}
+      MIGRATION_DATABASE_URL: ${{ needs.changes.outputs.mode == 'full' && 'postgres://migrator:migrator@localhost:5432/saas_ci' || '' }}
       TURBO_CACHE_DIR: ${{ github.workspace }}/.turbo/cache
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
         with:
-          database: saas_ci
+          database: ${{ needs.changes.outputs.mode == 'full' && 'saas_ci' || '' }}
       - uses: actions/cache@v5
         with:
           path: .turbo/cache
@@ -165,11 +173,12 @@ jobs:
           node scripts/build-content.mjs
       - run: pnpm exec turbo run test --filter='!@saas/web'
       # growth:provision 的 admin-token 步骤直连数据库签发令牌，用同一个临时库跑集成测试（不经 turbo）
-      - run: pnpm test:growth:db
+      - if: needs.changes.outputs.mode == 'full'
+        run: pnpm test:growth:db
 
   test-web:
     needs: changes
-    if: needs.changes.outputs.mode == 'full'
+    if: needs.changes.outputs.mode == 'full' || needs.changes.outputs.mode == 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -187,13 +196,14 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     env:
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:5432/saas_ci
-      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:5432/saas_ci
+      # 同 test-packages：fast 模式连接串留空，只跑单元测试
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: ${{ needs.changes.outputs.mode == 'full' && 'postgres://app:app@localhost:5432/saas_ci' || '' }}
+      MIGRATION_DATABASE_URL: ${{ needs.changes.outputs.mode == 'full' && 'postgres://migrator:migrator@localhost:5432/saas_ci' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
         with:
-          database: saas_ci
+          database: ${{ needs.changes.outputs.mode == 'full' && 'saas_ci' || '' }}
       - name: Generate web route tree, messages and content
         working-directory: apps/web
         run: |
@@ -288,36 +298,46 @@ jobs:
       - name: Smoke Node production HTTP server
         run: pnpm --filter @saas/web test:node:production
 
+  # 合并前整套检查里的端到端冒烟。仓库变量 SAAS_E2E_RUNNER=self-hosted 时放到主人 Mac 上的自建执行机
+  # （标签 self-hosted、macOS、saas-e2e；安装见 docs/runbooks/self-hosted-runner.md），否则在 GitHub 机器上跑。
+  # 自建执行机只跑本仓库分支的代码：外部分叉与 Dependabot 的 PR 一律回到 GitHub 机器（docs/ci.md §8）。
+  # 数据库在步骤里启动（macOS 不支持 services 容器），端口用专用的 29432。
   e2e-smoke:
     needs: changes
     if: needs.changes.outputs.mode == 'full'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SAAS_E2E_RUNNER == 'self-hosted' && github.event.pull_request.user.login != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","saas-e2e"]') || 'ubuntu-latest' }}
     # 正常约 2–3 分钟；留出 apt 镜像偶发缓慢的余量，单步再设上限避免挂死占满整个 job。
     timeout-minutes: 16
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: saas_ci_e2e
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d saas_ci_e2e"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 30
     env:
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:5432/saas_ci_e2e
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:5432/saas_ci_e2e
-      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:5432/saas_ci_e2e
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_ci_e2e
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:29432/saas_ci_e2e
+      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:29432/saas_ci_e2e
       WRANGLER_SEND_METRICS: 'false'
     steps:
+      # 第二道防线，必须在检出之前、写在 workflow 里（本地 action 来自被测代码，会被 PR 改掉）：
+      # runs-on 条件写错时，job 在执行机上不碰外部分叉与 Dependabot 的代码（docs/ci.md §8）。
+      - name: Refuse untrusted code on self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO: ${{ github.repository }}
+        run: |
+          case "$EVENT" in
+            push|schedule|workflow_dispatch) exit 0 ;;
+            pull_request) [ "$HEAD_REPO" = "$REPO" ] && [ "$PR_AUTHOR" != 'dependabot[bot]' ] && exit 0 ;;
+          esac
+          echo "::error::自建执行机只跑本仓库分支、定时与手动触发的任务（事件 $EVENT，来源 ${HEAD_REPO:-无}）"
+          exit 1
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/start-postgres
+        with:
+          database: saas_ci_e2e
       - uses: ./.github/actions/prepare-local-tests
         with:
           database: saas_ci_e2e
+          port: '29432'
       - name: Run local e2e smoke
         run: pnpm --filter @saas/web test:e2e:smoke
       # 只上传 HTML report；冒烟配置禁用 trace、video 和 screenshot，不上传服务器日志。
@@ -328,6 +348,8 @@ jobs:
           path: apps/web/playwright-report/
           retention-days: 7
           if-no-files-found: ignore
+      - uses: ./.github/actions/stop-postgres
+        if: always()
 
   # 全量模式下全部 job 成功的记录。job 名携带被测合并树，main push 据此判断能否复用
   # （scripts/ci/plan.mjs 的 findReuse）；增删上面的 job 时同步 needs。
@@ -341,3 +363,26 @@ jobs:
       - run: echo "全部 job 已在树 $TREE 上通过"
         env:
           TREE: ${{ needs.changes.outputs.tree }}
+
+  # 合并前必须通过的总检查（分支保护只要求它）：汇总上面全部 job，跳过的不算失败，
+  # 所以只改文档的 PR 也会出结果。fast 模式下改名为「CI quick checks」，不产生「CI result」，
+  # 分支保护会一直等到打「可以合并」标签后的整套检查给出结果。增删上面的 job 时同步 needs。
+  result:
+    name: ${{ needs.changes.outputs.mode == 'fast' && 'CI quick checks' || 'CI result' }}
+    needs: [changes, lint, build, test-packages, test-web, node-web, node-jobs, node-build, e2e-smoke, tested]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          MODE: ${{ needs.changes.outputs.mode }}
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "模式：${MODE:-未知}；各 job：$RESULTS"
+          if [ -z "$MODE" ] || jq -e 'any(.[]; . == "failure" or . == "cancelled")' <<< "$RESULTS" > /dev/null; then
+            echo "::error::有 job 失败、被取消，或没算出 CI 模式"
+            exit 1
+          fi
+          if [ "$MODE" = fast ]; then
+            echo "快检查已通过；合并前给 PR 打「可以合并」标签，跑整套检查（docs/ci.md §2）" >> "$GITHUB_STEP_SUMMARY"
+          fi

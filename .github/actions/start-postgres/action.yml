@@ -1,0 +1,56 @@
+name: Start Postgres
+description: Start a throwaway Postgres 17 for local e2e on GitHub-hosted Linux (Docker) or the self-hosted macOS runner (temporary cluster)
+inputs:
+  database:
+    description: Database to create (owned by the postgres superuser, as the service container did)
+    required: true
+  port:
+    description: Host port; the self-hosted Mac shares ports with its owner, so e2e jobs use a dedicated one
+    required: false
+    default: '29432'
+runs:
+  using: composite
+  # 能在 Linux 与自建 macOS 执行机上跑同一个 job：macOS 不支持 services 容器，这里改为步骤内启动。
+  # 账号、库名与连接串和原来的 services: postgres 相同（postgres/postgres，库由 POSTGRES_DB 建好），
+  # 之后照常由 prepare-local-tests 按 infra/local/initdb 建 app / migrator 账号。
+  steps:
+    - name: Start Postgres in Docker
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        PG_DB: ${{ inputs.database }}
+        PG_PORT: ${{ inputs.port }}
+      run: |
+        docker run -d --name ci-postgres -p "127.0.0.1:$PG_PORT:5432" \
+          -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB="$PG_DB" postgres:17 >/dev/null
+        for _ in $(seq 1 60); do
+          docker exec ci-postgres pg_isready -U postgres -d "$PG_DB" -h 127.0.0.1 >/dev/null 2>&1 && exit 0
+          sleep 1
+        done
+        docker logs ci-postgres
+        exit 1
+    # 执行机只装 Homebrew 的 postgresql@17 程序（docs/runbooks/self-hosted-runner.md），每个 job 在 RUNNER_TEMP
+    # 里建一次性集群，只监听 127.0.0.1 的专用端口，job 结束由 stop-postgres 步骤停止、runner 清理目录。
+    - name: Start temporary Postgres cluster
+      if: runner.os == 'macOS'
+      shell: bash
+      env:
+        PG_DB: ${{ inputs.database }}
+        PG_PORT: ${{ inputs.port }}
+      run: |
+        pg_bin="${SAAS_PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}"
+        if [ ! -x "$pg_bin/initdb" ]; then
+          echo "::error::执行机缺少 PostgreSQL 17（$pg_bin），按 docs/runbooks/self-hosted-runner.md 安装"
+          exit 1
+        fi
+        echo "$pg_bin" >> "$GITHUB_PATH"
+        data="$RUNNER_TEMP/pgdata"
+        rm -rf "$data"
+        pwfile="$RUNNER_TEMP/pgpass"
+        printf 'postgres' > "$pwfile"
+        "$pg_bin/initdb" -D "$data" -U postgres --pwfile="$pwfile" --auth=scram-sha-256 --locale=C --encoding=UTF8 >/dev/null
+        rm -f "$pwfile"
+        "$pg_bin/pg_ctl" -D "$data" -l "$RUNNER_TEMP/pg.log" -w -t 60 \
+          -o "-p $PG_PORT -k $RUNNER_TEMP -c listen_addresses=127.0.0.1" start
+        PGPASSWORD=postgres "$pg_bin/createdb" -h 127.0.0.1 -p "$PG_PORT" -U postgres "$PG_DB"
+        echo "SAAS_PGDATA=$data" >> "$GITHUB_ENV"

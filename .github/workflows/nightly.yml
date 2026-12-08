@@ -2,9 +2,23 @@ name: Nightly
 
 on:
   schedule:
-    # UTC 19:00 = 北京时间次日 03:00。
+    # UTC 19:00 = 北京时间次日 03:00。仓库变量 NIGHTLY_FREQUENCY 决定用哪一条（各 job 的 if）：
+    # 不设或 daily 时每天一次；weekly 时只在第二条（北京时间周一 03:00）运行。另一条触发时全部 job 跳过，不计分钟。
     - cron: '0 19 * * *'
+    - cron: '0 19 * * 0'
+  # 衍生项目合并模板同步（template-sync 会更新 .template-base.json）后跑一次；模板仓库没有这个文件，不会触发。
+  push:
+    branches: [main]
+    paths: ['.template-base.json']
+  # 失败后优先在原运行上「Re-run failed jobs」（gh run rerun <id> --failed），只重跑失败的 job。
+  # 需要在新提交上只跑部分 job 时，手动触发并在 jobs 里填逗号分隔的 job 名（不留空格），默认 all。
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'Comma-separated jobs to run (e2e-full,e2e-multi-tenant,create-project-verify,pvuv-fjs-check) or all'
+        type: string
+        required: false
+        default: all
 
 permissions:
   contents: read
@@ -15,8 +29,12 @@ concurrency:
 
 jobs:
   e2e-full:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
+      (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',e2e-full,'))
+    # 仓库变量 SAAS_E2E_RUNNER=self-hosted 时在自建执行机上跑（docs/ci.md §8），否则在 GitHub 机器上。
+    runs-on: ${{ vars.SAAS_E2E_RUNNER == 'self-hosted' && fromJSON('["self-hosted","macOS","saas-e2e"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     # 各 e2e 步骤的结果（success / failure / skipped；前置步骤失败导致未运行时为空），供 notify-failure 写明哪一步失败。
     outputs:
@@ -24,40 +42,37 @@ jobs:
       subject-chat: ${{ steps.subject-chat.outcome }}
       chat-disconnect: ${{ steps.chat-disconnect.outcome }}
       agents: ${{ steps.agents.outcome }}
-    # 服务与连接配置沿用 ci.yml/e2e-smoke；全量夹具要求独立库使用 saas_wt_ 前缀。
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: saas_wt_nightly
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d saas_wt_nightly"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 30
+    # 连接配置沿用 ci.yml/e2e-smoke（数据库由 start-postgres 在步骤里启动）；全量夹具要求独立库使用 saas_wt_ 前缀。
     env:
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:5432/saas_wt_nightly
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:5432/saas_wt_nightly
-      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:5432/saas_wt_nightly
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_wt_nightly
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:29432/saas_wt_nightly
+      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:29432/saas_wt_nightly
       WRANGLER_SEND_METRICS: 'false'
       PLAYWRIGHT_HTML_OPEN: never
     steps:
+      # 在检出之前确认任务来源（docs/ci.md §8）；本 workflow 只有定时、手动与 main push 三种触发。
+      - name: Refuse untrusted code on self-hosted runner
+        if: runner.environment == 'self-hosted' && !contains(fromJSON('["schedule","workflow_dispatch","push"]'), github.event_name)
+        run: |
+          echo "::error::自建执行机只跑本仓库分支、定时与手动触发的任务"
+          exit 1
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/start-postgres
+        with:
+          database: saas_wt_nightly
       - uses: ./.github/actions/prepare-local-tests
         with:
           database: saas_wt_nightly
+          port: '29432'
       # loadEnv('worktree') 和 readLocalEnv 均需读到夹具连接；只写 runner 内的临时数据库。
+      # 追加：自建执行机上 prepare-local-tests 已在文件里写入专用端口。
       - name: Prepare isolated e2e fixtures
         run: |
-          cat > .env.worktree <<'VARS'
-          DATABASE_URL=postgres://app:app@localhost:5432/saas_wt_nightly
-          MIGRATION_DATABASE_URL=postgres://migrator:migrator@localhost:5432/saas_wt_nightly
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://app:app@localhost:5432/saas_wt_nightly
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED=postgres://app:app@localhost:5432/saas_wt_nightly
+          cat >> .env.worktree <<'VARS'
+          DATABASE_URL=postgres://app:app@localhost:29432/saas_wt_nightly
+          MIGRATION_DATABASE_URL=postgres://migrator:migrator@localhost:29432/saas_wt_nightly
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://app:app@localhost:29432/saas_wt_nightly
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED=postgres://app:app@localhost:29432/saas_wt_nightly
           VARS
       - run: pnpm build
       # 沿用默认配置的全部离线用例，不选用 Stripe/AI 联通配置，也不增加测试 retry。
@@ -107,34 +122,31 @@ jobs:
             apps/web/test-results/
           retention-days: 14
           if-no-files-found: ignore
+      - uses: ./.github/actions/stop-postgres
+        if: always()
 
   e2e-multi-tenant:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
+      (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',e2e-multi-tenant,'))
+    runs-on: ${{ vars.SAAS_E2E_RUNNER == 'self-hosted' && fromJSON('["self-hosted","macOS","saas-e2e"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     # 默认模板 multiTenant=false，团队空间、邀请与侧边栏工作区菜单只在多空间配置下覆盖；
-    # 独立 runner/PG，夹具要求 saas_wt_ 前缀，服务配置同 e2e-full。
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: saas_wt_multi_tenant
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d saas_wt_multi_tenant"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 30
+    # 独立 runner/PG，夹具要求 saas_wt_ 前缀，数据库与执行机选择同 e2e-full。
     env:
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:5432/saas_wt_multi_tenant
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:5432/saas_wt_multi_tenant
-      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:5432/saas_wt_multi_tenant
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_wt_multi_tenant
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:29432/saas_wt_multi_tenant
+      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:29432/saas_wt_multi_tenant
       WRANGLER_SEND_METRICS: 'false'
       PLAYWRIGHT_HTML_OPEN: never
     steps:
+      # 在检出之前确认任务来源（docs/ci.md §8）；本 workflow 只有定时、手动与 main push 三种触发。
+      - name: Refuse untrusted code on self-hosted runner
+        if: runner.environment == 'self-hosted' && !contains(fromJSON('["schedule","workflow_dispatch","push"]'), github.event_name)
+        run: |
+          echo "::error::自建执行机只跑本仓库分支、定时与手动触发的任务"
+          exit 1
       - uses: actions/checkout@v7
       # 衍生项目（有 .template-base.json）未开启 multiTenant 时不需要多空间覆盖：工作区菜单等可能已被项目裁掉，
       # 强行开启必然失败。模板仓库没有基准记录，照常开启后运行。
@@ -147,24 +159,30 @@ jobs:
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
+      - uses: ./.github/actions/start-postgres
+        if: steps.scope.outputs.skip != 'true'
+        with:
+          database: saas_wt_multi_tenant
       - uses: ./.github/actions/prepare-local-tests
         if: steps.scope.outputs.skip != 'true'
         with:
           database: saas_wt_multi_tenant
+          port: '29432'
       - name: Prepare isolated e2e fixtures
         if: steps.scope.outputs.skip != 'true'
         run: |
-          cat > .env.worktree <<'VARS'
-          DATABASE_URL=postgres://app:app@localhost:5432/saas_wt_multi_tenant
-          MIGRATION_DATABASE_URL=postgres://migrator:migrator@localhost:5432/saas_wt_multi_tenant
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://app:app@localhost:5432/saas_wt_multi_tenant
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED=postgres://app:app@localhost:5432/saas_wt_multi_tenant
+          cat >> .env.worktree <<'VARS'
+          DATABASE_URL=postgres://app:app@localhost:29432/saas_wt_multi_tenant
+          MIGRATION_DATABASE_URL=postgres://migrator:migrator@localhost:29432/saas_wt_multi_tenant
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://app:app@localhost:29432/saas_wt_multi_tenant
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED=postgres://app:app@localhost:29432/saas_wt_multi_tenant
           VARS
       # 只改 runner 内的检出副本；替换失败（模板字段改名）时直接报错，避免静默跑成单空间
       - name: Enable multi-tenant template config
         if: steps.scope.outputs.skip != 'true'
         run: |
-          sed -i 's/multiTenant: false,/multiTenant: true,/' template.config.ts
+          # -i.bak 在 GNU 与 macOS 的 sed 上写法相同
+          sed -i.bak 's/multiTenant: false,/multiTenant: true,/' template.config.ts && rm template.config.ts.bak
           grep -q 'multiTenant: true,' template.config.ts
       - name: Run multi-tenant e2e
         if: steps.scope.outputs.skip != 'true'
@@ -178,9 +196,14 @@ jobs:
             apps/web/test-results/
           retention-days: 14
           if-no-files-found: ignore
+      - uses: ./.github/actions/stop-postgres
+        if: always()
 
   create-project-verify:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
+      (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',create-project-verify,'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # 独立 runner/PG，不与 e2e-full 共享状态；服务配置来源同 ci.yml/e2e-smoke。
@@ -223,7 +246,10 @@ jobs:
   # 不需要凭据。只是报警：真正的保护是 apps/web/src/features/analytics/pvuv-transport.ts；变化时经 notify-failure 开 issue。
   # 不放进 CI 的合并检查：结果随 pvuv 发版变化，与 PR 无关。写法与 xuanxue-saas 的同名 job 一致。
   pvuv-fjs-check:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
+      (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',pvuv-fjs-check,'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # reason 供 notify-failure 区分原因：changed（内容变化）、download（重试后仍下载失败）、error（脚本异常）。

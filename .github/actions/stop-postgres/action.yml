@@ -1,0 +1,11 @@
+name: Stop Postgres
+description: Stop the temporary cluster started by start-postgres on the self-hosted macOS runner (no-op elsewhere)
+runs:
+  using: composite
+  # GitHub 机器用完即弃；执行机上的进程与端口要随 job 结束释放，job 里以 if: always() 调用。
+  steps:
+    - if: runner.os == 'macOS' && env.SAAS_PGDATA != ''
+      shell: bash
+      run: |
+        pg_bin="${SAAS_PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}"
+        "$pg_bin/pg_ctl" -D "$SAAS_PGDATA" -m fast -w -t 30 stop || true

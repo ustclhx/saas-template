@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { classify, findReuse, isDocsPath, plan, TESTED_JOB_PREFIX } from './plan.mjs'
+import {
+  classify,
+  findReuse,
+  isDocsPath,
+  parseLabels,
+  plan,
+  READY_LABEL,
+  TESTED_JOB_PREFIX,
+} from './plan.mjs'
 
 const REPO = 'acme/saas'
 const sha = (c) => c.repeat(40)
@@ -229,20 +237,47 @@ test('plan：PR 只改文档时走 docs，并记录合并树', async () => {
   assert.deepEqual([result.mode, result.tree], ['docs', TREE])
 })
 
-test('plan：PR 含代码走 full，且不查询复用', async () => {
-  const api = fakeApi()
-  const git = fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['apps/web/src/a.ts'] })
+test('plan：PR 含代码未打标签走 fast，打「可以合并」后走 full，都不查询复用', async () => {
+  const run = async (prLabels) => {
+    const api = fakeApi()
+    const git = fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['apps/web/src/a.ts'] })
+    const result = await plan({
+      event: 'pull_request',
+      ref: 'refs/pull/7/merge',
+      sha: MERGE,
+      prHead: HEAD,
+      repo: REPO,
+      prLabels,
+      git,
+      api,
+    })
+    assert.deepEqual(api.calls, [])
+    return result.mode
+  }
+  assert.equal(await run(undefined), 'fast')
+  assert.equal(await run(['bug']), 'fast')
+  assert.equal(await run(['bug', READY_LABEL]), 'full')
+})
+
+test('plan：已打标签的 PR 只改文档仍走 docs', async () => {
+  const git = fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['docs/a.md'] })
   const result = await plan({
     event: 'pull_request',
     ref: 'refs/pull/7/merge',
     sha: MERGE,
     prHead: HEAD,
     repo: REPO,
+    prLabels: [READY_LABEL],
     git,
-    api,
+    api: fakeApi(),
   })
-  assert.equal(result.mode, 'full')
-  assert.deepEqual(api.calls, [])
+  assert.equal(result.mode, 'docs')
+})
+
+test('parseLabels：读不出标签时按没有标签', () => {
+  assert.deepEqual(parseLabels(JSON.stringify(['a', READY_LABEL])), ['a', READY_LABEL])
+  for (const bad of [undefined, '', 'not json', '{"a":1}', '[1]'])
+    assert.deepEqual(parseLabels(bad).includes(READY_LABEL), false)
 })
 
 test('plan：PR 检出不是 head 的合并提交时走 full', async () => {

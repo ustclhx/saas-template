@@ -1,24 +1,26 @@
 name: Selfhost deployment gates
 
+# 只在自建部署材料或本 workflow 变更时运行（PR 与 main 同一份路径表）；
+# 模板发版（template-v* 标签，标签推送不看路径）与手动触发总是运行。
 on:
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - 'openspec/**'
-      - '**/*.md'
+    paths: &deploy-paths
+      - 'deploy/selfhost/**'
+      - '.github/workflows/selfhost-deploy.yml'
+      - '!**/*.md'
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'openspec/**'
-      - '**/*.md'
+    tags: ['template-v*']
+    paths: *deploy-paths
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# 同一 PR 的新推送取消旧运行；main、标签与手动触发各自独立，不被取消。
 concurrency:
-  group: selfhost-deploy-${{ github.ref }}
-  cancel-in-progress: true
+  group: selfhost-deploy-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   local-delivery:
