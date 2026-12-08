@@ -8,8 +8,8 @@ import { isMain } from './lib/is-main.mjs'
 
 // 只认「整页是模板示例」这类声明，不认正文里正常出现的「模板」「示例」等词（避免误伤条款内容）
 export const MARKERS = [
-  // 「This is a template.」这样的整句声明；「This is a template marketplace」之类正文不算
-  /This (page )?is a template\s*[.,;:!]/i,
+  // 段落开头的整句「This is a template.」；正文里的「This is a template marketplace」「If this is a template, …」不算
+  /^This (page )?is a template\s*[.,;:!]/i,
   /Review it with a legal professional before publishing/i,
   /本页为模板示例/,
   /本页为模板范例/,
@@ -72,9 +72,9 @@ export function findPlaceholders(root) {
           .map((l) => l.replace(/^\s*>\s?/, '').trim())
           .join(' ')
           .replace(/\s+/g, ' ')
-          // 中日韩文字跨行时合并处不该有空格，去掉后「本頁為／範例」拆两行也能认出
+          // 中文、日文跨行时合并处不该有空格，去掉后「本頁為／範例」拆两行也能认出（韩文词间本来有空格，不动）
           .replace(
-            /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/gu,
+            /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu,
             '',
           )
         if (MARKERS.some((m) => m.test(paragraph)))
