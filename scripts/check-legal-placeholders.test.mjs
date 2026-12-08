@@ -37,3 +37,16 @@ test('正式法律页通过', () => {
 test('母版自己的法律页没有占位提示', () => {
   assert.deepEqual(findPlaceholders(fileURLToPath(new URL('..', import.meta.url))), [])
 })
+
+test('跨行的英文声明、繁中「本頁為範例」、法语声明都能认出；正文里的「模板示例」不误伤', () => {
+  const root = project({
+    'en/terms.mdx':
+      '> This is a template.\n> Review it with a legal professional\n> before publishing.\n',
+    'zh-Hant/privacy.mdx': '> 本頁為範例，發布前請審閱。\n',
+    'fr/privacy.mdx': '> Ceci est un modèle.\n',
+    'zh/terms.mdx': '## 内容归属\n\n您上传的模板示例和其他素材仍归您所有。\n',
+  })
+  const found = findPlaceholders(root)
+  assert.equal(found.length, 3)
+  assert.ok(!found.some((p) => p.includes('zh/terms.mdx')))
+})

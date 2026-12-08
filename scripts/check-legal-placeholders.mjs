@@ -6,42 +6,78 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMain } from './lib/is-main.mjs'
 
+// 只认「整页是模板示例」这类声明，不认正文里正常出现的「模板」「示例」等词（避免误伤条款内容）
 export const MARKERS = [
-  /This is a template\b/i,
+  /This (page )?is a template\b/i,
   /Review it with a legal professional before publishing/i,
   /本页为模板示例/,
-  /模板示例/,
+  /本页为模板范例/,
   /本頁為範本示例/,
-  /範本示例/,
-  /テンプレート(の)?(サンプル|例)/,
-  /템플릿 (예시|샘플)/,
-  /Esta es una plantilla/i,
+  /本頁為範例/,
+  /本頁為模板示例/,
+  /このページはテンプレート/,
+  /これはテンプレートです/,
+  /이 페이지는 템플릿/,
+  /이것은 템플릿입니다/,
+  /Esta (página )?es una plantilla/i,
+  /Ceci est un modèle/i,
+  /Cette page est un modèle/i,
+  /Dies ist eine Vorlage/i,
 ]
 
-function* walk(dir) {
+function* walk(dir, errors) {
   let entries
   try {
     entries = readdirSync(dir)
-  } catch {
+  } catch (error) {
+    // 法律页目录不存在不算错（项目可以没有法律页）；其余读不了的要报出来，不能静默放过
+    if (error?.code !== 'ENOENT') errors.push(`${dir}: 读不了（${error?.code ?? error}）`)
     return
   }
   for (const name of entries) {
     const p = join(dir, name)
-    if (statSync(p).isDirectory()) yield* walk(p)
+    let isDir = false
+    try {
+      isDir = statSync(p).isDirectory()
+    } catch (error) {
+      errors.push(`${p}: 读不了（${error?.code ?? error}）`)
+      continue
+    }
+    if (isDir) yield* walk(p, errors)
     else if (/\.(md|mdx)$/.test(name)) yield p
   }
 }
 
+/** 返回问题列表：「文件:行: 内容」；按段落合并换行后匹配，跨行的声明也能认出来 */
 export function findPlaceholders(root) {
   const problems = []
-  for (const file of walk(join(root, 'apps/web/content/legal'))) {
-    const lines = readFileSync(file, 'utf8').split('\n')
-    lines.forEach((line, i) => {
-      if (MARKERS.some((m) => m.test(line)))
-        problems.push(`${relative(root, file)}:${i + 1}: ${line.trim().slice(0, 80)}`)
-    })
+  const errors = []
+  for (const file of walk(join(root, 'apps/web/content/legal'), errors)) {
+    let text
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch (error) {
+      errors.push(`${relative(root, file)}: 读不了（${error?.code ?? error}）`)
+      continue
+    }
+    const lines = text.split('\n')
+    // 段落：连续的非空行；引用块的「> 」前缀去掉后合并
+    let start = 0
+    for (let i = 0; i <= lines.length; i++) {
+      if (i < lines.length && lines[i].trim() !== '') continue
+      if (i > start) {
+        const paragraph = lines
+          .slice(start, i)
+          .map((l) => l.replace(/^\s*>\s?/, '').trim())
+          .join(' ')
+          .replace(/\s+/g, ' ')
+        if (MARKERS.some((m) => m.test(paragraph)))
+          problems.push(`${relative(root, file)}:${start + 1}: ${paragraph.slice(0, 80)}`)
+      }
+      start = i + 1
+    }
   }
-  return problems
+  return [...errors, ...problems]
 }
 
 if (isMain(import.meta.url)) {
