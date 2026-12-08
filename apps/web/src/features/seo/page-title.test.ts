@@ -21,4 +21,11 @@ describe('页面标题加站名', () => {
   it('标题就是站名时不重复', () => {
     expect(withBrand('Acme', 'Acme')).toBe('Acme')
   })
+  it('计宽前连续空白算一个、首尾空白不算，与体检一致', () => {
+    const t = `${'x'.repeat(50)}   y`
+    expect(withBrand(t, 'Ab')).toBe(`${t} | Ab`)
+  })
+  it('项目可以换分隔符', () => {
+    expect(withBrand('短页', '干支日', { separator: '｜' })).toBe('短页｜干支日')
+  })
 })

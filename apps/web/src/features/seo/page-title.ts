@@ -16,9 +16,24 @@ export function displayWidth(text: string) {
   return width
 }
 
-/** 「标题 | 站名」放得下就加站名，放不下只用标题；标题本身就是站名时不重复 */
-export function withBrand(title: string, brand: string, limit = TITLE_WIDTH_LIMIT) {
+/** 计宽前按体检的规则处理空白：连续空白算一个，首尾空白不算（与总控台体检一致） */
+const squeezeSpace = (text: string) => text.replace(/[ \t\n\r\f\v]+/g, ' ').replace(/^ | $/g, '')
+
+/** 「标题 + 分隔符 + 站名」作为一个整体的显示宽度是否超过上限 */
+export function fitsWithBrand(fullTitle: string, limit = TITLE_WIDTH_LIMIT) {
+  return displayWidth(squeezeSpace(fullTitle)) <= limit
+}
+
+/**
+ * 「标题 | 站名」放得下就加站名，放不下只用标题；标题本身就是站名时不重复。
+ * 项目用别的分隔符（如中日文全角「｜」）或自有拼法时，先按自己的方式拼出完整标题，再用 fitsWithBrand 判断。
+ */
+export function withBrand(
+  title: string,
+  brand: string,
+  { separator = ' | ', limit = TITLE_WIDTH_LIMIT }: { separator?: string; limit?: number } = {},
+) {
   if (!brand || title === brand) return title
-  const full = `${title} | ${brand}`
-  return displayWidth(full) <= limit ? full : title
+  const full = `${title}${separator}${brand}`
+  return fitsWithBrand(full, limit) ? full : title
 }
