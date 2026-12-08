@@ -32,6 +32,7 @@
 | 后台 API 令牌 /admin/api-tokens（端点卡片、令牌表格、创建弹窗含权限与有效期、一次性显示令牌与 Claude Code 命令、吊销确认、空 / 加载 / 失败态；手机卡片列表 + 底部面板） | https://claude.ai/artifact/Tbg7CRYsoy5Kj1gw7FxV7U | 2026-11-25 | 使用者：「确认canvas」 | admin-mcp/Main.dc.html、admin-mcp/TokensMobile.dc.html | add-admin-mcp（无新组件；已吊销与已过期令牌置灰保留 30 天后从列表移除，使用者随画布确认） |
 | 后台运行时设置·功能模型分组 /admin/settings（功能、种类与沿用顺序、同种类模型下拉、实际使用模型与来源：显式 / 沿用 / 所选已停用 / 未配置；无登记时隐藏；手机卡片） | https://claude.ai/artifact/Tbg7CRYsoy5Kj1gw7FxV7U | 2026-11-25 | 使用者：「确认canvas」 | admin-mcp/Settings.dc.html、admin-mcp/SettingsMobile.dc.html | add-admin-mcp（无新组件；状态点色用 --success / --warning / --destructive） |
 
+| 后台概况 /admin（桌面浅 / 深、手机、新站无数据：时间范围、待处理、5 个数字卡、4 张按天图、漏斗、留存）与总控台总览（浅 / 深：按站点分色、各站对比表） | https://claude.ai/artifact/TDEZr3Rb9hbeFE2CYsKVFL | 2026-12-08 | 使用者：认可图表设计稿、蓝橙图表色与导航合成 8 项（2026-12-08，见 admin-charts-console proposal）；2026-12-09 设计师按最终稿重新导出 PNG（侧栏 8 项：概况、用户、订单与退款、作品审核、模型、设置、操作记录、开发者） | admin-charts/Main.dc.html、admin-charts/SiteDark.dc.html、admin-charts/SiteMobile.dc.html、admin-charts/SiteEmpty.dc.html、admin-charts/Console.dc.html、admin-charts/ConsoleDark.dc.html | admin-charts-console（新组件 @saas/ui/charts 与图表色 token 已同意；已接受偏离：橙色系列色浅色由 #f47230 略加深为 #ef6c2a，使对白色卡片 ≥ 3:1） |
 副本格式：`ui-review/` 保存画布确认版本的画板源码（`*.dc.html`）与画布索引 `canvas.json`。源码依赖画布运行时，
 不能脱离 claude.ai 直接渲染，但完整包含布局、token 取值、文案与各状态分支（`state` / `dark` tweak），
 实现与验收以副本为准，PNG 留存按 [设计规范 §8.2](../../design-system.md#82-设计稿确认与原型索引) 执行。

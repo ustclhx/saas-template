@@ -19,6 +19,8 @@ const RULES = {
   'browser-dialog': '请使用共享组件包的确认对话框',
   'native-font-size': '请使用字号角色',
   'off-scale-spacing': '间距只用阶梯内的档位',
+  'chart-token':
+    '图表色（--chart-*）只用于图表：请用共享组件包 charts 子路径的图表组件，其他界面用语义色（docs/design-system.md 图表色）',
 }
 // 规则引入的模板版本。衍生项目只能在同步引入该规则的那次（基准版本早于引入版本）用 --write-pending 登记存量；
 // 未登记的规则早于基准记录，存量应修复或按文件登记 exceptions。新规则合并时在此登记下一个发布版本。
@@ -121,6 +123,9 @@ function offScaleSpacing(token) {
 const NATIVE_FONT_SIZE = /^!?text-(?:xs|sm|base|lg|xl|[2-9]xl)(?:\/[^\s!]+)?!?$/
 const GLOBALS_CSS = 'packages/ui/src/styles/globals.css'
 const TYPE_SCALE_DOC = 'docs/design-system.md §3.2'
+
+// 图表色 token 只在 packages/ui/src/charts 中使用（不在扫描范围）；页面与插件里出现即报错，含 var()、变量简写与样式常量
+const CHART_TOKEN = /--chart-[\w-]*/g
 
 // 去掉变体前缀（md:、hover:、max-sm:、@chat-message:、[&:hover]:、supports-(--x): 等），方括号与圆括号内的冒号不算分隔。
 function utilityOf(token) {
@@ -231,6 +236,7 @@ function findingsOfSource(source, checker, tokens) {
   function visit(node) {
     if (isStringPart(node)) {
       for (const match of node.text.matchAll(COLOR)) add(node, 'color-literal', match[0])
+      for (const match of node.text.matchAll(CHART_TOKEN)) add(node, 'chart-token', match[0])
       // 与颜色一样扫描全部字符串片段，覆盖 className、cn()、cva() 参数、模板字符串与样式常量中的类名。
       for (const value of nativeFontSizes(node.text)) add(node, 'native-font-size', value)
       for (const token of node.text.split(/\s+/)) {

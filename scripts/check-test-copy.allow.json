@@ -10,6 +10,21 @@
       "file": "packages/billing/scripts/stripe-key-permissions.test.mjs",
       "text": "Subscriptions",
       "reason": "Stripe 后台受限密钥的权限名（与 docs/05-billing.md 权限表核对），不是本项目界面文字"
+    },
+    {
+      "file": "packages/email/test/render.test.ts",
+      "text": "7 days",
+      "reason": "邀请邮件模板（packages/email 自带文案）里的有效期，与 /dev/ui 图表示例的时间范围「7 days」碰巧相同，断言的不是 apps/web 文案"
+    },
+    {
+      "file": "packages/email/test/render.test.ts",
+      "text": "7 天",
+      "reason": "邀请邮件模板（packages/email 自带文案）里的有效期，与 /dev/ui 图表示例的时间范围「7 天」碰巧相同，断言的不是 apps/web 文案"
+    },
+    {
+      "file": "packages/ui/test/charts.test.tsx",
+      "text": "Home",
+      "reason": "键盘按键名（KeyboardEvent.key），测试图表的 Home 键，不是界面文字"
     }
   ]
 }

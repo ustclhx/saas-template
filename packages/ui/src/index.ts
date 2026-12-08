@@ -107,8 +107,12 @@ export {
   type DataTableProps,
   type DataTableSelection,
   type DataTableSelectionLabels,
+  type DataTableSort,
   type DetailField,
   DetailList,
+  formatDataTableSort,
+  nextDataTableSort,
+  parseDataTableSort,
 } from './components/data-table.tsx'
 export {
   Dialog,

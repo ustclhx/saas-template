@@ -313,3 +313,48 @@ test('button radius follows the --button-radius brand token, including link butt
   expect(await radius(false)).toEqual(full)
   expect(await radius(true)).toEqual(full)
 })
+
+// 图表组件（admin-charts-console 2.4）：390 宽不撑出横向滚动、浅深色 axe 无违例、键盘逐点查看数值
+const chartsEvidenceDir = resolve(
+  process.env.EVIDENCE_DIR ??
+    resolve(fileURLToPath(new URL('../../..', import.meta.url)), 'test-results/evidence'),
+  'admin-charts-2',
+)
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`charts section fits 390px, passes axe and reads values by keyboard (${colorScheme})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/dev/ui#charts')
+    const charts = page.locator('#charts')
+    await expect(charts.locator('[data-slot="chart-plot"]').first()).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await mkdir(chartsEvidenceDir, { recursive: true })
+    await charts.screenshot({
+      path: resolve(chartsEvidenceDir, `e2e-charts-390-${colorScheme}.png`),
+    })
+
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      const results = await new AxeBuilder({ page }).include('#charts').analyze()
+      expect(results.violations.map(({ id, nodes }) => `${id} × ${nodes.length}`)).toEqual([])
+    }
+
+    // 第一张图（示例数据的新注册）：聚焦后显示最近一天，左移一格换成前一天
+    const plot = charts.locator('[data-slot="chart-plot"]').first()
+    const status = plot.getByRole('status')
+    // 开发服务器下水合可能晚于首次聚焦：失焦再聚焦直到提示出现
+    await expect(async () => {
+      await plot.blur()
+      await plot.focus()
+      await expect(status).not.toBeEmpty({ timeout: 1_000 })
+    }).toPass()
+    const last = await status.textContent()
+    await page.keyboard.press('ArrowLeft')
+    await expect(status).not.toHaveText(last ?? '')
+    await page.keyboard.press('Escape')
+    await expect(status).toBeEmpty()
+  })
+}

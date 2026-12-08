@@ -1,0 +1,373 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  bucketByWeek,
+  type ChartPoint,
+  DualLineChart,
+  FunnelCard,
+  formatDelta,
+  isoWeekStart,
+  KpiCard,
+  niceMax,
+  PendingStrip,
+  RangeTabs,
+  RetentionTable,
+  retentionStep,
+  StackedBarChart,
+} from '../src/charts/index.ts'
+
+// openspec admin-charts-console tasks.md 2.2：图表组件与纯函数
+
+afterEach(cleanup)
+
+const days = (values: readonly (readonly number[])[]): ChartPoint[] =>
+  values.map((v, i) => ({ tick: `12/0${i + 1}`, title: `Dec ${i + 1}`, values: v }))
+
+describe('niceMax', () => {
+  it('留出 8% 空间后取好看的整数档', () => {
+    expect(niceMax(11)).toBe(12)
+    expect(niceMax(9)).toBe(10)
+    expect(niceMax(74)).toBe(80)
+    expect(niceMax(560)).toBe(800)
+    expect(niceMax(0.5)).toBe(0.6)
+    expect(niceMax(1000)).toBe(1200)
+  })
+
+  it('没有数据、0 与负数时为 4（坐标框照常画出）', () => {
+    expect(niceMax(0)).toBe(4)
+    expect(niceMax(-3)).toBe(4)
+    expect(niceMax(Number.NaN)).toBe(4)
+  })
+})
+
+describe('bucketByWeek', () => {
+  it('按 ISO 周（周一开始）分桶，首尾不满 7 天时起止为实际日期', () => {
+    // 2026-11-04 是周三；2026-11-16 是周一
+    const dates = Array.from({ length: 13 }, (_, i) =>
+      new Date(Date.UTC(2026, 10, 4 + i)).toISOString().slice(0, 10),
+    )
+    const buckets = bucketByWeek(dates, (d) => d)
+    expect(buckets.map(({ start, end, days: n }) => [start, end, n])).toEqual([
+      ['2026-11-04', '2026-11-08', 5],
+      ['2026-11-09', '2026-11-15', 7],
+      ['2026-11-16', '2026-11-16', 1],
+    ])
+    expect(buckets[1]?.items).toHaveLength(7)
+  })
+
+  it('周日归入它所在的那一周；接受带时间的 ISO 字符串', () => {
+    expect(isoWeekStart('2026-11-15')).toBe('2026-11-09')
+    expect(isoWeekStart('2026-11-16T23:00:00Z')).toBe('2026-11-16')
+    expect(bucketByWeek([], (d: string) => d)).toEqual([])
+  })
+
+  it('日期格式不对时报错', () => {
+    expect(() => isoWeekStart('yesterday')).toThrow(RangeError)
+  })
+})
+
+describe('formatDelta', () => {
+  it('相对变化：10% 以上取整，以下保留一位，负号为数学减号', () => {
+    expect(formatDelta(118, 100)).toEqual({ direction: 'up', text: '+18%' })
+    expect(formatDelta(95.4, 100)).toEqual({ direction: 'down', text: '−4.6%' })
+    expect(formatDelta(100, 100)).toEqual({ direction: 'flat', text: '0%' })
+    expect(formatDelta(2500, 1000)).toEqual({ direction: 'up', text: '+150%' })
+  })
+
+  it('上期为 0 或缺数据时为 null', () => {
+    expect(formatDelta(5, 0)).toBeNull()
+    expect(formatDelta(null, 3)).toBeNull()
+    expect(formatDelta(3, null)).toBeNull()
+  })
+
+  it('百分点：两个比率之差，单位由调用方加', () => {
+    expect(formatDelta(0.049, 0.053, { mode: 'points' })).toEqual({
+      direction: 'down',
+      text: '−0.4',
+    })
+    expect(formatDelta(0.05, 0, { mode: 'points' })).toEqual({ direction: 'up', text: '+5' })
+  })
+})
+
+describe('StackedBarChart / DualLineChart', () => {
+  const series = [{ label: 'series-a' }, { label: 'series-b' }]
+  const format = (n: number) => `$${n}`
+
+  it('键盘聚焦后方向键逐个显示日期和数值提示', () => {
+    render(
+      <StackedBarChart
+        title="chart-revenue"
+        alt="Daily revenue, total $60"
+        emptyText="No revenue yet"
+        series={series}
+        points={days([
+          [10, 5],
+          [20, 0],
+          [15, 10],
+        ])}
+        formatValue={format}
+      />,
+    )
+    const plot = screen.getByRole('group', { name: 'Daily revenue, total $60' })
+    expect(plot.tabIndex).toBe(0)
+    act(() => plot.focus())
+    // 聚焦时先显示最近一天
+    const status = within(plot).getByRole('status')
+    expect(status.textContent).toContain('Dec 3')
+    expect(status.textContent).toContain('$15')
+    fireEvent.keyDown(plot, { key: 'ArrowLeft' })
+    expect(status.textContent).toContain('Dec 2')
+    expect(status.textContent).toContain('series-b$0')
+    fireEvent.keyDown(plot, { key: 'Home' })
+    expect(status.textContent).toContain('Dec 1')
+    fireEvent.keyDown(plot, { key: 'ArrowLeft' })
+    expect(status.textContent).toContain('Dec 1')
+    fireEvent.keyDown(plot, { key: 'End' })
+    expect(status.textContent).toContain('Dec 3')
+    fireEvent.keyDown(plot, { key: 'Escape' })
+    expect(status.textContent).toBe('')
+    act(() => plot.blur())
+    expect(status.textContent).toBe('')
+  })
+
+  it('一个系列时提示只显示数值，可由调用方自定义', () => {
+    render(
+      <StackedBarChart
+        title="chart-signups"
+        alt="Daily sign-ups"
+        emptyText="empty-x"
+        series={[{ label: 'chart-signups' }]}
+        points={days([[3], [8]])}
+        formatValue={String}
+        tooltip={(point) => `${point.values[0]} people`}
+      />,
+    )
+    const plot = screen.getByRole('group', { name: 'Daily sign-ups' })
+    act(() => plot.focus())
+    expect(within(plot).getByRole('status').textContent).toBe('Dec 28 people')
+    // 只有一个系列时没有图例
+    expect(document.querySelector('.sc-legend')).toBeNull()
+  })
+
+  it('空数据保留坐标框并居中显示空状态文字，不可聚焦', () => {
+    const { container } = render(
+      <DualLineChart
+        title="chart-credits"
+        alt="Credits used and granted"
+        emptyText="No credit changes yet"
+        series={[{ label: 'series-used' }, { label: 'series-granted' }]}
+        points={days([
+          [0, 0],
+          [0, 0],
+        ])}
+        formatValue={String}
+      />,
+    )
+    expect(screen.getByText('No credit changes yet')).toBeTruthy()
+    // 坐标框：网格线与 0 / 2 / 4 刻度仍在，没有折线
+    expect(container.querySelector('.sc-grid')).not.toBeNull()
+    expect(container.querySelector('.sc-line')).toBeNull()
+    expect(container.querySelector('.sc-yaxis')?.textContent).toBe('420')
+    expect(screen.getByRole('group', { name: 'Credits used and granted' }).tabIndex).toBe(-1)
+    // 没有点时同样
+    cleanup()
+    render(
+      <StackedBarChart
+        title="x"
+        alt="y"
+        emptyText="empty-y"
+        series={[{ label: 'a' }]}
+        points={[]}
+        formatValue={String}
+      />,
+    )
+    expect(screen.getByText('empty-y')).toBeTruthy()
+  })
+
+  it('横轴最多 5 个刻度，首尾必含；第 3 个系列起加斜纹', () => {
+    const { container } = render(
+      <StackedBarChart
+        title="Sign-ups by site"
+        alt="by site"
+        emptyText="empty-x"
+        series={[{ label: 'A' }, { label: 'B' }, { label: 'C' }]}
+        points={Array.from({ length: 30 }, (_, i) => ({
+          tick: `t${i}`,
+          title: `d${i}`,
+          values: [1, 2, 3],
+        }))}
+        formatValue={String}
+      />,
+    )
+    const ticks = [...container.querySelectorAll('.sc-tick')].map((t) => t.textContent)
+    expect(ticks).toEqual(['t0', 't7', 't15', 't22', 't29'])
+    expect(container.querySelectorAll('pattern')).toHaveLength(1)
+    expect(container.querySelectorAll('.sc-legend .sc-hatch')).toHaveLength(1)
+  })
+})
+
+describe('KpiCard', () => {
+  it('上升为好时涨用成功色、跌用危险色；无可比数据显示占位', () => {
+    const { rerender } = render(
+      <KpiCard
+        label="chart-signups"
+        value="223"
+        deltaLabel="kpi-vs"
+        delta={formatDelta(223, 189)}
+        noDelta="—"
+        spark={[1, 3, 2]}
+      />,
+    )
+    expect(screen.getByText('+18%').className).toContain('sc-delta-good')
+    rerender(
+      <KpiCard
+        label="kpi-conversion"
+        value="4.9%"
+        deltaLabel="kpi-vs"
+        delta={formatDelta(0.049, 0.053, { mode: 'points' })}
+        deltaUnit="pts"
+        noDelta="—"
+      />,
+    )
+    expect(screen.getByText('−0.4 pts').className).toContain('sc-delta-bad')
+    rerender(
+      <KpiCard
+        label="pending-refunds"
+        value="1"
+        deltaLabel="kpi-vs"
+        delta={formatDelta(1, 2)}
+        goodWhen="down"
+        noDelta="—"
+      />,
+    )
+    expect(screen.getByText('−50%').className).toContain('sc-delta-good')
+    rerender(<KpiCard label="x" value="0" deltaLabel="kpi-vs" delta={null} noDelta="—" />)
+    expect(screen.getByText('—').className).toBe('sc-delta')
+  })
+})
+
+describe('FunnelCard / RetentionTable / PendingStrip / RangeTabs', () => {
+  it('漏斗按第一步的比例画横条；第一步为 0 时显示空状态', () => {
+    const { container, rerender } = render(
+      <FunnelCard
+        title="chart-funnel"
+        steps={[
+          { label: 'step-signed-up', value: 200 },
+          { label: 'step-created', value: 50, note: '25% of previous' },
+        ]}
+        formatValue={String}
+        emptyText="No sign-ups"
+      />,
+    )
+    const bars = [...container.querySelectorAll<HTMLElement>('.sc-funnel-bar')]
+    expect(bars.map((bar) => bar.style.width)).toEqual(['100%', '25%'])
+    expect(screen.getByText(/25% of previous/)).toBeTruthy()
+    rerender(
+      <FunnelCard
+        title="chart-funnel"
+        steps={[{ label: 'step-signed-up', value: 0 }]}
+        formatValue={String}
+        emptyText="No sign-ups"
+      />,
+    )
+    expect(screen.getByText('No sign-ups')).toBeTruthy()
+  })
+
+  it('留存格按 9 个百分点一档取蓝阶，未过完的周留空', () => {
+    expect([0, 0.08, 0.09, 0.24, 0.31, 0.44, 0.46, 1].map(retentionStep)).toEqual([
+      1, 1, 2, 3, 4, 5, 6, 6,
+    ])
+    const { container } = render(
+      <RetentionTable
+        title="chart-retention"
+        cohortHeader="col-cohort"
+        sizeHeader="col-size"
+        weekHeaders={['W1', 'W2']}
+        rows={[{ cohort: '11/09 – 11/15', size: 41, weeks: [0.46, null] }]}
+        formatRatio={(r) => `${Math.round(r * 100)}%`}
+        formatSize={String}
+        emptyText="Not enough data"
+      />,
+    )
+    const cells = [...container.querySelectorAll('tbody td.sc-cell')]
+    expect(cells.map((c) => [c.className, c.textContent])).toEqual([
+      ['sc-cell sc-cell-6', '46%'],
+      ['sc-cell', ''],
+    ])
+    expect(screen.getByRole('rowheader', { name: '11/09 – 11/15' })).toBeTruthy()
+  })
+
+  it('待处理：数量大于 0 标出，读取失败显示占位，可自定义链接', () => {
+    render(
+      <PendingStrip
+        label="pending-strip"
+        unknownText="—"
+        items={[
+          { id: 'refunds', label: 'pending-refunds', count: 2, href: '/admin/refunds' },
+          { id: 'reports', label: 'pending-reports', count: 0, href: '/admin/reports' },
+          { id: 'confirm', label: 'pending-confirm', count: null, href: '/admin/confirm' },
+        ]}
+        renderLink={({ item, className, children }) => (
+          <a href={`${item.href}?from=overview`} className={className}>
+            {children}
+          </a>
+        )}
+      />,
+    )
+    const list = screen.getByRole('list', { name: 'pending-strip' })
+    const links = within(list).getAllByRole('link')
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/admin/refunds?from=overview',
+      '/admin/reports?from=overview',
+      '/admin/confirm?from=overview',
+    ])
+    expect(within(links[0] as HTMLElement).getByText('2').className).toContain(
+      'sc-pending-count-active',
+    )
+    expect(within(links[1] as HTMLElement).getByText('0').className).toBe('sc-pending-count')
+    expect(within(links[2] as HTMLElement).getByText('—')).toBeTruthy()
+  })
+
+  it('时间范围：当前项 aria-pressed，点其他项回调', () => {
+    const changes: string[] = []
+    render(
+      <RangeTabs
+        label="range-group"
+        value="30"
+        options={[
+          { value: '7', label: 'range-7' },
+          { value: '30', label: 'range-30' },
+          { value: '90', label: 'range-90' },
+        ]}
+        onChange={(value) => changes.push(value)}
+      />,
+    )
+    const group = screen.getByRole('group', { name: 'range-group' })
+    expect(within(group).getByRole('button', { name: 'range-30', pressed: true })).toBeTruthy()
+    fireEvent.click(within(group).getByRole('button', { name: 'range-30' }))
+    fireEvent.click(within(group).getByRole('button', { name: 'range-90' }))
+    expect(changes).toEqual(['90'])
+  })
+})
+
+// 类型检查（pnpm typecheck 覆盖 test/）：组件不带默认文案，缺文字属性时报错
+function MissingCopy() {
+  return (
+    <>
+      {/* @ts-expect-error 缺 emptyText 与 alt */}
+      <StackedBarChart title="x" series={[]} points={[]} formatValue={String} />
+      {/* @ts-expect-error 缺 deltaLabel 与 noDelta */}
+      <KpiCard label="x" value="1" delta={null} />
+      {/* @ts-expect-error 缺 unknownText */}
+      <PendingStrip label="x" items={[]} />
+      {/* @ts-expect-error 缺 label */}
+      <RangeTabs options={[]} value="7" onChange={() => {}} />
+      {/* @ts-expect-error 缺 emptyText */}
+      <FunnelCard title="x" steps={[]} formatValue={String} />
+    </>
+  )
+}
+
+it('缺文案属性的写法只用于类型检查（见上方 @ts-expect-error）', () => {
+  expect(MissingCopy).toBeTypeOf('function')
+})

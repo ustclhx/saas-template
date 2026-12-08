@@ -14,6 +14,8 @@
     "./icons": "./src/icons.ts",
     "./reader": "./src/reader.ts",
     "./chat": "./src/chat.ts",
+    "./charts": "./src/charts/index.ts",
+    "./charts.css": "./src/charts/charts.css",
     "./share-card-theme": "./src/share-card-theme.ts"
   },
   "scripts": {

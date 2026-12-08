@@ -36,16 +36,16 @@
 
 ## 2. 图表组件与颜色 token（packages/ui，一个 PR）
 
-- [ ] 2.1 token：`packages/ui/src/styles/globals.css` 浅深两套 `--chart-*`（design 决策 7 表格取值）；`packages/ui/tools/contrast.mjs` 加系列色对卡片 ≥ 3:1、留存格文字 ≥ 4.5:1 检查。`docs/design-system.md` token 一节加图表色与「只用于图表」规则。
+- [x] 2.1 token：`packages/ui/src/styles/globals.css` 浅深两套 `--chart-*`（design 决策 7 表格取值）；`packages/ui/tools/contrast.mjs` 加系列色对卡片 ≥ 3:1、留存格文字 ≥ 4.5:1 检查。`docs/design-system.md` token 一节加图表色与「只用于图表」规则。
   验收：`pnpm check:ui` 通过；把某档留存字色改错时检查失败。
-- [ ] 2.2 组件：`packages/ui/src/charts/` 与 `charts.css`，导出 `@saas/ui/charts`、`@saas/ui/charts.css`（package.json exports）；组件与纯函数按 design 决策 7；不用 Tailwind 类名、不加依赖；文字全由调用方传；键盘可聚焦查看数值；空数据保留坐标框。运行 `pnpm ui:lock`。
+- [x] 2.2 组件：`packages/ui/src/charts/` 与 `charts.css`，导出 `@saas/ui/charts`、`@saas/ui/charts.css`（package.json exports）；组件与纯函数按 design 决策 7；不用 Tailwind 类名、不加依赖；文字全由调用方传；键盘可聚焦查看数值；空数据保留坐标框。运行 `pnpm ui:lock`。
   验收：`packages/ui` 单测：`bucketByWeek`、`niceMax`、`formatDelta`、空数据、SSR 不报错、键盘提示、减少动态效果下无动画；类型检查缺文案属性报错。守卫测试：`src/charts/` 中不出现 Tailwind 类名（检测 `className="` 内的 Tailwind 工具类模式）。
-- [ ] 2.3 DataTable：列 `sortKey`、`hideOnMobile`，表 `sort`、`onSortChange`、`toolbarActions`，横向滚动、表头不换行；`FilterSelect` 空值无空选项时显示占位、不提交（design 决策 8）。
+- [x] 2.3 DataTable：列 `sortKey`、`hideOnMobile`，表 `sort`、`onSortChange`、`toolbarActions`，横向滚动、表头不换行；`FilterSelect` 空值无空选项时显示占位、不提交（design 决策 8）。
   一起改：现有使用 FilterSelect 且没有「全部」选项的页面全部核一遍（`git grep FilterSelect`），行为改变的在 PR 说明列出。
   验收：单测：排序点击切换升降序；空值占位；窄屏隐藏列的类存在。
 - [ ] 2.4 `/dev/ui` 加「图表」一节（文案在 `messages/<locale>/ui-preview.json`），用示例数据渲染全部组件，浅深色、390 宽、空数据各一套。
   验收：截图与设计稿 Main / SiteDark / SiteMobile / SiteEmpty 对照，证据入库，设计师确认。
-- [ ] 2.5 设计稿入库：把 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/project/` 与 png 复制到 `docs/design-system/prototypes/admin-charts/`，登记 `prototypes/README.md`。用设计师按已定 3 补改侧栏（第 8 项「开发者」）并重新导出的 PNG，不用旧图；新图未到时本项不勾。
+- [x] 2.5 设计稿入库：把 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/project/` 与 png 复制到 `docs/design-system/prototypes/admin-charts/`，登记 `prototypes/README.md`。用设计师按已定 3 补改侧栏（第 8 项「开发者」）并重新导出的 PNG，不用旧图；新图未到时本项不勾。
 
 ## 3. 后台语言脱钩（apps/web，一个 PR，先合）
 

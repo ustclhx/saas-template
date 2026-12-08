@@ -1,3 +1,4 @@
+import chartsCss from '@saas/ui/charts.css?url'
 import { createFileRoute, notFound } from '@tanstack/react-router'
 import { UiPreviewPage } from '../../features/ui-preview/preview-page.tsx'
 import { getUiPreviewEnabled } from '../../features/ui-preview/ui-preview.functions.ts'
@@ -12,6 +13,8 @@ export const Route = createFileRoute('/dev/ui')({
   },
   head: () => ({
     meta: [{ title: m.ui_preview_title() }, { name: 'robots', content: 'noindex, nofollow' }],
+    // 图表样式只在用到图表的页面引入（@saas/ui/charts，不进公开页）
+    links: [{ rel: 'stylesheet', href: chartsCss }],
   }),
   component: UiPreviewPage,
 })

@@ -96,6 +96,7 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 | 层级 | `--z-sticky` `--z-overlay` `--z-modal` `--z-popover` `--z-tooltip` `--z-toast` | — | 离开组件流的浮层只用这些值；Toast 在模态与提示之上 |
 | 控件 | `--control-border` `--field-border` `--switch-thumb-on` `--switch-thumb-off` | — | 复选框边框与开关关闭轨道、输入类边框、开关滑块 |
 | 字体 | `--font-sans` | `font-sans` | 自托管 Inter 可变字体（opsz），中文回退系统字体 |
+| 图表色 | `--chart-1`（蓝）`--chart-2`（橙）`--chart-spark` `--chart-grid` `--chart-guide` `--chart-ramp-1` … `-6` `--chart-ramp-text-1` … `-6` | —（不提供工具类） | **只用于图表**（[§6.5](#65-图表)）：系列色、走势线、网格、悬停参考线与留存蓝阶（每档配一个格内文字色），浅深各一套、蓝阶共用；不随预设与品牌层变化。系列色与走势线对卡片 ≥ 3:1、留存格文字对格子 ≥ 4.5:1（`pnpm check:ui` 与预设测试）；页面与插件里出现 `--chart-*` 时 `check:ui` 的 `chart-token` 报错 |
 
 新增 token 先改基线（模板）或品牌层（项目），再用工具类引用；页面中不出现原始颜色值。
 
@@ -818,7 +819,7 @@ const copy = pending?.action === 'transfer'
 | 模式 | 组成 | 状态 |
 |---|---|---|
 | 工作台 | 侧边栏（分组由项目注册、可折叠、手机抽屉、底部升级与账户入口），与顶部布局经 `ui.appLayout` 二选一 | 现有（tasks 8.3），见下文 |
-| 后台列表 | `DataTable` + `adminListSearch` / `adminListPage`，筛选改变回第一页；批量操作传 `selection`（复选框列、表头全选本页、「已选 N 项」操作栏，选择状态由调用方持有，文案经 `labels` 传入） | 现有；行选择 add-media-studio（后台作品审核） |
+| 后台列表 | `DataTable` + `adminListSearch` / `adminListPage`，筛选改变回第一页；批量操作传 `selection`（复选框列、表头全选本页、「已选 N 项」操作栏，选择状态由调用方持有，文案经 `labels` 传入）；排序在列上声明 `sortKey`，表传 `sort` / `onSortChange`，排序写进地址参数 `sort=<键>.<asc\|desc>`（`parseDataTableSort` / `formatDataTableSort`）由服务端排序，同列再点切换升降序、换列从降序开始；工具条按钮（导出等）传 `toolbarActions`；编号等次要列 `hideOnMobile`（< md 隐藏）；表头不换行，列多时横向滚动。筛选下拉没有「全部」项且未选值时显示占位文字、提交不带该参数 | 现有；行选择 add-media-studio（后台作品审核）；排序、工具条与窄屏列 admin-charts-console |
 | 表单 | `useAppForm` + 字段组件，提交按钮 `SubmitButton`，错误用 `FieldErrors` | 现有 |
 | 长文阅读 | `Reader`：安全 Markdown、自动目录、吸顶高亮、阅读进度、打印样式与导出 PDF（`registerPdfExporter` 扩展点），见 §4 | 已提供（tasks 8.4），预览 `/dev/ui#reader` 与整页 `/dev/ui/reader?state=ready\|empty\|loading\|error` |
 | 营销区块 | 数据背书（未配置不渲染）、三步流程、编号产品矩阵、悬浮 AI 入口 | `apps/web/src/features/marketing/sections/`（`Stats`、`Steps`、`ProductMatrix`）与 `ai-entry.tsx`，内容来自 `template.config.ts` 的 `marketing` 段；入口叠在浮动主题切换上方，页脚内容盒距页面底部 136px；`/dev/ui#marketing` 预览 |
@@ -1076,6 +1077,27 @@ PY
 
 三种状态都不加入场动画，出现与消失直接切换；骨架在减少动态效果时为静止底色。390px 宽下状态块不超出所在盒子，说明文字换行，按钮不换行不截断。
 
+### 6.5 图表
+
+`@saas/ui/charts`（admin-charts-console，设计稿 [`admin-charts/`](design-system/prototypes/admin-charts/)）：后台概况与总控台共用。
+只依赖 React，不用 Tailwind 类名与第三方图表库，类名带 `sc-` 前缀，样式在 `@saas/ui/charts.css`，只用图表色与现有语义 token；
+`src/charts/` 不导入目录外的模块（总控台按目录原样复制）。页面按路由引入样式：`import chartsCss from '@saas/ui/charts.css?url'`，
+在路由 `head` 的 `links` 加 `{ rel: 'stylesheet', href: chartsCss }`，公开页不加载。文字全部由调用方传入（没有默认文案）。
+`packages/ui/test/charts.guard.test.ts` 守住类名、导入、颜色字面量与动效；`src/charts/` 与 `src/components/` 一样受组件指纹清单约束。
+
+| 组件 / 函数 | 主要属性 | 行为 |
+|---|---|---|
+| `KpiCard` | `label`、`labelAddon?`（算法说明的悬停提示）、`value`、`deltaLabel`、`delta`（`formatDelta` 结果或 null）、`noDelta`、`deltaUnit?`、`goodWhen?`、`spark?` | 涨跌按 `goodWhen`（默认上升为好）用 `--success-text` / `--destructive`，持平与无数据为次要色；走势线装饰性 |
+| `StackedBarChart` / `DualLineChart` | `title`、`alt`、`emptyText`、`series[{ label }]`、`points[{ tick, title, values }]`、`formatValue`、`tooltip?`、`legendExtra?` | 纵轴 0 / 中 / `niceMax`；横轴最多 5 个刻度；第 1、2 个系列蓝、橙，第 3 个起两色循环加斜纹；负数按 0 画、提示显示原值；悬停或 Tab 聚焦后方向键 / Home / End 逐点显示提示（读屏播报），Esc 关闭；无点或全为 0 时保留坐标框、居中显示 `emptyText`、不可聚焦 |
+| `FunnelCard` | `title`、`steps[{ label, value, note? }]`、`formatValue`、`emptyText` | 横条按第一步的比例；第一步为 0 时显示空状态 |
+| `RetentionTable` | `title`、`cohortHeader`、`sizeHeader`、`weekHeaders`、`rows[{ cohort, size, weeks }]`（比例 0–1，未过完为 null）、`formatRatio`、`formatSize`、`emptyText` | 每 9 个百分点一档取蓝阶（`retentionStep`），null 留空；窄屏横向滚动 |
+| `PendingStrip` | `label`、`items[{ id, label, count, href }]`、`unknownText`、`renderLink?`、`formatCount?` | 数量 > 0 以提醒色标出，null（读取失败）显示 `unknownText`；`renderLink` 接路由的 Link |
+| `RangeTabs` | `label`、`options`、`value`、`onChange` | 一组 `aria-pressed` 按钮；触屏 44px |
+| `ChartCard` | `title`、`legend?`、`children` | 图表卡片外框，自定义卡片（如总控台对比表）复用 |
+| `niceMax` / `bucketByWeek` / `formatDelta` | — | 纵轴上限（留 8% 后取 1、1.2、1.6、2、3、4、5、6、8 × 10ⁿ，无数据为 4）；按 ISO 周分桶（首尾不满一周照实际起止）；较上期变化（相对变化上期为 0 时 null，`mode: 'points'` 为百分点） |
+
+`/dev/ui#charts` 用示例数据与新站空数据各渲染一套，含 7 / 30 / 90 天切换（90 天按周合并）。
+
 ## 7. 组件预览页
 
 `/dev/ui`（`apps/web/src/routes/dev/ui.tsx`，页面在 `features/ui-preview/`）按组件分节展示 `@saas/ui` 全部共享组件的
@@ -1192,7 +1214,7 @@ PY
 
 - `packages/ui/src/project/index.ts` 是项目组件入口，模板只初始化一次（`export {}`），经 `@saas/ui/project` 导出；
   该目录同样受 `pnpm check:ui` 与 `pnpm check:deps` 约束。
-- `packages/ui/components.lock.json` 记录模板组件文件的内容哈希。模板修改组件后运行 `pnpm ui:lock` 重新生成并提交；
+- `packages/ui/components.lock.json` 记录模板组件文件（`src/components/` 与图表 `src/charts/`）的内容哈希。模板修改组件后运行 `pnpm ui:lock` 重新生成并提交；
   衍生项目（存在 `.template-base.json`）中 `pnpm check:ui` 对比哈希，不一致即失败并提示下文的定制顺序。
 - 生成器在副本中创建空的 `scripts/check-ui.allow.local.json` 与 `docs/design/README.md`（说明本目录各文件的用途），
   并且不复制 `docs/design-system/prototypes/`。

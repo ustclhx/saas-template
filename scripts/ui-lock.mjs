@@ -10,6 +10,9 @@ export const COMPONENT_LOCK = 'packages/ui/components.lock.json'
 export const CUSTOMIZATION_ORDER =
   '请按 token → ui 配置 → project 包装 → 复制到 project 并登记 docs/design/forks.md 的顺序定制；复制后如需保留 arbitrary-class 等例外，请在 scripts/check-ui.allow.local.json 按文件登记规则与原因'
 
+// 模板维护、衍生项目不得修改的组件目录：共享组件与图表组件（图表另由总控台原样复制，见 admin-charts-console）
+export const LOCKED_DIRS = ['src/components', 'src/charts']
+
 export function componentHashes(root = ROOT) {
   const ui = join(root, 'packages/ui')
   function walk(dir) {
@@ -21,11 +24,15 @@ export function componentHashes(root = ROOT) {
       return entry.isFile() && /\.(?:ts|tsx|css)$/.test(entry.name) ? [path] : []
     })
   }
-  const tracked = spawnSync('git', ['ls-files', '-z', '--', 'packages/ui/src/components'], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  })
+  const tracked = spawnSync(
+    'git',
+    ['ls-files', '-z', '--', ...LOCKED_DIRS.map((dir) => `packages/ui/${dir}`)],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    },
+  )
   const files =
     tracked.status === 0
       ? tracked.stdout
@@ -33,7 +40,7 @@ export function componentHashes(root = ROOT) {
           .filter(Boolean)
           .map((file) => join(root, file))
           .filter(existsSync)
-      : walk(join(ui, 'src/components'))
+      : LOCKED_DIRS.flatMap((dir) => walk(join(ui, dir)))
   return Object.fromEntries(
     files
       .map((file) => relative(ui, file).split(sep).join('/'))
