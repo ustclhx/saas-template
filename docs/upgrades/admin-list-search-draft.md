@@ -25,7 +25,14 @@ MINOR，破坏性（admin-charts-console 第 1 批，#683）。后台账务的�
 
 ## 数据库变更
 
-发版时按第 1 批迁移 `0032_admin_charts_metrics` 补齐四字段。
+### 0032_admin_charts_metrics
+
+- 类别：扩展
+- 兼容上一版本代码：是
+- 锁表与耗时：metrics_daily 加带默认值的列（只改表定义，瞬间完成）；新建表 metrics_cohort_weekly；四个索引在迁移事务内非并发创建，各扫一遍 payment、payment_refund、credit_ledger 全表，持 ShareLock 到迁移提交，期间对应表的写入等待；10 万到 36.5 万行样本每个约 0.1 秒。lock_timeout 5 秒、每条语句 30 秒，超时则整个迁移回滚、可重跑。
+- 回滚：只回退代码；旧代码不读也不写新列和新表，照常运行。
+
+后台概况的数据（admin-charts-console 第 1 批）：metrics_daily 加一次性与订阅收入、退款、付款人数、发出积分、漏斗与版本等列和 funnel_through；新表 metrics_cohort_weekly 存周留存；索引 payment(paid_at)、payment_refund(created_at)、payment(updated_at) WHERE refunded_amount > 0、credit_ledger(type, created_at)。每日汇总任务每天整段重算最近 35 天并分批补近 90 天历史（见 docs/bulk-jobs.md）。
 
 ## 部署顺序
 
