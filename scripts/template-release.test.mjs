@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -185,6 +193,16 @@ test('parseUpgradeDoc returns conditional and unconditional ordered actions', ()
   assert.deepEqual(parsed.actions[0].conditions, { target: 'selfhost', 'billing-enabled': 'true' })
   assert.deepEqual(parsed.actions[1].conditions, {})
   assert.match(parsed.actions[0].text, /配置绑定/)
+})
+
+test('upgrade index links point to files that exist', () => {
+  // 索引行和文件分开提交时容易漏掉文件（#701）：索引里的每个链接都要有对应文件
+  const dir = fileURLToPath(new URL('../docs/upgrades/', import.meta.url))
+  const index = readFileSync(path.join(dir, 'README.md'), 'utf8')
+  const missing = [...index.matchAll(/\]\(([^)#\s]+\.md)\)/g)]
+    .map((match) => match[1])
+    .filter((name) => !existsSync(path.join(dir, name)))
+  assert.deepEqual(missing, [], `docs/upgrades/README.md 指向不存在的文件，补上文件或删掉这行`)
 })
 
 test('pending upgrade drafts pass the release parser once version fields are filled', () => {
