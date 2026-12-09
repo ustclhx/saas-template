@@ -136,10 +136,60 @@ const acceptanceFixtures = new Set([
   'support.ts',
 ])
 
+// 生成器维护矩阵只在模板运行，副本的 package.json 删除这两个脚本（见下方 copy）。
+const templateOnlyScripts = ['test:create-project', 'test:create-project:verify']
+
+const indentOf = (line) => line.length - line.trimStart().length
+
+// 删除 YAML 中从 start 行开始的整块（列表项或映射键）及紧邻其上的同缩进注释；
+// 按缩进判断范围，不依赖 run/if 的书写顺序。
+function dropYamlBlock(lines, start) {
+  const indent = indentOf(lines[start])
+  let end = start + 1
+  while (end < lines.length && (!lines[end].trim() || indentOf(lines[end]) > indent)) end++
+  // 块末尾的空行属于下一块的分隔，保留
+  while (end > start + 1 && !lines[end - 1].trim()) end--
+  let begin = start
+  while (
+    begin > 0 &&
+    lines[begin - 1].trimStart().startsWith('#') &&
+    indentOf(lines[begin - 1]) === indent
+  )
+    begin--
+  lines.splice(begin, end - begin)
+}
+
+// 去掉调用模板专用脚本的步骤；Nightly 整个 create-project-verify job 只跑该脚本，一并去掉。
+function projectWorkflow(text, path) {
+  const lines = text.split('\n')
+  const invokes = new RegExp(
+    `\\bpnpm (?:run )?(?:${templateOnlyScripts.map((s) => s.replaceAll(':', '\\:')).join('|')})(?![\\w:-])`,
+  )
+  if (path === '.github/workflows/nightly.yml') {
+    const job = lines.findIndex((line) => /^ {2}create-project-verify:\s*$/.test(line))
+    if (job !== -1) dropYamlBlock(lines, job)
+  }
+  for (;;) {
+    const run = lines.findIndex((line) => !line.trimStart().startsWith('#') && invokes.test(line))
+    if (run === -1) break
+    let step = run
+    while (
+      step >= 0 &&
+      !(/^\s*- /.test(lines[step]) && indentOf(lines[step]) < indentOf(lines[run]))
+    )
+      step--
+    if (step < 0) throw new Error(`${path} 第 ${run + 1} 行调用模板专用脚本，但找不到所在步骤`)
+    dropYamlBlock(lines, step)
+  }
+  return lines
+    .join('\n')
+    .replaceAll(', create-project-verify', '')
+    .replaceAll(',create-project-verify', '')
+}
+
 function projectText(text, path) {
   if (path === '.gitignore') return text.replaceAll(`/${templateOnlyDirectories[0]}/\n`, '')
-  if (path === '.github/workflows/ci.yml')
-    return text.replace(/^ *- run: pnpm test:create-project\r?\n/gm, '')
+  if (/^\.github\/(?:workflows|actions)\/.+\.ya?ml$/.test(path)) return projectWorkflow(text, path)
   if (!path.endsWith('.md')) return text
   if (path === 'docs/create-project.md')
     text = text.replace(
@@ -1087,8 +1137,7 @@ export async function createProject(input, source = root) {
           if (path === 'package.json') {
             const manifest = JSON.parse(text)
             // 生成器维护矩阵只在模板运行；副本仍可用 create-project 再生成。
-            delete manifest.scripts?.['test:create-project']
-            delete manifest.scripts?.['test:create-project:verify']
+            for (const script of templateOnlyScripts) delete manifest.scripts?.[script]
             text = `${JSON.stringify(manifest, null, 2)}\n`
           }
           if (path === 'pnpm-lock.yaml') text = sortLockfileImporters(text)

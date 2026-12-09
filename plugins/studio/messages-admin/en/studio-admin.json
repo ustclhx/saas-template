@@ -15,7 +15,7 @@
   "studio_admin_col_title": "Title and prompt",
   "studio_admin_col_kind": "Type",
   "studio_admin_col_workspace": "Workspace",
-  "studio_admin_col_published": "Published (UTC)",
+  "studio_admin_col_published": "Published",
   "studio_admin_col_reports": "Reports",
   "studio_admin_col_actions": "Actions",
   "studio_admin_kind_image": "Image",

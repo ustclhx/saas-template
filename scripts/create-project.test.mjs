@@ -139,7 +139,7 @@ async function fixture(t) {
   )
   await file(
     '.github/workflows/ci.yml',
-    'jobs:\n  check:\n    steps:\n      - run: pnpm check\n      - run: pnpm test:create-project\n',
+    'jobs:\n  check:\n    steps:\n      - run: pnpm check\n      - if: always()\n        run: pnpm test:create-project\n      - run: pnpm typecheck\n',
   )
   await file(
     'scripts/staging/files-cors.json',
@@ -151,6 +151,45 @@ async function fixture(t) {
     file,
     input: { name: 'acme', domain: 'acme.example', output: join(dir, 'acme') },
   }
+}
+
+// pnpm 自带命令，不是 package.json 脚本
+const pnpmCommands = new Set(['add', 'dedupe', 'deploy', 'dlx', 'exec', 'install', 'store'])
+
+// 生成副本的每个 workflow / action 里 `pnpm <脚本>`、`pnpm --filter <包> <脚本>` 都要在对应 package.json 里存在，
+// 防止生成器删了脚本却留下调用它的步骤。
+async function assertWorkflowScriptsExist(target) {
+  const manifests = new Map()
+  for (const dir of ['apps', 'packages', 'plugins']) {
+    if (!existsSync(join(target, dir))) continue
+    for (const name of await readdir(join(target, dir))) {
+      const path = join(target, dir, name, 'package.json')
+      if (!existsSync(path)) continue
+      const manifest = JSON.parse(await readFile(path, 'utf8'))
+      manifests.set(manifest.name, manifest)
+    }
+  }
+  const root = JSON.parse(await readFile(join(target, 'package.json'), 'utf8'))
+  const missing = []
+  for (const path of (await files(join(target, '.github')))
+    .map((path) => relative(target, path))
+    .filter((path) => /\.ya?ml$/.test(path))) {
+    const lines = (await readFile(join(target, path), 'utf8')).split('\n')
+    lines.forEach((line, index) => {
+      if (line.trimStart().startsWith('#')) return
+      for (const match of line.matchAll(
+        /\bpnpm +(?:--filter +(\S+) +)?(?:run +)?([a-z][\w:-]*)/g,
+      )) {
+        const [, filter, script] = match
+        if (!filter && pnpmCommands.has(script)) continue
+        if (filter && script === 'exec') continue
+        const manifest = filter ? manifests.get(filter) : root
+        if (!manifest?.scripts?.[script])
+          missing.push(`${path}:${index + 1} pnpm ${filter ? `--filter ${filter} ` : ''}${script}`)
+      }
+    })
+  }
+  assert.deepEqual(missing, [], `生成副本的 workflow 调用了不存在的脚本：\n${missing.join('\n')}`)
 }
 
 async function files(path) {
@@ -680,6 +719,7 @@ generatorTest('真实模板同源同参数在不同输出、umask 和环境下�
         .map((path) => relative(second.target, path))
         .sort()
       assert.deepEqual(firstFiles, secondFiles)
+      await assertWorkflowScriptsExist(first.target)
       for (const path of [
         'PROJECT_SETUP.md',
         '.dev.vars.example',
@@ -747,7 +787,8 @@ generatorTest('副本跳过源项目清单、模板测试与发布材料，保�
       assert.equal(await readFile(join(result.target, path), 'utf8'), '// runtime script\n')
     const ci = await readFile(join(result.target, '.github/workflows/ci.yml'), 'utf8')
     assert.match(ci, /run: pnpm check/)
-    assert.doesNotMatch(ci, /test:create-project/)
+    assert.match(ci, /- run: pnpm typecheck/)
+    assert.doesNotMatch(ci, /test:create-project|if: always/)
   }
 })
 
