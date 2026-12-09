@@ -8,6 +8,7 @@ import {
 import { Button, cn, Input, Select, SelectContent, SelectItem, SelectTrigger } from '@saas/ui'
 import { useId, useMemo } from 'react'
 import { m } from '../../paraglide-admin/messages.js'
+import { modelKindLabel } from './admin-model-labels.ts'
 
 type Kind = 'text' | 'image' | 'video'
 
@@ -215,7 +216,8 @@ export function FallbacksEditor({
       })}
       {!hasCandidates && value.length === 0 ? (
         <p className="text-muted-foreground text-body">
-          {m.admin_no_fallback_candidates({ kind })}
+          {/* 类型名嵌在句中：英文用小写 */}
+          {m.admin_no_fallback_candidates({ kind: modelKindLabel(kind).toLowerCase() })}
         </p>
       ) : (
         <Button

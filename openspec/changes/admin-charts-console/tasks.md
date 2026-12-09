@@ -87,7 +87,7 @@
 
 ## 7. 模型页（依赖 2、3）
 
-- [ ] 7.1 `/admin/models` 只留表格（类型筛选加「全部」并默认），「新建模型」进 `/admin/models/new`，点行进 `/admin/models/$id` 编辑页（沿用现有表单组件与 adminAction，保存后回列表）。
+- [x] 7.1 `/admin/models` 只留表格（类型筛选加「全部」并默认），「新建模型」进 `/admin/models/new`，点行进 `/admin/models/$id` 编辑页（沿用现有表单组件与 adminAction，保存后回列表）。
   一起改：`admin-models.spec.ts`、`admin-model-params.spec.ts` 改走新页面；MCP `models.*` 不受影响。
   验收：e2e：默认筛选「全部」显示所有类型，点「应用」不加 kind；编辑保存成功并有操作记录；页面高度不再随模型数线性增长。
 

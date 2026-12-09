@@ -22,8 +22,12 @@ describe('parseAdminParamsSchema', () => {
     { type: 'object', properties: { prompt: { type: 'string', pattern: '[' } } },
     { type: 'object', properties: {}, required: ['prompt'] },
   ])('rejects unsupported media schemas: %j', (schema) => {
+    // 按原因码断言：英文 message 给 Admin MCP，后台按 reason 显示后台语言文案
     expect(() => parseAdminParamsSchema('image', JSON.stringify(schema))).toThrow(
-      'Media parameter schema is invalid',
+      expect.objectContaining({
+        code: 'PARAMS_SCHEMA_INVALID',
+        publicDetails: { reason: 'media' },
+      }),
     )
   })
 
