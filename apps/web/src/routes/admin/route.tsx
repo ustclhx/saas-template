@@ -11,7 +11,7 @@ import {
 } from '@saas/ui'
 import { Menu, X } from '@saas/ui/icons'
 import { createFileRoute, Link, Outlet, useLocation, useRouterState } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getAdminViewer } from '../../features/admin/admin.functions.ts'
 import {
   AdminLanguageMenu,
@@ -175,6 +175,8 @@ function SectionNav({ sections, current, counts, onNavigate }: NavProps) {
   )
 }
 
+const canScrollRight = (el: HTMLElement) => el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+
 /** 同栏目页面顶部的页内标签（AdminSectionTabs）：由布局按当前地址渲染，页面自己不写 */
 function SectionTabs({
   section,
@@ -185,8 +187,25 @@ function SectionTabs({
   active: string
   counts: Record<string, number>
 }) {
+  // 能向右滑时右边缘渐隐，提示后面还有标签；滑到头或放得下时去掉
+  const scroller = useRef<HTMLElement>(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setMore(canScrollRight(el)))
+    // 标签条本身与里面的列表：窗口变宽、换栏目后标签变多都会重新判断
+    observer.observe(el)
+    if (el.firstElementChild) observer.observe(el.firstElementChild)
+    return () => observer.disconnect()
+  }, [])
   return (
-    <nav aria-label={ADMIN_COPY.nav.tabs(section.label)} className="mb-4 overflow-x-auto border-b">
+    <nav
+      ref={scroller}
+      onScroll={(event) => setMore(canScrollRight(event.currentTarget))}
+      aria-label={ADMIN_COPY.nav.tabs(section.label)}
+      className={`mb-4 overflow-x-auto border-b ${more ? 'mask-r-from-85%' : ''}`}
+    >
       <ul className="flex w-max gap-1">
         {section.tabs.map(({ label, matches: _matches, ...link }) => {
           const selected = link.to === active

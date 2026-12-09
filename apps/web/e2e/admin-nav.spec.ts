@@ -254,6 +254,15 @@ for (const locale of ['en', 'zh'] as const) {
         )
         expect(new Set(tops).size).toBe(1)
         await shoot(page, `mobile-390-${locale}-orders-tabs`)
+        // 放不下时右边缘渐隐，滑到头去掉
+        const strip = tabNav(page, 'admin_nav_orders', locale)
+        const overflows = await strip.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
+        if (overflows) {
+          await expect(strip).toHaveClass(/mask-r-from/)
+          await strip.evaluate((el) => el.scrollTo({ left: el.scrollWidth }))
+          await expect(strip).not.toHaveClass(/mask-r-from/)
+          await shoot(page, `mobile-390-${locale}-orders-tabs-end`)
+        }
       }
     } finally {
       await context.close()
