@@ -81,6 +81,7 @@ const OLD_ADDRESSES: { path: string; section: string; tab?: string }[] = [
           tab: 'admin_refund_reviews',
         },
         { path: '/admin/models', section: 'admin_nav_models', tab: 'admin_models' },
+        { path: '/admin/models/new', section: 'admin_nav_models', tab: 'admin_models' },
         { path: '/admin/billing/plans', section: 'admin_nav_models', tab: 'admin_nav_tab_plans' },
         { path: '/admin/feedback', section: 'admin_nav_models', tab: 'admin_feedback_nav' },
         {
