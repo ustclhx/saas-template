@@ -1,5 +1,5 @@
 // 每日汇总的迟到账务、无明细退款、跨提交顺序、非 UTC 会话、同日冲突、媒体完成时间与上期漏斗
-// （#683 审查第 1、2 轮）。日期选在 1997 年，避免与其他测试文件共用测试库时互相影响。
+// （#683 审查第 1–3 轮）。日期选在 1997 年，避免与其他测试文件共用测试库时互相影响。
 // 整个文件用北京时间会话：日期上下界须在代码里按 UTC 零点构造，不能依赖会话时区。
 import { env } from 'cloudflare:workers'
 import { createDb } from '@saas/db'
@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   backfillDailyMetrics,
   METRICS_RECOMPUTE_DAYS,
+  recomputeRecentFlows,
   runMetricsDailyRound,
   summarizeDailyMetrics,
 } from '../src/cron/metrics-daily.ts'
@@ -23,7 +24,15 @@ const users = { buyer: newId(), early: newId(), media: newId() }
 const spaces = { buyer: newId(), early: newId(), media: newId() }
 const planId = newId()
 const priceId = newId()
-const purchases = { early: newId(), late: newId(), gap: newId(), edge: newId(), racing: newId() }
+const purchases = {
+  early: newId(),
+  late: newId(),
+  gap: newId(),
+  edge: newId(),
+  racing: newId(),
+  between: newId(),
+  retry: newId(),
+}
 
 const row = async (day: string) => (await sql`select * from metrics_daily where day=${day}`)[0]
 
@@ -38,6 +47,37 @@ async function insertPayment(
   const client = options.client ?? sql
   await client`insert into payment (id,workspace_id,provider,provider_payment_id,kind,purchase_id,amount,currency,refunded_amount,status,paid_at,updated_at)
     values (${id},${space},'stripe',${id},'one_time',${purchase},1000,'usd',${refunded},${refunded === 0 ? 'succeeded' : refunded === 1000 ? 'refunded' : 'partially_refunded'},${paidAt},${options.updatedAt ?? paidAt})`
+}
+
+/**
+ * 包一层数据库：整段重算读完当期付款那条查询后先执行 `between`，模拟别的连接在两条查询之间
+ * 提交写入。返回包好的数据库与已开始的事务次数。
+ */
+function pauseAfterRevenue(between: (attempt: number) => Promise<void>) {
+  let attempts = 0
+  const wrapTx = (tx: typeof sql) =>
+    new Proxy(tx, {
+      apply(target, self, args) {
+        const query = Reflect.apply(target, self, args)
+        const text = Array.isArray(args[0]) ? args[0].join('') : ''
+        if (!text.includes('from payment where paid_at')) return query
+        return Promise.resolve(query).then(async (result) => {
+          await between(attempts)
+          return result
+        })
+      },
+    })
+  const client = new Proxy(sql, {
+    get(target, key, receiver) {
+      if (key !== 'begin') return Reflect.get(target, key, receiver)
+      return (mode: string, run: (tx: typeof sql) => Promise<unknown>) => {
+        attempts += 1
+        return target.begin(mode, (tx) => run(wrapTx(tx as unknown as typeof sql)))
+      }
+    },
+  })
+  const wrapped = Object.assign(Object.create(db), { $client: client }) as typeof db
+  return { db: wrapped, attempts: () => attempts }
 }
 
 beforeAll(async () => {
@@ -58,6 +98,8 @@ beforeAll(async () => {
     ['gap', spaces.buyer, users.buyer],
     ['edge', spaces.buyer, users.buyer],
     ['racing', spaces.buyer, users.buyer],
+    ['between', spaces.buyer, users.buyer],
+    ['retry', spaces.buyer, users.buyer],
   ] as const)
     await sql`insert into purchase (id,workspace_id,user_id,plan_id,plan_price_id,provider,provider_order_id,status,amount,currency)
       values (${purchases[key]},${space},${user},${planId},${priceId},'stripe',${purchases[key]},'paid',1000,'usd')`
@@ -95,7 +137,7 @@ describe('最近 35 天整段重算', { timeout: 60_000 }, () => {
     // 支付回调迟到：付款时间是 X，入库在 X 汇总之后
     const late = newId()
     await insertPayment(late, spaces.buyer, purchases.late, at(X, 20))
-    expect((await runMetricsDailyRound(db, NEXT)).recomputed).toBe(METRICS_RECOMPUTE_DAYS - 1)
+    expect((await runMetricsDailyRound(db, NEXT)).recomputed).toBe(METRICS_RECOMPUTE_DAYS)
     expect(await row(X)).toMatchObject({ revenue_one_time: { USD: 1000 }, paying_users: 1 })
 
     // 之后全额退款：明细按退款时间记在 LATER，原付款日的付款人数随之归零
@@ -174,6 +216,46 @@ describe('最近 35 天整段重算', { timeout: 60_000 }, () => {
     await other.close()
     await runMetricsDailyRound(db, '1997-07-21')
     expect(await row(day)).toMatchObject({ revenue_one_time: { USD: 1000 }, paying_users: 1 })
+  })
+
+  it('同一天的付款在整段重算的两条查询之间提交：收入与付款人数都按同一快照，不会一个有一个没有', async () => {
+    const day = '1997-12-05'
+    const summary = '1997-12-06'
+    await recomputeRecentFlows(db, summary)
+    const other = createDb(env.HYPERDRIVE)
+    const paused = pauseAfterRevenue(async () => {
+      await insertPayment(newId(), spaces.buyer, purchases.between, at(day, 10), {
+        client: other.$client,
+      })
+    })
+    await recomputeRecentFlows(paused.db, summary)
+    await other.close()
+    expect(await row(day)).toMatchObject({ revenue_one_time: {}, paying_users: 0 })
+    await recomputeRecentFlows(db, summary)
+    expect(await row(day)).toMatchObject({ revenue_one_time: { USD: 1000 }, paying_users: 1 })
+  })
+
+  it('整段重算与并发写同一行冲突（40001）时整段重新取快照重试一次', async () => {
+    const day = '1997-12-15'
+    const summary = '1997-12-16'
+    await recomputeRecentFlows(db, summary)
+    const other = createDb(env.HYPERDRIVE)
+    const paused = pauseAfterRevenue(async (attempt) => {
+      if (attempt > 1) return
+      // 快照取定后，别的连接改了窗口里的一行并提交了一笔该日付款
+      await other.$client`update metrics_daily set total_users=42 where day=${day}`
+      await insertPayment(newId(), spaces.buyer, purchases.retry, at(day, 10), {
+        client: other.$client,
+      })
+    })
+    expect(await recomputeRecentFlows(paused.db, summary)).toBe(METRICS_RECOMPUTE_DAYS)
+    await other.close()
+    expect(paused.attempts()).toBe(2)
+    expect(await row(day)).toMatchObject({
+      total_users: 42,
+      revenue_one_time: { USD: 1000 },
+      paying_users: 1,
+    })
   })
 })
 

@@ -32,17 +32,17 @@
 `metrics_daily` 加列：`revenue_one_time`、`revenue_subscription`、`refunds_one_time`、`refunds_subscription`（jsonb，币种 → 最小单位，默认 `{}`）、`paying_users` int、`credits_granted` bigint、`cohort_activated` int、`cohort_paid` int（默认 0）、`metrics_version`（见决策 2）；`media_succeeded/failed` 开始写。新表 `metrics_cohort_weekly(cohort_week date, week_offset smallint, cohort_size int, retained int, data_through timestamptz, computed_at timestamptz)`，主键 `(cohort_week, week_offset)`。索引 `payment(paid_at)`、`payment_refund(created_at)`。
 
 口径：
-- 毛收入按 `payment.paid_at` 落在该 UTC 日；`kind='one_time'` 计一次性，`initial/renewal/adjustment` 计订阅。退款按 `payment_refund.created_at`，按原 payment 的 kind 归类；对账只更新了累计已退金额、明细未入库的差额（refunded_amount 减明细合计）记在该付款 updated_at 那天，明细到达时付款随之更新、差额归零。迟到的付款、退款与对账不逐条记录：每天汇总时把最近 35 个 UTC 日的可重算列（收入、退款、付款人数、发出积分、媒体成败）整段重算，每天一条短事务只写这些列，不碰 MRR 与付费空间，重复跑结果相同；最迟在事件到达后的下一轮汇总对读取方可见。已知限制：超过 35 天才到的事件（或差额暂记日已在 35 天外）不再回写旧日。日期上下界在代码里按 UTC 零点构造，不依赖数据库会话时区。媒体任务成败按 `finished_at` 归日，缺失时退回 `updated_at`。
+- 毛收入按 `payment.paid_at` 落在该 UTC 日；`kind='one_time'` 计一次性，`initial/renewal/adjustment` 计订阅。退款按 `payment_refund.created_at`，按原 payment 的 kind 归类；对账只更新了累计已退金额、明细未入库的差额（refunded_amount 减明细合计）记在该付款 updated_at 那天，明细到达时付款随之更新、差额归零。迟到的付款、退款与对账不逐条记录：每天汇总时把汇总日与此前共 35 个 UTC 日的可重算列（收入、退款、付款人数、发出积分、媒体成败）整段重算：整段在一个可重复读事务里，付款、退款、积分、媒体、付款人数各一条查询读完 35 天并按 UTC 日分组，再一条语句写回这些行（汇总日照常写全部列，其余天只写可重算列，不碰 MRR 与付费空间）；同一天的各指标、各天之间都出自同一快照，不会出现收入为空而付款人数为 1，也不会同一笔退款在两天各扣一次。与并发写冲突（40001）时整段重新取快照重试一次。重复跑结果相同；最迟在事件到达后的下一轮汇总对读取方可见。已知限制：超过 35 天才到的事件不再回写旧日；其中无明细的退款差额若已在 35 天外的某日扣过，明细在窗口内到达时会在明细日再扣一次（旧日不再重算），这笔退款在两天各扣一次、区间净收入偏低一次退款额，需人工核对时以订单现查为准。日期上下界在代码里按 UTC 零点构造，不依赖数据库会话时区。媒体任务成败按 `finished_at` 归日，缺失时退回 `updated_at`。
 - `paying_users`：该日有净实付（amount > refunded_amount）的去重用户；一次性取 purchase.user_id，订阅取空间现任 owner（已知限制：付款不记录入账时的所有者，空间转让后转让前的付款按新所有者统计，概况口径说明写明）。区间付款人数不能把每天相加，由 `readAdminDashboard` 对区间现算去重（只扫区间内 payment，有索引）。
 - `credits_granted`：credit_ledger 当日 delta > 0 的 grant/adjust 合计。
-- 漏斗按注册日存：`cohort_activated` = 该日注册用户中至今有过一次成功生成（ai_task succeeded、ai_message 助手 completed、ai_agent_turn completed）的人数；`cohort_paid` = 至今有过一次净实付的人数。每次汇总刷新近 180 天这两列并把 `funnel_through` 记为本次截止时间（90 天及其上一段，比较上期付费转化时两段截止时间相同）；某段有缺行或有行 `funnel_through` 为空（从没刷新过）时，该段转化为 null，不显示 0%。成功生成的时间优先取 ai_task.finished_at。各注册日人群互斥，区间直接求和，总控台跨站也能相加。
+- 漏斗按注册日存：`cohort_activated` = 该日注册用户中至今有过一次成功生成（ai_task succeeded、ai_message 助手 completed、ai_agent_turn completed）的人数；`cohort_paid` = 至今有过一次净实付的人数。每次汇总刷新近 180 天这两列并把 `funnel_through` 记为本次截止时间（90 天及其上一段，比较上期付费转化时两段截止时间相同）；本期与上期用同一个覆盖检查：有汇总数据以来的每一天都有行、`funnel_through` 都不为空且截止时间相同，上期还须与本期截止时间相同；缺一天、有行从没刷新过或截止时间不一致时，该段转化为 null，不显示 0%。成功生成的时间优先取 ai_task.finished_at。各注册日人群互斥，区间直接求和，总控台跨站也能相加。
 - 留存：ISO 周同期群，活跃 = 该周有 ai_task / ai_message(user) / ai_agent_turn / credit_ledger consume 任一记录。每次汇总重算近 12 个注册周 × 第 1–4 周，未过完的周不写行（页面留空）；四种活动先按用户与 UTC 周去重再与同期群汇总。概况显示最近 4 个已过完第 1 周的注册周，最早一行第 1–4 周都已过完，人数取留存表的同期群人数。
 
 备选：打开概况时现查漏斗和留存（Claude 初稿）。不选：每次打开要扫生成记录和账本，用户多了变慢；总控台跨站相加也要多一轮。汇总在已有的 03:00 触发器里做，不新增唤醒。
 
 ### 2. 历史在汇总任务里分批补齐
 
-`metrics_daily` 另加 `metrics_version smallint not null default 1`，新代码写入的行记为 2。每次汇总在算完前一天后，找近 90 天内版本小于 2 的行，从最早的开始补最多 31 天，只更新新列、media 两列和版本号（没有行的天按正常汇总补整行，MRR 与付费空间记 0 并在图上不画）。按 bulk-job 声明：每轮上限 31 天、最早优先、单轮时间防护；登记 docs/bulk-jobs.md。补满即停，无需人工操作。
+`metrics_daily` 另加 `metrics_version smallint not null default 1`，新代码写入的行记为 2。每次汇总在整段重算最近 35 天后，找近 90 天内版本小于 2 或缺行的天，从最早的开始补最多 31 天（35 天窗口内的天每轮都整段重算，31 天上限只约束窗口以前的首次回填），只更新新列、media 两列和版本号（没有行的天按正常汇总补整行，MRR 与付费空间记 0 并在图上不画）。按 bulk-job 声明：每轮上限 31 天、最早优先、单轮时间防护；登记 docs/bulk-jobs.md。补满即停，无需人工操作。
 
 备选：一次性回填脚本（Gemini 稿）。不选：衍生站跑在 Cloudflare 上，脚本要有人拿生产库连接串手跑，每个站都要做一次。
 
@@ -188,7 +188,7 @@ DataTable 增量：列 `sortKey?`、`hideOnMobile?`；表 `sort?`、`onSortChang
 
 - [后台语言拆工程波及所有后台文件] → 单独一个合并请求先合；守卫脚本防回退；全量 e2e；公开首页包体断言不变。
 - [插件契约破坏性改动] → 类型检查报错指向新栏目；docs/plugins.md 与升级说明给对照；模板发 MINOR。
-- [汇总任务变重] → 仍是每天一次：最近 35 天可重算列整段重算（每天几条走 paid_at、created_at 等索引的短查询），漏斗刷新近 180 天两个计数，留存只算 12 周并先按用户与周去重；首次补历史每轮 31 天并有时间防护；新增两个时间索引。上线后看一次 03:00 那轮的耗时。
+- [汇总任务变重] → 仍是每天一次：最近 35 天可重算列整段重算（一个快照、五条按日分组的查询，走 paid_at、退款 created_at、付款 updated_at、积分 created_at 与媒体 updated_at 索引），漏斗刷新近 180 天两个计数，留存只算 12 周并先按用户与周去重；首次补历史每轮 31 天并有时间防护；新增的时间索引随迁移 0032。上线后看一次 03:00 那轮的耗时。
 - [订单邮箱进入总控台] → `orders.list` 移出缓存并加测试；`metrics.dashboard` 不含个人信息。
 - [净收入为负的天] → 柱子从 0 画，悬停写明，口径在页脚说明。
 - [设计稿栏目与清单不一致] → 已定按清单做，设计师补改设计稿。

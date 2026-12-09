@@ -98,7 +98,7 @@ export const CORE_JOBS = {
     safety: {
       kind: 'none',
       reason:
-        '只覆盖写自身的汇总表 metrics_daily 与 metrics_cohort_weekly：汇总前一日，并按最早优先每轮最多补算 31 天历史（数据库时钟偏差 ≤5 分钟才补）',
+        '只覆盖写自身的汇总表 metrics_daily 与 metrics_cohort_weekly：汇总前一日并整段重算最近 35 天可重算列，35 天以前的历史按最早优先每轮最多补算 31 天（数据库时钟偏差 ≤5 分钟才补）',
     },
   },
   'operations-heartbeat': {

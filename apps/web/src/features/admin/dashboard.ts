@@ -216,15 +216,28 @@ export async function readAdminDashboard(
 
   const registered = sum(current, (row) => row.registrations)
   const paid = sum(current, (row) => row.cohortPaid)
-  // 漏斗没刷新过的行（funnel_through 为空）付款人数还是默认 0，这一段的转化不可信，返回 null
-  const funnelReady = (period: MetricsDaily[]) => period.every((row) => row.funnelThrough !== null)
-  const conversionNow = funnelReady(current) ? ratio(paid, registered) : null
-  // 上期有缺行（有汇总数据以来的某天没有行）时注册数不全，比例不可比，返回 null
-  const previousComplete =
-    !first ||
-    daysBetween(previousFrom, addDays(from, -1)).every((day) => day < first || byDay.has(day))
+  // 付费转化只在整段可信时给值：有汇总数据以来的每一天都有行、都刷新过漏斗（funnel_through
+  // 非空），且是同一次刷新（截止时间相同）。缺一天注册数不全，没刷新过的行付款人数还是默认 0，
+  // 截止时间不同的两段付款统计到的时间不一样，都返回 null。
+  const funnelMark = (start: string, finish: string) => {
+    const marks = new Set<number>()
+    for (const day of daysBetween(start, finish)) {
+      if (first && day < first) continue
+      const through = byDay.get(day)?.funnelThrough
+      if (!through) return null
+      marks.add(through.getTime())
+    }
+    return marks.size > 1 ? null : { through: [...marks][0] }
+  }
+  const markNow = funnelMark(from, end)
+  const markBefore = funnelMark(previousFrom, addDays(from, -1))
+  const conversionNow = markNow ? ratio(paid, registered) : null
   const conversionBefore =
-    previousComplete && funnelReady(previous)
+    markNow &&
+    markBefore &&
+    (markNow.through === undefined ||
+      markBefore.through === undefined ||
+      markNow.through === markBefore.through)
       ? ratio(
           sum(previous, (row) => row.cohortPaid),
           sum(previous, (row) => row.registrations),

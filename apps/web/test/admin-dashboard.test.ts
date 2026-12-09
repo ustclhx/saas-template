@@ -148,6 +148,31 @@ describe('readAdminDashboard', () => {
     }
   })
 
+  it('本期缺一天时本期与上期付费转化都为缺值', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    await sql`delete from metrics_daily where day = '2003-06-27'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.paidConversion).toMatchObject({ value: null, previous: null, delta: null })
+    } finally {
+      await insertDay('2003-06-27')
+    }
+  })
+
+  it('漏斗完成标记的截止时间不一致时转化为缺值', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    const earlier = new Date(now.getTime() - DAY).toISOString()
+    await sql`update metrics_daily set funnel_through = ${earlier} where day = '2003-06-18'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: null, delta: null })
+      await sql`update metrics_daily set funnel_through = ${earlier} where day = '2003-06-27'`
+      expect((await readAdminDashboard(db, { range: 7 }, now)).kpis.paidConversion.value).toBeNull()
+    } finally {
+      await sql`update metrics_daily set funnel_through = ${now.toISOString()} where day in ('2003-06-18','2003-06-27')`
+    }
+  })
+
   it('没有任何汇总时全部为 0 或空，不抛错', async () => {
     const empty = await readAdminDashboard(db, {}, new Date('1970-03-01T00:00:00Z'))
     expect(empty).toMatchObject({
