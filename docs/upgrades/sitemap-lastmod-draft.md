@@ -44,7 +44,7 @@ PATCH，兼容。站点地图的每个内容页现在带 `<lastmod>`，取内容
 ## 验证
 
 1. 打开生产 `/sitemap.xml`（各语言页面都在这一张里）：法律页、答案页、博客文章的 `<url>` 带 `<lastmod>`，写了 `updatedAt` 的文档也带、没写的文档不带；首页、列表页、标签页没有。
-2. 改一篇文章正文并更新 `updatedAt` 后发版，IndexNow 提交步骤日志显示 `1 updated`。
+2. 挑一篇站点地图里已带 `<lastmod>` 的博客文章（模板默认不开文档，用博客验证），把它 frontmatter 的 `updatedAt` 改成与当前 `<lastmod>` 不同的日期（没写过 `updatedAt` 的，填一个不同于 `date` 的日期）后发版，IndexNow 提交步骤日志显示 `1 updated`。
 
 ## 回滚
 

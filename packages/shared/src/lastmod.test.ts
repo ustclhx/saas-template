@@ -15,4 +15,12 @@ describe('站点地图 lastmod', () => {
     expect(lastmodChanged('2026-12-09', '2026-12-09')).toBe(false)
     expect(lastmodChanged('2026-12-09', '2026-12-10')).toBe(true)
   })
+  it('小数秒按完整精度比较，不在毫秒处截断', () => {
+    expect(lastmodChanged('2026-12-09T00:00:00.0001Z', '2026-12-09T00:00:00.0002Z')).toBe(true)
+    expect(lastmodChanged('2026-12-09T00:00:00.5Z', '2026-12-09T08:00:00.500+08:00')).toBe(false)
+    expect(lastmodChanged('2026-12-09T00:00:00Z', '2026-12-09T00:00:00.000Z')).toBe(false)
+    expect(
+      lastmodChanged('2026-12-09T23:59:59.9999999-01:00', '2026-12-10T00:59:59.9999999Z'),
+    ).toBe(false)
+  })
 })
