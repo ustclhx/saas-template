@@ -7,6 +7,7 @@
 // 3. 站点文案（messages/、plugins/<id>/messages/）里没有 admin_ 开头的键；
 // 4. 后台文案的 en 与 zh 文件、键一一对应；
 // 5. 后台页面（后台路由与后台闭包里的 .tsx）不用 toISOString / toLocaleString 等直接显示时间，改用 formatDateTime。
+// 6. 后台列表的列名（键含 _col_）不写 UTC：列表时间都经 formatDateTime 按 admin.timeZone 显示。
 // 导入按语法树解析（scripts/check-deps.mjs），单双引号、单条文案导入、export from、import() 都算。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -413,6 +414,15 @@ export function checkMessages(root) {
           )
       }
     }
+    for (const locale of ADMIN_LOCALES)
+      for (const file of jsonFiles(join(dir, locale))) {
+        const messages = JSON.parse(readFileSync(join(dir, locale, file), 'utf8'))
+        for (const [key, value] of Object.entries(messages))
+          if (key.includes('_col_') && typeof value === 'string' && /\bUTC\b/.test(value))
+            problems.push(
+              `${rel}/${locale}/${file}: 列名 ${key} 写了 UTC。后台列表时间经 formatDateTime 按 admin.timeZone 显示，去掉 UTC；该列确实按 UTC 显示时改用不带 _col_ 的键并在页面说明里写明`,
+            )
+      }
     for (const locale of readdirSync(dir))
       if (!ADMIN_LOCALES.includes(locale) && statSync(join(dir, locale)).isDirectory())
         problems.push(`${rel}/${locale}: 后台只有 en 与 zh 两种语言，删掉这个目录`)

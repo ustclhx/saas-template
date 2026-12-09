@@ -225,6 +225,22 @@ test('后台文案中英文的文件与键要一一对应，只有 en 与 zh', (
   assert.ok(problems.some((p) => /plugins\/demo\/messages-admin\/ja: 后台只有 en 与 zh/.test(p)))
 })
 
+test('后台列名不写 UTC，列表时间按站点时区显示', () => {
+  const root = project({
+    'plugins/demo/messages-admin/en/demo.json': {
+      demo_admin_col_published: 'Published (UTC)',
+      admin_from_utc: 'From (UTC)',
+    },
+    'plugins/demo/messages-admin/zh/demo.json': {
+      demo_admin_col_published: '发布时间',
+      admin_from_utc: '开始日期（UTC）',
+    },
+  })
+  const problems = checkMessages(root)
+  assert.equal(problems.length, 1, problems.join('\n'))
+  assert.match(problems[0], /en\/demo\.json: 列名 demo_admin_col_published 写了 UTC/)
+})
+
 test('后台页面不许直接用 toISOString / toLocaleString 显示时间，报错指向 formatDateTime', () => {
   const root = project({
     'apps/web/src/routes/admin/audit.tsx': `${ADMIN_M}import { Row } from '../../features/billing/admin-row.tsx'\nexport const a = (d) => d.toISOString()\nexport const e = (d) => d['toISOString']()\nexport const f = (d) => d[\`toLocaleString\`]()\nexport const g = (d) => d[key]()\n`,

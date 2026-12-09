@@ -15,7 +15,7 @@
   "studio_admin_col_title": "标题与提示词",
   "studio_admin_col_kind": "类型",
   "studio_admin_col_workspace": "空间",
-  "studio_admin_col_published": "发布时间（UTC）",
+  "studio_admin_col_published": "发布时间",
   "studio_admin_col_reports": "举报",
   "studio_admin_col_actions": "操作",
   "studio_admin_kind_image": "图片",
