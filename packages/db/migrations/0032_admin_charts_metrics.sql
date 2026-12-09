@@ -34,5 +34,5 @@ CREATE INDEX "payment_paid_at_idx" ON "payment" USING btree ("paid_at");--> stat
 CREATE INDEX "payment_refund_created_at_idx" ON "payment_refund" USING btree ("created_at");--> statement-breakpoint
 -- squawk-ignore require-concurrent-index-creation -- reason: drizzle 迁移在事务内执行无法 CONCURRENTLY；建索引仍要扫一遍 payment 全表（部分索引只存有退款的行），持 ShareLock 直到迁移事务提交，期间付款写入等待；36.5 万行样本构建约 64 毫秒
 CREATE INDEX "payment_refunded_updated_at_idx" ON "payment" USING btree ("updated_at") WHERE "payment"."refunded_amount" > 0;--> statement-breakpoint
--- squawk-ignore require-concurrent-index-creation -- reason: drizzle 迁移在事务内执行无法 CONCURRENTLY；建索引扫一遍 credit_ledger 全表，持 ShareLock 直到迁移事务提交，期间积分写入等待；200 万行样本构建约 92 毫秒。lock_timeout 5 秒只限制等锁，statement_timeout 30 秒限制每条语句，超时则整个迁移回滚、可重跑
+-- squawk-ignore require-concurrent-index-creation -- reason: drizzle 迁移在事务内执行无法 CONCURRENTLY；建索引扫一遍 credit_ledger 全表，持 ShareLock 直到迁移事务提交，期间积分写入等待；10 万行样本构建约 92 毫秒。lock_timeout 5 秒只限制等锁，statement_timeout 30 秒限制每条语句，超时则整个迁移回滚、可重跑
 CREATE INDEX "credit_ledger_type_created_at_idx" ON "credit_ledger" USING btree ("type","created_at");
