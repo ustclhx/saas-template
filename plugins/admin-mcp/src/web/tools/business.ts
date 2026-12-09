@@ -175,7 +175,7 @@ const metricsDashboard = defineAdminTool({
   name: 'metrics.dashboard',
   scope: 'admin:read',
   description:
-    'Read the admin overview for the last 7, 30, or 90 complete UTC days: key numbers with the previous period, daily (or weekly for 90 days) series, signup-to-payment funnel, weekly retention, and data freshness. Contains no emails or user IDs.',
+    'Read the admin overview for the last 7, 30, or 90 complete UTC days: key numbers with the previous period, daily (or weekly for 90 days) series, signup-to-payment funnel, weekly retention, and data freshness. A comparison (delta) is null when the previous period is zero or either period has missing or not-yet-backfilled days; funnel.activated and funnel.paid are null (not 0) until the funnel is verified for the whole range. Each series bucket also splits refunds into refundsOneTime and refundsSubscription. Contains no emails or user IDs.',
   input: dashboardInputSchema,
   params: { range: 'Number of days to cover: 7, 30, or 90. Defaults to 30.' },
   run: async ({ db }, input) => toolResult(await readAdminDashboard(db, input)),

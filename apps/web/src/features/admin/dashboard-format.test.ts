@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { m } from '../../paraglide-admin/messages.js'
 import type { DashboardBucket } from './dashboard.server.ts'
 import {
+  axisFormatter,
   bucketTitle,
   dashboardFooter,
   minusSign,
@@ -99,5 +100,15 @@ describe('minusSign', () => {
     expect(minusSign('-$20')).toBe('−$20')
     expect(minusSign('-20,00 €')).toBe('−20,00 €')
     expect(minusSign('$20')).toBe('$20')
+  })
+})
+
+describe('axisFormatter', () => {
+  it('纵轴用紧凑写法：20 亿级的数不写成十几位（390 宽 7 个日期不重叠）', () => {
+    expect(axisFormatter('en')(3_000_000_000)).toBe('3B')
+    expect(axisFormatter('zh')(3_000_000_000)).toBe('30亿')
+    expect(axisFormatter('en')(250)).toBe('250')
+    expect(axisFormatter('en', 'USD')(1_500)).toBe('$1.5K')
+    expect(axisFormatter('en', 'USD')(-20)).toBe('−$20')
   })
 })

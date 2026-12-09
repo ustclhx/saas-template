@@ -15,9 +15,18 @@ export const ANNOUNCEMENT_POLL_INTERVAL_MS = 60_000
 export function AnnouncementBanner({ initial, poll = true }: { initial: string; poll?: boolean }) {
   const [announcement, setAnnouncement] = useState(initial)
   // 根加载结果变了才覆盖；切换轮询不把已读到的新内容重置回打开时的值
-  useEffect(() => setAnnouncement(initial), [initial])
+  /** 最近一次读取或保存的序号：只认最新的，晚到的旧读取结果丢弃 */
+  const latest = useRef(0)
   useEffect(() => {
-    const onSaved = (event: Event) => setAnnouncement((event as CustomEvent<string>).detail)
+    latest.current += 1
+    setAnnouncement(initial)
+  }, [initial])
+  useEffect(() => {
+    const onSaved = (event: Event) => {
+      // 保存后作废已发出的读取：它们读到的可能是保存前的旧公告
+      latest.current += 1
+      setAnnouncement((event as CustomEvent<string>).detail)
+    }
     window.addEventListener(ANNOUNCEMENT_SAVED_EVENT, onSaved)
     return () => window.removeEventListener(ANNOUNCEMENT_SAVED_EVENT, onSaved)
   }, [])
@@ -26,9 +35,11 @@ export function AnnouncementBanner({ initial, poll = true }: { initial: string; 
     let active = true
     let timer: ReturnType<typeof setInterval> | undefined
     const refresh = () => {
+      latest.current += 1
+      const request = latest.current
       void getAnnouncement()
         .then((value) => {
-          if (active) setAnnouncement(value)
+          if (active && request === latest.current) setAnnouncement(value)
         })
         .catch(() => {
           // 服务端已记录读取失败；保留当前内容，下次时机再读取。
@@ -57,7 +68,8 @@ export function AnnouncementBanner({ initial, poll = true }: { initial: string; 
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [poll])
-  if (!announcement) return null
+  // 全空格视为没有公告，不渲染空白横幅
+  if (!announcement.trim()) return null
   return (
     <aside
       aria-label={m.site_announcement()}

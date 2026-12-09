@@ -33,10 +33,12 @@ export const saveAdminSettings = createServerFn({ method: 'POST' })
       })
       return {
         ok: false,
+        // 已经保存：带回规范化后的公告（输入校验已去掉首尾空白），页面横幅据此更新
+        announcement: data.announcement,
         error:
           'Settings were saved, but cache refresh failed. They will apply within about 60 seconds. Reload before editing again.',
       }
     }
     log.info('admin.settings_updated', { actorUserId: context.admin.id })
-    return { ok: true }
+    return { ok: true, announcement: data.announcement }
   })

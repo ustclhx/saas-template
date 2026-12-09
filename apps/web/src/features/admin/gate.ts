@@ -1,3 +1,4 @@
+import { log } from '@saas/shared/log'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { isAdminNotFound, requireAdmin } from './guard.ts'
 
@@ -7,6 +8,9 @@ import { isAdminNotFound, requireAdmin } from './guard.ts'
  * 路由自身的 `beforeLoad` 守卫虽然也返回 404，但路由器在执行它之前已经匹配到 `/admin` 路由，
  * SSR 输出的 head 与序列化的匹配状态里会出现该路由，与真正不存在的页面不同。这里把非 admin 的请求
  * 改写到一个不存在的路径，由应用渲染普通的 404 页面，响应与任何不存在的页面一致。
+ *
+ * 鉴权读不出（数据库或认证存储暂时连不上）时不在这里抛错：原样交给路由，后台路由自己的守卫会再查一次，
+ * 仍读不出时显示可重试的「暂时连不上」错误页（features/admin/unavailable.ts），鉴权保持闭合。
  *
  * 末尾带 `/` 的路径不在这里处理：路由器对所有路径都先 307 到去掉 `/` 的地址（不执行守卫），
  * 改写反而会让 `/admin/` 与其他路径表现不同。
@@ -29,7 +33,10 @@ export async function gateAdminRequest(request: Request, runtime: WebRuntime): P
     await requireAdmin({ auth, db, headers: request.headers })
     return request
   } catch (error) {
-    if (!isAdminNotFound(error)) throw error
+    if (!isAdminNotFound(error)) {
+      log.warn('admin.gate_unavailable', { error })
+      return request
+    }
     return new Request(new URL(NOT_FOUND_PATH, url), request)
   }
 }

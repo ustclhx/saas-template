@@ -61,12 +61,14 @@ interface AdminDashboard {
     registrations: Kpi<number>; revenue: MoneyKpi; payingUsers: Kpi<number>
     paidConversion: Kpi<number | null>; creditsConsumed: Kpi<number>
   }                                // Kpi<T> = { value: T; previous: T; delta: number | null; spark: number[] }
+                                   // delta 为 null：上期为 0，或本期 / 上期缺汇总日（收入还要求行已补到新版本）
                                    // MoneyKpi = { value: Money; previous: Money; delta: Record<币种, number | null>; spark: Record<币种, number[]> }
   series: Array<{ start: string; end: string; registrations: number;
     revenueOneTime: Money; revenueSubscription: Money; refunds: Money;
+    refundsOneTime: Money; refundsSubscription: Money;   // refunds 按原付款类型拆开，收入图先从同类扣
     creditsConsumed: number; creditsGranted: number;
     generationsSucceeded: number; generationsFailed: number }>
-  funnel: { registered: number; activated: number; paid: number }
+  funnel: { registered: number; activated: number | null; paid: number | null } // 未在整段区间核实时后两步为 null，与付费转化同一口径
   retention: Array<{ cohortWeek: string; size: number; weeks: (number | null)[] }> // 最近 4 个已过完第 1 周的注册周，4 个比例
   mrr: Money                       // 当天快照，保留给悬停说明
   overage: { total: number; byModel: Record<string, number> }

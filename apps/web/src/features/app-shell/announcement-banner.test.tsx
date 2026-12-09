@@ -67,6 +67,48 @@ describe('AnnouncementBanner', () => {
     expect(api.getAnnouncement).toHaveBeenCalledTimes(2)
   })
 
+  it('保存时作废已发出的读取：旧公告晚到不覆盖刚保存的内容', async () => {
+    let resolveOld: (value: string) => void = () => {}
+    api.getAnnouncement.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveOld = resolve
+      }),
+    )
+    render(<AnnouncementBanner initial="旧公告" poll={false} />)
+    // 回到前台发出读取，尚未返回
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(api.getAnnouncement).toHaveBeenCalledTimes(1)
+    act(() => publishAnnouncement('刚保存的'))
+    await act(async () => resolveOld('旧公告'))
+    expect(screen.getByRole('status').textContent).toBe('刚保存的')
+  })
+
+  it('先发出的读取晚于后发出的读取返回时只认后一个', async () => {
+    const pending: ((value: string) => void)[] = []
+    api.getAnnouncement.mockImplementation(
+      () => new Promise<string>((resolve) => pending.push(resolve)),
+    )
+    render(<AnnouncementBanner initial="" poll={false} />)
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await act(async () => pending[1]?.('新'))
+    await act(async () => pending[0]?.('旧'))
+    expect(screen.getByRole('status').textContent).toBe('新')
+  })
+
+  it('全空格公告视为没有公告，不渲染横幅', () => {
+    render(<AnnouncementBanner initial="   " poll={false} />)
+    expect(screen.queryByRole('status')).toBeNull()
+    act(() => publishAnnouncement('有内容'))
+    expect(screen.getByRole('status').textContent).toBe('有内容')
+    act(() => publishAnnouncement(''))
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('直接打开后台页面时用根加载的公告，不额外读取', async () => {
     render(<AnnouncementBanner initial="已有公告" poll={false} />)
     await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))

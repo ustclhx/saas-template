@@ -5,6 +5,7 @@ import {
   fixtureDb,
   hydrated,
   message,
+  refuseDatabaseConnections,
   register,
   simulateClientIp,
 } from './fixtures.ts'
@@ -343,9 +344,33 @@ test('指标读取失败时只有指标区块报错，可重试；侧栏与公�
   await expect(kpi(page, 'admin_dashboard_registrations')).toBeVisible()
 })
 
-test('后台鉴权读取失败（数据库不可达）时显示可重试的错误页，恢复后重试回到概况', async ({
-  page,
-}) => {
+test('数据库拒绝连接时直接打开后台是可重试的 503 错误页，恢复后重试回到概况', async ({ page }) => {
+  test.slow()
+  await admin(page)
+  const restore = await refuseDatabaseConnections()
+  let restored = false
+  try {
+    const response = await page.goto('/admin?range=7')
+    expect(response?.status()).toBe(503)
+    await expect(
+      page.getByRole('heading', { name: message('marketing_unavailable_title') }),
+    ).toBeVisible()
+    await expect(page.getByText(message('marketing_unavailable_body'))).toBeVisible()
+    // 鉴权闭合：不渲染任何后台内容
+    await expect(page.locator('[data-slot="kpi-card"]')).toHaveCount(0)
+    await hydrated(page)
+    await restore()
+    restored = true
+    await page.getByRole('button', { name: message('marketing_error_retry') }).click()
+    // 重试重新核验管理员并读取概况，机器繁忙时可能要十几秒
+    await expect(kpi(page, 'admin_dashboard_registrations')).toBeVisible({ timeout: 30_000 })
+    await expect(page).toHaveURL(/\/admin\?range=7$/)
+  } finally {
+    if (!restored) await restore()
+  }
+})
+
+test('后台内导航时鉴权读取失败显示可重试的错误页，恢复后重试回到概况', async ({ page }) => {
   test.slow()
   await admin(page)
   await page.goto('/admin/audit')
@@ -358,7 +383,9 @@ test('后台鉴权读取失败（数据库不可达）时显示可重试的错�
     return route.continue()
   })
   await page.getByRole('link', { name: adminMessage('admin_overview'), exact: true }).click()
-  await expect(page.getByRole('heading', { name: message('marketing_error_title') })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: message('marketing_unavailable_title') }),
+  ).toBeVisible()
   fail = false
   await page.getByRole('button', { name: message('marketing_error_retry') }).click()
   await expect(kpi(page, 'admin_dashboard_registrations')).toBeVisible()

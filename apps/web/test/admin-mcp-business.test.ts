@@ -327,6 +327,44 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
     })
   })
 
+  it('漏斗未核实时概况的后两步为 null（不是 0），调用方按缺值处理', async () => {
+    const migrator = createAdminTestDb('migrator')
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
+    // 区间内一行没刷新过漏斗（funnel_through 为空）：后两步与付费转化都不能当 0
+    const [row] = await migrator
+      .insert(metricsDaily)
+      .values({
+        day: yesterday,
+        registrations: 3,
+        totalUsers: 3,
+        totalWorkspaces: 3,
+        paidWorkspaces: 0,
+        mrrByCurrency: {},
+        creditsConsumed: 0,
+        overageAbsorbed: 0,
+        overageByModel: {},
+        textCompleted: 0,
+        textFailed: 0,
+        textAborted: 0,
+        dataThrough: new Date(),
+      })
+      .onConflictDoNothing()
+      .returning({ day: metricsDaily.day })
+    expect(row).toBeDefined()
+    try {
+      const dashboard = (await call('metrics.dashboard', { range: 7 })) as {
+        funnel: { registered: number; activated: number | null; paid: number | null }
+        kpis: { paidConversion: { value: number | null } }
+      }
+      expect(dashboard.funnel).toMatchObject({ activated: null, paid: null })
+      expect(dashboard.funnel.registered).toBeGreaterThanOrEqual(3)
+      expect(dashboard.kpis.paidConversion.value).toBeNull()
+    } finally {
+      await migrator.delete(metricsDaily).where(eq(metricsDaily.day, yesterday))
+      await migrator.$client.end()
+    }
+  })
+
   it('只读令牌可取概况数据与待处理计数，概况与后台同一份且不含邮箱和用户编号', async () => {
     const dashboard = await call('metrics.dashboard', { range: 30 })
     expect(dashboard).toEqual(

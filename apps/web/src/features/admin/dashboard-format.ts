@@ -92,6 +92,19 @@ export function bucketTitle(
 /** 负数用数学减号「−」，与涨跌「−20%」一致（Intl 输出的是连字符） */
 export const minusSign = (text: string) => text.replace(/^-/, '−').replace(/^(\D*)-/, '$1−')
 
+/**
+ * 图表纵轴的紧凑写法（「30亿」「3B」「$1.2K」）：纵轴文字短，窄屏上坐标区不被挤窄，7 个日期不重叠；
+ * 提示里仍写完整数字
+ */
+export function axisFormatter(locale: string, currency?: string) {
+  const format = new Intl.NumberFormat(locale, {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+    ...(currency && { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }),
+  })
+  return (value: number) => minusSign(format.format(value))
+}
+
 /** 后台时区里的日期（中文「12 月 9 日」，英文「Dec 9」）与「HH:mm」 */
 function zonedParts(date: Date, timeZone: string, locale: string) {
   const parts = Object.fromEntries(

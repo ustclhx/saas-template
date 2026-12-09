@@ -370,6 +370,23 @@ describe('StackedBarChart / DualLineChart', () => {
     expect(screen.getByText('empty-y')).toBeTruthy()
   })
 
+  it('纵轴用 formatAxis（紧凑写法），提示仍用 formatValue', () => {
+    const { container } = render(
+      <StackedBarChart
+        title="chart-axis"
+        alt="axis-alt"
+        emptyText="empty-axis"
+        series={[{ label: 'a' }]}
+        points={days([[2_000_000_000], [1]])}
+        formatValue={(value) => `full-${value}`}
+        formatAxis={(value) => `short-${value / 1e9}`}
+      />,
+    )
+    expect(container.querySelector('.sc-yaxis')?.textContent).toBe('short-3short-1.5short-0')
+    act(() => screen.getByRole('group', { name: 'axis-alt' }).focus())
+    expect(screen.getByRole('status').textContent).toContain('full-1')
+  })
+
   it('empty={false} 时柱高全为 0 也不显示空状态，仍可聚焦看提示（只有退款的日子）', () => {
     render(
       <StackedBarChart

@@ -1,5 +1,5 @@
 import { Badge, Button, Separator } from '@saas/ui'
-import { createFileRoute, Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { createFileRoute, isNotFound, Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { getAdminViewer } from '../../features/admin/admin.functions.ts'
 import {
@@ -16,6 +16,7 @@ import {
   StepUpRescueBanner,
   StepUpVerifiedChip,
 } from '../../features/admin/step-up/step-up-provider.tsx'
+import { ADMIN_UNAVAILABLE } from '../../features/admin/unavailable.ts'
 import { signOut as signOutClient } from '../../features/auth/auth-client.ts'
 import { useSignedInHint } from '../../features/i18n/signed-in.ts'
 import { m } from '../../paraglide-admin/messages.js'
@@ -26,7 +27,11 @@ import { m } from '../../paraglide-admin/messages.js'
 export const Route = createFileRoute('/admin')({
   // 后台语言由服务端解析、随管理员信息返回；在渲染后台文案前交给浏览器端运行时（不写 Cookie）
   beforeLoad: async () => {
-    const admin = await getAdminViewer()
+    // 非管理员仍是 404；鉴权读不出（数据库暂时连不上）时不进后台，显示可重试的错误页
+    const admin = await getAdminViewer().catch((error: unknown) => {
+      if (isNotFound(error)) throw error
+      throw new Error(ADMIN_UNAVAILABLE)
+    })
     applyAdminLocale(admin.locale)
     return { admin }
   },

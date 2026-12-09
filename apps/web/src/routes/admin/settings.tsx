@@ -78,8 +78,9 @@ function Settings() {
           : (result.error ?? m.admin_save_failed()),
       )
       await router.invalidate()
-      // 根加载读到的可能还是缓存里的旧公告，保存成功后横幅直接用新内容
-      if (result.ok) publishAnnouncement(announcement)
+      // 保存成功后横幅直接用服务端规范化后的公告（全空格即为空、横幅消失），不等缓存
+      if ('announcement' in result && typeof result.announcement === 'string')
+        publishAnnouncement(result.announcement)
     } catch {
       setMessage(m.admin_save_unavailable_enter_valid_domains_no_email_addresses())
     } finally {

@@ -111,6 +111,31 @@ export function fixtureDb() {
   ) => Database['$client']
   return postgres(env.DATABASE_URL, { max: 1 })
 }
+/**
+ * 让本 worktree 的隔离库拒绝一切新连接并断开现有连接（模拟数据库不可达），返回恢复函数。
+ * 用本地数据库容器的超级用户（infra/local/docker-compose.yml 的 postgres/postgres），可用 E2E_PG_SUPERUSER_URL 覆盖。
+ */
+export async function refuseDatabaseConnections() {
+  if (!env.DATABASE_URL || !new URL(env.DATABASE_URL).pathname.startsWith('/saas_wt_'))
+    throw new Error('Refusing connections requires an isolated worktree DATABASE_URL')
+  const app = new URL(env.DATABASE_URL)
+  const name = app.pathname.slice(1)
+  const admin = new URL(
+    env.E2E_PG_SUPERUSER_URL || 'postgres://postgres:postgres@localhost/postgres',
+  )
+  admin.host = app.host
+  const postgres = require('postgres') as (
+    url: string,
+    options: { max: number },
+  ) => Database['$client']
+  const sql = postgres(admin.toString(), { max: 1 })
+  await sql`alter database ${sql(name)} allow_connections false`
+  await sql`select pg_terminate_backend(pid) from pg_stat_activity where datname = ${name}`
+  return async () => {
+    await sql`alter database ${sql(name)} allow_connections true`
+    await sql.end()
+  }
+}
 /** Paid-period fixture admits members without contacting a payment platform. */
 export async function seedWorkspaceSeats(slug: string) {
   const sql = fixtureDb()

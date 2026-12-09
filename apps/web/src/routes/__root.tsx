@@ -1,5 +1,10 @@
 import { themeInitScript } from '@saas/ui'
-import { createRootRoute, Outlet, useRouterState } from '@tanstack/react-router'
+import {
+  createRootRoute,
+  type ErrorComponentProps,
+  Outlet,
+  useRouterState,
+} from '@tanstack/react-router'
 import { getAnnouncement } from '../features/admin/settings-announcement.functions.ts'
 import { ProductAnalytics } from '../features/analytics/analytics.tsx'
 import { analyticsHeadScripts } from '../features/analytics/head.ts'
@@ -71,7 +76,7 @@ export const Route = createRootRoute({
  * 根路由自身出错时（beforeLoad / loader / 渲染）会替换整个 RootComponent，这里补上 HTML 外壳，
  * 仍显示带站点导航的错误界面而不是框架默认错误页（public-site-availability）。
  */
-function RootErrorComponent() {
+function RootErrorComponent({ error }: ErrorComponentProps) {
   const context = useRouterState({
     select: (state) =>
       state.matches[0]?.context as
@@ -84,7 +89,7 @@ function RootErrorComponent() {
       htmlAttributes={context?.htmlAttributes ?? {}}
       lang={context?.documentLang}
     >
-      <RootError />
+      <RootError error={error} />
     </RootDocument>
   )
 }

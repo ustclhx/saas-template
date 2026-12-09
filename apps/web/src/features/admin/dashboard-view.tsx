@@ -26,6 +26,7 @@ import type {
 } from './dashboard.server.ts'
 import {
   at,
+  axisFormatter,
   bucketTitle,
   currenciesOf,
   DAY_MS,
@@ -210,6 +211,13 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
   const vs = m.admin_dashboard_vs_previous()
   const none = m.admin_dashboard_none()
   const { kpis } = dashboard
+  const axisNumber = axisFormatter(locale)
+  const axisMoney = axisFormatter(locale, currency)
+  // 数字卡的值到百万级时用紧凑写法（「93.7亿」「$1750万」）：390 宽卡片里长数字会在中间折行；提示里仍写完整数字
+  const BIG = 1_000_000
+  const big = (value: number) => (Math.abs(value) >= BIG ? axisNumber(value) : number(value))
+  const bigMoney = (major: number, digits?: number) =>
+    Math.abs(major) >= BIG ? axisMoney(major) : money(major, digits)
   /** 较上期以共享读取的 delta 为准：它为 null（上期为 0、任一期缺值或数据不全）时显示「—」 */
   const deltaOf = (
     kpi: Pick<Kpi<number | null>, 'value' | 'previous' | 'delta'>,
@@ -274,7 +282,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
               {m.admin_dashboard_registrations_hint()}
             </MetricHint>
           }
-          value={number(kpis.registrations.value)}
+          value={big(kpis.registrations.value)}
           deltaLabel={vs}
           delta={deltaOf(kpis.registrations)}
           noDelta={none}
@@ -290,7 +298,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
               ) : null}
             </MetricHint>
           }
-          value={money(
+          value={bigMoney(
             revenueValue / factor,
             Math.abs(revenueValue / factor) >= 1000 ? 0 : undefined,
           )}
@@ -306,7 +314,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
               {m.admin_dashboard_paying_users_hint()}
             </MetricHint>
           }
-          value={number(kpis.payingUsers.value)}
+          value={big(kpis.payingUsers.value)}
           deltaLabel={vs}
           delta={deltaOf(kpis.payingUsers)}
           noDelta={none}
@@ -345,7 +353,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
               ) : null}
             </MetricHint>
           }
-          value={number(kpis.creditsConsumed.value)}
+          value={big(kpis.creditsConsumed.value)}
           deltaLabel={vs}
           delta={deltaOf(kpis.creditsConsumed)}
           noDelta={none}
@@ -364,6 +372,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           series={[{ label: m.admin_dashboard_registrations() }]}
           points={points((row) => [row.registrations])}
           formatValue={number}
+          formatAxis={axisNumber}
           tooltip={(point) => (
             <div className="sc-tooltip-value">{people(point.values[0] ?? 0)}</div>
           )}
@@ -383,6 +392,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           ]}
           points={revenuePoints}
           formatValue={(value) => money(value, 0)}
+          formatAxis={axisMoney}
           tooltip={(point) => {
             const row = revenueRows.get(point)
             if (!row) return null
@@ -419,6 +429,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           ]}
           points={points((row) => [row.creditsConsumed, row.creditsGranted])}
           formatValue={number}
+          formatAxis={axisNumber}
         />
         <StackedBarChart
           title={m.admin_dashboard_generations()}
@@ -435,6 +446,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           }
           points={points((row) => [row.generationsSucceeded, row.generationsFailed])}
           formatValue={number}
+          formatAxis={axisNumber}
         />
         <FunnelCard
           title={m.admin_dashboard_funnel()}
