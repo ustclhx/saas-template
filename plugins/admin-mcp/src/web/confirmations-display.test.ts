@@ -1,5 +1,5 @@
-import { m } from '@web/paraglide/messages.js'
-import { baseLocale, overwriteGetLocale } from '@web/paraglide/runtime.js'
+import { m } from '@web/paraglide-admin/messages.js'
+import { baseLocale, overwriteGetLocale } from '@web/paraglide-admin/runtime.js'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AdminConfirmationView } from './confirmations.functions.ts'
 import { confirmationRows } from './confirmations-display.tsx'

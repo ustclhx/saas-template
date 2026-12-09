@@ -1,5 +1,5 @@
 import { AdminPage, panelClass } from '@web/features/admin/ui.tsx'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 
 // 待确认列表的加载骨架。pendingComponent 不在 TanStack 默认的按路由拆包范围内，会进入水合入口，
 // 因此单独成文件，不随列表页带入 DataTable 与列表逻辑。

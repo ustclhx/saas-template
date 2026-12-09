@@ -1,0 +1,8 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "site_announcement": "Site announcement",
+  "impersonation_stop_failed": "Unable to stop impersonating. Please try again.",
+  "impersonation_label": "Impersonation",
+  "impersonation_notice": "Impersonating {userEmail} · Administrator: {adminEmail}. Sensitive actions are disabled.",
+  "impersonation_stop": "Stop impersonating"
+}

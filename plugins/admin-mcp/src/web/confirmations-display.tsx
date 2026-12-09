@@ -1,6 +1,6 @@
 import type { BadgeColor } from '@saas/ui'
 import { adminMoney } from '@web/features/billing/admin-display.ts'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 import type { ReactNode } from 'react'
 import type { AdminConfirmationView } from './confirmations.functions.ts'
 

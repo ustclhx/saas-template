@@ -28,7 +28,7 @@ import {
   adminRefundStatusLabel,
 } from '../../../features/billing/admin-refund-messages.ts'
 import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
-import { m } from '../../../paraglide/messages.js'
+import { m } from '../../../paraglide-admin/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
 export const Route = createFileRoute('/admin/billing/refunds')({

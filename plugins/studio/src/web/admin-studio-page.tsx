@@ -23,8 +23,9 @@ import {
 import { useNavigate, useRouter } from '@tanstack/react-router'
 import { adminListPage, offsetOfPage } from '@web/features/admin/list.ts'
 import { AdminPage, adminTableLabels, formatDateTime, panelClass } from '@web/features/admin/ui.tsx'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 import { useEffect, useId, useMemo, useState } from 'react'
+import { adminRemovalReasonLabel } from './admin-removal-reason.ts'
 import { STUDIO_REVIEW_QUEUES, type StudioReviewQueue } from './admin-studio-queues.ts'
 import { studioMediaPath } from './media-url.ts'
 import {
@@ -33,11 +34,7 @@ import {
   moderateAdminStudioWork,
   moderateAdminStudioWorks,
 } from './moderation.functions.ts'
-import {
-  STUDIO_REMOVAL_REASONS,
-  type StudioRemovalReason,
-  studioRemovalReasonLabel,
-} from './removal-reason.ts'
+import { STUDIO_REMOVAL_REASONS, type StudioRemovalReason } from './removal-reason.ts'
 
 /**
  * 后台作品审核 `/admin/studio`（add-media-studio 任务 7.2 / 7.3，设计稿
@@ -277,7 +274,7 @@ export function AdminStudioPage({
             {row.moderation === 'removed' && row.removalReason ? (
               <span className="text-caption text-muted-foreground">
                 {m.studio_admin_removed_reason({
-                  reason: studioRemovalReasonLabel(row.removalReason),
+                  reason: adminRemovalReasonLabel(row.removalReason),
                 })}
               </span>
             ) : null}
@@ -647,12 +644,12 @@ function RemoveDialog({
             <SelectTrigger
               id={`${id}-reason`}
               placeholder={m.studio_admin_remove_reason_placeholder()}
-              valueLabel={reason ? studioRemovalReasonLabel(reason) : undefined}
+              valueLabel={reason ? adminRemovalReasonLabel(reason) : undefined}
             />
             <SelectContent>
               {STUDIO_REMOVAL_REASONS.map((value, index) => (
                 <SelectItem key={value} index={index} value={value}>
-                  {studioRemovalReasonLabel(value)}
+                  {adminRemovalReasonLabel(value)}
                 </SelectItem>
               ))}
             </SelectContent>

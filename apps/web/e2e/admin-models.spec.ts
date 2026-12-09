@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { expect, type Route, test } from '@playwright/test'
 import {
+  adminMessage,
   fixtureDb,
   grantStepUp,
   hydrated,
-  message,
   register,
   simulateClientIp,
 } from './fixtures.ts'
@@ -170,7 +170,7 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     await card
       .getByLabel('Copy parameters schema (JSON)', { exact: true })
       .fill(JSON.stringify(copiedSchema))
-    await card.getByLabel(message('admin_copy_key')).fill(`${key}-copy`)
+    await card.getByLabel(adminMessage('admin_copy_key')).fill(`${key}-copy`)
     await card.getByRole('button', { name: 'Copy model', exact: true }).click()
     const copy = page.getByRole('article', { name: `Model ${key}-copy` })
     await expect(copy).toBeVisible()

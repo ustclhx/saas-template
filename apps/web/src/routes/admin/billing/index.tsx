@@ -9,7 +9,7 @@ import {
 import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
 import { getAdminBilling } from '../../../features/billing/admin.functions.ts'
 import { adminMoney } from '../../../features/billing/admin-display.ts'
-import { m } from '../../../paraglide/messages.js'
+import { m } from '../../../paraglide-admin/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
 export const Route = createFileRoute('/admin/billing/')({

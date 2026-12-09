@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 import {
   adminRefundDoneMessage,
   adminRefundErrorMessage,

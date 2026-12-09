@@ -40,7 +40,7 @@ import {
   setAdminModelEnabled,
 } from '../../features/ai/admin-models.functions.ts'
 import { MODEL_DISPLAY_NAME_MAX_LENGTH } from '../../features/ai/admin-models.schema.ts'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 
 export const Route = createFileRoute('/admin/models')({
   validateSearch: (search: Record<string, unknown>) => adminListSearch(['kind', 'order'])(search),

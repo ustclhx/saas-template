@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 import { Route } from '../../routes/admin/models.tsx'
 import { fallbacksPayload, selectableFallbacks } from './admin-model-fallbacks.tsx'
 import type { getAdminModels } from './admin-models.functions.ts'

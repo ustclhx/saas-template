@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useState } from 'react'
 import { adminListSearch } from '../../features/admin/list.ts'
 import { getAdminMetrics } from '../../features/admin/metrics.functions.ts'
 import { AdminPage, EmptyState } from '../../features/admin/ui.tsx'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 
 export const Route = createFileRoute('/admin/metrics')({
   validateSearch: (search: Record<string, unknown>) => adminListSearch(['from', 'to'])(search),

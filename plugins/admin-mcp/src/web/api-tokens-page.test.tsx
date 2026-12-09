@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { m } from '@web/paraglide/messages.js'
-import { baseLocale, overwriteGetLocale } from '@web/paraglide/runtime.js'
+import { m } from '@web/paraglide-admin/messages.js'
+import { baseLocale, overwriteGetLocale } from '@web/paraglide-admin/runtime.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultTerm, sortTokens, tokenTerms } from './api-tokens.ts'
 import type { ApiTokensData } from './api-tokens-page.tsx'

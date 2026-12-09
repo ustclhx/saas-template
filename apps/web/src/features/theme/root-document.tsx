@@ -28,10 +28,13 @@ export function RootDocument({
   children,
   floatingControls,
   htmlAttributes,
+  lang,
 }: Readonly<{
   children: ReactNode
   floatingControls: boolean
   htmlAttributes?: Record<string, string>
+  /** 页面语言与站点语言不同时传入：后台页面用后台语言（features/i18n/document-lang.isomorphic.ts） */
+  lang?: string | undefined
 }>) {
   // 字体预加载（默认自托管 Inter 的拉丁子集，项目在 fonts.project.ts 替换或清空）：经 React 的资源提示输出，
   // React 把字体预加载排在样式表之前，浏览器尽早下载，缩短字体替换造成的版面跳动（写在 head links 里会被排到样式表之后）
@@ -43,7 +46,7 @@ export function RootDocument({
   useEffect(() => {
     document.documentElement.dataset.hydrated = ''
   }, [])
-  const locale = getLocale()
+  const locale = lang ?? getLocale()
   return (
     // lang 与 dir 跟随页面语言（multilingual-seo 决策 5）；dir 写在扩展属性之前，项目扩展
     // （html-attributes.ts）仍可按约定覆盖，lang 写在之后，不可覆盖

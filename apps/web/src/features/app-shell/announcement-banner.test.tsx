@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AnnouncementBanner } from './settings-announcement-banner.tsx'
+import { AnnouncementBanner } from './announcement-banner.tsx'
 
 const api = vi.hoisted(() => ({ getAnnouncement: vi.fn() }))
-vi.mock('./settings-announcement.functions.ts', () => api)
+vi.mock('../admin/settings-announcement.functions.ts', () => api)
 
 beforeEach(() => {
   vi.useFakeTimers()

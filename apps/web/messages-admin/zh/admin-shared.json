@@ -1,0 +1,14 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "common_cancel": "取消",
+  "subject_chat_loading": "正在加载对话…",
+  "subject_chat_feedback_reason_inaccurate": "不准确",
+  "subject_chat_feedback_reason_incomplete": "不完整",
+  "subject_chat_feedback_reason_no_source": "没引用原文",
+  "subject_chat_feedback_reason_too_long": "太长",
+  "theme_toggle_label": "主题",
+  "theme_light": "浅色",
+  "theme_dark": "深色",
+  "theme_system": "跟随系统",
+  "admin_language": "后台语言"
+}

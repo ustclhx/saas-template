@@ -1,5 +1,5 @@
 import type { WebPluginModule } from '@web/features/plugins/contract.ts'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 import { countAdminConfirmations } from './confirmations.functions.ts'
 
 // admin-mcp 的 web 入口：后台「运营」分组加入待确认列表（带数量，add-admin-step-up 任务 4.3）

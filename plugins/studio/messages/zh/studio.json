@@ -122,5 +122,11 @@
   "studio_delete_confirm": "删除",
   "studio_more_actions": "更多操作：{title}",
   "studio_work_actions": "作品操作：{title}",
-  "studio_publish_preview": "作品预览"
+  "studio_publish_preview": "作品预览",
+  "studio_removal_reason_copyright": "侵权",
+  "studio_removal_reason_sexual": "色情内容",
+  "studio_removal_reason_violence": "暴力内容",
+  "studio_removal_reason_hate": "仇恨言论",
+  "studio_removal_reason_spam": "垃圾信息",
+  "studio_removal_reason_other": "其他违规"
 }

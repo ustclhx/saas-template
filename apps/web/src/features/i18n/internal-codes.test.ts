@@ -6,11 +6,14 @@ import { describe, expect, it } from 'vitest'
 
 // 界面上不显示内部错误码（全大写加下划线，如 MEDIA_SUBMISSION_UNCERTAIN）：用户看不懂，也会露出实现细节。
 // #640 两次查出页面直接显示了库里的英文原因和内部错误码。两层检查：
-// 1. 文案文件（apps/web/messages、plugins/*/messages、邮件 messages.ts 的字符串）里不出现这类词；
+// 1. 文案文件（站点与后台文案：apps/web/messages(-admin)、plugins/*/messages(-admin)，以及邮件 messages.ts 的字符串）里不出现这类词；
 // 2. 页面 .tsx 里不把错误码（`.errorCode`、错误对象的 `.code`、变量 errorCode）直接放进 JSX 正文。
 // 已有的违规记在下面的欠账清单里（写明原因），只许减少；新代码一处也不许有。
 // 已知局限：第 2 层只看 JSX 正文里直接渲染的表达式（含三元、&&、模板字符串里的这些写法），
 // 经函数参数传进文案、拼进 toast 或 title 属性、换了别的变量名后再渲染的写法看不出来。
+
+// 站点文案与后台单独的中英文文案（messages-admin）
+const MESSAGE_DIRS = ['messages', 'messages-admin']
 
 const FIX = '改成本地化说明（m.xxx），不要把内部错误码显示给用户'
 const root = fileURLToPath(new URL('../../../../../', import.meta.url))
@@ -145,12 +148,12 @@ function jsxCodeLines(source: string, name = 'page.tsx'): number[] {
 describe('界面不显示内部错误码', () => {
   it('文案文件里没有全大写加下划线的内部码', () => {
     const offenders: string[] = []
-    const messageFiles = [
-      ...files(join(root, 'apps/web/messages'), (name) => name.endsWith('.json')),
+    const messageFiles = MESSAGE_DIRS.flatMap((dir) => [
+      ...files(join(root, 'apps/web', dir), (name) => name.endsWith('.json')),
       ...readdirSync(join(root, 'plugins')).flatMap((plugin) =>
-        files(join(root, 'plugins', plugin, 'messages'), (name) => name.endsWith('.json')),
+        files(join(root, 'plugins', plugin, dir), (name) => name.endsWith('.json')),
       ),
-    ]
+    ])
     for (const file of messageFiles) {
       const source = readFileSync(file, 'utf8')
       const messages = JSON.parse(source) as Record<string, unknown>
@@ -184,9 +187,9 @@ describe('界面不显示内部错误码', () => {
   })
 
   it('欠账清单里豁免的词仍然存在（删掉或改好后从清单移除）', () => {
-    const all = files(join(root, 'apps/web/messages'), (name) => name.endsWith('.json')).map(
-      (file) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>,
-    )
+    const all = MESSAGE_DIRS.flatMap((dir) =>
+      files(join(root, 'apps/web', dir), (name) => name.endsWith('.json')),
+    ).map((file) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)
     for (const [key, { words }] of COPY_DEBT) {
       const values = all.flatMap((messages) => strings(messages[key]))
       expect(values.length, `${key} 已不存在，从 COPY_DEBT 里删掉`).toBeGreaterThan(0)

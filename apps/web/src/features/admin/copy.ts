@@ -1,9 +1,6 @@
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 // 后台文案在访问时读取当前语言，避免跨请求共享已翻译的字符串。
 export const ADMIN_COPY = {
-  get title() {
-    return m.admin_admin()
-  },
   get heading() {
     return m.admin_admin()
   },

@@ -8,7 +8,7 @@ import {
 } from '../../../features/admin/list.ts'
 import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
 import { getAdminWorkspaces } from '../../../features/admin/workspaces.functions.ts'
-import { m } from '../../../paraglide/messages.js'
+import { m } from '../../../paraglide-admin/messages.js'
 
 export const Route = createFileRoute('/admin/workspaces/')({
   validateSearch: (search: Record<string, unknown>) => adminListSearch(['q', 'status'])(search),

@@ -2,6 +2,12 @@ import { Badge, Button, Separator } from '@saas/ui'
 import { createFileRoute, Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { getAdminViewer } from '../../features/admin/admin.functions.ts'
+import {
+  AdminLanguageMenu,
+  AdminThemeToggle,
+  useAdminDocumentLang,
+} from '../../features/admin/admin-preferences.tsx'
+import { applyAdminLocale } from '../../features/admin/apply-admin-locale.ts'
 import { ADMIN_COPY } from '../../features/admin/copy.ts'
 import { getAdminNavGroups } from '../../features/admin/nav.ts'
 import { getStepUpStatus } from '../../features/admin/step-up/step-up.functions.ts'
@@ -11,17 +17,19 @@ import {
   StepUpVerifiedChip,
 } from '../../features/admin/step-up/step-up-provider.tsx'
 import { signOut as signOutClient } from '../../features/auth/auth-client.ts'
-import { LanguageControls } from '../../features/i18n/language-controls.tsx'
 import { useSignedInHint } from '../../features/i18n/signed-in.ts'
-import { ThemeToggle } from '../../features/theme/theme-toggle.tsx'
-import { m } from '../../paraglide/messages.js'
-import { templateConfig } from '../../server/template-config.ts'
+import { m } from '../../paraglide-admin/messages.js'
 
 // 后台布局：守卫在 server function 中执行（requireFreshSession + admin 角色），
 // 不满足时整个 /admin/** 返回 404（tasks.md 5.1）。
 // 侧栏导航见 features/admin/nav.ts（add-admin-console tasks.md 1.3）。
 export const Route = createFileRoute('/admin')({
-  beforeLoad: async () => ({ admin: await getAdminViewer() }),
+  // 后台语言由服务端解析、随管理员信息返回；在渲染后台文案前交给浏览器端运行时（不写 Cookie）
+  beforeLoad: async () => {
+    const admin = await getAdminViewer()
+    applyAdminLocale(admin.locale)
+    return { admin }
+  },
   // 顶部验证状态、救援警示与导航计数；读取失败时降级为不显示，不影响后台页面
   // loader 不在 TanStack 默认的按路由拆包范围内：导航计数经 import() 加载，避免插件 server fn 进入所有页面的入口包
   loader: async () => {
@@ -31,13 +39,19 @@ export const Route = createFileRoute('/admin')({
     ])
     return { stepUp, navCounts }
   },
-  head: () => ({ meta: [{ title: ADMIN_COPY.title }] }),
+  // 标题用上下文里的后台语言显式翻译：水合时 head 早于后台布局设置浏览器端语言，不带语言会取成英文
+  head: ({ match }) => ({
+    meta: [{ title: m.admin_admin({}, { locale: match.context.admin.locale }) }],
+  }),
   component: AdminLayout,
 })
 
 function AdminLayout() {
   useSignedInHint()
   const { admin } = Route.useRouteContext()
+  // 水合时路由上下文来自服务端，不一定重新执行 beforeLoad：渲染前再设置一次（相同时不做事）
+  applyAdminLocale(admin.locale)
+  useAdminDocumentLang()
   const isLoading = useRouterState({ select: (state) => state.isLoading })
   const { stepUp, navCounts } = Route.useLoaderData()
   return (
@@ -91,8 +105,8 @@ function AdminLayout() {
             <div className="mt-auto flex flex-col gap-3">
               <Separator />
               <div className="flex flex-wrap items-center gap-2">
-                {templateConfig.i18n.enabled && <LanguageControls placement="inline" />}
-                <ThemeToggle />
+                <AdminLanguageMenu />
+                <AdminThemeToggle />
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button asChild variant="outline" size="sm">

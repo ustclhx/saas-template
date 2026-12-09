@@ -1,7 +1,20 @@
 import type { BadgeColor } from '@saas/ui'
 import { m } from '@web/paraglide/messages.js'
 import { getLocale } from '@web/paraglide/runtime.js'
-import { studioRemovalReasonLabel } from '../removal-reason.ts'
+import { removalReasonLabel, type StudioRemovalReasonLabels } from '../removal-reason.ts'
+
+const removalReasonLabels: StudioRemovalReasonLabels = {
+  copyright: m.studio_removal_reason_copyright,
+  sexual: m.studio_removal_reason_sexual,
+  violence: m.studio_removal_reason_violence,
+  hate: m.studio_removal_reason_hate,
+  spam: m.studio_removal_reason_spam,
+  other: m.studio_removal_reason_other,
+}
+
+/** 作者侧：原因码 → 当前语言的文字；不是原因码时原样返回 */
+export const studioRemovalReasonLabel = (reason: string) =>
+  removalReasonLabel(reason, removalReasonLabels)
 
 /** 作品在「我的作品」中的状态：未发布与已取消发布都算未公开；已下架优先于可见性。 */
 export type StudioWorkState = 'private' | 'pending' | 'approved' | 'hidden' | 'removed'

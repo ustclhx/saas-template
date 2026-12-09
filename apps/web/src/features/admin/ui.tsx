@@ -1,6 +1,6 @@
 import { cn, Label } from '@saas/ui'
 import type { ComponentProps, ReactNode } from 'react'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 import { ADMIN_COPY } from './copy.ts'
 
 /** 后台页面共用的布局、字段与展示小件；交互控件统一使用 @saas/ui。 */

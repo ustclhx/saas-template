@@ -259,12 +259,12 @@ async function confirmAdmin(page: Page) {
   }
 }
 
-// 后台标题随账号语言变化（账号语言优先于 Cookie），按所有语言的文案匹配，不要求管理员切换界面语言。
+// 后台标题随后台语言变化（后台语言切换 → 浏览器语言 → 英文），按中英文案匹配，不要求管理员切换界面语言。
 const overviewTitles = ['en', 'zh'].map(
   (locale) =>
     (
       JSON.parse(
-        readFileSync(new URL(`../../messages/${locale}/admin.json`, import.meta.url), 'utf8'),
+        readFileSync(new URL(`../../messages-admin/${locale}/admin.json`, import.meta.url), 'utf8'),
       ) as Record<string, string>
     ).admin_overview ?? '',
 )

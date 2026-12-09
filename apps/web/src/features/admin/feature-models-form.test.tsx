@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { m } from '../../paraglide/messages.js'
-import { baseLocale, overwriteGetLocale } from '../../paraglide/runtime.js'
+import { m } from '../../paraglide-admin/messages.js'
+import { baseLocale, overwriteGetLocale } from '../../paraglide-admin/runtime.js'
 import type { AdminFeatureModel } from './feature-models.ts'
 import { FeatureModelsForm } from './feature-models-form.tsx'
 

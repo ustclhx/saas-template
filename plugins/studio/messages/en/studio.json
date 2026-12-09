@@ -122,5 +122,11 @@
   "studio_delete_confirm": "Delete",
   "studio_more_actions": "More actions: {title}",
   "studio_work_actions": "Work actions: {title}",
-  "studio_publish_preview": "Work preview"
+  "studio_publish_preview": "Work preview",
+  "studio_removal_reason_copyright": "Copyright infringement",
+  "studio_removal_reason_sexual": "Sexual content",
+  "studio_removal_reason_violence": "Violent content",
+  "studio_removal_reason_hate": "Hate speech",
+  "studio_removal_reason_spam": "Spam",
+  "studio_removal_reason_other": "Other violation"
 }

@@ -1,7 +1,7 @@
 import { Badge, Button, Checkbox, cn, Label } from '@saas/ui'
 import { useRouter } from '@tanstack/react-router'
 import { type FormEvent, useEffect, useState } from 'react'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 import { saveAdminMediaProviders } from './media-providers.functions.ts'
 import type { AdminMediaProviderSetting } from './media-providers.ts'
 import { isStepUpCancelled } from './step-up/client.ts'

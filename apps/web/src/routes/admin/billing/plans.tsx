@@ -14,7 +14,7 @@ import {
   getAdminPlans,
   saveAdminPlanModels,
 } from '../../../features/billing/admin-plans.functions.ts'
-import { m } from '../../../paraglide/messages.js'
+import { m } from '../../../paraglide-admin/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
 export const Route = createFileRoute('/admin/billing/plans')({

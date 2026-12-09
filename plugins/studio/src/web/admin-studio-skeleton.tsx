@@ -1,5 +1,5 @@
 import { AdminPage, panelClass } from '@web/features/admin/ui.tsx'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 
 // 作品审核页的加载骨架。pendingComponent 会进入水合入口，单独成文件，不随审核页带入 DataTable。
 export function AdminStudioSkeleton() {
