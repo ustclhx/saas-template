@@ -30,7 +30,7 @@ plugins/<id>/
 | `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`rate_limit`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
 | `secrets` | 声明所需的密钥名称。实际值按环境配置。 |
 | `messages` | 文案目录，例如 `messages`。目录内使用 `<locale>/<feature>.json`。 |
-| `adminMessages` | 后台文案目录，例如 `messages-admin`。目录内固定 `en/`、`zh/` 两种语言，与站点开放的语言无关。插件后台页面（`routes/admin/**` 及其引用的模块）从 `@web/paraglide-admin/messages.js` 导入，不用站点文案；`adminNav` 的 `label` 同样取后台文案。 |
+| `adminMessages` | 后台文案目录，取值固定为 `'messages-admin'`（清单校验，其他值报错；有该目录却没声明时 `pnpm check` 报错）。目录内固定 `en/`、`zh/` 两种语言，与站点开放的语言无关。插件后台页面（`routes/admin/**` 及其引用的模块）从 `@web/paraglide-admin/messages.js` 导入，不用站点文案；`adminNav` 的 `label` 同样取后台文案。 |
 | `config` | 校验 `plugins.<id>` 的 Zod schema。省略时启用值填 `{}`。 |
 
 ## 扩展点

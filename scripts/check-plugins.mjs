@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { pluginsForTarget, resolvePlugins } from '@saas/config'
+import { PLUGIN_ADMIN_MESSAGES_DIR, pluginsForTarget, resolvePlugins } from '@saas/config'
 import { isMain } from './lib/is-main.mjs'
 import { loadPluginManifests, loadTemplateConfig, REPO_ROOT } from './plugins/plugins.mjs'
 import { parseJsonc } from './production/check-wrangler-envs.mjs'
@@ -25,6 +25,14 @@ function checkManifestPaths(loaded) {
       else if (kind === 'file' ? !info.isFile() : !info.isDirectory())
         problems.push(`${location} must be a ${kind}`)
     }
+    // 有后台文案目录却没声明时，构建不编译它，后台页面取不到这些文案
+    if (
+      !manifest.adminMessages &&
+      statSync(join(dir, PLUGIN_ADMIN_MESSAGES_DIR), { throwIfNoEntry: false })?.isDirectory()
+    )
+      problems.push(
+        `plugins/${manifest.id}/plugin.ts: has ${PLUGIN_ADMIN_MESSAGES_DIR}/ but does not declare adminMessages: '${PLUGIN_ADMIN_MESSAGES_DIR}'`,
+      )
   }
   return problems
 }

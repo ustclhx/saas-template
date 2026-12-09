@@ -2,7 +2,7 @@
 // 测试里不许写死界面文字：端到端（apps/web/e2e、plugins/*/e2e）与单元测试（*.test.ts / *.test.tsx）中的
 // 字符串字面量、模板字符串的固定开头、正则字面量的固定前缀，若与 messages/、messages-admin/ 的 en 或 zh 里任一文案值完全相同，
 // 或长度 ≥ 12 且是某条文案的开头，就报错。改文案时这些断言不会跟着变，只能等夜间检查发现。
-// 改法：单元测试用 m.<键>()，端到端用 e2e/fixtures.ts 的 message('<键>')（读文案文件）。
+// 改法：单元测试用 m.<键>()，端到端用 e2e/fixtures.ts 的 message('<键>')（站点）或 adminMessage('<键>')（后台）。
 //
 // 存量记在 check-test-copy.baseline.json（文件 → 写死的原文 → 次数；按原文记，生成项目去掉插件或语言后
 // 同一句可能对应到别的文案键，原文不变），只许减少：
@@ -334,8 +334,8 @@ export function run(root, { shrink = false, freeze = false } = {}) {
 
 function fixHint(hit) {
   return hit.params
-    ? `改用 m.${hit.key}({ …参数 })（单元测试）或 message('${hit.key}') 并替换其中的 {参数}（端到端，读文案文件）`
-    : `改用 m.${hit.key}()（单元测试）或 message('${hit.key}')（端到端，读文案文件）`
+    ? `改用 m.${hit.key}({ …参数 })（单元测试）或 message('${hit.key}') 并替换其中的 {参数}（端到端，读文案文件；后台文字用 adminMessage）`
+    : `改用 m.${hit.key}()（单元测试）或 message('${hit.key}')（端到端，读文案文件；后台文字用 adminMessage）`
 }
 
 if (isMain(import.meta.url)) {

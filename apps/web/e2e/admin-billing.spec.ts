@@ -4,10 +4,10 @@ import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import {
+  adminMessage,
   fixtureDb,
   grantStepUp,
   hydrated,
-  message,
   register,
   simulateClientIp,
 } from './fixtures.ts'
@@ -84,7 +84,7 @@ test('fresh platform admin can list and reject without payment credentials', asy
       })
       .toBe(true)
     await card.getByRole('button', { name: 'Reject refund' }).click()
-    await expect(card).toContainText(message('admin_refund_status_rejected'))
+    await expect(card).toContainText(adminMessage('admin_refund_status_rejected'))
     const [saved] =
       await sql`select status,reviewer_id,requested_amount,reason from refund_request where id=${id}`
     expect(saved).toMatchObject({

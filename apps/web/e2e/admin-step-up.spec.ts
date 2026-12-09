@@ -2,9 +2,9 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { fulfillWithStripeAvailable, requestData } from './billing-actions-helper.ts'
 import {
+  adminMessage,
   authEmailCount,
   fixtureDb,
-  message,
   PASSWORD,
   register,
   simulateClientIp,
@@ -109,7 +109,7 @@ test('部分退款：填写金额后被要求验证，邮箱验证码通过后�
       reviewNote: 'Partial refund after step-up',
     })
     // 离线环境没有支付平台：重试越过了重新验证，止于退款服务的平台检查（页面按错误码显示说明，不显示内部码）
-    await expect(card).toContainText(message('admin_refund_error_unavailable'))
+    await expect(card).toContainText(adminMessage('admin_refund_error_unavailable'))
     await expect(card.getByLabel('Partial amount (USD cents)')).toHaveValue('321')
     const [verified] =
       await sql`select meta->>'method' as method from audit_log where actor_user_id=${admin.userId} and action='admin.step_up.verified'`

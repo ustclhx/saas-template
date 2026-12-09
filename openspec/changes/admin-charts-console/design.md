@@ -80,9 +80,9 @@ interface AdminDashboard {
 
 新工程 `apps/web/admin.inlang`，语言固定 `['en','zh']`、基准 en，产物 `src/paraglide-admin/`。核心后台文案从 `messages/{en,zh}/admin*.json` 移到 `messages-admin/{en,zh}/`；插件后台文案移到 `plugins/<id>/messages-admin/{en,zh}/`（studio-admin、admin-mcp、admin-mcp-confirmations）。后台用到的通用文案（common、theme、errors 中后台页面实际引用的键）复制成后台工程里的键，不跨工程引用。
 
-语言解析（请求中间件，对 `/admin/*` 以及来自后台页面的服务端调用）：cookie `admin_locale` → `Accept-Language` 中第一个 en 或 zh*（zh 任何变体 → zh）→ en。后台语言切换只写 cookie，不改 `user.locale`。后台响应 `Cache-Control: private, no-store` 并 `Vary: Cookie, Accept-Language`。
+语言解析（请求中间件，对 `/admin/*` 以及来自后台页面的服务端调用）：cookie `admin_locale` → `Accept-Language` 按权重取第一个 en 或 zh*（zh 任何变体 → zh；权重为 0 的跳过）→ en。只在服务端解析（`features/admin/admin-locale.ts`），结果随后台布局的管理员信息交给浏览器，浏览器不自行推断；只有管理员在后台语言切换中主动选择时才写 cookie，首次打开不写，不改 `user.locale`。服务端首屏按后台语言输出 `<html lang>`。后台响应 `Cache-Control: private, no-store` 并 `Vary: Cookie, Accept-Language`。
 
-守卫：新增 `scripts/check-admin-copy.mjs`（接入 `pnpm check`）：`routes/admin/**`、`features/admin/**`、插件后台页面只许导入 `paraglide-admin`；公开工程的 messages 里不许出现 `admin_` 前缀的键。测试 `message('<键>')` 的 e2e 帮助函数按键前缀查对应工程。
+守卫：新增 `scripts/check-admin-copy.mjs`（接入 `pnpm check`）：`routes/admin/**`、`features/admin/**`、插件后台页面只许导入 `paraglide-admin`；公开工程的 messages 里不许出现 `admin_` 前缀的键；导入按语法树解析，公开入口（站点路由、根布局、客户端入口）沿 import 走到引用后台文案的模块也报错，第 5 批前的临时例外（插件 `web.ts` 菜单名）单独登记。e2e 站点文字用 `message('<键>')`，后台文字用 `adminMessage('<键>')`（缺省英文），不按前缀猜工程。插件后台文案目录固定为 `messages-admin`。
 
 备选：把 zh 编进公开工程、只在路由层区分（Gemini 稿）。不选：每个文案函数都会带上 zh，公开页包体变大（玄学首页 JS 余量约 300 字节），而且路由、预渲染、站点地图、邮件语言校验都要分两套语言列表。
 

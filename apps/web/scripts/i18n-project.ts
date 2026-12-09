@@ -28,13 +28,12 @@ const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
 /**
  * 后台单独一个 Paraglide 工程（admin-charts-console 决策 4）：语言固定中英文，与站点前台的语言列表、
  * 多语言开关无关；文案在 messages-admin/ 与启用插件的 messages-admin/，产物 src/paraglide-admin（已 gitignore）。
- * 语言按 Cookie `admin_locale`（后台语言切换写入）→ 浏览器语言（任何中文变体都用中文）→ 英文。
+ * 语言由服务端解析（src/features/admin/admin-locale.ts），浏览器端按服务端交来的结果设置，运行时只用全局变量。
  */
 export const ADMIN_I18N = {
   locales: ['en', 'zh'],
   defaultLocale: 'en',
 } as const satisfies I18nConfig
-export const ADMIN_LOCALE_COOKIE = 'admin_locale'
 const ADMIN_MESSAGES = 'messages-admin'
 // settings.json 中的相对路径以 project.inlang 的上级目录为基准；文案格式插件从本地加载，构建不依赖 CDN
 const MESSAGE_FORMAT_PLUGIN = './node_modules/@inlang/plugin-message-format/dist/index.js'
@@ -122,14 +121,16 @@ export function writeAdminInlangProject(root = WEB_ROOT, adminDirs: readonly str
   writeFileSync(path, content)
 }
 
-/** 后台工程的编译选项：不进 URL，按 Cookie → 浏览器语言 → 英文 */
+/**
+ * 后台工程的编译选项：不进 URL。服务端按请求的存储取语言；浏览器端只用全局变量（后台布局按服务端解析结果设置），
+ * 不用 Paraglide 的 cookie / preferredLanguage 策略：它们会在首次取语言时把浏览器推断写进 Cookie。
+ */
 export function adminParaglideOptions(root = WEB_ROOT): CompilerOptions {
   return {
     project: join(root, 'admin.inlang'),
     outdir: join(root, 'src/paraglide-admin'),
     emitTsDeclarations: true,
-    strategy: ['cookie', 'preferredLanguage', 'baseLocale'],
-    cookieName: ADMIN_LOCALE_COOKIE,
+    strategy: ['globalVariable', 'baseLocale'],
   }
 }
 
@@ -270,6 +271,32 @@ export function formatMissingMessages(
 }
 
 /**
+ * dev 时后台文案目录的文件事件处理：新增或删除文案文件先重写后台工程的文案路径配置（settings.json），
+ * 再编译；编译串行，前一次没完成时排队，避免两次编译同时写 src/paraglide-admin。返回本次排队的编译。
+ */
+export function adminMessagesWatcher(
+  root: string,
+  adminDirs: readonly string[],
+  compileAdmin: () => Promise<unknown>,
+  onError: (error: unknown) => void,
+): (event: 'add' | 'change' | 'unlink', file: string) => Promise<void> {
+  const dirs = [join(root, ADMIN_MESSAGES), ...adminDirs]
+  let queue: Promise<void> = Promise.resolve()
+  return (event, file) => {
+    if (!file.endsWith('.json') || !dirs.some((dir) => file.startsWith(dir))) return queue
+    queue = queue.then(async () => {
+      try {
+        if (event !== 'change') writeAdminInlangProject(root, adminDirs)
+        await compileAdmin()
+      } catch (error) {
+        onError(error)
+      }
+    })
+    return queue
+  }
+}
+
+/**
  * Vite 插件：生成 inlang 项目后交给 Paraglide 编译；构建开始时在日志中列出缺失的文案。
  * `api.compile()` 供不经过 vite dev / build 的场景（typecheck 前生成 src/paraglide）使用。
  */
@@ -315,13 +342,11 @@ export function i18nMessages({
         // 用 Vite 自己的文件监听（随服务器关闭），后台文案改动后重编
         const dirs = [join(WEB_ROOT, ADMIN_MESSAGES), ...adminDirs]
         server.watcher.add(dirs)
-        const onChange = (file: string) => {
-          if (!file.endsWith('.json') || !dirs.some((dir) => file.startsWith(dir))) return
-          compileAdmin().catch((error: unknown) =>
-            server.config.logger.error(`[i18n:admin] ${String(error)}`),
-          )
-        }
-        for (const event of ['add', 'change', 'unlink'] as const) server.watcher.on(event, onChange)
+        const onEvent = adminMessagesWatcher(WEB_ROOT, adminDirs, compileAdmin, (error) =>
+          server.config.logger.error(`[i18n:admin] ${String(error)}`),
+        )
+        for (const event of ['add', 'change', 'unlink'] as const)
+          server.watcher.on(event, (file: string) => onEvent(event, file))
       },
       buildStart() {
         // client 与 ssr 两个环境各触发一次 buildStart，只报告一次

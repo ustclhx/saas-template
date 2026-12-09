@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkAdminCopy, checkImports, checkMessages } from './check-admin-copy.mjs'
+import {
+  checkAdminCopy,
+  checkImports,
+  checkMessages,
+  TEMPORARY_SITE_EXCEPTIONS,
+} from './check-admin-copy.mjs'
 
 function project(files) {
   const root = mkdtempSync(join(tmpdir(), 'admin-copy-'))
@@ -57,6 +62,52 @@ test('站点代码不许引用后台文案；插件入口与测试除外', () =>
     problems.map((p) => p.split(':')[0]),
     ['apps/web/src/routes/__root.tsx'],
   )
+})
+
+test('双引号与单条文案导入同样识别（按语法树解析）', () => {
+  const root = project({
+    'apps/web/src/routes/admin/a.tsx': 'import { m } from "../../paraglide/messages.js"\n',
+    'apps/web/src/routes/admin/b.tsx':
+      "import { admin_title } from '../../paraglide-admin/messages/admin_title.js'\nexport { common_ok } from '../../paraglide/messages/common_ok.js'\n",
+    'apps/web/src/features/app-shell/c.tsx':
+      'const load = () => import("../../paraglide-admin/messages/_index.js")\n',
+  })
+  assert.deepEqual(
+    checkImports(root)
+      .map((p) => p.split(':')[0])
+      .sort(),
+    [
+      'apps/web/src/features/app-shell/c.tsx',
+      'apps/web/src/routes/admin/a.tsx',
+      'apps/web/src/routes/admin/b.tsx',
+    ],
+  )
+})
+
+test('公开入口经后台模块间接走到后台文案也报告，并写出路径；服务端模块不算', () => {
+  const root = project({
+    'apps/web/src/routes/pricing.tsx':
+      "import { AdminBadge } from '../features/admin/badge.tsx'\nimport { lang } from '../features/i18n/admin-locale.server.ts'\n",
+    'apps/web/src/features/admin/badge.tsx': ADMIN_M,
+    'apps/web/src/features/i18n/admin-locale.server.ts':
+      "import { getLocale } from '../../paraglide-admin/runtime.js'\n",
+  })
+  const problems = checkImports(root)
+  assert.equal(problems.length, 1, problems.join('\n'))
+  assert.match(
+    problems[0],
+    /^apps\/web\/src\/features\/admin\/badge\.tsx: .*routes\/pricing\.tsx → apps\/web\/src\/features\/admin\/badge\.tsx/,
+  )
+})
+
+test('第 5 批前的临时例外只有插件 web.ts（菜单名）', () => {
+  const root = project({
+    'apps/web/src/routes/index.tsx': "import plugins from '../plugins.gen.ts'\n",
+    'apps/web/src/plugins.gen.ts': "import demo from '../../../plugins/demo/src/web/web.ts'\n",
+    'plugins/demo/src/web/web.ts': "import { m } from '@web/paraglide-admin/messages.js'\n",
+  })
+  assert.deepEqual(checkImports(root), [])
+  assert.equal(TEMPORARY_SITE_EXCEPTIONS.length, 1)
 })
 
 test('后台目录里的测试按后台文案断言', () => {

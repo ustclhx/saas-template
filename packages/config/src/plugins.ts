@@ -62,6 +62,9 @@ const FEATURE_PATHS: Record<PluginFeature, string> = {
   publicApi: 'features.publicApi',
 }
 
+/** 插件后台文案目录的固定名字（相对插件目录） */
+export const PLUGIN_ADMIN_MESSAGES_DIR = 'messages-admin'
+
 export const PLUGIN_ENTRY_KINDS = ['web', 'worker', 'jobs', 'webNode', 'jobsNode'] as const
 export type PluginEntryKind = (typeof PLUGIN_ENTRY_KINDS)[number]
 
@@ -89,8 +92,11 @@ export interface PluginManifest {
   readonly secrets?: readonly string[]
   /** 文案目录，结构同 apps/web/messages：<dir>/<locale>/<feature>.json */
   readonly messages?: string
-  /** 后台文案目录（后台单独的中英文工程）：<dir>/{en,zh}/<feature>.json；后台页面只用这里的文案 */
-  readonly adminMessages?: string
+  /**
+   * 后台文案目录（后台单独的中英文工程），固定为 `messages-admin`：`messages-admin/{en,zh}/<feature>.json`；
+   * 后台页面只用这里的文案。目录名固定，中英文对应检查、端到端测试取文案与界面文字复审都按这个名字找。
+   */
+  readonly adminMessages?: typeof PLUGIN_ADMIN_MESSAGES_DIR
   /** `plugins.<id>` 配置段的 schema；省略时配置段必须为空对象 */
   readonly config?: z.ZodType
 }
@@ -147,8 +153,8 @@ export function pluginManifestIssues(manifest: PluginManifest): string[] {
       at('entries', "declares Node entries but targets lacks 'node'")
   if (manifest.messages !== undefined && !relativePath(manifest.messages))
     at('messages', 'must be a relative path')
-  if (manifest.adminMessages !== undefined && !relativePath(manifest.adminMessages))
-    at('adminMessages', 'must be a relative path')
+  if (manifest.adminMessages !== undefined && manifest.adminMessages !== PLUGIN_ADMIN_MESSAGES_DIR)
+    at('adminMessages', `must be '${PLUGIN_ADMIN_MESSAGES_DIR}'`)
   for (const side of ['web', 'jobs'] as const) {
     const names = new Set<string>()
     for (const binding of manifest.bindings?.[side] ?? []) {

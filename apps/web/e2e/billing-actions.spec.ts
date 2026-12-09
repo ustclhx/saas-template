@@ -25,7 +25,7 @@ import {
 } from '@saas/db'
 import { eq } from 'drizzle-orm'
 import { actionDb, actor, offlineProviderTransport } from './billing-actions-helper.ts'
-import { message, register, simulateClientIp } from './fixtures.ts'
+import { adminMessage, message, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -209,15 +209,15 @@ for (const realSubmission of [true, false])
         await article.getByRole('button', { name: 'Approve partial refund' }).click()
         // 结果提示与卡片上的状态都显示文字，不显示状态值 approved
         await expect(article.getByRole('status')).toHaveText(
-          message('admin_refund_action_done').replace(
+          adminMessage('admin_refund_action_done').replace(
             '{status}',
-            message('admin_refund_status_approved'),
+            adminMessage('admin_refund_status_approved'),
           ),
         )
         // 区分大小写：卡片状态段落里是「Approved」这样的文字，不是状态值 approved
-        const statusLine = article.getByText(message('admin_status_inline'), { exact: false })
+        const statusLine = article.getByText(adminMessage('admin_status_inline'), { exact: false })
         await expect(statusLine).toContainText(
-          `${message('admin_status_inline')} ${message('admin_refund_status_approved')}`,
+          `${adminMessage('admin_status_inline')} ${adminMessage('admin_refund_status_approved')}`,
         )
         await expect(statusLine).not.toContainText(/\bapproved\b/)
         expect(calls).toEqual([

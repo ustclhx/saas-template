@@ -2,12 +2,15 @@
 // 后台文案与站点文案分开（admin-charts-console 决策 4）：后台固定中英文，单独编成 src/paraglide-admin。
 // 检查四件事，报错写明该怎么改：
 // 1. 后台代码（后台路由、features/admin，以及它们沿 import 用到的模块）只用 paraglide-admin，不用站点的 paraglide；
-// 2. 后台文案（paraglide-admin）只在后台代码里用，站点页面与根布局不引用，避免进公开页的脚本（测试不限）；
+// 2. 后台文案（paraglide-admin）只在后台代码里用：站点代码不直接引用，公开入口（站点路由、根布局、
+//    客户端入口）沿 import 也走不到引用后台文案的模块，避免进公开页的脚本（测试不限）；
 // 3. 站点文案（messages/、plugins/<id>/messages/）里没有 admin_ 开头的键；
 // 4. 后台文案的 en 与 zh 文件、键一一对应。
+// 导入按语法树解析（scripts/check-deps.mjs），单双引号、单条文案导入、export from、import() 都算。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { importsOfFiles } from './check-deps.mjs'
 import { isMain } from './lib/is-main.mjs'
 
 const WEB_SRC = 'apps/web/src'
@@ -15,11 +18,24 @@ const ADMIN_LOCALES = ['en', 'zh']
 /** 后台代码的起点：从这些目录出发沿 import 求闭包 */
 const ADMIN_ROOTS = [/^apps\/web\/src\/routes\/admin\//, /^apps\/web\/src\/features\/admin\//]
 const PLUGIN_ADMIN_ROUTES = /^plugins\/[^/]+\/routes\/admin\//
-/** 不在后台闭包里、但可以引用后台文案的文件：插件入口登记后台菜单名，服务端按请求设置后台语言 */
-const ADMIN_COPY_ENTRIES = [
-  /^plugins\/[^/]+\/src\/web\/web\.ts$/,
-  /^apps\/web\/src\/features\/i18n\/admin-locale\.server\.ts$/,
+/** 公开入口：站点路由（含根布局）、客户端与路由器入口、插件的非后台路由 */
+const SITE_ENTRIES = [
+  /^apps\/web\/src\/routes\/(?!admin\/)/,
+  /^apps\/web\/src\/(?:client|router|start)\.tsx?$/,
+  /^plugins\/[^/]+\/routes\/(?!admin\/)/,
 ]
+/** 只在服务端运行的模块（*.server.ts）不进浏览器脚本，公开入口不沿它往下走 */
+const SERVER_ONLY = /\.server\.[cm]?[jt]sx?$/
+/**
+ * 可以引用后台文案、又不在后台闭包里的文件：服务端按请求设置后台语言。
+ * 公开入口走到这里不算问题（只在服务端运行）。
+ */
+const ADMIN_COPY_ENTRIES = [/^apps\/web\/src\/features\/i18n\/admin-locale\.server\.ts$/]
+/**
+ * 临时例外（第 5 批 5.4 删除）：插件 web.ts 用后台文案登记 adminNav 菜单名，经 plugins.gen.ts 进入公开入口的
+ * 闭包（首页水合脚本多了后台语言运行时）。5.4 改为按文案键登记后删掉这一条，这里不许再加别的条目。
+ */
+export const TEMPORARY_SITE_EXCEPTIONS = [/^plugins\/[^/]+\/src\/web\/web\.ts$/]
 /**
  * 站点与后台共用的模块：后台调用时传入后台文字、或只取其中与文案无关的部分。后台另引底层组件会让打包拆出
  * 新的分包、首页脚本变大，所以共用同一个模块；新增条目时确认后台的每处调用都传了文字。
@@ -30,9 +46,11 @@ export const SHARED_WITH_LABELS = [
   'apps/web/src/features/i18n/language-controls.tsx',
 ]
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/
-const SITE_IMPORT = /(?:^|\/)paraglide\/(?:messages|runtime|server)(?:\.js)?$/
-const ADMIN_IMPORT = /(?:^|\/)paraglide-admin\/(?:messages|runtime|server)(?:\.js)?$/
-const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)'([^']+)'/g
+/** Paraglide 生成目录下的任何模块（messages.js、messages/_index.js、单条文案、runtime、server、registry） */
+const SITE_IMPORT = /(?:^|\/)paraglide(?:\/|$)/
+const ADMIN_IMPORT = /(?:^|\/)paraglide-admin(?:\/|$)/
+/** 路由树由框架按路由拆分，公开入口不沿它走进后台路由 */
+const ROUTE_TREE = /(?:^|\/)routeTree\.gen\.ts$/
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out
@@ -51,8 +69,10 @@ function sourceFiles(root) {
   )
 }
 
-export function importsOf(source) {
-  return [...source.matchAll(IMPORT)].map((match) => match[1])
+/** 每个文件的导入（语法树解析） */
+function importTable(files, read) {
+  const parsed = importsOfFiles(Object.fromEntries(files.map((file) => [file, read(file)])))
+  return (file) => (parsed.get(file) ?? []).map(({ specifier }) => specifier)
 }
 
 function resolveImport(root, from, spec) {
@@ -75,7 +95,7 @@ function resolveImport(root, from, spec) {
 }
 
 /** 后台代码：起点目录与插件后台路由的全部文件，加上沿 import 用到的模块（生成的注册表与文案产物不再往下走） */
-export function adminClosure(root, files, read) {
+function adminClosure(root, files, importsOf) {
   const starts = files.filter(
     (file) =>
       !TEST_FILE.test(file) &&
@@ -88,7 +108,7 @@ export function adminClosure(root, files, read) {
     if (seen.has(file)) continue
     seen.add(file)
     if (file.endsWith('.gen.ts')) continue
-    for (const spec of importsOf(read(file))) {
+    for (const spec of importsOf(file)) {
       const target = resolveImport(root, file, spec)
       // 共用模块不算后台代码，也不沿它往下走
       if (
@@ -103,13 +123,42 @@ export function adminClosure(root, files, read) {
   return seen
 }
 
+/** 公开入口沿 import 能走到的模块，值为从哪个文件走来（用于报错时写出路径） */
+function siteClosure(root, files, importsOf) {
+  const from = new Map()
+  const queue = files.filter(
+    (file) => !TEST_FILE.test(file) && SITE_ENTRIES.some((re) => re.test(file)),
+  )
+  for (const file of queue) from.set(file, null)
+  while (queue.length) {
+    const file = queue.shift()
+    if (SERVER_ONLY.test(file) || ROUTE_TREE.test(file)) continue
+    for (const spec of importsOf(file)) {
+      const target = resolveImport(root, file, spec)
+      if (target && !TEST_FILE.test(target) && !from.has(target)) {
+        from.set(target, file)
+        queue.push(target)
+      }
+    }
+  }
+  return from
+}
+
+function chain(from, file) {
+  const path = [file]
+  for (let at = from.get(file); at; at = from.get(at)) path.unshift(at)
+  return path.join(' → ')
+}
+
 /** 测试与被测文件同属一边：后台模块的测试按后台文案断言 */
 function testSubject(file) {
   return file.replace(TEST_FILE, '.tsx')
 }
 
 export function checkImports(root, files = sourceFiles(root), read = defaultRead(root)) {
-  const admin = adminClosure(root, files, read)
+  const importsOf = importTable(files, read)
+  const admin = adminClosure(root, files, importsOf)
+  const site = siteClosure(root, files, importsOf)
   const isAdminFile = (file) =>
     admin.has(file) ||
     (TEST_FILE.test(file) &&
@@ -118,20 +167,29 @@ export function checkImports(root, files = sourceFiles(root), read = defaultRead
         [testSubject(file), testSubject(file).replace(/\.tsx$/, '.ts')].some((f) => admin.has(f))))
   const problems = []
   for (const file of files) {
-    const specs = importsOf(read(file))
+    const specs = importsOf(file)
     if (isAdminFile(file)) {
       for (const spec of specs)
         if (SITE_IMPORT.test(spec))
           problems.push(
             `${file}: 后台代码引用了站点文案 ${spec}。改为从 paraglide-admin 导入，文案放进 apps/web/messages-admin/{en,zh}/ 或 plugins/<id>/messages-admin/{en,zh}/；与站点共用的组件改为由调用方传入文字`,
           )
-    } else if (!TEST_FILE.test(file) && !ADMIN_COPY_ENTRIES.some((re) => re.test(file))) {
-      for (const spec of specs)
-        if (ADMIN_IMPORT.test(spec))
-          problems.push(
-            `${file}: 站点代码引用了后台文案 ${spec}。站点页面（含根布局与公开页）改用站点文案 paraglide，文案放进 apps/web/messages/<语言>/；只给后台用的模块放到 features/admin/ 或由后台路由引用`,
-          )
     }
+    if (
+      TEST_FILE.test(file) ||
+      [...ADMIN_COPY_ENTRIES, ...TEMPORARY_SITE_EXCEPTIONS].some((re) => re.test(file))
+    )
+      continue
+    const adminSpec = specs.find((spec) => ADMIN_IMPORT.test(spec))
+    if (!adminSpec) continue
+    if (site.has(file) && !SERVER_ONLY.test(file))
+      problems.push(
+        `${file}: 引用了后台文案 ${adminSpec}，又能从公开入口走到（${chain(site, file)}），后台文案会进公开页的脚本。把后台专用的部分移到 features/admin/ 并只由后台路由引用，或改由调用方传入文字`,
+      )
+    else if (!isAdminFile(file))
+      problems.push(
+        `${file}: 站点代码引用了后台文案 ${adminSpec}。站点页面（含根布局与公开页）改用站点文案 paraglide，文案放进 apps/web/messages/<语言>/；只给后台用的模块放到 features/admin/ 或由后台路由引用`,
+      )
   }
   return problems
 }

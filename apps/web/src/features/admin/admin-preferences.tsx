@@ -2,13 +2,14 @@ import { LanguageMenu, type LanguageMenuItem } from '@saas/ui'
 import { useLocation } from '@tanstack/react-router'
 import { type MouseEvent, useEffect, useState } from 'react'
 import { m } from '../../paraglide-admin/messages.js'
-import { getLocale, isLocale, locales, setLocale } from '../../paraglide-admin/runtime.js'
+import { getLocale, locales } from '../../paraglide-admin/runtime.js'
 import { languageName } from '../i18n/language-controls.tsx'
 import { ThemeToggle } from '../theme/theme-toggle.tsx'
+import { adminLocaleCookie, isAdminLocale } from './admin-locale.ts'
 
 /**
  * 后台语言切换（admin-charts-console 决策 4）：固定中英文，不论站点是否开启多语言都显示。
- * 只写后台语言 Cookie（admin_locale）并刷新，不改账号的前台语言。
+ * 管理员主动选择时才写后台语言 Cookie（admin_locale）并刷新，不改账号的前台语言。
  */
 export function AdminLanguageMenu() {
   const href = useLocation({ select: (location) => location.href })
@@ -24,9 +25,10 @@ export function AdminLanguageMenu() {
 
   function select(item: LanguageMenuItem, event: MouseEvent<HTMLElement>) {
     event.preventDefault()
-    if (!isLocale(item.locale) || item.locale === current) return
-    // Paraglide 写入 Cookie 后整页刷新，服务端与客户端按新语言重新渲染
-    setLocale(item.locale)
+    if (!isAdminLocale(item.locale) || item.locale === current) return
+    // biome-ignore lint/suspicious/noDocumentCookie: 记住管理员的选择后立即整页刷新，服务端按 Cookie 重新渲染。
+    document.cookie = adminLocaleCookie(item.locale, window.location.protocol === 'https:')
+    window.location.reload()
   }
 
   return (
@@ -43,14 +45,17 @@ export function AdminLanguageMenu() {
 }
 
 /**
- * 后台页面的 <html lang> 跟随后台语言：根布局按站点语言输出 lang，进入后台后改为后台语言，离开时还原，
- * 读屏软件按后台实际显示的语言朗读。根布局不引用后台文案运行时，以免进入公开页的脚本。
+ * 后台页面的 <html lang> 跟随后台语言。直接打开后台时服务端已按后台语言输出（document-lang.isomorphic.ts）；
+ * 从站点页面导航进来时这里改为后台语言，离开时还原为进来前的站点语言（直接打开后台时不用还原，
+ * 离开时根布局按站点语言重新渲染）。根布局不引用后台文案运行时，以免进入公开页的脚本。
  */
 export function useAdminDocumentLang() {
   useEffect(() => {
     const html = document.documentElement
     const previous = html.lang
-    html.lang = getLocale()
+    const locale = getLocale()
+    if (previous === locale) return
+    html.lang = locale
     return () => {
       html.lang = previous
     }

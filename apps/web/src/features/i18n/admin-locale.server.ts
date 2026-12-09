@@ -1,14 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import {
-  extractLocaleFromRequest,
-  type Locale,
-  overwriteServerAsyncLocalStorage,
-} from '../../paraglide-admin/runtime.js'
+import { overwriteServerAsyncLocalStorage } from '../../paraglide-admin/runtime.js'
+import { type AdminLocale, resolveAdminLocale } from '../admin/admin-locale.ts'
 import { languageUrl } from './preference.ts'
 
 /** 与 Paraglide 运行时的服务端存储同形（locale、origin、本次请求调用过的文案） */
 interface AdminLocaleStore {
-  locale?: Locale
+  locale?: AdminLocale
   origin?: string
   messageCalls?: Set<string>
 }
@@ -22,8 +19,14 @@ export function isAdminRequest(request: Request): boolean {
   return pathname === '/admin' || pathname.startsWith('/admin/')
 }
 
+/** 本次后台请求已解析的后台语言；不是后台请求时为 undefined（根布局据此输出 `<html lang>`） */
+export function currentAdminLocale(): AdminLocale | undefined {
+  return storage.getStore()?.locale
+}
+
 /**
- * 后台语言（admin-charts-console 决策 4）：Cookie `admin_locale` → Accept-Language（任何中文变体都用中文）→ 英文。
+ * 后台语言（admin-charts-console 决策 4）：按 admin-locale.ts 的 resolveAdminLocale 解析
+ * （Cookie `admin_locale` → Accept-Language，跳过权重为 0 的语言 → 英文）。
  * 与站点前台的语言识别（request.server.ts）互不影响：不读账号语言，也不写 Cookie。
  * 后台页面响应不可被共享缓存，并按 Cookie 与浏览器语言区分。
  */
@@ -32,7 +35,7 @@ export async function withAdminLocale(
   next: () => Response | Promise<Response>,
 ): Promise<Response> {
   if (!isAdminRequest(request)) return next()
-  const locale = extractLocaleFromRequest(request)
+  const locale = resolveAdminLocale(request.headers)
   const response = await storage.run(
     { locale, origin: new URL(request.url).origin, messageCalls: new Set() },
     next,

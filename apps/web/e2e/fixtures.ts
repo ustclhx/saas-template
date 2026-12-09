@@ -46,40 +46,50 @@ export async function expectHeadingsWithoutSkips(page: Page) {
   expect(skips, `标题层级：${levels.join(' → ')}`).toEqual([])
 }
 
+function lookupMessage(kind: 'messages' | 'messages-admin', key: string, lang: string) {
+  const root = new URL('../../../', import.meta.url)
+  const dirs = [
+    new URL(`apps/web/${kind}/${lang}/`, root),
+    ...readdirSync(new URL('plugins/', root)).map(
+      (plugin) => new URL(`plugins/${plugin}/${kind}/${lang}/`, root),
+    ),
+  ]
+  for (const dir of dirs) {
+    let files: string[]
+    try {
+      files = readdirSync(dir).filter((name) => name.endsWith('.json'))
+    } catch {
+      continue
+    }
+    for (const file of files) {
+      const value = (
+        JSON.parse(readFileSync(new URL(file, dir), 'utf8')) as Record<string, unknown>
+      )[key]
+      if (typeof value === 'string') return value
+    }
+  }
+  return undefined
+}
+
 /**
- * 界面文案原文：从 apps/web 与各插件的 messages/<语言>/*.json 按文案键取值，与页面引用同一个键，文案改了用例不必跟着改。
- * 只用于不带参数的纯文本文案；默认取模板默认语言（e2e 浏览器未设偏好时页面按它渲染）。
- * 站点文案里没有的键再查后台文案（messages-admin，后台单独的中英文工程）：后台按浏览器语言显示，
- * e2e 浏览器是英文，未指定语言时取 en。
+ * 站点界面文案原文：从 apps/web 与各插件的 messages/<语言>/*.json 按文案键取值，与页面引用同一个键，文案改了用例不必跟着改。
+ * 只用于不带参数的纯文本文案；默认取模板默认语言（e2e 浏览器未设偏好时页面按它渲染）。后台页面的文字用 adminMessage。
  */
 export function message(key: string, locale?: string) {
-  const root = new URL('../../../', import.meta.url)
-  const plugins = readdirSync(new URL('plugins/', root))
-  const lookup = (kind: 'messages' | 'messages-admin', lang: string) => {
-    const dirs = [
-      new URL(`apps/web/${kind}/${lang}/`, root),
-      ...plugins.map((plugin) => new URL(`plugins/${plugin}/${kind}/${lang}/`, root)),
-    ]
-    for (const dir of dirs) {
-      let files: string[]
-      try {
-        files = readdirSync(dir).filter((name) => name.endsWith('.json'))
-      } catch {
-        continue
-      }
-      for (const file of files) {
-        const value = (
-          JSON.parse(readFileSync(new URL(file, dir), 'utf8')) as Record<string, unknown>
-        )[key]
-        if (typeof value === 'string') return value
-      }
-    }
-    return undefined
-  }
-  const siteLocale = locale ?? templateConfig.i18n.defaultLocale
-  const value = lookup('messages', siteLocale) ?? lookup('messages-admin', locale ?? 'en')
+  const lang = locale ?? templateConfig.i18n.defaultLocale
+  const value = lookupMessage('messages', key, lang)
   if (value === undefined)
-    throw new Error(`messages/${siteLocale} 与 messages-admin 中没有纯文本文案 ${key}`)
+    throw new Error(`messages/${lang} 中没有纯文本文案 ${key}（后台页面的文字用 adminMessage）`)
+  return value
+}
+
+/**
+ * 后台界面文案原文：只查后台文案（apps/web 与各插件的 messages-admin，后台单独的中英文工程）。
+ * 后台按浏览器语言显示，e2e 浏览器是英文，缺省取 en；与站点同名的键（如 theme_light）不会取到站点文案。
+ */
+export function adminMessage(key: string, locale: 'en' | 'zh' = 'en') {
+  const value = lookupMessage('messages-admin', key, locale)
+  if (value === undefined) throw new Error(`messages-admin/${locale} 中没有纯文本文案 ${key}`)
   return value
 }
 

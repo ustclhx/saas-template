@@ -7,6 +7,7 @@ import {
   AdminThemeToggle,
   useAdminDocumentLang,
 } from '../../features/admin/admin-preferences.tsx'
+import { applyAdminLocale } from '../../features/admin/apply-admin-locale.ts'
 import { ADMIN_COPY } from '../../features/admin/copy.ts'
 import { getAdminNavGroups } from '../../features/admin/nav.ts'
 import { getStepUpStatus } from '../../features/admin/step-up/step-up.functions.ts'
@@ -23,7 +24,12 @@ import { m } from '../../paraglide-admin/messages.js'
 // 不满足时整个 /admin/** 返回 404（tasks.md 5.1）。
 // 侧栏导航见 features/admin/nav.ts（add-admin-console tasks.md 1.3）。
 export const Route = createFileRoute('/admin')({
-  beforeLoad: async () => ({ admin: await getAdminViewer() }),
+  // 后台语言由服务端解析、随管理员信息返回；在渲染后台文案前交给浏览器端运行时（不写 Cookie）
+  beforeLoad: async () => {
+    const admin = await getAdminViewer()
+    applyAdminLocale(admin.locale)
+    return { admin }
+  },
   // 顶部验证状态、救援警示与导航计数；读取失败时降级为不显示，不影响后台页面
   // loader 不在 TanStack 默认的按路由拆包范围内：导航计数经 import() 加载，避免插件 server fn 进入所有页面的入口包
   loader: async () => {
@@ -39,8 +45,10 @@ export const Route = createFileRoute('/admin')({
 
 function AdminLayout() {
   useSignedInHint()
-  useAdminDocumentLang()
   const { admin } = Route.useRouteContext()
+  // 水合时路由上下文来自服务端，不一定重新执行 beforeLoad：渲染前再设置一次（相同时不做事）
+  applyAdminLocale(admin.locale)
+  useAdminDocumentLang()
   const isLoading = useRouterState({ select: (state) => state.isLoading })
   const { stepUp, navCounts } = Route.useLoaderData()
   return (

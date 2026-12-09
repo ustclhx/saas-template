@@ -146,6 +146,15 @@ export function importsOf(text, file = 'source.ts') {
   return parseSources({ [path]: text }, importsOfSource).get(path)
 }
 
+/** 批量解析多个文件的导入（键为相对路径），一次启动解析器；其他检查复用 */
+export function importsOfFiles(texts) {
+  const files = Object.fromEntries(
+    Object.entries(texts).map(([file, text]) => [resolve('/check-deps', file), text]),
+  )
+  const parsed = parseSources(files, importsOfSource)
+  return new Map(Object.keys(texts).map((file) => [file, parsed.get(resolve('/check-deps', file))]))
+}
+
 function unwrapExpression(node) {
   while (
     node &&

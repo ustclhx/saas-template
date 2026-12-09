@@ -166,6 +166,14 @@ test('清单中声明的入口必须是文件，路由和文案必须是目录',
   ])
 })
 
+test('后台文案目录固定为 messages-admin：有目录却没声明时报告', async (t) => {
+  const { write, check } = fixture(t)
+  write('plugins/sample/messages-admin/en/sample.json', '{}')
+  assert.deepEqual(await check(), [
+    "plugins/sample/plugin.ts: has messages-admin/ but does not declare adminMessages: 'messages-admin'",
+  ])
+})
+
 test('复用插件配置校验，拒绝缺少的依赖和非法部署目标', async (t) => {
   const { check } = fixture(t, {
     manifests: [{ ...sample, targets: ['unknown'], requires: { plugins: ['dependency'] } }],
