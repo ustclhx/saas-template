@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   checkAdminCopy,
+  checkAdminHeads,
   checkImports,
   checkMessages,
   TEMPORARY_SITE_EXCEPTIONS,
@@ -98,6 +99,49 @@ test('公开入口经后台模块间接走到后台文案也报告，并写出�
     problems[0],
     /^apps\/web\/src\/features\/admin\/badge\.tsx: .*routes\/pricing\.tsx → apps\/web\/src\/features\/admin\/badge\.tsx/,
   )
+})
+
+test('按构建的模块解析追踪：目录入口 index.tsx 也算', () => {
+  const root = project({
+    'apps/web/src/routes/pricing.tsx': "import { AdminBadge } from '../features/admin/badge'\n",
+    'apps/web/src/features/admin/badge/index.tsx':
+      "import { m } from '../../../paraglide-admin/messages.js'\n",
+  })
+  const problems = checkImports(root)
+  assert.equal(problems.length, 1, problems.join('\n'))
+  assert.match(problems[0], /^apps\/web\/src\/features\/admin\/badge\/index\.tsx: .*pricing\.tsx →/)
+})
+
+test('只在类型检查里的导入（import type、export type from、类型里的 import()）不算进公开页', () => {
+  const root = project({
+    'apps/web/src/routes/pricing.tsx': [
+      "import type { Badge } from '../features/admin/badge.tsx'",
+      "export type { Label } from '../features/admin/label.tsx'",
+      "type Nav = typeof import('../features/admin/nav.tsx')",
+      '',
+    ].join('\n'),
+    'apps/web/src/features/admin/badge.tsx': ADMIN_M,
+    'apps/web/src/features/admin/label.tsx': ADMIN_M,
+    'apps/web/src/features/admin/nav.tsx': ADMIN_M,
+  })
+  assert.deepEqual(checkImports(root), [])
+})
+
+test('后台路由的 head 用后台文案时要带语言', () => {
+  const files = {
+    'apps/web/src/routes/admin/route.tsx':
+      "export const Route = createFileRoute('/admin')({\n  head: () => ({ meta: [{ title: m.admin_admin() }] }),\n  component: Layout,\n})\n",
+    'plugins/demo/routes/admin/demo.tsx':
+      "export const Route = createFileRoute('/admin/demo')({\n  head: ({ match }) => ({\n    meta: [{ title: m.demo_title({}, { locale: match.context.admin.locale }) }],\n  }),\n})\n",
+    'apps/web/src/routes/pricing.tsx':
+      "export const Route = createFileRoute('/pricing')({\n  head: () => ({ meta: [{ title: m.pricing() }] }),\n})\n",
+  }
+  const problems = checkAdminHeads(Object.keys(files), (file) => files[file])
+  assert.deepEqual(
+    problems.map((p) => p.split(':')[0]),
+    ['apps/web/src/routes/admin/route.tsx'],
+  )
+  assert.match(problems[0], /match\.context\.admin\.locale/)
 })
 
 test('第 5 批前的临时例外只有插件 web.ts（菜单名）', () => {

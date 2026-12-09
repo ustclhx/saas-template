@@ -16,7 +16,9 @@ export const Route = createFileRoute('/admin/studio')({
   loader: ({ deps }) =>
     listAdminStudioWorks({ data: { queue: deps.queue ?? 'pending', offset: deps.offset } }),
   staleTime: 0,
-  head: () => ({ meta: [{ title: m.studio_admin_title() }] }),
+  head: ({ match }) => ({
+    meta: [{ title: m.studio_admin_title({}, { locale: match.context.admin.locale }) }],
+  }),
   component: AdminStudioRoute,
   pendingComponent: AdminStudioSkeleton,
   errorComponent: AdminStudioRouteError,

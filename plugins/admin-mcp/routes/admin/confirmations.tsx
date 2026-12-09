@@ -15,7 +15,9 @@ export const Route = createFileRoute('/admin/confirmations')({
   loader: ({ deps }) =>
     listAdminConfirmations({ data: { view: deps.view ?? 'pending', offset: deps.offset } }),
   staleTime: 0,
-  head: () => ({ meta: [{ title: m.admin_confirm_list_title() }] }),
+  head: ({ match }) => ({
+    meta: [{ title: m.admin_confirm_list_title({}, { locale: match.context.admin.locale }) }],
+  }),
   component: ConfirmationsRoute,
   pendingComponent: ConfirmationsSkeleton,
   errorComponent: ConfirmationsRouteError,

@@ -76,8 +76,13 @@ function importsOfSource(source) {
   const imports = []
   function visit(node) {
     let specifierNode
+    // 只在类型检查中存在、构建时整句删除的导入（import type、export type from、import('x') 类型）
+    let typeOnly = false
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       specifierNode = node.moduleSpecifier
+      typeOnly = ts.isImportDeclaration(node)
+        ? Boolean(node.importClause?.isTypeOnly)
+        : Boolean(node.isTypeOnly)
     } else if (
       ts.isImportEqualsDeclaration(node) &&
       ts.isExternalModuleReference(node.moduleReference)
@@ -85,6 +90,7 @@ function importsOfSource(source) {
       specifierNode = node.moduleReference.expression
     } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
       specifierNode = node.argument.literal
+      typeOnly = true
     } else if (
       ts.isCallExpression(node) &&
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
@@ -95,7 +101,7 @@ function importsOfSource(source) {
     const specifier = staticString(specifierNode)
     if (specifier !== null) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
-      imports.push({ specifier, line: line + 1 })
+      imports.push({ specifier, line: line + 1, typeOnly })
     }
     node.forEachChild(visit)
   }

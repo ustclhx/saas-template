@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { type Browser, expect, type Page, test } from '@playwright/test'
-import { adminMessage, fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { adminMessage, fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 后台语言与站点前台语言脱钩（admin-charts-console 3.3）：后台按后台语言切换 → 浏览器语言 → 英文，
@@ -76,6 +76,11 @@ test('繁体中文浏览器打开后台为中文，英文浏览器为英文', as
     try {
       await page.goto('/admin')
       await expect(overview(page, expected)).toBeVisible()
+      // 后台语言只看浏览器语言，与站点默认语言无关：adminMessage 缺省取英文是因为 e2e 浏览器默认是英文，
+      // 站点默认中文（衍生站）时英文浏览器的后台仍是英文，所以这里同名键 theme_light 也按后台语言取
+      await expect(
+        page.getByRole('button', { name: adminMessage('theme_light', expected), exact: true }),
+      ).toBeVisible()
     } finally {
       await context.close()
     }
@@ -104,11 +109,25 @@ test('首次打开后台不写后台语言 Cookie，换浏览器语言后跟着�
     ).toBeEnabled({ timeout: 30_000 })
     // 只有管理员主动选择才写 Cookie：水合后也没有
     expect((await context.cookies()).map(({ name }) => name)).not.toContain('admin_locale')
+    // 水合后标签页标题仍是后台语言（head 显式带语言，不随浏览器端默认的英文变化）
+    await hydrated(page)
+    await expect(page).toHaveTitle(adminMessage('admin_admin', 'zh'))
     // 服务端首屏按后台语言输出 lang；换成英文浏览器即为英文
     expect(await initialLang(page, 'zh-TW')).toBe('zh')
     expect(await initialLang(page, 'en-US,en;q=0.9')).toBe('en')
     // 「zh;q=0」表示不要中文
     expect(await initialLang(page, 'ja,zh;q=0')).toBe('en')
+
+    // 点选当前按浏览器推断出的「中文」也要记住：之后换成英文浏览器仍是中文
+    await page
+      .getByRole('button', { name: adminMessage('admin_language', 'zh'), exact: true })
+      .click()
+    await Promise.all([
+      page.waitForEvent('load'),
+      page.getByRole('menuitem', { name: '中文', exact: true }).click(),
+    ])
+    expect((await context.cookies()).find(({ name }) => name === 'admin_locale')?.value).toBe('zh')
+    expect(await initialLang(page, 'en-US,en;q=0.9')).toBe('zh')
   } finally {
     await context.close()
   }

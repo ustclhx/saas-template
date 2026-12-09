@@ -8,7 +8,9 @@ import { ApiTokensError } from '../../src/web/api-tokens-states.tsx'
 export const Route = createFileRoute('/admin/api-tokens')({
   loader: () => getAdminApiTokens(),
   staleTime: 0,
-  head: () => ({ meta: [{ title: m.admin_mcp_title() }] }),
+  head: ({ match }) => ({
+    meta: [{ title: m.admin_mcp_title({}, { locale: match.context.admin.locale }) }],
+  }),
   component: TokensRoute,
   errorComponent: TokensError,
 })

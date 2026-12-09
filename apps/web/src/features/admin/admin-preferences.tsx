@@ -5,7 +5,7 @@ import { m } from '../../paraglide-admin/messages.js'
 import { getLocale, locales } from '../../paraglide-admin/runtime.js'
 import { languageName } from '../i18n/language-controls.tsx'
 import { ThemeToggle } from '../theme/theme-toggle.tsx'
-import { adminLocaleCookie, isAdminLocale } from './admin-locale.ts'
+import { adminLocaleCookie, isAdminLocale, savedAdminLocale } from './admin-locale.ts'
 
 /**
  * 后台语言切换（admin-charts-console 决策 4）：固定中英文，不论站点是否开启多语言都显示。
@@ -25,7 +25,8 @@ export function AdminLanguageMenu() {
 
   function select(item: LanguageMenuItem, event: MouseEvent<HTMLElement>) {
     event.preventDefault()
-    if (!isAdminLocale(item.locale) || item.locale === current) return
+    // 当前显示的可能只是按浏览器语言推断的：选中它也要记住，只有已经保存了同一个值才什么都不做
+    if (!isAdminLocale(item.locale) || savedAdminLocale(document.cookie) === item.locale) return
     // biome-ignore lint/suspicious/noDocumentCookie: 记住管理员的选择后立即整页刷新，服务端按 Cookie 重新渲染。
     document.cookie = adminLocaleCookie(item.locale, window.location.protocol === 'https:')
     window.location.reload()

@@ -15,17 +15,22 @@ export function isAdminLocale(value: unknown): value is AdminLocale {
   return (ADMIN_LOCALES as readonly unknown[]).includes(value)
 }
 
-function readCookie(cookie: string, name: string): string | undefined {
-  return cookie
+/** 已保存的后台语言选择（Cookie `admin_locale`）；没选过或值无效时为 undefined */
+export function savedAdminLocale(cookie: string): AdminLocale | undefined {
+  const value = cookie
     .split(';')
     .map((part) => part.trim())
-    .find((part) => part.startsWith(`${name}=`))
-    ?.slice(name.length + 1)
+    .find((part) => part.startsWith(`${ADMIN_LOCALE_COOKIE}=`))
+    ?.slice(ADMIN_LOCALE_COOKIE.length + 1)
+  return isAdminLocale(value) ? value : undefined
 }
+
+/** RFC 9110 §12.4.2 的权重：0 到 1，最多 3 位小数（不接受 1e0、0x1、.5 这类写法） */
+const QVALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/
 
 /**
  * Accept-Language 按权重从高到低（同权重保持原顺序）取第一个中文或英文：任何中文变体（zh-TW、zh-Hant-HK）都用中文。
- * 权重为 0 表示「不要这种语言」，跳过；权重写错的条目同样跳过。
+ * 权重为 0 表示「不要这种语言」，跳过；权重不符合 RFC 9110 §12.4.2 格式的条目同样跳过。
  */
 export function adminLocaleFromAcceptLanguage(header: string): AdminLocale | undefined {
   const entries = header
@@ -33,10 +38,11 @@ export function adminLocaleFromAcceptLanguage(header: string): AdminLocale | und
     .map((part, index) => {
       const [tag = '', ...params] = part.split(';').map((piece) => piece.trim())
       const qParam = params.find((param) => /^q\s*=/i.test(param))
-      const q = qParam === undefined ? 1 : Number(qParam.replace(/^q\s*=\s*/i, ''))
+      const raw = qParam?.replace(/^q\s*=\s*/i, '')
+      const q = raw === undefined ? 1 : QVALUE.test(raw) ? Number(raw) : Number.NaN
       return { tag: tag.toLowerCase(), q, index }
     })
-    .filter(({ tag, q }) => tag && tag !== '*' && Number.isFinite(q) && q > 0 && q <= 1)
+    .filter(({ tag, q }) => tag && tag !== '*' && q > 0)
     .sort((a, b) => b.q - a.q || a.index - b.index)
   for (const { tag } of entries) {
     const language = tag.split('-')[0]
@@ -47,9 +53,11 @@ export function adminLocaleFromAcceptLanguage(header: string): AdminLocale | und
 
 /** Cookie `admin_locale`（管理员主动选择）→ Accept-Language → 英文 */
 export function resolveAdminLocale(headers: Pick<Headers, 'get'>): AdminLocale {
-  const chosen = readCookie(headers.get('cookie') ?? '', ADMIN_LOCALE_COOKIE)
-  if (isAdminLocale(chosen)) return chosen
-  return adminLocaleFromAcceptLanguage(headers.get('accept-language') ?? '') ?? ADMIN_BASE_LOCALE
+  return (
+    savedAdminLocale(headers.get('cookie') ?? '') ??
+    adminLocaleFromAcceptLanguage(headers.get('accept-language') ?? '') ??
+    ADMIN_BASE_LOCALE
+  )
 }
 
 /** 管理员在侧栏选择后台语言时写入的 Cookie */

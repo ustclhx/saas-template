@@ -39,7 +39,10 @@ export const Route = createFileRoute('/admin')({
     ])
     return { stepUp, navCounts }
   },
-  head: () => ({ meta: [{ title: ADMIN_COPY.title }] }),
+  // 标题用上下文里的后台语言显式翻译：水合时 head 早于后台布局设置浏览器端语言，不带语言会取成英文
+  head: ({ match }) => ({
+    meta: [{ title: m.admin_admin({}, { locale: match.context.admin.locale }) }],
+  }),
   component: AdminLayout,
 })
 

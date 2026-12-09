@@ -3,6 +3,7 @@ import {
   adminLocaleCookie,
   adminLocaleFromAcceptLanguage,
   resolveAdminLocale,
+  savedAdminLocale,
 } from './admin-locale.ts'
 
 const headers = (init: Record<string, string>) => new Headers(init)
@@ -21,6 +22,23 @@ describe('后台语言解析', () => {
     expect(adminLocaleFromAcceptLanguage('zh;q=0, en;q=0.1')).toBe('en')
     expect(adminLocaleFromAcceptLanguage('zh;q=abc,en')).toBe('en')
     expect(adminLocaleFromAcceptLanguage('*;q=0.5')).toBeUndefined()
+  })
+
+  it('权重按 RFC 9110 §12.4.2 校验：0 到 1、最多 3 位小数，其他写法当作无效', () => {
+    expect(adminLocaleFromAcceptLanguage('zh;q=1e0,en;q=0.9')).toBe('en')
+    expect(adminLocaleFromAcceptLanguage('zh;q=0x1,en;q=0.9')).toBe('en')
+    expect(adminLocaleFromAcceptLanguage('zh;q=.9,en;q=0.5')).toBe('en')
+    expect(adminLocaleFromAcceptLanguage('zh;q=0.9999,en;q=0.5')).toBe('en')
+    expect(adminLocaleFromAcceptLanguage('zh;q=1.5,en;q=0.5')).toBe('en')
+    expect(adminLocaleFromAcceptLanguage('en;q=0.5,zh;q=1.000')).toBe('zh')
+    expect(adminLocaleFromAcceptLanguage('en;q=0.5,zh;q=0.6')).toBe('zh')
+    expect(adminLocaleFromAcceptLanguage('en;q=0.,zh;q=0.001')).toBe('zh')
+  })
+
+  it('只认已保存的有效选择', () => {
+    expect(savedAdminLocale('a=1; admin_locale=zh')).toBe('zh')
+    expect(savedAdminLocale('admin_locale=fr')).toBeUndefined()
+    expect(savedAdminLocale('')).toBeUndefined()
   })
 
   it('Cookie（管理员主动选择）优先，无效值忽略，最后回落英文', () => {

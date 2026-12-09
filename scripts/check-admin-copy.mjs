@@ -18,6 +18,7 @@ const ADMIN_LOCALES = ['en', 'zh']
 /** 后台代码的起点：从这些目录出发沿 import 求闭包 */
 const ADMIN_ROOTS = [/^apps\/web\/src\/routes\/admin\//, /^apps\/web\/src\/features\/admin\//]
 const PLUGIN_ADMIN_ROUTES = /^plugins\/[^/]+\/routes\/admin\//
+const ADMIN_ROUTE_FILE = /^apps\/web\/src\/routes\/admin\//
 /** 公开入口：站点路由（含根布局）、客户端与路由器入口、插件的非后台路由 */
 const SITE_ENTRIES = [
   /^apps\/web\/src\/routes\/(?!admin\/)/,
@@ -49,6 +50,14 @@ const TEST_FILE = /\.test\.[cm]?[jt]sx?$/
 /** Paraglide 生成目录下的任何模块（messages.js、messages/_index.js、单条文案、runtime、server、registry） */
 const SITE_IMPORT = /(?:^|\/)paraglide(?:\/|$)/
 const ADMIN_IMPORT = /(?:^|\/)paraglide-admin(?:\/|$)/
+/** Vite 默认解析的扩展名（resolve.extensions，去掉 .json） */
+const MODULE_EXTENSIONS = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx']
+/** 写成 .js/.jsx/.mjs 的导入在源码里实际是 TS 文件 */
+const TS_FOR_JS = {
+  '\\.js$': ['.ts', '.tsx'],
+  '\\.jsx$': ['.tsx'],
+  '\\.mjs$': ['.mts'],
+}
 /** 路由树由框架按路由拆分，公开入口不沿它走进后台路由 */
 const ROUTE_TREE = /(?:^|\/)routeTree\.gen\.ts$/
 
@@ -70,9 +79,11 @@ function sourceFiles(root) {
 }
 
 /** 每个文件的导入（语法树解析） */
+/** 每个文件构建后仍存在的导入（语法树解析；import type 等只在类型检查里的导入不算，构建时会删掉） */
 function importTable(files, read) {
   const parsed = importsOfFiles(Object.fromEntries(files.map((file) => [file, read(file)])))
-  return (file) => (parsed.get(file) ?? []).map(({ specifier }) => specifier)
+  return (file) =>
+    (parsed.get(file) ?? []).filter(({ typeOnly }) => !typeOnly).map(({ specifier }) => specifier)
 }
 
 function resolveImport(root, from, spec) {
@@ -80,13 +91,14 @@ function resolveImport(root, from, spec) {
   if (spec.startsWith('@web/')) base = join(root, WEB_SRC, spec.slice('@web/'.length))
   else if (spec.startsWith('.')) base = resolve(dirname(join(root, from)), spec)
   else return null
+  // 与 Vite 的解析一致：原路径、.js 写法对应的 TS 源文件、补扩展名、目录入口 index.*
   const candidates = [
     base,
-    base.replace(/\.js$/, '.ts'),
-    base.replace(/\.js$/, '.tsx'),
-    `${base}.ts`,
-    `${base}.tsx`,
-    join(base, 'index.ts'),
+    ...[/\.js$/, /\.jsx$/, /\.mjs$/].flatMap((re) =>
+      re.test(base) ? TS_FOR_JS[re.source].map((ext) => base.replace(re, ext)) : [],
+    ),
+    ...MODULE_EXTENSIONS.map((ext) => `${base}${ext}`),
+    ...MODULE_EXTENSIONS.map((ext) => join(base, `index${ext}`)),
   ]
   for (const candidate of candidates)
     if (existsSync(candidate) && statSync(candidate).isFile())
@@ -194,6 +206,30 @@ export function checkImports(root, files = sourceFiles(root), read = defaultRead
   return problems
 }
 
+/**
+ * 后台路由 `head` 里的文案要显式带后台语言（`m.x({}, { locale: match.context.admin.locale })`）：直接打开后台时，
+ * 浏览器水合计算 head 早于后台布局设置浏览器端语言，不带语言会把中文标题换成英文。
+ */
+export function checkAdminHeads(files, read) {
+  const problems = []
+  for (const file of files) {
+    if (TEST_FILE.test(file) || !(ADMIN_ROUTE_FILE.test(file) || PLUGIN_ADMIN_ROUTES.test(file)))
+      continue
+    const source = read(file)
+    for (const match of source.matchAll(/^(\s*)head:/gm)) {
+      const indent = match[1].replace(/^\n/, '')
+      const rest = source.slice(match.index + match[0].length)
+      const end = rest.search(new RegExp(`\\n${indent}(?:[A-Za-z_$][\\w$]*:|\\}\\))`))
+      const body = end === -1 ? rest : rest.slice(0, end)
+      if (/\bm\.\w+\(|_COPY\./.test(body) && !/\blocale\b/.test(body))
+        problems.push(
+          `${file}: 后台路由的 head 用了后台文案却没带语言。改成 head: ({ match }) => ({ meta: [{ title: m.<键>({}, { locale: match.context.admin.locale }) }] })`,
+        )
+    }
+  }
+  return problems
+}
+
 function defaultRead(root) {
   const cache = new Map()
   return (file) => {
@@ -274,7 +310,12 @@ export function checkMessages(root) {
 }
 
 export function checkAdminCopy(root) {
-  return [...checkImports(root), ...checkMessages(root)]
+  const files = sourceFiles(root)
+  return [
+    ...checkImports(root, files),
+    ...checkAdminHeads(files, defaultRead(root)),
+    ...checkMessages(root),
+  ]
 }
 
 if (isMain(import.meta.url)) {

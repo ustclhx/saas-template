@@ -85,7 +85,9 @@ export function message(key: string, locale?: string) {
 
 /**
  * 后台界面文案原文：只查后台文案（apps/web 与各插件的 messages-admin，后台单独的中英文工程）。
- * 后台按浏览器语言显示，e2e 浏览器是英文，缺省取 en；与站点同名的键（如 theme_light）不会取到站点文案。
+ * 缺省取 en 是有意的：后台语言只看后台语言 Cookie 与浏览器语言，与站点默认语言无关；e2e 浏览器默认是英文
+ * （en-US），所以站点默认中文时后台仍显示英文。用了别的浏览器语言或切换过后台语言时传对应的 locale。
+ * 与站点同名的键（如 theme_light）不会取到站点文案。
  */
 export function adminMessage(key: string, locale: 'en' | 'zh' = 'en') {
   const value = lookupMessage('messages-admin', key, locale)
