@@ -11,6 +11,7 @@ import { OperationsSettingsForm } from '../../features/admin/settings-operations
 import { isStepUpCancelled } from '../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../features/admin/step-up/step-up-provider.tsx'
 import { AdminPage, Field, panelClass } from '../../features/admin/ui.tsx'
+import { publishAnnouncement } from '../../features/app-shell/announcement-events.ts'
 import { m } from '../../paraglide-admin/messages.js'
 
 export const Route = createFileRoute('/admin/settings')({
@@ -77,6 +78,8 @@ function Settings() {
           : (result.error ?? m.admin_save_failed()),
       )
       await router.invalidate()
+      // 根加载读到的可能还是缓存里的旧公告，保存成功后横幅直接用新内容
+      if (result.ok) publishAnnouncement(announcement)
     } catch {
       setMessage(m.admin_save_unavailable_enter_valid_domains_no_email_addresses())
     } finally {

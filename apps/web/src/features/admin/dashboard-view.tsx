@@ -22,87 +22,31 @@ import type {
   AdminPendingItem,
   DashboardBucket,
   DashboardRange,
-  Money,
+  Kpi,
 } from './dashboard.server.ts'
+import {
+  at,
+  bucketTitle,
+  currenciesOf,
+  DAY_MS,
+  dashboardFooter,
+  minorFactor,
+  pick,
+  revenueSegments,
+} from './dashboard-format.ts'
 import { AdminPage } from './ui.tsx'
 
 // 后台概况的页面主体（openspec admin-charts-console 4.1，设计稿 admin-charts/Main、SiteDark、SiteMobile、SiteEmpty）。
 // 数据全部来自 readAdminDashboard / readAdminPending；本文件只做格式化与布局，口径不在这里另算。
 
-/** 每日汇总的触发时刻（UTC 小时），与 apps/jobs 的 '0 3 * * *' 一致；页脚换算到后台时区 */
-const SUMMARY_HOUR_UTC = 3
-const DAY_MS = 86_400_000
-
-const at = (day: string) => new Date(`${day}T00:00:00.000Z`)
-
-/** 金额最小单位换成主单位要除的数（USD 100、JPY 1） */
-function minorFactor(currency: string) {
-  const digits =
-    new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
-      .maximumFractionDigits ?? 2
-  return 10 ** digits
-}
-
-function currenciesOf(dashboard: AdminDashboard): string[] {
-  const set = new Set<string>()
-  const add = (money: Money) => {
-    for (const currency of Object.keys(money)) set.add(currency.toUpperCase())
-  }
-  add(dashboard.kpis.revenue.value)
-  add(dashboard.kpis.revenue.previous)
-  for (const row of dashboard.series) {
-    add(row.revenueOneTime)
-    add(row.revenueSubscription)
-    add(row.refunds)
-  }
-  return set.size > 0 ? [...set].sort() : [templateConfig.billing.currency.toUpperCase()]
-}
-
-/** 按币种取金额（汇总里的币种键大小写与付款记录一致，这里不区分大小写） */
-function pick(money: Money, currency: string) {
-  let total = 0
-  for (const [key, amount] of Object.entries(money))
-    if (key.toUpperCase() === currency) total += amount
-  return total
-}
-
-/** 后台时区里的「MM-DD」与「HH:mm」 */
-function zonedParts(date: Date, timeZone: string) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-GB', {
-      timeZone,
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    })
-      .formatToParts(date)
-      .map((part) => [part.type, part.value]),
-  )
-  return { date: `${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` }
-}
-
-function zoneName(timeZone: string) {
-  return timeZone === 'Asia/Shanghai' ? m.admin_dashboard_zone_beijing() : timeZone
-}
-
-/** 页脚：数据到 MM-DD HH:mm（时区），每天 HH:mm 更新（design 决策 9） */
-export function dashboardFooter(dataThrough: string | null, timeZone: string) {
-  const zone = zoneName(timeZone)
-  const hour = zonedParts(new Date(Date.UTC(2000, 0, 1, SUMMARY_HOUR_UTC)), timeZone).time
-  if (!dataThrough) return m.admin_dashboard_footer_none({ hour, zone })
-  const through = zonedParts(new Date(dataThrough), timeZone)
-  return m.admin_dashboard_footer({ date: through.date, time: through.time, zone, hour })
-}
-
-/** 指标名旁的算法说明：悬停、聚焦或点按（手机）时出现 */
 function MetricHint(props: { readonly metric: string; readonly children: ReactNode }) {
   const [pinned, setPinned] = useState(false)
   return (
     <Tooltip
       content={<div className="grid max-w-72 gap-1 whitespace-normal">{props.children}</div>}
       side="bottom"
+      // 手机上提示框不贴屏幕边（设计师 12-09：左右各留 16）
+      collisionPadding={16}
       {...(pinned && { forceOpen: true })}
     >
       <Button
@@ -176,7 +120,12 @@ export function AdminDashboardView(props: AdminDashboardViewProps) {
       {/* 读取失败时不写截止时间，免得误说成「暂无数据」 */}
       {props.dashboard ? (
         <p className="text-muted-foreground text-caption">
-          {dashboardFooter(props.dashboard.dataThrough, templateConfig.admin.timeZone)}
+          {dashboardFooter(
+            props.dashboard.dataThrough,
+            templateConfig.admin.timeZone,
+            getLocale(),
+            new Date(),
+          )}
         </p>
       ) : null}
     </AdminPage>
@@ -248,12 +197,6 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
       : m.admin_dashboard_people_other({ count: number(count) })
   const percent = (ratio: number, digits = 0) =>
     new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: digits }).format(ratio)
-  const dayTitle = new Intl.DateTimeFormat(locale, {
-    month: 'short',
-    day: 'numeric',
-    weekday: 'short',
-    timeZone: 'UTC',
-  })
   const shortDate = new Intl.DateTimeFormat(locale, {
     month: '2-digit',
     day: '2-digit',
@@ -264,33 +207,40 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
   const vs = m.admin_dashboard_vs_previous()
   const none = m.admin_dashboard_none()
   const { kpis } = dashboard
+  /** 较上期以共享读取的 delta 为准：它为 null（上期为 0、任一期缺值或数据不全）时显示「—」 */
+  const deltaOf = (
+    kpi: Pick<Kpi<number | null>, 'value' | 'previous' | 'delta'>,
+    mode: 'ratio' | 'points' = 'ratio',
+  ) => (kpi.delta === null ? null : formatDelta(kpi.value, kpi.previous, { mode, locale }))
 
   // 每个时间段一份坐标点；90 天时一周一根柱子，提示写该周在区间内的起止日期
   const titled = dashboard.series.map((row) => ({
     row,
     tick: shortDate.format(at(row.start)),
-    title:
-      row.start === row.end
-        ? dayTitle.format(at(row.start))
-        : `${shortDate.format(at(row.start))} – ${shortDate.format(at(row.end))}`,
+    title: bucketTitle(row, weekly, locale),
   }))
   const points = (values: (row: DashboardBucket) => number[]): ChartPoint[] =>
     titled.map(({ row, tick, title }) => ({ tick, title, values: values(row) }))
 
-  // 收入柱高为净额：退款先从订阅段扣，不够再扣一次性段；净额为负时不画，提示里写明毛收入与退款
+  // 收入柱高为净额（退款先扣同类收入）；净额为负时不画，提示里写明毛收入与退款。
+  // 只有退款的区间柱高为 0 但不算空图，仍能悬停、聚焦看到退款
   const revenueRows = new Map<ChartPoint, DashboardBucket>()
+  let revenueHasData = false
   const revenuePoints = titled.map(({ row, tick, title }) => {
-    const oneTime = pick(row.revenueOneTime, currency)
-    const subscription = pick(row.revenueSubscription, currency)
-    const refunds = pick(row.refunds, currency)
-    const subscriptionNet = Math.max(0, subscription - refunds)
-    const oneTimeNet = Math.max(0, oneTime - Math.max(0, refunds - subscription))
-    const point = { tick, title, values: [oneTimeNet / factor, subscriptionNet / factor] }
+    const segments = revenueSegments(row, currency)
+    if (segments.hasData) revenueHasData = true
+    const point = {
+      tick,
+      title,
+      values: [segments.oneTime / factor, segments.subscription / factor],
+    }
     revenueRows.set(point, row)
     return point
   })
   const revenueValue = pick(kpis.revenue.value, currency)
   const revenuePrevious = pick(kpis.revenue.previous, currency)
+  const revenueDelta =
+    Object.entries(kpis.revenue.delta).find(([key]) => key.toUpperCase() === currency)?.[1] ?? null
   const revenueSpark =
     Object.entries(kpis.revenue.spark).find(([key]) => key.toUpperCase() === currency)?.[1] ??
     dashboard.series.map(() => 0)
@@ -306,7 +256,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
     <>
       {currencies.length > 1 ? (
         <RangeTabs
-          className="self-end"
+          className="max-w-full flex-wrap self-end"
           label={m.admin_dashboard_currency()}
           value={currency}
           onChange={setCurrency}
@@ -323,7 +273,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           }
           value={number(kpis.registrations.value)}
           deltaLabel={vs}
-          delta={formatDelta(kpis.registrations.value, kpis.registrations.previous, { locale })}
+          delta={deltaOf(kpis.registrations)}
           noDelta={none}
           spark={kpis.registrations.spark}
         />
@@ -342,7 +292,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
             Math.abs(revenueValue / factor) >= 1000 ? 0 : undefined,
           )}
           deltaLabel={vs}
-          delta={formatDelta(revenueValue, revenuePrevious, { locale })}
+          delta={deltaOf({ value: revenueValue, previous: revenuePrevious, delta: revenueDelta })}
           noDelta={none}
           spark={revenueSpark}
         />
@@ -355,7 +305,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           }
           value={number(kpis.payingUsers.value)}
           deltaLabel={vs}
-          delta={formatDelta(kpis.payingUsers.value, kpis.payingUsers.previous, { locale })}
+          delta={deltaOf(kpis.payingUsers)}
           noDelta={none}
           spark={kpis.payingUsers.spark}
         />
@@ -368,7 +318,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           }
           value={conversion.value === null ? none : percent(conversion.value, 1)}
           deltaLabel={vs}
-          delta={formatDelta(conversion.value, conversion.previous, { mode: 'points', locale })}
+          delta={deltaOf(conversion, 'points')}
           deltaUnit={m.admin_dashboard_points()}
           noDelta={none}
           spark={conversion.spark}
@@ -394,9 +344,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           }
           value={number(kpis.creditsConsumed.value)}
           deltaLabel={vs}
-          delta={formatDelta(kpis.creditsConsumed.value, kpis.creditsConsumed.previous, {
-            locale,
-          })}
+          delta={deltaOf(kpis.creditsConsumed)}
           noDelta={none}
           spark={kpis.creditsConsumed.spark}
         />
@@ -425,6 +373,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
             total: money(revenueValue / factor),
           })}
           emptyText={m.admin_dashboard_revenue_empty()}
+          empty={!revenueHasData}
           series={[
             { label: m.admin_dashboard_one_time() },
             { label: m.admin_dashboard_subscription() },
@@ -488,22 +437,25 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           title={m.admin_dashboard_funnel()}
           formatValue={number}
           emptyText={m.admin_dashboard_funnel_empty()}
+          noValue={none}
           steps={[
             { label: m.admin_dashboard_funnel_registered(), value: funnel.registered },
-            {
-              label: m.admin_dashboard_funnel_activated(),
-              value: funnel.activated,
-              note: m.admin_dashboard_funnel_note({
-                percent: percent(funnel.registered > 0 ? funnel.activated / funnel.registered : 0),
-              }),
-            },
-            {
-              label: m.admin_dashboard_funnel_paid(),
-              value: funnel.paid,
-              note: m.admin_dashboard_funnel_note({
-                percent: percent(funnel.registered > 0 ? funnel.paid / funnel.registered : 0, 1),
-              }),
-            },
+            // 后两步未核实时为 null：显示「—」、不写占比，与付费转化卡同一口径
+            ...(
+              [
+                [m.admin_dashboard_funnel_activated(), funnel.activated, 0],
+                [m.admin_dashboard_funnel_paid(), funnel.paid, 1],
+              ] as const
+            ).map(([label, value, digits]) => ({
+              label,
+              value,
+              ...(value !== null &&
+                funnel.registered > 0 && {
+                  note: m.admin_dashboard_funnel_note({
+                    percent: percent(value / funnel.registered, digits),
+                  }),
+                }),
+            })),
           ]}
         />
         <RetentionTable

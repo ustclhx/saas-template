@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { stackedBarPaths, tooltipLeft } from '../src/charts/chart.tsx'
+import { stackedBarPaths, tickIndexes, tooltipLeft } from '../src/charts/chart.tsx'
 import {
   bucketByWeek,
   type ChartPoint,
@@ -27,6 +27,17 @@ afterEach(() => {
 
 const days = (values: readonly (readonly number[])[]): ChartPoint[] =>
   values.map((v, i) => ({ tick: `12/0${i + 1}`, title: `Dec ${i + 1}`, values: v }))
+
+describe('tickIndexes', () => {
+  it('7 个点以内每个点都标刻度（7 天每根柱下都有日期），更多时最多 5 个且首尾都在', () => {
+    expect(tickIndexes(7)).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(tickIndexes(3)).toEqual([0, 1, 2])
+    const ticks = tickIndexes(30)
+    expect(ticks).toHaveLength(5)
+    expect(ticks[0]).toBe(0)
+    expect(ticks.at(-1)).toBe(29)
+  })
+})
 
 describe('niceMax', () => {
   it('留出 8% 空间后取好看的整数档', () => {
@@ -359,6 +370,29 @@ describe('StackedBarChart / DualLineChart', () => {
     expect(screen.getByText('empty-y')).toBeTruthy()
   })
 
+  it('empty={false} 时柱高全为 0 也不显示空状态，仍可聚焦看提示（只有退款的日子）', () => {
+    render(
+      <StackedBarChart
+        title="chart-revenue"
+        alt="revenue-alt"
+        emptyText="empty-revenue"
+        empty={false}
+        series={[{ label: 'a' }, { label: 'b' }]}
+        points={days([
+          [0, 0],
+          [0, 0],
+        ])}
+        formatValue={String}
+        tooltip={(point) => <span>refund-{point.title}</span>}
+      />,
+    )
+    expect(screen.queryByText('empty-revenue')).toBeNull()
+    const plot = screen.getByRole('group', { name: 'revenue-alt' })
+    expect(plot.tabIndex).toBe(0)
+    act(() => plot.focus())
+    expect(screen.getByText('refund-Dec 2')).toBeTruthy()
+  })
+
   it('横轴最多 5 个刻度，首尾必含；第 3 个系列起加斜纹', () => {
     const { container } = render(
       <StackedBarChart
@@ -484,6 +518,25 @@ describe('FunnelCard / RetentionTable / PendingStrip / RangeTabs', () => {
       />,
     )
     expect(screen.getByText('No sign-ups')).toBeTruthy()
+  })
+
+  it('漏斗某一步为 null（未核实）时显示占位、不画条，不当成 0', () => {
+    const { container } = render(
+      <FunnelCard
+        title="chart-funnel"
+        steps={[
+          { label: 'step-signed-up', value: 200 },
+          { label: 'step-paid', value: null },
+        ]}
+        formatValue={String}
+        emptyText="No sign-ups"
+        noValue="n/a"
+      />,
+    )
+    expect(screen.getByText('n/a')).toBeTruthy()
+    expect(screen.queryByText('0')).toBeNull()
+    const bars = [...container.querySelectorAll<HTMLElement>('.sc-funnel-bar')]
+    expect(bars.map((bar) => bar.style.width)).toEqual(['100%', '0%'])
   })
 
   it('留存格按 9 个百分点一档取蓝阶，未过完的周留空', () => {

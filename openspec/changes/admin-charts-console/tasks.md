@@ -58,9 +58,9 @@
 
 ## 4. 概况页（依赖 1、2、3）
 
-- [x] 4.1 `routes/admin/index.tsx` 按设计稿 Main（浅）、SiteDark（深）、SiteMobile（手机）、SiteEmpty（新站）重做：时间范围（地址参数 `range`，默认 30）、待处理一排、5 个数字卡（算法进悬停提示）、4 张图、漏斗、留存、页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」（design 决策 9）；付费转化按漏斗口径（已定 1）；去掉 Shortcuts。loader `Promise.allSettled` 取 dashboard 与 pending，失败区块用 `ErrorState` + 重试。不加轮询。
+- [ ] 4.1 `routes/admin/index.tsx` 按设计稿 Main（浅）、SiteDark（深）、SiteMobile（手机）、SiteEmpty（新站）重做：时间范围（地址参数 `range`，默认 30）、待处理一排、5 个数字卡（算法进悬停提示）、4 张图、漏斗、留存、页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」（design 决策 9）；付费转化按漏斗口径（已定 1）；去掉 Shortcuts。loader `Promise.allSettled` 取 dashboard 与 pending，失败区块用 `ErrorState` + 重试。不加轮询。
   文案：新文件 `messages-admin/{en,zh}/admin-dashboard.json`。
-- [x] 4.2 `/admin/metrics` 改为跳转 `/admin`（保留超额按模型分布：放进积分卡片悬停说明或积分图的提示），删掉旧页面内容；`admin-audit-metrics.spec.ts` 相应改写。
+- [ ] 4.2 `/admin/metrics` 改为跳转 `/admin`（保留超额按模型分布：放进积分卡片悬停说明或积分图的提示），删掉旧页面内容；`admin-audit-metrics.spec.ts` 相应改写。
   验收：e2e：种子数据下数字与图表与 dashboard 返回一致；7/30/90 切换；90 天悬停显示周起止；空库显示空状态；模拟读取失败时区块报错、侧栏可用、公开首页 200；静置 3 分钟无新请求。截图（浅、深、390、空库）对照设计稿，设计师确认。
   验收（截图补齐）：截图还须包含 7 天与 90 天两档、中文手机深色、深色下手机点按图表的数值提示、提示框翻到参考线左侧、提示超长文字换行、折线图只有一个点；这些（批 2 看图时未覆盖）到图之前本批不算通过。
 

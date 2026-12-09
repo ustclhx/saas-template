@@ -53,7 +53,11 @@ export interface DashboardBucket {
   registrations: number
   revenueOneTime: Money
   revenueSubscription: Money
+  /** 一次性与订阅退款合计 */
   refunds: Money
+  /** 按原付款类型拆开的退款，收入图据此先从对应的段扣 */
+  refundsOneTime: Money
+  refundsSubscription: Money
   creditsConsumed: number
   creditsGranted: number
   generationsSucceeded: number
@@ -81,7 +85,11 @@ export type AdminDashboard = {
     creditsConsumed: Kpi<number>
   }
   series: DashboardBucket[]
-  funnel: { registered: number; activated: number; paid: number }
+  /**
+   * 区间内注册的人、其中至今成功生成过的人、至今付过款的人。漏斗没有在整段区间按同一次刷新核实时，
+   * 后两步为 null（与付费转化同一口径），不显示成 0
+   */
+  funnel: { registered: number; activated: number | null; paid: number | null }
   /**
    * 最近 4 个已过完第 1 周的注册周（旧到新），最早一行的第 4 周也已过完；size 为同期群人数，
    * weeks 为第 1–4 周仍活跃的比例，未过完或无人为 null
@@ -126,8 +134,9 @@ const ratio = (numerator: number, denominator: number) =>
 export const kpiDelta = (value: number | null, previous: number | null) =>
   value === null || previous === null || previous === 0 ? null : (value - previous) / previous
 
-function kpi(value: number, previous: number, spark: number[]): Kpi<number> {
-  return { value, previous, delta: kpiDelta(value, previous), spark }
+/** comparable 为 false 时（两段之一缺汇总行或未补到新版本）不算涨跌 */
+function kpi(value: number, previous: number, spark: number[], comparable = true): Kpi<number> {
+  return { value, previous, delta: comparable ? kpiDelta(value, previous) : null, spark }
 }
 
 /** 区间锚定最新的已汇总日（不晚于昨天），避免汇总尚未跑完时最后一根柱子空着 */
@@ -179,8 +188,13 @@ export async function readAdminDashboard(
   const series: DashboardBucket[] = groups.map((days, index) => {
     const group = bucketRows[index] ?? []
     const refunds: Money = {}
-    for (const row of group)
-      addMoney(addMoney(refunds, row.refundsOneTime), row.refundsSubscription)
+    const refundsOneTime: Money = {}
+    const refundsSubscription: Money = {}
+    for (const row of group) {
+      addMoney(refundsOneTime, row.refundsOneTime)
+      addMoney(refundsSubscription, row.refundsSubscription)
+    }
+    addMoney(addMoney(refunds, refundsOneTime), refundsSubscription)
     return {
       start: days[0] ?? from,
       end: days.at(-1) ?? end,
@@ -191,6 +205,8 @@ export async function readAdminDashboard(
         {},
       ),
       refunds,
+      refundsOneTime,
+      refundsSubscription,
       creditsConsumed: sum(group, (row) => row.creditsConsumed),
       creditsGranted: sum(group, (row) => row.creditsGranted),
       generationsSucceeded: sum(group, (row) => row.textCompleted + (row.mediaSucceeded ?? 0)),
@@ -206,6 +222,20 @@ export async function readAdminDashboard(
     countPayingUsers(client, dayStart(previousFrom), dayStart(from)),
     countPayingUsersByBucket(client, dayStart(from), endExclusive, bucket),
   ])
+
+  // 较上期只在两段都完整时给：有汇总数据以来的每一天都有行（站点上线前的天按 0 算），
+  // 收入等新指标还要求这些行已补到新版本（metrics_version 2），未回填的旧行不当作 0
+  const covered = (start: string, finish: string, needsV2: boolean) =>
+    daysBetween(start, finish).every((day) => {
+      if (first && day < first) return true
+      const row = byDay.get(day)
+      return Boolean(row) && (!needsV2 || (row?.metricsVersion ?? 1) >= 2)
+    })
+  const previousTo = addDays(from, -1)
+  const comparable = (needsV2: boolean) =>
+    covered(from, end, needsV2) && covered(previousFrom, previousTo, needsV2)
+  const comparableRows = comparable(false)
+  const comparableRevenue = comparable(true)
 
   // 收入按币种分别算净额、涨跌与走势，不做汇率换算；只发生退款的币种也列出
   const revenueNow = netRevenue(current)
@@ -262,6 +292,7 @@ export async function readAdminDashboard(
         registered,
         sum(previous, (row) => row.registrations),
         series.map((entry) => entry.registrations),
+        comparableRows,
       ),
       revenue: {
         value: revenueNow,
@@ -269,7 +300,9 @@ export async function readAdminDashboard(
         delta: Object.fromEntries(
           currencies.map((currency) => [
             currency,
-            kpiDelta(revenueNow[currency] ?? 0, revenueBefore[currency] ?? 0),
+            comparableRevenue
+              ? kpiDelta(revenueNow[currency] ?? 0, revenueBefore[currency] ?? 0)
+              : null,
           ]),
         ),
         spark: Object.fromEntries(
@@ -305,10 +338,15 @@ export async function readAdminDashboard(
         sum(current, (row) => row.creditsConsumed),
         sum(previous, (row) => row.creditsConsumed),
         series.map((entry) => entry.creditsConsumed),
+        comparableRows,
       ),
     },
     series,
-    funnel: { registered, activated: sum(current, (row) => row.cohortActivated), paid },
+    funnel: {
+      registered,
+      activated: markNow ? sum(current, (row) => row.cohortActivated) : null,
+      paid: markNow ? paid : null,
+    },
     retention: await readRetention(db, end, rows),
     mrr: (latest && byDay.get(latest)?.mrrByCurrency) || {},
     overage: { total: sum(current, (row) => row.overageAbsorbed), byModel: overageByModel },

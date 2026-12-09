@@ -1,10 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
-import { adminMessage, fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
+import {
+  adminMessage,
+  fixtureDb,
+  hydrated,
+  message,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 后台概况（admin-charts-console 4.1、4.2）：种子汇总行下的数字与图表、7 / 30 / 90 天切换、
-// 90 天悬停显示周起止、空库空状态、读取失败时只有区块报错、静置不轮询、旧指标页跳转。
+// 90 天悬停显示周起止、付款人数 / 漏斗 / 留存、上期为 0 与数据不全时较上期为「—」、只有退款时收入图可查看、
+// 手机宽度多币种不溢出、空库空状态、读取失败时只有区块报错、鉴权读取失败可重试、静置不轮询、旧指标页跳转。
 
 const DAY_MS = 86_400_000
 const SEED_DAYS = 60
@@ -36,6 +44,58 @@ function seedDays(): SeedDay[] {
 const sum = (days: SeedDay[], pick: (day: SeedDay) => number) =>
   days.reduce((total, day) => total + pick(day), 0)
 const integer = (value: number) => new Intl.NumberFormat('en').format(value)
+const percent = (ratio: number) =>
+  new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 }).format(ratio)
+const isoDay = (offset: number) =>
+  new Date(
+    Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()) +
+      offset * DAY_MS,
+  )
+    .toISOString()
+    .slice(0, 10)
+
+type Sql = ReturnType<typeof fixtureDb>
+/** 同一次漏斗刷新：所有行的完成标记相同，付费转化才算可信 */
+const FUNNEL_THROUGH = new Date().toISOString()
+
+/** 一行逐日汇总；current 为 true 的行算入本期付款（cohort_paid） */
+async function insertDay(
+  sql: Sql,
+  seed: SeedDay & {
+    paid?: number
+    funnelThrough?: string | null | undefined
+    revenueOneTime?: Record<string, number>
+    refundsOneTime?: Record<string, number>
+  },
+) {
+  await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,revenue_subscription,refunds_one_time,cohort_activated,cohort_paid,funnel_through,metrics_version,data_through)
+    values (${seed.day},${seed.registrations},10,5,1,${sql.json({ USD: 1200 })},${seed.creditsConsumed},3,${sql.json({ 'e2e-model': 3 })},10,1,0,0,0,${sql.json(seed.revenueOneTime ?? { USD: seed.oneTime })},${sql.json({ USD: seed.subscription })},${sql.json(seed.refundsOneTime ?? {})},1,${seed.paid ?? 0},${seed.funnelThrough === undefined ? FUNNEL_THROUGH : seed.funnelThrough},2,${new Date(Date.parse(`${seed.day}T00:00:00Z`) + DAY_MS).toISOString()})`
+}
+
+/** 昨天一笔已付的一次性购买，让付款人数为 1；返回清理函数 */
+async function seedPayment(sql: Sql) {
+  const [user, workspace, plan, price, purchase] = [
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+  ]
+  await sql`insert into "user" (id,name,email) values (${user},'Dashboard e2e',${`${user}@example.com`})`
+  await sql`insert into organization (id,name,slug) values (${workspace},'Dashboard e2e',${workspace})`
+  await sql`insert into plan (id,key,name,type,credits,features) values (${plan},${plan},'Dashboard e2e','credit_pack',1,'{}')`
+  await sql`insert into plan_price (id,plan_id,provider,provider_price_id,amount,currency) values (${price},${plan},'stripe',${price},1000,'USD')`
+  await sql`insert into purchase (id,workspace_id,user_id,plan_id,plan_price_id,provider,provider_order_id,status,amount,currency) values (${purchase},${workspace},${user},${plan},${price},'stripe',${purchase},'paid',1000,'USD')`
+  await sql`insert into payment (id,workspace_id,provider,provider_payment_id,purchase_id,kind,amount,currency,paid_at) values (${randomUUID()},${workspace},'stripe',${randomUUID()},${purchase},'one_time',1000,'USD',${`${isoDay(-1)}T10:00:00Z`})`
+  return async () => {
+    await sql`delete from payment where workspace_id=${workspace}`
+    await sql`delete from purchase where id=${purchase}`
+    await sql`delete from plan_price where id=${price}`
+    await sql`delete from plan where id=${plan}`
+    await sql`delete from organization where id=${workspace}`
+    await sql`delete from "user" where id=${user}`
+  }
+}
 
 async function admin(page: Page) {
   const email = `admin-dashboard-${randomUUID()}@example.com`
@@ -52,6 +112,9 @@ async function admin(page: Page) {
 
 const kpi = (page: Page, key: string) =>
   page.locator('[data-slot="kpi-card"]').filter({ hasText: adminMessage(key) })
+/** 卡片的数字与「较上期」后的变化 */
+const kpiValue = (page: Page, key: string) => kpi(page, key).locator('.sc-kpi-value')
+const kpiDelta = (page: Page, key: string) => kpi(page, key).locator('.sc-delta')
 const chart = (page: Page, key: string) =>
   page
     .locator('.sc-card')
@@ -60,13 +123,22 @@ const chart = (page: Page, key: string) =>
 test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，静置不发请求', async ({ page }) => {
   test.slow()
   const days = seedDays()
-  const through = new Date(Date.now()).toISOString()
   const sql = fixtureDb()
+  // 最近一个已过完第 1 周的注册周（与 readAdminDashboard 的 latestCohortWeek 一致）
+  const end = Date.parse(`${isoDay(-1)}T00:00:00Z`) - 13 * DAY_MS
+  const cohortWeek = new Date(end - ((new Date(end).getUTCDay() + 6) % 7) * DAY_MS)
+    .toISOString()
+    .slice(0, 10)
+  let unpay = async () => {}
   try {
     await sql`delete from metrics_daily where day >= ${days[0]?.day ?? ''}`
-    for (const seed of days)
-      await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,revenue_subscription,cohort_activated,cohort_paid,funnel_through,metrics_version,data_through)
-      values (${seed.day},${seed.registrations},10,5,1,${sql.json({ USD: 1200 })},${seed.creditsConsumed},3,${sql.json({ 'e2e-model': 3 })},10,1,0,0,0,${sql.json({ USD: seed.oneTime })},${sql.json({ USD: seed.subscription })},1,0,${through},2,${new Date(Date.parse(`${seed.day}T00:00:00Z`) + DAY_MS).toISOString()})`
+    await sql`delete from metrics_cohort_weekly where cohort_week >= ${days[0]?.day ?? ''}`
+    // 本期每天 1 人至今付过款、上期 0 人：付费转化上期为 0，较上期显示「—」而不是「+x 个点」
+    for (const [index, seed] of days.entries())
+      await insertDay(sql, { ...seed, paid: index >= SEED_DAYS - 30 ? 1 : 0 })
+    await sql`insert into metrics_cohort_weekly (cohort_week,week_offset,cohort_size,retained,data_through)
+      values (${cohortWeek},1,10,4,${new Date().toISOString()})`
+    unpay = await seedPayment(sql)
     await admin(page)
     await page.clock.install()
     await page.goto('/admin')
@@ -93,8 +165,31 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
     await expect(kpi(page, 'admin_dashboard_registrations')).toContainText(
       growth === 0 ? '0%' : `${growth > 0 ? '+' : '−'}${Math.abs(growth)}%`,
     )
-    // 付费转化：本期注册里付过款的 0 人 → 0%
-    await expect(kpi(page, 'admin_dashboard_paid_conversion')).toContainText('0%')
+    const none = adminMessage('admin_dashboard_none')
+    await expect(kpiDelta(page, 'admin_dashboard_registrations')).toHaveText(
+      growth === 0 ? '0%' : `${growth > 0 ? '+' : '−'}${Math.abs(growth)}%`,
+    )
+    // 付费转化：本期注册里 30 人付过款；上期为 0，较上期为「—」
+    await expect(kpiValue(page, 'admin_dashboard_paid_conversion')).toHaveText(
+      percent(30 / registrations),
+    )
+    await expect(kpiDelta(page, 'admin_dashboard_paid_conversion')).toHaveText(none)
+    // 付款人数：昨天一笔已付款，上期没有
+    await expect(kpiValue(page, 'admin_dashboard_paying_users')).toHaveText('1')
+    await expect(kpiDelta(page, 'admin_dashboard_paying_users')).toHaveText(none)
+    // 漏斗：注册、成功生成过（每天 1 人）、付过款（每天 1 人），占注册人数的比例
+    const funnel = chart(page, 'admin_dashboard_funnel')
+    await expect(funnel).toContainText(integer(registrations))
+    const note = (digits: number) =>
+      adminMessage('admin_dashboard_funnel_note').replace(
+        '{percent}',
+        new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: digits }).format(
+          30 / registrations,
+        ),
+      )
+    await expect(funnel.locator('.sc-funnel-note')).toHaveText([note(0), note(1)])
+    // 留存：最近一个注册周第 1 周 4 / 10
+    await expect(chart(page, 'admin_dashboard_retention')).toContainText('40%')
 
     // 新注册图最后一根柱子：键盘聚焦默认选最后一点，提示写当天人数
     const signups = chart(page, 'admin_dashboard_registrations')
@@ -139,16 +234,72 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
     await expect(page).not.toHaveURL(/range=/)
   } finally {
     await sql`delete from metrics_daily where day >= ${days[0]?.day ?? ''}`
+    await sql`delete from metrics_cohort_weekly where cohort_week >= ${days[0]?.day ?? ''}`
+    await unpay()
+    await sql.end()
+  }
+})
+
+test('数据不全时较上期与漏斗为「—」；只有退款时收入图仍可查看；手机宽度多币种不溢出', async ({
+  page,
+}) => {
+  test.slow()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const days = seedDays().slice(-14)
+  const currencies = ['AUD', 'CAD', 'CHF', 'EUR', 'GBP', 'JPY', 'SEK', 'USD']
+  const sql = fixtureDb()
+  try {
+    await sql`delete from metrics_daily where day >= ${seedDays()[0]?.day ?? ''}`
+    for (const [index, seed] of days.entries()) {
+      // 上期漏一天汇总；本期有一天漏斗未刷新
+      if (index === 3) continue
+      await insertDay(sql, {
+        ...seed,
+        oneTime: 0,
+        subscription: 0,
+        revenueOneTime:
+          index === 0 ? Object.fromEntries(currencies.map((code) => [code, 1000])) : {},
+        // 本期只有昨天一笔 20 美元退款，没有收入
+        refundsOneTime: index === days.length - 1 ? { USD: 2000 } : {},
+        funnelThrough: index === days.length - 2 ? null : undefined,
+      })
+    }
+    await admin(page)
+    await page.goto('/admin?range=7')
+    await hydrated(page)
+    const none = adminMessage('admin_dashboard_none')
+    await expect(kpiDelta(page, 'admin_dashboard_registrations')).toHaveText(none)
+    await expect(kpiDelta(page, 'admin_dashboard_credits_consumed')).toHaveText(none)
+    await expect(kpiValue(page, 'admin_dashboard_paid_conversion')).toHaveText(none)
+    // 漏斗第二、三步与付费转化同一口径：显示「—」，不写占比
+    const funnel = chart(page, 'admin_dashboard_funnel')
+    await expect(funnel.getByText(none, { exact: true })).toHaveCount(2)
+    await expect(funnel.locator('.sc-funnel-note')).toHaveCount(0)
+
+    // 8 种币种：切换按钮换行，页面不横向溢出
+    const tabs = page.getByRole('group', { name: adminMessage('admin_dashboard_currency') })
+    await expect(tabs.getByRole('button')).toHaveCount(currencies.length)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await tabs.getByRole('button', { name: 'USD', exact: true }).click()
+
+    // 只有退款：收入卡为负，收入图不显示空状态，键盘聚焦能看到退款
+    const revenue = chart(page, 'admin_dashboard_revenue_title')
+    await expect(revenue.getByText(adminMessage('admin_dashboard_revenue_empty'))).toHaveCount(0)
+    await revenue.locator('[data-slot="chart-plot"]').focus()
+    await expect(revenue.getByRole('status')).toContainText(adminMessage('admin_dashboard_refunds'))
+    await expect(revenue.getByRole('status')).toContainText(/[-−]\$20/)
+  } finally {
+    await sql`delete from metrics_daily where day >= ${seedDays()[0]?.day ?? ''}`
     await sql.end()
   }
 })
 
 test('没有汇总数据时显示空状态', async ({ page }) => {
   test.slow()
-  const days = seedDays()
   const sql = fixtureDb()
   try {
-    await sql`delete from metrics_daily where day >= ${days[0]?.day ?? ''}`
+    // 删到一年前：别的用例或截图中断时留下的更早汇总行会让区间锚到那天
+    await sql`delete from metrics_daily where day >= ${isoDay(-400)}`
     await admin(page)
     await page.goto('/admin')
     await expect(page.getByText(adminMessage('admin_dashboard_registrations_empty'))).toBeVisible()
@@ -190,6 +341,28 @@ test('指标读取失败时只有指标区块报错，可重试；侧栏与公�
     page.getByRole('heading', { name: adminMessage('admin_dashboard_metrics_error') }),
   ).toHaveCount(0)
   await expect(kpi(page, 'admin_dashboard_registrations')).toBeVisible()
+})
+
+test('后台鉴权读取失败（数据库不可达）时显示可重试的错误页，恢复后重试回到概况', async ({
+  page,
+}) => {
+  test.slow()
+  await admin(page)
+  await page.goto('/admin/audit')
+  await hydrated(page)
+  let fail = true
+  await page.route('**/_serverFn/**', (route) => {
+    const id = route.request().url().split('/_serverFn/')[1]?.split('?')[0] ?? ''
+    if (fail && Buffer.from(id, 'base64url').toString().includes('getAdminViewer'))
+      return route.fulfill({ status: 500, body: 'database unavailable' })
+    return route.continue()
+  })
+  await page.getByRole('link', { name: adminMessage('admin_overview'), exact: true }).click()
+  await expect(page.getByRole('heading', { name: message('marketing_error_title') })).toBeVisible()
+  fail = false
+  await page.getByRole('button', { name: message('marketing_error_retry') }).click()
+  await expect(kpi(page, 'admin_dashboard_registrations')).toBeVisible()
+  await expect(page).toHaveURL(/\/admin\/?$/)
 })
 
 test('旧指标页跳到概况', async ({ page }) => {
