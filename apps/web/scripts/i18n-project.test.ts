@@ -11,12 +11,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compile } from '@inlang/paraglide-js'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
+  ADMIN_I18N,
   activeLocales,
+  adminMessagesWatcher,
+  adminParaglideOptions,
   findMissingMessages,
   formatMissingMessages,
   paraglideOptions,
+  writeAdminInlangProject,
   writeInlangProject,
 } from './i18n-project.ts'
 
@@ -246,4 +250,110 @@ it('只编译启用插件的文案目录，关闭插件时 Paraglide 输出中�
   } finally {
     rmSync(pluginRoot, { recursive: true, force: true })
   }
+})
+
+describe('后台单独的 Paraglide 工程（admin-charts-console 3.1）', () => {
+  it('dev 时新增或删除后台文案文件先更新路径配置再编译，编译串行', async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), 'saas-i18n-admin-watch-'))
+    try {
+      const write = (feature: string) => {
+        for (const locale of ['en', 'zh']) {
+          mkdirSync(join(webRoot, 'messages-admin', locale), { recursive: true })
+          writeFileSync(join(webRoot, 'messages-admin', locale, `${feature}.json`), '{}')
+        }
+        return join(webRoot, 'messages-admin', 'en', `${feature}.json`)
+      }
+      write('admin')
+      writeAdminInlangProject(webRoot)
+      const patterns = () =>
+        JSON.parse(readFileSync(join(webRoot, 'admin.inlang/settings.json'), 'utf8'))[
+          'plugin.inlang.messageFormat'
+        ].pathPattern
+      const seen: string[][] = []
+      let running = 0
+      const compileAdmin = vi.fn(async () => {
+        running += 1
+        expect(running).toBe(1)
+        seen.push(patterns())
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        running -= 1
+      })
+      const onEvent = adminMessagesWatcher(webRoot, [], compileAdmin, (error) => {
+        throw error
+      })
+      const added = write('admin-new')
+      await Promise.all([onEvent('add', added), onEvent('change', added)])
+      rmSync(added)
+      rmSync(added.replace('/en/', '/zh/'))
+      await onEvent('unlink', added)
+      await onEvent('change', join(webRoot, 'other', 'x.json'))
+      expect(seen).toEqual([
+        ['./messages-admin/{locale}/admin.json', './messages-admin/{locale}/admin-new.json'],
+        ['./messages-admin/{locale}/admin.json', './messages-admin/{locale}/admin-new.json'],
+        ['./messages-admin/{locale}/admin.json'],
+      ])
+    } finally {
+      rmSync(webRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('语言固定中英文，与站点多语言开关无关；浏览器端只用服务端交来的语言', async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), 'saas-i18n-admin-'))
+    try {
+      symlinkSync(
+        fileURLToPath(new URL('../node_modules', import.meta.url)),
+        join(webRoot, 'node_modules'),
+      )
+      const pluginAdmin = join(webRoot, 'plugin-admin')
+      for (const [dir, feature, messages] of [
+        [
+          join(webRoot, 'messages-admin'),
+          'admin',
+          { en: { admin_title: 'Fixture title' }, zh: { admin_title: '夹具标题' } },
+        ],
+        [pluginAdmin, 'example-admin', { en: { example_admin: 'Fixture review' }, zh: {} }],
+      ] as const) {
+        for (const [locale, values] of Object.entries(messages)) {
+          mkdirSync(join(dir, locale), { recursive: true })
+          writeFileSync(join(dir, locale, `${feature}.json`), JSON.stringify(values))
+        }
+      }
+      // 站点为单语言（只编译英文）时，后台工程仍是中英文
+      writeInlangProject({ ...i18n, enabled: false, locales: ['en'] }, webRoot)
+      writeAdminInlangProject(webRoot, [pluginAdmin])
+      const settings = JSON.parse(readFileSync(join(webRoot, 'admin.inlang/settings.json'), 'utf8'))
+      expect(settings.locales).toEqual(['en', 'zh'])
+      expect(settings['plugin.inlang.messageFormat'].pathPattern).toEqual([
+        './messages-admin/{locale}/admin.json',
+        './plugin-admin/{locale}/example-admin.json',
+      ])
+      expect(findMissingMessages(ADMIN_I18N, webRoot, [pluginAdmin], 'messages-admin')).toEqual([
+        { locale: 'zh', feature: 'example-admin', key: 'example_admin' },
+      ])
+      const options = adminParaglideOptions(webRoot)
+      expect(options.strategy).toEqual(['globalVariable', 'baseLocale'])
+      await compile({ ...options, emitTsDeclarations: false })
+      const admin = await import(join(webRoot, 'src/paraglide-admin/runtime.js'))
+      // 浏览器端首次取语言不写任何 Cookie（只有管理员主动选择才写）
+      const cookieWrites: string[] = []
+      vi.stubGlobal('document', {
+        set cookie(value: string) {
+          cookieWrites.push(value)
+        },
+        get cookie() {
+          return ''
+        },
+      })
+      try {
+        expect(admin.getLocale()).toBe('en')
+        admin.setLocale('zh', { reload: false })
+        expect(admin.getLocale()).toBe('zh')
+        expect(cookieWrites).toEqual([])
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    } finally {
+      rmSync(webRoot, { recursive: true, force: true })
+    }
+  })
 })

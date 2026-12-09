@@ -1,6 +1,6 @@
 import { Button, Checkbox, Input, Label } from '@saas/ui'
 import { type FormEvent, useEffect, useState } from 'react'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 import { getOperationsSettings, saveOperationsSettings } from './settings-operations.functions.ts'
 import { isStepUpCancelled } from './step-up/client.ts'
 import { useStepUpCall } from './step-up/step-up-provider.tsx'

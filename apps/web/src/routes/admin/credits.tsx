@@ -32,7 +32,7 @@ import {
   formatDateTime,
   Panel,
 } from '../../features/admin/ui.tsx'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 export const Route = createFileRoute('/admin/credits')({

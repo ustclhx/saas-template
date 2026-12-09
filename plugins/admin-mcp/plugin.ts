@@ -7,6 +7,6 @@ export default definePlugin({
   routes: { dir: 'routes', mount: '' },
   entries: { web: 'src/web/web.ts' },
   bindings: { web: [{ name: 'RL_ADMIN_MCP', kind: 'rate_limit' }] },
-  messages: 'messages',
+  adminMessages: 'messages-admin',
   config: adminMcpConfigSchema,
 })

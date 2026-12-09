@@ -505,3 +505,13 @@ test('root or child sitemaps answering anything but HTTP 200 (such as 206) submi
     assert.equal(calls.includes('/indexnow'), false, partial)
   }
 })
+
+test('changedUrls: same instant rewritten in another time zone is not an update', () => {
+  assert.deepEqual(
+    changedUrls(
+      { 'https://a.example/x': '2026-12-09T08:30+08:00' },
+      { 'https://a.example/x': '2026-12-09T00:30:00Z' },
+    ),
+    { added: [], updated: [] },
+  )
+})

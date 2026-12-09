@@ -30,7 +30,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { m } from '../../../paraglide/messages.js'
+import { m } from '../../../paraglide-admin/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 import { secondsLeft } from './client.ts'
 import { getStepUpStatus, sendStepUpCode, verifyStepUp } from './step-up.functions.ts'

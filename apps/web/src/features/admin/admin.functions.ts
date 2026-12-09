@@ -2,6 +2,7 @@ import { notFound } from '@tanstack/react-router'
 import { createMiddleware, createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { getWebRuntime } from '../../server/runtime.ts'
+import { resolveAdminLocale } from './admin-locale.ts'
 import { isAdminNotFound, requireAdmin } from './guard.ts'
 
 /**
@@ -38,4 +39,6 @@ export const getAdminViewer = createServerFn({ method: 'GET' })
     id: context.admin.id,
     name: context.admin.name,
     email: context.admin.email,
+    // 与本次请求的服务端渲染用同一解析（首屏与浏览器端一致）；浏览器端按它显示后台语言
+    locale: resolveAdminLocale(getRequest().headers),
   }))

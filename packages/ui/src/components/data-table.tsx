@@ -6,6 +6,7 @@ import {
   tableFeatures,
   useTable,
 } from '@tanstack/react-table'
+import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { type FormEvent, type ReactNode, useId, useMemo } from 'react'
 import { touchHitClass, useSize } from '../lib/size-context.tsx'
 import { cn } from '../lib/utils.ts'
@@ -31,6 +32,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from './select.tsx'
  * 行选择（add-media-studio 4.1 确认的组件变更）：传 `selection` 时首列为复选框，表头复选框全选 / 取消本页
  * （部分选中显示短横），有选中行时表格上方出现「已选 N 项」操作栏，批量按钮由调用方经 `actions` 传入。
  * 选择状态由调用方持有（受控），换页或筛选后是否保留由调用方决定；不传 `selection` 时外观与行为不变。
+ *
+ * 排序、工具条与窄屏列（admin-charts-console design 决策 8）：列声明 `sortKey` 后表头是排序按钮，点击由
+ * `onSortChange` 交给调用方写进地址参数（如 `sort=paidAt.desc`，见 parse / formatDataTableSort）并由服务端排序；
+ * 同一列再点切换升降序，换列从降序开始。`toolbarActions` 放在筛选行右侧（如「导出表格」）。列声明
+ * `hideOnMobile` 时窄于 md 的屏幕隐藏该列（编号等次要列）。表头不换行，列多时整表横向滚动。
  */
 
 const features = tableFeatures({ rowPaginationFeature })
@@ -40,6 +46,39 @@ export interface DataTableColumn<TRow> {
   readonly header: ReactNode
   readonly cell: (row: TRow) => ReactNode
   readonly className?: string
+  /** 可排序列的排序键（与 `sort.key` 及服务端排序参数一致） */
+  readonly sortKey?: string
+  /** 窄屏（< md）隐藏该列 */
+  readonly hideOnMobile?: boolean
+}
+
+export interface DataTableSort {
+  readonly key: string
+  readonly direction: 'asc' | 'desc'
+}
+
+/** 地址参数 `<键>.<asc|desc>` → 排序；键不在允许列表或格式不对时为 null（用服务端默认排序） */
+export function parseDataTableSort(
+  value: string | undefined | null,
+  keys: readonly string[],
+): DataTableSort | null {
+  const match = /^([\w-]+)\.(asc|desc)$/.exec(value ?? '')
+  if (!match || !keys.includes(match[1] as string)) return null
+  return { key: match[1] as string, direction: match[2] as 'asc' | 'desc' }
+}
+
+/** 排序 → 地址参数 `<键>.<asc|desc>` */
+export function formatDataTableSort(sort: DataTableSort): string {
+  return `${sort.key}.${sort.direction}`
+}
+
+/** 点击表头后的排序：同一列切换升降序，换列从降序开始（时间、金额通常先看最新、最大） */
+export function nextDataTableSort(
+  current: DataTableSort | null | undefined,
+  key: string,
+): DataTableSort {
+  if (current?.key === key) return { key, direction: current.direction === 'desc' ? 'asc' : 'desc' }
+  return { key, direction: 'desc' }
 }
 
 export interface DataTableFilter {
@@ -110,6 +149,12 @@ export interface DataTableProps<TRow extends RowData> {
   readonly labels: DataTableLabels
   /** 可选的行选择与批量操作栏；不传时没有复选框列 */
   readonly selection?: DataTableSelection<TRow>
+  /** 当前排序（服务端已按它排好）；null 表示服务端默认顺序 */
+  readonly sort?: DataTableSort | null
+  /** 点击可排序列的表头；调用方写入地址参数并回到第一页 */
+  readonly onSortChange?: (sort: DataTableSort) => void
+  /** 工具条右侧的额外按钮，如「导出表格」 */
+  readonly toolbarActions?: ReactNode
   readonly className?: string
 }
 
@@ -179,18 +224,32 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
   }
   // 选择列：触屏上复选框点击区域扩到 44×44（行高足够，横向距下一列内容 ≥ 24，不盖住缩略图；add-ui-touch-targets 5.8）
   const selectCell = cn('w-10 align-middle', cellPadding)
+  const mobileHidden = (spec: DataTableColumn<TRow> | undefined) =>
+    spec?.hideOnMobile ? 'max-md:hidden' : undefined
 
   return (
     <div data-slot="data-table" className={cn('flex flex-col gap-3', props.className)}>
-      {props.filters?.length ? (
-        <DataTableFilters
-          // 筛选值变化（导航）后重新挂载，输入框显示新的值
-          key={JSON.stringify(props.filterValues ?? {})}
-          filters={props.filters}
-          values={props.filterValues ?? {}}
-          labels={labels}
-          onChange={props.onFiltersChange}
-        />
+      {props.filters?.length || props.toolbarActions ? (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          {props.filters?.length ? (
+            <DataTableFilters
+              // 筛选值变化（导航）后重新挂载，输入框显示新的值
+              key={JSON.stringify(props.filterValues ?? {})}
+              filters={props.filters}
+              values={props.filterValues ?? {}}
+              labels={labels}
+              onChange={props.onFiltersChange}
+            />
+          ) : null}
+          {props.toolbarActions ? (
+            <div
+              data-slot="data-table-toolbar"
+              className="ml-auto flex flex-wrap items-center gap-2"
+            >
+              {props.toolbarActions}
+            </div>
+          ) : null}
+        </div>
       ) : null}
       {selection && selection.selected.size > 0 ? (
         <div
@@ -232,19 +291,44 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
                     />
                   </th>
                 ) : null}
-                {group.headers.map((header) => (
-                  <th
-                    key={header.id}
-                    scope="col"
-                    className={cn(
-                      'text-left align-middle font-medium text-muted-foreground',
-                      cellPadding,
-                      specById.get(header.column.id)?.className,
-                    )}
-                  >
-                    {header.isPlaceholder ? null : specById.get(header.column.id)?.header}
-                  </th>
-                ))}
+                {group.headers.map((header) => {
+                  const spec = specById.get(header.column.id)
+                  const sortKey = spec?.sortKey
+                  const sorted =
+                    sortKey && props.sort?.key === sortKey ? props.sort.direction : null
+                  return (
+                    <th
+                      key={header.id}
+                      scope="col"
+                      aria-sort={
+                        sorted === 'asc'
+                          ? 'ascending'
+                          : sorted === 'desc'
+                            ? 'descending'
+                            : undefined
+                      }
+                      className={cn(
+                        'whitespace-nowrap text-left align-middle font-medium text-muted-foreground',
+                        cellPadding,
+                        spec?.className,
+                        mobileHidden(spec),
+                      )}
+                    >
+                      {header.isPlaceholder ? null : sortKey && props.onSortChange ? (
+                        <SortButton
+                          sorted={sorted}
+                          onClick={() =>
+                            props.onSortChange?.(nextDataTableSort(props.sort, sortKey))
+                          }
+                        >
+                          {spec?.header}
+                        </SortButton>
+                      ) : (
+                        spec?.header
+                      )}
+                    </th>
+                  )
+                })}
               </tr>
             ))}
           </thead>
@@ -290,6 +374,7 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
                           'align-middle',
                           cellPadding,
                           specById.get(cell.column.id)?.className,
+                          mobileHidden(specById.get(cell.column.id)),
                         )}
                       >
                         {specById.get(cell.column.id)?.cell(row.original)}
@@ -327,6 +412,31 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
         </Button>
       </nav>
     </div>
+  )
+}
+
+/** 可排序列的表头按钮：文字后跟方向图标，未排序时为双向箭头；排序状态由 th 的 aria-sort 读出 */
+function SortButton(props: {
+  readonly sorted: 'asc' | 'desc' | null
+  readonly onClick: () => void
+  readonly children: ReactNode
+}) {
+  const Icon =
+    props.sorted === 'asc' ? ArrowUp : props.sorted === 'desc' ? ArrowDown : ChevronsUpDown
+  return (
+    <button
+      type="button"
+      onClick={props.onClick}
+      className={cn(
+        'relative -mx-1 inline-flex items-center gap-1 rounded-md px-1 font-medium transition-colors duration-80',
+        'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        touchHitClass,
+        props.sorted && 'text-foreground',
+      )}
+    >
+      {props.children}
+      <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', !props.sorted && 'opacity-60')} />
+    </button>
   )
 }
 
@@ -397,17 +507,22 @@ function FilterSelect(props: {
 }) {
   const { id, filter, value } = props
   const options = filter.options ?? []
-  // 与原生 <select> 一致：没有值且没有空值选项时默认第一项
-  const initial =
-    value || (options.some((option) => !option.value) ? '' : (options[0]?.value ?? ''))
+  const hasEmptyOption = options.some((option) => !option.value)
+  // 没有值时：有「全部」等空值选项就选中它；没有就显示占位文字、提交时不带该筛选
+  // （design 决策 8：此前默认显示第一项，看起来已筛选、实际没筛，模型页「Text」即此问题）
+  const initial = value || (hasEmptyOption ? EMPTY_OPTION : '')
   return (
-    <Select name={filter.id} defaultValue={initial || EMPTY_OPTION}>
+    <Select name={filter.id} defaultValue={initial}>
       <SelectTrigger
         id={id}
         className="w-56"
         placeholder={filter.placeholder ?? filter.label}
         // SSR 与水合前即显示选中项文字（Select valueLabel，tasks 5.1）
-        valueLabel={options.find((option) => option.value === initial)?.label}
+        valueLabel={
+          initial
+            ? options.find((option) => (option.value || EMPTY_OPTION) === initial)?.label
+            : undefined
+        }
       />
       <SelectContent>
         {options.map((option, index) => (

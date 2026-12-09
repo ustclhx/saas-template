@@ -49,8 +49,8 @@ vi.mock('../seo/origin.functions.ts', () => ({
   getSeoOrigin: vi.fn(),
 }))
 vi.mock('../admin/settings-announcement.functions.ts', () => ({ getAnnouncement: vi.fn() }))
-vi.mock('../admin/impersonation-banner.tsx', () => ({ ImpersonationBanner: () => null }))
-vi.mock('../admin/settings-announcement-banner.tsx', () => ({
+vi.mock('../app-shell/impersonation-banner.tsx', () => ({ ImpersonationBanner: () => null }))
+vi.mock('../app-shell/announcement-banner.tsx', () => ({
   AnnouncementBanner: () => null,
 }))
 vi.mock('../i18n/language-controls.tsx', () => ({ LanguageControls: () => null }))

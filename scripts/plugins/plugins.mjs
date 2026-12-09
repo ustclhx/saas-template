@@ -81,6 +81,7 @@ export function resolveEnabledPlugins(config, loaded) {
       ]),
       ...(plugin.manifest.routes ? [['routes.dir', plugin.manifest.routes.dir]] : []),
       ...(plugin.manifest.messages ? [['messages', plugin.manifest.messages]] : []),
+      ...(plugin.manifest.adminMessages ? [['adminMessages', plugin.manifest.adminMessages]] : []),
     ]
     for (const [field, path] of paths)
       if (!existsSync(join(dir, path)))
@@ -342,6 +343,13 @@ export function pluginMessageDirs(plugins, target) {
   return pluginsForTarget(plugins, target)
     .included.filter(({ manifest }) => manifest.messages)
     .map(({ manifest, dir }) => join(dir, manifest.messages))
+}
+
+/** 启用插件的后台文案目录（绝对路径），编进后台单独的中英文工程 */
+export function pluginAdminMessageDirs(plugins, target) {
+  return pluginsForTarget(plugins, target)
+    .included.filter(({ manifest }) => manifest.adminMessages)
+    .map(({ manifest, dir }) => join(dir, manifest.adminMessages))
 }
 
 /** 内容不变时不写，避免触发 dev 热更新与重复编译 */

@@ -10,7 +10,10 @@ import {
   DataTable,
   type DataTableColumn,
   type DataTableLabels,
+  type DataTableSort,
   DetailList,
+  formatDataTableSort,
+  parseDataTableSort,
 } from '../src/index.ts'
 import { touchHitClass } from '../src/lib/size-context.tsx'
 
@@ -388,5 +391,116 @@ describe('DetailList', () => {
     const values = screen.getAllByRole('definition').map((el) => el.textContent)
     expect(terms).toEqual(['Email', 'Banned'])
     expect(values).toEqual(['ada@example.test', '—'])
+  })
+})
+
+// admin-charts-console tasks.md 2.3：排序、工具条、窄屏隐藏列、筛选下拉无「全部」时的占位
+describe('DataTable 排序与窄屏列', () => {
+  function Sortable(props: { onSort: (sort: DataTableSort) => void; sort: DataTableSort | null }) {
+    return (
+      <DataTable
+        labels={labels}
+        label="People"
+        columns={[
+          { id: 'name', header: 'col-name', cell: (row: Person) => row.name, sortKey: 'name' },
+          { id: 'id', header: 'col-id', cell: (row: Person) => row.id, hideOnMobile: true },
+        ]}
+        rows={everyone.slice(0, 2)}
+        getRowId={(row) => row.id}
+        page={{ pageIndex: 0, pageSize: 10, rowCount: 2 }}
+        onPageChange={() => {}}
+        sort={props.sort}
+        onSortChange={props.onSort}
+        toolbarActions={<button type="button">toolbar-export</button>}
+      />
+    )
+  }
+
+  it('点击可排序列切换升降序，换列从降序开始；状态由 aria-sort 读出', () => {
+    const sorts: DataTableSort[] = []
+    function Harness() {
+      const [sort, setSort] = useState<DataTableSort | null>(null)
+      return (
+        <Sortable
+          sort={sort}
+          onSort={(next) => {
+            sorts.push(next)
+            setSort(next)
+          }}
+        />
+      )
+    }
+    render(<Harness />)
+    const header = screen.getByRole('columnheader', { name: 'col-name' })
+    expect(header.getAttribute('aria-sort')).toBeNull()
+    fireEvent.click(within(header).getByRole('button', { name: 'col-name' }))
+    expect(header.getAttribute('aria-sort')).toBe('descending')
+    fireEvent.click(within(header).getByRole('button', { name: 'col-name' }))
+    expect(header.getAttribute('aria-sort')).toBe('ascending')
+    fireEvent.click(within(header).getByRole('button', { name: 'col-name' }))
+    expect(sorts.map(formatDataTableSort)).toEqual(['name.desc', 'name.asc', 'name.desc'])
+    // 不可排序的列没有按钮
+    const id = screen.getByRole('columnheader', { name: 'col-id' })
+    expect(within(id).queryByRole('button')).toBeNull()
+  })
+
+  it('窄屏隐藏列的类在表头与单元格上，表头不换行；工具条按钮在表格上方', () => {
+    render(<Sortable sort={null} onSort={() => {}} />)
+    const id = screen.getByRole('columnheader', { name: 'col-id' })
+    expect(id.className).toContain('max-md:hidden')
+    expect(id.className).toContain('whitespace-nowrap')
+    expect(screen.getByRole('cell', { name: 'p1' }).className).toContain('max-md:hidden')
+    expect(screen.getByRole('cell', { name: 'Person 1' }).className).not.toContain('max-md:hidden')
+    expect(
+      screen
+        .getByRole('button', { name: 'toolbar-export' })
+        .closest('[data-slot="data-table-toolbar"]'),
+    ).not.toBeNull()
+  })
+
+  it('地址参数解析只认允许的键与方向', () => {
+    expect(parseDataTableSort('paidAt.desc', ['paidAt', 'amount'])).toEqual({
+      key: 'paidAt',
+      direction: 'desc',
+    })
+    expect(parseDataTableSort('paidAt.up', ['paidAt'])).toBeNull()
+    expect(parseDataTableSort('email.asc', ['paidAt'])).toBeNull()
+    expect(parseDataTableSort(undefined, ['paidAt'])).toBeNull()
+  })
+
+  it('筛选下拉没有值且没有「全部」选项时显示占位，提交时不带该筛选', async () => {
+    const changes: Record<string, string>[] = []
+    render(
+      <DataTable
+        labels={labels}
+        label="table-models"
+        columns={columns}
+        rows={[]}
+        getRowId={(row) => row.id}
+        page={{ pageIndex: 0, pageSize: 10, rowCount: 0 }}
+        onPageChange={() => {}}
+        filters={[
+          {
+            id: 'kind',
+            label: 'filter-kind',
+            type: 'select',
+            placeholder: 'kind-placeholder',
+            options: [
+              { value: 'text', label: 'kind-text' },
+              { value: 'image', label: 'kind-image' },
+            ],
+          },
+        ]}
+        filterValues={{}}
+        onFiltersChange={(values) => changes.push(values)}
+      />,
+    )
+    const kind = screen.getByRole('combobox', { name: 'filter-kind' })
+    expect(kind.textContent).toContain('kind-placeholder')
+    expect(kind.textContent).not.toContain('kind-text')
+    await act(async () => {
+      fireEvent.submit(screen.getByRole('form', { name: labels.filters }))
+    })
+    expect(changes).toEqual([{}])
   })
 })

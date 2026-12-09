@@ -4,9 +4,10 @@ on:
   pull_request:
     # PR 只在可能让镜像构建/运行与普通 CI 结果不同的改动上构建：selfhost 材料与 Dockerfile、
     # 本 workflow、依赖清单（决定 pnpm deploy --prod 闭包与原生 sharp）、PG 镜像复制的
-    # initdb SQL、镜像构建上下文中的 Node 构建入口。应用源码本身由 CI 的 build:node 覆盖，
-    # 合并后 main push 仍全量构建。末尾排除纯文档改动。
-    paths:
+    # initdb SQL、镜像构建上下文中的 Node 构建入口。应用源码本身由 CI 的 build:node 覆盖。
+    # main push 用同一份路径表；模板发版（template-v* 标签，标签推送不看路径）与发布调用总是构建。
+    # 末尾排除纯文档改动。增删路径时两份一起改。
+    paths: &image-paths
       - 'deploy/selfhost/**'
       - '.github/workflows/selfhost-images.yml'
       - 'package.json'
@@ -21,14 +22,14 @@ on:
       - 'apps/*/scripts/build-node*.mjs'
       - 'apps/web/vite.node.config.ts'
       - 'scripts/plugins/**'
+      # 构建 Node 产物与生成插件时读取模板开关
+      - 'template.config.ts'
       - '!**/*.md'
   push:
     branches: [main]
-    # 纯文档/规格/证据改动不影响镜像内容，跳过镜像构建；发布经 workflow_call 不受影响。
-    paths-ignore:
-      - 'docs/**'
-      - 'openspec/**'
-      - '**/*.md'
+    tags: ['template-v*']
+    paths: *image-paths
+  workflow_dispatch:
   workflow_call:
     inputs:
       sha:

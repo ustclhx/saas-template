@@ -25,7 +25,10 @@ function bundle(locale: 'en' | 'zh', name: Bundle) {
   if (!messages) {
     messages = JSON.parse(
       readFileSync(
-        new URL(`../../../../plugins/studio/messages/${locale}/${name}.json`, import.meta.url),
+        new URL(
+          `../../../../plugins/studio/${name === 'studio-admin' ? 'messages-admin' : 'messages'}/${locale}/${name}.json`,
+          import.meta.url,
+        ),
         'utf8',
       ),
     ) as Record<string, string>

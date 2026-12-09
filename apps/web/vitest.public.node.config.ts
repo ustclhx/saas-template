@@ -1,5 +1,9 @@
 import { defineConfig } from 'vitest/config'
-import { generatePlugins, pluginMessageDirs } from '../../scripts/plugins/plugins.mjs'
+import {
+  generatePlugins,
+  pluginAdminMessageDirs,
+  pluginMessageDirs,
+} from '../../scripts/plugins/plugins.mjs'
 import templateConfig from '../../template.config.ts'
 import { i18nMessages } from './scripts/i18n-project.ts'
 import { webAlias } from './scripts/web-alias.ts'
@@ -16,6 +20,7 @@ export default defineConfig({
       appAreaPrefixes: APP_AREA_PREFIXES,
       // Node 目标：只编译支持 selfhost 的启用插件文案
       messageDirs: pluginMessageDirs(plugins, 'node'),
+      adminMessageDirs: pluginAdminMessageDirs(plugins, 'node'),
     }),
   ],
   test: {

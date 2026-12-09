@@ -24,6 +24,17 @@ export interface MissingMessage {
 }
 
 const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
+
+/**
+ * 后台单独一个 Paraglide 工程（admin-charts-console 决策 4）：语言固定中英文，与站点前台的语言列表、
+ * 多语言开关无关；文案在 messages-admin/ 与启用插件的 messages-admin/，产物 src/paraglide-admin（已 gitignore）。
+ * 语言由服务端解析（src/features/admin/admin-locale.ts），浏览器端按服务端交来的结果设置，运行时只用全局变量。
+ */
+export const ADMIN_I18N = {
+  locales: ['en', 'zh'],
+  defaultLocale: 'en',
+} as const satisfies I18nConfig
+const ADMIN_MESSAGES = 'messages-admin'
 // settings.json 中的相对路径以 project.inlang 的上级目录为基准；文案格式插件从本地加载，构建不依赖 CDN
 const MESSAGE_FORMAT_PLUGIN = './node_modules/@inlang/plugin-message-format/dist/index.js'
 
@@ -52,8 +63,11 @@ export function activeLocales(i18n: I18nConfig): readonly string[] {
 export function messagePathPatterns(
   root = WEB_ROOT,
   messageDirs: readonly string[] = [],
+  coreDir = 'messages',
 ): string[] {
-  const patterns = listFeatures(root).map((feature) => `./messages/{locale}/${feature}.json`)
+  const patterns = listFeatures(root, join(root, coreDir)).map(
+    (feature) => `./${coreDir}/{locale}/${feature}.json`,
+  )
   for (const dir of messageDirs) {
     const base = relative(root, dir).split(sep).join('/')
     const prefix = base.startsWith('.') ? base : `./${base}`
@@ -86,6 +100,38 @@ export function writeInlangProject(
   if (existsSync(path) && readFileSync(path, 'utf8') === content) return
   mkdirSync(projectDir, { recursive: true })
   writeFileSync(path, content)
+}
+
+/** 写入 `<root>/admin.inlang/settings.json`（后台工程，语言固定）；内容未变化时不写 */
+export function writeAdminInlangProject(root = WEB_ROOT, adminDirs: readonly string[] = []): void {
+  const settings = {
+    $schema: 'https://inlang.com/schema/project-settings',
+    baseLocale: ADMIN_I18N.defaultLocale,
+    locales: [...ADMIN_I18N.locales],
+    modules: [MESSAGE_FORMAT_PLUGIN],
+    'plugin.inlang.messageFormat': {
+      pathPattern: messagePathPatterns(root, adminDirs, ADMIN_MESSAGES),
+    },
+  }
+  const projectDir = join(root, 'admin.inlang')
+  const path = join(projectDir, 'settings.json')
+  const content = `${JSON.stringify(settings, null, 2)}\n`
+  if (existsSync(path) && readFileSync(path, 'utf8') === content) return
+  mkdirSync(projectDir, { recursive: true })
+  writeFileSync(path, content)
+}
+
+/**
+ * 后台工程的编译选项：不进 URL。服务端按请求的存储取语言；浏览器端只用全局变量（后台布局按服务端解析结果设置），
+ * 不用 Paraglide 的 cookie / preferredLanguage 策略：它们会在首次取语言时把浏览器推断写进 Cookie。
+ */
+export function adminParaglideOptions(root = WEB_ROOT): CompilerOptions {
+  return {
+    project: join(root, 'admin.inlang'),
+    outdir: join(root, 'src/paraglide-admin'),
+    emitTsDeclarations: true,
+    strategy: ['globalVariable', 'baseLocale'],
+  }
 }
 
 /** `project.inlang/settings.json` 中的语言配置；文件不存在或无法解析时为 undefined */
@@ -194,9 +240,10 @@ export function findMissingMessages(
   { locales, defaultLocale }: I18nConfig,
   root = WEB_ROOT,
   messageDirs: readonly string[] = [],
+  coreDir = 'messages',
 ): MissingMessage[] {
   const missing: MissingMessage[] = []
-  for (const messagesDir of [join(root, 'messages'), ...messageDirs]) {
+  for (const messagesDir of [join(root, coreDir), ...messageDirs]) {
     for (const feature of listFeatures(root, messagesDir)) {
       const base = readKeys(join(messagesDir, defaultLocale, `${feature}.json`))
       for (const locale of locales) {
@@ -210,14 +257,43 @@ export function findMissingMessages(
 }
 
 /** 缺失项的日志文本；没有缺失时返回 null */
-export function formatMissingMessages(missing: readonly MissingMessage[]): string | null {
+export function formatMissingMessages(
+  missing: readonly MissingMessage[],
+  coreDir = 'messages',
+): string | null {
   if (missing.length === 0) return null
   return [
     `[i18n] ${missing.length} 条文案缺少翻译，运行时回退到默认语言：`,
     ...missing.map(
-      ({ locale, feature, key }) => `  - ${locale}: ${key} (messages/${locale}/${feature}.json)`,
+      ({ locale, feature, key }) => `  - ${locale}: ${key} (${coreDir}/${locale}/${feature}.json)`,
     ),
   ].join('\n')
+}
+
+/**
+ * dev 时后台文案目录的文件事件处理：新增或删除文案文件先重写后台工程的文案路径配置（settings.json），
+ * 再编译；编译串行，前一次没完成时排队，避免两次编译同时写 src/paraglide-admin。返回本次排队的编译。
+ */
+export function adminMessagesWatcher(
+  root: string,
+  adminDirs: readonly string[],
+  compileAdmin: () => Promise<unknown>,
+  onError: (error: unknown) => void,
+): (event: 'add' | 'change' | 'unlink', file: string) => Promise<void> {
+  const dirs = [join(root, ADMIN_MESSAGES), ...adminDirs]
+  let queue: Promise<void> = Promise.resolve()
+  return (event, file) => {
+    if (!file.endsWith('.json') || !dirs.some((dir) => file.startsWith(dir))) return queue
+    queue = queue.then(async () => {
+      try {
+        if (event !== 'change') writeAdminInlangProject(root, adminDirs)
+        await compileAdmin()
+      } catch (error) {
+        onError(error)
+      }
+    })
+    return queue
+  }
 }
 
 /**
@@ -228,11 +304,14 @@ export function i18nMessages({
   i18n,
   appAreaPrefixes,
   messageDirs = [],
+  adminMessageDirs: adminDirs = [],
 }: {
   readonly i18n: I18nConfig
   readonly appAreaPrefixes: readonly string[]
   /** 启用插件的文案目录（绝对路径） */
   readonly messageDirs?: readonly string[]
+  /** 启用插件的后台文案目录（绝对路径） */
+  readonly adminMessageDirs?: readonly string[]
 }): Plugin[] {
   const unsupported = activeLocales(i18n).filter(
     (locale) => !(EMAIL_LOCALES as readonly string[]).includes(locale),
@@ -240,18 +319,34 @@ export function i18nMessages({
   if (unsupported.length) throw new Error(`[i18n] 邮件模板缺少语言：${unsupported.join(', ')}`)
   writeInlangProject(i18n, WEB_ROOT, messageDirs)
   const options = paraglideOptions(i18n, appAreaPrefixes)
+  writeAdminInlangProject(WEB_ROOT, adminDirs)
+  const adminOptions = adminParaglideOptions()
+  // Paraglide 的 Vite 插件在模块级共用增量编译状态，两个实例会互相覆盖；后台工程自行编译，dev 时监听文案目录重编
+  const compileAdmin = () => compile(adminOptions)
   let reported = false
   return [
     paraglideVitePlugin(options) as Plugin,
     {
       name: 'saas:i18n-messages',
-      api: { compile: () => compile(options) },
+      api: { compile: () => Promise.all([compile(options), compileAdmin()]) },
       // vite dev 的依赖扫描早于 Paraglide 插件在 buildStart 中的编译。冷启动（CI、新 worktree）时
       // src/paraglide 尚不存在，扫描因 @web/paraglide/... 等导入解析失败而跳过预打包，之后按请求
       // 逐个发现依赖并反复重载，启动可能逼近 e2e webServer 的超时。缺少生成目录时先编译一次。
       async config(_config, { command }) {
         if (command === 'serve' && !existsSync(join(options.outdir, 'runtime.js')))
           await compile(options)
+        // 后台工程不经 Paraglide 插件，任何命令都先编译一次
+        await compileAdmin()
+      },
+      configureServer(server) {
+        // 用 Vite 自己的文件监听（随服务器关闭），后台文案改动后重编
+        const dirs = [join(WEB_ROOT, ADMIN_MESSAGES), ...adminDirs]
+        server.watcher.add(dirs)
+        const onEvent = adminMessagesWatcher(WEB_ROOT, adminDirs, compileAdmin, (error) =>
+          server.config.logger.error(`[i18n:admin] ${String(error)}`),
+        )
+        for (const event of ['add', 'change', 'unlink'] as const)
+          server.watcher.on(event, (file: string) => onEvent(event, file))
       },
       buildStart() {
         // client 与 ssr 两个环境各触发一次 buildStart，只报告一次
@@ -261,6 +356,12 @@ export function i18nMessages({
           findMissingMessages({ ...i18n, locales: activeLocales(i18n) }, WEB_ROOT, messageDirs),
         )
         if (report) this.warn(report)
+        // 后台工程固定中英文：中文缺失即报告
+        const adminReport = formatMissingMessages(
+          findMissingMessages(ADMIN_I18N, WEB_ROOT, adminDirs, ADMIN_MESSAGES),
+          ADMIN_MESSAGES,
+        )
+        if (adminReport) this.warn(adminReport)
       },
     },
   ]

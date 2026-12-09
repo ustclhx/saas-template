@@ -1,7 +1,7 @@
 import type { Database } from '@saas/db'
 import { createServerOnlyFn } from '@tanstack/react-start'
 import type { WebPluginModule } from '@web/features/plugins/contract.ts'
-import { m } from '@web/paraglide/messages.js'
+import { m } from '@web/paraglide-admin/messages.js'
 import { countAdminConfirmations } from './confirmations.functions.ts'
 
 // 概况「待处理」只在服务端计数，确认服务按需 import()，不进客户端包

@@ -799,7 +799,7 @@ test('不带 :root 的类或属性选择器覆盖检查用到的颜色变量时�
     `[data-theme="dark"] { --foreground: #111111; --background: #000000; }
 .theme-warm { --primary: #c2410c; --brand-only: red; }
 .dark .card { --foreground: #111111; }
-.chart { --chart-1: red; }
+.chart { --chart-label: red; }
 @media (min-width: 640px) { .wide { --foreground: #111111; } }
 `,
   )
@@ -814,6 +814,19 @@ test('不带 :root 的类或属性选择器覆盖检查用到的颜色变量时�
   )
   // 模板仓库与空品牌层没有警告
   assert.deepEqual((await fixture(t, '')).result.warnings, [])
+})
+
+// admin-charts-console 2.1：图表系列色对卡片 ≥ 3:1、留存格文字对格子 ≥ 4.5:1
+test('留存格文字色改错、系列色对卡片不足 3:1 时失败', async (t) => {
+  const { result } = await fixture(
+    t,
+    ':root { --chart-ramp-text-5: #171717; }\n.dark { --chart-2: #6b3a1f; }\n',
+  )
+  const keys = violationKeys(result)
+  assert.ok(keys.includes('global light 留存格 5 文字'), keys.join('\n'))
+  assert.ok(keys.includes('global dark 留存格 5 文字'), keys.join('\n'))
+  assert.ok(keys.includes('global dark 图表 --chart-2 / card'), keys.join('\n'))
+  assert.ok(!keys.includes('global light 图表 --chart-2 / card'), keys.join('\n'))
 })
 
 // 评审第 2 轮：徽标实际所在的表面与 Studio 提示的卡片叠色

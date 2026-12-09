@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { lastmodChanged, validLastmod } from '../../packages/shared/src/lastmod.ts'
 import { isMain } from '../lib/is-main.mjs'
 import { LEGACY, NAMED } from './html-entities.mjs'
 
@@ -95,37 +96,7 @@ function decodeXml(text) {
   return out
 }
 
-const LASTMOD =
-  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2}):(\d{2})))?$/
-
-/** lastmod 是否为真实存在的日历日期（W3C Datetime 的日期或带时区的时间戳） */
-export function validLastmod(value) {
-  const match = LASTMOD.exec(value)
-  if (!match) return false
-  const [
-    ,
-    year,
-    month,
-    day,
-    hour = '0',
-    minute = '0',
-    second = '0',
-    zoneHour = '0',
-    zoneMinute = '0',
-  ] = match.map((part) => part ?? undefined)
-  const days = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate()
-  return (
-    Number(month) >= 1 &&
-    Number(month) <= 12 &&
-    Number(day) >= 1 &&
-    Number(day) <= days &&
-    Number(hour) <= 23 &&
-    Number(minute) <= 59 &&
-    Number(second) <= 59 &&
-    Number(zoneHour) <= 23 &&
-    Number(zoneMinute) <= 59
-  )
-}
+export { lastmodChanged, validLastmod } from '../../packages/shared/src/lastmod.ts'
 
 const TOKEN =
   /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>|([^<]+)|</y
@@ -286,14 +257,14 @@ export function snapshotProblem(value, origin) {
 
 /**
  * 部署前后站点地图对比：新增的地址在前，lastmod 变了的在后，各自保持站点地图顺序。
- * lastmod 只在两侧都有日期且不同时算改动；空与有日期互换是输出口径变化，不代表内容改了。
+ * lastmod 只在两侧都有日期且表示的时刻不同时算改动（同一时刻换了时区写法不算）；空与有日期互换是输出口径变化，不代表内容改了。
  */
 export function changedUrls(before, after) {
   const added = []
   const updated = []
   for (const [loc, lastmod] of Object.entries(after)) {
     if (!(loc in before)) added.push(loc)
-    else if (before[loc] && lastmod && before[loc] !== lastmod) updated.push(loc)
+    else if (before[loc] && lastmod && lastmodChanged(before[loc], lastmod)) updated.push(loc)
   }
   return { added, updated }
 }

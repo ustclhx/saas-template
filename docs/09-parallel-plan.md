@@ -41,7 +41,7 @@ P0 实现时必须遵守的约定（setup 脚本依赖它们）：
 2. **schema 按领域分文件**：`packages/db/src/schema/{auth,tenancy,billing,credits,ai,files,platform}.ts`，每条并行线只改自己领域的文件；汇总导出文件冲突时直接合并两边的导出行。
 3. **`routeTree.gen.ts`**：已 gitignore，构建时生成。
 4. **`pnpm-lock.yaml`**：冲突时不手工合并，rebase 后在 main 的依赖基础上重新 `pnpm install` 生成，再执行 `pnpm dedupe`。增量 `pnpm add` 可能让带可选 peer 的包（如 drizzle-orm）出现多个实例，CI 用 `pnpm dedupe --check` 与 `pnpm check:singletons` 拦截。
-5. **文案文件**：`apps/web/messages/<locale>/<feature>.json` 按功能拆分，避免多条线同时改一个大文件。
+5. **文案文件**：`apps/web/messages/<locale>/<feature>.json`（后台为 `apps/web/messages-admin/{en,zh}/<feature>.json`）按功能拆分，避免多条线同时改一个大文件。
 6. **OpenSpec `tasks.md`**：worker 只勾选分配给自己的任务编号；change 的归档（`/opsx:archive`）只在 main 上、该 change 全部任务合并后进行。
 7. **进程管理**：只结束自己启动的进程（按记录的 PID，或按本 worktree `.env.worktree` 中的端口：`lsof -ti :<端口> | xargs kill`）。**禁止 `pkill -f` / `killall` 等按名称或模式匹配结束进程**：Orca 以 `claude "<任务说明>"` 启动 agent，命令行里含任务说明全文，`pkill -f "vite dev"` 曾误杀其他 worktree 的 agent（P1 W5b）。
 8. **`packages/ui/components.lock.json`**：冲突时不手工合并，rebase/merge 后运行 `pnpm ui:lock` 重新生成并提交，再执行 `pnpm check:ui`。
@@ -134,31 +134,28 @@ P0 实现时必须遵守的约定（setup 脚本依赖它们）：
 
 **启动 worker**（协调者执行）：
 
-`worker-start --agent claude` 启动的 Claude 没有跳过权限确认，worker 会停在等待人工批准的状态，`worker-start` 在 `agent_readiness` 阶段超时失败。新 worktree 的 setup（`pnpm install`、建库）在 `wait-for-setup` 下也会拉长就绪时间。已授权 worker 以 bypass 模式运行，按以下步骤启动：
+所有子对话（写代码、审查、浏览器、截图、规划）一律用 `orca orchestration worker-start` 开。只有这样开的子对话做完会给协调者发回执并把它叫醒；不用 `orca agent launch`、`orca terminal create` 直接开终端，也不用 `dispatch-codex.sh` 这类脚本。worker 是否跳过权限确认跟随使用者对新 agent 标签页的设置，不另加参数。
 
-1. 建 worktree：`orca worktree create`（或 `worker-start --worktree new-top-level --name <名称> --base-branch origin/main --setup run`），等 worktree 中出现 `.env.worktree` 与 `node_modules`，表示 setup 已完成。
-2. 在该 worktree 中开 bypass 终端并等待就绪：
+1. 新子工作区：
    ```
-   orca terminal create --worktree path:<worktree 路径> --title <名称> --command "claude --dangerously-skip-permissions --model <模型 id>" --json
-   orca terminal wait --terminal <handle> --for tui-idle --timeout-ms 30000 --json
+   orca orchestration worker-start --run <run_id> --task <task_id> --worktree new-child --repo <项目> --name <名称> --base-branch origin/main --agent <claude|codex> [--model <模型 id> [--effort <档位>]] --json
    ```
-3. 把任务绑定到该终端，worker 仍受 orchestration 监管（heartbeat、`worker_done`、release 照常）：
+   已有工作区用 `--worktree <选择器>`（如 `path:<worktree 路径>`），不带创建参数。首次用 `--spec` 而不是 `--task` 也可以。`--effort` 只能和 `--model` 一起传。
+   重试失败的任务不能用 `--spec`（会新建任务），要用原任务的 `--task` 加 `--retry-of`：
    ```
-   orca orchestration worker-start --run <run_id> --task <task_id> --terminal <handle> --worktree path:<worktree 路径> --json
+   orca orchestration worker-start --run <run_id> --task <task_id> --retry-of <dispatch_id> --agent <claude|codex> --json
    ```
-   首次用 `--spec` 而不是 `--task` 也可以。重试失败的任务时加 `--retry-of <dispatch_id>`，且必须是该任务**最新**一次已结束的 dispatch（用 `orca orchestration dispatch-show --task <task_id>` 查）；之前的 dispatch 若为 `reclaimable`，先 `worker-release`。
-4. **让用户看到进度**：建 worktree 时加 `--activate`（否则 worktree 留在后台、界面中看不到）；task spec 中要求 worker 在每个检查点执行
+   `<dispatch_id>` 必须是该任务**最新**一次已结束的 dispatch（用 `orca orchestration dispatch-show --task <task_id>` 查）；不带 `--worktree` 时沿用原 dispatch 的工作区。之前的 dispatch 若为 `reclaimable`，先 `worker-release`。
+2. 给已开的子对话补活：`orca orchestration send --to dispatch:<dispatch_id> --subject <标题> --body <内容>`。
+3. **让用户看到进度**：task spec 中要求 worker 在每个检查点执行
    `orca worktree set --worktree path:<worktree 路径> --workspace-status in-progress|in-review --comment "<一句中文进度>"`，进度显示在工作区卡片上；阻塞时写 `阻塞：<原因>`，开完 PR 后改为 `in-review`。
-5. **使用 Codex 作为 worker**（协调者仍由 Claude 担任，负责 spec、答复 ask、审阅、合并与清理）：第 2 步的命令换成
-   ```
-   codex -m gpt-6.1-sol -c model_reasoning_effort=high -c service_tier=priority --dangerously-bypass-approvals-and-sandbox
-   ```
-   `service_tier=priority` 即该模型的 Fast 档位（约 2 倍速度、用量更高）。Codex 不支持 `/opsx:apply` 斜杠命令，spec 中改为「按 `.agents/skills/openspec-apply-change/SKILL.md` 的流程实施」。
+4. **使用 Codex 作为 worker**：`--agent codex --model <模型 id>`。Codex 不支持 `/opsx:apply` 斜杠命令，spec 中改为「按 `.agents/skills/openspec-apply-change/SKILL.md` 的流程实施」。
+5. **协调者每次被叫醒**（任何消息），先查自己名下还没收尾的子对话（`orca orchestration worker-list`、`orca worktree ps` 和交接记录），有交回结果、在等回答或停下的先处理，再处理新来的活。结束一轮前，名下每个还在跑的子对话都要是用 `worker-start` 开的。
 6. macOS 默认 shell 为 zsh：批量启动脚本用 `bash` 执行——zsh 中 `for n in $NAMES` 不按空格拆分，`$B:apps/...` 会被当成路径修饰符。
 
 **合并流程**（协调者执行，一次只合并一个分支）：
 1. 分支 rebase 到最新 `origin/main`，冲突按 §3 处理。
-2. CI 通过、人工审阅 diff 后合并 PR。
+2. 快检查通过、人工审阅 diff 后给 PR 打「可以合并」标签，整套检查（`CI result`）通过后合并 PR（[CI 规范 §2](ci.md#2-ci-模式与合并前整套检查)）。
 3. 若该分支改了 schema：在 main 上 `drizzle-kit generate` 生成迁移、在本地 `saas_dev` 验证后提交。若该分支的集成测试依赖新表（CI 按迁移建库，否则报 `relation ... does not exist`），改为在合并前于该 PR 分支上生成迁移并推送，CI 通过后再合并；同一波次只允许一个分支携带迁移，避免序号冲突。生成的 `meta/*.json` 提交前先 `biome check --write` 格式化。
 4. 推送 main，然后把依赖该任务的后续任务从 blocked 放行（新 worktree 才能从包含该成果的 main 分出）。
 

@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { m } from '../../../paraglide/messages.js'
+import { m } from '../../../paraglide-admin/messages.js'
 import {
   minutesLeft,
   STEP_UP_CANCELLED,

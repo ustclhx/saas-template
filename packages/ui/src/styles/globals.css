@@ -162,6 +162,28 @@
     --badge-pink: #ec4899;
     --badge-rose: #f43f5e;
 
+    /* ── 图表色（openspec admin-charts-console design 决策 7，取自设计稿 Main.dc.html）：只用于图表，
+       不随预设与品牌层变化。系列色对卡片 ≥ 3:1、留存格文字对格子 ≥ 4.5:1（tools/contrast.mjs 检查） ── */
+    --chart-1: #257de0;
+    /* 设计稿 #f47230 对白色卡片只有 2.88:1，按同色相略加深到 ≥ 3:1 */
+    --chart-2: #ef6c2a;
+    --chart-spark: #8f8f8f;
+    --chart-grid: rgb(23 23 23 / 0.08);
+    --chart-guide: rgb(23 23 23 / 0.4);
+    /* 留存蓝阶与各档格子里的文字色：浅色与深色共用；1–4 档深字、5–6 档白字 */
+    --chart-ramp-1: #cce3fd;
+    --chart-ramp-2: #9dc8f7;
+    --chart-ramp-3: #6aabf1;
+    --chart-ramp-4: #338ced;
+    --chart-ramp-5: #1b64be;
+    --chart-ramp-6: #0e3d7e;
+    --chart-ramp-text-1: #171717;
+    --chart-ramp-text-2: #171717;
+    --chart-ramp-text-3: #171717;
+    --chart-ramp-text-4: #171717;
+    --chart-ramp-text-5: #ffffff;
+    --chart-ramp-text-6: #ffffff;
+
     /* ── 层级：离开组件的浮层只用这些值 ── */
     --z-sticky: 30;
     --z-overlay: 40;
@@ -301,6 +323,13 @@
     --fluid-accent: #4f86f7;
     /* 深色：control-border 略降（白色滑块叠在弹窗表面的关闭轨道上仍需 ≥ 3:1） */
     --control-border: color-mix(in oklab, var(--foreground) 48%, transparent);
+
+    /* 图表色深色一套；留存蓝阶与格子文字同浅色 */
+    --chart-1: #338ced;
+    --chart-2: #e76624;
+    --chart-spark: #8a8a8a;
+    --chart-grid: rgb(245 245 245 / 0.1);
+    --chart-guide: rgb(245 245 245 / 0.4);
   }
 }
 

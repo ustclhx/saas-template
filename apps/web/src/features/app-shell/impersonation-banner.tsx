@@ -1,7 +1,7 @@
 import { Button } from '@saas/ui'
 import { useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
-import { stopAdminImpersonation } from './impersonation.functions.ts'
+import { stopAdminImpersonation } from '../admin/impersonation.functions.ts'
 
 export function ImpersonationBanner({
   viewer,
@@ -19,18 +19,18 @@ export function ImpersonationBanner({
       await stopAdminImpersonation()
       window.location.assign('/admin/users?offset=0')
     } catch {
-      setError(m.admin_unable_to_stop_impersonating_please_retry())
+      setError(m.impersonation_stop_failed())
       setBusy(false)
     }
   }
   return (
     <aside
       role="status"
-      aria-label={m.admin_impersonation()}
+      aria-label={m.impersonation_label()}
       className="sticky top-0 z-50 flex flex-wrap items-center justify-center gap-3 border-b bg-amber-100 p-3 text-amber-950"
     >
       <span>
-        {m.admin_impersonating_administrator_sensitive_actions_are_disabled({
+        {m.impersonation_notice({
           userEmail: viewer.userEmail,
           adminEmail: viewer.adminEmail,
         })}
@@ -43,7 +43,7 @@ export function ImpersonationBanner({
         className="border-amber-900/30 bg-amber-50 text-amber-950 hover:bg-amber-200"
         onClick={() => void stop()}
       >
-        {m.admin_stop_impersonating()}
+        {m.impersonation_stop()}
       </Button>
       {error && <span role="alert">{error}</span>}
     </aside>

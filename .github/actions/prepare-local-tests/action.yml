@@ -4,25 +4,36 @@ inputs:
   database:
     description: Temporary Postgres database name
     required: true
+  port:
+    description: Temporary Postgres port (services containers use 5432, start-postgres uses 29432)
+    required: false
+    default: '5432'
 runs:
   using: composite
   # 从 ci.yml 的 e2e-smoke 提取；冒烟和夜间验收共用安装、认证与迁移步骤。
   steps:
     - name: Initialize database roles
       env:
-        PGURL: postgres://postgres:postgres@localhost:5432/${{ inputs.database }}
+        PGURL: postgres://postgres:postgres@localhost:${{ inputs.port }}/${{ inputs.database }}
       shell: bash
       run: |
         psql "$PGURL" -v ON_ERROR_STOP=1 -f infra/local/initdb/01-roles.sql
         psql "$PGURL" -v ON_ERROR_STOP=1 -f infra/local/initdb/02-db-grants.sql
     - uses: pnpm/action-setup@v6
+    # pnpm store 按锁文件缓存（setup-node 的 cache: pnpm）；自建执行机的 store 本来就留在本机，不再下载缓存
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-        cache: pnpm
+        cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
     - shell: bash
       run: pnpm install --frozen-lockfile
     - uses: ./.github/actions/install-chromium
+    # 自建执行机与主人的开发服务共用端口：dev 服务器与调试端口改用专用段（读取方式同 Orca 的 .env.worktree），
+    # 夜间任务之后追加的连接串写在同一文件后面。
+    - name: Isolate dev server ports
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      run: printf 'WEB_PORT=29400\nJOBS_PORT=29401\nWEB_INSPECTOR_PORT=29402\nJOBS_INSPECTOR_PORT=29403\n' > .env.worktree
     - name: Prepare local authentication and migrate
       shell: bash
       run: |

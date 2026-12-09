@@ -46,15 +46,14 @@ export async function expectHeadingsWithoutSkips(page: Page) {
   expect(skips, `标题层级：${levels.join(' → ')}`).toEqual([])
 }
 
-/**
- * 界面文案原文：从 apps/web 与各插件的 messages/<语言>/*.json 按文案键取值，与页面引用同一个键，文案改了用例不必跟着改。
- * 只用于不带参数的纯文本文案；默认取模板默认语言（e2e 浏览器未设偏好时页面按它渲染）。
- */
-export function message(key: string, locale: string = templateConfig.i18n.defaultLocale) {
+function lookupMessage(kind: 'messages' | 'messages-admin', key: string, lang: string) {
   const root = new URL('../../../', import.meta.url)
-  const dirs = [new URL(`apps/web/messages/${locale}/`, root)]
-  for (const plugin of readdirSync(new URL('plugins/', root)))
-    dirs.push(new URL(`plugins/${plugin}/messages/${locale}/`, root))
+  const dirs = [
+    new URL(`apps/web/${kind}/${lang}/`, root),
+    ...readdirSync(new URL('plugins/', root)).map(
+      (plugin) => new URL(`plugins/${plugin}/${kind}/${lang}/`, root),
+    ),
+  ]
   for (const dir of dirs) {
     let files: string[]
     try {
@@ -69,7 +68,31 @@ export function message(key: string, locale: string = templateConfig.i18n.defaul
       if (typeof value === 'string') return value
     }
   }
-  throw new Error(`messages/${locale} 中没有纯文本文案 ${key}`)
+  return undefined
+}
+
+/**
+ * 站点界面文案原文：从 apps/web 与各插件的 messages/<语言>/*.json 按文案键取值，与页面引用同一个键，文案改了用例不必跟着改。
+ * 只用于不带参数的纯文本文案；默认取模板默认语言（e2e 浏览器未设偏好时页面按它渲染）。后台页面的文字用 adminMessage。
+ */
+export function message(key: string, locale?: string) {
+  const lang = locale ?? templateConfig.i18n.defaultLocale
+  const value = lookupMessage('messages', key, lang)
+  if (value === undefined)
+    throw new Error(`messages/${lang} 中没有纯文本文案 ${key}（后台页面的文字用 adminMessage）`)
+  return value
+}
+
+/**
+ * 后台界面文案原文：只查后台文案（apps/web 与各插件的 messages-admin，后台单独的中英文工程）。
+ * 缺省取 en 是有意的：后台语言只看后台语言 Cookie 与浏览器语言，与站点默认语言无关；e2e 浏览器默认是英文
+ * （en-US），所以站点默认中文时后台仍显示英文。用了别的浏览器语言或切换过后台语言时传对应的 locale。
+ * 与站点同名的键（如 theme_light）不会取到站点文案。
+ */
+export function adminMessage(key: string, locale: 'en' | 'zh' = 'en') {
+  const value = lookupMessage('messages-admin', key, locale)
+  if (value === undefined) throw new Error(`messages-admin/${locale} 中没有纯文本文案 ${key}`)
+  return value
 }
 
 export const PASSWORD = 'correct-horse-battery'

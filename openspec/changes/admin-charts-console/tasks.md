@@ -36,25 +36,25 @@
 
 ## 2. 图表组件与颜色 token（packages/ui，一个 PR）
 
-- [ ] 2.1 token：`packages/ui/src/styles/globals.css` 浅深两套 `--chart-*`（design 决策 7 表格取值）；`packages/ui/tools/contrast.mjs` 加系列色对卡片 ≥ 3:1、留存格文字 ≥ 4.5:1 检查。`docs/design-system.md` token 一节加图表色与「只用于图表」规则。
+- [x] 2.1 token：`packages/ui/src/styles/globals.css` 浅深两套 `--chart-*`（design 决策 7 表格取值）；`packages/ui/tools/contrast.mjs` 加系列色对卡片 ≥ 3:1、留存格文字 ≥ 4.5:1 检查。`docs/design-system.md` token 一节加图表色与「只用于图表」规则。
   验收：`pnpm check:ui` 通过；把某档留存字色改错时检查失败。
-- [ ] 2.2 组件：`packages/ui/src/charts/` 与 `charts.css`，导出 `@saas/ui/charts`、`@saas/ui/charts.css`（package.json exports）；组件与纯函数按 design 决策 7；不用 Tailwind 类名、不加依赖；文字全由调用方传；键盘可聚焦查看数值；空数据保留坐标框。运行 `pnpm ui:lock`。
+- [x] 2.2 组件：`packages/ui/src/charts/` 与 `charts.css`，导出 `@saas/ui/charts`、`@saas/ui/charts.css`（package.json exports）；组件与纯函数按 design 决策 7；不用 Tailwind 类名、不加依赖；文字全由调用方传；键盘可聚焦查看数值；空数据保留坐标框。运行 `pnpm ui:lock`。
   验收：`packages/ui` 单测：`bucketByWeek`、`niceMax`、`formatDelta`、空数据、SSR 不报错、键盘提示、减少动态效果下无动画；类型检查缺文案属性报错。守卫测试：`src/charts/` 中不出现 Tailwind 类名（检测 `className="` 内的 Tailwind 工具类模式）。
-- [ ] 2.3 DataTable：列 `sortKey`、`hideOnMobile`，表 `sort`、`onSortChange`、`toolbarActions`，横向滚动、表头不换行；`FilterSelect` 空值无空选项时显示占位、不提交（design 决策 8）。
+- [x] 2.3 DataTable：列 `sortKey`、`hideOnMobile`，表 `sort`、`onSortChange`、`toolbarActions`，横向滚动、表头不换行；`FilterSelect` 空值无空选项时显示占位、不提交（design 决策 8）。
   一起改：现有使用 FilterSelect 且没有「全部」选项的页面全部核一遍（`git grep FilterSelect`），行为改变的在 PR 说明列出。
   验收：单测：排序点击切换升降序；空值占位；窄屏隐藏列的类存在。
-- [ ] 2.4 `/dev/ui` 加「图表」一节（文案在 `messages/<locale>/ui-preview.json`），用示例数据渲染全部组件，浅深色、390 宽、空数据各一套。
+- [x] 2.4 `/dev/ui` 加「图表」一节（文案在 `messages/<locale>/ui-preview.json`），用示例数据渲染全部组件，浅深色、390 宽、空数据各一套。
   验收：截图与设计稿 Main / SiteDark / SiteMobile / SiteEmpty 对照，证据入库，设计师确认。
-- [ ] 2.5 设计稿入库：把 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/project/` 与 png 复制到 `docs/design-system/prototypes/admin-charts/`，登记 `prototypes/README.md`。用设计师按已定 3 补改侧栏（第 8 项「开发者」）并重新导出的 PNG，不用旧图；新图未到时本项不勾。
+- [x] 2.5 设计稿入库：把 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/project/` 与 png 复制到 `docs/design-system/prototypes/admin-charts/`，登记 `prototypes/README.md`。用设计师按已定 3 补改侧栏（第 8 项「开发者」）并重新导出的 PNG，不用旧图；新图未到时本项不勾。
 
 ## 3. 后台语言脱钩（apps/web，一个 PR，先合）
 
-- [ ] 3.1 后台 Paraglide 工程：`apps/web/admin.inlang`（固定 en、zh），产物 `src/paraglide-admin/`（gitignore）；`scripts/i18n-project.ts` 同时编译两个工程，公开工程语言列表不变。缺失文案检查对后台工程按 en、zh 两种检查。
-- [ ] 3.2 文案搬家：`messages/{en,zh}/admin*.json` → `messages-admin/{en,zh}/`；插件 `studio-admin.json`、`admin-mcp.json`、`admin-mcp-confirmations.json` → `plugins/<id>/messages-admin/{en,zh}/`；后台页面引用的通用键复制为后台工程的键。后台代码（`routes/admin/**`、`features/admin/**`、插件后台页面、`features/admin/copy.ts`）全部改为从 `paraglide-admin` 导入。
-  一起改：`features/billing` 中只给后台用的文案（如 admin-refund-messages、admin-display）；e2e `message()` 帮助函数支持后台键；`scripts/check-test-copy.mjs` 认后台工程的键。
-- [ ] 3.3 语言解析与切换：请求中间件对 `/admin/*` 和来自后台的服务端调用按 cookie `admin_locale` → Accept-Language → en（design 决策 4）；后台侧栏底部常驻语言切换（只写 cookie，不改 user.locale）；后台响应 `private, no-store` 与 `Vary`。
-- [ ] 3.4 守卫：`scripts/check-admin-copy.mjs` 接入 `pnpm check`：后台代码只许导入 `paraglide-admin`；公开工程 messages 不许有 `admin_` 前缀键；报错写明该搬到哪个目录。带自测（`node --test`）。
-  验收（整批）：`i18n.enabled:false`（复制 MemeWhirl 的 i18n 配置跑一次构建）时 `/zh` 404、预渲染和站点地图不变、首页 JS 体积与 main 相同（e2e 或构建断言）；中文浏览器打开 /admin 为中文，切英文刷新保持，账号语言不变；`zh-TW` 浏览器为中文；`pnpm typecheck`、`pnpm test`、后台全部 e2e 通过。
+- [x] 3.1 后台 Paraglide 工程：`apps/web/admin.inlang`（固定 en、zh），产物 `src/paraglide-admin/`（gitignore）；`scripts/i18n-project.ts` 同时编译两个工程，公开工程语言列表不变。缺失文案检查对后台工程按 en、zh 两种检查。
+- [x] 3.2 文案搬家：`messages/{en,zh}/admin*.json` → `messages-admin/{en,zh}/`；插件 `studio-admin.json`、`admin-mcp.json`、`admin-mcp-confirmations.json` → `plugins/<id>/messages-admin/{en,zh}/`；后台页面引用的通用键复制为后台工程的键。后台代码（`routes/admin/**`、`features/admin/**`、插件后台页面、`features/admin/copy.ts`）全部改为从 `paraglide-admin` 导入。
+  一起改：`features/billing` 中只给后台用的文案（如 admin-refund-messages、admin-display）；e2e 新增 `adminMessage()` 帮助函数只读后台键（缺省英文），`message()` 只读站点键；`scripts/check-test-copy.mjs` 认后台工程的键。
+- [x] 3.3 语言解析与切换：请求中间件对 `/admin/*` 和来自后台的服务端调用按 cookie `admin_locale` → Accept-Language → en（design 决策 4）；后台侧栏底部常驻语言切换（只写 cookie，不改 user.locale）；后台响应 `private, no-store` 与 `Vary`。
+- [x] 3.4 守卫：`scripts/check-admin-copy.mjs` 接入 `pnpm check`：后台代码只许导入 `paraglide-admin`；公开工程 messages 不许有 `admin_` 前缀键；报错写明该搬到哪个目录。带自测（`node --test`）。
+  验收（整批）：`i18n.enabled:false`（复制 MemeWhirl 的 i18n 配置跑一次构建）时 `/zh` 404、预渲染和站点地图不变、首页 JS 体积与 main 相同（e2e 或构建断言；首页静态脚本已持平，水合闭包仍多约 2.6KB，移交 5.4 处理，5.4 完成前不发模板版本）；中文浏览器打开 /admin 为中文，切英文刷新保持，账号语言不变；`zh-TW` 浏览器为中文；`pnpm typecheck`、`pnpm test`、后台全部 e2e 通过。
 
 ## 4. 概况页（依赖 1、2、3）
 
@@ -62,6 +62,7 @@
   文案：新文件 `messages-admin/{en,zh}/admin-dashboard.json`。
 - [ ] 4.2 `/admin/metrics` 改为跳转 `/admin`（保留超额按模型分布：放进积分卡片悬停说明或积分图的提示），删掉旧页面内容；`admin-audit-metrics.spec.ts` 相应改写。
   验收：e2e：种子数据下数字与图表与 dashboard 返回一致；7/30/90 切换；90 天悬停显示周起止；空库显示空状态；模拟读取失败时区块报错、侧栏可用、公开首页 200；静置 3 分钟无新请求。截图（浅、深、390、空库）对照设计稿，设计师确认。
+  验收（截图补齐）：截图还须包含 7 天与 90 天两档、中文手机深色、深色下手机点按图表的数值提示、提示框翻到参考线左侧、提示超长文字换行、折线图只有一个点；这些（批 2 看图时未覆盖）到图之前本批不算通过。
 
 ## 5. 导航与手机抽屉（依赖 3）
 
@@ -70,6 +71,8 @@
   一起改：`plugins/*/src/web/web.ts`、`extensions.ts` 的 `pluginAdminNav`、`scripts/check-plugins.mjs` 若检查分组名。
 - [ ] 5.3 手机抽屉：`routes/admin/route.tsx` < md 时顶部菜单按钮 + `Sheet`（栏目、后台语言、深浅色、返回应用、登出），点链接关闭并还焦点。
   验收：e2e：桌面侧栏 8 项（启用 studio 与 admin-mcp）；关计费时无「订单与退款」；每个旧地址可打开且对应栏目和标签高亮；390 宽首屏无整块导航，抽屉开合与焦点返回；`touch-targets.spec.ts` 通过；深色截图。
+- [ ] 5.4 首页水合脚本去掉后台文案运行时（**模板发版阻断项**，第 3 批遗留）：第 3 批后后台布局标题（`routes/admin/route.tsx` 的 `head`）、核心后台导航（`features/admin/nav.ts`、`copy.ts`）与插件 `adminNav` 菜单名引用 `paraglide-admin`，它们在不拆分的路由代码里，单语言构建的首页水合闭包比 main 多 1 个文件、约 2.6KB gzip（衍生站首页预算余量约 300 字节）。随 5.1、5.2 改为：插件按文案键登记菜单名（`web.ts` 不再导入 `paraglide-admin`，同时从 `check-admin-copy.mjs` 的临时例外表 `TEMPORARY_SITE_EXCEPTIONS` 删去，例外表清空），后台布局的标题与导航文字只在拆分的后台分包里取。
+  验收：单语言构建（MemeWhirl 的 `i18n.enabled:false` 配置）与第 3 批合并前的基点 `ea2ab0a1` 各构建一次（不与当时的 main 比：main 已含第 3 批的增量），首页静态脚本与水合闭包的文件数和 gzip 合计与基点持平（差异只来自分包哈希与 5.4 之前已合并的其他改动，逐项说明，±50 B 以内），水合闭包里没有后台文案运行时；比对记录放私有证据库。未通过时不发模板版本。
 
 ## 6. 列表与文字（依赖 1、2、3）
 

@@ -259,6 +259,46 @@ test('the native font size message lists every role of this checkout', {
   assert.match(ruleMessage('native-font-size'), /^请使用字号角色 .*text-hero.*§3\.2。.*exceptions$/)
 })
 
+test('chart tokens outside the chart components fail', () => {
+  const findings = findingsOf(
+    [
+      'const a = <div className="bg-(--chart-1)" style={{ color: "var(--chart-ramp-2)" }} />',
+      'const tone = "text-(--chart-spark)"',
+      'const ok = "bg-card text-muted-foreground"',
+    ].join('\n'),
+    'source.tsx',
+    { tokens: new Set(['--chart-1', '--chart-spark']) },
+  )
+  assert.deepEqual(
+    findings.filter(({ rule }) => rule === 'chart-token').map(({ value }) => value),
+    ['--chart-1', '--chart-ramp-2', '--chart-spark'],
+  )
+  assert.match(ruleMessage('chart-token', { uiPackage: '@saas/ui' }), /@saas\/ui charts/)
+})
+
+test('chart tokens in stylesheets (including brand overrides) and .ts constants fail', (t) => {
+  const { check } = workspace(t, {
+    'apps/web/src/styles/brand.css':
+      ':root {\n  --primary: var(--blue-9);\n  --chart-1: var(--brand-9);\n}',
+    'plugins/demo/src/page.css': '.x { color: var(--chart-spark); }',
+    'apps/web/src/lib/tones.ts': "export const tone = 'var(--chart-ramp-2)'",
+    'apps/web/src/lib/tones.test.ts': "export const tone = 'var(--chart-2)'",
+    'apps/web/src/lib/types.d.ts': "declare const tone: '--chart-2'",
+    'apps/web/src/styles/plugins.gen.css': '.x { color: var(--chart-1); }',
+  })
+  assert.deepEqual(
+    check()
+      .violations.filter(({ rule }) => rule === 'chart-token')
+      .map(({ file, line, column, value }) => `${file}:${line}:${column} ${value}`)
+      .sort(),
+    [
+      'apps/web/src/lib/tones.ts:1:26 --chart-ramp-2',
+      'apps/web/src/styles/brand.css:3:3 --chart-1',
+      'plugins/demo/src/page.css:1:17 --chart-spark',
+    ],
+  )
+})
+
 test('native selects and browser dialogs fail and report positions', () => {
   const findings = findingsOf(
     [
@@ -1046,8 +1086,11 @@ test('template component edits, additions, deletions and missing locks require r
   assert.match(componentHashes(root)['src/components/button.tsx'], /^[a-f0-9]{64}$/)
   write(file, 'export const Button = () => <button className="rounded" />')
   write('packages/ui/src/components/nested/card.tsx', 'export const Card = () => <article />')
+  // 图表组件同样受指纹清单约束
+  write('packages/ui/src/charts/charts.css', '.sc-card {}')
   let violations = check().violations
-  assert.equal(violations.length, 2)
+  assert.equal(violations.length, 3)
+  assert.ok(violations.some(({ file }) => file === 'packages/ui/src/charts/charts.css'))
   assert.ok(violations.every(({ value }) => value.includes('pnpm ui:lock')))
   writeComponentLock(root)
   assert.equal(check().violations.length, 0)
@@ -1244,7 +1287,7 @@ test('UI checks still run in projects without an available generator', {
       },
     )
     assert.equal(result.status, 0, result.stdout + result.stderr)
-    assert.match(result.stdout, /# pass 35\b/)
+    assert.match(result.stdout, /# pass 37\b/)
     assert.match(result.stdout, /# fail 0\b/)
     assert.match(result.stdout, /# skipped 5\b/)
     assert.ok(

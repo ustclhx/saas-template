@@ -1,0 +1,23 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-08T09:00:00Z" },
+  "title": "后台概况图表",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 1440, "h": 1400, "title": "站点后台 · 概况 · 桌面浅色" },
+    "SiteDark.dc.html": { "x": 1520, "y": 0, "w": 1440, "h": 1400, "title": "站点后台 · 概况 · 桌面深色" },
+    "SiteMobile.dc.html": { "x": 3040, "y": 0, "w": 390, "h": 2760, "title": "站点后台 · 概况 · 手机浅色" },
+    "Console.dc.html": { "x": 0, "y": 1640, "w": 1440, "h": 1280, "title": "总控台 · 总览 · 桌面浅色" },
+    "ConsoleDark.dc.html": { "x": 1520, "y": 1640, "w": 1440, "h": 1280, "title": "总控台 · 总览 · 桌面深色" },
+    "SiteEmpty.dc.html": { "x": 0, "y": 3160, "w": 1440, "h": 1400, "title": "站点后台 · 概况 · 新站没有数据" }
+  },
+  "order": ["Main.dc.html", "SiteDark.dc.html", "SiteMobile.dc.html", "Console.dc.html", "ConsoleDark.dc.html", "SiteEmpty.dc.html"],
+  "notes": {
+    "n1": { "x": 3520, "y": 0, "w": 420, "text": "图中数字都是示例，不是真实数据。\n站点后台和总控台用同一套卡片和图表；总控台把各站加在一起，按站点分色。\n站点后台现在是英文界面，这里用中文画，实际文字跟后台语言走。", "fill": "gray" },
+    "n2": { "x": 3520, "y": 620, "w": 420, "text": "要新增的东西（需要主人确认）：两种图表颜色（蓝、橙）和一条留存用的蓝色深浅阶梯，浅色深色各一套。其余都用现有的颜色、字号和间距。", "fill": "orange" }
+  },
+  "designSystems": [
+    { "title": "SaaS 模版设计系统", "namespace": "saas", "artifact": "https://claude.ai/artifact/5bJuRwNuRe7xV5aQcCfULr", "version": "1794652862-1662", "copiedAt": "2026-12-08T09:00:00Z" }
+  ]
+}

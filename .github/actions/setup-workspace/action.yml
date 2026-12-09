@@ -20,6 +20,7 @@ runs:
         psql "$PGURL" -v ON_ERROR_STOP=1 -f infra/local/initdb/02-db-grants.sql
     # 版本取自根 package.json 的 packageManager
     - uses: pnpm/action-setup@v6
+    # pnpm store 按锁文件缓存（setup-node 的 cache: pnpm，键含 pnpm-lock.yaml 哈希）
     - uses: actions/setup-node@v7
       with:
         node-version: 22

@@ -35,7 +35,8 @@ Buildx0.30.1-desktop.1。amd64 原生构建/运行留 PR CI，真实 registry �
 <!-- template-only:end -->
 ## 合并后的首次验证与触发
 
-协调者合并后先查看 main 的 `CI` 和 `Selfhost images` 全部通过，可下载
+协调者合并后先查看 main 的 `CI` 通过；改到镜像相关路径或打 `template-v*` 标签时还要看 `Selfhost images` 通过
+（[CI 规范 §5](../../../docs/ci.md#5-自托管镜像)），可下载
 `selfhost-image-evidence-<sha>-amd64` 检查 build.json/smoke.json。发布调用内只有成功 smoke
 才上传镜像 tar（`selfhost-images-<sha>-amd64`），发布不会重新构建另一份未测镜像。
 

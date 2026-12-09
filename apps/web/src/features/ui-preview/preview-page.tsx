@@ -15,6 +15,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { ThemeToggle } from '../theme/theme-toggle.tsx'
+import { ChartsSection } from './section-charts.tsx'
 import { LinkingSection } from './section-linking.tsx'
 import { MarketingSection } from './section-marketing.tsx'
 import { PageStatesSection } from './section-page-states.tsx'
@@ -67,6 +68,7 @@ const SECTIONS = [
   ['sidebar', 'Sidebar'],
   ['surface', 'Card · Alert'],
   ['data-table', 'DataTable'],
+  ['charts', 'Charts'],
   ['page-states', 'EmptyState · Skeleton · ErrorState'],
   ['form', 'Form'],
   ['reader', 'Reader'],
@@ -166,6 +168,7 @@ export function UiPreviewPage() {
         <SidebarSection />
         <SurfaceSection />
         <DataTableSection />
+        <ChartsSection />
         <PageStatesSection />
         <FormSection />
         <Suspense fallback={null}>

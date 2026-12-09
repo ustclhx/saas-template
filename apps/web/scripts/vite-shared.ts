@@ -9,6 +9,7 @@ import type { Plugin } from 'vite'
 import {
   generatePlugins,
   NODE_WEB_ALIASES,
+  pluginAdminMessageDirs,
   pluginMessageDirs,
   pluginRouteConfig,
   REPO_ROOT,
@@ -63,6 +64,7 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
       i18n,
       appAreaPrefixes: APP_AREA_PREFIXES,
       messageDirs: pluginMessageDirs(enabledPlugins, target),
+      adminMessageDirs: pluginAdminMessageDirs(enabledPlugins, target),
     }),
     contentCollections(),
     tanstackStart({

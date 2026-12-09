@@ -20,6 +20,13 @@ This block is written and re-added by `turbo` before repository-scoped commands 
 [并行计划 §3 与 §6](docs/09-parallel-plan.md) 并遵守其规则；共享文件规则以该文档为准。
 
 <!-- template-only:end -->
+所有子对话（写代码、审查、浏览器、截图、规划）一律用 `orca orchestration worker-start` 开：
+新子工作区 `--worktree new-child --repo <项目>`，已有工作区 `--worktree <选择器>`，模型用 `--agent`/`--model`；
+给已开的子对话补活用 `orca orchestration send --to dispatch:<id>`。不用 `orca agent launch`、`orca terminal create`
+直接开终端，也不用 `dispatch-codex.sh` 这类脚本：只有这样开的子对话做完会发回执、叫醒协调者。
+协调者每次被叫醒，先查名下还没收尾的子对话（`orca orchestration worker-list`、`orca worktree ps`、交接记录），
+有交回结果、在等回答或停下的先处理，再处理新来的活；结束一轮前，名下还在跑的子对话都要是这样开的。
+
 ## 模块职责与依赖方向
 
 - `apps/web`：TanStack Start 路由、页面、Server Functions 和 HTTP 接口。
@@ -49,7 +56,7 @@ config/db 不反向依赖 platform。业务包之间允许依赖，检查器没�
 - 页面只用 `@saas/ui`（衍生项目另有 `@saas/ui/project`）的组件与设计 token，不写死颜色、任意值尺寸、原生 `<select>` 或 `confirm()`；
   新页面与较大布局改动先经 `ui-design` 技能取得已确认的设计稿（视觉方向、首页与核心流程整体改版由使用者确认，其余由设计师确认），文案、小样式与缺陷修复免。规范见 [设计规范](docs/design-system.md)。
 - 界面上的文字（标题、按钮、提示、空状态、报错、邮件）合并前交 Gemini 4 Neon（`agy -p --model gemini-4-neon-high`）复审，核实后采纳；合并请求说明的「界面文字 Neon 复审」一栏由 `PR description` 的 `UI copy review recorded` 检查守着（`scripts/ci/check-ui-copy-review.mjs`）。
-- 测试里不写死界面文字，单元测试用 `m.<键>()`、端到端用 `message('<键>')`；由 `pnpm check` 的 `scripts/check-test-copy.mjs` 守着（存量基线只许减少）。
+- 测试里不写死界面文字，单元测试用 `m.<键>()`、端到端用 `message('<键>')`（后台文字用 `adminMessage('<键>')`）；由 `pnpm check` 的 `scripts/check-test-copy.mjs` 守着（存量基线只许减少）。
 - 日志使用 `@saas/shared/log`，业务错误使用 AppError；外部服务调用经过对应 package。
 - 模板开关放 `template.config.ts`，运行时设置使用 `packages/db/src/settings.ts`，
   密钥放 Wrangler secrets 或本地 `.dev.vars`。三层配置各自负责，不互相覆盖。

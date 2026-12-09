@@ -134,6 +134,7 @@ describe('definePlugin', () => {
       routes: { dir: '../routes', mount: '/x' },
       entries: { web: '/abs.ts', other: 'x.ts', jobsNode: 'src/node/jobs.ts' },
       messages: '../messages',
+      adminMessages: 'admin-copy',
       bindings: {
         web: [
           { name: 'lower', kind: 'kv' },
@@ -155,6 +156,7 @@ describe('definePlugin', () => {
       'plugin Bad_Id: entries has unknown entry other',
       "plugin Bad_Id: entries declares Node entries but targets lacks 'node'",
       'plugin Bad_Id: messages must be a relative path',
+      "plugin Bad_Id: adminMessages must be 'messages-admin'",
       'plugin Bad_Id: bindings.web has an invalid binding name "lower"',
       'plugin Bad_Id: bindings.web WF (workflow) requires className',
       'plugin Bad_Id: bindings.web declares WF more than once',
