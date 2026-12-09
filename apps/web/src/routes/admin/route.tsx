@@ -3,12 +3,13 @@ import {
   Button,
   Separator,
   Sheet,
+  SheetClose,
   SheetContent,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
 } from '@saas/ui'
-import { Menu } from '@saas/ui/icons'
+import { Menu, X } from '@saas/ui/icons'
 import { createFileRoute, Link, Outlet, useLocation, useRouterState } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { getAdminViewer } from '../../features/admin/admin.functions.ts'
@@ -121,10 +122,18 @@ function AdminHeading({ email }: { email: string }) {
   return (
     <header className="flex flex-col gap-1">
       <h1 className="font-semibold text-title">{ADMIN_COPY.heading}</h1>
-      <p className="break-all text-muted-foreground text-caption">
-        {ADMIN_COPY.signedInAs} {email}
-      </p>
+      <SignedInAs email={email} />
     </header>
+  )
+}
+
+/** 当前登录账号只占一行，长邮箱末尾省略，悬停可看全 */
+function SignedInAs({ email }: { email: string }) {
+  const text = `${ADMIN_COPY.signedInAs} ${email}`
+  return (
+    <p className="truncate text-muted-foreground text-caption" title={text}>
+      {text}
+    </p>
   )
 }
 
@@ -238,17 +247,27 @@ function MobileBar({ sections, current, counts }: Omit<NavProps, 'onNavigate'>) 
             <Menu aria-hidden />
           </Button>
         </SheetTrigger>
+        {/* 抽屉与菜单按钮同侧滑出；关闭按钮与菜单按钮同位置同大小，同一处开、同一处关 */}
         <SheetContent
-          side="left"
-          closeLabel={ADMIN_COPY.nav.closeMenu}
+          side="right"
+          showCloseButton={false}
           aria-describedby={undefined}
           className="gap-4 overflow-y-auto p-4"
         >
-          <SheetHeader className="p-0">
+          <SheetClose asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="absolute top-1 right-4 size-11"
+              aria-label={ADMIN_COPY.nav.closeMenu}
+            >
+              <X aria-hidden />
+            </Button>
+          </SheetClose>
+          <SheetHeader className="min-w-0 p-0 pr-12">
             <SheetTitle>{ADMIN_COPY.heading}</SheetTitle>
-            <p className="break-all text-muted-foreground text-caption">
-              {ADMIN_COPY.signedInAs} {admin.email}
-            </p>
+            <SignedInAs email={admin.email} />
           </SheetHeader>
           <SectionNav
             sections={sections}

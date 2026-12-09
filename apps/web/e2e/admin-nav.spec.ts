@@ -199,6 +199,8 @@ for (const locale of ['en', 'zh'] as const) {
       await shoot(page, `mobile-390-${locale}-overview`)
 
       const button = menuButton(page, locale)
+      // 抽屉打开后页面其余部分对读屏隐藏，按角色找不到菜单按钮，先记下它的位置
+      const open = await button.boundingBox()
       await button.click()
       const drawer = page.getByRole('dialog', { name: adminMessage('admin_admin', locale) })
       await expect(drawer).toBeVisible()
@@ -206,6 +208,25 @@ for (const locale of ['en', 'zh'] as const) {
       await expect(
         drawer.getByRole('button', { name: adminMessage('admin_language', locale), exact: true }),
       ).toBeVisible()
+      // 关闭按钮与菜单按钮同一位置、同样大小（可点范围不小于 44×44）
+      const closeButton = drawer.getByRole('button', {
+        name: adminMessage('admin_nav_close', locale),
+        exact: true,
+      })
+      expect(open).toBeTruthy()
+      // 抽屉滑入动画结束后再比位置
+      await expect
+        .poll(async () => {
+          const close = await closeButton.boundingBox()
+          return close && open
+            ? Math.max(Math.abs(close.x - open.x), Math.abs(close.y - open.y))
+            : Number.POSITIVE_INFINITY
+        })
+        .toBeLessThanOrEqual(1)
+      const close = await closeButton.boundingBox()
+      expect(
+        Math.min(open?.width ?? 0, open?.height ?? 0, close?.width ?? 0, close?.height ?? 0),
+      ).toBeGreaterThanOrEqual(44)
       await shoot(page, `mobile-390-${locale}-drawer`)
 
       await sectionNav(page, locale)
@@ -221,6 +242,19 @@ for (const locale of ['en', 'zh'] as const) {
       await page.keyboard.press('Escape')
       await expect(drawer).toBeHidden()
       await expect(button).toBeFocused()
+
+      // 页内标签在手机上只占一行，放不下时横向滑动
+      if (templateConfig.billing.enabled) {
+        await page.goto('/admin/billing')
+        await hydrated(page)
+        const tabs = tabNav(page, 'admin_nav_orders', locale).getByRole('link')
+        await expect(tabs).toHaveCount(4)
+        const tops = await tabs.evaluateAll((links) =>
+          links.map((link) => Math.round(link.getBoundingClientRect().top)),
+        )
+        expect(new Set(tops).size).toBe(1)
+        await shoot(page, `mobile-390-${locale}-orders-tabs`)
+      }
     } finally {
       await context.close()
     }
@@ -243,6 +277,19 @@ test('桌面中文截图（概况与带页内标签的栏目）', async ({ brows
     await page.goto('/admin/users')
     await hydrated(page)
     await shoot(page, 'desktop-1440-zh-users')
+    // 侧栏底部：后台语言、深浅色、返回应用与退出
+    const box = await page.getByRole('complementary').boundingBox()
+    if (box) {
+      mkdirSync(evidenceDir, { recursive: true })
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme })
+        await page.waitForTimeout(400)
+        await page.screenshot({
+          path: resolve(evidenceDir, `desktop-1440-zh-sidebar-bottom-${scheme}.png`),
+          clip: { x: box.x, y: box.y + box.height - 240, width: box.width, height: 240 },
+        })
+      }
+    }
   } finally {
     await context.close()
   }
