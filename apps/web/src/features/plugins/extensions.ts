@@ -4,7 +4,7 @@ import type { ToolRenderer } from '../ai/tool-renderers.ts'
 import type { AppNavGroupId, AppNavItem } from '../app-shell/nav.ts'
 import type {
   AdminNavEntry,
-  AdminNavGroupId,
+  AdminSectionDecl,
   PluginFetch,
   WebPluginRegistration,
 } from './contract.ts'
@@ -18,17 +18,26 @@ export function registerPluginAppNav(
     for (const nav of entry.appNav ?? []) register({ group: nav.group, items: [...nav.items] })
 }
 
-/** 指定分组的插件后台菜单，按 order（默认 100）与插件顺序排列 */
+/** 指定栏目的插件后台菜单，按 order（默认 100）与插件顺序排列 */
 export function pluginAdminNav(
   plugins: readonly WebPluginRegistration[],
-  group: AdminNavGroupId,
+  section: string,
 ): AdminNavEntry[] {
   return plugins
     .flatMap(({ entry }) => entry.adminNav ?? [])
-    .filter((item) => item.group === group)
+    .filter((item) => item.section === section)
     .map((item, index) => ({ item, index }))
     .sort((a, b) => (a.item.order ?? 100) - (b.item.order ?? 100) || a.index - b.index)
     .map(({ item }) => item)
+}
+
+/** 插件声明的后台栏目；同 id 只取先登记的一个 */
+export function pluginAdminSections(plugins: readonly WebPluginRegistration[]): AdminSectionDecl[] {
+  const sections = new Map<string, AdminSectionDecl>()
+  for (const { entry } of plugins)
+    for (const section of entry.adminSections ?? [])
+      if (!sections.has(section.id)) sections.set(section.id, section)
+  return [...sections.values()]
 }
 
 export function registerPluginToolRenderers(

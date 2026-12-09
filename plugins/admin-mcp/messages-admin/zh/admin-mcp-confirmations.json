@@ -1,6 +1,6 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
-  "admin_confirm_nav": "待确认",
+  "admin_confirm_nav": "待本人确认",
   "admin_confirm_list_title": "待确认",
   "admin_confirm_list_description": "AI 通过 MCP 发起的敏感操作，管理员确认后才执行",
   "admin_confirm_tab_pending": "待确认 {count}",

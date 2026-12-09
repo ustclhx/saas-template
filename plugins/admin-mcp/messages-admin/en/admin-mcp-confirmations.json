@@ -1,6 +1,6 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
-  "admin_confirm_nav": "Confirmations",
+  "admin_confirm_nav": "Awaiting your confirmation",
   "admin_confirm_list_title": "Confirmations",
   "admin_confirm_list_description": "Sensitive actions requested by AI over MCP run only after an admin confirms them",
   "admin_confirm_tab_pending": "Pending {count}",

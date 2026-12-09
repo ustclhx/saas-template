@@ -9,7 +9,6 @@ import {
   checkAdminHeads,
   checkImports,
   checkMessages,
-  TEMPORARY_SITE_EXCEPTIONS,
 } from './check-admin-copy.mjs'
 
 function project(files) {
@@ -51,7 +50,7 @@ test('共用组件（后台传入文字）可以带站点文案作默认值', ()
   assert.deepEqual(checkImports(root), [])
 })
 
-test('站点代码不许引用后台文案；插件入口与测试除外', () => {
+test('站点代码不许引用后台文案；测试除外', () => {
   const root = project({
     'apps/web/src/routes/__root.tsx': "import { m } from '../paraglide-admin/messages.js'\n",
     'apps/web/src/features/app-shell/banner.tsx': SITE_M,
@@ -61,7 +60,7 @@ test('站点代码不许引用后台文案；插件入口与测试除外', () =>
   const problems = checkImports(root)
   assert.deepEqual(
     problems.map((p) => p.split(':')[0]),
-    ['apps/web/src/routes/__root.tsx'],
+    ['apps/web/src/routes/__root.tsx', 'plugins/demo/src/web/web.ts'],
   )
 })
 
@@ -141,7 +140,7 @@ test('公开页 import { type X } 会保留为副作用导入：指向引用后�
   assert.match(problems[0], /^apps\/web\/src\/features\/admin\/badge\/index\.tsx: .*pricing\.tsx →/)
 })
 
-test('后台路由的 head 用后台文案时，每个文案调用都要带语言', () => {
+test('后台路由的 head 不直接调用后台文案（带不带语言都不行），只读 context', () => {
   const M = "import { m } from '../../paraglide-admin/messages.js'\n"
   const files = {
     // 不带语言
@@ -154,9 +153,12 @@ test('后台路由的 head 用后台文案时，每个文案调用都要带语�
     // 单条文案导入与 *_COPY
     'plugins/demo/routes/admin/single.tsx':
       "import { demo_title } from '@web/paraglide-admin/messages/demo_title.js'\nimport { ADMIN_COPY } from '../copy.ts'\nexport const Route = createFileRoute('/admin/single')({\n  head: () => ({ meta: [{ title: demo_title() }, { name: 'x', content: ADMIN_COPY.heading }] }),\n})\n",
-    // 都带了语言：通过
+    // 带了语言也不行：静态导入的文案进水合脚本
     'plugins/demo/routes/admin/demo.tsx':
       "import { m } from '@web/paraglide-admin/messages.js'\nexport const Route = createFileRoute('/admin/demo')({\n  head: ({ match }) => ({\n    meta: [{ title: m.demo_title({}, { locale: match.context.admin.locale }) }],\n  }),\n  component: () => m.demo_body(),\n})\n",
+    // beforeLoad 按需取标题，head 读 context：通过
+    'plugins/demo/routes/admin/ok.tsx':
+      "import { m } from '@web/paraglide-admin/messages.js'\nexport const Route = createFileRoute('/admin/ok')({\n  beforeLoad: async ({ context }) => ({ title: (await import('../../src/web/titles.ts')).okTitle(context.admin.locale) }),\n  head: ({ match }) => ({ meta: [{ title: match.context.title }] }),\n  component: () => m.demo_body(),\n})\n",
     // 站点路由不查
     'apps/web/src/routes/pricing.tsx':
       "import { m } from '../paraglide/messages.js'\nexport const Route = createFileRoute('/pricing')({\n  head: () => ({ meta: [{ title: m.pricing() }] }),\n})\n",
@@ -167,24 +169,27 @@ test('后台路由的 head 用后台文案时，每个文案调用都要带语�
     [
       'apps/web/src/routes/admin/route.tsx:3',
       'apps/web/src/routes/admin/users.tsx:5',
+      'apps/web/src/routes/admin/users.tsx:6',
       'plugins/demo/routes/admin/renamed.tsx:3',
       'plugins/demo/routes/admin/single.tsx:4',
       'plugins/demo/routes/admin/single.tsx:4',
+      'plugins/demo/routes/admin/demo.tsx:4',
     ],
     problems.join('\n'),
   )
-  assert.match(problems[0], /match\.context\.admin\.locale/)
-  assert.match(problems[2], /copy\.demo_title\(\)/)
+  assert.match(problems[0], /match\.context\.title/)
+  assert.match(problems[3], /copy\.demo_title\(\)/)
 })
 
-test('第 5 批前的临时例外只有插件 web.ts（菜单名）', () => {
+test('插件 web 入口引用后台文案时报错，提示按文案键登记菜单名', () => {
   const root = project({
     'apps/web/src/routes/index.tsx': "import plugins from '../plugins.gen.ts'\n",
     'apps/web/src/plugins.gen.ts': "import demo from '../../../plugins/demo/src/web/web.ts'\n",
     'plugins/demo/src/web/web.ts': "import { m } from '@web/paraglide-admin/messages.js'\n",
   })
-  assert.deepEqual(checkImports(root), [])
-  assert.equal(TEMPORARY_SITE_EXCEPTIONS.length, 1)
+  const problems = checkImports(root)
+  assert.equal(problems.length, 1)
+  assert.match(problems[0], /^plugins\/demo\/src\/web\/web\.ts: .*文案键/)
 })
 
 test('后台目录里的测试按后台文案断言', () => {

@@ -363,7 +363,7 @@ export interface AdminPendingItem {
 const corePending: readonly AdminPendingDecl[] = [
   {
     id: 'refunds',
-    label: m.admin_refund_requests,
+    label: 'admin_refund_requests',
     to: '/admin/billing/refunds',
     search: { offset: 0, status: 'pending' },
     visible: () => templateConfig.billing.enabled,
@@ -402,7 +402,8 @@ export async function readAdminPending(
       }
       return {
         id: decl.id,
-        label: decl.label(),
+        // 插件按文案键登记，这里在服务端按当前后台语言取字
+        label: (m[decl.label] as () => string)(),
         to: decl.to,
         ...(decl.search && { search: decl.search }),
         count: value,

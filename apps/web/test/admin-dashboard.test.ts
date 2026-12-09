@@ -194,7 +194,7 @@ describe('readAdminPending', () => {
     id: 'fixture',
     entry,
   })
-  const decl = { label: () => 'x', to: '/admin/audit' as const }
+  const decl = { label: 'admin_refund_requests' as const, to: '/admin/audit' as const }
 
   it('某项计数失败时只该项为 null，不可见的项不出现', async () => {
     const items = await readAdminPending(db, [

@@ -4,6 +4,7 @@ import { getRequest } from '@tanstack/react-start/server'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { resolveAdminLocale } from './admin-locale.ts'
 import { isAdminNotFound, requireAdmin } from './guard.ts'
+import { pluginAdminLabels } from './plugin-labels.server.ts'
 
 /**
  * `/admin` 下所有 server function 都必须挂这个中间件（路由的 `beforeLoad` 只管页面，
@@ -35,10 +36,15 @@ function rethrowNotFound(error: unknown): never {
 /** 后台布局使用的当前管理员信息 */
 export const getAdminViewer = createServerFn({ method: 'GET' })
   .middleware([adminMiddleware])
-  .handler(({ context }) => ({
-    id: context.admin.id,
-    name: context.admin.name,
-    email: context.admin.email,
+  .handler(({ context }) => {
     // 与本次请求的服务端渲染用同一解析（首屏与浏览器端一致）；浏览器端按它显示后台语言
-    locale: resolveAdminLocale(getRequest().headers),
-  }))
+    const locale = resolveAdminLocale(getRequest().headers)
+    return {
+      id: context.admin.id,
+      name: context.admin.name,
+      email: context.admin.email,
+      locale,
+      /** 插件后台栏目与菜单的文字，键为插件登记的文案键（切换后台语言会整页刷新，随之重取） */
+      navLabels: pluginAdminLabels(locale),
+    }
+  })

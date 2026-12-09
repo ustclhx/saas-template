@@ -83,7 +83,7 @@ interface AdminDashboard {
 
 语言解析（请求中间件，对 `/admin/*` 以及来自后台页面的服务端调用）：cookie `admin_locale` → `Accept-Language` 按权重取第一个 en 或 zh*（zh 任何变体 → zh；权重为 0 的跳过）→ en。只在服务端解析（`features/admin/admin-locale.ts`），结果随后台布局的管理员信息交给浏览器，浏览器不自行推断；只有管理员在后台语言切换中主动选择时才写 cookie，首次打开不写，不改 `user.locale`。服务端首屏按后台语言输出 `<html lang>`。后台响应 `Cache-Control: private, no-store` 并 `Vary: Cookie, Accept-Language`。
 
-守卫：新增 `scripts/check-admin-copy.mjs`（接入 `pnpm check`）：`routes/admin/**`、`features/admin/**`、插件后台页面只许导入 `paraglide-admin`；公开工程的 messages 里不许出现 `admin_` 前缀的键；导入按语法树解析，公开入口（站点路由、根布局、客户端入口）沿 import 走到引用后台文案的模块也报错，第 5 批前的临时例外（插件 `web.ts` 菜单名）单独登记。e2e 站点文字用 `message('<键>')`，后台文字用 `adminMessage('<键>')`（缺省英文），不按前缀猜工程。插件后台文案目录固定为 `messages-admin`。
+守卫：新增 `scripts/check-admin-copy.mjs`（接入 `pnpm check`）：`routes/admin/**`、`features/admin/**`、插件后台页面只许导入 `paraglide-admin`；公开工程的 messages 里不许出现 `admin_` 前缀的键；导入按语法树解析，公开入口（站点路由、根布局、客户端入口）沿 import 走到引用后台文案的模块也报错（第 5 批起没有例外：插件 `web.ts` 的菜单名按文案键登记）；后台路由的 `head` 不直接调用后台文案，标题在 `beforeLoad` 里经 `import()` 取。构建后 `check-home-bundle` 按 sourcemap 检查首页水合脚本里没有后台文案。e2e 站点文字用 `message('<键>')`，后台文字用 `adminMessage('<键>')`（缺省英文），不按前缀猜工程。插件后台文案目录固定为 `messages-admin`。
 
 备选：把 zh 编进公开工程、只在路由层区分（Gemini 稿）。不选：每个文案函数都会带上 zh，公开页包体变大（玄学首页 JS 余量约 300 字节），而且路由、预渲染、站点地图、邮件语言校验都要分两套语言列表。
 
@@ -109,12 +109,15 @@ interface AdminDashboard {
 ### 6. 插件契约
 
 ```ts
+type AdminMessageKey = keyof typeof import('paraglide-admin/messages/_index.js') // 只导入类型
 type AdminSectionId = 'users' | 'orders' | 'models' | 'settings' | 'audit' | 'developer'
-interface AdminNavEntry { section: AdminSectionId | string; to; search?; label; order?; count? }
-interface AdminSectionDecl { id: string; label: () => string; to; order: number; count? }
-interface AdminPendingDecl { id: string; label: () => string; to; search?; count: () => Promise<number> }
+interface AdminNavEntry { section: AdminSectionId | string; to; search?; label: AdminMessageKey; order?; count? }
+interface AdminSectionDecl { id: string; label: AdminMessageKey; order: number }
+interface AdminPendingDecl { id: string; label: AdminMessageKey; to; search?; visible?: () => boolean; count: (db) => Promise<number> }
 interface WebPluginModule { adminNav?; adminSections?: readonly AdminSectionDecl[]; adminPending?: readonly AdminPendingDecl[]; ... }
 ```
+
+菜单名写文案键而不是函数（第 5 批 5.4）：插件 `web.ts` 经 `plugins.gen.ts` 进公开页的脚本，导入后台文案会把它和后台语言运行时带进首页；浏览器端按键取字又要把全部后台文案打进后台包。所以由 `getAdminViewer` 在服务端按后台语言把键换成文字（`navLabels`），切换后台语言会整页刷新、随之重取。栏目入口是它的第一个标签，栏目徽标是各标签 `count` 之和，不另设 `to` 与 `count`。
 
 `group` 字段删除（**BREAKING**），类型检查直接报错；docs/plugins.md 写对照：people→users、billing→orders、ai→models、operations→developer 或 audit。studio 声明栏目 `review` 并提供待处理两项：作品待审核（pending + hidden，进待审核标签）、投诉待处理（有未处理举报的作品数，进被举报标签）。admin-mcp 把 API 令牌、待本人确认挂到 `developer`，并提供待处理「待本人确认」。
 

@@ -4,6 +4,7 @@ import { type AppNavItem, registerAppNav, resetAppNav, resolveAppNav } from '../
 import type { WebPluginRegistration } from './contract.ts'
 import {
   pluginAdminNav,
+  pluginAdminSections,
   registerPluginAppNav,
   registerPluginToolRenderers,
   runPluginFetch,
@@ -63,22 +64,32 @@ describe('应用区导航合并', () => {
 })
 
 describe('后台菜单', () => {
-  it('只返回指定分组的插件条目，按 order 与插件顺序排列', () => {
-    const label = () => 'x'
+  it('只返回指定栏目的插件条目，按 order 与插件顺序排列', () => {
+    const label = 'admin_models' as const
     const plugins = [
       plugin('a', {
         adminNav: [
-          { group: 'ai', to: '/admin/models', label, order: 200 },
-          { group: 'operations', to: '/admin/audit', label },
+          { section: 'models', to: '/admin/models', label, order: 200 },
+          { section: 'audit', to: '/admin/audit', label },
         ],
       }),
-      plugin('b', { adminNav: [{ group: 'ai', to: '/admin/feedback', label }] }),
+      plugin('b', { adminNav: [{ section: 'models', to: '/admin/feedback', label }] }),
     ]
-    expect(pluginAdminNav(plugins, 'ai').map((entry) => entry.to)).toEqual([
+    expect(pluginAdminNav(plugins, 'models').map((entry) => entry.to)).toEqual([
       '/admin/feedback',
       '/admin/models',
     ])
-    expect(pluginAdminNav(plugins, 'people')).toEqual([])
+    expect(pluginAdminNav(plugins, 'users')).toEqual([])
+  })
+
+  it('插件栏目同 id 只取先登记的一个', () => {
+    const plugins = [
+      plugin('a', { adminSections: [{ id: 'review', label: 'admin_models', order: 40 }] }),
+      plugin('b', { adminSections: [{ id: 'review', label: 'admin_users', order: 45 }] }),
+    ]
+    expect(pluginAdminSections(plugins)).toEqual([
+      { id: 'review', label: 'admin_models', order: 40 },
+    ])
   })
 })
 

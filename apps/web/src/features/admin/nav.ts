@@ -1,111 +1,139 @@
 import { linkOptions } from '@tanstack/react-router'
 import webPlugins from '../../plugins.gen.ts'
+import type { FileRoutesByTo } from '../../routeTree.gen.ts'
 import { templateConfig } from '../../server/template-config.ts'
-import type { AdminNavGroupId } from '../plugins/contract.ts'
-import { pluginAdminNav } from '../plugins/extensions.ts'
+import { pluginAdminNav, pluginAdminSections } from '../plugins/extensions.ts'
 import { ADMIN_COPY } from './copy.ts'
 
 /**
- * 后台侧栏导航（add-admin-console tasks.md 1.3）。新增后台页面时在对应分组里加一项；
- * 列表页的分页与筛选放在 search 参数中，入口链接从第一页开始。
- * 标签统一取自 ADMIN_COPY，按请求语言显示。
+ * 后台导航：8 个栏目，同栏目的页面在顶部用页内标签切换（admin-charts-console 决策 5）。
+ * 旧地址都保留，按地址找到所在栏目与标签高亮。新增后台页面时把它加进对应栏目的标签；
+ * 列表页的分页与筛选放在 search 参数中，入口链接从第一页开始。标签取自 ADMIN_COPY，按后台语言显示；
+ * 插件的栏目与标签文字由服务端按文案键取好（getAdminViewer 的 navLabels）。
  */
-const list = { includeSearch: false } as const
-function groups() {
+/** 页内标签：一个后台页面的入口链接 */
+export interface AdminNavTab {
+  to: Extract<keyof FileRoutesByTo, '/admin' | `/admin/${string}`>
+  search?: Record<string, unknown>
+  label: string
+}
+
+export interface AdminNavSection {
+  id: string
+  label: string
+  /** 侧栏位置，见 AdminSectionDecl.order */
+  order: number
+  tabs: AdminNavTab[]
+}
+
+function coreSections(): AdminNavSection[] {
   const { nav } = ADMIN_COPY
   return [
     {
       id: 'overview',
-      label: null,
-      items: linkOptions([{ to: '/admin', label: nav.overview, activeOptions: { exact: true } }]),
+      label: nav.overview,
+      order: 10,
+      tabs: [...linkOptions([{ to: '/admin', label: nav.overview }])],
     },
     {
-      id: 'people',
-      label: nav.groups.people,
-      items: linkOptions([
-        { to: '/admin/users', search: { offset: 0 }, label: nav.users, activeOptions: list },
-        {
-          to: '/admin/workspaces',
-          search: { offset: 0 },
-          label: nav.workspaces,
-          activeOptions: list,
-        },
-        { to: '/admin/credits', search: { offset: 0 }, label: nav.credits, activeOptions: list },
-        ...(templateConfig.features.waitlist
-          ? [
-              {
-                to: '/admin/waitlist' as const,
-                search: { offset: 0 },
-                label: nav.waitlist,
-                activeOptions: list,
-              },
-            ]
-          : []),
-      ]),
+      id: 'users',
+      label: nav.users,
+      order: 20,
+      tabs: [
+        ...linkOptions([
+          { to: '/admin/users', search: { offset: 0 }, label: nav.usersTab },
+          {
+            to: '/admin/workspaces',
+            search: { offset: 0 },
+            label: nav.workspaces,
+          },
+          { to: '/admin/credits', search: { offset: 0 }, label: nav.credits },
+          ...(templateConfig.features.waitlist
+            ? [
+                {
+                  to: '/admin/waitlist' as const,
+                  search: { offset: 0 },
+                  label: nav.waitlist,
+                },
+              ]
+            : []),
+        ]),
+      ],
     },
     {
-      id: 'billing',
-      label: nav.groups.billing,
-      items: linkOptions([
-        {
-          to: '/admin/billing',
-          search: { offset: 0 },
-          label: nav.payments,
-          activeOptions: { exact: true, includeSearch: false },
-        },
-        {
-          to: '/admin/billing/subscriptions',
-          search: { offset: 0 },
-          label: nav.subscriptions,
-          activeOptions: list,
-        },
-        {
-          to: '/admin/billing/purchases',
-          search: { offset: 0 },
-          label: nav.purchases,
-          activeOptions: list,
-        },
-        {
-          to: '/admin/billing/refunds',
-          search: { offset: 0 },
-          label: nav.refunds,
-          activeOptions: list,
-        },
-        {
-          to: '/admin/billing/plans',
-          search: { offset: 0 },
-          label: nav.plans,
-          activeOptions: list,
-        },
-        {
-          to: '/admin/billing/webhooks',
-          search: { offset: 0 },
-          label: nav.webhooks,
-          activeOptions: list,
-        },
-      ]),
+      id: 'orders',
+      label: nav.orders,
+      order: 30,
+      tabs: [
+        ...linkOptions([
+          {
+            to: '/admin/billing',
+            search: { offset: 0 },
+            label: nav.payments,
+          },
+          {
+            to: '/admin/billing/purchases',
+            search: { offset: 0 },
+            label: nav.purchases,
+          },
+          {
+            to: '/admin/billing/subscriptions',
+            search: { offset: 0 },
+            label: nav.subscriptions,
+          },
+          {
+            to: '/admin/billing/refunds',
+            search: { offset: 0 },
+            label: nav.refunds,
+          },
+        ]),
+      ],
     },
     {
-      id: 'ai',
-      label: nav.groups.ai,
-      items: linkOptions([
-        { to: '/admin/models', search: { offset: 0 }, label: nav.models, activeOptions: list },
-        {
-          to: '/admin/feedback',
-          search: { offset: 0 },
-          label: nav.feedback,
-          activeOptions: list,
-        },
-      ]),
+      id: 'models',
+      label: nav.models,
+      order: 50,
+      tabs: [
+        ...linkOptions([
+          { to: '/admin/models', search: { offset: 0 }, label: nav.modelsTab },
+          {
+            to: '/admin/billing/plans',
+            search: { offset: 0 },
+            label: nav.plans,
+          },
+          {
+            to: '/admin/feedback',
+            search: { offset: 0 },
+            label: nav.feedback,
+          },
+        ]),
+      ],
     },
     {
-      id: 'operations',
-      label: nav.groups.operations,
-      items: linkOptions([
-        { to: '/admin/metrics', search: { offset: 0 }, label: nav.metrics, activeOptions: list },
-        { to: '/admin/audit', search: { offset: 0 }, label: nav.audit, activeOptions: list },
-        { to: '/admin/settings', label: nav.settings },
-      ]),
+      id: 'settings',
+      label: nav.settings,
+      order: 60,
+      tabs: [...linkOptions([{ to: '/admin/settings', label: nav.settings }])],
+    },
+    {
+      id: 'audit',
+      label: nav.audit,
+      order: 70,
+      tabs: [...linkOptions([{ to: '/admin/audit', search: { offset: 0 }, label: nav.audit }])],
+    },
+    {
+      id: 'developer',
+      label: nav.developer,
+      order: 80,
+      tabs: [
+        ...linkOptions([
+          {
+            to: '/admin/billing/webhooks',
+            search: { offset: 0 },
+            label: nav.webhooks,
+          },
+        ]),
+      ],
     },
   ]
 }
@@ -117,30 +145,62 @@ function enabled(to: string) {
   return true
 }
 
-/** 启用插件的后台菜单（plugins.gen.ts），追加在对应分组末尾 */
-function pluginItems(group: string) {
-  if (group === 'overview') return []
-  return pluginAdminNav(webPlugins, group as AdminNavGroupId).map((item) =>
-    linkOptions({
-      to: item.to,
-      ...(item.search && { search: item.search }),
-      label: item.label(),
-      activeOptions: list,
-    }),
-  )
+/** 启用插件在该栏目登记的标签（plugins.gen.ts），追加在栏目末尾 */
+function pluginTabs(section: string, labels: Record<string, string>): AdminNavTab[] {
+  return pluginAdminNav(webPlugins, section).map((item) => ({
+    to: item.to,
+    ...(item.search && { search: item.search }),
+    label: labels[item.label] ?? item.label,
+  }))
 }
 
-/** 按模板开关过滤后的分组导航；整组都被关闭时不显示组标题 */
-export const getAdminNavGroups = () =>
-  groups()
-    .map((group) => ({
-      ...group,
-      items: [...group.items.filter((item) => enabled(item.to)), ...pluginItems(group.id)],
+/**
+ * 侧栏栏目，按位置排序：按模板开关去掉关闭的标签，加上插件标签与插件栏目；栏目的全部标签都关闭时栏目不显示。
+ * 栏目入口是它的第一个标签。
+ */
+export function getAdminSections(labels: Record<string, string> = {}): AdminNavSection[] {
+  const sections: AdminNavSection[] = [
+    ...coreSections(),
+    ...pluginAdminSections(webPlugins).map((section) => ({
+      id: section.id,
+      label: labels[section.label] ?? section.label,
+      order: section.order,
+      tabs: [],
+    })),
+  ]
+  return sections
+    .map((section) => ({
+      ...section,
+      tabs: [...section.tabs.filter((tab) => enabled(tab.to)), ...pluginTabs(section.id, labels)],
     }))
-    .filter((group) => group.items.length > 0)
+    .filter((section) => section.tabs.length > 0)
+    .sort((a, b) => a.order - b.order)
+}
 
-/** 扁平导航（概览页快捷入口等复用） */
-export const getAdminNav = () => getAdminNavGroups().flatMap((group) => group.items)
+/** 地址是否落在标签下：概况只认 /admin 本身（以及并入概况的旧指标页），其余按路径前缀 */
+function tabMatch(tab: string, pathname: string) {
+  if (tab === '/admin') return pathname === '/admin' || pathname === '/admin/metrics'
+  return pathname === tab || pathname.startsWith(`${tab}/`)
+}
+
+/**
+ * 当前地址所在的栏目与标签：取路径前缀最长的标签（/admin/billing/plans 属于模型栏目，不是订单与退款）。
+ * 详情页（如 /admin/users/<id>）归到列表页的标签。
+ */
+export function findAdminSection(sections: readonly AdminNavSection[], pathname: string) {
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  let best: { section: AdminNavSection; tab: AdminNavTab } | undefined
+  for (const section of sections)
+    for (const tab of section.tabs)
+      if (tabMatch(tab.to, path) && (!best || tab.to.length > best.tab.to.length))
+        best = { section, tab }
+  return best
+}
+
+/** 栏目徽标：下属各标签待处理数量之和 */
+export function sectionCount(section: AdminNavSection, counts: Record<string, number>) {
+  return section.tabs.reduce((sum, tab) => sum + (counts[tab.to] ?? 0), 0)
+}
 
 /**
  * 插件导航项的待处理数量，键为路由路径。只在后台布局加载器中调用；单项读取失败时省略该项，

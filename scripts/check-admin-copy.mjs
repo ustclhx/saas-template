@@ -34,11 +34,6 @@ const SERVER_ONLY = /\.server\.[cm]?[jt]sx?$/
  */
 const ADMIN_COPY_ENTRIES = [/^apps\/web\/src\/features\/i18n\/admin-locale\.server\.ts$/]
 /**
- * 临时例外（第 5 批 5.4 删除）：插件 web.ts 用后台文案登记 adminNav 菜单名，经 plugins.gen.ts 进入公开入口的
- * 闭包（首页水合脚本多了后台语言运行时）。5.4 改为按文案键登记后删掉这一条，这里不许再加别的条目。
- */
-export const TEMPORARY_SITE_EXCEPTIONS = [/^plugins\/[^/]+\/src\/web\/web\.ts$/]
-/**
  * 站点与后台共用的模块：后台调用时传入后台文字、或只取其中与文案无关的部分。后台另引底层组件会让打包拆出
  * 新的分包、首页脚本变大，所以共用同一个模块；新增条目时确认后台的每处调用都传了文字。
  */
@@ -188,16 +183,12 @@ export function checkImports(root, files = sourceFiles(root), read = defaultRead
             `${file}: 后台代码引用了站点文案 ${spec}。改为从 paraglide-admin 导入，文案放进 apps/web/messages-admin/{en,zh}/ 或 plugins/<id>/messages-admin/{en,zh}/；与站点共用的组件改为由调用方传入文字`,
           )
     }
-    if (
-      TEST_FILE.test(file) ||
-      [...ADMIN_COPY_ENTRIES, ...TEMPORARY_SITE_EXCEPTIONS].some((re) => re.test(file))
-    )
-      continue
+    if (TEST_FILE.test(file) || ADMIN_COPY_ENTRIES.some((re) => re.test(file))) continue
     const adminSpec = specs.find((spec) => ADMIN_IMPORT.test(spec))
     if (!adminSpec) continue
     if (site.has(file) && !SERVER_ONLY.test(file))
       problems.push(
-        `${file}: 引用了后台文案 ${adminSpec}，又能从公开入口走到（${chain(site, file)}），后台文案会进公开页的脚本。把后台专用的部分移到 features/admin/ 并只由后台路由引用，或改由调用方传入文字`,
+        `${file}: 引用了后台文案 ${adminSpec}，又能从公开入口走到（${chain(site, file)}），后台文案会进公开页的脚本。把后台专用的部分移到 features/admin/ 并只由后台路由引用，或改由调用方传入文字；插件 web 入口的后台菜单名写文案键（label: '<键>'）`,
       )
     else if (!isAdminFile(file))
       problems.push(
@@ -208,10 +199,11 @@ export function checkImports(root, files = sourceFiles(root), read = defaultRead
 }
 
 /**
- * 后台路由 `head` 里的文案要显式带后台语言（`m.x({}, { locale: match.context.admin.locale })`）：直接打开后台时，
- * 浏览器水合计算 head 早于后台布局设置浏览器端语言，不带语言会把中文标题换成英文。
- * 按语法树找出后台文案的导入名（`m`、改名的 `m as copy`、单条文案），逐个检查 head 里的每个文案调用；
- * `*_COPY` 这类按当前语言取值的对象不能带语言，head 里不许用。
+ * 后台路由的 `head` 不直接调用后台文案（admin-charts-console 任务 5.4）：head 与 beforeLoad、loader 不按路由拆包，
+ * 会进所有页面（含首页）的水合脚本，静态导入的后台文案连同后台语言运行时一起进去。标题在 beforeLoad 里经 import()
+ * 取好放进 context（如 `title`），head 只读 `match.context.title`；后台布局见 routes/admin/route.tsx。
+ * 按语法树找出后台文案的导入名（`m`、改名的 `m as copy`、单条文案），head 里出现任何一个文案调用都报错；
+ * `*_COPY` 这类按当前语言取值的对象同样不许用。构建后的 check-home-bundle 另按 sourcemap 检查水合脚本。
  */
 export function checkAdminHeads(files, read) {
   const targets = files.filter(
@@ -225,7 +217,7 @@ export function checkAdminHeads(files, read) {
   return targets.flatMap((file) =>
     (found.get(file) ?? []).map(
       ({ line, text }) =>
-        `${file}:${line}: 后台路由的 head 里 ${text} 没带后台语言。改成 m.<键>({}, { locale: match.context.admin.locale })，*_COPY 不能在 head 里用`,
+        `${file}:${line}: 后台路由的 head 里直接用了后台文案 ${text}，会进所有页面的水合脚本。改为在 beforeLoad 里经 import() 取标题：beforeLoad: async ({ context }) => ({ title: (await import('<只被按需加载的标题模块>')).<函数>(context.admin.locale) })，head 读 match.context.title`,
     ),
   )
 }
@@ -257,19 +249,6 @@ function headProblemsOf(source) {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
     problems.push({ line: line + 1, text: node.getText(source).slice(0, 80) })
   }
-  const hasLocale = (call) => {
-    const options = call.arguments[1]
-    return (
-      Boolean(options) &&
-      ts.isObjectLiteralExpression(options) &&
-      options.properties.some(
-        (property) =>
-          (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
-          ts.isIdentifier(property.name) &&
-          property.name.text === 'locale',
-      )
-    )
-  }
   const isCopyCall = (call) => {
     const callee = call.expression
     if (ts.isIdentifier(callee)) return functions.has(callee.text)
@@ -280,7 +259,7 @@ function headProblemsOf(source) {
     )
   }
   const inHead = (node) => {
-    if (ts.isCallExpression(node) && isCopyCall(node) && !hasLocale(node)) report(node)
+    if (ts.isCallExpression(node) && isCopyCall(node)) report(node)
     else if (
       ts.isPropertyAccessExpression(node) &&
       ts.isIdentifier(node.expression) &&

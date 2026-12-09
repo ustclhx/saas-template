@@ -30,7 +30,7 @@ plugins/<id>/
 | `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`rate_limit`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
 | `secrets` | 声明所需的密钥名称。实际值按环境配置。 |
 | `messages` | 文案目录，例如 `messages`。目录内使用 `<locale>/<feature>.json`。 |
-| `adminMessages` | 后台文案目录，取值固定为 `'messages-admin'`（清单校验，其他值报错；有该目录却没声明时 `pnpm check` 报错）。目录内固定 `en/`、`zh/` 两种语言，与站点开放的语言无关。插件后台页面（`routes/admin/**` 及其引用的模块）从 `@web/paraglide-admin/messages.js` 导入，不用站点文案；`adminNav` 的 `label` 同样取后台文案。 |
+| `adminMessages` | 后台文案目录，取值固定为 `'messages-admin'`（清单校验，其他值报错；有该目录却没声明时 `pnpm check` 报错）。目录内固定 `en/`、`zh/` 两种语言，与站点开放的语言无关。插件后台页面（`routes/admin/**` 及其引用的模块）从 `@web/paraglide-admin/messages.js` 导入，不用站点文案；`adminNav`、`adminSections`、`adminPending` 的 `label` 写后台文案键（字符串，类型检查核对键存在），由服务端按后台语言取字；`web.ts` 会进公开页的脚本，不导入后台文案（`check-admin-copy` 报错）。 |
 | `config` | 校验 `plugins.<id>` 的 Zod schema。省略时启用值填 `{}`。 |
 
 ## 扩展点
@@ -39,13 +39,22 @@ plugins/<id>/
 
 | 入口 | 扩展点 |
 |---|---|
-| `web` | `appNav` 增加应用区导航（侧栏与顶栏布局共用），同 id 依模板、插件、项目的次序覆盖。`adminNav` 向现有后台分组追加条目，组内按 `order` 排序。可选 `count` 在后台布局加载时读取，大于 0 时在条目旁显示数量（读取失败不显示）。`toolRenderers` 注册对话工具卡片，项目可覆盖。`sitemaps` 声明插件提供的站点地图根路径，由 `robots.txt` 输出完整网址。具名导出 `adminMcpTools` 注册管理员工具。 |
+| `web` | `appNav` 增加应用区导航（侧栏与顶栏布局共用），同 id 依模板、插件、项目的次序覆盖。`adminNav` 向后台栏目追加页内标签（`section` 为栏目 id），栏目内按 `order` 排序；`adminSections` 声明插件自己的栏目（`id`、`label`、侧栏位置 `order`），栏目里没有标签时不显示。可选 `count` 在后台布局加载时读取，大于 0 时在标签旁显示数量，栏目显示其下各标签数量之和（读取失败不显示）；`count` 要读的模块经 `import()` 加载。`adminPending` 向后台概况「待处理」加项（`id`、`label`、`to`、可选 `visible`），`count(db)` 只在服务端调用，用 `createServerOnlyFn` 包裹并按需 `import()`。`toolRenderers` 注册对话工具卡片，项目可覆盖。`sitemaps` 声明插件提供的站点地图根路径，由 `robots.txt` 输出完整网址。具名导出 `adminMcpTools` 注册管理员工具。 |
 | `worker` | `fetch(request, env, ctx)` 在网关与 TanStack Start 之前运行。返回 `Response` 即结束，返回 `undefined` 继续请求链。它晚于预渲染静态资源与环境校验，静态页命中时不会调用；必须早于静态页生效的项目规则写在[项目闸门](02-project-structure.md#项目自有扩展文件)。 |
 | `jobs` | `queues` 按基础队列名注册处理器，Cloudflare 同时匹配 `-staging` 和 `-production` 后缀。`crons` 使用已有 `heartbeat`、`ten-minute`、`daily` 分组，每个任务必须声明 `safety`：会删除、销毁积分、外部写或群发时写明每轮上限、顺序与时间防护并登记到 [批量任务登记表](bulk-jobs.md)，否则写 `{ kind: 'none', reason }`。`holdSweepers` 按预扣来源注册清理器。 |
 | `webNode` | Node Web 的 `fetch(request)`，采用同样的请求链约定。 |
 | `jobsNode` | 共用 jobs 的队列、Cron 与清理器。`registerWorkflows` 装配 Node 持久任务，可以返回内部 HTTP 路由与停机时停止接收的回调。 |
 
 插件可在 `web` 入口具名导出 `agentTools` 数组或返回数组的同步函数，使用 `@saas/ai` 的 `defineAgentTool` 定义工具。工具依赖服务端模块时，用 `createServerOnlyFn(() => tools)` 导出同步函数，将工具实现模块仅引用在函数体内。启用 `agents` 后，Cloudflare Worker 启动时汇总工具，名称须与所有已启用插件和项目工具中的名称互不重复。有副作用的工具须声明 `needsApproval`，用 `ctx.idempotencyKey` 在业务写入边界去重，并在重放时返回已有结果。工具在对话实例（Durable Object）中执行，不在 web 请求运行时内：数据库用 `ctx.db`，Worker 绑定与变量、插件提供的 AI 任务工作流和限流器取自 `ctx.services`（类型 `AgentToolServices`，见 Web 契约）。提交长任务的工具立即返回 `@saas/ai` 的 `pendingTaskOutput(taskId)`；对话实例按 taskId 轮询 `ai_task`，终态时把该工具调用的输出改写为结果，不自动续轮。
+
+后台栏目（侧栏位置 `order`）：概况 10、用户 20、订单与退款 30、作品审核（studio）40、模型 50、设置 60、操作记录 70、开发者 80。核心栏目 id 为 `users`、`orders`、`models`、`settings`、`audit`、`developer`；0.x 的 `group` 字段已删除（类型检查报错），按下表改成 `section`：
+
+| 旧分组 `group` | 新栏目 `section` |
+|---|---|
+| `people`（用户与空间） | `users` |
+| `billing`（计费） | `orders`；套餐可用模型类页面放 `models`，Webhook 类放 `developer` |
+| `ai` | `models` |
+| `operations`（运营） | 面向开发与对接的（API 令牌、待本人确认、Webhook）放 `developer`，记录类放 `audit`；也可用 `adminSections` 自建栏目 |
 
 接口定义见 [Web](../apps/web/src/features/plugins/contract.ts)、[Cloudflare Web Worker](../apps/web/src/server/cloudflare/plugins.ts)、[Node Web](../apps/web/src/node/plugins.ts)、[jobs](../apps/jobs/src/plugins/contract.ts) 与 [Node jobs](../apps/jobs/src/node/plugins.ts)。
 
