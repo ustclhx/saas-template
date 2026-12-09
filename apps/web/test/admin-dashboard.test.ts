@@ -214,7 +214,7 @@ describe('readAdminPending', () => {
     id: 'fixture',
     entry,
   })
-  const decl = { label: () => 'x', to: '/admin/audit' as const }
+  const decl = { label: 'admin_pending_refunds' as const, order: 50, to: '/admin/audit' as const }
 
   it('某项计数失败时只该项为 null，不可见的项不出现', async () => {
     const items = await readAdminPending(db, [
@@ -236,6 +236,18 @@ describe('readAdminPending', () => {
       ...(templateConfig.billing.enabled ? [{ id: 'refunds', count: expect.any(Number) }] : []),
       { id: 'ok', count: 3 },
       { id: 'broken', count: null },
+    ])
+  })
+
+  it('按 order 排列（设计稿：退款待审、投诉待处理、作品待审核、待本人确认），与插件注册先后无关', async () => {
+    const items = await readAdminPending(db, [
+      plugin({ adminPending: [{ ...decl, id: 'late', order: 40, count: async () => 0 }] }),
+      plugin({ adminPending: [{ ...decl, id: 'early', order: 20, count: async () => 0 }] }),
+    ])
+    expect(items.map((item) => item.id)).toEqual([
+      ...(templateConfig.billing.enabled ? ['refunds'] : []),
+      'early',
+      'late',
     ])
   })
 

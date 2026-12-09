@@ -1,9 +1,18 @@
+import { adminSectionProblems } from '@saas/config/admin-sections'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import webPlugins from '../../plugins.gen.ts'
 import type { ToolRenderer } from '../ai/tool-renderers.ts'
 import { type AppNavItem, registerAppNav, resetAppNav, resolveAppNav } from '../app-shell/nav.ts'
-import type { WebPluginRegistration } from './contract.ts'
+import type {
+  AdminMessageKey,
+  AdminNavEntry,
+  AdminSectionDecl,
+  WebPluginRegistration,
+} from './contract.ts'
 import {
+  adminSectionInputs,
   pluginAdminNav,
+  pluginAdminSections,
   registerPluginAppNav,
   registerPluginToolRenderers,
   runPluginFetch,
@@ -63,22 +72,88 @@ describe('应用区导航合并', () => {
 })
 
 describe('后台菜单', () => {
-  it('只返回指定分组的插件条目，按 order 与插件顺序排列', () => {
-    const label = () => 'x'
+  it('只返回指定栏目的插件条目，按 order 与插件顺序排列', () => {
+    const label = 'admin_models' as const
     const plugins = [
       plugin('a', {
         adminNav: [
-          { group: 'ai', to: '/admin/models', label, order: 200 },
-          { group: 'operations', to: '/admin/audit', label },
+          { section: 'models', to: '/admin/models', label, order: 200 },
+          { section: 'audit', to: '/admin/audit', label },
         ],
       }),
-      plugin('b', { adminNav: [{ group: 'ai', to: '/admin/feedback', label }] }),
+      plugin('b', { adminNav: [{ section: 'models', to: '/admin/feedback', label }] }),
     ]
-    expect(pluginAdminNav(plugins, 'ai').map((entry) => entry.to)).toEqual([
+    expect(pluginAdminNav(plugins, 'models').map((entry) => entry.to)).toEqual([
       '/admin/feedback',
       '/admin/models',
     ])
-    expect(pluginAdminNav(plugins, 'people')).toEqual([])
+    expect(pluginAdminNav(plugins, 'users')).toEqual([])
+  })
+
+  it('插件栏目同 id 只取先登记的一个', () => {
+    const plugins = [
+      plugin('a', { adminSections: [{ id: 'review', label: 'admin_models', order: 40 }] }),
+      plugin('b', { adminSections: [{ id: 'review', label: 'admin_users', order: 45 }] }),
+    ]
+    expect(pluginAdminSections(plugins)).toEqual([
+      { id: 'review', label: 'admin_models', order: 40 },
+    ])
+  })
+})
+
+describe('后台菜单所属栏目', () => {
+  it('启用的插件只挂在核心栏目或已声明的栏目下', () => {
+    expect(adminSectionProblems(adminSectionInputs(webPlugins))).toEqual([])
+  })
+
+  it('旧分组名报出对应的新栏目，未声明的栏目提示先声明，栏目不能与核心或其他插件同名', () => {
+    // 测试数据故意写错栏目，绕过类型检查
+    const section = (id: string) => id as AdminNavEntry['section']
+    const sectionId = (id: string) => id as AdminSectionDecl['id']
+    const plugins: WebPluginRegistration[] = [
+      {
+        id: 'demo',
+        entry: {
+          adminNav: [
+            { section: section('operations'), to: '/admin/users', label: 'admin_nav_users' },
+            { section: section('demo'), to: '/admin/audit', label: 'admin_nav_audit' },
+            { section: section('review'), to: '/admin/settings', label: 'admin_nav_settings' },
+          ],
+          adminSections: [{ id: sectionId('developer'), label: 'admin_nav_audit', order: 85 }],
+        },
+      },
+      {
+        id: 'other',
+        entry: {
+          adminSections: [
+            { id: sectionId('review'), label: 'admin_nav_audit', order: 40 },
+            { id: sectionId('review'), label: 'admin_nav_audit', order: 45 },
+          ],
+        },
+      },
+    ]
+    const problems = adminSectionProblems(adminSectionInputs(plugins))
+    expect(problems).toHaveLength(4)
+    expect(problems[0]).toContain("section: 'developer'")
+    expect(problems[1]).toContain('已由插件 other 声明')
+    expect(problems[2]).toContain('developer（开发与对接）或 audit')
+    expect(problems[3]).toContain('adminSections')
+  })
+
+  it('菜单名只收不带参数的后台文案键', () => {
+    const plain: AdminMessageKey = 'admin_nav_open'
+    // @ts-expect-error 带参数的文案按键取字会缺参数
+    const withInputs: AdminMessageKey = 'admin_nav_tabs'
+    expect([plain, withInputs]).toHaveLength(2)
+  })
+
+  it('菜单只能挂核心栏目或已登记的插件栏目，旧分组名与核心同名的新栏目在类型检查时报错', () => {
+    const registered: AdminNavEntry['section'] = 'review'
+    // @ts-expect-error 0.x 旧分组：改为 developer 或 audit
+    const legacy: AdminNavEntry['section'] = 'operations'
+    // @ts-expect-error 核心栏目不用声明
+    const core: AdminSectionDecl['id'] = 'developer'
+    expect([registered, legacy, core]).toHaveLength(3)
   })
 })
 

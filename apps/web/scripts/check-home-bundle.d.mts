@@ -12,6 +12,7 @@ export function checkHomeBundle(clientDir: string): {
   hydrationViolations: { asset: string; marker: string }[]
 }
 export const HYDRATION_PATTERNS: readonly { marker: string; pattern: RegExp }[]
+export const HYDRATION_SOURCES: readonly { marker: string; pattern: RegExp }[]
 export function hydrationViolations(
   clientDir: string,
   files: readonly string[],

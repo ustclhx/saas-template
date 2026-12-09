@@ -4,6 +4,8 @@
   "studio_admin_description": "New works go public without being indexed. Approved works enter the sitemap and may be indexed by search engines.",
   "studio_admin_tabs_label": "Review queues",
   "studio_admin_tab_pending": "Pending",
+  "studio_admin_pending_reports": "Reported works",
+  "studio_admin_pending_review": "Works awaiting review",
   "studio_admin_tab_reported": "Reported",
   "studio_admin_tab_hidden": "Hidden",
   "studio_admin_tab_removed": "Removed",

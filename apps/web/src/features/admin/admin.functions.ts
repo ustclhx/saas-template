@@ -35,10 +35,16 @@ function rethrowNotFound(error: unknown): never {
 /** 后台布局使用的当前管理员信息 */
 export const getAdminViewer = createServerFn({ method: 'GET' })
   .middleware([adminMiddleware])
-  .handler(({ context }) => ({
-    id: context.admin.id,
-    name: context.admin.name,
-    email: context.admin.email,
+  .handler(async ({ context }) => {
     // 与本次请求的服务端渲染用同一解析（首屏与浏览器端一致）；浏览器端按它显示后台语言
-    locale: resolveAdminLocale(getRequest().headers),
-  }))
+    const locale = resolveAdminLocale(getRequest().headers)
+    return {
+      id: context.admin.id,
+      name: context.admin.name,
+      email: context.admin.email,
+      locale,
+      /** 插件后台栏目与菜单的文字，键为插件登记的文案键（切换后台语言会整页刷新，随之重取） */
+      // 按需加载：插件注册表引用的插件 server function 又依赖本模块的 adminMiddleware，静态导入会成环
+      navLabels: (await import('./plugin-labels.server.ts')).pluginAdminLabels(locale),
+    }
+  })

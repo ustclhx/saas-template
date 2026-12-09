@@ -62,7 +62,6 @@
   "admin_dashboard_footer": "数据到 {date} {time}（{zone}），每天 {hour} 更新，按 UTC 自然日汇总。",
   "admin_dashboard_footer_none": "暂无统计数据，每天 {hour}（{zone}）更新，按 UTC 自然日汇总。",
   "admin_dashboard_zone_beijing": "北京时间",
-  "admin_dashboard_pending_refunds": "退款待审",
   "admin_dashboard_people_one": "{count} 人",
   "admin_dashboard_people_other": "{count} 人"
 }

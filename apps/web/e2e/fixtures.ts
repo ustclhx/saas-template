@@ -95,6 +95,26 @@ export function adminMessage(key: string, locale: 'en' | 'zh' = 'en') {
   return value
 }
 
+/**
+ * 后台导航（客户端导航）：点侧栏栏目，再点页内标签。栏目与标签都按后台文案键查找（缺省英文后台）。
+ * 链接名可能带待处理数量，按开头匹配。
+ */
+export async function openAdminTab(page: Page, sectionKey: string, tabKey: string) {
+  const startsWith = (key: string) =>
+    new RegExp(`^${adminMessage(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s*\\d+)?$`)
+  await page
+    .getByRole('navigation', { name: adminMessage('admin_admin_sections'), exact: true })
+    .getByRole('link', { name: startsWith(sectionKey) })
+    .click()
+  await page
+    .getByRole('navigation', {
+      name: adminMessage('admin_nav_tabs').replace('{section}', adminMessage(sectionKey)),
+      exact: true,
+    })
+    .getByRole('link', { name: startsWith(tabKey) })
+    .click()
+}
+
 export const PASSWORD = 'correct-horse-battery'
 export const APP_URL = /\/app\/u-[a-z0-9]+\/?$/
 const env = loadEnv('worktree', fileURLToPath(new URL('../../../', import.meta.url)), '')

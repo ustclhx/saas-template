@@ -5,6 +5,7 @@ import {
   adminMessage,
   authEmailCount,
   fixtureDb,
+  openAdminTab,
   PASSWORD,
   register,
   simulateClientIp,
@@ -75,10 +76,7 @@ test('部分退款：填写金额后被要求验证，邮箱验证码通过后�
     // 客户端导航进入：页面数据经 Server Function 读取，服务端渲染不被替换
     await page.goto('/admin')
     await hydrated(page)
-    await page
-      .getByRole('navigation')
-      .getByRole('link', { name: 'Refund reviews', exact: true })
-      .click()
+    await openAdminTab(page, 'admin_nav_orders', 'admin_refund_reviews')
     const card = page.getByRole('article', { name: `Refund ${requestId}` })
     await expect(card.getByRole('button', { name: 'Approve full refund' })).toBeEnabled()
     await card.getByLabel('Review note').fill('Partial refund after step-up')
@@ -176,7 +174,12 @@ test('MCP 发起积分调整：打开确认链接、验证后确认，余额变�
 
     // 导航上的待确认数量与列表
     await page.goto('/admin/confirmations')
-    await expect(page.getByRole('link', { name: /^Confirmations\s*\d+$/ })).toBeVisible()
+    // 「开发者」栏目的页内标签「待本人确认」带数量
+    await expect(
+      page.getByRole('link', {
+        name: new RegExp(`^${adminMessage('admin_confirm_nav')}\\s*\\d+$`),
+      }),
+    ).toBeVisible()
     const row = page
       .getByRole('row')
       .filter({ has: page.locator(`a[href="/admin/confirm/${confirmationId}"]`) })
@@ -184,7 +187,26 @@ test('MCP 发起积分调整：打开确认链接、验证后确认，余额变�
     await expect(row).toContainText('credits.adjust')
     await expect(row).toContainText(/\d+ min left/)
 
-    await page.goto(new URL(String(requested.confirmUrl)).pathname)
+    // 从列表点进详情：详情地址不在列表地址之下，仍归「开发者」栏目与「待本人确认」标签
+    await hydrated(page)
+    await row.locator(`a[href="/admin/confirm/${confirmationId}"]`).first().click()
+    await expect(page).toHaveURL(new URL(String(requested.confirmUrl)).pathname)
+    await expect(
+      page
+        .getByRole('navigation', { name: adminMessage('admin_admin_sections'), exact: true })
+        .getByRole('link', { name: new RegExp(`^${adminMessage('admin_nav_developer')}`) }),
+    ).toHaveAttribute('aria-current', 'page')
+    await expect(
+      page
+        .getByRole('navigation', {
+          name: adminMessage('admin_nav_tabs').replace(
+            '{section}',
+            adminMessage('admin_nav_developer'),
+          ),
+          exact: true,
+        })
+        .getByRole('link', { name: new RegExp(`^${adminMessage('admin_confirm_nav')}`) }),
+    ).toHaveAttribute('aria-current', 'page')
     await expect(
       page.getByRole('heading', { name: 'Confirm an AI-requested action' }),
     ).toBeVisible()

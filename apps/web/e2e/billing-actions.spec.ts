@@ -25,7 +25,7 @@ import {
 } from '@saas/db'
 import { eq } from 'drizzle-orm'
 import { actionDb, actor, offlineProviderTransport } from './billing-actions-helper.ts'
-import { adminMessage, message, register, simulateClientIp } from './fixtures.ts'
+import { adminMessage, message, openAdminTab, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -199,10 +199,7 @@ for (const realSubmission of [true, false])
           })
           return { ok: true, status: saved.status }
         })
-        await page
-          .getByRole('navigation', { name: 'Admin sections' })
-          .getByRole('link', { name: 'Refund reviews', exact: true })
-          .click()
+        await openAdminTab(page, 'admin_nav_orders', 'admin_refund_reviews')
         const article = page.getByRole('article', { name: `Refund ${request.id}`, exact: true })
         await article.getByLabel('Review note').fill('Partial review offline')
         await article.getByLabel('Partial amount (USD cents)').fill('400')

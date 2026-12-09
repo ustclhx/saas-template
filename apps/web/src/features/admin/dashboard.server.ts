@@ -401,7 +401,8 @@ export interface AdminPendingItem {
 const corePending: readonly AdminPendingDecl[] = [
   {
     id: 'refunds',
-    label: m.admin_dashboard_pending_refunds,
+    label: 'admin_pending_refunds',
+    order: 10,
     to: '/admin/billing/refunds',
     search: { offset: 0, status: 'pending' },
     visible: () => templateConfig.billing.enabled,
@@ -426,10 +427,9 @@ export async function readAdminPending(
 ): Promise<AdminPendingItem[]> {
   // 插件注册表按需加载，读取概况数据的调用方（MCP 等）不必带上全部插件入口
   const registered = plugins ?? (await import('../../plugins.gen.ts')).default
-  const decls = [
-    ...corePending,
-    ...registered.flatMap(({ entry }) => entry.adminPending ?? []),
-  ].filter((decl) => decl.visible?.() ?? true)
+  const decls = [...corePending, ...registered.flatMap(({ entry }) => entry.adminPending ?? [])]
+    .filter((decl) => decl.visible?.() ?? true)
+    .sort((a, b) => a.order - b.order)
   return Promise.all(
     decls.map(async (decl) => {
       let value: number | null = null
@@ -440,7 +440,8 @@ export async function readAdminPending(
       }
       return {
         id: decl.id,
-        label: decl.label(),
+        // 插件按文案键登记，这里在服务端按当前后台语言取字
+        label: (m[decl.label] as () => string)(),
         to: decl.to,
         ...(decl.search && { search: decl.search }),
         count: value,
