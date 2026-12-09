@@ -18,7 +18,7 @@ import {
 } from './agents/helpers.ts'
 import { ASYNC, MULTI_STEP, SUBMITTED } from './agents/model.ts'
 import { ASYNC_TOOL } from './agents/project.ts'
-import { fixtureDb } from './fixtures.ts'
+import { fixtureDb, hydrated } from './fixtures.ts'
 
 // openspec add-ai-agents 7.1、8.2 的本地浏览器验收：真实 Worker、Durable Object 实例、alarm 与 PG。
 // 8.2：工具返回 pending 后，实例按 alarm 退避轮询 ai_task，终态时把结果写回同一工具调用，不调用模型、不计费。
@@ -152,7 +152,9 @@ test('agent instances write back async task results without a new turn', async (
       expect(await turns()).toEqual([{ status: 'completed', credits_charged: 4 }])
       expect(await ledger()).toEqual(before)
       summary.ledgerUnchanged = true
+      // 消息由水合后的客户端向实例读取，先等水合（dev 冷加载模块可超过断言默认的 5 秒）
       await page.reload({ waitUntil: 'domcontentloaded' })
+      await hydrated(page)
       await expect(assistant(page).last()).toContainText(SUBMITTED)
       await capture('task-written-back')
     })

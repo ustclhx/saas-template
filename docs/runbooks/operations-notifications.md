@@ -80,8 +80,8 @@ Idempotency-Key: <event>:<sourceId>
   `cache.failing:<read|write>:<日期>` 直接按下面「缓存读写连续失败」的「收到后」排查缓存；
   付款告警 `webhook.failed` 按 `target_id` 里的登记 ID（`webhook.failed:<登记 ID>:<日期>` 中间那段）查这条付款通知的失败原因（只读）：
   `select provider, provider_event_id, type, status, attempts, error, received_at, processed_at from webhook_event where id = '<登记 ID>'`。
-  后台「Webhook 事件」页（`/admin/billing/webhooks`）只能按空间筛选，列表显示的是支付平台的事件 ID（`provider_event_id`），
-  不能直接按登记 ID 搜；先用上面的查询拿到 `provider_event_id`，再到该页或支付平台后台对照。次日仍失败会用新键重新通知。
+  后台「Webhook 事件」页（`/admin/billing/webhooks`）的搜索框（地址参数 `q`）可按空间编号、订单号、付款人邮箱或支付平台的事件 ID（`provider_event_id`）搜，
+  不能按登记 ID 搜；先用上面的查询拿到 `provider_event_id`，再到该页搜索或去支付平台后台对照。次日仍失败会用新键重新通知。
 - **到了队列重试上限**（第 6 次尝试）：`webhook.failed`、`cache.failing`、`ops.heartbeat` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
   按无法确认结束：确认消息、记 `operations.unconfirmed`，不进死信、不发「死信」告警，当天不再重发；还有明确失败的渠道时照常进死信。
   其他运营事件到上限照常进死信。
