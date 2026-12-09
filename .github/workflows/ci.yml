@@ -101,6 +101,8 @@ jobs:
           COPY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           # 新增的测试数据例外须在合并请求说明里逐条列出文件路径与原文
           PR_BODY: ${{ github.event.pull_request.body }}
+          # 推送到主分支没有合并请求说明可读，新增例外已在合并请求的检查里核对过；只在合并请求上要求说明
+          CHECK_PR_DESCRIPTION: ${{ github.event_name == 'pull_request' }}
         run: |
           # 新建分支的首次推送没有推送前提交（全 0），只有这种情况跳过；读不到其他提交时脚本报错
           if [ -z "$COPY_BASE" ] || [[ "$COPY_BASE" =~ ^0+$ ]]; then

@@ -278,7 +278,8 @@ export function scanAt(root, ref) {
 }
 
 /** 合并前对照目标提交；读不到目标提交直接报错，不当作首次采用 */
-export function checkAgainstBase(root, ref, prBody = '') {
+/** requireDescription=false 用于推送到主分支：新增例外已在合并请求的检查里核对过说明，推送事件没有说明可读 */
+export function checkAgainstBase(root, ref, prBody = '', { requireDescription = true } = {}) {
   try {
     git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
   } catch {
@@ -290,7 +291,9 @@ export function checkAgainstBase(root, ref, prBody = '') {
   const grown = grownEntries(current, limit)
   const currentAllow = readJson(root, ALLOW, { entries: [] }).entries ?? []
   const baseAllow = showJson(root, ref, ALLOW)?.entries ?? []
-  const exemptions = unlistedNewExemptions(currentAllow, baseAllow, prBody)
+  const exemptions = requireDescription
+    ? unlistedNewExemptions(currentAllow, baseAllow, prBody)
+    : []
   return { grown, exemptions, firstAdoption: !baseFile }
 }
 
@@ -343,7 +346,9 @@ if (isMain(import.meta.url)) {
   const baseIndex = process.argv.indexOf('--base')
   if (baseIndex > 0) {
     const ref = process.argv[baseIndex + 1] ?? ''
-    const result = checkAgainstBase(root, ref, process.env.PR_BODY ?? '')
+    const result = checkAgainstBase(root, ref, process.env.PR_BODY ?? '', {
+      requireDescription: process.env.CHECK_PR_DESCRIPTION !== 'false',
+    })
     if (result.error) {
       console.error(result.error)
       process.exit(1)
