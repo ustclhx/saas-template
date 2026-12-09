@@ -11,7 +11,7 @@ export {
   StackedBarChart,
 } from './chart.tsx'
 export { FunnelCard, type FunnelCardProps, type FunnelStep } from './funnel.tsx'
-export { KpiCard, type KpiCardProps, Sparkline } from './kpi.tsx'
+export { KpiCard, type KpiCardProps, KpiGrid, type KpiGridProps, Sparkline } from './kpi.tsx'
 export {
   type PendingItem,
   type PendingLinkProps,

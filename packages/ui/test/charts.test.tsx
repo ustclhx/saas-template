@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   bucketByWeek,
   type ChartPoint,
@@ -8,6 +8,7 @@ import {
   formatDelta,
   isoWeekStart,
   KpiCard,
+  KpiGrid,
   niceMax,
   PendingStrip,
   RangeTabs,
@@ -18,7 +19,10 @@ import {
 
 // openspec admin-charts-console tasks.md 2.2：图表组件与纯函数
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 const days = (values: readonly (readonly number[])[]): ChartPoint[] =>
   values.map((v, i) => ({ tick: `12/0${i + 1}`, title: `Dec ${i + 1}`, values: v }))
@@ -246,6 +250,43 @@ describe('KpiCard', () => {
   })
 })
 
+describe('KpiGrid', () => {
+  // jsdom 没有排版：底栏宽 122，变化文字不换行时宽 60，含 long 的为 100（60 + 8 + 48 ≤ 122 < 100 + 8 + 48）
+  function mockLayout() {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('sc-kpi-foot') ? 122 : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.textContent?.includes('long') ? 100 : 60
+    })
+  }
+  const card = (deltaLabel: string) => (
+    <KpiCard
+      key={deltaLabel}
+      label="chart-signups"
+      value="1"
+      deltaLabel={deltaLabel}
+      delta={formatDelta(2, 1)}
+      noDelta="—"
+      spark={[1, 2]}
+    />
+  )
+
+  it('每张卡片的变化文字与最短走势线都放得下时整组同行，有一张放不下就整组换行', () => {
+    mockLayout()
+    const { container, rerender } = render(<KpiGrid>{[card('kpi-vs'), card('kpi-vs-2')]}</KpiGrid>)
+    const grid = container.querySelector('[data-slot="kpi-grid"]') as HTMLElement
+    expect(grid.hasAttribute('data-kpi-stack')).toBe(false)
+    rerender(<KpiGrid>{[card('kpi-vs'), card('kpi-vs-long')]}</KpiGrid>)
+    expect(grid.hasAttribute('data-kpi-stack')).toBe(true)
+    expect(grid.hasAttribute('data-kpi-measure')).toBe(false)
+  })
+})
+
 describe('FunnelCard / RetentionTable / PendingStrip / RangeTabs', () => {
   it('漏斗按第一步的比例画横条；第一步为 0 时显示空状态', () => {
     const { container, rerender } = render(
@@ -261,7 +302,8 @@ describe('FunnelCard / RetentionTable / PendingStrip / RangeTabs', () => {
     )
     const bars = [...container.querySelectorAll<HTMLElement>('.sc-funnel-bar')]
     expect(bars.map((bar) => bar.style.width)).toEqual(['100%', '25%'])
-    expect(screen.getByText(/25% of previous/)).toBeTruthy()
+    // 说明与数字分开，放不下时整体换到下一行
+    expect(screen.getByText('25% of previous').className).toContain('sc-funnel-note')
     rerender(
       <FunnelCard
         title="chart-funnel"
@@ -295,6 +337,29 @@ describe('FunnelCard / RetentionTable / PendingStrip / RangeTabs', () => {
       ['sc-cell', ''],
     ])
     expect(screen.getByRole('rowheader', { name: '11/09 – 11/15' })).toBeTruthy()
+  })
+
+  it('留存表可横向滚动且右边还有列时右缘渐隐，滚到头后去掉', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(400)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300)
+    const { container } = render(
+      <RetentionTable
+        title="chart-retention"
+        cohortHeader="col-cohort"
+        sizeHeader="col-size"
+        weekHeaders={['W1', 'W2', 'W3', 'W4']}
+        rows={[{ cohort: '11/09 – 11/15', size: 41, weeks: [0.46, 0.31, 0.24, 0.19] }]}
+        formatRatio={(r) => `${Math.round(r * 100)}%`}
+        formatSize={String}
+        emptyText="Not enough data"
+      />,
+    )
+    const wrap = container.querySelector('.sc-scroll-wrap') as HTMLElement
+    const scroller = container.querySelector('.sc-scroll') as HTMLElement
+    expect(wrap.hasAttribute('data-more')).toBe(true)
+    scroller.scrollLeft = 100
+    fireEvent.scroll(scroller)
+    expect(wrap.hasAttribute('data-more')).toBe(false)
   })
 
   it('待处理：数量大于 0 标出，读取失败显示占位，可自定义链接', () => {

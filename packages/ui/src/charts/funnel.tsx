@@ -32,11 +32,11 @@ export function FunnelCard(props: FunnelCardProps) {
           {props.steps.map((step) => (
             <li key={step.label} className="sc-funnel-step">
               <div className="sc-funnel-row">
-                <span>{step.label}</span>
-                <span className="sc-num">
-                  <span className="sc-strong">{props.formatValue(step.value)}</span>
-                  {step.note ? <span className="sc-muted"> {step.note}</span> : null}
-                </span>
+                <span className="sc-funnel-label">{step.label}</span>
+                <span className="sc-num sc-strong">{props.formatValue(step.value)}</span>
+                {step.note ? (
+                  <span className="sc-num sc-muted sc-funnel-note">{step.note}</span>
+                ) : null}
               </div>
               <div aria-hidden="true" className="sc-funnel-track">
                 <div

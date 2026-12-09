@@ -5,6 +5,7 @@ import {
   FunnelCard,
   formatDelta,
   KpiCard,
+  KpiGrid,
   PendingStrip,
   RangeTabs,
   RetentionTable,
@@ -183,12 +184,12 @@ function ChartsDemo({ days }: { readonly days: readonly Day[] }) {
           {
             id: 'confirm',
             label: m.ui_preview_charts_pending_confirm(),
-            count: empty ? 0 : null,
+            count: 0,
             href: '#charts',
           },
         ]}
       />
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <KpiGrid className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <KpiCard
           label={m.ui_preview_charts_signups()}
           value={number(signups)}
@@ -232,7 +233,7 @@ function ChartsDemo({ days }: { readonly days: readonly Day[] }) {
           noDelta={noDelta}
           spark={spark('used')}
         />
-      </div>
+      </KpiGrid>
       <div className="grid gap-4 lg:grid-cols-2">
         <StackedBarChart
           title={m.ui_preview_charts_signups()}

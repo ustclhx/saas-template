@@ -1087,11 +1087,12 @@ PY
 
 | 组件 / 函数 | 主要属性 | 行为 |
 |---|---|---|
-| `KpiCard` | `label`、`labelAddon?`（算法说明的悬停提示）、`value`、`deltaLabel`、`delta`（`formatDelta` 结果或 null）、`noDelta`、`deltaUnit?`、`goodWhen?`、`spark?` | 涨跌按 `goodWhen`（默认上升为好）用 `--success-text` / `--destructive`，持平与无数据为次要色；走势线装饰性 |
+| `KpiCard` | `label`、`labelAddon?`（算法说明的悬停提示）、`value`、`deltaLabel`、`delta`（`formatDelta` 结果或 null）、`noDelta`、`deltaUnit?`、`goodWhen?`、`spark?` | 涨跌按 `goodWhen`（默认上升为好）用 `--success-text` / `--destructive`，持平与无数据为次要色；走势线装饰性；涨跌数字与单位整体换行，不撑出卡片 |
+| `KpiGrid` | `className`（列数等布局）、`children`（一排 `KpiCard`） | 每张卡片的变化文字与最短 48 的走势线都放得下时整组同行，有一张放不下就整组把走势线换到下一行靠右，同一排高低一致 |
 | `StackedBarChart` / `DualLineChart` | `title`、`alt`、`emptyText`、`series[{ label }]`、`points[{ tick, title, values }]`、`formatValue`、`tooltip?`、`legendExtra?` | 纵轴 0 / 中 / `niceMax`；横轴最多 5 个刻度；第 1、2 个系列蓝、橙，第 3 个起两色循环加斜纹；负数按 0 画、提示显示原值；悬停或 Tab 聚焦后方向键 / Home / End 逐点显示提示（读屏播报），Esc 关闭；无点或全为 0 时保留坐标框、居中显示 `emptyText`、不可聚焦 |
-| `FunnelCard` | `title`、`steps[{ label, value, note? }]`、`formatValue`、`emptyText` | 横条按第一步的比例；第一步为 0 时显示空状态 |
-| `RetentionTable` | `title`、`cohortHeader`、`sizeHeader`、`weekHeaders`、`rows[{ cohort, size, weeks }]`（比例 0–1，未过完为 null）、`formatRatio`、`formatSize`、`emptyText` | 每 9 个百分点一档取蓝阶（`retentionStep`），null 留空；窄屏横向滚动 |
-| `PendingStrip` | `label`、`items[{ id, label, count, href }]`、`unknownText`、`renderLink?`、`formatCount?` | 数量 > 0 以提醒色标出，null（读取失败）显示 `unknownText`；`renderLink` 接路由的 Link |
+| `FunnelCard` | `title`、`steps[{ label, value, note? }]`、`formatValue`、`emptyText` | 横条按第一步的比例；名称与数字同一行，`note` 放不下时整体换到下一行靠右；第一步为 0 时显示空状态 |
+| `RetentionTable` | `title`、`cohortHeader`、`sizeHeader`、`weekHeaders`、`rows[{ cohort, size, weeks }]`（比例 0–1，未过完为 null）、`formatRatio`、`formatSize`、`emptyText` | 每 9 个百分点一档取蓝阶（`retentionStep`），null 留空；窄屏横向滚动，可滚动且右边还有列时右缘渐隐 |
+| `PendingStrip` | `label`、`items[{ id, label, count, href }]`、`unknownText`、`renderLink?`、`formatCount?` | 数量 > 0 以提醒色标出，null（读取失败）显示 `unknownText`（只表示读不到，0 照常显示 0）；同一排等高；`renderLink` 接路由的 Link |
 | `RangeTabs` | `label`、`options`、`value`、`onChange` | 一组 `aria-pressed` 按钮；触屏 44px |
 | `ChartCard` | `title`、`legend?`、`children` | 图表卡片外框，自定义卡片（如总控台对比表）复用 |
 | `niceMax` / `bucketByWeek` / `formatDelta` | — | 纵轴上限（留 8% 后取 1、1.2、1.6、2、3、4、5、6、8 × 10ⁿ，无数据为 4）；按 ISO 周分桶（首尾不满一周照实际起止）；较上期变化（相对变化上期为 0 时 null，`mode: 'points'` 为百分点） |

@@ -328,22 +328,41 @@
 
 .sc-kpi-foot {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px 8px;
 }
 
+/* 不被走势线挤窄；最宽给走势线留出最短 48 + 间距 8，再放不下时文字换行而不撑出卡片；
+   涨跌数字与单位（.sc-delta）整体换行 */
 .sc-kpi-delta {
+  flex: none;
+  max-width: calc(100% - 56px);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
   color: var(--muted-foreground);
-  white-space: nowrap;
 }
 
 .sc-delta {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* KpiGrid 量取变化文字不换行时的宽度（kpi.tsx footsFit） */
+.sc-kpi-grid[data-kpi-measure] .sc-kpi-delta {
+  max-width: none;
+  white-space: nowrap;
+}
+
+/* KpiGrid 判定有卡片放不下：整组走势线换到下一行靠右 */
+.sc-kpi-grid[data-kpi-stack] .sc-kpi-foot {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sc-kpi-grid[data-kpi-stack] .sc-kpi-delta {
+  max-width: 100%;
 }
 
 .sc-delta-good {
@@ -355,11 +374,17 @@
 }
 
 .sc-spark {
-  /* 卡片太窄时走势线换到下一行靠右，不撑出卡片 */
+  /* 与变化文字同行时最短 48（kpi.tsx SPARK_MIN） */
   flex: 0 1 72px;
   margin-left: auto;
-  min-width: 40px;
+  min-width: 48px;
   height: 24px;
+}
+
+.sc-kpi-grid[data-kpi-stack] .sc-spark {
+  flex: none;
+  align-self: flex-end;
+  width: 72px;
 }
 
 .sc-spark-line {
@@ -386,10 +411,21 @@
   gap: 6px;
 }
 
+/* 名称与数字同一行；「上一步的 62%」放不下时整体换到下一行靠右 */
 .sc-funnel-row {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+
+.sc-funnel-label {
+  flex: 1 0 auto;
+}
+
+.sc-funnel-note {
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .sc-funnel-track {
@@ -408,6 +444,24 @@
 .sc-scroll {
   overflow-x: auto;
   border-radius: 4px;
+}
+
+/* 可横向滚动且右侧还有内容时右缘渐隐（retention.tsx 设 data-more），提示右边还有列；
+   盖在滚动区上而不是给滚动区加遮罩，键盘聚焦的外框不被裁掉 */
+.sc-scroll-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.sc-scroll-wrap[data-more]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 40px;
+  background: linear-gradient(to right, transparent, var(--card));
+  pointer-events: none;
 }
 
 .sc-scroll:focus-visible {
@@ -486,6 +540,8 @@
 /* ── 待处理条 ── */
 .sc-pending {
   display: grid;
+  /* 同一排的条目等高（链接撑满格子） */
+  align-items: stretch;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
   margin: 0;
@@ -493,8 +549,14 @@
   list-style: none;
 }
 
+.sc-pending > li {
+  display: flex;
+}
+
 .sc-pending-item {
   box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;

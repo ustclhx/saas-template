@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ChartCard, type HeadingLevel } from './chart.tsx'
 
 // 按周留存表：每行一个注册周，格子按比例取 6 档蓝阶（--chart-ramp-1..6），未过完的周留空。
@@ -33,8 +33,31 @@ export function retentionStep(ratio: number): 1 | 2 | 3 | 4 | 5 | 6 {
   return Math.min(6, Math.floor(percent / 9) + 1) as 1 | 2 | 3 | 4 | 5 | 6
 }
 
+/** 滚动区右侧还有没露出的内容时为 true（只在可横向滚动时出现），用于右缘渐隐 */
+function useMoreOnRight(hasRows: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    const scroller = ref.current
+    if (!scroller || !hasRows) return
+    const update = () => {
+      setMore(scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1)
+    }
+    update()
+    scroller.addEventListener('scroll', update, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(scroller)
+    return () => {
+      scroller.removeEventListener('scroll', update)
+      observer?.disconnect()
+    }
+  }, [hasRows])
+  return [ref, more] as const
+}
+
 export function RetentionTable(props: RetentionTableProps) {
   const captionId = useId()
+  const [scrollRef, more] = useMoreOnRight(props.rows.length > 0)
   return (
     <ChartCard
       title={props.title}
@@ -43,57 +66,60 @@ export function RetentionTable(props: RetentionTableProps) {
     >
       {props.rows.length > 0 ? (
         // 窄屏横向滚动时可用键盘聚焦后左右滚动（axe scrollable-region-focusable）；分组而非地标，一页多表也不重名
-        // biome-ignore lint/a11y/useSemanticElements: fieldset 是表单分组；这里只需非地标的命名滚动区域
-        <div
-          role="group"
-          aria-label={props.title}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: 可滚动区域需要键盘可达
-          tabIndex={0}
-          className="sc-scroll"
-        >
-          <table className="sc-retention" aria-describedby={captionId}>
-            <caption id={captionId} className="sc-sr-only">
-              {props.title}
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col" className="sc-retention-cohort">
-                  {props.cohortHeader}
-                </th>
-                <th scope="col" className="sc-retention-size">
-                  {props.sizeHeader}
-                </th>
-                {props.weekHeaders.map((header) => (
-                  <th key={header} scope="col">
-                    {header}
+        <div className="sc-scroll-wrap" data-more={more ? '' : undefined}>
+          {/* biome-ignore lint/a11y/useSemanticElements: fieldset 是表单分组；这里只需非地标的命名滚动区域 */}
+          <div
+            ref={scrollRef}
+            role="group"
+            aria-label={props.title}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: 可滚动区域需要键盘可达
+            tabIndex={0}
+            className="sc-scroll"
+          >
+            <table className="sc-retention" aria-describedby={captionId}>
+              <caption id={captionId} className="sc-sr-only">
+                {props.title}
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col" className="sc-retention-cohort">
+                    {props.cohortHeader}
                   </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {props.rows.map((row) => (
-                <tr key={row.cohort}>
-                  <th scope="row" className="sc-retention-cohort">
-                    {row.cohort}
+                  <th scope="col" className="sc-retention-size">
+                    {props.sizeHeader}
                   </th>
-                  <td className="sc-retention-size">{props.formatSize(row.size)}</td>
-                  {props.weekHeaders.map((header, index) => {
-                    const ratio = row.weeks[index] ?? null
-                    return (
-                      <td
-                        key={header}
-                        className={
-                          ratio === null ? 'sc-cell' : `sc-cell sc-cell-${retentionStep(ratio)}`
-                        }
-                      >
-                        {ratio === null ? null : props.formatRatio(ratio)}
-                      </td>
-                    )
-                  })}
+                  {props.weekHeaders.map((header) => (
+                    <th key={header} scope="col">
+                      {header}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {props.rows.map((row) => (
+                  <tr key={row.cohort}>
+                    <th scope="row" className="sc-retention-cohort">
+                      {row.cohort}
+                    </th>
+                    <td className="sc-retention-size">{props.formatSize(row.size)}</td>
+                    {props.weekHeaders.map((header, index) => {
+                      const ratio = row.weeks[index] ?? null
+                      return (
+                        <td
+                          key={header}
+                          className={
+                            ratio === null ? 'sc-cell' : `sc-cell sc-cell-${retentionStep(ratio)}`
+                          }
+                        >
+                          {ratio === null ? null : props.formatRatio(ratio)}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : (
         <div className="sc-empty-block">{props.emptyText}</div>
