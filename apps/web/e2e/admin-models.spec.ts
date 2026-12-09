@@ -13,10 +13,12 @@ import { stubTurnstile } from './turnstile.ts'
 
 test('model administration is hidden from non-admins', async ({ page }) => {
   await page.goto('/admin/models')
-  await expect(page.getByRole('heading', { name: 'AI models' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: adminMessage('admin_ai_models') })).toHaveCount(0)
 })
 
 test('platform admin can create, edit, disable and enable a model', async ({ page }) => {
+  // 新建、编辑、复制各在自己的页面，冷启动的 dev 服务首次编译这些路由较慢
+  test.setTimeout(120_000)
   const sql = fixtureDb()
   const email = `admin-models-${randomUUID()}@example.com`
   const key = `e2e-${randomUUID().slice(0, 8)}`
@@ -31,10 +33,16 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
 
     await page.goto('/admin/models')
     await hydrated(page)
-    await expect(page.getByRole('heading', { name: 'AI models' })).toBeVisible()
-    // 新建表单默认收起，先展开
-    await page.getByRole('button', { name: 'New model', exact: true }).click()
+    await expect(page.getByRole('heading', { name: adminMessage('admin_ai_models') })).toBeVisible()
+    // 类型筛选默认「全部」
+    await expect(
+      page.getByRole('combobox', { name: adminMessage('admin_model_type'), exact: true }),
+    ).toHaveText(adminMessage('admin_all'))
+    // 列表页只有表格，新建模型单独一页
+    await page.getByRole('link', { name: 'New model', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/models\/new$/)
     const form = page.getByRole('article', { name: 'New model' })
+    await expect(form).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
     // template.config.ts 中文本模型默认按 token 计费
     const pricingMode = form.getByRole('combobox', { name: 'Pricing mode', exact: true })
     await expect(pricingMode).toHaveText('Per token')
@@ -78,8 +86,15 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
       .getByLabel('Parameters schema (JSON)', { exact: true })
       .fill(JSON.stringify(initialSchema))
     await form.getByRole('button', { name: 'Create model' }).click()
+    // 保存后回到列表，点表格里的 key 进编辑页
+    await expect(page).toHaveURL(/\/admin\/models\?/)
+    await page
+      .getByRole('table', { name: adminMessage('admin_ai_models') })
+      .getByRole('link', { name: key })
+      .click()
     const card = page.getByRole('article', { name: `Model ${key}` })
-    await expect(card).toBeVisible()
+    await expect(card).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
+    const title = page.getByRole('heading', { name: new RegExp(`^Model ${key}`) })
 
     const [created] = await sql`select params_schema from ai_model where key=${key}`
     expect(created?.params_schema).toEqual(initialSchema)
@@ -122,7 +137,7 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
       .fill(JSON.stringify(editedSchema))
     await card.getByLabel('Credits per call').fill('3')
     await card.getByRole('button', { name: 'Save changes' }).click()
-    await expect(card.getByRole('status')).toContainText('Saved.')
+    await expect(page).toHaveURL(/\/admin\/models\?/)
     const [saved] =
       await sql`select id, pricing, params_schema, enabled from ai_model where key=${key}`
     expect(saved).toMatchObject({
@@ -132,8 +147,12 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     })
     expect(saved?.pricing).not.toHaveProperty('chargeOn')
 
+    await page.goto(`/admin/models/${saved?.id}`)
+    await hydrated(page)
+    await expect(card).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
     await card.getByRole('button', { name: 'Disable' }).click()
-    await expect(card.getByRole('heading')).toContainText('(disabled)')
+    await expect(card.getByRole('status')).toHaveText(adminMessage('admin_model_disabled_status'))
+    await expect(title).toContainText('(disabled)')
     await card.getByRole('button', { name: 'Enable' }).click()
     await expect(card.getByRole('button', { name: 'Disable' })).toBeVisible()
 
@@ -172,9 +191,12 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
       .fill(JSON.stringify(copiedSchema))
     await card.getByLabel(adminMessage('admin_copy_key')).fill(`${key}-copy`)
     await card.getByRole('button', { name: 'Copy model', exact: true }).click()
+    // 复制后打开副本的编辑页
     const copy = page.getByRole('article', { name: `Model ${key}-copy` })
     await expect(copy).toBeVisible()
-    await expect(copy.getByRole('heading')).toContainText('(disabled)')
+    await expect(
+      page.getByRole('heading', { name: new RegExp(`^Model ${key}-copy`) }),
+    ).toContainText('(disabled)')
     const [cloned] =
       await sql`select id, pricing, params_schema, provider_model_id from ai_model where key=${`${key}-copy`}`
     expect(cloned).toMatchObject({
@@ -194,22 +216,27 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     expect(sourceAfterCopy?.params_schema).toEqual(editedSchema)
 
     // DataTable 筛选下拉为 @saas/ui Select（add-ui-design-system 4.2）
-    await chooseOption(page.getByRole('combobox', { name: 'Model type', exact: true }), 'Image')
+    await page.getByRole('link', { name: adminMessage('admin_back_to_models') }).click()
+    const table = page.getByRole('table', { name: adminMessage('admin_ai_models') })
+    await expect(table.getByRole('link', { name: key, exact: true })).toBeVisible()
+    await chooseOption(
+      page.getByRole('combobox', { name: adminMessage('admin_model_type'), exact: true }),
+      'Image',
+    )
     await page.getByRole('button', { name: 'Apply', exact: true }).click()
-    await expect(card).toHaveCount(0)
-    await expect(copy).toHaveCount(0)
     await expect(page).toHaveURL(/kind=image/)
-    await chooseOption(page.getByRole('combobox', { name: 'Model type', exact: true }), 'Text')
+    await expect(table.getByRole('link', { name: key, exact: true })).toHaveCount(0)
+    await chooseOption(
+      page.getByRole('combobox', { name: adminMessage('admin_model_type'), exact: true }),
+      'Text',
+    )
     await chooseOption(
       page.getByRole('combobox', { name: 'Order models', exact: true }),
       'Key descending',
     )
     await page.getByRole('button', { name: 'Apply', exact: true }).click()
-    await expect(copy).toBeVisible()
-    const keys = await page
-      .getByRole('table', { name: 'AI models' })
-      .getByRole('link')
-      .allTextContents()
+    await expect(table.getByRole('link', { name: `${key}-copy`, exact: true })).toBeVisible()
+    const keys = await table.getByRole('link').allTextContents()
     expect(keys).toEqual([...keys].sort().reverse())
   } finally {
     await sql`delete from ai_model where key in ${sql([key, `${key}-copy`])}`

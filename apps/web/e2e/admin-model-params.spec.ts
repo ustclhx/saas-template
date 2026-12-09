@@ -2,7 +2,15 @@ import { createHash, randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
-import { fixtureDb, grantStepUp, message, register, simulateClientIp } from './fixtures.ts'
+import {
+  adminMessage,
+  fixtureDb,
+  grantStepUp,
+  hydrated,
+  message,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 import { workersAiSkipReason } from './workers-ai.ts'
@@ -68,17 +76,22 @@ test('saved media parameter schemas drive submit fields, defaults and validation
     }
     await page.route('**/*', gateScripts)
     try {
-      await page.goto('/admin/models', { waitUntil: 'commit' })
-      // 新建表单默认收起；React 接管前展开按钮保持禁用，SSR 阶段的点击不会丢失
-      await expect(page.getByRole('button', { name: 'New model', exact: true })).toBeDisabled()
-      await expect(page.getByRole('article', { name: 'New model' })).toHaveCount(0)
+      await page.goto('/admin/models/new', { waitUntil: 'commit' })
+      // 新建模型单独一页；React 接管前表单保持禁用，SSR 阶段的输入与点击不会丢失
+      await expect(
+        page
+          .getByRole('article', { name: 'New model' })
+          .getByRole('button', { name: adminMessage('admin_create_model') }),
+      ).toBeDisabled()
     } finally {
       allowScripts()
       await page.unroute('**/*', gateScripts)
     }
-    await page.getByRole('button', { name: 'New model', exact: true }).click()
+    await hydrated(page)
     const form = page.getByRole('article', { name: 'New model' })
-    await expect(form.getByRole('button', { name: 'Create model' })).toBeEnabled()
+    await expect(
+      form.getByRole('button', { name: adminMessage('admin_create_model') }),
+    ).toBeEnabled()
     await expect
       .poll(async () => {
         await chooseOption(form.getByRole('combobox', { name: 'Kind', exact: true }), 'Video')
@@ -109,7 +122,7 @@ test('saved media parameter schemas drive submit fields, defaults and validation
     await form
       .getByLabel('Parameters schema (JSON)', { exact: true })
       .fill(JSON.stringify({ type: 'object', properties: { nested: { type: 'object' } } }))
-    await form.getByRole('button', { name: 'Create model' }).click()
+    await form.getByRole('button', { name: adminMessage('admin_create_model') }).click()
     await expect(form.getByRole('status')).toContainText('schema')
     expect(await sql`select id from ai_model where key=${key}`).toHaveLength(0)
     expect(
@@ -124,10 +137,14 @@ test('saved media parameter schemas drive submit fields, defaults and validation
       await form.getByLabel('Parameters schema (JSON)', { exact: true }).inputValue(),
     )
     expect(initialSchema.properties.steps).toMatchObject({ type: 'integer', default: 4 })
-    await form.getByRole('button', { name: 'Create model' }).click()
-    const card = page.getByRole('article', { name: `Model ${key}` })
-    await expect(card).toBeVisible()
+    await form.getByRole('button', { name: adminMessage('admin_create_model') }).click()
+    // 保存后回到列表，新模型在表格里，点 key 进编辑页
+    await expect(page).toHaveURL(/\/admin\/models(\?|$)/)
     const [created] = await sql`select id, params_schema from ai_model where key=${key}`
+    await page.goto(`/admin/models/${created?.id}`)
+    await hydrated(page)
+    const card = page.getByRole('article', { name: `Model ${key}` })
+    await expect(card).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
     expect(created?.params_schema).toEqual(initialSchema)
 
     const editedSchema = {
@@ -151,7 +168,7 @@ test('saved media parameter schemas drive submit fields, defaults and validation
       .getByLabel('Parameters schema (JSON)', { exact: true })
       .fill(JSON.stringify(editedSchema))
     await card.getByRole('button', { name: 'Save changes' }).click()
-    await expect(card.getByRole('status')).toHaveText('Saved.')
+    await expect(page).toHaveURL(/\/admin\/models(\?|$)/)
     const [saved] = await sql`select params_schema from ai_model where key=${key}`
     expect(saved?.params_schema).toEqual(editedSchema)
     const audits =

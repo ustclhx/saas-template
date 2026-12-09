@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Page } from '@playwright/test'
+import { adminMessage } from '../fixtures.ts'
 import { safeDiagnostic } from './diagnostic.ts'
 import { type AcceptanceModelDefinition, createAcceptanceModel } from './models.ts'
 import { expect, query, sqlLiteral } from './support.ts'
@@ -52,12 +53,8 @@ function verifyConfiguration(row: ModelRow, expected: PreparedModel) {
 }
 
 export async function faultModelEditor(page: Page, model: PreparedModel, id: string) {
-  // 后台默认每页 50 项，按同一 sort/key 顺序定位，不能假定专用模型在首页。
-  const [position] = await query<{ rank: number }>(`select rank from (
-    select id, (row_number() over (order by sort asc, key asc)-1)::int as rank from ai_model
-    ) positions where id=${sqlLiteral(id)}`)
-  if (!position) throw new Error(`Fault model not found (resource ${id})`)
-  await page.goto(`/admin/models?order=sort&offset=${Math.floor(position.rank / 50) * 50}`)
+  // 每个模型有自己的编辑页
+  await page.goto(`/admin/models/${id}`)
   const editor = page.getByRole('article', { name: `Model ${model.key}`, exact: true })
   await expect(editor).toBeVisible()
   return editor
@@ -149,7 +146,7 @@ async function disableEntry(
     await button.click({ timeout: UI_TIMEOUT_MS })
     await expect(status).not.toHaveText('', { timeout: UI_TIMEOUT_MS })
     // 拒绝文案可能回显服务端信息，只按固定成功文案判定。
-    if ((await status.textContent())?.trim() !== 'Saved.')
+    if ((await status.textContent())?.trim() !== adminMessage('admin_model_disabled_status'))
       throw new CleanupStageError('disable', true)
   })
   await stage('confirm', () =>
@@ -237,7 +234,7 @@ export async function prepareModel(page: Page, model: PreparedModel, entries?: C
   } else if (!row.enabled) {
     const editor = await faultModelEditor(page, model, row.id)
     await editor.getByRole('button', { name: 'Enable', exact: true }).click()
-    await expect(editor.getByRole('status')).toHaveText('Saved.')
+    await expect(editor.getByRole('status')).toHaveText(adminMessage('admin_model_enabled_status'))
   }
   const ready = await readFaultModel(model)
   if (!ready) throw new Error('Prepared fault model could not be confirmed')

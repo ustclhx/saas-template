@@ -9,6 +9,7 @@ import { templateConfig } from '../../server/template-config.ts'
 import { withAdminAction } from '../admin/action.server.ts'
 import { adminMiddleware } from '../admin/admin.functions.ts'
 import { ADMIN_MAX_OFFSET, ADMIN_PAGE_SIZE, adminListSearch } from '../admin/list.ts'
+import { adminRecordOr404 } from '../admin/record.ts'
 import { rethrowStepUpRequired } from '../admin/step-up/client.ts'
 import { availableMediaProviders } from './admin-model-provider.ts'
 import { adminModelInput, adminModelKey, adminModelKinds } from './admin-models.schema.ts'
@@ -17,6 +18,7 @@ import {
   listAdminFallbackOptions,
   listAdminModels,
   readAdminMediaProviders,
+  readAdminModel,
   saveAdminModelRecord,
   setAdminModelRecordEnabled,
 } from './admin-models.ts'
@@ -62,16 +64,28 @@ export const getAdminModels = createServerFn({ method: 'GET' })
       order: z.string().max(200).optional(),
     }),
   )
+  .handler(({ context, data }) =>
+    listAdminModels(context.db, {
+      ...adminListSearch(['kind', 'order'])(data),
+      limit: ADMIN_PAGE_SIZE,
+    }),
+  )
+
+/** 新建（不传 id）与编辑页的表单数据；id 不是 UUID 或模型不存在时路由 404 */
+export const getAdminModelForm = createServerFn({ method: 'GET' })
+  .middleware([withBilling, adminMiddleware])
+  .inputValidator(z.object({ id: z.string().max(200).optional() }))
   .handler(async ({ context, data }) => {
-    const search = adminListSearch(['kind', 'order'])(data)
-    const [result, fallbackOptions, enabledMediaProviders] = await Promise.all([
-      listAdminModels(context.db, { ...search, limit: ADMIN_PAGE_SIZE }),
+    const [model, fallbackOptions, enabledMediaProviders] = await Promise.all([
+      data.id === undefined
+        ? null
+        : adminRecordOr404(data.id, (id) => readAdminModel(context.db, id)),
       listAdminFallbackOptions(context.db),
       readAdminMediaProviders(context.db),
     ])
     const modes = templateConfig.ai.defaultPricingMode
     return {
-      ...result,
+      model,
       fallbackOptions,
       mediaProviders: availableMediaProviders(
         enabledMediaProviders,

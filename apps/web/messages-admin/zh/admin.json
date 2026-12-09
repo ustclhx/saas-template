@@ -388,5 +388,9 @@
   "admin_refund_error_not_refundable": "这笔付款正处于争议中，无法批准退款。",
   "admin_refund_error_invalid_input": "填写内容无效，或金额超过剩余可退金额，请检查后重试。",
   "admin_refund_error_contact_cleared": "用户的联系邮箱已被清除，无法发送邮件。",
-  "admin_refund_error_unavailable": "操作未完成。更改可能已保存，请查看上方当前状态，稍后重试。"
+  "admin_refund_error_unavailable": "操作未完成。更改可能已保存，请查看上方当前状态，稍后重试。",
+  "admin_back_to_models": "返回模型列表",
+  "admin_model_not_found": "模型不存在。",
+  "admin_model_enabled_status": "模型已启用。",
+  "admin_model_disabled_status": "模型已禁用。"
 }

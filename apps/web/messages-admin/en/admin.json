@@ -388,5 +388,9 @@
   "admin_refund_error_not_refundable": "This payment is disputed and can't be approved for a refund.",
   "admin_refund_error_invalid_input": "Invalid input, or the amount exceeds the remaining refundable balance. Check and try again.",
   "admin_refund_error_contact_cleared": "The user's contact email has been cleared, so the notification can't be sent.",
-  "admin_refund_error_unavailable": "The action didn't finish. Changes may already be saved. Check the current status above and try again later."
+  "admin_refund_error_unavailable": "The action didn't finish. Changes may already be saved. Check the current status above and try again later.",
+  "admin_back_to_models": "Back to models",
+  "admin_model_not_found": "Model not found.",
+  "admin_model_enabled_status": "Model enabled.",
+  "admin_model_disabled_status": "Model disabled."
 }

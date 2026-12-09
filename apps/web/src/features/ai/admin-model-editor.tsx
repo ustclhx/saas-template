@@ -1,6 +1,5 @@
 import {
   Button,
-  DataTable,
   Input,
   Select,
   SelectContent,
@@ -9,49 +8,36 @@ import {
   Switch,
   Textarea,
 } from '@saas/ui'
-import { createFileRoute, useRouter } from '@tanstack/react-router'
+import { Link, useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useState } from 'react'
-import {
-  adminListPage,
-  adminListSearch,
-  filtersToSearch,
-  offsetOfPage,
-} from '../../features/admin/list.ts'
-import { isStepUpCancelled, type StepUpCancelled } from '../../features/admin/step-up/client.ts'
-import { useStepUpCall } from '../../features/admin/step-up/step-up-provider.tsx'
-import { AdminPage, adminTableLabels } from '../../features/admin/ui.tsx'
+import { m } from '../../paraglide-admin/messages.js'
+import { isStepUpCancelled, type StepUpCancelled } from '../admin/step-up/client.ts'
+import { useStepUpCall } from '../admin/step-up/step-up-provider.tsx'
 import {
   type FallbackDraft,
   FallbacksEditor,
   fallbackDrafts,
   fallbacksPayload,
-} from '../../features/ai/admin-model-fallbacks.tsx'
+} from './admin-model-fallbacks.tsx'
 import {
   CHARGE_ON_VALUES,
   DEFAULT_CHARGE_ON,
   PARAMS_SCHEMA_TEMPLATES,
   PRICING_UNITS,
   parseAdminParamsSchema,
-} from '../../features/ai/admin-model-params.ts'
+} from './admin-model-params.ts'
 import {
   copyAdminModel,
-  getAdminModels,
+  type getAdminModelForm,
   saveAdminModel,
   setAdminModelEnabled,
-} from '../../features/ai/admin-models.functions.ts'
-import { MODEL_DISPLAY_NAME_MAX_LENGTH } from '../../features/ai/admin-models.schema.ts'
-import { m } from '../../paraglide-admin/messages.js'
+} from './admin-models.functions.ts'
+import { MODEL_DISPLAY_NAME_MAX_LENGTH } from './admin-models.schema.ts'
 
-export const Route = createFileRoute('/admin/models')({
-  validateSearch: (search: Record<string, unknown>) => adminListSearch(['kind', 'order'])(search),
-  loaderDeps: ({ search }) => search,
-  loader: ({ deps }) => getAdminModels({ data: deps }),
-  errorComponent: () => <p role="alert">{m.admin_model_data_is_unavailable_please_reload()}</p>,
-  component: Models,
-})
-
-type Data = Awaited<ReturnType<typeof getAdminModels>>
-type ModelRow = Data['models'][number]
+export type AdminModelForm = Awaited<ReturnType<typeof getAdminModelForm>>
+export type AdminModelRow = NonNullable<AdminModelForm['model']>
+type Data = AdminModelForm
+type ModelRow = AdminModelRow
 type Kind = ModelRow['kind']
 type Mode = 'per_call' | 'token' | 'per_unit'
 
@@ -118,7 +104,7 @@ function pricingDraft(pricing: Record<string, unknown>) {
   }
 }
 
-function toDraft(model: ModelRow): Draft {
+export function toDraft(model: ModelRow): Draft {
   return {
     key: model.key,
     displayName: model.displayName ?? '',
@@ -135,7 +121,7 @@ function toDraft(model: ModelRow): Draft {
   }
 }
 
-function newDraft(defaults: Data['defaults'], kind: Kind = 'text'): Draft {
+export function newDraft(defaults: Data['defaults'], kind: Kind = 'text'): Draft {
   return {
     key: '',
     displayName: '',
@@ -268,123 +254,35 @@ function ParamsSchemaEditor({
   )
 }
 
-function Models() {
-  const data = Route.useLoaderData()
-  const { models, defaults, mediaProviders, fallbackOptions } = data
-  const search = Route.useSearch()
-  const navigate = Route.useNavigate()
-  // 新建表单很长，默认收起；按钮在水合前禁用，避免 SSR 阶段点击无效
-  const [creating, setCreating] = useState(false)
-  const [ready, setReady] = useState(false)
-  useEffect(() => setReady(true), [])
+/** 新建页与编辑页右上角的返回列表 */
+export function BackToModels() {
   return (
-    <AdminPage
-      title={m.admin_ai_models()}
-      description={m.admin_disabled_models_are_hidden_from_model_pickers_and()}
-      actions={
-        <Button
-          type="button"
-          variant={creating ? 'outline' : 'default'}
-          aria-expanded={creating}
-          disabled={!ready}
-          onClick={() => setCreating((open) => !open)}
-        >
-          {m.admin_new_model()}
-        </Button>
-      }
-    >
-      <DataTable
-        labels={adminTableLabels()}
-        label={m.admin_ai_models()}
-        rows={models}
-        getRowId={(row) => row.id}
-        columns={[
-          {
-            id: 'key',
-            header: m.admin_key(),
-            cell: (row) => (
-              <a href={`#model-${row.id}`} className="underline">
-                {row.key}
-              </a>
-            ),
-          },
-          { id: 'kind', header: m.admin_type(), cell: (row) => row.kind },
-          { id: 'provider', header: m.admin_provider(), cell: (row) => row.provider },
-          { id: 'pricing', header: m.admin_pricing(), cell: (row) => String(row.pricing.mode) },
-          { id: 'sort', header: m.admin_sort(), cell: (row) => row.sort },
-          {
-            id: 'enabled',
-            header: m.admin_status(),
-            cell: (row) => (row.enabled ? m.admin_enabled() : m.admin_disabled()),
-          },
-        ]}
-        page={adminListPage(search.offset, data)}
-        filters={[
-          {
-            id: 'kind',
-            label: m.admin_model_type(),
-            type: 'select',
-            options: [
-              { value: 'text', label: m.admin_text() },
-              { value: 'image', label: m.admin_image() },
-              { value: 'video', label: m.admin_video() },
-            ],
-          },
-          {
-            id: 'order',
-            label: m.admin_order_models(),
-            type: 'select',
-            options: [
-              { value: 'sort', label: m.admin_sort_ascending() },
-              { value: 'sort_desc', label: m.admin_sort_descending() },
-              { value: 'key', label: m.admin_key_ascending() },
-              { value: 'key_desc', label: m.admin_key_descending() },
-            ],
-          },
-        ]}
-        filterValues={{ kind: search.kind, order: search.order }}
-        onPageChange={(page) =>
-          void navigate({ search: { ...search, offset: offsetOfPage(page) } })
-        }
-        onFiltersChange={(values) =>
-          void navigate({ search: filtersToSearch(['kind', 'order'], values) })
-        }
-      />
-      {creating && (
-        <ModelEditor
-          key="new"
-          initial={newDraft(defaults)}
-          defaults={defaults}
-          mediaProviders={mediaProviders}
-          fallbackOptions={fallbackOptions}
-        />
-      )}
-      {models.map((model) => (
-        <ModelEditor
-          key={model.id}
-          model={model}
-          initial={toDraft(model)}
-          defaults={defaults}
-          mediaProviders={mediaProviders}
-          fallbackOptions={fallbackOptions}
-        />
-      ))}
-    </AdminPage>
+    <Button asChild variant="ghost" size="sm">
+      <Link to="/admin/models" search={{ offset: 0 }}>
+        {m.admin_back_to_models()}
+      </Link>
+    </Button>
   )
 }
 
-function ModelEditor({
+export function ModelEditor({
   model,
   initial,
   defaults,
   mediaProviders,
   fallbackOptions,
+  onSaved,
+  onCopied,
 }: {
   model?: ModelRow
   initial: Draft
   defaults: Data['defaults']
   mediaProviders: Data['mediaProviders']
   fallbackOptions: Data['fallbackOptions']
+  /** 新建或保存成功后（页面回到列表） */
+  onSaved: () => Promise<void>
+  /** 复制成功后，参数是副本的 id（编辑页打开副本）；新建页没有复制 */
+  onCopied?: (id: string) => Promise<void>
 }) {
   const router = useRouter()
   const [draft, setDraft] = useState(initial)
@@ -410,18 +308,23 @@ function ModelEditor({
   const saveModel = useStepUpCall(saveAdminModel, {
     action: model ? m.admin_model_title({ key: model.key }) : m.admin_new_model(),
   })
+  // done 缺省时留在本页：显示已保存并刷新数据
   async function act(
     action: () => Promise<
-      { ok: true } | { ok: false; error: string; message?: string } | StepUpCancelled
+      { ok: true; id: string } | { ok: false; error: string; message?: string } | StepUpCancelled
     >,
+    done?: (id: string) => Promise<void>,
   ) {
     setBusy(true)
     try {
       const result = await action()
       if (isStepUpCancelled(result)) return
       if (result.ok) {
+        if (done) {
+          await done(result.id)
+          return
+        }
         setMessage(m.admin_saved())
-        if (!model) setDraft(newDraft(defaults))
         await router.invalidate()
       } else {
         setMessage(
@@ -457,34 +360,39 @@ function ModelEditor({
       setMessage(m.admin_fallback_model_required())
       return
     }
-    return act(() =>
-      saveModel({
-        data: {
-          ...(model ? { id: model.id } : {}),
-          key: draft.key,
-          displayName: displayName || null,
-          kind: draft.kind,
-          provider: draft.provider,
-          providerModelId: draft.providerModelId,
-          paramsSchema: draft.paramsSchema,
-          pricing: pricingOf(draft),
-          tags: draft.tags.split(','),
-          enabled: draft.enabled,
-          supportsTools: draft.kind === 'text' && draft.supportsTools,
-          fallbacks,
-          sort: Number(draft.sort) || 0,
-        },
-      }),
+    return act(
+      () =>
+        saveModel({
+          data: {
+            ...(model ? { id: model.id } : {}),
+            key: draft.key,
+            displayName: displayName || null,
+            kind: draft.kind,
+            provider: draft.provider,
+            providerModelId: draft.providerModelId,
+            paramsSchema: draft.paramsSchema,
+            pricing: pricingOf(draft),
+            tags: draft.tags.split(','),
+            enabled: draft.enabled,
+            supportsTools: draft.kind === 'text' && draft.supportsTools,
+            fallbacks,
+            sort: Number(draft.sort) || 0,
+          },
+        }),
+      onSaved,
     )
   }
 
   function copy() {
     if (!model || !validateParamsSchema(model.kind, copyParamsSchema)) return
-    return act(() =>
-      copyAdminModel({ data: { id: model.id, key: copyKey, paramsSchema: copyParamsSchema } }),
+    return act(
+      () =>
+        copyAdminModel({ data: { id: model.id, key: copyKey, paramsSchema: copyParamsSchema } }),
+      onCopied,
     )
   }
 
+  // 页面标题由路由页显示；卡片保留可读名称供读屏与测试定位
   const title = model ? m.admin_model_title({ key: model.key }) : m.admin_new_model()
   const disabled = busy || !ready
   return (
@@ -494,10 +402,6 @@ function ModelEditor({
       id={model ? `model-${model.id}` : 'new-model-editor'}
       className="grid min-w-0 gap-4 rounded-lg border bg-card p-6 text-card-foreground"
     >
-      <h3 className="font-semibold text-heading">
-        {title}
-        {model && !model.enabled && m.admin_disabled_suffix()}
-      </h3>
       <fieldset disabled={disabled} className="grid gap-4 sm:grid-cols-2">
         <legend className="mb-3 font-medium">{m.admin_model()}</legend>
         <label className="grid gap-2 text-body font-medium" htmlFor={`${model?.id ?? 'new'}-key`}>
@@ -805,9 +709,19 @@ function ModelEditor({
             type="button"
             variant="outline"
             disabled={disabled}
-            onClick={() =>
-              act(() => setAdminModelEnabled({ data: { id: model.id, enabled: !model.enabled } }))
-            }
+            onClick={() => {
+              const enabled = !model.enabled
+              // 只改启用状态、不保存表单其他改动：提示写明结果，不说「已保存」
+              return act(
+                () => setAdminModelEnabled({ data: { id: model.id, enabled } }),
+                async () => {
+                  setMessage(
+                    enabled ? m.admin_model_enabled_status() : m.admin_model_disabled_status(),
+                  )
+                  await router.invalidate()
+                },
+              )
+            }}
           >
             {model.enabled ? m.admin_disable() : m.admin_enable()}
           </Button>
