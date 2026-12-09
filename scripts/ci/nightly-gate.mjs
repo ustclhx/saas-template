@@ -42,6 +42,28 @@ export function jobVerdict(jobs, suite) {
   return 'missing'
 }
 
+const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+const RUN_PATH = /^\/([^/]+)\/([^/]+)\/actions\/runs\/\d+(?:\/(?:job|attempts)\/\d+)?$/
+
+/**
+ * 状态链接必须是 https://github.com/<私有仓库>/actions/runs/<数字>（可带 /job/<数字> 或 /attempts/<数字>）。
+ * 先按 URL 解析（../ 等会被规范化），再整段比对路径，不比前缀；查询串与锚点、用户名密码、端口都不接受。
+ */
+export function isMacRunUrl(url, repo) {
+  if (typeof url !== 'string' || !REPO_NAME.test(repo ?? '')) return false
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'github.com') return false
+  if (parsed.port || parsed.username || parsed.password || parsed.search || parsed.hash)
+    return false
+  const match = RUN_PATH.exec(parsed.pathname)
+  return Boolean(match) && `${match[1]}/${match[2]}`.toLowerCase() === repo.toLowerCase()
+}
+
 /**
  * 经核验的 Mac 状态：只取指定发布者、链接指向私有仓库运行的状态，同一 context 取最新一条。
  * @param {any[]} statuses
@@ -51,13 +73,12 @@ export function jobVerdict(jobs, suite) {
 export function trustedMacStatuses(statuses, mac) {
   const trusted = new Map()
   if (!mac?.reporter || !mac?.repo) return trusted
-  const runUrl = `https://github.com/${mac.repo}/actions/runs/`
   for (const status of [...statuses].sort(
     (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id,
   )) {
     if (!status.context?.startsWith(MAC_STATUS_PREFIX) || trusted.has(status.context)) continue
     if (status.creator?.login !== mac.reporter) continue
-    if (!status.target_url?.startsWith(runUrl)) continue
+    if (!isMacRunUrl(status.target_url, mac.repo)) continue
     trusted.set(status.context, status.state)
   }
   return trusted
@@ -151,7 +172,8 @@ export function checkMac({ sha, statuses, mac }) {
 export async function checkRelease({ sha, version, api, isAncestor, mac }) {
   const nightly = await checkNightly({ sha, api, isAncestor })
   if (!needsMac(version)) return { ...nightly, mac: undefined }
-  const macResult = checkMac({ sha, statuses: await api.statuses(sha), mac })
+  // 没登记发布者时 checkMac 不看状态，只警告；这时不查接口，接口出错也不能卡发版
+  const macResult = checkMac({ sha, statuses: mac?.reporter ? await api.statuses(sha) : [], mac })
   return { ...nightly, ok: nightly.ok && macResult.ok, mac: macResult }
 }
 

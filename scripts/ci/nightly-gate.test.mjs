@@ -239,3 +239,59 @@ test('Mac 还没装好（没设发布者）时大版本不卡住，只警告；�
     assert.equal(result.mac.warning, undefined)
   })
 })
+
+test('没设发布者时不查提交状态，接口出错也只警告', async () => {
+  let called = false
+  const result = await checkRelease({
+    sha: RELEASE,
+    version: '0.17.0',
+    api: {
+      ...api({ runs: [run(1, { head_sha: OLD })], jobs: { 1: allGreen() } }),
+      statuses: async () => {
+        called = true
+        throw new Error('statuses 502')
+      },
+    },
+    isAncestor: isAncestor(),
+    mac: { reporter: '', repo: '' },
+  })
+  assert.equal(called, false)
+  assert.equal(result.ok, true, result.reason)
+  assert.match(result.mac.reason, /本版未跑 Mac 整套/)
+})
+
+test('Mac 状态链接按解析后的完整路径核对，不比前缀', async (t) => {
+  const ok = [
+    `https://github.com/${MAC.repo}/actions/runs/9`,
+    `https://github.com/${MAC.repo}/actions/runs/9/job/12`,
+    `https://github.com/${MAC.repo}/actions/runs/9/attempts/2`,
+  ]
+  const bad = {
+    前缀相同但是别的仓库: `https://github.com/${MAC.repo}-fork/actions/runs/9`,
+    仓库名带前缀: `https://github.com/${MAC.repo}x/actions/runs/9`,
+    带上级目录: `https://github.com/${MAC.repo}/actions/runs/../../../../evil/x/actions/runs/9`,
+    上级目录换仓库: `https://github.com/evil/x/../../${MAC.repo}/../../evil/x/actions/runs/9`,
+    其他host: `https://github.com.evil.io/${MAC.repo}/actions/runs/9`,
+    子域名: `https://api.github.com/${MAC.repo}/actions/runs/9`,
+    http: `http://github.com/${MAC.repo}/actions/runs/9`,
+    带用户名: `https://evil@github.com/${MAC.repo}/actions/runs/9`,
+    带查询串: `https://github.com/${MAC.repo}/actions/runs/9?x=1`,
+    运行号不是数字: `https://github.com/${MAC.repo}/actions/runs/abc`,
+    路径多一段: `https://github.com/${MAC.repo}/actions/runs/9/extra`,
+    不是链接: 'not a url',
+  }
+  for (const url of ok)
+    await t.test(url, async () => {
+      assert.equal(
+        (await release({ statuses: { [RELEASE]: macGreen({ target_url: url }) } })).ok,
+        true,
+      )
+    })
+  for (const [name, url] of Object.entries(bad))
+    await t.test(name, async () => {
+      assert.equal(
+        (await release({ statuses: { [RELEASE]: macGreen({ target_url: url }) } })).ok,
+        false,
+      )
+    })
+})
