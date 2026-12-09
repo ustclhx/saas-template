@@ -1,34 +1,29 @@
-name: Mac nightly e2e
+name: Mac release e2e
 
 # 复制到私有仓库（例如 <owner>/saas-template-mac-e2e）的 .github/workflows/ 下运行；放在公开仓库这里只作为来源，
 # GitHub 不会在公开仓库运行本目录下的文件。安装与核对见 docs/runbooks/self-hosted-runner.md。
 # 主人 Mac 上的自建执行机只注册在私有仓库：公开仓库的任何 workflow（包括外部分叉改过的）都调度不到它。
-# 本 workflow 只有定时与手动两种入口，只测公开仓库 main 上已有的提交，结果写回公开仓库该提交的
-# 提交状态 nightly-mac/e2e-full、nightly-mac/e2e-multi-tenant，供模板发版闸门读取（docs/ci.md §8）。
-# 复制后把下面六处 OWNER/REPO 换成公开仓库的 owner/name（docs/runbooks/self-hosted-runner.md §2）。
+# 只在模板发大版本（MINOR 及以上）前手动触发一次，输入发版提交；只测公开仓库 main 上已有的提交，结果写回该提交的
+# 提交状态 nightly-mac/e2e-full、nightly-mac/e2e-multi-tenant，供模板发版闸门读取（docs/ci.md §6、§8）。
+# 复制后把下面六处 OWNER/REPO 换成公开仓库的 owner/name（docs/runbooks/self-hosted-runner.md §1）。
 on:
-  schedule:
-    # 公开仓库 Nightly 之后 30 分钟（北京时间 03:30），测同一个提交
-    - cron: '30 19 * * *'
   workflow_dispatch:
     inputs:
       sha:
-        description: 'Commit on the public main to test (default: the latest scheduled Nightly commit)'
+        description: 'Release commit on the public main (full 40-character SHA)'
         type: string
-        required: false
-        default: ''
+        required: true
 
 permissions:
   contents: read
 
-# Mac 休眠时任务排队；新的定时运行替换仍在排队的旧运行（只测最新的提交），不取消已经开始的运行。
+# Mac 休眠时任务排队等开机；不取消已经开始的运行。
 concurrency:
-  group: mac-nightly-e2e
+  group: mac-release-e2e
   cancel-in-progress: false
 
 jobs:
-  # 在 GitHub 机器上确定要测的提交：默认取公开仓库最近一次定时 Nightly 的提交（与它的其余两项对齐），
-  # 手动输入时必须是公开仓库 main 上已有的提交。
+  # 在 GitHub 机器上核对输入：必须是公开仓库 main 上已有的完整提交。
   resolve:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,27 +34,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_REPO: OWNER/REPO
-          INPUT_SHA: ${{ inputs.sha }}
+          SHA: ${{ inputs.sha }}
         run: |
-          sha="$INPUT_SHA"
-          if [ -z "$sha" ]; then
-            sha=$(gh api "repos/$SOURCE_REPO/actions/workflows/nightly.yml/runs?event=schedule&branch=main&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
-          fi
-          if [ -z "$sha" ]; then
-            sha=$(gh api "repos/$SOURCE_REPO/commits/main" --jq .sha)
-          fi
-          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::需要完整的提交 SHA"
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::需要完整的 40 位提交 SHA"
             exit 1
           fi
           # compare A...main：identical 或 ahead 表示 A 是 main 本身或它的祖先
-          status=$(gh api "repos/$SOURCE_REPO/compare/$sha...main" --jq .status)
+          status=$(gh api "repos/$SOURCE_REPO/compare/$SHA...main" --jq .status)
           case "$status" in
             identical|ahead) ;;
-            *) echo "::error::$sha 不在 $SOURCE_REPO 的 main 上（$status）"; exit 1 ;;
+            *) echo "::error::$SHA 不在 $SOURCE_REPO 的 main 上（$status）"; exit 1 ;;
           esac
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "测试 $SOURCE_REPO@$sha" >> "$GITHUB_STEP_SUMMARY"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "测试 $SOURCE_REPO@$SHA" >> "$GITHUB_STEP_SUMMARY"
 
   # 被调用的 workflow 取自公开仓库 main（只有仓库主人能合并），检出前后再核对触发方式与提交是否在 main 上。
   # 不传 secrets。
@@ -79,16 +67,24 @@ jobs:
       repository: OWNER/REPO
       ref: ${{ needs.resolve.outputs.sha }}
 
-  # 结果写回公开仓库。令牌只在这个 GitHub 机器上的 job 里出现，不进 Mac：
-  # 细粒度个人令牌，只授权公开仓库的 Commit statuses: Read and write，存为本私有仓库的 secret SOURCE_STATUS_TOKEN。
+  # 结果写回公开仓库。写状态用专用的 GitHub App（只装在公开仓库、只有 Commit statuses 读写），
+  # 状态发布者因此是 <App>[bot]，发版闸门只认这个发布者（公开仓库变量 NIGHTLY_MAC_REPORTER，docs/ci.md §8）。
+  # App 私钥只在这个 GitHub 机器上的 job 里换成一小时有效的令牌，不进 Mac。
   report:
     needs: [resolve, e2e-full, e2e-multi-tenant]
     if: always() && needs.resolve.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.STATUS_APP_ID }}
+          private-key: ${{ secrets.STATUS_APP_PRIVATE_KEY }}
+          # App 只装在公开仓库上，令牌范围就是那一个仓库
+          owner: ${{ github.repository_owner }}
       - env:
-          GH_TOKEN: ${{ secrets.SOURCE_STATUS_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           SOURCE_REPO: OWNER/REPO
           SHA: ${{ needs.resolve.outputs.sha }}
           FULL: ${{ needs.e2e-full.result }}

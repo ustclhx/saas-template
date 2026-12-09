@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { checkNightly, MAC_STATUS_PREFIX, SUITES } from './nightly-gate.mjs'
+import { checkNightly, checkRelease, MAC_STATUS_PREFIX, needsMac, SUITES } from './nightly-gate.mjs'
 
 const sha = (c) => c.repeat(40)
 const RELEASE = sha('a')
@@ -27,24 +27,26 @@ const allGreen = () => [
   job('pvuv-fjs-check'),
   job('notify-failure', 'skipped'),
 ]
-const macMode = () => [
+// 只跑生成矩阵与巡检的手动运行：两套 e2e 被跳过
+const partial = () => [
   job('e2e-full', 'skipped'),
   job('e2e-multi-tenant', 'skipped'),
   job('create-project-verify'),
   job('pvuv-fjs-check'),
 ]
-const macStatus = (suite, state) => ({ context: `${MAC_STATUS_PREFIX}${suite}`, state })
 
-function gate({ runs, jobs, statuses = {}, ancestors = [OLD] }) {
-  return checkNightly({
-    sha: RELEASE,
-    api: {
-      runs: async () => runs,
-      runJobs: async (id) => jobs[id] ?? [],
-      statuses: async (s) => statuses[s] ?? [],
-    },
-    isAncestor: (a, b) => b === RELEASE && ancestors.includes(a),
-  })
+const api = ({ runs, jobs, statuses = {} }) => ({
+  runs: async () => runs,
+  runJobs: async (id) => jobs[id] ?? [],
+  statuses: async (s) => statuses[s] ?? [],
+})
+const isAncestor =
+  (ancestors = [OLD]) =>
+  (a, b) =>
+    b === RELEASE && ancestors.includes(a)
+
+function gate({ runs, jobs, ancestors }) {
+  return checkNightly({ sha: RELEASE, api: api({ runs, jobs }), isAncestor: isAncestor(ancestors) })
 }
 
 test('最近一次完整运行四项全绿时通过', async () => {
@@ -54,10 +56,8 @@ test('最近一次完整运行四项全绿时通过', async () => {
 })
 
 test('只跑部分 job 的手动运行与全部跳过的定时运行不算完整，继续往前找', async () => {
-  const partial = run(3, { event: 'workflow_dispatch' })
-  const allSkipped = run(2)
   const result = await gate({
-    runs: [run(1, { head_sha: OLD }), allSkipped, partial],
+    runs: [run(1, { head_sha: OLD }), run(2), run(3, { event: 'workflow_dispatch' })],
     jobs: {
       1: allGreen(),
       2: SUITES.map((s) => job(s, 'skipped')),
@@ -69,10 +69,14 @@ test('只跑部分 job 的手动运行与全部跳过的定时运行不算完整
   assert.equal(result.skipped.length, 2)
 })
 
-test('部分运行全绿也不能代替完整运行', async () => {
+test('不同运行的结果不拼成一次完整运行', async () => {
+  // 一次只跑 e2e，另一次只跑生成矩阵与巡检：各自不完整，合起来也不算
   const result = await gate({
-    runs: [run(2, { event: 'workflow_dispatch' })],
-    jobs: { 2: [job('create-project-verify'), job('pvuv-fjs-check')] },
+    runs: [run(2, { event: 'workflow_dispatch' }), run(3, { event: 'workflow_dispatch' })],
+    jobs: {
+      2: partial(),
+      3: [job('e2e-full / e2e-full'), job('e2e-multi-tenant / e2e-multi-tenant')],
+    },
   })
   assert.equal(result.ok, false)
   assert.match(result.reason, /没有完整的 Nightly/)
@@ -81,10 +85,7 @@ test('部分运行全绿也不能代替完整运行', async () => {
 test('最近一次完整运行有失败项时不回头采信更早的全绿', async () => {
   const result = await gate({
     runs: [run(1, { head_sha: OLD }), run(2, { conclusion: 'failure' })],
-    jobs: {
-      1: allGreen(),
-      2: [...allGreen().slice(0, 3), job('pvuv-fjs-check', 'failure')],
-    },
+    jobs: { 1: allGreen(), 2: [...allGreen().slice(0, 3), job('pvuv-fjs-check', 'failure')] },
   })
   assert.equal(result.ok, false)
   assert.match(result.reason, /pvuv-fjs-check/)
@@ -92,7 +93,6 @@ test('最近一次完整运行有失败项时不回头采信更早的全绿', as
 })
 
 test('同一运行里重跑失败项后按最新结果通过', async () => {
-  // runJobs 用 filter=latest：重跑成功后返回的是新 attempt 的 job
   const result = await gate({ runs: [run(2, { run_attempt: 2 })], jobs: { 2: allGreen() } })
   assert.equal(result.ok, true, result.reason)
 })
@@ -106,56 +106,6 @@ test('超时或被取消算失败', async () => {
   assert.match(result.reason, /e2e-full/)
 })
 
-test('e2e 交给 Mac 时以同一提交上的 nightly-mac 状态代替', async (t) => {
-  await t.test('两项成功', async () => {
-    const result = await gate({
-      runs: [run(1)],
-      jobs: { 1: macMode() },
-      statuses: {
-        [RELEASE]: [macStatus('e2e-full', 'success'), macStatus('e2e-multi-tenant', 'success')],
-      },
-    })
-    assert.equal(result.ok, true, result.reason)
-    assert.match(result.reason, /Mac/)
-  })
-  await t.test('最新状态失败（较早的成功不算）', async () => {
-    const result = await gate({
-      runs: [run(1)],
-      jobs: { 1: macMode() },
-      statuses: {
-        [RELEASE]: [
-          macStatus('e2e-full', 'failure'),
-          macStatus('e2e-full', 'success'),
-          macStatus('e2e-multi-tenant', 'success'),
-        ],
-      },
-    })
-    assert.equal(result.ok, false)
-    assert.match(result.reason, /e2e-full（Mac）/)
-  })
-  await t.test('状态还没出现：不完整', async () => {
-    const result = await gate({
-      runs: [run(1)],
-      jobs: { 1: macMode() },
-      statuses: {
-        [RELEASE]: [macStatus('e2e-full', 'success'), macStatus('e2e-multi-tenant', 'pending')],
-      },
-    })
-    assert.equal(result.ok, false)
-    assert.equal(result.skipped.length, 1)
-  })
-  await t.test('状态在别的提交上不算', async () => {
-    const result = await gate({
-      runs: [run(1)],
-      jobs: { 1: macMode() },
-      statuses: {
-        [OTHER]: [macStatus('e2e-full', 'success'), macStatus('e2e-multi-tenant', 'success')],
-      },
-    })
-    assert.equal(result.ok, false)
-  })
-})
-
 test('只认发版提交及其祖先上的 main 运行', async (t) => {
   const cases = {
     不是祖先: run(1, { head_sha: OTHER }),
@@ -165,11 +115,110 @@ test('只认发版提交及其祖先上的 main 运行', async (t) => {
   }
   for (const [name, r] of Object.entries(cases))
     await t.test(name, async () => {
-      const result = await gate({ runs: [r], jobs: { 1: allGreen() } })
-      assert.equal(result.ok, false)
+      assert.equal((await gate({ runs: [r], jobs: { 1: allGreen() } })).ok, false)
     })
   await t.test('祖先提交上的完整运行通过', async () => {
     const result = await gate({ runs: [run(1, { head_sha: OLD })], jobs: { 1: allGreen() } })
     assert.equal(result.ok, true, result.reason)
+  })
+})
+
+test('MINOR 及以上（x.y.0）需要 Mac 那一次，补丁版本不需要', () => {
+  for (const v of ['0.17.0', '1.0.0', '2.3.0-rc.1', 'bad']) assert.equal(needsMac(v), true, v)
+  for (const v of ['0.16.1', '1.2.10']) assert.equal(needsMac(v), false, v)
+})
+
+const MAC = { reporter: 'mac-e2e-status[bot]', repo: 'acme/saas-mac-e2e' }
+let statusId = 0
+const macStatus = (suite, state, over = {}) => ({
+  id: ++statusId,
+  context: `${MAC_STATUS_PREFIX}${suite}`,
+  state,
+  creator: { login: MAC.reporter },
+  target_url: `https://github.com/${MAC.repo}/actions/runs/9`,
+  created_at: '2026-12-01T20:00:00Z',
+  ...over,
+})
+const macGreen = (over) => [
+  macStatus('e2e-full', 'success', over),
+  macStatus('e2e-multi-tenant', 'success', over),
+]
+function release(opts = {}) {
+  const {
+    version = '0.17.0',
+    statuses = { [RELEASE]: macGreen() },
+    jobs = { 1: allGreen() },
+  } = opts
+  // 显式传 mac: undefined 时表示没有配置，不能落到默认值
+  const mac = 'mac' in opts ? opts.mac : MAC
+  return checkRelease({
+    sha: RELEASE,
+    version,
+    api: api({ runs: [run(1, { head_sha: OLD })], jobs, statuses }),
+    isAncestor: isAncestor(),
+    mac,
+  })
+}
+
+test('补丁版本只看完整 Nightly，不读 Mac 状态', async () => {
+  const result = await release({ version: '0.16.1', statuses: {}, mac: undefined })
+  assert.equal(result.ok, true, result.reason)
+  assert.equal(result.mac, undefined)
+})
+
+test('大版本：完整 Nightly 全绿且发版提交上经核验的 Mac 两项成功才通过', async (t) => {
+  await t.test('都通过', async () => {
+    const result = await release()
+    assert.equal(result.ok, true, result.mac?.reason)
+  })
+  await t.test('Nightly 不完整时 Mac 全绿也不通过', async () => {
+    const result = await release({ jobs: { 1: partial() } })
+    assert.equal(result.ok, false)
+  })
+  await t.test('Mac 状态在祖先提交上不算，必须在发版提交上', async () => {
+    const result = await release({ statuses: { [OLD]: macGreen() } })
+    assert.equal(result.ok, false)
+    assert.match(result.mac.reason, /gh workflow run nightly-mac\.yml/)
+  })
+  await t.test('最新一条失败时较早的成功不算', async () => {
+    const result = await release({
+      statuses: {
+        [RELEASE]: [
+          macStatus('e2e-full', 'failure', { created_at: '2026-12-02T00:00:00Z' }),
+          ...macGreen(),
+        ],
+      },
+    })
+    assert.equal(result.ok, false)
+    assert.match(result.mac.reason, /e2e-full=failure/)
+  })
+  await t.test('只有一项', async () => {
+    const result = await release({ statuses: { [RELEASE]: [macStatus('e2e-full', 'success')] } })
+    assert.equal(result.ok, false)
+  })
+})
+
+test('Mac 状态只认指定发布者与私有仓库运行链接', async (t) => {
+  const cases = {
+    其他发布者: { creator: { login: 'someone' } },
+    Actions机器人: { creator: { login: 'github-actions[bot]' } },
+    没有发布者: { creator: null },
+    链接指向别的仓库: { target_url: 'https://github.com/evil/x/actions/runs/9' },
+  }
+  for (const [name, over] of Object.entries(cases))
+    await t.test(name, async () => {
+      assert.equal((await release({ statuses: { [RELEASE]: macGreen(over) } })).ok, false)
+    })
+  await t.test('冒名的新失败状态不能盖过真实的成功', async () => {
+    const forged = macStatus('e2e-full', 'failure', {
+      creator: { login: 'someone' },
+      created_at: '2026-12-02T00:00:00Z',
+    })
+    const result = await release({ statuses: { [RELEASE]: [forged, ...macGreen()] } })
+    assert.equal(result.ok, true, result.mac?.reason)
+  })
+  await t.test('没有配置发布者或私有仓库时不采信任何 Mac 状态', async () => {
+    for (const mac of [undefined, { repo: MAC.repo }, { reporter: MAC.reporter }])
+      assert.equal((await release({ mac })).ok, false)
   })
 })

@@ -1,9 +1,9 @@
-# 自建执行机安装（Mac 跑 Nightly 端到端）
+# 自建执行机安装（Mac 跑大版本发版前的端到端）
 
-在主人的 Mac 上装一台 GitHub Actions 自建执行机，跑 Nightly 里最重的 `e2e-full` 与 `e2e-multi-tenant`。
-为什么只能注册到私有仓库、它怎样只测公开仓库 main 上的代码、不在线时怎么办，见 [CI 规范 §8](../ci.md#8-自建执行机端到端)。
+在主人的 Mac 上装一台 GitHub Actions 自建执行机，在模板发大版本（MINOR 及以上）前手动跑一次最重的 `e2e-full` 与 `e2e-multi-tenant`。
+为什么只能注册到私有仓库、它怎样只测公开仓库 main 上的代码，见 [CI 规范 §8](../ci.md#8-自建执行机端到端)。
 
-下面的命令需要管理员密码或仓库管理权限，由主人或协调者在终端里逐条执行。注册令牌与状态令牌只在终端里输入，
+下面的命令需要管理员密码或仓库管理权限，由主人或协调者在终端里逐条执行。注册令牌与 App 私钥只在终端里输入，
 不写进仓库、文档、聊天或日志。每个终端先设好两个仓库名：
 
 ```bash
@@ -19,13 +19,13 @@ MAC_REPO=<owner>/<repo>-mac-e2e    # 新建的私有仓库，只放一个 workfl
 [job 前后脚本](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/running-scripts-before-or-after-a-job)、
 [调用可复用 workflow](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)、
 [提交状态接口](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status)、
-[细粒度个人令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)。
+[注册 GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)、[在 workflow 里用 App 换令牌](https://github.com/actions/create-github-app-token)。
 核对日期 2026-12-09。
 
 ## 1. 建私有仓库并放入 workflow（主人终端，仓库管理权限）
 
 私有仓库里只有一个 workflow：`.github/mac-e2e/nightly-mac.yml` 的副本，把其中的 `OWNER/REPO` 换成公开仓库名。
-私有仓库的 GitHub 机器用量只有每次两个约 1 分钟的小 job（确定提交、写回结果）。
+私有仓库的 GitHub 机器用量只有每次两个约 1 分钟的小 job（核对提交、写回结果），每个大版本一次。
 
 ```bash
 gh repo create "$MAC_REPO" --private --description "Nightly e2e on the owner's Mac (trusted, scheduled and manual only)"
@@ -37,21 +37,33 @@ git -C "$work" add .github && git -C "$work" commit -m "Mac nightly e2e" && git 
 
 公开仓库里的 `nightly-mac.yml` 改了以后，按同样的命令重新复制一次。
 
-## 2. 写回结果用的令牌（主人，网页）
+## 2. 写回结果用的 GitHub App（主人，网页）
 
-在 GitHub「Settings → Developer settings → Fine-grained tokens → Generate new token」新建：
+用专用 App 写状态，状态的发布者是 `<App 名>[bot]`，发版闸门只认它；别人（包括其他 workflow 的 `github-actions[bot]`）写的同名状态不算。
 
-- Resource owner 选公开仓库的所有者；Repository access 选「Only select repositories」，只勾公开仓库 `$REPO`；
-- Permissions 只给 Repository permissions → **Commit statuses: Read and write**（Metadata: Read-only 会自动带上），其他都不给；
-- 有效期按主人习惯设（例如 1 年），到期前重新生成并重复下面的命令。
-
-把令牌存成私有仓库的 secret（粘贴后回车，不回显）：
+1. 在 GitHub「Settings → Developer settings → GitHub Apps → New GitHub App」新建：名字如 `<repo>-mac-e2e-status`；
+   Homepage 填公开仓库地址；取消勾选 Webhook「Active」；Repository permissions 只给 **Commit statuses: Read and write**
+   （Metadata: Read-only 自动带上），其他都不给；「Where can this GitHub App be installed」选「Only on this account」。
+2. 建好后在 App 页面记下 App ID，点「Generate a private key」下载 `.pem`。
+3. 「Install App」→ 选公开仓库所有者 →「Only select repositories」只勾公开仓库 `$REPO`。
+4. 把 App ID 与私钥存进私有仓库，存完删掉本地私钥：
 
 ```bash
-gh secret set SOURCE_STATUS_TOKEN --repo "$MAC_REPO"
+gh variable set STATUS_APP_ID --repo "$MAC_REPO" --body <App ID>
+gh secret set STATUS_APP_PRIVATE_KEY --repo "$MAC_REPO" < ~/Downloads/<下载的私钥>.pem
+rm ~/Downloads/<下载的私钥>.pem
 ```
 
-这个令牌只在私有仓库 GitHub 机器上的 `report` job 里使用，不进 Mac。
+5. 在公开仓库登记可信发布者与私有仓库（发版闸门读取）：
+
+```bash
+gh variable set NIGHTLY_MAC_REPORTER --repo "$REPO" --body "<App 名的小写短名>[bot]"
+gh variable set NIGHTLY_MAC_REPO --repo "$REPO" --body "$MAC_REPO"
+```
+
+App 私钥只在私有仓库 GitHub 机器上的 `report` job 里换成一小时有效的令牌，不进 Mac。第 7 步试跑后用
+`gh api repos/$REPO/commits/<被测提交>/statuses --jq '.[] | select(.context|startswith("nightly-mac/")) | .creator.login'`
+核对发布者与 `NIGHTLY_MAC_REPORTER` 完全一致。
 
 ## 3. 建低权限账号与依赖（管理员）
 
@@ -160,42 +172,41 @@ gh api repos/$REPO/actions/runners --jq .total_count
 dscl . -read /Groups/admin GroupMembership
 ```
 
-试跑一次（默认测公开仓库最近一次定时 Nightly 的提交）：
+试跑一次（测公开仓库 main 当前的提交）：
 
 ```bash
-gh workflow run nightly-mac.yml --repo "$MAC_REPO"
+gh workflow run nightly-mac.yml --repo "$MAC_REPO" -f sha="$(gh api repos/$REPO/commits/main --jq .sha)"
 gh run watch --repo "$MAC_REPO" "$(gh run list --repo "$MAC_REPO" -w nightly-mac.yml -L 1 --json databaseId -q '.[0].databaseId')"
 ```
 
 - 两个 e2e job 的「Set up job」里 Runner name 是这台 Mac，「Require a commit already on main」通过；
-- 被测提交上出现两条状态：`gh api repos/$REPO/commits/<被测提交>/statuses --jq '.[] | select(.context|startswith("nightly-mac/")) | {context, state}'`；
-- 拒绝路径：`gh workflow run nightly-mac.yml --repo "$MAC_REPO" -f sha=<一个不在 main 上的提交>`，`resolve` 应失败，Mac 上不启动任何 job。
+- 被测提交上出现两条状态：`gh api repos/$REPO/commits/<被测提交>/statuses --jq '.[] | select(.context|startswith("nightly-mac/")) | {context, state, by: .creator.login}'`，发布者应为 `NIGHTLY_MAC_REPORTER`；
+- 拒绝路径：`gh workflow run nightly-mac.yml --repo "$MAC_REPO" -f sha=<一个不在 main 上的提交>`，`resolve` 应失败，Mac 上不启动任何 job；
+- 闸门能读到：`node scripts/ci/nightly-gate.mjs <被测提交> --version 9.9.0` 的 Mac 一行应为通过（Nightly 一行看当天结果）。
 
-都通过后在公开仓库启用（定时 Nightly 从此跳过两套 e2e，由 Mac 补上）：
+## 8. 大版本发版前怎么用
+
+确定发版提交后触发一次，两项全绿再打 `template-v<x.y.0>` 标签（[CI 规范 §6](../ci.md#6-e2e-配置一览)）：
 
 ```bash
-gh variable set NIGHTLY_E2E_ON_MAC --repo "$REPO" --body true
+gh workflow run nightly-mac.yml --repo "$MAC_REPO" -f sha=<发版提交完整 SHA>
 ```
 
-次日核对发版闸门能读到 Mac 的结果：`node scripts/ci/nightly-gate.mjs origin/main`。
+Mac 要开机、不休眠，约 40 分钟。失败时修复合并后，在新的发版提交上重新触发；补丁版本不需要这一步。
 
-## 8. 退回 GitHub 机器与卸载
-
-临时退回（执行机长时间不在线、维修）：`gh variable delete NIGHTLY_E2E_ON_MAC --repo "$REPO"`；赶发版时
-`gh workflow run nightly.yml --repo "$REPO"` 在 GitHub 机器上跑完整四项（[CI 规范 §8](../ci.md#8-自建执行机端到端)）。恢复后重新设变量。
-
-彻底卸载：
+## 9. 卸载
 
 ```bash
-gh variable delete NIGHTLY_E2E_ON_MAC --repo "$REPO"
 sudo launchctl bootout system /Library/LaunchDaemons/com.saas-template.e2e-runner.plist
 sudo rm /Library/LaunchDaemons/com.saas-template.e2e-runner.plist
 # 在主人终端取删除令牌，再在 saas-runner 账号里注销
 gh api -X POST repos/$MAC_REPO/actions/runners/remove-token --jq .token
 sudo -iu saas-runner bash -c 'cd ~/actions-runner && read -rs T && ./config.sh remove --token "$T"'
 sudo sysadminctl -deleteUser saas-runner
-# 不再需要时：删掉私有仓库里的 secret 与仓库本身，并在 GitHub 网页撤销第 2 步的令牌
-gh secret delete SOURCE_STATUS_TOKEN --repo "$MAC_REPO"
+# 不再需要时：删掉变量与私有仓库里的 secret，并在 GitHub 网页卸载、删除第 2 步的 App
+gh variable delete NIGHTLY_MAC_REPORTER --repo "$REPO"
+gh variable delete NIGHTLY_MAC_REPO --repo "$REPO"
+gh secret delete STATUS_APP_PRIVATE_KEY --repo "$MAC_REPO"
 brew uninstall postgresql@17
 ```
 

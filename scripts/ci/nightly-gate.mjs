@@ -1,51 +1,72 @@
 #!/usr/bin/env node
-// 模板发版闸门：发版提交（或它在 main 上的祖先）最近一次「完整」的 Nightly 四项任务必须全部成功（docs/ci.md §6、§7）。
-// - 只看 main 上已完成的 Nightly 运行，按创建时间从新到旧；接受同一运行里「重跑失败项」后的最新结果（jobs?filter=latest）。
-// - 某项被跳过或缺失的运行（只跑部分 job 的手动触发、按频率全部跳过的定时运行）不算完整，跳过它继续往前找。
-// - 两套 e2e 在定时运行里交给私有仓库的 Mac 时（NIGHTLY_E2E_ON_MAC，§8），以该提交上的
-//   提交状态 nightly-mac/<套件> 代替；状态未出现时这次运行同样不完整。
-// - 找到的第一次完整运行有任何一项失败、超时或被取消，闸门失败：先在那次运行上重跑失败项。
-// 用法：node scripts/ci/nightly-gate.mjs <发版提交>（需要 gh 已登录或 GH_TOKEN，以及含 main 历史的本地仓库）。
+// 模板发版闸门（docs/ci.md §6、§8）：
+// 1. 所有版本：发版提交（或它在 main 上的祖先）最近一次「完整」的 Nightly，同一次运行里四项都成功。
+//    只看 main 上已完成的运行，按创建时间从新到旧；接受同一运行里「重跑失败项」后的最新结果（jobs?filter=latest）。
+//    有任何一项被跳过或缺失的运行（只跑部分 job 的手动触发、按频率全部跳过的定时运行）不算完整，跳过它继续往前找；
+//    不同运行的结果不拼在一起。找到的第一次完整运行有失败、超时或被取消，闸门失败：先在那次运行上重跑失败项。
+// 2. MINOR 及以上（版本号末位为 0）：发版提交上还要有 Mac 写回的 nightly-mac/e2e-full、nightly-mac/e2e-multi-tenant 都成功。
+//    只认指定发布者（NIGHTLY_MAC_REPORTER，私有仓库写回用的 GitHub App 机器人账号，接口的 creator.login）、
+//    链接指向私有仓库（NIGHTLY_MAC_REPO）运行的状态，同一 context 取其中最新一条；其他人写的同名状态不算，
+//    两个变量未设时不采信任何 Mac 状态。
+// 用法：node scripts/ci/nightly-gate.mjs <发版提交> --version <x.y.z>
+//（需要 gh 已登录或 GH_TOKEN，以及含 main 历史的本地仓库）。
 import { execFileSync } from 'node:child_process'
 import { isMain } from '../lib/is-main.mjs'
 
 export const WORKFLOW_FILE = 'nightly.yml'
 export const SUITES = ['e2e-full', 'e2e-multi-tenant', 'create-project-verify', 'pvuv-fjs-check']
-// 可由私有仓库 Mac 提交状态代替的套件
+// 大版本发版前由私有仓库的 Mac 再跑一次的套件
 export const MAC_SUITES = ['e2e-full', 'e2e-multi-tenant']
 export const MAC_STATUS_PREFIX = 'nightly-mac/'
 const EVENTS = new Set(['schedule', 'workflow_dispatch', 'push'])
 const FULL_SHA = /^[0-9a-f]{40}$/
+const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].*)?$/
 const FAILED = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure', 'action_required'])
+
+/** MINOR 及以上（x.y.0）需要 Mac 那一次；版本号不合法时按需要处理 */
+export function needsMac(version) {
+  const match = VERSION.exec(version ?? '')
+  return !match || match[3] === '0'
+}
 
 /** 可复用 workflow 的 job 在 API 里叫「调用方 / 被调用方」，调用方被跳过时只剩调用方名字 */
 function suiteJobs(jobs, suite) {
   return jobs.filter((job) => job.name === suite || job.name?.startsWith(`${suite} / `))
 }
 
-/**
- * 单个套件在一次运行里的结论：ok / failed / missing
- * @param {any[]} jobs
- * @param {string} suite
- * @param {Map<string, string>} statuses context → 最新状态
- */
-export function suiteVerdict(jobs, suite, statuses) {
+/** 单个套件在一次运行里的结论：ok / failed / missing */
+export function jobVerdict(jobs, suite) {
   const own = suiteJobs(jobs, suite)
-  if (own.some((job) => FAILED.has(job.conclusion))) return { verdict: 'failed', via: 'job' }
-  if (own.some((job) => job.conclusion === 'success')) return { verdict: 'ok', via: 'job' }
-  if (MAC_SUITES.includes(suite)) {
-    const state = statuses.get(`${MAC_STATUS_PREFIX}${suite}`)
-    if (state === 'success') return { verdict: 'ok', via: 'mac' }
-    if (state === 'failure' || state === 'error') return { verdict: 'failed', via: 'mac' }
+  if (own.some((job) => FAILED.has(job.conclusion))) return 'failed'
+  if (own.some((job) => job.conclusion === 'success')) return 'ok'
+  return 'missing'
+}
+
+/**
+ * 经核验的 Mac 状态：只取指定发布者、链接指向私有仓库运行的状态，同一 context 取最新一条。
+ * @param {any[]} statuses
+ * @param {{ reporter?: string, repo?: string } | undefined} mac
+ * @returns {Map<string, string>} context → state
+ */
+export function trustedMacStatuses(statuses, mac) {
+  const trusted = new Map()
+  if (!mac?.reporter || !mac?.repo) return trusted
+  const runUrl = `https://github.com/${mac.repo}/actions/runs/`
+  for (const status of [...statuses].sort(
+    (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id,
+  )) {
+    if (!status.context?.startsWith(MAC_STATUS_PREFIX) || trusted.has(status.context)) continue
+    if (status.creator?.login !== mac.reporter) continue
+    if (!status.target_url?.startsWith(runUrl)) continue
+    trusted.set(status.context, status.state)
   }
-  return { verdict: 'missing', via: own.length ? 'skipped' : 'absent' }
+  return trusted
 }
 
 /**
  * @param {{ sha: string, api: {
  *   runs: () => Promise<any[]>,
  *   runJobs: (runId: number) => Promise<any[]>,
- *   statuses: (sha: string) => Promise<any[]>,
  * }, isAncestor: (a: string, b: string) => boolean }} input
  * @returns {Promise<{ ok: boolean, reason: string, run?: string, skipped: string[] }>}
  */
@@ -64,11 +85,7 @@ export async function checkNightly({ sha, api, isAncestor }) {
   for (const run of runs) {
     if (run.head_sha !== sha && !isAncestor(run.head_sha, sha)) continue
     const jobs = await api.runJobs(run.id)
-    const statuses = new Map()
-    // 接口按时间从新到旧返回，同一 context 只取最新一条
-    for (const status of await api.statuses(run.head_sha))
-      if (!statuses.has(status.context)) statuses.set(status.context, status.state)
-    const verdicts = SUITES.map((suite) => ({ suite, ...suiteVerdict(jobs, suite, statuses) }))
+    const verdicts = SUITES.map((suite) => ({ suite, verdict: jobVerdict(jobs, suite) }))
     const missing = verdicts.filter((v) => v.verdict === 'missing')
     if (missing.length) {
       skipped.push(`${run.html_url}（缺 ${missing.map((v) => v.suite).join('、')}）`)
@@ -79,16 +96,11 @@ export async function checkNightly({ sha, api, isAncestor }) {
     if (failed.length)
       return {
         ok: false,
-        reason: `${where} 是最近一次完整的 Nightly，未通过：${failed.map((v) => `${v.suite}${v.via === 'mac' ? '（Mac）' : ''}`).join('、')}。在该运行上重跑失败项（gh run rerun ${run.id} --failed；Mac 的套件在私有仓库重跑），全绿后再发版`,
+        reason: `${where} 是最近一次完整的 Nightly，未通过：${failed.map((v) => v.suite).join('、')}。在该运行上重跑失败项（gh run rerun ${run.id} --failed），全绿后再发版`,
         run: run.html_url,
         skipped,
       }
-    return {
-      ok: true,
-      reason: `${where} 四项全部通过${verdicts.some((v) => v.via === 'mac') ? '（e2e 由 Mac 跑）' : ''}`,
-      run: run.html_url,
-      skipped,
-    }
+    return { ok: true, reason: `${where} 四项全部通过`, run: run.html_url, skipped }
   }
   return {
     ok: false,
@@ -96,6 +108,44 @@ export async function checkNightly({ sha, api, isAncestor }) {
       '发版提交及其祖先上没有完整的 Nightly：手动触发一次 jobs=all（gh workflow run nightly.yml），全绿后再发版',
     skipped,
   }
+}
+
+/**
+ * MINOR 及以上：发版提交上两套 e2e 的 Mac 结果都成功。
+ * @param {{ sha: string, statuses: any[], mac?: { reporter?: string, repo?: string } }} input
+ * @returns {{ ok: boolean, reason: string }}
+ */
+export function checkMac({ sha, statuses, mac }) {
+  if (!mac?.reporter || !mac?.repo)
+    return {
+      ok: false,
+      reason:
+        '大版本需要 Mac 那一次，但公开仓库没有设置 NIGHTLY_MAC_REPORTER 与 NIGHTLY_MAC_REPO（docs/runbooks/self-hosted-runner.md §2）',
+    }
+  const trusted = trustedMacStatuses(statuses, mac)
+  const state = (suite) => trusted.get(`${MAC_STATUS_PREFIX}${suite}`)
+  const bad = MAC_SUITES.filter((suite) => state(suite) !== 'success')
+  if (bad.length)
+    return {
+      ok: false,
+      reason: `发版提交 ${sha.slice(0, 12)} 上 ${bad.map((suite) => `${MAC_STATUS_PREFIX}${suite}=${state(suite) ?? '无'}`).join('、')}（只认 ${mac.reporter} 写的状态）。在私有仓库手动触发：gh workflow run nightly-mac.yml --repo ${mac.repo} -f sha=${sha}，全绿后再发版`,
+    }
+  return {
+    ok: true,
+    reason: `发版提交 ${sha.slice(0, 12)} 上 Mac 两套 e2e 通过（${mac.reporter}）`,
+  }
+}
+
+/**
+ * @param {{ sha: string, version: string, api: Parameters<typeof checkNightly>[0]['api'] & {
+ *   statuses: (sha: string) => Promise<any[]> }, isAncestor: (a: string, b: string) => boolean,
+ *   mac?: { reporter?: string, repo?: string } }} input
+ */
+export async function checkRelease({ sha, version, api, isAncestor, mac }) {
+  const nightly = await checkNightly({ sha, api, isAncestor })
+  if (!needsMac(version)) return { ...nightly, mac: undefined }
+  const macResult = checkMac({ sha, statuses: await api.statuses(sha), mac })
+  return { ...nightly, ok: nightly.ok && macResult.ok, mac: macResult }
 }
 
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20 }).trim()
@@ -127,12 +177,33 @@ async function main(argv, env) {
   const repo =
     env.GITHUB_REPOSITORY ||
     sh('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'])
-  const sha = sh('git', ['rev-parse', `${argv[0] ?? 'HEAD'}^{commit}`])
-  const result = await checkNightly({ sha, api: ghApi(repo), isAncestor })
+  const versionAt = argv.indexOf('--version')
+  const version = versionAt === -1 ? undefined : argv[versionAt + 1]
+  if (!version)
+    throw new Error('用法：node scripts/ci/nightly-gate.mjs <发版提交> --version <x.y.z>')
+  const rev = argv.find((arg, i) => !arg.startsWith('--') && i !== versionAt + 1) ?? 'HEAD'
+  const sha = sh('git', ['rev-parse', `${rev}^{commit}`])
+  // 仓库变量（docs/runbooks/self-hosted-runner.md §2）；Actions 里由 workflow 传入，本地读不到时用 gh 查
+  const variable = (name) => {
+    if (env[name] !== undefined) return env[name]
+    try {
+      return sh('gh', ['variable', 'get', name, '--repo', repo])
+    } catch {
+      return ''
+    }
+  }
+  const mac = needsMac(version)
+    ? { reporter: variable('NIGHTLY_MAC_REPORTER'), repo: variable('NIGHTLY_MAC_REPO') }
+    : undefined
+  const result = await checkRelease({ sha, version, api: ghApi(repo), isAncestor, mac })
   for (const line of result.skipped) console.log(`不完整，跳过：${line}`)
+  console.log(`Nightly：${result.reason}${result.run ? `（${result.run}）` : ''}`)
   console.log(
-    `${result.ok ? 'Nightly 闸门通过' : 'Nightly 闸门未通过'}：${result.reason}${result.run ? `（${result.run}）` : ''}`,
+    result.mac
+      ? `Mac（${version} 是大版本）：${result.mac.reason}`
+      : `Mac：${version} 是补丁版本，不需要`,
   )
+  console.log(result.ok ? '发版闸门通过' : '发版闸门未通过')
   if (!result.ok) process.exitCode = 1
 }
 

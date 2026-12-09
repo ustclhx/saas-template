@@ -54,7 +54,7 @@ test('可复用 e2e workflow 在自建执行机上先核对触发方式与 main�
     const checkout = text.indexOf('uses: actions/checkout@')
     const onMain = text.indexOf('Require a commit already on main')
     const firstLocal = text.indexOf('uses: ./')
-    assert.ok(refuse !== -1 && refuse < checkout, `${name}：检出前要拒绝定时与手动以外的触发`)
+    assert.ok(refuse !== -1 && refuse < checkout, `${name}：检出前要拒绝手动以外的触发`)
     assert.ok(
       onMain !== -1 && onMain < firstLocal,
       `${name}：运行本地 action 前要核对提交在 main 上`,

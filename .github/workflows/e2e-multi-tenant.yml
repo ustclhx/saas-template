@@ -1,7 +1,7 @@
 name: E2E multi-tenant
 
 # 可复用的 e2e 套件：公开仓库的 Nightly 在 GitHub 机器上调用；主人 Mac 上的自建执行机只注册在私有仓库，
-# 由那里的受信 workflow 以 @main 调用本文件、只传入公开仓库 main 上已有的提交（docs/ci.md §8）。
+# 大版本发版前由那里的受信 workflow 手动以 @main 调用本文件、只传入公开仓库 main 上已有的提交（docs/ci.md §8）。
 # 开启多空间配置后跑 workspace 与 app-shell。
 on:
   workflow_call:
@@ -36,7 +36,7 @@ jobs:
       WRANGLER_SEND_METRICS: 'false'
       PLAYWRIGHT_HTML_OPEN: never
     steps:
-      # 自建执行机只接定时与手动触发（私有仓库的受信 workflow 只有这两种入口），检出前在本文件里判断：
+      # 自建执行机只接手动触发（私有仓库的受信 workflow 只有这一种入口，大版本发版前跑一次），检出前在本文件里判断：
       # 本地 action 来自被测代码，不能用来做这道检查。
       - name: Refuse untrusted trigger on self-hosted runner
         if: runner.environment == 'self-hosted'
@@ -45,8 +45,8 @@ jobs:
           REF: ${{ inputs.ref }}
         run: |
           case "$EVENT" in
-            schedule|workflow_dispatch) ;;
-            *) echo "::error::自建执行机只跑定时与手动触发的任务（事件 $EVENT）"; exit 1 ;;
+            workflow_dispatch) ;;
+            *) echo "::error::自建执行机只跑手动触发的任务（事件 $EVENT）"; exit 1 ;;
           esac
           if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::自建执行机需要完整的提交 SHA"

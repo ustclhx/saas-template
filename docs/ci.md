@@ -12,6 +12,7 @@
 - **触发时必须通过**：`Selfhost images`、`Selfhost disabled features`、`Selfhost deployment gates`。
   它们只在改到自建部署相关路径（见 §5）或打 `template-v*` 标签时运行，没有触发不阻塞合并，不设为分支保护的必需检查。
 - `PR description` 要在编辑说明时重跑，`Template release checks` 是生成器会删掉的模板专用文件，所以两者不并进 `ci.yml`；它们各约 1 分钟。
+  `Template release checks` 按与 CI `docs` 模式相同的规则判断，只改文档时跳过发版脚本测试、只做迁移与升级说明的校验，检查照常给出结果。
 - 分支保护（或规则集）只需把 `CI result`、`Template release checks`（衍生项目不设）、`UI copy review recorded` 设为必需检查；仓库目前不设分支保护，协调者按上述规则判断「全绿」后合并，不等未触发或与本 PR 无关的检查。
 
 ## 2. CI 模式与合并前整套检查
@@ -138,10 +139,15 @@
 - **模板发版闸门**：打版本号之前，完整生成矩阵 `pnpm test:create-project:verify` 必须**按原时限全部通过**
   （nightly 的 `create-project-verify`，或一次完整运行，经 heavy.sh 跑），发版说明附那次运行的链接或日志路径，
   并写明每种配置通过与否、耗时。合并单个 PR 时因本机负载放行的超时不算数，发版前要补齐这次全过的运行。
-  打版本号前，发版提交或它在 main 上的祖先最近一次**完整**的 Nightly 必须四项全绿：先在本地跑
-  `node scripts/ci/nightly-gate.mjs <发版提交>`，`Template release` workflow 在标签上再跑一次同一检查。
-  只跑部分 job 的手动运行、按频率全部跳过的定时运行不算完整，会被跳过；同一运行里重跑失败项后按最新结果算；
-  两套 e2e 交给 Mac 时以该提交上的 `nightly-mac/*` 提交状态代替（§8）。最近一次完整运行有失败时只重跑失败项（§7）直到全绿，再打标签。
+  打版本号前跑发版闸门 `node scripts/ci/nightly-gate.mjs <发版提交> --version <x.y.z>`，`Template release` workflow 在标签上再跑一次同一检查：
+  - **所有版本**：发版提交或它在 main 上的祖先最近一次**完整**的 Nightly，同一次运行里四项全绿。只跑部分 job 的手动运行、
+    按频率全部跳过的定时运行不算完整，会被跳过，不同运行的结果不拼在一起；同一运行里重跑失败项后按最新结果算。
+    最近一次完整运行有失败时只重跑失败项（§7）直到全绿。
+  - **MINOR 及以上（版本号末位为 0）**：发版提交上还要有 Mac 跑的 `nightly-mac/e2e-full`、`nightly-mac/e2e-multi-tenant` 都成功（§8）。
+    准备大版本时，确定发版提交后在私有仓库手动触发一次：`gh workflow run nightly-mac.yml --repo <私有仓库> -f sha=<发版提交完整 SHA>`
+    （Mac 需开机、不休眠，约 40 分钟），两项全绿再打标签；失败时修复后在新的发版提交上重新触发。
+    闸门只认公开仓库变量 `NIGHTLY_MAC_REPORTER` 指定的发布者（接口返回的 `creator.login`）、链接指向变量 `NIGHTLY_MAC_REPO` 私有仓库运行的状态，
+    同一项取最新一条；其他人写的同名状态不算，两个变量未设时大版本过不了闸门。
 <!-- template-only:end -->
 
 ## 7. Nightly
@@ -155,9 +161,8 @@
 <!-- template-only:start -->
 - 只跑部分 job 的手动运行用于验证修复，不能当作发版凭据（§6 模板发版闸门只认完整运行）；要一次新的完整运行就用默认的 `all`。
 <!-- template-only:end -->
-- `e2e-full` 与 `e2e-multi-tenant` 定义在可复用 workflow 里。仓库变量 `NIGHTLY_E2E_ON_MAC=true` 时，**定时**运行跳过这两项，
-  由私有仓库里的 Mac 测同一个提交（§8）；手动触发不看这个变量，总在 GitHub 机器上跑。
-  `create-project-verify` 是发版闸门，要按原时限在固定环境里跑，留在 GitHub 机器上。
+- 四项都在 GitHub 机器上跑。`e2e-full` 与 `e2e-multi-tenant` 定义在可复用 workflow 里，大版本发版前私有仓库的 Mac 调用同一份（§8）。
+  `create-project-verify` 是发版闸门，要按原时限在固定环境里跑。
 
 ## 8. 自建执行机（端到端）
 
@@ -165,29 +170,24 @@
 注册在本仓库的执行机上（审批分叉运行只是人工把关）。因此**公开仓库不注册自建执行机**，所有 workflow 都在 GitHub 机器上跑，
 `scripts/ci/workflows.test.mjs` 检查没有任何 `runs-on` 指向自建执行机、也没有 `pull_request_target`。
 
-主人 Mac 上的执行机只注册在一个**私有仓库**（只有主人能改那里的 workflow），只跑 Nightly 里最重的 `e2e-full` 与 `e2e-multi-tenant`：
+主人 Mac 上的执行机只注册在一个**私有仓库**（只有主人能改那里的 workflow），只在模板发**大版本**（MINOR 及以上）前手动跑一次
+最重的 `e2e-full` 与 `e2e-multi-tenant`。平时的端到端（合并前的 `e2e-smoke`、每天的 Nightly）都在 GitHub 机器上跑。
 
-- **入口**：私有仓库的 `Mac nightly e2e`（来源 `.github/mac-e2e/nightly-mac.yml`，复制过去使用）只有定时与手动两种触发，
+- **入口**：私有仓库的 `Mac release e2e`（来源 `.github/mac-e2e/nightly-mac.yml`，复制过去使用）只有手动触发，输入发版提交；
   以 `@main` 调用本仓库的 `e2e-full.yml`、`e2e-multi-tenant.yml`，不传 secrets。
-- **只测 main 上的代码**：默认测公开仓库最近一次定时 Nightly 的提交（与它的另外两项对齐），手动输入的提交须在 main 上；
-  被调用的 workflow 在检出前再拒绝定时与手动以外的触发，检出后、运行任何检出的代码前核对提交是 `origin/main` 的祖先。
-  合并到 main 只有仓库主人能做，所以 Mac 上不会跑未经审阅的代码；合并前的 `e2e-smoke` 留在 GitHub 机器上。
-- **结果写回**：私有仓库在 GitHub 机器上的 `report` job 用一个只授权本仓库 Commit statuses 读写的细粒度令牌，
-  在被测提交上写 `nightly-mac/e2e-full`、`nightly-mac/e2e-multi-tenant`；令牌不进 Mac。发版闸门（§6）读取这两个状态。
+- **只测 main 上的代码**：输入的提交须是公开仓库 main 上已有的完整 SHA；被调用的 workflow 在检出前再拒绝手动以外的触发，
+  检出后、运行任何检出的代码前核对提交是 `origin/main` 的祖先。合并到 main 只有仓库主人能做，所以 Mac 上不会跑未经审阅的代码。
+- **结果写回**：私有仓库在 GitHub 机器上的 `report` job 用一个专用 GitHub App（只装在本仓库、只有 Commit statuses 读写）换出的一小时令牌，
+  在被测提交上写 `nightly-mac/e2e-full`、`nightly-mac/e2e-multi-tenant`；App 私钥与令牌都不进 Mac。状态的发布者因此是 `<App>[bot]`，
+  模板发版闸门（§6）只认公开仓库变量 `NIGHTLY_MAC_REPORTER` 写明的这个发布者。
 - **专用标签与隔离**：标签 `self-hosted, macOS, saas-e2e`；执行机以专用的非管理员 macOS 账号运行，工作目录在该账号主目录下，
   不登录主人的钥匙串、浏览器或 Apple ID；数据库是每个 job 在 `RUNNER_TEMP` 里建的一次性集群（`.github/actions/start-postgres`，只监听 127.0.0.1:29432），
   dev 服务器用 29400–29403 端口（`prepare-local-tests` 写入 `.env.worktree`），不碰主人的本地 Postgres 与开发端口。
-- **启用**：执行机装好、私有仓库能跑通后，在公开仓库设变量 `NIGHTLY_E2E_ON_MAC=true`；不设时 Nightly 照常全部在 GitHub 机器上跑（衍生项目默认如此）。
-  安装、核对与卸载见 [自建执行机安装](runbooks/self-hosted-runner.md)。
+- 安装、核对与卸载见 [自建执行机安装](runbooks/self-hosted-runner.md)。衍生项目不发模板版本，不需要这台执行机。
 
-关机、休眠或长时间不在线：
-
-- Mac 的任务在私有仓库排队，开机后接着跑；GitHub 对排队的 job 最多等 24 小时，`timeout-minutes` 只从开始运行算起。
-  私有仓库的分组保持默认：新的定时运行替换仍在排队的旧运行，只测最新的提交。超时没跑的套件写回 `error` 状态。
-- 公开仓库的 Nightly 不等 Mac，并发分组互不影响。要发版而 Mac 的结果缺失或失败时，退回 GitHub 机器：
-  `gh workflow run nightly.yml`（默认 `all`，手动触发总在 GitHub 机器上跑完四项），全绿后即可过发版闸门；
-  需要时在私有仓库取消排队中的运行。Mac 长期不可用时删掉变量 `NIGHTLY_E2E_ON_MAC`，定时运行恢复在 GitHub 机器上跑两套 e2e。
-- 改变量、建私有仓库、注册或删除执行机都在 GitHub Settings 里由协调者操作。
+关机或休眠：任务在私有仓库排队，开机后接着跑；GitHub 对排队的 job 最多等 24 小时，`timeout-minutes` 只从开始运行算起，
+超时没跑的套件写回 `error`，开机后重新触发即可。大版本发版要等 Mac 这一次全绿，没有退回 GitHub 机器代替的办法。
+改变量、建私有仓库、注册或删除执行机都在 GitHub Settings 里由协调者操作。
 
 ## 9. 新增或修改 workflow 的检查清单
 
