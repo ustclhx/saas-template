@@ -37,6 +37,14 @@ export interface Kpi<T> {
   spark: number[]
 }
 
+/** 按币种的关键数字：每个币种各自的本期、上期、涨跌与按桶的净额走势 */
+export interface MoneyKpi {
+  value: Money
+  previous: Money
+  delta: Record<string, number | null>
+  spark: Record<string, number[]>
+}
+
 export interface DashboardBucket {
   /** 桶的首尾 UTC 日（含），90 天时为自然周在区间内的部分 */
   start: string
@@ -64,8 +72,8 @@ export type AdminDashboard = {
   firstMetricDay: string | null
   kpis: {
     registrations: Kpi<number>
-    /** 已扣退款；走势与涨跌按区间内金额最大的币种 */
-    revenue: Kpi<Money>
+    /** 已扣退款，按币种分别给出净额、涨跌与走势（含只发生退款的币种），不做汇率换算 */
+    revenue: MoneyKpi
     payingUsers: Kpi<number>
     /** 区间内注册的人中至今付过款的比例，与漏斗第三步一致 */
     paidConversion: Kpi<number | null>
@@ -73,7 +81,10 @@ export type AdminDashboard = {
   }
   series: DashboardBucket[]
   funnel: { registered: number; activated: number; paid: number }
-  /** 最近 4 个注册周（旧到新），weeks 为第 1–4 周仍活跃的比例，未过完或无人为 null */
+  /**
+   * 最近 4 个已过完第 1 周的注册周（旧到新），最早一行的第 4 周也已过完；size 为同期群人数，
+   * weeks 为第 1–4 周仍活跃的比例，未过完或无人为 null
+   */
   retention: { cohortWeek: string; size: number; weeks: (number | null)[] }[]
   /** 最新汇总日的每月订阅收入快照 */
   mrr: Money
@@ -141,7 +152,7 @@ export async function readAdminDashboard(
   const { end, latest, first } = await anchor(db, now)
   const from = addDays(end, 1 - range)
   const previousFrom = addDays(from, -range)
-  const retentionFrom = addDays(weekStart(end), -21)
+  const retentionFrom = addDays(latestCohortWeek(end), -21)
   const fetchFrom = previousFrom < retentionFrom ? previousFrom : retentionFrom
   const rows = await db
     .select()
@@ -195,21 +206,27 @@ export async function readAdminDashboard(
     countPayingUsersByBucket(client, dayStart(from), endExclusive, bucket),
   ])
 
-  // 收入的走势与涨跌取区间内毛收入最大的币种，不做汇率换算
+  // 收入按币种分别算净额、涨跌与走势，不做汇率换算；只发生退款的币种也列出
   const revenueNow = netRevenue(current)
   const revenueBefore = netRevenue(previous)
-  const gross: Money = {}
-  for (const row of [...current, ...previous])
-    addMoney(addMoney(gross, row.revenueOneTime), row.revenueSubscription)
-  const mainCurrency = Object.entries(gross).sort((a, b) => b[1] - a[1])[0]?.[0]
+  const currencies = [
+    ...new Set([...Object.keys(revenueNow), ...Object.keys(revenueBefore)]),
+  ].sort()
+  const bucketRevenue = bucketRows.map(netRevenue)
 
   const registered = sum(current, (row) => row.registrations)
   const paid = sum(current, (row) => row.cohortPaid)
   const conversionNow = ratio(paid, registered)
-  const conversionBefore = ratio(
-    sum(previous, (row) => row.cohortPaid),
-    sum(previous, (row) => row.registrations),
-  )
+  // 上期有缺行（有汇总数据以来的某天没有行）时注册数不全，比例不可比，返回 null
+  const previousComplete =
+    !first ||
+    daysBetween(previousFrom, addDays(from, -1)).every((day) => day < first || byDay.has(day))
+  const conversionBefore = previousComplete
+    ? ratio(
+        sum(previous, (row) => row.cohortPaid),
+        sum(previous, (row) => row.registrations),
+      )
+    : null
 
   const overageByModel: Record<string, number> = {}
   for (const row of current)
@@ -232,11 +249,17 @@ export async function readAdminDashboard(
       revenue: {
         value: revenueNow,
         previous: revenueBefore,
-        delta: mainCurrency
-          ? kpiDelta(revenueNow[mainCurrency] ?? 0, revenueBefore[mainCurrency] ?? 0)
-          : null,
-        spark: bucketRows.map((group) =>
-          mainCurrency ? (netRevenue(group)[mainCurrency] ?? 0) : 0,
+        delta: Object.fromEntries(
+          currencies.map((currency) => [
+            currency,
+            kpiDelta(revenueNow[currency] ?? 0, revenueBefore[currency] ?? 0),
+          ]),
+        ),
+        spark: Object.fromEntries(
+          currencies.map((currency) => [
+            currency,
+            bucketRevenue.map((money) => money[currency] ?? 0),
+          ]),
         ),
       },
       payingUsers: kpi(
@@ -275,18 +298,28 @@ export async function readAdminDashboard(
   }
 }
 
-/** 最近 4 个注册周的留存；人数取自逐日注册数（未过完的本周也有人数），比例取自留存表 */
+/** 第 1 周（注册周的下一周）在 end 当天结束前已过完的最近注册周 */
+const latestCohortWeek = (end: string) => weekStart(addDays(end, -13))
+
+/**
+ * 最近 4 个已过完第 1 周的注册周的留存，最早一行第 1–4 周都已过完。人数与比例都取自留存表的
+ * 同期群人数；还没有留存行时人数退回逐日注册数。
+ */
 async function readRetention(db: Database, end: string, rows: MetricsDaily[]) {
-  const weeks = [21, 14, 7, 0].map((days) => addDays(weekStart(end), -days))
+  const latest = latestCohortWeek(end)
+  const weeks = [21, 14, 7, 0].map((days) => addDays(latest, -days))
   const cells = await db
     .select()
     .from(metricsCohortWeekly)
     .where(inArray(metricsCohortWeekly.cohortWeek, weeks))
   return weeks.map((cohortWeek) => {
-    const size = sum(
-      rows.filter((row) => row.day >= cohortWeek && row.day <= addDays(cohortWeek, 6)),
-      (row) => row.registrations,
-    )
+    const sized = cells.find((entry) => entry.cohortWeek === cohortWeek)
+    const size =
+      sized?.cohortSize ??
+      sum(
+        rows.filter((row) => row.day >= cohortWeek && row.day <= addDays(cohortWeek, 6)),
+        (row) => row.registrations,
+      )
     return {
       cohortWeek,
       size,

@@ -32,11 +32,11 @@
 `metrics_daily` 加列：`revenue_one_time`、`revenue_subscription`、`refunds_one_time`、`refunds_subscription`（jsonb，币种 → 最小单位，默认 `{}`）、`paying_users` int、`credits_granted` bigint、`cohort_activated` int、`cohort_paid` int（默认 0）、`metrics_version`（见决策 2）；`media_succeeded/failed` 开始写。新表 `metrics_cohort_weekly(cohort_week date, week_offset smallint, cohort_size int, retained int, data_through timestamptz, computed_at timestamptz)`，主键 `(cohort_week, week_offset)`。索引 `payment(paid_at)`、`payment_refund(created_at)`。
 
 口径：
-- 毛收入按 `payment.paid_at` 落在该 UTC 日；`kind='one_time'` 计一次性，`initial/renewal/adjustment` 计订阅。退款按 `payment_refund.created_at`，按原 payment 的 kind 归类。
-- `paying_users`：该日有净实付（amount > refunded_amount）的去重用户；一次性取 purchase.user_id，订阅取空间 owner。区间付款人数不能把每天相加，由 `readAdminDashboard` 对区间现算去重（只扫区间内 payment，有索引）。
+- 毛收入按 `payment.paid_at` 落在该 UTC 日；`kind='one_time'` 计一次性，`initial/renewal/adjustment` 计订阅。退款按 `payment_refund.created_at`，按原 payment 的 kind 归类；对账只更新了累计已退金额、明细未入库的差额记在原付款日，明细到达后改按明细时间。付款在其付款日汇总之后才入库或改了已退金额时，下一轮汇总重算该付款日的流量类列（共用补历史的每轮上限）。媒体任务成败按 `finished_at` 归日，缺失时退回 `updated_at`。
+- `paying_users`：该日有净实付（amount > refunded_amount）的去重用户；一次性取 purchase.user_id，订阅取空间现任 owner（已知限制：付款不记录入账时的所有者，空间转让后转让前的付款按新所有者统计，概况口径说明写明）。区间付款人数不能把每天相加，由 `readAdminDashboard` 对区间现算去重（只扫区间内 payment，有索引）。
 - `credits_granted`：credit_ledger 当日 delta > 0 的 grant/adjust 合计。
-- 漏斗按注册日存：`cohort_activated` = 该日注册用户中至今有过一次成功生成（ai_task succeeded、ai_message 助手 completed、ai_agent_turn completed）的人数；`cohort_paid` = 至今有过一次净实付的人数。每次汇总刷新近 90 天这两列。各注册日人群互斥，区间直接求和，总控台跨站也能相加。
-- 留存：ISO 周同期群，活跃 = 该周有 ai_task / ai_message(user) / ai_agent_turn / credit_ledger consume 任一记录。每次汇总重算近 12 个注册周 × 第 1–4 周，未过完的周不写行（页面留空）。
+- 漏斗按注册日存：`cohort_activated` = 该日注册用户中至今有过一次成功生成（ai_task succeeded、ai_message 助手 completed、ai_agent_turn completed）的人数；`cohort_paid` = 至今有过一次净实付的人数。每次汇总刷新近 180 天这两列（90 天及其上一段，比较上期付费转化时两段截止时间相同；上期有缺行时上期转化为 null）。成功生成的时间优先取 ai_task.finished_at。各注册日人群互斥，区间直接求和，总控台跨站也能相加。
+- 留存：ISO 周同期群，活跃 = 该周有 ai_task / ai_message(user) / ai_agent_turn / credit_ledger consume 任一记录。每次汇总重算近 12 个注册周 × 第 1–4 周，未过完的周不写行（页面留空）；四种活动先按用户与 UTC 周去重再与同期群汇总。概况显示最近 4 个已过完第 1 周的注册周，最早一行第 1–4 周都已过完，人数取留存表的同期群人数。
 
 备选：打开概况时现查漏斗和留存（Claude 初稿）。不选：每次打开要扫生成记录和账本，用户多了变慢；总控台跨站相加也要多一轮。汇总在已有的 03:00 触发器里做，不新增唤醒。
 
@@ -58,15 +58,16 @@ interface AdminDashboard {
   dataThrough: string | null      // 最新汇总日结束时刻 ISO
   firstMetricDay: string | null   // 有数据的第一天（总控台算「上线第 N 天」）
   kpis: {
-    registrations: Kpi<number>; revenue: Kpi<Money>; payingUsers: Kpi<number>
+    registrations: Kpi<number>; revenue: MoneyKpi; payingUsers: Kpi<number>
     paidConversion: Kpi<number | null>; creditsConsumed: Kpi<number>
-  }                                // Kpi<T> = { value: T; previous: T; spark: number[] }
+  }                                // Kpi<T> = { value: T; previous: T; delta: number | null; spark: number[] }
+                                   // MoneyKpi = { value: Money; previous: Money; delta: Record<币种, number | null>; spark: Record<币种, number[]> }
   series: Array<{ start: string; end: string; registrations: number;
     revenueOneTime: Money; revenueSubscription: Money; refunds: Money;
     creditsConsumed: number; creditsGranted: number;
     generationsSucceeded: number; generationsFailed: number }>
   funnel: { registered: number; activated: number; paid: number }
-  retention: Array<{ cohortWeek: string; size: number; weeks: (number | null)[] }> // 4 个比例
+  retention: Array<{ cohortWeek: string; size: number; weeks: (number | null)[] }> // 最近 4 个已过完第 1 周的注册周，4 个比例
   mrr: Money                       // 当天快照，保留给悬停说明
   overage: { total: number; byModel: Record<string, number> }
 }

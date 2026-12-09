@@ -19,18 +19,26 @@ const planId = newId()
 const priceId = newId()
 const purchaseId = newId()
 
-beforeAll(async () => {
+async function insertDay(day: string) {
   const sql = db.$client
-  for (const day of days) {
-    const money = (value: Record<string, number>) => JSON.stringify(value)
-    await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,revenue_subscription,refunds_one_time,refunds_subscription,credits_granted,cohort_activated,cohort_paid,metrics_version,data_through)
+  const money = (value: Record<string, number>) => JSON.stringify(value)
+  await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,revenue_subscription,refunds_one_time,refunds_subscription,credits_granted,cohort_activated,cohort_paid,metrics_version,data_through)
       values (${day},1,10,5,1,${money({ USD: 999 })}::jsonb,10,1,${money({ m: 1 })}::jsonb,2,1,0,${day === '2003-06-29' ? null : 1},0,
         ${money(day === '2003-06-23' ? { USD: 1000 } : {})}::jsonb,
-        ${money(day === '2003-06-25' ? { EUR: 500 } : {})}::jsonb,'{}'::jsonb,
+        ${money(day === '2003-06-25' ? { EUR: 500 } : {})}::jsonb,
+        ${money(day === '2003-06-26' ? { GBP: 300 } : {})}::jsonb,
         ${money(day === '2003-06-24' ? { USD: 200 } : {})}::jsonb,5,1,${day === '2003-06-29' ? 1 : 0},2,
         ${new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString()})`
-  }
-  await sql`insert into metrics_cohort_weekly (cohort_week,week_offset,cohort_size,retained,data_through) values ('2003-06-09',1,7,2,${now.toISOString()}), ('2003-06-09',2,7,0,${now.toISOString()})`
+}
+
+beforeAll(async () => {
+  const sql = db.$client
+  for (const day of days) await insertDay(day)
+  // 06-09 周只算到第 2 周；05-26 周第 1–4 周都已过完，逐日汇总里没有那一周的行（补历史中）
+  await sql`insert into metrics_cohort_weekly (cohort_week,week_offset,cohort_size,retained,data_through) values
+    ('2003-06-09',1,7,2,${now.toISOString()}), ('2003-06-09',2,7,0,${now.toISOString()}),
+    ('2003-05-26',1,4,2,${now.toISOString()}), ('2003-05-26',2,4,1,${now.toISOString()}),
+    ('2003-05-26',3,4,1,${now.toISOString()}), ('2003-05-26',4,4,2,${now.toISOString()})`
   // 付款人数现算：06-24 一笔净实付的一次性购买
   await sql`insert into "user" (id,name,email) values (${userId},'Dashboard',${`${userId}@dashboard.test`})`
   await sql`insert into organization (id,name,slug) values (${workspaceId},'Dashboard',${workspaceId})`
@@ -43,7 +51,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const sql = createAdminTestDb('migrator').$client
   await sql`delete from metrics_daily where day in ${sql(days)}`
-  await sql`delete from metrics_cohort_weekly where cohort_week = '2003-06-09'`
+  await sql`delete from metrics_cohort_weekly where cohort_week in ('2003-06-09','2003-05-26')`
   await sql`delete from payment where workspace_id=${workspaceId}`
   await sql`delete from purchase where id=${purchaseId}`
   await sql`delete from plan_price where id=${priceId}`
@@ -73,23 +81,28 @@ describe('readAdminDashboard', () => {
       delta: 0,
       spark: [1, 1, 1, 1, 1, 1, 1],
     })
-    // 收入扣退款、按币种分开；上期为 0 时不算涨跌
-    expect(data.kpis.revenue).toMatchObject({
-      value: { USD: 800, EUR: 500 },
+    // 收入扣退款、按币种分别给出涨跌与走势，只有退款的币种也列出；上期为 0 时不算涨跌
+    expect(data.kpis.revenue).toEqual({
+      value: { USD: 800, EUR: 500, GBP: -300 },
       previous: {},
-      delta: null,
+      delta: { EUR: null, GBP: null, USD: null },
+      spark: {
+        EUR: [0, 0, 500, 0, 0, 0, 0],
+        GBP: [0, 0, 0, -300, 0, 0, 0],
+        USD: [1000, -200, 0, 0, 0, 0, 0],
+      },
     })
-    expect(data.kpis.revenue.spark).toEqual([1000, -200, 0, 0, 0, 0, 0])
     expect(data.kpis.payingUsers).toMatchObject({ value: 1, previous: 0, delta: null })
     expect(data.kpis.payingUsers.spark).toEqual([0, 1, 0, 0, 0, 0, 0])
     expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: 0, delta: null })
     expect(data.series.at(-1)).toMatchObject({ generationsSucceeded: 2, generationsFailed: 1 })
     expect(data.series[0]).toMatchObject({ generationsSucceeded: 3, creditsGranted: 5 })
+    // 最近 4 个已过完第 1 周的注册周：最早一行第 4 周有值；人数取留存表的同期群人数
     expect(data.retention).toEqual([
+      { cohortWeek: '2003-05-26', size: 4, weeks: [0.5, 0.25, 0.25, 0.5] },
       { cohortWeek: '2003-06-02', size: 0, weeks: [null, null, null, null] },
       { cohortWeek: '2003-06-09', size: 7, weeks: [2 / 7, 0, null, null] },
       { cohortWeek: '2003-06-16', size: 7, weeks: [null, null, null, null] },
-      { cohortWeek: '2003-06-23', size: 7, weeks: [null, null, null, null] },
     ])
   })
 
@@ -111,6 +124,17 @@ describe('readAdminDashboard', () => {
     expect(quarter.kpis.payingUsers.spark.at(-1)).toBe(1)
   })
 
+  it('上期有缺行时上期付费转化为 null，不拿不全的注册数比', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    await sql`delete from metrics_daily where day = '2003-06-20'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: null, delta: null })
+    } finally {
+      await insertDay('2003-06-20')
+    }
+  })
+
   it('没有任何汇总时全部为 0 或空，不抛错', async () => {
     const empty = await readAdminDashboard(db, {}, new Date('1970-03-01T00:00:00Z'))
     expect(empty).toMatchObject({
@@ -120,7 +144,7 @@ describe('readAdminDashboard', () => {
       mrr: {},
       overage: { total: 0, byModel: {} },
     })
-    expect(empty.kpis.revenue).toMatchObject({ value: {}, delta: null })
+    expect(empty.kpis.revenue).toEqual({ value: {}, previous: {}, delta: {}, spark: {} })
     expect(empty.kpis.paidConversion).toMatchObject({ value: null, previous: null, delta: null })
     expect(empty.series).toHaveLength(30)
     expect(empty.retention.every((row) => row.weeks.every((week) => week === null))).toBe(true)

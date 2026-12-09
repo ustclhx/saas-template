@@ -2,6 +2,7 @@ import {
   creditGrant,
   type Database,
   payment,
+  planPrice,
   purchase,
   refundRequest,
   type SubscriptionStatus,
@@ -63,8 +64,13 @@ function searchWhere(
   )
 }
 
-/** 排序：时间或金额，同值再按编号，保证分页稳定 */
-function orderOf(sort: AdminSort | undefined, time: AnyColumn, id: AnyColumn, amount?: AnyColumn) {
+/** 排序：时间或金额（列表上显示的那个金额），同值再按编号，保证分页稳定 */
+function orderOf(
+  sort: AdminSort | undefined,
+  time: AnyColumn,
+  id: AnyColumn,
+  amount?: AnyColumn | SQL,
+) {
   const [key, direction] = (sort ?? 'time.desc').split('.') as ['time' | 'amount', 'asc' | 'desc']
   const by = direction === 'asc' ? asc : desc
   const column = key === 'amount' && amount ? amount : time
@@ -124,11 +130,15 @@ export async function listAdminSubscriptions(
       cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
       currentPeriodStart: subscription.currentPeriodStart,
       currentPeriodEnd: subscription.currentPeriodEnd,
+      /** 每期价格（当前价格档位） */
+      amount: planPrice.amount,
+      currency: planPrice.currency,
       payerEmail: email,
       createdAt: subscription.createdAt,
     })
     // biome-ignore lint/plugin: Fresh platform-admin middleware authorizes bounded cross-workspace billing reads, including overlapping subscriptions.
     .from(subscription)
+    .innerJoin(planPrice, eq(planPrice.id, subscription.planPriceId))
     .where(
       and(
         data.workspaceId ? eq(subscription.workspaceId, data.workspaceId) : undefined,
@@ -141,8 +151,7 @@ export async function listAdminSubscriptions(
         }),
       ),
     )
-    // 订阅没有金额列：金额排序退回时间排序
-    .orderBy(...orderOf(data.sort, subscription.createdAt, subscription.id))
+    .orderBy(...orderOf(data.sort, subscription.createdAt, subscription.id, planPrice.amount))
     .limit(limitOf(data) + 1)
     .offset(data.offset)
   return pageResult(rows, limitOf(data))
@@ -185,9 +194,12 @@ export async function listAdminPurchases(
   return pageResult(rows, limit)
 }
 
-/** 回调表没有空间列：按已验证载荷中的结账元数据或本地账务的平台 ID 关联，筛选先于分页。 */
+/**
+ * 回调表没有空间列：按已验证载荷中的结账元数据或本地账务的平台 ID 关联，筛选先于分页。
+ * 搜索框：空间编号走同一套关联；订单号（平台付款、订单或订阅编号）与付款人邮箱先找到本地账务，
+ * 再按其平台编号关联回调；另可按平台事件编号精确匹配。
+ */
 export async function listAdminWebhooks(db: Database, data: BillingListInput) {
-  // 搜索框里的空间编号与精确筛选走同一套关联；其余按平台事件编号精确匹配
   const q = data.q?.trim()
   const workspace = data.workspaceId ?? (q && UUID.test(q) ? q : undefined)
   const hasIdentity = (
@@ -206,6 +218,21 @@ export async function listAdminWebhooks(db: Database, data: BillingListInput) {
     or exists (select 1 from ${purchase} where ${purchase.workspaceId} = ${workspace} and ${purchase.provider} = ${webhookEvent.provider} and ${hasIdentity(purchase.providerOrderId)})
   )`
     : undefined
+  const record =
+    q && !data.workspaceId
+      ? sql`exists (select 1 from (
+      select ${payment.provider} as provider, ${payment.providerPaymentId} as provider_id from ${payment}
+        where ${payment.providerPaymentId} = ${q} or ${ilike(paymentPayerEmail, contains(q))}
+      union all
+      select ${purchase.provider}, ${purchase.providerOrderId} from ${purchase}
+        join ${user} on ${user.id} = ${purchase.userId}
+        where ${purchase.providerOrderId} = ${q} or ${ilike(user.email, contains(q))}
+      union all
+      select ${subscription.provider}, ${subscription.providerSubscriptionId} from ${subscription}
+        where ${subscription.providerSubscriptionId} = ${q} or ${ilike(ownerEmail('subscription'), contains(q))}
+    ) x where x.provider = ${webhookEvent.provider}
+      and jsonb_path_exists(${webhookEvent.payload}, '$.** ? (@ == $id)', jsonb_build_object('id', x.provider_id)))`
+      : undefined
   const rows = await db
     .select({
       id: webhookEvent.id,
@@ -218,7 +245,9 @@ export async function listAdminWebhooks(db: Database, data: BillingListInput) {
     })
     .from(webhookEvent)
     .where(
-      q && !data.workspaceId ? or(association, eq(webhookEvent.providerEventId, q)) : association,
+      q && !data.workspaceId
+        ? or(association, record, eq(webhookEvent.providerEventId, q))
+        : association,
     )
     .orderBy(...orderOf(data.sort, webhookEvent.receivedAt, webhookEvent.id))
     .limit(limitOf(data) + 1)
@@ -272,7 +301,15 @@ export async function listAdminRefunds(
         }),
       ),
     )
-    .orderBy(...orderOf(data.sort, refundRequest.createdAt, refundRequest.id, payment.amount))
+    // 金额排序按列表上的退款金额：已批准金额，其次申请金额，未填写时为剩余可退
+    .orderBy(
+      ...orderOf(
+        data.sort,
+        refundRequest.createdAt,
+        refundRequest.id,
+        sql`coalesce(${refundRequest.approvedAmount}, ${refundRequest.requestedAmount}, ${payment.amount} - ${payment.refundedAmount})`,
+      ),
+    )
     .limit(limitOf(data) + 1)
     .offset(data.offset)
   const { rows, hasMore } = pageResult(found, limitOf(data))

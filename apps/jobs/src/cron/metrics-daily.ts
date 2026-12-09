@@ -19,8 +19,10 @@ export const METRICS_DAILY_CRON = WORKSPACE_CLEANUP_CRON
 
 /** 每轮最多补算的历史天数（admin-charts-console 决策 2）；补满近 90 天即停 */
 export const METRICS_BACKFILL_CAP = 31
-/** 漏斗刷新与历史补算覆盖的天数（含汇总日） */
+/** 历史补算覆盖的天数（含汇总日） */
 export const METRICS_WINDOW_DAYS = 90
+/** 漏斗刷新的注册日天数：90 天及其上一段等长时间，概况比较上期付费转化时两段截止时间相同 */
+export const METRICS_FUNNEL_DAYS = 2 * METRICS_WINDOW_DAYS
 /** 每轮重算留存的注册周数；每个注册周算第 1–4 周 */
 export const METRICS_COHORT_WEEKS = 12
 
@@ -50,19 +52,28 @@ async function flowMetrics(sql: Sql, start: Date, end: Date) {
   const revenue = await sql<{ currency: string; oneTime: boolean; amount: number }[]>`
     select upper(currency) as currency, kind = 'one_time' as "oneTime", sum(amount)::float8 as amount
     from payment where paid_at >= ${from} and paid_at < ${to} group by 1, 2`
+  // 退款按明细时间扣；对账只更新了累计已退金额、明细还没入库的差额（待对账）没有退款时间，
+  // 记在原付款日，明细到达后差额归零、改按明细时间计，原付款日由迟到重算刷新。
   const refunds = await sql<{ currency: string; oneTime: boolean; amount: number }[]>`
-    select upper(r.currency) as currency, p.kind = 'one_time' as "oneTime", sum(r.amount)::float8 as amount
-    from payment_refund r join payment p on p.id = r.payment_id
-    where r.created_at >= ${from} and r.created_at < ${to} group by 1, 2`
+    select currency, "oneTime", sum(amount)::float8 as amount from (
+      select upper(r.currency) as currency, p.kind = 'one_time' as "oneTime", r.amount
+      from payment_refund r join payment p on p.id = r.payment_id
+      where r.created_at >= ${from} and r.created_at < ${to}
+      union all
+      select upper(p.currency), p.kind = 'one_time', p.refunded_amount - coalesce(
+        (select sum(r.amount) from payment_refund r where r.payment_id = p.id), 0)
+      from payment p where p.paid_at >= ${from} and p.paid_at < ${to} and p.refunded_amount > 0
+    ) x where amount > 0 group by 1, 2`
   const [granted] = await sql<{ credits: number }[]>`
     select coalesce(sum(delta), 0)::float8 as credits from credit_ledger
     where type in ('grant', 'adjust') and delta > 0 and created_at >= ${from} and created_at < ${to}`
-  // ai_task 的 updated_at 是进入终态的时间（与文字消息口径一致）；取消的任务不计成败。
+  // 媒体任务按完成时间归日：终态后补结算会更新 updated_at，不能用它；缺完成时间的旧记录
+  // 退回 updated_at。updated_at 不早于完成时间，下界条件可用 (status, updated_at) 索引。取消的任务不计成败。
   const [media] = await sql<{ succeeded: number; failed: number }[]>`
     select count(*) filter (where status = 'succeeded')::int as succeeded,
       count(*) filter (where status = 'failed')::int as failed
-    from ai_task where status in ('succeeded', 'failed')
-      and updated_at >= ${from} and updated_at < ${to}`
+    from ai_task where status in ('succeeded', 'failed') and updated_at >= ${from}
+      and coalesce(finished_at, updated_at) >= ${from} and coalesce(finished_at, updated_at) < ${to}`
   return {
     revenueOneTime: money(revenue.filter((row) => row.oneTime)),
     revenueSubscription: money(revenue.filter((row) => !row.oneTime)),
@@ -79,7 +90,8 @@ type Flows = Awaited<ReturnType<typeof flowMetrics>>
 
 /**
  * 汇总一天并覆盖写；重复运行不会累计。订阅为运行时观察到的日末有效状态。
- * `snapshot: false` 用于补算没有行的历史天：MRR 与付费空间无法回溯，记为空与 0。
+ * `snapshot: false` 用于补算没有行的历史天：MRR 与付费空间无法回溯，记为空与 0；
+ * 若这期间正常汇总已先写入该日，冲突时只补流量类列与版本号，保留原快照和汇总时间。
  */
 export async function summarizeDailyMetrics(
   db: Database,
@@ -146,23 +158,34 @@ export async function summarizeDailyMetrics(
         ${JSON.stringify(flows.revenueSubscription)}::jsonb,${JSON.stringify(flows.refundsOneTime)}::jsonb,
         ${JSON.stringify(flows.refundsSubscription)}::jsonb,${flows.payingUsers},${flows.creditsGranted},
         ${METRICS_VERSION},${end.toISOString()},now())
-      on conflict (day) do update set registrations=excluded.registrations,total_users=excluded.total_users,
+      on conflict (day) do update set ${
+        snapshot
+          ? sql`registrations=excluded.registrations,total_users=excluded.total_users,
         total_workspaces=excluded.total_workspaces,paid_workspaces=excluded.paid_workspaces,
         mrr_by_currency=excluded.mrr_by_currency,credits_consumed=excluded.credits_consumed,
         daily_grant_count=excluded.daily_grant_count,daily_grant_credits=excluded.daily_grant_credits,
         overage_absorbed=excluded.overage_absorbed,overage_by_model=excluded.overage_by_model,
-        text_completed=excluded.text_completed,text_failed=excluded.text_failed,text_aborted=excluded.text_aborted,
+        text_completed=excluded.text_completed,text_failed=excluded.text_failed,text_aborted=excluded.text_aborted,`
+          : sql``
+      }
         media_succeeded=excluded.media_succeeded,media_failed=excluded.media_failed,
         revenue_one_time=excluded.revenue_one_time,revenue_subscription=excluded.revenue_subscription,
         refunds_one_time=excluded.refunds_one_time,refunds_subscription=excluded.refunds_subscription,
         paying_users=excluded.paying_users,credits_granted=excluded.credits_granted,
-        metrics_version=excluded.metrics_version,data_through=excluded.data_through,
-        computed_at=excluded.computed_at returning *`
+        metrics_version=excluded.metrics_version${
+          snapshot
+            ? sql`,data_through=excluded.data_through,
+        computed_at=excluded.computed_at`
+            : sql``
+        } returning *`
     return result
   })
 }
 
-/** 只补流量类列与版本号，不动 MRR、付费空间等快照（决策 2） */
+/**
+ * 只补流量类列与版本号，不动 MRR、付费空间等快照（决策 2）；汇总时间记为本次重算时间，
+ * 作为该日之后入库或改过的付款是否已算进来的分界。
+ */
 async function writeFlows(sql: Sql, day: string, flows: Flows) {
   await sql`
     update metrics_daily set media_succeeded=${flows.mediaSucceeded},media_failed=${flows.mediaFailed},
@@ -176,7 +199,9 @@ async function writeFlows(sql: Sql, day: string, flows: Flows) {
 }
 
 /**
- * 补算近 90 天内版本较旧或缺行的天，最早优先、每轮最多 METRICS_BACKFILL_CAP 天（决策 2）。
+ * 补算近 90 天内版本较旧、缺行或有迟到账务的天，最早优先、每轮最多 METRICS_BACKFILL_CAP 天（决策 2）。
+ * 迟到账务：付款日那一行算过之后才入库或改过（含退款改了累计已退金额）的付款，
+ * 重算该日的流量类列；重算后汇总时间前移，同一笔不会再触发。轮到上限没算到的天下一轮照样找得到。
  * 缺行只补第一个用户注册之后的天，新站不会凭空多出空白历史。整轮先过时间防护：
  * 数据库时钟与应用时钟相差过大时本轮不补。返回本轮补算的天数。
  */
@@ -194,6 +219,8 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
     left join metrics_daily m on m.day = d::date
     where (m.day is null and d::date >= (select min(created_at at time zone 'UTC')::date from "user"))
       or m.metrics_version < ${METRICS_VERSION}
+      or exists (select 1 from payment p where p.paid_at >= d at time zone 'UTC'
+        and p.paid_at < (d + interval '1 day') at time zone 'UTC' and p.updated_at > m.computed_at)
     order by d limit ${METRICS_BACKFILL_CAP}`
   for (const candidate of candidates) {
     if (candidate.missing) {
@@ -211,12 +238,13 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
 }
 
 /**
- * 漏斗（决策 1）：近 90 天每个注册日的用户中，截至汇总日结束有过成功生成（图片 / 视频任务、
- * 文字回复或 Agent 回合）与有过净实付的人数。各注册日人群互斥，区间可直接相加。
+ * 漏斗（决策 1）：近 180 天每个注册日的用户中，截至汇总日结束有过成功生成（图片 / 视频任务、
+ * 文字回复或 Agent 回合）与有过净实付的人数。各注册日人群互斥，区间可直接相加；
+ * 覆盖 90 天的上一段，概况比较上期付费转化时两段用同一截止时间。
  */
 export async function refreshCohortFunnel(db: Database, day: string) {
   const { end } = dayBounds(day)
-  const windowStart = dayBounds(addDays(day, 1 - METRICS_WINDOW_DAYS)).start
+  const windowStart = dayBounds(addDays(day, 1 - METRICS_FUNNEL_DAYS)).start
   const to = end.toISOString()
   await db.$client.begin(async (sql) => {
     await sql`
@@ -229,7 +257,7 @@ export async function refreshCohortFunnel(db: Database, day: string) {
         select c.day,
           count(*) filter (where
             exists (select 1 from ai_task t where t.user_id = c.id and t.status = 'succeeded'
-              and t.updated_at < ${to})
+              and coalesce(t.finished_at, t.updated_at) < ${to})
             or exists (select 1 from ai_agent_turn a where a.user_id = c.id and a.status = 'completed'
               and a.updated_at < ${to})
             or exists (select 1 from ai_conversation v join ai_message m on m.conversation_id = v.id
@@ -260,30 +288,41 @@ export async function refreshCohortRetention(db: Database, day: string) {
         select generate_series(date_trunc('week', ${day}::date) - ${METRICS_COHORT_WEEKS - 1} * interval '7 day',
           date_trunc('week', ${day}::date), interval '7 day')::date as week
       ), cells as (
-        select w.week, k.offset_ as week_offset, (w.week + 7 * k.offset_)::timestamptz as active_from,
-          (w.week + 7 * (k.offset_ + 1))::timestamptz as active_to
+        select w.week, k.offset_ as week_offset
         from weeks w cross join generate_series(1, 4) as k(offset_)
         where (w.week + 7 * (k.offset_ + 1))::timestamptz <= ${to}::timestamptz
       ), cohort as (
         select u.id, date_trunc('week', u.created_at)::date as week from "user" u
         where u.created_at >= (select min(week) from weeks)::timestamptz
           and u.created_at < ((select max(week) from weeks) + 7)::timestamptz
+      ), bounds as (
+        select ((select min(week) from weeks) + 7)::timestamptz as lo, ${to}::timestamptz as hi
+      ), activity as (
+        -- 四种活动先在有界时间内按用户与 UTC 周去重，每张明细表只扫一次
+        select t.user_id, date_trunc('week', t.created_at)::date as week from ai_task t, bounds b
+          where t.created_at >= b.lo and t.created_at < b.hi
+        union
+        select a.user_id, date_trunc('week', a.created_at)::date from ai_agent_turn a, bounds b
+          where a.created_at >= b.lo and a.created_at < b.hi
+        union
+        select v.user_id, date_trunc('week', m.created_at)::date
+          from ai_message m join ai_conversation v on v.id = m.conversation_id, bounds b
+          where m.role = 'user' and m.created_at >= b.lo and m.created_at < b.hi
+        union
+        select l.user_id, date_trunc('week', l.created_at)::date from credit_ledger l, bounds b
+          where l.type = 'consume' and l.user_id is not null and l.created_at >= b.lo and l.created_at < b.hi
+      ), sizes as (
+        select week, count(*)::int as size from cohort group by week
+      ), retained as (
+        select c.week, ((a.week - c.week) / 7)::int as week_offset, count(distinct c.id)::int as retained
+        from cohort c join activity a on a.user_id = c.id
+        where a.week > c.week and a.week <= c.week + 28
+        group by 1, 2
       )
       insert into metrics_cohort_weekly (cohort_week, week_offset, cohort_size, retained, data_through, computed_at)
-      select cells.week, cells.week_offset,
-        (select count(*) from cohort c where c.week = cells.week)::int,
-        (select count(*) from cohort c where c.week = cells.week and (
-          exists (select 1 from ai_task t where t.user_id = c.id
-            and t.created_at >= cells.active_from and t.created_at < cells.active_to)
-          or exists (select 1 from ai_agent_turn a where a.user_id = c.id
-            and a.created_at >= cells.active_from and a.created_at < cells.active_to)
-          or exists (select 1 from ai_conversation v join ai_message m on m.conversation_id = v.id
-            where v.user_id = c.id and m.role = 'user'
-              and m.created_at >= cells.active_from and m.created_at < cells.active_to)
-          or exists (select 1 from credit_ledger l where l.user_id = c.id and l.type = 'consume'
-            and l.created_at >= cells.active_from and l.created_at < cells.active_to)))::int,
-        ${to}, now()
-      from cells
+      select cells.week, cells.week_offset, coalesce(s.size, 0), coalesce(r.retained, 0), ${to}, now()
+      from cells left join sizes s on s.week = cells.week
+        left join retained r on r.week = cells.week and r.week_offset = cells.week_offset
       on conflict (cohort_week, week_offset) do update set cohort_size = excluded.cohort_size,
         retained = excluded.retained, data_through = excluded.data_through,
         computed_at = excluded.computed_at`

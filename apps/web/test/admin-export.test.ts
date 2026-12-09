@@ -1,7 +1,11 @@
 // 后台列表的付款人邮箱、搜索、排序与导出表格（admin-charts-console 任务 1.5）
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { buildAdminExport, EXPORT_TRUNCATED_HEADER } from '../src/features/admin/export.server.ts'
+import {
+  buildAdminExport,
+  csvCell,
+  EXPORT_TRUNCATED_HEADER,
+} from '../src/features/admin/export.server.ts'
 import { ADMIN_EXPORT_LIMIT } from '../src/features/admin/list.ts'
 import { listAdminUsers } from '../src/features/admin/users.ts'
 import {
@@ -9,6 +13,7 @@ import {
   listAdminPurchases,
   listAdminRefunds,
   listAdminSubscriptions,
+  listAdminWebhooks,
 } from '../src/features/billing/admin-data.ts'
 import { templateConfig } from '../src/server/template-config.ts'
 import { createAdminTestDb } from './admin-test-resources.ts'
@@ -22,6 +27,9 @@ const workspaceId = newId()
 const bulkWorkspaceId = newId()
 const planId = newId()
 const priceId = newId()
+const bigPriceId = newId()
+const bigSubscriptionId = newId()
+const webhookId = newId()
 const purchases = [newId(), newId()]
 const payments = [newId(), newId()]
 const subscriptionId = newId()
@@ -45,8 +53,15 @@ beforeAll(async () => {
     await sql`insert into payment (id,workspace_id,provider,provider_payment_id,purchase_id,kind,amount,currency,paid_at)
       values (${payments[index] ?? ''},${workspaceId},'stripe',${`pi_${fixture}_${index}`},${id},'one_time',${amount},'USD',${`2004-02-0${index + 1}T00:00:00Z`})`
   }
+  await sql`insert into plan_price (id,plan_id,provider,provider_price_id,amount,currency) values (${bigPriceId},${planId},'stripe',${bigPriceId},1500,'USD')`
+  // 金额高的订阅先创建：按金额排序与按时间排序结果不同
+  await sql`insert into subscription (id,workspace_id,plan_id,plan_price_id,provider,provider_subscription_id,status,last_event_at,created_at) values (${bigSubscriptionId},${workspaceId},${planId},${bigPriceId},'stripe',${bigSubscriptionId},'canceled',now(),'2004-01-01T00:00:00Z')`
   await sql`insert into subscription (id,workspace_id,plan_id,plan_price_id,provider,provider_subscription_id,status,last_event_at) values (${subscriptionId},${workspaceId},${planId},${priceId},'stripe',${subscriptionId},'canceled',now())`
+  // 退款列表显示的金额：第一条未填申请金额（剩余可退 500），第二条申请 100（原付款 900）
   await sql`insert into refund_request (id,workspace_id,user_id,payment_id,reason) values (${newId()},${workspaceId},${payerId},${payments[0] ?? ''},'Export')`
+  await sql`insert into refund_request (id,workspace_id,user_id,payment_id,reason,requested_amount) values (${newId()},${workspaceId},${payerId},${payments[1] ?? ''},'Export',100)`
+  // 回调载荷只带平台付款编号，不带空间编号
+  await sql`insert into webhook_event (id,provider,provider_event_id,type,payload) values (${webhookId},'stripe',${webhookId},'fixture',${JSON.stringify({ data: { object: { id: `pi_${fixture}_0` } } })}::jsonb)`
   // 导出上限：多一行
   await sql`insert into purchase (id,workspace_id,user_id,plan_id,plan_price_id,provider,provider_order_id,status,amount,currency)
     select gen_random_uuid(),${bulkWorkspaceId},${payerId},${planId},${priceId},'stripe',${`${fixture}-`} || n,'paid',100,'USD'
@@ -57,11 +72,12 @@ afterAll(async () => {
   const sql = createAdminTestDb('migrator').$client
   const spaces = [workspaceId, bulkWorkspaceId]
   await sql`delete from audit_log where actor_user_id=${adminId}`
+  await sql`delete from webhook_event where id=${webhookId}`
   await sql`delete from refund_request where workspace_id in ${sql(spaces)}`
   await sql`delete from payment where workspace_id in ${sql(spaces)}`
   await sql`delete from purchase where workspace_id in ${sql(spaces)}`
   await sql`delete from subscription where workspace_id in ${sql(spaces)}`
-  await sql`delete from plan_price where id=${priceId}`
+  await sql`delete from plan_price where id in ${sql([priceId, bigPriceId])}`
   await sql`delete from plan where id=${planId}`
   await sql`delete from member where organization_id in ${sql(spaces)}`
   await sql`delete from organization where id in ${sql(spaces)}`
@@ -74,10 +90,14 @@ describe.skipIf(!templateConfig.billing.enabled)('后台账务列表的付款人
     const found = await listAdminPayments(db, { offset: 0, q })
     expect(found.rows.map((row) => row.id).sort()).toEqual([...payments].sort())
     expect(found.rows[0]).toMatchObject({ payerEmail, paidAt: expect.any(Date) })
-    expect((await listAdminSubscriptions(db, { offset: 0, q })).rows).toMatchObject([
-      { id: subscriptionId, payerEmail },
+    expect(
+      (await listAdminSubscriptions(db, { offset: 0, q, sort: 'time.desc' })).rows,
+    ).toMatchObject([
+      { id: subscriptionId, payerEmail, amount: 500, currency: 'USD' },
+      { id: bigSubscriptionId, payerEmail, amount: 1500 },
     ])
     expect((await listAdminRefunds(db, { offset: 0, q, status: 'pending' })).rows).toMatchObject([
+      { payerEmail, createdAt: expect.any(Date) },
       { payerEmail, createdAt: expect.any(Date) },
     ])
     // 平台订单号精确匹配；通配符按字面处理
@@ -97,6 +117,25 @@ describe.skipIf(!templateConfig.billing.enabled)('后台账务列表的付款人
     expect((await listAdminPurchases(db, { ...base, status: 'paid' })).rows).toMatchObject([
       { id: purchases[0], payerEmail, createdAt: expect.any(Date) },
     ])
+    // 订阅按每期价格、退款按列表上的退款金额排序
+    expect(
+      (await listAdminSubscriptions(db, { ...base, sort: 'amount.desc' })).rows.map(
+        (row) => row.id,
+      ),
+    ).toEqual([bigSubscriptionId, subscriptionId])
+    expect(
+      (await listAdminRefunds(db, { ...base, sort: 'amount.asc' })).rows.map(
+        (row) => row.paymentId,
+      ),
+    ).toEqual([payments[1], payments[0]])
+  })
+
+  it('回调按订单号或付款人邮箱经本地账务关联搜到', async () => {
+    const ids = async (q: string) =>
+      (await listAdminWebhooks(db, { offset: 0, q })).rows.map((row) => row.id)
+    expect(await ids(`pi_${fixture}_0`)).toEqual([webhookId])
+    expect(await ids(`payer.${fixture}`)).toEqual([webhookId])
+    expect(await ids(`nobody.${fixture}`)).toEqual([])
   })
 
   it('导出超过上限时只出上限行并在响应头写明，带 BOM，写一条不含内容的操作记录', async () => {
@@ -118,6 +157,29 @@ describe.skipIf(!templateConfig.billing.enabled)('后台账务列表的付款人
         meta: { filter: { q: bulkWorkspaceId }, rows: ADMIN_EXPORT_LIMIT, truncated: true },
       },
     ])
+  })
+})
+
+describe('导出单元格转义', () => {
+  it('半角与全角公式开头、前置空白与控制字符、制表符与回车开头都加单引号', () => {
+    for (const value of [
+      '=1+1',
+      '+1',
+      '-1',
+      '@SUM(A1)',
+      '＝1+1',
+      '＋1',
+      '－1',
+      '＠x',
+      ' =1',
+      '\u0001=1',
+    ])
+      expect(csvCell(value).replace(/^"/, '')).toMatch(/^'/)
+    expect(csvCell('\tx')).toBe("'\tx")
+    expect(csvCell('\rx')).toBe(`"'\rx"`)
+    // 普通文本、中间的符号与空值不变
+    for (const value of ['Alice', 'a=b', '1-2', '', '中文']) expect(csvCell(value)).toBe(value)
+    expect(csvCell(null)).toBe('')
   })
 })
 

@@ -13,7 +13,7 @@ import { listAdminUsers } from './users.ts'
 /**
  * 后台导出表格（admin-charts-console 决策 8）：按列表当前的搜索、状态与排序导出，最多
  * ADMIN_EXPORT_LIMIT 行，超出时响应头 `X-Export-Truncated` 写明上限，由页面提示。
- * UTF-8 带 BOM（表格软件按 UTF-8 打开中文）；以 = + - @ 开头的单元格前加 '，防止被当成公式执行。
+ * UTF-8 带 BOM（表格软件按 UTF-8 打开中文）；可能被当成公式的单元格前加 '（见 csvCell）。
  * 每次导出写一条操作记录 `admin.export`，只记筛选条件与行数，不记内容。
  */
 
@@ -26,10 +26,16 @@ const filters = z.object({
 })
 type Filters = z.infer<typeof filters>
 
-/** 单元格转义：公式前缀加 '，含逗号、引号或换行时整格加引号 */
+/**
+ * 可能被表格软件当成公式的开头：= + - @ 及其全角形式，制表符与回车（OWASP CSV 注入指南），
+ * 前面可带空白或其他控制字符（部分软件打开时会去掉它们再判断）。
+ */
+const FORMULA_START = /^[\s\p{Cc}]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|^[\t\r]/u
+
+/** 单元格转义：可能被当成公式的内容前加 '，含逗号、引号或换行时整格加引号 */
 export function csvCell(value: unknown): string {
   let text = value === null || value === undefined ? '' : String(value)
-  if (/^[=+\-@]/.test(text)) text = `'${text}`
+  if (FORMULA_START.test(text)) text = `'${text}`
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 

@@ -5,8 +5,9 @@ export type MetricsSql = Sql | TransactionSql
 
 /**
  * 付款人口径（admin-charts-console 决策 1），每日汇总与后台概况共用，只写这一处：
- * 只算净实付（金额大于已退金额）的付款；一次性购买按下单用户，订阅付款按空间所有者
- * （多个所有者时取最早加入的一位）。返回 (payer, paid_at) 子查询片段，须用同一个 sql 实例嵌入。
+ * 只算净实付（金额大于已退金额）的付款；一次性购买按下单用户，订阅付款按空间现任所有者
+ * （多个所有者时取最早加入的一位）。已知限制：付款没有记录入账时的所有者，空间转让后，
+ * 转让前的付款按新所有者统计。返回 (payer, paid_at) 子查询片段，须用同一个 sql 实例嵌入。
  */
 export function netPayers(sql: MetricsSql) {
   return sql`

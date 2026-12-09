@@ -8,6 +8,7 @@ import {
 } from '../../../features/admin/list.ts'
 import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
 import { getAdminSubscriptions } from '../../../features/billing/admin.functions.ts'
+import { adminMoney } from '../../../features/billing/admin-display.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -37,6 +38,11 @@ function List() {
           { id: 'workspace', header: m.admin_workspace(), cell: (row) => row.workspaceId },
           { id: 'provider', header: m.admin_provider(), cell: (row) => row.provider },
           { id: 'status', header: m.admin_status(), cell: (row) => row.status },
+          {
+            id: 'amount',
+            header: m.admin_payment_amount(),
+            cell: (row) => adminMoney(row.amount, row.currency),
+          },
           {
             id: 'cancel',
             header: m.admin_cancellation(),
