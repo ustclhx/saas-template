@@ -34,7 +34,7 @@ const TEMPLATE_IDENTIFIERS = [
   /https:\/\/example\.com/,
   /support@example\.com/,
   /saas[-_]/i,
-  /@saas\//,
+  /@saas[/]/,
   /My[A]pp/,
   /SaaS [Tt]emplate/,
 ]

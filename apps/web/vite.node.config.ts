@@ -63,7 +63,8 @@ export default defineConfig({
       // 默认 sourcemapMinify 会删除 sourcesContent，并清空来源全在 node_modules（含上述中间产物）的 mappings。
       experimental: { asyncContext: true, sourcemapMinify: false },
       // workspace 源码必须编译，第三方/原生依赖由 Nitro trace 到独立产物。
-      noExternals: [/^@saas\//],
+      // 写成字符串：生成器按原文改写包 scope，正则里的转义写法不会改名（check-rename-escapes 守着）。
+      noExternals: ['@saas/'],
       // B 的 barrel 导出尚未装配，保留外置边界并移除未使用的引擎导入。
       rolldownConfig: {
         plugins: [serviceInputMaps],

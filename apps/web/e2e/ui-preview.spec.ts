@@ -484,14 +484,24 @@ test('an open chart tooltip stays inside the page when the window shrinks', asyn
   ).toBe(true)
   await page.waitForTimeout(200)
   const opened = await status.textContent()
-  // 每一帧画完后记下页面宽度与提示框上是否有过渡，持续 500ms
+  // 每一帧画完后记下页面宽度与提示框上是否有过渡，持续 500ms。
+  // 只算真正画出来的帧：采样在帧后的任务里读，窗口可能恰好在这一帧画完到读数之间缩小，
+  // 这时强制排版读到的是尚未经过下一帧 ResizeObserver 重新定位、也从未画到屏幕上的状态，
+  // 所以本帧开始（requestAnimationFrame）与读数时的窗口宽度必须相同
   await status.evaluate((tooltip) => {
-    const samples: { viewport: number; width: number; transitioning: boolean }[] = []
+    const samples: {
+      frameViewport: number
+      viewport: number
+      width: number
+      transitioning: boolean
+    }[] = []
     Object.assign(window, { chartResizeSamples: samples })
     const until = performance.now() + 500
     const sample = () => {
+      const frameViewport = window.innerWidth
       setTimeout(() => {
         samples.push({
+          frameViewport,
           viewport: window.innerWidth,
           width: document.documentElement.scrollWidth,
           transitioning: tooltip.getAnimations().some((a) => a instanceof CSSTransition),
@@ -507,11 +517,18 @@ test('an open chart tooltip stays inside the page when the window shrinks', asyn
     () =>
       (
         window as unknown as {
-          chartResizeSamples: { viewport: number; width: number; transitioning: boolean }[]
+          chartResizeSamples: {
+            frameViewport: number
+            viewport: number
+            width: number
+            transitioning: boolean
+          }[]
         }
       ).chartResizeSamples,
   )
-  const afterResize = samples.filter(({ viewport }) => viewport === 390)
+  const afterResize = samples.filter(
+    ({ frameViewport, viewport }) => frameViewport === 390 && viewport === 390,
+  )
   expect(afterResize.length).toBeGreaterThan(5)
   expect(afterResize.map(({ width }) => width).filter((width) => width > 390)).toEqual([])
   expect(afterResize.some(({ transitioning }) => transitioning)).toBe(false)
