@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { expect, type Route, test } from '@playwright/test'
+import { newId } from '@saas/shared'
 import {
   adminMessage,
   fixtureDb,
@@ -10,6 +11,9 @@ import {
 } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
+
+/** 编辑页标题与编辑卡名称「模型 {key}」：按后台文案拼出，不写死英文 */
+const modelTitle = (key: string) => adminMessage('admin_model_title').replace('{key}', key)
 
 test('model administration is hidden from non-admins', async ({ page }) => {
   await page.goto('/admin/models')
@@ -92,9 +96,9 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
       .getByRole('table', { name: adminMessage('admin_ai_models') })
       .getByRole('link', { name: key })
       .click()
-    const card = page.getByRole('article', { name: `Model ${key}` })
+    const card = page.getByRole('article', { name: modelTitle(key) })
     await expect(card).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
-    const title = page.getByRole('heading', { name: new RegExp(`^Model ${key}`) })
+    const title = page.getByRole('heading', { name: modelTitle(key) })
 
     const [created] = await sql`select params_schema from ai_model where key=${key}`
     expect(created?.params_schema).toEqual(initialSchema)
@@ -192,11 +196,11 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     await card.getByLabel(adminMessage('admin_copy_key')).fill(`${key}-copy`)
     await card.getByRole('button', { name: 'Copy model', exact: true }).click()
     // 复制后打开副本的编辑页
-    const copy = page.getByRole('article', { name: `Model ${key}-copy` })
+    const copy = page.getByRole('article', { name: modelTitle(`${key}-copy`) })
     await expect(copy).toBeVisible()
-    await expect(
-      page.getByRole('heading', { name: new RegExp(`^Model ${key}-copy`) }),
-    ).toContainText('(disabled)')
+    await expect(page.getByRole('heading', { name: modelTitle(`${key}-copy`) })).toContainText(
+      '(disabled)',
+    )
     const [cloned] =
       await sql`select id, pricing, params_schema, provider_model_id from ai_model where key=${`${key}-copy`}`
     expect(cloned).toMatchObject({
@@ -215,10 +219,31 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     const [sourceAfterCopy] = await sql`select params_schema from ai_model where key=${key}`
     expect(sourceAfterCopy?.params_schema).toEqual(editedSchema)
 
-    // DataTable 筛选下拉为 @saas/ui Select（add-ui-design-system 4.2）
+    // 「全部」保持默认时点「应用」：地址不带 kind，文本、图片、视频都在列表里
+    for (const [suffix, kind] of [
+      ['img', 'image'],
+      ['vid', 'video'],
+    ] as const) {
+      await sql`insert into ai_model (id,key,kind,provider,provider_model_id,pricing,sort,enabled)
+        values (${newId()},${`${key}-${suffix}`},${kind},'fal','fal-fixture',
+          ${sql.json({ mode: 'per_call', credits: 1 })},-100000,false)`
+    }
     await page.getByRole('link', { name: adminMessage('admin_back_to_models') }).click()
     const table = page.getByRole('table', { name: adminMessage('admin_ai_models') })
     await expect(table.getByRole('link', { name: key, exact: true })).toBeVisible()
+    await page.getByRole('button', { name: adminMessage('admin_apply'), exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/models\?offset=0$/)
+    for (const listed of [key, `${key}-img`, `${key}-vid`])
+      await expect(table.getByRole('link', { name: listed, exact: true })).toBeVisible()
+    // 点行里的类型单元格（不是标识链接）也进编辑页
+    await table
+      .getByRole('row')
+      .filter({ has: page.getByRole('link', { name: `${key}-img`, exact: true }) })
+      .getByRole('cell', { name: adminMessage('admin_image'), exact: true })
+      .click()
+    await expect(page.getByRole('article', { name: modelTitle(`${key}-img`) })).toBeVisible()
+    await page.getByRole('link', { name: adminMessage('admin_back_to_models') }).click()
+    // DataTable 筛选下拉为 @saas/ui Select（add-ui-design-system 4.2）
     await chooseOption(
       page.getByRole('combobox', { name: adminMessage('admin_model_type'), exact: true }),
       'Image',
@@ -226,6 +251,7 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     await page.getByRole('button', { name: 'Apply', exact: true }).click()
     await expect(page).toHaveURL(/kind=image/)
     await expect(table.getByRole('link', { name: key, exact: true })).toHaveCount(0)
+    await expect(table.getByRole('link', { name: `${key}-img`, exact: true })).toBeVisible()
     await chooseOption(
       page.getByRole('combobox', { name: adminMessage('admin_model_type'), exact: true }),
       'Text',
@@ -239,7 +265,48 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     const keys = await table.getByRole('link').allTextContents()
     expect(keys).toEqual([...keys].sort().reverse())
   } finally {
-    await sql`delete from ai_model where key in ${sql([key, `${key}-copy`])}`
+    await sql`delete from ai_model where key in ${sql([key, `${key}-copy`, `${key}-img`, `${key}-vid`])}`
+    await sql.end()
+  }
+})
+
+test('model edit page: bad ids are 404 and the longest key fits a phone screen', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const sql = fixtureDb()
+  const email = `admin-models-long-${randomUUID()}@example.com`
+  // 合法标识最长 64 个字符，可以不含空格或连字符
+  const key = `w${randomUUID().replaceAll('-', '')}`.padEnd(64, 'w')
+  const id = newId()
+  try {
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    await register(page, email)
+    const [account] = await sql`select id from "user" where email=${email}`
+    if (!account) throw new Error('Missing account fixture')
+    await sql`update "user" set role='admin' where id=${account.id}`
+    await sql`insert into ai_model (id,key,kind,provider,provider_model_id,pricing,sort,enabled)
+      values (${id},${key},'text','openai','gpt-fixture',
+        ${sql.json({ mode: 'token', inputPer1k: 1, outputPer1k: 1, minCharge: 1 })},0,true)`
+
+    for (const bad of ['a'.repeat(201), 'not-a-uuid', newId()]) {
+      const response = await page.goto(`/admin/models/${bad}`)
+      expect(response?.status(), bad.slice(0, 12)).toBe(404)
+      await expect(page.getByText(adminMessage('admin_model_not_found'))).toBeVisible()
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.goto(`/admin/models/${id}`)
+      await hydrated(page)
+      await expect(page.getByRole('heading', { name: modelTitle(key) })).toBeVisible()
+      const width = await page.evaluate(() => document.documentElement.scrollWidth)
+      expect(width, colorScheme).toBeLessThanOrEqual(390)
+    }
+  } finally {
+    await sql`delete from ai_model where id=${id}`
     await sql.end()
   }
 })

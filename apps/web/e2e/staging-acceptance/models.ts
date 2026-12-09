@@ -5,6 +5,7 @@ import {
   DEFAULT_CHARGE_ON,
   PARAMS_SCHEMA_TEMPLATES,
 } from '../../src/features/ai/admin-model-params.ts'
+import { adminMessage } from '../fixtures.ts'
 import { chooseOption } from '../select.ts'
 import { passStepUpIfPrompted } from './accounts.ts'
 import { evidence, expect, query, sqlLiteral, test } from './support.ts'
@@ -488,9 +489,12 @@ export async function createAcceptanceModel(
       return form.getByLabel('Credits per call', { exact: true }).isVisible()
     })
     .toBe(true)
-  await chooseOption(form.getByRole('combobox', { name: 'Kind', exact: true }), {
-    value: model.kind,
-  })
+  await chooseOption(
+    form.getByRole('combobox', { name: adminMessage('admin_type'), exact: true }),
+    {
+      value: model.kind,
+    },
+  )
   // 文本模型的服务商是输入框，媒体模型是 @saas/ui Select（触发器为 button）
   await expect(form.locator('#new-provider')).toHaveJSProperty(
     'tagName',
@@ -511,7 +515,10 @@ export async function createAcceptanceModel(
     .getByLabel('Plan tags (comma separated)', { exact: true })
     .fill((model.tags ?? []).join(','))
   await form.getByLabel('Sort', { exact: true }).fill(String(model.sort))
-  await form.getByLabel('Enabled', { exact: true }).check()
+  // 「已启用」是开关：未开时点一下
+  const enabled = form.getByRole('switch', { name: adminMessage('admin_enabled'), exact: true })
+  if ((await enabled.getAttribute('aria-checked')) !== 'true') await enabled.click()
+  await expect(enabled).toHaveAttribute('aria-checked', 'true')
   if (model.supportsTools) {
     const supportsTools = form.getByRole('switch', { name: 'Supports tool calls' })
     await supportsTools.click()

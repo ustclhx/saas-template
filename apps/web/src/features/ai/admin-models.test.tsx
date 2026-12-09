@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   invalidate: vi.fn(),
   onSaved: vi.fn().mockResolvedValue(undefined),
   saveAdminModel: vi.fn().mockResolvedValue({ ok: true, id: 'model' }),
+  setAdminModelEnabled: vi.fn().mockResolvedValue({ ok: true, id: 'text-model' }),
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -35,7 +36,7 @@ vi.mock('./admin-models.functions.ts', () => ({
   getAdminModels: vi.fn(),
   getAdminModelForm: vi.fn(),
   saveAdminModel: mocks.saveAdminModel,
-  setAdminModelEnabled: vi.fn(),
+  setAdminModelEnabled: mocks.setAdminModelEnabled,
 }))
 
 type Form = Awaited<ReturnType<typeof getAdminModelForm>>
@@ -400,6 +401,61 @@ describe('后台模型编辑器的备用模型', () => {
   })
 })
 
+describe('后台模型编辑页的启用状态与参数报错', () => {
+  it('点「禁用」后保存其他字段，提交的仍是禁用', async () => {
+    renderEditors([textModel])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
+    fireEvent.click(editor.getByRole('button', { name: m.admin_disable() }))
+    await waitFor(() =>
+      expect(editor.getByRole('status').textContent).toBe(m.admin_model_disabled_status()),
+    )
+    expect(
+      editor.getByRole('switch', { name: m.admin_enabled() }).getAttribute('aria-checked'),
+    ).toBe('false')
+    fireEvent.change(editor.getByRole('textbox', { name: m.admin_model_display_name() }), {
+      target: { value: 'Renamed' },
+    })
+    fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
+    await waitFor(() => expect(mocks.onSaved).toHaveBeenCalled())
+    expect(mocks.saveAdminModel).toHaveBeenCalledWith({
+      data: expect.objectContaining({ displayName: 'Renamed', enabled: false }),
+    })
+  })
+
+  it('参数结构错误按原因码显示后台文案，不显示校验器英文原文', () => {
+    renderEditors([textModel])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
+    fireEvent.change(editor.getByLabelText(m.admin_parameters_schema_json(), { exact: true }), {
+      target: { value: '{' },
+    })
+    fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
+    expect(editor.getByRole('status').textContent).toBe(m.admin_params_schema_invalid_json())
+    fireEvent.change(editor.getByLabelText(m.admin_parameters_schema_json(), { exact: true }), {
+      target: { value: '{"x-text":{"tokensPerChar":0}}' },
+    })
+    fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
+    expect(editor.getByRole('status').textContent).toBe(
+      m.admin_params_schema_text_config({ field: 'x-text.tokensPerChar' }),
+    )
+    expect(mocks.saveAdminModel).not.toHaveBeenCalled()
+  })
+
+  it('服务端返回的参数结构原因码同样显示后台文案', async () => {
+    mocks.saveAdminModel.mockResolvedValueOnce({
+      ok: false,
+      error: 'PARAMS_SCHEMA_INVALID',
+      message: 'server-side english message',
+      details: { reason: 'media' },
+    })
+    renderEditors([textModel])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
+    fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
+    await waitFor(() =>
+      expect(editor.getByRole('status').textContent).toBe(m.admin_params_schema_media()),
+    )
+  })
+})
+
 describe('后台模型列表', () => {
   function renderList(search: Record<string, unknown> = { offset: 0 }) {
     const Page = ModelsRoute.options.component
@@ -428,5 +484,14 @@ describe('后台模型列表', () => {
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalled())
     const [{ search }] = mocks.navigate.mock.calls.at(-1) as [{ search: Record<string, unknown> }]
     expect(search).toEqual({ offset: 0 })
+  })
+
+  it('点行的类型单元格进编辑页', () => {
+    renderList()
+    fireEvent.click(screen.getByRole('cell', { name: m.admin_text() }))
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/admin/models/$id',
+      params: { id: textModel.id },
+    })
   })
 })

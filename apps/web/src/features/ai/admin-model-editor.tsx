@@ -1,3 +1,4 @@
+import { AppError } from '@saas/shared'
 import {
   Button,
   Input,
@@ -57,6 +58,22 @@ const ERRORS: Record<string, string> = {
   get MODEL_KEY_TAKEN() {
     return m.admin_another_model_already_uses_this_key()
   },
+}
+
+/** 参数结构校验的原因码 → 后台语言文案；不是参数结构错误时返回 undefined */
+export function paramsSchemaMessage(details: Record<string, unknown> | undefined) {
+  switch (details?.reason) {
+    case 'invalid_json':
+      return m.admin_params_schema_invalid_json()
+    case 'not_object':
+      return m.admin_params_schema_not_object()
+    case 'text_config':
+      return m.admin_params_schema_text_config({ field: String(details.field ?? 'x-text') })
+    case 'media':
+      return m.admin_params_schema_media()
+    default:
+      return undefined
+  }
 }
 
 /** 表单状态：数值字段保留输入的字符串，提交时再转换 */
@@ -311,7 +328,14 @@ export function ModelEditor({
   // done 缺省时留在本页：显示已保存并刷新数据
   async function act(
     action: () => Promise<
-      { ok: true; id: string } | { ok: false; error: string; message?: string } | StepUpCancelled
+      | { ok: true; id: string }
+      | {
+          ok: false
+          error: string
+          message?: string
+          details?: { reason?: string; field?: string }
+        }
+      | StepUpCancelled
     >,
     done?: (id: string) => Promise<void>,
   ) {
@@ -328,7 +352,10 @@ export function ModelEditor({
         await router.invalidate()
       } else {
         setMessage(
-          result.message ?? ERRORS[result.error] ?? m.admin_save_rejected({ error: result.error }),
+          paramsSchemaMessage(result.details) ??
+            result.message ??
+            ERRORS[result.error] ??
+            m.admin_save_rejected({ error: result.error }),
         )
       }
     } catch {
@@ -343,7 +370,10 @@ export function ModelEditor({
       parseAdminParamsSchema(kind, json)
       return true
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : m.admin_parameter_schema_is_invalid())
+      setMessage(
+        (error instanceof AppError ? paramsSchemaMessage(error.publicDetails) : undefined) ??
+          m.admin_parameter_schema_is_invalid(),
+      )
       return false
     }
   }
@@ -416,7 +446,7 @@ export function ModelEditor({
         </label>
         <div className="grid gap-2">
           <label className="font-medium text-body" htmlFor={`${model?.id ?? 'new'}-kind`}>
-            {m.admin_kind()}
+            {m.admin_type()}
           </label>
           <Select
             value={draft.kind}
@@ -437,7 +467,7 @@ export function ModelEditor({
             <SelectTrigger
               id={`${model?.id ?? 'new'}-kind`}
               className="w-full"
-              placeholder={m.admin_kind()}
+              placeholder={m.admin_type()}
             />
             <SelectContent>
               <SelectItem index={0} value="text">
@@ -499,15 +529,13 @@ export function ModelEditor({
         <label className="grid gap-2 text-body font-medium" htmlFor={`${model?.id ?? 'new'}-sort`}>
           {m.admin_sort()} <Input type="number" step="1" {...field('sort')} />
         </label>
-        <label className="flex items-center gap-2 text-body font-medium">
-          <input
-            className="size-4 accent-primary"
-            type="checkbox"
-            checked={draft.enabled}
-            onChange={(event) => set({ enabled: event.target.checked })}
-          />{' '}
-          {m.admin_enabled()}
-        </label>
+        {/* 是非项统一用开关（与「支持工具调用」一致） */}
+        <Switch
+          checked={draft.enabled}
+          disabled={disabled}
+          label={m.admin_enabled()}
+          onToggle={() => set({ enabled: !draft.enabled })}
+        />
         {draft.kind === 'text' && (
           <Switch
             checked={draft.supportsTools}
@@ -715,6 +743,8 @@ export function ModelEditor({
               return act(
                 () => setAdminModelEnabled({ data: { id: model.id, enabled } }),
                 async () => {
+                  // 表单里的「已启用」跟着改，否则之后保存其他字段会把状态改回去
+                  set({ enabled })
                   setMessage(
                     enabled ? m.admin_model_enabled_status() : m.admin_model_disabled_status(),
                   )
@@ -728,8 +758,11 @@ export function ModelEditor({
         )}
       </div>
       {model && (
-        <fieldset disabled={disabled} className="grid min-w-0 gap-3 rounded-md border p-4">
-          <legend className="px-2 font-medium">{m.admin_copy_saved_model()}</legend>
+        // 与「模型」「参数」「定价」同样的分节标题，上方一条分隔线，不再套框
+        <fieldset disabled={disabled} className="grid min-w-0 gap-3 border-t pt-6">
+          <legend className="float-left mb-3 w-full font-medium">
+            {m.admin_copy_saved_model()}
+          </legend>
           <label className="grid gap-2 text-body font-medium" htmlFor={`${model?.id}-copy-key`}>
             {m.admin_copy_key()}{' '}
             <Input

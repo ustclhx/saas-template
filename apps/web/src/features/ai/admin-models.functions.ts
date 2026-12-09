@@ -33,12 +33,24 @@ function modelRuntimeCapabilities() {
   }
 }
 
-type Result = { ok: true; id: string } | { ok: false; error: string; message?: string }
+/** 可序列化的错误原因：后台按 reason（与 field）显示后台语言的文案 */
+type ErrorDetails = { reason?: string; field?: string }
+
+type Result =
+  | { ok: true; id: string }
+  | { ok: false; error: string; message?: string; details?: ErrorDetails }
 
 /** 违反唯一约束（重复的模型 key）：postgres.js 的错误经 drizzle 包装后在 cause 中 */
 function isUniqueViolation(error: unknown): boolean {
   const cause = (error as { cause?: { code?: string } }).cause
   return cause?.code === '23505'
+}
+
+function errorDetails(details: Record<string, unknown>): ErrorDetails {
+  return {
+    ...(typeof details.reason === 'string' ? { reason: details.reason } : {}),
+    ...(typeof details.field === 'string' ? { field: details.field } : {}),
+  }
 }
 
 async function safe(action: () => Promise<string>): Promise<Result> {
@@ -49,7 +61,14 @@ async function safe(action: () => Promise<string>): Promise<Result> {
   } catch (error) {
     rethrowStepUpRequired(error)
     if (error instanceof PricingError) return { ok: false, error: error.code }
-    if (error instanceof AppError) return { ok: false, error: error.code, message: error.message }
+    if (error instanceof AppError)
+      return {
+        ok: false,
+        error: error.code,
+        message: error.message,
+        // 后台按原因码显示后台语言的文案（如参数结构错误）
+        ...(error.publicDetails ? { details: errorDetails(error.publicDetails) } : {}),
+      }
     if (isUniqueViolation(error)) return { ok: false, error: 'MODEL_KEY_TAKEN' }
     throw error
   }
@@ -74,7 +93,8 @@ export const getAdminModels = createServerFn({ method: 'GET' })
 /** 新建（不传 id）与编辑页的表单数据；id 不是 UUID 或模型不存在时路由 404 */
 export const getAdminModelForm = createServerFn({ method: 'GET' })
   .middleware([withBilling, adminMiddleware])
-  .inputValidator(z.object({ id: z.string().max(200).optional() }))
+  // id 不限长度：非法值统一由 adminRecordOr404 转成 404，不在参数校验里报 500
+  .inputValidator(z.object({ id: z.string().optional() }))
   .handler(async ({ context, data }) => {
     const [model, fallbackOptions, enabledMediaProviders] = await Promise.all([
       data.id === undefined

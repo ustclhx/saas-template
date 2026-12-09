@@ -94,7 +94,10 @@ test('saved media parameter schemas drive submit fields, defaults and validation
     ).toBeEnabled()
     await expect
       .poll(async () => {
-        await chooseOption(form.getByRole('combobox', { name: 'Kind', exact: true }), 'Video')
+        await chooseOption(
+          form.getByRole('combobox', { name: adminMessage('admin_type'), exact: true }),
+          'Video',
+        )
         return form.getByRole('combobox', { name: 'Provider', exact: true }).count()
       })
       .toBe(1)
@@ -112,7 +115,10 @@ test('saved media parameter schemas drive submit fields, defaults and validation
       default: '720p',
     })
     expect(wanSchema.properties).not.toHaveProperty('duration')
-    await chooseOption(form.getByRole('combobox', { name: 'Kind', exact: true }), 'Image')
+    await chooseOption(
+      form.getByRole('combobox', { name: adminMessage('admin_type'), exact: true }),
+      'Image',
+    )
     await chooseOption(form.getByRole('combobox', { name: 'Provider', exact: true }), 'workers-ai')
     await form.getByLabel('Key', { exact: true }).fill(key)
     await form.getByLabel('Provider model ID').fill('@cf/black-forest-labs/flux-1-schnell')

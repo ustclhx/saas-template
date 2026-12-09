@@ -9,6 +9,7 @@ import {
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { type FormEvent, type ReactNode, useId, useMemo } from 'react'
 import { touchHitClass, useSize } from '../lib/size-context.tsx'
+import { useMoreOnRight } from '../lib/use-more-on-right.ts'
 import { cn } from '../lib/utils.ts'
 import { Button } from './button.tsx'
 import { Checkbox } from './checkbox.tsx'
@@ -153,6 +154,11 @@ export interface DataTableProps<TRow extends RowData> {
   readonly sort?: DataTableSort | null
   /** 点击可排序列的表头；调用方写入地址参数并回到第一页 */
   readonly onSortChange?: (sort: DataTableSort) => void
+  /**
+   * 点行的非交互区域时调用（如打开详情）。键盘与读屏仍走行内链接，这里只补鼠标与触屏的整行点击；
+   * 点到行内的链接、按钮、输入框或复选框时不触发
+   */
+  readonly onRowClick?: (row: TRow) => void
   /** 工具条右侧的额外按钮，如「导出表格」 */
   readonly toolbarActions?: ReactNode
   readonly className?: string
@@ -226,6 +232,8 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
   const selectCell = cn('w-10 align-middle', cellPadding)
   const mobileHidden = (spec: DataTableColumn<TRow> | undefined) =>
     spec?.hideOnMobile ? 'max-md:hidden' : undefined
+  // 右侧还有列没露出时右缘渐隐，提示可以横滑（与图表留存表同一做法）
+  const [scrollRef, moreOnRight] = useMoreOnRight<HTMLDivElement>(rows.length > 0)
 
   return (
     <div data-slot="data-table" className={cn('flex flex-col gap-3', props.className)}>
@@ -273,119 +281,137 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
           </Button>
         </div>
       ) : null}
-      <div className="overflow-x-auto rounded-xl border">
-        <table aria-label={props.label} className={cn('w-full caption-bottom', size.type.body)}>
-          {/* 模板改动（tasks 4.4 余项）：表头底色由 bg-muted/50 改为 Fluid 交互 token bg-hover */}
-          <thead className="bg-hover">
-            {table.getHeaderGroups().map((group) => (
-              <tr key={group.id} className="border-b">
-                {selection ? (
-                  <th scope="col" className={selectCell}>
-                    <Checkbox
-                      aria-label={selection.labels.selectAll}
-                      checked={allSelected}
-                      indeterminate={selectedOnPage.length > 0 && !allSelected}
-                      disabled={selectable.length === 0}
-                      onCheckedChange={toggleAll}
-                      className={cn('align-middle', touchHitClass)}
-                    />
-                  </th>
-                ) : null}
-                {group.headers.map((header) => {
-                  const spec = specById.get(header.column.id)
-                  const sortKey = spec?.sortKey
-                  const sorted =
-                    sortKey && props.sort?.key === sortKey ? props.sort.direction : null
-                  return (
-                    <th
-                      key={header.id}
-                      scope="col"
-                      aria-sort={
-                        sorted === 'asc'
-                          ? 'ascending'
-                          : sorted === 'desc'
-                            ? 'descending'
-                            : undefined
-                      }
-                      className={cn(
-                        'whitespace-nowrap text-left align-middle font-medium text-muted-foreground',
-                        cellPadding,
-                        spec?.className,
-                        mobileHidden(spec),
-                      )}
-                    >
-                      {header.isPlaceholder ? null : sortKey && props.onSortChange ? (
-                        <SortButton
-                          sorted={sorted}
-                          onClick={() =>
-                            props.onSortChange?.(nextDataTableSort(props.sort, sortKey))
-                          }
-                        >
-                          {spec?.header}
-                        </SortButton>
-                      ) : (
-                        spec?.header
-                      )}
+      <div
+        data-slot="data-table-scroll"
+        data-more={moreOnRight ? '' : undefined}
+        className={cn(
+          'relative min-w-0',
+          'data-more:after:pointer-events-none data-more:after:absolute data-more:after:inset-y-px data-more:after:right-px data-more:after:w-10 data-more:after:rounded-r-xl data-more:after:bg-linear-to-r data-more:after:from-transparent data-more:after:to-background',
+        )}
+      >
+        <div ref={scrollRef} className="overflow-x-auto rounded-xl border">
+          <table aria-label={props.label} className={cn('w-full caption-bottom', size.type.body)}>
+            {/* 模板改动（tasks 4.4 余项）：表头底色由 bg-muted/50 改为 Fluid 交互 token bg-hover */}
+            <thead className="bg-hover">
+              {table.getHeaderGroups().map((group) => (
+                <tr key={group.id} className="border-b">
+                  {selection ? (
+                    <th scope="col" className={selectCell}>
+                      <Checkbox
+                        aria-label={selection.labels.selectAll}
+                        checked={allSelected}
+                        indeterminate={selectedOnPage.length > 0 && !allSelected}
+                        disabled={selectable.length === 0}
+                        onCheckedChange={toggleAll}
+                        className={cn('align-middle', touchHitClass)}
+                      />
                     </th>
-                  )
-                })}
-              </tr>
-            ))}
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={specs.length + (selection ? 1 : 0)}
-                  className="h-16 px-3 text-center text-muted-foreground"
-                >
-                  {labels.empty}
-                </td>
-              </tr>
-            ) : (
-              rows.map((row) => {
-                const isSelected = selection?.selected.has(row.id) ?? false
-                const canSelect = selection?.canSelect?.(row.original) ?? true
-                return (
-                  <tr
-                    key={row.id}
-                    data-selected={isSelected ? '' : undefined}
-                    className={cn(
-                      'border-b transition-colors duration-80 last:border-0 hover:bg-hover',
-                      isSelected && 'bg-secondary',
-                    )}
-                  >
-                    {selection ? (
-                      <td className={selectCell}>
-                        {canSelect ? (
-                          <Checkbox
-                            aria-label={selection.labels.selectRow(row.original)}
-                            checked={isSelected}
-                            onCheckedChange={(checked) => toggleRow(row.id, checked)}
-                            className={cn('align-middle', touchHitClass)}
-                          />
-                        ) : null}
-                      </td>
-                    ) : null}
-                    {row.getAllCells().map((cell) => (
-                      <td
-                        key={cell.id}
+                  ) : null}
+                  {group.headers.map((header) => {
+                    const spec = specById.get(header.column.id)
+                    const sortKey = spec?.sortKey
+                    const sorted =
+                      sortKey && props.sort?.key === sortKey ? props.sort.direction : null
+                    return (
+                      <th
+                        key={header.id}
+                        scope="col"
+                        aria-sort={
+                          sorted === 'asc'
+                            ? 'ascending'
+                            : sorted === 'desc'
+                              ? 'descending'
+                              : undefined
+                        }
                         className={cn(
-                          'align-middle',
+                          'whitespace-nowrap text-left align-middle font-medium text-muted-foreground',
                           cellPadding,
-                          specById.get(cell.column.id)?.className,
-                          mobileHidden(specById.get(cell.column.id)),
+                          spec?.className,
+                          mobileHidden(spec),
                         )}
                       >
-                        {specById.get(cell.column.id)?.cell(row.original)}
-                      </td>
-                    ))}
-                  </tr>
-                )
-              })
-            )}
-          </tbody>
-        </table>
+                        {header.isPlaceholder ? null : sortKey && props.onSortChange ? (
+                          <SortButton
+                            sorted={sorted}
+                            onClick={() =>
+                              props.onSortChange?.(nextDataTableSort(props.sort, sortKey))
+                            }
+                          >
+                            {spec?.header}
+                          </SortButton>
+                        ) : (
+                          spec?.header
+                        )}
+                      </th>
+                    )
+                  })}
+                </tr>
+              ))}
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={specs.length + (selection ? 1 : 0)}
+                    className="h-16 px-3 text-center text-muted-foreground"
+                  >
+                    {labels.empty}
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => {
+                  const isSelected = selection?.selected.has(row.id) ?? false
+                  const canSelect = selection?.canSelect?.(row.original) ?? true
+                  return (
+                    <tr
+                      key={row.id}
+                      data-selected={isSelected ? '' : undefined}
+                      onClick={
+                        props.onRowClick
+                          ? (event) => {
+                              if (isInteractiveTarget(event.target, event.currentTarget)) return
+                              props.onRowClick?.(row.original)
+                            }
+                          : undefined
+                      }
+                      className={cn(
+                        'border-b transition-colors duration-80 last:border-0 hover:bg-hover',
+                        isSelected && 'bg-secondary',
+                        props.onRowClick && 'cursor-pointer',
+                      )}
+                    >
+                      {selection ? (
+                        <td className={selectCell}>
+                          {canSelect ? (
+                            <Checkbox
+                              aria-label={selection.labels.selectRow(row.original)}
+                              checked={isSelected}
+                              onCheckedChange={(checked) => toggleRow(row.id, checked)}
+                              className={cn('align-middle', touchHitClass)}
+                            />
+                          ) : null}
+                        </td>
+                      ) : null}
+                      {row.getAllCells().map((cell) => (
+                        <td
+                          key={cell.id}
+                          className={cn(
+                            'align-middle',
+                            cellPadding,
+                            specById.get(cell.column.id)?.className,
+                            mobileHidden(specById.get(cell.column.id)),
+                          )}
+                        >
+                          {specById.get(cell.column.id)?.cell(row.original)}
+                        </td>
+                      ))}
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
       <nav
         aria-label={labels.pagination}
@@ -413,6 +439,16 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
       </nav>
     </div>
   )
+}
+
+const INTERACTIVE =
+  'a, button, input, select, textarea, label, [role="button"], [role="checkbox"], [role="switch"], [role="combobox"]'
+
+/** 点击落在行内可交互元素上（链接、按钮、复选框等）时由它自己处理，不当作整行点击 */
+function isInteractiveTarget(target: EventTarget, row: Element) {
+  if (!(target instanceof Element)) return false
+  const hit = target.closest(INTERACTIVE)
+  return hit !== null && row.contains(hit)
 }
 
 /** 可排序列的表头按钮：文字后跟方向图标，未排序时为双向箭头；排序状态由 th 的 aria-sort 读出 */
@@ -461,13 +497,14 @@ function DataTableFilters(props: {
     <form
       aria-label={props.labels.filters}
       onSubmit={submit}
-      className="flex flex-wrap items-end gap-3"
+      // 手机上每个筛选项占一整行，「应用」「重置」同在下一行（设计师 2026-12-09）
+      className="flex flex-wrap items-end gap-3 max-md:w-full"
     >
       {props.filters.map((filter) => {
         const id = `${prefix}-${filter.id}`
         const value = props.values[filter.id] ?? ''
         return (
-          <div key={filter.id} className="flex flex-col gap-1.5">
+          <div key={filter.id} className="flex flex-col gap-1.5 max-md:w-full">
             <Label htmlFor={id}>{filter.label}</Label>
             {filter.type === 'select' ? (
               // 值变化（重置、前进后退）时重新挂载，非受控的 Select 回显新值
@@ -478,17 +515,19 @@ function DataTableFilters(props: {
                 name={filter.id}
                 defaultValue={value}
                 placeholder={filter.placeholder}
-                className="w-56"
+                className="w-56 max-md:w-full"
               />
             )}
           </div>
         )
       })}
       {/* 与输入框、选择器并排的按钮用常规尺寸，与字段同高（鼠标 36、触屏 44；设计规范 §4 触控目标） */}
-      <Button type="submit">{props.labels.applyFilters}</Button>
-      <Button type="button" variant="ghost" onClick={() => props.onChange?.({})}>
-        {props.labels.resetFilters}
-      </Button>
+      <div className="flex items-end gap-3">
+        <Button type="submit">{props.labels.applyFilters}</Button>
+        <Button type="button" variant="ghost" onClick={() => props.onChange?.({})}>
+          {props.labels.resetFilters}
+        </Button>
+      </div>
     </form>
   )
 }
@@ -515,7 +554,7 @@ function FilterSelect(props: {
     <Select name={filter.id} defaultValue={initial}>
       <SelectTrigger
         id={id}
-        className="w-56"
+        className="w-56 max-md:w-full"
         placeholder={filter.placeholder ?? filter.label}
         // SSR 与水合前即显示选中项文字（Select valueLabel，tasks 5.1）
         valueLabel={

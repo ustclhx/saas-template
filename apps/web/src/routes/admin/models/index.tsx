@@ -7,10 +7,13 @@ import {
   offsetOfPage,
 } from '../../../features/admin/list.ts'
 import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
+import { modelKindLabel, pricingModeLabel } from '../../../features/ai/admin-model-labels.ts'
 import { getAdminModels } from '../../../features/ai/admin-models.functions.ts'
 import { m } from '../../../paraglide-admin/messages.js'
 
 const FILTERS = ['kind', 'order'] as const
+// 单元格不换行：手机上靠横滑看全，右缘渐隐提示（设计师 2026-12-09）
+const NOWRAP = 'whitespace-nowrap'
 
 export const Route = createFileRoute('/admin/models/')({
   validateSearch: (search: Record<string, unknown>) => adminListSearch(FILTERS)(search),
@@ -19,20 +22,6 @@ export const Route = createFileRoute('/admin/models/')({
   errorComponent: () => <p role="alert">{m.admin_model_data_is_unavailable_please_reload()}</p>,
   component: Models,
 })
-
-type Kind = Awaited<ReturnType<typeof getAdminModels>>['models'][number]['kind']
-
-const kindLabel = (kind: Kind) =>
-  kind === 'text' ? m.admin_text() : kind === 'image' ? m.admin_image() : m.admin_video()
-
-const modeLabel = (mode: unknown) =>
-  mode === 'per_call'
-    ? m.admin_per_call()
-    : mode === 'token'
-      ? m.admin_per_token()
-      : mode === 'per_unit'
-        ? m.admin_per_unit()
-        : String(mode)
 
 /** 模型列表：只有表格；新建与编辑各自一页（admin-charts-console 7.1） */
 function Models() {
@@ -58,19 +47,36 @@ function Models() {
           {
             id: 'key',
             header: m.admin_key(),
+            className: NOWRAP,
             cell: (row) => (
               <Link to="/admin/models/$id" params={{ id: row.id }} className="underline">
                 {row.key}
               </Link>
             ),
           },
-          { id: 'kind', header: m.admin_type(), cell: (row) => kindLabel(row.kind) },
-          { id: 'provider', header: m.admin_provider(), cell: (row) => row.provider },
-          { id: 'pricing', header: m.admin_pricing(), cell: (row) => modeLabel(row.pricing.mode) },
-          { id: 'sort', header: m.admin_sort(), cell: (row) => row.sort },
+          {
+            id: 'kind',
+            header: m.admin_type(),
+            className: NOWRAP,
+            cell: (row) => modelKindLabel(row.kind),
+          },
+          {
+            id: 'provider',
+            header: m.admin_provider(),
+            className: NOWRAP,
+            cell: (row) => row.provider,
+          },
+          {
+            id: 'pricing',
+            header: m.admin_pricing(),
+            className: NOWRAP,
+            cell: (row) => pricingModeLabel(row.pricing.mode),
+          },
+          { id: 'sort', header: m.admin_sort(), className: NOWRAP, cell: (row) => row.sort },
           {
             id: 'enabled',
             header: m.admin_status(),
+            className: NOWRAP,
             cell: (row) => (row.enabled ? m.admin_enabled() : m.admin_disabled()),
           },
         ]}
@@ -92,6 +98,8 @@ function Models() {
             id: 'order',
             label: m.admin_order_models(),
             type: 'select',
+            // 不选时按排序值升序，占位写明默认规则而不是重复标签
+            placeholder: m.admin_order_default(),
             options: [
               { value: 'sort', label: m.admin_sort_ascending() },
               { value: 'sort_desc', label: m.admin_sort_descending() },
@@ -101,6 +109,8 @@ function Models() {
           },
         ]}
         filterValues={{ kind: search.kind, order: search.order }}
+        // 点行任意单元格进编辑页；标识链接留给键盘和读屏
+        onRowClick={(row) => void navigate({ to: '/admin/models/$id', params: { id: row.id } })}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }

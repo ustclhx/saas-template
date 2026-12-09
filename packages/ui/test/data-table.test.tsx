@@ -504,3 +504,47 @@ describe('DataTable 排序与窄屏列', () => {
     expect(changes).toEqual([{}])
   })
 })
+
+describe('DataTable 整行点击', () => {
+  it('点行的普通单元格触发 onRowClick，点行内链接与按钮不触发', () => {
+    const onRowClick = vi.fn()
+    const onButton = vi.fn()
+    render(
+      <DataTable
+        label="People"
+        labels={labels}
+        rows={everyone.slice(0, 2)}
+        getRowId={(row) => row.id}
+        columns={[
+          // 复用上面的列定义，姓名列换成链接
+          ...columns.map((column) =>
+            column.id === 'name'
+              ? { ...column, cell: (row: Person) => <a href={`#${row.id}`}>{row.name}</a> }
+              : column,
+          ),
+          {
+            id: 'act',
+            header: '',
+            cell: () => (
+              <button type="button" onClick={onButton}>
+                Act
+              </button>
+            ),
+          },
+        ]}
+        page={{ pageIndex: 0, pageSize: PAGE_SIZE, rowCount: 2 }}
+        onPageChange={() => {}}
+        onRowClick={onRowClick}
+      />,
+    )
+    const [firstRow] = screen.getAllByRole('row').slice(1)
+    if (!firstRow) throw new Error('row missing')
+    fireEvent.click(within(firstRow).getByText('admin'))
+    expect(onRowClick).toHaveBeenCalledWith(everyone[0])
+    onRowClick.mockClear()
+    fireEvent.click(within(firstRow).getByRole('link', { name: 'Person 1' }))
+    fireEvent.click(within(firstRow).getByRole('button', { name: 'Act' }))
+    expect(onRowClick).not.toHaveBeenCalled()
+    expect(onButton).toHaveBeenCalledTimes(1)
+  })
+})
