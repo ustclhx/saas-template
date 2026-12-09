@@ -1,0 +1,10 @@
+# actionlint 1.7.12 还不认识 concurrency.queue（GitHub 已支持，取值 single / max：
+# https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency ，核对 2026-12-09）。
+# 只对用到它的部署 workflow 忽略这一条；actionlint 支持后删除本文件。
+paths:
+  .github/workflows/deploy-*.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/selfhost-publish.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

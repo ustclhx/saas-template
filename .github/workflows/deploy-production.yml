@@ -26,9 +26,11 @@ permissions:
   contents: read
   actions: read
 
+# 串行且逐个保留：连推两个 v* tag 时两次都部署，不会替换掉排队中的那个（docs/ci.md §4）
 concurrency:
   group: production-deploy
   cancel-in-progress: false
+  queue: max
 
 jobs:
   verify:

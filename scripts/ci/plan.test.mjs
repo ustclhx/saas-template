@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { classify, findReuse, isDocsPath, plan, TESTED_JOB_PREFIX } from './plan.mjs'
+import {
+  classify,
+  findReuse,
+  IGNORED_LABEL_JOB,
+  isDocsPath,
+  parseLabels,
+  plan,
+  READY_LABEL,
+  TESTED_JOB_PREFIX,
+} from './plan.mjs'
 
 const REPO = 'acme/saas'
 const sha = (c) => c.repeat(40)
@@ -90,6 +99,25 @@ test('findReuse：PR 最近一次 CI 在同一棵树上全量通过时复用', a
   const result = await findReuse(reuseInput(api))
   assert.equal(result.reuse, true, result.reason)
   assert.deepEqual(api.calls, [`pulls:${MERGE}`, `runs:${HEAD}`, 'jobs:1'])
+})
+
+test('findReuse：跳过较新的无关标签运行，按其前一次检查运行判断', async () => {
+  const ignored = prRun({ id: 2, created_at: '2026-11-17T01:00:00Z' })
+  const api = fakeApi({
+    pulls: [mergedPr()],
+    runs: [prRun(), ignored],
+    jobs: { 1: [testedJob()], 2: [{ name: IGNORED_LABEL_JOB, conclusion: 'success' }] },
+  })
+  const result = await findReuse(reuseInput(api))
+  assert.equal(result.reuse, true, result.reason)
+  assert.deepEqual(api.calls, [`pulls:${MERGE}`, `runs:${HEAD}`, 'jobs:2', 'jobs:1'])
+
+  const running = fakeApi({
+    pulls: [mergedPr()],
+    runs: [prRun(), { ...ignored, status: 'in_progress', conclusion: null }],
+    jobs: { 1: [testedJob()] },
+  })
+  assert.equal((await findReuse(reuseInput(running))).reuse, false)
 })
 
 test('findReuse：任何不一致都不复用', async (t) => {
@@ -229,20 +257,47 @@ test('plan：PR 只改文档时走 docs，并记录合并树', async () => {
   assert.deepEqual([result.mode, result.tree], ['docs', TREE])
 })
 
-test('plan：PR 含代码走 full，且不查询复用', async () => {
-  const api = fakeApi()
-  const git = fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['apps/web/src/a.ts'] })
+test('plan：PR 含代码未打标签走 fast，打「可以合并」后走 full，都不查询复用', async () => {
+  const run = async (prLabels) => {
+    const api = fakeApi()
+    const git = fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['apps/web/src/a.ts'] })
+    const result = await plan({
+      event: 'pull_request',
+      ref: 'refs/pull/7/merge',
+      sha: MERGE,
+      prHead: HEAD,
+      repo: REPO,
+      prLabels,
+      git,
+      api,
+    })
+    assert.deepEqual(api.calls, [])
+    return result.mode
+  }
+  assert.equal(await run(undefined), 'fast')
+  assert.equal(await run(['bug']), 'fast')
+  assert.equal(await run(['bug', READY_LABEL]), 'full')
+})
+
+test('plan：已打标签的 PR 只改文档仍走 docs', async () => {
+  const git = fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['docs/a.md'] })
   const result = await plan({
     event: 'pull_request',
     ref: 'refs/pull/7/merge',
     sha: MERGE,
     prHead: HEAD,
     repo: REPO,
+    prLabels: [READY_LABEL],
     git,
-    api,
+    api: fakeApi(),
   })
-  assert.equal(result.mode, 'full')
-  assert.deepEqual(api.calls, [])
+  assert.equal(result.mode, 'docs')
+})
+
+test('parseLabels：读不出标签时按没有标签', () => {
+  assert.deepEqual(parseLabels(JSON.stringify(['a', READY_LABEL])), ['a', READY_LABEL])
+  for (const bad of [undefined, '', 'not json', '{"a":1}', '[1]'])
+    assert.deepEqual(parseLabels(bad).includes(READY_LABEL), false)
 })
 
 test('plan：PR 检出不是 head 的合并提交时走 full', async () => {

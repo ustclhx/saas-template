@@ -155,7 +155,7 @@ P0 实现时必须遵守的约定（setup 脚本依赖它们）：
 
 **合并流程**（协调者执行，一次只合并一个分支）：
 1. 分支 rebase 到最新 `origin/main`，冲突按 §3 处理。
-2. CI 通过、人工审阅 diff 后合并 PR。
+2. 快检查通过、人工审阅 diff 后给 PR 打「可以合并」标签，整套检查（`CI result`）通过后合并 PR（[CI 规范 §2](ci.md#2-ci-模式与合并前整套检查)）。
 3. 若该分支改了 schema：在 main 上 `drizzle-kit generate` 生成迁移、在本地 `saas_dev` 验证后提交。若该分支的集成测试依赖新表（CI 按迁移建库，否则报 `relation ... does not exist`），改为在合并前于该 PR 分支上生成迁移并推送，CI 通过后再合并；同一波次只允许一个分支携带迁移，避免序号冲突。生成的 `meta/*.json` 提交前先 `biome check --write` 格式化。
 4. 推送 main，然后把依赖该任务的后续任务从 blocked 放行（新 worktree 才能从包含该成果的 main 分出）。
 

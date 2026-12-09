@@ -1,0 +1,150 @@
+name: E2E full
+
+# 可复用的 e2e 套件：公开仓库的 Nightly 在 GitHub 机器上调用；主人 Mac 上的自建执行机只注册在私有仓库，
+# 大版本发版前由那里的受信 workflow 手动以 @main 调用本文件、只传入公开仓库 main 上已有的提交（docs/ci.md §8）。
+# 默认配置全量离线 e2e，及其后的 subject-chat、chat-disconnect、agents 各步骤（docs/ci.md §6）。
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: 'Runner labels as JSON; the public repository never overrides the GitHub runner default'
+        type: string
+        default: '"ubuntu-latest"'
+      repository:
+        description: 'Repository to test; empty means the caller repository'
+        type: string
+        default: ''
+      ref:
+        description: 'Commit to test; required when the runner is self-hosted'
+        type: string
+        default: ''
+    outputs:
+      full:
+        value: ${{ jobs.run.outputs.full }}
+      subject-chat:
+        value: ${{ jobs.run.outputs.subject-chat }}
+      chat-disconnect:
+        value: ${{ jobs.run.outputs.chat-disconnect }}
+      agents:
+        value: ${{ jobs.run.outputs.agents }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: e2e-full
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 45
+    # 各 e2e 步骤的结果（success / failure / skipped；前置步骤失败导致未运行时为空），供 notify-failure 写明哪一步失败。
+    outputs:
+      full: ${{ steps.full.outcome }}
+      subject-chat: ${{ steps.subject-chat.outcome }}
+      chat-disconnect: ${{ steps.chat-disconnect.outcome }}
+      agents: ${{ steps.agents.outcome }}
+    # 连接配置沿用 ci.yml/e2e-smoke（数据库由 start-postgres 在步骤里启动）；全量夹具要求独立库使用 saas_wt_ 前缀。
+    env:
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_wt_nightly
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:29432/saas_wt_nightly
+      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:29432/saas_wt_nightly
+      WRANGLER_SEND_METRICS: 'false'
+      PLAYWRIGHT_HTML_OPEN: never
+    steps:
+      # 自建执行机只接手动触发（私有仓库的受信 workflow 只有这一种入口，大版本发版前跑一次），检出前在本文件里判断：
+      # 本地 action 来自被测代码，不能用来做这道检查。
+      - name: Refuse untrusted trigger on self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ inputs.ref }}
+        run: |
+          case "$EVENT" in
+            workflow_dispatch) ;;
+            *) echo "::error::自建执行机只跑手动触发的任务（事件 $EVENT）"; exit 1 ;;
+          esac
+          if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::自建执行机需要完整的提交 SHA"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref }}
+          # 自建执行机要取回 main 核对祖先关系；GitHub 机器只取被测提交
+          fetch-depth: ${{ runner.environment == 'self-hosted' && '0' || '1' }}
+          persist-credentials: false
+      # 只跑已经合并进公开仓库 main 的代码（合并由仓库主人完成），在运行任何检出的代码之前核对
+      - name: Require a commit already on main
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$(git rev-parse HEAD) 不在 main 上，自建执行机拒绝运行"
+            exit 1
+          fi
+      - uses: ./.github/actions/start-postgres
+        with:
+          database: saas_wt_nightly
+      - uses: ./.github/actions/prepare-local-tests
+        with:
+          database: saas_wt_nightly
+          port: '29432'
+      # loadEnv('worktree') 和 readLocalEnv 均需读到夹具连接；只写 runner 内的临时数据库。
+      # 追加：自建执行机上 prepare-local-tests 已在文件里写入专用端口。
+      - name: Prepare isolated e2e fixtures
+        run: |
+          cat >> .env.worktree <<'VARS'
+          DATABASE_URL=postgres://app:app@localhost:29432/saas_wt_nightly
+          MIGRATION_DATABASE_URL=postgres://migrator:migrator@localhost:29432/saas_wt_nightly
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://app:app@localhost:29432/saas_wt_nightly
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED=postgres://app:app@localhost:29432/saas_wt_nightly
+          VARS
+      - run: pnpm build
+      # 沿用默认配置的全部离线用例，不选用 Stripe/AI 联通配置，也不增加测试 retry。
+      - name: Run full local e2e
+        id: full
+        run: pnpm --filter @saas/web test:e2e --reporter=github,html
+      # 嵌入式 SubjectChat（add-ai-chat-components 5.2）：独立 dev 配置登记测试对象类型，默认配置忽略该用例。
+      # 前一步失败时仍运行，两份报告都保留。
+      # 以下各 e2e 步骤都写各自子目录（默认配置的输出在 test-results/、playwright-report/ 根），
+      # 只能排在全量步骤之后：Playwright 运行前会清空自己的输出目录。
+      - name: Run embedded subject chat e2e
+        id: subject-chat
+        if: success() || failure()
+        run: pnpm --filter @saas/web exec playwright test -c playwright.subject-chat.config.ts --reporter=github,html --output test-results/subject-chat
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/subject-chat
+      # 对话断连与 hold 回收（docs/06-ai.md「对话断连回归用例」）：独立 Vite 配置注入脚本化模型；本地实测约 2 分钟。
+      - name: Run chat disconnect e2e
+        id: chat-disconnect
+        if: success() || failure()
+        run: pnpm --filter @saas/web exec playwright test -c playwright.disconnect.config.ts --reporter=github,html --output test-results/chat-disconnect
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/chat-disconnect
+      # Agents 插件（docs/06-ai.md「本地浏览器验收」）：按插件解析结果判断启用，与生成插件注册文件同一逻辑；
+      # 衍生项目未启用 agents 时跳过。本地实测约 2 分钟（含首次编译），放在本 job 内，不另起 runner。
+      - name: Decide agents coverage
+        id: agents-scope
+        if: success() || failure()
+        run: |
+          enabled=$(node --input-type=module -e "import { generatePlugins } from './scripts/plugins/plugins.mjs'; const { plugins } = await generatePlugins({ write: false, notify: () => {} }); console.log(plugins.some(({ manifest }) => manifest.id === 'agents'))")
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          if [ "$enabled" != true ]; then
+            echo "未启用 agents 插件，跳过 agents e2e" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run agents e2e
+        id: agents
+        if: (success() || failure()) && steps.agents-scope.outputs.enabled == 'true'
+        run: pnpm --filter @saas/web exec playwright test -c playwright.agents.config.ts --reporter=github,html --output test-results/agents
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/agents
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: playwright-full-report-and-traces
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+      - uses: ./.github/actions/stop-postgres
+        if: always()

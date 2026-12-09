@@ -107,6 +107,9 @@ const templateOnly = new Set([
   'scripts/lib/template-identifiers.test.mjs',
   '.github/workflows/template-release.yml',
   '.github/workflows/template-release-checks.yml',
+  // 模板发版闸门（读 Nightly 与 Mac 的结果），衍生项目不发模板版本
+  'scripts/ci/nightly-gate.mjs',
+  'scripts/ci/nightly-gate.test.mjs',
 ])
 const templateOnlyDirectories = [
   ['docs', 'runbooks', 'evidence'].join('/'),

@@ -25,10 +25,11 @@ on:
 permissions:
   contents: read
 
-# 所有正式写入共用 namespace 锁；不取消已开始的不可变发布。
+# 所有正式写入共用 namespace 锁；不取消已开始的不可变发布，排队中的发布逐个保留（queue: max，docs/ci.md §4）。
 concurrency:
   group: selfhost-publish-${{ inputs.namespace }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   trust:
