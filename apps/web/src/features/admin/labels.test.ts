@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { m } from '../../paraglide-admin/messages.js'
 import {
   auditActionLabel,
-  auditActionOptions,
   creditBatchStatusLabel,
   creditSourceLabel,
   ledgerTypeLabel,
+  modelKindLabel,
   paymentKindLabel,
   paymentStatusLabel,
+  planTypeLabel,
   pricingModeLabel,
   purchaseStatusLabel,
   refundStatusLabel,
   subscriptionStatusLabel,
   userRoleLabel,
+  webhookEventLabel,
   webhookStatusLabel,
 } from './labels.ts'
 
@@ -25,6 +27,36 @@ const ENUMS = [
   [refundStatusLabel, ['pending', 'approved', 'rejected', 'refunded']],
   [webhookStatusLabel, ['received', 'processed', 'failed', 'ignored']],
   [pricingModeLabel, ['per_call', 'token', 'per_unit']],
+  [modelKindLabel, ['text', 'image', 'video']],
+  [planTypeLabel, ['subscription', 'credit_pack']],
+  // 支付适配器（packages/billing 的 stripe、paypal）处理的全部回调事件
+  [
+    webhookEventLabel,
+    [
+      'checkout.session.completed',
+      'checkout.session.async_payment_succeeded',
+      'invoice.paid',
+      'invoice.payment_failed',
+      'customer.subscription.created',
+      'customer.subscription.updated',
+      'customer.subscription.deleted',
+      'charge.refunded',
+      'charge.dispute.created',
+      'customer.created',
+      'CHECKOUT.ORDER.APPROVED',
+      'PAYMENT.CAPTURE.COMPLETED',
+      'PAYMENT.CAPTURE.REFUNDED',
+      'PAYMENT.SALE.COMPLETED',
+      'PAYMENT.SALE.REFUNDED',
+      'BILLING.SUBSCRIPTION.ACTIVATED',
+      'BILLING.SUBSCRIPTION.UPDATED',
+      'BILLING.SUBSCRIPTION.CANCELLED',
+      'BILLING.SUBSCRIPTION.EXPIRED',
+      'BILLING.SUBSCRIPTION.SUSPENDED',
+      'BILLING.SUBSCRIPTION.PAYMENT.FAILED',
+      'CUSTOMER.DISPUTE.CREATED',
+    ],
+  ],
   [creditSourceLabel, ['subscription', 'purchase', 'signup', 'daily', 'admin', 'refund', 'promo']],
   [creditBatchStatusLabel, ['active', 'expired', 'revoked']],
   [
@@ -41,6 +73,7 @@ describe('后台人话徽标', () => {
         expect(result.code, value).toBeUndefined()
         expect(result.text).not.toBe(value)
         expect(result.text).not.toBe(m.admin_label_unknown())
+        expect(result.text).not.toBe(m.admin_label_event_other())
       }
   })
 
@@ -73,10 +106,16 @@ describe('后台人话徽标', () => {
       text: m.admin_label_action_other(),
       code: 'project.custom',
     })
-    const options = auditActionOptions()
-    expect(options.find((option) => option.value === 'admin.export')?.label).toBe(
-      m.admin_label_action_admin_export(),
-    )
+    // 原动作名总在悬停提示里：筛选按原名精确匹配
+    expect(auditActionLabel('admin.export').code).toBe('admin.export')
+    expect(auditActionLabel('operations.sent.telegram').code).toBe('operations.sent.telegram')
+  })
+
+  it('认不出的回调事件显示「其他事件」，原名进悬停提示', () => {
+    expect(webhookEventLabel('payment_intent.created')).toMatchObject({
+      text: m.admin_label_event_other(),
+      code: 'payment_intent.created',
+    })
   })
 
   it('用户角色取最高的一个，空值是普通用户', () => {

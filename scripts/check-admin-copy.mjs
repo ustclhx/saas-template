@@ -256,14 +256,22 @@ export function checkAdminTimes(root, files = sourceFiles(root), read = defaultR
     Object.fromEntries(targets.map((file) => [file, read(file)])),
     (source) => {
       const problems = []
-      const visit = (node) => {
+      // 方法名：点访问 date.toISOString() 与方括号字符串访问 date['toISOString']() 同样拦
+      const methodOf = (callee) => {
+        if (ts.isPropertyAccessExpression(callee)) return callee.name.text
         if (
-          ts.isCallExpression(node) &&
-          ts.isPropertyAccessExpression(node.expression) &&
-          RAW_TIME_METHODS.has(node.expression.name.text)
-        ) {
+          ts.isElementAccessExpression(callee) &&
+          (ts.isStringLiteral(callee.argumentExpression) ||
+            ts.isNoSubstitutionTemplateLiteral(callee.argumentExpression))
+        )
+          return callee.argumentExpression.text
+        return undefined
+      }
+      const visit = (node) => {
+        const method = ts.isCallExpression(node) ? methodOf(node.expression) : undefined
+        if (method && RAW_TIME_METHODS.has(method)) {
           const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
-          problems.push({ line: line + 1, method: node.expression.name.text })
+          problems.push({ line: line + 1, method })
         }
         node.forEachChild(visit)
       }

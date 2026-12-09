@@ -11,6 +11,7 @@ import {
 } from '@saas/ui'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useState } from 'react'
+import { modelKindLabel, pricingModeLabel } from '../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
@@ -19,7 +20,7 @@ import {
 } from '../../features/admin/list.ts'
 import { isStepUpCancelled, type StepUpCancelled } from '../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../features/admin/step-up/step-up-provider.tsx'
-import { AdminPage, adminTableLabels } from '../../features/admin/ui.tsx'
+import { AdminLabelBadge, AdminPage, adminTableLabels } from '../../features/admin/ui.tsx'
 import {
   type FallbackDraft,
   FallbacksEditor,
@@ -308,9 +309,17 @@ function Models() {
               </a>
             ),
           },
-          { id: 'kind', header: m.admin_type(), cell: (row) => row.kind },
+          {
+            id: 'kind',
+            header: m.admin_type(),
+            cell: (row) => <AdminLabelBadge label={modelKindLabel(row.kind)} />,
+          },
           { id: 'provider', header: m.admin_provider(), cell: (row) => row.provider },
-          { id: 'pricing', header: m.admin_pricing(), cell: (row) => String(row.pricing.mode) },
+          {
+            id: 'pricing',
+            header: m.admin_pricing(),
+            cell: (row) => <AdminLabelBadge label={pricingModeLabel(String(row.pricing.mode))} />,
+          },
           { id: 'sort', header: m.admin_sort(), cell: (row) => row.sort },
           {
             id: 'enabled',

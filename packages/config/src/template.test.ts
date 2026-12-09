@@ -411,7 +411,7 @@ describe('defineTemplateConfig', () => {
       stepUpMinutes: 10,
       timeZone: 'UTC',
     })
-    for (const timeZone of ['', 'Mars/Base', 'GMT+99'])
+    for (const timeZone of ['', 'Mars/Base', 'GMT+99', '+01:00', '-0500'])
       expect(() => defineTemplateConfig({ app, admin: { timeZone } })).toThrow(/admin\.timeZone/)
   })
 

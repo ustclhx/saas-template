@@ -16,6 +16,7 @@ import {
   StepUpRescueBanner,
   StepUpVerifiedChip,
 } from '../../features/admin/step-up/step-up-provider.tsx'
+import { applyAdminReferenceTime } from '../../features/admin/time.ts'
 import { signOut as signOutClient } from '../../features/auth/auth-client.ts'
 import { useSignedInHint } from '../../features/i18n/signed-in.ts'
 import { m } from '../../paraglide-admin/messages.js'
@@ -28,6 +29,7 @@ export const Route = createFileRoute('/admin')({
   beforeLoad: async () => {
     const admin = await getAdminViewer()
     applyAdminLocale(admin.locale)
+    applyAdminReferenceTime(admin.now)
     return { admin }
   },
   // 顶部验证状态、救援警示与导航计数；读取失败时降级为不显示，不影响后台页面
@@ -51,6 +53,7 @@ function AdminLayout() {
   const { admin } = Route.useRouteContext()
   // 水合时路由上下文来自服务端，不一定重新执行 beforeLoad：渲染前再设置一次（相同时不做事）
   applyAdminLocale(admin.locale)
+  applyAdminReferenceTime(admin.now)
   useAdminDocumentLang()
   const isLoading = useRouterState({ select: (state) => state.isLoading })
   const { stepUp, navCounts } = Route.useLoaderData()

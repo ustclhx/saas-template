@@ -1,7 +1,11 @@
 import { Button, DataTable } from '@saas/ui'
 import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
-import { providerName, webhookStatusLabel } from '../../../features/admin/labels.ts'
+import {
+  providerName,
+  webhookEventLabel,
+  webhookStatusLabel,
+} from '../../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
@@ -10,7 +14,8 @@ import {
   offsetOfPage,
   sortOfTable,
 } from '../../../features/admin/list.ts'
-import { IdCell } from '../../../features/admin/list-cells.tsx'
+import { PayerCell } from '../../../features/admin/list-cells.tsx'
+import { RecordDetails } from '../../../features/admin/record-details.tsx'
 import { isStepUpCancelled } from '../../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../../features/admin/step-up/step-up-provider.tsx'
 import {
@@ -74,7 +79,7 @@ function Webhooks() {
           {
             id: 'payer',
             header: m.admin_list_payer(),
-            cell: (row) => <span className="break-all">{row.payerEmail ?? '—'}</span>,
+            cell: (row) => <PayerCell email={row.payerEmail} workspaceId={row.payerWorkspaceId} />,
           },
           {
             id: 'time',
@@ -84,11 +89,11 @@ function Webhooks() {
             cell: (row) => formatDateTime(row.receivedAt),
           },
           { id: 'provider', header: m.admin_provider(), cell: (row) => providerName(row.provider) },
-          // 事件类型是支付平台自己的事件名（如 checkout.session.completed），照原样以等宽字显示
+          // 平台事件名（如 checkout.session.completed）按含义显示，原名在详情里
           {
             id: 'type',
-            header: m.admin_type(),
-            cell: (row) => <span className="font-mono text-caption">{row.type}</span>,
+            header: m.admin_event(),
+            cell: (row) => <AdminLabelBadge label={webhookEventLabel(row.type)} />,
           },
           {
             id: 'status',
@@ -119,10 +124,48 @@ function Webhooks() {
               ),
           },
           {
-            id: 'ids',
-            header: m.admin_list_ids(),
-            hideOnMobile: true,
-            cell: (row) => <IdCell ids={[row.providerEventId, row.id]} />,
+            id: 'details',
+            header: m.admin_details(),
+            cell: (row) => (
+              <RecordDetails
+                title={`${webhookEventLabel(row.type).text} · ${formatDateTime(row.receivedAt)}`}
+                items={[
+                  {
+                    label: m.admin_list_payer(),
+                    value: <PayerCell email={row.payerEmail} workspaceId={row.payerWorkspaceId} />,
+                  },
+                  { label: m.admin_list_received_at(), value: formatDateTime(row.receivedAt) },
+                  { label: m.admin_list_processed_at(), value: formatDateTime(row.processedAt) },
+                  { label: m.admin_provider(), value: providerName(row.provider) },
+                  {
+                    label: m.admin_event(),
+                    value: <AdminLabelBadge label={webhookEventLabel(row.type)} />,
+                  },
+                  { label: m.admin_list_event_name(), value: row.type, code: true },
+                  {
+                    label: m.admin_status(),
+                    value: <AdminLabelBadge label={webhookStatusLabel(row.status)} />,
+                  },
+                  { label: m.admin_attempts_label(), value: row.attempts },
+                  ...(row.error ? [{ label: m.admin_list_error(), value: row.error }] : []),
+                  { label: m.admin_list_record_id(), value: row.id, code: true },
+                  {
+                    label: m.admin_list_provider_event_id(),
+                    value: row.providerEventId,
+                    code: true,
+                  },
+                  ...(row.payerWorkspaceId
+                    ? [
+                        {
+                          label: m.admin_list_workspace_id(),
+                          value: row.payerWorkspaceId,
+                          code: true,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            ),
           },
         ]}
         page={adminListPage(search.offset, data)}

@@ -725,6 +725,8 @@ export function resolveSeoLinking(input: SeoLinkingInput | undefined): SeoLinkin
 /** 合并用户配置与默认值；数组整体替换，不与默认值合并。 */
 function isTimeZone(value: unknown): value is string {
   if (typeof value !== 'string' || !value) return false
+  // 新版 Intl 也接受「+01:00」这类固定偏移，但它不随夏令时变化，后台时区只收 IANA 名称
+  if (/^[+-]\d/.test(value)) return false
   try {
     new Intl.DateTimeFormat('en', { timeZone: value })
     return true

@@ -222,7 +222,7 @@ test('后台文案中英文的文件与键要一一对应，只有 en 与 zh', (
 
 test('后台页面不许直接用 toISOString / toLocaleString 显示时间，报错指向 formatDateTime', () => {
   const root = project({
-    'apps/web/src/routes/admin/audit.tsx': `${ADMIN_M}import { Row } from '../../features/billing/admin-row.tsx'\nexport const a = (d) => d.toISOString()\n`,
+    'apps/web/src/routes/admin/audit.tsx': `${ADMIN_M}import { Row } from '../../features/billing/admin-row.tsx'\nexport const a = (d) => d.toISOString()\nexport const e = (d) => d['toISOString']()\nexport const f = (d) => d[\`toLocaleString\`]()\nexport const g = (d) => d[key]()\n`,
     'apps/web/src/features/billing/admin-row.tsx':
       'export const Row = ({ at }) => <td>{at.toLocaleString()}</td>\n',
     // 后台闭包里的 .ts 模块（接口返回、提交转换）不算显示
@@ -232,8 +232,11 @@ test('后台页面不许直接用 toISOString / toLocaleString 显示时间，�
     'apps/web/src/routes/app/usage.tsx': 'export const c = (d) => d.toLocaleString()\n',
   })
   const problems = checkAdminTimes(root)
-  assert.equal(problems.length, 3, problems.join('\n'))
+  assert.equal(problems.length, 5, problems.join('\n'))
   assert.ok(problems.some((p) => p.startsWith('apps/web/src/routes/admin/audit.tsx:3:')))
+  // 方括号字符串访问同样拦；变量下标认不出方法名，不报
+  assert.ok(problems.some((p) => p.startsWith('apps/web/src/routes/admin/audit.tsx:4:')))
+  assert.ok(problems.some((p) => p.startsWith('apps/web/src/routes/admin/audit.tsx:5:')))
   assert.ok(problems.some((p) => p.startsWith('apps/web/src/features/billing/admin-row.tsx:1:')))
   assert.ok(problems.some((p) => p.startsWith('plugins/demo/routes/admin/demo.tsx:1:')))
   assert.ok(problems.every((p) => p.includes('formatDateTime')))

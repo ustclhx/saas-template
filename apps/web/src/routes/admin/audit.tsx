@@ -2,11 +2,7 @@ import { DataTable } from '@saas/ui'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { getAdminAuditLogs } from '../../features/admin/audit.functions.ts'
-import {
-  auditActionLabel,
-  auditActionOptions,
-  auditTargetLabel,
-} from '../../features/admin/labels.ts'
+import { auditActionLabel, auditTargetLabel } from '../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
@@ -77,7 +73,11 @@ function Audit() {
               cell: ({ log }) =>
                 log.targetType || log.targetId ? (
                   <span className="grid gap-0.5">
-                    {log.targetType ? <span>{auditTargetLabel(log.targetType).text}</span> : null}
+                    {log.targetType ? (
+                      <span>
+                        <AdminLabelBadge label={auditTargetLabel(log.targetType)} />
+                      </span>
+                    ) : null}
                     {log.targetId ? <IdCell ids={[log.targetId]} /> : null}
                   </span>
                 ) : (
@@ -117,11 +117,11 @@ function Audit() {
               placeholder: m.admin_user_id_or_email_actual_admin_id(),
             },
             { id: 'workspaceId', label: m.admin_workspace_id() },
+            // 按完整动作名精确筛：带渠道、任务名的动作与项目自定义动作也能筛，原名在列表徽标的悬停提示里
             {
               id: 'action',
               label: m.admin_action(),
-              type: 'select',
-              options: [{ value: '', label: m.admin_all() }, ...auditActionOptions()],
+              placeholder: m.admin_list_audit_action_placeholder(),
             },
             { id: 'from', label: m.admin_from_utc(), placeholder: 'YYYY-MM-DD' },
             { id: 'to', label: m.admin_to_utc(), placeholder: 'YYYY-MM-DD' },

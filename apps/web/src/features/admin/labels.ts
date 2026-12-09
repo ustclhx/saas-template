@@ -106,6 +106,57 @@ const PRICING_MODE: Table = {
 export const pricingModeLabel = (value: string, options?: LabelOptions) =>
   lookup(PRICING_MODE, value, options)
 
+/** 模型类型（文本 / 图片 / 视频） */
+const MODEL_KIND: Table = {
+  text: [m.admin_label_model_text, 'blue'],
+  image: [m.admin_label_model_image, 'violet'],
+  video: [m.admin_label_model_video, 'teal'],
+}
+export const modelKindLabel = (value: string, options?: LabelOptions) =>
+  lookup(MODEL_KIND, value, options)
+
+/** 套餐类型（订阅 / 积分包） */
+const PLAN_TYPE: Table = {
+  subscription: [m.admin_label_plan_subscription, 'violet'],
+  credit_pack: [m.admin_label_plan_credit_pack, 'blue'],
+}
+export const planTypeLabel = (value: string, options?: LabelOptions) =>
+  lookup(PLAN_TYPE, value, options)
+
+/**
+ * 支付平台的回调事件名（Stripe 小写点分、PayPal 大写点分）按含义归类；原事件名放在详情里。
+ * 认不出的显示「其他事件」，原名进悬停提示。
+ */
+const WEBHOOK_EVENT: Table = {
+  'checkout.session.completed': [m.admin_label_event_checkout_completed, 'green'],
+  'checkout.session.async_payment_succeeded': [
+    m.admin_label_event_async_payment_succeeded,
+    'green',
+  ],
+  'CHECKOUT.ORDER.APPROVED': [m.admin_label_event_order_approved, 'blue'],
+  'PAYMENT.CAPTURE.COMPLETED': [m.admin_label_event_capture_completed, 'green'],
+  'invoice.paid': [m.admin_label_event_renewal_paid, 'green'],
+  'PAYMENT.SALE.COMPLETED': [m.admin_label_event_renewal_paid, 'green'],
+  'invoice.payment_failed': [m.admin_label_event_renewal_failed, 'red'],
+  'BILLING.SUBSCRIPTION.PAYMENT.FAILED': [m.admin_label_event_renewal_failed, 'red'],
+  'customer.subscription.created': [m.admin_label_event_subscription_started, 'violet'],
+  'BILLING.SUBSCRIPTION.ACTIVATED': [m.admin_label_event_subscription_started, 'violet'],
+  'customer.subscription.updated': [m.admin_label_event_subscription_updated, 'gray'],
+  'BILLING.SUBSCRIPTION.UPDATED': [m.admin_label_event_subscription_updated, 'gray'],
+  'customer.subscription.deleted': [m.admin_label_event_subscription_canceled, 'gray'],
+  'BILLING.SUBSCRIPTION.CANCELLED': [m.admin_label_event_subscription_canceled, 'gray'],
+  'BILLING.SUBSCRIPTION.EXPIRED': [m.admin_label_event_subscription_expired, 'gray'],
+  'BILLING.SUBSCRIPTION.SUSPENDED': [m.admin_label_event_subscription_suspended, 'amber'],
+  'charge.refunded': [m.admin_label_event_refunded, 'amber'],
+  'PAYMENT.CAPTURE.REFUNDED': [m.admin_label_event_refunded, 'amber'],
+  'PAYMENT.SALE.REFUNDED': [m.admin_label_event_refunded, 'amber'],
+  'charge.dispute.created': [m.admin_label_event_dispute_created, 'red'],
+  'CUSTOMER.DISPUTE.CREATED': [m.admin_label_event_dispute_created, 'red'],
+  'customer.created': [m.admin_label_event_customer_created, 'gray'],
+}
+export const webhookEventLabel = (value: string, options?: LabelOptions) =>
+  lookup(WEBHOOK_EVENT, value, options, m.admin_label_event_other)
+
 const CREDIT_SOURCE: Table = {
   subscription: [m.admin_label_credit_source_subscription, 'violet'],
   purchase: [m.admin_label_credit_source_purchase, 'blue'],
@@ -295,16 +346,13 @@ const AUDIT_ACTION_PATTERNS: readonly (readonly [RegExp, Message, BadgeColor])[]
   [/^operations\.uncertain\.[\w-]+$/, m.admin_label_action_operations_uncertain, 'amber'],
 ]
 
-/** 操作记录「动作」筛选的选项：认得出的动作名，按文字排序 */
-export function auditActionOptions(): { value: string; label: string }[] {
-  return Object.entries(AUDIT_ACTION)
-    .map(([value, [text]]) => ({ value, label: text() }))
-    .sort((a, b) => a.label.localeCompare(b.label))
-}
-
+/**
+ * 操作记录的动作：认得出的显示人话。`code` 总是原动作名（悬停可见）：「动作」筛选按完整动作名精确匹配，
+ * 带变量的动作（渠道、任务名）和项目自定义动作只能照原名筛，管理员从这里看到要填的值。
+ */
 export function auditActionLabel(value: string): AdminLabel {
-  if (Object.hasOwn(AUDIT_ACTION, value)) return lookup(AUDIT_ACTION, value)
+  if (Object.hasOwn(AUDIT_ACTION, value)) return { ...lookup(AUDIT_ACTION, value), code: value }
   const pattern = AUDIT_ACTION_PATTERNS.find(([re]) => re.test(value))
-  if (pattern) return { text: pattern[1](), color: pattern[2] }
+  if (pattern) return { text: pattern[1](), color: pattern[2], code: value }
   return lookup({}, value, {}, m.admin_label_action_other)
 }

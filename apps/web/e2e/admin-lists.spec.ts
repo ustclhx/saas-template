@@ -15,8 +15,9 @@ import {
 import { stubTurnstile } from './turnstile.ts'
 
 /**
- * 后台列表与文字（admin-charts-console 任务 6.1–6.5）：付款人邮箱搜索、表头排序、导出下载；
- * 操作记录、付款、积分页不出现程序枚举值和 ISO 时间；手机宽度的用户列表不截列。
+ * 后台列表与文字（admin-charts-console 任务 6.1–6.5）：付款人邮箱搜索、表头排序、导出下载、
+ * 编号在每行的详情面板里；操作记录、付款、积分页不出现程序枚举值和 ISO 时间；手机宽度的列表不截列、
+ * 详情面板能打开。
  */
 
 /** 后台时间「MM-DD HH:mm」（跨年带年份） */
@@ -112,6 +113,20 @@ test('付款列表按邮箱搜索、按金额排序并导出表格，操作记�
     await expect(page).toHaveURL(/sort=amount\.asc/)
     await expect(rows.first()).toContainText('$9.00')
 
+    // 编号不在列表里，在这一行的详情面板里：本地付款编号与空间编号
+    await expect(table).not.toContainText(fixture.payments[1] ?? '')
+    await rows.first().getByRole('button', { name: fixture.payerEmail }).click()
+    const panel = page.getByRole('dialog', { name: fixture.payerEmail })
+    await expect(panel).toContainText(
+      `${adminMessage('admin_list_record_id')}${fixture.payments[1]}`,
+    )
+    await expect(panel).toContainText(
+      `${adminMessage('admin_list_workspace_id')}${fixture.payerWorkspace}`,
+    )
+    await expect(panel).toContainText(adminMessage('admin_label_kind_one_time'))
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+
     // 导出：按当前搜索与排序下载，带 BOM，写一条操作记录
     const downloading = page.waitForEvent('download')
     await page.getByRole('button', { name: adminMessage('admin_list_export'), exact: true }).click()
@@ -162,7 +177,7 @@ test('付款列表按邮箱搜索、按金额排序并导出表格，操作记�
   }
 })
 
-test('手机宽度的用户列表隐藏编号列，邮箱与注册时间完整，其余列可横向滑动', async ({ page }) => {
+test('手机宽度的用户列表隐藏编号列、其余列可横向滑动，付款详情能打开', async ({ page }) => {
   test.slow()
   await page.setViewportSize({ width: 390, height: 844 })
   const fixture = await adminWithPayments(page)
@@ -186,6 +201,21 @@ test('手机宽度的用户列表隐藏编号列，邮箱与注册时间完整�
     await expect(
       page.getByRole('button', { name: adminMessage('admin_list_export'), exact: true }),
     ).toBeVisible()
+
+    // 付款列表在手机上同样能打开详情看到编号，面板不超出屏幕
+    await page.goto(`/admin/billing?q=${encodeURIComponent(fixture.payerEmail)}`)
+    await hydrated(page)
+    const payments = page.getByRole('table', { name: adminMessage('admin_payments') })
+    const details = payments
+      .locator('tbody tr')
+      .first()
+      .getByRole('button', { name: fixture.payerEmail })
+    await details.scrollIntoViewIfNeeded()
+    await details.click()
+    const panel = page.getByRole('dialog', { name: fixture.payerEmail })
+    await expect(panel).toContainText(fixture.payerWorkspace)
+    const box = await panel.boundingBox()
+    expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true)
   } finally {
     await fixture.cleanup()
   }

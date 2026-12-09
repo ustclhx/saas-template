@@ -15,7 +15,8 @@ import {
   offsetOfPage,
   sortOfTable,
 } from '../../../features/admin/list.ts'
-import { IdCell, PayerCell } from '../../../features/admin/list-cells.tsx'
+import { PayerCell } from '../../../features/admin/list-cells.tsx'
+import { RecordDetails } from '../../../features/admin/record-details.tsx'
 import {
   AdminLabelBadge,
   AdminPage,
@@ -94,6 +95,7 @@ function BillingAdmin() {
           {
             id: 'refunded',
             header: m.admin_refunded(),
+            sortKey: 'refunded',
             className: 'whitespace-nowrap',
             cell: (row) =>
               row.refundedAmount ? adminMoney(row.refundedAmount, row.currency) : '—',
@@ -110,10 +112,56 @@ function BillingAdmin() {
           },
           { id: 'provider', header: m.admin_provider(), cell: (row) => providerName(row.provider) },
           {
-            id: 'ids',
-            header: m.admin_list_ids(),
-            hideOnMobile: true,
-            cell: (row) => <IdCell ids={[row.id, row.workspaceId]} />,
+            id: 'details',
+            header: m.admin_details(),
+            cell: (row) => (
+              <RecordDetails
+                title={`${row.payerEmail ?? '—'} · ${adminMoney(row.amount, row.currency)}`}
+                items={[
+                  {
+                    label: m.admin_list_payer(),
+                    value: <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
+                  },
+                  { label: m.admin_paid_at(), value: formatDateTime(row.paidAt) },
+                  {
+                    label: m.admin_payment_amount(),
+                    value: adminMoney(row.amount, row.currency),
+                  },
+                  {
+                    label: m.admin_refunded(),
+                    value: adminMoney(row.refundedAmount, row.currency),
+                  },
+                  {
+                    label: m.admin_status(),
+                    value: <AdminLabelBadge label={paymentStatusLabel(row.status)} />,
+                  },
+                  {
+                    label: m.admin_kind(),
+                    value: <AdminLabelBadge label={paymentKindLabel(row.kind)} />,
+                  },
+                  { label: m.admin_provider(), value: providerName(row.provider) },
+                  { label: m.admin_list_record_id(), value: row.id, code: true },
+                  { label: m.admin_list_workspace_id(), value: row.workspaceId, code: true },
+                  {
+                    label: m.admin_list_provider_payment_id(),
+                    value: row.providerPaymentId,
+                    code: true,
+                  },
+                  ...(row.purchaseId
+                    ? [{ label: m.admin_list_purchase_id(), value: row.purchaseId, code: true }]
+                    : []),
+                  ...(row.subscriptionId
+                    ? [
+                        {
+                          label: m.admin_list_subscription_id(),
+                          value: row.subscriptionId,
+                          code: true,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            ),
           },
         ]}
         page={adminListPage(search.offset, data)}

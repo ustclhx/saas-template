@@ -41,4 +41,6 @@ export const getAdminViewer = createServerFn({ method: 'GET' })
     email: context.admin.email,
     // 与本次请求的服务端渲染用同一解析（首屏与浏览器端一致）；浏览器端按它显示后台语言
     locale: resolveAdminLocale(getRequest().headers),
+    // 后台时间「今年不带年份」的参照时刻：浏览器端水合与之后的渲染都用它，跨年那一刻与服务端渲染一致
+    now: Date.now(),
   }))

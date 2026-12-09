@@ -11,7 +11,7 @@ import {
   webhookEvent,
 } from '@saas/db'
 import { type AnyColumn, and, asc, desc, eq, ilike, inArray, or, type SQL, sql } from 'drizzle-orm'
-import { ADMIN_PAGE_SIZE, type AdminSort } from '../admin/list.ts'
+import { ADMIN_PAGE_SIZE, type AdminSort, type AdminSortKey } from '../admin/list.ts'
 
 export interface BillingListInput {
   offset: number
@@ -50,31 +50,38 @@ const paymentPayerEmail = sql<string | null>`coalesce(
     where "pu"."id" = "payment"."purchase_id"),
   ${ownerEmail('payment')})`
 
-/** 搜索条件：编号精确匹配本地 ID、空间或平台订单号，其余按付款人邮箱包含匹配 */
+/**
+ * 搜索条件：编号精确匹配本地编号（含关联记录的本地编号）、空间或平台编号，其余按付款人邮箱包含匹配。
+ * `ids` 的第一个是本条记录的编号。
+ */
 function searchWhere(
   q: string | undefined,
-  columns: { id: AnyColumn; workspaceId: AnyColumn; providerId?: AnyColumn; email: SQL },
+  columns: { ids: AnyColumn[]; workspaceId: AnyColumn; providerIds?: AnyColumn[]; email: SQL },
 ): SQL | undefined {
   const text = q?.trim()
   if (!text) return undefined
   return or(
-    ...(UUID.test(text) ? [eq(columns.id, text), eq(columns.workspaceId, text)] : []),
-    ...(columns.providerId ? [eq(columns.providerId, text)] : []),
+    ...(UUID.test(text)
+      ? [...columns.ids.map((id) => eq(id, text)), eq(columns.workspaceId, text)]
+      : []),
+    ...(columns.providerIds ?? []).map((id) => eq(id, text)),
     ilike(columns.email, contains(text)),
   )
 }
 
-/** 排序：时间或金额（列表上显示的那个金额），同值再按编号，保证分页稳定 */
+/**
+ * 排序：按被点击的列（`time` 为列表的主时间列，其余见 ADMIN_SORT_KEYS），列表没有的键按主时间排；
+ * 同值再按编号，保证分页稳定。空值排在最后。
+ */
 function orderOf(
   sort: AdminSort | undefined,
-  time: AnyColumn,
+  columns: { time: AnyColumn } & Partial<Record<Exclude<AdminSortKey, 'time'>, AnyColumn | SQL>>,
   id: AnyColumn,
-  amount?: AnyColumn | SQL,
 ) {
-  const [key, direction] = (sort ?? 'time.desc').split('.') as ['time' | 'amount', 'asc' | 'desc']
-  const by = direction === 'asc' ? asc : desc
-  const column = key === 'amount' && amount ? amount : time
-  return [by(column), by(id)]
+  const [key, direction] = (sort ?? 'time.desc').split('.') as [AdminSortKey, 'asc' | 'desc']
+  const column = columns[key] ?? columns.time
+  const order = direction === 'asc' ? sql`${column} asc nulls last` : sql`${column} desc nulls last`
+  return [order, direction === 'asc' ? asc(id) : desc(id)]
 }
 
 export async function listAdminPayments(
@@ -96,6 +103,9 @@ export async function listAdminPayments(
       payerEmail: paymentPayerEmail,
       paidAt: payment.paidAt,
       createdAt: payment.createdAt,
+      providerPaymentId: payment.providerPaymentId,
+      purchaseId: payment.purchaseId,
+      subscriptionId: payment.subscriptionId,
     })
     // biome-ignore lint/plugin: Fresh platform-admin middleware authorizes bounded cross-workspace billing reads.
     .from(payment)
@@ -104,14 +114,20 @@ export async function listAdminPayments(
         data.workspaceId ? eq(payment.workspaceId, data.workspaceId) : undefined,
         data.status ? eq(payment.status, data.status) : undefined,
         searchWhere(data.q, {
-          id: payment.id,
+          ids: [payment.id],
           workspaceId: payment.workspaceId,
-          providerId: payment.providerPaymentId,
+          providerIds: [payment.providerPaymentId],
           email: paymentPayerEmail,
         }),
       ),
     )
-    .orderBy(...orderOf(data.sort, payment.paidAt, payment.id, payment.amount))
+    .orderBy(
+      ...orderOf(
+        data.sort,
+        { time: payment.paidAt, amount: payment.amount, refunded: payment.refundedAmount },
+        payment.id,
+      ),
+    )
     .limit(limitOf(data) + 1)
     .offset(data.offset)
   return pageResult(rows, limitOf(data))
@@ -135,6 +151,7 @@ export async function listAdminSubscriptions(
       currency: planPrice.currency,
       payerEmail: email,
       createdAt: subscription.createdAt,
+      providerSubscriptionId: subscription.providerSubscriptionId,
     })
     // biome-ignore lint/plugin: Fresh platform-admin middleware authorizes bounded cross-workspace billing reads, including overlapping subscriptions.
     .from(subscription)
@@ -144,14 +161,25 @@ export async function listAdminSubscriptions(
         data.workspaceId ? eq(subscription.workspaceId, data.workspaceId) : undefined,
         data.status ? eq(subscription.status, data.status) : undefined,
         searchWhere(data.q, {
-          id: subscription.id,
+          ids: [subscription.id],
           workspaceId: subscription.workspaceId,
-          providerId: subscription.providerSubscriptionId,
+          providerIds: [subscription.providerSubscriptionId],
           email,
         }),
       ),
     )
-    .orderBy(...orderOf(data.sort, subscription.createdAt, subscription.id, planPrice.amount))
+    .orderBy(
+      ...orderOf(
+        data.sort,
+        {
+          time: subscription.createdAt,
+          amount: planPrice.amount,
+          start: subscription.currentPeriodStart,
+          end: subscription.currentPeriodEnd,
+        },
+        subscription.id,
+      ),
+    )
     .limit(limitOf(data) + 1)
     .offset(data.offset)
   return pageResult(rows, limitOf(data))
@@ -172,6 +200,7 @@ export async function listAdminPurchases(
       paidAt: purchase.paidAt,
       payerEmail: user.email,
       createdAt: purchase.createdAt,
+      providerOrderId: purchase.providerOrderId,
     })
     // biome-ignore lint/plugin: Fresh platform-admin middleware authorizes bounded cross-workspace billing reads.
     .from(purchase)
@@ -181,41 +210,59 @@ export async function listAdminPurchases(
         data.workspaceId ? eq(purchase.workspaceId, data.workspaceId) : undefined,
         data.status ? eq(purchase.status, data.status) : undefined,
         searchWhere(data.q, {
-          id: purchase.id,
+          ids: [purchase.id],
           workspaceId: purchase.workspaceId,
-          providerId: purchase.providerOrderId,
+          providerIds: [purchase.providerOrderId],
           email: sql`${user.email}`,
         }),
       ),
     )
-    .orderBy(...orderOf(data.sort, purchase.createdAt, purchase.id, purchase.amount))
+    .orderBy(
+      ...orderOf(
+        data.sort,
+        { time: purchase.createdAt, amount: purchase.amount, paid: purchase.paidAt },
+        purchase.id,
+      ),
+    )
     .limit(limit + 1)
     .offset(data.offset)
   return pageResult(rows, limit)
 }
 
 /**
- * 回调的付款人邮箱：载荷里出现的平台编号（付款、订单、订阅）对上本地账务后取付款人，口径同各订单列表。
- * 只展开本页回调载荷里的字符串值，再按 (provider, 平台编号) 唯一索引查，不扫账务表。
+ * 回调载荷里可能是平台编号的值：所有字符串值，加上关联链接（`links` 里 rel 为 up 的 href）路径的最后一段。
+ * PayPal 退款回调只在 `resource.links` 的 up 链接里带付款编号（同 packages/billing 的 PayPal 适配器
+ * linkedId 的关联规则），直接比整串匹配不上。付款人显示、按空间筛选与搜索都用这一组编号。
+ */
+const webhookPayloadIds = sql`(
+    select value #>> '{}' from jsonb_path_query("webhook_event"."payload", 'strict $.**') as value
+      where jsonb_typeof(value) = 'string'
+    union
+    select regexp_replace(value #>> '{}', '^.*/', '')
+      from jsonb_path_query("webhook_event"."payload", 'lax $.**.links ? (@.rel == "up").href') as value
+      where jsonb_typeof(value) = 'string'
+  )`
+
+/**
+ * 回调的付款人：载荷里出现的平台编号（付款、订单、订阅）对上本地账务后取付款人邮箱与空间，口径同各订单列表。
+ * 只展开本页回调载荷，再按 (provider, 平台编号) 唯一索引查，不扫账务表。
  * 列名全部写明表名（同 ownerEmail 的说明）。
  */
-const webhookPayerEmail = sql<string | null>`(
-  with ids as (
-    select value #>> '{}' as id from jsonb_path_query("webhook_event"."payload", 'strict $.**') as value
-    where jsonb_typeof(value) = 'string'
-  )
-  select email from (
-    select ${paymentPayerEmail} as email, 1 as rank from "payment"
+const webhookPayer = sql<{ email: string | null; workspaceId: string } | null>`(
+  select jsonb_build_object('email', email, 'workspaceId', workspace_id) from (
+    select ${paymentPayerEmail} as email, "payment"."workspace_id", 1 as rank from "payment"
       where "payment"."provider" = "webhook_event"."provider"
-        and "payment"."provider_payment_id" in (select id from ids)
+        and "payment"."provider_payment_id" in ${webhookPayloadIds}
     union all
-    select "wp_u"."email", 2 from "purchase" "wp" join "user" "wp_u" on "wp_u"."id" = "wp"."user_id"
-      where "wp"."provider" = "webhook_event"."provider" and "wp"."provider_order_id" in (select id from ids)
+    select "wp_u"."email", "wp"."workspace_id", 2 from "purchase" "wp"
+      join "user" "wp_u" on "wp_u"."id" = "wp"."user_id"
+      where "wp"."provider" = "webhook_event"."provider"
+        and "wp"."provider_order_id" in ${webhookPayloadIds}
     union all
-    select ${ownerEmail('subscription')}, 3 from "subscription"
+    select ${ownerEmail('subscription')}, "subscription"."workspace_id", 3 from "subscription"
       where "subscription"."provider" = "webhook_event"."provider"
-        and "subscription"."provider_subscription_id" in (select id from ids)
-  ) found where email is not null order by rank limit 1)`
+        and "subscription"."provider_subscription_id" in ${webhookPayloadIds}
+  ) found order by email is null, rank limit 1)`
 
 /**
  * 回调表没有空间列：按已验证载荷中的结账元数据或本地账务的平台 ID 关联，筛选先于分页。
@@ -230,8 +277,7 @@ export async function listAdminWebhooks(db: Database, data: BillingListInput) {
       | typeof subscription.providerSubscriptionId
       | typeof payment.providerPaymentId
       | typeof purchase.providerOrderId,
-  ) =>
-    sql`jsonb_path_exists(${webhookEvent.payload}, '$.** ? (@ == $id)', jsonb_build_object('id', ${id}))`
+  ) => sql`${id} in ${webhookPayloadIds}`
   const association = workspace
     ? sql`(
     jsonb_path_exists(${webhookEvent.payload}, '$.**.workspaceId ? (@ == $id)', jsonb_build_object('id', ${workspace}::text))
@@ -254,8 +300,7 @@ export async function listAdminWebhooks(db: Database, data: BillingListInput) {
       select ${subscription.provider}, ${subscription.providerSubscriptionId} from ${subscription}
         where ${subscription.providerSubscriptionId} = ${q} or ${subscription.id}::text = ${q}
           or ${ilike(ownerEmail('subscription'), contains(q))}
-    ) x where x.provider = ${webhookEvent.provider}
-      and jsonb_path_exists(${webhookEvent.payload}, '$.** ? (@ == $id)', jsonb_build_object('id', x.provider_id)))`
+    ) x where x.provider = ${webhookEvent.provider} and x.provider_id in ${webhookPayloadIds})`
       : undefined
   const rows = await db
     .select({
@@ -266,7 +311,9 @@ export async function listAdminWebhooks(db: Database, data: BillingListInput) {
       status: webhookEvent.status,
       attempts: webhookEvent.attempts,
       receivedAt: webhookEvent.receivedAt,
-      payerEmail: webhookPayerEmail,
+      processedAt: webhookEvent.processedAt,
+      error: webhookEvent.error,
+      payer: webhookPayer,
     })
     .from(webhookEvent)
     .where(
@@ -274,10 +321,18 @@ export async function listAdminWebhooks(db: Database, data: BillingListInput) {
         ? or(association, record, eq(webhookEvent.providerEventId, q))
         : association,
     )
-    .orderBy(...orderOf(data.sort, webhookEvent.receivedAt, webhookEvent.id))
+    .orderBy(...orderOf(data.sort, { time: webhookEvent.receivedAt }, webhookEvent.id))
     .limit(limitOf(data) + 1)
     .offset(data.offset)
-  return pageResult(rows, limitOf(data))
+  const page = pageResult(rows, limitOf(data))
+  return {
+    ...page,
+    rows: page.rows.map(({ payer, ...row }) => ({
+      ...row,
+      payerEmail: payer?.email ?? null,
+      payerWorkspaceId: payer?.workspaceId ?? null,
+    })),
+  }
 }
 
 export async function listAdminRefunds(
@@ -298,6 +353,7 @@ export async function listAdminRefunds(
       reviewerId: refundRequest.reviewerId,
       providerRefundId: refundRequest.providerRefundId,
       paymentId: payment.id,
+      providerPaymentId: payment.providerPaymentId,
       provider: payment.provider,
       currency: payment.currency,
       paymentAmount: payment.amount,
@@ -319,9 +375,9 @@ export async function listAdminRefunds(
         data.workspaceId ? eq(refundRequest.workspaceId, data.workspaceId) : undefined,
         data.status ? eq(refundRequest.status, data.status) : undefined,
         searchWhere(data.q, {
-          id: refundRequest.id,
+          ids: [refundRequest.id, payment.id],
           workspaceId: refundRequest.workspaceId,
-          providerId: payment.providerPaymentId,
+          providerIds: [payment.providerPaymentId, refundRequest.providerRefundId],
           email: paymentPayerEmail,
         }),
       ),
@@ -330,9 +386,11 @@ export async function listAdminRefunds(
     .orderBy(
       ...orderOf(
         data.sort,
-        refundRequest.createdAt,
+        {
+          time: refundRequest.createdAt,
+          amount: sql`coalesce(${refundRequest.approvedAmount}, ${refundRequest.requestedAmount}, ${payment.amount} - ${payment.refundedAmount})`,
+        },
         refundRequest.id,
-        sql`coalesce(${refundRequest.approvedAmount}, ${refundRequest.requestedAmount}, ${payment.amount} - ${payment.refundedAmount})`,
       ),
     )
     .limit(limitOf(data) + 1)

@@ -3,13 +3,15 @@ import { createFileRoute, notFound as featureNotFound, useRouter } from '@tansta
 import { useState } from 'react'
 import { providerName, refundStatusLabel } from '../../../features/admin/labels.ts'
 import {
-  ADMIN_SORTS,
   adminListPage,
   adminListSearch,
+  adminTableSort,
   filtersToSearch,
   offsetOfPage,
+  sortOfTable,
 } from '../../../features/admin/list.ts'
-import { IdCell, PayerCell } from '../../../features/admin/list-cells.tsx'
+import { PayerCell } from '../../../features/admin/list-cells.tsx'
+import { RecordDetails } from '../../../features/admin/record-details.tsx'
 import { isStepUpCancelled, type StepUpCancelled } from '../../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../../features/admin/step-up/step-up-provider.tsx'
 import {
@@ -58,24 +60,47 @@ function Refunds() {
         rows={rows}
         getRowId={(row) => row.id}
         columns={[
+          {
+            id: 'payer',
+            header: m.admin_list_payer(),
+            cell: (row) => <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
+          },
+          {
+            id: 'time',
+            header: m.admin_list_requested_at(),
+            sortKey: 'time',
+            className: 'whitespace-nowrap',
+            cell: (row) => formatDateTime(row.createdAt),
+          },
+          {
+            id: 'amount',
+            header: m.admin_list_refund_amount(),
+            sortKey: 'amount',
+            className: 'whitespace-nowrap',
+            cell: (row) => adminMoney(refundAmount(row), row.currency),
+          },
+          {
+            id: 'status',
+            header: m.admin_status(),
+            cell: (row) => <AdminLabelBadge label={refundStatusLabel(row.status)} />,
+          },
+          { id: 'provider', header: m.admin_provider(), cell: (row) => providerName(row.provider) },
+          // 审核与编号在详情面板里：待审核的申请从这里批准或拒绝
           { id: 'review', header: m.admin_refund_review(), cell: (row) => <Refund row={row} /> },
         ]}
         page={adminListPage(search.offset, { hasMore })}
+        sort={adminTableSort(search.sort)}
+        onSortChange={(sort) =>
+          void navigate({ search: { ...search, sort: sortOfTable(sort), offset: 0 } })
+        }
         filters={[
           {
             id: 'q',
             label: m.admin_list_search(),
             placeholder: m.admin_list_search_orders_placeholder(),
           },
-          {
-            // 每行是一张审核卡片、没有可点的表头，排序放在筛选里
-            id: 'sort',
-            label: m.admin_list_sort(),
-            type: 'select',
-            options: ADMIN_SORTS.map((value) => ({ value, label: sortLabel(value) })),
-          },
         ]}
-        filterValues={{ q: search.q, sort: search.sort ?? 'time.desc' }}
+        filterValues={{ q: search.q }}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }
@@ -84,8 +109,7 @@ function Refunds() {
             search: filtersToSearch(['q', 'status', 'sort'], {
               ...values,
               status: search.status ?? '',
-              // 默认排序不写进地址
-              sort: values.sort === 'time.desc' ? '' : (values.sort ?? ''),
+              sort: search.sort ?? '',
             }),
           })
         }
@@ -98,19 +122,10 @@ function Refunds() {
     </AdminPage>
   )
 }
-function sortLabel(sort: (typeof ADMIN_SORTS)[number]) {
-  switch (sort) {
-    case 'time.desc':
-      return m.admin_list_sort_time_desc()
-    case 'time.asc':
-      return m.admin_list_sort_time_asc()
-    case 'amount.desc':
-      return m.admin_list_sort_amount_desc()
-    case 'amount.asc':
-      return m.admin_list_sort_amount_asc()
-  }
-}
 type RefundRow = Awaited<ReturnType<typeof getAdminRefunds>>['rows'][number]
+/** 列表上的退款金额（与服务端金额排序同一口径）：已批准金额，其次申请金额，都没有时为剩余可退 */
+const refundAmount = (row: RefundRow) =>
+  row.approvedAmount ?? row.requestedAmount ?? row.remainingRefundable
 function Refund({ row }: { row: RefundRow }) {
   const router = useRouter()
   const [note, setNote] = useState('')
@@ -158,173 +173,191 @@ function Refund({ row }: { row: RefundRow }) {
     )
   }
   return (
-    <article aria-label={m.admin_refund({ id: row.id })} className="grid min-w-0 gap-3 py-2">
-      <h3 className="break-all font-semibold">
-        <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />
-      </h3>
-      <div className="grid gap-1 break-words text-body">
-        <p>
-          {formatDateTime(row.createdAt)} · {providerName(row.provider)} {m.admin_status_inline()}{' '}
-          <AdminLabelBadge label={refundStatusLabel(row.status)} />
-        </p>
-        <IdCell ids={[row.id, row.paymentId, row.workspaceId]} />
-        <p>
-          {m.admin_reason_label()} {row.reason}
-        </p>
-        <p>
-          {m.admin_requested()}{' '}
-          {row.requestedAmount === null
-            ? m.admin_full_remaining_payment()
-            : adminMoney(row.requestedAmount, row.currency)}{' '}
-          {m.admin_remaining_refundable()} {adminMoney(row.remainingRefundable, row.currency)}
-        </p>
-        <p>
-          {m.admin_approved()}{' '}
-          {row.approvedAmount === null
-            ? m.admin_none()
-            : adminMoney(row.approvedAmount, row.currency)}{' '}
-          {m.admin_review_note()} {row.reviewNote || m.admin_none()}
-        </p>
-        <p>
-          {m.admin_original_credits()} {row.originalCredits} {m.admin_remaining_credits()}{' '}
-          {row.remainingCredits}
-        </p>
-      </div>
-      {!row.providerAvailable && (
-        <p className="text-muted-foreground text-body">
-          {m.admin_provider_not_configured_approval_manual_completion_and_api()}
-        </p>
-      )}
-      {row.status === 'pending' && (
-        <fieldset disabled={busy} className={panelClass('default', 'max-w-2xl')}>
-          <legend className="px-1 font-medium text-body">{m.admin_review_decision()}</legend>
-          <Field label={m.admin_review_note_field()} htmlFor={`${row.id}-note`}>
-            <Textarea
-              id={`${row.id}-note`}
-              value={note}
-              maxLength={2000}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </Field>
-          <div className="flex flex-wrap items-end gap-3">
-            <Button
-              type="button"
-              disabled={!row.providerAvailable || row.remainingRefundable <= 0}
-              onClick={() => decide('approve')}
-            >
-              {m.admin_approve_full_refund()}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!note.trim()}
-              onClick={() => decide('reject')}
-            >
-              {m.admin_reject_refund()}
-            </Button>
-          </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <Field label={m.admin_partial_amount_usd_cents()} htmlFor={`${row.id}-cents`}>
-              <Input
-                id={`${row.id}-cents`}
-                className="w-48"
-                type="number"
-                min="1"
-                max={row.remainingRefundable}
-                step="1"
-                value={cents}
-                onChange={(event) => setCents(event.target.value)}
+    <RecordDetails
+      title={`${row.payerEmail ?? '—'} · ${adminMoney(refundAmount(row), row.currency)}`}
+      items={[
+        {
+          label: m.admin_list_payer(),
+          value: <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
+        },
+        { label: m.admin_list_requested_at(), value: formatDateTime(row.createdAt) },
+        { label: m.admin_provider(), value: providerName(row.provider) },
+        {
+          label: m.admin_status(),
+          value: <AdminLabelBadge label={refundStatusLabel(row.status)} />,
+        },
+        { label: m.admin_reason(), value: row.reason },
+        {
+          label: m.admin_requested(),
+          value:
+            row.requestedAmount === null
+              ? m.admin_full_remaining_payment()
+              : adminMoney(row.requestedAmount, row.currency),
+        },
+        {
+          label: m.admin_remaining_refundable(),
+          value: adminMoney(row.remainingRefundable, row.currency),
+        },
+        {
+          label: m.admin_approved(),
+          value:
+            row.approvedAmount === null
+              ? m.admin_none()
+              : adminMoney(row.approvedAmount, row.currency),
+        },
+        { label: m.admin_review_note(), value: row.reviewNote || m.admin_none() },
+        { label: m.admin_original_credits(), value: row.originalCredits },
+        { label: m.admin_remaining_credits(), value: row.remainingCredits },
+        { label: m.admin_list_record_id(), value: row.id, code: true },
+        { label: m.admin_list_payment_id(), value: row.paymentId, code: true },
+        { label: m.admin_list_workspace_id(), value: row.workspaceId, code: true },
+        {
+          label: m.admin_list_provider_payment_id(),
+          value: row.providerPaymentId,
+          code: true,
+        },
+        ...(row.providerRefundId
+          ? [{ label: m.admin_list_provider_refund_id(), value: row.providerRefundId, code: true }]
+          : []),
+      ]}
+    >
+      <article aria-label={m.admin_refund({ id: row.id })} className="grid min-w-0 gap-3">
+        {!row.providerAvailable && (
+          <p className="text-muted-foreground text-body">
+            {m.admin_provider_not_configured_approval_manual_completion_and_api()}
+          </p>
+        )}
+        {row.status === 'pending' && (
+          <fieldset disabled={busy} className={panelClass('default', 'max-w-2xl')}>
+            <legend className="px-1 font-medium text-body">{m.admin_review_decision()}</legend>
+            <Field label={m.admin_review_note_field()} htmlFor={`${row.id}-note`}>
+              <Textarea
+                id={`${row.id}-note`}
+                value={note}
+                maxLength={2000}
+                onChange={(event) => setNote(event.target.value)}
               />
             </Field>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={
-                !row.providerAvailable ||
-                !Number.isInteger(Number(cents)) ||
-                Number(cents) <= 0 ||
-                Number(cents) >= row.remainingRefundable
-              }
-              onClick={() => decide('approve', Number(cents))}
-            >
-              {m.admin_approve_partial_refund()}
-            </Button>
-          </div>
-        </fieldset>
-      )}
-      {row.status === 'approved' && row.providerAvailable && !row.manualAvailable && (
-        <Button
-          type="button"
-          className="w-fit"
-          disabled={busy}
-          onClick={() =>
-            act(() =>
-              review({
-                data: {
-                  requestId: row.id,
-                  decision: 'approve',
-                  reviewNote: row.reviewNote ?? '',
-                  ...(row.approvedAmount === null ? {} : { approvedAmount: row.approvedAmount }),
-                },
-              }),
-            )
-          }
-        >
-          {m.admin_retry_approved_refund_api()}
-        </Button>
-      )}
-      {row.status === 'approved' && row.manualAvailable && (
-        <fieldset disabled={busy} className={panelClass('default', 'max-w-2xl')}>
-          <legend className="px-1 font-medium text-body">
-            {m.admin_manual_platform_completion()}
-          </legend>
-          <Field label={m.admin_platform_refund_id()} htmlFor={`${row.id}-refund-id`}>
-            <Input
-              id={`${row.id}-refund-id`}
-              value={refundId}
-              maxLength={2000}
-              onChange={(event) => setRefundId(event.target.value)}
-            />
-          </Field>
-          <Field label={m.admin_platform_proof()} htmlFor={`${row.id}-proof`}>
-            <Textarea
-              id={`${row.id}-proof`}
-              value={proof}
-              maxLength={2000}
-              onChange={(event) => setProof(event.target.value)}
-            />
-          </Field>
+            <div className="flex flex-wrap items-end gap-3">
+              <Button
+                type="button"
+                disabled={!row.providerAvailable || row.remainingRefundable <= 0}
+                onClick={() => decide('approve')}
+              >
+                {m.admin_approve_full_refund()}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!note.trim()}
+                onClick={() => decide('reject')}
+              >
+                {m.admin_reject_refund()}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label={m.admin_partial_amount_usd_cents()} htmlFor={`${row.id}-cents`}>
+                <Input
+                  id={`${row.id}-cents`}
+                  className="w-48"
+                  type="number"
+                  min="1"
+                  max={row.remainingRefundable}
+                  step="1"
+                  value={cents}
+                  onChange={(event) => setCents(event.target.value)}
+                />
+              </Field>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={
+                  !row.providerAvailable ||
+                  !Number.isInteger(Number(cents)) ||
+                  Number(cents) <= 0 ||
+                  Number(cents) >= row.remainingRefundable
+                }
+                onClick={() => decide('approve', Number(cents))}
+              >
+                {m.admin_approve_partial_refund()}
+              </Button>
+            </div>
+          </fieldset>
+        )}
+        {row.status === 'approved' && row.providerAvailable && !row.manualAvailable && (
           <Button
             type="button"
             className="w-fit"
-            disabled={!refundId.trim() || !proof.trim()}
+            disabled={busy}
             onClick={() =>
               act(() =>
-                complete({
-                  data: { requestId: row.id, providerRefundId: refundId, proof },
+                review({
+                  data: {
+                    requestId: row.id,
+                    decision: 'approve',
+                    reviewNote: row.reviewNote ?? '',
+                    ...(row.approvedAmount === null ? {} : { approvedAmount: row.approvedAmount }),
+                  },
                 }),
               )
             }
           >
-            {m.admin_mark_manual_refund_complete()}
+            {m.admin_retry_approved_refund_api()}
           </Button>
-        </fieldset>
-      )}
-      {row.status !== 'pending' && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="w-fit"
-          disabled={busy}
-          onClick={() => act(() => retryAdminRefundEmail({ data: { requestId: row.id } }))}
-        >
-          {m.admin_retry_refund_email()}
-        </Button>
-      )}
-      <p role="status" className="text-body">
-        {message}
-      </p>
-    </article>
+        )}
+        {row.status === 'approved' && row.manualAvailable && (
+          <fieldset disabled={busy} className={panelClass('default', 'max-w-2xl')}>
+            <legend className="px-1 font-medium text-body">
+              {m.admin_manual_platform_completion()}
+            </legend>
+            <Field label={m.admin_platform_refund_id()} htmlFor={`${row.id}-refund-id`}>
+              <Input
+                id={`${row.id}-refund-id`}
+                value={refundId}
+                maxLength={2000}
+                onChange={(event) => setRefundId(event.target.value)}
+              />
+            </Field>
+            <Field label={m.admin_platform_proof()} htmlFor={`${row.id}-proof`}>
+              <Textarea
+                id={`${row.id}-proof`}
+                value={proof}
+                maxLength={2000}
+                onChange={(event) => setProof(event.target.value)}
+              />
+            </Field>
+            <Button
+              type="button"
+              className="w-fit"
+              disabled={!refundId.trim() || !proof.trim()}
+              onClick={() =>
+                act(() =>
+                  complete({
+                    data: { requestId: row.id, providerRefundId: refundId, proof },
+                  }),
+                )
+              }
+            >
+              {m.admin_mark_manual_refund_complete()}
+            </Button>
+          </fieldset>
+        )}
+        {row.status !== 'pending' && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-fit"
+            disabled={busy}
+            onClick={() => act(() => retryAdminRefundEmail({ data: { requestId: row.id } }))}
+          >
+            {m.admin_retry_refund_email()}
+          </Button>
+        )}
+        <p role="status" className="text-body">
+          {message}
+        </p>
+      </article>
+    </RecordDetails>
   )
 }

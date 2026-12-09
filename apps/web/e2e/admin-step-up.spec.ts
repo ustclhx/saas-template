@@ -5,6 +5,7 @@ import {
   adminMessage,
   authEmailCount,
   fixtureDb,
+  openRefundDetails,
   PASSWORD,
   register,
   simulateClientIp,
@@ -79,7 +80,8 @@ test('部分退款：填写金额后被要求验证，邮箱验证码通过后�
       .getByRole('navigation')
       .getByRole('link', { name: 'Refund reviews', exact: true })
       .click()
-    const card = page.getByRole('article', { name: `Refund ${requestId}` })
+    const panel = await openRefundDetails(page, admin.email)
+    const card = panel.getByRole('article', { name: `Refund ${requestId}` })
     await expect(card.getByRole('button', { name: 'Approve full refund' })).toBeEnabled()
     await card.getByLabel('Review note').fill('Partial refund after step-up')
     await card.getByLabel('Partial amount (USD cents)').fill('321')

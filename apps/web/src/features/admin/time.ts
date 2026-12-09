@@ -40,10 +40,21 @@ function toDate(value: DateInput): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+/**
+ * 判断「今年」的参照时刻。服务端渲染用请求时的当前时间；浏览器端用服务端随后台布局数据传来的时刻
+ * （getAdminViewer 的 now，后台布局在渲染前写入），不用浏览器自己的时钟：否则服务端在 12-31 23:59
+ * 渲染、浏览器在次年 01-01 水合时，同一条记录一边不带年份、一边带年份，水合不一致。
+ */
+let referenceNow: number | undefined
+export function applyAdminReferenceTime(now: number): void {
+  if (typeof window !== 'undefined') referenceNow = now
+}
+const currentReference = () => new Date(referenceNow ?? Date.now())
+
 /** 列表与详情里的时间：「MM-DD HH:mm」，不是今年（按后台时区算）的带上年份「YYYY-MM-DD HH:mm」；空值为「—」 */
 export function formatDateTime(
   value: DateInput,
-  { now = new Date(), timeZone = templateConfig.admin.timeZone } = {},
+  { now = currentReference(), timeZone = templateConfig.admin.timeZone } = {},
 ): string {
   const date = toDate(value)
   if (!date) return '—'

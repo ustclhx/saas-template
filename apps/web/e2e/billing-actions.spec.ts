@@ -25,7 +25,7 @@ import {
 } from '@saas/db'
 import { eq } from 'drizzle-orm'
 import { actionDb, actor, offlineProviderTransport } from './billing-actions-helper.ts'
-import { adminMessage, message, register, simulateClientIp } from './fixtures.ts'
+import { adminMessage, message, openRefundDetails, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -203,7 +203,8 @@ for (const realSubmission of [true, false])
           .getByRole('navigation', { name: 'Admin sections' })
           .getByRole('link', { name: 'Refund reviews', exact: true })
           .click()
-        const article = page.getByRole('article', { name: `Refund ${request.id}`, exact: true })
+        const panel = await openRefundDetails(page, email)
+        const article = panel.getByRole('article', { name: `Refund ${request.id}`, exact: true })
         await article.getByLabel('Review note').fill('Partial review offline')
         await article.getByLabel('Partial amount (USD cents)').fill('400')
         await article.getByRole('button', { name: 'Approve partial refund' }).click()
@@ -214,12 +215,11 @@ for (const realSubmission of [true, false])
             adminMessage('admin_refund_status_approved'),
           ),
         )
-        // 区分大小写：卡片状态段落里是「Approved」这样的文字，不是状态值 approved
-        const statusLine = article.getByText(adminMessage('admin_status_inline'), { exact: false })
-        await expect(statusLine).toContainText(
-          `${adminMessage('admin_status_inline')} ${adminMessage('admin_refund_status_approved')}`,
+        // 区分大小写：详情与表格里的状态是「Approved」这样的文字，不是状态值 approved
+        await expect(panel).toContainText(
+          `${adminMessage('admin_status')}${adminMessage('admin_refund_status_approved')}`,
         )
-        await expect(statusLine).not.toContainText(/\bapproved\b/)
+        await expect(panel).not.toContainText(/\bapproved\b/)
         expect(calls).toEqual([
           {
             providerPaymentId: paymentId,

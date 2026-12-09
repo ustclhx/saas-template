@@ -95,6 +95,17 @@ export function adminMessage(key: string, locale: 'en' | 'zh' = 'en') {
   return value
 }
 
+/**
+ * 退款审核页：点开付款人那一行的「详情」面板（编号、金额与审核表单都在面板里），返回面板。
+ * 详情按钮的可读名称含付款人邮箱；同一付款人只有一条申请时用这个。
+ */
+export async function openRefundDetails(page: Page, payerEmail: string) {
+  await page.getByRole('button', { name: payerEmail }).click()
+  const panel = page.getByRole('dialog', { name: payerEmail })
+  await expect(panel).toBeVisible()
+  return panel
+}
+
 export const PASSWORD = 'correct-horse-battery'
 export const APP_URL = /\/app\/u-[a-z0-9]+\/?$/
 const env = loadEnv('worktree', fileURLToPath(new URL('../../../', import.meta.url)), '')

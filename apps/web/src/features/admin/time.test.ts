@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { formatDate, formatDateTime, formatExportDateTime } from './time.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  applyAdminReferenceTime,
+  formatDate,
+  formatDateTime,
+  formatExportDateTime,
+} from './time.ts'
 
 const now = new Date('2026-12-09T03:00:00Z')
 
@@ -34,5 +39,29 @@ describe('后台时间按后台时区显示', () => {
       '2026-12-08 15:30',
     )
     expect(formatExportDateTime(null)).toBe('')
+  })
+})
+
+describe('跨年那一刻服务端渲染与浏览器水合一致', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('浏览器端按服务端传来的参照时刻判断「今年」，不用自己的时钟', () => {
+    const record = '2026-12-31T15:59:59Z' // 北京时间 2026-12-31 23:59:59
+    const timeZone = 'Asia/Shanghai'
+    vi.useFakeTimers()
+    // 服务端：北京时间 12-31 23:59:59 渲染
+    vi.setSystemTime(new Date(record))
+    const server = formatDateTime(record, { timeZone })
+    const reference = Date.now()
+    expect(server).toBe('12-31 23:59')
+    // 浏览器：次年 01-01 00:00:01 才水合
+    vi.stubGlobal('window', {})
+    vi.setSystemTime(new Date('2026-12-31T16:00:01Z'))
+    expect(formatDateTime(record, { timeZone })).toBe('2026-12-31 23:59')
+    applyAdminReferenceTime(reference)
+    expect(formatDateTime(record, { timeZone })).toBe(server)
   })
 })
