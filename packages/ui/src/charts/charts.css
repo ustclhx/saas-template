@@ -1,0 +1,672 @@
+/*
+ * 图表组件（charts 子路径）的样式（openspec admin-charts-console design 决策 7）：不依赖 Tailwind，只用 CSS 变量——
+ * 图表色 --chart-*（globals.css，只用于图表）与现有语义 token（--card、--foreground、--border 等）。
+ * 类名一律带 sc- 前缀；不写颜色字面量。总控台（无 Tailwind）复制本目录后提供同名变量即可使用。
+ * 动效只在 prefers-reduced-motion: no-preference 下开启（文件末尾），减少动态效果时没有过渡。
+ * 应用按页面引入：TanStack Start 路由 head 的 links 加本包 `charts.css` 子路径的 `?url` 地址，公开页不加载。
+ */
+
+.sc-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--card);
+  color: var(--card-foreground);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+
+.sc-card-wide {
+  gap: 16px;
+}
+
+.sc-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.sc-title {
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: 600;
+}
+
+.sc-muted {
+  color: var(--muted-foreground);
+}
+
+.sc-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-strong {
+  color: var(--card-foreground);
+  font-weight: 600;
+}
+
+/* ── 图例 ── */
+.sc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--muted-foreground);
+}
+
+.sc-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.sc-swatch-line {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+/* 系列色：第 1、2 个系列取蓝、橙；第 3 个起两色循环并加斜纹（design 决策 7，待设计师补色） */
+.sc-fill-1 {
+  background: var(--chart-1);
+}
+
+.sc-fill-2 {
+  background: var(--chart-2);
+}
+
+.sc-hatch.sc-fill-1 {
+  background: repeating-linear-gradient(45deg, var(--chart-1) 0 3px, var(--card) 3px 4px);
+}
+
+.sc-hatch.sc-fill-2 {
+  background: repeating-linear-gradient(45deg, var(--chart-2) 0 3px, var(--card) 3px 4px);
+}
+
+/* ── 坐标区 ── */
+.sc-chart {
+  display: flex;
+  gap: 8px;
+}
+
+.sc-yaxis {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: var(--sc-plot-height, 180px);
+  text-align: right;
+  font-size: var(--fs-caption);
+  line-height: var(--fs-caption);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-plot-col {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sc-plot {
+  position: relative;
+  height: var(--sc-plot-height, 180px);
+  border-radius: 2px;
+  outline: none;
+}
+
+.sc-plot:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.sc-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.sc-grid {
+  fill: none;
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+
+.sc-bar-1 {
+  fill: var(--chart-1);
+}
+
+.sc-bar-2 {
+  fill: var(--chart-2);
+}
+
+.sc-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.sc-line-1 {
+  stroke: var(--chart-1);
+}
+
+.sc-line-2 {
+  stroke: var(--chart-2);
+}
+
+/* 斜纹图案（第 3 个系列起）：系列色底上叠卡片色细线 */
+.sc-hatch-ground-1 {
+  fill: var(--chart-1);
+}
+
+.sc-hatch-ground-2 {
+  fill: var(--chart-2);
+}
+
+.sc-hatch-line {
+  stroke: var(--card);
+  stroke-width: 1;
+}
+
+.sc-xaxis {
+  position: relative;
+  height: var(--lh-caption);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* 悬停或键盘聚焦时的参考线与数值提示 */
+.sc-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--chart-guide);
+  pointer-events: none;
+}
+
+.sc-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border: 2px solid var(--card);
+  border-radius: 999px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.sc-tooltip {
+  position: absolute;
+  top: 8px;
+  z-index: 1;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-5);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  /* 位置由 chart.tsx 按实际宽度算出；最宽为坐标区宽度，再长时在词间换行 */
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.sc-tooltip-value {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 换行时只折系列名，数值不拆开 */
+.sc-tooltip-row .sc-strong {
+  white-space: nowrap;
+}
+
+.sc-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.sc-empty-text {
+  padding: 0 8px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+.sc-empty-block {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+/* 读屏用：视觉隐藏 */
+.sc-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── 数字卡片 ── */
+.sc-kpi {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--card);
+  color: var(--card-foreground);
+}
+
+.sc-kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--muted-foreground);
+}
+
+.sc-kpi-value {
+  font-size: var(--fs-heading-lg);
+  line-height: var(--lh-heading-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.sc-kpi-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+/* 不被走势线挤窄；最宽给走势线留出最短 48 + 间距 8，再放不下时文字换行而不撑出卡片；
+   涨跌数字与单位（.sc-delta）整体换行 */
+.sc-kpi-delta {
+  flex: none;
+  max-width: calc(100% - 56px);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--muted-foreground);
+}
+
+.sc-delta {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* KpiGrid 量取变化文字不换行时的宽度（kpi.tsx footsFit） */
+.sc-kpi-grid[data-kpi-measure] .sc-kpi-delta {
+  max-width: none;
+  white-space: nowrap;
+}
+
+/* KpiGrid 判定有卡片放不下：整组走势线换到下一行靠右 */
+.sc-kpi-grid[data-kpi-stack] .sc-kpi-foot {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sc-kpi-grid[data-kpi-stack] .sc-kpi-delta {
+  max-width: 100%;
+}
+
+.sc-delta-good {
+  color: var(--success-text);
+}
+
+.sc-delta-bad {
+  color: var(--destructive);
+}
+
+.sc-spark {
+  /* 与变化文字同行时最短 48（kpi.tsx SPARK_MIN） */
+  flex: 0 1 72px;
+  margin-left: auto;
+  min-width: 48px;
+  height: 24px;
+}
+
+.sc-kpi-grid[data-kpi-stack] .sc-spark {
+  flex: none;
+  align-self: flex-end;
+  width: 72px;
+}
+
+.sc-spark-line {
+  fill: none;
+  stroke: var(--chart-spark);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* ── 漏斗 ── */
+.sc-funnel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sc-funnel-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 名称与数字同一行；「上一步的 62%」放不下时整体换到下一行靠右 */
+.sc-funnel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+
+.sc-funnel-label {
+  flex: 1 0 auto;
+}
+
+.sc-funnel-note {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.sc-funnel-track {
+  height: 12px;
+  border-radius: 4px;
+  background: var(--active);
+}
+
+.sc-funnel-bar {
+  height: 12px;
+  border-radius: 4px;
+  background: var(--chart-1);
+}
+
+/* ── 留存表 ── */
+.sc-scroll {
+  overflow-x: auto;
+  border-radius: 4px;
+}
+
+/* 可横向滚动且右侧还有内容时右缘渐隐（retention.tsx 设 data-more），提示右边还有列；
+   盖在滚动区上而不是给滚动区加遮罩，键盘聚焦的外框不被裁掉 */
+.sc-scroll-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.sc-scroll-wrap[data-more]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 40px;
+  background: linear-gradient(to right, transparent, var(--card));
+  pointer-events: none;
+}
+
+.sc-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.sc-retention {
+  width: 100%;
+  min-width: 300px;
+  border-collapse: separate;
+  border-spacing: 2px;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-retention th {
+  padding: 4px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.sc-retention th.sc-retention-cohort {
+  padding: 4px 8px 4px 0;
+  text-align: left;
+}
+
+.sc-retention tbody th.sc-retention-cohort {
+  color: var(--card-foreground);
+}
+
+.sc-retention .sc-retention-size {
+  padding: 4px 8px;
+  text-align: right;
+}
+
+.sc-cell {
+  padding: 6px 4px;
+  border-radius: 4px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.sc-cell-1 {
+  background: var(--chart-ramp-1);
+  color: var(--chart-ramp-text-1);
+}
+
+.sc-cell-2 {
+  background: var(--chart-ramp-2);
+  color: var(--chart-ramp-text-2);
+}
+
+.sc-cell-3 {
+  background: var(--chart-ramp-3);
+  color: var(--chart-ramp-text-3);
+}
+
+.sc-cell-4 {
+  background: var(--chart-ramp-4);
+  color: var(--chart-ramp-text-4);
+}
+
+.sc-cell-5 {
+  background: var(--chart-ramp-5);
+  color: var(--chart-ramp-text-5);
+}
+
+.sc-cell-6 {
+  background: var(--chart-ramp-6);
+  color: var(--chart-ramp-text-6);
+}
+
+/* ── 待处理条 ── */
+.sc-pending {
+  display: grid;
+  /* 同一排的条目等高（链接撑满格子） */
+  align-items: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sc-pending > li {
+  display: flex;
+}
+
+.sc-pending-item {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--card);
+  color: var(--card-foreground);
+  text-decoration: none;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+
+.sc-pending-item:hover {
+  background: color-mix(in oklab, var(--card), var(--foreground) 4%);
+}
+
+.sc-pending-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.sc-pending-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+
+.sc-pending-count-active {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--active);
+  color: var(--warning);
+}
+
+/* ── 时间范围切换 ── */
+.sc-range {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: calc(var(--radius) + 2px);
+  /* 用 --hover 而非 --active：未选项的次要文字在其上 ≥ 4.5:1（contrast.mjs「占位文字 / 悬停的输入框」同一组合） */
+  background: var(--hover);
+}
+
+.sc-range-option {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  cursor: pointer;
+}
+
+.sc-range-option[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--card-foreground);
+  font-weight: 600;
+}
+
+.sc-range-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* 触屏：可点区域至少 44px（docs/design-system.md 触控目标） */
+@media (pointer: coarse) {
+  .sc-range-option {
+    min-height: 44px;
+  }
+}
+
+/* 动效：只在没有要求减少动态效果时开启 */
+@media (prefers-reduced-motion: no-preference) {
+  .sc-tooltip,
+  .sc-guide,
+  .sc-dot {
+    transition:
+      left 80ms ease-out,
+      right 80ms ease-out,
+      top 80ms ease-out;
+  }
+
+  /* 窗口缩放时提示框直接跳到新位置（chart.tsx 设 data-instant），不从旧位置滑过来撑宽页面 */
+  .sc-tooltip[data-instant] {
+    transition: none;
+  }
+
+  .sc-funnel-bar {
+    transition: width 200ms ease-out;
+  }
+
+  .sc-pending-item,
+  .sc-range-option {
+    transition:
+      background-color 80ms ease-out,
+      color 80ms ease-out;
+  }
+}

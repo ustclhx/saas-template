@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>后台概况图表</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,550;14..32,700&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="{{ rootStyle }}">
+
+<sc-if value="{{ showSidebar }}" hint-placeholder-val="{{ true }}">
+<nav aria-label="后台导航" style="flex: 0 0 240px; box-sizing: border-box; padding: 24px 16px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px">
+<div style="padding: 0 12px; font-size: 16px; line-height: 22px; font-weight: 550">后台</div>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<a href="#" aria-current="page" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; background: var(--active); color: var(--ink); text-decoration: none; font-weight: 550">概况</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">用户</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">订单与退款</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">作品审核</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">模型</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">设置</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">操作记录</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">开发者</a>
+</div>
+</nav>
+</sc-if>
+
+<div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column">
+
+<sc-if value="{{ showTopNav }}" hint-placeholder-val="{{ false }}">
+<header style="display: flex; align-items: center; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--line)">
+<div style="font-size: 16px; line-height: 22px; font-weight: 550; margin-right: 16px">总控台</div>
+<a href="#" aria-current="page" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; background: var(--active); color: var(--ink); text-decoration: none; font-weight: 550">总览</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">告警</a>
+<a href="#" style="display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink); text-decoration: none">引擎连接</a>
+</header>
+</sc-if>
+
+<sc-if value="{{ showMobileBar }}" hint-placeholder-val="{{ false }}">
+<header style="display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 16px; border-bottom: 1px solid var(--line)">
+<div style="font-size: 16px; line-height: 22px; font-weight: 550">后台</div>
+<button type="button" aria-label="打开导航" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer">
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h16"></path></svg>
+</button>
+</header>
+</sc-if>
+
+<main style="{{ mainStyle }}">
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px">
+<h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 700">{{ pageTitle }}</h1>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<sc-if value="{{ isConsole }}" hint-placeholder-val="{{ false }}">
+<div role="group" aria-label="站点" style="display: flex; padding: 2px; border-radius: 10px; background: var(--tint)">
+<button type="button" aria-pressed="true" style="min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-weight: 550; cursor: pointer">全部站点</button>
+<button type="button" aria-pressed="false" style="min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; cursor: pointer">玄学</button>
+<button type="button" aria-pressed="false" style="min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; cursor: pointer">MemeWhirl</button>
+</div>
+</sc-if>
+<div role="group" aria-label="时间范围" style="display: flex; padding: 2px; border-radius: 10px; background: var(--tint)">
+<button type="button" aria-pressed="false" style="min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; cursor: pointer">7 天</button>
+<button type="button" aria-pressed="true" style="min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-weight: 550; cursor: pointer">30 天</button>
+<button type="button" aria-pressed="false" style="min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; cursor: pointer">90 天</button>
+</div>
+</div>
+</div>
+
+<section aria-label="待处理" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
+<sc-for list="{{ todos }}" as="t" hint-placeholder-count="4">
+<a href="#" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); text-decoration: none">
+<span style="color: var(--muted)">{{ t.label }}</span>
+<span style="{{ t.countStyle }}">{{ t.count }}</span>
+</a>
+</sc-for>
+</section>
+
+<section aria-label="关键数字" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
+<sc-for list="{{ kpis }}" as="k" hint-placeholder-count="5">
+<div style="box-sizing: border-box; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 4px; min-width: 0">
+<div style="font-size: 12px; line-height: 16px; color: var(--muted)">{{ k.label }}</div>
+<div style="font-size: 24px; line-height: 30px; font-weight: 700; font-variant-numeric: tabular-nums">{{ k.value }}</div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+<div style="font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap">较上期 <span style="{{ k.deltaStyle }}">{{ k.delta }}</span></div>
+<svg aria-hidden="true" viewBox="0 0 100 24" preserveAspectRatio="none" style="flex: 0 1 72px; min-width: 40px; height: 24px"><path d="{{ k.spark }}" fill="none" stroke="var(--spark)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path></svg>
+</div>
+</div>
+</sc-for>
+</section>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 16px">
+
+<section style="box-sizing: border-box; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 550">新注册</h2>
+<sc-if value="{{ isConsole }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 12px; font-size: 12px; line-height: 16px; color: var(--muted)">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: var(--s1)"></span>玄学</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: var(--s2)"></span>MemeWhirl</span>
+</div>
+</sc-if>
+</div>
+<div style="display: flex; gap: 8px">
+<div aria-hidden="true" style="flex: 0 0 auto; height: 180px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 12px; line-height: 12px; color: var(--muted); font-variant-numeric: tabular-nums"><span>{{ reg.max }}</span><span>{{ reg.mid }}</span><span>0</span></div>
+<div style="flex: 1 1 0; min-width: 0; position: relative">
+<svg role="img" aria-label="{{ reg.alt }}" viewBox="0 0 528 180" preserveAspectRatio="none" style="display: block; width: 100%; height: 180px"><path d="M0 0.5H528M0 90H528M0 179.5H528" stroke="var(--grid)" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path><path d="{{ reg.p1 }}" fill="var(--s1)"></path><path d="{{ reg.p2 }}" fill="var(--s2)"></path></svg>
+<sc-if value="{{ showTip }}" hint-placeholder-val="{{ true }}">
+<div aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: 71.6%; width: 1px; background: var(--line-strong)"></div>
+<div aria-hidden="true" style="position: absolute; top: 8px; left: calc(71.6% + 8px); padding: 8px 12px; border-radius: 8px; background: var(--pop); box-shadow: 0 4px 16px rgb(0 0 0 / 0.16); border: 1px solid var(--line); font-size: 12px; line-height: 16px; white-space: nowrap">
+<div style="color: var(--muted)">11 月 29 日 周日</div>
+<div style="font-size: 14px; line-height: 20px; font-weight: 550; font-variant-numeric: tabular-nums">{{ reg.tip }}</div>
+</div>
+</sc-if>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted)">这段时间还没有注册</div>
+</sc-if>
+</div>
+</div>
+<div aria-hidden="true" style="display: flex; justify-content: space-between; padding-left: 28px; font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums"><span>11/08</span><span>11/15</span><span>11/22</span><span>11/29</span><span>12/07</span></div>
+</section>
+
+<section style="box-sizing: border-box; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 550">收入（已扣退款）</h2>
+<div style="display: flex; gap: 12px; font-size: 12px; line-height: 16px; color: var(--muted)">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: var(--s1)"></span>{{ rev.l1 }}</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: var(--s2)"></span>{{ rev.l2 }}</span>
+</div>
+</div>
+<div style="display: flex; gap: 8px">
+<div aria-hidden="true" style="flex: 0 0 auto; height: 180px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 12px; line-height: 12px; color: var(--muted); font-variant-numeric: tabular-nums"><span>{{ rev.max }}</span><span>{{ rev.mid }}</span><span>$0</span></div>
+<div style="flex: 1 1 0; min-width: 0; position: relative">
+<svg role="img" aria-label="{{ rev.alt }}" viewBox="0 0 528 180" preserveAspectRatio="none" style="display: block; width: 100%; height: 180px"><path d="M0 0.5H528M0 90H528M0 179.5H528" stroke="var(--grid)" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path><path d="{{ rev.p1 }}" fill="var(--s1)"></path><path d="{{ rev.p2 }}" fill="var(--s2)"></path></svg>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted)">这段时间还没有收入</div>
+</sc-if>
+</div>
+</div>
+<div aria-hidden="true" style="display: flex; justify-content: space-between; padding-left: 28px; font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums"><span>11/08</span><span>11/15</span><span>11/22</span><span>11/29</span><span>12/07</span></div>
+</section>
+
+<section style="box-sizing: border-box; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 550">积分</h2>
+<div style="display: flex; gap: 12px; font-size: 12px; line-height: 16px; color: var(--muted)">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 12px; height: 2px; border-radius: 1px; background: var(--s1)"></span>用掉</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 12px; height: 2px; border-radius: 1px; background: var(--s2)"></span>发出（买的加送的）</span>
+</div>
+</div>
+<div style="display: flex; gap: 8px">
+<div aria-hidden="true" style="flex: 0 0 auto; height: 180px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 12px; line-height: 12px; color: var(--muted); font-variant-numeric: tabular-nums"><span>{{ cred.max }}</span><span>{{ cred.mid }}</span><span>0</span></div>
+<div style="flex: 1 1 0; min-width: 0; position: relative">
+<svg role="img" aria-label="{{ cred.alt }}" viewBox="0 0 528 180" preserveAspectRatio="none" style="display: block; width: 100%; height: 180px"><path d="M0 0.5H528M0 90H528M0 179.5H528" stroke="var(--grid)" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path><path d="{{ cred.p2 }}" fill="none" stroke="var(--s2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path><path d="{{ cred.p1 }}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path></svg>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted)">这段时间还没有积分变动</div>
+</sc-if>
+</div>
+</div>
+<div aria-hidden="true" style="display: flex; justify-content: space-between; padding-left: 36px; font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums"><span>11/08</span><span>11/15</span><span>11/22</span><span>11/29</span><span>12/07</span></div>
+</section>
+
+<section style="box-sizing: border-box; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 550">生成次数</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; line-height: 16px; color: var(--muted)">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: var(--s1)"></span>成功</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: var(--s2)"></span>失败</span>
+<span>成功率 <span style="color: var(--ink); font-weight: 550; font-variant-numeric: tabular-nums">{{ gen.rate }}</span></span>
+</div>
+</div>
+<div style="display: flex; gap: 8px">
+<div aria-hidden="true" style="flex: 0 0 auto; height: 180px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 12px; line-height: 12px; color: var(--muted); font-variant-numeric: tabular-nums"><span>{{ gen.max }}</span><span>{{ gen.mid }}</span><span>0</span></div>
+<div style="flex: 1 1 0; min-width: 0; position: relative">
+<svg role="img" aria-label="{{ gen.alt }}" viewBox="0 0 528 180" preserveAspectRatio="none" style="display: block; width: 100%; height: 180px"><path d="M0 0.5H528M0 90H528M0 179.5H528" stroke="var(--grid)" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path><path d="{{ gen.p1 }}" fill="var(--s1)"></path><path d="{{ gen.p2 }}" fill="var(--s2)"></path></svg>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted)">这段时间还没有人生成</div>
+</sc-if>
+</div>
+</div>
+<div aria-hidden="true" style="display: flex; justify-content: space-between; padding-left: 28px; font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums"><span>11/08</span><span>11/15</span><span>11/22</span><span>11/29</span><span>12/07</span></div>
+</section>
+
+<sc-if value="{{ isSite }}" hint-placeholder-val="{{ true }}">
+<section style="box-sizing: border-box; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 16px; min-width: 0">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 550">从注册到付款</h2>
+<sc-if value="{{ hasData }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<sc-for list="{{ funnel }}" as="f" hint-placeholder-count="3">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>{{ f.label }}</span><span style="font-variant-numeric: tabular-nums"><span style="font-weight: 550">{{ f.value }}</span> <span style="color: var(--muted)">{{ f.note }}</span></span></div>
+<div aria-hidden="true" style="height: 12px; border-radius: 4px; background: var(--tint)"><div style="{{ f.barStyle }}"></div></div>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+<div style="min-height: 120px; display: flex; align-items: center; justify-content: center; color: var(--muted)">有人注册后这里会显示每一步剩下多少人</div>
+</sc-if>
+</section>
+
+<section style="box-sizing: border-box; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 16px; min-width: 0">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 550">留存：注册后第几周还回来用</h2>
+<sc-if value="{{ hasData }}" hint-placeholder-val="{{ true }}">
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 300px; border-collapse: separate; border-spacing: 2px; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums">
+<thead><tr>
+<th scope="col" style="text-align: left; font-weight: 400; color: var(--muted); padding: 4px 8px 4px 0">注册那周</th>
+<th scope="col" style="text-align: right; font-weight: 400; color: var(--muted); padding: 4px 8px; white-space: nowrap">人数</th>
+<th scope="col" style="font-weight: 400; color: var(--muted); padding: 4px; white-space: nowrap">第 1 周</th>
+<th scope="col" style="font-weight: 400; color: var(--muted); padding: 4px; white-space: nowrap">第 2 周</th>
+<th scope="col" style="font-weight: 400; color: var(--muted); padding: 4px; white-space: nowrap">第 3 周</th>
+<th scope="col" style="font-weight: 400; color: var(--muted); padding: 4px; white-space: nowrap">第 4 周</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{ cohorts }}" as="r" hint-placeholder-count="4">
+<tr>
+<th scope="row" style="text-align: left; font-weight: 400; padding: 4px 8px 4px 0; white-space: nowrap">{{ r.week }}</th>
+<td style="text-align: right; padding: 4px 8px">{{ r.size }}</td>
+<td style="{{ r.s1 }}">{{ r.v1 }}</td>
+<td style="{{ r.s2 }}">{{ r.v2 }}</td>
+<td style="{{ r.s3 }}">{{ r.v3 }}</td>
+<td style="{{ r.s4 }}">{{ r.v4 }}</td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</sc-if>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+<div style="min-height: 120px; display: flex; align-items: center; justify-content: center; color: var(--muted)">注册满一周后这里开始有数</div>
+</sc-if>
+</section>
+</sc-if>
+
+</div>
+
+<sc-if value="{{ isConsole }}" hint-placeholder-val="{{ false }}">
+<section style="box-sizing: border-box; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<h2 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 550">各站对比</h2>
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 720px; border-collapse: collapse; font-variant-numeric: tabular-nums">
+<thead><tr>
+<th scope="col" style="text-align: left; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line)">站点</th>
+<th scope="col" style="text-align: left; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line)">状态</th>
+<th scope="col" style="text-align: right; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line)">新注册</th>
+<th scope="col" style="text-align: right; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line)">收入</th>
+<th scope="col" style="text-align: right; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line)">付费转化</th>
+<th scope="col" style="text-align: right; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line)">积分用掉</th>
+<th scope="col" style="text-align: right; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line)">生成成功率</th>
+<th scope="col" style="text-align: right; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); padding: 8px 0 8px 12px; border-bottom: 1px solid var(--line)">待处理</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{ sites }}" as="s" hint-placeholder-count="2">
+<tr>
+<th scope="row" style="text-align: left; font-weight: 400; padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line)"><a href="#" style="display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 550; text-decoration: underline; text-underline-offset: 3px"><span aria-hidden="true" style="{{ s.dotStyle }}"></span>{{ s.name }}</a></th>
+<td style="padding: 12px; border-bottom: 1px solid var(--line)"><span style="display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--good)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>正常</span></td>
+<td style="text-align: right; padding: 12px; border-bottom: 1px solid var(--line)">{{ s.reg }}</td>
+<td style="text-align: right; padding: 12px; border-bottom: 1px solid var(--line)">{{ s.rev }}</td>
+<td style="text-align: right; padding: 12px; border-bottom: 1px solid var(--line)">{{ s.conv }}</td>
+<td style="text-align: right; padding: 12px; border-bottom: 1px solid var(--line)">{{ s.cred }}</td>
+<td style="text-align: right; padding: 12px; border-bottom: 1px solid var(--line)">{{ s.rate }}</td>
+<td style="text-align: right; padding: 12px 0 12px 12px; border-bottom: 1px solid var(--line)">{{ s.todo }}</td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</section>
+</sc-if>
+
+<p style="margin: 0; font-size: 12px; line-height: 16px; color: var(--muted)">数据到 12 月 7 日 24:00（北京时间），每天早上更新。</p>
+
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scope":{"editor":"enum","options":["site","console"],"default":"site"},"mode":{"editor":"enum","options":["light","dark"],"default":"light"},"state":{"editor":"enum","options":["normal","empty"],"default":"normal"},"narrow":{"editor":"boolean","default":false},"minh":{"editor":"int","default":1400},"$preview":{"width":1440,"height":1400}}'>
+class Component extends DCLogic {
+renderVals() {
+const p = this.props;
+const scope = p.scope ?? 'site';
+const dark = (p.mode ?? 'light') === 'dark';
+const empty = (p.state ?? 'normal') === 'empty';
+const narrow = p.narrow === true || p.narrow === 'true';
+const minh = Number(p.minh ?? 1400);
+const isConsole = scope === 'console';
+const c = dark
+? { bg: '#171717', card: '#252525', pop: '#333333', ink: '#f5f5f5', muted: '#b0b0b0', line: 'rgb(245 245 245 / 0.12)', lineStrong: 'rgb(245 245 245 / 0.4)', grid: 'rgb(245 245 245 / 0.1)', active: 'rgb(255 255 255 / 0.1)', tint: 'rgb(255 255 255 / 0.1)', s1: '#338ced', s2: '#e76624', spark: '#8a8a8a', good: '#4ade80', bad: '#fca5a5', warn: '#fcd34d' }
+: { bg: '#fafafa', card: '#ffffff', pop: '#ffffff', ink: '#171717', muted: '#6b6b6b', line: 'rgb(23 23 23 / 0.12)', lineStrong: 'rgb(23 23 23 / 0.4)', grid: 'rgb(23 23 23 / 0.08)', active: 'rgb(0 0 0 / 0.07)', tint: 'rgb(0 0 0 / 0.06)', s1: '#257de0', s2: '#f47230', spark: '#8f8f8f', good: '#15803d', bad: '#b91c1c', warn: '#8a5a00' };
+const vars = '--bg:' + c.bg + ';--card:' + c.card + ';--pop:' + c.pop + ';--ink:' + c.ink + ';--muted:' + c.muted + ';--line:' + c.line + ';--line-strong:' + c.lineStrong + ';--grid:' + c.grid + ';--active:' + c.active + ';--tint:' + c.tint + ';--s1:' + c.s1 + ';--s2:' + c.s2 + ';--spark:' + c.spark + ';--good:' + c.good + ';';
+const rootStyle = vars + 'display:flex;min-height:' + minh + 'px;box-sizing:border-box;background:var(--bg);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:20px;font-variation-settings:"opsz" 14;';
+const mainStyle = 'box-sizing:border-box;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:' + (narrow ? 16 : 24) + 'px;padding:' + (narrow ? '16px' : '24px') + ';' + (isConsole ? 'max-width:1216px;' : '');
+
+const N = 30;
+const rnd = (seed) => { let s = seed; return () => { s = (s * 16807) % 2147483647; return (s % 1000) / 1000; }; };
+const series = (seed, base, amp, grow) => { const r = rnd(seed); const out = []; for (let i = 0; i < N; i++) { const wk = (i % 7 === 1 || i % 7 === 2) ? 0.7 : 1; out.push(empty ? 0 : Math.max(0, Math.round((base + grow * i + amp * (r() - 0.4)) * wk))); } return out; };
+const W = 528, H = 180, slot = W / N, bw = 10;
+const nice = (m) => { if (m <= 0) return 4; const pow = Math.pow(10, Math.floor(Math.log10(m))); const steps = [1, 1.2, 1.6, 2, 3, 4, 5, 6, 8, 10]; for (const s of steps) { if (m <= s * pow) return s * pow; } return 10 * pow; };
+const bar = (x, y0, y1, round) => { const hgt = y0 - y1; if (hgt < 0.5) return ''; const r = round ? Math.min(3, hgt) : 0; return 'M' + x.toFixed(1) + ' ' + y0.toFixed(1) + 'V' + (y1 + r).toFixed(1) + 'Q' + x.toFixed(1) + ' ' + y1.toFixed(1) + ' ' + (x + r).toFixed(1) + ' ' + y1.toFixed(1) + 'H' + (x + bw - r).toFixed(1) + 'Q' + (x + bw).toFixed(1) + ' ' + y1.toFixed(1) + ' ' + (x + bw).toFixed(1) + ' ' + (y1 + r).toFixed(1) + 'V' + y0.toFixed(1) + 'Z'; };
+const stacked = (a, b) => { const tot = a.map((v, i) => v + (b ? b[i] : 0)); const max = nice(Math.max.apply(null, tot) * 1.08); let p1 = '', p2 = ''; for (let i = 0; i < N; i++) { const x = i * slot + (slot - bw) / 2; const yA = H - (a[i] / max) * H; const hasB = b && b[i] > 0; p1 += bar(x, H, yA, !hasB); if (hasB) { const yB = H - (tot[i] / max) * H; p2 += bar(x, Math.max(yA - 2, yB), yB, true); } } return { p1: p1, p2: p2, max: max, sum: tot.reduce((s, v) => s + v, 0) }; };
+const line = (a, max) => a.map((v, i) => (i ? 'L' : 'M') + (i * slot + slot / 2).toFixed(1) + ' ' + (H - (v / max) * (H - 4) - 2).toFixed(1)).join('');
+const spark = (a) => { const m = Math.max.apply(null, a.concat([1])); return a.map((v, i) => (i ? 'L' : 'M') + (i * 100 / (N - 1)).toFixed(1) + ' ' + (22 - (v / m) * 20).toFixed(1)).join(''); };
+const fmt = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+const regA = series(11, isConsole ? 9 : 6, 6, 0.12);
+const regB = isConsole ? series(23, 3, 4, 0.08) : null;
+const regS = stacked(regA, regB);
+const revA = series(37, isConsole ? 22 : 18, 30, 0.5);
+const revB = series(53, isConsole ? 10 : 8, 16, 0.2);
+const revS = stacked(revA, revB);
+const used = series(71, 260, 160, 4);
+const given = series(89, 330, 240, 3);
+const credMax = nice(Math.max.apply(null, used.concat(given)) * 1.08);
+const genOk = series(97, 34, 20, 0.5);
+const genBad = series(113, 2, 4, 0).map((v) => Math.min(v, 6));
+const genS = stacked(genOk, genBad);
+const okSum = genOk.reduce((s, v) => s + v, 0), badSum = genBad.reduce((s, v) => s + v, 0);
+const tipIdx = 21;
+const regTip = isConsole ? ('玄学 ' + regA[tipIdx] + ' · MemeWhirl ' + regB[tipIdx]) : (regA[tipIdx] + ' 人');
+
+const deltaStyle = (good) => 'font-weight:550;font-variant-numeric:tabular-nums;color:' + (good ? c.good : c.bad);
+const kpi = (label, value, delta, good, arr) => ({ label: label, value: empty ? (value.indexOf('$') === 0 ? '$0' : (value.indexOf('%') > 0 ? '—' : '0')) : value, delta: empty ? '—' : delta, deltaStyle: empty ? ('color:' + c.muted) : deltaStyle(good), spark: spark(arr) });
+const paid = isConsole ? 21 : 11;
+const kpis = [
+kpi('新注册', fmt(regS.sum), '+18%', true, regA),
+kpi('收入', '$' + fmt(revS.sum), '+24%', true, revA),
+kpi('付款人数', String(paid), '+12%', true, revB),
+kpi('付费转化', (paid / regS.sum * 100).toFixed(1) + '%', '−0.4 个点', false, genBad),
+kpi('积分用掉', fmt(used.reduce((s, v) => s + v, 0)), '+9%', true, used)
+];
+const todo = (label, count) => ({ label: label, count: empty ? 0 : count, countStyle: 'font-weight:550;font-variant-numeric:tabular-nums;' + (!empty && count > 0 ? ('padding:0 8px;border-radius:999px;background:' + c.tint + ';color:' + c.warn) : ('color:' + c.muted)) });
+const todos = [todo('退款待审', isConsole ? 3 : 2), todo('投诉待处理', 0), todo('作品待审核', isConsole ? 5 : 1), todo('待本人确认', 0)];
+
+const regTotal = regS.sum;
+const fStep = (label, n, prev) => ({ label: label, value: fmt(n), note: prev ? ('上一步的 ' + (n / prev * 100).toFixed(0) + '%') : '', barStyle: 'height:12px;border-radius:4px;background:' + c.s1 + ';width:' + (n / regTotal * 100).toFixed(1) + '%' });
+const firstGen = Math.round(regTotal * 0.62);
+const funnel = [fStep('注册', regTotal, 0), fStep('做出第一个作品', firstGen, regTotal), fStep('第一次付款', paid, firstGen)];
+
+const ramp = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#1b64be', '#0e3d7e'];
+const cell = (v) => { if (v === null) return 'text-align:center;padding:6px 4px;border-radius:4px;color:' + c.muted; const idx = Math.min(5, Math.floor(v / 9)); return 'text-align:center;padding:6px 4px;border-radius:4px;background:' + ramp[idx] + ';color:' + (idx >= 4 ? '#ffffff' : '#171717'); };
+const cohort = (week, size, vals) => ({ week: week, size: size, v1: vals[0] === null ? '' : vals[0] + '%', v2: vals[1] === null ? '' : vals[1] + '%', v3: vals[2] === null ? '' : vals[2] + '%', v4: vals[3] === null ? '' : vals[3] + '%', s1: cell(vals[0]), s2: cell(vals[1]), s3: cell(vals[2]), s4: cell(vals[3]) });
+const cohorts = [cohort('11/09 – 11/15', 41, [46, 31, 24, 19]), cohort('11/16 – 11/22', 52, [49, 33, 27, null]), cohort('11/23 – 11/29', 58, [52, 36, null, null]), cohort('11/30 – 12/06', 63, [44, null, null, null])];
+
+const dot = (col) => 'width:10px;height:10px;border-radius:2px;background:' + col;
+const sumOf = (a) => a.reduce((s, v) => s + v, 0);
+const sites = isConsole ? [
+{ name: '玄学', dotStyle: dot(c.s1), reg: fmt(sumOf(regA)), rev: '$' + fmt(sumOf(revA)), conv: '4.6%', cred: fmt(sumOf(used) * 0.7), rate: '97.2%', todo: '退款 2' },
+{ name: 'MemeWhirl', dotStyle: dot(c.s2), reg: fmt(sumOf(regB)), rev: '$' + fmt(sumOf(revB)), conv: '5.9%', cred: fmt(sumOf(used) * 0.3), rate: '93.8%', todo: '退款 1 · 作品 5' }
+] : [];
+
+return {
+rootStyle: rootStyle, mainStyle: mainStyle,
+isConsole: isConsole, isSite: !isConsole, empty: empty, hasData: !empty,
+showSidebar: !isConsole && !narrow, showTopNav: isConsole, showMobileBar: !isConsole && narrow,
+showTip: !empty && !narrow,
+pageTitle: isConsole ? '总览' : '概况',
+todos: todos, kpis: kpis,
+reg: { p1: regS.p1, p2: regS.p2, max: regS.max, mid: regS.max / 2, tip: regTip, alt: '最近 30 天每天的新注册人数，合计 ' + regS.sum },
+rev: { p1: revS.p1, p2: revS.p2, max: '$' + revS.max, mid: '$' + (revS.max / 2), l1: isConsole ? '玄学' : '一次性购买', l2: isConsole ? 'MemeWhirl' : '订阅', alt: '最近 30 天每天的收入，合计 ' + revS.sum + ' 美元' },
+cred: { p1: empty ? '' : line(used, credMax), p2: empty ? '' : line(given, credMax), max: fmt(credMax), mid: fmt(credMax / 2), alt: '最近 30 天每天用掉和发出的积分' },
+gen: { p1: genS.p1, p2: genS.p2, max: genS.max, mid: genS.max / 2, rate: empty ? '—' : (okSum / (okSum + badSum) * 100).toFixed(1) + '%', alt: '最近 30 天每天的生成次数，分成功和失败' },
+funnel: funnel, cohorts: cohorts, sites: sites
+};
+}
+}
+</script>
+</body>
+</html>
