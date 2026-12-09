@@ -307,19 +307,24 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
     if (!tooltip || !plot || shown === null) return
     tooltip.style.left = `${tooltipLeft((x / 100) * plot.clientWidth, tooltip.offsetWidth, plot.clientWidth)}px`
   }
-  // 不带依赖：选中的点或提示内容变化后都要重新量
+  // 不带依赖：选中的点或提示内容变化后都要重新量（换点时按 charts.css 的位置过渡滑过去）
   useLayoutEffect(placeTooltip)
-  // 提示开着时窗口缩放、坐标区或提示框变宽变窄：按新尺寸重新定位，不沿用旧的像素位置撑宽页面
-  // biome-ignore lint/correctness/useExhaustiveDependencies: placeTooltip 每次渲染新建，只读当前选中的点
+  const placeRef = useRef(placeTooltip)
+  placeRef.current = placeTooltip
+  const open = shown !== null
+  // 提示开着时窗口缩放、坐标区变宽变窄：按新宽度直接跳到新位置（data-instant 关掉位置过渡，两帧后恢复），
+  // 不沿用旧的像素位置撑宽页面。观察器只随提示打开 / 关闭建拆，只在坐标区宽度确实变化时生效，换点的过渡不受影响
   useEffect(() => {
     const tooltip = tooltipRef.current
     const plot = plotRef.current
-    if (shown === null || !tooltip || !plot || typeof ResizeObserver === 'undefined') return
-    // 因尺寸变化重新定位时直接跳到新位置（data-instant 关掉位置过渡），下一帧再恢复；切换数据点的过渡不受影响
+    if (!open || !tooltip || !plot || typeof ResizeObserver === 'undefined') return
+    let width = plot.clientWidth
     let frame = 0
     const observer = new ResizeObserver(() => {
+      if (plot.clientWidth === width) return
+      width = plot.clientWidth
       tooltip.dataset.instant = ''
-      placeTooltip()
+      placeRef.current()
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
@@ -328,13 +333,12 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
       })
     })
     observer.observe(plot)
-    observer.observe(tooltip)
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
       delete tooltip.dataset.instant
     }
-  }, [shown, x])
+  }, [open])
   const ticks = tickIndexes(points.length)
 
   return (

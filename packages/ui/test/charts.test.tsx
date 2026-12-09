@@ -252,12 +252,19 @@ describe('StackedBarChart / DualLineChart', () => {
     // 第 2 点（37.5%）：1000 宽时放参考线右侧 375 + 8
     fireEvent.keyDown(plot, { key: 'ArrowRight' })
     expect(status.style.left).toBe('383px')
+    // 换点不重建观察器；宽度没变的回调（如建立时的首次回调）不关掉换点的位置过渡
+    expect(observers).toHaveLength(1)
+    act(() => {
+      for (const callback of observers) callback()
+    })
+    expect(status.hasAttribute('data-instant')).toBe(false)
     plotWidth = 270
     act(() => {
       for (const callback of observers) callback()
     })
-    // 270 宽：参考线 101.25，右侧放不下（101.25 + 8 + 180 > 270），左侧也不够，贴右端 90
+    // 270 宽：参考线 101.25，右侧放不下（101.25 + 8 + 180 > 270），左侧也不够，贴右端 90；直接跳过去
     expect(status.style.left).toBe('90px')
+    expect(status.hasAttribute('data-instant')).toBe(true)
     vi.unstubAllGlobals()
   })
 

@@ -446,20 +446,42 @@ test('an open chart tooltip stays inside the page when the window shrinks', asyn
   await page.keyboard.press('Home')
   for (let step = 0; step < 16; step++) await page.keyboard.press('ArrowRight')
   await page.waitForTimeout(200)
+  // 换一个点：提示框的位置过渡真的跑完（left 的 transitionend），且途中采到起止之间的位置
   await status.evaluate((tooltip) => {
-    Object.assign(window, { chartTooltipMoved: false })
-    tooltip.addEventListener(
-      'transitionrun',
-      () => Object.assign(window, { chartTooltipMoved: true }),
-      { once: true },
-    )
+    const state = {
+      start: Number.parseFloat(getComputedStyle(tooltip).left),
+      lefts: [] as number[],
+      ended: false,
+    }
+    Object.assign(window, { chartTooltipMove: state })
+    tooltip.addEventListener('transitionend', (event) => {
+      if ((event as TransitionEvent).propertyName === 'left') state.ended = true
+    })
+    const until = performance.now() + 400
+    const sample = () => {
+      state.lefts.push(Number.parseFloat(getComputedStyle(tooltip).left))
+      if (performance.now() < until) requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
   })
   await page.keyboard.press('ArrowRight')
-  await expect
-    .poll(() =>
-      page.evaluate(() => (window as unknown as { chartTooltipMoved: boolean }).chartTooltipMoved),
-    )
-    .toBe(true)
+  await page.waitForTimeout(500)
+  const move = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          chartTooltipMove: { start: number; lefts: number[]; ended: boolean }
+        }
+      ).chartTooltipMove,
+  )
+  const end = move.lefts.at(-1) ?? move.start
+  expect(end).not.toBe(move.start)
+  expect(move.ended).toBe(true)
+  expect(
+    move.lefts.some(
+      (left) => left > Math.min(move.start, end) + 0.5 && left < Math.max(move.start, end) - 0.5,
+    ),
+  ).toBe(true)
   await page.waitForTimeout(200)
   const opened = await status.textContent()
   // 每一帧画完后记下页面宽度与提示框上是否有过渡，持续 500ms
