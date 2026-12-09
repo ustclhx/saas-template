@@ -22,6 +22,7 @@
 
 | 版本 | 日期 | 级别 | 是否不兼容 | 升级说明 |
 | --- | --- | --- | --- | --- |
+| 待发布 | 待定 | MINOR | 是 | [后台账务列表筛选参数改为 q（第 1 批）升级说明草稿](admin-list-search-draft.md) |
 | 待发布 | 待定 | MINOR | 是 | [后台语言与站点前台脱钩、后台文案搬到 messages-admin 升级说明草稿](admin-locale-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [站点地图按内容真实更新日期输出 lastmod 升级说明草稿](sitemap-lastmod-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [Stripe 受限密钥权限表补全并自动核对升级说明草稿](stripe-key-permissions-draft.md) |
