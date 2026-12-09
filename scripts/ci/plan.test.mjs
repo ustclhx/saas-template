@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   classify,
   findReuse,
+  IGNORED_LABEL_JOB,
   isDocsPath,
   parseLabels,
   plan,
@@ -98,6 +99,25 @@ test('findReuse：PR 最近一次 CI 在同一棵树上全量通过时复用', a
   const result = await findReuse(reuseInput(api))
   assert.equal(result.reuse, true, result.reason)
   assert.deepEqual(api.calls, [`pulls:${MERGE}`, `runs:${HEAD}`, 'jobs:1'])
+})
+
+test('findReuse：跳过较新的无关标签运行，按其前一次检查运行判断', async () => {
+  const ignored = prRun({ id: 2, created_at: '2026-11-17T01:00:00Z' })
+  const api = fakeApi({
+    pulls: [mergedPr()],
+    runs: [prRun(), ignored],
+    jobs: { 1: [testedJob()], 2: [{ name: IGNORED_LABEL_JOB, conclusion: 'success' }] },
+  })
+  const result = await findReuse(reuseInput(api))
+  assert.equal(result.reuse, true, result.reason)
+  assert.deepEqual(api.calls, [`pulls:${MERGE}`, `runs:${HEAD}`, 'jobs:2', 'jobs:1'])
+
+  const running = fakeApi({
+    pulls: [mergedPr()],
+    runs: [prRun(), { ...ignored, status: 'in_progress', conclusion: null }],
+    jobs: { 1: [testedJob()] },
+  })
+  assert.equal((await findReuse(reuseInput(running))).reuse, false)
 })
 
 test('findReuse：任何不一致都不复用', async (t) => {

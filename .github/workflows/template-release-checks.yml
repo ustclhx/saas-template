@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   check:
+    # 检查名就是 job 名：分支保护的必需检查按这个名字匹配（docs/ci.md §1），改名时同步分支保护
+    name: Template release checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,7 +26,7 @@ jobs:
         with:
           node-version: 22
       # 工具只依赖 Node 内置模块，独立检查无需安装整个工作区。
-      - run: node --test scripts/template-release.test.mjs
+      - run: node --test scripts/template-release.test.mjs scripts/ci/nightly-gate.test.mjs
       - name: Check migrations and changed upgrade notes
         env:
           CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

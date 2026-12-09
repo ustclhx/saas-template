@@ -2,8 +2,8 @@ name: Selfhost disabled features
 
 on:
   pull_request:
-    # PR 只在影响功能裁剪生成与自托管验收的改动上运行：模板开关、配置包、生成器、
-    # selfhost 材料、本验收脚本与其浏览器夹具及本 workflow。main push 用同一份路径表；
+    # PR 只在影响功能裁剪生成与自托管验收的改动上运行：模板开关、配置包、生成器及其导入的脚本、
+    # selfhost 材料、本验收脚本与其浏览器夹具、共用安装步骤、锁文件与依赖清单及本 workflow。main push 用同一份路径表；
     # 模板发版（template-v* 标签，标签推送不看路径）与手动触发总是运行。
     paths: &feature-paths
       - 'template.config.ts'
@@ -19,6 +19,21 @@ on:
       - 'apps/web/playwright.selfhost.config.ts'
       - 'deploy/selfhost/**'
       - '.github/workflows/selfhost-features.yml'
+      # 生成器与验收脚本直接导入的脚本（scripts/ci/workflows.test.mjs 按 import 关系核对）
+      - 'scripts/deploy/resources-lib.mjs'
+      - 'scripts/lib/is-main.mjs'
+      - 'scripts/production/check-wrangler-envs.mjs'
+      - 'scripts/template-sync/git.mjs'
+      - 'scripts/template-sync/merge.mjs'
+      # 本 job 用到的共用步骤，及裁剪副本安装依赖读取的锁文件与依赖清单
+      - '.github/actions/setup-workspace/**'
+      - '.github/actions/install-chromium/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'apps/*/package.json'
+      - 'packages/*/package.json'
+      - 'plugins/*/package.json'
       - '!**/*.md'
   push:
     branches: [main]

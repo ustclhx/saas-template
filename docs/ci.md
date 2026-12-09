@@ -5,12 +5,14 @@
 
 ## 1. 合并前必须通过的检查
 
-- **必须通过**：`CI` workflow 的总检查 `CI result`（汇总全部 job，含 `tested-tree <tree>`）、`Template release checks`，以及 `PR description` workflow 的 `UI copy review recorded`：改了界面文字的 PR，说明里必须有填好的「界面文字 Neon 复审」一栏（模板见 `.github/pull_request_template.md`，判断规则见 `scripts/ci/check-ui-copy-review.mjs`），编辑说明会自动重跑。
-- `CI result` 只在整套检查（`full`）、只改文档（`docs`）与 main 复用（`reuse`）时出现；未打「可以合并」标签的 PR 只有同一 job 改名的 `CI quick checks`，分支保护会一直等待 `CI result`（见 §2）。
+- **必须通过**：`CI` workflow 的总检查 `CI result`（汇总全部 job，含 `tested-tree <tree>`）、`Template release checks` workflow 的同名检查（模板专用，衍生项目没有这个 workflow），以及 `PR description` workflow 的 `UI copy review recorded`：改了界面文字的 PR，说明里必须有填好的「界面文字 Neon 复审」一栏（模板见 `.github/pull_request_template.md`，判断规则见 `scripts/ci/check-ui-copy-review.mjs`），编辑说明会自动重跑。
+- 分支保护按**检查名**匹配，检查名就是 job 的 `name`（没有 `name` 时是 job id），不是 workflow 名；三项的 job 名都写死在 workflow 里，改名时同步分支保护。
+- `CI result` 只在整套检查（`full`）、只改文档（`docs`）与 main 复用（`reuse`）时出现；未打「可以合并」标签的 PR 只有同一 job 改名的 `CI quick checks`，
+  加了其他标签时是 `CI ignored label`，分支保护会一直等待 `CI result`（见 §2）。这两个名字都不设为必需检查。
 - **触发时必须通过**：`Selfhost images`、`Selfhost disabled features`、`Selfhost deployment gates`。
   它们只在改到自建部署相关路径（见 §5）或打 `template-v*` 标签时运行，没有触发不阻塞合并，不设为分支保护的必需检查。
 - `PR description` 要在编辑说明时重跑，`Template release checks` 是生成器会删掉的模板专用文件，所以两者不并进 `ci.yml`；它们各约 1 分钟。
-- 分支保护（或规则集）只需把 `CI result`、`Template release checks`、`UI copy review recorded` 设为必需检查；仓库目前不设分支保护，协调者按上述规则判断「全绿」后合并，不等未触发或与本 PR 无关的检查。
+- 分支保护（或规则集）只需把 `CI result`、`Template release checks`（衍生项目不设）、`UI copy review recorded` 设为必需检查；仓库目前不设分支保护，协调者按上述规则判断「全绿」后合并，不等未触发或与本 PR 无关的检查。
 
 ## 2. CI 模式与合并前整套检查
 
@@ -18,7 +20,7 @@
 
 | 模式 | 条件 | 运行内容 |
 | --- | --- | --- |
-| `docs` | 变更全部是 `docs/**`、`openspec/**`、根目录 `*.md`、`.agents/.claude/.omp` 下的 `.md` | 只跑 `lint`（`pnpm check` 会读取文档与技能文件） |
+| `docs` | 变更全部是 `docs/**`、`openspec/**`、根目录 `*.md`、`.agents/.claude/.omp` 下的 `.md` | `lint` 只跑 `pnpm check:docs`（biome、第三方登记表、技能一致性这些读取文档与技能的校验），不跑测试 |
 | `fast` | PR 含代码或配置，且没有「可以合并」标签 | 快检查：`lint`、`build` 只做类型检查、`test-packages` 与 `test-web` 只跑单元测试（连接串留空，集成测试自动跳过） |
 | `full` | PR 有「可以合并」标签；main 上不能复用的 push；手动运行 | 全部任务（整套检查） |
 | `reuse` | main 上的 push，提交树与其 PR 最近一次成功 CI 测过的合并树完全相同 | 跳过全部重任务，直接成功并触发 staging |
@@ -26,7 +28,9 @@
 - **合并前整套检查**用标签触发：协调者审阅后给 PR 打「可以合并」标签（`labeled` 事件），本次运行走 `full`；之后同一 PR 的每次推送都带着标签，继续走 `full`。
   选标签而不是合并队列：合并由协调者手工逐个进行，标签不需要分支保护也能用，合并队列还要求 workflow 改听 `merge_group` 事件。标签名由 `plan.mjs` 的 `READY_LABEL` 决定，改名时同步本文与仓库标签。
 - 打标签的整套运行在同一棵合并树上产生 `tested-tree <T>`，合并后 main 的 push 据此 `reuse`，不再重跑；没打标签直接合并时 main 回退 `full`，仍在部署前跑全套。
-- PR 上加其他标签也会触发一次运行，模式照常按是否有「可以合并」决定，结果相同，只是多跑一次。
+- PR 上加其他标签也会触发一次运行，但只跑几秒钟的 `result`（显示为 `CI ignored label`），不跑任何检查；它按 `run_id` 单独分组，
+  不会取消正在跑的整套检查，`plan.mjs` 的复用判断也跳过这类运行。标签字面量在 `ci.yml` 里写了几处，由 `scripts/ci/workflows.test.mjs` 核对与 `READY_LABEL` 一致。
+- 只改文档时生成器对文档的处理（如 `template-only` 标记）不在 PR 上测；Nightly 的 `create-project-verify` 与下一次整套检查会覆盖。
 - `apps/`、`packages/`、`scripts/`、`deploy/` 下的 `.md/.mdx` 不算文档（内容集合与测试夹具会读取）。
 - 衍生项目可在 `.github/ci-docs-paths.json` 中配置由以 `/` 结尾的仓库相对目录前缀组成的数组（例如 `["doc/"]`），将这些目录加入文档路径。
 - `reuse` 的条件全部满足才成立：提交恰好是一个本仓库 PR 的合并提交；该 PR head 最近一次 CI 已完成且成功；
@@ -72,9 +76,12 @@
 - 每个 PR 触发的 workflow 都设 `concurrency`，PR 上 `cancel-in-progress: true`：同分支新推送（或打标签）自动取消旧运行。
 - main push 与发布调用不得被取消：按 SHA 或 `run_id` 分组，`cancel-in-progress` 只在 `pull_request` 时为真。
   被取消的 main CI 会让该 SHA 永远不部署、不能发布。
-- 部署流水线（`deploy-staging`、`deploy-production`）用固定 `concurrency` 分组且不取消时，GitHub 每组只保留**一个**排队中的 run：
-  正在运行时又来两个 run，较早排队的那个会被较新的替换（状态为 cancelled）。例如连推两个 `v*` tag，中间那个版本不会部署。
-  需要逐个部署时，等上一个完成再推下一个；被替换的版本可用 `workflow_dispatch` 指定 tag 补发。
+- 固定分组且不取消时，GitHub 默认每组只保留**一个**排队中的 run，较早排队的会被较新的替换（状态为 cancelled）。
+  部署与发布（`deploy-staging`、`deploy-production`、`selfhost-publish`）因此加 `queue: max`：排队的 run 按先来后到逐个执行（最多 100 个），
+  连续合并或连推两个 `v*` tag 时每个提交都部署，staging 的成功记录不会丢（生产发布要求该 SHA 有成功的 staging 部署）。
+  `queue: max` 不能与 `cancel-in-progress: true` 同用；actionlint 1.7.12 还不认识这个键，`.github/actionlint.yaml` 对这几个文件忽略该条。
+  `scripts/ci/workflows.test.mjs` 检查这三个 workflow 带着它。
+  `nightly`、`backup-production` 保持默认：排队中的旧运行被新运行替换正合适（只需要最新一次）。
 
 ## 5. 自托管镜像
 
@@ -82,10 +89,13 @@
   本机 Apple Silicon 仍可构建 arm64 镜像做开发测试，但发布只读取 `policy.architectures`。
 - 三个 Selfhost workflow 的 PR 与 main push 用同一份路径表（YAML 锚点），只在改到自建部署相关文件时运行；
   打 `template-v*` 标签（标签推送不看路径）与手动触发总是运行，所以每个模板版本都在发版提交上跑过一遍：
-  - `Selfhost images`：selfhost 材料、本 workflow、依赖清单（决定 `pnpm deploy --prod` 闭包与原生 sharp）、initdb、镜像内的 Node 构建入口与插件生成；
+  - `Selfhost images`：selfhost 材料、本 workflow、依赖清单（决定 `pnpm deploy --prod` 闭包与原生 sharp）、initdb、镜像内的 Node 构建入口与插件生成、`template.config.ts`；
     应用源码本身由 CI 的 `node-build` 覆盖。发布调用（`selfhost-publish.yml` 经 `workflow_call`）总是构建。
-  - `Selfhost disabled features`：模板配置、`packages/config`、生成器、该测试自身与浏览器夹具、selfhost 材料。
+  - `Selfhost disabled features`：模板配置、`packages/config`、生成器及其导入的脚本、该测试自身与浏览器夹具、selfhost 材料、
+    用到的共用步骤（`setup-workspace`、`install-chromium`）、锁文件与依赖清单。
   - `Selfhost deployment gates`：`deploy/selfhost/**` 与本 workflow（测试只读这个目录）。
+  - `scripts/ci/workflows.test.mjs` 核对路径表覆盖这些任务直接读取的文件：生成器与验收脚本的 import 闭包、用到的本地 action 及其嵌套引用、
+    模板开关与依赖清单，且纯文档改动不触发。增减任务读取的文件时同步路径表与该测试。
 - 发版后标签运行失败时，按发版闸门处理：修复并发补丁版本，衍生项目先不要同步该版本。
 - 用 runner 自带 dockerd 的默认 driver；实测 `type=gha` 层缓存反而更慢，不要加回。
 - PR 与 main 只上传证据 JSON；镜像 tar 只在发布调用时上传。
@@ -97,7 +107,7 @@
 
 | 配置 | PR CI | nightly | 其他 |
 | --- | --- | --- | --- |
-| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell | `staging` project 在 `deploy-staging`，`production` project 在 `deploy-production`（`v*` tag） |
+| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | `staging` project 在 `deploy-staging`，`production` project 在 `deploy-production`（`v*` tag） |
 | `playwright.smoke.config.ts` | `e2e-smoke`（只在合并前整套检查与 main 全量） | 否 | — |
 | `playwright.subject-chat.config.ts` | 否 | `e2e-full` 的一步 | — |
 | `playwright.disconnect.config.ts` | 否 | `e2e-full` 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
@@ -128,7 +138,10 @@
 - **模板发版闸门**：打版本号之前，完整生成矩阵 `pnpm test:create-project:verify` 必须**按原时限全部通过**
   （nightly 的 `create-project-verify`，或一次完整运行，经 heavy.sh 跑），发版说明附那次运行的链接或日志路径，
   并写明每种配置通过与否、耗时。合并单个 PR 时因本机负载放行的超时不算数，发版前要补齐这次全过的运行。
-  打版本号前，发版提交之前最近一次 Nightly 必须全绿；有失败 job 时只重跑失败项（§7）直到全绿，再打标签。
+  打版本号前，发版提交或它在 main 上的祖先最近一次**完整**的 Nightly 必须四项全绿：先在本地跑
+  `node scripts/ci/nightly-gate.mjs <发版提交>`，`Template release` workflow 在标签上再跑一次同一检查。
+  只跑部分 job 的手动运行、按频率全部跳过的定时运行不算完整，会被跳过；同一运行里重跑失败项后按最新结果算；
+  两套 e2e 交给 Mac 时以该提交上的 `nightly-mac/*` 提交状态代替（§8）。最近一次完整运行有失败时只重跑失败项（§7）直到全绿，再打标签。
 <!-- template-only:end -->
 
 ## 7. Nightly
@@ -139,31 +152,42 @@
 - **失败后只重跑失败项，不整套重跑**：在原运行上点「Re-run failed jobs」，或 `gh run rerun <run-id> --failed`。
   修复已合并、需要在新提交上验证时，手动触发并在 `jobs` 填逗号分隔的 job 名（不留空格），例如
   `gh workflow run nightly.yml -f jobs=e2e-full,create-project-verify`；默认 `all` 跑全部。
-- `e2e-full` 与 `e2e-multi-tenant` 跟随 `SAAS_E2E_RUNNER` 选执行机（§8）；`create-project-verify` 是发版闸门，要按原时限在固定环境里跑，留在 GitHub 机器上。
+<!-- template-only:start -->
+- 只跑部分 job 的手动运行用于验证修复，不能当作发版凭据（§6 模板发版闸门只认完整运行）；要一次新的完整运行就用默认的 `all`。
+<!-- template-only:end -->
+- `e2e-full` 与 `e2e-multi-tenant` 定义在可复用 workflow 里。仓库变量 `NIGHTLY_E2E_ON_MAC=true` 时，**定时**运行跳过这两项，
+  由私有仓库里的 Mac 测同一个提交（§8）；手动触发不看这个变量，总在 GitHub 机器上跑。
+  `create-project-verify` 是发版闸门，要按原时限在固定环境里跑，留在 GitHub 机器上。
 
 ## 8. 自建执行机（端到端）
 
-主人这台 Mac 上的自建执行机跑最重的端到端：CI 的 `e2e-smoke`（合并前整套检查与 main 全量）、Nightly 的 `e2e-full` 与 `e2e-multi-tenant`。
-仓库变量 `SAAS_E2E_RUNNER=self-hosted` 时启用；不设或设成其他值时这些 job 在 GitHub 机器上跑（衍生项目默认就是这样）。安装与卸载见
-[自建执行机安装](runbooks/self-hosted-runner.md)。
+仓库是公开的：任何人都能开分叉 PR，PR 里可以改 workflow 本身，所以公开仓库里的 `if`、仓库变量、标签或检出前的判断都拦不住它把任务派到
+注册在本仓库的执行机上（审批分叉运行只是人工把关）。因此**公开仓库不注册自建执行机**，所有 workflow 都在 GitHub 机器上跑，
+`scripts/ci/workflows.test.mjs` 检查没有任何 `runs-on` 指向自建执行机、也没有 `pull_request_target`。
 
-安全要求（仓库公开，必须同时满足）：
+主人 Mac 上的执行机只注册在一个**私有仓库**（只有主人能改那里的 workflow），只跑 Nightly 里最重的 `e2e-full` 与 `e2e-multi-tenant`：
 
-- **不跑外部代码**：只跑本仓库分支的 PR、main push、定时与手动触发。`runs-on` 条件要求 `github.event.pull_request.head.repo.full_name == github.repository`
-  且作者不是 `dependabot[bot]`，否则回到 GitHub 机器；每个这类 job 第一步（检出之前、写在 workflow 里而不是本地 action，因为本地 action 来自被测代码）再核对一次事件来源，不符就失败。
-  不使用 `pull_request_target`，也不在这些 job 里读取 secrets。
-- **专用标签**：`runs-on: [self-hosted, macOS, saas-e2e]`，执行机只注册在本仓库，不加入其他仓库或组织的 runner 组；其他 job 不得使用 `self-hosted` 标签。
-- **低权限隔离**：执行机以专用的非管理员 macOS 账号运行，工作目录在该账号主目录下，不登录主人的钥匙串、浏览器或 Apple ID；
-  数据库是每个 job 在 `RUNNER_TEMP` 里建的一次性集群（`.github/actions/start-postgres`，只监听 127.0.0.1:29432），
+- **入口**：私有仓库的 `Mac nightly e2e`（来源 `.github/mac-e2e/nightly-mac.yml`，复制过去使用）只有定时与手动两种触发，
+  以 `@main` 调用本仓库的 `e2e-full.yml`、`e2e-multi-tenant.yml`，不传 secrets。
+- **只测 main 上的代码**：默认测公开仓库最近一次定时 Nightly 的提交（与它的另外两项对齐），手动输入的提交须在 main 上；
+  被调用的 workflow 在检出前再拒绝定时与手动以外的触发，检出后、运行任何检出的代码前核对提交是 `origin/main` 的祖先。
+  合并到 main 只有仓库主人能做，所以 Mac 上不会跑未经审阅的代码；合并前的 `e2e-smoke` 留在 GitHub 机器上。
+- **结果写回**：私有仓库在 GitHub 机器上的 `report` job 用一个只授权本仓库 Commit statuses 读写的细粒度令牌，
+  在被测提交上写 `nightly-mac/e2e-full`、`nightly-mac/e2e-multi-tenant`；令牌不进 Mac。发版闸门（§6）读取这两个状态。
+- **专用标签与隔离**：标签 `self-hosted, macOS, saas-e2e`；执行机以专用的非管理员 macOS 账号运行，工作目录在该账号主目录下，
+  不登录主人的钥匙串、浏览器或 Apple ID；数据库是每个 job 在 `RUNNER_TEMP` 里建的一次性集群（`.github/actions/start-postgres`，只监听 127.0.0.1:29432），
   dev 服务器用 29400–29403 端口（`prepare-local-tests` 写入 `.env.worktree`），不碰主人的本地 Postgres 与开发端口。
-- **关机或休眠**：任务在 GitHub 排队，开机后自动接着跑。GitHub 对排队的 job 最多等 24 小时，`timeout-minutes` 只从开始运行算起。
+- **启用**：执行机装好、私有仓库能跑通后，在公开仓库设变量 `NIGHTLY_E2E_ON_MAC=true`；不设时 Nightly 照常全部在 GitHub 机器上跑（衍生项目默认如此）。
+  安装、核对与卸载见 [自建执行机安装](runbooks/self-hosted-runner.md)。
 
-执行机长时间不在线时：
+关机、休眠或长时间不在线：
 
-- **合并前整套检查**：`e2e-smoke` 排队超过约 30 分钟还没开始，就退回 GitHub 机器——把仓库变量 `SAAS_E2E_RUNNER` 改成 `github`，
-  然后去掉再重新打上「可以合并」标签（新运行读取新变量，并取消排队中的旧运行）。执行机恢复后改回 `self-hosted`。
-- **Nightly**：排队等执行机即可；赶发版时同样改变量后用 `jobs` 手动触发需要的 job。
-- 改变量、注册或删除执行机都在仓库 Settings 里由协调者操作。
+- Mac 的任务在私有仓库排队，开机后接着跑；GitHub 对排队的 job 最多等 24 小时，`timeout-minutes` 只从开始运行算起。
+  私有仓库的分组保持默认：新的定时运行替换仍在排队的旧运行，只测最新的提交。超时没跑的套件写回 `error` 状态。
+- 公开仓库的 Nightly 不等 Mac，并发分组互不影响。要发版而 Mac 的结果缺失或失败时，退回 GitHub 机器：
+  `gh workflow run nightly.yml`（默认 `all`，手动触发总在 GitHub 机器上跑完四项），全绿后即可过发版闸门；
+  需要时在私有仓库取消排队中的运行。Mac 长期不可用时删掉变量 `NIGHTLY_E2E_ON_MAC`，定时运行恢复在 GitHub 机器上跑两套 e2e。
+- 改变量、建私有仓库、注册或删除执行机都在 GitHub Settings 里由协调者操作。
 
 ## 9. 新增或修改 workflow 的检查清单
 
@@ -171,5 +195,5 @@
 - 新 job 属于快检查还是只在 `full` 跑；`tested` 与 `result` 的 `needs` 已同步。
 - 设置了正确的 `concurrency`（PR 取消、main 不取消）。
 - 是否引入新的串行长步骤？超过 2 分钟的步骤先考虑并行或缓存。
-- 用到 `self-hosted` 的 job 满足 §8 的全部安全要求。
+- 不在公开仓库使用 `self-hosted` 或 `pull_request_target`（§8，`scripts/ci/workflows.test.mjs` 检查）；部署与发布类固定分组加 `queue: max`（§4）。
 - 合并后核对 main 的 CI、staging 部署与发布流水线结论。

@@ -7,6 +7,8 @@ on:
 permissions:
   contents: write
   actions: read
+  # 读取 Mac 写回的 nightly-mac/* 提交状态（scripts/ci/nightly-gate.mjs）
+  statuses: read
 
 jobs:
   release:
@@ -48,6 +50,12 @@ jobs:
           RELEASE_PHASE: live
           RELEASE_BYPASS: none
         run: node scripts/production/check-release.mjs "$RELEASE_SHA"
+      # 发版提交或其祖先上最近一次完整的 Nightly 四项全绿（docs/ci.md §6）；部分触发与全部跳过的运行不算
+      - name: Require complete green Nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.tag.outputs.sha }}
+        run: node scripts/ci/nightly-gate.mjs "$RELEASE_SHA"
       - name: Check upgrade notes
         env:
           TEMPLATE_VERSION: ${{ steps.tag.outputs.version }}

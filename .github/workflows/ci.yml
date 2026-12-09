@@ -2,7 +2,8 @@ name: CI
 
 on:
   pull_request:
-    # labeled：打「可以合并」标签时跑合并前整套检查（scripts/ci/plan.mjs 的 READY_LABEL，docs/ci.md §2）
+    # labeled：打「可以合并」标签时跑合并前整套检查（scripts/ci/plan.mjs 的 READY_LABEL，docs/ci.md §2）。
+    # 其他标签的 labeled 事件只跑一个秒级的 result（显示为 CI ignored label），不进同一取消分组、不跑任何检查。
     types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
@@ -19,8 +20,9 @@ permissions:
 concurrency:
   # PR 新提交取消旧运行；main 每个提交独立分组且不取消：被取消的 main 运行没有成功结论，
   # 该 SHA 既不会触发 staging 发布，也无法通过生产发布门禁。
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # 无关标签的 labeled 事件按 run_id 独立分组，不会取消正在跑的整套检查（标签字面量由 scripts/ci/workflows.test.mjs 核对）。
+  group: ci-${{ (github.event.action == 'labeled' && github.event.label.name != '可以合并') && github.run_id || (github.event_name == 'pull_request' && github.ref || github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == '可以合并') }}
 
 env:
   # 恢复的缓存条目保留原 mtime；按年龄与体积淘汰，避免 restore-keys 链无限增长。
@@ -30,9 +32,11 @@ env:
 jobs:
   # 计划规则与安全条件见 scripts/ci/plan.mjs：
   # full 跑全部 job；fast（PR 未打「可以合并」）只跑 lint、build 的类型检查、test-packages 与 test-web 的单元测试；
-  # docs 只跑 lint；reuse 表示 PR 已在同一棵树上全量通过，跳过其余全部 job。
+  # docs 只跑 lint 里的文档校验（pnpm check:docs，不跑测试）；reuse 表示 PR 已在同一棵树上全量通过，跳过其余全部 job。
   # 被 if 跳过的 job 不影响运行结论，workflow_run 与发布门禁看到的仍是 success。
   changes:
+    # 无关标签的 labeled 事件：本 job 与其后全部检查跳过，只剩 result
+    if: github.event.action != 'labeled' || github.event.label.name == '可以合并'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -68,7 +72,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-workspace
+      # 只改文档：只做读取文档、技能与登记表的校验（biome、第三方登记表、技能一致性），不跑测试
+      - if: needs.changes.outputs.mode == 'docs'
+        run: pnpm check:docs
       - name: Lint added migration SQL
+        if: needs.changes.outputs.mode != 'docs'
         env:
           MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -77,14 +85,18 @@ jobs:
           fi
           node scripts/production/lint-migrations.mjs "$MIGRATION_BASE"
       # lockfile 必须已去重，且 drizzle-orm / react 只有一个实例（scripts/check-singletons.mjs 说明了原因）
-      - run: pnpm dedupe --check
-      - run: pnpm check:singletons
-      - run: pnpm check:deps
-      # pnpm check 与生成器测试会读取 docs/、技能与 openspec 文件，文档变更也必须运行
-      - run: pnpm check
+      - if: needs.changes.outputs.mode != 'docs'
+        run: pnpm dedupe --check
+      - if: needs.changes.outputs.mode != 'docs'
+        run: pnpm check:singletons
+      - if: needs.changes.outputs.mode != 'docs'
+        run: pnpm check:deps
+      - if: needs.changes.outputs.mode != 'docs'
+        run: pnpm check
       # 测试写死界面文字的存量基线只许减少：对照合并请求的目标提交（推送时对照推送前的提交）；
       # 目标还没有基线时以目标提交上的实际扫描结果为上限
       - name: Test copy baseline must not grow
+        if: needs.changes.outputs.mode != 'docs'
         env:
           COPY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           # 新增的测试数据例外须在合并请求说明里逐条列出文件路径与原文
@@ -96,7 +108,8 @@ jobs:
             exit 0
           fi
           node scripts/check-test-copy.mjs --base "$COPY_BASE"
-      - run: pnpm test:create-project
+      - if: needs.changes.outputs.mode != 'docs'
+        run: pnpm test:create-project
 
   build:
     needs: changes
@@ -298,46 +311,37 @@ jobs:
       - name: Smoke Node production HTTP server
         run: pnpm --filter @saas/web test:node:production
 
-  # 合并前整套检查里的端到端冒烟。仓库变量 SAAS_E2E_RUNNER=self-hosted 时放到主人 Mac 上的自建执行机
-  # （标签 self-hosted、macOS、saas-e2e；安装见 docs/runbooks/self-hosted-runner.md），否则在 GitHub 机器上跑。
-  # 自建执行机只跑本仓库分支的代码：外部分叉与 Dependabot 的 PR 一律回到 GitHub 机器（docs/ci.md §8）。
-  # 数据库在步骤里启动（macOS 不支持 services 容器），端口用专用的 29432。
+  # 合并前整套检查里的端到端冒烟（GitHub 机器）。公开仓库不注册自建执行机（docs/ci.md §8）。
   e2e-smoke:
     needs: changes
     if: needs.changes.outputs.mode == 'full'
-    runs-on: ${{ (vars.SAAS_E2E_RUNNER == 'self-hosted' && github.event.pull_request.user.login != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","saas-e2e"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # 正常约 2–3 分钟；留出 apt 镜像偶发缓慢的余量，单步再设上限避免挂死占满整个 job。
     timeout-minutes: 16
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: saas_ci_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d saas_ci_e2e"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
     env:
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_ci_e2e
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:29432/saas_ci_e2e
-      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:29432/saas_ci_e2e
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:5432/saas_ci_e2e
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:5432/saas_ci_e2e
+      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:5432/saas_ci_e2e
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      # 第二道防线，必须在检出之前、写在 workflow 里（本地 action 来自被测代码，会被 PR 改掉）：
-      # runs-on 条件写错时，job 在执行机上不碰外部分叉与 Dependabot 的代码（docs/ci.md §8）。
-      - name: Refuse untrusted code on self-hosted runner
-        if: runner.environment == 'self-hosted'
-        env:
-          EVENT: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          REPO: ${{ github.repository }}
-        run: |
-          case "$EVENT" in
-            push|schedule|workflow_dispatch) exit 0 ;;
-            pull_request) [ "$HEAD_REPO" = "$REPO" ] && [ "$PR_AUTHOR" != 'dependabot[bot]' ] && exit 0 ;;
-          esac
-          echo "::error::自建执行机只跑本仓库分支、定时与手动触发的任务（事件 $EVENT，来源 ${HEAD_REPO:-无}）"
-          exit 1
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/start-postgres
-        with:
-          database: saas_ci_e2e
       - uses: ./.github/actions/prepare-local-tests
         with:
           database: saas_ci_e2e
-          port: '29432'
       - name: Run local e2e smoke
         run: pnpm --filter @saas/web test:e2e:smoke
       # 只上传 HTML report；冒烟配置禁用 trace、video 和 screenshot，不上传服务器日志。
@@ -348,8 +352,6 @@ jobs:
           path: apps/web/playwright-report/
           retention-days: 7
           if-no-files-found: ignore
-      - uses: ./.github/actions/stop-postgres
-        if: always()
 
   # 全量模式下全部 job 成功的记录。job 名携带被测合并树，main push 据此判断能否复用
   # （scripts/ci/plan.mjs 的 findReuse）；增删上面的 job 时同步 needs。
@@ -367,8 +369,10 @@ jobs:
   # 合并前必须通过的总检查（分支保护只要求它）：汇总上面全部 job，跳过的不算失败，
   # 所以只改文档的 PR 也会出结果。fast 模式下改名为「CI quick checks」，不产生「CI result」，
   # 分支保护会一直等到打「可以合并」标签后的整套检查给出结果。增删上面的 job 时同步 needs。
+  # 无关标签事件里本 job 照常运行（不跳过）并改名「CI ignored label」：跳过的 job 会以 skipped 结论
+  # 出现在检查列表，若沿用「CI result」这个名字会被分支保护当成通过。
   result:
-    name: ${{ needs.changes.outputs.mode == 'fast' && 'CI quick checks' || 'CI result' }}
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != '可以合并') && 'CI ignored label' || (needs.changes.outputs.mode == 'fast' && 'CI quick checks' || 'CI result') }}
     needs: [changes, lint, build, test-packages, test-web, node-web, node-jobs, node-build, e2e-smoke, tested]
     if: always()
     runs-on: ubuntu-latest
@@ -377,7 +381,12 @@ jobs:
       - env:
           MODE: ${{ needs.changes.outputs.mode }}
           RESULTS: ${{ toJSON(needs.*.result) }}
+          IGNORED_LABEL: ${{ (github.event.action == 'labeled' && github.event.label.name != '可以合并') && github.event.label.name || '' }}
         run: |
+          if [ -n "$IGNORED_LABEL" ]; then
+            echo "标签「$IGNORED_LABEL」与合并前检查无关，本次不跑检查" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "模式：${MODE:-未知}；各 job：$RESULTS"
           if [ -z "$MODE" ] || jq -e 'any(.[]; . == "failure" or . == "cancelled")' <<< "$RESULTS" > /dev/null; then
             echo "::error::有 job 失败、被取消，或没算出 CI 模式"

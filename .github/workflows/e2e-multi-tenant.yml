@@ -1,0 +1,119 @@
+name: E2E multi-tenant
+
+# 可复用的 e2e 套件：公开仓库的 Nightly 在 GitHub 机器上调用；主人 Mac 上的自建执行机只注册在私有仓库，
+# 由那里的受信 workflow 以 @main 调用本文件、只传入公开仓库 main 上已有的提交（docs/ci.md §8）。
+# 开启多空间配置后跑 workspace 与 app-shell。
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: 'Runner labels as JSON; the public repository never overrides the GitHub runner default'
+        type: string
+        default: '"ubuntu-latest"'
+      repository:
+        description: 'Repository to test; empty means the caller repository'
+        type: string
+        default: ''
+      ref:
+        description: 'Commit to test; required when the runner is self-hosted'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: e2e-multi-tenant
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 30
+    # 默认模板 multiTenant=false，团队空间、邀请与侧边栏工作区菜单只在多空间配置下覆盖；
+    # 独立 runner/PG，夹具要求 saas_wt_ 前缀，数据库与执行机选择同 e2e-full。
+    env:
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_wt_multi_tenant
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:29432/saas_wt_multi_tenant
+      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:29432/saas_wt_multi_tenant
+      WRANGLER_SEND_METRICS: 'false'
+      PLAYWRIGHT_HTML_OPEN: never
+    steps:
+      # 自建执行机只接定时与手动触发（私有仓库的受信 workflow 只有这两种入口），检出前在本文件里判断：
+      # 本地 action 来自被测代码，不能用来做这道检查。
+      - name: Refuse untrusted trigger on self-hosted runner
+        if: runner.environment == 'self-hosted'
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ inputs.ref }}
+        run: |
+          case "$EVENT" in
+            schedule|workflow_dispatch) ;;
+            *) echo "::error::自建执行机只跑定时与手动触发的任务（事件 $EVENT）"; exit 1 ;;
+          esac
+          if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::自建执行机需要完整的提交 SHA"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref }}
+          # 自建执行机要取回 main 核对祖先关系；GitHub 机器只取被测提交
+          fetch-depth: ${{ runner.environment == 'self-hosted' && '0' || '1' }}
+          persist-credentials: false
+      # 只跑已经合并进公开仓库 main 的代码（合并由仓库主人完成），在运行任何检出的代码之前核对
+      - name: Require a commit already on main
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$(git rev-parse HEAD) 不在 main 上，自建执行机拒绝运行"
+            exit 1
+          fi
+      # 衍生项目（有 .template-base.json）未开启 multiTenant 时不需要多空间覆盖：工作区菜单等可能已被项目裁掉，
+      # 强行开启必然失败。模板仓库没有基准记录，照常开启后运行。
+      - name: Decide multi-tenant coverage
+        id: scope
+        run: |
+          if [ -f .template-base.json ] && ! grep -Eq 'multiTenant:[[:space:]]*true' template.config.ts; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "衍生项目未开启 multiTenant，跳过多空间 e2e" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ./.github/actions/start-postgres
+        if: steps.scope.outputs.skip != 'true'
+        with:
+          database: saas_wt_multi_tenant
+      - uses: ./.github/actions/prepare-local-tests
+        if: steps.scope.outputs.skip != 'true'
+        with:
+          database: saas_wt_multi_tenant
+          port: '29432'
+      - name: Prepare isolated e2e fixtures
+        if: steps.scope.outputs.skip != 'true'
+        run: |
+          cat >> .env.worktree <<'VARS'
+          DATABASE_URL=postgres://app:app@localhost:29432/saas_wt_multi_tenant
+          MIGRATION_DATABASE_URL=postgres://migrator:migrator@localhost:29432/saas_wt_multi_tenant
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://app:app@localhost:29432/saas_wt_multi_tenant
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED=postgres://app:app@localhost:29432/saas_wt_multi_tenant
+          VARS
+      # 只改 runner 内的检出副本；替换失败（模板字段改名）时直接报错，避免静默跑成单空间
+      - name: Enable multi-tenant template config
+        if: steps.scope.outputs.skip != 'true'
+        run: |
+          # -i.bak 在 GNU 与 macOS 的 sed 上写法相同
+          sed -i.bak 's/multiTenant: false,/multiTenant: true,/' template.config.ts && rm template.config.ts.bak
+          grep -q 'multiTenant: true,' template.config.ts
+      - name: Run multi-tenant e2e
+        if: steps.scope.outputs.skip != 'true'
+        run: pnpm --filter @saas/web exec playwright test e2e/workspace.spec.ts e2e/app-shell.spec.ts --reporter=github,html
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: playwright-multi-tenant-report-and-traces
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+      - uses: ./.github/actions/stop-postgres
+        if: always()

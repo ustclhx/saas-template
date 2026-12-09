@@ -440,7 +440,7 @@ pnpm --filter @saas/web test:e2e:smoke
 
 ### 夜间全量测试
 
-`.github/workflows/nightly.yml`（Actions 中的 **Nightly**）每日 UTC 19:00（北京时间次日 03:00）定时运行，也支持 `workflow_dispatch` 手动触发；都仅运行 `main`。频率、同步后运行、只重跑失败项与自建执行机见 [CI 规范 §7](ci.md#7-nightly)。四个 job 独立执行，互不阻塞：
+`.github/workflows/nightly.yml`（Actions 中的 **Nightly**）每日 UTC 19:00（北京时间次日 03:00）定时运行，也支持 `workflow_dispatch` 手动触发；都仅运行 `main`。频率、同步后运行与只重跑失败项见 [CI 规范 §7](ci.md#7-nightly)；两套 e2e 定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`，定时运行可交给私有仓库里的 Mac 跑（[§8](ci.md#8-自建执行机端到端)）。四个 job 独立执行，互不阻塞：
 
 - `e2e-full`：使用临时 Postgres 17，运行 `pnpm --filter @saas/web test:e2e`，采用默认 `playwright.config.ts` 的离线测试范围，不需要外部服务密钥；不包含 Stripe 专用测试、staging / production 项目及 `ai-chat-disconnect`。
 - `e2e-multi-tenant`：在 runner 的检出副本中用 `sed` 把 `template.config.ts` 改为 `multiTenant: true`，运行 `e2e/workspace.spec.ts` 与 `e2e/app-shell.spec.ts`，覆盖团队空间创建、邀请、成员管理与侧边栏工作区菜单（默认配置只覆盖单空间分支）；使用独立的 `saas_wt_multi_tenant` 库。

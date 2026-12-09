@@ -12,6 +12,7 @@ on:
     paths: ['.template-base.json']
   # 失败后优先在原运行上「Re-run failed jobs」（gh run rerun <id> --failed），只重跑失败的 job。
   # 需要在新提交上只跑部分 job 时，手动触发并在 jobs 里填逗号分隔的 job 名（不留空格），默认 all。
+  # 只跑部分 job 的手动运行只用来验证修复，不算一次完整的 Nightly（docs/ci.md §7）。
   workflow_dispatch:
     inputs:
       jobs:
@@ -28,176 +29,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 两套 e2e 定义在可复用 workflow 里，私有仓库的 Mac 调用同一份（docs/ci.md §8）。
   e2e-full:
+    # 定时运行在 NIGHTLY_E2E_ON_MAC=true 时交给私有仓库里的 Mac（docs/ci.md §8），这里跳过；手动触发总在 GitHub 机器上跑。
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
+      (github.event_name != 'schedule' || vars.NIGHTLY_E2E_ON_MAC != 'true') &&
       (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',e2e-full,'))
-    # 仓库变量 SAAS_E2E_RUNNER=self-hosted 时在自建执行机上跑（docs/ci.md §8），否则在 GitHub 机器上。
-    runs-on: ${{ vars.SAAS_E2E_RUNNER == 'self-hosted' && fromJSON('["self-hosted","macOS","saas-e2e"]') || 'ubuntu-latest' }}
-    timeout-minutes: 45
-    # 各 e2e 步骤的结果（success / failure / skipped；前置步骤失败导致未运行时为空），供 notify-failure 写明哪一步失败。
-    outputs:
-      full: ${{ steps.full.outcome }}
-      subject-chat: ${{ steps.subject-chat.outcome }}
-      chat-disconnect: ${{ steps.chat-disconnect.outcome }}
-      agents: ${{ steps.agents.outcome }}
-    # 连接配置沿用 ci.yml/e2e-smoke（数据库由 start-postgres 在步骤里启动）；全量夹具要求独立库使用 saas_wt_ 前缀。
-    env:
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_wt_nightly
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:29432/saas_wt_nightly
-      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:29432/saas_wt_nightly
-      WRANGLER_SEND_METRICS: 'false'
-      PLAYWRIGHT_HTML_OPEN: never
-    steps:
-      # 在检出之前确认任务来源（docs/ci.md §8）；本 workflow 只有定时、手动与 main push 三种触发。
-      - name: Refuse untrusted code on self-hosted runner
-        if: runner.environment == 'self-hosted' && !contains(fromJSON('["schedule","workflow_dispatch","push"]'), github.event_name)
-        run: |
-          echo "::error::自建执行机只跑本仓库分支、定时与手动触发的任务"
-          exit 1
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/start-postgres
-        with:
-          database: saas_wt_nightly
-      - uses: ./.github/actions/prepare-local-tests
-        with:
-          database: saas_wt_nightly
-          port: '29432'
-      # loadEnv('worktree') 和 readLocalEnv 均需读到夹具连接；只写 runner 内的临时数据库。
-      # 追加：自建执行机上 prepare-local-tests 已在文件里写入专用端口。
-      - name: Prepare isolated e2e fixtures
-        run: |
-          cat >> .env.worktree <<'VARS'
-          DATABASE_URL=postgres://app:app@localhost:29432/saas_wt_nightly
-          MIGRATION_DATABASE_URL=postgres://migrator:migrator@localhost:29432/saas_wt_nightly
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://app:app@localhost:29432/saas_wt_nightly
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED=postgres://app:app@localhost:29432/saas_wt_nightly
-          VARS
-      - run: pnpm build
-      # 沿用默认配置的全部离线用例，不选用 Stripe/AI 联通配置，也不增加测试 retry。
-      - name: Run full local e2e
-        id: full
-        run: pnpm --filter @saas/web test:e2e --reporter=github,html
-      # 嵌入式 SubjectChat（add-ai-chat-components 5.2）：独立 dev 配置登记测试对象类型，默认配置忽略该用例。
-      # 前一步失败时仍运行，两份报告都保留。
-      # 以下各 e2e 步骤都写各自子目录（默认配置的输出在 test-results/、playwright-report/ 根），
-      # 只能排在全量步骤之后：Playwright 运行前会清空自己的输出目录。
-      - name: Run embedded subject chat e2e
-        id: subject-chat
-        if: success() || failure()
-        run: pnpm --filter @saas/web exec playwright test -c playwright.subject-chat.config.ts --reporter=github,html --output test-results/subject-chat
-        env:
-          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/subject-chat
-      # 对话断连与 hold 回收（docs/06-ai.md「对话断连回归用例」）：独立 Vite 配置注入脚本化模型；本地实测约 2 分钟。
-      - name: Run chat disconnect e2e
-        id: chat-disconnect
-        if: success() || failure()
-        run: pnpm --filter @saas/web exec playwright test -c playwright.disconnect.config.ts --reporter=github,html --output test-results/chat-disconnect
-        env:
-          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/chat-disconnect
-      # Agents 插件（docs/06-ai.md「本地浏览器验收」）：按插件解析结果判断启用，与生成插件注册文件同一逻辑；
-      # 衍生项目未启用 agents 时跳过。本地实测约 2 分钟（含首次编译），放在本 job 内，不另起 runner。
-      - name: Decide agents coverage
-        id: agents-scope
-        if: success() || failure()
-        run: |
-          enabled=$(node --input-type=module -e "import { generatePlugins } from './scripts/plugins/plugins.mjs'; const { plugins } = await generatePlugins({ write: false, notify: () => {} }); console.log(plugins.some(({ manifest }) => manifest.id === 'agents'))")
-          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
-          if [ "$enabled" != true ]; then
-            echo "未启用 agents 插件，跳过 agents e2e" >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Run agents e2e
-        id: agents
-        if: (success() || failure()) && steps.agents-scope.outputs.enabled == 'true'
-        run: pnpm --filter @saas/web exec playwright test -c playwright.agents.config.ts --reporter=github,html --output test-results/agents
-        env:
-          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/agents
-      - uses: actions/upload-artifact@v6
-        if: failure()
-        with:
-          name: playwright-full-report-and-traces
-          path: |
-            apps/web/playwright-report/
-            apps/web/test-results/
-          retention-days: 14
-          if-no-files-found: ignore
-      - uses: ./.github/actions/stop-postgres
-        if: always()
+    uses: ./.github/workflows/e2e-full.yml
 
   e2e-multi-tenant:
+    # 定时运行在 NIGHTLY_E2E_ON_MAC=true 时交给私有仓库里的 Mac（docs/ci.md §8），这里跳过；手动触发总在 GitHub 机器上跑。
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
+      (github.event_name != 'schedule' || vars.NIGHTLY_E2E_ON_MAC != 'true') &&
       (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',e2e-multi-tenant,'))
-    runs-on: ${{ vars.SAAS_E2E_RUNNER == 'self-hosted' && fromJSON('["self-hosted","macOS","saas-e2e"]') || 'ubuntu-latest' }}
-    timeout-minutes: 30
-    # 默认模板 multiTenant=false，团队空间、邀请与侧边栏工作区菜单只在多空间配置下覆盖；
-    # 独立 runner/PG，夹具要求 saas_wt_ 前缀，数据库与执行机选择同 e2e-full。
-    env:
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_wt_multi_tenant
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: postgres://app:app@localhost:29432/saas_wt_multi_tenant
-      MIGRATION_DATABASE_URL: postgres://migrator:migrator@localhost:29432/saas_wt_multi_tenant
-      WRANGLER_SEND_METRICS: 'false'
-      PLAYWRIGHT_HTML_OPEN: never
-    steps:
-      # 在检出之前确认任务来源（docs/ci.md §8）；本 workflow 只有定时、手动与 main push 三种触发。
-      - name: Refuse untrusted code on self-hosted runner
-        if: runner.environment == 'self-hosted' && !contains(fromJSON('["schedule","workflow_dispatch","push"]'), github.event_name)
-        run: |
-          echo "::error::自建执行机只跑本仓库分支、定时与手动触发的任务"
-          exit 1
-      - uses: actions/checkout@v7
-      # 衍生项目（有 .template-base.json）未开启 multiTenant 时不需要多空间覆盖：工作区菜单等可能已被项目裁掉，
-      # 强行开启必然失败。模板仓库没有基准记录，照常开启后运行。
-      - name: Decide multi-tenant coverage
-        id: scope
-        run: |
-          if [ -f .template-base.json ] && ! grep -Eq 'multiTenant:[[:space:]]*true' template.config.ts; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "衍生项目未开启 multiTenant，跳过多空间 e2e" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: ./.github/actions/start-postgres
-        if: steps.scope.outputs.skip != 'true'
-        with:
-          database: saas_wt_multi_tenant
-      - uses: ./.github/actions/prepare-local-tests
-        if: steps.scope.outputs.skip != 'true'
-        with:
-          database: saas_wt_multi_tenant
-          port: '29432'
-      - name: Prepare isolated e2e fixtures
-        if: steps.scope.outputs.skip != 'true'
-        run: |
-          cat >> .env.worktree <<'VARS'
-          DATABASE_URL=postgres://app:app@localhost:29432/saas_wt_multi_tenant
-          MIGRATION_DATABASE_URL=postgres://migrator:migrator@localhost:29432/saas_wt_multi_tenant
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://app:app@localhost:29432/saas_wt_multi_tenant
-          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED=postgres://app:app@localhost:29432/saas_wt_multi_tenant
-          VARS
-      # 只改 runner 内的检出副本；替换失败（模板字段改名）时直接报错，避免静默跑成单空间
-      - name: Enable multi-tenant template config
-        if: steps.scope.outputs.skip != 'true'
-        run: |
-          # -i.bak 在 GNU 与 macOS 的 sed 上写法相同
-          sed -i.bak 's/multiTenant: false,/multiTenant: true,/' template.config.ts && rm template.config.ts.bak
-          grep -q 'multiTenant: true,' template.config.ts
-      - name: Run multi-tenant e2e
-        if: steps.scope.outputs.skip != 'true'
-        run: pnpm --filter @saas/web exec playwright test e2e/workspace.spec.ts e2e/app-shell.spec.ts --reporter=github,html
-      - uses: actions/upload-artifact@v6
-        if: failure()
-        with:
-          name: playwright-multi-tenant-report-and-traces
-          path: |
-            apps/web/playwright-report/
-            apps/web/test-results/
-          retention-days: 14
-          if-no-files-found: ignore
-      - uses: ./.github/actions/stop-postgres
-        if: always()
+    uses: ./.github/workflows/e2e-multi-tenant.yml
 
   create-project-verify:
     if: >-

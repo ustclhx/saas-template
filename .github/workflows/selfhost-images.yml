@@ -22,6 +22,8 @@ on:
       - 'apps/*/scripts/build-node*.mjs'
       - 'apps/web/vite.node.config.ts'
       - 'scripts/plugins/**'
+      # 构建 Node 产物与生成插件时读取模板开关
+      - 'template.config.ts'
       - '!**/*.md'
   push:
     branches: [main]
