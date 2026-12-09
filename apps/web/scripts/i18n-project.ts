@@ -125,12 +125,17 @@ export function writeAdminInlangProject(root = WEB_ROOT, adminDirs: readonly str
  * 后台工程的编译选项：不进 URL。服务端按请求的存储取语言；浏览器端只用全局变量（后台布局按服务端解析结果设置），
  * 不用 Paraglide 的 cookie / preferredLanguage 策略：它们会在首次取语言时把浏览器推断写进 Cookie。
  */
-export function adminParaglideOptions(root = WEB_ROOT): CompilerOptions {
+export function adminParaglideOptions(
+  root = WEB_ROOT,
+  command: 'serve' | 'build' = 'build',
+): CompilerOptions {
   return {
     project: join(root, 'admin.inlang'),
     outdir: join(root, 'src/paraglide-admin'),
     emitTsDeclarations: true,
     strategy: ['globalVariable', 'baseLocale'],
+    // 结构说明见 i18nMessages：dev 与类型生成每种语言一个模块，构建时每条文案一个模块
+    outputStructure: command === 'serve' ? 'locale-modules' : 'message-modules',
   }
 }
 
@@ -299,12 +304,18 @@ export function adminMessagesWatcher(
 /**
  * Vite 插件：生成 inlang 项目后交给 Paraglide 编译；构建开始时在日志中列出缺失的文案。
  * `api.compile()` 供不经过 vite dev / build 的场景（typecheck 前生成 src/paraglide）使用。
+ *
+ * 生成目录的结构（站点与后台一致）：dev 与 `api.compile()` 每种语言一个模块，构建时每条文案一个模块（便于摇树）。
+ * dev 按每条文案一个模块时，每个页面要多请求约 800 个文件，CI 上水合被拖过 e2e 的等待时间；
+ * `api.compile()` 与 dev 同一结构，开发服务器运行时执行类型检查也不会把生成目录改回逐条模块。
+ * 构建由 Paraglide 插件（站点）与本插件的 buildStart（后台）各自按逐条模块重新生成。
  */
 export function i18nMessages({
   i18n,
   appAreaPrefixes,
   messageDirs = [],
   adminMessageDirs: adminDirs = [],
+  root = WEB_ROOT,
 }: {
   readonly i18n: I18nConfig
   readonly appAreaPrefixes: readonly string[]
@@ -312,53 +323,66 @@ export function i18nMessages({
   readonly messageDirs?: readonly string[]
   /** 启用插件的后台文案目录（绝对路径） */
   readonly adminMessageDirs?: readonly string[]
+  /** apps/web 目录；只有测试传入临时目录 */
+  readonly root?: string
 }): Plugin[] {
   const unsupported = activeLocales(i18n).filter(
     (locale) => !(EMAIL_LOCALES as readonly string[]).includes(locale),
   )
   if (unsupported.length) throw new Error(`[i18n] 邮件模板缺少语言：${unsupported.join(', ')}`)
-  writeInlangProject(i18n, WEB_ROOT, messageDirs)
-  const options = paraglideOptions(i18n, appAreaPrefixes)
-  writeAdminInlangProject(WEB_ROOT, adminDirs)
-  const adminOptions = adminParaglideOptions()
+  writeInlangProject(i18n, root, messageDirs)
+  const options = paraglideOptions(i18n, appAreaPrefixes, root)
+  const devOptions = { ...options, outputStructure: 'locale-modules' } as const
+  writeAdminInlangProject(root, adminDirs)
   // Paraglide 的 Vite 插件在模块级共用增量编译状态，两个实例会互相覆盖；后台工程自行编译，dev 时监听文案目录重编
-  const compileAdmin = () => compile(adminOptions)
+  let command: 'serve' | 'build' = 'serve'
+  const compileAdmin = () => compile(adminParaglideOptions(root, command))
+  let adminBuilt: Promise<unknown> | undefined
   let reported = false
   return [
     paraglideVitePlugin(options) as Plugin,
     {
       name: 'saas:i18n-messages',
-      api: { compile: () => Promise.all([compile(options), compileAdmin()]) },
+      api: {
+        compile: () =>
+          Promise.all([compile(devOptions), compile(adminParaglideOptions(root, 'serve'))]),
+      },
       // vite dev 的依赖扫描早于 Paraglide 插件在 buildStart 中的编译。冷启动（CI、新 worktree）时
       // src/paraglide 尚不存在，扫描因 @web/paraglide/... 等导入解析失败而跳过预打包，之后按请求
       // 逐个发现依赖并反复重载，启动可能逼近 e2e webServer 的超时。缺少生成目录时先编译一次。
-      async config(_config, { command }) {
-        if (command === 'serve' && !existsSync(join(options.outdir, 'runtime.js')))
-          await compile(options)
-        // 后台工程不经 Paraglide 插件，任何命令都先编译一次
+      async config(_config, env) {
+        command = env.command
+        if (command !== 'serve') return
+        if (!existsSync(join(options.outdir, 'runtime.js'))) await compile(devOptions)
+        // 后台工程不经 Paraglide 插件，dev 启动时先编译一次
         await compileAdmin()
       },
       configureServer(server) {
         // 用 Vite 自己的文件监听（随服务器关闭），后台文案改动后重编
-        const dirs = [join(WEB_ROOT, ADMIN_MESSAGES), ...adminDirs]
+        const dirs = [join(root, ADMIN_MESSAGES), ...adminDirs]
         server.watcher.add(dirs)
-        const onEvent = adminMessagesWatcher(WEB_ROOT, adminDirs, compileAdmin, (error) =>
+        const onEvent = adminMessagesWatcher(root, adminDirs, compileAdmin, (error) =>
           server.config.logger.error(`[i18n:admin] ${String(error)}`),
         )
         for (const event of ['add', 'change', 'unlink'] as const)
           server.watcher.on(event, (file: string) => onEvent(event, file))
       },
-      buildStart() {
-        // client 与 ssr 两个环境各触发一次 buildStart，只报告一次
+      async buildStart() {
+        // 构建按逐条模块生成后台文案；client 与 ssr 两个环境各触发一次 buildStart，只编译一次
+        if (command === 'build') {
+          adminBuilt ??= compileAdmin()
+          await adminBuilt
+        }
+        // 缺失文案只报告一次
         if (reported) return
         reported = true
         const report = formatMissingMessages(
-          findMissingMessages({ ...i18n, locales: activeLocales(i18n) }, WEB_ROOT, messageDirs),
+          findMissingMessages({ ...i18n, locales: activeLocales(i18n) }, root, messageDirs),
         )
         if (report) this.warn(report)
         // 后台工程固定中英文：中文缺失即报告
         const adminReport = formatMissingMessages(
-          findMissingMessages(ADMIN_I18N, WEB_ROOT, adminDirs, ADMIN_MESSAGES),
+          findMissingMessages(ADMIN_I18N, root, adminDirs, ADMIN_MESSAGES),
           ADMIN_MESSAGES,
         )
         if (adminReport) this.warn(adminReport)
