@@ -60,7 +60,14 @@ function Audit() {
                   <span className="truncate" title={row.actorEmail ?? undefined}>
                     {actorName(row)}
                   </span>
-                  {row.log.actorUserId ? <IdCell ids={[row.log.actorUserId]} /> : null}
+                  {row.log.actorUserId ? (
+                    <span
+                      className="truncate font-mono text-caption text-muted-foreground"
+                      title={row.log.actorUserId}
+                    >
+                      {row.log.actorUserId}
+                    </span>
+                  ) : null}
                 </span>
               ),
             },
