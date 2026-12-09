@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { stackedBarPaths, tickIndexes, tooltipLeft } from '../src/charts/chart.tsx'
+import { linePaths, stackedBarPaths, tickIndexes, tooltipLeft } from '../src/charts/chart.tsx'
 import {
   bucketByWeek,
   type ChartPoint,
@@ -300,6 +300,80 @@ describe('StackedBarChart / DualLineChart', () => {
     }
     // 为 0 的系列不画
     expect(stackedBarPaths([{ tick: 't', title: 't', values: [3, 0] }], 2, 4)[1]).toBe('')
+  })
+
+  it('不完整的点：柱子另画浅一档的一层，提示框标题下显示调用方给的说明', () => {
+    const points: ChartPoint[] = [
+      ...days([
+        [5, 2],
+        [6, 1],
+      ]),
+      { tick: '12/03', title: 'Dec 3', values: [1, 0], partialNote: 'partial-note-x' },
+    ]
+    // 完整层不画最后一点，浅色层只画最后一点
+    const full = stackedBarPaths(points, 2, 8)
+    const partial = stackedBarPaths(points, 2, 8, true)
+    expect(full[0]?.match(/M/g)).toHaveLength(2)
+    expect(partial[0]?.match(/M/g)).toHaveLength(1)
+    expect(partial[1]).toBe('')
+
+    const { container } = render(
+      <StackedBarChart
+        title="chart-weekly"
+        alt="chart-weekly-alt"
+        emptyText="chart-weekly-empty"
+        series={series}
+        points={points}
+        formatValue={format}
+      />,
+    )
+    const light = container.querySelectorAll('path[data-partial]')
+    expect(light).toHaveLength(1)
+    expect(light[0]?.getAttribute('class')).toBe('sc-bar-partial sc-bar-partial-1')
+    const plot = screen.getByRole('group', { name: 'chart-weekly-alt' })
+    act(() => plot.focus())
+    // 键盘聚焦默认选最后一点：说明在标题与数值之间
+    const status = within(plot).getByRole('status')
+    expect(status.querySelector('[data-slot="chart-partial-note"]')?.textContent).toBe(
+      'partial-note-x',
+    )
+    expect(status.textContent).toBe('Dec 3partial-note-xseries-a$1series-b$0')
+    fireEvent.keyDown(plot, { key: 'ArrowLeft' })
+    expect(status.querySelector('[data-slot="chart-partial-note"]')).toBeNull()
+  })
+
+  it('折线连到不完整点的线段画虚线，其余连成一条实线；首尾都不完整时两头都是虚线', () => {
+    const point = (value: number, partialNote?: string): ChartPoint => ({
+      tick: 't',
+      title: 't',
+      values: [value],
+      ...(partialNote && { partialNote }),
+    })
+    const tail = linePaths([point(1), point(2), point(3), point(0, 'x')], 0, 4)
+    expect(tail.solid.match(/M/g)).toHaveLength(1)
+    expect(tail.solid.match(/L/g)).toHaveLength(2)
+    expect(tail.dashed.match(/M/g)).toHaveLength(1)
+    const both = linePaths([point(1, 'x'), point(2), point(3), point(0, 'x')], 0, 4)
+    expect(both.solid.match(/L/g)).toHaveLength(1)
+    expect(both.dashed.match(/M/g)).toHaveLength(2)
+    expect(linePaths([point(1), point(2)], 0, 4).dashed).toBe('')
+
+    const { container } = render(
+      <DualLineChart
+        title="chart-credits"
+        alt="chart-credits-alt"
+        emptyText="chart-credits-empty"
+        series={series}
+        points={[point(1), point(2), point(0, 'x')].map((p) => ({
+          ...p,
+          values: [p.values[0] ?? 0, 1],
+        }))}
+        formatValue={format}
+      />,
+    )
+    const dashed = container.querySelectorAll('path[data-partial]')
+    expect(dashed).toHaveLength(2)
+    expect(dashed[0]?.getAttribute('class')).toContain('sc-line-partial')
   })
 
   it('双线图只有一个点时不经交互也画出各系列的点', () => {

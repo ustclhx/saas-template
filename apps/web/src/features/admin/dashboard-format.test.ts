@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { m } from '../../paraglide-admin/messages.js'
-import type { DashboardBucket } from './dashboard.server.ts'
+import { bucketCoverage, type DashboardBucket, groupDays } from './dashboard.server.ts'
 import {
   axisFormatter,
   bucketTitle,
   dashboardFooter,
+  fullSpark,
   minusSign,
   nextSummaryRun,
   revenueSegments,
@@ -13,6 +14,8 @@ import {
 const bucket = (patch: Partial<DashboardBucket>): DashboardBucket => ({
   start: '2026-12-07',
   end: '2026-12-07',
+  days: 1,
+  partial: false,
   registrations: 0,
   revenueOneTime: {},
   revenueSubscription: {},
@@ -110,5 +113,39 @@ describe('axisFormatter', () => {
     expect(axisFormatter('en')(250)).toBe('250')
     expect(axisFormatter('en', 'USD')(1_500)).toBe('$1.5K')
     expect(axisFormatter('en', 'USD')(-20)).toBe('−$20')
+  })
+})
+
+describe('groupDays', () => {
+  it('按周时首尾截断的周只含区间内的天（据此标不完整），按天每天一组', () => {
+    // 2026-09-10（周四）到 2026-12-09（周三）：首周 4 天、末周 3 天，中间整周 7 天
+    const weeks = groupDays('2026-09-10', '2026-12-09', 'week')
+    expect(weeks.map((days) => days.length)).toEqual([4, ...Array(12).fill(7), 3])
+    expect(weeks.at(-1)).toEqual(['2026-12-07', '2026-12-08', '2026-12-09'])
+    expect(groupDays('2026-12-03', '2026-12-09', 'day')).toHaveLength(7)
+  })
+})
+
+describe('fullSpark', () => {
+  it('去掉不满一周的首尾两点，按天原样', () => {
+    const weekly = [true, false, false, true].map((partial) => ({ partial }))
+    expect(fullSpark([1, 2, 3, 0], weekly)).toEqual([2, 3])
+    expect(fullSpark([1, 2], [{ partial: false }, { partial: false }])).toEqual([1, 2])
+  })
+})
+
+describe('bucketCoverage', () => {
+  it('首个有数据的周从首个汇总日算起（跨年），起止不变；之后的整周与按天不受影响', () => {
+    // 首日 2026-12-31（周四）、末日 2027-01-10：12-28 至 01-03 那周只有 4 天有数据
+    const weeks = groupDays('2026-10-13', '2027-01-10', 'week')
+    const firstWeek = weeks.find((days) => days.includes('2026-12-31')) ?? []
+    expect(firstWeek[0]).toBe('2026-12-28')
+    expect(bucketCoverage(firstWeek, '2026-12-31', 'week')).toEqual({ days: 4, partial: true })
+    const lastWeek = weeks.at(-1) ?? []
+    expect(bucketCoverage(lastWeek, '2026-12-31', 'week')).toEqual({ days: 7, partial: false })
+    // 首日正好是周一、或还没有任何数据：按桶本身的天数
+    expect(bucketCoverage(lastWeek, '2027-01-04', 'week')).toEqual({ days: 7, partial: false })
+    expect(bucketCoverage(firstWeek, null, 'week')).toEqual({ days: 7, partial: false })
+    expect(bucketCoverage(['2026-12-31'], '2026-12-31', 'day')).toEqual({ days: 1, partial: false })
   })
 })

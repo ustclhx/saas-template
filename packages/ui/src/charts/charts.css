@@ -161,6 +161,32 @@
   fill: var(--chart-2);
 }
 
+/* 不完整的点（ChartPoint.partialNote，如不满 7 天的周）：系列色与卡片色各半的浅一档，描边用系列色，
+   柱子轮廓对卡片仍 ≥ 3:1；第 3 个系列起的斜纹整体减淡 */
+.sc-bar-partial {
+  stroke-width: 1;
+}
+
+.sc-bar-partial-1 {
+  stroke: var(--chart-1);
+}
+
+.sc-bar-partial-1:not(.sc-bar-partial-hatch) {
+  fill: color-mix(in oklab, var(--chart-1) 45%, var(--card));
+}
+
+.sc-bar-partial-2 {
+  stroke: var(--chart-2);
+}
+
+.sc-bar-partial-2:not(.sc-bar-partial-hatch) {
+  fill: color-mix(in oklab, var(--chart-2) 45%, var(--card));
+}
+
+.sc-bar-partial-hatch {
+  fill-opacity: 0.45;
+}
+
 .sc-line {
   fill: none;
   stroke-width: 2;
@@ -174,6 +200,11 @@
 
 .sc-line-2 {
   stroke: var(--chart-2);
+}
+
+/* 连到不完整点的一段画虚线 */
+.sc-line-partial {
+  stroke-dasharray: 4 4;
 }
 
 /* 斜纹图案（第 3 个系列起）：系列色底上叠卡片色细线 */
@@ -252,6 +283,10 @@
   line-height: var(--lh-body);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.sc-tooltip-note {
+  color: var(--muted-foreground);
 }
 
 .sc-tooltip-row {

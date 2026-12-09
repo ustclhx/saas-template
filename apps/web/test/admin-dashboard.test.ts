@@ -113,11 +113,20 @@ describe('readAdminDashboard', () => {
     const month = await readAdminDashboard(db, { range: 30 }, now)
     expect(month).toMatchObject({ bucket: 'day', from: '2003-05-31' })
     expect(month.series).toHaveLength(30)
+    // 按天的每一天都完整（数据只到最新汇总日，已过完的 UTC 自然日）
+    expect(month.series.every((row) => row.days === 1 && !row.partial)).toBe(true)
     expect(month.kpis.registrations).toMatchObject({ value: 21, previous: 0, delta: null })
     const quarter = await readAdminDashboard(db, { range: 90 }, now)
     expect(quarter).toMatchObject({ bucket: 'week', from: '2003-04-01', to: '2003-06-29' })
     expect(quarter.series).toHaveLength(13)
-    expect(quarter.series[0]).toMatchObject({ start: '2003-04-01', end: '2003-04-06' })
+    // 区间从周二开始：首周只含 6 天，标为不完整
+    expect(quarter.series[0]).toMatchObject({
+      start: '2003-04-01',
+      end: '2003-04-06',
+      days: 6,
+      partial: true,
+    })
+    expect(quarter.series.slice(1).every((row) => row.days === 7 && !row.partial)).toBe(true)
     expect(quarter.series.at(-1)).toMatchObject({
       start: '2003-06-23',
       end: '2003-06-29',

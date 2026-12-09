@@ -90,6 +90,17 @@ export function bucketTitle(
   return `${short.format(at(row.start))} – ${short.format(at(row.end))}`
 }
 
+/**
+ * 数字卡片走势线只画整段：90 天按周时去掉首尾不满 7 天的周（设计师：小走势线上画虚线也看不出，
+ * 末尾掉下去反而像下跌）；按天时原样返回
+ */
+export function fullSpark(
+  spark: readonly number[],
+  series: readonly Pick<DashboardBucket, 'partial'>[],
+): number[] {
+  return spark.filter((_, index) => !series[index]?.partial)
+}
+
 /** 负数用数学减号「−」，与涨跌「−20%」一致（Intl 输出的是连字符） */
 export const minusSign = (text: string) => text.replace(/^-/, '−').replace(/^(\D*)-/, '$1−')
 

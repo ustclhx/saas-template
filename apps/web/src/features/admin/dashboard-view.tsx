@@ -31,6 +31,7 @@ import {
   currenciesOf,
   DAY_MS,
   dashboardFooter,
+  fullSpark,
   minorFactor,
   minusSign,
   pick,
@@ -224,25 +225,31 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
     mode: 'ratio' | 'points' = 'ratio',
   ) => (kpi.delta === null ? null : formatDelta(kpi.value, kpi.previous, { mode, locale }))
 
-  // 每个时间段一份坐标点；90 天时一周一根柱子，提示写该周在区间内的起止日期
+  // 每个时间段一份坐标点；90 天时一周一根柱子，提示写该周在区间内的起止日期；
+  // 首尾不满 7 天的周画浅一档，提示里写明含几天，不被看成暴跌
   const titled = dashboard.series.map((row) => ({
     row,
     tick: shortDate.format(at(row.start)),
     title: bucketTitle(row, weekly, locale),
+    ...(row.partial && {
+      partialNote:
+        plural.select(row.days) === 'one'
+          ? m.admin_dashboard_partial_week_one({ days: number(row.days) })
+          : m.admin_dashboard_partial_week_other({ days: number(row.days) }),
+    }),
   }))
   const points = (values: (row: DashboardBucket) => number[]): ChartPoint[] =>
-    titled.map(({ row, tick, title }) => ({ tick, title, values: values(row) }))
+    titled.map(({ row, ...point }) => ({ ...point, values: values(row) }))
 
   // 收入柱高为净额（退款先扣同类收入）；净额为负时不画，提示里写明毛收入与退款。
   // 只有退款的区间柱高为 0 但不算空图，仍能悬停、聚焦看到退款
   const revenueRows = new Map<ChartPoint, DashboardBucket>()
   let revenueHasData = false
-  const revenuePoints = titled.map(({ row, tick, title }) => {
+  const revenuePoints = titled.map(({ row, ...rest }) => {
     const segments = revenueSegments(row, currency)
     if (segments.hasData) revenueHasData = true
     const point = {
-      tick,
-      title,
+      ...rest,
       values: [segments.oneTime / factor, segments.subscription / factor],
     }
     revenueRows.set(point, row)
@@ -286,7 +293,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           deltaLabel={vs}
           delta={deltaOf(kpis.registrations)}
           noDelta={none}
-          spark={kpis.registrations.spark}
+          spark={fullSpark(kpis.registrations.spark, dashboard.series)}
         />
         <KpiCard
           label={m.admin_dashboard_revenue()}
@@ -305,7 +312,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           deltaLabel={vs}
           delta={deltaOf({ value: revenueValue, previous: revenuePrevious, delta: revenueDelta })}
           noDelta={none}
-          spark={revenueSpark}
+          spark={fullSpark(revenueSpark, dashboard.series)}
         />
         <KpiCard
           label={m.admin_dashboard_paying_users()}
@@ -318,7 +325,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           deltaLabel={vs}
           delta={deltaOf(kpis.payingUsers)}
           noDelta={none}
-          spark={kpis.payingUsers.spark}
+          spark={fullSpark(kpis.payingUsers.spark, dashboard.series)}
         />
         <KpiCard
           label={m.admin_dashboard_paid_conversion()}
@@ -332,7 +339,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           delta={deltaOf(conversion, 'points')}
           deltaUnit={m.admin_dashboard_points()}
           noDelta={none}
-          spark={conversion.spark}
+          spark={fullSpark(conversion.spark, dashboard.series)}
         />
         <KpiCard
           label={m.admin_dashboard_credits_consumed()}
@@ -357,7 +364,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           deltaLabel={vs}
           delta={deltaOf(kpis.creditsConsumed)}
           noDelta={none}
-          spark={kpis.creditsConsumed.spark}
+          spark={fullSpark(kpis.creditsConsumed.spark, dashboard.series)}
         />
       </KpiGrid>
       <div className="grid gap-4 lg:grid-cols-2">

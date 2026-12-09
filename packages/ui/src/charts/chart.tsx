@@ -28,6 +28,11 @@ export interface ChartPoint {
   readonly title: string
   /** 与 series 一一对应的数值；负数按 0 画，提示里照常显示原值 */
   readonly values: readonly number[]
+  /**
+   * 这一点不完整（如按周合并时不满 7 天的周）时的说明，由调用方传入，如「不满一周（含 3 天）」。
+   * 有值时柱子画浅一档（带系列色描边）、折线连到这一点的一段画虚线，提示框标题下显示这句
+   */
+  readonly partialNote?: string
 }
 
 export interface ChartProps {
@@ -180,17 +185,22 @@ function barPath(x: number, width: number, bottom: number, top: number, round: b
   return `M${f(x)} ${f(bottom)}V${f(top + r)}Q${f(x)} ${f(top)} ${f(x + r)} ${f(top)}H${f(x + width - r)}Q${f(x + width)} ${f(top)} ${f(x + width)} ${f(top + r)}V${f(bottom)}Z`
 }
 
-/** 堆叠柱的各系列路径（每个系列一条 path） */
+/**
+ * 堆叠柱的各系列路径（每个系列一条 path）。partial 为 false 时只画完整的点，为 true 时只画带 partialNote 的点
+ * （浅一档另画一层），两层位置与高度按同一套规则算
+ */
 export function stackedBarPaths(
   points: readonly ChartPoint[],
   seriesCount: number,
   max: number,
+  partial = false,
 ): string[] {
   const n = Math.max(1, points.length)
   const slot = VIEW_W / n
   const width = Math.min(slot * 0.57, 28)
   const paths = Array.from({ length: seriesCount }, () => '')
   points.forEach((point, i) => {
+    if (Boolean(point.partialNote) !== partial) return
     const x = i * slot + (slot - width) / 2
     const values = Array.from({ length: seriesCount }, (_, s) => Math.max(0, point.values[s] ?? 0))
     const topmost = values.findLastIndex((value) => value > 0)
@@ -214,15 +224,25 @@ function lineY(value: number, max: number): number {
   return VIEW_H - (Math.max(0, value) / max) * (VIEW_H - 4) - 2
 }
 
-/** 折线路径：点落在各自时间段的中央 */
-export function linePath(points: readonly ChartPoint[], seriesIndex: number, max: number): string {
+/**
+ * 折线路径：点落在各自时间段的中央。两端都完整的线段进 solid，一端带 partialNote 的线段进 dashed（画虚线）
+ */
+export function linePaths(
+  points: readonly ChartPoint[],
+  seriesIndex: number,
+  max: number,
+): { readonly solid: string; readonly dashed: string } {
   const slot = VIEW_W / Math.max(1, points.length)
-  return points
-    .map(
-      (point, i) =>
-        `${i ? 'L' : 'M'}${(i * slot + slot / 2).toFixed(1)} ${lineY(point.values[seriesIndex] ?? 0, max).toFixed(1)}`,
-    )
-    .join('')
+  const at = (i: number) =>
+    `${(i * slot + slot / 2).toFixed(1)} ${lineY(points[i]?.values[seriesIndex] ?? 0, max).toFixed(1)}`
+  let solid = ''
+  let dashed = ''
+  for (let i = 1; i < points.length; i++) {
+    if (points[i - 1]?.partialNote || points[i]?.partialNote) dashed += `M${at(i - 1)}L${at(i)}`
+    // 与上一段相连时接着画，拐角保持圆角连接
+    else solid += solid.endsWith(at(i - 1)) ? `L${at(i)}` : `M${at(i - 1)}L${at(i)}`
+  }
+  return { solid, dashed }
 }
 
 /** 提示框到坐标区左边的距离（px）：参考线右侧 8px；超出时翻到左侧；仍放不下时贴住坐标区一端 */
@@ -311,6 +331,7 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
   }
 
   const paths = props.kind === 'bar' ? stackedBarPaths(points, series.length, max) : []
+  const partialPaths = props.kind === 'bar' ? stackedBarPaths(points, series.length, max, true) : []
   const point = shown === null ? null : points[shown]
   const x = shown === null ? 0 : centerOf(shown)
   const tooltipRef = useRef<HTMLDivElement>(null)
@@ -422,31 +443,65 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
               {empty
                 ? null
                 : props.kind === 'bar'
-                  ? paths.map((d, index) => {
-                      const tone = seriesTone(index)
-                      return (
-                        <path
-                          // biome-ignore lint/suspicious/noArrayIndexKey: 系列顺序固定
-                          key={index}
-                          d={d}
-                          className={tone.hatch ? undefined : `sc-bar-${tone.color}`}
-                          fill={tone.hatch ? `url(#${prefix}-hatch-${index})` : undefined}
-                        />
-                      )
-                    })
+                  ? [
+                      ...paths.map((d, index) => {
+                        const tone = seriesTone(index)
+                        return (
+                          <path
+                            // biome-ignore lint/suspicious/noArrayIndexKey: 系列顺序固定
+                            key={`full-${index}`}
+                            d={d}
+                            className={tone.hatch ? undefined : `sc-bar-${tone.color}`}
+                            fill={tone.hatch ? `url(#${prefix}-hatch-${index})` : undefined}
+                          />
+                        )
+                      }),
+                      // 不完整的点：浅一档填充，描边仍用系列色（对卡片 ≥ 3:1，柱子轮廓看得清）
+                      ...partialPaths.map((d, index) => {
+                        const tone = seriesTone(index)
+                        return d ? (
+                          <path
+                            // biome-ignore lint/suspicious/noArrayIndexKey: 系列顺序固定
+                            key={`partial-${index}`}
+                            d={d}
+                            data-partial=""
+                            className={classes(
+                              'sc-bar-partial',
+                              `sc-bar-partial-${tone.color}`,
+                              tone.hatch && 'sc-bar-partial-hatch',
+                            )}
+                            fill={tone.hatch ? `url(#${prefix}-hatch-${index})` : undefined}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ) : null
+                      }),
+                    ]
                   : // 第一个系列画在最上层（设计稿：「用掉」压在「发出」之上）
                     series
                       .map((_, index) => index)
                       .reverse()
-                      .map((index) => (
-                        <path
-                          key={index}
-                          d={linePath(points, index, max)}
-                          className={`sc-line sc-line-${seriesTone(index).color}`}
-                          strokeDasharray={seriesTone(index).hatch ? '4 3' : undefined}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      ))}
+                      .map((index) => {
+                        const line = linePaths(points, index, max)
+                        const tone = seriesTone(index)
+                        return (
+                          <g key={index}>
+                            <path
+                              d={line.solid}
+                              className={`sc-line sc-line-${tone.color}`}
+                              strokeDasharray={tone.hatch ? '4 3' : undefined}
+                              vectorEffect="non-scaling-stroke"
+                            />
+                            {line.dashed ? (
+                              <path
+                                d={line.dashed}
+                                data-partial=""
+                                className={`sc-line sc-line-partial sc-line-${tone.color}`}
+                                vectorEffect="non-scaling-stroke"
+                              />
+                            ) : null}
+                          </g>
+                        )
+                      })}
             </svg>
             {/* 双线图只有一个点时连不成线：直接画出各系列的点 */}
             {props.kind === 'line' && points.length === 1 && !empty && !point
@@ -488,6 +543,11 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
               {point ? (
                 <>
                   <div className="sc-muted">{point.title}</div>
+                  {point.partialNote ? (
+                    <div className="sc-tooltip-note" data-slot="chart-partial-note">
+                      {point.partialNote}
+                    </div>
+                  ) : null}
                   {props.tooltip ? (
                     props.tooltip(point)
                   ) : (
