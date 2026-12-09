@@ -11,7 +11,7 @@ import {
   sortOfTable,
 } from '../../../features/admin/list.ts'
 import { PayerCell } from '../../../features/admin/list-cells.tsx'
-import { RecordDetails } from '../../../features/admin/record-details.tsx'
+import { RecordDetails, type RecordDetailsCard } from '../../../features/admin/record-details.tsx'
 import {
   AdminLabelBadge,
   AdminPage,
@@ -80,37 +80,24 @@ function List() {
           {
             id: 'details',
             header: m.admin_details(),
-            cell: (row) => (
-              <RecordDetails
-                title={`${row.payerEmail} · ${adminMoney(row.amount, row.currency)}`}
-                items={[
-                  {
-                    label: m.admin_list_payer(),
-                    value: <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
-                  },
-                  { label: m.admin_list_created_at(), value: formatDateTime(row.createdAt) },
-                  { label: m.admin_paid_at(), value: formatDateTime(row.paidAt) },
-                  {
-                    label: m.admin_payment_amount(),
-                    value: adminMoney(row.amount, row.currency),
-                  },
-                  {
-                    label: m.admin_status(),
-                    value: <AdminLabelBadge label={purchaseStatusLabel(row.status)} />,
-                  },
-                  { label: m.admin_provider(), value: providerName(row.provider) },
-                  { label: m.admin_list_record_id(), value: row.id, code: true },
-                  { label: m.admin_list_workspace_id(), value: row.workspaceId, code: true },
-                  {
-                    label: m.admin_list_provider_order_id(),
-                    value: row.providerOrderId,
-                    code: true,
-                  },
-                ]}
-              />
-            ),
+            cell: (row) => <PurchaseDetails row={row} />,
           },
         ]}
+        mobileCard={(row) => (
+          <PurchaseDetails
+            row={row}
+            card={{
+              primary: row.payerEmail ?? '—',
+              trailing: adminMoney(row.amount, row.currency),
+              secondary: (
+                <>
+                  {formatDateTime(row.createdAt)}
+                  <AdminLabelBadge label={purchaseStatusLabel(row.status)} />
+                </>
+              ),
+            }}
+          />
+        )}
         page={adminListPage(search.offset, data)}
         sort={adminTableSort(search.sort)}
         onSortChange={(sort) =>
@@ -153,5 +140,36 @@ function List() {
         }
       />
     </AdminPage>
+  )
+}
+
+type PurchaseRow = Awaited<ReturnType<typeof getAdminPurchases>>['rows'][number]
+function PurchaseDetails({ row, card }: { row: PurchaseRow; card?: RecordDetailsCard }) {
+  return (
+    <RecordDetails
+      title={`${row.payerEmail ?? '—'} · ${adminMoney(row.amount, row.currency)}`}
+      subtitle={formatDateTime(row.createdAt)}
+      recordId={row.id}
+      card={card}
+      items={[
+        {
+          label: m.admin_list_payer(),
+          value: <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
+        },
+        { label: m.admin_list_created_at(), value: formatDateTime(row.createdAt) },
+        { label: m.admin_paid_at(), value: formatDateTime(row.paidAt) },
+        { label: m.admin_payment_amount(), value: adminMoney(row.amount, row.currency) },
+        {
+          label: m.admin_status(),
+          value: <AdminLabelBadge label={purchaseStatusLabel(row.status)} />,
+        },
+        { label: m.admin_provider(), value: providerName(row.provider) },
+      ]}
+      ids={[
+        { label: m.admin_list_record_id(), value: row.id },
+        { label: m.admin_list_workspace_id(), value: row.workspaceId },
+        { label: m.admin_list_provider_order_id(), value: row.providerOrderId },
+      ]}
+    />
   )
 }

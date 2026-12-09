@@ -100,6 +100,7 @@ export {
 } from './components/daily-claim-notice.tsx'
 export {
   DataTable,
+  DataTableCard,
   type DataTableColumn,
   type DataTableFilter,
   type DataTableLabels,
@@ -110,6 +111,7 @@ export {
   type DataTableSort,
   type DetailField,
   DetailList,
+  dataTableCardAction,
   formatDataTableSort,
   nextDataTableSort,
   parseDataTableSort,

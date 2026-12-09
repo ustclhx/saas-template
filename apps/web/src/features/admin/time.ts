@@ -1,4 +1,5 @@
 import { templateConfig } from '../../server/template-config.ts'
+import { serverReferenceNow } from './reference-time.isomorphic.ts'
 
 /**
  * 后台时间显示（admin-charts-console 决策 9）：一律按 `template.config.ts` 的 `admin.timeZone` 换算，
@@ -41,15 +42,17 @@ function toDate(value: DateInput): Date | null {
 }
 
 /**
- * 判断「今年」的参照时刻。服务端渲染用请求时的当前时间；浏览器端用服务端随后台布局数据传来的时刻
- * （getAdminViewer 的 now，后台布局在渲染前写入），不用浏览器自己的时钟：否则服务端在 12-31 23:59
- * 渲染、浏览器在次年 01-01 水合时，同一条记录一边不带年份、一边带年份，水合不一致。
+ * 判断「今年」的参照时刻，每个后台请求只取一次：服务端在请求存储里固定（adminRequestNow，路由取数时的
+ * getAdminViewer 与之后的服务端渲染读同一份）；浏览器端用 getAdminViewer 随后台布局数据传来的这个值
+ * （后台布局在渲染前写入），不用浏览器自己的时钟。否则在 12-31 23:59 取数、次年 01-01 渲染或水合时，
+ * 同一条记录一边不带年份、一边带年份，水合不一致。
  */
 let referenceNow: number | undefined
 export function applyAdminReferenceTime(now: number): void {
+  // 服务端多个请求共用模块，不写模块变量；服务端的参照时刻在请求存储里
   if (typeof window !== 'undefined') referenceNow = now
 }
-const currentReference = () => new Date(referenceNow ?? Date.now())
+const currentReference = () => new Date(referenceNow ?? serverReferenceNow() ?? Date.now())
 
 /** 列表与详情里的时间：「MM-DD HH:mm」，不是今年（按后台时区算）的带上年份「YYYY-MM-DD HH:mm」；空值为「—」 */
 export function formatDateTime(

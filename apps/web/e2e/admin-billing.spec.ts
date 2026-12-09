@@ -16,7 +16,7 @@ import { stubTurnstile } from './turnstile.ts'
 
 test('billing administration hides data from unauthenticated visitors', async ({ page }) => {
   await page.goto('/admin/billing')
-  await expect(page.getByRole('heading', { name: 'Billing administration' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: adminMessage('admin_payments') })).toHaveCount(0)
   await page.goto('/admin/billing/refunds')
   await expect(page.getByRole('heading', { name: 'Refund reviews' })).toHaveCount(0)
 })
@@ -100,7 +100,7 @@ test('fresh platform admin can list and reject without payment credentials', asy
       reason: 'Fixture refund request',
     })
     await page.goto('/admin/billing')
-    await expect(page.getByRole('heading', { name: 'Billing administration' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: adminMessage('admin_payments') })).toBeVisible()
     await expect(
       page
         .getByRole('row')
@@ -109,7 +109,7 @@ test('fresh platform admin can list and reject without payment credentials', asy
     ).toBeVisible()
     await sql`update "user" set role='user' where id=${account.id}`
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Billing administration' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: adminMessage('admin_payments') })).toHaveCount(0)
   } finally {
     // 夹具套餐与价格默认 active，购买与退款记录仍引用它们不能删除；停用后不再进入公开价格目录。
     await sql`update plan_price set active=false where id=${price}`

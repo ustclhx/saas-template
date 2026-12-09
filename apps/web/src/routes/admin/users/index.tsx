@@ -1,4 +1,4 @@
-import { DataTable } from '@saas/ui'
+import { DataTable, DataTableCard, dataTableCardAction } from '@saas/ui'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { AdminExportButton } from '../../../features/admin/export-button.tsx'
 import { userRoleLabel } from '../../../features/admin/labels.ts'
@@ -80,6 +80,23 @@ function Users() {
             cell: (row) => <IdCell ids={[row.id]} />,
           },
         ]}
+        // 手机上每个用户一张两行卡片，整张点进用户详情（设计师 2026-12-09）
+        mobileCard={(row) => (
+          <Link to="/admin/users/$id" params={{ id: row.id }} className={dataTableCardAction}>
+            <DataTableCard
+              primary={row.email}
+              trailing={<AdminLabelBadge label={userRoleLabel(row.role)} />}
+              secondary={
+                <>
+                  {formatDateTime(row.createdAt)}
+                  {row.banned ? (
+                    <AdminLabelBadge label={{ text: m.admin_banned(), color: 'red' }} />
+                  ) : null}
+                </>
+              }
+            />
+          </Link>
+        )}
         page={adminListPage(search.offset, data)}
         sort={adminTableSort(search.sort)}
         onSortChange={(sort) =>

@@ -11,7 +11,7 @@ import {
   sortOfTable,
 } from '../../../features/admin/list.ts'
 import { PayerCell } from '../../../features/admin/list-cells.tsx'
-import { RecordDetails } from '../../../features/admin/record-details.tsx'
+import { RecordDetails, type RecordDetailsCard } from '../../../features/admin/record-details.tsx'
 import { isStepUpCancelled, type StepUpCancelled } from '../../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../../features/admin/step-up/step-up-provider.tsx'
 import {
@@ -86,8 +86,23 @@ function Refunds() {
           },
           { id: 'provider', header: m.admin_provider(), cell: (row) => providerName(row.provider) },
           // 审核与编号在详情面板里：待审核的申请从这里批准或拒绝
-          { id: 'review', header: m.admin_refund_review(), cell: (row) => <Refund row={row} /> },
+          { id: 'details', header: m.admin_details(), cell: (row) => <Refund row={row} /> },
         ]}
+        mobileCard={(row) => (
+          <Refund
+            row={row}
+            card={{
+              primary: row.payerEmail ?? '—',
+              trailing: adminMoney(refundAmount(row), row.currency),
+              secondary: (
+                <>
+                  {formatDateTime(row.createdAt)}
+                  <AdminLabelBadge label={refundStatusLabel(row.status)} />
+                </>
+              ),
+            }}
+          />
+        )}
         page={adminListPage(search.offset, { hasMore })}
         sort={adminTableSort(search.sort)}
         onSortChange={(sort) =>
@@ -126,7 +141,7 @@ type RefundRow = Awaited<ReturnType<typeof getAdminRefunds>>['rows'][number]
 /** 列表上的退款金额（与服务端金额排序同一口径）：已批准金额，其次申请金额，都没有时为剩余可退 */
 const refundAmount = (row: RefundRow) =>
   row.approvedAmount ?? row.requestedAmount ?? row.remainingRefundable
-function Refund({ row }: { row: RefundRow }) {
+function Refund({ row, card }: { row: RefundRow; card?: RecordDetailsCard }) {
   const router = useRouter()
   const [note, setNote] = useState('')
   const [cents, setCents] = useState('')
@@ -175,13 +190,11 @@ function Refund({ row }: { row: RefundRow }) {
   return (
     <RecordDetails
       title={`${row.payerEmail ?? '—'} · ${adminMoney(refundAmount(row), row.currency)}`}
+      subtitle={formatDateTime(row.createdAt)}
+      recordId={row.id}
+      card={card}
+      // 审核决定紧跟状态、原因与金额（设计师 2026-12-09），其余字段在表单之后，编号在最后
       items={[
-        {
-          label: m.admin_list_payer(),
-          value: <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
-        },
-        { label: m.admin_list_requested_at(), value: formatDateTime(row.createdAt) },
-        { label: m.admin_provider(), value: providerName(row.provider) },
         {
           label: m.admin_status(),
           value: <AdminLabelBadge label={refundStatusLabel(row.status)} />,
@@ -200,25 +213,26 @@ function Refund({ row }: { row: RefundRow }) {
         },
         {
           label: m.admin_approved(),
-          value:
-            row.approvedAmount === null
-              ? m.admin_none()
-              : adminMoney(row.approvedAmount, row.currency),
+          value: row.approvedAmount === null ? null : adminMoney(row.approvedAmount, row.currency),
         },
-        { label: m.admin_review_note(), value: row.reviewNote || m.admin_none() },
+      ]}
+      after={[
+        {
+          label: m.admin_list_payer(),
+          value: <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
+        },
+        { label: m.admin_list_requested_at(), value: formatDateTime(row.createdAt) },
+        { label: m.admin_provider(), value: providerName(row.provider) },
+        { label: m.admin_review_note(), value: row.reviewNote },
         { label: m.admin_original_credits(), value: row.originalCredits },
         { label: m.admin_remaining_credits(), value: row.remainingCredits },
-        { label: m.admin_list_record_id(), value: row.id, code: true },
-        { label: m.admin_list_payment_id(), value: row.paymentId, code: true },
-        { label: m.admin_list_workspace_id(), value: row.workspaceId, code: true },
-        {
-          label: m.admin_list_provider_payment_id(),
-          value: row.providerPaymentId,
-          code: true,
-        },
-        ...(row.providerRefundId
-          ? [{ label: m.admin_list_provider_refund_id(), value: row.providerRefundId, code: true }]
-          : []),
+      ]}
+      ids={[
+        { label: m.admin_list_record_id(), value: row.id },
+        { label: m.admin_list_payment_id(), value: row.paymentId },
+        { label: m.admin_list_workspace_id(), value: row.workspaceId },
+        { label: m.admin_list_provider_payment_id(), value: row.providerPaymentId },
+        { label: m.admin_list_provider_refund_id(), value: row.providerRefundId },
       ]}
     >
       <article aria-label={m.admin_refund({ id: row.id })} className="grid min-w-0 gap-3">

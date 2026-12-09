@@ -12,7 +12,7 @@
   "admin_list_exporting": "正在导出…",
   "admin_list_export_truncated": "只导出了前 {limit} 行，请缩小搜索或筛选范围后再导出其余记录。",
   "admin_list_export_failed": "导出失败，请重试。",
-  "admin_list_audit_action_placeholder": "完整动作名，如 credits.adjust",
+  "admin_list_audit_action_placeholder": "完整操作代码，如 credits.adjust",
   "admin_list_details_of": "详情：{name}",
   "admin_list_close": "关闭",
   "admin_list_record_id": "记录编号",
@@ -28,5 +28,9 @@
   "admin_list_event_name": "支付平台事件名",
   "admin_list_processed_at": "处理时间",
   "admin_list_error": "错误信息",
-  "admin_list_refund_amount": "退款金额"
+  "admin_list_refund_amount": "退款金额",
+  "admin_list_audit_meta": "附加信息",
+  "admin_list_audit_action_name": "操作代码",
+  "admin_list_actor_id": "操作人编号",
+  "admin_list_target_id": "目标编号"
 }

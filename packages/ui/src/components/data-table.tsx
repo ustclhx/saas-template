@@ -38,6 +38,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from './select.tsx'
  * `onSortChange` 交给调用方写进地址参数（如 `sort=paidAt.desc`，见 parse / formatDataTableSort）并由服务端排序；
  * 同一列再点切换升降序，换列从降序开始。`toolbarActions` 放在筛选行右侧（如「导出表格」）。列声明
  * `hideOnMobile` 时窄于 md 的屏幕隐藏该列（编号等次要列）。表头不换行，列多时整表横向滚动。
+ *
+ * 窄屏卡片（设计师 2026-12-09）：传 `mobileCard` 时窄于 md 的屏幕不显示表格，每行换成调用方给的卡片（通常是
+ * `DataTableCard` 两行摘要、整张可点开详情），不再横向滑动；行选择只在表格里出现。
  */
 
 const features = tableFeatures({ rowPaginationFeature })
@@ -161,6 +164,8 @@ export interface DataTableProps<TRow extends RowData> {
   readonly onRowClick?: (row: TRow) => void
   /** 工具条右侧的额外按钮，如「导出表格」 */
   readonly toolbarActions?: ReactNode
+  /** 窄屏（< md）时每行显示的卡片；传了就不在窄屏显示表格 */
+  readonly mobileCard?: (row: TRow) => ReactNode
   readonly className?: string
 }
 
@@ -281,11 +286,27 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
           </Button>
         </div>
       ) : null}
+      {props.mobileCard ? (
+        <ul
+          aria-label={props.label}
+          data-slot="data-table-cards"
+          className={cn('divide-y rounded-xl border md:hidden', size.type.body)}
+        >
+          {props.rows.length === 0 ? (
+            <li className="h-16 content-center px-3 text-center text-muted-foreground">
+              {labels.empty}
+            </li>
+          ) : (
+            props.rows.map((row) => <li key={getRowId(row)}>{props.mobileCard?.(row)}</li>)
+          )}
+        </ul>
+      ) : null}
       <div
         data-slot="data-table-scroll"
         data-more={moreOnRight ? '' : undefined}
         className={cn(
           'relative min-w-0',
+          props.mobileCard && 'max-md:hidden',
           'data-more:after:pointer-events-none data-more:after:absolute data-more:after:inset-y-px data-more:after:right-px data-more:after:w-10 data-more:after:rounded-r-xl data-more:after:bg-linear-to-r data-more:after:from-transparent data-more:after:to-background',
         )}
       >
@@ -577,6 +598,40 @@ function FilterSelect(props: {
     </Select>
   )
 }
+
+/**
+ * 窄屏卡片的两行摘要：第一行主信息（一行、放不下省略）加右侧数值，第二行时间与状态等。
+ * 根元素是 span，可直接放进整张可点的按钮或链接（`dataTableCardAction` 给它们补交互样式）。
+ */
+export function DataTableCard({
+  primary,
+  trailing,
+  secondary,
+}: {
+  readonly primary: ReactNode
+  readonly trailing?: ReactNode
+  readonly secondary?: ReactNode
+}) {
+  return (
+    <span data-slot="data-table-card" className="grid w-full min-w-0 gap-1 px-3 py-2.5 text-left">
+      <span className="flex min-w-0 items-baseline gap-3">
+        <span className="min-w-0 flex-1 truncate font-medium">{primary}</span>
+        {trailing === undefined ? null : (
+          <span className="shrink-0 whitespace-nowrap">{trailing}</span>
+        )}
+      </span>
+      {secondary === undefined ? null : (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+          {secondary}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** 整张可点的卡片（按钮或链接）的样式：占满一行、悬停与焦点环与表格行一致 */
+export const dataTableCardAction =
+  'block w-full cursor-pointer transition-colors duration-80 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
 
 export interface DetailField {
   readonly label: string

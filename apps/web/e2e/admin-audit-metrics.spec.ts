@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { loadEnv } from 'vite'
-import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { adminMessage, fixtureDb, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('管理员查询审计分页与指标日期范围，页面显示数据截止时间', async ({ page }) => {
@@ -34,8 +34,8 @@ test('管理员查询审计分页与指标日期范围，页面显示数据截�
     await page.goto(
       `/admin/audit?actor=${account.id}&workspaceId=${account.id}&action=${action}&from=2003-01-01&to=2003-01-01`,
     )
-    await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible()
-    const audit = page.getByRole('table', { name: 'Audit log' })
+    await expect(page.getByRole('heading', { name: adminMessage('admin_audit_log') })).toBeVisible()
+    const audit = page.getByRole('table', { name: adminMessage('admin_audit_log') })
     await expect(audit.locator('tbody tr')).toHaveCount(50)
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await expect(audit.locator('tbody tr')).toHaveCount(1)
@@ -60,7 +60,7 @@ test('非管理员无法打开审计和指标页面', async ({ page }) => {
     await page.goto(path)
     await expect(
       page.getByRole('heading', {
-        name: path.endsWith('audit') ? 'Audit log' : 'Business metrics',
+        name: path.endsWith('audit') ? adminMessage('admin_audit_log') : 'Business metrics',
       }),
     ).toHaveCount(0)
   }

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { withAdminLocale } from '../i18n/admin-locale.server.ts'
+import { adminRequestNow } from './request-time.server.ts'
 import {
   applyAdminReferenceTime,
   formatDate,
@@ -48,20 +50,31 @@ describe('跨年那一刻服务端渲染与浏览器水合一致', () => {
     vi.unstubAllGlobals()
   })
 
-  it('浏览器端按服务端传来的参照时刻判断「今年」，不用自己的时钟', () => {
+  it('路由取数在 12-31 23:59:59、渲染在次年：服务端渲染与浏览器都用取数时的参照时刻', async () => {
     const record = '2026-12-31T15:59:59Z' // 北京时间 2026-12-31 23:59:59
     const timeZone = 'Asia/Shanghai'
     vi.useFakeTimers()
-    // 服务端：北京时间 12-31 23:59:59 渲染
-    vi.setSystemTime(new Date(record))
-    const server = formatDateTime(record, { timeZone })
-    const reference = Date.now()
+    let reference = 0
+    let server = ''
+    await withAdminLocale(new Request('https://example.test/admin/billing'), () => {
+      // 路由取数：getAdminViewer 在北京时间 12-31 23:59:59 返回参照时刻
+      vi.setSystemTime(new Date(record))
+      reference = adminRequestNow() ?? 0
+      // 服务端渲染：查库跨过午夜，次年 01-01 00:00:01 才渲染
+      vi.setSystemTime(new Date('2026-12-31T16:00:01Z'))
+      server = formatDateTime(record, { timeZone })
+      return new Response(null)
+    })
+    expect(reference).toBe(Date.parse(record))
     expect(server).toBe('12-31 23:59')
-    // 浏览器：次年 01-01 00:00:01 才水合
+    // 浏览器：次年水合，用随数据传来的同一时刻，不用自己的时钟
     vi.stubGlobal('window', {})
-    vi.setSystemTime(new Date('2026-12-31T16:00:01Z'))
-    expect(formatDateTime(record, { timeZone })).toBe('2026-12-31 23:59')
+    vi.setSystemTime(new Date('2026-12-31T16:00:05Z'))
     applyAdminReferenceTime(reference)
     expect(formatDateTime(record, { timeZone })).toBe(server)
+  })
+
+  it('不是后台请求时没有请求参照时刻', () => {
+    expect(adminRequestNow()).toBeUndefined()
   })
 })

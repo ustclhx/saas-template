@@ -10,6 +10,7 @@ import {
   offsetOfPage,
 } from '../../features/admin/list.ts'
 import { IdCell } from '../../features/admin/list-cells.tsx'
+import { RecordDetails, type RecordDetailsCard } from '../../features/admin/record-details.tsx'
 import {
   AdminLabelBadge,
   AdminPage,
@@ -53,12 +54,13 @@ function Audit() {
             {
               id: 'actor',
               header: m.admin_actor(),
-              cell: ({ log, actorEmail }) => (
-                <span className="grid gap-0.5">
-                  <span className="break-all">
-                    {actorEmail ?? (log.actorUserId ? '—' : m.admin_system())}
+              // 邮箱一行、放不下省略（悬停看全），编号在下一行（设计师 2026-12-09）
+              cell: (row) => (
+                <span className="grid max-w-64 gap-0.5">
+                  <span className="truncate" title={row.actorEmail ?? undefined}>
+                    {actorName(row)}
                   </span>
-                  {log.actorUserId ? <IdCell ids={[log.actorUserId]} /> : null}
+                  {row.log.actorUserId ? <IdCell ids={[row.log.actorUserId]} /> : null}
                 </span>
               ),
             },
@@ -87,28 +89,37 @@ function Audit() {
             {
               id: 'space',
               header: m.admin_workspace(),
-              hideOnMobile: true,
               cell: ({ log }) => (log.workspaceId ? <IdCell ids={[log.workspaceId]} /> : '—'),
             },
             {
               id: 'ip',
               header: m.admin_source_ip(),
-              hideOnMobile: true,
+              className: 'whitespace-nowrap',
               cell: ({ log }) => log.ip ?? '—',
             },
             {
-              id: 'meta',
+              id: 'details',
               header: m.admin_details(),
-              cell: ({ log }) => (
-                <details>
-                  <summary>{m.admin_view_details()}</summary>
-                  <pre className="max-w-sm whitespace-pre-wrap break-all text-caption">
-                    {JSON.stringify(log.meta, null, 2)}
-                  </pre>
-                </details>
-              ),
+              cell: (row) => <AuditDetails row={row} />,
             },
           ]}
+          mobileCard={(row) => (
+            <AuditDetails
+              row={row}
+              card={{
+                primary: actorName(row),
+                trailing: <AdminLabelBadge label={auditActionLabel(row.log.action)} />,
+                secondary: (
+                  <>
+                    {formatDateTime(row.log.createdAt)}
+                    {row.log.targetType ? (
+                      <AdminLabelBadge label={auditTargetLabel(row.log.targetType)} />
+                    ) : null}
+                  </>
+                ),
+              }}
+            />
+          )}
           page={adminListPage(search.offset, data)}
           filters={[
             {
@@ -140,5 +151,49 @@ function Audit() {
         />
       </fieldset>
     </AdminPage>
+  )
+}
+
+type AuditRow = Awaited<ReturnType<typeof getAdminAuditLogs>>['rows'][number]
+const actorName = ({ log, actorEmail }: AuditRow) =>
+  actorEmail ?? (log.actorUserId ? '—' : m.admin_system())
+
+function AuditDetails({ row, card }: { row: AuditRow; card?: RecordDetailsCard }) {
+  const { log } = row
+  const action = auditActionLabel(log.action)
+  return (
+    <RecordDetails
+      title={`${action.text} · ${formatDateTime(log.createdAt)}`}
+      subtitle={actorName(row)}
+      recordId={log.id}
+      card={card}
+      items={[
+        { label: m.admin_list_time(), value: formatDateTime(log.createdAt) },
+        { label: m.admin_actor(), value: actorName(row) },
+        { label: m.admin_action(), value: <AdminLabelBadge label={action} /> },
+        {
+          label: m.admin_target(),
+          value: log.targetType ? (
+            <AdminLabelBadge label={auditTargetLabel(log.targetType)} />
+          ) : null,
+        },
+        { label: m.admin_source_ip(), value: log.ip },
+        {
+          label: m.admin_list_audit_meta(),
+          value: log.meta ? (
+            <pre className="whitespace-pre-wrap break-all font-mono text-caption">
+              {JSON.stringify(log.meta, null, 2)}
+            </pre>
+          ) : null,
+        },
+      ]}
+      ids={[
+        { label: m.admin_list_audit_action_name(), value: log.action },
+        { label: m.admin_list_actor_id(), value: log.actorUserId },
+        { label: m.admin_list_target_id(), value: log.targetId },
+        { label: m.admin_list_workspace_id(), value: log.workspaceId },
+        { label: m.admin_list_record_id(), value: log.id },
+      ]}
+    />
   )
 }

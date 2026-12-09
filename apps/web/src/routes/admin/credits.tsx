@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
   Button,
   DataTable,
+  DataTableCard,
   type DataTableColumn,
   Input,
   Textarea,
@@ -133,20 +134,7 @@ function Credits() {
     {
       id: 'revoke',
       header: m.admin_revoke_remaining(),
-      cell: (row) => (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={busy || Boolean(pending) || !reason.trim() || row.status !== 'active'}
-          onClick={() => {
-            setRevokeTarget(row)
-            setRevokeOpen(true)
-          }}
-        >
-          {m.admin_revoke_batch()}
-        </Button>
-      ),
+      cell: (row) => revokeButton(row),
     },
     {
       id: 'id',
@@ -155,6 +143,41 @@ function Credits() {
       cell: (row) => <IdCell ids={[row.id]} />,
     },
   ]
+  // 手机上每个批次一张两行卡片，不用横滑：来源与数量、到期时间与状态，撤销按钮在第二行（设计师 2026-12-09）
+  function mobileCard(row: CreditBatch) {
+    return (
+      <span className="flex items-center gap-2 pr-3">
+        <DataTableCard
+          primary={creditSourceLabel(row.source).text}
+          trailing={`${row.amount} / ${row.remaining}`}
+          secondary={
+            <>
+              {row.expiresAt ? formatDateTime(row.expiresAt) : m.admin_never()}
+              <AdminLabelBadge label={creditBatchStatusLabel(row.status)} />
+            </>
+          }
+        />
+        {revokeButton(row)}
+      </span>
+    )
+  }
+  // 按函数调用渲染（不当作组件类型），每次渲染不重新挂载，确认框关闭后焦点回到按钮
+  function revokeButton(row: CreditBatch) {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={busy || Boolean(pending) || !reason.trim() || row.status !== 'active'}
+        onClick={() => {
+          setRevokeTarget(row)
+          setRevokeOpen(true)
+        }}
+      >
+        {m.admin_revoke_batch()}
+      </Button>
+    )
+  }
   return (
     <AdminPage
       title={m.admin_credit_adjustments()}
@@ -262,6 +285,7 @@ function Credits() {
         rows={data.rows}
         getRowId={(row) => row.id}
         columns={columns}
+        mobileCard={mobileCard}
         page={adminListPage(search.offset, data)}
         filters={[{ id: 'workspaceId', label: m.admin_workspace_id() }]}
         filterValues={{ workspaceId: search.workspaceId }}

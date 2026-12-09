@@ -22,6 +22,8 @@ import { stubTurnstile } from './turnstile.ts'
 
 /** 后台时间「MM-DD HH:mm」（跨年带年份） */
 const ADMIN_TIME = /^(?:\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}$/
+/** 卡片等混排文字里的后台时间 */
+const ADMIN_TIME_IN_TEXT = /(?:\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}/
 const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/
 /** 这几个页面上可能出现的程序值，页面正文里一个也不能有 */
 const RAW_ENUMS = [
@@ -177,41 +179,56 @@ test('付款列表按邮箱搜索、按金额排序并导出表格，操作记�
   }
 })
 
-test('手机宽度的用户列表隐藏编号列、其余列可横向滑动，付款详情能打开', async ({ page }) => {
+test('手机宽度的后台列表是两行卡片、不横向滑动，整张卡片打开详情', async ({ page }) => {
   test.slow()
   await page.setViewportSize({ width: 390, height: 844 })
   const fixture = await adminWithPayments(page)
   try {
+    // 用户：卡片是进入用户详情的链接，第二行是注册时间
     await page.goto(`/admin/users?q=${encodeURIComponent(fixture.payerEmail)}`)
     await hydrated(page)
-    const table = page.getByRole('table', { name: adminMessage('admin_users') })
-    const row = table.locator('tbody tr').first()
-    await expect(row).toContainText(fixture.payerEmail)
-    await expect(table.getByRole('columnheader', { name: adminMessage('admin_id') })).toBeHidden()
-    await expect(row.getByRole('link', { name: fixture.payerEmail })).toBeVisible()
-    const time = row.locator('td').nth(1)
-    await expect(time).toHaveText(ADMIN_TIME)
-    // 整页不横向溢出：宽表格在自己的容器里横向滑动，最右一列滑过去能看到
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true)
-    const last = row.locator('td:visible').last()
-    await last.scrollIntoViewIfNeeded()
-    await expect(last).toBeInViewport()
+    await expect(page.getByRole('table', { name: adminMessage('admin_users') })).toBeHidden()
+    const users = page.getByRole('list', { name: adminMessage('admin_users') })
+    const user = users.getByRole('link').first()
+    await expect(user).toContainText(fixture.payerEmail)
+    await expect(user).toContainText(ADMIN_TIME_IN_TEXT)
     await expect(
       page.getByRole('button', { name: adminMessage('admin_list_export'), exact: true }),
     ).toBeVisible()
 
-    // 付款列表在手机上同样能打开详情看到编号，面板不超出屏幕
+    // 每个后台列表：表格换成卡片，整页不横向溢出
+    const lists = [
+      ['/admin/billing', 'admin_payments'],
+      ['/admin/billing/purchases?status=all', 'admin_one_time_purchases'],
+      ['/admin/billing/subscriptions', 'admin_subscriptions'],
+      ['/admin/billing/refunds', 'admin_refund_requests'],
+      ['/admin/billing/webhooks', 'admin_webhook_events'],
+      ['/admin/audit', 'admin_audit_log'],
+      [`/admin/credits?workspaceId=${fixture.payerWorkspace}`, 'admin_credit_batches'],
+    ] as const
+    for (const [path, label] of lists) {
+      await page.goto(path)
+      await hydrated(page)
+      await expect(page.getByRole('list', { name: adminMessage(label) })).toBeVisible()
+      await expect(page.getByRole('table', { name: adminMessage(label) })).toBeHidden()
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        path,
+      ).toBe(true)
+    }
+
+    // 付款：点整张卡片打开详情，编号在面板里，面板不超出屏幕
     await page.goto(`/admin/billing?q=${encodeURIComponent(fixture.payerEmail)}`)
     await hydrated(page)
-    const payments = page.getByRole('table', { name: adminMessage('admin_payments') })
-    const details = payments
-      .locator('tbody tr')
-      .first()
+    const card = page
+      .getByRole('list', { name: adminMessage('admin_payments') })
       .getByRole('button', { name: fixture.payerEmail })
-    await details.scrollIntoViewIfNeeded()
-    await details.click()
+      .first()
+    // 卡片占满一行、不超出屏幕
+    await card.scrollIntoViewIfNeeded()
+    const cardBox = await card.boundingBox()
+    expect(cardBox && cardBox.x >= 0 && cardBox.x + cardBox.width <= 390).toBe(true)
+    await card.click()
     const panel = page.getByRole('dialog', { name: fixture.payerEmail })
     await expect(panel).toContainText(fixture.payerWorkspace)
     // 面板滑入有动画：等它停在屏幕内

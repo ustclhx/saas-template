@@ -4,6 +4,7 @@ import { getRequest } from '@tanstack/react-start/server'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { resolveAdminLocale } from './admin-locale.ts'
 import { isAdminNotFound, requireAdmin } from './guard.ts'
+import { adminRequestNow } from './request-time.server.ts'
 
 /**
  * `/admin` 下所有 server function 都必须挂这个中间件（路由的 `beforeLoad` 只管页面，
@@ -41,6 +42,7 @@ export const getAdminViewer = createServerFn({ method: 'GET' })
     email: context.admin.email,
     // 与本次请求的服务端渲染用同一解析（首屏与浏览器端一致）；浏览器端按它显示后台语言
     locale: resolveAdminLocale(getRequest().headers),
-    // 后台时间「今年不带年份」的参照时刻：浏览器端水合与之后的渲染都用它，跨年那一刻与服务端渲染一致
-    now: Date.now(),
+    // 后台时间「今年不带年份」的参照时刻：与本次请求的服务端渲染同一份（请求存储里只取一次），
+    // 浏览器端水合与之后的渲染都用它
+    now: adminRequestNow() ?? Date.now(),
   }))

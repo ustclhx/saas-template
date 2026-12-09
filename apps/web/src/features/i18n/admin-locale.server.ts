@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { overwriteServerAsyncLocalStorage } from '../../paraglide-admin/runtime.js'
 import { type AdminLocale, resolveAdminLocale } from '../admin/admin-locale.ts'
+import { withAdminRequestTime } from '../admin/request-time.server.ts'
 import { languageUrl } from './preference.ts'
 
 /** 与 Paraglide 运行时的服务端存储同形（locale、origin、本次请求调用过的文案） */
@@ -38,7 +39,7 @@ export async function withAdminLocale(
   const locale = resolveAdminLocale(request.headers)
   const response = await storage.run(
     { locale, origin: new URL(request.url).origin, messageCalls: new Set() },
-    next,
+    () => withAdminRequestTime(next),
   )
   if (!new URL(request.url).pathname.startsWith('/admin')) return response
   const result = new Response(response.body, response)
