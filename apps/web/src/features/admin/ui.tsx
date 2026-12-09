@@ -134,5 +134,11 @@ export function adminTableLabels() {
     resetFilters: m.admin_reset(),
     filters: m.admin_filters(),
     pagination: m.admin_pagination(),
+    sort: {
+      label: m.admin_list_sort_by(),
+      placeholder: m.admin_list_sort_default(),
+      ascending: m.admin_list_sort_ascending(),
+      descending: m.admin_list_sort_descending(),
+    },
   }
 }

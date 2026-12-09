@@ -1,5 +1,4 @@
 import { templateConfig } from '../../server/template-config.ts'
-import { serverReferenceNow } from './reference-time.isomorphic.ts'
 
 /**
  * 后台时间显示（admin-charts-console 决策 9）：一律按 `template.config.ts` 的 `admin.timeZone` 换算，
@@ -52,7 +51,15 @@ export function applyAdminReferenceTime(now: number): void {
   // 服务端多个请求共用模块，不写模块变量；服务端的参照时刻在请求存储里
   if (typeof window !== 'undefined') referenceNow = now
 }
-const currentReference = () => new Date(referenceNow ?? serverReferenceNow() ?? Date.now())
+/**
+ * 服务端读请求参照时刻的方式，由 request-time.server.ts 装载时登记（本文件不引服务端模块，浏览器包与
+ * 整体替换框架模块的测试都不受影响）。没有登记或不在后台请求里时按当前时钟
+ */
+let serverReference: () => number | undefined = () => undefined
+export function registerAdminServerReference(read: () => number | undefined): void {
+  serverReference = read
+}
+const currentReference = () => new Date(referenceNow ?? serverReference() ?? Date.now())
 
 /** 列表与详情里的时间：「MM-DD HH:mm」，不是今年（按后台时区算）的带上年份「YYYY-MM-DD HH:mm」；空值为「—」 */
 export function formatDateTime(

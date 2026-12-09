@@ -179,7 +179,7 @@ test('付款列表按邮箱搜索、按金额排序并导出表格，操作记�
   }
 })
 
-test('手机宽度的后台列表是两行卡片、不横向滑动，整张卡片打开详情', async ({ page }) => {
+test('手机宽度的后台列表是两行卡片、不横向滑动，可排序，整张卡片打开详情', async ({ page }) => {
   test.slow()
   await page.setViewportSize({ width: 390, height: 844 })
   const fixture = await adminWithPayments(page)
@@ -217,9 +217,25 @@ test('手机宽度的后台列表是两行卡片、不横向滑动，整张卡�
       ).toBe(true)
     }
 
-    // 付款：点整张卡片打开详情，编号在面板里，面板不超出屏幕
+    // 付款：卡片上方选排序列与方向，与桌面表头同一个 sort 参数
     await page.goto(`/admin/billing?q=${encodeURIComponent(fixture.payerEmail)}`)
     await hydrated(page)
+    const paymentCards = page
+      .getByRole('list', { name: adminMessage('admin_payments') })
+      .locator('li')
+    await expect(paymentCards).toHaveCount(3)
+    await page.getByRole('combobox', { name: adminMessage('admin_list_sort_by') }).click()
+    await page.getByRole('option', { name: adminMessage('admin_payment_amount') }).click()
+    await expect(page).toHaveURL(/sort=amount\.desc/)
+    await expect(paymentCards.first()).toContainText('$25.00')
+    await expect(paymentCards.last()).toContainText('$9.00')
+    await page
+      .getByRole('button', { name: adminMessage('admin_list_sort_descending'), exact: true })
+      .click()
+    await expect(page).toHaveURL(/sort=amount\.asc/)
+    await expect(paymentCards.first()).toContainText('$9.00')
+
+    // 付款：点整张卡片打开详情，编号在面板里，面板不超出屏幕
     const card = page
       .getByRole('list', { name: adminMessage('admin_payments') })
       .getByRole('button', { name: fixture.payerEmail })

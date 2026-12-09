@@ -32,5 +32,9 @@
   "admin_list_audit_meta": "附加信息",
   "admin_list_audit_action_name": "操作代码",
   "admin_list_actor_id": "操作人编号",
-  "admin_list_target_id": "目标编号"
+  "admin_list_target_id": "目标编号",
+  "admin_list_sort_by": "排序",
+  "admin_list_sort_default": "默认顺序",
+  "admin_list_sort_ascending": "升序",
+  "admin_list_sort_descending": "降序"
 }

@@ -32,5 +32,9 @@
   "admin_list_audit_meta": "Additional data",
   "admin_list_audit_action_name": "Action code",
   "admin_list_actor_id": "Actor ID",
-  "admin_list_target_id": "Target ID"
+  "admin_list_target_id": "Target ID",
+  "admin_list_sort_by": "Sort by",
+  "admin_list_sort_default": "Default order",
+  "admin_list_sort_ascending": "Ascending",
+  "admin_list_sort_descending": "Descending"
 }

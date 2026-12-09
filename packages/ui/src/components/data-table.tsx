@@ -113,6 +113,17 @@ export interface DataTableLabels {
   readonly resetFilters: string
   readonly filters: string
   readonly pagination: string
+  /** 窄屏卡片上方的排序控件（表头被卡片取代时用）；不传则窄屏没有排序入口 */
+  readonly sort?: DataTableSortLabels
+}
+
+export interface DataTableSortLabels {
+  /** 排序列选择框的标签，如「排序」 */
+  readonly label: string
+  /** 没有指定排序（服务端默认顺序）时选择框的占位文字 */
+  readonly placeholder: string
+  readonly ascending: string
+  readonly descending: string
 }
 
 export interface DataTableSelectionLabels<TRow> {
@@ -286,6 +297,14 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
           </Button>
         </div>
       ) : null}
+      {props.mobileCard && props.onSortChange && labels.sort ? (
+        <MobileSort
+          columns={specs}
+          sort={props.sort ?? null}
+          labels={labels.sort}
+          onSortChange={props.onSortChange}
+        />
+      ) : null}
       {props.mobileCard ? (
         <ul
           aria-label={props.label}
@@ -458,6 +477,66 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
           {labels.next}
         </Button>
       </nav>
+    </div>
+  )
+}
+
+/**
+ * 窄屏卡片上方的排序：选择排序列（选项来自声明了 sortKey 的列，用列标题作名称）与方向，和桌面表头排序
+ * 同一个 sort 参数、同一套服务端排序；换列沿用当前方向，没有排序时从降序开始
+ */
+function MobileSort<TRow>(props: {
+  readonly columns: readonly DataTableColumn<TRow>[]
+  readonly sort: DataTableSort | null
+  readonly labels: DataTableSortLabels
+  readonly onSortChange: (sort: DataTableSort) => void
+}) {
+  const id = useId()
+  const options = props.columns.flatMap((spec) =>
+    spec.sortKey && typeof spec.header === 'string'
+      ? [{ value: spec.sortKey, label: spec.header }]
+      : [],
+  )
+  if (!options.length) return null
+  const { sort, labels } = props
+  const current = options.find((option) => option.value === sort?.key)
+  const ascending = sort?.direction === 'asc'
+  const Icon = ascending ? ArrowUp : ArrowDown
+  return (
+    <div data-slot="data-table-mobile-sort" className="flex items-end gap-2 md:hidden">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <Label htmlFor={id}>{labels.label}</Label>
+        <Select
+          value={current?.value ?? ''}
+          onValueChange={(key) => props.onSortChange({ key, direction: sort?.direction ?? 'desc' })}
+        >
+          <SelectTrigger
+            id={id}
+            className="w-full"
+            placeholder={labels.placeholder}
+            valueLabel={current?.label}
+          />
+          <SelectContent>
+            {options.map((option, index) => (
+              <SelectItem key={option.value} index={index} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={!current}
+        onClick={() =>
+          current &&
+          props.onSortChange({ key: current.value, direction: ascending ? 'desc' : 'asc' })
+        }
+      >
+        <Icon aria-hidden="true" className="size-4" />
+        {ascending ? labels.ascending : labels.descending}
+      </Button>
     </div>
   )
 }

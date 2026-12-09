@@ -677,3 +677,55 @@ describe('DataTable 窄屏卡片', () => {
     ).toBeTruthy()
   })
 })
+
+describe('DataTable 窄屏排序', () => {
+  const sortLabels = {
+    ...labels,
+    sort: { label: 'Sort by', placeholder: 'Default order', ascending: 'Asc', descending: 'Desc' },
+  }
+  const sortable: DataTableColumn<Person>[] = [
+    { id: 'name', header: 'Name', sortKey: 'name', cell: (row) => row.name },
+    { id: 'role', header: 'Role', sortKey: 'role', cell: (row) => row.role },
+  ]
+  function Harness({ changes }: { changes: DataTableSort[] }) {
+    const [sort, setSort] = useState<DataTableSort | null>(null)
+    return (
+      <DataTable
+        label="People"
+        labels={sortLabels}
+        columns={sortable}
+        rows={everyone.slice(0, 2)}
+        getRowId={(row) => row.id}
+        page={{ pageIndex: 0, pageSize: PAGE_SIZE, rowCount: 2 }}
+        onPageChange={() => {}}
+        sort={sort}
+        onSortChange={(next) => {
+          changes.push(next)
+          setSort(next)
+        }}
+        mobileCard={(row) => <DataTableCard primary={row.name} />}
+      />
+    )
+  }
+
+  it('卡片上方选排序列与方向，与表头排序同一个 sort；没有排序时方向按钮不可用', async () => {
+    const changes: DataTableSort[] = []
+    render(<Harness changes={changes} />)
+    const direction = screen.getByRole('button', { name: 'Desc' })
+    expect((direction as HTMLButtonElement).disabled).toBe(true)
+    const column = screen.getByRole('combobox', { name: 'Sort by' })
+    expect(column.textContent).toContain('Default order')
+    column.focus()
+    fireEvent.keyDown(column, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('option', { name: 'Role' }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    expect(changes).toEqual([{ key: 'role', direction: 'desc' }])
+    fireEvent.click(screen.getByRole('button', { name: 'Desc' }))
+    expect(changes.at(-1)).toEqual({ key: 'role', direction: 'asc' })
+    expect(screen.getByRole('button', { name: 'Asc' })).toBeTruthy()
+    // 表头排序同步显示
+    expect(screen.getByRole('columnheader', { name: /Role/ }).getAttribute('aria-sort')).toBe(
+      'ascending',
+    )
+  })
+})

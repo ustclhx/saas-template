@@ -109,6 +109,7 @@ export {
   type DataTableSelection,
   type DataTableSelectionLabels,
   type DataTableSort,
+  type DataTableSortLabels,
   type DetailField,
   DetailList,
   dataTableCardAction,
