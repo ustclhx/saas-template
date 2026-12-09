@@ -113,7 +113,7 @@ type AdminMessageKey = keyof typeof import('paraglide-admin/messages/_index.js')
 type AdminSectionId = 'users' | 'orders' | 'models' | 'settings' | 'audit' | 'developer'
 interface AdminNavEntry { section: AdminSectionId | string; to; search?; label: AdminMessageKey; order?; count? }
 interface AdminSectionDecl { id: string; label: AdminMessageKey; order: number }
-interface AdminPendingDecl { id: string; label: AdminMessageKey; to; search?; visible?: () => boolean; count: (db) => Promise<number> }
+interface AdminPendingDecl { id: string; label: AdminMessageKey; order: number; to; search?; visible?: () => boolean; count: (db) => Promise<number> }
 interface WebPluginModule { adminNav?; adminSections?: readonly AdminSectionDecl[]; adminPending?: readonly AdminPendingDecl[]; ... }
 ```
 

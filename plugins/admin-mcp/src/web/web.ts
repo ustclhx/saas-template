@@ -28,6 +28,7 @@ export default {
     {
       id: 'confirmations',
       label: 'admin_confirm_nav',
+      order: 40,
       to: '/admin/confirmations',
       search: { offset: 0 },
       count: countPendingConfirmations,

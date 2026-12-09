@@ -190,6 +190,7 @@
   "admin_refund_reviews": "退款审核",
   "admin_original_and_remaining_credits_include_held_or_revoked": "原始与剩余积分的差额包含预扣和已撤销积分，不全是实际消耗。",
   "admin_a_full_refund_revokes_all_remaining_credits_for": "全额退款会撤销该笔支付的全部剩余积分。部分退款按未退款比例保留各批次积分，其余从未用积分中撤销；已用积分不追回。",
+  "admin_pending_refunds": "退款待审",
   "admin_refund_requests": "退款申请",
   "admin_refund_review": "退款审核",
   "admin_action_unavailable_reload_to_check_saved_status_before": "无法执行操作，请刷新页面确认已保存的状态后再重试。",

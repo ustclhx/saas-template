@@ -56,11 +56,12 @@ export default {
       count: () => import('./admin-count.ts').then(({ studioAdminCount }) => studioAdminCount()),
     },
   ],
-  // 后台概况「待处理」（admin-charts-console 任务 1.4）；文案沿用审核页分栏名，概况页改版时换成专用文案
+  // 后台概况「待处理」（admin-charts-console 任务 1.4），名称与位置按概况设计稿
   adminPending: [
     {
       id: 'studio-review',
-      label: 'studio_admin_tab_pending',
+      label: 'studio_admin_pending_review',
+      order: 30,
       to: '/admin/studio',
       search: { offset: 0 },
       visible: studio,
@@ -68,7 +69,8 @@ export default {
     },
     {
       id: 'studio-reports',
-      label: 'studio_admin_tab_reported',
+      label: 'studio_admin_pending_reports',
+      order: 20,
       to: '/admin/studio',
       search: { offset: 0, queue: 'reported' },
       visible: studio,

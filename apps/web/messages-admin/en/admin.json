@@ -190,6 +190,7 @@
   "admin_refund_reviews": "Refund reviews",
   "admin_original_and_remaining_credits_include_held_or_revoked": "Original minus remaining credits includes held and revoked credits, not just usage.",
   "admin_a_full_refund_revokes_all_remaining_credits_for": "Full refunds revoke all remaining credits from the payment. Partial refunds keep the unrefunded share of each batch and revoke the rest from unused credits; spent credits are never clawed back.",
+  "admin_pending_refunds": "Refunds awaiting review",
   "admin_refund_requests": "Refund requests",
   "admin_refund_review": "Refund review",
   "admin_action_unavailable_reload_to_check_saved_status_before": "Action unavailable. Reload to check saved status before retrying.",

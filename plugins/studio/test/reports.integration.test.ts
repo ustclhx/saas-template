@@ -50,7 +50,7 @@ async function workFixture(
       kind: 'image',
       site: `studio-${workspace.workspaceId}`,
       slug: `reported-${newId()}`,
-      title: 'Reported work',
+      title: 'Fixture flagged item',
       modelKey: 'studio-fixture-image',
       moderation,
     })

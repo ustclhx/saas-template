@@ -54,6 +54,8 @@ const SECTIONS = [
 /** 旧地址 → 所在栏目与页内标签（只有一个页面的栏目不显示标签条） */
 const OLD_ADDRESSES: { path: string; section: string; tab?: string }[] = [
   { path: '/admin', section: 'admin_nav_overview' },
+  // 带查询参数（概况的时间范围、列表翻页）时高亮不变
+  { path: '/admin?range=7', section: 'admin_nav_overview' },
   { path: '/admin/metrics', section: 'admin_nav_overview' },
   { path: '/admin/users', section: 'admin_nav_users', tab: 'admin_users' },
   { path: '/admin/workspaces', section: 'admin_nav_users', tab: 'admin_nav_tab_workspaces' },

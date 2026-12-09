@@ -55,6 +55,8 @@ export interface AdminPendingDecl {
   id: string
   /** 后台文案键：概况页与 MCP 在服务端按后台语言取文字 */
   label: AdminMessageKey
+  /** 在「待处理」一排的位置：退款待审 10、投诉待处理 20、作品待审核 30、待本人确认 40 */
+  order: number
   to: AdminNavEntry['to']
   search?: Record<string, unknown>
   /** 功能在当前配置下不可用时返回 false，该项不出现 */

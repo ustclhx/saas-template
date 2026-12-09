@@ -4,6 +4,8 @@
   "studio_admin_description": "新发布的作品先公开、不收录；通过后进入站点地图并允许搜索引擎收录。",
   "studio_admin_tabs_label": "审核分栏",
   "studio_admin_tab_pending": "待审核",
+  "studio_admin_pending_reports": "投诉待处理",
+  "studio_admin_pending_review": "作品待审核",
   "studio_admin_tab_reported": "被举报",
   "studio_admin_tab_hidden": "已隐藏",
   "studio_admin_tab_removed": "已下架",
