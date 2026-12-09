@@ -5479,6 +5479,12 @@
           "notNull": true,
           "default": 0
         },
+        "funnel_through": {
+          "name": "funnel_through",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "metrics_version": {
           "name": "metrics_version",
           "type": "smallint",

@@ -46,6 +46,8 @@ export const metricsDaily = pgTable('metrics_daily', {
   /** 当日注册的用户中至今有过成功生成 / 净实付的人数；每次汇总刷新近 90 天 */
   cohortActivated: integer('cohort_activated').notNull().default(0),
   cohortPaid: integer('cohort_paid').notNull().default(0),
+  // 漏斗刷新到的截止时间；为空表示这一注册日从没刷新过，转化按缺值处理
+  funnelThrough: timestamp('funnel_through', { withTimezone: true }),
   metricsVersion: smallint('metrics_version').notNull().default(1),
   dataThrough: timestamp('data_through', { withTimezone: true }).notNull(),
   computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
