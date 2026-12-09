@@ -14,6 +14,8 @@ import { fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
+test.skip(!templateConfig.ai.text.enabled, 'AI text chat is disabled')
+
 // tasks 2.7：实际 POST 路由 + waitUntil + DB 结算，仅模型工厂由测试 Vite 配置替换。
 // Miniflare 不会复现平台 30 秒静默取消：长流挂起后直接运行 DB-only 回收器。
 const PRICING: Pricing = { mode: 'token', inputPer1k: 10, outputPer1k: 20, minCharge: 1 }
@@ -125,7 +127,8 @@ async function assertAccounting(page: Page, f: Fixture, messageId: string, charg
     debt: 0,
   })
   await page.goto(`/app/${f.slug}/usage`)
-  const row = page.getByRole('row').filter({ hasText: messageId })
+  // 用量页不显示引用编号（#640），按用途文案找这条消息的扣减；每个用例是新空间，只有这一条对话扣减
+  const row = page.getByRole('row').filter({ hasText: message('usage_page_ref_ai_message') })
   await expect(row).toHaveCount(1)
   // 流水类型按文案显示（usage.tsx 的 consume → usage_page_type_consume）
   await expect(row.getByRole('cell').nth(1)).toHaveText(message('usage_page_type_consume'))

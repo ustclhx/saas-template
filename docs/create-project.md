@@ -63,7 +63,7 @@ robots 与 sitemap 不加入路由，营销页不预渲染，也不生成营销 
 `--skip-check` 仍执行格式化，只跳过安装和自检。失败时脚本返回非零状态并保留副本方便排查。
 
 生成内容包含改名的包作用域、Worker / Queue / Workflow 名称、站点品牌、
-`template.config.ts`、根目录及两个 app 的 `.dev.vars.example` 和 `PROJECT_SETUP.md`。
+`template.config.ts`、根目录与 `apps/web` 的 `.dev.vars.example`（`apps/web` 的原样保留模板内容）和 `PROJECT_SETUP.md`。
 副本根目录还包含 `.template-base.json`，用于之后采纳模板更新，请将它一起提交到项目仓库。
 源模板的 `docs/growth-sources.md` 不随副本复制。首次接入后由新项目生成并维护自己的清单。
 记录的字段为 `schemaVersion`（当前为 1）、`repository`（去凭据的 HTTPS origin，无 origin 时为 null）、
@@ -127,8 +127,8 @@ backups/backup-data/、releases/release-state/、state/.state/ 等运行目录�
 无论成功或失败均清理测试目录；不向源树注入测试密钥。
 
 <!-- template-only:start -->
-完整副本验证使用 `pnpm test:create-project:verify`，覆盖五种配置：Cloudflare 显式选择 `--plugins studio` 或
-`--plugins agents`（均连带 `media`）、Cloudflare 仅关闭计费（自动关闭 AI，保留积分）、selfhost 默认插件，
+完整副本验证使用 `pnpm test:create-project:verify`，覆盖五种配置：Cloudflare 显式选择 `--plugins studio`（只英文、关闭多语言，
+测试写死其他语言会在此失败）或 `--plugins agents`（均连带 `media`）、Cloudflare 仅关闭计费（自动关闭 AI，保留积分）、selfhost 默认插件，
 以及从 selfhost 副本再次生成的全关组合（计费、积分、营销、i18n、AI 与插件）。各副本检查模板原名称与排除目录，
 安装依赖并运行 check、typecheck、单元测试和部署目标的构建。Cloudflare 副本验证无凭据的 staging plan 报告缺凭据、
 退出 1 且保持已跟踪文件未变。selfhost 默认插件副本配置 `plugins.studio.kinds: ['image']`，验证图片创作与导航，
@@ -190,6 +190,11 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 3. 在 GitHub `staging` environment 配置项目的部署和迁移凭据。需要自动创建资源时，解析使用的令牌需有
    `Workers KV Storage Write`、`Workers R2 Storage Write`、`Queues Write` 和 `Hyperdrive Read`。
    设置 `.github/workflows/deploy-staging.yml` 的 `STAGING_URL`，并核对 staging 的 `APP_URL`。
+   上线前定好生产主域：核对 `apps/web/wrangler.jsonc` 生产段 `vars.APP_URL` 是 `https://<生产主域>`（生成时按 `--domain` 写入，
+   主域不同就改）；把生产段 `routes` 的 `configure-production-domain.invalid` 改为生产主域并保留 `custom_domain: true`
+   （需要 www 跳转时可再加对应的裸域或 www 一条）；把 `.github/workflows/deploy-production.yml` 的 `PRODUCTION_URL` 改为同一个
+   `https://<生产主域>`。两处地址都要逐字写成 `https://<小写主机名>`，不带末尾斜杠、端口、路径、问号、井号或末尾点；`routes` 的域名同样小写、
+   不带末尾点。生产发布第一步（`scripts/production/check-production-domain.mjs`）会检查，不合格会在迁移前失败并给出应写成的样子。
    按 `PROJECT_SETUP.md` 分别配置 web 和 jobs 的 Worker secrets、`SENTRY_DSN` 与发件设置。
    CI 将完整提交 SHA 用于 `APP_VERSION` 和 Sentry release，Sentry 上传凭据仅用于 source map。 [Sentry runbook](runbooks/sentry.md)
    [KV 创建权限](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/create/) ·

@@ -35,6 +35,21 @@ import {
 } from '../src/features/api-keys/service.ts'
 import { templateConfig } from '../src/server/template-config.ts'
 
+// 这些用例按模板默认覆盖图片、视频两类任务和默认服务商列表（fal、workers-ai）。衍生项目可能只开视频、
+// 换了服务商（如 MemeWhirl 只开视频、用 fal 和 Replicate），这里只把这几项换回模板默认，生成的项目首次检查即可通过
+vi.mock('../src/server/template-config.ts', async (importOriginal) => {
+  const { templateConfig } =
+    await importOriginal<typeof import('../src/server/template-config.ts')>()
+  const { DEFAULT_MEDIA_PROVIDER_IDS } = await import('@saas/config')
+  return {
+    templateConfig: {
+      ...templateConfig,
+      ai: { ...templateConfig.ai, image: true, video: true },
+      plugins: { ...templateConfig.plugins, media: { providers: DEFAULT_MEDIA_PROVIDER_IDS } },
+    },
+  }
+})
+
 type WorkflowStep = Parameters<typeof runMediaTask>[1]
 
 const db = createDb(env.HYPERDRIVE)
@@ -471,7 +486,7 @@ describe.skipIf(!templateConfig.plugins.media)('公开 API 媒体任务与共用
     if (!output) throw new Error('Missing output file')
     const download = new URL(output.download_url)
     expect(download.hostname).toBe('00000000000000000000000000000000.r2.cloudflarestorage.com')
-    expect(download.pathname).toBe(`/files/ws/${who.id}/ai/${taskId}/0`)
+    expect(download.pathname).toBe(`/${FILES_BUCKETS[0]}/ws/${who.id}/ai/${taskId}/0`)
     expect(download.searchParams.get('X-Amz-Expires')).toBe('300')
     expect(download.searchParams.get('X-Amz-Signature')).toBeTruthy()
     expect(output.expires_at).toBeGreaterThan(Math.floor(Date.now() / 1000) + 295)

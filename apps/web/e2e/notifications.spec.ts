@@ -5,7 +5,14 @@ import { createDb } from '@saas/db'
 import { loadEnv } from 'vite'
 import templateConfig from '../../../template.config.ts'
 import { writeNotification } from '../src/features/notifications/service.ts'
-import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
+import {
+  fixtureDb,
+  grantStepUp,
+  hydrated,
+  message,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // 选择器不依赖界面语言（zh 单语言的生成副本里同样成立）：铃铛与角标用 test id，弹层用 role，
@@ -95,7 +102,7 @@ test('桌面铃铛：单条标已读、全部标已读、点击跳转、查看�
     await dialog.getByRole('button', { name: MARK_ALL }).click()
     await expect(badge).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: MARK_ALL })).toBeDisabled()
-    await expect(bell).toHaveAccessibleName(/^(?!.*\d)/)
+    await expect(bell).toHaveAccessibleName(message('notifications_bell_label_none'))
 
     // 查看全部：回到工作台首页并展开、滚动到通知区
     await dialog.getByRole('link').click()

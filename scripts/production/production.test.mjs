@@ -9,7 +9,14 @@ import {
   parsePlausibleSites,
   resolvePlausibleSite,
 } from './check-wrangler-envs.mjs'
-import { buildChecks, keyTables, migrationCount, pgEnv, verifyRestore } from './verify-restore.mjs'
+import {
+  buildChecks,
+  keyTables,
+  migrationCount,
+  PRODUCTION_PG_MAJOR,
+  pgEnv,
+  verifyRestore,
+} from './verify-restore.mjs'
 
 /** 只验证单项规则的最小 web 配置：三个环境都带 RL_SHARE_CARD，namespace_id 各不相同。 */
 const shareCardLimit = (namespace_id) => [
@@ -102,9 +109,15 @@ function run(overrides = {}) {
   const lines = []
   const deps = {
     isOnMain: async () => true,
-    stagingRuns: async () => [{ head_sha: sha, conclusion: 'success' }],
+    stagingRuns: async () => [{ head_sha: sha, status: 'completed', conclusion: 'success' }],
     ciRuns: async () => [
-      { head_sha: sha, head_branch: 'main', event: 'push', conclusion: 'success' },
+      {
+        head_sha: sha,
+        head_branch: 'main',
+        event: 'push',
+        status: 'completed',
+        conclusion: 'success',
+      },
     ],
     write: (line) => lines.push(line),
     ...overrides,
@@ -137,8 +150,9 @@ test('rejects a commit without a successful staging deployment of the same SHA',
   const other = 'b'.repeat(40)
   for (const runs of [
     [],
-    [{ head_sha: sha, conclusion: 'failure' }],
-    [{ head_sha: other, conclusion: 'success' }],
+    [{ head_sha: sha, status: 'completed', conclusion: 'failure' }],
+    [{ head_sha: other, status: 'completed', conclusion: 'success' }],
+    [{ head_sha: sha, status: 'in_progress', conclusion: null }],
   ]) {
     const { code, lines } = await run({ stagingRuns: async () => runs })
     assert.equal(code, 1)
@@ -153,12 +167,33 @@ test('rejects abbreviated or malformed SHAs', async () => {
   }
 })
 
+test('backup probe client and restore check follow the production Postgres major version', () => {
+  // backup.sh 先用探测镜像读服务器版本：探测客户端不得低于生产主版本，否则连版本都读不出
+  const backup = readFileSync(new URL('./backup.sh', import.meta.url), 'utf8')
+  const probe = /PROBE_IMAGE=\$\{BACKUP_PG_PROBE_IMAGE:-postgres:(\d+)\}/.exec(backup)
+  assert.ok(probe, 'backup.sh must declare the probe image')
+  assert.ok(
+    Number(probe[1]) >= PRODUCTION_PG_MAJOR,
+    'raise the backup probe image to the production major',
+  )
+  // 运维手册 §1 写明的生产主版本与常量一致
+  const runbook = readFileSync(
+    new URL('../../docs/runbooks/production-neon.md', import.meta.url),
+    'utf8',
+  )
+  assert.match(runbook, new RegExp(`创建独立项目 \\S+、Postgres ${PRODUCTION_PG_MAJOR}`))
+  assert.match(
+    buildChecks({ expectedMigrations: 1 })[0].sql,
+    new RegExp(`>= ${PRODUCTION_PG_MAJOR * 10000}`),
+  )
+})
+
 test('restore checks compare migrations with the journal and add role checks only on request', () => {
   assert.equal(migrationCount(JSON.stringify({ entries: [{}, {}, {}] })), 3)
   const base = buildChecks({ expectedMigrations: 16 })
   assert.deepEqual(
     base.map((check) => check.name),
-    ['pg17', 'migrations', 'business_tables', 'constraints', 'credits_balance'],
+    ['pg_version', 'migrations', 'business_tables', 'constraints', 'credits_balance'],
   )
   assert.match(base[1].sql, /count\(\*\) = 16 FROM drizzle\.__drizzle_migrations/)
   assert.deepEqual(

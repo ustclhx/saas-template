@@ -21,9 +21,6 @@ const COPY = {
   get title() {
     return m.auth_set_a_new_password()
   },
-  get description() {
-    return m.auth_choose_a_new_password_for_your_account()
-  },
   get password() {
     return m.auth_new_password()
   },
@@ -86,7 +83,6 @@ function ResetPasswordPage() {
   return (
     <AuthLayout
       title={COPY.title}
-      description={COPY.description}
       footer={
         <Link to="/login" className={authLinkClassName}>
           {COPY.backToLogin}

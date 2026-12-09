@@ -153,10 +153,9 @@ describe('chat errors', () => {
       JSON.stringify({ error: { code: 'AI_PROVIDER_NOT_CONFIGURED', message: 'x' } }),
     )
     expect(chatErrorCode(error)).toBe('AI_PROVIDER_NOT_CONFIGURED')
+    // 断言用文案函数而不是写死原文：改文案不该改测试
     expect(chatErrorMessage('AI_PROVIDER_NOT_CONFIGURED')).toBe(
-      String(locale) === 'zh'
-        ? '服务器尚未配置 AI 回复，请稍后重试。'
-        : 'AI replies are not set up on this server yet. Please try later.',
+      m.chat_error_ai_provider_not_configured(),
     )
     for (const code of [
       'INSUFFICIENT_CREDITS',

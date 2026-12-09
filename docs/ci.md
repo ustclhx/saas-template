@@ -5,7 +5,7 @@
 
 ## 1. 合并前必须通过的检查
 
-- **必须通过**：`CI` workflow 的全部 job（含 `tested-tree <tree>`）与 `Template release checks`。
+- **必须通过**：`CI` workflow 的全部 job（含 `tested-tree <tree>`）、`Template release checks`，以及 `PR description` workflow 的 `UI copy review recorded`：改了界面文字的 PR，说明里必须有填好的「界面文字 Neon 复审」一栏（模板见 `.github/pull_request_template.md`，判断规则见 `scripts/ci/check-ui-copy-review.mjs`），编辑说明会自动重跑。
 - **触发时必须通过**：`Selfhost images`、`Selfhost disabled features`、`Selfhost deployment gates`。
   它们按路径触发，没有触发不阻塞合并；main 上总会全量运行。
 - 仓库不设分支保护，协调者按上述规则判断「全绿」后合并，不等未触发或与本 PR 无关的检查。
@@ -109,8 +109,9 @@
 <!-- template-only:start -->
 - **staging-acceptance**：`e2e/staging-acceptance/` 的 14 份配置（7 份 `.local` 在本地隔离库运行），
   必须运行的时机见 [Staging 验收脚本](runbooks/staging-acceptance.md)「什么时候必须跑」。
-- **模板发版**：发版前经 heavy.sh 跑 `pnpm test:create-project:verify`（五种配置真实生成副本并安装、检查、构建），
-  并在发版准备 PR 的汇报里写明结果（每种配置通过与否、耗时）。
+- **模板发版闸门**：打版本号之前，完整生成矩阵 `pnpm test:create-project:verify` 必须**按原时限全部通过**
+  （nightly 的 `create-project-verify`，或一次完整运行，经 heavy.sh 跑），发版说明附那次运行的链接或日志路径，
+  并写明每种配置通过与否、耗时。合并单个 PR 时因本机负载放行的超时不算数，发版前要补齐这次全过的运行。
 <!-- template-only:end -->
 
 ## 7. 新增或修改 workflow 的检查清单

@@ -10,7 +10,9 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "seed": "node --env-file-if-exists=../../.env.local --experimental-strip-types scripts/seed.ts",
-    "sync": "node --env-file-if-exists=../../.env.local --experimental-strip-types scripts/sync.ts"
+    "sync": "node --experimental-strip-types scripts/sync.ts",
+    "sync:stripe-live": "node --experimental-strip-types scripts/sync-stripe-live.ts",
+    "check:stripe-webhook": "node --experimental-strip-types scripts/check-stripe-webhook.ts"
   },
   "dependencies": {
     "@saas/db": "workspace:*",
@@ -25,6 +27,7 @@
     "@saas/email": "workspace:*"
   },
   "devDependencies": {
+    "oxc-parser": "0.152.0",
     "vitest": "^4.1.11"
   }
 }

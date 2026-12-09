@@ -103,7 +103,7 @@ create-project SHALL 接受 `--target cloudflare|selfhost`，省略时默认 Clo
 - **THEN** staging 的 APP_URL 为 `https://staging.acme.example`，生产为 `https://acme.example`
 
 ### Requirement: 搜索站长验证清单
-`PROJECT_SETUP.md` SHALL 写明 Google Search Console 与 Bing Webmaster 的站点验证和提交 sitemap 步骤，以及发布前替换法律页模板声明与支持邮箱的提示。
+`PROJECT_SETUP.md` SHALL 写明 Google Search Console 与 Bing Webmaster 的站点验证和提交 sitemap 步骤，以及发布前按本站实际情况核对法律页正文、更新日期与支持邮箱的提示（法律页的模板占位提示由 `pnpm check` 拦住，见 `scripts/check-legal-placeholders.mjs`）。
 
 #### Scenario: 读取清单
 - **WHEN** 打开生成的 `PROJECT_SETUP.md`

@@ -21,6 +21,7 @@ const fixture = vi.hoisted(() => ({
   dispose: vi.fn(),
   storageDelete: vi.fn(),
   jobsContext: undefined as unknown,
+  queueSends: [] as [string, unknown][],
 }))
 vi.mock('@saas/storage/node', () => ({
   createNodeStorage: () => ({ delete: fixture.storageDelete }),
@@ -42,7 +43,13 @@ vi.mock('@saas/platform/node', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createNodeCache: fixture.createCache,
   createNodeJobEngine: fixture.createEngine,
-  createNodeQueueProducer: () => ({ producer: {} }),
+  createNodeQueueProducer: (_db: unknown, name: string) => ({
+    producer: {
+      send: async (message: unknown) => {
+        fixture.queueSends.push([name, message])
+      },
+    },
+  }),
   createNodeQueueAdapter: () => ({
     register: fixture.queueRegister,
     prepare: fixture.queuePrepare,
@@ -77,6 +84,7 @@ let active: Awaited<ReturnType<typeof startNodeJobs>> | undefined
 beforeEach(() => {
   fixture.pingDb.mockResolvedValue(undefined)
   fixture.events.length = 0
+  fixture.queueSends.length = 0
   fixture.closeGate = undefined
   fixture.closing = undefined
   fixture.closeDb.mockImplementation(async () => {
@@ -162,7 +170,9 @@ afterEach(async () => {
 })
 
 it('prepares registered consumers before launch and drains tasks and engine before closing resources', async () => {
-  active = await startNodeJobs(config, options)
+  // 本用例验证正常排空后的关闭顺序，不验证超时：共享配置的 100 毫秒关停时限在机器负载高时会先到期
+  // （建项目验证矩阵复现过），这里放宽到 5 秒；超时路径由下方「超时」用例用假时钟覆盖
+  active = await startNodeJobs({ ...config, SHUTDOWN_TIMEOUT_MS: 5_000 }, options)
   expect(fixture.events).toEqual([
     'queue.register:email',
     'queue.register:events',
@@ -180,7 +190,7 @@ it('prepares registered consumers before launch and drains tasks and engine befo
       ownershipDirectory: options.ownershipDirectory,
       applicationVersion: options.applicationVersion,
       nativePoolMax: 3,
-      shutdownTimeoutMs: 100,
+      shutdownTimeoutMs: 5_000,
     }),
   )
   expect(fixture.createDb).toHaveBeenCalledWith(config.DATABASE_URL, { max: 3 })
@@ -326,4 +336,40 @@ it('closes the injected observer after business resources with only the remainin
   expect(fixture.events.indexOf('observer.close')).toBeGreaterThan(
     fixture.events.indexOf('db.close'),
   )
+})
+
+it('auth 与 settings 两个缓存共用本进程的失败计数：写删连续失败经事件队列只发一条 cache.failing，异常原样抛出', async () => {
+  const failure = new Error('valkey down')
+  const failing = {
+    get: async () => {
+      throw failure
+    },
+    put: async () => {
+      throw failure
+    },
+    delete: async () => {
+      throw failure
+    },
+  }
+  fixture.createCache.mockImplementation(async () => ({
+    close: fixture.closeCache,
+    kv: () => failing,
+    ping: async () => {},
+  }))
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  active = await startNodeJobs(config, options)
+  const context = fixture.jobsContext as import('../src/handlers.ts').JobsContext
+  for (let i = 0; i < 3; i++) await expect(context.cache.delete(`auth:k${i}`)).rejects.toBe(failure)
+  for (let i = 0; i < 2; i++)
+    await expect(context.shareCardCache?.put(`card:k${i}`, '1')).rejects.toBe(failure)
+  await vi.waitFor(() => expect(fixture.queueSends).toHaveLength(1))
+  const [queue, message] = fixture.queueSends[0] ?? []
+  expect(queue).toBe('events')
+  expect(message).toMatchObject({
+    v: 1,
+    operations: [{ event: 'cache.failing', count: 5, sourceId: expect.stringMatching(/^write:/) }],
+  })
+  expect(JSON.stringify(message)).not.toContain('auth:')
+  await expect(context.cache.delete('auth:again')).rejects.toBe(failure)
+  expect(fixture.queueSends).toHaveLength(1)
 })

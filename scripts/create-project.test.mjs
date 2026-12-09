@@ -26,7 +26,7 @@ import { themeNames } from './template-base.mjs'
 const generatorSkip = existsSync(new URL('./create-project.mjs', import.meta.url))
   ? false
   : '衍生项目已移除 scripts/create-project.mjs，跳过生成器用例'
-const { createProject, postprocessProject, projectOptions } = generatorSkip
+const { createProject, postprocessProject, projectOptions, sortLockfileImporters } = generatorSkip
   ? {}
   : await import('./create-project.mjs')
 const generatorTest = (name, run) => test(name, { skip: generatorSkip }, run)
@@ -40,6 +40,11 @@ async function fixture(t) {
     await writeFile(join(source, path), content)
   }
   await file('package.json', JSON.stringify({ name: 'fixture-template' }))
+  // 模板自带的应用本地配置示例：生成器保留原内容，不再用空值清单覆盖
+  await file(
+    'apps/web/.dev.vars.example',
+    '# 本地认证密钥模板\nPAYMENT_MODE=test\nBETTER_AUTH_SECRET=\nBOOTSTRAP_ADMIN_EMAILS=\n',
+  )
   await file('packages/config/package.json', JSON.stringify({ name: '@fixture/config' }))
   await file(
     'packages/db/migrations/meta/_journal.json',
@@ -184,6 +189,39 @@ test('生成器主题与预设 CSS 文件、配置允许值保持一致', async 
   const configThemes = JSON.parse(declaration[1].replaceAll("'", '"'))
   assert.deepEqual([...themeNames].sort(), cssThemes)
   assert.deepEqual([...themeNames].sort(), configThemes.sort())
+})
+
+generatorTest('付款项目标识随生成名称更新，并符合长度限制', async (t) => {
+  const f = await fixture(t)
+  const path = 'template.config.ts'
+  const first = await createProject(f.input, f.source)
+  const firstConfig = await readFile(join(first.target, path), 'utf8')
+  assert.match(firstConfig, /billing: \{[^}]*appId: 'acme'/)
+
+  const sourceConfig = await readFile(join(f.source, path), 'utf8')
+  await f.file(path, sourceConfig.replace("billing: { providers: ['stripe'] }, ", ''))
+  const defaultBilling = await createProject(
+    { ...f.input, name: 'default-billing', output: join(f.dir, 'default-billing') },
+    f.source,
+  )
+  assert.match(
+    await readFile(join(defaultBilling.target, path), 'utf8'),
+    /billing: \{ enabled: true, appId: 'default-billing' \}/,
+  )
+
+  await f.file(path, sourceConfig.replace('billing: {', "billing: { appId: 'myapp',"))
+  for (const [name, appId] of [
+    ['a', 'a0'],
+    ['long-project-name', 'long-projec-cb44'],
+    ['long-project-name-other', 'long-projec-761e'],
+  ]) {
+    const result = await createProject({ ...f.input, name, output: join(f.dir, name) }, f.source)
+    const config = await readFile(join(result.target, path), 'utf8')
+    assert.deepEqual(
+      Array.from(config.matchAll(/\bappId: '([^']+)'/g), (match) => match[1]),
+      [appId],
+    )
+  }
 })
 
 generatorTest('四套主题写入配置和基准；省略时使用 neutral', async (t) => {
@@ -871,6 +909,39 @@ generatorTest('生成副本改名与配置，排除各级密钥、链接和产�
     await readFile(join(result.target, 'apps/web/.dev.vars.example'), 'utf8'),
     /^BOOTSTRAP_ADMIN_EMAILS=$/m,
   )
+  // 应用的 .dev.vars.example 原样保留模板内容（含假值与说明），不能被生成器改写成空值骨架；
+  // 模板没有的应用示例（如 jobs）也不能凭空生成（MemeWhirl 生成后发现）
+  for (const app of ['web', 'jobs']) {
+    const source = join(f.source, `apps/${app}/.dev.vars.example`)
+    const generated = join(result.target, `apps/${app}/.dev.vars.example`)
+    if (existsSync(source))
+      assert.equal(
+        await readFile(generated, 'utf8'),
+        await readFile(source, 'utf8'),
+        `apps/${app}/.dev.vars.example 必须与模板逐字节一致`,
+      )
+    else assert.ok(!existsSync(generated), `模板没有 apps/${app}/.dev.vars.example，副本不应生成`)
+  }
+  // 本地 .dev.vars 从各应用的 .dev.vars.example 复制：其中生效的键不能与 wrangler.jsonc 的 vars 同名，
+  // 否则空值会盖掉 wrangler 变量，本地开发与浏览器测试启动即失败（MemeWhirl 生成后发现）
+  for (const app of ['web', 'jobs']) {
+    const examplePath = join(result.target, `apps/${app}/.dev.vars.example`)
+    if (!existsSync(examplePath)) continue
+    const vars = Object.keys(
+      parseJsonc(await readFile(join(result.target, `apps/${app}/wrangler.jsonc`), 'utf8')).vars ??
+        {},
+    )
+    const emptyOverrides = (await readFile(examplePath, 'utf8'))
+      .split('\n')
+      .map((line) => /^([A-Z0-9_]+)=(.*)$/.exec(line))
+      .filter((match) => match && match[2] === '' && vars.includes(match[1] ?? ''))
+      .map((match) => match?.[1])
+    assert.deepEqual(
+      emptyOverrides,
+      [],
+      `apps/${app}/.dev.vars.example 不能用空值覆盖 wrangler vars`,
+    )
+  }
   assert.doesNotMatch(result.report, /R2_SECRET_ACCESS_KEY/)
   const worker = await readFile(join(result.target, 'apps/jobs/src/index.ts'), 'utf8')
   assert.match(worker, /new Set\(\['acme-email', 'acme-email-staging'\]\)/)
@@ -1804,4 +1875,14 @@ generatorTest('Plausible 一站一 site，staging 不沿用生产域名，长期
       projectOptions({ name: 'acme', domain: 'a.example', 'plausible-host': 'http://p.example' }),
     /--plausible-host/,
   )
+})
+
+generatorTest('改名后锁文件依赖按新包名重排，模板自身不变', async () => {
+  const lock = await readFile(fileURLToPath(new URL('../pnpm-lock.yaml', import.meta.url)), 'utf8')
+  assert.equal(sortLockfileImporters(lock), lock)
+  // @saas 改成 @memewhirl 后应排在 @modelcontextprotocol 之前（MemeWhirl 生成后 pnpm dedupe --check 报红）
+  const renamed = sortLockfileImporters(lock.replaceAll('@saas/', '@memewhirl/'))
+  const block = renamed.slice(renamed.indexOf('\n  plugins/admin-mcp:'))
+  assert.ok(block.indexOf("'@memewhirl/ai':") < block.indexOf("'@modelcontextprotocol/server':"))
+  assert.equal(renamed.length, lock.replaceAll('@saas/', '@memewhirl/').length)
 })

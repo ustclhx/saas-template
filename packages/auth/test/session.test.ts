@@ -54,7 +54,7 @@ describe('会话三层', () => {
     expect(row).toBeDefined()
   })
 
-  it('KV 有会话时不查库：数据库不可达也能取到会话；KV 未命中时回退查库', async () => {
+  it('KV 命中的会话副本按数据库确认：数据库不可达时不放行；KV 未命中时回退查库', async () => {
     const s = setup()
     const address = users.email('kv-hit')
     expect((await s.post('/sign-up/email', signUpBody(address))).status).toBe(200)
@@ -62,9 +62,20 @@ describe('会话三层', () => {
     // 去掉 Cookie 缓存，强制走到第二层
     const tokenOnly = withoutCookieCache(cookie)
 
-    // 同一 secret 与 KV，但数据库连接一定失败：取到会话说明没有查库
+    // 同一 secret 与 KV，但数据库连接一定失败：KV 副本无法按数据库确认，不放行，也不删除副本
+    // （已删会话靠 KV 副本续期的问题，事项 134；session-cache-guard.test.ts）
     const noDb = setup({ db: createDb(env.HYPERDRIVE_REFUSED) })
-    expect((await sessionOf(noDb, tokenOnly))?.session.token).toBe(token)
+    const refused = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const unconfirmed = await noDb.get('/get-session', { cookie: tokenOnly })
+      expect(unconfirmed.status).toBe(500)
+      expect(await unconfirmed.json()).toMatchObject({ code: 'FAILED_TO_GET_SESSION' })
+      // 不清 Cookie
+      expect(unconfirmed.headers.getSetCookie()).toEqual([])
+    } finally {
+      refused.mockRestore()
+    }
+    expect(await env.CACHE.get(`auth:${token}`)).toContain(token)
 
     // 对照：KV 中没有该会话时必须查库，数据库不可达就取不到
     const emptyKvNoDb = setup({

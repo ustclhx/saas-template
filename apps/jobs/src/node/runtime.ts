@@ -3,6 +3,7 @@ import type { Socket } from 'node:net'
 import type { TemplateConfig } from '@saas/config'
 import { type NodeEnv, nodeEmailTransportConfig, nodeStorageConfig } from '@saas/config/node'
 import { createDb, pingDatabase } from '@saas/db'
+import { createCacheFailureMonitor } from '@saas/platform'
 import {
   createNodeBackgroundTasks,
   createNodeCache,
@@ -25,9 +26,12 @@ import { createNodeStorage } from '@saas/storage/node'
 import templateConfig from '../../../../template.config.ts'
 import { serverAnalyticsTarget } from '../billing.ts'
 import { consumeJobsBatch, type JobsContext } from '../handlers.ts'
+import { monitorJobsCache } from '../notifications/cache-alert.ts'
+import { useWebhookFetch } from '../notifications/operations.ts'
 import { pluginQueueNames } from '../plugins/register.ts'
 import nodePlugins from '../plugins.node.gen.ts'
 import type { NodePluginWorkflows } from './plugins.ts'
+import { publicFetch } from './public-fetch.ts'
 import { getNodeJobFeatures, registerNodeJobsSchedules } from './registration.ts'
 
 export interface NodeJobsOptions {
@@ -43,6 +47,8 @@ export interface NodeJobsOptions {
 
 /** 先完成持久注册，再 launch/start；业务与 native 池由同一停机流程按顺序关闭。 */
 export async function startNodeJobs(config: NodeEnv, options: NodeJobsOptions) {
+  // 通用 webhook 只连公网地址（设置校验只看域名外观，域名仍可能解析到内网）
+  useWebhookFetch(publicFetch)
   // 显式通道及存储配置必须在业务连接池创建前完成校验，SMTP 不会跨通道回退。
   const emailTransport = nodeEmailTransportConfig(config)
   const storageConfig = nodeStorageConfig(config)
@@ -69,6 +75,9 @@ export async function startNodeJobs(config: NodeEnv, options: NodeJobsOptions) {
   let engine: NodeJobEngine
   const template = options.template ?? templateConfig
   const features = getNodeJobFeatures(template)
+  // 缓存（Valkey）读写连续失败时发运营通知；计数跨任务在本进程里累计
+  const cacheMonitor = createCacheFailureMonitor()
+  const eventsQueue = createNodeQueueProducer(db, 'events').producer
   const context: JobsContext = {
     config: {
       ...(config.PAYMENT_MODE === undefined ? {} : { PAYMENT_MODE: config.PAYMENT_MODE }),
@@ -95,12 +104,12 @@ export async function startNodeJobs(config: NodeEnv, options: NodeJobsOptions) {
         : { PAYPAL_WEBHOOK_ID: config.PAYPAL_WEBHOOK_ID }),
     },
     db: { business: () => db, public: () => db },
-    cache: cache.kv('auth'),
+    cache: monitorJobsCache(cache.kv('auth'), cacheMonitor, eventsQueue),
     emailQueue: createNodeQueueProducer(db, 'email').producer,
-    eventsQueue: createNodeQueueProducer(db, 'events').producer,
+    eventsQueue,
     emailTransport,
     ...(emailSender && { emailSender }),
-    shareCardCache: cache.kv('settings'),
+    shareCardCache: monitorJobsCache(cache.kv('settings'), cacheMonitor, eventsQueue),
     ...(storage?.shareCards && { shareCards: storage.shareCards }),
     files: storage
       ? {

@@ -11,7 +11,7 @@
 
 ## 1. 项目
 
-核对组织与区域，创建独立项目 `saas-production`、Postgres 17、数据库 `saas_production`；确认默认分支与非 pooled endpoint，不从 staging 复制资源 ID 或凭据。以下参数先由项目负责人选择，`--no-secrets` 避免输出密码：
+核对组织与区域，创建独立项目 `saas-production`、Postgres 17（与 staging 同一主版本即可；逻辑备份按服务器主版本选导出工具，新建项目用 18 也可以，把下面的 `--pg-version` 和 `scripts/production/verify-restore.mjs` 的 `PRODUCTION_PG_MAJOR` 一并改掉，测试会核对两者一致）、数据库 `saas_production`；确认默认分支与非 pooled endpoint，不从 staging 复制资源 ID 或凭据。以下参数先由项目负责人选择，`--no-secrets` 避免输出密码：
 
 ```sh
 neonctl projects create --org-id "${NEON_ORG_ID:?选择本项目组织}" --name saas-production \
@@ -47,7 +47,7 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 
 ## 1a. 生产域名
 
-核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。web `env.production.routes` 使用 `custom_domain: true`，`APP_URL` 与实际 HTTPS 域名一致；已有同名 DNS 记录先核对用途，不直接覆盖。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
+核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。web `env.production.routes` 使用 `custom_domain: true`，`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也是同一个主域；两处地址都逐字写成 `https://<小写主机名>`（不带末尾斜杠、端口、路径、问号、井号或末尾点——部署后的健康检查和站点隔离检查按这个写法拼地址、比主机），`routes` 的域名同样小写、不带末尾点。新项目生成时自定义域名和 `PRODUCTION_URL` 是占位值，`APP_URL` 按 `--domain` 写入，上线前核对它是否就是生产主域；需要 www 跳转时，`routes` 可再加主域对应的裸域或 www 一条。生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位、写法不对、缺主域路由或彼此不一致会在迁移前失败，此时不需要回滚；已有同名 DNS 记录先核对用途，不直接覆盖。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
 
 域名同时用于 Google/GitHub OAuth 回调 `/api/auth/callback/<provider>`、Turnstile 允许的 hostname、支付 webhook `/api/billing/webhooks/<provider>`、生产只读冒烟 URL 与文件桶 CORS。邮件发件域在服务商验证，按要求设置 SPF/DKIM 等 DNS 记录。staging 使用独立 URL 与测试凭据。
 
@@ -75,6 +75,15 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 ## 2. 受限角色与凭据
 
 按 [staging-neon §1](staging-neon.md#1-建库受限角色与本地凭据) 以 **SQL** 创建 `migrator` / `app` / `readonly`（NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOREPLICATION、NOBYPASSRLS），`GRANT migrator TO neondb_owner` → `ALTER DATABASE saas_production OWNER TO migrator` → `REVOKE migrator FROM neondb_owner`；再以 migrator 执行 `infra/local/initdb/02-db-grants.sql`。
+
+> **必做，别漏：给 readonly 授 `pg_read_all_data`。** 生产逻辑备份以 readonly 导出，没有这一步每日备份会因 `permission denied for schema drizzle` 失败。以 `neondb_owner` 执行一次并回读：
+>
+> ```sql
+> GRANT pg_read_all_data TO readonly;
+> SELECT pg_has_role('readonly', 'pg_read_all_data', 'member');  -- 应为 t
+> ```
+>
+> `pg_read_all_data`（PG14+ 内置）可读全部 schema 与序列，仍不能写。开启每日备份（仓库变量 `PRODUCTION_BACKUP_SCHEDULE=true`）前先手动跑一次备份任务确认成功。
 
 **Neon 密码设置**：Neon 控制面拒绝预先计算的 SCRAM 校验值（`ALTER ROLE ... PASSWORD 'SCRAM-SHA-256$...'` 返回 `Neon only supports being given plaintext passwords`），psql `\password` 同样在客户端加密，因此不可用。设置方式：脚本用 `crypto.randomBytes(32)` 生成 64 位十六进制密码，`ALTER ROLE ... PASSWORD '<明文>'` 只经 psql **stdin** 与 TLS 发送；连接参数通过 `PG*` 环境变量传入，连接串与密码不出现在命令参数、shell 历史或输出中。默认 owner 连接串由 `neonctl connection-string main --role-name neondb_owner` 取得后只在脚本内存中使用。
 
@@ -228,7 +237,7 @@ wrangler 无法创建 API token（无对应命令，OAuth 可选范围不含 API
 
 仓库变量 `RELEASE_PHASE` 仅取 `testing` 或 `live`，未设置按 `live`。测试阶段可以绕过 CI；正式上线后只有紧急修复可绕过。CI 必须是本仓库 `main` 分支上同一完整 SHA 的成功 `CI` push 运行，PR 检查不算。生产始终要求目标 tag 的提交在 main 历史上、已成功发布 staging，并经 `production` environment 审批；这些条件不能绕过。
 
-正常发布：对已验证的提交推送 `v*` tag。批准后先只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署 web、校验 `/api/health` 完整 SHA，最后执行只读 Playwright 冒烟。两个构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
+正常发布：对已验证的提交推送 `v*` tag。批准后先核对生产域名（自定义域名、`APP_URL` 与 `PRODUCTION_URL` 一致且不是占位值），再只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署 web、校验 `/api/health` 完整 SHA，最后执行只读 Playwright 冒烟。两个构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
 
 手动操作从 **main 的当前工作流** 运行并指定目标 tag，避免旧 tag 自带的旧工作流缺少新检查。`production` environment 的 deployment branches/tags 需同时允许 `main` 与 `v*`，保留必需审批人。维护者应先确认目标 tag 与摘要中的解析 SHA 一致。
 

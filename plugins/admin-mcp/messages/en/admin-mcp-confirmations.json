@@ -18,7 +18,7 @@
   "admin_confirm_review": "Review",
   "admin_confirm_view": "View",
   "admin_confirm_empty_title": "Nothing to confirm",
-  "admin_confirm_empty_body": "When AI calls a sensitive tool, the request shows up here with a confirmation link.",
+  "admin_confirm_empty_body": "When AI calls a sensitive tool, the request will appear here.",
   "admin_confirm_history_empty": "No handled requests yet.",
   "admin_confirm_load_failed": "Couldn't load the list",
   "admin_confirm_load_failed_body": "Try again in a moment.",

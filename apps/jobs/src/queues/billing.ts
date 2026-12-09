@@ -13,9 +13,28 @@ import {
 } from '@saas/shared/log'
 import { type BillingEnv, createBillingContext, postprocessBillingDelivery } from '../billing.ts'
 import { deliverServerAnalytics } from '../notifications/analytics.ts'
-import { deliverOperations, parseOperationsMessage } from '../notifications/operations.ts'
+import {
+  combinedOperationsFailure,
+  deliverOperations,
+  normalizeOperationsEvent,
+  type OperationsChannel,
+  parseOperationsMessage,
+} from '../notifications/operations.ts'
 
 const EVENTS_MAX_ATTEMPTS = 6
+
+/**
+ * 最后一次尝试仍只是「结果无法确认」（如前几次 429、这次 503）：返回这些渠道，队列按无法确认结束、不进死信；
+ * 其他情况返回 null，照队列策略重试或进死信。
+ */
+export function unconfirmedOnLastAttempt(
+  error: unknown,
+  attempts: number,
+): OperationsChannel[] | null {
+  if (attempts < EVENTS_MAX_ATTEMPTS) return null
+  if (!isAppError(error) || error.code !== 'OPERATIONS_DELIVERY_UNCONFIRMED') return null
+  return (error.details?.unconfirmed ?? []) as OperationsChannel[]
+}
 
 export async function handleBillingBatch(
   batch: QueueBatch<unknown>,
@@ -61,9 +80,29 @@ export async function handleBillingBatch(
                 log.info('billing.postprocessed', { id: message.id, deliveryId: body.deliveryId })
               } else if (operations) {
                 operationsDb ??= env.db.business()
-                for (const event of operations.operations)
-                  await deliverOperations(operationsDb, event)
-                log.info('operations.delivered', { id: message.id })
+                // 同一条消息里的通知逐个投递，一条失败不挡后面的；都试过后再按合成的失败处理
+                const errors: unknown[] = []
+                const unconfirmed: { sourceId: string; channels: OperationsChannel[] }[] = []
+                for (const raw of operations.operations) {
+                  const event = normalizeOperationsEvent(raw, message.timestamp)
+                  await deliverOperations(operationsDb, event).then(
+                    (result) => {
+                      if (result.unconfirmed.length)
+                        unconfirmed.push({ sourceId: event.sourceId, channels: result.unconfirmed })
+                    },
+                    (error: unknown) => {
+                      const channels = unconfirmedOnLastAttempt(error, message.attempts)
+                      if (channels) unconfirmed.push({ sourceId: event.sourceId, channels })
+                      else errors.push(error)
+                    },
+                  )
+                }
+                if (errors.length) throw combinedOperationsFailure(errors)
+                // 无法确认的渠道当天不再重发（避免重复告警），确认队列消息但不记成送达；
+                // 排查见 docs/runbooks/operations-notifications.md「发送结果无法确认」
+                if (unconfirmed.length)
+                  log.warn('operations.unconfirmed', { id: message.id, events: unconfirmed })
+                else log.info('operations.delivered', { id: message.id })
               } else if (analytics) {
                 operationsDb ??= env.db.business()
                 await deliverServerAnalytics(operationsDb, env.analytics, analytics.analytics)

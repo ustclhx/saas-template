@@ -93,9 +93,6 @@ export const ADMIN_COPY = {
     get heading() {
       return m.admin_overview()
     },
-    get description() {
-      return m.admin_key_numbers_from_the_latest_daily_summaries_and()
-    },
     metricsRange: (from: string, to: string) => m.admin_daily_summaries_utc({ from: from, to: to }),
     get metricsUnavailable() {
       return m.admin_metrics_are_unavailable_right_now_shortcuts_still_work()

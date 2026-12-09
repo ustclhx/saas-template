@@ -383,6 +383,148 @@ describe('billing event consumer on PostgreSQL', () => {
       }
     },
   )
+  it('调价前打开、调价后付款：旧价已停用仍按旧价入账一次，按旧价套餐发放积分', async () => {
+    await db.update(planPrice).set({ active: false }).where(eq(planPrice.id, priceId))
+    await apply([await checkout(), paid()])
+    expect(await payments()).toHaveLength(1)
+    expect((await payments())[0]?.planPriceId).toBe(priceId)
+    expect(await grants()).toHaveLength(1)
+    expect((await grants())[0]?.amount).toBe(10)
+  })
+  /** 一次性积分包的平台订单快照不带价格编号（Stripe 行项目价格可能为空），付款事件也不带 */
+  async function oneTimeWithoutPriceId() {
+    await db
+      .update(plan)
+      .set({ type: 'credit_pack', creditExpiryDays: 365 })
+      .where(eq(plan.id, planId))
+    await db.update(planPrice).set({ interval: null }).where(eq(planPrice.id, priceId))
+    vi.mocked(provider.getOrder).mockResolvedValue({
+      providerOrderId: orderId,
+      providerCustomerId: `customer-${ws}`,
+      providerPriceId: null,
+      status: 'paid',
+      amount: 1000,
+      currency: 'USD',
+      metadata: metadata(),
+      raw: {},
+    } as never)
+    return paid({ kind: 'one_time', providerOrderId: orderId, period: null })
+  }
+  it('首次关联缺平台价格编号、本地价格已停用：按原规则要求在售，拒绝', async () => {
+    const event = await oneTimeWithoutPriceId()
+    await db.update(planPrice).set({ active: false }).where(eq(planPrice.id, priceId))
+    await expect(apply([event])).rejects.toThrow('Invalid active billing price association')
+    expect(await payments()).toHaveLength(0)
+    expect(await grants()).toHaveLength(0)
+  })
+  it('首次关联缺平台价格编号、本地还是未同步的占位：拒绝', async () => {
+    const event = await oneTimeWithoutPriceId()
+    await db
+      .update(planPrice)
+      .set({ active: false, providerPriceId: `unsynced:stripe:${priceId}` })
+      .where(eq(planPrice.id, priceId))
+    await expect(apply([event])).rejects.toThrow('Invalid active billing price association')
+    expect(await payments()).toHaveLength(0)
+  })
+  it('一次性订单带平台价格编号、本地价格已停用：仍按旧价入账', async () => {
+    await db
+      .update(plan)
+      .set({ type: 'credit_pack', creditExpiryDays: 365 })
+      .where(eq(plan.id, planId))
+    await db
+      .update(planPrice)
+      .set({ interval: null, active: false })
+      .where(eq(planPrice.id, priceId))
+    await apply([paid({ kind: 'one_time', providerOrderId: orderId, period: null })])
+    expect(await payments()).toHaveLength(1)
+    expect(await grants()).toHaveLength(1)
+  })
+  it('首次关联时付款事件自带的发票价格与平台对象不一致：拒绝，不记到旧价', async () => {
+    await db.update(planPrice).set({ active: false }).where(eq(planPrice.id, priceId))
+    await expect(apply([paid({ providerPriceId: 'price_other' } as never)])).rejects.toThrow(
+      'Payment provider price provenance mismatch',
+    )
+    expect(await payments()).toHaveLength(0)
+  })
+  it('首次关联时发票价格与元数据一致、但平台订阅当前是另一条已映射价格：拒绝，不建关联、不发积分', async () => {
+    // 另一条已映射的本地价格 B；平台取回的订阅快照指向 B，付款事件的发票行价格仍是元数据里的 A
+    const otherPrice = id()
+    await db.insert(planPrice).values({
+      id: otherPrice,
+      planId,
+      provider: 'stripe',
+      providerPriceId: otherPrice,
+      interval: 'month',
+      amount: 1000,
+      currency: 'USD',
+    })
+    snapshot = { ...snapshot, providerPriceId: otherPrice }
+    try {
+      await expect(apply([paid({ providerPriceId: priceId } as never)])).rejects.toThrow(
+        'Payment provider price provenance mismatch',
+      )
+      expect(await payments()).toHaveLength(0)
+      expect(await subs()).toHaveLength(0)
+      expect(await grants()).toHaveLength(0)
+    } finally {
+      await db.delete(planPrice).where(eq(planPrice.id, otherPrice))
+    }
+  })
+  it('首次关联时平台对象价格与元数据里的本地价格不符、套餐类型不符：拒绝', async () => {
+    snapshot = { ...snapshot, providerPriceId: 'price_not_this_plan' }
+    await expect(apply([paid()])).rejects.toThrow('Invalid active billing price association')
+    expect(await payments()).toHaveLength(0)
+  })
+  /** 积分包：两笔一次性订单，第二笔带着同一空间的第二个 Stripe 客户（修复前入账前连续结账留下的） */
+  async function twoCustomerOrders() {
+    await db
+      .update(plan)
+      .set({ type: 'credit_pack', creditExpiryDays: 365 })
+      .where(eq(plan.id, planId))
+    await db.update(planPrice).set({ interval: null }).where(eq(planPrice.id, priceId))
+    const secondOrder = `order-${id()}`
+    const secondCustomer = `customer-b-${ws}`
+    vi.mocked(provider.getOrder).mockImplementation(
+      async (ref: string) =>
+        ({
+          providerOrderId: ref,
+          providerCustomerId: ref === secondOrder ? secondCustomer : `customer-${ws}`,
+          providerPriceId: priceId,
+          status: 'paid',
+          amount: 1000,
+          currency: 'USD',
+          metadata: metadata(),
+          raw: {},
+        }) as never,
+    )
+    const first = paid({ kind: 'one_time', providerOrderId: orderId, period: null })
+    const second = paid({
+      kind: 'one_time',
+      providerOrderId: secondOrder,
+      period: null,
+      providerCustomerId: secondCustomer,
+    })
+    return { first, second, secondCustomer }
+  }
+  it('同一空间留下第二个 Stripe 客户：两笔一次性付款都入账，空间仍记第一个客户', async () => {
+    const { first, second } = await twoCustomerOrders()
+    await apply([first])
+    await apply([second])
+    expect(await payments()).toHaveLength(2)
+    expect(await grants()).toHaveLength(2)
+    expect(
+      await db.select().from(billingCustomer).where(eq(billingCustomer.workspaceId, ws)),
+    ).toEqual([expect.objectContaining({ providerCustomerId: `customer-${ws}` })])
+  })
+  it('第二个客户已记在别的空间名下：仍拒绝入账', async () => {
+    const { first, second, secondCustomer } = await twoCustomerOrders()
+    await db
+      .insert(billingCustomer)
+      .values({ workspaceId: otherWs, provider: 'stripe', providerCustomerId: secondCustomer })
+    await apply([first])
+    await expect(apply([second])).rejects.toThrow('Billing customer already associated')
+    expect(await payments()).toHaveLength(1)
+  })
   it('distinct webhook deliveries for one payment grant once, checkout does not grant', async () => {
     await apply([await checkout()])
     expect(await grants()).toHaveLength(0)

@@ -197,6 +197,10 @@ async function chat(
     overage: { maxRatio: 0.2, maxCredits: 50, dailyBudgetPerWorkspace: 200 },
     retryDelay: async () => {},
     languageModelFactory: () => mock,
+    // 显式启用文字对话：关掉文字对话的生成项目也要能验证对象对话本身
+    textConfig: defineTemplateConfig({
+      app: { name: 'TestApp', url: 'https://app.test', supportEmail: 'support@example.test' },
+    }).ai.text,
   }
   const response = await handleChatRequest(
     new Request(`${APP_URL}/api/ai/chat`, {

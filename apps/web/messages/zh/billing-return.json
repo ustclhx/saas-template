@@ -1,11 +1,14 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
-  "billing_return_title": "结账返回",
-  "billing_return_canceled": "已取消结账。可以返回计费页重新尝试。",
-  "billing_return_pending": "支付验证通过后，套餐与积分才会更新。回到本页并不代表支付已成功。",
+  "billing_return_title": "支付状态",
+  "billing_return_canceled": "支付已取消。可返回计费页重试。",
+  "billing_return_pending": "回到此页不代表支付成功。支付验证通过后，套餐和积分会自动更新。",
   "billing_return_confirm": "确认支付",
-  "billing_return_confirm_submitted": "已提交支付确认。支付验证通过后，套餐与积分会更新。",
+  "billing_return_confirm_submitted": "已提交支付确认。验证通过后，套餐和积分会自动更新。",
   "billing_return_confirm_rejected": "无法确认这笔支付。请返回计费页或重试。",
   "billing_return_confirm_failed": "支付确认失败，请重试。",
-  "billing_return_back": "返回计费页"
+  "billing_return_back": "返回计费页",
+  "billing_return_checking": "正在确认付款，通常几秒内完成。",
+  "billing_return_received": "已收到付款，账户已更新。",
+  "billing_return_slow": "付款确认比平时慢，请不要重复付款。如果已经扣款，即使离开本页，账户也会自动更新。一小时后仍未更新，请发邮件到 {email}。"
 }

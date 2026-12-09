@@ -19,6 +19,7 @@ import { actor, reply, requestData } from './billing-actions-helper.ts'
 import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { expectNoTouchHitOverlap } from './touch-hit.ts'
 import { stubTurnstile } from './turnstile.ts'
+import { changeWorkspaceName } from './workspace-switch.ts'
 
 // 触屏页面排查截图（openspec add-ui-touch-targets 第 5 组）：第 3 组脚本（touch-targets.spec.ts）没有覆盖的页面，
 // 以及 5.8 小目标的实测高度与相邻间距。只截图与测量，不断言版面（高度断言在 touch-targets.spec.ts）。
@@ -743,7 +744,7 @@ const cases: PageCase[] = [
     measure: (page) => ({
       workspaceSwitch: page
         .getByRole('dialog', { name: 'Navigation' })
-        .getByRole('button', { name: /^Change workspace/ }),
+        .getByRole('button', { name: changeWorkspaceName }),
     }),
   },
   // 5.6 参数映射行的 Remove mapping（与两个输入框同一行，改常规尺寸）

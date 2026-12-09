@@ -90,7 +90,7 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 | 焦点与品牌强调 | `--fluid-accent` `--fluid-accent-text` `--focus-ring` `--ring` | `bg-fluid-accent` `text-fluid-accent-text` `ring-ring` | 唯一的品牌强调色：开关、选区与焦点环；焦点环与背景、与主按钮 ≥ 3:1。`--fluid-accent-text` 为强调色作小字（强调色 64% 与正文色混合，默认浅约 `#305a9e` / 深约 `#8ab0fa`，浅色更深、深色更亮，随预设换色） |
 | 表面阶梯 | `--surface-1` … `--surface-8` | `bg-surface-1` … `bg-surface-8` | 浅色靠阴影分层，深色层级越高越亮 |
 | 阴影 | `--shadow-1` … `--shadow-8` | `shadow-surface-1` … `shadow-surface-8` | 与表面层级配对使用 |
-| 圆角 | `--radius` | `rounded-sm/md/lg/xl` | 基准值；控件 `rounded-lg`、容器 `rounded-xl`；按钮、选择器与弹窗的形状另由 `ui.shape` 控制 |
+| 圆角 | `--radius` `--button-radius` | `rounded-sm/md/lg/xl` | 基准值；控件 `rounded-lg`、容器 `rounded-xl`；按钮、选择器与弹窗的形状另由 `ui.shape` 控制。`--button-radius` 基线不设，按钮按形状取默认圆角（pill 20px、rounded 同 `--radius`、sharp 1px）；品牌层设了就覆盖所有按钮的圆角（含链接样式按钮与 `asChild` 链接，焦点框跟着走），例如全圆角 `--button-radius: 9999px` |
 | 字号阶梯 | `--fs-*` / `--lh-*`（hero、display、heading-lg、heading、title、subtitle、body、caption、micro，各含 `-compact`；hero 在视口 ≥ 40rem 时由媒体查询切换） | `text-hero` `text-display` `text-heading-lg` `text-heading` `text-title` `text-subtitle` `text-body` `text-caption` `text-micro` | 页面只用这九个角色，不写原生或任意字号（`check:ui` 的 `native-font-size`）；取值、用途与对照表见下文「字号阶梯」 |
 | 容器查询 | `--container-chat-message`（23rem） | `@chat-message:` | ChatMessage 助手消息的版式阈值，见 §6.1 |
 | 层级 | `--z-sticky` `--z-overlay` `--z-modal` `--z-popover` `--z-tooltip` `--z-toast` | — | 离开组件流的浮层只用这些值；Toast 在模态与提示之上 |
@@ -862,7 +862,7 @@ export function registerProjectAppNav() {
 `false` 时顶部条不出标题（对话页、agents 对话页、临时上下文对话页，含其不存在、令牌无效与已过期状态）；`'mobile'` 时顶部条标题只在 768px 以下显示，768px 以上由正文页头承担 h1，
 页面在侧边栏布局下给正文页头加 `max-md:hidden`（agents 列表，设计稿 `agents/ListMobile.dc.html`）。`'mobile'` 按 CSS 断点切换，
 服务端首屏与水合后一致；两个 h1 都在 DOM 中，任一宽度下只有一个可见，另一个 `display: none` 不进无障碍树。
-其余页面的标题只在顶部条：有导航项的页面用默认标题；没有导航项的子页面（任务详情、结账返回、生成媒体）在路由
+其余页面的标题只在顶部条：有导航项的页面用默认标题；没有导航项的子页面（任务详情、支付状态（结账返回）、生成媒体）在路由
 `staticData.shellPageTitle`（如 `() => m.media_tasks_detail()`）声明本页标题，服务端首屏即输出，水合前后一致、禁用脚本时也显示
 （`shellPageTitle` 只决定文字，`shellTitle` 为 `'mobile'` 时同样按它取值）；正文不再渲染页面级标题。
 顶部布局没有顶部条标题，每页由正文渲染唯一的 h1：上述标题只在顶部条的页面在正文写 `TopbarPageTitle`（只在顶部布局渲染，heading-lg 半粗），

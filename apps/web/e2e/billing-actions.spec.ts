@@ -25,7 +25,7 @@ import {
 } from '@saas/db'
 import { eq } from 'drizzle-orm'
 import { actionDb, actor, offlineProviderTransport } from './billing-actions-helper.ts'
-import { register, simulateClientIp } from './fixtures.ts'
+import { message, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -116,7 +116,7 @@ for (const realSubmission of [true, false])
         })
         if (realSubmission) {
           await page.getByRole('link', { name: 'Billing', exact: true }).click()
-          const form = page.getByRole('form', { name: 'Request a refund' })
+          const form = page.getByRole('form', { name: message('refund_section_title') })
           await chooseOption(form.getByRole('combobox', { name: 'Payment', exact: true }), {
             value: paymentId,
           })
@@ -127,13 +127,11 @@ for (const realSubmission of [true, false])
           const submission = page.waitForRequest(
             (request) => request.method() === 'POST' && request.url().includes('/_serverFn/'),
           )
-          await form.getByRole('button', { name: 'Submit refund request' }).click()
+          await form.getByRole('button', { name: message('refund_section_submit') }).click()
           const submitted = await submission
           expect(submitted.postData()).toContain(paymentId)
-          await expect(page.getByText('Refund request submitted.', { exact: false })).toBeVisible()
-          await expect(
-            page.getByText('No eligible payments without a pending request.'),
-          ).toBeVisible()
+          await expect(page.getByText(message('refund_section_submitted'))).toBeVisible()
+          await expect(page.getByText(message('refund_section_none'))).toBeVisible()
           const requests = await db
             .select()
             .from(refundRequest)
@@ -209,7 +207,19 @@ for (const realSubmission of [true, false])
         await article.getByLabel('Review note').fill('Partial review offline')
         await article.getByLabel('Partial amount (USD cents)').fill('400')
         await article.getByRole('button', { name: 'Approve partial refund' }).click()
-        await expect(article.getByText('Status: approved', { exact: false })).toBeVisible()
+        // 结果提示与卡片上的状态都显示文字，不显示状态值 approved
+        await expect(article.getByRole('status')).toHaveText(
+          message('admin_refund_action_done').replace(
+            '{status}',
+            message('admin_refund_status_approved'),
+          ),
+        )
+        // 区分大小写：卡片状态段落里是「Approved」这样的文字，不是状态值 approved
+        const statusLine = article.getByText(message('admin_status_inline'), { exact: false })
+        await expect(statusLine).toContainText(
+          `${message('admin_status_inline')} ${message('admin_refund_status_approved')}`,
+        )
+        await expect(statusLine).not.toContainText(/\bapproved\b/)
         expect(calls).toEqual([
           {
             providerPaymentId: paymentId,
@@ -344,7 +354,7 @@ test('offline browser cancel and resume call real services without minting credi
       return { ok: true, result: { status: 'updated' } }
     })
     await page.getByRole('link', { name: 'Billing', exact: true }).click()
-    await page.getByRole('button', { name: 'Cancel at period end' }).click()
+    await page.getByRole('button', { name: message('billing_page_cancel') }).click()
     await expect(page.getByRole('button', { name: 'Resume subscription' })).toBeEnabled()
     expect((await db.select().from(subscription).where(eq(subscription.id, id)))[0]).toMatchObject({
       status: 'active',
@@ -352,7 +362,7 @@ test('offline browser cancel and resume call real services without minting credi
       currentPeriodEnd: end,
     })
     await page.getByRole('button', { name: 'Resume subscription' }).click()
-    await expect(page.getByRole('button', { name: 'Cancel at period end' })).toBeEnabled()
+    await expect(page.getByRole('button', { name: message('billing_page_cancel') })).toBeEnabled()
     expect((await db.select().from(subscription).where(eq(subscription.id, id)))[0]).toMatchObject({
       status: 'active',
       cancelAtPeriodEnd: false,

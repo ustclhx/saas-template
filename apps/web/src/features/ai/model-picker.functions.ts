@@ -3,7 +3,7 @@ import { getEntitlements } from '@saas/entitlements'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
-import { withBilling } from '../../server/feature-gates.ts'
+import { rejectWithoutAiText, withBilling } from '../../server/feature-gates.ts'
 import { withWorkspace } from '../../server/middleware.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
@@ -21,6 +21,7 @@ export const getPickerModels = createServerFn({ method: 'GET' })
     }),
   )
   .handler(async ({ context, data }) => {
+    if (data.kind === 'text') await rejectWithoutAiText()
     const runtime = getWebRuntime()
     const entitlements = await getEntitlements(context.db, context.workspace.id, {
       pastDueGraceDays: templateConfig.billing.pastDueGraceDays,

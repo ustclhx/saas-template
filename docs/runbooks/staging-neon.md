@@ -1,6 +1,6 @@
 # Neon staging 操作与验收
 
-为项目创建独立的 staging Neon Postgres 17，数据库 `saas_staging`，角色 `migrator` / `app` / `readonly`；区域由项目负责人选择。Hyperdrive 使用非 pooled 直连与 TLS `sslmode=require`。资源名示例随生成器改名，资源 ID 必须使用本项目新建或明确复用的资源。
+为项目创建独立的 staging Neon Postgres（模板用 17；新项目用 17 或 18 均可，生产与 staging 保持同一主版本），数据库 `saas_staging`，角色 `migrator` / `app` / `readonly`；区域由项目负责人选择。Hyperdrive 使用非 pooled 直连与 TLS `sslmode=require`。资源名示例随生成器改名，资源 ID 必须使用本项目新建或明确复用的资源。
 
 <!-- template-only:start -->
 ## 当前进度与证据（2026-10-09 UTC）
@@ -41,7 +41,7 @@
 
 ## 1. 建库、受限角色与本地凭据
 
-在已登录的 Neon 控制台选择本项目组织、计划与区域，创建新项目（建议名 `saas-staging`），Postgres 17；先以默认 owner 创建空数据库 `saas_staging`。下面是**新项目**的初始化流程；不对已有项目盲目重建同名角色。已有资源覆盖、删除、账号/组织或付款/条款选择由用户决定。
+在已登录的 Neon 控制台选择本项目组织、计划与区域，创建新项目（建议名 `saas-staging`），Postgres 17 或 18（与生产同一主版本）；先以默认 owner 创建空数据库 `saas_staging`。下面是**新项目**的初始化流程；不对已有项目盲目重建同名角色。已有资源覆盖、删除、账号/组织或付款/条款选择由用户决定。
 
 ### 受限角色的创建方式
 

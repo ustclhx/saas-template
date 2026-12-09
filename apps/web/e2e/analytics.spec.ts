@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
 import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { localePath, otherLocales } from './locales.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留首屏主题脚本', async ({
@@ -11,7 +12,9 @@ test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留�
   page.on('request', (request) => {
     if (/posthog|cloudflareinsights/.test(request.url())) analyticsRequests.push(request.url())
   })
-  for (const pathname of ['/', '/zh/pricing', '/legal/privacy']) {
+  // 带前缀的地址只取实际启用的语言（关多语言时其他前缀返回 404）
+  const prefixed = otherLocales.slice(0, 1).map((locale) => localePath(locale, '/pricing'))
+  for (const pathname of ['/', '/pricing', ...prefixed, '/legal/privacy']) {
     const response = await page.goto(pathname)
     expect(response?.status()).toBe(200)
     await expect(page.locator('head script[src*="posthog"]')).toHaveCount(0)

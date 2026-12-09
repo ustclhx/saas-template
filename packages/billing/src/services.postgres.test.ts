@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { getCreditBalance, reconcileWorkspaceCredits } from '@saas/credits'
 import {
   auditLog,
@@ -33,6 +34,8 @@ import {
   getPortalUrl,
   resumeSubscription,
 } from './services.ts'
+import { createStripeClient } from './stripe/client.ts'
+import { createStripeOperations } from './stripe/operations.ts'
 
 const url = process.env.BILLING_TEST_DATABASE_URL
 if (
@@ -48,8 +51,9 @@ let ws: string, uid: string, pid: string, sp: string, pp: string, sid: string
 let ctx: BillingServiceContext
 let remote: SubscriptionSnapshot
 let extraPlans: string[] = []
-let transactionDepth = 0
-const noTransaction = () => expect(transactionDepth).toBe(0)
+// 按异步调用链记事务：并发的两笔请求各查各的，另一笔的事务不算到当前请求
+const inTransaction = new AsyncLocalStorage<true>()
+const noTransaction = () => expect(inTransaction.getStore()).toBeUndefined()
 const actor = () => ({ workspaceId: ws, userId: uid })
 const subInput = () => ({ ...actor(), subscriptionId: sid })
 const checkout = (provider: 'stripe' | 'paypal' = 'stripe') => ({
@@ -93,6 +97,15 @@ function mockProvider(provider: 'stripe' | 'paypal'): PaymentProvider {
       noTransaction()
       return 'https://mock.test/portal'
     }),
+    ...(provider === 'stripe'
+      ? {
+          // 远端每次都给新编号（最坏情况）：本地只能落下一个，结账都用库里那个
+          ensureCustomer: vi.fn(async () => {
+            noTransaction()
+            return `cus_${crypto.randomUUID()}`
+          }),
+        }
+      : {}),
     ...(provider === 'paypal'
       ? {
           confirmCheckout: vi.fn(async () => {
@@ -172,14 +185,7 @@ beforeEach(async () => {
   }
   const original = db.transaction.bind(db)
   vi.spyOn(db, 'transaction').mockImplementation((callback, config) =>
-    original(async (tx) => {
-      transactionDepth++
-      try {
-        return await callback(tx)
-      } finally {
-        transactionDepth--
-      }
-    }, config),
+    original((tx) => inTransaction.run(true, () => callback(tx)), config),
   )
 })
 afterEach(async () => {
@@ -337,6 +343,130 @@ describe('trusted billing services on PostgreSQL', () => {
     expect(await subs()).toHaveLength(2)
   })
 
+  it('同一空间两个 Stripe 客户：积分包（客户 A）与订阅（客户 B）依次入账都到账，默认客户仍为 A，订阅门户打开 B', async () => {
+    const now = new Date()
+    remote = {
+      ...remote,
+      providerCustomerId: 'cus_B',
+      currentPeriodStart: now,
+      currentPeriodEnd: new Date(now.getTime() + 30 * 86_400_000),
+    }
+    const pack = id(),
+      packPrice = id()
+    extraPlans.push(pack)
+    await db.insert(plan).values({
+      id: pack,
+      key: pack,
+      name: 'Extra credits',
+      type: 'credit_pack',
+      credits: 100,
+      creditExpiryDays: null,
+      sort: 100,
+      features: {
+        models: [],
+        maxConcurrentTasks: 1,
+        maxSeats: 1,
+        storageGb: 1,
+        publicApi: false,
+        priorityQueue: false,
+        watermark: false,
+      },
+    })
+    await db.insert(planPrice).values({
+      id: packPrice,
+      planId: pack,
+      provider: 'stripe',
+      providerPriceId: `price_${packPrice}`,
+      interval: null,
+      amount: 500,
+      currency: 'USD',
+    })
+    const orderId = `cs_${id()}`
+    const stripe = ctx.providers.stripe as PaymentProvider
+    stripe.getOrder = vi.fn(
+      async (providerOrderId: string): Promise<OrderSnapshot> => ({
+        providerOrderId,
+        providerCustomerId: 'cus_A',
+        providerPriceId: `price_${packPrice}`,
+        status: 'paid',
+        amount: 500,
+        currency: 'USD',
+        metadata: { workspaceId: ws, userId: uid, planPriceId: packPrice },
+        raw: {},
+      }),
+    )
+    const packPayment: NormalizedEvent = {
+      provider: 'stripe',
+      type: 'payment.succeeded',
+      occurredAt: now,
+      raw: {},
+      payment: {
+        providerPaymentId: `pi_${id()}`,
+        providerOrderId: orderId,
+        providerPriceId: `price_${packPrice}`,
+        kind: 'one_time',
+        period: null,
+        providerCustomerId: 'cus_A',
+        amount: 500,
+        currency: 'USD',
+        paidAt: now,
+        refundedAmount: null,
+        status: 'succeeded',
+        metadata: null,
+        raw: {},
+      },
+    }
+    const subscribed: NormalizedEvent = {
+      provider: 'stripe',
+      type: 'checkout.completed',
+      occurredAt: now,
+      raw: {},
+      providerCheckoutId: `cs_${id()}`,
+      providerCustomerId: 'cus_B',
+      metadata: { workspaceId: ws, userId: uid, planPriceId: sp },
+      mode: 'subscription',
+      providerSubscriptionId: remote.providerSubscriptionId,
+    }
+    const initial: NormalizedEvent = {
+      provider: 'stripe',
+      type: 'payment.succeeded',
+      occurredAt: now,
+      raw: {},
+      payment: {
+        providerPaymentId: `pi_${id()}`,
+        providerSubscriptionId: remote.providerSubscriptionId,
+        providerPriceId: `price_${sp}`,
+        kind: 'initial',
+        period: { start: remote.currentPeriodStart as Date, end: remote.currentPeriodEnd as Date },
+        providerCustomerId: 'cus_B',
+        amount: 1000,
+        currency: 'USD',
+        paidAt: now,
+        refundedAmount: null,
+        status: 'succeeded',
+        metadata: null,
+        raw: {},
+      },
+    }
+    for (const event of [packPayment, subscribed, initial]) {
+      const prepared = await prepareBillingEvents([event], db, ctx.providers)
+      await db.transaction((tx) => applyBillingEvent(tx, event, prepared))
+    }
+    expect(await db.select().from(payment).where(eq(payment.workspaceId, ws))).toHaveLength(2)
+    const grants = await db.select().from(creditGrant).where(eq(creditGrant.workspaceId, ws))
+    expect(grants.map((g) => g.amount).sort((a, b) => a - b)).toEqual([10, 100])
+    expect(
+      await db.select().from(billingCustomer).where(eq(billingCustomer.workspaceId, ws)),
+    ).toEqual([expect.objectContaining({ providerCustomerId: 'cus_A' })])
+    const [sub] = await subs()
+    expect(sub?.providerSubscriptionId).toBe(remote.providerSubscriptionId)
+    await getPortalUrl(ctx, {
+      ...actor(),
+      subscriptionId: sub?.id as string,
+      returnUrl: 'https://example.test/billing',
+    })
+    expect(stripe.getPortalUrl).toHaveBeenCalledWith('cus_B', 'https://example.test/billing')
+  })
   it('Stripe subscription and credit-pack payments coexist without cancellation or duplicate grants', async () => {
     const now = new Date()
     remote = {
@@ -463,6 +593,131 @@ describe('trusted billing services on PostgreSQL', () => {
     })
   })
 
+  it('入账前连续两次结账：结账前先建并记下同一个 Stripe 客户，两次结账都用它', async () => {
+    await db
+      .update(plan)
+      .set({ type: 'credit_pack', creditExpiryDays: 365 })
+      .where(eq(plan.id, pid))
+    await db.update(planPrice).set({ interval: null }).where(eq(planPrice.id, sp))
+    const stripe = ctx.providers.stripe as PaymentProvider
+    await createCheckout(ctx, checkout())
+    await createCheckout(ctx, checkout())
+    const stored = await db
+      .select()
+      .from(billingCustomer)
+      .where(eq(billingCustomer.workspaceId, ws))
+    expect(stored).toHaveLength(1)
+    const customerId = stored[0]?.providerCustomerId
+    expect(customerId).toMatch(/^cus_/)
+    expect(stripe.ensureCustomer).toHaveBeenCalledTimes(1)
+    expect(stripe.ensureCustomer).toHaveBeenCalledWith({
+      workspaceId: ws,
+      email: `${uid}@test.example`,
+    })
+    const calls = vi.mocked(stripe.createCheckout).mock.calls
+    expect(calls.map(([input]) => input.providerCustomerId)).toEqual([customerId, customerId])
+  })
+  it('并发两次结账（同一空间两位所有者）：确实重叠，Stripe 同键异参会拒，两笔都拿到会话、共用一个客户、库里一行', async () => {
+    await db
+      .update(plan)
+      .set({ type: 'credit_pack', creditExpiryDays: 365 })
+      .where(eq(plan.id, pid))
+    await db.update(planPrice).set({ interval: null }).where(eq(planPrice.id, sp))
+    const second = id()
+    await db.insert(user).values({ id: second, name: 'Co-owner', email: `${second}@test.example` })
+    await db.insert(member).values({ id: id(), userId: second, organizationId: ws, role: 'owner' })
+    try {
+      // 按 Stripe 幂等规则的离线替身：同键同参返回同一客户，同键异参 400；两次创建都到了才一起应答
+      const byKey = new Map<string, { body: string; id: string }>()
+      let arrived = 0
+      let release: () => void = () => {}
+      const bothArrived = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const fetchFn: typeof fetch = async (input, init) => {
+        const path = new URL(String(input)).pathname
+        const body = String(init?.body ?? '')
+        if (path === '/v1/customers') {
+          if (++arrived === 2) release()
+          await bothArrived
+          const key = new Headers(init?.headers).get('idempotency-key') ?? ''
+          const seen = byKey.get(key)
+          if (seen && seen.body !== body)
+            return Response.json(
+              {
+                error: {
+                  type: 'idempotency_error',
+                  message: 'Keys for idempotent requests can only be used with the same parameters',
+                },
+              },
+              { status: 400 },
+            )
+          const customerId = seen?.id ?? `cus_${byKey.size + 1}`
+          byKey.set(key, { body, id: customerId })
+          return Response.json({ id: customerId, object: 'customer', email: null })
+        }
+        if (/^\/v1\/customers\/cus_\d+$/.test(path))
+          return Response.json({ id: path.split('/').at(-1), object: 'customer' })
+        throw new Error(`Unexpected offline request: ${path}`)
+      }
+      const real = createStripeOperations(createStripeClient('sk_test_offline_only', fetchFn))
+      const stripe = ctx.providers.stripe as PaymentProvider
+      vi.mocked(
+        stripe.ensureCustomer as NonNullable<PaymentProvider['ensureCustomer']>,
+      ).mockImplementation(async (input) => {
+        noTransaction()
+        return real.ensureCustomer(input)
+      })
+      await Promise.all([
+        createCheckout(ctx, checkout()),
+        createCheckout(ctx, { ...checkout(), userId: second }),
+      ])
+      expect(arrived).toBe(2)
+      const stored = await db
+        .select()
+        .from(billingCustomer)
+        .where(eq(billingCustomer.workspaceId, ws))
+      expect(stored).toEqual([expect.objectContaining({ providerCustomerId: 'cus_1' })])
+      const calls = vi.mocked(stripe.createCheckout).mock.calls
+      expect(calls.map(([input]) => input.providerCustomerId)).toEqual(['cus_1', 'cus_1'])
+    } finally {
+      await db.delete(member).where(eq(member.userId, second))
+      await db.delete(user).where(eq(user.id, second))
+    }
+  })
+  it('记库时本地已有别的客户（另一笔先落库）：以库里为准，结账用库里那个', async () => {
+    const stripe = ctx.providers.stripe as PaymentProvider
+    vi.mocked(
+      stripe.ensureCustomer as NonNullable<PaymentProvider['ensureCustomer']>,
+    ).mockImplementationOnce(async () => {
+      noTransaction()
+      // 远端建完、记库前，另一笔结账先把它的客户落了库
+      await db
+        .insert(billingCustomer)
+        .values({ workspaceId: ws, provider: 'stripe', providerCustomerId: 'cus_first' })
+      return 'cus_late'
+    })
+    await createCheckout(ctx, checkout())
+    expect(vi.mocked(stripe.createCheckout).mock.calls[0]?.[0].providerCustomerId).toBe('cus_first')
+    expect(
+      await db.select().from(billingCustomer).where(eq(billingCustomer.workspaceId, ws)),
+    ).toEqual([expect.objectContaining({ providerCustomerId: 'cus_first' })])
+  })
+  it('空间已记下 Stripe 客户：不再建，直接用；PayPal 不建客户', async () => {
+    await db
+      .insert(billingCustomer)
+      .values({ workspaceId: ws, provider: 'stripe', providerCustomerId: 'cus_existing' })
+    const stripe = ctx.providers.stripe as PaymentProvider
+    await createCheckout(ctx, checkout())
+    expect(stripe.ensureCustomer).not.toHaveBeenCalled()
+    expect(vi.mocked(stripe.createCheckout).mock.calls[0]?.[0].providerCustomerId).toBe(
+      'cus_existing',
+    )
+    await createCheckout(ctx, checkout('paypal'))
+    expect(
+      vi.mocked((ctx.providers.paypal as PaymentProvider).createCheckout).mock.calls[0]?.[0],
+    ).not.toHaveProperty('providerCustomerId')
+  })
   it('rejects same-provider renewing checkout and requires explicit expected-old switch confirmation', async () => {
     await seedSub()
     await expect(createCheckout(ctx, checkout())).rejects.toMatchObject({
@@ -546,7 +801,7 @@ describe('trusted billing services on PostgreSQL', () => {
     ).rejects.toMatchObject({ code: 'BILLING_RENEWING_SUBSCRIPTION_EXISTS' })
     expect(ctx.providers.paypal?.resumeSubscription).not.toHaveBeenCalled()
   })
-  it('Stripe cancel/resume persist normalized snapshots and portal uses owned local customer', async () => {
+  it('Stripe cancel/resume persist normalized snapshots and portal uses the subscription customer', async () => {
     await seedSub()
     await cancelSubscription(ctx, subInput())
     expect((await subs())[0]?.cancelAtPeriodEnd).toBe(true)
@@ -558,10 +813,44 @@ describe('trusted billing services on PostgreSQL', () => {
     expect(
       await getPortalUrl(ctx, { ...subInput(), returnUrl: 'https://example.test/billing' }),
     ).toBe('https://mock.test/portal')
+    // 门户打开订阅在 Stripe 上实际所属的客户（替身里是 cus_<ws>），不是空间默认客户
     expect(ctx.providers.stripe?.getPortalUrl).toHaveBeenCalledWith(
-      'cus_owned',
+      `cus_${ws}`,
       'https://example.test/billing',
     )
+  })
+  it('门户：订阅挂在空间的第二个客户上时打开该客户；该客户记在别的空间名下时拒绝；平台没给客户时回落到空间默认客户', async () => {
+    await seedSub()
+    await db
+      .insert(billingCustomer)
+      .values({ workspaceId: ws, provider: 'stripe', providerCustomerId: 'cus_first' })
+    remote = { ...remote, providerCustomerId: 'cus_second' }
+    const open = () =>
+      getPortalUrl(ctx, { ...subInput(), returnUrl: 'https://example.test/billing' })
+    await open()
+    expect(ctx.providers.stripe?.getPortalUrl).toHaveBeenLastCalledWith(
+      'cus_second',
+      'https://example.test/billing',
+    )
+    remote = { ...remote, providerCustomerId: null }
+    await open()
+    expect(ctx.providers.stripe?.getPortalUrl).toHaveBeenLastCalledWith(
+      'cus_first',
+      'https://example.test/billing',
+    )
+    const elsewhere = id()
+    await db.insert(organization).values({ id: elsewhere, name: 'Elsewhere', slug: elsewhere })
+    try {
+      await db
+        .insert(billingCustomer)
+        .values({ workspaceId: elsewhere, provider: 'stripe', providerCustomerId: 'cus_foreign' })
+      remote = { ...remote, providerCustomerId: 'cus_foreign' }
+      await expect(open()).rejects.toMatchObject({ status: 404 })
+      expect(ctx.providers.stripe?.getPortalUrl).toHaveBeenCalledTimes(2)
+    } finally {
+      await db.delete(billingCustomer).where(eq(billingCustomer.workspaceId, elsewhere))
+      await db.delete(organization).where(eq(organization.id, elsewhere))
+    }
   })
   it('Stripe interval changes schedule at period end in both directions without immediate invoicing or grants', async () => {
     await seedSub()

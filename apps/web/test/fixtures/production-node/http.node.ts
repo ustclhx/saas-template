@@ -13,6 +13,8 @@ import { aiModel, createDb, plan, planPrice, subscription } from '@saas/db'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { activeLocales } from '../../../scripts/i18n-project.ts'
+import { localePrefix } from '../../../src/features/i18n/locale-url.ts'
 import { templateConfig } from '../../../src/server/template-config.ts'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -300,7 +302,12 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   expect(rpc.status).toBe(200)
   expect(await rpc.text()).toContain(appUrl)
   expect(await readFile(`${root}/.output/public/index.html`, 'utf8')).toContain('</html>')
-  expect(await readFile(`${root}/.output/public/zh.html`, 'utf8')).toContain('</html>')
+  // 只预渲染实际启用的语言：关多语言时只有默认语言首页
+  for (const locale of activeLocales(templateConfig.i18n))
+    if (locale !== templateConfig.i18n.defaultLocale)
+      expect(
+        await readFile(`${root}/.output/public/${localePrefix(locale)}.html`, 'utf8'),
+      ).toContain('</html>')
 })
 
 it('passes native production requests to all auth endpoints without clone failures', async () => {

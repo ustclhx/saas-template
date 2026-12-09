@@ -20,7 +20,12 @@ const mocks = vi.hoisted(() => ({
 // 计费调度测试固定启用两个 Provider，不依赖生成项目的功能选择。
 vi.mock('../../../template.config.ts', async (original) => {
   const { default: config } = await original<typeof import('../../../template.config.ts')>()
-  return { default: { ...config, billing: { ...config.billing, providers: ['stripe', 'paypal'] } } }
+  return {
+    default: {
+      ...config,
+      billing: { ...config.billing, appId: 'jobs-test', providers: ['stripe', 'paypal'] },
+    },
+  }
 })
 vi.mock('@saas/billing', async (original) => ({
   ...(await original<typeof import('@saas/billing')>()),
@@ -45,6 +50,7 @@ vi.mock('../src/cron/heartbeat.ts', () => ({
 }))
 vi.mock('../src/cron/deletion-cleanup.ts', () => ({ runDeletionCleanup: vi.fn() }))
 vi.mock('../src/cron/metrics-daily.ts', () => ({ runMetricsDaily: vi.fn() }))
+vi.mock('../src/cron/operations-heartbeat.ts', () => ({ runOperationsHeartbeat: vi.fn() }))
 vi.mock('../src/cron/admin-confirmations-cleanup.ts', () => ({
   runAdminConfirmationsCleanup: vi.fn(),
 }))
@@ -60,6 +66,7 @@ import {
   BILLING_HOURLY_CRON,
   BILLING_JOBS,
   BILLING_RETRY_CRON,
+  billingJobCounts,
   billingJobOutcome,
   createBillingContext,
   postprocessBillingDelivery,
@@ -153,6 +160,7 @@ describe('billing jobs', () => {
     expect(mocks.credits).toHaveBeenCalledOnce()
     expect(mocks.cleanup).toHaveBeenCalledOnce()
     expect(mocks.runtime).toHaveBeenCalledWith(env.config, ['stripe', 'paypal'], {
+      appId: 'jobs-test',
       cache: env.cache,
       db,
     })
@@ -220,6 +228,7 @@ describe('billing jobs', () => {
   })
   it('logs each scheduled job outcome without identifiers, including recovery stopped at its cap', async () => {
     const lines: Record<string, unknown>[] = []
+    const jobCounts: Record<string, Record<string, number>> = {}
     vi.spyOn(console, 'log').mockImplementation((line: string) => {
       lines.push(JSON.parse(line))
     })
@@ -227,10 +236,13 @@ describe('billing jobs', () => {
       Object.fromEntries(
         lines
           .filter((line) => line.event === 'billing.job_finished')
-          .map(({ job, outcome, durationMs, ...rest }) => {
-            // 载荷只有任务、结果、耗时与日志上下文，没有结果里的订阅、空间或用户编号
+          .map(({ job, outcome, durationMs, counts, ...rest }) => {
+            // 载荷只有任务、结果、处理量、耗时与日志上下文，没有结果里的订阅、空间或用户编号
             expect(Object.keys(rest).sort()).toEqual(['event', 'level'])
             expect(typeof durationMs).toBe('number')
+            for (const value of Object.values(counts as Record<string, unknown>))
+              expect(typeof value).toBe('number')
+            jobCounts[job as string] = counts as Record<string, number>
             return [job, outcome]
           }),
       )
@@ -257,6 +269,24 @@ describe('billing jobs', () => {
       subscription_reconciliation: 'failed',
       credit_reconciliation: 'completed',
     })
+    // 处理量：清理记 cleared 与防护已处理数；对账的失败明细只记条数，不带空间编号
+    expect(jobCounts.refund_contact_cleanup).toEqual({ cleared: 0, guardProcessed: 0 })
+    expect(jobCounts.subscription_reconciliation).toEqual({ processed: 0, failures: 1 })
+  })
+  it('billingJobCounts keeps numbers, counts arrays and never copies identifiers', () => {
+    expect(
+      billingJobCounts({
+        cleared: 4,
+        guard: { processed: 4, capReached: false, tripped: [] },
+      } as never),
+    ).toEqual({ cleared: 4, guardProcessed: 4 })
+    const counts = billingJobCounts({
+      processed: 3,
+      failures: [{ workspaceId: 'ws-secret' }, { workspaceId: 'ws-2' }],
+    } as never)
+    expect(counts).toEqual({ processed: 3, failures: 2 })
+    expect(JSON.stringify(counts)).not.toContain('ws-secret')
+    expect(billingJobCounts(undefined)).toEqual({})
   })
   it('acks invalid envelopes without initializing providers or touching the database', async () => {
     const messages = [

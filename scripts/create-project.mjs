@@ -499,6 +499,21 @@ function templateConfig(source, options) {
         `$1\n  ${section}: { enabled: ${enabled} },`,
       )
   }
+  const billingField = configCall(result, 'defineTemplateConfig').members.find(
+    ({ key }) => key === 'billing',
+  )
+  const billing = staticCollection(result, billingField.valueStart)
+  const appId = billing.members.find(({ key }) => key === 'appId')
+  // 保留短名，长名带上完整名称的哈希，避免公共前缀直接产生相同付款标识。
+  const name = options.name
+  const billingAppId =
+    name.length <= 16
+      ? `'${name.padEnd(2, '0')}'`
+      : `'${name.slice(0, 11)}-${createHash('sha256').update(name).digest('hex').slice(0, 4)}'`
+  const afterEnabled = billing.members[0].end
+  result = appId
+    ? `${result.slice(0, appId.valueStart)}${billingAppId}${result.slice(appId.end)}`
+    : `${result.slice(0, afterEnabled)}, appId: ${billingAppId}${result.slice(afterEnabled)}`
   result = result.replace(
     /(text:\s*\{\s*enabled:)\s*(?:true|false)/,
     `$1 ${options.ai.includes('text')}`,
@@ -771,7 +786,7 @@ export function setupChecklist(options) {
     options.target === 'selfhost' ? selfhostChecklist(options) : cloudflareChecklist(options)
   if (options.marketing)
     checklist.resources.push(
-      '发布前请替换法律页顶部的模板声明并由法律专业人士审阅。app.supportEmail 必须是可收信的真实地址。',
+      '法律页（apps/web/content/legal/）使用默认内容，发布前请按本站实际情况核对正文与更新日期（必要时请法律专业人士审阅），并确保 app.supportEmail 为可收信的真实地址（会直接显示在法律页中）。',
     )
   return { ...checklist, plugins: pluginChecklist(options) }
 }
@@ -1070,6 +1085,7 @@ export async function createProject(input, source = root) {
             delete manifest.scripts?.['test:create-project:verify']
             text = `${JSON.stringify(manifest, null, 2)}\n`
           }
+          if (path === 'pnpm-lock.yaml') text = sortLockfileImporters(text)
           if (path === 'template.config.ts') text = templateConfig(text, options)
           if (/^apps\/(web|jobs)\/wrangler.jsonc$/.test(path)) {
             text = wranglerConfig(text, options, path.split('/')[1])
@@ -1240,11 +1256,10 @@ export async function createProject(input, source = root) {
       (key) => `${key}=${key === 'APP_URL' ? options.url : key === 'PAYMENT_MODE' ? 'test' : ''}`,
     )
     .join('\n')
-  const example = `# 密钥为空，APP_URL 为公开默认值；复制到对应 app 的 .dev.vars 后填写。\n${vars}\n`
+  // 根目录只写本项目要配的密钥与变量清单；apps/web/.dev.vars.example 保留模板内容（含本地假值与说明）。
+  // 不能用这份空值清单覆盖它们：复制成 .dev.vars 后空值会盖掉 wrangler.jsonc 的 vars，本地开发与浏览器测试启动即失败。
+  const example = `# 本项目需要配置的密钥与变量清单（值为空，APP_URL 为公开默认值）。\n# 本地开发复制 apps/web/.dev.vars.example 为 .dev.vars，不要直接复制本文件。\n${vars}\n`
   await writeGenerated('.dev.vars.example', example)
-  for (const app of ['web', 'jobs']) {
-    await writeGenerated(`apps/${app}/.dev.vars.example`, example)
-  }
   const cloudflareResources = checklist.automaticResources
     ? `## 基础设施与账号
 
@@ -1264,7 +1279,7 @@ ${checklist.automaticResources.map((item) => `- ${item}`).join('\n')}
 
 ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
     : ''
-  let report = `# ${options.name} 初始化清单\n\n${cloudflareResources}\n\n## Worker Secrets\n\n${checklist.secrets.map((s) => (s === 'BOOTSTRAP_ADMIN_EMAILS' ? '- BOOTSTRAP_ADMIN_EMAILS（可选，仅 web：逗号分隔邮箱名单；已验证且未封禁才提升，空值禁用）' : `- ${s}`)).join('\n')}\n\n## 非敏感 Worker Vars\n\n${checklist.vars.map((s) => `- ${s}`).join('\n')}\n\n## GitHub staging environment Secrets（不写入 Worker）\n\n${checklist.ciSecrets.map((s) => `- ${s}`).join('\n')}\n\n部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。\n将 .github/workflows/deploy-staging.yml 的 STAGING_URL 占位值改为实际可访问的 staging URL，并核对该环境的 APP_URL。\nSENTRY_DSN 分别写入 web 与 jobs secrets；SENTRY_ENVIRONMENT 设为 staging、production 或临时验收专用 smoke。\nAPP_VERSION 使用同一个完整提交 SHA，CI 已负责注入并上传 source map；手动部署按 docs/runbooks/sentry.md 操作。\n复制 apps/web 与 apps/jobs 的 .dev.vars.example 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。\n自检只运行单元测试，集成测试需独立数据库与迁移配置；上线前另做 staging 验收。\n\n## 首次运行\n\n1. 迁移后运行 pnpm billing:seed，首次 free 的 models=[]。\n2. 为 web 配置可选 Worker secret BOOTSTRAP_ADMIN_EMAILS（本地填 apps/web/.dev.vars，逗号分隔、忽略大小写与两侧空白），名单内账号必须先验证邮箱且未封禁。\n3. 用名单账号登录；Google OAuth 返回已验证邮箱可直接提升，邮箱密码账号在账号设置验证后提升，已有账号重新登录也会检查。\n4. 在 /admin/models 创建模型，再到 /admin/billing/plans 为有效套餐（新用户通常为 free）多选模型 key 或 * 并保存；仅建模型或发积分仍不足以授权。\n5. models 在下一次请求生效；历史 key 会警告并保留，其他权益及价格不改。重跑 seed 保留已有 models，其他示例配置仍按 seed 更新。\n\n移除名单不会自动撤销既有管理员；需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下次登录会再次提升。\n线上通过 wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env staging 在 web Worker 配置；本地 .dev.vars 不上传。部署流水线不写入或替换此 secret；不要在模板、PR 或日志中保存真实邮箱。\n`
+  let report = `# ${options.name} 初始化清单\n\n${cloudflareResources}\n\n## Worker Secrets\n\n${checklist.secrets.map((s) => (s === 'BOOTSTRAP_ADMIN_EMAILS' ? '- BOOTSTRAP_ADMIN_EMAILS（可选，仅 web：逗号分隔邮箱名单；已验证且未封禁才提升，空值禁用）' : `- ${s}`)).join('\n')}\n\n## 非敏感 Worker Vars\n\n${checklist.vars.map((s) => `- ${s}`).join('\n')}\n\n## GitHub staging environment Secrets（不写入 Worker）\n\n${checklist.ciSecrets.map((s) => `- ${s}`).join('\n')}\n\n部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。\n将 .github/workflows/deploy-staging.yml 的 STAGING_URL 占位值改为实际可访问的 staging URL，并核对该环境的 APP_URL。\n上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；把生产段 routes 的 configure-production-domain.invalid 改为生产主域并保留 custom_domain: true（需要 www 跳转时可再加对应的裸域或 www 一条）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。\nSENTRY_DSN 分别写入 web 与 jobs secrets；SENTRY_ENVIRONMENT 设为 staging、production 或临时验收专用 smoke。\nAPP_VERSION 使用同一个完整提交 SHA，CI 已负责注入。预发可以先不接 Sentry：GitHub staging environment 的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配时部署跳过 source map 上传并告警；接入时三项一并配置（只配一部分会报错）。生产 live 阶段仍按发布门禁要求配齐；手动部署按 docs/runbooks/sentry.md 操作。\n复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。\n自检只运行单元测试，集成测试需独立数据库与迁移配置；上线前另做 staging 验收。\n\n## 首次运行\n\n1. 迁移后运行 pnpm billing:seed，首次 free 的 models=[]。\n2. 为 web 配置可选 Worker secret BOOTSTRAP_ADMIN_EMAILS（本地填 apps/web/.dev.vars，逗号分隔、忽略大小写与两侧空白），名单内账号必须先验证邮箱且未封禁。\n3. 用名单账号登录；Google OAuth 返回已验证邮箱可直接提升，邮箱密码账号在账号设置验证后提升，已有账号重新登录也会检查。\n4. 在 /admin/models 创建模型，再到 /admin/billing/plans 为有效套餐（新用户通常为 free）多选模型 key 或 * 并保存；仅建模型或发积分仍不足以授权。\n5. models 在下一次请求生效；历史 key 会警告并保留，其他权益及价格不改。重跑 seed 保留已有 models，其他示例配置仍按 seed 更新。\n\n移除名单不会自动撤销既有管理员；需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下次登录会再次提升。\n线上通过 wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env staging 在 web Worker 配置；本地 .dev.vars 不上传。部署流水线不写入或替换此 secret；不要在模板、PR 或日志中保存真实邮箱。\n`
   if (!options.billingEnabled) {
     report = report
       .replace(
@@ -1322,14 +1337,57 @@ ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
   return { target, options, checklist, report }
 }
 
+/**
+ * 改名后重新排序锁文件各工作区包的依赖条目。包名改名会改变排序（如 `@saas/*` 改成 `@memewhirl/*` 后应排在
+ * `@modelcontextprotocol/*` 之前），只改名不排序时副本的 `pnpm dedupe --check` 报「锁文件会被改写」。
+ * pnpm 按包名的字符码顺序排列，这里只调整 importers 段内依赖小节的顺序，解析结果不变。
+ */
+export function sortLockfileImporters(text) {
+  const lines = text.split('\n')
+  const out = []
+  let inImporters = false
+  let section = null
+  const flush = () => {
+    if (!section) return
+    section.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    for (const entry of section) out.push(...entry.lines)
+    section = null
+  }
+  for (const line of lines) {
+    if (/^\S/.test(line)) {
+      flush()
+      inImporters = line === 'importers:'
+      out.push(line)
+      continue
+    }
+    if (inImporters && section && /^ {6}\S/.test(line)) {
+      section.push({ key: line.trim().replace(/:$/, '').replace(/^'|'$/g, ''), lines: [line] })
+      continue
+    }
+    if (inImporters && section && /^ {8}/.test(line)) {
+      section.at(-1)?.lines.push(line)
+      continue
+    }
+    flush()
+    out.push(line)
+    if (inImporters && /^ {4}(dependencies|devDependencies|optionalDependencies):$/.test(line))
+      section = []
+  }
+  flush()
+  return out.join('\n')
+}
+
 export function verifyProject(
   target,
-  { nodeBuild = false, cloudflareBuild = false, webBuild = false } = {},
+  { nodeBuild = false, cloudflareBuild = false, webBuild = false, database = false } = {},
 ) {
   // 清除调用者的数据库真值，CI 模式关闭本地库 fallback；不对模板数据库执行测试。
   const env = { ...process.env, CI: 'true', TURBO_ENV_MODE: 'loose', TURBO_TELEMETRY_DISABLED: '1' }
   // 矩阵由 node --test 启动，副本中的各级测试需要自己的运行器。
   delete env.NODE_TEST_CONTEXT
+  // database 为 true 时（建项目验证矩阵在 CI 提供了测试库）另用连接串跑副本 web 包的测试（含媒体等集成测试）。
+  // 只跑 web：计费等包的集成测试要求库名与项目名对应（<项目>_ci / <项目>_wt_*），验证矩阵没有这样的库。
+  const databaseEnv = { ...env }
   for (const key of Object.keys(env)) {
     if (/DATABASE_URL|HYPERDRIVE_LOCAL_CONNECTION_STRING/.test(key)) delete env[key]
   }
@@ -1345,6 +1403,8 @@ export function verifyProject(
   // 完整矩阵逐包执行测试，避免多个 Node 构建探针争抢 CPU；保持用例断言与时限不变。
   const commands = [
     ['install', '--frozen-lockfile'],
+    // 与生成项目 CI 的锁文件检查一致：改名后锁文件不能需要改写
+    ['dedupe', '--check'],
     // web 生产构建只依赖安装，直接验证无预渲染产物的全关副本。
     ...(webBuild ? [['--dir', 'apps/web', 'build']] : []),
     ...(build ? [['check']] : []),
@@ -1353,10 +1413,20 @@ export function verifyProject(
   ]
   if (cloudflareBuild) commands.push(['build'])
   if (nodeBuild) commands.push(['build:node'])
-  for (const args of commands) {
-    const result = spawnSync('pnpm', args, { cwd: target, env, stdio: 'inherit' })
+  const run = (args, runEnv) => {
+    const result = spawnSync('pnpm', args, { cwd: target, env: runEnv, stdio: 'inherit' })
     if (result.error) throw result.error
     if (result.status !== 0) throw new Error(`副本 pnpm ${args.join(' ')} 失败（${result.status}）`)
+  }
+  for (const args of commands) run(args, env)
+  if (database) {
+    // web 与 jobs 都连隔离库跑完整测试；缺连接串时两包的 vitest 会静默跳过集成测试，这里直接报错
+    for (const key of [
+      'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE',
+      'MIGRATION_DATABASE_URL',
+    ])
+      if (!databaseEnv[key]) throw new Error(`带测试库的验证缺少 ${key}`)
+    for (const app of ['web', 'jobs']) run(['--dir', `apps/${app}`, 'test'], databaseEnv)
   }
 }
 

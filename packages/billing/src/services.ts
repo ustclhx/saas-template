@@ -12,7 +12,7 @@ import {
   user,
 } from '@saas/db'
 import { AppError } from '@saas/shared'
-import { and, eq, inArray, isNull, or } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm'
 import { type BillingProviders, lockWorkspaceBilling } from './events.ts'
 import { nextPastDueSince } from './past-due.ts'
 import type { WebhookTransaction } from './pipeline.ts'
@@ -237,6 +237,39 @@ export async function createCheckout(ctx: BillingServiceContext, input: CreateCh
         eq(billingCustomer.provider, input.provider),
       ),
     )
+  // 结账前先建好并记下空间的平台客户：第一笔还没入账时再结账，也用同一个客户。
+  // 远端请求在事务外；记库在空间计费锁内，已有记录的以库里为准，并发两次结账只会落下一个客户。
+  let providerCustomerId = customer?.providerCustomerId ?? null
+  if (!providerCustomerId && provider.ensureCustomer) {
+    const created = await provider.ensureCustomer({
+      workspaceId: input.workspaceId,
+      email: account.email,
+    })
+    providerCustomerId = await locked(ctx, input, async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(billingCustomer)
+        .where(
+          and(
+            eq(billingCustomer.workspaceId, input.workspaceId),
+            eq(billingCustomer.provider, input.provider),
+          ),
+        )
+      if (row?.providerCustomerId) return row.providerCustomerId
+      if (row)
+        await tx
+          .update(billingCustomer)
+          .set({ providerCustomerId: created })
+          .where(eq(billingCustomer.id, row.id))
+      else
+        await tx.insert(billingCustomer).values({
+          workspaceId: input.workspaceId,
+          provider: input.provider,
+          providerCustomerId: created,
+        })
+      return created
+    })
+  }
   const result = await provider.createCheckout({
     workspaceId: input.workspaceId,
     userId: input.userId,
@@ -245,7 +278,7 @@ export async function createCheckout(ctx: BillingServiceContext, input: CreateCh
     successUrl: input.successUrl,
     cancelUrl: input.cancelUrl,
     customerEmail: account.email,
-    ...(customer?.providerCustomerId ? { providerCustomerId: customer.providerCustomerId } : {}),
+    ...(providerCustomerId ? { providerCustomerId } : {}),
     idempotencyKey: `checkout:${input.workspaceId}:${input.idempotencyKey}`,
   })
   // PayPal returns an order ID; Stripe returns a session ID and is associated by webhook.
@@ -385,6 +418,23 @@ export async function getPortalUrl(
   const provider = providerFor(ctx, sub.provider)
   if (!provider.capabilities.portal || !provider.getPortalUrl)
     fail('BILLING_PORTAL_UNAVAILABLE', 'Provider has no customer portal', 400)
+  // 门户打开这条订阅在平台上实际所属的客户：修复前入账前连续结账可能给空间留下第二个客户，
+  // 订阅挂在第二个客户上时，空间默认客户的门户里看不到它。客户记在别的空间名下时拒绝。
+  const remote = await provider.getSubscription(sub.providerSubscriptionId)
+  if (remote.providerCustomerId) {
+    const [other] = await ctx.db
+      .select({ id: billingCustomer.id })
+      .from(billingCustomer)
+      .where(
+        and(
+          eq(billingCustomer.provider, sub.provider),
+          eq(billingCustomer.providerCustomerId, remote.providerCustomerId),
+          ne(billingCustomer.workspaceId, input.workspaceId),
+        ),
+      )
+    if (other) fail('BILLING_CUSTOMER_NOT_FOUND', 'Billing customer unavailable', 404)
+    return provider.getPortalUrl(remote.providerCustomerId, input.returnUrl)
+  }
   const [customer] = await ctx.db
     .select()
     .from(billingCustomer)

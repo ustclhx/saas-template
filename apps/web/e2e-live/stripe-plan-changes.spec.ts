@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { register } from '../e2e/fixtures.ts'
+import { message, register } from '../e2e/fixtures.ts'
 import { billingEvidence, expectReconciled, saveBillingEvidence } from './acceptance-evidence.ts'
 import { liveDb } from './live-env.ts'
 import {
   chooseChange,
   expectBillingReturn,
+  messageStart,
   payOnStripeCheckout,
+  priceOption,
   startStripeCheckout,
 } from './stripe-checkout.ts'
 
-const PRO_MONTHLY = /^Pro\b.* · \$19\.00 \/ month$/
-const TEAM_MONTHLY = /^Team\b.* · \$49\.00 \/ month$/
+const PRO_MONTHLY = priceOption('Pro', '$19.00', 'month')
+const TEAM_MONTHLY = priceOption('Team', '$49.00', 'month')
 const WEBHOOK_WAIT = { timeout: 90_000, intervals: [2000] }
 const STRIPE_API_VERSION = '2026-09-30.endive'
 
@@ -151,14 +153,14 @@ test('Stripe Pro 月付立即升级 Team 不追加积分，降级 Pro 只预约�
     await saveBillingEvidence('plan-change-pro-initial', pro)
 
     await page.goto(`/app/${slug}/billing`)
-    await expect(page.getByText(/^Current plan: Pro\b/)).toBeVisible()
+    await expect(page.getByText(messageStart('billing_page_current_plan', 'Pro\\b'))).toBeVisible()
     const teamPriceId = await chooseChange(page, TEAM_MONTHLY)
     // 页面可能同时有每日领取等其他状态区域，按文字筛选
     await expect(
-      page.getByRole('status').filter({ hasText: 'Subscription updated.' }),
+      page.getByRole('status').filter({ hasText: message('billing_page_updated') }),
     ).toBeVisible()
     // 权益必须由正常操作更新；不得刷新页面掩盖失效的 loader invalidation。
-    await expect(page.getByText(/^Current plan: Team\b/)).toBeVisible()
+    await expect(page.getByText(messageStart('billing_page_current_plan', 'Team\\b'))).toBeVisible()
     await expect
       .poll(async () => {
         const evidence = await billingEvidence(sql, slug)
@@ -238,11 +240,9 @@ test('Stripe Pro 月付立即升级 Team 不追加积分，降级 Pro 只预约�
     const proPriceId = await chooseChange(page, PRO_MONTHLY)
     expect(proPriceId).toBe(initialPayment.plan_price_id)
     await expect(
-      page
-        .getByRole('status')
-        .filter({ hasText: 'Plan change scheduled for the end of your current billing period.' }),
+      page.getByRole('status').filter({ hasText: message('billing_change_scheduled') }),
     ).toBeVisible()
-    await expect(page.getByText(/^Current plan: Team\b/)).toBeVisible()
+    await expect(page.getByText(messageStart('billing_page_current_plan', 'Team\\b'))).toBeVisible()
     const scheduledProvider = await providerSubscription(
       String(subscription.provider_subscription_id),
     )

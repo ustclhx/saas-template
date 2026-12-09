@@ -21,6 +21,8 @@ describe('defineTemplateConfig', () => {
     const config = defineTemplateConfig({ app })
     expect(config).toEqual({ app, ...templateConfigDefaults })
     expect(config.billing.enabled).toBe(true)
+    expect(config.billing.appId).toBeNull()
+    expect(config.billing.statementSuffix).toBeNull()
     expect(config.credits.enabled).toBe(true)
     expect(config.credits.dailyEnabled).toBe(false)
     expect(config.shareCards.defaultTtlDays).toBe(90)
@@ -40,6 +42,35 @@ describe('defineTemplateConfig', () => {
       dailyBudgetPerWorkspace: 200,
     })
   })
+
+  it.each(['a0', 'project-12345678'])('accepts the billing app ID %s', (appId) => {
+    expect(defineTemplateConfig({ app, billing: { appId } }).billing.appId).toBe(appId)
+  })
+
+  it.each(['', 'a', '-project', 'a_B', 'Project', 'project-123456789'])(
+    'rejects the invalid billing app ID %j',
+    (appId) => {
+      expect(() => defineTemplateConfig({ app, billing: { appId } })).toThrow(/billing\.appId/)
+    },
+  )
+
+  it.each(['GANJIDAY', 'ARCANUMBER', 'AB', 'MY SITE 2'])(
+    'accepts the statement suffix %j',
+    (statementSuffix) => {
+      expect(
+        defineTemplateConfig({ app, billing: { statementSuffix } }).billing.statementSuffix,
+      ).toBe(statementSuffix)
+    },
+  )
+
+  it.each(['', 'A', 'ganjiday', 'ARCANUMBERS', ' GANJI', 'GANJI ', '1234', 'GANJI*DAY', '甘吉'])(
+    'rejects the invalid statement suffix %j',
+    (statementSuffix) => {
+      expect(() => defineTemplateConfig({ app, billing: { statementSuffix } })).toThrow(
+        /billing\.statementSuffix/,
+      )
+    },
+  )
 
   it('lets projects change the shared default expiry or disable it', () => {
     expect(defineTemplateConfig({ app, shareCards: { defaultTtlDays: 30 } }).shareCards).toEqual({

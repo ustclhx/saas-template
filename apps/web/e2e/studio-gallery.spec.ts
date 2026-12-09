@@ -17,7 +17,7 @@ import { newId } from '@saas/shared'
 import { loadEnv } from 'vite'
 import { publishStudioWork, unpublishStudioWork } from '../../../plugins/studio/src/web/publish.ts'
 import templateConfig from '../../../template.config.ts'
-import { fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test.skip(!templateConfig.plugins.studio, 'The studio plugin is disabled')
@@ -375,7 +375,7 @@ test('发布 → 画廊可见且 noindex → 审核通过 → 收录 → 取消�
         await noHorizontalScroll(visitor)
         await shoot(visitor, `work-video-${label}-${theme}`)
         await visitor.goto(`/gallery/${works[1]?.slug}`)
-        await expect(visitor.getByText(/kept the prompt private/)).toBeVisible()
+        await expect(visitor.getByText(message('studio_work_prompt_hidden'))).toBeVisible()
         await shoot(visitor, `work-prompt-hidden-${label}-${theme}`)
         await visitor.waitForLoadState('networkidle')
         // 水合前的按钮没有事件处理，点击后对话框未出现时重试

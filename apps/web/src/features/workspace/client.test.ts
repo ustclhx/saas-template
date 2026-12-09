@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { m } from '../../paraglide/messages.js'
 import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { activateWorkspace, workspaceAction } from './client.ts'
 
@@ -22,11 +23,7 @@ describe('workspace actions', () => {
     )
     await expect(
       workspaceAction('invite-member', { email: 'member@example.com' }, z.unknown()),
-    ).rejects.toThrow(
-      String(locale) === 'zh'
-        ? '所有席位已占用，请让所有者提高上限或移除成员。'
-        : 'All seats are in use. Ask the owner to increase the limit or remove a member.',
-    )
+    ).rejects.toThrow(m.workspace_error_seats_full())
   })
   it('does not navigate when activation is rejected', async () => {
     const assign = vi.fn()
@@ -36,9 +33,7 @@ describe('workspace actions', () => {
       vi.fn().mockResolvedValue(Response.json({ code: 'SESSION_REQUIRED' }, { status: 401 })),
     )
     await expect(activateWorkspace({ id: 'team-id', slug: 'team' })).rejects.toThrow(
-      String(locale) === 'zh'
-        ? '会话已过期，请重新登录。'
-        : 'Your session has expired. Sign in again.',
+      m.workspace_error_session_required(),
     )
     expect(assign).not.toHaveBeenCalled()
   })

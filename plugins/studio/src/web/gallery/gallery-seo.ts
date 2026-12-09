@@ -1,5 +1,6 @@
 // 画廊与作品页的 <head>（design 决策 4、public-gallery「收录规则」）。纯函数，文案由调用方按页面语言传入。
 import { absoluteUrl, localizedPath, ogImagePath, pageHead } from '@web/features/seo/metadata.ts'
+import { withBrand } from '@web/features/seo/page-title.ts'
 import { templateConfig } from '@web/server/template-config.ts'
 import type { StudioKind } from '../../kinds.ts'
 import { studioMediaPath } from '../media-url.ts'
@@ -134,5 +135,5 @@ export function workHead(input: WorkHeadInput): Head {
 
 /** 未找到与错误界面：不收录 */
 export function noindexHead(title: string): Pick<Head, 'meta'> {
-  return { meta: [{ title: `${title} | ${templateConfig.app.name}` }, NOINDEX] }
+  return { meta: [{ title: withBrand(title, templateConfig.app.name) }, NOINDEX] }
 }

@@ -1,5 +1,18 @@
 import { withSecurityNonce } from '@web/security-context.server.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+// 缓存键的语言前缀取自项目配置。只编译单一语言的衍生项目不识别 /zh/ 前缀，这里替换配置模块为明确的
+// 中英文多语言配置，两个入口仍按生产调用方式从配置取语言前缀（配置读取路径照样被覆盖）
+vi.mock('@web/server/template-config.ts', async (original) => {
+  const { templateConfig } = await original<typeof import('@web/server/template-config.ts')>()
+  return {
+    templateConfig: {
+      ...templateConfig,
+      i18n: { ...templateConfig.i18n, enabled: true, locales: ['en', 'zh'], defaultLocale: 'en' },
+    },
+  }
+})
+
 import {
   CACHED_NONCE_HEADER,
   cacheControl,

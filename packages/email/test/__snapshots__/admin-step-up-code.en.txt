@@ -5,7 +5,7 @@ Confirm a sensitive admin action
 
 Hi Ada,
 
-Someone signed in as you in the Acme admin console is about to perform a sensitive action. Enter the code below to confirm it is you. It expires in 10 minutes and works only in the browser session that requested it.
+Enter the code below to confirm a sensitive action in the Acme admin console. It expires in 10 minutes and only works in the browser where you requested it.
 
 730215
 

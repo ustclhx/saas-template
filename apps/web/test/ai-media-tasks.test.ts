@@ -32,7 +32,7 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { createCloudflareRateLimiter, createCloudflareWorkflow } from '@saas/platform/cloudflare'
 import { AppError, newId } from '@saas/shared'
 import { eq } from 'drizzle-orm'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import {
   handleMediaCancel,
   handleMediaCancelPreview,
@@ -48,6 +48,21 @@ import type { submitStudio } from '../../../plugins/studio/src/web/submit.functi
 import { submitStudioCreation } from '../../../plugins/studio/src/web/submit.server.ts'
 import { templateConfig } from '../src/server/template-config.ts'
 import { resolveDefaultWorkspace } from '../src/server/workspace-context.ts'
+
+// 这些用例按模板默认覆盖图片、视频两类任务和默认服务商列表（fal、workers-ai）。衍生项目可能只开视频、
+// 换了服务商（如 MemeWhirl 只开视频、用 fal 和 Replicate），这里只把这几项换回模板默认，生成的项目首次检查即可通过
+vi.mock('../src/server/template-config.ts', async (importOriginal) => {
+  const { templateConfig } =
+    await importOriginal<typeof import('../src/server/template-config.ts')>()
+  const { DEFAULT_MEDIA_PROVIDER_IDS } = await import('@saas/config')
+  return {
+    templateConfig: {
+      ...templateConfig,
+      ai: { ...templateConfig.ai, image: true, video: true },
+      plugins: { ...templateConfig.plugins, media: { providers: DEFAULT_MEDIA_PROVIDER_IDS } },
+    },
+  }
+})
 
 const APP_URL = 'http://localhost:3000'
 const SECRET = 'fixture-media-webhook-secret'

@@ -25,6 +25,12 @@ import {
 export interface StripeProviderOptions {
   secretKey: string
   webhookSecret: string
+  /** 项目标记，只写进结账元数据（template.config.ts 的 billing.appId） */
+  appId?: string | null
+  /** 订阅商品的卡账单站名后缀（template.config.ts 的 billing.statementSuffix）：只用于价格同步新建的订阅商品，结账不用 */
+  statementSuffix?: string | null
+  /** 已确认的账户缩短前缀：给了就用它生成新建订阅商品的描述，不再读账户（正式同步用） */
+  statementPrefix?: string | null
   fetch?: typeof fetch
   expectedMode?: PaymentMode
 }
@@ -232,7 +238,12 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
   return {
     id: 'stripe',
     capabilities: { portal: true, changePlan: true, refundsViaApi: true, merchantOfRecord: false },
-    ...createStripeOperations(stripe),
+    ...createStripeOperations(
+      stripe,
+      options.appId,
+      options.statementSuffix,
+      options.statementPrefix,
+    ),
     ...createStripeSnapshots(stripe),
     async verifyWebhook(request, rawBody) {
       const signature = request.headers.get('stripe-signature')

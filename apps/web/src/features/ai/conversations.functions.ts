@@ -7,7 +7,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, desc, eq, inArray, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { getLocale } from '../../paraglide/runtime.js'
-import { withBilling } from '../../server/feature-gates.ts'
+import { withAiText } from '../../server/feature-gates.ts'
 import { withWorkspace } from '../../server/middleware.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { conversationTitleSchema, messageDisplayParts } from './conversation.ts'
@@ -66,7 +66,7 @@ async function updateOwn(
 }
 
 export const listConversations = createServerFn({ method: 'GET' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(workspace)
   .handler(async ({ context }) => {
     const s = scoped(context.db, context.workspace.id)
@@ -102,7 +102,7 @@ export const listConversations = createServerFn({ method: 'GET' })
   })
 
 export const getConversation = createServerFn({ method: 'GET' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(conversationPageInput)
   .handler(async ({ context, data }) => {
     if (!z.uuid().safeParse(data.conversationId).success) throw notFound()
@@ -157,7 +157,7 @@ export const getConversation = createServerFn({ method: 'GET' })
  * 把本地消息换成已保存、已计费的版本（停止后服务端可能比客户端多生成一段）。他人或不存在的消息返回 null。
  */
 export const getChatMessage = createServerFn({ method: 'GET' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(workspace.extend({ messageId: z.uuid() }))
   .handler(async ({ context, data }) => {
     const s = scoped(context.db, context.workspace.id)
@@ -193,7 +193,7 @@ export const getChatMessage = createServerFn({ method: 'GET' })
 
 /** 新建空对话；标题在首轮回复完成后由对话页按首条消息填入，模型在发送时选择 */
 export const createConversation = createServerFn({ method: 'POST' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(workspace)
   .handler(({ context }) =>
     mutation(context.workspaceReadOnly, async () => {
@@ -206,7 +206,7 @@ export const createConversation = createServerFn({ method: 'POST' })
   )
 
 export const renameConversation = createServerFn({ method: 'POST' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(conversationInput.extend({ title: conversationTitleSchema }))
   .handler(({ context, data }) =>
     mutation(context.workspaceReadOnly, () =>
@@ -217,7 +217,7 @@ export const renameConversation = createServerFn({ method: 'POST' })
   )
 
 export const setConversationArchived = createServerFn({ method: 'POST' })
-  .middleware([withBilling, withWorkspace])
+  .middleware([withAiText, withWorkspace])
   .inputValidator(conversationInput.extend({ archived: z.boolean() }))
   .handler(({ context, data }) =>
     mutation(context.workspaceReadOnly, () =>

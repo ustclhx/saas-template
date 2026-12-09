@@ -14,7 +14,7 @@
   "app_shell_nav_home": "工作台",
   "app_shell_nav_api_keys": "API 密钥",
   "app_shell_change_workspace": "切换工作区，当前：{name}",
-  "app_shell_switch_failed": "无法切换工作区。",
+  "app_shell_switch_failed": "切换工作区失败，请重试。",
   "app_shell_upgrade_title": "升级套餐",
   "app_shell_upgrade_desc": "订阅获得每月积分与更多功能。",
   "app_shell_upgrade_cta": "查看套餐",
@@ -23,7 +23,7 @@
   "app_shell_sign_out": "退出登录",
   "app_shell_sign_out_failed": "退出登录失败，请重试。",
   "app_shell_welcome": "欢迎回来，{name}",
-  "app_shell_welcome_desc": "继续上次的工作，或从一个新任务开始。",
-  "app_shell_preview_label": "工作台：内容面板、64px 图标栏、底部升级与账户入口",
+  "app_shell_welcome_desc": "继续上次的进度，或开始新任务。",
+  "app_shell_preview_label": "工作台布局",
   "app_shell_workspace_members": "成员：{count}"
 }

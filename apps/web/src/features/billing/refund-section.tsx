@@ -1,7 +1,22 @@
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, Textarea } from '@saas/ui'
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  Textarea,
+} from '@saas/ui'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
+import { getLocale } from '../../paraglide/runtime.js'
+import { templateConfig } from '../../server/template-config.ts'
+import { formatPrice } from '../marketing/sections/pricing.tsx'
+import { holdReloadDuring } from '../routing/chunk-reload.ts'
+import { providerName } from './billing-sections.tsx'
+import { formatBillingDate } from './format.ts'
 import { type getCustomerRefunds, requestCustomerRefund } from './refund.functions.ts'
 
 export function RefundSection({
@@ -26,19 +41,23 @@ export function RefundSection({
   const router = useRouter()
   useEffect(() => setReady(true), [])
   if (!page) return null
-  const payments = page.payments.filter((p) => !pendingPayments.includes(p.id))
+  const eligible = page.payments.filter((p) => !pendingPayments.includes(p.id))
+  // 收款关闭时服务端拒绝提交：不论有没有可退款付款都不给表单，只说明暂不可在线申请并给客服邮箱
+  const blocked = !page.canSubmit
+  const payments = page.canSubmit ? eligible : []
   const selectedPayment = payments.find((payment) => payment.id === paymentId)
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
     setMessage('')
     try {
-      const result = await requestCustomerRefund({
-        data: { slug, paymentId, reason, contactEmail },
-      })
+      // 请求挂起期间不让脚本分块失效触发的自动刷新打断（即使已离开本页）
+      const result = await holdReloadDuring(() =>
+        requestCustomerRefund({ data: { slug, paymentId, reason, contactEmail } }),
+      )
       setMessage(
         result.ok
-          ? 'Refund request submitted. The decision will be sent to your contact email.'
+          ? m.refund_section_submitted()
           : result.error === 'REFUND_ALREADY_PENDING'
             ? m.refund_error_pending()
             : m.refund_error_reload(),
@@ -56,19 +75,19 @@ export function RefundSection({
   }
   return (
     <section className="grid gap-3 rounded-xl border p-6">
-      <h3 className="font-semibold">Request a refund</h3>
-      <p>
-        Payments within {page.windowDays} days can be reviewed. Refunds require approval; canceling
-        or deleting an account does not automatically refund payments.
-      </p>
-      <p>
-        The contact email is retained so you can receive the decision after deleting your account.
-        It is cleared 30 days after a final decision.
-      </p>
+      <h3 className="font-semibold">{m.refund_section_title()}</h3>
+      <p>{m.refund_section_window({ days: page.windowDays })}</p>
+      {/* 联系邮箱说明对应表单里的联系邮箱，表单不显示时一并隐藏，避免和客服邮箱混淆 */}
+      {!blocked && <p>{m.refund_section_contact_note()}</p>}
+      {blocked && <RefundUnavailable email={templateConfig.app.supportEmail} />}
       {payments.length > 0 ? (
-        <form onSubmit={(e) => void submit(e)} aria-label="Request a refund" className="grid gap-3">
+        <form
+          onSubmit={(e) => void submit(e)}
+          aria-label={m.refund_section_title()}
+          className="grid gap-3"
+        >
           <div className="grid gap-2">
-            <label htmlFor={paymentSelectId}>Payment</label>
+            <label htmlFor={paymentSelectId}>{m.refund_section_payment()}</label>
             <Select
               required
               value={selectedPayment ? paymentId : ''}
@@ -78,23 +97,20 @@ export function RefundSection({
               <SelectTrigger
                 id={paymentSelectId}
                 className="w-full"
-                placeholder="Choose a payment"
+                placeholder={m.refund_section_choose_payment()}
               />
               <SelectContent>
                 {payments.map((p, index) => (
                   <SelectItem key={p.id} index={index} value={p.id}>
-                    {p.provider} ·{' '}
-                    {new Date(p.paidAt).toLocaleDateString('en-US', { timeZone: 'UTC' })} ·{' '}
-                    {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(
-                      p.remainingRefundable / 100,
-                    )}
+                    {providerName(p.provider)} · {formatBillingDate(p.paidAt)} ·{' '}
+                    {formatPrice(p.remainingRefundable, p.currency, getLocale(), { exact: true })}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
           <label htmlFor={reasonId}>
-            Reason{' '}
+            {m.refund_section_reason()}{' '}
             <Textarea
               id={reasonId}
               required
@@ -105,7 +121,7 @@ export function RefundSection({
             />
           </label>
           <label>
-            Contact email{' '}
+            {m.refund_section_contact_email()}{' '}
             <input
               required
               type="email"
@@ -121,13 +137,31 @@ export function RefundSection({
               !ready || busy || readOnly || !selectedPayment || !reason.trim() || !contactEmail
             }
           >
-            Submit refund request
+            {m.refund_section_submit()}
           </Button>
         </form>
       ) : (
-        <p>No eligible payments without a pending request.</p>
+        !blocked && <p>{m.refund_section_none()}</p>
       )}
       {message && <p role="status">{message}</p>}
     </section>
+  )
+}
+
+/** 收款关闭时的提示：客服邮箱可点击发邮件 */
+function RefundUnavailable({ email }: { email: string }) {
+  const [before, after = ''] = m.refund_section_unavailable({ email }).split(email)
+  return (
+    <Alert>
+      <AlertDescription>
+        <p>
+          {before}
+          <a className="underline" href={`mailto:${email}`}>
+            {email}
+          </a>
+          {after}
+        </p>
+      </AlertDescription>
+    </Alert>
   )
 }

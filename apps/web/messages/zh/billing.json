@@ -1,4 +1,4 @@
 {
-  "billing_change_interval_notice": "月付与年付之间的切换在当前计费周期结束时生效（{date}）。在此之前当前套餐保持不变，新周期开始时按新的计费周期扣款。",
-  "billing_change_scheduled": "套餐变更已安排在当前计费周期结束时生效。"
+  "billing_change_interval_notice": "切换月付或年付将于当前周期结束时生效（{date}）。到期前套餐照常使用，新周期开始时再扣款。",
+  "billing_change_scheduled": "套餐变更将在当前计费周期结束时生效。"
 }

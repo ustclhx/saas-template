@@ -22,6 +22,12 @@ import {
   reviewAdminRefund,
 } from '../../../features/billing/admin.functions.ts'
 import { adminMoney } from '../../../features/billing/admin-display.ts'
+import {
+  adminRefundDoneMessage,
+  adminRefundErrorMessage,
+  adminRefundStatusLabel,
+} from '../../../features/billing/admin-refund-messages.ts'
+import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { m } from '../../../paraglide/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -40,15 +46,7 @@ function Refunds() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
-    <AdminPage
-      title={m.admin_refund_reviews()}
-      description={
-        <>
-          {m.admin_original_and_remaining_credits_include_held_or_revoked()} <br />
-          {m.admin_a_full_refund_revokes_all_remaining_credits_for()}
-        </>
-      }
-    >
+    <AdminPage title={m.admin_refund_reviews()}>
       <DataTable
         labels={adminTableLabels()}
         label={m.admin_refund_requests()}
@@ -67,6 +65,11 @@ function Refunds() {
           void navigate({ search: filtersToSearch(['workspaceId'], values) })
         }
       />
+      {/* 退款规则放在表格下方的正文里，页头只留标题 */}
+      <div className="grid gap-1 text-caption text-muted-foreground">
+        <p>{m.admin_original_and_remaining_credits_include_held_or_revoked()}</p>
+        <p>{m.admin_a_full_refund_revokes_all_remaining_credits_for()}</p>
+      </div>
     </AdminPage>
   )
 }
@@ -91,13 +94,12 @@ function Refund({ row }: { row: RefundRow }) {
   ) {
     setBusy(true)
     try {
-      const result = await action()
+      // 请求挂起期间不让脚本分块失效触发的自动刷新打断（即使已离开本页）
+      const result = await holdReloadDuring(action)
       // 取消验证：未执行，已填写的金额与备注保留
       if (isStepUpCancelled(result)) return
       setMessage(
-        result.ok
-          ? result.status
-          : m.admin_action_unavailable_the_decision_may_already_be_saved({ error: result.error }),
+        result.ok ? adminRefundDoneMessage(result.status) : adminRefundErrorMessage(result.error),
       )
       await router.invalidate()
     } catch {
@@ -129,7 +131,7 @@ function Refund({ row }: { row: RefundRow }) {
           <Link to="/admin/workspaces/$id" params={{ id: row.workspaceId }} className="underline">
             {row.workspaceId}
           </Link>{' '}
-          · {row.provider} {m.admin_status_inline()} {row.status}
+          · {row.provider} {m.admin_status_inline()} {adminRefundStatusLabel(row.status)}
         </p>
         <p>
           {m.admin_reason_label()} {row.reason}

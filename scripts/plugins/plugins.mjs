@@ -14,6 +14,8 @@ export const GENERATED_FILES = {
   web: 'apps/web/src/plugins.gen.ts',
   worker: 'apps/web/src/plugins.worker.gen.ts',
   webNode: 'apps/web/src/plugins.node.gen.ts',
+  // Node 服务端入口（webNode）单独成文件：只由 Node 服务端导入，不能随别名进入浏览器分包
+  webNodeServer: 'apps/web/src/plugins.node-server.gen.ts',
   adminMcp: 'apps/web/src/plugins.admin-mcp.gen.ts',
   adminMcpNode: 'apps/web/src/plugins.admin-mcp.node.gen.ts',
   styles: 'apps/web/src/styles/plugins.gen.css',
@@ -267,13 +269,21 @@ export function renderPluginFiles(root, plugins) {
   }
   if (existsSync(join(root, NODE_PLUGIN_CONTRACTS.web))) {
     Object.assign(files, {
-      // default 导出与 plugins.gen.ts 同形（Node 构建的别名目标），nodePlugins 为 webNode 入口
+      // 与 plugins.gen.ts 同形（Node 构建的别名目标），浏览器代码经别名导入它，所以只放 web 入口
       [GENERATED_FILES.webNode]: registry(
         root,
         GENERATED_FILES.webNode,
         node,
+        [{ name: 'plugins', kind: 'web', type: 'WebPluginRegistration' }],
+        web,
+      ),
+      // webNode 入口（Node 服务端的请求前置与 AI 工作流）：只由 server.node.ts 与 node/runtime.ts 导入。
+      // 放进上面的别名目标会让浏览器分包带上数据库驱动等服务端代码
+      [GENERATED_FILES.webNodeServer]: registry(
+        root,
+        GENERATED_FILES.webNodeServer,
+        node,
         [
-          { name: 'plugins', kind: 'web', type: 'WebPluginRegistration' },
           {
             name: 'nodePlugins',
             kind: 'webNode',

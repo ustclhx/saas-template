@@ -29,6 +29,7 @@ export function createPaymentRuntime(
   env: PaymentRuntimeEnv,
   enabled: TemplateConfig['billing']['providers'],
   options: {
+    appId?: string | null
     db?: Database
     fetch?: typeof fetch
     cache?: PayPalTokenCache
@@ -89,6 +90,7 @@ export function createPaymentRuntime(
       providers.stripe = createStripeProvider({
         secretKey: env.STRIPE_SECRET_KEY,
         webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+        appId: options.appId ?? null,
         expectedMode: mode,
         ...(options.fetch && { fetch: options.fetch }),
       })

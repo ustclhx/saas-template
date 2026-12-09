@@ -144,6 +144,10 @@ saas-template/
 不注册语言前缀入口，不读取语言偏好，也不展示语言切换。完整组合以真实副本 Node 构建及
 空卷 Compose 登录/空间/heartbeat 验证，步骤见 [创建项目](create-project.md)。
 
+`billing.appId` 只写入 Stripe 结账元数据，支付通知照原流程处理。启用计费时，根配置测试要求填写
+2–16 位小写字母、数字或连字符，首位为字母或数字。同一 Stripe 账户下的项目使用不同标识，上线后保持固定。
+配置函数默认取 `null`。生成器从项目名称填入标识，单字符名称末尾补 `0`，长名称使用前 11 位、连字符和完整名称的 4 位短哈希。
+
 营销首页区块的内容也在 `marketing` 段（openspec add-ui-design-system 8.5）：`stats` 为数据背书的数值与来源，
 `items` 为空时区块不渲染，模板不提供示例数字；`steps` 为「如何开始」流程（为空不渲染）；`products` 为编号产品矩阵（按顺序编号，`image` 省略时显示占位框）；
 `aiEntry` 为右下角悬浮 AI 入口（`href` 默认 `/app`，关闭文本 AI 时一并隐藏）。文案按 `i18n.locales` 逐语言填写，
@@ -168,6 +172,8 @@ zod 与配置校验不进入浏览器；首页水合闭包（静态闭包加上�
 server function 的 schema 写在 `.validator()` / `.inputValidator()` 调用内（客户端编译时整段删除）；模块顶层的 zod 链式调用
 在客户端构建中视为无副作用（`apps/web/scripts/client-pure-schemas.ts`），未被引用即摇掉，但参数里调用了 schema 变量方法
 （如 `secret.optional()`）时需用 `/* @__PURE__ */ (() => z.object({...}))()` 包裹。`criticalCss: 'used'` 时另输出 `<noscript>` 引入完整样式表，关闭 JS 的访客样式完整。
+
+根布局 `head` 的 `scripts` 由项目自己增加条目时，服务端与浏览器端必须逐条输出相同内容，不能有空脚本或内容相同的两条：路由按内容合并相同脚本，一端多出或少掉一条，其后的脚本整体错位，水合报 React #418。由 `apps/web/src/features/routing/root-head-scripts.test.ts` 守着。
 
 `template.config.ts` 草案：
 

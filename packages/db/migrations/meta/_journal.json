@@ -218,6 +218,13 @@
       "when": 1795790451808,
       "tag": "0030_media_provider_fallback",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796626116554,
+      "tag": "0031_stripe_checkout_session_index",
+      "breakpoints": true
     }
   ]
 }

@@ -20,7 +20,7 @@ import {
 } from './agents/helpers.ts'
 import { APPROVE, DENY, MULTI_STEP, PARTIAL, RESUME, STOP, TAIL } from './agents/model.ts'
 import { APPROVAL_TOOL } from './agents/project.ts'
-import { fixtureDb } from './fixtures.ts'
+import { fixtureDb, message } from './fixtures.ts'
 
 test.skip(!templateConfig.plugins.agents, 'agents plugin is disabled')
 
@@ -226,7 +226,9 @@ test('agents run tools, wait for approval, stop and reconnect with real local st
         await fixture.grantPlan(otherWorkspace)
         const otherId = await startChat(otherPage, other.slug, modelId)
         await send(otherPage, MULTI_STEP)
-        await expect(otherPage.getByRole('dialog', { name: 'Insufficient credits' })).toBeVisible()
+        await expect(
+          otherPage.getByRole('dialog', { name: message('billing_credit_guide_title') }),
+        ).toBeVisible()
         expect(
           await sql`select id from ai_agent_turn where conversation_id = ${otherId}`,
         ).toHaveLength(0)

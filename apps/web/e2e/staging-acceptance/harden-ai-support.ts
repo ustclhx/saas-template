@@ -519,7 +519,9 @@ async function cancelThroughUi(
     shown === dialogCopy,
     `确认弹窗文案与预览不一致（started=${preview.started}, charged=${preview.charged}）`,
   )
-  await dialog.getByRole('button', { name: 'Confirm cancellation', exact: true }).click()
+  await dialog
+    .getByRole('button', { name: copy('media_tasks_cancel_confirm'), exact: true })
+    .click()
   const notice = preview.charged
     ? copy('media_tasks_cancel_result_charged', preview.credits)
     : copy('media_tasks_cancel_result_refunded')

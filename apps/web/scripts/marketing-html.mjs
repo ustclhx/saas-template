@@ -50,10 +50,14 @@ export function fontFaceRules(css) {
  * 首帧后加载器：见到 first-contentful-paint 后（下一个任务中）先追加样式表，再插入水合入口；
  * 只有不支持 paint 观察时才用 load 事件（小页面的 load 可能早于首帧），最晚 3 秒兜底。内联脚本由静态页 CSP 的脚本哈希授权，
  * 插入的同源资源由 `'self'` 授权。
+ * 入口脚本取不到（发布后短时 404）时按与 src/features/routing/chunk-reload.ts 同一份会话存储额度刷新一次，离线不刷。
  */
+export const RELOAD_KEY = 'chunk-reload:at'
+export const RELOAD_WINDOW_MS = 5 * 60_000
+
 export function afterPaintLoader({ styles = [], scripts = [] }) {
   const list = (items) => JSON.stringify(items).replace(/</g, '\\u003c')
-  return `<script>(function(){var d=document,done=0,css=${list(styles)},js=${list(scripts)};function run(){if(done)return;done=1;css.forEach(function(h){var l=d.createElement('link');l.rel='stylesheet';l.href=h;d.head.appendChild(l)});js.forEach(function(s){var e=d.createElement('script');e.type='module';e.src=s;d.head.appendChild(e)})}function soon(){setTimeout(run,0)}var P=window.PerformanceObserver;if(P&&P.supportedEntryTypes&&P.supportedEntryTypes.indexOf('paint')>=0){var o=new P(function(l){if(l.getEntriesByName('first-contentful-paint').length){o.disconnect();soon()}});o.observe({type:'paint',buffered:true})}else if(d.readyState==='complete')soon();else addEventListener('load',soon);setTimeout(run,3000)})()</script>`
+  return `<script>(function(){var d=document,done=0,css=${list(styles)},js=${list(scripts)};function run(){if(done)return;done=1;css.forEach(function(h){var l=d.createElement('link');l.rel='stylesheet';l.href=h;d.head.appendChild(l)});js.forEach(function(s){var e=d.createElement('script');e.type='module';e.src=s;e.onerror=reload;d.head.appendChild(e)})}function reload(){try{if(navigator.onLine===false)return;var k='${RELOAD_KEY}',n=Date.now(),t=+sessionStorage.getItem(k);if(t&&n-t<${RELOAD_WINDOW_MS})return;sessionStorage.setItem(k,''+n);location.reload()}catch(x){}}function soon(){setTimeout(run,0)}var P=window.PerformanceObserver;if(P&&P.supportedEntryTypes&&P.supportedEntryTypes.indexOf('paint')>=0){var o=new P(function(l){if(l.getEntriesByName('first-contentful-paint').length){o.disconnect();soon()}});o.observe({type:'paint',buffered:true})}else if(d.readyState==='complete')soon();else addEventListener('load',soon);setTimeout(run,3000)})()</script>`
 }
 
 /**

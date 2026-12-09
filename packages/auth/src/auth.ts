@@ -16,6 +16,7 @@ import {
   organization,
   twoFactor,
 } from 'better-auth/plugins'
+import { eq } from 'drizzle-orm'
 import { accountSettings, userSettingsFields } from './account-settings.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
 import type { CleanupWorkspaceShareCards } from './ai-content-cleanup.ts'
@@ -89,11 +90,26 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       '/api-key/delete',
       '/api-key/get',
       '/api-key/list',
+      // 「退出其他设备」与「设备列表」按缓存里的设备列表枚举会话：缓存写入失败时会漏登记，撤销时漏掉会话却返回成功。
+      // 模板与衍生项目都没有页面用到，关闭（404）。要做设备管理，按数据库会话列出和撤销，不能直接重新打开这两个接口
+      // （session-cache-failure.test.ts 守护）。改密码里的 revokeOtherSessions 参数走改密接口自己的撤销，不受影响。
+      '/revoke-other-sessions',
+      '/list-sessions',
     ],
     secret: vars.BETTER_AUTH_SECRET,
     database: drizzleAdapter(db, { provider: 'pg', schema }),
     // 会话三层：Cookie 缓存 → KV → 数据库（session.ts）
-    ...sessionStorageOptions(deps.cache, config.auth.sessionDays),
+    ...sessionStorageOptions(deps.cache, config.auth.sessionDays, {
+      // 用查询构造器：后台封号等入口在事务里创建认证实例，传入的是事务对象（没有原始 SQL 客户端）
+      exists: async (token) =>
+        (
+          await db
+            .select({ id: schema.session.id })
+            .from(schema.session)
+            .where(eq(schema.session.token, token))
+            .limit(1)
+        ).length > 0,
+    }),
     advanced: {
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
       // 主键统一为 UUIDv7（design.md 决策 2），列类型为 uuid

@@ -159,19 +159,29 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
     Date.now().toString(36),
   ].join('_')
   let selfhostSource
-  for (const { id, label, expectedPlugins, imageStudio, ...scenario } of [
+  for (const { id, label, expectedPlugins, imageStudio, database, sentry, ...scenario } of [
     {
       id: 'cf-studio',
-      label: 'Cloudflare 显式选择 --plugins studio',
+      label: 'Cloudflare 显式选择 --plugins studio，只编译英文',
       locale: 'en',
+      // 只英文、关多语言的组合：测试里写死其他语言（如 'zh'、'/zh/' 前缀）会让副本类型检查或单元测试失败
+      i18n: 'false',
       plugins: 'studio',
       expectedPlugins: ['media', 'studio'],
     },
     {
       id: 'cf',
-      label: 'Cloudflare 显式选择 --plugins agents',
+      label:
+        'Cloudflare 显式选择 --plugins agents，关文字对话只开视频、换媒体服务商、不接 Sentry（带测试库时跑集成测试）',
       locale: 'en',
       plugins: 'agents',
+      // 关文字对话、只开视频、非默认服务商（MemeWhirl 的组合）：测试假设文字对话开着、媒体测试写死图片模型
+      // 或默认服务商、文件桶路径时，生成项目首次推送的 CI 会失败。CI 提供专用测试库时副本连库跑完整测试，
+      // 与生成项目的 CI 一致；部署的 Sentry 步骤按「没接 Sentry」跑一遍，确认跳过而不是失败
+      ai: 'video',
+      sentry: false,
+      'media-providers': 'fal,replicate',
+      database: true,
       expectedPlugins: ['agents', 'media'],
     },
     {
@@ -276,7 +286,10 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
         assert.equal(base.version, null)
       }
       assert.deepEqual(base.params, {
-        ai: scenario['billing-enabled'] === 'false' ? [] : ['text', 'image', 'video'],
+        ai:
+          scenario['billing-enabled'] === 'false'
+            ? []
+            : (scenario.ai?.split(',') ?? ['text', 'image', 'video']),
         billing: ['stripe', 'paypal'],
         'billing-enabled': scenario['billing-enabled'] !== 'false',
         'credits-enabled': scenario['credits-enabled'] !== 'false',
@@ -286,7 +299,7 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
         'image-namespace': `ghcr.io/validation-owner/${name}`,
         locale: scenario.locale,
         marketing: scenario.marketing !== 'false',
-        'media-providers': ['fal', 'workers-ai'],
+        'media-providers': scenario['media-providers']?.split(',') ?? ['fal', 'workers-ai'],
         'multi-tenant': false,
         name,
         oauth: ['google', 'github'],
@@ -457,7 +470,34 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
           execFileSync('git', ['diff', '--exit-code', before], gitOptions)
           console.log('已验证无凭据的 staging 计划退出 1，已跟踪文件无变化')
         }
-        verifyProject(result.target, { nodeBuild, cloudflareBuild, webBuild })
+        // CI 的建项目验证提供测试库；本地未设置连接串时只跑单元测试并说明
+        const withDatabase =
+          database === true &&
+          Boolean(
+            process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE &&
+              process.env.MIGRATION_DATABASE_URL,
+          )
+        if (database && !withDatabase) console.log('未设置测试库连接串，本场景只跑单元测试')
+        verifyProject(result.target, {
+          nodeBuild,
+          cloudflareBuild,
+          webBuild,
+          database: withDatabase,
+        })
+        if (sentry === false) {
+          // 预发与生产部署的 Sentry 步骤：项目没配三项 secret 时跳过并告警，不能让部署失败
+          const env = { ...process.env }
+          for (const key of ['SENTRY_AUTH_TOKEN', 'SENTRY_ORG', 'SENTRY_PROJECT']) delete env[key]
+          for (const mode of ['upload', 'finalize']) {
+            const step = spawnSync('bash', ['scripts/deploy/sentry-release.sh', mode], {
+              cwd: result.target,
+              env: { ...env, SENTRY_RELEASE: 'verify' },
+              encoding: 'utf8',
+            })
+            assert.equal(step.status, 0, `Sentry ${mode}：${step.stdout}${step.stderr}`)
+            assert.match(step.stdout, /::warning::Sentry is not configured/)
+          }
+        }
       } finally {
         await rm(join(result.target, '.git'), { recursive: true, force: true })
         if (imageStudio) await rm(join(result.target, imageStudioTest), { force: true })

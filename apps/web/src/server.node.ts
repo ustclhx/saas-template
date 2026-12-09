@@ -12,7 +12,7 @@ import { gateLocaleRequest } from './features/i18n/gate.ts'
 import { localizeRequest } from './features/i18n/request.server.ts'
 import { runPluginFetch } from './features/plugins/extensions.ts'
 import { requestWebRuntime } from './node/request-runtime.ts'
-import { nodePlugins } from './plugins.node.gen.ts'
+import nodePlugins from './plugins.node-server.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders } from './security-headers.ts'
 import { withWebRuntime } from './server/runtime.ts'
@@ -41,7 +41,7 @@ export default {
             const path = new URL(request.url).pathname
             try {
               if (path === SENTRY_TEST_PATH) return await sentryTest(request, runtime)
-              // 启用插件（plugins.node.gen.ts）的前置处理先于网关与 Start，返回 Response 即结束
+              // 启用插件（plugins.node-server.gen.ts）的前置处理先于网关与 Start，返回 Response 即结束
               let response =
                 (await runPluginFetch(nodePlugins, request)) ??
                 gatePublicApiRequest(request, templateConfig)

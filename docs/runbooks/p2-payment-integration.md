@@ -76,6 +76,8 @@ Stripe 账号应选择专用 sandbox / 测试模式，密钥、事件 destinatio
 
 ## 3. 平台 Webhook
 
+Stripe 与 PayPal 的通知沿用原有验签、登记和账务处理流程。根配置 `billing.appId` 只写入 Stripe 结账元数据，不用于判断通知归属，PayPal 保留原有字段。
+
 ### Stripe
 
 当前测试环境的既有 HTTPS destination 已经 API 核对；新环境需在 Workbench / Webhooks 创建，已有匹配 endpoint 时直接复用：
@@ -135,6 +137,14 @@ CUSTOMER.DISPUTE.CREATED
 
 未知 provider 404；未配置 provider 503；非法 JSON / 验签失败 400；超过 1 MiB 413；业务、远端请求或数据库失败 500。已提交付款即使队列发送失败仍返回 200，由 jobs 恢复通知。200 只说明接收成功：不支持的事件可以 `ignored`，必须同时检查事件和付款/积分记录。当前处理包含同步远端读取和事务，不是收到即异步入账；记录实际延迟和平台重试，勿把超时当作一定未付款。
 
+### 结账标记与告警验证
+
+结账创建参数和幂等键由离线 Stripe 请求夹具覆盖。
+
+- 核对 Stripe 一次性结账的会话和付款、订阅结账的会话和订阅均包含 `app`，并验证原有入账和积分记录。2026-12-04 核对。[Stripe 结账元数据](https://docs.stripe.com/metadata#set-metadata-indirectly)
+- 用同一结账意图重试时，核对同版本复用会话，跨版本使用各自的幂等键。回滚后仍能处理带 `app` 的订单和订阅。2026-12-04 核对。[Stripe 幂等请求](https://docs.stripe.com/api/idempotent_requests)
+- 同一投递在同一个 UTC 自然日串行或并发处理失败时，每个运营渠道最多收到一条告警。跨日仍失败时可再次收到。见 [运营通知](operations-notifications.md)。
+
 ## 4. 价格同步与幂等复验（1.3）
 
 <!-- template-only:start -->
@@ -179,8 +189,11 @@ seed 会 upsert 示例套餐，不能当成不会覆盖配置的只读操作。�
 
 `apps/web/e2e-live/` 是真实 Stripe 测试模式的 Playwright 用例（`playwright.stripe.config.ts`），覆盖上表「首付与回跳」的 Stripe 月付：从 `/pricing` 进入、托管结账页测试卡付款、回跳，并核对付款 `initial:succeeded`、唯一的订阅积分批次与订阅 active。托管结账页的操作封装在 `e2e-live/stripe-checkout.ts`，其他 Stripe 场景复用。
 
-- 本地：在 Orca worktree 中执行 `pnpm --filter @saas/web test:e2e:stripe`。需要根目录 `.env.local` 的测试凭据和已登录的 Stripe CLI，`STRIPE_WEBHOOK_SECRET` 与 `stripe listen --print-secret` 一致；只连接 worktree 隔离库。
-- staging：设置 `STAGING_URL` 与 `STAGING_READONLY_DATABASE_URL`（必须是 `readonly` 账号）后执行同一命令。不启动本地服务和 `stripe listen`，回调由 Stripe 投递到 staging 登记的 webhook；用例只读核对数据库。
+- 本地：在 Orca worktree 中执行 `pnpm --filter @saas/web test:e2e:stripe`。需要根目录 `.env.local` 的测试凭据，以及已登录的 Stripe CLI 或提供同一测试账号的 `STRIPE_API_KEY`，`STRIPE_WEBHOOK_SECRET` 与 `stripe listen --print-secret` 一致；只连接 worktree 隔离库。
+  - 本地数据库要先迁移并上架目录，且只能写当前工作区的隔离库：`billing:seed` / `billing:sync` 优先读进程环境和根目录 `.env.local` 里的连接，可能指向 staging。先确认 `.env.local` 不含数据库连接（只放支付测试凭据），再显式用本工作区 `.env.worktree` 的连接执行：`MIGRATION_DATABASE_URL=<.env.worktree 里同名值> pnpm --filter @saas/db db:migrate`；`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<.env.worktree 里同名值> pnpm billing:seed`；同一连接加 `BILLING_SYNC_MODE=test` 执行 `pnpm billing:sync`。
+  - 凭据分两类：目录同步要 `.env.local` 里的 Stripe 测试密钥和 PayPal 沙箱凭据（`PAYPAL_CLIENT_ID`、`PAYPAL_CLIENT_SECRET`）；`stripe listen` 要已登录的 Stripe CLI，或提供同一测试账号的 `STRIPE_API_KEY`（与 `stripe-listen.ts` 开头说明一致）。
+  - **2026-12-07 实测本地跑不通**：`stripe listen` 只能按账户默认 API 版本或 `--latest`（Stripe 端当前最新版本）推送事件，不能指定版本（[Stripe CLI listen](https://docs.stripe.com/cli/listen)，2026-12-07 核对）。当天 CLI 1.53.1 的 `--latest` 推送的是 `2026-11-18.endive`，与代码锁定的 `STRIPE_API_VERSION`（`2026-09-30.endive`）不同，本地回调全部按版本不符拒收（500），付款不入账。在 staging 跑（staging 端点固定为锁定版本），或升级 `STRIPE_API_VERSION` 后再在本地跑。同日实测 Stripe 托管结账页把整个付款表单放进一层 iframe，`e2e-live/stripe-checkout.ts` 已兼容新旧两版。
+- staging：设置 `STAGING_URL` 与 `STAGING_READONLY_DATABASE_URL`（必须是 `readonly` 账号）后执行同一命令。换套餐用例（`stripe-plan-changes.spec.ts`）还要直接读 Stripe 订阅，需另在进程环境提供与 staging 同一测试账号的 `STRIPE_SECRET_KEY`（`sk_test_`）；月付↔年付切换用例在 staging 按设计跳过。不启动本地服务和 `stripe listen`，回调由 Stripe 投递到 staging 登记的 webhook；用例只读核对数据库。
 
 当前线上 Worker 已连接 Neon，使用同一受保护文件中的 readonly 直连配置执行 staging 用例；以后变更绑定时仍需核对线上 Worker 与只读查询指向同一目标库：
 

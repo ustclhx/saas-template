@@ -59,7 +59,7 @@ describe('Button（Fluid 适配）', () => {
     )
     const [compact, large] = [...html.matchAll(/class="([^"]*)"/g)].map((m) => m[1])
     expect(compact).toContain('h-7')
-    expect(compact).toContain('rounded-[20px]')
+    expect(compact).toContain('rounded-[var(--button-radius,20px)]')
     expect(large).toContain('h-10')
   })
 })
@@ -85,13 +85,13 @@ describe('Button asChild 与 UiRoot 受控', () => {
       </UiRoot>,
     )
     const button = screen.getByRole('button', { name: 'Go' })
-    expect(button.className).toContain('rounded-lg')
+    expect(button.className).toContain('rounded-[var(--button-radius,var(--radius))]')
     view.rerender(
       <UiRoot shape="pill" density="compact">
         <Button>Go</Button>
       </UiRoot>,
     )
-    expect(button.className).toContain('rounded-[20px]')
+    expect(button.className).toContain('rounded-[var(--button-radius,20px)]')
     expect(button.className).toContain('h-7')
   })
 })

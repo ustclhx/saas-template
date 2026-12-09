@@ -18,20 +18,26 @@ import { withRealSession, withWorkspace } from '../../server/middleware.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import {
+  checkoutReceived,
   creditPageSchema,
   customerBilling,
   customerCatalog,
   customerUsage,
 } from './customer-data.ts'
+import { readinessOrClosed } from './payment-readiness.server.ts'
 
 const workspace = z.object({ slug: z.string().min(1).max(64) })
 const provider = z.enum(['stripe', 'paypal', 'creem', 'paddle', 'polar'])
+function paymentRuntime(db: Database) {
+  return createPaymentRuntime(getWebRuntime().config, templateConfig.billing.providers, {
+    appId: templateConfig.billing.appId,
+    cache: getWebRuntime().cache,
+    db,
+  })
+}
 function runtime(db: Database) {
   try {
-    return createPaymentRuntime(getWebRuntime().config, templateConfig.billing.providers, {
-      cache: getWebRuntime().cache,
-      db,
-    })
+    return paymentRuntime(db)
   } catch (error) {
     if (error instanceof AppError && error.status === 503) setResponseStatus(503)
     throw error
@@ -51,6 +57,8 @@ function returnUrl(slug: string, id: string, canceled = false) {
   )
   url.searchParams.set('provider', id)
   if (canceled) url.searchParams.set('canceled', 'true')
+  // Stripe 把 {CHECKOUT_SESSION_ID} 换成本次结账编号，回跳页据此只查这一笔是否入账（花括号不能被编码）
+  else if (id === 'stripe') return `${url.toString()}&providerRef={CHECKOUT_SESSION_ID}`
   return url.toString()
 }
 async function safe<T>(readOnly: boolean, action: () => Promise<T>) {
@@ -73,7 +81,10 @@ export const getPublicPricing = createServerFn({ method: 'GET' })
   .middleware([withBilling])
   .handler(() => {
     const db = getWebRuntime().db
-    return customerCatalog(db, runtime(db).readiness)
+    return customerCatalog(
+      db,
+      readinessOrClosed(() => paymentRuntime(db)),
+    )
   })
 export const getCustomerBilling = createServerFn({ method: 'GET' })
   .middleware([withBilling, withWorkspace])
@@ -85,7 +96,10 @@ export const getCustomerBilling = createServerFn({ method: 'GET' })
       context.member.role,
       templateConfig.billing.pastDueGraceDays,
     )),
-    catalog: await customerCatalog(context.db, runtime(context.db).readiness),
+    catalog: await customerCatalog(
+      context.db,
+      readinessOrClosed(() => paymentRuntime(context.db)),
+    ),
     role: context.member.role,
     readOnly: context.workspaceReadOnly,
   }))
@@ -175,6 +189,33 @@ export const manageCustomerSubscription = createServerFn({ method: 'POST' })
       return { status: 'updated' }
     }),
   )
+/** 付款回跳页查询这一笔是否已入账：只按本空间、平台与结账或订阅编号查，只返回是否到账；团队成员也能查 */
+export const getCheckoutReceipt = createServerFn({ method: 'GET' })
+  .middleware([withBilling, withWorkspace])
+  .inputValidator(
+    // Stripe 只收结账编号；PayPal 收订单（token）或订阅编号
+    z.discriminatedUnion('provider', [
+      workspace.extend({ provider: z.literal('stripe'), providerRef: z.string().min(1).max(255) }),
+      workspace.extend({
+        provider: z.literal('paypal'),
+        providerRef: z.string().min(1).max(255).optional(),
+        subscriptionId: z.string().min(1).max(255).optional(),
+      }),
+    ]),
+  )
+  .handler(async ({ context, data }) => ({
+    received: await checkoutReceived(
+      context.db,
+      context.workspace.id,
+      data.provider === 'stripe'
+        ? { provider: 'stripe', providerRef: data.providerRef }
+        : {
+            provider: 'paypal',
+            ...(data.providerRef ? { providerRef: data.providerRef } : {}),
+            ...(data.subscriptionId ? { subscriptionId: data.subscriptionId } : {}),
+          },
+    ),
+  }))
 export const confirmCustomerCheckout = createServerFn({ method: 'POST' })
   .middleware([withBilling, withWorkspace, withRealSession])
   .inputValidator(workspace.extend({ provider, providerRef: z.string().min(1).max(255) }))

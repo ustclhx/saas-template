@@ -127,11 +127,27 @@ describe('Node auth with real Postgres and shared Valkey', () => {
       await db.query.session.findFirst({ where: (s, { eq }) => eq(s.token, victim.token) }),
     ).toMatchObject({ ipAddress: ip })
     expect(await web.kv('auth').get(`auth:${victim.token}`)).toContain(victim.token)
-    const cached = await auth(peer, ip, refused).handler(
+    // 另一节点读到共享缓存里的会话副本，并按数据库确认会话还在
+    const cached = await auth(peer, ip).handler(
       new Request(`${appUrl}/api/auth/get-session`, { headers: { cookie: cookies(login, true) } }),
     )
     expect(cached.status).toBe(200)
     expect(await cached.json()).toMatchObject({ session: { token: victim.token } })
+    // 数据库不可达时副本无法确认，不放行，也不删副本（事项 134，session-cache-guard.test.ts）
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const unconfirmed = await auth(peer, ip, refused).handler(
+        new Request(`${appUrl}/api/auth/get-session`, {
+          headers: { cookie: cookies(login, true) },
+        }),
+      )
+      expect(unconfirmed.status).toBe(500)
+      expect(await unconfirmed.json()).toMatchObject({ code: 'FAILED_TO_GET_SESSION' })
+      expect(unconfirmed.headers.getSetCookie()).toEqual([])
+    } finally {
+      logged.mockRestore()
+    }
+    expect(await peer.kv('auth').get(`auth:${victim.token}`)).toContain(victim.token)
 
     await db.$client`delete from session where token=${initial.token}`
     expect(await peer.kv('auth').get(`auth:${initial.token}`)).not.toBeNull()

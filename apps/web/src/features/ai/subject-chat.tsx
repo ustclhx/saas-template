@@ -24,6 +24,7 @@ import {
   startTemporarySubjectConversation,
 } from './subject-chat.functions.ts'
 import type { SubjectChatData } from './subject-chat.server.ts'
+import { aiTextEnabled } from './text-enabled.ts'
 
 /**
  * 嵌入式对象对话（add-subject-chat tasks.md 6.1；外壳与组件见 openspec add-ai-chat-components design D7，
@@ -91,7 +92,13 @@ const shellLabels = (title: string) => ({
   close: m.chat_ui_close(),
 })
 
-export function SubjectChat({
+/** 嵌入其他页面的对话入口；文字对话关闭时不渲染（服务端入口此时 404） */
+export function SubjectChat(props: SubjectChatProps) {
+  if (!aiTextEnabled()) return null
+  return <EnabledSubjectChat {...props} />
+}
+
+function EnabledSubjectChat({
   slug,
   subjectType,
   subjectId,

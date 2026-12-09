@@ -263,3 +263,53 @@ test.describe('touch hit areas', () => {
     await expectNoTouchHitOverlap(page, { minTargets: 60 })
   })
 })
+
+// 品牌层按钮圆角（--button-radius）：原生按钮、链接样式的原生按钮与 asChild 链接在设变量前后的圆角，
+// 含键盘焦点态（焦点框跟着元素圆角走）。不设时保持各自默认值，设成 9999px 时全部变全圆角。
+test('button radius follows the --button-radius brand token, including link buttons and focus', async ({
+  page,
+}) => {
+  await page.goto('/dev/ui')
+  await expect(page.getByRole('heading', { level: 1, name: 'Component preview' })).toBeVisible()
+  // 懒加载分节（业务组件、长文阅读器）全部进入视口
+  const height = await page.evaluate(() => document.documentElement.scrollHeight)
+  await page.setViewportSize({ width: 1280, height })
+  const targets = {
+    button: page
+      .locator(
+        'button[data-slot="button"]:not(.underline-offset-4):not(:disabled):not([data-theme-option]):visible',
+      )
+      .first(),
+    linkButton: page
+      .locator('button[data-slot="button"].underline-offset-4:not(:disabled):visible')
+      .first(),
+    asChildLink: page.locator('a[data-slot="button"].underline-offset-4:visible').first(),
+  }
+  for (const target of Object.values(targets))
+    await expect(target).toBeAttached({ timeout: 30_000 })
+  const radius = async (focused: boolean) => {
+    const result: Record<string, string> = {}
+    for (const [name, target] of Object.entries(targets)) {
+      if (focused) {
+        // 先按一次键盘，让程序聚焦按键盘焦点（:focus-visible）处理
+        await page.keyboard.press('Shift')
+        await target.focus()
+        await expect(target).toBeFocused()
+        expect(await target.evaluate((el) => el.matches(':focus-visible')), name).toBe(true)
+      }
+      result[name] = await target.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)
+    }
+    return result
+  }
+  const defaults = await radius(false)
+  expect(defaults.button).not.toBe('9999px')
+  // 链接样式默认不加圆角（与主分支一致）
+  expect(defaults.linkButton).toBe('0px')
+  expect(defaults.asChildLink).toBe('0px')
+  // 焦点态默认由全局焦点样式给圆角（如链接 8px / 2px），只要求不是品牌值
+  for (const value of Object.values(await radius(true))) expect(value).not.toBe('9999px')
+  await page.addStyleTag({ content: ':root { --button-radius: 9999px; }' })
+  const full = { button: '9999px', linkButton: '9999px', asChildLink: '9999px' }
+  expect(await radius(false)).toEqual(full)
+  expect(await radius(true)).toEqual(full)
+})

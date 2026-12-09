@@ -2,6 +2,7 @@
 // 启用插件的 jobs 入口来自生成文件 plugins.gen.ts：具名导出（Workflow 类）原样导出，
 // 队列、定时任务与积分预扣清理器合并到核心注册表。
 import { emailTransportConfig } from '@saas/config'
+import { createCacheFailureMonitor } from '@saas/platform'
 import {
   createCloudflareDatabase,
   createCloudflareKv,
@@ -16,6 +17,7 @@ import { registerAiHoldSweepers } from './ai.ts'
 import { serverAnalyticsTarget } from './billing.ts'
 import { requireEnv } from './env.ts'
 import { consumeJobsBatch, type JobsContext, runJobsSchedule } from './handlers.ts'
+import { monitorJobsCache } from './notifications/cache-alert.ts'
 import { registerPluginHoldSweepers } from './plugins/register.ts'
 import jobsPlugins from './plugins.gen.ts'
 import { createEventsDeadLetterSink } from './queues/events-dead-letter.ts'
@@ -48,10 +50,18 @@ registerPluginHoldSweepers(pluginModules, templateConfig)
 
 export * from './plugins.gen.ts'
 
+/** 本隔离环境的缓存失败计数（跨事件累计） */
+const cacheMonitor = createCacheFailureMonitor()
+
 /** 每事件装配并显式挑选标量配置；不把 bindings 传入业务 env。 */
-function createJobsContext(env: Cloudflare.Env, queue?: string): JobsContext {
+function createJobsContext(
+  env: Cloudflare.Env,
+  ctx: ExecutionContext | undefined,
+  queue?: string,
+): JobsContext {
   const valid = requireEnv(env)
   const shareCards = createCloudflareStorage(env).shareCards
+  const eventsQueue = env.EVENTS_QUEUE && createCloudflareQueue(env.EVENTS_QUEUE)
   return {
     config: {
       ...(valid.PAYMENT_MODE === undefined ? {} : { PAYMENT_MODE: valid.PAYMENT_MODE }),
@@ -72,9 +82,15 @@ function createJobsContext(env: Cloudflare.Env, queue?: string): JobsContext {
       ...(env.PAYPAL_WEBHOOK_ID === undefined ? {} : { PAYPAL_WEBHOOK_ID: env.PAYPAL_WEBHOOK_ID }),
     },
     db: createCloudflareDatabase(env),
-    cache: createCloudflareKv(env.CACHE),
+    // 缓存读写连续失败时发运营通知；计数跨事件在本隔离环境里累计
+    cache: monitorJobsCache(
+      createCloudflareKv(env.CACHE),
+      cacheMonitor,
+      eventsQueue,
+      ctx && ((pending) => ctx.waitUntil(pending)),
+    ),
     emailQueue: createCloudflareQueue(env.EMAIL_QUEUE),
-    ...(env.EVENTS_QUEUE && { eventsQueue: createCloudflareQueue(env.EVENTS_QUEUE) }),
+    ...(eventsQueue && { eventsQueue }),
     ...(queue && {
       eventsDeadLetters: createEventsDeadLetterSink(queue, createCloudflareQueue(env.EVENTS_DLQ)),
     }),
@@ -94,16 +110,16 @@ const handler = {
     requireEnv(env)
     return new Response('Not Found', { status: 404 })
   },
-  async queue(batch, env, _ctx?: ExecutionContext) {
+  async queue(batch, env, ctx?: ExecutionContext) {
     return withLogContext({ queue: batch.queue }, () =>
-      consumeJobsBatch(createCloudflareQueueBatch(batch), createJobsContext(env, batch.queue)),
+      consumeJobsBatch(createCloudflareQueueBatch(batch), createJobsContext(env, ctx, batch.queue)),
     )
   },
-  async scheduled(controller, env, _ctx?: ExecutionContext) {
+  async scheduled(controller, env, ctx?: ExecutionContext) {
     return runJobsSchedule(
       controller.cron,
       new Date(controller.scheduledTime),
-      createJobsContext(env),
+      createJobsContext(env, ctx),
       { cronProfile: env.CRON_PROFILE ?? 'default', features },
     )
   },

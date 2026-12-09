@@ -10,13 +10,16 @@ import {
   payment,
   plan,
   planPrice,
+  purchase,
   refundRequest,
   scoped,
   subscription,
+  webhookEvent,
 } from '@saas/db'
 import { getEntitlements } from '@saas/entitlements'
-import { asc, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { creditSource, ledgerDetail } from './ledger-detail.ts'
 import { billingSubscriptionSummary } from './summary.ts'
 
 export const creditPageSchema = z.object({
@@ -175,13 +178,12 @@ export async function customerUsage(
   })
   const safeLedger = {
     ...ledger,
-    items: ledger.items.map(({ id, type, delta, grantId, refType, refId, createdAt }) => ({
+    // 只返回页面需要的说明（ledger-detail.ts），不返回内部引用编号与批次编号
+    items: ledger.items.map(({ id, type, delta, refType, createdAt }) => ({
       id,
       type,
       delta,
-      grantId,
-      refType,
-      refId,
+      detail: ledgerDetail(refType),
       createdAt,
     })),
   }
@@ -201,9 +203,8 @@ export async function customerUsage(
     batches: batches
       ? {
           ...batches,
-          items: batches.items.map(({ id, source, amount, remaining, status, expiresAt }) => ({
-            id,
-            source,
+          items: batches.items.map(({ source, amount, remaining, status, expiresAt }) => ({
+            source: creditSource(source),
             amount,
             remaining,
             status,
@@ -212,4 +213,67 @@ export async function customerUsage(
         }
       : null,
   }
+}
+
+/**
+ * 按 Stripe 结账编号找一天内已处理的结账完成通知里的订阅编号。
+ * 条件与部分索引 webhook_event_stripe_checkout_session_idx 一致（平台与类型写成字面量，规划器才能用上索引）；
+ * 单独导出是为了让集成测试对生产实际生成的查询核对执行计划。
+ */
+export function stripeCheckoutSubscription(db: Database, checkoutSessionId: string) {
+  return db
+    .select({
+      subscription: sql<string | null>`${webhookEvent.payload}->'data'->'object'->>'subscription'`,
+    })
+    .from(webhookEvent)
+    .where(
+      sql`${webhookEvent.provider} = 'stripe' and ${webhookEvent.type} = 'checkout.session.completed'
+        and (${webhookEvent.payload}->'data'->'object'->>'id') = ${checkoutSessionId}
+        and ${webhookEvent.receivedAt} > now() - interval '1 day'
+        and ${webhookEvent.status} = 'processed'`,
+    )
+    .limit(1)
+}
+
+/**
+ * 付款回跳页查「这一笔」是否已入账（退款后仍算到过账），只看本空间：
+ * - 一次性付款：按平台订单或结账编号（Stripe 结账编号、PayPal 订单）查本空间的购买记录；
+ * - Stripe 订阅：只认结账编号，订阅从一天内已处理的 checkout.session.completed 通知取得（不接受页面传来的订阅编号，
+ *   否则未匹配的结账编号配上本空间另一条已付款订阅会被当成这一笔）；
+ * - PayPal 订阅：回跳带订阅编号，按它查。
+ * 订阅在本空间名下且本空间有它的付款记录才算到账（建关联不发积分，首笔付款入账才发）。
+ */
+export async function checkoutReceived(
+  db: Database,
+  workspaceId: string,
+  input:
+    | { provider: 'stripe'; providerRef: string }
+    | { provider: 'paypal'; providerRef?: string; subscriptionId?: string },
+) {
+  const scope = scoped(db, workspaceId)
+  if (input.providerRef) {
+    const [order] = await scope.select(purchase, {
+      fields: { status: purchase.status },
+      where: sql`${purchase.provider} = ${input.provider} and ${purchase.providerOrderId} = ${input.providerRef}`,
+    })
+    if (order) return order.status === 'paid' || order.status === 'refunded'
+  }
+  let providerSubscriptionId: string | undefined
+  if (input.provider === 'stripe') {
+    const [completed] = await stripeCheckoutSubscription(db, input.providerRef)
+    providerSubscriptionId = completed?.subscription ?? undefined
+  } else providerSubscriptionId = input.subscriptionId
+  if (!providerSubscriptionId) return false
+  // 条件放进 scoped 的 where：再链 .where() 会覆盖空间过滤；付款也限定本空间
+  const [paid] = await scope
+    .select(subscription, {
+      fields: { id: payment.id },
+      where: sql`${subscription.provider} = ${input.provider} and ${subscription.providerSubscriptionId} = ${providerSubscriptionId}`,
+    })
+    .innerJoin(
+      payment,
+      and(eq(payment.subscriptionId, subscription.id), eq(payment.workspaceId, workspaceId)),
+    )
+    .limit(1)
+  return Boolean(paid)
 }

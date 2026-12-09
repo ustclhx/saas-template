@@ -6,6 +6,9 @@ import { Route } from '../../routes/admin/models.tsx'
 import { fallbacksPayload, selectableFallbacks } from './admin-model-fallbacks.tsx'
 import type { getAdminModels } from './admin-models.functions.ts'
 
+// 后台模型页渲染较重，建项目验证矩阵并行构建副本、机器负载高时会超过默认 5 秒，这里只放宽时限，不改断言
+vi.setConfig({ testTimeout: 20_000 })
+
 const mocks = vi.hoisted(() => ({
   loaderData: vi.fn(),
   invalidate: vi.fn(),

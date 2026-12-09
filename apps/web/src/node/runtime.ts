@@ -3,7 +3,13 @@ import { loadEnv } from '@saas/config'
 import { loadNodeEnv, type NodeEnv, nodeStorageConfig } from '@saas/config/node'
 import { createDb, type Database } from '@saas/db'
 import type { EmailQueueMessage } from '@saas/email/queue'
-import type { KeyValueStore, RequestMetadata, TaskHealth } from '@saas/platform'
+import {
+  createCacheFailureMonitor,
+  type KeyValueStore,
+  monitorKeyValueStore,
+  type RequestMetadata,
+  type TaskHealth,
+} from '@saas/platform'
 import {
   createNodeBackgroundTasks,
   createNodeCache,
@@ -20,8 +26,9 @@ import { handleAuthRequest } from '../features/admin/impersonation-http.ts'
 import { createSignUpRecorder } from '../features/analytics/server.ts'
 import { createBillingDeletionSteps } from '../features/billing/deletion.server.ts'
 import { assertSignupAdmission } from '../features/growth/service.ts'
+import { cacheAlertSender } from '../features/notifications/operations.ts'
 import { createPluginAiWorkflow } from '../features/plugins/extensions.ts'
-import { nodePlugins } from '../plugins.node.gen.ts'
+import nodePlugins from '../plugins.node-server.gen.ts'
 import { createWebAuth } from '../server/auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from '../server/auth-email.ts'
 import type { WebRuntime } from '../server/runtime.ts'
@@ -169,8 +176,16 @@ export async function createNodeWebProcess(
       : { PAYPAL_CLIENT_SECRET: env.PAYPAL_CLIENT_SECRET }),
     ...(env.PAYPAL_WEBHOOK_ID === undefined ? {} : { PAYPAL_WEBHOOK_ID: env.PAYPAL_WEBHOOK_ID }),
   }
+  // 缓存（Valkey）读写连续失败时发运营通知（每类每天一条，不带键名）；计数跨请求在本进程里累计
+  const cacheMonitor = createCacheFailureMonitor()
+  const monitored = (kv: KeyValueStore) =>
+    monitorKeyValueStore(
+      kv,
+      cacheMonitor,
+      cacheAlertSender({ send: (message, options) => eventsQueue.send(message, options) }),
+    )
   const requestRuntime = (requestMeta: RequestMetadata): WebRuntime => {
-    const authCache = cache.kv('auth')
+    const authCache = monitored(cache.kv('auth'))
     const createAuth = (database: Database, secondaryCache: KeyValueStore = authCache) =>
       createWebAuth(config, database, {
         cache: secondaryCache,
@@ -183,8 +198,10 @@ export async function createNodeWebProcess(
           resolveLocale: userLocaleByEmail(database),
         }),
         ...(storage?.shareCards && {
-          cleanupShareCards: createShareCardInvalidator(storage.shareCards, cache.kv('settings'))
-            .cleanupWorkspaceShareCards,
+          cleanupShareCards: createShareCardInvalidator(
+            storage.shareCards,
+            monitored(cache.kv('settings')),
+          ).cleanupWorkspaceShareCards,
         }),
         deletionSteps: createBillingDeletionSteps(config, database, authCache),
         onUserSignedUp: createSignUpRecorder({
@@ -211,7 +228,7 @@ export async function createNodeWebProcess(
       config,
       db,
       publicDb: db,
-      cache: cache.kv('settings'),
+      cache: monitored(cache.kv('settings')),
       rateLimiter: cache.rateLimiter,
       requestMeta,
       observability: observer,

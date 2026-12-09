@@ -13,6 +13,8 @@ import { Link } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale } from '../../paraglide/runtime.js'
+import { templateConfig } from '../../server/template-config.ts'
+import { pricingPackExpiry, pricingPacksCopy } from '../billing/expiry-copy.ts'
 import { Bone } from '../shared/bone.tsx'
 import {
   type BillingInterval,
@@ -70,17 +72,7 @@ export function PricingFacts({ packExpiry }: { packExpiry: number | null }) {
       title: m.pricing_page_fact_monthly_title(),
       desc: m.pricing_page_fact_monthly_desc(),
     },
-    packExpiry === null
-      ? {
-          icon: Package,
-          title: m.pricing_page_fact_pack_title(),
-          desc: m.pricing_page_fact_pack_desc(),
-        }
-      : {
-          icon: Package,
-          title: m.pricing_page_fact_pack_title_expiry(),
-          desc: m.pricing_page_fact_pack_desc_expiry({ count: packExpiry }),
-        },
+    { icon: Package, ...pricingPacksCopy(packExpiry) },
     {
       icon: Plus,
       title: m.pricing_page_fact_stack_title(),
@@ -197,11 +189,7 @@ export function PricingGroups({
               <GroupHeading
                 id="pricing-packs"
                 title={m.pricing_page_packs()}
-                desc={
-                  packExpiry === null
-                    ? m.pricing_page_packs_desc()
-                    : m.pricing_page_packs_desc_expiry()
-                }
+                desc={pricingPacksCopy(packExpiry).group}
               />
             </div>
             <ul className={cn('grid gap-3', !both && 'sm:grid-cols-2 lg:grid-cols-3')}>
@@ -356,9 +344,7 @@ function PackRow({ plan }: { plan: PricingPlan }) {
         <h3 className="font-semibold text-subtitle">{plan.name}</h3>
         <p className="text-caption text-muted-foreground">
           {m.pricing_page_pack_credits({ count: credits(plan.credits) })} ·{' '}
-          {plan.creditExpiryDays === null
-            ? m.pricing_page_pack_permanent()
-            : m.pricing_page_pack_expiry({ count: plan.creditExpiryDays })}
+          {pricingPackExpiry(plan.creditExpiryDays)}
         </p>
       </div>
       <span className="font-semibold text-title">
@@ -453,7 +439,12 @@ export function PricingError({ onRetry }: { onRetry(): void }) {
 
 export function PricingFaq() {
   const questions = [
-    { q: m.pricing_page_faq_1_q(), a: m.pricing_page_faq_1_a(), open: true },
+    {
+      q: m.pricing_page_faq_1_q(),
+      // 订阅积分批次在当月（年付按月）结束后再留 subscriptionCreditGraceHours 小时
+      a: m.pricing_page_faq_1_a({ hours: templateConfig.billing.subscriptionCreditGraceHours }),
+      open: true,
+    },
     { q: m.pricing_page_faq_2_q(), a: m.pricing_page_faq_2_a(), open: true },
     { q: m.pricing_page_faq_3_q(), a: m.pricing_page_faq_3_a(), open: false },
     { q: m.pricing_page_faq_4_q(), a: m.pricing_page_faq_4_a(), open: false },

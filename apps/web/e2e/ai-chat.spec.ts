@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { newId } from '@saas/shared'
+import templateConfig from '../../../template.config.ts'
 import {
   newConversation,
   removeModel,
@@ -9,9 +10,11 @@ import {
   slugOf,
   uiStream,
 } from './chat-fixtures.ts'
-import { fixtureDb, login, register, simulateClientIp } from './fixtures.ts'
+import { message as copy, fixtureDb, login, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
+
+test.skip(!templateConfig.ai.text.enabled, 'AI text chat is disabled')
 
 // 对话列表与对话页（tasks.md 3.1）。本地没有真实模型：发送消息时拦截 POST /api/ai/chat，
 // 返回模拟的 UI message 流或错误码；停止接口（p3-chat-edge 实现）同样在测试中拦截。
@@ -219,9 +222,9 @@ test('chat page picks a model, streams replies, stops and explains errors', asyn
 
     // 2. 错误码显示为可读提示
     for (const [status, code, text, billing] of [
-      [503, 'AI_PROVIDER_NOT_CONFIGURED', 'AI replies are not set up on this server yet.', 0],
-      [402, 'INSUFFICIENT_CREDITS', 'Not enough credits for this message.', 1],
-      [429, 'RATE_LIMITED', 'Too many messages.', 0],
+      [503, 'AI_PROVIDER_NOT_CONFIGURED', copy('chat_error_ai_provider_not_configured'), 0],
+      [402, 'INSUFFICIENT_CREDITS', copy('chat_error_insufficient_credits'), 1],
+      [429, 'RATE_LIMITED', copy('chat_error_rate_limited'), 0],
     ] as const) {
       await page.route('**/api/ai/chat', (route) =>
         route.fulfill({ status, json: { error: { code, message: code } } }),
@@ -248,7 +251,7 @@ test('chat page picks a model, streams replies, stops and explains errors', asyn
     )
     await message.fill('Trigger the credits dialog')
     await page.getByRole('button', { name: 'Send' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Insufficient credits' })
+    const dialog = page.getByRole('dialog', { name: copy('billing_credit_guide_title') })
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('30 credits')
     await expect(dialog).toContainText('10 credits')
