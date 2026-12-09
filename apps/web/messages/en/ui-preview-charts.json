@@ -41,6 +41,8 @@
   "ui_preview_charts_generations_empty": "No generations in this period",
   "ui_preview_charts_day": "day",
   "ui_preview_charts_week": "week",
+  "ui_preview_charts_partial_week_one": "Partial week ({days} day)",
+  "ui_preview_charts_partial_week_other": "Partial week ({days} days)",
   "ui_preview_charts_funnel": "From sign-up to payment",
   "ui_preview_charts_funnel_signed_up": "Signed up",
   "ui_preview_charts_funnel_created": "Created their first work",

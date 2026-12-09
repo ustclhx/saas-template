@@ -28,6 +28,8 @@
   "admin_dashboard_overage_model": "{model}：{amount}",
   "admin_dashboard_day": "天",
   "admin_dashboard_week": "周",
+  "admin_dashboard_partial_week_one": "不满一周（含 {days} 天）",
+  "admin_dashboard_partial_week_other": "不满一周（含 {days} 天）",
   "admin_dashboard_registrations_alt": "近 {days} 天每{bucket}新注册人数，共 {total} 人。",
   "admin_dashboard_registrations_empty": "这段时间还没有注册",
   "admin_dashboard_revenue_title": "收入（已扣退款）",

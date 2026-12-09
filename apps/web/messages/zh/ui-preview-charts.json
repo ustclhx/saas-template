@@ -41,6 +41,8 @@
   "ui_preview_charts_generations_empty": "这段时间还没有生成记录",
   "ui_preview_charts_day": "天",
   "ui_preview_charts_week": "周",
+  "ui_preview_charts_partial_week_one": "不满一周（含 {days} 天）",
+  "ui_preview_charts_partial_week_other": "不满一周（含 {days} 天）",
   "ui_preview_charts_funnel": "从注册到付款",
   "ui_preview_charts_funnel_signed_up": "注册",
   "ui_preview_charts_funnel_created": "做出第一个作品",

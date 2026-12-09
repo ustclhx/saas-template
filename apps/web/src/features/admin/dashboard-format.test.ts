@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { m } from '../../paraglide-admin/messages.js'
-import type { DashboardBucket } from './dashboard.server.ts'
+import { type DashboardBucket, groupDays } from './dashboard.server.ts'
 import {
   axisFormatter,
   bucketTitle,
@@ -13,6 +13,8 @@ import {
 const bucket = (patch: Partial<DashboardBucket>): DashboardBucket => ({
   start: '2026-12-07',
   end: '2026-12-07',
+  days: 1,
+  partial: false,
   registrations: 0,
   revenueOneTime: {},
   revenueSubscription: {},
@@ -110,5 +112,15 @@ describe('axisFormatter', () => {
     expect(axisFormatter('en')(250)).toBe('250')
     expect(axisFormatter('en', 'USD')(1_500)).toBe('$1.5K')
     expect(axisFormatter('en', 'USD')(-20)).toBe('−$20')
+  })
+})
+
+describe('groupDays', () => {
+  it('按周时首尾截断的周只含区间内的天（据此标不完整），按天每天一组', () => {
+    // 2026-09-10（周四）到 2026-12-09（周三）：首周 4 天、末周 3 天，中间整周 7 天
+    const weeks = groupDays('2026-09-10', '2026-12-09', 'week')
+    expect(weeks.map((days) => days.length)).toEqual([4, ...Array(12).fill(7), 3])
+    expect(weeks.at(-1)).toEqual(['2026-12-07', '2026-12-08', '2026-12-09'])
+    expect(groupDays('2026-12-03', '2026-12-09', 'day')).toHaveLength(7)
   })
 })

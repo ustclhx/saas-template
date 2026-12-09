@@ -28,6 +28,8 @@
   "admin_dashboard_overage_model": "{model}: {amount}",
   "admin_dashboard_day": "day",
   "admin_dashboard_week": "week",
+  "admin_dashboard_partial_week_one": "Partial week ({days} day)",
+  "admin_dashboard_partial_week_other": "Partial week ({days} days)",
   "admin_dashboard_registrations_alt": "Sign-ups per {bucket} over the last {days} days, {total} in total.",
   "admin_dashboard_registrations_empty": "No sign-ups in this period yet",
   "admin_dashboard_revenue_title": "Revenue (after refunds)",

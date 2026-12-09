@@ -115,13 +115,20 @@ function ChartsDemo({ days }: { readonly days: readonly Day[] }) {
   })
   const at = (date: string) => new Date(`${date}T00:00:00Z`)
 
-  // 7 / 30 天按天；90 天按 ISO 周合并（首尾不满 7 天的周照实际起止显示）
+  // 7 / 30 天按天；90 天按 ISO 周合并（首尾不满 7 天的周照实际起止显示，画浅一档并在提示里写明含几天）
+  const plural = new Intl.PluralRules(locale)
   const buckets =
     range === '90'
       ? bucketByWeek(current, (day) => day.date).map((week) => ({
           tick: shortDate.format(at(week.start)),
           title: `${shortDate.format(at(week.start))} – ${shortDate.format(at(week.end))}`,
           days: week.items,
+          ...(week.days < 7 && {
+            partialNote:
+              plural.select(week.days) === 'one'
+                ? m.ui_preview_charts_partial_week_one({ days: week.days })
+                : m.ui_preview_charts_partial_week_other({ days: week.days }),
+          }),
         }))
       : current.map((day) => ({
           tick: shortDate.format(at(day.date)),
@@ -129,7 +136,7 @@ function ChartsDemo({ days }: { readonly days: readonly Day[] }) {
           days: [day],
         }))
   const points = (pick: (group: readonly Day[]) => number[]): ChartPoint[] =>
-    buckets.map((bucket) => ({ tick: bucket.tick, title: bucket.title, values: pick(bucket.days) }))
+    buckets.map(({ days, ...bucket }) => ({ ...bucket, values: pick(days) }))
   const bucket = range === '90' ? m.ui_preview_charts_week() : m.ui_preview_charts_day()
 
   const signups = sum(current, 'signups')

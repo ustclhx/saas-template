@@ -50,6 +50,10 @@ export interface DashboardBucket {
   /** 桶的首尾 UTC 日（含），90 天时为自然周在区间内的部分 */
   start: string
   end: string
+  /** 桶覆盖的天数：按天为 1，按周为 1–7 */
+  days: number
+  /** 按周时不满 7 天（区间首尾截断的周）为 true，图表画浅一档并在提示里说明；按天恒为 false */
+  partial: boolean
   registrations: number
   revenueOneTime: Money
   revenueSubscription: Money
@@ -110,6 +114,19 @@ const daysBetween = (from: string, to: string) =>
   Array.from({ length: (Date.parse(to) - Date.parse(from)) / DAY_MS + 1 }, (_, index) =>
     addDays(from, index),
   )
+
+/**
+ * 区间内的天按桶分组：按天每天一组；按周按自然周（周一至周日）合并，首尾不满 7 天的周只取区间内的天
+ */
+export function groupDays(from: string, end: string, bucket: 'day' | 'week'): string[][] {
+  const groups: string[][] = []
+  for (const day of daysBetween(from, end)) {
+    const last = groups.at(-1)
+    if (bucket === 'week' && last?.[0] && weekStart(last[0]) === weekStart(day)) last.push(day)
+    else groups.push([day])
+  }
+  return groups
+}
 
 function addMoney(target: Money, source: Money, sign = 1) {
   for (const [currency, amount] of Object.entries(source))
@@ -174,14 +191,8 @@ export async function readAdminDashboard(
   const current = pickRows(from, end)
   const previous = pickRows(previousFrom, addDays(from, -1))
 
-  // 90 天按自然周（周一至周日）合并，首尾不满 7 天的周只取区间内的天
   const bucket = range === 90 ? 'week' : 'day'
-  const groups: string[][] = []
-  for (const day of daysBetween(from, end)) {
-    const last = groups.at(-1)
-    if (bucket === 'week' && last?.[0] && weekStart(last[0]) === weekStart(day)) last.push(day)
-    else groups.push([day])
-  }
+  const groups = groupDays(from, end, bucket)
   const bucketRows = groups.map((days) =>
     days.map((day) => byDay.get(day)).filter((row): row is MetricsDaily => Boolean(row)),
   )
@@ -198,6 +209,8 @@ export async function readAdminDashboard(
     return {
       start: days[0] ?? from,
       end: days.at(-1) ?? end,
+      days: days.length,
+      partial: bucket === 'week' && days.length < 7,
       registrations: sum(group, (row) => row.registrations),
       revenueOneTime: group.reduce((total, row) => addMoney(total, row.revenueOneTime), {}),
       revenueSubscription: group.reduce(
