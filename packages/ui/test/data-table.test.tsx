@@ -681,11 +681,16 @@ describe('DataTable 窄屏卡片', () => {
 describe('DataTable 窄屏排序', () => {
   const sortLabels = {
     ...labels,
-    sort: { label: 'Sort by', placeholder: 'Default order', ascending: 'Asc', descending: 'Desc' },
+    sort: {
+      label: 'sort-label',
+      placeholder: 'sort-default',
+      ascending: 'sort-asc',
+      descending: 'sort-desc',
+    },
   }
   const sortable: DataTableColumn<Person>[] = [
-    { id: 'name', header: 'Name', sortKey: 'name', cell: (row) => row.name },
-    { id: 'role', header: 'Role', sortKey: 'role', cell: (row) => row.role },
+    { id: 'name', header: 'column-name', sortKey: 'name', cell: (row) => row.name },
+    { id: 'role', header: 'column-role', sortKey: 'role', cell: (row) => row.role },
   ]
   function Harness({ changes }: { changes: DataTableSort[] }) {
     const [sort, setSort] = useState<DataTableSort | null>(null)
@@ -711,21 +716,21 @@ describe('DataTable 窄屏排序', () => {
   it('卡片上方选排序列与方向，与表头排序同一个 sort；没有排序时方向按钮不可用', async () => {
     const changes: DataTableSort[] = []
     render(<Harness changes={changes} />)
-    const direction = screen.getByRole('button', { name: 'Desc' })
+    const direction = screen.getByRole('button', { name: sortLabels.sort.descending })
     expect((direction as HTMLButtonElement).disabled).toBe(true)
-    const column = screen.getByRole('combobox', { name: 'Sort by' })
-    expect(column.textContent).toContain('Default order')
+    const column = screen.getByRole('combobox', { name: sortLabels.sort.label })
+    expect(column.textContent).toContain(sortLabels.sort.placeholder)
     column.focus()
     fireEvent.keyDown(column, { key: 'Enter' })
-    fireEvent.click(await screen.findByRole('option', { name: 'Role' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'column-role' }))
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
     expect(changes).toEqual([{ key: 'role', direction: 'desc' }])
-    fireEvent.click(screen.getByRole('button', { name: 'Desc' }))
+    fireEvent.click(screen.getByRole('button', { name: sortLabels.sort.descending }))
     expect(changes.at(-1)).toEqual({ key: 'role', direction: 'asc' })
-    expect(screen.getByRole('button', { name: 'Asc' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: sortLabels.sort.ascending })).toBeTruthy()
     // 表头排序同步显示
-    expect(screen.getByRole('columnheader', { name: /Role/ }).getAttribute('aria-sort')).toBe(
-      'ascending',
-    )
+    expect(
+      screen.getByRole('columnheader', { name: /column-role/ }).getAttribute('aria-sort'),
+    ).toBe('ascending')
   })
 })
