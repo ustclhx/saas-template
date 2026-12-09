@@ -15,11 +15,9 @@
       "Generation failed": 1
     },
     "apps/web/e2e/admin-audit-metrics.spec.ts": {
-      "Audit log": 3,
       "Next": 1
     },
     "apps/web/e2e/admin-billing.spec.ts": {
-      "Billing administration": 3,
       "Refund reviews": 2,
       "Reject refund": 2,
       "Review note": 2
@@ -35,8 +33,7 @@
       "Revoke batch": 2,
       "Revoke the remaining credits?": 1,
       "Subscriptions": 1,
-      "Webhook events": 1,
-      "Workspace ID": 1
+      "Webhook events": 1
     },
     "apps/web/e2e/admin-model-params.spec.ts": {
       "Choose an option": 1,

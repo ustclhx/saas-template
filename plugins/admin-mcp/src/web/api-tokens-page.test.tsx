@@ -24,7 +24,11 @@ vi.mock('@tanstack/react-router', () => ({ useRouter: () => ({ invalidate: api.i
 // 生成器会把应用名改成项目名；期望的 MCP 服务名由这里的名称推导，不写死
 const APP_NAME = vi.hoisted(() => 'MyApp')
 vi.mock('@web/server/template-config.ts', () => ({
-  templateConfig: { app: { name: APP_NAME }, plugins: { 'admin-mcp': {} } },
+  templateConfig: {
+    app: { name: APP_NAME },
+    admin: { timeZone: 'UTC' },
+    plugins: { 'admin-mcp': {} },
+  },
 }))
 
 const now = new Date('2026-11-25T00:00:00Z')

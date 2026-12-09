@@ -38,6 +38,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from './select.tsx'
  * `onSortChange` 交给调用方写进地址参数（如 `sort=paidAt.desc`，见 parse / formatDataTableSort）并由服务端排序；
  * 同一列再点切换升降序，换列从降序开始。`toolbarActions` 放在筛选行右侧（如「导出表格」）。列声明
  * `hideOnMobile` 时窄于 md 的屏幕隐藏该列（编号等次要列）。表头不换行，列多时整表横向滚动。
+ *
+ * 窄屏卡片（设计师 2026-12-09）：传 `mobileCard` 时窄于 md 的屏幕不显示表格，每行换成调用方给的卡片（通常是
+ * `DataTableCard` 两行摘要、整张可点开详情），不再横向滑动；行选择只在表格里出现。
  */
 
 const features = tableFeatures({ rowPaginationFeature })
@@ -110,6 +113,17 @@ export interface DataTableLabels {
   readonly resetFilters: string
   readonly filters: string
   readonly pagination: string
+  /** 窄屏卡片上方的排序控件（表头被卡片取代时用）；不传则窄屏没有排序入口 */
+  readonly sort?: DataTableSortLabels
+}
+
+export interface DataTableSortLabels {
+  /** 排序列选择框的标签，如「排序」 */
+  readonly label: string
+  /** 没有指定排序（服务端默认顺序）时选择框的占位文字 */
+  readonly placeholder: string
+  readonly ascending: string
+  readonly descending: string
 }
 
 export interface DataTableSelectionLabels<TRow> {
@@ -161,6 +175,8 @@ export interface DataTableProps<TRow extends RowData> {
   readonly onRowClick?: (row: TRow) => void
   /** 工具条右侧的额外按钮，如「导出表格」 */
   readonly toolbarActions?: ReactNode
+  /** 窄屏（< md）时每行显示的卡片；传了就不在窄屏显示表格 */
+  readonly mobileCard?: (row: TRow) => ReactNode
   readonly className?: string
 }
 
@@ -281,11 +297,35 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
           </Button>
         </div>
       ) : null}
+      {props.mobileCard && props.onSortChange && labels.sort ? (
+        <MobileSort
+          columns={specs}
+          sort={props.sort ?? null}
+          labels={labels.sort}
+          onSortChange={props.onSortChange}
+        />
+      ) : null}
+      {props.mobileCard ? (
+        <ul
+          aria-label={props.label}
+          data-slot="data-table-cards"
+          className={cn('divide-y rounded-xl border md:hidden', size.type.body)}
+        >
+          {props.rows.length === 0 ? (
+            <li className="h-16 content-center px-3 text-center text-muted-foreground">
+              {labels.empty}
+            </li>
+          ) : (
+            props.rows.map((row) => <li key={getRowId(row)}>{props.mobileCard?.(row)}</li>)
+          )}
+        </ul>
+      ) : null}
       <div
         data-slot="data-table-scroll"
         data-more={moreOnRight ? '' : undefined}
         className={cn(
           'relative min-w-0',
+          props.mobileCard && 'max-md:hidden',
           'data-more:after:pointer-events-none data-more:after:absolute data-more:after:inset-y-px data-more:after:right-px data-more:after:w-10 data-more:after:rounded-r-xl data-more:after:bg-linear-to-r data-more:after:from-transparent data-more:after:to-background',
         )}
       >
@@ -441,6 +481,66 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
   )
 }
 
+/**
+ * 窄屏卡片上方的排序：选择排序列（选项来自声明了 sortKey 的列，用列标题作名称）与方向，和桌面表头排序
+ * 同一个 sort 参数、同一套服务端排序；换列沿用当前方向，没有排序时从降序开始
+ */
+function MobileSort<TRow>(props: {
+  readonly columns: readonly DataTableColumn<TRow>[]
+  readonly sort: DataTableSort | null
+  readonly labels: DataTableSortLabels
+  readonly onSortChange: (sort: DataTableSort) => void
+}) {
+  const id = useId()
+  const options = props.columns.flatMap((spec) =>
+    spec.sortKey && typeof spec.header === 'string'
+      ? [{ value: spec.sortKey, label: spec.header }]
+      : [],
+  )
+  if (!options.length) return null
+  const { sort, labels } = props
+  const current = options.find((option) => option.value === sort?.key)
+  const ascending = sort?.direction === 'asc'
+  const Icon = ascending ? ArrowUp : ArrowDown
+  return (
+    <div data-slot="data-table-mobile-sort" className="flex items-end gap-2 md:hidden">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <Label htmlFor={id}>{labels.label}</Label>
+        <Select
+          value={current?.value ?? ''}
+          onValueChange={(key) => props.onSortChange({ key, direction: sort?.direction ?? 'desc' })}
+        >
+          <SelectTrigger
+            id={id}
+            className="w-full"
+            placeholder={labels.placeholder}
+            valueLabel={current?.label}
+          />
+          <SelectContent>
+            {options.map((option, index) => (
+              <SelectItem key={option.value} index={index} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={!current}
+        onClick={() =>
+          current &&
+          props.onSortChange({ key: current.value, direction: ascending ? 'desc' : 'asc' })
+        }
+      >
+        <Icon aria-hidden="true" className="size-4" />
+        {ascending ? labels.ascending : labels.descending}
+      </Button>
+    </div>
+  )
+}
+
 const INTERACTIVE =
   'a, button, input, select, textarea, label, [role="button"], [role="checkbox"], [role="switch"], [role="combobox"]'
 
@@ -577,6 +677,40 @@ function FilterSelect(props: {
     </Select>
   )
 }
+
+/**
+ * 窄屏卡片的两行摘要：第一行主信息（一行、放不下省略）加右侧数值，第二行时间与状态等。
+ * 根元素是 span，可直接放进整张可点的按钮或链接（`dataTableCardAction` 给它们补交互样式）。
+ */
+export function DataTableCard({
+  primary,
+  trailing,
+  secondary,
+}: {
+  readonly primary: ReactNode
+  readonly trailing?: ReactNode
+  readonly secondary?: ReactNode
+}) {
+  return (
+    <span data-slot="data-table-card" className="grid w-full min-w-0 gap-1 px-3 py-2.5 text-left">
+      <span className="flex min-w-0 items-baseline gap-3">
+        <span className="min-w-0 flex-1 truncate font-medium">{primary}</span>
+        {trailing === undefined ? null : (
+          <span className="shrink-0 whitespace-nowrap">{trailing}</span>
+        )}
+      </span>
+      {secondary === undefined ? null : (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+          {secondary}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** 整张可点的卡片（按钮或链接）的样式：占满一行、悬停与焦点环与表格行一致 */
+export const dataTableCardAction =
+  'block w-full cursor-pointer transition-colors duration-80 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
 
 export interface DetailField {
   readonly label: string

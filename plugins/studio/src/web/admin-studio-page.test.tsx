@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { formatDateTime } from '@web/features/admin/time.ts'
 import { m } from '@web/paraglide-admin/messages.js'
 import { baseLocale, overwriteGetLocale } from '@web/paraglide-admin/runtime.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,7 +76,7 @@ afterEach(cleanup)
 const table = () => screen.getByRole('table', { name: m.studio_admin_table_label() })
 
 describe('AdminStudioPage', () => {
-  it('待审核栏：分栏数量、缩略图走公开地址、UTC 时间与通过操作', async () => {
+  it('待审核栏：分栏数量、缩略图走公开地址、后台时区时间与通过操作', async () => {
     render(<AdminStudioPage data={data([row()])} queue="pending" offset={0} />)
     // TabsItem 为测量宽度会渲染两份文字，按可读名称断言
     for (const name of [
@@ -89,7 +90,8 @@ describe('AdminStudioPage', () => {
       name: m.studio_admin_preview({ title: 'Misty lake' }),
     })
     expect(thumb.querySelector('img')?.getAttribute('src')).toBe(`/media/w/${ID(1)}/2`)
-    expect(within(table()).getByText('2026-11-26 08:40 UTC')).toBeTruthy()
+    // 时间按后台时区（admin.timeZone）显示，不带 UTC 后缀
+    expect(within(table()).getByText(formatDateTime('2026-11-26T08:40:31Z'))).toBeTruthy()
 
     fireEvent.click(within(table()).getByRole('button', { name: m.studio_admin_approve() }))
     await waitFor(() => expect(api.invalidate).toHaveBeenCalled())

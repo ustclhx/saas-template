@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test'
 import { capture, grant, hold } from '@saas/credits'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { actionDb, actor } from './billing-actions-helper.ts'
-import { fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
+import { adminMessage, fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -72,7 +72,9 @@ test('用户封禁后旧会话结账立即被拒绝，解封与自封禁约束�
     await page.getByLabel('Search users').fill(email)
     await page.getByRole('button', { name: 'Apply', exact: true }).click()
     await page.getByRole('link', { name: email, exact: true }).click()
-    await expect(page.getByText('credential', { exact: true })).toBeVisible()
+    await expect(
+      page.getByText(adminMessage('admin_label_login_credential'), { exact: true }),
+    ).toBeVisible()
     await banForm(page, 'Abuse investigation', 'Ban user')
     await expect(page.getByText('User banned.', { exact: true })).toBeVisible()
     expect((await checkout(targetPage, target.slug)).rejected).toBe(true)

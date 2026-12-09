@@ -1,4 +1,4 @@
-import type { DataTablePage } from '@saas/ui'
+import type { DataTablePage, DataTableSort } from '@saas/ui'
 
 /**
  * 后台列表页的分页与筛选参数（add-admin-console tasks.md 1.3）：状态放在路由 search 中，
@@ -11,11 +11,40 @@ export const ADMIN_PAGE_SIZE = 50
 /** 导出表格的行数上限（admin-charts-console 决策 8） */
 export const ADMIN_EXPORT_LIMIT = 10_000
 
-/** 列表排序：时间或金额，地址参数写作 `sort=time.desc`；没有金额的列表按时间排 */
-export const ADMIN_SORTS = ['time.desc', 'time.asc', 'amount.desc', 'amount.asc'] as const
+/**
+ * 列表排序键：`time` 是各列表的主时间列，`amount` 是主金额列；其余是列表上另外的时间、金额列
+ * （付款时间、已退款金额、账期起止）。地址参数写作 `sort=time.desc`；列表没有的键按主时间排。
+ */
+export const ADMIN_SORT_KEYS = ['time', 'amount', 'paid', 'refunded', 'start', 'end'] as const
+export type AdminSortKey = (typeof ADMIN_SORT_KEYS)[number]
+export const ADMIN_SORTS = [
+  'time.desc',
+  'time.asc',
+  'amount.desc',
+  'amount.asc',
+  'paid.desc',
+  'paid.asc',
+  'refunded.desc',
+  'refunded.asc',
+  'start.desc',
+  'start.asc',
+  'end.desc',
+  'end.asc',
+] as const satisfies readonly `${AdminSortKey}.${'desc' | 'asc'}`[]
 export type AdminSort = (typeof ADMIN_SORTS)[number]
 export const isAdminSort = (value: unknown): value is AdminSort =>
   (ADMIN_SORTS as readonly unknown[]).includes(value)
+/** 导出被截断时响应头写明上限，页面据此提示（导出按钮读它） */
+export const EXPORT_TRUNCATED_HEADER = 'X-Export-Truncated'
+
+/** 表头排序状态：未指定时就是服务端默认的「时间从新到旧」 */
+export function adminTableSort(sort: AdminSort | undefined): DataTableSort {
+  const [key, direction] = (sort ?? 'time.desc').split('.') as [AdminSortKey, 'asc' | 'desc']
+  return { key, direction }
+}
+
+/** 点表头后的地址参数（表头的 sortKey 只用 ADMIN_SORT_KEYS 里的键） */
+export const sortOfTable = (sort: DataTableSort) => `${sort.key}.${sort.direction}` as AdminSort
 export const ADMIN_MAX_OFFSET = 100_000
 const MAX_FILTER_LENGTH = 200
 

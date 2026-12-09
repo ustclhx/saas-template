@@ -8,6 +8,7 @@ import {
   fixtureDb,
   grantStepUp,
   hydrated,
+  openRefundDetails,
   register,
   simulateClientIp,
 } from './fixtures.ts'
@@ -15,7 +16,7 @@ import { stubTurnstile } from './turnstile.ts'
 
 test('billing administration hides data from unauthenticated visitors', async ({ page }) => {
   await page.goto('/admin/billing')
-  await expect(page.getByRole('heading', { name: 'Billing administration' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: adminMessage('admin_payments') })).toHaveCount(0)
   await page.goto('/admin/billing/refunds')
   await expect(page.getByRole('heading', { name: 'Refund reviews' })).toHaveCount(0)
 })
@@ -73,9 +74,14 @@ test('fresh platform admin can list and reject without payment credentials', asy
     }
     await page.goto('/admin/billing/refunds')
     await hydrated(page)
-    const card = page.getByRole('article', { name: `Refund ${id}` })
-    await expect(card).toContainText('Requested: $5.00')
-    await expect(card).toContainText('Original credits: 100 · Remaining credits: 60')
+    // 列表一行一条申请：付款人与退款金额在表格里，审核与金额、积分明细在详情面板里
+    await expect(page.getByRole('row').filter({ hasText: email })).toContainText('$5.00')
+    const panel = await openRefundDetails(page, email)
+    await expect(panel).toContainText(`${adminMessage('admin_requested')}$5.00`)
+    await expect(panel).toContainText(`${adminMessage('admin_original_credits')}100`)
+    await expect(panel).toContainText(`${adminMessage('admin_remaining_credits')}60`)
+    await expect(panel).toContainText(id)
+    const card = panel.getByRole('article', { name: `Refund ${id}` })
     await expect
       .poll(async () => {
         await card.getByLabel('Review note').fill('')
@@ -94,16 +100,16 @@ test('fresh platform admin can list and reject without payment credentials', asy
       reason: 'Fixture refund request',
     })
     await page.goto('/admin/billing')
-    await expect(page.getByRole('heading', { name: 'Billing administration' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: adminMessage('admin_payments') })).toBeVisible()
     await expect(
       page
         .getByRole('row')
-        .filter({ hasText: workspace.id })
+        .filter({ hasText: email })
         .getByRole('cell', { name: '$12.34', exact: true }),
     ).toBeVisible()
     await sql`update "user" set role='user' where id=${account.id}`
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Billing administration' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: adminMessage('admin_payments') })).toHaveCount(0)
   } finally {
     // 夹具套餐与价格默认 active，购买与退款记录仍引用它们不能删除；停用后不再进入公开价格目录。
     await sql`update plan_price set active=false where id=${price}`

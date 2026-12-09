@@ -29,8 +29,8 @@ test('管理员查询审计分页', async ({ page }) => {
     await page.goto(
       `/admin/audit?actor=${account.id}&workspaceId=${account.id}&action=${action}&from=2003-01-01&to=2003-01-01`,
     )
-    await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible()
-    const audit = page.getByRole('table', { name: 'Audit log' })
+    await expect(page.getByRole('heading', { name: adminMessage('admin_audit_log') })).toBeVisible()
+    const audit = page.getByRole('table', { name: adminMessage('admin_audit_log') })
     await expect(audit.locator('tbody tr')).toHaveCount(50)
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await expect(audit.locator('tbody tr')).toHaveCount(1)
@@ -47,7 +47,9 @@ test('非管理员无法打开审计页和旧指标页', async ({ page }) => {
     await page.goto(path)
     await expect(
       page.getByRole('heading', {
-        name: path.endsWith('audit') ? 'Audit log' : adminMessage('admin_overview'),
+        name: path.endsWith('audit')
+          ? adminMessage('admin_audit_log')
+          : adminMessage('admin_overview'),
       }),
     ).toHaveCount(0)
   }

@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
   Button,
   DataTable,
+  DataTableCard,
   type DataTableColumn,
   Input,
   Textarea,
@@ -17,15 +18,19 @@ import {
 import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { adjustCredits, getAdminCredits } from '../../features/admin/credits.functions.ts'
+import { creditBatchStatusLabel, creditSourceLabel } from '../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
   filtersToSearch,
   offsetOfPage,
 } from '../../features/admin/list.ts'
+import { IdCell } from '../../features/admin/list-cells.tsx'
 import { isStepUpCancelled } from '../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../features/admin/step-up/step-up-provider.tsx'
+import { dateTimeInputToIso } from '../../features/admin/time.ts'
 import {
+  AdminLabelBadge,
   AdminPage,
   adminTableLabels,
   Field,
@@ -106,8 +111,11 @@ function Credits() {
   }
   // DataTable 按函数调用渲染单元格（tasks 4.2），每次渲染新建列不会重新挂载行内按钮，确认框关闭后焦点回到按钮
   const columns: DataTableColumn<CreditBatch>[] = [
-    { id: 'id', header: m.admin_batch(), cell: (row) => row.id },
-    { id: 'source', header: m.admin_source(), cell: (row) => row.source },
+    {
+      id: 'source',
+      header: m.admin_source(),
+      cell: (row) => <AdminLabelBadge label={creditSourceLabel(row.source)} />,
+    },
     {
       id: 'amount',
       header: m.admin_amount_remaining(),
@@ -118,26 +126,58 @@ function Credits() {
       header: m.admin_expiration(),
       cell: (row) => (row.expiresAt ? formatDateTime(row.expiresAt) : m.admin_never()),
     },
-    { id: 'status', header: m.admin_status(), cell: (row) => row.status },
+    {
+      id: 'status',
+      header: m.admin_status(),
+      cell: (row) => <AdminLabelBadge label={creditBatchStatusLabel(row.status)} />,
+    },
     {
       id: 'revoke',
       header: m.admin_revoke_remaining(),
-      cell: (row) => (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={busy || Boolean(pending) || !reason.trim() || row.status !== 'active'}
-          onClick={() => {
-            setRevokeTarget(row)
-            setRevokeOpen(true)
-          }}
-        >
-          {m.admin_revoke_batch()}
-        </Button>
-      ),
+      cell: (row) => revokeButton(row),
+    },
+    {
+      id: 'id',
+      header: m.admin_batch(),
+      hideOnMobile: true,
+      cell: (row) => <IdCell ids={[row.id]} />,
     },
   ]
+  // 手机上每个批次一张两行卡片，不用横滑：来源与数量、到期时间与状态，撤销按钮在第二行（设计师 2026-12-09）
+  function mobileCard(row: CreditBatch) {
+    return (
+      <span className="flex items-center gap-2 pr-3">
+        <DataTableCard
+          primary={creditSourceLabel(row.source).text}
+          trailing={`${row.amount} / ${row.remaining}`}
+          secondary={
+            <>
+              {row.expiresAt ? formatDateTime(row.expiresAt) : m.admin_never()}
+              <AdminLabelBadge label={creditBatchStatusLabel(row.status)} />
+            </>
+          }
+        />
+        {revokeButton(row)}
+      </span>
+    )
+  }
+  // 按函数调用渲染（不当作组件类型），每次渲染不重新挂载，确认框关闭后焦点回到按钮
+  function revokeButton(row: CreditBatch) {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={busy || Boolean(pending) || !reason.trim() || row.status !== 'active'}
+        onClick={() => {
+          setRevokeTarget(row)
+          setRevokeOpen(true)
+        }}
+      >
+        {m.admin_revoke_batch()}
+      </Button>
+    )
+  }
   return (
     <AdminPage
       title={m.admin_credit_adjustments()}
@@ -226,7 +266,7 @@ function Credits() {
                     adjustmentId,
                     workspaceId: search.workspaceId,
                     amount: Number(amount),
-                    expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
+                    expiresAt: dateTimeInputToIso(expiresAt),
                     reason,
                   })
               }}
@@ -245,6 +285,7 @@ function Credits() {
         rows={data.rows}
         getRowId={(row) => row.id}
         columns={columns}
+        mobileCard={mobileCard}
         page={adminListPage(search.offset, data)}
         filters={[{ id: 'workspaceId', label: m.admin_workspace_id() }]}
         filterValues={{ workspaceId: search.workspaceId }}

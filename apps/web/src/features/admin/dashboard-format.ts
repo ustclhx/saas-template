@@ -1,6 +1,7 @@
 import { m } from '../../paraglide-admin/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 import type { AdminDashboard, DashboardBucket, Money } from './dashboard.server.ts'
+import { adminTimeParts } from './time.ts'
 
 // 后台概况的格式化纯函数：不读数据库、不渲染，供 dashboard-view.tsx 与单测共用。
 
@@ -107,23 +108,18 @@ export function axisFormatter(locale: string, currency?: string) {
   return (value: number) => minusSign(format.format(value))
 }
 
-/** 后台时区里的日期（中文「12 月 9 日」，英文「Dec 9」）与「HH:mm」 */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * 后台时区里的日期（中文「12 月 9 日」，英文「Dec 9」）与「HH:mm」；时区换算与列表时间同一个函数
+ * （time.ts 的 adminTimeParts）
+ */
 function zonedParts(date: Date, timeZone: string, locale: string) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    })
-      .formatToParts(date)
-      .map((part) => [part.type, part.value]),
-  )
-  const month = new Intl.DateTimeFormat('en-US', { timeZone, month: 'numeric' }).format(date)
+  const parts = adminTimeParts(date, timeZone)
+  const month = Number(parts.month)
+  const day = Number(parts.day)
   return {
-    date: locale === 'zh' ? `${month} 月 ${parts.day} 日` : `${parts.month} ${parts.day}`,
+    date: locale === 'zh' ? `${month} 月 ${day} 日` : `${MONTHS[month - 1]} ${day}`,
     time: `${parts.hour}:${parts.minute}`,
   }
 }

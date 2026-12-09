@@ -1,6 +1,7 @@
 import { Button, Checkbox, DataTable, Label } from '@saas/ui'
 import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
+import { planTypeLabel } from '../../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
@@ -9,7 +10,12 @@ import {
 } from '../../../features/admin/list.ts'
 import { isStepUpCancelled } from '../../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../../features/admin/step-up/step-up-provider.tsx'
-import { AdminPage, adminTableLabels, panelClass } from '../../../features/admin/ui.tsx'
+import {
+  AdminLabelBadge,
+  AdminPage,
+  adminTableLabels,
+  panelClass,
+} from '../../../features/admin/ui.tsx'
 import {
   getAdminPlans,
   saveAdminPlanModels,
@@ -60,7 +66,11 @@ function Plans() {
             ),
           },
           { id: 'name', header: m.admin_name(), cell: (row) => row.name },
-          { id: 'type', header: m.admin_type(), cell: (row) => row.type },
+          {
+            id: 'type',
+            header: m.admin_type(),
+            cell: (row) => <AdminLabelBadge label={planTypeLabel(row.type)} />,
+          },
           {
             id: 'active',
             header: m.admin_status(),

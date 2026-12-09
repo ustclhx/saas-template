@@ -39,6 +39,7 @@ import {
   StepUpRescueBanner,
   StepUpVerifiedChip,
 } from '../../features/admin/step-up/step-up-provider.tsx'
+import { applyAdminReferenceTime } from '../../features/admin/time.ts'
 import { ADMIN_UNAVAILABLE } from '../../features/admin/unavailable.ts'
 import { signOut as signOutClient } from '../../features/auth/auth-client.ts'
 import { useSignedInHint } from '../../features/i18n/signed-in.ts'
@@ -58,7 +59,7 @@ export const Route = createFileRoute('/admin')({
       throw new Error(ADMIN_UNAVAILABLE)
     })
     const { bootAdminLayout } = await import('../../features/admin/layout-boot.ts')
-    return { admin, title: bootAdminLayout(admin.locale) }
+    return { admin, title: bootAdminLayout(admin.locale, admin.now) }
   },
   // 顶部验证状态、救援警示与导航计数；读取失败时降级为不显示，不影响后台页面
   // loader 不在 TanStack 默认的按路由拆包范围内：导航计数经 import() 加载，避免插件 server fn 进入所有页面的入口包
@@ -78,6 +79,7 @@ function AdminLayout() {
   const { admin } = Route.useRouteContext()
   // 水合时路由上下文来自服务端，不一定重新执行 beforeLoad：渲染前再设置一次（相同时不做事）
   applyAdminLocale(admin.locale)
+  applyAdminReferenceTime(admin.now)
   useAdminDocumentLang()
   const isLoading = useRouterState({ select: (state) => state.isLoading })
   const pathname = useLocation({ select: (location) => location.pathname })

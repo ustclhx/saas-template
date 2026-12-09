@@ -25,7 +25,14 @@ import {
 } from '@saas/db'
 import { eq } from 'drizzle-orm'
 import { actionDb, actor, offlineProviderTransport } from './billing-actions-helper.ts'
-import { adminMessage, message, openAdminTab, register, simulateClientIp } from './fixtures.ts'
+import {
+  adminMessage,
+  message,
+  openAdminTab,
+  openRefundDetails,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -200,7 +207,8 @@ for (const realSubmission of [true, false])
           return { ok: true, status: saved.status }
         })
         await openAdminTab(page, 'admin_nav_orders', 'admin_refund_reviews')
-        const article = page.getByRole('article', { name: `Refund ${request.id}`, exact: true })
+        const panel = await openRefundDetails(page, email)
+        const article = panel.getByRole('article', { name: `Refund ${request.id}`, exact: true })
         await article.getByLabel('Review note').fill('Partial review offline')
         await article.getByLabel('Partial amount (USD cents)').fill('400')
         await article.getByRole('button', { name: 'Approve partial refund' }).click()
@@ -211,12 +219,12 @@ for (const realSubmission of [true, false])
             adminMessage('admin_refund_status_approved'),
           ),
         )
-        // 区分大小写：卡片状态段落里是「Approved」这样的文字，不是状态值 approved
-        const statusLine = article.getByText(adminMessage('admin_status_inline'), { exact: false })
-        await expect(statusLine).toContainText(
-          `${adminMessage('admin_status_inline')} ${adminMessage('admin_refund_status_approved')}`,
-        )
-        await expect(statusLine).not.toContainText(/\bapproved\b/)
+        // 详情里的状态一项正好是「Approved」文字（区分大小写，不是状态值 approved）
+        await expect(
+          panel
+            .getByRole('definition')
+            .filter({ hasText: adminMessage('admin_refund_status_approved') }),
+        ).toHaveText([adminMessage('admin_refund_status_approved')])
         expect(calls).toEqual([
           {
             providerPaymentId: paymentId,

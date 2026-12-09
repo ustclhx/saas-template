@@ -22,6 +22,7 @@ import {
   filtersToSearch,
   offsetOfPage,
 } from '../../features/admin/list.ts'
+import { IdCell } from '../../features/admin/list-cells.tsx'
 import { AdminPage, adminTableLabels, formatDateTime, Panel } from '../../features/admin/ui.tsx'
 import {
   FEEDBACK_REASONS,
@@ -208,8 +209,18 @@ function FeedbackAdmin() {
           rows={data.rows}
           getRowId={(row) => row.id}
           columns={[
-            { id: 'at', header: m.admin_time_utc(), cell: (row) => formatDateTime(row.createdAt) },
-            { id: 'space', header: m.admin_workspace(), cell: (row) => row.workspaceId },
+            {
+              id: 'at',
+              header: m.admin_list_time(),
+              className: 'whitespace-nowrap',
+              cell: (row) => formatDateTime(row.createdAt),
+            },
+            {
+              id: 'space',
+              header: m.admin_workspace(),
+              hideOnMobile: true,
+              cell: (row) => <IdCell ids={[row.workspaceId]} />,
+            },
             { id: 'model', header: m.admin_feedback_model(), cell: (row) => row.modelKey ?? '—' },
             {
               id: 'subject',

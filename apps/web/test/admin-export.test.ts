@@ -2,12 +2,8 @@
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { resolveAdminLocale } from '../src/features/admin/admin-locale.ts'
-import {
-  buildAdminExport,
-  csvCell,
-  EXPORT_TRUNCATED_HEADER,
-} from '../src/features/admin/export.server.ts'
-import { ADMIN_EXPORT_LIMIT } from '../src/features/admin/list.ts'
+import { buildAdminExport, csvCell } from '../src/features/admin/export.server.ts'
+import { ADMIN_EXPORT_LIMIT, EXPORT_TRUNCATED_HEADER } from '../src/features/admin/list.ts'
 import { listAdminUsers } from '../src/features/admin/users.ts'
 import {
   listAdminPayments,
@@ -202,7 +198,8 @@ describe('用户列表与导出', () => {
     )
     expect(response.headers.get(EXPORT_TRUNCATED_HEADER)).toBeNull()
     const text = await response.text()
-    expect(text).toContain(`${formulaId},formula.${fixture}@export.test,'=1+1,2004-01-02 00:00`)
+    // 时间按后台时区（母版 Asia/Shanghai）导出：UTC 零点是北京 08:00
+    expect(text).toContain(`${formulaId},formula.${fixture}@export.test,'=1+1,2004-01-02 08:00`)
     const [audit] = await db.$client<{ meta: unknown }[]>`
       select meta from audit_log where actor_user_id=${adminId} and target_id='users'`
     expect(JSON.stringify(audit?.meta)).not.toContain('=1+1')

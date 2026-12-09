@@ -77,12 +77,12 @@
 
 ## 6. 列表与文字（依赖 1、2、3）
 
-- [ ] 6.1 订单与退款四页、Webhook 事件页：付款人邮箱与时间列，编号进详情，搜索框支持邮箱，时间金额排序，一次性购买默认只看已付成（可切换），工具条「导出表格」（付款、一次性购买）；用户页注册时间排序与导出。
-- [ ] 6.2 人话徽标：新建 `features/admin/labels.ts`，集中把付款类型、订阅状态、退款状态、计费方式、积分来源、操作记录动作与目标类型映射为后台文案并配 Badge 色调；后台所有列表与详情改用它。文案 `messages-admin/{en,zh}/admin-labels.json`。
+- [x] 6.1 订单与退款四页、Webhook 事件页：付款人邮箱与时间列，编号进详情，搜索框支持邮箱，时间金额排序，一次性购买默认只看已付成（可切换），工具条「导出表格」（付款、一次性购买）；用户页注册时间排序与导出。
+- [x] 6.2 人话徽标：新建 `features/admin/labels.ts`，集中把付款类型、订阅状态、退款状态、计费方式、积分来源、操作记录动作与目标类型映射为后台文案并配 Badge 色调；后台所有列表与详情改用它。文案 `messages-admin/{en,zh}/admin-labels.json`。
   一起改：`git grep` 后台里直接渲染枚举值的地方（`one_time`、`per_call`、`refunded`、`admin.mcp.call` 等）全部替换。
-- [ ] 6.3 时间：`template.config.ts` 加 `admin.timeZone`（模板类型与默认值在 packages/config），`formatDateTime` 按 design 决策 9；后台所有 `toISOString()`、`toLocaleString()` 显示改用它（`git grep` 列全）。
+- [x] 6.3 时间：`template.config.ts` 加 `admin.timeZone`（模板类型与默认值在 packages/config），`formatDateTime` 按 design 决策 9；后台所有 `toISOString()`、`toLocaleString()` 显示改用它（`git grep` 列全）。
 - [x] 6.4 指标说明文字（如「Platform overage absorbed」「Paid conversion = …」）改为指标名 + 悬停提示。
-- [ ] 6.5 守卫：在 `scripts/check-ui.mjs`（或新脚本）加检查：`routes/admin/**` 中禁止 `toISOString()` / `toLocaleString()` 用于显示，报错提示改用 `formatDateTime`；存量为 0。
+- [x] 6.5 守卫：在 `scripts/check-ui.mjs`（或新脚本）加检查：`routes/admin/**` 中禁止 `toISOString()` / `toLocaleString()` 用于显示，报错提示改用 `formatDateTime`；存量为 0。
   验收：e2e：邮箱搜索、排序、导出下载；操作记录、付款、积分页看不到裸枚举和 ISO 时间；390 宽用户列表不截列。
 
 ## 7. 模型页（依赖 2、3）

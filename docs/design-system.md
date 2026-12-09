@@ -817,7 +817,7 @@ const copy = pending?.action === 'transfer'
 | 模式 | 组成 | 状态 |
 |---|---|---|
 | 工作台 | 侧边栏（分组由项目注册、可折叠、手机抽屉、底部升级与账户入口），与顶部布局经 `ui.appLayout` 二选一 | 现有（tasks 8.3），见下文 |
-| 后台列表 | `DataTable` + `adminListSearch` / `adminListPage`，筛选改变回第一页；批量操作传 `selection`（复选框列、表头全选本页、「已选 N 项」操作栏，选择状态由调用方持有，文案经 `labels` 传入）；排序在列上声明 `sortKey`，表传 `sort` / `onSortChange`，排序写进地址参数 `sort=<键>.<asc\|desc>`（`parseDataTableSort` / `formatDataTableSort`）由服务端排序，同列再点切换升降序、换列从降序开始；工具条按钮（导出等）传 `toolbarActions`；编号等次要列 `hideOnMobile`（< md 隐藏）；表头不换行，列多时横向滚动。筛选下拉没有「全部」项且未选值时显示占位文字、提交不带该参数 | 现有；行选择 add-media-studio（后台作品审核）；排序、工具条与窄屏列 admin-charts-console |
+| 后台列表 | `DataTable` + `adminListSearch` / `adminListPage`，筛选改变回第一页；批量操作传 `selection`（复选框列、表头全选本页、「已选 N 项」操作栏，选择状态由调用方持有，文案经 `labels` 传入）；排序在列上声明 `sortKey`，表传 `sort` / `onSortChange`，排序写进地址参数 `sort=<键>.<asc\|desc>`（`parseDataTableSort` / `formatDataTableSort`）由服务端排序，同列再点切换升降序、换列从降序开始；工具条按钮（导出等）传 `toolbarActions`；编号等次要列 `hideOnMobile`（< md 隐藏）；表头不换行，列多时横向滚动。后台列表在 < md 传 `mobileCard`，每行换成 `DataTableCard` 两行卡片（第一行邮箱等主信息一行省略加右侧金额，第二行时间与状态徽标），整张卡片打开详情面板（`features/admin/record-details.tsx`）或进入详情页，不横向滑动（设计师 2026-12-09）。筛选下拉没有「全部」项且未选值时显示占位文字、提交不带该参数 | 现有；行选择 add-media-studio（后台作品审核）；排序、工具条与窄屏列 admin-charts-console |
 | 表单 | `useAppForm` + 字段组件，提交按钮 `SubmitButton`，错误用 `FieldErrors` | 现有 |
 | 长文阅读 | `Reader`：安全 Markdown、自动目录、吸顶高亮、阅读进度、打印样式与导出 PDF（`registerPdfExporter` 扩展点），见 §4 | 已提供（tasks 8.4），预览 `/dev/ui#reader` 与整页 `/dev/ui/reader?state=ready\|empty\|loading\|error` |
 | 营销区块 | 数据背书（未配置不渲染）、三步流程、编号产品矩阵、悬浮 AI 入口 | `apps/web/src/features/marketing/sections/`（`Stats`、`Steps`、`ProductMatrix`）与 `ai-entry.tsx`，内容来自 `template.config.ts` 的 `marketing` 段；入口叠在浮动主题切换上方，页脚内容盒距页面底部 136px；`/dev/ui#marketing` 预览 |

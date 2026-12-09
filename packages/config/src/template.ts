@@ -323,8 +323,8 @@ export interface TemplateConfig<L extends string = string> {
      */
     readonly stepUpMinutes: number
     /**
-     * 后台显示时间用的时区（IANA 名称，默认 'Asia/Shanghai'），如 'Asia/Shanghai'。
-     * 指标仍按 UTC 日汇总，概况页脚把截止与更新时刻换算到这个时区（openspec admin-charts-console 决策 9）。
+     * 后台时间显示用的时区（IANA 名称，默认 Asia/Shanghai）：列表、详情与导出表格的时间都按它显示，
+     * 概况页脚的「数据到 …」也按它换算；每日汇总仍按 UTC 日切分（admin-charts-console 决策 9）。
      */
     readonly timeZone: string
   }
@@ -723,6 +723,18 @@ export function resolveSeoLinking(input: SeoLinkingInput | undefined): SeoLinkin
 }
 
 /** 合并用户配置与默认值；数组整体替换，不与默认值合并。 */
+function isTimeZone(value: unknown): value is string {
+  if (typeof value !== 'string' || !value) return false
+  // 新版 Intl 也接受「+01:00」这类固定偏移，但它不随夏令时变化，后台时区只收 IANA 名称
+  if (/^[+-]\d/.test(value)) return false
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function defineTemplateConfig<const L extends string = DefaultLocale>(
   input: TemplateConfigInput<L>,
 ): TemplateConfig<L> {
@@ -795,13 +807,10 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
   const stepUpMinutes = config.admin.stepUpMinutes
   if (!Number.isInteger(stepUpMinutes) || stepUpMinutes < 1 || stepUpMinutes > 60)
     throw new RangeError('template config: admin.stepUpMinutes must be an integer from 1 to 60')
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: config.admin.timeZone })
-  } catch {
+  if (!isTimeZone(config.admin.timeZone))
     throw new RangeError(
       "template config: admin.timeZone must be an IANA time zone such as 'Asia/Shanghai' or 'UTC'",
     )
-  }
   const sessionDays = config.auth.sessionDays
   if (!Number.isInteger(sessionDays) || sessionDays < 1 || sessionDays > 365)
     throw new RangeError('template config: auth.sessionDays must be an integer from 1 to 365')

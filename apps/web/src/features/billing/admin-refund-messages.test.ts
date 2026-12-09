@@ -68,7 +68,7 @@ describe('后台退款页结果提示', () => {
       approved: m.admin_refund_status_approved(),
       rejected: m.admin_refund_status_rejected(),
       refunded: m.admin_refunded(),
-      weird: m.admin_refund_status_unknown(),
+      weird: m.admin_label_unknown(),
     })
   })
 })

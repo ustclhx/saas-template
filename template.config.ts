@@ -43,6 +43,8 @@ export default defineTemplateConfig({
     refundWindowDays: 30, // 可申请退款的付款时间范围；退款需人工审核，默认不主动退
   },
   credits: { enabled: true, dailyEnabled: false },
+  // 后台时间显示的时区（IANA 名称）：列表、详情与导出按它显示；每日汇总仍按 UTC 日切分
+  admin: { timeZone: 'Asia/Shanghai' },
   marketing: {
     enabled: true,
     // 预渲染营销页的首屏关键路径（docs/02-project-structure.md §3）：

@@ -1,13 +1,13 @@
 import { Button, DataTable } from '@saas/ui'
 import { createFileRoute, Link } from '@tanstack/react-router'
+import { modelKindLabel, pricingModeLabel } from '../../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
   filtersToSearch,
   offsetOfPage,
 } from '../../../features/admin/list.ts'
-import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
-import { modelKindLabel, pricingModeLabel } from '../../../features/ai/admin-model-labels.ts'
+import { AdminLabelBadge, AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
 import { getAdminModels } from '../../../features/ai/admin-models.functions.ts'
 import { m } from '../../../paraglide-admin/messages.js'
 
@@ -58,7 +58,7 @@ function Models() {
             id: 'kind',
             header: m.admin_type(),
             className: NOWRAP,
-            cell: (row) => modelKindLabel(row.kind),
+            cell: (row) => <AdminLabelBadge label={modelKindLabel(row.kind)} />,
           },
           {
             id: 'provider',
@@ -70,7 +70,7 @@ function Models() {
             id: 'pricing',
             header: m.admin_pricing(),
             className: NOWRAP,
-            cell: (row) => pricingModeLabel(row.pricing.mode),
+            cell: (row) => <AdminLabelBadge label={pricingModeLabel(String(row.pricing.mode))} />,
           },
           { id: 'sort', header: m.admin_sort(), className: NOWRAP, cell: (row) => row.sort },
           {
