@@ -50,7 +50,8 @@ export function AdminPage({
     <section className={cn('grid min-w-0 grid-cols-1 content-start gap-6', className)}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid min-w-0 gap-1">
-          <h2 className="font-semibold text-heading-lg tracking-tight">{title}</h2>
+          {/* 标题可带不含空格的长标识（如模型 key），长词断行（设计规范 §6.2） */}
+          <h2 className="font-semibold text-heading-lg tracking-tight wrap-anywhere">{title}</h2>
           {description ? <p className="text-muted-foreground text-body">{description}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -75,7 +76,7 @@ export function AdminSection({
   return (
     <section className={cn('grid min-w-0 grid-cols-1 gap-3', className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold text-title">{title}</h3>
+        <h3 className="font-semibold text-title wrap-anywhere">{title}</h3>
         {actions}
       </div>
       {children}

@@ -9,7 +9,7 @@ description: 在本模板配置文本、图片或视频模型的参数、定价�
 
 ## 1. 区分模型配置与新 Provider
 
-确认种类、模型 key、provider、服务商真实 `providerModelId`、参数、定价、允许套餐、部署目标和验收环境。运行时模型数据在 `packages/db/src/schema/ai.ts` 的 `ai_model`，后台入口是 `/admin/models`，实现见 `apps/web/src/routes/admin/models.tsx`、`apps/web/src/features/ai/admin-models.functions.ts`。
+确认种类、模型 key、provider、服务商真实 `providerModelId`、参数、定价、允许套餐、部署目标和验收环境。运行时模型数据在 `packages/db/src/schema/ai.ts` 的 `ai_model`，后台入口是 `/admin/models`（列表，新建在 `/admin/models/new`，编辑在 `/admin/models/<id>`），实现见 `apps/web/src/routes/admin/models/`、`apps/web/src/features/ai/admin-model-editor.tsx`、`apps/web/src/features/ai/admin-models.functions.ts`。
 
 已有 Provider 的新模型优先在后台新建/复制，复用现有 schema 编辑器与保存校验；无需改源码或迁移。当前文本入口 `packages/ai/src/text/model.ts` 支持 openai、anthropic、google、deepseek；媒体注册见 `packages/ai/src/media/registry.ts`。OpenAI 兼容服务也可使用管理员配置的 openai 直连入口。核对具体模型的官方协议/参数后再配置，不能把同 Provider 模板视为通用协议。
 

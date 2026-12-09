@@ -751,14 +751,14 @@ const cases: PageCase[] = [
   {
     name: 'admin-fallback-mapping',
     devices: ['mobile', 'desktop'],
-    // 只截主模型这一节：worktree 库里多次运行累积的图片模型会让整页高达十万像素以上，设计师读不出尺寸（收尾 PR 重截）。
+    // 只截主模型这一节（编辑页一页一个模型，节内即编辑卡）。
     // session 在 beforeAll 中写入，用 getter 在用例运行时取
     get section() {
       return `#model-${session.imageModel.id}`
     },
     async open(page) {
       await signIn(page)
-      await page.goto(`/admin/models?kind=image#model-${session.imageModel.id}`)
+      await page.goto(`/admin/models/${session.imageModel.id}`)
       await adminHydrated(page)
       const section = page.locator(`#model-${session.imageModel.id}`)
       await expect(section).toBeVisible()
