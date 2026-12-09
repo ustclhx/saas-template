@@ -147,7 +147,9 @@
     准备大版本时，确定发版提交后在私有仓库手动触发一次：`gh workflow run nightly-mac.yml --repo <私有仓库> -f sha=<发版提交完整 SHA>`
     （Mac 需开机、不休眠，约 40 分钟），两项全绿再打标签；失败时修复后在新的发版提交上重新触发。
     闸门只认公开仓库变量 `NIGHTLY_MAC_REPORTER` 指定的发布者（接口返回的 `creator.login`）、链接指向变量 `NIGHTLY_MAC_REPO` 私有仓库运行的状态，
-    同一项取最新一条；其他人写的同名状态不算，两个变量未设时大版本过不了闸门。
+    同一项取最新一条；其他人写的同名状态不算。
+    Mac 还没装好、公开仓库没设 `NIGHTLY_MAC_REPORTER` 时，大版本不要求这一项，闸门输出与发版运行摘要里会警告「本版未跑 Mac 整套」，
+    发版说明照实写明；设了这个变量之后才强制（只设发布者、没设 `NIGHTLY_MAC_REPO` 时不通过）。
 <!-- template-only:end -->
 
 ## 7. Nightly

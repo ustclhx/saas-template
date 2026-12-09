@@ -217,8 +217,25 @@ test('Mac 状态只认指定发布者与私有仓库运行链接', async (t) => 
     const result = await release({ statuses: { [RELEASE]: [forged, ...macGreen()] } })
     assert.equal(result.ok, true, result.mac?.reason)
   })
-  await t.test('没有配置发布者或私有仓库时不采信任何 Mac 状态', async () => {
-    for (const mac of [undefined, { repo: MAC.repo }, { reporter: MAC.reporter }])
-      assert.equal((await release({ mac })).ok, false)
+  await t.test('只设了发布者、没设私有仓库时不采信任何 Mac 状态', async () => {
+    assert.equal((await release({ mac: { reporter: MAC.reporter } })).ok, false)
+  })
+})
+
+test('Mac 还没装好（没设发布者）时大版本不卡住，只警告；设了之后才强制', async (t) => {
+  for (const mac of [undefined, { repo: MAC.repo }, { reporter: '', repo: '' }])
+    await t.test(JSON.stringify(mac ?? null), async () => {
+      const result = await release({ mac, statuses: {} })
+      assert.equal(result.ok, true, result.reason)
+      assert.equal(result.mac.warning, true)
+      assert.match(result.mac.reason, /本版未跑 Mac 整套/)
+    })
+  await t.test('没设发布者时 Nightly 不完整仍然不通过', async () => {
+    assert.equal((await release({ mac: undefined, jobs: { 1: partial() } })).ok, false)
+  })
+  await t.test('设了发布者而发版提交上没有 Mac 结果：不通过', async () => {
+    const result = await release({ statuses: {} })
+    assert.equal(result.ok, false)
+    assert.equal(result.mac.warning, undefined)
   })
 })

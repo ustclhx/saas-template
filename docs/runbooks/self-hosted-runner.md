@@ -54,7 +54,7 @@ gh secret set STATUS_APP_PRIVATE_KEY --repo "$MAC_REPO" < ~/Downloads/<下载的
 rm ~/Downloads/<下载的私钥>.pem
 ```
 
-5. 在公开仓库登记可信发布者与私有仓库（发版闸门读取）：
+5. 在公开仓库登记可信发布者与私有仓库（发版闸门读取；设了 `NIGHTLY_MAC_REPORTER` 之后大版本才强制要求 Mac 结果，所以等第 7 步试跑通过再设）：
 
 ```bash
 gh variable set NIGHTLY_MAC_REPORTER --repo "$REPO" --body "<App 名的小写短名>[bot]"
@@ -182,7 +182,7 @@ gh run watch --repo "$MAC_REPO" "$(gh run list --repo "$MAC_REPO" -w nightly-mac
 - 两个 e2e job 的「Set up job」里 Runner name 是这台 Mac，「Require a commit already on main」通过；
 - 被测提交上出现两条状态：`gh api repos/$REPO/commits/<被测提交>/statuses --jq '.[] | select(.context|startswith("nightly-mac/")) | {context, state, by: .creator.login}'`，发布者应为 `NIGHTLY_MAC_REPORTER`；
 - 拒绝路径：`gh workflow run nightly-mac.yml --repo "$MAC_REPO" -f sha=<一个不在 main 上的提交>`，`resolve` 应失败，Mac 上不启动任何 job；
-- 闸门能读到：`node scripts/ci/nightly-gate.mjs <被测提交> --version 9.9.0` 的 Mac 一行应为通过（Nightly 一行看当天结果）。
+- 以上都通过后按第 2 步第 5 项设好两个变量，再核对闸门能读到：`node scripts/ci/nightly-gate.mjs <被测提交> --version 9.9.0` 的 Mac 一行应为通过（Nightly 一行看当天结果）。
 
 ## 8. 大版本发版前怎么用
 

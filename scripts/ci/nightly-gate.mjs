@@ -6,8 +6,8 @@
 //    不同运行的结果不拼在一起。找到的第一次完整运行有失败、超时或被取消，闸门失败：先在那次运行上重跑失败项。
 // 2. MINOR 及以上（版本号末位为 0）：发版提交上还要有 Mac 写回的 nightly-mac/e2e-full、nightly-mac/e2e-multi-tenant 都成功。
 //    只认指定发布者（NIGHTLY_MAC_REPORTER，私有仓库写回用的 GitHub App 机器人账号，接口的 creator.login）、
-//    链接指向私有仓库（NIGHTLY_MAC_REPO）运行的状态，同一 context 取其中最新一条；其他人写的同名状态不算，
-//    两个变量未设时不采信任何 Mac 状态。
+//    链接指向私有仓库（NIGHTLY_MAC_REPO）运行的状态，同一 context 取其中最新一条；其他人写的同名状态不算。
+//    没有设置 NIGHTLY_MAC_REPORTER（Mac 还没装好）时不要求这一项，只在输出里警告「本版未跑 Mac 整套」；设置后才强制。
 // 用法：node scripts/ci/nightly-gate.mjs <发版提交> --version <x.y.z>
 //（需要 gh 已登录或 GH_TOKEN，以及含 main 历史的本地仓库）。
 import { execFileSync } from 'node:child_process'
@@ -116,11 +116,18 @@ export async function checkNightly({ sha, api, isAncestor }) {
  * @returns {{ ok: boolean, reason: string }}
  */
 export function checkMac({ sha, statuses, mac }) {
-  if (!mac?.reporter || !mac?.repo)
+  // Mac 还没装好（没登记可信发布者）时不卡发版，只警告；登记之后才强制
+  if (!mac?.reporter)
+    return {
+      ok: true,
+      warning: true,
+      reason:
+        '警告：本版未跑 Mac 整套（公开仓库没有设置 NIGHTLY_MAC_REPORTER，Mac 还没装好；装好后大版本会强制要求，docs/ci.md §6）',
+    }
+  if (!mac.repo)
     return {
       ok: false,
-      reason:
-        '大版本需要 Mac 那一次，但公开仓库没有设置 NIGHTLY_MAC_REPORTER 与 NIGHTLY_MAC_REPO（docs/runbooks/self-hosted-runner.md §2）',
+      reason: '已设置 NIGHTLY_MAC_REPORTER 但没有设置 NIGHTLY_MAC_REPO，无法核验 Mac 结果的来源',
     }
   const trusted = trustedMacStatuses(statuses, mac)
   const state = (suite) => trusted.get(`${MAC_STATUS_PREFIX}${suite}`)
@@ -187,7 +194,10 @@ async function main(argv, env) {
   const variable = (name) => {
     if (env[name] !== undefined) return env[name]
     try {
-      return sh('gh', ['variable', 'get', name, '--repo', repo])
+      return execFileSync('gh', ['variable', 'get', name, '--repo', repo], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim()
     } catch {
       return ''
     }
@@ -198,11 +208,12 @@ async function main(argv, env) {
   const result = await checkRelease({ sha, version, api: ghApi(repo), isAncestor, mac })
   for (const line of result.skipped) console.log(`不完整，跳过：${line}`)
   console.log(`Nightly：${result.reason}${result.run ? `（${result.run}）` : ''}`)
-  console.log(
-    result.mac
-      ? `Mac（${version} 是大版本）：${result.mac.reason}`
-      : `Mac：${version} 是补丁版本，不需要`,
-  )
+  const macLine = result.mac
+    ? `Mac（${version} 是大版本）：${result.mac.reason}`
+    : `Mac：${version} 是补丁版本，不需要`
+  console.log(macLine)
+  // 在 Actions 里同时标成警告注释，发版运行的摘要页能直接看到
+  if (result.mac?.warning && env.GITHUB_ACTIONS) console.log(`::warning::${result.mac.reason}`)
   console.log(result.ok ? '发版闸门通过' : '发版闸门未通过')
   if (!result.ok) process.exitCode = 1
 }
