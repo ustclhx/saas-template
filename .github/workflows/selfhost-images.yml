@@ -19,7 +19,6 @@ on:
       - 'infra/local/initdb/**'
       - 'scripts/sentry-node-maps.mjs'
       - 'scripts/lib/is-main.mjs'
-      - 'scripts/lib/scope-prefixes.mjs'
       - 'apps/*/scripts/build-node*.mjs'
       - 'apps/web/vite.node.config.ts'
       - 'scripts/plugins/**'

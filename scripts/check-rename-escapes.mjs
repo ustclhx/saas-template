@@ -38,19 +38,26 @@ export function findEscapes(files, scope) {
   return found
 }
 
-/** 仓库内的普通文本文件：已删除、符号链接、目录（子模块）与二进制文件都不读。 */
+/**
+ * 仓库内的普通文本文件：路径上任一级是符号链接（文件或目录，含已跟踪目录被换成链接）都不读，
+ * 与生成器逐层 lstat 的边界相同；已删除、目录（子模块）与二进制文件也跳过。
+ */
 export function readRepoFiles(root, paths) {
   const files = []
   for (const path of paths) {
-    const full = join(root, path)
+    const parts = path.split('/')
     let stat
     try {
-      stat = lstatSync(full)
+      for (let i = 1; i <= parts.length; i++) {
+        stat = lstatSync(join(root, ...parts.slice(0, i)))
+        if (stat.isSymbolicLink()) break
+      }
     } catch (error) {
-      if (error.code === 'ENOENT') continue
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue
       throw error
     }
-    if (!stat.isFile()) continue
+    if (!stat?.isFile()) continue
+    const full = join(root, path)
     const content = readFileSync(full)
     if (!content.includes(0)) files.push([path, content.toString()])
   }

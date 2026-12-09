@@ -65,7 +65,18 @@ test('只读仓库内普通文本文件：不跟随符号链接，跳过二进�
   writeFileSync(join(repo, 'a.ts'), 'ok\n')
   writeFileSync(join(repo, 'bin.dat'), Buffer.from([0, 1, 2]))
   symlinkSync(join(dir, 'outside.txt'), join(repo, 'link.txt'))
-  const files = readRepoFiles(repo, ['a.ts', 'bin.dat', 'link.txt', 'gone.ts'])
+  // 已跟踪目录被换成指向仓库外的链接：git 仍列出旧子路径，不能沿父目录链接读进去
+  mkdirSync(join(dir, 'outside-dir'))
+  writeFileSync(join(dir, 'outside-dir', 'leak.test.ts'), `/@demo${bs}//\n`)
+  symlinkSync(join(dir, 'outside-dir'), join(repo, 'tests'))
+  const files = readRepoFiles(repo, [
+    'a.ts',
+    'bin.dat',
+    'link.txt',
+    'tests/leak.test.ts',
+    'gone.ts',
+    'a.ts/x',
+  ])
   assert.deepEqual(
     files.map(([path]) => path),
     ['a.ts'],
