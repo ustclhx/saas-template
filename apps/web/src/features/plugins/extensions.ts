@@ -44,7 +44,12 @@ export function pluginAdminSections(plugins: readonly WebPluginRegistration[]): 
 export function adminSectionInputs(plugins: readonly WebPluginRegistration[]) {
   return {
     nav: plugins.flatMap(({ id, entry }) =>
-      (entry.adminNav ?? []).map((item) => ({ plugin: id, to: item.to, section: item.section })),
+      (entry.adminNav ?? []).map((item) => ({
+        plugin: id,
+        to: item.to,
+        section: item.section,
+        ...(item.matches && { matches: item.matches }),
+      })),
     ),
     sections: plugins.flatMap(({ id, entry }) =>
       (entry.adminSections ?? []).map((section) => ({ plugin: id, id: section.id })),

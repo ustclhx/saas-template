@@ -187,24 +187,12 @@ export function getAdminSections(labels: Record<string, string> = {}): AdminNavS
   )
 }
 
-/**
- * 标签登记的 matches 与其他标签的地址或 matches 相同的冲突：同一地址会被两个标签认领。
- * 单测对启用的插件逐项核对；运行时去掉冲突的那条 matches，保住真实地址的高亮。
- */
-export function adminTabConflicts(sections: readonly AdminNavSection[]): string[] {
-  const owners = new Map<string, string>()
-  for (const section of sections) for (const tab of section.tabs) owners.set(tab.to, tab.to)
-  const problems: string[] = []
-  for (const section of sections)
-    for (const tab of section.tabs)
-      for (const prefix of tab.matches ?? []) {
-        const owner = owners.get(prefix)
-        if (owner) problems.push(`${tab.to} 的 matches「${prefix}」与 ${owner} 冲突`)
-        else owners.set(prefix, tab.to)
-      }
-  return problems
+/** 核心栏目全部标签的地址（计费等开关关闭的标签也算），供 matches 冲突检查（@saas/config/admin-sections） */
+export function coreAdminAddresses(): string[] {
+  return coreSections().flatMap((section) => section.tabs.map((tab) => tab.to as string))
 }
 
+/** 运行时保护：去掉与其他标签地址或 matches 冲突的 matches（检查与单测读插件原始登记报出冲突） */
 function withoutConflictingMatches(sections: AdminNavSection[]): AdminNavSection[] {
   const taken = new Set(sections.flatMap((section) => section.tabs.map((tab) => tab.to as string)))
   return sections.map((section) => ({

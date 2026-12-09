@@ -29,6 +29,8 @@ export interface AdminSectionUse {
   /** 菜单地址，用于报错定位 */
   readonly to: string
   readonly section: string
+  /** 菜单登记的详情页路径前缀 */
+  readonly matches?: readonly string[]
 }
 
 export interface AdminSectionDeclaration {
@@ -70,5 +72,31 @@ export function adminSectionProblems(input: {
           : `：改用核心栏目（${ADMIN_CORE_SECTIONS.filter((id) => id !== 'overview').join('、')}），或先在 adminSections 声明该栏目`),
     )
   }
+  return problems
+}
+
+/**
+ * 菜单登记的 matches 冲突（读插件原始登记，不是运行时过滤后的导航）：与核心后台地址、其他菜单的地址或
+ * 其他 matches 相同时，同一地址会被两个标签认领。运行时会丢掉冲突的那条 matches 保住真实地址的高亮，
+ * 所以只能在检查里报出来。core 为核心后台页面地址。
+ */
+export function adminMatchProblems(input: {
+  readonly core: readonly string[]
+  readonly nav: readonly AdminSectionUse[]
+}): string[] {
+  const owners = new Map<string, string>()
+  for (const address of input.core) owners.set(address, `核心后台地址 ${address}`)
+  for (const { plugin, to } of input.nav)
+    if (!owners.has(to)) owners.set(to, `插件 ${plugin} 的后台菜单 ${to}`)
+  const problems: string[] = []
+  for (const { plugin, to, matches } of input.nav)
+    for (const prefix of matches ?? []) {
+      const owner = owners.get(prefix)
+      if (owner)
+        problems.push(
+          `插件 ${plugin} 的后台菜单 ${to} 登记的 matches「${prefix}」与${owner}冲突：同一地址会被两个标签认领，去掉这条 matches 或改成只属于本菜单的路径前缀`,
+        )
+      else owners.set(prefix, `插件 ${plugin} 的后台菜单 ${to} 登记的 matches`)
+    }
   return problems
 }

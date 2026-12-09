@@ -1,7 +1,7 @@
-import { readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { PLUGIN_ADMIN_MESSAGES_DIR, pluginsForTarget, resolvePlugins } from '@saas/config'
-import { adminSectionProblems } from '@saas/config/admin-sections'
+import { adminMatchProblems, adminSectionProblems } from '@saas/config/admin-sections'
 import * as ts from 'typescript/unstable/ast'
 import { parseFiles } from './check-deps.mjs'
 import { isMain } from './lib/is-main.mjs'
@@ -77,7 +77,7 @@ function pluginClassOwners(loaded) {
 const literal = (node) =>
   node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null
 
-/** 读 web 入口里 adminNav 的 section / to 与 adminSections 的 id（按语法树，只认字面量） */
+/** 读 web 入口里 adminNav 的 section / to / matches 与 adminSections 的 id（按语法树，只认字面量） */
 function readAdminSections(source) {
   const found = { nav: [], sections: [], dynamic: [] }
   const visit = (node) => {
@@ -100,8 +100,21 @@ function readAdminSections(source) {
         const key = nav ? 'section' : 'id'
         const value = literal(props.get(key))
         if (value === null) found.dynamic.push(`${node.name.text}.${key}`)
-        else if (nav) found.nav.push({ to: literal(props.get('to')) ?? '?', section: value })
-        else found.sections.push(value)
+        else if (nav) {
+          const item = { to: literal(props.get('to')) ?? '?', section: value }
+          const matches = props.get('matches')
+          if (matches && !ts.isArrayLiteralExpression(matches))
+            found.dynamic.push('adminNav.matches')
+          else if (matches) {
+            item.matches = []
+            for (const prefix of matches.elements) {
+              const text = literal(prefix)
+              if (text === null) found.dynamic.push('adminNav.matches')
+              else item.matches.push(text)
+            }
+          }
+          found.nav.push(item)
+        } else found.sections.push(value)
       }
       return
     }
@@ -109,6 +122,20 @@ function readAdminSections(source) {
   }
   visit(source)
   return found
+}
+
+/** 核心后台页面地址（apps/web/src/routes/admin 的文件路由，不含带参数的详情页） */
+function coreAdminAddresses(root) {
+  const dir = join(root, 'apps/web/src/routes/admin')
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return []
+  const addresses = new Set()
+  for (const file of readdirSync(dir, { recursive: true })) {
+    if (!/\.tsx?$/.test(file) || file.includes('$')) continue
+    const segments = file.replace(/\.tsx?$/, '').split(/[/.]/)
+    if (['index', 'route'].includes(segments.at(-1))) segments.pop()
+    addresses.add(['/admin', ...segments].join('/'))
+  }
+  return [...addresses]
 }
 
 /** 启用插件的后台菜单栏目（admin-charts-console 决策 6）：与 web 扩展单测同一规则 */
@@ -136,7 +163,11 @@ function checkAdminSections(root, included) {
         `plugins/${manifest.id}/${web}: ${field} 须写字符串字面量，插件检查才能核对栏目`,
       )
   }
-  return [...problems, ...adminSectionProblems({ nav, sections })]
+  return [
+    ...problems,
+    ...adminSectionProblems({ nav, sections }),
+    ...adminMatchProblems({ core: coreAdminAddresses(root), nav }),
+  ]
 }
 
 export async function checkPlugins(root = REPO_ROOT) {

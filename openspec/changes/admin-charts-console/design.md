@@ -122,7 +122,7 @@ interface WebPluginModule { adminNav?; adminSections?: readonly AdminSectionDecl
 
 菜单名写文案键而不是函数（第 5 批 5.4）：插件 `web.ts` 经 `plugins.gen.ts` 进公开页的脚本，导入后台文案会把它和后台语言运行时带进首页；浏览器端按键取字又要把全部后台文案打进后台包。所以由 `getAdminViewer` 在服务端按后台语言把键换成文字（`navLabels`），切换后台语言会整页刷新、随之重取。栏目入口是它的第一个标签，栏目徽标是各标签 `count` 之和，不另设 `to` 与 `count`。
 
-`group` 字段删除（**BREAKING**），`section` 只收核心栏目与已登记的插件栏目，写旧分组名时类型检查报错，`scripts/check-plugins.mjs`（与 web 扩展单测同一规则，`@saas/config/admin-sections`）报出对应新栏目；插件自建栏目不能与核心栏目或其他插件同名。`matches` 登记不在列表地址之下的详情页路径前缀，与其他标签的地址或 matches 相同时不生效（同长时真实地址优先）。docs/plugins.md 写对照：people→users、billing→orders、ai→models、operations→developer 或 audit。studio 声明栏目 `review` 并提供待处理两项：作品待审核（pending + hidden，进待审核标签）、投诉待处理（有未处理举报的作品数，进被举报标签）。admin-mcp 把 API 令牌、待本人确认挂到 `developer`，并提供待处理「待本人确认」。
+`group` 字段删除（**BREAKING**），`section` 只收核心栏目与已登记的插件栏目，写旧分组名时类型检查报错，`scripts/check-plugins.mjs`（与 web 扩展单测同一规则，`@saas/config/admin-sections`）报出对应新栏目；插件自建栏目不能与核心栏目或其他插件同名。`matches` 登记不在列表地址之下的详情页路径前缀，与核心后台页面、其他标签的地址或 matches 相同时插件检查与导航单测按插件原始登记报错（写明插件、别名与冲突对象），运行时该条不生效（同长时真实地址优先）。docs/plugins.md 写对照：people→users、billing→orders、ai→models、operations→developer 或 audit。studio 声明栏目 `review` 并提供待处理两项：作品待审核（pending + hidden，进待审核标签）、投诉待处理（有未处理举报的作品数，进被举报标签）。admin-mcp 把 API 令牌、待本人确认挂到 `developer`，并提供待处理「待本人确认」。
 
 ### 7. 图表组件不依赖 Tailwind
 

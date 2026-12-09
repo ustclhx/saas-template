@@ -1,7 +1,11 @@
+import { adminMatchProblems } from '@saas/config/admin-sections'
 import { describe, expect, it } from 'vitest'
+import webPlugins from '../../plugins.gen.ts'
+import type { WebPluginRegistration } from '../plugins/contract.ts'
+import { adminSectionInputs } from '../plugins/extensions.ts'
 import {
   type AdminNavSection,
-  adminTabConflicts,
+  coreAdminAddresses,
   findAdminSection,
   getAdminSections,
 } from './nav.ts'
@@ -63,15 +67,41 @@ describe('后台导航按地址找栏目与标签', () => {
       { id: 'models', label: 'm', order: 50, tabs: [{ to: '/admin/models', label: 'm' }] },
     ]
     expect(findAdminSection(withAlias, '/admin/models')?.section.id).toBe('models')
-    expect(adminTabConflicts(withAlias)).toEqual([
-      '/admin/users 的 matches「/admin/models」与 /admin/models 冲突',
-    ])
   })
 
-  it('实际导航：没有登记冲突，也没有重复的栏目 id', () => {
-    const real = getAdminSections()
-    expect(adminTabConflicts(real)).toEqual([])
-    const ids = real.map((section) => section.id)
+  it('启用插件的原始登记：matches 不与核心地址、其他菜单或其他 matches 冲突；栏目 id 不重复', () => {
+    expect(
+      adminMatchProblems({ core: coreAdminAddresses(), nav: adminSectionInputs(webPlugins).nav }),
+    ).toEqual([])
+    const ids = getAdminSections().map((section) => section.id)
     expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('插件登记冲突的 matches：检查报出插件、别名与冲突对象，导航仍按真实地址高亮', () => {
+    // 与 admin-mcp 同样的登记形状，故意把 API 令牌菜单挂到用户栏目并认领模型页地址
+    const plugins: WebPluginRegistration[] = [
+      ...webPlugins,
+      {
+        id: 'conflict-fixture',
+        entry: {
+          adminNav: [
+            {
+              section: 'users',
+              to: '/admin/api-tokens',
+              label: 'admin_mcp_title',
+              matches: ['/admin/models', '/admin/confirm'],
+            },
+          ],
+        },
+      },
+    ]
+    const problems = adminMatchProblems({
+      core: coreAdminAddresses(),
+      nav: adminSectionInputs(plugins).nav,
+    })
+    expect(problems).toHaveLength(webPlugins.some(({ id }) => id === 'admin-mcp') ? 2 : 1)
+    expect(problems[0]).toContain('插件 conflict-fixture 的后台菜单 /admin/api-tokens')
+    expect(problems[0]).toContain('matches「/admin/models」与核心后台地址 /admin/models冲突')
+    expect(problems.slice(1).join('')).toMatch(/「\/admin\/confirm」与插件 admin-mcp/)
   })
 })
