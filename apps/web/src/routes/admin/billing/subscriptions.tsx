@@ -40,7 +40,7 @@ function List() {
           { id: 'status', header: m.admin_status(), cell: (row) => row.status },
           {
             id: 'amount',
-            header: m.admin_payment_amount(),
+            header: m.admin_subscription_price_per_period(),
             cell: (row) => adminMoney(row.amount, row.currency),
           },
           {

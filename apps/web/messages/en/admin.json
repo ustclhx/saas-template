@@ -224,6 +224,7 @@
   "admin_none_scheduled": "None scheduled",
   "admin_period_start": "Period start",
   "admin_period_end": "Period end",
+  "admin_subscription_price_per_period": "Price / period",
   "admin_replay_unavailable": "Replay unavailable ({error}).",
   "admin_replay_unavailable_reload_to_check_the_saved_record": "Replay unavailable. Reload to check the saved record.",
   "admin_webhook_events": "Webhook events",
