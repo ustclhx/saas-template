@@ -99,6 +99,8 @@ export const minusSign = (text: string) => text.replace(/^-/, '−').replace(/^(
 export function axisFormatter(locale: string, currency?: string) {
   const format = new Intl.NumberFormat(locale, {
     notation: 'compact',
+    // 两个都写明：不同 Node / ICU 版本对紧凑货币写法的默认小数位不同（有的给出「$20.0」）
+    minimumFractionDigits: 0,
     maximumFractionDigits: 1,
     ...(currency && { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }),
   })

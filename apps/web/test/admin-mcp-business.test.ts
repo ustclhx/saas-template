@@ -360,8 +360,8 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
       expect(dashboard.funnel.registered).toBeGreaterThanOrEqual(3)
       expect(dashboard.kpis.paidConversion.value).toBeNull()
     } finally {
+      // 不在这里关连接：createAdminTestDb 按角色复用同一个客户端，afterAll 的收尾还要用
       await migrator.delete(metricsDaily).where(eq(metricsDaily.day, yesterday))
-      await migrator.$client.end()
     }
   })
 
