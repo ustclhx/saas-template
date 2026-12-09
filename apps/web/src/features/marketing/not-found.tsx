@@ -3,6 +3,7 @@ import { Link, useRouter, useRouterState } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
+import { isAdminUnavailable } from '../admin/unavailable.ts'
 import { isAppAreaPath } from '../i18n/app-area.ts'
 import { MarketingShell } from './marketing-shell.tsx'
 
@@ -37,13 +38,15 @@ export function NotFoundPage() {
 /**
  * 兜底错误界面（public-site-availability「兜底错误界面」）：渲染或数据读取发生未处理错误时代替框架默认错误页，
  * 不显示错误详情（可能含内部信息）；错误已由服务端入口记录与上报。重试会重新执行当前路由的 loader。
+ * 后台鉴权读不出数据库时（isAdminUnavailable）改说「暂时连不上」，稍后重试即可。
  */
-export function ErrorPage() {
+export function ErrorPage({ error }: { readonly error?: unknown }) {
   const router = useRouter()
+  const unavailable = isAdminUnavailable(error)
   return (
     <StatusPage
-      title={m.marketing_error_title()}
-      body={m.marketing_error_body()}
+      title={unavailable ? m.marketing_unavailable_title() : m.marketing_error_title()}
+      body={unavailable ? m.marketing_unavailable_body() : m.marketing_error_body()}
       action={
         <Button variant="outline" onClick={() => void router.invalidate()}>
           {m.marketing_error_retry()}

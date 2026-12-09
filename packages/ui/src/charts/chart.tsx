@@ -40,10 +40,20 @@ export interface ChartProps {
   readonly points: readonly ChartPoint[]
   /** 纵轴刻度与默认提示中的数值格式 */
   readonly formatValue: (value: number) => string
+  /**
+   * 纵轴刻度的写法，默认同 formatValue。数值可能很大时传紧凑写法（如「30亿」「3B」）：
+   * 纵轴文字变宽会挤窄坐标区，窄屏上 7 个日期会重叠
+   */
+  readonly formatAxis?: (value: number) => string
   /** 自定义提示内容（标题之下）；默认每个系列一行「系列名 数值」，只有一个系列时只显示数值 */
   readonly tooltip?: (point: ChartPoint) => ReactNode
   /** 图例右侧的附加内容，如「成功率 95.3%」 */
   readonly legendExtra?: ReactNode
+  /**
+   * 是否按空图显示；默认所有值为 0 时为空。柱高画净额、但当天有别的数（如只有退款）时传 false，
+   * 仍可悬停、聚焦看提示
+   */
+  readonly empty?: boolean
   readonly headingLevel?: HeadingLevel
   readonly className?: string
 }
@@ -67,9 +77,13 @@ function classes(...names: readonly (string | false | undefined)[]): string {
   return names.filter(Boolean).join(' ')
 }
 
-/** 横轴显示哪些点的刻度：不超过 5 个，首尾必含、其余均匀分布 */
+/** 每个点都标刻度的最多点数：7 天按天时每根柱下都标日期，间隔均匀 */
+const ALL_TICKS_UP_TO = 7
+
+/** 横轴显示哪些点的刻度：7 个以内全标；更多时不超过 5 个，首尾必含、其余均匀分布 */
 export function tickIndexes(count: number): number[] {
-  if (count <= MAX_TICKS) return Array.from({ length: count }, (_, i) => i)
+  if (count <= Math.max(MAX_TICKS, ALL_TICKS_UP_TO))
+    return Array.from({ length: count }, (_, i) => i)
   const last = count - 1
   return [...new Set([0, 1, 2, 3, 4].map((part) => Math.round((last * part) / 4)))]
 }
@@ -248,7 +262,8 @@ function DefaultTooltip(props: {
 
 function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
   const { points, series, formatValue } = props
-  const empty = points.length === 0 || isEmpty(points)
+  const formatAxis = props.formatAxis ?? formatValue
+  const empty = points.length === 0 || (props.empty ?? isEmpty(points))
   const [active, setActive] = useState<number | null>(null)
   const plotRef = useRef<HTMLDivElement>(null)
   /** 触屏按下时的点，抬手才提交为选中点 */
@@ -350,9 +365,9 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
     >
       <div className="sc-chart">
         <div aria-hidden="true" className="sc-yaxis">
-          <span>{formatValue(max)}</span>
-          <span>{formatValue(max / 2)}</span>
-          <span>{formatValue(0)}</span>
+          <span>{formatAxis(max)}</span>
+          <span>{formatAxis(max / 2)}</span>
+          <span>{formatAxis(0)}</span>
         </div>
         <div className="sc-plot-col">
           {/* biome-ignore lint/a11y/useSemanticElements: 可聚焦的图表区域，方向键逐点查看，没有对应的原生元素 */}

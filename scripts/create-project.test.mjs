@@ -290,6 +290,27 @@ generatorTest('源配置的 ui 未设置 preset 时插入主题并保留其他�
   }
 })
 
+generatorTest('带连字符的项目名：下划线前缀按同一规则改名，从该副本再次生成也能对上', async (t) => {
+  const f = await fixture(t)
+  await f.file('scripts/probe.sql', "where datname ~ '^fixture_wt_'\nFIXTURE_KEY=1\nfixture-web\n")
+  const first = await createProject(
+    { ...f.input, name: 'review-scope', output: join(f.dir, 'review-scope') },
+    f.source,
+  )
+  assert.equal(
+    await readFile(join(first.target, 'scripts/probe.sql'), 'utf8'),
+    "where datname ~ '^review_scope_wt_'\nREVIEW_SCOPE_KEY=1\nreview-scope-web\n",
+  )
+  const second = await createProject(
+    { ...f.input, name: 'second-probe', output: join(f.dir, 'second-probe') },
+    first.target,
+  )
+  assert.equal(
+    await readFile(join(second.target, 'scripts/probe.sql'), 'utf8'),
+    "where datname ~ '^second_probe_wt_'\nSECOND_PROBE_KEY=1\nsecond-probe-web\n",
+  )
+})
+
 generatorTest('从生成副本再次生成仅更新一份主题与分析配置，保留其他 UI 选项', async (t) => {
   const f = await fixture(t)
   const config = await readFile(join(f.source, 'template.config.ts'), 'utf8')

@@ -273,7 +273,8 @@ test('chart tokens outside the chart components fail', () => {
     findings.filter(({ rule }) => rule === 'chart-token').map(({ value }) => value),
     ['--chart-1', '--chart-ramp-2', '--chart-spark'],
   )
-  assert.match(ruleMessage('chart-token', { uiPackage: '@saas/ui' }), /@saas\/ui charts/)
+  const uiPackage = '@saas/ui'
+  assert.ok(ruleMessage('chart-token', { uiPackage }).includes(`${uiPackage} charts`))
 })
 
 test('chart tokens in stylesheets (including brand overrides) and .ts constants fail', (t) => {

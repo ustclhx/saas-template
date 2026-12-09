@@ -1,5 +1,10 @@
 import { themeInitScript } from '@saas/ui'
-import { createRootRoute, Outlet, useRouterState } from '@tanstack/react-router'
+import {
+  createRootRoute,
+  type ErrorComponentProps,
+  Outlet,
+  useRouterState,
+} from '@tanstack/react-router'
 import { getAnnouncement } from '../features/admin/settings-announcement.functions.ts'
 import { ProductAnalytics } from '../features/analytics/analytics.tsx'
 import { analyticsHeadScripts } from '../features/analytics/head.ts'
@@ -71,7 +76,7 @@ export const Route = createRootRoute({
  * 根路由自身出错时（beforeLoad / loader / 渲染）会替换整个 RootComponent，这里补上 HTML 外壳，
  * 仍显示带站点导航的错误界面而不是框架默认错误页（public-site-availability）。
  */
-function RootErrorComponent() {
+function RootErrorComponent({ error }: ErrorComponentProps) {
   const context = useRouterState({
     select: (state) =>
       state.matches[0]?.context as
@@ -84,7 +89,7 @@ function RootErrorComponent() {
       htmlAttributes={context?.htmlAttributes ?? {}}
       lang={context?.documentLang}
     >
-      <RootError />
+      <RootError error={error} />
     </RootDocument>
   )
 }
@@ -94,7 +99,7 @@ function RootComponent() {
   const { htmlAttributes, documentLang } = Route.useRouteContext()
   // 后台侧栏、认证页脚与工作台侧边栏布局自带控件，路由也可用 staticData.floatingControls = false 声明不需要，
   // 避免浮动控件遮挡正文。
-  const hasInlineControls = useRouterState({
+  const inlineControlsRoute = useRouterState({
     select: (state) =>
       state.matches.some(
         (match) =>
@@ -105,8 +110,12 @@ function RootComponent() {
             match.routeId === '/app/$slug' &&
             match.status !== 'notFound' &&
             match.status !== 'error'),
-      ) || /^\/admin(\/|$)/.test(state.location.pathname),
+      ),
   })
+  const adminPage = useRouterState({
+    select: (state) => /^\/admin(\/|$)/.test(state.location.pathname),
+  })
+  const hasInlineControls = inlineControlsRoute || adminPage
   const publicPage = useRouterState({
     select: (state) => !isAppAreaPath(state.location.pathname),
   })
@@ -118,7 +127,7 @@ function RootComponent() {
     >
       <ProductAnalytics />
       <ImpersonationBanner viewer={impersonation} />
-      <AnnouncementBanner initial={announcement} />
+      <AnnouncementBanner initial={announcement} poll={!adminPage} />
       {templateConfig.i18n.enabled && !hasInlineControls && <LanguageControls />}
       <Outlet />
       {/* 语言提示条与首页记住语言：只在公开页、水合后挂载，服务端 HTML 中没有（multilingual-seo 4.2、4.4） */}

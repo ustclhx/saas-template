@@ -96,6 +96,26 @@ export function adminMessage(key: string, locale: 'en' | 'zh' = 'en') {
 }
 
 /**
+ * 后台导航（客户端导航）：点侧栏栏目，再点页内标签。栏目与标签都按后台文案键查找（缺省英文后台）。
+ * 链接名可能带待处理数量，按开头匹配。
+ */
+export async function openAdminTab(page: Page, sectionKey: string, tabKey: string) {
+  const startsWith = (key: string) =>
+    new RegExp(`^${adminMessage(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s*\\d+)?$`)
+  await page
+    .getByRole('navigation', { name: adminMessage('admin_admin_sections'), exact: true })
+    .getByRole('link', { name: startsWith(sectionKey) })
+    .click()
+  await page
+    .getByRole('navigation', {
+      name: adminMessage('admin_nav_tabs').replace('{section}', adminMessage(sectionKey)),
+      exact: true,
+    })
+    .getByRole('link', { name: startsWith(tabKey) })
+    .click()
+}
+
+/**
  * 退款审核页：点开付款人那一行的「详情」面板（编号、金额与审核表单都在面板里），返回面板。
  * 详情按钮的可读名称含付款人邮箱；同一付款人只有一条申请时用这个。
  */
@@ -125,6 +145,31 @@ export function fixtureDb() {
     options: { max: number },
   ) => Database['$client']
   return postgres(env.DATABASE_URL, { max: 1 })
+}
+/**
+ * 让本 worktree 的隔离库拒绝一切新连接并断开现有连接（模拟数据库不可达），返回恢复函数。
+ * 用本地数据库容器的超级用户（infra/local/docker-compose.yml 的 postgres/postgres），可用 E2E_PG_SUPERUSER_URL 覆盖。
+ */
+export async function refuseDatabaseConnections() {
+  if (!env.DATABASE_URL || !new URL(env.DATABASE_URL).pathname.startsWith('/saas_wt_'))
+    throw new Error('Refusing connections requires an isolated worktree DATABASE_URL')
+  const app = new URL(env.DATABASE_URL)
+  const name = app.pathname.slice(1)
+  const admin = new URL(
+    env.E2E_PG_SUPERUSER_URL || 'postgres://postgres:postgres@localhost/postgres',
+  )
+  admin.host = app.host
+  const postgres = require('postgres') as (
+    url: string,
+    options: { max: number },
+  ) => Database['$client']
+  const sql = postgres(admin.toString(), { max: 1 })
+  await sql`alter database ${sql(name)} allow_connections false`
+  await sql`select pg_terminate_backend(pid) from pg_stat_activity where datname = ${name}`
+  return async () => {
+    await sql`alter database ${sql(name)} allow_connections true`
+    await sql.end()
+  }
 }
 /** Paid-period fixture admits members without contacting a payment platform. */
 export async function seedWorkspaceSeats(slug: string) {

@@ -166,10 +166,10 @@ describe('后台积分调整与账务列表', () => {
   })
 
   it.each([
-    ['订阅', listAdminSubscriptions],
-    ['一次性购买', listAdminPurchases],
-    ['付款', listAdminPayments],
-    ['退款审核', listAdminRefunds],
+    ['listAdminSubscriptions', listAdminSubscriptions],
+    ['listAdminPurchases', listAdminPurchases],
+    ['listAdminPayments', listAdminPayments],
+    ['listAdminRefunds', listAdminRefunds],
   ] as const)('%s 按空间筛选发生在服务端分页之前', async (_name, list) => {
     await fixture()
     for (const workspaceId of spaces) {

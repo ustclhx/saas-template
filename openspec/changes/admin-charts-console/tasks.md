@@ -58,20 +58,21 @@
 
 ## 4. 概况页（依赖 1、2、3）
 
-- [ ] 4.1 `routes/admin/index.tsx` 按设计稿 Main（浅）、SiteDark（深）、SiteMobile（手机）、SiteEmpty（新站）重做：时间范围（地址参数 `range`，默认 30）、待处理一排、5 个数字卡（算法进悬停提示）、4 张图、漏斗、留存、页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」（design 决策 9）；付费转化按漏斗口径（已定 1）；去掉 Shortcuts。loader `Promise.allSettled` 取 dashboard 与 pending，失败区块用 `ErrorState` + 重试。不加轮询。
+- [x] 4.1 `routes/admin/index.tsx` 按设计稿 Main（浅）、SiteDark（深）、SiteMobile（手机）、SiteEmpty（新站）重做：时间范围（地址参数 `range`，默认 30）、待处理一排、5 个数字卡（算法进悬停提示）、4 张图、漏斗、留存、页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」（design 决策 9）；付费转化按漏斗口径（已定 1）；去掉 Shortcuts。loader `Promise.allSettled` 取 dashboard 与 pending，失败区块用 `ErrorState` + 重试。不加轮询。
   文案：新文件 `messages-admin/{en,zh}/admin-dashboard.json`。
-- [ ] 4.2 `/admin/metrics` 改为跳转 `/admin`（保留超额按模型分布：放进积分卡片悬停说明或积分图的提示），删掉旧页面内容；`admin-audit-metrics.spec.ts` 相应改写。
+- [x] 4.2 `/admin/metrics` 改为跳转 `/admin`（保留超额按模型分布：放进积分卡片悬停说明或积分图的提示），删掉旧页面内容；`admin-audit-metrics.spec.ts` 相应改写。
   验收：e2e：种子数据下数字与图表与 dashboard 返回一致；7/30/90 切换；90 天悬停显示周起止；空库显示空状态；模拟读取失败时区块报错、侧栏可用、公开首页 200；静置 3 分钟无新请求。截图（浅、深、390、空库）对照设计稿，设计师确认。
+  设计验收：设计师第 2 轮确认重拍的 28 张可以合并（2026-12-09，截图在私有证据库 batch4-overview）。单坐标点：概况的图按范围每天或每周一个点，页面上不会只有一个坐标，单点画法以图表组件测试为证据。
   验收（截图补齐）：截图还须包含 7 天与 90 天两档、中文手机深色、深色下手机点按图表的数值提示、提示框翻到参考线左侧、提示超长文字换行、折线图只有一个点；这些（批 2 看图时未覆盖）到图之前本批不算通过。
 
 ## 5. 导航与手机抽屉（依赖 3）
 
-- [ ] 5.1 `features/admin/nav.ts` 改为 8 栏目表（design 决策 5 表格），`AdminSectionTabs` 由布局渲染；栏目徽标 = 下属 count 之和；全部标签关闭时栏目隐藏。
-- [ ] 5.2 插件契约 **BREAKING**：`AdminNavEntry.group` 删除改 `section`，新增 `adminSections`；studio 声明 `review` 栏目，admin-mcp 挂 `developer`。更新 `docs/plugins.md`（旧分组 → 新栏目对照）。
+- [x] 5.1 `features/admin/nav.ts` 改为 8 栏目表（design 决策 5 表格），`AdminSectionTabs` 由布局渲染；栏目徽标 = 下属 count 之和；全部标签关闭时栏目隐藏。
+- [x] 5.2 插件契约 **BREAKING**：`AdminNavEntry.group` 删除改 `section`，新增 `adminSections`；studio 声明 `review` 栏目，admin-mcp 挂 `developer`。更新 `docs/plugins.md`（旧分组 → 新栏目对照）。
   一起改：`plugins/*/src/web/web.ts`、`extensions.ts` 的 `pluginAdminNav`、`scripts/check-plugins.mjs` 若检查分组名。
-- [ ] 5.3 手机抽屉：`routes/admin/route.tsx` < md 时顶部菜单按钮 + `Sheet`（栏目、后台语言、深浅色、返回应用、登出），点链接关闭并还焦点。
+- [x] 5.3 手机抽屉：`routes/admin/route.tsx` < md 时顶部菜单按钮 + `Sheet`（栏目、后台语言、深浅色、返回应用、登出），点链接关闭并还焦点。
   验收：e2e：桌面侧栏 8 项（启用 studio 与 admin-mcp）；关计费时无「订单与退款」；每个旧地址可打开且对应栏目和标签高亮；390 宽首屏无整块导航，抽屉开合与焦点返回；`touch-targets.spec.ts` 通过；深色截图。
-- [ ] 5.4 首页水合脚本去掉后台文案运行时（**模板发版阻断项**，第 3 批遗留）：第 3 批后后台布局标题（`routes/admin/route.tsx` 的 `head`）、核心后台导航（`features/admin/nav.ts`、`copy.ts`）与插件 `adminNav` 菜单名引用 `paraglide-admin`，它们在不拆分的路由代码里，单语言构建的首页水合闭包比 main 多 1 个文件、约 2.6KB gzip（衍生站首页预算余量约 300 字节）。随 5.1、5.2 改为：插件按文案键登记菜单名（`web.ts` 不再导入 `paraglide-admin`，同时从 `check-admin-copy.mjs` 的临时例外表 `TEMPORARY_SITE_EXCEPTIONS` 删去，例外表清空），后台布局的标题与导航文字只在拆分的后台分包里取。
+- [x] 5.4 首页水合脚本去掉后台文案运行时（**模板发版阻断项**，第 3 批遗留）：第 3 批后后台布局标题（`routes/admin/route.tsx` 的 `head`）、核心后台导航（`features/admin/nav.ts`、`copy.ts`）与插件 `adminNav` 菜单名引用 `paraglide-admin`，它们在不拆分的路由代码里，单语言构建的首页水合闭包比 main 多 1 个文件、约 2.6KB gzip（衍生站首页预算余量约 300 字节）。随 5.1、5.2 改为：插件按文案键登记菜单名（`web.ts` 不再导入 `paraglide-admin`，同时从 `check-admin-copy.mjs` 的临时例外表 `TEMPORARY_SITE_EXCEPTIONS` 删去，例外表清空），后台布局的标题与导航文字只在拆分的后台分包里取。
   验收：单语言构建（MemeWhirl 的 `i18n.enabled:false` 配置）与第 3 批合并前的基点 `ea2ab0a1` 各构建一次（不与当时的 main 比：main 已含第 3 批的增量），首页静态脚本与水合闭包的文件数和 gzip 合计与基点持平（差异只来自分包哈希与 5.4 之前已合并的其他改动，逐项说明，±50 B 以内），水合闭包里没有后台文案运行时；比对记录放私有证据库。未通过时不发模板版本。
 
 ## 6. 列表与文字（依赖 1、2、3）
@@ -80,7 +81,7 @@
 - [x] 6.2 人话徽标：新建 `features/admin/labels.ts`，集中把付款类型、订阅状态、退款状态、计费方式、积分来源、操作记录动作与目标类型映射为后台文案并配 Badge 色调；后台所有列表与详情改用它。文案 `messages-admin/{en,zh}/admin-labels.json`。
   一起改：`git grep` 后台里直接渲染枚举值的地方（`one_time`、`per_call`、`refunded`、`admin.mcp.call` 等）全部替换。
 - [x] 6.3 时间：`template.config.ts` 加 `admin.timeZone`（模板类型与默认值在 packages/config），`formatDateTime` 按 design 决策 9；后台所有 `toISOString()`、`toLocaleString()` 显示改用它（`git grep` 列全）。
-- [ ] 6.4 指标说明文字（如「Platform overage absorbed」「Paid conversion = …」）改为指标名 + 悬停提示。
+- [x] 6.4 指标说明文字（如「Platform overage absorbed」「Paid conversion = …」）改为指标名 + 悬停提示。
 - [x] 6.5 守卫：在 `scripts/check-ui.mjs`（或新脚本）加检查：`routes/admin/**` 中禁止 `toISOString()` / `toLocaleString()` 用于显示，报错提示改用 `formatDateTime`；存量为 0。
   验收：e2e：邮箱搜索、排序、导出下载；操作记录、付款、积分页看不到裸枚举和 ISO 时间；390 宽用户列表不截列。
 

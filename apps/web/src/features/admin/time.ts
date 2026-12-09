@@ -9,6 +9,10 @@ import { templateConfig } from '../../server/template-config.ts'
 type DateInput = Date | string | number | null | undefined
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
+/** 时刻在后台时区里的年月日时分（两位数字的字符串）；概况页页脚等需要别的写法时也从这里换算 */
+export function adminTimeParts(date: Date, timeZone: string = templateConfig.admin.timeZone) {
+  return partsOf(date, timeZone)
+}
 function partsOf(date: Date, timeZone: string) {
   let format = formatters.get(timeZone)
   if (!format) {

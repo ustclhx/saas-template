@@ -113,6 +113,8 @@ interface TooltipProps {
   followCursor?: 'x' | 'y'
   /** Called when the tooltip's internal open state changes (before forceOpen is applied). */
   onOpenChange?: (open: boolean) => void
+  /** Minimum distance (px) kept from the viewport edges when the tooltip is repositioned. Defaults to 0. */
+  collisionPadding?: number
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +149,7 @@ function Tooltip({
   forceOpen,
   onOpenChange: onOpenChangeProp,
   followCursor,
+  collisionPadding,
 }: TooltipProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const open = forceOpen !== undefined ? forceOpen : internalOpen
@@ -213,6 +216,7 @@ function Tooltip({
             <TooltipPrimitive.Content
               side={side}
               sideOffset={sideOffset}
+              {...(collisionPadding !== undefined && { collisionPadding })}
               forceMount
               className={cn('z-[var(--z-tooltip,70)]', contentClassName)}
             >

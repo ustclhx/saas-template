@@ -75,6 +75,9 @@ describe('readAdminDashboard', () => {
     })
     expect(data.series).toHaveLength(7)
     expect(data.series[0]).toMatchObject({ start: '2003-06-23', end: '2003-06-23' })
+    // 退款按原付款类型拆开，收入图先从对应的段扣
+    expect(data.series[1]).toMatchObject({ refundsOneTime: {}, refundsSubscription: { USD: 200 } })
+    expect(data.series[3]).toMatchObject({ refundsOneTime: { GBP: 300 }, refundsSubscription: {} })
     expect(data.kpis.registrations).toEqual({
       value: 7,
       previous: 7,
@@ -124,14 +127,28 @@ describe('readAdminDashboard', () => {
     expect(quarter.kpis.payingUsers.spark.at(-1)).toBe(1)
   })
 
-  it('上期有缺行时上期付费转化为 null，不拿不全的注册数比', async () => {
+  it('上期有缺行时上期付费转化与各项较上期为 null，不拿不全的数比', async () => {
     const sql = createAdminTestDb('migrator').$client
     await sql`delete from metrics_daily where day = '2003-06-20'`
     try {
       const data = await readAdminDashboard(db, { range: 7 }, now)
       expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: null, delta: null })
+      expect(data.kpis.registrations).toMatchObject({ value: 7, previous: 6, delta: null })
+      expect(data.kpis.creditsConsumed.delta).toBeNull()
     } finally {
       await insertDay('2003-06-20')
+    }
+  })
+
+  it('有未补到新版本的旧行时收入不算较上期，注册数照常比较', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    await sql`update metrics_daily set metrics_version = 1 where day = '2003-06-17'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.revenue.delta).toEqual({ EUR: null, GBP: null, USD: null })
+      expect(data.kpis.registrations.delta).toBe(0)
+    } finally {
+      await sql`update metrics_daily set metrics_version = 2 where day = '2003-06-17'`
     }
   })
 
@@ -142,7 +159,10 @@ describe('readAdminDashboard', () => {
       const data = await readAdminDashboard(db, { range: 7 }, now)
       expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: null, delta: null })
       await sql`update metrics_daily set funnel_through = null where day = '2003-06-27'`
-      expect((await readAdminDashboard(db, { range: 7 }, now)).kpis.paidConversion.value).toBeNull()
+      const stale = await readAdminDashboard(db, { range: 7 }, now)
+      expect(stale.kpis.paidConversion.value).toBeNull()
+      // 漏斗后两步与付费转化同一口径：未核实时为缺值
+      expect(stale.funnel).toEqual({ registered: 7, activated: null, paid: null })
     } finally {
       await sql`update metrics_daily set funnel_through = ${now.toISOString()} where day in ('2003-06-18','2003-06-27')`
     }
@@ -194,7 +214,7 @@ describe('readAdminPending', () => {
     id: 'fixture',
     entry,
   })
-  const decl = { label: () => 'x', to: '/admin/audit' as const }
+  const decl = { label: 'admin_pending_refunds' as const, order: 50, to: '/admin/audit' as const }
 
   it('某项计数失败时只该项为 null，不可见的项不出现', async () => {
     const items = await readAdminPending(db, [
@@ -216,6 +236,18 @@ describe('readAdminPending', () => {
       ...(templateConfig.billing.enabled ? [{ id: 'refunds', count: expect.any(Number) }] : []),
       { id: 'ok', count: 3 },
       { id: 'broken', count: null },
+    ])
+  })
+
+  it('按 order 排列（设计稿：退款待审、投诉待处理、作品待审核、待本人确认），与插件注册先后无关', async () => {
+    const items = await readAdminPending(db, [
+      plugin({ adminPending: [{ ...decl, id: 'late', order: 40, count: async () => 0 }] }),
+      plugin({ adminPending: [{ ...decl, id: 'early', order: 20, count: async () => 0 }] }),
+    ])
+    expect(items.map((item) => item.id)).toEqual([
+      ...(templateConfig.billing.enabled ? ['refunds'] : []),
+      'early',
+      'late',
     ])
   })
 

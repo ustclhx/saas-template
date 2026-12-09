@@ -29,7 +29,7 @@ import { AppError, toErrorResponse } from '@saas/shared'
 import { log, withLogContext } from '@saas/shared/log'
 import { createShareCardInvalidator, getFileDownload } from '@saas/storage'
 import { createCloudflareStorage } from '@saas/storage/cloudflare'
-import { createStartHandler, defaultStreamHandler } from '@tanstack/react-start/server'
+import { createStartHandler } from '@tanstack/react-start/server'
 import { APIError } from 'better-auth/api'
 import { gateAdminRequest } from './features/admin/gate.ts'
 import { handleAuthRequest } from './features/admin/impersonation-http.ts'
@@ -56,19 +56,14 @@ import { createQueueAuthEmailSender, userLocaleByEmail } from './server/auth-ema
 import { responseBeforeRuntime } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
 import { captureServerError, instrumentWeb, sentryEnabled } from './server/cloudflare/sentry.ts'
+import { renderPage } from './server/render.ts'
 import { getWebRuntime, type WebRuntime, withWebRuntime } from './server/runtime.ts'
 import { SENTRY_TEST_PATH, sentryTest } from './server/sentry-test.ts'
 import { templateConfig } from './server/template-config.ts'
 
 export * from './plugins.worker.gen.ts'
 
-// Router 的 loader 错误已经转换为 SSR 匹配状态，不会再从 fetch 抛出。
-const startHandler = createStartHandler((context) => {
-  for (const match of context.router.stores.matches.get()) {
-    if (match.status === 'error') captureServerError(match.error)
-  }
-  return defaultStreamHandler(context)
-})
+const startHandler = createStartHandler((context) => renderPage(context, captureServerError))
 
 const worker = instrumentWeb({
   fetch(request, env, ctx) {

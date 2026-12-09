@@ -49,13 +49,35 @@ export const HYDRATION_PATTERNS = [
   { marker: 'DataTable', pattern: /["']?data-slot["']?\s*:\s*[`"']data-table[`"']/ },
 ]
 
-/** 在水合闭包中查找 HYDRATION_PATTERNS */
+/**
+ * 水合闭包中不应出现的后台文案（admin-charts-console 5.4）：后台文案固定中英文、自带语言运行时，
+ * 进了水合闭包会让所有公开页多下载约 2.6KB。按 sourcemap 的源文件判断（生成代码里没有稳定的文字特征）。
+ */
+export const HYDRATION_SOURCES = [
+  { marker: 'paraglide-admin', pattern: /(?:^|\/)paraglide-admin\// },
+]
+
+function mapSources(clientDir, asset) {
+  const mapFile = join(clientDir, `${asset}.map`)
+  if (!existsSync(mapFile)) return []
+  try {
+    const { sources } = JSON.parse(readFileSync(mapFile, 'utf8'))
+    return Array.isArray(sources) ? sources : []
+  } catch {
+    return []
+  }
+}
+
+/** 在水合闭包中查找 HYDRATION_PATTERNS（生成代码）与 HYDRATION_SOURCES（sourcemap 源文件） */
 export function hydrationViolations(clientDir, files) {
   const violations = []
   for (const asset of files) {
     const text = readFileSync(join(clientDir, asset), 'utf8')
     for (const { marker, pattern } of HYDRATION_PATTERNS)
       if (pattern.test(text)) violations.push({ asset, marker })
+    const sources = mapSources(clientDir, asset)
+    for (const { marker, pattern } of HYDRATION_SOURCES)
+      if (sources.some((source) => pattern.test(source))) violations.push({ asset, marker })
   }
   return violations
 }
@@ -328,8 +350,10 @@ if (isMain(import.meta.url)) {
   if (heavy.length > 0) {
     const report = budget === null ? console.warn : console.error
     report(
-      `首页包检查${budget === null ? '警告' : '失败'}：水合闭包（所有页面都会下载）中出现了后台列表代码。` +
-        '路由的 loader 与 pendingComponent 不会按路由拆包：loader 里的重模块改用 import()，骨架组件放在不导入列表页的单独文件',
+      `首页包检查${budget === null ? '警告' : '失败'}：水合闭包（所有页面都会下载）中出现了后台列表代码或后台文案。` +
+        '路由的 beforeLoad、loader、head 与 pendingComponent 不会按路由拆包：loader 里的重模块改用 import()，' +
+        '骨架组件放在不导入列表页的单独文件；后台文案（paraglide-admin）在 beforeLoad 里经 import() 取，head 读 context，' +
+        '带文案的 pendingComponent 用 codeSplitGroupings 单独拆包',
     )
     for (const { asset, marker } of heavy) report(`  - 客户端 ${asset} 含 ${marker}`)
     if (budget !== null) process.exitCode = 1
