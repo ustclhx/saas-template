@@ -138,9 +138,14 @@ P0 实现时必须遵守的约定（setup 脚本依赖它们）：
 
 1. 新子工作区：
    ```
-   orca orchestration worker-start --run <run_id> --task <task_id> --worktree new-child --repo <项目> --name <名称> --base-branch origin/main --agent <claude|codex> [--model <模型 id>] [--effort <档位>] --json
+   orca orchestration worker-start --run <run_id> --task <task_id> --worktree new-child --repo <项目> --name <名称> --base-branch origin/main --agent <claude|codex> [--model <模型 id> [--effort <档位>]] --json
    ```
-   已有工作区用 `--worktree <选择器>`（如 `path:<worktree 路径>`），不带创建参数。首次用 `--spec` 而不是 `--task` 也可以。重试失败的任务时加 `--retry-of <dispatch_id>`，且必须是该任务**最新**一次已结束的 dispatch（用 `orca orchestration dispatch-show --task <task_id>` 查）；之前的 dispatch 若为 `reclaimable`，先 `worker-release`。
+   已有工作区用 `--worktree <选择器>`（如 `path:<worktree 路径>`），不带创建参数。首次用 `--spec` 而不是 `--task` 也可以。`--effort` 只能和 `--model` 一起传。
+   重试失败的任务不能用 `--spec`（会新建任务），要用原任务的 `--task` 加 `--retry-of`：
+   ```
+   orca orchestration worker-start --run <run_id> --task <task_id> --retry-of <dispatch_id> --agent <claude|codex> --json
+   ```
+   `<dispatch_id>` 必须是该任务**最新**一次已结束的 dispatch（用 `orca orchestration dispatch-show --task <task_id>` 查）；不带 `--worktree` 时沿用原 dispatch 的工作区。之前的 dispatch 若为 `reclaimable`，先 `worker-release`。
 2. 给已开的子对话补活：`orca orchestration send --to dispatch:<dispatch_id> --subject <标题> --body <内容>`。
 3. **让用户看到进度**：task spec 中要求 worker 在每个检查点执行
    `orca worktree set --worktree path:<worktree 路径> --workspace-status in-progress|in-review --comment "<一句中文进度>"`，进度显示在工作区卡片上；阻塞时写 `阻塞：<原因>`，开完 PR 后改为 `in-review`。
