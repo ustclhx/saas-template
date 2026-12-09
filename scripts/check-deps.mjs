@@ -71,6 +71,34 @@ function staticString(node) {
   return null
 }
 
+/** 至少一个名字且全部为内联 type 的列表（`{ type A, type B }`）；空列表 `{}` 不算 */
+function allInlineTypes(elements) {
+  return elements.length > 0 && elements.every((element) => element.isTypeOnly)
+}
+
+// import type …，或只有内联类型名字的 import { type A }：构建时整句删除
+function importIsTypeOnly(node) {
+  const clause = node.importClause
+  if (!clause) return false
+  if (clause.isTypeOnly) return true
+  return (
+    !clause.name &&
+    Boolean(clause.namedBindings) &&
+    ts.isNamedImports(clause.namedBindings) &&
+    allInlineTypes(clause.namedBindings.elements)
+  )
+}
+
+// export type … from，或只有内联类型名字的 export { type A } from
+function exportIsTypeOnly(node) {
+  if (node.isTypeOnly) return true
+  return (
+    Boolean(node.exportClause) &&
+    ts.isNamedExports(node.exportClause) &&
+    allInlineTypes(node.exportClause.elements)
+  )
+}
+
 // AST 忽略注释/普通字符串，保留 type import，且支持空白、转义和 import() 第二参数。
 function importsOfSource(source) {
   const imports = []
@@ -80,9 +108,7 @@ function importsOfSource(source) {
     let typeOnly = false
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       specifierNode = node.moduleSpecifier
-      typeOnly = ts.isImportDeclaration(node)
-        ? Boolean(node.importClause?.isTypeOnly)
-        : Boolean(node.isTypeOnly)
+      typeOnly = ts.isImportDeclaration(node) ? importIsTypeOnly(node) : exportIsTypeOnly(node)
     } else if (
       ts.isImportEqualsDeclaration(node) &&
       ts.isExternalModuleReference(node.moduleReference)
@@ -150,6 +176,15 @@ function parseSources(files, read) {
 export function importsOf(text, file = 'source.ts') {
   const path = resolve('/check-deps', file)
   return parseSources({ [path]: text }, importsOfSource).get(path)
+}
+
+/** 批量解析多个文件（键为相对路径），对每个文件的语法树调用 read；其他检查复用 */
+export function parseFiles(texts, read) {
+  const files = Object.fromEntries(
+    Object.entries(texts).map(([file, text]) => [resolve('/check-deps', file), text]),
+  )
+  const parsed = parseSources(files, read)
+  return new Map(Object.keys(texts).map((file) => [file, parsed.get(resolve('/check-deps', file))]))
 }
 
 /** 批量解析多个文件的导入（键为相对路径），一次启动解析器；其他检查复用 */

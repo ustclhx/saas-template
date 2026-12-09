@@ -10,7 +10,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { importsOfFiles } from './check-deps.mjs'
+import * as ts from 'typescript/unstable/ast'
+import { importsOfFiles, parseFiles } from './check-deps.mjs'
 import { isMain } from './lib/is-main.mjs'
 
 const WEB_SRC = 'apps/web/src'
@@ -209,24 +210,98 @@ export function checkImports(root, files = sourceFiles(root), read = defaultRead
 /**
  * 后台路由 `head` 里的文案要显式带后台语言（`m.x({}, { locale: match.context.admin.locale })`）：直接打开后台时，
  * 浏览器水合计算 head 早于后台布局设置浏览器端语言，不带语言会把中文标题换成英文。
+ * 按语法树找出后台文案的导入名（`m`、改名的 `m as copy`、单条文案），逐个检查 head 里的每个文案调用；
+ * `*_COPY` 这类按当前语言取值的对象不能带语言，head 里不许用。
  */
 export function checkAdminHeads(files, read) {
-  const problems = []
-  for (const file of files) {
-    if (TEST_FILE.test(file) || !(ADMIN_ROUTE_FILE.test(file) || PLUGIN_ADMIN_ROUTES.test(file)))
+  const targets = files.filter(
+    (file) =>
+      !TEST_FILE.test(file) && (ADMIN_ROUTE_FILE.test(file) || PLUGIN_ADMIN_ROUTES.test(file)),
+  )
+  const found = parseFiles(
+    Object.fromEntries(targets.map((file) => [file, read(file)])),
+    headProblemsOf,
+  )
+  return targets.flatMap((file) =>
+    (found.get(file) ?? []).map(
+      ({ line, text }) =>
+        `${file}:${line}: 后台路由的 head 里 ${text} 没带后台语言。改成 m.<键>({}, { locale: match.context.admin.locale })，*_COPY 不能在 head 里用`,
+    ),
+  )
+}
+
+function headProblemsOf(source) {
+  // 后台文案的导入名：命名空间式（m、copy）与单条文案函数
+  const namespaces = new Set()
+  const functions = new Set()
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
       continue
-    const source = read(file)
-    for (const match of source.matchAll(/^(\s*)head:/gm)) {
-      const indent = match[1].replace(/^\n/, '')
-      const rest = source.slice(match.index + match[0].length)
-      const end = rest.search(new RegExp(`\\n${indent}(?:[A-Za-z_$][\\w$]*:|\\}\\))`))
-      const body = end === -1 ? rest : rest.slice(0, end)
-      if (/\bm\.\w+\(|_COPY\./.test(body) && !/\blocale\b/.test(body))
-        problems.push(
-          `${file}: 后台路由的 head 用了后台文案却没带语言。改成 head: ({ match }) => ({ meta: [{ title: m.<键>({}, { locale: match.context.admin.locale }) }] })`,
+    if (!ADMIN_IMPORT.test(statement.moduleSpecifier.text)) continue
+    const clause = statement.importClause
+    if (!clause || clause.isTypeOnly) continue
+    if (clause.name) namespaces.add(clause.name.text)
+    const bindings = clause.namedBindings
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text)
+    else if (bindings && ts.isNamedImports(bindings))
+      for (const element of bindings.elements) {
+        if (element.isTypeOnly) continue
+        const imported = (element.propertyName ?? element.name).text
+        ;(imported === 'm' || imported === 'messages' ? namespaces : functions).add(
+          element.name.text,
         )
-    }
+      }
   }
+  const problems = []
+  const report = (node) => {
+    const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
+    problems.push({ line: line + 1, text: node.getText(source).slice(0, 80) })
+  }
+  const hasLocale = (call) => {
+    const options = call.arguments[1]
+    return (
+      Boolean(options) &&
+      ts.isObjectLiteralExpression(options) &&
+      options.properties.some(
+        (property) =>
+          (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+          ts.isIdentifier(property.name) &&
+          property.name.text === 'locale',
+      )
+    )
+  }
+  const isCopyCall = (call) => {
+    const callee = call.expression
+    if (ts.isIdentifier(callee)) return functions.has(callee.text)
+    return (
+      ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      namespaces.has(callee.expression.text)
+    )
+  }
+  const inHead = (node) => {
+    if (ts.isCallExpression(node) && isCopyCall(node) && !hasLocale(node)) report(node)
+    else if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      /_COPY$/.test(node.expression.text)
+    )
+      report(node)
+    node.forEachChild(inHead)
+  }
+  const visit = (node) => {
+    if (
+      (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'head'
+    ) {
+      node.forEachChild(inHead)
+      return
+    }
+    node.forEachChild(visit)
+  }
+  visit(source)
   return problems
 }
 

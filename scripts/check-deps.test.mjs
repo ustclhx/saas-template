@@ -579,3 +579,39 @@ test('plugin imports cannot bypass the web alias by reaching the web app directl
   assert.equal(violations.length, 2)
   assert.ok(violations.every((message) => message.includes('须通过 @web/* 导入 web 核心模块')))
 })
+
+test('只含类型的导入与转发标为 typeOnly，混有运行时名字的照常算', () => {
+  const source = [
+    "import type { A } from './a'",
+    "import { type B } from './b'",
+    "import { type C, type D } from './c'",
+    "export type { E } from './e'",
+    "export { type F } from './f'",
+    "type G = import('./g').G",
+    "import { type H, h } from './h'",
+    "import I, { type J } from './i'",
+    "import {} from './k'",
+    "import * as L from './l'",
+    "export { type M, m } from './m'",
+    "export * from './n'",
+    "import './o'",
+  ].join('\n')
+  assert.deepEqual(
+    importsOf(source).map(({ specifier, typeOnly }) => `${specifier}:${typeOnly}`),
+    [
+      './a:true',
+      './b:true',
+      './c:true',
+      './e:true',
+      './f:true',
+      './g:true',
+      './h:false',
+      './i:false',
+      './k:false',
+      './l:false',
+      './m:false',
+      './n:false',
+      './o:false',
+    ],
+  )
+})
