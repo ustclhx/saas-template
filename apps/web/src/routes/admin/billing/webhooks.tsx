@@ -80,7 +80,9 @@ function Webhooks() {
           {
             id: 'payer',
             header: m.admin_list_payer(),
-            cell: (row) => <PayerCell email={row.payerEmail} workspaceId={row.payerWorkspaceId} />,
+            cell: (row) => (
+              <PayerCell email={row.payerEmail} workspaceId={row.payerWorkspaceId} oneLine />
+            ),
           },
           {
             id: 'time',
@@ -107,7 +109,7 @@ function Webhooks() {
             header: m.admin_replay(),
             // 只有失败的事件能重放，其余行显示「—」（设计师 2026-12-09：不逐行重复说明）
             cell: (row) =>
-              row.status === 'failed' ? <ReplayButton row={row} {...replayProps} /> : '—',
+              row.status === 'failed' ? <ReplayButton row={row} compact {...replayProps} /> : '—',
           },
           {
             id: 'details',
@@ -168,20 +170,28 @@ interface ReplayProps {
   readonly onReplay: (id: string) => void
 }
 
-function ReplayButton({ row, busy, onReplay }: { row: WebhookRow } & ReplayProps) {
+function ReplayButton({
+  row,
+  busy,
+  onReplay,
+  compact,
+}: { row: WebhookRow; compact?: boolean } & ReplayProps) {
+  // 列表里只写「重放」，没配置支付平台时原因放悬停提示；详情面板里写完整原因（设计师 2026-12-09）
+  const reason = row.replayAvailable
+    ? undefined
+    : m.admin_replay_unavailable_provider_not_configured()
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      className="w-fit"
-      disabled={busy || !row.replayAvailable}
-      onClick={() => onReplay(row.id)}
-    >
-      {row.replayAvailable
-        ? m.admin_replay_failed_event()
-        : m.admin_replay_unavailable_provider_not_configured()}
-    </Button>
+    <span title={compact ? reason : undefined} className="inline-block w-fit">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={busy || !row.replayAvailable}
+        onClick={() => onReplay(row.id)}
+      >
+        {compact ? m.admin_replay() : (reason ?? m.admin_replay_failed_event())}
+      </Button>
+    </span>
   )
 }
 function WebhookDetails({

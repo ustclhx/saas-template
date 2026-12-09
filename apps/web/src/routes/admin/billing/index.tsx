@@ -76,7 +76,9 @@ function BillingAdmin() {
           {
             id: 'payer',
             header: m.admin_list_payer(),
-            cell: (row) => <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
+            cell: (row) => (
+              <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} oneLine />
+            ),
           },
           {
             id: 'time',

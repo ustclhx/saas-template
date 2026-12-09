@@ -8,14 +8,29 @@ import { Link } from '@tanstack/react-router'
 export function PayerCell({
   email,
   workspaceId,
+  oneLine,
 }: {
   email: string | null
   workspaceId: string | null
+  /** 列表里一行、放不下省略（悬停看全）；详情面板里完整换行显示 */
+  oneLine?: boolean
 }) {
   const text = email ?? '—'
-  if (!workspaceId) return <span className="break-all">{text}</span>
+  const wrap = oneLine ? 'block max-w-64 truncate' : 'break-all'
+  const title = oneLine ? (email ?? undefined) : undefined
+  if (!workspaceId)
+    return (
+      <span className={wrap} title={title}>
+        {text}
+      </span>
+    )
   return (
-    <Link to="/admin/workspaces/$id" params={{ id: workspaceId }} className="break-all underline">
+    <Link
+      to="/admin/workspaces/$id"
+      params={{ id: workspaceId }}
+      className={`${wrap} underline`}
+      title={title}
+    >
       {text}
     </Link>
   )
