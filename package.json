@@ -19,6 +19,7 @@
     "check:fix": "biome check --write .",
     "check:deps": "node scripts/check-deps.mjs && node scripts/check-media-imports.mjs && node --test scripts/check-deps.test.mjs scripts/check-media-imports.test.mjs",
     "check:singletons": "node scripts/check-singletons.mjs",
+    "check:without-plugins": "node scripts/ci/without-plugins.mjs",
     "billing:seed": "pnpm --filter @saas/billing seed",
     "billing:sync": "pnpm --filter @saas/billing sync",
     "billing:sync-stripe-live": "pnpm --filter @saas/billing sync:stripe-live",

@@ -34,8 +34,10 @@ export type AdminSectionId = 'users' | 'orders' | 'models' | 'settings' | 'audit
  */
 // biome-ignore lint/suspicious/noEmptyInterface: 由插件的 declare module 增补键
 export interface AdminPluginSections {}
-export type AdminPluginSectionId = Exclude<
-  Extract<keyof AdminPluginSections, string>,
+export type AdminPluginSectionId = PluginSectionIds<AdminPluginSections>
+/** 登记表 → 可用的插件栏目 id：排除与核心栏目、概况同名的键（单测用夹具登记表验证，不依赖启用了哪些插件） */
+export type PluginSectionIds<Sections> = Exclude<
+  Extract<keyof Sections, string>,
   AdminSectionId | 'overview'
 >
 

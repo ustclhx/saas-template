@@ -51,6 +51,8 @@
   不重复构建、不需要数据库，模板约 30 个地址实测约 5 秒。`e2e-smoke` 跑的是 `vite dev`，没有生产产物，不放在那里。
   Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），检查脚本会按 `.dev.vars.example` 临时补一份。
   `vite preview` 还读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
+- `build` 最后一步 `pnpm check:without-plugins`：临时改写 `template.config.ts` 去掉全部可选插件，跑 web 类型检查与单元测试（本地约 30 秒），
+  拦住依赖某个插件存在的核心测试；它改写配置，所以必须是该 job 的最后一步，结束后恢复配置并重新生成插件注册文件。
 - `build` 与 `test-packages` 用 Turbo 本地缓存（actions/cache，键含 OS、job、lockfile 与 sha）。
   缓存只在任务输入声明完整时安全：
   - 包内源码按字面相对路径引用包外文件时，必须进入该任务的 `inputs` 或根 `globalDependencies`；
