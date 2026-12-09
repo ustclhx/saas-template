@@ -51,10 +51,9 @@ async function insertPayment(
 
 /**
  * 包一层数据库：整段重算读完当期付款那条查询后先执行 `between`，模拟别的连接在两条查询之间
- * 提交写入。返回包好的数据库与已开始的事务次数。
+ * 提交写入。
  */
-function pauseAfterRevenue(between: (attempt: number) => Promise<void>) {
-  let attempts = 0
+function pauseAfterRevenue(between: () => Promise<void>) {
   const wrapTx = (tx: typeof sql) =>
     new Proxy(tx, {
       apply(target, self, args) {
@@ -62,7 +61,7 @@ function pauseAfterRevenue(between: (attempt: number) => Promise<void>) {
         const text = Array.isArray(args[0]) ? args[0].join('') : ''
         if (!text.includes('from payment where paid_at')) return query
         return Promise.resolve(query).then(async (result) => {
-          await between(attempts)
+          await between()
           return result
         })
       },
@@ -70,14 +69,12 @@ function pauseAfterRevenue(between: (attempt: number) => Promise<void>) {
   const client = new Proxy(sql, {
     get(target, key, receiver) {
       if (key !== 'begin') return Reflect.get(target, key, receiver)
-      return (mode: string, run: (tx: typeof sql) => Promise<unknown>) => {
-        attempts += 1
-        return target.begin(mode, (tx) => run(wrapTx(tx as unknown as typeof sql)))
-      }
+      return (mode: string, run: (tx: typeof sql) => Promise<unknown>) =>
+        target.begin(mode, (tx) => run(wrapTx(tx as unknown as typeof sql)))
     },
   })
   const wrapped = Object.assign(Object.create(db), { $client: client }) as typeof db
-  return { db: wrapped, attempts: () => attempts }
+  return { db: wrapped }
 }
 
 beforeAll(async () => {
@@ -235,22 +232,26 @@ describe('最近 35 天整段重算', { timeout: 60_000 }, () => {
     expect(await row(day)).toMatchObject({ revenue_one_time: { USD: 1000 }, paying_users: 1 })
   })
 
-  it('整段重算与并发写同一行冲突（40001）时整段重新取快照重试一次', async () => {
+  it('整段重算进行中别的连接改窗口里的行：等重算提交后才执行，两边结果都保留', async () => {
     const day = '1997-12-15'
     const summary = '1997-12-16'
     await recomputeRecentFlows(db, summary)
+    await insertPayment(newId(), spaces.buyer, purchases.retry, at(day, 10))
     const other = createDb(env.HYPERDRIVE)
-    const paused = pauseAfterRevenue(async (attempt) => {
-      if (attempt > 1) return
-      // 快照取定后，别的连接改了窗口里的一行并提交了一笔该日付款
-      await other.$client`update metrics_daily set total_users=42 where day=${day}`
-      await insertPayment(newId(), spaces.buyer, purchases.retry, at(day, 10), {
-        client: other.$client,
+    let writer: Promise<unknown> = Promise.resolve()
+    let finishedDuringRecompute = true
+    const paused = pauseAfterRevenue(async () => {
+      let done = false
+      writer = other.$client`update metrics_daily set total_users=42 where day=${day}`.then(() => {
+        done = true
       })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      finishedDuringRecompute = done
     })
     expect(await recomputeRecentFlows(paused.db, summary)).toBe(METRICS_RECOMPUTE_DAYS)
+    await writer
     await other.close()
-    expect(paused.attempts()).toBe(2)
+    expect(finishedDuringRecompute).toBe(false)
     expect(await row(day)).toMatchObject({
       total_users: 42,
       revenue_one_time: { USD: 1000 },
@@ -294,7 +295,7 @@ describe('补缺行与正常汇总同日', { timeout: 60_000 }, () => {
       await gate
     })
     await ready
-    // 补缺行插入时撞上未提交的同日行，等它提交后按冲突只更新新列
+    // 补缺行锁表时等未提交的同日行提交，之后按冲突只更新新列
     const backfill = summarizeDailyMetrics(db, day, { snapshot: false })
     await new Promise((resolve) => setTimeout(resolve, 200))
     commit()
@@ -327,5 +328,32 @@ describe('上期漏斗与媒体完成时间', { timeout: 60_000 }, () => {
     expect(await row(day)).toMatchObject({ media_succeeded: 1 })
     await runMetricsDailyRound(db, '1997-09-03')
     expect(await row('1997-09-03')).toMatchObject({ media_succeeded: 0 })
+  })
+})
+
+// 同一汇总日两轮重叠（重试或手动补跑）：整段重算与漏斗刷新曾互等行锁而死锁（#683 审查第 4 轮）
+describe('同一汇总日两轮重叠', { timeout: 60_000 }, () => {
+  it('两轮完整入口并发都成功，结果与再跑一轮相同', async () => {
+    const day = '1997-12-28'
+    // 先补完历史，三轮之间只剩重算与漏斗，不受每轮 31 天的补历史进度影响
+    while ((await backfillDailyMetrics(db, day)) > 0);
+    const other = createDb(env.HYPERDRIVE)
+    const window = async () =>
+      (
+        await sql`select * from metrics_daily where day > ${'1997-09-01'} and day <= ${day} order by day`
+      ).map(({ computed_at: _, ...rest }) => rest)
+    try {
+      const results = await Promise.allSettled([
+        runMetricsDailyRound(db, day),
+        runMetricsDailyRound(other, day),
+      ])
+      expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled'])
+    } finally {
+      await other.close()
+    }
+    const overlapped = await window()
+    expect(overlapped.find((value) => value.day === day)?.funnel_through).not.toBeNull()
+    await runMetricsDailyRound(db, day)
+    expect(await window()).toEqual(overlapped)
   })
 })

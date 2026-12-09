@@ -141,19 +141,19 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
   return result
 }
 
-/** 可重复读事务与并发写同一行冲突时 PostgreSQL 报 40001，整段重新取快照重试一次 */
-async function retrySerialization<T>(run: () => Promise<T>): Promise<T> {
-  try {
-    return await run()
-  } catch (error) {
-    if ((error as { code?: string }).code !== '40001') throw error
-    return run()
-  }
-}
+/**
+ * 写 metrics_daily 的事务第一条都先锁表（SHARE ROW EXCLUSIVE：与自身互斥，不挡概况页读取）。
+ * 同一汇总日的两轮重叠时（重试、手动补跑），整段重算与漏斗刷新会按不同顺序锁行而死锁
+ * （40P01）；锁表让重叠的轮次串行。LOCK 不取快照，可重复读事务的快照在拿到锁之后的第一条
+ * 查询才定，等锁的一方读到的是另一方已提交的结果，不会再因并发写报 40001。只有这个任务
+ * 写这张表。出处：可重复读与可串行化事务须在任何查询前加锁
+ * https://www.postgresql.org/docs/17/explicit-locking.html （2026-12-09 核对）
+ */
+const lockMetricsDaily = (sql: Sql) => sql`lock table metrics_daily in share row exclusive mode`
 
 /**
  * 汇总一天并覆盖写；重复运行不会累计。订阅为运行时观察到的日末有效状态。整天在一个可重复读
- * 事务里读同一快照，与并发写同日冲突（40001）时重试一次。
+ * 事务里锁表后读同一快照。
  * `snapshot: false` 用于补算没有行的历史天：MRR 与付费空间无法回溯，记为空与 0；
  * INSERT … ON CONFLICT 在正常汇总已先写入该日时只补流量类列与版本号，保留原快照和汇总时间。
  */
@@ -163,9 +163,10 @@ export async function summarizeDailyMetrics(
   options: { snapshot?: boolean } = {},
 ) {
   const snapshot = options.snapshot ?? true
-  return retrySerialization(() =>
-    db.$client.begin('isolation level repeatable read', (sql) => summarizeIn(sql, day, snapshot)),
-  )
+  return db.$client.begin('isolation level repeatable read', async (sql) => {
+    await lockMetricsDaily(sql)
+    return summarizeIn(sql, day, snapshot)
+  })
 }
 
 async function summarizeIn(sql: Sql, day: string, snapshot: boolean, known?: Flows) {
@@ -269,20 +270,20 @@ async function rowsIn(sql: Sql, from: string, to: string) {
  * 在一个可重复读事务里重算区间 [from, to] 的流量类列：先用同一快照读完整段，再一条语句
  * 写回已有行（只写这些列与版本号，不动 MRR、付费空间等快照与原汇总时间，决策 2）；没有行
  * 且在第一个用户注册之后的天按补缺行插入。`snapshotDay` 按正常汇总写全部列，与其余各天共用
- * 同一快照。与并发写冲突（40001）时整段重新取快照重试一次。返回写入的天数。
+ * 同一快照；事务开头锁表，重叠的轮次串行。返回写入的天数。
  */
 async function recomputeFlows(db: Database, fromDay: string, toDay: string, snapshotDay?: string) {
-  return retrySerialization(() =>
-    db.$client.begin('isolation level repeatable read', async (sql) => {
-      const rows = (await rowsIn(sql, fromDay, toDay)).filter(
-        (row) => row.eligible && row.day !== snapshotDay,
-      )
-      const flows = await flowsByDay(sql, fromDay, addDays(toDay, 1))
-      if (snapshotDay) await summarizeIn(sql, snapshotDay, true, flows.get(snapshotDay))
-      const existing = rows.filter((row) => !row.missing)
-      const missing = rows.filter((row) => row.missing)
-      if (existing.length)
-        await sql`
+  return db.$client.begin('isolation level repeatable read', async (sql) => {
+    await lockMetricsDaily(sql)
+    const rows = (await rowsIn(sql, fromDay, toDay)).filter(
+      (row) => row.eligible && row.day !== snapshotDay,
+    )
+    const flows = await flowsByDay(sql, fromDay, addDays(toDay, 1))
+    if (snapshotDay) await summarizeIn(sql, snapshotDay, true, flows.get(snapshotDay))
+    const existing = rows.filter((row) => !row.missing)
+    const missing = rows.filter((row) => row.missing)
+    if (existing.length)
+      await sql`
           update metrics_daily m set media_succeeded = v.media_succeeded, media_failed = v.media_failed,
             revenue_one_time = v.revenue_one_time, revenue_subscription = v.revenue_subscription,
             refunds_one_time = v.refunds_one_time, refunds_subscription = v.refunds_subscription,
@@ -307,10 +308,9 @@ async function recomputeFlows(db: Database, fromDay: string, toDay: string, snap
             revenue_subscription jsonb, refunds_one_time jsonb, refunds_subscription jsonb,
             paying_users int, credits_granted bigint)
           where m.day = v.day`
-      for (const row of missing) await summarizeIn(sql, row.day, false, flows.get(row.day))
-      return rows.length + (snapshotDay ? 1 : 0)
-    }),
-  )
+    for (const row of missing) await summarizeIn(sql, row.day, false, flows.get(row.day))
+    return rows.length + (snapshotDay ? 1 : 0)
+  })
 }
 
 /**
@@ -355,6 +355,7 @@ export async function refreshCohortFunnel(db: Database, day: string) {
   const windowStart = dayBounds(addDays(day, 1 - METRICS_FUNNEL_DAYS)).start
   const to = end.toISOString()
   await db.$client.begin(async (sql) => {
+    await lockMetricsDaily(sql)
     await sql`
       with cohort as (
         select u.id, (u.created_at at time zone 'UTC')::date as day from "user" u
