@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { m } from '../../paraglide-admin/messages.js'
-import { type DashboardBucket, groupDays } from './dashboard.server.ts'
+import { bucketCoverage, type DashboardBucket, groupDays } from './dashboard.server.ts'
 import {
   axisFormatter,
   bucketTitle,
@@ -131,5 +131,21 @@ describe('fullSpark', () => {
     const weekly = [true, false, false, true].map((partial) => ({ partial }))
     expect(fullSpark([1, 2, 3, 0], weekly)).toEqual([2, 3])
     expect(fullSpark([1, 2], [{ partial: false }, { partial: false }])).toEqual([1, 2])
+  })
+})
+
+describe('bucketCoverage', () => {
+  it('首个有数据的周从首个汇总日算起（跨年），起止不变；之后的整周与按天不受影响', () => {
+    // 首日 2026-12-31（周四）、末日 2027-01-10：12-28 至 01-03 那周只有 4 天有数据
+    const weeks = groupDays('2026-10-13', '2027-01-10', 'week')
+    const firstWeek = weeks.find((days) => days.includes('2026-12-31')) ?? []
+    expect(firstWeek[0]).toBe('2026-12-28')
+    expect(bucketCoverage(firstWeek, '2026-12-31', 'week')).toEqual({ days: 4, partial: true })
+    const lastWeek = weeks.at(-1) ?? []
+    expect(bucketCoverage(lastWeek, '2026-12-31', 'week')).toEqual({ days: 7, partial: false })
+    // 首日正好是周一、或还没有任何数据：按桶本身的天数
+    expect(bucketCoverage(lastWeek, '2027-01-04', 'week')).toEqual({ days: 7, partial: false })
+    expect(bucketCoverage(firstWeek, null, 'week')).toEqual({ days: 7, partial: false })
+    expect(bucketCoverage(['2026-12-31'], '2026-12-31', 'day')).toEqual({ days: 1, partial: false })
   })
 })

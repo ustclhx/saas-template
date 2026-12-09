@@ -50,9 +50,13 @@ export interface DashboardBucket {
   /** 桶的首尾 UTC 日（含），90 天时为自然周在区间内的部分 */
   start: string
   end: string
-  /** 桶覆盖的天数：按天为 1，按周为 1–7 */
+  /**
+   * 桶覆盖的天数：按天为 1，按周为 1–7；首个有汇总数据的周从 firstMetricDay 算起（之前还没有数据，不算覆盖）
+   */
   days: number
-  /** 按周时不满 7 天（区间首尾截断的周）为 true，图表画浅一档并在提示里说明；按天恒为 false */
+  /**
+   * 按周时不满 7 天（区间首尾截断的周、首个有数据的周从周中开始）为 true，图表画浅一档并在提示里说明；按天恒为 false
+   */
   partial: boolean
   registrations: number
   revenueOneTime: Money
@@ -126,6 +130,22 @@ export function groupDays(from: string, end: string, bucket: 'day' | 'week'): st
     else groups.push([day])
   }
   return groups
+}
+
+/**
+ * 一个桶覆盖的天数与是否不满一周：首个有数据的日子（firstMetricDay）落在桶中间时，只算它及之后的天；
+ * 桶的起止（start、end）不变
+ */
+export function bucketCoverage(
+  days: readonly string[],
+  firstMetricDay: string | null,
+  bucket: 'day' | 'week',
+): { days: number; partial: boolean } {
+  const covered =
+    firstMetricDay && (days[0] ?? '') < firstMetricDay && firstMetricDay <= (days.at(-1) ?? '')
+      ? days.filter((day) => day >= firstMetricDay).length
+      : days.length
+  return { days: covered, partial: bucket === 'week' && covered < 7 }
 }
 
 function addMoney(target: Money, source: Money, sign = 1) {
@@ -209,8 +229,7 @@ export async function readAdminDashboard(
     return {
       start: days[0] ?? from,
       end: days.at(-1) ?? end,
-      days: days.length,
-      partial: bucket === 'week' && days.length < 7,
+      ...bucketCoverage(days, first, bucket),
       registrations: sum(group, (row) => row.registrations),
       revenueOneTime: group.reduce((total, row) => addMoney(total, row.revenueOneTime), {}),
       revenueSubscription: group.reduce(
