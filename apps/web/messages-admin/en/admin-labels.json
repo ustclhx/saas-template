@@ -150,7 +150,7 @@
   "admin_label_event_checkout_completed": "Checkout completed",
   "admin_label_event_async_payment_succeeded": "Delayed payment succeeded",
   "admin_label_event_order_approved": "Buyer approved payment",
-  "admin_label_event_capture_completed": "Payment captured",
+  "admin_label_event_capture_completed": "Payment collected",
   "admin_label_event_renewal_paid": "Subscription payment succeeded",
   "admin_label_event_renewal_failed": "Subscription payment failed",
   "admin_label_event_subscription_started": "Subscription started",

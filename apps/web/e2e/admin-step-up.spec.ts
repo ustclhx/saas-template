@@ -116,6 +116,9 @@ test('部分退款：填写金额后被要求验证，邮箱验证码通过后�
     const [verified] =
       await sql`select meta->>'method' as method from audit_log where actor_user_id=${admin.userId} and action='admin.step_up.verified'`
     expect(verified?.method).toBe('email_otp')
+    // 详情面板是模态的，页面其余部分对读屏隐藏：关掉面板再看顶部的验证状态
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
     await expect(
       page.getByRole('status').filter({ hasText: /^Verified, \d+ min left$/ }),
     ).toBeVisible()

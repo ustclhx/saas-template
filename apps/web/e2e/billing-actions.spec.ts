@@ -215,11 +215,12 @@ for (const realSubmission of [true, false])
             adminMessage('admin_refund_status_approved'),
           ),
         )
-        // 区分大小写：详情与表格里的状态是「Approved」这样的文字，不是状态值 approved
-        await expect(panel).toContainText(
-          `${adminMessage('admin_status')}${adminMessage('admin_refund_status_approved')}`,
-        )
-        await expect(panel).not.toContainText(/\bapproved\b/)
+        // 详情里的状态一项正好是「Approved」文字（区分大小写，不是状态值 approved）
+        await expect(
+          panel
+            .getByRole('definition')
+            .filter({ hasText: adminMessage('admin_refund_status_approved') }),
+        ).toHaveText([adminMessage('admin_refund_status_approved')])
         expect(calls).toEqual([
           {
             providerPaymentId: paymentId,

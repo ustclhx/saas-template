@@ -100,7 +100,11 @@ export function adminMessage(key: string, locale: 'en' | 'zh' = 'en') {
  * 详情按钮的可读名称含付款人邮箱；同一付款人只有一条申请时用这个。
  */
 export async function openRefundDetails(page: Page, payerEmail: string) {
-  await page.getByRole('button', { name: payerEmail }).click()
+  // 在退款申请表格里找：刚从别的账务列表导航过来时，旧页面上同一付款人也有「详情」按钮
+  await page
+    .getByRole('table', { name: adminMessage('admin_refund_requests') })
+    .getByRole('button', { name: payerEmail })
+    .click()
   const panel = page.getByRole('dialog', { name: payerEmail })
   await expect(panel).toBeVisible()
   return panel

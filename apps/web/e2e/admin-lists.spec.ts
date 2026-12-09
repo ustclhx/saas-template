@@ -214,8 +214,13 @@ test('手机宽度的用户列表隐藏编号列、其余列可横向滑动，�
     await details.click()
     const panel = page.getByRole('dialog', { name: fixture.payerEmail })
     await expect(panel).toContainText(fixture.payerWorkspace)
-    const box = await panel.boundingBox()
-    expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true)
+    // 面板滑入有动画：等它停在屏幕内
+    await expect
+      .poll(async () => {
+        const box = await panel.boundingBox()
+        return Boolean(box && box.x >= 0 && box.x + box.width <= 390)
+      })
+      .toBe(true)
   } finally {
     await fixture.cleanup()
   }

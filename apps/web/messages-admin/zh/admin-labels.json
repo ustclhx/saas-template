@@ -159,6 +159,6 @@
   "admin_label_event_subscription_expired": "订阅已到期",
   "admin_label_event_subscription_suspended": "订阅已暂停",
   "admin_label_event_refunded": "已退款",
-  "admin_label_event_dispute_created": "发起争议",
-  "admin_label_event_customer_created": "新建客户"
+  "admin_label_event_dispute_created": "争议已发起",
+  "admin_label_event_customer_created": "客户已创建"
 }

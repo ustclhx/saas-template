@@ -69,7 +69,9 @@ test('管理员通过统一导航补发、收回指定批次，账务页保留�
       // 账务列表的筛选框是搜索框 q（admin-charts-console 1.4），填空间编号即按空间筛选
       await page.goto(`${path}?q=${workspace.id}`)
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
-      await expect(page.getByLabel('Workspace ID', { exact: true })).toHaveValue(workspace.id)
+      await expect(page.getByLabel(adminMessage('admin_list_search'), { exact: true })).toHaveValue(
+        workspace.id,
+      )
     }
   } finally {
     await sql.end()
