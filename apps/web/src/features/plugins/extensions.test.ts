@@ -7,6 +7,7 @@ import type {
   AdminMessageKey,
   AdminNavEntry,
   AdminSectionDecl,
+  PluginSectionIds,
   WebPluginRegistration,
 } from './contract.ts'
 import {
@@ -91,9 +92,11 @@ describe('后台菜单', () => {
   })
 
   it('插件栏目同 id 只取先登记的一个', () => {
+    // 栏目 id 由启用插件登记，去掉 studio 等插件的项目里没有可用 id：按测试数据断言类型
+    const id = 'review' as AdminSectionDecl['id']
     const plugins = [
-      plugin('a', { adminSections: [{ id: 'review', label: 'admin_models', order: 40 }] }),
-      plugin('b', { adminSections: [{ id: 'review', label: 'admin_users', order: 45 }] }),
+      plugin('a', { adminSections: [{ id, label: 'admin_models', order: 40 }] }),
+      plugin('b', { adminSections: [{ id, label: 'admin_users', order: 45 }] }),
     ]
     expect(pluginAdminSections(plugins)).toEqual([
       { id: 'review', label: 'admin_models', order: 40 },
@@ -148,12 +151,16 @@ describe('后台菜单所属栏目', () => {
   })
 
   it('菜单只能挂核心栏目或已登记的插件栏目，旧分组名与核心同名的新栏目在类型检查时报错', () => {
-    const registered: AdminNavEntry['section'] = 'review'
+    // 用夹具登记表，不依赖当前启用了哪些插件（去掉 studio 的项目里没有 review 栏目）
+    type Sections = PluginSectionIds<{ review: true; developer: true; overview: true }>
+    const registered: Sections = 'review'
+    // @ts-expect-error 核心栏目不用声明
+    const core: Sections = 'developer'
+    // @ts-expect-error 概况只有一页，不能作为插件栏目
+    const overview: Sections = 'overview'
     // @ts-expect-error 0.x 旧分组：改为 developer 或 audit
     const legacy: AdminNavEntry['section'] = 'operations'
-    // @ts-expect-error 核心栏目不用声明
-    const core: AdminSectionDecl['id'] = 'developer'
-    expect([registered, legacy, core]).toHaveLength(3)
+    expect([registered, core, overview, legacy]).toHaveLength(4)
   })
 })
 

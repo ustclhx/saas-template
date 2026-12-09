@@ -101,4 +101,5 @@ Studio 的 Web 入口通过 `sitemaps` 将 `/sitemap-gallery.xml` 加入 `robots
 1. 新建 `plugins/<id>/package.json` 和 `plugin.ts`，声明入口、配置、绑定及所需依赖。在 `apps/web/package.json` 与 `apps/jobs/package.json` 声明该插件的 `workspace:*` 依赖，运行 `pnpm install` 更新锁文件。
 2. 按扩展点实现入口并添加路由或文案。注册文件、类型化路由树和 Tailwind 扫描目录由构建与类型检查生成；修改来源文件以更新它们。
 3. 启用插件后运行 `pnpm check`、`pnpm check:deps`、`pnpm typecheck`、`pnpm test` 与 `pnpm build`。`pnpm check` 校验清单路径、各环境的所需绑定和已停用插件的类引用。支持 Node 时再运行 `pnpm build:node`。
-4. 停用插件后重新构建要部署的目标，验证页面与接口返回 404。可用 `node scripts/plugins/check-artifacts.mjs --absent <插件特有标识> --only <本次构建目标>` 检查产物。`--only` 接受逗号分隔的 `web,web-node,jobs,jobs-node` 子集。
+4. 核心测试（`apps/web/src`、`apps/web/test`、`packages`）不写死插件的路由、文案键、栏目 id 或插件 id：断言按 `webPlugins` / `templateConfig.plugins` 实际启用的插件分支（`it.skipIf`），夹具按测试数据断言类型。`pnpm check:without-plugins`（CI 整套检查时 `test-web` job 最后一步）去掉全部可选插件跑 web 类型检查与单元测试守着。
+5. 停用插件后重新构建要部署的目标，验证页面与接口返回 404。可用 `node scripts/plugins/check-artifacts.mjs --absent <插件特有标识> --only <本次构建目标>` 检查产物。`--only` 接受逗号分隔的 `web,web-node,jobs,jobs-node` 子集。

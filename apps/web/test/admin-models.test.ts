@@ -1,4 +1,5 @@
 import { MODEL_CACHE_KEY } from '@saas/ai'
+import { getMediaProviders } from '@saas/config'
 import { aiModel, auditLog } from '@saas/db'
 import { newId } from '@saas/shared'
 import { eq } from 'drizzle-orm'
@@ -32,6 +33,7 @@ import {
   saveAdminModel,
   setAdminModelEnabled,
 } from '../src/features/ai/admin-models.functions.ts'
+import { templateConfig } from '../src/server/template-config.ts'
 
 const db = createAdminTestDb()
 const migrator = createAdminTestDb('migrator')
@@ -339,70 +341,76 @@ describe('备用模型配置（与 Admin MCP 共用校验）', () => {
       await db.$client`delete from ai_model where key in ${db.$client(fixtureKeys)}`
   })
 
-  it('媒体：硬错误拒绝并指出字段；声明映射后保存，省略 fallbacks 保留现有链', async () => {
-    const strict = `fb-strict-${runId}`
-    const renamed = `fb-renamed-${runId}`
-    const sameProvider = `fb-fal-${runId}`
-    // 21:9 无法表达只是提示；必填字段既无来源也无默认值才拒绝
-    const strictSchema = imageSchema({
-      image_size: { type: 'string', enum: ['square', 'landscape'] },
-      aspect_ratio: { type: 'string', enum: ['1:1'] },
-      acceleration: { type: 'string', enum: ['none', 'regular'] },
-    })
-    await insertModel(strict, {
-      paramsSchema: { ...strictSchema, required: ['prompt', 'acceleration'] },
-    })
-    await insertModel(renamed, {
-      provider: 'kie',
-      paramsSchema: imageSchema({
-        size: { type: 'string', enum: ['square', 'landscape', 'portrait'] },
-        aspect_ratio: { type: 'string', enum: ['1:1', '21:9'] },
-      }),
-    })
-    await insertModel(sameProvider, { provider: 'fal', paramsSchema: primarySchema })
-    const data = input({
-      key: `fb-primary-${runId}`,
-      kind: 'image',
-      provider: 'fal',
-      providerModelId: 'fal-ai/fixture',
-      pricing: { mode: 'per_call', credits: 1 },
-      paramsSchema: JSON.stringify(primarySchema),
-    })
-    const before = (await audits()).length
-    const rejected = await call(saveAdminModel, { ...data, fallbacks: [{ modelKey: strict }] })
-    expect(rejected).toMatchObject({
-      ok: false,
-      error: 'MODEL_FALLBACK_INVALID',
-      message: expect.stringContaining('acceleration'),
-    })
-    expect(await db.select().from(aiModel).where(eq(aiModel.key, data.key))).toEqual([])
-    expect((await audits()).length).toBe(before)
-    for (const fallbacks of [
-      [{ modelKey: sameProvider }],
-      [{ modelKey: data.key }],
-      [
-        { modelKey: renamed, paramMap: { image_size: 'size' } },
-        { modelKey: strict },
-        { modelKey: 'x' },
-      ],
-    ])
-      expect(await call(saveAdminModel, { ...data, fallbacks })).toMatchObject({
+  // 主模型用 fal：没有 media 插件或未启用 fal 的项目里保存会先因服务商未启用被拒
+  it.skipIf(!getMediaProviders(templateConfig).includes('fal'))(
+    '媒体：硬错误拒绝并指出字段；声明映射后保存，省略 fallbacks 保留现有链',
+    async () => {
+      const strict = `fb-strict-${runId}`
+      const renamed = `fb-renamed-${runId}`
+      const sameProvider = `fb-fal-${runId}`
+      // 21:9 无法表达只是提示；必填字段既无来源也无默认值才拒绝
+      const strictSchema = imageSchema({
+        image_size: { type: 'string', enum: ['square', 'landscape'] },
+        aspect_ratio: { type: 'string', enum: ['1:1'] },
+        acceleration: { type: 'string', enum: ['none', 'regular'] },
+      })
+      await insertModel(strict, {
+        paramsSchema: { ...strictSchema, required: ['prompt', 'acceleration'] },
+      })
+      await insertModel(renamed, {
+        provider: 'kie',
+        paramsSchema: imageSchema({
+          size: { type: 'string', enum: ['square', 'landscape', 'portrait'] },
+          aspect_ratio: { type: 'string', enum: ['1:1', '21:9'] },
+        }),
+      })
+      await insertModel(sameProvider, { provider: 'fal', paramsSchema: primarySchema })
+      const data = input({
+        key: `fb-primary-${runId}`,
+        kind: 'image',
+        provider: 'fal',
+        providerModelId: 'fal-ai/fixture',
+        pricing: { mode: 'per_call', credits: 1 },
+        paramsSchema: JSON.stringify(primarySchema),
+      })
+      const before = (await audits()).length
+      const rejected = await call(saveAdminModel, { ...data, fallbacks: [{ modelKey: strict }] })
+      expect(rejected).toMatchObject({
         ok: false,
         error: 'MODEL_FALLBACK_INVALID',
+        message: expect.stringContaining('acceleration'),
+      })
+      expect(await db.select().from(aiModel).where(eq(aiModel.key, data.key))).toEqual([])
+      expect((await audits()).length).toBe(before)
+      for (const fallbacks of [
+        [{ modelKey: sameProvider }],
+        [{ modelKey: data.key }],
+        [
+          { modelKey: renamed, paramMap: { image_size: 'size' } },
+          { modelKey: strict },
+          { modelKey: 'x' },
+        ],
+      ])
+        expect(await call(saveAdminModel, { ...data, fallbacks })).toMatchObject({
+          ok: false,
+          error: 'MODEL_FALLBACK_INVALID',
+        })
+
+      const chain = [{ modelKey: renamed, paramMap: { image_size: 'size' } }]
+      const id = await create({ ...data, fallbacks: chain })
+      expect(await row(id)).toMatchObject({ fallbacks: chain })
+      const [created] = (await audits()).filter((entry) => entry.targetId === id)
+      expect(created?.meta).toMatchObject({
+        changes: { fallbacks: { before: null, after: chain } },
       })
 
-    const chain = [{ modelKey: renamed, paramMap: { image_size: 'size' } }]
-    const id = await create({ ...data, fallbacks: chain })
-    expect(await row(id)).toMatchObject({ fallbacks: chain })
-    const [created] = (await audits()).filter((entry) => entry.targetId === id)
-    expect(created?.meta).toMatchObject({ changes: { fallbacks: { before: null, after: chain } } })
-
-    // 旧客户端不传 fallbacks：保留现有链（并按新配置重新校验）
-    expect(await call(saveAdminModel, { ...data, id, sort: 5 })).toEqual({ ok: true, id })
-    expect(await row(id)).toMatchObject({ fallbacks: chain, sort: 5 })
-    expect(await call(saveAdminModel, { ...data, id, fallbacks: [] })).toEqual({ ok: true, id })
-    expect(await row(id)).toMatchObject({ fallbacks: [] })
-  })
+      // 旧客户端不传 fallbacks：保留现有链（并按新配置重新校验）
+      expect(await call(saveAdminModel, { ...data, id, sort: 5 })).toEqual({ ok: true, id })
+      expect(await row(id)).toMatchObject({ fallbacks: chain, sort: 5 })
+      expect(await call(saveAdminModel, { ...data, id, fallbacks: [] })).toEqual({ ok: true, id })
+      expect(await row(id)).toMatchObject({ fallbacks: [] })
+    },
+  )
 
   it('文本：主模型支持工具调用时，备用缺少工具能力被拒绝', async () => {
     const noTools = `fb-notools-${runId}`

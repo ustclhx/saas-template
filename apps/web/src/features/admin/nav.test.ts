@@ -101,9 +101,11 @@ describe('后台导航按地址找栏目与标签', () => {
       core: coreAdminAddresses(),
       nav: adminSectionInputs(plugins).nav,
     })
-    expect(problems).toHaveLength(webPlugins.some(({ id }) => id === 'admin-mcp') ? 2 : 1)
+    // 「/admin/confirm」只在启用 admin-mcp 时与它的菜单冲突
+    const withAdminMcp = webPlugins.some(({ id }) => id === 'admin-mcp')
+    expect(problems).toHaveLength(withAdminMcp ? 2 : 1)
     expect(problems[0]).toContain('插件 conflict-fixture 的后台菜单 /admin/api-tokens')
     expect(problems[0]).toContain('matches「/admin/models」与核心后台地址 /admin/models冲突')
-    expect(problems.slice(1).join('')).toMatch(/「\/admin\/confirm」与插件 admin-mcp/)
+    if (withAdminMcp) expect(problems[1]).toMatch(/「\/admin\/confirm」与插件 admin-mcp/)
   })
 })
