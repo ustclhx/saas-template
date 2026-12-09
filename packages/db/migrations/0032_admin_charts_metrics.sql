@@ -3,8 +3,11 @@ SET lock_timeout = '5s';--> statement-breakpoint
 SET statement_timeout = '30s';--> statement-breakpoint
 CREATE TABLE "metrics_cohort_weekly" (
 	"cohort_week" date NOT NULL,
+	-- squawk-ignore prefer-bigint-over-smallint -- reason: 距注册周的周数，最多约 12 周，远低于 smallint 上限
 	"week_offset" smallint NOT NULL,
+	-- squawk-ignore prefer-bigint-over-int -- reason: 单周注册人数，与 metrics_daily 的人数列一致用 integer
 	"cohort_size" integer NOT NULL,
+	-- squawk-ignore prefer-bigint-over-int -- reason: 单周留存人数不超过该周注册人数
 	"retained" integer NOT NULL,
 	"data_through" timestamp with time zone NOT NULL,
 	"computed_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -15,10 +18,14 @@ ALTER TABLE "metrics_daily" ADD COLUMN "revenue_one_time" jsonb DEFAULT '{}'::js
 ALTER TABLE "metrics_daily" ADD COLUMN "revenue_subscription" jsonb DEFAULT '{}'::jsonb NOT NULL;--> statement-breakpoint
 ALTER TABLE "metrics_daily" ADD COLUMN "refunds_one_time" jsonb DEFAULT '{}'::jsonb NOT NULL;--> statement-breakpoint
 ALTER TABLE "metrics_daily" ADD COLUMN "refunds_subscription" jsonb DEFAULT '{}'::jsonb NOT NULL;--> statement-breakpoint
+-- squawk-ignore prefer-bigint-over-int -- reason: 单日付款人数，与 metrics_daily 已有人数列一致
 ALTER TABLE "metrics_daily" ADD COLUMN "paying_users" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "metrics_daily" ADD COLUMN "credits_granted" bigint DEFAULT 0 NOT NULL;--> statement-breakpoint
+-- squawk-ignore prefer-bigint-over-int -- reason: 单日注册人数中的激活人数，不超过当日注册数
 ALTER TABLE "metrics_daily" ADD COLUMN "cohort_activated" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+-- squawk-ignore prefer-bigint-over-int -- reason: 单日注册人数中的付款人数，不超过当日注册数
 ALTER TABLE "metrics_daily" ADD COLUMN "cohort_paid" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+-- squawk-ignore prefer-bigint-over-smallint -- reason: 汇总口径版本号，只会个位数递增
 ALTER TABLE "metrics_daily" ADD COLUMN "metrics_version" smallint DEFAULT 1 NOT NULL;--> statement-breakpoint
 -- squawk-ignore require-concurrent-index-creation -- reason: drizzle 迁移在事务内执行无法 CONCURRENTLY；payment 每笔付款一行、表小，构建数秒内完成，期间付款写入短暂等待
 CREATE INDEX "payment_paid_at_idx" ON "payment" USING btree ("paid_at");--> statement-breakpoint
