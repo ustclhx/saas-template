@@ -216,17 +216,20 @@ export async function readAdminDashboard(
 
   const registered = sum(current, (row) => row.registrations)
   const paid = sum(current, (row) => row.cohortPaid)
-  const conversionNow = ratio(paid, registered)
+  // 漏斗没刷新过的行（funnel_through 为空）付款人数还是默认 0，这一段的转化不可信，返回 null
+  const funnelReady = (period: MetricsDaily[]) => period.every((row) => row.funnelThrough !== null)
+  const conversionNow = funnelReady(current) ? ratio(paid, registered) : null
   // 上期有缺行（有汇总数据以来的某天没有行）时注册数不全，比例不可比，返回 null
   const previousComplete =
     !first ||
     daysBetween(previousFrom, addDays(from, -1)).every((day) => day < first || byDay.has(day))
-  const conversionBefore = previousComplete
-    ? ratio(
-        sum(previous, (row) => row.cohortPaid),
-        sum(previous, (row) => row.registrations),
-      )
-    : null
+  const conversionBefore =
+    previousComplete && funnelReady(previous)
+      ? ratio(
+          sum(previous, (row) => row.cohortPaid),
+          sum(previous, (row) => row.registrations),
+        )
+      : null
 
   const overageByModel: Record<string, number> = {}
   for (const row of current)

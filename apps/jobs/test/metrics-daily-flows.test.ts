@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   backfillDailyMetrics,
   METRICS_BACKFILL_CAP,
+  METRICS_RECOMPUTE_DAYS,
   runMetricsDailyRound,
 } from '../src/cron/metrics-daily.ts'
 
@@ -157,7 +158,8 @@ const cohortCells = () =>
     from metrics_cohort_weekly where cohort_week >= '1999-01-01' and cohort_week < '1999-04-01'
       and cohort_size > 0 order by cohort_week, week_offset`
 
-describe('每日汇总新指标', () => {
+// 每轮汇总要整段重算最近 35 天，单个用例比默认 5 秒长
+describe('每日汇总新指标', { timeout: 60_000 }, () => {
   it('收入按付款与退款时间分类、净实付付款人、发出积分、媒体成败、漏斗与留存；重跑结果相同', async () => {
     // 先补满缺行的历史天（第一个用户注册之后），再跑一轮完整汇总
     while ((await backfillDailyMetrics(db, D)) > 0);
@@ -208,22 +210,24 @@ describe('每日汇总新指标', () => {
   })
 })
 
-describe('补历史', () => {
+// 每轮汇总要整段重算最近 35 天，单个用例比默认 5 秒长
+describe('补历史', { timeout: 60_000 }, () => {
   it('时钟偏差过大时整轮不补', async () => {
     expect(await backfillDailyMetrics(db, BACKFILL_END, new Date(Date.now() + 10 * 60_000))).toBe(0)
   })
 
-  it('90 天旧版本行分 3 轮补齐，MRR 与付费空间不变，第 4 轮不写', async () => {
+  it('90 天旧版本行分轮补齐（近 35 天每轮重算），MRR 与付费空间不变，第 4 轮不写', async () => {
     const before = await db.$client<{ day: string; mrr: unknown; paid: number }[]>`
       select to_char(day,'YYYY-MM-DD') as day, mrr_by_currency as mrr, paid_workspaces as paid
       from metrics_daily where day in ${db.$client(backfillDays.slice(0, -1))} order by day`
     const counts: number[] = []
     for (let round = 0; round < 3; round++)
       counts.push((await runMetricsDailyRound(db, BACKFILL_END)).backfilled)
+    // 最近 35 天每轮整段重算，首次补齐只需补更早的 89 - 34 天
     expect(counts).toEqual([
       METRICS_BACKFILL_CAP,
-      METRICS_BACKFILL_CAP,
-      89 - 2 * METRICS_BACKFILL_CAP,
+      89 - (METRICS_RECOMPUTE_DAYS - 1) - METRICS_BACKFILL_CAP,
+      0,
     ])
     const versions = await db.$client<{ v: number }[]>`
       select distinct metrics_version as v from metrics_daily where day in ${db.$client(backfillDays)}`

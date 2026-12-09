@@ -196,7 +196,7 @@ export async function listAdminPurchases(
 
 /**
  * 回调表没有空间列：按已验证载荷中的结账元数据或本地账务的平台 ID 关联，筛选先于分页。
- * 搜索框：空间编号走同一套关联；订单号（平台付款、订单或订阅编号）与付款人邮箱先找到本地账务，
+ * 搜索框：空间编号走同一套关联；订单号（本地或平台的付款、订单、订阅编号）与付款人邮箱先找到本地账务，
  * 再按其平台编号关联回调；另可按平台事件编号精确匹配。
  */
 export async function listAdminWebhooks(db: Database, data: BillingListInput) {
@@ -222,14 +222,15 @@ export async function listAdminWebhooks(db: Database, data: BillingListInput) {
     q && !data.workspaceId
       ? sql`exists (select 1 from (
       select ${payment.provider} as provider, ${payment.providerPaymentId} as provider_id from ${payment}
-        where ${payment.providerPaymentId} = ${q} or ${ilike(paymentPayerEmail, contains(q))}
+        where ${payment.providerPaymentId} = ${q} or ${payment.id}::text = ${q} or ${ilike(paymentPayerEmail, contains(q))}
       union all
       select ${purchase.provider}, ${purchase.providerOrderId} from ${purchase}
         join ${user} on ${user.id} = ${purchase.userId}
-        where ${purchase.providerOrderId} = ${q} or ${ilike(user.email, contains(q))}
+        where ${purchase.providerOrderId} = ${q} or ${purchase.id}::text = ${q} or ${ilike(user.email, contains(q))}
       union all
       select ${subscription.provider}, ${subscription.providerSubscriptionId} from ${subscription}
-        where ${subscription.providerSubscriptionId} = ${q} or ${ilike(ownerEmail('subscription'), contains(q))}
+        where ${subscription.providerSubscriptionId} = ${q} or ${subscription.id}::text = ${q}
+          or ${ilike(ownerEmail('subscription'), contains(q))}
     ) x where x.provider = ${webhookEvent.provider}
       and jsonb_path_exists(${webhookEvent.payload}, '$.** ? (@ == $id)', jsonb_build_object('id', x.provider_id)))`
       : undefined

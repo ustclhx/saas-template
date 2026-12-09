@@ -27,10 +27,10 @@ const filters = z.object({
 type Filters = z.infer<typeof filters>
 
 /**
- * 可能被表格软件当成公式的开头：= + - @ 及其全角形式，制表符与回车（OWASP CSV 注入指南），
+ * 可能被表格软件当成公式的开头：= + - @ 及其全角形式，制表符、回车与换行（OWASP CSV 注入指南），
  * 前面可带空白或其他控制字符（部分软件打开时会去掉它们再判断）。
  */
-const FORMULA_START = /^[\s\p{Cc}]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|^[\t\r]/u
+const FORMULA_START = /^[\s\p{Cc}]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|^[\t\r\n]/u
 
 /** 单元格转义：可能被当成公式的内容前加 '，含逗号、引号或换行时整格加引号 */
 export function csvCell(value: unknown): string {

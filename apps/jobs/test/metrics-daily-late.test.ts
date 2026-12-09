@@ -1,27 +1,29 @@
-// 每日汇总的迟到账务、待对账退款、补缺行冲突、媒体完成时间与上期漏斗（#683 审查第 1 轮）。
-// 日期选在 1997 年，避免与其他测试文件共用测试库时互相影响。
+// 每日汇总的迟到账务、无明细退款、跨提交顺序、非 UTC 会话、同日冲突、媒体完成时间与上期漏斗
+// （#683 审查第 1、2 轮）。日期选在 1997 年，避免与其他测试文件共用测试库时互相影响。
+// 整个文件用北京时间会话：日期上下界须在代码里按 UTC 零点构造，不能依赖会话时区。
 import { env } from 'cloudflare:workers'
 import { createDb } from '@saas/db'
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   backfillDailyMetrics,
+  METRICS_RECOMPUTE_DAYS,
   runMetricsDailyRound,
   summarizeDailyMetrics,
 } from '../src/cron/metrics-daily.ts'
 
-const db = createDb(env.HYPERDRIVE)
+const db = createDb(env.HYPERDRIVE, { connection: { TimeZone: 'Asia/Shanghai' } })
 const sql = db.$client
 const at = (day: string, hour = 12) => `${day}T${String(hour).padStart(2, '0')}:00:00Z`
 const X = '1997-06-10'
 const NEXT = '1997-06-11'
 const LATER = '1997-06-12'
-const OLD = '1997-02-10' // X 之前 120 天：90 天概况的上一段
+const OLD = '1997-02-10' // X 之前 120 天：90 天概况的上一段注册日
 const users = { buyer: newId(), early: newId(), media: newId() }
 const spaces = { buyer: newId(), early: newId(), media: newId() }
 const planId = newId()
 const priceId = newId()
-const purchases = { early: newId(), late: newId(), gap: newId() }
+const purchases = { early: newId(), late: newId(), gap: newId(), edge: newId(), racing: newId() }
 
 const row = async (day: string) => (await sql`select * from metrics_daily where day=${day}`)[0]
 
@@ -30,10 +32,12 @@ async function insertPayment(
   space: string,
   purchase: string,
   paidAt: string,
-  refunded = 0,
+  options: { refunded?: number; updatedAt?: string; client?: typeof sql } = {},
 ) {
-  await sql`insert into payment (id,workspace_id,provider,provider_payment_id,kind,purchase_id,amount,currency,refunded_amount,status,paid_at)
-    values (${id},${space},'stripe',${id},'one_time',${purchase},1000,'usd',${refunded},${refunded === 0 ? 'succeeded' : refunded === 1000 ? 'refunded' : 'partially_refunded'},${paidAt})`
+  const refunded = options.refunded ?? 0
+  const client = options.client ?? sql
+  await client`insert into payment (id,workspace_id,provider,provider_payment_id,kind,purchase_id,amount,currency,refunded_amount,status,paid_at,updated_at)
+    values (${id},${space},'stripe',${id},'one_time',${purchase},1000,'usd',${refunded},${refunded === 0 ? 'succeeded' : refunded === 1000 ? 'refunded' : 'partially_refunded'},${paidAt},${options.updatedAt ?? paidAt})`
 }
 
 beforeAll(async () => {
@@ -48,14 +52,16 @@ beforeAll(async () => {
   }
   await sql`insert into plan (id,key,name,type,credits,features) values (${planId},${planId},'Late','one_time',100,'{}')`
   await sql`insert into plan_price (id,plan_id,provider,provider_price_id,interval,amount,currency) values (${priceId},${planId},'stripe',${priceId},'one_time',1000,'usd')`
-  for (const [id, space, user] of [
-    [purchases.early, spaces.early, users.early],
-    [purchases.late, spaces.buyer, users.buyer],
-    [purchases.gap, spaces.buyer, users.buyer],
+  for (const [key, space, user] of [
+    ['early', spaces.early, users.early],
+    ['late', spaces.buyer, users.buyer],
+    ['gap', spaces.buyer, users.buyer],
+    ['edge', spaces.buyer, users.buyer],
+    ['racing', spaces.buyer, users.buyer],
   ] as const)
     await sql`insert into purchase (id,workspace_id,user_id,plan_id,plan_price_id,provider,provider_order_id,status,amount,currency)
-      values (${id},${space},${user},${planId},${priceId},'stripe',${id},'paid',1000,'usd')`
-  // 90 天概况上一段里的注册日：旧版本行，漏斗两列是迁移默认 0
+      values (${purchases[key]},${space},${user},${planId},${priceId},'stripe',${purchases[key]},'paid',1000,'usd')`
+  // 90 天概况上一段里的注册日：旧版本行，漏斗两列是迁移默认 0、从没刷新过
   await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,data_through)
     values (${OLD},1,1,1,0,'{}'::jsonb,0,0,'{}'::jsonb,0,0,0,${at(OLD)})`
   // 该注册日的用户 115 天后才付款
@@ -76,10 +82,12 @@ afterAll(async () => {
   await admin`delete from member where organization_id in ${admin(spaceIds)}`
   await admin`delete from organization where id in ${admin(spaceIds)}`
   await admin`delete from "user" where id in ${admin(Object.values(users))}`
+  await db.close()
 })
 
-describe('迟到账务与退款', () => {
-  it('付款日汇总后才入库的付款与之后的退款，下一轮重算原付款日', async () => {
+// 每轮汇总要整段重算最近 35 天，单个用例比默认 5 秒长
+describe('最近 35 天整段重算', { timeout: 60_000 }, () => {
+  it('付款日汇总后才入库的付款与之后的退款，下一轮重算原付款日；重跑结果相同', async () => {
     await runMetricsDailyRound(db, X)
     while ((await backfillDailyMetrics(db, X)) > 0);
     expect(await row(X)).toMatchObject({ revenue_one_time: {}, paying_users: 0 })
@@ -87,13 +95,13 @@ describe('迟到账务与退款', () => {
     // 支付回调迟到：付款时间是 X，入库在 X 汇总之后
     const late = newId()
     await insertPayment(late, spaces.buyer, purchases.late, at(X, 20))
-    await runMetricsDailyRound(db, NEXT)
+    expect((await runMetricsDailyRound(db, NEXT)).recomputed).toBe(METRICS_RECOMPUTE_DAYS - 1)
     expect(await row(X)).toMatchObject({ revenue_one_time: { USD: 1000 }, paying_users: 1 })
 
     // 之后全额退款：明细按退款时间记在 LATER，原付款日的付款人数随之归零
     await sql`insert into payment_refund (id,workspace_id,payment_id,provider,provider_refund_id,amount,currency,created_at)
       values (${newId()},${spaces.buyer},${late},'stripe',${newId()},1000,'usd',${at(LATER)})`
-    await sql`update payment set refunded_amount=1000,status='refunded',updated_at=now() where id=${late}`
+    await sql`update payment set refunded_amount=1000,status='refunded',updated_at=${at(LATER)} where id=${late}`
     await runMetricsDailyRound(db, LATER)
     expect(await row(X)).toMatchObject({
       revenue_one_time: { USD: 1000 },
@@ -101,33 +109,76 @@ describe('迟到账务与退款', () => {
       paying_users: 0,
     })
     expect(await row(LATER)).toMatchObject({ refunds_one_time: { USD: 1000 } })
-    // 已算进来的付款不会每轮重复触发
-    expect(await backfillDailyMetrics(db, LATER)).toBe(0)
+    const strip = (value: Record<string, unknown> | undefined) => {
+      const { computed_at: _, funnel_through: __, ...rest } = value ?? {}
+      return rest
+    }
+    const before = [strip(await row(X)), strip(await row(LATER))]
+    await runMetricsDailyRound(db, LATER)
+    expect([strip(await row(X)), strip(await row(LATER))]).toEqual(before)
   })
 
-  it('累计已退先于退款明细到达时差额记在原付款日，明细到达后改按明细时间，不重复扣', async () => {
+  it('没有退款明细的差额记在付款更新那天，明细到达后改按明细时间，合计只扣一次', async () => {
     const day = '1997-07-01'
-    const refundDay = '1997-07-03'
+    const reconciled = '1997-07-02'
+    const refundDay = '1997-07-04'
     const gap = newId()
-    // 对账路径：付款快照已带全额退款，明细还没入库
-    await insertPayment(gap, spaces.buyer, purchases.gap, at(day), 1000)
-    await runMetricsDailyRound(db, day)
-    expect(await row(day)).toMatchObject({
-      revenue_one_time: { USD: 1000 },
-      refunds_one_time: { USD: 1000 },
-      paying_users: 0,
+    // 对账路径：07-02 才得知全额退款，明细还没入库
+    await insertPayment(gap, spaces.buyer, purchases.gap, at(day), {
+      refunded: 1000,
+      updatedAt: at(reconciled),
     })
-    // 明细随后到达：退款时间在 refundDay
+    await runMetricsDailyRound(db, reconciled)
+    expect(await row(day)).toMatchObject({ revenue_one_time: { USD: 1000 }, paying_users: 0 })
+    expect(await row(reconciled)).toMatchObject({ refunds_one_time: { USD: 1000 } })
+    // 明细在 07-04 到达，付款随之更新
     await sql`insert into payment_refund (id,workspace_id,payment_id,provider,provider_refund_id,amount,currency,created_at)
       values (${newId()},${spaces.buyer},${gap},'stripe',${newId()},1000,'usd',${at(refundDay)})`
-    await sql`update payment set updated_at=now() where id=${gap}`
+    await sql`update payment set updated_at=${at(refundDay)} where id=${gap}`
     await runMetricsDailyRound(db, refundDay)
-    expect(await row(day)).toMatchObject({ refunds_one_time: {} })
+    expect(await row(reconciled)).toMatchObject({ refunds_one_time: {} })
     expect(await row(refundDay)).toMatchObject({ refunds_one_time: { USD: 1000 } })
+  })
+
+  it('非 UTC 会话下 23:00 UTC 的付款计在当天 UTC 日', async () => {
+    const day = '1997-07-10'
+    await insertPayment(newId(), spaces.buyer, purchases.edge, at(day, 23))
+    await runMetricsDailyRound(db, '1997-07-11')
+    expect(await row(day)).toMatchObject({ revenue_one_time: { USD: 1000 } })
+    expect(await row('1997-07-11')).toMatchObject({ revenue_one_time: {} })
+  })
+
+  it('汇总取样时还没提交的付款，提交后下一天的汇总补上', async () => {
+    const day = '1997-07-20'
+    const other = createDb(env.HYPERDRIVE)
+    let commit: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      commit = resolve
+    })
+    let inserted: () => void = () => {}
+    const ready = new Promise<void>((resolve) => {
+      inserted = resolve
+    })
+    const payment = other.$client.begin(async (tx) => {
+      await insertPayment(newId(), spaces.buyer, purchases.racing, at(day, 10), {
+        client: tx as unknown as typeof sql,
+      })
+      inserted()
+      await gate
+    })
+    await ready
+    await runMetricsDailyRound(db, day)
+    expect(await row(day)).toMatchObject({ revenue_one_time: {} })
+    commit()
+    await payment
+    await other.close()
+    await runMetricsDailyRound(db, '1997-07-21')
+    expect(await row(day)).toMatchObject({ revenue_one_time: { USD: 1000 }, paying_users: 1 })
   })
 })
 
-describe('补缺行与正常汇总并发', () => {
+// 每轮汇总要整段重算最近 35 天，单个用例比默认 5 秒长
+describe('补缺行与正常汇总同日', { timeout: 60_000 }, () => {
   it('补缺行遇到已写入的行时只补新列，保留快照与汇总时间', async () => {
     const day = '1997-08-01'
     await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,data_through,computed_at)
@@ -142,12 +193,48 @@ describe('补缺行与正常汇总并发', () => {
     })
     expect(new Date(saved?.computed_at).toISOString()).toBe(new Date(at(day, 23)).toISOString())
   })
+
+  it('正常汇总在补缺行取样后才提交同日的行，补缺行不报错、只补新列', async () => {
+    const day = '1997-08-05'
+    const other = createDb(env.HYPERDRIVE)
+    let commit: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      commit = resolve
+    })
+    let inserted: () => void = () => {}
+    const ready = new Promise<void>((resolve) => {
+      inserted = resolve
+    })
+    const normal = other.$client.begin(async (tx) => {
+      await tx`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,data_through)
+        values (${day},0,7,3,1,${JSON.stringify({ USD: 900 })}::jsonb,0,0,'{}'::jsonb,0,0,0,${at(day)})`
+      inserted()
+      await gate
+    })
+    await ready
+    // 补缺行插入时撞上未提交的同日行，等它提交后按冲突只更新新列
+    const backfill = summarizeDailyMetrics(db, day, { snapshot: false })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    commit()
+    await normal
+    await other.close()
+    await backfill
+    expect(await row(day)).toMatchObject({
+      paid_workspaces: 1,
+      mrr_by_currency: { USD: 900 },
+      total_users: 7,
+      metrics_version: 2,
+    })
+  })
 })
 
-describe('上期漏斗与媒体完成时间', () => {
-  it('120 天前注册、较晚才付款的用户计入该注册日的付费人数', async () => {
-    // 前面各轮汇总日（06-10 至 07-03）都在 OLD 之后 180 天内
-    expect(await row(OLD)).toMatchObject({ cohort_paid: 1, metrics_version: 1 })
+// 每轮汇总要整段重算最近 35 天，单个用例比默认 5 秒长
+describe('上期漏斗与媒体完成时间', { timeout: 60_000 }, () => {
+  it('120 天前注册、较晚才付款的用户计入该注册日，刷新后记下完成标记', async () => {
+    // 前面各轮汇总日（06-10 至 07-21）都在 OLD 之后 180 天内
+    const old = await row(OLD)
+    expect(old).toMatchObject({ cohort_paid: 1, metrics_version: 1 })
+    expect(old?.funnel_through).not.toBeNull()
   })
 
   it('媒体成败按完成时间归日，终态后改过的任务不挪日', async () => {

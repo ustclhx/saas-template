@@ -130,10 +130,12 @@ describe.skipIf(!templateConfig.billing.enabled)('后台账务列表的付款人
     ).toEqual([payments[1], payments[0]])
   })
 
-  it('回调按订单号或付款人邮箱经本地账务关联搜到', async () => {
+  it('回调按本地或平台订单号、付款人邮箱经本地账务关联搜到', async () => {
     const ids = async (q: string) =>
       (await listAdminWebhooks(db, { offset: 0, q })).rows.map((row) => row.id)
     expect(await ids(`pi_${fixture}_0`)).toEqual([webhookId])
+    // 列表里显示的本地付款编号也能搜到，沿平台编号关联回调
+    expect(await ids(payments[0] ?? '')).toEqual([webhookId])
     expect(await ids(`payer.${fixture}`)).toEqual([webhookId])
     expect(await ids(`nobody.${fixture}`)).toEqual([])
   })
@@ -161,7 +163,7 @@ describe.skipIf(!templateConfig.billing.enabled)('后台账务列表的付款人
 })
 
 describe('导出单元格转义', () => {
-  it('半角与全角公式开头、前置空白与控制字符、制表符与回车开头都加单引号', () => {
+  it('半角与全角公式开头、前置空白与控制字符、制表符、回车与换行开头都加单引号', () => {
     for (const value of [
       '=1+1',
       '+1',
@@ -177,6 +179,7 @@ describe('导出单元格转义', () => {
       expect(csvCell(value).replace(/^"/, '')).toMatch(/^'/)
     expect(csvCell('\tx')).toBe("'\tx")
     expect(csvCell('\rx')).toBe(`"'\rx"`)
+    expect(csvCell('\nx')).toBe(`"'\nx"`)
     // 普通文本、中间的符号与空值不变
     for (const value of ['Alice', 'a=b', '1-2', '', '中文']) expect(csvCell(value)).toBe(value)
     expect(csvCell(null)).toBe('')

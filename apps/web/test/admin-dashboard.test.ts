@@ -22,13 +22,13 @@ const purchaseId = newId()
 async function insertDay(day: string) {
   const sql = db.$client
   const money = (value: Record<string, number>) => JSON.stringify(value)
-  await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,revenue_subscription,refunds_one_time,refunds_subscription,credits_granted,cohort_activated,cohort_paid,metrics_version,data_through)
+  await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,revenue_subscription,refunds_one_time,refunds_subscription,credits_granted,cohort_activated,cohort_paid,metrics_version,data_through,funnel_through)
       values (${day},1,10,5,1,${money({ USD: 999 })}::jsonb,10,1,${money({ m: 1 })}::jsonb,2,1,0,${day === '2003-06-29' ? null : 1},0,
         ${money(day === '2003-06-23' ? { USD: 1000 } : {})}::jsonb,
         ${money(day === '2003-06-25' ? { EUR: 500 } : {})}::jsonb,
         ${money(day === '2003-06-26' ? { GBP: 300 } : {})}::jsonb,
         ${money(day === '2003-06-24' ? { USD: 200 } : {})}::jsonb,5,1,${day === '2003-06-29' ? 1 : 0},2,
-        ${new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString()})`
+        ${new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString()},${now.toISOString()})`
 }
 
 beforeAll(async () => {
@@ -132,6 +132,19 @@ describe('readAdminDashboard', () => {
       expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: null, delta: null })
     } finally {
       await insertDay('2003-06-20')
+    }
+  })
+
+  it('漏斗还没刷新过的段（完成标记为空）转化为缺值，不显示 0%', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    await sql`update metrics_daily set funnel_through = null where day = '2003-06-18'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: null, delta: null })
+      await sql`update metrics_daily set funnel_through = null where day = '2003-06-27'`
+      expect((await readAdminDashboard(db, { range: 7 }, now)).kpis.paidConversion.value).toBeNull()
+    } finally {
+      await sql`update metrics_daily set funnel_through = ${now.toISOString()} where day in ('2003-06-18','2003-06-27')`
     }
   })
 
