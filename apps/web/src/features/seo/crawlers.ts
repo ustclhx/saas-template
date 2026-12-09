@@ -1,3 +1,4 @@
+import { validLastmod } from '@saas/shared/lastmod'
 import { templateConfig } from '../../server/template-config.ts'
 import { localePrefix } from '../i18n/locale-url.ts'
 import type { SeoPage } from './metadata.ts'
@@ -41,6 +42,11 @@ export function sitemap(pages: readonly SeoPage[], appUrl: string): string {
         )
         .join('')
       // 只输出正文真实更新日期，未知时省略：发版增量提交 IndexNow 按 lastmod 识别改过的页面
+      // 项目在 pages.project.ts 自填的 lastmod 也要合法，否则发版增量提交会跳过整站；构建时就报出页面
+      if (page.lastmod && !validLastmod(page.lastmod))
+        throw new Error(
+          `站点地图 ${page.path}（${page.locale}）的 lastmod 不是真实存在的日期：${page.lastmod}`,
+        )
       const lastmod = page.lastmod ? `<lastmod>${escapeXml(page.lastmod)}</lastmod>` : ''
       return `<url><loc>${escapeXml(absoluteUrl(appUrl, localizedPath(page.path, page.locale)))}</loc>${lastmod}${links}</url>`
     })

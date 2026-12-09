@@ -3,8 +3,10 @@
 //
 // 目录约定：content/<集合>/<locale>/<slug>.mdx，locale 与 slug 由文件路径得到。
 // MDX 在构建期渲染为 HTML（Worker 中不允许 `new Function` 执行 MDX 编译结果），页面直接输出 HTML。
+
 import { defineCollection, defineConfig, type Meta } from '@content-collections/core'
 import { compileMDX } from '@content-collections/mdx'
+import { validLastmod } from '@saas/shared/lastmod'
 import * as React from 'react'
 import * as jsxRuntime from 'react/jsx-runtime'
 import * as ReactDOM from 'react-dom'
@@ -82,7 +84,10 @@ export function fillPlaceholders(text: string, locale = 'en'): string {
   })
 }
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2}))?$/)
+// 日期必须真实存在（与站点地图 lastmod、发版 IndexNow 增量提交同一份校验），写错的在构建时报出文件
+const isoDate = z.string().refine(validLastmod, {
+  message: '不是真实存在的日期或带时区的时间（YYYY-MM-DD 或 YYYY-MM-DDThh:mm[:ss]Z/±hh:mm）',
+})
 
 /**
  * 内链字段（openspec seo-internal-linking）：`parent` 省略时取集合的列表页，`anchor_short` 为锚文本短变体，

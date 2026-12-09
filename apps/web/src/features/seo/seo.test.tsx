@@ -242,6 +242,11 @@ describe('公开页面 SEO（4.1–4.3）', () => {
     expect(entry('/blog')).not.toContain('<lastmod>')
   })
 
+  it('项目自填的 lastmod 不是真实日期时，生成站点地图就报出是哪一页', () => {
+    const bad = { ...pages[0], path: '/broken', lastmod: '2026-02-30' } as (typeof pages)[number]
+    expect(() => sitemap([bad], origin)).toThrow('/broken')
+  })
+
   it('地图包含已发布文章的全部语言，排除草稿、未来文章与关闭的功能', () => {
     const xml = sitemap(pages, origin)
     for (const locale of locales) {

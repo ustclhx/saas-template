@@ -8,7 +8,8 @@
     "./analytics": "./src/analytics.ts",
     "./bulk-job": "./src/bulk-job.ts",
     "./fx": "./src/fx.ts",
-    "./log": "./src/log.ts"
+    "./log": "./src/log.ts",
+    "./lastmod": "./src/lastmod.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
