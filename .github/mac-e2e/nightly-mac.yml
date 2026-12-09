@@ -1,0 +1,106 @@
+name: Mac release e2e
+
+# 复制到私有仓库（例如 <owner>/saas-template-mac-e2e）的 .github/workflows/ 下运行；放在公开仓库这里只作为来源，
+# GitHub 不会在公开仓库运行本目录下的文件。安装与核对见 docs/runbooks/self-hosted-runner.md。
+# 主人 Mac 上的自建执行机只注册在私有仓库：公开仓库的任何 workflow（包括外部分叉改过的）都调度不到它。
+# 只在模板发大版本（MINOR 及以上）前手动触发一次，输入发版提交；只测公开仓库 main 上已有的提交，结果写回该提交的
+# 提交状态 nightly-mac/e2e-full、nightly-mac/e2e-multi-tenant，供模板发版闸门读取（docs/ci.md §6、§8）。
+# 复制后把下面六处 OWNER/REPO 换成公开仓库的 owner/name（docs/runbooks/self-hosted-runner.md §1）。
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Release commit on the public main (full 40-character SHA)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# Mac 休眠时任务排队等开机；不取消已经开始的运行。
+concurrency:
+  group: mac-release-e2e
+  cancel-in-progress: false
+
+jobs:
+  # 在 GitHub 机器上核对输入：必须是公开仓库 main 上已有的完整提交。
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - id: sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: OWNER/REPO
+          SHA: ${{ inputs.sha }}
+        run: |
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::需要完整的 40 位提交 SHA"
+            exit 1
+          fi
+          # compare A...main：identical 或 ahead 表示 A 是 main 本身或它的祖先
+          status=$(gh api "repos/$SOURCE_REPO/compare/$SHA...main" --jq .status)
+          case "$status" in
+            identical|ahead) ;;
+            *) echo "::error::$SHA 不在 $SOURCE_REPO 的 main 上（$status）"; exit 1 ;;
+          esac
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "测试 $SOURCE_REPO@$SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  # 被调用的 workflow 取自公开仓库 main（只有仓库主人能合并），检出前后再核对触发方式与提交是否在 main 上。
+  # 不传 secrets。
+  e2e-full:
+    needs: resolve
+    uses: OWNER/REPO/.github/workflows/e2e-full.yml@main
+    with:
+      runs-on: '["self-hosted","macOS","saas-e2e"]'
+      repository: OWNER/REPO
+      ref: ${{ needs.resolve.outputs.sha }}
+
+  e2e-multi-tenant:
+    needs: resolve
+    uses: OWNER/REPO/.github/workflows/e2e-multi-tenant.yml@main
+    with:
+      runs-on: '["self-hosted","macOS","saas-e2e"]'
+      repository: OWNER/REPO
+      ref: ${{ needs.resolve.outputs.sha }}
+
+  # 结果写回公开仓库。写状态用专用的 GitHub App（只装在公开仓库、只有 Commit statuses 读写），
+  # 状态发布者因此是 <App>[bot]，发版闸门只认这个发布者（公开仓库变量 NIGHTLY_MAC_REPORTER，docs/ci.md §8）。
+  # App 私钥只在这个 GitHub 机器上的 job 里换成一小时有效的令牌，不进 Mac。
+  report:
+    needs: [resolve, e2e-full, e2e-multi-tenant]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.STATUS_APP_ID }}
+          private-key: ${{ secrets.STATUS_APP_PRIVATE_KEY }}
+          # App 只装在公开仓库上，令牌范围就是那一个仓库
+          owner: ${{ github.repository_owner }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SOURCE_REPO: OWNER/REPO
+          SHA: ${{ needs.resolve.outputs.sha }}
+          FULL: ${{ needs.e2e-full.result }}
+          MULTI_TENANT: ${{ needs.e2e-multi-tenant.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          post() {
+            case "$2" in
+              success) state=success; text='Mac 上通过' ;;
+              failure) state=failure; text='Mac 上失败' ;;
+              *) state=error; text="Mac 上没有跑完（$2）" ;;
+            esac
+            gh api -X POST "repos/$SOURCE_REPO/statuses/$SHA" -f state="$state" -f context="nightly-mac/$1" \
+              -f description="$text" -f target_url="$RUN_URL" --silent
+            echo "nightly-mac/$1：$state" >> "$GITHUB_STEP_SUMMARY"
+          }
+          post e2e-full "$FULL"
+          post e2e-multi-tenant "$MULTI_TENANT"
+          [ "$FULL" = success ] && [ "$MULTI_TENANT" = success ]

@@ -1,5 +1,5 @@
 name: Install Chromium
-description: Restore the cached Playwright Chromium headless shell and install its system dependencies with apt timeouts
+description: Restore the cached Playwright Chromium headless shell and install its system dependencies with apt timeouts (Linux); on the self-hosted macOS runner install into its persistent browser directory
 runs:
   using: composite
   # 从 prepare-local-tests 提取；CI 的 test-web 与本地冒烟/夜间验收共用。默认 headless 启动使用 headless shell。
@@ -9,19 +9,23 @@ runs:
       working-directory: apps/web
       shell: bash
       run: node -p "'version=' + require('@playwright/test/package.json').version" >> "$GITHUB_OUTPUT"
+    # 缓存键含 Playwright 版本；自建执行机的浏览器目录本来就保留，不用 GitHub 缓存
     - uses: actions/cache@v5
       id: browsers
+      if: runner.environment == 'github-hosted'
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-shell
     # apt 镜像偶发卡死（曾整步挂满 5 分钟）：给 apt 单次请求加超时，并对整次安装限时重试。
     # runner 启动时的 apt-daily 常占着 dpkg 锁，apt 默认立即失败；改为最多等待 90 秒。
     - name: Configure apt timeouts
+      if: runner.os == 'Linux'
       shell: bash
       run: printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDPkg::Lock::Timeout "90";\n' | sudo tee /etc/apt/apt.conf.d/99ci-timeouts >/dev/null
     # 新 runner 上 apt-daily / unattended-upgrades 曾持有 dpkg 前端锁超过 7 分钟，90 秒锁等待与 3 次重试全部失败
     # （run 44368773262 的 compose job）。安装前先停止并屏蔽这些后台任务，再有界等待锁释放。
     - name: Wait for apt locks
+      if: runner.os == 'Linux'
       shell: bash
       run: |
         for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do
@@ -46,14 +50,21 @@ runs:
         echo "apt/dpkg 锁已空闲（本步骤用时 ${SECONDS} 秒）"
     # 浏览器本身（不含系统依赖）以普通用户安装到 ~/.cache/ms-playwright，缓存命中时跳过。
     - name: Install Chromium
-      if: steps.browsers.outputs.cache-hit != 'true'
+      if: runner.os == 'Linux' && steps.browsers.outputs.cache-hit != 'true'
       shell: bash
       working-directory: apps/web
       run: timeout -k 10 600 pnpm exec playwright install --only-shell chromium
     # 系统依赖：直接以 root 运行 playwright CLI，让它不经 sudo 调 apt-get，并由 root 的 timeout 结束整个进程组。
     # 此前 timeout 以 runner 用户运行，只能杀掉 pnpm，sudo 下的 apt-get（root）存活并一直占着 dpkg 锁，
     # 后续重试全部失败（PR #418、#421 的 compose job）。重试前等残留进程退出并修复 dpkg。
+    # macOS 没有 timeout 命令也不需要系统依赖；版本已装时 Playwright 直接跳过
+    - name: Install Chromium (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      working-directory: apps/web
+      run: pnpm exec playwright install --only-shell chromium
     - name: Install Chromium system dependencies
+      if: runner.os == 'Linux'
       shell: bash
       working-directory: apps/web
       run: |

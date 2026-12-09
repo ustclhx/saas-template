@@ -7,6 +7,8 @@ on:
 permissions:
   contents: write
   actions: read
+  # 读取 Mac 写回的 nightly-mac/* 提交状态（scripts/ci/nightly-gate.mjs）
+  statuses: read
 
 jobs:
   release:
@@ -48,6 +50,16 @@ jobs:
           RELEASE_PHASE: live
           RELEASE_BYPASS: none
         run: node scripts/production/check-release.mjs "$RELEASE_SHA"
+      # 发版提交或其祖先上最近一次完整的 Nightly 四项全绿；MINOR 及以上还要发版提交上经核验的 Mac 两套 e2e 全绿（docs/ci.md §6）
+      - name: Require complete green Nightly (and Mac e2e for MINOR+)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.tag.outputs.sha }}
+          TEMPLATE_VERSION: ${{ steps.tag.outputs.version }}
+          # Mac 写回状态的唯一可信发布者与私有仓库；未设置时不采信任何 Mac 状态
+          NIGHTLY_MAC_REPORTER: ${{ vars.NIGHTLY_MAC_REPORTER }}
+          NIGHTLY_MAC_REPO: ${{ vars.NIGHTLY_MAC_REPO }}
+        run: node scripts/ci/nightly-gate.mjs "$RELEASE_SHA" --version "$TEMPLATE_VERSION"
       - name: Check upgrade notes
         env:
           TEMPLATE_VERSION: ${{ steps.tag.outputs.version }}
