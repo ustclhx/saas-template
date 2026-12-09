@@ -429,9 +429,10 @@ test.describe('charts on touch screens', () => {
   })
 })
 
-// 提示开着时把窗口从 1000 缩到 390：按新宽度重新定位，不撑宽页面
+// 提示开着时把窗口从 1000 缩到 390：按新宽度直接跳到新位置（不走位置过渡），缩放过程中每一帧页面都不超过 390；
+// 默认动效（不减少动态效果）下运行，切换数据点仍有过渡
 test('an open chart tooltip stays inside the page when the window shrinks', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.setViewportSize({ width: 1000, height: 900 })
   await page.goto('/dev/ui#charts')
   const plot = page.locator('#charts [data-slot="chart-plot"]').nth(1)
@@ -441,13 +442,56 @@ test('an open chart tooltip stays inside the page when the window shrinks', asyn
     await plot.focus()
     await expect(status).not.toBeEmpty({ timeout: 1_000 })
   }).toPass()
-  // 移到中间偏右的一点，1000 宽时提示在参考线右侧
+  // 移到中间偏右的一点，1000 宽时提示在参考线右侧；切换数据点时提示框有位置过渡
   await page.keyboard.press('Home')
-  for (let step = 0; step < 17; step++) await page.keyboard.press('ArrowRight')
-  const opened = await status.textContent()
-  await page.setViewportSize({ width: 390, height: 844 })
-  await expect(status).toHaveText(opened ?? '')
+  for (let step = 0; step < 16; step++) await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(200)
+  await status.evaluate((tooltip) => {
+    Object.assign(window, { chartTooltipMoved: false })
+    tooltip.addEventListener(
+      'transitionrun',
+      () => Object.assign(window, { chartTooltipMoved: true }),
+      { once: true },
+    )
+  })
+  await page.keyboard.press('ArrowRight')
   await expect
-    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-    .toBeLessThanOrEqual(390)
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { chartTooltipMoved: boolean }).chartTooltipMoved),
+    )
+    .toBe(true)
+  await page.waitForTimeout(200)
+  const opened = await status.textContent()
+  // 每一帧画完后记下页面宽度与提示框上是否有过渡，持续 500ms
+  await status.evaluate((tooltip) => {
+    const samples: { viewport: number; width: number; transitioning: boolean }[] = []
+    Object.assign(window, { chartResizeSamples: samples })
+    const until = performance.now() + 500
+    const sample = () => {
+      setTimeout(() => {
+        samples.push({
+          viewport: window.innerWidth,
+          width: document.documentElement.scrollWidth,
+          transitioning: tooltip.getAnimations().some((a) => a instanceof CSSTransition),
+        })
+        if (performance.now() < until) requestAnimationFrame(sample)
+      })
+    }
+    requestAnimationFrame(sample)
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(700)
+  const samples = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          chartResizeSamples: { viewport: number; width: number; transitioning: boolean }[]
+        }
+      ).chartResizeSamples,
+  )
+  const afterResize = samples.filter(({ viewport }) => viewport === 390)
+  expect(afterResize.length).toBeGreaterThan(5)
+  expect(afterResize.map(({ width }) => width).filter((width) => width > 390)).toEqual([])
+  expect(afterResize.some(({ transitioning }) => transitioning)).toBe(false)
+  await expect(status).toHaveText(opened ?? '')
 })

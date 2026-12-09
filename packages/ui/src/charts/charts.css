@@ -654,6 +654,11 @@
       top 80ms ease-out;
   }
 
+  /* 窗口缩放时提示框直接跳到新位置（chart.tsx 设 data-instant），不从旧位置滑过来撑宽页面 */
+  .sc-tooltip[data-instant] {
+    transition: none;
+  }
+
   .sc-funnel-bar {
     transition: width 200ms ease-out;
   }

@@ -315,10 +315,25 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
     const tooltip = tooltipRef.current
     const plot = plotRef.current
     if (shown === null || !tooltip || !plot || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(placeTooltip)
+    // 因尺寸变化重新定位时直接跳到新位置（data-instant 关掉位置过渡），下一帧再恢复；切换数据点的过渡不受影响
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      tooltip.dataset.instant = ''
+      placeTooltip()
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          delete tooltip.dataset.instant
+        })
+      })
+    })
     observer.observe(plot)
     observer.observe(tooltip)
-    return () => observer.disconnect()
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      delete tooltip.dataset.instant
+    }
   }, [shown, x])
   const ticks = tickIndexes(points.length)
 
