@@ -129,6 +129,19 @@ describe('元数据静态校验（1.5）', () => {
     expect(errors).toEqual([expect.stringMatching(/^\/a: 同一语言中地址重复/)])
   })
 
+  it('项目自填的 lastmod 不是真实日期时构建失败并给出页面地址', () => {
+    const { errors } = validateSeoPages([
+      home,
+      page('/a', { lastmod: '2026-02-30' }),
+      page('/b', { lastmod: '2026-12-09T08:30+08:00' }),
+      page('/c', { indexable: false, lastmod: 'yesterday' }),
+    ])
+    expect(errors).toEqual([
+      '/a: lastmod 不是真实存在的日期：2026-02-30',
+      '/c: lastmod 不是真实存在的日期：yesterday',
+    ])
+  })
+
   it('缺少 parent 或 titleMain 时失败并给出页面地址', () => {
     const { errors } = validateSeoPages([
       home,

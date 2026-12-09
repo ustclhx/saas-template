@@ -22,6 +22,7 @@
 
 | 版本 | 日期 | 级别 | 是否不兼容 | 升级说明 |
 | --- | --- | --- | --- | --- |
+| 待发布 | 待定 | PATCH | 否 | [站点地图按内容真实更新日期输出 lastmod 升级说明草稿](sitemap-lastmod-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [Stripe 受限密钥权限表补全并自动核对升级说明草稿](stripe-key-permissions-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [后台退款页结果提示改成人话升级说明草稿](admin-refund-messages-draft.md) |
 | 0.16.0 | 2026-12-07 | MINOR | 是 | [0.16.0](0.16.0.md) |

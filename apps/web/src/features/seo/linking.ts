@@ -1,4 +1,5 @@
 import type { UntranslatedMode } from '@saas/config'
+import { validLastmod } from '@saas/shared/lastmod'
 import { templateConfig } from '../../server/template-config.ts'
 import { isFallbackPage, localizedPath, pageAlternates, type SeoPage } from './metadata.ts'
 
@@ -21,6 +22,7 @@ const hint =
  * - `'hide'` 模式下不能有回退页（openspec multilingual-seo 3.1）；
  * - `alternates`（multilingual-seo 3.2）：键必须是已配置语言，各语言版本在清单中存在、可索引，并声明同一组地址；
  *   同路径的其他语言页面也必须声明 alternates，否则两边的 hreflang 无法互指。
+ * - `lastmod` 必须是真实存在的日期：/sitemap.xml 不预渲染，项目在 pages.project.ts 自填的错误日期要在构建时报出；
  * 回退页沿用原语言页的声明，`indexable: false` 的页面不参与检查，但仍不能作为上述字段的目标。
  */
 export function validateSeoPages(
@@ -50,6 +52,10 @@ export function validateSeoPages(
       else if (found.indexable === false)
         errors.push(`${url(page.path)}: ${field} 指向不可索引的页面 ${url(path)}`)
     }
+
+    for (const page of byPath.values())
+      if (page.lastmod !== undefined && !validLastmod(page.lastmod))
+        errors.push(`${url(page.path)}: lastmod 不是真实存在的日期：${page.lastmod}`)
 
     const mains = new Map<string, string[]>()
     for (const page of byPath.values()) {

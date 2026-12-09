@@ -18,5 +18,8 @@ draft: false
 - **Drafts** (`draft: true`) are visible in local development and are left out of production builds.
 - **Scheduled posts** use a `date` in the future and stay hidden until that time; lists are
   pre-rendered, so they show the post after the next deployment.
+- **Updated date** (`updatedAt`, optional): When you make meaningful updates to a published post, set
+  this to the update date (skip minor typo or formatting fixes), for example `updatedAt: 2026-10-15`.
+  This tells search engines the post was updated; if omitted, the publish date (`date`) is used instead.
 - **Translations** are optional: if a post has no version in the current language, the default
   language version is shown.
