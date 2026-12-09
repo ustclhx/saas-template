@@ -5,6 +5,7 @@ import {
   DEFAULT_CHARGE_ON,
   PARAMS_SCHEMA_TEMPLATES,
 } from '../../src/features/ai/admin-model-params.ts'
+import { adminMessage } from '../fixtures.ts'
 import { chooseOption } from '../select.ts'
 import { passStepUpIfPrompted } from './accounts.ts'
 import { evidence, expect, query, sqlLiteral, test } from './support.ts'
@@ -468,12 +469,10 @@ export async function createAcceptanceModel(
 ) {
   if (model.pricing.mode === 'per_unit')
     throw new Error('Acceptance model setup does not support per-unit pricing')
-  await page.goto('/admin/models')
-  await expect(page.getByRole('heading', { name: 'AI models', exact: true })).toBeVisible()
-  // 新建表单默认收起；按钮在水合后才可用，点击后表单出现
-  await page.getByRole('button', { name: 'New model', exact: true }).click()
+  // 新建模型单独一页；表单在 React 接管后才可用
+  await page.goto('/admin/models/new')
   const form = page.getByRole('article', { name: 'New model', exact: true })
-  await expect(form).toBeVisible()
+  await expect(form).toHaveAttribute('aria-busy', 'false')
   const schema = form.getByLabel('Parameters schema (JSON)', { exact: true })
   if (requireSchema && (await schema.count()) === 0)
     throw new Error('Fault model preparation requires the parameter schema editor')
@@ -490,9 +489,12 @@ export async function createAcceptanceModel(
       return form.getByLabel('Credits per call', { exact: true }).isVisible()
     })
     .toBe(true)
-  await chooseOption(form.getByRole('combobox', { name: 'Kind', exact: true }), {
-    value: model.kind,
-  })
+  await chooseOption(
+    form.getByRole('combobox', { name: adminMessage('admin_type'), exact: true }),
+    {
+      value: model.kind,
+    },
+  )
   // 文本模型的服务商是输入框，媒体模型是 @saas/ui Select（触发器为 button）
   await expect(form.locator('#new-provider')).toHaveJSProperty(
     'tagName',
@@ -513,7 +515,10 @@ export async function createAcceptanceModel(
     .getByLabel('Plan tags (comma separated)', { exact: true })
     .fill((model.tags ?? []).join(','))
   await form.getByLabel('Sort', { exact: true }).fill(String(model.sort))
-  await form.getByLabel('Enabled', { exact: true }).check()
+  // 「已启用」是开关：未开时点一下
+  const enabled = form.getByRole('switch', { name: adminMessage('admin_enabled'), exact: true })
+  if ((await enabled.getAttribute('aria-checked')) !== 'true') await enabled.click()
+  await expect(enabled).toHaveAttribute('aria-checked', 'true')
   if (model.supportsTools) {
     const supportsTools = form.getByRole('switch', { name: 'Supports tool calls' })
     await supportsTools.click()
@@ -555,9 +560,10 @@ export async function createAcceptanceModel(
       )
   }
   await form.getByRole('button', { name: 'Create model', exact: true }).click()
-  // 新建模型属定价变更，会触发后台重新验证；通过后页面自动重试原请求。
-  await passStepUpIfPrompted(page, form.getByRole('status').filter({ hasText: 'Saved.' }))
-  await expect(form.getByRole('status')).toHaveText('Saved.')
+  // 新建模型属定价变更，会触发后台重新验证；通过后页面自动重试原请求，成功后回到模型列表。
+  const list = page.getByRole('heading', { name: 'AI models', exact: true })
+  await passStepUpIfPrompted(page, list)
+  await expect(list).toBeVisible()
 }
 
 export async function ensureAcceptanceModels(

@@ -6,7 +6,10 @@ import {
 } from '@saas/ai/client'
 import { AppError } from '@saas/shared'
 
-/** 后台与保存接口共用校验；保留管理员输入的标题、描述等原始 schema 内容。 */
+/**
+ * 后台与保存接口共用校验；保留管理员输入的标题、描述等原始 schema 内容。
+ * 英文 message 给 Admin MCP；后台页面按 publicDetails.reason（与 field）显示后台语言的文案。
+ */
 export function parseAdminParamsSchema(
   kind: 'text' | 'image' | 'video',
   json: string,
@@ -15,10 +18,14 @@ export function parseAdminParamsSchema(
   try {
     schema = JSON.parse(json)
   } catch {
-    throw new AppError('PARAMS_SCHEMA_INVALID', 'Parameter schema must be valid JSON.')
+    throw new AppError('PARAMS_SCHEMA_INVALID', 'Parameter schema must be valid JSON.', {
+      publicDetails: { reason: 'invalid_json' },
+    })
   }
   if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {
-    throw new AppError('PARAMS_SCHEMA_INVALID', 'Parameter schema must be a JSON object.')
+    throw new AppError('PARAMS_SCHEMA_INVALID', 'Parameter schema must be a JSON object.', {
+      publicDetails: { reason: 'not_object' },
+    })
   }
   const paramsSchema = schema as Record<string, unknown>
   if (kind === 'text') {
@@ -30,6 +37,7 @@ export function parseAdminParamsSchema(
         throw new AppError(
           'PARAMS_SCHEMA_INVALID',
           `${field} is invalid: tokensPerChar must be positive, maxOutputTokens must be a positive integer, thinking must be boolean and continuation must be native or none; unknown x-text fields are not allowed.`,
+          { publicDetails: { reason: 'text_config', field } },
         )
       }
     }
@@ -41,7 +49,7 @@ export function parseAdminParamsSchema(
       throw new AppError(
         'PARAMS_SCHEMA_INVALID',
         'Media parameter schema is invalid. Use the flat fields and supported validation rules in the reference templates.',
-        { cause: error },
+        { cause: error, publicDetails: { reason: 'media' } },
       )
     }
   }

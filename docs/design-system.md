@@ -135,22 +135,21 @@ compact 一列只在组件内部生效（组件经 size-context 按密度取类�
 | `text-xs` | caption | 不用 micro；micro 只留给角标与键帽 |
 | `text-sm` | body | 带半粗的小标题也落 body，保留原有字重 |
 | `text-base` | title | 字号不变，行高 24 → 22；原有 `leading-*` 保留 |
-| `text-lg` | title；紧跟 hero 的两处导语落 heading | heading 的两处：`features/marketing/sections/hero.tsx`、`features/marketing/pricing-page.tsx`。下列 7 处按标题规则另行取值 |
-| `text-xl` | heading | 下列 7 处按标题规则另行取值 |
+| `text-lg` | title；紧跟 hero 的两处导语落 heading | heading 的两处：`features/marketing/sections/hero.tsx`、`features/marketing/pricing-page.tsx`。下列 6 处按标题规则另行取值 |
+| `text-xl` | heading | 下列 6 处按标题规则另行取值 |
 | `text-2xl` | heading-lg | |
-| `text-3xl` | display | 营销区块标题，30 → 28。下列 7 处按标题规则另行取值 |
+| `text-3xl` | display | 营销区块标题，30 → 28。下列 6 处按标题规则另行取值 |
 | `text-4xl` | 按页面落 hero 或 display | hero：`sections/hero.tsx`、`pricing-page.tsx`、`blog/blog-hub.tsx`、`routes/guides/index.tsx`、`not-found.tsx`；display：`routes/blog/$slug.tsx`、`routes/guides/$slug.tsx`、`routes/legal/$slug.tsx` |
 | `text-5xl` | hero | 与 `text-4xl` 成对出现（`text-4xl sm:text-5xl`）时两个类合并为一个 `text-hero` |
 
-按标题规则另行取值的 7 处（路径相对仓库根）：
+按标题规则另行取值的 6 处（路径相对仓库根）：
 
 1. `plugins/agents/src/web/list-page.tsx` 列表页标题：heading → heading-lg。
 2. `apps/web/src/routes/account/index.tsx` 页面标题：display → heading-lg。
-3. `apps/web/src/routes/admin/models.tsx` 模型编辑卡标题（下面还有 legend 分节标题）：title → heading。
-4. `apps/web/src/features/billing/billing-sections.tsx` 的 `BillingSection` 分节标题（下面还有卡片标题）：title → heading。
-5. `apps/web/src/features/deletion/deletion-section.tsx` 删除账户卡片标题：heading → title。
-6. `apps/web/src/features/billing/billing-sections.tsx` 的 `BillingPageTitle`（顶部布局下的页面标题）：display → heading-lg。
-7. `apps/web/src/routes/app/$slug/api-keys.tsx` 页面标题：heading → heading-lg。
+3. `apps/web/src/features/billing/billing-sections.tsx` 的 `BillingSection` 分节标题（下面还有卡片标题）：title → heading。
+4. `apps/web/src/features/deletion/deletion-section.tsx` 删除账户卡片标题：heading → title。
+5. `apps/web/src/features/billing/billing-sections.tsx` 的 `BillingPageTitle`（顶部布局下的页面标题）：display → heading-lg。
+6. `apps/web/src/routes/app/$slug/api-keys.tsx` 页面标题：heading → heading-lg。
 
 路径相对 `apps/web/src`（`sections/` 指 `features/marketing/sections/`，`blog/` 指 `features/marketing/blog/`，`not-found.tsx` 在 `features/marketing/`）。
 文章标题（来自内容、可能很长）按画布推荐的 A 落 display，页面自己写死的短标题落 hero。
@@ -475,7 +474,7 @@ EmptyState、Skeleton / SkeletonGroup、ErrorState（页面状态，见 [6.4](#6
 
 存量的原生 `<select>`、`confirm()` 与 admin 私有控件按本节逐处替换；待替换位置以
 `scripts/check-ui.allow.json` 的 `pendingReplacement` 为准（原生 select 在各功能目录，`window.confirm` 只剩
-`features/workspace/components.tsx` 两处）。样例：`apps/web/src/routes/admin/models.tsx`（Select 的各种变体）、
+`features/workspace/components.tsx` 两处）。样例：`apps/web/src/features/ai/admin-model-editor.tsx`（Select 的各种变体）、
 `apps/web/src/routes/admin/credits.tsx`（AlertDialog、Textarea），对应 e2e 为 `apps/web/e2e/admin-models.spec.ts`、
 `admin-model-params.spec.ts`、`admin-credits.spec.ts`。
 

@@ -43,27 +43,23 @@
     },
     "apps/web/e2e/admin-model-params.spec.ts": {
       "Choose an option": 1,
-      "Create model": 3,
       "Credits per call": 1,
       "Generate": 2,
       "Image": 1,
       "Insert reference template": 2,
       "Key": 1,
-      "Kind": 2,
       "Model": 1,
-      "New model": 4,
+      "New model": 2,
       "Parameters schema (JSON)": 4,
       "Plan tags (comma separated)": 1,
       "Provider": 3,
       "Provider model ID": 1,
       "Reference image": 2,
       "Save changes": 1,
-      "Saved.": 1,
       "Sort": 1,
       "Video": 1
     },
     "apps/web/e2e/admin-models.spec.ts": {
-      "AI models": 3,
       "Apply": 2,
       "Charge on": 1,
       "Copy model": 1,
@@ -78,7 +74,6 @@
       "Key descending": 1,
       "Max input tokens": 1,
       "Max output tokens": 1,
-      "Model type": 2,
       "New model": 2,
       "Order models": 1,
       "Parameters schema (JSON)": 5,
@@ -88,7 +83,6 @@
       "Provider": 1,
       "Provider model ID": 1,
       "Save changes": 2,
-      "Saved.": 1,
       "Text": 1
     },
     "apps/web/e2e/admin-plans.spec.ts": {
@@ -528,8 +522,7 @@
     },
     "apps/web/e2e/staging-acceptance/fault-models.ts": {
       "Disable": 1,
-      "Enable": 1,
-      "Saved.": 2
+      "Enable": 1
     },
     "apps/web/e2e/staging-acceptance/fault-support.ts": {
       "Conversation title": 1,
@@ -583,22 +576,19 @@
       "Charge on": 1,
       "Create model": 1,
       "Credits per call": 3,
-      "Enabled": 1,
       "Input credits / 1k": 2,
       "Key": 1,
-      "Kind": 1,
       "Max input tokens": 1,
       "Max output tokens": 1,
       "Minimum charge": 1,
       "Multipliers (JSON, optional)": 1,
-      "New model": 2,
+      "New model": 1,
       "Output credits / 1k": 1,
       "Parameters schema (JSON)": 1,
       "Plan tags (comma separated)": 1,
       "Pricing mode": 1,
       "Prompt": 1,
       "Provider model ID": 1,
-      "Saved.": 2,
       "Sort": 1,
       "Supports tool calls": 1
     },
