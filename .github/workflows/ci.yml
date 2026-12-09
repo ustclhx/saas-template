@@ -139,10 +139,6 @@ jobs:
       - name: Check internal link graph
         if: needs.changes.outputs.mode == 'full'
         run: pnpm --filter @saas/web check:links
-      # 去掉全部可选插件再跑 web 类型检查与单元测试（本地约 30 秒）：核心测试写死插件的路由、文案键或栏目时，
-      # 生成项目按需去掉插件后会失败。临时改写 template.config.ts，放在本 job 最后，结束后恢复
-      - name: Web typecheck and unit tests without optional plugins
-        run: pnpm check:without-plugins
 
   # pnpm test 拆成两个 job：web 的 vitest 最慢，且它与 jobs 共享 jobs.lastCronAt 键而在同一库中串行；
   # 各用独立的临时 Postgres 后可以并行。两个 job 合起来仍是 turbo run test 的全部任务。
@@ -234,6 +230,12 @@ jobs:
       - uses: ./.github/actions/install-chromium
       # --only：依赖包的 typecheck / test 由 build 与 test-packages 覆盖；web 测试自行迁移本 job 的数据库
       - run: pnpm exec turbo run test --filter=@saas/web --only
+      # 去掉全部可选插件再跑 web 类型检查与单元测试（本地约 30 秒）：核心测试写死插件的路由、文案键或栏目时，
+      # 生成项目按需去掉插件后会失败。单测要本 job 装的 Chromium；只在整套检查跑；
+      # 临时改写 template.config.ts，放在本 job 最后，结束后恢复
+      - name: Web typecheck and unit tests without optional plugins
+        if: needs.changes.outputs.mode == 'full'
+        run: pnpm check:without-plugins
 
   # Node 目标拆成三组并行；与 CF job 完全独立的临时数据服务，不读取 staging secrets 或执行部署。
   node-web:
