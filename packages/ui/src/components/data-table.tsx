@@ -444,8 +444,12 @@ export function DataTable<TRow extends RowData>(props: DataTableProps<TRow>) {
 const INTERACTIVE =
   'a, button, input, select, textarea, label, [role="button"], [role="checkbox"], [role="switch"], [role="combobox"]'
 
-/** 点击落在行内可交互元素上（链接、按钮、复选框等）时由它自己处理，不当作整行点击 */
+/**
+ * 不当作整行点击的情况：点击落在行内可交互元素上（链接、按钮、复选框等），由它自己处理；
+ * 或点击目标根本不在这一行的 DOM 里（单元格里经 portal 渲染的菜单、弹层，React 事件仍会冒泡到行）
+ */
 function isInteractiveTarget(target: EventTarget, row: Element) {
+  if (!(target instanceof Node) || !row.contains(target)) return true
   if (!(target instanceof Element)) return false
   const hit = target.closest(INTERACTIVE)
   return hit !== null && row.contains(hit)

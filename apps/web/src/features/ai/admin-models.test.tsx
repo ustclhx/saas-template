@@ -402,6 +402,17 @@ describe('后台模型编辑器的备用模型', () => {
 })
 
 describe('后台模型编辑页的启用状态与参数报错', () => {
+  it('「已启用」开关只在新建页出现，编辑页只有底部「禁用 / 启用」按钮', () => {
+    renderEditors()
+    const created = within(screen.getByRole('article', { name: m.admin_new_model() }))
+    expect(created.getByRole('switch', { name: m.admin_enabled() })).toBeTruthy()
+    cleanup()
+    renderEditors([textModel])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
+    expect(editor.queryByRole('switch', { name: m.admin_enabled() })).toBeNull()
+    expect(editor.getByRole('button', { name: m.admin_disable() })).toBeTruthy()
+  })
+
   it('点「禁用」后保存其他字段，提交的仍是禁用', async () => {
     renderEditors([textModel])
     const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
@@ -409,9 +420,6 @@ describe('后台模型编辑页的启用状态与参数报错', () => {
     await waitFor(() =>
       expect(editor.getByRole('status').textContent).toBe(m.admin_model_disabled_status()),
     )
-    expect(
-      editor.getByRole('switch', { name: m.admin_enabled() }).getAttribute('aria-checked'),
-    ).toBe('false')
     fireEvent.change(editor.getByRole('textbox', { name: m.admin_model_display_name() }), {
       target: { value: 'Renamed' },
     })

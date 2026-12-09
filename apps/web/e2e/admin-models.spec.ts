@@ -154,6 +154,8 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     await page.goto(`/admin/models/${saved?.id}`)
     await hydrated(page)
     await expect(card).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
+    // 编辑页只有底部按钮改启用状态，表单里没有「已启用」开关
+    await expect(card.getByRole('switch', { name: adminMessage('admin_enabled') })).toHaveCount(0)
     await card.getByRole('button', { name: 'Disable' }).click()
     await expect(card.getByRole('status')).toHaveText(adminMessage('admin_model_disabled_status'))
     await expect(title).toContainText('(disabled)')

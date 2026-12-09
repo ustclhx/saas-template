@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AlertDialog,
@@ -546,5 +547,98 @@ describe('DataTable 整行点击', () => {
     fireEvent.click(within(firstRow).getByRole('button', { name: 'Act' }))
     expect(onRowClick).not.toHaveBeenCalled()
     expect(onButton).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('DataTable 行点击不被浮层误触发', () => {
+  it('单元格里经 portal 渲染的按钮点击时不触发 onRowClick', () => {
+    const onRowClick = vi.fn()
+    const onMenu = vi.fn()
+    render(
+      <DataTable
+        label="People"
+        labels={labels}
+        rows={everyone.slice(0, 1)}
+        getRowId={(row) => row.id}
+        columns={[
+          ...columns,
+          {
+            id: 'menu',
+            header: '',
+            cell: () =>
+              createPortal(
+                <button type="button" onClick={onMenu}>
+                  Menu item
+                </button>,
+                document.body,
+              ),
+          },
+        ]}
+        page={{ pageIndex: 0, pageSize: PAGE_SIZE, rowCount: 1 }}
+        onPageChange={() => {}}
+        onRowClick={onRowClick}
+      />,
+    )
+    // 按钮不在表格行的 DOM 里，但 React 事件会沿组件树冒泡到行
+    fireEvent.click(screen.getByRole('button', { name: 'Menu item' }))
+    expect(onMenu).toHaveBeenCalledTimes(1)
+    expect(onRowClick).not.toHaveBeenCalled()
+  })
+})
+
+describe('DataTable 右缘渐隐', () => {
+  it('行数和高度不变、只换内容使表格变宽或变窄时，提示跟着出现和消失', () => {
+    const observers: { callback: () => void; targets: Element[] }[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        readonly entry: { callback: () => void; targets: Element[] }
+        constructor(callback: () => void) {
+          this.entry = { callback, targets: [] }
+          observers.push(this.entry)
+        }
+        observe(target: Element) {
+          this.entry.targets.push(target)
+        }
+        disconnect() {}
+      },
+    )
+    let contentWidth = 1035
+    const sizes = {
+      clientWidth: { configurable: true, get: () => 790 },
+      scrollWidth: { configurable: true, get: () => contentWidth },
+    }
+    try {
+      const { container } = render(
+        <DataTable
+          label="People"
+          labels={labels}
+          rows={everyone.slice(0, 1)}
+          getRowId={(row) => row.id}
+          columns={columns}
+          page={{ pageIndex: 0, pageSize: PAGE_SIZE, rowCount: 1 }}
+          onPageChange={() => {}}
+        />,
+      )
+      const wrap = container.querySelector('[data-slot="data-table-scroll"]')
+      const scroller = wrap?.firstElementChild
+      const table = scroller?.querySelector('table')
+      if (!wrap || !scroller || !table) throw new Error('scroll area missing')
+      Object.defineProperties(scroller, sizes)
+      // 容器与里面的表格都在观察范围内
+      const observer = observers.find((entry) => entry.targets.includes(scroller))
+      expect(observer?.targets).toContain(table)
+      const resize = () => act(() => observer?.callback())
+      resize()
+      expect(wrap.hasAttribute('data-more')).toBe(true)
+      contentWidth = 790
+      resize()
+      expect(wrap.hasAttribute('data-more')).toBe(false)
+      contentWidth = 1035
+      resize()
+      expect(wrap.hasAttribute('data-more')).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

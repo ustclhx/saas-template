@@ -529,13 +529,15 @@ export function ModelEditor({
         <label className="grid gap-2 text-body font-medium" htmlFor={`${model?.id ?? 'new'}-sort`}>
           {m.admin_sort()} <Input type="number" step="1" {...field('sort')} />
         </label>
-        {/* 是非项统一用开关（与「支持工具调用」一致） */}
-        <Switch
-          checked={draft.enabled}
-          disabled={disabled}
-          label={m.admin_enabled()}
-          onToggle={() => set({ enabled: !draft.enabled })}
-        />
+        {/* 新建时选是否启用；编辑页只用底部「禁用 / 启用」按钮改状态（立即生效），不放第二个入口（设计师 2026-12-09） */}
+        {!model && (
+          <Switch
+            checked={draft.enabled}
+            disabled={disabled}
+            label={m.admin_enabled()}
+            onToggle={() => set({ enabled: !draft.enabled })}
+          />
+        )}
         {draft.kind === 'text' && (
           <Switch
             checked={draft.supportsTools}

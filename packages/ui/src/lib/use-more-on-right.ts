@@ -19,7 +19,9 @@ export function useMoreOnRight<T extends HTMLElement>(active: boolean) {
     update()
     scroller.addEventListener('scroll', update, { passive: true })
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    // 容器宽度和里面表格的宽度都要看：行数和高度不变、只换了内容时，表格宽度也会变
     observer?.observe(scroller)
+    if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild)
     return () => {
       scroller.removeEventListener('scroll', update)
       observer?.disconnect()
