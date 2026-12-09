@@ -26,7 +26,7 @@ orphans=()
 while read -r db; do
   [[ -z "$db" || "$db" != saas_wt_* || "$db" == "saas_wt_" ]] && continue
   grep -qxF "$db" <<<"$keep" || orphans+=("$db")
-done < <(pg_exec "select datname from pg_database where datname like 'saas\_wt\_%' order by 1")
+done < <(pg_exec "select datname from pg_database where datname ~ '^saas_wt_' order by 1")
 
 if ((${#orphans[@]} == 0)); then
   echo "[orca-prune] 没有残留的 worktree 数据库"

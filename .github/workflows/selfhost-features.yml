@@ -22,6 +22,7 @@ on:
       # 生成器与验收脚本直接导入的脚本（scripts/ci/workflows.test.mjs 按 import 关系核对）
       - 'scripts/deploy/resources-lib.mjs'
       - 'scripts/lib/is-main.mjs'
+      - 'scripts/lib/scope-prefixes.mjs'
       - 'scripts/production/check-wrangler-envs.mjs'
       - 'scripts/template-sync/git.mjs'
       - 'scripts/template-sync/merge.mjs'

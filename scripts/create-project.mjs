@@ -18,6 +18,7 @@ import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { isPlaceholderId } from './deploy/resources-lib.mjs'
 import { isMain } from './lib/is-main.mjs'
+import { scopePrefixes } from './lib/scope-prefixes.mjs'
 import { loadProjectPlugins, prunePluginBindings } from './plugins/project-plugins.mjs'
 import { configCall, staticCollection } from './plugins/static-config.mjs'
 import { parseJsonc } from './production/check-wrangler-envs.mjs'
@@ -900,12 +901,12 @@ async function replacements(source, packageName, options, app) {
   }
   // 数据库 / Orca 命名与隔离检查必须同步改名。
   const scope = pairs.find(([from]) => from.startsWith('@'))?.[0].slice(1, -1)
-  if (scope)
-    pairs.push(
-      [`${scope}-`, `${options.name}-`],
-      [`${scope}_`, `${options.name.replaceAll('-', '_')}_`],
-      [`${scope.toUpperCase()}_`, `${options.name.replaceAll('-', '_').toUpperCase()}_`],
-    )
+  if (scope) {
+    const targets = scopePrefixes(options.name)
+    scopePrefixes(scope).forEach((prefix, i) => {
+      pairs.push([prefix.join(''), targets[i].join('')])
+    })
+  }
   const map = new Map(pairs.filter(([from]) => from))
   const pattern = [...map.keys()]
     .sort((a, b) => b.length - a.length)

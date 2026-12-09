@@ -70,7 +70,7 @@ describe('charts guard', () => {
 
   it('不出现包作用域名（生成器会改名，指纹随之变化；总控台复制后也不认）', () => {
     for (const [file, source] of [...sources, ['charts.css', css] as const]) {
-      expect(source, file).not.toMatch(/@saas\//)
+      expect(source, file).not.toContain('@saas/')
     }
   })
 
