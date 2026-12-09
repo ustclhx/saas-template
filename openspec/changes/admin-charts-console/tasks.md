@@ -43,7 +43,7 @@
 - [x] 2.3 DataTable：列 `sortKey`、`hideOnMobile`，表 `sort`、`onSortChange`、`toolbarActions`，横向滚动、表头不换行；`FilterSelect` 空值无空选项时显示占位、不提交（design 决策 8）。
   一起改：现有使用 FilterSelect 且没有「全部」选项的页面全部核一遍（`git grep FilterSelect`），行为改变的在 PR 说明列出。
   验收：单测：排序点击切换升降序；空值占位；窄屏隐藏列的类存在。
-- [ ] 2.4 `/dev/ui` 加「图表」一节（文案在 `messages/<locale>/ui-preview.json`），用示例数据渲染全部组件，浅深色、390 宽、空数据各一套。
+- [x] 2.4 `/dev/ui` 加「图表」一节（文案在 `messages/<locale>/ui-preview.json`），用示例数据渲染全部组件，浅深色、390 宽、空数据各一套。
   验收：截图与设计稿 Main / SiteDark / SiteMobile / SiteEmpty 对照，证据入库，设计师确认。
 - [x] 2.5 设计稿入库：把 `/Users/hxlee/.orca/bots/bot-4/designs/admin-charts/project/` 与 png 复制到 `docs/design-system/prototypes/admin-charts/`，登记 `prototypes/README.md`。用设计师按已定 3 补改侧栏（第 8 项「开发者」）并重新导出的 PNG，不用旧图；新图未到时本项不勾。
 
@@ -62,6 +62,7 @@
   文案：新文件 `messages-admin/{en,zh}/admin-dashboard.json`。
 - [ ] 4.2 `/admin/metrics` 改为跳转 `/admin`（保留超额按模型分布：放进积分卡片悬停说明或积分图的提示），删掉旧页面内容；`admin-audit-metrics.spec.ts` 相应改写。
   验收：e2e：种子数据下数字与图表与 dashboard 返回一致；7/30/90 切换；90 天悬停显示周起止；空库显示空状态；模拟读取失败时区块报错、侧栏可用、公开首页 200；静置 3 分钟无新请求。截图（浅、深、390、空库）对照设计稿，设计师确认。
+  验收（截图补齐）：截图还须包含手机上点按图表后的数值提示、7 天与 90 天两档、中文手机深色；这三样（批 2 看图时未覆盖）到图之前本批不算通过。
 
 ## 5. 导航与手机抽屉（依赖 3）
 
