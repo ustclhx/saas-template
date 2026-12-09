@@ -76,17 +76,9 @@ function allInlineTypes(elements) {
   return elements.length > 0 && elements.every((element) => element.isTypeOnly)
 }
 
-// import type …，或只有内联类型名字的 import { type A }：构建时整句删除
+// 只有 import type … 整句删除；import { type A } 在 verbatimModuleSyntax 下保留为 import '模块'（副作用导入），照常算
 function importIsTypeOnly(node) {
-  const clause = node.importClause
-  if (!clause) return false
-  if (clause.isTypeOnly) return true
-  return (
-    !clause.name &&
-    Boolean(clause.namedBindings) &&
-    ts.isNamedImports(clause.namedBindings) &&
-    allInlineTypes(clause.namedBindings.elements)
-  )
+  return Boolean(node.importClause?.isTypeOnly)
 }
 
 // export type … from，或只有内联类型名字的 export { type A } from
@@ -104,7 +96,7 @@ function importsOfSource(source) {
   const imports = []
   function visit(node) {
     let specifierNode
-    // 只在类型检查中存在、构建时整句删除的导入（import type、export type from、import('x') 类型）
+    // 只在类型检查中存在、构建时整句删除的导入（import type、export type from、全部内联 type 的 export { type A } from、import('x') 类型）
     let typeOnly = false
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       specifierNode = node.moduleSpecifier

@@ -580,7 +580,7 @@ test('plugin imports cannot bypass the web alias by reaching the web app directl
   assert.ok(violations.every((message) => message.includes('须通过 @web/* 导入 web 核心模块')))
 })
 
-test('只含类型的导入与转发标为 typeOnly，混有运行时名字的照常算', () => {
+test('只含类型的导入与转发标为 typeOnly；import { type X } 保留为副作用导入，照常算', () => {
   const source = [
     "import type { A } from './a'",
     "import { type B } from './b'",
@@ -600,8 +600,9 @@ test('只含类型的导入与转发标为 typeOnly，混有运行时名字的�
     importsOf(source).map(({ specifier, typeOnly }) => `${specifier}:${typeOnly}`),
     [
       './a:true',
-      './b:true',
-      './c:true',
+      // verbatimModuleSyntax 下保留为副作用导入
+      './b:false',
+      './c:false',
       './e:true',
       './f:true',
       './g:true',

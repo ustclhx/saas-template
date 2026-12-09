@@ -112,14 +112,13 @@ test('按构建的模块解析追踪：目录入口 index.tsx 也算', () => {
   assert.match(problems[0], /^apps\/web\/src\/features\/admin\/badge\/index\.tsx: .*pricing\.tsx →/)
 })
 
-test('只在类型检查里的导入（import type、export type from、全部为内联 type 的导入与转发、类型里的 import()）不算进公开页', () => {
+test('只在类型检查里的导入（import type、export type from、全部为内联 type 的转发、类型里的 import()）不算进公开页', () => {
   const root = project({
     'apps/web/src/routes/pricing.tsx': [
       "import type { Badge } from '../features/admin/badge.tsx'",
       "export type { Label } from '../features/admin/label.tsx'",
       "type Nav = typeof import('../features/admin/nav.tsx')",
       "export { type Badge2 } from '../features/admin/badge2'",
-      "import { type Chip } from '../features/admin/chip.tsx'",
       '',
     ].join('\n'),
     'apps/web/src/features/admin/badge.tsx': ADMIN_M,
@@ -127,9 +126,19 @@ test('只在类型检查里的导入（import type、export type from、全部�
     'apps/web/src/features/admin/nav.tsx': ADMIN_M,
     'apps/web/src/features/admin/badge2/index.tsx':
       "import { m } from '../../../paraglide-admin/messages.js'\n",
-    'apps/web/src/features/admin/chip.tsx': ADMIN_M,
   })
   assert.deepEqual(checkImports(root), [])
+})
+
+test('公开页 import { type X } 会保留为副作用导入：指向引用后台文案的目录入口要拦住', () => {
+  const root = project({
+    'apps/web/src/routes/pricing.tsx': "import { type Badge } from '../features/admin/badge'\n",
+    'apps/web/src/features/admin/badge/index.tsx':
+      "import { m } from '../../../paraglide-admin/messages.js'\n",
+  })
+  const problems = checkImports(root)
+  assert.equal(problems.length, 1, problems.join('\n'))
+  assert.match(problems[0], /^apps\/web\/src\/features\/admin\/badge\/index\.tsx: .*pricing\.tsx →/)
 })
 
 test('后台路由的 head 用后台文案时，每个文案调用都要带语言', () => {
