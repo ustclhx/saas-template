@@ -39,6 +39,35 @@ interface ModelRuntimeCapabilities {
   readonly aiFaultInjectionEnabled: boolean
 }
 
+/** 后台列表与编辑页共用的模型字段 */
+const adminModelColumns = {
+  id: aiModel.id,
+  key: aiModel.key,
+  displayName: aiModel.displayName,
+  kind: aiModel.kind,
+  provider: aiModel.provider,
+  providerModelId: aiModel.providerModelId,
+  pricing: aiModel.pricing,
+  paramsSchema: aiModel.paramsSchema,
+  tags: aiModel.minPlanFeatures,
+  enabled: aiModel.enabled,
+  supportsTools: aiModel.supportsTools,
+  fallbacks: aiModel.fallbacks,
+  sort: aiModel.sort,
+}
+
+function adminModelRow<T extends { pricing: unknown; paramsSchema: unknown }>({
+  pricing,
+  paramsSchema,
+  ...row
+}: T) {
+  return {
+    ...row,
+    pricing: pricing as { [key: string]: Json },
+    paramsSchema: paramsSchema as { [key: string]: Json } | null,
+  }
+}
+
 export async function listAdminModels(
   db: Database,
   { offset, limit, kind, order }: AdminListSearch<'kind' | 'order'> & { limit: number },
@@ -53,21 +82,7 @@ export async function listAdminModels(
           : [asc(aiModel.sort), asc(aiModel.key)]
   const selectedKind = adminModelKinds.find((value) => value === kind)
   const rows = await db
-    .select({
-      id: aiModel.id,
-      key: aiModel.key,
-      displayName: aiModel.displayName,
-      kind: aiModel.kind,
-      provider: aiModel.provider,
-      providerModelId: aiModel.providerModelId,
-      pricing: aiModel.pricing,
-      paramsSchema: aiModel.paramsSchema,
-      tags: aiModel.minPlanFeatures,
-      enabled: aiModel.enabled,
-      supportsTools: aiModel.supportsTools,
-      fallbacks: aiModel.fallbacks,
-      sort: aiModel.sort,
-    })
+    .select(adminModelColumns)
     .from(aiModel)
     .where(selectedKind ? eq(aiModel.kind, selectedKind) : undefined)
     .orderBy(...ordering)
@@ -75,12 +90,15 @@ export async function listAdminModels(
     .limit(limit + 1)
   return {
     hasMore: rows.length > limit,
-    models: rows.slice(0, limit).map((row) => ({
-      ...row,
-      pricing: row.pricing as { [key: string]: Json },
-      paramsSchema: row.paramsSchema as { [key: string]: Json } | null,
-    })),
+    models: rows.slice(0, limit).map(adminModelRow),
   }
+}
+
+/** 后台模型编辑页：按 id 读取一个模型，不存在时抛 NOT_FOUND（路由转为 404） */
+export async function readAdminModel(db: Database, id: string) {
+  const [row] = await db.select(adminModelColumns).from(aiModel).where(eq(aiModel.id, id))
+  if (!row) throw new AppError('NOT_FOUND', 'Model not found', { status: 404 })
+  return adminModelRow(row)
 }
 
 /** 备用模型下拉的候选上限；模型目录通常只有几十个。 */

@@ -1,42 +1,53 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide-admin/messages.js'
-import { Route } from '../../routes/admin/models.tsx'
+import { Route as ModelsRoute } from '../../routes/admin/models/index.tsx'
+import { ModelEditor, newDraft, toDraft } from './admin-model-editor.tsx'
 import { fallbacksPayload, selectableFallbacks } from './admin-model-fallbacks.tsx'
-import type { getAdminModels } from './admin-models.functions.ts'
+import type { getAdminModelForm } from './admin-models.functions.ts'
 
 // 后台模型页渲染较重，建项目验证矩阵并行构建副本、机器负载高时会超过默认 5 秒，这里只放宽时限，不改断言
 vi.setConfig({ testTimeout: 20_000 })
 
 const mocks = vi.hoisted(() => ({
   loaderData: vi.fn(),
+  navigate: vi.fn(),
   invalidate: vi.fn(),
+  onSaved: vi.fn().mockResolvedValue(undefined),
   saveAdminModel: vi.fn().mockResolvedValue({ ok: true, id: 'model' }),
+  setAdminModelEnabled: vi.fn().mockResolvedValue({ ok: true, id: 'text-model' }),
 }))
 
 vi.mock('@tanstack/react-router', () => ({
   createFileRoute: () => (options: unknown) => ({
     options,
     useLoaderData: mocks.loaderData,
-    useNavigate: vi.fn(),
+    useNavigate: () => mocks.navigate,
     useSearch: () => ({ offset: 0 }),
   }),
+  Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
   useRouter: () => ({ invalidate: mocks.invalidate }),
 }))
 
 vi.mock('./admin-models.functions.ts', () => ({
   copyAdminModel: vi.fn(),
   getAdminModels: vi.fn(),
+  getAdminModelForm: vi.fn(),
   saveAdminModel: mocks.saveAdminModel,
-  setAdminModelEnabled: vi.fn(),
+  setAdminModelEnabled: mocks.setAdminModelEnabled,
 }))
 
-type Data = Awaited<ReturnType<typeof getAdminModels>>
+type Form = Awaited<ReturnType<typeof getAdminModelForm>>
+type Row = NonNullable<Form['model']>
 
-function renderPage(
-  models: Data['models'] = [],
-  fallbackOptions: Data['fallbackOptions'] = models.map(
+const tokenPricing = { mode: 'token', inputPer1k: 1, outputPer1k: 1, minCharge: 1 }
+
+/** 渲染编辑器：不传模型时是新建页的表单，否则每个模型一张编辑卡（编辑页每页一张） */
+function renderEditors(
+  models: Row[] = [],
+  fallbackOptions: Form['fallbackOptions'] = models.map(
     ({ key, displayName, kind, provider, enabled, paramsSchema }) => ({
       key,
       displayName,
@@ -47,18 +58,23 @@ function renderPage(
     }),
   ),
 ) {
-  const Page = Route.options.component
-  if (!Page) throw new Error('Admin models route has no component')
-
-  const tokenPricing = { mode: 'token', inputPer1k: 1, outputPer1k: 1, minCharge: 1 }
-  mocks.loaderData.mockReturnValue({
-    models,
-    hasMore: false,
+  const shared = {
+    defaults: { text: tokenPricing } as Form['defaults'],
     mediaProviders: ['fal'],
-    defaults: { text: tokenPricing },
     fallbackOptions,
-  })
-  render(<Page />)
+    onSaved: mocks.onSaved,
+  }
+  render(
+    models.length === 0 ? (
+      <ModelEditor initial={newDraft(shared.defaults)} {...shared} />
+    ) : (
+      <>
+        {models.map((model) => (
+          <ModelEditor key={model.id} model={model} initial={toDraft(model)} {...shared} />
+        ))}
+      </>
+    ),
+  )
 }
 
 const textModel = {
@@ -84,8 +100,7 @@ afterEach(cleanup)
 
 describe('后台模型编辑器的工具调用标记', () => {
   it('新建文本模型时默认关闭，开启后随新增请求保存', async () => {
-    renderPage()
-    fireEvent.click(screen.getByRole('button', { name: m.admin_new_model() }))
+    renderEditors()
     const editor = within(screen.getByRole('article', { name: m.admin_new_model() }))
     const toggle = editor.getByRole('switch', { name: m.admin_supports_tool_calls() })
     expect(toggle.getAttribute('aria-checked')).toBe('false')
@@ -102,7 +117,8 @@ describe('后台模型编辑器的工具调用标记', () => {
     })
     fireEvent.click(editor.getByRole('button', { name: m.admin_create_model() }))
 
-    await waitFor(() => expect(editor.getByRole('status').textContent).toBe(m.admin_saved()))
+    // 保存成功后页面回到列表
+    await waitFor(() => expect(mocks.onSaved).toHaveBeenCalled())
     expect(mocks.saveAdminModel).toHaveBeenCalledWith({
       data: expect.objectContaining({ key: 'tool-model', supportsTools: true }),
     })
@@ -120,7 +136,7 @@ describe('后台模型编辑器的工具调用标记', () => {
       pricing: { mode: 'per_call', credits: 1 },
       supportsTools: false,
     }
-    renderPage([textModel, image])
+    renderEditors([textModel, image])
     const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
     const imageEditor = within(screen.getByRole('article', { name: m.admin_model_title(image) }))
     expect(imageEditor.queryByRole('switch', { name: m.admin_supports_tool_calls() })).toBeNull()
@@ -130,7 +146,8 @@ describe('后台模型编辑器的工具调用标记', () => {
     fireEvent.click(toggle)
     fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
 
-    await waitFor(() => expect(editor.getByRole('status').textContent).toBe(m.admin_saved()))
+    // 保存成功后页面回到列表
+    await waitFor(() => expect(mocks.onSaved).toHaveBeenCalled())
     expect(mocks.saveAdminModel).toHaveBeenCalledWith({
       data: expect.objectContaining({ id: textModel.id, supportsTools: false }),
     })
@@ -139,7 +156,7 @@ describe('后台模型编辑器的工具调用标记', () => {
 
 describe('后台模型编辑器的显示名', () => {
   it('拒绝超过 60 个字符并允许保存 60 个字符', async () => {
-    renderPage([textModel])
+    renderEditors([textModel])
     const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
     const field = editor.getByRole<HTMLInputElement>('textbox', {
       name: m.admin_model_display_name(),
@@ -156,14 +173,15 @@ describe('后台模型编辑器的显示名', () => {
     const displayName = '名'.repeat(60)
     fireEvent.change(field, { target: { value: displayName } })
     fireEvent.click(save)
-    await waitFor(() => expect(editor.getByRole('status').textContent).toBe(m.admin_saved()))
+    // 保存成功后页面回到列表
+    await waitFor(() => expect(mocks.onSaved).toHaveBeenCalled())
     expect(mocks.saveAdminModel).toHaveBeenCalledWith({
       data: expect.objectContaining({ key: textModel.key, displayName }),
     })
   })
 
   it('回显已保存的显示名并可清空', async () => {
-    renderPage([textModel])
+    renderEditors([textModel])
     const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
     const field = editor.getByRole<HTMLInputElement>('textbox', {
       name: m.admin_model_display_name(),
@@ -172,7 +190,8 @@ describe('后台模型编辑器的显示名', () => {
 
     fireEvent.change(field, { target: { value: '' } })
     fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
-    await waitFor(() => expect(editor.getByRole('status').textContent).toBe(m.admin_saved()))
+    // 保存成功后页面回到列表
+    await waitFor(() => expect(mocks.onSaved).toHaveBeenCalled())
     expect(mocks.saveAdminModel).toHaveBeenCalledWith({
       data: expect.objectContaining({ id: textModel.id, displayName: null }),
     })
@@ -251,7 +270,7 @@ describe('后台模型编辑器的备用模型', () => {
   })
 
   it('回显已保存的备用与映射，编辑映射后随保存提交', async () => {
-    renderPage([image], options)
+    renderEditors([image], options)
     const editor = within(screen.getByRole('article', { name: m.admin_model_title(image) }))
     expect(
       editor.getByRole('combobox', { name: m.admin_fallback_n({ n: 1 }) }).textContent,
@@ -268,7 +287,8 @@ describe('后台模型编辑器的备用模型', () => {
     fireEvent.change(newTo, { target: { value: 'n' } })
     fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
 
-    await waitFor(() => expect(editor.getByRole('status').textContent).toBe(m.admin_saved()))
+    // 保存成功后页面回到列表
+    await waitFor(() => expect(mocks.onSaved).toHaveBeenCalled())
     expect(mocks.saveAdminModel).toHaveBeenCalledWith({
       data: expect.objectContaining({
         id: image.id,
@@ -280,7 +300,7 @@ describe('后台模型编辑器的备用模型', () => {
   })
 
   it('最多两个备用；空行阻止保存；服务端校验原因显示在表单上', async () => {
-    renderPage([image], options)
+    renderEditors([image], options)
     const editor = within(screen.getByRole('article', { name: m.admin_model_title(image) }))
     const add = editor.getByRole<HTMLButtonElement>('button', {
       name: m.admin_add_fallback_model(),
@@ -345,7 +365,7 @@ describe('后台模型编辑器的备用模型', () => {
         required: ['text'],
       },
     }
-    renderPage([primary], [replicate, kie])
+    renderEditors([primary], [replicate, kie])
     const editor = within(screen.getByRole('article', { name: m.admin_model_title(primary) }))
     expect(
       editor.getByText(
@@ -374,9 +394,112 @@ describe('后台模型编辑器的备用模型', () => {
   })
 
   it('文本模型不显示参数映射', () => {
-    renderPage([{ ...textModel, fallbacks: [{ modelKey: 'gpt' }] }], options)
+    renderEditors([{ ...textModel, fallbacks: [{ modelKey: 'gpt' }] }], options)
     const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
     expect(editor.getByRole('combobox', { name: m.admin_fallback_n({ n: 1 }) })).toBeTruthy()
     expect(editor.queryByText(m.admin_fallback_param_map())).toBeNull()
+  })
+})
+
+describe('后台模型编辑页的启用状态与参数报错', () => {
+  it('「已启用」开关只在新建页出现，编辑页只有底部「禁用 / 启用」按钮', () => {
+    renderEditors()
+    const created = within(screen.getByRole('article', { name: m.admin_new_model() }))
+    expect(created.getByRole('switch', { name: m.admin_enabled() })).toBeTruthy()
+    cleanup()
+    renderEditors([textModel])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
+    expect(editor.queryByRole('switch', { name: m.admin_enabled() })).toBeNull()
+    expect(editor.getByRole('button', { name: m.admin_disable() })).toBeTruthy()
+  })
+
+  it('点「禁用」后保存其他字段，提交的仍是禁用', async () => {
+    renderEditors([textModel])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
+    fireEvent.click(editor.getByRole('button', { name: m.admin_disable() }))
+    await waitFor(() =>
+      expect(editor.getByRole('status').textContent).toBe(m.admin_model_disabled_status()),
+    )
+    fireEvent.change(editor.getByRole('textbox', { name: m.admin_model_display_name() }), {
+      target: { value: 'Renamed' },
+    })
+    fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
+    await waitFor(() => expect(mocks.onSaved).toHaveBeenCalled())
+    expect(mocks.saveAdminModel).toHaveBeenCalledWith({
+      data: expect.objectContaining({ displayName: 'Renamed', enabled: false }),
+    })
+  })
+
+  it('参数结构错误按原因码显示后台文案，不显示校验器英文原文', () => {
+    renderEditors([textModel])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
+    fireEvent.change(editor.getByLabelText(m.admin_parameters_schema_json(), { exact: true }), {
+      target: { value: '{' },
+    })
+    fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
+    expect(editor.getByRole('status').textContent).toBe(m.admin_params_schema_invalid_json())
+    fireEvent.change(editor.getByLabelText(m.admin_parameters_schema_json(), { exact: true }), {
+      target: { value: '{"x-text":{"tokensPerChar":0}}' },
+    })
+    fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
+    expect(editor.getByRole('status').textContent).toBe(
+      m.admin_params_schema_text_config({ field: 'x-text.tokensPerChar' }),
+    )
+    expect(mocks.saveAdminModel).not.toHaveBeenCalled()
+  })
+
+  it('服务端返回的参数结构原因码同样显示后台文案', async () => {
+    mocks.saveAdminModel.mockResolvedValueOnce({
+      ok: false,
+      error: 'PARAMS_SCHEMA_INVALID',
+      message: 'server-side english message',
+      details: { reason: 'media' },
+    })
+    renderEditors([textModel])
+    const editor = within(screen.getByRole('article', { name: m.admin_model_title(textModel) }))
+    fireEvent.click(editor.getByRole('button', { name: m.admin_save_changes() }))
+    await waitFor(() =>
+      expect(editor.getByRole('status').textContent).toBe(m.admin_params_schema_media()),
+    )
+  })
+})
+
+describe('后台模型列表', () => {
+  function renderList(search: Record<string, unknown> = { offset: 0 }) {
+    const Page = ModelsRoute.options.component
+    if (!Page) throw new Error('Admin models route has no component')
+    mocks.loaderData.mockReturnValue({ models: [textModel], hasMore: false })
+    render(<Page />)
+    return search
+  }
+
+  it('只有表格与新建入口，行内 key 链到编辑页，不渲染编辑卡', () => {
+    renderList()
+    expect(screen.getByRole('link', { name: m.admin_new_model() }).getAttribute('href')).toBe(
+      '/admin/models/new',
+    )
+    expect(screen.getByRole('link', { name: textModel.key }).getAttribute('href')).toBe(
+      '/admin/models/$id',
+    )
+    expect(screen.queryByRole('article')).toBeNull()
+  })
+
+  it('类型筛选默认「全部」，点应用不带 kind', async () => {
+    renderList()
+    const kind = screen.getByRole('combobox', { name: m.admin_model_type() })
+    expect(kind.textContent).toContain(m.admin_all())
+    fireEvent.click(screen.getByRole('button', { name: m.admin_apply() }))
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalled())
+    const [{ search }] = mocks.navigate.mock.calls.at(-1) as [{ search: Record<string, unknown> }]
+    expect(search).toEqual({ offset: 0 })
+  })
+
+  it('点行的类型单元格进编辑页', () => {
+    renderList()
+    fireEvent.click(screen.getByRole('cell', { name: m.admin_text() }))
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/admin/models/$id',
+      params: { id: textModel.id },
+    })
   })
 })

@@ -353,7 +353,7 @@
   "admin_ai_free_failure_window_minutes": "Free failure window (minutes)",
   "admin_ai_free_failure_window_description": "Rolling window for counting free failures. Default 60 minutes.",
   "admin_fallback_models": "Fallback models",
-  "admin_fallback_models_hint": "Used in order only when the primary provider fails before producing output. Users still see and pay for this model. Pick up to {max} models of the same kind on other providers.",
+  "admin_fallback_models_hint": "Used in order only when the primary provider fails before producing output. Users still see and pay for this model. Pick up to {max} models of the same type on other providers.",
   "admin_fallback_n": "Fallback {n}",
   "admin_choose_fallback_model": "Choose a fallback model",
   "admin_no_fallback_candidates": "No other {kind} models on a different provider are registered yet.",
@@ -388,5 +388,14 @@
   "admin_refund_error_not_refundable": "This payment is disputed and can't be approved for a refund.",
   "admin_refund_error_invalid_input": "Invalid input, or the amount exceeds the remaining refundable balance. Check and try again.",
   "admin_refund_error_contact_cleared": "The user's contact email has been cleared, so the notification can't be sent.",
-  "admin_refund_error_unavailable": "The action didn't finish. Changes may already be saved. Check the current status above and try again later."
+  "admin_refund_error_unavailable": "The action didn't finish. Changes may already be saved. Check the current status above and try again later.",
+  "admin_back_to_models": "Back to models",
+  "admin_model_not_found": "Model not found.",
+  "admin_model_enabled_status": "Model enabled.",
+  "admin_model_disabled_status": "Model disabled.",
+  "admin_params_schema_invalid_json": "Parameter schema must be valid JSON.",
+  "admin_params_schema_not_object": "Parameter schema must be a JSON object (starting and ending with curly braces).",
+  "admin_params_schema_text_config": "{field} is invalid: tokensPerChar must be greater than 0, maxOutputTokens must be a positive integer, thinking must be true or false, and continuation must be native or none. Other x-text fields are not allowed.",
+  "admin_params_schema_media": "Media parameter schema is invalid. Follow the format in the reference templates: do not nest fields, and use only supported validation rules.",
+  "admin_order_default": "Default (sort ascending)"
 }

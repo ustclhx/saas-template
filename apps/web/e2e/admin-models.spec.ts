@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { expect, type Route, test } from '@playwright/test'
+import { newId } from '@saas/shared'
 import {
   adminMessage,
   fixtureDb,
@@ -11,12 +12,17 @@ import {
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
+/** 编辑页标题与编辑卡名称「模型 {key}」：按后台文案拼出，不写死英文 */
+const modelTitle = (key: string) => adminMessage('admin_model_title').replace('{key}', key)
+
 test('model administration is hidden from non-admins', async ({ page }) => {
   await page.goto('/admin/models')
-  await expect(page.getByRole('heading', { name: 'AI models' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: adminMessage('admin_ai_models') })).toHaveCount(0)
 })
 
 test('platform admin can create, edit, disable and enable a model', async ({ page }) => {
+  // 新建、编辑、复制各在自己的页面，冷启动的 dev 服务首次编译这些路由较慢
+  test.setTimeout(120_000)
   const sql = fixtureDb()
   const email = `admin-models-${randomUUID()}@example.com`
   const key = `e2e-${randomUUID().slice(0, 8)}`
@@ -31,10 +37,16 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
 
     await page.goto('/admin/models')
     await hydrated(page)
-    await expect(page.getByRole('heading', { name: 'AI models' })).toBeVisible()
-    // 新建表单默认收起，先展开
-    await page.getByRole('button', { name: 'New model', exact: true }).click()
+    await expect(page.getByRole('heading', { name: adminMessage('admin_ai_models') })).toBeVisible()
+    // 类型筛选默认「全部」
+    await expect(
+      page.getByRole('combobox', { name: adminMessage('admin_model_type'), exact: true }),
+    ).toHaveText(adminMessage('admin_all'))
+    // 列表页只有表格，新建模型单独一页
+    await page.getByRole('link', { name: 'New model', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/models\/new$/)
     const form = page.getByRole('article', { name: 'New model' })
+    await expect(form).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
     // template.config.ts 中文本模型默认按 token 计费
     const pricingMode = form.getByRole('combobox', { name: 'Pricing mode', exact: true })
     await expect(pricingMode).toHaveText('Per token')
@@ -78,8 +90,15 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
       .getByLabel('Parameters schema (JSON)', { exact: true })
       .fill(JSON.stringify(initialSchema))
     await form.getByRole('button', { name: 'Create model' }).click()
-    const card = page.getByRole('article', { name: `Model ${key}` })
-    await expect(card).toBeVisible()
+    // 保存后回到列表，点表格里的 key 进编辑页
+    await expect(page).toHaveURL(/\/admin\/models\?/)
+    await page
+      .getByRole('table', { name: adminMessage('admin_ai_models') })
+      .getByRole('link', { name: key })
+      .click()
+    const card = page.getByRole('article', { name: modelTitle(key) })
+    await expect(card).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
+    const title = page.getByRole('heading', { name: modelTitle(key) })
 
     const [created] = await sql`select params_schema from ai_model where key=${key}`
     expect(created?.params_schema).toEqual(initialSchema)
@@ -122,7 +141,7 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
       .fill(JSON.stringify(editedSchema))
     await card.getByLabel('Credits per call').fill('3')
     await card.getByRole('button', { name: 'Save changes' }).click()
-    await expect(card.getByRole('status')).toContainText('Saved.')
+    await expect(page).toHaveURL(/\/admin\/models\?/)
     const [saved] =
       await sql`select id, pricing, params_schema, enabled from ai_model where key=${key}`
     expect(saved).toMatchObject({
@@ -132,8 +151,14 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     })
     expect(saved?.pricing).not.toHaveProperty('chargeOn')
 
+    await page.goto(`/admin/models/${saved?.id}`)
+    await hydrated(page)
+    await expect(card).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
+    // 编辑页只有底部按钮改启用状态，表单里没有「已启用」开关
+    await expect(card.getByRole('switch', { name: adminMessage('admin_enabled') })).toHaveCount(0)
     await card.getByRole('button', { name: 'Disable' }).click()
-    await expect(card.getByRole('heading')).toContainText('(disabled)')
+    await expect(card.getByRole('status')).toHaveText(adminMessage('admin_model_disabled_status'))
+    await expect(title).toContainText('(disabled)')
     await card.getByRole('button', { name: 'Enable' }).click()
     await expect(card.getByRole('button', { name: 'Disable' })).toBeVisible()
 
@@ -172,9 +197,12 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
       .fill(JSON.stringify(copiedSchema))
     await card.getByLabel(adminMessage('admin_copy_key')).fill(`${key}-copy`)
     await card.getByRole('button', { name: 'Copy model', exact: true }).click()
-    const copy = page.getByRole('article', { name: `Model ${key}-copy` })
+    // 复制后打开副本的编辑页
+    const copy = page.getByRole('article', { name: modelTitle(`${key}-copy`) })
     await expect(copy).toBeVisible()
-    await expect(copy.getByRole('heading')).toContainText('(disabled)')
+    await expect(page.getByRole('heading', { name: modelTitle(`${key}-copy`) })).toContainText(
+      '(disabled)',
+    )
     const [cloned] =
       await sql`select id, pricing, params_schema, provider_model_id from ai_model where key=${`${key}-copy`}`
     expect(cloned).toMatchObject({
@@ -193,26 +221,94 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
     const [sourceAfterCopy] = await sql`select params_schema from ai_model where key=${key}`
     expect(sourceAfterCopy?.params_schema).toEqual(editedSchema)
 
+    // 「全部」保持默认时点「应用」：地址不带 kind，文本、图片、视频都在列表里
+    for (const [suffix, kind] of [
+      ['img', 'image'],
+      ['vid', 'video'],
+    ] as const) {
+      await sql`insert into ai_model (id,key,kind,provider,provider_model_id,pricing,sort,enabled)
+        values (${newId()},${`${key}-${suffix}`},${kind},'fal','fal-fixture',
+          ${sql.json({ mode: 'per_call', credits: 1 })},-100000,false)`
+    }
+    await page.getByRole('link', { name: adminMessage('admin_back_to_models') }).click()
+    const table = page.getByRole('table', { name: adminMessage('admin_ai_models') })
+    await expect(table.getByRole('link', { name: key, exact: true })).toBeVisible()
+    await page.getByRole('button', { name: adminMessage('admin_apply'), exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/models\?offset=0$/)
+    for (const listed of [key, `${key}-img`, `${key}-vid`])
+      await expect(table.getByRole('link', { name: listed, exact: true })).toBeVisible()
+    // 点行里的类型单元格（不是标识链接）也进编辑页
+    await table
+      .getByRole('row')
+      .filter({ has: page.getByRole('link', { name: `${key}-img`, exact: true }) })
+      .getByRole('cell', { name: adminMessage('admin_image'), exact: true })
+      .click()
+    await expect(page.getByRole('article', { name: modelTitle(`${key}-img`) })).toBeVisible()
+    await page.getByRole('link', { name: adminMessage('admin_back_to_models') }).click()
     // DataTable 筛选下拉为 @saas/ui Select（add-ui-design-system 4.2）
-    await chooseOption(page.getByRole('combobox', { name: 'Model type', exact: true }), 'Image')
+    await chooseOption(
+      page.getByRole('combobox', { name: adminMessage('admin_model_type'), exact: true }),
+      'Image',
+    )
     await page.getByRole('button', { name: 'Apply', exact: true }).click()
-    await expect(card).toHaveCount(0)
-    await expect(copy).toHaveCount(0)
     await expect(page).toHaveURL(/kind=image/)
-    await chooseOption(page.getByRole('combobox', { name: 'Model type', exact: true }), 'Text')
+    await expect(table.getByRole('link', { name: key, exact: true })).toHaveCount(0)
+    await expect(table.getByRole('link', { name: `${key}-img`, exact: true })).toBeVisible()
+    await chooseOption(
+      page.getByRole('combobox', { name: adminMessage('admin_model_type'), exact: true }),
+      'Text',
+    )
     await chooseOption(
       page.getByRole('combobox', { name: 'Order models', exact: true }),
       'Key descending',
     )
     await page.getByRole('button', { name: 'Apply', exact: true }).click()
-    await expect(copy).toBeVisible()
-    const keys = await page
-      .getByRole('table', { name: 'AI models' })
-      .getByRole('link')
-      .allTextContents()
+    await expect(table.getByRole('link', { name: `${key}-copy`, exact: true })).toBeVisible()
+    const keys = await table.getByRole('link').allTextContents()
     expect(keys).toEqual([...keys].sort().reverse())
   } finally {
-    await sql`delete from ai_model where key in ${sql([key, `${key}-copy`])}`
+    await sql`delete from ai_model where key in ${sql([key, `${key}-copy`, `${key}-img`, `${key}-vid`])}`
+    await sql.end()
+  }
+})
+
+test('model edit page: bad ids are 404 and the longest key fits a phone screen', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const sql = fixtureDb()
+  const email = `admin-models-long-${randomUUID()}@example.com`
+  // 合法标识最长 64 个字符，可以不含空格或连字符
+  const key = `w${randomUUID().replaceAll('-', '')}`.padEnd(64, 'w')
+  const id = newId()
+  try {
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    await register(page, email)
+    const [account] = await sql`select id from "user" where email=${email}`
+    if (!account) throw new Error('Missing account fixture')
+    await sql`update "user" set role='admin' where id=${account.id}`
+    await sql`insert into ai_model (id,key,kind,provider,provider_model_id,pricing,sort,enabled)
+      values (${id},${key},'text','openai','gpt-fixture',
+        ${sql.json({ mode: 'token', inputPer1k: 1, outputPer1k: 1, minCharge: 1 })},0,true)`
+
+    for (const bad of ['a'.repeat(201), 'not-a-uuid', newId()]) {
+      const response = await page.goto(`/admin/models/${bad}`)
+      expect(response?.status(), bad.slice(0, 12)).toBe(404)
+      await expect(page.getByText(adminMessage('admin_model_not_found'))).toBeVisible()
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.goto(`/admin/models/${id}`)
+      await hydrated(page)
+      await expect(page.getByRole('heading', { name: modelTitle(key) })).toBeVisible()
+      const width = await page.evaluate(() => document.documentElement.scrollWidth)
+      expect(width, colorScheme).toBeLessThanOrEqual(390)
+    }
+  } finally {
+    await sql`delete from ai_model where id=${id}`
     await sql.end()
   }
 })
