@@ -4,6 +4,7 @@ import type { DashboardBucket } from './dashboard.server.ts'
 import {
   bucketTitle,
   dashboardFooter,
+  minusSign,
   nextSummaryRun,
   revenueSegments,
 } from './dashboard-format.ts'
@@ -33,6 +34,7 @@ describe('bucketTitle', () => {
     )
     // 按天时仍是单日标题
     expect(bucketTitle(monday, false, 'en')).toBe('Mon, Dec 7')
+    expect(bucketTitle(monday, false, 'zh')).toBe('12 月 7 日 周一')
   })
 })
 
@@ -89,5 +91,13 @@ describe('revenueSegments', () => {
       hasData: true,
     })
     expect(revenueSegments(bucket({}), 'USD').hasData).toBe(false)
+  })
+})
+
+describe('minusSign', () => {
+  it('负数金额的连字符换成数学减号，正数不变', () => {
+    expect(minusSign('-$20')).toBe('−$20')
+    expect(minusSign('-20,00 €')).toBe('−20,00 €')
+    expect(minusSign('$20')).toBe('$20')
   })
 })

@@ -31,6 +31,7 @@ import {
   DAY_MS,
   dashboardFooter,
   minorFactor,
+  minusSign,
   pick,
   revenueSegments,
 } from './dashboard-format.ts'
@@ -182,14 +183,16 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
   const number = (value: number) => integer.format(Math.round(value))
   /** 主单位金额；整数时不带小数 */
   const money = (major: number, digits?: number) =>
-    new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency,
-      currencyDisplay: 'narrowSymbol',
-      ...(digits !== undefined
-        ? { maximumFractionDigits: digits, minimumFractionDigits: 0 }
-        : Number.isInteger(major) && { maximumFractionDigits: 0, minimumFractionDigits: 0 }),
-    }).format(major)
+    minusSign(
+      new Intl.NumberFormat(locale, {
+        style: 'currency',
+        currency,
+        currencyDisplay: 'narrowSymbol',
+        ...(digits !== undefined
+          ? { maximumFractionDigits: digits, minimumFractionDigits: 0 }
+          : Number.isInteger(major) && { maximumFractionDigits: 0, minimumFractionDigits: 0 }),
+      }).format(major),
+    )
   const plural = new Intl.PluralRules(locale)
   const people = (count: number) =>
     plural.select(count) === 'one'

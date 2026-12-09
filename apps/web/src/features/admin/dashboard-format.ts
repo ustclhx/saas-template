@@ -67,13 +67,20 @@ export function bucketTitle(
   weekly: boolean,
   locale: string,
 ) {
-  if (!weekly)
+  if (!weekly) {
+    const date = at(row.start)
+    // 中文与页脚同一写法：「12 月 8 日 周二」（Intl 给的是「12月8日周二」）
+    if (locale.startsWith('zh')) {
+      const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' })
+      return `${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日 ${weekday.format(date)}`
+    }
     return new Intl.DateTimeFormat(locale, {
       month: 'short',
       day: 'numeric',
       weekday: 'short',
       timeZone: 'UTC',
-    }).format(at(row.start))
+    }).format(date)
+  }
   const short = new Intl.DateTimeFormat(locale, {
     month: '2-digit',
     day: '2-digit',
@@ -81,6 +88,9 @@ export function bucketTitle(
   })
   return `${short.format(at(row.start))} – ${short.format(at(row.end))}`
 }
+
+/** 负数用数学减号「−」，与涨跌「−20%」一致（Intl 输出的是连字符） */
+export const minusSign = (text: string) => text.replace(/^-/, '−').replace(/^(\D*)-/, '$1−')
 
 /** 后台时区里的日期（中文「12 月 9 日」，英文「Dec 9」）与「HH:mm」 */
 function zonedParts(date: Date, timeZone: string, locale: string) {

@@ -287,7 +287,7 @@ test('数据不全时较上期与漏斗为「—」；只有退款时收入图�
     await expect(revenue.getByText(adminMessage('admin_dashboard_revenue_empty'))).toHaveCount(0)
     await revenue.locator('[data-slot="chart-plot"]').focus()
     await expect(revenue.getByRole('status')).toContainText(adminMessage('admin_dashboard_refunds'))
-    await expect(revenue.getByRole('status')).toContainText(/[-−]\$20/)
+    await expect(revenue.getByRole('status')).toContainText('−$20')
   } finally {
     await sql`delete from metrics_daily where day >= ${seedDays()[0]?.day ?? ''}`
     await sql.end()
