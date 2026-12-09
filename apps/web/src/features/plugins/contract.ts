@@ -6,14 +6,23 @@
 import type { AgentToolContext, AgentToolContribution } from '@saas/ai'
 import type { Database } from '@saas/db'
 import type { RateLimiter } from '@saas/platform'
-import type * as adminMessages from '../../paraglide-admin/messages/_index.js'
+import type { m as adminMessages } from '../../paraglide-admin/messages.js'
 import type { FileRoutesByTo } from '../../routeTree.gen.ts'
 import type { WebAiRuntime } from '../../server/runtime.ts'
 import type { ToolRenderer } from '../ai/tool-renderers.ts'
 import type { AppNavGroupId, AppNavItem } from '../app-shell/nav.ts'
 
-/** 后台文案键（paraglide-admin 的文案函数名）。只导入类型：插件 web 入口会进公开页的脚本，不能带上后台文案 */
-export type AdminMessageKey = keyof typeof adminMessages
+type AdminMessages = typeof adminMessages
+
+/**
+ * 后台文案键（paraglide-admin 的文案函数名），只收不带参数的文案：菜单名、栏目名与待处理名称都按键直接取字。
+ * 只导入类型：插件 web 入口会进公开页的脚本，不能带上后台文案。
+ */
+export type AdminMessageKey = {
+  [K in keyof AdminMessages]: AdminMessages[K] extends (inputs?: Record<string, never>) => string
+    ? K
+    : never
+}[keyof AdminMessages]
 
 /** 核心后台栏目；插件可用 adminSections 声明新栏目（如 studio 的 review） */
 export type AdminSectionId = 'users' | 'orders' | 'models' | 'settings' | 'audit' | 'developer'
@@ -28,6 +37,8 @@ export interface AdminNavEntry {
   to: Extract<keyof FileRoutesByTo, `/admin/${string}`>
   /** 列表页从第一页开始时传 `{ offset: 0 }` */
   search?: Record<string, unknown>
+  /** 不在 to 之下、但属于这个标签的页面路径前缀（如详情页），打开时栏目与标签照样高亮 */
+  matches?: readonly `/admin/${string}`[]
   /** 后台文案键：由服务端按后台语言取文字，插件 web 入口不导入后台文案 */
   label: AdminMessageKey
   order?: number

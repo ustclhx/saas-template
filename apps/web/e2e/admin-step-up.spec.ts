@@ -187,7 +187,26 @@ test('MCP 发起积分调整：打开确认链接、验证后确认，余额变�
     await expect(row).toContainText('credits.adjust')
     await expect(row).toContainText(/\d+ min left/)
 
-    await page.goto(new URL(String(requested.confirmUrl)).pathname)
+    // 从列表点进详情：详情地址不在列表地址之下，仍归「开发者」栏目与「待本人确认」标签
+    await hydrated(page)
+    await row.locator(`a[href="/admin/confirm/${confirmationId}"]`).first().click()
+    await expect(page).toHaveURL(new URL(String(requested.confirmUrl)).pathname)
+    await expect(
+      page
+        .getByRole('navigation', { name: adminMessage('admin_admin_sections'), exact: true })
+        .getByRole('link', { name: new RegExp(`^${adminMessage('admin_nav_developer')}`) }),
+    ).toHaveAttribute('aria-current', 'page')
+    await expect(
+      page
+        .getByRole('navigation', {
+          name: adminMessage('admin_nav_tabs').replace(
+            '{section}',
+            adminMessage('admin_nav_developer'),
+          ),
+          exact: true,
+        })
+        .getByRole('link', { name: new RegExp(`^${adminMessage('admin_confirm_nav')}`) }),
+    ).toHaveAttribute('aria-current', 'page')
     await expect(
       page.getByRole('heading', { name: 'Confirm an AI-requested action' }),
     ).toBeVisible()

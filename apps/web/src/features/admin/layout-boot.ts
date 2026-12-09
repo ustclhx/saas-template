@@ -1,4 +1,4 @@
-import { admin_admin } from '../../paraglide-admin/messages/admin_admin.js'
+import { m } from '../../paraglide-admin/messages.js'
 import type { AdminLocale } from './admin-locale.ts'
 import { applyAdminLocale } from './apply-admin-locale.ts'
 
@@ -10,5 +10,5 @@ import { applyAdminLocale } from './apply-admin-locale.ts'
 export function bootAdminLayout(locale: AdminLocale): string {
   applyAdminLocale(locale)
   // 标题用后台语言显式翻译：水合时 head 早于后台布局设置浏览器端语言，不带语言会取成英文
-  return admin_admin({}, { locale })
+  return m.admin_admin({}, { locale })
 }

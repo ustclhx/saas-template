@@ -19,6 +19,8 @@ export default {
       section: 'developer',
       to: '/admin/confirmations',
       search: { offset: 0 },
+      // 单条待确认的详情页 /admin/confirm/<id> 也归在这个标签下
+      matches: ['/admin/confirm'],
       label: 'admin_confirm_nav',
       order: 90,
       count: () => countAdminConfirmations(),

@@ -30,7 +30,7 @@ plugins/<id>/
 | `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`rate_limit`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
 | `secrets` | 声明所需的密钥名称。实际值按环境配置。 |
 | `messages` | 文案目录，例如 `messages`。目录内使用 `<locale>/<feature>.json`。 |
-| `adminMessages` | 后台文案目录，取值固定为 `'messages-admin'`（清单校验，其他值报错；有该目录却没声明时 `pnpm check` 报错）。目录内固定 `en/`、`zh/` 两种语言，与站点开放的语言无关。插件后台页面（`routes/admin/**` 及其引用的模块）从 `@web/paraglide-admin/messages.js` 导入，不用站点文案；`adminNav`、`adminSections`、`adminPending` 的 `label` 写后台文案键（字符串，类型检查核对键存在），由服务端按后台语言取字；`web.ts` 会进公开页的脚本，不导入后台文案（`check-admin-copy` 报错）。 |
+| `adminMessages` | 后台文案目录，取值固定为 `'messages-admin'`（清单校验，其他值报错；有该目录却没声明时 `pnpm check` 报错）。目录内固定 `en/`、`zh/` 两种语言，与站点开放的语言无关。插件后台页面（`routes/admin/**` 及其引用的模块）从 `@web/paraglide-admin/messages.js` 导入，不用站点文案；`adminNav`、`adminSections`、`adminPending` 的 `label` 写不带参数的后台文案键（字符串，类型检查核对键存在且无参数），由服务端按后台语言取字；`web.ts` 会进公开页的脚本，不导入后台文案（`check-admin-copy` 报错）。 |
 | `config` | 校验 `plugins.<id>` 的 Zod schema。省略时启用值填 `{}`。 |
 
 ## 扩展点
@@ -39,7 +39,7 @@ plugins/<id>/
 
 | 入口 | 扩展点 |
 |---|---|
-| `web` | `appNav` 增加应用区导航（侧栏与顶栏布局共用），同 id 依模板、插件、项目的次序覆盖。`adminNav` 向后台栏目追加页内标签（`section` 为栏目 id），栏目内按 `order` 排序；`adminSections` 声明插件自己的栏目（`id`、`label`、侧栏位置 `order`），栏目里没有标签时不显示。可选 `count` 在后台布局加载时读取，大于 0 时在标签旁显示数量，栏目显示其下各标签数量之和（读取失败不显示）；`count` 要读的模块经 `import()` 加载。`adminPending` 向后台概况「待处理」加项（`id`、`label`、`to`、可选 `visible`；`order` 定位置：退款待审 10、投诉待处理 20、作品待审核 30、待本人确认 40），`count(db)` 只在服务端调用，用 `createServerOnlyFn` 包裹并按需 `import()`。`toolRenderers` 注册对话工具卡片，项目可覆盖。`sitemaps` 声明插件提供的站点地图根路径，由 `robots.txt` 输出完整网址。具名导出 `adminMcpTools` 注册管理员工具。 |
+| `web` | `appNav` 增加应用区导航（侧栏与顶栏布局共用），同 id 依模板、插件、项目的次序覆盖。`adminNav` 向后台栏目追加页内标签（`section` 为核心栏目或已声明的栏目 id，写错时 `extensions.test.ts` 报出），栏目内按 `order` 排序，详情页地址不在列表地址之下时用 `matches` 登记路径前缀；`adminSections` 声明插件自己的栏目（`id`、`label`、侧栏位置 `order`），栏目里没有标签时不显示。可选 `count` 在后台布局加载时读取，大于 0 时在标签旁显示数量，栏目显示其下各标签数量之和（读取失败不显示）；`count` 要读的模块经 `import()` 加载。`adminPending` 向后台概况「待处理」加项（`id`、`label`、`to`、可选 `visible`；`order` 定位置：退款待审 10、投诉待处理 20、作品待审核 30、待本人确认 40），`count(db)` 只在服务端调用，用 `createServerOnlyFn` 包裹并按需 `import()`。`toolRenderers` 注册对话工具卡片，项目可覆盖。`sitemaps` 声明插件提供的站点地图根路径，由 `robots.txt` 输出完整网址。具名导出 `adminMcpTools` 注册管理员工具。 |
 | `worker` | `fetch(request, env, ctx)` 在网关与 TanStack Start 之前运行。返回 `Response` 即结束，返回 `undefined` 继续请求链。它晚于预渲染静态资源与环境校验，静态页命中时不会调用；必须早于静态页生效的项目规则写在[项目闸门](02-project-structure.md#项目自有扩展文件)。 |
 | `jobs` | `queues` 按基础队列名注册处理器，Cloudflare 同时匹配 `-staging` 和 `-production` 后缀。`crons` 使用已有 `heartbeat`、`ten-minute`、`daily` 分组，每个任务必须声明 `safety`：会删除、销毁积分、外部写或群发时写明每轮上限、顺序与时间防护并登记到 [批量任务登记表](bulk-jobs.md)，否则写 `{ kind: 'none', reason }`。`holdSweepers` 按预扣来源注册清理器。 |
 | `webNode` | Node Web 的 `fetch(request)`，采用同样的请求链约定。 |

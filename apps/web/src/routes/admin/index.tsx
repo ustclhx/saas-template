@@ -62,7 +62,7 @@ function AdminOverview() {
               </CardHeader>
               <CardContent className="px-4">
                 <ul className="grid gap-1 text-body">
-                  {group.tabs.map(({ label, ...link }) => (
+                  {group.tabs.map(({ label, matches: _matches, ...link }) => (
                     <li key={link.to}>
                       <Link {...link} className="underline-offset-4 hover:underline">
                         {label}

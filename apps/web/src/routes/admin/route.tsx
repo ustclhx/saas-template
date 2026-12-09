@@ -149,11 +149,11 @@ function CountBadge({ count }: { count: number }) {
 function SectionNav({ sections, current, counts, onNavigate }: NavProps) {
   return (
     <nav aria-label={ADMIN_COPY.nav.label}>
-      <ul className="flex flex-col gap-1">
+      <ul className="flex flex-col gap-2 md:gap-1">
         {sections.map((section) => {
           const [entry] = section.tabs
           if (!entry) return null
-          const { label: _label, ...link } = entry
+          const { label: _label, matches: _matches, ...link } = entry
           const active = section.id === current
           return (
             <li key={section.id}>
@@ -188,7 +188,7 @@ function SectionTabs({
   return (
     <nav aria-label={ADMIN_COPY.nav.tabs(section.label)} className="mb-4 overflow-x-auto border-b">
       <ul className="flex w-max gap-1">
-        {section.tabs.map(({ label, ...link }) => {
+        {section.tabs.map(({ label, matches: _matches, ...link }) => {
           const selected = link.to === active
           return (
             <li key={link.to}>

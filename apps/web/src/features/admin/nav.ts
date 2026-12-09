@@ -16,6 +16,8 @@ export interface AdminNavTab {
   to: Extract<keyof FileRoutesByTo, '/admin' | `/admin/${string}`>
   search?: Record<string, unknown>
   label: string
+  /** 地址不在 to 之下、但属于这个标签的页面路径前缀（如待确认详情 /admin/confirm/<id>） */
+  matches?: readonly `/admin/${string}`[]
 }
 
 export interface AdminNavSection {
@@ -150,6 +152,7 @@ function pluginTabs(section: string, labels: Record<string, string>): AdminNavTa
   return pluginAdminNav(webPlugins, section).map((item) => ({
     to: item.to,
     ...(item.search && { search: item.search }),
+    ...(item.matches && { matches: item.matches }),
     label: labels[item.label] ?? item.label,
   }))
 }
@@ -177,24 +180,37 @@ export function getAdminSections(labels: Record<string, string> = {}): AdminNavS
     .sort((a, b) => a.order - b.order)
 }
 
-/** 地址是否落在标签下：概况只认 /admin 本身（以及并入概况的旧指标页），其余按路径前缀 */
-function tabMatch(tab: string, pathname: string) {
-  if (tab === '/admin') return pathname === '/admin' || pathname === '/admin/metrics'
-  return pathname === tab || pathname.startsWith(`${tab}/`)
+/** 路径落在前缀之下时返回前缀长度，否则 -1 */
+function prefixLength(prefix: string, pathname: string) {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`) ? prefix.length : -1
 }
 
 /**
- * 当前地址所在的栏目与标签：取路径前缀最长的标签（/admin/billing/plans 属于模型栏目，不是订单与退款）。
+ * 地址落在标签下时返回匹配长度（越长越具体），否则 -1。概况只认 /admin 本身（以及并入概况的旧指标页），
+ * 其余按路径前缀，含标签登记的 matches（详情页地址不在列表地址之下时）。
+ */
+function tabMatch(tab: AdminNavTab, pathname: string) {
+  if (tab.to === '/admin')
+    return pathname === '/admin' || pathname === '/admin/metrics' ? tab.to.length : -1
+  return Math.max(
+    prefixLength(tab.to, pathname),
+    ...(tab.matches ?? []).map((prefix) => prefixLength(prefix, pathname)),
+  )
+}
+
+/**
+ * 当前地址所在的栏目与标签：取匹配最长的标签（/admin/billing/plans 属于模型栏目，不是订单与退款）。
  * 详情页（如 /admin/users/<id>）归到列表页的标签。
  */
 export function findAdminSection(sections: readonly AdminNavSection[], pathname: string) {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
-  let best: { section: AdminNavSection; tab: AdminNavTab } | undefined
+  let best: { section: AdminNavSection; tab: AdminNavTab; length: number } | undefined
   for (const section of sections)
-    for (const tab of section.tabs)
-      if (tabMatch(tab.to, path) && (!best || tab.to.length > best.tab.to.length))
-        best = { section, tab }
-  return best
+    for (const tab of section.tabs) {
+      const length = tabMatch(tab, path)
+      if (length >= 0 && (!best || length > best.length)) best = { section, tab, length }
+    }
+  return best && { section: best.section, tab: best.tab }
 }
 
 /** 栏目徽标：下属各标签待处理数量之和 */

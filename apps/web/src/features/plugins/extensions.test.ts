@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import webPlugins from '../../plugins.gen.ts'
 import type { ToolRenderer } from '../ai/tool-renderers.ts'
 import { type AppNavItem, registerAppNav, resetAppNav, resolveAppNav } from '../app-shell/nav.ts'
-import type { WebPluginRegistration } from './contract.ts'
+import type { AdminMessageKey, WebPluginRegistration } from './contract.ts'
 import {
+  adminNavSectionProblems,
   pluginAdminNav,
   pluginAdminSections,
   registerPluginAppNav,
@@ -90,6 +92,42 @@ describe('后台菜单', () => {
     expect(pluginAdminSections(plugins)).toEqual([
       { id: 'review', label: 'admin_models', order: 40 },
     ])
+  })
+})
+
+describe('后台菜单所属栏目', () => {
+  it('启用的插件只挂在核心栏目或已声明的栏目下', () => {
+    expect(adminNavSectionProblems(webPlugins)).toEqual([])
+  })
+
+  it('旧分组名报出对应的新栏目，未声明的栏目提示先声明', () => {
+    const plugins: WebPluginRegistration[] = [
+      {
+        id: 'demo',
+        entry: {
+          adminNav: [
+            { section: 'people', to: '/admin/users', label: 'admin_nav_users' },
+            { section: 'demo', to: '/admin/audit', label: 'admin_nav_audit' },
+            { section: 'review', to: '/admin/settings', label: 'admin_nav_settings' },
+          ],
+        },
+      },
+      {
+        id: 'other',
+        entry: { adminSections: [{ id: 'review', label: 'admin_nav_audit', order: 40 }] },
+      },
+    ]
+    const problems = adminNavSectionProblems(plugins)
+    expect(problems).toHaveLength(2)
+    expect(problems[0]).toContain('section: users')
+    expect(problems[1]).toContain('adminSections')
+  })
+
+  it('菜单名只收不带参数的后台文案键', () => {
+    const plain: AdminMessageKey = 'admin_nav_open'
+    // @ts-expect-error 带参数的文案按键取字会缺参数
+    const withInputs: AdminMessageKey = 'admin_nav_tabs'
+    expect([plain, withInputs]).toHaveLength(2)
   })
 })
 
