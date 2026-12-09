@@ -6,7 +6,7 @@ import { respondToAdminMcp } from '../../../plugins/admin-mcp/src/web/mcp.ts'
 import { createAdminApiToken } from '../../../plugins/admin-mcp/src/web/tokens.ts'
 import { connectAdminMcpTestClient } from '../../../plugins/admin-mcp/test/client.ts'
 import { listAuditLogs } from '../src/features/admin/audit.ts'
-import { readAdminDashboard } from '../src/features/admin/dashboard.ts'
+import { readAdminDashboard } from '../src/features/admin/dashboard.server.ts'
 import { readAdminMetrics } from '../src/features/admin/metrics.ts'
 import { adminUserDetail, listAdminUsers } from '../src/features/admin/users.ts'
 import {

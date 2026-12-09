@@ -3,7 +3,7 @@ import {
   dashboardInputSchema,
   readAdminDashboard,
   readAdminPending,
-} from '@web/features/admin/dashboard.ts'
+} from '@web/features/admin/dashboard.server.ts'
 import { ADMIN_MAX_OFFSET, ADMIN_PAGE_SIZE, type AdminSort } from '@web/features/admin/list.ts'
 import { metricsSearchSchema, readAdminMetrics } from '@web/features/admin/metrics.ts'
 import { adminUserDetail, listAdminUsers } from '@web/features/admin/users.ts'

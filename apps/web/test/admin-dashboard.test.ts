@@ -2,7 +2,7 @@
 // 与共用测试库的其他用例错开；`now` 固定，区间锚定到 2003-06-29（周日）。
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { readAdminDashboard, readAdminPending } from '../src/features/admin/dashboard.ts'
+import { readAdminDashboard, readAdminPending } from '../src/features/admin/dashboard.server.ts'
 import type { WebPluginRegistration } from '../src/features/plugins/contract.ts'
 import { templateConfig } from '../src/server/template-config.ts'
 import { createAdminTestDb } from './admin-test-resources.ts'

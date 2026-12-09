@@ -10,14 +10,15 @@ import {
 import { log } from '@saas/shared/log'
 import { and, count, eq, gte, inArray, lte, min, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 import type { AdminPendingDecl, WebPluginRegistration } from '../plugins/contract.ts'
 
 /**
  * 后台概况的数据（admin-charts-console 决策 3）：后台概况页、MCP `metrics.dashboard` 与总控台共用，
  * 口径只写在这里与每日汇总（apps/jobs/src/cron/metrics-daily.ts）。只读汇总表，
- * 付款人数按区间现算去重；不含任何邮箱或用户编号。
+ * 付款人数按区间现算去重；不含任何邮箱或用户编号。只在服务端运行（读库、用后台文案生成待处理项名称），
+ * 公开的 MCP 入口经它取数，命名为 .server.ts，后台文案不会进公开页脚本（scripts/check-admin-copy.mjs）。
  */
 
 export const DASHBOARD_RANGES = [7, 30, 90] as const

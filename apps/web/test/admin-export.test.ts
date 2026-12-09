@@ -1,6 +1,7 @@
 // 后台列表的付款人邮箱、搜索、排序与导出表格（admin-charts-console 任务 1.5）
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { resolveAdminLocale } from '../src/features/admin/admin-locale.ts'
 import {
   buildAdminExport,
   csvCell,
@@ -15,6 +16,7 @@ import {
   listAdminSubscriptions,
   listAdminWebhooks,
 } from '../src/features/billing/admin-data.ts'
+import { m } from '../src/paraglide-admin/messages.js'
 import { templateConfig } from '../src/server/template-config.ts'
 import { createAdminTestDb } from './admin-test-resources.ts'
 
@@ -145,6 +147,7 @@ describe.skipIf(!templateConfig.billing.enabled)('后台账务列表的付款人
       context,
       'purchases',
       new URLSearchParams({ q: bulkWorkspaceId }),
+      'en',
     )
     expect(response.headers.get(EXPORT_TRUNCATED_HEADER)).toBe(String(ADMIN_EXPORT_LIMIT))
     expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8')
@@ -195,6 +198,7 @@ describe('用户列表与导出', () => {
       context,
       'users',
       new URLSearchParams({ q: `formula.${fixture}` }),
+      'en',
     )
     expect(response.headers.get(EXPORT_TRUNCATED_HEADER)).toBeNull()
     const text = await response.text()
@@ -202,5 +206,26 @@ describe('用户列表与导出', () => {
     const [audit] = await db.$client<{ meta: unknown }[]>`
       select meta from audit_log where actor_user_id=${adminId} and target_id='users'`
     expect(JSON.stringify(audit?.meta)).not.toContain('=1+1')
+  })
+
+  it('浏览器语言为中文时表头按后台中文生成，与运行时全局语言无关', async () => {
+    const locale = resolveAdminLocale(new Headers({ 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8' }))
+    const response = await buildAdminExport(
+      context,
+      'users',
+      new URLSearchParams({ q: `formula.${fixture}` }),
+      locale,
+    )
+    const [header] = (await response.text()).replace(/^\uFEFF/, '').split('\r\n')
+    const zh = { locale: 'zh' } as const
+    expect(header).toBe(
+      [
+        m.admin_id({}, zh),
+        m.admin_email({}, zh),
+        m.admin_name({}, zh),
+        m.admin_joined({}, zh),
+      ].join(','),
+    )
+    expect(m.admin_email({}, zh)).not.toBe(m.admin_email({}, { locale: 'en' }))
   })
 })

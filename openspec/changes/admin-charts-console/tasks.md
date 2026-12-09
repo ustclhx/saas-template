@@ -23,7 +23,7 @@
   验收：`apps/jobs` 测试用种子覆盖一次性、订阅三种 kind、部分与全额退款、跨天退款、发出积分、图片视频成功失败、文字与 Agent 生成、漏斗三步、第 1–4 周留存（含未过完的周），逐项与手算一致；同一天跑两次结果相同。
 - [x] 1.2 补历史：同一任务里按 design 决策 2 每轮最多 31 天、最早优先、时间防护（`@saas/shared/bulk-job`）；只写新列、media 列和版本号，不改 MRR、付费空间。登记 `docs/bulk-jobs.md`。
   验收：测试中准备 90 天旧版本行，跑 3 轮后全部为版本 2，MRR 历史值不变；第 4 轮不写任何行。
-- [x] 1.3 `features/admin/dashboard.ts`：`readAdminDashboard(db, { range })` 与 `readAdminPending(db)`，返回结构按 design 决策 3；90 天按 ISO 周合并（比率先合并分子分母再除）；上期为 0 时涨跌为 null。旧 `readAdminMetrics` 的调用方（metrics.tsx、MCP metrics.summary）不动。
+- [x] 1.3 `features/admin/dashboard.server.ts`：`readAdminDashboard(db, { range })` 与 `readAdminPending(db)`，返回结构按 design 决策 3；90 天按 ISO 周合并（比率先合并分子分母再除）；上期为 0 时涨跌为 null。旧 `readAdminMetrics` 的调用方（metrics.tsx、MCP metrics.summary）不动。
   验收：单测覆盖 7/30/90、周合并首尾不满 7 天、上期为 0、多币种、空库（全部 0 / null，不抛错）。
 - [x] 1.4 插件待处理钩子的核心侧：`plugins/contract.ts` 增加 `adminPending`（design 决策 6，只加不删；`group` 的改动在批 5），`readAdminPending` 汇总核心「退款待审」与插件项，各项独立失败为 null；studio 提供「作品待审核」「投诉待处理」，admin-mcp 提供「待本人确认」。
   验收：单测：某插件计数抛错时其余照常；插件未启用时不出现。

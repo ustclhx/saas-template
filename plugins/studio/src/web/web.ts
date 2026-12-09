@@ -62,7 +62,7 @@ export default {
   adminPending: [
     {
       id: 'studio-review',
-      label: m.studio_admin_tab_pending,
+      label: adminM.studio_admin_tab_pending,
       to: '/admin/studio',
       search: { offset: 0 },
       visible: studio,
@@ -70,7 +70,7 @@ export default {
     },
     {
       id: 'studio-reports',
-      label: m.studio_admin_tab_reported,
+      label: adminM.studio_admin_tab_reported,
       to: '/admin/studio',
       search: { offset: 0, queue: 'reported' },
       visible: studio,

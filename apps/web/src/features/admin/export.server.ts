@@ -1,11 +1,12 @@
 import { AppError } from '@saas/shared'
 import { z } from 'zod'
-import { m } from '../../paraglide/messages.js'
+import { m } from '../../paraglide-admin/messages.js'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { listAdminPayments, listAdminPurchases } from '../billing/admin-data.ts'
 import { adminMoney } from '../billing/admin-display.ts'
 import { AdminAccessRevokedError, type AdminActionContext, runAdminAction } from './action.ts'
+import { type AdminLocale, resolveAdminLocale } from './admin-locale.ts'
 import { isAdminNotFound, requireAdmin } from './guard.ts'
 import { ADMIN_EXPORT_LIMIT, ADMIN_SORTS } from './list.ts'
 import { listAdminUsers } from './users.ts'
@@ -44,6 +45,8 @@ const time = (value: Date | string | null | undefined) =>
   value ? new Date(value).toISOString().replace('T', ' ').slice(0, 16) : ''
 
 type Table = { header: string[]; rows: unknown[][]; truncated: boolean }
+/** 表头按本次请求的后台语言生成，显式传入，不依赖运行时的全局语言 */
+type Locale = { locale: AdminLocale }
 
 const purchaseStatuses = ['pending', 'paid', 'refunded', 'failed'] as const
 const paymentStatuses = ['succeeded', 'refunded', 'partially_refunded', 'disputed'] as const
@@ -51,7 +54,7 @@ const oneOf = <T extends string>(values: readonly T[], value: string | undefined
   (values as readonly string[]).includes(value ?? '') ? (value as T) : undefined
 
 const tables = {
-  async orders(db, filter: Filters): Promise<Table> {
+  async orders(db, filter: Filters, t: Locale): Promise<Table> {
     const { rows, hasMore } = await listAdminPayments(db, {
       offset: 0,
       limit: ADMIN_EXPORT_LIMIT,
@@ -61,15 +64,15 @@ const tables = {
     })
     return {
       header: [
-        m.admin_id(),
-        m.admin_email(),
-        m.admin_workspace(),
-        m.admin_provider(),
-        m.admin_kind(),
-        m.admin_status(),
-        m.admin_amount(),
-        m.admin_refunded(),
-        m.admin_paid_at(),
+        m.admin_id({}, t),
+        m.admin_email({}, t),
+        m.admin_workspace({}, t),
+        m.admin_provider({}, t),
+        m.admin_kind({}, t),
+        m.admin_status({}, t),
+        m.admin_amount({}, t),
+        m.admin_refunded({}, t),
+        m.admin_paid_at({}, t),
       ],
       rows: rows.map((row) => [
         row.id,
@@ -85,7 +88,7 @@ const tables = {
       truncated: hasMore,
     }
   },
-  async purchases(db, filter: Filters): Promise<Table> {
+  async purchases(db, filter: Filters, t: Locale): Promise<Table> {
     // 与列表页一致：默认只导出已付成，status=all 导出全部
     const status =
       filter.status === 'all' ? undefined : (oneOf(purchaseStatuses, filter.status) ?? 'paid')
@@ -98,13 +101,13 @@ const tables = {
     })
     return {
       header: [
-        m.admin_id(),
-        m.admin_email(),
-        m.admin_workspace(),
-        m.admin_provider(),
-        m.admin_status(),
-        m.admin_amount(),
-        m.admin_paid_at(),
+        m.admin_id({}, t),
+        m.admin_email({}, t),
+        m.admin_workspace({}, t),
+        m.admin_provider({}, t),
+        m.admin_status({}, t),
+        m.admin_amount({}, t),
+        m.admin_paid_at({}, t),
       ],
       rows: rows.map((row) => [
         row.id,
@@ -118,7 +121,7 @@ const tables = {
       truncated: hasMore,
     }
   },
-  async users(db, filter: Filters): Promise<Table> {
+  async users(db, filter: Filters, t: Locale): Promise<Table> {
     const { rows, hasMore } = await listAdminUsers(db, {
       offset: 0,
       limit: ADMIN_EXPORT_LIMIT,
@@ -126,14 +129,14 @@ const tables = {
       sort: filter.sort,
     })
     return {
-      header: [m.admin_id(), m.admin_email(), m.admin_name(), m.admin_joined()],
+      header: [m.admin_id({}, t), m.admin_email({}, t), m.admin_name({}, t), m.admin_joined({}, t)],
       rows: rows.map((row) => [row.id, row.email, row.name, time(row.createdAt)]),
       truncated: hasMore,
     }
   },
 } satisfies Record<
   string,
-  (db: ReturnType<typeof getWebRuntime>['db'], filter: Filters) => Promise<Table>
+  (db: ReturnType<typeof getWebRuntime>['db'], filter: Filters, t: Locale) => Promise<Table>
 >
 
 export type TableName = keyof typeof tables
@@ -149,9 +152,10 @@ export async function buildAdminExport(
   context: AdminActionContext,
   name: TableName,
   params: URLSearchParams,
+  locale: AdminLocale,
 ): Promise<Response> {
   const filter = filters.parse(Object.fromEntries(params))
-  const table = await tables[name](context.db, filter)
+  const table = await tables[name](context.db, filter, { locale })
   await runAdminAction(context, 'admin.export', ({ audit }) =>
     audit({
       action: 'admin.export',
@@ -199,6 +203,7 @@ export async function handleAdminExport(request: Request, file: string): Promise
       },
       name,
       new URL(request.url).searchParams,
+      resolveAdminLocale(request.headers),
     )
   } catch (error) {
     if (isAdminNotFound(error) || error instanceof AdminAccessRevokedError) return notFound()

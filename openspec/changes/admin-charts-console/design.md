@@ -48,7 +48,7 @@
 
 ### 3. 一个读取函数供三处使用
 
-`apps/web/src/features/admin/dashboard.ts`：`readAdminDashboard(db, { range: 7 | 30 | 90 }) → AdminDashboard`。
+`apps/web/src/features/admin/dashboard.server.ts`：`readAdminDashboard(db, { range: 7 | 30 | 90 }) → AdminDashboard`。
 
 ```ts
 type Money = Record<string, number> // 币种 → 最小单位
