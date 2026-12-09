@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
+import {
+  adminMessage,
+  fixtureDb,
+  grantStepUp,
+  hydrated,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('管理员通过统一导航补发、收回指定批次，账务页保留空间筛选', async ({ page }) => {
@@ -49,7 +56,7 @@ test('管理员通过统一导航补发、收回指定批次，账务页保留�
     await revoke.click()
     await dialog.getByRole('button', { name: 'Revoke batch', exact: true }).click()
     await expect(dialog).toHaveCount(0)
-    await expect(row).toContainText('revoked')
+    await expect(row).toContainText(adminMessage('admin_label_credit_batch_revoked'))
     await expect(row).toContainText('25 / 0')
     const [audit] =
       await sql`select count(*)::int as count from audit_log where workspace_id=${workspace.id} and action='credits.adjust'`
