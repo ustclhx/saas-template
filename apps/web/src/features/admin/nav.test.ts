@@ -10,7 +10,8 @@ import {
   getAdminSections,
 } from './nav.ts'
 
-const sections: AdminNavSection[] = [
+// 夹具里用到插件页面（API 令牌、待本人确认）：生成项目去掉插件后这些地址不在路由类型里，按测试数据断言类型
+const sections = [
   { id: 'overview', label: 'o', order: 10, tabs: [{ to: '/admin', label: 'o' }] },
   {
     id: 'orders',
@@ -31,7 +32,7 @@ const sections: AdminNavSection[] = [
       { to: '/admin/confirmations', label: 'c', matches: ['/admin/confirm'] },
     ],
   },
-]
+] as unknown as AdminNavSection[]
 const at = (path: string) => {
   const found = findAdminSection(sections, path)
   return found && `${found.section.id}:${found.tab.to}`
@@ -81,6 +82,7 @@ describe('后台导航按地址找栏目与标签', () => {
     // 与 admin-mcp 同样的登记形状，故意把 API 令牌菜单挂到用户栏目并认领模型页地址
     const plugins: WebPluginRegistration[] = [
       ...webPlugins,
+      // 插件页面地址与文案键在去掉 admin-mcp 的生成项目里不存在，按测试数据断言类型
       {
         id: 'conflict-fixture',
         entry: {
@@ -93,7 +95,7 @@ describe('后台导航按地址找栏目与标签', () => {
             },
           ],
         },
-      },
+      } as unknown as WebPluginRegistration,
     ]
     const problems = adminMatchProblems({
       core: coreAdminAddresses(),
