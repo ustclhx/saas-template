@@ -125,12 +125,18 @@ export function writeAdminInlangProject(root = WEB_ROOT, adminDirs: readonly str
  * 后台工程的编译选项：不进 URL。服务端按请求的存储取语言；浏览器端只用全局变量（后台布局按服务端解析结果设置），
  * 不用 Paraglide 的 cookie / preferredLanguage 策略：它们会在首次取语言时把浏览器推断写进 Cookie。
  */
-export function adminParaglideOptions(root = WEB_ROOT): CompilerOptions {
+export function adminParaglideOptions(
+  root = WEB_ROOT,
+  command: 'serve' | 'build' = 'build',
+): CompilerOptions {
   return {
     project: join(root, 'admin.inlang'),
     outdir: join(root, 'src/paraglide-admin'),
     emitTsDeclarations: true,
     strategy: ['globalVariable', 'baseLocale'],
+    // 与 Paraglide 插件对站点工程的默认一致：dev 每种语言一个模块，构建时每条文案一个模块（便于摇树）。
+    // dev 按每条文案一个模块时，每个页面要多请求约 800 个文件，CI 上水合被拖过 e2e 的等待时间。
+    outputStructure: command === 'serve' ? 'locale-modules' : 'message-modules',
   }
 }
 
@@ -320,7 +326,7 @@ export function i18nMessages({
   writeInlangProject(i18n, WEB_ROOT, messageDirs)
   const options = paraglideOptions(i18n, appAreaPrefixes)
   writeAdminInlangProject(WEB_ROOT, adminDirs)
-  const adminOptions = adminParaglideOptions()
+  let adminOptions = adminParaglideOptions()
   // Paraglide 的 Vite 插件在模块级共用增量编译状态，两个实例会互相覆盖；后台工程自行编译，dev 时监听文案目录重编
   const compileAdmin = () => compile(adminOptions)
   let reported = false
@@ -336,6 +342,7 @@ export function i18nMessages({
         if (command === 'serve' && !existsSync(join(options.outdir, 'runtime.js')))
           await compile(options)
         // 后台工程不经 Paraglide 插件，任何命令都先编译一次
+        adminOptions = adminParaglideOptions(WEB_ROOT, command)
         await compileAdmin()
       },
       configureServer(server) {

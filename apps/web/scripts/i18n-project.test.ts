@@ -332,6 +332,9 @@ describe('后台单独的 Paraglide 工程（admin-charts-console 3.1）', () =>
       ])
       const options = adminParaglideOptions(webRoot)
       expect(options.strategy).toEqual(['globalVariable', 'baseLocale'])
+      // dev 每种语言一个模块（与站点工程一致），构建时每条文案一个模块
+      expect(options.outputStructure).toBe('message-modules')
+      expect(adminParaglideOptions(webRoot, 'serve').outputStructure).toBe('locale-modules')
       await compile({ ...options, emitTsDeclarations: false })
       const admin = await import(join(webRoot, 'src/paraglide-admin/runtime.js'))
       // 浏览器端首次取语言不写任何 Cookie（只有管理员主动选择才写）
