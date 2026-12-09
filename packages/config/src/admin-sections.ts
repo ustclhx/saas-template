@@ -15,7 +15,7 @@ export const ADMIN_CORE_SECTIONS = [
 ] as const
 export type AdminCoreSection = (typeof ADMIN_CORE_SECTIONS)[number]
 
-/** 0.x 的后台分组 → 新栏目（docs/upgrades/admin-nav-sections-draft.md） */
+/** 0.x 的后台分组 → 新栏目（docs/upgrades/0.17.0.md） */
 export const ADMIN_LEGACY_GROUPS: Readonly<Record<string, string>> = {
   people: 'users',
   billing: 'orders（套餐与模型类放 models，Webhook 类放 developer）',
@@ -38,7 +38,7 @@ export interface AdminSectionDeclaration {
   readonly id: string
 }
 
-const UPGRADE_DOC = 'docs/upgrades/admin-nav-sections-draft.md'
+const UPGRADE_DOC = 'docs/upgrades/0.17.0.md'
 
 /**
  * 栏目登记的问题：插件新建的栏目不能与核心栏目或其他插件的栏目同名（同名会在侧栏出现两个同 id 栏目）；
