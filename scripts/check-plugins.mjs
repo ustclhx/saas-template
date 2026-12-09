@@ -1,6 +1,9 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { PLUGIN_ADMIN_MESSAGES_DIR, pluginsForTarget, resolvePlugins } from '@saas/config'
+import { adminSectionProblems } from '@saas/config/admin-sections'
+import * as ts from 'typescript/unstable/ast'
+import { parseFiles } from './check-deps.mjs'
 import { isMain } from './lib/is-main.mjs'
 import { loadPluginManifests, loadTemplateConfig, REPO_ROOT } from './plugins/plugins.mjs'
 import { parseJsonc } from './production/check-wrangler-envs.mjs'
@@ -71,6 +74,71 @@ function pluginClassOwners(loaded) {
   return owners
 }
 
+const literal = (node) =>
+  node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null
+
+/** 读 web 入口里 adminNav 的 section / to 与 adminSections 的 id（按语法树，只认字面量） */
+function readAdminSections(source) {
+  const found = { nav: [], sections: [], dynamic: [] }
+  const visit = (node) => {
+    if (
+      ts.isPropertyAssignment(node) &&
+      ts.isIdentifier(node.name) &&
+      (node.name.text === 'adminNav' || node.name.text === 'adminSections') &&
+      ts.isArrayLiteralExpression(node.initializer)
+    ) {
+      const nav = node.name.text === 'adminNav'
+      for (const element of node.initializer.elements) {
+        if (!ts.isObjectLiteralExpression(element)) {
+          found.dynamic.push(node.name.text)
+          continue
+        }
+        const props = new Map()
+        for (const prop of element.properties)
+          if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name))
+            props.set(prop.name.text, prop.initializer)
+        const key = nav ? 'section' : 'id'
+        const value = literal(props.get(key))
+        if (value === null) found.dynamic.push(`${node.name.text}.${key}`)
+        else if (nav) found.nav.push({ to: literal(props.get('to')) ?? '?', section: value })
+        else found.sections.push(value)
+      }
+      return
+    }
+    node.forEachChild(visit)
+  }
+  visit(source)
+  return found
+}
+
+/** 启用插件的后台菜单栏目（admin-charts-console 决策 6）：与 web 扩展单测同一规则 */
+function checkAdminSections(root, included) {
+  const files = {}
+  for (const { manifest } of included) {
+    const web = manifest.entries?.web
+    // 入口文件不存在时 checkManifestPaths 已报出
+    const path = web && join(root, 'plugins', manifest.id, web)
+    if (path && statSync(path, { throwIfNoEntry: false })?.isFile())
+      files[`plugins/${manifest.id}/${web}`] = readFileSync(path, 'utf8')
+  }
+  const parsed = parseFiles(files, readAdminSections)
+  const nav = []
+  const sections = []
+  const problems = []
+  for (const { manifest } of included) {
+    const web = manifest.entries?.web
+    const found = web && parsed.get(`plugins/${manifest.id}/${web}`)
+    if (!found) continue
+    nav.push(...found.nav.map((item) => ({ plugin: manifest.id, ...item })))
+    sections.push(...found.sections.map((id) => ({ plugin: manifest.id, id })))
+    for (const field of found.dynamic)
+      problems.push(
+        `plugins/${manifest.id}/${web}: ${field} 须写字符串字面量，插件检查才能核对栏目`,
+      )
+  }
+  return [...problems, ...adminSectionProblems({ nav, sections })]
+}
+
 export async function checkPlugins(root = REPO_ROOT) {
   const [config, loaded] = await Promise.all([loadTemplateConfig(root), loadPluginManifests(root)])
   const resolved = resolvePlugins(
@@ -80,7 +148,7 @@ export async function checkPlugins(root = REPO_ROOT) {
   const { included } = pluginsForTarget(resolved, 'cloudflare')
   const enabled = new Set(included.map(({ manifest }) => manifest.id))
   const owners = pluginClassOwners(loaded)
-  const problems = checkManifestPaths(loaded)
+  const problems = [...checkManifestPaths(loaded), ...checkAdminSections(root, included)]
 
   for (const app of ['web', 'jobs']) {
     const file = `apps/${app}/wrangler.jsonc`

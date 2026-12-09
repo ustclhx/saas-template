@@ -102,24 +102,27 @@ interface AdminDashboard {
 | 操作记录 | `/admin/audit` |
 | 开发者 | Webhook 事件 `/admin/billing/webhooks`、API 令牌 `/admin/api-tokens`、待本人确认 `/admin/confirmations` |
 
-只有 `/admin/metrics` 跳到 `/admin`。页内标签条是一个共享组件 `AdminSectionTabs`，由布局按当前路径找到栏目后渲染，页面自己不写。栏目全部标签都关闭（如关计费）时栏目隐藏。侧栏栏目徽标显示该栏目下各标签 count 之和。手机（< md）：顶部 44px 菜单按钮打开左侧 `Sheet`，内含栏目、后台语言、深浅色、返回应用、登出；点链接关闭并把焦点还给按钮。
+只有 `/admin/metrics` 跳到 `/admin`。页内标签条是一个共享组件 `AdminSectionTabs`，由布局按当前路径找到栏目后渲染，页面自己不写。栏目全部标签都关闭（如关计费）时栏目隐藏。侧栏栏目徽标显示该栏目下各标签 count 之和。手机（< md）：吸顶顶栏右侧 44px 菜单按钮打开从右侧滑出的 `Sheet`，关闭按钮与菜单按钮同位置、同为 44px（同一处开、同一处关），内含栏目（触屏行高 44、间距 8）、后台语言、深浅色、返回应用、登出；点链接关闭并把焦点还给按钮。页内标签条放不下时横向滑动，能向右滑时右缘渐隐，打开页面时把选中标签滚进可见区。
 
 备选：合并成 `?tab=` 并重定向旧地址（Gemini 稿）。不选：要改 12 个路由和站内、总控台、MCP 返回里的链接，效果相同。
 
 ### 6. 插件契约
 
 ```ts
-type AdminMessageKey = keyof typeof import('paraglide-admin/messages/_index.js') // 只导入类型
+// 只导入类型；只收不带参数的文案键（带参数的键按键取字会缺参数）
+type AdminMessageKey = NoInputKeys<typeof import('paraglide-admin/messages.js').m>
 type AdminSectionId = 'users' | 'orders' | 'models' | 'settings' | 'audit' | 'developer'
-interface AdminNavEntry { section: AdminSectionId | string; to; search?; label: AdminMessageKey; order?; count? }
-interface AdminSectionDecl { id: string; label: AdminMessageKey; order: number }
+interface AdminPluginSections {} // 插件用 declare module 登记自建栏目 id
+type AdminPluginSectionId = Exclude<keyof AdminPluginSections, AdminSectionId | 'overview'>
+interface AdminNavEntry { section: AdminSectionId | AdminPluginSectionId; to; search?; matches?: `/admin/${string}`[]; label: AdminMessageKey; order?; count? }
+interface AdminSectionDecl { id: AdminPluginSectionId; label: AdminMessageKey; order: number }
 interface AdminPendingDecl { id: string; label: AdminMessageKey; order: number; to; search?; visible?: () => boolean; count: (db) => Promise<number> }
 interface WebPluginModule { adminNav?; adminSections?: readonly AdminSectionDecl[]; adminPending?: readonly AdminPendingDecl[]; ... }
 ```
 
 菜单名写文案键而不是函数（第 5 批 5.4）：插件 `web.ts` 经 `plugins.gen.ts` 进公开页的脚本，导入后台文案会把它和后台语言运行时带进首页；浏览器端按键取字又要把全部后台文案打进后台包。所以由 `getAdminViewer` 在服务端按后台语言把键换成文字（`navLabels`），切换后台语言会整页刷新、随之重取。栏目入口是它的第一个标签，栏目徽标是各标签 `count` 之和，不另设 `to` 与 `count`。
 
-`group` 字段删除（**BREAKING**），类型检查直接报错；docs/plugins.md 写对照：people→users、billing→orders、ai→models、operations→developer 或 audit。studio 声明栏目 `review` 并提供待处理两项：作品待审核（pending + hidden，进待审核标签）、投诉待处理（有未处理举报的作品数，进被举报标签）。admin-mcp 把 API 令牌、待本人确认挂到 `developer`，并提供待处理「待本人确认」。
+`group` 字段删除（**BREAKING**），`section` 只收核心栏目与已登记的插件栏目，写旧分组名时类型检查报错，`scripts/check-plugins.mjs`（与 web 扩展单测同一规则，`@saas/config/admin-sections`）报出对应新栏目；插件自建栏目不能与核心栏目或其他插件同名。`matches` 登记不在列表地址之下的详情页路径前缀，与其他标签的地址或 matches 相同时不生效（同长时真实地址优先）。docs/plugins.md 写对照：people→users、billing→orders、ai→models、operations→developer 或 audit。studio 声明栏目 `review` 并提供待处理两项：作品待审核（pending + hidden，进待审核标签）、投诉待处理（有未处理举报的作品数，进被举报标签）。admin-mcp 把 API 令牌、待本人确认挂到 `developer`，并提供待处理「待本人确认」。
 
 ### 7. 图表组件不依赖 Tailwind
 

@@ -40,47 +40,16 @@ export function pluginAdminSections(plugins: readonly WebPluginRegistration[]): 
   return [...sections.values()]
 }
 
-/** 核心后台栏目 id（features/admin/nav.ts 的 8 栏目里除插件栏目外的部分） */
-export const CORE_ADMIN_SECTIONS = [
-  'overview',
-  'users',
-  'orders',
-  'models',
-  'settings',
-  'audit',
-  'developer',
-] as const
-
-/** 0.x 后台分组 → 新栏目（docs/upgrades/admin-nav-sections-draft.md） */
-const OLD_ADMIN_GROUPS: Record<string, string> = {
-  people: 'users',
-  billing: 'orders',
-  ai: 'models',
-  operations: 'developer（开发与对接）或 audit（记录类）',
-}
-
-/**
- * 插件后台菜单所属栏目必须是核心栏目或某个插件已声明的栏目；否则该菜单在后台不显示。
- * 返回每处问题的说明（单元测试对启用的插件逐项核对），旧分组名给出对应的新栏目。
- */
-export function adminNavSectionProblems(plugins: readonly WebPluginRegistration[]): string[] {
-  const known = new Set<string>([
-    ...CORE_ADMIN_SECTIONS,
-    ...pluginAdminSections(plugins).map((section) => section.id),
-  ])
-  const problems: string[] = []
-  for (const { id, entry } of plugins)
-    for (const item of entry.adminNav ?? []) {
-      if (known.has(item.section)) continue
-      const old = OLD_ADMIN_GROUPS[item.section]
-      problems.push(
-        `插件 ${id} 的后台菜单 ${item.to} 写了不存在的栏目「${item.section}」` +
-          (old
-            ? `：这是 0.x 的旧分组，改为 section: ${old}（docs/upgrades/admin-nav-sections-draft.md）`
-            : `：改用核心栏目（${CORE_ADMIN_SECTIONS.join('、')}），或先在 adminSections 声明该栏目`),
-      )
-    }
-  return problems
+/** 插件后台菜单所属栏目与新建栏目，交给 @saas/config/admin-sections 的 adminSectionProblems 核对 */
+export function adminSectionInputs(plugins: readonly WebPluginRegistration[]) {
+  return {
+    nav: plugins.flatMap(({ id, entry }) =>
+      (entry.adminNav ?? []).map((item) => ({ plugin: id, to: item.to, section: item.section })),
+    ),
+    sections: plugins.flatMap(({ id, entry }) =>
+      (entry.adminSections ?? []).map((section) => ({ plugin: id, id: section.id })),
+    ),
+  }
 }
 
 export function registerPluginToolRenderers(

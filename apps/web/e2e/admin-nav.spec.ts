@@ -199,8 +199,12 @@ for (const locale of ['en', 'zh'] as const) {
       await shoot(page, `mobile-390-${locale}-overview`)
 
       const button = menuButton(page, locale)
+      // 页面先往下滚一点：顶栏吸顶，菜单按钮仍与抽屉的关闭按钮同位置
+      await page.evaluate(() => window.scrollTo(0, 16))
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
       // 抽屉打开后页面其余部分对读屏隐藏，按角色找不到菜单按钮，先记下它的位置
       const open = await button.boundingBox()
+      expect(open?.y ?? -1).toBeGreaterThanOrEqual(0)
       await button.click()
       const drawer = page.getByRole('dialog', { name: adminMessage('admin_admin', locale) })
       await expect(drawer).toBeVisible()
@@ -242,6 +246,30 @@ for (const locale of ['en', 'zh'] as const) {
       await page.keyboard.press('Escape')
       await expect(drawer).toBeHidden()
       await expect(button).toBeFocused()
+
+      // 直接打开靠后的标签（退款审核旧地址）：选中的标签完整可见，不在右缘渐隐区里
+      if (templateConfig.billing.enabled) {
+        await page.goto('/admin/billing/refunds')
+        await hydrated(page)
+        const strip = tabNav(page, 'admin_nav_orders', locale)
+        const selected = strip.getByRole('link', {
+          name: startsWith(adminMessage('admin_refund_reviews', locale)),
+        })
+        await expect(selected).toHaveAttribute('aria-current', 'page')
+        await expect
+          .poll(async () => {
+            const [box, tab, masked] = await Promise.all([
+              strip.boundingBox(),
+              selected.boundingBox(),
+              strip.evaluate((el) => el.className.includes('mask-r-from')),
+            ])
+            if (!box || !tab) return false
+            const right = box.x + box.width * (masked ? 0.85 : 1)
+            return tab.x >= box.x - 1 && tab.x + tab.width <= right + 1
+          })
+          .toBe(true)
+        await shoot(page, `mobile-390-${locale}-refunds-tabs`)
+      }
 
       // 页内标签在手机上只占一行，放不下时横向滑动
       if (templateConfig.billing.enabled) {

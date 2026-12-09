@@ -175,6 +175,9 @@ function SectionNav({ sections, current, counts, onNavigate }: NavProps) {
   )
 }
 
+/** 右缘渐隐占标签条宽度的比例，与 mask-r-from-85% 对应 */
+const FADE = 0.15
+
 const canScrollRight = (el: HTMLElement) => el.scrollLeft + el.clientWidth < el.scrollWidth - 1
 
 /** 同栏目页面顶部的页内标签（AdminSectionTabs）：由布局按当前地址渲染，页面自己不写 */
@@ -199,6 +202,19 @@ function SectionTabs({
     if (el.firstElementChild) observer.observe(el.firstElementChild)
     return () => observer.disconnect()
   }, [])
+  // 打开页面或切换标签时，把选中的标签最小距离滚进可见区（右缘渐隐区也算不可见）
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 选中项随 active 变化，在 DOM 上按 aria-current 找
+  useEffect(() => {
+    const el = scroller.current
+    const link = el?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!el || !link) return
+    const strip = el.getBoundingClientRect()
+    const tab = link.getBoundingClientRect()
+    const fade = canScrollRight(el) ? strip.width * FADE : 0
+    if (tab.left < strip.left) el.scrollLeft -= strip.left - tab.left
+    else if (tab.right > strip.right - fade) el.scrollLeft += tab.right - (strip.right - fade)
+    setMore(canScrollRight(el))
+  }, [active])
   return (
     <nav
       ref={scroller}
@@ -252,7 +268,8 @@ function MobileBar({ sections, current, counts }: Omit<NavProps, 'onNavigate'>) 
   const { admin } = Route.useRouteContext()
   const [open, setOpen] = useState(false)
   return (
-    <div className="flex items-center justify-between gap-2 border-b px-4 py-1 md:hidden">
+    // 顶栏吸顶：页面滚动后菜单按钮仍在抽屉关闭按钮的位置，同一处开、同一处关
+    <div className="sticky top-0 z-(--z-sticky) flex items-center justify-between gap-2 border-b bg-background px-4 py-1 md:hidden">
       <h1 className="font-semibold text-title">{ADMIN_COPY.heading}</h1>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger asChild>

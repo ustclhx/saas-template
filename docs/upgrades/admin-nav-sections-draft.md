@@ -26,7 +26,7 @@ MINOR，破坏性（admin-charts-console 第 5 批）。后台导航从 19 项�
 
 ## 必须执行的动作
 
-1. 项目自有插件登记了后台菜单（`web.ts` 的 `adminNav`）的：把 `group` 改为 `section`，按「概要」里的旧分组 → 新栏目对照表；`label` 改成后台文案键字符串（如 `label: 'demo_admin_nav'`），并删掉 `web.ts` 里对 `@web/paraglide-admin/...` 的导入。类型检查会报出没改的条目，写了不存在的栏目时 `extensions.test.ts` 报出对应的新栏目；`label` 只收不带参数的文案键。详情页地址不在列表地址之下的，用 `matches` 登记路径前缀（如 admin-mcp 的 `matches: ['/admin/confirm']`），打开详情时栏目与标签照样高亮。
+1. 项目自有插件登记了后台菜单（`web.ts` 的 `adminNav`）的：把 `group` 改为 `section`，按「概要」里的旧分组 → 新栏目对照表；`label` 改成后台文案键字符串（如 `label: 'demo_admin_nav'`），并删掉 `web.ts` 里对 `@web/paraglide-admin/...` 的导入。类型检查会报出没改的条目，`pnpm check` 的插件检查报出旧分组对应的新栏目；用 `adminSections` 自建栏目的，先在 `web.ts` 里用 `declare module '@web/features/plugins/contract.ts' { interface AdminPluginSections { <栏目 id>: true } }` 登记 id（参考 `plugins/studio/src/web/web.ts`），id 不能与核心栏目或其他插件的栏目同名；`label` 只收不带参数的文案键。详情页地址不在列表地址之下的，用 `matches` 登记路径前缀（如 admin-mcp 的 `matches: ['/admin/confirm']`），打开详情时栏目与标签照样高亮。
 2. 项目自有插件登记了后台概况「待处理」（`web.ts` 的 `adminPending`）的：`label` 由返回文字的函数改为不带参数的后台文案键，并加必填的 `order`（核心与模板插件的位置：退款待审 10、投诉待处理 20、作品待审核 30、待本人确认 40）。
 
 

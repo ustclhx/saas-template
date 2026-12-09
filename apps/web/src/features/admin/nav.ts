@@ -162,22 +162,61 @@ function pluginTabs(section: string, labels: Record<string, string>): AdminNavTa
  * 栏目入口是它的第一个标签。
  */
 export function getAdminSections(labels: Record<string, string> = {}): AdminNavSection[] {
+  const core = coreSections()
+  const coreIds = new Set(core.map((section) => section.id))
   const sections: AdminNavSection[] = [
-    ...coreSections(),
-    ...pluginAdminSections(webPlugins).map((section) => ({
-      id: section.id,
-      label: labels[section.label] ?? section.label,
-      order: section.order,
-      tabs: [],
-    })),
+    ...core,
+    // 与核心栏目同名的插件栏目不生效（类型与插件检查都会报出），避免侧栏出现两个同 id 栏目
+    ...pluginAdminSections(webPlugins)
+      .filter((section) => !coreIds.has(section.id))
+      .map((section) => ({
+        id: section.id,
+        label: labels[section.label] ?? section.label,
+        order: section.order,
+        tabs: [],
+      })),
   ]
-  return sections
-    .map((section) => ({
-      ...section,
-      tabs: [...section.tabs.filter((tab) => enabled(tab.to)), ...pluginTabs(section.id, labels)],
-    }))
-    .filter((section) => section.tabs.length > 0)
-    .sort((a, b) => a.order - b.order)
+  return withoutConflictingMatches(
+    sections
+      .map((section) => ({
+        ...section,
+        tabs: [...section.tabs.filter((tab) => enabled(tab.to)), ...pluginTabs(section.id, labels)],
+      }))
+      .filter((section) => section.tabs.length > 0)
+      .sort((a, b) => a.order - b.order),
+  )
+}
+
+/**
+ * 标签登记的 matches 与其他标签的地址或 matches 相同的冲突：同一地址会被两个标签认领。
+ * 单测对启用的插件逐项核对；运行时去掉冲突的那条 matches，保住真实地址的高亮。
+ */
+export function adminTabConflicts(sections: readonly AdminNavSection[]): string[] {
+  const owners = new Map<string, string>()
+  for (const section of sections) for (const tab of section.tabs) owners.set(tab.to, tab.to)
+  const problems: string[] = []
+  for (const section of sections)
+    for (const tab of section.tabs)
+      for (const prefix of tab.matches ?? []) {
+        const owner = owners.get(prefix)
+        if (owner) problems.push(`${tab.to} 的 matches「${prefix}」与 ${owner} 冲突`)
+        else owners.set(prefix, tab.to)
+      }
+  return problems
+}
+
+function withoutConflictingMatches(sections: AdminNavSection[]): AdminNavSection[] {
+  const taken = new Set(sections.flatMap((section) => section.tabs.map((tab) => tab.to as string)))
+  return sections.map((section) => ({
+    ...section,
+    tabs: section.tabs.map((tab) => {
+      if (!tab.matches) return tab
+      const matches = tab.matches.filter((prefix) => !taken.has(prefix))
+      for (const prefix of matches) taken.add(prefix)
+      const { matches: _all, ...rest } = tab
+      return matches.length > 0 ? { ...rest, matches } : rest
+    }),
+  }))
 }
 
 /** 路径落在前缀之下时返回前缀长度，否则 -1 */
@@ -192,15 +231,17 @@ function prefixLength(prefix: string, pathname: string) {
 function tabMatch(tab: AdminNavTab, pathname: string) {
   if (tab.to === '/admin')
     return pathname === '/admin' || pathname === '/admin/metrics' ? tab.to.length : -1
+  // 真实地址按长度加半分：与同长的 matches 相比，真实地址优先
+  const own = prefixLength(tab.to, pathname)
   return Math.max(
-    prefixLength(tab.to, pathname),
+    own < 0 ? -1 : own + 0.5,
     ...(tab.matches ?? []).map((prefix) => prefixLength(prefix, pathname)),
   )
 }
 
 /**
- * 当前地址所在的栏目与标签：取匹配最长的标签（/admin/billing/plans 属于模型栏目，不是订单与退款）。
- * 详情页（如 /admin/users/<id>）归到列表页的标签。
+ * 当前地址所在的栏目与标签：取匹配最长的标签（/admin/billing/plans 属于模型栏目，不是订单与退款），
+ * 同长时真实地址优先于别的标签登记的 matches。详情页（如 /admin/users/<id>）归到列表页的标签。
  */
 export function findAdminSection(sections: readonly AdminNavSection[], pathname: string) {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname

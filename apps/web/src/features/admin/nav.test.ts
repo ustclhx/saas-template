@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { type AdminNavSection, findAdminSection } from './nav.ts'
+import {
+  type AdminNavSection,
+  adminTabConflicts,
+  findAdminSection,
+  getAdminSections,
+} from './nav.ts'
 
 const sections: AdminNavSection[] = [
   { id: 'overview', label: 'o', order: 10, tabs: [{ to: '/admin', label: 'o' }] },
@@ -45,5 +50,28 @@ describe('后台导航按地址找栏目与标签', () => {
     expect(at('/admin/confirm/0193')).toBe('developer:/admin/confirmations')
     expect(at('/admin/confirmations')).toBe('developer:/admin/confirmations')
     expect(at('/admin/confirmx')).toBeUndefined()
+  })
+
+  it('同长时真实地址优先于其他标签登记的 matches', () => {
+    const withAlias: AdminNavSection[] = [
+      {
+        id: 'users',
+        label: 'u',
+        order: 20,
+        tabs: [{ to: '/admin/users', label: 'u', matches: ['/admin/models'] }],
+      },
+      { id: 'models', label: 'm', order: 50, tabs: [{ to: '/admin/models', label: 'm' }] },
+    ]
+    expect(findAdminSection(withAlias, '/admin/models')?.section.id).toBe('models')
+    expect(adminTabConflicts(withAlias)).toEqual([
+      '/admin/users 的 matches「/admin/models」与 /admin/models 冲突',
+    ])
+  })
+
+  it('实际导航：没有登记冲突，也没有重复的栏目 id', () => {
+    const real = getAdminSections()
+    expect(adminTabConflicts(real)).toEqual([])
+    const ids = real.map((section) => section.id)
+    expect(new Set(ids).size).toBe(ids.length)
   })
 })

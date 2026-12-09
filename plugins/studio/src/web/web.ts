@@ -10,6 +10,13 @@ import { countStudioAwaitingReview, countStudioOpenReports } from './admin-pendi
 // 没有启用的模式（插件配置与模板 AI 开关求交为空）时两个入口都不显示，页面同样返回 404。
 const studio = () => enabledStudioKinds(templateConfig).length > 0
 
+// 作品审核是插件新建的后台栏目：先登记 id，adminSections 与 adminNav 才能写它
+declare module '@web/features/plugins/contract.ts' {
+  interface AdminPluginSections {
+    review: true
+  }
+}
+
 export default {
   appNav: [
     {
