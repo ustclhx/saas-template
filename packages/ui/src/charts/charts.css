@@ -339,14 +339,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px 8px;
+  /* 变化文字与走势线之间至少 12（kpi.tsx FOOT_GAP）：走势线顶到框边时看上去仍留足 8 */
+  gap: 4px 12px;
 }
 
-/* 不被走势线挤窄；最宽给走势线留出最短 48 + 间距 8，再放不下时文字换行而不撑出卡片；
+/* 不被走势线挤窄；最宽给走势线留出最短 48 + 间距 12，再放不下时文字换行而不撑出卡片；
    涨跌数字与单位（.sc-delta）整体换行 */
 .sc-kpi-delta {
   flex: none;
-  max-width: calc(100% - 56px);
+  max-width: calc(100% - 60px);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
   color: var(--muted-foreground);

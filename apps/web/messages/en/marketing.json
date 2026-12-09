@@ -88,5 +88,7 @@
   "marketing_not_found_home": "Back to home",
   "marketing_error_title": "Something went wrong",
   "marketing_error_body": "We could not load this page. Please try again in a moment.",
-  "marketing_error_retry": "Try again"
+  "marketing_error_retry": "Try again",
+  "marketing_unavailable_title": "Temporarily unavailable",
+  "marketing_unavailable_body": "We can’t reach the database right now. Please try again in a moment."
 }

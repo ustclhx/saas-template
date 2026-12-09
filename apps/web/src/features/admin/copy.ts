@@ -91,33 +91,6 @@ export const ADMIN_COPY = {
       return m.admin_metrics()
     },
   },
-  overview: {
-    get heading() {
-      return m.admin_overview()
-    },
-    metricsRange: (from: string, to: string) => m.admin_daily_summaries_utc({ from: from, to: to }),
-    get metricsUnavailable() {
-      return m.admin_metrics_are_unavailable_right_now_shortcuts_still_work()
-    },
-    get noSummaries() {
-      return m.admin_no_daily_summaries_yet()
-    },
-    get registrations() {
-      return m.admin_registrations()
-    },
-    get paidWorkspaces() {
-      return m.admin_paid_workspaces()
-    },
-    get paidConversion() {
-      return m.admin_paid_conversion()
-    },
-    get creditsConsumed() {
-      return m.admin_credits_consumed()
-    },
-    get shortcuts() {
-      return m.admin_shortcuts()
-    },
-  },
   get empty() {
     return m.admin_no_records_yet()
   },

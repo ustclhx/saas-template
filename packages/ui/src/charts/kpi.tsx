@@ -9,7 +9,7 @@ const SPARK_W = 100
 const SPARK_H = 24
 /** 与走势线同行时走势线的最短宽度与间距（与 charts.css 的 .sc-spark、.sc-kpi-foot 一致） */
 const SPARK_MIN = 48
-const FOOT_GAP = 8
+const FOOT_GAP = 12
 
 /** 走势线路径；没有数据或全为 0 时是一条贴底的平线（设计稿 SiteEmpty） */
 export function sparkPath(values: readonly number[]): string {

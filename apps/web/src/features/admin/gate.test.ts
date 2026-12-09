@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { gateAdminRequest, isGatedAdminPath } from './gate.ts'
+
+const guard = vi.hoisted(() => ({ requireAdmin: vi.fn() }))
+vi.mock('./guard.ts', async (load) => ({ ...(await load<object>()), ...guard }))
 
 // 读取 db / auth 即失败：未命中守卫的路径不得触碰认证与数据库
 const runtime = new Proxy({} as WebRuntime, {
@@ -23,4 +26,23 @@ describe('admin 门禁只匹配 /admin 与 /admin/…（public-site-availability
       await expect(gateAdminRequest(request, runtime)).resolves.toBe(request)
     },
   )
+})
+
+describe('鉴权读不出（数据库连不上）', () => {
+  const live = { db: {}, auth: {} } as unknown as WebRuntime
+
+  it('不抛错，原样交给路由（路由守卫再查、显示可重试的错误页）', async () => {
+    guard.requireAdmin.mockRejectedValueOnce(new Error('connect ECONNREFUSED'))
+    const request = new Request('https://example.test/admin?range=7')
+    await expect(gateAdminRequest(request, live)).resolves.toBe(request)
+  })
+
+  it('非管理员仍改写到不存在的路径', async () => {
+    const { AppError } = await import('@saas/shared')
+    guard.requireAdmin.mockRejectedValueOnce(
+      new AppError('NOT_FOUND', 'Not Found', { status: 404 }),
+    )
+    const rewritten = await gateAdminRequest(new Request('https://example.test/admin'), live)
+    expect(new URL(rewritten.url).pathname).toBe('/__not-found')
+  })
 })

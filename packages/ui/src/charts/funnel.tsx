@@ -4,7 +4,8 @@ import { ChartCard, type HeadingLevel } from './chart.tsx'
 
 export interface FunnelStep {
   readonly label: string
-  readonly value: number
+  /** null 表示这一步的数字还没核实（不是 0），显示 noValue、不画条 */
+  readonly value: number | null
   /** 数字后的说明，如「上一步的 62%」 */
   readonly note?: string
 }
@@ -15,6 +16,8 @@ export interface FunnelCardProps {
   readonly formatValue: (value: number) => string
   /** 第一步为 0（还没人注册）时显示 */
   readonly emptyText: string
+  /** 某一步为 null 时显示的文字，默认「—」 */
+  readonly noValue?: string
   readonly headingLevel?: HeadingLevel
   readonly className?: string
 }
@@ -33,7 +36,9 @@ export function FunnelCard(props: FunnelCardProps) {
             <li key={step.label} className="sc-funnel-step">
               <div className="sc-funnel-row">
                 <span className="sc-funnel-label">{step.label}</span>
-                <span className="sc-num sc-strong">{props.formatValue(step.value)}</span>
+                <span className="sc-num sc-strong">
+                  {step.value === null ? (props.noValue ?? '—') : props.formatValue(step.value)}
+                </span>
                 {step.note ? (
                   <span className="sc-num sc-muted sc-funnel-note">{step.note}</span>
                 ) : null}
@@ -41,7 +46,9 @@ export function FunnelCard(props: FunnelCardProps) {
               <div aria-hidden="true" className="sc-funnel-track">
                 <div
                   className="sc-funnel-bar"
-                  style={{ width: `${Math.min(100, Math.max(0, (step.value / base) * 100))}%` }}
+                  style={{
+                    width: `${step.value === null ? 0 : Math.min(100, Math.max(0, (step.value / base) * 100))}%`,
+                  }}
                 />
               </div>
             </li>

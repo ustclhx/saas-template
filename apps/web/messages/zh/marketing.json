@@ -88,5 +88,7 @@
   "marketing_not_found_home": "返回首页",
   "marketing_error_title": "出了点问题",
   "marketing_error_body": "页面暂时无法加载，请稍后重试。",
-  "marketing_error_retry": "重试"
+  "marketing_error_retry": "重试",
+  "marketing_unavailable_title": "服务暂时不可用",
+  "marketing_unavailable_body": "暂时连不上数据库，请稍后重试。"
 }

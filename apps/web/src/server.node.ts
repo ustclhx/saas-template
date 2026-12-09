@@ -1,7 +1,7 @@
 import { plausibleSite, pvuvSite } from '@saas/config'
 import { AppError, toErrorResponse } from '@saas/shared'
 import { log, withLogContext } from '@saas/shared/log'
-import { createStartHandler, defaultStreamHandler } from '@tanstack/react-start/server'
+import { createStartHandler } from '@tanstack/react-start/server'
 import { gateAdminRequest } from './features/admin/gate.ts'
 import {
   gatePublicApiRequest,
@@ -15,18 +15,14 @@ import { requestWebRuntime } from './node/request-runtime.ts'
 import nodePlugins from './plugins.node-server.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders } from './security-headers.ts'
+import { renderPage } from './server/render.ts'
 import { withWebRuntime } from './server/runtime.ts'
 import { captureServerError } from './server/sentry.ts'
 import { SENTRY_TEST_PATH, sentryTest } from './server/sentry-test.ts'
 import { templateConfig } from './server/template-config.ts'
 
 // Router 已把 loader 错误转换为匹配状态，需在 SSR 响应前沿用 CF 的采集点。
-const startHandler = createStartHandler((context) => {
-  for (const match of context.router.stores.matches.get()) {
-    if (match.status === 'error') captureServerError(match.error)
-  }
-  return defaultStreamHandler(context)
-})
+const startHandler = createStartHandler((context) => renderPage(context, captureServerError))
 
 export default {
   async fetch(request: Request): Promise<Response> {

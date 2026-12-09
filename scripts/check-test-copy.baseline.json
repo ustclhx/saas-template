@@ -15,11 +15,8 @@
       "Generation failed": 1
     },
     "apps/web/e2e/admin-audit-metrics.spec.ts": {
-      "Apply": 1,
       "Audit log": 3,
-      "Business metrics": 2,
-      "Next": 1,
-      "To (UTC)": 1
+      "Next": 1
     },
     "apps/web/e2e/admin-billing.spec.ts": {
       "Billing administration": 3,

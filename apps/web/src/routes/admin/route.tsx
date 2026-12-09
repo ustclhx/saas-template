@@ -10,7 +10,14 @@ import {
   SheetTrigger,
 } from '@saas/ui'
 import { Menu, X } from '@saas/ui/icons'
-import { createFileRoute, Link, Outlet, useLocation, useRouterState } from '@tanstack/react-router'
+import {
+  createFileRoute,
+  isNotFound,
+  Link,
+  Outlet,
+  useLocation,
+  useRouterState,
+} from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { getAdminViewer } from '../../features/admin/admin.functions.ts'
 import {
@@ -32,6 +39,7 @@ import {
   StepUpRescueBanner,
   StepUpVerifiedChip,
 } from '../../features/admin/step-up/step-up-provider.tsx'
+import { ADMIN_UNAVAILABLE } from '../../features/admin/unavailable.ts'
 import { signOut as signOutClient } from '../../features/auth/auth-client.ts'
 import { useSignedInHint } from '../../features/i18n/signed-in.ts'
 import { m } from '../../paraglide-admin/messages.js'
@@ -44,7 +52,11 @@ export const Route = createFileRoute('/admin')({
   // beforeLoad 与 head 在不拆分的路由代码里，会进所有页面（含首页）的水合脚本：后台文案运行时与标题文案
   // 都经 import() 按需加载，这里不静态导入后台文案（admin-charts-console 任务 5.4，check-home-bundle 守着）
   beforeLoad: async () => {
-    const admin = await getAdminViewer()
+    // 非管理员仍是 404；鉴权读不出（数据库暂时连不上）时不进后台，显示可重试的错误页
+    const admin = await getAdminViewer().catch((error: unknown) => {
+      if (isNotFound(error)) throw error
+      throw new Error(ADMIN_UNAVAILABLE)
+    })
     const { bootAdminLayout } = await import('../../features/admin/layout-boot.ts')
     return { admin, title: bootAdminLayout(admin.locale) }
   },
