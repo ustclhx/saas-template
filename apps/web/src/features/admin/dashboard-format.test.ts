@@ -30,9 +30,9 @@ const bucket = (patch: Partial<DashboardBucket>): DashboardBucket => ({
 })
 
 describe('bucketTitle', () => {
-  it('按周时只有一天的末桶（最新汇总日是周一）也写起止日期', () => {
+  it('按周时只有一天的桶（最新汇总日是周一）只写这一天，整周写起止', () => {
     const monday = { start: '2026-12-07', end: '2026-12-07' }
-    expect(bucketTitle(monday, true, 'en')).toBe('12/07 – 12/07')
+    expect(bucketTitle(monday, true, 'en')).toBe('12/07')
     expect(bucketTitle({ start: '2026-11-30', end: '2026-12-06' }, true, 'en')).toBe(
       '11/30 – 12/06',
     )
