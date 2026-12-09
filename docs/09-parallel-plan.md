@@ -134,26 +134,18 @@ P0 实现时必须遵守的约定（setup 脚本依赖它们）：
 
 **启动 worker**（协调者执行）：
 
-`worker-start --agent claude` 启动的 Claude 没有跳过权限确认，worker 会停在等待人工批准的状态，`worker-start` 在 `agent_readiness` 阶段超时失败。新 worktree 的 setup（`pnpm install`、建库）在 `wait-for-setup` 下也会拉长就绪时间。已授权 worker 以 bypass 模式运行，按以下步骤启动：
+所有子对话（写代码、审查、浏览器、截图、规划）一律用 `orca orchestration worker-start` 开。只有这样开的子对话做完会给协调者发回执并把它叫醒；不用 `orca agent launch`、`orca terminal create` 直接开终端，也不用 `dispatch-codex.sh` 这类脚本。worker 是否跳过权限确认跟随使用者对新 agent 标签页的设置，不另加参数。
 
-1. 建 worktree：`orca worktree create`（或 `worker-start --worktree new-top-level --name <名称> --base-branch origin/main --setup run`），等 worktree 中出现 `.env.worktree` 与 `node_modules`，表示 setup 已完成。
-2. 在该 worktree 中开 bypass 终端并等待就绪：
+1. 新子工作区：
    ```
-   orca terminal create --worktree path:<worktree 路径> --title <名称> --command "claude --dangerously-skip-permissions --model <模型 id>" --json
-   orca terminal wait --terminal <handle> --for tui-idle --timeout-ms 30000 --json
+   orca orchestration worker-start --run <run_id> --task <task_id> --worktree new-child --repo <项目> --name <名称> --base-branch origin/main --agent <claude|codex> [--model <模型 id>] [--effort <档位>] --json
    ```
-3. 把任务绑定到该终端，worker 仍受 orchestration 监管（heartbeat、`worker_done`、release 照常）：
-   ```
-   orca orchestration worker-start --run <run_id> --task <task_id> --terminal <handle> --worktree path:<worktree 路径> --json
-   ```
-   首次用 `--spec` 而不是 `--task` 也可以。重试失败的任务时加 `--retry-of <dispatch_id>`，且必须是该任务**最新**一次已结束的 dispatch（用 `orca orchestration dispatch-show --task <task_id>` 查）；之前的 dispatch 若为 `reclaimable`，先 `worker-release`。
-4. **让用户看到进度**：建 worktree 时加 `--activate`（否则 worktree 留在后台、界面中看不到）；task spec 中要求 worker 在每个检查点执行
+   已有工作区用 `--worktree <选择器>`（如 `path:<worktree 路径>`），不带创建参数。首次用 `--spec` 而不是 `--task` 也可以。重试失败的任务时加 `--retry-of <dispatch_id>`，且必须是该任务**最新**一次已结束的 dispatch（用 `orca orchestration dispatch-show --task <task_id>` 查）；之前的 dispatch 若为 `reclaimable`，先 `worker-release`。
+2. 给已开的子对话补活：`orca orchestration send --to dispatch:<dispatch_id> --subject <标题> --body <内容>`。
+3. **让用户看到进度**：task spec 中要求 worker 在每个检查点执行
    `orca worktree set --worktree path:<worktree 路径> --workspace-status in-progress|in-review --comment "<一句中文进度>"`，进度显示在工作区卡片上；阻塞时写 `阻塞：<原因>`，开完 PR 后改为 `in-review`。
-5. **使用 Codex 作为 worker**（协调者仍由 Claude 担任，负责 spec、答复 ask、审阅、合并与清理）：第 2 步的命令换成
-   ```
-   codex -m gpt-6.1-sol -c model_reasoning_effort=high -c service_tier=priority --dangerously-bypass-approvals-and-sandbox
-   ```
-   `service_tier=priority` 即该模型的 Fast 档位（约 2 倍速度、用量更高）。Codex 不支持 `/opsx:apply` 斜杠命令，spec 中改为「按 `.agents/skills/openspec-apply-change/SKILL.md` 的流程实施」。
+4. **使用 Codex 作为 worker**：`--agent codex --model <模型 id>`。Codex 不支持 `/opsx:apply` 斜杠命令，spec 中改为「按 `.agents/skills/openspec-apply-change/SKILL.md` 的流程实施」。
+5. **协调者每次被叫醒**（任何消息），先查自己名下还没收尾的子对话（`orca orchestration worker-list`、`orca worktree ps` 和交接记录），有交回结果、在等回答或停下的先处理，再处理新来的活。结束一轮前，名下每个还在跑的子对话都要是用 `worker-start` 开的。
 6. macOS 默认 shell 为 zsh：批量启动脚本用 `bash` 执行——zsh 中 `for n in $NAMES` 不按空格拆分，`$B:apps/...` 会被当成路径修饰符。
 
 **合并流程**（协调者执行，一次只合并一个分支）：
