@@ -26,9 +26,13 @@ import { themeNames } from './template-base.mjs'
 const generatorSkip = existsSync(new URL('./create-project.mjs', import.meta.url))
   ? false
   : '衍生项目已移除 scripts/create-project.mjs，跳过生成器用例'
-const { createProject, postprocessProject, projectOptions, sortLockfileImporters } = generatorSkip
-  ? {}
-  : await import('./create-project.mjs')
+const {
+  createProject,
+  postprocessProject,
+  projectOptions,
+  projectWorkflow,
+  sortLockfileImporters,
+} = generatorSkip ? {} : await import('./create-project.mjs')
 const generatorTest = (name, run) => test(name, { skip: generatorSkip }, run)
 
 async function fixture(t) {
@@ -1947,4 +1951,32 @@ generatorTest('改名后锁文件依赖按新包名重排，模板自身不变',
   const block = renamed.slice(renamed.indexOf('\n  plugins/admin-mcp:'))
   assert.ok(block.indexOf("'@memewhirl/ai':") < block.indexOf("'@modelcontextprotocol/server':"))
   assert.equal(renamed.length, lock.replaceAll('@saas/', '@memewhirl/').length)
+})
+
+test('生成时去掉调用模板专用脚本的步骤：单行、带 if、多行三种写法都只删本步骤', {
+  skip: generatorSkip,
+}, () => {
+  const workflow = [
+    'jobs:',
+    '  lint:',
+    '    steps:',
+    '      - uses: actions/checkout@v4',
+    '      - run: pnpm test:create-project',
+    '      - name: keep a',
+    '        run: pnpm check',
+    "      - if: needs.changes.outputs.mode != 'docs'",
+    '        run: pnpm test:create-project',
+    '      - name: multi',
+    '        run: |',
+    '          echo start',
+    '          pnpm run test:create-project:verify',
+    '      - name: keep b',
+    '        run: pnpm test',
+    '',
+  ].join('\n')
+  const out = projectWorkflow(workflow, '.github/workflows/ci.yml')
+  assert.doesNotMatch(out, /test:create-project/)
+  assert.match(out, /actions\/checkout@v4/)
+  assert.match(out, /keep a\n {8}run: pnpm check/)
+  assert.match(out, /keep b\n {8}run: pnpm test\n/)
 })

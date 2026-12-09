@@ -160,7 +160,7 @@ function dropYamlBlock(lines, start) {
 }
 
 // 去掉调用模板专用脚本的步骤；Nightly 整个 create-project-verify job 只跑该脚本，一并去掉。
-function projectWorkflow(text, path) {
+export function projectWorkflow(text, path) {
   const lines = text.split('\n')
   const invokes = new RegExp(
     `\\bpnpm (?:run )?(?:${templateOnlyScripts.map((s) => s.replaceAll(':', '\\:')).join('|')})(?![\\w:-])`,
@@ -172,12 +172,14 @@ function projectWorkflow(text, path) {
   for (;;) {
     const run = lines.findIndex((line) => !line.trimStart().startsWith('#') && invokes.test(line))
     if (run === -1) break
+    // 调用和短横线在同一行（「- run: pnpm …」）时当前行就是步骤；否则往上找缩进更浅的「- 」行（多行步骤、带 if 的写法）
     let step = run
-    while (
-      step >= 0 &&
-      !(/^\s*- /.test(lines[step]) && indentOf(lines[step]) < indentOf(lines[run]))
-    )
-      step--
+    if (!/^\s*- /.test(lines[run]))
+      while (
+        step >= 0 &&
+        !(/^\s*- /.test(lines[step]) && indentOf(lines[step]) < indentOf(lines[run]))
+      )
+        step--
     if (step < 0) throw new Error(`${path} 第 ${run + 1} 行调用模板专用脚本，但找不到所在步骤`)
     dropYamlBlock(lines, step)
   }
