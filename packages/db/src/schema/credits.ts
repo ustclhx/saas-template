@@ -141,7 +141,11 @@ export const creditLedger = pgTable(
     note: text('note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('credit_ledger_workspace_id_id_idx').on(t.workspaceId, t.id.desc())],
+  (t) => [
+    index('credit_ledger_workspace_id_id_idx').on(t.workspaceId, t.id.desc()),
+    // 每日汇总按类型和日期取发放、消耗与赠送，避免逐日扫整张流水
+    index('credit_ledger_type_created_at_idx').on(t.type, t.createdAt),
+  ],
 )
 
 export type CreditGrant = typeof creditGrant.$inferSelect

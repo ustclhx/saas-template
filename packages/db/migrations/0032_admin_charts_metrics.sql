@@ -31,4 +31,8 @@ ALTER TABLE "metrics_daily" ADD COLUMN "funnel_through" timestamp with time zone
 -- squawk-ignore require-concurrent-index-creation -- reason: drizzle 迁移在事务内执行无法 CONCURRENTLY；payment 每笔付款一行、表小，构建数秒内完成，期间付款写入短暂等待
 CREATE INDEX "payment_paid_at_idx" ON "payment" USING btree ("paid_at");--> statement-breakpoint
 -- squawk-ignore require-concurrent-index-creation -- reason: 同上，payment_refund 每笔退款一行、表更小
-CREATE INDEX "payment_refund_created_at_idx" ON "payment_refund" USING btree ("created_at");
+CREATE INDEX "payment_refund_created_at_idx" ON "payment_refund" USING btree ("created_at");--> statement-breakpoint
+-- squawk-ignore require-concurrent-index-creation -- reason: drizzle 迁移在事务内执行无法 CONCURRENTLY；部分索引只含有退款的付款，行数极少，构建瞬间完成
+CREATE INDEX "payment_refunded_updated_at_idx" ON "payment" USING btree ("updated_at") WHERE "payment"."refunded_amount" > 0;--> statement-breakpoint
+-- squawk-ignore require-concurrent-index-creation -- reason: drizzle 迁移在事务内执行无法 CONCURRENTLY；现有站点积分流水为十万行以内，构建数秒内完成，期间积分写入短暂等待，超过 lock_timeout 会整体失败可重跑
+CREATE INDEX "credit_ledger_type_created_at_idx" ON "credit_ledger" USING btree ("type","created_at");
