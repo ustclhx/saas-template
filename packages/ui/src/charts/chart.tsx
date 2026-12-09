@@ -2,6 +2,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -250,6 +251,8 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
   const empty = points.length === 0 || isEmpty(points)
   const [active, setActive] = useState<number | null>(null)
   const plotRef = useRef<HTMLDivElement>(null)
+  /** 触屏按下时的点，抬手才提交为选中点 */
+  const touchIndex = useRef<number | null>(null)
   const prefix = `sc${useId().replace(/[^\w-]/g, '')}`
   const highest = Math.max(
     0,
@@ -298,13 +301,25 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
   const tooltipRef = useRef<HTMLDivElement>(null)
   // 提示框按实际宽度定位：先放参考线右侧，放不下翻到左侧，两边都放不下时贴着坐标区一端；
   // 最宽为坐标区宽度（charts.css），再长的文字换行，不撑出卡片与页面
-  // 不带依赖：选中的点或提示内容变化后都要重新量
-  useLayoutEffect(() => {
+  function placeTooltip() {
     const tooltip = tooltipRef.current
     const plot = plotRef.current
     if (!tooltip || !plot || shown === null) return
     tooltip.style.left = `${tooltipLeft((x / 100) * plot.clientWidth, tooltip.offsetWidth, plot.clientWidth)}px`
-  })
+  }
+  // 不带依赖：选中的点或提示内容变化后都要重新量
+  useLayoutEffect(placeTooltip)
+  // 提示开着时窗口缩放、坐标区或提示框变宽变窄：按新尺寸重新定位，不沿用旧的像素位置撑宽页面
+  // biome-ignore lint/correctness/useExhaustiveDependencies: placeTooltip 每次渲染新建，只读当前选中的点
+  useEffect(() => {
+    const tooltip = tooltipRef.current
+    const plot = plotRef.current
+    if (shown === null || !tooltip || !plot || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(placeTooltip)
+    observer.observe(plot)
+    observer.observe(tooltip)
+    return () => observer.disconnect()
+  }, [shown, x])
   const ticks = tickIndexes(points.length)
 
   return (
@@ -330,14 +345,26 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
             className="sc-plot"
             data-slot="chart-plot"
             onKeyDown={onKeyDown}
-            // 键盘聚焦默认选最后一点；触屏点按与鼠标按下先在 onPointerDown 按坐标选点，聚焦时保留
+            // 键盘聚焦默认选最后一点；鼠标按下、触屏点按完成时按坐标选点，随后的聚焦保留
             onFocus={() => setActive((current) => current ?? points.length - 1)}
             onPointerDown={(event) => {
-              if (!empty) setActive(indexAt(event))
+              if (empty) return
+              // 触屏按下可能是在滑动页面：先记下，抬手（点按完成）才选点，浏览器接管滚动时丢弃
+              if (event.pointerType === 'touch') touchIndex.current = indexAt(event)
+              else setActive(indexAt(event))
+            }}
+            onPointerUp={(event) => {
+              if (event.pointerType !== 'touch' || touchIndex.current === null) return
+              setActive(touchIndex.current)
+              touchIndex.current = null
+            }}
+            onPointerCancel={() => {
+              touchIndex.current = null
             }}
             onBlur={() => setActive(null)}
             onPointerMove={(event) => {
-              if (!empty) setActive(indexAt(event))
+              // 触屏移动是滑动页面，不跟着换点
+              if (!empty && event.pointerType !== 'touch') setActive(indexAt(event))
             }}
             onPointerLeave={(event) => {
               // 触屏抬手后也会触发离开（早于点按带来的聚焦）：触屏的提示保留到失焦

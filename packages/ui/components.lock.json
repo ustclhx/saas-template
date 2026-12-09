@@ -1,5 +1,5 @@
 {
-  "src/charts/chart.tsx": "bfdee5d31fa3dc13c2f220ed74f0631cfcd48ae1ab82f1d87f402a395253bbc4",
+  "src/charts/chart.tsx": "957b1baae58a264c57411d5831e9609de59865310d39827022d3434639743108",
   "src/charts/charts.css": "b5457600310156f44ccf9b5b521f548370d796c52a9275b8259008e99c22634b",
   "src/charts/funnel.tsx": "fe454855d34c3964189e1c09da28362f4e2d66e2e84fe9477191c9e9f08d507a",
   "src/charts/index.ts": "f73c474417c97e386fdaaccc7e0f3633eacf94da52b3b76987cef79f7b35f8e6",

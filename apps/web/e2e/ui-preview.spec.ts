@@ -399,4 +399,55 @@ test.describe('charts on touch screens', () => {
     await page.keyboard.press('End')
     await expect(status).not.toHaveText(tapped ?? '')
   })
+
+  // 在图上向上滑动页面：浏览器接管滚动并取消指针，不选点、不留提示
+  test('swiping up over a chart scrolls the page without leaving a tooltip', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/dev/ui#charts')
+    await expect(page.locator('#charts [data-slot="kpi-grid"]').first()).toHaveAttribute(
+      'data-kpi-stack',
+      { timeout: 30_000 },
+    )
+    const plot = page.locator('#charts [data-slot="chart-plot"]').nth(1)
+    await plot.scrollIntoViewIfNeeded()
+    const box = await plot.boundingBox()
+    if (!box) throw new Error('chart plot has no box')
+    const x = box.x + box.width * 0.8
+    const y = box.y + box.height * 0.8
+    const scrollBefore = await page.evaluate(() => window.scrollY)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    for (let step = 1; step <= 10; step++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x, y: y - step * 15 }],
+      })
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore)
+    await expect(plot.getByRole('status')).toBeEmpty()
+  })
+})
+
+// 提示开着时把窗口从 1000 缩到 390：按新宽度重新定位，不撑宽页面
+test('an open chart tooltip stays inside the page when the window shrinks', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await page.goto('/dev/ui#charts')
+  const plot = page.locator('#charts [data-slot="chart-plot"]').nth(1)
+  const status = plot.getByRole('status')
+  await expect(async () => {
+    await plot.blur()
+    await plot.focus()
+    await expect(status).not.toBeEmpty({ timeout: 1_000 })
+  }).toPass()
+  // 移到中间偏右的一点，1000 宽时提示在参考线右侧
+  await page.keyboard.press('Home')
+  for (let step = 0; step < 17; step++) await page.keyboard.press('ArrowRight')
+  const opened = await status.textContent()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(status).toHaveText(opened ?? '')
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390)
 })

@@ -156,16 +156,109 @@ describe('StackedBarChart / DualLineChart', () => {
       DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 180 }),
     )
     const status = within(plot).getByRole('status')
-    // 点按左端第一天：按下（选点）→ 抬手离开 → 聚焦，离开与聚焦都不改选中的点
+    // 点按左端第一天：按下 → 抬手（选点）→ 离开 → 聚焦，离开与聚焦都不改选中的点
     fireEvent.pointerDown(plot, { clientX: 10, pointerType: 'touch' })
+    expect(status.textContent).toBe('')
+    fireEvent.pointerUp(plot, { clientX: 10, pointerType: 'touch' })
     fireEvent.pointerLeave(plot, { pointerType: 'touch' })
     act(() => plot.focus())
     expect(status.textContent).toContain('Dec 1')
     fireEvent.pointerDown(plot, { clientX: 390, pointerType: 'touch' })
+    fireEvent.pointerUp(plot, { clientX: 390, pointerType: 'touch' })
     expect(status.textContent).toContain('Dec 4')
     // 已聚焦时鼠标离开，提示保留到失焦
     fireEvent.pointerLeave(plot, { pointerType: 'mouse' })
     expect(status.textContent).toContain('Dec 4')
+  })
+
+  it('触屏在图上滑动页面（浏览器取消指针）时不选点、不留提示，已选的点保持不变', () => {
+    render(
+      <StackedBarChart
+        title="chart-revenue"
+        alt="Daily revenue"
+        emptyText="No revenue yet"
+        series={series}
+        points={days([
+          [10, 5],
+          [20, 0],
+          [15, 10],
+        ])}
+        formatValue={format}
+      />,
+    )
+    const plot = screen.getByRole('group', { name: 'Daily revenue' })
+    vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 180 }),
+    )
+    const status = within(plot).getByRole('status')
+    const swipe = (clientX: number) => {
+      fireEvent.pointerDown(plot, { clientX, pointerType: 'touch' })
+      fireEvent.pointerMove(plot, { clientX, pointerType: 'touch' })
+      fireEvent.pointerCancel(plot, { clientX, pointerType: 'touch' })
+      fireEvent.pointerLeave(plot, { pointerType: 'touch' })
+    }
+    swipe(290)
+    expect(status.textContent).toBe('')
+    // 先点按第一天，再从第三天上滑过：仍显示第一天
+    fireEvent.pointerDown(plot, { clientX: 10, pointerType: 'touch' })
+    fireEvent.pointerUp(plot, { clientX: 10, pointerType: 'touch' })
+    expect(status.textContent).toContain('Dec 1')
+    swipe(290)
+    expect(status.textContent).toContain('Dec 1')
+  })
+
+  it('提示开着时坐标区变窄（窗口缩放），按新宽度重新定位', () => {
+    const observers: (() => void)[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback)
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    let plotWidth = 1000
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.dataset.slot === 'chart-plot' ? plotWidth : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.getAttribute('role') === 'status' ? 180 : 0
+    })
+    render(
+      <StackedBarChart
+        title="chart-revenue"
+        alt="Daily revenue"
+        emptyText="No revenue yet"
+        series={series}
+        points={days([
+          [10, 5],
+          [20, 0],
+          [15, 10],
+          [5, 5],
+        ])}
+        formatValue={format}
+      />,
+    )
+    const plot = screen.getByRole('group', { name: 'Daily revenue' })
+    const status = within(plot).getByRole('status')
+    act(() => plot.focus())
+    fireEvent.keyDown(plot, { key: 'Home' })
+    // 第 2 点（37.5%）：1000 宽时放参考线右侧 375 + 8
+    fireEvent.keyDown(plot, { key: 'ArrowRight' })
+    expect(status.style.left).toBe('383px')
+    plotWidth = 270
+    act(() => {
+      for (const callback of observers) callback()
+    })
+    // 270 宽：参考线 101.25，右侧放不下（101.25 + 8 + 180 > 270），左侧也不够，贴右端 90
+    expect(status.style.left).toBe('90px')
+    vi.unstubAllGlobals()
   })
 
   it('提示框先放参考线右侧，放不下翻到左侧，两边都不够时贴住坐标区一端，不超出坐标区', () => {
