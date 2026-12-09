@@ -1,8 +1,7 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "admin_audit_log": "审计日志",
-  "admin_dates_use_utc_and_include_both_selected_days": "日期使用 UTC，并包含所选的起止日期。记录仅供查看。",
-  "admin_time_utc": "时间（UTC）",
+  "admin_dates_use_utc_and_include_both_selected_days": "日期筛选按 UTC 计、包含起止两天，可能与列表显示的时间差几个小时。记录仅供查看。",
   "admin_actor": "操作人",
   "admin_system": "系统",
   "admin_workspace": "工作空间",
@@ -377,7 +376,6 @@
   "admin_refund_status_pending": "待审核",
   "admin_refund_status_approved": "已批准",
   "admin_refund_status_rejected": "已拒绝",
-  "admin_refund_status_unknown": "未知",
   "admin_refund_action_done": "操作已完成。当前状态：{status}。",
   "admin_refund_email_queued": "已处理。当前状态的邮件如未提交过发送，将会发出；已提交过的不会重发。",
   "admin_refund_error_already_approved": "这笔付款已有已批准但未完成的退款，请先处理。",

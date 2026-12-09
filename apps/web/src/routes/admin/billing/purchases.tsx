@@ -1,12 +1,22 @@
 import { DataTable } from '@saas/ui'
 import { createFileRoute, notFound as featureNotFound } from '@tanstack/react-router'
+import { AdminExportButton } from '../../../features/admin/export-button.tsx'
+import { providerName, purchaseStatusLabel } from '../../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
+  adminTableSort,
   filtersToSearch,
   offsetOfPage,
+  sortOfTable,
 } from '../../../features/admin/list.ts'
-import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
+import { IdCell, PayerCell } from '../../../features/admin/list-cells.tsx'
+import {
+  AdminLabelBadge,
+  AdminPage,
+  adminTableLabels,
+  formatDateTime,
+} from '../../../features/admin/ui.tsx'
 import { getAdminPurchases } from '../../../features/billing/admin.functions.ts'
 import { adminMoney } from '../../../features/billing/admin-display.ts'
 import { m } from '../../../paraglide-admin/messages.js'
@@ -34,24 +44,71 @@ function List() {
         rows={data.rows}
         getRowId={(row) => row.id}
         columns={[
-          { id: 'id', header: m.admin_id(), cell: (row) => row.id },
-          { id: 'workspace', header: m.admin_workspace(), cell: (row) => row.workspaceId },
-          { id: 'provider', header: m.admin_provider(), cell: (row) => row.provider },
-          { id: 'status', header: m.admin_status(), cell: (row) => row.status },
+          {
+            id: 'payer',
+            header: m.admin_list_payer(),
+            cell: (row) => <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />,
+          },
+          {
+            id: 'time',
+            header: m.admin_list_created_at(),
+            sortKey: 'time',
+            className: 'whitespace-nowrap',
+            cell: (row) => formatDateTime(row.createdAt),
+          },
           {
             id: 'amount',
             header: m.admin_payment_amount(),
+            sortKey: 'amount',
+            className: 'whitespace-nowrap',
             cell: (row) => adminMoney(row.amount, row.currency),
+          },
+          {
+            id: 'status',
+            header: m.admin_status(),
+            cell: (row) => <AdminLabelBadge label={purchaseStatusLabel(row.status)} />,
           },
           {
             id: 'paid',
             header: m.admin_paid_at(),
-            cell: (row) => (row.paidAt ? new Date(row.paidAt).toLocaleString() : '—'),
+            className: 'whitespace-nowrap',
+            cell: (row) => formatDateTime(row.paidAt),
+          },
+          { id: 'provider', header: m.admin_provider(), cell: (row) => providerName(row.provider) },
+          {
+            id: 'ids',
+            header: m.admin_list_ids(),
+            hideOnMobile: true,
+            cell: (row) => <IdCell ids={[row.id, row.workspaceId]} />,
           },
         ]}
         page={adminListPage(search.offset, data)}
-        filters={[{ id: 'q', label: m.admin_workspace_id() }]}
-        filterValues={{ q: search.q }}
+        sort={adminTableSort(search.sort)}
+        onSortChange={(sort) =>
+          void navigate({ search: { ...search, sort: sortOfTable(sort), offset: 0 } })
+        }
+        toolbarActions={<AdminExportButton table="purchases" search={search} />}
+        filters={[
+          {
+            id: 'q',
+            label: m.admin_list_search(),
+            placeholder: m.admin_list_search_orders_placeholder(),
+          },
+          {
+            // 默认只看已付成（服务端缺省同样按已付成），「全部」含未付成的结账
+            id: 'status',
+            label: m.admin_status(),
+            type: 'select',
+            options: [
+              { value: 'paid', label: m.admin_label_purchase_paid() },
+              { value: 'all', label: m.admin_list_status_all() },
+              { value: 'pending', label: m.admin_label_purchase_pending() },
+              { value: 'refunded', label: m.admin_label_purchase_refunded() },
+              { value: 'failed', label: m.admin_label_purchase_failed() },
+            ],
+          },
+        ]}
+        filterValues={{ q: search.q, status: search.status ?? 'paid' }}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }
@@ -59,7 +116,8 @@ function List() {
           void navigate({
             search: filtersToSearch(['q', 'status', 'sort'], {
               ...values,
-              status: search.status ?? '',
+              // 默认值不写进地址
+              status: values.status === 'paid' ? '' : (values.status ?? ''),
               sort: search.sort ?? '',
             }),
           })

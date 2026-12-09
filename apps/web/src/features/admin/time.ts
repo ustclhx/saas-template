@@ -1,0 +1,77 @@
+import { templateConfig } from '../../server/template-config.ts'
+
+/**
+ * 后台时间显示（admin-charts-console 决策 9）：一律按 `template.config.ts` 的 `admin.timeZone` 换算，
+ * 服务端与浏览器用同一个函数、同一个时区，水合前后输出一致。每日汇总仍按 UTC 日切分，与这里无关。
+ * 后台路由与页面组件不直接用 toISOString / toLocaleString 显示时间（scripts/check-admin-copy.mjs 守着）。
+ */
+
+type DateInput = Date | string | number | null | undefined
+
+const formatters = new Map<string, Intl.DateTimeFormat>()
+function partsOf(date: Date, timeZone: string) {
+  let format = formatters.get(timeZone)
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+    formatters.set(timeZone, format)
+  }
+  const parts: Record<string, string> = {}
+  for (const part of format.formatToParts(date)) parts[part.type] = part.value
+  return {
+    year: parts.year ?? '',
+    month: parts.month ?? '',
+    day: parts.day ?? '',
+    hour: parts.hour ?? '',
+    minute: parts.minute ?? '',
+  }
+}
+
+function toDate(value: DateInput): Date | null {
+  if (value === null || value === undefined || value === '') return null
+  const date = value instanceof Date ? value : new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/** 列表与详情里的时间：「MM-DD HH:mm」，不是今年（按后台时区算）的带上年份「YYYY-MM-DD HH:mm」；空值为「—」 */
+export function formatDateTime(
+  value: DateInput,
+  { now = new Date(), timeZone = templateConfig.admin.timeZone } = {},
+): string {
+  const date = toDate(value)
+  if (!date) return '—'
+  const at = partsOf(date, timeZone)
+  const time = `${at.month}-${at.day} ${at.hour}:${at.minute}`
+  return at.year === partsOf(now, timeZone).year ? time : `${at.year}-${time}`
+}
+
+/** 只要日期时（如令牌到期日）：「YYYY-MM-DD」，按后台时区；空值为「—」 */
+export function formatDate(value: DateInput, { timeZone = templateConfig.admin.timeZone } = {}) {
+  const date = toDate(value)
+  if (!date) return '—'
+  const at = partsOf(date, timeZone)
+  return `${at.year}-${at.month}-${at.day}`
+}
+
+/** 导出表格里的时间：总是带年份「YYYY-MM-DD HH:mm」，按后台时区；空值为空串 */
+export function formatExportDateTime(
+  value: DateInput,
+  { timeZone = templateConfig.admin.timeZone } = {},
+): string {
+  const date = toDate(value)
+  if (!date) return ''
+  const at = partsOf(date, timeZone)
+  return `${at.year}-${at.month}-${at.day} ${at.hour}:${at.minute}`
+}
+
+/** 日期时间输入框（`<input type="datetime-local">`，按浏览器本地时间）的值转成提交给服务端的时间串 */
+export function dateTimeInputToIso(value: string): string | null {
+  return value ? new Date(value).toISOString() : null
+}

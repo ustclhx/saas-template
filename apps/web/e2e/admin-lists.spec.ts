@@ -1,0 +1,192 @@
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { expect, type Page, test } from '@playwright/test'
+import { grant } from '@saas/credits'
+import { createDb } from '@saas/db'
+import { readLocalEnv } from '@saas/db/worktree-env'
+import {
+  adminMessage,
+  fixtureDb,
+  grantStepUp,
+  hydrated,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
+import { stubTurnstile } from './turnstile.ts'
+
+/**
+ * 后台列表与文字（admin-charts-console 任务 6.1–6.5）：付款人邮箱搜索、表头排序、导出下载；
+ * 操作记录、付款、积分页不出现程序枚举值和 ISO 时间；手机宽度的用户列表不截列。
+ */
+
+/** 后台时间「MM-DD HH:mm」（跨年带年份） */
+const ADMIN_TIME = /^(?:\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}$/
+const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/
+/** 这几个页面上可能出现的程序值，页面正文里一个也不能有 */
+const RAW_ENUMS = [
+  'one_time',
+  'succeeded',
+  'partially_refunded',
+  'admin.export',
+  'admin.mcp.call',
+  'credits.adjust',
+]
+
+async function expectNoRawValues(page: Page, scope = page.locator('main')) {
+  const text = await scope.innerText()
+  for (const raw of RAW_ENUMS) expect(text, `页面出现了程序值 ${raw}`).not.toContain(raw)
+  expect(text).not.toMatch(ISO_TIME)
+}
+
+async function adminWithPayments(page: Page) {
+  const sql = fixtureDb()
+  const email = `admin-lists-${randomUUID()}@example.com`
+  const payerEmail = `payer-${randomUUID()}@example.com`
+  const payerId = randomUUID()
+  const payerWorkspace = randomUUID()
+  const plan = randomUUID()
+  const price = randomUUID()
+  const amounts = [1500, 900, 2500]
+  await simulateClientIp(page)
+  await stubTurnstile(page)
+  await register(page, email)
+  const [account] = await sql`select id from "user" where email=${email}`
+  const [workspace] =
+    await sql`select organization_id as id from member where user_id=${account?.id} and role='owner' limit 1`
+  if (!account || !workspace) throw new Error('Missing account fixture')
+  await sql`update "user" set role='admin' where id=${account.id}`
+  await grantStepUp(sql, account.id)
+  await sql`insert into "user"(id,name,email) values(${payerId},'List payer',${payerEmail})`
+  await sql`insert into organization(id,name,slug) values(${payerWorkspace},'List payer',${payerWorkspace})`
+  await sql`insert into member(id,organization_id,user_id,role) values(${randomUUID()},${payerWorkspace},${payerId},'owner')`
+  await sql`insert into plan(id,key,name,type,credits,features) values(${plan},${plan},'List fixture','credit_pack',100,'{"models":[],"maxConcurrentTasks":1,"maxSeats":1,"storageGb":1,"publicApi":false,"priorityQueue":false,"watermark":true}'::jsonb)`
+  await sql`insert into plan_price(id,plan_id,provider,provider_price_id,amount,currency) values(${price},${plan},'stripe',${price},1500,'USD')`
+  const payments: string[] = []
+  for (const [index, amount] of amounts.entries()) {
+    const purchase = randomUUID()
+    const payment = randomUUID()
+    payments.push(payment)
+    await sql`insert into purchase(id,workspace_id,user_id,plan_id,plan_price_id,provider,provider_order_id,status,amount,currency,paid_at)
+      values(${purchase},${payerWorkspace},${payerId},${plan},${price},'stripe',${purchase},'paid',${amount},'USD',now())`
+    await sql`insert into payment(id,workspace_id,provider,provider_payment_id,purchase_id,kind,amount,currency,paid_at)
+      values(${payment},${payerWorkspace},'stripe',${payment},${purchase},'one_time',${amount},'USD',${new Date(Date.now() - index * 60_000)})`
+  }
+  const cleanup = async () => {
+    // 夹具套餐与价格停用即可（付款记录仍引用它们）
+    await sql`update plan_price set active=false where id=${price}`
+    await sql`update plan set active=false where id=${plan}`
+    await sql.end()
+  }
+  return { sql, account, workspace, payerEmail, payerWorkspace, payments, amounts, cleanup }
+}
+
+test('付款列表按邮箱搜索、按金额排序并导出表格，操作记录显示人话与本地时间', async ({ page }) => {
+  test.slow()
+  const fixture = await adminWithPayments(page)
+  try {
+    await page.goto('/admin/billing')
+    await hydrated(page)
+    await page
+      .getByLabel(adminMessage('admin_list_search'), { exact: true })
+      .fill(fixture.payerEmail)
+    await page.getByRole('button', { name: adminMessage('admin_apply'), exact: true }).click()
+    await expect(page).toHaveURL(/[?&]q=/)
+    const table = page.getByRole('table', { name: adminMessage('admin_payments') })
+    const rows = table.locator('tbody tr')
+    await expect(rows).toHaveCount(3)
+    for (const row of await rows.all()) await expect(row).toContainText(fixture.payerEmail)
+    // 付款时间一列是「月-日 时:分」
+    const times = await table.locator('tbody tr td:nth-child(2)').allInnerTexts()
+    for (const time of times) expect(time.trim()).toMatch(ADMIN_TIME)
+    await expect(table).toContainText(adminMessage('admin_label_kind_one_time'))
+    await expect(table).toContainText(adminMessage('admin_label_payment_succeeded'))
+    await expectNoRawValues(page)
+
+    // 点金额表头：先从大到小，再点从小到大
+    const amountHeader = table.getByRole('button', { name: adminMessage('admin_payment_amount') })
+    await amountHeader.click()
+    await expect(page).toHaveURL(/sort=amount\.desc/)
+    await expect(rows.first()).toContainText('$25.00')
+    await expect(rows.last()).toContainText('$9.00')
+    await amountHeader.click()
+    await expect(page).toHaveURL(/sort=amount\.asc/)
+    await expect(rows.first()).toContainText('$9.00')
+
+    // 导出：按当前搜索与排序下载，带 BOM，写一条操作记录
+    const downloading = page.waitForEvent('download')
+    await page.getByRole('button', { name: adminMessage('admin_list_export'), exact: true }).click()
+    const download = await downloading
+    expect(download.suggestedFilename()).toMatch(/^orders-\d{4}-\d{2}-\d{2}\.csv$/)
+    const content = await readFile((await download.path()) ?? '', 'utf8')
+    expect(content.charCodeAt(0)).toBe(0xfeff)
+    const lines = content.slice(1).trim().split('\r\n')
+    expect(lines).toHaveLength(4)
+    expect(lines[1]).toContain(fixture.payerEmail)
+    expect(lines[1]).toContain('$9.00')
+    expect(lines[1]).toContain(adminMessage('admin_label_kind_one_time'))
+    const [audit] = await fixture.sql`
+      select meta from audit_log where actor_user_id=${fixture.account.id} and action='admin.export' order by created_at desc limit 1`
+    expect(audit?.meta).toMatchObject({ rows: 3, truncated: false })
+
+    await page.goto(`/admin/audit?actor=${fixture.account.id}`)
+    const log = page.getByRole('table', { name: adminMessage('admin_audit_log') })
+    await expect(log).toContainText(adminMessage('admin_label_action_admin_export'))
+    const auditTimes = await log.locator('tbody tr td:first-child').allInnerTexts()
+    expect(auditTimes.length).toBeGreaterThan(0)
+    for (const time of auditTimes) expect(time.trim()).toMatch(ADMIN_TIME)
+    await expectNoRawValues(page)
+
+    // 积分页：来源与状态是文字徽标
+    const url = readLocalEnv('DATABASE_URL')
+    if (!url) throw new Error('Missing isolated worktree database')
+    const db = createDb({ connectionString: url })
+    try {
+      await grant(db, {
+        workspaceId: fixture.payerWorkspace,
+        source: 'purchase',
+        sourceRef: fixture.payments[0] ?? '',
+        paymentId: fixture.payments[0] ?? '',
+        amount: 100,
+      })
+    } finally {
+      await db.$client.end()
+    }
+    await page.goto(`/admin/credits?workspaceId=${fixture.payerWorkspace}`)
+    const batches = page.getByRole('table')
+    await expect(batches).toContainText(adminMessage('admin_label_credit_source_purchase'))
+    await expect(batches).toContainText(adminMessage('admin_label_credit_batch_active'))
+    await expectNoRawValues(page, batches)
+    await expect(batches).not.toContainText(/\bpurchase\b/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('手机宽度的用户列表隐藏编号列，邮箱与注册时间完整，其余列可横向滑动', async ({ page }) => {
+  test.slow()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const fixture = await adminWithPayments(page)
+  try {
+    await page.goto(`/admin/users?q=${encodeURIComponent(fixture.payerEmail)}`)
+    await hydrated(page)
+    const table = page.getByRole('table', { name: adminMessage('admin_users') })
+    const row = table.locator('tbody tr').first()
+    await expect(row).toContainText(fixture.payerEmail)
+    await expect(table.getByRole('columnheader', { name: adminMessage('admin_id') })).toBeHidden()
+    await expect(row.getByRole('link', { name: fixture.payerEmail })).toBeVisible()
+    const time = row.locator('td').nth(1)
+    await expect(time).toHaveText(ADMIN_TIME)
+    // 整页不横向溢出：宽表格在自己的容器里横向滑动，最右一列滑过去能看到
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true)
+    const last = row.locator('td:visible').last()
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toBeInViewport()
+    await expect(
+      page.getByRole('button', { name: adminMessage('admin_list_export'), exact: true }),
+    ).toBeVisible()
+  } finally {
+    await fixture.cleanup()
+  }
+})

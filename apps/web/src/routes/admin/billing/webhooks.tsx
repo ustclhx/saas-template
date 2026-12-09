@@ -1,15 +1,24 @@
 import { Button, DataTable } from '@saas/ui'
 import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
+import { providerName, webhookStatusLabel } from '../../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
+  adminTableSort,
   filtersToSearch,
   offsetOfPage,
+  sortOfTable,
 } from '../../../features/admin/list.ts'
+import { IdCell } from '../../../features/admin/list-cells.tsx'
 import { isStepUpCancelled } from '../../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../../features/admin/step-up/step-up-provider.tsx'
-import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
+import {
+  AdminLabelBadge,
+  AdminPage,
+  adminTableLabels,
+  formatDateTime,
+} from '../../../features/admin/ui.tsx'
 import { getAdminWebhooks, replayAdminWebhook } from '../../../features/billing/admin.functions.ts'
 import { m } from '../../../paraglide-admin/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
@@ -62,10 +71,30 @@ function Webhooks() {
         rows={data.rows}
         getRowId={(row) => row.id}
         columns={[
-          { id: 'provider', header: m.admin_provider(), cell: (row) => row.provider },
-          { id: 'event', header: m.admin_event(), cell: (row) => row.providerEventId },
-          { id: 'type', header: m.admin_type(), cell: (row) => row.type },
-          { id: 'status', header: m.admin_status(), cell: (row) => row.status },
+          {
+            id: 'payer',
+            header: m.admin_list_payer(),
+            cell: (row) => <span className="break-all">{row.payerEmail ?? '—'}</span>,
+          },
+          {
+            id: 'time',
+            header: m.admin_list_received_at(),
+            sortKey: 'time',
+            className: 'whitespace-nowrap',
+            cell: (row) => formatDateTime(row.receivedAt),
+          },
+          { id: 'provider', header: m.admin_provider(), cell: (row) => providerName(row.provider) },
+          // 事件类型是支付平台自己的事件名（如 checkout.session.completed），照原样以等宽字显示
+          {
+            id: 'type',
+            header: m.admin_type(),
+            cell: (row) => <span className="font-mono text-caption">{row.type}</span>,
+          },
+          {
+            id: 'status',
+            header: m.admin_status(),
+            cell: (row) => <AdminLabelBadge label={webhookStatusLabel(row.status)} />,
+          },
           { id: 'attempts', header: m.admin_attempts_label(), cell: (row) => row.attempts },
           {
             id: 'replay',
@@ -89,9 +118,25 @@ function Webhooks() {
                 </span>
               ),
           },
+          {
+            id: 'ids',
+            header: m.admin_list_ids(),
+            hideOnMobile: true,
+            cell: (row) => <IdCell ids={[row.providerEventId, row.id]} />,
+          },
         ]}
         page={adminListPage(search.offset, data)}
-        filters={[{ id: 'q', label: m.admin_workspace_id() }]}
+        sort={adminTableSort(search.sort)}
+        onSortChange={(sort) =>
+          void navigate({ search: { ...search, sort: sortOfTable(sort), offset: 0 } })
+        }
+        filters={[
+          {
+            id: 'q',
+            label: m.admin_list_search(),
+            placeholder: m.admin_list_search_orders_placeholder(),
+          },
+        ]}
         filterValues={{ q: search.q }}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })

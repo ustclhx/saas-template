@@ -5,7 +5,8 @@
 // 2. 后台文案（paraglide-admin）只在后台代码里用：站点代码不直接引用，公开入口（站点路由、根布局、
 //    客户端入口）沿 import 也走不到引用后台文案的模块，避免进公开页的脚本（测试不限）；
 // 3. 站点文案（messages/、plugins/<id>/messages/）里没有 admin_ 开头的键；
-// 4. 后台文案的 en 与 zh 文件、键一一对应。
+// 4. 后台文案的 en 与 zh 文件、键一一对应；
+// 5. 后台页面（后台路由与后台闭包里的 .tsx）不用 toISOString / toLocaleString 等直接显示时间，改用 formatDateTime。
 // 导入按语法树解析（scripts/check-deps.mjs），单双引号、单条文案导入、export from、import() 都算。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -230,6 +231,54 @@ export function checkAdminHeads(files, read) {
   )
 }
 
+/**
+ * 后台时间显示统一走 features/admin/ui.tsx 的 formatDateTime（按 admin.timeZone 显示「月-日 时:分」，
+ * admin-charts-console 决策 9）。后台路由（含插件后台路由）与后台闭包里的页面组件（.tsx）不许直接调用
+ * toISOString / toLocaleString / toLocaleDateString / toLocaleTimeString；提交给服务端的时间转换放进 .ts 模块。
+ */
+const RAW_TIME_METHODS = new Set([
+  'toISOString',
+  'toLocaleString',
+  'toLocaleDateString',
+  'toLocaleTimeString',
+])
+
+export function checkAdminTimes(root, files = sourceFiles(root), read = defaultRead(root)) {
+  const admin = adminClosure(root, files, importTable(files, read))
+  const targets = files.filter(
+    (file) =>
+      !TEST_FILE.test(file) &&
+      (ADMIN_ROUTE_FILE.test(file) ||
+        PLUGIN_ADMIN_ROUTES.test(file) ||
+        (admin.has(file) && file.endsWith('.tsx'))),
+  )
+  const found = parseFiles(
+    Object.fromEntries(targets.map((file) => [file, read(file)])),
+    (source) => {
+      const problems = []
+      const visit = (node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          RAW_TIME_METHODS.has(node.expression.name.text)
+        ) {
+          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
+          problems.push({ line: line + 1, method: node.expression.name.text })
+        }
+        node.forEachChild(visit)
+      }
+      visit(source)
+      return problems
+    },
+  )
+  return targets.flatMap((file) =>
+    (found.get(file) ?? []).map(
+      ({ line, method }) =>
+        `${file}:${line}: 后台页面直接用 ${method}() 显示时间。改用 features/admin/ui.tsx 的 formatDateTime（按后台时区显示「月-日 时:分」），只要日期用 formatDate；数字用 Intl.NumberFormat；提交给服务端的时间转换放进 .ts 模块（如 features/admin/time.ts 的 dateTimeInputToIso）`,
+    ),
+  )
+}
+
 function headProblemsOf(source) {
   // 后台文案的导入名：命名空间式（m、copy）与单条文案函数
   const namespaces = new Set()
@@ -389,6 +438,7 @@ export function checkAdminCopy(root) {
   return [
     ...checkImports(root, files),
     ...checkAdminHeads(files, defaultRead(root)),
+    ...checkAdminTimes(root, files),
     ...checkMessages(root),
   ]
 }

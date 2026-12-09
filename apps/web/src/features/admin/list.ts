@@ -1,4 +1,4 @@
-import type { DataTablePage } from '@saas/ui'
+import type { DataTablePage, DataTableSort } from '@saas/ui'
 
 /**
  * 后台列表页的分页与筛选参数（add-admin-console tasks.md 1.3）：状态放在路由 search 中，
@@ -16,6 +16,17 @@ export const ADMIN_SORTS = ['time.desc', 'time.asc', 'amount.desc', 'amount.asc'
 export type AdminSort = (typeof ADMIN_SORTS)[number]
 export const isAdminSort = (value: unknown): value is AdminSort =>
   (ADMIN_SORTS as readonly unknown[]).includes(value)
+/** 导出被截断时响应头写明上限，页面据此提示（导出按钮读它） */
+export const EXPORT_TRUNCATED_HEADER = 'X-Export-Truncated'
+
+/** 表头排序状态：未指定时就是服务端默认的「时间从新到旧」 */
+export function adminTableSort(sort: AdminSort | undefined): DataTableSort {
+  const [key, direction] = (sort ?? 'time.desc').split('.') as ['time' | 'amount', 'asc' | 'desc']
+  return { key, direction }
+}
+
+/** 点表头后的地址参数（只会是 time / amount 两个键） */
+export const sortOfTable = (sort: DataTableSort) => `${sort.key}.${sort.direction}` as AdminSort
 export const ADMIN_MAX_OFFSET = 100_000
 const MAX_FILTER_LENGTH = 200
 

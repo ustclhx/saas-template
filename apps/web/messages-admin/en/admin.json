@@ -1,8 +1,7 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "admin_audit_log": "Audit log",
-  "admin_dates_use_utc_and_include_both_selected_days": "Dates use UTC and include both selected days. Records are read only.",
-  "admin_time_utc": "Time (UTC)",
+  "admin_dates_use_utc_and_include_both_selected_days": "Date filters use UTC days and include the start and end dates, so they can be a few hours off from the times shown. Records are view-only.",
   "admin_actor": "Actor",
   "admin_system": "System",
   "admin_workspace": "Workspace",
@@ -377,7 +376,6 @@
   "admin_refund_status_pending": "Pending review",
   "admin_refund_status_approved": "Approved",
   "admin_refund_status_rejected": "Rejected",
-  "admin_refund_status_unknown": "Unknown",
   "admin_refund_action_done": "Done. Status: {status}.",
   "admin_refund_email_queued": "Done. An email for this status will be sent if not already submitted. Otherwise, it won't be retried.",
   "admin_refund_error_already_approved": "This payment already has an approved refund that hasn't been completed. Finish that one first.",

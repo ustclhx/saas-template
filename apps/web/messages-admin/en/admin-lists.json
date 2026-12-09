@@ -1,0 +1,22 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "admin_list_search": "Search",
+  "admin_list_search_orders_placeholder": "Email, order ID or workspace ID",
+  "admin_list_payer": "Payer",
+  "admin_list_time": "Time",
+  "admin_list_created_at": "Created",
+  "admin_list_received_at": "Received",
+  "admin_list_requested_at": "Requested",
+  "admin_list_ids": "IDs",
+  "admin_list_workspace_short": "Workspace",
+  "admin_list_status_all": "All",
+  "admin_list_export": "Export table",
+  "admin_list_exporting": "Exporting…",
+  "admin_list_export_truncated": "Only the first {limit} rows were exported. Narrow your search or filters to export the rest.",
+  "admin_list_export_failed": "Export failed. Please try again.",
+  "admin_list_sort": "Sort",
+  "admin_list_sort_time_desc": "Newest first",
+  "admin_list_sort_time_asc": "Oldest first",
+  "admin_list_sort_amount_desc": "Highest amount first",
+  "admin_list_sort_amount_asc": "Lowest amount first"
+}

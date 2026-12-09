@@ -195,6 +195,29 @@ export async function listAdminPurchases(
 }
 
 /**
+ * 回调的付款人邮箱：载荷里出现的平台编号（付款、订单、订阅）对上本地账务后取付款人，口径同各订单列表。
+ * 只展开本页回调载荷里的字符串值，再按 (provider, 平台编号) 唯一索引查，不扫账务表。
+ * 列名全部写明表名（同 ownerEmail 的说明）。
+ */
+const webhookPayerEmail = sql<string | null>`(
+  with ids as (
+    select value #>> '{}' as id from jsonb_path_query("webhook_event"."payload", 'strict $.**') as value
+    where jsonb_typeof(value) = 'string'
+  )
+  select email from (
+    select ${paymentPayerEmail} as email, 1 as rank from "payment"
+      where "payment"."provider" = "webhook_event"."provider"
+        and "payment"."provider_payment_id" in (select id from ids)
+    union all
+    select "wp_u"."email", 2 from "purchase" "wp" join "user" "wp_u" on "wp_u"."id" = "wp"."user_id"
+      where "wp"."provider" = "webhook_event"."provider" and "wp"."provider_order_id" in (select id from ids)
+    union all
+    select ${ownerEmail('subscription')}, 3 from "subscription"
+      where "subscription"."provider" = "webhook_event"."provider"
+        and "subscription"."provider_subscription_id" in (select id from ids)
+  ) found where email is not null order by rank limit 1)`
+
+/**
  * 回调表没有空间列：按已验证载荷中的结账元数据或本地账务的平台 ID 关联，筛选先于分页。
  * 搜索框：空间编号走同一套关联；订单号（本地或平台的付款、订单、订阅编号）与付款人邮箱先找到本地账务，
  * 再按其平台编号关联回调；另可按平台事件编号精确匹配。
@@ -243,6 +266,7 @@ export async function listAdminWebhooks(db: Database, data: BillingListInput) {
       status: webhookEvent.status,
       attempts: webhookEvent.attempts,
       receivedAt: webhookEvent.receivedAt,
+      payerEmail: webhookPayerEmail,
     })
     .from(webhookEvent)
     .where(

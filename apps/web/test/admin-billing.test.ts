@@ -186,4 +186,18 @@ describe('后台积分调整与账务列表', () => {
       (await listAdminWebhooks(db, { offset: 0 })).rows.some((row) => row.id === webhookIds.at(-1)),
     ).toBe(true)
   })
+
+  it('回调按载荷里的付款、订单编号带出付款人邮箱，对不上时为空', async () => {
+    await fixture()
+    const email = `${adminId}@admin-billing.example`
+    const rows = (await listAdminWebhooks(db, { workspaceId: spaces[0], offset: 0 })).rows
+    const byId = new Map(rows.map((row) => [row.id, row.payerEmail]))
+    const [metadata, payment, subscription, order, paypal] = webhookIds.slice(0, 5)
+    expect(byId.get(payment ?? '')).toBe(email)
+    expect(byId.get(order ?? '')).toBe(email)
+    // 订阅按空间所有者取邮箱，夹具空间没有成员；只有元数据的回调对不上账务
+    expect(byId.get(subscription ?? '')).toBeNull()
+    expect(byId.get(metadata ?? '')).toBeNull()
+    expect(byId.get(paypal ?? '')).toBeNull()
+  })
 })

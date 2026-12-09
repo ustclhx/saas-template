@@ -1,12 +1,22 @@
 import { DataTable } from '@saas/ui'
 import { createFileRoute, Link } from '@tanstack/react-router'
+import { AdminExportButton } from '../../../features/admin/export-button.tsx'
+import { userRoleLabel } from '../../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
+  adminTableSort,
   filtersToSearch,
   offsetOfPage,
+  sortOfTable,
 } from '../../../features/admin/list.ts'
-import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
+import { IdCell } from '../../../features/admin/list-cells.tsx'
+import {
+  AdminLabelBadge,
+  AdminPage,
+  adminTableLabels,
+  formatDateTime,
+} from '../../../features/admin/ui.tsx'
 import { getAdminUsers } from '../../../features/admin/users.functions.ts'
 import { m } from '../../../paraglide-admin/messages.js'
 
@@ -37,16 +47,45 @@ function Users() {
               </Link>
             ),
           },
+          {
+            id: 'time',
+            header: m.admin_registered(),
+            sortKey: 'time',
+            className: 'whitespace-nowrap',
+            cell: (row) => formatDateTime(row.createdAt),
+          },
           { id: 'name', header: m.admin_name(), cell: (row) => row.name },
-          { id: 'id', header: m.admin_id(), cell: (row) => row.id },
-          { id: 'role', header: m.admin_role(), cell: (row) => row.role ?? 'user' },
+          {
+            id: 'role',
+            header: m.admin_role(),
+            cell: (row) => <AdminLabelBadge label={userRoleLabel(row.role)} />,
+          },
           {
             id: 'ban',
             header: m.admin_ban_status(),
-            cell: (row) => (row.banned ? m.admin_banned() : m.admin_active()),
+            cell: (row) => (
+              <AdminLabelBadge
+                label={
+                  row.banned
+                    ? { text: m.admin_banned(), color: 'red' }
+                    : { text: m.admin_active(), color: 'green' }
+                }
+              />
+            ),
+          },
+          {
+            id: 'id',
+            header: m.admin_id(),
+            hideOnMobile: true,
+            cell: (row) => <IdCell ids={[row.id]} />,
           },
         ]}
         page={adminListPage(search.offset, data)}
+        sort={adminTableSort(search.sort)}
+        onSortChange={(sort) =>
+          void navigate({ search: { ...search, sort: sortOfTable(sort), offset: 0 } })
+        }
+        toolbarActions={<AdminExportButton table="users" search={search} />}
         filters={[
           { id: 'q', label: m.admin_search_users(), placeholder: m.admin_email_name_or_id() },
         ]}

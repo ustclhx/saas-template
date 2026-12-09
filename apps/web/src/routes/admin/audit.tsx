@@ -3,12 +3,23 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { getAdminAuditLogs } from '../../features/admin/audit.functions.ts'
 import {
+  auditActionLabel,
+  auditActionOptions,
+  auditTargetLabel,
+} from '../../features/admin/labels.ts'
+import {
   adminListPage,
   adminListSearch,
   filtersToSearch,
   offsetOfPage,
 } from '../../features/admin/list.ts'
-import { AdminPage, adminTableLabels } from '../../features/admin/ui.tsx'
+import { IdCell } from '../../features/admin/list-cells.tsx'
+import {
+  AdminLabelBadge,
+  AdminPage,
+  adminTableLabels,
+  formatDateTime,
+} from '../../features/admin/ui.tsx'
 import { m } from '../../paraglide-admin/messages.js'
 
 const filters = ['actor', 'workspaceId', 'action', 'from', 'to'] as const
@@ -39,28 +50,52 @@ function Audit() {
           columns={[
             {
               id: 'at',
-              header: m.admin_time_utc(),
-              cell: ({ log }) => log.createdAt.toISOString(),
+              header: m.admin_list_time(),
+              className: 'whitespace-nowrap',
+              cell: ({ log }) => formatDateTime(log.createdAt),
             },
             {
               id: 'actor',
               header: m.admin_actor(),
               cell: ({ log, actorEmail }) => (
-                <span>
-                  {actorEmail ?? log.actorUserId ?? m.admin_system()}
-                  <br />
-                  {log.actorUserId}
+                <span className="grid gap-0.5">
+                  <span className="break-all">
+                    {actorEmail ?? (log.actorUserId ? '—' : m.admin_system())}
+                  </span>
+                  {log.actorUserId ? <IdCell ids={[log.actorUserId]} /> : null}
                 </span>
               ),
             },
-            { id: 'space', header: m.admin_workspace(), cell: ({ log }) => log.workspaceId ?? '—' },
-            { id: 'action', header: m.admin_action(), cell: ({ log }) => log.action },
+            {
+              id: 'action',
+              header: m.admin_action(),
+              cell: ({ log }) => <AdminLabelBadge label={auditActionLabel(log.action)} />,
+            },
             {
               id: 'target',
               header: m.admin_target(),
-              cell: ({ log }) => `${log.targetType ?? ''} ${log.targetId ?? ''}`,
+              cell: ({ log }) =>
+                log.targetType || log.targetId ? (
+                  <span className="grid gap-0.5">
+                    {log.targetType ? <span>{auditTargetLabel(log.targetType).text}</span> : null}
+                    {log.targetId ? <IdCell ids={[log.targetId]} /> : null}
+                  </span>
+                ) : (
+                  '—'
+                ),
             },
-            { id: 'ip', header: m.admin_source_ip(), cell: ({ log }) => log.ip ?? '—' },
+            {
+              id: 'space',
+              header: m.admin_workspace(),
+              hideOnMobile: true,
+              cell: ({ log }) => (log.workspaceId ? <IdCell ids={[log.workspaceId]} /> : '—'),
+            },
+            {
+              id: 'ip',
+              header: m.admin_source_ip(),
+              hideOnMobile: true,
+              cell: ({ log }) => log.ip ?? '—',
+            },
             {
               id: 'meta',
               header: m.admin_details(),
@@ -82,7 +117,12 @@ function Audit() {
               placeholder: m.admin_user_id_or_email_actual_admin_id(),
             },
             { id: 'workspaceId', label: m.admin_workspace_id() },
-            { id: 'action', label: m.admin_action() },
+            {
+              id: 'action',
+              label: m.admin_action(),
+              type: 'select',
+              options: [{ value: '', label: m.admin_all() }, ...auditActionOptions()],
+            },
             { id: 'from', label: m.admin_from_utc(), placeholder: 'YYYY-MM-DD' },
             { id: 'to', label: m.admin_to_utc(), placeholder: 'YYYY-MM-DD' },
           ]}

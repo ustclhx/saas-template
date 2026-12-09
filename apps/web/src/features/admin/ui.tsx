@@ -1,7 +1,8 @@
-import { cn, Label } from '@saas/ui'
+import { Badge, cn, Label } from '@saas/ui'
 import type { ComponentProps, ReactNode } from 'react'
 import { m } from '../../paraglide-admin/messages.js'
 import { ADMIN_COPY } from './copy.ts'
+import type { AdminLabel } from './labels.ts'
 
 /** 后台页面共用的布局、字段与展示小件；交互控件统一使用 @saas/ui。 */
 
@@ -107,13 +108,17 @@ export function EmptyState({ children }: { children?: ReactNode }) {
   )
 }
 
-/** 固定按 UTC 显示到分钟：服务端与浏览器输出一致，避免水合差异 */
-export function formatDateTime(value: Date | string | null | undefined): string {
-  if (!value) return '—'
-  const date = typeof value === 'string' ? new Date(value) : value
-  if (Number.isNaN(date.getTime())) return '—'
-  return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
+/** 人话徽标（labels.ts）：认不出的原值只放进悬停提示 */
+export function AdminLabelBadge({ label }: { label: AdminLabel }) {
+  return (
+    <Badge size="compact" color={label.color} title={label.code || undefined}>
+      {label.text}
+    </Badge>
+  )
 }
+
+/** 后台时间显示按站点的后台时区（见 time.ts）；页面统一从这里取 */
+export { formatDate, formatDateTime } from './time.ts'
 
 export function adminTableLabels() {
   return {

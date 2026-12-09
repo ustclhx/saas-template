@@ -1,21 +1,11 @@
 import { m } from '../../paraglide-admin/messages.js'
+import { refundStatusLabel } from '../admin/labels.ts'
 
 // 后台退款页给管理员看的结果提示：服务端返回的是状态值和错误码，这里换成人话，页面上不出现内部码。
 
-/** 退款申请状态的显示文字；未知值显示通用的「未知」，不回显原值 */
+/** 退款申请状态的显示文字（与列表徽标同一份对照，见 features/admin/labels.ts）；未知值显示「未知」，不回显原值 */
 export function adminRefundStatusLabel(status: string): string {
-  switch (status) {
-    case 'pending':
-      return m.admin_refund_status_pending()
-    case 'approved':
-      return m.admin_refund_status_approved()
-    case 'rejected':
-      return m.admin_refund_status_rejected()
-    case 'refunded':
-      return m.admin_refunded()
-    default:
-      return m.admin_refund_status_unknown()
-  }
+  return refundStatusLabel(status).text
 }
 
 /** 操作成功后的提示：审核、手动退款返回申请状态；重发邮件返回 email_queued */

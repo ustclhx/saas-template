@@ -405,6 +405,16 @@ describe('defineTemplateConfig', () => {
       )
   })
 
+  it('defaults the admin time zone to Asia/Shanghai and rejects unknown zones', () => {
+    expect(defineTemplateConfig({ app }).admin.timeZone).toBe('Asia/Shanghai')
+    expect(defineTemplateConfig({ app, admin: { timeZone: 'UTC' } }).admin).toEqual({
+      stepUpMinutes: 10,
+      timeZone: 'UTC',
+    })
+    for (const timeZone of ['', 'Mars/Base', 'GMT+99'])
+      expect(() => defineTemplateConfig({ app, admin: { timeZone } })).toThrow(/admin\.timeZone/)
+  })
+
   it('replaces arrays instead of merging them', () => {
     const config = defineTemplateConfig({
       app,

@@ -30,6 +30,21 @@
       "file": "apps/web/e2e/ui-preview.spec.ts",
       "text": "Home",
       "reason": "键盘按键名（page.keyboard.press），测试图表的 Home 键，不是界面文字"
+    },
+    {
+      "file": "apps/jobs/test/server-analytics.test.ts",
+      "text": "Payer",
+      "reason": "测试种子用户与空间的名字，与后台列表表头「Payer」碰巧相同，不是在断言界面文字"
+    },
+    {
+      "file": "apps/web/test/admin-billing.test.ts",
+      "text": "付款",
+      "reason": "测试用例表里给各列表查询起的中文名，与后台操作记录目标类型「付款」碰巧相同，不是在断言界面文字"
+    },
+    {
+      "file": "packages/auth/test/auth.test.ts",
+      "text": "邮箱密码",
+      "reason": "测试分组标题（describe），与后台登录方式「邮箱密码」碰巧相同，不是在断言界面文字"
     }
   ]
 }

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import {
   checkAdminCopy,
   checkAdminHeads,
+  checkAdminTimes,
   checkImports,
   checkMessages,
   TEMPORARY_SITE_EXCEPTIONS,
@@ -217,6 +218,25 @@ test('后台文案中英文的文件与键要一一对应，只有 en 与 zh', (
   assert.ok(problems.some((p) => /zh\/admin\.json: 缺少 admin_b/.test(p)))
   assert.ok(problems.some((p) => /zh\/only-en\.json: 缺少文件/.test(p)))
   assert.ok(problems.some((p) => /plugins\/demo\/messages-admin\/ja: 后台只有 en 与 zh/.test(p)))
+})
+
+test('后台页面不许直接用 toISOString / toLocaleString 显示时间，报错指向 formatDateTime', () => {
+  const root = project({
+    'apps/web/src/routes/admin/audit.tsx': `${ADMIN_M}import { Row } from '../../features/billing/admin-row.tsx'\nexport const a = (d) => d.toISOString()\n`,
+    'apps/web/src/features/billing/admin-row.tsx':
+      'export const Row = ({ at }) => <td>{at.toLocaleString()}</td>\n',
+    // 后台闭包里的 .ts 模块（接口返回、提交转换）不算显示
+    'apps/web/src/features/admin/time.ts': 'export const iso = (d) => d.toISOString()\n',
+    'plugins/demo/routes/admin/demo.tsx': 'export const b = (d) => d.toLocaleDateString()\n',
+    // 站点页面不归这条检查
+    'apps/web/src/routes/app/usage.tsx': 'export const c = (d) => d.toLocaleString()\n',
+  })
+  const problems = checkAdminTimes(root)
+  assert.equal(problems.length, 3, problems.join('\n'))
+  assert.ok(problems.some((p) => p.startsWith('apps/web/src/routes/admin/audit.tsx:3:')))
+  assert.ok(problems.some((p) => p.startsWith('apps/web/src/features/billing/admin-row.tsx:1:')))
+  assert.ok(problems.some((p) => p.startsWith('plugins/demo/routes/admin/demo.tsx:1:')))
+  assert.ok(problems.every((p) => p.includes('formatDateTime')))
 })
 
 test('本仓库通过', () => {

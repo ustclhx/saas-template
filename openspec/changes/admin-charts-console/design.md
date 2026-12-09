@@ -147,7 +147,7 @@ DataTable 增量：列 `sortKey?`、`hideOnMobile?`；表 `sort?`、`onSortChang
 
 ### 9. 时间显示
 
-`template.config.ts` 加 `admin: { timeZone: string }`（默认 `'UTC'`；母版示例与两站设 `'Asia/Shanghai'`）。`features/admin/ui.tsx` 的 `formatDateTime` 改为按此时区输出「MM-DD HH:mm」（非今年加年份），服务端与客户端用同一个函数；后台所有时间显示改调它。汇总按 UTC 日切分（已定 2），概况页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」，日期取 `dataThrough` 按 `admin.timeZone` 换算；`admin.timeZone` 不是北京时间的站按同一句式换成该时区的时刻。
+`template.config.ts` 加 `admin: { timeZone: string }`（模板默认 `'Asia/Shanghai'`，衍生站随模板同步；不在北京时间运营的站自行改，如 `'UTC'`）。`features/admin/ui.tsx` 的 `formatDateTime` 改为按此时区输出「MM-DD HH:mm」（非今年加年份），服务端与客户端用同一个函数；后台所有时间显示改调它。汇总按 UTC 日切分（已定 2），概况页脚写「数据到 MM-DD 08:00（北京时间），每天 11:00 更新」，日期取 `dataThrough` 按 `admin.timeZone` 换算；`admin.timeZone` 不是北京时间的站按同一句式换成该时区的时刻。
 
 ### 10. 总控台
 

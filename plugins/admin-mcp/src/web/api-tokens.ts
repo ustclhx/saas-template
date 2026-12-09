@@ -1,4 +1,5 @@
 // 令牌页的纯函数：有效期选项、状态与 Claude Code 命令。客户端与服务端共用，不含服务端依赖。
+import { formatDate } from '@web/features/admin/time.ts'
 
 const DAY_MS = 86_400_000
 
@@ -49,8 +50,8 @@ export function sortTokens<T extends TokenRow>(tokens: readonly T[], now: Date):
   return [...tokens].sort((a, b) => rank(a) - rank(b))
 }
 
-/** 固定按 UTC 显示日期，服务端与浏览器一致 */
-export const formatDate = (value: Date) => value.toISOString().slice(0, 10)
+/** 日期按后台时区显示（admin.timeZone），服务端与浏览器一致 */
+export { formatDate }
 
 export function expiryDate(days: number, now: Date) {
   return formatDate(new Date(now.getTime() + days * DAY_MS))

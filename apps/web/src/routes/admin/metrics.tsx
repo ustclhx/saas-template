@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { type FormEvent, useEffect, useState } from 'react'
 import { adminListSearch } from '../../features/admin/list.ts'
 import { getAdminMetrics } from '../../features/admin/metrics.functions.ts'
-import { AdminPage, EmptyState } from '../../features/admin/ui.tsx'
+import { AdminPage, EmptyState, formatDateTime } from '../../features/admin/ui.tsx'
 import { m } from '../../paraglide-admin/messages.js'
 
 export const Route = createFileRoute('/admin/metrics')({
@@ -57,8 +57,8 @@ function Metrics() {
       <p className="text-muted-foreground text-body">
         {data.latest
           ? m.admin_data_through_exclusive_last_computed({
-              dataThrough: data.latest.dataThrough.toISOString(),
-              computedAt: data.latest.computedAt.toISOString(),
+              dataThrough: formatDateTime(data.latest.dataThrough),
+              computedAt: formatDateTime(data.latest.computedAt),
             })
           : m.admin_no_daily_summaries_yet()}
       </p>

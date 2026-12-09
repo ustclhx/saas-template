@@ -45,7 +45,7 @@ cat apps/web/package.json template.config.ts
 
 ## 3. 页面、文案与导航
 
-用 `createFileRoute` 的真实路径，`validateSearch` 校验分页/筛选，`loaderDeps` 返回 search，loader 调类型化 server function。列表复用 `packages/ui/src/components/data-table.tsx` 的 `DataTable`；后台复用 `adminListSearch`、`adminListPage`、`offsetOfPage`，筛选改变回第一页，服务端限制查询数量。日期展示确认实际序列化类型后使用 UTC/用户时区格式。
+用 `createFileRoute` 的真实路径，`validateSearch` 校验分页/筛选，`loaderDeps` 返回 search，loader 调类型化 server function。列表复用 `packages/ui/src/components/data-table.tsx` 的 `DataTable`；后台复用 `adminListSearch`、`adminListPage`、`offsetOfPage`，筛选改变回第一页，服务端限制查询数量。日期展示确认实际序列化类型后使用 UTC/用户时区格式；后台页面的时间一律用 `features/admin/ui.tsx` 的 `formatDateTime`（按 `admin.timeZone`，`check-admin-copy` 守着），状态、类型等程序值用 `features/admin/labels.ts` 与 `AdminLabelBadge` 显示成文字。
 
 `validateSearch` 仿照 audit 页面显式包装：`(search: Record<string, unknown>) => adminListSearch(filters)(search)`，让路由能推导 offset 和筛选类型；直接传泛型工厂返回值可能使 search/deps 推成 `{}`。
 

@@ -1,20 +1,25 @@
 import { Button, DataTable, Input, Textarea } from '@saas/ui'
-import {
-  createFileRoute,
-  notFound as featureNotFound,
-  Link,
-  useRouter,
-} from '@tanstack/react-router'
+import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
+import { providerName, refundStatusLabel } from '../../../features/admin/labels.ts'
 import {
+  ADMIN_SORTS,
   adminListPage,
   adminListSearch,
   filtersToSearch,
   offsetOfPage,
 } from '../../../features/admin/list.ts'
+import { IdCell, PayerCell } from '../../../features/admin/list-cells.tsx'
 import { isStepUpCancelled, type StepUpCancelled } from '../../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../../features/admin/step-up/step-up-provider.tsx'
-import { AdminPage, adminTableLabels, Field, panelClass } from '../../../features/admin/ui.tsx'
+import {
+  AdminLabelBadge,
+  AdminPage,
+  adminTableLabels,
+  Field,
+  formatDateTime,
+  panelClass,
+} from '../../../features/admin/ui.tsx'
 import {
   completeAdminRefund,
   getAdminRefunds,
@@ -25,7 +30,6 @@ import { adminMoney } from '../../../features/billing/admin-display.ts'
 import {
   adminRefundDoneMessage,
   adminRefundErrorMessage,
-  adminRefundStatusLabel,
 } from '../../../features/billing/admin-refund-messages.ts'
 import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
 import { m } from '../../../paraglide-admin/messages.js'
@@ -57,8 +61,21 @@ function Refunds() {
           { id: 'review', header: m.admin_refund_review(), cell: (row) => <Refund row={row} /> },
         ]}
         page={adminListPage(search.offset, { hasMore })}
-        filters={[{ id: 'q', label: m.admin_workspace_id() }]}
-        filterValues={{ q: search.q }}
+        filters={[
+          {
+            id: 'q',
+            label: m.admin_list_search(),
+            placeholder: m.admin_list_search_orders_placeholder(),
+          },
+          {
+            // 每行是一张审核卡片、没有可点的表头，排序放在筛选里
+            id: 'sort',
+            label: m.admin_list_sort(),
+            type: 'select',
+            options: ADMIN_SORTS.map((value) => ({ value, label: sortLabel(value) })),
+          },
+        ]}
+        filterValues={{ q: search.q, sort: search.sort ?? 'time.desc' }}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }
@@ -67,7 +84,8 @@ function Refunds() {
             search: filtersToSearch(['q', 'status', 'sort'], {
               ...values,
               status: search.status ?? '',
-              sort: search.sort ?? '',
+              // 默认排序不写进地址
+              sort: values.sort === 'time.desc' ? '' : (values.sort ?? ''),
             }),
           })
         }
@@ -79,6 +97,18 @@ function Refunds() {
       </div>
     </AdminPage>
   )
+}
+function sortLabel(sort: (typeof ADMIN_SORTS)[number]) {
+  switch (sort) {
+    case 'time.desc':
+      return m.admin_list_sort_time_desc()
+    case 'time.asc':
+      return m.admin_list_sort_time_asc()
+    case 'amount.desc':
+      return m.admin_list_sort_amount_desc()
+    case 'amount.asc':
+      return m.admin_list_sort_amount_asc()
+  }
 }
 type RefundRow = Awaited<ReturnType<typeof getAdminRefunds>>['rows'][number]
 function Refund({ row }: { row: RefundRow }) {
@@ -130,16 +160,14 @@ function Refund({ row }: { row: RefundRow }) {
   return (
     <article aria-label={m.admin_refund({ id: row.id })} className="grid min-w-0 gap-3 py-2">
       <h3 className="break-all font-semibold">
-        {m.admin_refund_label()} {row.id}
+        <PayerCell email={row.payerEmail} workspaceId={row.workspaceId} />
       </h3>
       <div className="grid gap-1 break-words text-body">
         <p>
-          {m.admin_workspace_label()}{' '}
-          <Link to="/admin/workspaces/$id" params={{ id: row.workspaceId }} className="underline">
-            {row.workspaceId}
-          </Link>{' '}
-          · {row.provider} {m.admin_status_inline()} {adminRefundStatusLabel(row.status)}
+          {formatDateTime(row.createdAt)} · {providerName(row.provider)} {m.admin_status_inline()}{' '}
+          <AdminLabelBadge label={refundStatusLabel(row.status)} />
         </p>
+        <IdCell ids={[row.id, row.paymentId, row.workspaceId]} />
         <p>
           {m.admin_reason_label()} {row.reason}
         </p>

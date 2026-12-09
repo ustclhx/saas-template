@@ -6,6 +6,7 @@ import {
   filtersToSearch,
   offsetOfPage,
 } from '../../../features/admin/list.ts'
+import { IdCell } from '../../../features/admin/list-cells.tsx'
 import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
 import { getAdminWorkspaces } from '../../../features/admin/workspaces.functions.ts'
 import { m } from '../../../paraglide-admin/messages.js'
@@ -43,7 +44,12 @@ function Workspaces() {
               </Link>
             ),
           },
-          { id: 'id', header: m.admin_id(), cell: (row) => row.id },
+          {
+            id: 'id',
+            header: m.admin_id(),
+            hideOnMobile: true,
+            cell: (row) => <IdCell ids={[row.id]} />,
+          },
           { id: 'slug', header: m.admin_slug(), cell: (row) => row.slug },
           {
             id: 'kind',

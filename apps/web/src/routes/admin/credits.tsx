@@ -17,15 +17,19 @@ import {
 import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { adjustCredits, getAdminCredits } from '../../features/admin/credits.functions.ts'
+import { creditBatchStatusLabel, creditSourceLabel } from '../../features/admin/labels.ts'
 import {
   adminListPage,
   adminListSearch,
   filtersToSearch,
   offsetOfPage,
 } from '../../features/admin/list.ts'
+import { IdCell } from '../../features/admin/list-cells.tsx'
 import { isStepUpCancelled } from '../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../features/admin/step-up/step-up-provider.tsx'
+import { dateTimeInputToIso } from '../../features/admin/time.ts'
 import {
+  AdminLabelBadge,
   AdminPage,
   adminTableLabels,
   Field,
@@ -106,8 +110,11 @@ function Credits() {
   }
   // DataTable 按函数调用渲染单元格（tasks 4.2），每次渲染新建列不会重新挂载行内按钮，确认框关闭后焦点回到按钮
   const columns: DataTableColumn<CreditBatch>[] = [
-    { id: 'id', header: m.admin_batch(), cell: (row) => row.id },
-    { id: 'source', header: m.admin_source(), cell: (row) => row.source },
+    {
+      id: 'source',
+      header: m.admin_source(),
+      cell: (row) => <AdminLabelBadge label={creditSourceLabel(row.source)} />,
+    },
     {
       id: 'amount',
       header: m.admin_amount_remaining(),
@@ -118,7 +125,11 @@ function Credits() {
       header: m.admin_expiration(),
       cell: (row) => (row.expiresAt ? formatDateTime(row.expiresAt) : m.admin_never()),
     },
-    { id: 'status', header: m.admin_status(), cell: (row) => row.status },
+    {
+      id: 'status',
+      header: m.admin_status(),
+      cell: (row) => <AdminLabelBadge label={creditBatchStatusLabel(row.status)} />,
+    },
     {
       id: 'revoke',
       header: m.admin_revoke_remaining(),
@@ -136,6 +147,12 @@ function Credits() {
           {m.admin_revoke_batch()}
         </Button>
       ),
+    },
+    {
+      id: 'id',
+      header: m.admin_batch(),
+      hideOnMobile: true,
+      cell: (row) => <IdCell ids={[row.id]} />,
     },
   ]
   return (
@@ -226,7 +243,7 @@ function Credits() {
                     adjustmentId,
                     workspaceId: search.workspaceId,
                     amount: Number(amount),
-                    expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
+                    expiresAt: dateTimeInputToIso(expiresAt),
                     reason,
                   })
               }}

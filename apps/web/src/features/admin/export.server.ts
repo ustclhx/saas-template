@@ -8,7 +8,14 @@ import { adminMoney } from '../billing/admin-display.ts'
 import { AdminAccessRevokedError, type AdminActionContext, runAdminAction } from './action.ts'
 import { type AdminLocale, resolveAdminLocale } from './admin-locale.ts'
 import { isAdminNotFound, requireAdmin } from './guard.ts'
-import { ADMIN_EXPORT_LIMIT, ADMIN_SORTS } from './list.ts'
+import {
+  paymentKindLabel,
+  paymentStatusLabel,
+  providerName,
+  purchaseStatusLabel,
+} from './labels.ts'
+import { ADMIN_EXPORT_LIMIT, ADMIN_SORTS, EXPORT_TRUNCATED_HEADER } from './list.ts'
+import { formatExportDateTime } from './time.ts'
 import { listAdminUsers } from './users.ts'
 
 /**
@@ -17,8 +24,6 @@ import { listAdminUsers } from './users.ts'
  * UTF-8 带 BOM（表格软件按 UTF-8 打开中文）；可能被当成公式的单元格前加 '（见 csvCell）。
  * 每次导出写一条操作记录 `admin.export`，只记筛选条件与行数，不记内容。
  */
-
-export const EXPORT_TRUNCATED_HEADER = 'X-Export-Truncated'
 
 const filters = z.object({
   q: z.string().trim().max(200).optional().catch(undefined),
@@ -41,8 +46,6 @@ export function csvCell(value: unknown): string {
 }
 
 const csvLine = (cells: readonly unknown[]) => `${cells.map(csvCell).join(',')}\r\n`
-const time = (value: Date | string | null | undefined) =>
-  value ? new Date(value).toISOString().replace('T', ' ').slice(0, 16) : ''
 
 type Table = { header: string[]; rows: unknown[][]; truncated: boolean }
 /** 表头按本次请求的后台语言生成，显式传入，不依赖运行时的全局语言 */
@@ -78,12 +81,12 @@ const tables = {
         row.id,
         row.payerEmail,
         row.workspaceId,
-        row.provider,
-        row.kind,
-        row.status,
+        providerName(row.provider),
+        paymentKindLabel(row.kind, t).text,
+        paymentStatusLabel(row.status, t).text,
         adminMoney(row.amount, row.currency),
         adminMoney(row.refundedAmount, row.currency),
-        time(row.paidAt),
+        formatExportDateTime(row.paidAt),
       ]),
       truncated: hasMore,
     }
@@ -113,10 +116,10 @@ const tables = {
         row.id,
         row.payerEmail,
         row.workspaceId,
-        row.provider,
-        row.status,
+        providerName(row.provider),
+        purchaseStatusLabel(row.status, t).text,
         adminMoney(row.amount, row.currency),
-        time(row.paidAt),
+        formatExportDateTime(row.paidAt),
       ]),
       truncated: hasMore,
     }
@@ -130,7 +133,7 @@ const tables = {
     })
     return {
       header: [m.admin_id({}, t), m.admin_email({}, t), m.admin_name({}, t), m.admin_joined({}, t)],
-      rows: rows.map((row) => [row.id, row.email, row.name, time(row.createdAt)]),
+      rows: rows.map((row) => [row.id, row.email, row.name, formatExportDateTime(row.createdAt)]),
       truncated: hasMore,
     }
   },

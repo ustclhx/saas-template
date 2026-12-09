@@ -42,11 +42,11 @@ test('管理员查询审计分页与指标日期范围，页面显示数据截�
     await expect(page).toHaveURL(/offset=50/)
     await page.goto('/admin/metrics?from=2003-01-01&to=2003-01-02')
     await expect(page.getByRole('heading', { name: 'Business metrics' })).toBeVisible()
-    await expect(page.getByText(/Data through 2003-01-03T00:00:00.000Z/)).toBeVisible()
+    await expect(page.getByText(/Data through 2003-01-03 08:00/)).toBeVisible()
     await expect(page.getByText('test-model', { exact: true })).toBeVisible()
     await page.getByLabel('To (UTC)').fill('2003-01-01')
     await page.getByRole('button', { name: 'Apply', exact: true }).click()
-    await expect(page.getByText(/Data through 2003-01-02T00:00:00.000Z/)).toBeVisible()
+    await expect(page.getByText(/Data through 2003-01-02 08:00/)).toBeVisible()
   } finally {
     await migrator`delete from audit_log where action=${action}`
     await sql`delete from metrics_daily where day in ${sql(days)}`
