@@ -87,6 +87,8 @@ export function bucketTitle(
     day: '2-digit',
     timeZone: 'UTC',
   })
+  // 只有一天的周（区间首尾截出来的）只写这一天，不写「12/10 – 12/10」
+  if (row.start === row.end) return short.format(at(row.start))
   return `${short.format(at(row.start))} – ${short.format(at(row.end))}`
 }
 
