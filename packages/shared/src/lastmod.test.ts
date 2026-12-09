@@ -15,6 +15,12 @@ describe('站点地图 lastmod', () => {
     expect(lastmodChanged('2026-12-09', '2026-12-09')).toBe(false)
     expect(lastmodChanged('2026-12-09', '2026-12-10')).toBe(true)
   })
+  it('0–99 年按公元纪年换算，不被当成 1900+ 年', () => {
+    expect(lastmodChanged('0099-12-31T23:00:00Z', '0100-01-01T00:00:00+01:00')).toBe(false)
+    expect(lastmodChanged('0099-12-31T23:00:00Z', '0099-12-31T23:00:01Z')).toBe(true)
+    expect(validLastmod('0000-02-29')).toBe(true)
+    expect(validLastmod('1900-02-29')).toBe(false)
+  })
   it('小数秒按完整精度比较，不在毫秒处截断', () => {
     expect(lastmodChanged('2026-12-09T00:00:00.0001Z', '2026-12-09T00:00:00.0002Z')).toBe(true)
     expect(lastmodChanged('2026-12-09T00:00:00.5Z', '2026-12-09T08:00:00.500+08:00')).toBe(false)
