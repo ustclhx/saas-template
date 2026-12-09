@@ -172,6 +172,15 @@ test('对照目标提交：目标还没有基线时以目标上的实际扫描�
       { file: 'apps/web/e2e/a.spec.ts', text: 'Save changes', before: 0, count: 1 },
     ])
     assert.match(checkAgainstBase(root, 'deadbeef').error ?? '', /读不到目标提交/)
+    // 新增例外：合并请求上要求写进说明；推送到主分支（没有说明可读）只查基线不查说明
+    write(
+      'scripts/check-test-copy.allow.json',
+      `${JSON.stringify({ entries: [{ file: 'b.test.ts', text: 'Save', reason: 'r' }] })}\n`,
+    )
+    assert.equal(checkAgainstBase(root, base).exemptions.length, 1)
+    const onPush = checkAgainstBase(root, base, '', { requireDescription: false })
+    assert.deepEqual(onPush.exemptions, [])
+    assert.equal(onPush.grown.length, 1)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
