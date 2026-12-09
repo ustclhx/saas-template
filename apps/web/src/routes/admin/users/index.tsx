@@ -11,7 +11,7 @@ import { getAdminUsers } from '../../../features/admin/users.functions.ts'
 import { m } from '../../../paraglide-admin/messages.js'
 
 export const Route = createFileRoute('/admin/users/')({
-  validateSearch: (search: Record<string, unknown>) => adminListSearch(['q'])(search),
+  validateSearch: (search: Record<string, unknown>) => adminListSearch(['q', 'sort'])(search),
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => getAdminUsers({ data: deps }),
   component: Users,
@@ -54,7 +54,11 @@ function Users() {
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }
-        onFiltersChange={(values) => void navigate({ search: filtersToSearch(['q'], values) })}
+        onFiltersChange={(values) =>
+          void navigate({
+            search: filtersToSearch(['q', 'sort'], { ...values, sort: search.sort ?? '' }),
+          })
+        }
       />
     </AdminPage>
   )

@@ -35,7 +35,8 @@ export const Route = createFileRoute('/admin/billing/refunds')({
   beforeLoad: () => {
     if (!templateConfig.billing.enabled) throw featureNotFound()
   },
-  validateSearch: (search: Record<string, unknown>) => adminListSearch(['workspaceId'])(search),
+  validateSearch: (search: Record<string, unknown>) =>
+    adminListSearch(['q', 'status', 'sort'])(search),
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => getAdminRefunds({ data: deps }),
   errorComponent: () => <p role="alert">{m.admin_refund_data_is_unavailable_please_reload()}</p>,
@@ -56,13 +57,19 @@ function Refunds() {
           { id: 'review', header: m.admin_refund_review(), cell: (row) => <Refund row={row} /> },
         ]}
         page={adminListPage(search.offset, { hasMore })}
-        filters={[{ id: 'workspaceId', label: m.admin_workspace_id() }]}
-        filterValues={{ workspaceId: search.workspaceId }}
+        filters={[{ id: 'q', label: m.admin_workspace_id() }]}
+        filterValues={{ q: search.q }}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }
         onFiltersChange={(values) =>
-          void navigate({ search: filtersToSearch(['workspaceId'], values) })
+          void navigate({
+            search: filtersToSearch(['q', 'status', 'sort'], {
+              ...values,
+              status: search.status ?? '',
+              sort: search.sort ?? '',
+            }),
+          })
         }
       />
       {/* 退款规则放在表格下方的正文里，页头只留标题 */}

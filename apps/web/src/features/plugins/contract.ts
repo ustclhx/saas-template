@@ -26,11 +26,27 @@ export interface AdminNavEntry {
   count?: () => Promise<number>
 }
 
+/**
+ * 后台概况「待处理」一项（admin-charts-console 决策 6）：打开概况或调用 MCP `ops.pending` 时现取数量。
+ * `count` 只在服务端调用，实现须用 createServerOnlyFn 包裹并按需 import()，不进客户端包。
+ */
+export interface AdminPendingDecl {
+  /** 稳定标识，总控台按它跨站相加 */
+  id: string
+  label: () => string
+  to: AdminNavEntry['to']
+  search?: Record<string, unknown>
+  /** 功能在当前配置下不可用时返回 false，该项不出现 */
+  visible?: () => boolean
+  count: (db: Database) => Promise<number>
+}
+
 /** web 入口（两目标共用，含客户端）：导航、对话消息部件渲染器与附加站点地图 */
 export interface WebPluginModule {
   /** 应用区侧边栏条目；顶部布局（ui.appLayout: 'topbar'）也会渲染这些条目 */
   appNav?: readonly { group: AppNavGroupId; items: readonly AppNavItem[] }[]
   adminNav?: readonly AdminNavEntry[]
+  adminPending?: readonly AdminPendingDecl[]
   /** 对话中工具调用卡片的显示名与详情，键为工具名；项目在 message-parts.project.tsx 中可覆盖 */
   toolRenderers?: Readonly<Record<string, ToolRenderer>>
   /** 站点根路径下的附加站点地图，由 robots.txt 列出 */

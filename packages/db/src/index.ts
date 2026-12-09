@@ -16,6 +16,12 @@ export {
   readLastCronAt,
   recordLastCronAt,
 } from './heartbeat.ts'
+export {
+  countPayingUsers,
+  countPayingUsersByBucket,
+  type MetricsSql,
+  netPayers,
+} from './metrics.ts'
 export { notificationLink, writeNotification } from './notifications.ts'
 export * from './schema/index.ts'
 export {

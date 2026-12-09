@@ -27,6 +27,8 @@
     "apps/jobs/test/media-settlement.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/media-workflow.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/metrics-daily.test.ts": ["cloudflare:test", "cloudflare:workers"],
+    "apps/jobs/test/metrics-daily-flows.test.ts": ["cloudflare:workers"],
+    "apps/jobs/test/metrics-daily-late.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/operations-heartbeat.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/server-analytics.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/sentry.test.ts": ["cloudflare:test", "cloudflare:workers"],

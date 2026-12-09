@@ -144,6 +144,10 @@ export const adminActions = {
   'observability.sentry_test': { stepUp: 'never', reason: '只抛测试异常' },
   'admin.confirmation.confirm': { stepUp: 'always', reason: '执行 AI 发起的敏感操作' },
   'admin.confirmation.reject': { stepUp: 'never', reason: '拒绝不产生副作用' },
+  'admin.export': {
+    stepUp: 'never',
+    reason: '只读导出列表页已展示的字段，下载链接无法弹出验证；每次导出留操作记录',
+  },
 } as const satisfies Record<string, AdminActionDefinition<never>>
 
 type TemplateActions = typeof adminActions

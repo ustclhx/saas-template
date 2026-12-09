@@ -59,6 +59,7 @@ staging / production 的 `CRON_PROFILE=reduced` 合并为 `*/30`；「十分钟�
 | 邮件队列消费者 | 每批 10 条，由平台投递控制 | `apps/jobs/src/queues/email.ts` |
 | 运维事件队列 | 已按渠道去重 | `apps/jobs/src/notifications/operations.ts` |
 | 按请求触发的惰性删除 | 由用户操作触发，不是批量任务 | — |
+| 每日指标补历史（`metrics-daily`） | 只覆盖写自身汇总表，不删数据、不对外发送；每轮整段重算最近 35 个 UTC 日的收入、退款、付款人数等可重算列（同一快照按日聚合读完，一条语句写回，只写这些列）；35 天以前、近 90 天内缺新指标的天按最早优先每轮最多补 31 天，数据库与应用时钟相差超过 5 分钟时本轮不补，补满即停 | `apps/jobs/src/cron/metrics-daily.ts` |
 
 newsletter 目前只有导出，没有群发任务；将来新增群发必须在上表登记。
 

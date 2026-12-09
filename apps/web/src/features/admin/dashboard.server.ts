@@ -1,0 +1,412 @@
+import {
+  countPayingUsers,
+  countPayingUsersByBucket,
+  type Database,
+  type MetricsDaily,
+  metricsCohortWeekly,
+  metricsDaily,
+  refundRequest,
+} from '@saas/db'
+import { log } from '@saas/shared/log'
+import { and, count, eq, gte, inArray, lte, min, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { m } from '../../paraglide-admin/messages.js'
+import { templateConfig } from '../../server/template-config.ts'
+import type { AdminPendingDecl, WebPluginRegistration } from '../plugins/contract.ts'
+
+/**
+ * 后台概况的数据（admin-charts-console 决策 3）：后台概况页、MCP `metrics.dashboard` 与总控台共用，
+ * 口径只写在这里与每日汇总（apps/jobs/src/cron/metrics-daily.ts）。只读汇总表，
+ * 付款人数按区间现算去重；不含任何邮箱或用户编号。只在服务端运行（读库、用后台文案生成待处理项名称），
+ * 公开的 MCP 入口经它取数，命名为 .server.ts，后台文案不会进公开页脚本（scripts/check-admin-copy.mjs）。
+ */
+
+export const DASHBOARD_RANGES = [7, 30, 90] as const
+export type DashboardRange = (typeof DASHBOARD_RANGES)[number]
+export const dashboardInputSchema = z.object({
+  range: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
+})
+
+/** 币种 → 最小单位金额 */
+export type Money = Record<string, number>
+
+/** 一个关键数字：本期、上一段等长时间、较上期变化（上期为 0 或没有值时为 null）与按桶走势 */
+export interface Kpi<T> {
+  value: T
+  previous: T
+  delta: number | null
+  spark: number[]
+}
+
+/** 按币种的关键数字：每个币种各自的本期、上期、涨跌与按桶的净额走势 */
+export interface MoneyKpi {
+  value: Money
+  previous: Money
+  delta: Record<string, number | null>
+  spark: Record<string, number[]>
+}
+
+export interface DashboardBucket {
+  /** 桶的首尾 UTC 日（含），90 天时为自然周在区间内的部分 */
+  start: string
+  end: string
+  registrations: number
+  revenueOneTime: Money
+  revenueSubscription: Money
+  refunds: Money
+  creditsConsumed: number
+  creditsGranted: number
+  generationsSucceeded: number
+  generationsFailed: number
+}
+
+// type 而非 interface：MCP 的 toolResult 要求可赋给 Record<string, unknown>
+export type AdminDashboard = {
+  range: DashboardRange
+  bucket: 'day' | 'week'
+  /** 区间首尾 UTC 日（含） */
+  from: string
+  to: string
+  /** 最新汇总日结束时刻；还没有汇总时为 null */
+  dataThrough: string | null
+  /** 有汇总数据的第一天，总控台据此算「上线第 N 天」 */
+  firstMetricDay: string | null
+  kpis: {
+    registrations: Kpi<number>
+    /** 已扣退款，按币种分别给出净额、涨跌与走势（含只发生退款的币种），不做汇率换算 */
+    revenue: MoneyKpi
+    payingUsers: Kpi<number>
+    /** 区间内注册的人中至今付过款的比例，与漏斗第三步一致 */
+    paidConversion: Kpi<number | null>
+    creditsConsumed: Kpi<number>
+  }
+  series: DashboardBucket[]
+  funnel: { registered: number; activated: number; paid: number }
+  /**
+   * 最近 4 个已过完第 1 周的注册周（旧到新），最早一行的第 4 周也已过完；size 为同期群人数，
+   * weeks 为第 1–4 周仍活跃的比例，未过完或无人为 null
+   */
+  retention: { cohortWeek: string; size: number; weeks: (number | null)[] }[]
+  /** 最新汇总日的每月订阅收入快照 */
+  mrr: Money
+  overage: { total: number; byModel: Record<string, number> }
+}
+
+const DAY_MS = 86_400_000
+const addDays = (day: string, days: number) =>
+  new Date(Date.parse(`${day}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10)
+const dayStart = (day: string) => new Date(`${day}T00:00:00.000Z`)
+/** ISO 周的周一 */
+const weekStart = (day: string) => addDays(day, -((dayStart(day).getUTCDay() + 6) % 7))
+const daysBetween = (from: string, to: string) =>
+  Array.from({ length: (Date.parse(to) - Date.parse(from)) / DAY_MS + 1 }, (_, index) =>
+    addDays(from, index),
+  )
+
+function addMoney(target: Money, source: Money, sign = 1) {
+  for (const [currency, amount] of Object.entries(source))
+    target[currency] = (target[currency] ?? 0) + sign * amount
+  return target
+}
+const sum = (rows: MetricsDaily[], pick: (row: MetricsDaily) => number) =>
+  rows.reduce((total, row) => total + pick(row), 0)
+const netRevenue = (rows: MetricsDaily[]) => {
+  const total: Money = {}
+  for (const row of rows) {
+    addMoney(total, row.revenueOneTime)
+    addMoney(total, row.revenueSubscription)
+    addMoney(total, row.refundsOneTime, -1)
+    addMoney(total, row.refundsSubscription, -1)
+  }
+  return total
+}
+const ratio = (numerator: number, denominator: number) =>
+  denominator > 0 ? numerator / denominator : null
+/** 较上期变化；上期为 0 或缺值时不算百分比 */
+export const kpiDelta = (value: number | null, previous: number | null) =>
+  value === null || previous === null || previous === 0 ? null : (value - previous) / previous
+
+function kpi(value: number, previous: number, spark: number[]): Kpi<number> {
+  return { value, previous, delta: kpiDelta(value, previous), spark }
+}
+
+/** 区间锚定最新的已汇总日（不晚于昨天），避免汇总尚未跑完时最后一根柱子空着 */
+async function anchor(db: Database, now: Date) {
+  const yesterday = addDays(now.toISOString().slice(0, 10), -1)
+  const [row] = await db
+    .select({
+      latest: sql<
+        string | null
+      >`max(${metricsDaily.day}) filter (where ${metricsDaily.day} <= ${yesterday})`,
+      first: min(metricsDaily.day),
+    })
+    .from(metricsDaily)
+  return { end: row?.latest ?? yesterday, latest: row?.latest ?? null, first: row?.first ?? null }
+}
+
+export async function readAdminDashboard(
+  db: Database,
+  input: z.input<typeof dashboardInputSchema>,
+  now = new Date(),
+): Promise<AdminDashboard> {
+  const { range } = dashboardInputSchema.parse(input)
+  const { end, latest, first } = await anchor(db, now)
+  const from = addDays(end, 1 - range)
+  const previousFrom = addDays(from, -range)
+  const retentionFrom = addDays(latestCohortWeek(end), -21)
+  const fetchFrom = previousFrom < retentionFrom ? previousFrom : retentionFrom
+  const rows = await db
+    .select()
+    .from(metricsDaily)
+    .where(and(gte(metricsDaily.day, fetchFrom), lte(metricsDaily.day, end)))
+  const byDay = new Map(rows.map((row) => [row.day, row]))
+  const pickRows = (start: string, finish: string) =>
+    rows.filter((row) => row.day >= start && row.day <= finish)
+  const current = pickRows(from, end)
+  const previous = pickRows(previousFrom, addDays(from, -1))
+
+  // 90 天按自然周（周一至周日）合并，首尾不满 7 天的周只取区间内的天
+  const bucket = range === 90 ? 'week' : 'day'
+  const groups: string[][] = []
+  for (const day of daysBetween(from, end)) {
+    const last = groups.at(-1)
+    if (bucket === 'week' && last?.[0] && weekStart(last[0]) === weekStart(day)) last.push(day)
+    else groups.push([day])
+  }
+  const bucketRows = groups.map((days) =>
+    days.map((day) => byDay.get(day)).filter((row): row is MetricsDaily => Boolean(row)),
+  )
+  const series: DashboardBucket[] = groups.map((days, index) => {
+    const group = bucketRows[index] ?? []
+    const refunds: Money = {}
+    for (const row of group)
+      addMoney(addMoney(refunds, row.refundsOneTime), row.refundsSubscription)
+    return {
+      start: days[0] ?? from,
+      end: days.at(-1) ?? end,
+      registrations: sum(group, (row) => row.registrations),
+      revenueOneTime: group.reduce((total, row) => addMoney(total, row.revenueOneTime), {}),
+      revenueSubscription: group.reduce(
+        (total, row) => addMoney(total, row.revenueSubscription),
+        {},
+      ),
+      refunds,
+      creditsConsumed: sum(group, (row) => row.creditsConsumed),
+      creditsGranted: sum(group, (row) => row.creditsGranted),
+      generationsSucceeded: sum(group, (row) => row.textCompleted + (row.mediaSucceeded ?? 0)),
+      generationsFailed: sum(group, (row) => row.textFailed + (row.mediaFailed ?? 0)),
+    }
+  })
+
+  // 付款人数不能逐日相加：区间与每个桶分别现算去重
+  const client = db.$client
+  const endExclusive = dayStart(addDays(end, 1))
+  const [payingNow, payingBefore, payingBuckets] = await Promise.all([
+    countPayingUsers(client, dayStart(from), endExclusive),
+    countPayingUsers(client, dayStart(previousFrom), dayStart(from)),
+    countPayingUsersByBucket(client, dayStart(from), endExclusive, bucket),
+  ])
+
+  // 收入按币种分别算净额、涨跌与走势，不做汇率换算；只发生退款的币种也列出
+  const revenueNow = netRevenue(current)
+  const revenueBefore = netRevenue(previous)
+  const currencies = [
+    ...new Set([...Object.keys(revenueNow), ...Object.keys(revenueBefore)]),
+  ].sort()
+  const bucketRevenue = bucketRows.map(netRevenue)
+
+  const registered = sum(current, (row) => row.registrations)
+  const paid = sum(current, (row) => row.cohortPaid)
+  // 付费转化只在整段可信时给值：有汇总数据以来的每一天都有行、都刷新过漏斗（funnel_through
+  // 非空），且是同一次刷新（截止时间相同）。缺一天注册数不全，没刷新过的行付款人数还是默认 0，
+  // 截止时间不同的两段付款统计到的时间不一样，都返回 null。
+  const funnelMark = (start: string, finish: string) => {
+    const marks = new Set<number>()
+    for (const day of daysBetween(start, finish)) {
+      if (first && day < first) continue
+      const through = byDay.get(day)?.funnelThrough
+      if (!through) return null
+      marks.add(through.getTime())
+    }
+    return marks.size > 1 ? null : { through: [...marks][0] }
+  }
+  const markNow = funnelMark(from, end)
+  const markBefore = funnelMark(previousFrom, addDays(from, -1))
+  const conversionNow = markNow ? ratio(paid, registered) : null
+  const conversionBefore =
+    markNow &&
+    markBefore &&
+    (markNow.through === undefined ||
+      markBefore.through === undefined ||
+      markNow.through === markBefore.through)
+      ? ratio(
+          sum(previous, (row) => row.cohortPaid),
+          sum(previous, (row) => row.registrations),
+        )
+      : null
+
+  const overageByModel: Record<string, number> = {}
+  for (const row of current)
+    for (const [model, value] of Object.entries(row.overageByModel))
+      overageByModel[model] = (overageByModel[model] ?? 0) + value
+
+  return {
+    range,
+    bucket,
+    from,
+    to: end,
+    dataThrough: latest ? (byDay.get(latest)?.dataThrough.toISOString() ?? null) : null,
+    firstMetricDay: first,
+    kpis: {
+      registrations: kpi(
+        registered,
+        sum(previous, (row) => row.registrations),
+        series.map((entry) => entry.registrations),
+      ),
+      revenue: {
+        value: revenueNow,
+        previous: revenueBefore,
+        delta: Object.fromEntries(
+          currencies.map((currency) => [
+            currency,
+            kpiDelta(revenueNow[currency] ?? 0, revenueBefore[currency] ?? 0),
+          ]),
+        ),
+        spark: Object.fromEntries(
+          currencies.map((currency) => [
+            currency,
+            bucketRevenue.map((money) => money[currency] ?? 0),
+          ]),
+        ),
+      },
+      payingUsers: kpi(
+        payingNow,
+        payingBefore,
+        groups.map(
+          (days) =>
+            payingBuckets.get(bucket === 'week' ? weekStart(days[0] ?? from) : (days[0] ?? from)) ??
+            0,
+        ),
+      ),
+      paidConversion: {
+        value: conversionNow,
+        previous: conversionBefore,
+        delta: kpiDelta(conversionNow, conversionBefore),
+        // 比率先合并分子分母再除
+        spark: bucketRows.map(
+          (group) =>
+            ratio(
+              sum(group, (row) => row.cohortPaid),
+              sum(group, (row) => row.registrations),
+            ) ?? 0,
+        ),
+      },
+      creditsConsumed: kpi(
+        sum(current, (row) => row.creditsConsumed),
+        sum(previous, (row) => row.creditsConsumed),
+        series.map((entry) => entry.creditsConsumed),
+      ),
+    },
+    series,
+    funnel: { registered, activated: sum(current, (row) => row.cohortActivated), paid },
+    retention: await readRetention(db, end, rows),
+    mrr: (latest && byDay.get(latest)?.mrrByCurrency) || {},
+    overage: { total: sum(current, (row) => row.overageAbsorbed), byModel: overageByModel },
+  }
+}
+
+/** 第 1 周（注册周的下一周）在 end 当天结束前已过完的最近注册周 */
+const latestCohortWeek = (end: string) => weekStart(addDays(end, -13))
+
+/**
+ * 最近 4 个已过完第 1 周的注册周的留存，最早一行第 1–4 周都已过完。人数与比例都取自留存表的
+ * 同期群人数；还没有留存行时人数退回逐日注册数。
+ */
+async function readRetention(db: Database, end: string, rows: MetricsDaily[]) {
+  const latest = latestCohortWeek(end)
+  const weeks = [21, 14, 7, 0].map((days) => addDays(latest, -days))
+  const cells = await db
+    .select()
+    .from(metricsCohortWeekly)
+    .where(inArray(metricsCohortWeekly.cohortWeek, weeks))
+  return weeks.map((cohortWeek) => {
+    const sized = cells.find((entry) => entry.cohortWeek === cohortWeek)
+    const size =
+      sized?.cohortSize ??
+      sum(
+        rows.filter((row) => row.day >= cohortWeek && row.day <= addDays(cohortWeek, 6)),
+        (row) => row.registrations,
+      )
+    return {
+      cohortWeek,
+      size,
+      weeks: [1, 2, 3, 4].map((offset) => {
+        const cell = cells.find(
+          (entry) => entry.cohortWeek === cohortWeek && entry.weekOffset === offset,
+        )
+        return cell ? ratio(cell.retained, cell.cohortSize) : null
+      }),
+    }
+  })
+}
+
+export interface AdminPendingItem {
+  id: string
+  label: string
+  to: string
+  search?: Record<string, unknown>
+  /** 读取失败时为 null，其余项照常 */
+  count: number | null
+}
+
+/** 核心的待处理项：退款待审（启用计费时） */
+const corePending: readonly AdminPendingDecl[] = [
+  {
+    id: 'refunds',
+    label: m.admin_refund_requests,
+    to: '/admin/billing/refunds',
+    search: { offset: 0, status: 'pending' },
+    visible: () => templateConfig.billing.enabled,
+    count: async (db) => {
+      const [row] = await db
+        .select({ n: count() })
+        // biome-ignore lint/plugin: 平台管理员的概况汇总跨空间待审退款数。
+        .from(refundRequest)
+        .where(eq(refundRequest.status, 'pending'))
+      return row?.n ?? 0
+    },
+  },
+]
+
+/**
+ * 概况「待处理」：核心退款待审与启用插件声明的各项（决策 6），打开时现取；
+ * 每项独立读取，某项失败时只该项为 null。
+ */
+export async function readAdminPending(
+  db: Database,
+  plugins?: readonly WebPluginRegistration[],
+): Promise<AdminPendingItem[]> {
+  // 插件注册表按需加载，读取概况数据的调用方（MCP 等）不必带上全部插件入口
+  const registered = plugins ?? (await import('../../plugins.gen.ts')).default
+  const decls = [
+    ...corePending,
+    ...registered.flatMap(({ entry }) => entry.adminPending ?? []),
+  ].filter((decl) => decl.visible?.() ?? true)
+  return Promise.all(
+    decls.map(async (decl) => {
+      let value: number | null = null
+      try {
+        value = await decl.count(db)
+      } catch (error) {
+        log.warn('admin.pending_count_failed', { id: decl.id, error })
+      }
+      return {
+        id: decl.id,
+        label: decl.label(),
+        to: decl.to,
+        ...(decl.search && { search: decl.search }),
+        count: value,
+      }
+    }),
+  )
+}

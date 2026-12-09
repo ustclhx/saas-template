@@ -8,6 +8,7 @@ import {
 } from '../../../features/admin/list.ts'
 import { AdminPage, adminTableLabels } from '../../../features/admin/ui.tsx'
 import { getAdminSubscriptions } from '../../../features/billing/admin.functions.ts'
+import { adminMoney } from '../../../features/billing/admin-display.ts'
 import { m } from '../../../paraglide-admin/messages.js'
 import { templateConfig } from '../../../server/template-config.ts'
 
@@ -15,7 +16,8 @@ export const Route = createFileRoute('/admin/billing/subscriptions')({
   beforeLoad: () => {
     if (!templateConfig.billing.enabled) throw featureNotFound()
   },
-  validateSearch: (search: Record<string, unknown>) => adminListSearch(['workspaceId'])(search),
+  validateSearch: (search: Record<string, unknown>) =>
+    adminListSearch(['q', 'status', 'sort'])(search),
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => getAdminSubscriptions({ data: deps }),
   component: List,
@@ -37,6 +39,11 @@ function List() {
           { id: 'provider', header: m.admin_provider(), cell: (row) => row.provider },
           { id: 'status', header: m.admin_status(), cell: (row) => row.status },
           {
+            id: 'amount',
+            header: m.admin_subscription_price_per_period(),
+            cell: (row) => adminMoney(row.amount, row.currency),
+          },
+          {
             id: 'cancel',
             header: m.admin_cancellation(),
             cell: (row) =>
@@ -56,13 +63,19 @@ function List() {
           },
         ]}
         page={adminListPage(search.offset, data)}
-        filters={[{ id: 'workspaceId', label: m.admin_workspace_id() }]}
-        filterValues={{ workspaceId: search.workspaceId }}
+        filters={[{ id: 'q', label: m.admin_workspace_id() }]}
+        filterValues={{ q: search.q }}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }
         onFiltersChange={(values) =>
-          void navigate({ search: filtersToSearch(['workspaceId'], values) })
+          void navigate({
+            search: filtersToSearch(['q', 'status', 'sort'], {
+              ...values,
+              status: search.status ?? '',
+              sort: search.sort ?? '',
+            }),
+          })
         }
       />
     </AdminPage>

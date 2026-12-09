@@ -224,6 +224,7 @@
   "admin_none_scheduled": "未安排取消",
   "admin_period_start": "周期开始",
   "admin_period_end": "周期结束",
+  "admin_subscription_price_per_period": "每期价格",
   "admin_replay_unavailable": "无法重放（{error}）。",
   "admin_replay_unavailable_reload_to_check_the_saved_record": "无法重放，请刷新页面查看已保存的记录。",
   "admin_webhook_events": "Webhook 事件",

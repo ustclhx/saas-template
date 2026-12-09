@@ -20,6 +20,7 @@ import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { withAdminAction, withDelegatedAdminAction } from '../admin/action.server.ts'
 import { adminMiddleware } from '../admin/admin.functions.ts'
+import { ADMIN_MAX_OFFSET, ADMIN_SORTS } from '../admin/list.ts'
 import { rethrowStepUpRequired } from '../admin/step-up/client.ts'
 import { enqueueServerAnalytics } from '../analytics/server.ts'
 import {
@@ -36,10 +37,22 @@ import {
 } from './admin-refunds.server.ts'
 import { paymentRuntimeOrNull, readinessOrClosed } from './payment-readiness.server.ts'
 
+// 搜索框 q 支持邮箱、订单号与空间编号（admin-charts-console 任务 1.5）；排序、状态的非法值按未填处理
 const page = z.object({
-  offset: z.number().int().min(0).max(100_000).default(0),
-  workspaceId: z.uuid().optional(),
+  offset: z.number().int().min(0).max(ADMIN_MAX_OFFSET).default(0),
+  q: z.string().trim().max(200).optional(),
+  sort: z.enum(ADMIN_SORTS).optional().catch(undefined),
 })
+// 地址参数里的状态是任意文字：不认识的值按未填处理
+const status = <const T extends string>(values: readonly T[]) =>
+  z
+    .string()
+    .trim()
+    .max(40)
+    .optional()
+    .transform((value) =>
+      (values as readonly string[]).includes(value ?? '') ? (value as T) : undefined,
+    )
 const request = z.object({ requestId: z.uuid() })
 async function safe(action: () => Promise<string>) {
   try {
@@ -59,7 +72,9 @@ async function safe(action: () => Promise<string>) {
 
 export const getAdminBilling = createServerFn({ method: 'GET' })
   .middleware([withBilling, adminMiddleware])
-  .inputValidator(page)
+  .inputValidator(
+    page.extend({ status: status(['succeeded', 'refunded', 'partially_refunded', 'disputed']) }),
+  )
   .handler(async ({ context, data }) => {
     // 只读页面：支付未配置时照常列出付款记录，收款模式显示为未配置、渠道全部不可用
     const current = paymentRuntimeOrNull(() => createAdminPaymentRuntime(context.db))
@@ -72,13 +87,26 @@ export const getAdminBilling = createServerFn({ method: 'GET' })
 
 export const getAdminSubscriptions = createServerFn({ method: 'GET' })
   .middleware([withBilling, adminMiddleware])
-  .inputValidator(page)
+  .inputValidator(
+    page.extend({
+      status: status(['trialing', 'active', 'past_due', 'canceled', 'expired', 'paused']),
+    }),
+  )
   .handler(({ context, data }) => listAdminSubscriptions(context.db, data))
 
+// 一次性购买默认只看已付成；地址参数 status=all 看全部
 export const getAdminPurchases = createServerFn({ method: 'GET' })
   .middleware([withBilling, adminMiddleware])
-  .inputValidator(page)
-  .handler(({ context, data }) => listAdminPurchases(context.db, data))
+  .inputValidator(
+    page.extend({
+      status: status(['all', 'pending', 'paid', 'refunded', 'failed']).transform(
+        (value) => value ?? 'paid',
+      ),
+    }),
+  )
+  .handler(({ context, data: { status, ...data } }) =>
+    listAdminPurchases(context.db, { ...data, ...(status !== 'all' && { status }) }),
+  )
 
 export const getAdminWebhooks = createServerFn({ method: 'GET' })
   .middleware([withBilling, adminMiddleware])
@@ -98,7 +126,7 @@ export const getAdminWebhooks = createServerFn({ method: 'GET' })
 
 export const getAdminRefunds = createServerFn({ method: 'GET' })
   .middleware([withBilling, adminMiddleware])
-  .inputValidator(page)
+  .inputValidator(page.extend({ status: status(['pending', 'approved', 'rejected', 'refunded']) }))
   .handler(async ({ context, data }) => {
     const result = await listAdminRefunds(context.db, data)
     // 只读列表：支付未配置时照常列出，执行退款入口不可用；审核执行仍按 503 拒绝

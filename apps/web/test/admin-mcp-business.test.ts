@@ -6,6 +6,7 @@ import { respondToAdminMcp } from '../../../plugins/admin-mcp/src/web/mcp.ts'
 import { createAdminApiToken } from '../../../plugins/admin-mcp/src/web/tokens.ts'
 import { connectAdminMcpTestClient } from '../../../plugins/admin-mcp/test/client.ts'
 import { listAuditLogs } from '../src/features/admin/audit.ts'
+import { readAdminDashboard } from '../src/features/admin/dashboard.server.ts'
 import { readAdminMetrics } from '../src/features/admin/metrics.ts'
 import { adminUserDetail, listAdminUsers } from '../src/features/admin/users.ts'
 import {
@@ -20,6 +21,8 @@ vi.mock('@tanstack/react-start', () => ({
   createMiddleware: () => ({ server: () => ({}) }),
   createServerOnlyFn: (fn: unknown) => fn,
 }))
+// 插件 web 入口含 server function，节点测试环境加载不了；待处理的插件项另有单测（admin-dashboard.test.ts）
+vi.mock('../src/plugins.gen.ts', () => ({ default: [] }))
 
 const fixture = newId()
 const adminId = newId()
@@ -147,7 +150,9 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
 
   it('复用用户与空间查找、投影和分页，公开工具的页大小上限为 50', async () => {
     const result = await call('users.search', { q: fixture, limit: 1, offset: 1 })
-    expect(result).toEqual(await listAdminUsers(db, { q: fixture, limit: 1, offset: 1 }))
+    expect(result).toEqual(
+      JSON.parse(JSON.stringify(await listAdminUsers(db, { q: fixture, limit: 1, offset: 1 }))),
+    )
     expect(result).toEqual({
       rows: [
         {
@@ -156,6 +161,7 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
           name: fixture,
           role: 'admin',
           banned: false,
+          createdAt: expect.any(String),
         },
       ],
       hasMore: false,
@@ -211,13 +217,33 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
         values(${newId()},${workspaceId},'grant',${delta},'internal note',${at.toISOString()})`
       }
       const orders = await call('orders.list', { workspaceId: deleted })
-      expect(orders).toEqual(await listAdminPurchases(db, { workspaceId: deleted, offset: 0 }))
+      const json = (value: unknown) => JSON.parse(JSON.stringify(value))
+      expect(orders).toEqual(
+        json(await listAdminPurchases(db, { workspaceId: deleted, offset: 0 })),
+      )
+      // 旧参数调用：行只多出付款人邮箱与创建时间
       expect(orders).toMatchObject({
-        rows: [{ workspaceId: deleted, amount: 500 }],
+        rows: [
+          {
+            workspaceId: deleted,
+            amount: 500,
+            payerEmail: userEmail,
+            createdAt: at.toISOString(),
+          },
+        ],
         hasMore: false,
       })
       const allOrders = await call('orders.list', { limit: 2 })
-      expect(allOrders).toEqual(await listAdminPurchases(db, { offset: 0, limit: 2 }))
+      expect(allOrders).toEqual(json(await listAdminPurchases(db, { offset: 0, limit: 2 })))
+      // 按付款人邮箱搜索、按状态筛选、按金额排序
+      const byEmail = (await call('orders.list', { q: fixture, sort: 'amount_asc' })) as {
+        rows: { workspaceId: string }[]
+      }
+      expect(byEmail.rows.map((row) => row.workspaceId).sort()).toEqual([active, deleted].sort())
+      expect(await call('orders.list', { q: fixture, status: 'refunded' })).toEqual({
+        rows: [],
+        hasMore: false,
+      })
       expect(allOrders).toMatchObject({
         rows: expect.arrayContaining([
           expect.objectContaining({ workspaceId: active }),
@@ -298,6 +324,24 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
         dataThrough: at.toISOString(),
         computedAt: latest?.computedAt.toISOString(),
       },
+    })
+  })
+
+  it('只读令牌可取概况数据与待处理计数，概况与后台同一份且不含邮箱和用户编号', async () => {
+    const dashboard = await call('metrics.dashboard', { range: 30 })
+    expect(dashboard).toEqual(
+      JSON.parse(JSON.stringify(await readAdminDashboard(db, { range: 30 }))),
+    )
+    const text = JSON.stringify(dashboard)
+    for (const secret of [userEmail, userId, adminId, '@']) expect(text).not.toContain(secret)
+    const pending = (await call('ops.pending', {})) as { items: { id: string }[] }
+    expect(pending.items.map((item) => item.id)).toEqual(
+      templateConfig.billing.enabled ? ['refunds'] : [],
+    )
+    expect(
+      await client.callTool({ name: 'metrics.dashboard', arguments: { range: 14 } }),
+    ).toMatchObject({
+      isError: true,
     })
   })
 })

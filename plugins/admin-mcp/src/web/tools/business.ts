@@ -1,5 +1,10 @@
 import { auditSearchSchema, listAuditLogs } from '@web/features/admin/audit.ts'
-import { ADMIN_MAX_OFFSET, ADMIN_PAGE_SIZE } from '@web/features/admin/list.ts'
+import {
+  dashboardInputSchema,
+  readAdminDashboard,
+  readAdminPending,
+} from '@web/features/admin/dashboard.server.ts'
+import { ADMIN_MAX_OFFSET, ADMIN_PAGE_SIZE, type AdminSort } from '@web/features/admin/list.ts'
 import { metricsSearchSchema, readAdminMetrics } from '@web/features/admin/metrics.ts'
 import { adminUserDetail, listAdminUsers } from '@web/features/admin/users.ts'
 import {
@@ -52,15 +57,40 @@ const workspacesList = defineAdminTool({
   run: async ({ db }, input) => toolResult(await listAdminWorkspaces(db, input)),
 })
 
+const ORDER_SORTS: Record<string, AdminSort> = {
+  time_desc: 'time.desc',
+  time_asc: 'time.asc',
+  amount_desc: 'amount.desc',
+  amount_asc: 'amount.asc',
+}
+
 const ordersList = defineAdminTool({
   name: 'orders.list',
   scope: 'admin:read',
-  description: 'List one-time purchase orders across workspaces or for a selected workspace.',
-  input: page.extend({ workspaceId: z.uuid().optional() }),
-  params: { ...pagingDescriptions, workspaceId: 'UUID of the workspace to filter orders by.' },
-  run: async ({ db }, input) => {
+  description:
+    'List one-time purchase orders across workspaces or for a selected workspace, with the payer email and creation time.',
+  input: page.extend({
+    workspaceId: z.uuid().optional(),
+    q: z.string().trim().max(200).optional(),
+    status: z.enum(['all', 'paid', 'pending', 'refunded', 'failed']).default('all'),
+    sort: z.enum(['time_desc', 'time_asc', 'amount_desc', 'amount_asc']).default('time_desc'),
+  }),
+  params: {
+    ...pagingDescriptions,
+    workspaceId: 'UUID of the workspace to filter orders by.',
+    q: 'Search by payer email (partial match), order ID, provider order ID, or workspace ID.',
+    status: 'Filter by order status (all, paid, pending, refunded, or failed). Defaults to all.',
+    sort: 'Order by creation time or amount (time_desc, time_asc, amount_desc, amount_asc). Defaults to time_desc.',
+  },
+  run: async ({ db }, { status, sort, ...input }) => {
     requireFeature('billing')
-    return toolResult(await listAdminPurchases(db, input))
+    return toolResult(
+      await listAdminPurchases(db, {
+        ...input,
+        sort: ORDER_SORTS[sort],
+        ...(status !== 'all' && { status }),
+      }),
+    )
   },
 })
 
@@ -141,6 +171,26 @@ const metricsSummary = defineAdminTool({
   },
 })
 
+const metricsDashboard = defineAdminTool({
+  name: 'metrics.dashboard',
+  scope: 'admin:read',
+  description:
+    'Read the admin overview for the last 7, 30, or 90 complete UTC days: key numbers with the previous period, daily (or weekly for 90 days) series, signup-to-payment funnel, weekly retention, and data freshness. Contains no emails or user IDs.',
+  input: dashboardInputSchema,
+  params: { range: 'Number of days to cover: 7, 30, or 90. Defaults to 30.' },
+  run: async ({ db }, input) => toolResult(await readAdminDashboard(db, input)),
+})
+
+const opsPending = defineAdminTool({
+  name: 'ops.pending',
+  scope: 'admin:read',
+  description:
+    'Count items waiting for an admin, such as refund requests, works awaiting review, open reports, and AI-initiated actions to confirm. A count is null when it could not be read.',
+  input: z.object({}),
+  params: {},
+  run: async ({ db }) => toolResult({ items: await readAdminPending(db) }),
+})
+
 export const businessTools = [
   usersSearch,
   usersGet,
@@ -150,4 +200,6 @@ export const businessTools = [
   creditsGrants,
   auditList,
   metricsSummary,
+  metricsDashboard,
+  opsPending,
 ] as const
