@@ -42,6 +42,13 @@ describe('AnnouncementBanner', () => {
     hidden.mockRestore()
   })
 
+  it('后台页面只显示打开时的公告，不轮询', async () => {
+    render(<AnnouncementBanner initial="已有公告" poll={false} />)
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))
+    expect(api.getAnnouncement).not.toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toBe('已有公告')
+  })
+
   it('在后台打开的标签页挂载后不启动轮询', async () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
     render(<AnnouncementBanner initial="已有公告" />)

@@ -94,7 +94,7 @@ function RootComponent() {
   const { htmlAttributes, documentLang } = Route.useRouteContext()
   // 后台侧栏、认证页脚与工作台侧边栏布局自带控件，路由也可用 staticData.floatingControls = false 声明不需要，
   // 避免浮动控件遮挡正文。
-  const hasInlineControls = useRouterState({
+  const inlineControlsRoute = useRouterState({
     select: (state) =>
       state.matches.some(
         (match) =>
@@ -105,8 +105,12 @@ function RootComponent() {
             match.routeId === '/app/$slug' &&
             match.status !== 'notFound' &&
             match.status !== 'error'),
-      ) || /^\/admin(\/|$)/.test(state.location.pathname),
+      ),
   })
+  const adminPage = useRouterState({
+    select: (state) => /^\/admin(\/|$)/.test(state.location.pathname),
+  })
+  const hasInlineControls = inlineControlsRoute || adminPage
   const publicPage = useRouterState({
     select: (state) => !isAppAreaPath(state.location.pathname),
   })
@@ -118,7 +122,7 @@ function RootComponent() {
     >
       <ProductAnalytics />
       <ImpersonationBanner viewer={impersonation} />
-      <AnnouncementBanner initial={announcement} />
+      <AnnouncementBanner initial={announcement} poll={!adminPage} />
       {templateConfig.i18n.enabled && !hasInlineControls && <LanguageControls />}
       <Outlet />
       {/* 语言提示条与首页记住语言：只在公开页、水合后挂载，服务端 HTML 中没有（multilingual-seo 4.2、4.4） */}

@@ -217,6 +217,10 @@ export default defineTemplateConfig({
     },
     refundWindowDays: 30,              // 可申请退款的付款时间范围；退款需人工审核，默认不主动退
   },
+  admin: {
+    stepUpMinutes: 10,                 // 敏感后台操作重新验证的有效期（分钟，1–60）
+    timeZone: 'Asia/Shanghai',         // 后台显示时间的时区（IANA 名称，如 'UTC'）；指标仍按 UTC 日汇总
+  },
   ai: {
     text: { enabled: true, thinking: { default: 'off', userToggle: false }, reasoning: { display: false }, failedReplyRefund: 'no-visible-output' },
     image: true, video: true,

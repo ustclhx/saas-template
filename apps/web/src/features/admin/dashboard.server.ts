@@ -363,7 +363,7 @@ export interface AdminPendingItem {
 const corePending: readonly AdminPendingDecl[] = [
   {
     id: 'refunds',
-    label: m.admin_refund_requests,
+    label: m.admin_dashboard_pending_refunds,
     to: '/admin/billing/refunds',
     search: { offset: 0, status: 'pending' },
     visible: () => templateConfig.billing.enabled,
