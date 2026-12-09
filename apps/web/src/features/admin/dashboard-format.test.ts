@@ -5,6 +5,7 @@ import {
   axisFormatter,
   bucketTitle,
   dashboardFooter,
+  fullSpark,
   minusSign,
   nextSummaryRun,
   revenueSegments,
@@ -122,5 +123,13 @@ describe('groupDays', () => {
     expect(weeks.map((days) => days.length)).toEqual([4, ...Array(12).fill(7), 3])
     expect(weeks.at(-1)).toEqual(['2026-12-07', '2026-12-08', '2026-12-09'])
     expect(groupDays('2026-12-03', '2026-12-09', 'day')).toHaveLength(7)
+  })
+})
+
+describe('fullSpark', () => {
+  it('去掉不满一周的首尾两点，按天原样', () => {
+    const weekly = [true, false, false, true].map((partial) => ({ partial }))
+    expect(fullSpark([1, 2, 3, 0], weekly)).toEqual([2, 3])
+    expect(fullSpark([1, 2], [{ partial: false }, { partial: false }])).toEqual([1, 2])
   })
 })

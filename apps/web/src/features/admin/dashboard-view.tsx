@@ -31,6 +31,7 @@ import {
   currenciesOf,
   DAY_MS,
   dashboardFooter,
+  fullSpark,
   minorFactor,
   minusSign,
   pick,
@@ -292,7 +293,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           deltaLabel={vs}
           delta={deltaOf(kpis.registrations)}
           noDelta={none}
-          spark={kpis.registrations.spark}
+          spark={fullSpark(kpis.registrations.spark, dashboard.series)}
         />
         <KpiCard
           label={m.admin_dashboard_revenue()}
@@ -311,7 +312,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           deltaLabel={vs}
           delta={deltaOf({ value: revenueValue, previous: revenuePrevious, delta: revenueDelta })}
           noDelta={none}
-          spark={revenueSpark}
+          spark={fullSpark(revenueSpark, dashboard.series)}
         />
         <KpiCard
           label={m.admin_dashboard_paying_users()}
@@ -324,7 +325,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           deltaLabel={vs}
           delta={deltaOf(kpis.payingUsers)}
           noDelta={none}
-          spark={kpis.payingUsers.spark}
+          spark={fullSpark(kpis.payingUsers.spark, dashboard.series)}
         />
         <KpiCard
           label={m.admin_dashboard_paid_conversion()}
@@ -338,7 +339,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           delta={deltaOf(conversion, 'points')}
           deltaUnit={m.admin_dashboard_points()}
           noDelta={none}
-          spark={conversion.spark}
+          spark={fullSpark(conversion.spark, dashboard.series)}
         />
         <KpiCard
           label={m.admin_dashboard_credits_consumed()}
@@ -363,7 +364,7 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           deltaLabel={vs}
           delta={deltaOf(kpis.creditsConsumed)}
           noDelta={none}
-          spark={kpis.creditsConsumed.spark}
+          spark={fullSpark(kpis.creditsConsumed.spark, dashboard.series)}
         />
       </KpiGrid>
       <div className="grid gap-4 lg:grid-cols-2">
