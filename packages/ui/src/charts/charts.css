@@ -239,7 +239,11 @@
   box-shadow: var(--shadow-5);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
-  white-space: nowrap;
+  /* 位置由 chart.tsx 按实际宽度算出；最宽为坐标区宽度，再长时在词间换行 */
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: break-word;
   pointer-events: none;
 }
 
@@ -255,6 +259,11 @@
   align-items: center;
   gap: 6px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 换行时只折系列名，数值不拆开 */
+.sc-tooltip-row .sc-strong {
+  white-space: nowrap;
 }
 
 .sc-empty {

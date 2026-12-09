@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stackedBarPaths, tooltipLeft } from '../src/charts/chart.tsx'
 import {
   bucketByWeek,
   type ChartPoint,
@@ -132,6 +133,76 @@ describe('StackedBarChart / DualLineChart', () => {
     expect(status.textContent).toBe('')
     act(() => plot.blur())
     expect(status.textContent).toBe('')
+  })
+
+  it('触屏点按按坐标选点（不是聚焦默认的最后一点）', () => {
+    render(
+      <StackedBarChart
+        title="chart-revenue"
+        alt="Daily revenue"
+        emptyText="No revenue yet"
+        series={series}
+        points={days([
+          [10, 5],
+          [20, 0],
+          [15, 10],
+          [5, 5],
+        ])}
+        formatValue={format}
+      />,
+    )
+    const plot = screen.getByRole('group', { name: 'Daily revenue' })
+    vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 180 }),
+    )
+    const status = within(plot).getByRole('status')
+    // 点按左端第一天：按下（选点）→ 抬手离开 → 聚焦，离开与聚焦都不改选中的点
+    fireEvent.pointerDown(plot, { clientX: 10, pointerType: 'touch' })
+    fireEvent.pointerLeave(plot, { pointerType: 'touch' })
+    act(() => plot.focus())
+    expect(status.textContent).toContain('Dec 1')
+    fireEvent.pointerDown(plot, { clientX: 390, pointerType: 'touch' })
+    expect(status.textContent).toContain('Dec 4')
+    // 已聚焦时鼠标离开，提示保留到失焦
+    fireEvent.pointerLeave(plot, { pointerType: 'mouse' })
+    expect(status.textContent).toContain('Dec 4')
+  })
+
+  it('提示框先放参考线右侧，放不下翻到左侧，两边都不够时贴住坐标区一端，不超出坐标区', () => {
+    expect(tooltipLeft(40, 100, 300)).toBe(48)
+    expect(tooltipLeft(250, 100, 300)).toBe(142)
+    // 390 宽手机上坐标区约 270，参考线在中间偏右、提示 180 宽：两边都放不下，贴右端
+    expect(tooltipLeft(150, 180, 270)).toBe(90)
+    // 提示比坐标区还宽（换行前的极端情况）：从左端开始
+    expect(tooltipLeft(150, 400, 270)).toBe(0)
+  })
+
+  it('堆叠柱的非零小值在比例悬殊时也画出来，缝隙不吞掉柱段', () => {
+    for (const values of [
+      [100, 1],
+      [1000, 1],
+      [1, 1],
+      [1, 100],
+    ]) {
+      const paths = stackedBarPaths([{ tick: 't', title: 't', values }], 2, 1200)
+      expect(paths.every((d) => d.length > 0)).toBe(true)
+    }
+    // 为 0 的系列不画
+    expect(stackedBarPaths([{ tick: 't', title: 't', values: [3, 0] }], 2, 4)[1]).toBe('')
+  })
+
+  it('双线图只有一个点时不经交互也画出各系列的点', () => {
+    const { container } = render(
+      <DualLineChart
+        title="chart-credits"
+        alt="chart-credits-alt"
+        emptyText="chart-credits-empty"
+        series={series}
+        points={days([[10, 4]])}
+        formatValue={format}
+      />,
+    )
+    expect(container.querySelectorAll('[data-slot="chart-single-dot"]')).toHaveLength(2)
   })
 
   it('一个系列时提示只显示数值，可由调用方自定义', () => {

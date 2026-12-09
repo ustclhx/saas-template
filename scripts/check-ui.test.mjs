@@ -276,6 +276,29 @@ test('chart tokens outside the chart components fail', () => {
   assert.match(ruleMessage('chart-token', { uiPackage: '@saas/ui' }), /@saas\/ui charts/)
 })
 
+test('chart tokens in stylesheets (including brand overrides) and .ts constants fail', (t) => {
+  const { check } = workspace(t, {
+    'apps/web/src/styles/brand.css':
+      ':root {\n  --primary: var(--blue-9);\n  --chart-1: var(--brand-9);\n}',
+    'plugins/demo/src/page.css': '.x { color: var(--chart-spark); }',
+    'apps/web/src/lib/tones.ts': "export const tone = 'var(--chart-ramp-2)'",
+    'apps/web/src/lib/tones.test.ts': "export const tone = 'var(--chart-2)'",
+    'apps/web/src/lib/types.d.ts': "declare const tone: '--chart-2'",
+    'apps/web/src/styles/plugins.gen.css': '.x { color: var(--chart-1); }',
+  })
+  assert.deepEqual(
+    check()
+      .violations.filter(({ rule }) => rule === 'chart-token')
+      .map(({ file, line, column, value }) => `${file}:${line}:${column} ${value}`)
+      .sort(),
+    [
+      'apps/web/src/lib/tones.ts:1:26 --chart-ramp-2',
+      'apps/web/src/styles/brand.css:3:3 --chart-1',
+      'plugins/demo/src/page.css:1:17 --chart-spark',
+    ],
+  )
+})
+
 test('native selects and browser dialogs fail and report positions', () => {
   const findings = findingsOf(
     [
@@ -1264,7 +1287,7 @@ test('UI checks still run in projects without an available generator', {
       },
     )
     assert.equal(result.status, 0, result.stdout + result.stderr)
-    assert.match(result.stdout, /# pass 36\b/)
+    assert.match(result.stdout, /# pass 37\b/)
     assert.match(result.stdout, /# fail 0\b/)
     assert.match(result.stdout, /# skipped 5\b/)
     assert.ok(

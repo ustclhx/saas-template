@@ -356,5 +356,47 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(status).not.toHaveText(last ?? '')
     await page.keyboard.press('Escape')
     await expect(status).toBeEmpty()
+
+    // 提示开启时也不撑出 390 宽：收入图（两个系列，提示最宽）逐点走一遍
+    const revenue = charts.locator('[data-slot="chart-plot"]').nth(1)
+    await revenue.focus()
+    await page.keyboard.press('Home')
+    const count = await revenue.evaluate(
+      (plot) => plot.closest('.sc-plot-col')?.querySelectorAll('.sc-tick').length ?? 0,
+    )
+    expect(count).toBeGreaterThan(0)
+    for (let step = 0; step < 31; step++) {
+      await expect(revenue.getByRole('status')).not.toBeEmpty()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        390,
+      )
+      await page.keyboard.press('ArrowRight')
+    }
   })
 }
+
+// 触屏点按图表按坐标选点：点左端显示第一天（与键盘 Home 一致），不是聚焦默认的最后一天
+test.describe('charts on touch screens', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('tapping the left end of a chart shows the first day', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/dev/ui#charts')
+    // 等水合完成：390 宽英文示例数据的数字卡片放不下，KpiGrid 在客户端标出整排换行
+    await expect(page.locator('#charts [data-slot="kpi-grid"]').first()).toHaveAttribute(
+      'data-kpi-stack',
+      { timeout: 30_000 },
+    )
+    // 第二张图（收入）：页面上第一次点按，触屏抬手的「离开」早于聚焦，不能清掉点中的那一天
+    const plot = page.locator('#charts [data-slot="chart-plot"]').nth(1)
+    const status = plot.getByRole('status')
+    await plot.scrollIntoViewIfNeeded()
+    await plot.tap({ position: { x: 4, y: 90 } })
+    await expect(status).not.toBeEmpty()
+    const tapped = await status.textContent()
+    await page.keyboard.press('Home')
+    await expect(status).toHaveText(tapped ?? '')
+    await page.keyboard.press('End')
+    await expect(status).not.toHaveText(tapped ?? '')
+  })
+})

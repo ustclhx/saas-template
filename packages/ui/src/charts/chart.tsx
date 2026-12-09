@@ -3,6 +3,7 @@ import {
   type PointerEvent,
   type ReactNode,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -51,8 +52,10 @@ const VIEW_W = 528
 const VIEW_H = 180
 /** 横轴最多显示的刻度数 */
 const MAX_TICKS = 5
-/** 堆叠时上一段顶端与下一段之间留出的缝隙（视框单位） */
+/** 堆叠时上一段顶端与下一段之间留出的缝隙（视框单位）；段太矮时缩到段高的一半 */
 const STACK_GAP = 2
+/** 非零柱段的最小高度（视框单位，约 2px）：比例悬殊时小值也看得见，如 100 次成功里的 1 次失败 */
+const MIN_SEGMENT = 2
 
 /** 系列序号 → 颜色（1 蓝、2 橙）与是否加斜纹（第 3 个起） */
 export function seriesTone(index: number): { readonly color: 1 | 2; readonly hatch: boolean } {
@@ -156,7 +159,7 @@ function HatchPatterns(props: { prefix: string; count: number }) {
 /** 一根柱子（或堆叠中的一段）的路径；round 时顶端两角圆 3 个单位 */
 function barPath(x: number, width: number, bottom: number, top: number, round: boolean): string {
   const height = bottom - top
-  if (height < 0.5) return ''
+  if (height <= 0) return ''
   const r = round ? Math.min(3, height, width / 2) : 0
   const f = (n: number) => n.toFixed(1)
   return `M${f(x)} ${f(bottom)}V${f(top + r)}Q${f(x)} ${f(top)} ${f(x + r)} ${f(top)}H${f(x + width - r)}Q${f(x + width)} ${f(top)} ${f(x + width)} ${f(top + r)}V${f(bottom)}Z`
@@ -176,15 +179,17 @@ export function stackedBarPaths(
     const x = i * slot + (slot - width) / 2
     const values = Array.from({ length: seriesCount }, (_, s) => Math.max(0, point.values[s] ?? 0))
     const topmost = values.findLastIndex((value) => value > 0)
-    let total = 0
-    let previousTop: number | null = null
+    let base = VIEW_H
+    let first = true
     values.forEach((value, s) => {
       if (value <= 0) return
-      total += value
-      const top = VIEW_H - (total / max) * VIEW_H
-      const bottom = previousTop === null ? VIEW_H : Math.max(previousTop - STACK_GAP, top)
-      paths[s] += barPath(x, width, bottom, top, s === topmost)
-      previousTop = top
+      const height = Math.max((value / max) * VIEW_H, MIN_SEGMENT)
+      const top = Math.max(0, base - height)
+      // 缝隙从本段底部让出，最多占本段高度的一半，非零段至少留下 1 个单位
+      const gap = first ? 0 : Math.min(STACK_GAP, (base - top) / 2)
+      paths[s] += barPath(x, width, base - gap, top, s === topmost)
+      base = top
+      first = false
     })
   })
   return paths
@@ -203,6 +208,14 @@ export function linePath(points: readonly ChartPoint[], seriesIndex: number, max
         `${i ? 'L' : 'M'}${(i * slot + slot / 2).toFixed(1)} ${lineY(point.values[seriesIndex] ?? 0, max).toFixed(1)}`,
     )
     .join('')
+}
+
+/** 提示框到坐标区左边的距离（px）：参考线右侧 8px；超出时翻到左侧；仍放不下时贴住坐标区一端 */
+export function tooltipLeft(guide: number, width: number, plotWidth: number): number {
+  const gap = 8
+  if (guide + gap + width <= plotWidth) return guide + gap
+  if (guide - gap - width >= 0) return guide - gap - width
+  return Math.max(0, plotWidth - width)
 }
 
 function DefaultTooltip(props: {
@@ -282,8 +295,16 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
   const paths = props.kind === 'bar' ? stackedBarPaths(points, series.length, max) : []
   const point = shown === null ? null : points[shown]
   const x = shown === null ? 0 : centerOf(shown)
-  // 提示框放在参考线右侧；靠右时翻到左侧，避免超出卡片
-  const flip = x > 60
+  const tooltipRef = useRef<HTMLDivElement>(null)
+  // 提示框按实际宽度定位：先放参考线右侧，放不下翻到左侧，两边都放不下时贴着坐标区一端；
+  // 最宽为坐标区宽度（charts.css），再长的文字换行，不撑出卡片与页面
+  // 不带依赖：选中的点或提示内容变化后都要重新量
+  useLayoutEffect(() => {
+    const tooltip = tooltipRef.current
+    const plot = plotRef.current
+    if (!tooltip || !plot || shown === null) return
+    tooltip.style.left = `${tooltipLeft((x / 100) * plot.clientWidth, tooltip.offsetWidth, plot.clientWidth)}px`
+  })
   const ticks = tickIndexes(points.length)
 
   return (
@@ -309,13 +330,20 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
             className="sc-plot"
             data-slot="chart-plot"
             onKeyDown={onKeyDown}
+            // 键盘聚焦默认选最后一点；触屏点按与鼠标按下先在 onPointerDown 按坐标选点，聚焦时保留
             onFocus={() => setActive((current) => current ?? points.length - 1)}
+            onPointerDown={(event) => {
+              if (!empty) setActive(indexAt(event))
+            }}
             onBlur={() => setActive(null)}
             onPointerMove={(event) => {
               if (!empty) setActive(indexAt(event))
             }}
-            onPointerLeave={() => {
-              if (document.activeElement !== plotRef.current) setActive(null)
+            onPointerLeave={(event) => {
+              // 触屏抬手后也会触发离开（早于点按带来的聚焦）：触屏的提示保留到失焦
+              if (event.pointerType !== 'touch' && document.activeElement !== plotRef.current) {
+                setActive(null)
+              }
             }}
           >
             <svg
@@ -359,6 +387,22 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
                         />
                       ))}
             </svg>
+            {/* 双线图只有一个点时连不成线：直接画出各系列的点 */}
+            {props.kind === 'line' && points.length === 1 && !empty && !point
+              ? series.map((_, index) => (
+                  <div
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 系列顺序固定
+                    key={index}
+                    aria-hidden="true"
+                    data-slot="chart-single-dot"
+                    className={`sc-dot sc-fill-${seriesTone(index).color}`}
+                    style={{
+                      left: `${centerOf(0)}%`,
+                      top: `${(lineY(points[0]?.values[index] ?? 0, max) / VIEW_H) * 100}%`,
+                    }}
+                  />
+                ))
+              : null}
             {point ? (
               <>
                 <div aria-hidden="true" className="sc-guide" style={{ left: `${x}%` }} />
@@ -379,17 +423,7 @@ function Chart(props: ChartProps & { readonly kind: 'bar' | 'line' }) {
               </>
             ) : null}
             {/* 提示框同时是读屏的播报区：键盘移动时读出日期与数值 */}
-            <div
-              role="status"
-              className={point ? 'sc-tooltip' : 'sc-sr-only'}
-              style={
-                point
-                  ? flip
-                    ? { right: `calc(${100 - x}% + 8px)` }
-                    : { left: `calc(${x}% + 8px)` }
-                  : undefined
-              }
-            >
+            <div ref={tooltipRef} role="status" className={point ? 'sc-tooltip' : 'sc-sr-only'}>
               {point ? (
                 <>
                   <div className="sc-muted">{point.title}</div>

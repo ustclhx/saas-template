@@ -124,8 +124,21 @@ const NATIVE_FONT_SIZE = /^!?text-(?:xs|sm|base|lg|xl|[2-9]xl)(?:\/[^\s!]+)?!?$/
 const GLOBALS_CSS = 'packages/ui/src/styles/globals.css'
 const TYPE_SCALE_DOC = 'docs/design-system.md §3.2'
 
-// 图表色 token 只在 packages/ui/src/charts 中使用（不在扫描范围）；页面与插件里出现即报错，含 var()、变量简写与样式常量
+// 图表色 token 只在 packages/ui/src/charts 中使用（不在扫描范围）；页面与插件里出现即报错，含 var()、变量简写与样式常量。
+// 除 .tsx 外，同一范围的样式表（含品牌层 brand.css 覆盖图表色）与 .ts 常量也逐行检查（chartTokenFindings）。
 const CHART_TOKEN = /--chart-[\w-]*/g
+
+/** 样式表与 .ts 文件里的图表色：逐行找出 --chart-*，位置与 .tsx 扫描的结果同一格式 */
+export function chartTokenFindings(text) {
+  return text.split('\n').flatMap((line, index) =>
+    [...line.matchAll(CHART_TOKEN)].map((match) => ({
+      rule: 'chart-token',
+      value: match[0],
+      line: index + 1,
+      column: match.index + 1,
+    })),
+  )
+}
 
 // 去掉变体前缀（md:、hover:、max-sm:、@chat-message:、[&:hover]:、supports-(--x): 等），方括号与圆括号内的冒号不算分隔。
 function utilityOf(token) {
@@ -181,18 +194,16 @@ export function ruleMessage(rule, { value, root = ROOT, uiPackage = '共享组�
   return `${message}：${SPACING_SCALE.join('、')}；${step} 不在阶梯内，按语境改用相邻档 ${near}（docs/design-system.md §3.4「档位外的数值怎么换」）`
 }
 
-function sourceFiles(dir) {
+/** 目录下要检查的文件：默认 .tsx；styleAndTs 时为 .ts（不含 .d.ts）与 .css。测试与生成文件都不算 */
+function sourceFiles(dir, styleAndTs = false) {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) {
-      return EXCLUDED_DIRS.has(entry.name) ? [] : sourceFiles(path)
+      return EXCLUDED_DIRS.has(entry.name) ? [] : sourceFiles(path, styleAndTs)
     }
-    return entry.isFile() &&
-      entry.name.endsWith('.tsx') &&
-      !/\.(?:test|spec|gen|generated)\.tsx$/.test(entry.name)
-      ? [path]
-      : []
+    if (!entry.isFile() || /\.(?:test|spec|gen|generated)\.[a-z]+$/.test(entry.name)) return []
+    return (styleAndTs ? /(?<!\.d)\.ts$|\.css$/ : /\.tsx$/).test(entry.name) ? [path] : []
   })
 }
 
@@ -485,7 +496,8 @@ function baselineViolations(baseline, entries) {
   return violations
 }
 
-function scannedFiles(root) {
+/** 检查范围内的文件；styleAndTs 时取同一范围的 .ts 与 .css（只查图表色） */
+function scannedFiles(root, styleAndTs = false) {
   const files = []
   for (const parent of ['apps', 'plugins']) {
     const dir = join(root, parent)
@@ -494,11 +506,11 @@ function scannedFiles(root) {
       if (!entry.isDirectory()) continue
       // 插件页面属于模板 UI，路由目录与 src 一起受同一套规范约束。
       for (const sub of parent === 'apps' ? ['src'] : ['src', 'routes']) {
-        files.push(...sourceFiles(join(dir, entry.name, sub)))
+        files.push(...sourceFiles(join(dir, entry.name, sub), styleAndTs))
       }
     }
   }
-  files.push(...sourceFiles(join(root, 'packages/ui/src/project')))
+  files.push(...sourceFiles(join(root, 'packages/ui/src/project'), styleAndTs))
   return files
 }
 
@@ -533,10 +545,16 @@ function evaluate(root) {
   const local = readAllowList(root, LOCAL_LIST, true)
   const allowances = [...template.entries, ...local.entries]
   const files = scannedFiles(root)
-  const findings = scanSources(
-    Object.fromEntries(files.map((file) => [file, readFileSync(file, 'utf8')])),
-    declaredTokens(root),
-  ).map((finding) => ({ ...finding, file: relative(root, finding.file).split(sep).join('/') }))
+  const styleAndTs = scannedFiles(root, true)
+  const findings = [
+    ...scanSources(
+      Object.fromEntries(files.map((file) => [file, readFileSync(file, 'utf8')])),
+      declaredTokens(root),
+    ),
+    ...styleAndTs.flatMap((file) =>
+      chartTokenFindings(readFileSync(file, 'utf8')).map((finding) => ({ ...finding, file })),
+    ),
+  ].map((finding) => ({ ...finding, file: relative(root, finding.file).split(sep).join('/') }))
   const unmatched = findings.filter((finding) => {
     const allowance = allowances.find(
       ({ file, entry, remaining }) =>

@@ -25,6 +25,11 @@
       "file": "packages/ui/test/charts.test.tsx",
       "text": "Home",
       "reason": "键盘按键名（KeyboardEvent.key），测试图表的 Home 键，不是界面文字"
+    },
+    {
+      "file": "apps/web/e2e/ui-preview.spec.ts",
+      "text": "Home",
+      "reason": "键盘按键名（page.keyboard.press），测试图表的 Home 键，不是界面文字"
     }
   ]
 }
