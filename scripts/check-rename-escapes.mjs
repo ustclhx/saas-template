@@ -1,30 +1,29 @@
-// 生成器（create-project.mjs）按原文改写包 scope 及其前缀：`@<scope>/`、`<scope>-`、`<scope>_`、`<SCOPE>_`。
-// 带反斜杠转义的写法（正则里的 `@<scope>\/`、SQL LIKE 里的 `<scope>\_`）不是原文，生成器不改，
+// 生成器（create-project.mjs）按原文改写包 scope 及其前缀（规则见 scripts/lib/scope-prefixes.mjs）。
+// 带反斜杠转义的写法（正则里转义斜杠、SQL LIKE 里转义下划线）不是原文，生成器不改，
 // 新项目里它们仍指向模板的旧名，而旁边的字符串已改成新名：测试断言对不上、打包与清理规则匹配不到新包名。
 // scope 从 packages/shared 的包名读取，衍生项目里检查的就是它自己的新 scope。
+// 与生成器一样只看仓库内的普通文本文件：符号链接不跟随（生成器也不复制链接），二进制文件跳过。
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMain } from './lib/is-main.mjs'
+import { scopePrefixes } from './lib/scope-prefixes.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 export const MESSAGE =
   '生成器只改写原文的包 scope，带反斜杠转义的写法不会改名，新项目里会继续指向旧 scope。' +
-  "正则改用 new RegExp('^@scope/') 这类字符串写法或直接比较字符串，SQL 的 LIKE 改用 ~ '^scope_' 等不需要转义的写法"
+  "正则改用由含原文 scope 的字符串变量拼出的 new RegExp，或直接比较字符串；SQL 的 LIKE 改用 ~ '^scope_' 等不需要转义的写法"
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** 由 scope（不含 @）拼出四种改名前缀被反斜杠转义后的匹配式。 */
+/** 由 scope（不含 @）拼出各改名前缀被反斜杠转义后的匹配式。 */
 export function escapedScopePattern(scope) {
-  const forms = [
-    [`@${scope}`, '/'],
-    [scope, '-'],
-    [scope, '_'],
-    [scope.toUpperCase(), '_'],
-  ]
   return new RegExp(
-    forms.map(([head, sep]) => `${escapeRegExp(head)}\\\\+${escapeRegExp(sep)}`).join('|'),
+    scopePrefixes(scope)
+      .map(([head, separator]) => `${escapeRegExp(head)}\\\\+${escapeRegExp(separator)}`)
+      .join('|'),
   )
 }
 
@@ -39,29 +38,35 @@ export function findEscapes(files, scope) {
   return found
 }
 
-function repoFiles() {
-  return execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
+/** 仓库内的普通文本文件：已删除、符号链接、目录（子模块）与二进制文件都不读。 */
+export function readRepoFiles(root, paths) {
+  const files = []
+  for (const path of paths) {
+    const full = join(root, path)
+    let stat
+    try {
+      stat = lstatSync(full)
+    } catch (error) {
+      if (error.code === 'ENOENT') continue
+      throw error
+    }
+    if (!stat.isFile()) continue
+    const content = readFileSync(full)
+    if (!content.includes(0)) files.push([path, content.toString()])
+  }
+  return files
+}
+
+if (isMain(import.meta.url)) {
+  const name = JSON.parse(readFileSync(join(ROOT, 'packages/shared/package.json'), 'utf8')).name
+  const scope = name.split('/')[0].slice(1)
+  const paths = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
     cwd: ROOT,
     encoding: 'utf8',
   })
     .split('\0')
     .filter(Boolean)
-}
-
-if (isMain(import.meta.url)) {
-  const name = JSON.parse(readFileSync(`${ROOT}packages/shared/package.json`, 'utf8')).name
-  const scope = name.split('/')[0].slice(1)
-  const files = []
-  for (const path of repoFiles()) {
-    let content
-    try {
-      content = readFileSync(`${ROOT}${path}`)
-    } catch (error) {
-      if (error.code === 'ENOENT') continue
-      throw error
-    }
-    if (!content.includes(0)) files.push([path, content.toString()])
-  }
+  const files = readRepoFiles(ROOT, paths)
   const found = findEscapes(files, scope)
   if (found.length) {
     console.error(`${MESSAGE}\n${found.join('\n')}`)

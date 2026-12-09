@@ -484,51 +484,53 @@ test('an open chart tooltip stays inside the page when the window shrinks', asyn
   ).toBe(true)
   await page.waitForTimeout(200)
   const opened = await status.textContent()
-  // 每一帧画完后记下页面宽度与提示框上是否有过渡，持续 500ms。
-  // 只算真正画出来的帧：采样在帧后的任务里读，窗口可能恰好在这一帧画完到读数之间缩小，
-  // 这时强制排版读到的是尚未经过下一帧 ResizeObserver 重新定位、也从未画到屏幕上的状态，
-  // 所以本帧开始（requestAnimationFrame）与读数时的窗口宽度必须相同
+  // 逐帧记下即将画到屏幕上的页面宽度与提示框上是否有过渡，从缩窗前一直记到读取为止。
+  // 读数放在采样用 ResizeObserver 的回调里：每帧在 requestAnimationFrame 里重新 observe，
+  // 回调落在同一次渲染更新的布局之后、绘制之前，并排在组件先建的观察器（提示开着时建）之后，
+  // 读到的就是这一帧真正要画的布局——组件晚一帧或之后任何时候把提示框放回撑宽的位置都会被记到；
+  // 窗口缩小是独立任务，不会插进这一步，不会把从没画出来的中间状态算进去
   await status.evaluate((tooltip) => {
-    const samples: {
-      frameViewport: number
-      viewport: number
-      width: number
-      transitioning: boolean
-    }[] = []
-    Object.assign(window, { chartResizeSamples: samples })
-    const until = performance.now() + 500
-    const sample = () => {
-      const frameViewport = window.innerWidth
-      setTimeout(() => {
-        samples.push({
-          frameViewport,
-          viewport: window.innerWidth,
-          width: document.documentElement.scrollWidth,
-          transitioning: tooltip.getAnimations().some((a) => a instanceof CSSTransition),
-        })
-        if (performance.now() < until) requestAnimationFrame(sample)
+    const samples: { viewport: number; width: number; transitioning: boolean }[] = []
+    const state = { samples, stopped: false }
+    Object.assign(window, { chartResizeSamples: state })
+    const root = document.documentElement
+    const probe = new ResizeObserver(() => {
+      samples.push({
+        viewport: window.innerWidth,
+        width: root.scrollWidth,
+        transitioning: tooltip.getAnimations().some((a) => a instanceof CSSTransition),
       })
+    })
+    const frame = () => {
+      if (state.stopped) return probe.disconnect()
+      probe.unobserve(root)
+      probe.observe(root)
+      requestAnimationFrame(frame)
     }
-    requestAnimationFrame(sample)
+    requestAnimationFrame(frame)
   })
+  // 先确认缩窗前已采到帧，再缩窗
+  await page.waitForFunction(
+    () =>
+      (window as unknown as { chartResizeSamples: { samples: unknown[] } }).chartResizeSamples
+        .samples.length > 2,
+  )
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(700)
-  const samples = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          chartResizeSamples: {
-            frameViewport: number
-            viewport: number
-            width: number
-            transitioning: boolean
-          }[]
+  const samples = await page.evaluate(() => {
+    const state = (
+      window as unknown as {
+        chartResizeSamples: {
+          samples: { viewport: number; width: number; transitioning: boolean }[]
+          stopped: boolean
         }
-      ).chartResizeSamples,
-  )
-  const afterResize = samples.filter(
-    ({ frameViewport, viewport }) => frameViewport === 390 && viewport === 390,
-  )
+      }
+    ).chartResizeSamples
+    state.stopped = true
+    return state.samples
+  })
+  expect(samples.filter(({ viewport }) => viewport === 1000).length).toBeGreaterThan(0)
+  const afterResize = samples.filter(({ viewport }) => viewport === 390)
   expect(afterResize.length).toBeGreaterThan(5)
   expect(afterResize.map(({ width }) => width).filter((width) => width > 390)).toEqual([])
   expect(afterResize.some(({ transitioning }) => transitioning)).toBe(false)

@@ -35,6 +35,11 @@ const serviceInputMaps = {
   },
 }
 
+// 工作区包的裸导入（只匹配开头，不匹配 node_modules 下的绝对路径）。由原文 scope 字符串拼出：
+// 生成器按原文改写包 scope，正则字面量里的转义写法不会改名（check-rename-escapes 守着）。
+const workspaceScope = '@saas/'
+const workspaceImport = new RegExp(`^${workspaceScope}`)
+
 export default defineConfig({
   // Node 构建不读取部署 dotenv 或数据库，生产校验只在直接启动产物时执行。
   envDir: false,
@@ -63,8 +68,7 @@ export default defineConfig({
       // 默认 sourcemapMinify 会删除 sourcesContent，并清空来源全在 node_modules（含上述中间产物）的 mappings。
       experimental: { asyncContext: true, sourcemapMinify: false },
       // workspace 源码必须编译，第三方/原生依赖由 Nitro trace 到独立产物。
-      // 写成字符串：生成器按原文改写包 scope，正则里的转义写法不会改名（check-rename-escapes 守着）。
-      noExternals: ['@saas/'],
+      noExternals: [workspaceImport],
       // B 的 barrel 导出尚未装配，保留外置边界并移除未使用的引擎导入。
       rolldownConfig: {
         plugins: [serviceInputMaps],
