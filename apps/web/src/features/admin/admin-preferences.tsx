@@ -33,15 +33,7 @@ export function AdminLanguageMenu() {
   }
 
   return (
-    <div className="inline-flex w-fit rounded-md bg-background px-3 py-1.5 text-body shadow-xs">
-      <LanguageMenu
-        label={m.admin_language()}
-        items={items}
-        disabled={!ready}
-        className="w-full"
-        onItemClick={select}
-      />
-    </div>
+    <LanguageMenu label={m.admin_language()} items={items} disabled={!ready} onItemClick={select} />
   )
 }
 

@@ -187,3 +187,69 @@ test('复用插件配置校验，拒绝缺少的依赖和非法部署目标', as
     ],
   })
 })
+
+test('后台菜单写 0.x 旧分组、未声明的栏目或与核心同名的新栏目时报出改法（admin-charts-console 决策 6）', async (t) => {
+  const manifest = { ...sample, entries: { web: 'src/web.ts' } }
+  const { write, check } = fixture(t, { manifests: [manifest] })
+  write(
+    'plugins/sample/src/web.ts',
+    `export default {
+  adminSections: [{ id: 'developer', label: 'x', order: 85 }, { id: 'reports', label: 'x', order: 45 }],
+  adminNav: [
+    { section: 'operations', to: '/admin/sample', label: 'x' },
+    { section: 'reports', to: '/admin/sample/reports', label: 'x' },
+    { section: 'unknown', to: '/admin/sample/other', label: 'x' },
+  ],
+}
+`,
+  )
+  const problems = await check()
+  assert.equal(problems.length, 3)
+  assert.match(problems[0], /与核心栏目同名的「developer」/)
+  assert.match(problems[1], /旧分组，改为 section: developer（开发与对接）或 audit/)
+  assert.match(problems[2], /不存在的栏目「unknown」.*adminSections/)
+})
+
+test('后台菜单栏目写成变量时要求字面量', async (t) => {
+  const manifest = { ...sample, entries: { web: 'src/web.ts' } }
+  const { write, check } = fixture(t, { manifests: [manifest] })
+  write(
+    'plugins/sample/src/web.ts',
+    `const s = 'users'\nexport default { adminNav: [{ section: s, to: '/admin/sample', label: 'x' }] }\n`,
+  )
+  assert.deepEqual(await check(), [
+    'plugins/sample/src/web.ts: adminNav.section 须写字符串字面量，插件检查才能核对栏目',
+  ])
+})
+
+test('插件登记的 matches 与核心页面、其他插件菜单冲突时写明插件、别名与冲突对象', async (t) => {
+  const other = { ...sample, id: 'other', entries: { web: 'src/web.ts' } }
+  const manifest = { ...sample, entries: { web: 'src/web.ts' } }
+  const { write, check } = fixture(t, {
+    manifests: [manifest, other],
+    plugins: { sample: {}, other: {} },
+  })
+  write('apps/web/src/routes/admin/models.tsx', '')
+  write('apps/web/src/routes/admin/billing/index.tsx', '')
+  write(
+    'plugins/other/src/web.ts',
+    `export default { adminNav: [{ section: 'developer', to: '/admin/confirm', label: 'x' }] }\n`,
+  )
+  write(
+    'plugins/sample/src/web.ts',
+    `export default {
+  adminNav: [
+    { section: 'users', to: '/admin/sample', label: 'x', matches: ['/admin/models', '/admin/billing', '/admin/confirm', '/admin/sample-detail'] },
+  ],
+}
+`,
+  )
+  const problems = await check()
+  assert.equal(problems.length, 3)
+  assert.match(
+    problems[0],
+    /插件 sample 的后台菜单 \/admin\/sample 登记的 matches「\/admin\/models」与核心后台地址 \/admin\/models冲突/,
+  )
+  assert.match(problems[1], /「\/admin\/billing」与核心后台地址 \/admin\/billing冲突/)
+  assert.match(problems[2], /「\/admin\/confirm」与插件 other 的后台菜单 \/admin\/confirm冲突/)
+})

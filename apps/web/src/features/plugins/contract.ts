@@ -6,24 +6,69 @@
 import type { AgentToolContext, AgentToolContribution } from '@saas/ai'
 import type { Database } from '@saas/db'
 import type { RateLimiter } from '@saas/platform'
+import type { m as adminMessages } from '../../paraglide-admin/messages.js'
 import type { FileRoutesByTo } from '../../routeTree.gen.ts'
 import type { WebAiRuntime } from '../../server/runtime.ts'
 import type { ToolRenderer } from '../ai/tool-renderers.ts'
 import type { AppNavGroupId, AppNavItem } from '../app-shell/nav.ts'
 
-export type AdminNavGroupId = 'people' | 'billing' | 'ai' | 'operations'
+type AdminMessages = typeof adminMessages
 
-/** 后台菜单条目：追加到已有分组末尾，按 order 排序（默认 100） */
+/**
+ * 后台文案键（paraglide-admin 的文案函数名），只收不带参数的文案：菜单名、栏目名与待处理名称都按键直接取字。
+ * 只导入类型：插件 web 入口会进公开页的脚本，不能带上后台文案。
+ */
+export type AdminMessageKey = {
+  [K in keyof AdminMessages]: AdminMessages[K] extends (inputs?: Record<string, never>) => string
+    ? K
+    : never
+}[keyof AdminMessages]
+
+/** 核心后台栏目（概况只有一页，不接插件菜单）；完整清单与核对规则见 @saas/config/admin-sections */
+export type AdminSectionId = 'users' | 'orders' | 'models' | 'settings' | 'audit' | 'developer'
+
+/**
+ * 插件新建的后台栏目登记表。声明 adminSections 的插件在 web.ts 里增补键，菜单才能写这个栏目：
+ * `declare module '@web/features/plugins/contract.ts' { interface AdminPluginSections { review: true } }`
+ * 与核心栏目同名的键不生效（类型上被排除，scripts/check-plugins.mjs 报错）。
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: 由插件的 declare module 增补键
+export interface AdminPluginSections {}
+export type AdminPluginSectionId = Exclude<
+  Extract<keyof AdminPluginSections, string>,
+  AdminSectionId | 'overview'
+>
+
+/**
+ * 后台菜单条目：显示为所在栏目的页内标签，按 order 排序（默认 100）。
+ * 0.x 的 `group`（people / billing / ai / operations）已删除，`section` 只收核心栏目与已登记的插件栏目，
+ * 写旧分组名时类型检查报错，scripts/check-plugins.mjs 报出对应新栏目：
+ * people → users、billing → orders、ai → models、operations → developer 或 audit（docs/plugins.md）。
+ */
 export interface AdminNavEntry {
-  group: AdminNavGroupId
+  section: AdminSectionId | AdminPluginSectionId
   to: Extract<keyof FileRoutesByTo, `/admin/${string}`>
   /** 列表页从第一页开始时传 `{ offset: 0 }` */
   search?: Record<string, unknown>
-  /** 按请求语言取文案 */
-  label: () => string
+  /** 不在 to 之下、但属于这个标签的页面路径前缀（如详情页），打开时栏目与标签照样高亮 */
+  matches?: readonly `/admin/${string}`[]
+  /** 后台文案键：由服务端按后台语言取文字，插件 web 入口不导入后台文案 */
+  label: AdminMessageKey
   order?: number
-  /** 导航项上的待处理数量（如待确认操作）；后台布局加载时读取，失败或为 0 时不显示 */
+  /** 标签与栏目上的待处理数量（如待确认操作）；后台布局加载时读取，失败或为 0 时不显示 */
   count?: () => Promise<number>
+  /** 旧分组字段，已删除：类型检查在这里报错，提示改用 section */
+  group?: never
+}
+
+/** 插件新增的后台栏目；栏目里的标签由 adminNav 中 section 等于该 id 的条目组成，没有条目时栏目不显示 */
+export interface AdminSectionDecl {
+  /** 先在 AdminPluginSections 登记；不能与核心栏目或其他插件的栏目同名 */
+  id: AdminPluginSectionId
+  /** 后台文案键 */
+  label: AdminMessageKey
+  /** 侧栏位置：概况 10、用户 20、订单与退款 30、模型 50、设置 60、操作记录 70、开发者 80 */
+  order: number
 }
 
 /**
@@ -33,7 +78,10 @@ export interface AdminNavEntry {
 export interface AdminPendingDecl {
   /** 稳定标识，总控台按它跨站相加 */
   id: string
-  label: () => string
+  /** 后台文案键：概况页与 MCP 在服务端按后台语言取文字 */
+  label: AdminMessageKey
+  /** 在「待处理」一排的位置：退款待审 10、投诉待处理 20、作品待审核 30、待本人确认 40 */
+  order: number
   to: AdminNavEntry['to']
   search?: Record<string, unknown>
   /** 功能在当前配置下不可用时返回 false，该项不出现 */
@@ -46,6 +94,7 @@ export interface WebPluginModule {
   /** 应用区侧边栏条目；顶部布局（ui.appLayout: 'topbar'）也会渲染这些条目 */
   appNav?: readonly { group: AppNavGroupId; items: readonly AppNavItem[] }[]
   adminNav?: readonly AdminNavEntry[]
+  adminSections?: readonly AdminSectionDecl[]
   adminPending?: readonly AdminPendingDecl[]
   /** 对话中工具调用卡片的显示名与详情，键为工具名；项目在 message-parts.project.tsx 中可覆盖 */
   toolRenderers?: Readonly<Record<string, ToolRenderer>>

@@ -2,7 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@saas/ui'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { ADMIN_COPY } from '../../features/admin/copy.ts'
 import { getAdminMetrics } from '../../features/admin/metrics.functions.ts'
-import { getAdminNavGroups } from '../../features/admin/nav.ts'
+import { getAdminSections } from '../../features/admin/nav.ts'
 import { AdminPage, AdminSection } from '../../features/admin/ui.tsx'
 
 export const Route = createFileRoute('/admin/')({
@@ -22,7 +22,8 @@ const percent = (value: number | null) => (value === null ? '—' : `${(value * 
 
 function AdminOverview() {
   const { metrics } = Route.useLoaderData()
-  const groups = getAdminNavGroups().filter((group) => group.label)
+  const { admin } = Route.useRouteContext()
+  const groups = getAdminSections(admin.navLabels).filter((section) => section.id !== 'overview')
   return (
     <AdminPage title={copy.heading}>
       {metrics ? (
@@ -61,7 +62,7 @@ function AdminOverview() {
               </CardHeader>
               <CardContent className="px-4">
                 <ul className="grid gap-1 text-body">
-                  {group.items.map(({ label, ...link }) => (
+                  {group.tabs.map(({ label, matches: _matches, ...link }) => (
                     <li key={link.to}>
                       <Link {...link} className="underline-offset-4 hover:underline">
                         {label}

@@ -83,7 +83,7 @@ interface AdminDashboard {
 
 语言解析（请求中间件，对 `/admin/*` 以及来自后台页面的服务端调用）：cookie `admin_locale` → `Accept-Language` 按权重取第一个 en 或 zh*（zh 任何变体 → zh；权重为 0 的跳过）→ en。只在服务端解析（`features/admin/admin-locale.ts`），结果随后台布局的管理员信息交给浏览器，浏览器不自行推断；只有管理员在后台语言切换中主动选择时才写 cookie，首次打开不写，不改 `user.locale`。服务端首屏按后台语言输出 `<html lang>`。后台响应 `Cache-Control: private, no-store` 并 `Vary: Cookie, Accept-Language`。
 
-守卫：新增 `scripts/check-admin-copy.mjs`（接入 `pnpm check`）：`routes/admin/**`、`features/admin/**`、插件后台页面只许导入 `paraglide-admin`；公开工程的 messages 里不许出现 `admin_` 前缀的键；导入按语法树解析，公开入口（站点路由、根布局、客户端入口）沿 import 走到引用后台文案的模块也报错，第 5 批前的临时例外（插件 `web.ts` 菜单名）单独登记。e2e 站点文字用 `message('<键>')`，后台文字用 `adminMessage('<键>')`（缺省英文），不按前缀猜工程。插件后台文案目录固定为 `messages-admin`。
+守卫：新增 `scripts/check-admin-copy.mjs`（接入 `pnpm check`）：`routes/admin/**`、`features/admin/**`、插件后台页面只许导入 `paraglide-admin`；公开工程的 messages 里不许出现 `admin_` 前缀的键；导入按语法树解析，公开入口（站点路由、根布局、客户端入口）沿 import 走到引用后台文案的模块也报错（第 5 批起没有例外：插件 `web.ts` 的菜单名按文案键登记）；后台路由的 `head` 不直接调用后台文案，标题在 `beforeLoad` 里经 `import()` 取。构建后 `check-home-bundle` 按 sourcemap 检查首页水合脚本里没有后台文案。e2e 站点文字用 `message('<键>')`，后台文字用 `adminMessage('<键>')`（缺省英文），不按前缀猜工程。插件后台文案目录固定为 `messages-admin`。
 
 备选：把 zh 编进公开工程、只在路由层区分（Gemini 稿）。不选：每个文案函数都会带上 zh，公开页包体变大（玄学首页 JS 余量约 300 字节），而且路由、预渲染、站点地图、邮件语言校验都要分两套语言列表。
 
@@ -102,21 +102,27 @@ interface AdminDashboard {
 | 操作记录 | `/admin/audit` |
 | 开发者 | Webhook 事件 `/admin/billing/webhooks`、API 令牌 `/admin/api-tokens`、待本人确认 `/admin/confirmations` |
 
-只有 `/admin/metrics` 跳到 `/admin`。页内标签条是一个共享组件 `AdminSectionTabs`，由布局按当前路径找到栏目后渲染，页面自己不写。栏目全部标签都关闭（如关计费）时栏目隐藏。侧栏栏目徽标显示该栏目下各标签 count 之和。手机（< md）：顶部 44px 菜单按钮打开左侧 `Sheet`，内含栏目、后台语言、深浅色、返回应用、登出；点链接关闭并把焦点还给按钮。
+只有 `/admin/metrics` 跳到 `/admin`。页内标签条是一个共享组件 `AdminSectionTabs`，由布局按当前路径找到栏目后渲染，页面自己不写。栏目全部标签都关闭（如关计费）时栏目隐藏。侧栏栏目徽标显示该栏目下各标签 count 之和。手机（< md）：吸顶顶栏右侧 44px 菜单按钮打开从右侧滑出的 `Sheet`，关闭按钮与菜单按钮同位置、同为 44px（同一处开、同一处关），内含栏目（触屏行高 44、间距 8）、后台语言、深浅色、返回应用、登出；点链接关闭并把焦点还给按钮。页内标签条放不下时横向滑动，能向右滑时右缘渐隐，打开页面时把选中标签滚进可见区。
 
 备选：合并成 `?tab=` 并重定向旧地址（Gemini 稿）。不选：要改 12 个路由和站内、总控台、MCP 返回里的链接，效果相同。
 
 ### 6. 插件契约
 
 ```ts
+// 只导入类型；只收不带参数的文案键（带参数的键按键取字会缺参数）
+type AdminMessageKey = NoInputKeys<typeof import('paraglide-admin/messages.js').m>
 type AdminSectionId = 'users' | 'orders' | 'models' | 'settings' | 'audit' | 'developer'
-interface AdminNavEntry { section: AdminSectionId | string; to; search?; label; order?; count? }
-interface AdminSectionDecl { id: string; label: () => string; to; order: number; count? }
-interface AdminPendingDecl { id: string; label: () => string; to; search?; count: () => Promise<number> }
+interface AdminPluginSections {} // 插件用 declare module 登记自建栏目 id
+type AdminPluginSectionId = Exclude<keyof AdminPluginSections, AdminSectionId | 'overview'>
+interface AdminNavEntry { section: AdminSectionId | AdminPluginSectionId; to; search?; matches?: `/admin/${string}`[]; label: AdminMessageKey; order?; count? }
+interface AdminSectionDecl { id: AdminPluginSectionId; label: AdminMessageKey; order: number }
+interface AdminPendingDecl { id: string; label: AdminMessageKey; order: number; to; search?; visible?: () => boolean; count: (db) => Promise<number> }
 interface WebPluginModule { adminNav?; adminSections?: readonly AdminSectionDecl[]; adminPending?: readonly AdminPendingDecl[]; ... }
 ```
 
-`group` 字段删除（**BREAKING**），类型检查直接报错；docs/plugins.md 写对照：people→users、billing→orders、ai→models、operations→developer 或 audit。studio 声明栏目 `review` 并提供待处理两项：作品待审核（pending + hidden，进待审核标签）、投诉待处理（有未处理举报的作品数，进被举报标签）。admin-mcp 把 API 令牌、待本人确认挂到 `developer`，并提供待处理「待本人确认」。
+菜单名写文案键而不是函数（第 5 批 5.4）：插件 `web.ts` 经 `plugins.gen.ts` 进公开页的脚本，导入后台文案会把它和后台语言运行时带进首页；浏览器端按键取字又要把全部后台文案打进后台包。所以由 `getAdminViewer` 在服务端按后台语言把键换成文字（`navLabels`），切换后台语言会整页刷新、随之重取。栏目入口是它的第一个标签，栏目徽标是各标签 `count` 之和，不另设 `to` 与 `count`。
+
+`group` 字段删除（**BREAKING**），`section` 只收核心栏目与已登记的插件栏目，写旧分组名时类型检查报错，`scripts/check-plugins.mjs`（与 web 扩展单测同一规则，`@saas/config/admin-sections`）报出对应新栏目；插件自建栏目不能与核心栏目或其他插件同名。`matches` 登记不在列表地址之下的详情页路径前缀，与核心后台页面、其他标签的地址或 matches 相同时插件检查与导航单测按插件原始登记报错（写明插件、别名与冲突对象），运行时该条不生效（同长时真实地址优先）。docs/plugins.md 写对照：people→users、billing→orders、ai→models、operations→developer 或 audit。studio 声明栏目 `review` 并提供待处理两项：作品待审核（pending + hidden，进待审核标签）、投诉待处理（有未处理举报的作品数，进被举报标签）。admin-mcp 把 API 令牌、待本人确认挂到 `developer`，并提供待处理「待本人确认」。
 
 ### 7. 图表组件不依赖 Tailwind
 

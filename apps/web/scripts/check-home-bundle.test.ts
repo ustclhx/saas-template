@@ -169,6 +169,28 @@ describe('首页包检查', () => {
     ])
   })
 
+  it('水合闭包中有分包的 sourcemap 含后台文案（paraglide-admin）时报出，懒加载分包不算', () => {
+    const root = fixture({
+      'index.html': '<script type="module" src="/assets/entry.js"></script>',
+      'assets/entry.js': 'import("./routes.js");',
+      'assets/routes.js': 'import"./copy.js";const lazy=()=>import("./admin.js");',
+      'assets/copy.js': 'export const a=1;',
+      'assets/copy.js.map': JSON.stringify({
+        sources: ['../../src/paraglide-admin/messages/admin_admin.js'],
+        mappings: '',
+      }),
+      'assets/admin.js': 'export const b=1;',
+      'assets/admin.js.map': JSON.stringify({
+        sources: ['../../src/paraglide-admin/runtime.js'],
+        mappings: '',
+      }),
+      'assets/routes.js.map': JSON.stringify({ sources: ['../../src/paraglide/runtime.js'] }),
+    })
+    expect(checkHomeBundle(root).hydrationViolations).toEqual([
+      { asset: '/assets/copy.js', marker: 'paraglide-admin' },
+    ])
+  })
+
   it('加载器内联脚本中的入口路径也计入首页闭包', () => {
     const root = fixture({
       'index.html':

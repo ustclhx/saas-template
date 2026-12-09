@@ -110,12 +110,10 @@
       "Confirm and run": 2,
       "Confirm it's you": 2,
       "Confirmation not found": 1,
-      "Confirmations": 1,
       "Credit balance": 1,
       "Done.": 1,
       "Email code": 2,
       "Partial amount (USD cents)": 2,
-      "Refund reviews": 1,
       "Review note": 1,
       "Send code": 1,
       "Sign out": 1,
@@ -292,14 +290,12 @@
       "Verification failed": 1
     },
     "apps/web/e2e/billing-actions.spec.ts": {
-      "Admin sections": 1,
       "Approve partial refund": 1,
       "Billing": 2,
       "Contact email": 1,
       "Partial amount (USD cents)": 1,
       "Payment": 1,
       "Reason": 1,
-      "Refund reviews": 1,
       "Resume subscription": 2,
       "Retry approved refund API": 2,
       "Review note": 1
@@ -673,7 +669,6 @@
       "Account menu: ": 1,
       "Add fallback model": 1,
       "Add mapping": 1,
-      "Admin sections": 1,
       "All chats": 1,
       "Approve": 1,
       "Billing period": 1,
@@ -689,7 +684,6 @@
       "Recent notifications": 1,
       "Remove mapping": 2,
       "Results": 2,
-      "Sign out": 1,
       "Sign up": 1,
       "Style presets": 1,
       "Task details": 1,
@@ -843,9 +837,6 @@
     "apps/web/src/node/share-card-renderer.test.tsx": {
       "Report": 1
     },
-    "apps/web/src/server/cloudflare/env.test.ts": {
-      "AI": 1
-    },
     "apps/web/src/server/cloudflare/security-entry.test.ts": {
       "Denied": 1
     },
@@ -854,11 +845,6 @@
     },
     "apps/web/src/server/sentry.test.ts": {
       "Denied": 1
-    },
-    "apps/web/test/admin-billing.test.ts": {
-      "一次性购买": 1,
-      "订阅": 1,
-      "退款审核": 1
     },
     "apps/web/test/admin-mcp.test.ts": {
       "Update model ": 1,
@@ -965,9 +951,6 @@
     },
     "packages/config/src/node.test.ts": {
       "Tool": 1
-    },
-    "packages/config/src/plugins.test.ts": {
-      "AI": 2
     },
     "packages/config/src/template.test.ts": {
       "Open": 2,
@@ -1311,7 +1294,6 @@
       "点击收起": 1,
       "空间设置": 2,
       "设置": 2,
-      "账单": 4,
       "项目": 1
     },
     "packages/ui/test/ssr.test.tsx": {
