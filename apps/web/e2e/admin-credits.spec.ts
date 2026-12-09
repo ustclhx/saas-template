@@ -66,7 +66,8 @@ test('管理员通过统一导航补发、收回指定批次，账务页保留�
       ['/admin/billing/purchases', 'One-time purchases'],
       ['/admin/billing/webhooks', 'Webhook events'],
     ] as const) {
-      await page.goto(`${path}?workspaceId=${workspace.id}`)
+      // 账务列表的筛选框是搜索框 q（admin-charts-console 1.4），填空间编号即按空间筛选
+      await page.goto(`${path}?q=${workspace.id}`)
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
       await expect(page.getByLabel('Workspace ID', { exact: true })).toHaveValue(workspace.id)
     }

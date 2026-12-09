@@ -19,6 +19,7 @@ import {
   adminParaglideOptions,
   findMissingMessages,
   formatMissingMessages,
+  i18nMessages,
   paraglideOptions,
   writeAdminInlangProject,
   writeInlangProject,
@@ -352,6 +353,58 @@ describe('后台单独的 Paraglide 工程（admin-charts-console 3.1）', () =>
       } finally {
         vi.unstubAllGlobals()
       }
+    } finally {
+      rmSync(webRoot, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('生成目录结构：dev 与类型生成每种语言一个模块，构建每条文案一个模块', () => {
+  it('经插件的 dev、类型生成（compile-messages 调用的 api.compile）、构建入口编译', async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), 'saas-i18n-structure-'))
+    try {
+      symlinkSync(
+        fileURLToPath(new URL('../node_modules', import.meta.url)),
+        join(webRoot, 'node_modules'),
+      )
+      for (const [dir, feature, key] of [
+        ['messages', 'common', 'common_save'],
+        ['messages-admin', 'admin', 'admin_title'],
+      ] as const)
+        for (const locale of ['en', 'zh']) {
+          mkdirSync(join(webRoot, dir, locale), { recursive: true })
+          writeFileSync(
+            join(webRoot, dir, locale, `${feature}.json`),
+            JSON.stringify({ [key]: `${locale} ${key}` }),
+          )
+        }
+      const plugin = i18nMessages({ i18n, appAreaPrefixes: [], root: webRoot })[1] as unknown as {
+        config: (config: object, env: { command: 'serve' | 'build'; mode: string }) => Promise<void>
+        buildStart: (this: { warn: (message: string) => void }) => Promise<void>
+        api: { compile: () => Promise<unknown> }
+      }
+      const files = (dir: string) => readdirSync(join(webRoot, dir, 'messages')).sort()
+      const perLocale = ['_index.js', 'en.js', 'zh.js']
+      const expectPerLocale = () => {
+        for (const dir of ['src/paraglide', 'src/paraglide-admin'])
+          expect(
+            files(dir).filter((file) => file.endsWith('.js')),
+            dir,
+          ).toEqual(perLocale)
+      }
+      // dev 启动：站点与后台都是每种语言一个模块
+      await plugin.config({}, { command: 'serve', mode: 'development' })
+      expectPerLocale()
+      // dev 运行时执行类型生成：结构不变
+      await plugin.api.compile()
+      expectPerLocale()
+      // 构建：后台在 buildStart 按逐条模块重新生成（站点由 Paraglide 插件在构建时生成，不在此调用）
+      await plugin.config({}, { command: 'build', mode: 'production' })
+      await plugin.buildStart.call({ warn: () => {} })
+      expect(files('src/paraglide-admin').filter((file) => file.endsWith('.js'))).toEqual([
+        '_index.js',
+        'admin_title.js',
+      ])
     } finally {
       rmSync(webRoot, { recursive: true, force: true })
     }
