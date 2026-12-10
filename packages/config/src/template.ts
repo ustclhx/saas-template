@@ -741,7 +741,13 @@ function isEmailDomain(value: unknown): value is string {
  * 内置的测试邮箱域名：RFC 2606 / 6761 保留的示例域名，真实用户收不到这些邮箱。不含 `.invalid`：
  * 删号后的邮箱改写为 `deleted+<id>@invalid`，不能因此被当成测试账号。
  */
-export const BUILTIN_TEST_EMAIL_DOMAINS = ['example.com', 'example.net', 'example.org', 'test', 'example'] as const
+export const BUILTIN_TEST_EMAIL_DOMAINS = [
+  'example.com',
+  'example.net',
+  'example.org',
+  'test',
+  'example',
+] as const
 
 /**
  * 邮箱是否属于测试域名：`@` 之后的域名（不区分大小写）等于或是内置示例域名、配置域名之一的子域。
@@ -750,7 +756,11 @@ export const BUILTIN_TEST_EMAIL_DOMAINS = ['example.com', 'example.net', 'exampl
 export function isTestAccountEmail(email: string, configured: readonly string[]): boolean {
   const at = email.lastIndexOf('@')
   if (at < 0) return false
-  const domain = email.slice(at + 1).trim().toLowerCase().replace(/\.$/, '')
+  const domain = email
+    .slice(at + 1)
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, '')
   return [...BUILTIN_TEST_EMAIL_DOMAINS, ...configured].some(
     (entry) => domain === entry || domain.endsWith(`.${entry}`),
   )

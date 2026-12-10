@@ -147,7 +147,9 @@ afterAll(async () => {
 const row = async (day: string) => (await sql`select * from metrics_daily where day=${day}`)[0]
 const ledgerAndOrders = async () =>
   (
-    await sql<{ n: number }[]>`select (select count(*) from credit_ledger where workspace_id in ${sql(allSpaces)})
+    await sql<
+      { n: number }[]
+    >`select (select count(*) from credit_ledger where workspace_id in ${sql(allSpaces)})
       + (select count(*) from payment where workspace_id in ${sql(allSpaces)})
       + (select count(*) from purchase where workspace_id in ${sql(allSpaces)}) as n`
   )[0]?.n
@@ -220,9 +222,7 @@ describe('归属与剔除', { timeout: 120_000 }, () => {
         ),
       )
       .groupBy(userAttribution.signupHost)
-    expect(perSite.reduce((total, site) => total + site.n, 0)).toBe(
-      (await row(REG))?.registrations,
-    )
+    expect(perSite.reduce((total, site) => total + site.n, 0)).toBe((await row(REG))?.registrations)
   })
 })
 

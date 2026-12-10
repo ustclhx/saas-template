@@ -1,4 +1,4 @@
-import { type SQL, sql as drizzleSql } from 'drizzle-orm'
+import { sql as drizzleSql, type SQL } from 'drizzle-orm'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 import type { Sql, TransactionSql } from 'postgres'
 import { user } from './schema/auth.ts'

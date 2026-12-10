@@ -135,7 +135,9 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
       select to_char(deleted_at at time zone 'UTC', 'YYYY-MM-DD'), -1 from counted
       where deleted_at >= ${from} and deleted_at < ${to}
     ) x group by 1`
-  const ledger = await sql<{ day: string; consumed: number; dailyCount: number; dailyCredits: number; granted: number }[]>`
+  const ledger = await sql<
+    { day: string; consumed: number; dailyCount: number; dailyCredits: number; granted: number }[]
+  >`
     with ${ctes}
     select to_char(l.created_at at time zone 'UTC', 'YYYY-MM-DD') as day,
       coalesce(-sum(l.delta) filter (where l.type = 'consume'), 0)::float8 as consumed,
