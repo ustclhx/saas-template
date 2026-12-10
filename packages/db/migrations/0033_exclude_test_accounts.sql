@@ -5,8 +5,7 @@
 SET lock_timeout = '5s';--> statement-breakpoint
 SET statement_timeout = '10s';--> statement-breakpoint
 -- template-widen: 一天的积分消耗与超额合计可能超过 32 位；旧代码读出时照样转成数字、写入的值在 32 位以内，汇总表很小，重写只占独占锁极短时间
--- squawk-ignore changing-column-type -- reason: 只把整数扩成 bigint，旧代码读写不受影响；metrics_daily 每天一行，重写很快
--- squawk-ignore prefer-bigint-over-int -- reason: snapshot_workspaces 与同表 total_workspaces 一致用 integer，空间数不会接近上限
+-- squawk-ignore changing-column-type, prefer-bigint-over-int -- reason: 只把整数扩成 bigint，旧代码读写不受影响，metrics_daily 每天一行、重写很快；snapshot_workspaces 与同表 total_workspaces 一致用 integer，空间数不会接近上限
 ALTER TABLE "metrics_daily" ALTER COLUMN "credits_consumed" SET DATA TYPE bigint, ALTER COLUMN "overage_absorbed" SET DATA TYPE bigint, ADD COLUMN "snapshot_workspaces" integer, ADD COLUMN "funnel_digest" text, ADD COLUMN "population_digest" text;--> statement-breakpoint
 -- 已有各天的空间数还没按新名单重算过，正是记付费空间那一刻的值
 UPDATE "metrics_daily" SET "snapshot_workspaces" = "total_workspaces";--> statement-breakpoint
