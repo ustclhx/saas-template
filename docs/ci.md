@@ -12,7 +12,7 @@
 - **触发时必须通过**：`Selfhost images`、`Selfhost disabled features`、`Selfhost deployment gates`。
   它们只在改到自建部署相关路径（见 §5）或打 `template-v*` 标签时运行，没有触发不阻塞合并，不设为分支保护的必需检查。
 - `PR description` 要在编辑说明时重跑，`Template release checks` 是生成器会删掉的模板专用文件，所以两者不并进 `ci.yml`；它们各约 1 分钟。
-  `Template release checks` 按与 CI `docs` 模式相同的规则判断，只改文档时跳过发版脚本测试、只做迁移与升级说明的校验，检查照常给出结果。
+  `Template release checks` 按与 CI `docs` 模式相同的规则判断，只改文档时跳过发版脚本测试、只做迁移、项目自有文件（与最近发布版本比，改了就失败）与升级说明的校验，检查照常给出结果。
 - 分支保护（或规则集）只需把 `CI result`、`Template release checks`（衍生项目不设）、`UI copy review recorded` 设为必需检查；仓库目前不设分支保护，协调者按上述规则判断「全绿」后合并，不等未触发或与本 PR 无关的检查。
 
 ## 2. CI 模式与合并前整套检查
