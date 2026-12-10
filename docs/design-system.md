@@ -1104,6 +1104,7 @@ PY
 普通用户看到的文字里，数据、积分与计费归属的那个单位（代码里的 workspace / organization）只叫「账户」，
 英文 account；不写「工作区」「工作空间」「空间」「workspace」。由 `pnpm check` 的
 `scripts/check-account-wording.mjs` 守着，词义不同或只给管理员看的文字登记在 `check-account-wording.allow.json`。
+博客与指南正文不在检查范围（这些词在文章里常有别的意思），由作者自己复核。
 代码命名、文案键名、网址、事件名、后台与 admin MCP 的文字不变。
 
 | 指什么 | 中文 | 英文 |
