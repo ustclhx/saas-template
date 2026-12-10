@@ -237,7 +237,7 @@ describe('readAdminDashboard', () => {
     }
   })
 
-  it('首条汇总以前、首个用户注册以后缺的天不当成上线前的 0：较上期（含付款人数）与漏斗都为缺值', async () => {
+  it('首条汇总以前、首个用户注册以后缺的天不当成上线前的 0：较上期（含付款人数、付费转化）为缺值，本期漏斗照常', async () => {
     const sql = createAdminTestDb('migrator').$client
     const early = newId()
     const gone = days.filter((day) => day <= '2003-06-16')
@@ -249,6 +249,9 @@ describe('readAdminDashboard', () => {
       expect(data.kpis.registrations.delta).toBeNull()
       expect(data.kpis.payingUsers.delta).toBeNull()
       expect(data.kpis.paidConversion.previous).toBeNull()
+      // 缺的只是上一段，本期每天都核实过
+      expect(data.kpis.paidConversion.value).not.toBeNull()
+      expect(data.funnel).toEqual({ registered: 7, activated: 7, paid: 1 })
     } finally {
       for (const day of gone) await insertDay(day)
       await sql`delete from "user" where id=${early}`
