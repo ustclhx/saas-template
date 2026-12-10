@@ -1,6 +1,7 @@
 import {
   countPayingUsersByBucket,
   type Database,
+  funnelCheckText,
   METRICS_VERSION,
   netPayers,
   paymentExcluded,
@@ -20,8 +21,6 @@ import { WORKSPACE_CLEANUP_CRON } from './workspace-cleanup.ts'
  */
 export const METRICS_DAILY_CRON = WORKSPACE_CLEANUP_CRON
 
-/** 每轮最多补算的历史天数（admin-charts-console 决策 2）；补满近 90 天即停 */
-export const METRICS_BACKFILL_CAP = 31
 /**
  * 每轮整段重算可重算列的最近 UTC 日数（含汇总日）：迟到的付款、退款与对账在这段内自然纠正，
  * 超过这段才到的事件不再回写（已知限制，见 design 决策 1）
@@ -29,6 +28,11 @@ export const METRICS_BACKFILL_CAP = 31
 export const METRICS_RECOMPUTE_DAYS = 35
 /** 历史补算覆盖的天数（含汇总日） */
 export const METRICS_WINDOW_DAYS = 90
+/**
+ * 每轮最多补算的历史天数：35 天以前的全部剩余天。一轮就补完，名单连续几晚都在变也不会有中间的天
+ * 一直轮不到（exclude-test-accounts-from-metrics 决策 4）
+ */
+export const METRICS_BACKFILL_CAP = METRICS_WINDOW_DAYS - METRICS_RECOMPUTE_DAYS
 /** 漏斗刷新的注册日天数：90 天及其上一段等长时间，概况比较上期付费转化时两段截止时间相同 */
 export const METRICS_FUNNEL_DAYS = 2 * METRICS_WINDOW_DAYS
 /** 每轮重算留存的注册周数；每个注册周算第 1–4 周 */
@@ -50,7 +54,8 @@ type Money = Record<string, number>
 
 /**
  * 可重算的日指标：除每月订阅收入与付费空间（运行时观察到的快照，无法回溯）外的全部列。
- * 重算与补历史只写这些列（exclude-test-accounts-from-metrics 决策 4）。
+ * 重算与补历史只写这些列；依赖会被清理的内容的几列只在行过期时重写，见 contentColumns
+ * （exclude-test-accounts-from-metrics 决策 4）。
  */
 export interface Flows {
   registrations: number
@@ -152,7 +157,7 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
   const overage = await sql<{ day: string; model: string; amount: number }[]>`
     with ${ctes}
     select to_char(h.updated_at at time zone 'UTC', 'YYYY-MM-DD') as day,
-      coalesce(m.model_key, 'unknown') as model, sum(h.overage_absorbed)::int as amount
+      coalesce(m.model_key, 'unknown') as model, sum(h.overage_absorbed)::float8 as amount
     from credit_hold h left join ai_message m on h.ref_type = 'ai_message' and m.id = h.ref_id
     where h.status = 'captured' and h.updated_at >= ${from} and h.updated_at < ${to}
       and h.overage_absorbed > 0 and h.user_id not in (select id from x_users)
@@ -313,6 +318,35 @@ const recomputableColumns = [
   'credits_granted',
 ] as const
 
+/**
+ * 依赖会被清理的内容（对话、消息、媒体任务）的列：删空间、删号后内容按保留期删除，再算只会变少。
+ * 行没过期（版本是当前版、名单没变）时保留原值，只在过期时重写；过期重写时已清理的内容补不回来，
+ * 是写进口径说明的已知限制。超额总数虽来自不删的预扣，也随「按模型」一起保留，两者才对得上。
+ */
+const contentColumns: readonly string[] = [
+  'overage_absorbed',
+  'overage_by_model',
+  'text_completed',
+  'text_failed',
+  'text_aborted',
+  'media_succeeded',
+  'media_failed',
+]
+
+/** 把 `next`（v 或 excluded）里的可重算列、版本与摘要写到已有行 `row` 的 SET 子句文本 */
+const recomputedSet = (row: string, next: string) =>
+  [
+    ...recomputableColumns.map((column) =>
+      contentColumns.includes(column)
+        ? `${column} = case when ${row}.metrics_version < ${METRICS_VERSION}
+            or ${row}.population_digest is distinct from ${next}.population_digest
+            then ${next}.${column} else ${row}.${column} end`
+        : `${column} = ${next}.${column}`,
+    ),
+    `metrics_version = ${METRICS_VERSION}`,
+    `population_digest = ${next}.population_digest`,
+  ].join(', ')
+
 /** 可重算列的写入值；jsonb 写成 JSON 文本，由调用方 ::text::jsonb 转换 */
 function flowColumns(value: Flows) {
   return {
@@ -337,6 +371,13 @@ function flowColumns(value: Flows) {
     credits_granted: value.creditsGranted,
   }
 }
+
+/**
+ * 旧版本任务写的行没有 snapshot_workspaces，它当时的空间数就是 total_workspaces：重算改掉之前先留下来，
+ * 付费转化才一直是同一次快照的两个数相除
+ */
+const keepSnapshotWorkspaces = (sql: Sql, row: string) =>
+  sql.unsafe(`snapshot_workspaces = coalesce(${row}.snapshot_workspaces, ${row}.total_workspaces),`)
 
 async function summarizeIn(
   sql: Sql,
@@ -367,13 +408,13 @@ async function summarizeIn(
   const digest = known?.digest ?? (await populationDigests(sql, day, day)).get(day) ?? null
   const values = flowColumns(flows)
   const [result] = await sql`
-    insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,
+    insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,snapshot_workspaces,
       mrr_by_currency,credits_consumed,daily_grant_count,daily_grant_credits,overage_absorbed,overage_by_model,
       text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,
       revenue_subscription,refunds_one_time,refunds_subscription,paying_users,credits_granted,
       metrics_version,population_digest,data_through,computed_at)
     values (${day},${values.registrations},${values.total_users},${values.total_workspaces},
-      ${new Set(paid.map((row) => row.workspace_id)).size},${JSON.stringify(mrr)}::text::jsonb,${values.credits_consumed},
+      ${new Set(paid.map((row) => row.workspace_id)).size},${snapshot ? values.total_workspaces : 0},${JSON.stringify(mrr)}::text::jsonb,${values.credits_consumed},
       ${values.daily_grant_count},${values.daily_grant_credits},${values.overage_absorbed},${JSON.stringify(values.overage_by_model)}::text::jsonb,
       ${values.text_completed},${values.text_failed},${values.text_aborted},
       ${values.media_succeeded},${values.media_failed},${JSON.stringify(values.revenue_one_time)}::text::jsonb,
@@ -382,11 +423,11 @@ async function summarizeIn(
       ${METRICS_VERSION},${digest},${end.toISOString()},now())
     on conflict (day) do update set ${
       snapshot
-        ? sql`paid_workspaces=excluded.paid_workspaces,mrr_by_currency=excluded.mrr_by_currency,`
-        : sql``
+        ? sql`paid_workspaces=excluded.paid_workspaces,snapshot_workspaces=excluded.snapshot_workspaces,
+      mrr_by_currency=excluded.mrr_by_currency,`
+        : keepSnapshotWorkspaces(sql, 'metrics_daily')
     }
-      ${sql.unsafe(recomputableColumns.map((column) => `${column}=excluded.${column}`).join(','))},
-      metrics_version=excluded.metrics_version,population_digest=excluded.population_digest${
+      ${sql.unsafe(recomputedSet('metrics_daily', 'excluded'))}${
         snapshot
           ? sql`,data_through=excluded.data_through,
       computed_at=excluded.computed_at`
@@ -437,9 +478,8 @@ async function writeFlows(
   const missing = rows.filter((row) => row.missing)
   if (existing.length)
     await sql`
-        update metrics_daily m set ${sql.unsafe(
-          recomputableColumns.map((column) => `${column} = v.${column}`).join(', '),
-        )}, metrics_version = ${METRICS_VERSION}, population_digest = v.population_digest
+        update metrics_daily m set ${keepSnapshotWorkspaces(sql, 'm')}
+          ${sql.unsafe(recomputedSet('m', 'v'))}
         from jsonb_to_recordset(${JSON.stringify(
           existing.map(({ day }) => ({
             day,
@@ -447,7 +487,7 @@ async function writeFlows(
             population_digest: digests.get(day) ?? null,
           })),
         )}::text::jsonb) as v(day date, registrations int, total_users int, total_workspaces int,
-          credits_consumed int, daily_grant_count int, daily_grant_credits bigint, overage_absorbed int,
+          credits_consumed bigint, daily_grant_count int, daily_grant_credits bigint, overage_absorbed bigint,
           overage_by_model jsonb, text_completed int, text_failed int, text_aborted int,
           media_succeeded int, media_failed int, revenue_one_time jsonb,
           revenue_subscription jsonb, refunds_one_time jsonb, refunds_subscription jsonb,
@@ -507,22 +547,26 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
   dayBounds(day)
   // 锁表后在同一快照里选候选：与并发的轮次串行，选中的天写入前不会被别的轮次改成新版本。
   // 选中的天（最多 METRICS_BACKFILL_CAP 个）从最早到最晚一段一次聚合，不逐日查询。
-  const candidates = await db.$client.begin('isolation level repeatable read', async (sql) => {
-    await lockMetricsDaily(sql)
-    const from = addDays(day, 1 - METRICS_WINDOW_DAYS)
-    const digests = await populationDigests(sql, from, day)
-    const picked = (await rowsIn(sql, from, day, digests))
-      .filter((row) => row.eligible && row.stale)
-      .slice(0, METRICS_BACKFILL_CAP)
-    const first = picked[0]?.day
-    const last = picked.at(-1)?.day
-    if (!first || !last) return picked
-    await writeFlows(sql, picked, await flowsByDay(sql, first, addDays(last, 1)), digests)
-    return picked
-  })
-  if (candidates.length >= METRICS_BACKFILL_CAP)
-    log.warn('job.cap_reached', { job: 'metrics-daily', cap: METRICS_BACKFILL_CAP })
-  return candidates.length
+  const { picked, left } = await db.$client.begin(
+    'isolation level repeatable read',
+    async (sql) => {
+      await lockMetricsDaily(sql)
+      const from = addDays(day, 1 - METRICS_WINDOW_DAYS)
+      const digests = await populationDigests(sql, from, day)
+      const stale = (await rowsIn(sql, from, day, digests)).filter(
+        (row) => row.eligible && row.stale,
+      )
+      const picked = stale.slice(0, METRICS_BACKFILL_CAP)
+      const left = stale.length - picked.length
+      const first = picked[0]?.day
+      const last = picked.at(-1)?.day
+      if (!first || !last) return { picked, left }
+      await writeFlows(sql, picked, await flowsByDay(sql, first, addDays(last, 1)), digests)
+      return { picked, left }
+    },
+  )
+  if (left > 0) log.warn('job.cap_reached', { job: 'metrics-daily', cap: METRICS_BACKFILL_CAP })
+  return picked.length
 }
 
 /**
@@ -530,22 +574,30 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
  * 文字回复或 Agent 回合）与有过净实付的人数。各注册日人群互斥，区间可直接相加；
  * 覆盖 90 天的上一段，概况比较上期付费转化时两段用同一截止时间。刷新过的行把 funnel_through
  * 记为本次截止时间，概况据此区分「刷新过且为 0」与「从没刷新」。
+ * 行上的注册数是分母：只有它的名单摘要与本次快照的相同、人数也与本次人群相同时，才写 funnel_digest
+ * 证明分子分母同口径；否则记空，概况按缺值处理（近 90 天以前的行不重算，名单变过就不再可比）。
+ * 激活只增不减：名单没变而这次算得更少，是内容被清理了，保留原值。
  */
 export async function refreshCohortFunnel(db: Database, day: string) {
   const { end } = dayBounds(day)
   const windowStart = dayBounds(addDays(day, 1 - METRICS_FUNNEL_DAYS)).start
   const to = end.toISOString()
-  await db.$client.begin(async (sql) => {
+  await db.$client.begin('isolation level repeatable read', async (sql) => {
     await lockMetricsDaily(sql)
+    const digests = await populationDigests(sql, windowStart.toISOString().slice(0, 10), day)
     await sql`
-      with ${populationCtes(sql)}, cohort as (
+      with ${populationCtes(sql)}, digests as (
+        select * from jsonb_to_recordset(${JSON.stringify(
+          [...digests].map(([date, digest]) => ({ day: date, digest })),
+        )}::text::jsonb) as d(day date, digest text)
+      ), cohort as (
         select u.id, (u.created_at at time zone 'UTC')::date as day from "user" u
         where u.created_at >= ${windowStart.toISOString()} and u.created_at < ${to}
           and u.id not in (select id from x_users)
       ), payers as (
         select distinct x.payer from (${netPayers(sql)} and p.paid_at < ${to}) x
       ), counts as (
-        select c.day,
+        select c.day, count(*)::int as size,
           count(*) filter (where
             exists (select 1 from ai_task t where t.user_id = c.id and t.status = 'succeeded'
               and coalesce(t.finished_at, t.updated_at) < ${to})
@@ -558,25 +610,39 @@ export async function refreshCohortFunnel(db: Database, day: string) {
         from cohort c group by c.day
       )
       update metrics_daily m
-      set cohort_activated = coalesce((select activated from counts where counts.day = m.day), 0),
-        cohort_paid = coalesce((select paid from counts where counts.day = m.day), 0),
-        funnel_through = ${to}
-      where m.day >= ${windowStart.toISOString().slice(0, 10)}::date and m.day <= ${day}::date`
+      set cohort_activated = case when m.funnel_digest = d.digest || ':' || ${sql.unsafe(funnelCheckText('m'))}
+          then greatest(m.cohort_activated, coalesce(c.activated, 0)) else coalesce(c.activated, 0) end,
+        cohort_paid = coalesce(c.paid, 0), funnel_through = ${to},
+        funnel_digest = case when m.population_digest = d.digest and m.registrations = coalesce(c.size, 0)
+          then d.digest end
+      from digests d left join counts c on c.day = d.day
+      where m.day = d.day`
+    // 校验值按写好的数字算，须在上一条更新之后
+    await sql`
+      update metrics_daily m set funnel_digest = m.funnel_digest || ':' || ${sql.unsafe(funnelCheckText('m'))}
+      where m.funnel_digest is not null and m.funnel_through = ${to}
+        and m.day >= ${windowStart.toISOString().slice(0, 10)}::date and m.day <= ${day}::date`
   })
 }
 
 /**
  * 按周留存（决策 1）：近 12 个 ISO 注册周（周一起，UTC）计入统计的用户中第 1–4 周仍活跃的人数。
  * 活跃 = 该周有媒体任务、用户发出的消息、Agent 回合或积分消耗任一记录；未过完的周不写行。
+ * 名单与注册人数都没变而这次算得更少，是内容被清理了，保留原值。
  */
 export async function refreshCohortRetention(db: Database, day: string) {
   const { end } = dayBounds(day)
   const to = end.toISOString()
-  await db.$client.begin(async (sql) => {
+  await db.$client.begin('isolation level repeatable read', async (sql) => {
     // 日期与时间比较按 UTC，避免会话时区把周边界挪动
     await sql`set local time zone 'UTC'`
+    const digests = await populationDigests(sql, addDays(day, -7 * METRICS_COHORT_WEEKS), day)
     await sql`
-      with weeks as (
+      with digests as (
+        select * from jsonb_to_recordset(${JSON.stringify(
+          [...digests].map(([date, digest]) => ({ day: date, digest })),
+        )}::text::jsonb) as d(day date, digest text)
+      ), weeks as (
         select generate_series(date_trunc('week', ${day}::date) - ${METRICS_COHORT_WEEKS - 1} * interval '7 day',
           date_trunc('week', ${day}::date), interval '7 day')::date as week
       ), cells as (
@@ -612,18 +678,22 @@ export async function refreshCohortRetention(db: Database, day: string) {
         where a.week > c.week and a.week <= c.week + 28
         group by 1, 2
       )
-      insert into metrics_cohort_weekly (cohort_week, week_offset, cohort_size, retained, data_through, computed_at)
-      select cells.week, cells.week_offset, coalesce(s.size, 0), coalesce(r.retained, 0), ${to}, now()
+      insert into metrics_cohort_weekly as m
+        (cohort_week, week_offset, cohort_size, retained, population_digest, data_through, computed_at)
+      select cells.week, cells.week_offset, coalesce(s.size, 0), coalesce(r.retained, 0), d.digest, ${to}, now()
       from cells left join sizes s on s.week = cells.week
+        left join digests d on d.day = cells.week + 6
         left join retained r on r.week = cells.week and r.week_offset = cells.week_offset
       on conflict (cohort_week, week_offset) do update set cohort_size = excluded.cohort_size,
-        retained = excluded.retained, data_through = excluded.data_through,
+        retained = case when m.population_digest = excluded.population_digest and m.cohort_size = excluded.cohort_size
+          then greatest(m.retained, excluded.retained) else excluded.retained end,
+        population_digest = excluded.population_digest, data_through = excluded.data_through,
         computed_at = excluded.computed_at`
   })
 }
 
 /**
- * 一轮每日汇总：前一日 → 近 35 天重算流量类列 → 首次补齐 → 刷新漏斗 → 重算留存；均为覆盖写，
+ * 一轮每日汇总：前一日 → 近 35 天重算可重算列 → 近 90 天里其余过期的天全部补算 → 刷新漏斗 → 重算留存；均为覆盖写，
  * 重跑结果相同。前面某步失败时漏斗与留存照常算，最后再抛出第一个错误。
  */
 export async function runMetricsDailyRound(db: Database, day: string, appNow = new Date()) {

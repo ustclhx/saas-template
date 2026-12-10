@@ -68,6 +68,7 @@ export {
   type MarketingProduct,
   type MarketingStat,
   type MarketingStep,
+  normalizeEmailDomain,
   type OAuthProvider,
   type PaymentProvider,
   type PricingMode,

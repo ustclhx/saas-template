@@ -749,6 +749,10 @@ export const BUILTIN_TEST_EMAIL_DOMAINS = [
   'example',
 ] as const
 
+/** 邮箱域名的统一写法：去首尾空白、转小写、去一个尾点。迁移补标与后台按域名查找用 SQL 写了同一规则 */
+export const normalizeEmailDomain = (domain: string) =>
+  domain.trim().toLowerCase().replace(/\.$/, '')
+
 /**
  * 邮箱是否属于测试域名：`@` 之后的域名（不区分大小写）等于或是内置示例域名、配置域名之一的子域。
  * 只看域名，不按本地部分是否含 test 猜测。
@@ -756,11 +760,7 @@ export const BUILTIN_TEST_EMAIL_DOMAINS = [
 export function isTestAccountEmail(email: string, configured: readonly string[]): boolean {
   const at = email.lastIndexOf('@')
   if (at < 0) return false
-  const domain = email
-    .slice(at + 1)
-    .trim()
-    .toLowerCase()
-    .replace(/\.$/, '')
+  const domain = normalizeEmailDomain(email.slice(at + 1))
   return [...BUILTIN_TEST_EMAIL_DOMAINS, ...configured].some(
     (entry) => domain === entry || domain.endsWith(`.${entry}`),
   )

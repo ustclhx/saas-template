@@ -76,11 +76,12 @@ it('固定种子按 UTC 边界、月化价格、去重空间与结算时间汇�
     total_users: 2,
     total_workspaces: 4,
     paid_workspaces: 2,
+    snapshot_workspaces: 4,
     mrr_by_currency: { USD: 2200, EUR: 1200 },
-    credits_consumed: 150,
+    credits_consumed: '150',
     daily_grant_count: 2,
     daily_grant_credits: '4294967294',
-    overage_absorbed: 10,
+    overage_absorbed: '10',
     overage_by_model: { 'model-a': 3, 'model-b': 7 },
     text_completed: 2,
     text_failed: 1,
@@ -101,7 +102,7 @@ it('固定种子按 UTC 边界、月化价格、去重空间与结算时间汇�
   const rows = await db.$client`select * from metrics_daily where day=${day}`
   expect(rows).toHaveLength(1)
   expect(rows[0]).toMatchObject({
-    credits_consumed: 150,
+    credits_consumed: '150',
     daily_grant_count: 2,
     daily_grant_credits: '4294967294',
   })

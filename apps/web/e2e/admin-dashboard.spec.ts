@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
 import { METRICS_VERSION } from '@saas/db'
+import { markMetricsVerified } from '../test/metrics-verified.ts'
 import {
   adminMessage,
   fixtureDb,
@@ -72,6 +73,7 @@ async function insertDay(
 ) {
   await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,revenue_subscription,refunds_one_time,cohort_activated,cohort_paid,funnel_through,metrics_version,data_through)
     values (${seed.day},${seed.registrations},10,5,1,${sql.json({ USD: 1200 })},${seed.creditsConsumed},3,${sql.json({ 'e2e-model': 3 })},10,1,0,0,0,${sql.json(seed.revenueOneTime ?? { USD: seed.oneTime })},${sql.json({ USD: seed.subscription })},${sql.json(seed.refundsOneTime ?? {})},1,${seed.paid ?? 0},${seed.funnelThrough === undefined ? FUNNEL_THROUGH : seed.funnelThrough},${METRICS_VERSION},${new Date(Date.parse(`${seed.day}T00:00:00Z`) + DAY_MS).toISOString()})`
+  await markMetricsVerified(sql, [seed.day])
 }
 
 /** 昨天一笔已付的一次性购买，让付款人数为 1；返回清理函数 */

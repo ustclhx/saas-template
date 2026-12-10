@@ -53,6 +53,8 @@ export type AdminToolDefinition<Schema extends z.ZodObject, Result> = {
       readonly scope: 'admin:write'
       /** 复用已登记的后台动作与敏感判定。 */
       adminAction(input: z.output<Schema>): AdminActionRef
+      /** 正式写入会更新的用户 ID，与操作者一起按统一顺序加锁（action.ts lockUsers） */
+      lockUsers?(input: z.output<Schema>): readonly string[]
       run: ToolHandler<Schema, WriteContext, Result>
       /** 命中敏感判定时保存已解析的目标、快照与确认执行参数。 */
       confirm?(

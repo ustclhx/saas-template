@@ -64,6 +64,12 @@ it('看板按区间累计增量、按样本加权成功率、取最后一日存�
     paidConversion: 0.2,
     latest: { paidWorkspaces: 2, mrrByCurrency: { USD: 2400 } },
   })
+  // 名单变化后总空间数被重算，付费转化仍用快照那一刻的空间数，不会超过 100%；补缺的历史天没有快照，为空
+  const sql = db.$client
+  await sql`update metrics_daily set total_workspaces=1, snapshot_workspaces=10 where day=${days[1] ?? ''}`
+  expect((await readAdminMetrics(db, { from: days[0], to: days[1] })).paidConversion).toBe(0.2)
+  await sql`update metrics_daily set snapshot_workspaces=0 where day=${days[1] ?? ''}`
+  expect((await readAdminMetrics(db, { from: days[0], to: days[1] })).paidConversion).toBeNull()
   expect(data.latest?.dataThrough.toISOString()).toBe('2002-03-03T00:00:00.000Z')
   expect(
     (await readAdminMetrics(db, { from: '2002-04-01', to: '2002-04-02' })).successRate,

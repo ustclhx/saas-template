@@ -20,14 +20,18 @@ export {
   countedUser,
   countPayingUsers,
   countPayingUsersByBucket,
+  emailInDomain,
   excludedUsers,
   excludedWorkspaces,
+  funnelCheckText,
   isCountedUser,
   type MetricsSql,
   netPayers,
   paymentExcluded,
   populationCtes,
   populationDigests,
+  SQL_TRIM_CHARS,
+  workspaceOwner,
 } from './metrics.ts'
 export { notificationLink, writeNotification } from './notifications.ts'
 export * from './schema/index.ts'

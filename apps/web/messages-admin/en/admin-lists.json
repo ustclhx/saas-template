@@ -43,7 +43,7 @@
   "admin_test_accounts_exclude": "Hide test accounts",
   "admin_test_account_mark": "Mark as test account",
   "admin_test_account_unmark": "Remove from test accounts",
-  "admin_test_account_mark_confirm": "This account will no longer be counted in admin stats. Stats from the last 90 days will update within two days; older data won't change. Sign-in, credits, payments and permissions aren't affected.",
-  "admin_test_account_unmark_confirm": "This account will be counted in admin stats again. Stats from the last 90 days will update within two days; older data won't change.",
+  "admin_test_account_mark_confirm": "This account will no longer be counted in admin stats. Stats from the last 90 days will update within a day; older data won't change. Sign-in, credits, payments and permissions aren't affected.",
+  "admin_test_account_unmark_confirm": "This account will be counted in admin stats again. Stats from the last 90 days will update within a day; older data won't change.",
   "admin_not_counted_in_stats": "Admins are never counted in admin stats, so you don't need to mark them."
 }

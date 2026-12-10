@@ -335,7 +335,7 @@ describe('上期漏斗与媒体完成时间', { timeout: 60_000 }, () => {
 describe('同一汇总日两轮重叠', { timeout: 60_000 }, () => {
   it('两轮完整入口并发都成功，结果与再跑一轮相同', async () => {
     const day = '1997-12-28'
-    // 先补完历史，三轮之间只剩重算与漏斗，不受每轮 31 天的补历史进度影响
+    // 先补完历史，三轮之间只剩重算与漏斗
     while ((await backfillDailyMetrics(db, day)) > 0);
     const other = createDb(env.HYPERDRIVE)
     const window = async () =>

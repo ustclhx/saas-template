@@ -32,14 +32,21 @@ const usersSearch = defineAdminTool({
   name: 'users.search',
   scope: 'admin:read',
   description:
-    'List users, optionally matching their email, name, or ID. Each row has testAccount (marked as a test account) and countedInMetrics (false for test accounts and admins, which admin metrics leave out).',
+    'List users, optionally matching their email, name, or ID, or by email domain. Each row has testAccount (marked as a test account) and countedInMetrics (false for test accounts and admins, which admin metrics leave out).',
   input: page.extend({
     q: z.string().max(200).optional(),
+    emailDomain: z
+      .string()
+      .max(253)
+      .regex(/^\s*[a-z0-9-]+(\.[a-z0-9-]+)*\.?\s*$/i)
+      .optional(),
     testAccount: z.boolean().optional(),
   }),
   params: {
     ...pagingDescriptions,
-    q: 'Search for a user by email, name, or ID. Use "@domain" to find accounts on an email domain.',
+    q: 'Search for a user by email, name, or ID (partial match).',
+    emailDomain:
+      'Only users whose email domain is this domain or a subdomain of it, for example "bots.example.com" (no @). Unlike q, it never matches names or longer domains that merely start the same.',
     testAccount: 'true for only marked test accounts, false to leave them out. Omit for all users.',
   },
   run: async ({ db }, { testAccount, ...input }) =>
@@ -64,7 +71,7 @@ const usersGet = defineAdminTool({
 const usersSetTestAccount = defineAdminTool({
   name: 'users.set_test_account',
   scope: 'admin:write',
-  description: `Mark or unmark up to ${TEST_ACCOUNT_BATCH_MAX} users as test accounts. Test accounts are left out of admin metrics and server-side analytics events; sign-in, credits, and payments are unaffected. Past daily metrics for up to 90 days are recalculated by the next daily runs (the latest 35 days in the first run). Reversible and runs without confirmation. Returns the previous and new value per user. If any ID does not exist, nothing is changed.`,
+  description: `Mark or unmark up to ${TEST_ACCOUNT_BATCH_MAX} users as test accounts. Test accounts are left out of admin metrics and server-side analytics events; sign-in, credits, and payments are unaffected. Past daily metrics for up to 90 days are recalculated by the next daily run. Reversible and runs without confirmation. When marking by domain, page through all users.search { emailDomain } results and check the addresses before submitting; the preview only shows old and new marks. Returns the previous and new value per user. If any ID does not exist, nothing is changed.`,
   input: z.strictObject({
     userIds: z.array(z.uuid()).min(1).max(TEST_ACCOUNT_BATCH_MAX),
     testAccount: z.boolean(),
@@ -76,6 +83,7 @@ const usersSetTestAccount = defineAdminTool({
     dryRun: dryRunDescription,
   },
   adminAction: () => 'user.test_account.set',
+  lockUsers: ({ userIds }) => userIds,
   run: async (ctx, { userIds, testAccount }) =>
     toolResult({
       ...(await setTestAccounts(ctx, { userIds, testAccount }, ctx.dryRun)),
@@ -193,7 +201,7 @@ const metricsSummary = defineAdminTool({
   name: 'metrics.summary',
   scope: 'admin:read',
   description:
-    'Summarize business metrics over an inclusive UTC date range. Test accounts and admins are not counted (metrics version 4); past days are recalculated for up to 90 days. Paid workspaces and MRR are daily snapshots that are never recalculated.',
+    'Summarize business metrics over an inclusive UTC date range. Test accounts and admins are not counted (metrics version 4); past days are recalculated for up to 90 days. Paid workspaces and MRR are daily snapshots that are never recalculated; paidConversion divides the paid workspaces of the latest day by the workspace count taken in the same snapshot, and is null when there is none.',
   input: metricsSearchSchema,
   params: {
     from: 'First UTC date to include (YYYY-MM-DD). Defaults to six days before the end date.',
@@ -218,7 +226,7 @@ const metricsDashboard = defineAdminTool({
   name: 'metrics.dashboard',
   scope: 'admin:read',
   description:
-    'Read the admin overview for the last 7, 30, or 90 complete UTC days: key numbers with the previous period, daily (or weekly for 90 days) series, signup-to-payment funnel, weekly retention, and data freshness. A comparison (delta) is null when the previous period is zero; sign-ups, revenue, credits used, and paid conversion also need a daily summary at metrics version 4 or later for every day of both periods, so the 90-day comparison stays null for about 90 days after upgrading; paid conversion additionally needs both periods verified by the same funnel refresh. Paying users are counted from payment records, so missing daily summaries do not affect their delta. funnel.activated and funnel.paid are null (not 0) until the funnel is verified for the whole range. Each series bucket also splits refunds into refundsOneTime and refundsSubscription. Each bucket also has days (days covered) and partial: true for a 90-day weekly bucket that covers fewer than 7 days, either because the range cuts it at either end or because firstMetricDay falls mid-week (days then counts from firstMetricDay), so its totals are not a full week; always false for daily buckets. Test accounts and admins are not counted in any number (metrics version 4): usage belongs to the user who made it, payments to the payer, and workspace-level data to the workspace owner. After an account is marked or its admin role changes, the next daily run recalculates the latest 35 days and later runs finish the latest 90; days not yet recalculated still return the previous value. MRR is a daily snapshot that is never recalculated. Contains no emails or user IDs.',
+    'Read the admin overview for the last 7, 30, or 90 complete UTC days: key numbers with the previous period, daily (or weekly for 90 days) series, signup-to-payment funnel, weekly retention, and data freshness. A comparison (delta) is null when the previous period is zero; sign-ups, revenue, credits used, and paid conversion also need every day of both periods to be summarized with the current metrics version and the current list of excluded accounts. So they are null after an account is marked until the next daily run, and the 90-day comparison stays null for about 90 days after upgrading or after marking an account older than that; paid conversion additionally needs both periods verified by the same funnel refresh. Paying users are counted from payment records, so missing daily summaries do not affect their delta. funnel.activated, funnel.paid, and paidConversion are null (not 0) until the funnel is verified for the whole range against the current list; each paidConversion spark point is null on the same terms. Each series bucket also splits refunds into refundsOneTime and refundsSubscription. Each bucket also has days (days covered) and partial: true for a 90-day weekly bucket that covers fewer than 7 days, either because the range cuts it at either end or because firstMetricDay falls mid-week (days then counts from firstMetricDay), so its totals are not a full week; always false for daily buckets. Test accounts and admins are not counted in any number (metrics version 4): usage belongs to the user who made it, payments to the payer, and workspace-level data to the workspace owner. After an account is marked or its admin role changes, the next daily run recalculates the latest 90 days; until then those days still return the previous value. Generations and overage of days whose content has since been deleted cannot be recovered by a recalculation. MRR is a daily snapshot that is never recalculated. Contains no emails or user IDs.',
   input: dashboardInputSchema,
   params: { range: 'Number of days to cover: 7, 30, or 90. Defaults to 30.' },
   run: async ({ db }, input) => toolResult(await readAdminDashboard(db, input)),

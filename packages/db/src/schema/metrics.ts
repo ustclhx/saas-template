@@ -26,11 +26,17 @@ export const metricsDaily = pgTable('metrics_daily', {
   totalUsers: integer('total_users').notNull(),
   totalWorkspaces: integer('total_workspaces').notNull(),
   paidWorkspaces: integer('paid_workspaces').notNull(),
+  /**
+   * 记付费空间快照那一刻的空间数，付费转化的分母：总空间数会随名单重算，快照不会，两者不能相除。
+   * 为空表示由旧版本任务写入、还没重算过，这时 total_workspaces 就是同一次写入的值；
+   * 补缺的历史天没有快照，记 0，转化为空
+   */
+  snapshotWorkspaces: integer('snapshot_workspaces'),
   mrrByCurrency: jsonb('mrr_by_currency').$type<MetricsMoney>().notNull(),
-  creditsConsumed: integer('credits_consumed').notNull(),
+  creditsConsumed: bigint('credits_consumed', { mode: 'number' }).notNull(),
   dailyGrantCount: integer('daily_grant_count').notNull().default(0),
   dailyGrantCredits: bigint('daily_grant_credits', { mode: 'number' }).notNull().default(0),
-  overageAbsorbed: integer('overage_absorbed').notNull(),
+  overageAbsorbed: bigint('overage_absorbed', { mode: 'number' }).notNull(),
   overageByModel: jsonb('overage_by_model').$type<Record<string, number>>().notNull(),
   textCompleted: integer('text_completed').notNull(),
   textFailed: integer('text_failed').notNull(),
@@ -52,6 +58,8 @@ export const metricsDaily = pgTable('metrics_daily', {
   cohortPaid: integer('cohort_paid').notNull().default(0),
   // 漏斗刷新到的截止时间；为空表示这一注册日从没刷新过，转化按缺值处理
   funnelThrough: timestamp('funnel_through', { withTimezone: true }),
+  /** 漏斗核实标记 `<名单摘要>:<校验值>`（packages/db/src/metrics.ts 的 funnelCheck）；为空表示无法确认口径 */
+  funnelDigest: text('funnel_digest'),
   metricsVersion: smallint('metrics_version').notNull().default(1),
   /**
    * 算这一行时的不计入名单摘要（当天结束前注册、当前不计入统计的账号，见 packages/db/src/metrics.ts）；
@@ -74,6 +82,8 @@ export const metricsCohortWeekly = pgTable(
     weekOffset: smallint('week_offset').notNull(),
     cohortSize: integer('cohort_size').notNull(),
     retained: integer('retained').notNull(),
+    /** 算这一格时的不计入名单摘要（注册周最后一天）；同一名单下活跃人数只增不减 */
+    populationDigest: text('population_digest'),
     dataThrough: timestamp('data_through', { withTimezone: true }).notNull(),
     computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -2,9 +2,12 @@ import {
   countPayingUsers,
   countPayingUsersByBucket,
   type Database,
+  funnelCheckText,
+  METRICS_VERSION,
   type MetricsDaily,
   metricsCohortWeekly,
   metricsDaily,
+  populationDigests,
   refundRequest,
 } from '@saas/db'
 import { log } from '@saas/shared/log'
@@ -21,9 +24,6 @@ import type { AdminPendingDecl, WebPluginRegistration } from '../plugins/contrac
  * 公开的 MCP 入口经它取数，命名为 .server.ts，后台文案不会进公开页脚本（scripts/check-admin-copy.mjs）。
  */
 
-/** 从这一版起，汇总行不含测试账号与管理员（packages/db/src/metrics.ts） */
-const POPULATION_METRICS_VERSION = 4
-
 export const DASHBOARD_RANGES = [7, 30, 90] as const
 export type DashboardRange = (typeof DASHBOARD_RANGES)[number]
 export const dashboardInputSchema = z.object({
@@ -39,6 +39,14 @@ export interface Kpi<T> {
   previous: T
   delta: number | null
   spark: number[]
+}
+
+/** 付费转化：没在同一名单、同一次漏斗刷新里核实的部分都为 null，走势的每一段也一样 */
+export interface ConversionKpi {
+  value: number | null
+  previous: number | null
+  delta: number | null
+  spark: (number | null)[]
 }
 
 /** 按币种的关键数字：每个币种各自的本期、上期、涨跌与按桶的净额走势 */
@@ -92,12 +100,12 @@ export type AdminDashboard = {
     revenue: MoneyKpi
     payingUsers: Kpi<number>
     /** 区间内注册的人中至今付过款的比例，与漏斗第三步一致 */
-    paidConversion: Kpi<number | null>
+    paidConversion: ConversionKpi
     creditsConsumed: Kpi<number>
   }
   series: DashboardBucket[]
   /**
-   * 区间内注册的人、其中至今成功生成过的人、至今付过款的人。漏斗没有在整段区间按同一次刷新核实时，
+   * 区间内注册的人、其中至今成功生成过的人、至今付过款的人。漏斗没有在整段区间按当前名单、同一次刷新核实时，
    * 后两步为 null（与付费转化同一口径），不显示成 0
    */
   funnel: { registered: number; activated: number | null; paid: number | null }
@@ -174,7 +182,7 @@ const ratio = (numerator: number, denominator: number) =>
 export const kpiDelta = (value: number | null, previous: number | null) =>
   value === null || previous === null || previous === 0 ? null : (value - previous) / previous
 
-/** comparable 为 false 时（两段之一缺汇总行或有旧口径的行）不算涨跌 */
+/** comparable 为 false 时（两段之一缺汇总行，或有没按当前名单算过的行）不算涨跌 */
 function kpi(value: number, previous: number, spark: number[], comparable = true): Kpi<number> {
   return { value, previous, delta: comparable ? kpiDelta(value, previous) : null, spark }
 }
@@ -204,10 +212,12 @@ export async function readAdminDashboard(
   const previousFrom = addDays(from, -range)
   const retentionFrom = addDays(latestCohortWeek(end), -21)
   const fetchFrom = previousFrom < retentionFrom ? previousFrom : retentionFrom
-  const rows = await db
-    .select()
+  // 行与漏斗校验值同一条语句读出，中间不会夹进别的写入
+  const read = await db
+    .select({ row: metricsDaily, check: sql<string>`${sql.raw(funnelCheckText('metrics_daily'))}` })
     .from(metricsDaily)
     .where(and(gte(metricsDaily.day, fetchFrom), lte(metricsDaily.day, end)))
+  const rows = read.map((entry) => entry.row)
   const byDay = new Map(rows.map((row) => [row.day, row]))
   const pickRows = (start: string, finish: string) =>
     rows.filter((row) => row.day >= start && row.day <= finish)
@@ -259,13 +269,16 @@ export async function readAdminDashboard(
   ])
 
   // 较上期只在两段都完整且口径相同时给：有汇总数据以来的每一天都有行（站点上线前的天按 0 算），
-  // 且都已按剔除测试账号与管理员的口径算过；旧口径的行（补算只到近 90 天）不拿来比
+  // 且都是当前指标版本、按现在的不计入名单算的。名单刚变还没重算，或行早于近 90 天不再重算时不比
+  const digests = await populationDigests(client, previousFrom, end)
+  const upToDate = (day: string) => {
+    const row = byDay.get(day)
+    return row && row.metricsVersion >= METRICS_VERSION && row.populationDigest === digests.get(day)
+      ? row
+      : undefined
+  }
   const covered = (start: string, finish: string) =>
-    daysBetween(start, finish).every(
-      (day) =>
-        (first && day < first) ||
-        (byDay.get(day)?.metricsVersion ?? 0) >= POPULATION_METRICS_VERSION,
-    )
+    daysBetween(start, finish).every((day) => (first && day < first) || upToDate(day))
   const comparable = covered(from, end) && covered(previousFrom, addDays(from, -1))
 
   // 收入按币种分别算净额、涨跌与走势，不做汇率换算；只发生退款的币种也列出
@@ -278,16 +291,18 @@ export async function readAdminDashboard(
 
   const registered = sum(current, (row) => row.registrations)
   const paid = sum(current, (row) => row.cohortPaid)
-  // 付费转化只在整段可信时给值：有汇总数据以来的每一天都有行、都刷新过漏斗（funnel_through
-  // 非空），且是同一次刷新（截止时间相同）。缺一天注册数不全，没刷新过的行付款人数还是默认 0，
-  // 截止时间不同的两段付款统计到的时间不一样，都返回 null。
+  // 付费转化与漏斗只在整段可信时给值：有汇总数据以来的每一天都按现在的名单算过，漏斗核实标记与
+  // 行上的数字、名单都对得上（分子分母出自同一名单，之后没被别的写入改过），且是同一次刷新
+  // （截止时间相同）。缺天、没刷新过、名单变了还没重算、两段截止时间不同，都返回 null。
+  const checks = new Map(read.map(({ row, check }) => [row.day, check]))
   const funnelMark = (start: string, finish: string) => {
     const marks = new Set<number>()
     for (const day of daysBetween(start, finish)) {
       if (first && day < first) continue
-      const through = byDay.get(day)?.funnelThrough
-      if (!through) return null
-      marks.add(through.getTime())
+      const row = upToDate(day)
+      if (!row?.funnelThrough || row.funnelDigest !== `${digests.get(day)}:${checks.get(day)}`)
+        return null
+      marks.add(row.funnelThrough.getTime())
     }
     return marks.size > 1 ? null : { through: [...marks][0] }
   }
@@ -354,14 +369,17 @@ export async function readAdminDashboard(
         value: conversionNow,
         previous: conversionBefore,
         delta: comparable ? kpiDelta(conversionNow, conversionBefore) : null,
-        // 比率先合并分子分母再除
-        spark: bucketRows.map(
-          (group) =>
+        // 比率先合并分子分母再除；没核实的那段为 null，核实过但没人注册的为 0
+        spark: groups.map((days, index) => {
+          const group = bucketRows[index] ?? []
+          if (!funnelMark(days[0] ?? from, days.at(-1) ?? end)) return null
+          return (
             ratio(
               sum(group, (row) => row.cohortPaid),
               sum(group, (row) => row.registrations),
-            ) ?? 0,
-        ),
+            ) ?? 0
+          )
+        }),
       },
       creditsConsumed: kpi(
         sum(current, (row) => row.creditsConsumed),

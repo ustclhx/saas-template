@@ -4,7 +4,6 @@ import {
   analyticsDelivery,
   type Database,
   isCountedUser,
-  member,
   payment,
   paymentExcluded,
   plan,
@@ -12,6 +11,7 @@ import {
   populationCtes,
   user,
   userAttribution,
+  workspaceOwner,
 } from '@saas/db'
 import { AppError } from '@saas/shared'
 import {
@@ -21,7 +21,7 @@ import {
   type ServerAnalyticsEvent,
 } from '@saas/shared/analytics'
 import { log } from '@saas/shared/log'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 
 /**
  * site 携带映射（sites）与兜底（domain）：单站时没有映射，一律发往兜底 site。
@@ -73,14 +73,15 @@ async function attributionOf(db: Database, userId: string) {
   return row
 }
 
-async function paymentIsExcluded(db: Database, provider: string, providerPaymentId: string) {
+/** 付款人是否不计入统计，以及付款空间的代表所有者（事件按他的来源归因） */
+async function paymentSubject(db: Database, provider: string, providerPaymentId: string) {
   const sql = db.$client
-  const [row] = await sql<{ excluded: boolean }[]>`
+  const [row] = await sql<{ excluded: boolean; owner: string | null }[]>`
     with ${populationCtes(sql)}
-    select ${paymentExcluded(sql)} as excluded
+    select ${paymentExcluded(sql)} as excluded, ${workspaceOwner(sql, 'p.workspace_id')} as owner
     from payment p left join purchase pu on pu.id = p.purchase_id
     where p.provider = ${provider} and p.provider_payment_id = ${providerPaymentId}`
-  return row?.excluded === true
+  return row
 }
 
 async function resolve(db: Database, event: ServerAnalyticsEvent): Promise<ResolvedEvent | null> {
@@ -106,7 +107,6 @@ async function resolve(db: Database, event: ServerAnalyticsEvent): Promise<Resol
   }
   const [paid] = await db
     .select({
-      workspaceId: payment.workspaceId,
       amount: payment.amount,
       currency: payment.currency,
       status: payment.status,
@@ -125,15 +125,10 @@ async function resolve(db: Database, event: ServerAnalyticsEvent): Promise<Resol
   // 事务已提交后才入队；查不到或已退款都不算一次成功付款。
   if (paid?.status !== 'succeeded') return null
   // 付款人不计入统计（测试账号、管理员）时不发：与后台收入同一归属规则（一次性看下单人，订阅看代表所有者）
-  if (await paymentIsExcluded(db, event.provider, event.providerPaymentId)) return null
-  // 空间付款归因到所有者：个人空间即付款人本人，团队空间由所有者代表。
-  const [owner] = await db
-    .select({ userId: member.userId })
-    .from(member)
-    .where(and(eq(member.organizationId, paid.workspaceId), eq(member.role, 'owner')))
-    .orderBy(asc(member.createdAt))
-    .limit(1)
-  const row = owner ? await attributionOf(db, owner.userId) : undefined
+  const subject = await paymentSubject(db, event.provider, event.providerPaymentId)
+  if (subject?.excluded) return null
+  // 空间付款归因到代表所有者：个人空间即付款人本人，团队空间为最早加入的所有者
+  const row = subject?.owner ? await attributionOf(db, subject.owner) : undefined
   return {
     name: 'payment_success',
     sourceId: `${event.provider}:${event.providerPaymentId}`,

@@ -1,5 +1,5 @@
 {
-  "id": "f32f45e6-8f46-40fb-a010-cdc0a3108dd7",
+  "id": "523c58b3-3c52-4b4a-ace6-3189dcef4e62",
   "prevId": "3a76c3ad-3d75-42c8-b898-b3b0b8602469",
   "version": "7",
   "dialect": "postgresql",
@@ -5338,6 +5338,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "population_digest": {
+          "name": "population_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "data_through": {
           "name": "data_through",
           "type": "timestamp with time zone",
@@ -5399,6 +5405,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "snapshot_workspaces": {
+          "name": "snapshot_workspaces",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "mrr_by_currency": {
           "name": "mrr_by_currency",
           "type": "jsonb",
@@ -5407,7 +5419,7 @@
         },
         "credits_consumed": {
           "name": "credits_consumed",
-          "type": "integer",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": true
         },
@@ -5427,7 +5439,7 @@
         },
         "overage_absorbed": {
           "name": "overage_absorbed",
-          "type": "integer",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": true
         },
@@ -5526,6 +5538,12 @@
         "funnel_through": {
           "name": "funnel_through",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "funnel_digest": {
+          "name": "funnel_digest",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

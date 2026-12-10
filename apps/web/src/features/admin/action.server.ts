@@ -2,6 +2,7 @@ import { notFound } from '@tanstack/react-router'
 import {
   AdminAccessRevokedError,
   type AdminActionContext,
+  type AdminActionOptions,
   type AdminActionScope,
   runAdminAction,
   runDelegatedAdminAction,
@@ -25,9 +26,13 @@ function rethrowRevoked(error: unknown): never {
 export function adminAction<TData, TResult>(
   action: AdminActionRef,
   handler: (scope: AdminActionScope & { readonly data: TData }) => Promise<TResult>,
+  /** handler 会更新的用户，见 AdminActionOptions.lockUsers */
+  lockUsers?: (data: TData) => readonly string[],
 ) {
   return ({ context, data }: { context: AdminActionContext; data: TData }) =>
-    runAdminAction(context, action, (scope) => handler({ ...scope, data })).catch(rethrowRevoked)
+    runAdminAction(context, action, (scope) => handler({ ...scope, data }), {
+      lockUsers: lockUsers?.(data),
+    }).catch(rethrowRevoked)
 }
 
 /** 在 handler 内部使用的同一包装（需要在提交后继续做远程调用的操作，如回调重放） */
@@ -35,8 +40,9 @@ export function withAdminAction<T>(
   context: AdminActionContext,
   action: AdminActionRef,
   handler: (scope: AdminActionScope) => Promise<T>,
+  options?: AdminActionOptions,
 ): Promise<T> {
-  return runAdminAction(context, action, handler).catch(rethrowRevoked)
+  return runAdminAction(context, action, handler, options).catch(rethrowRevoked)
 }
 
 /** 业务函数自己管理事务并写审计的操作（action.ts `runDelegatedAdminAction`） */

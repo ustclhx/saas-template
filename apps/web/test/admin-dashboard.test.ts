@@ -7,6 +7,7 @@ import { readAdminDashboard, readAdminPending } from '../src/features/admin/dash
 import type { WebPluginRegistration } from '../src/features/plugins/contract.ts'
 import { templateConfig } from '../src/server/template-config.ts'
 import { createAdminTestDb } from './admin-test-resources.ts'
+import { markMetricsVerified } from './metrics-verified.ts'
 
 const db = createAdminTestDb()
 const now = new Date('2003-06-30T05:00:00Z')
@@ -19,6 +20,7 @@ const workspaceId = newId()
 const planId = newId()
 const priceId = newId()
 const purchaseId = newId()
+const lateId = newId()
 
 async function insertDay(day: string) {
   const sql = db.$client
@@ -30,6 +32,7 @@ async function insertDay(day: string) {
         ${money(day === '2003-06-26' ? { GBP: 300 } : {})}::jsonb,
         ${money(day === '2003-06-24' ? { USD: 200 } : {})}::jsonb,5,1,${day === '2003-06-29' ? 1 : 0},${METRICS_VERSION},
         ${new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString()},${now.toISOString()})`
+  await markMetricsVerified(sql, [day])
 }
 
 beforeAll(async () => {
@@ -177,6 +180,7 @@ describe('readAdminDashboard', () => {
       expect(stale.funnel).toEqual({ registered: 7, activated: null, paid: null })
     } finally {
       await sql`update metrics_daily set funnel_through = ${now.toISOString()} where day in ('2003-06-18','2003-06-27')`
+      await markMetricsVerified(sql, days)
     }
   })
 
@@ -195,13 +199,52 @@ describe('readAdminDashboard', () => {
     const sql = createAdminTestDb('migrator').$client
     const earlier = new Date(now.getTime() - DAY).toISOString()
     await sql`update metrics_daily set funnel_through = ${earlier} where day = '2003-06-18'`
+    await markMetricsVerified(sql, ['2003-06-18'])
     try {
       const data = await readAdminDashboard(db, { range: 7 }, now)
       expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: null, delta: null })
       await sql`update metrics_daily set funnel_through = ${earlier} where day = '2003-06-27'`
+      await markMetricsVerified(sql, ['2003-06-27'])
       expect((await readAdminDashboard(db, { range: 7 }, now)).kpis.paidConversion.value).toBeNull()
     } finally {
       await sql`update metrics_daily set funnel_through = ${now.toISOString()} where day in ('2003-06-18','2003-06-27')`
+      await markMetricsVerified(sql, days)
+    }
+  })
+
+  it('名单变了还没重算时，较上期、漏斗、付费转化与走势都是缺值，数字照常显示', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    // 本期第二天起才注册的账号被标记：只有 06-24 以后的行口径过期
+    await sql`insert into "user" (id,name,email,test_account,created_at) values (${lateId},'Late',${`${lateId}@dashboard.test`},true,'2003-06-24T01:00:00Z')`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.registrations).toMatchObject({ value: 7, previous: 7, delta: null })
+      expect(data.kpis.creditsConsumed.delta).toBeNull()
+      expect(data.kpis.paidConversion).toEqual({
+        value: null,
+        previous: null,
+        delta: null,
+        spark: [0, null, null, null, null, null, null],
+      })
+      expect(data.funnel).toEqual({ registered: 7, activated: null, paid: null })
+      // 按新名单重算、重新核实后恢复
+      await markMetricsVerified(sql, days)
+      expect((await readAdminDashboard(db, { range: 7 }, now)).kpis.registrations.delta).toBe(0)
+    } finally {
+      await sql`delete from "user" where id=${lateId}`
+      await markMetricsVerified(sql, days)
+    }
+  })
+
+  it('核实后漏斗数字又被别的写入改过（截止时间相同），按缺值处理', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    await sql`update metrics_daily set cohort_activated = 2 where day = '2003-06-27'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.funnel).toEqual({ registered: 7, activated: null, paid: null })
+      expect(data.kpis.registrations.delta).toBe(0)
+    } finally {
+      await sql`update metrics_daily set cohort_activated = 1 where day = '2003-06-27'`
     }
   })
 

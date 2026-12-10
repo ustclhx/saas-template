@@ -43,6 +43,8 @@ export async function readAdminMetrics(
       overageByModel[model] = (overageByModel[model] ?? 0) + value
   }
   const latest = rows.at(-1) ?? null
+  // 分母用记付费空间那一刻的空间数：总空间数会随名单重算，和快照相除可能超过 100%
+  const spaces = latest ? (latest.snapshotWorkspaces ?? latest.totalWorkspaces) : 0
   return {
     rows,
     from,
@@ -56,6 +58,6 @@ export async function readAdminMetrics(
     overageByModel,
     successRate: attempts ? completed / attempts : null,
     attempts,
-    paidConversion: latest?.totalWorkspaces ? latest.paidWorkspaces / latest.totalWorkspaces : null,
+    paidConversion: latest && spaces ? latest.paidWorkspaces / spaces : null,
   }
 }

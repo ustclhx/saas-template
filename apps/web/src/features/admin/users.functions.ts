@@ -59,6 +59,7 @@ export const setAdminUserTestAccount = createServerFn({ method: 'POST' })
         await setTestAccounts(scope, { userIds: [data.userId], testAccount: data.testAccount })
         return { ok: true }
       },
+      (data) => [data.userId],
     )(input),
   )
 
