@@ -2,6 +2,7 @@
 // 不计入名单变化后按摘要补算，以及三条验收。日期选在 2007 年：名单是全库的，这里改标记只让注册日以后的
 // 摘要变化，选在其他测试文件的汇总日之后，并行运行时不让它们的行过期。
 import { env } from 'cloudflare:workers'
+import { isTestAccountEmail } from '@saas/config'
 import {
   countedUser,
   createDb,
@@ -14,6 +15,7 @@ import {
 import { newId } from '@saas/shared'
 import { and, count, eq, gte, inArray, lt } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import migration0033 from '../../../packages/db/migrations/0033_exclude_test_accounts.sql?raw'
 import {
   backfillDailyMetrics,
   METRICS_BACKFILL_CAP,
@@ -128,6 +130,7 @@ beforeAll(async () => {
     [users.r1, 'pop-a.example-site.io'],
     [users.r2, 'pop-b.example-site.io'],
     [users.t, 'pop-a.example-site.io'],
+    [users.g, 'pop-b.example-site.io'],
   ] as const)
     await sql`insert into user_attribution (user_id,source,landing_path,first_seen_at,signup_host) values (${id},'direct','/',${at(REG)},${member})`
 })
@@ -186,6 +189,36 @@ describe('共用判定', () => {
     expect(drizzle.sort()).toEqual(inMemory)
     expect(fromSql.sort()).toEqual(inMemory)
   })
+
+  it('迁移补标与注册时的自动标记对同一组邮箱结果一致（域名首尾空白、大小写、一个尾点）', async () => {
+    const where = /UPDATE "user" SET "test_account" = true\s+WHERE([\s\S]*?);/.exec(
+      migration0033,
+    )?.[1]
+    expect(where).toBeTruthy()
+    const emails = [
+      'qa@LAB.Example.Org.',
+      'qa@example.com ',
+      'qa@\tfoo.test\u00a0',
+      'QA@Example.COM',
+      'a@mail.example.net',
+      'a@x.example',
+      'a@notexample.com',
+      'a@example.com.cn',
+      'a@example.com..',
+      'test.lover@gmail.com',
+      'deleted+0190@invalid',
+      'no-at-sign',
+    ]
+    const rows = await sql<{ email: string; hit: boolean }[]>`
+      select email, coalesce(${sql.unsafe(where ?? 'false')}, false) as hit
+      from jsonb_array_elements_text(${JSON.stringify(emails)}::jsonb) as e(email)`
+    const fromSql = Object.fromEntries(rows.map((row) => [row.email, row.hit]))
+    const runtime = Object.fromEntries(
+      emails.map((email) => [email, isTestAccountEmail(email, [])]),
+    )
+    expect(fromSql).toEqual(runtime)
+    expect(runtime['qa@LAB.Example.Org.']).toBe(true)
+  })
 })
 
 describe('归属与剔除', { timeout: 120_000 }, () => {
@@ -214,7 +247,9 @@ describe('归属与剔除', { timeout: 120_000 }, () => {
     expect(reg?.population_digest).toBeTruthy()
     // 漏斗的付款人用同一份代表所有者判定，注册人数与行上的相同时才写核实标记
     expect(reg).toMatchObject({ cohort_paid: 2, cohort_activated: 1 })
-    expect(String(reg?.funnel_digest)).toMatch(new RegExp(`^${reg?.population_digest}:[0-9a-f]{32}$`))
+    expect(String(reg?.funnel_digest)).toMatch(
+      new RegExp(`^${reg?.population_digest}:[0-9a-f]{32}$`),
+    )
     // 对账数据不受影响
     expect(await ledgerAndOrders()).toBe(before)
   })

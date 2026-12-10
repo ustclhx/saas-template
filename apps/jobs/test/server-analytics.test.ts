@@ -185,13 +185,21 @@ it('个人空间没有成员行、团队多个所有者同时加入时，按统�
 
   const team = await paidWorkspace()
   const other = id()
-  await db.insert(user).values({ id: other, name: 'Other', email: `${other}@analytics.example.test` })
+  await db
+    .insert(user)
+    .values({ id: other, name: 'Co-owner', email: `${other}@analytics.example.test` })
   const joined = new Date('2026-01-01T00:00:00Z')
   await db.update(member).set({ createdAt: joined }).where(eq(member.organizationId, team.ws))
-  // 同时加入时取成员行 ID 较小的一位，即先建的那位
+  // 同时加入时取成员行 ID 较小的一位：给后加的所有者一个更大的成员行 ID
+  const [first] = await db
+    .select({ id: member.id })
+    .from(member)
+    .where(eq(member.organizationId, team.ws))
+  let later = id()
+  while (later < String(first?.id)) later = id()
   await db
     .insert(member)
-    .values({ id: id(), userId: other, organizationId: team.ws, role: 'owner', createdAt: joined })
+    .values({ id: later, userId: other, organizationId: team.ws, role: 'owner', createdAt: joined })
   expect(await sent(team.key)).toBe('chatgpt')
 })
 

@@ -7,3 +7,9 @@ declare namespace Cloudflare {
     HYPERDRIVE_MIGRATOR: Hyperdrive
   }
 }
+
+/** 测试里按原文读迁移 SQL（vite 的 ?raw 导入），与运行时规则对拍 */
+declare module '*.sql?raw' {
+  const text: string
+  export default text
+}

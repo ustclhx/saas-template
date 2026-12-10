@@ -193,9 +193,9 @@ describe('用户与空间后台', () => {
     await add(`d@not${base}`)
     await add(`e@other.example-corp.io`, `@${base}`)
     for (const emailDomain of [base, ` ${base.toUpperCase()}. `])
-      expect(
-        (await listAdminUsers(db, { emailDomain })).rows.map((row) => row.id).sort(),
-      ).toEqual([same, sub].sort())
+      expect((await listAdminUsers(db, { emailDomain })).rows.map((row) => row.id).sort()).toEqual(
+        [same, sub].sort(),
+      )
   })
 
   it('标记时 UUID 不分大小写，混用大小写按同一账号处理', async () => {
