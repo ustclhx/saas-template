@@ -234,11 +234,11 @@ async function summarizeIn(sql: Sql, day: string, snapshot: boolean, known?: Flo
       revenue_subscription,refunds_one_time,refunds_subscription,paying_users,credits_granted,
       metrics_version,data_through,computed_at)
     values (${day},${users?.registrations ?? 0},${users?.total ?? 0},${spaces?.total ?? 0},
-      ${new Set(paid.map((row) => row.workspace_id)).size},${JSON.stringify(mrr)}::jsonb,${credits?.consumed ?? 0},
-      ${daily?.count ?? 0},${daily?.credits ?? 0},${absorbed},${JSON.stringify(byModel)}::jsonb,${text?.completed ?? 0},${text?.failed ?? 0},${text?.aborted ?? 0},
-      ${flows.mediaSucceeded},${flows.mediaFailed},${JSON.stringify(flows.revenueOneTime)}::jsonb,
-      ${JSON.stringify(flows.revenueSubscription)}::jsonb,${JSON.stringify(flows.refundsOneTime)}::jsonb,
-      ${JSON.stringify(flows.refundsSubscription)}::jsonb,${flows.payingUsers},${flows.creditsGranted},
+      ${new Set(paid.map((row) => row.workspace_id)).size},${JSON.stringify(mrr)}::text::jsonb,${credits?.consumed ?? 0},
+      ${daily?.count ?? 0},${daily?.credits ?? 0},${absorbed},${JSON.stringify(byModel)}::text::jsonb,${text?.completed ?? 0},${text?.failed ?? 0},${text?.aborted ?? 0},
+      ${flows.mediaSucceeded},${flows.mediaFailed},${JSON.stringify(flows.revenueOneTime)}::text::jsonb,
+      ${JSON.stringify(flows.revenueSubscription)}::text::jsonb,${JSON.stringify(flows.refundsOneTime)}::text::jsonb,
+      ${JSON.stringify(flows.refundsSubscription)}::text::jsonb,${flows.payingUsers},${flows.creditsGranted},
       ${METRICS_VERSION},${end.toISOString()},now())
     on conflict (day) do update set ${
       snapshot
@@ -283,6 +283,9 @@ type DayRow = Awaited<ReturnType<typeof rowsIn>>[number]
 /**
  * 把同一快照里算好的流量类列写回选中的天：已有行一条语句更新（只写这些列与版本号，不动 MRR、
  * 付费空间等快照与原汇总时间，决策 2）；缺行按补缺插入，直接用已算好的流量（含全零），不再逐日查询。
+ * jsonb 参数一律写成 JSON.stringify(…)::text::jsonb：参数按文本绑定，不经驱动的 json 序列化，
+ * 经 createDb（Drizzle 把 json 序列化改成原样传递）与裸 postgres 客户端（会再编码一次）写入结果相同。
+ * 不用 sql.json：经 createDb 时对象会原样传给驱动而报错。
  */
 async function writeFlows(sql: Sql, rows: DayRow[], flows: Map<string, Flows>) {
   const existing = rows.filter((row) => !row.missing)
@@ -309,7 +312,7 @@ async function writeFlows(sql: Sql, rows: DayRow[], flows: Map<string, Flows>) {
               credits_granted: value.creditsGranted,
             }
           }),
-        )}::jsonb) as v(day date, media_succeeded int, media_failed int, revenue_one_time jsonb,
+        )}::text::jsonb) as v(day date, media_succeeded int, media_failed int, revenue_one_time jsonb,
           revenue_subscription jsonb, refunds_one_time jsonb, refunds_subscription jsonb,
           paying_users int, credits_granted bigint)
         where m.day = v.day`

@@ -10,6 +10,7 @@ import {
   METRICS_RECOMPUTE_DAYS,
   runMetricsDailyRound,
 } from '../src/cron/metrics-daily.ts'
+import { runMetricsJsonbScenario } from './fixtures/metrics-jsonb.ts'
 
 const db = createDb(env.HYPERDRIVE)
 // D 是周日：所在 ISO 周从 03-22 开始，汇总截止 03-29 00:00
@@ -239,3 +240,8 @@ describe('补历史', { timeout: 60_000 }, () => {
     expect((await runMetricsDailyRound(db, BACKFILL_END)).backfilled).toBe(0)
   })
 })
+
+// Workers（Hyperdrive）连接下的 jsonb 写入回归；Node 直连见 node-metrics-jsonb.integration.test.ts
+it('已有旧行与缺行同批补算、常规重算遇已有行，jsonb 列都存为对象', { timeout: 60_000 }, () =>
+  runMetricsJsonbScenario(db, createDb(env.HYPERDRIVE_MIGRATOR), 2090),
+)
