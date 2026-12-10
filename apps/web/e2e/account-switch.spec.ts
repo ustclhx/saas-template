@@ -90,11 +90,10 @@ test('另一标签页换号后，旧页面的保存、语言切换、领取积�
 
   if (bonus) {
     // 领取注册积分（server function claimSignupBonus）
-    const signupCredits = stale
-      .locator('section')
-      .filter({ has: stale.getByRole('heading', { name: 'Signup credits', exact: true }) })
+    // 领取区块的文字还没进文案表，按测试标识和区块里唯一的按钮定位，不写死英文
+    const signupCredits = stale.getByTestId('signup-credits')
     const claimConflict = conflict(stale)
-    await signupCredits.getByRole('button', { name: 'Claim signup credits', exact: true }).click()
+    await signupCredits.getByRole('button').click()
     await expectSwitched(claimConflict)
     await expect(signupCredits.getByRole('status')).toHaveText(switched)
   }

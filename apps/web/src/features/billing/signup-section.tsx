@@ -59,7 +59,7 @@ export function SignupBonusSection({
     }
   }
   return (
-    <section className="rounded-xl border p-6">
+    <section data-testid="signup-credits" className="rounded-xl border p-6">
       <h2 className="font-semibold">Signup credits</h2>
       <p>
         {verified

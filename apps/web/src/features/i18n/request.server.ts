@@ -78,7 +78,12 @@ function localizeSiteRequest(
       // 账号语言同步给客户端水合；应用区响应不可被共享缓存。
       const result = new Response(response.body, response)
       result.headers.set('cache-control', 'private, no-store')
-      if (readCookie(request.headers.get('cookie') ?? '', cookieName) !== locale)
+      // 只在页面导航（GET）时改浏览器的语言 Cookie：server function 等写入请求不改。另一标签页换了账号时，
+      // 旧页面的写入会以新账号的语言作答，若在这里改 Cookie，旧页面之后的提示就变成新账号的语言（#707 第 4 轮）。
+      if (
+        request.method === 'GET' &&
+        readCookie(request.headers.get('cookie') ?? '', cookieName) !== locale
+      )
         result.headers.append('set-cookie', localeCookie(locale, url.protocol === 'https:'))
       return result
     }
