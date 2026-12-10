@@ -43,6 +43,14 @@ export type WebhookResult =
       notification: { status: 'sent' | 'not_requested' } | { status: 'failed'; error: string }
     }
 
+/** 通知属于同一支付账户下的别的项目：本站没有写入任何东西，应答已接收即可。 */
+export interface ForeignWebhook {
+  status: 'foreign'
+  providerEventId: string
+  type: string
+  app: string
+}
+
 export interface WebhookProcessingOptions<Prepared = undefined> {
   db: Database
   /** Database effects only. Remote enrichment belongs in prepare. */
@@ -226,9 +234,13 @@ export async function processWebhook<Prepared = undefined>(
     request: Request
     rawBody: string
   },
-): Promise<WebhookResult> {
+): Promise<WebhookResult | ForeignWebhook> {
   const normalized = await options.provider.verifyWebhook(options.request, options.rawBody)
   validate(normalized, options.provider.id)
+  if (normalized.foreignApp) {
+    const { providerEventId, type, foreignApp } = normalized
+    return { status: 'foreign', providerEventId, type, app: foreignApp }
+  }
   const payload = JSON.parse(options.rawBody) as JsonValue
   if (normalized.events.some((event) => !samePayload(event.raw, payload))) {
     throw new Error('Webhook event raw payload mismatch')

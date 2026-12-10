@@ -58,6 +58,7 @@ export {
 } from './plugins.ts'
 export {
   type AiModality,
+  BILLING_APP_ID_PATTERN,
   BUILTIN_TEST_EMAIL_DOMAINS,
   type DefaultLocale,
   defaultBannedAnchors,

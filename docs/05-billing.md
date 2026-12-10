@@ -99,7 +99,7 @@ type NormalizedEvent =
 - SDK 初始化使用 `httpClient: Stripe.createFetchHttpClient()`；验签使用 `constructEventAsync`（Web Crypto）。
 - 创建结账时，同一次请求在 Checkout Session 的 `metadata` 及对应的单次付款 `payment_intent_data.metadata` 或订阅
   `subscription_data.metadata` 写入三个关联编号 `workspaceId`、`planPriceId`、`userId` 和项目标识 `app`（来自 `billing.appId`）。
-  项目标识仅供 Stripe 结账对象辨认来源，不用于判断支付通知归属，PayPal 沿用原有字段。
+  项目标识也用来忽略同一 Stripe 账户下别的项目的通知，见 [§3](#忽略别的项目的-stripe-通知)。PayPal 沿用原有字段，不参与判断。
   Stripe 结账在原幂等键前加 `v4:`（`v2:` 起加了项目标识，`v3:` 起总是带空间客户、不再带 `customer_email`，`v4:` 起成功回跳地址带结账编号占位 `{CHECKOUT_SESSION_ID}`），发布与回滚各用对应版本的键。同一版本用相同的参数重试时，Stripe 可返回该版本的已有会话。
   2026-12-04 核对。[Stripe 结账元数据](https://docs.stripe.com/metadata#set-metadata-indirectly) · [Stripe 幂等请求](https://docs.stripe.com/api/idempotent_requests)
 - **订阅的卡账单站名**（`billing.statementSuffix`，默认 `null` 不加）：多个站共用一个 Stripe 账户时设成本站名（2–10 个大写拉丁字母、数字或空格，至少一个字母）。
@@ -177,6 +177,7 @@ Creem / Paddle / Polar 各实现一个 Provider，`capabilities.merchantOfRecord
 ```
 1. 读取 raw body（验签必须用原文）
 2. provider.verifyWebhook() → { providerEventId, events }；验签失败返回 400
+   Stripe 通知明确属于别的项目（见下文）→ 返回 200，到此为止，不登记
 3. 事务 A（登记，独立提交）:
      INSERT webhook_event (provider, provider_event_id, payload, status='received')
        ON CONFLICT (provider, provider_event_id) DO NOTHING
@@ -202,6 +203,35 @@ Creem / Paddle / Polar 各实现一个 Provider，`capabilities.merchantOfRecord
   `processWebhook` 返回 `retryable: false`，HTTP 入口经运营通知队列发 `webhook.failed` 告警后返回 200，
   平台不再重投。运营人工核实（如退款或修正配置）后，可在后台重放。
 - 同一投递处理失败时，每个运营渠道每个 UTC 自然日最多收到一条 `webhook.failed` 告警。见 [运营通知](runbooks/operations-notifications.md)。
+
+### 忽略别的项目的 Stripe 通知
+
+几个项目共用一个 Stripe 账户时，每个项目都会收到全账户的通知。以下三个条件同时成立才忽略，判断只在 `packages/billing/src/stripe/foreign.ts`：
+
+1. 已通过验签、接口版本和支付模式核对。
+2. 正文自带合法的 `app` 标记（`billing.appId` 的格式），且与本项目的 `billing.appId` 不同。
+3. 正文里的客户、会话、付款、订阅、退款编号，以及元数据里的 `workspaceId`（含已删除的空间），在本项目库里都没有记录。本库不存发票、扣款和争议编号，它们经随附的订阅、付款、客户编号核对。
+
+忽略时返回 200，不写任何表，不发队列消息和告警，只记一条 `billing.webhook_foreign` 普通日志（事件类型、事件编号、对方标记）。判断只读正文和本库，不请求 Stripe。查库失败返回 500，由 Stripe 重投。
+
+| 通知 | 标记位置 |
+|---|---|
+| `checkout.session.completed`、`checkout.session.async_payment_succeeded` | 会话 `metadata` |
+| `customer.subscription.created`、`updated`、`deleted` | 订阅 `metadata` |
+| `invoice.paid`、`invoice.payment_failed` | `parent.subscription_details.metadata` |
+| `charge.refunded` | 扣款 `metadata`（一次性付款创建扣款时从付款复制） |
+| `charge.dispute.created` | 争议 `metadata`（Stripe 不自动填写，通常为空） |
+
+其余情况一律照原流程处理，拿不准就不忽略。因此别的项目的这些通知**仍会报错并由 Stripe 重投**，多数还会登记失败并告警：
+
+- 订阅付款（首付和续费）的退款：扣款由发票产生，不带标记。
+- 争议：Stripe 不把付款的标记复制到争议上。
+- 没有标记的结账、订阅和订阅发票：0.15.0 之前创建的，或不是由模板创建的。
+- 对方没设 `billing.appId`，或与本项目相同。
+
+没有关联订阅的发票通知照旧登记为 `ignored` 并返回 200，不报错。后台重放只处理已经登记的记录，不用这套判断；每日对账只从本项目的订阅出发，不会遇到别的项目的对象。
+
+2026-12-11 核对。[Stripe 元数据复制规则](https://docs.stripe.com/metadata) · [争议对象](https://docs.stripe.com/api/disputes/object)
 
 **乱序处理**：订阅状态更新以 `occurredAt` / 平台对象的最新状态为准；收到较旧事件时不覆盖较新状态。必要时通过 API 拉取最新对象（`reconcile`）。
 
@@ -461,7 +491,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 
 - [ ] 解决 [路线图 Q9](./08-roadmap.md#待决事项)：确认 Stripe 正式收款主体及支持地区、账户归属；若选择仅 PayPal 或 MoR，按最终方案配置启用的 provider。代码支持 live 不代表主体已获批准。
 - [ ] 为生产配置独立数据库、KV、队列、域名与价格对象。不要复用测试数据库的 customer、subscription、payment、price ID；`billing:sync` 仍要求 `BILLING_SYNC_MODE=test`，不能用它创建 live 价格。Stripe live 价格用 `billing:sync-stripe-live`（见下文「Stripe live 价格映射」），先演练、经使用者确认后再写入。
-- [ ] 核对根配置的 `billing.appId`。同一 Stripe 账户下的各项目使用不同标识，上线后保持固定。
+- [ ] 核对根配置的 `billing.appId`。同一 Stripe 账户下的各项目使用不同标识，上线后保持固定。标识相同会把对方的付款通知当成本项目的，反复报错。
 - [ ] 在生产 web **和** jobs 配置 `SENTRY_ENVIRONMENT=production`、`PAYMENT_MODE=live`；staging 继续 `PAYMENT_MODE=test`，不修改 staging secrets。生产配置由上线任务单独建立。
 - [ ] 分别为两个 Worker 配置生产 `STRIPE_SECRET_KEY`（优先用受限密钥 `rk_live_`，权限见下表）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
 

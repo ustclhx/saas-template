@@ -76,7 +76,7 @@ Stripe 账号应选择专用 sandbox / 测试模式，密钥、事件 destinatio
 
 ## 3. 平台 Webhook
 
-Stripe 与 PayPal 的通知沿用原有验签、登记和账务处理流程。根配置 `billing.appId` 只写入 Stripe 结账元数据，不用于判断通知归属，PayPal 保留原有字段。
+根配置 `billing.appId` 写入 Stripe 结账元数据。收到的 Stripe 通知自带别的项目的标记、且本项目库里没有任何对应记录时，直接返回 200，不登记、不入账、不告警，日志记 `billing.webhook_foreign`；其余通知照原有验签、登记和账务流程处理。没有标记的通知（例如别的项目的订阅付款退款和争议）仍会报错重投，多数会登记失败并告警，清单见 [计费 §3](../05-billing.md#忽略别的项目的-stripe-通知)。PayPal 保留原有字段，不参与判断。
 
 ### Stripe
 

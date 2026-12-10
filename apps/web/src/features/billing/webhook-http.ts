@@ -76,6 +76,15 @@ export async function handleBillingWebhook(
             })
       },
     })
+    if (result.status === 'foreign') {
+      log.info('billing.webhook_foreign', {
+        provider: providerId,
+        eventType: result.type,
+        providerEventId: result.providerEventId,
+        app: result.app,
+      })
+      return Response.json({ received: true })
+    }
     // DB failure must trigger platform retry. Queue failure is recovered from the durable row by Jobs.
     // 不可重试的失败（如币种不符）已记录为 failed 行并告警，应答 200 以免服务商无限重投。
     if (result.status === 'failed') {

@@ -184,6 +184,9 @@ export interface SeoLinkingInput {
 }
 
 /** 主题预设名单（packages/ui/src/styles/presets/*.css）；@saas/web 的测试断言它与 @saas/ui 的 UI_PRESETS 一致 */
+/** `billing.appId` 的格式；支付通知里的 `app` 标记也按它判断是否合法 */
+export const BILLING_APP_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,15}$/
+
 export const uiPresets = ['neutral', 'blue', 'violet', 'green'] as const
 export const uiShapes = ['sharp', 'rounded', 'pill'] as const
 export const uiDensities = ['default', 'compact'] as const
@@ -285,7 +288,10 @@ export interface TemplateConfig<L extends string = string> {
   }
   readonly billing: {
     readonly enabled: boolean
-    /** 项目标识，只写入 Stripe 结账元数据。 */
+    /**
+     * 项目标识：写入 Stripe 结账元数据；收到明确标着别的项目、且本站没有对应记录的 Stripe 通知时直接忽略。
+     * 同一 Stripe 账户下各项目不同，上线后保持固定。
+     */
     readonly appId: string | null
     /**
      * 订阅付款在买家卡账单上的站名（Stripe）：价格同步之后新建的订阅商品描述设为「账户缩短前缀 后缀」，
@@ -914,7 +920,7 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
     )
 
   const { appId } = config.billing
-  if (appId !== null && (typeof appId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,15}$/.test(appId))) {
+  if (appId !== null && (typeof appId !== 'string' || !BILLING_APP_ID_PATTERN.test(appId))) {
     throw new RangeError(
       'template config: billing.appId must be null or 2–16 lowercase letters, digits or hyphens, starting with a letter or digit',
     )
