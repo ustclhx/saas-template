@@ -15,7 +15,6 @@ import {
 import { newId } from '@saas/shared'
 import { and, count, eq, gte, inArray, lt } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import migration0033 from '../../../packages/db/migrations/0033_exclude_test_accounts.sql?raw'
 // 升级说明里的核验 SQL 与这份逐字相同（scripts/check-upgrade-sql.mjs）
 import populationCheck from '../../../packages/db/sql/metrics-population-check.sql?raw'
 import {
@@ -25,6 +24,15 @@ import {
   refreshCohortRetention,
   runMetricsDailyRound,
 } from '../src/cron/metrics-daily.ts'
+
+// 衍生项目移植模板迁移时会改编号并加 tpl_ 前缀，按原名结尾匹配，须恰好一个
+const migrations = Object.values(
+  import.meta.glob<string>('../../../packages/db/migrations/*_exclude_test_accounts.sql', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }),
+)
 
 const db = createDb(env.HYPERDRIVE)
 const sql = db.$client
@@ -219,8 +227,9 @@ describe('共用判定', () => {
   })
 
   it('迁移补标与注册时的自动标记对同一组邮箱结果一致（域名首尾空白、大小写、一个尾点）', async () => {
+    expect(migrations).toHaveLength(1)
     const where = /UPDATE "user" SET "test_account" = true\s+WHERE([\s\S]*?);/.exec(
-      migration0033,
+      migrations[0] ?? '',
     )?.[1]
     expect(where).toBeTruthy()
     const emails = [
