@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { createDb } from '@saas/db'
 import { createCloudflareKv } from '@saas/platform/cloudflare'
 import { newId } from '@saas/shared'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   DELETION_CLEANUP_PREFIX,
   deleteAccount,
@@ -92,10 +92,15 @@ describe('atomic deletion in workerd', () => {
     const a = app()
     const owner = await actor(a, 'sole')
     const id = await team(a, owner)
-    await expect(deleteAccount(owner.options)).rejects.toMatchObject({
+    // 被拦下时不能先跑前置步骤：支付平台的订阅取消撤不回来
+    const before = vi.fn(async () => {})
+    await expect(
+      deleteAccount({ ...owner.options, additionalSteps: [{ before }] }),
+    ).rejects.toMatchObject({
       code: 'SOLE_WORKSPACE_OWNER',
       details: { workspaces: [{ id }] },
     })
+    expect(before).not.toHaveBeenCalled()
     const invite = newId()
     const key = newId()
     apiKeys.push(key)
