@@ -3,6 +3,7 @@ import { Button } from '@saas/ui'
 import { useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { accountAuthClient } from '../auth/auth-client.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import { claimSignupBonus } from './signup.functions.ts'
 
 export function SignupBonusSection({
@@ -21,6 +22,7 @@ export function SignupBonusSection({
   useEffect(() => setReady(true), [])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const pageLocale = usePageLocale()
   if (credits <= 0) return null
   async function claim() {
     setBusy(true)
@@ -32,7 +34,7 @@ export function SignupBonusSection({
           callbackURL: '/account',
         })
         if (result.error?.code === ACCOUNT_SWITCHED)
-          return setMessage(m.account_errors_account_switched())
+          return setMessage(m.account_errors_account_switched({}, { locale: pageLocale }))
         if (result.error)
           throw new Error(result.error.message ?? 'Unable to send verification email')
         setMessage('Verification email sent. Your credits will be added after verification.')
@@ -40,7 +42,7 @@ export function SignupBonusSection({
         const result = await claimSignupBonus({ data: { accountUserId: userId } })
         setMessage(
           result.status === 'account_switched'
-            ? m.account_errors_account_switched()
+            ? m.account_errors_account_switched({}, { locale: pageLocale })
             : result.status === 'granted'
               ? `Added ${result.credits} credits to your personal workspace.`
               : result.status === 'already_claimed'

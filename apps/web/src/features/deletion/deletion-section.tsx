@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { signOut as signOutClient } from '../auth/auth-client.ts'
 import { forgetSignedIn } from '../i18n/home-locale.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import { removeAccount, removeWorkspace } from './deletion.functions.ts'
 
 export function DeletionSection({
@@ -23,6 +24,7 @@ export function DeletionSection({
   const [confirmation, setConfirmation] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const pageLocale = usePageLocale()
   const [completed, setCompleted] = useState(false)
   const [blocked, setBlocked] = useState<{ id: string; name: string; slug: string }[]>([])
   const label = workspace ? workspace.name : 'DELETE'
@@ -42,7 +44,7 @@ export function DeletionSection({
       setCompleted(result.deletionCompleted)
       setError(
         result.code === ACCOUNT_SWITCHED
-          ? m.account_errors_account_switched()
+          ? m.account_errors_account_switched({}, { locale: pageLocale })
           : result.deletionCompleted
             ? m.account_deletion_completed()
             : result.message,

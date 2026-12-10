@@ -9,6 +9,7 @@ import { languageOptions } from '../seo/alternates.ts'
 import { isAppAreaPath } from './app-area.ts'
 import { rememberHomeLocale, signedInHint } from './home-locale.ts'
 import { usePageAlternates } from './page-alternates.ts'
+import { usePageLocale } from './page-locale.ts'
 import { saveLanguagePreference } from './preference.functions.ts'
 import { rememberLocale } from './preference.ts'
 
@@ -41,6 +42,8 @@ export function LanguageControls({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const locale = getLocale()
+  // 换号提示与关闭按钮按本页语言显示，不随另一标签页改掉的共用语言 Cookie 变（page-locale.ts）
+  const pageLocale = usePageLocale()
   const appArea = isAppAreaPath(pathname)
   const items: LanguageMenuItem[] = languageOptions({ locale, pathname, alternates, appArea }).map(
     (option) => ({ ...option, label: languageName(option.locale) }),
@@ -59,10 +62,10 @@ export function LanguageControls({
         // 会话失效、封禁或另一标签页换了账号：账号语言没改，本地语言标记也不动，页面保持原语言
         setError(
           result.code === 'SESSION_REQUIRED'
-            ? m.account_errors_session_required()
+            ? m.account_errors_session_required({}, { locale: pageLocale })
             : result.code === 'USER_BANNED'
-              ? m.account_errors_user_banned()
-              : m.account_errors_account_switched(),
+              ? m.account_errors_user_banned({}, { locale: pageLocale })
+              : m.account_errors_account_switched({}, { locale: pageLocale }),
         )
         setBusy(false)
         return
@@ -72,7 +75,7 @@ export function LanguageControls({
       // 完整导航让账号语言、SSR 与客户端同时刷新；应用区停留在当前地址（含查询参数）
       window.location.assign(appArea ? window.location.href : href)
     } catch {
-      setError(m.i18n_save_failed())
+      setError(m.i18n_save_failed({}, { locale: pageLocale }))
       setBusy(false)
     }
   }
@@ -126,7 +129,7 @@ export function LanguageControls({
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label={m.i18n_error_dismiss()}
+              aria-label={m.i18n_error_dismiss({}, { locale: pageLocale })}
               onClick={() => setError(null)}
             >
               <X aria-hidden="true" />

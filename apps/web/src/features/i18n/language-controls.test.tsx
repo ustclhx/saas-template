@@ -360,6 +360,28 @@ describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）',
     expect(screen.queryByText(m.account_errors_account_switched())).toBeNull()
   })
 
+  it('另一标签页把共用语言 Cookie 改成别的语言后，旧页的换号提示和关闭按钮仍是本页语言', async () => {
+    route.pathname = '/account'
+    route.links = []
+    stubAssign()
+    markSignedIn()
+    // 页面按 baseLocale 渲染之后，另一标签页换成语言为 target 的账号，共用 Cookie 随之改变；
+    // 旧页这次保存收到 409 时，getLocale() 已经返回 target
+    api.saveLanguagePreference.mockImplementation(async () => {
+      overwriteGetLocale(() => target)
+      return { ok: false, code: 'ACCOUNT_SWITCHED' }
+    })
+    function AccountPage() {
+      usePageAccount('user-a')
+      return <LanguageControls />
+    }
+    render(<AccountPage />)
+    await pickTarget()
+    const page = { locale: baseLocale as Locale }
+    expect(await screen.findByText(m.account_errors_account_switched({}, page))).toBeTruthy()
+    expect(screen.getByRole('button', { name: m.i18n_error_dismiss({}, page) })).toBeTruthy()
+  })
+
   it('外层布局与子页同账号登记：子页卸载后仍带外层布局登记的账号', async () => {
     route.pathname = '/app/acme/custom'
     route.links = []
