@@ -59,7 +59,7 @@ function pauseAfterRevenue(between: () => Promise<void>) {
       apply(target, self, args) {
         const query = Reflect.apply(target, self, args)
         const text = Array.isArray(args[0]) ? args[0].join('') : ''
-        if (!text.includes('from payment where paid_at')) return query
+        if (!text.includes('where p.paid_at >=')) return query
         return Promise.resolve(query).then(async (result) => {
           await between()
           return result
@@ -262,22 +262,23 @@ describe('最近 35 天整段重算', { timeout: 60_000 }, () => {
 
 // 每轮汇总要整段重算最近 35 天，单个用例比默认 5 秒长
 describe('补缺行与正常汇总同日', { timeout: 60_000 }, () => {
-  it('补缺行遇到已写入的行时只补新列，保留快照与汇总时间', async () => {
+  it('补缺行遇到已写入的行时只写可重算列，保留快照与汇总时间', async () => {
     const day = '1997-08-01'
     await sql`insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,data_through,computed_at)
-      values (${day},0,5,3,2,${JSON.stringify({ USD: 4000 })}::jsonb,0,0,'{}'::jsonb,0,0,0,${at(day)},${at(day, 23)})`
+      values (${day},0,99999,3,2,${JSON.stringify({ USD: 4000 })}::jsonb,0,0,'{}'::jsonb,0,0,0,${at(day)},${at(day, 23)})`
     await summarizeDailyMetrics(db, day, { snapshot: false })
     const saved = await row(day)
+    // 快照保留；用户总数等可重算列按历史重算（exclude-test-accounts-from-metrics 决策 4）
     expect(saved).toMatchObject({
       paid_workspaces: 2,
       mrr_by_currency: { USD: 4000 },
-      total_users: 5,
       metrics_version: METRICS_VERSION,
     })
+    expect(saved?.total_users).not.toBe(99999)
     expect(new Date(saved?.computed_at).toISOString()).toBe(new Date(at(day, 23)).toISOString())
   })
 
-  it('正常汇总在补缺行取样后才提交同日的行，补缺行不报错、只补新列', async () => {
+  it('正常汇总在补缺行取样后才提交同日的行，补缺行不报错、只写可重算列', async () => {
     const day = '1997-08-05'
     const other = createDb(env.HYPERDRIVE)
     let commit: () => void = () => {}
@@ -305,7 +306,6 @@ describe('补缺行与正常汇总同日', { timeout: 60_000 }, () => {
     expect(await row(day)).toMatchObject({
       paid_workspaces: 1,
       mrr_by_currency: { USD: 900 },
-      total_users: 7,
       metrics_version: METRICS_VERSION,
     })
   })

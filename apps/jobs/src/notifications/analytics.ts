@@ -3,10 +3,13 @@ import { normalizeSiteHost, type PlausibleSite } from '@saas/config'
 import {
   analyticsDelivery,
   type Database,
+  isCountedUser,
   member,
   payment,
+  paymentExcluded,
   plan,
   planPrice,
+  populationCtes,
   user,
   userAttribution,
 } from '@saas/db'
@@ -60,6 +63,8 @@ async function attributionOf(db: Database, userId: string) {
       device: userAttribution.device,
       signupHost: userAttribution.signupHost,
       locale: user.locale,
+      role: user.role,
+      testAccount: user.testAccount,
     })
     .from(user)
     .leftJoin(userAttribution, eq(userAttribution.userId, user.id))
@@ -68,10 +73,22 @@ async function attributionOf(db: Database, userId: string) {
   return row
 }
 
+async function paymentIsExcluded(db: Database, provider: string, providerPaymentId: string) {
+  const sql = db.$client
+  const [row] = await sql<{ excluded: boolean }[]>`
+    with ${populationCtes(sql)}
+    select ${paymentExcluded(sql)} as excluded
+    from payment p left join purchase pu on pu.id = p.purchase_id
+    where p.provider = ${provider} and p.provider_payment_id = ${providerPaymentId}`
+  return row?.excluded === true
+}
+
 async function resolve(db: Database, event: ServerAnalyticsEvent): Promise<ResolvedEvent | null> {
   if (event.event === 'sign_up') {
     const row = await attributionOf(db, event.userId)
-    if (!row) return null
+    // 测试账号与管理员不发（exclude-test-accounts-from-metrics 决策 6）：标记与建用户同一条写入、
+    // 入队在管理员自动提升之后，第一次就不发
+    if (!row || !isCountedUser(row)) return null
     return {
       name: 'sign_up',
       sourceId: event.userId,
@@ -107,6 +124,8 @@ async function resolve(db: Database, event: ServerAnalyticsEvent): Promise<Resol
     .limit(1)
   // 事务已提交后才入队；查不到或已退款都不算一次成功付款。
   if (paid?.status !== 'succeeded') return null
+  // 付款人不计入统计（测试账号、管理员）时不发：与后台收入同一归属规则（一次性看下单人，订阅看代表所有者）
+  if (await paymentIsExcluded(db, event.provider, event.providerPaymentId)) return null
   // 空间付款归因到所有者：个人空间即付款人本人，团队空间由所有者代表。
   const [owner] = await db
     .select({ userId: member.userId })

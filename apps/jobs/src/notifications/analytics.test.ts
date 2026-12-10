@@ -38,7 +38,10 @@ function fakeDb(results: unknown[][], claimed = true) {
     chain.then = (resolve: (value: unknown) => void) => resolve(rows)
     return chain
   }
+  // 付款人是否计入统计的原始 SQL（paymentIsExcluded）：单元测试里一律计入，真实规则见 server-analytics.test.ts
+  const client = Object.assign(() => Promise.resolve([{ excluded: false }]), { unsafe: () => ({}) })
   const db = {
+    $client: client,
     select: query,
     insert: () => ({
       values: (value: unknown) => ({
