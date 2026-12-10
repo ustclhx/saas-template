@@ -4,6 +4,7 @@ import { getMediaProviders } from './media.ts'
 import {
   defaultBannedAnchors,
   defineTemplateConfig,
+  isTestAccountEmail,
   type PaymentProvider,
   type PricingMode,
   resolveSeoLinking,
@@ -410,9 +411,45 @@ describe('defineTemplateConfig', () => {
     expect(defineTemplateConfig({ app, admin: { timeZone: 'UTC' } }).admin).toEqual({
       stepUpMinutes: 10,
       timeZone: 'UTC',
+      testEmailDomains: [],
     })
     for (const timeZone of ['', 'Mars/Base', 'GMT+99', '+01:00', '-0500'])
       expect(() => defineTemplateConfig({ app, admin: { timeZone } })).toThrow(/admin\.timeZone/)
+  })
+
+  it('validates admin.testEmailDomains', () => {
+    expect(
+      defineTemplateConfig({ app, admin: { testEmailDomains: ['bots.corp.io'] } }).admin
+        .testEmailDomains,
+    ).toEqual(['bots.corp.io'])
+    for (const domain of ['', '@corp.io', 'Corp.io', 'corp', 'a b.io'])
+      expect(() => defineTemplateConfig({ app, admin: { testEmailDomains: [domain] } })).toThrow(
+        /admin\.testEmailDomains/,
+      )
+  })
+
+  it('matches test account emails by domain only', () => {
+    const configured = ['bots.corp.io']
+    for (const email of [
+      'qa@example.org',
+      'QA@Example.COM',
+      'a@mail.example.net',
+      'a@foo.test',
+      'a@x.example',
+      'a@x.bots.corp.io',
+      'a@bots.corp.io',
+    ])
+      expect(isTestAccountEmail(email, configured), email).toBe(true)
+    for (const email of [
+      'test.lover@gmail.com',
+      'deleted+0190@invalid',
+      'a@notexample.com',
+      'a@example.com.cn',
+      'a@corp.io',
+      'a@mybots.corp.io',
+      'no-at-sign',
+    ])
+      expect(isTestAccountEmail(email, configured), email).toBe(false)
   })
 
   it('replaces arrays instead of merging them', () => {

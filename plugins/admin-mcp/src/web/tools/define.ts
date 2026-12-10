@@ -4,6 +4,7 @@ import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import {
   AdminAccessRevokedError,
+  type AdminActionScope,
   type AdminAuditEntry,
   runAdminAction,
 } from '@web/features/admin/action.ts'
@@ -219,7 +220,8 @@ export function registerAdminTool<Schema extends z.ZodObject>(
         // 预览只校验不保存，不要求重新验证；正式写入按工具声明的后台动作判定
         const action = dryRun ? adminMcpActions['admin.mcp.dry_run'] : tool.adminAction(parsed.data)
         const committed: (() => void | Promise<void>)[] = []
-        const result = await runAdminAction(ctx, action, async (scope) => {
+        const lockUsers = dryRun ? undefined : tool.lockUsers?.(parsed.data)
+        const write = async (scope: AdminActionScope) => {
           const preview = await tool.run(
             {
               ...ctx,
@@ -242,7 +244,8 @@ export function registerAdminTool<Schema extends z.ZodObject>(
           )
           if (dryRun) await scope.audit(callAuditEntry(meta, 'ok'))
           return preview
-        })
+        }
+        const result = await runAdminAction(ctx, action, write, { lockUsers })
         if (committed.length) {
           try {
             for (const callback of committed) await callback()

@@ -40,6 +40,14 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
   const db = createAdminTestDb()
   let client: Awaited<ReturnType<typeof connectAdminMcpTestClient>>
   let insertedMetrics = false
+  const runtime = {
+    db,
+    config: { APP_URL: url.origin },
+    cache: adminCache,
+    rateLimiter: { limit: async () => ({ success: true }) },
+    requestMeta: { requestId: fixture, clientIp: null },
+    ai: { available: false as const },
+  }
 
   beforeAll(async () => {
     await db.transaction(async (tx) => {
@@ -111,14 +119,6 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
       name: fixture,
       scopes: ['admin:read'],
     })
-    const runtime = {
-      db,
-      config: { APP_URL: url.origin },
-      cache: adminCache,
-      rateLimiter: { limit: async () => ({ success: true }) },
-      requestMeta: { requestId: fixture, clientIp: null },
-      ai: { available: false as const },
-    }
     client = await connectAdminMcpTestClient(url, token, (input, init) =>
       respondToAdminMcp(new Request(input, init), () => runtime),
     )
@@ -162,6 +162,8 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
           role: 'admin',
           banned: false,
           createdAt: expect.any(String),
+          testAccount: false,
+          countedInMetrics: false,
         },
       ],
       hasMore: false,
@@ -195,6 +197,67 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
     expect(await client.callTool({ name: 'users.search', arguments: { limit: 51 } })).toMatchObject(
       { isError: true },
     )
+  })
+
+  it('批量标记测试账号：预览不写、缺一个整批不写、只读令牌被拒，标记后可筛选', async () => {
+    const args = { userIds: [adminId, userId], testAccount: true }
+    expect(
+      await client.callTool({ name: 'users.set_test_account', arguments: args }),
+    ).toMatchObject({ isError: true, structuredContent: { error: { code: 'INSUFFICIENT_SCOPE' } } })
+    const { token } = await createAdminApiToken(db, adminId, {
+      name: `${fixture}-write`,
+      scopes: ['admin:read', 'admin:write'],
+    })
+    const writer = await connectAdminMcpTestClient(url, token, (input, init) =>
+      respondToAdminMcp(new Request(input, init), () => runtime),
+    )
+    const set = (input: Record<string, unknown>) =>
+      writer.callTool({ name: 'users.set_test_account', arguments: input })
+    const marked = async () =>
+      (
+        (await call('users.search', { q: fixture, testAccount: true })) as {
+          rows: { id: string }[]
+        }
+      ).rows.map((row) => row.id)
+    try {
+      const changes = (after: boolean) =>
+        [adminId, userId].sort().map((id) => ({ id, before: !after, after }))
+      expect((await set({ ...args, dryRun: true })).structuredContent).toEqual({
+        users: changes(true),
+        dryRun: true,
+      })
+      const missing = newId()
+      expect((await set({ ...args, userIds: [userId, missing] })).structuredContent).toEqual({
+        error: { code: 'NOT_FOUND', message: expect.stringContaining(missing) },
+      })
+      expect((await set({ ...args, userIds: [] })).isError).toBe(true)
+      expect(await marked()).toEqual([])
+
+      // 直接执行，不走管理员确认；每个账号一条操作记录
+      expect((await set(args)).structuredContent).toEqual({ users: changes(true), dryRun: false })
+      expect((await marked()).sort()).toEqual([adminId, userId].sort())
+      expect(await call('users.search', { q: fixture, testAccount: false })).toMatchObject({
+        rows: [],
+      })
+      const audits = await db
+        .select({ targetId: auditLog.targetId, meta: auditLog.meta })
+        .from(auditLog)
+        .where(eq(auditLog.action, 'user.test_account.set'))
+      for (const id of [adminId, userId])
+        expect(audits.filter((row) => row.targetId === id)).toEqual([
+          {
+            targetId: id,
+            meta: expect.objectContaining({ before: false, after: true, via: 'mcp' }),
+          },
+        ])
+      expect((await set({ ...args, testAccount: false })).structuredContent).toEqual({
+        users: changes(false),
+        dryRun: false,
+      })
+    } finally {
+      await db.update(user).set({ testAccount: false }).where(inArray(user.id, args.userIds))
+      await writer.close()
+    }
   })
 
   it.skipIf(!templateConfig.billing.enabled || !templateConfig.credits.enabled)(

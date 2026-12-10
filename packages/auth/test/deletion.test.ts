@@ -155,6 +155,8 @@ describe('atomic deletion in workerd', () => {
       timezone: null,
       banned: true,
       banExpires: null,
+      // 示例邮箱注册时自动标记；邮箱换掉后标记仍在，统计照样不计入
+      testAccount: true,
     })
     await expect(requireFreshSession(owner.options)).rejects.toMatchObject({
       code: 'SESSION_REQUIRED',

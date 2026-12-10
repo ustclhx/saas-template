@@ -16,6 +16,7 @@ export function AdminExportButton({
     readonly q?: string | undefined
     readonly status?: string | undefined
     readonly sort?: string | undefined
+    readonly test?: string | undefined
   }
 }) {
   const [busy, setBusy] = useState(false)
@@ -25,7 +26,7 @@ export function AdminExportButton({
     setMessage('')
     try {
       const params = new URLSearchParams()
-      for (const key of ['q', 'status', 'sort'] as const) {
+      for (const key of ['q', 'status', 'sort', 'test'] as const) {
         const value = search[key]
         if (value) params.set(key, value)
       }

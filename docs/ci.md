@@ -21,7 +21,7 @@
 
 | 模式 | 条件 | 运行内容 |
 | --- | --- | --- |
-| `docs` | 变更全部是 `docs/**`、`openspec/**`、根目录 `*.md`、`.agents/.claude/.omp` 下的 `.md` | `lint` 只跑 `pnpm check:docs`（biome、第三方登记表、技能一致性这些读取文档与技能的校验），不跑测试 |
+| `docs` | 变更全部是 `docs/**`、`openspec/**`、根目录 `*.md`、`.agents/.claude/.omp` 下的 `.md` | `lint` 只跑 `pnpm check:docs`（biome、第三方登记表、升级说明里的核验 SQL、技能一致性这些读取文档与技能的校验），不跑测试 |
 | `fast` | PR 含代码或配置，且没有「可以合并」标签 | 快检查：`lint`、`build` 只做类型检查、`test-packages` 与 `test-web` 只跑单元测试（连接串留空，集成测试自动跳过） |
 | `full` | PR 有「可以合并」标签；main 上不能复用的 push；手动运行 | 全部任务（整套检查） |
 | `reuse` | main 上的 push，提交树与其 PR 最近一次成功 CI 测过的合并树完全相同 | 跳过全部重任务，直接成功并触发 staging |

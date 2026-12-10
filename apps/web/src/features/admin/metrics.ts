@@ -43,6 +43,16 @@ export async function readAdminMetrics(
       overageByModel[model] = (overageByModel[model] ?? 0) + value
   }
   const latest = rows.at(-1) ?? null
+  // 分母用记付费空间那一刻的空间数：总空间数会随名单重算，和快照相除可能超过 100%。
+  // 快照两列为空是旧版本任务新写、还没重算的行，同一次写入的总空间数即分母；付费空间数被旧任务
+  // 覆写过（与同次快照记下的不等）时分子分母不是同一次快照，比率为空
+  const spaces = !latest
+    ? 0
+    : latest.snapshotWorkspaces === null && latest.snapshotPaidWorkspaces === null
+      ? latest.totalWorkspaces
+      : latest.snapshotPaidWorkspaces === latest.paidWorkspaces
+        ? (latest.snapshotWorkspaces ?? 0)
+        : 0
   return {
     rows,
     from,
@@ -56,6 +66,6 @@ export async function readAdminMetrics(
     overageByModel,
     successRate: attempts ? completed / attempts : null,
     attempts,
-    paidConversion: latest?.totalWorkspaces ? latest.paidWorkspaces / latest.totalWorkspaces : null,
+    paidConversion: latest && spaces ? latest.paidWorkspaces / spaces : null,
   }
 }

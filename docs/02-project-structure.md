@@ -220,6 +220,7 @@ export default defineTemplateConfig({
   admin: {
     stepUpMinutes: 10,                 // 后台敏感操作重新验证的有效期（分钟，1–60）
     timeZone: 'Asia/Shanghai',         // 后台时间显示的时区（IANA 名称）；每日汇总仍按 UTC 日切分
+    testEmailDomains: [],              // 测试邮箱域名：注册时自动标为测试账号、不计入统计（示例域名已内置）
   },
   ai: {
     text: { enabled: true, thinking: { default: 'off', userToggle: false }, reasoning: { display: false }, failedReplyRefund: 'no-visible-output' },

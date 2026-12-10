@@ -1,11 +1,13 @@
 // 后台概况数据与待处理计数（admin-charts-console 任务 1.3、1.4）。日期选在 2003 年与 1970 年，
 // 与共用测试库的其他用例错开；`now` 固定，区间锚定到 2003-06-29（周日）。
+import { METRICS_VERSION } from '@saas/db'
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { readAdminDashboard, readAdminPending } from '../src/features/admin/dashboard.server.ts'
 import type { WebPluginRegistration } from '../src/features/plugins/contract.ts'
 import { templateConfig } from '../src/server/template-config.ts'
 import { createAdminTestDb } from './admin-test-resources.ts'
+import { markMetricsVerified } from './metrics-verified.ts'
 
 const db = createAdminTestDb()
 const now = new Date('2003-06-30T05:00:00Z')
@@ -18,6 +20,7 @@ const workspaceId = newId()
 const planId = newId()
 const priceId = newId()
 const purchaseId = newId()
+const lateId = newId()
 
 async function insertDay(day: string) {
   const sql = db.$client
@@ -27,8 +30,9 @@ async function insertDay(day: string) {
         ${money(day === '2003-06-23' ? { USD: 1000 } : {})}::jsonb,
         ${money(day === '2003-06-25' ? { EUR: 500 } : {})}::jsonb,
         ${money(day === '2003-06-26' ? { GBP: 300 } : {})}::jsonb,
-        ${money(day === '2003-06-24' ? { USD: 200 } : {})}::jsonb,5,1,${day === '2003-06-29' ? 1 : 0},2,
+        ${money(day === '2003-06-24' ? { USD: 200 } : {})}::jsonb,5,1,${day === '2003-06-29' ? 1 : 0},${METRICS_VERSION},
         ${new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString()},${now.toISOString()})`
+  await markMetricsVerified(sql, [day])
 }
 
 beforeAll(async () => {
@@ -40,7 +44,8 @@ beforeAll(async () => {
     ('2003-05-26',1,4,2,${now.toISOString()}), ('2003-05-26',2,4,1,${now.toISOString()}),
     ('2003-05-26',3,4,1,${now.toISOString()}), ('2003-05-26',4,4,2,${now.toISOString()})`
   // 付款人数现算：06-24 一笔净实付的一次性购买
-  await sql`insert into "user" (id,name,email) values (${userId},'Dashboard',${`${userId}@dashboard.test`})`
+  // 首个用户在汇总首日注册：这天以后缺行不能当成上线前的 0
+  await sql`insert into "user" (id,name,email,created_at) values (${userId},'Dashboard',${`${userId}@dashboard.test`},'2003-06-09T01:00:00Z')`
   await sql`insert into organization (id,name,slug) values (${workspaceId},'Dashboard',${workspaceId})`
   await sql`insert into plan (id,key,name,type,credits,features) values (${planId},${planId},'Dashboard','credit_pack',1,'{}')`
   await sql`insert into plan_price (id,plan_id,provider,provider_price_id,amount,currency) values (${priceId},${planId},'stripe',${priceId},1000,'USD')`
@@ -149,15 +154,17 @@ describe('readAdminDashboard', () => {
     }
   })
 
-  it('有未补到新版本的旧行时收入不算较上期，注册数照常比较', async () => {
+  it('有旧口径（没剔除测试账号与管理员）的行时各项都不算较上期', async () => {
     const sql = createAdminTestDb('migrator').$client
-    await sql`update metrics_daily set metrics_version = 1 where day = '2003-06-17'`
+    await sql`update metrics_daily set metrics_version = 3 where day = '2003-06-17'`
     try {
       const data = await readAdminDashboard(db, { range: 7 }, now)
       expect(data.kpis.revenue.delta).toEqual({ EUR: null, GBP: null, USD: null })
-      expect(data.kpis.registrations.delta).toBe(0)
+      expect(data.kpis.registrations).toMatchObject({ value: 7, previous: 7, delta: null })
+      expect(data.kpis.creditsConsumed.delta).toBeNull()
+      expect(data.kpis.paidConversion.delta).toBeNull()
     } finally {
-      await sql`update metrics_daily set metrics_version = 2 where day = '2003-06-17'`
+      await sql`update metrics_daily set metrics_version = ${METRICS_VERSION} where day = '2003-06-17'`
     }
   })
 
@@ -174,6 +181,7 @@ describe('readAdminDashboard', () => {
       expect(stale.funnel).toEqual({ registered: 7, activated: null, paid: null })
     } finally {
       await sql`update metrics_daily set funnel_through = ${now.toISOString()} where day in ('2003-06-18','2003-06-27')`
+      await markMetricsVerified(sql, days)
     }
   })
 
@@ -192,13 +200,83 @@ describe('readAdminDashboard', () => {
     const sql = createAdminTestDb('migrator').$client
     const earlier = new Date(now.getTime() - DAY).toISOString()
     await sql`update metrics_daily set funnel_through = ${earlier} where day = '2003-06-18'`
+    await markMetricsVerified(sql, ['2003-06-18'])
     try {
       const data = await readAdminDashboard(db, { range: 7 }, now)
       expect(data.kpis.paidConversion).toMatchObject({ value: 1 / 7, previous: null, delta: null })
       await sql`update metrics_daily set funnel_through = ${earlier} where day = '2003-06-27'`
+      await markMetricsVerified(sql, ['2003-06-27'])
       expect((await readAdminDashboard(db, { range: 7 }, now)).kpis.paidConversion.value).toBeNull()
     } finally {
       await sql`update metrics_daily set funnel_through = ${now.toISOString()} where day in ('2003-06-18','2003-06-27')`
+      await markMetricsVerified(sql, days)
+    }
+  })
+
+  it('名单变了还没重算时，较上期、漏斗、付费转化与走势都是缺值，数字照常显示', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    // 本期第二天起才注册的账号被标记：只有 06-24 以后的行口径过期
+    await sql`insert into "user" (id,name,email,test_account,created_at) values (${lateId},'Late',${`${lateId}@dashboard.test`},true,'2003-06-24T01:00:00Z')`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.registrations).toMatchObject({ value: 7, previous: 7, delta: null })
+      expect(data.kpis.creditsConsumed.delta).toBeNull()
+      expect(data.kpis.paidConversion).toEqual({
+        value: null,
+        previous: null,
+        delta: null,
+        spark: [0, null, null, null, null, null, null],
+      })
+      expect(data.funnel).toEqual({ registered: 7, activated: null, paid: null })
+      // 按新名单重算、重新核实后恢复
+      await markMetricsVerified(sql, days)
+      expect((await readAdminDashboard(db, { range: 7 }, now)).kpis.registrations.delta).toBe(0)
+    } finally {
+      await sql`delete from "user" where id=${lateId}`
+      await markMetricsVerified(sql, days)
+    }
+  })
+
+  it('首条汇总以前、首个用户注册以后缺的天不当成上线前的 0：较上期（含付款人数）与漏斗都为缺值', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    const early = newId()
+    const gone = days.filter((day) => day <= '2003-06-16')
+    await sql`insert into "user" (id,name,email,created_at) values (${early},'Early',${`${early}@dashboard.test`},'2003-06-01T01:00:00Z')`
+    await sql`delete from metrics_daily where day in ${sql(gone)}`
+    try {
+      // 06-17 以前的汇总都删了，上期 06-16 缺行；首个用户 06-01 已注册，这天不能按 0 算
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.registrations.delta).toBeNull()
+      expect(data.kpis.payingUsers.delta).toBeNull()
+      expect(data.kpis.paidConversion.previous).toBeNull()
+    } finally {
+      for (const day of gone) await insertDay(day)
+      await sql`delete from "user" where id=${early}`
+      await markMetricsVerified(sql, days)
+    }
+  })
+
+  it('付款人数的涨跌与其他数字同一完整性条件：本期有一天没按当前名单算过时为空', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    await sql`update metrics_daily set population_digest = null where day = '2003-06-27'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.payingUsers.delta).toBeNull()
+      expect(data.kpis.registrations.delta).toBeNull()
+    } finally {
+      await markMetricsVerified(sql, days)
+    }
+  })
+
+  it('核实后漏斗数字又被别的写入改过（截止时间相同），按缺值处理', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    await sql`update metrics_daily set cohort_activated = 2 where day = '2003-06-27'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.funnel).toEqual({ registered: 7, activated: null, paid: null })
+      expect(data.kpis.registrations.delta).toBe(0)
+    } finally {
+      await sql`update metrics_daily set cohort_activated = 1 where day = '2003-06-27'`
     }
   })
 

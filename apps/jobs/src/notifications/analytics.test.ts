@@ -38,7 +38,13 @@ function fakeDb(results: unknown[][], claimed = true) {
     chain.then = (resolve: (value: unknown) => void) => resolve(rows)
     return chain
   }
+  // 付款人是否计入统计与代表所有者的原始 SQL（paymentSubject）：单元测试里一律计入、所有者为 u1，
+  // 真实规则见 server-analytics.test.ts
+  const client = Object.assign(() => Promise.resolve([{ excluded: false, owner: 'u1' }]), {
+    unsafe: () => ({}),
+  })
   const db = {
+    $client: client,
     select: query,
     insert: () => ({
       values: (value: unknown) => ({
@@ -73,7 +79,7 @@ describe('deliverServerAnalytics', () => {
   it('付款事件带首触归因与收入发往本站 site，并写入去重标记', async () => {
     const fetchMock = vi.fn(async () => new Response('ok', { status: 202 }))
     vi.stubGlobal('fetch', fetchMock)
-    const { db, inserts } = fakeDb([[paid], [{ userId: 'u1' }], [attribution]])
+    const { db, inserts } = fakeDb([[paid], [attribution]])
     await deliverServerAnalytics(db, target, event)
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('https://plausible.example/api/event')
@@ -96,11 +102,7 @@ describe('deliverServerAnalytics', () => {
   it('已发送过、未配置或付款已非成功状态时不发送', async () => {
     const fetchMock = vi.fn(async () => new Response('ok', { status: 202 }))
     vi.stubGlobal('fetch', fetchMock)
-    await deliverServerAnalytics(
-      fakeDb([[paid], [{ userId: 'u1' }], [attribution]], false).db,
-      target,
-      event,
-    )
+    await deliverServerAnalytics(fakeDb([[paid], [attribution]], false).db, target, event)
     await deliverServerAnalytics(fakeDb([]).db, null, event)
     await deliverServerAnalytics(fakeDb([[{ ...paid, status: 'refunded' }]]).db, target, event)
     expect(fetchMock).not.toHaveBeenCalled()
@@ -127,7 +129,7 @@ describe('deliverServerAnalytics', () => {
       'fetch',
       vi.fn(async () => new Response('secret detail', { status: 500 })),
     )
-    const { db, deletes } = fakeDb([[paid], [{ userId: 'u1' }], [attribution]])
+    const { db, deletes } = fakeDb([[paid], [attribution]])
     await expect(deliverServerAnalytics(db, target, event)).rejects.toMatchObject({
       code: 'ANALYTICS_DELIVERY_FAILED',
       status: 503,
@@ -166,7 +168,7 @@ describe('deliverServerAnalytics 多站', () => {
     const fetchMock = vi.fn(async () => new Response('ok', { status: 202 }))
     vi.stubGlobal('fetch', fetchMock)
     const row = { ...attribution, signupHost: 'ganjiday.com' }
-    await deliverServerAnalytics(fakeDb([[paid], [{ userId: 'u1' }], [row]]).db, multi, event)
+    await deliverServerAnalytics(fakeDb([[paid], [row]]).db, multi, event)
     expect(body(fetchMock)).toMatchObject({
       domain: 'ganjiday.com',
       url: 'https://ganjiday.com/app/billing',
@@ -192,7 +194,7 @@ describe('deliverServerAnalytics 多站', () => {
     const fetchMock = vi.fn(async () => new Response('ok', { status: 202 }))
     vi.stubGlobal('fetch', fetchMock)
     const row = { ...attribution, signupHost: null }
-    const { db, inserts } = fakeDb([[paid], [{ userId: 'u1' }], [row]])
+    const { db, inserts } = fakeDb([[paid], [row]])
     await deliverServerAnalytics(db, multi, event)
     const signUp = fakeDb([[attribution]])
     await deliverServerAnalytics(signUp.db, multi, { event: 'sign_up', userId: 'u1' })

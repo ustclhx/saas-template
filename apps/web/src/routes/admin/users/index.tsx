@@ -1,4 +1,4 @@
-import { DataTable, DataTableCard, dataTableCardAction } from '@saas/ui'
+import { Badge, DataTable, DataTableCard, dataTableCardAction } from '@saas/ui'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { AdminExportButton } from '../../../features/admin/export-button.tsx'
 import { userRoleLabel } from '../../../features/admin/labels.ts'
@@ -6,7 +6,7 @@ import {
   adminListPage,
   adminListSearch,
   adminTableSort,
-  filtersToSearch,
+  isTestAccountFilter,
   offsetOfPage,
   sortOfTable,
 } from '../../../features/admin/list.ts'
@@ -20,12 +20,25 @@ import {
 import { getAdminUsers } from '../../../features/admin/users.functions.ts'
 import { m } from '../../../paraglide-admin/messages.js'
 
+/** 地址参数：搜索、排序与测试账号筛选，不认识的 test 值丢弃 */
+function usersSearch(search: Record<string, unknown>) {
+  const { test, ...rest } = adminListSearch(['q', 'sort', 'test'])(search)
+  return { ...rest, ...(isTestAccountFilter(test) && { test }) }
+}
+
 export const Route = createFileRoute('/admin/users/')({
-  validateSearch: (search: Record<string, unknown>) => adminListSearch(['q', 'sort'])(search),
+  validateSearch: usersSearch,
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => getAdminUsers({ data: deps }),
   component: Users,
 })
+function TestBadge() {
+  return (
+    <Badge size="compact" color="gray">
+      {m.admin_test_account_badge()}
+    </Badge>
+  )
+}
 function Users() {
   const data = Route.useLoaderData()
   const search = Route.useSearch()
@@ -62,15 +75,18 @@ function Users() {
           },
           {
             id: 'ban',
-            header: m.admin_ban_status(),
+            header: m.admin_status(),
             cell: (row) => (
-              <AdminLabelBadge
-                label={
-                  row.banned
-                    ? { text: m.admin_banned(), color: 'red' }
-                    : { text: m.admin_active(), color: 'green' }
-                }
-              />
+              <span className="flex flex-wrap items-center gap-1">
+                <AdminLabelBadge
+                  label={
+                    row.banned
+                      ? { text: m.admin_banned(), color: 'red' }
+                      : { text: m.admin_active(), color: 'green' }
+                  }
+                />
+                {row.testAccount ? <TestBadge /> : null}
+              </span>
             ),
           },
           {
@@ -92,6 +108,7 @@ function Users() {
                   {row.banned ? (
                     <AdminLabelBadge label={{ text: m.admin_banned(), color: 'red' }} />
                   ) : null}
+                  {row.testAccount ? <TestBadge /> : null}
                 </>
               }
             />
@@ -105,14 +122,24 @@ function Users() {
         toolbarActions={<AdminExportButton table="users" search={search} />}
         filters={[
           { id: 'q', label: m.admin_search_users(), placeholder: m.admin_email_name_or_id() },
+          {
+            id: 'test',
+            label: m.admin_test_accounts(),
+            type: 'select',
+            options: [
+              { value: '', label: m.admin_all() },
+              { value: 'only', label: m.admin_test_accounts_only() },
+              { value: 'exclude', label: m.admin_test_accounts_exclude() },
+            ],
+          },
         ]}
-        filterValues={{ q: search.q }}
+        filterValues={{ q: search.q, test: search.test }}
         onPageChange={(page) =>
           void navigate({ search: { ...search, offset: offsetOfPage(page) } })
         }
         onFiltersChange={(values) =>
           void navigate({
-            search: filtersToSearch(['q', 'sort'], { ...values, sort: search.sort ?? '' }),
+            search: usersSearch({ ...values, sort: search.sort }),
           })
         }
       />

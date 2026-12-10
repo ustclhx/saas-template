@@ -6,7 +6,7 @@
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
-| `user` | id, name, email (unique), email_verified, image, **role**(`user`/`admin`), banned, ban_reason, ban_expires, **locale**, **timezone** | role/banned 来自 admin 插件；locale/timezone 为扩展字段 |
+| `user` | id, name, email (unique), email_verified, image, **role**(`user`/`admin`), banned, ban_reason, ban_expires, **locale**, **timezone**, **test_account** | role/banned 来自 admin 插件；locale/timezone/test_account 为扩展字段；test_account 只影响后台统计，用户不能设置也读不到（[口径](analytics.md#9-后台统计口径)） |
 | `session` | id, user_id, token, expires_at, ip_address, user_agent, **active_organization_id**, impersonated_by | 会话同时写 KV 二级存储 |
 | `account` | id, user_id, provider_id, account_id, password(hash), access_token... | 邮箱密码与 OAuth 账号 |
 | `verification` | id, identifier, value, expires_at | 邮箱验证、OTP、重置密码 |

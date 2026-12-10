@@ -217,19 +217,16 @@ describe('补历史', { timeout: 60_000 }, () => {
     expect(await backfillDailyMetrics(db, BACKFILL_END, new Date(Date.now() + 10 * 60_000))).toBe(0)
   })
 
-  it('90 天旧版本行分轮补齐（近 35 天每轮重算），MRR 与付费空间不变，第 4 轮不写', async () => {
+  it('90 天旧版本行一轮补齐（近 35 天每轮重算），MRR 与付费空间不变，之后不再写', async () => {
     const before = await db.$client<{ day: string; mrr: unknown; paid: number }[]>`
       select to_char(day,'YYYY-MM-DD') as day, mrr_by_currency as mrr, paid_workspaces as paid
       from metrics_daily where day in ${db.$client(backfillDays.slice(0, -1))} order by day`
     const counts: number[] = []
     for (let round = 0; round < 3; round++)
       counts.push((await runMetricsDailyRound(db, BACKFILL_END)).backfilled)
-    // 最近 35 天每轮整段重算，首次补齐只需补更早的 89 - 34 天
-    expect(counts).toEqual([
-      METRICS_BACKFILL_CAP,
-      89 - (METRICS_RECOMPUTE_DAYS - 1) - METRICS_BACKFILL_CAP,
-      0,
-    ])
+    // 最近 35 天每轮整段重算，更早的 55 天首轮全部补完
+    expect(METRICS_BACKFILL_CAP).toBe(90 - METRICS_RECOMPUTE_DAYS)
+    expect(counts).toEqual([METRICS_BACKFILL_CAP, 0, 0])
     const versions = await db.$client<{ v: number }[]>`
       select distinct metrics_version as v from metrics_daily where day in ${db.$client(backfillDays)}`
     expect(versions).toEqual([{ v: METRICS_VERSION }])

@@ -2,13 +2,15 @@ import { createAuth, parseAuthEnv, requireFreshSession } from '@saas/auth'
 import { defineTemplateConfig } from '@saas/config'
 import type { KeyValueStore } from '@saas/platform'
 import { newId } from '@saas/shared'
+import { sql } from 'drizzle-orm'
 import { afterAll, describe, expect, it } from 'vitest'
+import { AdminAccessRevokedError, runAdminAction } from '../src/features/admin/action.ts'
 import { listAuditLogs } from '../src/features/admin/audit.ts'
 import { requireAdmin } from '../src/features/admin/guard.ts'
 import { executeAdminAuthAction } from '../src/features/admin/impersonation.server.ts'
 import { assertRealSession } from '../src/features/admin/impersonation.ts'
 import { handleAuthRequest as handleRuntimeAuthRequest } from '../src/features/admin/impersonation-http.ts'
-import { adminUserDetail, listAdminUsers } from '../src/features/admin/users.ts'
+import { adminUserDetail, listAdminUsers, setTestAccounts } from '../src/features/admin/users.ts'
 import { adminWorkspaceDetail, listAdminWorkspaces } from '../src/features/admin/workspaces.ts'
 import { createWebAuth } from '../src/server/auth.ts'
 import type { WebRuntime } from '../src/server/runtime.ts'
@@ -177,6 +179,120 @@ describe('用户与空间后台', () => {
       members: [expect.objectContaining({ userId: target.id })],
       balance: { available: 0, held: 0, debt: 0 },
     })
+  })
+  it('按邮箱域名找账号：相等或子域，不含前缀相同的域名与姓名；写法按注册时的规则统一', async () => {
+    const base = `d${newId().slice(-12)}.example-corp.io`
+    const add = async (email: string, name = 'Domain') => {
+      const id = newId()
+      await db.$client`insert into "user" (id,name,email) values (${id},${name},${email})`
+      return id
+    }
+    const same = await add(`a@${base}`)
+    const sub = await add(`b@Qa.${base.toUpperCase()}.`)
+    await add(`c@${base}.evil.io`)
+    await add(`d@not${base}`)
+    await add(`e@o${newId().slice(-12)}.example-corp.io`, `@${base}`)
+    for (const emailDomain of [base, ` ${base.toUpperCase()}. `])
+      expect((await listAdminUsers(db, { emailDomain })).rows.map((row) => row.id).sort()).toEqual(
+        [same, sub].sort(),
+      )
+  })
+
+  it('标记时 UUID 不分大小写，混用大小写按同一账号处理', async () => {
+    const admin = await actor('admin')
+    const target = await actor()
+    await db.$client`update "user" set test_account=false where id=${target.id}`
+    const ids = [target.id.toUpperCase(), target.id]
+    const expected = { users: [{ id: target.id, before: false, after: true }] }
+    const run = (dryRun: boolean) =>
+      runAdminAction(
+        { db, admin: { id: admin.id }, ip: null },
+        'user.test_account.set',
+        async (scope) => {
+          const result = await setTestAccounts(scope, { userIds: ids, testAccount: true }, dryRun)
+          if (dryRun) await scope.audit({ action: 'test.dry_run', targetType: 'user' })
+          return result
+        },
+        dryRun ? {} : { lockUsers: ids },
+      )
+    expect(await run(true)).toEqual(expected)
+    expect(await run(false)).toEqual(expected)
+  })
+
+  it('管理员互相标记、同一管理员并发提交含自己的批次，都按统一顺序加锁，不死锁', async () => {
+    const admins = [await actor('admin'), await actor('admin')] as const
+    const others = [(await actor()).id, (await actor()).id]
+    const mark = (actorId: string, userIds: string[]) =>
+      runAdminAction(
+        { db, admin: { id: actorId }, ip: null },
+        'user.test_account.set',
+        async (scope) => {
+          // 拿到锁之后停一下，让并发的一方都进到事务里
+          await scope.tx.execute(sql`select pg_sleep(0.05)`)
+          return setTestAccounts(scope, { userIds, testAccount: true })
+        },
+        { lockUsers: userIds },
+      )
+    const all = [...admins.map((admin) => admin.id), ...others]
+    for (let round = 0; round < 3; round++)
+      expect(
+        (
+          await Promise.all([
+            mark(admins[0].id, all),
+            mark(admins[0].id, [...all].reverse()),
+            mark(admins[1].id, all),
+            mark(admins[0].id, [admins[1].id]),
+            mark(admins[1].id, [admins[0].id]),
+          ])
+        ).map((result) => result.users.length),
+      ).toEqual([4, 4, 4, 1, 1])
+  })
+
+  it('标记与取消测试账号写操作记录，列表按标记筛选，已注销账号照常可标', async () => {
+    const admin = await actor('admin')
+    const target = await actor()
+    const gone = await actor()
+    await db.$client`update "user" set email=${`deleted+${gone.id}@invalid`} where id=${gone.id}`
+    await db.$client`update "user" set test_account=false where id in ${db.$client([target.id, gone.id])}`
+    const context = { db, admin: { id: admin.id }, ip: null }
+    const mark = (userIds: string[], testAccount: boolean, actorId = admin.id) =>
+      runAdminAction({ ...context, admin: { id: actorId } }, 'user.test_account.set', (scope) =>
+        setTestAccounts(scope, { userIds, testAccount }),
+      )
+    expect(await mark([target.id, gone.id], true)).toMatchObject({
+      users: expect.arrayContaining([
+        { id: target.id, before: false, after: true },
+        { id: gone.id, before: false, after: true },
+      ]),
+    })
+    const listed = async (id: string, test?: 'only' | 'exclude') =>
+      (await listAdminUsers(db, { q: id, test })).rows
+    for (const id of [target.id, gone.id]) {
+      expect(await listed(id, 'only')).toMatchObject([
+        { id, testAccount: true, countedInMetrics: false },
+      ])
+      expect(await listed(id, 'exclude')).toEqual([])
+    }
+    // 管理员没有标记，但同样不计入统计
+    expect((await adminUserDetail(db, admin.id)).user.countedInMetrics).toBe(false)
+
+    await mark([target.id], false)
+    expect((await adminUserDetail(db, target.id)).user).toMatchObject({
+      testAccount: false,
+      countedInMetrics: true,
+    })
+    expect(await listed(target.id, 'exclude')).toHaveLength(1)
+
+    // 任一账号不存在时整批不写；非管理员被拒
+    await expect(mark([target.id, newId()], true)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(mark([target.id], true, target.id)).rejects.toBeInstanceOf(AdminAccessRevokedError)
+    expect((await adminUserDetail(db, target.id)).user.testAccount).toBe(false)
+    const audit =
+      await db.$client`select actor_user_id, meta from audit_log where target_id=${target.id} and action='user.test_account.set' order by created_at`
+    expect(audit).toEqual([
+      { actor_user_id: admin.id, meta: { before: false, after: true } },
+      { actor_user_id: admin.id, meta: { before: true, after: false } },
+    ])
   })
   it('封禁立即吊销旧会话，解封要求原因并写审计，拒绝封禁自己', async () => {
     const admin = await actor('admin')

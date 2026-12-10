@@ -5,6 +5,7 @@ import { ADMIN_COPY } from '../../../features/admin/copy.ts'
 import { loginMethodName, memberRoleLabel } from '../../../features/admin/labels.ts'
 import { isStepUpCancelled } from '../../../features/admin/step-up/client.ts'
 import { useStepUpCall } from '../../../features/admin/step-up/step-up-provider.tsx'
+import { TestAccountControl } from '../../../features/admin/test-account-control.tsx'
 import {
   AdminPage,
   AdminSection,
@@ -148,6 +149,17 @@ function UserDetail() {
           </ul>
         ) : (
           <EmptyState />
+        )}
+      </AdminSection>
+      <AdminSection title={m.admin_test_account_badge()}>
+        {isAdminUser ? (
+          <p className="text-muted-foreground text-body">{m.admin_not_counted_in_stats()}</p>
+        ) : (
+          <TestAccountControl
+            userId={data.user.id}
+            testAccount={data.user.testAccount}
+            onChanged={() => router.invalidate()}
+          />
         )}
       </AdminSection>
       <AdminSection title={m.admin_impersonation()}>

@@ -1,6 +1,6 @@
 import { auditLog, type Database, type NewAuditLog, type User, user } from '@saas/db'
 import { AppError } from '@saas/shared'
-import { eq } from 'drizzle-orm'
+import { asc, eq, inArray } from 'drizzle-orm'
 import type { AdminActionRef } from './actions.registry.ts'
 import { isPlatformAdmin } from './guard.ts'
 import { type AdminSessionRef, assertStepUp, STEP_UP_REQUIRED } from './step-up/check.ts'
@@ -11,6 +11,9 @@ import { type AdminSessionRef, assertStepUp, STEP_UP_REQUIRED } from './step-up/
  * - 实时校验：`adminMiddleware` 在请求开始时已按数据库校验会话与角色（requireFreshSession）；
  *   这里在写事务内再次读取管理员行并加共享锁，角色被撤销或被封禁后的写入一律拒绝，
  *   降级与正在执行的后台写操作互相等待，不会出现「已降级但操作仍提交」。
+ * - 加锁顺序：handler 还要锁别的用户行时，把这些 ID 交给 `lockUsers`，包装把操作者与目标放在一起
+ *   按 ID 从小到大加锁。在 handler 里另外加锁会与「操作者共享锁」交叉，两个管理员互相操作、
+ *   或同一管理员的两批都含自己时会死锁（40P01）。
  * - 审计与业务同事务：handler 通过 `audit()` 写审计，与业务写入在同一事务中提交或回滚；
  *   handler 没有写审计时整个事务回滚，避免「操作成功但没有审计」。
  *
@@ -79,13 +82,42 @@ export function isActiveAdmin(
   return !(row.banned === true && (row.banExpires === null || row.banExpires > new Date()))
 }
 
-async function assertActiveAdmin(db: Database | AdminTransaction, userId: string, lock: boolean) {
-  const query = db
-    .select({ role: user.role, banned: user.banned, banExpires: user.banExpires })
-    .from(user)
-    .where(eq(user.id, userId))
-  const [row] = lock ? await query.for('share') : await query
+const adminFields = {
+  id: user.id,
+  role: user.role,
+  banned: user.banned,
+  banExpires: user.banExpires,
+}
+
+async function assertActiveAdmin(db: Database, userId: string) {
+  const [row] = await db.select(adminFields).from(user).where(eq(user.id, userId))
   if (!isActiveAdmin(row)) throw new AdminAccessRevokedError()
+}
+
+/**
+ * 写事务开头：按 ID 从小到大锁住操作者（共享锁；操作者也是目标时为更新锁）与目标（更新锁），
+ * 再核对操作者仍是有效管理员。比操作者小的、操作者、比操作者大的分三条语句，锁的强度不同、顺序仍统一。
+ */
+async function lockActors(tx: AdminTransaction, adminId: string, targets: readonly string[]) {
+  const actor = adminId.toLowerCase()
+  const ids = [...new Set(targets.map((id) => id.toLowerCase()))]
+  const lockTargets = async (batch: string[]) => {
+    if (batch.length)
+      await tx
+        .select({ id: user.id })
+        .from(user)
+        .where(inArray(user.id, batch))
+        .orderBy(asc(user.id))
+        .for('update')
+  }
+  await lockTargets(ids.filter((id) => id < actor))
+  const [row] = await tx
+    .select(adminFields)
+    .from(user)
+    .where(eq(user.id, actor))
+    .for(ids.includes(actor) ? 'update' : 'share')
+  if (!isActiveAdmin(row)) throw new AdminAccessRevokedError()
+  await lockTargets(ids.filter((id) => id > actor))
 }
 
 function actionName(action: AdminActionRef): string {
@@ -98,20 +130,26 @@ async function checkStepUp(context: AdminActionContext, action: AdminActionRef) 
     await assertStepUp(context, action)
   } catch (error) {
     if (error instanceof AppError && error.code === STEP_UP_REQUIRED)
-      await assertActiveAdmin(context.db, context.admin.id, false)
+      await assertActiveAdmin(context.db, context.admin.id)
     throw error
   }
+}
+
+export interface AdminActionOptions {
+  /** handler 会更新或锁住的用户 ID，由包装与操作者一起按统一顺序加锁；不存在的 ID 由 handler 报错 */
+  readonly lockUsers?: readonly string[] | undefined
 }
 
 export async function runAdminAction<T>(
   context: AdminActionContext,
   action: AdminActionRef,
   handler: (scope: AdminActionScope) => Promise<T>,
+  options: AdminActionOptions = {},
 ): Promise<T> {
   const name = actionName(action)
   await checkStepUp(context, action)
   return context.db.transaction(async (tx) => {
-    await assertActiveAdmin(tx, context.admin.id, true)
+    await lockActors(tx, context.admin.id, options.lockUsers ?? [])
     let audited = false
     const result = await handler({
       admin: context.admin,
@@ -139,7 +177,7 @@ export async function runDelegatedAdminAction<T>(
   action: AdminActionRef,
   handler: (db: Database) => Promise<T>,
 ): Promise<T> {
-  await assertActiveAdmin(context.db, context.admin.id, false)
+  await assertActiveAdmin(context.db, context.admin.id)
   await checkStepUp(context, action)
   return handler(context.db)
 }

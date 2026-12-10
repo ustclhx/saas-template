@@ -1,5 +1,5 @@
-// 「积分发出」口径：不计管理员在后台给自己个人空间的发放；管理员给其他管理员或普通用户的个人空间、
-// 给自己所在的团队空间、注册赠送、缺审计的发放照常计入，负数调整本来就不算发出。
+// 「积分发出」口径（exclude-test-accounts-from-metrics）：管理员不计入统计，发给管理员个人空间（自己或其他
+// 管理员）、管理员拥有的团队空间的都不计；发给普通用户的与注册赠送照常计入，负数调整本来就不算发出。
 // 后台发放走真实写入口（runAdminAction + adjustAdminCredits，含一次幂等重放），再把这批记录挪到
 // 1991 年的固定日期，核对每日汇总、后台概况、MCP metrics.dashboard 与按指标版本的补算。
 import { adminStepUp, creditLedger, METRICS_VERSION, session } from '@saas/db'
@@ -34,9 +34,8 @@ const userC = newId()
 const team = newId()
 const spaces = [adminA, adminB, userC, team]
 const sessionId = newId()
-// 计入：A 给管理员 B 的个人空间 30、A 给自己的团队空间 7、C 注册赠送 5、A 个人空间里缺审计的后台发放 11、
-// A 个人空间里来源为空的旧调整 99（ref_id 恰与自我发放的审计相同）
-const EXPECTED = 30 + 7 + 5 + 11 + 99
+// 计入：A 给普通用户 C 20、C 注册赠送 5
+const EXPECTED = 20 + 5
 
 async function adminGrant(workspaceId: string, amount: number, adjustmentId = newId()) {
   const context: AdminActionContext = {
@@ -82,14 +81,14 @@ beforeAll(async () => {
     expiresAt: new Date(Date.now() + 600_000),
   })
 
-  // 真实后台写入口：给自己 1,000,000（不计）并重放一次，给管理员 B 30，给团队空间 7
+  // 真实后台写入口：给自己 1,000,000 并重放一次、给管理员 B 30、给自己的团队空间 7（都不计），给用户 C 20
   const self = newId()
   expect(await adminGrant(adminA, 1_000_000, self)).toEqual({ replayed: false })
   expect(await adminGrant(adminA, 1_000_000, self)).toEqual({ replayed: true })
   await adminGrant(adminB, 30)
   await adminGrant(team, 7)
-  // 其余发放直接写流水：注册赠送、缺审计的后台发放、负数调整、来源为空的旧调整（计入），
-  // 以及有审计的正向自我调整（不计）
+  await adminGrant(userC, 20)
+  // 其余发放直接写流水：注册赠送（计入），管理员个人空间里的各种旧调整（不计）
   for (const [workspaceId, type, delta, refType, refId] of [
     [userC, 'grant', 5, 'signup', newId()],
     [adminA, 'grant', 11, 'admin', newId()],
@@ -99,10 +98,10 @@ beforeAll(async () => {
   ] as const)
     await sql`insert into credit_ledger (id,workspace_id,type,delta,ref_type,ref_id)
       values (${newId()},${workspaceId},${type},${delta},${refType},${refId})`
-  // 重放没有多写流水：三笔后台发放加五条直接写入
+  // 重放没有多写流水：四笔后台发放加五条直接写入
   expect(
     await db.select().from(creditLedger).where(inArray(creditLedger.workspaceId, spaces)),
-  ).toHaveLength(8)
+  ).toHaveLength(9)
 
   // 挪到固定日期，与共用测试库的其他数据错开
   const migrator = createAdminTestDb('migrator').$client
@@ -133,8 +132,8 @@ const granted = async () =>
     )[0]?.credits,
   )
 
-describe('积分发出不计管理员给自己个人空间的发放', () => {
-  it('每日汇总、后台概况与 MCP 概况只排除管理员给自己的那笔', async () => {
+describe('积分发出不计发给管理员的', () => {
+  it('每日汇总、后台概况与 MCP 概况都只计发给普通用户的', async () => {
     await summarizeDailyMetrics(db, DAY)
     expect(await granted()).toBe(EXPECTED)
 
@@ -171,7 +170,7 @@ describe('积分发出不计管理员给自己个人空间的发放', () => {
     }
   })
 
-  it('管理员删号后成员关系没了、个人空间已删，给自己的那笔仍不计', async () => {
+  it('管理员删号后成员关系没了、个人空间已删，个人空间收到的仍不计', async () => {
     const sql = createAdminTestDb('migrator').$client
     await sql`delete from member where organization_id=${adminA}`
     await sql`update organization set deleted_at=now() where id=${adminA}`
@@ -179,7 +178,7 @@ describe('积分发出不计管理员给自己个人空间的发放', () => {
     expect(await granted()).toBe(EXPECTED)
   })
 
-  it('第 2 版旧行由补算按新口径重算，只改可重算列', async () => {
+  it('旧版本行由补算按新口径重算，只改可重算列', async () => {
     const sql = db.$client
     // 自建滚动部署期间旧版本任务写回的旧口径行（后台发放全计），不依赖前面的用例
     await sql`delete from metrics_daily where day=${DAY}`

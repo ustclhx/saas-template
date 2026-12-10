@@ -203,6 +203,14 @@ describe('用户列表与导出', () => {
     const [audit] = await db.$client<{ meta: unknown }[]>`
       select meta from audit_log where actor_user_id=${adminId} and target_id='users'`
     expect(JSON.stringify(audit?.meta)).not.toContain('=1+1')
+    // 列表的测试账号筛选同样作用于导出
+    const onlyTest = await buildAdminExport(
+      context,
+      'users',
+      new URLSearchParams({ q: `formula.${fixture}`, test: 'only' }),
+      'en',
+    )
+    expect(await onlyTest.text()).not.toContain(formulaId)
   })
 
   it('浏览器语言为中文时表头按后台中文生成，与运行时全局语言无关', async () => {

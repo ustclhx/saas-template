@@ -94,13 +94,13 @@ export function bucketTitle(
 
 /**
  * 数字卡片走势线只画整段：90 天按周时去掉首尾不满 7 天的周（设计师：小走势线上画虚线也看不出，
- * 末尾掉下去反而像下跌）；按天时原样返回
+ * 末尾掉下去反而像下跌）；按天时原样返回。没核实的段（null）也去掉，不画成 0
  */
 export function fullSpark(
-  spark: readonly number[],
+  spark: readonly (number | null)[],
   series: readonly Pick<DashboardBucket, 'partial'>[],
 ): number[] {
-  return spark.filter((_, index) => !series[index]?.partial)
+  return spark.filter((value, index): value is number => value !== null && !series[index]?.partial)
 }
 
 /** 负数用数学减号「−」，与涨跌「−20%」一致（Intl 输出的是连字符） */

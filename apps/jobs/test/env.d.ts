@@ -7,3 +7,16 @@ declare namespace Cloudflare {
     HYPERDRIVE_MIGRATOR: Hyperdrive
   }
 }
+
+/** 测试里按原文读迁移 SQL 与升级核验 SQL（vite 的 ?raw 导入），与运行时规则对拍 */
+declare module '*.sql?raw' {
+  const text: string
+  export default text
+}
+
+interface ImportMeta {
+  glob<T>(
+    pattern: string,
+    options: { query: '?raw'; import: 'default'; eager: true },
+  ): Record<string, T>
+}
