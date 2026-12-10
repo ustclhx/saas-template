@@ -70,7 +70,7 @@ function Controlled({ activeLabel = false }: { activeLabel?: boolean }) {
       activeLabel={activeLabel}
     >
       <TabsItem index={0} label="概览" icon={Home} />
-      <TabsItem index={1} label="账户" icon={User} />
+      <TabsItem index={1} label="资料页" icon={User} />
       <TabsItem index={2} label="偏好" />
     </Tabs>
   )
@@ -94,7 +94,7 @@ describe('Tabs 减少动态效果时无位移动画', () => {
   it('activeLabel 折叠标签直接展开到终宽', async () => {
     render(<Controlled activeLabel />)
     await frame()
-    const second = screen.getByRole('tab', { name: '账户' })
+    const second = screen.getByRole('tab', { name: '资料页' })
     act(() => second.focus())
     fireEvent.keyDown(second, { key: 'Enter' })
     await frame()

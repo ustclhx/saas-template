@@ -69,10 +69,10 @@ function Controlled({
         {...(activeLabel !== undefined && { activeLabel })}
       >
         <TabsItem index={0} label="概览" icon={Home} />
-        <TabsItem index={1} label="账户" icon={User} />
+        <TabsItem index={1} label="资料页" icon={User} />
         <TabsItem index={2} label="偏好" icon={Settings} />
       </Tabs>
-      {['概览内容', '账户内容', '偏好内容'].map((text, index) => (
+      {['概览内容', '资料页内容', '偏好内容'].map((text, index) => (
         <TabsPanel key={text} index={index} selectedIndex={selected} idPrefix="settings">
           {text}
         </TabsPanel>
@@ -86,7 +86,7 @@ describe('Tabs（Fluid radix/tabs）', () => {
     render(<Controlled />)
     expect(screen.getByRole('tablist', { name: '设置分区' })).toBeTruthy()
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['概览概览', '账户账户', '偏好偏好'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['概览概览', '资料页资料页', '偏好偏好'])
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true')
     expect(tabs[0]?.id).toBe('settings-tab-0')
     expect(tabs[0]?.getAttribute('aria-controls')).toBe('settings-panel-0')
@@ -128,7 +128,7 @@ describe('Tabs（Fluid radix/tabs）', () => {
   it('activeLabel 折叠为仅图标时，未选中标签的可读名称仍是 label', async () => {
     render(<Controlled activeLabel />)
     await frame()
-    expect(screen.getByRole('tab', { name: '账户' }).getAttribute('aria-label')).toBe('账户')
+    expect(screen.getByRole('tab', { name: '资料页' }).getAttribute('aria-label')).toBe('资料页')
     expect(screen.getByRole('tab', { name: '偏好' }).textContent).toBe('')
     // 选中的标签显示文字，不再需要 aria-label
     expect(screen.getByRole('tab', { name: '概览' }).hasAttribute('aria-label')).toBe(false)

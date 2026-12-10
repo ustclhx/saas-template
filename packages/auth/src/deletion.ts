@@ -237,20 +237,19 @@ export async function deleteTeamWorkspace(
   options: Options & { readonly workspaceId: string; readonly multiTenant?: boolean },
 ) {
   const fresh = await requireFreshSession(options)
-  if (options.multiTenant === false)
-    fail('TEAM_WORKSPACES_DISABLED', 'Team workspaces are read-only')
+  if (options.multiTenant === false) fail('TEAM_WORKSPACES_DISABLED', 'Team accounts are read-only')
   const workspaceId = z.uuid().parse(options.workspaceId)
   const workspace = await options.db.query.organization.findFirst({
     where: (o, { eq, and, isNull }) => and(eq(o.id, workspaceId), isNull(o.deletedAt)),
     with: { members: true },
   })
-  if (!workspace) fail('WORKSPACE_NOT_FOUND', 'Workspace not found', 404)
+  if (!workspace) fail('WORKSPACE_NOT_FOUND', 'Account not found', 404)
   if (workspace.isPersonal)
-    fail('PERSONAL_WORKSPACE', 'Delete your account to delete the personal workspace')
+    fail('PERSONAL_WORKSPACE', 'Delete your user account to delete the personal account')
   if (
     !workspace.members.some((member) => member.userId === fresh.user.id && member.role === 'owner')
   )
-    fail('WORKSPACE_PERMISSION', 'Only owners can delete a team workspace')
+    fail('WORKSPACE_PERMISSION', 'Only owners can delete a team account')
   const context = {
     ip: options.clientIp ?? null,
     db: options.db,
@@ -266,11 +265,11 @@ export async function deleteTeamWorkspace(
     const [workspace] = await sql<{ is_personal: boolean; role: string }[]>`
       select o.is_personal,m.role from organization o join member m on m.organization_id=o.id
       where o.id=${workspaceId} and o.deleted_at is null and m.user_id=${fresh.user.id}`
-    if (!workspace) fail('WORKSPACE_NOT_FOUND', 'Workspace not found', 404)
+    if (!workspace) fail('WORKSPACE_NOT_FOUND', 'Account not found', 404)
     if (workspace.is_personal)
-      fail('PERSONAL_WORKSPACE', 'Delete your account to delete the personal workspace')
+      fail('PERSONAL_WORKSPACE', 'Delete your user account to delete the personal account')
     if (workspace.role !== 'owner')
-      fail('WORKSPACE_PERMISSION', 'Only owners can delete a team workspace')
+      fail('WORKSPACE_PERMISSION', 'Only owners can delete a team account')
     for (const step of registered) await step.execute?.(context, sql)
     const keys = await softDelete(sql, workspaceId, fresh.user.id, options.clientIp ?? null)
     return saveCleanup(sql, keys, options.kv)
@@ -332,7 +331,7 @@ export async function deleteAccount(options: Options) {
       where m.user_id=${current.id} and m.role='owner' and not o.is_personal and o.deleted_at is null
       and not exists(select 1 from member other where other.organization_id=o.id and other.role='owner' and other.user_id<>${current.id})`
     if (blocked.length)
-      fail('SOLE_WORKSPACE_OWNER', 'Transfer or delete these workspaces first', 409, {
+      fail('SOLE_WORKSPACE_OWNER', 'Transfer or delete these team accounts first', 409, {
         workspaces: blocked,
       })
     for (const step of registered) await step.execute?.(context, sql)

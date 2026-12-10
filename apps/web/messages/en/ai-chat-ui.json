@@ -28,7 +28,7 @@
   "chat_ui_empty_title": "How can I help?",
   "chat_ui_empty_description": "Replies use credits based on the model.",
   "chat_ui_disclaimer": "AI can make mistakes. Check important info.",
-  "chat_ui_read_only": "This workspace is read-only.",
+  "chat_ui_read_only": "This account is read-only.",
   "chat_ui_jump_latest": "Jump to latest",
   "chat_ui_go_billing": "Go to billing",
   "chat_ui_stop_failed": "Couldn't stop this reply. It may keep generating in the background.",

@@ -22,6 +22,7 @@
 
 | 版本 | 日期 | 级别 | 是否不兼容 | 升级说明 |
 | --- | --- | --- | --- | --- |
+| 待发布 | 待定 | MINOR | 是 | [「工作区」改叫「账户」升级说明草稿](workspace-to-account-draft.md) |
 | 待发布 | 待定 | MINOR | 是 | [退出登录与帐户页三处修复升级说明草稿](logout-fixes-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [积分发出不计管理员给自己的发放升级说明草稿](exclude-self-grants-draft.md) |
 | 待发布 | 待定 | PATCH | 否 | [只有一天的周提示只写一天升级说明草稿](one-day-week-label-draft.md) |

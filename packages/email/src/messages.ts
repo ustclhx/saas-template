@@ -130,7 +130,7 @@ const en: CopyBuilders = {
       `For help, contact ${supportEmail}.`,
     ],
     linkHint: '',
-    footer: "You'll still get refund updates at this email even after deleting your account.",
+    footer: "You'll still get refund updates at this email even after deleting your user account.",
   }),
 
   'verify-email': ({ url }, { appName, recipientName }) => ({
@@ -205,12 +205,12 @@ const en: CopyBuilders = {
     { url, workspaceName, inviterName, role, expiresInDays },
     { appName, recipientName },
   ) => ({
-    subject: `${inviterName} invited you to join ${workspaceName} on ${appName}`,
-    preview: `Join the ${workspaceName} workspace on ${appName}.`,
-    heading: `Join ${workspaceName}`,
+    subject: `${inviterName} invited you to join the team account ${workspaceName} on ${appName}`,
+    preview: `Join the team account ${workspaceName} on ${appName}.`,
+    heading: `Join the team account ${workspaceName}`,
     greeting: greetingEn(recipientName),
     paragraphs: [
-      `${inviterName} has invited you to join the ${workspaceName} workspace on ${appName} as ${{ owner: 'an owner', admin: 'an admin', member: 'a member' }[role]}.`,
+      `${inviterName} has invited you to join the team account ${workspaceName} on ${appName} as ${{ owner: 'an owner', admin: 'an admin', member: 'a member' }[role]}.`,
       `This invitation expires in ${daysEn(expiresInDays)}.`,
     ],
     action: { label: 'Accept invitation', url },
@@ -270,7 +270,7 @@ const zh: CopyBuilders = {
       `如需帮助，请联系 ${supportEmail}。`,
     ],
     linkHint: '',
-    footer: '即使删除账号，退款进度仍会发送到申请时留的邮箱。',
+    footer: '即使删除登录账号，退款进度仍会发送到申请时留的邮箱。',
   }),
 
   'verify-email': ({ url }, { appName, recipientName }) => ({
@@ -339,12 +339,12 @@ const zh: CopyBuilders = {
     { url, workspaceName, inviterName, role, expiresInDays },
     { appName, recipientName },
   ) => ({
-    subject: `${inviterName} 邀请你加入 ${appName} 的 ${workspaceName}`,
-    preview: `加入 ${appName} 的 ${workspaceName} 空间。`,
-    heading: `加入 ${workspaceName}`,
+    subject: `${inviterName} 邀请你加入 ${appName} 的团队账户「${workspaceName}」`,
+    preview: `加入 ${appName} 的团队账户「${workspaceName}」。`,
+    heading: `加入团队账户「${workspaceName}」`,
     greeting: greetingZh(recipientName),
     paragraphs: [
-      `${inviterName} 邀请你以${{ owner: '所有者', admin: '管理员', member: '成员' }[role]}身份加入 ${appName} 的 ${workspaceName} 空间。`,
+      `${inviterName} 邀请你以${{ owner: '所有者', admin: '管理员', member: '成员' }[role]}身份加入 ${appName} 的团队账户「${workspaceName}」。`,
       `邀请 ${expiresInDays} 天内有效。`,
     ],
     action: { label: '接受邀请', url },

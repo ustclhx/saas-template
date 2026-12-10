@@ -67,7 +67,7 @@ async function owner(db: Database | WebhookTransaction, actor: BillingActor) {
         or(eq(user.banned, false), isNull(user.banned)),
       ),
     )
-  if (!account) fail('BILLING_OWNER_REQUIRED', 'An active workspace owner is required', 403)
+  if (!account) fail('BILLING_OWNER_REQUIRED', 'An active account owner is required', 403)
   return account
 }
 async function priceFor(ctx: BillingServiceContext, id: string, provider: PaymentProviderId) {

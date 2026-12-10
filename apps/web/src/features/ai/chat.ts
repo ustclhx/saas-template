@@ -179,7 +179,7 @@ async function startChat(request: Request, deps: ChatDeps): Promise<Response> {
   const workspaceId = resolved.workspace.id
   setLogContext({ workspaceId, userId: user.id })
   if (!templateConfig.tenancy.multiTenant && !resolved.workspace.isPersonal)
-    throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', { status: 403 })
   const started = await startWorkspaceChat(
     input,
     { workspaceId, userId: user.id },
@@ -308,7 +308,7 @@ export async function startWorkspaceChat(
   // 4. 欠费 / 余额：按余额确定最大输出与预扣额（hold 在锁内再次检查）
   const balance = await getCreditBalance(db, workspaceId)
   if (balance.debt > 0)
-    throw new AppError('CREDIT_DEBT', 'Workspace has unpaid credit debt', { status: 402 })
+    throw new AppError('CREDIT_DEBT', 'Account has unpaid credit debt', { status: 402 })
   const budget = planTextBudget({
     pricing,
     inputTokens,

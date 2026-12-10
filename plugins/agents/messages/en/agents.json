@@ -62,7 +62,7 @@
   "agents_tool_denied_detail": "You denied this request. The tool didn't run.",
   "agents_tool_failed_detail": "The tool failed.",
   "agents_tool_current_time": "Check the time",
-  "agents_tool_list_files": "List workspace files",
+  "agents_tool_list_files": "List account files",
   "agents_tool_files_result": "{count} files",
   "agents_approval_title": "Approval needed: {tool}",
   "agents_approval_badge": "Waiting",

@@ -8,7 +8,14 @@ import { type BrowserContext, expect, type Locator, type Page, test } from '@pla
 import { newId } from '@saas/shared'
 import { actor } from './billing-actions-helper.ts'
 import { newConversation, removeModel, seedChatModel } from './chat-fixtures.ts'
-import { fixtureDb, grantStepUp, hydrated, register, simulateClientIp } from './fixtures.ts'
+import {
+  fixtureDb,
+  grantStepUp,
+  hydrated,
+  message,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { expectNoTouchHitOverlap } from './touch-hit.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -313,7 +320,9 @@ const mobilePages: ReadonlyArray<{
       await signIn(page)
       await page.goto(`/app/${session.slug}/settings`)
       await hydrated(page)
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workspace settings')
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+        message('app_workspace_settings'),
+      )
       await expect(page.getByRole('heading', { name: 'Members', level: 2 })).toBeVisible()
     },
   },
@@ -401,7 +410,9 @@ const mobilePages: ReadonlyArray<{
     fullPage: false,
     async open(page) {
       const drawer = await openDrawer(page)
-      await drawer.getByRole('button', { name: `Account menu: ${NAME}` }).click()
+      await drawer
+        .getByRole('button', { name: message('app_shell_account_menu').replace('{name}', NAME) })
+        .click()
       await expect(page.getByRole('menu')).toBeVisible()
     },
     async check(page) {

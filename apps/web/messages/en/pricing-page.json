@@ -51,7 +51,7 @@
   "pricing_page_faq_3_q": "Can I cancel my subscription anytime?",
   "pricing_page_faq_3_a": "Yes. After cancelling, your benefits last until the end of the current period, and purchased credit packs are not affected.",
   "pricing_page_faq_4_q": "Do team members share credits?",
-  "pricing_page_faq_4_a": "Credits belong to the workspace, so members of the same workspace share one balance.",
+  "pricing_page_faq_4_a": "Each personal or team account has its own credit balance, and members of the same team account share that balance.",
   "pricing_page_fact_pack_title_expiry": "Credit pack expiry",
   "pricing_page_fact_pack_desc_expiry": "Valid for {count} days after purchase",
   "pricing_page_packs_desc_expiry": "One-time purchase, unaffected by monthly or yearly billing.",

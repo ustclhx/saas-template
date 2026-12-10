@@ -1,5 +1,6 @@
 import { m } from '../../paraglide/messages.js'
 import { type WorkspacePage, WorkspaceSwitcher } from '../workspace/components.tsx'
+import { workspaceRoleLabel } from '../workspace/labels.ts'
 
 /**
  * 工作台首页（侧边栏布局）：问候、角色与多空间切换。原顶部布局头部的这些信息移到这里；
@@ -14,7 +15,9 @@ export function WorkspaceOverview({ page }: { page: WorkspacePage }) {
           {m.app_shell_welcome({ name: page.user.name || page.user.email })}
         </h2>
         <p className="text-muted-foreground">{m.app_shell_welcome_desc()}</p>
-        <p className="text-caption text-muted-foreground">{m.app_role({ role: page.role })}</p>
+        <p className="text-caption text-muted-foreground">
+          {m.app_role({ role: workspaceRoleLabel(page.role) })}
+        </p>
       </div>
       {page.multiTenant ? (
         <div className="max-w-md">

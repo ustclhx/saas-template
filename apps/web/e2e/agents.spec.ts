@@ -91,7 +91,7 @@ test('agents run tools, wait for approval, stop and reconnect with real local st
       const reply = assistant(page).last()
       await expect(reply).toContainText('Both workspace tools returned results.')
       await expect(reply.getByText('Check the time')).toBeVisible()
-      await reply.getByRole('button', { name: /List workspace files/ }).click()
+      await reply.getByRole('button', { name: message('agents_tool_list_files') }).click()
       await expect(reply.getByText('0 files', { exact: true })).toBeVisible()
       await expect
         .poll(turns)

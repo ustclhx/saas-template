@@ -45,7 +45,7 @@ export async function submitStudioCreation(
 ) {
   requireStudioMode(options.config, input.mode)
   if (workspace.workspaceReadOnly)
-    throw new AppError('WORKSPACE_READ_ONLY', 'Workspace is read-only', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Account is read-only', { status: 403 })
 
   let prompt = input.prompt
   if (input.presetId !== undefined) {

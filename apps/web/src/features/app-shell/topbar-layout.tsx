@@ -6,6 +6,7 @@ import { aiTextEnabled } from '../ai/text-enabled.ts'
 import { DailyCreditsNotice } from '../credits/daily-notice.tsx'
 import { NotificationBell } from '../notifications/bell.tsx'
 import { type WorkspacePage, WorkspaceSwitcher } from '../workspace/components.tsx'
+import { workspaceRoleLabel } from '../workspace/labels.ts'
 import { AccountMenu } from './account-menu.tsx'
 import type { AppNavItem } from './nav.ts'
 import { resolveAppNav, TEMPLATE_NAV_IDS } from './registry.ts'
@@ -26,7 +27,7 @@ function navLink(item: AppNavItem, slug: string) {
 
 /** 原有顶部布局（ui.appLayout: 'topbar'），结构与文案保持不变；另渲染项目注册的导航条目。
  * 通知入口改为与侧边栏布局相同的铃铛，完整列表在首页 #notifications；
- * 右上角是与侧边栏布局共用的账户菜单（账户设置 + 退出登录，account-menu.tsx） */
+ * 右上角是与侧边栏布局共用的个人菜单（个人资料与安全 + 退出登录，account-menu.tsx） */
 export function TopbarLayout({ page }: { page: WorkspacePage }) {
   const extraItems = resolveAppNav({
     role: page.role,
@@ -73,7 +74,7 @@ export function TopbarLayout({ page }: { page: WorkspacePage }) {
           />
         </div>
         <p>{page.workspace.isPersonal ? m.app_personal_workspace() : m.app_team_workspace()}</p>
-        <p>{m.app_role({ role: page.role })}</p>
+        <p>{m.app_role({ role: workspaceRoleLabel(page.role) })}</p>
         <p data-testid="current-user" className="break-all">
           {page.user.name} ({page.user.email})
         </p>

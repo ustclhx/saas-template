@@ -40,9 +40,9 @@ async function manager(headers: Headers, slug: string, deps: ApiKeyDeps) {
   const resolved = await resolveWorkspaceBySlug(deps.db, fresh.user.id, slug)
   if (!resolved) throw new AppError('NOT_FOUND', 'Not found', { status: 404 })
   if (!['owner', 'admin'].includes(resolved.member.role))
-    throw new AppError('FORBIDDEN', 'Workspace administrator required', { status: 403 })
+    throw new AppError('FORBIDDEN', 'Account owner or admin required', { status: 403 })
   if (!deps.config.tenancy.multiTenant && !resolved.workspace.isPersonal)
-    throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', { status: 403 })
   setLogContext({ workspaceId: resolved.workspace.id, userId: fresh.user.id })
   return { ...resolved, user: fresh.user }
 }
@@ -167,7 +167,7 @@ export async function authenticateApiKey(
     .limit(1)
   if (!membership || !['owner', 'admin'].includes(membership.role)) throw invalid()
   if (!deps.config.tenancy.multiTenant && !workspace.isPersonal)
-    throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', { status: 403 })
   setLogContext({ workspaceId: workspace.id, userId: user.id })
   const entitlements = await entitlement(deps, workspace.id)
   requireEntitlement(entitlements, { capability: 'publicApi' })

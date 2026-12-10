@@ -22,10 +22,6 @@ const copy =
         emailVerified: '邮箱已验证',
         continue: '继续',
         emailNotVerified: '请先验证邮箱，已重新发送验证链接。',
-        personal: '个人空间',
-        team: '团队空间',
-        owner: '你的角色：owner',
-        settings: '空间设置',
       }
     : {
         registerForm: 'Create an account',
@@ -40,11 +36,9 @@ const copy =
         emailVerified: 'Email verified',
         continue: 'Continue',
         emailNotVerified: "Verify your email first. We've sent a new verification link.",
-        personal: 'Personal workspace',
-        team: 'Team workspace',
-        owner: 'Your role: owner',
-        settings: 'Workspace settings',
       }
+const text = (key: string) => message(key, process.env.SELFHOST_LOCALE === 'zh' ? 'zh' : 'en')
+const ownerRole = text('app_role').replace('{role}', text('workspace_role_owner'))
 const PERSONAL_URL = /\/app\/u-[a-z0-9]+\/?$/
 
 interface CapturedEmail {
@@ -196,12 +190,7 @@ test('fresh Node Compose: delivered verification, sign-out, password login and t
     await expect(page.locator('html')).toHaveAttribute('lang', process.env.SELFHOST_LOCALE ?? 'en')
   }
   const signOutResponse = page.waitForResponse('**/api/auth/sign-out')
-  await page
-    .getByRole('button', {
-      name: message('account_deletion_reauth', process.env.SELFHOST_LOCALE),
-      exact: true,
-    })
-    .click()
+  await page.getByRole('button', { name: text('account_deletion_reauth'), exact: true }).click()
   expect((await signOutResponse).status()).toBe(200)
   await expect(page).toHaveURL(/\/login\?redirect=%2Faccount$/)
   expect(await sessionIdentity(page)).toBeNull()
@@ -230,40 +219,42 @@ test('fresh Node Compose: delivered verification, sign-out, password login and t
     await expect(page).toHaveURL(personalURL)
   }
   await expect(page.getByTestId('workspace-name')).toHaveText('Personal')
-  await expect(page.getByText(copy.personal, { exact: true })).toBeVisible()
-  await expect(page.getByText(copy.owner, { exact: true })).toBeVisible()
+  await expect(page.getByText(text('app_personal_workspace'), { exact: true })).toBeVisible()
+  await expect(page.getByText(ownerRole, { exact: true })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Create team workspace', exact: true }).click()
-  const createTeam = page.getByRole('form', { name: 'Create team workspace' })
-  await createTeam.getByLabel('Team name', { exact: true }).fill(teamName)
-  await createTeam.getByLabel('Workspace URL', { exact: true }).fill(slug)
-  await createTeam.getByRole('button', { name: 'Create team', exact: true }).click()
+  await page.getByRole('button', { name: text('workspace_create_team'), exact: true }).click()
+  const createTeam = page.getByRole('form', { name: text('workspace_create_team') })
+  await createTeam.getByLabel(text('workspace_create_name'), { exact: true }).fill(teamName)
+  await createTeam.getByLabel(text('workspace_create_url'), { exact: true }).fill(slug)
+  await createTeam
+    .getByRole('button', { name: text('workspace_create_submit'), exact: true })
+    .click()
   await expect(page).toHaveURL(`${baseURL}/app/${slug}`)
   await expect(page.getByTestId('workspace-name')).toHaveText(teamName)
-  await expect(page.getByText(copy.team, { exact: true })).toBeVisible()
+  await expect(page.getByText(text('app_team_workspace'), { exact: true })).toBeVisible()
   await expect(page.getByTestId('current-user')).toContainText(name)
   await expect(page.getByTestId('current-user')).toContainText(email)
-  await expect(page.getByText(copy.owner, { exact: true })).toBeVisible()
-  await page.getByRole('link', { name: copy.settings, exact: true }).click()
-  await expect(page.getByRole('form', { name: 'Invite member', exact: true })).toBeVisible()
-  await expect(page.getByText(`${name} (${email}) · owner`, { exact: true })).toBeVisible()
+  await expect(page.getByText(ownerRole, { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: text('app_workspace_settings'), exact: true }).click()
   await expect(
-    page.getByRole('link', {
-      name: message('account_deletion_heading_workspace', process.env.SELFHOST_LOCALE),
-      exact: true,
-    }),
+    page.getByRole('form', { name: text('workspace_invite_form'), exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByText(`${name} (${email}) · ${text('workspace_role_owner')}`, { exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: text('account_deletion_heading_workspace'), exact: true }),
   ).toBeVisible()
 
-  await switchWorkspace(page, `Personal · ${copy.personal}`)
+  await switchWorkspace(page, `Personal · ${text('app_personal_workspace')}`)
   await expect(page).toHaveURL(personalURL)
   await expect(page.getByTestId('workspace-name')).toHaveText('Personal')
-  await page.getByRole('link', { name: copy.settings, exact: true }).click()
-  await expect(page.getByRole('form', { name: 'Invite member', exact: true })).toHaveCount(0)
+  await page.getByRole('link', { name: text('app_workspace_settings'), exact: true }).click()
   await expect(
-    page.getByRole('link', {
-      name: message('account_deletion_heading_workspace', process.env.SELFHOST_LOCALE),
-      exact: true,
-    }),
+    page.getByRole('form', { name: text('workspace_invite_form'), exact: true }),
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole('link', { name: text('account_deletion_heading_workspace'), exact: true }),
   ).toHaveCount(0)
   await switchWorkspace(page, teamName)
   await expect(page).toHaveURL(`${baseURL}/app/${slug}`)

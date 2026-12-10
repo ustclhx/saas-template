@@ -1,5 +1,5 @@
 {
-  "daily_credits_granted": "个人空间已到账 {credits} 每日积分（本月 {daysThisMonth}/{maxDaysPerMonth} 天）。",
+  "daily_credits_granted": "个人账户已到账 {credits} 每日积分（本月 {daysThisMonth}/{maxDaysPerMonth} 天）。",
   "daily_credits_expiry": "有效期至 {expiresAt}",
   "daily_credits_dismiss": "关闭",
   "daily_credits_verify": "验证邮箱即可领取每日积分",

@@ -35,7 +35,7 @@ async function newUser(page: Page) {
 }
 
 const shell = (page: Page) => page.locator('[data-slot="sidebar"]')
-const nav = (page: Page) => page.getByRole('navigation', { name: 'Workspace' })
+const nav = (page: Page) => page.getByRole('navigation', { name: message('app_shell_nav_label') })
 
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(
@@ -77,7 +77,11 @@ test.describe('sidebar 布局', () => {
     await expect(page.getByTestId('notification-unread')).toHaveCount(0)
     // 底部升级与账户入口
     await expect(page.getByRole('link', { name: 'View plans' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Account menu: Shell Tester' })).toBeVisible()
+    await expect(
+      page.getByRole('button', {
+        name: message('app_shell_account_menu').replace('{name}', 'Shell Tester'),
+      }),
+    ).toBeVisible()
 
     await workspaceNav.getByRole('link', { name: 'Usage' }).click()
     await expect(page).toHaveURL(/\/usage$/)
@@ -153,11 +157,13 @@ test.describe('sidebar 布局', () => {
 
     await menu.click()
     await expect(drawer).toBeVisible()
-    await drawer.getByRole('link', { name: 'Workspace settings' }).click()
+    await drawer.getByRole('link', { name: message('app_workspace_settings') }).click()
     await expect(page).toHaveURL(/\/settings$/)
     await expect(drawer).toBeHidden()
     await expect(menu).toBeFocused()
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workspace settings')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      message('app_workspace_settings'),
+    )
     await noHorizontalScroll(page)
 
     const base = page.url().replace(/\/settings$/, '')
@@ -311,7 +317,7 @@ test.describe('topbar 布局', () => {
     await noHorizontalScroll(page)
   })
 
-  test('右上角账户菜单可退出登录（手机宽度）：Cookie 清除，旧会话被拒', async ({ page }) => {
+  test('右上角个人菜单可退出登录（手机宽度）：Cookie 清除，旧会话被拒', async ({ page }) => {
     await newUser(page)
     await page.setViewportSize({ width: 390, height: 844 })
     await noHorizontalScroll(page)
@@ -320,7 +326,7 @@ test.describe('topbar 布局', () => {
     await expect(page).toHaveURL(/\/login/)
   })
 
-  test('390px 下长且不含空格的团队名截断，账户菜单仍在屏幕内可点开', async ({ page }) => {
+  test('390px 下长且不含空格的团队名截断，个人菜单仍在屏幕内可点开', async ({ page }) => {
     await simulateClientIp(page)
     await stubTurnstile(page)
     const email = `shell-long-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.com`
@@ -362,7 +368,11 @@ test.describe('topbar 布局', () => {
     const missing = newId()
     const pages: { path: string; h1: string; status?: number }[] = [
       { path: base, h1: 'Home' },
-      { path: `/app/no-such-space-${missing}`, h1: 'Workspace not found', status: 404 },
+      {
+        path: `/app/no-such-space-${missing}`,
+        h1: message('app_workspace_not_found'),
+        status: 404,
+      },
     ]
     if (templateConfig.ai.text.enabled)
       pages.push(

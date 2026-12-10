@@ -97,7 +97,7 @@ export const requestCustomerRefund = createServerFn({ method: 'POST' })
   .handler(async ({ context, data }) => {
     try {
       if (context.workspaceReadOnly)
-        throw new AppError('WORKSPACE_READ_ONLY', 'Workspace is read-only', { status: 403 })
+        throw new AppError('WORKSPACE_READ_ONLY', 'Account is read-only', { status: 403 })
       const events = requireCapability(getWebRuntime().eventsQueue, 'Events queue')
       requireCapability(getWebRuntime().emailQueue, 'Email queue')
       const request = await submitRefundRequest(options(context.db), {

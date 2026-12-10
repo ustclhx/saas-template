@@ -235,7 +235,7 @@ export async function beginTurn(deps: TurnServiceDeps, input: BeginTurnInput): P
   if (access.kind === 'denied') throw notFound()
   const { conversation } = access
   if (!deps.multiTenant && !conversation.isPersonal)
-    throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', { status: 403 })
   const model = await resolveModel(deps, workspaceId, conversation.modelKey)
   const { tokensPerChar, maxOutputTokens: modelMaxOutput } = textModelConfig(model)
   const agent = { agentId: conversation.agentId, system: input.systemFor(conversation.agentId) }
@@ -330,7 +330,7 @@ export async function beginTurn(deps: TurnServiceDeps, input: BeginTurnInput): P
     throw new AppError('RATE_LIMITED', 'Too many requests, please try again later', { status: 429 })
   const balance = await getCreditBalance(db, workspaceId)
   if (balance.debt > 0)
-    throw new AppError('CREDIT_DEBT', 'Workspace has unpaid credit debt', { status: 402 })
+    throw new AppError('CREDIT_DEBT', 'Account has unpaid credit debt', { status: 402 })
   // 单步预算沿用文本对话的 planTextBudget：余额不足一步的最低输出时抛出 INSUFFICIENT_CREDITS
   const step = planTextBudget({
     pricing: model.pricing,
