@@ -16,6 +16,7 @@ export default defineConfig({
     include: [
       'test/node-production.integration.test.ts',
       'test/node-wire.integration.test.ts',
+      'test/node-metrics-jsonb.integration.test.ts',
       ...(process.env.JOBS_SMTP_PORT && process.env.JOBS_SMTP_CONTROL
         ? ['test/node-smtp.integration.test.ts', 'test/node-observer-shutdown.integration.test.ts']
         : []),

@@ -13,7 +13,7 @@ import {
 export type MetricsMoney = Record<string, number>
 
 /** 当前汇总口径的版本；小于它的历史行由每日汇总分批补算（admin-charts-console 决策 2） */
-export const METRICS_VERSION = 2
+export const METRICS_VERSION = 3
 
 /** UTC 日级指标；金额单位为 cents，按币种保留，避免隐式汇率换算。 */
 export const metricsDaily = pgTable('metrics_daily', {
