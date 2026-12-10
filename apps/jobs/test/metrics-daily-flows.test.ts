@@ -1,7 +1,7 @@
 // 每日汇总的新指标、漏斗、留存与补历史（admin-charts-console 任务 1.1、1.2）。
 // 日期选在 1998–1999 年，避免与其他测试文件共用测试库时互相影响。
 import { env } from 'cloudflare:workers'
-import { createDb } from '@saas/db'
+import { createDb, METRICS_VERSION } from '@saas/db'
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -175,7 +175,7 @@ describe('每日汇总新指标', { timeout: 60_000 }, () => {
       credits_granted: '150',
       media_succeeded: 1,
       media_failed: 1,
-      metrics_version: 2,
+      metrics_version: METRICS_VERSION,
       // D 当天注册的 u4 只付过款
       cohort_activated: 0,
       cohort_paid: 1,
@@ -231,7 +231,7 @@ describe('补历史', { timeout: 60_000 }, () => {
     ])
     const versions = await db.$client<{ v: number }[]>`
       select distinct metrics_version as v from metrics_daily where day in ${db.$client(backfillDays)}`
-    expect(versions).toEqual([{ v: 2 }])
+    expect(versions).toEqual([{ v: METRICS_VERSION }])
     const after = await db.$client`
       select to_char(day,'YYYY-MM-DD') as day, mrr_by_currency as mrr, paid_workspaces as paid
       from metrics_daily where day in ${db.$client(backfillDays.slice(0, -1))} order by day`

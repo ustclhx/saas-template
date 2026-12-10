@@ -102,17 +102,19 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
       select to_char(g.updated_at at time zone 'UTC', 'YYYY-MM-DD'), g.currency, g."oneTime", g.refunded_amount - coalesce(d.amount, 0)
       from pending g left join detailed d on d.payment_id = g.id
     ) x where amount > 0 group by 1, 2, 3`
-  // 发出积分不计管理员在后台给自己个人空间的发放（自测、补额度会拉出与经营无关的尖峰）：
-  // 操作人取自同一事务写入的 credits.adjust 审计，调整 ID 即流水的 ref_id。迁移 0033 按同一口径重算了历史。
+  // 发出积分不计管理员在后台给自己个人空间的发放（自测、补额度会拉出与经营无关的尖峰）。操作人取自
+  // 与流水同一事务写入的 credits.adjust 审计（调整 ID 即流水 ref_id）；个人空间的 ID 就是所有者的用户 ID，
+  // 删号后成员行没了也能判定。子查询不相关，规划为扫一遍 audit_log 建哈希（200 万条审计约 0.3 秒），
+  // 每轮汇总只跑一次，不另建索引；逐行查索引在后台发放多的空间上反而慢得多。
+  // 口径变化随 METRICS_VERSION 提升，近 90 天的旧版本行由补算按新口径重算。
   const granted = await sql<{ day: string; credits: number }[]>`
     select to_char(l.created_at at time zone 'UTC', 'YYYY-MM-DD') as day, sum(l.delta)::float8 as credits
     from credit_ledger l
     where l.type in ('grant', 'adjust') and l.delta > 0 and l.created_at >= ${from} and l.created_at < ${to}
       and not (l.ref_type = 'admin' and exists (
-        select 1 from audit_log a
-        join organization o on o.id = l.workspace_id and o.is_personal
-        join member m on m.organization_id = o.id and m.user_id = a.actor_user_id
-        where a.action = 'credits.adjust' and a.target_id = l.ref_id))
+        select 1 from audit_log a join organization o on o.id = a.actor_user_id and o.is_personal
+        where a.actor_user_id = l.workspace_id and a.workspace_id = l.workspace_id
+          and a.action = 'credits.adjust' and a.target_type = 'credit_adjustment' and a.target_id = l.ref_id))
     group by 1`
   // 媒体任务按完成时间归日：终态后补结算会更新 updated_at，不能用它；缺完成时间的旧记录
   // 退回 updated_at。updated_at 不早于完成时间，下界条件可用 (status, updated_at) 索引。取消的任务不计成败。
