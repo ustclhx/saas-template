@@ -45,6 +45,16 @@
       "file": "packages/auth/src/workspace-lifecycle.ts",
       "text": "Original owner workspace limit reached",
       "reason": "恢复已删除数据的后台接口，只有管理员会看到"
+    },
+    {
+      "file": "plugins/agents/src/agents.project.ts",
+      "text": "Answers questions, checks the current time, lists recent workspace files, and can generate images or videos after your approval.",
+      "reason": "项目自有文件：模板交付后不再修改（scripts/template-release.mjs 的 projectOwnedFiles），衍生项目按升级说明自己改成 account"
+    },
+    {
+      "file": "plugins/agents/src/agents.project.ts",
+      "text": "You are a workspace assistant. Reply in the user’s language. Use the available tools to verify the current time or list recent workspace files when asked. When the user asks for an image or a video and a generation tool is available, call it; the user approves each generation before it runs.",
+      "reason": "项目自有文件：模板交付后不再修改（scripts/template-release.mjs 的 projectOwnedFiles），衍生项目按升级说明自己改成 account"
     }
   ]
 }

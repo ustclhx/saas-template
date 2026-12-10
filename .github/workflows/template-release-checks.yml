@@ -49,7 +49,7 @@ jobs:
       # 工具只依赖 Node 内置模块，独立检查无需安装整个工作区。
       - if: steps.scope.outputs.docs != 'true'
         run: node --test scripts/template-release.test.mjs scripts/ci/nightly-gate.test.mjs
-      - name: Check migrations and changed upgrade notes
+      - name: Check migrations, project-owned files and changed upgrade notes
         env:
           CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -58,6 +58,7 @@ jobs:
             base=$(git hash-object -t tree /dev/null)
           fi
           node scripts/template-release.mjs lint-migrations --base "$base"
+          node scripts/template-release.mjs project-files
           CHANGE_BASE="$base" node --input-type=module <<'NODE'
           import { execFileSync } from 'node:child_process'
 

@@ -552,6 +552,27 @@ test('check lets main keep editing a project-owned file until it is released', (
   fails(cli(cwd, 'check', '--version', '0.2.3'))
 })
 
+test('project-files rejects editing a released project-owned file without a release note', (t) => {
+  const { cwd } = repo(t)
+  const file = 'plugins/agents/src/agents.project.ts'
+  put(cwd, file, 'export const agents = []\n')
+  commit(cwd, 'feat: add project-owned file')
+  // 还没随版本交付，可以继续改
+  succeeds(cli(cwd, 'project-files'))
+  tag(cwd, 'template-v0.2.1')
+  succeeds(cli(cwd, 'project-files'))
+  put(cwd, file, "export const agents = ['assistant']\n")
+  commit(cwd, 'feat: edit it after the release')
+  fails(cli(cwd, 'project-files'))
+})
+
+test('project-files rejects root evals/ even before the first release', (t) => {
+  const { cwd } = repo(t)
+  put(cwd, 'evals/report/suite.ts', 'export default {}\n')
+  commit(cwd, 'feat: track project evals')
+  fails(cli(cwd, 'project-files'))
+})
+
 test('check accepts the evals package example but rejects tracked files under root evals/', (t) => {
   const { cwd } = repo(t)
   put(cwd, 'packages/evals/example/suite.ts', 'export default {}\n')
