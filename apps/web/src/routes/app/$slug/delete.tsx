@@ -23,6 +23,7 @@ const getDeletionWorkspace = createServerFn({ method: 'GET' })
         billingHref: `/app/${workspace.slug}/billing`,
       },
       workspace: { id: workspace.id, name: workspace.name },
+      userId: user.id,
       supportEmail: templateConfig.app.supportEmail,
     }
   })
@@ -34,6 +35,7 @@ function DeleteWorkspacePage() {
   const data = Route.useLoaderData()
   return (
     <DeletionSection
+      accountUserId={data.userId}
       workspace={data.workspace}
       supportEmail={data.supportEmail}
       refundReminder={data.refundReminder}

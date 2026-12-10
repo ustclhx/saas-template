@@ -37,7 +37,7 @@ describe('顶部布局', () => {
   it('空间名称是普通文字（title 半粗），一页只有页面自己的一个 h1', () => {
     const html = renderToStaticMarkup(<TopbarLayout page={page} />)
     expect(html).toContain(
-      '<p data-testid="workspace-name" class="font-semibold text-title">Personal</p>',
+      '<p data-testid="workspace-name" title="Personal" class="min-w-0 flex-1 truncate font-semibold text-title">Personal</p>',
     )
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1)
     expect(html).toContain('<h1 class="text-heading-lg font-semibold">Billing</h1>')

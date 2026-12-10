@@ -22,7 +22,7 @@ function WorkspaceSettingsPage() {
       <WorkspaceSettings page={page} />
       {!page.workspace.isPersonal && !page.readOnly && page.role === 'owner' ? (
         <a className="text-destructive underline" href={`/app/${page.workspace.slug}/delete`}>
-          Delete team workspace
+          {m.account_deletion_heading_workspace()}
         </a>
       ) : null}
     </>

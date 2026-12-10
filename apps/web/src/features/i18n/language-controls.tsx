@@ -1,12 +1,15 @@
-import { LanguageMenu, type LanguageMenuItem } from '@saas/ui'
+import { Button, LanguageMenu, type LanguageMenuItem } from '@saas/ui'
+import { X } from '@saas/ui/icons'
 import { useLocation } from '@tanstack/react-router'
 import { type MouseEvent, useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale, isLocale, type Locale } from '../../paraglide/runtime.js'
+import { pageAccountId } from '../auth/page-account.ts'
 import { languageOptions } from '../seo/alternates.ts'
 import { isAppAreaPath } from './app-area.ts'
 import { rememberHomeLocale, signedInHint } from './home-locale.ts'
 import { usePageAlternates } from './page-alternates.ts'
+import { usePageLocale } from './page-locale.ts'
 import { saveLanguagePreference } from './preference.functions.ts'
 import { rememberLocale } from './preference.ts'
 
@@ -39,6 +42,8 @@ export function LanguageControls({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const locale = getLocale()
+  // 换号提示与关闭按钮按本页语言显示，不随另一标签页改掉的共用语言 Cookie 变（page-locale.ts）
+  const pageLocale = usePageLocale(pathname)
   const appArea = isAppAreaPath(pathname)
   const items: LanguageMenuItem[] = languageOptions({ locale, pathname, alternates, appArea }).map(
     (option) => ({ ...option, label: languageName(option.locale) }),
@@ -49,11 +54,28 @@ export function LanguageControls({
     setBusy(true)
     setError(null)
     try {
-      await saveLanguagePreference({ data: next })
+      const accountUserId = pageAccountId()
+      const result = await saveLanguagePreference({
+        data: { locale: next, ...(accountUserId && { accountUserId }) },
+      })
+      if (!result.ok) {
+        // 会话失效、封禁或另一标签页换了账号：账号语言没改，本地语言标记也不动，页面保持原语言
+        setError(
+          result.code === 'SESSION_REQUIRED'
+            ? m.account_errors_session_required({}, { locale: pageLocale })
+            : result.code === 'USER_BANNED'
+              ? m.account_errors_user_banned({}, { locale: pageLocale })
+              : m.account_errors_account_switched({}, { locale: pageLocale }),
+        )
+        setBusy(false)
+        return
+      }
+      rememberLocale(next)
+      rememberHomeLocale(next)
       // 完整导航让账号语言、SSR 与客户端同时刷新；应用区停留在当前地址（含查询参数）
       window.location.assign(appArea ? window.location.href : href)
     } catch {
-      setError(m.i18n_save_failed())
+      setError(m.i18n_save_failed({}, { locale: pageLocale }))
       setBusy(false)
     }
   }
@@ -65,12 +87,14 @@ export function LanguageControls({
       event.preventDefault()
       return
     }
-    rememberLocale(next)
-    rememberHomeLocale(next)
     if (appArea || signedInHint()) {
+      // 写账号设置成功后再更新本地语言标记（save）
       event.preventDefault()
       void save(next, item.href)
+      return
     }
+    rememberLocale(next)
+    rememberHomeLocale(next)
     // 其他情况：普通链接自行跳转
   }
 
@@ -94,18 +118,28 @@ export function LanguageControls({
           onItemClick={select}
         />
       </div>
-      {error && (
-        <p
-          role="alert"
-          className={
-            floating
-              ? 'fixed bottom-16 left-4 z-(--z-sticky) max-md:hidden'
-              : 'text-destructive text-body'
-          }
-        >
-          {error}
-        </p>
-      )}
+      {error &&
+        (floating ? (
+          // 浮在页面内容之上：窄桌面时会盖住左侧的表单，所以带关闭按钮，关掉后下面的内容即可点击
+          <div className="fixed bottom-20 left-4 z-(--z-sticky) flex max-w-64 items-start gap-1 rounded-md bg-background py-1 pr-1 pl-3 shadow-sm max-md:hidden print:hidden">
+            <p role="alert" className="py-1 text-body text-destructive">
+              {error}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={m.i18n_error_dismiss({}, { locale: pageLocale })}
+              onClick={() => setError(null)}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        ) : (
+          <p role="alert" className="text-destructive text-body">
+            {error}
+          </p>
+        ))}
     </>
   )
 }

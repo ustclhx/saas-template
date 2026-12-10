@@ -136,7 +136,7 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     expect(result.rejected).toBe(true)
     expect(result.message).toContain('Sensitive actions')
     const refundAndDeletion = await page.evaluate(
-      async ({ slug }) => {
+      async ({ slug, userId }) => {
         const refundSource = '/src/features/billing/refund.functions.ts'
         const deletionSource = '/src/features/deletion/deletion.functions.ts'
         const { requestCustomerRefund } = await import(refundSource)
@@ -152,7 +152,7 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
                 contactEmail: 'test@example.com',
               },
             }),
-          () => removeAccount(),
+          () => removeAccount({ data: { accountUserId: userId } }),
         ]) {
           try {
             await action()
@@ -163,7 +163,7 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
         }
         return messages
       },
-      { slug: target.slug },
+      { slug: target.slug, userId: target.userId },
     )
     expect(refundAndDeletion).toEqual([
       expect.stringContaining('Sensitive actions'),

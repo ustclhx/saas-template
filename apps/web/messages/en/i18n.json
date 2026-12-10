@@ -4,5 +4,6 @@
   "i18n_prompt_message": "This page is available in English",
   "i18n_prompt_action": "View in English",
   "i18n_prompt_close": "Dismiss language suggestion",
-  "i18n_save_failed": "Couldn't save your language setting. Try again."
+  "i18n_save_failed": "Couldn't save your language setting. Try again.",
+  "i18n_error_dismiss": "Dismiss alert"
 }

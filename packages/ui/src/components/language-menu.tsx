@@ -2,7 +2,7 @@
 // 语言切换菜单。触发器外观沿用 SelectTrigger，菜单项是普通 <a href hreflang>，选择即整页跳转。
 
 import { Check } from 'lucide-react'
-import type { MouseEvent } from 'react'
+import { type MouseEvent, useState } from 'react'
 import type { IconComponentProps } from '../lib/icon-context.tsx'
 import { triggerVariants } from '../lib/select-trigger.ts'
 import { useShape } from '../lib/shape-context.tsx'
@@ -54,9 +54,10 @@ export function LanguageMenu({
 }: LanguageMenuProps) {
   const shape = useShape()
   const size = useSize()
+  const [open, setOpen] = useState(false)
   const current = items.find((item) => item.current)
   return (
-    <DropdownMenu disabled={disabled}>
+    <DropdownMenu open={open} onOpenChange={setOpen} disabled={disabled}>
       <DropdownTrigger
         render={
           <button
@@ -104,7 +105,14 @@ export function LanguageMenu({
             index={index}
             label={item.label}
             icon={item.current ? Check : Blank}
-            onClick={onItemClick ? (event) => onItemClick(item, event) : undefined}
+            onClick={
+              onItemClick &&
+              ((event) => {
+                onItemClick(item, event)
+                // 回调里 preventDefault 会让菜单组件不再自动收起；留着会盖住触发器旁的失败提示
+                setOpen(false)
+              })
+            }
             render={
               <a
                 href={item.href}

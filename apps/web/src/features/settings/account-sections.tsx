@@ -12,7 +12,7 @@ import { useRouter } from '@tanstack/react-router'
 import { type ReactNode, useId, useState } from 'react'
 import { baseLocale, isLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
-import { authClient } from '../auth/auth-client.ts'
+import { accountAuthClient } from '../auth/auth-client.ts'
 import { rememberLocale } from '../i18n/preference.ts'
 import type { AccountView } from './account.ts'
 import { ACCOUNT_COPY, errorMessage } from './copy.ts'
@@ -84,7 +84,7 @@ export function ProfileSection({ user }: { readonly user: User }) {
     validators: { onSubmit: profileFormSchema },
     onSubmit: async ({ value }) => {
       setStatus(null)
-      const { error } = await authClient().updateUser({
+      const { error } = await accountAuthClient(user.id).updateUser({
         name: value.name.trim(),
         image: emptyToNull(value.image),
       })
@@ -160,7 +160,7 @@ export function PreferencesSection({
     validators: { onSubmit: preferencesFormSchema(locales) },
     onSubmit: async ({ value }) => {
       setStatus(null)
-      const { error } = await authClient().updateUser({
+      const { error } = await accountAuthClient(user.id).updateUser({
         locale: emptyToNull(value.locale),
         timezone: emptyToNull(value.timezone),
       })
@@ -276,7 +276,7 @@ export function EmailVerificationSection({
     setSending(true)
     setStatus(null)
     // POST /api/auth/send-verification-email：已登录时免 Turnstile，按 IP + 邮箱限流
-    const { error } = await authClient().sendVerificationEmail({
+    const { error } = await accountAuthClient(user.id).sendVerificationEmail({
       email: user.email,
       callbackURL: '/account',
     })
@@ -298,7 +298,13 @@ export function EmailVerificationSection({
   )
 }
 
-export function PasswordSection({ hasPassword }: { readonly hasPassword: boolean }) {
+export function PasswordSection({
+  user,
+  hasPassword,
+}: {
+  readonly user: Pick<User, 'id'>
+  readonly hasPassword: boolean
+}) {
   const [status, setStatus] = useState<Status>(null)
   const form = useAppForm({
     defaultValues: { currentPassword: '', newPassword: '', confirmPassword: '' },
@@ -306,7 +312,7 @@ export function PasswordSection({ hasPassword }: { readonly hasPassword: boolean
     onSubmit: async ({ value, formApi }) => {
       setStatus(null)
       // 服务端总会吊销其他会话（packages/auth 的 accountSettings），这里显式传入以表达意图
-      const { error } = await authClient().changePassword({
+      const { error } = await accountAuthClient(user.id).changePassword({
         currentPassword: value.currentPassword,
         newPassword: value.newPassword,
         revokeOtherSessions: true,
@@ -384,14 +390,16 @@ export function TwoFactorSection({
     onSubmit: async ({ value, formApi }) => {
       setStatus(null)
       if (user.twoFactorEnabled) {
-        const { error } = await authClient().twoFactor.disable({ password: value.password })
+        const { error } = await accountAuthClient(user.id).twoFactor.disable({
+          password: value.password,
+        })
         if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
         formApi.reset()
         setStatus({ kind: 'success', message: copy.turnedOff })
         await router.invalidate()
         return
       }
-      const { data, error } = await authClient().twoFactor.enable({
+      const { data, error } = await accountAuthClient(user.id).twoFactor.enable({
         password: value.password,
         method: 'totp',
       })
@@ -406,7 +414,7 @@ export function TwoFactorSection({
     validators: { onSubmit: totpCodeFormSchema },
     onSubmit: async ({ value }) => {
       setStatus(null)
-      const { error } = await authClient().twoFactor.verifyTotp({ code: value.code })
+      const { error } = await accountAuthClient(user.id).twoFactor.verifyTotp({ code: value.code })
       if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
       setSetup(null)
       setStatus({ kind: 'success', message: copy.turnedOn })
