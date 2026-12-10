@@ -566,6 +566,13 @@ test('project-files rejects editing a released project-owned file without a rele
   fails(cli(cwd, 'project-files'))
 })
 
+test('project-files rejects root evals/ even before the first release', (t) => {
+  const { cwd } = repo(t)
+  put(cwd, 'evals/report/suite.ts', 'export default {}\n')
+  commit(cwd, 'feat: track project evals')
+  fails(cli(cwd, 'project-files'))
+})
+
 test('check accepts the evals package example but rejects tracked files under root evals/', (t) => {
   const { cwd } = repo(t)
   put(cwd, 'packages/evals/example/suite.ts', 'export default {}\n')

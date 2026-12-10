@@ -516,18 +516,19 @@ export function projectEvalsErrors(target = 'HEAD', cwd = process.cwd()) {
 
 /**
  * 每个 PR 都跑的项目自有文件检查：与最近一个已发布版本比，等到发版时才发现就晚了。
- * 没有发布过时不检查。
+ * 「已发布」与 check、迁移不可改写检查同一口径，都认附注标签：衍生项目的 template-sync 按标签取模板，
+ * 标签推出去就可能已经交付，不等 GitHub Release。没有发布过时只查根目录 evals/。
  */
 export function projectFileErrors(cwd = process.cwd()) {
+  if (git(cwd, 'rev-parse', '--is-shallow-repository') === 'true')
+    throw new Error('project-files needs full history: run git fetch --unshallow --tags first')
   const latest = listReleases(cwd)
     .filter((release) => ancestor(release.commit, 'HEAD', cwd))
     .at(-1)
-  return latest
-    ? [
-        ...brandFileErrors('HEAD', cwd, undefined, latest.commit),
-        ...projectEvalsErrors('HEAD', cwd),
-      ]
-    : []
+  return [
+    ...(latest ? brandFileErrors('HEAD', cwd, undefined, latest.commit) : []),
+    ...projectEvalsErrors('HEAD', cwd),
+  ]
 }
 
 function keys(text, regex) {
