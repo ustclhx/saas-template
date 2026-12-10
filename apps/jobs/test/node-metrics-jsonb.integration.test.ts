@@ -12,7 +12,8 @@ it.each([
   '%s：已有旧行与缺行同批补算、常规重算遇已有行，jsonb 列都存为对象',
   async (client, year) => {
     const url = process.env.TEST_JOB_DATABASE_URL
-    const migratorUrl = process.env.MIGRATION_DATABASE_URL
+    // 任务库可与业务库分开：清理必须连任务库，与 node-jobs-setup.ts 的取值一致
+    const migratorUrl = process.env.TEST_JOB_MIGRATOR_URL ?? process.env.MIGRATION_DATABASE_URL
     if (!url || !migratorUrl) throw new Error('Isolated PG required')
     const db = createDb(url, { max: 2 })
     const migrator = createDb(migratorUrl, { max: 1 })
