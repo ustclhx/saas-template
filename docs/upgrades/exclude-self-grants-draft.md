@@ -25,12 +25,20 @@ breaking: false
 
 ## 部署顺序
 
-无特殊要求。指标版本从 2 升到 3：升级后每日汇总（UTC 03:00）照常重算近 35 天，并把近 90 天里版本较旧的行按新口径补算（每轮最多 31 天、最早优先），最多两轮补完近 90 天。滚动部署期间若旧任务又写回了旧口径，这些行仍是旧版本，下一轮会被重新选中重算。超过 90 天的历史行保持原值（后台图最长只看 90 天）。
+无特殊要求。指标版本从 2 升到 3：升级后每日汇总（UTC 03:00）照常重算近 35 天，并把近 90 天里版本较旧的行按新口径补算（每轮最多 31 天、最早优先），最多两轮补完。补算完成前，尚未重算的天在后台图和 `metrics.dashboard` 里仍是旧值。滚动部署期间若旧任务又写回了旧口径，这些行仍是旧版本，下一轮会被重新选中重算。
+
+只重算近 90 天：更早的行保持旧值，后台图和 `metrics.dashboard` 最长只读 90 天，都不显示这些行。补算完成前就移出 90 天窗口的行同样保持旧值。
 
 ## 验证
 
 1. 升级两天后，后台概况切到 7 天或 30 天，找管理员给自己个人空间加过积分的那天：积分图「发出」不再有尖峰；用只读令牌调 `metrics.dashboard`（同一 `range`），这一天的 `creditsGranted` 与图上一致。90 天视图按周合并，按同一 UTC 周比对。
-2. 查数据库 `select day, credits_granted, metrics_version from metrics_daily where day >= current_date - 90 order by day`，各行 `metrics_version` 都是 3；更早的行版本与数值都不变，属预期。
+2. 以最新汇总日（`day` 是 UTC 日期）为终点，查近 90 个汇总日都已是第 3 版，结果应为 90（站点上线不足 90 天时为上线以来的天数）：
+
+   ```sql
+   with latest as (select max(day) as d from metrics_daily)
+   select count(*) filter (where metrics_version >= 3) as recomputed, count(*) as total
+   from metrics_daily, latest where day between latest.d - 89 and latest.d;
+   ```
 
 ## 回滚
 
@@ -38,6 +46,6 @@ breaking: false
 
 ## 已知问题
 
-- 操作人以积分调整审计（`credits.adjust`）记录的管理员为准，经 MCP 发起的调整是在后台确认的那位管理员。缺审计、认不出操作人的后台发放（例如导入的历史流水）照常计入。
+- 操作人以积分调整审计（`credits.adjust`）记录的管理员为准，经 MCP 发起的调整是在后台确认的那位管理员。缺审计、认不出操作人或来源为空的发放（例如导入的历史流水）照常计入。
 - 只排除个人空间：管理员给自己所在的团队空间发放仍计入。
-- 超过 90 天的历史行不重算，仍含当时的自我发放。
+- 只重算近 90 天；更早的行仍含当时的自我发放，后台和工具都不显示这些行。

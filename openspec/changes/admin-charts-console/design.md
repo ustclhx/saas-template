@@ -42,7 +42,7 @@
 
 ### 2. 历史在汇总任务里分批补齐
 
-`metrics_daily` 另加 `metrics_version smallint not null default 1`，新代码写入的行记为 2。每次汇总在整段重算最近 35 天后，找近 90 天内版本小于 2 或缺行的天，从最早的开始补最多 31 天（35 天窗口内的天每轮都整段重算，31 天上限只约束窗口以前的首次回填），只更新新列、media 两列和版本号（没有行的天按正常汇总补整行，MRR 与付费空间记 0 并在图上不画）。按 bulk-job 声明：每轮上限 31 天、最早优先、单轮时间防护；登记 docs/bulk-jobs.md。补满即停，无需人工操作。
+`metrics_daily` 另加 `metrics_version smallint not null default 1`。写入与补算使用当前版本 `METRICS_VERSION`（收入等新列首次引入时为 2，发出积分不计管理员给自己个人空间的发放后为 3）；收入对比只要求行不低于第 2 版，第 3 版没有改变收入口径。每次汇总在整段重算最近 35 天后，找近 90 天内版本低于当前版本或缺行的天，从最早的开始补最多 31 天（锁表后在同一快照里选出，选中的天一次聚合；35 天窗口内的天每轮都整段重算，31 天上限只约束窗口以前的回填），只更新新列、media 两列和版本号（没有行的天按正常汇总补整行，MRR 与付费空间记 0 并在图上不画）。按 bulk-job 声明：每轮上限 31 天、最早优先、单轮时间防护；登记 docs/bulk-jobs.md。补满即停，无需人工操作。
 
 备选：一次性回填脚本（Gemini 稿）。不选：衍生站跑在 Cloudflare 上，脚本要有人拿生产库连接串手跑，每个站都要做一次。
 
@@ -61,7 +61,7 @@ interface AdminDashboard {
     registrations: Kpi<number>; revenue: MoneyKpi; payingUsers: Kpi<number>
     paidConversion: Kpi<number | null>; creditsConsumed: Kpi<number>
   }                                // Kpi<T> = { value: T; previous: T; delta: number | null; spark: number[] }
-                                   // delta 为 null：上期为 0，或本期 / 上期缺汇总日（收入还要求行已补到新版本）
+                                   // delta 为 null：上期为 0，或本期 / 上期缺汇总日（收入还要求行已补到第 2 版及以后）
                                    // MoneyKpi = { value: Money; previous: Money; delta: Record<币种, number | null>; spark: Record<币种, number[]> }
   series: Array<{ start: string; end: string; registrations: number;
     revenueOneTime: Money; revenueSubscription: Money; refunds: Money;

@@ -34,8 +34,9 @@ const userC = newId()
 const team = newId()
 const spaces = [adminA, adminB, userC, team]
 const sessionId = newId()
-// 计入：A 给管理员 B 的个人空间 30、A 给自己的团队空间 7、C 注册赠送 5、A 个人空间里缺审计的后台发放 11
-const EXPECTED = 30 + 7 + 5 + 11
+// 计入：A 给管理员 B 的个人空间 30、A 给自己的团队空间 7、C 注册赠送 5、A 个人空间里缺审计的后台发放 11、
+// A 个人空间里来源为空的旧调整 99（ref_id 恰与自我发放的审计相同）
+const EXPECTED = 30 + 7 + 5 + 11 + 99
 
 async function adminGrant(workspaceId: string, amount: number, adjustmentId = newId()) {
   const context: AdminActionContext = {
@@ -87,18 +88,21 @@ beforeAll(async () => {
   expect(await adminGrant(adminA, 1_000_000, self)).toEqual({ replayed: true })
   await adminGrant(adminB, 30)
   await adminGrant(team, 7)
-  // 其余发放直接写流水：注册赠送、缺审计的后台发放、负数调整
-  for (const [workspaceId, type, delta, refType] of [
-    [userC, 'grant', 5, 'signup'],
-    [adminA, 'grant', 11, 'admin'],
-    [adminA, 'adjust', -40, 'admin'],
+  // 其余发放直接写流水：注册赠送、缺审计的后台发放、负数调整、来源为空的旧调整（计入），
+  // 以及有审计的正向自我调整（不计）
+  for (const [workspaceId, type, delta, refType, refId] of [
+    [userC, 'grant', 5, 'signup', newId()],
+    [adminA, 'grant', 11, 'admin', newId()],
+    [adminA, 'adjust', -40, 'admin', newId()],
+    [adminA, 'adjust', 99, null, self],
+    [adminA, 'adjust', 500, 'admin', self],
   ] as const)
     await sql`insert into credit_ledger (id,workspace_id,type,delta,ref_type,ref_id)
-      values (${newId()},${workspaceId},${type},${delta},${refType},${newId()})`
-  // 重放没有多写流水：三笔后台发放加三条直接写入
+      values (${newId()},${workspaceId},${type},${delta},${refType},${refId})`
+  // 重放没有多写流水：三笔后台发放加五条直接写入
   expect(
     await db.select().from(creditLedger).where(inArray(creditLedger.workspaceId, spaces)),
-  ).toHaveLength(6)
+  ).toHaveLength(8)
 
   // 挪到固定日期，与共用测试库的其他数据错开
   const migrator = createAdminTestDb('migrator').$client
@@ -175,11 +179,18 @@ describe('积分发出不计管理员给自己个人空间的发放', () => {
     expect(await granted()).toBe(EXPECTED)
   })
 
-  it('旧版本行由补算按新口径重算，只改可重算列', async () => {
+  it('第 2 版旧行由补算按新口径重算，只改可重算列', async () => {
     const sql = db.$client
-    // 模拟滚动部署期间旧版本任务写回的旧口径（后台发放全计）
-    await sql`update metrics_daily set credits_granted=${EXPECTED + 1_000_000}, paid_workspaces=99,
-      metrics_version=${METRICS_VERSION - 1} where day=${DAY}`
+    // 自建滚动部署期间旧版本任务写回的旧口径行（后台发放全计），不依赖前面的用例
+    await sql`delete from metrics_daily where day=${DAY}`
+    const [fixture] = await sql<{ day: string }[]>`
+      insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,mrr_by_currency,
+        credits_consumed,overage_absorbed,overage_by_model,text_completed,text_failed,text_aborted,
+        credits_granted,metrics_version,data_through)
+      values (${DAY},0,0,0,99,'{}'::jsonb,0,0,'{}'::jsonb,0,0,0,${EXPECTED + 1_500_000},${METRICS_VERSION - 1},
+        ${`${DAY}T23:59:59Z`})
+      returning to_char(day,'YYYY-MM-DD') as day`
+    expect(fixture).toEqual({ day: DAY })
     while ((await backfillDailyMetrics(db, DAY)) > 0);
     const [row] = await sql<
       { credits_granted: string; paid_workspaces: number; metrics_version: number }[]
