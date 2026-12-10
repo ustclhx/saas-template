@@ -2,9 +2,9 @@
 
 前提：模板 0.18.0 已发布（含 #708，指标版本 3）后再开始实施。
 
-## 1. 标记字段、登记表与共用判定
+## 1. 标记字段与共用判定
 
-- [ ] 1.1 `packages/db/src/schema/auth.ts` 加 `testAccount`（`test_account boolean not null default false`）；`packages/db/src/schema/metrics.ts` 加 `metricsRecomputeRequest` 表；手写迁移：`lock_timeout`、加列、建表、触发器函数与 `after update of test_account, role` 行级触发器（只在「是否计入」变化时插入，`from_day` 取注册日与其所有空间最早创建日的较早者）、按内置示例域名补标已有账号、插入一行近 90 天登记。验证：集成测试改角色、改标记、改其他列分别检查登记行；迁移在空库与已有数据的库上各跑一次
+- [ ] 1.1 `packages/db/src/schema/auth.ts` 加 `testAccount`（`test_account boolean not null default false`），`metrics_daily` 加 `populationDigest`（`population_digest text`）；迁移 `lock_timeout`、加两列、按内置示例域名补标已有账号。验证：迁移在测试库上执行通过，补标语句只命中内置示例域名
 - [ ] 1.2 `packages/db/src/metrics.ts` 导出 `metricsExcludedUsers(sql)`、`countedUser(userTable)`、`isCountedUser({ role, testAccount })` 与代表所有者、付款人片段；`netPayers` 只返回计入的付款人。验证：单元测试三种判定对同一组账号（普通、标记、管理员、逗号角色列表、已注销）结果一致；`countPayingUsers` 集成测试含测试付款人
 - [ ] 1.3 `packages/config` 加 `admin.testEmailDomains`（默认 `[]`，域名格式校验）与内置示例域名规则（不含 `.invalid`）；`template.config.ts` 与配置文档同步。验证：单元测试子域命中、大小写、`deleted+x@invalid` 不命中、本地部分含 test 不命中
 - [ ] 1.4 `packages/auth`：`user.additionalFields` 声明 `testAccount`（`input: false`、`returned: false`）；`user.create.before` 按 1.3 的规则设置标记（后台代建同样生效）。验证：集成测试注册示例邮箱被标记；请求体带 `testAccount: true` 不生效；`/update-user` 改不了；`get-session` 响应、Cookie 缓存、KV 会话缓存都没有这个键；删号后标记保留
@@ -13,8 +13,8 @@
 
 - [ ] 2.1 `METRICS_VERSION` 升到 4；每日汇总全部查询（注册、用户总数、空间数、快照、积分消耗、每日赠送、超额、文字、媒体、收入、退款、付款人数、发出积分、漏斗、留存）按 design 决策 2 的表加归属过滤；删掉 #708 的自我发放审计判定与注释。验证：`apps/jobs/test/metrics-daily*.test.ts` 加混合用例（测试账号的团队有真实成员、真实团队有测试成员、多个所有者、管理员给自己与给他人发积分、已注销标记账号），原自我发放用例改为由管理员规则覆盖仍通过
 - [ ] 2.2 可重算列扩到除 `mrr_by_currency`、`paid_workspaces`、`data_through`、`computed_at` 外的全部列（整段重算、补算、补缺行三条路径一致）。验证：测试旧日期的注册数、用户总数、积分消耗在重算后更新，快照列不变
-- [ ] 2.3 每轮在近 35 天整段重算的同一事务里读登记、把区间扩到最早登记日（最多 90 天）、按读到的 ID 删除登记。验证：测试一晚多次标记取最早日；中途抛错后登记仍在、下一轮重算；运行中插入的新登记不被删；旧版本写回版本 3 的行下一轮被改回
-- [ ] 2.4 `apps/jobs/src/bulk-job-registry.ts` 的 metrics-daily 说明写明每轮最多重算 90 天、消费本轮读到的登记、补算仍每轮 31 天。验证：`bulk-jobs.guard.unit.test.ts` 通过
+- [ ] 2.3 每天的期望摘要（当天结束前注册、当前不计入的账号 ID 排序后取 md5）与指标同一快照计算并写入 `population_digest`；补算候选改为「版本低于 4 或摘要不同」，仍最早优先、每轮 31 天。验证：测试标记旧账号后当晚改 35 天、次轮补完；直接 SQL 改角色同样触发；新示例账号注册不让注册日以前的行过期；中途抛错后下一轮仍重算；旧版本写回的行下一轮被改回
+- [ ] 2.4 `apps/jobs/src/bulk-job-registry.ts` 的 metrics-daily 说明补上补算对象含「不计入名单变化的天」，上限仍每轮 31 天。验证：`bulk-jobs.guard.unit.test.ts` 通过
 - [ ] 2.5 用 10 万用户、200 万流水夹具测 90 天整段重算耗时并记入证据库；超过 1 秒再加部分索引。验证：耗时记录链接写进 PR 说明
 
 ## 3. 后台读取与页面
