@@ -252,7 +252,11 @@ test('数据不全时较上期与漏斗为「—」；只有退款时收入图�
   const days = seedDays().slice(-14)
   const currencies = ['AUD', 'CAD', 'CHF', 'EUR', 'GBP', 'JPY', 'SEK', 'USD']
   const sql = fixtureDb()
+  // 首个用户注册以前缺的汇总按 0 算；全新的测试库里用户都是今天注册的，
+  // 先放一个更早注册的用户，漏掉的那天才算数据不全
+  const early = randomUUID()
   try {
+    await sql`insert into "user" (id,name,email,created_at) values (${early},'Dashboard e2e',${`${early}@example.com`},${`${seedDays()[0]?.day}T00:00:00Z`})`
     await sql`delete from metrics_daily where day >= ${seedDays()[0]?.day ?? ''}`
     for (const [index, seed] of days.entries()) {
       // 上期漏一天汇总；本期有一天漏斗未刷新
@@ -294,6 +298,7 @@ test('数据不全时较上期与漏斗为「—」；只有退款时收入图�
     await expect(revenue.getByRole('status')).toContainText('−$20')
   } finally {
     await sql`delete from metrics_daily where day >= ${seedDays()[0]?.day ?? ''}`
+    await sql`delete from "user" where id=${early}`
     await sql.end()
   }
 })
