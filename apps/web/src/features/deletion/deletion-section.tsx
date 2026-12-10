@@ -1,14 +1,20 @@
+import { ACCOUNT_SWITCHED } from '@saas/auth/account-user'
 import { Button } from '@saas/ui'
 import { useEffect, useState } from 'react'
+import { m } from '../../paraglide/messages.js'
 import { signOut as signOutClient } from '../auth/auth-client.ts'
 import { forgetSignedIn } from '../i18n/home-locale.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import { removeAccount, removeWorkspace } from './deletion.functions.ts'
 
 export function DeletionSection({
+  accountUserId,
   workspace,
   supportEmail,
   refundReminder,
 }: {
+  /** 页面加载时的用户：另一标签页换了账号时服务端拒绝删除（@saas/auth/account-user） */
+  accountUserId: string
   workspace?: { id: string; name: string }
   supportEmail: string
   refundReminder?: { eligibleCount: number; pendingCount: number; billingHref: string }
@@ -18,6 +24,7 @@ export function DeletionSection({
   const [confirmation, setConfirmation] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const pageLocale = usePageLocale()
   const [completed, setCompleted] = useState(false)
   const [blocked, setBlocked] = useState<{ id: string; name: string; slug: string }[]>([])
   const label = workspace ? workspace.name : 'DELETE'
@@ -26,8 +33,8 @@ export function DeletionSection({
     setError('')
     try {
       const result = workspace
-        ? await removeWorkspace({ data: { workspaceId: workspace.id } })
-        : await removeAccount()
+        ? await removeWorkspace({ data: { accountUserId, workspaceId: workspace.id } })
+        : await removeAccount({ data: { accountUserId } })
       if (result.ok) {
         // 账号已删除：清除客户端登录信号与首页语言标记
         if (!workspace) forgetSignedIn()
@@ -36,13 +43,15 @@ export function DeletionSection({
       }
       setCompleted(result.deletionCompleted)
       setError(
-        result.deletionCompleted
-          ? 'Deletion completed. Access has been removed; cached credentials are awaiting automatic cleanup.'
-          : result.message,
+        result.code === ACCOUNT_SWITCHED
+          ? m.account_errors_account_switched({}, { locale: pageLocale })
+          : result.deletionCompleted
+            ? m.account_deletion_completed()
+            : result.message,
       )
       setBlocked(result.workspaces)
     } catch {
-      setError('Deletion could not be completed. Please try again.')
+      setError(m.account_deletion_failed())
     } finally {
       setBusy(false)
     }
@@ -54,35 +63,30 @@ export function DeletionSection({
       if (result.error) throw new Error(result.error.message)
       window.location.assign('/login?redirect=%2Faccount')
     } catch {
-      setError('Could not sign out. Please try again before signing in.')
+      setError(m.account_deletion_sign_out_failed())
       setBusy(false)
     }
   }
   return (
     <section className="grid gap-3 rounded-lg border border-destructive p-6">
       <h2 className="font-semibold text-title">
-        {workspace ? 'Delete team workspace' : 'Delete account'}
+        {workspace ? m.account_deletion_heading_workspace() : m.account_deletion_heading_account()}
       </h2>
+      <p>{workspace ? m.account_deletion_intro_workspace() : m.account_deletion_intro_account()}</p>
       <p>
-        {workspace
-          ? 'All members will lose access immediately. Workspace content is retained for 30 days before cleanup.'
-          : 'Your personal workspace will be deleted and your identity and sign-in credentials removed. Sign out and sign in again within ten minutes before deleting.'}
-      </p>
-      <p>
-        Deletion cancels subscriptions immediately without issuing a refund. Review refundable
-        payments before deleting; pending requests remain reviewable using their saved contact
-        email.
+        {m.account_deletion_refund_policy()} {m.account_deletion_support_prompt()}{' '}
         <a className="underline" href={`mailto:${supportEmail}`}>
-          contact support
-        </a>{' '}
-        before deleting if you need help with a payment.
+          {m.account_deletion_support_link()}
+        </a>
       </p>
       {refundReminder && (
         <p>
-          {refundReminder.eligibleCount} payments in the refund window;{' '}
-          {refundReminder.pendingCount} pending requests.{' '}
+          {m.account_deletion_refund_summary({
+            eligible: refundReminder.eligibleCount,
+            pending: refundReminder.pendingCount,
+          })}{' '}
           <a className="underline" href={refundReminder.billingHref}>
-            Review billing and refund requests
+            {m.account_deletion_refund_link()}
           </a>
         </p>
       )}
@@ -93,11 +97,11 @@ export function DeletionSection({
           disabled={!hydrated || busy || completed}
           onClick={signInAgain}
         >
-          Sign out and sign in again
+          {m.account_deletion_reauth()}
         </button>
       )}
       <label className="grid gap-2">
-        Type {label} to confirm
+        {m.account_deletion_confirm_label({ label })}
         <input
           className="rounded border p-2"
           value={confirmation}
@@ -109,7 +113,7 @@ export function DeletionSection({
       {error && <p role="alert">{error}</p>}
       {completed && (
         <a className="underline" href={workspace ? '/app' : '/login'}>
-          Continue
+          {m.account_deletion_continue()}
         </a>
       )}
       {blocked.length > 0 && (
@@ -119,7 +123,7 @@ export function DeletionSection({
               <a className="underline" href={`/app/${item.slug}`}>
                 {item.name}
               </a>
-              : transfer ownership or delete this team first.
+              {m.account_deletion_blocked_suffix()}
             </li>
           ))}
         </ul>
@@ -130,7 +134,11 @@ export function DeletionSection({
         disabled={!hydrated || busy || completed || confirmation !== label}
         onClick={() => void submit()}
       >
-        {busy ? 'Deleting…' : workspace ? 'Delete workspace' : 'Delete account'}
+        {busy
+          ? m.account_deletion_deleting()
+          : workspace
+            ? m.account_deletion_submit_workspace()
+            : m.account_deletion_submit_account()}
       </Button>
     </section>
   )

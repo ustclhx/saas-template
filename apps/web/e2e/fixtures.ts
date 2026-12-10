@@ -239,6 +239,51 @@ async function submitAuth(
   return { response, remaining: Math.max(budget - (Date.now() - started), 1) }
 }
 
+/**
+ * 经应用区右上角 / 侧边栏底部的账户菜单退出登录（两种布局共用 account-menu.tsx），按页面真实点击。
+ * 核对：退出接口成功、进入登录页、会话 Cookie 与会话缓存 Cookie（含分片）都被清掉；
+ * 再把退出前的完整 Cookie（会话令牌 + 签名会话缓存）原样放回：应用页面回到登录页，改资料接口返回 401。
+ * 只读的 get-session 在签名缓存有效期（5 分钟）内仍可能返回旧用户，这是 Better Auth Cookie 缓存的边界，
+ * 不在这里断言（docs/04-auth-and-tenancy.md「吊销不是即时的」）。
+ * 曾经顶部布局没有退出入口，而测试用接口代替点击，前台无法退出没被发现。
+ */
+export async function signOutFromAccountMenu(page: Page, name: string) {
+  await hydrated(page)
+  const context = page.context()
+  const sessionCookie = /session_(token|data)(\.\d+)?$/
+  const before = (await context.cookies()).filter((cookie) => sessionCookie.test(cookie.name))
+  if (!before.some((cookie) => cookie.name.endsWith('session_token')))
+    throw new Error('退出前没有会话 Cookie')
+  await page
+    .getByRole('button', {
+      name: message('app_shell_account_menu').replace('{name}', name),
+      exact: true,
+    })
+    .click()
+  const response = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === '/api/auth/sign-out',
+  )
+  await page.getByRole('menuitem', { name: message('app_shell_sign_out'), exact: true }).click()
+  expect((await response).ok()).toBe(true)
+  await expect(page).toHaveURL(/\/login(?:\?|$)/)
+  const left = (await context.cookies()).filter((cookie) => sessionCookie.test(cookie.name))
+  expect(left.map((cookie) => cookie.name)).toEqual([])
+  await context.addCookies(before)
+  try {
+    // 先测写入：应用页面的跳转响应可能顺带清掉放回的 Cookie
+    const write = await page.request.post('/api/auth/update-user', {
+      headers: { origin: new URL(page.url()).origin },
+      data: { name: 'Stale cookie write' },
+    })
+    expect(write.status()).toBe(401)
+    await context.addCookies(before)
+    await page.goto('/app')
+    await expect(page).toHaveURL(/\/login(?:\?|$)/)
+  } finally {
+    for (const cookie of before) await context.clearCookies({ name: cookie.name })
+  }
+}
+
 export async function register(page: Page, email: string, name = 'Workspace Owner') {
   await page.goto('/register')
   const form = page.getByRole('form', { name: 'Create an account' })

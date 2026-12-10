@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LanguageMenu } from '../src/components/language-menu.tsx'
@@ -107,5 +107,21 @@ describe('LanguageMenu', () => {
     expect(links.map((link) => link.getAttribute('aria-current'))).toEqual(['page', null])
     fireEvent.click(links[1] as HTMLElement)
     expect(onItemClick).toHaveBeenCalledWith(items[1], expect.anything())
+  })
+
+  it('回调拦下跳转（preventDefault）后菜单也收起，不盖住触发器旁的提示', async () => {
+    render(
+      <LanguageMenu
+        label="Test menu"
+        items={items}
+        onItemClick={(_item, event) => event.preventDefault()}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: 'Test menu' })
+    act(() => trigger.focus())
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    await screen.findByRole('menu')
+    fireEvent.click(screen.getAllByRole('menuitem')[1] as HTMLElement)
+    await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'))
   })
 })

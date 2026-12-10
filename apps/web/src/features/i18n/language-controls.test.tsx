@@ -30,6 +30,7 @@ vi.mock('../../server/template-config.ts', async (original) => {
   }
 })
 
+import { usePageAccount } from '../auth/page-account.ts'
 import { HOME_LOCALE_KEY, markSignedIn } from './home-locale.ts'
 import { LanguageAssist, PROMPT_DISMISSED_KEY, promptTarget } from './language-assist.tsx'
 import { LanguageControls } from './language-controls.tsx'
@@ -272,7 +273,7 @@ describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）',
     link.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
     await settle()
-    expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: target })
+    expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: { locale: target } })
     expect(localStorage.getItem(HOME_LOCALE_KEY)).toBe(target)
     expect(assign).toHaveBeenCalledWith(`${prefix}/pricing`)
   })
@@ -290,7 +291,152 @@ describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）',
     expect(items).toHaveLength(locales.length)
     fireEvent.click(items.find((item) => item.getAttribute('hreflang') === target) as HTMLElement)
     await settle()
-    expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: target })
+    expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: { locale: target } })
     expect(assign).toHaveBeenCalledWith('http://localhost/app/personal?tab=x')
+  })
+
+  function stubAssign() {
+    const assign = vi.fn()
+    vi.spyOn(window, 'location', 'get').mockReturnValue({
+      ...window.location,
+      assign,
+    } as unknown as Location)
+    return assign
+  }
+
+  async function pickTarget() {
+    const trigger = screen.getByRole('button', { name: m.i18n_language() })
+    act(() => trigger.focus())
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    await screen.findByRole('menu')
+    const items = screen.getAllByRole('menuitem')
+    fireEvent.click(items.find((item) => item.getAttribute('hreflang') === target) as HTMLElement)
+    await settle()
+  }
+
+  it.each([
+    ['ACCOUNT_SWITCHED', () => m.account_errors_account_switched()],
+    ['SESSION_REQUIRED', () => m.account_errors_session_required()],
+    ['USER_BANNED', () => m.account_errors_user_banned()],
+  ])(
+    '帐户页 / 应用区：带上本页加载的账号；服务端拒绝（%s）时提示且保持原语言',
+    async (code, text) => {
+      route.pathname = '/account'
+      route.links = []
+      const assign = stubAssign()
+      markSignedIn()
+      api.saveLanguagePreference.mockResolvedValue({ ok: false, code })
+      const cookieBefore = document.cookie
+      function AccountPage() {
+        usePageAccount('user-a')
+        return <LanguageControls placement="bare" />
+      }
+      render(<AccountPage />)
+      await pickTarget()
+      expect(api.saveLanguagePreference).toHaveBeenCalledWith({
+        data: { locale: target, accountUserId: 'user-a' },
+      })
+      expect(await screen.findByText(text())).toBeTruthy()
+      expect(assign).not.toHaveBeenCalled()
+      expect(document.cookie).toBe(cookieBefore)
+      expect(localStorage.getItem(HOME_LOCALE_KEY)).toBeNull()
+    },
+  )
+
+  it('浮动菜单的失败提示可以关掉，关掉后不再盖住下面的内容', async () => {
+    route.pathname = '/account'
+    route.links = []
+    stubAssign()
+    markSignedIn()
+    api.saveLanguagePreference.mockResolvedValue({ ok: false, code: 'ACCOUNT_SWITCHED' })
+    function AccountPage() {
+      usePageAccount('user-a')
+      return <LanguageControls />
+    }
+    render(<AccountPage />)
+    await pickTarget()
+    expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: m.i18n_error_dismiss() }))
+    expect(screen.queryByText(m.account_errors_account_switched())).toBeNull()
+  })
+
+  it('另一标签页把共用语言 Cookie 改成别的语言后，旧页的换号提示和关闭按钮仍是本页语言', async () => {
+    route.pathname = '/account'
+    route.links = []
+    stubAssign()
+    markSignedIn()
+    // 页面按 baseLocale 渲染之后，另一标签页换成语言为 target 的账号，共用 Cookie 随之改变；
+    // 旧页这次保存收到 409 时，getLocale() 已经返回 target
+    api.saveLanguagePreference.mockImplementation(async () => {
+      overwriteGetLocale(() => target)
+      return { ok: false, code: 'ACCOUNT_SWITCHED' }
+    })
+    function AccountPage() {
+      usePageAccount('user-a')
+      return <LanguageControls />
+    }
+    render(<AccountPage />)
+    await pickTarget()
+    const page = { locale: baseLocale as Locale }
+    expect(await screen.findByText(m.account_errors_account_switched({}, page))).toBeTruthy()
+    expect(screen.getByRole('button', { name: m.i18n_error_dismiss({}, page) })).toBeTruthy()
+  })
+
+  it('站内导航到另一种语言的页面后，提示按新页面的语言显示，之后不再随共用 Cookie 变', async () => {
+    const page = baseLocale as Locale
+    stubAssign()
+    markSignedIn()
+    function Root() {
+      usePageAccount('user-a')
+      return <LanguageControls />
+    }
+    // 先在语言为 target 的公开页挂载，再站内导航到 baseLocale 的帐户页：控件在根布局里，不卸载
+    route.pathname = '/pricing'
+    overwriteGetLocale(() => target)
+    const view = render(<Root />)
+    route.pathname = '/account'
+    route.links = []
+    overwriteGetLocale(() => page)
+    view.rerender(<Root />)
+    api.saveLanguagePreference.mockImplementation(async () => {
+      overwriteGetLocale(() => target)
+      return { ok: false, code: 'ACCOUNT_SWITCHED' }
+    })
+    await pickTarget()
+    expect(
+      await screen.findByText(m.account_errors_account_switched({}, { locale: page })),
+    ).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: m.i18n_error_dismiss({}, { locale: page }) }),
+    ).toBeTruthy()
+  })
+
+  it('外层布局与子页同账号登记：子页卸载后仍带外层布局登记的账号', async () => {
+    route.pathname = '/app/acme/custom'
+    route.links = []
+    stubAssign()
+    markSignedIn()
+    api.saveLanguagePreference.mockResolvedValue({ ok: false, code: 'ACCOUNT_SWITCHED' })
+    function Child() {
+      usePageAccount('user-a')
+      return null
+    }
+    function Layout({ child }: { child: boolean }) {
+      usePageAccount('user-a')
+      return (
+        <>
+          {child && <Child />}
+          <LanguageControls placement="bare" />
+        </>
+      )
+    }
+    const view = render(<Layout child />)
+    // 切到同空间的其他子页：子页卸载，外层布局仍挂载
+    view.rerender(<Layout child={false} />)
+    await pickTarget()
+    expect(api.saveLanguagePreference).toHaveBeenCalledWith({
+      data: { locale: target, accountUserId: 'user-a' },
+    })
+    expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
   })
 })

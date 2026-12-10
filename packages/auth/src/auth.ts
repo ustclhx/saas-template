@@ -18,6 +18,7 @@ import {
 } from 'better-auth/plugins'
 import { eq } from 'drizzle-orm'
 import { accountSettings, userSettingsFields } from './account-settings.ts'
+import { accountUserGuard } from './account-user-guard.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
 import type { CleanupWorkspaceShareCards } from './ai-content-cleanup.ts'
 import { type DeletionStep, deletionPlugin } from './deletion.ts'
@@ -29,6 +30,7 @@ import { passwordHasher } from './password.ts'
 import { personalWorkspaceHooks } from './personal-workspace.ts'
 import { authProtection } from './protection.ts'
 import { sessionStorageOptions } from './session.ts'
+import { signOutGuard } from './sign-out-guard.ts'
 import { type ResolveMaxSeats, teamWorkspaces } from './team-workspaces.ts'
 import { verificationReservation } from './verification-reservation.ts'
 import { workspaceLifecyclePlugin } from './workspace-lifecycle.ts'
@@ -224,6 +226,10 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       }),
       // 敏感接口按数据库实时校验会话与封禁（fresh-session.ts）
       freshSessionGuard(db),
+      // 退出登录一定删掉数据库会话，删不掉返回失败（sign-out-guard.ts）
+      signOutGuard(db),
+      // 旧标签页换号后不把修改写进新账号（account-user-guard.ts）
+      accountUserGuard(db),
       // 记住上次登录方式（只存方式名，不存邮箱），登录页据此标出「上次使用」并默认选中
       lastLoginMethod({ maxAge: config.auth.sessionDays * 24 * 60 * 60 }),
       deletionPlugin(

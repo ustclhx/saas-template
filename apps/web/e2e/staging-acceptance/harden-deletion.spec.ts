@@ -7,7 +7,7 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { loadEnv } from 'vite'
 import templateConfig from '../../../../template.config.ts'
-import { fixtureDb } from '../fixtures.ts'
+import { fixtureDb, message } from '../fixtures.ts'
 import { chooseOption } from '../select.ts'
 import { stubTurnstile } from '../turnstile.ts'
 import { ensureAcceptanceCredits, HUMAN_LOGIN_TIMEOUT } from './accounts.ts'
@@ -388,9 +388,14 @@ function nextCleanup(after: Date) {
 async function confirmAccountDeletion(page: Page) {
   await page.goto('/account')
   await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {})
-  const button = page.getByRole('button', { name: 'Delete account', exact: true })
+  const button = page.getByRole('button', {
+    name: message('account_deletion_submit_account'),
+    exact: true,
+  })
   await expect(button).toBeDisabled()
-  await page.getByLabel('Type DELETE to confirm').fill('DELETE')
+  await page
+    .getByLabel(message('account_deletion_confirm_label').replace('{label}', 'DELETE'))
+    .fill('DELETE')
   await expect(button).toBeEnabled()
   await button.click()
   await expect(page).toHaveURL(/\/login$/)

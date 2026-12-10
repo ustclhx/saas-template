@@ -2,9 +2,7 @@ import {
   Button,
   cn,
   DropdownContent,
-  DropdownLabel,
   DropdownMenu,
-  DropdownSeparator,
   DropdownTrigger,
   MenuItem,
   Sidebar,
@@ -21,18 +19,18 @@ import {
   SidebarTrigger,
   Tooltip,
 } from '@saas/ui'
-import { ChevronsUpDown, LogOut, Menu, Sparkles, User, X, Zap } from '@saas/ui/icons'
+import { ChevronsUpDown, Menu, Sparkles, X, Zap } from '@saas/ui/icons'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { type ReactNode, useMemo, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
-import { signOut as signOutClient } from '../auth/auth-client.ts'
 import { DailyCreditsNotice } from '../credits/daily-notice.tsx'
 import { LanguageControls } from '../i18n/language-controls.tsx'
 import { NotificationBell } from '../notifications/bell.tsx'
 import { ThemeToggle } from '../theme/theme-toggle.tsx'
 import { activateWorkspace } from '../workspace/client.ts'
 import type { WorkspacePage } from '../workspace/components.tsx'
+import { AccountMenu, initial } from './account-menu.tsx'
 import { AppShellBarContext } from './bar.tsx'
 import type { AppNavGroup, AppNavGroupId, AppNavItem } from './nav.ts'
 import { activeAppNavId, resolveAppNav } from './registry.ts'
@@ -49,11 +47,6 @@ const GROUP_LABELS: Record<AppNavGroupId, () => string> = {
   tools: m.app_shell_group_tools,
   content: m.app_shell_group_content,
   settings: m.app_shell_group_settings,
-}
-
-/** 名称首字（头像占位） */
-function initial(name: string) {
-  return Array.from(name.trim())[0]?.toUpperCase() ?? '?'
 }
 
 export function SidebarLayout({
@@ -405,63 +398,25 @@ function UpgradeEntry({ slug }: { slug: string }) {
 }
 
 function AccountEntry({ user }: { user: WorkspacePage['user'] }) {
-  const [error, setError] = useState('')
-  const displayName = user.name || user.email
-  async function signOut() {
-    setError('')
-    try {
-      const result = await signOutClient()
-      if (result.error) throw new Error(result.error.message)
-      window.location.assign('/login')
-    } catch {
-      setError(m.app_shell_sign_out_failed())
-    }
-  }
   return (
-    <>
-      <DropdownMenu>
-        <DropdownTrigger
-          render={
-            <button
-              type="button"
-              aria-label={m.app_shell_account_menu({ name: displayName })}
-              className={ENTRY_BUTTON}
-            >
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-active font-semibold text-caption">
-                {initial(displayName)}
-              </span>
-              <span
-                className="flex min-w-0 flex-1 flex-col text-left in-data-[collapsible=icon]:hidden"
-                data-testid="current-user"
-              >
-                <span className="truncate font-medium">{displayName}</span>
-                <span className="truncate text-caption text-muted-foreground">{user.email}</span>
-              </span>
-            </button>
-          }
-        />
-        <DropdownContent side="top" align="start">
-          <DropdownLabel>{user.email}</DropdownLabel>
-          <MenuItem
-            index={0}
-            icon={User}
-            label={m.app_shell_account_settings()}
-            render={<Link to="/account" />}
-          />
-          <DropdownSeparator />
-          <MenuItem
-            index={1}
-            icon={LogOut}
-            label={m.app_shell_sign_out()}
-            onSelect={() => void signOut()}
-          />
-        </DropdownContent>
-      </DropdownMenu>
-      {error ? (
-        <p role="alert" className="text-caption text-destructive">
-          {error}
-        </p>
-      ) : null}
-    </>
+    <AccountMenu
+      user={user}
+      side="top"
+      align="start"
+      renderTrigger={({ label, displayName, initial: letter }) => (
+        <button type="button" aria-label={label} className={ENTRY_BUTTON}>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-active font-semibold text-caption">
+            {letter}
+          </span>
+          <span
+            className="flex min-w-0 flex-1 flex-col text-left in-data-[collapsible=icon]:hidden"
+            data-testid="current-user"
+          >
+            <span className="truncate font-medium">{displayName}</span>
+            <span className="truncate text-caption text-muted-foreground">{user.email}</span>
+          </span>
+        </button>
+      )}
+    />
   )
 }
