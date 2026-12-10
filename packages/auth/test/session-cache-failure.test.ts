@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers'
 import { createDb } from '@saas/db'
 import type { KeyValueStore } from '@saas/platform'
 import { createCloudflareKv } from '@saas/platform/cloudflare'
+import { and, sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { requireFreshSession } from '../src/fresh-session.ts'
 import { kvSecondaryStorage } from '../src/session.ts'
@@ -72,13 +73,21 @@ async function signIn(email: string) {
 }
 const dbRows = async (token: string) =>
   (await app().db.$client`select id from session where token=${token}`).length
-/** 数据库会话已删后，旧令牌在应用页面（数据库守卫）和登录库接口（经 KV 副本）都被拒绝 */
+/**
+ * 数据库会话已删后：用退出前的完整 Cookie（会话令牌 + 签名会话缓存）访问应用页面（数据库守卫）与改资料接口，
+ * 都立即被拒；不带签名缓存时登录库的 get-session（经 KV 副本）也返回空。
+ * 带着签名缓存的 get-session 在缓存有效期内仍可能返回旧用户，是 Better Auth Cookie 缓存的边界
+ * （dist/api/routes/session.mjs 在查库前按签名缓存返回），见 docs/04-auth-and-tenancy.md「吊销不是即时的」。
+ */
 async function expectRevoked(token: string, cookie: string) {
+  expect(cookie).toMatch(/session_data=/)
   expect(await dbRows(token)).toBe(0)
   const a = app()
   await expect(
     requireFreshSession({ auth: a.auth, db: a.db, headers: new Headers({ cookie }) }),
   ).rejects.toMatchObject({ code: 'SESSION_REQUIRED' })
+  const write = await a.post('/update-user', { name: 'Stale cookie write' }, { cookie })
+  expect(write.status).toBe(401)
   const response = await a.get('/get-session', { cookie: withoutCookieCache(cookie) })
   expect(response.status).toBe(200)
   expect(await response.text()).toBe('null')
@@ -124,32 +133,73 @@ describe('缓存故障时撤销会话：数据库会话照常删除', () => {
     await expectRevoked(user.token, user.cookie)
   })
 
-  it('退出登录（删数据库会话也失败）：返回失败且不清 Cookie，会话仍有效，恢复后再退出成功', async () => {
+  it('退出登录（数据库删除失败）：返回失败且不清 Cookie，会话仍有效，恢复后再退出成功', async () => {
     logged()
     const user = await signUp('signout-db-down')
     const real = createDb(env.HYPERDRIVE)
-    // 只让删除失败：Better Auth 的删除与兜底删除都走 db.delete
+    let deletes = 0
     const failingDelete = new Proxy(real, {
       get: (target, key, receiver) =>
         key === 'delete'
           ? () => {
+              deletes++
               throw new Error('db down')
             }
           : Reflect.get(target, key, receiver),
     })
-    const failed = await setup({
-      cache: broken({ del: () => false }),
-      rateLimiter: limiter,
-      config,
-      db: failingDelete,
-    }).post('/sign-out', {}, { cookie: user.cookie })
+    const failed = await setup({ rateLimiter: limiter, config, db: failingDelete }).post(
+      '/sign-out',
+      {},
+      { cookie: user.cookie },
+    )
     expect(failed.status).toBe(500)
     expect(((await failed.json()) as { code?: string }).code).toBe('SIGN_OUT_FAILED')
     expect(failed.headers.getSetCookie()).toEqual([])
+    // 退出只做一次权威删除，失败即返回，不进入 Better Auth 自带的处理
+    expect(deletes).toBe(1)
     expect(await dbRows(user.token)).toBe(1)
     const retried = await app().post('/sign-out', {}, { cookie: user.cookie })
     expect(retried.status).toBe(200)
     await expectRevoked(user.token, user.cookie)
+  })
+
+  it('退出登录（真实查询失败）：日志只有固定错误类型与数据库错误码，不含会话令牌与 SQL', async () => {
+    const lines: string[] = []
+    for (const method of ['error', 'warn', 'log', 'info'] as const)
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        lines.push(
+          args
+            .map((arg) => (arg instanceof Error ? `${arg.message}\n${arg.stack}` : String(arg)))
+            .join(' '),
+        )
+      })
+    const user = await signUp('signout-db-query')
+    const real = createDb(env.HYPERDRIVE)
+    // 让删除语句在 Postgres 里真实失败（除零，SQLSTATE 22012），Drizzle 异常的 message 带 SQL 与令牌参数
+    const failingQuery = new Proxy(real, {
+      get: (target, key, receiver) =>
+        key === 'delete'
+          ? (table: Parameters<typeof real.delete>[0]) => {
+              const query = target.delete(table)
+              return {
+                where: (condition: Parameters<typeof query.where>[0]) =>
+                  query.where(and(condition, sql`1 / 0 = 1`)),
+              }
+            }
+          : Reflect.get(target, key, receiver),
+    }) as typeof real
+    const failed = await setup({ rateLimiter: limiter, config, db: failingQuery }).post(
+      '/sign-out',
+      {},
+      { cookie: user.cookie },
+    )
+    expect(failed.status).toBe(500)
+    const output = lines.join('\n')
+    expect(output).toContain('auth.sign_out_session_delete_failed')
+    expect(output).toContain('22012')
+    expect(output).not.toContain(user.token)
+    expect(output).not.toMatch(/delete from/i)
+    expect(await dbRows(user.token)).toBe(1)
   })
 
   it('退出登录（只有设备列表删不掉）：数据库会话已删', async () => {

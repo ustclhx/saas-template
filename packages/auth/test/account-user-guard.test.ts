@@ -67,4 +67,40 @@ describe('帐户页写入核对页面加载时的用户', () => {
       (await setup().post('/sign-in/email', { email: b.email, password: PASSWORD })).status,
     ).toBe(200)
   })
+
+  it('带账号标记的请求必须通过实时核对：没有会话 401、数据库会话已删（签名缓存仍在）401、封禁 403', async () => {
+    const s = setup()
+    const a = await signUp(s, 'live')
+
+    const anonymous = await s.post(
+      '/send-verification-email',
+      { email: a.email, callbackURL: '/account' },
+      { [ACCOUNT_USER_HEADER]: a.id },
+    )
+    expect(anonymous.status).toBe(401)
+    expect(((await anonymous.json()) as { code: string }).code).toBe('SESSION_REQUIRED')
+
+    expect(a.cookie).toMatch(/session_data=/)
+    await s.db.$client`delete from session where user_id = ${a.id}`
+    const revoked = await s.post(
+      '/update-user',
+      { name: 'Revoked write' },
+      { cookie: a.cookie, [ACCOUNT_USER_HEADER]: a.id },
+    )
+    expect(revoked.status).toBe(401)
+    // 不带标记的改资料同样按数据库实时判断（fresh-session.ts 的敏感接口）
+    const plain = await s.post('/update-user', { name: 'Revoked write' }, { cookie: a.cookie })
+    expect(plain.status).toBe(401)
+    expect((await userRow(s, a.id))?.name).toBe(a.name)
+
+    const b = await signUp(s, 'banned')
+    await s.db.$client`update "user" set banned = true where id = ${b.id}`
+    const banned = await s.post(
+      '/update-user',
+      { name: 'Banned write' },
+      { cookie: b.cookie, [ACCOUNT_USER_HEADER]: b.id },
+    )
+    expect(banned.status).toBe(403)
+    expect(((await banned.json()) as { code: string }).code).toBe('USER_BANNED')
+  })
 })

@@ -35,9 +35,10 @@
   - Better Auth 1.7.7 的 OTP / 魔法链接单次消费预留使用非 UUID 主键，不能直接写入本项目的 UUID 列。`verificationReservation` 在请求执行前替换内部预留方法：按原始 identifier 获取事务锁，未过期预留只允许一个请求成功，新行用 UUIDv7；过期预留可重新使用。真实未验证邮箱的 OTP / 魔法链接登录保留 Better Auth 的凭据清理行为，不通过预先设置已验证来绕过。
   - 业务 TTL 向上取整为至少 1 秒；CF adapter 按 KV 约束提升至至少 60 秒，Node Valkey 保留秒级 TTL。两端共用 `auth:` 键前缀，Node 环境/用途命名空间由 cache adapter 隔离。
   - Better Auth 自带的 rateLimit 改用 isolate 内存，不存 KV：每个请求写同一个键会触发 KV「同一键每秒最多写 1 次」的限制，且计数最终一致。认证入口的限流以 `RL_AUTH` 为准（见下文）。
-- **旧标签页换号**（`packages/auth/src/account-user.ts`）：帐户页的写入（资料、语言与时区、发验证邮件、改密码、两步验证、领取注册积分、删号）和删除团队空间带上页面加载时的用户 id。Better Auth 接口经请求头 `x-saas-account-user`（前端 `accountAuthClient(user.id)`，`account-user-guard.ts` 按数据库会话核对），server function 经入参 `accountUserId`（`assertAccountUser`）；与当前会话用户不一致时返回 409 `ACCOUNT_SWITCHED`，页面提示刷新。帐户页组件不得引入 `authClient`（`account-writes.scan.test.ts` 检查）。
-- **吊销不是即时的**：应用页面按数据库即时判断；KV 副本也按数据库确认，但签名 Cookie 缓存在 `maxAge` 内不读 KV 也不查库，改密码 / 封禁 / 撤销会话后，仍带有效 Cookie 缓存的普通 Better Auth 接口最多还认旧会话约五分钟。可接受的场景照常使用；以下**敏感操作不走缓存，直接查库**校验会话与 `user.banned`：
-  - 修改密码 / 邮箱 / 2FA、删除账号
+- **旧标签页换号**（`packages/auth/src/account-user.ts`）：帐户页的写入（资料、语言与时区、发验证邮件、改密码、两步验证、领取注册积分、删号）、删除团队空间，以及帐户页与应用区的全局语言菜单带上页面加载时的用户 id（全局语言菜单经 `features/auth/page-account.ts` 取当前页面的账号）。Better Auth 接口经请求头 `x-saas-account-user`（前端 `accountAuthClient(user.id)`，`account-user-guard.ts` 按数据库会话核对，带标记的请求必须通过实时核对），server function 经入参 `accountUserId`（`assertAccountUser`）；与当前会话用户不一致时返回 409 `ACCOUNT_SWITCHED`，页面提示刷新。帐户页组件不得引入 `authClient`（`account-writes.scan.test.ts` 检查）。
+- **吊销不是即时的**：应用页面按数据库即时判断；KV 副本也按数据库确认，但签名 Cookie 缓存在 `maxAge` 内不读 KV 也不查库，改密码 / 封禁 / 撤销会话后，仍带有效 Cookie 缓存的普通 Better Auth 接口最多还认旧会话约五分钟（退出登录同样如此：退出前复制出去的完整 Cookie，在缓存有效期内调用 `/api/auth/get-session` 这类只读接口仍会返回旧用户；应用页面、server function 与下列写入都立即拒绝）。可接受的场景照常使用；以下**敏感操作不走缓存，直接查库**校验会话与 `user.banned`：
+  - 修改资料与偏好（`/update-user`）、修改密码 / 邮箱 / 2FA、删除账号
+  - 带页面账号标记（`x-saas-account-user`）的 Better Auth 请求：未登录或会话失效 401、封禁 403、账号不一致 409
   - 计费操作（结账、取消订阅、门户）、成员与角色管理、创建 API Key
   - `/admin` 下的所有请求
 - **实时校验的实现**（`packages/auth/src/fresh-session.ts`）：`requireFreshSession({ auth, db, headers })` 只从签名 Cookie 取会话 token（校验 HMAC 签名），会话与用户直接查库；会话不存在或已过期返回 401 `SESSION_REQUIRED`，用户被封禁（`banned` 且 `banExpires` 为空或未到）返回 403 `USER_BANNED`。业务代码（计费、`/admin`、成员管理的 server function 等）在 handler 开头调用它。Better Auth 自带的敏感接口（`/change-password`、`/change-email`、`/two-factor/*`、`/delete-user`、`/revoke-*`、`/admin/*`、`/api-key/create`、organization 的成员与邀请管理）由同文件中的插件在执行前做同样的校验——Better Auth 的 `sensitiveSessionMiddleware` 只绕过 Cookie 缓存，仍会读 KV。

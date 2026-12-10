@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { usePageAccount } from '../../features/auth/page-account.ts'
 import { SignupBonusSection } from '../../features/billing/signup-section.tsx'
 import { DeletionSection } from '../../features/deletion/deletion-section.tsx'
 import { useSignedInHint } from '../../features/i18n/signed-in.ts'
@@ -30,6 +31,8 @@ function AccountPage() {
   const account = Route.useLoaderData()
   const { error } = Route.useSearch()
   const { user } = account
+  // 全局语言菜单写账号设置时带上本页加载的账号（page-account.ts）
+  usePageAccount(user.id)
   return (
     <main className="mx-auto grid max-w-2xl gap-6 px-4 py-12">
       <h1 className="font-semibold text-heading-lg">{ACCOUNT_COPY.heading}</h1>

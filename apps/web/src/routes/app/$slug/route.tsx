@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { APP_LAYOUTS } from '../../../features/app-shell/layouts.tsx'
 import { readSidebarOpen } from '../../../features/app-shell/sidebar-state.ts'
+import { usePageAccount } from '../../../features/auth/page-account.ts'
 import { useSignedInHint } from '../../../features/i18n/signed-in.ts'
 import { NotificationsProvider } from '../../../features/notifications/store.tsx'
 import { getWorkspacePage } from '../../../features/workspace/workspace.functions.ts'
@@ -44,6 +45,8 @@ function WorkspaceNotFound() {
 function WorkspaceLayout() {
   useSignedInHint()
   const page = Route.useLoaderData()
+  // 侧边栏与浮动的语言菜单写账号设置时带上本页加载的账号（page-account.ts）
+  usePageAccount(page.user.id)
   const { sidebarOpen } = Route.useRouteContext()
   const Layout = APP_LAYOUTS[templateConfig.ui.appLayout]
   // 顶部条铃铛与首页通知区共用一份通知数据与 30 秒轮询（评审清单 #90），按空间重建

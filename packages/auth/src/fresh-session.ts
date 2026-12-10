@@ -109,6 +109,8 @@ export async function requireFreshSession(options: {
  * 在 KV 删除尚未传播到所有节点时会放行已吊销的会话。
  */
 const SENSITIVE_PATHS = [
+  // 资料与偏好写入：签名 Cookie 缓存在退出后的有效期内仍能通过 Better Auth 的普通会话校验，写入要按数据库实时判断
+  '/update-user',
   '/change-password',
   '/change-email',
   '/set-password',

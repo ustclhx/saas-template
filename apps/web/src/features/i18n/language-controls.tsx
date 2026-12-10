@@ -3,6 +3,7 @@ import { useLocation } from '@tanstack/react-router'
 import { type MouseEvent, useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale, isLocale, type Locale } from '../../paraglide/runtime.js'
+import { pageAccountId } from '../auth/page-account.ts'
 import { languageOptions } from '../seo/alternates.ts'
 import { isAppAreaPath } from './app-area.ts'
 import { rememberHomeLocale, signedInHint } from './home-locale.ts'
@@ -49,7 +50,18 @@ export function LanguageControls({
     setBusy(true)
     setError(null)
     try {
-      await saveLanguagePreference({ data: next })
+      const accountUserId = pageAccountId()
+      const result = await saveLanguagePreference({
+        data: { locale: next, ...(accountUserId && { accountUserId }) },
+      })
+      if (!result.ok) {
+        // 另一标签页换了账号：新账号的语言没改，本地语言标记也不动
+        setError(m.account_errors_account_switched())
+        setBusy(false)
+        return
+      }
+      rememberLocale(next)
+      rememberHomeLocale(next)
       // 完整导航让账号语言、SSR 与客户端同时刷新；应用区停留在当前地址（含查询参数）
       window.location.assign(appArea ? window.location.href : href)
     } catch {
@@ -65,12 +77,14 @@ export function LanguageControls({
       event.preventDefault()
       return
     }
-    rememberLocale(next)
-    rememberHomeLocale(next)
     if (appArea || signedInHint()) {
+      // 写账号设置成功后再更新本地语言标记（save）
       event.preventDefault()
       void save(next, item.href)
+      return
     }
+    rememberLocale(next)
+    rememberHomeLocale(next)
     // 其他情况：普通链接自行跳转
   }
 

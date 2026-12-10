@@ -320,6 +320,36 @@ test.describe('topbar 布局', () => {
     await expect(page).toHaveURL(/\/login/)
   })
 
+  test('390px 下长且不含空格的团队名截断，账户菜单仍在屏幕内可点开', async ({ page }) => {
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `shell-long-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.com`
+    await register(page, email, 'Shell Tester')
+    const { userId } = await actor(email)
+    const workspaceId = newId()
+    const slug = `long-${workspaceId}`
+    const sql = fixtureDb()
+    try {
+      await sql`insert into organization (id,name,slug) values (${workspaceId},${'Teamname'.repeat(12)},${slug})`
+      await sql`insert into member (id,organization_id,user_id,role) values (${newId()},${workspaceId},${userId},'owner')`
+    } finally {
+      await sql.end()
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`/app/${slug}`)
+    await hydrated(page)
+    await noHorizontalScroll(page)
+    const account = page.getByRole('button', {
+      name: message('app_shell_account_menu').replace('{name}', 'Shell Tester'),
+      exact: true,
+    })
+    await expect(account).toBeInViewport({ ratio: 1 })
+    await account.click()
+    await expect(
+      page.getByRole('menuitem', { name: message('app_shell_sign_out'), exact: true }),
+    ).toBeVisible()
+  })
+
   // 顶部布局没有顶部条标题：每页由正文渲染唯一的 h1（设计规范 §3.2、§6）
   test('每页只有一个 h1，标题层级不跳级', async ({ page }) => {
     test.setTimeout(240_000)

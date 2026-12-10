@@ -30,6 +30,7 @@ vi.mock('../../server/template-config.ts', async (original) => {
   }
 })
 
+import { usePageAccount } from '../auth/page-account.ts'
 import { HOME_LOCALE_KEY, markSignedIn } from './home-locale.ts'
 import { LanguageAssist, PROMPT_DISMISSED_KEY, promptTarget } from './language-assist.tsx'
 import { LanguageControls } from './language-controls.tsx'
@@ -272,7 +273,7 @@ describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）',
     link.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
     await settle()
-    expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: target })
+    expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: { locale: target } })
     expect(localStorage.getItem(HOME_LOCALE_KEY)).toBe(target)
     expect(assign).toHaveBeenCalledWith(`${prefix}/pricing`)
   })
@@ -290,7 +291,39 @@ describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）',
     expect(items).toHaveLength(locales.length)
     fireEvent.click(items.find((item) => item.getAttribute('hreflang') === target) as HTMLElement)
     await settle()
-    expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: target })
+    expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: { locale: target } })
     expect(assign).toHaveBeenCalledWith('http://localhost/app/personal?tab=x')
+  })
+
+  it('帐户页 / 应用区：带上本页加载的账号；另一标签页换了账号时提示且不改本地语言', async () => {
+    route.pathname = '/account'
+    route.links = []
+    const assign = vi.fn()
+    vi.spyOn(window, 'location', 'get').mockReturnValue({
+      ...window.location,
+      assign,
+    } as unknown as Location)
+    markSignedIn()
+    api.saveLanguagePreference.mockResolvedValue({ ok: false, code: 'ACCOUNT_SWITCHED' })
+    const cookieBefore = document.cookie
+    function AccountPage() {
+      usePageAccount('user-a')
+      return <LanguageControls placement="bare" />
+    }
+    render(<AccountPage />)
+    const trigger = screen.getByRole('button', { name: m.i18n_language() })
+    act(() => trigger.focus())
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    await screen.findByRole('menu')
+    const items = screen.getAllByRole('menuitem')
+    fireEvent.click(items.find((item) => item.getAttribute('hreflang') === target) as HTMLElement)
+    await settle()
+    expect(api.saveLanguagePreference).toHaveBeenCalledWith({
+      data: { locale: target, accountUserId: 'user-a' },
+    })
+    expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
+    expect(assign).not.toHaveBeenCalled()
+    expect(document.cookie).toBe(cookieBefore)
+    expect(localStorage.getItem(HOME_LOCALE_KEY)).toBeNull()
   })
 })

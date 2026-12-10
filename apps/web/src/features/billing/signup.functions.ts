@@ -1,6 +1,8 @@
+import { ACCOUNT_SWITCHED } from '@saas/auth'
 import { grantSignupBonus } from '@saas/billing'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import { accountSwitched } from '../../server/account-user.ts'
 import { withCredits } from '../../server/feature-gates.ts'
 import { withSession } from '../../server/middleware.ts'
 import { templateConfig } from '../../server/template-config.ts'
@@ -13,11 +15,11 @@ export const claimSignupBonus = createServerFn({ method: 'POST' })
   .middleware([withCredits, withSession])
   .validator(z.object({ accountUserId: z.string().min(1) }))
   .handler(({ context, data }) =>
-    data.accountUserId === context.user.id
-      ? grantSignupBonus({
+    accountSwitched(context.user.id, data.accountUserId)
+      ? { status: 'account_switched' as const, code: ACCOUNT_SWITCHED }
+      : grantSignupBonus({
           db: context.db,
           userId: context.user.id,
           config: templateConfig.billing,
-        })
-      : { status: 'account_switched' as const },
+        }),
   )

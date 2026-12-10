@@ -1,4 +1,5 @@
 import {
+  cn,
   DropdownContent,
   DropdownLabel,
   DropdownMenu,
@@ -34,11 +35,14 @@ export function AccountMenu({
   side,
   align,
   renderTrigger,
+  errorClassName,
 }: {
   user: WorkspacePage['user']
   side: 'top' | 'bottom'
   align: 'start' | 'end'
   renderTrigger: (props: AccountTriggerProps) => ReactElement
+  /** 退出失败提示的位置（布局按自己的排版决定，如顶部布局另起一行） */
+  errorClassName?: string
 }) {
   const [error, setError] = useState('')
   const displayName = user.name || user.email
@@ -80,7 +84,7 @@ export function AccountMenu({
         </DropdownContent>
       </DropdownMenu>
       {error ? (
-        <p role="alert" className="text-caption text-destructive">
+        <p role="alert" className={cn('text-caption text-destructive', errorClassName)}>
           {error}
         </p>
       ) : null}
