@@ -9,6 +9,7 @@ import {
   hydrated,
   message,
   register,
+  signOutFromAccountMenu,
   simulateClientIp,
 } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
@@ -308,6 +309,15 @@ test.describe('topbar 布局', () => {
     await expect(page.getByTestId('workspace-name')).toHaveText('Personal')
     await page.setViewportSize({ width: 390, height: 844 })
     await noHorizontalScroll(page)
+  })
+
+  test('右上角账户菜单可退出登录（手机宽度）：Cookie 清除，旧会话被拒', async ({ page }) => {
+    await newUser(page)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await noHorizontalScroll(page)
+    await signOutFromAccountMenu(page, 'Shell Tester')
+    await page.goto('/app')
+    await expect(page).toHaveURL(/\/login/)
   })
 
   // 顶部布局没有顶部条标题：每页由正文渲染唯一的 h1（设计规范 §3.2、§6）

@@ -125,7 +125,7 @@ describe('daily credit presentation', () => {
     const html = renderToStaticMarkup(
       <>
         <EmailVerificationSection user={user} callbackError={undefined} />
-        <SignupBonusSection email={user.email} verified={false} credits={0} />
+        <SignupBonusSection userId="u" email={user.email} verified={false} credits={0} />
       </>,
     )
     expect(html).toContain(`>${m.account_verification_send()}</button>`)

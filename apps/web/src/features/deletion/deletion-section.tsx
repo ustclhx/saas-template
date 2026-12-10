@@ -1,14 +1,19 @@
+import { ACCOUNT_SWITCHED } from '@saas/auth/account-user'
 import { Button } from '@saas/ui'
 import { useEffect, useState } from 'react'
+import { m } from '../../paraglide/messages.js'
 import { signOut as signOutClient } from '../auth/auth-client.ts'
 import { forgetSignedIn } from '../i18n/home-locale.ts'
 import { removeAccount, removeWorkspace } from './deletion.functions.ts'
 
 export function DeletionSection({
+  accountUserId,
   workspace,
   supportEmail,
   refundReminder,
 }: {
+  /** 页面加载时的用户：另一标签页换了账号时服务端拒绝删除（@saas/auth/account-user） */
+  accountUserId: string
   workspace?: { id: string; name: string }
   supportEmail: string
   refundReminder?: { eligibleCount: number; pendingCount: number; billingHref: string }
@@ -26,8 +31,8 @@ export function DeletionSection({
     setError('')
     try {
       const result = workspace
-        ? await removeWorkspace({ data: { workspaceId: workspace.id } })
-        : await removeAccount()
+        ? await removeWorkspace({ data: { accountUserId, workspaceId: workspace.id } })
+        : await removeAccount({ data: { accountUserId } })
       if (result.ok) {
         // 账号已删除：清除客户端登录信号与首页语言标记
         if (!workspace) forgetSignedIn()
@@ -36,9 +41,11 @@ export function DeletionSection({
       }
       setCompleted(result.deletionCompleted)
       setError(
-        result.deletionCompleted
-          ? 'Deletion completed. Access has been removed; cached credentials are awaiting automatic cleanup.'
-          : result.message,
+        result.code === ACCOUNT_SWITCHED
+          ? m.account_errors_account_switched()
+          : result.deletionCompleted
+            ? 'Deletion completed. Access has been removed; cached credentials are awaiting automatic cleanup.'
+            : result.message,
       )
       setBlocked(result.workspaces)
     } catch {

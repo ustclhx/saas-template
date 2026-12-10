@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./account-user": "./src/account-user.ts",
     "./settings-schema": "./src/settings-schema.ts",
     "./turnstile-actions": "./src/turnstile-actions.ts"
   },

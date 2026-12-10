@@ -55,5 +55,6 @@
   "account_errors_session_required": "登录已过期，请重新登录。",
   "account_errors_user_banned": "你的账号已被停用。",
   "account_errors_rate_limited": "尝试次数过多，请一分钟后再试。",
+  "account_errors_account_switched": "你已登录其他账号，本次操作未生效，请刷新页面查看当前账号。",
   "account_errors_unknown": "操作失败，请重试。"
 }

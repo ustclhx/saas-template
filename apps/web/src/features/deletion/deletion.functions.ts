@@ -1,4 +1,4 @@
-import { deleteAccount, deleteTeamWorkspace } from '@saas/auth'
+import { assertAccountUser, deleteAccount, deleteTeamWorkspace } from '@saas/auth'
 import { AppError } from '@saas/shared'
 import { createShareCardInvalidator } from '@saas/storage'
 import { createServerFn } from '@tanstack/react-start'
@@ -9,7 +9,10 @@ import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { createBillingDeletionSteps } from '../billing/deletion.server.ts'
 
-async function remove(workspaceId?: string) {
+async function remove(
+  sessionUserId: string,
+  { accountUserId, workspaceId }: { accountUserId: string; workspaceId?: string },
+) {
   const runtime = getWebRuntime()
   const db = runtime.db
   const options = {
@@ -26,6 +29,8 @@ async function remove(workspaceId?: string) {
     additionalSteps: createBillingDeletionSteps(runtime.config, db, runtime.cache),
   }
   try {
+    // 另一标签页换了账号：不删新账号或它的空间（@saas/auth/account-user）
+    assertAccountUser(sessionUserId, accountUserId)
     if (workspaceId)
       await deleteTeamWorkspace({
         ...options,
@@ -36,7 +41,7 @@ async function remove(workspaceId?: string) {
     return { ok: true as const }
   } catch (error) {
     if (!(error instanceof AppError)) throw error
-    if (error.status === 503) setResponseStatus(503)
+    if (error.status === 503 || error.status === 409) setResponseStatus(error.status)
     return {
       ok: false as const,
       code: error.code,
@@ -46,10 +51,12 @@ async function remove(workspaceId?: string) {
     }
   }
 }
+/** accountUserId：页面加载时的用户 id，与当前会话不一致时拒绝 */
 export const removeAccount = createServerFn({ method: 'POST' })
   .middleware([withRealSession])
-  .handler(() => remove())
+  .validator(z.object({ accountUserId: z.string().min(1) }))
+  .handler(({ context, data }) => remove(context.user.id, data))
 export const removeWorkspace = createServerFn({ method: 'POST' })
   .middleware([withRealSession])
-  .validator(z.object({ workspaceId: z.uuid() }))
-  .handler(({ data }) => remove(data.workspaceId))
+  .validator(z.object({ accountUserId: z.string().min(1), workspaceId: z.uuid() }))
+  .handler(({ context, data }) => remove(context.user.id, data))

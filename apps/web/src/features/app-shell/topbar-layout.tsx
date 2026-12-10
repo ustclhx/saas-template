@@ -1,3 +1,4 @@
+import { Button } from '@saas/ui'
 import { Link, Outlet } from '@tanstack/react-router'
 import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
@@ -5,6 +6,7 @@ import { aiTextEnabled } from '../ai/text-enabled.ts'
 import { DailyCreditsNotice } from '../credits/daily-notice.tsx'
 import { NotificationBell } from '../notifications/bell.tsx'
 import { type WorkspacePage, WorkspaceSwitcher } from '../workspace/components.tsx'
+import { AccountMenu } from './account-menu.tsx'
 import type { AppNavItem } from './nav.ts'
 import { resolveAppNav, TEMPLATE_NAV_IDS } from './registry.ts'
 
@@ -23,7 +25,8 @@ function navLink(item: AppNavItem, slug: string) {
 }
 
 /** 原有顶部布局（ui.appLayout: 'topbar'），结构与文案保持不变；另渲染项目注册的导航条目。
- * 通知入口改为与侧边栏布局相同的铃铛，完整列表在首页 #notifications */
+ * 通知入口改为与侧边栏布局相同的铃铛，完整列表在首页 #notifications；
+ * 右上角是与侧边栏布局共用的账户菜单（账户设置 + 退出登录，account-menu.tsx） */
 export function TopbarLayout({ page }: { page: WorkspacePage }) {
   const extraItems = resolveAppNav({
     role: page.role,
@@ -43,7 +46,21 @@ export function TopbarLayout({ page }: { page: WorkspacePage }) {
           <p data-testid="workspace-name" className="font-semibold text-title">
             {page.workspace.name}
           </p>
-          <NotificationBell />
+          <div className="flex shrink-0 items-center gap-2">
+            <NotificationBell />
+            <AccountMenu
+              user={page.user}
+              side="bottom"
+              align="end"
+              renderTrigger={({ label, initial }) => (
+                <Button variant="ghost" size="icon" aria-label={label} className="rounded-full">
+                  <span className="flex size-7 items-center justify-center rounded-full bg-active font-semibold text-caption">
+                    {initial}
+                  </span>
+                </Button>
+              )}
+            />
+          </div>
         </div>
         <p>{page.workspace.isPersonal ? m.app_personal_workspace() : m.app_team_workspace()}</p>
         <p>{m.app_role({ role: page.role })}</p>

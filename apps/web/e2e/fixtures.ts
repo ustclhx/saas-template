@@ -239,6 +239,43 @@ async function submitAuth(
   return { response, remaining: Math.max(budget - (Date.now() - started), 1) }
 }
 
+/**
+ * 经应用区右上角 / 侧边栏底部的账户菜单退出登录（两种布局共用 account-menu.tsx），按页面真实点击。
+ * 核对：退出接口成功、进入登录页、会话 Cookie 与会话缓存 Cookie（含分片）都被清掉；
+ * 退出前的会话 Cookie 放回去后 get-session 返回空（服务端会话已删除）。
+ * 曾经顶部布局没有退出入口，而测试用接口代替点击，前台无法退出没被发现。
+ */
+export async function signOutFromAccountMenu(page: Page, name: string) {
+  await hydrated(page)
+  const context = page.context()
+  const session = (await context.cookies()).find((cookie) => cookie.name.endsWith('session_token'))
+  if (!session) throw new Error('退出前没有会话 Cookie')
+  await page
+    .getByRole('button', {
+      name: message('app_shell_account_menu').replace('{name}', name),
+      exact: true,
+    })
+    .click()
+  const response = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === '/api/auth/sign-out',
+  )
+  await page.getByRole('menuitem', { name: message('app_shell_sign_out'), exact: true }).click()
+  expect((await response).ok()).toBe(true)
+  await expect(page).toHaveURL(/\/login(?:\?|$)/)
+  const left = (await context.cookies()).filter((cookie) =>
+    /session_(token|data)(\.\d+)?$/.test(cookie.name),
+  )
+  expect(left.map((cookie) => cookie.name)).toEqual([])
+  await context.addCookies([session])
+  try {
+    const stale = await page.request.get('/api/auth/get-session')
+    expect(stale.status()).toBe(200)
+    expect(await stale.text()).toBe('null')
+  } finally {
+    await context.clearCookies({ name: session.name })
+  }
+}
+
 export async function register(page: Page, email: string, name = 'Workspace Owner') {
   await page.goto('/register')
   const form = page.getByRole('form', { name: 'Create an account' })

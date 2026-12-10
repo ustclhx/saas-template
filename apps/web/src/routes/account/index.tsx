@@ -37,15 +37,17 @@ function AccountPage() {
       <PreferencesSection user={user} locales={account.locales} />
       <EmailVerificationSection user={user} callbackError={error} />
       <SignupBonusSection
+        userId={user.id}
         email={user.email}
         verified={user.emailVerified}
         credits={account.signupBonusCredits}
       />
-      <PasswordSection hasPassword={account.hasPassword} />
+      <PasswordSection user={user} hasPassword={account.hasPassword} />
       {account.twoFactorAvailable && (
         <TwoFactorSection user={user} hasPassword={account.hasPassword} />
       )}
       <DeletionSection
+        accountUserId={user.id}
         supportEmail={account.supportEmail}
         refundReminder={account.deletionRefunds}
       />

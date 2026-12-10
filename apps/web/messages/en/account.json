@@ -55,5 +55,6 @@
   "account_errors_session_required": "Your session has expired. Sign in again.",
   "account_errors_user_banned": "Your account is suspended.",
   "account_errors_rate_limited": "Too many attempts. Try again in a minute.",
+  "account_errors_account_switched": "You're signed in to another account, so no changes were made. Refresh the page to view your current account.",
   "account_errors_unknown": "Something went wrong. Try again."
 }

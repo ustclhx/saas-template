@@ -181,6 +181,9 @@ export const ACCOUNT_COPY = {
     get RATE_LIMITED() {
       return m.account_errors_rate_limited()
     },
+    get ACCOUNT_SWITCHED() {
+      return m.account_errors_account_switched()
+    },
     get unknown() {
       return m.account_errors_unknown()
     },

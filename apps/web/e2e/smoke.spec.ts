@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { APP_URL, login, register, simulateClientIp } from './fixtures.ts'
+import { APP_URL, login, register, signOutFromAccountMenu, simulateClientIp } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -25,11 +25,8 @@ test('register, sign out/in, and buy a credit pack through the local provider', 
   await expect(page.getByText('Personal workspace', { exact: true })).toBeVisible()
   const workspaceURL = page.url()
 
-  const signedOut = await context.request.post('/api/auth/sign-out', {
-    headers: { origin: baseURL ?? '' },
-    data: {},
-  })
-  expect(signedOut.ok()).toBe(true)
+  // 经账户菜单真实点击退出（当前 ui.appLayout 的布局），再访问应用区回到登录页
+  await signOutFromAccountMenu(page, 'Workspace Owner')
   await page.goto(workspaceURL)
   await expect(page).toHaveURL(/\/login/)
   await login(page, email)

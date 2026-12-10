@@ -1,4 +1,5 @@
 import { env } from 'cloudflare:workers'
+import { createDb } from '@saas/db'
 import type { KeyValueStore } from '@saas/platform'
 import { createCloudflareKv } from '@saas/platform/cloudflare'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -13,7 +14,7 @@ import {
   withoutCookieCache,
 } from './helpers.ts'
 
-// 缓存故障时撤销会话（技术主管事项 151）：Better Auth 撤销单条会话（退出登录、撤销单条会话）先清 KV
+// 缓存故障时撤销会话（技术主管事项 151；读缓存失败与删库失败见 sign-out-guard.ts）：Better Auth 撤销单条会话（退出登录、撤销单条会话）先清 KV
 // 再删数据库行，清 KV 抛错时数据库会话仍有效，退出登录却返回成功。会话副本与设备列表两类键写删失败改为
 // 只记日志、按成功返回，数据库照常删除；留下的副本依赖「KV 会话副本按数据库确认」（session-cache-guard.test.ts）拒绝。
 
@@ -26,17 +27,23 @@ const config = { auth: { turnstile: false } }
 const limiter = { limit: async () => ({ success: true }) }
 const app = (cache?: KeyValueStore) =>
   setup({ ...(cache ? { cache } : {}), rateLimiter: limiter, config })
-/** KV 写删按键名失败的 CACHE；默认所有删除失败 */
+/** KV 读写删按键名失败的 CACHE；默认所有删除失败 */
 function broken({
   del = () => true,
   put = () => false,
+  get = () => false,
 }: {
   del?: (key: string) => boolean
   put?: (key: string) => boolean
+  get?: (key: string) => boolean
 } = {}): KeyValueStore {
   const real = createCloudflareKv(env.CACHE)
   return {
     ...real,
+    get: (async (key: string, type?: 'json') => {
+      if (get(key)) throw new Error('kv down')
+      return type ? real.get(key, type) : real.get(key)
+    }) as KeyValueStore['get'],
     put: async (key, value, options) => {
       if (put(key)) throw new Error('kv down')
       await real.put(key, value, options)
@@ -90,6 +97,59 @@ describe('缓存故障时撤销会话：数据库会话照常删除', () => {
     expect(await env.CACHE.get(`auth:${user.token}`)).not.toBeNull()
     await expectRevoked(user.token, user.cookie)
     expect(errors.mock.calls.flat().join(' ')).toContain('auth.session_cache_write_failed')
+  })
+
+  it('退出登录（读会话副本失败）：Better Auth 删会话前先读缓存，读失败时跳过删库；兜底照样删掉数据库会话', async () => {
+    logged()
+    const user = await signUp('signout-read')
+    const response = await app(broken({ del: () => false, get: sessionTokenOnly })).post(
+      '/sign-out',
+      {},
+      { cookie: user.cookie },
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.getSetCookie().some((c) => /session_token=;/.test(c))).toBe(true)
+    await expectRevoked(user.token, user.cookie)
+  })
+
+  it('退出登录（读设备列表失败）：数据库会话已删', async () => {
+    logged()
+    const user = await signUp('signout-read-list')
+    const response = await app(broken({ del: () => false, get: deviceListOnly })).post(
+      '/sign-out',
+      {},
+      { cookie: user.cookie },
+    )
+    expect(response.status).toBe(200)
+    await expectRevoked(user.token, user.cookie)
+  })
+
+  it('退出登录（删数据库会话也失败）：返回失败且不清 Cookie，会话仍有效，恢复后再退出成功', async () => {
+    logged()
+    const user = await signUp('signout-db-down')
+    const real = createDb(env.HYPERDRIVE)
+    // 只让删除失败：Better Auth 的删除与兜底删除都走 db.delete
+    const failingDelete = new Proxy(real, {
+      get: (target, key, receiver) =>
+        key === 'delete'
+          ? () => {
+              throw new Error('db down')
+            }
+          : Reflect.get(target, key, receiver),
+    })
+    const failed = await setup({
+      cache: broken({ del: () => false }),
+      rateLimiter: limiter,
+      config,
+      db: failingDelete,
+    }).post('/sign-out', {}, { cookie: user.cookie })
+    expect(failed.status).toBe(500)
+    expect(((await failed.json()) as { code?: string }).code).toBe('SIGN_OUT_FAILED')
+    expect(failed.headers.getSetCookie()).toEqual([])
+    expect(await dbRows(user.token)).toBe(1)
+    const retried = await app().post('/sign-out', {}, { cookie: user.cookie })
+    expect(retried.status).toBe(200)
+    await expectRevoked(user.token, user.cookie)
   })
 
   it('退出登录（只有设备列表删不掉）：数据库会话已删', async () => {
