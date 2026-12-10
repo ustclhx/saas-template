@@ -307,6 +307,17 @@ function growthEmails(email: string) {
   }
   return [...emails]
 }
+/** 仍是某个团队的唯一所有者时拒绝删号，并列出这些团队 */
+async function assertNotSoleOwner(sql: Database['$client'] | DeletionTransaction, userId: string) {
+  const blocked = await sql<{ id: string; name: string; slug: string }[]>`
+    select o.id,o.name,o.slug from organization o join member m on m.organization_id=o.id
+    where m.user_id=${userId} and m.role='owner' and not o.is_personal and o.deleted_at is null
+    and not exists(select 1 from member other where other.organization_id=o.id and other.role='owner' and other.user_id<>${userId})`
+  if (blocked.length)
+    fail('SOLE_WORKSPACE_OWNER', 'Transfer or delete these workspaces first', 409, {
+      workspaces: blocked,
+    })
+}
 export async function deleteAccount(options: Options) {
   const fresh = await requireFreshSession(options)
   if (fresh.session.impersonatedBy || Date.now() - fresh.session.createdAt.getTime() > 600000)
@@ -318,6 +329,8 @@ export async function deleteAccount(options: Options) {
     workspaceIds: [fresh.user.id],
   }
   const registered = [...steps.account, ...(options.additionalSteps ?? [])]
+  // 前置步骤会在支付平台取消订阅，数据库回滚也撤不回，所以先查一遍再做；事务内拿锁后再查，防并发变更
+  await assertNotSoleOwner(options.db.$client, fresh.user.id)
   for (const step of registered) await step.before?.(context)
   const keys = await options.db.$client.begin(async (sql) => {
     await sql`select pg_advisory_xact_lock(hashtextextended(${`owner:${fresh.user.id}`},0))`
@@ -327,14 +340,7 @@ export async function deleteAccount(options: Options) {
     >`select organization_id as id from member where user_id=${current.id} order by organization_id`
     for (const workspace of workspaces)
       await sql`select pg_advisory_xact_lock(hashtextextended(${`ws:${workspace.id}`},0))`
-    const blocked = await sql<{ id: string; name: string; slug: string }[]>`
-      select o.id,o.name,o.slug from organization o join member m on m.organization_id=o.id
-      where m.user_id=${current.id} and m.role='owner' and not o.is_personal and o.deleted_at is null
-      and not exists(select 1 from member other where other.organization_id=o.id and other.role='owner' and other.user_id<>${current.id})`
-    if (blocked.length)
-      fail('SOLE_WORKSPACE_OWNER', 'Transfer or delete these workspaces first', 409, {
-        workspaces: blocked,
-      })
+    await assertNotSoleOwner(sql, current.id)
     for (const step of registered) await step.execute?.(context, sql)
     const personal = await sql<
       { id: string }[]
