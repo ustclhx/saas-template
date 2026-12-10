@@ -4,5 +4,6 @@
   "i18n_prompt_message": "本页有中文版本",
   "i18n_prompt_action": "查看中文版",
   "i18n_prompt_close": "关闭语言提示",
-  "i18n_save_failed": "无法保存语言设置，请重试。"
+  "i18n_save_failed": "无法保存语言设置，请重试。",
+  "i18n_error_dismiss": "关闭提示"
 }

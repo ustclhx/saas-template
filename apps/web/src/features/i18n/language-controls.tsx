@@ -1,4 +1,5 @@
-import { LanguageMenu, type LanguageMenuItem } from '@saas/ui'
+import { Button, LanguageMenu, type LanguageMenuItem } from '@saas/ui'
+import { X } from '@saas/ui/icons'
 import { useLocation } from '@tanstack/react-router'
 import { type MouseEvent, useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
@@ -114,18 +115,28 @@ export function LanguageControls({
           onItemClick={select}
         />
       </div>
-      {error && (
-        <p
-          role="alert"
-          className={
-            floating
-              ? 'fixed bottom-20 left-4 z-(--z-sticky) max-w-64 rounded-md bg-background px-3 py-2 text-body text-destructive shadow-sm max-md:hidden print:hidden'
-              : 'text-destructive text-body'
-          }
-        >
-          {error}
-        </p>
-      )}
+      {error &&
+        (floating ? (
+          // 浮在页面内容之上：窄桌面时会盖住左侧的表单，所以带关闭按钮，关掉后下面的内容即可点击
+          <div className="fixed bottom-20 left-4 z-(--z-sticky) flex max-w-64 items-start gap-1 rounded-md bg-background py-1 pr-1 pl-3 shadow-sm max-md:hidden print:hidden">
+            <p role="alert" className="py-1 text-body text-destructive">
+              {error}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={m.i18n_error_dismiss()}
+              onClick={() => setError(null)}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        ) : (
+          <p role="alert" className="text-destructive text-body">
+            {error}
+          </p>
+        ))}
     </>
   )
 }

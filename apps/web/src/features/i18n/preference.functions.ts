@@ -16,7 +16,8 @@ import { readRequestSession } from './session.server.ts'
  * 都不改任何账号的语言，页面提示后保持原语言。
  */
 export const saveLanguagePreference = createServerFn({ method: 'POST' })
-  .validator((input: unknown) => {
+  // 入参写成对象类型：旧的 saveLanguagePreference({ data: 'zh' }) 在类型检查时就报错；运行时仍逐项校验
+  .validator((input: { locale: string; accountUserId?: string }) => {
     if (!templateConfig.i18n.enabled) throw new AppError('NOT_FOUND', 'Not found', { status: 404 })
     const { locale, accountUserId } = (input ?? {}) as { locale?: unknown; accountUserId?: unknown }
     if (!isLocale(locale)) throw new TypeError('Unsupported locale')

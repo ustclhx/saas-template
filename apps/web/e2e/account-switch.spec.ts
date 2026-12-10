@@ -54,7 +54,8 @@ test('另一标签页换号后，旧页面的保存、语言切换、领取积�
   }
   await stale.goto('/account')
   await hydrated(stale)
-  const bonus = templateConfig.billing.signupBonusCredits > 0
+  // 与帐户页一致（account.functions.ts）：积分功能开着且注册赠送为正数时才有领取区块
+  const bonus = templateConfig.credits.enabled && templateConfig.billing.signupBonusCredits > 0
   if (templateConfig.tenancy.multiTenant) {
     await staleTeam.goto(`/app/${teamSlug}/delete`)
     await hydrated(staleTeam)
@@ -89,10 +90,13 @@ test('另一标签页换号后，旧页面的保存、语言切换、领取积�
 
   if (bonus) {
     // 领取注册积分（server function claimSignupBonus）
+    const signupCredits = stale
+      .locator('section')
+      .filter({ has: stale.getByRole('heading', { name: 'Signup credits', exact: true }) })
     const claimConflict = conflict(stale)
-    await stale.getByRole('button', { name: 'Claim signup credits', exact: true }).click()
+    await signupCredits.getByRole('button', { name: 'Claim signup credits', exact: true }).click()
     await expectSwitched(claimConflict)
-    await expect(stale.getByText(switched)).toHaveCount(3)
+    await expect(signupCredits.getByRole('status')).toHaveText(switched)
   }
 
   if (templateConfig.tenancy.multiTenant) {

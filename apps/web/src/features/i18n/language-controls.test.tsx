@@ -343,6 +343,23 @@ describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）',
     },
   )
 
+  it('浮动菜单的失败提示可以关掉，关掉后不再盖住下面的内容', async () => {
+    route.pathname = '/account'
+    route.links = []
+    stubAssign()
+    markSignedIn()
+    api.saveLanguagePreference.mockResolvedValue({ ok: false, code: 'ACCOUNT_SWITCHED' })
+    function AccountPage() {
+      usePageAccount('user-a')
+      return <LanguageControls />
+    }
+    render(<AccountPage />)
+    await pickTarget()
+    expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: m.i18n_error_dismiss() }))
+    expect(screen.queryByText(m.account_errors_account_switched())).toBeNull()
+  })
+
   it('外层布局与子页同账号登记：子页卸载后仍带外层布局登记的账号', async () => {
     route.pathname = '/app/acme/custom'
     route.links = []
