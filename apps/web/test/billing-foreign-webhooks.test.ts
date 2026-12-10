@@ -1,5 +1,5 @@
 import { createPaymentRuntime } from '@saas/billing'
-import { createDb, type Database } from '@saas/db'
+import type { Database } from '@saas/db'
 import { newId } from '@saas/shared'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { handleBillingWebhook } from '../src/features/billing/webhook-http.ts'
@@ -146,6 +146,8 @@ const objects = {
             type: 'subscription_item_details',
             subscription_item_details: { subscription: s.sub, proration: false },
           },
+          // Stripe 在发票行上带订阅当前的元数据
+          metadata,
           pricing: { type: 'price_details', price_details: { price: `price_${s.price}` } },
         },
       ],
@@ -220,7 +222,7 @@ const deliveries: [string, (s: Site, marker: Marker) => Delivery][] = [
 ]
 
 /** 只答复本站这笔付款的读取；其他请求按 Stripe 的 404 返回 */
-function stripeApi(s: Site, marker: Marker) {
+function stripeApi(s: Site, marker: Marker, remoteMarker?: Marker) {
   return vi.fn<typeof fetch>(async (input) => {
     const url = new URL(String(input))
     const list = (data: unknown[]) => ({
@@ -261,6 +263,10 @@ function stripeApi(s: Site, marker: Marker) {
       '/v1/invoice_payments': list(renewal ? [invoicePayment] : []),
       [`/v1/invoices/${s.invoice}`]: objects.invoice(s, marker),
       '/v1/checkout/sessions': list([objects.session(s, marker)]),
+      '/v1/refunds': list(objects.refundedCharge(s, {}).refunds.data),
+      ...(remoteMarker && {
+        [`/v1/subscriptions/${s.sub}`]: objects.subscription(s, remoteMarker),
+      }),
     }
     const body = replies[url.pathname]
     return body
@@ -301,6 +307,8 @@ async function deliver(
     db?: Database
     lookupDb?: Database
     eventId?: string
+    /** Stripe 上订阅当前的元数据；不给时订阅读不到 */
+    remoteMarker?: Marker
     request?: (request: Request) => Request
   } = {},
 ) {
@@ -312,7 +320,7 @@ async function deliver(
     object.object === 'invoice'
       ? (object as ReturnType<typeof objects.invoice>).parent.subscription_details.metadata
       : metadata
-  const api = stripeApi(s, marker)
+  const api = stripeApi(s, marker, options.remoteMarker)
   const runtime = createPaymentRuntime(
     {
       PAYMENT_MODE: 'test',
@@ -446,7 +454,9 @@ const foreign = (): Marker => ({
 })
 
 describe('明确标着别的站、本站没有记录', () => {
-  it.each(deliveries)('%s：返回成功，不写库、不发消息、不读 Stripe', async (_name, build) => {
+  // 争议不在其中：本站按争议编号留的记录只在审计里，没有索引可查，一律照原流程
+  const ignored = deliveries.filter(([name]) => name !== 'charge.dispute.created')
+  it.each(ignored)('%s：返回成功，不写库、不发消息、不读 Stripe', async (_name, build) => {
     const s = site()
     const before = await counts()
     const result = await deliver(s, build(s, foreign()))
@@ -645,14 +655,143 @@ describe('标着别的站，但本站有对应记录', () => {
   })
 })
 
+describe('旧标记已经不准，但正文或账上还有本站线索（PR #718 审查）', () => {
+  const old = 'old-site'
+  const local = (s: Site, app: string): Marker => ({
+    app,
+    workspaceId: s.ws,
+    planPriceId: s.price,
+    userId: s.user,
+  })
+  async function seedBuyer(s: Site) {
+    await seedSpace(s)
+    await seedPlan(s, 'subscription')
+  }
+  async function seedCustomer(s: Site) {
+    await seedSpace(s)
+    await db.$client`insert into billing_customer(id,workspace_id,provider,provider_customer_id) values(${newId()},${s.ws},'stripe',${s.customer})`
+  }
+
+  it('发票快照是旧标记、发票行标着本站：首笔续费照常入账发积分', async () => {
+    const s = site()
+    await seedBuyer(s)
+    const invoice = objects.invoice(s, { app: old })
+    Object.assign(invoice.lines.data[0] ?? {}, { metadata: local(s, OWN) })
+    const result = await deliver(s, ['invoice.paid', invoice], { remoteMarker: local(s, OWN) })
+    expect(result).toMatchObject({ status: 200, row: { status: 'processed' } })
+    const state = await books(s)
+    expect(state.payments).toMatchObject([{ kind: 'renewal', status: 'succeeded' }])
+    expect(state.credits).toMatchObject([{ amount: 10 }])
+  })
+  it.each(['old app', 'no app'])('正文带着本站空间（%s），订阅还没入库：照常入账', async (kind) => {
+    const s = site()
+    await seedBuyer(s)
+    const { app: _app, ...unmarked } = local(s, old)
+    const marker = kind === 'old app' ? local(s, old) : unmarked
+    const result = await deliver(s, ['invoice.paid', objects.invoice(s, marker)], {
+      remoteMarker: marker,
+    })
+    expect(result).toMatchObject({ status: 200, row: { status: 'processed' } })
+    expect((await books(s)).payments).toMatchObject([{ kind: 'renewal', status: 'succeeded' }])
+  })
+  it.each(['with', 'without'])(
+    '退款先于付款提交（%s refund list）：先报错，付款提交后重投补记退款',
+    async (kind) => {
+      const s = site()
+      const purchase = await seedPurchase(s, 'paid')
+      const { refunds, ...charge } = objects.refundedCharge(s, { app: old })
+      const delivery: Delivery = [
+        'charge.refunded',
+        kind === 'with' ? { ...charge, refunds } : charge,
+      ]
+      const eventId = `evt_${newId()}`
+      const signal = () => {
+        let resolve = () => {}
+        const promise = new Promise<void>((done) => {
+          resolve = done
+        })
+        return { promise, resolve }
+      }
+      const [inserted, commit] = [signal(), signal()]
+      const writer = migrator.$client.begin(async (tx) => {
+        await tx`insert into payment(id,workspace_id,provider,provider_payment_id,purchase_id,plan_price_id,kind,amount,currency,paid_at) values(${newId()},${s.ws},'stripe',${s.payment},${purchase},${s.price},'one_time',1000,'USD',now())`
+        inserted.resolve()
+        await commit.promise
+      })
+      let first: Awaited<ReturnType<typeof deliver>>
+      try {
+        await Promise.race([inserted.promise, writer])
+        first = await deliver(s, delivery, { eventId })
+      } finally {
+        commit.resolve()
+        await writer
+      }
+      expect(first).toMatchObject({ status: 500, row: { status: 'failed' } })
+      expect(await deliver(s, delivery, { eventId })).toMatchObject({
+        status: 200,
+        row: { status: 'processed' },
+      })
+      expect((await books(s)).payments).toMatchObject([
+        { status: 'refunded', refunded_amount: 1000 },
+      ])
+    },
+  )
+  it('发票里的客户是本站客户：照原流程报错重投', async () => {
+    const result = await sameAsOriginal(seedCustomer, (s) => [
+      'invoice.payment_failed',
+      objects.invoice(s, foreign()),
+    ])
+    expect(result).toMatchObject({ status: 500, row: { status: 'failed' } })
+  })
+  it('争议展开的扣款里是本站客户：照原流程报错重投', async () => {
+    const result = await sameAsOriginal(seedCustomer, (s) => {
+      const dispute = objects.dispute(s, foreign())
+      const charge = {
+        id: dispute.charge,
+        object: 'charge',
+        customer: s.customer,
+        payment_intent: s.payment,
+      }
+      return ['charge.dispute.created', { ...dispute, charge }]
+    })
+    expect(result).toMatchObject({ status: 500, row: { status: 'failed' } })
+  })
+  it.each(['other payment', 'payment row gone'])(
+    '争议编号在本站审计里（%s）：照原流程报错重投',
+    async (kind) => {
+      const result = await sameAsOriginal(
+        async (s) => {
+          const payment = await seedPayment(s)
+          const meta = JSON.stringify({ providerDisputeId: `du_${s.payment}` })
+          await migrator.$client`insert into audit_log(id,workspace_id,action,target_type,target_id,meta) values(${newId()},${s.ws},'billing.payment_disputed','payment',${payment},${meta}::text::jsonb)`
+          if (kind === 'payment row gone') await db.$client`delete from payment where id=${payment}`
+        },
+        (s) => {
+          const dispute = objects.dispute(s, foreign())
+          return [
+            'charge.dispute.created',
+            kind === 'other payment' ? { ...dispute, payment_intent: `pi_${newId()}` } : dispute,
+          ]
+        },
+      )
+      expect(result).toMatchObject({ status: 500, row: { status: 'failed' } })
+    },
+  )
+})
+
 describe('认不出是不是别的站', () => {
+  // 每行只有一处可疑，空间编号等其余条件都满足，避免靠别的条件碰巧通过
+  const { app: _app, ...unmarked } = foreign()
+  const { workspaceId: _workspaceId, ...unplaced } = foreign()
   const markers: [string, Marker, string | null][] = [
-    ['没有标记', {}, OWN],
-    ['空标记', { app: '' }, OWN],
-    ['标记不合格式', { app: 'Other_Site' }, OWN],
-    ['标记过长', { app: 'a'.repeat(17) }, OWN],
-    ['本站标记', { app: OWN }, OWN],
-    ['本站没设标识', { app: OTHER }, null],
+    ['没有标记', unmarked, OWN],
+    ['空标记', { ...unmarked, app: '' }, OWN],
+    ['标记不合格式', { ...unmarked, app: 'Other_Site' }, OWN],
+    ['标记过长', { ...unmarked, app: 'a'.repeat(17) }, OWN],
+    ['本站标记', { ...unmarked, app: OWN }, OWN],
+    ['别的站标记但没有空间编号', unplaced, OWN],
+    ['别的站标记但空间编号不合格式', { ...unplaced, workspaceId: 'not-a-uuid' }, OWN],
+    ['本站没设标识', foreign(), null],
   ]
   // 本站没有记录时原流程登记失败并让平台重投
   for (const [name, marker, appId] of markers)
@@ -681,13 +820,18 @@ describe('认不出是不是别的站', () => {
 
 describe('查本站记录失败', () => {
   it('不返回成功；恢复后重投，别的站的照常忽略，本站的照常处理', async () => {
-    const refused = createDb({ connectionString: 'postgres://app:app@127.0.0.1:1/refused' })
+    const refused = createAdminTestDb('refused')
     try {
       const [theirs, ours] = [site(), site()]
       await seedSubscription(ours)
       const before = await counts()
+      const bodies = new Map<Site, Delivery>()
+      // 平台重投的是同一编号、同一正文
+      const redeliver = (s: Site) =>
+        deliver(s, bodies.get(s) as Delivery, { eventId: `evt_${s.sub}` })
       for (const s of [theirs, ours]) {
         const delivery: Delivery = ['invoice.payment_failed', objects.invoice(s, foreign())]
+        bodies.set(s, delivery)
         // 整个库连不上，和只有这次查询失败，都不能应答成功
         for (const broken of [{ db: refused }, { lookupDb: refused }]) {
           const failed = await deliver(s, delivery, { ...broken, eventId: `evt_${s.sub}` })
@@ -696,16 +840,8 @@ describe('查本站记录失败', () => {
       }
       expect(await counts()).toEqual(before)
       expect(logs.every((line) => line.event === 'billing.webhook_failed')).toBe(true)
-      expect(
-        await deliver(theirs, ['invoice.payment_failed', objects.invoice(theirs, foreign())], {
-          eventId: `evt_${theirs.sub}`,
-        }),
-      ).toMatchObject({ status: 200, row: null })
-      expect(
-        await deliver(ours, ['invoice.payment_failed', objects.invoice(ours, foreign())], {
-          eventId: `evt_${ours.sub}`,
-        }),
-      ).toMatchObject({ status: 200, row: { status: 'processed' } })
+      expect(await redeliver(theirs)).toMatchObject({ status: 200, row: null })
+      expect(await redeliver(ours)).toMatchObject({ status: 200, row: { status: 'processed' } })
       expect((await books(ours)).subscriptions).toEqual([{ status: 'past_due', past_due: true }])
     } finally {
       await refused.$client.end({ timeout: 0 })

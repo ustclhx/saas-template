@@ -3,8 +3,14 @@ import { createDb } from '@saas/db'
 import type { KeyValueStore, RateLimiter } from '@saas/platform'
 
 /** CF 目标夹具；Node 项目精确替换此模块，业务断言不导入平台 binding。 */
-export function createAdminTestDb(role: 'app' | 'migrator' = 'app') {
-  return createDb(role === 'app' ? env.HYPERDRIVE : env.HYPERDRIVE_MIGRATOR)
+const bindings = {
+  app: env.HYPERDRIVE,
+  migrator: env.HYPERDRIVE_MIGRATOR,
+  /** 拒绝连接的库（global-setup 提供的空闲端口），用来测查库失败 */
+  refused: env.HYPERDRIVE_REFUSED,
+}
+export function createAdminTestDb(role: keyof typeof bindings = 'app') {
+  return createDb(bindings[role])
 }
 
 export const cacheValues = new Map<string, string>()

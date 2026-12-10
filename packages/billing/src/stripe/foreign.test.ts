@@ -3,70 +3,62 @@ import { expect, it } from 'vitest'
 import { readForeignStripeEvent } from './foreign.ts'
 
 // HTTP 到数据库的整条链路见 apps/web/test/billing-foreign-webhooks.test.ts；这里只测正文里的边界。
-const event = (type: string, object: unknown) =>
-  ({ id: 'evt_test', type, data: { object } }) as unknown as Stripe.Event
-const metadata = { app: 'other-site', workspaceId: '019a0000-0000-7000-8000-000000000001' }
-const read = (type: string, object: unknown) =>
-  readForeignStripeEvent(event(type, object), 'this-site')
-
-it('collects every identifier that the body carries, expanded or not', () => {
-  expect(
-    read('charge.refunded', {
-      customer: { id: 'cus_1' },
-      payment_intent: { id: 'pi_1' },
-      refunds: { data: [{ id: 're_1' }, { id: 're_2' }] },
-      metadata,
-    }),
-  ).toEqual({
-    app: 'other-site',
-    references: {
-      customers: ['cus_1'],
-      orders: [],
-      subscriptions: [],
-      payments: ['pi_1'],
-      refunds: ['re_1', 're_2'],
-      workspaces: [metadata.workspaceId],
-    },
-  })
-  expect(
-    read('invoice.paid', {
-      customer: 'cus_1',
-      metadata: {},
-      payments: { data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_1' } }] },
-      parent: {
-        type: 'subscription_details',
-        subscription_details: { subscription: 'sub_1', metadata: { app: 'other-site' } },
+const ws = (n: number) => `019a0000-0000-7000-8000-00000000000${n}`
+const foreign = { app: 'other-site', workspaceId: ws(1) }
+const read = (type: string, object: unknown, previous_attributes?: unknown) =>
+  readForeignStripeEvent(
+    { id: 'evt_test', type, data: { object, previous_attributes } } as unknown as Stripe.Event,
+    'this-site',
+  )
+/** 标记只在订阅快照上，发票行、展开的付款另带元数据 */
+const invoice = (lineMetadata: unknown, paymentMetadata: unknown = {}) => ({
+  id: 'in_1',
+  customer: { id: 'cus_1', metadata: {} },
+  metadata: {},
+  payments: {
+    data: [{ payment: { payment_intent: { id: 'pi_1', metadata: paymentMetadata } } }],
+  },
+  lines: {
+    data: [
+      {
+        metadata: lineMetadata,
+        parent: { subscription_item_details: { subscription: 'sub_line' } },
       },
-    })?.references,
-  ).toMatchObject({ subscriptions: ['sub_1'], customers: ['cus_1'], payments: ['pi_1'] })
+    ],
+  },
+  parent: { subscription_details: { subscription: 'sub_1', metadata: foreign } },
+})
+
+it('collects identifiers and workspaces from anywhere in the body', () => {
+  const result = read('invoice.paid', invoice({ app: 'third-site', workspaceId: ws(2) }))
+  expect(result?.app).toBe('third-site')
+  expect(result?.references.ids).toEqual(
+    expect.arrayContaining(['in_1', 'cus_1', 'pi_1', 'sub_1', 'sub_line']),
+  )
+  expect(result?.references.workspaces.sort()).toEqual([ws(1), ws(2)])
 })
 
 it.each([
-  ['a charge without its payment', 'charge.refunded', { payment_intent: null, metadata }],
-  ['a dispute without its payment', 'charge.dispute.created', { payment_intent: null, metadata }],
-  [
-    'an invoice that also carries this site marker',
-    'invoice.paid',
-    {
-      metadata: { app: 'this-site' },
-      parent: {
-        type: 'subscription_details',
-        subscription_details: { subscription: 'sub_1', metadata },
-      },
-    },
-  ],
-  ['an invoice without a subscription', 'invoice.paid', { parent: null, metadata }],
-  ['a type that billing does not handle', 'customer.created', { id: 'cus_1', metadata }],
-])('leaves %s to the original flow', (_name, type, object) => {
-  expect(read(type, object)).toBeNull()
+  ['this site on an invoice line', invoice({ app: 'this-site' })],
+  ['an invalid marker on an invoice line', invoice({ app: '' })],
+  ['this site on an expanded payment', invoice({}, { app: 'this-site' })],
+  ['an invalid workspace on an invoice line', invoice({ workspaceId: 'unknown' })],
+])('leaves an invoice with %s to the original flow', (_name, object) => {
+  expect(read('invoice.paid', object)).toBeNull()
 })
 
-it('ignores workspace values that are not UUIDs instead of querying them', () => {
-  expect(
-    read('customer.subscription.updated', {
-      id: 'sub_1',
-      customer: 'cus_1',
-      metadata: { app: 'other-site', workspaceId: 'not-a-uuid' },
-    })?.references.workspaces,
-  ).toEqual([])
+it('requires both a marker and a workspace', () => {
+  const subscription = (metadata: unknown) => ({ id: 'sub_1', customer: 'cus_1', metadata })
+  const type = 'customer.subscription.updated'
+  expect(read(type, subscription(foreign))).not.toBeNull()
+  expect(read(type, subscription({ app: 'other-site' }))).toBeNull()
+  expect(read(type, subscription({ workspaceId: ws(1) }))).toBeNull()
+  expect(read(type, subscription(null))).toBeNull()
+  // 标记刚从本站改成别的站，或刚补上
+  for (const app of ['this-site', null])
+    expect(read(type, subscription(foreign), { metadata: { app } })).toBeNull()
+})
+
+it.each(['charge.dispute.created', 'customer.created'])('never ignores %s', (type) => {
+  expect(read(type, { id: 'du_1', payment_intent: 'pi_1', metadata: foreign })).toBeNull()
 })

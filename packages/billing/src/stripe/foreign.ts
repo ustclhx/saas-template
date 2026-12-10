@@ -13,182 +13,134 @@ import {
 import { and, eq, inArray, or, sql } from 'drizzle-orm'
 import type Stripe from 'stripe'
 import { isWorkspaceId } from './metadata.ts'
-import { stripeInvoiceSubscription, stripeObjectId } from './snapshots.ts'
 
-/** 通知正文里能和本站库对上的编号；本站不存扣款、发票和争议编号，只能经它们随附的编号核对。 */
+/** 通知正文里能拿来和本站库核对的编号 */
 export interface StripeReferences {
-  customers: string[]
-  orders: string[]
-  subscriptions: string[]
-  payments: string[]
-  refunds: string[]
+  /** 正文里出现的所有 Stripe 编号（cus_、sub_、pi_ 等），不分类，逐表核对 */
+  ids: string[]
+  /** 元数据里的空间编号，至少一个 */
   workspaces: string[]
 }
 
 /** 任一编号在本站库里有记录就返回 true；查询失败必须抛错，不能当成没有记录。 */
 export type StripeLocalRecordLookup = (references: StripeReferences) => Promise<boolean>
 
-type Id = string | { id: string } | null | undefined
-const ids = (...values: Id[]) =>
-  values.map((value) => stripeObjectId(value ?? null)).filter((id): id is string => Boolean(id))
+/**
+ * 可能忽略的通知。争议不在其中：本站按争议编号留的记录只在审计的 meta.providerDisputeId 里，
+ * 审计表没有能用上的索引，查它要扫全表；而 Stripe 也不会把付款的标记带到争议上，所以争议一律照原流程。
+ */
+const IGNORABLE_EVENTS: ReadonlySet<string> = new Set([
+  'checkout.session.completed',
+  'checkout.session.async_payment_succeeded',
+  'customer.subscription.created',
+  'customer.subscription.updated',
+  'customer.subscription.deleted',
+  'invoice.paid',
+  'invoice.payment_failed',
+  'charge.refunded',
+])
+const STRIPE_ID = /^[a-z]+_\w{1,250}$/
+
+/** 走完整个正文：发票行、已展开的对象和变更前的值里的元数据与编号都算。 */
+function readBody(
+  value: unknown,
+  found: { ids: Set<string>; metadata: Record<string, unknown>[] },
+) {
+  if (typeof value === 'string') {
+    if (STRIPE_ID.test(value)) found.ids.add(value)
+  } else if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'metadata' && child && typeof child === 'object') found.metadata.push(child)
+      readBody(child, found)
+    }
+  }
+}
 
 /**
- * 同一 Stripe 账户下的几个站都会收到全账户的通知。正文自带合法的 `app` 标记、且标的是别的站时，
- * 返回对方标记和正文里的编号，由调用方再查本站记录；其余情况（没有标记、标记不合格式、标的是本站、
- * 本站没设标识、缺少核对所需的编号、不处理的类型）一律返回 null，照原流程处理。只读正文，不调用 Stripe。
+ * 同一 Stripe 账户下的几个站都会收到全账户的通知。各类通知用同一条规则：正文里所有 `app` 标记都合法
+ * 且都不是本站，并且带着空间编号时，返回对方标记和正文里的编号，由调用方再查本站记录。
+ * 必须有空间编号：只凭标记认不出「本站的退款先于付款入库」「标记是后来补的」这类通知，忽略就不会再重投。
+ * 其余情况一律返回 null，照原流程处理。只读正文，不调用 Stripe。
  */
 export function readForeignStripeEvent(
   event: Stripe.Event,
   appId: string | null | undefined,
 ): { app: string; references: StripeReferences } | null {
-  if (!appId) return null
-  let marked: Stripe.Metadata | null | undefined
-  let others: (Stripe.Metadata | null | undefined)[] = []
-  const found: Partial<StripeReferences> = {}
-  switch (event.type) {
-    case 'checkout.session.completed':
-    case 'checkout.session.async_payment_succeeded': {
-      const session = event.data.object
-      marked = session.metadata
-      found.orders = ids(session.id)
-      found.customers = ids(session.customer)
-      found.subscriptions = ids(session.subscription)
-      found.payments = ids(session.payment_intent)
-      break
-    }
-    case 'customer.subscription.created':
-    case 'customer.subscription.updated':
-    case 'customer.subscription.deleted': {
-      const remote = event.data.object
-      marked = remote.metadata
-      found.subscriptions = ids(remote.id)
-      found.customers = ids(remote.customer)
-      break
-    }
-    case 'invoice.paid':
-    case 'invoice.payment_failed': {
-      const invoice = event.data.object
-      const subscriptionId = stripeInvoiceSubscription(invoice)
-      if (!subscriptionId) return null
-      marked = invoice.parent?.subscription_details?.metadata
-      others = [invoice.metadata]
-      found.subscriptions = [subscriptionId]
-      found.customers = ids(invoice.customer)
-      found.payments = ids(...(invoice.payments?.data ?? []).map((p) => p.payment?.payment_intent))
-      break
-    }
-    case 'charge.refunded': {
-      const charge = event.data.object
-      marked = charge.metadata
-      found.payments = ids(charge.payment_intent)
-      // 本站只按付款编号记账，缺了它就核对不了
-      if (!found.payments.length) return null
-      found.customers = ids(charge.customer)
-      found.refunds = ids(...(charge.refunds?.data ?? []))
-      break
-    }
-    case 'charge.dispute.created': {
-      const dispute = event.data.object
-      marked = dispute.metadata
-      found.payments = ids(dispute.payment_intent)
-      if (!found.payments.length) return null
-      break
-    }
-    default:
-      return null
-  }
-  const app = marked?.app
-  if (typeof app !== 'string' || !BILLING_APP_ID_PATTERN.test(app) || app === appId) return null
-  if (others.some((metadata) => metadata?.app === appId)) return null
-  return {
-    app,
-    references: {
-      customers: [],
-      orders: [],
-      subscriptions: [],
-      payments: [],
-      refunds: [],
-      ...found,
-      workspaces: [marked, ...others]
-        .map((metadata) => metadata?.workspaceId)
-        .filter((id): id is string => isWorkspaceId(id)),
-    },
-  }
+  if (!appId || !IGNORABLE_EVENTS.has(event.type)) return null
+  const found = { ids: new Set<string>(), metadata: [] as Record<string, unknown>[] }
+  readBody(event.data, found)
+  const values = (key: string) =>
+    found.metadata.filter((metadata) => Object.hasOwn(metadata, key)).map((m) => m[key])
+  const isForeign = (app: unknown): app is string =>
+    typeof app === 'string' && BILLING_APP_ID_PATTERN.test(app) && app !== appId
+  const apps = values('app')
+  const workspaces = values('workspaceId')
+  const [app] = apps
+  if (!isForeign(app) || !apps.every(isForeign)) return null
+  if (!workspaces.length || !workspaces.every(isWorkspaceId)) return null
+  return { app, references: { ids: [...found.ids], workspaces: [...new Set(workspaces)] } }
 }
 
-/** 空间含已软删除的：删除后仍会收到它的付款、退款和取消通知。 */
+/** 空间行永久保留（删除只写 deleted_at），所以含已删除的空间，存在即算本站。 */
 export function createStripeLocalRecordLookup(db: Database): StripeLocalRecordLookup {
-  return async ({ customers, orders, subscriptions, payments, refunds, workspaces }) => {
+  return async ({ ids, workspaces }) => {
     const payload = billingCompensation.payload
     const hit = { hit: sql`1` }
     const queries = [
-      subscriptions.length > 0 &&
-        db
-          .select(hit)
-          .from(subscription)
-          .where(
-            and(
-              eq(subscription.provider, 'stripe'),
-              inArray(subscription.providerSubscriptionId, subscriptions),
-            ),
+      db.select(hit).from(organization).where(inArray(organization.id, workspaces)),
+      db
+        .select(hit)
+        .from(subscription)
+        .where(
+          and(
+            eq(subscription.provider, 'stripe'),
+            inArray(subscription.providerSubscriptionId, ids),
           ),
-      payments.length > 0 &&
-        db
-          .select(hit)
-          .from(payment)
-          .where(and(eq(payment.provider, 'stripe'), inArray(payment.providerPaymentId, payments))),
-      orders.length > 0 &&
-        db
-          .select(hit)
-          .from(purchase)
-          .where(and(eq(purchase.provider, 'stripe'), inArray(purchase.providerOrderId, orders))),
-      customers.length > 0 &&
-        db
-          .select(hit)
-          .from(billingCustomer)
-          .where(
-            and(
-              eq(billingCustomer.provider, 'stripe'),
-              inArray(billingCustomer.providerCustomerId, customers),
-            ),
+        ),
+      db
+        .select(hit)
+        .from(payment)
+        .where(and(eq(payment.provider, 'stripe'), inArray(payment.providerPaymentId, ids))),
+      db
+        .select(hit)
+        .from(purchase)
+        .where(and(eq(purchase.provider, 'stripe'), inArray(purchase.providerOrderId, ids))),
+      db
+        .select(hit)
+        .from(billingCustomer)
+        .where(
+          and(
+            eq(billingCustomer.provider, 'stripe'),
+            inArray(billingCustomer.providerCustomerId, ids),
           ),
-      workspaces.length > 0 &&
-        db.select(hit).from(organization).where(inArray(organization.id, workspaces)),
-      refunds.length > 0 &&
-        db
-          .select(hit)
-          .from(paymentRefund)
-          .where(
-            and(
-              eq(paymentRefund.provider, 'stripe'),
-              inArray(paymentRefund.providerRefundId, refunds),
-            ),
-          ),
-      refunds.length > 0 &&
-        db
-          .select(hit)
-          .from(refundRequest)
-          .innerJoin(payment, eq(payment.id, refundRequest.paymentId))
-          .where(
-            and(eq(payment.provider, 'stripe'), inArray(refundRequest.providerRefundId, refunds)),
-          ),
+        ),
+      db
+        .select(hit)
+        .from(paymentRefund)
+        .where(
+          and(eq(paymentRefund.provider, 'stripe'), inArray(paymentRefund.providerRefundId, ids)),
+        ),
+      db
+        .select(hit)
+        .from(refundRequest)
+        .innerJoin(payment, eq(payment.id, refundRequest.paymentId))
+        .where(and(eq(payment.provider, 'stripe'), inArray(refundRequest.providerRefundId, ids))),
       // 竞争订阅回滚后，订阅和付款只留在补偿任务里
-      subscriptions.length + payments.length + refunds.length > 0 &&
-        db
-          .select(hit)
-          .from(billingCompensation)
-          .where(
-            and(
-              sql`${payload}->>'provider' = 'stripe'`,
-              or(
-                inArray(sql`${payload}->>'providerSubscriptionId'`, subscriptions),
-                inArray(sql`${payload}->'payment'->>'providerPaymentId'`, payments),
-                inArray(billingCompensation.providerRefundId, refunds),
-              ),
+      db
+        .select(hit)
+        .from(billingCompensation)
+        .where(
+          and(
+            sql`${payload}->>'provider' = 'stripe'`,
+            or(
+              inArray(sql`${payload}->>'providerSubscriptionId'`, ids),
+              inArray(sql`${payload}->'payment'->>'providerPaymentId'`, ids),
+              inArray(billingCompensation.providerRefundId, ids),
             ),
           ),
+        ),
     ]
-    for (const query of queries) if (query && (await query.limit(1)).length) return true
+    for (const query of queries) if ((await query.limit(1)).length) return true
     return false
   }
 }
