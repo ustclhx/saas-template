@@ -17,14 +17,13 @@ breaking: false
 
 ## 必须执行的动作
 
-没改过下列文件的项目无需动作，同步模板即可。
-
-1. **自己写了应用区布局或页头的项目**（不用模板的 `sidebar-layout.tsx` / `topbar-layout.tsx`）：确认前台有退出登录入口。可直接放模板的 `AccountMenu` 组件；自己实现时退出要经 `features/auth/auth-client.ts` 的 `signOut()`，失败时提示 `m.app_shell_sign_out_failed()`。改过 `routes/app/$slug/route.tsx` 布局选择的，把自定义布局登记进 `APP_LAYOUTS`，`layouts.test.tsx` 会替你检查退出入口。
-2. **在帐户页加了自己的表单、或在别处复用了帐户页组件的项目**：
+1. **只用模板布局与帐户页、没改过下列内容的项目**：无需动作，同步模板即可。
+2. **自己写了应用区布局或页头的项目**（不用模板的 `sidebar-layout.tsx` / `topbar-layout.tsx`）：确认前台有退出登录入口。可直接放模板的 `AccountMenu` 组件；自己实现时退出要经 `features/auth/auth-client.ts` 的 `signOut()`，失败时提示 `m.app_shell_sign_out_failed()`。改过 `routes/app/$slug/route.tsx` 布局选择的，把自定义布局登记进 `APP_LAYOUTS`，`layouts.test.tsx` 会替你检查退出入口。
+3. **在帐户页加了自己的表单、或在别处复用了帐户页组件的项目**：
    - 帐户页上的组件不能再引入 `authClient`，改用 `accountAuthClient(user.id)`（`features/settings/account-writes.scan.test.ts` 会检查帐户页路由直接引入的组件）。
    - 组件新增了必填参数：`PasswordSection` 的 `user`、`SignupBonusSection` 的 `userId`、`DeletionSection` 的 `accountUserId`；`removeAccount`、`removeWorkspace`、`claimSignupBonus` 调用时要传 `accountUserId`。类型检查会指出漏改的地方。
    - 自己的 server function 也要防旧标签页写错账号时，入参加 `accountUserId`，在处理前调用 `@saas/auth` 的 `assertAccountUser(context.user.id, data.accountUserId)`。
-3. **端到端测试里用接口或清 Cookie 代替点击退出的**：可改用 `e2e/fixtures.ts` 的 `signOutFromAccountMenu(page, 显示名)`，它会核对 Cookie 已清、旧会话被拒。
+4. **端到端测试里用接口或清 Cookie 代替点击退出的**：可改用 `e2e/fixtures.ts` 的 `signOutFromAccountMenu(page, 显示名)`，它会核对 Cookie 已清、旧会话被拒。
 
 ## 配置变更
 
