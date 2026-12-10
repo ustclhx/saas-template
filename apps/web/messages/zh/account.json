@@ -59,8 +59,8 @@
   "account_errors_unknown": "操作失败，请重试。",
   "account_deletion_heading_account": "删除登录账号",
   "account_deletion_heading_workspace": "删除团队账户",
-  "account_deletion_intro_account": "此操作会删除你的登录账号和个人账户，并清除姓名、邮箱与登录方式。你会退出已加入的团队账户，但团队账户本身不会删除。请先退出并重新登录，再在 10 分钟内完成删除。",
-  "account_deletion_intro_workspace": "将删除团队账户「{name}」。所有成员会立即失去访问权限，其中的内容保留 30 天，之后永久删除。你的登录账号和个人账户不受影响。",
+  "account_deletion_intro_account": "此操作会删除你的登录账号和个人账户，并清除登录资料（姓名、邮箱与登录方式）。你所在的团队账户会保留，但你会退出，你在其中的对话、生成任务和已发布的作品（如有）也会删除。请先退出并重新登录，再在 10 分钟内完成删除。",
+  "account_deletion_intro_workspace": "将删除团队账户「{name}」。所有成员会立即失去访问权限，已发布的作品（如有）会立即取消发布，其他内容在 30 天后开始永久删除。你的登录账号和个人账户不受影响。",
   "account_deletion_refund_policy": "删除会立即取消对应账户的订阅，但不会自动退款。请在删除前查看可申请退款的付款；已提交的退款申请仍会处理，结果会发到申请时留的邮箱。",
   "account_deletion_support_prompt": "需要付款方面的帮助？",
   "account_deletion_support_link": "请在删除前发邮件联系我们",
@@ -78,6 +78,6 @@
   "account_deletion_sign_out_failed": "退出登录失败，请重试。",
   "account_deletion_error_reauth": "请先退出并重新登录，再在 10 分钟内完成删除。",
   "account_deletion_error_sole_owner": "你是以下团队账户的唯一所有者。请先转让所有权或删除这些团队账户，再删除登录账号。",
-  "account_deletion_error_not_found": "未找到这个团队账户，它可能已被删除。",
+  "account_deletion_error_not_found": "找不到此团队账户，或你无权访问。",
   "account_deletion_error_permission": "只有所有者可以删除团队账户。"
 }

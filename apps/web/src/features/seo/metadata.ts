@@ -144,8 +144,8 @@ export function staticPage(path: string, locale: string): SeoPage {
       ? ['指南', '常见问题的简明答案。']
       : ['Guides', 'Short answers to common questions.'],
     '/docs': zh
-      ? ['文档', '查阅工作空间的入门、配置和内容指南。']
-      : ['Documentation', 'Getting started, configuration and content guides for your workspace.'],
+      ? ['文档', '查阅产品入门、配置和内容指南。']
+      : ['Documentation', 'Getting started, configuration and content guides.'],
     '/newsletter': zh
       ? ['订阅通讯', '订阅邮件通讯，获取最新产品消息。']
       : ['Newsletter', 'Subscribe to receive the latest product news.'],

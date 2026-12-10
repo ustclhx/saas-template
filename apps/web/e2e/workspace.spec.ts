@@ -52,6 +52,7 @@ test('workspace creation, invitation entry and personal switching obey tenancy f
       0,
     )
     await page.getByRole('link', { name: message('app_workspace_settings') }).click()
+    await expect(page).toHaveTitle(message('app_workspace_settings'))
     await expect(page.getByRole('form', { name: message('workspace_invite_form') })).toHaveCount(0)
     const sql = fixtureDb()
     const id = randomUUID()
@@ -68,6 +69,7 @@ test('workspace creation, invitation entry and personal switching obey tenancy f
       )
       await expect(page.getByLabel(message('workspace_switch_label'))).toHaveCount(0)
       await page.goto('/account')
+      await expect(page).toHaveTitle(message('app_shell_account_settings'))
       await expect(page.getByRole('button', { name: 'Save profile' })).toBeEnabled()
       await page.screenshot({ path: test.info().outputPath('tenancy-disabled.png') })
     } finally {

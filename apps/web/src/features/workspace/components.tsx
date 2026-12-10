@@ -327,7 +327,7 @@ export function WorkspaceSettings({ page }: { page: WorkspacePage }) {
                 <ul className="grid gap-3">
                   {page.invitations.map((i) => (
                     <li key={i.id}>
-                      {i.email} · {workspaceRoleLabel(i.role ?? 'member')} ·{' '}
+                      {i.email} · {i.role ? `${workspaceRoleLabel(i.role)} · ` : null}
                       {invitationStatusLabel(i.status)} ·{' '}
                       {m.workspace_invitation_expires({
                         date: new Date(i.expiresAt).toISOString().slice(0, 10),

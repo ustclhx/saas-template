@@ -5,7 +5,8 @@
 // 查哪里：
 // 1. 站点文案：apps/web/messages/<语言>/、plugins/<id>/messages/<语言>/（占位符 {workspace} 这类参数名不算文字）；
 // 2. 邮件：packages/email/src；首页内容配置：template.config.ts；
-// 3. 产品文档与法律页：apps/web/content/{docs,legal}（博客与指南是文章，误报多，不查）；
+// 3. 产品文档与法律页：apps/web/content/{docs,legal}。
+//    博客与指南正文不查：各站文章多，这些词常有别的意思（「书房空间布局」），误报大于收益，由写文章的人对照 §6.6；
 // 4. 没进文案文件的文字：apps/web/src、plugins/<id>/{src,routes} 与会把报错返回给用户的业务包里的字符串和 JSX 文字。
 //    后台代码、测试、SQL、new Error 与日志（只给开发者看）不查。
 //
@@ -22,6 +23,8 @@ const ALLOW = 'scripts/check-account-wording.allow.json'
 /** 与「账户」无关的固定说法 */
 const UNRELATED = /(?:存储|储存|磁盘|命名)空间|(?:儲存|磁碟|命名)空間/g
 const CJK_TERMS = /工作区|工作區|工作空间|工作空間|空间|空間/
+/** 网址与站内路径不随叫法变 */
+const ADDRESS = /(?<![\w\u3400-\u9fff])(?:https?:\/)?(?:\/[\w$:{}.~%-]+)+/g
 const EN_TERM = /\bworkspaces?\b/i
 
 const ADVICE =
@@ -31,7 +34,9 @@ const ADVICE =
 
 /** 文字里的旧叫法；没有时返回 undefined。placeholders：去掉 {workspace} 这类占位符再查 */
 export function oldTerm(text, { placeholders = false } = {}) {
-  const prose = (placeholders ? text.replace(/\{[^{}]*\}/g, ' ') : text).replace(UNRELATED, '')
+  const prose = (placeholders ? text.replace(/\{[^{}]*\}/g, ' ') : text)
+    .replace(ADDRESS, ' ')
+    .replace(UNRELATED, '')
   return CJK_TERMS.exec(prose)?.[0] ?? EN_TERM.exec(prose)?.[0]
 }
 
@@ -83,7 +88,29 @@ const INTERNAL_CALL = /(?:^|\.)(?:Error|TypeError|RangeError)$|^(?:log|logger|co
 const VISIBLE_ATTRIBUTE =
   /^(?:label|title|alt|placeholder|description|aria-label|aria-description)$/
 
-/** 源码里可能显示给用户的文字：字符串、模板字符串的固定部分、JSX 文字 */
+/** 比较两边是标识，不是给人看的文字 */
+const COMPARISON = new Set([
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+])
+/** 结果会成为整个表达式的值，文字沿用外层是否可见的判断 */
+const PASS_THROUGH = [
+  ts.isJsxExpression,
+  ts.isParenthesizedExpression,
+  ts.isAsExpression,
+  ts.isSatisfiesExpression,
+  ts.isNonNullExpression,
+  ts.isTemplateExpression,
+  ts.isTemplateSpan,
+]
+
+/**
+ * 源码里可能显示给用户的文字：字符串、模板字符串的固定部分、JSX 文字。
+ * visible 表示所在位置直接显示给用户（JSX 内容、可见属性），一路传进花括号、三元、`&&`、`??`、拼接与模板，
+ * 这些位置单个词也算文字；其余位置要像一句话（有空格）才算。对象的键、下标、比较值与 class 名是代码标识，不算。
+ */
 export function sourceTexts(source) {
   const found = []
   const add = (node, text, visible) => {
@@ -91,35 +118,60 @@ export function sourceTexts(source) {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
     found.push({ line: line + 1, text: text.replace(/\s+/g, ' ').trim() })
   }
-  const visit = (node) => {
+  const visit = (node, visible) => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isLiteralTypeNode(node))
       return
-    // SQL 等带标签的模板、只给开发者看的异常与日志
-    if (ts.isTaggedTemplateExpression(node)) return
+    // SQL 等带标签的模板、只给开发者看的异常与日志、对象的计算键
+    if (ts.isTaggedTemplateExpression(node) || ts.isComputedPropertyName(node)) return
     if (
       (ts.isNewExpression(node) || ts.isCallExpression(node)) &&
       INTERNAL_CALL.test(node.expression.getText(source))
     )
       return
     if (ts.isJsxText(node)) add(node, node.text, true)
-    else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      const parent = node.parent
-      const name =
-        parent && (ts.isJsxAttribute(parent) || ts.isPropertyAssignment(parent))
-          ? parent.name
-          : undefined
-      const attribute = name?.getText(source)
-      // 对象的键、class 名不是文字
-      if (name !== node && attribute !== 'className')
-        add(node, node.text, attribute !== undefined && VISIBLE_ATTRIBUTE.test(attribute))
-    } else if (ts.isTemplateExpression(node))
-      for (const part of [node.head, ...node.templateSpans.map((span) => span.literal)])
-        add(part, part.text, false)
-    node.forEachChild(visit)
+    else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
+      add(node, node.text, visible)
+    else if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node))
+      add(node, node.text, visible)
+    else if (ts.isJsxAttribute(node) || ts.isPropertyAssignment(node)) {
+      // 键可以带引号（'title': …）；计算键不是文字，只看值
+      const name = ts.isComputedPropertyName(node.name)
+        ? ''
+        : (node.name.text ?? node.name.getText(source))
+      if (node.initializer && name !== 'className')
+        visit(node.initializer, VISIBLE_ATTRIBUTE.test(name))
+    } else if (ts.isElementAccessExpression(node)) visit(node.expression, false)
+    else if (ts.isConditionalExpression(node)) {
+      visit(node.condition, false)
+      visit(node.whenTrue, visible)
+      visit(node.whenFalse, visible)
+    } else if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.kind
+      if (COMPARISON.has(operator)) {
+        for (const side of [node.left, node.right])
+          if (!ts.isStringLiteral(side) && !ts.isNoSubstitutionTemplateLiteral(side))
+            visit(side, false)
+        return
+      }
+      // `a && b` 显示的是 b
+      visit(node.left, visible && operator !== ts.SyntaxKind.AmpersandAmpersandToken)
+      visit(node.right, visible)
+    } else if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) {
+      for (const parameter of node.parameters) visit(parameter, false)
+      visit(node.body, visible)
+    } else {
+      const inner = visible && PASS_THROUGH.some((is) => is(node))
+      // JSX 内容里的 {…} 本身就是显示位置；属性值由上面的属性名决定
+      const child = inner || (ts.isJsxExpression(node) && !ts.isJsxAttribute(node.parent))
+      node.forEachChild((next) => visit(next, child))
+    }
   }
-  visit(source)
+  visit(source, false)
   return found
 }
+
+/** 文档里反引号标注的代码标识（workspace_id、`workspace`、路径、请求头）；`Workspace` 这类界面文字照查 */
+const CODE_SPAN = /`(?=[^`]*[a-z])[^`\sA-Z\u3400-\u9fff]+`/g
 
 /** 全部旧叫法：{ file, line?, key?, text, term } */
 export function findOldWording(root) {
@@ -144,7 +196,7 @@ export function findOldWording(root) {
       readFileSync(path, 'utf8')
         .split('\n')
         .forEach((text, index) => {
-          const term = oldTerm(text)
+          const term = oldTerm(text.replace(CODE_SPAN, ' '))
           if (term) problems.push({ file: rel(path), line: index + 1, text: text.trim(), term })
         })
 

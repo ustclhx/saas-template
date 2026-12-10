@@ -59,8 +59,8 @@
   "account_errors_unknown": "Something went wrong. Try again.",
   "account_deletion_heading_account": "Delete user account",
   "account_deletion_heading_workspace": "Delete team account",
-  "account_deletion_intro_account": "This deletes the user account you sign in with and your personal account, and removes your name, email, and sign-in methods. You'll leave any team accounts you belong to, but the team accounts themselves aren't deleted. Sign out and sign in again, then complete deletion within 10 minutes.",
-  "account_deletion_intro_workspace": "This deletes the team account \"{name}\". All members lose access immediately, and its content is kept for 30 days before being permanently deleted. Your user account and personal account aren't affected.",
+  "account_deletion_intro_account": "This deletes the user account you sign in with and your personal account, and removes your sign-in details (name, email, and sign-in methods). Team accounts you belong to are kept, but you'll be removed from them, and any chats, generation tasks, and published works you have there will also be deleted. Sign out and sign in again, then complete deletion within 10 minutes.",
+  "account_deletion_intro_workspace": "This deletes the team account \"{name}\". All members lose access immediately, and any published works are unpublished immediately. Other content starts being permanently deleted after 30 days. Your user account and personal account aren't affected.",
   "account_deletion_refund_policy": "Any active subscription on the account being deleted will be canceled immediately, with no automatic refund. Review refundable payments before deleting. Pending refund requests will still be processed, and updates will go to the contact email you provided.",
   "account_deletion_support_prompt": "Need help with a payment?",
   "account_deletion_support_link": "Email support before deleting",
@@ -78,6 +78,6 @@
   "account_deletion_sign_out_failed": "Could not sign out. Please try again.",
   "account_deletion_error_reauth": "Sign out and sign in again, then complete deletion within 10 minutes.",
   "account_deletion_error_sole_owner": "You are the only owner of the team accounts below. Transfer ownership or delete them before deleting your user account.",
-  "account_deletion_error_not_found": "This team account was not found. It may already have been deleted.",
+  "account_deletion_error_not_found": "This team account wasn't found, or you don't have access to it.",
   "account_deletion_error_permission": "Only owners can delete a team account."
 }
