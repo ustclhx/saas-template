@@ -3,7 +3,14 @@ import { expect, type Page, test } from '@playwright/test'
 import { capture, grant, hold } from '@saas/credits'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { actionDb, actor } from './billing-actions-helper.ts'
-import { adminMessage, fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
+import {
+  adminMessage,
+  fixtureDb,
+  grantStepUp,
+  message,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -314,7 +321,9 @@ test('空间详情展示积分、重叠订阅，并恢复原 owner 的访问', a
     await sql`update organization set deleted_at=now() where id=${workspaceId}`
     await sql`delete from member where organization_id=${workspaceId}`
     await ownerPage.goto(`/app/${slug}`)
-    await expect(ownerPage.getByRole('heading', { name: 'Workspace not found' })).toBeVisible()
+    await expect(
+      ownerPage.getByRole('heading', { name: message('app_workspace_not_found') }),
+    ).toBeVisible()
     await page.goto('/admin/workspaces')
     await page.getByLabel('Search workspaces').fill(workspaceId)
     // DataTable 筛选下拉为 @saas/ui Select（add-ui-design-system 4.2）

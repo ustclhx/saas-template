@@ -40,7 +40,7 @@ export interface StudioWorkMutation {
 
 export function assertStudioWritable(actor: StudioWorkActor) {
   if (actor.workspaceReadOnly || !['owner', 'admin', 'member'].includes(actor.role))
-    throw new AppError('WORKSPACE_READ_ONLY', 'Workspace writes are disabled', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Account is read-only', { status: 403 })
 }
 
 export async function lockStudioWorkspace(

@@ -816,7 +816,7 @@ const copy = pending?.action === 'transfer'
 
 | 模式 | 组成 | 状态 |
 |---|---|---|
-| 工作台 | 侧边栏（分组由项目注册、可折叠、手机抽屉、底部升级与账户入口），与顶部布局经 `ui.appLayout` 二选一 | 现有（tasks 8.3），见下文 |
+| 工作台 | 侧边栏（分组由项目注册、可折叠、手机抽屉、底部升级与个人菜单），与顶部布局经 `ui.appLayout` 二选一 | 现有（tasks 8.3），见下文 |
 | 后台列表 | `DataTable` + `adminListSearch` / `adminListPage`，筛选改变回第一页；批量操作传 `selection`（复选框列、表头全选本页、「已选 N 项」操作栏，选择状态由调用方持有，文案经 `labels` 传入）；排序在列上声明 `sortKey`，表传 `sort` / `onSortChange`，排序写进地址参数 `sort=<键>.<asc\|desc>`（`parseDataTableSort` / `formatDataTableSort`）由服务端排序，同列再点切换升降序、换列从降序开始；工具条按钮（导出等）传 `toolbarActions`；编号等次要列 `hideOnMobile`（< md 隐藏）；表头不换行，列多时横向滚动。后台列表在 < md 传 `mobileCard`，每行换成 `DataTableCard` 两行卡片（第一行邮箱等主信息一行省略加右侧金额，第二行时间与状态徽标），整张卡片打开详情面板（`features/admin/record-details.tsx`）或进入详情页，不横向滑动（设计师 2026-12-09）。筛选下拉没有「全部」项且未选值时显示占位文字、提交不带该参数 | 现有；行选择 add-media-studio（后台作品审核）；排序、工具条与窄屏列 admin-charts-console |
 | 表单 | `useAppForm` + 字段组件，提交按钮 `SubmitButton`，错误用 `FieldErrors` | 现有 |
 | 长文阅读 | `Reader`：安全 Markdown、自动目录、吸顶高亮、阅读进度、打印样式与导出 PDF（`registerPdfExporter` 扩展点），见 §4 | 已提供（tasks 8.4），预览 `/dev/ui#reader` 与整页 `/dev/ui/reader?state=ready\|empty\|loading\|error` |
@@ -855,8 +855,8 @@ export function registerProjectAppNav() {
 `registry.ts` 每次加载先清空注册表再按序调用两者（热更新不残留旧条目）。`to` 取生成路由树中 `/app/$slug` 下的路由，
 写错路径时类型检查失败。当前项取路径相同或位于条目之下、路径最长的条目（`exact` 只匹配相同路径）。
 顶部布局保留原有链接，并在其后渲染项目新增的条目（模板条目 id 之外的）。
-两种布局共用账户菜单 `account-menu.tsx`（账户设置、退出登录）：侧边栏布局在底部，顶部布局在右上角铃铛旁。
-布局登记在 `layouts.tsx` 的 `APP_LAYOUTS`（覆盖 `ui.appLayout` 全部取值），每个布局都要渲染账户菜单，由 `layouts.test.tsx` 检查。
+两种布局共用个人菜单 `account-menu.tsx`（个人资料与安全、退出登录）：侧边栏布局在底部，顶部布局在右上角铃铛旁。
+布局登记在 `layouts.tsx` 的 `APP_LAYOUTS`（覆盖 `ui.appLayout` 全部取值），每个布局都要渲染个人菜单，由 `layouts.test.tsx` 检查。
 
 顶部条的标题是页面 h1（默认为当前导航项名称），页面正文从 h2 开始，不再重复同名标题。页头带说明和主操作的页面
 （agents 列表、对话页、agents 对话页、临时上下文对话页）由正文页头承担页面 h1，顶部条不出标题，由路由 `staticData.shellTitle` 声明：
@@ -1098,6 +1098,26 @@ PY
 | `niceMax` / `bucketByWeek` / `formatDelta` | — | 纵轴上限（留 8% 后取 1、1.2、1.6、2、3、4、5、6、8 × 10ⁿ，无数据为 4）；按 ISO 周分桶（首尾不满一周照实际起止）；较上期变化（相对变化上期为 0 时 null，`mode: 'points'` 为百分点） |
 
 `/dev/ui#charts` 用示例数据与新站空数据各渲染一套，含 7 / 30 / 90 天切换（90 天按周合并）。
+
+### 6.6 用词：账户与账号
+
+普通用户看到的文字里，数据、积分与计费归属的那个单位（代码里的 workspace / organization）只叫「账户」，
+英文 account；不写「工作区」「工作空间」「空间」「workspace」。由 `pnpm check` 的
+`scripts/check-account-wording.mjs` 守着，词义不同或只给管理员看的文字登记在 `check-account-wording.allow.json`。
+博客与指南正文不在检查范围（这些词在文章里常有别的意思），由作者自己复核。
+代码命名、文案键名、网址、事件名、后台与 admin MCP 的文字不变。
+
+| 指什么 | 中文 | 英文 |
+|---|---|---|
+| 注册时自动开通、只属于本人的 | 个人账户 | Personal account |
+| 可邀请成员共用的 | 团队账户 | Team account |
+| 当前账户的设置页 `/app/$slug/settings` | 账户设置 | Account settings |
+| 登录者本人那页 `/account` | 个人资料与安全 | Profile & security |
+| 打开上一页的菜单（含退出登录） | 个人菜单 | Profile menu |
+| 用来登录的身份 | 账号；删除时写「登录账号」 | account；容易混淆处写 user account |
+
+- 同一个菜单、导航里不出现两个相同的入口名，由 `features/app-shell/entry-names.test.tsx` 守着。
+- 删除、转让、移除成员、邀请、欠款一律写全称（「团队账户」或「登录账号」），不单写「账户」，并说清不受影响的是哪一个。
 
 ## 7. 组件预览页
 

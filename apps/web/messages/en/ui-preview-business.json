@@ -51,7 +51,7 @@
   "ui_preview_biz_last_action": "Last action: {action}",
   "ui_preview_biz_locked": "Members-only feature",
   "ui_preview_biz_locked_title": "Bulk export reports",
-  "ui_preview_biz_locked_desc": "Available after upgrading. Export every report in the workspace as PDF at once.",
+  "ui_preview_biz_locked_desc": "Available after upgrading. Export every report in the account as PDF at once.",
   "ui_preview_biz_locked_badge": "Members",
   "ui_preview_biz_locked_action": "Upgrade to Pro",
   "ui_preview_biz_locked_preview": "Export all",

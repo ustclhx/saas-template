@@ -297,7 +297,7 @@ async function context(request: Request, workspaceId: string, deps: MediaHttpDep
     .limit(1)
   if (!membership) throw notFound()
   if (write && !templateConfig.tenancy.multiTenant && !workspace.isPersonal)
-    throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', { status: 403 })
   setLogContext({ workspaceId, userId: fresh.user.id })
   return { ...fresh, workspace, member: membership }
 }
@@ -472,7 +472,7 @@ export async function submitWorkspaceMedia(
     })
     const storageBytes = Math.floor(current.features.storageGb * 1024 ** 3)
     if ((await getStorageUsage(tx, resolved.workspace.id)) >= storageBytes)
-      throw new AppError('STORAGE_QUOTA_EXCEEDED', 'Workspace storage quota is full', {
+      throw new AppError('STORAGE_QUOTA_EXCEEDED', 'Account storage quota is full', {
         status: 403,
       })
     for (const name of validated.fileParams) {

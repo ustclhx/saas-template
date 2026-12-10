@@ -254,14 +254,14 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
           beforeCreateOrganization: async () => {
             throw APIError.from('FORBIDDEN', {
               code: 'USE_WORKSPACE_CREATION',
-              message: 'Use authenticated workspace creation',
+              message: 'Use authenticated team account creation',
             })
           },
           // Native server-only addMember cannot skip workspace admission.
           beforeAddMember: async () => {
             throw APIError.from('FORBIDDEN', {
               code: 'USE_WORKSPACE_INVITATION',
-              message: 'Use the workspace invitation flow',
+              message: 'Use the team account invitation flow',
             })
           },
         },

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 
 // 每种应用区布局都要有退出登录入口：曾经只有侧边栏布局有，选顶部布局的项目前台无法退出。
-// 新增布局（APP_LAYOUTS 里多一项）漏了账户菜单时，这里失败。
+// 新增布局（APP_LAYOUTS 里多一项）漏了个人菜单时，这里失败。
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
@@ -85,7 +85,7 @@ describe('每种应用区布局都有退出登录入口', () => {
   })
 
   for (const layout of uiAppLayouts) {
-    it(`${layout}：账户菜单里有「退出登录」，点了退出并进入登录页；失败时提示`, {
+    it(`${layout}：个人菜单里有「退出登录」，点了退出并进入登录页；失败时提示`, {
       timeout: 20_000,
     }, async () => {
       const Layout = APP_LAYOUTS[layout]

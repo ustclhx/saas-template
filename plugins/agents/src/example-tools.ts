@@ -16,7 +16,7 @@ const currentTime = defineAgentTool({
 
 export const listWorkspaceFiles = defineAgentTool({
   name: 'list_workspace_files',
-  description: `List up to ${WORKSPACE_FILE_LIMIT} recent files in the current workspace, with their display names, MIME types, and sizes in bytes.`,
+  description: `List up to ${WORKSPACE_FILE_LIMIT} recent files in the current account, with their display names, MIME types, and sizes in bytes.`,
   input: z.strictObject({}),
   async execute(_input, { db, workspaceId }: AgentExecutionContext) {
     return scoped(db, workspaceId)

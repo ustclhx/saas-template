@@ -18,7 +18,7 @@
   "media_error": "Could not submit the task. Please try again.",
   "media_upload_error": "Upload failed. Please try again.",
   "media_quota": "Storage used: {bytes} bytes",
-  "media_readonly": "This workspace is read-only.",
+  "media_readonly": "This account is read-only.",
   "media_credits_error": "Not enough available credits. Go to billing to check your balance or get more.",
   "media_upgrade_error": "Your plan doesn't support this. Go to billing to upgrade.",
   "media_quota_error": "Storage or task limit reached. Delete some files or try again later.",

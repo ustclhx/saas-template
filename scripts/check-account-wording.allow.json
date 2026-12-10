@@ -1,0 +1,50 @@
+{
+  "description": "用户能看到的文字里允许保留「空间」「工作空间」「workspace」的地方（scripts/check-account-wording.mjs）。只登记词义不同或只给管理员看的文字，每条写明文件、原文与原因；指「账户」的文字一律改掉。衍生项目自己的例外也写在这里。",
+  "entries": [
+    {
+      "file": "apps/web/src/features/seo/home-copy.ts",
+      "text": "AI 工作空间",
+      "reason": "公开页的搜索标题与描述：「AI 工作空间」是产品类别的说法，不是数据归属的那个单位；公开页标题与描述不随本次改名变动"
+    },
+    {
+      "file": "apps/web/src/features/seo/home-copy.ts",
+      "text": "在一个工作空间中使用 AI 对话、创作与团队协作。",
+      "reason": "公开页的搜索标题与描述：「AI 工作空间」是产品类别的说法，不是数据归属的那个单位；公开页标题与描述不随本次改名变动"
+    },
+    {
+      "file": "apps/web/src/features/seo/home-copy.ts",
+      "text": "Your AI workspace",
+      "reason": "公开页的搜索标题与描述：「AI 工作空间」是产品类别的说法，不是数据归属的那个单位；公开页标题与描述不随本次改名变动"
+    },
+    {
+      "file": "apps/web/src/features/seo/home-copy.ts",
+      "text": "AI conversations, creation and team collaboration in one workspace.",
+      "reason": "公开页的搜索标题与描述：「AI 工作空间」是产品类别的说法，不是数据归属的那个单位；公开页标题与描述不随本次改名变动"
+    },
+    {
+      "file": "apps/web/src/features/seo/metadata.ts",
+      "text": "比较订阅套餐与积分包，选择适合你的 AI 工作空间。",
+      "reason": "公开页的搜索标题与描述：「AI 工作空间」是产品类别的说法，不是数据归属的那个单位；公开页标题与描述不随本次改名变动"
+    },
+    {
+      "file": "apps/web/src/features/seo/metadata.ts",
+      "text": "Compare subscriptions and credit packs for your AI workspace.",
+      "reason": "公开页的搜索标题与描述：「AI 工作空间」是产品类别的说法，不是数据归属的那个单位；公开页标题与描述不随本次改名变动"
+    },
+    {
+      "file": "packages/auth/src/workspace-lifecycle.ts",
+      "text": "Deleted workspace not found",
+      "reason": "恢复已删除数据的后台接口，只有管理员会看到"
+    },
+    {
+      "file": "packages/auth/src/workspace-lifecycle.ts",
+      "text": "Workspace retention period has ended",
+      "reason": "恢复已删除数据的后台接口，只有管理员会看到"
+    },
+    {
+      "file": "packages/auth/src/workspace-lifecycle.ts",
+      "text": "Original owner workspace limit reached",
+      "reason": "恢复已删除数据的后台接口，只有管理员会看到"
+    }
+  ]
+}

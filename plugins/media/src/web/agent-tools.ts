@@ -44,7 +44,7 @@ async function resolveWorkspace(ctx: PluginAgentToolContext) {
     : []
   if (!workspace || !membership) throw new AppError('NOT_FOUND', 'Not found', { status: 404 })
   if (!templateConfig.tenancy.multiTenant && !workspace.isPersonal)
-    throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', { status: 403 })
   return { workspace, member: membership }
 }
 

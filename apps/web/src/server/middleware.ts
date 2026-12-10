@@ -114,7 +114,7 @@ export function withEntitlement<const Capability extends string = never>(
     .middleware([withWorkspace])
     .server(async ({ context, data, next }) => {
       if (access === 'write' && context.workspaceReadOnly)
-        throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', {
+        throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', {
           status: 403,
         })
       requireFeature('billing')

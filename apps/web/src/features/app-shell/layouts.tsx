@@ -12,7 +12,7 @@ export interface AppLayoutProps {
 
 /**
  * 应用区布局登记表：template.config.ts 的 ui.appLayout 每个取值对应一个布局（类型要求齐全）。
- * 每个布局都要渲染账户菜单（account-menu.tsx）里的退出入口，layouts.test.tsx 逐个核对。
+ * 每个布局都要渲染个人菜单（account-menu.tsx）里的退出入口，layouts.test.tsx 逐个核对。
  */
 export const APP_LAYOUTS: Record<UiAppLayout, (props: AppLayoutProps) => ReactElement> = {
   sidebar: ({ page, sidebarOpen }) => <SidebarLayout page={page} defaultOpen={sidebarOpen} />,

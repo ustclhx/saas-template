@@ -35,7 +35,9 @@ async function confirmAccountDeletion(page: Page) {
 async function expectWorkspaceMissing(page: Page, path: string) {
   const response = await page.goto(path)
   expect(response?.status()).toBe(404)
-  await expect(page.getByRole('heading', { name: 'Workspace not found' })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: message('app_workspace_not_found') }),
+  ).toBeVisible()
   await expect(page.getByTestId('workspace-name')).toHaveCount(0)
 }
 
@@ -147,15 +149,17 @@ test('team deletion is owner-only, blocks sole-owner account deletion and revoke
     await page.goto(await emailLink(ownerEmail))
     await expect(page.getByText('Your email address is verified.')).toBeVisible()
     await page.goto('/app')
-    await page.getByRole('button', { name: 'Create team workspace' }).click()
-    await page.getByLabel('Team name', { exact: true }).fill(teamName)
-    await page.getByLabel('Workspace URL', { exact: true }).fill(slug)
-    await page.getByRole('button', { name: 'Create team', exact: true }).click()
+    await page.getByRole('button', { name: message('workspace_create_team') }).click()
+    await page.getByLabel(message('workspace_create_name'), { exact: true }).fill(teamName)
+    await page.getByLabel(message('workspace_create_url'), { exact: true }).fill(slug)
+    await page
+      .getByRole('button', { name: message('workspace_create_submit'), exact: true })
+      .click()
     await expect(page).toHaveURL(new RegExp(`/app/${slug}$`))
     await seedWorkspaceSeats(slug)
     await page.goto(`/app/${slug}/settings`)
-    await page.getByLabel('Invite email').fill(memberEmail)
-    await page.getByRole('button', { name: 'Send invitation' }).click()
+    await page.getByLabel(message('workspace_invite_email')).fill(memberEmail)
+    await page.getByRole('button', { name: message('workspace_invite_submit') }).click()
     await expect(page.getByText(memberEmail, { exact: false })).toBeVisible()
     const [invitation] =
       await sql`select i.id from invitation i join organization o on o.id = i.organization_id where i.email = ${memberEmail} and o.slug = ${slug}`

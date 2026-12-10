@@ -27,7 +27,7 @@ export interface AccountTriggerProps {
 }
 
 /**
- * 应用区的账户菜单（账户设置 + 退出登录），各布局共用；布局只决定触发按钮的样子与弹出方向。
+ * 应用区的个人菜单（个人资料与安全 + 退出登录），各布局共用；布局只决定触发按钮的样子与弹出方向。
  * 每种布局都必须渲染它，否则该布局下用户无法退出登录（layouts.test.tsx 守护）。
  */
 export function AccountMenu({
