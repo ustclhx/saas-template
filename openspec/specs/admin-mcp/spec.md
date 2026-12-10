@@ -39,22 +39,34 @@ MCP 端点 SHALL 对每次请求校验 `Authorization: Bearer` 令牌：哈希�
 - **THEN** 返回 429，不执行工具
 
 ### Requirement: 工具与 scope
-`admin:read` 令牌 SHALL 只能调用只读工具：运行时设置读取与列表、AI 模型列表、功能模型、用户搜索与详情、空间列表、订单列表、积分流水、审计列表、业务指标。写工具 `settings.set` 与 `models.update` MUST 需要 `admin:write`。读工具返回的字段 MUST 不超出后台页面本来展示的范围，分页与后台列表一致。系统 MUST NOT 提供退款、删除或封禁用户、积分调整、支付平台写操作、模拟登录的工具。
+`admin:read` 令牌 SHALL 只能调用只读工具：运行时设置读取与列表、AI 模型列表、功能模型、用户搜索与详情、空间列表、订单列表、积分流水、审计列表、业务指标、待确认记录查询。写工具 `settings.set`、`models.update`、`credits.adjust`（空间积分增加或收回批次）与 `refunds.review`（审核已有退款申请）MUST 需要 `admin:write`。读工具返回的字段 MUST 不超出后台页面本来展示的范围，分页与后台列表一致。命中敏感操作清单的写工具调用 MUST 经管理员确认后才执行。系统 MUST NOT 提供删除或封禁用户、模拟登录、创建管理员令牌、退款审核以外的支付平台写操作的工具。
 
 #### Scenario: 只读令牌调用写工具
 - **WHEN** 只有 `admin:read` 的令牌调用 `settings.set`
 - **THEN** 返回权限错误，设置不变，审计记录该次被拒的调用
 
+#### Scenario: 调用退款审核
+- **WHEN** 持有 `admin:write` 的令牌调用 `refunds.review` 以部分金额通过某退款申请
+- **THEN** 返回 `needs_owner_confirm`，退款申请状态不变，直到管理员在后台确认
+
 ### Requirement: 写工具与 dryRun
-`settings.set` SHALL 按设置定义校验后写入任意已登记的运行时设置，写入后清除该项缓存（与后台保存一致），返回新旧值。`models.update` SHALL 复用后台模型管理的校验，修改模型的启用状态、参数与定价。两者 SHALL 支持 `dryRun: true`：校验并返回将写入的新旧值，但 MUST NOT 落库或清缓存。写工具 MUST 经与后台相同的 `adminAction` 包装执行。
+`settings.set` SHALL 按设置定义校验后写入任意已登记的运行时设置，写入后清除该项缓存（与后台保存一致），返回新旧值。`models.update` SHALL 复用后台模型管理的校验，修改模型的启用状态、参数与定价。写入密钥类设置或修改定价时，两者 SHALL 返回 `needs_owner_confirm`，经管理员确认后才写入；其余改动直接写入。写工具 SHALL 支持 `dryRun: true`：校验并返回将写入的新旧值（密钥脱敏），但 MUST NOT 落库、清缓存或创建待确认记录。写工具 MUST 经与后台相同的 `adminAction` 包装与敏感操作清单执行。
 
 #### Scenario: 先预览再写入
-- **WHEN** agent 以 `dryRun: true` 调用 `settings.set`，确认后再以 `dryRun: false` 调用
+- **WHEN** agent 以 `dryRun: true` 调用 `settings.set` 修改普通设置，确认后再以 `dryRun: false` 调用
 - **THEN** 第一次返回新旧值且数据库不变，第二次写入并返回相同的新旧值
 
 #### Scenario: 非法取值
 - **WHEN** `settings.set` 的值不符合该设置项的 schema
 - **THEN** 返回校验错误，设置不变
+
+#### Scenario: 写密钥类设置
+- **WHEN** agent 以 `dryRun: false` 调用 `settings.set` 写入 `operations.telegramBotToken`
+- **THEN** 返回 `needs_owner_confirm`，设置不变，直到令牌所属管理员在后台确认
+
+#### Scenario: 只改模型启停
+- **WHEN** agent 调用 `models.update` 只停用某模型
+- **THEN** 直接写入并返回新旧值，不需要确认
 
 ### Requirement: 调用审计
 每次 tools/call（包括只读与被拒绝的调用）SHALL 写一条审计：操作人为令牌所属管理员，`meta` 含 `via: 'mcp'`、令牌 id、工具名、参数摘要与结果（成功或错误码）。参数摘要中密钥类设置的值 MUST 脱敏。写工具的审计 MUST 与业务写入同事务，并与后台保存使用相同的新旧值格式。
@@ -84,3 +96,22 @@ MCP 端点 SHALL 对每次请求校验 `Authorization: Bearer` 令牌：哈希�
 #### Scenario: 插件未启用
 - **WHEN** 项目未启用 studio
 - **THEN** `tools/list` 中没有 studio 前缀的工具
+
+### Requirement: 测试账号工具
+`users.search` 与 `users.get` SHALL 返回每个账号的测试标记与是否计入统计，`users.search` SHALL 支持按测试标记筛选，并 SHALL 支持按邮箱域名找账号：只匹配域名等于它或是它子域的邮箱（与注册时自动标记同一规范化规则），MUST NOT 匹配姓名或只是前缀相同的其他域名。账号 ID 的大小写 MUST NOT 影响结果。`users.set_test_account` SHALL 需要 `admin:write`，一次标记或取消最多 100 个账号，支持 `dryRun` 预览，返回每个账号的新旧值；任一账号不存在时 MUST 整批不写。它只影响统计、可以撤回，SHALL 直接执行，不需要管理员确认；每个账号的变化 MUST 写审计。
+
+#### Scenario: 按域名补标
+- **WHEN** agent 用 `users.search` 按邮箱域名翻完全部结果、得到某测试域名及其子域下的 30 个账号，再用 `users.set_test_account` 标记
+- **THEN** 30 个账号都被标记，审计有 30 条记录，当晚统计按新口径重算
+
+#### Scenario: 前缀相同的域名
+- **WHEN** agent 按 `lab.io` 找账号，库里另有 `a@mylab.io` 和姓名里含 `lab.io` 的账号
+- **THEN** 这两个账号不在结果里
+
+#### Scenario: 含不存在的账号
+- **WHEN** 传入的 ID 里有一个不存在
+- **THEN** 返回错误指出这个 ID，其余账号也不被修改
+
+#### Scenario: 只读令牌
+- **WHEN** 只有 `admin:read` 的令牌调用 `users.set_test_account`
+- **THEN** 调用被拒绝
