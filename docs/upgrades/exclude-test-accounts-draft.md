@@ -33,9 +33,9 @@ breaking: false
 ### 0033_exclude_test_accounts
 
 - 类别：扩展
-- 兼容上一版本代码：是。新列可空或带默认值，旧代码不读也不写；`metrics_daily` 的积分消耗、超额两列从 `integer` 扩成 `bigint`，旧代码读写照常（读出时转成数字，写入的值本来就在 32 位以内）。
+- 兼容上一版本代码：是
 - 锁表与耗时：迁移器把这次所有待跑的迁移放在同一个事务里，锁一直持有到提交。先改 `metrics_daily`（两列扩成 `bigint` 会重写这张小表）和 `metrics_cohort_weekly`，最后给 `user` 加列并补标示例邮箱账号；从改 `user` 起到提交，**期间登录、注册和会话校验会等待**，后台概况也读不到。本地实测：1 万用户整段约 0.05 秒，10 万用户约 0.3 秒。任一语句等锁超过 5 秒或执行超过 10 秒，整个事务回滚（同批的其他迁移也一起回滚），数据库保持升级前的样子，可原样重跑。用户很多的站，选访问少的时段部署。
-- 回滚：只回退代码，新列与加宽的列保留，旧代码照常读写。
+- 回滚：只回退代码，新列与加宽的列保留，旧代码照常读写：新列可空或带默认值，旧代码不读也不写；`metrics_daily` 的积分消耗、超额两列从 `integer` 扩成 `bigint`，旧代码读出时照样转成数字，写入的值本来就在 32 位以内。
 
 `user.test_account` 为测试账号标记；`metrics_daily.population_digest`、`metrics_cohort_weekly.population_digest` 记录算这一行时的不计入名单；`metrics_daily.funnel_digest` 记录漏斗按哪份名单核实过；`metrics_daily.snapshot_workspaces` 记录付费空间快照那一刻的空间数，迁移时用原来的 `total_workspaces` 填上。
 
