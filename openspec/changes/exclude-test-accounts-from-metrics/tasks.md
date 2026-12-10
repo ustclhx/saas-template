@@ -62,3 +62,9 @@
 - [x] 9.4 撤掉发版检查的扩列例外，扩列按收缩处理，升级说明标 `breaking: true`、`requiresDeployed: 0.18.0`。验证：`node --test scripts/template-release.test.mjs`、`template-release lint-migrations`
 - [x] 9.5 积分类聚合按 `bigint` 精确求和，不经双精度；口径文档写明数值范围。验证：`exactJson` 超过 2^53 往返用例
 - [x] 9.6 升级核验 SQL 用转义写空白字符、空站点不生成日期；升级说明加切换完成后的补查步骤。验证：核验 SQL 与程序的不计入名单对拍
+
+## 10. 审查第三轮（#711）
+
+- [x] 10.1 激活只在近 35 天与近 90 天内过期补算的注册日覆盖，其余保留历史值。验证：「近 90 天以前」用例断言标记唯一激活者后激活不变
+- [x] 10.2 升级说明补查时段分开写：首次部署为迁移补标结束到最后一个旧网页退出，回滚为旧网页恢复服务到再次全部切到新网页，都按创建时间筛选再核对地址
+- [x] 10.3 核验 SQL 放到 `packages/db/sql/metrics-population-check.sql`，测试读它；升级说明保留可复制的一份，`scripts/check-upgrade-sql.mjs`（`pnpm check`）按首行标识核对两份逐字一致，草稿改名不影响

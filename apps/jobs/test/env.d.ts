@@ -8,13 +8,8 @@ declare namespace Cloudflare {
   }
 }
 
-/** 测试里按原文读迁移 SQL 与升级说明（vite 的 ?raw 导入），与运行时规则对拍 */
+/** 测试里按原文读迁移 SQL 与升级核验 SQL（vite 的 ?raw 导入），与运行时规则对拍 */
 declare module '*.sql?raw' {
-  const text: string
-  export default text
-}
-
-declare module '*.md?raw' {
   const text: string
   export default text
 }

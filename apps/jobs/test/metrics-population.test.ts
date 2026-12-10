@@ -15,9 +15,9 @@ import {
 import { newId } from '@saas/shared'
 import { and, count, eq, gte, inArray, lt } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-// 发版时草稿并入 <版本>.md，这里的路径跟着改
-import upgradeDraft from '../../../docs/upgrades/exclude-test-accounts-draft.md?raw'
 import migration0033 from '../../../packages/db/migrations/0033_exclude_test_accounts.sql?raw'
+// 升级说明里的核验 SQL 与这份逐字相同（scripts/check-upgrade-sql.mjs）
+import populationCheck from '../../../packages/db/sql/metrics-population-check.sql?raw'
 import {
   backfillDailyMetrics,
   exactJson,
@@ -201,10 +201,7 @@ describe('共用判定', () => {
   })
 
   it('升级说明核验 SQL 认定的不计入账号与程序一致（含各种空白字符的角色）', async () => {
-    const block = /```sql\n([\s\S]*?)```/.exec(
-      upgradeDraft.slice(upgradeDraft.indexOf('## 验证')),
-    )?.[1]
-    const cte = /with x as \(([\s\S]*?)\n\s*\), bounds as/.exec(block ?? '')?.[1]
+    const cte = /with x as \(([\s\S]*?)\n\s*\), bounds as/.exec(populationCheck)?.[1]
     expect(cte).toBeTruthy()
     const ids = Object.values(users)
     const fromDoc = new Set(
@@ -566,15 +563,18 @@ describe('重算不破坏历史', { timeout: 120_000 }, () => {
     }
   })
 
-  it('近 90 天以前的行名单变了不再重算，漏斗不写核实标记', async () => {
+  it('近 90 天以前的行名单变了不再重算，漏斗不写核实标记，激活保留历史值', async () => {
     // 04-01 起满 90 天以后，REG 那行落在漏斗窗口内、补算窗口外
     const day = '2007-07-20'
     await settle(S)
+    const before = (await row(REG))?.cohort_activated
+    expect(before).toBe(1)
+    // 标记当天唯一激活过的真实用户：补算窗口外的激活不能被覆盖成 0
     await sql`update "user" set test_account=true where id=${users.r2}`
     try {
       await runMetricsDailyRound(db, day)
       const reg = await row(REG)
-      expect(reg).toMatchObject({ registrations: 3, funnel_digest: null })
+      expect(reg).toMatchObject({ registrations: 3, funnel_digest: null, cohort_activated: before })
     } finally {
       await sql`update "user" set test_account=false where id=${users.r2}`
     }

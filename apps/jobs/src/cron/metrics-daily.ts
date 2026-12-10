@@ -591,8 +591,9 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
  * 记为本次截止时间，概况据此区分「刷新过且为 0」与「从没刷新」。
  * 行上的注册数是分母：只有它的名单摘要与本次快照的相同、人数也与本次人群相同时，才写 funnel_digest
  * 证明分子分母同口径；否则记空，概况按缺值处理（近 90 天以前的行不重算，名单变过就不再可比）。
- * 激活（「至今」生成过的人数）只在原有的重算范围内按现有数据重算并覆盖：近 35 天的注册日，以及上次核实后
- * 名单或行上数字变了（核实标记对不上，即过期要补算）的天；其余注册日保留上次核实的值，不扩大重算范围。
+ * 激活（「至今」生成过的人数）只在原有的重算范围内按现有数据重算并覆盖：近 35 天的注册日，以及近 90 天内
+ * 上次核实后名单或行上数字变了（核实标记对不上，即过期要补算）的天；近 90 天以前的注册日不再补算，
+ * 保留历史值，名单不符时核实标记为空、概况按缺值处理。
  * 内容清理后重算可能变少，是写进口径说明的已知限制。付款人数来自不删的付款记录，每晚整段刷新。
  */
 export async function refreshCohortFunnel(db: Database, day: string) {
@@ -627,9 +628,10 @@ export async function refreshCohortFunnel(db: Database, day: string) {
         from cohort c group by c.day
       )
       update metrics_daily m
-      set cohort_activated = case when m.day < ${addDays(day, 1 - METRICS_RECOMPUTE_DAYS)}::date
-          and m.funnel_digest = d.digest || ':' || ${sql.unsafe(funnelCheckText('m'))}
-          then m.cohort_activated else coalesce(c.activated, 0) end,
+      set cohort_activated = case when m.day >= ${addDays(day, 1 - METRICS_RECOMPUTE_DAYS)}::date
+          or (m.day >= ${addDays(day, 1 - METRICS_WINDOW_DAYS)}::date
+            and m.funnel_digest is distinct from d.digest || ':' || ${sql.unsafe(funnelCheckText('m'))})
+          then coalesce(c.activated, 0) else m.cohort_activated end,
         cohort_paid = coalesce(c.paid, 0), funnel_through = ${to},
         funnel_digest = case when m.population_digest = d.digest and m.registrations = coalesce(c.size, 0)
           then d.digest end
