@@ -112,12 +112,12 @@ describe('LanguageMenu', () => {
   it('回调拦下跳转（preventDefault）后菜单也收起，不盖住触发器旁的提示', async () => {
     render(
       <LanguageMenu
-        label="Language"
+        label="Test menu"
         items={items}
         onItemClick={(_item, event) => event.preventDefault()}
       />,
     )
-    const trigger = screen.getByRole('button', { name: 'Language' })
+    const trigger = screen.getByRole('button', { name: 'Test menu' })
     act(() => trigger.focus())
     fireEvent.keyDown(trigger, { key: 'Enter' })
     await screen.findByRole('menu')
