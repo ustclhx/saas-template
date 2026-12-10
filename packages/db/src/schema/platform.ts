@@ -1,4 +1,5 @@
 import { newId } from '@saas/shared'
+import { sql } from 'drizzle-orm'
 import {
   bigint,
   customType,
@@ -168,6 +169,10 @@ export const auditLog = pgTable(
   (t) => [
     index('audit_log_workspace_id_id_idx').on(t.workspaceId, t.id.desc()),
     index('audit_log_actor_user_id_id_idx').on(t.actorUserId, t.id.desc()),
+    // 积分调整按调整 ID 查审计：幂等重放校验，以及每日汇总认出管理员给自己个人空间的发放
+    index('audit_log_credit_adjust_target_idx')
+      .on(t.targetId)
+      .where(sql`${t.action} = 'credits.adjust'`),
   ],
 )
 

@@ -68,7 +68,8 @@ const emptyFlows = (): Flows => ({
 
 /**
  * 区间 [from, to) 内各 UTC 日的流量类指标（决策 1 口径），每类指标一条查询读完整段、按日聚合：
- * 毛收入按付款时间、退款按退款时间并按原付款类型归类，付款人数、发出积分与媒体任务。
+ * 毛收入按付款时间、退款按退款时间并按原付款类型归类，付款人数、发出积分（不含管理员给自己个人
+ * 空间的发放）与媒体任务。
  * 与快照类指标（MRR、付费空间）分开，重算与补历史时只写这些列。调用方须在可重复读事务里调用，
  * 各条查询与各天共用同一快照。上下界都是 UTC 零点。
  */
@@ -101,9 +102,17 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
       select to_char(g.updated_at at time zone 'UTC', 'YYYY-MM-DD'), g.currency, g."oneTime", g.refunded_amount - coalesce(d.amount, 0)
       from pending g left join detailed d on d.payment_id = g.id
     ) x where amount > 0 group by 1, 2, 3`
+  // 发出积分不计管理员在后台给自己个人空间的发放（自测、补额度会拉出与经营无关的尖峰）：
+  // 操作人取自同一事务写入的 credits.adjust 审计，调整 ID 即流水的 ref_id。迁移 0033 按同一口径重算了历史。
   const granted = await sql<{ day: string; credits: number }[]>`
-    select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, sum(delta)::float8 as credits from credit_ledger
-    where type in ('grant', 'adjust') and delta > 0 and created_at >= ${from} and created_at < ${to}
+    select to_char(l.created_at at time zone 'UTC', 'YYYY-MM-DD') as day, sum(l.delta)::float8 as credits
+    from credit_ledger l
+    where l.type in ('grant', 'adjust') and l.delta > 0 and l.created_at >= ${from} and l.created_at < ${to}
+      and not (l.ref_type = 'admin' and exists (
+        select 1 from audit_log a
+        join organization o on o.id = l.workspace_id and o.is_personal
+        join member m on m.organization_id = o.id and m.user_id = a.actor_user_id
+        where a.action = 'credits.adjust' and a.target_id = l.ref_id))
     group by 1`
   // 媒体任务按完成时间归日：终态后补结算会更新 updated_at，不能用它；缺完成时间的旧记录
   // 退回 updated_at。updated_at 不早于完成时间，下界条件可用 (status, updated_at) 索引。取消的任务不计成败。
