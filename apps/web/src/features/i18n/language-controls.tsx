@@ -43,7 +43,7 @@ export function LanguageControls({
   const [error, setError] = useState<string | null>(null)
   const locale = getLocale()
   // 换号提示与关闭按钮按本页语言显示，不随另一标签页改掉的共用语言 Cookie 变（page-locale.ts）
-  const pageLocale = usePageLocale()
+  const pageLocale = usePageLocale(pathname)
   const appArea = isAppAreaPath(pathname)
   const items: LanguageMenuItem[] = languageOptions({ locale, pathname, alternates, appArea }).map(
     (option) => ({ ...option, label: languageName(option.locale) }),

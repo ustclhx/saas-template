@@ -382,6 +382,35 @@ describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）',
     expect(screen.getByRole('button', { name: m.i18n_error_dismiss({}, page) })).toBeTruthy()
   })
 
+  it('站内导航到另一种语言的页面后，提示按新页面的语言显示，之后不再随共用 Cookie 变', async () => {
+    const page = baseLocale as Locale
+    stubAssign()
+    markSignedIn()
+    function Root() {
+      usePageAccount('user-a')
+      return <LanguageControls />
+    }
+    // 先在语言为 target 的公开页挂载，再站内导航到 baseLocale 的帐户页：控件在根布局里，不卸载
+    route.pathname = '/pricing'
+    overwriteGetLocale(() => target)
+    const view = render(<Root />)
+    route.pathname = '/account'
+    route.links = []
+    overwriteGetLocale(() => page)
+    view.rerender(<Root />)
+    api.saveLanguagePreference.mockImplementation(async () => {
+      overwriteGetLocale(() => target)
+      return { ok: false, code: 'ACCOUNT_SWITCHED' }
+    })
+    await pickTarget()
+    expect(
+      await screen.findByText(m.account_errors_account_switched({}, { locale: page })),
+    ).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: m.i18n_error_dismiss({}, { locale: page }) }),
+    ).toBeTruthy()
+  })
+
   it('外层布局与子页同账号登记：子页卸载后仍带外层布局登记的账号', async () => {
     route.pathname = '/app/acme/custom'
     route.links = []
