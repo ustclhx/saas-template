@@ -129,7 +129,9 @@ describe('积分发出不计管理员给自己个人空间的发放', () => {
 
   it('迁移 0033 把按旧口径存下的历史行重算为新口径，重复执行结果相同', async () => {
     const sql = db.$client
-    const recompute = migration.split('--> statement-breakpoint')[1]
+    const recompute = migration
+      .split('--> statement-breakpoint')
+      .find((part) => part.includes('UPDATE "metrics_daily"'))
     if (!recompute) throw new Error('0033 迁移缺少历史重算语句')
     await summarizeDailyMetrics(db, DAY)
     // 旧口径：三笔全计

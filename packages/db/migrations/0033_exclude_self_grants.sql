@@ -1,3 +1,6 @@
+-- rollback-safe: 只新增部分索引并重算派生指标 metrics_daily，旧代码照常读写
+SET lock_timeout = '5s';--> statement-breakpoint
+SET statement_timeout = '15min';--> statement-breakpoint
 -- squawk-ignore require-concurrent-index-creation -- reason: drizzle 迁移在事务内执行无法 CONCURRENTLY；部分索引只存积分调整审计，建索引扫一遍 audit_log 全表，持 ShareLock 直到迁移事务提交，期间审计写入短暂等待
 CREATE INDEX "audit_log_credit_adjust_target_idx" ON "audit_log" USING btree ("target_id") WHERE "audit_log"."action" = 'credits.adjust';--> statement-breakpoint
 -- 「积分发出」新口径：不计管理员在后台给自己个人空间的发放（操作人取自 credits.adjust 审计）。
