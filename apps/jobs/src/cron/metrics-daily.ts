@@ -68,7 +68,8 @@ const emptyFlows = (): Flows => ({
 
 /**
  * 区间 [from, to) 内各 UTC 日的流量类指标（决策 1 口径），每类指标一条查询读完整段、按日聚合：
- * 毛收入按付款时间、退款按退款时间并按原付款类型归类，付款人数、发出积分与媒体任务。
+ * 毛收入按付款时间、退款按退款时间并按原付款类型归类，付款人数、发出积分（不含管理员给自己个人
+ * 空间的发放）与媒体任务。
  * 与快照类指标（MRR、付费空间）分开，重算与补历史时只写这些列。调用方须在可重复读事务里调用，
  * 各条查询与各天共用同一快照。上下界都是 UTC 零点。
  */
@@ -101,9 +102,20 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
       select to_char(g.updated_at at time zone 'UTC', 'YYYY-MM-DD'), g.currency, g."oneTime", g.refunded_amount - coalesce(d.amount, 0)
       from pending g left join detailed d on d.payment_id = g.id
     ) x where amount > 0 group by 1, 2, 3`
+  // 发出积分不计管理员在后台给自己个人空间的发放（自测、补额度会拉出与经营无关的尖峰）。操作人取自
+  // 与流水同一事务写入的 credits.adjust 审计（调整 ID 即流水 ref_id）；个人空间的 ID 就是所有者的用户 ID，
+  // 删号后成员行没了也能判定。子查询不相关，规划为扫一遍 audit_log 建哈希：200 万条审计、112 万条流水
+  // 实测 90 天一段约 0.4 秒（其中审计约 0.1 秒），每轮整段重算与补算各一次，不另建索引。
+  // 来源用 is not distinct from：来源为空的旧流水恒计入，不因 SQL 未知值被丢掉。
+  // 口径变化随 METRICS_VERSION 提升，近 90 天的旧版本行由补算按新口径重算。
   const granted = await sql<{ day: string; credits: number }[]>`
-    select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, sum(delta)::float8 as credits from credit_ledger
-    where type in ('grant', 'adjust') and delta > 0 and created_at >= ${from} and created_at < ${to}
+    select to_char(l.created_at at time zone 'UTC', 'YYYY-MM-DD') as day, sum(l.delta)::float8 as credits
+    from credit_ledger l
+    where l.type in ('grant', 'adjust') and l.delta > 0 and l.created_at >= ${from} and l.created_at < ${to}
+      and not (l.ref_type is not distinct from 'admin' and exists (
+        select 1 from audit_log a join organization o on o.id = a.actor_user_id and o.is_personal
+        where a.actor_user_id = l.workspace_id and a.workspace_id = l.workspace_id
+          and a.action = 'credits.adjust' and a.target_type = 'credit_adjustment' and a.target_id = l.ref_id))
     group by 1`
   // 媒体任务按完成时间归日：终态后补结算会更新 updated_at，不能用它；缺完成时间的旧记录
   // 退回 updated_at。updated_at 不早于完成时间，下界条件可用 (status, updated_at) 索引。取消的任务不计成败。
@@ -222,11 +234,11 @@ async function summarizeIn(sql: Sql, day: string, snapshot: boolean, known?: Flo
       revenue_subscription,refunds_one_time,refunds_subscription,paying_users,credits_granted,
       metrics_version,data_through,computed_at)
     values (${day},${users?.registrations ?? 0},${users?.total ?? 0},${spaces?.total ?? 0},
-      ${new Set(paid.map((row) => row.workspace_id)).size},${JSON.stringify(mrr)}::jsonb,${credits?.consumed ?? 0},
-      ${daily?.count ?? 0},${daily?.credits ?? 0},${absorbed},${JSON.stringify(byModel)}::jsonb,${text?.completed ?? 0},${text?.failed ?? 0},${text?.aborted ?? 0},
-      ${flows.mediaSucceeded},${flows.mediaFailed},${JSON.stringify(flows.revenueOneTime)}::jsonb,
-      ${JSON.stringify(flows.revenueSubscription)}::jsonb,${JSON.stringify(flows.refundsOneTime)}::jsonb,
-      ${JSON.stringify(flows.refundsSubscription)}::jsonb,${flows.payingUsers},${flows.creditsGranted},
+      ${new Set(paid.map((row) => row.workspace_id)).size},${JSON.stringify(mrr)}::text::jsonb,${credits?.consumed ?? 0},
+      ${daily?.count ?? 0},${daily?.credits ?? 0},${absorbed},${JSON.stringify(byModel)}::text::jsonb,${text?.completed ?? 0},${text?.failed ?? 0},${text?.aborted ?? 0},
+      ${flows.mediaSucceeded},${flows.mediaFailed},${JSON.stringify(flows.revenueOneTime)}::text::jsonb,
+      ${JSON.stringify(flows.revenueSubscription)}::text::jsonb,${JSON.stringify(flows.refundsOneTime)}::text::jsonb,
+      ${JSON.stringify(flows.refundsSubscription)}::text::jsonb,${flows.payingUsers},${flows.creditsGranted},
       ${METRICS_VERSION},${end.toISOString()},now())
     on conflict (day) do update set ${
       snapshot
@@ -266,11 +278,52 @@ async function rowsIn(sql: Sql, from: string, to: string) {
   }))
 }
 
+type DayRow = Awaited<ReturnType<typeof rowsIn>>[number]
+
 /**
- * 在一个可重复读事务里重算区间 [from, to] 的流量类列：先用同一快照读完整段，再一条语句
- * 写回已有行（只写这些列与版本号，不动 MRR、付费空间等快照与原汇总时间，决策 2）；没有行
- * 且在第一个用户注册之后的天按补缺行插入。`snapshotDay` 按正常汇总写全部列，与其余各天共用
- * 同一快照；事务开头锁表，重叠的轮次串行。返回写入的天数。
+ * 把同一快照里算好的流量类列写回选中的天：已有行一条语句更新（只写这些列与版本号，不动 MRR、
+ * 付费空间等快照与原汇总时间，决策 2）；缺行按补缺插入，直接用已算好的流量（含全零），不再逐日查询。
+ * jsonb 参数一律写成 JSON.stringify(…)::text::jsonb：参数按文本绑定，不经驱动的 json 序列化，
+ * 经 createDb（Drizzle 把 json 序列化改成原样传递）与裸 postgres 客户端（会再编码一次）写入结果相同。
+ * 不用 sql.json：经 createDb 时对象会原样传给驱动而报错。
+ */
+async function writeFlows(sql: Sql, rows: DayRow[], flows: Map<string, Flows>) {
+  const existing = rows.filter((row) => !row.missing)
+  const missing = rows.filter((row) => row.missing)
+  if (existing.length)
+    await sql`
+        update metrics_daily m set media_succeeded = v.media_succeeded, media_failed = v.media_failed,
+          revenue_one_time = v.revenue_one_time, revenue_subscription = v.revenue_subscription,
+          refunds_one_time = v.refunds_one_time, refunds_subscription = v.refunds_subscription,
+          paying_users = v.paying_users, credits_granted = v.credits_granted,
+          metrics_version = ${METRICS_VERSION}
+        from jsonb_to_recordset(${JSON.stringify(
+          existing.map(({ day }) => {
+            const value = flows.get(day) ?? emptyFlows()
+            return {
+              day,
+              media_succeeded: value.mediaSucceeded,
+              media_failed: value.mediaFailed,
+              revenue_one_time: value.revenueOneTime,
+              revenue_subscription: value.revenueSubscription,
+              refunds_one_time: value.refundsOneTime,
+              refunds_subscription: value.refundsSubscription,
+              paying_users: value.payingUsers,
+              credits_granted: value.creditsGranted,
+            }
+          }),
+        )}::text::jsonb) as v(day date, media_succeeded int, media_failed int, revenue_one_time jsonb,
+          revenue_subscription jsonb, refunds_one_time jsonb, refunds_subscription jsonb,
+          paying_users int, credits_granted bigint)
+        where m.day = v.day`
+  for (const row of missing)
+    await summarizeIn(sql, row.day, false, flows.get(row.day) ?? emptyFlows())
+}
+
+/**
+ * 在一个可重复读事务里重算区间 [from, to] 的流量类列：先用同一快照读完整段，再写回已有行、
+ * 补第一个用户注册之后的缺行。`snapshotDay` 按正常汇总写全部列，与其余各天共用同一快照；
+ * 事务开头锁表，重叠的轮次串行。返回写入的天数。
  */
 async function recomputeFlows(db: Database, fromDay: string, toDay: string, snapshotDay?: string) {
   return db.$client.begin('isolation level repeatable read', async (sql) => {
@@ -280,35 +333,7 @@ async function recomputeFlows(db: Database, fromDay: string, toDay: string, snap
     )
     const flows = await flowsByDay(sql, fromDay, addDays(toDay, 1))
     if (snapshotDay) await summarizeIn(sql, snapshotDay, true, flows.get(snapshotDay))
-    const existing = rows.filter((row) => !row.missing)
-    const missing = rows.filter((row) => row.missing)
-    if (existing.length)
-      await sql`
-          update metrics_daily m set media_succeeded = v.media_succeeded, media_failed = v.media_failed,
-            revenue_one_time = v.revenue_one_time, revenue_subscription = v.revenue_subscription,
-            refunds_one_time = v.refunds_one_time, refunds_subscription = v.refunds_subscription,
-            paying_users = v.paying_users, credits_granted = v.credits_granted,
-            metrics_version = ${METRICS_VERSION}
-          from jsonb_to_recordset(${JSON.stringify(
-            existing.map(({ day }) => {
-              const value = flows.get(day) ?? emptyFlows()
-              return {
-                day,
-                media_succeeded: value.mediaSucceeded,
-                media_failed: value.mediaFailed,
-                revenue_one_time: value.revenueOneTime,
-                revenue_subscription: value.revenueSubscription,
-                refunds_one_time: value.refundsOneTime,
-                refunds_subscription: value.refundsSubscription,
-                paying_users: value.payingUsers,
-                credits_granted: value.creditsGranted,
-              }
-            }),
-          )}::jsonb) as v(day date, media_succeeded int, media_failed int, revenue_one_time jsonb,
-            revenue_subscription jsonb, refunds_one_time jsonb, refunds_subscription jsonb,
-            paying_users int, credits_granted bigint)
-          where m.day = v.day`
-    for (const row of missing) await summarizeIn(sql, row.day, false, flows.get(row.day))
+    await writeFlows(sql, rows, flows)
     return rows.length + (snapshotDay ? 1 : 0)
   })
 }
@@ -335,10 +360,19 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
     return 0
   }
   dayBounds(day)
-  const candidates = (await rowsIn(db.$client, addDays(day, 1 - METRICS_WINDOW_DAYS), day))
-    .filter((row) => row.eligible && (row.missing || (row.version ?? 0) < METRICS_VERSION))
-    .slice(0, METRICS_BACKFILL_CAP)
-  for (const candidate of candidates) await recomputeFlows(db, candidate.day, candidate.day)
+  // 锁表后在同一快照里选候选：与并发的轮次串行，选中的天写入前不会被别的轮次改成新版本。
+  // 选中的天（最多 METRICS_BACKFILL_CAP 个）从最早到最晚一段一次聚合，不逐日查询。
+  const candidates = await db.$client.begin('isolation level repeatable read', async (sql) => {
+    await lockMetricsDaily(sql)
+    const picked = (await rowsIn(sql, addDays(day, 1 - METRICS_WINDOW_DAYS), day))
+      .filter((row) => row.eligible && (row.missing || (row.version ?? 0) < METRICS_VERSION))
+      .slice(0, METRICS_BACKFILL_CAP)
+    const first = picked[0]?.day
+    const last = picked.at(-1)?.day
+    if (!first || !last) return picked
+    await writeFlows(sql, picked, await flowsByDay(sql, first, addDays(last, 1)))
+    return picked
+  })
   if (candidates.length >= METRICS_BACKFILL_CAP)
     log.warn('job.cap_reached', { job: 'metrics-daily', cap: METRICS_BACKFILL_CAP })
   return candidates.length

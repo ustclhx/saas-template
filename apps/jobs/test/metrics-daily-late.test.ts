@@ -2,7 +2,7 @@
 // （#683 审查第 1–3 轮）。日期选在 1997 年，避免与其他测试文件共用测试库时互相影响。
 // 整个文件用北京时间会话：日期上下界须在代码里按 UTC 零点构造，不能依赖会话时区。
 import { env } from 'cloudflare:workers'
-import { createDb } from '@saas/db'
+import { createDb, METRICS_VERSION } from '@saas/db'
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -272,7 +272,7 @@ describe('补缺行与正常汇总同日', { timeout: 60_000 }, () => {
       paid_workspaces: 2,
       mrr_by_currency: { USD: 4000 },
       total_users: 5,
-      metrics_version: 2,
+      metrics_version: METRICS_VERSION,
     })
     expect(new Date(saved?.computed_at).toISOString()).toBe(new Date(at(day, 23)).toISOString())
   })
@@ -306,7 +306,7 @@ describe('补缺行与正常汇总同日', { timeout: 60_000 }, () => {
       paid_workspaces: 1,
       mrr_by_currency: { USD: 900 },
       total_users: 7,
-      metrics_version: 2,
+      metrics_version: METRICS_VERSION,
     })
   })
 })
