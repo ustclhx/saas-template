@@ -1,5 +1,6 @@
 // 后台概况数据与待处理计数（admin-charts-console 任务 1.3、1.4）。日期选在 2003 年与 1970 年，
 // 与共用测试库的其他用例错开；`now` 固定，区间锚定到 2003-06-29（周日）。
+import { METRICS_VERSION } from '@saas/db'
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { readAdminDashboard, readAdminPending } from '../src/features/admin/dashboard.server.ts'
@@ -27,7 +28,7 @@ async function insertDay(day: string) {
         ${money(day === '2003-06-23' ? { USD: 1000 } : {})}::jsonb,
         ${money(day === '2003-06-25' ? { EUR: 500 } : {})}::jsonb,
         ${money(day === '2003-06-26' ? { GBP: 300 } : {})}::jsonb,
-        ${money(day === '2003-06-24' ? { USD: 200 } : {})}::jsonb,5,1,${day === '2003-06-29' ? 1 : 0},2,
+        ${money(day === '2003-06-24' ? { USD: 200 } : {})}::jsonb,5,1,${day === '2003-06-29' ? 1 : 0},${METRICS_VERSION},
         ${new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString()},${now.toISOString()})`
 }
 
@@ -149,15 +150,17 @@ describe('readAdminDashboard', () => {
     }
   })
 
-  it('有未补到新版本的旧行时收入不算较上期，注册数照常比较', async () => {
+  it('有旧口径（没剔除测试账号与管理员）的行时各项都不算较上期', async () => {
     const sql = createAdminTestDb('migrator').$client
-    await sql`update metrics_daily set metrics_version = 1 where day = '2003-06-17'`
+    await sql`update metrics_daily set metrics_version = 3 where day = '2003-06-17'`
     try {
       const data = await readAdminDashboard(db, { range: 7 }, now)
       expect(data.kpis.revenue.delta).toEqual({ EUR: null, GBP: null, USD: null })
-      expect(data.kpis.registrations.delta).toBe(0)
+      expect(data.kpis.registrations).toMatchObject({ value: 7, previous: 7, delta: null })
+      expect(data.kpis.creditsConsumed.delta).toBeNull()
+      expect(data.kpis.paidConversion.delta).toBeNull()
     } finally {
-      await sql`update metrics_daily set metrics_version = 2 where day = '2003-06-17'`
+      await sql`update metrics_daily set metrics_version = ${METRICS_VERSION} where day = '2003-06-17'`
     }
   })
 

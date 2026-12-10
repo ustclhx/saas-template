@@ -2,11 +2,12 @@ import { createServerFn } from '@tanstack/react-start'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { getWebRuntime } from '../../server/runtime.ts'
+import { adminAction } from './action.server.ts'
 import { adminMiddleware } from './admin.functions.ts'
 import { executeAdminAuthAction } from './impersonation.server.ts'
-import { ADMIN_SORTS } from './list.ts'
+import { ADMIN_SORTS, TEST_ACCOUNT_FILTERS } from './list.ts'
 import { adminRecordOr404 } from './record.ts'
-import { adminUserDetail, listAdminUsers } from './users.ts'
+import { adminUserDetail, listAdminUsers, setTestAccounts } from './users.ts'
 
 export const getAdminUsers = createServerFn({ method: 'GET' })
   .middleware([adminMiddleware])
@@ -15,6 +16,7 @@ export const getAdminUsers = createServerFn({ method: 'GET' })
       offset: z.number().int().min(0).max(100_000),
       q: z.string().max(200).optional(),
       sort: z.enum(ADMIN_SORTS).optional().catch(undefined),
+      test: z.enum(TEST_ACCOUNT_FILTERS).optional().catch(undefined),
     }),
   )
   .handler(({ context, data }) => listAdminUsers(context.db, data))
@@ -41,6 +43,24 @@ export const setAdminUserBan = createServerFn({ method: 'POST' })
     })
     return { ok: true }
   })
+
+export const setAdminUserTestAccount = createServerFn({ method: 'POST' })
+  .middleware([adminMiddleware])
+  .validator(z.object({ userId: z.uuid(), testAccount: z.boolean() }))
+  .handler((input) =>
+    adminAction(
+      'user.test_account.set',
+      async ({
+        data,
+        ...scope
+      }: Parameters<typeof setTestAccounts>[0] & {
+        data: { userId: string; testAccount: boolean }
+      }) => {
+        await setTestAccounts(scope, { userIds: [data.userId], testAccount: data.testAccount })
+        return { ok: true }
+      },
+    )(input),
+  )
 
 export const startAdminImpersonation = createServerFn({ method: 'POST' })
   .middleware([adminMiddleware])

@@ -115,6 +115,7 @@
   "admin_label_action_setting_updated": "Changed settings",
   "admin_label_action_user_banned": "Banned a user",
   "admin_label_action_user_unbanned": "Unbanned a user",
+  "admin_label_action_user_test_account_set": "Changed a user's test account status",
   "admin_label_action_user_impersonation_started": "Started impersonating a user",
   "admin_label_action_user_impersonation_ended": "Stopped impersonating",
   "admin_label_action_user_create": "Created a user",

@@ -34,6 +34,11 @@ export const ADMIN_SORTS = [
 export type AdminSort = (typeof ADMIN_SORTS)[number]
 export const isAdminSort = (value: unknown): value is AdminSort =>
   (ADMIN_SORTS as readonly unknown[]).includes(value)
+/** 用户列表的测试账号筛选（地址参数 `test`）：只看或排除，缺省为全部 */
+export const TEST_ACCOUNT_FILTERS = ['only', 'exclude'] as const
+export type TestAccountFilter = (typeof TEST_ACCOUNT_FILTERS)[number]
+export const isTestAccountFilter = (value: unknown): value is TestAccountFilter =>
+  (TEST_ACCOUNT_FILTERS as readonly unknown[]).includes(value)
 /** 导出被截断时响应头写明上限，页面据此提示（导出按钮读它） */
 export const EXPORT_TRUNCATED_HEADER = 'X-Export-Truncated'
 

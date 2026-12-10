@@ -36,5 +36,14 @@
   "admin_list_sort_by": "排序",
   "admin_list_sort_default": "默认顺序",
   "admin_list_sort_ascending": "升序",
-  "admin_list_sort_descending": "降序"
+  "admin_list_sort_descending": "降序",
+  "admin_test_account_badge": "测试账号",
+  "admin_test_accounts": "测试账号",
+  "admin_test_accounts_only": "只看测试账号",
+  "admin_test_accounts_exclude": "排除测试账号",
+  "admin_test_account_mark": "标为测试账号",
+  "admin_test_account_unmark": "移除测试标记",
+  "admin_test_account_mark_confirm": "这个账号将不再计入后台统计。近 90 天的统计会在两天内更新，更早的数据不变。登录、积分、付款和权限都不受影响。",
+  "admin_test_account_unmark_confirm": "这个账号将重新计入后台统计。近 90 天的统计会在两天内更新，更早的数据不变。",
+  "admin_not_counted_in_stats": "管理员不计入后台统计，无需标记。"
 }

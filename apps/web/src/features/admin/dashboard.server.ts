@@ -21,6 +21,9 @@ import type { AdminPendingDecl, WebPluginRegistration } from '../plugins/contrac
  * 公开的 MCP 入口经它取数，命名为 .server.ts，后台文案不会进公开页脚本（scripts/check-admin-copy.mjs）。
  */
 
+/** 从这一版起，汇总行不含测试账号与管理员（packages/db/src/metrics.ts） */
+const POPULATION_METRICS_VERSION = 4
+
 export const DASHBOARD_RANGES = [7, 30, 90] as const
 export type DashboardRange = (typeof DASHBOARD_RANGES)[number]
 export const dashboardInputSchema = z.object({
@@ -171,7 +174,7 @@ const ratio = (numerator: number, denominator: number) =>
 export const kpiDelta = (value: number | null, previous: number | null) =>
   value === null || previous === null || previous === 0 ? null : (value - previous) / previous
 
-/** comparable 为 false 时（两段之一缺汇总行或未补到新版本）不算涨跌 */
+/** comparable 为 false 时（两段之一缺汇总行或有旧口径的行）不算涨跌 */
 function kpi(value: number, previous: number, spark: number[], comparable = true): Kpi<number> {
   return { value, previous, delta: comparable ? kpiDelta(value, previous) : null, spark }
 }
@@ -255,19 +258,15 @@ export async function readAdminDashboard(
     countPayingUsersByBucket(client, dayStart(from), endExclusive, bucket),
   ])
 
-  // 较上期只在两段都完整时给：有汇总数据以来的每一天都有行（站点上线前的天按 0 算），
-  // 收入等新指标还要求这些行已补到新版本（metrics_version 2），未回填的旧行不当作 0
-  const covered = (start: string, finish: string, needsV2: boolean) =>
-    daysBetween(start, finish).every((day) => {
-      if (first && day < first) return true
-      const row = byDay.get(day)
-      return Boolean(row) && (!needsV2 || (row?.metricsVersion ?? 1) >= 2)
-    })
-  const previousTo = addDays(from, -1)
-  const comparable = (needsV2: boolean) =>
-    covered(from, end, needsV2) && covered(previousFrom, previousTo, needsV2)
-  const comparableRows = comparable(false)
-  const comparableRevenue = comparable(true)
+  // 较上期只在两段都完整且口径相同时给：有汇总数据以来的每一天都有行（站点上线前的天按 0 算），
+  // 且都已按剔除测试账号与管理员的口径算过；旧口径的行（补算只到近 90 天）不拿来比
+  const covered = (start: string, finish: string) =>
+    daysBetween(start, finish).every(
+      (day) =>
+        (first && day < first) ||
+        (byDay.get(day)?.metricsVersion ?? 0) >= POPULATION_METRICS_VERSION,
+    )
+  const comparable = covered(from, end) && covered(previousFrom, addDays(from, -1))
 
   // 收入按币种分别算净额、涨跌与走势，不做汇率换算；只发生退款的币种也列出
   const revenueNow = netRevenue(current)
@@ -324,7 +323,7 @@ export async function readAdminDashboard(
         registered,
         sum(previous, (row) => row.registrations),
         series.map((entry) => entry.registrations),
-        comparableRows,
+        comparable,
       ),
       revenue: {
         value: revenueNow,
@@ -332,9 +331,7 @@ export async function readAdminDashboard(
         delta: Object.fromEntries(
           currencies.map((currency) => [
             currency,
-            comparableRevenue
-              ? kpiDelta(revenueNow[currency] ?? 0, revenueBefore[currency] ?? 0)
-              : null,
+            comparable ? kpiDelta(revenueNow[currency] ?? 0, revenueBefore[currency] ?? 0) : null,
           ]),
         ),
         spark: Object.fromEntries(
@@ -356,7 +353,7 @@ export async function readAdminDashboard(
       paidConversion: {
         value: conversionNow,
         previous: conversionBefore,
-        delta: kpiDelta(conversionNow, conversionBefore),
+        delta: comparable ? kpiDelta(conversionNow, conversionBefore) : null,
         // 比率先合并分子分母再除
         spark: bucketRows.map(
           (group) =>
@@ -370,7 +367,7 @@ export async function readAdminDashboard(
         sum(current, (row) => row.creditsConsumed),
         sum(previous, (row) => row.creditsConsumed),
         series.map((entry) => entry.creditsConsumed),
-        comparableRows,
+        comparable,
       ),
     },
     series,

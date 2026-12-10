@@ -305,6 +305,7 @@ const AUDIT_ACTION: Table = {
   'setting.updated': [m.admin_label_action_setting_updated, 'blue'],
   'user.banned': [m.admin_label_action_user_banned, 'red'],
   'user.unbanned': [m.admin_label_action_user_unbanned, 'blue'],
+  'user.test_account.set': [m.admin_label_action_user_test_account_set, 'gray'],
   'user.impersonation.started': [m.admin_label_action_user_impersonation_started, 'amber'],
   'user.impersonation.ended': [m.admin_label_action_user_impersonation_ended, 'gray'],
   'user.create': [m.admin_label_action_user_create, 'gray'],

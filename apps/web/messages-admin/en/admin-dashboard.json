@@ -61,8 +61,8 @@
   "admin_dashboard_cohort_size": "Sign-ups",
   "admin_dashboard_week_n": "Week {n}",
   "admin_dashboard_retention_empty": "Retention appears once the week after the first sign-ups is over",
-  "admin_dashboard_footer": "Data through {date}, {time} ({zone}), updated daily at {hour}. Grouped by UTC day.",
-  "admin_dashboard_footer_none": "No data yet. Updated daily at {hour} ({zone}). Grouped by UTC day.",
+  "admin_dashboard_footer": "Data through {date}, {time} ({zone}), updated daily at {hour}. Grouped by UTC day. Test accounts and admins aren't counted.",
+  "admin_dashboard_footer_none": "No data yet. Updated daily at {hour} ({zone}). Grouped by UTC day. Test accounts and admins aren't counted.",
   "admin_dashboard_zone_beijing": "Beijing time",
   "admin_dashboard_people_one": "{count} person",
   "admin_dashboard_people_other": "{count} people"

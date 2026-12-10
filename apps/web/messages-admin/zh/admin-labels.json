@@ -115,6 +115,7 @@
   "admin_label_action_setting_updated": "修改设置",
   "admin_label_action_user_banned": "封禁用户",
   "admin_label_action_user_unbanned": "解封用户",
+  "admin_label_action_user_test_account_set": "修改测试账号标记",
   "admin_label_action_user_impersonation_started": "开始模拟登录用户",
   "admin_label_action_user_impersonation_ended": "结束模拟登录",
   "admin_label_action_user_create": "创建用户",

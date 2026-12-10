@@ -3,12 +3,13 @@ import { defineTemplateConfig } from '@saas/config'
 import type { KeyValueStore } from '@saas/platform'
 import { newId } from '@saas/shared'
 import { afterAll, describe, expect, it } from 'vitest'
+import { AdminAccessRevokedError, runAdminAction } from '../src/features/admin/action.ts'
 import { listAuditLogs } from '../src/features/admin/audit.ts'
 import { requireAdmin } from '../src/features/admin/guard.ts'
 import { executeAdminAuthAction } from '../src/features/admin/impersonation.server.ts'
 import { assertRealSession } from '../src/features/admin/impersonation.ts'
 import { handleAuthRequest as handleRuntimeAuthRequest } from '../src/features/admin/impersonation-http.ts'
-import { adminUserDetail, listAdminUsers } from '../src/features/admin/users.ts'
+import { adminUserDetail, listAdminUsers, setTestAccounts } from '../src/features/admin/users.ts'
 import { adminWorkspaceDetail, listAdminWorkspaces } from '../src/features/admin/workspaces.ts'
 import { createWebAuth } from '../src/server/auth.ts'
 import type { WebRuntime } from '../src/server/runtime.ts'
@@ -177,6 +178,52 @@ describe('用户与空间后台', () => {
       members: [expect.objectContaining({ userId: target.id })],
       balance: { available: 0, held: 0, debt: 0 },
     })
+  })
+  it('标记与取消测试账号写操作记录，列表按标记筛选，已注销账号照常可标', async () => {
+    const admin = await actor('admin')
+    const target = await actor()
+    const gone = await actor()
+    await db.$client`update "user" set email=${`deleted+${gone.id}@invalid`} where id=${gone.id}`
+    await db.$client`update "user" set test_account=false where id in ${db.$client([target.id, gone.id])}`
+    const context = { db, admin: { id: admin.id }, ip: null }
+    const mark = (userIds: string[], testAccount: boolean, actorId = admin.id) =>
+      runAdminAction({ ...context, admin: { id: actorId } }, 'user.test_account.set', (scope) =>
+        setTestAccounts(scope, { userIds, testAccount }),
+      )
+    expect(await mark([target.id, gone.id], true)).toMatchObject({
+      users: expect.arrayContaining([
+        { id: target.id, before: false, after: true },
+        { id: gone.id, before: false, after: true },
+      ]),
+    })
+    const listed = async (id: string, test?: 'only' | 'exclude') =>
+      (await listAdminUsers(db, { q: id, test })).rows
+    for (const id of [target.id, gone.id]) {
+      expect(await listed(id, 'only')).toMatchObject([
+        { id, testAccount: true, countedInMetrics: false },
+      ])
+      expect(await listed(id, 'exclude')).toEqual([])
+    }
+    // 管理员没有标记，但同样不计入统计
+    expect((await adminUserDetail(db, admin.id)).user.countedInMetrics).toBe(false)
+
+    await mark([target.id], false)
+    expect((await adminUserDetail(db, target.id)).user).toMatchObject({
+      testAccount: false,
+      countedInMetrics: true,
+    })
+    expect(await listed(target.id, 'exclude')).toHaveLength(1)
+
+    // 任一账号不存在时整批不写；非管理员被拒
+    await expect(mark([target.id, newId()], true)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(mark([target.id], true, target.id)).rejects.toBeInstanceOf(AdminAccessRevokedError)
+    expect((await adminUserDetail(db, target.id)).user.testAccount).toBe(false)
+    const audit =
+      await db.$client`select actor_user_id, meta from audit_log where target_id=${target.id} and action='user.test_account.set' order by created_at`
+    expect(audit).toEqual([
+      { actor_user_id: admin.id, meta: { before: false, after: true } },
+      { actor_user_id: admin.id, meta: { before: true, after: false } },
+    ])
   })
   it('封禁立即吊销旧会话，解封要求原因并写审计，拒绝封禁自己', async () => {
     const admin = await actor('admin')

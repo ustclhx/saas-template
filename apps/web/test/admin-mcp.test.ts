@@ -191,6 +191,7 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
         ...(templateConfig.plugins.studio ? ['studio.works.list', 'studio.works.moderate'] : []),
         'users.get',
         'users.search',
+        'users.set_test_account',
         'workspaces.list',
       ])
       expect(tools).toContainEqual(
@@ -204,6 +205,7 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
       ).toEqual([
         'settings.set',
         'models.update',
+        'users.set_test_account',
         'credits.adjust',
         'refunds.review',
         ...(templateConfig.plugins.studio ? ['studio.works.moderate'] : []),

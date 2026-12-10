@@ -72,6 +72,16 @@ describe('普通用户读不到也改不了', () => {
     // KV 会话缓存是服务端内部存储（含完整用户行），不经任何接口返回，不在此限
     expect(await env.CACHE.get(`auth:${token}`)).toContain(token)
 
+    // 没有 Cookie 缓存时会话从服务端缓存读出，返回前同样去掉这个字段
+    const uncached = cookie
+      .split('; ')
+      .filter((c) => !c.includes('session_data'))
+      .join('; ')
+    const fromStore = await s.get('/get-session', { cookie: uncached })
+    const body = JSON.stringify(await fromStore.json())
+    expect(body).toContain(user.id)
+    expect(body).not.toContain('testAccount')
+
     const update = await s.post('/update-user', { testAccount: false }, { cookie })
     expect(update.status).toBeGreaterThanOrEqual(200)
     expect(await flag(s, user.id)).toBe(true)

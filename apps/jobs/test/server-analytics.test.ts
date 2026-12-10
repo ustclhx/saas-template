@@ -39,15 +39,13 @@ async function paidWorkspace(
 ) {
   const ws = id()
   const key = `analytics-${ws}`
-  await db
-    .insert(user)
-    .values({
-      id: ws,
-      name: 'Payer',
-      email: `${ws}@analytics.example.test`,
-      locale: 'zh',
-      ...account,
-    })
+  await db.insert(user).values({
+    id: ws,
+    name: 'Payer',
+    email: `${ws}@analytics.example.test`,
+    locale: 'zh',
+    ...account,
+  })
   await db.insert(organization).values({ id: ws, name: 'Payer', slug: ws })
   await db.insert(member).values({ id: id(), userId: ws, organizationId: ws, role: 'owner' })
   await db.insert(userAttribution).values({
@@ -169,8 +167,8 @@ it('多站付款读取真实归因行的 signup_host，归到注册时所在的 
 
 // exclude-test-accounts-from-metrics 决策 6：测试账号与管理员的注册、付款事件不发，也不占投递位
 it.each([
-  ['测试账号', { testAccount: true }],
-  ['管理员', { role: 'user,admin' }],
+  ['标记为测试的账号', { testAccount: true }],
+  ['平台管理员账号', { role: 'user,admin' }],
 ])('%s的注册与付款事件不发送、不写投递记录', async (_label, account) => {
   const fetchMock = vi.fn(async () => new Response('ok', { status: 202 }))
   vi.stubGlobal('fetch', fetchMock)

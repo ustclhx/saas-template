@@ -74,7 +74,7 @@
 
 **共用判定**（给衍生站用）：`@saas/db` 导出
 
-- `metricsExcludedUsers(sql)`：postgres.js 片段 `select id from "user" where …`，每日汇总与 jobs 使用；
+- `populationCtes(sql)`、`paymentExcluded(sql)`：postgres.js 片段，不计入的账号、代表所有者不计入的空间、付款人不计入的付款，每日汇总与 jobs 使用；
 - `countedUser(userTable)`：Drizzle 条件，衍生站按站点分用户数时 `where(countedUser(user))`；
 - `isCountedUser({ role, testAccount })`：内存判定，外部统计发送与后台显示使用。
 
@@ -114,7 +114,7 @@
 
 `METRICS_VERSION = 4`。升级后近 90 天的行都过期（版本旧、摘要为空），按上面的流程两晚补完。
 
-概况「较上期」：两段都必须是版本 4 的行才给涨跌（现在收入要求版本 ≥2，其余只要求有行）。90 天区间的上一段是第 91–180 天，不在重算范围内，所以升级后最多 90 天里 90 天区间不显示涨跌，而不是拿剔除后的本期比没剔除的上期。MCP 工具说明同步写清。
+概况「较上期」：两段都必须是版本 4 的行才给涨跌（现在收入要求版本 ≥2，其余只要求有行）；付款人数从付款记录现算，始终是新口径，不受此限。90 天区间的上一段是第 91–180 天，不在重算范围内，所以升级后最多 90 天里 90 天区间不显示涨跌，而不是拿剔除后的本期比没剔除的上期。MCP 工具说明同步写清。
 
 ### 6. 注册时自动标记，事件发送时再查
 
@@ -131,20 +131,11 @@
 
 ### 8. 后台页面与动作
 
-- 用户列表：在现有「状态」列里加「测试」徽标；筛选区加一项「测试账号：全部 / 只看测试账号 / 排除测试账号」，沿用 `DataTable` 现有的筛选控件，URL 参数 `test=only|exclude`。
-- 用户详情：按钮区加「标为测试账号 / 取消测试标记」，沿用封禁按钮所用的确认对话框组件；管理员账号显示一行「管理员不计入统计」，不显示按钮。
+- 用户列表：原「封禁状态」列改名「状态」，在正常 / 已封禁旁加「测试账号」徽标（手机卡片同样）；筛选区加「测试账号：全部 / 只看测试账号 / 排除测试账号」，沿用 `DataTable` 现有的筛选控件，URL 参数 `test=only|exclude`，导出表格按同一筛选。
+- 用户详情：加「测试账号」一块，放标记或移除按钮，用 `@saas/ui` 的确认对话框；管理员账号改为显示一行说明，不显示按钮。
 - 写入口走 `adminAction`，动作名 `user.test_account.set`，登记 `stepUp: 'never'`（只影响统计、可逆），审计 `meta: { before, after }`，不含邮箱。
-- 不新增页面、不改布局，免设计稿；文案实现时交 Neon 复审。初稿：
-
-| 位置 | 中文 | English |
-|---|---|---|
-| 徽标 | 测试 | Test |
-| 筛选名 | 测试账号 | Test accounts |
-| 筛选项 | 全部 / 只看测试账号 / 排除测试账号 | All / Only test accounts / Hide test accounts |
-| 按钮 | 标为测试账号 / 取消测试标记 | Mark as test account / Unmark test account |
-| 确认（标记） | 这个账号从注册当天起不再计入后台统计，数字今晚更新。登录、积分和付款都不受影响。 | This account will be left out of admin stats from its sign-up date. Numbers update tonight. Sign-in, credits and payments are not affected. |
-| 确认（取消） | 这个账号从注册当天起重新计入后台统计，数字今晚更新。 | This account will be counted in admin stats again from its sign-up date. Numbers update tonight. |
-| 管理员说明 | 管理员不计入统计 | Admins are not counted in stats |
+- 概况页脚注明「不含测试账号和管理员」。
+- 不新增页面、不改布局，免设计稿；文案已交 Neon 复审，定稿以 `apps/web/messages-admin` 为准。确认框写「近 90 天的统计会在两天内更新，更早的数据不变」：每日汇总在 UTC 03:00 跑，两轮补完，不写「今晚」。
 
 ### 9. 管理员 MCP
 

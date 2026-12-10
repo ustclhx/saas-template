@@ -117,6 +117,7 @@ export const adminActions = {
     stepUp: 'never',
     reason: '降权动作，且此时只有模拟会话、没有管理员会话',
   },
+  'user.test_account.set': { stepUp: 'never', reason: '只影响后台统计，可随时撤回' },
   'credits.adjust': { stepUp: 'always', reason: '积分是资金等价物' },
   'billing.webhook_replay': { stepUp: 'always', reason: '重放可能发放付款积分' },
   'billing.refund_review': {

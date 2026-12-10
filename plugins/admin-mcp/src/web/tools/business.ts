@@ -6,7 +6,12 @@ import {
 } from '@web/features/admin/dashboard.server.ts'
 import { ADMIN_MAX_OFFSET, ADMIN_PAGE_SIZE, type AdminSort } from '@web/features/admin/list.ts'
 import { metricsSearchSchema, readAdminMetrics } from '@web/features/admin/metrics.ts'
-import { adminUserDetail, listAdminUsers } from '@web/features/admin/users.ts'
+import {
+  adminUserDetail,
+  listAdminUsers,
+  setTestAccounts,
+  TEST_ACCOUNT_BATCH_MAX,
+} from '@web/features/admin/users.ts'
 import {
   getAdminWorkspaceCreditLedger,
   listAdminWorkspaceCreditGrants,
@@ -16,7 +21,7 @@ import { listAdminPurchases } from '@web/features/billing/admin-data.ts'
 import { requireFeature } from '@web/server/feature-gates.ts'
 import { z } from 'zod'
 import { auditRows } from './audit.ts'
-import { defineAdminTool, pagingDescriptions, toolResult } from './define.ts'
+import { defineAdminTool, dryRunDescription, pagingDescriptions, toolResult } from './define.ts'
 
 const page = z.object({
   offset: z.number().int().min(0).max(ADMIN_MAX_OFFSET).default(0),
@@ -26,19 +31,56 @@ const page = z.object({
 const usersSearch = defineAdminTool({
   name: 'users.search',
   scope: 'admin:read',
-  description: 'List users, optionally matching their email, name, or ID.',
-  input: page.extend({ q: z.string().max(200).optional() }),
-  params: { ...pagingDescriptions, q: 'Search for a user by email, name, or ID.' },
-  run: async ({ db }, input) => toolResult(await listAdminUsers(db, input)),
+  description:
+    'List users, optionally matching their email, name, or ID. Each row has testAccount (marked as a test account) and countedInMetrics (false for test accounts and admins, which admin metrics leave out).',
+  input: page.extend({
+    q: z.string().max(200).optional(),
+    testAccount: z.boolean().optional(),
+  }),
+  params: {
+    ...pagingDescriptions,
+    q: 'Search for a user by email, name, or ID. Use "@domain" to find accounts on an email domain.',
+    testAccount: 'true for only marked test accounts, false to leave them out. Omit for all users.',
+  },
+  run: async ({ db }, { testAccount, ...input }) =>
+    toolResult(
+      await listAdminUsers(db, {
+        ...input,
+        ...(testAccount !== undefined && { test: testAccount ? 'only' : 'exclude' }),
+      }),
+    ),
 })
 
 const usersGet = defineAdminTool({
   name: 'users.get',
   scope: 'admin:read',
-  description: 'Get a user and their workspace memberships and sign-in methods.',
+  description:
+    'Get a user and their workspace memberships and sign-in methods, including whether they are marked as a test account (testAccount) and counted in admin metrics (countedInMetrics).',
   input: z.object({ id: z.uuid() }),
   params: { id: 'UUID of the user to look up.' },
   run: async ({ db }, { id }) => toolResult(await adminUserDetail(db, id)),
+})
+
+const usersSetTestAccount = defineAdminTool({
+  name: 'users.set_test_account',
+  scope: 'admin:write',
+  description: `Mark or unmark up to ${TEST_ACCOUNT_BATCH_MAX} users as test accounts. Test accounts are left out of admin metrics and server-side analytics events; sign-in, credits, and payments are unaffected. Past daily metrics for up to 90 days are recalculated by the next daily runs (the latest 35 days in the first run). Reversible and runs without confirmation. Returns the previous and new value per user. If any ID does not exist, nothing is changed.`,
+  input: z.strictObject({
+    userIds: z.array(z.uuid()).min(1).max(TEST_ACCOUNT_BATCH_MAX),
+    testAccount: z.boolean(),
+    dryRun: z.boolean().optional(),
+  }),
+  params: {
+    userIds: `UUIDs of the users to change, from users.search (1 to ${TEST_ACCOUNT_BATCH_MAX}).`,
+    testAccount: 'true to mark as test accounts, false to unmark.',
+    dryRun: dryRunDescription,
+  },
+  adminAction: () => 'user.test_account.set',
+  run: async (ctx, { userIds, testAccount }) =>
+    toolResult({
+      ...(await setTestAccounts(ctx, { userIds, testAccount }, ctx.dryRun)),
+      dryRun: ctx.dryRun,
+    }),
 })
 
 const workspacesList = defineAdminTool({
@@ -150,7 +192,8 @@ const auditList = defineAdminTool({
 const metricsSummary = defineAdminTool({
   name: 'metrics.summary',
   scope: 'admin:read',
-  description: 'Summarize business metrics over an inclusive UTC date range.',
+  description:
+    'Summarize business metrics over an inclusive UTC date range. Test accounts and admins are not counted (metrics version 4); past days are recalculated for up to 90 days. Paid workspaces and MRR are daily snapshots that are never recalculated.',
   input: metricsSearchSchema,
   params: {
     from: 'First UTC date to include (YYYY-MM-DD). Defaults to six days before the end date.',
@@ -175,7 +218,7 @@ const metricsDashboard = defineAdminTool({
   name: 'metrics.dashboard',
   scope: 'admin:read',
   description:
-    'Read the admin overview for the last 7, 30, or 90 complete UTC days: key numbers with the previous period, daily (or weekly for 90 days) series, signup-to-payment funnel, weekly retention, and data freshness. A comparison (delta) is null when the previous period is zero; sign-ups and credits used also need a daily summary for every day of both periods, revenue additionally needs those days backfilled to metrics version 2 or later, and paid conversion needs both periods verified by the same funnel refresh. Paying users are counted from payment records, so missing daily summaries do not affect their delta. funnel.activated and funnel.paid are null (not 0) until the funnel is verified for the whole range. Each series bucket also splits refunds into refundsOneTime and refundsSubscription. Each bucket also has days (days covered) and partial: true for a 90-day weekly bucket that covers fewer than 7 days, either because the range cuts it at either end or because firstMetricDay falls mid-week (days then counts from firstMetricDay), so its totals are not a full week; always false for daily buckets. From metrics version 3, creditsGranted excludes credits an admin granted to their own personal workspace; days not yet recomputed by the daily backfill still return the previous value. Contains no emails or user IDs.',
+    'Read the admin overview for the last 7, 30, or 90 complete UTC days: key numbers with the previous period, daily (or weekly for 90 days) series, signup-to-payment funnel, weekly retention, and data freshness. A comparison (delta) is null when the previous period is zero; sign-ups, revenue, credits used, and paid conversion also need a daily summary at metrics version 4 or later for every day of both periods, so the 90-day comparison stays null for about 90 days after upgrading; paid conversion additionally needs both periods verified by the same funnel refresh. Paying users are counted from payment records, so missing daily summaries do not affect their delta. funnel.activated and funnel.paid are null (not 0) until the funnel is verified for the whole range. Each series bucket also splits refunds into refundsOneTime and refundsSubscription. Each bucket also has days (days covered) and partial: true for a 90-day weekly bucket that covers fewer than 7 days, either because the range cuts it at either end or because firstMetricDay falls mid-week (days then counts from firstMetricDay), so its totals are not a full week; always false for daily buckets. Test accounts and admins are not counted in any number (metrics version 4): usage belongs to the user who made it, payments to the payer, and workspace-level data to the workspace owner. After an account is marked or its admin role changes, the next daily run recalculates the latest 35 days and later runs finish the latest 90; days not yet recalculated still return the previous value. MRR is a daily snapshot that is never recalculated. Contains no emails or user IDs.',
   input: dashboardInputSchema,
   params: { range: 'Number of days to cover: 7, 30, or 90. Defaults to 30.' },
   run: async ({ db }, input) => toolResult(await readAdminDashboard(db, input)),
@@ -194,6 +237,7 @@ const opsPending = defineAdminTool({
 export const businessTools = [
   usersSearch,
   usersGet,
+  usersSetTestAccount,
   workspacesList,
   ordersList,
   creditsLedger,
