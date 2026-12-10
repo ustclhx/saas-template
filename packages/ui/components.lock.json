@@ -35,7 +35,7 @@
   "src/components/input.tsx": "9739f2673802b9ad09e16abff6e0bdf7213ee4e95ed6af646f1b01e96b1fd624",
   "src/components/insufficient-credits-dialog.tsx": "b86e35bf24e296b3b3a5614357779a6272b7ddecce2e4577dc48af7e1f67fed7",
   "src/components/label.tsx": "48ce41f2c545702801c1c60763e0fec814230235bfc6ca10d51389905bb8a5d7",
-  "src/components/language-menu.tsx": "4052c7fedceb4e7be9bdbfbee2adcc724840267355431e7efc917bd1bc7bc69f",
+  "src/components/language-menu.tsx": "0525e69c72322a69706f75f6d6b1fa1ca617bfd9dd1d67d1bdae3da5b2f3b7cc",
   "src/components/language-prompt.tsx": "5dd3761464f69f77c04f1f0dce24d2b7db49bd9e2b190b15251aeafb673a23e1",
   "src/components/link-card.tsx": "2cafa852fdd6460fafdd0e2d0285eeceed1a43ad2b9739d0f99dc6f803babeaf",
   "src/components/link-list.tsx": "65770b2c8007cd95adae209b30780efb5d9912302d19064e4bcf56e1313a02eb",

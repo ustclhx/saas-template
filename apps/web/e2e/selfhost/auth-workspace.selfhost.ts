@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { delimiter } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, type Page, test } from '@playwright/test'
+import { message } from '../fixtures.ts'
 import { switchWorkspace } from '../workspace-switch.ts'
 
 const runFile = promisify(execFile)
@@ -195,7 +196,12 @@ test('fresh Node Compose: delivered verification, sign-out, password login and t
     await expect(page.locator('html')).toHaveAttribute('lang', process.env.SELFHOST_LOCALE ?? 'en')
   }
   const signOutResponse = page.waitForResponse('**/api/auth/sign-out')
-  await page.getByRole('button', { name: 'Sign out and sign in again', exact: true }).click()
+  await page
+    .getByRole('button', {
+      name: message('account_deletion_reauth', process.env.SELFHOST_LOCALE),
+      exact: true,
+    })
+    .click()
   expect((await signOutResponse).status()).toBe(200)
   await expect(page).toHaveURL(/\/login\?redirect=%2Faccount$/)
   expect(await sessionIdentity(page)).toBeNull()
@@ -241,16 +247,24 @@ test('fresh Node Compose: delivered verification, sign-out, password login and t
   await page.getByRole('link', { name: copy.settings, exact: true }).click()
   await expect(page.getByRole('form', { name: 'Invite member', exact: true })).toBeVisible()
   await expect(page.getByText(`${name} (${email}) · owner`, { exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Delete team workspace', exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('link', {
+      name: message('account_deletion_heading_workspace', process.env.SELFHOST_LOCALE),
+      exact: true,
+    }),
+  ).toBeVisible()
 
   await switchWorkspace(page, `Personal · ${copy.personal}`)
   await expect(page).toHaveURL(personalURL)
   await expect(page.getByTestId('workspace-name')).toHaveText('Personal')
   await page.getByRole('link', { name: copy.settings, exact: true }).click()
   await expect(page.getByRole('form', { name: 'Invite member', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'Delete team workspace', exact: true })).toHaveCount(
-    0,
-  )
+  await expect(
+    page.getByRole('link', {
+      name: message('account_deletion_heading_workspace', process.env.SELFHOST_LOCALE),
+      exact: true,
+    }),
+  ).toHaveCount(0)
   await switchWorkspace(page, teamName)
   await expect(page).toHaveURL(`${baseURL}/app/${slug}`)
   await expect(page.getByTestId('workspace-name')).toHaveText(teamName)

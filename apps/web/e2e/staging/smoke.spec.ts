@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Locator, type Page, test } from '@playwright/test'
+import { message } from '../fixtures.ts'
 
 /**
  * 认证页 fieldset 在 hydration 前保持 disabled。发布刚生效时曾两次出现 30 秒内未 hydration
@@ -78,8 +79,10 @@ test('随机邮箱注册后进入个人空间', async ({ page }) => {
 
   // 每次发布都会注册一个用户；走真实的注销流程删除，避免 staging 库中冒烟账号累积
   await page.goto('/account')
-  await page.getByLabel('Type DELETE to confirm').fill('DELETE')
-  await page.getByRole('button', { name: 'Delete account' }).click()
+  await page
+    .getByLabel(message('account_deletion_confirm_label').replace('{label}', 'DELETE'))
+    .fill('DELETE')
+  await page.getByRole('button', { name: message('account_deletion_submit_account') }).click()
   // 注销经多次跨区数据库往返，刚发布后可能超过默认 5 秒；失败时带出页面提示便于定位
   const alert = page.getByRole('alert')
   await Promise.race([

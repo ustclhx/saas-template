@@ -60,7 +60,7 @@ describe('帐户页写入带页面加载时的账号', () => {
     const workspace = { id: '0193a000-0000-7000-8000-000000000001', name: 'Acme Studio' }
     render(<DeletionSection accountUserId="user-a" workspace={workspace} supportEmail="s@x.test" />)
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Acme Studio' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Delete workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: m.account_deletion_submit_workspace() }))
     expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
     expect(deletion.removeWorkspace).toHaveBeenCalledWith({
       data: { accountUserId: 'user-a', workspaceId: workspace.id },
@@ -77,7 +77,7 @@ describe('帐户页写入带页面加载时的账号', () => {
     })
     render(<DeletionSection accountUserId="user-a" supportEmail="s@x.test" />)
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'DELETE' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Delete account' }))
+    fireEvent.click(screen.getByRole('button', { name: m.account_deletion_submit_account() }))
     expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
     expect(deletion.removeAccount).toHaveBeenCalledWith({ data: { accountUserId: 'user-a' } })
   })

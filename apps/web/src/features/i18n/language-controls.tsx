@@ -55,8 +55,14 @@ export function LanguageControls({
         data: { locale: next, ...(accountUserId && { accountUserId }) },
       })
       if (!result.ok) {
-        // 另一标签页换了账号：新账号的语言没改，本地语言标记也不动
-        setError(m.account_errors_account_switched())
+        // 会话失效、封禁或另一标签页换了账号：账号语言没改，本地语言标记也不动，页面保持原语言
+        setError(
+          result.code === 'SESSION_REQUIRED'
+            ? m.account_errors_session_required()
+            : result.code === 'USER_BANNED'
+              ? m.account_errors_user_banned()
+              : m.account_errors_account_switched(),
+        )
         setBusy(false)
         return
       }
@@ -113,7 +119,7 @@ export function LanguageControls({
           role="alert"
           className={
             floating
-              ? 'fixed bottom-16 left-4 z-(--z-sticky) max-md:hidden'
+              ? 'fixed bottom-20 left-4 z-(--z-sticky) max-w-64 rounded-md bg-background px-3 py-2 text-body text-destructive shadow-sm max-md:hidden print:hidden'
               : 'text-destructive text-body'
           }
         >
