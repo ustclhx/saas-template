@@ -17,8 +17,8 @@ import { isMain } from './lib/is-main.mjs'
 
 export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
 
-/** 已复核的 f.js 版本（2026-12-09 复核，18749 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md */
-export const PVUV_FJS_SHA256 = '632eb4dcb07567759244e7f24ab92c64ba87404b4c70dc60f17b83ee00062107'
+/** 已复核的 f.js 版本（2026-12-11 复核，19628 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md */
+export const PVUV_FJS_SHA256 = '5f41bc7e61c5ae18b703c1df11f6a8baaf95e2827a39443a1fabc10269061d51'
 
 export async function sha256(text) {
   const { createHash } = await import('node:crypto')
