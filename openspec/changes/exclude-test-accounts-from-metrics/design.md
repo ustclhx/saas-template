@@ -31,7 +31,7 @@
 `user.test_account boolean not null default false`，在 `createAuth` 的 `user.additionalFields` 里声明 `{ type: 'boolean', input: false, returned: false, defaultValue: false }`（better-auth 1.7.7 的 `DBFieldAttribute` 支持这两个属性）。
 
 - `input: false`：注册、`/update-user` 的请求体不能写它。
-- `returned: false`：不出现在 `get-session`、会话 Cookie 缓存和 KV 会话缓存里。实现时用测试核对三处；应用自己的 loader 只按字段挑选用户列，不整行回传，守卫测试检查普通用户能拿到的会话与资料接口都没有这个键。
+- `returned: false`：不出现在 `get-session` 响应和会话 Cookie 缓存里（KV 会话缓存是服务端内部存储，存完整用户行，不经任何接口返回）。实现时用测试核对；应用自己的 loader 只按字段挑选用户列，不整行回传，守卫测试检查普通用户能拿到的会话与资料接口都没有这个键。
 - 删号流程不动这一列，删号后标记保留。
 
 备选：单独一张 `user_test_account` 表。不改 Better Auth 的表，但每条统计查询都要多一次反连接，衍生站写判定也更麻烦；注册时还得在另一条语句里写，不能和建用户同一条 insert。选一列。
@@ -170,7 +170,7 @@
 - [所有权转让后旧付款跟着新所有者走] → 沿用现有付款人口径的已知限制，写进口径说明；最近 35 天下一轮自动纠正。
 - [每月订阅收入、付费空间历史含测试账号] → 快照无法回算，只从升级日起按新口径；口径说明与升级说明写明。目前各站没有订阅，不受影响。
 - [90 天区间的较上期在升级后约 90 天内不显示] → 宁可不显示也不拿不同口径相比；说明里写清。
-- [`returned: false` 若被 Better Auth 某条路径漏掉] → 守卫测试覆盖 `get-session`、Cookie 缓存、KV 缓存与 `/update-user`。
+- [`returned: false` 若被 Better Auth 某条路径漏掉] → 守卫测试覆盖注册响应、`get-session`、Cookie 缓存与 `/update-user`。
 - [外部统计里已经发出的测试事件] → 不撤回；升级说明提醒外部统计里升级日以前的数据含测试。
 
 ## Migration Plan

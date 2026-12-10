@@ -17,10 +17,17 @@ export {
   recordLastCronAt,
 } from './heartbeat.ts'
 export {
+  countedUser,
   countPayingUsers,
   countPayingUsersByBucket,
+  excludedUsers,
+  excludedWorkspaces,
+  isCountedUser,
   type MetricsSql,
   netPayers,
+  paymentExcluded,
+  populationCtes,
+  populationDigests,
 } from './metrics.ts'
 export { notificationLink, writeNotification } from './notifications.ts'
 export * from './schema/index.ts'

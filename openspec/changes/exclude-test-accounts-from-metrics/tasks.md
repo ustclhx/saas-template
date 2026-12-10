@@ -7,7 +7,7 @@
 - [ ] 1.1 `packages/db/src/schema/auth.ts` 加 `testAccount`（`test_account boolean not null default false`），`metrics_daily` 加 `populationDigest`（`population_digest text`）；迁移 `lock_timeout`、加两列、按内置示例域名补标已有账号。验证：迁移在测试库上执行通过，补标语句只命中内置示例域名
 - [ ] 1.2 `packages/db/src/metrics.ts` 导出 `metricsExcludedUsers(sql)`、`countedUser(userTable)`、`isCountedUser({ role, testAccount })` 与代表所有者、付款人片段；`netPayers` 只返回计入的付款人。验证：单元测试三种判定对同一组账号（普通、标记、管理员、逗号角色列表、已注销）结果一致；`countPayingUsers` 集成测试含测试付款人
 - [ ] 1.3 `packages/config` 加 `admin.testEmailDomains`（默认 `[]`，域名格式校验）与内置示例域名规则（不含 `.invalid`）；`template.config.ts` 与配置文档同步。验证：单元测试子域命中、大小写、`deleted+x@invalid` 不命中、本地部分含 test 不命中
-- [ ] 1.4 `packages/auth`：`user.additionalFields` 声明 `testAccount`（`input: false`、`returned: false`）；`user.create.before` 按 1.3 的规则设置标记（后台代建同样生效）。验证：集成测试注册示例邮箱被标记；请求体带 `testAccount: true` 不生效；`/update-user` 改不了；`get-session` 响应、Cookie 缓存、KV 会话缓存都没有这个键；删号后标记保留
+- [ ] 1.4 `packages/auth`：`user.additionalFields` 声明 `testAccount`（`input: false`、`returned: false`）；`user.create.before` 按 1.3 的规则设置标记（后台代建同样生效）。验证：集成测试注册示例邮箱被标记；请求体带 `testAccount: true` 不生效；`/update-user` 改不了；注册响应、`get-session` 响应、Cookie 缓存都没有这个键；删号后标记保留
 
 ## 2. 每日汇总
 

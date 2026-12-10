@@ -1,5 +1,5 @@
 import { apiKey } from '@better-auth/api-key'
-import type { TemplateConfig } from '@saas/config'
+import { isTestAccountEmail, type TemplateConfig } from '@saas/config'
 import type { Database } from '@saas/db'
 import * as schema from '@saas/db/schema'
 import type { KeyValueStore, RateLimiter } from '@saas/platform'
@@ -120,14 +120,16 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       ...workspaceHooks,
       user: {
         create: {
-          ...(deps.beforeUserCreate && {
-            before: async (
-              user: { email: string },
-              context: { headers?: Headers | undefined; request?: Request | undefined } | null,
-            ) => {
-              await deps.beforeUserCreate?.(user, context?.request?.headers ?? context?.headers)
-            },
-          }),
+          before: async (
+            user: { email: string },
+            context: { headers?: Headers | undefined; request?: Request | undefined } | null,
+          ) => {
+            await deps.beforeUserCreate?.(user, context?.request?.headers ?? context?.headers)
+            // 测试邮箱域名的账号与建用户同一条写入标为测试账号：注册事件发送时据此不发，第一次就不计入
+            // （exclude-test-accounts-from-metrics 决策 6）；后台代建账号同样经过这里
+            if (isTestAccountEmail(user.email, config.admin.testEmailDomains))
+              return { data: { ...user, testAccount: true } }
+          },
           after: async (user, context) => {
             await workspaceHooks.user.create.after(user)
             await bootstrapAdmin(user.id, 'user.create')
@@ -175,8 +177,18 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
     },
     user: {
       deleteUser: { enabled: false },
-      // 用户设置中的语言与时区（tasks.md 5.2），取值由校验器限定
-      additionalFields: userSettingsFields(config),
+      // 用户设置中的语言与时区（tasks.md 5.2），取值由校验器限定；测试账号标记只给统计用，
+      // 注册与资料更新不可写、会话与资料接口不返回（exclude-test-accounts-from-metrics 决策 1）
+      additionalFields: {
+        ...userSettingsFields(config),
+        testAccount: {
+          type: 'boolean',
+          required: false,
+          defaultValue: false,
+          input: false,
+          returned: false,
+        },
+      },
     },
     emailAndPassword: {
       enabled: config.auth.emailPassword,

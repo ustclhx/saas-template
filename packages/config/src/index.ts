@@ -58,6 +58,7 @@ export {
 } from './plugins.ts'
 export {
   type AiModality,
+  BUILTIN_TEST_EMAIL_DOMAINS,
   type DefaultLocale,
   defaultBannedAnchors,
   defineTemplateConfig,
@@ -67,6 +68,7 @@ export {
   type MarketingStat,
   type MarketingStep,
   type OAuthProvider,
+  isTestAccountEmail,
   type PaymentProvider,
   type PricingMode,
   resolveSeoLinking,

@@ -6,14 +6,18 @@ import {
   pgTable,
   primaryKey,
   smallint,
+  text,
   timestamp,
 } from 'drizzle-orm/pg-core'
 
 /** 币种 → 最小单位金额 */
 export type MetricsMoney = Record<string, number>
 
-/** 当前汇总口径的版本；小于它的历史行由每日汇总分批补算（admin-charts-console 决策 2） */
-export const METRICS_VERSION = 3
+/**
+ * 当前汇总口径的版本；小于它的历史行由每日汇总分批补算（admin-charts-console 决策 2）。
+ * 4：测试账号与管理员不计入（exclude-test-accounts-from-metrics），取代第 3 版的自我发放规则
+ */
+export const METRICS_VERSION = 4
 
 /** UTC 日级指标；金额单位为 cents，按币种保留，避免隐式汇率换算。 */
 export const metricsDaily = pgTable('metrics_daily', {
@@ -49,6 +53,11 @@ export const metricsDaily = pgTable('metrics_daily', {
   // 漏斗刷新到的截止时间；为空表示这一注册日从没刷新过，转化按缺值处理
   funnelThrough: timestamp('funnel_through', { withTimezone: true }),
   metricsVersion: smallint('metrics_version').notNull().default(1),
+  /**
+   * 算这一行时的不计入名单摘要（当天结束前注册、当前不计入统计的账号，见 packages/db/src/metrics.ts）；
+   * 与现算的不一致（含为空）时这一行按过期补算（exclude-test-accounts-from-metrics 决策 3）
+   */
+  populationDigest: text('population_digest'),
   dataThrough: timestamp('data_through', { withTimezone: true }).notNull(),
   computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
 })
