@@ -42,5 +42,7 @@
 
 ## 6. 部署与外部验收（不提前勾选）
 
-- [ ] 6.1 staging 验收：合并后确认 main 的 Deploy staging 成功；管理员在 staging 用真实邮件完成邮箱验证码 step-up 并执行一次可逆的敏感操作（例如积分增加后收回）；经 MCP 发起积分调整并在后台确认，再发起一条后拒绝、一条等其过期；吊销令牌后确认失败。证据写入私有证据库〔staging、外部凭据：staging 管理员登录与邮箱〕
-- [ ] 6.2 staging 验证 2FA 路径：为 staging 管理员开启 TOTP，确认密码与邮箱验证码被拒、TOTP 与备用码可用；设置 `ADMIN_STEP_UP_RESCUE` 验证救援警示、审计与运营通知后删除该密钥〔staging、外部凭据：验证器设备、Wrangler secret 写入需使用者确认〕
+- [x] 6.1 staging 验收：合并后确认 main 的 Deploy staging 成功；管理员在 staging 用真实邮件完成邮箱验证码 step-up 并执行一次可逆的敏感操作（例如积分增加后收回）；经 MCP 发起积分调整并在后台确认，再发起一条后拒绝、一条等其过期；吊销令牌后确认失败。证据写入私有证据库〔staging、外部凭据：staging 管理员登录与邮箱〕
+- [x] 6.2 staging 验证 2FA 路径：为 staging 管理员开启 TOTP，确认密码与邮箱验证码被拒、TOTP 与备用码可用；设置 `ADMIN_STEP_UP_RESCUE` 验证救援警示、审计与运营通知后删除该密钥〔staging、外部凭据：验证器设备、Wrangler secret 写入需使用者确认〕
+  - 2026-12-11 在 staging（0.19.0）验收通过，证据 `saas-template-evidence:add-admin-step-up/6-staging-2026-12-11/`。staging 平时 `auth.twoFactor=false`、邮件只写日志，验收期间临时打开，验完已还原，救援密钥已删除。
+  - **未验：运营通知送达。** staging 没有接运营通知渠道，是否接入待使用者决定；接入后单独补验 `admin.step_up.rescue` 送达。通知的生成与投递由自动测试覆盖。
