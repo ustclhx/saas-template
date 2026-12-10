@@ -191,7 +191,7 @@ describe('用户与空间后台', () => {
     const sub = await add(`b@Qa.${base.toUpperCase()}.`)
     await add(`c@${base}.evil.io`)
     await add(`d@not${base}`)
-    await add(`e@other.example-corp.io`, `@${base}`)
+    await add(`e@o${newId().slice(-12)}.example-corp.io`, `@${base}`)
     for (const emailDomain of [base, ` ${base.toUpperCase()}. `])
       expect((await listAdminUsers(db, { emailDomain })).rows.map((row) => row.id).sort()).toEqual(
         [same, sub].sort(),
