@@ -44,7 +44,8 @@ beforeAll(async () => {
     ('2003-05-26',1,4,2,${now.toISOString()}), ('2003-05-26',2,4,1,${now.toISOString()}),
     ('2003-05-26',3,4,1,${now.toISOString()}), ('2003-05-26',4,4,2,${now.toISOString()})`
   // 付款人数现算：06-24 一笔净实付的一次性购买
-  await sql`insert into "user" (id,name,email) values (${userId},'Dashboard',${`${userId}@dashboard.test`})`
+  // 首个用户在汇总首日注册：这天以后缺行不能当成上线前的 0
+  await sql`insert into "user" (id,name,email,created_at) values (${userId},'Dashboard',${`${userId}@dashboard.test`},'2003-06-09T01:00:00Z')`
   await sql`insert into organization (id,name,slug) values (${workspaceId},'Dashboard',${workspaceId})`
   await sql`insert into plan (id,key,name,type,credits,features) values (${planId},${planId},'Dashboard','credit_pack',1,'{}')`
   await sql`insert into plan_price (id,plan_id,provider,provider_price_id,amount,currency) values (${priceId},${planId},'stripe',${priceId},1000,'USD')`
@@ -232,6 +233,37 @@ describe('readAdminDashboard', () => {
       expect((await readAdminDashboard(db, { range: 7 }, now)).kpis.registrations.delta).toBe(0)
     } finally {
       await sql`delete from "user" where id=${lateId}`
+      await markMetricsVerified(sql, days)
+    }
+  })
+
+  it('首条汇总以前、首个用户注册以后缺的天不当成上线前的 0：较上期（含付款人数）与漏斗都为缺值', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    const early = newId()
+    const gone = days.filter((day) => day <= '2003-06-16')
+    await sql`insert into "user" (id,name,email,created_at) values (${early},'Early',${`${early}@dashboard.test`},'2003-06-01T01:00:00Z')`
+    await sql`delete from metrics_daily where day in ${sql(gone)}`
+    try {
+      // 06-17 以前的汇总都删了，上期 06-16 缺行；首个用户 06-01 已注册，这天不能按 0 算
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.registrations.delta).toBeNull()
+      expect(data.kpis.payingUsers.delta).toBeNull()
+      expect(data.kpis.paidConversion.previous).toBeNull()
+    } finally {
+      for (const day of gone) await insertDay(day)
+      await sql`delete from "user" where id=${early}`
+      await markMetricsVerified(sql, days)
+    }
+  })
+
+  it('付款人数的涨跌与其他数字同一完整性条件：本期有一天没按当前名单算过时为空', async () => {
+    const sql = createAdminTestDb('migrator').$client
+    await sql`update metrics_daily set population_digest = null where day = '2003-06-27'`
+    try {
+      const data = await readAdminDashboard(db, { range: 7 }, now)
+      expect(data.kpis.payingUsers.delta).toBeNull()
+      expect(data.kpis.registrations.delta).toBeNull()
+    } finally {
       await markMetricsVerified(sql, days)
     }
   })

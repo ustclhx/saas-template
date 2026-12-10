@@ -61,11 +61,12 @@ export interface Flows {
   registrations: number
   totalUsers: number
   totalWorkspaces: number
-  creditsConsumed: number
+  /** 积分类合计按 bigint 精确求和、全程用 BigInt，不经双精度（列为 bigint，一天合计可超过 2^53） */
+  creditsConsumed: bigint
   dailyGrantCount: number
-  dailyGrantCredits: number
-  overageAbsorbed: number
-  overageByModel: Record<string, number>
+  dailyGrantCredits: bigint
+  overageAbsorbed: bigint
+  overageByModel: Record<string, bigint>
   textCompleted: number
   textFailed: number
   textAborted: number
@@ -74,7 +75,7 @@ export interface Flows {
   refundsOneTime: Money
   refundsSubscription: Money
   payingUsers: number
-  creditsGranted: number
+  creditsGranted: bigint
   mediaSucceeded: number
   mediaFailed: number
 }
@@ -82,10 +83,10 @@ const emptyFlows = (): Flows => ({
   registrations: 0,
   totalUsers: 0,
   totalWorkspaces: 0,
-  creditsConsumed: 0,
+  creditsConsumed: 0n,
   dailyGrantCount: 0,
-  dailyGrantCredits: 0,
-  overageAbsorbed: 0,
+  dailyGrantCredits: 0n,
+  overageAbsorbed: 0n,
   overageByModel: {},
   textCompleted: 0,
   textFailed: 0,
@@ -95,7 +96,7 @@ const emptyFlows = (): Flows => ({
   refundsOneTime: {},
   refundsSubscription: {},
   payingUsers: 0,
-  creditsGranted: 0,
+  creditsGranted: 0n,
   mediaSucceeded: 0,
   mediaFailed: 0,
 })
@@ -141,23 +142,23 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
       where deleted_at >= ${from} and deleted_at < ${to}
     ) x group by 1`
   const ledger = await sql<
-    { day: string; consumed: number; dailyCount: number; dailyCredits: number; granted: number }[]
+    { day: string; consumed: string; dailyCount: number; dailyCredits: string; granted: string }[]
   >`
     with ${ctes}
     select to_char(l.created_at at time zone 'UTC', 'YYYY-MM-DD') as day,
-      coalesce(-sum(l.delta) filter (where l.type = 'consume'), 0)::float8 as consumed,
+      coalesce(-sum(l.delta) filter (where l.type = 'consume'), 0)::bigint::text as consumed,
       count(*) filter (where l.type = 'grant' and l.ref_type = 'daily')::int as "dailyCount",
-      coalesce(sum(l.delta) filter (where l.type = 'grant' and l.ref_type = 'daily'), 0)::float8 as "dailyCredits",
-      coalesce(sum(l.delta) filter (where l.type in ('grant', 'adjust') and l.delta > 0), 0)::float8 as granted
+      coalesce(sum(l.delta) filter (where l.type = 'grant' and l.ref_type = 'daily'), 0)::bigint::text as "dailyCredits",
+      coalesce(sum(l.delta) filter (where l.type in ('grant', 'adjust') and l.delta > 0), 0)::bigint::text as granted
     from credit_ledger l
     where l.created_at >= ${from} and l.created_at < ${to}
       and (l.type = 'consume' or (l.type in ('grant', 'adjust') and l.delta > 0)) and ${ledgerCounted(sql)}
     group by 1`
   // hold 的 updated_at 是结算时间；无消息的媒体 hold 归入 unknown，P4 可扩展关联。
-  const overage = await sql<{ day: string; model: string; amount: number }[]>`
+  const overage = await sql<{ day: string; model: string; amount: string }[]>`
     with ${ctes}
     select to_char(h.updated_at at time zone 'UTC', 'YYYY-MM-DD') as day,
-      coalesce(m.model_key, 'unknown') as model, sum(h.overage_absorbed)::float8 as amount
+      coalesce(m.model_key, 'unknown') as model, sum(h.overage_absorbed)::bigint::text as amount
     from credit_hold h left join ai_message m on h.ref_type = 'ai_message' and m.id = h.ref_id
     where h.status = 'captured' and h.updated_at >= ${from} and h.updated_at < ${to}
       and h.overage_absorbed > 0 and h.user_id not in (select id from x_users)
@@ -236,15 +237,15 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
   }
   for (const row of ledger) {
     const value = at(row.day)
-    value.creditsConsumed = row.consumed
+    value.creditsConsumed = BigInt(row.consumed)
     value.dailyGrantCount = row.dailyCount
-    value.dailyGrantCredits = row.dailyCredits
-    value.creditsGranted = row.granted
+    value.dailyGrantCredits = BigInt(row.dailyCredits)
+    value.creditsGranted = BigInt(row.granted)
   }
   for (const row of overage) {
     const value = at(row.day)
-    value.overageByModel[row.model] = row.amount
-    value.overageAbsorbed += row.amount
+    value.overageByModel[row.model] = BigInt(row.amount)
+    value.overageAbsorbed += BigInt(row.amount)
   }
   for (const row of text) {
     const value = at(row.day)
@@ -347,6 +348,17 @@ const recomputedSet = (row: string, next: string) =>
     `population_digest = ${next}.population_digest`,
   ].join(', ')
 
+/** exactJson 里 BigInt 的临时标记，只含 JSON 不转义的字符 */
+const BIGINT_MARK = '__metrics_bigint__:'
+/**
+ * JSON 文本，BigInt 原样写成 JSON 数字（不经双精度）：先换成带标记的字符串，再去掉引号与标记。
+ * PostgreSQL 按 numeric 解析 JSON 数字，写入 bigint 列与 jsonb 都是精确的
+ */
+export const exactJson = (value: unknown) =>
+  JSON.stringify(value, (_, item) =>
+    typeof item === 'bigint' ? `${BIGINT_MARK}${item}` : item,
+  ).replace(new RegExp(`"${BIGINT_MARK}(-?[0-9]+)"`, 'g'), '$1')
+
 /** 可重算列的写入值；jsonb 写成 JSON 文本，由调用方 ::text::jsonb 转换 */
 function flowColumns(value: Flows) {
   return {
@@ -373,11 +385,13 @@ function flowColumns(value: Flows) {
 }
 
 /**
- * 旧版本任务写的行没有 snapshot_workspaces，它当时的空间数就是 total_workspaces：重算改掉之前先留下来，
- * 付费转化才一直是同一次快照的两个数相除
+ * 旧版本任务新写的行没有快照两列，它当时的空间数与付费空间数就是 total_workspaces、paid_workspaces：
+ * 重算改掉总空间数之前先留下来，付费转化才一直是同一次快照的两个数相除。旧任务覆写已有行时只改了
+ * paid_workspaces，快照两列保持新任务写的那对值，读取方见二者不等就不算比率
  */
 const keepSnapshotWorkspaces = (sql: Sql, row: string) =>
-  sql.unsafe(`snapshot_workspaces = coalesce(${row}.snapshot_workspaces, ${row}.total_workspaces),`)
+  sql.unsafe(`snapshot_workspaces = coalesce(${row}.snapshot_workspaces, ${row}.total_workspaces),
+    snapshot_paid_workspaces = coalesce(${row}.snapshot_paid_workspaces, ${row}.paid_workspaces),`)
 
 async function summarizeIn(
   sql: Sql,
@@ -407,24 +421,25 @@ async function summarizeIn(
     known?.flows ?? (await flowsByDay(sql, day, addDays(day, 1))).get(day) ?? emptyFlows()
   const digest = known?.digest ?? (await populationDigests(sql, day, day)).get(day) ?? null
   const values = flowColumns(flows)
+  const paidCount = new Set(paid.map((row) => row.workspace_id)).size
   const [result] = await sql`
-    insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,snapshot_workspaces,
+    insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,snapshot_workspaces,snapshot_paid_workspaces,
       mrr_by_currency,credits_consumed,daily_grant_count,daily_grant_credits,overage_absorbed,overage_by_model,
       text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,
       revenue_subscription,refunds_one_time,refunds_subscription,paying_users,credits_granted,
       metrics_version,population_digest,data_through,computed_at)
     values (${day},${values.registrations},${values.total_users},${values.total_workspaces},
-      ${new Set(paid.map((row) => row.workspace_id)).size},${snapshot ? values.total_workspaces : 0},${JSON.stringify(mrr)}::text::jsonb,${values.credits_consumed},
-      ${values.daily_grant_count},${values.daily_grant_credits},${values.overage_absorbed},${JSON.stringify(values.overage_by_model)}::text::jsonb,
+      ${paidCount},${snapshot ? values.total_workspaces : 0},${paidCount},${JSON.stringify(mrr)}::text::jsonb,${String(values.credits_consumed)}::bigint,
+      ${values.daily_grant_count},${String(values.daily_grant_credits)}::bigint,${String(values.overage_absorbed)}::bigint,${exactJson(values.overage_by_model)}::text::jsonb,
       ${values.text_completed},${values.text_failed},${values.text_aborted},
       ${values.media_succeeded},${values.media_failed},${JSON.stringify(values.revenue_one_time)}::text::jsonb,
       ${JSON.stringify(values.revenue_subscription)}::text::jsonb,${JSON.stringify(values.refunds_one_time)}::text::jsonb,
-      ${JSON.stringify(values.refunds_subscription)}::text::jsonb,${values.paying_users},${values.credits_granted},
+      ${JSON.stringify(values.refunds_subscription)}::text::jsonb,${values.paying_users},${String(values.credits_granted)}::bigint,
       ${METRICS_VERSION},${digest},${end.toISOString()},now())
     on conflict (day) do update set ${
       snapshot
         ? sql`paid_workspaces=excluded.paid_workspaces,snapshot_workspaces=excluded.snapshot_workspaces,
-      mrr_by_currency=excluded.mrr_by_currency,`
+      snapshot_paid_workspaces=excluded.snapshot_paid_workspaces,mrr_by_currency=excluded.mrr_by_currency,`
         : keepSnapshotWorkspaces(sql, 'metrics_daily')
     }
       ${sql.unsafe(recomputedSet('metrics_daily', 'excluded'))}${
@@ -480,7 +495,7 @@ async function writeFlows(
     await sql`
         update metrics_daily m set ${keepSnapshotWorkspaces(sql, 'm')}
           ${sql.unsafe(recomputedSet('m', 'v'))}
-        from jsonb_to_recordset(${JSON.stringify(
+        from jsonb_to_recordset(${exactJson(
           existing.map(({ day }) => ({
             day,
             ...flowColumns(flows.get(day) ?? emptyFlows()),
@@ -576,7 +591,9 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
  * 记为本次截止时间，概况据此区分「刷新过且为 0」与「从没刷新」。
  * 行上的注册数是分母：只有它的名单摘要与本次快照的相同、人数也与本次人群相同时，才写 funnel_digest
  * 证明分子分母同口径；否则记空，概况按缺值处理（近 90 天以前的行不重算，名单变过就不再可比）。
- * 激活只增不减：名单没变而这次算得更少，是内容被清理了，保留原值。
+ * 激活（「至今」生成过的人数）只在原有的重算范围内按现有数据重算并覆盖：近 35 天的注册日，以及上次核实后
+ * 名单或行上数字变了（核实标记对不上，即过期要补算）的天；其余注册日保留上次核实的值，不扩大重算范围。
+ * 内容清理后重算可能变少，是写进口径说明的已知限制。付款人数来自不删的付款记录，每晚整段刷新。
  */
 export async function refreshCohortFunnel(db: Database, day: string) {
   const { end } = dayBounds(day)
@@ -610,8 +627,9 @@ export async function refreshCohortFunnel(db: Database, day: string) {
         from cohort c group by c.day
       )
       update metrics_daily m
-      set cohort_activated = case when m.funnel_digest = d.digest || ':' || ${sql.unsafe(funnelCheckText('m'))}
-          then greatest(m.cohort_activated, coalesce(c.activated, 0)) else coalesce(c.activated, 0) end,
+      set cohort_activated = case when m.day < ${addDays(day, 1 - METRICS_RECOMPUTE_DAYS)}::date
+          and m.funnel_digest = d.digest || ':' || ${sql.unsafe(funnelCheckText('m'))}
+          then m.cohort_activated else coalesce(c.activated, 0) end,
         cohort_paid = coalesce(c.paid, 0), funnel_through = ${to},
         funnel_digest = case when m.population_digest = d.digest and m.registrations = coalesce(c.size, 0)
           then d.digest end
@@ -628,7 +646,8 @@ export async function refreshCohortFunnel(db: Database, day: string) {
 /**
  * 按周留存（决策 1）：近 12 个 ISO 注册周（周一起，UTC）计入统计的用户中第 1–4 周仍活跃的人数。
  * 活跃 = 该周有媒体任务、用户发出的消息、Agent 回合或积分消耗任一记录；未过完的周不写行。
- * 名单与注册人数都没变而这次算得更少，是内容被清理了，保留原值。
+ * 每一格对应已过完的活动周，数据到时就定了：名单与注册人数都没变时不改写人数，内容清理不会抹掉；
+ * 名单变了才按现有数据重算并覆盖，已清理的内容补不回来（已知限制）。
  */
 export async function refreshCohortRetention(db: Database, day: string) {
   const { end } = dayBounds(day)
@@ -686,7 +705,7 @@ export async function refreshCohortRetention(db: Database, day: string) {
         left join retained r on r.week = cells.week and r.week_offset = cells.week_offset
       on conflict (cohort_week, week_offset) do update set cohort_size = excluded.cohort_size,
         retained = case when m.population_digest = excluded.population_digest and m.cohort_size = excluded.cohort_size
-          then greatest(m.retained, excluded.retained) else excluded.retained end,
+          then m.retained else excluded.retained end,
         population_digest = excluded.population_digest, data_through = excluded.data_through,
         computed_at = excluded.computed_at`
   })

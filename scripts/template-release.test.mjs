@@ -172,20 +172,6 @@ test('SQL classification covers expansion, data changes, and destructive schema 
   )
 })
 
-test('widening integer columns to bigint with a template-widen reason is an expansion', () => {
-  const widen =
-    '-- template-widen: 整数合计可能超过 32 位，旧代码读写不受影响\nALTER TABLE fixture ALTER COLUMN "a" SET DATA TYPE bigint, ALTER COLUMN "b" SET DATA TYPE bigint, ADD COLUMN "c" text;'
-  assert.equal(classifyStatements(widen)[0].category, '扩展')
-  // 没写理由、改成其他类型、或同一句里还有收缩，都仍是收缩
-  for (const sql of [
-    'ALTER TABLE fixture ALTER COLUMN "a" SET DATA TYPE bigint;',
-    '-- template-widen: x\nALTER TABLE fixture ALTER COLUMN "a" SET DATA TYPE text;',
-    '-- template-widen: x\nALTER TABLE fixture ALTER COLUMN "a" SET DATA TYPE bigint USING a::bigint;',
-    '-- template-widen: x\nALTER TABLE fixture ALTER COLUMN "a" SET DATA TYPE bigint, DROP COLUMN "b";',
-  ])
-    assert.equal(classifyStatements(sql)[0].category, '收缩', sql)
-})
-
 test('contract annotation applies to its own statement, not the following statement', () => {
   const statements = classifyStatements(
     '-- template-contract: 已部署 0.2.0，旧字段已停用\nALTER TABLE fixture DROP COLUMN old;\n--> statement-breakpoint\nALTER TABLE fixture DROP COLUMN other;',

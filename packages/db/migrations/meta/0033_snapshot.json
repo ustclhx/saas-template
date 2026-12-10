@@ -5411,6 +5411,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "snapshot_paid_workspaces": {
+          "name": "snapshot_paid_workspaces",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "mrr_by_currency": {
           "name": "mrr_by_currency",
           "type": "jsonb",

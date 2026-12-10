@@ -15,9 +15,12 @@ import {
 import { newId } from '@saas/shared'
 import { and, count, eq, gte, inArray, lt } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+// 发版时草稿并入 <版本>.md，这里的路径跟着改
+import upgradeDraft from '../../../docs/upgrades/exclude-test-accounts-draft.md?raw'
 import migration0033 from '../../../packages/db/migrations/0033_exclude_test_accounts.sql?raw'
 import {
   backfillDailyMetrics,
+  exactJson,
   METRICS_BACKFILL_CAP,
   refreshCohortRetention,
   runMetricsDailyRound,
@@ -40,6 +43,7 @@ const users = {
   d: newId(), // 已注销的测试账号
   w: newId(), // 管理员，角色里夹着制表符与不换行空格
   g: newId(), // 已注销的真实用户：个人空间没有成员行，以前订阅过
+  s: newId(), // 管理员，角色里夹着行分隔符与段分隔符（U+2028、U+2029）
 }
 const spaces = { tt: newId(), rt: newId(), mo: newId() }
 const personal = [users.r1, users.r2, users.t, users.a, users.d, users.w, users.g]
@@ -58,6 +62,12 @@ beforeAll(async () => {
     [users.d, `deleted+${users.d}@invalid`, 'user', true],
     [users.w, `${users.w}@pop-real.io`, 'user,\tadmin\u00a0', false],
     [users.g, `deleted+${users.g}@invalid`, 'user', false],
+    [
+      users.s,
+      `${users.s}@pop-real.io`,
+      `user,${String.fromCharCode(0x2028)}admin${String.fromCharCode(0x2029)}`,
+      false,
+    ],
   ] as const)
     await sql`insert into "user" (id,name,email,role,test_account,created_at) values (${id},'Pop',${email},${role},${testAccount},${at(REG)})`
   for (const id of personal) {
@@ -188,6 +198,27 @@ describe('共用判定', () => {
     expect(inMemory.sort()).toEqual([users.r1, users.r2, users.g].sort())
     expect(drizzle.sort()).toEqual(inMemory)
     expect(fromSql.sort()).toEqual(inMemory)
+  })
+
+  it('升级说明核验 SQL 认定的不计入账号与程序一致（含各种空白字符的角色）', async () => {
+    const block = /```sql\n([\s\S]*?)```/.exec(
+      upgradeDraft.slice(upgradeDraft.indexOf('## 验证')),
+    )?.[1]
+    const cte = /with x as \(([\s\S]*?)\n\s*\), bounds as/.exec(block ?? '')?.[1]
+    expect(cte).toBeTruthy()
+    const ids = Object.values(users)
+    const fromDoc = new Set(
+      (await sql.unsafe<{ id: string }[]>(cte ?? 'select null as id where false')).map(
+        (row) => row.id,
+      ),
+    )
+    const excluded = new Set(
+      (await sql<{ id: string }[]>`${excludedUsers(sql)}`).map((entry) => entry.id),
+    )
+    expect(ids.filter((id) => fromDoc.has(id)).sort()).toEqual(
+      ids.filter((id) => excluded.has(id)).sort(),
+    )
+    expect(fromDoc.has(users.s)).toBe(true)
   })
 
   it('迁移补标与注册时的自动标记对同一组邮箱结果一致（域名首尾空白、大小写、一个尾点）', async () => {
@@ -422,7 +453,17 @@ describe('重算不破坏历史', { timeout: 120_000 }, () => {
     }
   })
 
-  it('内容清理后，没过期的天保留生成、超额按模型、漏斗与留存；名单变了必须重算时补不回来', async () => {
+  it('超过 2^53 的积分合计写库时不经双精度：bigint 列与按模型的 jsonb 都精确', async () => {
+    const exact = 9_007_199_254_740_993n
+    const text = exactJson([{ total: exact, byModel: { m: exact } }])
+    expect(text).toBe('[{"total":9007199254740993,"byModel":{"m":9007199254740993}}]')
+    const [stored] = await sql<{ total: string; model: string }[]>`
+      select v.total::text as total, (v."byModel"->>'m') as model
+      from jsonb_to_recordset(${text}::text::jsonb) as v(total bigint, "byModel" jsonb)`
+    expect(stored).toEqual({ total: '9007199254740993', model: '9007199254740993' })
+  })
+
+  it('内容清理后，没过期的天保留生成、超额按模型、近 35 天以前的漏斗激活与留存；名单变了必须重算时补不回来', async () => {
     const admin = createDb(env.HYPERDRIVE_MIGRATOR).$client
     const day = '2007-05-02'
     const conversation = newId()
@@ -467,13 +508,14 @@ describe('重算不破坏历史', { timeout: 120_000 }, () => {
         overage_by_model: { 'model-x': 6 },
       }
       expect(await row(day)).toMatchObject(kept)
-      expect(await row(REG)).toMatchObject({ cohort_activated: 2 })
+      // REG 在近 35 天以外、上次核实后名单没变：激活保留上次的值，g 后来在 05-02 的回复不再计入
+      expect(await row(REG)).toMatchObject({ cohort_activated: 1 })
       expect(await retained()).toBe(1)
       await purge()
       await admin`delete from ai_message where conversation_id=${chat}`
       await settle(S)
       expect(await row(day)).toMatchObject(kept)
-      expect(await row(REG)).toMatchObject({ cohort_activated: 2 })
+      expect(await row(REG)).toMatchObject({ cohort_activated: 1 })
       expect(await retained()).toBe(1)
 
       await sql`update "user" set test_account=true where id=${users.r2}`
@@ -492,6 +534,34 @@ describe('重算不破坏历史', { timeout: 120_000 }, () => {
       await admin`delete from ai_conversation where id=${chat}`
       await admin`delete from "user" where id=${fresh}`
       await admin`delete from credit_hold where id=${hold}`
+      await settle(S)
+    }
+  })
+
+  it('近 35 天的注册日激活每晚按现有数据覆盖：后来才生成的人计入，内容清理后变少、不取较大值', async () => {
+    const admin = createDb(env.HYPERDRIVE_MIGRATOR).$client
+    const day = '2007-05-17'
+    const fresh = newId()
+    const task = newId()
+    await sql`insert into "user" (id,name,email,created_at) values (${fresh},'Pop',${`${fresh}@pop-real.io`},${at(day)})`
+    const activated = async () => (await row(day))?.cohort_activated
+    try {
+      await settle(S)
+      const before = await activated()
+      await sql`insert into ai_task (id,workspace_id,user_id,kind,model_key,pricing,status,input,provider,provider_request_key,deadline_at,created_at,updated_at,finished_at)
+        values (${task},${users.g},${fresh},'image','m','{}'::jsonb,'succeeded','{}'::jsonb,'p',${newId()},${at('2007-06-30')},${at('2007-05-18')},${at('2007-05-18')},${at('2007-05-18')})`
+      await settle(S)
+      expect(await activated()).toBe(Number(before) + 1)
+      const reg = await row(day)
+      expect(String(reg?.funnel_digest)).toMatch(
+        new RegExp(`^${reg?.population_digest}:[0-9a-f]{32}$`),
+      )
+      await admin`delete from ai_task where id=${task}`
+      await settle(S)
+      expect(await activated()).toBe(before)
+    } finally {
+      await admin`delete from ai_task where id=${task}`
+      await admin`delete from "user" where id=${fresh}`
       await settle(S)
     }
   })

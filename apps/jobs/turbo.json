@@ -28,7 +28,9 @@
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
-        "$TURBO_ROOT$/scripts/plugins/**"
+        "$TURBO_ROOT$/scripts/plugins/**",
+        // 测试按升级说明里的核验 SQL 对拍不计入名单
+        "$TURBO_ROOT$/docs/upgrades/**"
       ]
     },
     "build": {

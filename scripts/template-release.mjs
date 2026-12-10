@@ -336,28 +336,11 @@ export function classifyStatements(sql) {
         [...code.matchAll(/\bADD\s+(?:COLUMN\s+)?([^,;]+)/gi)].some(
           (match) => /\bNOT\s+NULL\b/i.test(match[1]) && !/\bDEFAULT\b/i.test(match[1]),
         )
-      // 只把整数列扩成 bigint、并写明理由（-- template-widen:）的语句算扩展：旧代码读写照常，
-      // 不需要晚一个版本发布；表会被重写、持有独占锁，理由里要写清持锁时间
-      const widenReason = comments
-        .map((comment) => /(?:^|\n)\s*--\s*template-widen:\s*([^\n]*\S[^\n]*)/i.exec(comment)?.[1])
-        .find(Boolean)
-      const typeChanges = [...code.matchAll(/\bTYPE\s+([\w" ]+?)(?=\s*(?:,|;|$|USING\b))/gi)]
-      const onlyWidening =
-        Boolean(widenReason) &&
-        typeChanges.length > 0 &&
-        typeChanges.every((match) => /^bigint$/i.test(match[1].trim())) &&
-        !/\bDROP\s+(?:TABLE|COLUMN|CONSTRAINT)\b|\bRENAME\b|\bSET\s+NOT\s+NULL\b|\bUSING\b/i.test(
-          code,
-        ) &&
-        ![...code.matchAll(/\bADD\s+(?:COLUMN\s+)?([^,;]+)/gi)].some(
-          (match) => /\bNOT\s+NULL\b/i.test(match[1]) && !/\bDEFAULT\b/i.test(match[1]),
-        )
-      const category =
-        contraction && !onlyWidening
-          ? '收缩'
-          : /^\s*(?:UPDATE|DELETE|INSERT)\b/i.test(code)
-            ? '数据迁移'
-            : '扩展'
+      const category = contraction
+        ? '收缩'
+        : /^\s*(?:UPDATE|DELETE|INSERT)\b/i.test(code)
+          ? '数据迁移'
+          : '扩展'
       const contractReason =
         comments
           .map((comment) =>

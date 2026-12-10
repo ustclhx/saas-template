@@ -32,6 +32,11 @@ export const metricsDaily = pgTable('metrics_daily', {
    * 补缺的历史天没有快照，记 0，转化为空
    */
   snapshotWorkspaces: integer('snapshot_workspaces'),
+  /**
+   * 与 snapshot_workspaces 同一次写入的付费空间数。旧版本任务覆写 paid_workspaces 时不改它，
+   * 二者不等说明分子分母不是同一次快照，付费转化为空
+   */
+  snapshotPaidWorkspaces: integer('snapshot_paid_workspaces'),
   mrrByCurrency: jsonb('mrr_by_currency').$type<MetricsMoney>().notNull(),
   creditsConsumed: bigint('credits_consumed', { mode: 'number' }).notNull(),
   dailyGrantCount: integer('daily_grant_count').notNull().default(0),
@@ -82,7 +87,7 @@ export const metricsCohortWeekly = pgTable(
     weekOffset: smallint('week_offset').notNull(),
     cohortSize: integer('cohort_size').notNull(),
     retained: integer('retained').notNull(),
-    /** 算这一格时的不计入名单摘要（注册周最后一天）；同一名单下活跃人数只增不减 */
+    /** 算这一格时的不计入名单摘要（注册周最后一天）；名单与人群人数不变时保留原值 */
     populationDigest: text('population_digest'),
     dataThrough: timestamp('data_through', { withTimezone: true }).notNull(),
     computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),

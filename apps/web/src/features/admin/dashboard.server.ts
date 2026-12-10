@@ -196,9 +196,18 @@ async function anchor(db: Database, now: Date) {
         string | null
       >`max(${metricsDaily.day}) filter (where ${metricsDaily.day} <= ${yesterday})`,
       first: min(metricsDaily.day),
+      // 首个用户注册的 UTC 日：比较与漏斗核验从这天起每天都要有行，不用首条汇总日代替
+      firstUser: sql<
+        string | null
+      >`(select to_char(min(created_at at time zone 'UTC'), 'YYYY-MM-DD') from "user")`,
     })
     .from(metricsDaily)
-  return { end: row?.latest ?? yesterday, latest: row?.latest ?? null, first: row?.first ?? null }
+  return {
+    end: row?.latest ?? yesterday,
+    latest: row?.latest ?? null,
+    first: row?.first ?? null,
+    firstUser: row?.firstUser ?? null,
+  }
 }
 
 export async function readAdminDashboard(
@@ -207,7 +216,7 @@ export async function readAdminDashboard(
   now = new Date(),
 ): Promise<AdminDashboard> {
   const { range } = dashboardInputSchema.parse(input)
-  const { end, latest, first } = await anchor(db, now)
+  const { end, latest, first, firstUser } = await anchor(db, now)
   const from = addDays(end, 1 - range)
   const previousFrom = addDays(from, -range)
   const retentionFrom = addDays(latestCohortWeek(end), -21)
@@ -268,8 +277,9 @@ export async function readAdminDashboard(
     countPayingUsersByBucket(client, dayStart(from), endExclusive, bucket),
   ])
 
-  // 较上期只在两段都完整且口径相同时给：有汇总数据以来的每一天都有行（站点上线前的天按 0 算），
-  // 且都是当前指标版本、按现在的不计入名单算的。名单刚变还没重算，或行早于近 90 天不再重算时不比
+  // 较上期只在两段都完整且口径相同时给：首个用户注册以来的每一天都有行（之前的天按 0 算；还没有用户时
+  // 全部按 0 算），且都是当前指标版本、按现在的不计入名单算的。名单刚变还没重算，或行早于近 90 天不再重算时不比。
+  // 首条汇总日只用于显示实际覆盖范围，不当成上线日：首条之前缺的汇总不能当成 0
   const digests = await populationDigests(client, previousFrom, end)
   const upToDate = (day: string) => {
     const row = byDay.get(day)
@@ -277,8 +287,10 @@ export async function readAdminDashboard(
       ? row
       : undefined
   }
+  // 只有首个用户注册以前、又没有行的天按 0 算；有行的天照行上的状态判断
+  const beforeLaunch = (day: string) => (firstUser === null || day < firstUser) && !byDay.has(day)
   const covered = (start: string, finish: string) =>
-    daysBetween(start, finish).every((day) => (first && day < first) || upToDate(day))
+    daysBetween(start, finish).every((day) => beforeLaunch(day) || upToDate(day))
   const comparable = covered(from, end) && covered(previousFrom, addDays(from, -1))
 
   // 收入按币种分别算净额、涨跌与走势，不做汇率换算；只发生退款的币种也列出
@@ -291,14 +303,14 @@ export async function readAdminDashboard(
 
   const registered = sum(current, (row) => row.registrations)
   const paid = sum(current, (row) => row.cohortPaid)
-  // 付费转化与漏斗只在整段可信时给值：有汇总数据以来的每一天都按现在的名单算过，漏斗核实标记与
+  // 付费转化与漏斗只在整段可信时给值：首个用户注册以来的每一天都按现在的名单算过，漏斗核实标记与
   // 行上的数字、名单都对得上（分子分母出自同一名单，之后没被别的写入改过），且是同一次刷新
   // （截止时间相同）。缺天、没刷新过、名单变了还没重算、两段截止时间不同，都返回 null。
   const checks = new Map(read.map(({ row, check }) => [row.day, check]))
   const funnelMark = (start: string, finish: string) => {
     const marks = new Set<number>()
     for (const day of daysBetween(start, finish)) {
-      if (first && day < first) continue
+      if (beforeLaunch(day)) continue
       const row = upToDate(day)
       if (!row?.funnelThrough || row.funnelDigest !== `${digests.get(day)}:${checks.get(day)}`)
         return null
@@ -356,6 +368,7 @@ export async function readAdminDashboard(
           ]),
         ),
       },
+      // 付款人数从付款记录去重现算，涨跌与其他数字同一完整性条件
       payingUsers: kpi(
         payingNow,
         payingBefore,
@@ -364,6 +377,7 @@ export async function readAdminDashboard(
             payingBuckets.get(bucket === 'week' ? weekStart(days[0] ?? from) : (days[0] ?? from)) ??
             0,
         ),
+        comparable,
       ),
       paidConversion: {
         value: conversionNow,

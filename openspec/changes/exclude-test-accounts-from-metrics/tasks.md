@@ -53,3 +53,12 @@
 - [x] 8.7 `users.search` 加 `emailDomain`；升级说明、`docs/admin-mcp.md`、口径说明改用它。验证：`admin-users.test.ts` 相等或子域、不含前缀相同的域名与姓名
 - [x] 8.8 每轮补算上限 55 天。验证：名单连续几晚都在变、汇总日逐日向前时每轮全部补完；10 万用户补 55 天实测 0.68 秒
 - [x] 8.9 角色按 JavaScript `trim` 的空白字符归一；UUID 统一小写；后台写操作按 ID 统一加锁顺序。验证：三路对拍含制表符角色；大写 UUID 预览与写入；同一管理员并行提交含自己的批次不死锁
+
+## 9. 审查第二轮（#711）
+
+- [x] 9.1 较上期与漏斗核验从首个用户注册日起每天要有行，首条汇总日只用于显示；付款人数涨跌用同一完整性条件，MCP 说明与口径文档同步。验证：`admin-dashboard.test.ts` 首条汇总以前缺天、付款人数涨跌两个用例
+- [x] 9.2 去掉激活「只增不减」：近 35 天及过期补算的注册日按现有数据重算覆盖；留存名单与人数不变时不动。验证：`metrics-population.test.ts` 近 35 天激活覆盖、内容清理用例
+- [x] 9.3 `snapshot_paid_workspaces` 与 `snapshot_workspaces` 同一次快照写入，迁移回填；不相等时付费转化为空。验证：`admin-audit-metrics.test.ts` 快照用例
+- [x] 9.4 撤掉发版检查的扩列例外，扩列按收缩处理，升级说明标 `breaking: true`、`requiresDeployed: 0.18.0`。验证：`node --test scripts/template-release.test.mjs`、`template-release lint-migrations`
+- [x] 9.5 积分类聚合按 `bigint` 精确求和，不经双精度；口径文档写明数值范围。验证：`exactJson` 超过 2^53 往返用例
+- [x] 9.6 升级核验 SQL 用转义写空白字符、空站点不生成日期；升级说明加切换完成后的补查步骤。验证：核验 SQL 与程序的不计入名单对拍
