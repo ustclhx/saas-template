@@ -138,7 +138,6 @@
       "User banned.": 1,
       "User not found.": 1,
       "User unbanned.": 1,
-      "Workspace not found": 1,
       "Workspace not found.": 1,
       "Workspace restored. Original owners can access it again.": 1
     },
@@ -255,9 +254,6 @@
       "Upgrade your plan": 1,
       "Usage": 5,
       "View plans": 2,
-      "Workspace": 1,
-      "Workspace not found": 1,
-      "Workspace settings": 2,
       "任务详情": 1
     },
     "apps/web/e2e/auth.spec.ts": {
@@ -273,7 +269,6 @@
       "Name": 4,
       "Password": 5,
       "Password must be at least 8 characters": 4,
-      "Personal workspace": 3,
       "Request a new link": 1,
       "Send code": 1,
       "Sign in": 2,
@@ -358,7 +353,6 @@
       "Sign in": 1,
       "Sign in with password": 1,
       "Verification email sent. Check your inbox and open the link.": 1,
-      "Workspace not found": 1,
       "Your email address is verified.": 1
     },
     "apps/web/e2e/fixtures.ts": {
@@ -374,8 +368,7 @@
       "Sign in with email code": 1,
       "Sign in with password": 1,
       "Verification code": 2,
-      "Verification email sent. Check your inbox and open the link.": 1,
-      "You are invited to ": 1
+      "Verification email sent. Check your inbox and open the link.": 1
     },
     "apps/web/e2e/floating-controls.spec.ts": {
       "Ask AI": 1,
@@ -390,11 +383,8 @@
     },
     "apps/web/e2e/i18n-preference.spec.ts": {
       "Language": 2,
-      "Personal workspace": 2,
-      "个人空间": 2,
       "语言": 2,
-      "语言与时区": 1,
-      "账号设置": 1
+      "语言与时区": 1
     },
     "apps/web/e2e/marketing.spec.ts": {
       "申请退款": 1
@@ -419,25 +409,18 @@
       "Create an account": 1,
       "Email": 1,
       "Email verified": 1,
-      "Invite member": 2,
       "Name": 1,
       "Password": 1,
       "Personal": 2,
-      "Personal workspace": 1,
       "Sign in": 1,
       "Sign in with password": 1,
-      "Team workspace": 1,
       "Verify your email first. We've sent a new verification link.": 1,
       "We sent a verification link to ": 1,
-      "Workspace settings": 1,
-      "个人空间": 1,
       "使用密码登录": 1,
       "创建账号": 2,
-      "团队空间": 1,
       "姓名": 1,
       "密码": 1,
       "登录": 1,
-      "空间设置": 1,
       "继续": 1,
       "请先验证邮箱，已重新发送验证链接。": 1,
       "邮箱": 1,
@@ -446,7 +429,6 @@
     "apps/web/e2e/smoke.spec.ts": {
       "Billing": 1,
       "Payment method": 1,
-      "Personal workspace": 1,
       "Return to billing": 1,
       "Sign in with password": 1
     },
@@ -597,8 +579,7 @@
       "Create an account": 1,
       "Email": 1,
       "Name": 2,
-      "Password": 1,
-      "Personal workspace": 1
+      "Password": 1
     },
     "apps/web/e2e/studio-gallery.spec.ts": {
       "No works match these filters": 1,
@@ -660,7 +641,6 @@
       "Save": 1
     },
     "apps/web/e2e/touch-pages.spec.ts": {
-      "Account menu: ": 1,
       "Add fallback model": 1,
       "Add mapping": 1,
       "All chats": 1,
@@ -685,14 +665,12 @@
       "Yearly": 1
     },
     "apps/web/e2e/touch-targets.spec.ts": {
-      "Account menu: ": 1,
       "Members": 1,
       "Navigation": 2,
       "Open navigation": 1,
       "Save operations notifications": 1,
       "Save profile": 1,
-      "Sign in with password": 2,
-      "Workspace settings": 1
+      "Sign in with password": 2
     },
     "apps/web/e2e/ui-preview.spec.ts": {
       "Component preview": 3,
@@ -700,27 +678,15 @@
     },
     "apps/web/e2e/workspace.spec.ts": {
       "Accept invitation": 1,
-      "Admin": 1,
       "Cancel": 3,
       "Create account": 2,
       "Create an account": 2,
       "Email": 2,
-      "Invite member": 4,
       "Name": 2,
       "Password": 2,
-      "Personal": 1,
-      "Remove": 5,
-      "Remove member?": 1,
       "Save profile": 1,
       "Send verification email": 1,
-      "Sign in with the email address that received this invitation.": 1,
-      "Switch workspace": 3,
-      "Team features are disabled. This workspace is read-only.": 1,
-      "Transfer ownership": 3,
-      "Transfer ownership?": 1,
       "Verification email sent. Check your inbox and open the link.": 1,
-      "Workspace settings": 3,
-      "You do not have permission to manage these members.": 1,
       "Your email address is verified.": 1
     },
     "apps/web/scripts/check-links-graph.test.ts": {
@@ -1279,14 +1245,12 @@
     },
     "packages/ui/test/sidebar.test.tsx": {
       "Home": 1,
-      "工作区": 2,
       "成员": 7,
       "拖动调整宽度": 1,
       "搜索": 5,
       "新建项目": 2,
       "概览": 6,
       "点击收起": 1,
-      "空间设置": 2,
       "设置": 2,
       "项目": 1
     },

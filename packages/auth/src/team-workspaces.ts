@@ -46,7 +46,7 @@ function deny(code: string, message: string): never {
   throw APIError.from('FORBIDDEN', { code, message })
 }
 function missing(): never {
-  throw APIError.from('NOT_FOUND', { code: 'WORKSPACE_NOT_FOUND', message: 'Workspace not found' })
+  throw APIError.from('NOT_FOUND', { code: 'WORKSPACE_NOT_FOUND', message: 'Account not found' })
 }
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input)
@@ -99,7 +99,7 @@ export function teamWorkspaces(
             const write = ctx.method === 'POST' && !readPosts.has(action)
             if (!write) return
             if (!config.tenancy.multiTenant && action !== 'update' && action !== 'set-active')
-              deny('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled')
+              deny('WORKSPACE_READ_ONLY', 'Team account is read-only')
             const token = await ctx.getSignedCookie(
               ctx.context.authCookies.sessionToken.name,
               ctx.context.secret,
@@ -158,7 +158,7 @@ export function teamWorkspaces(
                   { total: number }[]
                 >`select count(*)::int as total from member m join organization o on o.id=m.organization_id where m.user_id=${user.id} and m.role='owner' and not o.is_personal and o.deleted_at is null`
                 if ((count?.total ?? 0) >= config.tenancy.maxWorkspacesPerUser)
-                  deny('WORKSPACE_LIMIT', 'Workspace limit reached')
+                  deny('WORKSPACE_LIMIT', 'Team account ownership limit reached')
                 // Serialize slug admission too; the database unique constraint remains the final invariant.
                 await sql`select pg_advisory_xact_lock(hashtextextended(${`slug:${requestedSlug}`}, 0))`
                 if ((await sql`select id from organization where slug=${requestedSlug}`).length)
@@ -241,16 +241,16 @@ export function teamWorkspaces(
               >`select id,role from member where organization_id=${workspaceId} and user_id=${user.id}`
               if (action !== 'accept-invitation' && !actor) missing()
               if (!config.tenancy.multiTenant && !workspace.isPersonal && action !== 'set-active')
-                deny('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled')
+                deny('WORKSPACE_READ_ONLY', 'Team account is read-only')
               if (workspace.isPersonal && action !== 'update' && action !== 'set-active')
-                deny('PERSONAL_WORKSPACE', 'Personal workspace membership cannot change')
+                deny('PERSONAL_WORKSPACE', 'Personal account membership cannot change')
               const checkSeats = async () => {
                 const limit = await resolveMaxSeats(workspaceId, sql)
                 const [count] = await sql<
                   { total: number }[]
                 >`select count(*)::int as total from member where organization_id=${workspaceId}`
                 if (limit !== null && (count?.total ?? 0) >= limit)
-                  deny('SEATS_FULL', 'Workspace seats are full')
+                  deny('SEATS_FULL', 'Team account seats are full')
               }
               const checkOwned = async (id: string) => {
                 const [available] =
@@ -260,7 +260,7 @@ export function teamWorkspaces(
                   { total: number }[]
                 >`select count(*)::int as total from member m join organization o on o.id=m.organization_id where m.user_id=${id} and m.role='owner' and not o.is_personal and o.deleted_at is null`
                 if ((owned?.total ?? 0) >= config.tenancy.maxWorkspacesPerUser)
-                  deny('WORKSPACE_LIMIT', 'New owner workspace limit reached')
+                  deny('WORKSPACE_LIMIT', 'New owner has reached the team account ownership limit')
               }
               if (action === 'set-active') {
                 await sql`update session set active_organization_id=${workspaceId},updated_at=now() where id=${session.id}`
@@ -453,7 +453,7 @@ export function teamWorkspaces(
               }
               if (action === 'update') {
                 if (actor?.role !== 'owner')
-                  deny('WORKSPACE_PERMISSION', 'Only owners can update workspace settings')
+                  deny('WORKSPACE_PERMISSION', 'Only owners can update account settings')
                 const data = parse(
                   z
                     .object({
@@ -491,7 +491,7 @@ export function teamWorkspaces(
                 return { ...org, metadata: org?.metadata ? JSON.parse(org.metadata) : null }
               }
               if (!mutations.has(action))
-                deny('WORKSPACE_OPERATION_DISABLED', 'Unsupported workspace mutation')
+                deny('WORKSPACE_OPERATION_DISABLED', 'Unsupported team account operation')
               return null
             })
             if (action === 'set-active') {

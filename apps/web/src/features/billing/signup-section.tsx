@@ -44,7 +44,7 @@ export function SignupBonusSection({
           result.status === 'account_switched'
             ? m.account_errors_account_switched({}, { locale: pageLocale })
             : result.status === 'granted'
-              ? `Added ${result.credits} credits to your personal workspace.`
+              ? `Added ${result.credits} credits to your personal account.`
               : result.status === 'already_claimed'
                 ? 'This email has already received its signup credits.'
                 : result.status === 'blacklisted'
@@ -66,7 +66,7 @@ export function SignupBonusSection({
       <p>
         {verified
           ? 'Claim your signup credits, or retry if verification completed without adding them.'
-          : `Verify your email to receive ${credits} credits in your personal workspace.`}
+          : `Verify your email to receive ${credits} credits in your personal account.`}
       </p>
       <Button type="button" disabled={!ready || busy} onClick={() => void claim()}>
         {busy

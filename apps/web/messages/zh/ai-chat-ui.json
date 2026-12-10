@@ -28,7 +28,7 @@
   "chat_ui_empty_title": "有什么可以帮你？",
   "chat_ui_empty_description": "按所选模型扣除积分。",
   "chat_ui_disclaimer": "回答由 AI 生成，请核对重要信息。",
-  "chat_ui_read_only": "当前空间仅可查看。",
+  "chat_ui_read_only": "当前账户仅可查看。",
   "chat_ui_jump_latest": "回到最新",
   "chat_ui_go_billing": "查看账单与积分",
   "chat_ui_stop_failed": "未能停止回复，可能仍在后台继续生成。",

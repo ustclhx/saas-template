@@ -47,5 +47,5 @@ export async function requireFileWorkspace(options: {
 
 export function requireFileWrite(context: { workspaceReadOnly: boolean }) {
   if (context.workspaceReadOnly)
-    throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', { status: 403 })
+    throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', { status: 403 })
 }

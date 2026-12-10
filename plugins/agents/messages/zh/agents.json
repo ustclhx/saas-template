@@ -62,7 +62,7 @@
   "agents_tool_denied_detail": "已拒绝本次请求，工具未执行。",
   "agents_tool_failed_detail": "工具执行失败。",
   "agents_tool_current_time": "查询时间",
-  "agents_tool_list_files": "列出空间文件",
+  "agents_tool_list_files": "列出账户文件",
   "agents_tool_files_result": "共 {count} 个文件",
   "agents_approval_title": "需要你确认：{tool}",
   "agents_approval_badge": "等待确认",

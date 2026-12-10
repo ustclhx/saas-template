@@ -70,7 +70,7 @@ function Nav({ collapsible = 'icon', onBilling, ...provider }: NavProps) {
       <Sidebar collapsible={collapsible}>
         <SidebarContent>
           <SidebarGroup>
-            <SidebarGroupLabel>工作区</SidebarGroupLabel>
+            <SidebarGroupLabel>分组</SidebarGroupLabel>
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton icon={Icon} isActive>
@@ -95,7 +95,7 @@ function Nav({ collapsible = 'icon', onBilling, ...provider }: NavProps) {
             <SidebarGroupLabel>设置</SidebarGroupLabel>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton icon={Icon} tooltip="空间设置">
+                <SidebarMenuButton icon={Icon} tooltip="设置页">
                   设置
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -136,7 +136,7 @@ function mockNarrowViewport() {
 describe('Sidebar 分组与当前项', () => {
   it('渲染分组标题与菜单，当前项带 aria-current，且是唯一的 Tab 停留点', () => {
     render(<Nav />)
-    expect(screen.getByText('工作区')).toBeTruthy()
+    expect(screen.getByText('分组')).toBeTruthy()
     expect(screen.getByText('设置', { selector: '[data-sidebar="group-label"] span' })).toBeTruthy()
     expect(screen.getAllByRole('list')).toHaveLength(2)
 
@@ -215,7 +215,7 @@ describe('Sidebar 折叠为图标栏', () => {
     expect(members.querySelector('.sr-only')?.textContent).toBe('成员')
     expect(members.className).toContain('w-8')
     // 分组标题 invisible（不占读屏、不跳动），徽标隐藏
-    expect(screen.getByText('工作区').closest('[data-sidebar="group-label"]')?.className).toContain(
+    expect(screen.getByText('分组').closest('[data-sidebar="group-label"]')?.className).toContain(
       'invisible',
     )
     expect(document.querySelector('[data-sidebar="menu-badge"]')?.className).toContain('hidden')
@@ -231,7 +231,7 @@ describe('Sidebar 折叠为图标栏', () => {
     const settings = menuButton('设置')
     act(() => settings.focus())
     fireEvent.focus(settings)
-    expect((await screen.findAllByText('空间设置')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('设置页')).length).toBeGreaterThan(0)
   })
 
   it('展开时不显示名称提示', async () => {

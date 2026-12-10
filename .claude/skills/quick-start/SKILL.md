@@ -155,7 +155,7 @@ selfhost 使用 `deploy/selfhost/secrets.example`、受限文件和当前允许�
    启动 `pnpm dev`，记录自己进程的 PID/会话；从输出取得 web/jobs 地址，默认端口 3000/8788。
 2. 访问首页或 `/app`，注册、登录并确认个人空间。检查 `GET /api/health` 的 HTTP 状态与 db.status；
    营销页降级可展示不代表数据库健康。选择的营销/i18n 开关应符合页面行为。
-3. 名单内账号必须已验证且未封禁。Google 返回已验证邮箱可提升；邮箱密码账号先在账号设置完成验证，
+3. 名单内账号必须已验证且未封禁。Google 返回已验证邮箱可提升；邮箱密码账号先在「个人资料与安全」页完成验证，
    再访问后台，已有账号可重新登录检查提升。只有能访问 `/admin` 且存在 admin.user.bootstrap 审计才算管理员验收；
    log 邮件或缺少验证通道时记录未验收，不直接修改角色绕过。移除名单不会自动撤销既有管理员。
 4. AI 已关闭时明确跳过调用。开启时在 `/admin/models` 建实际 Provider/model ID、价格与 params_schema，

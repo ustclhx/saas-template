@@ -63,8 +63,7 @@ function returnUrl(slug: string, id: string, canceled = false) {
 }
 async function safe<T>(readOnly: boolean, action: () => Promise<T>) {
   try {
-    if (readOnly)
-      throw new AppError('WORKSPACE_READ_ONLY', 'Workspace is read-only', { status: 403 })
+    if (readOnly) throw new AppError('WORKSPACE_READ_ONLY', 'Account is read-only', { status: 403 })
     return { ok: true as const, result: await action() }
   } catch (error) {
     if (error instanceof AppError && error.status === 503) setResponseStatus(503)

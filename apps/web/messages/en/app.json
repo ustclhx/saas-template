@@ -1,14 +1,14 @@
 {
-  "app_workspace_not_found": "Workspace not found",
-  "app_workspace_no_access": "This workspace doesn't exist or you don't have access.",
-  "app_go_workspace": "Go to my workspace",
-  "app_document_title": "{name} · Workspace",
-  "app_personal_workspace": "Personal workspace",
-  "app_team_workspace": "Team workspace",
+  "app_workspace_not_found": "Account not found",
+  "app_workspace_no_access": "This account doesn't exist or you don't have access.",
+  "app_go_workspace": "Go to dashboard",
+  "app_document_title": "{name} · Account",
+  "app_personal_workspace": "Personal account",
+  "app_team_workspace": "Team account",
   "app_role": "Your role: {role}",
-  "app_readonly": "Team features are disabled. This workspace is read-only.",
+  "app_readonly": "Team features are disabled. This team account is read-only.",
   "app_chat": "Chat",
-  "app_workspace_settings": "Workspace settings",
+  "app_workspace_settings": "Account settings",
   "app_billing": "Billing",
   "app_usage": "Usage"
 }

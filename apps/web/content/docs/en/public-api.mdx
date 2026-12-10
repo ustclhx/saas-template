@@ -9,17 +9,17 @@ requires: publicApi
 {{appName}} exposes OpenAI-compatible Chat Completions and asynchronous image/video tasks.
 Existing OpenAI SDKs work for chat by
 pointing their base URL at `{{appUrl}}/api/v1`. Calls are billed in credits exactly like chats in
-the app, against the workspace that owns the key.
+the app, against the account that owns the key.
 
 ## Create an API key
 
-1. Sign in, open your workspace and go to **API keys**. Only workspace owners and admins can manage
+1. Sign in, open your personal or team account and go to **API keys**. Only account owners and admins can manage
    keys, and the feature must be included in your plan.
 2. Create a key, optionally with an expiry date. The full key (`sk_…`) is shown **once**; store it
    in a secret manager.
 3. Revoke a key at any time from the same page. Revoked or expired keys get `401` immediately.
 
-A key keeps working only while its creator is still an owner or admin of the workspace.
+A key keeps working only while its creator is still an owner or admin of the account.
 
 ## Authentication
 
@@ -108,8 +108,8 @@ Submit an image or video model with its schema-defined parameters:
 - `model` is the configured model key, not the provider's model ID.
 - `params` must match that model's parameter schema, including required fields, types and limits.
   The example uses a model that accepts `prompt`; add any other required parameters for your model.
-- Only `model` and `params` are accepted at the top level. The API key determines the workspace;
-  do not send a workspace ID.
+- Only `model` and `params` are accepted at the top level. The API key determines the account;
+  do not send an account ID.
 - Validation, model access, concurrent task limits, storage quota, credit reservation and settlement
   follow the same rules as media generation in the app. Invalid parameters return
   `400 INVALID_PARAMS` before any credits are reserved.
@@ -129,7 +129,7 @@ A successful submission returns `202 Accepted`:
 
 `GET {{appUrl}}/api/v1/tasks/{id}`
 
-Use the same Bearer authentication. A task outside the key's workspace returns `404 NOT_FOUND`.
+Use the same Bearer authentication. A task outside the key's account returns `404 NOT_FOUND`.
 The `200 OK` response contains:
 
 | Field | Meaning |
@@ -168,7 +168,7 @@ curl --fail-with-body --silent --show-error "{{appUrl}}/api/v1/tasks/$TASK_ID" \
 ```
 
 Repeat the GET while the task is `queued` or `running`. Both endpoints are rate limited by key
-and workspace; on `429`, wait for `Retry-After` (currently 60 seconds) before retrying.
+and account; on `429`, wait for `Retry-After` (currently 60 seconds) before retrying.
 
 ### Python: submit, poll and download an image
 
@@ -273,5 +273,5 @@ Every response includes an `x-request-id` header; quote it when contacting suppo
 | 402 | `INSUFFICIENT_CREDITS` / `CREDIT_DEBT` | Not enough credits, or unpaid credit debt |
 | 403 | `UPGRADE_REQUIRED` | Your plan does not include the API or this model |
 | 404 | `MODEL_UNAVAILABLE` | Unknown or disabled model |
-| 404 | `NOT_FOUND` | Task missing or outside the key's workspace; also returned when public API is disabled |
-| 429 | `RATE_LIMITED` | Too many requests for this key or workspace; retry after `Retry-After` seconds |
+| 404 | `NOT_FOUND` | Task missing or outside the key's account; also returned when public API is disabled |
+| 429 | `RATE_LIMITED` | Too many requests for this key or account; retry after `Retry-After` seconds |

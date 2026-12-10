@@ -68,7 +68,7 @@ async function owner(tx: WebhookTransaction, userId: string, workspaceId: string
       ),
     )
   if (!owned || owned.account.banned || owned.account.email === `deleted+${userId}@invalid`)
-    fail('WORKSPACE_OWNER_REQUIRED', 'An active workspace owner is required', 403)
+    fail('WORKSPACE_OWNER_REQUIRED', 'An active account owner is required', 403)
 }
 async function admin(tx: WebhookTransaction, userId: string) {
   const [account] = await tx.select().from(user).where(eq(user.id, userId)).for('share')

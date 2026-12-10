@@ -51,7 +51,7 @@
   "ui_preview_biz_last_action": "最近操作：{action}",
   "ui_preview_biz_locked": "会员锁定态",
   "ui_preview_biz_locked_title": "批量导出报告",
-  "ui_preview_biz_locked_desc": "升级后可用。一次导出空间内的全部报告为 PDF。",
+  "ui_preview_biz_locked_desc": "升级后可用。一次导出账户内的全部报告为 PDF。",
   "ui_preview_biz_locked_badge": "会员",
   "ui_preview_biz_locked_action": "升级到专业版",
   "ui_preview_biz_locked_preview": "导出全部",

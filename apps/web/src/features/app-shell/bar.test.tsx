@@ -45,7 +45,7 @@ describe('AppShellBar', () => {
       '<h1 class="text-heading-lg font-semibold">API Keys</h1>',
     )
     expect(
-      renderToStaticMarkup(<TopbarPageTitle className="mb-6">Workspace settings</TopbarPageTitle>),
-    ).toBe('<h1 class="text-heading-lg font-semibold mb-6">Workspace settings</h1>')
+      renderToStaticMarkup(<TopbarPageTitle className="mb-6">Page title</TopbarPageTitle>),
+    ).toBe('<h1 class="text-heading-lg font-semibold mb-6">Page title</h1>')
   })
 })

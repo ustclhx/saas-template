@@ -16,6 +16,7 @@ import {
   workspaceAction,
   workspaceError,
 } from '../../features/workspace/client.ts'
+import { workspaceRoleLabel } from '../../features/workspace/labels.ts'
 import { getInvitationPage } from '../../features/workspace/workspace.functions.ts'
 import { m } from '../../paraglide/messages.js'
 
@@ -84,7 +85,7 @@ function InvitationPage() {
           <p>
             {m.auth_you_are_invited_to_as({
               workspace: String(page.workspace.name),
-              role: String(page.invitation.role),
+              role: workspaceRoleLabel(String(page.invitation.role)),
             })}
           </p>
           {page.multiTenant ? (

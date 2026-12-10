@@ -7,6 +7,15 @@ import { forgetSignedIn } from '../i18n/home-locale.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import { removeAccount, removeWorkspace } from './deletion.functions.ts'
 
+/** 服务端错误码对应的界面文字；未收录的显示服务端原文 */
+const errorMessages: Record<string, () => string> = {
+  SESSION_REQUIRED: m.account_errors_session_required,
+  REAUTHENTICATION_REQUIRED: m.account_deletion_error_reauth,
+  SOLE_WORKSPACE_OWNER: m.account_deletion_error_sole_owner,
+  WORKSPACE_NOT_FOUND: m.account_deletion_error_not_found,
+  WORKSPACE_PERMISSION: m.account_deletion_error_permission,
+}
+
 export function DeletionSection({
   accountUserId,
   workspace,
@@ -47,7 +56,7 @@ export function DeletionSection({
           ? m.account_errors_account_switched({}, { locale: pageLocale })
           : result.deletionCompleted
             ? m.account_deletion_completed()
-            : result.message,
+            : (errorMessages[result.code]?.() ?? result.message),
       )
       setBlocked(result.workspaces)
     } catch {
@@ -72,7 +81,11 @@ export function DeletionSection({
       <h2 className="font-semibold text-title">
         {workspace ? m.account_deletion_heading_workspace() : m.account_deletion_heading_account()}
       </h2>
-      <p>{workspace ? m.account_deletion_intro_workspace() : m.account_deletion_intro_account()}</p>
+      <p>
+        {workspace
+          ? m.account_deletion_intro_workspace({ name: workspace.name })
+          : m.account_deletion_intro_account()}
+      </p>
       <p>
         {m.account_deletion_refund_policy()} {m.account_deletion_support_prompt()}{' '}
         <a className="underline" href={`mailto:${supportEmail}`}>

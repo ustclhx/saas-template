@@ -240,7 +240,7 @@ async function submitAuth(
 }
 
 /**
- * 经应用区右上角 / 侧边栏底部的账户菜单退出登录（两种布局共用 account-menu.tsx），按页面真实点击。
+ * 经应用区右上角 / 侧边栏底部的个人菜单退出登录（两种布局共用 account-menu.tsx），按页面真实点击。
  * 核对：退出接口成功、进入登录页、会话 Cookie 与会话缓存 Cookie（含分片）都被清掉；
  * 再把退出前的完整 Cookie（会话令牌 + 签名会话缓存）原样放回：应用页面回到登录页，改资料接口返回 401。
  * 只读的 get-session 在签名缓存有效期（5 分钟）内仍可能返回旧用户，这是 Better Auth Cookie 缓存的边界，
@@ -350,7 +350,11 @@ export async function verifyInvitation(
   await page.goto(await emailLink(email))
   await expect(page).toHaveURL(new RegExp(`/accept-invitation\\?id=${id}$`))
   await expect(
-    page.getByText(`You are invited to ${workspaceName}`, { exact: false }),
+    page.getByText(
+      message('auth_you_are_invited_to_as')
+        .replace('{workspace}', workspaceName)
+        .split('{role}')[0] ?? '',
+    ),
   ).toBeVisible()
 }
 

@@ -18,7 +18,7 @@
   "media_error": "任务提交失败，请重试。",
   "media_upload_error": "文件上传失败，请重试。",
   "media_quota": "已用存储：{bytes} 字节",
-  "media_readonly": "此空间为只读。",
+  "media_readonly": "当前账户仅可查看。",
   "media_credits_error": "可用积分不足，请前往计费页面查看余额或获取积分。",
   "media_upgrade_error": "当前套餐不支持此操作，请前往计费页面升级套餐。",
   "media_quota_error": "存储空间或任务数量已达上限，请删除部分文件或稍后重试。",

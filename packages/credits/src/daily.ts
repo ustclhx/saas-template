@@ -78,7 +78,7 @@ export async function grantDailyCredits(input: {
         ),
       )
     if (!personal)
-      throw new AppError('PERSONAL_WORKSPACE_REQUIRED', 'Personal workspace unavailable', {
+      throw new AppError('PERSONAL_WORKSPACE_REQUIRED', 'Personal account unavailable', {
         status: 403,
       })
     const persisted = await tx

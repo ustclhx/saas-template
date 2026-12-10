@@ -42,7 +42,7 @@ function ApiKeysPage() {
   return (
     <section className="grid gap-6">
       <TopbarPageTitle>API Keys</TopbarPageTitle>
-      <p>密钥仅在创建时显示完整值，请妥善保存。调用将使用当前空间的积分。</p>
+      <p>密钥仅在创建时显示完整值，请妥善保存。调用将使用当前账户的积分。</p>
       {error ? <p role="alert">{error}</p> : null}
       {secret ? (
         <div role="status" className="grid gap-2 rounded border p-4">

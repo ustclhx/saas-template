@@ -8,15 +8,15 @@ requires: publicApi
 
 {{appName}} 提供兼容 OpenAI 的 Chat Completions 接口与异步图片 / 视频任务。使用现有 OpenAI SDK
 调用对话时，只需把 base URL 指向
-`{{appUrl}}/api/v1` 即可使用。调用按积分计费，规则与应用内对话相同，从密钥所属空间扣除。
+`{{appUrl}}/api/v1` 即可使用。调用按积分计费，规则与应用内对话相同，从密钥所属账户扣除。
 
 ## 创建 API Key
 
-1. 登录后进入空间的 **API keys** 页面。只有空间 owner 与 admin 可以管理密钥，且当前套餐需包含该功能。
+1. 登录后进入个人账户或团队账户的 **API keys** 页面。只有账户 owner 与 admin 可以管理密钥，且当前套餐需包含该功能。
 2. 创建密钥时可设置到期时间。完整密钥（`sk_…`）**只显示一次**，请保存到密钥管理工具中。
 3. 可随时在同一页面撤销。被撤销或过期的密钥会立即返回 `401`。
 
-只有当创建者仍是该空间的 owner 或 admin 时，密钥才继续有效。
+只有当创建者仍是该账户的 owner 或 admin 时，密钥才继续有效。
 
 ## 鉴权
 
@@ -102,7 +102,7 @@ print(completion.choices[0].message.content)
 - `model` 是本站配置的模型 key，不是服务商的模型 ID。
 - `params` 必须符合该模型参数 schema 中的必填字段、类型与范围。示例使用接受
   `prompt` 的模型；请按所选模型补充其他必填参数。
-- 顶层只接受 `model` 和 `params`。空间由 API Key 决定，请勿传入空间 ID。
+- 顶层只接受 `model` 和 `params`。账户由 API Key 决定，请勿传入账户 ID。
 - 参数校验、模型权益、任务并发上限、存储配额、积分预扣与结算均遵循站内媒体生成的规则。
   参数非法时返回 `400 INVALID_PARAMS`，且不会预扣积分。
 
@@ -121,7 +121,7 @@ print(completion.choices[0].message.content)
 
 `GET {{appUrl}}/api/v1/tasks/{id}`
 
-使用相同的 Bearer 鉴权。查询密钥所属空间之外的任务返回 `404 NOT_FOUND`。
+使用相同的 Bearer 鉴权。查询密钥所属账户之外的任务返回 `404 NOT_FOUND`。
 `200 OK` 响应包含：
 
 | 字段 | 含义 |
@@ -158,7 +158,7 @@ curl --fail-with-body --silent --show-error "{{appUrl}}/api/v1/tasks/$TASK_ID" \
   | python3 -c 'import json, sys; task = json.load(sys.stdin); print(task["id"], task["status"])'
 ```
 
-任务为 `queued` 或 `running` 时重复 GET。两个接口均按密钥和空间限流；
+任务为 `queued` 或 `running` 时重复 GET。两个接口均按密钥和账户限流；
 遇到 `429` 时按 `Retry-After`（当前为 60 秒）等待后重试。
 
 ### Python：提交、轮询并下载图片
@@ -261,5 +261,5 @@ except (RuntimeError, TimeoutError) as error:
 | 402 | `INSUFFICIENT_CREDITS` / `CREDIT_DEBT` | 积分不足，或存在未偿还的欠费 |
 | 403 | `UPGRADE_REQUIRED` | 当前套餐不包含 API 或该模型 |
 | 404 | `MODEL_UNAVAILABLE` | 模型不存在或已停用 |
-| 404 | `NOT_FOUND` | 任务不存在或不属于密钥所属空间；公开 API 关闭时也返回此错误 |
-| 429 | `RATE_LIMITED` | 该密钥或空间请求过多，按 `Retry-After` 秒数后重试 |
+| 404 | `NOT_FOUND` | 任务不存在或不属于密钥所属账户；公开 API 关闭时也返回此错误 |
+| 429 | `RATE_LIMITED` | 该密钥或账户请求过多，按 `Retry-After` 秒数后重试 |

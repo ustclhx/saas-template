@@ -150,7 +150,7 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
    `pnpm exec wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env staging`，通过 stdin 录入）；
    本地填 `apps/web/.dev.vars`。逗号分隔，去除两侧空白并忽略大小写；模板保持空值。
 2. 用名单账号登录。邮箱必须已验证且账号未封禁；Google OAuth 返回已验证邮箱时可直接提升，
-   邮箱密码账号先在账号设置完成验证，再访问后台。已有账号重新登录也会检查并提升。
+   邮箱密码账号先在「个人资料与安全」页完成验证，再访问后台。已有账号重新登录也会检查并提升。
 3. 在 `/admin/models` 创建模型，然后到 `/admin/billing/plans` 为用户生效套餐（新用户通常为 free）
    多选模型 key 或 `*`（全部模型）并保存。仅新增模型或发积分仍不足以授予调用权限。
 

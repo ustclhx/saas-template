@@ -57,10 +57,10 @@ export default defineTemplateConfig({
     // 「如何开始」流程：按顺序编号，为空时区块不渲染
     steps: [
       {
-        title: { en: 'Sign up and create a workspace', zh: '注册并创建空间' },
+        title: { en: 'Sign up and get started', zh: '注册并开始使用' },
         description: {
-          en: 'Sign in with email or a third-party account to get signup credits and your first workspace.',
-          zh: '邮箱或第三方账号登录，自动获得注册积分和第一个工作区。',
+          en: 'Sign in with email or social sign-in to get signup credits and your personal account.',
+          zh: '用邮箱或第三方账号登录，自动开通个人账户并获得注册积分。',
         },
       },
       {

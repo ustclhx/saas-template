@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { APP_URL, login, register, signOutFromAccountMenu, simulateClientIp } from './fixtures.ts'
+import {
+  APP_URL,
+  login,
+  message,
+  register,
+  signOutFromAccountMenu,
+  simulateClientIp,
+} from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -22,10 +29,10 @@ test('register, sign out/in, and buy a credit pack through the local provider', 
   const email = `ci-smoke-${randomUUID()}@example.com`
   await register(page, email)
   await expect(page.getByTestId('current-user')).toContainText(email)
-  await expect(page.getByText('Personal workspace', { exact: true })).toBeVisible()
+  await expect(page.getByText(message('app_personal_workspace'), { exact: true })).toBeVisible()
   const workspaceURL = page.url()
 
-  // 经账户菜单真实点击退出（当前 ui.appLayout 的布局），再访问应用区回到登录页
+  // 经个人菜单真实点击退出（当前 ui.appLayout 的布局），再访问应用区回到登录页
   await signOutFromAccountMenu(page, 'Workspace Owner')
   await page.goto(workspaceURL)
   await expect(page).toHaveURL(/\/login/)

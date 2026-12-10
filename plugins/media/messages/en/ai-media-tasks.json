@@ -45,14 +45,14 @@
   "media_tasks_cancel_checking": "Checking cancellation details…",
   "media_tasks_cancel_confirm_title": "Cancel this task?",
   "media_tasks_cancel_unstarted": "Generation hasn't started yet. You won't be charged, and this won't use your free cancellation.",
-  "media_tasks_cancel_free_started": "Generation has started. Canceling now uses your workspace's one free cancellation, so you won't be charged. Future cancellations after generation starts are charged in full.",
+  "media_tasks_cancel_free_started": "Generation has started. Canceling now uses this account's one free cancellation, so you won't be charged. Future cancellations after generation starts are charged in full.",
   "media_tasks_cancel_charged": [
     {
       "declarations": ["input credits", "local creditsPlural = credits: plural"],
       "selectors": ["creditsPlural"],
       "match": {
-        "creditsPlural=one": "The provider has already started generating and this workspace has used its free cancellation. Canceling charges the full price of {credits} credit.",
-        "creditsPlural=other": "The provider has already started generating and this workspace has used its free cancellation. Canceling charges the full price of {credits} credits."
+        "creditsPlural=one": "The provider has already started generating and this account has used its free cancellation. Canceling charges the full price of {credits} credit.",
+        "creditsPlural=other": "The provider has already started generating and this account has used its free cancellation. Canceling charges the full price of {credits} credits."
       }
     }
   ],

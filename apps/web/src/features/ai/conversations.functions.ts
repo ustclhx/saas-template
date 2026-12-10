@@ -40,7 +40,7 @@ async function mutation<T>(
 ): Promise<MutationResult<T>> {
   try {
     if (readOnly)
-      throw new AppError('WORKSPACE_READ_ONLY', 'Team workspace writes are disabled', {
+      throw new AppError('WORKSPACE_READ_ONLY', 'Team account is read-only', {
         status: 403,
       })
     return { ok: true, result: await action() }
