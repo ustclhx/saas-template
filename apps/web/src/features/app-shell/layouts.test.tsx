@@ -68,6 +68,8 @@ const page = {
 } as unknown as Parameters<(typeof APP_LAYOUTS)['topbar']>[0]['page']
 
 async function openAccountMenu() {
+  // 上一次的菜单在收起动画结束前仍在页面上，会被当成新打开的菜单；先等它消失
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull(), WAIT)
   const trigger = screen.getByRole('button', {
     name: m.app_shell_account_menu({ name: 'Tester' }),
   })
