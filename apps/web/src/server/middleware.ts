@@ -11,6 +11,7 @@ import { createMiddleware } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { assertRealSession } from '../features/admin/impersonation.ts'
+import { BANNED_ERROR } from '../features/auth/session-end.ts'
 import { readRequestSession } from '../features/i18n/session.server.ts'
 import { requireFeature } from './feature-gates.ts'
 import { getWebRuntime } from './runtime.ts'
@@ -43,8 +44,14 @@ export const withSession = createMiddleware({ type: 'function' }).server(async (
       headers: getRequest().headers,
     })
   } catch (error) {
-    if (error instanceof AppError && (error.status === 401 || error.status === 403))
-      throw redirect({ href: LOGIN_PATH })
+    if (error instanceof AppError && (error.status === 401 || error.status === 403)) {
+      // 封禁只在提交（POST）时标出来：页面上的按钮据此显示封禁提示（features/auth/session-end.ts），打开页面照旧
+      const href =
+        error.status === 403 && getRequest().method === 'POST'
+          ? `${LOGIN_PATH}?error=${BANNED_ERROR}`
+          : LOGIN_PATH
+      throw redirect({ href })
+    }
     throw error
   }
   return next({ context: { db, user: result.user, session: result.session } })

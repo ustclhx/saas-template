@@ -27,6 +27,8 @@ import {
 } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale } from '../../paraglide/runtime.js'
+import { sessionEndMessage } from '../auth/session-end.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import {
   badgeText,
   type NotificationRow,
@@ -98,6 +100,7 @@ BellButton.displayName = 'BellButton'
 export function NotificationBell() {
   const { slug, status, page, refresh, markRead, revealCenter } = useNotifications()
   const router = useRouter()
+  const pageLocale = usePageLocale()
   const desktop = useSyncExternalStore(subscribeDesktop, desktopSnapshot, desktopServerSnapshot)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -144,8 +147,8 @@ export function NotificationBell() {
         return
       }
       setFocusAfter({ id })
-    } catch {
-      setActionError(m.notifications_action_failed())
+    } catch (error) {
+      setActionError(sessionEndMessage(error, pageLocale) ?? m.notifications_action_failed())
     } finally {
       setBusy(false)
     }

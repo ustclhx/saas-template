@@ -18,7 +18,7 @@ import {
 } from 'better-auth/plugins'
 import { eq } from 'drizzle-orm'
 import { accountSettings, userSettingsFields } from './account-settings.ts'
-import { accountUserGuard } from './account-user-guard.ts'
+import { accountUserCheck, accountUserGuard } from './account-user-guard.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
 import type { CleanupWorkspaceShareCards } from './ai-content-cleanup.ts'
 import { type DeletionStep, deletionPlugin } from './deletion.ts'
@@ -225,6 +225,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
         clientIp: deps.clientIp,
         turnstileSecret: config.auth.turnstile ? (vars.TURNSTILE_SECRET_KEY ?? null) : null,
         turnstileTimeoutMs: deps.turnstileTimeoutMs,
+        checkAccountUser: accountUserCheck(db),
       }),
       // 两步验证不接受「信任此设备」等参数（two-factor-guard.ts）
       twoFactorGuard(),

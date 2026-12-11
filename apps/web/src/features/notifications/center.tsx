@@ -3,6 +3,8 @@ import { useLocation, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { adminListPage, offsetOfPage } from '../admin/list.ts'
+import { sessionEndMessage } from '../auth/session-end.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import { dataTableLabels } from '../i18n/table-labels.ts'
 import { getNotifications } from './notifications.functions.ts'
 import { type NotificationPage, useNotifications } from './store.tsx'
@@ -19,6 +21,7 @@ const EMPTY_PAGE: NotificationPage = { rows: [], unread: 0, hasMore: false }
  */
 export function NotificationCenter({ hideWhenEmpty = false }: { hideWhenEmpty?: boolean }) {
   const router = useRouter()
+  const pageLocale = usePageLocale()
   const {
     slug,
     status,
@@ -96,8 +99,8 @@ export function NotificationCenter({ hideWhenEmpty = false }: { hideWhenEmpty?: 
       const { link } = await markRead(id)
       await loadLaterPage()
       if (link) await router.navigate({ href: link })
-    } catch {
-      setError(m.notifications_action_failed())
+    } catch (error) {
+      setError(sessionEndMessage(error, pageLocale) ?? m.notifications_action_failed())
     } finally {
       setBusy(false)
     }

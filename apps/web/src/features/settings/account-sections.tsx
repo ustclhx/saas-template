@@ -13,6 +13,7 @@ import { type ReactNode, useEffect, useId, useState } from 'react'
 import { baseLocale, isLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { accountAuthClient } from '../auth/auth-client.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import { rememberLocale } from '../i18n/preference.ts'
 import type { AccountView } from './account.ts'
 import { ACCOUNT_COPY, errorMessage } from './copy.ts'
@@ -78,6 +79,7 @@ const submitHandler = (submit: () => unknown) => (e: React.FormEvent) => {
 
 export function ProfileSection({ user }: { readonly user: User }) {
   const router = useRouter()
+  const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(null)
   const form = useAppForm({
     defaultValues: { name: user.name, image: user.image ?? '' },
@@ -88,7 +90,7 @@ export function ProfileSection({ user }: { readonly user: User }) {
         name: value.name.trim(),
         image: emptyToNull(value.image),
       })
-      if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
+      if (error) return setStatus({ kind: 'error', message: errorMessage(error, pageLocale) })
       setStatus({ kind: 'success', message: ACCOUNT_COPY.profile.saved })
       await router.invalidate()
     },
@@ -154,6 +156,7 @@ export function PreferencesSection({
   readonly user: User
   readonly locales: readonly string[]
 }) {
+  const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(null)
   const form = useAppForm({
     defaultValues: { locale: user.locale ?? '', timezone: user.timezone ?? '' },
@@ -164,7 +167,7 @@ export function PreferencesSection({
         locale: emptyToNull(value.locale),
         timezone: emptyToNull(value.timezone),
       })
-      if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
+      if (error) return setStatus({ kind: 'error', message: errorMessage(error, pageLocale) })
       if (templateConfig.i18n.enabled)
         rememberLocale(isLocale(value.locale) ? value.locale : baseLocale)
       window.location.reload()
@@ -258,6 +261,7 @@ export function EmailVerificationSection({
   /** 验证链接回调到 /account 时带回的错误（链接无效或过期） */
   readonly callbackError: string | undefined
 }) {
+  const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(
     callbackError && !user.emailVerified
       ? { kind: 'error', message: ACCOUNT_COPY.verification.callbackFailed }
@@ -283,7 +287,7 @@ export function EmailVerificationSection({
     setSending(false)
     setStatus(
       error
-        ? { kind: 'error', message: errorMessage(error) }
+        ? { kind: 'error', message: errorMessage(error, pageLocale) }
         : { kind: 'success', message: copy.sent },
     )
   }
@@ -305,10 +309,11 @@ export function PasswordSection({
   readonly user: Pick<User, 'id'>
   readonly hasPassword: boolean
 }) {
+  const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(null)
   const form = useAppForm({
     defaultValues: { currentPassword: '', newPassword: '', confirmPassword: '' },
-    validators: { onSubmit: changePasswordFormSchema },
+    validators: { onSubmit: changePasswordFormSchema(pageLocale) },
     onSubmit: async ({ value, formApi }) => {
       setStatus(null)
       // 服务端总会吊销其他会话（packages/auth 的 accountSettings），这里显式传入以表达意图
@@ -317,7 +322,7 @@ export function PasswordSection({
         newPassword: value.newPassword,
         revokeOtherSessions: true,
       })
-      if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
+      if (error) return setStatus({ kind: 'error', message: errorMessage(error, pageLocale) })
       formApi.reset()
       setStatus({ kind: 'success', message: ACCOUNT_COPY.password.changed })
     },
@@ -379,6 +384,7 @@ export function TwoFactorSection({
   readonly hasPassword: boolean
 }) {
   const router = useRouter()
+  const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(null)
   // 开启流程第一步返回的密钥与备用码；验证 TOTP 后才真正开启
   const [setup, setSetup] = useState<{ totpURI: string; backupCodes: string[] } | null>(null)
@@ -396,7 +402,7 @@ export function TwoFactorSection({
         const { error } = await accountAuthClient(user.id).twoFactor.disable({
           password: value.password,
         })
-        if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
+        if (error) return setStatus({ kind: 'error', message: errorMessage(error, pageLocale) })
         formApi.reset()
         setEnabled(false)
         setStatus({ kind: 'success', message: copy.turnedOff })
@@ -407,7 +413,7 @@ export function TwoFactorSection({
         password: value.password,
         method: 'totp',
       })
-      if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
+      if (error) return setStatus({ kind: 'error', message: errorMessage(error, pageLocale) })
       formApi.reset()
       if (data.method === 'totp') setSetup({ totpURI: data.totpURI, backupCodes: data.backupCodes })
     },
@@ -419,7 +425,7 @@ export function TwoFactorSection({
     onSubmit: async ({ value }) => {
       setStatus(null)
       const { error } = await accountAuthClient(user.id).twoFactor.verifyTotp({ code: value.code })
-      if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
+      if (error) return setStatus({ kind: 'error', message: errorMessage(error, pageLocale) })
       setSetup(null)
       setEnabled(true)
       setStatus({ kind: 'success', message: copy.turnedOn })

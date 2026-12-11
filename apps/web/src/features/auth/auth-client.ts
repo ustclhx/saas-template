@@ -88,20 +88,55 @@ export function renewSession(now = Date.now()): void {
 /** 登录成功后的去处；/app 再重定向到当前空间（docs/04-auth-and-tenancy.md §3） */
 export const AFTER_SIGN_IN_PATH = '/app'
 
+const REDIRECT_ORIGIN = 'https://redirect.invalid'
+const INVITATION_REDIRECT =
+  /^\/accept-invitation\?id=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+/** 校验回跳路径：只允许 /account、/app 或 /app/...（可带查询串），拒绝协议、//、\、控制字符与片段 */
+function safeAppDestination(redirect: string): string | null {
+  if (!redirect.startsWith('/') || redirect.startsWith('//')) return null
+  if (redirect.includes('\\') || redirect.includes('#') || hasControlChar(redirect)) return null
+  let url: URL
+  try {
+    url = new URL(redirect, REDIRECT_ORIGIN)
+  } catch {
+    return null
+  }
+  if (url.origin !== REDIRECT_ORIGIN) return null
+  if (url.pathname !== '/account' && url.pathname !== '/app' && !url.pathname.startsWith('/app/'))
+    return null
+  return `${url.pathname}${url.search}`
+}
+
 /** Only these local destinations may be resumed after authentication. */
 export function signInDestination(search: string): string {
   const redirect = new URLSearchParams(search).get('redirect')
-  return redirect &&
-    (redirect === '/account' ||
-      /^\/accept-invitation\?id=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        redirect,
-      ))
-    ? redirect
-    : AFTER_SIGN_IN_PATH
+  if (!redirect) return AFTER_SIGN_IN_PATH
+  if (INVITATION_REDIRECT.test(redirect)) return redirect
+  return safeAppDestination(redirect) ?? AFTER_SIGN_IN_PATH
 }
 
+/** 回到应用区或帐户页时接回登录页地址末尾的片段（#…）；片段不放进 redirect 查询参数 */
 export function signInCallbackURL() {
-  return signInDestination(window.location.search)
+  const destination = signInDestination(window.location.search)
+  const hash = window.location.hash ?? ''
+  if (
+    hash.length > 1 &&
+    hash.startsWith('#') &&
+    !hasControlChar(hash) &&
+    !destination.startsWith('/accept-invitation?') &&
+    !destination.includes('#')
+  )
+    return `${destination}${hash}`
+  return destination
 }
 
 /**

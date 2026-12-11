@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { TopbarPageTitle } from '../app-shell/bar.tsx'
 import { FormAlert } from '../auth/auth-layout.tsx'
+import { sessionEndMessage } from '../auth/session-end.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import { HydratedControls } from '../workspace/components.tsx'
 import { CONVERSATION_TITLE_LENGTH } from './conversation.ts'
 import {
@@ -25,22 +27,28 @@ const listError = (code: string) => LIST_ERRORS[code]?.() ?? m.conversation_erro
 /** 对话列表（tasks.md 3.1）：新建、重命名、归档 / 取消归档；只列出当前用户自己的对话 */
 export function ConversationList({ slug, page }: { slug: string; page: ConversationListPage }) {
   const navigate = useNavigate()
+  const pageLocale = usePageLocale()
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
 
   async function create() {
     setPending(true)
     setError(null)
-    const result = await createConversation({ data: { slug } })
-    if (!result.ok) {
-      setError(listError(result.error))
+    try {
+      const result = await createConversation({ data: { slug } })
+      if (!result.ok) {
+        setError(listError(result.error))
+        setPending(false)
+        return
+      }
+      await navigate({
+        to: '/app/$slug/chat/$conversationId',
+        params: { slug, conversationId: result.result.id },
+      })
+    } catch (err) {
+      setError(sessionEndMessage(err, pageLocale) ?? listError(''))
       setPending(false)
-      return
     }
-    await navigate({
-      to: '/app/$slug/chat/$conversationId',
-      params: { slug, conversationId: result.result.id },
-    })
   }
 
   return (
@@ -103,6 +111,7 @@ function ConversationRow({
   onError: (message: string | null) => void
 }) {
   const router = useRouter()
+  const pageLocale = usePageLocale()
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(item.title)
   const [pending, setPending] = useState(false)
@@ -111,12 +120,17 @@ function ConversationRow({
   async function run(action: () => Promise<{ ok: true } | { ok: false; error: string }>) {
     setPending(true)
     onError(null)
-    const result = await action()
-    if (result.ok) {
-      setEditing(false)
-      await router.invalidate()
-    } else onError(listError(result.error))
-    setPending(false)
+    try {
+      const result = await action()
+      if (result.ok) {
+        setEditing(false)
+        await router.invalidate()
+      } else onError(listError(result.error))
+    } catch (err) {
+      onError(sessionEndMessage(err, pageLocale) ?? listError(''))
+    } finally {
+      setPending(false)
+    }
   }
 
   if (editing)
