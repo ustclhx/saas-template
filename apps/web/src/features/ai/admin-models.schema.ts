@@ -17,8 +17,18 @@ export const adminModelKey = z
 export const adminModelFallbacks = z
   .array(
     z.strictObject({
-      modelKey: z.string().trim().min(1).max(64),
-      paramMap: z.record(z.string().max(200), z.string().max(200)).optional(),
+      modelKey: z
+        .string()
+        .trim()
+        .min(1)
+        .max(64)
+        .describe('Key of the fallback model, from models.list.'),
+      paramMap: z
+        .record(z.string().max(200), z.string().max(200))
+        .optional()
+        .describe(
+          'Media models only: maps primary parameter names to fallback parameter names, e.g. { "image_size": "size" }. Omit to pass parameters under the same names.',
+        ),
     }),
   )
   .max(10)
