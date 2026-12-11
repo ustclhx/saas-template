@@ -122,12 +122,17 @@ export async function listStudioReviewQueue(
   }
 }
 
-export async function countStudioReviewQueue(db: Database) {
+export async function countStudioReviewQueue(db: Database, site?: string) {
   const [row] = await db
     .select({ total: count() })
     // biome-ignore lint/plugin: 平台管理员导航汇总待审核与已隐藏作品。
     .from(studioWork)
-    .where(or(pendingReview, hiddenReview))
+    .where(
+      and(
+        or(pendingReview, hiddenReview),
+        site !== undefined ? eq(studioWork.site, site) : undefined,
+      ),
+    )
   return row?.total ?? 0
 }
 
@@ -161,7 +166,7 @@ export async function getStudioReviewMedia(
 }
 
 /** 审核页分栏上的数量：待审核、被举报与已隐藏（已下架不显示数量，与设计稿一致） */
-export async function countStudioReviewTabs(db: Database) {
+export async function countStudioReviewTabs(db: Database, site?: string) {
   const predicates = queuePredicates(db)
   const [row] = await db
     .select({
@@ -171,6 +176,11 @@ export async function countStudioReviewTabs(db: Database) {
     })
     // biome-ignore lint/plugin: 平台管理员的审核分栏汇总跨空间作品。
     .from(studioWork)
-    .where(or(predicates.pending, predicates.reported, predicates.hidden))
+    .where(
+      and(
+        or(predicates.pending, predicates.reported, predicates.hidden),
+        site !== undefined ? eq(studioWork.site, site) : undefined,
+      ),
+    )
   return { pending: row?.pending ?? 0, reported: row?.reported ?? 0, hidden: row?.hidden ?? 0 }
 }

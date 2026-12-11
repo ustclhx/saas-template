@@ -23,8 +23,9 @@ export const organization = pgTable('organization', {
   slug: text('slug').notNull().unique(),
   logo: text('logo'),
   metadata: text('metadata'),
-  // 扩展字段：个人空间标记与软删时间
+  // 扩展字段：个人空间标记、多站归属站点与软删时间
   isPersonal: boolean('is_personal').notNull().default(false),
+  site: text('site'),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   ...timestamps,
 })

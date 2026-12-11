@@ -1,3 +1,4 @@
+import { type TemplateConfig, UNASSIGNED_SITE } from '@saas/config'
 import {
   countPayingUsers,
   countPayingUsersByBucket,
@@ -5,10 +6,15 @@ import {
   funnelCheckText,
   METRICS_VERSION,
   type MetricsDaily,
+  type MetricsSql,
   metricsCohortWeekly,
+  metricsCohortWeeklySite,
   metricsDaily,
+  metricsDailySite,
+  organization,
   populationDigests,
   refundRequest,
+  type SiteMetricScope,
 } from '@saas/db'
 import { log } from '@saas/shared/log'
 import { and, count, eq, gte, inArray, lte, min, sql } from 'drizzle-orm'
@@ -16,6 +22,13 @@ import { z } from 'zod'
 import { m } from '../../paraglide-admin/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 import type { AdminPendingDecl, WebPluginRegistration } from '../plugins/contract.ts'
+import {
+  adminSiteSchema,
+  assertAdminSite,
+  type ConfiguredSiteInfo,
+  listConfiguredSites,
+  optionalAdminSite,
+} from './sites.ts'
 
 /**
  * 后台概况的数据（admin-charts-console 决策 3）：后台概况页、MCP `metrics.dashboard` 与总控台共用，
@@ -27,6 +40,11 @@ import type { AdminPendingDecl, WebPluginRegistration } from '../plugins/contrac
 export const DASHBOARD_RANGES = [7, 30, 90] as const
 export type DashboardRange = (typeof DASHBOARD_RANGES)[number]
 export const dashboardInputSchema = z.object({
+  range: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
+  site: adminSiteSchema.optional(),
+})
+
+export const dashboardBySiteInputSchema = z.strictObject({
   range: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
 })
 
@@ -85,6 +103,10 @@ export interface DashboardBucket {
 
 // type 而非 interface：MCP 的 toolResult 要求可赋给 Record<string, unknown>
 export type AdminDashboard = {
+  /** 仅按站查询时回显实际站点 ID（防止旧上游静默忽略 site 参数把全量当分站展示） */
+  site?: string
+  /** 仅按站查询时返回：同区间是否存在非零的未归属历史行（__unassigned__） */
+  unassignedHistory?: boolean
   range: DashboardRange
   bucket: 'day' | 'week'
   /** 区间首尾 UTC 日（含） */
@@ -187,9 +209,32 @@ function kpi(value: number, previous: number, spark: number[], comparable = true
   return { value, previous, delta: comparable ? kpiDelta(value, previous) : null, spark }
 }
 
+type DashboardReader = Pick<Database, 'select'>
+
 /** 区间锚定最新的已汇总日（不晚于昨天），避免汇总尚未跑完时最后一根柱子空着 */
-async function anchor(db: Database, now: Date) {
+async function anchor(db: DashboardReader, now: Date, site?: string) {
   const yesterday = addDays(now.toISOString().slice(0, 10), -1)
+  if (site) {
+    const [row] = await db
+      .select({
+        latest: sql<
+          string | null
+        >`max(${metricsDailySite.day}) filter (where ${metricsDailySite.day} <= ${yesterday})`,
+        first: min(metricsDailySite.day),
+        firstUser: sql<string | null>`least(
+          (select to_char(min(created_at at time zone 'UTC'), 'YYYY-MM-DD') from "user" where site = ${site}),
+          (select to_char(min(created_at at time zone 'UTC'), 'YYYY-MM-DD') from organization where site = ${site})
+        )`,
+      })
+      .from(metricsDailySite)
+      .where(eq(metricsDailySite.site, site))
+    return {
+      end: row?.latest ?? yesterday,
+      latest: row?.latest ?? null,
+      first: row?.first ?? null,
+      firstUser: row?.firstUser ?? null,
+    }
+  }
   const [row] = await db
     .select({
       latest: sql<
@@ -210,22 +255,82 @@ async function anchor(db: Database, now: Date) {
   }
 }
 
-export async function readAdminDashboard(
-  db: Database,
-  input: z.input<typeof dashboardInputSchema>,
-  now = new Date(),
+async function hasUnassignedHistory(
+  db: DashboardReader,
+  from: string,
+  to: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ found: sql<boolean>`true` })
+    .from(metricsDailySite)
+    .where(
+      and(
+        eq(metricsDailySite.site, UNASSIGNED_SITE),
+        gte(metricsDailySite.day, from),
+        lte(metricsDailySite.day, to),
+        sql`(
+          ${metricsDailySite.registrations} > 0
+          or ${metricsDailySite.creditsConsumed} > 0
+          or ${metricsDailySite.creditsGranted} > 0
+          or ${metricsDailySite.overageAbsorbed} > 0
+          or ${metricsDailySite.textCompleted} > 0
+          or ${metricsDailySite.textFailed} > 0
+          or ${metricsDailySite.textAborted} > 0
+          or coalesce(${metricsDailySite.mediaSucceeded}, 0) > 0
+          or coalesce(${metricsDailySite.mediaFailed}, 0) > 0
+          or ${metricsDailySite.revenueOneTime} <> '{}'::jsonb
+          or ${metricsDailySite.revenueSubscription} <> '{}'::jsonb
+          or ${metricsDailySite.refundsOneTime} <> '{}'::jsonb
+          or ${metricsDailySite.refundsSubscription} <> '{}'::jsonb
+          or ${metricsDailySite.payingUsers} > 0
+          or ${metricsDailySite.paidWorkspaces} > 0
+          or ${metricsDailySite.mrrByCurrency} <> '{}'::jsonb
+        )`,
+      ),
+    )
+    .limit(1)
+  return Boolean(row?.found)
+}
+
+async function readAdminDashboardInternal(
+  db: DashboardReader,
+  client: MetricsSql,
+  options: {
+    readonly range: DashboardRange
+    readonly site?: string | undefined
+    readonly unassignedHistoryOverride?: boolean | undefined
+  },
+  now: Date,
 ): Promise<AdminDashboard> {
-  const { range } = dashboardInputSchema.parse(input)
-  const { end, latest, first, firstUser } = await anchor(db, now)
+  const { range, site } = options
+  const siteFilter: SiteMetricScope | undefined = site ? { kind: 'site', siteId: site } : undefined
+  const { end, latest, first, firstUser } = await anchor(db, now, site)
   const from = addDays(end, 1 - range)
   const previousFrom = addDays(from, -range)
   const retentionFrom = addDays(latestCohortWeek(end), -21)
   const fetchFrom = previousFrom < retentionFrom ? previousFrom : retentionFrom
   // 行与漏斗校验值同一条语句读出，中间不会夹进别的写入
-  const read = await db
-    .select({ row: metricsDaily, check: sql<string>`${sql.raw(funnelCheckText('metrics_daily'))}` })
-    .from(metricsDaily)
-    .where(and(gte(metricsDaily.day, fetchFrom), lte(metricsDaily.day, end)))
+  const read: { row: MetricsDaily; check: string }[] = site
+    ? await db
+        .select({
+          row: metricsDailySite,
+          check: sql<string>`${sql.raw(funnelCheckText('metrics_daily_site'))}`,
+        })
+        .from(metricsDailySite)
+        .where(
+          and(
+            eq(metricsDailySite.site, site),
+            gte(metricsDailySite.day, fetchFrom),
+            lte(metricsDailySite.day, end),
+          ),
+        )
+    : await db
+        .select({
+          row: metricsDaily,
+          check: sql<string>`${sql.raw(funnelCheckText('metrics_daily'))}`,
+        })
+        .from(metricsDaily)
+        .where(and(gte(metricsDaily.day, fetchFrom), lte(metricsDaily.day, end)))
   const rows = read.map((entry) => entry.row)
   const byDay = new Map(rows.map((row) => [row.day, row]))
   const pickRows = (start: string, finish: string) =>
@@ -269,18 +374,17 @@ export async function readAdminDashboard(
   })
 
   // 付款人数不能逐日相加：区间与每个桶分别现算去重
-  const client = db.$client
   const endExclusive = dayStart(addDays(end, 1))
   const [payingNow, payingBefore, payingBuckets] = await Promise.all([
-    countPayingUsers(client, dayStart(from), endExclusive),
-    countPayingUsers(client, dayStart(previousFrom), dayStart(from)),
-    countPayingUsersByBucket(client, dayStart(from), endExclusive, bucket),
+    countPayingUsers(client, dayStart(from), endExclusive, siteFilter),
+    countPayingUsers(client, dayStart(previousFrom), dayStart(from), siteFilter),
+    countPayingUsersByBucket(client, dayStart(from), endExclusive, bucket, siteFilter),
   ])
 
   // 较上期只在两段都完整且口径相同时给：首个用户注册以来的每一天都有行（之前的天按 0 算；还没有用户时
   // 全部按 0 算），且都是当前指标版本、按现在的不计入名单算的。名单刚变还没重算，或行早于近 90 天不再重算时不比。
   // 首条汇总日只用于显示实际覆盖范围，不当成上线日：首条之前缺的汇总不能当成 0
-  const digests = await populationDigests(client, previousFrom, end)
+  const digests = await populationDigests(client, previousFrom, end, siteFilter)
   const upToDate = (day: string) => {
     const row = byDay.get(day)
     return row && row.metricsVersion >= METRICS_VERSION && row.populationDigest === digests.get(day)
@@ -338,7 +442,13 @@ export async function readAdminDashboard(
     for (const [model, value] of Object.entries(row.overageByModel))
       overageByModel[model] = (overageByModel[model] ?? 0) + value
 
+  const unassignedHistory =
+    site !== undefined
+      ? (options.unassignedHistoryOverride ?? (await hasUnassignedHistory(db, from, end)))
+      : undefined
+
   return {
+    ...(site !== undefined && { site, unassignedHistory: unassignedHistory ?? false }),
     range,
     bucket,
     from,
@@ -408,10 +518,21 @@ export async function readAdminDashboard(
       activated: markNow ? sum(current, (row) => row.cohortActivated) : null,
       paid: markNow ? paid : null,
     },
-    retention: await readRetention(db, end, rows),
+    retention: await readRetention(db, end, rows, site),
     mrr: (latest && byDay.get(latest)?.mrrByCurrency) || {},
     overage: { total: sum(current, (row) => row.overageAbsorbed), byModel: overageByModel },
   }
+}
+
+export async function readAdminDashboard(
+  db: Database,
+  input: z.input<typeof dashboardInputSchema>,
+  now = new Date(),
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
+): Promise<AdminDashboard> {
+  const { range, site: rawSite } = dashboardInputSchema.parse(input)
+  const site = optionalAdminSite(rawSite, config)
+  return readAdminDashboardInternal(db, db.$client, { range, site }, now)
 }
 
 /** 第 1 周（注册周的下一周）在 end 当天结束前已过完的最近注册周 */
@@ -421,13 +542,28 @@ const latestCohortWeek = (end: string) => weekStart(addDays(end, -13))
  * 最近 4 个已过完第 1 周的注册周的留存，最早一行第 1–4 周都已过完。人数与比例都取自留存表的
  * 同期群人数；还没有留存行时人数退回逐日注册数。
  */
-async function readRetention(db: Database, end: string, rows: MetricsDaily[]) {
+async function readRetention(
+  db: DashboardReader,
+  end: string,
+  rows: MetricsDaily[],
+  site?: string,
+) {
   const latest = latestCohortWeek(end)
   const weeks = [21, 14, 7, 0].map((days) => addDays(latest, -days))
-  const cells = await db
-    .select()
-    .from(metricsCohortWeekly)
-    .where(inArray(metricsCohortWeekly.cohortWeek, weeks))
+  const cells = site
+    ? await db
+        .select()
+        .from(metricsCohortWeeklySite)
+        .where(
+          and(
+            eq(metricsCohortWeeklySite.site, site),
+            inArray(metricsCohortWeeklySite.cohortWeek, weeks),
+          ),
+        )
+    : await db
+        .select()
+        .from(metricsCohortWeekly)
+        .where(inArray(metricsCohortWeekly.cohortWeek, weeks))
   return weeks.map((cohortWeek) => {
     const sized = cells.find((entry) => entry.cohortWeek === cohortWeek)
     const size =
@@ -458,7 +594,7 @@ export interface AdminPendingItem {
   count: number | null
 }
 
-/** 核心的待处理项：退款待审（启用计费时） */
+/** 核心的待处理项：退款待审（启用计费时，按空间归属站点过滤） */
 const corePending: readonly AdminPendingDecl[] = [
   {
     id: 'refunds',
@@ -466,8 +602,18 @@ const corePending: readonly AdminPendingDecl[] = [
     order: 10,
     to: '/admin/billing/refunds',
     search: { offset: 0, status: 'pending' },
+    scope: 'site',
     visible: () => templateConfig.billing.enabled,
-    count: async (db) => {
+    count: async (db, site) => {
+      if (site) {
+        const [row] = await db
+          .select({ n: count() })
+          // biome-ignore lint/plugin: 平台管理员的概况汇总跨空间待审退款数（按空间所属站点筛选）。
+          .from(refundRequest)
+          .innerJoin(organization, eq(organization.id, refundRequest.workspaceId))
+          .where(and(eq(refundRequest.status, 'pending'), eq(organization.site, site)))
+        return row?.n ?? 0
+      }
       const [row] = await db
         .select({ n: count() })
         // biome-ignore lint/plugin: 平台管理员的概况汇总跨空间待审退款数。
@@ -478,24 +624,24 @@ const corePending: readonly AdminPendingDecl[] = [
   },
 ]
 
-/**
- * 概况「待处理」：核心退款待审与启用插件声明的各项（决策 6），打开时现取；
- * 每项独立读取，某项失败时只该项为 null。
- */
-export async function readAdminPending(
-  db: Database,
-  plugins?: readonly WebPluginRegistration[],
-): Promise<AdminPendingItem[]> {
+async function resolveVisiblePendingDecls(plugins?: readonly WebPluginRegistration[]) {
   // 插件注册表按需加载，读取概况数据的调用方（MCP 等）不必带上全部插件入口
   const registered = plugins ?? (await import('../../plugins.gen.ts')).default
-  const decls = [...corePending, ...registered.flatMap(({ entry }) => entry.adminPending ?? [])]
+  return [...corePending, ...registered.flatMap(({ entry }) => entry.adminPending ?? [])]
     .filter((decl) => decl.visible?.() ?? true)
     .sort((a, b) => a.order - b.order)
+}
+
+async function evaluatePendingDecls(
+  db: Database,
+  decls: readonly AdminPendingDecl[],
+  site?: string,
+): Promise<AdminPendingItem[]> {
   return Promise.all(
     decls.map(async (decl) => {
       let value: number | null = null
       try {
-        value = await decl.count(db)
+        value = await decl.count(db, site)
       } catch (error) {
         log.warn('admin.pending_count_failed', { id: decl.id, error })
       }
@@ -509,4 +655,130 @@ export async function readAdminPending(
       }
     }),
   )
+}
+
+/**
+ * 概况「待处理」：核心退款待审与启用插件声明的各项（决策 6），打开时现取；
+ * 每项独立读取，某项失败时只该项为 null。传 `options.site` 时只返回该站 `scope === 'site'` 的项。
+ */
+export async function readAdminPending(
+  db: Database,
+  plugins?: readonly WebPluginRegistration[],
+  options?: {
+    readonly site?: string | undefined
+    readonly config?: Pick<TemplateConfig, 'sites'> | undefined
+  },
+): Promise<AdminPendingItem[]> {
+  const decls = await resolveVisiblePendingDecls(plugins)
+  if (options?.site !== undefined) {
+    const site = assertAdminSite(options.site, options.config ?? templateConfig)
+    return evaluatePendingDecls(
+      db,
+      decls.filter((decl) => (decl.scope ?? 'site') === 'site'),
+      site,
+    )
+  }
+  return evaluatePendingDecls(db, decls)
+}
+
+export type AdminPendingScoped = {
+  site: string
+  items: AdminPendingItem[]
+  deploymentItems: AdminPendingItem[]
+}
+
+/** 按站点拆分的待处理：`items` 为该站 `scope === 'site'` 项，`deploymentItems` 为部署共用项 */
+export async function readAdminPendingScoped(
+  db: Database,
+  options: {
+    readonly site: string
+    readonly plugins?: readonly WebPluginRegistration[]
+    readonly config?: Pick<TemplateConfig, 'sites'> | undefined
+  },
+): Promise<AdminPendingScoped> {
+  const site = assertAdminSite(options.site, options.config ?? templateConfig)
+  const decls = await resolveVisiblePendingDecls(options.plugins)
+  const siteDecls = decls.filter((decl) => (decl.scope ?? 'site') === 'site')
+  const deploymentDecls = decls.filter((decl) => decl.scope === 'deployment')
+  const [items, deploymentItems] = await Promise.all([
+    evaluatePendingDecls(db, siteDecls, site),
+    evaluatePendingDecls(db, deploymentDecls),
+  ])
+  return { site, items, deploymentItems }
+}
+
+export type AdminDashboardBySite = {
+  siteScopeVersion: 1
+  multiSite: boolean
+  sites: (ConfiguredSiteInfo & {
+    dashboard: AdminDashboard
+    pending: AdminPendingItem[]
+  })[]
+  deploymentDashboard: AdminDashboard
+  deploymentPending: AdminPendingItem[]
+  unassignedHistory: boolean
+}
+
+/**
+ * 同快照读取全部已配置站点概况 + 部署合计概况 + 按站点/部署去重拆分的待处理项。
+ * 所有概况读在单个 `repeatable read read only` 事务中完成，确保各站与部署合计共享同一数据库水位。
+ */
+export async function readAdminDashboardBySite(
+  db: Database,
+  input: z.input<typeof dashboardBySiteInputSchema>,
+  now = new Date(),
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
+  plugins?: readonly WebPluginRegistration[],
+): Promise<AdminDashboardBySite> {
+  const { range } = dashboardBySiteInputSchema.parse(input)
+  const { multiSite, sites: configured } = listConfiguredSites(config)
+
+  const snapshot = await db.transaction(
+    async (tx) => {
+      const txSql = (tx as unknown as { session?: { client?: MetricsSql } }).session?.client
+      if (typeof txSql !== 'function') {
+        throw new Error('Drizzle transaction session client is unavailable')
+      }
+      const deploymentDashboard = await readAdminDashboardInternal(tx, txSql, { range }, now)
+      const unassignedHistory = multiSite
+        ? await hasUnassignedHistory(tx, deploymentDashboard.from, deploymentDashboard.to)
+        : false
+      const siteDashboards: AdminDashboard[] = []
+      if (multiSite) {
+        for (const entry of configured) {
+          siteDashboards.push(
+            await readAdminDashboardInternal(
+              tx,
+              txSql,
+              { range, site: entry.id, unassignedHistoryOverride: unassignedHistory },
+              now,
+            ),
+          )
+        }
+      }
+      return { deploymentDashboard, siteDashboards, unassignedHistory }
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  )
+
+  const decls = await resolveVisiblePendingDecls(plugins)
+  const siteDecls = decls.filter((decl) => (decl.scope ?? 'site') === 'site')
+  const deploymentDecls = decls.filter((decl) => decl.scope === 'deployment')
+  const [deploymentPending, ...sitePendings] = await Promise.all([
+    evaluatePendingDecls(db, deploymentDecls),
+    ...configured.map((entry) => evaluatePendingDecls(db, siteDecls, entry.id)),
+  ])
+
+  return {
+    siteScopeVersion: 1,
+    multiSite,
+    sites: configured.map((entry, index) => ({
+      ...entry,
+      dashboard: snapshot.siteDashboards[index] as AdminDashboard,
+      pending: sitePendings[index] ?? [],
+    })),
+    deploymentDashboard: snapshot.deploymentDashboard,
+    deploymentPending,
+    unassignedHistory: snapshot.unassignedHistory,
+  }
 }

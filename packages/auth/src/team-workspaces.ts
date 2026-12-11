@@ -1,4 +1,4 @@
-import type { TemplateConfig } from '@saas/config'
+import { isMultiSite, type TemplateConfig } from '@saas/config'
 import type { Database } from '@saas/db'
 import { newId } from '@saas/shared'
 import type { BetterAuthPlugin } from 'better-auth'
@@ -7,6 +7,7 @@ import { setSessionCookie } from 'better-auth/cookies'
 import { z } from 'zod'
 import type { SendAuthEmail } from './email.ts'
 import { checkSessionInDatabase } from './fresh-session.ts'
+import { resolveRequestSite } from './site.ts'
 
 /** Resolve only from local DB using the supplied transaction; never perform network I/O. */
 export type ResolveMaxSeats = (
@@ -167,8 +168,11 @@ export function teamWorkspaces(
                     message: 'Slug already in use',
                   })
                 const id = newId()
+                const orgSite = isMultiSite(config)
+                  ? resolveRequestSite(config, ctx.request, ctx.headers)
+                  : null
                 const [org] =
-                  await sql`insert into organization (id,name,slug,is_personal) values (${id},${input.name},${requestedSlug},false) returning id,name,slug,logo,metadata,is_personal as "isPersonal",deleted_at as "deletedAt",created_at as "createdAt",updated_at as "updatedAt"`
+                  await sql`insert into organization (id,name,slug,is_personal,site) values (${id},${input.name},${requestedSlug},false,${orgSite}) returning id,name,slug,logo,metadata,site,is_personal as "isPersonal",deleted_at as "deletedAt",created_at as "createdAt",updated_at as "updatedAt"`
                 const [member] =
                   await sql`insert into member (id,organization_id,user_id,role) values (${newId()},${id},${user.id},'owner') returning id,organization_id as "organizationId",user_id as "userId",role,created_at as "createdAt"`
                 await auditMember(sql, id, 'workspace.member_added', String(member?.id), {

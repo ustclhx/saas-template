@@ -1,3 +1,4 @@
+import { configuredSiteIds, UNASSIGNED_SITE } from '@saas/config'
 import {
   countPayingUsersByBucket,
   type Database,
@@ -8,11 +9,14 @@ import {
   populationCtes,
   populationDigests,
   probeBulkJob,
+  type SiteMetricScope,
   type MetricsSql as Sql,
+  siteCondition,
 } from '@saas/db'
 import type { DatabaseAccess } from '@saas/platform'
 import { checkBulkJobTime } from '@saas/shared/bulk-job'
 import { log } from '@saas/shared/log'
+import templateConfig from '../../../../template.config.ts'
 import { WORKSPACE_CLEANUP_CRON } from './workspace-cleanup.ts'
 
 /**
@@ -108,32 +112,48 @@ const emptyFlows = (): Flows => ({
 const ledgerCounted = (sql: Sql) => sql`(case when l.user_id is not null
   then l.user_id not in (select id from x_users) else l.workspace_id not in (select id from x_workspaces) end)`
 
+export interface SiteMetricsTarget {
+  readonly siteKey: string
+  readonly filter: SiteMetricScope
+  /** 仅更新已有行、不新增缺行（用于所有未归属源数据均已补标归站后清理旧的 __unassigned__ 汇总行） */
+  readonly existingOnly?: boolean
+}
+
 /**
  * 区间 [from, to) 内各 UTC 日的可重算指标，每类指标一条查询读完整段、按日聚合。测试账号与管理员的数据
  * 按决策 2 的归属规则剔除（populationCtes）：注册与存量按用户本人，空间数按代表所有者，积分流水见
  * ledgerCounted，超额按预扣的用户，文字回复按对话的用户，媒体按任务的用户，收入、退款与付款人数按付款人。
+ * 分站汇总（传 `siteFilter`）时：账号按 `u.site`，空间/付款/退款/积分/超额/对话/媒体任务按关联的 `organization.site`。
  * 毛收入按付款时间、退款按退款时间并按原付款类型归类。调用方须在可重复读事务里调用，各条查询与各天
  * 共用同一快照。上下界都是 UTC 零点。
  */
-async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
+async function flowsByDay(
+  sql: Sql,
+  fromDay: string,
+  toDayExclusive: string,
+  siteFilter?: SiteMetricScope,
+) {
   const from = dayBounds(fromDay).start.toISOString()
   const to = dayBounds(toDayExclusive).start.toISOString()
-  const ctes = populationCtes(sql)
+  const ctes = populationCtes(sql, siteFilter)
+  const userSite = siteFilter ? sql`and ${siteCondition(sql, 'u.site', siteFilter)}` : sql``
+  const orgSite = siteFilter ? sql`and ${siteCondition(sql, 'o.site', siteFilter)}` : sql``
   const [usersBefore] = await sql<{ total: number; workspaces: number }[]>`
     with ${ctes}
     select (select count(*) from "user" u where u.created_at < ${from}
-        and u.id not in (select id from x_users))::int as total,
+        and u.id not in (select id from x_users) ${userSite})::int as total,
       (select count(*) from organization o where o.created_at < ${from}
         and (o.deleted_at is null or o.deleted_at >= ${from})
-        and o.id not in (select id from x_workspaces))::int as workspaces`
+        and o.id not in (select id from x_workspaces) ${orgSite})::int as workspaces`
   const signups = await sql<{ day: string; count: number }[]>`
     with ${ctes}
-    select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, count(*)::int as count
-    from "user" where created_at >= ${from} and created_at < ${to} and id not in (select id from x_users)
+    select to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD') as day, count(*)::int as count
+    from "user" u where u.created_at >= ${from} and u.created_at < ${to}
+      and u.id not in (select id from x_users) ${userSite}
     group by 1`
   // 日末空间数 = 之前的存量 + 每日新建 − 每日删除
   const spaceMoves = await sql<{ day: string; delta: number }[]>`
-    with ${ctes}, counted as (select * from organization o where o.id not in (select id from x_workspaces))
+    with ${ctes}, counted as (select * from organization o where o.id not in (select id from x_workspaces) ${orgSite})
     select day, sum(delta)::int as delta from (
       select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, 1 as delta from counted
       where created_at >= ${from} and created_at < ${to}
@@ -150,18 +170,20 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
       count(*) filter (where l.type = 'grant' and l.ref_type = 'daily')::int as "dailyCount",
       coalesce(sum(l.delta) filter (where l.type = 'grant' and l.ref_type = 'daily'), 0)::bigint::text as "dailyCredits",
       coalesce(sum(l.delta) filter (where l.type in ('grant', 'adjust') and l.delta > 0), 0)::bigint::text as granted
-    from credit_ledger l
+    from credit_ledger l ${siteFilter ? sql`join organization o on o.id = l.workspace_id` : sql``}
     where l.created_at >= ${from} and l.created_at < ${to}
-      and (l.type = 'consume' or (l.type in ('grant', 'adjust') and l.delta > 0)) and ${ledgerCounted(sql)}
+      and (l.type = 'consume' or (l.type in ('grant', 'adjust') and l.delta > 0))
+      and ${ledgerCounted(sql)} ${orgSite}
     group by 1`
   // hold 的 updated_at 是结算时间；无消息的媒体 hold 归入 unknown，P4 可扩展关联。
   const overage = await sql<{ day: string; model: string; amount: string }[]>`
     with ${ctes}
     select to_char(h.updated_at at time zone 'UTC', 'YYYY-MM-DD') as day,
       coalesce(m.model_key, 'unknown') as model, sum(h.overage_absorbed)::bigint::text as amount
-    from credit_hold h left join ai_message m on h.ref_type = 'ai_message' and m.id = h.ref_id
+    from credit_hold h ${siteFilter ? sql`join organization o on o.id = h.workspace_id` : sql``}
+      left join ai_message m on h.ref_type = 'ai_message' and m.id = h.ref_id
     where h.status = 'captured' and h.updated_at >= ${from} and h.updated_at < ${to}
-      and h.overage_absorbed > 0 and h.user_id not in (select id from x_users)
+      and h.overage_absorbed > 0 and h.user_id not in (select id from x_users) ${orgSite}
     group by 1, 2`
   const text = await sql<{ day: string; completed: number; failed: number; aborted: number }[]>`
     with ${ctes}
@@ -170,27 +192,31 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
       count(*) filter (where m.status = 'failed')::int as failed,
       count(*) filter (where m.status = 'aborted')::int as aborted
     from ai_message m join ai_conversation c on c.id = m.conversation_id
+      ${siteFilter ? sql`join organization o on o.id = c.workspace_id` : sql``}
     where m.role = 'assistant' and m.status in ('completed', 'failed', 'aborted')
-      and m.updated_at >= ${from} and m.updated_at < ${to} and c.user_id not in (select id from x_users)
+      and m.updated_at >= ${from} and m.updated_at < ${to}
+      and c.user_id not in (select id from x_users) ${orgSite}
     group by 1`
   type Amount = { day: string; currency: string; oneTime: boolean; amount: number }
   const revenue = await sql<Amount[]>`
     with ${ctes}
     select to_char(p.paid_at at time zone 'UTC', 'YYYY-MM-DD') as day, upper(p.currency) as currency,
       p.kind = 'one_time' as "oneTime", sum(p.amount)::float8 as amount
-    from payment p left join purchase pu on pu.id = p.purchase_id
-    where p.paid_at >= ${from} and p.paid_at < ${to} and not ${paymentExcluded(sql)}
+    from payment p ${siteFilter ? sql`join organization o on o.id = p.workspace_id` : sql``}
+      left join purchase pu on pu.id = p.purchase_id
+    where p.paid_at >= ${from} and p.paid_at < ${to} and not ${paymentExcluded(sql)} ${orgSite}
     group by 1, 2, 3`
   // 退款按明细时间扣。对账只更新了累计已退金额、明细还没入库的差额没有退款时间，记在付款
   // updated_at 那天；明细到达时付款随之更新、差额归零，近 METRICS_RECOMPUTE_DAYS 天整段重算时纠正。
-  // 差额的明细合计按这批付款一次聚合，不逐笔扫明细表。退款随原付款的付款人归属。
+  // 差额的明细合计按这批付款一次聚合，不逐笔扫明细表。退款随原付款的付款人及原付款站点归属。
   const refunds = await sql<Amount[]>`
     with ${ctes}, pending as (
       select p.id, p.updated_at, upper(p.currency) as currency, p.kind = 'one_time' as "oneTime",
         p.refunded_amount
-      from payment p left join purchase pu on pu.id = p.purchase_id
+      from payment p ${siteFilter ? sql`join organization o on o.id = p.workspace_id` : sql``}
+        left join purchase pu on pu.id = p.purchase_id
       where p.refunded_amount > 0 and p.updated_at >= ${from} and p.updated_at < ${to}
-        and not ${paymentExcluded(sql)}
+        and not ${paymentExcluded(sql)} ${orgSite}
     ), detailed as (
       select r.payment_id, sum(r.amount) as amount from payment_refund r
       where r.payment_id in (select id from pending) group by r.payment_id
@@ -198,8 +224,10 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
     select day, currency, "oneTime", sum(amount)::float8 as amount from (
       select to_char(r.created_at at time zone 'UTC', 'YYYY-MM-DD') as day, upper(r.currency) as currency,
         p.kind = 'one_time' as "oneTime", r.amount
-      from payment_refund r join payment p on p.id = r.payment_id left join purchase pu on pu.id = p.purchase_id
-      where r.created_at >= ${from} and r.created_at < ${to} and not ${paymentExcluded(sql)}
+      from payment_refund r join payment p on p.id = r.payment_id
+        ${siteFilter ? sql`join organization o on o.id = p.workspace_id` : sql``}
+        left join purchase pu on pu.id = p.purchase_id
+      where r.created_at >= ${from} and r.created_at < ${to} and not ${paymentExcluded(sql)} ${orgSite}
       union all
       select to_char(g.updated_at at time zone 'UTC', 'YYYY-MM-DD'), g.currency, g."oneTime", g.refunded_amount - coalesce(d.amount, 0)
       from pending g left join detailed d on d.payment_id = g.id
@@ -211,15 +239,17 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
     select to_char(coalesce(t.finished_at, t.updated_at) at time zone 'UTC', 'YYYY-MM-DD') as day,
       count(*) filter (where t.status = 'succeeded')::int as succeeded,
       count(*) filter (where t.status = 'failed')::int as failed
-    from ai_task t where t.status in ('succeeded', 'failed') and t.updated_at >= ${from}
+    from ai_task t ${siteFilter ? sql`join organization o on o.id = t.workspace_id` : sql``}
+    where t.status in ('succeeded', 'failed') and t.updated_at >= ${from}
       and coalesce(t.finished_at, t.updated_at) >= ${from} and coalesce(t.finished_at, t.updated_at) < ${to}
-      and t.user_id not in (select id from x_users)
+      and t.user_id not in (select id from x_users) ${orgSite}
     group by 1`
   const payers = await countPayingUsersByBucket(
     sql,
     dayBounds(fromDay).start,
     dayBounds(toDayExclusive).start,
     'day',
+    siteFilter,
   )
 
   const result = new Map<string, Flows>()
@@ -278,6 +308,10 @@ async function flowsByDay(sql: Sql, fromDay: string, toDayExclusive: string) {
  * https://www.postgresql.org/docs/17/explicit-locking.html （2026-12-09 核对）
  */
 const lockMetricsDaily = (sql: Sql) => sql`lock table metrics_daily in share row exclusive mode`
+const lockMetricsDailySite = (sql: Sql) =>
+  sql`lock table metrics_daily_site in share row exclusive mode`
+const lockMetricsTable = (sql: Sql, target?: SiteMetricsTarget) =>
+  target ? lockMetricsDailySite(sql) : lockMetricsDaily(sql)
 
 /**
  * 汇总一天并覆盖写；重复运行不会累计。订阅为运行时观察到的日末有效状态。整天在一个可重复读
@@ -398,12 +432,14 @@ async function summarizeIn(
   day: string,
   snapshot: boolean,
   known?: { flows: Flows; digest: string },
+  target?: SiteMetricsTarget,
 ) {
   const { end } = dayBounds(day)
+  const siteFilter = target?.filter
   // 跨空间汇总仅在 jobs 执行；所有日期均为 UTC。快照只排除代表所有者不计入的空间。
   const paid = snapshot
     ? await sql<{ currency: string; mrr: number; workspace_id: string }[]>`
-    with ${populationCtes(sql)}
+    with ${populationCtes(sql, siteFilter)}
     select upper(p.currency) as currency, s.workspace_id,
       sum(p.amount::numeric / case when p.interval='year' then 12 else 1 end)::float8 as mrr
     from subscription s join plan_price p on p.id=s.plan_price_id
@@ -413,15 +449,48 @@ async function summarizeIn(
       and s.current_period_start < ${end.toISOString()} and s.current_period_end >= ${end.toISOString()}
       and (o.deleted_at is null or o.deleted_at >= ${end.toISOString()})
       and s.workspace_id not in (select id from x_workspaces)
+      ${siteFilter ? sql`and ${siteCondition(sql, 'o.site', siteFilter)}` : sql``}
     group by upper(p.currency), s.workspace_id`
     : []
   const mrr: Record<string, number> = {}
   for (const row of paid) mrr[row.currency] = (mrr[row.currency] ?? 0) + row.mrr
   const flows =
-    known?.flows ?? (await flowsByDay(sql, day, addDays(day, 1))).get(day) ?? emptyFlows()
-  const digest = known?.digest ?? (await populationDigests(sql, day, day)).get(day) ?? null
+    known?.flows ??
+    (await flowsByDay(sql, day, addDays(day, 1), siteFilter)).get(day) ??
+    emptyFlows()
+  const digest =
+    known?.digest ?? (await populationDigests(sql, day, day, siteFilter)).get(day) ?? null
   const values = flowColumns(flows)
   const paidCount = new Set(paid.map((row) => row.workspace_id)).size
+  if (target) {
+    const [result] = await sql`
+      insert into metrics_daily_site (day,site,registrations,total_users,total_workspaces,paid_workspaces,snapshot_workspaces,snapshot_paid_workspaces,
+        mrr_by_currency,credits_consumed,daily_grant_count,daily_grant_credits,overage_absorbed,overage_by_model,
+        text_completed,text_failed,text_aborted,media_succeeded,media_failed,revenue_one_time,
+        revenue_subscription,refunds_one_time,refunds_subscription,paying_users,credits_granted,
+        metrics_version,population_digest,data_through,computed_at)
+      values (${day},${target.siteKey},${values.registrations},${values.total_users},${values.total_workspaces},
+        ${paidCount},${snapshot ? values.total_workspaces : 0},${paidCount},${JSON.stringify(mrr)}::text::jsonb,${String(values.credits_consumed)}::bigint,
+        ${values.daily_grant_count},${String(values.daily_grant_credits)}::bigint,${String(values.overage_absorbed)}::bigint,${exactJson(values.overage_by_model)}::text::jsonb,
+        ${values.text_completed},${values.text_failed},${values.text_aborted},
+        ${values.media_succeeded},${values.media_failed},${JSON.stringify(values.revenue_one_time)}::text::jsonb,
+        ${JSON.stringify(values.revenue_subscription)}::text::jsonb,${JSON.stringify(values.refunds_one_time)}::text::jsonb,
+        ${JSON.stringify(values.refunds_subscription)}::text::jsonb,${values.paying_users},${String(values.credits_granted)}::bigint,
+        ${METRICS_VERSION},${digest},${end.toISOString()},now())
+      on conflict (day, site) do update set ${
+        snapshot
+          ? sql`paid_workspaces=excluded.paid_workspaces,snapshot_workspaces=excluded.snapshot_workspaces,
+        snapshot_paid_workspaces=excluded.snapshot_paid_workspaces,mrr_by_currency=excluded.mrr_by_currency,`
+          : keepSnapshotWorkspaces(sql, 'metrics_daily_site')
+      }
+        ${sql.unsafe(recomputedSet('metrics_daily_site', 'excluded'))}${
+          snapshot
+            ? sql`,data_through=excluded.data_through,
+        computed_at=excluded.computed_at`
+            : sql``
+        } returning *`
+    return result
+  }
   const [result] = await sql`
     insert into metrics_daily (day,registrations,total_users,total_workspaces,paid_workspaces,snapshot_workspaces,snapshot_paid_workspaces,
       mrr_by_currency,credits_consumed,daily_grant_count,daily_grant_credits,overage_absorbed,overage_by_model,
@@ -452,17 +521,37 @@ async function summarizeIn(
 }
 
 /**
- * 区间 [from, to] 各 UTC 日的行状态；缺行只在第一个用户注册之后的天可补。行过期：版本旧，或
+ * 区间 [from, to] 各 UTC 日的行状态；缺行只在第一个用户（分站含首个空间）注册之后的天可补。行过期：版本旧，或
  * 名单摘要与现算的不同（含为空），即算这一行之后有账号被标记、取消或管理员身份变了（决策 3）。
  */
-async function rowsIn(sql: Sql, from: string, to: string, digests: Map<string, string>) {
-  const rows = await sql<
-    { day: string; version: number | null; digest: string | null; firstUser: string | null }[]
-  >`
-    select to_char(d, 'YYYY-MM-DD') as day, m.metrics_version as version, m.population_digest as digest,
-      (select to_char(min(created_at at time zone 'UTC'), 'YYYY-MM-DD') from "user") as "firstUser"
-    from generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)
-    left join metrics_daily m on m.day = g.d::date order by 1`
+async function rowsIn(
+  sql: Sql,
+  from: string,
+  to: string,
+  digests: Map<string, string>,
+  target?: SiteMetricsTarget,
+) {
+  const rows = target
+    ? await sql<
+        { day: string; version: number | null; digest: string | null; firstUser: string | null }[]
+      >`
+        select to_char(d, 'YYYY-MM-DD') as day, m.metrics_version as version, m.population_digest as digest,
+          least(
+            (select to_char(min(u.created_at at time zone 'UTC'), 'YYYY-MM-DD') from "user" u
+              where ${siteCondition(sql, 'u.site', target.filter)}),
+            (select to_char(min(o.created_at at time zone 'UTC'), 'YYYY-MM-DD') from organization o
+              where ${siteCondition(sql, 'o.site', target.filter)})
+          ) as "firstUser"
+        from generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)
+        left join metrics_daily_site m on m.day = g.d::date and m.site = ${target.siteKey}
+        order by 1`
+    : await sql<
+        { day: string; version: number | null; digest: string | null; firstUser: string | null }[]
+      >`
+        select to_char(d, 'YYYY-MM-DD') as day, m.metrics_version as version, m.population_digest as digest,
+          (select to_char(min(created_at at time zone 'UTC'), 'YYYY-MM-DD') from "user") as "firstUser"
+        from generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)
+        left join metrics_daily m on m.day = g.d::date order by 1`
   return rows.map((row) => ({
     day: row.day,
     missing: row.version === null,
@@ -470,7 +559,9 @@ async function rowsIn(sql: Sql, from: string, to: string, digests: Map<string, s
       row.version === null ||
       row.version < METRICS_VERSION ||
       row.digest !== (digests.get(row.day) ?? null),
-    eligible: row.version !== null || (row.firstUser !== null && row.day >= row.firstUser),
+    eligible:
+      row.version !== null ||
+      (!target?.existingOnly && row.firstUser !== null && row.day >= row.firstUser),
   }))
 }
 
@@ -488,31 +579,53 @@ async function writeFlows(
   rows: DayRow[],
   flows: Map<string, Flows>,
   digests: Map<string, string>,
+  target?: SiteMetricsTarget,
 ) {
   const existing = rows.filter((row) => !row.missing)
   const missing = rows.filter((row) => row.missing)
-  if (existing.length)
-    await sql`
+  if (existing.length) {
+    const payload = exactJson(
+      existing.map(({ day }) => ({
+        day,
+        ...flowColumns(flows.get(day) ?? emptyFlows()),
+        population_digest: digests.get(day) ?? null,
+      })),
+    )
+    if (target) {
+      await sql`
+        update metrics_daily_site m set ${keepSnapshotWorkspaces(sql, 'm')}
+          ${sql.unsafe(recomputedSet('m', 'v'))}
+        from jsonb_to_recordset(${payload}::text::jsonb) as v(day date, registrations int, total_users int, total_workspaces int,
+          credits_consumed bigint, daily_grant_count int, daily_grant_credits bigint, overage_absorbed bigint,
+          overage_by_model jsonb, text_completed int, text_failed int, text_aborted int,
+          media_succeeded int, media_failed int, revenue_one_time jsonb,
+          revenue_subscription jsonb, refunds_one_time jsonb, refunds_subscription jsonb,
+          paying_users int, credits_granted bigint, population_digest text)
+        where m.day = v.day and m.site = ${target.siteKey}`
+    } else {
+      await sql`
         update metrics_daily m set ${keepSnapshotWorkspaces(sql, 'm')}
           ${sql.unsafe(recomputedSet('m', 'v'))}
-        from jsonb_to_recordset(${exactJson(
-          existing.map(({ day }) => ({
-            day,
-            ...flowColumns(flows.get(day) ?? emptyFlows()),
-            population_digest: digests.get(day) ?? null,
-          })),
-        )}::text::jsonb) as v(day date, registrations int, total_users int, total_workspaces int,
+        from jsonb_to_recordset(${payload}::text::jsonb) as v(day date, registrations int, total_users int, total_workspaces int,
           credits_consumed bigint, daily_grant_count int, daily_grant_credits bigint, overage_absorbed bigint,
           overage_by_model jsonb, text_completed int, text_failed int, text_aborted int,
           media_succeeded int, media_failed int, revenue_one_time jsonb,
           revenue_subscription jsonb, refunds_one_time jsonb, refunds_subscription jsonb,
           paying_users int, credits_granted bigint, population_digest text)
         where m.day = v.day`
+    }
+  }
   for (const row of missing)
-    await summarizeIn(sql, row.day, false, {
-      flows: flows.get(row.day) ?? emptyFlows(),
-      digest: digests.get(row.day) ?? '',
-    })
+    await summarizeIn(
+      sql,
+      row.day,
+      false,
+      {
+        flows: flows.get(row.day) ?? emptyFlows(),
+        digest: digests.get(row.day) ?? '',
+      },
+      target,
+    )
 }
 
 /**
@@ -520,21 +633,39 @@ async function writeFlows(
  * 补第一个用户注册之后的缺行。`snapshotDay` 按正常汇总写全部列，与其余各天共用同一快照；
  * 事务开头锁表，重叠的轮次串行。返回写入的天数。
  */
-async function recomputeFlows(db: Database, fromDay: string, toDay: string, snapshotDay?: string) {
+async function recomputeFlows(
+  db: Database,
+  fromDay: string,
+  toDay: string,
+  snapshotDay?: string,
+  target?: SiteMetricsTarget,
+) {
   return db.$client.begin('isolation level repeatable read', async (sql) => {
-    await lockMetricsDaily(sql)
-    const digests = await populationDigests(sql, fromDay, toDay)
-    const rows = (await rowsIn(sql, fromDay, toDay, digests)).filter(
-      (row) => row.eligible && row.day !== snapshotDay,
+    await lockMetricsTable(sql, target)
+    const digests = await populationDigests(sql, fromDay, toDay, target?.filter)
+    const allRows = await rowsIn(sql, fromDay, toDay, digests, target)
+    const snapshotRow = snapshotDay ? allRows.find((row) => row.day === snapshotDay) : undefined
+    const writeSnapshot =
+      Boolean(snapshotDay) &&
+      (!target?.existingOnly || (snapshotRow ? !snapshotRow.missing : false))
+    const rows = allRows.filter(
+      (row) => row.eligible && (!writeSnapshot || row.day !== snapshotDay),
     )
-    const flows = await flowsByDay(sql, fromDay, addDays(toDay, 1))
-    if (snapshotDay)
-      await summarizeIn(sql, snapshotDay, true, {
-        flows: flows.get(snapshotDay) ?? emptyFlows(),
-        digest: digests.get(snapshotDay) ?? '',
-      })
-    await writeFlows(sql, rows, flows, digests)
-    return rows.length + (snapshotDay ? 1 : 0)
+    if (!writeSnapshot && rows.length === 0) return 0
+    const flows = await flowsByDay(sql, fromDay, addDays(toDay, 1), target?.filter)
+    if (writeSnapshot && snapshotDay)
+      await summarizeIn(
+        sql,
+        snapshotDay,
+        true,
+        {
+          flows: flows.get(snapshotDay) ?? emptyFlows(),
+          digest: digests.get(snapshotDay) ?? '',
+        },
+        target,
+      )
+    await writeFlows(sql, rows, flows, digests, target)
+    return rows.length + (writeSnapshot ? 1 : 0)
   })
 }
 
@@ -543,9 +674,9 @@ async function recomputeFlows(db: Database, fromDay: string, toDay: string, snap
  * MRR、付费空间快照），此前各天只写可重算列，重复跑结果相同。迟到的付款、退款与对账差额
  * 都在这段内纠正，无需记录待重算日期。返回写入的天数。
  */
-export async function recomputeRecentFlows(db: Database, day: string) {
+export async function recomputeRecentFlows(db: Database, day: string, target?: SiteMetricsTarget) {
   dayBounds(day)
-  return recomputeFlows(db, addDays(day, 1 - METRICS_RECOMPUTE_DAYS), day, day)
+  return recomputeFlows(db, addDays(day, 1 - METRICS_RECOMPUTE_DAYS), day, day, target)
 }
 
 /**
@@ -553,7 +684,12 @@ export async function recomputeRecentFlows(db: Database, day: string) {
  * METRICS_BACKFILL_CAP 天（决策 2）。缺行只补第一个用户注册之后的天，新站不会凭空多出空白历史。
  * 整轮先过时间防护：数据库时钟与应用时钟相差过大时本轮不补。返回本轮补算的天数。
  */
-export async function backfillDailyMetrics(db: Database, day: string, appNow = new Date()) {
+export async function backfillDailyMetrics(
+  db: Database,
+  day: string,
+  appNow = new Date(),
+  target?: SiteMetricsTarget,
+) {
   const verdict = checkBulkJobTime({ appNow, dbNow: (await probeBulkJob(db)).dbNow })
   if (!verdict.ok) {
     log.warn('cron.metrics-daily.backfill_skipped', { reason: verdict.reason })
@@ -565,10 +701,10 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
   const { picked, left } = await db.$client.begin(
     'isolation level repeatable read',
     async (sql) => {
-      await lockMetricsDaily(sql)
+      await lockMetricsTable(sql, target)
       const from = addDays(day, 1 - METRICS_WINDOW_DAYS)
-      const digests = await populationDigests(sql, from, day)
-      const stale = (await rowsIn(sql, from, day, digests)).filter(
+      const digests = await populationDigests(sql, from, day, target?.filter)
+      const stale = (await rowsIn(sql, from, day, digests, target)).filter(
         (row) => row.eligible && row.stale,
       )
       const picked = stale.slice(0, METRICS_BACKFILL_CAP)
@@ -576,7 +712,13 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
       const first = picked[0]?.day
       const last = picked.at(-1)?.day
       if (!first || !last) return { picked, left }
-      await writeFlows(sql, picked, await flowsByDay(sql, first, addDays(last, 1)), digests)
+      await writeFlows(
+        sql,
+        picked,
+        await flowsByDay(sql, first, addDays(last, 1), target?.filter),
+        digests,
+        target,
+      )
       return { picked, left }
     },
   )
@@ -596,18 +738,71 @@ export async function backfillDailyMetrics(db: Database, day: string, appNow = n
  * 保留历史值，名单不符时核实标记为空、概况按缺值处理。
  * 内容清理后重算可能变少，是写进口径说明的已知限制。付款人数来自不删的付款记录，每晚整段刷新。
  */
-export async function refreshCohortFunnel(db: Database, day: string) {
+export async function refreshCohortFunnel(db: Database, day: string, target?: SiteMetricsTarget) {
   const { end } = dayBounds(day)
   const windowStart = dayBounds(addDays(day, 1 - METRICS_FUNNEL_DAYS)).start
   const to = end.toISOString()
+  const siteFilter = target?.filter
   await db.$client.begin('isolation level repeatable read', async (sql) => {
-    await lockMetricsDaily(sql)
-    const digests = await populationDigests(sql, windowStart.toISOString().slice(0, 10), day)
+    await lockMetricsTable(sql, target)
+    const digests = await populationDigests(
+      sql,
+      windowStart.toISOString().slice(0, 10),
+      day,
+      siteFilter,
+    )
+    const uCond = siteFilter ? sql`and ${siteCondition(sql, 'u.site', siteFilter)}` : sql``
+    const oCond = siteFilter ? sql`and ${siteCondition(sql, 'o.site', siteFilter)}` : sql``
+    const taskJoin = siteFilter ? sql`join organization o on o.id = t.workspace_id` : sql``
+    const turnJoin = siteFilter ? sql`join organization o on o.id = a.workspace_id` : sql``
+    const convJoin = siteFilter ? sql`join organization o on o.id = v.workspace_id` : sql``
+    const digestsJson = JSON.stringify(
+      [...digests].map(([date, digest]) => ({ day: date, digest })),
+    )
+    const recomputeFrom = addDays(day, 1 - METRICS_RECOMPUTE_DAYS)
+    const windowFrom = addDays(day, 1 - METRICS_WINDOW_DAYS)
+    if (target) {
+      await sql`
+        with ${populationCtes(sql, siteFilter)}, digests as (
+          select * from jsonb_to_recordset(${digestsJson}::text::jsonb) as d(day date, digest text)
+        ), cohort as (
+          select u.id, (u.created_at at time zone 'UTC')::date as day from "user" u
+          where u.created_at >= ${windowStart.toISOString()} and u.created_at < ${to}
+            and u.id not in (select id from x_users) ${uCond}
+        ), payers as (
+          select distinct x.payer from (${netPayers(sql, siteFilter)} and p.paid_at < ${to}) x
+        ), counts as (
+          select c.day, count(*)::int as size,
+            count(*) filter (where
+              exists (select 1 from ai_task t ${taskJoin} where t.user_id = c.id and t.status = 'succeeded'
+                and coalesce(t.finished_at, t.updated_at) < ${to} ${oCond})
+              or exists (select 1 from ai_agent_turn a ${turnJoin} where a.user_id = c.id and a.status = 'completed'
+                and a.updated_at < ${to} ${oCond})
+              or exists (select 1 from ai_conversation v join ai_message m on m.conversation_id = v.id ${convJoin}
+                where v.user_id = c.id and m.role = 'assistant' and m.status = 'completed'
+                  and m.updated_at < ${to} ${oCond}))::int as activated,
+            count(*) filter (where c.id in (select payer from payers))::int as paid
+          from cohort c group by c.day
+        )
+        update metrics_daily_site m
+        set cohort_activated = case when m.day >= ${recomputeFrom}::date
+            or (m.day >= ${windowFrom}::date
+              and m.funnel_digest is distinct from d.digest || ':' || ${sql.unsafe(funnelCheckText('m'))})
+            then coalesce(c.activated, 0) else m.cohort_activated end,
+          cohort_paid = coalesce(c.paid, 0), funnel_through = ${to},
+          funnel_digest = case when m.population_digest = d.digest and m.registrations = coalesce(c.size, 0)
+            then d.digest end
+        from digests d left join counts c on c.day = d.day
+        where m.day = d.day and m.site = ${target.siteKey}`
+      await sql`
+        update metrics_daily_site m set funnel_digest = m.funnel_digest || ':' || ${sql.unsafe(funnelCheckText('m'))}
+        where m.site = ${target.siteKey} and m.funnel_digest is not null and m.funnel_through = ${to}
+          and m.day >= ${windowStart.toISOString().slice(0, 10)}::date and m.day <= ${day}::date`
+      return
+    }
     await sql`
       with ${populationCtes(sql)}, digests as (
-        select * from jsonb_to_recordset(${JSON.stringify(
-          [...digests].map(([date, digest]) => ({ day: date, digest })),
-        )}::text::jsonb) as d(day date, digest text)
+        select * from jsonb_to_recordset(${digestsJson}::text::jsonb) as d(day date, digest text)
       ), cohort as (
         select u.id, (u.created_at at time zone 'UTC')::date as day from "user" u
         where u.created_at >= ${windowStart.toISOString()} and u.created_at < ${to}
@@ -628,8 +823,8 @@ export async function refreshCohortFunnel(db: Database, day: string) {
         from cohort c group by c.day
       )
       update metrics_daily m
-      set cohort_activated = case when m.day >= ${addDays(day, 1 - METRICS_RECOMPUTE_DAYS)}::date
-          or (m.day >= ${addDays(day, 1 - METRICS_WINDOW_DAYS)}::date
+      set cohort_activated = case when m.day >= ${recomputeFrom}::date
+          or (m.day >= ${windowFrom}::date
             and m.funnel_digest is distinct from d.digest || ':' || ${sql.unsafe(funnelCheckText('m'))})
           then coalesce(c.activated, 0) else m.cohort_activated end,
         cohort_paid = coalesce(c.paid, 0), funnel_through = ${to},
@@ -651,18 +846,105 @@ export async function refreshCohortFunnel(db: Database, day: string) {
  * 每一格对应已过完的活动周，数据到时就定了：名单与注册人数都没变时不改写人数，内容清理不会抹掉；
  * 名单变了才按现有数据重算并覆盖，已清理的内容补不回来（已知限制）。
  */
-export async function refreshCohortRetention(db: Database, day: string) {
+export async function refreshCohortRetention(
+  db: Database,
+  day: string,
+  target?: SiteMetricsTarget,
+) {
   const { end } = dayBounds(day)
   const to = end.toISOString()
+  const siteFilter = target?.filter
   await db.$client.begin('isolation level repeatable read', async (sql) => {
     // 日期与时间比较按 UTC，避免会话时区把周边界挪动
     await sql`set local time zone 'UTC'`
-    const digests = await populationDigests(sql, addDays(day, -7 * METRICS_COHORT_WEEKS), day)
+    const digests = await populationDigests(
+      sql,
+      addDays(day, -7 * METRICS_COHORT_WEEKS),
+      day,
+      siteFilter,
+    )
+    const digestsJson = JSON.stringify(
+      [...digests].map(([date, digest]) => ({ day: date, digest })),
+    )
+    const uCond = siteFilter ? sql`and ${siteCondition(sql, 'u.site', siteFilter)}` : sql``
+    const oCond = siteFilter ? sql`and ${siteCondition(sql, 'o.site', siteFilter)}` : sql``
+    const taskJoin = siteFilter ? sql`join organization o on o.id = t.workspace_id` : sql``
+    const turnJoin = siteFilter ? sql`join organization o on o.id = a.workspace_id` : sql``
+    const convJoin = siteFilter ? sql`join organization o on o.id = v.workspace_id` : sql``
+    const ledgerJoin = siteFilter ? sql`join organization o on o.id = l.workspace_id` : sql``
+    if (target) {
+      if (target.existingOnly) {
+        await sql`
+          with digests as (
+            select * from jsonb_to_recordset(${digestsJson}::text::jsonb) as d(day date, digest text)
+          ), weeks as (
+            select generate_series(date_trunc('week', ${day}::date) - ${METRICS_COHORT_WEEKS - 1} * interval '7 day',
+              date_trunc('week', ${day}::date), interval '7 day')::date as week
+          ), cells as (
+            select w.week, k.offset_ as week_offset
+            from weeks w cross join generate_series(1, 4) as k(offset_)
+            where (w.week + 7 * (k.offset_ + 1))::timestamptz <= ${to}::timestamptz
+          )
+          update metrics_cohort_weekly_site m
+          set cohort_size = 0, retained = 0, population_digest = d.digest, data_through = ${to}, computed_at = now()
+          from cells left join digests d on d.day = cells.week + 6
+          where m.site = ${target.siteKey} and m.cohort_week = cells.week and m.week_offset = cells.week_offset`
+        return
+      }
+      await sql`
+        with digests as (
+          select * from jsonb_to_recordset(${digestsJson}::text::jsonb) as d(day date, digest text)
+        ), weeks as (
+          select generate_series(date_trunc('week', ${day}::date) - ${METRICS_COHORT_WEEKS - 1} * interval '7 day',
+            date_trunc('week', ${day}::date), interval '7 day')::date as week
+        ), cells as (
+          select w.week, k.offset_ as week_offset
+          from weeks w cross join generate_series(1, 4) as k(offset_)
+          where (w.week + 7 * (k.offset_ + 1))::timestamptz <= ${to}::timestamptz
+        ), ${populationCtes(sql, siteFilter)}, cohort as (
+          select u.id, date_trunc('week', u.created_at)::date as week from "user" u
+          where u.created_at >= (select min(week) from weeks)::timestamptz
+            and u.created_at < ((select max(week) from weeks) + 7)::timestamptz
+            and u.id not in (select id from x_users) ${uCond}
+        ), bounds as (
+          select ((select min(week) from weeks) + 7)::timestamptz as lo, ${to}::timestamptz as hi
+        ), activity as (
+          select t.user_id, date_trunc('week', t.created_at)::date as week from ai_task t ${taskJoin}, bounds b
+            where t.created_at >= b.lo and t.created_at < b.hi ${oCond}
+          union
+          select a.user_id, date_trunc('week', a.created_at)::date from ai_agent_turn a ${turnJoin}, bounds b
+            where a.created_at >= b.lo and a.created_at < b.hi ${oCond}
+          union
+          select v.user_id, date_trunc('week', m.created_at)::date
+            from ai_message m join ai_conversation v on v.id = m.conversation_id ${convJoin}, bounds b
+            where m.role = 'user' and m.created_at >= b.lo and m.created_at < b.hi ${oCond}
+          union
+          select l.user_id, date_trunc('week', l.created_at)::date from credit_ledger l ${ledgerJoin}, bounds b
+            where l.type = 'consume' and l.user_id is not null and l.created_at >= b.lo and l.created_at < b.hi ${oCond}
+        ), sizes as (
+          select week, count(*)::int as size from cohort group by week
+        ), retained as (
+          select c.week, ((a.week - c.week) / 7)::int as week_offset, count(distinct c.id)::int as retained
+          from cohort c join activity a on a.user_id = c.id
+          where a.week > c.week and a.week <= c.week + 28
+          group by 1, 2
+        )
+        insert into metrics_cohort_weekly_site as m
+          (cohort_week, week_offset, site, cohort_size, retained, population_digest, data_through, computed_at)
+        select cells.week, cells.week_offset, ${target.siteKey}, coalesce(s.size, 0), coalesce(r.retained, 0), d.digest, ${to}, now()
+        from cells left join sizes s on s.week = cells.week
+          left join digests d on d.day = cells.week + 6
+          left join retained r on r.week = cells.week and r.week_offset = cells.week_offset
+        on conflict (cohort_week, week_offset, site) do update set cohort_size = excluded.cohort_size,
+          retained = case when m.population_digest = excluded.population_digest and m.cohort_size = excluded.cohort_size
+            then m.retained else excluded.retained end,
+          population_digest = excluded.population_digest, data_through = excluded.data_through,
+          computed_at = excluded.computed_at`
+      return
+    }
     await sql`
       with digests as (
-        select * from jsonb_to_recordset(${JSON.stringify(
-          [...digests].map(([date, digest]) => ({ day: date, digest })),
-        )}::text::jsonb) as d(day date, digest text)
+        select * from jsonb_to_recordset(${digestsJson}::text::jsonb) as d(day date, digest text)
       ), weeks as (
         select generate_series(date_trunc('week', ${day}::date) - ${METRICS_COHORT_WEEKS - 1} * interval '7 day',
           date_trunc('week', ${day}::date), interval '7 day')::date as week
@@ -713,24 +995,97 @@ export async function refreshCohortRetention(db: Database, day: string) {
   })
 }
 
-/**
- * 一轮每日汇总：前一日 → 近 35 天重算可重算列 → 近 90 天里其余过期的天全部补算 → 刷新漏斗 → 重算留存；均为覆盖写，
- * 重跑结果相同。前面某步失败时漏斗与留存照常算，最后再抛出第一个错误。
- */
-export async function runMetricsDailyRound(db: Database, day: string, appNow = new Date()) {
+async function inspectUnassigned(db: Database, day: string, knownSites: readonly string[]) {
+  const { end } = dayBounds(day)
+  const to = end.toISOString()
+  const filter: SiteMetricScope = { kind: 'unassigned', knownSites }
+  const sql = db.$client
+  const [row] = await sql<{ hasData: boolean; hasDailyRows: boolean; hasCohortRows: boolean }[]>`
+    with ${populationCtes(sql, filter)}
+    select
+      (exists (
+        select 1 from "user" u
+        where u.created_at < ${to}
+          and ${siteCondition(sql, 'u.site', filter)}
+          and u.id not in (select id from x_users)
+      ) or exists (
+        select 1 from organization o
+        where o.created_at < ${to}
+          and ${siteCondition(sql, 'o.site', filter)}
+          and o.id not in (select id from x_workspaces)
+      )) as "hasData",
+      exists (select 1 from metrics_daily_site where site = ${UNASSIGNED_SITE} and day <= ${day}) as "hasDailyRows",
+      exists (select 1 from metrics_cohort_weekly_site where site = ${UNASSIGNED_SITE} and cohort_week <= ${day}) as "hasCohortRows"`
+  return {
+    hasData: row?.hasData ?? false,
+    hasDailyRows: row?.hasDailyRows ?? false,
+    hasCohortRows: row?.hasCohortRows ?? false,
+  }
+}
+
+async function runScopeRound(
+  db: Database,
+  day: string,
+  appNow: Date,
+  target?: SiteMetricsTarget,
+  runRetention = true,
+) {
   let failure: unknown
   let recomputed = 0
   let backfilled = 0
   try {
-    recomputed = await recomputeRecentFlows(db, day)
-    backfilled = await backfillDailyMetrics(db, day, appNow)
+    recomputed = await recomputeRecentFlows(db, day, target)
+    backfilled = await backfillDailyMetrics(db, day, appNow, target)
   } catch (error) {
     failure = error
   }
-  await refreshCohortFunnel(db, day)
-  await refreshCohortRetention(db, day)
+  await refreshCohortFunnel(db, day, target)
+  if (runRetention) await refreshCohortRetention(db, day, target)
+  return { recomputed, backfilled, failure }
+}
+
+/**
+ * 一轮每日汇总：前一日 → 近 35 天重算可重算列 → 近 90 天里其余过期的天全部补算 → 刷新漏斗 → 重算留存；均为覆盖写，
+ * 重跑结果相同。多站配置（`sites.length >= 2`）在同一轮中按站点更新 `metrics_daily_site` / `metrics_cohort_weekly_site`
+ * （有未归属计入行或历史未归属行时另维护 `__unassigned__`）；单站（`sites.length === 0`）完全跳过分站表。
+ * 前面某步失败时漏斗与留存照常算，最后再抛出第一个错误。
+ */
+export async function runMetricsDailyRound(
+  db: Database,
+  day: string,
+  appNow = new Date(),
+  options?: { readonly sites?: readonly string[] },
+) {
+  const deployment = await runScopeRound(db, day, appNow)
+  let failure: unknown = deployment.failure
+  const sites = options?.sites ?? configuredSiteIds(templateConfig)
+  if (sites.length >= 2) {
+    const targets: { target: SiteMetricsTarget; runRetention: boolean }[] = sites.map((siteId) => ({
+      target: { siteKey: siteId, filter: { kind: 'site', siteId } },
+      runRetention: true,
+    }))
+    const unassigned = await inspectUnassigned(db, day, sites)
+    if (unassigned.hasData || unassigned.hasDailyRows || unassigned.hasCohortRows) {
+      targets.push({
+        target: {
+          siteKey: UNASSIGNED_SITE,
+          filter: { kind: 'unassigned', knownSites: sites },
+          existingOnly: !unassigned.hasData,
+        },
+        runRetention: unassigned.hasData || unassigned.hasCohortRows,
+      })
+    }
+    for (const { target, runRetention } of targets) {
+      try {
+        const result = await runScopeRound(db, day, appNow, target, runRetention)
+        if (!failure && result.failure) failure = result.failure
+      } catch (error) {
+        if (!failure) failure = error
+      }
+    }
+  }
   if (failure) throw failure
-  return { recomputed, backfilled }
+  return { recomputed: deployment.recomputed, backfilled: deployment.backfilled }
 }
 
 export async function runMetricsDaily(context: { db: DatabaseAccess }, scheduledTime: number) {

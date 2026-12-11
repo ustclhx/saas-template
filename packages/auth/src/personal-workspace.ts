@@ -1,6 +1,8 @@
+import type { TemplateConfig } from '@saas/config'
 import type { Database, Organization } from '@saas/db'
 import { AppError, newId } from '@saas/shared'
 import type { BetterAuthOptions } from 'better-auth'
+import { resolveRequestSite } from './site.ts'
 
 /**
  * 个人空间（design.md 决策 4、5，specs/workspace-tenancy「注册即创建个人空间」）。
@@ -50,22 +52,26 @@ export async function findPersonalWorkspace(
 export async function ensurePersonalWorkspace(
   db: Database,
   user: { readonly id: string },
+  options?: { readonly site?: string | null },
 ): Promise<Organization> {
   return db.$client.begin(async (sql) => {
     await sql`select pg_advisory_xact_lock(hashtextextended(${`owner:${user.id}`}, 0))`
-    const [available] = await sql`select id from "user" where id=${user.id}
+    const [available] = await sql<
+      { id: string; site: string | null }[]
+    >`select id, site from "user" where id=${user.id}
       and not (coalesce(banned,false) and (ban_expires is null or ban_expires>now()))`
     if (!available) throw new AppError('USER_BANNED', 'Account unavailable', { status: 403 })
     const read = async () => {
-      const [workspace] = await sql<Organization[]>`select id,name,slug,logo,metadata,
+      const [workspace] = await sql<Organization[]>`select id,name,slug,logo,metadata,site,
         created_at as "createdAt",updated_at as "updatedAt",is_personal as "isPersonal",deleted_at as "deletedAt"
         from organization where id=${user.id} and is_personal=true`
       return workspace
     }
+    const workspaceSite = available.site?.trim() || options?.site?.trim() || null
     let workspace = await read()
     for (let attempt = 0; !workspace && attempt < SLUG_ATTEMPTS; attempt++) {
-      await sql`insert into organization (id,name,slug,is_personal)
-        values (${user.id},${PERSONAL_WORKSPACE_NAME},${personalSlug()},true) on conflict do nothing`
+      await sql`insert into organization (id,name,slug,is_personal,site)
+        values (${user.id},${PERSONAL_WORKSPACE_NAME},${personalSlug()},true,${workspaceSite}) on conflict do nothing`
       workspace = await read()
     }
     if (!workspace) throw new Error('Unable to create personal workspace')
@@ -85,13 +91,16 @@ export async function ensurePersonalWorkspace(
  * 这只改数据库行，Cookie 缓存与 KV 中的副本仍为空，直到会话刷新；活跃空间为空时
  * `/app` 同样回退到个人空间，结果一致。之后登录创建的会话由 `session.create.before` 直接带上。
  */
-export function personalWorkspaceHooks(db: Database) {
+export function personalWorkspaceHooks(db: Database, config?: Pick<TemplateConfig, 'sites'>) {
   return {
     user: {
       create: {
-        after: async (user) => {
+        after: async (user, context) => {
           try {
-            const workspace = await ensurePersonalWorkspace(db, user)
+            const site = config
+              ? resolveRequestSite(config, context?.request, context?.headers)
+              : null
+            const workspace = await ensurePersonalWorkspace(db, user, { site })
             // 本包不直接依赖 drizzle-orm（见 test/helpers.ts），条件更新用参数化的原始 SQL
             await db.$client`
               update session set active_organization_id = ${workspace.id}

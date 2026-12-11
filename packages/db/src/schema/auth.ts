@@ -40,6 +40,8 @@ export const user = pgTable('user', {
   timezone: text('timezone'),
   // 测试账号：只影响后台统计（packages/db/src/metrics.ts），用户不能设置也读不到（auth.ts 声明为不可写、不返回）
   testAccount: boolean('test_account').notNull().default(false),
+  // 多站部署时的归属站点（template.config.ts 的 sites 键）；单站保持 null
+  site: text('site'),
   ...timestamps,
 })
 

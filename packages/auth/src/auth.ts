@@ -1,5 +1,5 @@
 import { apiKey } from '@better-auth/api-key'
-import { isTestAccountEmail, type TemplateConfig } from '@saas/config'
+import { isMultiSite, isTestAccountEmail, type TemplateConfig } from '@saas/config'
 import type { Database } from '@saas/db'
 import * as schema from '@saas/db/schema'
 import type { KeyValueStore, RateLimiter } from '@saas/platform'
@@ -31,6 +31,7 @@ import { personalWorkspaceHooks } from './personal-workspace.ts'
 import { authProtection, TWO_FACTOR_SIGN_IN_PATHS } from './protection.ts'
 import { sessionStorageOptions } from './session.ts'
 import { signOutGuard } from './sign-out-guard.ts'
+import { resolveRequestSite } from './site.ts'
 import { type ResolveMaxSeats, teamWorkspaces } from './team-workspaces.ts'
 import { dropTrustDeviceCookie, twoFactorGuard } from './two-factor-guard.ts'
 import { verificationReservation } from './verification-reservation.ts'
@@ -79,7 +80,7 @@ export interface CreateAuthDeps {
 export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
   const { config, sendEmail } = deps
   const vars = parseAuthEnv(env, config)
-  const workspaceHooks = personalWorkspaceHooks(db)
+  const workspaceHooks = personalWorkspaceHooks(db, config)
   const bootstrapAdmin = adminBootstrap(db, vars.BOOTSTRAP_ADMIN_EMAILS)
   // 发验证邮件在人机验证前已核对过 ACCOUNT_USER_HEADER 的同一 HTTP 请求，accountUserGuard 不重复查库
   const verifiedAccountRequests = new WeakSet<Request>()
@@ -127,17 +128,25 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       user: {
         create: {
           before: async (
-            user: { email: string },
+            user: { email: string; site?: string | null },
             context: { headers?: Headers | undefined; request?: Request | undefined } | null,
           ) => {
-            await deps.beforeUserCreate?.(user, context?.request?.headers ?? context?.headers)
+            const headers = context?.request?.headers ?? context?.headers
+            await deps.beforeUserCreate?.(user, headers)
+            const updates: Record<string, unknown> = {}
             // 测试邮箱域名的账号与建用户同一条写入标为测试账号：注册事件发送时据此不发，第一次就不计入
             // （exclude-test-accounts-from-metrics 决策 6）；后台代建账号同样经过这里
             if (isTestAccountEmail(user.email, config.admin.testEmailDomains))
-              return { data: { ...user, testAccount: true } }
+              updates.testAccount = true
+            // 多站模式下按请求 Host 自动写入 user.site；调用方/插件已写入非空 site 时保留原值不覆盖
+            if (isMultiSite(config) && !(typeof user.site === 'string' && user.site.trim())) {
+              const site = resolveRequestSite(config, context?.request, context?.headers)
+              if (site) updates.site = site
+            }
+            if (Object.keys(updates).length > 0) return { data: { ...user, ...updates } }
           },
           after: async (user, context) => {
-            await workspaceHooks.user.create.after(user)
+            await workspaceHooks.user.create.after(user, context)
             await bootstrapAdmin(user.id, 'user.create')
             // 后台代建账号带的是管理员的 Cookie，不能当作被创建用户的首触来源。
             if (deps.onUserSignedUp && !context?.path?.startsWith('/admin/')) {
@@ -191,6 +200,12 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
           type: 'boolean',
           required: false,
           defaultValue: false,
+          input: false,
+          returned: false,
+        },
+        site: {
+          type: 'string',
+          required: false,
           input: false,
           returned: false,
         },
@@ -274,6 +289,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
           organization: {
             additionalFields: {
               isPersonal: { type: 'boolean', required: true, defaultValue: false, input: false },
+              site: { type: 'string', required: false, input: false },
               deletedAt: { type: 'date', required: false, input: false },
             },
           },

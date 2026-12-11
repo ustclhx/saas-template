@@ -1,4 +1,4 @@
-import type { TemplateConfig } from '@saas/config'
+import { isMultiSite, type TemplateConfig } from '@saas/config'
 import {
   type CreditPageInput,
   getCreditBalance,
@@ -20,12 +20,22 @@ import { AppError } from '@saas/shared'
 import { and, desc, eq, ilike, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { templateConfig } from '../../server/template-config.ts'
 import { ADMIN_PAGE_SIZE, adminListSearch } from './list.ts'
+import { optionalAdminSite } from './sites.ts'
 
 export async function listAdminWorkspaces(
   db: Database,
-  input: { offset?: number; limit?: number; q?: string | undefined; status?: string | undefined },
+  input: {
+    offset?: number
+    limit?: number
+    q?: string | undefined
+    status?: string | undefined
+    site?: string | undefined
+  },
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
 ) {
   const { offset, q, status } = adminListSearch(['q', 'status'])(input)
+  const site = optionalAdminSite(input.site, config)
+  const multiSite = isMultiSite(config)
   const limit = input.limit ?? ADMIN_PAGE_SIZE
   const rows = await db
     .select({
@@ -34,6 +44,7 @@ export async function listAdminWorkspaces(
       slug: organization.slug,
       isPersonal: organization.isPersonal,
       deletedAt: organization.deletedAt,
+      site: organization.site,
     })
     .from(organization)
     .where(
@@ -50,12 +61,19 @@ export async function listAdminWorkspaces(
           : status === 'active'
             ? isNull(organization.deletedAt)
             : undefined,
+        site !== undefined ? eq(organization.site, site) : undefined,
       ),
     )
     .orderBy(desc(organization.createdAt), desc(organization.id))
     .offset(offset)
     .limit(limit + 1)
-  return { rows: rows.slice(0, limit), hasMore: rows.length > limit }
+  return {
+    rows: rows.slice(0, limit).map(({ site: rowSite, ...row }) => ({
+      ...row,
+      ...(multiSite && { site: rowSite }),
+    })),
+    hasMore: rows.length > limit,
+  }
 }
 
 export async function getAdminWorkspaceCreditLedger(

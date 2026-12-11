@@ -246,6 +246,13 @@
       "when": 1796979704030,
       "tag": "0034_bound_daily_billing_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797017891057,
+      "tag": "0035_split_multisite_stats",
+      "breakpoints": true
     }
   ]
 }

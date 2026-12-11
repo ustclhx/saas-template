@@ -2,15 +2,20 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import { plausibleSite } from './analytics.ts'
 import { getMediaProviders } from './media.ts'
 import {
+  configuredSiteIds,
   defaultBannedAnchors,
   defineTemplateConfig,
+  isMultiSite,
   isTestAccountEmail,
   type PaymentProvider,
   type PricingMode,
   resolveSeoLinking,
+  resolveSiteByHost,
   type SeoLinkingInput,
+  siteDisplayName,
   type TemplateConfig,
   templateConfigDefaults,
+  UNASSIGNED_SITE,
 } from './template.ts'
 
 const app = { name: 'MyApp', url: 'https://example.com', supportEmail: 'support@example.com' }
@@ -686,5 +691,137 @@ describe('plausibleSite', () => {
     expect(plausibleSite('plausible', { ...env, PLAUSIBLE_DOMAIN: ' ' })).toBeNull()
     expect(plausibleSite('plausible', { ...env, PLAUSIBLE_HOST: 'not a url' })).toBeNull()
     expect(plausibleSite('plausible', { ...env, PLAUSIBLE_HOST: 'ftp://x.example' })).toBeNull()
+  })
+})
+
+describe('sites 多站配置', () => {
+  const twoSites = {
+    alpha: {
+      hosts: ['Alpha.Example.com', 'www.alpha.example.com'],
+      name: 'Alpha Site',
+      names: { en: 'Alpha', zh: '阿尔法' },
+    },
+    beta: {
+      hosts: ['beta.example.com'],
+      name: 'Beta Site',
+    },
+  } as const
+
+  it('省略或传空对象时为单站，工具函数行为一致', () => {
+    const omitted = defineTemplateConfig({ app })
+    const empty = defineTemplateConfig({ app, sites: {} })
+    expect(omitted.sites).toEqual({})
+    expect(empty.sites).toEqual({})
+    expect(isMultiSite(omitted)).toBe(false)
+    expect(configuredSiteIds(omitted)).toEqual([])
+    expect(resolveSiteByHost(omitted, 'alpha.example.com')).toBeNull()
+    expect(siteDisplayName(omitted, 'alpha')).toBe('alpha')
+  })
+
+  it('支持 2 站与 3 站声明，规范化主机名为小写并按 Host/语言解析', () => {
+    const config = defineTemplateConfig({ app, sites: twoSites })
+    expect(isMultiSite(config)).toBe(true)
+    expect(configuredSiteIds(config)).toEqual(['alpha', 'beta'])
+    expect(config.sites.alpha?.hosts).toEqual(['alpha.example.com', 'www.alpha.example.com'])
+    expect(resolveSiteByHost(config, 'ALPHA.EXAMPLE.COM:443')).toBe('alpha')
+    expect(resolveSiteByHost(config, 'www.beta.example.com.')).toBe('beta')
+    expect(resolveSiteByHost(config, 'unknown.example.com')).toBeNull()
+    expect(resolveSiteByHost(config, '')).toBeNull()
+    expect(resolveSiteByHost(config, null)).toBeNull()
+    expect(siteDisplayName(config, 'alpha', 'zh-CN')).toBe('阿尔法')
+    expect(siteDisplayName(config, 'alpha', 'en-US')).toBe('Alpha')
+    expect(siteDisplayName(config, 'alpha', 'ja')).toBe('Alpha Site')
+    expect(siteDisplayName(config, 'beta', 'zh')).toBe('Beta Site')
+    expect(siteDisplayName(config, 'missing')).toBe('missing')
+
+    const three = defineTemplateConfig({
+      app,
+      sites: { ...twoSites, gamma: { hosts: ['gamma.example.com'], name: 'Gamma' } },
+    })
+    expect(configuredSiteIds(three)).toEqual(['alpha', 'beta', 'gamma'])
+    expect(resolveSiteByHost(three, 'gamma.example.com')).toBe('gamma')
+  })
+
+  it('拒绝单条声明、非法或保留站点键、非法或重复主机名以及空名称', () => {
+    expect(() =>
+      defineTemplateConfig({ app, sites: { alpha: { hosts: ['alpha.example.com'], name: 'A' } } }),
+    ).toThrow(/at least 2 sites/)
+    for (const badId of ['all', UNASSIGNED_SITE, 'Alpha', '-alpha', 'a_b', 'a'.repeat(33)]) {
+      expect(
+        () =>
+          defineTemplateConfig({
+            app,
+            sites: {
+              [badId]: { hosts: ['a.example.com'], name: 'A' },
+              beta: { hosts: ['b.example.com'], name: 'B' },
+            },
+          }),
+        badId,
+      ).toThrow(/not a valid site id/)
+    }
+    for (const badHost of [
+      '',
+      'localhost',
+      'https://a.example.com',
+      'a.example.com:443',
+      'a.example.com/path',
+    ]) {
+      expect(
+        () =>
+          defineTemplateConfig({
+            app,
+            sites: {
+              alpha: { hosts: [badHost], name: 'A' },
+              beta: { hosts: ['b.example.com'], name: 'B' },
+            },
+          }),
+        badHost,
+      ).toThrow(/bare host/)
+    }
+    expect(() =>
+      defineTemplateConfig({
+        app,
+        sites: {
+          alpha: { hosts: [], name: 'A' },
+          beta: { hosts: ['b.example.com'], name: 'B' },
+        },
+      }),
+    ).toThrow(/non-empty/)
+    expect(() =>
+      defineTemplateConfig({
+        app,
+        sites: {
+          alpha: { hosts: ['dup.example.com'], name: 'A' },
+          beta: { hosts: ['DUP.example.com'], name: 'B' },
+        },
+      }),
+    ).toThrow(/more than once/)
+    expect(() =>
+      defineTemplateConfig({
+        app,
+        sites: {
+          alpha: { hosts: ['same.example.com'], name: 'A' },
+          beta: { hosts: ['www.same.example.com'], name: 'B' },
+        },
+      }),
+    ).toThrow(/conflicts/)
+    expect(() =>
+      defineTemplateConfig({
+        app,
+        sites: {
+          alpha: { hosts: ['a.example.com'], name: '   ' },
+          beta: { hosts: ['b.example.com'], name: 'B' },
+        },
+      }),
+    ).toThrow(/name must not be empty/)
+    expect(() =>
+      defineTemplateConfig({
+        app,
+        sites: {
+          alpha: { hosts: ['a.example.com'], name: 'A', names: { zh: '  ' } },
+          beta: { hosts: ['b.example.com'], name: 'B' },
+        },
+      }),
+    ).toThrow(/names\.zh must not be empty/)
   })
 })

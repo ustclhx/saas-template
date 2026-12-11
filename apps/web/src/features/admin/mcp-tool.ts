@@ -1,3 +1,4 @@
+import type { TemplateConfig } from '@saas/config'
 import type { KeyValueStore, RequestMetadata } from '@saas/platform'
 import type { z } from 'zod'
 import type { AdminActionContext, AdminActionScope } from './action.ts'
@@ -13,6 +14,8 @@ export interface AdminToolContext extends AdminActionContext {
   readonly workersAiAvailable: boolean
   readonly aiFaultInjectionEnabled: boolean
   readonly appUrl: string
+  /** 可选覆盖模板配置（测试多站场景注入，生产缺省走根 template.config.ts） */
+  readonly templateConfig?: Pick<TemplateConfig, 'sites'> | undefined
 }
 
 export interface ToolExecutionEnv {

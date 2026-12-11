@@ -33,6 +33,7 @@ export default {
       order: 40,
       to: '/admin/confirmations',
       search: { offset: 0 },
+      scope: 'deployment',
       count: countPendingConfirmations,
     },
   ],

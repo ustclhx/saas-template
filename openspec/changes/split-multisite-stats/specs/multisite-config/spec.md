@@ -1,0 +1,16 @@
+## ADDED Requirements
+
+### Requirement: 多站配置声明与校验
+`template.config.ts` SHALL 支持可选顶层字段 `sites`（默认 `{}`，表示单站部署）。当声明非空 `sites` 时，MUST 至少声明 2 个站点，站点键 MUST 匹配 `/^[a-z0-9][a-z0-9-]{0,31}$/` 且不得为 `'all'` 或 `'__unassigned__'`；每个站点的 `hosts` MUST 非空、全为规范小写裸主机名且全局不重复（跨站规范化后也不冲突），`name` 与可选 `names` 的每项值去空白后 MUST 非空。`@saas/config` SHALL 导出 `UNASSIGNED_SITE`、`isMultiSite`、`configuredSiteIds`、`resolveSiteByHost` 与 `siteDisplayName`。
+
+#### Scenario: 单站默认配置
+- **WHEN** `defineTemplateConfig` 省略 `sites` 或传入 `{}`
+- **THEN** `isMultiSite(config)` 返回 `false`，`configuredSiteIds(config)` 返回 `[]`，`resolveSiteByHost` 返回 `null`
+
+#### Scenario: 非法多站配置被拒绝
+- **WHEN** `sites` 只声明 1 个站点、使用保留键 `'all'`/`'__unassigned__'`、包含非法或重复主机名，或 `name` 为空白
+- **THEN** `defineTemplateConfig` 抛出 `RangeError`
+
+#### Scenario: 多站注册与空间创建自动记录 site
+- **WHEN** `isMultiSite(config)` 为 `true`，用户经已登记站点 Host 注册账号并创建个人或团队空间
+- **THEN** `user.site` 与 `organization.site` 自动写入解析出的站点 ID（保留调用方已写入的非空值，忽略客户端请求体伪造）；单站模式下两列保持 `null`

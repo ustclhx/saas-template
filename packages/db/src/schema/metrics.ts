@@ -1,6 +1,7 @@
 import {
   bigint,
   date,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -95,3 +96,70 @@ export const metricsCohortWeekly = pgTable(
   (t) => [primaryKey({ columns: [t.cohortWeek, t.weekOffset] })],
 )
 export type MetricsCohortWeekly = typeof metricsCohortWeekly.$inferSelect
+
+/**
+ * 同部署多站的分站 UTC 日级指标：结构与 `metrics_daily` 一致，主键为 `(day, site)`。
+ * 单站项目不写此表；多站项目按已配置站点 ID 分别汇总，存在未归属历史数据时另写 `__unassigned__`。
+ */
+export const metricsDailySite = pgTable(
+  'metrics_daily_site',
+  {
+    day: date('day').notNull(),
+    site: text('site').notNull(),
+    registrations: integer('registrations').notNull(),
+    totalUsers: integer('total_users').notNull(),
+    totalWorkspaces: integer('total_workspaces').notNull(),
+    paidWorkspaces: integer('paid_workspaces').notNull(),
+    snapshotWorkspaces: integer('snapshot_workspaces'),
+    snapshotPaidWorkspaces: integer('snapshot_paid_workspaces'),
+    mrrByCurrency: jsonb('mrr_by_currency').$type<MetricsMoney>().notNull(),
+    creditsConsumed: bigint('credits_consumed', { mode: 'number' }).notNull(),
+    dailyGrantCount: integer('daily_grant_count').notNull().default(0),
+    dailyGrantCredits: bigint('daily_grant_credits', { mode: 'number' }).notNull().default(0),
+    overageAbsorbed: bigint('overage_absorbed', { mode: 'number' }).notNull(),
+    overageByModel: jsonb('overage_by_model').$type<Record<string, number>>().notNull(),
+    textCompleted: integer('text_completed').notNull(),
+    textFailed: integer('text_failed').notNull(),
+    textAborted: integer('text_aborted').notNull(),
+    mediaSucceeded: integer('media_succeeded'),
+    mediaFailed: integer('media_failed'),
+    revenueOneTime: jsonb('revenue_one_time').$type<MetricsMoney>().notNull().default({}),
+    revenueSubscription: jsonb('revenue_subscription').$type<MetricsMoney>().notNull().default({}),
+    refundsOneTime: jsonb('refunds_one_time').$type<MetricsMoney>().notNull().default({}),
+    refundsSubscription: jsonb('refunds_subscription').$type<MetricsMoney>().notNull().default({}),
+    payingUsers: integer('paying_users').notNull().default(0),
+    creditsGranted: bigint('credits_granted', { mode: 'number' }).notNull().default(0),
+    cohortActivated: integer('cohort_activated').notNull().default(0),
+    cohortPaid: integer('cohort_paid').notNull().default(0),
+    funnelThrough: timestamp('funnel_through', { withTimezone: true }),
+    funnelDigest: text('funnel_digest'),
+    metricsVersion: smallint('metrics_version').notNull().default(1),
+    populationDigest: text('population_digest'),
+    dataThrough: timestamp('data_through', { withTimezone: true }).notNull(),
+    computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.site] }),
+    index('metrics_daily_site_site_day_idx').on(t.site, t.day),
+  ],
+)
+export type MetricsDailySite = typeof metricsDailySite.$inferSelect
+
+/**
+ * 同部署多站的分站按周留存：结构与 `metrics_cohort_weekly` 一致，主键为 `(cohort_week, week_offset, site)`。
+ */
+export const metricsCohortWeeklySite = pgTable(
+  'metrics_cohort_weekly_site',
+  {
+    cohortWeek: date('cohort_week').notNull(),
+    weekOffset: smallint('week_offset').notNull(),
+    site: text('site').notNull(),
+    cohortSize: integer('cohort_size').notNull(),
+    retained: integer('retained').notNull(),
+    populationDigest: text('population_digest'),
+    dataThrough: timestamp('data_through', { withTimezone: true }).notNull(),
+    computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.cohortWeek, t.weekOffset, t.site] })],
+)
+export type MetricsCohortWeeklySite = typeof metricsCohortWeeklySite.$inferSelect

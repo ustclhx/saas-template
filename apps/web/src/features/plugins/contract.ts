@@ -73,6 +73,9 @@ export interface AdminSectionDecl {
   order: number
 }
 
+/** 后台概况「待处理」项的归属范围：按站点拆分（默认）或全署共用（如待本人确认） */
+export type AdminPendingScope = 'site' | 'deployment'
+
 /**
  * 后台概况「待处理」一项（admin-charts-console 决策 6）：打开概况或调用 MCP `ops.pending` 时现取数量。
  * `count` 只在服务端调用，实现须用 createServerOnlyFn 包裹并按需 import()，不进客户端包。
@@ -86,9 +89,11 @@ export interface AdminPendingDecl {
   order: number
   to: AdminNavEntry['to']
   search?: Record<string, unknown>
+  /** 待处理项归属范围：默认 `'site'`（按站点统计）；`'deployment'` 表示全署共用、不随站点重复计数 */
+  scope?: AdminPendingScope
   /** 功能在当前配置下不可用时返回 false，该项不出现 */
   visible?: () => boolean
-  count: (db: Database) => Promise<number>
+  count: (db: Database, site?: string) => Promise<number>
 }
 
 /** web 入口（两目标共用，含客户端）：导航、对话消息部件渲染器与附加站点地图 */

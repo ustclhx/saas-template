@@ -30,7 +30,9 @@ export {
   paymentExcluded,
   populationCtes,
   populationDigests,
+  type SiteMetricScope,
   SQL_TRIM_CHARS,
+  siteCondition,
   workspaceOwner,
 } from './metrics.ts'
 export { notificationLink, writeNotification } from './notifications.ts'
