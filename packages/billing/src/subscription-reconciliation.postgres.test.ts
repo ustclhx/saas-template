@@ -92,6 +92,7 @@ afterAll(() => Promise.all([db.$client.end(), migrator.$client.end()]))
 type Behaviour = (call: { signal?: AbortSignal }) => Promise<void> | void
 interface Remote {
   status: SubscriptionSnapshot['status']
+  period?: { start: Date; end: Date }
   read?: Behaviour
   cancel?: Behaviour
 }
@@ -114,8 +115,8 @@ const provider = (name: 'paypal' | 'stripe') =>
         providerPriceId: prices[name],
         status: entry.status,
         remoteStatus: raw,
-        currentPeriodStart: null,
-        currentPeriodEnd: null,
+        currentPeriodStart: entry.period?.start ?? null,
+        currentPeriodEnd: entry.period?.end ?? null,
         cancelAtPeriodEnd: false,
         canceledAt: entry.status === 'canceled' ? new Date() : null,
         trialEnd: null,
@@ -349,18 +350,56 @@ describe('due cancellations are never sent twice', () => {
     const sub = await dueSubscription(40 * DAY, { remote: { cancel: fail('fetch failed') } })
     await run()
     calls()
-    // 用户恢复订阅并进入新账期，之后再次设为到期取消，新账期也已到期
+    // 认领之后平台又收了款、进入新账期，新账期也已到期
     await db
       .update(subscription)
-      .set({ reconcileCancelRequestedAt: new Date(Date.now() - 39 * DAY) })
-      .where(eq(subscription.id, sub))
-    await db
-      .update(subscription)
-      .set({ currentPeriodEnd: new Date(Date.now() - HOUR) })
+      .set({
+        reconcileCancelRequestedAt: new Date(Date.now() - 39 * DAY),
+        currentPeriodStart: new Date(Date.now() - 31 * DAY),
+        currentPeriodEnd: new Date(Date.now() - HOUR),
+      })
       .where(eq(subscription.id, sub))
     remote.set(sub, { status: 'paused' })
     expect(await run()).toMatchObject({ processed: 1, failures: [] })
     expect(calls().cancels).toEqual([sub])
+  })
+
+  it.each([
+    ['earlier', -2 * DAY],
+    ['later but already over', -HOUR],
+    ['later, into the future', 5 * DAY],
+  ])('does not resend when a sync moves the period end %s without a new period', async (_, end) => {
+    const sub = await dueSubscription(DAY, { remote: { cancel: fail('fetch failed') } })
+    await run()
+    expect(calls().cancels).toEqual([sub])
+    await nextDay(sub)
+    const alert = {
+      kind: 'cancel_unconfirmed',
+      subscriptions: [{ subscriptionId: sub, workspaceId: workspaces[0] }],
+    }
+    // 平台快照带来改动后的结束时间，付款时间没变
+    const start = (await stored(sub)).currentPeriodStart as Date
+    remote.set(sub, { status: 'paused', period: { start, end: new Date(Date.now() + end) } })
+    // 同步只会改晚；改早的来源（人工修数据等）直接写库
+    if (end < -DAY)
+      await db
+        .update(subscription)
+        .set({ currentPeriodEnd: new Date(Date.now() + end) })
+        .where(eq(subscription.id, sub))
+    for (let day = 0; day < 2; day++) {
+      notices.length = 0
+      expect((await run()).failures).toHaveLength(1)
+      expect(calls()).toEqual({ reads: [sub], cancels: [] })
+      expect(notices).toEqual([alert])
+    }
+    // 改到将来的那个时间也过了，仍然不重发
+    await db
+      .update(subscription)
+      .set({ currentPeriodEnd: new Date(Date.now() - 1000) })
+      .where(eq(subscription.id, sub))
+    delete (remote.get(sub) as Remote).period
+    await run()
+    expect(calls().cancels).toEqual([])
   })
 
   it('does not cancel when the user resumes between the read and the cancellation', async () => {
@@ -499,9 +538,13 @@ describe('order and time budget', () => {
     const ended = { cancelAtPeriodEnd: true, status: 'canceled', end: past } as const
     await subscribe({ ...ended, raw: { status: 'CANCELLED' } })
     await subscribe({ ...ended, provider: 'stripe', raw: { status: 'canceled' } })
-    const unsynced = await subscribe({ ...ended, remote: { status: 'canceled' } })
+    // 本地已终止、最近一次平台快照不是终止的，仍然要读，直到同步成终止
+    const unsynced = await subscribe({ ...ended, raw: { status: 'SUSPENDED' } })
+    const stripe = await subscribe({ ...ended, provider: 'stripe', raw: { status: 'active' } })
+    remote.set(unsynced, { status: 'canceled' })
+    remote.set(stripe, { status: 'canceled' })
     await run()
-    expect(calls()).toEqual({ reads: [unsynced], cancels: [] })
+    expect(calls()).toEqual({ reads: [unsynced, stripe], cancels: [] })
     await run()
     expect(calls().reads).toEqual([])
   })

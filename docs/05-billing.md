@@ -36,7 +36,7 @@ export interface PaymentProvider {
 
   /** 返回该次投递的平台事件 ID（去重键）及拆分出的内部事件；一次投递可拆出多个内部事件 */
   verifyWebhook(req: Request, rawBody: string): Promise<{ providerEventId: string; events: NormalizedEvent[] }>
-  cancelSubscription(subId: string, opts: { atPeriodEnd: boolean }): Promise<void>
+  cancelSubscription(subId: string, opts: { atPeriodEnd: boolean; signal?: AbortSignal }): Promise<void>
   resumeSubscription?(subId: string): Promise<void>
   changePlan?(subId: string, newPrice: PlanPrice): Promise<void>
   getPortalUrl?(customerId: string, returnUrl: string): Promise<string>
@@ -240,7 +240,38 @@ Creem / Paddle / Polar 各实现一个 Provider，`capabilities.merchantOfRecord
 
 **乱序处理**：订阅状态更新以 `occurredAt` / 平台对象的最新状态为准；收到较旧事件时不覆盖较新状态。必要时通过 API 拉取最新对象（`reconcile`）。
 
-**对账 Cron（每日）**：拉取有效订阅在平台侧的最新状态，修复遗漏的 Webhook。
+### 每日对账
+
+每天 UTC 04:00 依次清理旧退款申请的联系邮箱、核对积分、同步订阅。只报告问题，不自动改账。
+
+**积分**：在一个只读快照里一次查完全部空间，比较流水合计与余额。有差异的空间加锁复核一次，仍有差异才告警；每轮最多复核 50 个，超出的直接按差异告警。
+
+**订阅**：从支付平台读最新状态，修复遗漏的通知。整段最多 8 分钟、单次调用最多 20 秒，到点中止底层请求，没处理完的第二天从停下的位置接着做。顺序是：
+
+1. 该取消的 PayPal 到期订阅，最早到期的在前；上次读取超时的排在它们后面。
+2. 已经发过取消、还没确认的，只读核查。
+3. 其余订阅按编号轮流同步。本地和最近一次平台快照都已终止的不再读；只有一边终止的照读。
+
+**PayPal 到期取消只发一次**。发送前先写 `subscription.reconcile_cancel_requested_at`。有记录就不再发，直到平台又收款开始新账期，或用户重新取消；结束时间被同步改早改晚不影响：
+
+| 取消的结果 | 处理 |
+|---|---|
+| 成功 | 回读并同步本地 |
+| 明确没执行：没发出、取令牌失败，或返回 401、403、429 | 清掉记录，第二天重试 |
+| 其他：超时、断线、5xx、404、422、进程中断 | 不重发；第二天只读核查，仍没取消就告警，请人到 PayPal 后台核对并手动取消 |
+
+PayPal 的取消接口没有防重复的请求编号，所以不能靠平台去重。2026-12-11 核对：[取消订阅](https://developer.paypal.com/api/subscriptions/v1/subscriptions-cancel) · [防重复请求的适用范围](https://developer.paypal.com/reference/guidelines/idempotency/) · [状态码](https://developer.paypal.com/api/rest/responses/)
+
+**支付平台查不到的订阅**：只认平台明确的回答（Stripe 的 [`resource_missing`](https://docs.stripe.com/error-codes)；PayPal 的 404 且错误名为 `RESOURCE_NOT_FOUND`），权限错误、限流、5xx、超时都按普通失败处理。本地状态不变，首次查不到的时间写在 `subscription.remote_missing_at`，再次查到时清空。真实用户的每天告警；测试账号和管理员账号的合成一个数量，变化时才告警。某平台有 5 个以上真实用户的订阅查不到，且一半以上都查不到时，只发一条「可能是密钥或账户配错」。
+
+**没跑完一定告警**：每天的运行情况记在 `billing_daily_run`。抛错、到时限当场告警；被平台中断、没有触发由每小时的检查发现。查最近几天（只读）：
+
+```sql
+select day, status, jobs, started_at, finished_at, finished_at - started_at as took
+from billing_daily_run order by day desc limit 7
+```
+
+`status` 为 `completed` 表示全部跑完；`incomplete` 出错或到时限，`interrupted` 被中断，`missed` 没有触发，`unmonitored` 是首次部署前的日子。`jobs` 里的 `failed` 表示有个别条目失败，它们各自另有告警，不算没跑完。各种告警的含义与处理见[运营通知手册](runbooks/operations-notifications.md#每日计费告警)。
 
 ## 4. 积分
 
@@ -325,7 +356,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 - `release`：按 allocation 原路退回 `remaining`。
 - **退回到非 active 批次**：若被退回的批次已是 `expired` / `revoked`（或 `expires_at <= now()`），不改动其 `remaining`，而是在同一事务内立即写一条 `credit_ledger(type='expire' 或 'revoke', delta=-退回量, grant_id=该批次)` 抵消。
   - 原因：过期 / 收回任务只处理 `status='active'` 的批次，若把积分加回已失效批次的 `remaining`，就再也不会有对应的 expire 流水，`credit_ledger` 与批次余额会永久对不上。
-  - 对账不变式：`sum(credit_ledger.delta) = sum(active 批次 remaining) + sum(held 状态的 hold.amount) - sum(credit_debt.amount)`，由对账 Cron 每日校验并告警。
+  - 对账不变式：`sum(credit_ledger.delta) = sum(active 批次 remaining) + sum(held 状态的 hold.amount) - sum(credit_debt.amount)`，由[每日对账](#每日对账)校验并告警。
 
 **超时回收（Cron，每 10 分钟）**：按 `ref_type` 区分，不做一刀切的全额释放：
 
@@ -442,7 +473,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 - 后台：`/admin/billing` 列表与 failed 回调重放，`/admin/billing/refunds` 全额/部分审核、驳回与独立邮件重试。所有 server function 均重新验证平台 admin。审批或平台 API 响应不等于退款最终入账，只有匹配的已验证退款 ID 才完成申请和积分回收。
 - 并发订阅：事务回滚后持久化 `billing_compensation`，取消后到订阅并退款，租约/稳定幂等键允许重试。删除后的迟到订阅回调写入取消任务，保留真实付款凭据、禁止积分和权益恢复，并且不自动退款。
 - 删除：认证每次请求注入 billing 删除步骤；取消已知订阅在数据库事务外执行，剩余积分收回与账号/空间匿名化共享原事务。退款使用申请时保存的联系邮箱，删号后仍可审核和通知；驳回或已确认退款 30 天后清理，pending/approved 不清理。
-- Jobs：每小时过期和年付发放，每 10 分钟预扣回收框架、回调通知恢复、订阅补偿及退款邮件恢复，每日订阅/积分对账与联系邮箱清理。未注册的 AI 预扣处理器明确告警并保留预扣，P3/P4 注册相应处理器。
+- Jobs：每小时过期和年付发放，每 10 分钟预扣回收框架、回调通知恢复、订阅补偿及退款邮件恢复，每日依次做联系邮箱清理、积分对账与订阅对账，每小时检查前一次每日任务有没有跑完。未注册的 AI 预扣处理器明确告警并保留预扣，P3/P4 注册相应处理器。
 - 队列：web 为 EVENTS_QUEUE producer，jobs 消费 events（staging 为 events-staging），仅发送持久化回调 UUID，不传原始载荷或支付密钥。失败重试和 Cron 从库恢复不重新入账。
 
 `pnpm billing:seed` 只写当前数据库的示例套餐，未同步价格保持 inactive。示例金额与积分量并非最终商业定价；AI 模型价格仍由 P3 定义。`pnpm billing:sync` 要求显式 `BILLING_SYNC_MODE=test`、Stripe 测试凭据与 PayPal 沙箱凭据，仅在下一联通阶段执行。Web/Jobs 与同步脚本共用根目录 `.env.local` 的五项支付变量名，参照已提交的 `.env.example`；`seed` / `sync` 自动读取该文件，进程环境优先、未指定数据库时回退到 `.env.worktree`。本地 dev 入口生成 app `.dev.vars` 支付管理区块，线上仍使用 Cloudflare secrets。离线 Playwright 会清空五项支付绑定并启动独立服务，不使用真实支付凭据。密钥不进入模板配置、Git 或日志；完整配置与联通步骤见 [支付联通 runbook](./runbooks/p2-payment-integration.md)。

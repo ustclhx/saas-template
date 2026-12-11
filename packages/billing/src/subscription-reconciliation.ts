@@ -9,7 +9,7 @@ import {
 } from '@saas/db'
 import type { PaymentProviderId } from '@saas/db/schema'
 import { BULK_JOB_TIME_FLOOR, bulkJobOutcome, checkBulkJobTime } from '@saas/shared/bulk-job'
-import { and, asc, eq, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import { type CronOptions, type CronResult, recordFailure } from './cron-failure.ts'
 import { type CronScope, workspaceScope } from './cron-scope.ts'
 import { applyBillingEvent, type BillingProviders, prepareBillingEvents } from './events.ts'
@@ -133,6 +133,7 @@ export async function runSubscriptionReconciliation(
       provider: subscription.provider,
       status: subscription.status,
       cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+      currentPeriodStart: subscription.currentPeriodStart,
       currentPeriodEnd: subscription.currentPeriodEnd,
       reconcileCancelRequestedAt: subscription.reconcileCancelRequestedAt,
       remoteMissingAt: subscription.remoteMissingAt,
@@ -202,11 +203,20 @@ export async function runSubscriptionReconciliation(
     row.currentPeriodEnd !== null &&
     row.currentPeriodEnd.getTime() >= BULK_JOB_TIME_FLOOR.getTime() &&
     row.currentPeriodEnd <= dbNow
-  /** 认领只会发生在账期结束之后：不早于当期结束时间的才算当期认领，旧账期的自动失效 */
-  const claimed = (row: Pick<Row, 'currentPeriodEnd' | 'reconcileCancelRequestedAt'>) =>
+  /**
+   * 发过取消、且仍然有效。只有认领之后又开始了新账期才失效（用户重新取消时由 cancelSubscription 清空）。
+   * 不看结束时间：平台同步会把它改早或改晚而账期没变，按它比会把同一个取消再发一次。
+   */
+  const claimed = (
+    row: Pick<
+      Row,
+      'provider' | 'cancelAtPeriodEnd' | 'currentPeriodStart' | 'reconcileCancelRequestedAt'
+    >,
+  ) =>
+    row.provider === 'paypal' &&
+    row.cancelAtPeriodEnd &&
     row.reconcileCancelRequestedAt !== null &&
-    row.currentPeriodEnd !== null &&
-    row.reconcileCancelRequestedAt >= row.currentPeriodEnd
+    !(row.currentPeriodStart && row.currentPeriodStart > row.reconcileCancelRequestedAt)
 
   /** 先落库再发取消：提交成功的这一轮才能发。条件在库里再核对一次，两轮并发时只有一轮得到行 */
   const claimCancel = async (id: string) => {
@@ -224,7 +234,7 @@ export async function runSubscriptionReconciliation(
           lte(subscription.currentPeriodEnd, sql`now()`),
           or(
             isNull(subscription.reconcileCancelRequestedAt),
-            lt(subscription.reconcileCancelRequestedAt, subscription.currentPeriodEnd),
+            gt(subscription.currentPeriodStart, subscription.reconcileCancelRequestedAt),
           ),
         ),
       )
@@ -289,9 +299,9 @@ export async function runSubscriptionReconciliation(
     }
     let stillOpen = false
     // PayPal 终止后本地仍保留 cancelAtPeriodEnd=true；先读远端状态，已终止时不再取消
-    if (verdict.ok && due(current) && !terminal(snapshot)) {
+    if (verdict.ok && !terminal(snapshot) && (claimed(current) || due(current))) {
       if (claimed(current)) {
-        // 当期已经发过取消，平台可能收到了也可能没有：只读核查，绝不自动再发
+        // 已经发过取消，平台可能收到了也可能没有：只读核查，绝不自动再发
         const age = dbNow.getTime() - (current.reconcileCancelRequestedAt as Date).getTime()
         stillOpen = age >= CANCEL_CONFIRM_AFTER_MS
       } else if (cancels >= cap) {
@@ -379,14 +389,13 @@ export async function runSubscriptionReconciliation(
     savedAt = monotonic()
   }
 
-  // 第一段：到期取消相关。当期没认领的最早到期在前，上轮超时的在后，已认领待确认的最后只读核查
+  // 第一段：到期取消相关。没认领的最早到期在前，上轮超时的在后，已认领待确认的最后只读核查
   const deferred = new Set(state.deferred)
-  const dueRows = verdict.ok ? rows.filter(due) : []
-  const unclaimed = dueRows.filter((row) => !claimed(row))
+  const unclaimed = verdict.ok ? rows.filter((row) => due(row) && !claimed(row)) : []
   const first = [
     ...unclaimed.filter((row) => !deferred.has(row.id)),
     ...unclaimed.filter((row) => deferred.has(row.id)),
-    ...dueRows.filter(claimed),
+    ...(verdict.ok ? rows.filter(claimed) : []),
   ]
   // 第二段：其余的按编号从上次停下的位置往后，到末尾再从头绕回
   const inFirst = new Set(first.map((row) => row.id))

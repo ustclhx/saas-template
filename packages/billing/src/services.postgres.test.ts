@@ -787,10 +787,16 @@ describe('trusted billing services on PostgreSQL', () => {
   it('PayPal suspension preserves paid period and rejects resume before remote calls when another subscription renews', async () => {
     await seedSub('paypal')
     remote = { ...remote, providerPriceId: `P-${pp}`, status: 'paused', remoteStatus: 'SUSPENDED' }
+    await db
+      .update(subscription)
+      .set({ reconcileCancelRequestedAt: new Date() })
+      .where(eq(subscription.id, sid))
     await cancelSubscription(ctx, subInput())
     expect((await subs())[0]).toMatchObject({
       status: 'canceled',
       cancelAtPeriodEnd: true,
+      // 用户重新取消，以前每日对账的取消记录不再挡它
+      reconcileCancelRequestedAt: null,
       currentPeriodEnd: remote.currentPeriodEnd,
     })
     const old = sid

@@ -66,7 +66,12 @@ it('reduced half-hour trigger runs heartbeat and ten-minute maintenance exactly 
   await runJobsSchedule('*/30 * * * *', new Date(), context, { cronProfile: 'reduced' })
   expect(mocks.deletion).toHaveBeenCalledOnce()
   expect(mocks.heartbeat).toHaveBeenCalledOnce()
-  expect(mocks.billing).toHaveBeenCalledExactlyOnceWith('*/10 * * * *', context, undefined)
+  expect(mocks.billing).toHaveBeenCalledExactlyOnceWith(
+    '*/10 * * * *',
+    context,
+    undefined,
+    expect.any(Date),
+  )
   expect(mocks.cleanup).toHaveBeenCalledExactlyOnceWith(mocks.db, bucket)
   expect(mocks.workspace).not.toHaveBeenCalled()
   expect(mocks.metrics).not.toHaveBeenCalled()

@@ -50,7 +50,9 @@ const elapse = (grantId: string) =>
 beforeEach(async () => {
   userId = newId()
   workspaces = []
-  await db.insert(user).values({ id: userId, name: 'Credits', email: `${userId}@example.test` })
+  await db
+    .insert(user)
+    .values({ id: userId, name: 'Reconciliation fixture', email: `${userId}@example.test` })
 })
 afterEach(async () => {
   const holds = db

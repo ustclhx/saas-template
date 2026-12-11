@@ -9,6 +9,7 @@ import {
   normalizeOperationsEvent,
   parseOperationsMessage,
 } from '../src/notifications/operations.ts'
+import { operationsText } from '../src/notifications/operations-copy.ts'
 
 const settings = vi.hoisted(
   () =>
@@ -247,6 +248,49 @@ it('每日心跳同一天并发重投只发一次，次日照发', async () => {
     await otherConsumer.close()
   }
 })
+
+it.each([
+  ['billing.daily_incomplete', (day: string) => `${marker}-daily:${day}`],
+  ['reconciliation.failed', (day: string) => `${marker}:${day}:0`],
+  ['reconciliation.subscription_missing', (day: string) => `${marker}-missing:${day}`],
+  ['reconciliation.provider_mismatch', (day: string) => `${marker}-stripe:${day}`],
+  ['reconciliation.test_subscriptions_missing', (day: string) => `${marker}-test:0:${day}`],
+  ['reconciliation.cancel_unconfirmed', (day: string) => `${marker}-cancel:${day}`],
+] as const)(
+  '每日计费告警 %s 同一天只送达一条，次日照发；正文写明情况、影响和要做的事',
+  async (event, sourceId) => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(null, { status: 204 }))
+    const otherConsumer = createDb(env.HYPERDRIVE)
+    try {
+      const today = { event, sourceId: sourceId('2026-12-11'), count: 0 }
+      // 发送结果无法确认时也不再发第二次
+      fetch.mockRejectedValueOnce(new TypeError('connection lost'))
+      await deliverOperations(db, today).catch(() => {})
+      await deliverOperations(otherConsumer, today).catch(() => {})
+      expect(fetch).toHaveBeenCalledTimes(1)
+      const tomorrow = { ...today, sourceId: sourceId('2026-12-12') }
+      await Promise.all([
+        deliverOperations(db, tomorrow),
+        deliverOperations(otherConsumer, tomorrow),
+      ])
+      await deliverOperations(db, tomorrow)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      // 带空间的明细与不带空间的汇总各有一版正文
+      for (const workspaceId of [undefined, 'workspace']) {
+        const text = operationsText({ ...today, ...(workspaceId && { workspaceId }) })
+        const [, impact, action] = text.split('\n')
+        expect(impact?.length).toBeGreaterThan(40)
+        expect(action).toMatch(/^What to do: /)
+        if (!workspaceId) expect(text).not.toContain('Workspace ID below')
+      }
+    } finally {
+      fetch.mockRestore()
+      await otherConsumer.close()
+    }
+  },
+)
 
 it('每日心跳同一天并发重投时不同渠道各发一次', async () => {
   const event = {

@@ -156,11 +156,16 @@ mediaTest(
     const dispose = registerNodeJobsSchedules(registered, mediaContext, mediaConfig)
     await registered.runs.get('jobs-ten-minute-maintenance-v1')?.({ scheduledAt: new Date() })
     expect(mocks.hold.mock.calls.map(([type]) => type)).toEqual(['ai_task'])
-    expect(mocks.billing).toHaveBeenCalledWith('*/10 * * * *', mediaContext, {
-      billing: true,
-      credits: true,
-      text: false,
-    })
+    expect(mocks.billing).toHaveBeenCalledWith(
+      '*/10 * * * *',
+      mediaContext,
+      {
+        billing: true,
+        credits: true,
+        text: false,
+      },
+      expect.any(Date),
+    )
     expect(mocks.files).not.toHaveBeenCalled()
     dispose()
   },

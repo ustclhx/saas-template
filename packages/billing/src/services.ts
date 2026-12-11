@@ -331,6 +331,8 @@ export async function cancelSubscription(ctx: BillingServiceContext, input: Subs
         .set({
           status: 'canceled',
           cancelAtPeriodEnd: true,
+          // 这是一次新的取消：每日对账以前发过的取消不再挡它
+          reconcileCancelRequestedAt: null,
           canceledAt: new Date(),
           lastEventAt: new Date(),
         })
