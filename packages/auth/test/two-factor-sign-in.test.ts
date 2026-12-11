@@ -293,20 +293,21 @@ describe('上次使用登录方式与两步验证', () => {
     expect(lastLoginMethodCookie(missing)).toBeUndefined()
 
     // 验证码错误：不写入
-    const wrong = await s.post('/two-factor/verify-totp', { code: '000000' }, { cookie: pending })
-    expect(wrong.status).toBe(401)
+    const wrong = await s.post('/two-factor/verify-totp', { code: 'abcdef' }, { cookie: pending })
+    expect([wrong.status, await errorCode(wrong)]).toEqual([401, 'INVALID_CODE'])
     expect(lastLoginMethodCookie(wrong)).toBeUndefined()
 
-    // 附带已失效的旧会话 Cookie 且验证码错误（响应会清掉旧 session_token）：仍不写入
+    // 附带已失效的旧会话 Cookie：freshSessionGuard 在验证码校验之前直接返回 401 SESSION_REQUIRED，不写 Set-Cookie
     await s.db
       .$client`delete from session where user_id = (select id from "user" where email = ${a.email})`
     const stale = await s.post(
       '/two-factor/verify-totp',
-      { code: '000000' },
+      { code: await a.code() },
       { cookie: `${a.cookie}; ${pending}` },
     )
-    expect(stale.status).toBe(401)
+    expect([stale.status, await errorCode(stale)]).toEqual([401, 'SESSION_REQUIRED'])
     expect(lastLoginMethodCookie(stale)).toBeUndefined()
+    expect(stale.headers.getSetCookie().join()).not.toContain('session_token')
 
     // 验证码正确：写入 email，HttpOnly 为 false，Max-Age 与 sessionDays 一致，SameSite/Path 与会话一致
     const ok = await s.post(
