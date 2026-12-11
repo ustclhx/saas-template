@@ -44,7 +44,7 @@
   "admin_mcp_scopes": "权限",
   "admin_mcp_scope_read_title": "读取（必选）",
   "admin_mcp_scope_read_description": "设置、模型、用户、订单、积分流水、审计与指标，字段与后台页面一致",
-  "admin_mcp_scope_write_description": "可直接修改设置与 AI 模型、标记测试账号、审核作品。调整积分、审核退款、修改密钥设置与模型定价须你在后台确认后才执行。不能封禁或删除用户",
+  "admin_mcp_scope_write_description": "可直接修改设置与 AI 模型、标记测试账号、审核作品。修改密钥设置与模型定价、调整积分、审核退款需你在后台确认后才执行。不能封禁或删除用户。",
   "admin_mcp_term": "有效期",
   "admin_mcp_term_days": "{days} 天",
   "admin_mcp_term_hint": "到期日 {date}。最长 {max} 天，到期后需重新创建。",
