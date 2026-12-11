@@ -9,7 +9,7 @@
 - 邮箱验证码（`emailOTP` 插件，开关 `auth.emailOtp`）
 - 魔法链接（`magicLink` 插件，开关 `auth.magicLink`）；两者可同时开启
 - OAuth：Google、GitHub（可扩展其他 provider）
-- 可选：两步验证（`twoFactor`）、Passkey（后续）
+- 可选：两步验证（开关 `auth.twoFactor`，默认关，只作用于密码登录，见下文「两步验证」）、Passkey（后续）
 
 ### 插件
 | 插件 | 用途 |
@@ -19,7 +19,7 @@
 | `apiKey` | 公开 API 的密钥（`features.publicApi=true` 时启用） |
 | `emailOTP` | 邮箱验证码登录（`auth.emailOtp`） |
 | `magicLink` | 魔法链接登录（`auth.magicLink`） |
-| `twoFactor` | 可选 |
+| `twoFactor` | 两步验证：验证器验证码与备用码（`auth.twoFactor`） |
 
 ### 跨运行时适配要点
 - 每个请求创建 `auth` 实例（`createAuth(env, db, deps)`），env 仅含标量配置；`deps.cache`、`deps.rateLimiter`、`deps.clientIp` 由可信入口注入。内部用本请求的 Drizzle facade（Drizzle adapter，provider `pg`）；Node facade 借用进程池，CF 使用请求客户端。
@@ -41,7 +41,26 @@
   - 带页面账号标记（`x-saas-account-user`）的 Better Auth 请求：未登录或会话失效 401、封禁 403、账号不一致 409
   - 计费操作（结账、取消订阅、门户）、成员与角色管理、创建 API Key
   - `/admin` 下的所有请求
-- **实时校验的实现**（`packages/auth/src/fresh-session.ts`）：`requireFreshSession({ auth, db, headers })` 只从签名 Cookie 取会话 token（校验 HMAC 签名），会话与用户直接查库；会话不存在或已过期返回 401 `SESSION_REQUIRED`，用户被封禁（`banned` 且 `banExpires` 为空或未到）返回 403 `USER_BANNED`。业务代码（计费、`/admin`、成员管理的 server function 等）在 handler 开头调用它。Better Auth 自带的敏感接口（`/change-password`、`/change-email`、`/two-factor/*`、`/delete-user`、`/revoke-*`、`/admin/*`、`/api-key/create`、organization 的成员与邀请管理）由同文件中的插件在执行前做同样的校验——Better Auth 的 `sensitiveSessionMiddleware` 只绕过 Cookie 缓存，仍会读 KV。
+- **实时校验的实现**（`packages/auth/src/fresh-session.ts`）：`requireFreshSession({ auth, db, headers })` 只从签名 Cookie 取会话 token（校验 HMAC 签名），会话与用户直接查库；会话不存在或已过期返回 401 `SESSION_REQUIRED`，用户被封禁（`banned` 且 `banExpires` 为空或未到）返回 403 `USER_BANNED`。业务代码（计费、`/admin`、成员管理的 server function 等）在 handler 开头调用它。Better Auth 自带的敏感接口（`/change-password`、`/change-email`、`/two-factor/*`、`/delete-user`、`/revoke-*`、`/admin/*`、`/api-key/create`、organization 的成员与邀请管理）由同文件中的插件在执行前做同样的校验（登录第二步的两个接口例外，见下文「两步验证」）——Better Auth 的 `sensitiveSessionMiddleware` 只绕过 Cookie 缓存，仍会读 KV。
+
+### 两步验证（`auth.twoFactor`，默认关）
+
+开关打开后，用户在「个人资料与安全」页绑定验证器并保存备用码。之后**只有密码登录要求第二步**（Better Auth 1.7.7 源码 `dist/plugins/two-factor/index.mjs` 只匹配 `/sign-in/email`、`/sign-in/username`、`/sign-in/phone-number`，2026-12-11 核对；除第三方登录外由 `packages/auth/test/two-factor-sign-in.test.ts` 经真实接口验证）：
+
+| 方式 | 是否要求第二步 |
+|---|---|
+| 邮箱 + 密码 | 要求 |
+| 邮箱验证码、魔法链接 | 不要求，直接登录 |
+| 验证邮件里的链接（验证后自动登录） | 不要求，直接登录 |
+| Google / GitHub | 不要求，由提供方负责 |
+| 找回密码 | 只重设密码并吊销会话，不登录；之后用密码登录仍要求 |
+
+因此开了两步验证的账号，能进其邮箱的人仍可用邮箱验证码（模板默认开启）等方式直接登录。
+
+- **登录第二步**：密码通过后接口返回 200 与 `twoFactorRedirect`，**没有会话**，只有 10 分钟有效的第二步 Cookie。登录页在原位显示第二步（`features/auth/two-factor-sign-in.tsx`），提交 `/two-factor/verify-totp` 或 `/two-factor/verify-backup-code` 后才建立会话，去往的地址与普通登录相同。不提供「信任此设备」。
+- **登录成功只在一处判断**：所有登录、注册调用的返回都交给 `finishSignIn`（`features/auth/sign-in-outcome.ts`），确有会话才跳转，否则调用方必须处理第二步或未登录。由 `sign-in-outcome.test.ts` 检查。
+- **会话例外**：`/two-factor/*` 其余接口都要求已登录；上面两个接口（`TWO_FACTOR_SIGN_IN_PATHS`）允许不带会话，由 Better Auth 核对第二步 Cookie。带着已失效会话、被封禁或模拟登录的请求仍被拒绝。
+- **防刷**：两个接口未登录时与登录入口一样按 IP 限流并要求 Turnstile（动作名 `two-factor`）；请求不含邮箱，不扣邮箱额度。已登录（绑定验证器时）免 Turnstile。Better Auth 另有两层：一次登录最多错 5 次，之后要重新输入密码；同一账号累计错 10 次锁定 15 分钟。验证码与备用码不进日志。
 
 ### 密码哈希（2.4 实测，2026-10-04）
 
@@ -67,11 +86,11 @@
 - Cloudflare 文档规定 Workers 的 PBKDF2 最多 100,000 次迭代，本地 workerd 并不限制（实测 100,001 次被接受），因此迭代次数取 100,000，不随本地结果调高。100,000 次低于 OWASP 对 PBKDF2-SHA256 的建议（600,000），是 Workers 平台上限下的折中；迭代次数随哈希保存，平台放宽后可调高，已有哈希不受影响。
 - staging 实测（2026-10-04，Wrangler tail 的单次样本，非 p95）：成功注册 `cpuTime` 为 85 / 54 ms、墙钟为 6966 / 5347 ms；成功密码登录为 40 ms / 2682 ms，错误密码登录为 60 ms / 390 ms。已使用 PBKDF2；注册 CPU 仍高于本地测量，样本不足以作为稳定基准。远程浏览器验收将等待预算设为 30 秒，避免沿用本地 5 秒断言时截断尚未完成的跨地域请求；业务断言不变。
 - Cookie：`SameSite=Lax`、`Secure`；使用自定义域名，web 与 API 同源，避免跨站 Cookie 问题。
-- **防刷**（`packages/auth/src/protection.ts`）：注册（`/sign-up/email`）、登录（`/sign-in/email`、`/sign-in/email-otp`、`/sign-in/magic-link`）、发送验证码（`/email-otp/send-verification-otp`）、找回密码（`/request-password-reset`、`/forget-password/email-otp`、`/email-otp/request-password-reset`）以及发送验证邮件（`/send-verification-email`）在接口执行前依次检查：
+- **防刷**（`packages/auth/src/protection.ts`）：注册（`/sign-up/email`）、登录（`/sign-in/email`、`/sign-in/email-otp`、`/sign-in/magic-link`）、登录第二步（`/two-factor/verify-totp`、`/two-factor/verify-backup-code`）、发送验证码（`/email-otp/send-verification-otp`）、找回密码（`/request-password-reset`、`/forget-password/email-otp`、`/email-otp/request-password-reset`）以及发送验证邮件（`/send-verification-email`）在接口执行前依次检查：
   1. 平台 `rateLimiter.limit('auth', key)` 按可信入口注入的客户端 IP 限流（CF 入口取 `cf-connecting-ip`，Node 入口按 TCP peer / trusted CIDR 解析，不读取客户端伪造的 CF/XFF 头）；
-  2. Turnstile（`auth.turnstile=true` 时）：请求头 `x-turnstile-token`，服务端经 `requireTurnstile`（`@saas/auth`）调用 siteverify（带 `remoteip`），等待上限 8 s（`TURNSTILE_SITEVERIFY_TIMEOUT_MS`，同一 signal 覆盖读取响应体）。只有 siteverify 返回 2xx、`success === true` 且返回的 `action` 等于该入口的动作名时才放行，其余一律拒绝（fail closed）；已登录用户调用 `/send-verification-email` 时免检。失败分两类，响应体只有 `code` 与 `message`，不带 Cloudflare 的 error-codes：
+  2. Turnstile（`auth.turnstile=true` 时）：请求头 `x-turnstile-token`，服务端经 `requireTurnstile`（`@saas/auth`）调用 siteverify（带 `remoteip`），等待上限 8 s（`TURNSTILE_SITEVERIFY_TIMEOUT_MS`，同一 signal 覆盖读取响应体）。只有 siteverify 返回 2xx、`success === true` 且返回的 `action` 等于该入口的动作名时才放行，其余一律拒绝（fail closed）；已登录用户调用 `/send-verification-email` 与两个登录第二步接口时免检。失败分两类，响应体只有 `code` 与 `message`，不带 Cloudflare 的 error-codes：
      - 令牌被拒 → 403 `TURNSTILE_FAILED`：令牌缺失、为空或超过 2048 字符（不调用 siteverify），`success: false` 且错误码为 `invalid-input-response`、`timeout-or-duplicate`、`bad-request` 等（含未知错误码），以及动作名不符或缺失。不新增日志。
-     - 动作名：每个入口固定一个，前端 `useTurnstile(siteKey, action)` 渲染小组件时传入（必填），服务端 `requireTurnstile` 的 `expectedAction` 传同一个值，取值见 `packages/auth/src/turnstile-actions.ts`。认证接口按路径对应（`AUTH_TURNSTILE_ACTIONS`）：注册 `sign-up`、密码登录 `sign-in`、发验证码 `send-otp`、验证码登录 `sign-in-otp`、魔法链接 `magic-link`、三个找回密码接口 `reset-password`、未登录发验证邮件 `verify-email`（当前没有匿名页面）；等候名单与订阅表单分别为 `waitlist`、`newsletter`，studio 匿名举报为 `studio_report`。这样在一个入口拿到的令牌不能拿去调用另一个入口。不核对 hostname。前后端是否一致由 `apps/web/src/features/auth/turnstile-actions.scan.test.ts` 检查。
+     - 动作名：每个入口固定一个，前端 `useTurnstile(siteKey, action)` 渲染小组件时传入（必填），服务端 `requireTurnstile` 的 `expectedAction` 传同一个值，取值见 `packages/auth/src/turnstile-actions.ts`。认证接口按路径对应（`AUTH_TURNSTILE_ACTIONS`）：注册 `sign-up`、密码登录 `sign-in`、发验证码 `send-otp`、验证码登录 `sign-in-otp`、登录第二步的两个接口 `two-factor`、魔法链接 `magic-link`、三个找回密码接口 `reset-password`、未登录发验证邮件 `verify-email`（当前没有匿名页面）；等候名单与订阅表单分别为 `waitlist`、`newsletter`，studio 匿名举报为 `studio_report`。这样在一个入口拿到的令牌不能拿去调用另一个入口。不核对 hostname。前后端是否一致由 `apps/web/src/features/auth/turnstile-actions.scan.test.ts` 检查。
      - 测试 secret：官方始终通过的测试 secret（`1x0000000000000000000000000000000AA`）的成功响应不含 `action`（官方文档写明，2026-12-03 实测相同），只有用这个 secret 且响应不含 `action` 时才不核对动作名；判断看我方配置的 secret，不看响应里的字段，生产 secret 下响应缺少 `action` 一律拒绝。出处：[Turnstile 测试](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)、[小组件参数 action](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/widget-configurations/)（最多 32 个字母、数字、`_` 或 `-`），2026-12-03 核对。
      - 校验服务不可用 → 503 `TURNSTILE_UNAVAILABLE`：超时、网络错误、非 2xx、响应不是 JSON 或 `success` 不是布尔值、`internal-error`，记 warn `turnstile.siteverify.unavailable`（字段 `source`、`reason`、`httpStatus`、`durationMs`、`errorName`）；我方密钥缺失或无效（`missing-input-secret`、`invalid-input-secret`）同样回 503，改记 error `turnstile.siteverify.misconfigured`（只带 `source` 与 `errorCodes`）。日志不含令牌、secret、IP 或异常 message。
      - 仓库没有按状态码或 error 日志自动告警的规则；运维可在 Workers Logs 或容器日志上按 `event=turnstile.siteverify.misconfigured`（`level=error`）配置告警，按 `turnstile.siteverify.*` 检索不可用记录。自托管服务器需要能访问 `https://challenges.cloudflare.com`。

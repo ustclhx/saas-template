@@ -9,7 +9,7 @@ import {
   useAppForm,
 } from '@saas/ui'
 import { useRouter } from '@tanstack/react-router'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { baseLocale, isLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { accountAuthClient } from '../auth/auth-client.ts'
@@ -382,6 +382,9 @@ export function TwoFactorSection({
   const [status, setStatus] = useState<Status>(null)
   // 开启流程第一步返回的密钥与备用码；验证 TOTP 后才真正开启
   const [setup, setSetup] = useState<{ totpURI: string; backupCodes: string[] } | null>(null)
+  // 接口成功后立即改状态，不等整页数据重新读取；重新读取后以服务端为准
+  const [enabled, setEnabled] = useState(user.twoFactorEnabled)
+  useEffect(() => setEnabled(user.twoFactorEnabled), [user.twoFactorEnabled])
   const copy = ACCOUNT_COPY.twoFactor
 
   const passwordForm = useAppForm({
@@ -389,12 +392,13 @@ export function TwoFactorSection({
     validators: { onSubmit: passwordOnlyFormSchema },
     onSubmit: async ({ value, formApi }) => {
       setStatus(null)
-      if (user.twoFactorEnabled) {
+      if (enabled) {
         const { error } = await accountAuthClient(user.id).twoFactor.disable({
           password: value.password,
         })
         if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
         formApi.reset()
+        setEnabled(false)
         setStatus({ kind: 'success', message: copy.turnedOff })
         await router.invalidate()
         return
@@ -417,6 +421,7 @@ export function TwoFactorSection({
       const { error } = await accountAuthClient(user.id).twoFactor.verifyTotp({ code: value.code })
       if (error) return setStatus({ kind: 'error', message: errorMessage(error) })
       setSetup(null)
+      setEnabled(true)
       setStatus({ kind: 'success', message: copy.turnedOn })
       await router.invalidate()
     },
@@ -432,7 +437,7 @@ export function TwoFactorSection({
 
   return (
     <Section title={copy.heading}>
-      <p>{user.twoFactorEnabled ? copy.enabled : copy.disabled}</p>
+      <p>{enabled ? copy.enabled : copy.disabled}</p>
       {setup ? (
         <div>
           <p>{copy.setupIntro}</p>
@@ -487,7 +492,7 @@ export function TwoFactorSection({
               </p>
             )}
           </passwordForm.Field>
-          <Button type="submit">{user.twoFactorEnabled ? copy.disable : copy.enable}</Button>
+          <Button type="submit">{enabled ? copy.disable : copy.enable}</Button>
         </form>
       )}
       <StatusMessage status={status} />

@@ -1,7 +1,8 @@
 import { TURNSTILE_TOKEN_HEADER as SERVER_HEADER } from '@saas/auth'
 import { afterEach, describe, expect, it } from 'vitest'
+import { m } from '../../paraglide/messages.js'
 import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
-import { AUTH_ERROR_MESSAGES, authErrorMessage } from './errors.ts'
+import { AUTH_ERROR_MESSAGES, authErrorMessage, isSecondStepOver } from './errors.ts'
 import { TURNSTILE_TOKEN_HEADER } from './turnstile.tsx'
 
 describe('authErrorMessage（按错误码提示）', () => {
@@ -23,6 +24,17 @@ describe('authErrorMessage（按错误码提示）', () => {
     expect(authErrorMessage({ status: 429, code: 'RATE_LIMITED' })).toBe(
       AUTH_ERROR_MESSAGES.RATE_LIMITED,
     )
+  })
+
+  it('两步验证：账号暂时锁定与普通限流分开提示，第二步作废才回到密码步骤', () => {
+    expect(authErrorMessage({ status: 429, code: 'ACCOUNT_TEMPORARILY_LOCKED' })).toBe(
+      m.auth_error_two_factor_locked(),
+    )
+    expect(isSecondStepOver({ code: 'INVALID_TWO_FACTOR_COOKIE' })).toBe(true)
+    expect(isSecondStepOver({ code: 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE' })).toBe(true)
+    for (const code of ['INVALID_CODE', 'INVALID_BACKUP_CODE', 'ACCOUNT_TEMPORARILY_LOCKED'])
+      expect(isSecondStepOver({ code })).toBe(false)
+    expect(isSecondStepOver({ status: 429 })).toBe(false)
   })
 
   it('403 EMAIL_NOT_VERIFIED 提示去邮箱验证（已自动重发）', () => {

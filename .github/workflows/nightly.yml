@@ -173,7 +173,7 @@ jobs:
               missing='未运行'
               report_note='报告在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
             fi
-            steps_line=$(jq -r --arg missing "$missing" '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents"]
+            steps_line=$(jq -r --arg missing "$missing" '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents", "two-factor"]
               | map(. as $k | "\($k)=\(($o[$k] // "") | if . == "" then $missing else . end)") | join("，")' <<< "$JOB_RESULTS")
             printf '\ne2e-full 各步骤：%s。%s\n' "$steps_line" "$report_note" >> "$body_file"
           fi

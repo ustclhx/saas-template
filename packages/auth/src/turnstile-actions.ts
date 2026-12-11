@@ -12,6 +12,7 @@ export const TURNSTILE_ACTIONS = [
   'sign-in',
   'send-otp',
   'sign-in-otp',
+  'two-factor',
   'magic-link',
   'reset-password',
   'verify-email',

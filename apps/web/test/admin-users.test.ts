@@ -146,6 +146,45 @@ describe('用户与空间后台', () => {
       }
     }
   })
+  it('登录第二步可以不带会话到达认证接口，其余两步验证接口与模拟登录仍被拒', async () => {
+    const target = await actor()
+    const runtime = createRuntime()
+    const reached: string[] = []
+    const call = async (path: string, headers: Headers) => {
+      const response = await handleRuntimeAuthRequest(
+        new Request(`${APP_URL}/api/auth${path}`, { method: 'POST', headers, body: '{}' }),
+        {
+          ...runtime,
+          auth: {
+            ...runtime.auth,
+            handler: async () => {
+              reached.push(path)
+              return Response.json({})
+            },
+          },
+        },
+      )
+      return response.status
+    }
+    const anonymous = new Headers({ origin: APP_URL, 'content-type': 'application/json' })
+    const signInPaths = ['/two-factor/verify-totp', '/two-factor/verify-backup-code']
+    for (const path of signInPaths) expect(await call(path, anonymous)).toBe(200)
+    for (const path of [
+      '/two-factor/enable',
+      '/two-factor/disable',
+      '/two-factor/verify-otp',
+      '/two-factor/send-otp',
+      '/two-factor/generate-backup-codes',
+      '/two-factor/verify-totp/x',
+    ])
+      expect(await call(path, anonymous)).toBe(401)
+    expect(reached).toEqual(signInPaths)
+
+    const admin = await actor('admin')
+    await db.$client`update session set impersonated_by=${admin.id} where user_id=${target.id}`
+    for (const path of signInPaths) expect(await call(path, target.headers)).toBe(403)
+    expect(reached).toEqual(signInPaths)
+  })
   it('管理员也不能调用白名单外的原生写接口', async () => {
     const admin = await actor('admin')
     const target = await actor()

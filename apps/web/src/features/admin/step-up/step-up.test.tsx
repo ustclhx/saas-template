@@ -316,4 +316,17 @@ describe('后台顶部状态', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByRole('status')).toBeNull()
   })
+
+  it('到期时间比浏览器时钟算出的有效期还远时，最多显示配置的分钟数', async () => {
+    const minutes = templateConfig.admin.stepUpMinutes
+    const expiresAt = new Date(Date.now() + minutes * 60_000 + 20_000).toISOString()
+    render(
+      <StepUpProvider status={{ verified: { method: 'password', expiresAt }, rescueMode: false }}>
+        <StepUpVerifiedChip />
+      </StepUpProvider>,
+    )
+    expect((await screen.findByRole('status')).textContent).toBe(
+      m.admin_step_up_verified_chip({ minutes }),
+    )
+  })
 })

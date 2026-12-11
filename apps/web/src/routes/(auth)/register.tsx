@@ -2,7 +2,7 @@ import { useAppForm } from '@saas/ui'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { z } from 'zod'
-import { authClient, goToApp } from '../../features/auth/auth-client.ts'
+import { authClient } from '../../features/auth/auth-client.ts'
 import {
   AuthLayout,
   authLinkClassName,
@@ -10,6 +10,7 @@ import {
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
 import { getAuthUiOptions } from '../../features/auth/options.functions.ts'
+import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
 import { m } from '../../paraglide/messages.js'
@@ -121,8 +122,7 @@ function RegisterForm({ siteKey }: { siteKey: string | null }) {
       )
       if (!data) return
       // 强制验证邮箱时注册不登录（token 为 null），提示去邮箱验证；否则已登录，进入应用区
-      if (data.token) goToApp()
-      else setVerifyEmail(value.email)
+      finishSignIn(data, () => setVerifyEmail(value.email))
     },
   })
 

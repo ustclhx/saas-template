@@ -32,6 +32,8 @@ const AUTH_CLIENT_PATHS: readonly [string, keyof typeof AUTH_TURNSTILE_ACTIONS][
   ['signIn.email', '/sign-in/email'],
   ['signIn.emailOtp', '/sign-in/email-otp'],
   ['signIn.magicLink', '/sign-in/magic-link'],
+  ['twoFactor.verifyTotp', '/two-factor/verify-totp'],
+  ['twoFactor.verifyBackupCode', '/two-factor/verify-backup-code'],
   ['requestPasswordReset', '/request-password-reset'],
   ['sendVerificationEmail', '/send-verification-email'],
 ]
@@ -402,11 +404,13 @@ function resolve(call: ClientCall): { actions: readonly string[] } | { error: st
       ([, path]) => path,
     ),
   )
-  const [path, ...rest] = paths
-  if (path === undefined || rest.length > 0)
+  const [path] = paths
+  // 一个组件可以调用多个接口，但它们必须期望同一个动作名（如登录第二步的验证器与备用码）
+  const actions = new Set([...paths].map((item) => AUTH_TURNSTILE_ACTIONS[item]))
+  if (path === undefined || actions.size > 1)
     return {
       error:
-        `${call.file} 的 useTurnstile(${call.arg}) 所在组件应恰好调用一个受保护的 authClient 方法，` +
+        `${call.file} 的 useTurnstile(${call.arg}) 所在组件应调用受保护的 authClient 方法，且都对应同一个动作名，` +
         `否则无法确认它对应的服务端入口。${HOW_TO_FIX}`,
     }
   const expected = AUTH_TURNSTILE_ACTIONS[path]
@@ -419,7 +423,7 @@ describe('Turnstile 动作名前后端一致', () => {
   const calls = clientCalls()
 
   it('扫描到全部前端入口', () => {
-    expect(calls.length).toBeGreaterThanOrEqual(7)
+    expect(calls.length).toBeGreaterThanOrEqual(8)
   })
 
   it.each(calls.map((call) => [`${call.file} ${call.arg ?? '(未传动作名)'}`, call] as const))(

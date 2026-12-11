@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { ACCOUNT_SWITCHED, ACCOUNT_USER_HEADER } from '@saas/auth/account-user'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import type { AccountView } from './account.ts'
@@ -17,7 +17,7 @@ vi.mock('../billing/signup.functions.ts', () => signup)
 
 import { SignupBonusSection } from '../billing/signup-section.tsx'
 import { DeletionSection } from '../deletion/deletion-section.tsx'
-import { ProfileSection } from './account-sections.tsx'
+import { ProfileSection, TwoFactorSection } from './account-sections.tsx'
 
 afterEach(() => {
   cleanup()
@@ -91,5 +91,42 @@ describe('帐户页写入带页面加载时的账号', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Claim signup credits' }))
     expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
     expect(signup.claimSignupBonus).toHaveBeenCalledWith({ data: { accountUserId: 'user-a' } })
+  })
+})
+
+describe('两步验证的状态文字', () => {
+  // 页面数据在这里不会重新读取（invalidate 为空函数），状态只能来自接口的成功结果
+  it('开启、关闭成功后立即变，不等页面数据重新读取', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) =>
+        Response.json(
+          String(input instanceof Request ? input.url : input).endsWith('/two-factor/enable')
+            ? { method: 'totp', totpURI: 'otpauth://totp/x?secret=A', backupCodes: ['a-b'] }
+            : { status: true, token: 'session', user: {} },
+        ),
+      ),
+    )
+    // 客户端按用户缓存，用别的用例没用过的 id 才会用上这里的 fetch
+    render(<TwoFactorSection user={{ ...user, id: 'user-two-factor' }} hasPassword />)
+    const section = within(screen.getByRole('region'))
+    const state = () => section.getByRole('heading').nextElementSibling?.textContent
+    expect(state()).toBe(m.account_twofactor_disabled())
+
+    const enterPassword = () =>
+      fireEvent.change(section.getByLabelText(m.account_twofactor_password()), {
+        target: { value: 'correct-horse-battery' },
+      })
+    enterPassword()
+    fireEvent.click(section.getByRole('button', { name: m.account_twofactor_enable() }))
+    fireEvent.change(await section.findByLabelText(m.account_twofactor_code()), {
+      target: { value: '123456' },
+    })
+    fireEvent.click(section.getByRole('button', { name: m.account_twofactor_verify() }))
+    await waitFor(() => expect(state()).toBe(m.account_twofactor_enabled()))
+
+    enterPassword()
+    fireEvent.click(section.getByRole('button', { name: m.account_twofactor_disable() }))
+    await waitFor(() => expect(state()).toBe(m.account_twofactor_disabled()))
   })
 })

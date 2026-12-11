@@ -115,6 +115,7 @@
 | `playwright.subject-chat.config.ts` | 否 | `e2e-full` 的一步 | — |
 | `playwright.disconnect.config.ts` | 否 | `e2e-full` 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
 | `playwright.agents.config.ts` | 否 | `e2e-full` 的一步；插件解析结果中没有 agents 时跳过 | 改 agents 插件或升级其 SDK 时本地先跑 |
+| `playwright.two-factor.config.ts` | 否 | `e2e-full` 的一步 | 改登录页、两步验证或升级 Better Auth 时本地先跑 |
 | `playwright.selfhost.config.ts` | `Selfhost disabled features`（按路径触发） | 否 | main push 按路径、`template-v*` 标签必跑 |
 | `playwright.pvuv.config.ts` | 否 | 否（nightly 只跑 `pvuv-fjs-check` 哈希巡检） | 按需，时机见下 |
 | `playwright.touch-targets.config.ts` | 否 | 否 | 按需截图，时机见下 |
@@ -126,7 +127,7 @@
   正文写出每步结果；括号为空说明失败在安装、构建等 e2e 之外的步骤。job 超时或被取消（结果为 `cancelled`）同样开 issue，
   标为「超时或被取消」，正文提示看最后在跑的步骤与耗时。取消时 job 可能来不及写出步骤结果（正文记为「无结果」，标题也可能没有括号里的步骤名），
   Playwright 报告也只在失败时上传，以该 job 的日志为准。
-- 在 `e2e-full` 中，disconnect 与 agents 本地实测各约 2 分钟（agents 含首次编译，webServer 超时 240 秒），
+- 在 `e2e-full` 中，disconnect 与 agents 本地实测各约 2 分钟（agents 含首次编译，webServer 超时 240 秒），two-factor 约 3 分钟，
   不另起 runner，省去重复的安装与迁移。
 
 按需配置不进 CI，下列改动在本地运行并在 PR 描述写明结果：

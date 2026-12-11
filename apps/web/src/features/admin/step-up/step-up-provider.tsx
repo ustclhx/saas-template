@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react'
 import { m } from '../../../paraglide-admin/messages.js'
+import { templateConfig } from '../../../server/template-config.ts'
 import {
   minutesLeft,
   STEP_UP_CANCELLED,
@@ -200,7 +201,8 @@ export function StepUpVerifiedChip() {
   }, [expiresAt])
   // 服务端与水合首帧不显示：剩余分钟依赖浏览器时钟
   if (!expiresAt || now === null) return null
-  const minutes = minutesLeft(expiresAt, now)
+  // now 最多滞后一次刷新间隔，浏览器时钟也可能比服务器慢；剩余时间不会超过配置的有效期
+  const minutes = Math.min(minutesLeft(expiresAt, now), templateConfig.admin.stepUpMinutes)
   if (minutes <= 0) return null
   return (
     <Badge color="green" role="status">

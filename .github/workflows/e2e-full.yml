@@ -2,7 +2,7 @@ name: E2E full
 
 # 可复用的 e2e 套件：公开仓库的 Nightly 在 GitHub 机器上调用；主人 Mac 上的自建执行机只注册在私有仓库，
 # 大版本发版前由那里的受信 workflow 手动以 @main 调用本文件、只传入公开仓库 main 上已有的提交（docs/ci.md §8）。
-# 默认配置全量离线 e2e，及其后的 subject-chat、chat-disconnect、agents 各步骤（docs/ci.md §6）。
+# 默认配置全量离线 e2e，及其后的 subject-chat、chat-disconnect、agents、two-factor 各步骤（docs/ci.md §6）。
 on:
   workflow_call:
     inputs:
@@ -27,6 +27,8 @@ on:
         value: ${{ jobs.run.outputs.chat-disconnect }}
       agents:
         value: ${{ jobs.run.outputs.agents }}
+      two-factor:
+        value: ${{ jobs.run.outputs.two-factor }}
 
 permissions:
   contents: read
@@ -42,6 +44,7 @@ jobs:
       subject-chat: ${{ steps.subject-chat.outcome }}
       chat-disconnect: ${{ steps.chat-disconnect.outcome }}
       agents: ${{ steps.agents.outcome }}
+      two-factor: ${{ steps.two-factor.outcome }}
     # 连接配置沿用 ci.yml/e2e-smoke（数据库由 start-postgres 在步骤里启动）；全量夹具要求独立库使用 saas_wt_ 前缀。
     env:
       CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://app:app@localhost:29432/saas_wt_nightly
@@ -137,6 +140,13 @@ jobs:
         run: pnpm --filter @saas/web exec playwright test -c playwright.agents.config.ts --reporter=github,html --output test-results/agents
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/agents
+      # 登录第二步（docs/04-auth-and-tenancy.md「两步验证」）：独立 Vite 配置打开默认关闭的 auth.twoFactor；本地实测约 3 分钟。
+      - name: Run two-factor sign-in e2e
+        id: two-factor
+        if: success() || failure()
+        run: pnpm --filter @saas/web exec playwright test -c playwright.two-factor.config.ts --reporter=github,html --output test-results/two-factor
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/two-factor
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
