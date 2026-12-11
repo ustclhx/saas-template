@@ -57,10 +57,14 @@
 
 因此开了两步验证的账号，能进其邮箱的人仍可用邮箱验证码（模板默认开启）等方式直接登录。
 
-- **登录第二步**：密码通过后接口返回 200 与 `twoFactorRedirect`，**没有会话**，只有 10 分钟有效的第二步 Cookie。登录页在原位显示第二步（`features/auth/two-factor-sign-in.tsx`），提交 `/two-factor/verify-totp` 或 `/two-factor/verify-backup-code` 后才建立会话，去往的地址与普通登录相同。不提供「信任此设备」。
-- **登录成功只在一处判断**：所有登录、注册调用的返回都交给 `finishSignIn`（`features/auth/sign-in-outcome.ts`），确有会话才跳转，否则调用方必须处理第二步或未登录。由 `sign-in-outcome.test.ts` 检查。
+- **登录第二步**：密码通过后接口返回 200 与 `twoFactorRedirect`，**没有会话**，只有 10 分钟有效的第二步 Cookie。登录页在原位显示第二步（`features/auth/two-factor-sign-in.tsx`），提交 `/two-factor/verify-totp` 或 `/two-factor/verify-backup-code` 后才建立会话，去往的地址与普通登录相同。
+- **不提供「信任此设备」**（`packages/auth/src/two-factor-guard.ts`）：`/two-factor/verify-*` 的请求体只要带 `trustDevice` 或 `disableSession`（不论取值、是否已登录）就返回 400，接口不执行（Better Auth 只收 JSON，表单格式在解析时返回 415）。前者会发一份改密码也收不回的 30 天免第二步凭据，后者不建会话就返回用户资料、绕过封禁检查。请求里已有的 `trust_device` Cookie 在进入 Better Auth 前去掉，密码登录仍要求第二步。
+- **登录成功只在一处判断**：所有登录、注册调用的返回都交给 `finishSignIn`（`features/auth/sign-in-outcome.ts`），确有会话才跳转，否则调用方必须处理第二步或未登录。由 `sign-in-outcome.test.ts` 按 `signIn.email(…)`、`twoFactor.verifyTotp(…)` 这类「对象.方法」的调用写法检查（先取 client 或解构出来再调用也认得）；把方法赋给变量、用方括号取方法名、先自行跳转再调用 `finishSignIn`、`onPending` 传空函数的写法拦不住，靠审查。
 - **会话例外**：`/two-factor/*` 其余接口都要求已登录；上面两个接口（`TWO_FACTOR_SIGN_IN_PATHS`）允许不带会话，由 Better Auth 核对第二步 Cookie。带着已失效会话、被封禁或模拟登录的请求仍被拒绝。
-- **防刷**：两个接口未登录时与登录入口一样按 IP 限流并要求 Turnstile（动作名 `two-factor`）；请求不含邮箱，不扣邮箱额度。已登录（绑定验证器时）免 Turnstile。Better Auth 另有两层：一次登录最多错 5 次，之后要重新输入密码；同一账号累计错 10 次锁定 15 分钟。验证码与备用码不进日志。
+- **防刷**：两个接口未登录时与登录入口一样按 IP 限流并要求 Turnstile（动作名 `two-factor`）；请求不含邮箱，不扣邮箱额度。已登录（绑定验证器时）免 Turnstile。Better Auth 另有两层：一次登录最多错 5 次，之后要重新输入密码；同一账号**连续**错 10 次（跨多次登录、验证码与备用码合计）锁定 15 分钟，第二步成功一次就清零，只输对密码不清零。锁定只影响第二步，期间仍可重设密码。验证码与备用码不进日志。
+- **已知限制**（Better Auth 原有行为，未改）：
+  - 同一个验证码在有效时间内可以重复用于登录，登录用过的码也还能再通过一次后台重新验证（后台重新验证自身会拒绝重复的码）。对管理员来说，密码加一个被截获的验证码就能登录并通过后台验证。
+  - 改密码不会作废已经通过密码步骤的第二步，10 分钟内仍可用有效的验证码或备用码完成登录。
 
 ### 密码哈希（2.4 实测，2026-10-04）
 

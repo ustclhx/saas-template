@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hotp, totpStep } from '../src/admin-step-up.ts'
 import { TURNSTILE_TOKEN_HEADER } from '../src/index.ts'
 import {
+  APP_URL,
   cookieHeader,
   countingRateLimiter,
   mockTurnstile,
@@ -153,6 +154,110 @@ describe('第二步接口的防护', () => {
       await s.post('/two-factor/verify-backup-code', { code: 'x' }, ip),
     ].map((res) => res.status)
     expect(statuses).toEqual([401, 401, 401, 429])
+  })
+
+  /** 绕开模板的拦截，用 Better Auth 原来的算法造一份有效的「信任此设备」凭据 */
+  async function trustDeviceCookie(s: ReturnType<typeof setup>, email: string) {
+    const context = await s.auth.$context
+    const found = await context.internalAdapter.findUserByEmail(email)
+    const userId = found?.user.id ?? ''
+    const identifier = `trust-device-${crypto.randomUUID()}`
+    await context.internalAdapter.createVerificationValue({
+      value: userId,
+      identifier,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    })
+    const sign = async (value: string) => {
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(context.secret),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign'],
+      )
+      const bytes = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value))
+      return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    }
+    const token = (await sign(`${userId}!${identifier}`))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replaceAll('=', '')
+    const value = `${token}!${identifier}`
+    const name = context.createAuthCookie('trust_device').name
+    return `${name}=${encodeURIComponent(`${value}.${await sign(value)}`)}`
+  }
+
+  it('请求体带 trustDevice 或 disableSession 一律 400：不发凭据、不建会话、不消耗备用码', async () => {
+    const a = await account('options')
+    const pending = cookieHeader(await passwordStep(a.s, a.email))
+    const backup = a.backupCodes[0] ?? ''
+    const rejected = async (res: Response) => {
+      expect([res.status, await errorCode(res)]).toEqual([400, 'TWO_FACTOR_OPTION_NOT_ALLOWED'])
+      expect(res.headers.getSetCookie().join()).not.toMatch(/trust_device|session_token/)
+    }
+    for (const [path, code] of [
+      ['/two-factor/verify-totp', await a.code()],
+      ['/two-factor/verify-backup-code', backup],
+    ] as const)
+      for (const field of ['trustDevice', 'disableSession'])
+        for (const cookie of [pending, a.cookie]) {
+          for (const value of [true, false, null])
+            await rejected(await a.s.post(path, { code, [field]: value }, { cookie }))
+          const form = new Request(`${APP_URL}/api/auth${path}`, {
+            method: 'POST',
+            headers: { origin: APP_URL, cookie },
+            body: new URLSearchParams({ code, [field]: 'true' }),
+          })
+          const res = await a.s.auth.handler(form)
+          // Better Auth 只收 JSON；表单在解析阶段就被拒绝，同样不执行
+          expect(res.status).toBe(415)
+          expect(res.headers.getSetCookie().join()).not.toMatch(/trust_device|session_token/)
+        }
+    const ok = await a.s.post(
+      '/two-factor/verify-backup-code',
+      { code: backup },
+      { cookie: pending },
+    )
+    expect(ok.status).toBe(200)
+  })
+
+  it('密码通过后被封禁：带 disableSession 也拿不到用户资料', async () => {
+    const a = await account('banned')
+    const pending = cookieHeader(await passwordStep(a.s, a.email))
+    await a.s.db.$client`update "user" set banned=true where email=${a.email}`
+    const submit = (extra: object) =>
+      a.s.post(
+        '/two-factor/verify-backup-code',
+        { code: a.backupCodes[0], ...extra },
+        { cookie: pending },
+      )
+    const withOption = await submit({ disableSession: true })
+    expect(withOption.status).toBe(400)
+    expect(await withOption.text()).not.toContain(a.email)
+    const plain = await submit({})
+    expect(plain.status).toBe(403)
+    expect(await plain.text()).not.toContain(a.email)
+  })
+
+  it('没有启用的 verify-otp 也不发「信任此设备」凭据', async () => {
+    const a = await account('otp')
+    const pending = cookieHeader(await passwordStep(a.s, a.email))
+    const res = await a.s.post(
+      '/two-factor/verify-otp',
+      { code: '123456', trustDevice: true },
+      { cookie: pending },
+    )
+    expect(res.status).toBe(400)
+    expect(res.headers.getSetCookie().join()).not.toContain('trust_device')
+  })
+
+  it('已有的「信任此设备」凭据不能让密码登录跳过第二步', async () => {
+    const a = await account('trusted')
+    const cookie = await trustDeviceCookie(a.s, a.email)
+    const body = { email: a.email, password: PASSWORD }
+    const res = await a.s.post('/sign-in/email', body, { cookie: `theme=dark; ${cookie}` })
+    expect(await res.clone().json()).toMatchObject({ twoFactorRedirect: true })
+    expect(await sessionOf(a.s, cookieHeader(res))).toBeNull()
   })
 
   it('没有第二步 Cookie 时返回可识别的错误，验证码与备用码不进日志', async () => {

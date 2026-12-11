@@ -14,9 +14,14 @@ const HOW_TO_FIX =
   '登录类接口返回成功不等于已登录（账号开了两步验证时没有会话）。' +
   '请在同一个处理函数里用 finishSignIn(data, onPending) 处理返回值，不要自己跳转。'
 
-/** 成功时可能建立会话的客户端方法，以及直接请求接口的写法 */
+/**
+ * 成功时可能建立会话的客户端方法，以及直接请求接口的写法。按「对象.方法」的调用写法识别，
+ * 把方法赋给变量、用方括号取方法名的写法认不出来。
+ */
 const SIGN_IN_METHODS =
-  /\b(?:signIn\??\.(?:email|emailOtp|username|phoneNumber)|signUp\??\.email|authClient\(\)\??\.twoFactor\??\.verify\w+)$/
+  /\b(?:signIn\??\.(?:email|emailOtp|username|phoneNumber)|signUp\??\.email|twoFactor\??\.verify\w+)$/
+/** 个人资料与安全页开启两步验证时已经登录 */
+const SIGNED_IN_CLIENT = /^accountAuthClient\(/
 const SIGN_IN_ENDPOINTS =
   /['"`][^'"`]*\/(?:sign-in\/(?:email|email-otp|username|phone-number)|sign-up\/email|two-factor\/verify-[\w-]+)['"`]/
 
@@ -30,7 +35,7 @@ function unhandledSignIns(file: string, source: string): string[] {
   new Visitor({
     CallExpression: (node) => {
       const callee = source.slice(node.callee.start, node.callee.end).replace(/\s+/g, '')
-      if (SIGN_IN_METHODS.test(callee)) signIns.push(node)
+      if (SIGN_IN_METHODS.test(callee) && !SIGNED_IN_CLIENT.test(callee)) signIns.push(node)
       if (callee === 'finishSignIn') finishes.push(node)
     },
     FunctionDeclaration: collect,
@@ -94,6 +99,10 @@ describe('登录结果只经 finishSignIn 判断', () => {
       form('const data = await run(() => authClient().signIn.email({})); finishSignIn(data, p)'),
     ).toEqual([])
     expect(form('await authClient().twoFactor.verifyTotp({ code })')).toHaveLength(1)
+    expect(form('const c = authClient(); await c.twoFactor.verifyTotp({ code })')).toHaveLength(1)
+    expect(
+      form('const { twoFactor } = authClient(); await twoFactor.verifyBackupCode({ code })'),
+    ).toHaveLength(1)
     // 帐户页开启两步验证本来就已登录
     expect(form('await accountAuthClient(id).twoFactor.verifyTotp({ code })')).toEqual([])
   })

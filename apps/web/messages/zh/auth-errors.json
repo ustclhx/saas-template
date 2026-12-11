@@ -21,7 +21,7 @@
   "auth_error_two_factor_invalid_backup_code": "备用码不正确或已用过，请重新输入或换一个。",
   "auth_error_two_factor_expired": "这次验证已失效，请重新输入密码。",
   "auth_error_two_factor_too_many_attempts": "两步验证输错次数过多，请重新输入密码。",
-  "auth_error_two_factor_locked": "输错次数过多，验证已暂时锁定，请 15 分钟后重试。",
+  "auth_error_two_factor_locked": "输错次数过多，验证已暂时锁定，请 15 分钟后重试。如果不是你多次输错，请立即重设密码。",
   "auth_error_invalid_token": "链接无效或已被使用。",
   "auth_error_token_expired": "链接已过期。",
   "auth_error_expired_token": "链接已过期。",

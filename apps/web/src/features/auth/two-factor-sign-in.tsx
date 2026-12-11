@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { m } from '../../paraglide/messages.js'
 import { authClient } from './auth-client.ts'
 import { FormAlert, StatusAlert } from './auth-layout.tsx'
-import { AUTH_ERROR_MESSAGES, authErrorMessage, isSecondStepOver } from './errors.ts'
+import { AUTH_ERROR_MESSAGES, secondStepOver } from './errors.ts'
 import { finishSignIn } from './sign-in-outcome.ts'
 import { useTurnstile } from './turnstile.tsx'
 import { useAuthRequest } from './use-auth-request.ts'
@@ -42,7 +42,8 @@ export function TwoFactorSignIn({
             ? authClient().twoFactor.verifyBackupCode({ code, fetchOptions: { headers } })
             : authClient().twoFactor.verifyTotp({ code, fetchOptions: { headers } }),
         (failure) => {
-          if (isSecondStepOver(failure)) onBack(authErrorMessage(failure))
+          const over = secondStepOver(failure)
+          if (over) onBack(over)
         },
       )
       if (data) finishSignIn(data, () => setError(AUTH_ERROR_MESSAGES.UNKNOWN))

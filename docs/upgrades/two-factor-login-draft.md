@@ -17,7 +17,9 @@ breaking: true
 
 **只有密码登录要求第二步**：邮箱验证码、魔法链接、验证邮件里的链接与 Google / GitHub 登录都不要求（见 `docs/04-auth-and-tenancy.md`「两步验证」）。打开开关前先确认这符合你对用户的承诺。
 
-登录、注册页面改为用 `finishSignIn` 判断是否真的登录成功，原来的 `goToApp` 已删除。新增守卫测试：登录、注册调用的返回没有交给 `finishSignIn` 时测试失败。
+登录、注册页面改为用 `finishSignIn` 判断是否真的登录成功，原来的 `goToApp` 已删除。新增守卫测试：以 `signIn.email(…)` 这类常见写法调用登录、注册或第二步，而没有调用 `finishSignIn` 时测试失败。
+
+不提供「信任此设备」：第二步接口的请求带 `trustDevice` 或 `disableSession` 时返回 400，以前发出的信任设备凭据也不再生效。
 
 ### 三个小修正
 

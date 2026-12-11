@@ -148,8 +148,14 @@ test('备用码登录：用过的码不能再用，换一个可以', async ({ pa
   await expect(page).toHaveURL(APP_URL)
 })
 
-test('返回、等待过久与尝试过多都回到密码步骤，账号锁定时说明要等多久', async ({ page }) => {
+test('返回、等待过久、会话被撤销与尝试过多都回到密码步骤，账号锁定时说明要等多久', async ({
+  page,
+}) => {
   const { email, totpURI } = await accountWithTwoFactor(page)
+  const session = (await page.context().cookies()).filter(({ name }) =>
+    name.endsWith('session_token'),
+  )
+  expect(session).toHaveLength(1)
   await signOut(page)
   const sql = fixtureDb()
   try {
@@ -172,6 +178,17 @@ test('返回、等待过久与尝试过多都回到密码步骤，账号锁定�
       message('auth_error_two_factor_expired'),
     )
 
+    // 浏览器里留着已被撤销的会话（另一标签页登录后会话被撤销）
+    await resubmitPassword(page)
+    await page.context().addCookies(session)
+    await codeInput(page).fill(authenticatorCode(totpURI))
+    await submit(page)
+    await expect(passwordForm(page).getByRole('alert')).toHaveText(
+      message('auth_error_two_factor_expired'),
+    )
+
+    // 前面的提交已接近同一来源 IP 每分钟 10 次的上限，换一个来源
+    await simulateClientIp(page)
     // 同一次登录输错超过上限
     await resubmitPassword(page)
     await sql`update verification set value='5' where identifier in (
