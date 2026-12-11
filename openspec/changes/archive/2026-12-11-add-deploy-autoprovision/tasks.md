@@ -32,8 +32,12 @@
 
 ## 5. 部署与外部凭据验收（单列，不提前勾选）
 
-- [ ] 5.0 在 GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 上加 KV / R2 / Queues 写权限与 Hyperdrive 读权限；`production` environment 的令牌保持只读（已拍板事项 3）。由使用者在 Cloudflare 控制台调整令牌，协调者用 plan 核对权限是否足够。〔凭据〕
+- [x] 5.0 在 GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 上加 KV / R2 / Queues 写权限与 Hyperdrive 读权限；`production` environment 的令牌保持只读（已拍板事项 3）。由使用者在 Cloudflare 控制台调整令牌，协调者用 plan 核对权限是否足够。〔凭据〕
+  - **取消（2026-12-11）**：不加写权限。模板 staging 的资源编号都已固定，部署不调用 Cloudflare 资源接口，用不到写权限；模板仓库也已没有 production 环境。
 - [x] 5.1 模板 staging（ID 已固定）：合并后 main 的 Deploy staging 成功，解析步骤零 API 调用，健康检查返回完整 SHA，冒烟通过。〔staging〕（协调者核对：staging 部署解析步骤全部「已固定」、零 API 调用，健康检查返回完整 SHA）
-- [ ] 5.2 用临时测试前缀（如 `aptest-…-staging`）在模板账号做一次新项目演练：plan 报缺 → `--apply` 创建 KV / R2 / 队列 → 再次 `--apply` 不重复创建 → 缺 Hyperdrive 时失败并提示 → `--create-hyperdrive` 用测试库创建 → 部署成功并通过健康检查。证据写入 `EVIDENCE_DIR`，演练结束后按清单删除临时资源（删除前向使用者确认）。〔凭据〕
-- [ ] 5.3 使用 production 只读令牌运行 `deploy:resources --env production`：缺资源时失败、不创建；令牌缺权限时给出明确提示。〔凭据〕
-- [ ] 5.4 选一个衍生项目（如 xuanxue）在其同步分支上验证升级：不改 `wrangler.jsonc`，staging 部署行为不变。〔凭据〕
+- [x] 5.2 用临时测试前缀（如 `aptest-…-staging`）在模板账号做一次新项目演练：plan 报缺 → `--apply` 创建 KV / R2 / 队列 → 再次 `--apply` 不重复创建 → 缺 Hyperdrive 时失败并提示 → `--create-hyperdrive` 用测试库创建 → 部署成功并通过健康检查。证据写入 `EVIDENCE_DIR`，演练结束后按清单删除临时资源（删除前向使用者确认）。〔凭据〕
+  - 以衍生项目 MemeWhirl 的真实建站记录验收，不另建临时资源：2026-12-04 staging 先列出缺少的资源并提示 Hyperdrive 的补法，再由维护者本地 `--apply --create-hyperdrive` 创建全部资源；2026-12-06 production 同样创建。之后两个环境部署成功。2026-12-11 用固定编号之前的配置只读再查，7 项全部「按名称找到」，不会重复创建。
+- [x] 5.3 使用 production 只读令牌运行 `deploy:resources --env production`：缺资源时失败、不创建；令牌缺权限时给出明确提示。〔凭据〕
+  - 2026-12-06 MemeWhirl production 缺资源时只列清单、提示维护者确认后再创建，未建任何资源；缺凭据时列出所需权限并失败；其 production 发布以只读的 plan 模式解析。**权限不足的令牌只有自动测试覆盖（`scripts/deploy/resources.test.mjs`），没有真实试过。**
+- [x] 5.4 选一个衍生项目（如 xuanxue）在其同步分支上验证升级：不改 `wrangler.jsonc`，staging 部署行为不变。〔凭据〕
+  - xuanxue-saas 2026-11-26 同步模板 0.10.2 时没有修改 `wrangler.jsonc`；2026-12-11 staging 部署成功，解析结果全部「已固定」。
