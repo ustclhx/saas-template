@@ -3,9 +3,12 @@ import {
   InsufficientCreditsDialog,
   SuggestionChips as SuggestionChipsView,
 } from '@saas/ui'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale } from '../../paraglide/runtime.js'
+import { sessionEndMessage } from '../auth/session-end.ts'
+import { useMountedRef } from '../auth/use-mounted.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import {
   FEEDBACK_COMMENT_MAX_LENGTH,
   FEEDBACK_REASONS,
@@ -84,6 +87,10 @@ export function MessageFeedback({
   actions,
   meta,
 }: MessageFeedbackProps) {
+  const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
+  // 会话失效或封禁时的提示；其他失败为 null，显示「保存失败，请重试」
+  const [sessionEnd, setSessionEnd] = useState<string | null>(null)
   return (
     <FeedbackView
       actions={actions}
@@ -92,21 +99,28 @@ export function MessageFeedback({
       disabled={disabled ?? false}
       commentMaxLength={FEEDBACK_COMMENT_MAX_LENGTH}
       reasons={FEEDBACK_REASONS.map((reason) => ({ value: reason, label: reasonLabels[reason]() }))}
-      onChange={(next) =>
-        onChange(
-          next
-            ? {
-                rating: next.rating,
-                comment: next.comment,
-                // 组件只会回传 reasons 中的取值；点赞时为 null
-                reason:
-                  next.rating === 'down' && isFeedbackReason(next.reason) ? next.reason : null,
-                // 只有用户在表单中明确勾选才算同意
-                shareConversation: next.shareConversation === true,
-              }
-            : null,
-        )
-      }
+      onChange={async (next) => {
+        try {
+          await onChange(
+            next
+              ? {
+                  rating: next.rating,
+                  comment: next.comment,
+                  // 组件只会回传 reasons 中的取值；点赞时为 null
+                  reason:
+                    next.rating === 'down' && isFeedbackReason(next.reason) ? next.reason : null,
+                  // 只有用户在表单中明确勾选才算同意
+                  shareConversation: next.shareConversation === true,
+                }
+              : null,
+          )
+        } catch (error) {
+          if (!mounted.current) return
+          setSessionEnd(sessionEndMessage(error, pageLocale))
+          // 组件据此回滚评分并显示 labels.failed
+          throw error
+        }
+      }}
       shareLabels={{
         label: m.subject_chat_feedback_share(),
         description: m.subject_chat_feedback_share_description({
@@ -123,7 +137,7 @@ export function MessageFeedback({
         cancel: m.common_cancel(),
         edit: m.chat_ui_feedback_edit(),
         saved: m.subject_chat_feedback_saved(),
-        failed: m.subject_chat_feedback_failed(),
+        failed: sessionEnd ?? m.subject_chat_feedback_failed(),
       }}
     />
   )

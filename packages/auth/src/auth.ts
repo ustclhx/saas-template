@@ -18,7 +18,7 @@ import {
 } from 'better-auth/plugins'
 import { eq } from 'drizzle-orm'
 import { accountSettings, userSettingsFields } from './account-settings.ts'
-import { accountUserGuard } from './account-user-guard.ts'
+import { accountUserCheck, accountUserGuard } from './account-user-guard.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
 import type { CleanupWorkspaceShareCards } from './ai-content-cleanup.ts'
 import { type DeletionStep, deletionPlugin } from './deletion.ts'
@@ -81,6 +81,8 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
   const vars = parseAuthEnv(env, config)
   const workspaceHooks = personalWorkspaceHooks(db)
   const bootstrapAdmin = adminBootstrap(db, vars.BOOTSTRAP_ADMIN_EMAILS)
+  // 发验证邮件在人机验证前已核对过 ACCOUNT_USER_HEADER 的同一 HTTP 请求，accountUserGuard 不重复查库
+  const verifiedAccountRequests = new WeakSet<Request>()
 
   const auth = betterAuth({
     appName: config.app.name,
@@ -225,6 +227,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
         clientIp: deps.clientIp,
         turnstileSecret: config.auth.turnstile ? (vars.TURNSTILE_SECRET_KEY ?? null) : null,
         turnstileTimeoutMs: deps.turnstileTimeoutMs,
+        checkAccountUser: accountUserCheck(db, verifiedAccountRequests),
       }),
       // 两步验证不接受「信任此设备」等参数（two-factor-guard.ts）
       twoFactorGuard(),
@@ -233,7 +236,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       // 退出登录一定删掉数据库会话，删不掉返回失败（sign-out-guard.ts）
       signOutGuard(db),
       // 旧标签页换号后不把修改写进新账号（account-user-guard.ts）
-      accountUserGuard(db),
+      accountUserGuard(db, verifiedAccountRequests),
       deletionPlugin(
         db,
         deps.cache,

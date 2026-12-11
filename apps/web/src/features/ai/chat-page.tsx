@@ -4,6 +4,9 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { useAppShellBarAvailable } from '../app-shell/bar.tsx'
+import { sessionEndMessage } from '../auth/session-end.ts'
+import { useIsomorphicLayoutEffect, useMountedRef } from '../auth/use-mounted.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import { ChatComposer } from './chat-composer.tsx'
 import { ChatSession, useChatSessionState } from './chat-session.ts'
 import { ChatThread } from './chat-thread.tsx'
@@ -29,26 +32,40 @@ export interface ChatPageProps {
 /** 对话操作菜单：新对话、归档（归档后回到对话列表） */
 function ConversationActions({ session }: { session: ChatSession }) {
   const navigate = useNavigate()
+  const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const [error, setError] = useState<string | null>(null)
   const slug = session.slug
   async function create() {
     setError(null)
-    const result = await createConversation({ data: { slug } })
-    if (!result.ok) return setError(m.chat_ui_action_failed())
-    await navigate({
-      to: '/app/$slug/chat/$conversationId',
-      params: { slug, conversationId: result.result.id },
-    })
+    try {
+      const result = await createConversation({ data: { slug } })
+      if (!mounted.current) return
+      if (!result.ok) throw new Error(result.error)
+      await navigate({
+        to: '/app/$slug/chat/$conversationId',
+        params: { slug, conversationId: result.result.id },
+      })
+    } catch (err) {
+      if (!mounted.current) return
+      setError(sessionEndMessage(err, pageLocale) ?? m.chat_ui_action_failed())
+    }
   }
   async function archive() {
     setError(null)
     const conversationId = session.conversationId
     if (!conversationId) return
-    const result = await setConversationArchived({
-      data: { slug, conversationId, archived: true },
-    })
-    if (!result.ok) return setError(m.chat_ui_action_failed())
-    await navigate({ to: '/app/$slug/chat', params: { slug } })
+    try {
+      const result = await setConversationArchived({
+        data: { slug, conversationId, archived: true },
+      })
+      if (!mounted.current) return
+      if (!result.ok) throw new Error(result.error)
+      await navigate({ to: '/app/$slug/chat', params: { slug } })
+    } catch (err) {
+      if (!mounted.current) return
+      setError(sessionEndMessage(err, pageLocale) ?? m.chat_ui_action_failed())
+    }
   }
   return (
     <>
@@ -154,8 +171,8 @@ export function ChatPage({
   useEffect(() => {
     session.setModels(models)
   }, [session, models])
-  // 离开页面时停止本地读取
-  useEffect(() => {
+  // 离开页面时在提交阶段同步停止本地读取并销毁会话
+  useIsomorphicLayoutEffect(() => {
     session.attach()
     return () => session.dispose()
   }, [session])

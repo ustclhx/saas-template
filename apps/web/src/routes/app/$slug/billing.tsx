@@ -9,6 +9,8 @@ import {
 } from '@tanstack/react-router'
 import { useEffect, useId, useRef, useState } from 'react'
 import { trackEvent } from '../../../features/analytics/track.ts'
+import { sessionEndMessage } from '../../../features/auth/session-end.ts'
+import { useMountedRef } from '../../../features/auth/use-mounted.ts'
 import {
   BillingCard,
   BillingError,
@@ -36,6 +38,7 @@ import {
 } from '../../../features/billing/customer.functions.ts'
 import { getCustomerRefunds } from '../../../features/billing/refund.functions.ts'
 import { RefundSection } from '../../../features/billing/refund-section.tsx'
+import { usePageLocale } from '../../../features/i18n/page-locale.ts'
 import { packExpiryDays } from '../../../features/marketing/pricing-data.ts'
 import { formatPrice } from '../../../features/marketing/sections/pricing.tsx'
 import { holdReloadDuring } from '../../../features/routing/chunk-reload.ts'
@@ -83,6 +86,8 @@ function BillingPage() {
   const { dailyCredits } = workspaceRoute.useLoaderData()
   const { slug } = Route.useParams()
   const router = useRouter()
+  const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -195,6 +200,7 @@ function BillingPage() {
           },
         }),
       )
+      if (!mounted.current) return
       if (!result.ok) {
         setMessage(errorMessage(result.error))
         return
@@ -209,10 +215,11 @@ function BillingPage() {
           : m.billing_page_updated(),
       )
       await router.invalidate()
-    } catch {
-      setMessage(m.billing_page_update_failed())
+    } catch (error) {
+      if (!mounted.current) return
+      setMessage(sessionEndMessage(error, pageLocale) ?? m.billing_page_update_failed())
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 
@@ -239,12 +246,14 @@ function BillingPage() {
           },
         }),
       )
+      if (!mounted.current) return
       if (result.ok) window.location.assign(result.result.url)
       else setMessage(errorMessage(result.error))
-    } catch {
-      setMessage(m.billing_page_checkout_failed())
+    } catch (error) {
+      if (!mounted.current) return
+      setMessage(sessionEndMessage(error, pageLocale) ?? m.billing_page_checkout_failed())
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 

@@ -1,4 +1,5 @@
 import { m } from '../../paraglide/messages.js'
+import type { Locale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 // 按当前页面语言惰性取文案，避免模块初始化时固定为默认语言。
@@ -153,44 +154,33 @@ export const ACCOUNT_COPY = {
       return m.account_twofactor_turnedoff()
     },
   },
-  errors: {
-    get INVALID_PASSWORD() {
-      return m.account_errors_invalid_password()
-    },
-    get PASSWORD_TOO_SHORT() {
-      return m.account_errors_password_too_short()
-    },
-    get PASSWORD_TOO_LONG() {
-      return m.account_errors_password_too_long()
-    },
-    get VALIDATION_ERROR() {
-      return m.account_errors_validation_error()
-    },
-    get INVALID_CODE() {
-      return m.account_errors_invalid_code()
-    },
-    get INVALID_TWO_FACTOR_AUTHENTICATION() {
-      return m.account_errors_invalid_two_factor_authentication()
-    },
-    get SESSION_REQUIRED() {
-      return m.account_errors_session_required()
-    },
-    get USER_BANNED() {
-      return m.account_errors_user_banned()
-    },
-    get RATE_LIMITED() {
-      return m.account_errors_rate_limited()
-    },
-    get ACCOUNT_SWITCHED() {
-      return m.account_errors_account_switched()
-    },
-    get unknown() {
-      return m.account_errors_unknown()
-    },
-  } as Record<string, string>,
 } as const
 
-/** Better Auth 客户端返回的错误：按错误码取文案 */
-export function errorMessage(error: { code?: string | undefined } | null | undefined): string {
-  return ACCOUNT_COPY.errors[error?.code ?? ''] ?? ACCOUNT_COPY.errors.unknown ?? ''
+const ACCOUNT_ERRORS: Record<string, (inputs: object, options: { locale: Locale }) => string> = {
+  INVALID_PASSWORD: m.account_errors_invalid_password,
+  PASSWORD_TOO_SHORT: m.account_errors_password_too_short,
+  PASSWORD_TOO_LONG: m.account_errors_password_too_long,
+  VALIDATION_ERROR: m.account_errors_validation_error,
+  INVALID_CODE: m.account_errors_invalid_code,
+  INVALID_TWO_FACTOR_AUTHENTICATION: m.account_errors_invalid_two_factor_authentication,
+  SESSION_REQUIRED: m.account_errors_session_required,
+  USER_BANNED: m.account_errors_user_banned,
+  RATE_LIMITED: m.account_errors_rate_limited,
+  ACCOUNT_SWITCHED: m.account_errors_account_switched,
+}
+
+/**
+ * 帐户页写入被拒时按错误码取文案。`locale` 传页面渲染时的语言（usePageLocale）：另一标签页换成语言不同的账号后，
+ * 直接取当前语言会得到新账号的语言。没有对应文案时返回 null，由调用方给自己的失败提示。
+ */
+export function knownErrorMessage(code: string | undefined, locale: Locale): string | null {
+  return ACCOUNT_ERRORS[code ?? '']?.({}, { locale }) ?? null
+}
+
+/** Better Auth 客户端返回的错误：按错误码取文案，没有对应文案时为通用失败提示 */
+export function errorMessage(
+  error: { code?: string | undefined } | null | undefined,
+  locale: Locale,
+): string {
+  return knownErrorMessage(error?.code, locale) ?? m.account_errors_unknown({}, { locale })
 }

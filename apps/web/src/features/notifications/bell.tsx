@@ -15,7 +15,7 @@ import {
   SheetTrigger,
 } from '@saas/ui'
 import { Bell, Check, ChevronRight, CircleAlert, X } from '@saas/ui/icons'
-import { Link, useRouter } from '@tanstack/react-router'
+import { Link, useLocation, useRouter } from '@tanstack/react-router'
 import {
   type ComponentPropsWithoutRef,
   forwardRef,
@@ -27,6 +27,9 @@ import {
 } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale } from '../../paraglide/runtime.js'
+import { sessionEndMessage } from '../auth/session-end.ts'
+import { useMountedRef } from '../auth/use-mounted.ts'
+import { usePageLocale } from '../i18n/page-locale.ts'
 import {
   badgeText,
   type NotificationRow,
@@ -98,6 +101,9 @@ BellButton.displayName = 'BellButton'
 export function NotificationBell() {
   const { slug, status, page, refresh, markRead, revealCenter } = useNotifications()
   const router = useRouter()
+  const pathname = useLocation({ select: (location) => location.pathname })
+  const pageLocale = usePageLocale(pathname)
+  const mounted = useMountedRef()
   const desktop = useSyncExternalStore(subscribeDesktop, desktopSnapshot, desktopServerSnapshot)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -138,16 +144,18 @@ export function NotificationBell() {
     setActionError('')
     try {
       const { link } = await markRead(id)
+      if (!mounted.current) return
       if (follow && link) {
         setOpen(false)
         await router.navigate({ href: link })
         return
       }
       setFocusAfter({ id })
-    } catch {
-      setActionError(m.notifications_action_failed())
+    } catch (error) {
+      if (!mounted.current) return
+      setActionError(sessionEndMessage(error, pageLocale) ?? m.notifications_action_failed())
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 

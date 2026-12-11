@@ -2,8 +2,10 @@ import { Chat } from '@ai-sdk/react'
 import { DefaultChatTransport } from 'ai'
 import { useSyncExternalStore } from 'react'
 import { m } from '../../paraglide/messages.js'
+import { getLocale, type Locale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { trackEvent } from '../analytics/track.ts'
+import { sessionEndMessage } from '../auth/session-end.ts'
 import {
   type ChatMessageStatus,
   type ChatUIMessage,
@@ -86,6 +88,8 @@ export class ChatSession {
   #disposed = false
   #state: ChatSessionState
   readonly #listeners = new Set<() => void>()
+  /** 页面渲染时的语言，提示不随另一标签页改掉的语言 Cookie 变（i18n/page-locale.ts） */
+  readonly #pageLocale: Locale
   readonly #start: (() => Promise<string>) | undefined
   readonly #onStarted: ((id: string) => void) | undefined
   readonly #reconcileDelays: readonly number[]
@@ -98,6 +102,7 @@ export class ChatSession {
     this.readOnly = options.readOnly
     this.conversationId = options.conversationId
     this.#models = options.models
+    this.#pageLocale = getLocale()
     this.#start = options.start
     this.#onStarted = options.onStarted
     const model =
@@ -206,14 +211,16 @@ export class ChatSession {
         if (this.#disposed) return
         this.conversationId = id
         this.#onStarted?.(id)
-      } catch {
+      } catch (error) {
+        // 离开页面已销毁会话：不更新状态，也不能把后来打开的页面跳到登录页
+        if (this.#disposed) return
         this.set({
-          startError: m.subject_chat_start_failed(),
+          startError: sessionEndMessage(error, this.#pageLocale) ?? m.subject_chat_start_failed(),
           ...(fromDraft && !this.#state.draft ? { draft: text } : {}),
         })
         return
       } finally {
-        this.set({ starting: false })
+        if (!this.#disposed) this.set({ starting: false })
       }
     }
     if (this.#disposed) return

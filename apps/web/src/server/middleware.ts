@@ -11,6 +11,7 @@ import { createMiddleware } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { assertRealSession } from '../features/admin/impersonation.ts'
+import { BANNED_ERROR } from '../features/auth/session-end.ts'
 import { readRequestSession } from '../features/i18n/session.server.ts'
 import { requireFeature } from './feature-gates.ts'
 import { getWebRuntime } from './runtime.ts'
@@ -28,6 +29,17 @@ import { resolveDefaultWorkspace, resolveWorkspaceBySlug } from './workspace-con
 /** 未登录时跳转的页面（`/login` 由认证页面提供） */
 export const LOGIN_PATH = '/login'
 
+/** 会话缺失（401）或封禁（403）转登录页；封禁只在提交（POST）时标出，供页面按钮留在原页提示（features/auth/session-end.ts） */
+function throwLoginRedirectOnSessionError(error: unknown): void {
+  if (error instanceof AppError && (error.status === 401 || error.status === 403)) {
+    const href =
+      error.status === 403 && getRequest().method === 'POST'
+        ? `${LOGIN_PATH}?error=${BANNED_ERROR}`
+        : LOGIN_PATH
+    throw redirect({ href })
+  }
+}
+
 /**
  * 读取会话并注入 `{ db, user, session }`；未登录重定向到 `/login`。
  * 应用页面按数据库校验有效会话与封禁，防止删号后的缓存 Cookie 触发个人空间补建。
@@ -43,8 +55,7 @@ export const withSession = createMiddleware({ type: 'function' }).server(async (
       headers: getRequest().headers,
     })
   } catch (error) {
-    if (error instanceof AppError && (error.status === 401 || error.status === 403))
-      throw redirect({ href: LOGIN_PATH })
+    throwLoginRedirectOnSessionError(error)
     throw error
   }
   return next({ context: { db, user: result.user, session: result.session } })
@@ -54,12 +65,19 @@ export const withSession = createMiddleware({ type: 'function' }).server(async (
 export const withRealSession = createMiddleware({ type: 'function' })
   .middleware([withSession])
   .server(async ({ context, next }) => {
-    // 敏感入口独立实时校验，不复用语言 / 只读页面缓存。
-    const fresh = await requireFreshSession({
-      auth: getWebRuntime().auth,
-      db: context.db,
-      headers: getRequest().headers,
-    })
+    let fresh: FreshSession
+    try {
+      // 敏感入口独立实时校验，不复用语言 / 只读页面缓存。
+      fresh = await requireFreshSession({
+        auth: getWebRuntime().auth,
+        db: context.db,
+        headers: getRequest().headers,
+      })
+    } catch (error) {
+      throwLoginRedirectOnSessionError(error)
+      throw error
+    }
+    // 模拟登录被拒（IMPERSONATION_FORBIDDEN）必须原样抛出，不能转成登录跳转
     assertRealSession(fresh.session)
     return next({ context: fresh })
   })

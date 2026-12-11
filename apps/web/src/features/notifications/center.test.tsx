@@ -6,7 +6,8 @@ import { NotificationCenter } from './center.tsx'
 import { type NotificationPage, NotificationsContext, type NotificationsState } from './store.tsx'
 
 const router = vi.hoisted(() => ({ navigate: vi.fn(), hash: '' }))
-vi.mock('@tanstack/react-router', () => ({
+vi.mock('@tanstack/react-router', async (original) => ({
+  ...(await original<typeof import('@tanstack/react-router')>()),
   useRouter: () => ({ navigate: router.navigate }),
   useLocation: ({ select }: { select: (location: { hash: string }) => unknown }) =>
     select({ hash: router.hash }),
