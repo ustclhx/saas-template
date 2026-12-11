@@ -10,7 +10,7 @@ const labels: Record<OperationsEvent['event'], string> = {
   'reconciliation.failed': [
     'A daily billing check failed for a workspace',
     "Either its credit balance did not match its credit history, or its subscription could not be checked or updated with Stripe or PayPal. Nothing was changed here, and the customer's access stays the same.",
-    'What to do: open Activity log in the admin panel and filter by the Workspace ID below to see what failed. If the same workspace is reported again tomorrow, ask your developer to look into it.',
+    'What to do: open Activity log in the admin panel, filter by the Workspace ID below, and open Details to see what failed. If the same workspace is reported again tomorrow, ask your developer to look into it.',
   ].join('\n'),
   'billing.daily_incomplete': [
     'Daily billing checks did not finish',
@@ -20,11 +20,11 @@ const labels: Record<OperationsEvent['event'], string> = {
   'reconciliation.subscription_missing': [
     "A customer's subscription could not be found at Stripe or PayPal",
     'Their subscription status here was not changed, so they may still have access without paying.',
-    "What to do: open Subscriptions in the admin panel and search for the Workspace ID below to get the customer's email and their Stripe or PayPal subscription ID, then check with that provider. If the subscription is really gone, ask your developer to end it here. You will get this message every day until it is resolved.",
+    "What to do: open Subscriptions in the admin panel, search for the Workspace ID below, and open Details to get the customer's email and their Stripe or PayPal subscription ID, then check with that provider. If the subscription is really gone, ask your developer to end it here. You will get this message every day until it is resolved.",
   ].join('\n'),
   'reconciliation.provider_mismatch': [
     'Many subscriptions could not be found at the payment provider',
-    'This usually means the site is connected to the wrong payment account or keys, so new payments could fail or go to the wrong account. Existing customers keep their access and no subscriptions were changed.',
+    'This usually means the site is connected to the wrong payment account or keys, so new payments could fail or go to the wrong account. Existing customers keep their access and those subscriptions were not changed.',
     'What to do: ask your developer right away to check that the payment keys match the account you use to collect payments. Reference below shows whether this is Stripe or PayPal, and Count shows how many subscriptions could not be found.',
   ].join('\n'),
   'reconciliation.test_subscriptions_missing': [
@@ -35,7 +35,7 @@ const labels: Record<OperationsEvent['event'], string> = {
   'reconciliation.cancel_unconfirmed': [
     'A PayPal subscription is still open after a cancellation request',
     'Our earlier cancellation request was not confirmed, and the system will not send it again automatically. While it stays open, the customer could be charged again.',
-    "What to do: open Subscriptions in the admin panel and search for the Workspace ID below to get the customer's email and PayPal subscription ID, then check PayPal and cancel it there if it is still open. You will get this message every day until it is cancelled.",
+    "What to do: open Subscriptions in the admin panel, search for the Workspace ID below, and open Details to get the customer's email and PayPal subscription ID, then check PayPal and cancel it there if it is still open. You will get this message every day until it is cancelled.",
   ].join('\n'),
   'queue.dead_letter': 'Events queue dead letter',
   'ops.bulk_job.guard_tripped': 'Bulk job guard tripped; nothing unsafe was deleted or sent',
@@ -58,12 +58,12 @@ const summaryLabels: Partial<Record<OperationsEvent['event'], string>> = {
   'reconciliation.subscription_missing': [
     'Many customer subscriptions could not be found at Stripe or PayPal',
     'Count below is the total. Their status here was not changed, so these customers may still have access without paying.',
-    'What to do: ask your developer for the full list, because only the first 10 get their own message. You will get this message every day until fewer are left.',
+    'What to do: ask your developer for the full list, because only the first 10 get their own message. You will get this message every day until 10 or fewer are left.',
   ].join('\n'),
   'reconciliation.cancel_unconfirmed': [
     'Many PayPal subscriptions are still open after cancellation requests',
     'Count below is the total. The system will not send the cancellation requests again automatically. While they stay open, customers could be charged again.',
-    'What to do: ask your developer for the full list, because only the first 10 get their own message, then cancel them in PayPal. You will get this message every day until fewer are left.',
+    'What to do: ask your developer for the full list, because only the first 10 get their own message, then cancel them in PayPal. You will get this message every day until 10 or fewer are left.',
   ].join('\n'),
 }
 

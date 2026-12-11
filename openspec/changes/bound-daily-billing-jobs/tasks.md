@@ -32,7 +32,7 @@
 
 - [x] 6.1 更新 `docs/bulk-jobs.md`、计费与任务文档、运营通知手册、第三方登记表、任务登记；按旧说法全仓搜一遍
 - [x] 6.2 `docs/upgrades/` 下一版草稿，写明衍生项目要做什么
-- [ ] 6.3 `pnpm check`、`typecheck`、`check:deps`、`check:singletons`、`test`、`build` 通过
+- [x] 6.3 `pnpm check`、`typecheck`、`check:deps`、`check:singletons`、`test`、`build` 通过
 
 ## 7. 上线验收（协调者）
 
