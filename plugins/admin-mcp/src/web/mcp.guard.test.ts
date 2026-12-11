@@ -27,16 +27,33 @@ function documentedTools() {
     })
 }
 
+type ParamSchema = {
+  readonly description?: string
+  readonly properties?: Record<string, ParamSchema>
+  readonly items?: ParamSchema
+  readonly anyOf?: readonly ParamSchema[]
+}
+
+/** 列出缺说明的参数路径，含对象与数组内层的参数。 */
+function undocumentedParams(schema: ParamSchema, path: string): string[] {
+  return [
+    ...Object.entries(schema.properties ?? {}).flatMap(([name, param]) => [
+      ...(param.description?.trim() ? [] : [`${path}.${name}`]),
+      ...undocumentedParams(param, `${path}.${name}`),
+    ]),
+    ...(schema.items ? undocumentedParams(schema.items, `${path}[]`) : []),
+    ...(schema.anyOf ?? []).flatMap((option) => undocumentedParams(option, path)),
+  ]
+}
+
 it('登记的 MCP 工具和参数都提供说明，且只读标记与 scope 一致', () => {
   for (const { spec, scope } of adminTools) {
     expect(spec.description?.trim().length, spec.name).toBeGreaterThanOrEqual(20)
     expect(spec.annotations?.readOnlyHint, spec.name).toBe(scope === 'admin:read')
-
-    for (const [name, schema] of Object.entries(spec.inputSchema.properties ?? {})) {
-      expect(schema, `${spec.name}.${name}`).toMatchObject({
-        description: expect.stringMatching(/\S/),
-      })
-    }
+    expect(
+      undocumentedParams(spec.inputSchema as ParamSchema, spec.name),
+      '以上参数缺说明：顶层写在工具的 params，内层在 zod 字段上加 .describe()',
+    ).toEqual([])
   }
 })
 
