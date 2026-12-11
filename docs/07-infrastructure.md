@@ -8,7 +8,7 @@ Cloudflare 项目创建自身的 Postgres、Hyperdrive、KV、Queues、R2 与域
 
 KV、R2 桶与队列（含死信队列）不再手工创建和回填 ID，由 `pnpm deploy:resources` 在部署前按约定名称查找或创建，
 写出已填好 ID 的部署配置 `apps/{web,jobs}/wrangler.deploy.json`（已 gitignore），已提交的 `wrangler.jsonc` 不被修改。
-设计与取舍见 `openspec/changes/add-deploy-autoprovision/design.md`（归档后在 `openspec/changes/archive/` 下）。
+设计与取舍见 `openspec/changes/archive/2026-12-11-add-deploy-autoprovision/design.md`。
 
 ```sh
 pnpm deploy:resources --env staging            # 只读计划：列出每个绑定的期望名称、来源与 ID

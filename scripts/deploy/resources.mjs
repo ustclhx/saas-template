@@ -4,7 +4,7 @@
  *
  * 读取已提交的 apps/{web,jobs}/wrangler.jsonc，按约定名称解析目标环境的 KV、R2、队列与 Hyperdrive，
  * 写出 apps/<app>/wrangler.deploy.json（已 gitignore）。默认只读（plan）；已固定 ID 不调用 API。
- * 模式与顺序见 openspec/changes/add-deploy-autoprovision/design.md 决策 3、6、7。
+ * 模式与顺序见 openspec/changes/archive/2026-12-11-add-deploy-autoprovision/design.md 决策 3、6、7。
  */
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
