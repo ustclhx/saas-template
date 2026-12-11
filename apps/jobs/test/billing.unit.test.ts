@@ -545,9 +545,8 @@ it.each(['workspace', 'metrics'] as const)(
 it('对账告警每轮最多 10 条明细与 1 条汇总，sourceId 只含 UTC 日与序号，当天重跑不产生新键', async () => {
   const send = vi.fn().mockResolvedValue(undefined)
   const queue = { send, sendBatch: vi.fn() }
-  const now = new Date('2026-11-25T04:00:00Z')
   const run = async () => {
-    const alerts = reconciliationAlerts(queue, now)
+    const alerts = reconciliationAlerts(queue, '2026-11-25')
     for (let index = 0; index < 300; index++) await alerts.alert({ workspaceId: id })
     await alerts.flush()
   }
@@ -617,6 +616,22 @@ describe('daily run record', () => {
       ['subscription_reconciliation', 'incomplete'],
     ])
     expect(dailyRun.finish).toHaveBeenCalledOnce()
+  })
+  it('dates reconciliation alerts by the scheduled day, not the day it actually ran', async () => {
+    const send = vi.fn().mockResolvedValue(undefined)
+    mocks.credits.mockImplementation(async (_db, options) => {
+      await options.alert({ workspaceId: id })
+      return { processed: 0, failures: [] }
+    })
+    await runBillingSchedule(
+      BILLING_DAILY_CRON,
+      { ...env, eventsQueue: { send, sendBatch: vi.fn() } },
+      undefined,
+      new Date('2001-03-04T04:00:00Z'),
+    )
+    expect(send.mock.calls[0]?.[0].operations).toEqual([
+      { event: 'reconciliation.failed', sourceId: 'reconciliation:2001-03-04:1', workspaceId: id },
+    ])
   })
   it('does nothing when the day is already done or still running', async () => {
     mocks.claim.mockResolvedValue(null)

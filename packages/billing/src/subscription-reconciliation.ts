@@ -9,7 +9,7 @@ import {
 } from '@saas/db'
 import type { PaymentProviderId } from '@saas/db/schema'
 import { BULK_JOB_TIME_FLOOR, bulkJobOutcome, checkBulkJobTime } from '@saas/shared/bulk-job'
-import { and, asc, eq, gt, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm'
+import { type AnyColumn, and, asc, eq, gt, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import { type CronOptions, type CronResult, recordFailure } from './cron-failure.ts'
 import { type CronScope, workspaceScope } from './cron-scope.ts'
 import { applyBillingEvent, type BillingProviders, prepareBillingEvents } from './events.ts'
@@ -57,7 +57,7 @@ export interface SubscriptionReconciliationOptions extends CronOptions, CronScop
   now?: () => Date
   /** 返回是否已成功交给告警队列；没成功的数量变化不记下，下一圈再报 */
   notify?: (notice: SubscriptionNotice) => Promise<boolean>
-  /** 约每 30 秒调用一次（续租）；抛错即停止整轮，不再发请求 */
+  /** 续租：约每 30 秒、每次认领取消之前、每次保存位置之前；抛错即停止整轮，不再发请求也不再保存 */
   onProgress?: () => Promise<void>
   /** 仅供测试：时限、单调时钟，以及避免并行测试互相覆盖续跑位置的键 */
   timing?: { budgetMs?: number; callTimeoutMs?: number; monotonic?: () => number }
@@ -67,7 +67,7 @@ export interface SubscriptionReconciliationOptions extends CronOptions, CronScop
 interface State {
   /** 第二段上次处理到的订阅编号；空表示从头开始 */
   afterId: string | null
-  /** 到期取消里上轮读取超时的，排在其他待取消之后 */
+  /** 到期取消里上次超时或明确没执行的，排在其他待取消之后；次序就是最近一次失败的先后 */
   deferred: string[]
   /** 已报过的测试账号查不到的数量 */
   testMissing: number
@@ -78,6 +78,8 @@ class BudgetExhausted extends Error {
     super('Subscription reconciliation ran out of time')
   }
 }
+/** 本轮已被接管或续租失败：整轮立刻停下，不能当成某一条的失败 */
+class RoundLost extends Error {}
 class RemoteCallTimeout extends Error {
   constructor(ms: number, cause: unknown) {
     super(`Payment provider did not respond within ${ms} ms`, { cause })
@@ -169,11 +171,26 @@ export async function runSubscriptionReconciliation(
   const missing = new Map(
     rows.filter((row) => row.remoteMissingAt).map((row) => [row.id, row.remoteMissingAt as Date]),
   )
-  const answered = new Map<PaymentProviderId, { found: number; missing: number }>()
+  /** 本轮平台明确回答的条数；realMissing 是其中真实用户查不到的 */
+  const answered = new Map<
+    PaymentProviderId,
+    { found: number; missing: number; realMissing: number }
+  >()
   const unconfirmed: NoticeTarget[] = []
+  /** 该取消但本轮名额已用完的 */
+  const skipped = new Set<string>()
   let cancels = 0
   let capReached = false
+  /** 取消结果不明，又因整段时限没能回读：这一轮没做完 */
+  let unverified = false
 
+  const renew = async () => {
+    try {
+      await options.onProgress?.()
+    } catch (cause) {
+      throw new RoundLost('Round was taken over', { cause })
+    }
+  }
   const timeLeft = () => deadline - monotonic()
   const requireTime = () => {
     if (timeLeft() < MIN_CALL_MS) throw markRequestNotExecuted(new BudgetExhausted())
@@ -219,7 +236,13 @@ export async function runSubscriptionReconciliation(
     !(row.currentPeriodStart && row.currentPeriodStart > row.reconcileCancelRequestedAt)
 
   /** 先落库再发取消：提交成功的这一轮才能发。条件在库里再核对一次，两轮并发时只有一轮得到行 */
-  const claimCancel = async (id: string) => {
+  const claimCancel = async (
+    id: string,
+    read: Pick<Row, 'currentPeriodStart' | 'currentPeriodEnd'>,
+  ) => {
+    // 读取之后付款通知写入了新账期的，手上的判断已过时，认领不到
+    const unchanged = (column: AnyColumn, value: Date | null) =>
+      sql`date_trunc('milliseconds', ${column}) is not distinct from ${value?.toISOString() ?? null}::timestamptz`
     const [row] = await db
       .update(subscription)
       // 数据库时钟截到毫秒，释放时能按原值比对
@@ -232,6 +255,8 @@ export async function runSubscriptionReconciliation(
           inArray(subscription.status, ['active', 'trialing', 'past_due', 'paused', 'canceled']),
           gte(subscription.currentPeriodEnd, BULK_JOB_TIME_FLOOR),
           lte(subscription.currentPeriodEnd, sql`now()`),
+          unchanged(subscription.currentPeriodStart, read.currentPeriodStart),
+          unchanged(subscription.currentPeriodEnd, read.currentPeriodEnd),
           or(
             isNull(subscription.reconcileCancelRequestedAt),
             gt(subscription.currentPeriodStart, subscription.reconcileCancelRequestedAt),
@@ -276,8 +301,9 @@ export async function runSubscriptionReconciliation(
       return remote
     }
     const answer = (kind: 'found' | 'missing') => {
-      const counts = answered.get(row.provider) ?? { found: 0, missing: 0 }
+      const counts = answered.get(row.provider) ?? { found: 0, missing: 0, realMissing: 0 }
       counts[kind]++
+      if (kind === 'missing' && !excluded.has(row.workspaceId)) counts.realMissing++
       answered.set(row.provider, counts)
     }
     let snapshot: SubscriptionSnapshot
@@ -298,18 +324,29 @@ export async function runSubscriptionReconciliation(
       missing.delete(row.id)
     }
     let stillOpen = false
+    // 平台已收款并开始新账期，本地还没收到通知：只同步。不能只看结束时间在将来：暂停中的订阅，
+    // 下次扣款日可能自己往后走而没有收款，只看它会让到期取消永远发不出去
+    const knownStart = current.currentPeriodStart ?? current.currentPeriodEnd
+    const renewed =
+      knownStart !== null &&
+      snapshot.currentPeriodStart !== null &&
+      snapshot.currentPeriodStart > knownStart &&
+      snapshot.currentPeriodEnd !== null &&
+      snapshot.currentPeriodEnd > dbNow
     // PayPal 终止后本地仍保留 cancelAtPeriodEnd=true；先读远端状态，已终止时不再取消
     if (verdict.ok && !terminal(snapshot) && (claimed(current) || due(current))) {
       if (claimed(current)) {
         // 已经发过取消，平台可能收到了也可能没有：只读核查，绝不自动再发
         const age = dbNow.getTime() - (current.reconcileCancelRequestedAt as Date).getTime()
         stillOpen = age >= CANCEL_CONFIRM_AFTER_MS
-      } else if (cancels >= cap) {
+      } else if (!renewed && cancels >= cap) {
         // 超出上限的取消留到下一轮；本轮仍按远端快照同步本地状态
         capReached = true
-      } else {
+        skipped.add(row.id)
+      } else if (!renewed) {
+        await renew()
         requireTime()
-        const claimedAt = await claimCancel(row.id)
+        const claimedAt = await claimCancel(row.id, current)
         // 另一轮已经认领，或用户刚恢复订阅：手上的快照可能已过时，整条留给对方或下一轮
         if (!claimedAt) return
         cancels++
@@ -335,7 +372,10 @@ export async function runSubscriptionReconciliation(
             throw error
           }
           // 结果不明：保留认领。时间够就回读一次，平台已终止就照常同步，否则记失败
-          const after = await read().catch(() => null)
+          const after = await read().catch((cause: unknown) => {
+            if (cause instanceof BudgetExhausted) unverified = true
+            return null
+          })
           if (!after || !terminal(after))
             throw new Error(
               `Cancellation result is unknown and will not be resent: ${error instanceof Error ? error.message : 'request failed'}`,
@@ -373,6 +413,7 @@ export async function runSubscriptionReconciliation(
   }
 
   const saveState = async () => {
+    await renew()
     await db
       .insert(setting)
       .values({ key: stateKey, value: { ...state } })
@@ -384,18 +425,17 @@ export async function runSubscriptionReconciliation(
   let savedAt = monotonic()
   const progress = async () => {
     if (monotonic() - savedAt < SAVE_INTERVAL_MS) return
-    await options.onProgress?.()
     await saveState()
     savedAt = monotonic()
   }
 
-  // 第一段：到期取消相关。没认领的最早到期在前，上轮超时的在后，已认领待确认的最后只读核查
-  const deferred = new Set(state.deferred)
+  // 第一段：到期取消相关。没失败过的最早到期在前；再只读核查已认领待确认的；上次超时或没执行成的最后，
+  // 按最近一次失败的先后轮流，刚又失败的排到队尾，其余的迟早轮得到
   const unclaimed = verdict.ok ? rows.filter((row) => due(row) && !claimed(row)) : []
   const first = [
-    ...unclaimed.filter((row) => !deferred.has(row.id)),
-    ...unclaimed.filter((row) => deferred.has(row.id)),
+    ...unclaimed.filter((row) => !state.deferred.includes(row.id)),
     ...(verdict.ok ? rows.filter(claimed) : []),
+    ...state.deferred.flatMap((id) => unclaimed.find((row) => row.id === id) ?? []),
   ]
   // 第二段：其余的按编号从上次停下的位置往后，到末尾再从头绕回
   const inFirst = new Set(first.map((row) => row.id))
@@ -406,31 +446,32 @@ export async function runSubscriptionReconciliation(
 
   let done = 0
   /** 处理一段；返回 false 表示时限用完，停在当前这条之前 */
-  const walk = async (batch: readonly Row[], after: (row: Row, timedOut: boolean) => void) => {
+  const walk = async (batch: readonly Row[], after: (row: Row, retryLater: boolean) => void) => {
     for (const row of batch) {
-      let timedOut = false
+      let retryLater = false
       try {
         requireTime()
         await reconcile(row)
       } catch (error) {
         if (error instanceof BudgetExhausted) return false
-        timedOut = error instanceof RemoteCallTimeout
+        if (error instanceof RoundLost) throw error.cause
+        retryLater = error instanceof RemoteCallTimeout || isRequestNotExecuted(error)
         await recordFailure(db, result, options, JOB, row.workspaceId, row.id, error)
       }
       done++
-      after(row, timedOut)
+      after(row, retryLater)
       await progress()
     }
     return true
   }
-  // 不再需要取消的从「上轮超时」里去掉；时钟偏差时没有第一段，名单原样留着
+  // 不再需要取消的从名单里去掉；时钟偏差时没有第一段，名单原样留着
   const pending = new Set(unclaimed.map((row) => row.id))
-  if (verdict.ok) for (const id of deferred) if (!pending.has(id)) deferred.delete(id)
-  state.deferred = [...deferred]
-  const trackDeferred = (row: Row, timedOut: boolean) => {
-    if (timedOut && pending.has(row.id)) deferred.add(row.id)
-    else deferred.delete(row.id)
-    state.deferred = [...deferred]
+  if (verdict.ok) state.deferred = state.deferred.filter((id) => pending.has(id))
+  const trackDeferred = (row: Row, retryLater: boolean) => {
+    // 名额用完没轮到的不算失败，留在原来的位置
+    if (skipped.has(row.id)) return
+    state.deferred = state.deferred.filter((id) => id !== row.id)
+    if (retryLater && pending.has(row.id)) state.deferred.push(row.id)
   }
   const advance = (row: Row) => {
     state.afterId = row.id
@@ -446,7 +487,7 @@ export async function runSubscriptionReconciliation(
       if (finished) state.afterId = null
     }
   }
-  if (!finished) {
+  if (!finished || unverified) {
     result.incomplete = true
     result.remaining = rows.length - done
   }
@@ -473,13 +514,12 @@ export async function runSubscriptionReconciliation(
           (a.id < b.id ? -1 : 1),
       )
     const real = gone.filter((row) => !excluded.has(row.workspaceId))
-    // 密钥或账户配错时两类账号会一起查不到，比例按该平台本轮得到明确回答的全部订阅算
+    // 条数、比例和总数都只按本轮的明确回答算，以前留下的标记不算；
+    // 密钥或账户配错时两类账号会一起查不到，比例按该平台全部订阅算
     const mismatched = new Set(
       [...answered]
         .filter(
-          ([provider, counts]) =>
-            real.filter((row) => row.provider === provider).length >= MISMATCH_MIN_REAL &&
-            counts.missing * 2 >= counts.missing + counts.found,
+          ([, counts]) => counts.realMissing >= MISMATCH_MIN_REAL && counts.missing >= counts.found,
         )
         .map(([provider]) => provider),
     )
@@ -487,7 +527,7 @@ export async function runSubscriptionReconciliation(
       await options.notify?.({
         kind: 'provider_mismatch',
         provider,
-        count: gone.filter((row) => row.provider === provider).length,
+        count: answered.get(provider)?.missing ?? 0,
       })
     const listed = real.filter((row) => !mismatched.has(row.provider))
     if (listed.length)

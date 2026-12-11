@@ -113,14 +113,14 @@ Idempotency-Key: <event>:<sourceId>
 
 | 事件 | 什么时候发 | 来源编号 | 要做什么 |
 |---|---|---|---|
-| `billing.daily_incomplete` | 当天的检查出错、到时限、被中断或没有触发；`count` 是没跑完的项数 | `billing_daily:<日期>` | 偶尔一次不用处理；连续两天就查 `billing_daily_run` 和任务日志 |
+| `billing.daily_incomplete` | 当天的检查出错、到时限、被中断或没有触发；`count` 是没跑完的项数 | `billing_daily:<日期>` | 下一天会再试。刚改过支付配置、没跑完 2 项以上，或连续两天收到，就查 `billing_daily_run` 和任务日志；三项都没跑且日志有 `billing.runtime_invalid`，是支付模式或密钥填错、没填 |
 | `reconciliation.failed` | 某个空间的积分与流水对不上，或订阅同步失败（有汇总） | `reconciliation:<日期>:<序号或 summary>` | 查审计 `billing.cron.credit_reconciliation.failed`、`billing.cron.subscription_reconciliation.failed` 里的原因 |
 | `reconciliation.subscription_missing` | 真实用户的订阅在支付平台查不到，每天发直到处理（有汇总） | `subscription_missing:<订阅 ID 或 summary>:<日期>` | 到 Stripe 或 PayPal 后台核对。账号其实是测试账号的，在用户页标记后即停 |
-| `reconciliation.provider_mismatch` | 某平台有 5 个以上真实用户的订阅查不到，且一半以上都查不到；代替该平台的明细 | `provider_mismatch:<平台>:<日期>` | 马上核对支付密钥是不是收款账户的 |
+| `reconciliation.provider_mismatch` | 本轮某平台明确回答查不到的真实用户订阅有 5 条以上，且占它本轮明确回答的一半以上；代替该平台的明细 | `provider_mismatch:<平台>:<日期>` | 马上核对支付密钥是不是收款账户的 |
 | `reconciliation.test_subscriptions_missing` | 测试账号和管理员账号查不到的总数变了，包括减少到 0 | `test_subscriptions_missing:<数量>:<日期>` | 不用处理 |
 | `reconciliation.cancel_unconfirmed` | 发过 PayPal 到期取消但结果不明，PayPal 上仍没取消，每天发直到取消（有汇总） | `cancel_unconfirmed:<订阅 ID 或 summary>:<日期>` | 到 PayPal 后台找到这条订阅，没取消就手动取消。系统不会自动再发 |
 
-来源编号里的订阅 ID 是本站编号，查平台编号（只读）：
+来源编号里的订阅 ID 是本站编号。在后台 Orders & refunds > Subscriptions 搜它，打开 Details 能看到客户邮箱和平台编号；同一空间可能有多条订阅，不要只按空间找。也可以查库（只读）：
 `select provider, provider_subscription_id, status, reconcile_cancel_requested_at, remote_missing_at from subscription where id = '<订阅 ID>'`。
 
 通用 webhook 的接收端如果按事件名放行，要加上这几种新事件。

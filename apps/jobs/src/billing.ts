@@ -189,15 +189,14 @@ export const RECONCILIATION_ALERT_CAP = 10
 
 /**
  * 对账告警：每轮最多 10 条明细，超出部分在本轮结束时合并为 1 条含失败总数的汇总。
- * sourceId 只由「对账 + UTC 日 + 序号」组成，当天重跑或重放产生相同的 sourceId，
+ * sourceId 只由「对账 + 计划日（UTC）+ 序号」组成，当天重跑或重放产生相同的 sourceId，
  * 运维通知消费者按审计标记跳过，因此每天最多 10 条明细与 1 条汇总。
  */
 export function reconciliationAlerts(
   eventsQueue: QueueProducer<unknown> | undefined,
-  now: Date,
+  day: string,
   cap = RECONCILIATION_ALERT_CAP,
 ) {
-  const day = utcDay(now)
   let total = 0
   return {
     alert: async (failure: Pick<CronFailure, 'workspaceId'>) => {
@@ -438,7 +437,7 @@ export const BILLING_JOBS: readonly BillingJob[] = [
         cap: SUBSCRIPTION_CANCEL_CAP,
         capUnit: '次外部取消',
         order:
-          '到期取消按 current_period_end 升序，再按 ID，上轮读取超时的排后；其余按 ID 从上次停下的位置往后同步',
+          '到期取消按 current_period_end 升序，再按 ID，上次超时或没执行成的排后并轮流；其余按 ID 从上次停下的位置往后同步',
         timeGuard: `整段 ${SUBSCRIPTION_RECONCILIATION_BUDGET_MS / 60_000} 分钟、单次远端调用 ${SUBSCRIPTION_CALL_TIMEOUT_MS / 1000} 秒，没处理完的下一轮接着做；数据库时钟为基准、应用时钟偏差 ≤5 分钟；current_period_end 早于下限的订阅不取消并告警；失败告警每轮 ≤${RECONCILIATION_ALERT_CAP} 条明细 + 1 条汇总，按 UTC 日去重`,
       },
       run: (c) =>
@@ -605,7 +604,7 @@ async function runJobs(
 ) {
   // 只有积分功能时不初始化支付 Provider；关闭的业务也不访问数据库。
   const billing = features.billing ? createBillingContext(env) : undefined
-  const alerts = reconciliationAlerts(env.eventsQueue, new Date())
+  const alerts = reconciliationAlerts(env.eventsQueue, day)
   const shared = {
     db: billing?.db ?? env.db.business(),
     billing,

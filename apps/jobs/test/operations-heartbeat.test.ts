@@ -283,7 +283,8 @@ it.each([
         const [, impact, action] = text.split('\n')
         expect(impact?.length).toBeGreaterThan(40)
         expect(action).toMatch(/^What to do: /)
-        if (!workspaceId) expect(text).not.toContain('Workspace ID below')
+        // 汇总没有单条的编号可查，不能让人去找
+        if (!workspaceId) expect(text).not.toMatch(/Workspace below|subscription ID in Reference/)
       }
     } finally {
       fetch.mockRestore()

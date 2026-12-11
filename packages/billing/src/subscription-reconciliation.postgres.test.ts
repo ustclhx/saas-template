@@ -416,7 +416,145 @@ describe('due cancellations are never sent twice', () => {
   })
 })
 
+describe('a period the provider has already renewed', () => {
+  const start = new Date(Date.now() - HOUR)
+  const future = new Date(Date.now() + 30 * DAY)
+
+  it('only syncs when the provider charged again and started a new period', async () => {
+    const sub = await dueSubscription(HOUR, {
+      remote: { status: 'active', period: { start, end: future } },
+    })
+    expect(await run()).toMatchObject({ processed: 1, failures: [] })
+    expect(calls()).toEqual({ reads: [sub], cancels: [] })
+    expect(await stored(sub)).toMatchObject({
+      currentPeriodStart: start,
+      currentPeriodEnd: future,
+      reconcileCancelRequestedAt: null,
+    })
+  })
+
+  it('still cancels when only the next billing date moved and nothing was charged', async () => {
+    const sub = await dueSubscription(HOUR)
+    const { currentPeriodStart } = await stored(sub)
+    const entry = remote.get(sub) as Remote
+    entry.period = { start: currentPeriodStart as Date, end: future }
+    expect(await run()).toMatchObject({ processed: 1, failures: [] })
+    expect(calls().cancels).toEqual([sub])
+  })
+
+  it.each(['currentPeriodStart', 'currentPeriodEnd'] as const)(
+    'does not cancel when a payment changes %s between the read and the cancellation',
+    async (column) => {
+      const sub = await dueSubscription(2 * HOUR)
+      ;(remote.get(sub) as Remote).read = async () => {
+        // 仍是已到期的时间：只靠「已到期」挡不住
+        await db
+          .update(subscription)
+          .set({ [column]: start })
+          .where(eq(subscription.id, sub))
+      }
+      expect((await run()).failures).toEqual([])
+      expect(calls().cancels).toEqual([])
+      expect((await stored(sub)).reconcileCancelRequestedAt).toBeNull()
+    },
+  )
+})
+
+describe('a round that has been taken over', () => {
+  it('sends no cancellation and does not overwrite the position of the new round', async () => {
+    const sub = await dueSubscription(HOUR)
+    const saved = { afterId: id(), deferred: [], testMissing: 7 }
+    ;(remote.get(sub) as Remote).read = async () => {
+      // 读取期间租约过期，新一轮接管并保存了自己的位置
+      await db.insert(setting).values({ key: stateKey, value: saved })
+    }
+    const onProgress = vi.fn(async () => {
+      throw new Error('taken over')
+    })
+    const alert = vi.fn()
+    await expect(run({ onProgress, alert })).rejects.toThrow('taken over')
+    expect(calls()).toEqual({ reads: [sub], cancels: [] })
+    expect((await stored(sub)).reconcileCancelRequestedAt).toBeNull()
+    expect(alert).not.toHaveBeenCalled()
+    const [row] = await db.select().from(setting).where(eq(setting.key, stateKey))
+    expect(row?.value).toEqual(saved)
+  })
+
+  it('checks again before saving the final position', async () => {
+    await subscribe()
+    const onProgress = vi.fn(async () => {
+      throw new Error('taken over')
+    })
+    await expect(run({ onProgress })).rejects.toThrow('taken over')
+    expect(await db.select().from(setting).where(eq(setting.key, stateKey))).toEqual([])
+  })
+})
+
 describe('order and time budget', () => {
+  it('rotates cancellations that keep timing out, so one that recovers is reached', async () => {
+    const subs = []
+    for (let i = 0; i < 5; i++)
+      subs.push(await dueSubscription((9 - i) * HOUR, { remote: { read: hang } }))
+    await run()
+    calls()
+    const last = subs[4] as string
+    remote.set(last, { status: 'paused' })
+    // 每轮只够处理两条
+    const round = async () => {
+      await run({ timing: { callTimeoutMs: 60, budgetMs: 15_000, monotonic: ticking(10_000) } })
+      return calls()
+    }
+    expect((await round()).reads).toEqual(subs.slice(0, 2))
+    expect((await round()).reads).toEqual(subs.slice(2, 4))
+    await run()
+    expect(calls()).toEqual({
+      reads: [last, last, ...subs.slice(0, 4)],
+      cancels: [last],
+    })
+  })
+
+  it('does not let cancellations that are always refused use up the limit every day', async () => {
+    const refused = () => {
+      throw markRequestNotExecuted(new Error('PayPal HTTP request failed (403)'))
+    }
+    const bad = []
+    for (let i = 0; i < 2; i++)
+      bad.push(await dueSubscription((9 - i) * HOUR, { remote: { cancel: refused } }))
+    const healthy = [await dueSubscription(3 * HOUR), await dueSubscription(2 * HOUR)]
+    await run({ cap: 2 })
+    expect(calls().cancels).toEqual(bad)
+    await run({ cap: 2 })
+    expect(calls().cancels).toEqual(healthy)
+    await run({ cap: 1 })
+    expect(calls().cancels).toEqual([bad[0]])
+    // 名额用完没轮到的留在原来的位置：仍排在没失败过的后面、刚又失败的前面
+    const fresh = await dueSubscription(HOUR)
+    await run({ cap: 2 })
+    expect(calls().cancels).toEqual([fresh, bad[1]])
+  })
+
+  it('checks unconfirmed cancellations before those that failed last time', async () => {
+    const failing = await dueSubscription(9 * HOUR, { remote: { read: hang } })
+    await run()
+    calls()
+    const open = await dueSubscription(5 * HOUR, { claimedAt: new Date(Date.now() - 2 * HOUR) })
+    const fresh = await dueSubscription(HOUR)
+    await run()
+    expect(calls().reads).toEqual([fresh, fresh, open, failing])
+  })
+
+  it('counts the round as unfinished when there was no time to verify the last cancellation', async () => {
+    const sub = await dueSubscription(HOUR, {
+      remote: { cancel: fail('PayPal HTTP request failed (500)') },
+    })
+    const result = await run({
+      timing: { callTimeoutMs: 60, budgetMs: 20_500, monotonic: ticking(10_000) },
+    })
+    expect(calls()).toEqual({ reads: [sub], cancels: [sub] })
+    expect(result).toMatchObject({ incomplete: true, failures: [{ targetId: sub }] })
+    expect((await stored(sub)).reconcileCancelRequestedAt).not.toBeNull()
+  })
+
   it('handles due cancellations earliest first and puts those that timed out last time behind', async () => {
     // 编号顺序与到期顺序相反，确认不按编号
     const stuck = await dueSubscription(5 * HOUR, {
@@ -660,6 +798,26 @@ describe('subscriptions the provider cannot find', () => {
     await subscribe()
     await run()
     expect(notices.map((notice) => notice.kind)).toEqual(['missing', 'test_missing'])
+  })
+
+  it('judges a mix-up only by what the provider answered in this round', async () => {
+    const subs = []
+    for (let i = 0; i < 5; i++) subs.push(await subscribe({ remote: { read: missing } }))
+    for (let i = 0; i < 6; i++) await subscribe()
+    await run()
+    notices.length = 0
+    // 以前查不到的五条这一轮都是权限错误，只有一条测试账号的明确回答
+    for (const each of remote.values()) each.read = fail('PayPal HTTP request failed (401)')
+    await subscribe({ testAccount: true, remote: { read: missing } })
+    await run()
+    expect(notices[0]).toMatchObject({ kind: 'missing', subscriptions: { length: 5 } })
+    expect(notices.map((notice) => notice.kind)).toEqual(['missing', 'test_missing'])
+    // 总数也只算本轮：六条真实用户明确查不到，没回答的不算
+    notices.length = 0
+    for (let i = 0; i < 6; i++) await subscribe({ remote: { read: missing } })
+    for (const each of subs.slice(0, 2)) remote.set(each, { status: 'paused', read: missing })
+    await run()
+    expect(notices[0]).toEqual({ kind: 'provider_mismatch', provider: 'paypal', count: 9 })
   })
 
   it('needs at least five real users before suspecting the configuration', async () => {

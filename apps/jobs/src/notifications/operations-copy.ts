@@ -9,22 +9,22 @@ const labels: Record<OperationsEvent['event'], string> = {
   // 每日计费检查的几种都按「发生了什么、有什么影响、要做什么」三句写，给不懂技术的运营看
   'reconciliation.failed': [
     'A daily billing check failed for a workspace',
-    "Either its credit balance did not match its credit history, or its subscription could not be checked or updated with Stripe or PayPal. Nothing was changed here, and the customer's access stays the same.",
-    'What to do: open Activity log in the admin panel, filter by the Workspace ID below, and open Details to see what failed. If the same workspace is reported again tomorrow, ask your developer to look into it.',
+    'Either its credit balance did not match its credit history, or its subscription could not be checked or updated with Stripe or PayPal. Credit mismatches are not fixed automatically, and this message alone cannot tell whether the customer is affected.',
+    'What to do: open Activity log in the admin panel, paste the Workspace below into the Workspace ID filter, and open Details to see what failed. If the same workspace is reported again tomorrow, ask your developer to look into it.',
   ].join('\n'),
   'billing.daily_incomplete': [
     'Daily billing checks did not finish',
-    'Some daily billing tasks did not finish (cleaning up old refund contact emails, checking credit balances, or syncing subscriptions). Billing problems may be noticed late and PayPal cancellations due now may be delayed, but customers keep their access.',
-    'What to do: nothing if this happens once. The next daily run will retry or pick up where this one stopped. If you get this message two days in a row, ask your developer to check the daily billing tasks. Count below is how many tasks did not finish.',
+    'Some daily billing tasks did not finish (cleaning up old refund contact emails, checking credit balances, or syncing subscriptions). Billing problems may be noticed late, and PayPal subscriptions that should end now may stay open longer.',
+    'What to do: the next daily run will try again. Ask your developer to check the daily billing tasks today if payment settings were changed recently or Count below is 2 or more, and in any case if you get this message two days in a row. Count is how many tasks did not finish.',
   ].join('\n'),
   'reconciliation.subscription_missing': [
     "A customer's subscription could not be found at Stripe or PayPal",
     'Their subscription status here was not changed, so they may still have access without paying.',
-    "What to do: open Subscriptions in the admin panel, search for the Workspace ID below, and open Details to get the customer's email and their Stripe or PayPal subscription ID, then check with that provider. If the subscription is really gone, ask your developer to end it here. You will get this message every day until it is resolved.",
+    "What to do: open Orders & refunds > Subscriptions in the admin panel, search for the subscription ID in Reference below (the code between the two colons), and open Details to get the customer's email and Provider subscription ID, then check with Stripe or PayPal. If the subscription is really gone, ask your developer to end it here. You will get this message every day until it is resolved.",
   ].join('\n'),
   'reconciliation.provider_mismatch': [
     'Many subscriptions could not be found at the payment provider',
-    'This usually means the site is connected to the wrong payment account or keys, so new payments could fail or go to the wrong account. Existing customers keep their access and those subscriptions were not changed.',
+    'This usually means the site is connected to the wrong payment account or keys, so new payments could fail or go to the wrong account. The subscriptions that could not be found were not changed here.',
     'What to do: ask your developer right away to check that the payment keys match the account you use to collect payments. Reference below shows whether this is Stripe or PayPal, and Count shows how many subscriptions could not be found.',
   ].join('\n'),
   'reconciliation.test_subscriptions_missing': [
@@ -35,7 +35,7 @@ const labels: Record<OperationsEvent['event'], string> = {
   'reconciliation.cancel_unconfirmed': [
     'A PayPal subscription is still open after a cancellation request',
     'Our earlier cancellation request was not confirmed, and the system will not send it again automatically. While it stays open, the customer could be charged again.',
-    "What to do: open Subscriptions in the admin panel, search for the Workspace ID below, and open Details to get the customer's email and PayPal subscription ID, then check PayPal and cancel it there if it is still open. You will get this message every day until it is cancelled.",
+    "What to do: open Orders & refunds > Subscriptions in the admin panel, search for the subscription ID in Reference below (the code between the two colons), and open Details to get the customer's email and Provider subscription ID, then check PayPal and cancel it there if it is still open. You will get this message every day until it is cancelled.",
   ].join('\n'),
   'queue.dead_letter': 'Events queue dead letter',
   'ops.bulk_job.guard_tripped': 'Bulk job guard tripped; nothing unsafe was deleted or sent',
@@ -52,13 +52,13 @@ const labels: Record<OperationsEvent['event'], string> = {
 const summaryLabels: Partial<Record<OperationsEvent['event'], string>> = {
   'reconciliation.failed': [
     'Many daily billing checks failed',
-    'Credit balances did not match, or subscriptions could not be checked or updated with Stripe or PayPal. Count below is the total. Nothing was changed here, and customers keep their access.',
+    'Credit balances did not match, or subscriptions could not be checked or updated with Stripe or PayPal. Count below is the total. Credit mismatches are not fixed automatically, and this message alone cannot tell which customers are affected.',
     'What to do: ask your developer to look into it. The failed checks are listed under Activity log in the admin panel.',
   ].join('\n'),
   'reconciliation.subscription_missing': [
     'Many customer subscriptions could not be found at Stripe or PayPal',
     'Count below is the total. Their status here was not changed, so these customers may still have access without paying.',
-    'What to do: ask your developer for the full list, because only the first 10 get their own message. You will get this message every day until 10 or fewer are left.',
+    'What to do: ask your developer for the full list (only the first 10 get their own message), check each with Stripe or PayPal, and ask your developer to end any that are really gone. You will get this message every day until 10 or fewer are left.',
   ].join('\n'),
   'reconciliation.cancel_unconfirmed': [
     'Many PayPal subscriptions are still open after cancellation requests',

@@ -136,8 +136,8 @@ export const subscription = pgTable(
     pastDueSince: timestamp('past_due_since', { withTimezone: true }),
     lastEventAt: timestamp('last_event_at', { withTimezone: true }).notNull(),
     /**
-     * 每日对账发出 PayPal 到期取消之前的认领时间。只有不早于当期结束时间才算当期认领：当期认领过就
-     * 不再发取消，只读核查；用户恢复订阅或进入新账期后自动失效（bound-daily-billing-jobs 决策 4）
+     * 每日对账准备发 PayPal 到期取消时的认领时间，先写它再发，所以不代表一定发出了。有认领就不再发、
+     * 只读核查，直到开始新账期（账期开始晚于它）或用户重新取消（bound-daily-billing-jobs 决策 4）
      */
     reconcileCancelRequestedAt: timestamp('reconcile_cancel_requested_at', { withTimezone: true }),
     /** 支付平台明确回答「不存在」的首次时间，再次查到时清空；本地状态不随之改变 */
