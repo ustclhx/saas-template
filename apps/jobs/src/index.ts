@@ -64,7 +64,7 @@ function createJobsContext(
   const eventsQueue = env.EVENTS_QUEUE && createCloudflareQueue(env.EVENTS_QUEUE)
   return {
     config: {
-      ...(valid.PAYMENT_MODE === undefined ? {} : { PAYMENT_MODE: valid.PAYMENT_MODE }),
+      ...(env.PAYMENT_MODE === undefined ? {} : { PAYMENT_MODE: env.PAYMENT_MODE }),
       ...(env.AI_FAULT_INJECTION === undefined
         ? {}
         : { AI_FAULT_INJECTION: env.AI_FAULT_INJECTION }),

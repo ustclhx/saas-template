@@ -272,6 +272,7 @@ export type NormalizedEvent = EventBase &
         providerSubscriptionId: string
         status: 'canceled' | 'expired'
         canceledAt: Date
+        currentPeriodStart: Date | null
         currentPeriodEnd: Date | null
       }
     | {
@@ -321,6 +322,11 @@ export interface PlanSyncInput {
   idempotencyKey: string
 }
 
+/** 中止信号要传到真正的网络请求：中止后不再发出任何请求。不传时行为与重试策略不变。 */
+export interface ProviderCallOptions {
+  signal?: AbortSignal
+}
+
 /** All platform access, including missing-association repair and reconciliation, stays here. */
 export interface PaymentProvider {
   readonly id: PaymentProviderId
@@ -334,12 +340,15 @@ export interface PaymentProvider {
   /** PayPal capture advances remote state; only verified payment events grant credits. */
   confirmCheckout?(providerRef: string, options: { idempotencyKey: string }): Promise<void>
   verifyWebhook(req: Request, rawBody: string): Promise<VerifiedWebhook>
-  cancelSubscription(subId: string, opts: { atPeriodEnd: boolean }): Promise<void>
+  cancelSubscription(
+    subId: string,
+    opts: { atPeriodEnd: boolean } & ProviderCallOptions,
+  ): Promise<void>
   resumeSubscription?(subId: string): Promise<void>
   changePlan?(subId: string, newPrice: PlanPrice, opts: { atPeriodEnd: boolean }): Promise<void>
   getPortalUrl?(customerId: string, returnUrl: string): Promise<string>
   refund?(input: RefundInput): Promise<{ providerRefundId: string }>
-  getSubscription(subId: string): Promise<SubscriptionSnapshot>
+  getSubscription(subId: string, opts?: ProviderCallOptions): Promise<SubscriptionSnapshot>
   getOrder(orderId: string): Promise<OrderSnapshot>
   getPayment(payment: PaymentReference): Promise<PaymentSnapshot>
   /**

@@ -1,7 +1,7 @@
 # 运营通知渠道与每日心跳
 
-运营通知（`payment.succeeded`、`refund.requested`、`webhook.failed`、`reconciliation.failed`、`queue.dead_letter`、
-`ops.bulk_job.guard_tripped`、`admin.step_up.rescue`、`cache.failing`，以及每日心跳 `ops.heartbeat`）由 jobs 的 events 队列消费者
+运营通知（`payment.succeeded`、`refund.requested`、`webhook.failed`、`queue.dead_letter`、
+[每日计费告警](#每日计费告警)的六种、`ops.bulk_job.guard_tripped`、`admin.step_up.rescue`、`cache.failing`，以及每日心跳 `ops.heartbeat`）由 jobs 的 events 队列消费者
 投递到后台配置的渠道。入口：后台 **设置 → 运营通知**。三个渠道互相独立，未配置的渠道直接跳过：
 
 | 渠道 | 需要填写 | 何时投递 |
@@ -57,13 +57,13 @@ Idempotency-Key: <event>:<sourceId>
 - **4xx（408、429 除外）是渠道配置错误**（地址或凭据不对），记为 `OPERATIONS_<渠道>_REJECTED`，不可重试：
   这条通知直接进死信，日志记 `operations.channel_rejected`（只含渠道和状态码）。死信消费者为它发「死信」告警时
   若同一渠道再次拒收，死信已落库即确认，不会每分钟重投到同一个坏渠道。改正后台配置后，之后的通知恢复投递。
-- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`）。按日认领的三种事件（`webhook.failed`、`cache.failing`、`ops.heartbeat`）以外的事件按队列策略重试，耗尽后进入死信；
-  这三种事件只有明确没发出（429、Telegram 返回 `ok: false`）才在同日重发，重试耗尽仍没发出就进死信；其余见下面「发送结果无法确认」。
+- 408、429、5xx、超时和网络异常按暂时失败处理（`OPERATIONS_<渠道>_DELIVERY_FAILED`）。按日认领的事件（`webhook.failed`、`cache.failing`、`ops.heartbeat` 与六种[每日计费告警](#每日计费告警)）以外的事件按队列策略重试，耗尽后进入死信；
+  按日认领的事件只有明确没发出（429、Telegram 返回 `ok: false`）才在同日重发，重试耗尽仍没发出就进死信；其余见下面「发送结果无法确认」。
 - 同一条通知依次尝试全部已配置渠道，一个渠道失败不影响其他渠道收到；都试过之后，有暂时失败就整条重试，
   只剩拒收就按终态进死信。
 - 每个渠道成功后写一条审计 `operations.sent.<telegram|discord|webhook>`，拒收后写一条 `operations.rejected.<渠道>`
   （targetId 都是 `<event>:<sourceId>`）。已成功和已拒收的渠道会跳过。投递失败不影响触发告警的业务流程。日志不包含地址与密钥。
-- **按日认领（`webhook.failed`、`cache.failing`、`ops.heartbeat`）**：三者的来源编号都以 UTC 日期结尾（`webhook.failed` 是「登记 ID:日期」，`cache.failing` 是「`read` 或 `write`:日期」，心跳是 `heartbeat:<日期>`），
+- **按日认领（`webhook.failed`、`cache.failing`、`ops.heartbeat` 与六种每日计费告警）**：来源编号都带 UTC 日期（`webhook.failed` 是「登记 ID:日期」，`cache.failing` 是「`read` 或 `write`:日期」，心跳是 `heartbeat:<日期>`，每日计费告警见[下文](#每日计费告警)），
   在发送前按事件、来源编号和渠道原子认领，**每个渠道每个 UTC 日最多送达一次**。两个消费者同时收到同一通知时，只有拿到认领的消费者发送。
   认领写入可追加的审计表并复用其唯一主键。明确未送达的暂时失败（如渠道返回 429）写释放记录，可在同日重新认领。
   超时、断线、服务端结果不确定时保留认领并记 `operations.uncertain.<渠道>`。进程退出或发送后审计写入中断也保留原认领，以免重复通知。
@@ -72,7 +72,7 @@ Idempotency-Key: <event>:<sourceId>
   渠道明确拒收沿用拒收审计和死信处理。下一 UTC 日仍失败时使用新键，可再次通知。其他运营事件沿用原有渠道重试规则。
   `webhook.failed` 的 `sourceId` 使用通知登记 ID 和日期（`<deliveryId>:<YYYY-MM-DD>`）。发布过渡期旧版 Web 发出的 `<deliveryId>:<尝试次数>`
   在 jobs 队列入口换成「登记 ID:消息入队的 UTC 日期」，当天旧版已按旧键送达的渠道也算已送达，所以新旧版本混跑时同日仍只发一次。
-- **发送结果无法确认（`webhook.failed`、`cache.failing`、`ops.heartbeat`）**：第一次遇到超时、断线或 5xx 时记 `operations.uncertain.<渠道>` 并让队列重试一次；
+- **发送结果无法确认（按日认领的事件）**：第一次遇到超时、断线或 5xx 时记 `operations.uncertain.<渠道>` 并让队列重试一次；
   重试时该渠道当天已有认领，不再发送（避免重复告警），队列确认消息并记 `operations.unconfirmed`（日志带来源键和渠道），
   不记 `operations.delivered`，也不进死信。排查：在日志里搜 `operations.unconfirmed`，或查审计
   `select created_at, action, target_id from audit_log where action like 'operations.uncertain.%' order by created_at desc limit 50`；
@@ -82,7 +82,7 @@ Idempotency-Key: <event>:<sourceId>
   `select provider, provider_event_id, type, status, attempts, error, received_at, processed_at from webhook_event where id = '<登记 ID>'`。
   后台「Webhook 事件」页（`/admin/billing/webhooks`）的搜索框（地址参数 `q`）可按空间编号、订单号、付款人邮箱或支付平台的事件 ID（`provider_event_id`）搜，
   不能按登记 ID 搜；先用上面的查询拿到 `provider_event_id`，再到该页搜索或去支付平台后台对照。次日仍失败会用新键重新通知。
-- **到了队列重试上限**（第 6 次尝试）：`webhook.failed`、`cache.failing`、`ops.heartbeat` 如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
+- **到了队列重试上限**（第 6 次尝试）：按日认领的事件如果这次只剩「结果无法确认」的渠道（例如前几次渠道 429、这次 503），
   按无法确认结束：确认消息、记 `operations.unconfirmed`，不进死信、不发「死信」告警，当天不再重发；还有明确失败的渠道时照常进死信。
   其他运营事件到上限照常进死信。
 
@@ -105,6 +105,25 @@ Idempotency-Key: <event>:<sourceId>
   （`/api/health` 的 cache 依赖）。会话以数据库为准，缓存里残留的会话副本读到时会被拒绝并清掉；删号的缓存清单由 jobs 心跳继续重试。
 - **健康检查**：Cloudflare 的 `/api/health` 不加 KV 检查。健康检查会被拨测频繁调用，每次读写 KV 有费用，KV 的故障也常是个别地区、
   短时的，放进健康检查容易误报；持续故障由这条告警通知。自托管的健康检查原本就包含 Valkey。
+
+## 每日计费告警
+
+每天 UTC 04:00 的计费检查（规则见[支付文档](../05-billing.md#每日对账)）发现问题时发送。正文写明发生了什么、有什么影响、要做什么。
+同一来源每个渠道每个 UTC 日最多一条；带「汇总」的每轮最多 10 条明细，超出时加一条带总数的汇总。
+
+| 事件 | 什么时候发 | 来源编号 | 要做什么 |
+|---|---|---|---|
+| `billing.daily_incomplete` | 当天的检查出错、到时限、被中断或没有触发；`count` 是没跑完的项数 | `billing_daily:<日期>` | 下一天会再试。刚改过支付配置、没跑完 2 项以上，或连续两天收到，就查 `billing_daily_run` 和任务日志；三项都没跑且日志有 `billing.runtime_invalid`，是支付模式或密钥填错、没填 |
+| `reconciliation.failed` | 某个空间的积分与流水对不上，或订阅同步失败（有汇总） | `reconciliation:<日期>:<序号或 summary>` | 查审计 `billing.cron.credit_reconciliation.failed`、`billing.cron.subscription_reconciliation.failed` 里的原因 |
+| `reconciliation.subscription_missing` | 真实用户的订阅在支付平台查不到，每天发直到处理（有汇总） | `subscription_missing:<订阅 ID 或 summary>:<日期>` | 到 Stripe 或 PayPal 后台核对。账号其实是测试账号的，在用户页标记后即停 |
+| `reconciliation.provider_mismatch` | 本轮某平台明确回答查不到的真实用户订阅有 5 条以上，且占它本轮明确回答的一半以上；代替该平台的明细 | `provider_mismatch:<平台>:<日期>` | 马上核对支付密钥是不是收款账户的 |
+| `reconciliation.test_subscriptions_missing` | 测试账号和管理员账号查不到的总数变了，包括减少到 0 | `test_subscriptions_missing:<数量>:<日期>` | 不用处理 |
+| `reconciliation.cancel_unconfirmed` | 发过 PayPal 到期取消但结果不明，PayPal 上仍没取消，每天发直到取消（有汇总） | `cancel_unconfirmed:<订阅 ID 或 summary>:<日期>` | 到 PayPal 后台找到这条订阅，没取消就手动取消。系统不会自动再发 |
+
+来源编号里的订阅 ID 是本站编号。在后台 Orders & refunds > Subscriptions 搜它，打开 Details 能看到客户邮箱和平台编号；同一空间可能有多条订阅，不要只按空间找。也可以查库（只读）：
+`select provider, provider_subscription_id, status, reconcile_cancel_requested_at, remote_missing_at from subscription where id = '<订阅 ID>'`。
+
+通用 webhook 的接收端如果按事件名放行，要加上这几种新事件。
 
 ## 每日心跳 `ops.heartbeat`
 

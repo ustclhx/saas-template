@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   heartbeat: vi.fn(),
   workspace: vi.fn(),
   deletion: vi.fn(),
+  claim: vi.fn(),
+  check: vi.fn(),
 }))
 // 计费调度测试固定启用两个 Provider，不依赖生成项目的功能选择。
 vi.mock('../../../template.config.ts', async (original) => {
@@ -38,6 +40,8 @@ vi.mock('@saas/billing', async (original) => ({
   runSubscriptionReconciliation: mocks.subscription,
   runCreditReconciliation: mocks.credits,
   clearResolvedRefundContacts: mocks.cleanup,
+  claimDailyRun: mocks.claim,
+  checkDailyRuns: mocks.check,
 }))
 vi.mock('@saas/db', async (original) => ({
   ...(await original<typeof import('@saas/db')>()),
@@ -69,17 +73,20 @@ import {
   billingJobCounts,
   billingJobOutcome,
   createBillingContext,
+  dailyRunAlert,
   postprocessBillingDelivery,
   RECONCILIATION_ALERT_CAP,
   reconciliationAlerts,
   recoverBillingDeliveries,
   runBillingSchedule,
+  subscriptionNotices,
 } from '../src/billing.ts'
 import { runDeletionCleanup } from '../src/cron/deletion-cleanup.ts'
 import { runHeartbeat } from '../src/cron/heartbeat.ts'
 import { runMetricsDaily } from '../src/cron/metrics-daily.ts'
 import { runWorkspaceCleanup } from '../src/cron/workspace-cleanup.ts'
 import { consumeJobsBatch, type JobsContext, runJobsSchedule } from '../src/handlers.ts'
+import { parseOperationsMessage } from '../src/notifications/operations.ts'
 import { handleBillingBatch } from '../src/queues/billing.ts'
 
 const id = '93f577ac-e28b-4ca3-9768-05d4e2aa5649'
@@ -93,6 +100,12 @@ const env = {
   observer: logJobObserver,
 } as unknown as JobsContext
 let db: ReturnType<typeof database>
+let dailyRun: ReturnType<typeof fakeDailyRun>
+const fakeDailyRun = () => ({
+  renew: vi.fn(async () => {}),
+  record: vi.fn(async () => {}),
+  finish: vi.fn(async () => {}),
+})
 function database() {
   const results: unknown[][] = []
   const query = {
@@ -130,6 +143,9 @@ beforeEach(() => {
   for (const run of [mocks.expiration, mocks.annual, mocks.hold, mocks.subscription, mocks.credits])
     run.mockResolvedValue({ processed: 0, failures: [] })
   mocks.cleanup.mockResolvedValue({ cleared: 0 })
+  dailyRun = fakeDailyRun()
+  mocks.claim.mockResolvedValue(dailyRun)
+  mocks.check.mockResolvedValue(undefined)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 describe('billing jobs', () => {
@@ -197,10 +213,13 @@ describe('billing jobs', () => {
       vi.useRealTimers()
     }
   })
-  it('runs refund contact cleanup first in the daily trigger, ahead of remote reconciliation', () => {
-    // 订阅对账逐条读取支付平台、可能很慢；只访问本地库的清理排在最前，不被拖到平台时长上限
+  it('runs the jobs that only touch the local database before the slow remote reconciliation', () => {
     const daily = BILLING_JOBS.filter((job) => job.cron === BILLING_DAILY_CRON).map((job) => job.id)
-    expect(daily[0]).toBe('refund_contact_cleanup')
+    expect(daily).toEqual([
+      'refund_contact_cleanup',
+      'credit_reconciliation',
+      'subscription_reconciliation',
+    ])
   })
   it('reports each job as completed, stopped or failed', () => {
     const guard = (
@@ -222,6 +241,7 @@ describe('billing jobs', () => {
       'stopped',
     )
     expect(billingJobOutcome({ failures: [], guard: guard([], true) })).toBe('stopped')
+    expect(billingJobOutcome({ failures: [], incomplete: true })).toBe('stopped')
     expect(billingJobOutcome({ failures: [{}], guard: guard([], true) })).toBe('failed')
     expect(billingJobOutcome({ failed: 1 })).toBe('failed')
     expect(billingJobOutcome(undefined)).toBe('failed')
@@ -490,6 +510,12 @@ it('payment configuration failure prevents scheduled work and keeps billing deli
   await expect(runBillingSchedule(BILLING_DAILY_CRON, env)).rejects.toMatchObject({ status: 503 })
   expect(mocks.subscription).not.toHaveBeenCalled()
   expect(mocks.credits).not.toHaveBeenCalled()
+  // 没能开始也要收尾，由它记为没跑完并告警
+  expect(dailyRun.record).not.toHaveBeenCalled()
+  expect(dailyRun.finish).toHaveBeenCalledOnce()
+  // 每小时检查不受支付配置影响
+  await expect(runBillingSchedule(BILLING_HOURLY_CRON, env)).rejects.toMatchObject({ status: 503 })
+  expect(mocks.check).toHaveBeenCalledOnce()
   const entry = message({ v: 1, deliveryId: id })
   await handleBillingBatch({ messages: [entry] } as unknown as QueueBatch<unknown>, env)
   expect(entry.retry).toHaveBeenCalledWith({ delaySeconds: 60 })
@@ -519,9 +545,8 @@ it.each(['workspace', 'metrics'] as const)(
 it('对账告警每轮最多 10 条明细与 1 条汇总，sourceId 只含 UTC 日与序号，当天重跑不产生新键', async () => {
   const send = vi.fn().mockResolvedValue(undefined)
   const queue = { send, sendBatch: vi.fn() }
-  const now = new Date('2026-11-25T04:00:00Z')
   const run = async () => {
-    const alerts = reconciliationAlerts(queue, now)
+    const alerts = reconciliationAlerts(queue, '2026-11-25')
     for (let index = 0; index < 300; index++) await alerts.alert({ workspaceId: id })
     await alerts.flush()
   }
@@ -565,4 +590,145 @@ it('计费子任务的防护结果被上报：区间外行数触发去重告警'
     sourceId: expect.stringMatching(/^bulk_job:credit_expiration:rows-out-of-range:/),
     count: 2,
   })
+})
+
+describe('daily run record', () => {
+  const daily = (scheduledAt = new Date('2026-12-11T04:00:00Z')) =>
+    runBillingSchedule(BILLING_DAILY_CRON, env, undefined, scheduledAt)
+  const recorded = () => dailyRun.record.mock.calls as unknown as [string, string][]
+
+  it('claims the scheduled day and records every job', async () => {
+    mocks.subscription.mockResolvedValue({ processed: 1, failures: [], incomplete: true })
+    mocks.cleanup.mockResolvedValue({
+      cleared: 0,
+      guard: { processed: 0, capReached: true, tripped: [] },
+    })
+    // 恢复执行可能已过零点，日期仍取计划时间
+    await runJobsSchedule(BILLING_DAILY_CRON, new Date('2026-12-11T04:00:00Z'), env)
+    expect(mocks.claim).toHaveBeenCalledWith(db, '2026-12-11', [
+      'refund_contact_cleanup',
+      'credit_reconciliation',
+      'subscription_reconciliation',
+    ])
+    expect(recorded()).toEqual([
+      ['refund_contact_cleanup', 'stopped'],
+      ['credit_reconciliation', 'completed'],
+      ['subscription_reconciliation', 'incomplete'],
+    ])
+    expect(dailyRun.finish).toHaveBeenCalledOnce()
+  })
+  it('dates reconciliation alerts by the scheduled day, not the day it actually ran', async () => {
+    const send = vi.fn().mockResolvedValue(undefined)
+    mocks.credits.mockImplementation(async (_db, options) => {
+      await options.alert({ workspaceId: id })
+      return { processed: 0, failures: [] }
+    })
+    await runBillingSchedule(
+      BILLING_DAILY_CRON,
+      { ...env, eventsQueue: { send, sendBatch: vi.fn() } },
+      undefined,
+      new Date('2001-03-04T04:00:00Z'),
+    )
+    expect(send.mock.calls[0]?.[0].operations).toEqual([
+      { event: 'reconciliation.failed', sourceId: 'reconciliation:2001-03-04:1', workspaceId: id },
+    ])
+  })
+  it('does nothing when the day is already done or still running', async () => {
+    mocks.claim.mockResolvedValue(null)
+    await daily()
+    expect(mocks.runtime).not.toHaveBeenCalled()
+    expect(mocks.credits).not.toHaveBeenCalled()
+  })
+  it('records a thrown job as cut short, single failures as failed, and continues with the rest', async () => {
+    mocks.cleanup.mockRejectedValue(new Error('down'))
+    mocks.credits.mockResolvedValue({ processed: 1, failures: [{ workspaceId: id }] })
+    await expect(daily()).rejects.toThrow('Billing jobs failed')
+    expect(recorded()).toEqual([
+      ['refund_contact_cleanup', 'incomplete'],
+      ['credit_reconciliation', 'failed'],
+      ['subscription_reconciliation', 'completed'],
+    ])
+  })
+  it('stops before the remaining jobs once another run took over', async () => {
+    dailyRun.renew.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('taken over'))
+    await expect(daily()).rejects.toThrow()
+    expect(mocks.cleanup).toHaveBeenCalledOnce()
+    expect(mocks.credits).not.toHaveBeenCalled()
+    expect(mocks.subscription).not.toHaveBeenCalled()
+  })
+  it('renews the lease during subscription reconciliation', async () => {
+    mocks.subscription.mockImplementation(async (_db, _providers, options) => {
+      const before = dailyRun.renew.mock.calls.length
+      await options.onProgress()
+      expect(dailyRun.renew.mock.calls.length).toBe(before + 1)
+      return { processed: 0, failures: [] }
+    })
+    await daily()
+    expect(mocks.subscription).toHaveBeenCalledOnce()
+  })
+  it('queues one alert per day, and reports whether it was queued so the hourly check can retry', async () => {
+    const send = vi.fn().mockResolvedValue(undefined)
+    const run = { day: '2026-12-11', unfinished: 2 }
+    expect(await dailyRunAlert({ send, sendBatch: vi.fn() })(run)).toBe(true)
+    expect(send.mock.calls[0]?.[0].operations).toEqual([
+      { event: 'billing.daily_incomplete', sourceId: 'billing_daily:2026-12-11', count: 2 },
+    ])
+    send.mockRejectedValue(new Error('queue offline'))
+    expect(await dailyRunAlert({ send, sendBatch: vi.fn() })(run)).toBe(false)
+    expect(await dailyRunAlert(undefined)(run)).toBe(false)
+  })
+  it('checks past runs every hour; a failed check neither blocks the hourly jobs nor passes silently', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.check.mockRejectedValue(new Error('database down'))
+    await expect(runBillingSchedule(BILLING_HOURLY_CRON, env)).rejects.toThrow('daily_run_check')
+    expect(mocks.expiration).toHaveBeenCalledOnce()
+    expect(mocks.annual).toHaveBeenCalledOnce()
+    await runBillingSchedule(BILLING_RETRY_CRON, env)
+    expect(mocks.check).toHaveBeenCalledOnce()
+  })
+})
+
+it('maps subscription notices to daily events that the consumer accepts', async () => {
+  const send = vi.fn().mockResolvedValue(undefined)
+  const notify = subscriptionNotices({ send, sendBatch: vi.fn() }, '2026-12-11')
+  const targets = (count: number) =>
+    Array.from({ length: count }, () => ({ subscriptionId: crypto.randomUUID(), workspaceId: id }))
+  const [one] = targets(1)
+  await notify({ kind: 'missing', subscriptions: one ? [one] : [] })
+  await notify({ kind: 'missing', subscriptions: targets(12) })
+  await notify({ kind: 'cancel_unconfirmed', subscriptions: targets(12) })
+  await notify({ kind: 'provider_mismatch', provider: 'paypal', count: 6 })
+  await notify({ kind: 'test_missing', count: 0 })
+  const sent = send.mock.calls.map(([body]) => {
+    const parsed = parseOperationsMessage(body)
+    expect(parsed?.operations).toEqual(body.operations)
+    return body.operations
+  })
+  expect(sent.map((operations) => operations.length)).toEqual([1, 11, 11, 1, 1])
+  expect(sent[0]).toEqual([
+    {
+      event: 'reconciliation.subscription_missing',
+      sourceId: `subscription_missing:${one?.subscriptionId}:2026-12-11`,
+      workspaceId: id,
+    },
+  ])
+  expect(sent[1].at(-1)).toEqual({
+    event: 'reconciliation.subscription_missing',
+    sourceId: 'subscription_missing:summary:2026-12-11',
+    count: 12,
+  })
+  expect(sent[3]).toEqual([
+    {
+      event: 'reconciliation.provider_mismatch',
+      sourceId: 'provider_mismatch:paypal:2026-12-11',
+      count: 6,
+    },
+  ])
+  expect(sent[4]).toEqual([
+    {
+      event: 'reconciliation.test_subscriptions_missing',
+      sourceId: 'test_subscriptions_missing:0:2026-12-11',
+      count: 0,
+    },
+  ])
 })

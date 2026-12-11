@@ -1,5 +1,5 @@
 import type { JsonValue, SubscriptionStatus } from '@saas/db/schema'
-import type Stripe from 'stripe'
+import Stripe from 'stripe'
 import type {
   OrderSnapshot,
   PaymentProvider,
@@ -7,6 +7,8 @@ import type {
   PaymentSnapshot,
   SubscriptionSnapshot,
 } from '../provider.ts'
+import { markSubscriptionMissing } from '../request-outcome.ts'
+import type { StripeClients } from './client.ts'
 import { parseStripeMetadata } from './metadata.ts'
 
 export type StripeSnapshots = Pick<PaymentProvider, 'getSubscription' | 'getOrder' | 'getPayment'>
@@ -241,7 +243,17 @@ export async function getStripeSubscription(
   stripe: Stripe,
   id: string,
 ): Promise<SubscriptionSnapshot> {
-  return mapStripeSubscription(await stripe.subscriptions.retrieve(id))
+  return mapStripeSubscription(
+    await stripe.subscriptions.retrieve(id).catch((error: unknown) => {
+      // 对账只认这个错误码（https://docs.stripe.com/error-codes，2026-12-11 核对）：密钥或账户不对时也可能返回它
+      if (
+        error instanceof Stripe.errors.StripeInvalidRequestError &&
+        error.code === 'resource_missing'
+      )
+        markSubscriptionMissing(error)
+      throw error
+    }),
+  )
 }
 
 export async function getStripeOrder(stripe: Stripe, id: string): Promise<OrderSnapshot> {
@@ -371,9 +383,12 @@ export async function getStripePayment(
 }
 
 /** Compose with operations and verified webhook normalization in the next adapter slice. */
-export function createStripeSnapshots(stripe: Stripe): StripeSnapshots {
+export function createStripeSnapshots(
+  stripe: Stripe,
+  clientFor: StripeClients = () => stripe,
+): StripeSnapshots {
   return {
-    getSubscription: (id) => getStripeSubscription(stripe, id),
+    getSubscription: (id, opts) => getStripeSubscription(clientFor(opts?.signal), id),
     getOrder: (id) => getStripeOrder(stripe, id),
     getPayment: (reference) => getStripePayment(stripe, reference),
   }

@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm'
 import {
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -134,6 +135,13 @@ export const subscription = pgTable(
     trialEnd: timestamp('trial_end', { withTimezone: true }),
     pastDueSince: timestamp('past_due_since', { withTimezone: true }),
     lastEventAt: timestamp('last_event_at', { withTimezone: true }).notNull(),
+    /**
+     * 每日对账准备发 PayPal 到期取消时的认领时间，先写它再发，所以不代表一定发出了。有认领就不再发、
+     * 只读核查，直到开始新账期（账期开始晚于它）或用户重新取消（bound-daily-billing-jobs 决策 4）
+     */
+    reconcileCancelRequestedAt: timestamp('reconcile_cancel_requested_at', { withTimezone: true }),
+    /** 支付平台明确回答「不存在」的首次时间，再次查到时清空；本地状态不随之改变 */
+    remoteMissingAt: timestamp('remote_missing_at', { withTimezone: true }),
     raw: jsonb('raw').$type<JsonValue>(),
     ...timestamps,
   },
@@ -323,6 +331,49 @@ export const webhookEvent = pgTable(
   ],
 )
 
+/** 子任务这一轮的结果；incomplete 表示到时限停下，剩下的下一轮接着做 */
+export type BillingDailyJobOutcome = 'completed' | 'stopped' | 'failed' | 'incomplete'
+export type BillingDailyRunStatus =
+  | 'running'
+  | 'completed'
+  | 'incomplete'
+  | 'interrupted'
+  | 'missed'
+  | 'unmonitored'
+
+/**
+ * 每日计费任务的运行记录，每个 UTC 日一行（bound-daily-billing-jobs 决策 7）。
+ * 平台到时限会直接终止进程，收尾代码跑不到；每小时的检查靠这张表发现没跑完和没有触发。
+ */
+export const billingDailyRun = pgTable(
+  'billing_daily_run',
+  {
+    day: date('day').primaryKey(),
+    /** 当前执行的编号；续租与收尾都带上它，被别的执行接管后旧的写不进来 */
+    runId: uuid('run_id').notNull(),
+    /**
+     * running 运行中；completed 全部跑完（个别条目失败也算）；incomplete 有子任务抛错或到时限停下；
+     * interrupted 租约过期仍没收尾；missed 到点没有触发；unmonitored 首次部署前的日子，不报
+     */
+    status: text('status').$type<BillingDailyRunStatus>().notNull(),
+    expectedJobs: jsonb('expected_jobs').$type<string[]>().notNull(),
+    jobs: jsonb('jobs').$type<Record<string, BillingDailyJobOutcome>>().notNull().default({}),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    /** 没跑完的告警成功进入队列的时间；为空时每小时补发 */
+    alertedAt: timestamp('alerted_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    check(
+      'billing_daily_run_status_valid',
+      sql`${t.status} in ('running', 'completed', 'incomplete', 'interrupted', 'missed', 'unmonitored')`,
+    ),
+  ],
+)
+
+export type BillingDailyRun = typeof billingDailyRun.$inferSelect
 export type Plan = typeof plan.$inferSelect
 export type PlanPrice = typeof planPrice.$inferSelect
 export type BillingCustomer = typeof billingCustomer.$inferSelect

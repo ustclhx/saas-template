@@ -176,6 +176,7 @@ async function normalizeStripeEvent(
           providerSubscriptionId: subscription.providerSubscriptionId,
           status: subscription.status,
           canceledAt: subscription.canceledAt ?? base.occurredAt,
+          currentPeriodStart: subscription.currentPeriodStart,
           currentPeriodEnd: subscription.currentPeriodEnd,
         })
       }
@@ -241,6 +242,8 @@ async function normalizeStripeEvent(
 
 export function createStripeProvider(options: StripeProviderOptions): PaymentProvider {
   const stripe = createStripeClient(options.secretKey, options.fetch)
+  const clientFor = (signal?: AbortSignal) =>
+    signal ? createStripeClient(options.secretKey, options.fetch, signal) : stripe
   const cryptoProvider = Stripe.createSubtleCryptoProvider()
   return {
     id: 'stripe',
@@ -250,8 +253,9 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
       options.appId,
       options.statementSuffix,
       options.statementPrefix,
+      clientFor,
     ),
-    ...createStripeSnapshots(stripe),
+    ...createStripeSnapshots(stripe, clientFor),
     async verifyWebhook(request, rawBody) {
       const signature = request.headers.get('stripe-signature')
       if (!signature) throw new WebhookVerificationError('Missing Stripe-Signature header')

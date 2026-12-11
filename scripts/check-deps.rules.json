@@ -31,6 +31,7 @@
     "apps/jobs/test/metrics-daily-late.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/metrics-population.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/operations-heartbeat.test.ts": ["cloudflare:workers"],
+    "apps/jobs/test/payment-mode.test.ts": ["cloudflare:test", "cloudflare:workers"],
     "apps/jobs/test/server-analytics.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/sentry.test.ts": ["cloudflare:test", "cloudflare:workers"],
     "apps/jobs/test/workspace-cleanup.test.ts": ["cloudflare:test", "cloudflare:workers"],

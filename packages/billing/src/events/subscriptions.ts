@@ -1,5 +1,6 @@
 import { subscription } from '@saas/db'
 import { and, eq } from 'drizzle-orm'
+import { paidNewPeriod } from '../new-period.ts'
 import { nextPastDueSince } from '../past-due.ts'
 import type { WebhookTransaction } from '../pipeline.ts'
 import { checkWinner } from './shared.ts'
@@ -20,6 +21,18 @@ export async function applySubscriptionChange(
     event.type === 'subscription.renewed'
   )
     return
+  // 账期只往后走。PayPal 已安排到期取消的，收到新一期付款才往后走：没付款的下次扣款日不能延长访问，
+  // 也不能推迟到期取消
+  const extendsPeriod = (remote: {
+    currentPeriodStart: Date | null
+    currentPeriodEnd: Date | null
+  }) =>
+    !sub.currentPeriodEnd ||
+    (remote.currentPeriodEnd !== null &&
+      remote.currentPeriodEnd >= sub.currentPeriodEnd &&
+      (event.provider !== 'paypal' ||
+        !sub.cancelAtPeriodEnd ||
+        paidNewPeriod(sub.currentPeriodEnd, remote)))
   let changes: Partial<typeof subscription.$inferInsert> = {
     lastEventAt: event.occurredAt,
     raw: event.raw,
@@ -43,10 +56,7 @@ export async function applySubscriptionChange(
       pastDueSince: nextPastDueSince(sub.pastDueSince, status, s.pastDueSince ?? event.occurredAt),
       raw: s.raw,
     }
-    if (
-      !sub.currentPeriodEnd ||
-      (s.currentPeriodEnd && s.currentPeriodEnd >= sub.currentPeriodEnd)
-    ) {
+    if (extendsPeriod(s)) {
       changes.currentPeriodStart = s.currentPeriodStart
       changes.currentPeriodEnd = s.currentPeriodEnd
     }
@@ -60,10 +70,7 @@ export async function applySubscriptionChange(
   } else if (event.type === 'subscription.canceled') {
     changes.status = event.status
     changes.canceledAt = event.canceledAt
-    if (
-      event.currentPeriodEnd &&
-      (!sub.currentPeriodEnd || event.currentPeriodEnd >= sub.currentPeriodEnd)
-    )
+    if (event.currentPeriodEnd && extendsPeriod(event))
       changes.currentPeriodEnd = event.currentPeriodEnd
   }
   await checkWinner(

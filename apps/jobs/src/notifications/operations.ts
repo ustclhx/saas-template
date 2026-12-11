@@ -12,6 +12,11 @@ export interface OperationsEvent {
     | 'refund.requested'
     | 'webhook.failed'
     | 'reconciliation.failed'
+    | 'billing.daily_incomplete'
+    | 'reconciliation.subscription_missing'
+    | 'reconciliation.provider_mismatch'
+    | 'reconciliation.test_subscriptions_missing'
+    | 'reconciliation.cancel_unconfirmed'
     | 'queue.dead_letter'
     | 'ops.bulk_job.guard_tripped'
     | 'admin.step_up.rescue'
@@ -45,11 +50,31 @@ const events = new Set([
   'refund.requested',
   'webhook.failed',
   'reconciliation.failed',
+  'billing.daily_incomplete',
+  'reconciliation.subscription_missing',
+  'reconciliation.provider_mismatch',
+  'reconciliation.test_subscriptions_missing',
+  'reconciliation.cancel_unconfirmed',
   'queue.dead_letter',
   'ops.bulk_job.guard_tripped',
   'admin.step_up.rescue',
   'ops.heartbeat',
   'cache.failing',
+])
+/**
+ * 按日去重的通知：同一来源每个渠道每个 UTC 日一条（来源编号里有日期）。发送前按「来源 + 渠道」原子认领，
+ * 并发重投时只有一个消费者发送
+ */
+const DAILY_EVENTS = new Set<OperationsEvent['event']>([
+  'webhook.failed',
+  'cache.failing',
+  'ops.heartbeat',
+  'reconciliation.failed',
+  'billing.daily_incomplete',
+  'reconciliation.subscription_missing',
+  'reconciliation.provider_mismatch',
+  'reconciliation.test_subscriptions_missing',
+  'reconciliation.cancel_unconfirmed',
 ])
 const COUNT_FIELDS = ['count', 'windowMinutes', 'delivered24h', 'failed24h', 'deadLetters'] as const
 const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0
@@ -320,12 +345,7 @@ export async function deliverOperations(
 ): Promise<OperationsDelivery> {
   const channels = await readOperationsChannels(db)
   const targetId = `${event.event}:${event.sourceId}`
-  // 按日去重的通知：同一来源每个渠道每个 UTC 日一条（来源编号末尾是日期）。发送前按「日期 + 渠道」原子认领，
-  // 并发重投时只有一个消费者发送；每日心跳同样按日只发一次
-  const daily =
-    event.event === 'webhook.failed' ||
-    event.event === 'cache.failing' ||
-    event.event === 'ops.heartbeat'
+  const daily = DAILY_EVENTS.has(event.event)
   const recorded = await db
     .select({ action: auditLog.action })
     .from(auditLog)

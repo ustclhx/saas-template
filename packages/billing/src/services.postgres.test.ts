@@ -787,10 +787,16 @@ describe('trusted billing services on PostgreSQL', () => {
   it('PayPal suspension preserves paid period and rejects resume before remote calls when another subscription renews', async () => {
     await seedSub('paypal')
     remote = { ...remote, providerPriceId: `P-${pp}`, status: 'paused', remoteStatus: 'SUSPENDED' }
+    await db
+      .update(subscription)
+      .set({ reconcileCancelRequestedAt: new Date() })
+      .where(eq(subscription.id, sid))
     await cancelSubscription(ctx, subInput())
     expect((await subs())[0]).toMatchObject({
       status: 'canceled',
       cancelAtPeriodEnd: true,
+      // 用户重新取消，以前每日对账的取消记录不再挡它
+      reconcileCancelRequestedAt: null,
       currentPeriodEnd: remote.currentPeriodEnd,
     })
     const old = sid
@@ -800,6 +806,21 @@ describe('trusted billing services on PostgreSQL', () => {
       resumeSubscription(ctx, { ...actor(), subscriptionId: old }),
     ).rejects.toMatchObject({ code: 'BILLING_RENEWING_SUBSCRIPTION_EXISTS' })
     expect(ctx.providers.paypal?.resumeSubscription).not.toHaveBeenCalled()
+  })
+  it('PayPal resume moves the period to the next billing date', async () => {
+    await seedSub('paypal')
+    remote = { ...remote, providerPriceId: `P-${pp}` }
+    await cancelSubscription(ctx, subInput())
+    const before = (await subs())[0]?.currentPeriodEnd as Date
+    const next = new Date(before.getTime() + 30 * 86_400_000)
+    // 暂停期间没有新付款，下次扣款日已往后移；恢复后按平台的下次扣款日走
+    remote = { ...remote, currentPeriodEnd: next }
+    await resumeSubscription(ctx, subInput())
+    expect((await subs())[0]).toMatchObject({
+      status: 'active',
+      cancelAtPeriodEnd: false,
+      currentPeriodEnd: next,
+    })
   })
   it('Stripe cancel/resume persist normalized snapshots and portal uses the subscription customer', async () => {
     await seedSub()

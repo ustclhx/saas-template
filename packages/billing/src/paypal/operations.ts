@@ -1,7 +1,8 @@
 import type { CheckoutInput, PaymentProvider, PlanSyncInput, RefundInput } from '../provider.ts'
+import { markRequestNotExecuted } from '../request-outcome.ts'
 import { encodePayPalMetadata } from './metadata.ts'
 import { fromPayPalDecimal, paypalCurrency, toPayPalDecimal } from './money.ts'
-import type { PayPalTransport } from './transport.ts'
+import { PayPalHttpError, type PayPalTransport } from './transport.ts'
 
 export type PayPalOperations = Required<
   Pick<
@@ -237,17 +238,26 @@ export function createPayPalOperations(transport: PayPalTransport): PayPalOperat
     cancelSubscription: async (id, options) => {
       // No remote period-end scheduling in Subscriptions v1. Local entitlements
       // must remain valid through the paid period; reconciler later terminal-cancels.
-      await transport.request(
-        'POST',
-        `/v1/billing/subscriptions/${remoteId(id)}/${options.atPeriodEnd ? 'suspend' : 'cancel'}`,
-        {
-          body: {
-            reason: options.atPeriodEnd
-              ? 'Stop collection; local paid period remains valid'
-              : 'Immediate cancellation requested',
+      try {
+        await transport.request(
+          'POST',
+          `/v1/billing/subscriptions/${remoteId(id)}/${options.atPeriodEnd ? 'suspend' : 'cancel'}`,
+          {
+            body: {
+              reason: options.atPeriodEnd
+                ? 'Stop collection; local paid period remains valid'
+                : 'Immediate cancellation requested',
+            },
+            ...(options.signal && { signal: options.signal }),
           },
-        },
-      )
+        )
+      } catch (error) {
+        // 认证、权限与限流是在处理请求之前拒绝的（https://developer.paypal.com/api/rest/responses/，
+        // 2026-12-11 核对）。取消接口不支持 PayPal-Request-Id，其余结果都不能当作没执行
+        if (error instanceof PayPalHttpError && [401, 403, 429].includes(error.status))
+          markRequestNotExecuted(error)
+        throw error
+      }
     },
     resumeSubscription: async (id) => {
       await transport.request('POST', `/v1/billing/subscriptions/${remoteId(id)}/activate`, {
