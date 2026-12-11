@@ -309,7 +309,9 @@ export function authProtection(options: AuthProtectionOptions) {
               tooManyRequests()
             }
 
-            await options.checkAccountUser?.(ctx)
+            if (ctx.path === '/send-verification-email') {
+              await options.checkAccountUser?.(ctx)
+            }
 
             const signedIn =
               TURNSTILE_OPTIONAL_WITH_SESSION.has(ctx.path ?? '') &&

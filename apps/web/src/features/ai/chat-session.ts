@@ -212,13 +212,15 @@ export class ChatSession {
         this.conversationId = id
         this.#onStarted?.(id)
       } catch (error) {
+        // 离开页面已销毁会话：不更新状态，也不能把后来打开的页面跳到登录页
+        if (this.#disposed) return
         this.set({
           startError: sessionEndMessage(error, this.#pageLocale) ?? m.subject_chat_start_failed(),
           ...(fromDraft && !this.#state.draft ? { draft: text } : {}),
         })
         return
       } finally {
-        this.set({ starting: false })
+        if (!this.#disposed) this.set({ starting: false })
       }
     }
     if (this.#disposed) return

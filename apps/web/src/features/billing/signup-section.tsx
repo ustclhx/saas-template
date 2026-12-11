@@ -2,6 +2,7 @@ import { Button } from '@saas/ui'
 import { useEffect, useState } from 'react'
 import { accountAuthClient } from '../auth/auth-client.ts'
 import { sessionEndMessage } from '../auth/session-end.ts'
+import { useMountedRef } from '../auth/use-mounted.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import { knownErrorMessage } from '../settings/copy.ts'
 import { claimSignupBonus } from './signup.functions.ts'
@@ -25,6 +26,7 @@ export function SignupBonusSection({
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   if (credits <= 0) return null
   async function claim() {
     setBusy(true)
@@ -35,11 +37,13 @@ export function SignupBonusSection({
           email,
           callbackURL: '/account',
         })
+        if (!mounted.current) return
         if (result.error)
           return setMessage(knownErrorMessage(result.error.code, pageLocale) ?? CLAIM_FAILED)
         setMessage('Verification email sent. Your credits will be added after verification.')
       } else {
         const result = await claimSignupBonus({ data: { accountUserId: userId } })
+        if (!mounted.current) return
         setMessage(
           result.status === 'account_switched'
             ? (knownErrorMessage(result.code, pageLocale) ?? '')
@@ -55,9 +59,10 @@ export function SignupBonusSection({
         )
       }
     } catch (error) {
+      if (!mounted.current) return
       setMessage(sessionEndMessage(error, pageLocale) ?? CLAIM_FAILED)
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
   return (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { adminListPage, offsetOfPage } from '../admin/list.ts'
 import { sessionEndMessage } from '../auth/session-end.ts'
+import { useMountedRef } from '../auth/use-mounted.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import { dataTableLabels } from '../i18n/table-labels.ts'
 import { getNotifications } from './notifications.functions.ts'
@@ -22,6 +23,7 @@ const EMPTY_PAGE: NotificationPage = { rows: [], unread: 0, hasMore: false }
 export function NotificationCenter({ hideWhenEmpty = false }: { hideWhenEmpty?: boolean }) {
   const router = useRouter()
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const {
     slug,
     status,
@@ -97,12 +99,15 @@ export function NotificationCenter({ hideWhenEmpty = false }: { hideWhenEmpty?: 
     setError('')
     try {
       const { link } = await markRead(id)
+      if (!mounted.current) return
       await loadLaterPage()
+      if (!mounted.current) return
       if (link) await router.navigate({ href: link })
     } catch (error) {
+      if (!mounted.current) return
       setError(sessionEndMessage(error, pageLocale) ?? m.notifications_action_failed())
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 

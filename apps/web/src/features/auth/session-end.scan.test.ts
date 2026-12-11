@@ -144,38 +144,113 @@ function paramName(body: readonly Node[], name: string, index: number): string |
   return found
 }
 
-type Outcome = { handled: 'yes' | 'swallowed' | 'uncaught'; owner?: string; next?: string }
+type Outcome = {
+  handled: 'yes' | 'swallowed' | 'uncaught'
+  owner?: string
+  next?: string
+  /** Promise 在本函数内就被丢弃（未 await、未挂 .catch、未返回），不会传播给外层调用方 */
+  dropped?: boolean
+}
+
+function hasIdentifier(node: Node, name: string): boolean {
+  let found = false
+  const visit = (current: Node) => {
+    if (found || isFunction(current)) return
+    if (current.type === 'Identifier' && current.name === name) {
+      found = true
+      return
+    }
+    for (const [key, value] of Object.entries(current)) {
+      // 跳过成员访问的属性名（obj.p 不是变量 p）
+      if (current.type === 'MemberExpression' && key === 'property' && !current.computed) continue
+      for (const child of Array.isArray(value) ? value : [value]) if (isNode(child)) visit(child)
+    }
+  }
+  visit(node)
+  return found
+}
+
+/** 同一函数作用域内（不跨嵌套函数）变量 `name` 是否真正被 await 或 return */
+function varUsageInScope(scope: Node, name: string): { awaited: boolean; returned: boolean } {
+  const result = { awaited: false, returned: false }
+  const visit = (node: Node) => {
+    if (isFunction(node) && node !== scope) return
+    if (node.type === 'AwaitExpression' && isNode(node.argument)) {
+      if (hasIdentifier(node.argument, name)) result.awaited = true
+    } else if (node.type === 'ReturnStatement' && isNode(node.argument)) {
+      if (hasIdentifier(node.argument, name)) result.returned = true
+    }
+    for (const value of Object.values(node))
+      for (const child of Array.isArray(value) ? value : [value]) if (isNode(child)) visit(child)
+  }
+  visit(scope)
+  return result
+}
 
 /**
  * 一次调用的错误归谁：包着它的 catch 或 `.catch()` 是否交给 sessionEndMessage；都没有时，`owner` 是所在函数的名字。
  * 写成 `act(() => save())` 时由 act 调用那个参数，`next` 为参数名，改查它。
- * try 块里写成 `void save()`、`save()`（未 await）或 `return save()`（未 await）的异步调用逃出 try/catch，不算被接住。
+ * try 块里必须确实 await（含把 Promise 赋给变量后再 await 该变量）或挂 `.catch()` 才算被接住；
+ * `void save()`、裸调用 `save()`、`return save()`（未 await）或 `const p = save(); void p`（赋值后丢弃）都逃出 try/catch。
  */
 function resolveCall(body: readonly Node[], node: Node, parents: readonly Node[]): Outcome {
   let inner = node
   let crossed = false
   let awaited = false
+  let returned = false
   let discarded = false
+  let assignedVar: string | undefined
   for (const parent of [...parents].reverse()) {
-    if (parent.type === 'AwaitExpression') awaited = true
+    if (parent.type === 'AwaitExpression' && !discarded) awaited = true
     if (parent.type === 'UnaryExpression' && parent.operator === 'void') discarded = true
-    if (!awaited && (parent.type === 'ExpressionStatement' || parent.type === 'ReturnStatement'))
-      discarded = true
+    if (!awaited && parent.type === 'ExpressionStatement') discarded = true
+    if (!awaited && parent.type === 'ReturnStatement') returned = true
+    if (!awaited && !discarded) {
+      if (
+        parent.type === 'VariableDeclarator' &&
+        parent.init === inner &&
+        isNode(parent.id) &&
+        parent.id.type === 'Identifier'
+      )
+        assignedVar = String(parent.id.name)
+      else if (
+        parent.type === 'AssignmentExpression' &&
+        parent.right === inner &&
+        isNode(parent.left) &&
+        parent.left.type === 'Identifier'
+      )
+        assignedVar = String(parent.left.name)
+    }
     if (
       !discarded &&
       parent.type === 'TryStatement' &&
       parent.block === inner &&
       isNode(parent.handler)
-    )
-      return { handled: callsSessionEnd(parent.handler) ? 'yes' : 'swallowed' }
+    ) {
+      const caughtByTry =
+        awaited || (assignedVar !== undefined && varUsageInScope(inner, assignedVar).awaited)
+      if (caughtByTry) return { handled: callsSessionEnd(parent.handler) ? 'yes' : 'swallowed' }
+    }
     if (
       !discarded &&
+      !awaited &&
       inner.type === 'MemberExpression' &&
       parent.callee === inner &&
       calledName(parent) === 'catch'
     )
       return { handled: callsSessionEnd(parent) ? 'yes' : 'swallowed' }
-    if (isFunction(inner) && parent.type === 'CallExpression') {
+    // 跨出内层函数时确认 Promise 确实传出该函数，否则标为 dropped，不能靠外层 await 兜底
+    if (isFunction(inner)) {
+      const usage = assignedVar ? varUsageInScope(inner, assignedVar) : null
+      const propagates =
+        !discarded &&
+        (awaited ||
+          returned ||
+          inner.expression === true ||
+          Boolean(usage?.awaited || usage?.returned))
+      if (!propagates) discarded = true
+    }
+    if (isFunction(inner) && !discarded && parent.type === 'CallExpression') {
       const callee = parent.callee as Node
       const next =
         callee.type === 'Identifier'
@@ -191,11 +266,23 @@ function resolveCall(body: readonly Node[], node: Node, parents: readonly Node[]
     ) as Node | undefined
     // `const result = await hold(() => save())`：错误经 await 回到外面，result 不是函数名
     crossed = isFunction(inner) || (crossed && parent.type !== 'AwaitExpression')
-    if (id && typeof id.name === 'string' && (isFunction(parent) || crossed))
-      return { handled: 'uncaught', owner: id.name }
+    if (id && typeof id.name === 'string' && (isFunction(parent) || crossed)) {
+      let dropped = discarded
+      if (isFunction(parent)) {
+        const usage = assignedVar ? varUsageInScope(parent, assignedVar) : null
+        const propagates =
+          !discarded &&
+          (awaited ||
+            returned ||
+            parent.expression === true ||
+            Boolean(usage?.awaited || usage?.returned))
+        dropped = !propagates
+      }
+      return { handled: 'uncaught', owner: id.name, dropped }
+    }
     inner = parent
   }
-  return { handled: 'uncaught' }
+  return { handled: 'uncaught', dropped: discarded }
 }
 
 const isCalled = (body: readonly Node[], name: string) => {
@@ -332,7 +419,8 @@ function callsIn(source: string, match: TargetMatch): Outcome[] {
 
   const pushOutcome = (outcome: Outcome) => {
     const next = outcome.next ?? outcome.owner
-    if (outcome.handled === 'uncaught' && next && isCalled(body, next)) pending.push(next)
+    if (outcome.handled === 'uncaught' && !outcome.dropped && next && isCalled(body, next))
+      pending.push(next)
     else outcomes.push(outcome)
   }
 
@@ -522,7 +610,7 @@ describe('写入按钮处理会话失效与封禁', () => {
       ),
     ).toEqual(['swallowed'])
 
-    // try 内未 await 的 void 调用与裸调用逃出 try/catch，不算已处理
+    // try 内未 await 的 void 调用、裸调用与「赋给变量后丢弃」逃出 try/catch，不算已处理
     expect(
       scanSnippet(
         `import { saveItem } from './x.functions.ts'
@@ -535,5 +623,17 @@ describe('写入按钮处理会话失效与封禁', () => {
          async function go() { try { saveItem() } catch (e) { sessionEndMessage(e, l) } }`,
       ),
     ).toEqual(['uncaught'])
+    expect(
+      scanSnippet(
+        `import { saveItem } from './x.functions.ts'
+         async function go() { try { const p = saveItem(); void p } catch (e) { sessionEndMessage(e, l) } }`,
+      ),
+    ).toEqual(['uncaught'])
+    expect(
+      scanSnippet(
+        `import { saveItem } from './x.functions.ts'
+         async function go() { try { const p = saveItem(); await p } catch (e) { sessionEndMessage(e, l) } }`,
+      ),
+    ).toEqual(['yes'])
   })
 })

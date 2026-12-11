@@ -15,6 +15,7 @@ export function assertAccountUser(sessionUserId: string, accountUserId: string):
 
 /** accountUserCheck 用到的端点上下文（Better Auth before 钩子的 ctx 满足） */
 export interface AccountCheckContext {
+  readonly request?: Request | undefined
   readonly headers?: Headers | undefined
   readonly getSignedCookie: (name: string, secret: string) => Promise<string | null | false>
   readonly context: {
@@ -25,12 +26,14 @@ export interface AccountCheckContext {
 
 /**
  * 带 ACCOUNT_USER_HEADER 的请求按数据库核对会话，不通过时抛错；不带请求头时不做任何事。
- * accountUserGuard 与人机验证之前的核对（protection.ts）共用。
+ * accountUserGuard 与人机验证之前的核对（protection.ts）共用；传入同一 `verified` 集合时，
+ * 同一次 HTTP 请求已通过前置核对的不再重复查库。
  */
-export function accountUserCheck(db: Database) {
+export function accountUserCheck(db: Database, verified?: WeakSet<Request>) {
   return async (ctx: AccountCheckContext): Promise<void> => {
     const expected = ctx.headers?.get(ACCOUNT_USER_HEADER)
     if (expected == null) return
+    if (ctx.request && verified?.has(ctx.request)) return
     const token = await ctx.getSignedCookie(
       ctx.context.authCookies.sessionToken.name,
       ctx.context.secret,
@@ -49,6 +52,7 @@ export function accountUserCheck(db: Database) {
     }
     if (check.value.user.id !== expected)
       throw APIError.from('CONFLICT', { code: ACCOUNT_SWITCHED, message: SWITCHED_MESSAGE })
+    if (ctx.request) verified?.add(ctx.request)
   }
 }
 
@@ -58,8 +62,8 @@ export function accountUserCheck(db: Database) {
  * 封禁 403 USER_BANNED，与请求头的账号不一致 409 ACCOUNT_SWITCHED；接口本身不执行。
  * 不带请求头的请求（其他页面、API 客户端）按各接口原有的会话规则处理。
  */
-export function accountUserGuard(db: Database) {
-  const check = accountUserCheck(db)
+export function accountUserGuard(db: Database, verified?: WeakSet<Request>) {
+  const check = accountUserCheck(db, verified)
   return {
     id: 'account-user-guard',
     hooks: {

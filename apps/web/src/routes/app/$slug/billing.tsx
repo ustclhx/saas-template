@@ -10,6 +10,7 @@ import {
 import { useEffect, useId, useRef, useState } from 'react'
 import { trackEvent } from '../../../features/analytics/track.ts'
 import { sessionEndMessage } from '../../../features/auth/session-end.ts'
+import { useMountedRef } from '../../../features/auth/use-mounted.ts'
 import {
   BillingCard,
   BillingError,
@@ -86,6 +87,7 @@ function BillingPage() {
   const { slug } = Route.useParams()
   const router = useRouter()
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -198,6 +200,7 @@ function BillingPage() {
           },
         }),
       )
+      if (!mounted.current) return
       if (!result.ok) {
         setMessage(errorMessage(result.error))
         return
@@ -213,9 +216,10 @@ function BillingPage() {
       )
       await router.invalidate()
     } catch (error) {
+      if (!mounted.current) return
       setMessage(sessionEndMessage(error, pageLocale) ?? m.billing_page_update_failed())
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 
@@ -242,12 +246,14 @@ function BillingPage() {
           },
         }),
       )
+      if (!mounted.current) return
       if (result.ok) window.location.assign(result.result.url)
       else setMessage(errorMessage(result.error))
     } catch (error) {
+      if (!mounted.current) return
       setMessage(sessionEndMessage(error, pageLocale) ?? m.billing_page_checkout_failed())
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 

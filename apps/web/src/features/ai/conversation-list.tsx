@@ -5,6 +5,7 @@ import { m } from '../../paraglide/messages.js'
 import { TopbarPageTitle } from '../app-shell/bar.tsx'
 import { FormAlert } from '../auth/auth-layout.tsx'
 import { sessionEndMessage } from '../auth/session-end.ts'
+import { useMountedRef } from '../auth/use-mounted.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import { HydratedControls } from '../workspace/components.tsx'
 import { CONVERSATION_TITLE_LENGTH } from './conversation.ts'
@@ -28,6 +29,7 @@ const listError = (code: string) => LIST_ERRORS[code]?.() ?? m.conversation_erro
 export function ConversationList({ slug, page }: { slug: string; page: ConversationListPage }) {
   const navigate = useNavigate()
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
 
@@ -36,6 +38,7 @@ export function ConversationList({ slug, page }: { slug: string; page: Conversat
     setError(null)
     try {
       const result = await createConversation({ data: { slug } })
+      if (!mounted.current) return
       if (!result.ok) {
         setError(listError(result.error))
         setPending(false)
@@ -46,6 +49,7 @@ export function ConversationList({ slug, page }: { slug: string; page: Conversat
         params: { slug, conversationId: result.result.id },
       })
     } catch (err) {
+      if (!mounted.current) return
       setError(sessionEndMessage(err, pageLocale) ?? listError(''))
       setPending(false)
     }
@@ -112,6 +116,7 @@ function ConversationRow({
 }) {
   const router = useRouter()
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(item.title)
   const [pending, setPending] = useState(false)
@@ -122,14 +127,16 @@ function ConversationRow({
     onError(null)
     try {
       const result = await action()
+      if (!mounted.current) return
       if (result.ok) {
         setEditing(false)
         await router.invalidate()
       } else onError(listError(result.error))
     } catch (err) {
+      if (!mounted.current) return
       onError(sessionEndMessage(err, pageLocale) ?? listError(''))
     } finally {
-      setPending(false)
+      if (mounted.current) setPending(false)
     }
   }
 

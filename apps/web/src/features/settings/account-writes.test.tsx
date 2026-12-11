@@ -225,16 +225,23 @@ describe.each(LANGUAGES)('页面语言 %s，另一标签页换成 %s', (page, ot
     expect(await screen.findByText(text({}, { locale: page }))).toBeTruthy()
   })
 
-  it('两次输入的新密码不一致：提示用页面语言', async () => {
+  it('两次输入的新密码不一致：切换语言并重新渲染后提示仍用页面语言', async () => {
     overwriteGetLocale(() => page)
-    const { container } = render(<PasswordSection user={user} hasPassword />)
-    container.querySelectorAll('input').forEach((input, index) => {
-      fireEvent.change(input, { target: { value: `long-enough-${index}` } })
+    const { rerender } = render(<PasswordSection user={user} hasPassword />)
+    fireEvent.change(screen.getByLabelText(m.account_password_current({}, { locale: page })), {
+      target: { value: 'long-enough-0' },
     })
+    fireEvent.change(screen.getByLabelText(m.account_password_next({}, { locale: page })), {
+      target: { value: 'long-enough-1' },
+    })
+    const confirmInput = screen.getByLabelText(m.account_password_confirm({}, { locale: page }))
     const button = screen.getByRole('button', {
       name: m.account_password_submit({}, { locale: page }),
     })
     overwriteGetLocale(() => other)
+    // 切换语言后触发同页重新渲染再填入不一致的确认密码，确保校验 schema 显式使用 pageLocale
+    rerender(<PasswordSection user={{ ...user }} hasPassword />)
+    fireEvent.change(confirmInput, { target: { value: 'long-enough-2' } })
     fireEvent.click(button)
     expect(await screen.findByText(m.account_password_mismatch({}, { locale: page }))).toBeTruthy()
   })
@@ -314,6 +321,35 @@ describe.each(LANGUAGES)('页面语言 %s，另一标签页换成 %s', (page, ot
     expect(await screen.findByText(m.account_errors_user_banned({}, { locale: page }))).toBeTruthy()
     expect(assign).not.toHaveBeenCalled()
   })
+
+  it.each(ACTIONS.slice(0, 2))(
+    '$action 业务层返回 SESSION_REQUIRED：同样转到页面语言的登录页',
+    async ({ fn, path, show }) => {
+      const assign = vi.fn()
+      vi.stubGlobal('location', Object.assign(new URL(`http://localhost${path}`), { assign }))
+      fn.mockResolvedValue({
+        ok: false,
+        code: 'SESSION_REQUIRED',
+        message: 'Sign in required',
+        deletionCompleted: false,
+        workspaces: [],
+      })
+      overwriteGetLocale(() => page)
+      const button = await show()
+      overwriteGetLocale(() => other)
+      fireEvent.click(button)
+      const prefix =
+        templateConfig.i18n.enabled && page !== baseLocale ? `/${page.toLowerCase()}` : ''
+      await waitFor(() =>
+        expect(assign).toHaveBeenCalledExactlyOnceWith(
+          `${prefix}/login?redirect=${encodeURIComponent(path)}`,
+        ),
+      )
+      expect(
+        await screen.findByText(m.account_errors_session_required({}, { locale: page })),
+      ).toBeTruthy()
+    },
+  )
 
   it.each(ACTIONS)('$action 时换了账号：提示用页面语言', async ({ fn, show }) => {
     fn.mockResolvedValue({

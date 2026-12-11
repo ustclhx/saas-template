@@ -3,6 +3,7 @@ import { createFileRoute, notFound as featureNotFound, Link } from '@tanstack/re
 import { useEffect, useState } from 'react'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { sessionEndMessage } from '../../../features/auth/session-end.ts'
+import { useMountedRef } from '../../../features/auth/use-mounted.ts'
 import { confirmCustomerCheckout } from '../../../features/billing/customer.functions.ts'
 import { PaymentStatus } from '../../../features/billing/payment-status.tsx'
 import {
@@ -42,6 +43,7 @@ function BillingReturn() {
   const search = Route.useSearch()
   const { slug } = Route.useParams()
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
@@ -60,14 +62,16 @@ function BillingReturn() {
       const result = await holdReloadDuring(() =>
         confirmCustomerCheckout({ data: { slug, provider, providerRef } }),
       )
+      if (!mounted.current) return
       setConfirmed(result.ok)
       setMessage(
         result.ok ? m.billing_return_confirm_submitted() : m.billing_return_confirm_rejected(),
       )
     } catch (error) {
+      if (!mounted.current) return
       setMessage(sessionEndMessage(error, pageLocale) ?? m.billing_return_confirm_failed())
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
   return (

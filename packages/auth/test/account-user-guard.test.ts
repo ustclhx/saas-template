@@ -6,6 +6,7 @@ import {
   countingRateLimiter,
   mockTurnstile,
   PASSWORD,
+  recordingDb,
   setup,
   signUpBody,
   testUsers,
@@ -187,5 +188,34 @@ describe('人机验证之前核对带账号标记的会话', () => {
     expect((await send(s, account, headers)).status).toBe(401)
     const limited = await send(s, account, headers)
     expect([limited.status, await codeOf(limited)]).toEqual([429, 'RATE_LIMITED'])
+  })
+
+  it('带有效账号标记发验证邮件只查一次会话表，不重复查库', async () => {
+    const { db, queries } = recordingDb()
+    const s = setup({ db, config: withTurnstile, rateLimiter: undefined })
+    const a = await signUp(s, 'single-query')
+    queries.length = 0
+
+    const res = await send(s, a, { cookie: a.cookie, [ACCOUNT_USER_HEADER]: a.id })
+    expect(res.status).toBe(200)
+    const sessionSelects = queries.filter((q) =>
+      /select\b[\s\S]*from\s+"?session"?\b/i.test(q.query),
+    )
+    expect(sessionSelects).toHaveLength(1)
+  })
+
+  it('前置核对仅限发验证邮件：/two-factor/verify-totp 不受 protection 提前核对影响', async () => {
+    const s = setup({
+      config: { auth: { turnstile: true, twoFactor: true } },
+      rateLimiter: undefined,
+    })
+    const a = await signUp(s, 'totp-scope')
+    // 无会话且无 Turnstile 令牌、但带账号标记：/two-factor/verify-totp 仍由 Turnstile 拦截（403），不会提前报 401
+    const res = await s.post(
+      '/two-factor/verify-totp',
+      { code: '123456' },
+      { ...noToken, [ACCOUNT_USER_HEADER]: a.id },
+    )
+    expect([res.status, await codeOf(res)]).toEqual([403, 'TURNSTILE_FAILED'])
   })
 })

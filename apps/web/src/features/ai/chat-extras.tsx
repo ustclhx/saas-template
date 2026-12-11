@@ -7,6 +7,7 @@ import { type ReactNode, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale } from '../../paraglide/runtime.js'
 import { sessionEndMessage } from '../auth/session-end.ts'
+import { useMountedRef } from '../auth/use-mounted.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import {
   FEEDBACK_COMMENT_MAX_LENGTH,
@@ -87,6 +88,7 @@ export function MessageFeedback({
   meta,
 }: MessageFeedbackProps) {
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   // 会话失效或封禁时的提示；其他失败为 null，显示「保存失败，请重试」
   const [sessionEnd, setSessionEnd] = useState<string | null>(null)
   return (
@@ -113,6 +115,7 @@ export function MessageFeedback({
               : null,
           )
         } catch (error) {
+          if (!mounted.current) return
           setSessionEnd(sessionEndMessage(error, pageLocale))
           // 组件据此回滚评分并显示 labels.failed
           throw error

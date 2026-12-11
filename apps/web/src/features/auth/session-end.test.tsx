@@ -7,6 +7,7 @@ import { m } from '../../paraglide/messages.js'
 import { baseLocale, type Locale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { MessageFeedback } from '../ai/chat-extras.tsx'
+import { ChatSession } from '../ai/chat-session.ts'
 import { NotificationBell } from '../notifications/bell.tsx'
 import { NotificationCenter } from '../notifications/center.tsx'
 import {
@@ -20,11 +21,16 @@ import { BANNED_ERROR, isLoginRedirect, sessionEndMessage } from './session-end.
 // 应用区页面上的写入（页头铃铛、通知区、对话回复评分）：会话失效转到本页语言的登录页，登录后回到同一页同一节；
 // 封禁留在本页提示；服务器错误仍提示重试；提示不随另一标签页改掉的语言变。
 
+const route = vi.hoisted(() => ({ pathname: '/app/u-1', hash: 'notifications' }))
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
   Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
   useRouter: () => ({ navigate: vi.fn() }),
-  useLocation: () => 'notifications',
+  useLocation: ({
+    select,
+  }: {
+    select: (location: { pathname: string; hash: string }) => unknown
+  }) => select(route),
 }))
 vi.mock('../notifications/notifications.functions.ts', () => ({
   getNotifications: vi.fn(),
@@ -58,6 +64,8 @@ const visit = (url: string) =>
   vi.stubGlobal('location', Object.assign(new URL(url, 'http://localhost'), { assign }))
 
 beforeEach(() => {
+  route.pathname = '/app/u-1'
+  route.hash = 'notifications'
   assign.mockReset()
   vi.stubGlobal('matchMedia', () => ({
     matches: true,
@@ -186,6 +194,116 @@ describe('sessionEndMessage 边界情况', () => {
     expect(sessionEndMessage(new Error('other'), baseLocale)).toBeNull()
     expect(assign).not.toHaveBeenCalled()
   })
+
+  it('对话提交后已离开销毁（dispose）：旧请求返回会话失效不再把后来页面跳到登录页', async () => {
+    visit('/app/u-1/billing')
+    let rejectStart!: (reason?: unknown) => void
+    const session = new ChatSession({
+      slug: 'u-1',
+      title: '',
+      models: [
+        {
+          id: 'm1',
+          key: 'general',
+          pricing: { mode: 'per_call', credits: 1 },
+          supportsThinking: false,
+        },
+      ],
+      readOnly: false,
+      start: () =>
+        new Promise<string>((_resolve, reject) => {
+          rejectStart = reject
+        }),
+    })
+    const pending = session.submit('hello')
+    session.dispose()
+    rejectStart(redirect({ href: '/login', reloadDocument: true }))
+    await pending
+    expect(assign).not.toHaveBeenCalled()
+    expect(session.state.startError).toBeNull()
+  })
+
+  it('组件卸载后旧写入返回会话失效：不触发当前页跳转', async () => {
+    visit('/app/u-1/billing')
+    let rejectMark!: (reason?: unknown) => void
+    const state: NotificationsState = {
+      slug: 'u-1',
+      status: 'ready',
+      page: PAGE,
+      refresh: vi.fn(async () => {}),
+      markRead: vi.fn(
+        () =>
+          new Promise<{ link: string | null }>((_resolve, reject) => {
+            rejectMark = reject
+          }),
+      ),
+      revealCenter: vi.fn(),
+      revealRequest: 0,
+      acknowledgeReveal: () => false,
+    }
+    const view = render(
+      <NotificationsContext.Provider value={state}>
+        <NotificationCenter />
+      </NotificationsContext.Provider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: m.notifications_mark_all_read() }))
+    view.unmount()
+    rejectMark(redirect({ href: '/login', reloadDocument: true }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it.skipIf(!otherLocale)('铃铛在同一工作区站内切页后按新页面语言刷新提示', async () => {
+    const other = otherLocale as Locale
+    visit('/app/u-1')
+    route.pathname = '/app/u-1'
+    overwriteGetLocale(() => baseLocale)
+    const state: NotificationsState = {
+      slug: 'u-1',
+      status: 'ready',
+      page: PAGE,
+      refresh: vi.fn(async () => {}),
+      markRead: vi.fn().mockRejectedValue(redirect({ href: `/login?error=${BANNED_ERROR}` })),
+      revealCenter: vi.fn(),
+      revealRequest: 0,
+      acknowledgeReveal: () => false,
+    }
+    const view = render(
+      <NotificationsContext.Provider value={state}>
+        <NotificationBell />
+      </NotificationsContext.Provider>,
+    )
+    // 未切页时另一标签页改语言，铃铛内的错误提示保持原页语言
+    await act(async () => fireEvent.click(screen.getByTestId('notification-bell')))
+    overwriteGetLocale(() => other)
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: m.notifications_mark_all_read({}, { locale: baseLocale }),
+        }),
+      ),
+    )
+    expect(screen.getByRole('alert').textContent).toBe(
+      m.account_errors_user_banned({}, { locale: baseLocale }),
+    )
+    // 站内切到另一页后重新渲染，铃铛刷新为新页面语言
+    route.pathname = '/app/u-1/billing'
+    view.rerender(
+      <NotificationsContext.Provider value={state}>
+        <NotificationBell />
+      </NotificationsContext.Provider>,
+    )
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole('button', { name: m.notifications_mark_all_read({}, { locale: other }) }),
+      ),
+    )
+    expect(screen.getByRole('alert').textContent).toBe(
+      m.account_errors_user_banned({}, { locale: other }),
+    )
+  })
 })
 
 describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
@@ -197,6 +315,7 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     ['/app', '/app'],
     ['/app/u-1', '/app/u-1'],
     ['/app/u-1/billing?tab=a', '/app/u-1/billing?tab=a'],
+    ['/app/u-1?returnTo=%2Fapp%2Fu-1', '/app/u-1?returnTo=%2Fapp%2Fu-1'],
     [invitation, invitation],
   ])('放行合法的应用区与邀请回跳：%s', (target, expected) => {
     expect(signInDestination(`?redirect=${encodeURIComponent(target)}`)).toBe(expected)
@@ -215,6 +334,12 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     '/admin',
     '/app/u-1\r\nSet-Cookie: a=1',
     '/app/u-1#notifications',
+    '/app/%2fadmin',
+    '/app/u-1%2Fbilling',
+    '/app/%5cevil',
+    '/app/u-1%0a',
+    '/app/u-1%1f',
+    '/app/u-1%7f',
     `${invitation}&next=https://evil.example`,
   ])('拒绝非法或越出应用区的回跳：%s', (bad) => {
     expect(signInDestination(`?redirect=${encodeURIComponent(bad)}`)).toBe(AFTER_SIGN_IN_PATH)

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { useAppShellBarAvailable } from '../app-shell/bar.tsx'
 import { sessionEndMessage } from '../auth/session-end.ts'
+import { useMountedRef } from '../auth/use-mounted.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import { ChatComposer } from './chat-composer.tsx'
 import { ChatSession, useChatSessionState } from './chat-session.ts'
@@ -32,18 +33,21 @@ export interface ChatPageProps {
 function ConversationActions({ session }: { session: ChatSession }) {
   const navigate = useNavigate()
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const [error, setError] = useState<string | null>(null)
   const slug = session.slug
   async function create() {
     setError(null)
     try {
       const result = await createConversation({ data: { slug } })
+      if (!mounted.current) return
       if (!result.ok) throw new Error(result.error)
       await navigate({
         to: '/app/$slug/chat/$conversationId',
         params: { slug, conversationId: result.result.id },
       })
     } catch (err) {
+      if (!mounted.current) return
       setError(sessionEndMessage(err, pageLocale) ?? m.chat_ui_action_failed())
     }
   }
@@ -55,9 +59,11 @@ function ConversationActions({ session }: { session: ChatSession }) {
       const result = await setConversationArchived({
         data: { slug, conversationId, archived: true },
       })
+      if (!mounted.current) return
       if (!result.ok) throw new Error(result.error)
       await navigate({ to: '/app/$slug/chat', params: { slug } })
     } catch (err) {
+      if (!mounted.current) return
       setError(sessionEndMessage(err, pageLocale) ?? m.chat_ui_action_failed())
     }
   }

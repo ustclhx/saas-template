@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import type { Locale } from '../../paraglide/runtime.js'
 import { signOut as signOutClient } from '../auth/auth-client.ts'
-import { loginHref, sessionEndMessage } from '../auth/session-end.ts'
+import { loginHref, redirectToLogin, sessionEndMessage } from '../auth/session-end.ts'
+import { useMountedRef } from '../auth/use-mounted.ts'
 import { forgetSignedIn } from '../i18n/home-locale.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import { knownErrorMessage } from '../settings/copy.ts'
@@ -35,6 +36,7 @@ export function DeletionSection({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pageLocale = usePageLocale()
+  const mounted = useMountedRef()
   const [completed, setCompleted] = useState(false)
   const [blocked, setBlocked] = useState<{ id: string; name: string; slug: string }[]>([])
   const label = workspace ? workspace.name : 'DELETE'
@@ -45,10 +47,15 @@ export function DeletionSection({
       const result = workspace
         ? await removeWorkspace({ data: { accountUserId, workspaceId: workspace.id } })
         : await removeAccount({ data: { accountUserId } })
+      if (!mounted.current) return
       if (result.ok) {
         // 账号已删除：清除客户端登录信号与首页语言标记
         if (!workspace) forgetSignedIn()
         window.location.assign(workspace ? '/app' : loginHref(pageLocale))
+        return
+      }
+      if (result.code === 'SESSION_REQUIRED') {
+        setError(redirectToLogin(pageLocale))
         return
       }
       setCompleted(result.deletionCompleted)
@@ -60,21 +67,24 @@ export function DeletionSection({
       )
       setBlocked(result.workspaces)
     } catch (error) {
+      if (!mounted.current) return
       setError(
         sessionEndMessage(error, pageLocale) ??
           m.account_deletion_failed({}, { locale: pageLocale }),
       )
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
   async function signInAgain() {
     setBusy(true)
     try {
       const result = await signOutClient()
+      if (!mounted.current) return
       if (result.error) throw new Error(result.error.message)
       window.location.assign(loginHref(pageLocale, '/login?redirect=%2Faccount'))
     } catch {
+      if (!mounted.current) return
       setError(m.account_deletion_sign_out_failed({}, { locale: pageLocale }))
       setBusy(false)
     }
