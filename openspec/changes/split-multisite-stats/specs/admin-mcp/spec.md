@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 多站查询工具与 site 回显契约
-管理员 MCP SHALL 新增只读工具 `sites.list`（返回 `{ multiSite, sites }`）与 `metrics.dashboard_by_site`（入参 `range`，返回同快照分站与部署合计数据）。`metrics.dashboard`、`metrics.summary`、`ops.pending`、`orders.list`、`users.search`、`workspaces.list`、`audit.list`、`studio.works.list` 与 `credits.adjust` SHALL 支持可选参数 `site`。对除单站 `studio.works.list` 外的工具，单站部署传入 `site` 或多站部署传入未配置站点（含 `'all'` 与 `'__unassigned__'`）MUST 返回 `INVALID_TOOL_ARGUMENTS`；只要传入了合法 `site`，响应 MUST 回显 `site: <siteId>`。`ops.pending` 传入 `site` 时 SHALL 返回 `{ site, items, deploymentItems }`，省略时保持 `{ items }`。`credits.adjust` 传入 `site` 时 MUST 在发起/预览与确认执行两次复检 `organization.site === site`，不匹配返回 `WORKSPACE_NOT_FOUND`。
+管理员 MCP SHALL 新增只读工具 `sites.list`（返回 `{ multiSite, sites }`）与 `metrics.dashboard_by_site`（入参 `range`，在单个可重复读只读事务中返回同快照分站与部署合计数据、统一截止日水位、`laggingSites`、`partialCoverage` 与 `unassignedPending`）。`metrics.dashboard`、`metrics.summary`、`ops.pending`、`orders.list`、`users.search`、`workspaces.list`、`audit.list`、`studio.works.list` 与 `credits.adjust` SHALL 支持可选参数 `site`。单站部署传入任意 `site` 或多站部署传入未配置站点（含 `'all'` 与 `'__unassigned__'`）MUST 一律返回 `INVALID_TOOL_ARGUMENTS`；只要传入了合法 `site`，成功响应 MUST 回显 `site: <siteId>`（错误响应如 `WORKSPACE_NOT_FOUND` 不回显）。`ops.pending` 传入 `site` 时 SHALL 返回 `{ site, items, deploymentItems }`，省略时保持 `{ items }`。`credits.adjust` 传入 `site` 时 MUST 在发起/预览以及确认执行（持有 `organization FOR UPDATE` 行锁的事务内）两次复检 `organization.site === site`，不匹配返回 `WORKSPACE_NOT_FOUND`。
 
 #### Scenario: 拒绝非法或单站 site 参数
 - **WHEN** 单站部署调用 `metrics.dashboard({ site: 'alpha' })`，或多站部署调用 `users.search({ site: 'unknown' })`

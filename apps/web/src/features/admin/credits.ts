@@ -1,7 +1,7 @@
 import { getCreditBalance, grant, revokeGrant } from '@saas/credits'
 import { auditLog, type Database, organization } from '@saas/db'
 import { AppError } from '@saas/shared'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AdminActionScope, AdminTransaction } from './action.ts'
 
@@ -38,6 +38,12 @@ export async function adminCreditBalance(
 export async function adjustAdminCredits(
   { tx, audit }: AdminActionScope,
   data: z.infer<typeof creditAdjustmentInput>,
+  options?: {
+    /** 传入时在持有 `organization FOR UPDATE` 行锁后复检归属站点，消除复检与写入间的换站竞态 */
+    readonly expectedSite?: string | undefined
+    /** 在持有空间行锁后、执行增减积分前运行的额外校验（如 revoke 的批次现值复检） */
+    readonly beforeApply?: ((tx: AdminTransaction) => Promise<void>) | undefined
+  },
 ) {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`admin-credit:${data.adjustmentId}`}, 0))`,
@@ -59,11 +65,19 @@ export async function adjustAdminCredits(
     })
     return { replayed: true }
   }
+  // 统一锁顺序：adjustmentId 咨询锁 → organization 行锁（FOR UPDATE）→ 积分批次锁。
+  // 持有空间行锁直到积分与审计提交，阻止复检通过后空间并发换站或被删除。
   const [workspace] = await tx
-    .select({ id: organization.id })
+    .select({ id: organization.id, site: organization.site })
     .from(organization)
-    .where(eq(organization.id, data.workspaceId))
-  if (!workspace) throw new AppError('WORKSPACE_NOT_FOUND', 'Workspace not found', { status: 404 })
+    .where(and(eq(organization.id, data.workspaceId), isNull(organization.deletedAt)))
+    .for('update')
+  if (
+    !workspace ||
+    (options?.expectedSite !== undefined && workspace.site !== options.expectedSite)
+  )
+    throw new AppError('WORKSPACE_NOT_FOUND', 'Workspace not found', { status: 404 })
+  await options?.beforeApply?.(tx)
   const result =
     data.kind === 'grant'
       ? await grant(tx, {

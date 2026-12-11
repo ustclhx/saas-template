@@ -38,21 +38,81 @@ breaking: false
 
 按「迁移 → jobs → web」顺序部署；单站项目也可照常部署。避开 UTC 02:55–03:20，避免打断正在运行的每日汇总任务。
 
-同部署多站项目上线后，可在下一次 UTC 03:00 自动汇总或受控补跑一轮每日汇总后，补齐近 90 天 `metrics_daily_site` 与 `metrics_cohort_weekly_site` 历史行。
+同部署多站项目上线后，可在下一次 UTC 03:00 自动汇总或受控补跑一轮每日汇总后，完成：
+- 近 35 个 UTC 日的可重算列整段重算与汇总日快照采集；
+- 35 天以前、近 90 个 UTC 日内的 `metrics_daily_site` 流量补算（每作用域每轮最早优先最多补 55 天，一轮即可补完）；
+- 近 180 天的注册漏斗刷新，以及近 12 个已过完第 1 周的 ISO 注册周的 `metrics_cohort_weekly_site` 留存补算。
 
 ## 验证
 
 1. 单站项目部署后，`sites.list` 返回 `multiSite: false`、`sites: []`，`metrics_daily_site` 保持 0 行。
-2. 多站项目部署并跑通一轮每日汇总后，确认近 90 天内各分站汇总之和加上 `__unassigned__` 与 `metrics_daily` 逐日对平，且无未归属历史时 `metrics_daily_site` 中不存在 `__unassigned__` 行：
+2. 多站项目部署并跑通一轮每日汇总后，执行下列对账查询核对近 90 天内 `metrics_daily_site`（各已配置站点 + `__unassigned__`）与 `metrics_daily` 在注册数、积分消耗及各币种毛收入/退款上的差额，预期返回 0 行（全部对平）：
 
    ```sql
-   select site, count(*) as days, min(day) as first_day, max(day) as last_day
-   from metrics_daily_site
-   group by site
-   order by site;
+   with site_sum as (
+     select
+       day,
+       sum(registrations)::bigint as registrations,
+       sum(credits_consumed)::bigint as credits_consumed,
+       coalesce((
+         select jsonb_object_agg(k, v) from (
+           select kv.key as k, sum((kv.value)::numeric) as v
+           from metrics_daily_site s2, jsonb_each_text(s2.revenue_one_time) kv
+           where s2.day = s.day group by kv.key
+         ) t
+       ), '{}'::jsonb) as revenue_one_time,
+       coalesce((
+         select jsonb_object_agg(k, v) from (
+           select kv.key as k, sum((kv.value)::numeric) as v
+           from metrics_daily_site s2, jsonb_each_text(s2.revenue_subscription) kv
+           where s2.day = s.day group by kv.key
+         ) t
+       ), '{}'::jsonb) as revenue_subscription,
+       coalesce((
+         select jsonb_object_agg(k, v) from (
+           select kv.key as k, sum((kv.value)::numeric) as v
+           from metrics_daily_site s2, jsonb_each_text(s2.refunds_one_time) kv
+           where s2.day = s.day group by kv.key
+         ) t
+       ), '{}'::jsonb) as refunds_one_time,
+       coalesce((
+         select jsonb_object_agg(k, v) from (
+           select kv.key as k, sum((kv.value)::numeric) as v
+           from metrics_daily_site s2, jsonb_each_text(s2.refunds_subscription) kv
+           where s2.day = s.day group by kv.key
+         ) t
+       ), '{}'::jsonb) as refunds_subscription
+     from metrics_daily_site s
+     where day >= (current_date - interval '90 days')::date
+     group by day
+   )
+   select
+     d.day,
+     d.registrations as deploy_reg, ss.registrations as sites_reg,
+     d.credits_consumed as deploy_credits, ss.credits_consumed as sites_credits,
+     d.revenue_one_time as deploy_rev_ot, ss.revenue_one_time as sites_rev_ot,
+     d.revenue_subscription as deploy_rev_sub, ss.revenue_subscription as sites_rev_sub,
+     d.refunds_one_time as deploy_ref_ot, ss.refunds_one_time as sites_ref_ot,
+     d.refunds_subscription as deploy_ref_sub, ss.refunds_subscription as sites_ref_sub
+   from metrics_daily d
+   full join site_sum ss on ss.day = d.day
+   where d.day >= (current_date - interval '90 days')::date
+     and (
+       d.registrations is distinct from ss.registrations
+       or d.credits_consumed is distinct from ss.credits_consumed
+       or d.revenue_one_time is distinct from ss.revenue_one_time
+       or d.revenue_subscription is distinct from ss.revenue_subscription
+       or d.refunds_one_time is distinct from ss.refunds_one_time
+       or d.refunds_subscription is distinct from ss.refunds_subscription
+     )
+   order by d.day;
    ```
 
-3. 调用管理员 MCP 的 `sites.list` 与 `metrics.dashboard_by_site`，核对返回站点列表、各分站与部署合计的 `dataThrough` 一致。
+   核对口径说明：
+   - **快照不回溯**：`mrr_by_currency` 与 `paid_workspaces` 是每日快照，历史补算行记为空/0，仅从启用分站汇总后的汇总日起与 `metrics_daily` 对平；
+   - **付款人数跨站去重**：若同一用户在同一区间跨多个站点付费，各分站 `paying_users` 之和可大于部署合计 `metrics_daily.paying_users`（部署合计跨站去重）；
+   - **未归属零行语义**：若上线前已有未归属历史并生成过 `__unassigned__` 行，后续将全部源数据补标归站后重跑，旧的 `__unassigned__` 汇总行会被重算清零保留，但不再触发 `unassignedHistory: true`，也不会为无未归属数据的日期新建 `__unassigned__` 行。
+3. 调用管理员 MCP 的 `sites.list` 与 `metrics.dashboard_by_site`，核对返回站点列表、`laggingSites` 为空、`partialCoverage` 为 `false`，且各分站与部署合计的 `dataThrough` 完全一致。
 
 ## 回滚
 

@@ -416,7 +416,7 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     }
   })
 
-  it('多站部署：readAdminDashboardBySite 与单站一致、共享 dataThrough、待处理拆分去重、未归属历史检出', async () => {
+  it('多站部署：readAdminDashboardBySite 与单站一致、共享 dataThrough、待处理拆分去重、未归属历史（含存量/留存）检出', async () => {
     const bySite = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
     const alphaSingle = await readAdminDashboard(db, { range: 7, site: 'alpha' }, now, multiConfig)
     const betaSingle = await readAdminDashboard(db, { range: 7, site: 'beta' }, now, multiConfig)
@@ -424,6 +424,8 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     expect(bySite.siteScopeVersion).toBe(1)
     expect(bySite.multiSite).toBe(true)
     expect(bySite.unassignedHistory).toBe(false)
+    expect(bySite.laggingSites).toEqual([])
+    expect(bySite.partialCoverage).toBe(false)
     expect(bySite.sites.map((s) => s.id)).toEqual(['alpha', 'beta'])
     expect(bySite.sites[0]?.dashboard).toEqual(alphaSingle)
     expect(bySite.sites[1]?.dashboard).toEqual(betaSingle)
@@ -431,19 +433,20 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     expect(betaSingle.site).toBe('beta')
     expect(bySite.sites[0]?.dashboard.dataThrough).toBe(bySite.deploymentDashboard.dataThrough)
     expect(bySite.sites[1]?.dashboard.dataThrough).toBe(bySite.deploymentDashboard.dataThrough)
-    // 待处理：confirmations 只出现在 deploymentPending，各站 pending 仅含本站 refunds
+    // 待处理：confirmations 只出现在 deploymentPending，各站 pending 仅含本站 refunds，unassignedPending 为 0
     expect(bySite.deploymentPending.map((i) => i.id)).toEqual(['confirmations'])
     expect(bySite.sites[0]?.pending.find((i) => i.id === 'refunds')?.count).toBe(1)
     expect(bySite.sites[1]?.pending.find((i) => i.id === 'refunds')?.count).toBe(0)
     expect(bySite.sites[0]?.pending.find((i) => i.id === 'confirmations')).toBeUndefined()
+    expect(bySite.unassignedPending.find((i) => i.id === 'refunds')?.count).toBe(0)
 
-    // 插入一条非零 __unassigned__ 历史行，unassignedHistory 变为 true
+    // 1) 仅存在历史存量（totalUsers > 0，流量全 0）时，unassignedHistory 仍为 true
     await db.insert(metricsDailySite).values({
       day,
       site: UNASSIGNED_SITE,
-      registrations: 1,
-      totalUsers: 1,
-      totalWorkspaces: 1,
+      registrations: 0,
+      totalUsers: 2,
+      totalWorkspaces: 0,
       paidWorkspaces: 0,
       mrrByCurrency: {},
       creditsConsumed: 0,
@@ -456,23 +459,171 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
       dataThrough: dayThrough,
     })
     try {
-      const withUnassigned = await readAdminDashboard(
-        db,
-        { range: 7, site: 'alpha' },
-        now,
-        multiConfig,
-      )
-      expect(withUnassigned.unassignedHistory).toBe(true)
-      const bySiteWithUnassigned = await readAdminDashboardBySite(
-        db,
-        { range: 7 },
-        now,
-        multiConfig,
-      )
-      expect(bySiteWithUnassigned.unassignedHistory).toBe(true)
+      const withStock = await readAdminDashboard(db, { range: 7, site: 'alpha' }, now, multiConfig)
+      expect(withStock.unassignedHistory).toBe(true)
+      const bySiteWithStock = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
+      expect(bySiteWithStock.unassignedHistory).toBe(true)
     } finally {
       await db.$client`delete from metrics_daily_site where day = ${day} and site = ${UNASSIGNED_SITE}`
     }
+
+    // 2) 仅存在未归属周留存同期群行（无日表行）时，unassignedHistory 仍为 true
+    // 2006-08-14 对应的最近第 1 周已过完注册周为 2006-07-31
+    await db.insert(metricsCohortWeeklySite).values({
+      cohortWeek: '2006-07-31',
+      weekOffset: 1,
+      site: UNASSIGNED_SITE,
+      cohortSize: 1,
+      retained: 0,
+      dataThrough: dayThrough,
+    })
+    try {
+      const withCohort = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
+      expect(withCohort.unassignedHistory).toBe(true)
+    } finally {
+      await db.$client`delete from metrics_cohort_weekly_site where cohort_week = '2006-07-31' and site = ${UNASSIGNED_SITE}`
+    }
+  })
+
+  it('readAdminDashboardBySite 统一水位：单站滞后、新站空表与汇总半途不混用不同截止日', async () => {
+    const prevDay = '2006-08-13'
+    const prevThrough = new Date('2006-08-14T00:00:00Z')
+    // 场景 A & C（单站滞后 / 汇总半途）：部署与 alpha 有 08-14 与 08-13，beta 仅到 08-13
+    const basePrev = {
+      day: prevDay,
+      registrations: 1,
+      totalUsers: 1,
+      totalWorkspaces: 1,
+      paidWorkspaces: 0,
+      mrrByCurrency: {},
+      creditsConsumed: 10,
+      overageAbsorbed: 0,
+      overageByModel: {},
+      textCompleted: 0,
+      textFailed: 0,
+      textAborted: 0,
+      metricsVersion: METRICS_VERSION,
+      dataThrough: prevThrough,
+    }
+    await db.insert(metricsDaily).values(basePrev)
+    await db.insert(metricsDailySite).values([
+      { ...basePrev, site: 'alpha' },
+      { ...basePrev, site: 'beta' },
+    ])
+    const [savedBetaLatest] = await db
+      .select()
+      .from(metricsDailySite)
+      .where(eq(metricsDailySite.site, 'beta'))
+    await db.$client`delete from metrics_daily_site where day = ${day} and site = 'beta'`
+    try {
+      const lagged = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
+      expect(lagged.laggingSites).toEqual(['beta'])
+      expect(lagged.partialCoverage).toBe(true)
+      // 部署、alpha 与 beta 全部统一对齐到共同截止日 2006-08-13
+      expect(lagged.deploymentDashboard.to).toBe(prevDay)
+      expect(lagged.deploymentDashboard.dataThrough).toBe(prevThrough.toISOString())
+      for (const s of lagged.sites) {
+        expect(s.dashboard.to, s.id).toBe(prevDay)
+        expect(s.dashboard.from, s.id).toBe(lagged.deploymentDashboard.from)
+        expect(s.dashboard.dataThrough, s.id).toBe(prevThrough.toISOString())
+      }
+    } finally {
+      if (savedBetaLatest && savedBetaLatest.day === day) {
+        await db.insert(metricsDailySite).values(savedBetaLatest).onConflictDoNothing()
+      } else {
+        await db
+          .insert(metricsDailySite)
+          .values({
+            day,
+            site: 'beta',
+            registrations: 1,
+            totalUsers: 1,
+            totalWorkspaces: 1,
+            paidWorkspaces: 0,
+            mrrByCurrency: {},
+            creditsConsumed: 0,
+            overageAbsorbed: 0,
+            overageByModel: {},
+            textCompleted: 0,
+            textFailed: 0,
+            textAborted: 0,
+            metricsVersion: METRICS_VERSION,
+            dataThrough: dayThrough,
+          })
+          .onConflictDoNothing()
+      }
+      await db.$client`delete from metrics_daily where day = ${prevDay}`
+      await db.$client`delete from metrics_daily_site where day = ${prevDay}`
+    }
+
+    // 场景 B（新站空表）：配置第三站 gamma 尚无任何汇总行
+    const threeSiteConfig = defineTemplateConfig({
+      app: defaultConfig.app,
+      sites: {
+        alpha: { hosts: ['alpha.example.test'], name: 'Alpha' },
+        beta: { hosts: ['beta.example.test'], name: 'Beta' },
+        gamma: { hosts: ['gamma.example.test'], name: 'Gamma' },
+      },
+    })
+    const withEmptySite = await readAdminDashboardBySite(db, { range: 7 }, now, threeSiteConfig)
+    expect(withEmptySite.laggingSites).toEqual(['gamma'])
+    expect(withEmptySite.partialCoverage).toBe(true)
+    expect(withEmptySite.deploymentDashboard.to).toBe(day)
+    expect(withEmptySite.deploymentDashboard.dataThrough).toBe(dayThrough.toISOString())
+    const gammaEntry = withEmptySite.sites.find((s) => s.id === 'gamma')
+    expect(gammaEntry?.dashboard.to).toBe(day)
+    expect(gammaEntry?.dashboard.dataThrough).toBeNull()
+    expect(gammaEntry?.dashboard.firstMetricDay).toBeNull()
+  })
+
+  it('待处理：单站批量不遗漏 refunds、多站未归属退款落入 unassignedPending、缺省无 scope 旧插件不重复计数', async () => {
+    // 1) 单站模式：deploymentPending 必须包含 refunds 与 confirmations
+    const singleBatch = await readAdminDashboardBySite(db, { range: 7 }, now, defaultConfig)
+    expect(singleBatch.multiSite).toBe(false)
+    expect(singleBatch.deploymentPending.map((i) => i.id)).toEqual(
+      expect.arrayContaining(['refunds', 'confirmations']),
+    )
+    expect(singleBatch.deploymentPending.find((i) => i.id === 'refunds')?.count).toBe(1)
+    expect(singleBatch.unassignedPending).toEqual([])
+
+    // 2) 多站模式：将待审退款空间 site 清空，unassignedPending 捕获该笔退款，不丢失
+    await db.update(organization).set({ site: null }).where(eq(organization.id, wsAlpha))
+    try {
+      const batchUnassigned = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
+      expect(batchUnassigned.sites[0]?.pending.find((i) => i.id === 'refunds')?.count).toBe(0)
+      expect(batchUnassigned.sites[1]?.pending.find((i) => i.id === 'refunds')?.count).toBe(0)
+      expect(batchUnassigned.unassignedPending.find((i) => i.id === 'refunds')?.count).toBe(1)
+    } finally {
+      await db.update(organization).set({ site: 'alpha' }).where(eq(organization.id, wsAlpha))
+    }
+
+    // 3) 缺省无 scope 的旧插件默认落入 deploymentPending，不按站点重复计数
+    const legacyPlugins: WebPluginRegistration[] = [
+      {
+        id: 'legacy-test',
+        entry: {
+          adminPending: [
+            {
+              id: 'legacy-queue',
+              label: 'admin_confirm_nav',
+              order: 50,
+              to: '/admin/confirmations',
+              count: async () => 7,
+            },
+          ],
+        },
+      },
+    ]
+    const withLegacy = await readAdminDashboardBySite(
+      db,
+      { range: 7 },
+      now,
+      multiConfig,
+      legacyPlugins,
+    )
+    expect(withLegacy.deploymentPending.find((i) => i.id === 'legacy-queue')?.count).toBe(7)
+    expect(withLegacy.sites[0]?.pending.find((i) => i.id === 'legacy-queue')).toBeUndefined()
+    expect(withLegacy.sites[1]?.pending.find((i) => i.id === 'legacy-queue')).toBeUndefined()
   })
 
   it('多站后台列表服务按 site 过滤并在多站模式下附带 site 字段', async () => {
@@ -670,6 +821,77 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
       })
     } finally {
       await db.update(organization).set({ site: 'alpha' }).where(eq(organization.id, wsAlpha))
+    }
+
+    // 并发竞态回归：确认事务等待 adjustmentId 咨询锁期间，另一连接把空间从 alpha 换站到 beta 并提交；
+    // 放锁后 adjustAdminCredits 在 FOR UPDATE 行锁内复检失败，返回 WORKSPACE_NOT_FOUND 且不写入任何积分。
+    const raceRequested = await writeClientMulti.callTool({
+      name: 'credits.adjust',
+      arguments: {
+        workspace: wsAlpha,
+        kind: 'grant',
+        amount: 25,
+        reason: 'concurrent site move race',
+        site: 'alpha',
+      },
+    })
+    expect(raceRequested.isError).toBeFalsy()
+    const raceConfirmId = (raceRequested.structuredContent as { confirmationId: string })
+      .confirmationId
+    const [pendingRow] = await db.$client<{ payload: { adjustment: { adjustmentId: string } } }[]>`
+      select payload from admin_pending_action where id = ${raceConfirmId}`
+    const raceAdjustmentId = pendingRow?.payload.adjustment.adjustmentId ?? ''
+    expect(raceAdjustmentId).toBeTruthy()
+
+    const lockDb = createAdminTestDb('app')
+    let releaseLock!: () => void
+    const lockReleased = new Promise<void>((resolve) => {
+      releaseLock = resolve
+    })
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => {
+      lockAcquired = resolve
+    })
+    const holder = lockDb.$client.begin(async (txSql) => {
+      await txSql`select pg_advisory_xact_lock(hashtextextended(${`admin-credit:${raceAdjustmentId}`}, 0))`
+      lockAcquired()
+      await lockReleased
+      await txSql`update organization set site = 'beta' where id = ${wsAlpha}`
+    })
+    try {
+      await acquired
+      const confirmPromise = confirmPendingAction(
+        {
+          db,
+          admin: { id: adminId },
+          session: verifiedSession,
+          cache: adminCache,
+          ip: null,
+        },
+        raceConfirmId,
+        () =>
+          creditsAdjust.execute?.({
+            cache: adminCache,
+            workersAiAvailable: false,
+            aiFaultInjectionEnabled: false,
+          }),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      releaseLock()
+      await holder
+      const raceOutcome = await confirmPromise
+      expect(raceOutcome).toMatchObject({
+        status: 'failed',
+        result: { code: 'WORKSPACE_NOT_FOUND' },
+      })
+      const grants = await db.$client`
+        select id from credit_grant where workspace_id = ${wsAlpha} and source_ref = ${raceAdjustmentId}`
+      expect(grants).toHaveLength(0)
+    } finally {
+      releaseLock()
+      await holder.catch(() => {})
+      await db.update(organization).set({ site: 'alpha' }).where(eq(organization.id, wsAlpha))
+      await lockDb.$client.end()
     }
   })
 })

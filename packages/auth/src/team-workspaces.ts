@@ -75,6 +75,7 @@ export function teamWorkspaces(
   sendEmail: SendAuthEmail,
   resolveMaxSeats: ResolveMaxSeats = async () => null,
   clientIp?: string | null,
+  trustedSite?: string | null,
 ) {
   return {
     id: 'team-workspaces',
@@ -169,7 +170,7 @@ export function teamWorkspaces(
                   })
                 const id = newId()
                 const orgSite = isMultiSite(config)
-                  ? resolveRequestSite(config, ctx.request, ctx.headers)
+                  ? resolveRequestSite(config, ctx.request, ctx.headers, trustedSite)
                   : null
                 const [org] =
                   await sql`insert into organization (id,name,slug,is_personal,site) values (${id},${input.name},${requestedSlug},false,${orgSite}) returning id,name,slug,logo,metadata,site,is_personal as "isPersonal",deleted_at as "deletedAt",created_at as "createdAt",updated_at as "updatedAt"`

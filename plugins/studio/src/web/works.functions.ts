@@ -50,6 +50,7 @@ function siteOf(sites: Parameters<typeof resolveStudioSite>[2]) {
     new URL(getRequest().url).origin,
     getWebRuntime().config.APP_URL,
     sites,
+    templateConfig,
   )
   return site ? { site: site.key } : {}
 }

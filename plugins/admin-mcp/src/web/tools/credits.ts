@@ -210,20 +210,29 @@ export const creditsAdjust = defineAdminTool({
     async run(scope, { record }) {
       requireFeature('credits')
       const { adjustment, grant, site } = payloadSchema.parse(record.payload)
-      if (site) {
-        const workspace = await findWorkspace(scope.tx, adjustment.workspaceId)
-        if (!workspace || workspace.site !== site)
-          throw new AppError('WORKSPACE_NOT_FOUND', 'Workspace not found', { status: 404 })
-      }
-      if (adjustment.kind === 'revoke') {
-        const current = await findGrant(scope.tx, adjustment.workspaceId, adjustment.grantId, true)
-        if (!current || current.remaining !== grant?.remaining || current.status !== grant.status)
-          throw new ConfirmationFailedError(
-            STALE_TARGET,
-            'The credit batch changed after the request',
-          )
-      }
-      const { replayed } = await adjustAdminCredits(scope, adjustment)
+      const { replayed } = await adjustAdminCredits(scope, adjustment, {
+        expectedSite: site ?? undefined,
+        beforeApply:
+          adjustment.kind === 'revoke'
+            ? async (tx) => {
+                const current = await findGrant(
+                  tx,
+                  adjustment.workspaceId,
+                  adjustment.grantId,
+                  true,
+                )
+                if (
+                  !current ||
+                  current.remaining !== grant?.remaining ||
+                  current.status !== grant.status
+                )
+                  throw new ConfirmationFailedError(
+                    STALE_TARGET,
+                    'The credit batch changed after the request',
+                  )
+              }
+            : undefined,
+      })
       return {
         adjustmentId: adjustment.adjustmentId,
         workspaceId: adjustment.workspaceId,

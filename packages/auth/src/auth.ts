@@ -31,7 +31,7 @@ import { personalWorkspaceHooks } from './personal-workspace.ts'
 import { authProtection, TWO_FACTOR_SIGN_IN_PATHS } from './protection.ts'
 import { sessionStorageOptions } from './session.ts'
 import { signOutGuard } from './sign-out-guard.ts'
-import { resolveRequestSite } from './site.ts'
+import { detectSiteHostMismatch, resolveRequestSite, SITE_HOST_MISMATCH_HEADER } from './site.ts'
 import { type ResolveMaxSeats, teamWorkspaces } from './team-workspaces.ts'
 import { dropTrustDeviceCookie, twoFactorGuard } from './two-factor-guard.ts'
 import { verificationReservation } from './verification-reservation.ts'
@@ -46,6 +46,8 @@ export interface CreateAuthDeps {
   readonly rateLimiter?: RateLimiter | undefined
   /** 可信运行时入口解析的本请求 IP。 */
   readonly clientIp?: string | null | undefined
+  /** 可信运行时入口直接指定的已配置站点 ID（优先于请求 URL/Host 解析）。 */
+  readonly site?: string | null | undefined
   readonly beforeUserCreate?: (user: { readonly email: string }, headers?: Headers) => Promise<void>
   /** 注册提交后调用；headers 缺失表示非浏览器请求。实现方自行兜底，抛错只记日志不影响注册。 */
   readonly onUserSignedUp?: (user: { readonly id: string }, headers?: Headers) => Promise<void>
@@ -87,7 +89,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
 
   const auth = betterAuth({
     appName: config.app.name,
-    baseURL: vars.APP_URL,
+    baseURL: resolveAuthBaseURL(config, vars.APP_URL),
     basePath: '/api/auth',
     // 禁用独立 OTP 校验；空间绑定与角色校验只经应用管理入口，原生 HTTP 接口不能绕过。
     disabledPaths: [
@@ -138,9 +140,9 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
             // （exclude-test-accounts-from-metrics 决策 6）；后台代建账号同样经过这里
             if (isTestAccountEmail(user.email, config.admin.testEmailDomains))
               updates.testAccount = true
-            // 多站模式下按请求 Host 自动写入 user.site；调用方/插件已写入非空 site 时保留原值不覆盖
+            // 多站模式下按可信站点/请求 URL 解析写入 user.site；调用方/插件已写入非空 site 时保留原值不覆盖
             if (isMultiSite(config) && !(typeof user.site === 'string' && user.site.trim())) {
-              const site = resolveRequestSite(config, context?.request, context?.headers)
+              const site = resolveRequestSite(config, context?.request, context?.headers, deps.site)
               if (site) updates.site = site
             }
             if (Object.keys(updates).length > 0) return { data: { ...user, ...updates } }
@@ -262,7 +264,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       ),
       verificationReservation(db),
       workspaceLifecyclePlugin(db, config.tenancy.maxWorkspacesPerUser, deps.clientIp),
-      teamWorkspaces(db, config, sendEmail, deps.resolveMaxSeats, deps.clientIp),
+      teamWorkspaces(db, config, sendEmail, deps.resolveMaxSeats, deps.clientIp, deps.site),
       // 用户设置：资料校验、修改密码时吊销其他会话（account-settings.ts）
       accountSettings(db, config, deps.clientIp),
       organization({
@@ -352,13 +354,39 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
   return {
     ...auth,
     handler: (request: Request) => {
-      // 在 Better Auth 内置限流之前覆盖内部头；插件 onRequest 执行顺序太晚。
+      // 在 Better Auth 内置限流与动态 baseURL 解析之前覆盖内部头；插件 onRequest 执行顺序太晚。
       const headers = new Headers(request.headers)
       headers.delete(CLIENT_IP_HEADER)
+      headers.delete(SITE_HOST_MISMATCH_HEADER)
       if (deps.clientIp) headers.set(CLIENT_IP_HEADER, deps.clientIp)
+      if (isMultiSite(config)) {
+        const mismatch = detectSiteHostMismatch(request)
+        if (mismatch) {
+          log.warn('auth.site_host_mismatch', mismatch)
+          headers.set(SITE_HOST_MISMATCH_HEADER, '1')
+          // 将 Host 纠正为 request.url 的主机，避免冲突头污染 Better Auth 动态 baseURL 与 OAuth 回调地址
+          try {
+            headers.set('host', new URL(request.url).host)
+          } catch {
+            headers.delete('host')
+          }
+        }
+      }
       dropTrustDeviceCookie(headers)
       return auth.handler(new Request(request, { headers }))
     },
+  }
+}
+
+function resolveAuthBaseURL(config: TemplateConfig, appUrl: string) {
+  if (!isMultiSite(config)) return appUrl
+  const parsed = new URL(appUrl)
+  const siteHosts = Object.values(config.sites).flatMap((decl) => decl.hosts)
+  const allowedHosts = [...new Set([parsed.host, ...siteHosts])]
+  return {
+    allowedHosts,
+    fallback: appUrl,
+    protocol: (parsed.protocol === 'http:' ? 'auto' : 'https') as 'auto' | 'https',
   }
 }
 

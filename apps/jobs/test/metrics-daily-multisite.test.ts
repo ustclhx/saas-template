@@ -3,7 +3,7 @@ import { UNASSIGNED_SITE } from '@saas/config'
 import { createDb, METRICS_VERSION } from '@saas/db'
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { runMetricsDailyRound } from '../src/cron/metrics-daily.ts'
+import { refreshCohortRetention, runMetricsDailyRound } from '../src/cron/metrics-daily.ts'
 
 // 多站每日汇总（split-multisite-stats）：选用 2009 年日期区间（晚于其他汇总用例），避免影响 1997/1999/2001/2007 并发用例。
 const db = createDb(env.HYPERDRIVE)
@@ -41,13 +41,20 @@ const paymentBeta = newId()
 const paymentAlphaTest = newId()
 const convAlpha = newId()
 const convBeta = newId()
+const convCrossGamma = newId()
+const convUnassigned = newId()
 const msgAlphaOk = newId()
 const msgAlphaFail = newId()
 const msgBetaOk = newId()
 const msgBetaUser = newId()
+const msgCrossGammaOk = newId()
+const msgCrossGammaUser = newId()
+const msgUnassignedOk = newId()
 const holdAlpha = newId()
 const taskBeta = newId()
 const taskGamma = newId()
+const wsUnassignedTestOwned = newId()
+const ledgerUnassignedTestOwned = newId()
 
 type Money = Record<string, number>
 type MetricsRow = {
@@ -137,27 +144,33 @@ beforeAll(async () => {
   await sql`insert into payment_refund (id, workspace_id, payment_id, provider, provider_refund_id, amount, currency, created_at)
     values (${newId()}, ${wsAlpha}, ${paymentAlpha}, 'stripe', ${newId()}, 500, 'USD', ${t1})`
 
-  // 积分流水：含 user_id IS NULL 的发放与每日赠送，确保 100% 经 workspace_id -> organization.site 归站
+  // 积分流水：含 user_id IS NULL 的发放与每日赠送，以及跨站管理员（beta）在 alpha 空间消耗 888（必须被全局剔除）
   await sql`insert into credit_ledger (id, workspace_id, user_id, type, ref_type, delta, created_at) values
     (${newId()}, ${wsAlpha}, null, 'grant', 'daily', 40, ${t0}),
     (${newId()}, ${wsAlpha}, ${userAlpha}, 'consume', 'ai_message', -25, ${t0}),
+    (${newId()}, ${wsAlpha}, ${userBetaAdmin}, 'consume', 'ai_message', -888, ${t0}),
     (${newId()}, ${wsBeta}, null, 'grant', 'signup', 100, ${t0}),
     (${newId()}, ${wsBeta}, ${userBeta}, 'consume', 'ai_task', -60, ${t1}),
     (${newId()}, ${wsUnassigned}, null, 'grant', 'daily', 15, ${t0}),
     (${newId()}, ${wsAlphaTest}, null, 'grant', 'daily', 999, ${t0}),
     (${newId()}, ${wsBetaAdmin}, ${userBetaAdmin}, 'consume', 'ai_message', -888, ${t0})`
 
-  // 对话、消息与超额（含第 1 周留存活跃消息）
+  // 对话、消息与超额（含 gamma 正常成员在 beta 空间的跨站激活/留存、以及未归属空间的文字回复）
   await sql`insert into ai_conversation (id, workspace_id, user_id, model_key, created_at) values
     (${convAlpha}, ${wsAlpha}, ${userAlpha}, 'model-a', ${t0}),
-    (${convBeta}, ${wsBeta}, ${userBeta}, 'model-b', ${t0})`
+    (${convBeta}, ${wsBeta}, ${userBeta}, 'model-b', ${t0}),
+    (${convCrossGamma}, ${wsBeta}, ${userGamma}, 'model-b', ${t0}),
+    (${convUnassigned}, ${wsUnassigned}, ${userUnassigned}, 'model-u', ${t0})`
   await sql`insert into credit_hold (id, workspace_id, user_id, amount, status, ref_type, ref_id, overage_absorbed, created_at, updated_at)
     values (${holdAlpha}, ${wsAlpha}, ${userAlpha}, 50, 'captured', 'ai_message', ${msgAlphaOk}, 12, ${t0}, ${t0})`
   await sql`insert into ai_message (id, conversation_id, workspace_id, role, model_key, status, hold_id, created_at, updated_at) values
     (${msgAlphaOk}, ${convAlpha}, ${wsAlpha}, 'assistant', 'model-a', 'completed', ${holdAlpha}, ${t0}, ${t0}),
     (${msgAlphaFail}, ${convAlpha}, ${wsAlpha}, 'assistant', 'model-a', 'failed', null, ${t0}, ${t0}),
     (${msgBetaOk}, ${convBeta}, ${wsBeta}, 'assistant', 'model-b', 'completed', null, ${t0}, ${t0}),
-    (${msgBetaUser}, ${convBeta}, ${wsBeta}, 'user', 'model-b', 'completed', null, ${t1}, ${t1})`
+    (${msgBetaUser}, ${convBeta}, ${wsBeta}, 'user', 'model-b', 'completed', null, ${t1}, ${t1}),
+    (${msgCrossGammaOk}, ${convCrossGamma}, ${wsBeta}, 'assistant', 'model-b', 'completed', null, ${t0}, ${t0}),
+    (${msgCrossGammaUser}, ${convCrossGamma}, ${wsBeta}, 'user', 'model-b', 'completed', null, ${t1}, ${t1}),
+    (${msgUnassignedOk}, ${convUnassigned}, ${wsUnassigned}, 'assistant', 'model-u', 'completed', null, ${t0}, ${t0})`
 
   // 媒体任务
   await sql`insert into ai_task (id, workspace_id, user_id, kind, provider, provider_request_key, model_key, status, input, pricing, deadline_at, created_at, updated_at, finished_at) values
@@ -172,18 +185,19 @@ afterAll(async () => {
   await sql`delete from metrics_cohort_weekly where (cohort_week >= '2009-01-01' and cohort_week <= '2009-06-01') or (cohort_week >= '1970-01-01' and cohort_week <= '1970-07-01')`
   await sql`delete from metrics_cohort_weekly_site where (cohort_week >= '2009-01-01' and cohort_week <= '2009-06-01') or (cohort_week >= '1970-01-01' and cohort_week <= '1970-07-01')`
   await sql`delete from ai_task where id in (${taskBeta}, ${taskGamma})`
-  await sql`delete from ai_message where conversation_id in (${convAlpha}, ${convBeta})`
-  await sql`delete from ai_conversation where id in (${convAlpha}, ${convBeta})`
+  await sql`delete from ai_message where conversation_id in (${convAlpha}, ${convBeta}, ${convCrossGamma}, ${convUnassigned})`
+  await sql`delete from ai_conversation where id in (${convAlpha}, ${convBeta}, ${convCrossGamma}, ${convUnassigned})`
   await sql`delete from credit_hold where id = ${holdAlpha}`
-  await sql`delete from credit_ledger where workspace_id in ${sql(allSpaces)}`
+  const cleanupSpaces = [wsUnassignedTestOwned, ...allSpaces] as const
+  await sql`delete from credit_ledger where workspace_id in ${sql(cleanupSpaces)}`
   await sql`delete from payment_refund where payment_id = ${paymentAlpha}`
   await sql`delete from payment where id in (${paymentAlpha}, ${paymentBeta}, ${paymentAlphaTest})`
   await sql`delete from purchase where id in (${purchaseAlpha}, ${purchaseBeta})`
   await sql`delete from subscription where workspace_id in ${sql(allSpaces)}`
   await sql`delete from plan_price where plan_id = ${planId}`
   await sql`delete from plan where id = ${planId}`
-  await sql`delete from member where organization_id in ${sql(allSpaces)}`
-  await sql`delete from organization where id in ${sql(allSpaces)}`
+  await sql`delete from member where organization_id in ${sql(cleanupSpaces)}`
+  await sql`delete from organization where id in ${sql(cleanupSpaces)}`
   await sql`delete from "user" where id in ${sql(allUsers)}`
 })
 
@@ -267,18 +281,28 @@ describe('多站每日汇总 runMetricsDailyRound', () => {
       total_users: 1,
       total_workspaces: 1,
       credits_granted: '100',
+      text_completed: 2,
       media_succeeded: 1,
       revenue_one_time: { EUR: 3000 },
       cohort_activated: 1,
       cohort_paid: 1,
     })
+    const [gammaD0] = await db.$client<MetricsRow[]>`
+      select * from metrics_daily_site where day = ${day0} and site = 'gamma'`
+    // gamma 成员在 beta 空间成功回复：文字回复归空间站 beta（text_completed=2），用户激活与留存归注册站 gamma
+    expect(gammaD0).toMatchObject({
+      registrations: 1,
+      text_completed: 0,
+      cohort_activated: 1,
+    })
     expect(unassignedD0).toMatchObject({
       registrations: 1,
       daily_grant_count: 1,
       daily_grant_credits: '15',
+      text_completed: 1,
     })
 
-    // 留存：2009-05-04 同期群第 1 周仅 beta 在 2009-05-11 有活跃
+    // 留存：2009-05-04 同期群第 1 周 beta 与跨站在 beta 活跃的 gamma 均计入留存
     const cohorts = await db.$client<{ site: string; cohort_size: number; retained: number }[]>`
       select site, cohort_size, retained from metrics_cohort_weekly_site
       where cohort_week = ${day0} and week_offset = 1`
@@ -287,7 +311,7 @@ describe('多站每日汇总 runMetricsDailyRound', () => {
         { site: UNASSIGNED_SITE, cohort_size: 1, retained: 0 },
         { site: 'alpha', cohort_size: 1, retained: 0 },
         { site: 'beta', cohort_size: 1, retained: 1 },
-        { site: 'gamma', cohort_size: 1, retained: 0 },
+        { site: 'gamma', cohort_size: 1, retained: 1 },
       ].sort((a, b) => a.site.localeCompare(b.site)),
     )
   })
@@ -315,7 +339,11 @@ describe('多站每日汇总 runMetricsDailyRound', () => {
     }
   })
 
-  it('未归属源行全部补标归站后重跑将 __unassigned__ 清零，无未归属数据时不新建 __unassigned__ 行', async () => {
+  it('未归属源行补标归站后重跑将 __unassigned__ 内容列与计数清零并补进新站，且无未归属数据时不新建行', async () => {
+    const [alphaBefore] = await db.$client<MetricsRow[]>`
+      select * from metrics_daily_site where day = ${day0} and site = 'alpha'`
+    const [betaBefore] = await db.$client<MetricsRow[]>`
+      select * from metrics_daily_site where day = ${day0} and site = 'beta'`
     await db.$client`update "user" set site = 'gamma' where id = ${userUnassigned}`
     await db.$client`update organization set site = 'gamma' where id = ${wsUnassigned}`
     try {
@@ -324,10 +352,20 @@ describe('多站每日汇总 runMetricsDailyRound', () => {
         select * from metrics_daily_site where day = ${day0} and site = ${UNASSIGNED_SITE}`
       const [gammaAfter] = await db.$client<MetricsRow[]>`
         select * from metrics_daily_site where day = ${day0} and site = 'gamma'`
+      const [alphaAfter] = await db.$client<MetricsRow[]>`
+        select * from metrics_daily_site where day = ${day0} and site = 'alpha'`
+      const [betaAfter] = await db.$client<MetricsRow[]>`
+        select * from metrics_daily_site where day = ${day0} and site = 'beta'`
       expect(unassignedAfter?.registrations).toBe(0)
       expect(unassignedAfter?.daily_grant_count).toBe(0)
+      // 内容列（text_completed）因站点归属摘要失效被正确清零并补进 gamma
+      expect(unassignedAfter?.text_completed).toBe(0)
       expect(gammaAfter?.registrations).toBe(2)
       expect(gammaAfter?.daily_grant_credits).toBe('15')
+      expect(gammaAfter?.text_completed).toBe(1)
+      // 无关站点 alpha/beta 摘要不变
+      expect(alphaAfter?.population_digest).toBe(alphaBefore?.population_digest)
+      expect(betaAfter?.population_digest).toBe(betaBefore?.population_digest)
 
       // 在无任何未归属源数据的远古窗口运行，不生成任何 __unassigned__ 行（仅写已配置站点）
       await runMetricsDailyRound(db, emptyDay, new Date(), { sites: ['alpha', 'beta', 'gamma'] })
@@ -340,6 +378,62 @@ describe('多站每日汇总 runMetricsDailyRound', () => {
     } finally {
       await db.$client`update "user" set site = null where id = ${userUnassigned}`
       await db.$client`update organization set site = null where id = ${wsUnassigned}`
+      await runMetricsDailyRound(db, runDay, new Date(), { sites: ['alpha', 'beta', 'gamma'] })
     }
+  })
+
+  it('未归属测试账号空间里由已归站普通成员消耗 23 积分，也能被检出并建出 __unassigned__ 行对平部署全量', async () => {
+    const migrator = createDb(env.HYPERDRIVE_MIGRATOR).$client
+    // 先把原未归属用户/空间归到 gamma 并删掉历史 __unassigned__ 行，构造「只有测试账号拥有的未归属空间内普通成员消耗 23 积分」场景
+    await db.$client`update "user" set site = 'gamma' where id = ${userUnassigned}`
+    await db.$client`update organization set site = 'gamma' where id = ${wsUnassigned}`
+    await db.$client`insert into organization (id, name, slug, is_personal, site, created_at)
+      values (${wsUnassignedTestOwned}, 'UnassignedTestOwned', ${`ms-ut-${wsUnassignedTestOwned.slice(-8)}`}, false, null, ${t0})`
+    await db.$client`insert into member (id, organization_id, user_id, role, created_at) values
+      (${newId()}, ${wsUnassignedTestOwned}, ${userAlphaTest}, 'owner', ${t0}),
+      (${newId()}, ${wsUnassignedTestOwned}, ${userAlpha}, 'member', ${t0})`
+    await db.$client`insert into credit_ledger (id, workspace_id, user_id, type, ref_type, delta, created_at)
+      values (${ledgerUnassignedTestOwned}, ${wsUnassignedTestOwned}, ${userAlpha}, 'consume', 'ai_message', -23, ${t0})`
+    await migrator`delete from metrics_daily_site where site = ${UNASSIGNED_SITE} and day >= '2009-01-01' and day <= '2009-06-01'`
+    await migrator`delete from metrics_cohort_weekly_site where site = ${UNASSIGNED_SITE} and cohort_week >= '2009-01-01' and cohort_week <= '2009-06-01'`
+    try {
+      await runMetricsDailyRound(db, runDay, new Date(), { sites: ['alpha', 'beta', 'gamma'] })
+      const [deploy] = await db.$client<MetricsRow[]>`
+        select * from metrics_daily where day = ${day0}`
+      const [unassignedRow] = await db.$client<MetricsRow[]>`
+        select * from metrics_daily_site where day = ${day0} and site = ${UNASSIGNED_SITE}`
+      const allSiteRows = await db.$client<MetricsRow[]>`
+        select * from metrics_daily_site where day = ${day0}`
+      expect(unassignedRow).toBeDefined()
+      expect(unassignedRow?.credits_consumed).toBe('23')
+      expect(allSiteRows.reduce((acc, r) => acc + BigInt(r.credits_consumed), 0n)).toBe(
+        BigInt(deploy?.credits_consumed ?? '0'),
+      )
+    } finally {
+      await db.$client`delete from credit_ledger where id = ${ledgerUnassignedTestOwned}`
+      await db.$client`delete from member where organization_id = ${wsUnassignedTestOwned}`
+      await db.$client`delete from organization where id = ${wsUnassignedTestOwned}`
+      await db.$client`update "user" set site = null where id = ${userUnassigned}`
+      await db.$client`update organization set site = null where id = ${wsUnassigned}`
+    }
+  })
+
+  it('分站周留存并发刷新受表锁保护，同站同日两事务同时执行无 40001', async () => {
+    const alphaTarget = {
+      siteKey: 'alpha',
+      filter: { kind: 'site' as const, siteId: 'alpha' },
+    }
+    await expect(
+      Promise.all([
+        refreshCohortRetention(db, runDay, alphaTarget),
+        refreshCohortRetention(db, runDay, alphaTarget),
+      ]),
+    ).resolves.toBeDefined()
+    await expect(
+      Promise.all([
+        runMetricsDailyRound(db, runDay, new Date(), { sites: ['alpha', 'beta', 'gamma'] }),
+        runMetricsDailyRound(db, runDay, new Date(), { sites: ['alpha', 'beta', 'gamma'] }),
+      ]),
+    ).resolves.toBeDefined()
   })
 })

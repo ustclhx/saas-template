@@ -23,6 +23,7 @@
 
 - [ ] 2.1 `@saas/ui/charts` 与设计 token 补充 `--chart-3`、`--chart-4` 实色（浅深色均通过对比度检查），更新设计规范与 `pnpm ui:lock`。
 - [ ] 2.2 站点后台 `/admin/` 概况页在多站模式下默认展示当前 Host 站点并提供站点切换器（含「全部站点」），单站模式零改动；补齐 `messages-admin/{en,zh}/admin-dashboard.json` 中英双语并完成 Neon 文案复审。
+- [ ] 2.3 后台确认页 `plugins/admin-mcp/src/web/confirmations-display.tsx` 渲染 `credits.adjust` 待确认记录中的 `site` 字段，并补齐渲染测试与中英文案复审。
 
 ## 3. `xuanxue-saas` 采纳与收口（独立仓库）
 

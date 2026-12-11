@@ -7,6 +7,7 @@ import {
   defineTemplateConfig,
   isMultiSite,
   isTestAccountEmail,
+  MAX_CONFIGURED_SITES,
   type PaymentProvider,
   type PricingMode,
   resolveSeoLinking,
@@ -823,5 +824,20 @@ describe('sites 多站配置', () => {
         },
       }),
     ).toThrow(/names\.zh must not be empty/)
+  })
+
+  it('caps configured sites at MAX_CONFIGURED_SITES (20)', () => {
+    const makeSites = (count: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [
+          `site-${index + 1}`,
+          { hosts: [`site-${index + 1}.example.com`], name: `Site ${index + 1}` },
+        ]),
+      )
+    const maxConfig = defineTemplateConfig({ app, sites: makeSites(MAX_CONFIGURED_SITES) })
+    expect(configuredSiteIds(maxConfig)).toHaveLength(MAX_CONFIGURED_SITES)
+    expect(() => defineTemplateConfig({ app, sites: makeSites(MAX_CONFIGURED_SITES + 1) })).toThrow(
+      /at most 20/,
+    )
   })
 })

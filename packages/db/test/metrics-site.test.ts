@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   countPayingUsers,
   countPayingUsersByBucket,
+  countPayingUsersByBucketGrouped,
+  countPayingUsersGrouped,
   createDb,
   METRICS_VERSION,
   metricsCohortWeeklySite,
@@ -14,6 +16,7 @@ import {
   plan,
   planPrice,
   populationDigests,
+  populationDigestsBySite,
   purchase,
   type SiteMetricScope,
   user,
@@ -28,20 +31,23 @@ const end = new Date('2004-03-11T00:00:00Z')
 const uAlpha = newId()
 const uAlphaTest = newId()
 const uBeta = newId()
+const uBetaAdmin = newId()
 const uLegacy = newId()
-const users = [uAlpha, uAlphaTest, uBeta, uLegacy]
+const users = [uAlpha, uAlphaTest, uBeta, uBetaAdmin, uLegacy]
 
 const wsAlpha = uAlpha
 const wsAlphaTest = uAlphaTest
 const wsBeta = uBeta
+const wsBetaAdmin = uBetaAdmin
 const wsLegacy = uLegacy
-const spaces = [wsAlpha, wsAlphaTest, wsBeta, wsLegacy]
+const spaces = [wsAlpha, wsAlphaTest, wsBeta, wsBetaAdmin, wsLegacy]
 
 const planId = newId()
 const priceId = newId()
 const puAlpha = newId()
 const puAlphaTest = newId()
 const puBeta = newId()
+const puCrossAdmin = newId()
 const puLegacy = newId()
 
 beforeAll(async () => {
@@ -57,19 +63,57 @@ beforeAll(async () => {
       createdAt: new Date(at),
     },
     { id: uBeta, name: 'B', email: `${uBeta}@b.invalid`, site: 'beta', createdAt: new Date(at) },
+    {
+      id: uBetaAdmin,
+      name: 'BA',
+      email: `${uBetaAdmin}@b.invalid`,
+      role: 'admin',
+      site: 'beta',
+      createdAt: new Date(at),
+    },
     { id: uLegacy, name: 'L', email: `${uLegacy}@l.invalid`, site: null, createdAt: new Date(at) },
   ])
   await db.insert(organization).values([
-    { id: wsAlpha, name: 'A', slug: `ms-db-${wsAlpha.slice(-8)}`, isPersonal: true, site: 'alpha' },
+    {
+      id: wsAlpha,
+      name: 'A',
+      slug: `ms-db-${wsAlpha.slice(-8)}`,
+      isPersonal: true,
+      site: 'alpha',
+      createdAt: new Date(at),
+    },
     {
       id: wsAlphaTest,
       name: 'AT',
       slug: `ms-db-${wsAlphaTest.slice(-8)}`,
       isPersonal: true,
       site: 'alpha',
+      createdAt: new Date(at),
     },
-    { id: wsBeta, name: 'B', slug: `ms-db-${wsBeta.slice(-8)}`, isPersonal: true, site: 'beta' },
-    { id: wsLegacy, name: 'L', slug: `ms-db-${wsLegacy.slice(-8)}`, isPersonal: true, site: null },
+    {
+      id: wsBeta,
+      name: 'B',
+      slug: `ms-db-${wsBeta.slice(-8)}`,
+      isPersonal: true,
+      site: 'beta',
+      createdAt: new Date(at),
+    },
+    {
+      id: wsBetaAdmin,
+      name: 'BA',
+      slug: `ms-db-${wsBetaAdmin.slice(-8)}`,
+      isPersonal: true,
+      site: 'beta',
+      createdAt: new Date(at),
+    },
+    {
+      id: wsLegacy,
+      name: 'L',
+      slug: `ms-db-${wsLegacy.slice(-8)}`,
+      isPersonal: true,
+      site: null,
+      createdAt: new Date(at),
+    },
   ])
   await db.insert(plan).values({
     id: planId,
@@ -132,6 +176,19 @@ beforeAll(async () => {
       amount: 1000,
       currency: 'USD',
     },
+    // 跨站管理员（beta）在 alpha 空间下单：全局剔除名单必须将其从 alpha 付款人中剔除
+    {
+      id: puCrossAdmin,
+      workspaceId: wsAlpha,
+      userId: uBetaAdmin,
+      planId,
+      planPriceId: priceId,
+      provider: 'stripe',
+      providerOrderId: puCrossAdmin,
+      status: 'paid',
+      amount: 1000,
+      currency: 'USD',
+    },
     {
       id: puLegacy,
       workspaceId: wsLegacy,
@@ -148,6 +205,7 @@ beforeAll(async () => {
   await sql`insert into payment (id, workspace_id, provider, provider_payment_id, purchase_id, kind, amount, currency, paid_at) values
     (${newId()}, ${wsAlpha}, 'stripe', ${newId()}, ${puAlpha}, 'one_time', 1000, 'USD', ${at}),
     (${newId()}, ${wsAlphaTest}, 'stripe', ${newId()}, ${puAlphaTest}, 'one_time', 1000, 'USD', ${at}),
+    (${newId()}, ${wsAlpha}, 'stripe', ${newId()}, ${puCrossAdmin}, 'one_time', 1000, 'USD', ${at}),
     (${newId()}, ${wsBeta}, 'stripe', ${newId()}, ${puBeta}, 'one_time', 1000, 'USD', ${at}),
     (${newId()}, ${wsLegacy}, 'stripe', ${newId()}, ${puLegacy}, 'one_time', 1000, 'USD', ${at})`
 })
@@ -161,7 +219,7 @@ afterAll(async () => {
   await migrator.delete(payment).where(inArray(payment.workspaceId, spaces))
   await migrator
     .delete(purchase)
-    .where(inArray(purchase.id, [puAlpha, puAlphaTest, puBeta, puLegacy]))
+    .where(inArray(purchase.id, [puAlpha, puAlphaTest, puBeta, puCrossAdmin, puLegacy]))
   await migrator.delete(planPrice).where(eq(planPrice.id, priceId))
   await migrator.delete(plan).where(eq(plan.id, planId))
   await migrator.delete(organization).where(inArray(organization.id, spaces))
@@ -236,34 +294,83 @@ describe('分站汇总表与分站统计过滤（packages/db）', () => {
     expect(cohorts).toHaveLength(2)
   })
 
-  it('populationDigests 与 countPayingUsers* 按 siteFilter 隔离且合计等于全量', async () => {
+  it('populationDigests 与 countPayingUsers* 全局剔除跨站管理员、归属变更精准失效且批量接口一致', async () => {
     const sql = db.$client
+    const knownSites = ['alpha', 'beta', 'gamma'] as const
     const alphaScope: SiteMetricScope = { kind: 'site', siteId: 'alpha' }
     const betaScope: SiteMetricScope = { kind: 'site', siteId: 'beta' }
-    const unassignedScope: SiteMetricScope = { kind: 'unassigned', knownSites: ['alpha', 'beta'] }
+    const gammaScope: SiteMetricScope = { kind: 'site', siteId: 'gamma' }
+    const unassignedScope: SiteMetricScope = { kind: 'unassigned', knownSites }
 
-    const [totalPayers, alphaPayers, betaPayers, unassignedPayers] = await Promise.all([
-      countPayingUsers(sql, start, end),
-      countPayingUsers(sql, start, end, alphaScope),
-      countPayingUsers(sql, start, end, betaScope),
-      countPayingUsers(sql, start, end, unassignedScope),
-    ])
+    const [totalPayers, alphaPayers, betaPayers, unassignedPayers, groupedPayers, groupedBuckets] =
+      await Promise.all([
+        countPayingUsers(sql, start, end),
+        countPayingUsers(sql, start, end, alphaScope),
+        countPayingUsers(sql, start, end, betaScope),
+        countPayingUsers(sql, start, end, unassignedScope),
+        countPayingUsersGrouped(sql, start, end, knownSites),
+        countPayingUsersByBucketGrouped(sql, start, end, 'day', knownSites),
+      ])
+    // beta 管理员在 alpha 下单必须被全局剔除，不计入 alpha
     expect(alphaPayers).toBe(1)
     expect(betaPayers).toBe(1)
     expect(unassignedPayers).toBe(1)
     expect(alphaPayers + betaPayers + unassignedPayers).toBe(totalPayers)
+    expect(groupedPayers.get('alpha')).toBe(alphaPayers)
+    expect(groupedPayers.get('beta')).toBe(betaPayers)
+    expect(groupedPayers.get('__unassigned__')).toBe(unassignedPayers)
+    expect(groupedBuckets.get('alpha')?.get(day)).toBe(1)
 
     const alphaBucket = await countPayingUsersByBucket(sql, start, end, 'day', alphaScope)
     expect(alphaBucket.get(day)).toBe(1)
 
-    // 标 alpha 测试账号不会影响 beta 摘要
-    const alphaDigest = (await populationDigests(sql, day, day, alphaScope)).get(day)
-    const betaDigest = (await populationDigests(sql, day, day, betaScope)).get(day)
-    expect(alphaDigest).not.toBe(betaDigest)
-    // beta 没有测试账号，其摘要为空串的 md5
-    const emptyDigest = (await populationDigests(sql, '1999-01-01', '1999-01-01', betaScope)).get(
-      '1999-01-01',
-    )
-    expect(betaDigest).toBe(emptyDigest)
+    // populationDigestsBySite 与逐站 populationDigests 逐字节一致
+    const batch = await populationDigestsBySite(sql, day, day, knownSites, true)
+    const [alphaBefore, betaBefore, gammaBefore, unassignedBefore] = await Promise.all([
+      populationDigests(sql, day, day, alphaScope),
+      populationDigests(sql, day, day, betaScope),
+      populationDigests(sql, day, day, gammaScope),
+      populationDigests(sql, day, day, unassignedScope),
+    ])
+    expect(batch.get('alpha')?.get(day)).toBe(alphaBefore.get(day))
+    expect(batch.get('beta')?.get(day)).toBe(betaBefore.get(day))
+    expect(batch.get('gamma')?.get(day)).toBe(gammaBefore.get(day))
+    expect(batch.get('__unassigned__')?.get(day)).toBe(unassignedBefore.get(day))
+
+    // 1) 无跨站依赖：取消 alpha 测试账号只改 alpha 摘要，不改 beta 与 gamma
+    await sql`update "user" set test_account = false where id = ${uAlphaTest}`
+    try {
+      const afterToggle = await populationDigestsBySite(sql, day, day, knownSites, true)
+      expect(afterToggle.get('alpha')?.get(day)).not.toBe(alphaBefore.get(day))
+      expect(afterToggle.get('beta')?.get(day)).toBe(betaBefore.get(day))
+      expect(afterToggle.get('gamma')?.get(day)).toBe(gammaBefore.get(day))
+    } finally {
+      await sql`update "user" set test_account = true where id = ${uAlphaTest}`
+    }
+
+    // 2) 有跨站依赖：uBetaAdmin 在 alpha 下单，降级为普通用户同时改变 alpha 与 beta，不改 gamma
+    await sql`update "user" set role = 'user' where id = ${uBetaAdmin}`
+    try {
+      const afterAdmin = await populationDigestsBySite(sql, day, day, knownSites, true)
+      expect(afterAdmin.get('alpha')?.get(day)).not.toBe(alphaBefore.get(day))
+      expect(afterAdmin.get('beta')?.get(day)).not.toBe(betaBefore.get(day))
+      expect(afterAdmin.get('gamma')?.get(day)).toBe(gammaBefore.get(day))
+    } finally {
+      await sql`update "user" set role = 'admin' where id = ${uBetaAdmin}`
+    }
+
+    // 3) 归属补标：把未归属用户与空间补标到 gamma，仅 __unassigned__ 与 gamma 摘要变化，alpha 与 beta 不变
+    await sql`update "user" set site = 'gamma' where id = ${uLegacy}`
+    await sql`update organization set site = 'gamma' where id = ${wsLegacy}`
+    try {
+      const afterMove = await populationDigestsBySite(sql, day, day, knownSites, true)
+      expect(afterMove.get('__unassigned__')?.get(day)).not.toBe(unassignedBefore.get(day))
+      expect(afterMove.get('gamma')?.get(day)).not.toBe(gammaBefore.get(day))
+      expect(afterMove.get('alpha')?.get(day)).toBe(alphaBefore.get(day))
+      expect(afterMove.get('beta')?.get(day)).toBe(betaBefore.get(day))
+    } finally {
+      await sql`update "user" set site = null where id = ${uLegacy}`
+      await sql`update organization set site = null where id = ${wsLegacy}`
+    }
   })
 })

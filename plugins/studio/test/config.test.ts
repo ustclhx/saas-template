@@ -69,4 +69,30 @@ describe('Studio 站点来源', () => {
     expect(resolveStudioSite('http://localhost:3000', app)).toEqual({ key: 'default', origin: app })
     expect(studioSiteOrigin('default', app)).toBe(app)
   })
+
+  it('多站模板配置下未配置 plugins.studio.sites 时自动沿用模板顶层 sites 站点键', () => {
+    const templateSites = {
+      sites: {
+        alpha: { hosts: ['alpha.example.test'], name: 'Alpha' },
+        beta: { hosts: ['beta.example.test'], name: 'Beta' },
+      },
+    }
+    expect(resolveStudioSite('https://alpha.example.test', app, undefined, templateSites)).toEqual({
+      key: 'alpha',
+      origin: 'https://alpha.example.test',
+    })
+    expect(
+      resolveStudioSite('https://www.beta.example.test', app, undefined, templateSites),
+    ).toEqual({
+      key: 'beta',
+      origin: 'https://www.beta.example.test',
+    })
+    expect(
+      resolveStudioSite('https://unknown.example.test', app, undefined, templateSites),
+    ).toBeNull()
+    expect(studioSiteOrigin('alpha', app, undefined, templateSites)).toBe(
+      'https://alpha.example.test',
+    )
+    expect(studioSiteOrigin('default', app, undefined, templateSites)).toBeUndefined()
+  })
 })

@@ -73,7 +73,7 @@ export interface AdminSectionDecl {
   order: number
 }
 
-/** 后台概况「待处理」项的归属范围：按站点拆分（默认）或全署共用（如待本人确认） */
+/** 后台概况「待处理」项的归属范围：全署共用（默认）或按站点拆分 */
 export type AdminPendingScope = 'site' | 'deployment'
 
 /**
@@ -89,11 +89,16 @@ export interface AdminPendingDecl {
   order: number
   to: AdminNavEntry['to']
   search?: Record<string, unknown>
-  /** 待处理项归属范围：默认 `'site'`（按站点统计）；`'deployment'` 表示全署共用、不随站点重复计数 */
+  /**
+   * 待处理项归属范围：缺省为 `'deployment'`（全署共用，防止未适配多站的旧插件在多站批量返回中被重复计数）；
+   * 仅明确支持按站点过滤的项才显式声明 `'site'`。
+   */
   scope?: AdminPendingScope
   /** 功能在当前配置下不可用时返回 false，该项不出现 */
   visible?: () => boolean
   count: (db: Database, site?: string) => Promise<number>
+  /** 多站模式下统计未归属（site 为空或不在已知配置站点中）的待处理数量；仅 `scope: 'site'` 项使用 */
+  countUnassigned?: (db: Database, knownSites: readonly string[]) => Promise<number>
 }
 
 /** web 入口（两目标共用，含客户端）：导航、对话消息部件渲染器与附加站点地图 */

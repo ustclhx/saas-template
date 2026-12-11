@@ -33,6 +33,9 @@ export interface SiteDeclaration {
 /** 未归属历史数据（`site` 为空或不在已配置站点中）的保留站点键 */
 export const UNASSIGNED_SITE = '__unassigned__'
 
+/** 同部署最多声明的业务站点数上限（约束每日汇总与批量概况的分组规模与响应体积） */
+export const MAX_CONFIGURED_SITES = 20
+
 const SITE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
 const SITE_HOST_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
 const RESERVED_SITE_IDS = new Set(['all', UNASSIGNED_SITE])
@@ -821,6 +824,11 @@ function resolveSites(
   if (entries.length === 1) {
     throw new RangeError(
       'template config: sites must declare at least 2 sites (leave empty {} for single-site)',
+    )
+  }
+  if (entries.length > MAX_CONFIGURED_SITES) {
+    throw new RangeError(
+      `template config: sites supports at most ${MAX_CONFIGURED_SITES} sites (got ${entries.length})`,
     )
   }
   const seenHosts = new Set<string>()

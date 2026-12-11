@@ -2,9 +2,12 @@ import { organization, user } from '@saas/db'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ensurePersonalWorkspace } from '../src/personal-workspace.ts'
+import { TURNSTILE_SITEVERIFY_URL } from '../src/protection.ts'
 import { cookieHeader, mockTurnstile, PASSWORD, setup, signUpBody, testUsers } from './helpers.ts'
 
 const users = testUsers('multisite-site')
+const ALPHA_ORIGIN = 'https://alpha.example.com'
+const BETA_ORIGIN = 'https://beta.example.com'
 const multiSites = {
   alpha: { hosts: ['alpha.example.com'], name: 'Alpha' },
   beta: { hosts: ['beta.example.com'], name: 'Beta' },
@@ -23,7 +26,7 @@ describe('多站注册与空间创建自动记录 site', () => {
   it('单站模式（sites 为空）下 user.site 与 organization.site 保持 null', async () => {
     const s = setup({ config: { tenancy: { multiTenant: true } } })
     const email = users.email('single')
-    const res = await s.post('/sign-up/email', signUpBody(email), { host: 'alpha.example.com' })
+    const res = await s.post('/sign-up/email', signUpBody(email), { host: 'localhost:3000' })
     expect(res.status).toBe(200)
     const { user: created } = (await res.json()) as { user: { id: string } }
     const [u] = await s.db.select({ site: user.site }).from(user).where(eq(user.id, created.id))
@@ -39,7 +42,7 @@ describe('多站注册与空间创建自动记录 site', () => {
     const teamRes = await s.post(
       '/organization/create',
       { name: 'Single Team', slug: `single-team-${created.id.slice(-8)}` },
-      { cookie, host: 'alpha.example.com' },
+      { cookie, host: 'localhost:3000' },
     )
     expect(teamRes.status).toBe(200)
     const team = (await teamRes.json()) as { id: string; site: string | null }
@@ -47,8 +50,9 @@ describe('多站注册与空间创建自动记录 site', () => {
     expect(team.site).toBeNull()
   })
 
-  it('多站模式下按请求 Host 自动写入 user.site、个人空间与团队空间，并拒绝请求体伪造', async () => {
+  it('多站模式下按一致的请求 URL 自动写入 user.site、个人空间与团队空间，并拒绝请求体伪造', async () => {
     const s = setup({
+      env: { APP_URL: ALPHA_ORIGIN },
       config: {
         sites: multiSites,
         tenancy: { multiTenant: true },
@@ -56,13 +60,14 @@ describe('多站注册与空间创建自动记录 site', () => {
     })
     const emailA = users.email('alpha')
     const forged = await s.post(
-      '/sign-up/email',
+      `${ALPHA_ORIGIN}/api/auth/sign-up/email`,
       { ...signUpBody(emailA), site: 'beta' },
-      { host: 'alpha.example.com' },
+      { origin: ALPHA_ORIGIN, host: 'alpha.example.com' },
     )
     expect(forged.status).toBe(400)
 
-    const resA = await s.post('/sign-up/email', signUpBody(emailA), {
+    const resA = await s.post(`${ALPHA_ORIGIN}/api/auth/sign-up/email`, signUpBody(emailA), {
+      origin: ALPHA_ORIGIN,
       host: 'alpha.example.com',
     })
     expect(resA.status).toBe(200)
@@ -79,9 +84,10 @@ describe('多站注册与空间创建自动记录 site', () => {
     expect(rowA?.site).toBe('alpha')
     expect(orgA?.site).toBe('alpha')
 
-    // 另一站 Host（带 www 与端口）自动解析到 beta
+    // 另一站使用一致的 URL 与 Host（含 www 与端口，规范化一致）自动解析到 beta
     const emailB = users.email('beta')
-    const resB = await s.post('/sign-up/email', signUpBody(emailB), {
+    const resB = await s.post(`${BETA_ORIGIN}/api/auth/sign-up/email`, signUpBody(emailB), {
+      origin: BETA_ORIGIN,
       host: 'WWW.BETA.EXAMPLE.COM:443',
     })
     expect(resB.status).toBe(200)
@@ -94,13 +100,17 @@ describe('多站注册与空间创建自动记录 site', () => {
     expect(rowB?.site).toBe('beta')
     expect(orgB?.site).toBe('beta')
 
-    // 团队空间按创建请求 Host 记入 site
-    const signIn = await s.post('/sign-in/email', { email: emailA, password: PASSWORD })
+    // 团队空间按一致的请求 URL 记入 site
+    const signIn = await s.post(
+      `${BETA_ORIGIN}/api/auth/sign-in/email`,
+      { email: emailA, password: PASSWORD },
+      { origin: BETA_ORIGIN, host: 'beta.example.com' },
+    )
     const cookie = cookieHeader(signIn)
     const teamRes = await s.post(
-      '/organization/create',
+      `${BETA_ORIGIN}/api/auth/organization/create`,
       { name: 'Beta Team', slug: `beta-team-${userA.id.slice(-8)}` },
-      { cookie, host: 'beta.example.com' },
+      { cookie, origin: BETA_ORIGIN, host: 'beta.example.com' },
     )
     expect(teamRes.status).toBe(200)
     const team = (await teamRes.json()) as { id: string; site: string | null }
@@ -115,5 +125,144 @@ describe('多站注册与空间创建自动记录 site', () => {
     // 已有个人空间再次 ensurePersonalWorkspace 保留原有 site 不覆盖
     const ensured = await ensurePersonalWorkspace(s.db, { id: userA.id }, { site: 'beta' })
     expect(ensured.site).toBe('alpha')
+  })
+
+  it('拒绝与 request.url 冲突的 Host 头，未登记域名也不写归属', async () => {
+    const s = setup({
+      env: { APP_URL: ALPHA_ORIGIN },
+      config: { sites: multiSites },
+    })
+    // URL 为 alpha，Host 伪造为 beta：不信任冲突 Host，归属保持 null
+    const emailConflict = users.email('conflict')
+    const resConflict = await s.post(
+      `${ALPHA_ORIGIN}/api/auth/sign-up/email`,
+      signUpBody(emailConflict),
+      { origin: ALPHA_ORIGIN, host: 'beta.example.com' },
+    )
+    expect(resConflict.status).toBe(200)
+    const { user: uConflict } = (await resConflict.json()) as { user: { id: string } }
+    const [rowConflict] = await s.db
+      .select({ site: user.site })
+      .from(user)
+      .where(eq(user.id, uConflict.id))
+    const [orgConflict] = await s.db
+      .select({ site: organization.site })
+      .from(organization)
+      .where(eq(organization.id, uConflict.id))
+    expect(rowConflict?.site).toBeNull()
+    expect(orgConflict?.site).toBeNull()
+
+    // 未登记域名：归属保持 null
+    const emailUnknown = users.email('unknown')
+    const resUnknown = await s.post(
+      'https://other.example.com/api/auth/sign-up/email',
+      signUpBody(emailUnknown),
+      { origin: ALPHA_ORIGIN, host: 'other.example.com' },
+    )
+    expect(resUnknown.status).toBe(200)
+    const { user: uUnknown } = (await resUnknown.json()) as { user: { id: string } }
+    const [rowUnknown] = await s.db
+      .select({ site: user.site })
+      .from(user)
+      .where(eq(user.id, uUnknown.id))
+    expect(rowUnknown?.site).toBeNull()
+  })
+
+  it('多站 OAuth：Alpha 与 Beta 各自产出本站回调 redirect_uri，模拟 Beta 回调正确写入 beta 归属', async () => {
+    const s = setup({
+      env: { APP_URL: ALPHA_ORIGIN },
+      config: {
+        sites: multiSites,
+        auth: { oauth: ['google'] },
+      },
+    })
+
+    // Alpha 发起 Google 登录 → redirect_uri 落到 Alpha
+    const alphaInit = await s.post(
+      `${ALPHA_ORIGIN}/api/auth/sign-in/social`,
+      { provider: 'google', callbackURL: `${ALPHA_ORIGIN}/app` },
+      { origin: ALPHA_ORIGIN, host: 'alpha.example.com' },
+    )
+    expect(alphaInit.status).toBe(200)
+    const alphaBody = (await alphaInit.json()) as { url: string }
+    const alphaAuthUrl = new URL(alphaBody.url)
+    expect(alphaAuthUrl.searchParams.get('redirect_uri')).toBe(
+      `${ALPHA_ORIGIN}/api/auth/callback/google`,
+    )
+
+    // Beta 发起 Google 登录 → redirect_uri 落到 Beta
+    const betaInit = await s.post(
+      `${BETA_ORIGIN}/api/auth/sign-in/social`,
+      { provider: 'google', callbackURL: `${BETA_ORIGIN}/app` },
+      { origin: BETA_ORIGIN, host: 'beta.example.com' },
+    )
+    expect(betaInit.status).toBe(200)
+    const betaBody = (await betaInit.json()) as { url: string }
+    const betaAuthUrl = new URL(betaBody.url)
+    expect(betaAuthUrl.searchParams.get('redirect_uri')).toBe(
+      `${BETA_ORIGIN}/api/auth/callback/google`,
+    )
+    const state = betaAuthUrl.searchParams.get('state')
+    expect(state).toBeTruthy()
+    const stateCookie = cookieHeader(betaInit)
+
+    // 模拟 Google 回调到 Beta，拦截 token 交换与 userinfo 请求
+    const oauthEmail = users.email('oauth-beta')
+    const originalFetch = globalThis.fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url === TURNSTILE_SITEVERIFY_URL) {
+        return Response.json({ success: true })
+      }
+      if (url.startsWith('https://oauth2.googleapis.com/token')) {
+        const b64url = (value: unknown) =>
+          btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+        const idToken = `${b64url({ alg: 'none', typ: 'JWT' })}.${b64url({
+          sub: 'google-sub-beta-1',
+          email: oauthEmail,
+          email_verified: true,
+          name: 'OAuth Beta User',
+        })}.sig`
+        return Response.json({
+          access_token: 'mock-access-token',
+          id_token: idToken,
+          token_type: 'Bearer',
+          expires_in: 3600,
+          scope: 'openid email profile',
+        })
+      }
+      if (
+        url.startsWith('https://www.googleapis.com/oauth2/') ||
+        url.startsWith('https://openidconnect.googleapis.com/')
+      ) {
+        return Response.json({
+          id: 'google-sub-beta-1',
+          sub: 'google-sub-beta-1',
+          email: oauthEmail,
+          verified_email: true,
+          email_verified: true,
+          name: 'OAuth Beta User',
+        })
+      }
+      return originalFetch(input, init)
+    })
+
+    const callbackRes = await s.get(
+      `${BETA_ORIGIN}/api/auth/callback/google?code=mock-code&state=${encodeURIComponent(state ?? '')}`,
+      { cookie: stateCookie, origin: BETA_ORIGIN, host: 'beta.example.com' },
+    )
+    expect(callbackRes.status).toBe(302)
+    expect(callbackRes.headers.get('location')).toBe(`${BETA_ORIGIN}/app`)
+
+    const [oauthUser] = await s.db
+      .select({ id: user.id, site: user.site })
+      .from(user)
+      .where(eq(user.email, oauthEmail))
+    expect(oauthUser?.site).toBe('beta')
+    const [oauthOrg] = await s.db
+      .select({ site: organization.site })
+      .from(organization)
+      .where(eq(organization.id, oauthUser?.id ?? ''))
+    expect(oauthOrg?.site).toBe('beta')
   })
 })

@@ -17,7 +17,12 @@ export const Route = createFileRoute('/api/studio/reports')({
     handlers: {
       POST: ({ request }) => {
         const runtime = getWebRuntime()
-        const site = resolveStudioSite(new URL(request.url).origin, runtime.config.APP_URL, sites)
+        const site = resolveStudioSite(
+          new URL(request.url).origin,
+          runtime.config.APP_URL,
+          sites,
+          templateConfig,
+        )
         return handleStudioReport(request, {
           db: runtime.db,
           site: site?.key ?? null,

@@ -8,13 +8,13 @@ import { getPublicWorkMedia } from './public-works.ts'
 const studio = templateConfig.plugins.studio as { sites?: StudioSiteOrigins } | undefined
 
 export function studioOriginForSite(site: string): string | undefined {
-  return studioSiteOrigin(site, getWebRuntime().config.APP_URL, studio?.sites)
+  return studioSiteOrigin(site, getWebRuntime().config.APP_URL, studio?.sites, templateConfig)
 }
 
 export function studioMediaOptions(url: URL, filesAvailable = true): MediaOptions {
   const runtime = getWebRuntime()
   const options = {
-    site: resolveStudioSite(url.origin, runtime.config.APP_URL, studio?.sites),
+    site: resolveStudioSite(url.origin, runtime.config.APP_URL, studio?.sites, templateConfig),
     kinds: enabledStudioKinds(templateConfig),
   }
   if (

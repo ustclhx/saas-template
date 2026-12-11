@@ -6,6 +6,9 @@ import { user } from './schema/auth.ts'
 /** 连接或事务内的查询函数 */
 export type MetricsSql = Sql | TransactionSql
 
+/** 未归属历史数据保留站点键（与 `@saas/config` 的 `UNASSIGNED_SITE` 同值） */
+const UNASSIGNED_SITE_KEY = '__unassigned__'
+
 /**
  * 分站统计的归属范围：
  * - 省略：部署全量（与单站口径完全一致）；
@@ -24,6 +27,21 @@ export function siteCondition(sql: MetricsSql, column: string, siteFilter: SiteM
   if (siteFilter.kind === 'site') return sql`${col} = ${siteFilter.siteId}`
   if (siteFilter.knownSites.length === 0) return sql`true`
   return sql`(${col} is null or ${col} not in ${sql([...siteFilter.knownSites])})`
+}
+
+/**
+ * 将站点列归入已配置站点或未归属桶（`__unassigned__`），供多站单次 GROUP BY 分组聚合使用。
+ * `column` 只能是代码里的常量列引用（如 `u.site`、`o.site`）。
+ */
+export function siteBucket(
+  sql: MetricsSql,
+  column: string,
+  knownSites: readonly string[],
+  unassignedKey = UNASSIGNED_SITE_KEY,
+) {
+  const col = sql.unsafe(column)
+  if (knownSites.length === 0) return sql`${unassignedKey}`
+  return sql`(case when ${col} in ${sql([...knownSites])} then ${col} else ${unassignedKey} end)`
 }
 
 /*
@@ -74,14 +92,9 @@ export function emailInDomain(email: PgColumn, domain: string): SQL {
   return drizzleSql`('.' || ${normalized}) like ${`%.${domain.replace(/[\\%_]/g, '\\$&')}`}`
 }
 
-/** postgres.js 片段：不计入统计的账号（id、created_at），通常只有几十个 */
-export function excludedUsers(sql: MetricsSql, siteFilter?: SiteMetricScope) {
-  if (!siteFilter) {
-    return sql`select u.id, u.created_at from "user" u where u.test_account or ${sql.unsafe(adminRole('u.role'))}`
-  }
-  return sql`select u.id, u.created_at from "user" u
-    where (u.test_account or ${sql.unsafe(adminRole('u.role'))})
-      and ${siteCondition(sql, 'u.site', siteFilter)}`
+/** postgres.js 片段：全局不计入统计的账号（id、created_at），通常只有几十个。资格剔除跨站统一，不按站点截断。 */
+export function excludedUsers(sql: MetricsSql) {
+  return sql`select u.id, u.created_at from "user" u where u.test_account or ${sql.unsafe(adminRole('u.role'))}`
 }
 
 /**
@@ -99,43 +112,53 @@ export function workspaceOwner(sql: MetricsSql, workspaceId: string) {
 }
 
 /**
- * postgres.js 片段：代表所有者不计入统计的空间 ID。先取不计入账号自己的个人空间和当所有者的空间，
+ * postgres.js 片段：全局代表所有者不计入统计的空间 ID。先取不计入账号自己的个人空间和当所有者的空间，
  * 再用 workspaceOwner 核对，不逐个空间算代表所有者。须嵌在已用 `excludedUsers` 定义了 CTE `x_users` 的查询里。
  */
-export function excludedWorkspaces(sql: MetricsSql, siteFilter?: SiteMetricScope) {
-  if (!siteFilter) {
-    return sql`
-      select c.id from (
-        select o.id from organization o where o.id in (select id from x_users)
-        union
-        select m.organization_id from member m where m.role = 'owner' and m.user_id in (select id from x_users)
-      ) c where ${workspaceOwner(sql, 'c.id')} in (select id from x_users)`
-  }
+export function excludedWorkspaces(sql: MetricsSql) {
   return sql`
     select c.id from (
-      select o.id from organization o
-        where o.id in (select id from x_users) and ${siteCondition(sql, 'o.site', siteFilter)}
+      select o.id from organization o where o.id in (select id from x_users)
       union
-      select m.organization_id from member m
-        join organization o on o.id = m.organization_id
-        where m.role = 'owner' and m.user_id in (select id from x_users)
-          and ${siteCondition(sql, 'o.site', siteFilter)}
+      select m.organization_id from member m where m.role = 'owner' and m.user_id in (select id from x_users)
     ) c where ${workspaceOwner(sql, 'c.id')} in (select id from x_users)`
 }
 
 /**
- * 统计查询的公共 CTE：`x_users`（不计入的账号）与 `x_workspaces`（代表所有者不计入的空间）。
+ * 统计查询的公共 CTE：全局 `x_users`（不计入的账号）与全局 `x_workspaces`（代表所有者不计入的空间）。
+ * 分站查询统一复用全局剔除名单，避免异站管理员或测试账号跨站活动被重新计入。
  * 用法：sql`with ${populationCtes(sql)}, … select … where t.user_id not in (select id from x_users)`
  */
-export function populationCtes(sql: MetricsSql, siteFilter?: SiteMetricScope) {
-  return sql`x_users as materialized (${excludedUsers(sql, siteFilter)}),
-    x_workspaces as materialized (${excludedWorkspaces(sql, siteFilter)})`
+export function populationCtes(sql: MetricsSql) {
+  return sql`x_users as materialized (${excludedUsers(sql)}),
+    x_workspaces as materialized (${excludedWorkspaces(sql)})`
 }
 
 /**
- * 区间 [from, to] 每个 UTC 日的不计入名单摘要：当天结束前注册、当前不计入的账号 ID 排序拼接取 md5。
- * 标记旧账号只改变其注册日及以后的摘要；新注册的测试账号不让更早的日子过期（决策 3）。
- * 传 `siteFilter` 时按站点独立计算，标 A 站测试账号不让 B 站摘要变化。
+ * 仅在给定 `x_all`（全局不计入账号 CTE）前提下，筛出实际会影响 `siteFilter` 统计结果的剔除账号：
+ * 包含账号自身归属该站，以及在归属该站的空间上有个人空间/成员/购买/流水/预扣/对话/媒体任务的剔除账号。
+ */
+function affectedExcludedUsers(sql: MetricsSql, siteFilter: SiteMetricScope) {
+  const oCond = siteCondition(sql, 'o.site', siteFilter)
+  return sql`
+    select x.id, x.created_at
+    from x_all x
+    join "user" u on u.id = x.id
+    where ${siteCondition(sql, 'u.site', siteFilter)}
+      or exists (select 1 from organization o where o.id = x.id and ${oCond})
+      or exists (select 1 from member m join organization o on o.id = m.organization_id where m.user_id = x.id and ${oCond})
+      or exists (select 1 from purchase pu join organization o on o.id = pu.workspace_id where pu.user_id = x.id and ${oCond})
+      or exists (select 1 from credit_ledger l join organization o on o.id = l.workspace_id where l.user_id = x.id and ${oCond})
+      or exists (select 1 from credit_hold h join organization o on o.id = h.workspace_id where h.user_id = x.id and ${oCond})
+      or exists (select 1 from ai_conversation c join organization o on o.id = c.workspace_id where c.user_id = x.id and ${oCond})
+      or exists (select 1 from ai_task t join organization o on o.id = t.workspace_id where t.user_id = x.id and ${oCond})`
+}
+
+/**
+ * 区间 [from, to] 每个 UTC 日的不计入名单摘要：
+ * - 部署全量（省略 `siteFilter`）：当天结束前注册、当前不计入的账号 ID 排序拼接取 md5；
+ * - 分站（传 `siteFilter`）：合入「实际影响该站的剔除账号名单」与「当日及之前归属该站的计入用户与空间指纹」。
+ *   无跨站依赖时标 B 站测试账号不使 A 站摘要变化；有跨站依赖或补标 `site` 时仅受影响站点摘要变化并触发内容列、漏斗与留存重算。
  */
 export async function populationDigests(
   sql: MetricsSql,
@@ -143,13 +166,102 @@ export async function populationDigests(
   to: string,
   siteFilter?: SiteMetricScope,
 ): Promise<Map<string, string>> {
+  if (!siteFilter) {
+    const rows = await sql<{ day: string; digest: string }[]>`
+      with x as materialized (${excludedUsers(sql)})
+      select to_char(g.d, 'YYYY-MM-DD') as day,
+        md5(coalesce((select string_agg(x.id::text, ',' order by x.id) from x
+          where x.created_at < (g.d + interval '1 day') at time zone 'UTC'), '')) as digest
+      from generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)`
+    return new Map(rows.map((row) => [row.day, row.digest]))
+  }
   const rows = await sql<{ day: string; digest: string }[]>`
-    with x as materialized (${excludedUsers(sql, siteFilter)})
+    with x_all as materialized (${excludedUsers(sql)}),
+      x_affected as materialized (${affectedExcludedUsers(sql, siteFilter)}),
+      u_scoped as materialized (
+        select u.id, u.created_at from "user" u
+        where u.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
+          and u.id not in (select id from x_all)
+          and ${siteCondition(sql, 'u.site', siteFilter)}
+      ),
+      o_scoped as materialized (
+        select o.id, o.created_at from organization o
+        where o.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
+          and ${siteCondition(sql, 'o.site', siteFilter)}
+      )
     select to_char(g.d, 'YYYY-MM-DD') as day,
-      md5(coalesce((select string_agg(x.id::text, ',' order by x.id) from x
-        where x.created_at < (g.d + interval '1 day') at time zone 'UTC'), '')) as digest
+      md5(concat_ws('|',
+        coalesce((select string_agg(x.id::text, ',' order by x.id) from x_affected x
+          where x.created_at < (g.d + interval '1 day') at time zone 'UTC'), ''),
+        (select concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(u.id::text, 11)), 0), coalesce(bit_xor(hashtextextended(u.id::text, 13)), 0))
+          from u_scoped u where u.created_at < (g.d + interval '1 day') at time zone 'UTC'),
+        (select concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(o.id::text, 17)), 0), coalesce(bit_xor(hashtextextended(o.id::text, 19)), 0))
+          from o_scoped o where o.created_at < (g.d + interval '1 day') at time zone 'UTC')
+      )) as digest
     from generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)`
   return new Map(rows.map((row) => [row.day, row.digest]))
+}
+
+/**
+ * 单次 SQL 批量计算多站（及可选 `__unassigned__`）在区间 [from, to] 的每日摘要，
+ * 口径与逐站调用 `populationDigests` 完全一致，避免按站循环重复扫描源表。
+ */
+export async function populationDigestsBySite(
+  sql: MetricsSql,
+  from: string,
+  to: string,
+  knownSites: readonly string[],
+  includeUnassigned = false,
+): Promise<Map<string, Map<string, string>>> {
+  const targets = includeUnassigned ? [...knownSites, UNASSIGNED_SITE_KEY] : [...knownSites]
+  const out = new Map<string, Map<string, string>>(targets.map((site) => [site, new Map()]))
+  if (targets.length === 0) return out
+  const uBucket = siteBucket(sql, 'u.site', knownSites)
+  const oBucket = siteBucket(sql, 'o.site', knownSites)
+  const rows = await sql<{ site: string; day: string; digest: string }[]>`
+    with x_all as materialized (${excludedUsers(sql)}),
+      x_links as materialized (
+        select ${uBucket} as site, x.id, x.created_at from x_all x join "user" u on u.id = x.id
+        union
+        select ${oBucket} as site, x.id, x.created_at from x_all x join organization o on o.id = x.id
+        union
+        select ${oBucket} as site, x.id, x.created_at from x_all x join member m on m.user_id = x.id join organization o on o.id = m.organization_id
+        union
+        select ${oBucket} as site, x.id, x.created_at from x_all x join purchase pu on pu.user_id = x.id join organization o on o.id = pu.workspace_id
+        union
+        select ${oBucket} as site, x.id, x.created_at from x_all x join credit_ledger l on l.user_id = x.id join organization o on o.id = l.workspace_id
+        union
+        select ${oBucket} as site, x.id, x.created_at from x_all x join credit_hold h on h.user_id = x.id join organization o on o.id = h.workspace_id
+        union
+        select ${oBucket} as site, x.id, x.created_at from x_all x join ai_conversation c on c.user_id = x.id join organization o on o.id = c.workspace_id
+        union
+        select ${oBucket} as site, x.id, x.created_at from x_all x join ai_task t on t.user_id = x.id join organization o on o.id = t.workspace_id
+      ),
+      u_scoped as materialized (
+        select ${uBucket} as site, u.id, u.created_at from "user" u
+        where u.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
+          and u.id not in (select id from x_all)
+      ),
+      o_scoped as materialized (
+        select ${oBucket} as site, o.id, o.created_at from organization o
+        where o.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
+      ),
+      sites as (select jsonb_array_elements_text(${JSON.stringify(targets)}::jsonb) as site)
+    select s.site, to_char(g.d, 'YYYY-MM-DD') as day,
+      md5(concat_ws('|',
+        coalesce((select string_agg(x.id::text, ',' order by x.id) from x_links x
+          where x.site = s.site and x.created_at < (g.d + interval '1 day') at time zone 'UTC'), ''),
+        (select concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(u.id::text, 11)), 0), coalesce(bit_xor(hashtextextended(u.id::text, 13)), 0))
+          from u_scoped u where u.site = s.site and u.created_at < (g.d + interval '1 day') at time zone 'UTC'),
+        (select concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(o.id::text, 17)), 0), coalesce(bit_xor(hashtextextended(o.id::text, 19)), 0))
+          from o_scoped o where o.site = s.site and o.created_at < (g.d + interval '1 day') at time zone 'UTC')
+      )) as digest
+    from sites s
+    cross join generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)`
+  for (const row of rows) {
+    out.get(row.site)?.set(row.day, row.digest)
+  }
+  return out
 }
 
 /** 付款人：一次性购买为下单用户，订阅付款为空间的代表所有者。p 为 payment，pu 为 left join 的 purchase */
@@ -188,7 +300,7 @@ export function netPayers(sql: MetricsSql, siteFilter?: SiteMetricScope) {
       where p.amount > p.refunded_amount and not ${paymentExcluded(sql)}`
   }
   return sql`
-    with ${populationCtes(sql, siteFilter)}
+    with ${populationCtes(sql)}
     select p.paid_at, ${payerOf(sql)} as payer
     from payment p
     join organization o on o.id = p.workspace_id
@@ -210,6 +322,26 @@ export async function countPayingUsers(
   return row?.count ?? 0
 }
 
+/** 单次扫描按站点桶分组统计区间 [start, end) 内的去重付款人数 */
+export async function countPayingUsersGrouped(
+  sql: MetricsSql,
+  start: Date,
+  end: Date,
+  knownSites: readonly string[],
+): Promise<Map<string, number>> {
+  const rows = await sql<{ site: string; count: number }[]>`
+    with ${populationCtes(sql)}
+    select ${siteBucket(sql, 'o.site', knownSites)} as site,
+      count(distinct ${payerOf(sql)})::int as count
+    from payment p
+    join organization o on o.id = p.workspace_id
+    left join purchase pu on pu.id = p.purchase_id
+    where p.amount > p.refunded_amount and not ${paymentExcluded(sql)}
+      and p.paid_at >= ${start.toISOString()} and p.paid_at < ${end.toISOString()}
+    group by 1`
+  return new Map(rows.map((row) => [row.site, row.count]))
+}
+
 /**
  * 区间 [start, end) 内按 UTC 日或 ISO 周（周一起）分桶的去重付款人数；键为桶的起始日 YYYY-MM-DD。
  * 首尾不满一周的桶按自然周归并，由调用方截取实际起止日期。
@@ -228,4 +360,35 @@ export async function countPayingUsersByBucket(
       and p.paid_at >= ${start.toISOString()} and p.paid_at < ${end.toISOString()}) x
     group by 1`
   return new Map(rows.map((row) => [row.bucket, row.count]))
+}
+
+/** 单次扫描按站点桶与 UTC 日/ISO 周分桶统计去重付款人数，返回 site -> (bucket -> count) */
+export async function countPayingUsersByBucketGrouped(
+  sql: MetricsSql,
+  start: Date,
+  end: Date,
+  unit: 'day' | 'week',
+  knownSites: readonly string[],
+): Promise<Map<string, Map<string, number>>> {
+  const rows = await sql<{ site: string; bucket: string; count: number }[]>`
+    with ${populationCtes(sql)}
+    select ${siteBucket(sql, 'o.site', knownSites)} as site,
+      to_char(date_trunc(${unit}, p.paid_at at time zone 'UTC'), 'YYYY-MM-DD') as bucket,
+      count(distinct ${payerOf(sql)})::int as count
+    from payment p
+    join organization o on o.id = p.workspace_id
+    left join purchase pu on pu.id = p.purchase_id
+    where p.amount > p.refunded_amount and not ${paymentExcluded(sql)}
+      and p.paid_at >= ${start.toISOString()} and p.paid_at < ${end.toISOString()}
+    group by 1, 2`
+  const out = new Map<string, Map<string, number>>()
+  for (const row of rows) {
+    let byBucket = out.get(row.site)
+    if (!byBucket) {
+      byBucket = new Map()
+      out.set(row.site, byBucket)
+    }
+    byBucket.set(row.bucket, row.count)
+  }
+  return out
 }

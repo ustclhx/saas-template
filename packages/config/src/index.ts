@@ -67,6 +67,7 @@ export {
   isMultiSite,
   isTestAccountEmail,
   type LocalizedText,
+  MAX_CONFIGURED_SITES,
   type MarketingPerformance,
   type MarketingProduct,
   type MarketingStat,
