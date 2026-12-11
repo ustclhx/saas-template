@@ -68,6 +68,8 @@ const passwordStep = (s: ReturnType<typeof setup>, email: string) =>
 const sessionOf = async (s: ReturnType<typeof setup>, cookie: string) =>
   (await s.get('/get-session', { cookie })).json()
 const errorCode = async (res: Response) => ((await res.json()) as { code?: string }).code
+const lastLoginMethodCookie = (res: Response) =>
+  res.headers.getSetCookie().find((c) => c.startsWith('better-auth.last_used_login_method='))
 
 describe('哪些登录方式要求第二步', () => {
   it('密码登录要求：第二步之前没有会话，验证码通过后才有', async () => {
@@ -271,5 +273,181 @@ describe('第二步接口的防护', () => {
     await a.s.post('/two-factor/verify-totp', { code: '135790' }, { cookie: pending })
     await a.s.post('/two-factor/verify-backup-code', { code: 'never-logged' }, { cookie: pending })
     expect(logs.join('\n')).not.toMatch(/135790|never-logged/)
+  })
+})
+
+describe('上次使用登录方式与两步验证', () => {
+  it('第一步不写入；第二步 TOTP 失败时不写入，成功时写入 email 且属性与 maxAge 符合配置', async () => {
+    const a = await account('last-method-totp')
+    const s = start({ config: { auth: { ...base, sessionDays: 45 } } })
+
+    const first = await passwordStep(s, a.email)
+    expect(first.status).toBe(200)
+    expect(await first.clone().json()).toMatchObject({ twoFactorRedirect: true })
+    expect(lastLoginMethodCookie(first)).toBeUndefined()
+    const pending = cookieHeader(first)
+
+    // 缺少第二步 Cookie：不写入
+    const missing = await s.post('/two-factor/verify-totp', { code: await a.code() })
+    expect(missing.status).toBe(401)
+    expect(lastLoginMethodCookie(missing)).toBeUndefined()
+
+    // 验证码错误：不写入
+    const wrong = await s.post('/two-factor/verify-totp', { code: '000000' }, { cookie: pending })
+    expect(wrong.status).toBe(401)
+    expect(lastLoginMethodCookie(wrong)).toBeUndefined()
+
+    // 附带已失效的旧会话 Cookie 且验证码错误（响应会清掉旧 session_token）：仍不写入
+    await s.db
+      .$client`delete from session where user_id = (select id from "user" where email = ${a.email})`
+    const stale = await s.post(
+      '/two-factor/verify-totp',
+      { code: '000000' },
+      { cookie: `${a.cookie}; ${pending}` },
+    )
+    expect(stale.status).toBe(401)
+    expect(lastLoginMethodCookie(stale)).toBeUndefined()
+
+    // 验证码正确：写入 email，HttpOnly 为 false，Max-Age 与 sessionDays 一致，SameSite/Path 与会话一致
+    const ok = await s.post(
+      '/two-factor/verify-totp',
+      { code: await a.code() },
+      { cookie: pending },
+    )
+    expect(ok.status).toBe(200)
+    const method = lastLoginMethodCookie(ok)
+    expect(method).toMatch(/^better-auth\.last_used_login_method=email;/)
+    expect(method).toContain(`Max-Age=${45 * 86_400}`)
+    expect(method).toContain('Path=/')
+    expect(method).toContain('SameSite=Lax')
+    expect(method).not.toMatch(/;\s*HttpOnly\b/i)
+    expect(method).not.toContain(a.email)
+  })
+
+  it('第二步备用码失败与重复使用时均不写入，成功时写入 email', async () => {
+    const a = await account('last-method-backup')
+    const pending = cookieHeader(await passwordStep(a.s, a.email))
+
+    const wrong = await a.s.post(
+      '/two-factor/verify-backup-code',
+      { code: 'wrong-code' },
+      { cookie: pending },
+    )
+    expect(wrong.status).toBe(401)
+    expect(lastLoginMethodCookie(wrong)).toBeUndefined()
+
+    const ok = await a.s.post(
+      '/two-factor/verify-backup-code',
+      { code: a.backupCodes[0] },
+      { cookie: pending },
+    )
+    expect(ok.status).toBe(200)
+    const method = lastLoginMethodCookie(ok)
+    expect(method).toMatch(/^better-auth\.last_used_login_method=email;/)
+    expect(method).toContain(`Max-Age=${30 * 86_400}`)
+    expect(method).not.toMatch(/;\s*HttpOnly\b/i)
+
+    const again = await a.s.post(
+      '/two-factor/verify-backup-code',
+      { code: a.backupCodes[0] },
+      { cookie: cookieHeader(await passwordStep(a.s, a.email)) },
+    )
+    expect(again.status).toBe(401)
+    expect(lastLoginMethodCookie(again)).toBeUndefined()
+  })
+
+  it('第二步人机验证失败、限流、携带被禁参数或被封禁时均不写入', async () => {
+    const a = await account('last-method-blocked')
+    const guarded = start({ config: { auth: { ...base, turnstile: true } } })
+    const pending = cookieHeader(await passwordStep(guarded, a.email))
+
+    const failedTurnstile = await guarded.post(
+      '/two-factor/verify-totp',
+      { code: await a.code() },
+      { cookie: pending, [TURNSTILE_TOKEN_HEADER]: '' },
+    )
+    expect(failedTurnstile.status).toBe(403)
+    expect(lastLoginMethodCookie(failedTurnstile)).toBeUndefined()
+
+    const forbiddenOption = await a.s.post(
+      '/two-factor/verify-totp',
+      { code: await a.code(), trustDevice: true },
+      { cookie: pending },
+    )
+    expect(forbiddenOption.status).toBe(400)
+    expect(lastLoginMethodCookie(forbiddenOption)).toBeUndefined()
+
+    const limited = start({ rateLimiter: countingRateLimiter(0) })
+    const rateLimited = await limited.post(
+      '/two-factor/verify-totp',
+      { code: await a.code() },
+      { cookie: pending, 'cf-connecting-ip': nextIp() },
+    )
+    expect(rateLimited.status).toBe(429)
+    expect(lastLoginMethodCookie(rateLimited)).toBeUndefined()
+
+    await a.s.db.$client`update "user" set banned=true where email=${a.email}`
+    const banned = await a.s.post(
+      '/two-factor/verify-backup-code',
+      { code: a.backupCodes[0] },
+      { cookie: pending },
+    )
+    expect(banned.status).toBe(403)
+    expect(lastLoginMethodCookie(banned)).toBeUndefined()
+  })
+
+  it('已登录用户调用 /two-factor/verify-totp 完成开启两步验证时不写入也不覆盖', async () => {
+    const s = start()
+    const email = users.email('last-method-enable')
+    const signUp = await s.post('/sign-up/email', signUpBody(email))
+    expect(signUp.status).toBe(200)
+    userIds.push(((await signUp.clone().json()) as { user: { id: string } }).user.id)
+    // 先验证邮箱，避免邮箱验证码登录时触发未验证账号的密码凭据清理
+    await s.post('/send-verification-email', { email }, { cookie: cookieHeader(signUp) })
+    const verify = s.sent.find((mail) => mail.type === 'verify-email')
+    await s.get(verify?.url ?? '')
+
+    // 用邮箱验证码登录，模拟非密码登录的用户在账号设置里开启两步验证
+    await s.post('/email-otp/send-verification-otp', { email, type: 'sign-in' })
+    const otp = s.sent.find((mail) => mail.type === 'otp')
+    const otpSignIn = await s.post('/sign-in/email-otp', { email, otp: otp?.otp })
+    expect(otpSignIn.status).toBe(200)
+    expect(lastLoginMethodCookie(otpSignIn)).toMatch(
+      /^better-auth\.last_used_login_method=email-otp;/,
+    )
+    const sessionCookie = cookieHeader(otpSignIn)
+
+    const enabled = await s.post(
+      '/two-factor/enable',
+      { password: PASSWORD },
+      { cookie: sessionCookie },
+    )
+    expect(enabled.status).toBe(200)
+    const { totpURI } = (await enabled.json()) as { totpURI: string }
+    const secret = decodeBase32(new URL(totpURI).searchParams.get('secret') ?? '')
+    const code = await hotp(secret, totpStep(new Date()))
+
+    // 开启绑定会刷新会话 Cookie，但不能把上次登录方式改写成 email
+    const verified = await s.post('/two-factor/verify-totp', { code }, { cookie: sessionCookie })
+    expect(verified.status).toBe(200)
+    expect(verified.headers.getSetCookie().join()).toContain('session_token=')
+    expect(lastLoginMethodCookie(verified)).toBeUndefined()
+  })
+
+  it('未开启两步验证的普通密码登录与魔法链接仍正常写入对应登录方式', async () => {
+    const s = start()
+    const email = users.email('last-method-plain')
+    const signUp = await s.post('/sign-up/email', signUpBody(email))
+    expect(signUp.status).toBe(200)
+    expect(lastLoginMethodCookie(signUp)).toMatch(/^better-auth\.last_used_login_method=email;/)
+
+    const signIn = await passwordStep(s, email)
+    expect(signIn.status).toBe(200)
+    expect(lastLoginMethodCookie(signIn)).toMatch(/^better-auth\.last_used_login_method=email;/)
+
+    await s.post('/sign-in/magic-link', { email })
+    const link = s.sent.find((mail) => mail.type === 'magic-link')
+    const magic = await s.get(link?.url ?? '')
+    expect(lastLoginMethodCookie(magic)).toMatch(/^better-auth\.last_used_login_method=magic-link;/)
   })
 })
