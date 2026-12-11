@@ -99,7 +99,7 @@ type NormalizedEvent =
 - SDK 初始化使用 `httpClient: Stripe.createFetchHttpClient()`；验签使用 `constructEventAsync`（Web Crypto）。
 - 创建结账时，同一次请求在 Checkout Session 的 `metadata` 及对应的单次付款 `payment_intent_data.metadata` 或订阅
   `subscription_data.metadata` 写入三个关联编号 `workspaceId`、`planPriceId`、`userId` 和项目标识 `app`（来自 `billing.appId`）。
-  项目标识仅供 Stripe 结账对象辨认来源，不用于判断支付通知归属，PayPal 沿用原有字段。
+  项目标识也用来忽略同一 Stripe 账户下别的项目的通知，见 [§3](#忽略别的项目的-stripe-通知)。PayPal 沿用原有字段，不参与判断。
   Stripe 结账在原幂等键前加 `v4:`（`v2:` 起加了项目标识，`v3:` 起总是带空间客户、不再带 `customer_email`，`v4:` 起成功回跳地址带结账编号占位 `{CHECKOUT_SESSION_ID}`），发布与回滚各用对应版本的键。同一版本用相同的参数重试时，Stripe 可返回该版本的已有会话。
   2026-12-04 核对。[Stripe 结账元数据](https://docs.stripe.com/metadata#set-metadata-indirectly) · [Stripe 幂等请求](https://docs.stripe.com/api/idempotent_requests)
 - **订阅的卡账单站名**（`billing.statementSuffix`，默认 `null` 不加）：多个站共用一个 Stripe 账户时设成本站名（2–10 个大写拉丁字母、数字或空格，至少一个字母）。
@@ -177,6 +177,7 @@ Creem / Paddle / Polar 各实现一个 Provider，`capabilities.merchantOfRecord
 ```
 1. 读取 raw body（验签必须用原文）
 2. provider.verifyWebhook() → { providerEventId, events }；验签失败返回 400
+   Stripe 通知明确属于别的项目（见下文）→ 返回 200，到此为止，不登记
 3. 事务 A（登记，独立提交）:
      INSERT webhook_event (provider, provider_event_id, payload, status='received')
        ON CONFLICT (provider, provider_event_id) DO NOTHING
@@ -202,6 +203,40 @@ Creem / Paddle / Polar 各实现一个 Provider，`capabilities.merchantOfRecord
   `processWebhook` 返回 `retryable: false`，HTTP 入口经运营通知队列发 `webhook.failed` 告警后返回 200，
   平台不再重投。运营人工核实（如退款或修正配置）后，可在后台重放。
 - 同一投递处理失败时，每个运营渠道每个 UTC 自然日最多收到一条 `webhook.failed` 告警。见 [运营通知](runbooks/operations-notifications.md)。
+
+### 忽略别的项目的 Stripe 通知
+
+几个项目共用一个 Stripe 账户时，每个项目都会收到全账户的通知。各类通知用同一条规则，以下条件全部成立才忽略，拿不准就照原流程处理。判断只在 `packages/billing/src/stripe/foreign.ts`：
+
+1. 已通过验签、接口版本和支付模式核对。
+2. 主对象自己的元数据（位置见下表）同时带着合法的外站 `app` 标记（符合 `billing.appId` 的格式，且不是本项目的）和合法的空间编号 `workspaceId`。
+3. 正文其他位置只能否决，不能用来认定：发票行、附加项、已展开的对象和变更前的值里，只要有本项目的或不合法的 `app`、不合法的空间编号，就照原流程。
+4. 发票行已经给全。`lines.has_more` 为真时照原流程，因为看不到的行可能是本项目的。
+5. 正文里出现的空间编号在本项目库里都不存在，其他 Stripe 编号在本项目的订阅、付款、购买、客户、退款、退款申请和补偿任务里都没有记录。空间删除只写删除时间、行永久保留，所以已删除和内容已清理的空间仍能认出来。
+
+没有空间编号就不忽略：本项目的退款可能先于付款入库，标记也可能是后来补的，只凭标记认不出来，而应答成功后 Stripe 不会再投。
+
+忽略时返回 200，不写任何表，不发队列消息和告警，只记一条 `billing.webhook_foreign` 普通日志（事件类型、事件编号、对方标记）。判断只读正文和本库，不请求 Stripe。查库失败返回 500，由 Stripe 重投。
+
+| 可能忽略的通知 | 认定归属的位置 |
+|---|---|
+| `checkout.session.completed`、`checkout.session.async_payment_succeeded` | 会话 `metadata` |
+| `customer.subscription.created`、`updated`、`deleted` | 订阅 `metadata` |
+| `invoice.paid`、`invoice.payment_failed` | `parent.subscription_details.metadata`（开票时主订阅的快照） |
+| `charge.refunded` | 扣款 `metadata`（创建扣款时从付款复制） |
+
+别的项目的这些通知**继续走原流程**：关联不上的返回错误并由 Stripe 重投，多数还会登记失败并告警；零金额发票、没有关联订阅的发票等登记为 `ignored` 并返回 200。
+
+- 所有争议（`charge.dispute.created`）。Stripe 不把付款的标记复制到争议上。争议编号会留在已登记的通知正文里，但别的项目的争议也可能登记过，不能证明归属；能证明归属的是处理成功后写入审计的 `meta.providerDisputeId`，而审计表没有能用上的索引，查询要扫全表，所以不判断。
+- 订阅付款（首付和续费）的退款：扣款由发票产生，不带标记和空间编号。
+- 没有标记或没有空间编号的结账、订阅、订阅发票和一次性付款退款：对方在 0.15.0 之前创建的，或不是由模板创建的。
+- 正文里混有空的或不合格式的标记、空间编号，或发票行没有给全。
+- 对方没设 `billing.appId`，或与本项目相同。
+- 对方与本项目共用同一个 Stripe 客户。
+
+后台重放只处理已经登记的记录，不用这套判断；每日对账只从本项目的订阅出发，不会遇到别的项目的对象。
+
+2026-12-11 核对。[Stripe 元数据复制规则](https://docs.stripe.com/metadata) · [争议对象](https://docs.stripe.com/api/disputes/object) · [通知顺序与重投](https://docs.stripe.com/webhooks)
 
 **乱序处理**：订阅状态更新以 `occurredAt` / 平台对象的最新状态为准；收到较旧事件时不覆盖较新状态。必要时通过 API 拉取最新对象（`reconcile`）。
 
@@ -461,7 +496,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 
 - [ ] 解决 [路线图 Q9](./08-roadmap.md#待决事项)：确认 Stripe 正式收款主体及支持地区、账户归属；若选择仅 PayPal 或 MoR，按最终方案配置启用的 provider。代码支持 live 不代表主体已获批准。
 - [ ] 为生产配置独立数据库、KV、队列、域名与价格对象。不要复用测试数据库的 customer、subscription、payment、price ID；`billing:sync` 仍要求 `BILLING_SYNC_MODE=test`，不能用它创建 live 价格。Stripe live 价格用 `billing:sync-stripe-live`（见下文「Stripe live 价格映射」），先演练、经使用者确认后再写入。
-- [ ] 核对根配置的 `billing.appId`。同一 Stripe 账户下的各项目使用不同标识，上线后保持固定。
+- [ ] 核对根配置的 `billing.appId`。同一 Stripe 账户下的各项目使用不同标识，上线后保持固定。标识相同时，对方的付款通知照原流程处理，关联不上的会反复报错重投。
 - [ ] 在生产 web **和** jobs 配置 `SENTRY_ENVIRONMENT=production`、`PAYMENT_MODE=live`；staging 继续 `PAYMENT_MODE=test`，不修改 staging secrets。生产配置由上线任务单独建立。
 - [ ] 分别为两个 Worker 配置生产 `STRIPE_SECRET_KEY`（优先用受限密钥 `rk_live_`，权限见下表）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
 

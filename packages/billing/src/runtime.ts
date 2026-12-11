@@ -12,6 +12,7 @@ import {
 import { createPayPalSaleLookup } from './paypal/recorded-sale.ts'
 import type { VerifiedWebhook } from './provider.ts'
 import { createStripeProvider, createStripeWebhookNormalizer } from './stripe/adapter.ts'
+import { createStripeLocalRecordLookup } from './stripe/foreign.ts'
 
 export interface PaymentRuntimeEnv extends PaymentModeEnv {
   STRIPE_SECRET_KEY?: string
@@ -91,6 +92,7 @@ export function createPaymentRuntime(
         secretKey: env.STRIPE_SECRET_KEY,
         webhookSecret: env.STRIPE_WEBHOOK_SECRET,
         appId: options.appId ?? null,
+        ...(options.db && { hasLocalRecord: createStripeLocalRecordLookup(options.db) }),
         expectedMode: mode,
         ...(options.fetch && { fetch: options.fetch }),
       })

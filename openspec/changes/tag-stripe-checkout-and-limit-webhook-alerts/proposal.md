@@ -18,4 +18,4 @@
 
 ## Impact
 
-启用计费的现有项目需要在根目录配置 `billing.appId`。PayPal 使用原有字段，支付通知照原流程处理。无需数据库迁移。
+启用计费的现有项目需要在根目录配置 `billing.appId`。PayPal 使用原有字段。本变更不改支付通知的处理，忽略别的项目的通知见后续变更 `ignore-foreign-stripe-events`。无需数据库迁移。
