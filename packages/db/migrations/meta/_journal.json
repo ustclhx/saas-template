@@ -239,6 +239,13 @@
       "when": 1796911639710,
       "tag": "0033_exclude_test_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796979704030,
+      "tag": "0034_bound_daily_billing_jobs",
+      "breakpoints": true
     }
   ]
 }

@@ -7,9 +7,10 @@ import type {
   PaymentSnapshot,
   SubscriptionSnapshot,
 } from '../provider.ts'
+import { markSubscriptionMissing } from '../request-outcome.ts'
 import { decodePayPalMetadata } from './metadata.ts'
 import { fromPayPalDecimal } from './money.ts'
-import type { PayPalTransport } from './transport.ts'
+import { PayPalHttpError, type PayPalTransport } from './transport.ts'
 
 export type PayPalSnapshots = Pick<PaymentProvider, 'getSubscription' | 'getOrder' | 'getPayment'>
 export interface PayPalRecordedSale {
@@ -152,22 +153,34 @@ async function retrieve<T extends { id: string }>(
   transport: PayPalTransport,
   path: string,
   expected: string,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const result = await transport.request<T>('GET', path)
+  const result = await transport.request<T>('GET', path, signal && { signal })
   payPalRaw(result)
   if (!result || result.id !== expected) throw new Error('PayPal response ID mismatch')
   return result
 }
-async function subscription(transport: PayPalTransport, subId: string) {
+async function subscription(transport: PayPalTransport, subId: string, signal?: AbortSignal) {
   return retrieve<PayPalSubscriptionPayload>(
     transport,
     `/v1/billing/subscriptions/${id(subId)}`,
     subId,
-  )
+    signal,
+  ).catch((error: unknown) => {
+    // 只认订阅本身的 404 且错误名对得上；读套餐的 404 不在这里，代理或网关的 404 没有这个错误名
+    if (
+      error instanceof PayPalHttpError &&
+      error.status === 404 &&
+      error.code === 'RESOURCE_NOT_FOUND'
+    )
+      markSubscriptionMissing(error)
+    throw error
+  })
 }
 async function frequency(
   transport: PayPalTransport,
   sub: PayPalSubscriptionPayload,
+  signal?: AbortSignal,
 ): Promise<{ unit: 'MONTH' | 'YEAR'; amount: number }> {
   if (sub.plan_overridden || (sub.quantity !== undefined && sub.quantity !== '1'))
     throw new PayPalSnapshotCapabilityError(
@@ -177,6 +190,7 @@ async function frequency(
     transport,
     `/v1/billing/plans/${id(sub.plan_id)}`,
     sub.plan_id,
+    signal,
   )
   const cycle = plan.billing_cycles?.[0]
   if (cycle?.pricing_scheme?.version !== undefined && cycle.pricing_scheme.version !== 1)
@@ -227,15 +241,16 @@ const statuses: Record<string, SubscriptionStatus> = {
 async function getSubscription(
   transport: PayPalTransport,
   subId: string,
+  signal?: AbortSignal,
 ): Promise<SubscriptionSnapshot> {
-  const sub = await subscription(transport, subId)
+  const sub = await subscription(transport, subId, signal)
   const status = statuses[sub.status]
   if (!status) throw new Error('Unsupported PayPal subscription status')
   const last = sub.billing_info?.last_payment
   const start = last && cents(last.amount) > 0 ? payPalDate(last.time) : null
   const end = start
     ? sub.billing_info?.next_billing_time === undefined
-      ? advance(start, (await frequency(transport, sub)).unit)
+      ? advance(start, (await frequency(transport, sub, signal)).unit)
       : payPalDate(sub.billing_info.next_billing_time)
     : null
   if (start && end) period(start, end)
@@ -602,7 +617,7 @@ export function createPayPalSnapshots(
   lookupRecordedSale?: PayPalSaleLookup,
 ): PayPalSnapshots {
   return {
-    getSubscription: (subId) => getSubscription(transport, subId),
+    getSubscription: (subId, opts) => getSubscription(transport, subId, opts?.signal),
     getOrder: async (orderId) => orderSnapshot(await order(transport, orderId)),
     getPayment: (reference) => getPayment(transport, reference, true, lookupRecordedSale),
   }

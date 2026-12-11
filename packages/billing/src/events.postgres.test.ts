@@ -23,7 +23,6 @@ import {
 } from '@saas/db'
 import { eq, inArray } from 'drizzle-orm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { runSubscriptionReconciliation } from './cron.ts'
 import {
   applyBillingEvent,
   createBillingEventHandler,
@@ -41,6 +40,7 @@ import type {
   SubscriptionSnapshot,
 } from './provider.ts'
 import { createPaymentRuntime } from './runtime.ts'
+import { runSubscriptionReconciliation } from './subscription-reconciliation.ts'
 
 const testEnv = (globalThis as unknown as { process: { env: Record<string, string | undefined> } })
   .process.env

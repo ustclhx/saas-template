@@ -1,6 +1,7 @@
 import {
   type CreditsTransaction,
   expireWorkspaceCredits,
+  findCreditDifferences,
   lockWorkspaceCredits,
   reconcileWorkspaceCredits,
 } from '@saas/credits'
@@ -21,73 +22,25 @@ import {
 } from '@saas/db'
 import {
   BULK_JOB_TIME_FLOOR,
-  type BulkJobOutcome,
   bulkJobOutcome,
   bulkJobSkipped,
   checkBulkJobTime,
   cutoffBefore,
 } from '@saas/shared/bulk-job'
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, min, or, sql } from 'drizzle-orm'
+import { type CronOptions, type CronResult, recordFailure } from './cron-failure.ts'
 import { type CronScope, workspaceScope } from './cron-scope.ts'
-import { billingErrorMessage } from './errors.ts'
-import {
-  applyBillingEvent,
-  type BillingProviders,
-  grantSubscriptionMonth,
-  lockWorkspaceBilling,
-  prepareBillingEvents,
-  subscriptionMonthAnchor,
-} from './events.ts'
-import type { NormalizedEvent } from './provider.ts'
+import { grantSubscriptionMonth, lockWorkspaceBilling, subscriptionMonthAnchor } from './events.ts'
 
-export interface CronFailure {
-  job: string
-  workspaceId: string
-  targetId: string
-  error: string
-}
-export interface CronOptions {
-  /** Called after a durable audit entry; callback failures propagate to the scheduler. */
-  alert?: (failure: CronFailure) => void | Promise<void>
-  /** 仅供测试缩小每轮上限；生产使用下方常量 */
-  cap?: number
-}
+export type { CronFailure, CronOptions, CronResult } from './cron-failure.ts'
 export type { CronScope } from './cron-scope.ts'
-export interface CronResult {
-  processed: number
-  failures: CronFailure[]
-  /** 删除 / 销毁 / 外部写任务的防护结果（add-ops-safeguards），由 jobs 记录日志并告警 */
-  guard?: BulkJobOutcome
-}
-
 /** 每轮上限（add-ops-safeguards D2，使用者 2026-11-25 确认）；超出部分留到下一轮 */
 export const CREDIT_EXPIRATION_CAP = 200
 export const HOLD_SWEEP_CAP = 500
-export const SUBSCRIPTION_CANCEL_CAP = 50
 export const REFUND_CONTACT_CLEANUP_CAP = 500
 /** 退款联系邮箱的保留期与最小保留期 */
 export const REFUND_CONTACT_RETENTION_DAYS = 30
 const REFUND_CONTACT_MIN_RETENTION_MS = 86_400_000
-async function failed(
-  db: Database,
-  result: CronResult,
-  options: CronOptions,
-  job: string,
-  workspaceId: string,
-  targetId: string,
-  error: unknown,
-) {
-  const failure = { job, workspaceId, targetId, error: billingErrorMessage(error) }
-  result.failures.push(failure)
-  await db.insert(auditLog).values({
-    workspaceId,
-    action: `billing.cron.${job}.failed`,
-    targetId,
-    meta: { error: failure.error },
-  })
-  await options.alert?.(failure)
-}
-
 /**
  * Expire even fully reserved grants; allocations settle through the credits API later.
  * 每轮最多 200 个空间，按最早到期批次排序；以数据库时钟为基准，到期时间早于下限的批次不处理并告警。
@@ -127,7 +80,7 @@ export async function runCreditExpiration(
       })
       result.processed++
     } catch (error) {
-      await failed(db, result, options, 'expiration', workspaceId, workspaceId, error)
+      await recordFailure(db, result, options, 'expiration', workspaceId, workspaceId, error)
     }
   }
   result.guard = bulkJobOutcome({
@@ -229,7 +182,7 @@ export async function runAnnualGrants(
       })
       result.processed += count
     } catch (error) {
-      await failed(db, result, options, 'annual_grants', workspaceId, workspaceId, error)
+      await recordFailure(db, result, options, 'annual_grants', workspaceId, workspaceId, error)
     }
   }
   return result
@@ -318,7 +271,15 @@ export async function runHoldSweep(
       })
       if (handled) result.processed++
     } catch (error) {
-      await failed(db, result, options, 'hold_sweep', candidate.workspaceId, candidate.id, error)
+      await recordFailure(
+        db,
+        result,
+        options,
+        'hold_sweep',
+        candidate.workspaceId,
+        candidate.id,
+        error,
+      )
     }
   }
   result.guard = bulkJobOutcome({
@@ -329,134 +290,58 @@ export async function runHoldSweep(
   return result
 }
 
-/**
- * Fetch remote state outside transactions; normalization cannot synthesize payments.
- * 只读同步不受限；PayPal 到期取消（外部写）每轮最多 50 次，按 current_period_end 升序。
- * 时钟偏差超过 5 分钟时本轮只同步不取消；到期时间早于下限的订阅不取消并告警。
- */
-export async function runSubscriptionReconciliation(
-  db: Database,
-  providers: BillingProviders,
-  // workspaceIds 见 CronScope：范围外的订阅不读取远端、不同步、不取消
-  options: CronOptions & CronScope & { now?: () => Date } = {},
-): Promise<CronResult> {
-  const clock = options.now ?? (() => new Date())
-  const elapsedCancel = and(
-    eq(subscription.provider, 'paypal'),
-    eq(subscription.cancelAtPeriodEnd, true),
-  )
-  const { dbNow, outOfRange } = await probeBulkJob(
-    db,
-    sql`select count(*) from ${subscription} where ${elapsedCancel} and ${subscription.currentPeriodEnd}<${bulkJobFloorSql}`,
-  )
-  const verdict = checkBulkJobTime({ appNow: clock(), dbNow })
-  const rows = await db
-    .select()
-    .from(subscription)
-    .where(
-      and(
-        or(
-          inArray(subscription.status, ['active', 'trialing', 'past_due', 'paused']),
-          and(eq(subscription.status, 'canceled'), eq(subscription.cancelAtPeriodEnd, true)),
-        ),
-        workspaceScope(subscription.workspaceId, options.workspaceIds),
-      ),
-    )
-    .orderBy(sql`${subscription.currentPeriodEnd} asc nulls last`, asc(subscription.id))
-  const result: CronResult = { processed: 0, failures: [] }
-  let cancels = 0
-  let capReached = false
-  for (const row of rows) {
-    try {
-      const provider = providers[row.provider]
-      if (!provider || provider.id !== row.provider)
-        throw new Error('Missing or wrong billing provider')
-      const [current] = await db.select().from(subscription).where(eq(subscription.id, row.id))
-      if (!current) continue
-      const fetchSnapshot = async () => {
-        const remote = await provider.getSubscription(current.providerSubscriptionId)
-        if (remote.providerSubscriptionId !== current.providerSubscriptionId)
-          throw new Error('Remote billing object mismatch')
-        return remote
-      }
-      let snapshot = await fetchSnapshot()
-      // PayPal 终止后本地仍保留 cancelAtPeriodEnd=true，行会被再次选中；
-      // 先读远端状态，已终止（CANCELLED/EXPIRED）时不再 cancel，保证幂等
-      if (
-        verdict.ok &&
-        current.provider === 'paypal' &&
-        current.cancelAtPeriodEnd &&
-        current.currentPeriodEnd &&
-        current.currentPeriodEnd.getTime() >= BULK_JOB_TIME_FLOOR.getTime() &&
-        current.currentPeriodEnd <= dbNow &&
-        snapshot.status !== 'canceled' &&
-        snapshot.status !== 'expired'
-      ) {
-        if (cancels >= (options.cap ?? SUBSCRIPTION_CANCEL_CAP)) {
-          // 超出上限的取消留到下一轮；本轮仍按远端快照同步本地状态
-          capReached = true
-        } else {
-          cancels++
-          await provider.cancelSubscription(current.providerSubscriptionId, { atPeriodEnd: false })
-          snapshot = await fetchSnapshot()
-        }
-      }
-      const now = clock()
-      const event: NormalizedEvent = {
-        provider: current.provider,
-        type: 'subscription.updated',
-        subscription: { ...snapshot, metadata: null },
-        occurredAt: now,
-        raw: snapshot.raw,
-      }
-      const prepared = await prepareBillingEvents([event], db, providers)
-      await db.transaction((tx) => applyBillingEvent(tx, event, prepared, { now: () => now }))
-      result.processed++
-    } catch (error) {
-      await failed(
-        db,
-        result,
-        options,
-        'subscription_reconciliation',
-        row.workspaceId,
-        row.id,
-        error,
-      )
-    }
-  }
-  result.guard = bulkJobOutcome({
-    processed: cancels,
-    cap: options.cap ?? SUBSCRIPTION_CANCEL_CAP,
-    capReached,
-    tripped: verdict.ok ? [] : [{ reason: verdict.reason }],
-    outOfRange,
-  })
-  return result
-}
+/** 每轮最多加锁复核的差异空间；超出的直接按差异计入并写审计 */
+export const CREDIT_RECHECK_CAP = 50
+const AUDIT_BATCH = 500
 
+/**
+ * 一次查完全部空间，有差异的再加锁复核，仍有差异才记失败。只告警，不改账。
+ * 复核挡住的是查询之后已经消失的差异；超过上限的不复核，也不漏报。
+ */
 export async function runCreditReconciliation(
   db: Database,
   // workspaceIds 见 CronScope：范围外空间不对账、不告警
   options: CronOptions & CronScope = {},
 ): Promise<CronResult> {
-  const workspaces = await db
-    .select({ workspaceId: organization.id })
-    .from(organization)
-    .where(workspaceScope(organization.id, options.workspaceIds))
+  const job = 'credit_reconciliation'
+  const message = (difference: number) => `Credit invariant difference: ${difference}`
+  const { total, differences } = await findCreditDifferences(
+    db,
+    options.workspaceIds ? { workspaceIds: options.workspaceIds } : {},
+  )
   const result: CronResult = { processed: 0, failures: [] }
-  for (const { workspaceId } of workspaces) {
+  const cap = options.cap ?? CREDIT_RECHECK_CAP
+  for (const { workspaceId } of differences.slice(0, cap)) {
     try {
       const snapshot = await db.transaction(async (tx) => {
         await lockWorkspaceBilling(tx, workspaceId)
         return reconcileWorkspaceCredits(db, workspaceId, tx)
       })
-      if (!snapshot.consistent)
-        throw new Error(`Credit invariant difference: ${snapshot.difference}`)
-      result.processed++
+      if (!snapshot.consistent) throw new Error(message(snapshot.difference))
     } catch (error) {
-      await failed(db, result, options, 'credit_reconciliation', workspaceId, workspaceId, error)
+      await recordFailure(db, result, options, job, workspaceId, workspaceId, error)
     }
   }
+  const unchecked = differences.slice(cap).map(({ workspaceId, difference }) => ({
+    job,
+    workspaceId,
+    targetId: workspaceId,
+    error: message(difference),
+  }))
+  for (let i = 0; i < unchecked.length; i += AUDIT_BATCH)
+    await db.insert(auditLog).values(
+      unchecked.slice(i, i + AUDIT_BATCH).map(({ workspaceId, error }) => ({
+        workspaceId,
+        action: `billing.cron.${job}.failed`,
+        targetId: workspaceId,
+        meta: { error },
+      })),
+    )
+  for (const failure of unchecked) {
+    result.failures.push(failure)
+    await options.alert?.(failure)
+  }
+  result.processed = total - result.failures.length
   return result
 }
 

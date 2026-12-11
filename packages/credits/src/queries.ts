@@ -1,5 +1,14 @@
-import { creditDebt, creditGrant, creditHold, creditLedger, payment, planPrice } from '@saas/db'
-import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
+import {
+  creditDebt,
+  creditGrant,
+  creditHold,
+  creditLedger,
+  type Database,
+  organization,
+  payment,
+  planPrice,
+} from '@saas/db'
+import { and, desc, eq, inArray, lt, or, sql } from 'drizzle-orm'
 import {
   type CreditsExecutor,
   type CreditsTransaction,
@@ -227,4 +236,67 @@ export async function reconcileWorkspaceCredits(
     const difference = snapshot.ledgerTotal - expectedTotal
     return { ...snapshot, expectedTotal, difference, consistent: difference === 0 }
   })
+}
+
+export interface CreditDifference {
+  workspaceId: string
+  ledgerTotal: number
+  activeRemaining: number
+  held: number
+  debt: number
+  /** 流水合计 −（有效批次剩余 + 预扣中 − 欠费），与 reconcileWorkspaceCredits 的 difference 相同 */
+  difference: number
+}
+
+/**
+ * 一次查完全部空间的积分差异，只返回有差异的空间（bound-daily-billing-jobs 决策 2）。口径与
+ * reconcileWorkspaceCredits 逐项相同，含已到期但还没处理的有效批次和已软删的空间。
+ * 不加锁也不误报：每次积分变动在一个事务里同时写余额和流水，同一快照要么都看到、要么都看不到。
+ * 调用方必须传无缓存的业务连接；workspaceIds 仅供测试限定范围。
+ */
+export async function findCreditDifferences(
+  db: Database,
+  options: { workspaceIds?: readonly string[] } = {},
+): Promise<{ total: number; differences: CreditDifference[] }> {
+  const { workspaceIds } = options
+  const scope = !workspaceIds
+    ? undefined
+    : workspaceIds.length
+      ? inArray(organization.id, [...workspaceIds])
+      : sql`false`
+  return db.transaction(
+    async (tx) => {
+      const [count] = await tx
+        .select({ total: sql<number>`count(*)::int` })
+        .from(organization)
+        .where(scope)
+      const rows = await tx.execute<CreditDifference & Record<string, unknown>>(sql`
+        with ledger as (
+          select ${creditLedger.workspaceId} as workspace_id, sum(${creditLedger.delta}) as total
+          from ${creditLedger} group by 1
+        ), active as (
+          select ${creditGrant.workspaceId} as workspace_id, sum(${creditGrant.remaining}) as total
+          from ${creditGrant} where ${creditGrant.status} = 'active' group by 1
+        ), held as (
+          select ${creditHold.workspaceId} as workspace_id, sum(${creditHold.amount}) as total
+          from ${creditHold} where ${creditHold.status} = 'held' group by 1
+        ), totals as (
+          select ${organization.id} as workspace_id, coalesce(ledger.total, 0) as ledger,
+            coalesce(active.total, 0) as active, coalesce(held.total, 0) as held,
+            coalesce(${creditDebt.amount}, 0) as debt
+          from ${organization}
+            left join ledger on ledger.workspace_id = ${organization.id}
+            left join active on active.workspace_id = ${organization.id}
+            left join held on held.workspace_id = ${organization.id}
+            left join ${creditDebt} on ${creditDebt.workspaceId} = ${organization.id}
+          where ${scope ?? sql`true`}
+        )
+        select workspace_id as "workspaceId", ledger::float8 as "ledgerTotal",
+          active::float8 as "activeRemaining", held::float8 as held, debt::float8 as debt,
+          (ledger - (active + held - debt))::float8 as difference
+        from totals where ledger <> active + held - debt order by workspace_id`)
+      return { total: count?.total ?? 0, differences: [...rows] }
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  )
 }

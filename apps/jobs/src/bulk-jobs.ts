@@ -12,17 +12,22 @@ export const BULK_JOB_GUARD_EVENT = 'ops.bulk_job.guard_tripped'
 /** 任务返回值中携带的防护结果；没有防护结果的任务（kind: 'none'）不上报 */
 export type WithGuard = { readonly guard?: BulkJobOutcome }
 
-/** 运维通知只经事件队列投递；队列不可用时记日志，不让告警失败掩盖任务本身的结果 */
+/**
+ * 运维通知只经事件队列投递；队列不可用时记日志，不让告警失败掩盖任务本身的结果。
+ * 返回是否已进队列，需要补发的调用方据此决定下次再发
+ */
 export async function enqueueOperations(
   eventsQueue: QueueProducer<unknown> | undefined,
   operations: readonly OperationsEvent[],
-) {
-  if (!operations.length) return
+): Promise<boolean> {
+  if (!operations.length) return true
   try {
     if (!eventsQueue) throw new Error('Events queue unavailable')
     await eventsQueue.send(withRequestId({ v: 1, operations }))
+    return true
   } catch {
     log.warn('operations.enqueue_failed', { event: operations[0]?.event, count: operations.length })
+    return false
   }
 }
 

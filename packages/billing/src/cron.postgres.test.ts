@@ -27,10 +27,10 @@ import {
   runCreditExpiration,
   runCreditReconciliation,
   runHoldSweep,
-  runSubscriptionReconciliation,
 } from './cron.ts'
 import { subscriptionMonthAnchor } from './events.ts'
 import type { PaymentProvider, SubscriptionSnapshot } from './provider.ts'
+import { runSubscriptionReconciliation } from './subscription-reconciliation.ts'
 
 const testEnv = (globalThis as unknown as { process: { env: Record<string, string | undefined> } })
   .process.env
@@ -392,7 +392,10 @@ describe('billing cron on isolated PostgreSQL', () => {
         { paypal: provider },
         { now: () => now, workspaceIds: [ws] },
       )
-      expect(cancelSubscription).toHaveBeenCalledWith(sid, { atPeriodEnd: false })
+      expect(cancelSubscription).toHaveBeenCalledWith(
+        sid,
+        expect.objectContaining({ atPeriodEnd: false }),
+      )
       getSubscription.mockResolvedValue({ ...snapshot, providerSubscriptionId: id() })
       expect(
         scopedFailures(
@@ -479,7 +482,10 @@ describe('billing cron on isolated PostgreSQL', () => {
         ),
       ).toEqual([])
     expect(cancelSubscription).toHaveBeenCalledTimes(1)
-    expect(cancelSubscription).toHaveBeenCalledWith(sid, { atPeriodEnd: false })
+    expect(cancelSubscription).toHaveBeenCalledWith(
+      sid,
+      expect.objectContaining({ atPeriodEnd: false }),
+    )
     const [sub] = await db.select().from(subscription).where(eq(subscription.id, sid))
     expect(sub).toMatchObject({ status: 'canceled' })
     expect(sub?.raw).toEqual({ status: 'CANCELLED' })
@@ -695,7 +701,7 @@ describe('billing cron on isolated PostgreSQL', () => {
   // runCreditExpiration、runSubscriptionReconciliation、clearResolvedRefundContacts 的 workspaceIds（仅供测试）。
   // 生产 cron 不传：候选查询须与加入该选项前逐字相同（文本取自加入前的实现，在其上运行本用例通过）。
   const SUBSCRIPTION_STATUS =
-    '("subscription"."status" in ($1, $2, $3, $4) or ("subscription"."status" = $5 and "subscription"."cancel_at_period_end" = $6))'
+    '("subscription"."status" in ($1, $2, $3, $4) or ("subscription"."status" = $5 and "subscription"."cancel_at_period_end" = $6 and coalesce("subscription"."raw"->>\'status\', \'\') not in (\'canceled\', \'incomplete_expired\', \'CANCELLED\', \'EXPIRED\')))'
   const CANDIDATES = {
     expiration:
       'select "workspace_id" from "credit_grant" where ("credit_grant"."status" = $1 and "credit_grant"."expires_at" >= $2 and "credit_grant"."expires_at" <= $3) group by "credit_grant"."workspace_id" order by min("credit_grant"."expires_at") asc, "credit_grant"."workspace_id" asc limit $4',
@@ -707,7 +713,7 @@ describe('billing cron on isolated PostgreSQL', () => {
     then coalesce("refund_request"."reviewed_at", "refund_request"."updated_at") else "refund_request"."updated_at" end asc, "refund_request"."id" asc limit $7) and "refund_request"."contact_email" is not null) returning "id"`,
     annual:
       'select distinct "payment"."workspace_id" from "payment" inner join "plan_price" on "plan_price"."id" = "payment"."plan_price_id" where ("payment"."status" in ($1, $2) and "payment"."refunded_amount" < "payment"."amount" and "payment"."kind" in ($3, $4) and "plan_price"."interval" = $5 and "payment"."period_start" <= $6)',
-    reconciliation: 'select "id" from "organization"',
+    reconciliation: 'select count(*)::int from "organization"',
   }
   const CANDIDATE_QUERY: Record<keyof typeof CANDIDATES, (query: string) => boolean> = {
     expiration: (query) => query.startsWith('select "workspace_id" from "credit_grant"'),
@@ -715,7 +721,7 @@ describe('billing cron on isolated PostgreSQL', () => {
       query.startsWith('select "id", ') && query.includes(' asc nulls last, '),
     refund: (query) => query.startsWith('update "refund_request" set "contact_email"'),
     annual: (query) => query.startsWith('select distinct "payment"."workspace_id" from "payment"'),
-    reconciliation: (query) => query.startsWith('select "id" from "organization"'),
+    reconciliation: (query) => query.startsWith('select count(*)::int from "organization"'),
   }
   /** 记录查询；candidate 取出本轮唯一的候选查询（订阅的列清单之前的部分去掉） */
   const recordCandidates = (connectionString: string, options: { max?: number } = {}) => {
@@ -1040,20 +1046,17 @@ describe('billing cron on isolated PostgreSQL', () => {
     }
   })
   it('annual grants and credit reconciliation: without workspaceIds the candidate queries are unchanged', async () => {
-    // 做法同上：单连接手动开启事务，建同名临时表遮蔽 payment 与 organization，最后回滚。不限范围的调用
-    // 只读到空表，不发放、不过期、不对账任何真实空间，也不写审计或告警。
-    // 建表（like …）会在事务期间对两张真表持有 AccessShareLock，同时跑迁移会被挡住，直到本用例回滚。
+    // 单连接上建同名临时表遮蔽 payment 与 organization，断开时自动删除。不限范围的调用只读到空表，
+    // 不发放、不过期、不对账任何真实空间，也不写审计或告警。不像上面那样包在一个事务里：积分对账自己开
+    // 可重复读的只读事务，不能嵌在已经开始的事务中。
     // app 账号没有建临时表的权限，这里用 migrator 连接；查询文本与账号无关。
     const { db: recorded, candidate } = recordCandidates(testEnv.MIGRATION_DATABASE_URL ?? '', {
       max: 1,
     })
     const alert = vi.fn()
-    await recorded.$client`begin`
     try {
       for (const table of ['payment', 'organization'])
-        await recorded.$client.unsafe(
-          `create temp table ${table} (like ${table} including all) on commit drop`,
-        )
+        await recorded.$client.unsafe(`create temp table ${table} (like ${table} including all)`)
       expect(
         // cleanup-scope: unscoped-ok 只作用于回滚的事务内的空临时表
         await runAnnualGrants(recorded, now, { alert }),
@@ -1077,7 +1080,6 @@ describe('billing cron on isolated PostgreSQL', () => {
       expect(reconciliation.params).toEqual([])
       expect(alert).not.toHaveBeenCalled()
     } finally {
-      await recorded.$client`rollback`
       await recorded.$client.end()
     }
   })
@@ -1365,5 +1367,50 @@ describe('billing cron on isolated PostgreSQL', () => {
           ),
         ),
     ).toHaveLength(1)
+  })
+  it('credit reconciliation rechecks differences under the lock and drops those that are gone', async () => {
+    await grant(db, { workspaceId: ws, source: 'admin', sourceRef: id(), amount: 10 })
+    const [entry] = await db
+      .insert(creditLedger)
+      .values({ workspaceId: ws, type: 'adjust', delta: 1 })
+      .returning()
+    const original = db.transaction.bind(db)
+    const spy = vi.spyOn(db, 'transaction').mockImplementationOnce(async (callback, config) => {
+      const found = await original(callback, config)
+      // 汇总查询之后、复核之前差异消失
+      await db.delete(creditLedger).where(eq(creditLedger.id, entry?.id as string))
+      return found
+    })
+    const alert = vi.fn()
+    try {
+      expect(await runCreditReconciliation(db, { alert, workspaceIds: [ws] })).toEqual({
+        processed: 1,
+        failures: [],
+      })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(alert).not.toHaveBeenCalled()
+  })
+  it('credit reconciliation still reports and audits differences beyond the recheck cap', async () => {
+    const scope = [ws, await otherWorkspace(), await otherWorkspace()]
+    for (const workspaceId of scope)
+      await db.insert(creditLedger).values({ workspaceId, type: 'adjust', delta: -3 })
+    const alert = vi.fn()
+    const result = await runCreditReconciliation(db, { alert, cap: 1, workspaceIds: scope })
+    expect(result.processed).toBe(0)
+    expect(result.failures.map((failure) => failure.workspaceId).sort()).toEqual(scope.sort())
+    expect(alert).toHaveBeenCalledTimes(3)
+    const audits = await db
+      .select()
+      .from(auditLog)
+      .where(
+        and(
+          inArray(auditLog.workspaceId, scope),
+          eq(auditLog.action, 'billing.cron.credit_reconciliation.failed'),
+        ),
+      )
+    expect(audits).toHaveLength(3)
+    expect(audits.every((row) => JSON.stringify(row.meta).includes('-3'))).toBe(true)
   })
 })
