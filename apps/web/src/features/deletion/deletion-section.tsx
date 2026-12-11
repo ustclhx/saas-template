@@ -47,10 +47,10 @@ export function DeletionSection({
       const result = workspace
         ? await removeWorkspace({ data: { accountUserId, workspaceId: workspace.id } })
         : await removeAccount({ data: { accountUserId } })
+      // 账号已删除：即使组件已卸载也要清除客户端登录信号与首页语言标记，避免回到首页仍按已登录旧语言跳转
+      if (result.ok && !workspace) forgetSignedIn()
       if (!mounted.current) return
       if (result.ok) {
-        // 账号已删除：清除客户端登录信号与首页语言标记
-        if (!workspace) forgetSignedIn()
         window.location.assign(workspace ? '/app' : loginHref(pageLocale))
         return
       }

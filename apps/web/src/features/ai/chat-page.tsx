@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { useAppShellBarAvailable } from '../app-shell/bar.tsx'
 import { sessionEndMessage } from '../auth/session-end.ts'
-import { useMountedRef } from '../auth/use-mounted.ts'
+import { useIsomorphicLayoutEffect, useMountedRef } from '../auth/use-mounted.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import { ChatComposer } from './chat-composer.tsx'
 import { ChatSession, useChatSessionState } from './chat-session.ts'
@@ -171,8 +171,8 @@ export function ChatPage({
   useEffect(() => {
     session.setModels(models)
   }, [session, models])
-  // 离开页面时停止本地读取
-  useEffect(() => {
+  // 离开页面时在提交阶段同步停止本地读取并销毁会话
+  useIsomorphicLayoutEffect(() => {
     session.attach()
     return () => session.dispose()
   }, [session])

@@ -152,33 +152,66 @@ type Outcome = {
   dropped?: boolean
 }
 
-function hasIdentifier(node: Node, name: string): boolean {
-  let found = false
-  const visit = (current: Node) => {
-    if (found || isFunction(current)) return
-    if (current.type === 'Identifier' && current.name === name) {
-      found = true
-      return
+const PROMISE_COMBINATORS = new Set(['all', 'race', 'any'])
+
+/**
+ * 表达式是否确实会传递目标 Promise 的拒绝：
+ * 接受目标本身、三元/逻辑分支、单参数 `.then(fn)`、`.finally(fn)`、以及 `Promise.all/race/any([...])`；
+ * 拒绝 `Boolean(p)`、`Promise.allSettled([p])`、双参数 `.then(ok, err)` 等不传递原拒绝的写法。
+ */
+function propagatesPromise(node: Node, match: (expr: Node) => boolean): boolean {
+  const expr = unwrap(node)
+  if (match(expr)) return true
+  if (expr.type === 'ConditionalExpression')
+    return (
+      (isNode(expr.consequent) && propagatesPromise(expr.consequent, match)) ||
+      (isNode(expr.alternate) && propagatesPromise(expr.alternate, match))
+    )
+  if (expr.type === 'LogicalExpression')
+    return (
+      (isNode(expr.left) && propagatesPromise(expr.left, match)) ||
+      (isNode(expr.right) && propagatesPromise(expr.right, match))
+    )
+  if (expr.type === 'CallExpression') {
+    const callee = unwrap(expr.callee as Node)
+    const args = (expr.arguments as Node[]) ?? []
+    if (callee.type === 'Identifier' && callee.name === 'holdReloadDuring') {
+      const fn = args[0] ? unwrap(args[0]) : undefined
+      if (fn && isFunction(fn) && fn.expression === true && isNode(fn.body))
+        return propagatesPromise(fn.body, match)
     }
-    for (const [key, value] of Object.entries(current)) {
-      // 跳过成员访问的属性名（obj.p 不是变量 p）
-      if (current.type === 'MemberExpression' && key === 'property' && !current.computed) continue
-      for (const child of Array.isArray(value) ? value : [value]) if (isNode(child)) visit(child)
+    if (callee.type === 'MemberExpression' && !callee.computed) {
+      const obj = unwrap(callee.object as Node)
+      const prop = callee.property as Node
+      if (obj.type === 'Identifier' && obj.name === 'Promise' && prop.type === 'Identifier') {
+        if (!PROMISE_COMBINATORS.has(String(prop.name))) return false
+        const first = args[0] ? unwrap(args[0]) : undefined
+        if (!first) return false
+        if (first.type === 'ArrayExpression')
+          return ((first.elements as (Node | null)[]) ?? []).some(
+            (item) => isNode(item) && propagatesPromise(item, match),
+          )
+        return propagatesPromise(first, match)
+      }
+      if (prop.type === 'Identifier') {
+        if (prop.name === 'finally') return propagatesPromise(obj, match)
+        if (prop.name === 'then' && args.length <= 1) return propagatesPromise(obj, match)
+      }
     }
   }
-  visit(node)
-  return found
+  return false
 }
 
-/** 同一函数作用域内（不跨嵌套函数）变量 `name` 是否真正被 await 或 return */
+/** 同一函数作用域内（不跨嵌套函数）变量 `name` 是否真正被 await 或 return 并传递其拒绝 */
 function varUsageInScope(scope: Node, name: string): { awaited: boolean; returned: boolean } {
+  const isVar = (expr: Node) => expr.type === 'Identifier' && expr.name === name
   const result = { awaited: false, returned: false }
   const visit = (node: Node) => {
     if (isFunction(node) && node !== scope) return
     if (node.type === 'AwaitExpression' && isNode(node.argument)) {
-      if (hasIdentifier(node.argument, name)) result.awaited = true
+      if (propagatesPromise(node.argument, isVar)) result.awaited = true
     } else if (node.type === 'ReturnStatement' && isNode(node.argument)) {
-      if (hasIdentifier(node.argument, name)) result.returned = true
+      if (propagatesPromise(node.argument, isVar)) result.returned = true
     }
     for (const value of Object.values(node))
       for (const child of Array.isArray(value) ? value : [value]) if (isNode(child)) visit(child)
@@ -194,6 +227,7 @@ function varUsageInScope(scope: Node, name: string): { awaited: boolean; returne
  * `void save()`、裸调用 `save()`、`return save()`（未 await）或 `const p = save(); void p`（赋值后丢弃）都逃出 try/catch。
  */
 function resolveCall(body: readonly Node[], node: Node, parents: readonly Node[]): Outcome {
+  const isCall = (expr: Node) => expr === node
   let inner = node
   let crossed = false
   let awaited = false
@@ -201,23 +235,37 @@ function resolveCall(body: readonly Node[], node: Node, parents: readonly Node[]
   let discarded = false
   let assignedVar: string | undefined
   for (const parent of [...parents].reverse()) {
-    if (parent.type === 'AwaitExpression' && !discarded) awaited = true
+    if (
+      parent.type === 'AwaitExpression' &&
+      !discarded &&
+      isNode(parent.argument) &&
+      propagatesPromise(parent.argument, isCall)
+    )
+      awaited = true
     if (parent.type === 'UnaryExpression' && parent.operator === 'void') discarded = true
     if (!awaited && parent.type === 'ExpressionStatement') discarded = true
-    if (!awaited && parent.type === 'ReturnStatement') returned = true
+    if (
+      !awaited &&
+      parent.type === 'ReturnStatement' &&
+      isNode(parent.argument) &&
+      propagatesPromise(parent.argument, isCall)
+    )
+      returned = true
     if (!awaited && !discarded) {
       if (
         parent.type === 'VariableDeclarator' &&
         parent.init === inner &&
         isNode(parent.id) &&
-        parent.id.type === 'Identifier'
+        parent.id.type === 'Identifier' &&
+        propagatesPromise(inner, isCall)
       )
         assignedVar = String(parent.id.name)
       else if (
         parent.type === 'AssignmentExpression' &&
         parent.right === inner &&
         isNode(parent.left) &&
-        parent.left.type === 'Identifier'
+        parent.left.type === 'Identifier' &&
+        propagatesPromise(inner, isCall)
       )
         assignedVar = String(parent.left.name)
     }
@@ -242,12 +290,11 @@ function resolveCall(body: readonly Node[], node: Node, parents: readonly Node[]
     // 跨出内层函数时确认 Promise 确实传出该函数，否则标为 dropped，不能靠外层 await 兜底
     if (isFunction(inner)) {
       const usage = assignedVar ? varUsageInScope(inner, assignedVar) : null
+      const exprPropagates =
+        inner.expression === true && isNode(inner.body) && propagatesPromise(inner.body, isCall)
       const propagates =
         !discarded &&
-        (awaited ||
-          returned ||
-          inner.expression === true ||
-          Boolean(usage?.awaited || usage?.returned))
+        (awaited || returned || exprPropagates || Boolean(usage?.awaited || usage?.returned))
       if (!propagates) discarded = true
     }
     if (isFunction(inner) && !discarded && parent.type === 'CallExpression') {
@@ -270,12 +317,13 @@ function resolveCall(body: readonly Node[], node: Node, parents: readonly Node[]
       let dropped = discarded
       if (isFunction(parent)) {
         const usage = assignedVar ? varUsageInScope(parent, assignedVar) : null
+        const exprPropagates =
+          parent.expression === true &&
+          isNode(parent.body) &&
+          propagatesPromise(parent.body, isCall)
         const propagates =
           !discarded &&
-          (awaited ||
-            returned ||
-            parent.expression === true ||
-            Boolean(usage?.awaited || usage?.returned))
+          (awaited || returned || exprPropagates || Boolean(usage?.awaited || usage?.returned))
         dropped = !propagates
       }
       return { handled: 'uncaught', owner: id.name, dropped }
@@ -489,7 +537,22 @@ for (const [forward, to] of Object.entries(FORWARDS)) {
       if (imported.has(from)) targets.push({ kind: 'name', file, name, local: name, forward })
 }
 
-const calls = targets.flatMap((target) =>
+type CallRecord = Outcome & {
+  readonly forward?: string | undefined
+  readonly key: string
+  readonly via: string
+}
+
+/** 仅允许未丢弃的 uncaught 调用经 FORWARDS 转交给接收方；本函数内已丢弃的 Promise 禁止豁免 */
+const isForwarded = (call: CallRecord, forwards: Readonly<Record<string, unknown>>) =>
+  call.handled === 'uncaught' && !call.dropped && call.via in forwards
+
+const findUnhandled = (
+  records: readonly CallRecord[],
+  forwards: Readonly<Record<string, unknown>> = FORWARDS,
+) => records.filter((call) => call.handled !== 'yes' && !isForwarded(call, forwards))
+
+const calls: CallRecord[] = targets.flatMap((target) =>
   callsIn(sources.get(target.file) ?? '', target).map((outcome) => ({
     ...outcome,
     forward: target.forward,
@@ -497,9 +560,7 @@ const calls = targets.flatMap((target) =>
     via: `${target.file}#${outcome.owner}`,
   })),
 )
-const unhandled = calls.filter(
-  (call) => call.handled !== 'yes' && !(call.handled === 'uncaught' && call.via in FORWARDS),
-)
+const unhandled = findUnhandled(calls)
 
 describe('写入按钮处理会话失效与封禁', () => {
   it('扫到直接调用的，也扫到转手的：删号、计费、铃铛、通知区、回复评分、开始对话', () => {
@@ -544,7 +605,9 @@ describe('写入按钮处理会话失效与封禁', () => {
   })
 
   it('FORWARDS 与 EXEMPT 没有过期的登记，转手的写入都找得到接收方', () => {
-    const uncaught = new Set(calls.filter((c) => c.handled === 'uncaught').map((c) => c.via))
+    const uncaught = new Set(
+      calls.filter((c) => c.handled === 'uncaught' && !c.dropped).map((c) => c.via),
+    )
     expect(
       Object.keys(FORWARDS).filter((key) => !uncaught.has(key)),
       '从 FORWARDS 里删掉',
@@ -635,5 +698,55 @@ describe('写入按钮处理会话失效与封禁', () => {
          async function go() { try { const p = saveItem(); await p } catch (e) { sessionEndMessage(e, l) } }`,
       ),
     ).toEqual(['yes'])
+    expect(
+      scanSnippet(
+        `import { saveItem } from './x.functions.ts'
+         async function go() { try { const p = saveItem(); await Promise.all([p]) } catch (e) { sessionEndMessage(e, l) } }`,
+      ),
+    ).toEqual(['yes'])
+    // await 无关表达式（如 Boolean(p)、Promise.allSettled([p])）不会传递原 Promise 拒绝，必须判为未接住
+    expect(
+      scanSnippet(
+        `import { saveItem } from './x.functions.ts'
+         async function go() { try { const p = saveItem(); await Boolean(p) } catch (e) { sessionEndMessage(e, l) } }`,
+      ),
+    ).toEqual(['uncaught'])
+    expect(
+      scanSnippet(
+        `import { saveItem } from './x.functions.ts'
+         async function go() { try { const p = saveItem(); await Promise.allSettled([p]) } catch (e) { sessionEndMessage(e, l) } }`,
+      ),
+    ).toEqual(['uncaught'])
+    expect(
+      scanSnippet(
+        `import { saveItem } from './x.functions.ts'
+         async function go() { try { await Boolean(saveItem()) } catch (e) { sessionEndMessage(e, l) } }`,
+      ),
+    ).toEqual(['uncaught'])
+
+    // 转发函数（登记在 FORWARDS）内部把写入 Promise 存进变量后丢弃，不能被 FORWARDS 豁免
+    const forwardCode = `import { saveItem } from './x.functions.ts'
+      export const markRead = async () => { const p = saveItem(); void p }`
+    const { matches: forwardMatches } = collectFileTargets(
+      'features/x/store.tsx',
+      forwardCode,
+      syntheticWrites,
+    )
+    const forwardRecords: CallRecord[] = forwardMatches.flatMap((m) =>
+      callsIn(forwardCode, m).map((o) => ({
+        ...o,
+        key: `${m.file}#${m.name}`,
+        via: `${m.file}#${o.owner}`,
+      })),
+    )
+    const syntheticForwards = { 'features/x/store.tsx#markRead': 'importers' as const }
+    expect(findUnhandled(forwardRecords, syntheticForwards)).toEqual([
+      expect.objectContaining({
+        key: 'features/x/store.tsx#saveItem',
+        via: 'features/x/store.tsx#markRead',
+        handled: 'uncaught',
+        dropped: true,
+      }),
+    ])
   })
 })

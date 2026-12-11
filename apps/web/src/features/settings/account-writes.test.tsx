@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { ACCOUNT_SWITCHED, ACCOUNT_USER_HEADER } from '@saas/auth/account-user'
 import { redirect } from '@tanstack/react-router'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import { baseLocale, type Locale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
@@ -29,6 +29,12 @@ vi.mock('../billing/signup.functions.ts', () => signup)
 
 import { SignupBonusSection } from '../billing/signup-section.tsx'
 import { DeletionSection } from '../deletion/deletion-section.tsx'
+import {
+  markSignedIn,
+  readHomeLocale,
+  rememberHomeLocale,
+  signedInHint,
+} from '../i18n/home-locale.ts'
 import {
   EmailVerificationSection,
   PasswordSection,
@@ -102,6 +108,41 @@ describe('帐户页写入带页面加载时的账号', () => {
     fireEvent.click(screen.getByRole('button', { name: m.account_deletion_submit_account() }))
     expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
     expect(deletion.removeAccount).toHaveBeenCalledWith({ data: { accountUserId: 'user-a' } })
+  })
+
+  it('删号提交后组件先卸载再成功返回：仍清理本地登录与首页语言标记，但不触发跳转', async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, String(value)),
+      removeItem: (key: string) => void store.delete(key),
+    })
+    const assign = vi.fn()
+    vi.stubGlobal('location', Object.assign(new URL('http://localhost/account'), { assign }))
+    markSignedIn()
+    rememberHomeLocale(otherLocale ?? baseLocale)
+    expect(signedInHint()).toBe(true)
+    expect(readHomeLocale()).toBe(otherLocale ?? baseLocale)
+
+    let resolveDelete!: (value: { ok: true }) => void
+    deletion.removeAccount.mockImplementation(
+      () =>
+        new Promise<{ ok: true }>((resolve) => {
+          resolveDelete = resolve
+        }),
+    )
+    const view = render(<DeletionSection accountUserId="user-a" supportEmail="s@x.test" />)
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'DELETE' } })
+    fireEvent.click(screen.getByRole('button', { name: m.account_deletion_submit_account() }))
+    view.unmount()
+
+    await act(async () => {
+      resolveDelete({ ok: true })
+      await Promise.resolve()
+    })
+    expect(signedInHint()).toBe(false)
+    expect(readHomeLocale()).toBeNull()
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('领取注册积分：带账号，被拒时显示账号已切换', async () => {

@@ -2,6 +2,7 @@
 import { ACCOUNT_SWITCHED } from '@saas/auth/account-user'
 import { redirect } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { StrictMode, startTransition, useLayoutEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import { baseLocale, type Locale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
@@ -17,6 +18,7 @@ import {
 } from '../notifications/store.tsx'
 import { AFTER_SIGN_IN_PATH, signInCallbackURL, signInDestination } from './auth-client.ts'
 import { BANNED_ERROR, isLoginRedirect, sessionEndMessage } from './session-end.ts'
+import { useMountedRef } from './use-mounted.ts'
 
 // 应用区页面上的写入（页头铃铛、通知区、对话回复评分）：会话失效转到本页语言的登录页，登录后回到同一页同一节；
 // 封禁留在本页提示；服务器错误仍提示重试；提示不随另一标签页改掉的语言变。
@@ -253,6 +255,80 @@ describe('sessionEndMessage 边界情况', () => {
       await Promise.resolve()
     })
     expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('并发切页卸载通知中心时，卸载布局清理阶段旧写入返回会话失效：不触发跳转', async () => {
+    visit('/app/u-1/billing')
+    let rejectMark!: (reason?: unknown) => void
+    const state: NotificationsState = {
+      slug: 'u-1',
+      status: 'ready',
+      page: PAGE,
+      refresh: vi.fn(async () => {}),
+      markRead: vi.fn(
+        () =>
+          new Promise<{ link: string | null }>((_resolve, reject) => {
+            rejectMark = reject
+          }),
+      ),
+      revealCenter: vi.fn(),
+      revealRequest: 0,
+      acknowledgeReveal: () => false,
+    }
+    let rejectTriggered = false
+    function LayoutCleanupTrigger() {
+      useLayoutEffect(
+        () => () => {
+          rejectTriggered = true
+          rejectMark(redirect({ href: '/login', reloadDocument: true }))
+        },
+        [],
+      )
+      return null
+    }
+    let switchPage!: () => void
+    function Host() {
+      const [visible, setVisible] = useState(true)
+      switchPage = () => startTransition(() => setVisible(false))
+      return visible ? (
+        <NotificationsContext.Provider value={state}>
+          <NotificationCenter />
+          <LayoutCleanupTrigger />
+        </NotificationsContext.Provider>
+      ) : (
+        <div data-testid="next-page" />
+      )
+    }
+    render(<Host />)
+    fireEvent.click(screen.getByRole('button', { name: m.notifications_mark_all_read() }))
+    await act(async () => {
+      switchPage()
+    })
+    expect(rejectTriggered).toBe(true)
+    expect(screen.getByTestId('next-page')).toBeTruthy()
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('useMountedRef 在 StrictMode 下按 true → false → true → false 同步更新', () => {
+    const states: boolean[] = []
+    function Probe() {
+      const mounted = useMountedRef()
+      useLayoutEffect(() => {
+        states.push(mounted.current)
+        return () => {
+          states.push(mounted.current)
+        }
+      }, [mounted])
+      return null
+    }
+    const view = render(
+      <StrictMode>
+        <Probe />
+      </StrictMode>,
+    )
+    expect(states).toEqual([true, false, true])
+    view.unmount()
+    expect(states).toEqual([true, false, true, false])
   })
 
   it.skipIf(!otherLocale)('铃铛在同一工作区站内切页后按新页面语言刷新提示', async () => {

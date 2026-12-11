@@ -43,12 +43,15 @@ export function NotificationCenter({ hideWhenEmpty = false }: { hideWhenEmpty?: 
   const loadLaterPage = useCallback(async () => {
     if (offset === 0) return
     try {
-      setLaterPage(await getNotifications({ data: { slug, offset } }))
+      const next = await getNotifications({ data: { slug, offset } })
+      if (!mounted.current) return
+      setLaterPage(next)
       setError('')
     } catch {
+      if (!mounted.current) return
       setError(m.notifications_unavailable())
     }
-  }, [slug, offset])
+  }, [slug, offset, mounted])
   useEffect(() => {
     void loadLaterPage()
   }, [loadLaterPage])
