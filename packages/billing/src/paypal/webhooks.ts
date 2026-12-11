@@ -136,6 +136,7 @@ export function payPalWebhookNormalizer(
             providerSubscriptionId,
             status: type.endsWith('EXPIRED') ? 'expired' : 'canceled',
             canceledAt: occurredAt,
+            currentPeriodStart: subscription.currentPeriodStart,
             currentPeriodEnd: subscription.currentPeriodEnd,
           })
         } else {

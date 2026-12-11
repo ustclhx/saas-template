@@ -176,6 +176,7 @@ async function normalizeStripeEvent(
           providerSubscriptionId: subscription.providerSubscriptionId,
           status: subscription.status,
           canceledAt: subscription.canceledAt ?? base.occurredAt,
+          currentPeriodStart: subscription.currentPeriodStart,
           currentPeriodEnd: subscription.currentPeriodEnd,
         })
       }

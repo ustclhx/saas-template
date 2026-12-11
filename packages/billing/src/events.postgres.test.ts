@@ -723,6 +723,93 @@ describe('billing event consumer on PostgreSQL', () => {
         .where(inArray(webhookEvent.providerEventId, [firstDelivery, secondDelivery]))
     }
   })
+  describe('PayPal subscription set to cancel at period end', () => {
+    const end = new Date('2030-02-28T12:00:00Z')
+    const nextEnd = new Date('2030-03-28T12:00:00Z')
+    const paidAt = new Date('2030-02-28T12:01:00Z')
+    const updated = (start: Date, periodEnd: Date, at = '2030-03-01') => ({
+      provider: 'paypal' as const,
+      type: 'subscription.updated' as const,
+      subscription: {
+        ...snapshot,
+        status: 'paused' as const,
+        currentPeriodStart: start,
+        currentPeriodEnd: periodEnd,
+      },
+      occurredAt: new Date(at),
+      raw: {},
+    })
+    const renewal = () => ({
+      ...paid({ kind: 'renewal', paidAt, period: { start: end, end: nextEnd } }),
+      provider: 'paypal' as const,
+      occurredAt: paidAt,
+    })
+    beforeEach(async () => {
+      provider = { ...provider, id: 'paypal' }
+      await db.update(planPrice).set({ provider: 'paypal' }).where(eq(planPrice.id, priceId))
+      await apply([{ ...paid(), provider: 'paypal' }])
+      await db
+        .update(subscription)
+        .set({ status: 'canceled', cancelAtPeriodEnd: true })
+        .where(eq(subscription.workspaceId, ws))
+    })
+    const firstStart = async () => (await subs())[0]?.currentPeriodStart as Date
+
+    it('does not extend the paid period when only the next billing date moves', async () => {
+      const start = await firstStart()
+      // 平台的付款时间比入账的账期开始晚几分钟，仍是同一笔付款
+      await apply([updated(new Date(start.getTime() + 3 * 60_000), nextEnd)])
+      expect((await subs())[0]).toMatchObject({
+        status: 'canceled',
+        currentPeriodStart: start,
+        currentPeriodEnd: end,
+      })
+      await apply([
+        {
+          provider: 'paypal',
+          type: 'subscription.canceled',
+          providerSubscriptionId: subId,
+          status: 'canceled',
+          canceledAt: new Date('2030-03-02'),
+          currentPeriodStart: new Date(start.getTime() + 3 * 60_000),
+          currentPeriodEnd: nextEnd,
+          occurredAt: new Date('2030-03-02'),
+          raw: {},
+        },
+      ])
+      expect((await subs())[0]).toMatchObject({ status: 'canceled', currentPeriodEnd: end })
+    })
+
+    it('moves to the new period when the payment notice comes before the sync', async () => {
+      await apply([renewal()])
+      await apply([updated(paidAt, nextEnd)])
+      expect((await subs())[0]).toMatchObject({
+        currentPeriodStart: end,
+        currentPeriodEnd: nextEnd,
+      })
+      expect(await payments()).toHaveLength(2)
+    })
+
+    it('moves to the new period when the payment notice comes after the sync', async () => {
+      await apply([updated(paidAt, nextEnd)])
+      expect((await subs())[0]).toMatchObject({
+        currentPeriodStart: paidAt,
+        currentPeriodEnd: nextEnd,
+      })
+      await apply([renewal()])
+      expect((await subs())[0]).toMatchObject({ currentPeriodEnd: nextEnd })
+      expect(await payments()).toHaveLength(2)
+    })
+
+    it('still follows the next billing date when no cancellation is scheduled', async () => {
+      await db
+        .update(subscription)
+        .set({ status: 'active', cancelAtPeriodEnd: false })
+        .where(eq(subscription.workspaceId, ws))
+      await apply([updated(await firstStart(), nextEnd)])
+      expect((await subs())[0]).toMatchObject({ currentPeriodEnd: nextEnd })
+    })
+  })
   it('older state is ignored but independently valid older payment records without regressing paid period', async () => {
     await apply([paid()])
     await apply([
@@ -732,6 +819,7 @@ describe('billing event consumer on PostgreSQL', () => {
         providerSubscriptionId: subId,
         status: 'canceled',
         canceledAt: new Date('2030-02-05'),
+        currentPeriodStart: null,
         currentPeriodEnd: null,
         occurredAt: new Date('2030-02-05'),
         raw: {},

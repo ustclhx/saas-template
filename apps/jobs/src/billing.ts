@@ -437,7 +437,7 @@ export const BILLING_JOBS: readonly BillingJob[] = [
         cap: SUBSCRIPTION_CANCEL_CAP,
         capUnit: '次外部取消',
         order:
-          '到期取消按 current_period_end 升序，再按 ID，上次超时或没执行成的排后并轮流；其余按 ID 从上次停下的位置往后同步',
+          '到期取消按 current_period_end 升序，再按 ID，没确认取消的随后只读核查，上次超时或没执行成的排最后并轮流；其余按 ID 从上次停下的位置往后同步',
         timeGuard: `整段 ${SUBSCRIPTION_RECONCILIATION_BUDGET_MS / 60_000} 分钟、单次远端调用 ${SUBSCRIPTION_CALL_TIMEOUT_MS / 1000} 秒，没处理完的下一轮接着做；数据库时钟为基准、应用时钟偏差 ≤5 分钟；current_period_end 早于下限的订阅不取消并告警；失败告警每轮 ≤${RECONCILIATION_ALERT_CAP} 条明细 + 1 条汇总，按 UTC 日去重`,
       },
       run: (c) =>

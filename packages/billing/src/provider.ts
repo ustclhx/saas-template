@@ -272,6 +272,7 @@ export type NormalizedEvent = EventBase &
         providerSubscriptionId: string
         status: 'canceled' | 'expired'
         canceledAt: Date
+        currentPeriodStart: Date | null
         currentPeriodEnd: Date | null
       }
     | {

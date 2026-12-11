@@ -13,6 +13,7 @@ import { type AnyColumn, and, asc, eq, gt, gte, inArray, isNull, lte, or, sql } 
 import { type CronOptions, type CronResult, recordFailure } from './cron-failure.ts'
 import { type CronScope, workspaceScope } from './cron-scope.ts'
 import { applyBillingEvent, type BillingProviders, prepareBillingEvents } from './events.ts'
+import { paidNewPeriod } from './new-period.ts'
 import type { NormalizedEvent, ProviderCallOptions, SubscriptionSnapshot } from './provider.ts'
 import {
   isRequestNotExecuted,
@@ -67,7 +68,7 @@ export interface SubscriptionReconciliationOptions extends CronOptions, CronScop
 interface State {
   /** 第二段上次处理到的订阅编号；空表示从头开始 */
   afterId: string | null
-  /** 到期取消里上次超时或明确没执行的，排在其他待取消之后；次序就是最近一次失败的先后 */
+  /** 到期取消和待核查里上次读取超时或明确没执行的，排在没失败过的之后；次序就是最近一次失败的先后 */
   deferred: string[]
   /** 已报过的测试账号查不到的数量 */
   testMissing: number
@@ -324,13 +325,10 @@ export async function runSubscriptionReconciliation(
       missing.delete(row.id)
     }
     let stillOpen = false
-    // 平台已收款并开始新账期，本地还没收到通知：只同步。不能只看结束时间在将来：暂停中的订阅，
-    // 下次扣款日可能自己往后走而没有收款，只看它会让到期取消永远发不出去
-    const knownStart = current.currentPeriodStart ?? current.currentPeriodEnd
+    // 平台已收到新一期付款，本地还没收到通知：只同步
     const renewed =
-      knownStart !== null &&
-      snapshot.currentPeriodStart !== null &&
-      snapshot.currentPeriodStart > knownStart &&
+      current.currentPeriodEnd !== null &&
+      paidNewPeriod(current.currentPeriodEnd, snapshot) &&
       snapshot.currentPeriodEnd !== null &&
       snapshot.currentPeriodEnd > dbNow
     // PayPal 终止后本地仍保留 cancelAtPeriodEnd=true；先读远端状态，已终止时不再取消
@@ -429,13 +427,14 @@ export async function runSubscriptionReconciliation(
     savedAt = monotonic()
   }
 
-  // 第一段：到期取消相关。没失败过的最早到期在前；再只读核查已认领待确认的；上次超时或没执行成的最后，
-  // 按最近一次失败的先后轮流，刚又失败的排到队尾，其余的迟早轮得到
-  const unclaimed = verdict.ok ? rows.filter((row) => due(row) && !claimed(row)) : []
+  // 第一段：到期取消相关。没失败过的待取消最早到期在前；再是没失败过的待核查（只读）；上次超时或没执行成的
+  // 最后，两类一起按最近一次失败的先后轮流，刚又失败的排到队尾，其余的迟早轮得到
+  const candidates = verdict.ok
+    ? [...rows.filter((row) => due(row) && !claimed(row)), ...rows.filter(claimed)]
+    : []
   const first = [
-    ...unclaimed.filter((row) => !state.deferred.includes(row.id)),
-    ...(verdict.ok ? rows.filter(claimed) : []),
-    ...state.deferred.flatMap((id) => unclaimed.find((row) => row.id === id) ?? []),
+    ...candidates.filter((row) => !state.deferred.includes(row.id)),
+    ...state.deferred.flatMap((id) => candidates.find((row) => row.id === id) ?? []),
   ]
   // 第二段：其余的按编号从上次停下的位置往后，到末尾再从头绕回
   const inFirst = new Set(first.map((row) => row.id))
@@ -464,8 +463,8 @@ export async function runSubscriptionReconciliation(
     }
     return true
   }
-  // 不再需要取消的从名单里去掉；时钟偏差时没有第一段，名单原样留着
-  const pending = new Set(unclaimed.map((row) => row.id))
+  // 不再需要取消或核查的从名单里去掉；时钟偏差时没有第一段，名单原样留着
+  const pending = new Set(candidates.map((row) => row.id))
   if (verdict.ok) state.deferred = state.deferred.filter((id) => pending.has(id))
   const trackDeferred = (row: Row, retryLater: boolean) => {
     // 名额用完没轮到的不算失败，留在原来的位置

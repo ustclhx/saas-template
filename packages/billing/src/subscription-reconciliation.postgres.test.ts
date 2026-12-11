@@ -152,6 +152,7 @@ async function subscribe(
     provider?: 'paypal' | 'stripe'
     testAccount?: boolean
     role?: string
+    start?: Date | null
     end?: Date
     cancelAtPeriodEnd?: boolean
     claimedAt?: Date
@@ -184,7 +185,7 @@ async function subscribe(
     providerSubscriptionId: subId,
     status: input.status ?? 'active',
     cancelAtPeriodEnd: input.cancelAtPeriodEnd ?? false,
-    currentPeriodStart: new Date(Date.now() - 60 * DAY),
+    currentPeriodStart: input.start === undefined ? new Date(Date.now() - 60 * DAY) : input.start,
     currentPeriodEnd: input.end ?? new Date(Date.now() + 20 * DAY),
     reconcileCancelRequestedAt: input.claimedAt ?? null,
     lastEventAt: new Date(Date.now() - 60 * DAY),
@@ -380,12 +381,11 @@ describe('due cancellations are never sent twice', () => {
     // 平台快照带来改动后的结束时间，付款时间没变
     const start = (await stored(sub)).currentPeriodStart as Date
     remote.set(sub, { status: 'paused', period: { start, end: new Date(Date.now() + end) } })
-    // 同步只会改晚；改早的来源（人工修数据等）直接写库
-    if (end < -DAY)
-      await db
-        .update(subscription)
-        .set({ currentPeriodEnd: new Date(Date.now() + end) })
-        .where(eq(subscription.id, sub))
+    // 没有新付款时同步不改结束时间；其他来源（人工修数据等）直接写库
+    await db
+      .update(subscription)
+      .set({ currentPeriodEnd: new Date(Date.now() + end) })
+      .where(eq(subscription.id, sub))
     for (let day = 0; day < 2; day++) {
       notices.length = 0
       expect((await run()).failures).toHaveLength(1)
@@ -417,7 +417,7 @@ describe('due cancellations are never sent twice', () => {
 })
 
 describe('a period the provider has already renewed', () => {
-  const start = new Date(Date.now() - HOUR)
+  const start = new Date(Date.now() - HOUR / 2)
   const future = new Date(Date.now() + 30 * DAY)
 
   it('only syncs when the provider charged again and started a new period', async () => {
@@ -440,6 +440,86 @@ describe('a period the provider has already renewed', () => {
     entry.period = { start: currentPeriodStart as Date, end: future }
     expect(await run()).toMatchObject({ processed: 1, failures: [] })
     expect(calls().cancels).toEqual([sub])
+  })
+
+  it.each([
+    ['exactly at', 0],
+    ['after', HOUR / 2],
+  ])(
+    'only syncs when the local start is unknown and the payment came %s the local end',
+    async (_, delay) => {
+      const end = new Date(Date.now() - HOUR)
+      const paidAt = new Date(end.getTime() + delay)
+      const sub = await dueSubscription(HOUR, {
+        start: null,
+        end,
+        remote: { status: 'active', period: { start: paidAt, end: future } },
+      })
+      expect(await run()).toMatchObject({ processed: 1, failures: [] })
+      expect(calls()).toEqual({ reads: [sub], cancels: [] })
+      expect(await stored(sub)).toMatchObject({
+        currentPeriodStart: paidAt,
+        currentPeriodEnd: future,
+      })
+    },
+  )
+
+  it('still cancels when the local start is unknown and the last payment is the old one', async () => {
+    const sub = await dueSubscription(HOUR, { start: null })
+    const paidAt = new Date(Date.now() - 30 * DAY)
+    ;(remote.get(sub) as Remote).period = { start: paidAt, end: future }
+    await run()
+    expect(calls().cancels).toEqual([sub])
+  })
+
+  it('does not take the last payment for a new one when the local start is the subscription start', async () => {
+    // 付款通知写入的账期开始是订阅开始或上一期结束，比平台的付款时间早几分钟到几小时
+    const contractStart = new Date(Date.now() - 30 * DAY)
+    const sub = await dueSubscription(HOUR, { start: contractStart })
+    ;(remote.get(sub) as Remote).period = {
+      start: new Date(contractStart.getTime() + 3 * 60_000),
+      end: future,
+    }
+    await run()
+    expect(calls().cancels).toEqual([sub])
+  })
+
+  it('keeps the paid period end while an unpaid next billing date keeps moving, then cancels on time', async () => {
+    const end = new Date(Date.now() + HOUR)
+    const sub = await dueSubscription(0, { end })
+    const { currentPeriodStart } = await stored(sub)
+    for (const days of [30, 60]) {
+      ;(remote.get(sub) as Remote).period = {
+        start: currentPeriodStart as Date,
+        end: new Date(Date.now() + days * DAY),
+      }
+      await run()
+      expect(calls().cancels).toEqual([])
+      expect(await stored(sub)).toMatchObject({
+        currentPeriodStart,
+        currentPeriodEnd: end,
+        status: 'canceled',
+        raw: { status: 'SUSPENDED' },
+      })
+    }
+    await db
+      .update(subscription)
+      .set({ currentPeriodEnd: new Date(Date.now() - 1000) })
+      .where(eq(subscription.id, sub))
+    await run()
+    expect(calls().cancels).toEqual([sub])
+  })
+
+  it('cancels the next day when the limit was used up and the unpaid next billing date moved', async () => {
+    const first = await dueSubscription(2 * HOUR)
+    const second = await dueSubscription(HOUR)
+    const { currentPeriodStart, currentPeriodEnd } = await stored(second)
+    ;(remote.get(second) as Remote).period = { start: currentPeriodStart as Date, end: future }
+    await run({ cap: 1 })
+    expect(calls().cancels).toEqual([first])
+    expect(await stored(second)).toMatchObject({ currentPeriodStart, currentPeriodEnd })
+    await run({ cap: 1 })
+    expect(calls().cancels).toEqual([second])
   })
 
   it.each(['currentPeriodStart', 'currentPeriodEnd'] as const)(
@@ -542,6 +622,29 @@ describe('order and time budget', () => {
     await run()
     expect(calls().reads).toEqual([fresh, fresh, open, failing])
   })
+
+  it('reaches a recovered cancellation even when many unconfirmed ones keep timing out', async () => {
+    const recovered = await dueSubscription(HOUR, { remote: { read: hang } })
+    await run()
+    calls()
+    for (let i = 0; i < 24; i++)
+      await dueSubscription((50 - i) * HOUR, {
+        claimedAt: new Date(Date.now() - 2 * HOUR),
+        remote: { read: hang },
+      })
+    remote.set(recovered, { status: 'paused' })
+    // 每条占 20 秒、整段 8 分钟：24 条就用完一轮
+    const round = async () => {
+      await run({
+        timing: { callTimeoutMs: 60, budgetMs: 480_000, monotonic: ticking(20_000) },
+      })
+      return calls()
+    }
+    expect((await round()).reads).toHaveLength(24)
+    const second = await round()
+    expect(second.cancels).toEqual([recovered])
+    expect(second.reads.slice(0, 2)).toEqual([recovered, recovered])
+  }, 20_000)
 
   it('counts the round as unfinished when there was no time to verify the last cancellation', async () => {
     const sub = await dueSubscription(HOUR, {
