@@ -11,14 +11,21 @@ const read = (type: string, object: unknown, previous_attributes?: unknown) =>
     'this-site',
   )
 /** 标记只在订阅快照上，发票行、展开的付款另带元数据 */
-const invoice = (lineMetadata: unknown, paymentMetadata: unknown = {}) => ({
+const invoice = (
+  lineMetadata: unknown,
+  paymentMetadata: unknown = {},
+  snapshot: unknown = foreign,
+  hasMore = false,
+) => ({
   id: 'in_1',
+  object: 'invoice',
   customer: { id: 'cus_1', metadata: {} },
   metadata: {},
   payments: {
     data: [{ payment: { payment_intent: { id: 'pi_1', metadata: paymentMetadata } } }],
   },
   lines: {
+    has_more: hasMore,
     data: [
       {
         metadata: lineMetadata,
@@ -26,12 +33,12 @@ const invoice = (lineMetadata: unknown, paymentMetadata: unknown = {}) => ({
       },
     ],
   },
-  parent: { subscription_details: { subscription: 'sub_1', metadata: foreign } },
+  parent: { subscription_details: { subscription: 'sub_1', metadata: snapshot } },
 })
 
 it('collects identifiers and workspaces from anywhere in the body', () => {
   const result = read('invoice.paid', invoice({ app: 'third-site', workspaceId: ws(2) }))
-  expect(result?.app).toBe('third-site')
+  expect(result?.app).toBe('other-site')
   expect(result?.references.ids).toEqual(
     expect.arrayContaining(['in_1', 'cus_1', 'pi_1', 'sub_1', 'sub_line']),
   )
@@ -43,6 +50,10 @@ it.each([
   ['an invalid marker on an invoice line', invoice({ app: '' })],
   ['this site on an expanded payment', invoice({}, { app: 'this-site' })],
   ['an invalid workspace on an invoice line', invoice({ workspaceId: 'unknown' })],
+  ['markers only outside the subscription snapshot', invoice(foreign, foreign, {})],
+  ['a marker and a workspace in different places', invoice(foreign, {}, { app: 'other-site' })],
+  ['a workspace only in the subscription snapshot', invoice(foreign, {}, { workspaceId: ws(1) })],
+  ['lines on another page', invoice(foreign, {}, foreign, true)],
 ])('leaves an invoice with %s to the original flow', (_name, object) => {
   expect(read('invoice.paid', object)).toBeNull()
 })

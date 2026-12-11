@@ -57,8 +57,19 @@ function readBody(
 }
 
 /**
- * 同一 Stripe 账户下的几个站都会收到全账户的通知。各类通知用同一条规则：正文里所有 `app` 标记都合法
- * 且都不是本站，并且带着空间编号时，返回对方标记和正文里的编号，由调用方再查本站记录。
+ * 归属只认主对象自己的元数据：会话、订阅、扣款的 metadata，发票则是主订阅的快照。
+ * 附加项、展开的对象等其他位置的标记可能属于另一笔业务，不能用来认定。
+ */
+function ownerMetadata(event: Stripe.Event): unknown {
+  const object = event.data.object as Stripe.Checkout.Session | Stripe.Invoice
+  return object.object === 'invoice'
+    ? object.parent?.subscription_details?.metadata
+    : object.metadata
+}
+
+/**
+ * 同一 Stripe 账户下的几个站都会收到全账户的通知。主对象自带合法的外站 `app` 和空间编号，
+ * 且正文其他位置没有本站或不合法的标记时，返回对方标记和正文里的编号，由调用方再查本站记录。
  * 必须有空间编号：只凭标记认不出「本站的退款先于付款入库」「标记是后来补的」这类通知，忽略就不会再重投。
  * 其余情况一律返回 null，照原流程处理。只读正文，不调用 Stripe。
  */
@@ -67,18 +78,23 @@ export function readForeignStripeEvent(
   appId: string | null | undefined,
 ): { app: string; references: StripeReferences } | null {
   if (!appId || !IGNORABLE_EVENTS.has(event.type)) return null
+  const isForeign = (app: unknown): app is string =>
+    typeof app === 'string' && BILLING_APP_ID_PATTERN.test(app) && app !== appId
+  const owner = (ownerMetadata(event) ?? {}) as Record<string, unknown>
+  if (!isForeign(owner.app) || !isWorkspaceId(owner.workspaceId)) return null
+  // 发票行没有给全，看不到的行可能是本站的
+  if ((event.data.object as Partial<Stripe.Invoice>).lines?.has_more) return null
+
   const found = { ids: new Set<string>(), metadata: [] as Record<string, unknown>[] }
   readBody(event.data, found)
   const values = (key: string) =>
     found.metadata.filter((metadata) => Object.hasOwn(metadata, key)).map((m) => m[key])
-  const isForeign = (app: unknown): app is string =>
-    typeof app === 'string' && BILLING_APP_ID_PATTERN.test(app) && app !== appId
-  const apps = values('app')
   const workspaces = values('workspaceId')
-  const [app] = apps
-  if (!isForeign(app) || !apps.every(isForeign)) return null
-  if (!workspaces.length || !workspaces.every(isWorkspaceId)) return null
-  return { app, references: { ids: [...found.ids], workspaces: [...new Set(workspaces)] } }
+  if (!values('app').every(isForeign) || !workspaces.every(isWorkspaceId)) return null
+  return {
+    app: owner.app,
+    references: { ids: [...found.ids], workspaces: [...new Set(workspaces)] },
+  }
 }
 
 /** 空间行永久保留（删除只写 deleted_at），所以含已删除的空间，存在即算本站。 */

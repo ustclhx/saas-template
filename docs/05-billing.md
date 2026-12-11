@@ -209,31 +209,32 @@ Creem / Paddle / Polar 各实现一个 Provider，`capabilities.merchantOfRecord
 几个项目共用一个 Stripe 账户时，每个项目都会收到全账户的通知。各类通知用同一条规则，以下条件全部成立才忽略，拿不准就照原流程处理。判断只在 `packages/billing/src/stripe/foreign.ts`：
 
 1. 已通过验签、接口版本和支付模式核对。
-2. 正文里所有能取到的 `app` 标记都合法（`billing.appId` 的格式），且都不是本项目的 `billing.appId`。对象自身、发票附带的订阅快照、发票行、已展开的对象和变更前的值都算。
-3. 正文里至少有一个空间编号（元数据的 `workspaceId`），每个都合法，且在本项目库里都不存在。空间删除只写删除时间、行永久保留，所以已删除和内容已清理的空间仍能认出来。
-4. 正文里出现的任何 Stripe 编号，在本项目的订阅、付款、购买、客户、退款、退款申请和补偿任务里都没有记录。
+2. 主对象自己的元数据（位置见下表）同时带着合法的外站 `app` 标记（符合 `billing.appId` 的格式，且不是本项目的）和合法的空间编号 `workspaceId`。
+3. 正文其他位置只能否决，不能用来认定：发票行、附加项、已展开的对象和变更前的值里，只要有本项目的或不合法的 `app`、不合法的空间编号，就照原流程。
+4. 发票行已经给全。`lines.has_more` 为真时照原流程，因为看不到的行可能是本项目的。
+5. 正文里出现的空间编号在本项目库里都不存在，其他 Stripe 编号在本项目的订阅、付款、购买、客户、退款、退款申请和补偿任务里都没有记录。空间删除只写删除时间、行永久保留，所以已删除和内容已清理的空间仍能认出来。
 
 没有空间编号就不忽略：本项目的退款可能先于付款入库，标记也可能是后来补的，只凭标记认不出来，而应答成功后 Stripe 不会再投。
 
 忽略时返回 200，不写任何表，不发队列消息和告警，只记一条 `billing.webhook_foreign` 普通日志（事件类型、事件编号、对方标记）。判断只读正文和本库，不请求 Stripe。查库失败返回 500，由 Stripe 重投。
 
-| 可能忽略的通知 | 标记和空间编号通常在哪 |
+| 可能忽略的通知 | 认定归属的位置 |
 |---|---|
 | `checkout.session.completed`、`checkout.session.async_payment_succeeded` | 会话 `metadata` |
 | `customer.subscription.created`、`updated`、`deleted` | 订阅 `metadata` |
-| `invoice.paid`、`invoice.payment_failed` | `parent.subscription_details.metadata`（开票时的快照）和发票行 `metadata`（订阅当前的值） |
-| `charge.refunded` | 扣款 `metadata`（一次性付款创建扣款时从付款复制） |
+| `invoice.paid`、`invoice.payment_failed` | `parent.subscription_details.metadata`（开票时主订阅的快照） |
+| `charge.refunded` | 扣款 `metadata`（创建扣款时从付款复制） |
 
-别的项目的这些通知**仍会照原流程报错并由 Stripe 重投**，多数还会登记失败并告警：
+别的项目的这些通知**继续走原流程**：关联不上的返回错误并由 Stripe 重投，多数还会登记失败并告警；零金额发票、没有关联订阅的发票等登记为 `ignored` 并返回 200。
 
-- 所有争议（`charge.dispute.created`）。Stripe 不把付款的标记复制到争议上；本项目处理过的争议编号只存在审计的 `meta.providerDisputeId`，审计表没有能用上的索引，查询要扫全表，所以不判断。
+- 所有争议（`charge.dispute.created`）。Stripe 不把付款的标记复制到争议上。争议编号会留在已登记的通知正文里，但别的项目的争议也可能登记过，不能证明归属；能证明归属的是处理成功后写入审计的 `meta.providerDisputeId`，而审计表没有能用上的索引，查询要扫全表，所以不判断。
 - 订阅付款（首付和续费）的退款：扣款由发票产生，不带标记和空间编号。
 - 没有标记或没有空间编号的结账、订阅、订阅发票和一次性付款退款：对方在 0.15.0 之前创建的，或不是由模板创建的。
-- 正文里混有空的或不合格式的标记、空间编号。
+- 正文里混有空的或不合格式的标记、空间编号，或发票行没有给全。
 - 对方没设 `billing.appId`，或与本项目相同。
 - 对方与本项目共用同一个 Stripe 客户。
 
-没有关联订阅的发票通知不满足以上条件时照旧登记为 `ignored` 并返回 200，不报错。后台重放只处理已经登记的记录，不用这套判断；每日对账只从本项目的订阅出发，不会遇到别的项目的对象。
+后台重放只处理已经登记的记录，不用这套判断；每日对账只从本项目的订阅出发，不会遇到别的项目的对象。
 
 2026-12-11 核对。[Stripe 元数据复制规则](https://docs.stripe.com/metadata) · [争议对象](https://docs.stripe.com/api/disputes/object) · [通知顺序与重投](https://docs.stripe.com/webhooks)
 

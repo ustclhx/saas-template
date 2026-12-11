@@ -222,7 +222,12 @@ const deliveries: [string, (s: Site, marker: Marker) => Delivery][] = [
 ]
 
 /** 只答复本站这笔付款的读取；其他请求按 Stripe 的 404 返回 */
-function stripeApi(s: Site, marker: Marker, remoteMarker?: Marker) {
+function stripeApi(
+  s: Site,
+  invoice: unknown,
+  marker: Marker,
+  { remoteMarker, remoteLines }: { remoteMarker?: Marker; remoteLines?: unknown[] },
+) {
   return vi.fn<typeof fetch>(async (input) => {
     const url = new URL(String(input))
     const list = (data: unknown[]) => ({
@@ -261,7 +266,8 @@ function stripeApi(s: Site, marker: Marker, remoteMarker?: Marker) {
         },
       },
       '/v1/invoice_payments': list(renewal ? [invoicePayment] : []),
-      [`/v1/invoices/${s.invoice}`]: objects.invoice(s, marker),
+      [`/v1/invoices/${s.invoice}`]: invoice,
+      ...(remoteLines && { [`/v1/invoices/${s.invoice}/lines`]: list(remoteLines) }),
       '/v1/checkout/sessions': list([objects.session(s, marker)]),
       '/v1/refunds': list(objects.refundedCharge(s, {}).refunds.data),
       ...(remoteMarker && {
@@ -309,6 +315,8 @@ async function deliver(
     eventId?: string
     /** Stripe 上订阅当前的元数据；不给时订阅读不到 */
     remoteMarker?: Marker
+    /** 通知只带第一页发票行时，Stripe 上的全部行 */
+    remoteLines?: unknown[]
     request?: (request: Request) => Request
   } = {},
 ) {
@@ -320,7 +328,8 @@ async function deliver(
     object.object === 'invoice'
       ? (object as ReturnType<typeof objects.invoice>).parent.subscription_details.metadata
       : metadata
-  const api = stripeApi(s, marker, options.remoteMarker)
+  const invoice = object.object === 'invoice' ? object : objects.invoice(s, marker)
+  const api = stripeApi(s, invoice, marker, options)
   const runtime = createPaymentRuntime(
     {
       PAYMENT_MODE: 'test',
@@ -678,6 +687,44 @@ describe('旧标记已经不准，但正文或账上还有本站线索（PR #718
     const invoice = objects.invoice(s, { app: old })
     Object.assign(invoice.lines.data[0] ?? {}, { metadata: local(s, OWN) })
     const result = await deliver(s, ['invoice.paid', invoice], { remoteMarker: local(s, OWN) })
+    expect(result).toMatchObject({ status: 200, row: { status: 'processed' } })
+    const state = await books(s)
+    expect(state.payments).toMatchObject([{ kind: 'renewal', status: 'succeeded' }])
+    expect(state.credits).toMatchObject([{ amount: 10 }])
+  })
+  /** 别的站加进来的一次性附加项，不属于发票的主订阅 */
+  const addOn = (s: Site) => ({
+    ...objects.invoice(s, {}).lines.data[0],
+    id: `il_${newId()}`,
+    amount: 0,
+    parent: {
+      type: 'invoice_item_details',
+      invoice_item_details: { invoice_item: 'ii_test', subscription: null, proration: false },
+    },
+    metadata: foreign(),
+  })
+  // 订阅和客户都还没入库，只有 Stripe 上的订阅能说明是本站的
+  it.each([
+    ['只有附加项标着别的站', {}, false],
+    ['没有快照标记，本站的行在下一页', {}, true],
+    ['快照是旧标记，本站的行在下一页', foreign(), true],
+  ])('发票%s：首笔续费照常入账发积分', async (_name, snapshot, paged) => {
+    const s = site()
+    await seedBuyer(s)
+    const invoice = objects.invoice(s, snapshot)
+    const ownLine = { ...invoice.lines.data[0], metadata: paged ? local(s, OWN) : {} }
+    const lines = [addOn(s), ownLine]
+    const delivery: Delivery = [
+      'invoice.paid',
+      {
+        ...invoice,
+        lines: { ...invoice.lines, has_more: paged, data: paged ? lines.slice(0, 1) : lines },
+      },
+    ]
+    const result = await deliver(s, delivery, {
+      remoteMarker: local(s, OWN),
+      remoteLines: lines,
+    })
     expect(result).toMatchObject({ status: 200, row: { status: 'processed' } })
     const state = await books(s)
     expect(state.payments).toMatchObject([{ kind: 'renewal', status: 'succeeded' }])
