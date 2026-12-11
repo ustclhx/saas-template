@@ -529,7 +529,8 @@ test('image-to-video needs a reference image and blocks submission without enoug
     await expect(page.getByTestId('studio-result-state')).toHaveText('In review')
     await page.goto(`/app/${workspace.slug}/studio/works?kind=video`)
     const card = page.getByRole('article', { name: prompt })
-    await expect(card.getByText('0:05')).toBeVisible()
+    // exact: true 避免在 10:05 等时刻撞上同卡片创建时间文字（如「12/11, 10:05 AM」）
+    await expect(card.getByText('0:05', { exact: true })).toBeVisible()
     await expect(card.getByTestId('studio-work-state')).toHaveText('In review')
   } finally {
     await provider.stop()
