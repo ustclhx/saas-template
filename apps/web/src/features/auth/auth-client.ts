@@ -104,11 +104,6 @@ export function signInCallbackURL() {
   return signInDestination(window.location.search)
 }
 
-/** 整页跳转：让服务端以新的会话 Cookie 渲染应用区 */
-export function goToApp() {
-  window.location.assign(signInCallbackURL())
-}
-
 /**
  * 退出登录：调用 Better Auth，成功后清除客户端登录信号与首页语言标记（multilingual-seo 4.4，home-locale.ts）。
  * 所有退出入口都应经过这里，公开页才不会在退出后继续按旧登录状态跳转。

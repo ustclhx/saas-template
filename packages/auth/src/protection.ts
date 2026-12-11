@@ -17,6 +17,16 @@ import type { TurnstileAction } from './turnstile-actions.ts'
  * Rate Limiting 绑定按 Cloudflare 数据中心分别计数、最终一致，只用于防刷和削峰，不是精确配额。
  */
 
+/**
+ * 登录第二步（`auth.twoFactor`）：密码通过后还没有会话，凭 Better Auth 签发的第二步 Cookie 提交验证器或备用码。
+ * 只有这两个接口可以不带会话调用；`/two-factor/*` 的其余接口都要求已登录。
+ * 已登录用户在「个人资料与安全」开启两步验证时也会调用 verify-totp。
+ */
+export const TWO_FACTOR_SIGN_IN_PATHS = [
+  '/two-factor/verify-totp',
+  '/two-factor/verify-backup-code',
+] as const
+
 /** 受保护的接口路径（Better Auth 端点路径，不含 basePath） */
 export const PROTECTED_AUTH_PATHS = [
   // 注册
@@ -25,6 +35,8 @@ export const PROTECTED_AUTH_PATHS = [
   '/sign-in/email',
   '/sign-in/email-otp',
   '/sign-in/magic-link',
+  // 登录第二步；带有效签名会话 Cookie 的请求（已登录用户开启两步验证）不要求 Turnstile
+  ...TWO_FACTOR_SIGN_IN_PATHS,
   // 发送验证码
   '/email-otp/send-verification-otp',
   // 找回密码
@@ -45,6 +57,8 @@ export const AUTH_TURNSTILE_ACTIONS = {
   '/sign-in/email': 'sign-in',
   '/sign-in/email-otp': 'sign-in-otp',
   '/sign-in/magic-link': 'magic-link',
+  '/two-factor/verify-totp': 'two-factor',
+  '/two-factor/verify-backup-code': 'two-factor',
   '/email-otp/send-verification-otp': 'send-otp',
   '/request-password-reset': 'reset-password',
   '/forget-password/email-otp': 'reset-password',
@@ -61,7 +75,10 @@ export const RATE_LIMIT_ONLY_AUTH_PATHS = [
 ] as const
 
 /** 已登录用户调用时免 Turnstile 的接口 */
-const TURNSTILE_OPTIONAL_WITH_SESSION = new Set<string>(['/send-verification-email'])
+const TURNSTILE_OPTIONAL_WITH_SESSION = new Set<string>([
+  '/send-verification-email',
+  ...TWO_FACTOR_SIGN_IN_PATHS,
+])
 
 export const TURNSTILE_TOKEN_HEADER = 'x-turnstile-token'
 export const TURNSTILE_SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'

@@ -59,6 +59,28 @@ export const AUTH_ERROR_MESSAGES = {
   get TOO_MANY_ATTEMPTS() {
     return m.auth_error_too_many_attempts()
   },
+  // 登录第二步（Better Auth twoFactor 插件）
+  get INVALID_CODE() {
+    return m.auth_error_two_factor_invalid_code()
+  },
+  get INVALID_BACKUP_CODE() {
+    return m.auth_error_two_factor_invalid_backup_code()
+  },
+  get INVALID_TWO_FACTOR_COOKIE() {
+    return m.auth_error_two_factor_expired()
+  },
+  get TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE() {
+    return m.auth_error_two_factor_too_many_attempts()
+  },
+  get TOTP_NOT_ENABLED() {
+    return m.auth_error_two_factor_expired()
+  },
+  get BACKUP_CODES_NOT_ENABLED() {
+    return m.auth_error_two_factor_expired()
+  },
+  get ACCOUNT_TEMPORARILY_LOCKED() {
+    return m.auth_error_two_factor_locked()
+  },
   get INVALID_TOKEN() {
     return m.auth_error_invalid_token()
   },
@@ -101,13 +123,31 @@ export interface AuthErrorLike {
   readonly status?: number | undefined
 }
 
-/** 按错误码选文案：429 一律视为限流；未知错误码给通用提示，不直接显示服务端原文 */
+/** 按错误码选文案：429 除两步验证的账号锁定外一律视为限流；未知错误码给通用提示，不直接显示服务端原文 */
 export function authErrorMessage(error: AuthErrorLike | string | null | undefined): string {
   if (error === null || error === undefined) return AUTH_ERROR_MESSAGES.UNKNOWN
   const { code, status } = typeof error === 'string' ? { code: error, status: undefined } : error
-  if (status === 429) return AUTH_ERROR_MESSAGES.RATE_LIMITED
+  if (status === 429 && code !== 'ACCOUNT_TEMPORARILY_LOCKED')
+    return AUTH_ERROR_MESSAGES.RATE_LIMITED
   const key = code?.toUpperCase()
   if (key && key in AUTH_ERROR_MESSAGES) return AUTH_ERROR_MESSAGES[key as AuthErrorCode]
   if (status === 404) return AUTH_ERROR_MESSAGES.NOT_FOUND
   return AUTH_ERROR_MESSAGES.UNKNOWN
+}
+
+const SECOND_STEP_OVER = [
+  'INVALID_TWO_FACTOR_COOKIE',
+  'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE',
+  'TOTP_NOT_ENABLED',
+  'BACKUP_CODES_NOT_ENABLED',
+]
+
+/**
+ * 第二步已经作废、要回到密码步骤时显示的提示；还能继续时返回 `null`。作废的情形：等待过久、同一次登录
+ * 输错太多次、期间在别的设备上关闭了两步验证，或浏览器里留着已被撤销的会话（SESSION_REQUIRED）。
+ */
+export function secondStepOver(error: AuthErrorLike): string | null {
+  // 其他认证页也会遇到 SESSION_REQUIRED，那里不该提示「重新输入密码」，所以不放进 AUTH_ERROR_MESSAGES
+  if (error.code === 'SESSION_REQUIRED') return AUTH_ERROR_MESSAGES.INVALID_TWO_FACTOR_COOKIE
+  return SECOND_STEP_OVER.includes(error.code ?? '') ? authErrorMessage(error) : null
 }

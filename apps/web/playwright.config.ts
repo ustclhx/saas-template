@@ -27,6 +27,8 @@ export default defineConfig({
     ...(!stagingURL ? ['**/staging/**', '**/ai-chat-disconnect.spec.ts'] : []),
     // 需要 e2e/subject-chat/vite.ts 的 dev 服务器，由 playwright.subject-chat.config.ts 运行
     '**/subject-chat.spec.ts',
+    // 需要打开 auth.twoFactor 的 dev 服务器，由 playwright.two-factor.config.ts 运行
+    '**/two-factor.spec.ts',
     // 测试模型由 playwright.agents.config.ts 的独立 Vite 配置注入。
     '**/agents.spec.ts',
     '**/agents-lifecycle.spec.ts',

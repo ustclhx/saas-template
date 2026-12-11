@@ -32,6 +32,7 @@ import { authProtection } from './protection.ts'
 import { sessionStorageOptions } from './session.ts'
 import { signOutGuard } from './sign-out-guard.ts'
 import { type ResolveMaxSeats, teamWorkspaces } from './team-workspaces.ts'
+import { dropTrustDeviceCookie, twoFactorGuard } from './two-factor-guard.ts'
 import { verificationReservation } from './verification-reservation.ts'
 import { workspaceLifecyclePlugin } from './workspace-lifecycle.ts'
 
@@ -224,6 +225,8 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
         turnstileSecret: config.auth.turnstile ? (vars.TURNSTILE_SECRET_KEY ?? null) : null,
         turnstileTimeoutMs: deps.turnstileTimeoutMs,
       }),
+      // 两步验证不接受「信任此设备」等参数（two-factor-guard.ts）
+      twoFactorGuard(),
       // 敏感接口按数据库实时校验会话与封禁（fresh-session.ts）
       freshSessionGuard(db),
       // 退出登录一定删掉数据库会话，删不掉返回失败（sign-out-guard.ts）
@@ -324,6 +327,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       const headers = new Headers(request.headers)
       headers.delete(CLIENT_IP_HEADER)
       if (deps.clientIp) headers.set(CLIENT_IP_HEADER, deps.clientIp)
+      dropTrustDeviceCookie(headers)
       return auth.handler(new Request(request, { headers }))
     },
   }

@@ -44,7 +44,7 @@
   "admin_mcp_scopes": "Scopes",
   "admin_mcp_scope_read_title": "Read (required)",
   "admin_mcp_scope_read_description": "Settings, models, users, orders, credit ledger, audit and metrics, with the same fields as the admin pages",
-  "admin_mcp_scope_write_description": "Change runtime settings and AI models (with dry-run preview). Cannot refund, adjust credits or delete users",
+  "admin_mcp_scope_write_description": "Can directly change settings and AI models, mark test accounts, and moderate works. Credit adjustments, refund reviews, and changes to secret settings or model pricing require your confirmation in the admin console. Cannot ban or delete users",
   "admin_mcp_term": "Expires in",
   "admin_mcp_term_days": "{days} days",
   "admin_mcp_term_hint": "Expires on {date}. Up to {max} days; create a new token after it expires.",

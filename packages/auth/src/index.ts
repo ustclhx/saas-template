@@ -68,6 +68,7 @@ export {
   TURNSTILE_TOKEN_HEADER,
   type TurnstileResult,
   type TurnstileSource,
+  TWO_FACTOR_SIGN_IN_PATHS,
   turnstileFailed,
 } from './protection.ts'
 export { SESSION_COOKIE_CACHE_MAX_AGE } from './session.ts'

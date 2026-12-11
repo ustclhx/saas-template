@@ -1,4 +1,4 @@
-import { requireFreshSession } from '@saas/auth'
+import { requireFreshSession, SESSION_REQUIRED, TWO_FACTOR_SIGN_IN_PATHS } from '@saas/auth'
 import { AppError } from '@saas/shared'
 import { isNotFound } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -49,8 +49,18 @@ export async function handleAuthRequest(request: Request, runtime: WebRuntime) {
       if (request.method !== 'GET' || !['/admin/list-users', '/admin/get-user'].includes(path))
         return Response.json({ code: 'NOT_FOUND', message: 'Not Found' }, { status: 404 })
     } else if (isSensitiveAuthPath(path)) {
-      const fresh = await requireFreshSession({ db, auth, headers: request.headers })
-      assertRealSession(fresh.session)
+      try {
+        const fresh = await requireFreshSession({ db, auth, headers: request.headers })
+        assertRealSession(fresh.session)
+      } catch (error) {
+        // 登录第二步时还没有会话：交给 Better Auth 核对第二步 Cookie。带着已失效会话的请求仍由
+        // @saas/auth 的 freshSessionGuard 拒绝；封禁与模拟登录的拒绝照常抛出
+        const signingIn =
+          TWO_FACTOR_SIGN_IN_PATHS.some((item) => item === path) &&
+          error instanceof AppError &&
+          error.code === SESSION_REQUIRED
+        if (!signingIn) throw error
+      }
     }
     return await auth.handler(request)
   } catch (error) {
