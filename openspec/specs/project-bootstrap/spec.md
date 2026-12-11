@@ -157,3 +157,10 @@ create-project SHALL 接受 `--target cloudflare|selfhost`，省略时默认 Clo
 #### Scenario: selfhost 选择仅 Cloudflare 插件
 - **WHEN** 以 `--target selfhost --plugins agents` 运行生成器
 - **THEN** 生成器报错退出且不创建目录，提示该插件只支持 Cloudflare
+
+### Requirement: 生成 Stripe 结账项目标识
+生成器 SHALL 从项目名称生成合法的 Stripe 结账项目标识。
+
+#### Scenario: 项目名称长于标识长度
+- **WHEN** 使用超过 16 个字符的项目名称生成项目
+- **THEN** 根模板配置包含由前缀和完整名称短哈希组成、至多 16 个字符的标识
