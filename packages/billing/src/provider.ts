@@ -301,6 +301,8 @@ export interface VerifiedWebhook {
   /** Original remote event name, including deliveries with zero supported internal events. */
   type: string
   events: NormalizedEvent[]
+  /** 通知明确标着别的项目、且本站没有对应记录时的对方标记；不登记也不处理 */
+  foreignApp?: string
 }
 
 export interface RefundInput extends PaymentReference {

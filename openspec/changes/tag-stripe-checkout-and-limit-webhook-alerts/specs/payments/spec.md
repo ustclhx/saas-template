@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Stripe 结账项目标识
-启用计费的项目 SHALL 在根配置设置 2–16 位的小写字母、数字或连字符作为项目标识，首位为字母或数字。标识 SHALL 仅用于 Stripe 结账元数据。
+启用计费的项目 SHALL 在根配置设置 2–16 位的小写字母、数字或连字符作为项目标识，首位为字母或数字。标识 SHALL 写入 Stripe 结账元数据。
 
 #### Scenario: 创建 Stripe 结账
 - **WHEN** 配置了项目标识并创建一次性或订阅结账

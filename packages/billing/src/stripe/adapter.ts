@@ -8,6 +8,7 @@ import {
   WebhookVerificationError,
 } from '../provider.ts'
 import { createStripeClient, STRIPE_API_VERSION } from './client.ts'
+import { readForeignStripeEvent, type StripeLocalRecordLookup } from './foreign.ts'
 import { parseStripeMetadata } from './metadata.ts'
 import { createStripeOperations } from './operations.ts'
 import {
@@ -25,8 +26,10 @@ import {
 export interface StripeProviderOptions {
   secretKey: string
   webhookSecret: string
-  /** 项目标记，只写进结账元数据（template.config.ts 的 billing.appId） */
+  /** 项目标记（template.config.ts 的 billing.appId）：写进结账元数据，并用来认出标着别的项目的通知 */
   appId?: string | null
+  /** 查本站有没有通知里的编号；不提供时不忽略任何通知 */
+  hasLocalRecord?: StripeLocalRecordLookup
   /** 订阅商品的卡账单站名后缀（template.config.ts 的 billing.statementSuffix）：只用于价格同步新建的订阅商品，结账不用 */
   statementSuffix?: string | null
   /** 已确认的账户缩短前缀：给了就用它生成新建订阅商品的描述，不再读账户（正式同步用） */
@@ -35,15 +38,19 @@ export interface StripeProviderOptions {
   expectedMode?: PaymentMode
 }
 
+// 验签后的回调与可信载荷重放共用此边界，避免跨模式事件触发远端补充查询。
+function assertStripeEventMode(event: Stripe.Event, expectedMode?: PaymentMode) {
+  if (expectedMode && event.livemode !== (expectedMode === 'live'))
+    throw new WebhookVerificationError('Stripe event does not match the payment mode')
+}
+
 /** All enrichment finishes before the caller opens its consumer transaction. */
 async function normalizeStripeEvent(
   stripe: Stripe,
   event: Stripe.Event,
   expectedMode?: PaymentMode,
 ): Promise<VerifiedWebhook> {
-  // 验签后的回调与可信载荷重放共用此边界，避免跨模式事件触发远端补充查询。
-  if (expectedMode && event.livemode !== (expectedMode === 'live'))
-    throw new WebhookVerificationError('Stripe event does not match the payment mode')
+  assertStripeEventMode(event, expectedMode)
   const base = {
     provider: 'stripe' as const,
     occurredAt: stripeDate(event.created),
@@ -265,6 +272,11 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
       if (event.api_version !== STRIPE_API_VERSION) {
         throw new Error(`Incompatible Stripe event API version: ${event.api_version}`)
       }
+      assertStripeEventMode(event, options.expectedMode)
+      // 规范化会读 Stripe，别的项目的通知必须在这之前退出；查库失败直接抛错，由平台重投
+      const foreign = options.hasLocalRecord && readForeignStripeEvent(event, options.appId)
+      if (foreign && !(await options.hasLocalRecord?.(foreign.references)))
+        return { providerEventId: event.id, type: event.type, events: [], foreignApp: foreign.app }
       return normalizeStripeEvent(stripe, event, options.expectedMode)
     },
   }
