@@ -108,8 +108,21 @@ test('设计关卡：确认者分使用者与设计师，真机验收不是前�
   // 核心流程清单只在规范中定义，技能引用
   for (const flow of ['注册与登录', '生成', '付费墙', '结账'])
     assert.ok(gate.includes(flow), `设计规范核心流程缺少「${flow}」`)
-  for (const name of ['new-page', 'new-static-page'])
-    assert.match(skill(name), /不能出稿的 agent[^\n]*找设计师出稿/, `${name} 缺设计稿时应找设计师`)
+  for (const dir of ['.agents/skills', '.claude/skills']) {
+    for (const name of ['new-page', 'new-static-page']) {
+      const text = read(`${dir}/${name}/SKILL.md`)
+      assert.match(
+        text,
+        /出稿资格按 `docs\/design-system\.md` §8\.2 判定[^\n]*承担设计师职责[^\n]*§8\.2 出稿（含本地样张）[^\n]*不承担设计师职责[^\n]*转交设计师[^\n]*没有设计师时停止并报告/,
+        `${dir}/${name} 缺按 §8.2 职责判定的出稿资格说明`,
+      )
+      assert.doesNotMatch(
+        text,
+        /Codex、子代理、并行 worker/,
+        `${dir}/${name} 不应再按身份名单列出不能出稿`,
+      )
+    }
+  }
 })
 
 test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 副本', () => {

@@ -18,7 +18,7 @@ description: 在本模板新增或修改公开静态页、法律页、博客与�
    INDEX=$(test -f .template-base.json && echo docs/design/prototypes/README.md || echo docs/design-system/prototypes/README.md)
    grep -n '<页面或路由>' "$INDEX"
    ```
-3. 不通过时转入 `ui-design` 技能；在此之前不创建路由或组件文件。不能出稿的 agent（Codex、子代理、并行 worker）找设计师出稿，项目没有设计师时停止并报告。
+3. 不通过时转入 `ui-design` 技能；在此之前不创建路由或组件文件。出稿资格按 `docs/design-system.md` §8.2 判定：承担设计师职责的 agent 可按 §8.2 出稿（含本地样张）；不承担设计师职责的 agent 不自行出稿，转交设计师出稿，项目没有设计师时停止并报告。
 
 确认用户给出的 URL、集合、slug、启用语言、标题/描述、正文和上线时间。检查 `template.config.ts` 的 `marketing.enabled`、`i18n.enabled`、`i18n.locales`、默认语言，以及博客/文档功能开关。
 
