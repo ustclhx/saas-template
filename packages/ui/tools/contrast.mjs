@@ -648,7 +648,7 @@ export function checks(vars, mode, badgeColors, statusTones) {
     ui(pair('成功图标 / card', '--success', '--card')),
     // 图表色（@saas/ui/charts）：系列色与走势线是图上唯一的数据标识，对卡片 ≥ 3:1；
     // 留存表每档格子里的文字对格子底色 ≥ 4.5:1（各档文字色见 globals.css 的 --chart-ramp-text-N）
-    ...['--chart-1', '--chart-2', '--chart-spark'].map((name) =>
+    ...['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-spark'].map((name) =>
       ui(pair(`图表 ${name} / card`, name, '--card')),
     ),
     ...[1, 2, 3, 4, 5, 6].map((step) =>

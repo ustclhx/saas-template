@@ -73,9 +73,12 @@ const STACK_GAP = 2
 /** 非零柱段的最小高度（视框单位，约 2px）：比例悬殊时小值也看得见，如 100 次成功里的 1 次失败 */
 const MIN_SEGMENT = 2
 
-/** 系列序号 → 颜色（1 蓝、2 橙）与是否加斜纹（第 3 个起） */
-export function seriesTone(index: number): { readonly color: 1 | 2; readonly hatch: boolean } {
-  return { color: index % 2 === 0 ? 1 : 2, hatch: index >= 2 }
+/** 系列序号 → 颜色（1 蓝、2 橙、3 青绿、4 梅紫）与是否加斜纹（第 5 个起） */
+export function seriesTone(index: number): {
+  readonly color: 1 | 2 | 3 | 4
+  readonly hatch: boolean
+} {
+  return { color: ((index % 4) + 1) as 1 | 2 | 3 | 4, hatch: index >= 4 }
 }
 
 function classes(...names: readonly (string | false | undefined)[]): string {
@@ -153,9 +156,9 @@ function Legend(props: {
   )
 }
 
-/** 第 3 个系列起的斜纹填充 */
+/** 第 5 个系列起的斜纹填充 */
 function HatchPatterns(props: { prefix: string; count: number }) {
-  const hatched = Array.from({ length: Math.max(0, props.count - 2) }, (_, i) => i + 2)
+  const hatched = Array.from({ length: Math.max(0, props.count - 4) }, (_, i) => i + 4)
   if (hatched.length === 0) return null
   return (
     <defs>

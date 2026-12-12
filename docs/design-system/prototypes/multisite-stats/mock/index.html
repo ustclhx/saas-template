@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>事项 262 多站统计设计样张</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const board = params.get('board') || 'console-overview';
+    const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+    const lang = params.get('lang') === 'en' ? 'en' : 'zh';
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    if (board === 'admin-overview') document.body.classList.add('is-admin');
+
+    const VIEW_W = 528;
+    const VIEW_H = 180;
+
+    function barPath(x, w, bottom, top, round) {
+      const h = bottom - top;
+      if (h <= 0) return '';
+      const r = round ? Math.min(3, h, w / 2) : 0;
+      const f = (n) => n.toFixed(1);
+      return `M${f(x)} ${f(bottom)}V${f(top + r)}Q${f(x)} ${f(top)} ${f(x + r)} ${f(top)}H${f(x + w - r)}Q${f(x + w)} ${f(top)} ${f(x + w)} ${f(top + r)}V${f(bottom)}Z`;
+    }
+
+    function seriesTone(index) {
+      return { color: (index % 4) + 1, hatch: index >= 4 };
+    }
+
+    function swatchHtml(index, isLine = false) {
+      const t = seriesTone(index);
+      return `<span aria-hidden="true" class="sc-swatch${isLine ? ' sc-swatch-line' : ''} sc-fill-${t.color}${t.hatch ? ' sc-hatch' : ''}"></span>`;
+    }
+
+    function sparkSvg(vals) {
+      const max = Math.max(...vals, 1);
+      const min = Math.min(...vals, 0);
+      const span = Math.max(max - min, 1);
+      const pts = vals.map((v, i) => {
+        const x = (i / (vals.length - 1)) * 60 + 2;
+        const y = 21 - ((v - min) / span) * 18;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      return `<svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="${pts}" /></svg>`;
+    }
+
+    function stackedBarChart({ id, title, series, points, max, yLabels, xTicks, tooltipHtml = '', tooltipLeftPct = 66, legendExtra = '', partialIndexes = [] }) {
+      const n = points.length;
+      const slot = VIEW_W / n;
+      const w = Math.min(slot * 0.57, 28);
+      const fullPaths = series.map(() => '');
+      const partialPaths = series.map(() => '');
+      points.forEach((vals, i) => {
+        const isPartial = partialIndexes.includes(i);
+        const x = i * slot + (slot - w) / 2;
+        let topIdx = -1;
+        vals.forEach((v, s) => { if (v > 0) topIdx = s; });
+        let base = VIEW_H;
+        let first = true;
+        vals.forEach((v, s) => {
+          if (v <= 0) return;
+          const h = Math.max((v / max) * VIEW_H, 2);
+          const top = Math.max(0, base - h);
+          const gap = first ? 0 : Math.min(2, (base - top) / 2);
+          const d = barPath(x, w, base - gap, top, s === topIdx);
+          if (isPartial) partialPaths[s] += d;
+          else fullPaths[s] += d;
+          base = top;
+          first = false;
+        });
+      });
+
+      const defs = series.length > 4
+        ? `<defs>${series.map((_, s) => s < 4 ? '' : `<pattern id="${id}-h-${s}" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" style="fill:var(--chart-${seriesTone(s).color})" /><line x1="0" y1="0" x2="0" y2="4" style="stroke:var(--card);stroke-width:1" /></pattern>`).join('')}</defs>`
+        : '';
+
+      const legend = series.length >= 2 || legendExtra
+        ? `<ul class="sc-legend">${series.length >= 2 ? series.map((s, idx) => `<li class="sc-legend-item">${swatchHtml(idx)}${s}</li>`).join('') : ''}${legendExtra ? `<li class="sc-legend-item">${legendExtra}</li>` : ''}</ul>`
+        : '';
+
+      return `
+        <section class="sc-card">
+          <div class="sc-card-head">
+            <h3 class="sc-title">${title}</h3>
+            ${legend}
+          </div>
+          <div class="sc-chart">
+            <div class="sc-yaxis">${yLabels.map((l) => `<span>${l}</span>`).join('')}</div>
+            <div class="sc-plot-col">
+              <div class="sc-plot">
+                <svg class="sc-svg" viewBox="0 0 ${VIEW_W} ${VIEW_H}" preserveAspectRatio="none">
+                  ${defs}
+                  <path class="sc-grid" vector-effect="non-scaling-stroke" d="M0 0.5H${VIEW_W}M0 ${VIEW_H/2}H${VIEW_W}M0 ${VIEW_H-0.5}H${VIEW_W}" />
+                  ${fullPaths.map((d, s) => {
+                    if (!d) return '';
+                    const t = seriesTone(s);
+                    return t.hatch
+                      ? `<path d="${d}" fill="url(#${id}-h-${s})" />`
+                      : `<path d="${d}" class="sc-bar-${t.color}" />`;
+                  }).join('')}
+                  ${partialPaths.map((d, s) => {
+                    if (!d) return '';
+                    const t = seriesTone(s);
+                    return `<path d="${d}" class="sc-bar-partial sc-bar-partial-${t.color}" vector-effect="non-scaling-stroke" />`;
+                  }).join('')}
+                </svg>
+                ${tooltipHtml ? `<div class="sc-guide" style="left:${tooltipLeftPct}%"></div><div class="sc-tooltip" style="left:${Math.min(tooltipLeftPct + 2, 54)}%">${tooltipHtml}</div>` : ''}
+              </div>
+              <div class="sc-xaxis">${xTicks.map((t) => `<span>${t}</span>`).join('')}</div>
+            </div>
+          </div>
+        </section>`;
+    }
+
+    function dualLineChart({ title, series, a, b, max, yLabels, xTicks }) {
+      const mk = (vals) => vals.map((v, i) => {
+        const x = ((i + 0.5) / vals.length) * VIEW_W;
+        const y = VIEW_H - (v / max) * (VIEW_H - 4) - 2;
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+      }).join('');
+      return `
+        <section class="sc-card">
+          <div class="sc-card-head">
+            <h3 class="sc-title">${title}</h3>
+            <ul class="sc-legend">
+              <li class="sc-legend-item">${swatchHtml(0, true)}${series[0]}</li>
+              <li class="sc-legend-item">${swatchHtml(1, true)}${series[1]}</li>
+            </ul>
+          </div>
+          <div class="sc-chart">
+            <div class="sc-yaxis">${yLabels.map((l) => `<span>${l}</span>`).join('')}</div>
+            <div class="sc-plot-col">
+              <div class="sc-plot">
+                <svg class="sc-svg" viewBox="0 0 ${VIEW_W} ${VIEW_H}" preserveAspectRatio="none">
+                  <path class="sc-grid" vector-effect="non-scaling-stroke" d="M0 0.5H${VIEW_W}M0 ${VIEW_H/2}H${VIEW_W}M0 ${VIEW_H-0.5}H${VIEW_W}" />
+                  <path class="sc-line sc-line-2" vector-effect="non-scaling-stroke" d="${mk(b)}" />
+                  <path class="sc-line sc-line-1" vector-effect="non-scaling-stroke" d="${mk(a)}" />
+                </svg>
+              </div>
+              <div class="sc-xaxis">${xTicks.map((t) => `<span>${t}</span>`).join('')}</div>
+            </div>
+          </div>
+        </section>`;
+    }
+
+    function kpiCard({ label, value, deltaText, good = true, spark, vsLabel }) {
+      return `
+        <div class="sc-kpi">
+          <div class="sc-kpi-label">${label}</div>
+          <div class="sc-kpi-value">${value}</div>
+          <div class="sc-kpi-foot">
+            <span class="sc-kpi-delta">${vsLabel} <span class="${good ? 'sc-delta-good' : 'sc-delta-bad'}">${deltaText}</span></span>
+            ${sparkSvg(spark)}
+          </div>
+        </div>`;
+    }
+
+    function rangeTabs(options, active) {
+      return `<div class="sc-range">${options.map((o) => `<button type="button" class="sc-range-option" aria-pressed="${o === active}">${o}</button>`).join('')}</div>`;
+    }
+
+    function funnelCard(title, steps) {
+      const top = steps[0].value || 1;
+      return `
+        <section class="sc-card">
+          <div class="sc-card-head"><h3 class="sc-title">${title}</h3></div>
+          <ul class="sc-funnel">
+            ${steps.map((s) => `
+              <li class="sc-funnel-step">
+                <div class="sc-funnel-row">
+                  <span>${s.label}</span>
+                  <span class="num"><strong>${s.value}</strong>${s.note ? ` <span class="muted caption">${s.note}</span>` : ''}</span>
+                </div>
+                <div class="sc-funnel-track"><div class="sc-funnel-bar" style="width:${Math.max(2, (s.value / top) * 100)}%"></div></div>
+              </li>`).join('')}
+          </ul>
+        </section>`;
+    }
+
+    function retentionCard(isEn) {
+      const rows = [
+        ['11/10 – 11/16', 41, [46, 31, 24, 19]],
+        ['11/17 – 11/23', 52, [49, 33, 27, null]],
+        ['11/24 – 11/30', 58, [52, 36, null, null]],
+        ['12/01 – 12/07', 63, [44, null, null, null]],
+      ];
+      const cls = (v) => v >= 45 ? 'sc-cell-6' : v >= 35 ? 'sc-cell-5' : v >= 28 ? 'sc-cell-4' : v >= 22 ? 'sc-cell-3' : 'sc-cell-2';
+      return `
+        <section class="sc-card">
+          <div class="sc-card-head"><h3 class="sc-title">${isEn ? 'Retention: weekly return' : '留存：注册后第几周还回来用'}</h3></div>
+          <div class="sc-scroll">
+            <table class="sc-retention">
+              <thead><tr><th class="cohort">${isEn ? 'Cohort' : '注册那周'}</th><th>${isEn ? 'Users' : '人数'}</th><th>${isEn ? 'W1' : '第 1 周'}</th><th>${isEn ? 'W2' : '第 2 周'}</th><th>${isEn ? 'W3' : '第 3 周'}</th><th>${isEn ? 'W4' : '第 4 周'}</th></tr></thead>
+              <tbody>
+                ${rows.map(([c, sz, ws]) => `<tr><th class="cohort">${c}</th><td class="size">${sz}</td>${ws.map((w) => w === null ? '<td></td>' : `<td><div class="sc-cell ${cls(w)}">${w}%</div></td>`).join('')}</tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </section>`;
+    }
+
+    const X_30 = ['11/12', '11/19', '11/26', '12/03', '12/11'];
+    const X_90 = ['09/14', '10/05', '10/26', '11/16', '12/07'];
+
+    // ── BOARD 1: Chart Tokens ──
+    function renderTokens() {
+      const isDark = theme === 'dark';
+      const items = [
+        { idx: 0, token: '--chart-1', name: '蓝（系列 1）', hex: isDark ? '#338ced' : '#257de0', ratio: isDark ? '5.22:1' : '4.13:1', site: 'Arcanumber' },
+        { idx: 1, token: '--chart-2', name: '橙（系列 2）', hex: isDark ? '#e76624' : '#ef6c2a', ratio: isDark ? '5.40:1' : '3.07:1', site: '干支日' },
+        { idx: 2, token: '--chart-3', name: '青绿（系列 3 · 新增）', hex: isDark ? '#25b8a4' : '#0f9183', ratio: isDark ? '7.23:1' : '3.89:1', site: 'MemeWhirl' },
+        { idx: 3, token: '--chart-4', name: '梅紫（系列 4 · 新增）', hex: isDark ? '#b85da8' : '#9b3d8e', ratio: isDark ? '4.41:1' : '6.08:1', site: '第 4 站预留' },
+      ];
+      const pts4 = [
+        [10, 8, 6, 4], [14, 10, 7, 5], [12, 9, 8, 4], [16, 11, 9, 6],
+        [15, 12, 8, 5], [18, 10, 10, 6], [13, 9, 7, 5], [17, 13, 9, 6],
+        [16, 11, 11, 7], [19, 12, 10, 6], [15, 11, 8, 5], [18, 14, 9, 6],
+        [7, 5, 4, 3],
+      ];
+      const pts5 = [
+        [8, 6, 5, 4, 3], [10, 7, 6, 4, 3], [9, 6, 6, 3, 4], [11, 8, 7, 5, 3],
+        [10, 8, 6, 4, 4], [12, 7, 7, 5, 3], [9, 6, 5, 4, 3],
+      ];
+      return `
+        <div class="console-shell" style="padding-top:24px;">
+          <div class="stack-24">
+            <div class="spread">
+              <div>
+                <h1 class="page-h1">图表系列色规范（4 实色 + 第 5 系列起斜纹）</h1>
+                <div class="caption muted">${isDark ? '深色卡片底 #171717 · 全部对比度 ≥ 4.41:1（标准 ≥ 3:1）' : '浅色卡片底 #ffffff · 全部对比度 ≥ 3.07:1（标准 ≥ 3:1）'}</div>
+              </div>
+              <span class="badge">${isDark ? '深色主题' : '浅色主题'}</span>
+            </div>
+            <div class="swatch-grid">
+              ${items.map((it) => `
+                <div class="swatch-card">
+                  <div class="swatch-block" style="background:var(${it.token})">
+                    <span>${it.token}</span>
+                    <code>${it.hex}</code>
+                  </div>
+                  <div class="stack-8">
+                    <div class="spread"><strong>${it.name}</strong><span class="badge ok">${it.ratio}</span></div>
+                    <div class="caption muted">总控台示例：${it.site}</div>
+                    <div class="swatch-sub-row">
+                      <div class="swatch-mini" style="background:color-mix(in oklab, var(${it.token}) 45%, var(--card)); border:1px solid var(${it.token}); color:var(--fg);">90 天不满周</div>
+                      <div class="swatch-mini sc-hatch sc-fill-${it.idx + 1}" style="border:1px solid var(--border); color:var(--fg);"><span style="background:var(--card);padding:0 4px;border-radius:3px;">系列 ${it.idx + 5} 斜纹</span></div>
+                    </div>
+                  </div>
+                </div>`).join('')}
+            </div>
+            <div class="charts-grid">
+              ${stackedBarChart({
+                id: 'tok-90',
+                title: '90 天按周堆叠（4 实色 + 首尾不满一周浅色描边）',
+                series: ['Arcanumber', '干支日', 'MemeWhirl', '第 4 站'],
+                points: pts4,
+                max: 50,
+                yLabels: ['50', '25', '0'],
+                xTicks: X_90,
+                partialIndexes: [0, 12],
+              })}
+              ${stackedBarChart({
+                id: 'tok-5',
+                title: '5 站堆叠（前 4 实色 + 第 5 站起蓝斜纹）',
+                series: ['Arcanumber', '干支日', 'MemeWhirl', '站点 4', '站点 5'],
+                points: pts5,
+                max: 40,
+                yLabels: ['40', '20', '0'],
+                xTicks: ['12/05', '12/06', '12/07', '12/08', '12/09', '12/10', '12/11'],
+              })}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    // ── BOARD 2: Template /admin/ overview multi-site switcher ──
+    function renderAdminOverview() {
+      const isEn = lang === 'en';
+      const navItems = isEn
+        ? ['Overview', 'Users', 'Orders & Refunds', 'Studio Review', 'Models', 'Settings', 'Audit Log', 'Developers']
+        : ['概况', '用户', '订单与退款', '作品审核', '模型', '设置', '操作记录', '开发者'];
+      const sites = isEn ? ['Ganjiday', 'Arcanumber', 'All sites'] : ['干支日', 'Arcanumber', '全部站点'];
+      const ranges = isEn ? ['7 days', '30 days', '90 days'] : ['7 天', '30 天', '90 天'];
+      const regPts = [9,4,6,5,11,8,10,6,5,7,9,10,8,5,4,7,11,10,11,8,6,8,7,9,10,7,9,8,10,6].map((v) => [v]);
+      const revPts = [[30,12],[18,8],[12,10],[32,14],[22,12],[14,6],[28,10],[20,14],[24,10],[12,8],[24,14],[34,12],[36,16],[30,10],[14,8],[40,18],[16,12],[26,12],[30,18],[22,10],[26,8],[32,12],[38,14],[36,12],[40,16],[38,14],[42,16],[36,12],[32,10],[18,12]];
+      const genPts = regPts.map(([v], i) => [v * 3 + 12, i % 4 === 0 ? 2 : 1]);
+      return `
+        <div class="admin-mobile-header">
+          <strong>${isEn ? 'Admin' : '后台'}</strong>
+          <span style="font-size:18px;line-height:1;">☰</span>
+        </div>
+        <div class="admin-shell">
+          <aside class="admin-sidebar">
+            <div class="admin-brand">${isEn ? 'Admin' : '后台'}</div>
+            <ul class="admin-nav">
+              ${navItems.map((n, i) => `<li class="${i === 0 ? 'active' : ''}">${n}</li>`).join('')}
+            </ul>
+          </aside>
+          <main class="admin-main">
+            <div class="stack-24">
+              <header class="spread-start">
+                <h1 class="page-h1">${isEn ? 'Overview' : '概况'}</h1>
+                <div class="row">
+                  ${rangeTabs(sites, sites[0])}
+                  ${rangeTabs(ranges, ranges[1])}
+                </div>
+              </header>
+              <ul class="sc-pending">
+                <li><a class="sc-pending-item" href="#"><span>${isEn ? 'Refunds to review' : '退款待审'}</span><span class="sc-pending-count sc-pending-count-active">1</span></a></li>
+                <li><a class="sc-pending-item" href="#"><span>${isEn ? 'Reports' : '投诉待处理'}</span><span class="sc-pending-count">0</span></a></li>
+                <li><a class="sc-pending-item" href="#"><span>${isEn ? 'Pending approval' : '待本人确认'}</span><span class="sc-pending-count">0</span></a></li>
+              </ul>
+              <div class="kpi-grid">
+                ${kpiCard({ label: isEn ? 'Sign-ups' : '新注册', value: '186', deltaText: '+16%', good: true, vsLabel: isEn ? 'vs prev' : '较上期', spark: [6,8,5,9,7,11,8,10,9,12,8,10] })}
+                ${kpiCard({ label: isEn ? 'Revenue' : '收入', value: '$842', deltaText: '+21%', good: true, vsLabel: isEn ? 'vs prev' : '较上期', spark: [20,28,22,35,30,42,38,44,40,48,46,52] })}
+                ${kpiCard({ label: isEn ? 'Paying users' : '付款人数', value: '9', deltaText: '+12%', good: true, vsLabel: isEn ? 'vs prev' : '较上期', spark: [2,3,2,4,3,5,4,4,5,6,5,6] })}
+                ${kpiCard({ label: isEn ? 'Paid conversion' : '付费转化', value: '4.8%', deltaText: isEn ? '-0.3 pts' : '-0.3 个点', good: false, vsLabel: isEn ? 'vs prev' : '较上期', spark: [5.1,5.0,4.8,5.2,4.9,4.7,4.8,4.9,4.6,4.8,4.7,4.8] })}
+                ${kpiCard({ label: isEn ? 'Credits used' : '积分用掉', value: '5,420', deltaText: '+11%', good: true, vsLabel: isEn ? 'vs prev' : '较上期', spark: [180,210,190,240,220,260,250,270,260,290,280,300] })}
+              </div>
+              <div class="charts-grid">
+                ${stackedBarChart({
+                  id: 'adm-reg',
+                  title: isEn ? 'Sign-ups' : '新注册',
+                  series: [isEn ? 'Sign-ups' : '新注册'],
+                  points: regPts,
+                  max: 12,
+                  yLabels: ['12', '6', '0'],
+                  xTicks: X_30,
+                })}
+                ${stackedBarChart({
+                  id: 'adm-rev',
+                  title: isEn ? 'Revenue (net of refunds)' : '收入（已扣退款）',
+                  series: isEn ? ['One-time', 'Subscription'] : ['一次性购买', '订阅'],
+                  points: revPts,
+                  max: 60,
+                  yLabels: ['$60', '$30', '$0'],
+                  xTicks: X_30,
+                })}
+                ${dualLineChart({
+                  title: isEn ? 'Credits' : '积分',
+                  series: isEn ? ['Used', 'Granted'] : ['用掉', '发出（买的加送的）'],
+                  a: [180,220,200,260,240,310,290,270,340,300,320,280,350,310,290],
+                  b: [320,240,360,310,410,370,320,420,390,340,380,430,360,400,330],
+                  max: 500,
+                  yLabels: ['500', '250', '0'],
+                  xTicks: X_30,
+                })}
+                ${stackedBarChart({
+                  id: 'adm-gen',
+                  title: isEn ? 'Generations' : '生成次数',
+                  series: isEn ? ['Succeeded', 'Failed'] : ['成功', '失败'],
+                  points: genPts,
+                  max: 50,
+                  yLabels: ['50', '25', '0'],
+                  xTicks: X_30,
+                  legendExtra: `${isEn ? 'Success rate' : '成功率'} <span class="sc-strong num">96.4%</span>`,
+                })}
+                ${funnelCard(isEn ? 'Sign-up to purchase' : '从注册到付款', [
+                  { label: isEn ? 'Signed up' : '注册', value: 186 },
+                  { label: isEn ? 'First generation' : '做出第一个作品', value: 115, note: isEn ? '62% of sign-ups' : '占注册人数的 62%' },
+                  { label: isEn ? 'First payment' : '第一次付款', value: 9, note: isEn ? '4.8% of sign-ups' : '占注册人数的 4.8%' },
+                ])}
+                ${retentionCard(isEn)}
+              </div>
+              <div class="stack-8">
+                <p class="caption muted" style="margin:0;">${isEn ? 'Data through Dec 11, 24:00 (UTC+8). Updated every morning.' : '数据到 12 月 11 日 24:00（北京时间），每天早上更新。'}</p>
+                <p class="caption muted" style="margin:0;">${isEn ? 'Includes older records without a site; they appear under All sites only.' : '含未标明所属站点的历史记录；只看单站时不包含这部分数据，切到「全部站点」可查看合计。'}</p>
+              </div>
+            </div>
+          </main>
+        </div>`;
+    }
+
+    function consoleTopbar(active = 'overview') {
+      return `
+        <header class="topbar">
+          <a class="topbar-brand" href="#">总控台</a>
+          <nav class="topbar-nav">
+            <a href="#" class="${active === 'overview' ? 'current' : ''}">总览</a>
+            <a href="#" class="${active === 'alerts' ? 'current' : ''}">告警</a>
+            <a href="#" class="${active === 'engines' ? 'current' : ''}">引擎连接</a>
+          </nav>
+          <span class="topbar-me">hxlee@example.com</span>
+        </header>`;
+    }
+
+    // ── BOARD 3 & 4: Console Overview (Normal & Disconnected) ──
+    function renderConsoleOverview(disconnected = false) {
+      const reg3 = [
+        [7,5,4],[4,3,3],[5,4,3],[6,5,4],[9,6,5],[6,5,4],[8,6,5],[5,4,3],[5,4,4],[6,5,4],
+        [7,5,4],[8,6,4],[6,5,4],[9,6,5],[8,6,5],[7,5,5],[8,6,5],[6,5,4],[8,6,5],[9,7,5],
+        [7,5,4],[8,6,4],[9,6,5],[8,6,4],[9,7,5],[8,6,5],[9,7,5],[8,6,4],[7,5,4],[6,4,4],
+      ];
+      const regErr = reg3.map(([, , m]) => [0, 0, m]);
+      const rev3 = reg3.map(([a, b, c]) => [a * 3, b * 2.5, c * 2.5]);
+      const revErr = rev3.map(([, , m]) => [0, 0, m]);
+      const rows = [
+        { idx: 0, name: 'Arcanumber', sub: 'arcanumber.com · 玄学 · 上线第 53 天', subShort: 'arcanumber.com · 玄学', ok: !disconnected, reg: '176', rev: '$542', conv: '4.5%', cred: '3,640', sr: '97.4%', todo: '退款 1' },
+        { idx: 1, name: '干支日', sub: 'ganjiday.com · 玄学 · 上线第 53 天', subShort: 'ganjiday.com · 玄学', ok: !disconnected, reg: '128', rev: '$390', conv: '4.7%', cred: '2,840', sr: '97.0%', todo: '退款 1' },
+        { idx: 2, name: 'MemeWhirl', sub: '上线第 18 天', subShort: '上线第 18 天', ok: true, reg: '131', rev: '$414', conv: '5.9%', cred: '2,777', sr: '93.8%', todo: '退款 1 · 作品 5' },
+      ];
+      const tipHtml = disconnected
+        ? `<div class="muted">12 月 3 日 周四</div><div class="sc-tooltip-row">${swatchHtml(2)}<span>MemeWhirl</span><span class="sc-strong">5 人</span></div>`
+        : `<div class="muted">12 月 3 日 周四</div><div class="sc-tooltip-row">${swatchHtml(0)}<span>Arcanumber</span><span class="sc-strong">9 人</span></div><div class="sc-tooltip-row">${swatchHtml(1)}<span>干支日</span><span class="sc-strong">6 人</span></div><div class="sc-tooltip-row">${swatchHtml(2)}<span>MemeWhirl</span><span class="sc-strong">5 人</span></div>`;
+
+      return `
+        <div class="console-shell">
+          ${consoleTopbar('overview')}
+          <div class="stack-16">
+            <div class="spread">
+              <h1 class="page-h1">总览</h1>
+              <div class="row">
+                ${rangeTabs(['全部站点', 'Arcanumber', '干支日', 'MemeWhirl'], '全部站点')}
+                ${rangeTabs(['7 天', '30 天', '90 天'], '30 天')}
+                <button type="button" class="btn">刷新</button>
+              </div>
+            </div>
+            ${disconnected ? `<div class="notice warn">玄学（Arcanumber、干支日）暂时连不上，下面的汇总不含这两站的数据，可稍后点「刷新」重试。</div>` : ''}
+            <ul class="sc-pending">
+              <li><a class="sc-pending-item" href="#"><span>退款待审</span><span class="sc-pending-count sc-pending-count-active">${disconnected ? 1 : 3}</span></a></li>
+              <li><a class="sc-pending-item" href="#"><span>投诉待处理</span><span class="sc-pending-count">0</span></a></li>
+              <li><a class="sc-pending-item" href="#"><span>作品待审核</span><span class="sc-pending-count sc-pending-count-active">5</span></a></li>
+              <li><a class="sc-pending-item" href="#"><span>待本人确认</span><span class="sc-pending-count">0</span></a></li>
+            </ul>
+            <div class="kpi-grid">
+              ${kpiCard({ label: '新注册', value: disconnected ? '131' : '435', deltaText: '+18%', good: true, vsLabel: '较上期', spark: [12,14,11,16,15,18,17,20,19,21,18,20] })}
+              ${kpiCard({ label: '收入', value: disconnected ? '$414' : '$1,346', deltaText: '+24%', good: true, vsLabel: '较上期', spark: [30,36,34,42,40,48,46,52,49,54,52,58] })}
+              ${kpiCard({ label: '付款人数', value: disconnected ? '8' : '21', deltaText: '+12%', good: true, vsLabel: '较上期', spark: [4,5,4,6,5,7,6,7,8,7,8,9] })}
+              ${kpiCard({ label: '付费转化', value: disconnected ? '5.9%' : '4.8%', deltaText: '-0.4 个点', good: false, vsLabel: '较上期', spark: [5.2,5.0,4.9,5.1,4.8,4.7,4.9,4.8,4.7,4.8,4.8,4.8] })}
+              ${kpiCard({ label: '积分用掉', value: disconnected ? '2,777' : '9,257', deltaText: '+9%', good: true, vsLabel: '较上期', spark: [260,290,275,310,300,340,330,360,350,370,360,380] })}
+            </div>
+            <div class="charts-grid">
+              ${stackedBarChart({
+                id: 'con-reg',
+                title: '新注册',
+                series: ['Arcanumber', '干支日', 'MemeWhirl'],
+                points: disconnected ? regErr : reg3,
+                max: disconnected ? 10 : 25,
+                yLabels: disconnected ? ['10', '5', '0'] : ['25', '12', '0'],
+                xTicks: X_30,
+                tooltipHtml: tipHtml,
+                tooltipLeftPct: 72,
+              })}
+              ${stackedBarChart({
+                id: 'con-rev',
+                title: '收入（已扣退款）',
+                series: ['Arcanumber', '干支日', 'MemeWhirl'],
+                points: disconnected ? revErr : rev3,
+                max: disconnected ? 20 : 60,
+                yLabels: disconnected ? ['$20', '$10', '$0'] : ['$60', '$30', '$0'],
+                xTicks: X_30,
+              })}
+              ${dualLineChart({
+                title: '积分',
+                series: ['用掉', '发出（买的加送的）'],
+                a: [220,260,240,310,290,340,320,300,380,340,360,330,410,370,340],
+                b: [380,310,430,390,480,440,390,470,450,410,450,490,430,470,400],
+                max: 600,
+                yLabels: ['600', '300', '0'],
+                xTicks: X_30,
+              })}
+              ${stackedBarChart({
+                id: 'con-gen',
+                title: '生成次数',
+                series: ['成功', '失败'],
+                points: reg3.map(([a, b, c], i) => [a + b + c + 24, i % 5 === 0 ? 3 : 1]),
+                max: 60,
+                yLabels: ['60', '30', '0'],
+                xTicks: X_30,
+                legendExtra: '成功率 <span class="sc-strong num">96.2%</span>',
+              })}
+            </div>
+            <section class="sc-card sc-card-wide">
+              <div class="sc-card-head"><h3 class="sc-title">各站对比</h3></div>
+              <div class="table-wrap wide-only">
+                <table class="data">
+                  <thead>
+                    <tr>
+                      <th>站点</th><th>状态</th>
+                      <th class="num">新注册</th><th class="num">收入</th><th class="num">付费转化</th><th class="num">积分用掉</th><th class="num">生成成功率</th><th class="num">待处理</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${rows.map((r) => `
+                      <tr>
+                        <td>
+                          <div class="site-cell">
+                            <span class="site-name">${swatchHtml(r.idx)}<a class="strong-link" href="#">${r.name}</a></span>
+                            <span class="caption muted">${r.sub}</span>
+                          </div>
+                        </td>
+                        <td>${r.ok ? '<span class="status-ok"><span class="status-mark">✓</span> 正常</span>' : '<span class="badge danger">连不上</span>'}</td>
+                        <td class="num">${r.ok ? r.reg : '—'}</td>
+                        <td class="num">${r.ok ? r.rev : '—'}</td>
+                        <td class="num">${r.ok ? r.conv : '—'}</td>
+                        <td class="num">${r.ok ? r.cred : '—'}</td>
+                        <td class="num">${r.ok ? r.sr : '—'}</td>
+                        <td class="num">${r.ok ? r.todo : '—'}</td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+              <ul class="m-cards narrow-only">
+                ${rows.map((r) => `
+                  <li class="m-card">
+                    <div class="spread-start">
+                      <div class="site-cell">
+                        <span class="site-name">${swatchHtml(r.idx)}<a class="strong-link" href="#">${r.name}</a></span>
+                        <span class="caption muted">${r.subShort}</span>
+                      </div>
+                      ${r.ok ? '<span class="status-ok"><span class="status-mark">✓</span> 正常</span>' : '<span class="badge danger">连不上</span>'}
+                    </div>
+                    <dl class="m-stats">
+                      <div><dt>新注册</dt><dd>${r.ok ? r.reg : '—'}</dd></div>
+                      <div><dt>收入</dt><dd>${r.ok ? r.rev : '—'}</dd></div>
+                      <div><dt>付费转化</dt><dd>${r.ok ? r.conv : '—'}</dd></div>
+                      <div><dt>积分用掉</dt><dd>${r.ok ? r.cred : '—'}</dd></div>
+                      <div><dt>生成成功率</dt><dd>${r.ok ? r.sr : '—'}</dd></div>
+                      <div><dt>待处理</dt><dd>${r.ok ? r.todo : '—'}</dd></div>
+                    </dl>
+                  </li>`).join('')}
+              </ul>
+            </section>
+            <p class="caption muted" style="margin:0;">数据到 12 月 11 日 24:00（北京时间），每天早上更新。</p>
+          </div>
+        </div>`;
+    }
+
+    // ── BOARD 5: Console Subsite Page (/sites/xuanxue/s/east 干支日) ──
+    function renderConsoleSubsite() {
+      const reg1 = [4,3,5,4,6,5,5,4,3,5,6,5,4,6,5,5,6,4,5,6,5,6,7,5,6,5,6,5,4,4].map((v) => [v]);
+      const rev1 = reg1.map(([v]) => [v * 3, v]);
+      return `
+        <div class="console-shell">
+          ${consoleTopbar('')}
+          <div class="stack-16">
+            <div class="spread-start">
+              <div>
+                <h1 class="page-h1">干支日</h1>
+                <div class="caption muted">线上 · ganjiday.com · 属于玄学部署</div>
+              </div>
+              <div class="row">
+                <a class="ext-link" href="#">退款审核 ↗</a>
+                <a class="ext-link" href="#">原站后台 ↗</a>
+              </div>
+            </div>
+            <div class="spread">
+              ${rangeTabs(['Arcanumber', '干支日', '全部（玄学）'], '干支日')}
+              <a class="sub-link" href="#">设置与模型在玄学部署管理 →</a>
+            </div>
+            <div class="tabs" role="tablist">
+              <button type="button" role="tab" aria-selected="true">概况</button>
+              <button type="button" role="tab" aria-selected="false">订单</button>
+              <button type="button" role="tab" aria-selected="false">用户</button>
+              <button type="button" role="tab" aria-selected="false">积分</button>
+            </div>
+            <div class="spread">
+              <h2 class="sec-h2">业务概况</h2>
+              ${rangeTabs(['7 天', '30 天', '90 天'], '30 天')}
+            </div>
+            <ul class="sc-pending">
+              <li><a class="sc-pending-item" href="#"><span>退款待审</span><span class="sc-pending-count sc-pending-count-active">1</span></a></li>
+            </ul>
+            <div class="kpi-grid">
+              ${kpiCard({ label: '新注册', value: '128', deltaText: '+14%', good: true, vsLabel: '较上期', spark: [3,4,4,5,4,6,5,5,6,6,5,5] })}
+              ${kpiCard({ label: '收入', value: '$390', deltaText: '+19%', good: true, vsLabel: '较上期', spark: [10,12,11,15,13,17,15,16,18,17,19,20] })}
+              ${kpiCard({ label: '付款人数', value: '6', deltaText: '+20%', good: true, vsLabel: '较上期', spark: [1,2,1,2,2,3,2,2,3,3,2,3] })}
+              ${kpiCard({ label: '付费转化', value: '4.7%', deltaText: '+0.2 个点', good: true, vsLabel: '较上期', spark: [4.2,4.4,4.3,4.5,4.6,4.5,4.7,4.6,4.8,4.7,4.7,4.7] })}
+              ${kpiCard({ label: '积分用掉', value: '2,840', deltaText: '+8%', good: true, vsLabel: '较上期', spark: [80,90,85,95,90,105,100,110,105,115,110,120] })}
+            </div>
+            <div class="charts-grid">
+              ${stackedBarChart({
+                id: 'sub-reg',
+                title: '新注册',
+                series: ['新注册'],
+                points: reg1,
+                max: 8,
+                yLabels: ['8', '4', '0'],
+                xTicks: X_30,
+              })}
+              ${stackedBarChart({
+                id: 'sub-rev',
+                title: '收入（已扣退款）',
+                series: ['一次性购买', '订阅'],
+                points: rev1,
+                max: 30,
+                yLabels: ['$30', '$15', '$0'],
+                xTicks: X_30,
+              })}
+              ${funnelCard('从注册到付款', [
+                { label: '注册', value: 128 },
+                { label: '做出第一个作品', value: 78, note: '占注册人数的 61%' },
+                { label: '第一次付款', value: 6, note: '占注册人数的 4.7%' },
+              ])}
+              ${retentionCard(false)}
+            </div>
+            <p class="caption muted" style="margin:0;">数据到 12 月 11 日 24:00（北京时间），每天早上更新。历史区间含 2026-11-03 分站迁移副本。</p>
+          </div>
+        </div>`;
+    }
+
+    // ── BOARD 6 & 7: Console Deployment Page (/sites/xuanxue 玄学) ──
+    function renderConsoleDeployment(tab = 'settings') {
+      const settingsRows = [
+        ['站点维护模式', '关闭', '默认', true],
+        ['文本生成默认模型', 'gemini-3-flash', '', true],
+        ['每用户每日免费积分', '20', '', false],
+        ['Stripe 回调密钥', '已设置', '密钥', false],
+      ];
+      const reg2 = [
+        [7,5],[4,3],[5,4],[6,5],[9,6],[6,5],[8,6],[5,4],[5,4],[6,5],
+        [7,5],[8,6],[6,5],[9,6],[8,6],[7,5],[8,6],[6,5],[8,6],[9,7],
+        [7,5],[8,6],[9,6],[8,6],[9,7],[8,6],[9,7],[8,6],[7,5],[6,4],
+      ];
+      const rev2 = reg2.map(([a, b]) => [a * 3, b * 2.5]);
+
+      const settingsBody = `
+        <div class="notice warn">由 Arcanumber、干支日共用，修改会同时影响两站。</div>
+        <section class="sc-card sc-card-wide">
+          <div class="spread">
+            <p class="caption muted" style="margin:0;">收款、定价、免费额度、登录权限和密钥设置这里仅支持查看，请到原站后台修改。</p>
+            <a class="sub-link" href="#">原站设置页 ↗</a>
+          </div>
+          <div class="table-wrap wide-only">
+            <table class="data">
+              <thead><tr><th>设置</th><th>当前值</th><th class="num"></th></tr></thead>
+              <tbody>
+                ${settingsRows.map(([k, v, tag, w]) => `
+                  <tr>
+                    <td>${k}</td>
+                    <td>${tag === '密钥' ? `<span class="badge ok">${v}</span>` : `${v}${tag ? ` <span class="caption muted">· ${tag}</span>` : ''}`}</td>
+                    <td class="num">${w ? '<button type="button" class="btn btn-sm">修改</button>' : '<span class="caption muted">仅查看</span>'}</td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+          <ul class="m-cards narrow-only">
+            ${settingsRows.map(([k, v, tag, w]) => `
+              <li class="m-card">
+                <div class="spread">
+                  <strong>${k}</strong>
+                  ${w ? '<button type="button" class="btn btn-sm">修改</button>' : '<span class="caption muted">仅查看</span>'}
+                </div>
+                <div>${tag === '密钥' ? `<span class="badge ok">${v}</span>` : `${v}${tag ? ` <span class="caption muted">· ${tag}</span>` : ''}`}</div>
+              </li>`).join('')}
+          </ul>
+        </section>`;
+
+      const summaryBody = `
+        <div class="spread">
+          <h2 class="sec-h2">业务概况（两站合计）</h2>
+          ${rangeTabs(['7 天', '30 天', '90 天'], '30 天')}
+        </div>
+        <ul class="sc-pending">
+          <li><a class="sc-pending-item" href="#"><span>退款待审</span><span class="sc-pending-count sc-pending-count-active">2</span></a></li>
+          <li><a class="sc-pending-item" href="#"><span>待本人确认</span><span class="sc-pending-count">0</span></a></li>
+        </ul>
+        <div class="kpi-grid">
+          ${kpiCard({ label: '新注册', value: '304', deltaText: '+16%', good: true, vsLabel: '较上期', spark: [8,10,9,11,10,13,12,14,13,15,13,14] })}
+          ${kpiCard({ label: '收入', value: '$932', deltaText: '+22%', good: true, vsLabel: '较上期', spark: [22,26,25,31,29,35,33,38,36,40,39,42] })}
+          ${kpiCard({ label: '付款人数', value: '13', deltaText: '+15%', good: true, vsLabel: '较上期', spark: [3,4,3,4,4,5,4,5,5,5,5,6] })}
+          ${kpiCard({ label: '付费转化', value: '4.6%', deltaText: '-0.2 个点', good: false, vsLabel: '较上期', spark: [4.8,4.7,4.6,4.8,4.6,4.5,4.7,4.6,4.6,4.6,4.6,4.6] })}
+          ${kpiCard({ label: '积分用掉', value: '6,480', deltaText: '+10%', good: true, vsLabel: '较上期', spark: [190,210,200,230,220,250,240,260,250,270,260,280] })}
+        </div>
+        <div class="charts-grid">
+          ${stackedBarChart({
+            id: 'dep-reg',
+            title: '新注册（分站构成）',
+            series: ['Arcanumber', '干支日'],
+            points: reg2,
+            max: 20,
+            yLabels: ['20', '10', '0'],
+            xTicks: X_30,
+          })}
+          ${stackedBarChart({
+            id: 'dep-rev',
+            title: '收入（已扣退款）',
+            series: ['Arcanumber', '干支日'],
+            points: rev2,
+            max: 50,
+            yLabels: ['$50', '$25', '$0'],
+            xTicks: X_30,
+          })}
+        </div>
+        <section class="sc-card sc-card-wide">
+          <div class="spread">
+            <h3 class="sc-title">运行状态</h3>
+            <span class="badge ok">在线正常 · 2 分钟前</span>
+          </div>
+          <dl class="diff">
+            <dt>网站状态</dt><dd><span class="badge ok">正常</span></dd>
+            <dt>当前版本</dt><dd><code>4d12afb</code></dd>
+            <dt>数据库</dt><dd>正常 · 18 毫秒</dd>
+            <dt>最近定时任务</dt><dd>2026-12-12 03:00</dd>
+            <dt>模板版本</dt><dd>0.21.0</dd>
+          </dl>
+        </section>
+        <section class="sc-card sc-card-wide">
+          <h3 class="sc-title">近期告警</h3>
+          <p class="caption muted" style="margin:0;">近 7 天没有告警。</p>
+        </section>`;
+
+      return `
+        <div class="console-shell">
+          ${consoleTopbar('')}
+          <div class="stack-16">
+            <div class="spread-start">
+              <div>
+                <h1 class="page-h1">玄学</h1>
+                <div class="caption muted">线上 · 共用部署（arcanumber.com · ganjiday.com）</div>
+              </div>
+              <div class="row">
+                <a class="ext-link" href="#">退款审核 ↗</a>
+                <a class="ext-link" href="#">待本人确认 ↗</a>
+                <a class="ext-link" href="#">原站后台 ↗</a>
+              </div>
+            </div>
+            <div class="spread">
+              ${rangeTabs(['Arcanumber', '干支日', '全部（玄学）'], '全部（玄学）')}
+            </div>
+            <div class="tabs" role="tablist">
+              <button type="button" role="tab" aria-selected="${tab === 'summary'}">概况</button>
+              <button type="button" role="tab" aria-selected="false">订单</button>
+              <button type="button" role="tab" aria-selected="false">用户</button>
+              <button type="button" role="tab" aria-selected="false">积分</button>
+              <button type="button" role="tab" aria-selected="${tab === 'settings'}">设置</button>
+              <button type="button" role="tab" aria-selected="false">模型</button>
+            </div>
+            ${tab === 'summary' ? summaryBody : settingsBody}
+          </div>
+        </div>`;
+    }
+
+    const root = document.getElementById('root');
+    if (board === 'tokens') root.innerHTML = renderTokens();
+    else if (board === 'admin-overview') root.innerHTML = renderAdminOverview();
+    else if (board === 'console-overview') root.innerHTML = renderConsoleOverview(false);
+    else if (board === 'console-overview-error') root.innerHTML = renderConsoleOverview(true);
+    else if (board === 'console-subsite') root.innerHTML = renderConsoleSubsite();
+    else if (board === 'console-deployment-settings') root.innerHTML = renderConsoleDeployment('settings');
+    else if (board === 'console-deployment-summary') root.innerHTML = renderConsoleDeployment('summary');
+  </script>
+</body>
+</html>

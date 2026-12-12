@@ -85,7 +85,7 @@
   border-radius: 1px;
 }
 
-/* 系列色：第 1、2 个系列取蓝、橙；第 3 个起两色循环并加斜纹（design 决策 7，待设计师补色） */
+/* 系列色：第 1–4 个系列取蓝、橙、青绿、梅紫；第 5 个起四色循环并加斜纹 */
 .sc-fill-1 {
   background: var(--chart-1);
 }
@@ -94,12 +94,28 @@
   background: var(--chart-2);
 }
 
+.sc-fill-3 {
+  background: var(--chart-3);
+}
+
+.sc-fill-4 {
+  background: var(--chart-4);
+}
+
 .sc-hatch.sc-fill-1 {
   background: repeating-linear-gradient(45deg, var(--chart-1) 0 3px, var(--card) 3px 4px);
 }
 
 .sc-hatch.sc-fill-2 {
   background: repeating-linear-gradient(45deg, var(--chart-2) 0 3px, var(--card) 3px 4px);
+}
+
+.sc-hatch.sc-fill-3 {
+  background: repeating-linear-gradient(45deg, var(--chart-3) 0 3px, var(--card) 3px 4px);
+}
+
+.sc-hatch.sc-fill-4 {
+  background: repeating-linear-gradient(45deg, var(--chart-4) 0 3px, var(--card) 3px 4px);
 }
 
 /* ── 坐标区 ── */
@@ -161,8 +177,16 @@
   fill: var(--chart-2);
 }
 
+.sc-bar-3 {
+  fill: var(--chart-3);
+}
+
+.sc-bar-4 {
+  fill: var(--chart-4);
+}
+
 /* 不完整的点（ChartPoint.partialNote，如不满 7 天的周）：系列色与卡片色各半的浅一档，描边用系列色，
-   柱子轮廓对卡片仍 ≥ 3:1；第 3 个系列起的斜纹整体减淡 */
+   柱子轮廓对卡片仍 ≥ 3:1；第 5 个系列起的斜纹整体减淡 */
 .sc-bar-partial {
   stroke-width: 1;
 }
@@ -181,6 +205,22 @@
 
 .sc-bar-partial-2:not(.sc-bar-partial-hatch) {
   fill: color-mix(in oklab, var(--chart-2) 45%, var(--card));
+}
+
+.sc-bar-partial-3 {
+  stroke: var(--chart-3);
+}
+
+.sc-bar-partial-3:not(.sc-bar-partial-hatch) {
+  fill: color-mix(in oklab, var(--chart-3) 45%, var(--card));
+}
+
+.sc-bar-partial-4 {
+  stroke: var(--chart-4);
+}
+
+.sc-bar-partial-4:not(.sc-bar-partial-hatch) {
+  fill: color-mix(in oklab, var(--chart-4) 45%, var(--card));
 }
 
 .sc-bar-partial-hatch {
@@ -202,18 +242,34 @@
   stroke: var(--chart-2);
 }
 
+.sc-line-3 {
+  stroke: var(--chart-3);
+}
+
+.sc-line-4 {
+  stroke: var(--chart-4);
+}
+
 /* 连到不完整点的一段画虚线 */
 .sc-line-partial {
   stroke-dasharray: 4 4;
 }
 
-/* 斜纹图案（第 3 个系列起）：系列色底上叠卡片色细线 */
+/* 斜纹图案（第 5 个系列起）：系列色底上叠卡片色细线 */
 .sc-hatch-ground-1 {
   fill: var(--chart-1);
 }
 
 .sc-hatch-ground-2 {
   fill: var(--chart-2);
+}
+
+.sc-hatch-ground-3 {
+  fill: var(--chart-3);
+}
+
+.sc-hatch-ground-4 {
+  fill: var(--chart-4);
 }
 
 .sc-hatch-line {

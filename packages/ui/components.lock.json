@@ -1,8 +1,8 @@
 {
-  "src/charts/chart.tsx": "6a342aa63b740a9644638565d1b91ed3d2f0fd572e2b05bbba97d60ba316fe1d",
-  "src/charts/charts.css": "a4813f69b4412c4f21b7e238405dd014b365bb68a114991a9cf1eb79c9c579bf",
+  "src/charts/chart.tsx": "406ca8cbfec707b043f656623adff9c9ae582b1ff9b1b0746567335bafbdda01",
+  "src/charts/charts.css": "3940d9c4b59c2a116364a09520b5b1c46c49f7cba725663cbeb211afaf1b0946",
   "src/charts/funnel.tsx": "6a754188ee1b8107c905286c72dd85efc75f6272b0b841d2bba6207e55303e89",
-  "src/charts/index.ts": "f73c474417c97e386fdaaccc7e0f3633eacf94da52b3b76987cef79f7b35f8e6",
+  "src/charts/index.ts": "a0b16ab1096dbfbaf087f03c8908e5c5b4997b12e15df2893485985516f5bbeb",
   "src/charts/kpi.tsx": "82e9912e09859bd4ee673cfe894695c7d3de6e2301cff553ffe791ca534c95e6",
   "src/charts/pending.tsx": "8cefff38986c77d7e2fc4e96809816d0437ce145563f0284648ee6886d106a30",
   "src/charts/range-tabs.tsx": "5c11ddfd424f24c40752368f9dea3504cfc8ef7bf55a1ded0f5d53fe5181cb56",
