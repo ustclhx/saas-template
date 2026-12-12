@@ -146,7 +146,7 @@ describe('Studio 站点来源', () => {
     // 未经 defineTemplateConfig 校验的脏输入含 default 键时，studioSiteOrigin 也不得递归溢出
     const malformedSites = {
       sites: {
-        default: { hosts: ['alpha.example.test'], name: 'Default' },
+        default: { hosts: ['alpha.example.test'], name: 'Default Site' },
         beta: { hosts: ['beta.example.test'], name: 'Beta' },
       },
     }

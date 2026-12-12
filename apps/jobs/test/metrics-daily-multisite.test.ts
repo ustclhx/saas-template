@@ -450,10 +450,9 @@ describe('多站每日汇总 runMetricsDailyRound', () => {
         const grouped = await populationDigestsBySite(txSql, from, to, knownSites, true)
         for (const siteId of knownSites) {
           const single = await populationDigests(txSql, from, to, { kind: 'site', siteId })
-          expect(
-            [...(grouped.get(siteId)?.entries() ?? [])],
-            `${siteId}@${from}..${to}`,
-          ).toEqual([...single.entries()])
+          expect([...(grouped.get(siteId)?.entries() ?? [])], `${siteId}@${from}..${to}`).toEqual([
+            ...single.entries(),
+          ])
         }
         const singleUnassigned = await populationDigests(txSql, from, to, {
           kind: 'unassigned',

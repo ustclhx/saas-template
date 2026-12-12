@@ -747,7 +747,15 @@ describe('sites 多站配置', () => {
     expect(() =>
       defineTemplateConfig({ app, sites: { alpha: { hosts: ['alpha.example.com'], name: 'A' } } }),
     ).toThrow(/at least 2 sites/)
-    for (const badId of ['all', 'default', UNASSIGNED_SITE, 'Alpha', '-alpha', 'a_b', 'a'.repeat(33)]) {
+    for (const badId of [
+      'all',
+      'default',
+      UNASSIGNED_SITE,
+      'Alpha',
+      '-alpha',
+      'a_b',
+      'a'.repeat(33),
+    ]) {
       expect(
         () =>
           defineTemplateConfig({
