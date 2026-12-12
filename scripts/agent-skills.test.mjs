@@ -63,8 +63,8 @@ test('页面技能第 1 步检查原型索引，缺失时转入 ui-design', () =
     assert.match(first, /docs\/design-system\/prototypes\/README\.md/, `${name} 缺少模板原型索引`)
     assert.match(
       first,
-      /`docs\/design-system\.md` §8\.2[^\n]*同名 PNG[^\n]*两个导出入口都失败[^\n]*`PNG\.md`[^\n]*存量豁免/,
-      `${name} 缺少 PNG 关卡引用`,
+      /`docs\/design-system\.md` §8\.2[^\n]*同名 PNG[^\n]*仅 Artifact 导出适用两个导出入口都失败时的 `PNG\.md` 未导出记录[^\n]*本地样张没有导出失败的豁免[^\n]*存量豁免/,
+      `${name} 缺少 PNG 关卡引用或 Artifact 豁免边界`,
     )
     if (name !== 'ui-design') assert.match(first, /转入 `ui-design`/)
   }
@@ -108,8 +108,21 @@ test('设计关卡：确认者分使用者与设计师，真机验收不是前�
   // 核心流程清单只在规范中定义，技能引用
   for (const flow of ['注册与登录', '生成', '付费墙', '结账'])
     assert.ok(gate.includes(flow), `设计规范核心流程缺少「${flow}」`)
-  for (const name of ['new-page', 'new-static-page'])
-    assert.match(skill(name), /不能出稿的 agent[^\n]*找设计师出稿/, `${name} 缺设计稿时应找设计师`)
+  for (const dir of ['.agents/skills', '.claude/skills']) {
+    for (const name of ['new-page', 'new-static-page']) {
+      const text = read(`${dir}/${name}/SKILL.md`)
+      assert.match(
+        text,
+        /出稿资格按 `docs\/design-system\.md` §8\.2 判定[^\n]*承担设计师职责[^\n]*§8\.2 出稿（含本地样张）[^\n]*不承担设计师职责[^\n]*转交设计师[^\n]*没有设计师时停止并报告/,
+        `${dir}/${name} 缺按 §8.2 职责判定的出稿资格说明`,
+      )
+      assert.doesNotMatch(
+        text,
+        /Codex、子代理、并行 worker/,
+        `${dir}/${name} 不应再按身份名单列出不能出稿`,
+      )
+    }
+  }
 })
 
 test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 副本', () => {
@@ -121,8 +134,31 @@ test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 
   assert.match(copy, /每块画板[^\n]*原尺寸 PNG/)
   assert.match(copy, /#play-<画板名>[\s\S]*`Export`[\s\S]*PNG 1×/)
   assert.match(copy, /原型视图找不到 `Export`[^\n]*回到画布视图[^\n]*\n[^\n]*Export artboard/)
-  assert.match(copy, /两个入口都尝试后仍失败[^\n]*`PNG\.md`[^\n]*「未导出」和失败原因/)
+  assert.match(
+    copy,
+    /仅 Artifact 导出适用：两个入口都尝试后仍失败[^\n]*`PNG\.md`[^\n]*「未导出」和失败原因/,
+  )
+  assert.match(copy, /本地样张[^\n]*没有导出失败的 `PNG\.md` 豁免/)
+  assert.match(copy, /把副本目录路径与各画板 PNG 发给使用者查看/)
   assert.doesNotMatch(copy, /All artboards/)
+  for (const dir of ['.agents/skills', '.claude/skills']) {
+    const uiDesign = read(`${dir}/ui-design/SKILL.md`)
+    assert.match(
+      uiDesign,
+      /出稿资格按职责区分[\s\S]*承担设计师职责[\s\S]*本地样张出稿/,
+      `${dir}/ui-design 缺少按职责区分出稿资格`,
+    )
+    assert.match(
+      uiDesign,
+      /两种交付方式[\s\S]*claude\.ai Design Artifact[\s\S]*本地样张/,
+      `${dir}/ui-design 缺少本地样张交付方式`,
+    )
+    assert.match(
+      uiDesign,
+      /用浏览器[^\n]*按画板尺寸截/,
+      `${dir}/ui-design 缺少本地样张浏览器截图说明`,
+    )
+  }
   assert.match(
     acceptance,
     /^# 仅当副本里有 768 宽画板时执行\n[^\n]*playwright screenshot[^\n]*--viewport-size=768,1024[^\n]*--color-scheme=light/m,
@@ -135,15 +171,27 @@ test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 
   const doc = read('docs/design-system.md')
   const [, gate] = doc.split(/\n### 8\.[23] /)
   assert.match(gate, /每一块都做成单独画板，各有一张 PNG。\s*tweak 切换只用于矩阵之外/)
-  assert.match(gate, /^- \*\*关卡检查\*\*[^\n]*\.dc\.html[^\n]*同名 PNG/m)
-  assert.match(gate, /两个入口都尝试后仍未取得 PNG[^\n]*`PNG\.md`[^\n]*实际失败原因/)
+  assert.match(
+    gate,
+    /两种交付方式[\s\S]*claude\.ai Design Artifact[\s\S]*本地样张[^\n]*不能创建 Artifact[^\n]*`<画板>\.html`[^\n]*浏览器按画板尺寸截图[^\n]*副本目录路径与 PNG 发给确认者查看/,
+  )
+  assert.match(
+    gate,
+    /出稿资格按职责区分[^\n]*承担设计师职责[^\n]*不能创建 Artifact[^\n]*本地样张出稿[\s\S]*不能出稿的 agent[^\n]*不承担设计师职责/,
+  )
+  assert.doesNotMatch(gate, /即不能创建 Artifact 或不承担设计师职责/)
+  assert.match(gate, /^- \*\*关卡检查\*\*[^\n]*\.dc\.html[^\n]*本地样张[^\n]*\.html[^\n]*同名 PNG/m)
+  assert.match(
+    gate,
+    /`PNG\.md` 的两个导出入口豁免\*\*只适用于 Artifact 导出\*\*[^\n]*两个入口都尝试后仍未取得 PNG[^\n]*`PNG\.md`[^\n]*实际失败原因[\s\S]*本地样张[^\n]*没有导出失败的豁免/,
+  )
   assert.match(gate, /2026-12-02 之前登记的行豁免 PNG/)
   assert.match(doc, /^\| 表头、徽标、标签页[^\n]*区分相邻条目[^\n]*标签栏横向滚动/m)
   if (!derived) {
     const index = read('docs/design-system/prototypes/README.md')
     assert.match(
       index,
-      /\[设计规范 §8\.2\][^\n]*同名 PNG。\n两个导出入口都失败[^\n]*`PNG\.md`[^\n]*存量豁免/,
+      /\[设计规范 §8\.2\][^\n]*同名 PNG。\n仅 Artifact 导出适用两个导出入口都失败时的 `PNG\.md` 未导出记录[^\n]*本地样张没有导出失败的豁免[^\n]*存量豁免/,
     )
   }
 })

@@ -13,12 +13,12 @@ description: 为本模板新增需要登录的 app 空间页面或 admin 后台�
 
 1. 判断是否需要设计稿：新增页面与较大布局改动需要，文案、小样式与缺陷修复免；唯一标准见 `docs/design-system.md` §8.1，拿不准时向设计师或使用者确认。
 2. 需要时查原型索引（衍生项目 `docs/design/prototypes/README.md`，模板 `docs/design-system/prototypes/README.md`）。
-   按 `docs/design-system.md` §8.2 核对本页面的索引行、画板源码与同名 PNG。两个导出入口都失败时核对 `PNG.md` 的未导出记录，存量豁免按该节执行。
+   按 `docs/design-system.md` §8.2 核对本页面的索引行、画板源码与同名 PNG。仅 Artifact 导出适用两个导出入口都失败时的 `PNG.md` 未导出记录（本地样张没有导出失败的豁免），存量豁免按该节执行。
    ```sh
    INDEX=$(test -f .template-base.json && echo docs/design/prototypes/README.md || echo docs/design-system/prototypes/README.md)
    grep -n '<页面或路由>' "$INDEX"
    ```
-3. 不通过时转入 `ui-design` 技能；在此之前不创建路由或组件文件。不能出稿的 agent（Codex、子代理、并行 worker）找设计师出稿，项目没有设计师时停止并报告。
+3. 不通过时转入 `ui-design` 技能；在此之前不创建路由或组件文件。出稿资格按 `docs/design-system.md` §8.2 判定：承担设计师职责的 agent 可按 §8.2 出稿（含本地样张）；不承担设计师职责的 agent 不自行出稿，转交设计师出稿，项目没有设计师时停止并报告。
 4. 实现以副本为准，只用 `@saas/ui` 与 `@saas/ui/project` 的组件，缺组件先补组件。
 
 再读 `AGENTS.md`、`docs/01-architecture.md`、`docs/02-project-structure.md`；并行修改导航或文案时读 `docs/09-parallel-plan.md` §3/§6。记录路由、角色、读写行为、数据来源、启用语言和开关，寻找同类页面后再创建文件：

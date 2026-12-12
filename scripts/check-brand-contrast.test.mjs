@@ -820,13 +820,17 @@ test('不带 :root 的类或属性选择器覆盖检查用到的颜色变量时�
 test('留存格文字色改错、系列色对卡片不足 3:1 时失败', async (t) => {
   const { result } = await fixture(
     t,
-    ':root { --chart-ramp-text-5: #171717; }\n.dark { --chart-2: #6b3a1f; }\n',
+    ':root { --chart-ramp-text-5: #171717; --chart-3: #8fd9d0; }\n.dark { --chart-2: #6b3a1f; --chart-4: #4d2247; }\n',
   )
   const keys = violationKeys(result)
   assert.ok(keys.includes('global light 留存格 5 文字'), keys.join('\n'))
   assert.ok(keys.includes('global dark 留存格 5 文字'), keys.join('\n'))
   assert.ok(keys.includes('global dark 图表 --chart-2 / card'), keys.join('\n'))
   assert.ok(!keys.includes('global light 图表 --chart-2 / card'), keys.join('\n'))
+  assert.ok(keys.includes('global light 图表 --chart-3 / card'), keys.join('\n'))
+  assert.ok(!keys.includes('global dark 图表 --chart-3 / card'), keys.join('\n'))
+  assert.ok(keys.includes('global dark 图表 --chart-4 / card'), keys.join('\n'))
+  assert.ok(!keys.includes('global light 图表 --chart-4 / card'), keys.join('\n'))
 })
 
 // 评审第 2 轮：徽标实际所在的表面与 Studio 提示的卡片叠色

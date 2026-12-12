@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ChartTokensDark — 事项 262 多站统计设计样张</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="root">
+        <div class="console-shell" style="padding-top:24px;">
+          <div class="stack-24">
+            <div class="spread">
+              <div>
+                <h1 class="page-h1">图表系列色规范（4 实色 + 第 5 系列起斜纹）</h1>
+                <div class="caption muted">深色卡片底 #171717 · 全部对比度 ≥ 4.41:1（标准 ≥ 3:1）</div>
+              </div>
+              <span class="badge">深色主题</span>
+            </div>
+            <div class="swatch-grid">
+                <div class="swatch-card">
+                  <div class="swatch-block" style="background:var(--chart-1)">
+                    <span>--chart-1</span>
+                    <code>#338ced</code>
+                  </div>
+                  <div class="stack-8">
+                    <div class="spread"><strong>蓝（系列 1）</strong><span class="badge ok">5.22:1</span></div>
+                    <div class="caption muted">总控台示例：Arcanumber</div>
+                    <div class="swatch-sub-row">
+                      <div class="swatch-mini" style="background:color-mix(in oklab, var(--chart-1) 45%, var(--card)); border:1px solid var(--chart-1); color:var(--fg);">90 天不满周</div>
+                      <div class="swatch-mini sc-hatch sc-fill-1" style="border:1px solid var(--border); color:var(--fg);"><span style="background:var(--card);padding:0 4px;border-radius:3px;">系列 5 斜纹</span></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="swatch-card">
+                  <div class="swatch-block" style="background:var(--chart-2)">
+                    <span>--chart-2</span>
+                    <code>#e76624</code>
+                  </div>
+                  <div class="stack-8">
+                    <div class="spread"><strong>橙（系列 2）</strong><span class="badge ok">5.40:1</span></div>
+                    <div class="caption muted">总控台示例：干支日</div>
+                    <div class="swatch-sub-row">
+                      <div class="swatch-mini" style="background:color-mix(in oklab, var(--chart-2) 45%, var(--card)); border:1px solid var(--chart-2); color:var(--fg);">90 天不满周</div>
+                      <div class="swatch-mini sc-hatch sc-fill-2" style="border:1px solid var(--border); color:var(--fg);"><span style="background:var(--card);padding:0 4px;border-radius:3px;">系列 6 斜纹</span></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="swatch-card">
+                  <div class="swatch-block" style="background:var(--chart-3)">
+                    <span>--chart-3</span>
+                    <code>#25b8a4</code>
+                  </div>
+                  <div class="stack-8">
+                    <div class="spread"><strong>青绿（系列 3 · 新增）</strong><span class="badge ok">7.23:1</span></div>
+                    <div class="caption muted">总控台示例：MemeWhirl</div>
+                    <div class="swatch-sub-row">
+                      <div class="swatch-mini" style="background:color-mix(in oklab, var(--chart-3) 45%, var(--card)); border:1px solid var(--chart-3); color:var(--fg);">90 天不满周</div>
+                      <div class="swatch-mini sc-hatch sc-fill-3" style="border:1px solid var(--border); color:var(--fg);"><span style="background:var(--card);padding:0 4px;border-radius:3px;">系列 7 斜纹</span></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="swatch-card">
+                  <div class="swatch-block" style="background:var(--chart-4)">
+                    <span>--chart-4</span>
+                    <code>#b85da8</code>
+                  </div>
+                  <div class="stack-8">
+                    <div class="spread"><strong>梅紫（系列 4 · 新增）</strong><span class="badge ok">4.41:1</span></div>
+                    <div class="caption muted">总控台示例：第 4 站预留</div>
+                    <div class="swatch-sub-row">
+                      <div class="swatch-mini" style="background:color-mix(in oklab, var(--chart-4) 45%, var(--card)); border:1px solid var(--chart-4); color:var(--fg);">90 天不满周</div>
+                      <div class="swatch-mini sc-hatch sc-fill-4" style="border:1px solid var(--border); color:var(--fg);"><span style="background:var(--card);padding:0 4px;border-radius:3px;">系列 8 斜纹</span></div>
+                    </div>
+                  </div>
+                </div>
+            </div>
+            <div class="charts-grid">
+        <section class="sc-card">
+          <div class="sc-card-head">
+            <h3 class="sc-title">90 天按周堆叠（4 实色 + 首尾不满一周浅色描边）</h3>
+            <ul class="sc-legend"><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span>Arcanumber</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span>干支日</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span>MemeWhirl</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-4"></span>第 4 站</li></ul>
+          </div>
+          <div class="sc-chart">
+            <div class="sc-yaxis"><span>50</span><span>25</span><span>0</span></div>
+            <div class="sc-plot-col">
+              <div class="sc-plot">
+                <svg class="sc-svg" viewBox="0 0 528 180" preserveAspectRatio="none">
+                  <path class="sc-grid" vector-effect="non-scaling-stroke" d="M0 0.5H528M0 90H528M0 179.5H528" />
+                  <path d="M49.3 180.0V129.6Q49.3 129.6 49.3 129.6H72.5Q72.5 129.6 72.5 129.6V180.0ZM90.0 180.0V136.8Q90.0 136.8 90.0 136.8H113.1Q113.1 136.8 113.1 136.8V180.0ZM130.6 180.0V122.4Q130.6 122.4 130.6 122.4H153.7Q153.7 122.4 153.7 122.4V180.0ZM171.2 180.0V126.0Q171.2 126.0 171.2 126.0H194.3Q194.3 126.0 194.3 126.0V180.0ZM211.8 180.0V115.2Q211.8 115.2 211.8 115.2H235.0Q235.0 115.2 235.0 115.2V180.0ZM252.4 180.0V133.2Q252.4 133.2 252.4 133.2H275.6Q275.6 133.2 275.6 133.2V180.0ZM293.0 180.0V118.8Q293.0 118.8 293.0 118.8H316.2Q316.2 118.8 316.2 118.8V180.0ZM333.7 180.0V122.4Q333.7 122.4 333.7 122.4H356.8Q356.8 122.4 356.8 122.4V180.0ZM374.3 180.0V111.6Q374.3 111.6 374.3 111.6H397.4Q397.4 111.6 397.4 111.6V180.0ZM414.9 180.0V126.0Q414.9 126.0 414.9 126.0H438.0Q438.0 126.0 438.0 126.0V180.0ZM455.5 180.0V115.2Q455.5 115.2 455.5 115.2H478.7Q478.7 115.2 478.7 115.2V180.0Z" class="sc-bar-1" /><path d="M49.3 127.6V93.6Q49.3 93.6 49.3 93.6H72.5Q72.5 93.6 72.5 93.6V127.6ZM90.0 134.8V104.4Q90.0 104.4 90.0 104.4H113.1Q113.1 104.4 113.1 104.4V134.8ZM130.6 120.4V82.8Q130.6 82.8 130.6 82.8H153.7Q153.7 82.8 153.7 82.8V120.4ZM171.2 124.0V82.8Q171.2 82.8 171.2 82.8H194.3Q194.3 82.8 194.3 82.8V124.0ZM211.8 113.2V79.2Q211.8 79.2 211.8 79.2H235.0Q235.0 79.2 235.0 79.2V113.2ZM252.4 131.2V100.8Q252.4 100.8 252.4 100.8H275.6Q275.6 100.8 275.6 100.8V131.2ZM293.0 116.8V72.0Q293.0 72.0 293.0 72.0H316.2Q316.2 72.0 316.2 72.0V116.8ZM333.7 120.4V82.8Q333.7 82.8 333.7 82.8H356.8Q356.8 82.8 356.8 82.8V120.4ZM374.3 109.6V68.4Q374.3 68.4 374.3 68.4H397.4Q397.4 68.4 397.4 68.4V109.6ZM414.9 124.0V86.4Q414.9 86.4 414.9 86.4H438.0Q438.0 86.4 438.0 86.4V124.0ZM455.5 113.2V64.8Q455.5 64.8 455.5 64.8H478.7Q478.7 64.8 478.7 64.8V113.2Z" class="sc-bar-2" /><path d="M49.3 91.6V68.4Q49.3 68.4 49.3 68.4H72.5Q72.5 68.4 72.5 68.4V91.6ZM90.0 102.4V75.6Q90.0 75.6 90.0 75.6H113.1Q113.1 75.6 113.1 75.6V102.4ZM130.6 80.8V50.4Q130.6 50.4 130.6 50.4H153.7Q153.7 50.4 153.7 50.4V80.8ZM171.2 80.8V54.0Q171.2 54.0 171.2 54.0H194.3Q194.3 54.0 194.3 54.0V80.8ZM211.8 77.2V43.2Q211.8 43.2 211.8 43.2H235.0Q235.0 43.2 235.0 43.2V77.2ZM252.4 98.8V75.6Q252.4 75.6 252.4 75.6H275.6Q275.6 75.6 275.6 75.6V98.8ZM293.0 70.0V39.6Q293.0 39.6 293.0 39.6H316.2Q316.2 39.6 316.2 39.6V70.0ZM333.7 80.8V43.2Q333.7 43.2 333.7 43.2H356.8Q356.8 43.2 356.8 43.2V80.8ZM374.3 66.4V32.4Q374.3 32.4 374.3 32.4H397.4Q397.4 32.4 397.4 32.4V66.4ZM414.9 84.4V57.6Q414.9 57.6 414.9 57.6H438.0Q438.0 57.6 438.0 57.6V84.4ZM455.5 62.8V32.4Q455.5 32.4 455.5 32.4H478.7Q478.7 32.4 478.7 32.4V62.8Z" class="sc-bar-3" /><path d="M49.3 66.4V53.4Q49.3 50.4 52.3 50.4H69.5Q72.5 50.4 72.5 53.4V66.4ZM90.0 73.6V64.2Q90.0 61.2 93.0 61.2H110.1Q113.1 61.2 113.1 64.2V73.6ZM130.6 48.4V31.8Q130.6 28.8 133.6 28.8H150.7Q153.7 28.8 153.7 31.8V48.4ZM171.2 52.0V39.0Q171.2 36.0 174.2 36.0H191.3Q194.3 36.0 194.3 39.0V52.0ZM211.8 41.2V24.6Q211.8 21.6 214.8 21.6H232.0Q235.0 21.6 235.0 24.6V41.2ZM252.4 73.6V60.6Q252.4 57.6 255.4 57.6H272.6Q275.6 57.6 275.6 60.6V73.6ZM293.0 37.6V21.0Q293.0 18.0 296.0 18.0H313.2Q316.2 18.0 316.2 21.0V37.6ZM333.7 41.2V21.0Q333.7 18.0 336.7 18.0H353.8Q356.8 18.0 356.8 21.0V41.2ZM374.3 30.4V13.8Q374.3 10.8 377.3 10.8H394.4Q397.4 10.8 397.4 13.8V30.4ZM414.9 55.6V42.6Q414.9 39.6 417.9 39.6H435.0Q438.0 39.6 438.0 42.6V55.6ZM455.5 30.4V13.8Q455.5 10.8 458.5 10.8H475.7Q478.7 10.8 478.7 13.8V30.4Z" class="sc-bar-4" />
+                  <path d="M8.7 180.0V144.0Q8.7 144.0 8.7 144.0H31.9Q31.9 144.0 31.9 144.0V180.0ZM496.1 180.0V154.8Q496.1 154.8 496.1 154.8H519.3Q519.3 154.8 519.3 154.8V180.0Z" class="sc-bar-partial sc-bar-partial-1" vector-effect="non-scaling-stroke" /><path d="M8.7 142.0V115.2Q8.7 115.2 8.7 115.2H31.9Q31.9 115.2 31.9 115.2V142.0ZM496.1 152.8V136.8Q496.1 136.8 496.1 136.8H519.3Q519.3 136.8 519.3 136.8V152.8Z" class="sc-bar-partial sc-bar-partial-2" vector-effect="non-scaling-stroke" /><path d="M8.7 113.2V93.6Q8.7 93.6 8.7 93.6H31.9Q31.9 93.6 31.9 93.6V113.2ZM496.1 134.8V122.4Q496.1 122.4 496.1 122.4H519.3Q519.3 122.4 519.3 122.4V134.8Z" class="sc-bar-partial sc-bar-partial-3" vector-effect="non-scaling-stroke" /><path d="M8.7 91.6V82.2Q8.7 79.2 11.7 79.2H28.9Q31.9 79.2 31.9 82.2V91.6ZM496.1 120.4V114.6Q496.1 111.6 499.1 111.6H516.3Q519.3 111.6 519.3 114.6V120.4Z" class="sc-bar-partial sc-bar-partial-4" vector-effect="non-scaling-stroke" />
+                </svg>
+              </div>
+              <div class="sc-xaxis"><span>09/14</span><span>10/05</span><span>10/26</span><span>11/16</span><span>12/07</span></div>
+            </div>
+          </div>
+        </section>
+        <section class="sc-card">
+          <div class="sc-card-head">
+            <h3 class="sc-title">5 站堆叠（前 4 实色 + 第 5 站起蓝斜纹）</h3>
+            <ul class="sc-legend"><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span>Arcanumber</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span>干支日</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span>MemeWhirl</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-4"></span>站点 4</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-1 sc-hatch"></span>站点 5</li></ul>
+          </div>
+          <div class="sc-chart">
+            <div class="sc-yaxis"><span>40</span><span>20</span><span>0</span></div>
+            <div class="sc-plot-col">
+              <div class="sc-plot">
+                <svg class="sc-svg" viewBox="0 0 528 180" preserveAspectRatio="none">
+                  <defs><pattern id="tok-5-h-4" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" style="fill:var(--chart-1)" /><line x1="0" y1="0" x2="0" y2="4" style="stroke:var(--card);stroke-width:1" /></pattern></defs>
+                  <path class="sc-grid" vector-effect="non-scaling-stroke" d="M0 0.5H528M0 90H528M0 179.5H528" />
+                  <path d="M23.7 180.0V144.0Q23.7 144.0 23.7 144.0H51.7Q51.7 144.0 51.7 144.0V180.0ZM99.1 180.0V135.0Q99.1 135.0 99.1 135.0H127.1Q127.1 135.0 127.1 135.0V180.0ZM174.6 180.0V139.5Q174.6 139.5 174.6 139.5H202.6Q202.6 139.5 202.6 139.5V180.0ZM250.0 180.0V130.5Q250.0 130.5 250.0 130.5H278.0Q278.0 130.5 278.0 130.5V180.0ZM325.4 180.0V135.0Q325.4 135.0 325.4 135.0H353.4Q353.4 135.0 353.4 135.0V180.0ZM400.9 180.0V126.0Q400.9 126.0 400.9 126.0H428.9Q428.9 126.0 428.9 126.0V180.0ZM476.3 180.0V139.5Q476.3 139.5 476.3 139.5H504.3Q504.3 139.5 504.3 139.5V180.0Z" class="sc-bar-1" /><path d="M23.7 142.0V117.0Q23.7 117.0 23.7 117.0H51.7Q51.7 117.0 51.7 117.0V142.0ZM99.1 133.0V103.5Q99.1 103.5 99.1 103.5H127.1Q127.1 103.5 127.1 103.5V133.0ZM174.6 137.5V112.5Q174.6 112.5 174.6 112.5H202.6Q202.6 112.5 202.6 112.5V137.5ZM250.0 128.5V94.5Q250.0 94.5 250.0 94.5H278.0Q278.0 94.5 278.0 94.5V128.5ZM325.4 133.0V99.0Q325.4 99.0 325.4 99.0H353.4Q353.4 99.0 353.4 99.0V133.0ZM400.9 124.0V94.5Q400.9 94.5 400.9 94.5H428.9Q428.9 94.5 428.9 94.5V124.0ZM476.3 137.5V112.5Q476.3 112.5 476.3 112.5H504.3Q504.3 112.5 504.3 112.5V137.5Z" class="sc-bar-2" /><path d="M23.7 115.0V94.5Q23.7 94.5 23.7 94.5H51.7Q51.7 94.5 51.7 94.5V115.0ZM99.1 101.5V76.5Q99.1 76.5 99.1 76.5H127.1Q127.1 76.5 127.1 76.5V101.5ZM174.6 110.5V85.5Q174.6 85.5 174.6 85.5H202.6Q202.6 85.5 202.6 85.5V110.5ZM250.0 92.5V63.0Q250.0 63.0 250.0 63.0H278.0Q278.0 63.0 278.0 63.0V92.5ZM325.4 97.0V72.0Q325.4 72.0 325.4 72.0H353.4Q353.4 72.0 353.4 72.0V97.0ZM400.9 92.5V63.0Q400.9 63.0 400.9 63.0H428.9Q428.9 63.0 428.9 63.0V92.5ZM476.3 110.5V90.0Q476.3 90.0 476.3 90.0H504.3Q504.3 90.0 504.3 90.0V110.5Z" class="sc-bar-3" /><path d="M23.7 92.5V76.5Q23.7 76.5 23.7 76.5H51.7Q51.7 76.5 51.7 76.5V92.5ZM99.1 74.5V58.5Q99.1 58.5 99.1 58.5H127.1Q127.1 58.5 127.1 58.5V74.5ZM174.6 83.5V72.0Q174.6 72.0 174.6 72.0H202.6Q202.6 72.0 202.6 72.0V83.5ZM250.0 61.0V40.5Q250.0 40.5 250.0 40.5H278.0Q278.0 40.5 278.0 40.5V61.0ZM325.4 70.0V54.0Q325.4 54.0 325.4 54.0H353.4Q353.4 54.0 353.4 54.0V70.0ZM400.9 61.0V40.5Q400.9 40.5 400.9 40.5H428.9Q428.9 40.5 428.9 40.5V61.0ZM476.3 88.0V72.0Q476.3 72.0 476.3 72.0H504.3Q504.3 72.0 504.3 72.0V88.0Z" class="sc-bar-4" /><path d="M23.7 74.5V66.0Q23.7 63.0 26.7 63.0H48.7Q51.7 63.0 51.7 66.0V74.5ZM99.1 56.5V48.0Q99.1 45.0 102.1 45.0H124.1Q127.1 45.0 127.1 48.0V56.5ZM174.6 70.0V57.0Q174.6 54.0 177.6 54.0H199.6Q202.6 54.0 202.6 57.0V70.0ZM250.0 38.5V30.0Q250.0 27.0 253.0 27.0H275.0Q278.0 27.0 278.0 30.0V38.5ZM325.4 52.0V39.0Q325.4 36.0 328.4 36.0H350.4Q353.4 36.0 353.4 39.0V52.0ZM400.9 38.5V30.0Q400.9 27.0 403.9 27.0H425.9Q428.9 27.0 428.9 30.0V38.5ZM476.3 70.0V61.5Q476.3 58.5 479.3 58.5H501.3Q504.3 58.5 504.3 61.5V70.0Z" fill="url(#tok-5-h-4)" />
+                </svg>
+              </div>
+              <div class="sc-xaxis"><span>12/05</span><span>12/06</span><span>12/07</span><span>12/08</span><span>12/09</span><span>12/10</span><span>12/11</span></div>
+            </div>
+          </div>
+        </section>
+            </div>
+          </div>
+        </div>
+  </div>
+</body>
+</html>

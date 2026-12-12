@@ -9,6 +9,7 @@ export {
   DualLineChart,
   type HeadingLevel,
   StackedBarChart,
+  seriesTone,
 } from './chart.tsx'
 export { FunnelCard, type FunnelCardProps, type FunnelStep } from './funnel.tsx'
 export { KpiCard, type KpiCardProps, KpiGrid, type KpiGridProps, Sparkline } from './kpi.tsx'

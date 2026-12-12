@@ -16,6 +16,7 @@ import {
   RetentionTable,
   retentionStep,
   StackedBarChart,
+  seriesTone,
 } from '../src/charts/index.ts'
 
 // openspec admin-charts-console tasks.md 2.2：图表组件与纯函数
@@ -484,25 +485,66 @@ describe('StackedBarChart / DualLineChart', () => {
     expect(screen.getByText('refund-Dec 2')).toBeTruthy()
   })
 
-  it('横轴最多 5 个刻度，首尾必含；第 3 个系列起加斜纹', () => {
-    const { container } = render(
+  it('seriesTone：前 4 个系列实色（1–4），第 5 个起四色循环加斜纹', () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map(seriesTone)).toEqual([
+      { color: 1, hatch: false },
+      { color: 2, hatch: false },
+      { color: 3, hatch: false },
+      { color: 4, hatch: false },
+      { color: 1, hatch: true },
+      { color: 2, hatch: true },
+      { color: 3, hatch: true },
+      { color: 4, hatch: true },
+    ])
+  })
+
+  it('横轴最多 5 个刻度，首尾必含；前 4 个系列实色，第 5 个系列起加斜纹', () => {
+    const fourSeries = [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }]
+    const { container, rerender } = render(
       <StackedBarChart
         title="Sign-ups by site"
         alt="by site"
         emptyText="empty-x"
-        series={[{ label: 'A' }, { label: 'B' }, { label: 'C' }]}
+        series={fourSeries}
         points={Array.from({ length: 30 }, (_, i) => ({
           tick: `t${i}`,
           title: `d${i}`,
-          values: [1, 2, 3],
+          values: [1, 2, 3, 4],
         }))}
         formatValue={String}
       />,
     )
     const ticks = [...container.querySelectorAll('.sc-tick')].map((t) => t.textContent)
     expect(ticks).toEqual(['t0', 't7', 't15', 't22', 't29'])
+    expect(container.querySelectorAll('pattern')).toHaveLength(0)
+    expect(container.querySelectorAll('.sc-legend .sc-hatch')).toHaveLength(0)
+    expect([1, 2, 3, 4].every((n) => container.querySelector(`.sc-bar-${n}`) !== null)).toBe(true)
+
+    rerender(
+      <StackedBarChart
+        title="Sign-ups by site"
+        alt="by site"
+        emptyText="empty-x"
+        series={[...fourSeries, { label: 'E' }]}
+        points={[
+          { tick: 't0', title: 'd0', values: [1, 2, 3, 4, 5] },
+          { tick: 't1', title: 'd1', values: [1, 2, 3, 4, 5], partialNote: 'partial-x' },
+        ]}
+        formatValue={String}
+      />,
+    )
     expect(container.querySelectorAll('pattern')).toHaveLength(1)
+    expect(container.querySelector('pattern rect')?.getAttribute('class')).toBe('sc-hatch-ground-1')
     expect(container.querySelectorAll('.sc-legend .sc-hatch')).toHaveLength(1)
+    expect(
+      [...container.querySelectorAll('path[data-partial]')].map((el) => el.getAttribute('class')),
+    ).toEqual([
+      'sc-bar-partial sc-bar-partial-1',
+      'sc-bar-partial sc-bar-partial-2',
+      'sc-bar-partial sc-bar-partial-3',
+      'sc-bar-partial sc-bar-partial-4',
+      'sc-bar-partial sc-bar-partial-1 sc-bar-partial-hatch',
+    ])
   })
 })
 

@@ -96,7 +96,7 @@ grep -nE -- '^ *--[a-z0-9-]+:' apps/web/src/styles/brand.css
 | 层级 | `--z-sticky` `--z-overlay` `--z-modal` `--z-popover` `--z-tooltip` `--z-toast` | — | 离开组件流的浮层只用这些值；Toast 在模态与提示之上 |
 | 控件 | `--control-border` `--field-border` `--switch-thumb-on` `--switch-thumb-off` | — | 复选框边框与开关关闭轨道、输入类边框、开关滑块 |
 | 字体 | `--font-sans` | `font-sans` | 自托管 Inter 可变字体（opsz），中文回退系统字体 |
-| 图表色 | `--chart-1`（蓝）`--chart-2`（橙）`--chart-spark` `--chart-grid` `--chart-guide` `--chart-ramp-1` … `-6` `--chart-ramp-text-1` … `-6` | —（不提供工具类） | **只用于图表**（[§6.5](#65-图表)）：系列色、走势线、网格、悬停参考线与留存蓝阶（每档配一个格内文字色），浅深各一套、蓝阶共用；不随预设与品牌层变化。系列色与走势线对卡片 ≥ 3:1、留存格文字对格子 ≥ 4.5:1（`pnpm check:ui` 与预设测试）；页面与插件里（`.tsx`、`.ts`、样式表，含品牌层 `brand.css` 覆盖）出现 `--chart-*` 时 `check:ui` 的 `chart-token` 报错 |
+| 图表色 | `--chart-1`（蓝）`--chart-2`（橙）`--chart-3`（青绿）`--chart-4`（梅紫）`--chart-spark` `--chart-grid` `--chart-guide` `--chart-ramp-1` … `-6` `--chart-ramp-text-1` … `-6` | —（不提供工具类） | **只用于图表**（[§6.5](#65-图表)）：系列色、走势线、网格、悬停参考线与留存蓝阶（每档配一个格内文字色），浅深各一套、蓝阶共用；不随预设与品牌层变化。系列色与走势线对卡片 ≥ 3:1、留存格文字对格子 ≥ 4.5:1（`pnpm check:ui` 与预设测试）；页面与插件里（`.tsx`、`.ts`、样式表，含品牌层 `brand.css` 覆盖）出现 `--chart-*` 时 `check:ui` 的 `chart-token` 报错 |
 
 新增 token 先改基线（模板）或品牌层（项目），再用工具类引用；页面中不出现原始颜色值。
 
@@ -1079,7 +1079,7 @@ PY
 
 ### 6.5 图表
 
-`@saas/ui/charts`（admin-charts-console，设计稿 [`admin-charts/`](design-system/prototypes/admin-charts/)）：后台概况与总控台共用。
+`@saas/ui/charts`（admin-charts-console / split-multisite-stats，设计稿 [`admin-charts/`](design-system/prototypes/admin-charts/)、[`multisite-stats/`](design-system/prototypes/multisite-stats/)）：后台概况与总控台共用。
 只依赖 React，不用 Tailwind 类名与第三方图表库，类名带 `sc-` 前缀，样式在 `@saas/ui/charts.css`，只用图表色与现有语义 token；
 `src/charts/` 不导入目录外的模块（总控台按目录原样复制）。页面按路由引入样式：`import chartsCss from '@saas/ui/charts.css?url'`，
 在路由 `head` 的 `links` 加 `{ rel: 'stylesheet', href: chartsCss }`，公开页不加载。文字全部由调用方传入（没有默认文案）。
@@ -1089,7 +1089,7 @@ PY
 |---|---|---|
 | `KpiCard` | `label`、`labelAddon?`（算法说明的悬停提示）、`value`、`deltaLabel`、`delta`（`formatDelta` 结果或 null）、`noDelta`、`deltaUnit?`、`goodWhen?`、`spark?` | 涨跌按 `goodWhen`（默认上升为好）用 `--success-text` / `--destructive`，持平与无数据为次要色；走势线装饰性；涨跌数字与单位整体换行，不撑出卡片 |
 | `KpiGrid` | `className`（列数等布局）、`children`（一排 `KpiCard`） | 每张卡片的变化文字与最短 48 的走势线都放得下时整组同行，有一张放不下就整组把走势线换到下一行靠右，同一排高低一致 |
-| `StackedBarChart` / `DualLineChart` | `title`、`alt`、`emptyText`、`series[{ label }]`、`points[{ tick, title, values, partialNote? }]`、`formatValue`、`tooltip?`、`legendExtra?` | 纵轴 0 / 中 / `niceMax`；横轴最多 5 个刻度；第 1、2 个系列蓝、橙，第 3 个起两色循环加斜纹；负数按 0 画、提示显示原值；非零柱段至少约 2px 高，堆叠缝隙不吞掉小值；双线图只有一个点时直接画点；悬停、触屏点按（抬手时按点按位置选点，在图上滑动页面不选点）或 Tab 聚焦（默认最近一点）后方向键 / Home / End 逐点显示提示（读屏播报），Esc 关闭；提示框放参考线旁、放不下时翻边或贴住坐标区一端，最宽为坐标区宽度，窗口缩放时按新宽度重新定位，不撑出页面；带 `partialNote` 的点（如不满 7 天的周）柱子画浅一档（系列色与卡片色各半，描边仍用系列色），折线连到它的一段画虚线，提示框日期下显示这句说明；无点或全为 0 时保留坐标框、居中显示 `emptyText`、不可聚焦 |
+| `StackedBarChart` / `DualLineChart` | `title`、`alt`、`emptyText`、`series[{ label }]`、`points[{ tick, title, values, partialNote? }]`、`formatValue`、`tooltip?`、`legendExtra?` | 纵轴 0 / 中 / `niceMax`；横轴最多 5 个刻度；第 1–4 个系列蓝、橙、青绿、梅紫，第 5 个起四色循环加斜纹；负数按 0 画、提示显示原值；非零柱段至少约 2px 高，堆叠缝隙不吞掉小值；双线图只有一个点时直接画点；悬停、触屏点按（抬手时按点按位置选点，在图上滑动页面不选点）或 Tab 聚焦（默认最近一点）后方向键 / Home / End 逐点显示提示（读屏播报），Esc 关闭；提示框放参考线旁、放不下时翻边或贴住坐标区一端，最宽为坐标区宽度，窗口缩放时按新宽度重新定位，不撑出页面；带 `partialNote` 的点（如不满 7 天的周）柱子画浅一档（系列色与卡片色各半，描边仍用系列色），折线连到它的一段画虚线，提示框日期下显示这句说明；无点或全为 0 时保留坐标框、居中显示 `emptyText`、不可聚焦 |
 | `FunnelCard` | `title`、`steps[{ label, value, note? }]`、`formatValue`、`emptyText` | 横条按第一步的比例；名称与数字同一行，`note` 放不下时整体换到下一行靠右；第一步为 0 时显示空状态 |
 | `RetentionTable` | `title`、`cohortHeader`、`sizeHeader`、`weekHeaders`、`rows[{ cohort, size, weeks }]`（比例 0–1，未过完为 null）、`formatRatio`、`formatSize`、`emptyText` | 每 9 个百分点一档取蓝阶（`retentionStep`），null 留空；窄屏横向滚动，可滚动且右边还有列时右缘渐隐 |
 | `PendingStrip` | `label`、`items[{ id, label, count, href }]`、`unknownText`、`renderLink?`、`formatCount?` | 数量 > 0 以提醒色标出，null（读取失败）显示 `unknownText`（只表示读不到，0 照常显示 0）；同一排等高；`renderLink` 接路由的 Link |
@@ -1150,8 +1150,10 @@ PY
 三个名字各管一件事：`docs/design-system.md`（本文，模板设计规范）、`docs/design-system/`（模板自己的设计稿副本，
 生成器不复制到衍生项目）、`docs/design/`（衍生项目自有的视觉规范、参考、原型副本与 forks 登记）。
 
-- **画布**用 claude.ai 的 Design Artifact 类型，按下表与语言要求覆盖状态。状态矩阵要求的每一块都做成单独画板，各有一张 PNG。
-  tweak 切换只用于矩阵之外的补充状态。
+- **出稿方式（两种交付方式）**：按下表与语言要求覆盖状态，状态矩阵要求的每一块都做成单独画板，各有一张 PNG。
+  tweak 切换只用于矩阵之外的补充状态。两种方式在状态矩阵、确认分类与关卡检查上要求一致：
+  1. **claude.ai Design Artifact**：用 claude.ai 的 Design Artifact 类型产出画布，提交画布链接供确认者查看，确认时导出画板源码与原尺寸 PNG。
+  2. **本地样张**（承担设计师职责、但所在模型不能创建 Artifact 时）：每块画板一个可离线打开的 `<画板>.html`、同目录同名原尺寸 PNG（`<画板>.png`，用浏览器按画板尺寸截图代替 Artifact 导出），交付时把副本目录路径与 PNG 发给确认者查看。原型索引的「画布链接」列写「本地样张」。
 
   | 状态 | 画板 |
   |---|---|
@@ -1178,16 +1180,18 @@ PY
     状态矩阵完整、符合 §6 的页面模式。记录写明确认者是设计师、确认日期与依据（核对的规范条目，以及不属于上一类的理由）。
     设计稿附带的变更提议中，新增或修改 token 属于改变视觉方向，由使用者确认；只用现有 token 组合出的新组件可由设计师确认。
   - **拿不准属于哪一类**时，按需要使用者确认处理。项目没有设计师时，全部由使用者确认。
-  - **不能出稿的 agent**（Codex、子代理、并行 worker，即不能创建 Artifact 或不承担设计师职责的 agent）不自行出稿，也不替使用者或设计师确认。
+  - **出稿资格按职责区分**：承担设计师职责的 agent 即使所在模型不能创建 Artifact，也可用本地样张出稿；
+    **不能出稿的 agent**（Codex、子代理、并行 worker 等不承担设计师职责的 agent）仍不自行出稿，也不替使用者或设计师确认。
     缺设计稿时把页面清单、用户角色与数据来源交给设计师（经协调者或项目约定的渠道）请其出稿，不必停下等使用者；项目没有设计师时停止并报告。
-  - 确认后画布再改动，须由原类别的确认者重新确认，并同步更新副本与索引。
-- **副本**在确认时保存。用 Artifact 工具 `action: read` 的 `paths` 取回画布 `project/` 下的各画板 `*.dc.html` 与
-  `canvas.json`，原样存入以画布命名的子目录。设计师同时为每块画板保存原尺寸 PNG，与对应的 `<画板>.dc.html` 同目录、同名
-  （`<画板>.png`），导出步骤见 `ui-design` 第 5 步。项目没有设计师时由出稿的协调者导出。
-  源码保留布局、token、文案和状态分支，PNG 用于离线查看与截图对照。
-  实现与验收以副本为准，画布链接失效时仍可继续。
-  - 模板：`docs/design-system/prototypes/<画布>/<画板>.dc.html`
-  - 衍生项目：`docs/design/prototypes/<画布>/<画板>.dc.html`
+  - 确认后画布或本地样张再改动，须由原类别的确认者重新确认，并同步更新副本与索引。
+- **副本**在确认时保存（本地样张在提审前即已落地在副本目录，确认后随索引一并提交）：
+  - **Artifact 画布**：用 Artifact 工具 `action: read` 的 `paths` 取回画布 `project/` 下的各画板 `*.dc.html` 与
+    `canvas.json`，原样存入以画布命名的子目录。设计师同时为每块画板保存原尺寸 PNG，与对应的 `<画板>.dc.html` 同目录、同名
+    （`<画板>.png`），导出步骤见 `ui-design` 第 5 步。项目没有设计师时由出稿的协调者导出。
+  - **本地样张**：承担设计师职责、但所在模型不能创建 Artifact 时，每块画板一个可离线打开的 `<画板>.html`，用浏览器按画板尺寸截图得到同目录同名 PNG（`<画板>.png`），原型索引的「画布链接」列写「本地样张」，交付时把副本目录路径与 PNG 发给确认者查看；状态矩阵、确认分类与关卡检查要求不变。
+  - 源码保留布局、token、文案和状态分支，PNG 用于离线查看与截图对照。实现与验收以副本为准，画布链接失效时仍可继续。
+  - 模板：`docs/design-system/prototypes/<画布>/<画板>.dc.html`（本地样张为 `<画板>.html`）
+  - 衍生项目：`docs/design/prototypes/<画布>/<画板>.dc.html`（本地样张为 `<画板>.html`）
 - **原型索引**：副本目录下的 `README.md`（模板 `docs/design-system/prototypes/README.md`，项目 `docs/design/prototypes/README.md`），
   每个页面一行；无 OpenSpec change 的小任务也登记。OpenSpec `design.md` 只引用索引行，不重复写链接与确认记录。
 
@@ -1197,9 +1201,10 @@ PY
   「确认者与依据」的写法：使用者确认写 `使用者：「<原话>」`；设计师确认写 `设计师：<依据>`。
   2026-12-02 之前登记的行表头为「使用者确认原话」，均为使用者确认，改表头时在原话前补「使用者：」即可。
 
-- **关卡检查**须找到本页面的索引行及其指向的各个 `.dc.html`，并逐块核对同目录的同名 PNG。
-  按 `ui-design` 第 5 步的两个入口都尝试后仍未取得 PNG 的画板，可在同目录 `PNG.md` 登记文件名、未导出状态和实际失败原因，
+- **关卡检查**须找到本页面的索引行及其指向的各个 `.dc.html`（或本地样张的 `.html`），并逐块核对同目录的同名 PNG。
+  `PNG.md` 的两个导出入口豁免**只适用于 Artifact 导出**：按 `ui-design` 第 5 步的两个入口都尝试后仍未取得 PNG 的画板，可在同目录 `PNG.md` 登记文件名、未导出状态和实际失败原因，
   如「`Mobile.png` 未导出。原型视图找不到 Export 按钮，画布视图的标题栏导出按钮在 390 宽时无法点击。」记录齐全即可继续确认与实现。
+  本地样张由浏览器按画板尺寸截图，没有导出失败的豁免。
   2026-12-02 之前登记的行豁免 PNG，改到对应页面时按本规则处理。
 
 ### 8.3 参考来源
