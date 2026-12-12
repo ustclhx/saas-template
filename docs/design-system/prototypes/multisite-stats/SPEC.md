@@ -2,23 +2,24 @@
 
 设计师 2026-12-12 定稿。
 
-- 主人已在事项 262 拍板按推荐方案开工（含新增 `--chart-3`、`--chart-4` 实色、模板 `/admin/` 概况分站切换、总控台分站页与部署页分层）。
-- 样张入口（可直接浏览器打开）：`designs/multisite-stats/mock/index.html?board=<板名>&theme=<light|dark>&lang=<zh|en>`
-- 导图目录：`designs/multisite-stats/png/`（全部 16 张，设计师逐张核对确认，零横向溢出）
+- 确认记录：使用者：「可以，按推荐方案开工」（2026-12-12，bot:saas总管 事项 262，拍板提问事件 e4428 附合成方案第 8 节 Q2 推荐 A「本期同步请设计师为 @saas/ui/charts 补 --chart-3、--chart-4 两个实色（浅深色均达标）并同步到总控台」，主人回复事件 e4430）；设计师：按设计规范 §3.2/§3.4/§8.2 核定色值对比度与全部 16 块样张，2026-12-12 看图验收 PR #732 通过。
+- 样张与导图：本目录下 16 块独立画板 `<画板>.html`（共用 [`styles.css`](./styles.css)，直接离线打开即显示固定状态）与同名 `<画板>.png`（共 16 张，含 6 张 390px 手机画板，其中 1 张英文版；设计师逐张核对确认，零横向溢出）；导图记录见 [`RESULT.md`](./RESULT.md)。
 - 与既有 `admin-charts` 设计系统保持完全同源，只新增两个图表实色 token（`--chart-3`、`--chart-4`），不新增其他颜色、字号、间距档位或新 UI 组件。
 
 ---
 
 ## 1. 图表新增第 3、4 实色 token（`--chart-3`、`--chart-4`）
 
-### 1.1 色值与对比度（经 `saas-template/packages/ui/tools/contrast.mjs` 实测）
+### 1.1 色值与对比度（经 `packages/ui/tools/contrast.mjs` 实测）
 
-| Token | 语义色相 | 浅色（卡片 `#ffffff`） | 浅色对比度 | 深色（卡片 `#171717`） | 深色对比度 | 90 天不满周浅档（`color-mix(in oklab, var(--chart-N) 45%, var(--card))` + 1px 系列色描边） |
-|---|---|---|---:|---|---:|---|
-| `--chart-1`（现有） | 蓝 | `#257de0` | 4.13:1 | `#338ced` | 5.22:1 | 描边 ≥ 4.13:1 / 5.22:1 |
-| `--chart-2`（现有） | 橙 | `#ef6c2a` | 3.07:1 | `#e76624` | 5.40:1 | 描边 ≥ 3.07:1 / 5.40:1 |
-| **`--chart-3`（新增）** | **青绿** | **`#0f9183`** | **3.89:1** | **`#25b8a4`** | **7.23:1** | 浅 `#a2ccc7` + `#0f9183` 描边；深 `#2b5c55` + `#25b8a4` 描边 |
-| **`--chart-4`（新增）** | **梅紫** | **`#9b3d8e`** | **6.08:1** | **`#b85da8`** | **4.41:1** | 浅 `#d2a6cc` + `#9b3d8e` 描边；深 `#5b3755` + `#b85da8` 描边 |
+| Token | 语义色相 | 浅色（卡片 `#ffffff`） | 浅色对比度（样张/模板同口径） | 深色色值 | 深色对比度（样张口径，卡片 `#171717`） | 深色对比度（模板实测，卡片 `#252525`） | 90 天不满周浅档（`color-mix(in oklab, var(--chart-N) 45%, var(--card))` + 1px 系列色描边） |
+|---|---|---|---:|---|---:|---:|---|
+| `--chart-1`（现有） | 蓝 | `#257de0` | 4.13:1 | `#338ced` | 5.22:1 | 4.46:1 | 描边：浅 4.13:1 / 深样张 5.22:1、深模板 4.46:1 |
+| `--chart-2`（现有） | 橙 | `#ef6c2a` | 3.07:1 | `#e76624` | 5.40:1 | 4.62:1 | 描边：浅 3.07:1 / 深样张 5.40:1、深模板 4.62:1 |
+| **`--chart-3`（新增）** | **青绿** | **`#0f9183`** | **3.89:1** | **`#25b8a4`** | **7.23:1** | **6.18:1** | 浅 `#a2ccc7` + `#0f9183` 描边；深样张 `#2b5c55` + `#25b8a4` 描边（模板按 `--card: #252525` 动态混色） |
+| **`--chart-4`（新增）** | **梅紫** | **`#9b3d8e`** | **6.08:1** | **`#b85da8`** | **4.41:1** | **3.77:1** | 浅 `#d2a6cc` + `#9b3d8e` 描边；深样张 `#5b3755` + `#b85da8` 描边（模板按 `--card: #252525` 动态混色） |
+
+> 口径说明：样张 [`styles.css`](./styles.css) 深色卡片底色取 `#171717`（与 `saas-console` 一致），模板基线 `packages/ui/src/styles/globals.css` 深色卡片 `--card`（`--surface-3`）为 `#252525`，浅色卡片同为 `#ffffff`。两套口径 4 色全部 ≥ 3:1。
 
 选色依据（含常见色弱验证，Machado 2009 严重度 1.0 矩阵 + OKLab 欧氏距离）：
 - 浅色 4 色最小两两间距：正常视觉 `0.170`、绿色盲（Deutan）`0.086`、红色盲（Protan）`0.109`、蓝色盲（Tritan）`0.035`；
@@ -95,30 +96,28 @@
 
 ## 4. 样张清单与原型索引行
 
-### 4.1 全部 16 张已验收 PNG（`designs/multisite-stats/png/`）
+### 4.1 全部 16 块已验收画板与同名 PNG（本目录，含 6 张 390px 手机，其中 1 张英文）
 
-1. `ChartTokensLight.png`（1280 浅色：4 实色 + 90 天不满周 + 5 站斜纹规范）
-2. `ChartTokensDark.png`（1280 深色：同上）
-3. `AdminOverviewDesktopLight.png`（1440 浅色：模板 `/admin/` 多站切换 + 未归属历史说明）
-4. `AdminOverviewDesktopDark.png`（1440 深色：模板 `/admin/` 多站切换）
-5. `AdminOverviewMobileLightEn.png`（390 浅色英文：模板 `/admin/` 英文移动溢出校验）
-6. `AdminOverviewMobileDark.png`（390 深色：模板 `/admin/` 手机多站切换）
-7. `ConsoleOverviewDesktopLight.png`（1280 浅色：总控台 3 站总览 + 3 实色堆叠图 + 对比表）
-8. `ConsoleOverviewDesktopDark.png`（1280 深色：总控台 3 站总览）
-9. `ConsoleOverviewDesktopDarkError.png`（1280 深色异常态：玄学断连合并提示 + 两站「连不上」）
-10. `ConsoleOverviewMobileLight.png`（390 浅色：总控台手机总览 + 对比卡片）
-11. `ConsoleOverviewMobileDark.png`（390 深色：总控台手机总览）
-12. `ConsoleSubsiteDesktopLight.png`（1280 浅色：干支日分站页 `/sites/xuanxue/s/east`）
-13. `ConsoleSubsiteMobileLight.png`（390 浅色：干支日分站页手机）
-14. `ConsoleDeploymentDesktopLight.png`（1280 浅色：玄学部署页设置页签 + 共用提示条）
-15. `ConsoleDeploymentDesktopDark.png`（1280 深色：玄学部署页概况页签 + 运行状态/告警）
-16. `ConsoleDeploymentMobileDark.png`（390 深色：玄学部署页手机设置页签）
+1. [`ChartTokensLight.html`](./ChartTokensLight.html) / [`ChartTokensLight.png`](./ChartTokensLight.png)（1280 浅色：4 实色 + 90 天不满周 + 5 站斜纹规范）
+2. [`ChartTokensDark.html`](./ChartTokensDark.html) / [`ChartTokensDark.png`](./ChartTokensDark.png)（1280 深色：同上）
+3. [`AdminOverviewDesktopLight.html`](./AdminOverviewDesktopLight.html) / [`AdminOverviewDesktopLight.png`](./AdminOverviewDesktopLight.png)（1440 浅色：模板 `/admin/` 多站切换 + 未归属历史说明）
+4. [`AdminOverviewDesktopDark.html`](./AdminOverviewDesktopDark.html) / [`AdminOverviewDesktopDark.png`](./AdminOverviewDesktopDark.png)（1440 深色：模板 `/admin/` 多站切换）
+5. [`AdminOverviewMobileLightEn.html`](./AdminOverviewMobileLightEn.html) / [`AdminOverviewMobileLightEn.png`](./AdminOverviewMobileLightEn.png)（390 浅色英文：模板 `/admin/` 英文移动溢出校验）
+6. [`AdminOverviewMobileDark.html`](./AdminOverviewMobileDark.html) / [`AdminOverviewMobileDark.png`](./AdminOverviewMobileDark.png)（390 深色：模板 `/admin/` 手机多站切换）
+7. [`ConsoleOverviewDesktopLight.html`](./ConsoleOverviewDesktopLight.html) / [`ConsoleOverviewDesktopLight.png`](./ConsoleOverviewDesktopLight.png)（1280 浅色：总控台 3 站总览 + 3 实色堆叠图 + 对比表）
+8. [`ConsoleOverviewDesktopDark.html`](./ConsoleOverviewDesktopDark.html) / [`ConsoleOverviewDesktopDark.png`](./ConsoleOverviewDesktopDark.png)（1280 深色：总控台 3 站总览）
+9. [`ConsoleOverviewDesktopDarkError.html`](./ConsoleOverviewDesktopDarkError.html) / [`ConsoleOverviewDesktopDarkError.png`](./ConsoleOverviewDesktopDarkError.png)（1280 深色异常态：玄学断连合并提示 + 两站「连不上」）
+10. [`ConsoleOverviewMobileLight.html`](./ConsoleOverviewMobileLight.html) / [`ConsoleOverviewMobileLight.png`](./ConsoleOverviewMobileLight.png)（390 浅色：总控台手机总览 + 对比卡片）
+11. [`ConsoleOverviewMobileDark.html`](./ConsoleOverviewMobileDark.html) / [`ConsoleOverviewMobileDark.png`](./ConsoleOverviewMobileDark.png)（390 深色：总控台手机总览）
+12. [`ConsoleSubsiteDesktopLight.html`](./ConsoleSubsiteDesktopLight.html) / [`ConsoleSubsiteDesktopLight.png`](./ConsoleSubsiteDesktopLight.png)（1280 浅色：干支日分站页 `/sites/xuanxue/s/east`）
+13. [`ConsoleSubsiteMobileLight.html`](./ConsoleSubsiteMobileLight.html) / [`ConsoleSubsiteMobileLight.png`](./ConsoleSubsiteMobileLight.png)（390 浅色：干支日分站页手机）
+14. [`ConsoleDeploymentDesktopLight.html`](./ConsoleDeploymentDesktopLight.html) / [`ConsoleDeploymentDesktopLight.png`](./ConsoleDeploymentDesktopLight.png)（1280 浅色：玄学部署页设置页签 + 共用提示条）
+15. [`ConsoleDeploymentDesktopDark.html`](./ConsoleDeploymentDesktopDark.html) / [`ConsoleDeploymentDesktopDark.png`](./ConsoleDeploymentDesktopDark.png)（1280 深色：玄学部署页概况页签 + 运行状态/告警）
+16. [`ConsoleDeploymentMobileDark.html`](./ConsoleDeploymentMobileDark.html) / [`ConsoleDeploymentMobileDark.png`](./ConsoleDeploymentMobileDark.png)（390 深色：玄学部署页手机设置页签）
 
-### 4.2 建议登记到 `saas-template/docs/design-system/prototypes/README.md` 的索引行
+### 4.2 原型索引登记（[`../README.md`](../README.md)）
 
-```markdown
-| 多站统计：图表第 3/4 实色（--chart-3 / --chart-4）、模板后台 `/admin/` 分站切换与总控台多站总览/分站/部署页（桌面 1440/1280 与手机 390 浅深色、英文移动溢出校验、深色断连态） | 本地样张（无画布链接，见副本 `multisite-stats/`） | 2026-12-12 | 使用者：事项 262 拍板按推荐方案开工（含补 `--chart-3`/`--chart-4` 实色、`/admin/` 分站切换与总控台分站/部署页分层，2026-12-12）；设计师：按设计规范 §3.2/§3.4/§8.2 核定色值对比度与全部 16 块样张导图 | multisite-stats/SPEC.md、multisite-stats/mock/index.html、multisite-stats/png/*.png | split-multisite-stats（新增图表实色 token `--chart-3` 浅 #0f9183 / 深 #25b8a4、`--chart-4` 浅 #9b3d8e / 深 #b85da8；`seriesTone(i)` 0–3 实色、4+ 斜纹；无新 UI 组件） |
-```
+已按页面拆分登记为 5 行：图表色 token、模板 `/admin/` 概况分站切换、总控台总览、总控台分站页、总控台部署页；画布链接列统一写「本地样张」，副本列逐块列出对应 `.html`。
 
 ### 4.3 PR 阶段看图验收清单
 

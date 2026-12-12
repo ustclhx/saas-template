@@ -135,7 +135,11 @@ test('设计关卡覆盖深色异常态、平板宽度、多语言溢出与 PNG 
   const doc = read('docs/design-system.md')
   const [, gate] = doc.split(/\n### 8\.[23] /)
   assert.match(gate, /每一块都做成单独画板，各有一张 PNG。\s*tweak 切换只用于矩阵之外/)
-  assert.match(gate, /^- \*\*关卡检查\*\*[^\n]*\.dc\.html[^\n]*同名 PNG/m)
+  assert.match(
+    gate,
+    /不能创建 Artifact[^\n]*本地样张[^\n]*`<画板>\.html`[^\n]*同名 PNG[^\n]*本地样张/,
+  )
+  assert.match(gate, /^- \*\*关卡检查\*\*[^\n]*\.dc\.html[^\n]*本地样张[^\n]*\.html[^\n]*同名 PNG/m)
   assert.match(gate, /两个入口都尝试后仍未取得 PNG[^\n]*`PNG\.md`[^\n]*实际失败原因/)
   assert.match(gate, /2026-12-02 之前登记的行豁免 PNG/)
   assert.match(doc, /^\| 表头、徽标、标签页[^\n]*区分相邻条目[^\n]*标签栏横向滚动/m)

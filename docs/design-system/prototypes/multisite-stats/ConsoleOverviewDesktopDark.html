@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ConsoleOverviewDesktopDark — 事项 262 多站统计设计样张</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="root">
+        <div class="console-shell">
+          
+        <header class="topbar">
+          <a class="topbar-brand" href="#">总控台</a>
+          <nav class="topbar-nav">
+            <a href="#" class="current">总览</a>
+            <a href="#" class="">告警</a>
+            <a href="#" class="">引擎连接</a>
+          </nav>
+          <span class="topbar-me">hxlee@example.com</span>
+        </header>
+          <div class="stack-16">
+            <div class="spread">
+              <h1 class="page-h1">总览</h1>
+              <div class="row">
+                <div class="sc-range"><button type="button" class="sc-range-option" aria-pressed="true">全部站点</button><button type="button" class="sc-range-option" aria-pressed="false">Arcanumber</button><button type="button" class="sc-range-option" aria-pressed="false">干支日</button><button type="button" class="sc-range-option" aria-pressed="false">MemeWhirl</button></div>
+                <div class="sc-range"><button type="button" class="sc-range-option" aria-pressed="false">7 天</button><button type="button" class="sc-range-option" aria-pressed="true">30 天</button><button type="button" class="sc-range-option" aria-pressed="false">90 天</button></div>
+                <button type="button" class="btn">刷新</button>
+              </div>
+            </div>
+            
+            <ul class="sc-pending">
+              <li><a class="sc-pending-item" href="#"><span>退款待审</span><span class="sc-pending-count sc-pending-count-active">3</span></a></li>
+              <li><a class="sc-pending-item" href="#"><span>投诉待处理</span><span class="sc-pending-count">0</span></a></li>
+              <li><a class="sc-pending-item" href="#"><span>作品待审核</span><span class="sc-pending-count sc-pending-count-active">5</span></a></li>
+              <li><a class="sc-pending-item" href="#"><span>待本人确认</span><span class="sc-pending-count">0</span></a></li>
+            </ul>
+            <div class="kpi-grid">
+              
+        <div class="sc-kpi">
+          <div class="sc-kpi-label">新注册</div>
+          <div class="sc-kpi-value">435</div>
+          <div class="sc-kpi-foot">
+            <span class="sc-kpi-delta">较上期 <span class="sc-delta-good">+18%</span></span>
+            <svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,10.7 7.5,9.0 12.9,11.6 18.4,7.3 23.8,8.1 29.3,5.6 34.7,6.4 40.2,3.9 45.6,4.7 51.1,3.0 56.5,5.6 62.0,3.9" /></svg>
+          </div>
+        </div>
+              
+        <div class="sc-kpi">
+          <div class="sc-kpi-label">收入</div>
+          <div class="sc-kpi-value">$1,346</div>
+          <div class="sc-kpi-foot">
+            <span class="sc-kpi-delta">较上期 <span class="sc-delta-good">+24%</span></span>
+            <svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,11.7 7.5,9.8 12.9,10.4 18.4,8.0 23.8,8.6 29.3,6.1 34.7,6.7 40.2,4.9 45.6,5.8 51.1,4.2 56.5,4.9 62.0,3.0" /></svg>
+          </div>
+        </div>
+              
+        <div class="sc-kpi">
+          <div class="sc-kpi-label">付款人数</div>
+          <div class="sc-kpi-value">21</div>
+          <div class="sc-kpi-foot">
+            <span class="sc-kpi-delta">较上期 <span class="sc-delta-good">+12%</span></span>
+            <svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,13.0 7.5,11.0 12.9,13.0 18.4,9.0 23.8,11.0 29.3,7.0 34.7,9.0 40.2,7.0 45.6,5.0 51.1,7.0 56.5,5.0 62.0,3.0" /></svg>
+          </div>
+        </div>
+              
+        <div class="sc-kpi">
+          <div class="sc-kpi-label">付费转化</div>
+          <div class="sc-kpi-value">4.8%</div>
+          <div class="sc-kpi-foot">
+            <span class="sc-kpi-delta">较上期 <span class="sc-delta-bad">-0.4 个点</span></span>
+            <svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,3.0 7.5,3.7 12.9,4.0 18.4,3.3 23.8,4.4 29.3,4.7 34.7,4.0 40.2,4.4 45.6,4.7 51.1,4.4 56.5,4.4 62.0,4.4" /></svg>
+          </div>
+        </div>
+              
+        <div class="sc-kpi">
+          <div class="sc-kpi-label">积分用掉</div>
+          <div class="sc-kpi-value">9,257</div>
+          <div class="sc-kpi-foot">
+            <span class="sc-kpi-delta">较上期 <span class="sc-delta-good">+9%</span></span>
+            <svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,8.7 7.5,7.3 12.9,8.0 18.4,6.3 23.8,6.8 29.3,4.9 34.7,5.4 40.2,3.9 45.6,4.4 51.1,3.5 56.5,3.9 62.0,3.0" /></svg>
+          </div>
+        </div>
+            </div>
+            <div class="charts-grid">
+              
+        <section class="sc-card">
+          <div class="sc-card-head">
+            <h3 class="sc-title">新注册</h3>
+            <ul class="sc-legend"><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span>Arcanumber</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span>干支日</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span>MemeWhirl</li></ul>
+          </div>
+          <div class="sc-chart">
+            <div class="sc-yaxis"><span>25</span><span>12</span><span>0</span></div>
+            <div class="sc-plot-col">
+              <div class="sc-plot">
+                <svg class="sc-svg" viewBox="0 0 528 180" preserveAspectRatio="none">
+                  
+                  <path class="sc-grid" vector-effect="non-scaling-stroke" d="M0 0.5H528M0 90H528M0 179.5H528" />
+                  <path d="M3.8 180.0V129.6Q3.8 129.6 3.8 129.6H13.8Q13.8 129.6 13.8 129.6V180.0ZM21.4 180.0V151.2Q21.4 151.2 21.4 151.2H31.4Q31.4 151.2 31.4 151.2V180.0ZM39.0 180.0V144.0Q39.0 144.0 39.0 144.0H49.0Q49.0 144.0 49.0 144.0V180.0ZM56.6 180.0V136.8Q56.6 136.8 56.6 136.8H66.6Q66.6 136.8 66.6 136.8V180.0ZM74.2 180.0V115.2Q74.2 115.2 74.2 115.2H84.2Q84.2 115.2 84.2 115.2V180.0ZM91.8 180.0V136.8Q91.8 136.8 91.8 136.8H101.8Q101.8 136.8 101.8 136.8V180.0ZM109.4 180.0V122.4Q109.4 122.4 109.4 122.4H119.4Q119.4 122.4 119.4 122.4V180.0ZM127.0 180.0V144.0Q127.0 144.0 127.0 144.0H137.0Q137.0 144.0 137.0 144.0V180.0ZM144.6 180.0V144.0Q144.6 144.0 144.6 144.0H154.6Q154.6 144.0 154.6 144.0V180.0ZM162.2 180.0V136.8Q162.2 136.8 162.2 136.8H172.2Q172.2 136.8 172.2 136.8V180.0ZM179.8 180.0V129.6Q179.8 129.6 179.8 129.6H189.8Q189.8 129.6 189.8 129.6V180.0ZM197.4 180.0V122.4Q197.4 122.4 197.4 122.4H207.4Q207.4 122.4 207.4 122.4V180.0ZM215.0 180.0V136.8Q215.0 136.8 215.0 136.8H225.0Q225.0 136.8 225.0 136.8V180.0ZM232.6 180.0V115.2Q232.6 115.2 232.6 115.2H242.6Q242.6 115.2 242.6 115.2V180.0ZM250.2 180.0V122.4Q250.2 122.4 250.2 122.4H260.2Q260.2 122.4 260.2 122.4V180.0ZM267.8 180.0V129.6Q267.8 129.6 267.8 129.6H277.8Q277.8 129.6 277.8 129.6V180.0ZM285.4 180.0V122.4Q285.4 122.4 285.4 122.4H295.4Q295.4 122.4 295.4 122.4V180.0ZM303.0 180.0V136.8Q303.0 136.8 303.0 136.8H313.0Q313.0 136.8 313.0 136.8V180.0ZM320.6 180.0V122.4Q320.6 122.4 320.6 122.4H330.6Q330.6 122.4 330.6 122.4V180.0ZM338.2 180.0V115.2Q338.2 115.2 338.2 115.2H348.2Q348.2 115.2 348.2 115.2V180.0ZM355.8 180.0V129.6Q355.8 129.6 355.8 129.6H365.8Q365.8 129.6 365.8 129.6V180.0ZM373.4 180.0V122.4Q373.4 122.4 373.4 122.4H383.4Q383.4 122.4 383.4 122.4V180.0ZM391.0 180.0V115.2Q391.0 115.2 391.0 115.2H401.0Q401.0 115.2 401.0 115.2V180.0ZM408.6 180.0V122.4Q408.6 122.4 408.6 122.4H418.6Q418.6 122.4 418.6 122.4V180.0ZM426.2 180.0V115.2Q426.2 115.2 426.2 115.2H436.2Q436.2 115.2 436.2 115.2V180.0ZM443.8 180.0V122.4Q443.8 122.4 443.8 122.4H453.8Q453.8 122.4 453.8 122.4V180.0ZM461.4 180.0V115.2Q461.4 115.2 461.4 115.2H471.4Q471.4 115.2 471.4 115.2V180.0ZM479.0 180.0V122.4Q479.0 122.4 479.0 122.4H489.0Q489.0 122.4 489.0 122.4V180.0ZM496.6 180.0V129.6Q496.6 129.6 496.6 129.6H506.6Q506.6 129.6 506.6 129.6V180.0ZM514.2 180.0V136.8Q514.2 136.8 514.2 136.8H524.2Q524.2 136.8 524.2 136.8V180.0Z" class="sc-bar-1" /><path d="M3.8 127.6V93.6Q3.8 93.6 3.8 93.6H13.8Q13.8 93.6 13.8 93.6V127.6ZM21.4 149.2V129.6Q21.4 129.6 21.4 129.6H31.4Q31.4 129.6 31.4 129.6V149.2ZM39.0 142.0V115.2Q39.0 115.2 39.0 115.2H49.0Q49.0 115.2 49.0 115.2V142.0ZM56.6 134.8V100.8Q56.6 100.8 56.6 100.8H66.6Q66.6 100.8 66.6 100.8V134.8ZM74.2 113.2V72.0Q74.2 72.0 74.2 72.0H84.2Q84.2 72.0 84.2 72.0V113.2ZM91.8 134.8V100.8Q91.8 100.8 91.8 100.8H101.8Q101.8 100.8 101.8 100.8V134.8ZM109.4 120.4V79.2Q109.4 79.2 109.4 79.2H119.4Q119.4 79.2 119.4 79.2V120.4ZM127.0 142.0V115.2Q127.0 115.2 127.0 115.2H137.0Q137.0 115.2 137.0 115.2V142.0ZM144.6 142.0V115.2Q144.6 115.2 144.6 115.2H154.6Q154.6 115.2 154.6 115.2V142.0ZM162.2 134.8V100.8Q162.2 100.8 162.2 100.8H172.2Q172.2 100.8 172.2 100.8V134.8ZM179.8 127.6V93.6Q179.8 93.6 179.8 93.6H189.8Q189.8 93.6 189.8 93.6V127.6ZM197.4 120.4V79.2Q197.4 79.2 197.4 79.2H207.4Q207.4 79.2 207.4 79.2V120.4ZM215.0 134.8V100.8Q215.0 100.8 215.0 100.8H225.0Q225.0 100.8 225.0 100.8V134.8ZM232.6 113.2V72.0Q232.6 72.0 232.6 72.0H242.6Q242.6 72.0 242.6 72.0V113.2ZM250.2 120.4V79.2Q250.2 79.2 250.2 79.2H260.2Q260.2 79.2 260.2 79.2V120.4ZM267.8 127.6V93.6Q267.8 93.6 267.8 93.6H277.8Q277.8 93.6 277.8 93.6V127.6ZM285.4 120.4V79.2Q285.4 79.2 285.4 79.2H295.4Q295.4 79.2 295.4 79.2V120.4ZM303.0 134.8V100.8Q303.0 100.8 303.0 100.8H313.0Q313.0 100.8 313.0 100.8V134.8ZM320.6 120.4V79.2Q320.6 79.2 320.6 79.2H330.6Q330.6 79.2 330.6 79.2V120.4ZM338.2 113.2V64.8Q338.2 64.8 338.2 64.8H348.2Q348.2 64.8 348.2 64.8V113.2ZM355.8 127.6V93.6Q355.8 93.6 355.8 93.6H365.8Q365.8 93.6 365.8 93.6V127.6ZM373.4 120.4V79.2Q373.4 79.2 373.4 79.2H383.4Q383.4 79.2 383.4 79.2V120.4ZM391.0 113.2V72.0Q391.0 72.0 391.0 72.0H401.0Q401.0 72.0 401.0 72.0V113.2ZM408.6 120.4V79.2Q408.6 79.2 408.6 79.2H418.6Q418.6 79.2 418.6 79.2V120.4ZM426.2 113.2V64.8Q426.2 64.8 426.2 64.8H436.2Q436.2 64.8 436.2 64.8V113.2ZM443.8 120.4V79.2Q443.8 79.2 443.8 79.2H453.8Q453.8 79.2 453.8 79.2V120.4ZM461.4 113.2V64.8Q461.4 64.8 461.4 64.8H471.4Q471.4 64.8 471.4 64.8V113.2ZM479.0 120.4V79.2Q479.0 79.2 479.0 79.2H489.0Q489.0 79.2 489.0 79.2V120.4ZM496.6 127.6V93.6Q496.6 93.6 496.6 93.6H506.6Q506.6 93.6 506.6 93.6V127.6ZM514.2 134.8V108.0Q514.2 108.0 514.2 108.0H524.2Q524.2 108.0 524.2 108.0V134.8Z" class="sc-bar-2" /><path d="M3.8 91.6V67.8Q3.8 64.8 6.8 64.8H10.8Q13.8 64.8 13.8 67.8V91.6ZM21.4 127.6V111.0Q21.4 108.0 24.4 108.0H28.4Q31.4 108.0 31.4 111.0V127.6ZM39.0 113.2V96.6Q39.0 93.6 42.0 93.6H46.0Q49.0 93.6 49.0 96.6V113.2ZM56.6 98.8V75.0Q56.6 72.0 59.6 72.0H63.6Q66.6 72.0 66.6 75.0V98.8ZM74.2 70.0V39.0Q74.2 36.0 77.2 36.0H81.2Q84.2 36.0 84.2 39.0V70.0ZM91.8 98.8V75.0Q91.8 72.0 94.8 72.0H98.8Q101.8 72.0 101.8 75.0V98.8ZM109.4 77.2V46.2Q109.4 43.2 112.4 43.2H116.4Q119.4 43.2 119.4 46.2V77.2ZM127.0 113.2V96.6Q127.0 93.6 130.0 93.6H134.0Q137.0 93.6 137.0 96.6V113.2ZM144.6 113.2V89.4Q144.6 86.4 147.6 86.4H151.6Q154.6 86.4 154.6 89.4V113.2ZM162.2 98.8V75.0Q162.2 72.0 165.2 72.0H169.2Q172.2 72.0 172.2 75.0V98.8ZM179.8 91.6V67.8Q179.8 64.8 182.8 64.8H186.8Q189.8 64.8 189.8 67.8V91.6ZM197.4 77.2V53.4Q197.4 50.4 200.4 50.4H204.4Q207.4 50.4 207.4 53.4V77.2ZM215.0 98.8V75.0Q215.0 72.0 218.0 72.0H222.0Q225.0 72.0 225.0 75.0V98.8ZM232.6 70.0V39.0Q232.6 36.0 235.6 36.0H239.6Q242.6 36.0 242.6 39.0V70.0ZM250.2 77.2V46.2Q250.2 43.2 253.2 43.2H257.2Q260.2 43.2 260.2 46.2V77.2ZM267.8 91.6V60.6Q267.8 57.6 270.8 57.6H274.8Q277.8 57.6 277.8 60.6V91.6ZM285.4 77.2V46.2Q285.4 43.2 288.4 43.2H292.4Q295.4 43.2 295.4 46.2V77.2ZM303.0 98.8V75.0Q303.0 72.0 306.0 72.0H310.0Q313.0 72.0 313.0 75.0V98.8ZM320.6 77.2V46.2Q320.6 43.2 323.6 43.2H327.6Q330.6 43.2 330.6 46.2V77.2ZM338.2 62.8V31.8Q338.2 28.8 341.2 28.8H345.2Q348.2 28.8 348.2 31.8V62.8ZM355.8 91.6V67.8Q355.8 64.8 358.8 64.8H362.8Q365.8 64.8 365.8 67.8V91.6ZM373.4 77.2V53.4Q373.4 50.4 376.4 50.4H380.4Q383.4 50.4 383.4 53.4V77.2ZM391.0 70.0V39.0Q391.0 36.0 394.0 36.0H398.0Q401.0 36.0 401.0 39.0V70.0ZM408.6 77.2V53.4Q408.6 50.4 411.6 50.4H415.6Q418.6 50.4 418.6 53.4V77.2ZM426.2 62.8V31.8Q426.2 28.8 429.2 28.8H433.2Q436.2 28.8 436.2 31.8V62.8ZM443.8 77.2V46.2Q443.8 43.2 446.8 43.2H450.8Q453.8 43.2 453.8 46.2V77.2ZM461.4 62.8V31.8Q461.4 28.8 464.4 28.8H468.4Q471.4 28.8 471.4 31.8V62.8ZM479.0 77.2V53.4Q479.0 50.4 482.0 50.4H486.0Q489.0 50.4 489.0 53.4V77.2ZM496.6 91.6V67.8Q496.6 64.8 499.6 64.8H503.6Q506.6 64.8 506.6 67.8V91.6ZM514.2 106.0V82.2Q514.2 79.2 517.2 79.2H521.2Q524.2 79.2 524.2 82.2V106.0Z" class="sc-bar-3" />
+                  
+                </svg>
+                <div class="sc-guide" style="left:72%"></div><div class="sc-tooltip" style="left:54%"><div class="muted">12 月 3 日 周四</div><div class="sc-tooltip-row"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span><span>Arcanumber</span><span class="sc-strong">9 人</span></div><div class="sc-tooltip-row"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span><span>干支日</span><span class="sc-strong">6 人</span></div><div class="sc-tooltip-row"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span><span>MemeWhirl</span><span class="sc-strong">5 人</span></div></div>
+              </div>
+              <div class="sc-xaxis"><span>11/12</span><span>11/19</span><span>11/26</span><span>12/03</span><span>12/11</span></div>
+            </div>
+          </div>
+        </section>
+              
+        <section class="sc-card">
+          <div class="sc-card-head">
+            <h3 class="sc-title">收入（已扣退款）</h3>
+            <ul class="sc-legend"><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span>Arcanumber</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span>干支日</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span>MemeWhirl</li></ul>
+          </div>
+          <div class="sc-chart">
+            <div class="sc-yaxis"><span>$60</span><span>$30</span><span>$0</span></div>
+            <div class="sc-plot-col">
+              <div class="sc-plot">
+                <svg class="sc-svg" viewBox="0 0 528 180" preserveAspectRatio="none">
+                  
+                  <path class="sc-grid" vector-effect="non-scaling-stroke" d="M0 0.5H528M0 90H528M0 179.5H528" />
+                  <path d="M3.8 180.0V117.0Q3.8 117.0 3.8 117.0H13.8Q13.8 117.0 13.8 117.0V180.0ZM21.4 180.0V144.0Q21.4 144.0 21.4 144.0H31.4Q31.4 144.0 31.4 144.0V180.0ZM39.0 180.0V135.0Q39.0 135.0 39.0 135.0H49.0Q49.0 135.0 49.0 135.0V180.0ZM56.6 180.0V126.0Q56.6 126.0 56.6 126.0H66.6Q66.6 126.0 66.6 126.0V180.0ZM74.2 180.0V99.0Q74.2 99.0 74.2 99.0H84.2Q84.2 99.0 84.2 99.0V180.0ZM91.8 180.0V126.0Q91.8 126.0 91.8 126.0H101.8Q101.8 126.0 101.8 126.0V180.0ZM109.4 180.0V108.0Q109.4 108.0 109.4 108.0H119.4Q119.4 108.0 119.4 108.0V180.0ZM127.0 180.0V135.0Q127.0 135.0 127.0 135.0H137.0Q137.0 135.0 137.0 135.0V180.0ZM144.6 180.0V135.0Q144.6 135.0 144.6 135.0H154.6Q154.6 135.0 154.6 135.0V180.0ZM162.2 180.0V126.0Q162.2 126.0 162.2 126.0H172.2Q172.2 126.0 172.2 126.0V180.0ZM179.8 180.0V117.0Q179.8 117.0 179.8 117.0H189.8Q189.8 117.0 189.8 117.0V180.0ZM197.4 180.0V108.0Q197.4 108.0 197.4 108.0H207.4Q207.4 108.0 207.4 108.0V180.0ZM215.0 180.0V126.0Q215.0 126.0 215.0 126.0H225.0Q225.0 126.0 225.0 126.0V180.0ZM232.6 180.0V99.0Q232.6 99.0 232.6 99.0H242.6Q242.6 99.0 242.6 99.0V180.0ZM250.2 180.0V108.0Q250.2 108.0 250.2 108.0H260.2Q260.2 108.0 260.2 108.0V180.0ZM267.8 180.0V117.0Q267.8 117.0 267.8 117.0H277.8Q277.8 117.0 277.8 117.0V180.0ZM285.4 180.0V108.0Q285.4 108.0 285.4 108.0H295.4Q295.4 108.0 295.4 108.0V180.0ZM303.0 180.0V126.0Q303.0 126.0 303.0 126.0H313.0Q313.0 126.0 313.0 126.0V180.0ZM320.6 180.0V108.0Q320.6 108.0 320.6 108.0H330.6Q330.6 108.0 330.6 108.0V180.0ZM338.2 180.0V99.0Q338.2 99.0 338.2 99.0H348.2Q348.2 99.0 348.2 99.0V180.0ZM355.8 180.0V117.0Q355.8 117.0 355.8 117.0H365.8Q365.8 117.0 365.8 117.0V180.0ZM373.4 180.0V108.0Q373.4 108.0 373.4 108.0H383.4Q383.4 108.0 383.4 108.0V180.0ZM391.0 180.0V99.0Q391.0 99.0 391.0 99.0H401.0Q401.0 99.0 401.0 99.0V180.0ZM408.6 180.0V108.0Q408.6 108.0 408.6 108.0H418.6Q418.6 108.0 418.6 108.0V180.0ZM426.2 180.0V99.0Q426.2 99.0 426.2 99.0H436.2Q436.2 99.0 436.2 99.0V180.0ZM443.8 180.0V108.0Q443.8 108.0 443.8 108.0H453.8Q453.8 108.0 453.8 108.0V180.0ZM461.4 180.0V99.0Q461.4 99.0 461.4 99.0H471.4Q471.4 99.0 471.4 99.0V180.0ZM479.0 180.0V108.0Q479.0 108.0 479.0 108.0H489.0Q489.0 108.0 489.0 108.0V180.0ZM496.6 180.0V117.0Q496.6 117.0 496.6 117.0H506.6Q506.6 117.0 506.6 117.0V180.0ZM514.2 180.0V126.0Q514.2 126.0 514.2 126.0H524.2Q524.2 126.0 524.2 126.0V180.0Z" class="sc-bar-1" /><path d="M3.8 115.0V79.5Q3.8 79.5 3.8 79.5H13.8Q13.8 79.5 13.8 79.5V115.0ZM21.4 142.0V121.5Q21.4 121.5 21.4 121.5H31.4Q31.4 121.5 31.4 121.5V142.0ZM39.0 133.0V105.0Q39.0 105.0 39.0 105.0H49.0Q49.0 105.0 49.0 105.0V133.0ZM56.6 124.0V88.5Q56.6 88.5 56.6 88.5H66.6Q66.6 88.5 66.6 88.5V124.0ZM74.2 97.0V54.0Q74.2 54.0 74.2 54.0H84.2Q84.2 54.0 84.2 54.0V97.0ZM91.8 124.0V88.5Q91.8 88.5 91.8 88.5H101.8Q101.8 88.5 101.8 88.5V124.0ZM109.4 106.0V63.0Q109.4 63.0 109.4 63.0H119.4Q119.4 63.0 119.4 63.0V106.0ZM127.0 133.0V105.0Q127.0 105.0 127.0 105.0H137.0Q137.0 105.0 137.0 105.0V133.0ZM144.6 133.0V105.0Q144.6 105.0 144.6 105.0H154.6Q154.6 105.0 154.6 105.0V133.0ZM162.2 124.0V88.5Q162.2 88.5 162.2 88.5H172.2Q172.2 88.5 172.2 88.5V124.0ZM179.8 115.0V79.5Q179.8 79.5 179.8 79.5H189.8Q189.8 79.5 189.8 79.5V115.0ZM197.4 106.0V63.0Q197.4 63.0 197.4 63.0H207.4Q207.4 63.0 207.4 63.0V106.0ZM215.0 124.0V88.5Q215.0 88.5 215.0 88.5H225.0Q225.0 88.5 225.0 88.5V124.0ZM232.6 97.0V54.0Q232.6 54.0 232.6 54.0H242.6Q242.6 54.0 242.6 54.0V97.0ZM250.2 106.0V63.0Q250.2 63.0 250.2 63.0H260.2Q260.2 63.0 260.2 63.0V106.0ZM267.8 115.0V79.5Q267.8 79.5 267.8 79.5H277.8Q277.8 79.5 277.8 79.5V115.0ZM285.4 106.0V63.0Q285.4 63.0 285.4 63.0H295.4Q295.4 63.0 295.4 63.0V106.0ZM303.0 124.0V88.5Q303.0 88.5 303.0 88.5H313.0Q313.0 88.5 313.0 88.5V124.0ZM320.6 106.0V63.0Q320.6 63.0 320.6 63.0H330.6Q330.6 63.0 330.6 63.0V106.0ZM338.2 97.0V46.5Q338.2 46.5 338.2 46.5H348.2Q348.2 46.5 348.2 46.5V97.0ZM355.8 115.0V79.5Q355.8 79.5 355.8 79.5H365.8Q365.8 79.5 365.8 79.5V115.0ZM373.4 106.0V63.0Q373.4 63.0 373.4 63.0H383.4Q383.4 63.0 383.4 63.0V106.0ZM391.0 97.0V54.0Q391.0 54.0 391.0 54.0H401.0Q401.0 54.0 401.0 54.0V97.0ZM408.6 106.0V63.0Q408.6 63.0 408.6 63.0H418.6Q418.6 63.0 418.6 63.0V106.0ZM426.2 97.0V46.5Q426.2 46.5 426.2 46.5H436.2Q436.2 46.5 436.2 46.5V97.0ZM443.8 106.0V63.0Q443.8 63.0 443.8 63.0H453.8Q453.8 63.0 453.8 63.0V106.0ZM461.4 97.0V46.5Q461.4 46.5 461.4 46.5H471.4Q471.4 46.5 471.4 46.5V97.0ZM479.0 106.0V63.0Q479.0 63.0 479.0 63.0H489.0Q489.0 63.0 489.0 63.0V106.0ZM496.6 115.0V79.5Q496.6 79.5 496.6 79.5H506.6Q506.6 79.5 506.6 79.5V115.0ZM514.2 124.0V96.0Q514.2 96.0 514.2 96.0H524.2Q524.2 96.0 524.2 96.0V124.0Z" class="sc-bar-2" /><path d="M3.8 77.5V52.5Q3.8 49.5 6.8 49.5H10.8Q13.8 49.5 13.8 52.5V77.5ZM21.4 119.5V102.0Q21.4 99.0 24.4 99.0H28.4Q31.4 99.0 31.4 102.0V119.5ZM39.0 103.0V85.5Q39.0 82.5 42.0 82.5H46.0Q49.0 82.5 49.0 85.5V103.0ZM56.6 86.5V61.5Q56.6 58.5 59.6 58.5H63.6Q66.6 58.5 66.6 61.5V86.5ZM74.2 52.0V19.5Q74.2 16.5 77.2 16.5H81.2Q84.2 16.5 84.2 19.5V52.0ZM91.8 86.5V61.5Q91.8 58.5 94.8 58.5H98.8Q101.8 58.5 101.8 61.5V86.5ZM109.4 61.0V28.5Q109.4 25.5 112.4 25.5H116.4Q119.4 25.5 119.4 28.5V61.0ZM127.0 103.0V85.5Q127.0 82.5 130.0 82.5H134.0Q137.0 82.5 137.0 85.5V103.0ZM144.6 103.0V78.0Q144.6 75.0 147.6 75.0H151.6Q154.6 75.0 154.6 78.0V103.0ZM162.2 86.5V61.5Q162.2 58.5 165.2 58.5H169.2Q172.2 58.5 172.2 61.5V86.5ZM179.8 77.5V52.5Q179.8 49.5 182.8 49.5H186.8Q189.8 49.5 189.8 52.5V77.5ZM197.4 61.0V36.0Q197.4 33.0 200.4 33.0H204.4Q207.4 33.0 207.4 36.0V61.0ZM215.0 86.5V61.5Q215.0 58.5 218.0 58.5H222.0Q225.0 58.5 225.0 61.5V86.5ZM232.6 52.0V19.5Q232.6 16.5 235.6 16.5H239.6Q242.6 16.5 242.6 19.5V52.0ZM250.2 61.0V28.5Q250.2 25.5 253.2 25.5H257.2Q260.2 25.5 260.2 28.5V61.0ZM267.8 77.5V45.0Q267.8 42.0 270.8 42.0H274.8Q277.8 42.0 277.8 45.0V77.5ZM285.4 61.0V28.5Q285.4 25.5 288.4 25.5H292.4Q295.4 25.5 295.4 28.5V61.0ZM303.0 86.5V61.5Q303.0 58.5 306.0 58.5H310.0Q313.0 58.5 313.0 61.5V86.5ZM320.6 61.0V28.5Q320.6 25.5 323.6 25.5H327.6Q330.6 25.5 330.6 28.5V61.0ZM338.2 44.5V12.0Q338.2 9.0 341.2 9.0H345.2Q348.2 9.0 348.2 12.0V44.5ZM355.8 77.5V52.5Q355.8 49.5 358.8 49.5H362.8Q365.8 49.5 365.8 52.5V77.5ZM373.4 61.0V36.0Q373.4 33.0 376.4 33.0H380.4Q383.4 33.0 383.4 36.0V61.0ZM391.0 52.0V19.5Q391.0 16.5 394.0 16.5H398.0Q401.0 16.5 401.0 19.5V52.0ZM408.6 61.0V36.0Q408.6 33.0 411.6 33.0H415.6Q418.6 33.0 418.6 36.0V61.0ZM426.2 44.5V12.0Q426.2 9.0 429.2 9.0H433.2Q436.2 9.0 436.2 12.0V44.5ZM443.8 61.0V28.5Q443.8 25.5 446.8 25.5H450.8Q453.8 25.5 453.8 28.5V61.0ZM461.4 44.5V12.0Q461.4 9.0 464.4 9.0H468.4Q471.4 9.0 471.4 12.0V44.5ZM479.0 61.0V36.0Q479.0 33.0 482.0 33.0H486.0Q489.0 33.0 489.0 36.0V61.0ZM496.6 77.5V52.5Q496.6 49.5 499.6 49.5H503.6Q506.6 49.5 506.6 52.5V77.5ZM514.2 94.0V69.0Q514.2 66.0 517.2 66.0H521.2Q524.2 66.0 524.2 69.0V94.0Z" class="sc-bar-3" />
+                  
+                </svg>
+                
+              </div>
+              <div class="sc-xaxis"><span>11/12</span><span>11/19</span><span>11/26</span><span>12/03</span><span>12/11</span></div>
+            </div>
+          </div>
+        </section>
+              
+        <section class="sc-card">
+          <div class="sc-card-head">
+            <h3 class="sc-title">积分</h3>
+            <ul class="sc-legend">
+              <li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-swatch-line sc-fill-1"></span>用掉</li>
+              <li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-swatch-line sc-fill-2"></span>发出（买的加送的）</li>
+            </ul>
+          </div>
+          <div class="sc-chart">
+            <div class="sc-yaxis"><span>600</span><span>300</span><span>0</span></div>
+            <div class="sc-plot-col">
+              <div class="sc-plot">
+                <svg class="sc-svg" viewBox="0 0 528 180" preserveAspectRatio="none">
+                  <path class="sc-grid" vector-effect="non-scaling-stroke" d="M0 0.5H528M0 90H528M0 179.5H528" />
+                  <path class="sc-line sc-line-2" vector-effect="non-scaling-stroke" d="M17.6 66.5L52.8 87.1L88.0 51.9L123.2 63.6L158.4 37.2L193.6 48.9L228.8 63.6L264.0 40.1L299.2 46.0L334.4 57.7L369.6 46.0L404.8 34.3L440.0 51.9L475.2 40.1L510.4 60.7" />
+                  <path class="sc-line sc-line-1" vector-effect="non-scaling-stroke" d="M17.6 113.5L52.8 101.7L88.0 107.6L123.2 87.1L158.4 92.9L193.6 78.3L228.8 84.1L264.0 90.0L299.2 66.5L334.4 78.3L369.6 72.4L404.8 81.2L440.0 57.7L475.2 69.5L510.4 78.3" />
+                </svg>
+              </div>
+              <div class="sc-xaxis"><span>11/12</span><span>11/19</span><span>11/26</span><span>12/03</span><span>12/11</span></div>
+            </div>
+          </div>
+        </section>
+              
+        <section class="sc-card">
+          <div class="sc-card-head">
+            <h3 class="sc-title">生成次数</h3>
+            <ul class="sc-legend"><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span>成功</li><li class="sc-legend-item"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span>失败</li><li class="sc-legend-item">成功率 <span class="sc-strong num">96.2%</span></li></ul>
+          </div>
+          <div class="sc-chart">
+            <div class="sc-yaxis"><span>60</span><span>30</span><span>0</span></div>
+            <div class="sc-plot-col">
+              <div class="sc-plot">
+                <svg class="sc-svg" viewBox="0 0 528 180" preserveAspectRatio="none">
+                  
+                  <path class="sc-grid" vector-effect="non-scaling-stroke" d="M0 0.5H528M0 90H528M0 179.5H528" />
+                  <path d="M3.8 180.0V60.0Q3.8 60.0 3.8 60.0H13.8Q13.8 60.0 13.8 60.0V180.0ZM21.4 180.0V78.0Q21.4 78.0 21.4 78.0H31.4Q31.4 78.0 31.4 78.0V180.0ZM39.0 180.0V72.0Q39.0 72.0 39.0 72.0H49.0Q49.0 72.0 49.0 72.0V180.0ZM56.6 180.0V63.0Q56.6 63.0 56.6 63.0H66.6Q66.6 63.0 66.6 63.0V180.0ZM74.2 180.0V48.0Q74.2 48.0 74.2 48.0H84.2Q84.2 48.0 84.2 48.0V180.0ZM91.8 180.0V63.0Q91.8 63.0 91.8 63.0H101.8Q101.8 63.0 101.8 63.0V180.0ZM109.4 180.0V51.0Q109.4 51.0 109.4 51.0H119.4Q119.4 51.0 119.4 51.0V180.0ZM127.0 180.0V72.0Q127.0 72.0 127.0 72.0H137.0Q137.0 72.0 137.0 72.0V180.0ZM144.6 180.0V69.0Q144.6 69.0 144.6 69.0H154.6Q154.6 69.0 154.6 69.0V180.0ZM162.2 180.0V63.0Q162.2 63.0 162.2 63.0H172.2Q172.2 63.0 172.2 63.0V180.0ZM179.8 180.0V60.0Q179.8 60.0 179.8 60.0H189.8Q189.8 60.0 189.8 60.0V180.0ZM197.4 180.0V54.0Q197.4 54.0 197.4 54.0H207.4Q207.4 54.0 207.4 54.0V180.0ZM215.0 180.0V63.0Q215.0 63.0 215.0 63.0H225.0Q225.0 63.0 225.0 63.0V180.0ZM232.6 180.0V48.0Q232.6 48.0 232.6 48.0H242.6Q242.6 48.0 242.6 48.0V180.0ZM250.2 180.0V51.0Q250.2 51.0 250.2 51.0H260.2Q260.2 51.0 260.2 51.0V180.0ZM267.8 180.0V57.0Q267.8 57.0 267.8 57.0H277.8Q277.8 57.0 277.8 57.0V180.0ZM285.4 180.0V51.0Q285.4 51.0 285.4 51.0H295.4Q295.4 51.0 295.4 51.0V180.0ZM303.0 180.0V63.0Q303.0 63.0 303.0 63.0H313.0Q313.0 63.0 313.0 63.0V180.0ZM320.6 180.0V51.0Q320.6 51.0 320.6 51.0H330.6Q330.6 51.0 330.6 51.0V180.0ZM338.2 180.0V45.0Q338.2 45.0 338.2 45.0H348.2Q348.2 45.0 348.2 45.0V180.0ZM355.8 180.0V60.0Q355.8 60.0 355.8 60.0H365.8Q365.8 60.0 365.8 60.0V180.0ZM373.4 180.0V54.0Q373.4 54.0 373.4 54.0H383.4Q383.4 54.0 383.4 54.0V180.0ZM391.0 180.0V48.0Q391.0 48.0 391.0 48.0H401.0Q401.0 48.0 401.0 48.0V180.0ZM408.6 180.0V54.0Q408.6 54.0 408.6 54.0H418.6Q418.6 54.0 418.6 54.0V180.0ZM426.2 180.0V45.0Q426.2 45.0 426.2 45.0H436.2Q436.2 45.0 436.2 45.0V180.0ZM443.8 180.0V51.0Q443.8 51.0 443.8 51.0H453.8Q453.8 51.0 453.8 51.0V180.0ZM461.4 180.0V45.0Q461.4 45.0 461.4 45.0H471.4Q471.4 45.0 471.4 45.0V180.0ZM479.0 180.0V54.0Q479.0 54.0 479.0 54.0H489.0Q489.0 54.0 489.0 54.0V180.0ZM496.6 180.0V60.0Q496.6 60.0 496.6 60.0H506.6Q506.6 60.0 506.6 60.0V180.0ZM514.2 180.0V66.0Q514.2 66.0 514.2 66.0H524.2Q524.2 66.0 524.2 66.0V180.0Z" class="sc-bar-1" /><path d="M3.8 58.0V54.0Q3.8 51.0 6.8 51.0H10.8Q13.8 51.0 13.8 54.0V58.0ZM21.4 76.5V76.5Q21.4 75.0 22.9 75.0H29.9Q31.4 75.0 31.4 76.5V76.5ZM39.0 70.5V70.5Q39.0 69.0 40.5 69.0H47.5Q49.0 69.0 49.0 70.5V70.5ZM56.6 61.5V61.5Q56.6 60.0 58.1 60.0H65.1Q66.6 60.0 66.6 61.5V61.5ZM74.2 46.5V46.5Q74.2 45.0 75.7 45.0H82.7Q84.2 45.0 84.2 46.5V46.5ZM91.8 61.0V57.0Q91.8 54.0 94.8 54.0H98.8Q101.8 54.0 101.8 57.0V61.0ZM109.4 49.5V49.5Q109.4 48.0 110.9 48.0H117.9Q119.4 48.0 119.4 49.5V49.5ZM127.0 70.5V70.5Q127.0 69.0 128.5 69.0H135.5Q137.0 69.0 137.0 70.5V70.5ZM144.6 67.5V67.5Q144.6 66.0 146.1 66.0H153.1Q154.6 66.0 154.6 67.5V67.5ZM162.2 61.5V61.5Q162.2 60.0 163.7 60.0H170.7Q172.2 60.0 172.2 61.5V61.5ZM179.8 58.0V54.0Q179.8 51.0 182.8 51.0H186.8Q189.8 51.0 189.8 54.0V58.0ZM197.4 52.5V52.5Q197.4 51.0 198.9 51.0H205.9Q207.4 51.0 207.4 52.5V52.5ZM215.0 61.5V61.5Q215.0 60.0 216.5 60.0H223.5Q225.0 60.0 225.0 61.5V61.5ZM232.6 46.5V46.5Q232.6 45.0 234.1 45.0H241.1Q242.6 45.0 242.6 46.5V46.5ZM250.2 49.5V49.5Q250.2 48.0 251.7 48.0H258.7Q260.2 48.0 260.2 49.5V49.5ZM267.8 55.0V51.0Q267.8 48.0 270.8 48.0H274.8Q277.8 48.0 277.8 51.0V55.0ZM285.4 49.5V49.5Q285.4 48.0 286.9 48.0H293.9Q295.4 48.0 295.4 49.5V49.5ZM303.0 61.5V61.5Q303.0 60.0 304.5 60.0H311.5Q313.0 60.0 313.0 61.5V61.5ZM320.6 49.5V49.5Q320.6 48.0 322.1 48.0H329.1Q330.6 48.0 330.6 49.5V49.5ZM338.2 43.5V43.5Q338.2 42.0 339.7 42.0H346.7Q348.2 42.0 348.2 43.5V43.5ZM355.8 58.0V54.0Q355.8 51.0 358.8 51.0H362.8Q365.8 51.0 365.8 54.0V58.0ZM373.4 52.5V52.5Q373.4 51.0 374.9 51.0H381.9Q383.4 51.0 383.4 52.5V52.5ZM391.0 46.5V46.5Q391.0 45.0 392.5 45.0H399.5Q401.0 45.0 401.0 46.5V46.5ZM408.6 52.5V52.5Q408.6 51.0 410.1 51.0H417.1Q418.6 51.0 418.6 52.5V52.5ZM426.2 43.5V43.5Q426.2 42.0 427.7 42.0H434.7Q436.2 42.0 436.2 43.5V43.5ZM443.8 49.0V45.0Q443.8 42.0 446.8 42.0H450.8Q453.8 42.0 453.8 45.0V49.0ZM461.4 43.5V43.5Q461.4 42.0 462.9 42.0H469.9Q471.4 42.0 471.4 43.5V43.5ZM479.0 52.5V52.5Q479.0 51.0 480.5 51.0H487.5Q489.0 51.0 489.0 52.5V52.5ZM496.6 58.5V58.5Q496.6 57.0 498.1 57.0H505.1Q506.6 57.0 506.6 58.5V58.5ZM514.2 64.5V64.5Q514.2 63.0 515.7 63.0H522.7Q524.2 63.0 524.2 64.5V64.5Z" class="sc-bar-2" />
+                  
+                </svg>
+                
+              </div>
+              <div class="sc-xaxis"><span>11/12</span><span>11/19</span><span>11/26</span><span>12/03</span><span>12/11</span></div>
+            </div>
+          </div>
+        </section>
+            </div>
+            <section class="sc-card sc-card-wide">
+              <div class="sc-card-head"><h3 class="sc-title">各站对比</h3></div>
+              <div class="table-wrap wide-only">
+                <table class="data">
+                  <thead>
+                    <tr>
+                      <th>站点</th><th>状态</th>
+                      <th class="num">新注册</th><th class="num">收入</th><th class="num">付费转化</th><th class="num">积分用掉</th><th class="num">生成成功率</th><th class="num">待处理</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    
+                      <tr>
+                        <td>
+                          <div class="site-cell">
+                            <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span><a class="strong-link" href="#">Arcanumber</a></span>
+                            <span class="caption muted">arcanumber.com · 玄学 · 上线第 53 天</span>
+                          </div>
+                        </td>
+                        <td><span class="status-ok"><span class="status-mark">✓</span> 正常</span></td>
+                        <td class="num">176</td>
+                        <td class="num">$542</td>
+                        <td class="num">4.5%</td>
+                        <td class="num">3,640</td>
+                        <td class="num">97.4%</td>
+                        <td class="num">退款 1</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div class="site-cell">
+                            <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span><a class="strong-link" href="#">干支日</a></span>
+                            <span class="caption muted">ganjiday.com · 玄学 · 上线第 53 天</span>
+                          </div>
+                        </td>
+                        <td><span class="status-ok"><span class="status-mark">✓</span> 正常</span></td>
+                        <td class="num">128</td>
+                        <td class="num">$390</td>
+                        <td class="num">4.7%</td>
+                        <td class="num">2,840</td>
+                        <td class="num">97.0%</td>
+                        <td class="num">退款 1</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div class="site-cell">
+                            <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span><a class="strong-link" href="#">MemeWhirl</a></span>
+                            <span class="caption muted">上线第 18 天</span>
+                          </div>
+                        </td>
+                        <td><span class="status-ok"><span class="status-mark">✓</span> 正常</span></td>
+                        <td class="num">131</td>
+                        <td class="num">$414</td>
+                        <td class="num">5.9%</td>
+                        <td class="num">2,777</td>
+                        <td class="num">93.8%</td>
+                        <td class="num">退款 1 · 作品 5</td>
+                      </tr>
+                  </tbody>
+                </table>
+              </div>
+              <ul class="m-cards narrow-only">
+                
+                  <li class="m-card">
+                    <div class="spread-start">
+                      <div class="site-cell">
+                        <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span><a class="strong-link" href="#">Arcanumber</a></span>
+                        <span class="caption muted">arcanumber.com · 玄学</span>
+                      </div>
+                      <span class="status-ok"><span class="status-mark">✓</span> 正常</span>
+                    </div>
+                    <dl class="m-stats">
+                      <div><dt>新注册</dt><dd>176</dd></div>
+                      <div><dt>收入</dt><dd>$542</dd></div>
+                      <div><dt>付费转化</dt><dd>4.5%</dd></div>
+                      <div><dt>积分用掉</dt><dd>3,640</dd></div>
+                      <div><dt>生成成功率</dt><dd>97.4%</dd></div>
+                      <div><dt>待处理</dt><dd>退款 1</dd></div>
+                    </dl>
+                  </li>
+                  <li class="m-card">
+                    <div class="spread-start">
+                      <div class="site-cell">
+                        <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span><a class="strong-link" href="#">干支日</a></span>
+                        <span class="caption muted">ganjiday.com · 玄学</span>
+                      </div>
+                      <span class="status-ok"><span class="status-mark">✓</span> 正常</span>
+                    </div>
+                    <dl class="m-stats">
+                      <div><dt>新注册</dt><dd>128</dd></div>
+                      <div><dt>收入</dt><dd>$390</dd></div>
+                      <div><dt>付费转化</dt><dd>4.7%</dd></div>
+                      <div><dt>积分用掉</dt><dd>2,840</dd></div>
+                      <div><dt>生成成功率</dt><dd>97.0%</dd></div>
+                      <div><dt>待处理</dt><dd>退款 1</dd></div>
+                    </dl>
+                  </li>
+                  <li class="m-card">
+                    <div class="spread-start">
+                      <div class="site-cell">
+                        <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span><a class="strong-link" href="#">MemeWhirl</a></span>
+                        <span class="caption muted">上线第 18 天</span>
+                      </div>
+                      <span class="status-ok"><span class="status-mark">✓</span> 正常</span>
+                    </div>
+                    <dl class="m-stats">
+                      <div><dt>新注册</dt><dd>131</dd></div>
+                      <div><dt>收入</dt><dd>$414</dd></div>
+                      <div><dt>付费转化</dt><dd>5.9%</dd></div>
+                      <div><dt>积分用掉</dt><dd>2,777</dd></div>
+                      <div><dt>生成成功率</dt><dd>93.8%</dd></div>
+                      <div><dt>待处理</dt><dd>退款 1 · 作品 5</dd></div>
+                    </dl>
+                  </li>
+              </ul>
+            </section>
+            <p class="caption muted" style="margin:0;">数据到 12 月 11 日 24:00（北京时间），每天早上更新。</p>
+          </div>
+        </div>
+  </div>
+</body>
+</html>
