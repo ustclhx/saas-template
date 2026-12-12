@@ -13,7 +13,7 @@ description: 为本模板新增需要登录的 app 空间页面或 admin 后台�
 
 1. 判断是否需要设计稿：新增页面与较大布局改动需要，文案、小样式与缺陷修复免；唯一标准见 `docs/design-system.md` §8.1，拿不准时向设计师或使用者确认。
 2. 需要时查原型索引（衍生项目 `docs/design/prototypes/README.md`，模板 `docs/design-system/prototypes/README.md`）。
-   按 `docs/design-system.md` §8.2 核对本页面的索引行、画板源码与同名 PNG。两个导出入口都失败时核对 `PNG.md` 的未导出记录，存量豁免按该节执行。
+   按 `docs/design-system.md` §8.2 核对本页面的索引行、画板源码与同名 PNG。仅 Artifact 导出适用两个导出入口都失败时的 `PNG.md` 未导出记录（本地样张没有导出失败的豁免），存量豁免按该节执行。
    ```sh
    INDEX=$(test -f .template-base.json && echo docs/design/prototypes/README.md || echo docs/design-system/prototypes/README.md)
    grep -n '<页面或路由>' "$INDEX"
