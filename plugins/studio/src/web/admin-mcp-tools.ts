@@ -4,6 +4,8 @@ import {
   dryRunDescription,
   toolResult,
 } from '@web/features/admin/mcp-tool.ts'
+import { optionalAdminSite } from '@web/features/admin/sites.ts'
+import { templateConfig as defaultTemplateConfig } from '@web/server/template-config.ts'
 import { z } from 'zod'
 import { applyStudioModeration, studioAdminActionName } from './moderation.server.ts'
 import {
@@ -35,18 +37,20 @@ export const studioWorksList = definePluginAdminMcpTool({
     }),
   params: {
     tab: 'Review tab: pending, reported, hidden, or removed. Defaults to pending.',
-    site: 'Optional site key. Omit to list works across sites.',
+    site: 'Optional configured site ID (multi-site deployments only). Omit to list works across all sites; passing site on a single-site deployment or an unconfigured ID returns INVALID_TOOL_ARGUMENTS.',
     page: `One-based page number (1–${maxPage}), with ${ADMIN_PAGE_SIZE} works per page. Omit when using cursor.`,
     cursor: 'Pass nextCursor from the previous result with the same tab and site. Omit page.',
   },
-  async run({ db }, { tab, site, page = 1, cursor }) {
+  async run({ db, templateConfig }, { tab, site, page = 1, cursor }) {
+    const config = templateConfig ?? defaultTemplateConfig
+    const validatedSite = optionalAdminSite(site, config)
     const position = cursor === undefined ? undefined : studioReviewCursor.parse(cursor.split('~'))
     const result = await listStudioReviewQueue(
       db,
-      { queue: tab, site, offset: offsetOfPage(page - 1) },
+      { queue: tab, site: validatedSite, offset: offsetOfPage(page - 1) },
       { cursor: position },
     )
-    return toolResult(result)
+    return toolResult({ ...result, ...(validatedSite !== undefined && { site: validatedSite }) })
   },
 })
 

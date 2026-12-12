@@ -1,6 +1,8 @@
+import { isMultiSite, type TemplateConfig } from '@saas/config'
 import {
   creditGrant,
   type Database,
+  organization,
   payment,
   planPrice,
   purchase,
@@ -11,7 +13,9 @@ import {
   webhookEvent,
 } from '@saas/db'
 import { type AnyColumn, and, asc, desc, eq, ilike, inArray, or, type SQL, sql } from 'drizzle-orm'
+import { templateConfig } from '../../server/template-config.ts'
 import { ADMIN_PAGE_SIZE, type AdminSort, type AdminSortKey } from '../admin/list.ts'
+import { optionalAdminSite } from '../admin/sites.ts'
 
 export interface BillingListInput {
   offset: number
@@ -22,6 +26,8 @@ export interface BillingListInput {
   sort?: AdminSort | undefined
   /** 单次读取上限，默认一页；导出时放宽 */
   limit?: number | undefined
+  /** 多站部署时的可选站点筛选（按关联空间 organization.site 过滤） */
+  site?: string | undefined
 }
 const pageResult = <T>(rows: T[], limit = ADMIN_PAGE_SIZE) => ({
   rows: rows.slice(0, limit),
@@ -89,7 +95,10 @@ export async function listAdminPayments(
   data: BillingListInput & {
     status?: 'succeeded' | 'refunded' | 'partially_refunded' | 'disputed' | undefined
   },
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
 ) {
+  const site = optionalAdminSite(data.site, config)
+  const multiSite = isMultiSite(config)
   const rows = await db
     .select({
       id: payment.id,
@@ -106,13 +115,16 @@ export async function listAdminPayments(
       providerPaymentId: payment.providerPaymentId,
       purchaseId: payment.purchaseId,
       subscriptionId: payment.subscriptionId,
+      site: organization.site,
     })
     // biome-ignore lint/plugin: Fresh platform-admin middleware authorizes bounded cross-workspace billing reads.
     .from(payment)
+    .innerJoin(organization, eq(organization.id, payment.workspaceId))
     .where(
       and(
         data.workspaceId ? eq(payment.workspaceId, data.workspaceId) : undefined,
         data.status ? eq(payment.status, data.status) : undefined,
+        site !== undefined ? eq(organization.site, site) : undefined,
         searchWhere(data.q, {
           ids: [payment.id],
           workspaceId: payment.workspaceId,
@@ -130,12 +142,18 @@ export async function listAdminPayments(
     )
     .limit(limitOf(data) + 1)
     .offset(data.offset)
-  return pageResult(rows, limitOf(data))
+  return pageResult(
+    rows.map(({ site: rowSite, ...row }) => ({ ...row, ...(multiSite && { site: rowSite }) })),
+    limitOf(data),
+  )
 }
 export async function listAdminSubscriptions(
   db: Database,
   data: BillingListInput & { status?: SubscriptionStatus | undefined },
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
 ) {
+  const site = optionalAdminSite(data.site, config)
+  const multiSite = isMultiSite(config)
   const email = ownerEmail('subscription')
   const rows = await db
     .select({
@@ -152,14 +170,17 @@ export async function listAdminSubscriptions(
       payerEmail: email,
       createdAt: subscription.createdAt,
       providerSubscriptionId: subscription.providerSubscriptionId,
+      site: organization.site,
     })
     // biome-ignore lint/plugin: Fresh platform-admin middleware authorizes bounded cross-workspace billing reads, including overlapping subscriptions.
     .from(subscription)
     .innerJoin(planPrice, eq(planPrice.id, subscription.planPriceId))
+    .innerJoin(organization, eq(organization.id, subscription.workspaceId))
     .where(
       and(
         data.workspaceId ? eq(subscription.workspaceId, data.workspaceId) : undefined,
         data.status ? eq(subscription.status, data.status) : undefined,
+        site !== undefined ? eq(organization.site, site) : undefined,
         searchWhere(data.q, {
           ids: [subscription.id],
           workspaceId: subscription.workspaceId,
@@ -182,12 +203,18 @@ export async function listAdminSubscriptions(
     )
     .limit(limitOf(data) + 1)
     .offset(data.offset)
-  return pageResult(rows, limitOf(data))
+  return pageResult(
+    rows.map(({ site: rowSite, ...row }) => ({ ...row, ...(multiSite && { site: rowSite }) })),
+    limitOf(data),
+  )
 }
 export async function listAdminPurchases(
   db: Database,
   data: BillingListInput & { status?: 'pending' | 'paid' | 'refunded' | 'failed' | undefined },
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
 ) {
+  const site = optionalAdminSite(data.site, config)
+  const multiSite = isMultiSite(config)
   const limit = limitOf(data)
   const rows = await db
     .select({
@@ -201,14 +228,17 @@ export async function listAdminPurchases(
       payerEmail: user.email,
       createdAt: purchase.createdAt,
       providerOrderId: purchase.providerOrderId,
+      site: organization.site,
     })
     // biome-ignore lint/plugin: Fresh platform-admin middleware authorizes bounded cross-workspace billing reads.
     .from(purchase)
     .innerJoin(user, eq(user.id, purchase.userId))
+    .innerJoin(organization, eq(organization.id, purchase.workspaceId))
     .where(
       and(
         data.workspaceId ? eq(purchase.workspaceId, data.workspaceId) : undefined,
         data.status ? eq(purchase.status, data.status) : undefined,
+        site !== undefined ? eq(organization.site, site) : undefined,
         searchWhere(data.q, {
           ids: [purchase.id],
           workspaceId: purchase.workspaceId,
@@ -226,7 +256,10 @@ export async function listAdminPurchases(
     )
     .limit(limit + 1)
     .offset(data.offset)
-  return pageResult(rows, limit)
+  return pageResult(
+    rows.map(({ site: rowSite, ...row }) => ({ ...row, ...(multiSite && { site: rowSite }) })),
+    limit,
+  )
 }
 
 /**
@@ -340,7 +373,10 @@ export async function listAdminRefunds(
   data: BillingListInput & {
     status?: 'pending' | 'approved' | 'rejected' | 'refunded' | undefined
   },
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
 ) {
+  const site = optionalAdminSite(data.site, config)
+  const multiSite = isMultiSite(config)
   const found = await db
     .select({
       id: refundRequest.id,
@@ -360,6 +396,7 @@ export async function listAdminRefunds(
       refundedAmount: payment.refundedAmount,
       payerEmail: paymentPayerEmail,
       createdAt: refundRequest.createdAt,
+      site: organization.site,
     })
     // biome-ignore lint/plugin: Fresh platform-admin middleware authorizes bounded cross-workspace refund reads.
     .from(refundRequest)
@@ -370,10 +407,12 @@ export async function listAdminRefunds(
         eq(payment.workspaceId, refundRequest.workspaceId),
       ),
     )
+    .innerJoin(organization, eq(organization.id, refundRequest.workspaceId))
     .where(
       and(
         data.workspaceId ? eq(refundRequest.workspaceId, data.workspaceId) : undefined,
         data.status ? eq(refundRequest.status, data.status) : undefined,
+        site !== undefined ? eq(organization.site, site) : undefined,
         searchWhere(data.q, {
           ids: [refundRequest.id, payment.id],
           workspaceId: refundRequest.workspaceId,
@@ -414,8 +453,9 @@ export async function listAdminRefunds(
         .groupBy(creditGrant.paymentId)
     : []
   return {
-    rows: rows.map((row) => ({
+    rows: rows.map(({ site: rowSite, ...row }) => ({
       ...row,
+      ...(multiSite && { site: rowSite }),
       remainingRefundable: row.paymentAmount - row.refundedAmount,
       originalCredits: totals.find((t) => t.paymentId === row.paymentId)?.original ?? 0,
       remainingCredits: totals.find((t) => t.paymentId === row.paymentId)?.remaining ?? 0,

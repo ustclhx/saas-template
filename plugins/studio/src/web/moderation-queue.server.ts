@@ -9,7 +9,20 @@ import {
 } from '@saas/db'
 import type { Storage } from '@saas/storage'
 import { ADMIN_PAGE_SIZE } from '@web/features/admin/list.ts'
-import { and, asc, count, desc, eq, exists, gt, inArray, isNull, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNull,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { z } from 'zod'
 import { type studioReviewCursor, studioReviewQueueSchema } from './moderation-input.ts'
 
@@ -122,12 +135,22 @@ export async function listStudioReviewQueue(
   }
 }
 
-export async function countStudioReviewQueue(db: Database) {
+export async function countStudioReviewQueue(
+  db: Database,
+  site?: string,
+  unassignedKnownSites?: readonly string[],
+) {
+  const siteFilter =
+    unassignedKnownSites && unassignedKnownSites.length > 0
+      ? notInArray(studioWork.site, [...unassignedKnownSites])
+      : site !== undefined
+        ? eq(studioWork.site, site)
+        : undefined
   const [row] = await db
     .select({ total: count() })
     // biome-ignore lint/plugin: 平台管理员导航汇总待审核与已隐藏作品。
     .from(studioWork)
-    .where(or(pendingReview, hiddenReview))
+    .where(and(or(pendingReview, hiddenReview), siteFilter))
   return row?.total ?? 0
 }
 
@@ -161,8 +184,18 @@ export async function getStudioReviewMedia(
 }
 
 /** 审核页分栏上的数量：待审核、被举报与已隐藏（已下架不显示数量，与设计稿一致） */
-export async function countStudioReviewTabs(db: Database) {
+export async function countStudioReviewTabs(
+  db: Database,
+  site?: string,
+  unassignedKnownSites?: readonly string[],
+) {
   const predicates = queuePredicates(db)
+  const siteFilter =
+    unassignedKnownSites && unassignedKnownSites.length > 0
+      ? notInArray(studioWork.site, [...unassignedKnownSites])
+      : site !== undefined
+        ? eq(studioWork.site, site)
+        : undefined
   const [row] = await db
     .select({
       pending: count(sql`case when ${predicates.pending} then 1 end`),
@@ -171,6 +204,6 @@ export async function countStudioReviewTabs(db: Database) {
     })
     // biome-ignore lint/plugin: 平台管理员的审核分栏汇总跨空间作品。
     .from(studioWork)
-    .where(or(predicates.pending, predicates.reported, predicates.hidden))
+    .where(and(or(predicates.pending, predicates.reported, predicates.hidden), siteFilter))
   return { pending: row?.pending ?? 0, reported: row?.reported ?? 0, hidden: row?.hidden ?? 0 }
 }

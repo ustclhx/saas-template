@@ -27,10 +27,10 @@ function studioScope(request: Request) {
   if (kinds.length === 0) throw new AppError('NOT_FOUND', 'Not found', { status: NOT_FOUND })
   if (pluginUnavailable(getWebRuntime(), 'studio'))
     throw new AppError('STUDIO_UNAVAILABLE', 'Studio is unavailable', { status: 503 })
-  // 多站点：只读本站作品；请求来源不属于任何站点时一律 404（他站作品不可见）
+  // 多站点：只读本站作品（主站同时兼容历史 default 公开作品）；请求来源不属于任何站点时一律 404（他站作品不可见）
   const site = studioPublicSite(request.url)
   if (!site) throw new AppError('NOT_FOUND', 'Not found', { status: NOT_FOUND })
-  return { site: site.key, kinds, origin: site.origin }
+  return { site: site.readKeys, kinds, origin: site.origin }
 }
 
 /** 404 原样抛出；其余错误记日志、标记本次请求失败，并以 503 交给页面的错误界面 */

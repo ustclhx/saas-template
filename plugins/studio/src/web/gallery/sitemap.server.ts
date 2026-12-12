@@ -82,7 +82,7 @@ export async function gallerySitemapResponse(
   const finish = (response: Response, failed = false) =>
     finishPublicResponse({ request, response, route: 'sitemap', failed, runtime })
   if (!site || kinds.length === 0) return finish(plain(404))
-  const scope = { site: site.key, kinds }
+  const scope = { site: site.readKeys, kinds }
   try {
     const shards = gallerySitemapShards(await countPublicSitemapWorks(runtime.publicDb, scope))
     if (shard === 'root' && shards > 1)

@@ -10,13 +10,17 @@ import { AppError } from '@saas/shared'
 import { and, eq, inArray, like, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { StudioKind } from '../kinds.ts'
-import { getPublicWorkForReport } from './public-works.ts'
+import {
+  getPublicWorkForReport,
+  type StudioWorkSiteMatch,
+  studioWorkSitePredicate,
+} from './public-works.ts'
 import { type InvalidateStudioWork, invalidateStudioWork } from './work-invalidation.ts'
 
 export const STUDIO_ANONYMOUS_REPORT_LIMIT = 10
 
 export interface StudioReportInput {
-  site: string
+  site: StudioWorkSiteMatch
   kinds: readonly StudioKind[]
   workId: string
   reporterKey: `u:${string}` | `ip:${string}`
@@ -43,7 +47,7 @@ export async function submitStudioReport(
           and(
             eq(studioReport.workId, workId),
             eq(studioReport.reporterKey, reporterKey),
-            eq(studioWork.site, site),
+            studioWorkSitePredicate(site),
             inArray(studioWork.kind, kinds),
             eq(studioWork.visibility, 'public'),
             eq(studioWork.moderation, 'hidden'),
@@ -91,7 +95,7 @@ export async function submitStudioReport(
         version: work.version + 1,
       }),
     })
-    if (hide) return { id: work.id, slug: work.slug, version: work.version, site }
+    if (hide) return { id: work.id, slug: work.slug, version: work.version, site: work.site }
   })
 
   if (hidden) await invalidateStudioWork(hidden, options.invalidate)

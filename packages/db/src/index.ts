@@ -20,6 +20,8 @@ export {
   countedUser,
   countPayingUsers,
   countPayingUsersByBucket,
+  countPayingUsersByBucketGrouped,
+  countPayingUsersGrouped,
   emailInDomain,
   excludedUsers,
   excludedWorkspaces,
@@ -30,7 +32,11 @@ export {
   paymentExcluded,
   populationCtes,
   populationDigests,
+  populationDigestsBySite,
+  type SiteMetricScope,
   SQL_TRIM_CHARS,
+  siteBucket,
+  siteCondition,
   workspaceOwner,
 } from './metrics.ts'
 export { notificationLink, writeNotification } from './notifications.ts'

@@ -177,6 +177,7 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
         'features.models',
         ...(templateConfig.plugins.media ? ['media.task'] : []),
         'metrics.dashboard',
+        'metrics.dashboard_by_site',
         'metrics.summary',
         'models.get',
         'models.list',
@@ -188,6 +189,7 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
         'settings.get',
         'settings.list',
         'settings.set',
+        'sites.list',
         ...(templateConfig.plugins.studio ? ['studio.works.list', 'studio.works.moderate'] : []),
         'users.get',
         'users.search',
@@ -379,21 +381,27 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP', () => {
           reason: 'copyright',
           note: 'Private report note',
         })
+        // 单站部署传任意 site 一律返回 INVALID_TOOL_ARGUMENTS
+        expectToolError(
+          await reader.callTool({
+            name: 'studio.works.list',
+            arguments: { tab: 'reported', site, page: 1 },
+          }),
+          'INVALID_TOOL_ARGUMENTS',
+        )
         const listed = await reader.callTool({
           name: 'studio.works.list',
-          arguments: { tab: 'reported', site, page: 1 },
+          arguments: { tab: 'reported', page: 1 },
         })
         expect(listed.structuredContent).toMatchObject({
-          rows: [
-            {
+          rows: expect.arrayContaining([
+            expect.objectContaining({
               id,
               site,
               workspaceId: author.workspaceId,
               reportReasons: [{ reason: 'copyright', total: 1, unresolved: 1 }],
-            },
-          ],
-          hasMore: false,
-          nextCursor: null,
+            }),
+          ]),
         })
         expect(JSON.stringify(listed)).not.toMatch(
           /fixture-network-key|Private report note|r2Key|fileId|taskId/,

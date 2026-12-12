@@ -9,6 +9,7 @@ import { AppError, toErrorResponse } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { z } from 'zod'
 import type { StudioKind } from '../kinds.ts'
+import type { StudioWorkSiteMatch } from './public-works.ts'
 import { type StudioReportInput, submitStudioReport } from './reports.ts'
 import type { InvalidateStudioWork } from './work-invalidation.ts'
 
@@ -22,7 +23,7 @@ const responseHeaders = { 'cache-control': 'no-store' }
 
 interface ReportHttpDeps {
   db: Database
-  site: string | null
+  site: StudioWorkSiteMatch | null
   kinds: readonly StudioKind[]
   unavailable?: boolean
   hideThreshold: number

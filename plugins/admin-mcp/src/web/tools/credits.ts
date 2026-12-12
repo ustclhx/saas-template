@@ -1,3 +1,4 @@
+import type { TemplateConfig } from '@saas/config'
 import { creditGrant, organization } from '@saas/db'
 import { AppError, newId } from '@saas/shared'
 import type { AdminTransaction } from '@web/features/admin/action.ts'
@@ -7,6 +8,7 @@ import {
   adminCreditBalance,
   creditAdjustmentInput,
 } from '@web/features/admin/credits.ts'
+import { adminSiteSchema, optionalAdminSite } from '@web/features/admin/sites.ts'
 import { requireFeature } from '@web/server/feature-gates.ts'
 import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
@@ -25,6 +27,7 @@ const input = z
     expiresAt: z.iso.datetime().optional(),
     grantId: z.uuid().optional(),
     reason: z.string().trim().min(1).max(2000),
+    site: adminSiteSchema.optional(),
     dryRun: z.boolean().optional(),
   })
   .refine(
@@ -42,7 +45,12 @@ type Input = z.output<typeof input>
 async function findWorkspace(tx: AdminTransaction, workspace: string) {
   const byId = z.uuid().safeParse(workspace).success
   const [row] = await tx
-    .select({ id: organization.id, name: organization.name, slug: organization.slug })
+    .select({
+      id: organization.id,
+      name: organization.name,
+      slug: organization.slug,
+      site: organization.site,
+    })
     .from(organization)
     .where(
       and(
@@ -77,10 +85,17 @@ async function findGrant(
 }
 
 /** 解析 AI 传入的空间标识与批次，读出快照；同一逻辑用于预览与创建待确认记录 */
-async function resolveAdjustment(tx: AdminTransaction, value: Input) {
+async function resolveAdjustment(
+  tx: AdminTransaction,
+  value: Input,
+  config?: Pick<TemplateConfig, 'sites'>,
+) {
   requireFeature('credits')
+  const site = optionalAdminSite(value.site, config)
   const workspace = await findWorkspace(tx, value.workspace)
-  if (!workspace) throw new AppError('WORKSPACE_NOT_FOUND', 'Workspace not found', { status: 404 })
+  if (!workspace || (site !== undefined && workspace.site !== site))
+    throw new AppError('WORKSPACE_NOT_FOUND', 'Workspace not found', { status: 404 })
+  const workspaceView = { id: workspace.id, name: workspace.name, slug: workspace.slug }
   // 发起时的可用余额，只作展示：确认页以打开时的实时余额计算「当前 → 执行后」并注明发起时余额；
   // 执行不比对余额（调整是增量，余额随扣费变化属正常）
   const balance = await adminCreditBalance(tx, workspace.id)
@@ -88,17 +103,19 @@ async function resolveAdjustment(tx: AdminTransaction, value: Input) {
     const amount = value.amount ?? 0
     const expires = value.expiresAt ? `, expiring ${value.expiresAt}` : ''
     return {
-      workspace,
+      site,
+      workspace: workspaceView,
       grant: undefined,
       summary: `Grant ${amount} credits to workspace ${workspace.name} (${workspace.id})${expires}. Reason: ${value.reason}`,
       display: {
         kind: 'credits',
         operation: 'grant',
-        workspace,
+        workspace: workspaceView,
         amount,
         expiresAt: value.expiresAt ?? null,
         reason: value.reason,
         balance: { before: balance, after: balance + amount },
+        ...(site !== undefined && { site }),
       },
     }
   }
@@ -109,16 +126,18 @@ async function resolveAdjustment(tx: AdminTransaction, value: Input) {
   // 已过期的批次不计入可用余额，收回它不改变余额
   const counted = grant.expiresAt === null || grant.expiresAt.getTime() > Date.now()
   return {
-    workspace,
+    site,
+    workspace: workspaceView,
     grant,
     summary: `Revoke credit batch ${grant.id} (${grant.remaining} of ${grant.amount} remaining) from workspace ${workspace.name} (${workspace.id}). Reason: ${value.reason}`,
     display: {
       kind: 'credits',
       operation: 'revoke',
-      workspace,
+      workspace: workspaceView,
       grant: { id: grant.id, amount: grant.amount, remaining: grant.remaining },
       reason: value.reason,
       balance: { before: balance, after: counted ? balance - grant.remaining : balance },
+      ...(site !== undefined && { site }),
     },
   }
 }
@@ -126,6 +145,7 @@ async function resolveAdjustment(tx: AdminTransaction, value: Input) {
 const payloadSchema = z.object({
   adjustment: creditAdjustmentInput,
   grant: z.object({ remaining: z.number(), status: z.string() }).nullable(),
+  site: z.string().nullable().optional(),
 })
 
 export const creditsAdjust = defineAdminTool({
@@ -141,16 +161,21 @@ export const creditsAdjust = defineAdminTool({
     expiresAt: 'Optional ISO 8601 expiry for granted credits. Omit for credits that never expire.',
     grantId: 'Credit batch ID to revoke (from credits.grants). Required for revoke.',
     reason: 'Reason recorded in the audit log (1–2000 characters).',
+    site: 'Optional configured site ID (multi-site deployments only). When provided, verifies the target workspace belongs to that site both on request and on confirmation, returning WORKSPACE_NOT_FOUND if mismatched, and echoes site in the response.',
     dryRun: dryRunDescription,
   },
   adminAction: () => 'credits.adjust',
   // 积分调整始终敏感：非预览调用都会转为待确认，run 只处理预览
   async run(ctx, value) {
-    const { summary, display } = await resolveAdjustment(ctx.tx, value)
-    return toolResult({ dryRun: true, summary, display })
+    const { site, summary, display } = await resolveAdjustment(ctx.tx, value, ctx.templateConfig)
+    return toolResult({ dryRun: true, ...(site !== undefined && { site }), summary, display })
   },
   async confirm(ctx, value) {
-    const { workspace, grant, summary, display } = await resolveAdjustment(ctx.tx, value)
+    const { site, workspace, grant, summary, display } = await resolveAdjustment(
+      ctx.tx,
+      value,
+      ctx.templateConfig,
+    )
     // 确认时生成调整 ID：重复确认请求由 adjustAdminCredits 按 ID 幂等处理
     const adjustmentId = newId()
     const adjustment =
@@ -176,6 +201,7 @@ export const creditsAdjust = defineAdminTool({
       payload: {
         adjustment,
         grant: grant ? { remaining: grant.remaining, status: grant.status } : null,
+        site: site ?? null,
       },
     }
   },
@@ -183,21 +209,36 @@ export const creditsAdjust = defineAdminTool({
     kind: 'transaction',
     async run(scope, { record }) {
       requireFeature('credits')
-      const { adjustment, grant } = payloadSchema.parse(record.payload)
-      if (adjustment.kind === 'revoke') {
-        const current = await findGrant(scope.tx, adjustment.workspaceId, adjustment.grantId, true)
-        if (!current || current.remaining !== grant?.remaining || current.status !== grant.status)
-          throw new ConfirmationFailedError(
-            STALE_TARGET,
-            'The credit batch changed after the request',
-          )
-      }
-      const { replayed } = await adjustAdminCredits(scope, adjustment)
+      const { adjustment, grant, site } = payloadSchema.parse(record.payload)
+      const { replayed } = await adjustAdminCredits(scope, adjustment, {
+        expectedSite: site ?? undefined,
+        beforeApply:
+          adjustment.kind === 'revoke'
+            ? async (tx) => {
+                const current = await findGrant(
+                  tx,
+                  adjustment.workspaceId,
+                  adjustment.grantId,
+                  true,
+                )
+                if (
+                  !current ||
+                  current.remaining !== grant?.remaining ||
+                  current.status !== grant.status
+                )
+                  throw new ConfirmationFailedError(
+                    STALE_TARGET,
+                    'The credit batch changed after the request',
+                  )
+              }
+            : undefined,
+      })
       return {
         adjustmentId: adjustment.adjustmentId,
         workspaceId: adjustment.workspaceId,
         kind: adjustment.kind,
         replayed,
+        ...(site ? { site } : {}),
       }
     },
   }),

@@ -1,9 +1,16 @@
-import { type Database, metricsDaily } from '@saas/db'
-import { and, asc, gte, lte } from 'drizzle-orm'
+import type { TemplateConfig } from '@saas/config'
+import { type Database, metricsDaily, metricsDailySite } from '@saas/db'
+import { and, asc, eq, gte, lte } from 'drizzle-orm'
 import { z } from 'zod'
+import { templateConfig } from '../../server/template-config.ts'
+import { adminSiteSchema, optionalAdminSite } from './sites.ts'
 
 export const metricsSearchSchema = z
-  .object({ from: z.iso.date().optional(), to: z.iso.date().optional() })
+  .object({
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    site: adminSiteSchema.optional(),
+  })
   .refine((value) => !value.from || !value.to || value.from <= value.to, {
     message: 'Invalid date range',
   })
@@ -12,17 +19,31 @@ export async function readAdminMetrics(
   db: Database,
   input: z.infer<typeof metricsSearchSchema>,
   now = new Date(),
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
 ) {
   const data = metricsSearchSchema.parse(input)
+  const site = optionalAdminSite(data.site, config)
   const to = data.to ?? new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10)
   const from =
     data.from ?? new Date(Date.parse(`${to}T00:00:00Z`) - 6 * 86_400_000).toISOString().slice(0, 10)
   // 看板只读已汇总数据；存量采用区间最后一日，增量求和，成功率按样本加权。
-  const rows = await db
-    .select()
-    .from(metricsDaily)
-    .where(and(gte(metricsDaily.day, from), lte(metricsDaily.day, to)))
-    .orderBy(asc(metricsDaily.day))
+  const rows = site
+    ? await db
+        .select()
+        .from(metricsDailySite)
+        .where(
+          and(
+            eq(metricsDailySite.site, site),
+            gte(metricsDailySite.day, from),
+            lte(metricsDailySite.day, to),
+          ),
+        )
+        .orderBy(asc(metricsDailySite.day))
+    : await db
+        .select()
+        .from(metricsDaily)
+        .where(and(gte(metricsDaily.day, from), lte(metricsDaily.day, to)))
+        .orderBy(asc(metricsDaily.day))
   const overageByModel: Record<string, number> = {}
   let registrations = 0,
     creditsConsumed = 0,
@@ -54,6 +75,7 @@ export async function readAdminMetrics(
         ? (latest.snapshotWorkspaces ?? 0)
         : 0
   return {
+    ...(site !== undefined && { site }),
     rows,
     from,
     to,

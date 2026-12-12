@@ -1,4 +1,4 @@
-import { normalizeEmailDomain } from '@saas/config'
+import { isMultiSite, normalizeEmailDomain, type TemplateConfig } from '@saas/config'
 import {
   account,
   type Database,
@@ -10,8 +10,10 @@ import {
 } from '@saas/db'
 import { AppError } from '@saas/shared'
 import { and, asc, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
+import { templateConfig } from '../../server/template-config.ts'
 import type { AdminActionScope } from './action.ts'
 import { ADMIN_PAGE_SIZE, type AdminSort, adminListSearch, type TestAccountFilter } from './list.ts'
+import { optionalAdminSite } from './sites.ts'
 
 const userListFields = {
   id: user.id,
@@ -41,9 +43,14 @@ export async function listAdminUsers(
     test?: TestAccountFilter | undefined
     /** 只看邮箱域名等于它或是它子域的账号；不匹配姓名，也不匹配只是前缀相同的域名 */
     emailDomain?: string | undefined
+    /** 多站部署时的可选站点筛选 */
+    site?: string | undefined
   },
+  config: Pick<TemplateConfig, 'sites'> = templateConfig,
 ) {
   const { offset, q, sort } = adminListSearch(['q', 'sort'])(input)
+  const site = optionalAdminSite(input.site, config)
+  const multiSite = isMultiSite(config)
   const by = sort?.endsWith('.asc') ? asc : desc
   const limit = input.limit ?? ADMIN_PAGE_SIZE
   const where = and(
@@ -58,15 +65,22 @@ export async function listAdminUsers(
     input.emailDomain
       ? emailInDomain(user.email, normalizeEmailDomain(input.emailDomain))
       : undefined,
+    site !== undefined ? eq(user.site, site) : undefined,
   )
   const rows = await db
-    .select(userListFields)
+    .select({ ...userListFields, site: user.site })
     .from(user)
     .where(where)
     .orderBy(by(user.createdAt), by(user.id))
     .offset(offset)
     .limit(limit + 1)
-  return { rows: rows.slice(0, limit).map(withCounted), hasMore: rows.length > limit }
+  return {
+    rows: rows.slice(0, limit).map(({ site: rowSite, ...row }) => ({
+      ...withCounted(row),
+      ...(multiSite && { site: rowSite }),
+    })),
+    hasMore: rows.length > limit,
+  }
 }
 
 export async function adminUserDetail(db: Database, id: string) {
