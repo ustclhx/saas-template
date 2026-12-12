@@ -43,6 +43,9 @@ import { templateConfig as defaultConfig } from '../src/server/template-config.t
 import { adminCache, createAdminTestDb } from './admin-test-resources.ts'
 import { deleteStepUpSessions, stepUpSession } from './step-up-fixtures.ts'
 
+// 禁用可选插件时也要检查待处理项的类型，夹具只引用核心后台的文案和路由。
+const pendingLink = vi.hoisted(() => ({ label: 'admin_nav_audit', to: '/admin/audit' }) as const)
+
 vi.mock('@tanstack/react-start', () => ({
   createMiddleware: () => ({ server: () => ({}) }),
   createServerOnlyFn: (fn: unknown) => fn,
@@ -55,9 +58,8 @@ vi.mock('../src/plugins.gen.ts', () => ({
         adminPending: [
           {
             id: 'confirmations',
-            label: 'admin_confirm_nav',
+            ...pendingLink,
             order: 40,
-            to: '/admin/confirmations',
             search: { offset: 0 },
             scope: 'deployment',
             count: async () => 2,
@@ -394,7 +396,7 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     await migrator.delete(organization).where(inArray(organization.id, [wsAlpha, wsBeta]))
     await deleteStepUpSessions(migrator)
     await migrator.delete(user).where(inArray(user.id, [adminId, userAlpha, userBeta]))
-    await Promise.all([db.$client.end(), migrator.$client.end()])
+    await Promise.all([db.close(), migrator.close()])
   })
 
   it('单站部署：sites.list 返回 multiSite: false，所有带 site 的 MCP 调用一律拒绝', async () => {
@@ -715,9 +717,8 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
           adminPending: [
             {
               id: 'legacy-queue',
-              label: 'admin_confirm_nav',
+              ...pendingLink,
               order: 50,
-              to: '/admin/confirmations',
               count: async () => 7,
             },
           ],
@@ -744,9 +745,8 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
           adminPending: [
             {
               id: 'legacy-raw-fail',
-              label: 'admin_confirm_nav',
+              ...pendingLink,
               order: 55,
-              to: '/admin/confirmations',
               count: async (d) => {
                 await d.$client`select 1 / 0`
                 return 1
@@ -754,9 +754,8 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
             },
             {
               id: 'legacy-raw-seven',
-              label: 'admin_confirm_nav',
+              ...pendingLink,
               order: 56,
-              to: '/admin/confirmations',
               count: async (d) => {
                 const [row] = await d.$client<{ n: number }[]>`select 7 as n`
                 return Number(row?.n ?? 0)
@@ -798,9 +797,8 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     // @ts-expect-error scope: 'site' 的待处理声明必须提供 countUnassigned
     const _missingUnassigned: AdminPendingDecl = {
       id: 'missing-unassigned',
-      label: 'admin_confirm_nav',
+      ...pendingLink,
       order: 60,
-      to: '/admin/confirmations',
       scope: 'site',
       count: async () => 0,
     }
@@ -1072,7 +1070,8 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
       releaseLock()
       await holder.catch(() => {})
       await db.update(organization).set({ site: 'alpha' }).where(eq(organization.id, wsAlpha))
-      await lockDb.$client.end()
+      // Node 下借用同一连接池，不能直接结束后续用例还要使用的底层连接。
+      await lockDb.close()
     }
   })
 
@@ -1192,7 +1191,7 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
       expect(revokeOutcome).toMatchObject({ status: 'done' })
     } finally {
       releaseNormal()
-      await Promise.all([connA.$client.end(), connB.$client.end()])
+      await Promise.all([connA.close(), connB.close()])
     }
   })
 })
