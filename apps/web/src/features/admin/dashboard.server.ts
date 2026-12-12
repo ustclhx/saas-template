@@ -401,6 +401,7 @@ async function readAdminDashboardInternal(
     readonly range: DashboardRange
     readonly site?: string | undefined
     readonly anchorEnd?: string | undefined
+    readonly expectedFunnelThrough?: number | undefined
     readonly unassignedHistoryOverride?: boolean | undefined
     readonly prefetched?: PrefetchedDashboardData | undefined
   },
@@ -443,8 +444,17 @@ async function readAdminDashboardInternal(
           .where(and(gte(metricsDaily.day, fetchFrom), lte(metricsDaily.day, end)))
   const rows = read.map((entry) => entry.row)
   const byDay = new Map(rows.map((row) => [row.day, row]))
-  // 批量接口传入统一截止日 anchorEnd 时，dataThrough 与 MRR 均以不晚于 end 的有效行准，避免混用不同截止日
-  const effectiveLatest = latest && latest <= end ? latest : byDay.has(end) ? end : null
+  // 批量接口传入统一截止日 anchorEnd 时，仅认可该日存在有效汇总行，避免混用更早或不同的截止日
+  const effectiveLatest =
+    options.anchorEnd !== undefined
+      ? byDay.has(end)
+        ? end
+        : null
+      : latest && latest <= end
+        ? latest
+        : byDay.has(end)
+          ? end
+          : null
   const pickRows = (start: string, finish: string) =>
     rows.filter((row) => row.day >= start && row.day <= finish)
   const current = pickRows(from, end)
@@ -532,6 +542,11 @@ async function readAdminDashboardInternal(
       if (beforeLaunch(day)) continue
       const row = upToDate(day)
       if (!row?.funnelThrough || row.funnelDigest !== `${digests.get(day)}:${checks.get(day)}`)
+        return null
+      if (
+        options.expectedFunnelThrough !== undefined &&
+        row.funnelThrough.getTime() !== options.expectedFunnelThrough
+      )
         return null
       marks.add(row.funnelThrough.getTime())
     }
@@ -764,7 +779,9 @@ const corePending: readonly AdminPendingDecl[] = [
   },
 ]
 
-const pendingScopeOf = (decl: AdminPendingDecl) => decl.scope ?? 'deployment'
+type SiteAdminPendingDecl = Extract<AdminPendingDecl, { scope: 'site' }>
+const isSitePendingDecl = (decl: AdminPendingDecl): decl is SiteAdminPendingDecl =>
+  decl.scope === 'site'
 
 async function resolveVisiblePendingDecls(plugins?: readonly WebPluginRegistration[]) {
   // 插件注册表按需加载，读取概况数据的调用方（MCP 等）不必带上全部插件入口
@@ -785,16 +802,15 @@ function toPendingItem(decl: AdminPendingDecl, value: number | null): AdminPendi
   }
 }
 
-async function evaluatePendingDecls(
-  db: Database,
-  decls: readonly AdminPendingDecl[],
-  site?: string,
+async function evaluatePendingDecls<D extends AdminPendingDecl>(
+  decls: readonly D[],
+  run: (decl: D) => Promise<number>,
 ): Promise<AdminPendingItem[]> {
   return Promise.all(
     decls.map(async (decl) => {
       let value: number | null = null
       try {
-        value = await decl.count(db, site)
+        value = await run(decl)
       } catch (error) {
         log.warn('admin.pending_count_failed', { id: decl.id, error })
       }
@@ -803,17 +819,26 @@ async function evaluatePendingDecls(
   )
 }
 
+function asSavepointDatabase(sp: Parameters<Parameters<Database['transaction']>[0]>[0]): Database {
+  const spClient = (sp as unknown as { session?: { client?: Database['$client'] } }).session?.client
+  if (typeof spClient !== 'function') {
+    throw new Error('Drizzle savepoint session client is unavailable')
+  }
+  // 保留保存点事务自身的 Drizzle 能力（含嵌套保存点）并在同连接上补齐 `$client`，兼容使用原始 SQL 查询的旧插件
+  return Object.assign(sp, { $client: spClient }) as unknown as Database
+}
+
 /** 在只读事务内按保存点顺序执行待处理查询：共享同一可重复读快照，单项失败回滚保存点而不中断整笔事务 */
-async function evaluatePendingInTx(
+async function evaluatePendingInTx<D extends AdminPendingDecl>(
   tx: Parameters<Parameters<Database['transaction']>[0]>[0],
-  decls: readonly AdminPendingDecl[],
-  run: (sp: Database, decl: AdminPendingDecl) => Promise<number>,
+  decls: readonly D[],
+  run: (sp: Database, decl: D) => Promise<number>,
 ): Promise<AdminPendingItem[]> {
   const items: AdminPendingItem[] = []
   for (const decl of decls) {
     let value: number | null = null
     try {
-      value = await tx.transaction((sp) => run(sp as unknown as Database, decl))
+      value = await tx.transaction((sp) => run(asSavepointDatabase(sp), decl))
     } catch (error) {
       log.warn('admin.pending_count_failed', { id: decl.id, error })
     }
@@ -837,13 +862,9 @@ export async function readAdminPending(
   const decls = await resolveVisiblePendingDecls(plugins)
   if (options?.site !== undefined) {
     const site = assertAdminSite(options.site, options.config ?? templateConfig)
-    return evaluatePendingDecls(
-      db,
-      decls.filter((decl) => pendingScopeOf(decl) === 'site'),
-      site,
-    )
+    return evaluatePendingDecls(decls.filter(isSitePendingDecl), (decl) => decl.count(db, site))
   }
-  return evaluatePendingDecls(db, decls)
+  return evaluatePendingDecls(decls, (decl) => decl.count(db))
 }
 
 export type AdminPendingScoped = {
@@ -863,13 +884,46 @@ export async function readAdminPendingScoped(
 ): Promise<AdminPendingScoped> {
   const site = assertAdminSite(options.site, options.config ?? templateConfig)
   const decls = await resolveVisiblePendingDecls(options.plugins)
-  const siteDecls = decls.filter((decl) => pendingScopeOf(decl) === 'site')
-  const deploymentDecls = decls.filter((decl) => pendingScopeOf(decl) === 'deployment')
+  const siteDecls = decls.filter(isSitePendingDecl)
+  const deploymentDecls = decls.filter((decl) => !isSitePendingDecl(decl))
   const [items, deploymentItems] = await Promise.all([
-    evaluatePendingDecls(db, siteDecls, site),
-    evaluatePendingDecls(db, deploymentDecls),
+    evaluatePendingDecls(siteDecls, (decl) => decl.count(db, site)),
+    evaluatePendingDecls(deploymentDecls, (decl) => decl.count(db)),
   ])
   return { site, items, deploymentItems }
+}
+
+/** 无共同汇总日时返回的未就绪概况：不凭缺行生成 0 值序列，明确返回 `dataThrough: null` 与缺值漏斗 */
+function unreadyDashboard(
+  range: DashboardRange,
+  end: string,
+  anchorInfo: AnchorInfo,
+  site?: string,
+  unassignedHistory?: boolean,
+): AdminDashboard {
+  const from = addDays(end, 1 - range)
+  const bucket = range === 90 ? 'week' : 'day'
+  return {
+    ...(site !== undefined && { site, unassignedHistory: unassignedHistory ?? false }),
+    range,
+    bucket,
+    from,
+    to: end,
+    dataThrough: null,
+    firstMetricDay: anchorInfo.first,
+    kpis: {
+      registrations: { value: 0, previous: 0, delta: null, spark: [] },
+      revenue: { value: {}, previous: {}, delta: {}, spark: {} },
+      payingUsers: { value: 0, previous: 0, delta: null, spark: [] },
+      paidConversion: { value: null, previous: null, delta: null, spark: [] },
+      creditsConsumed: { value: 0, previous: 0, delta: null, spark: [] },
+    },
+    series: [],
+    funnel: { registered: 0, activated: null, paid: null },
+    retention: [],
+    mrr: {},
+    overage: { total: 0, byModel: {} },
+  }
 }
 
 export type AdminDashboardBySite = {
@@ -931,30 +985,113 @@ export async function readAdminDashboardBySite(
       }
 
       const siteIds = configured.map((entry) => entry.id)
+      const yesterday = addDays(now.toISOString().slice(0, 10), -1)
       const [deploymentAnchor, siteAnchors] = await Promise.all([
         anchor(tx, now),
         anchorsForSites(tx, txSql, now, siteIds),
       ])
-      const laggingSites: string[] = []
-      const nonEmptyLatests: string[] = []
-      if (deploymentAnchor.latest !== null) nonEmptyLatests.push(deploymentAnchor.latest)
-      for (const siteId of siteIds) {
-        const siteLatest = siteAnchors.get(siteId)?.latest ?? null
-        if (siteLatest === null) {
-          laggingSites.push(siteId)
+      const nonEmptySites = siteIds.filter((id) => (siteAnchors.get(id)?.latest ?? null) !== null)
+
+      // 共同日只在「有过行」的范围（部署 + 非空已配置分站）间求真正都有行的最大日期（≤ 昨天）；
+      // 空站（从未有过汇总行）列入 laggingSites，不拖垮其余有数据范围的共同日。
+      let commonDay: string | null = null
+      if (deploymentAnchor.latest !== null) {
+        if (nonEmptySites.length === 0) {
+          commonDay = deploymentAnchor.latest
         } else {
-          nonEmptyLatests.push(siteLatest)
-          if (deploymentAnchor.latest !== null && siteLatest < deploymentAnchor.latest) {
+          const [commonRow] = await txSql<{ day: string | null }[]>`
+            select max(day)::text as day from (
+              select s.day
+              from metrics_daily_site s
+              join metrics_daily d on d.day = s.day
+              where s.site in ${txSql([...nonEmptySites])}
+                and s.day <= ${yesterday}::date
+              group by s.day
+              having count(*) = ${nonEmptySites.length}
+            ) common`
+          commonDay = commonRow?.day ?? null
+        }
+      }
+
+      const allLatests = [
+        deploymentAnchor.latest,
+        ...siteIds.map((id) => siteAnchors.get(id)?.latest ?? null),
+      ].filter((value): value is string => value !== null)
+      const maxLatest =
+        allLatests.length > 0
+          ? allLatests.reduce((latest, current) => (current > latest ? current : latest))
+          : null
+
+      const laggingSites: string[] = []
+      if (commonDay === null) {
+        laggingSites.push(...siteIds)
+      } else {
+        for (const siteId of siteIds) {
+          const siteLatest = siteAnchors.get(siteId)?.latest ?? null
+          if (siteLatest === null || (maxLatest !== null && siteLatest < maxLatest)) {
             laggingSites.push(siteId)
           }
         }
       }
-      const partialCoverage = laggingSites.length > 0
-      const commonEnd =
-        nonEmptyLatests.length > 0
-          ? nonEmptyLatests.reduce((earliest, current) => (current < earliest ? current : earliest))
-          : deploymentAnchor.end
+      const partialCoverage =
+        commonDay === null ||
+        laggingSites.length > 0 ||
+        (maxLatest !== null && commonDay < maxLatest)
 
+      const siteDecls = decls.filter(isSitePendingDecl)
+      const deploymentDecls = decls.filter((decl) => !isSitePendingDecl(decl))
+
+      if (commonDay === null) {
+        const fallbackEnd = yesterday
+        const from = addDays(fallbackEnd, 1 - range)
+        const latestRetWeek = latestCohortWeek(fallbackEnd)
+        const retentionWeeks = [21, 14, 7, 0].map((days) => addDays(latestRetWeek, -days))
+        const unassignedHistory = await hasUnassignedHistory(tx, from, fallbackEnd, retentionWeeks)
+        const deploymentDashboard = unreadyDashboard(range, fallbackEnd, deploymentAnchor)
+        const siteDashboards = configured.map((entry) =>
+          unreadyDashboard(
+            range,
+            fallbackEnd,
+            siteAnchors.get(entry.id) ?? {
+              end: fallbackEnd,
+              latest: null,
+              first: null,
+              firstUser: null,
+            },
+            entry.id,
+            unassignedHistory,
+          ),
+        )
+        const deploymentPending = await evaluatePendingInTx(tx, deploymentDecls, (sp, decl) =>
+          decl.count(sp),
+        )
+        const sitePendings: AdminPendingItem[][] = []
+        for (const entry of configured) {
+          sitePendings.push(
+            await evaluatePendingInTx(tx, siteDecls, (sp, decl) => decl.count(sp, entry.id)),
+          )
+        }
+        const unassignedPending = await evaluatePendingInTx(tx, siteDecls, (sp, decl) =>
+          decl.countUnassigned(sp, siteIds),
+        )
+        return {
+          siteScopeVersion: 1 as const,
+          multiSite: true,
+          sites: configured.map((entry, index) => ({
+            ...entry,
+            dashboard: siteDashboards[index] as AdminDashboard,
+            pending: sitePendings[index] ?? [],
+          })),
+          deploymentDashboard,
+          deploymentPending,
+          unassignedPending,
+          unassignedHistory,
+          laggingSites,
+          partialCoverage,
+        }
+      }
+
+      const commonEnd = commonDay
       const from = addDays(commonEnd, 1 - range)
       const previousFrom = addDays(from, -range)
       const bucket = range === 90 ? 'week' : 'day'
@@ -964,7 +1101,7 @@ export async function readAdminDashboardBySite(
       const fetchFrom = previousFrom < retentionFrom ? previousFrom : retentionFrom
       const endExclusive = dayStart(addDays(commonEnd, 1))
 
-      // 多站单次批量查询：避免 N 个站点在事务内串行重复扫表
+      // 多站单次批量查询：避免 N 个站点在事务内串行重复扫表，并同步读取部署日表以核对共同日漏斗水位
       const [
         allSiteDaily,
         allSiteCohort,
@@ -973,7 +1110,12 @@ export async function readAdminDashboardBySite(
         payingBeforeBySite,
         payingBucketsBySite,
         unassignedHistory,
-        deploymentDashboard,
+        deploymentDaily,
+        deploymentCohort,
+        deploymentDigests,
+        deploymentPayingNow,
+        deploymentPayingBefore,
+        deploymentPayingBuckets,
       ] = await Promise.all([
         tx
           .select({
@@ -1003,7 +1145,21 @@ export async function readAdminDashboardBySite(
         countPayingUsersGrouped(txSql, dayStart(previousFrom), dayStart(from), siteIds),
         countPayingUsersByBucketGrouped(txSql, dayStart(from), endExclusive, bucket, siteIds),
         hasUnassignedHistory(tx, from, commonEnd, retentionWeeks),
-        readAdminDashboardInternal(tx, txSql, { range, anchorEnd: commonEnd }, now),
+        tx
+          .select({
+            row: metricsDaily,
+            check: sql<string>`${sql.raw(funnelCheckText('metrics_daily'))}`,
+          })
+          .from(metricsDaily)
+          .where(and(gte(metricsDaily.day, fetchFrom), lte(metricsDaily.day, commonEnd))),
+        tx
+          .select()
+          .from(metricsCohortWeekly)
+          .where(inArray(metricsCohortWeekly.cohortWeek, retentionWeeks)),
+        populationDigests(txSql, previousFrom, commonEnd),
+        countPayingUsers(txSql, dayStart(from), endExclusive),
+        countPayingUsers(txSql, dayStart(previousFrom), dayStart(from)),
+        countPayingUsersByBucket(txSql, dayStart(from), endExclusive, bucket),
       ])
 
       const dailyBySite = new Map<string, ReadDailyRow[]>(siteIds.map((id) => [id, []]))
@@ -1016,6 +1172,50 @@ export async function readAdminDashboardBySite(
       for (const cell of allSiteCohort) {
         cohortBySite.get(cell.site)?.push(cell)
       }
+
+      // 校验共同日各非空范围的漏斗水位 funnelThrough 一致：落后或按更晚日期刷新过漏斗的范围给 null，
+      // 防止某范围在共同日上展示更晚时刻的漏斗激活/付费转化。
+      const commonFunnelMarks: number[] = []
+      const deployCommonRow = deploymentDaily.find(({ row }) => row.day === commonEnd)?.row
+      if (deployCommonRow?.funnelThrough) {
+        commonFunnelMarks.push(deployCommonRow.funnelThrough.getTime())
+      }
+      for (const siteId of nonEmptySites) {
+        const siteCommonRow = (dailyBySite.get(siteId) ?? []).find(
+          ({ row }) => row.day === commonEnd,
+        )?.row
+        if (siteCommonRow?.funnelThrough) {
+          commonFunnelMarks.push(siteCommonRow.funnelThrough.getTime())
+        }
+      }
+      const minFunnelThrough =
+        commonFunnelMarks.length > 0 ? Math.min(...commonFunnelMarks) : undefined
+      const expectedFunnelThrough =
+        maxLatest !== null && commonEnd < maxLatest
+          ? minFunnelThrough !== undefined
+            ? Math.min(minFunnelThrough, endExclusive.getTime())
+            : endExclusive.getTime()
+          : minFunnelThrough
+
+      const deploymentDashboard = await readAdminDashboardInternal(
+        tx,
+        txSql,
+        {
+          range,
+          anchorEnd: commonEnd,
+          expectedFunnelThrough,
+          prefetched: {
+            anchor: deploymentAnchor,
+            read: deploymentDaily,
+            payingNow: deploymentPayingNow,
+            payingBefore: deploymentPayingBefore,
+            payingBuckets: deploymentPayingBuckets,
+            digests: deploymentDigests,
+            retentionCells: deploymentCohort,
+          },
+        },
+        now,
+      )
 
       const siteDashboards: AdminDashboard[] = []
       for (const entry of configured) {
@@ -1033,6 +1233,7 @@ export async function readAdminDashboardBySite(
               range,
               site: entry.id,
               anchorEnd: commonEnd,
+              expectedFunnelThrough,
               unassignedHistoryOverride: unassignedHistory,
               prefetched: {
                 anchor: siteAnchor,
@@ -1049,10 +1250,6 @@ export async function readAdminDashboardBySite(
         )
       }
 
-      const siteDecls = decls.filter((decl) => pendingScopeOf(decl) === 'site')
-      const deploymentDecls = decls.filter((decl) => pendingScopeOf(decl) === 'deployment')
-      const unassignedDecls = siteDecls.filter((decl) => typeof decl.countUnassigned === 'function')
-
       const deploymentPending = await evaluatePendingInTx(tx, deploymentDecls, (sp, decl) =>
         decl.count(sp),
       )
@@ -1062,8 +1259,8 @@ export async function readAdminDashboardBySite(
           await evaluatePendingInTx(tx, siteDecls, (sp, decl) => decl.count(sp, entry.id)),
         )
       }
-      const unassignedPending = await evaluatePendingInTx(tx, unassignedDecls, (sp, decl) =>
-        (decl.countUnassigned as NonNullable<AdminPendingDecl['countUnassigned']>)(sp, siteIds),
+      const unassignedPending = await evaluatePendingInTx(tx, siteDecls, (sp, decl) =>
+        decl.countUnassigned(sp, siteIds),
       )
 
       return {

@@ -1012,6 +1012,23 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
     if (typeof section !== 'object' || section === null || Array.isArray(section))
       throw new RangeError(`template config: plugins.${id} must be an object (use {} for defaults)`)
   }
+  // 多站部署下 plugins.studio.sites 的键必须是顶层 sites 的子集，避免写出无法作为 MCP 参数的站点归属
+  const studioSites = (config.plugins.studio as { sites?: unknown } | undefined)?.sites
+  if (
+    isMultiSite(config) &&
+    studioSites &&
+    typeof studioSites === 'object' &&
+    !Array.isArray(studioSites)
+  ) {
+    const configured = Object.keys(config.sites)
+    for (const key of Object.keys(studioSites)) {
+      if (!Object.hasOwn(config.sites, key)) {
+        throw new RangeError(
+          `template config: plugins.studio.sites.${key} must match a site ID declared in top-level sites (configured: ${configured.join(', ')})`,
+        )
+      }
+    }
+  }
 
   // 配置文件可能由 JS 或生成器写入，运行时再校验一次取值
   const stepUpMinutes = config.admin.stepUpMinutes

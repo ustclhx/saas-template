@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { UNASSIGNED_SITE } from '@saas/config'
-import { createDb, METRICS_VERSION } from '@saas/db'
+import { createDb, METRICS_VERSION, populationDigests, populationDigestsBySite } from '@saas/db'
 import { newId } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { refreshCohortRetention, runMetricsDailyRound } from '../src/cron/metrics-daily.ts'
@@ -435,5 +435,74 @@ describe('多站每日汇总 runMetricsDailyRound', () => {
         runMetricsDailyRound(db, runDay, new Date(), { sites: ['alpha', 'beta', 'gamma'] }),
       ]),
     ).resolves.toBeDefined()
+  })
+
+  it('摘要预聚合：populationDigestsBySite 与逐站 populationDigests 在含窗口前与窗口内跨站夹具上逐日完全一致', async () => {
+    const knownSites = ['alpha', 'beta', 'gamma']
+    // 从 day0 之前一天到 runDay，以及从 day1（夹带大量窗口前已注册用户/空间）到 runDay 两个窗口都对拍
+    for (const [from, to] of [
+      ['2009-05-03', runDay],
+      [day1, runDay],
+    ] as const) {
+      const grouped = await populationDigestsBySite(db.$client, from, to, knownSites, true)
+      for (const siteId of knownSites) {
+        const single = await populationDigests(db.$client, from, to, { kind: 'site', siteId })
+        expect([...(grouped.get(siteId)?.entries() ?? [])], `${siteId}@${from}..${to}`).toEqual([
+          ...single.entries(),
+        ])
+      }
+      const singleUnassigned = await populationDigests(db.$client, from, to, {
+        kind: 'unassigned',
+        knownSites,
+      })
+      expect(
+        [...(grouped.get(UNASSIGNED_SITE)?.entries() ?? [])],
+        `unassigned@${from}..${to}`,
+      ).toEqual([...singleUnassigned.entries()])
+    }
+  })
+
+  it('对账 SQL 回归：coalesce(d.day, ss.day) 检出仅有分站行的孤立差额，且按 active_sites 过滤已停用站点', async () => {
+    const migrator = createDb(env.HYPERDRIVE_MIGRATOR).$client
+    const orphanDay = '2009-05-25'
+    const retiredDay = '2009-05-26'
+    await db.$client`
+      insert into metrics_daily_site (day, site, registrations, total_users, total_workspaces, paid_workspaces,
+        mrr_by_currency, credits_consumed, overage_absorbed, overage_by_model,
+        text_completed, text_failed, text_aborted, metrics_version, data_through)
+      values
+        (${orphanDay}, 'alpha', 5, 5, 1, 0, '{}'::jsonb, 0, 0, '{}'::jsonb, 0, 0, 0, ${METRICS_VERSION}, '2009-05-26T00:00:00Z'),
+        (${retiredDay}, 'retired-site', 9, 9, 1, 0, '{}'::jsonb, 0, 0, '{}'::jsonb, 0, 0, 0, ${METRICS_VERSION}, '2009-05-27T00:00:00Z')`
+    try {
+      const diffs = await db.$client<
+        { day: string; deploy_reg: number | null; sites_reg: string | null }[]
+      >`
+        with params as (
+          select
+            ${orphanDay}::date as since_day,
+            ${retiredDay}::date as until_day,
+            array['alpha', 'beta', 'gamma', ${UNASSIGNED_SITE}]::text[] as active_sites
+        ),
+        scoped_site as (
+          select s.* from metrics_daily_site s cross join params p
+          where s.day >= p.since_day and s.day <= p.until_day and s.site = any(p.active_sites)
+        ),
+        site_sum as (
+          select s.day, sum(s.registrations)::bigint as registrations, sum(s.credits_consumed)::bigint as credits_consumed
+          from scoped_site s group by s.day
+        )
+        select to_char(coalesce(d.day, ss.day), 'YYYY-MM-DD') as day,
+          d.registrations as deploy_reg, ss.registrations as sites_reg
+        from metrics_daily d
+        full join site_sum ss on ss.day = d.day
+        cross join params p
+        where coalesce(d.day, ss.day) >= p.since_day and coalesce(d.day, ss.day) <= p.until_day
+          and (d.registrations is distinct from ss.registrations or d.credits_consumed is distinct from ss.credits_consumed)
+        order by coalesce(d.day, ss.day)`
+      // 仅存在分站侧的孤立差额行必须被检出；已停用站点 retired-site 不应进入对账差额
+      expect(diffs).toEqual([{ day: orphanDay, deploy_reg: null, sites_reg: '5' }])
+    } finally {
+      await migrator`delete from metrics_daily_site where day in (${orphanDay}, ${retiredDay})`
+    }
   })
 })

@@ -18,18 +18,19 @@
 - 多站模式下，注册钩子与个人/团队空间创建入口按请求 Host 经 `resolveSiteByHost` 自动写入 `site`（保留调用方已写入的非空值不覆盖；客户端请求体不可伪造）。单站模式始终写 `null`。
 
 ### 决策 3：分站每日汇总与未归属兜底
-- `runMetricsDailyRound(db, day, appNow, options?)` 默认读取 `templateConfig.sites`（允许测试注入 `sites`）。
+- `runMetricsDailyRound(db, day, appNow, options?)` 默认读取 `templateConfig.sites`（允许测试注入 `sites`）；顶层已配置站点上限为 `MAX_CONFIGURED_SITES = 20`。
 - 单站（`sites.length === 0`）：完全跳过分站表，零额外 SQL 与写入。
-- 多站（`sites.length >= 2`）：先照常更新部署全量表，再对每个已配置站点依次执行 35 天重算、90 天补算（每轮每站上限 55 天、沿用 `checkBulkJobTime` 时钟防护）、180 天漏斗刷新与 12 周留存重算；写入 `metrics_daily_site` 前以 `LOCK TABLE metrics_daily_site IN SHARE ROW EXCLUSIVE MODE` 串行防死锁。
-- `populationDigests` 按站点独立计算（`excludedUsers(sql, siteFilter)`），标记 A 站测试账号仅使 A 站摘要变化，不触发 B 站重算。
-- 存在计入统计的未归属用户或空间（`site IS NULL` 或不在已配置站点中）时，额外维护 `site = '__unassigned__'`；若所有未归属源行已补标清零，重算将已有 `__unassigned__` 行归零而不新建行；无未归属数据时不写冗余行。
+- 多站（`sites.length >= 2`）：先照常更新部署全量表，再通过按站分组聚合的多站步骤依次执行 35 天重算、90 天补算（每轮每站上限 55 天、沿用 `checkBulkJobTime` 时钟防护）、180 天漏斗刷新与 12 个 ISO 注册周（含进行中注册周，仅完整结束的活动周写留存格）留存重算；写入 `metrics_daily_site` 前持 `LOCK TABLE metrics_daily_site IN SHARE ROW EXCLUSIVE MODE`，刷新周留存前持 `LOCK TABLE metrics_cohort_weekly_site IN SHARE ROW EXCLUSIVE MODE` 防止并发 `40001`。
+- 资格剔除（`populationCtes`）全局统一，不按站点截断，避免跨站管理员或测试账号活动被重新计入。摘要接口（单站 `populationDigests(sql, from, to, siteFilter?)` 与多站 `populationDigestsBySite(sql, from, to, knownSites, includeUnassigned)`）按「受该站影响的全局剔除账号」与「按 `(site, 注册日)` 预聚合后窗口累计的计入用户/空间指纹」计算：无跨站依赖时标记 B 站测试账号不使 A 站摘要变化，有跨站依赖或补标 `site` 时仅受影响站点摘要变化。
+- 存在计入统计的未归属源数据（账号、空间、积分流水/预扣超额、对话消息、媒体任务、付款及 `payment_refund` 退款明细中 `site IS NULL` 或不在已配置站点中）或历史未归属汇总行时，额外维护 `site = '__unassigned__'`；全部源数据补标后重跑会清零旧 `__unassigned__` 行的可重算列（保留已采集的 `paid_workspaces` 与 `mrr_by_currency` 快照），且不为无未归属数据的日期新建行。
 
 ### 决策 4：防静默错数的 `site` 回显契约与同快照批量读取
 - 旧上游 MCP 工具使用 `z.object` 可能静默丢弃未知 `site` 参数并把全量当分站返回。因此约定：
   - 所有支持可选 `site` 的 MCP 工具在单站部署或收到未配置站点（含 `'all'`、`UNASSIGNED_SITE`）时一律拒绝并报 `INVALID_TOOL_ARGUMENTS`；
-  - 只要调用方传入了 `site`，响应必须回显 `site: <siteId>`，总控台强校验不符即报错。
-- 新增 `metrics.dashboard_by_site`（`readAdminDashboardBySite`）：在单个 `repeatable read read only` 事务中同时读出 `deploymentDashboard`、所有已配置站点的 `dashboard` 及 `unassignedHistory`，返回 `siteScopeVersion: 1`，确保各站与部署合计共享同一数据库快照与 `dataThrough`；随后在事务外独立读取分站 `pending`（`scope: 'site'`）与去重后的 `deploymentPending`（`scope: 'deployment'`），兼顾快照一致与单插件故障隔离。
-- `credits.adjust` 传入 `site` 时，在发起/预览（`resolveAdjustment`）与确认执行（`execute`）两次复检 `organization.site === site`，不匹配一律抛 `WORKSPACE_NOT_FOUND`（404），防止跨站探测或误操作。
+  - 只要调用方传入了 `site`，成功响应必须回显 `site: <siteId>`，错误响应不回显，总控台强校验不符即报错。
+- 新增 `metrics.dashboard_by_site`（`readAdminDashboardBySite`）：在单个 `repeatable read read only` 事务中同时读出 `deploymentDashboard`、所有已配置站点的 `dashboard`、`unassignedHistory`，以及在同一只读事务内经保存点（保留 `$client` 原始查询能力）隔离执行的分站 `pending`（`scope: 'site'`）、部署级 `deploymentPending`（`scope: 'deployment'` 或缺省）与未归属 `unassignedPending`（`scope: 'site'` 声明在类型上强制提供 `countUnassigned`），返回 `siteScopeVersion: 1`。
+- 多站截止日对齐：只在「有过行」的范围（部署 + 非空已配置分站）间求都有行的最大日期（≤ 昨天）作为共同 `to`，空站列入 `laggingSites` 且不拖垮其余范围；若无共同日，各范围返回 `dataThrough: null` 与未就绪空序列并把全部站点列入 `laggingSites`、`partialCoverage: true`；同时核对共同日 `funnelThrough` 水位一致，不一致的范围漏斗与付费转化返回 `null`。
+- `credits.adjust` 传入 `site` 时，在发起/预览（`resolveAdjustment`）与确认执行（`adjustAdminCredits`）两次复检 `organization.site === site`（锁顺序统一为 `adjustmentId` 咨询锁 → `lockWorkspaceCredits` → `organization FOR SHARE` → 批次行锁，避免与正常积分发放发生死锁），不匹配一律抛 `WORKSPACE_NOT_FOUND`（404），防止跨站探测或并发换站误操作。
 
 ### 决策 5：分批交付与并行边界
 - **PR 1（本变更后端）**：配置、纯扩展迁移、注册/空间写 `site`、分站汇总与查询、后台服务、待处理拆分、MCP 工具与文档、OpenSpec；严禁改动任何前端页面组件、CSS 或文案文件。

@@ -178,33 +178,70 @@ export async function populationDigests(
   const rows = await sql<{ day: string; digest: string }[]>`
     with x_all as materialized (${excludedUsers(sql)}),
       x_affected as materialized (${affectedExcludedUsers(sql, siteFilter)}),
-      u_scoped as materialized (
-        select u.id, u.created_at from "user" u
+      x_scoped as materialized (
+        select x.id, greatest((x.created_at at time zone 'UTC')::date, ${from}::date) as day
+        from x_affected x
+        where x.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
+      ),
+      x_steps as (
+        select day, lead(day) over (order by day) as next_day
+        from (select distinct day from x_scoped) d
+      ),
+      x_ranges as (
+        select xs.day as from_day, xs.next_day,
+          (select string_agg(x.id::text, ',' order by x.id) from x_scoped x where x.day <= xs.day) as x_str
+        from x_steps xs
+      ),
+      u_daily as (
+        select greatest((u.created_at at time zone 'UTC')::date, ${from}::date) as day,
+          count(*)::bigint as cnt,
+          bit_xor(hashtextextended(u.id::text, 11)) as h1,
+          bit_xor(hashtextextended(u.id::text, 13)) as h2
+        from "user" u
         where u.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
           and u.id not in (select id from x_all)
           and ${siteCondition(sql, 'u.site', siteFilter)}
+        group by 1
       ),
-      o_scoped as materialized (
-        select o.id, o.created_at from organization o
+      o_daily as (
+        select greatest((o.created_at at time zone 'UTC')::date, ${from}::date) as day,
+          count(*)::bigint as cnt,
+          bit_xor(hashtextextended(o.id::text, 17)) as h1,
+          bit_xor(hashtextextended(o.id::text, 19)) as h2
+        from organization o
         where o.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
           and ${siteCondition(sql, 'o.site', siteFilter)}
+        group by 1
+      ),
+      grid as (
+        select g.d::date as day,
+          coalesce(xr.x_str, '') as x_str,
+          sum(coalesce(ud.cnt, 0)) over (order by g.d)::bigint as u_cnt,
+          coalesce(bit_xor(ud.h1) over (order by g.d), 0) as u_h1,
+          coalesce(bit_xor(ud.h2) over (order by g.d), 0) as u_h2,
+          sum(coalesce(od.cnt, 0)) over (order by g.d)::bigint as o_cnt,
+          coalesce(bit_xor(od.h1) over (order by g.d), 0) as o_h1,
+          coalesce(bit_xor(od.h2) over (order by g.d), 0) as o_h2
+        from generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)
+        left join u_daily ud on ud.day = g.d::date
+        left join o_daily od on od.day = g.d::date
+        left join x_ranges xr on g.d::date >= xr.from_day
+          and (xr.next_day is null or g.d::date < xr.next_day)
       )
-    select to_char(g.d, 'YYYY-MM-DD') as day,
+    select to_char(day, 'YYYY-MM-DD') as day,
       md5(concat_ws('|',
-        coalesce((select string_agg(x.id::text, ',' order by x.id) from x_affected x
-          where x.created_at < (g.d + interval '1 day') at time zone 'UTC'), ''),
-        (select concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(u.id::text, 11)), 0), coalesce(bit_xor(hashtextextended(u.id::text, 13)), 0))
-          from u_scoped u where u.created_at < (g.d + interval '1 day') at time zone 'UTC'),
-        (select concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(o.id::text, 17)), 0), coalesce(bit_xor(hashtextextended(o.id::text, 19)), 0))
-          from o_scoped o where o.created_at < (g.d + interval '1 day') at time zone 'UTC')
+        x_str,
+        concat_ws(':', u_cnt, u_h1, u_h2),
+        concat_ws(':', o_cnt, o_h1, o_h2)
       )) as digest
-    from generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)`
+    from grid`
   return new Map(rows.map((row) => [row.day, row.digest]))
 }
 
 /**
- * 单次 SQL 批量计算多站（及可选 `__unassigned__`）在区间 [from, to] 的每日摘要，
- * 口径与逐站调用 `populationDigests` 完全一致，避免按站循环重复扫描源表。
+ * 单次 SQL 批量计算多站（及可选 `__unassigned__`）在区间 [from, to] 的每日摘要：
+ * 先按 `(site, 注册日)` 聚合用户/空间计数与异或指纹，再在时间轴上做窗口累计，避免每站每日重复扫描物化中间集；
+ * 口径与逐站调用 `populationDigests` 完全一致。
  */
 export async function populationDigestsBySite(
   sql: MetricsSql,
@@ -220,7 +257,7 @@ export async function populationDigestsBySite(
   const oBucket = siteBucket(sql, 'o.site', knownSites)
   const rows = await sql<{ site: string; day: string; digest: string }[]>`
     with x_all as materialized (${excludedUsers(sql)}),
-      x_links as materialized (
+      x_links as (
         select ${uBucket} as site, x.id, x.created_at from x_all x join "user" u on u.id = x.id
         union
         select ${oBucket} as site, x.id, x.created_at from x_all x join organization o on o.id = x.id
@@ -237,27 +274,66 @@ export async function populationDigestsBySite(
         union
         select ${oBucket} as site, x.id, x.created_at from x_all x join ai_task t on t.user_id = x.id join organization o on o.id = t.workspace_id
       ),
-      u_scoped as materialized (
-        select ${uBucket} as site, u.id, u.created_at from "user" u
+      x_scoped as materialized (
+        select site, id, greatest((created_at at time zone 'UTC')::date, ${from}::date) as day
+        from x_links
+        where created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
+      ),
+      x_steps as (
+        select site, day, lead(day) over (partition by site order by day) as next_day
+        from (select distinct site, day from x_scoped) d
+      ),
+      x_ranges as (
+        select xs.site, xs.day as from_day, xs.next_day,
+          (select string_agg(x.id::text, ',' order by x.id)
+            from x_scoped x where x.site = xs.site and x.day <= xs.day) as x_str
+        from x_steps xs
+      ),
+      u_daily as (
+        select ${uBucket} as site,
+          greatest((u.created_at at time zone 'UTC')::date, ${from}::date) as day,
+          count(*)::bigint as cnt,
+          bit_xor(hashtextextended(u.id::text, 11)) as h1,
+          bit_xor(hashtextextended(u.id::text, 13)) as h2
+        from "user" u
         where u.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
           and u.id not in (select id from x_all)
+        group by 1, 2
       ),
-      o_scoped as materialized (
-        select ${oBucket} as site, o.id, o.created_at from organization o
+      o_daily as (
+        select ${oBucket} as site,
+          greatest((o.created_at at time zone 'UTC')::date, ${from}::date) as day,
+          count(*)::bigint as cnt,
+          bit_xor(hashtextextended(o.id::text, 17)) as h1,
+          bit_xor(hashtextextended(o.id::text, 19)) as h2
+        from organization o
         where o.created_at < (${to}::timestamp + interval '1 day') at time zone 'UTC'
+        group by 1, 2
       ),
-      sites as (select jsonb_array_elements_text(${JSON.stringify(targets)}::jsonb) as site)
-    select s.site, to_char(g.d, 'YYYY-MM-DD') as day,
+      sites as (select jsonb_array_elements_text(${JSON.stringify(targets)}::text::jsonb) as site),
+      grid as (
+        select s.site, g.d::date as day,
+          coalesce(xr.x_str, '') as x_str,
+          sum(coalesce(ud.cnt, 0)) over (partition by s.site order by g.d)::bigint as u_cnt,
+          coalesce(bit_xor(ud.h1) over (partition by s.site order by g.d), 0) as u_h1,
+          coalesce(bit_xor(ud.h2) over (partition by s.site order by g.d), 0) as u_h2,
+          sum(coalesce(od.cnt, 0)) over (partition by s.site order by g.d)::bigint as o_cnt,
+          coalesce(bit_xor(od.h1) over (partition by s.site order by g.d), 0) as o_h1,
+          coalesce(bit_xor(od.h2) over (partition by s.site order by g.d), 0) as o_h2
+        from sites s
+        cross join generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)
+        left join u_daily ud on ud.site = s.site and ud.day = g.d::date
+        left join o_daily od on od.site = s.site and od.day = g.d::date
+        left join x_ranges xr on xr.site = s.site and g.d::date >= xr.from_day
+          and (xr.next_day is null or g.d::date < xr.next_day)
+      )
+    select site, to_char(day, 'YYYY-MM-DD') as day,
       md5(concat_ws('|',
-        coalesce((select string_agg(x.id::text, ',' order by x.id) from x_links x
-          where x.site = s.site and x.created_at < (g.d + interval '1 day') at time zone 'UTC'), ''),
-        (select concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(u.id::text, 11)), 0), coalesce(bit_xor(hashtextextended(u.id::text, 13)), 0))
-          from u_scoped u where u.site = s.site and u.created_at < (g.d + interval '1 day') at time zone 'UTC'),
-        (select concat_ws(':', count(*), coalesce(bit_xor(hashtextextended(o.id::text, 17)), 0), coalesce(bit_xor(hashtextextended(o.id::text, 19)), 0))
-          from o_scoped o where o.site = s.site and o.created_at < (g.d + interval '1 day') at time zone 'UTC')
+        x_str,
+        concat_ws(':', u_cnt, u_h1, u_h2),
+        concat_ws(':', o_cnt, o_h1, o_h2)
       )) as digest
-    from sites s
-    cross join generate_series(${from}::timestamp, ${to}::timestamp, interval '1 day') as g(d)`
+    from grid`
   for (const row of rows) {
     out.get(row.site)?.set(row.day, row.digest)
   }

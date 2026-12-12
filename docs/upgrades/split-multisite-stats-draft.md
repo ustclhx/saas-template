@@ -41,53 +41,75 @@ breaking: false
 同部署多站项目上线后，可在下一次 UTC 03:00 自动汇总或受控补跑一轮每日汇总后，完成：
 - 近 35 个 UTC 日的可重算列整段重算与汇总日快照采集；
 - 35 天以前、近 90 个 UTC 日内的 `metrics_daily_site` 流量补算（每作用域每轮最早优先最多补 55 天，一轮即可补完）；
-- 近 180 天的注册漏斗刷新，以及近 12 个已过完第 1 周的 ISO 注册周的 `metrics_cohort_weekly_site` 留存补算。
+- 近 180 天的注册漏斗刷新，以及近 12 个 ISO 注册周（含正在进行的注册周；仅已完整结束的活动周写留存格）的 `metrics_cohort_weekly_site` 留存补算。
+
+### 可选：迁移历史 Studio 默认站点作品
+
+启用顶层多站 `sites` 后，主站（`APP_URL` 对应站点）的画廊、作品详情、站点地图、公开媒体与举报读路径已自动兼容历史 `studio_work.site = 'default'` 公开作品，`studioSiteOrigin('default')` 亦解析为主站域名，无需停服或强制迁移。如需将历史作品行统一归入主站键（例如 `alpha`），可在上线后按需执行一次：
+
+```sql
+update studio_work
+set site = '<主站站点键>'
+where site = 'default';
+```
 
 ## 验证
 
 1. 单站项目部署后，`sites.list` 返回 `multiSite: false`、`sites: []`，`metrics_daily_site` 保持 0 行。
-2. 多站项目部署并跑通一轮每日汇总后，执行下列对账查询核对近 90 天内 `metrics_daily_site`（各已配置站点 + `__unassigned__`）与 `metrics_daily` 在注册数、积分消耗及各币种毛收入/退款上的差额，预期返回 0 行（全部对平）：
+2. 多站项目部署并跑通一轮每日汇总后，将下方 `active_sites` 中的示例站点键替换为当前 `template.config.ts` 已启用的全部站点键（保留 `'__unassigned__'`），在 UTC 窗口内执行对账查询核对近 90 个 UTC 日中 `metrics_daily_site` 与 `metrics_daily` 在注册数、积分消耗及各币种毛收入/退款上的差额，预期返回 0 行（全部对平）：
 
    ```sql
-   with site_sum as (
+   with params as (
      select
-       day,
-       sum(registrations)::bigint as registrations,
-       sum(credits_consumed)::bigint as credits_consumed,
+       ((now() at time zone 'UTC')::date - interval '90 days')::date as since_day,
+       -- 替换为当前 template.config.ts 中已启用的全部站点键，并保留 '__unassigned__'
+       array['<site_1>', '<site_2>', '__unassigned__']::text[] as active_sites
+   ),
+   scoped_site as (
+     select s.*
+     from metrics_daily_site s
+     cross join params p
+     where s.day >= p.since_day
+       and s.site = any(p.active_sites)
+   ),
+   site_sum as (
+     select
+       s.day,
+       sum(s.registrations)::bigint as registrations,
+       sum(s.credits_consumed)::bigint as credits_consumed,
        coalesce((
          select jsonb_object_agg(k, v) from (
            select kv.key as k, sum((kv.value)::numeric) as v
-           from metrics_daily_site s2, jsonb_each_text(s2.revenue_one_time) kv
+           from scoped_site s2, jsonb_each_text(s2.revenue_one_time) kv
            where s2.day = s.day group by kv.key
          ) t
        ), '{}'::jsonb) as revenue_one_time,
        coalesce((
          select jsonb_object_agg(k, v) from (
            select kv.key as k, sum((kv.value)::numeric) as v
-           from metrics_daily_site s2, jsonb_each_text(s2.revenue_subscription) kv
+           from scoped_site s2, jsonb_each_text(s2.revenue_subscription) kv
            where s2.day = s.day group by kv.key
          ) t
        ), '{}'::jsonb) as revenue_subscription,
        coalesce((
          select jsonb_object_agg(k, v) from (
            select kv.key as k, sum((kv.value)::numeric) as v
-           from metrics_daily_site s2, jsonb_each_text(s2.refunds_one_time) kv
+           from scoped_site s2, jsonb_each_text(s2.refunds_one_time) kv
            where s2.day = s.day group by kv.key
          ) t
        ), '{}'::jsonb) as refunds_one_time,
        coalesce((
          select jsonb_object_agg(k, v) from (
            select kv.key as k, sum((kv.value)::numeric) as v
-           from metrics_daily_site s2, jsonb_each_text(s2.refunds_subscription) kv
+           from scoped_site s2, jsonb_each_text(s2.refunds_subscription) kv
            where s2.day = s.day group by kv.key
          ) t
        ), '{}'::jsonb) as refunds_subscription
-     from metrics_daily_site s
-     where day >= (current_date - interval '90 days')::date
-     group by day
+     from scoped_site s
+     group by s.day
    )
    select
-     d.day,
+     coalesce(d.day, ss.day) as day,
      d.registrations as deploy_reg, ss.registrations as sites_reg,
      d.credits_consumed as deploy_credits, ss.credits_consumed as sites_credits,
      d.revenue_one_time as deploy_rev_ot, ss.revenue_one_time as sites_rev_ot,
@@ -96,7 +118,8 @@ breaking: false
      d.refunds_subscription as deploy_ref_sub, ss.refunds_subscription as sites_ref_sub
    from metrics_daily d
    full join site_sum ss on ss.day = d.day
-   where d.day >= (current_date - interval '90 days')::date
+   cross join params p
+   where coalesce(d.day, ss.day) >= p.since_day
      and (
        d.registrations is distinct from ss.registrations
        or d.credits_consumed is distinct from ss.credits_consumed
@@ -105,13 +128,14 @@ breaking: false
        or d.refunds_one_time is distinct from ss.refunds_one_time
        or d.refunds_subscription is distinct from ss.refunds_subscription
      )
-   order by d.day;
+   order by coalesce(d.day, ss.day);
    ```
 
    核对口径说明：
+   - **UTC 窗口与已启用站点**：`metrics_daily` 与 `metrics_daily_site` 均按 UTC 日聚合，查询按 `coalesce(d.day, ss.day)` 过滤、输出与排序（可检出仅存在分站侧的孤立差额行），且仅加总 `params.active_sites` 中当前已启用站点与 `__unassigned__`，避免已下线站点的旧行污染差额；
    - **快照不回溯**：`mrr_by_currency` 与 `paid_workspaces` 是每日快照，历史补算行记为空/0，仅从启用分站汇总后的汇总日起与 `metrics_daily` 对平；
    - **付款人数跨站去重**：若同一用户在同一区间跨多个站点付费，各分站 `paying_users` 之和可大于部署合计 `metrics_daily.paying_users`（部署合计跨站去重）；
-   - **未归属零行语义**：若上线前已有未归属历史并生成过 `__unassigned__` 行，后续将全部源数据补标归站后重跑，旧的 `__unassigned__` 汇总行会被重算清零保留，但不再触发 `unassignedHistory: true`，也不会为无未归属数据的日期新建 `__unassigned__` 行。
+   - **未归属行与旧快照语义**：未归属探测覆盖计入统计的账号、空间、积分流水/预扣超额、对话消息、媒体任务、付款以及 `payment_refund` 退款明细。若上线前已有未归属历史并生成过 `__unassigned__` 行，后续将全部源数据补标归站后重跑，旧 `__unassigned__` 行的**可重算列**（注册、流量、积分、毛收入、退款、漏斗与周留存）会被重算清零，且不会为无未归属数据的日期新建 `__unassigned__` 行；但旧行上曾经采集过的每日快照（`paid_workspaces` 与 `mrr_by_currency`）按快照不回溯规则予以保留，只要查询区间覆盖这些旧快照非零的日期，`unassignedHistory` 仍会返回 `true`。
 3. 调用管理员 MCP 的 `sites.list` 与 `metrics.dashboard_by_site`，核对返回站点列表、`laggingSites` 为空、`partialCoverage` 为 `false`，且各分站与部署合计的 `dataThrough` 完全一致。
 
 ## 回滚

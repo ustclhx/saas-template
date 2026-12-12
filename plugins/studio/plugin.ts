@@ -1,5 +1,5 @@
 import { definePlugin } from '@saas/config'
-import { studioConfigSchema } from './src/config.ts'
+import { studioConfigSchema, validateStudioConfig } from './src/config.ts'
 
 export default definePlugin({
   id: 'studio',
@@ -16,4 +16,5 @@ export default definePlugin({
   messages: 'messages',
   adminMessages: 'messages-admin',
   config: studioConfigSchema,
+  validateConfig: validateStudioConfig,
 })

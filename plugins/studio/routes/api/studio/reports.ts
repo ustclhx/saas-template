@@ -5,7 +5,7 @@ import { getWebRuntime, pluginUnavailable } from '@web/server/runtime.ts'
 import { templateConfig } from '@web/server/template-config.ts'
 import { studioConfigSchema } from '../../../src/config.ts'
 import { enabledStudioKinds } from '../../../src/kinds.ts'
-import { resolveStudioSite } from '../../../src/site.ts'
+import { resolveStudioSite, studioSiteReadKeys } from '../../../src/site.ts'
 import { handleStudioReport } from '../../../src/web/reports-http.ts'
 import { invalidateStudioMedia } from '../../../src/web/work-invalidation.ts'
 
@@ -25,7 +25,7 @@ export const Route = createFileRoute('/api/studio/reports')({
         )
         return handleStudioReport(request, {
           db: runtime.db,
-          site: site?.key ?? null,
+          site: site ? studioSiteReadKeys(site.key, runtime.config.APP_URL, templateConfig) : null,
           kinds,
           unavailable: pluginUnavailable(runtime, 'studio'),
           hideThreshold: reportHideThreshold,

@@ -4,7 +4,8 @@ import type { PgSelectBase, SelectedFields } from 'drizzle-orm/pg-core'
 import { z } from 'zod'
 import type { StudioKind } from '../kinds.ts'
 
-type PublicWorkScope = { site: string; kinds: readonly StudioKind[] }
+export type StudioWorkSiteMatch = string | readonly string[]
+type PublicWorkScope = { site: StudioWorkSiteMatch; kinds: readonly StudioKind[] }
 type QueryDatabase = Pick<Database, 'select'>
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 
@@ -16,10 +17,17 @@ export const SITEMAP_PAGE_SIZE = 49_000
 // 每站最多收录 49 万件作品，并限制公开查询的最大偏移。
 export const LAST_SITEMAP_PAGE = 10
 
+/** 生成作品站点过滤条件：支持单键或主站兼容历史 `'default'` 时的多键列表 */
+export function studioWorkSitePredicate(site: StudioWorkSiteMatch): SQL {
+  if (typeof site === 'string') return eq(studioWork.site, site)
+  if (site.length === 1) return eq(studioWork.site, site[0] as string)
+  return inArray(studioWork.site, [...site])
+}
+
 /** 与 studioWork、file、user、organization 的连接使用。所有公开读取都按请求站点重新判定。 */
 export function publicWorkPredicate({ site, kinds }: PublicWorkScope) {
   return and(
-    eq(studioWork.site, site),
+    studioWorkSitePredicate(site),
     inArray(studioWork.kind, kinds),
     eq(studioWork.visibility, 'public'),
     inArray(studioWork.moderation, ['pending', 'approved']),
@@ -219,6 +227,7 @@ export async function getPublicWorkForReport(
   const [work] = await selectWorks(tx, {
     id: studioWork.id,
     workspaceId: studioWork.workspaceId,
+    site: studioWork.site,
     version: studioWork.version,
     slug: studioWork.slug,
     moderation: studioWork.moderation,

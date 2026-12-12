@@ -1,3 +1,4 @@
+import { isMultiSite, type PluginCheckConfig } from '@saas/config'
 import { z } from 'zod'
 import { STUDIO_KINDS } from './kinds.ts'
 
@@ -22,3 +23,16 @@ export const studioConfigSchema = z.strictObject({
     })
     .optional(),
 })
+
+/** 多站部署下校验 `plugins.studio.sites` 的键必须是顶层 `sites` 的子集，避免写出无法作为 MCP 参数的归属 */
+export function validateStudioConfig(parsed: unknown, config: PluginCheckConfig): string[] {
+  const studio = parsed as { sites?: Readonly<Record<string, string>> }
+  if (!studio.sites || !config.sites || !isMultiSite({ sites: config.sites })) return []
+  const configured = Object.keys(config.sites)
+  return Object.keys(studio.sites)
+    .filter((key) => !Object.hasOwn(config.sites ?? {}, key))
+    .map(
+      (key) =>
+        `plugins.studio.sites.${key}: must match a site ID declared in top-level sites (configured: ${configured.join(', ')})`,
+    )
+}

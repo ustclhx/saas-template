@@ -1,4 +1,5 @@
 import { defineTemplateConfig, UNASSIGNED_SITE } from '@saas/config'
+import { grant, lockWorkspaceCredits } from '@saas/credits'
 import {
   auditLog,
   funnelCheckText,
@@ -24,8 +25,10 @@ import { respondToAdminMcp } from '../../../plugins/admin-mcp/src/web/mcp.ts'
 import { createAdminApiToken } from '../../../plugins/admin-mcp/src/web/tokens.ts'
 import { creditsAdjust } from '../../../plugins/admin-mcp/src/web/tools/credits.ts'
 import { connectAdminMcpTestClient } from '../../../plugins/admin-mcp/test/client.ts'
+import { runAdminAction } from '../src/features/admin/action.ts'
 import { listAuditLogs } from '../src/features/admin/audit.ts'
 import { confirmPendingAction } from '../src/features/admin/confirmations/service.ts'
+import { adjustAdminCredits } from '../src/features/admin/credits.ts'
 import {
   readAdminDashboard,
   readAdminDashboardBySite,
@@ -35,7 +38,7 @@ import {
 import { listAdminUsers } from '../src/features/admin/users.ts'
 import { listAdminWorkspaces } from '../src/features/admin/workspaces.ts'
 import { listAdminPurchases } from '../src/features/billing/admin-data.ts'
-import type { WebPluginRegistration } from '../src/features/plugins/contract.ts'
+import type { AdminPendingDecl, WebPluginRegistration } from '../src/features/plugins/contract.ts'
 import { templateConfig as defaultConfig } from '../src/server/template-config.ts'
 import { adminCache, createAdminTestDb } from './admin-test-resources.ts'
 import { deleteStepUpSessions, stepUpSession } from './step-up-fixtures.ts'
@@ -574,6 +577,111 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     expect(gammaEntry?.dashboard.to).toBe(day)
     expect(gammaEntry?.dashboard.dataThrough).toBeNull()
     expect(gammaEntry?.dashboard.firstMetricDay).toBeNull()
+
+    // 场景 D（原报告复现夹具，无共同汇总日）：部署与 Alpha 只有 08-14，Beta 只有 08-13，两日无交集；
+    // 不得混用 Beta 的 08-13 与部署/Alpha 的缺行，各范围统一报 dataThrough: null、全部站点列入 laggingSites、partialCoverage: true，且不生成缺行 0 值序列。
+    const [savedBetaForDisjoint] = await db
+      .select()
+      .from(metricsDailySite)
+      .where(eq(metricsDailySite.site, 'beta'))
+    await db.$client`delete from metrics_daily_site where day = ${day} and site = 'beta'`
+    await db.insert(metricsDailySite).values({
+      ...basePrev,
+      site: 'beta',
+      registrations: 2,
+      creditsConsumed: 20,
+      mrrByCurrency: { USD: 500 },
+    })
+    try {
+      const disjoint = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
+      expect(disjoint.partialCoverage).toBe(true)
+      expect(disjoint.laggingSites).toEqual(['alpha', 'beta'])
+      expect(disjoint.deploymentDashboard.dataThrough).toBeNull()
+      expect(disjoint.deploymentDashboard.series).toEqual([])
+      expect(disjoint.deploymentDashboard.funnel.activated).toBeNull()
+      expect(disjoint.deploymentDashboard.funnel.paid).toBeNull()
+      expect(disjoint.deploymentDashboard.kpis.paidConversion.value).toBeNull()
+      expect(disjoint.deploymentDashboard.mrr).toEqual({})
+      for (const s of disjoint.sites) {
+        expect(s.dashboard.dataThrough, s.id).toBeNull()
+        expect(s.dashboard.series, s.id).toEqual([])
+        expect(s.dashboard.funnel.activated, s.id).toBeNull()
+        expect(s.dashboard.funnel.paid, s.id).toBeNull()
+        expect(s.dashboard.kpis.paidConversion.value, s.id).toBeNull()
+        expect(s.dashboard.mrr, s.id).toEqual({})
+      }
+    } finally {
+      await db.$client`delete from metrics_daily_site where day = ${prevDay} and site = 'beta'`
+      if (savedBetaForDisjoint && savedBetaForDisjoint.day === day) {
+        await db.insert(metricsDailySite).values(savedBetaForDisjoint).onConflictDoNothing()
+      }
+    }
+
+    // 场景 E（漏斗水位不一致）：部署、Alpha、Beta 均有 08-13 行，但部署与 Alpha 的 08-13 行已按更晚的 08-14 漏斗刷新，
+    // Beta 仍停在 08-13 漏斗水位；部署与 Alpha 不得沿用更晚漏斗，其漏斗激活/付费与付费转化给 null。
+    const [dAllPrev, dAlphaPrev, dBetaPrev] = await Promise.all([
+      populationDigests(db.$client, prevDay, prevDay),
+      populationDigests(db.$client, prevDay, prevDay, { kind: 'site', siteId: 'alpha' }),
+      populationDigests(db.$client, prevDay, prevDay, { kind: 'site', siteId: 'beta' }),
+    ])
+    const laterFunnel = new Date('2006-08-15T00:00:00Z')
+    const earlierFunnel = new Date('2006-08-14T00:00:00Z')
+    const [savedBetaForFunnel] = await db
+      .select()
+      .from(metricsDailySite)
+      .where(eq(metricsDailySite.site, 'beta'))
+    await db.insert(metricsDaily).values({
+      ...basePrev,
+      registrations: 2,
+      cohortActivated: 2,
+      cohortPaid: 1,
+      funnelThrough: laterFunnel,
+      populationDigest: dAllPrev.get(prevDay) ?? '',
+    })
+    await db.insert(metricsDailySite).values([
+      {
+        ...basePrev,
+        site: 'alpha',
+        registrations: 1,
+        cohortActivated: 1,
+        cohortPaid: 1,
+        funnelThrough: laterFunnel,
+        populationDigest: dAlphaPrev.get(prevDay) ?? '',
+      },
+      {
+        ...basePrev,
+        site: 'beta',
+        registrations: 1,
+        cohortActivated: 1,
+        cohortPaid: 0,
+        funnelThrough: earlierFunnel,
+        populationDigest: dBetaPrev.get(prevDay) ?? '',
+      },
+    ])
+    await db.$client`update metrics_daily m set funnel_digest = m.population_digest || ':' || ${db.$client.unsafe(funnelCheckText('m'))} where m.day = ${prevDay}`
+    await db.$client`update metrics_daily_site m set funnel_digest = m.population_digest || ':' || ${db.$client.unsafe(funnelCheckText('m'))} where m.day = ${prevDay}`
+    await db.$client`delete from metrics_daily_site where day = ${day} and site = 'beta'`
+    try {
+      const funnelMismatch = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
+      expect(funnelMismatch.deploymentDashboard.to).toBe(prevDay)
+      expect(funnelMismatch.deploymentDashboard.funnel.activated).toBeNull()
+      expect(funnelMismatch.deploymentDashboard.funnel.paid).toBeNull()
+      expect(funnelMismatch.deploymentDashboard.kpis.paidConversion.value).toBeNull()
+      const alphaDash = funnelMismatch.sites.find((s) => s.id === 'alpha')?.dashboard
+      expect(alphaDash?.funnel.activated).toBeNull()
+      expect(alphaDash?.funnel.paid).toBeNull()
+      expect(alphaDash?.kpis.paidConversion.value).toBeNull()
+      const betaDash = funnelMismatch.sites.find((s) => s.id === 'beta')?.dashboard
+      expect(betaDash?.funnel.activated).toBe(1)
+      expect(betaDash?.funnel.paid).toBe(0)
+      expect(betaDash?.kpis.paidConversion.value).toBe(0)
+    } finally {
+      await db.$client`delete from metrics_daily where day = ${prevDay}`
+      await db.$client`delete from metrics_daily_site where day = ${prevDay}`
+      if (savedBetaForFunnel && savedBetaForFunnel.day === day) {
+        await db.insert(metricsDailySite).values(savedBetaForFunnel).onConflictDoNothing()
+      }
+    }
   })
 
   it('待处理：单站批量不遗漏 refunds、多站未归属退款落入 unassignedPending、缺省无 scope 旧插件不重复计数', async () => {
@@ -624,6 +732,77 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     expect(withLegacy.deploymentPending.find((i) => i.id === 'legacy-queue')?.count).toBe(7)
     expect(withLegacy.sites[0]?.pending.find((i) => i.id === 'legacy-queue')).toBeUndefined()
     expect(withLegacy.sites[1]?.pending.find((i) => i.id === 'legacy-queue')).toBeUndefined()
+
+    // 4) 保存点兼容 db.$client 原始查询：旧插件通过 db.$client 查常量在普通与批量（单站/多站）都返回 7，
+    //    单项在保存点内经 db.$client 抛错返回 null 且不破坏后续插件
+    const rawSqlPlugins: WebPluginRegistration[] = [
+      {
+        id: 'legacy-raw-sql',
+        entry: {
+          adminPending: [
+            {
+              id: 'legacy-raw-fail',
+              label: 'admin_confirm_nav',
+              order: 55,
+              to: '/admin/confirmations',
+              count: async (d) => {
+                await d.$client`select 1 / 0`
+                return 1
+              },
+            },
+            {
+              id: 'legacy-raw-seven',
+              label: 'admin_confirm_nav',
+              order: 56,
+              to: '/admin/confirmations',
+              count: async (d) => {
+                const [row] = await d.$client<{ n: number }[]>`select 7 as n`
+                return Number(row?.n ?? 0)
+              },
+            },
+          ],
+        },
+      },
+    ]
+    const plainPending = await readAdminPending(db, rawSqlPlugins)
+    expect(plainPending.find((i) => i.id === 'legacy-raw-seven')?.count).toBe(7)
+    expect(plainPending.find((i) => i.id === 'legacy-raw-fail')?.count).toBeNull()
+
+    const singleBatchRaw = await readAdminDashboardBySite(
+      db,
+      { range: 7 },
+      now,
+      defaultConfig,
+      rawSqlPlugins,
+    )
+    expect(singleBatchRaw.deploymentPending.find((i) => i.id === 'legacy-raw-seven')?.count).toBe(7)
+    expect(
+      singleBatchRaw.deploymentPending.find((i) => i.id === 'legacy-raw-fail')?.count,
+    ).toBeNull()
+
+    const multiBatchRaw = await readAdminDashboardBySite(
+      db,
+      { range: 7 },
+      now,
+      multiConfig,
+      rawSqlPlugins,
+    )
+    expect(multiBatchRaw.deploymentPending.find((i) => i.id === 'legacy-raw-seven')?.count).toBe(7)
+    expect(
+      multiBatchRaw.deploymentPending.find((i) => i.id === 'legacy-raw-fail')?.count,
+    ).toBeNull()
+
+    // 5) 类型契约守卫：scope: 'site' 缺少 countUnassigned 时编译报错
+    // @ts-expect-error scope: 'site' 的待处理声明必须提供 countUnassigned
+    const _missingUnassigned: AdminPendingDecl = {
+      id: 'missing-unassigned',
+      label: 'admin_confirm_nav',
+      order: 60,
+      to: '/admin/confirmations',
+      scope: 'site',
+      count: async () => 0,
+    }
+    expect(_missingUnassigned.id).toBe('missing-unassigned')
   })
 
   it('多站后台列表服务按 site 过滤并在多站模式下附带 site 字段', async () => {
@@ -824,7 +1003,7 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     }
 
     // 并发竞态回归：确认事务等待 adjustmentId 咨询锁期间，另一连接把空间从 alpha 换站到 beta 并提交；
-    // 放锁后 adjustAdminCredits 在 FOR UPDATE 行锁内复检失败，返回 WORKSPACE_NOT_FOUND 且不写入任何积分。
+    // 放锁后 adjustAdminCredits 在积分空间锁 + organization FOR SHARE 行锁内复检失败，返回 WORKSPACE_NOT_FOUND 且不写入任何积分。
     const raceRequested = await writeClientMulti.callTool({
       name: 'credits.adjust',
       arguments: {
@@ -892,6 +1071,126 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
       await holder.catch(() => {})
       await db.update(organization).set({ site: 'alpha' }).where(eq(organization.id, wsAlpha))
       await lockDb.$client.end()
+    }
+  })
+
+  it('积分调整与正常发放/撤销并发：复用空间积分锁顺序，均成功且不发生 40P01 死锁', async () => {
+    // 场景 1：正常 grant() 事务先持空间积分锁，再并行发起管理员积分发放调整，确认两笔都成功且无死锁
+    const connA = createAdminTestDb('app')
+    const connB = createAdminTestDb('app')
+    let releaseNormal!: () => void
+    const normalReleased = new Promise<void>((resolve) => {
+      releaseNormal = resolve
+    })
+    let normalLocked!: () => void
+    const normalAcquired = new Promise<void>((resolve) => {
+      normalLocked = resolve
+    })
+    const normalSourceRef = `normal-grant-${newId()}`
+    const adminAdjustmentId = newId()
+    const verifiedSession = await stepUpSession(db, adminId)
+    try {
+      const normalTx = connA.transaction(async (tx) => {
+        await lockWorkspaceCredits(tx, wsAlpha)
+        normalLocked()
+        await normalReleased
+        return grant(tx, {
+          workspaceId: wsAlpha,
+          source: 'signup',
+          sourceRef: normalSourceRef,
+          amount: 15,
+        })
+      })
+      await normalAcquired
+      const adminTx = runAdminAction(
+        { db: connB, admin: { id: adminId }, session: verifiedSession, ip: null },
+        'credits.adjust',
+        (scope) =>
+          adjustAdminCredits(
+            scope,
+            {
+              kind: 'grant',
+              adjustmentId: adminAdjustmentId,
+              workspaceId: wsAlpha,
+              amount: 20,
+              expiresAt: null,
+              reason: 'concurrent with normal grant',
+            },
+            { expectedSite: 'alpha' },
+          ),
+      )
+      // 给管理员调整事务充分时间进入锁等待，再放行正常发放事务
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseNormal()
+      const [normalResult, adminResult] = await Promise.all([normalTx, adminTx])
+      expect(normalResult.amount).toBe(15)
+      expect(adminResult).toEqual({ replayed: false })
+
+      // 场景 2：管理员撤销（含 beforeApply 锁批次）与正常发放并行，两笔都成功且无死锁
+      const targetGrant = await grant(connA, {
+        workspaceId: wsAlpha,
+        source: 'admin',
+        sourceRef: `revoke-target-${newId()}`,
+        amount: 30,
+      })
+      const revokeReq = await writeClientMulti.callTool({
+        name: 'credits.adjust',
+        arguments: {
+          workspace: wsAlpha,
+          kind: 'revoke',
+          grantId: targetGrant.id,
+          reason: 'concurrent revoke with normal grant',
+          site: 'alpha',
+        },
+      })
+      expect(revokeReq.isError).toBeFalsy()
+      const revokeConfirmId = (revokeReq.structuredContent as { confirmationId: string })
+        .confirmationId
+
+      let releaseNormal2!: () => void
+      const normal2Released = new Promise<void>((resolve) => {
+        releaseNormal2 = resolve
+      })
+      let normal2Locked!: () => void
+      const normal2Acquired = new Promise<void>((resolve) => {
+        normal2Locked = resolve
+      })
+      const normal2Tx = connA.transaction(async (tx) => {
+        await lockWorkspaceCredits(tx, wsAlpha)
+        normal2Locked()
+        await normal2Released
+        return grant(tx, {
+          workspaceId: wsAlpha,
+          source: 'signup',
+          sourceRef: `normal-grant-2-${newId()}`,
+          amount: 12,
+        })
+      })
+      await normal2Acquired
+      const revokeConfirmTx = confirmPendingAction(
+        {
+          db: connB,
+          admin: { id: adminId },
+          session: verifiedSession,
+          cache: adminCache,
+          ip: null,
+        },
+        revokeConfirmId,
+        () =>
+          creditsAdjust.execute?.({
+            cache: adminCache,
+            workersAiAvailable: false,
+            aiFaultInjectionEnabled: false,
+          }),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseNormal2()
+      const [normal2Result, revokeOutcome] = await Promise.all([normal2Tx, revokeConfirmTx])
+      expect(normal2Result.amount).toBe(12)
+      expect(revokeOutcome).toMatchObject({ status: 'done' })
+    } finally {
+      releaseNormal()
+      await Promise.all([connA.$client.end(), connB.$client.end()])
     }
   })
 })

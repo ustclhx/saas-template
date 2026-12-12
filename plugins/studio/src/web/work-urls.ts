@@ -1,3 +1,4 @@
+import type { TemplateConfig } from '@saas/config'
 import { type StudioSiteOrigins, studioSiteOrigin } from '../site.ts'
 import { studioMediaPath } from './media-url.ts'
 
@@ -32,10 +33,18 @@ export interface StudioPreviewWork {
 export function studioWorkPreviewUrl(
   work: StudioPreviewWork | null,
   fallback: string,
-  { appUrl, sites }: { appUrl: string; sites?: StudioSiteOrigins | undefined },
+  {
+    appUrl,
+    sites,
+    templateSites,
+  }: {
+    appUrl: string
+    sites?: StudioSiteOrigins | undefined
+    templateSites?: Pick<TemplateConfig, 'sites'> | undefined
+  },
 ) {
   if (work?.visibility !== 'public') return fallback
   if (work.moderation !== 'pending' && work.moderation !== 'approved') return fallback
-  const origin = studioSiteOrigin(work.site, appUrl, sites)
+  const origin = studioSiteOrigin(work.site, appUrl, sites, templateSites)
   return origin ? `${origin}${studioMediaPath(work.id, work.version)}` : fallback
 }

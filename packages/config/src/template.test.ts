@@ -840,4 +840,26 @@ describe('sites 多站配置', () => {
       /at most 20/,
     )
   })
+
+  it('rejects plugins.studio.sites keys outside top-level sites when multi-site is enabled', () => {
+    const valid = defineTemplateConfig({
+      app,
+      sites: twoSites,
+      plugins: {
+        media: {},
+        studio: { sites: { alpha: 'https://gallery.alpha.example.com' } },
+      },
+    })
+    expect(valid.plugins.studio).toBeDefined()
+    expect(() =>
+      defineTemplateConfig({
+        app,
+        sites: twoSites,
+        plugins: {
+          media: {},
+          studio: { sites: { customAlias: 'https://alpha.example.com' } },
+        },
+      }),
+    ).toThrow(/plugins\.studio\.sites\.customAlias/)
+  })
 })

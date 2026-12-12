@@ -1347,7 +1347,7 @@ async function rowsInBySite(
   return out
 }
 
-/** 多站近 35 天单次分组扫描重算（含当日 MRR 快照），单事务持分站表锁 */
+/** 多站近 35 天按站分组重算（含当日 MRR 快照），单事务持分站表锁并按活跃站点写回 */
 async function recomputeRecentFlowsMultiSite(
   db: Database,
   day: string,
@@ -1412,7 +1412,7 @@ async function recomputeRecentFlowsMultiSite(
   })
 }
 
-/** 多站近 90 天过期/缺行补算：每作用域最早优先上限 METRICS_BACKFILL_CAP，并集区间单次分组扫描 */
+/** 多站近 90 天过期/缺行补算：每作用域最早优先上限 METRICS_BACKFILL_CAP，并集区间按站分组聚合后按站点写回 */
 async function backfillDailyMetricsMultiSite(
   db: Database,
   day: string,
@@ -1714,6 +1714,12 @@ async function inspectUnassigned(db: Database, day: string, knownSites: readonly
           left join purchase pu on pu.id = p.purchase_id
         where (p.paid_at < ${to} or (p.refunded_amount > 0 and p.updated_at < ${to}))
           and not ${paymentExcluded(sql)} and ${oCond}
+      ) or exists (
+        select 1 from payment_refund r join payment p on p.id = r.payment_id
+          join organization o on o.id = p.workspace_id
+          left join purchase pu on pu.id = p.purchase_id
+        where r.created_at < ${to} and r.amount > 0
+          and not ${paymentExcluded(sql)} and ${oCond}
       )) as "hasData",
       exists (select 1 from metrics_daily_site where site = ${UNASSIGNED_SITE} and day <= ${day}) as "hasDailyRows",
       exists (select 1 from metrics_cohort_weekly_site where site = ${UNASSIGNED_SITE} and cohort_week <= ${day}) as "hasCohortRows"`
@@ -1747,7 +1753,7 @@ async function runScopeRound(
 
 /**
  * 一轮每日汇总：前一日 → 近 35 天重算可重算列 → 近 90 天里其余过期的天全部补算 → 刷新漏斗 → 重算留存；均为覆盖写，
- * 重跑结果相同。多站配置（`sites.length >= 2`）在同一轮中按站点分组单次扫描更新 `metrics_daily_site` /
+ * 重跑结果相同。多站配置（`sites.length >= 2`）在同一轮中按站点分组聚合更新 `metrics_daily_site` /
  * `metrics_cohort_weekly_site`（有未归属计入事件或历史未归属行时另维护 `__unassigned__`）；
  * 单站（`sites.length === 0`）完全跳过分站表。
  * 前面某步失败时漏斗与留存照常算，最后再抛出第一个错误。

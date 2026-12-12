@@ -29,6 +29,27 @@ describe('我的作品预览地址', () => {
     ).toBe(`https://b.example/media/w/${WORK.toLowerCase()}/3`)
   })
 
+  it('顶层多站：Beta 作品走 Beta 公开媒体地址，历史 default 作品走主站公开媒体地址，不再退回私有文件地址', () => {
+    const templateSites = {
+      sites: {
+        alpha: { hosts: ['alpha.example.test'], name: 'Alpha' },
+        beta: { hosts: ['beta.example.test'], name: 'Beta' },
+      },
+    }
+    expect(
+      studioWorkPreviewUrl(work({ site: 'beta', moderation: 'approved' }), FALLBACK, {
+        appUrl: 'https://alpha.example.test',
+        templateSites,
+      }),
+    ).toBe(`https://beta.example.test/media/w/${WORK.toLowerCase()}/3`)
+    expect(
+      studioWorkPreviewUrl(work({ site: 'default', moderation: 'approved' }), FALLBACK, {
+        appUrl: 'https://alpha.example.test',
+        templateSites,
+      }),
+    ).toBe(`https://alpha.example.test/media/w/${WORK.toLowerCase()}/3`)
+  })
+
   it('站点来源无法解析、未公开、已隐藏或已下架时回退到空间文件接口', () => {
     const appUrl = 'https://app.example'
     const sites = { b: 'https://b.example' }

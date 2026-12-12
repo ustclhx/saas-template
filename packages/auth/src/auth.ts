@@ -31,7 +31,7 @@ import { personalWorkspaceHooks } from './personal-workspace.ts'
 import { authProtection, TWO_FACTOR_SIGN_IN_PATHS } from './protection.ts'
 import { sessionStorageOptions } from './session.ts'
 import { signOutGuard } from './sign-out-guard.ts'
-import { detectSiteHostMismatch, resolveRequestSite, SITE_HOST_MISMATCH_HEADER } from './site.ts'
+import { resolveRequestSite, resolveVerifiedSiteHost, SITE_HOST_MISMATCH_HEADER } from './site.ts'
 import { type ResolveMaxSeats, teamWorkspaces } from './team-workspaces.ts'
 import { dropTrustDeviceCookie, twoFactorGuard } from './two-factor-guard.ts'
 import { verificationReservation } from './verification-reservation.ts'
@@ -360,16 +360,17 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       headers.delete(SITE_HOST_MISMATCH_HEADER)
       if (deps.clientIp) headers.set(CLIENT_IP_HEADER, deps.clientIp)
       if (isMultiSite(config)) {
-        const mismatch = detectSiteHostMismatch(request)
-        if (mismatch) {
-          log.warn('auth.site_host_mismatch', mismatch)
+        // 清除转发主机头，统一由已核验的规范主机驱动 Better Auth 动态 baseURL（覆盖 www.、大小写、默认端口别名与冲突头）
+        headers.delete('x-forwarded-host')
+        const resolved = resolveVerifiedSiteHost(config, request, deps.site)
+        if (resolved.mismatch) {
+          log.warn('auth.site_host_mismatch', resolved.mismatch)
           headers.set(SITE_HOST_MISMATCH_HEADER, '1')
-          // 将 Host 纠正为 request.url 的主机，避免冲突头污染 Better Auth 动态 baseURL 与 OAuth 回调地址
-          try {
-            headers.set('host', new URL(request.url).host)
-          } catch {
-            headers.delete('host')
-          }
+        }
+        if (resolved.canonicalHost) {
+          headers.set('host', resolved.canonicalHost)
+        } else {
+          headers.delete('host')
         }
       }
       dropTrustDeviceCookie(headers)

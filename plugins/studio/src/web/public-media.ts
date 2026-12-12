@@ -18,7 +18,7 @@ interface MediaEdge {
 }
 
 export interface MediaOptions {
-  site: { key: string; origin: string } | null
+  site: { key: string; origin: string; readKeys?: readonly string[] } | null
   kinds: readonly StudioKind[]
   findMedia?: (
     input: Parameters<typeof getPublicWorkMedia>[1],
@@ -122,7 +122,7 @@ export async function handleStudioMedia(
   }
 
   try {
-    const media = await findMedia({ site: site.key, kinds, workId, version })
+    const media = await findMedia({ site: site.readKeys ?? site.key, kinds, workId, version })
     if (!media) return errorResponse(404)
     const range = rangeRequest ? byteRange(start, end, media.size) : undefined
     if (range === null) return errorResponse(416, { 'Content-Range': `bytes */${media.size}` })

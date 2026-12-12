@@ -202,6 +202,54 @@ describe('多站注册与空间创建自动记录 site', () => {
     expect(betaAuthUrl.searchParams.get('redirect_uri')).toBe(
       `${BETA_ORIGIN}/api/auth/callback/google`,
     )
+
+    // Beta 下等价 Host 别名（www.、大小写、默认端口 :443）→ redirect_uri 仍落到 Beta，不回退到 Alpha
+    const betaAliasInit = await s.post(
+      `${BETA_ORIGIN}/api/auth/sign-in/social`,
+      { provider: 'google', callbackURL: `${BETA_ORIGIN}/app` },
+      { origin: BETA_ORIGIN, host: 'WWW.BETA.EXAMPLE.COM:443' },
+    )
+    expect(betaAliasInit.status).toBe(200)
+    const betaAliasBody = (await betaAliasInit.json()) as { url: string }
+    expect(new URL(betaAliasBody.url).searchParams.get('redirect_uri')).toBe(
+      `${BETA_ORIGIN}/api/auth/callback/google`,
+    )
+
+    // Beta 请求无 Host 头 → 仍按 request.url 识别为 Beta
+    const betaNoHostInit = await s.post(
+      `${BETA_ORIGIN}/api/auth/sign-in/social`,
+      { provider: 'google', callbackURL: `${BETA_ORIGIN}/app` },
+      { origin: BETA_ORIGIN },
+    )
+    expect(betaNoHostInit.status).toBe(200)
+    const betaNoHostBody = (await betaNoHostInit.json()) as { url: string }
+    expect(new URL(betaNoHostBody.url).searchParams.get('redirect_uri')).toBe(
+      `${BETA_ORIGIN}/api/auth/callback/google`,
+    )
+
+    // 真正冲突（Beta URL + Alpha Host）→ 请求成功但回调不得落到伪造的 Alpha
+    const betaConflictInit = await s.post(
+      `${BETA_ORIGIN}/api/auth/sign-in/social`,
+      { provider: 'google', callbackURL: `${BETA_ORIGIN}/app` },
+      { origin: BETA_ORIGIN, host: 'alpha.example.com' },
+    )
+    expect(betaConflictInit.status).toBe(200)
+    const betaConflictBody = (await betaConflictInit.json()) as { url: string }
+    expect(new URL(betaConflictBody.url).searchParams.get('redirect_uri')).toBe(
+      `${BETA_ORIGIN}/api/auth/callback/google`,
+    )
+
+    // 真正冲突（Alpha URL + Beta Host）→ 请求成功但回调不得落到伪造的 Beta
+    const alphaConflictInit = await s.post(
+      `${ALPHA_ORIGIN}/api/auth/sign-in/social`,
+      { provider: 'google', callbackURL: `${ALPHA_ORIGIN}/app` },
+      { origin: ALPHA_ORIGIN, host: 'beta.example.com' },
+    )
+    expect(alphaConflictInit.status).toBe(200)
+    const alphaConflictBody = (await alphaConflictInit.json()) as { url: string }
+    expect(new URL(alphaConflictBody.url).searchParams.get('redirect_uri')).toBe(
+      `${ALPHA_ORIGIN}/api/auth/callback/google`,
+    )
     const state = betaAuthUrl.searchParams.get('state')
     expect(state).toBeTruthy()
     const stateCookie = cookieHeader(betaInit)

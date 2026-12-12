@@ -13,6 +13,7 @@ import { newId } from '@saas/shared'
 import { eq, sql, TransactionRollbackError } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { STUDIO_KINDS } from '../src/kinds.ts'
+import { studioSiteReadKeys } from '../src/site.ts'
 import {
   getPublicWorkBySlug,
   getPublicWorkForReport,
@@ -387,4 +388,66 @@ describe('Studio 公开作品查询', () => {
     })
     expect(database.select).not.toHaveBeenCalled()
   })
+
+  it('顶层多站启用后，主站公开读取（画廊、详情、媒体、举报）兼容历史 default 作品，分站保持隔离', () =>
+    withFixture(async (tx) => {
+      const author = await createAuthor(tx)
+      const legacyDefault = await createWork(tx, author, {
+        site: 'default',
+        moderation: 'approved',
+      })
+      const alphaWork = await createWork(tx, author, { site: 'alpha', moderation: 'approved' })
+      const betaWork = await createWork(tx, author, { site: 'beta', moderation: 'approved' })
+
+      const templateSites = {
+        sites: {
+          alpha: { hosts: ['alpha.example.test'], name: 'Alpha' },
+          beta: { hosts: ['beta.example.test'], name: 'Beta' },
+        },
+      }
+      const primaryKeys = studioSiteReadKeys('alpha', 'https://alpha.example.test', templateSites)
+      const betaKeys = studioSiteReadKeys('beta', 'https://alpha.example.test', templateSites)
+
+      const primaryGallery = await listPublicWorks(tx, {
+        site: primaryKeys,
+        kinds: STUDIO_KINDS,
+        pageSize: 20,
+      })
+      expect(primaryGallery.works.map((w) => w.id)).toEqual(
+        expect.arrayContaining([legacyDefault.id, alphaWork.id]),
+      )
+      expect(primaryGallery.works.map((w) => w.id)).not.toContain(betaWork.id)
+
+      expect(
+        await getPublicWorkBySlug(tx, {
+          site: primaryKeys,
+          kinds: STUDIO_KINDS,
+          slug: legacyDefault.slug,
+        }),
+      ).toMatchObject({ id: legacyDefault.id })
+      expect(
+        await getPublicWorkMedia(tx, {
+          site: primaryKeys,
+          kinds: STUDIO_KINDS,
+          workId: legacyDefault.id,
+          version: 1,
+        }),
+      ).not.toBeNull()
+      expect(
+        await getPublicWorkForReport(tx, {
+          site: primaryKeys,
+          kinds: STUDIO_KINDS,
+          workId: legacyDefault.id,
+        }),
+      ).toMatchObject({ id: legacyDefault.id, site: 'default' })
+
+      const betaGallery = await listPublicWorks(tx, {
+        site: betaKeys,
+        kinds: STUDIO_KINDS,
+        pageSize: 20,
+      })
+      expect(betaGallery.works.map((w) => w.id)).toContain(betaWork.id)
+      expect(betaGallery.works.map((w) => w.id)).not.toContain(legacyDefault.id)
+      expect(betaGallery.works.map((w) => w.id)).not.toContain(alphaWork.id)
+    }))
 })

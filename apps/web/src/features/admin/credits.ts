@@ -1,4 +1,4 @@
-import { getCreditBalance, grant, revokeGrant } from '@saas/credits'
+import { getCreditBalance, grant, lockWorkspaceCredits, revokeGrant } from '@saas/credits'
 import { auditLog, type Database, organization } from '@saas/db'
 import { AppError } from '@saas/shared'
 import { and, eq, isNull, sql } from 'drizzle-orm'
@@ -39,9 +39,9 @@ export async function adjustAdminCredits(
   { tx, audit }: AdminActionScope,
   data: z.infer<typeof creditAdjustmentInput>,
   options?: {
-    /** 传入时在持有 `organization FOR UPDATE` 行锁后复检归属站点，消除复检与写入间的换站竞态 */
+    /** 传入时在持有积分空间锁与 `organization FOR SHARE` 后复检归属站点，消除复检与写入间的换站竞态 */
     readonly expectedSite?: string | undefined
-    /** 在持有空间行锁后、执行增减积分前运行的额外校验（如 revoke 的批次现值复检） */
+    /** 在持有积分空间锁与空间行锁后、执行增减积分前运行的额外校验（如 revoke 的批次现值复检） */
     readonly beforeApply?: ((tx: AdminTransaction) => Promise<void>) | undefined
   },
 ) {
@@ -65,13 +65,15 @@ export async function adjustAdminCredits(
     })
     return { replayed: true }
   }
-  // 统一锁顺序：adjustmentId 咨询锁 → organization 行锁（FOR UPDATE）→ 积分批次锁。
-  // 持有空间行锁直到积分与审计提交，阻止复检通过后空间并发换站或被删除。
+  // 统一锁顺序：adjustmentId 咨询锁 → 积分空间锁（lockWorkspaceCredits）→ organization FOR SHARE → 批次行锁。
+  // 先取与 grant/hold/capture/revokeGrant 相同的积分空间锁，避免与正常积分写入因外键 FOR KEY SHARE 发生 40P01 死锁；
+  // 随后对 organization 取 FOR SHARE，阻止并发换站或软删空间，直到积分与审计同事务提交。
+  await lockWorkspaceCredits(tx, data.workspaceId)
   const [workspace] = await tx
     .select({ id: organization.id, site: organization.site })
     .from(organization)
     .where(and(eq(organization.id, data.workspaceId), isNull(organization.deletedAt)))
-    .for('update')
+    .for('share')
   if (
     !workspace ||
     (options?.expectedSite !== undefined && workspace.site !== options.expectedSite)

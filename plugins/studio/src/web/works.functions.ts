@@ -9,7 +9,7 @@ import { templateConfig } from '@web/server/template-config.ts'
 import { z } from 'zod'
 import { studioConfigSchema } from '../config.ts'
 import { enabledStudioKinds, STUDIO_KINDS } from '../kinds.ts'
-import { resolveStudioSite } from '../site.ts'
+import { resolveStudioPublishSite } from '../site.ts'
 import { getStudioPublishQuota, publishStudioWork, unpublishStudioWork } from './publish.ts'
 import { canWriteStudio, studioFileUrl, studioWorkPreviewUrl } from './work-urls.ts'
 import { listStudioWorks, type StudioWorkActor } from './works.ts'
@@ -45,14 +45,15 @@ function actorOf(context: StudioWorkspaceContext): StudioWorkActor {
   }
 }
 
-function siteOf(sites: Parameters<typeof resolveStudioSite>[2]) {
-  const site = resolveStudioSite(
-    new URL(getRequest().url).origin,
-    getWebRuntime().config.APP_URL,
-    sites,
-    templateConfig,
-  )
-  return site ? { site: site.key } : {}
+function siteOf(sites: Parameters<typeof resolveStudioPublishSite>[2]) {
+  return {
+    site: resolveStudioPublishSite(
+      new URL(getRequest().url).origin,
+      getWebRuntime().config.APP_URL,
+      sites,
+      templateConfig,
+    ),
+  }
 }
 
 type ListedWork = NonNullable<Awaited<ReturnType<typeof listStudioWorks>>['works'][number]['work']>
@@ -117,6 +118,7 @@ export const getStudioWorks = createServerFn({ method: 'GET' })
             url: studioWorkPreviewUrl(work, download, {
               appUrl: getWebRuntime().config.APP_URL,
               sites: config.sites,
+              templateSites: templateConfig,
             }),
             downloadUrl: download,
             work,
@@ -178,7 +180,7 @@ export const publishStudioWorkFn = createServerFn({ method: 'POST' })
           fileId: data.fileId,
           title: data.title,
           showPrompt: data.showPrompt,
-          // 多站点项目按请求所在站点冻结作品的站点键；无法识别时用默认站点。
+          // 多站点项目按请求所在站点冻结作品的站点键；未登记 Host 明确报错，不回落 default。
           ...siteOf(config.sites),
         },
         { dailyLimit: config.publishDailyLimit },

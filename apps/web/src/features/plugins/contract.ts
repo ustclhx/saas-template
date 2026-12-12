@@ -80,7 +80,7 @@ export type AdminPendingScope = 'site' | 'deployment'
  * 后台概况「待处理」一项（admin-charts-console 决策 6）：打开概况或调用 MCP `ops.pending` 时现取数量。
  * `count` 只在服务端调用，实现须用 createServerOnlyFn 包裹并按需 import()，不进客户端包。
  */
-export interface AdminPendingDecl {
+interface AdminPendingDeclBase {
   /** 稳定标识，总控台按它跨站相加 */
   id: string
   /** 后台文案键：概况页与 MCP 在服务端按后台语言取文字 */
@@ -89,17 +89,29 @@ export interface AdminPendingDecl {
   order: number
   to: AdminNavEntry['to']
   search?: Record<string, unknown>
-  /**
-   * 待处理项归属范围：缺省为 `'deployment'`（全署共用，防止未适配多站的旧插件在多站批量返回中被重复计数）；
-   * 仅明确支持按站点过滤的项才显式声明 `'site'`。
-   */
-  scope?: AdminPendingScope
   /** 功能在当前配置下不可用时返回 false，该项不出现 */
   visible?: () => boolean
-  count: (db: Database, site?: string) => Promise<number>
-  /** 多站模式下统计未归属（site 为空或不在已知配置站点中）的待处理数量；仅 `scope: 'site'` 项使用 */
-  countUnassigned?: (db: Database, knownSites: readonly string[]) => Promise<number>
 }
+
+export type AdminPendingDecl =
+  | (AdminPendingDeclBase & {
+      /**
+       * 按站点拆分的待处理项：必须同时提供 `count` 与 `countUnassigned`，
+       * 确保多站批量概况中「各已配置站点 + 未归属 = 全量」。
+       */
+      scope: 'site'
+      count: (db: Database, site?: string) => Promise<number>
+      /** 多站模式下统计未归属（site 为空或不在已知配置站点中）的待处理数量 */
+      countUnassigned: (db: Database, knownSites: readonly string[]) => Promise<number>
+    })
+  | (AdminPendingDeclBase & {
+      /**
+       * 缺省为 `'deployment'`（全署共用，防止未适配多站的旧插件在多站批量返回中被重复计数）。
+       */
+      scope?: 'deployment'
+      count: (db: Database) => Promise<number>
+      countUnassigned?: never
+    })
 
 /** web 入口（两目标共用，含客户端）：导航、对话消息部件渲染器与附加站点地图 */
 export interface WebPluginModule {
