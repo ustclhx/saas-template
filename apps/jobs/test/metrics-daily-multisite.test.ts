@@ -439,27 +439,32 @@ describe('多站每日汇总 runMetricsDailyRound', () => {
 
   it('摘要预聚合：populationDigestsBySite 与逐站 populationDigests 在含窗口前与窗口内跨站夹具上逐日完全一致', async () => {
     const knownSites = ['alpha', 'beta', 'gamma']
-    // 从 day0 之前一天到 runDay，以及从 day1（夹带大量窗口前已注册用户/空间）到 runDay 两个窗口都对拍
-    for (const [from, to] of [
-      ['2009-05-03', runDay],
-      [day1, runDay],
-    ] as const) {
-      const grouped = await populationDigestsBySite(db.$client, from, to, knownSites, true)
-      for (const siteId of knownSites) {
-        const single = await populationDigests(db.$client, from, to, { kind: 'site', siteId })
-        expect([...(grouped.get(siteId)?.entries() ?? [])], `${siteId}@${from}..${to}`).toEqual([
-          ...single.entries(),
-        ])
+    // 共享测试库存在并行测试文件增删 site IS NULL 的历史用户/空间（1997–2007 <= 2009-05-18），
+    // 在同一 repeatable read read only 事务快照内完成批量与逐站对拍，消除两次独立查询跨快照漂移。
+    await db.$client.begin('isolation level repeatable read read only', async (txSql) => {
+      // 从 day0 之前一天到 runDay，以及从 day1（夹带大量窗口前已注册用户/空间）到 runDay 两个窗口都对拍
+      for (const [from, to] of [
+        ['2009-05-03', runDay],
+        [day1, runDay],
+      ] as const) {
+        const grouped = await populationDigestsBySite(txSql, from, to, knownSites, true)
+        for (const siteId of knownSites) {
+          const single = await populationDigests(txSql, from, to, { kind: 'site', siteId })
+          expect(
+            [...(grouped.get(siteId)?.entries() ?? [])],
+            `${siteId}@${from}..${to}`,
+          ).toEqual([...single.entries()])
+        }
+        const singleUnassigned = await populationDigests(txSql, from, to, {
+          kind: 'unassigned',
+          knownSites,
+        })
+        expect(
+          [...(grouped.get(UNASSIGNED_SITE)?.entries() ?? [])],
+          `unassigned@${from}..${to}`,
+        ).toEqual([...singleUnassigned.entries()])
       }
-      const singleUnassigned = await populationDigests(db.$client, from, to, {
-        kind: 'unassigned',
-        knownSites,
-      })
-      expect(
-        [...(grouped.get(UNASSIGNED_SITE)?.entries() ?? [])],
-        `unassigned@${from}..${to}`,
-      ).toEqual([...singleUnassigned.entries()])
-    }
+    })
   })
 
   it('对账 SQL 回归：coalesce(d.day, ss.day) 检出仅有分站行的孤立差额，且按 active_sites 过滤已停用站点', async () => {

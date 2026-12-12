@@ -51,6 +51,10 @@ export default defineConfig({
               ],
               test: {
                 name: 'integration',
+                // 多个 metrics-daily* 用例共用同一隔离库并跨年份累计 total_users / total_workspaces / 未归属人口摘要，
+                // 并行跑时早年文件（如 1997）的 afterAll 清理会打断晚年文件（如 1999/2009）的重跑幂等断言；
+                // 与 @saas/web、@saas/billing 及本包 node-integration 一致串行执行集成文件。
+                fileParallelism: false,
                 include: ['test/**/*.test.ts'],
                 exclude: [
                   'test/**/*.unit.test.ts',

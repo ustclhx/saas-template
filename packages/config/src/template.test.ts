@@ -747,7 +747,7 @@ describe('sites 多站配置', () => {
     expect(() =>
       defineTemplateConfig({ app, sites: { alpha: { hosts: ['alpha.example.com'], name: 'A' } } }),
     ).toThrow(/at least 2 sites/)
-    for (const badId of ['all', UNASSIGNED_SITE, 'Alpha', '-alpha', 'a_b', 'a'.repeat(33)]) {
+    for (const badId of ['all', 'default', UNASSIGNED_SITE, 'Alpha', '-alpha', 'a_b', 'a'.repeat(33)]) {
       expect(
         () =>
           defineTemplateConfig({
@@ -760,6 +760,15 @@ describe('sites 多站配置', () => {
         badId,
       ).toThrow(/not a valid site id/)
     }
+    expect(() =>
+      defineTemplateConfig({
+        app,
+        sites: {
+          default: { hosts: ['a.example.com'], name: 'A' },
+          beta: { hosts: ['b.example.com'], name: 'B' },
+        },
+      }),
+    ).toThrow(/default.*保留键.*换一个站点 ID/)
     for (const badHost of [
       '',
       'localhost',
@@ -861,5 +870,15 @@ describe('sites 多站配置', () => {
         },
       }),
     ).toThrow(/plugins\.studio\.sites\.customAlias/)
+    expect(() =>
+      defineTemplateConfig({
+        app,
+        sites: twoSites,
+        plugins: {
+          media: {},
+          studio: { sites: { default: 'https://alpha.example.com' } },
+        },
+      }),
+    ).toThrow(/default.*保留键.*换一个站点 ID/)
   })
 })

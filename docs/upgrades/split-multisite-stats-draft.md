@@ -23,7 +23,7 @@ breaking: false
 
 无必填配置变更。没有新增密钥、环境变量、部署绑定或定时触发器。
 
-同部署多站项目可在 `template.config.ts` 顶层填写可选的 `sites` 字段（至少声明 2 个站点，包含各自裸主机名 `hosts` 与展示名 `name` / `names`）；单站项目省略即可。
+同部署多站项目可在 `template.config.ts` 顶层填写可选的 `sites` 字段（至少声明 2 个站点，包含各自裸主机名 `hosts` 与展示名 `name` / `names`）；单站项目省略即可。站点键须匹配 `/^[a-z0-9][a-z0-9-]{0,31}$/`，且禁止使用保留键 `'all'`、`'default'`（Studio 历史作品保留键）与 `'__unassigned__'`；启用顶层多站时，若显式填写 `plugins.studio.sites`，其键同样须为顶层 `sites` 的子集且不得使用 `'default'`。
 
 ## 数据库变更
 

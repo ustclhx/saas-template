@@ -5,7 +5,7 @@ export const DEFAULT_STUDIO_SITE = 'default'
 
 export type StudioSiteOrigins = Readonly<Record<string, string>>
 
-/** 多站模式下解析主站键：优先匹配 `appUrl` 主机对应的顶层站点，否则回落到首个已配置站点 */
+/** 多站模式下解析主站键：优先匹配 `appUrl` 主机对应的顶层站点，否则回落到首个已配置站点（绝不返回保留键 `default`） */
 export function primaryStudioSiteKey(
   appUrl: string,
   templateSites?: Pick<TemplateConfig, 'sites'>,
@@ -13,11 +13,11 @@ export function primaryStudioSiteKey(
   if (!templateSites || !isMultiSite(templateSites)) return null
   try {
     const matched = resolveSiteByHost(templateSites, new URL(appUrl).host)
-    if (matched) return matched
+    if (matched) return matched === DEFAULT_STUDIO_SITE ? null : matched
   } catch {
-    // 非法 appUrl 退回首个配置站点
+    // 非法 appUrl 退回首个非保留配置站点
   }
-  return Object.keys(templateSites.sites)[0] ?? null
+  return Object.keys(templateSites.sites).find((id) => id !== DEFAULT_STUDIO_SITE) ?? null
 }
 
 /**
@@ -95,23 +95,24 @@ export function studioSiteOrigin(
   templateSites?: Pick<TemplateConfig, 'sites'>,
 ): string | undefined {
   const multi = Boolean(templateSites && isMultiSite(templateSites))
-  if (
-    sites &&
-    Object.hasOwn(sites, key) &&
-    (!multi || Object.hasOwn(templateSites?.sites ?? {}, key))
-  ) {
-    return sites[key]
-  }
   if (multi && templateSites) {
-    if (key === DEFAULT_STUDIO_SITE) {
-      const primary = primaryStudioSiteKey(appUrl, templateSites)
-      return primary ? studioSiteOrigin(primary, appUrl, sites, templateSites) : undefined
+    // 顶层多站禁止使用保留键 `default`；此处直接把历史 `default` 映射到主站键，不做递归调用，彻底消除栈溢出风险
+    const targetKey =
+      key === DEFAULT_STUDIO_SITE ? primaryStudioSiteKey(appUrl, templateSites) : key
+    if (!targetKey || targetKey === DEFAULT_STUDIO_SITE) return undefined
+    if (sites && Object.hasOwn(sites, targetKey) && Object.hasOwn(templateSites.sites, targetKey)) {
+      return sites[targetKey]
     }
-    const decl = Object.hasOwn(templateSites.sites, key) ? templateSites.sites[key] : undefined
+    const decl = Object.hasOwn(templateSites.sites, targetKey)
+      ? templateSites.sites[targetKey]
+      : undefined
     const primaryHost = decl?.hosts[0]
     if (!primaryHost) return undefined
     const protocol = new URL(appUrl).protocol
     return `${protocol}//${primaryHost}`
+  }
+  if (sites && Object.hasOwn(sites, key)) {
+    return sites[key]
   }
   if (key !== DEFAULT_STUDIO_SITE) return undefined
   const origin = new URL(appUrl).origin

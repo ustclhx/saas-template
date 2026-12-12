@@ -130,6 +130,27 @@ describe('Studio 站点来源', () => {
         [mediaManifest, manifest],
       ),
     ).toThrow(/plugins\.studio\.sites\.customAlias/)
+    expect(() =>
+      resolvePlugins(
+        {
+          ...templateConfigDefaults,
+          sites: templateSites.sites,
+          plugins: {
+            media: {},
+            studio: { sites: { default: 'https://alpha.example.test' } },
+          },
+        },
+        [mediaManifest, manifest],
+      ),
+    ).toThrow(/default.*保留键.*换一个站点 ID/)
+    // 未经 defineTemplateConfig 校验的脏输入含 default 键时，studioSiteOrigin 也不得递归溢出
+    const malformedSites = {
+      sites: {
+        default: { hosts: ['alpha.example.test'], name: 'Default' },
+        beta: { hosts: ['beta.example.test'], name: 'Beta' },
+      },
+    }
+    expect(studioSiteOrigin('default', primaryApp, undefined, malformedSites)).toBeUndefined()
     expect(
       resolveStudioSite(
         'https://alpha.example.test',

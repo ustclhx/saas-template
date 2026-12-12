@@ -4,7 +4,7 @@
 
 ### 决策 1：通用多站配置（`template.config.ts` `sites`）
 - 在 `TemplateConfig` 顶层新增可选 `sites: Readonly<Record<string, SiteDeclaration>>`（默认 `{}` 为单站）。
-- 站点键限制 `/^[a-z0-9][a-z0-9-]{0,31}$/`，禁止保留值 `'all'` 与 `'__unassigned__'`；若非空至少声明 2 个站点。
+- 站点键限制 `/^[a-z0-9][a-z0-9-]{0,31}$/`，禁止保留值 `'all'`、`'default'`（Studio 历史作品保留键）与 `'__unassigned__'`；若非空至少声明 2 个站点，且多站模式下 `plugins.studio.sites` 的键须为顶层 `sites` 的子集并同样禁止 `'default'`。
 - 每个站点 `hosts` 非空、全部为小写裸主机名（与 `seo.linking.sites[].hosts` 同正则）、全局不重复且跨站规范化后（`normalizeSiteHost`）不冲突；`hosts[0]` 为规范域名。
 - 不硬编码任何业务站点 ID；单站项目留空即完全保持原行为。
 
@@ -29,7 +29,7 @@
   - 所有支持可选 `site` 的 MCP 工具在单站部署或收到未配置站点（含 `'all'`、`UNASSIGNED_SITE`）时一律拒绝并报 `INVALID_TOOL_ARGUMENTS`；
   - 只要调用方传入了 `site`，成功响应必须回显 `site: <siteId>`，错误响应不回显，总控台强校验不符即报错。
 - 新增 `metrics.dashboard_by_site`（`readAdminDashboardBySite`）：在单个 `repeatable read read only` 事务中同时读出 `deploymentDashboard`、所有已配置站点的 `dashboard`、`unassignedHistory`，以及在同一只读事务内经保存点（保留 `$client` 原始查询能力）隔离执行的分站 `pending`（`scope: 'site'`）、部署级 `deploymentPending`（`scope: 'deployment'` 或缺省）与未归属 `unassignedPending`（`scope: 'site'` 声明在类型上强制提供 `countUnassigned`），返回 `siteScopeVersion: 1`。
-- 多站截止日对齐：只在「有过行」的范围（部署 + 非空已配置分站）间求都有行的最大日期（≤ 昨天）作为共同 `to`，空站列入 `laggingSites` 且不拖垮其余范围；若无共同日，各范围返回 `dataThrough: null` 与未就绪空序列并把全部站点列入 `laggingSites`、`partialCoverage: true`；同时核对共同日 `funnelThrough` 水位一致，不一致的范围漏斗与付费转化返回 `null`。
+- 多站截止日对齐：只在「有过行」的范围（部署 + 非空已配置分站）间求都有行的最大日期（≤ 昨天）作为共同 `to`，空站列入 `laggingSites` 且不拖垮其余范围；凡 `dataThrough` 为 `null` 的范围（空站、非空范围间无共同日，或单站尚无汇总行）其 `dashboard` / `deploymentDashboard` 载荷整体返回 `null`（同时保留站点 ID、`dataThrough: null`、`laggingSites`、`partialCoverage`），绝不以 0 代替未知总数；同时核对共同日 `funnelThrough` 水位一致，不一致的范围漏斗与付费转化返回 `null`。
 - `credits.adjust` 传入 `site` 时，在发起/预览（`resolveAdjustment`）与确认执行（`adjustAdminCredits`）两次复检 `organization.site === site`（锁顺序统一为 `adjustmentId` 咨询锁 → `lockWorkspaceCredits` → `organization FOR SHARE` → 批次行锁，避免与正常积分发放发生死锁），不匹配一律抛 `WORKSPACE_NOT_FOUND`（404），防止跨站探测或并发换站误操作。
 
 ### 决策 5：分批交付与并行边界

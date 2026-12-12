@@ -291,7 +291,7 @@ const metricsDashboardBySite = defineAdminTool({
   name: 'metrics.dashboard_by_site',
   scope: 'admin:read',
   description:
-    'Read dashboards for all configured sites and the deployment total from a single repeatable-read snapshot, together with per-site pending counts and deduplicated deployment-level pending counts.',
+    'Read dashboards for all configured sites and the deployment total from a single repeatable-read snapshot, together with per-site pending counts and deduplicated deployment-level pending counts. Any scope whose dataThrough is null (such as an empty site or when non-empty scopes share no common summarized day) returns null for its dashboard payload while preserving site metadata, dataThrough: null, laggingSites, and partialCoverage so clients never confuse unready data with real zeros.',
   input: dashboardBySiteInputSchema,
   params: { range: 'Number of days to cover: 7, 30, or 90. Defaults to 30.' },
   run: async ({ db, templateConfig }, input) =>

@@ -38,7 +38,7 @@ export const MAX_CONFIGURED_SITES = 20
 
 const SITE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
 const SITE_HOST_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
-const RESERVED_SITE_IDS = new Set(['all', UNASSIGNED_SITE])
+const RESERVED_SITE_IDS = new Set(['all', 'default', UNASSIGNED_SITE])
 
 /**
  * 营销区块的多语言文案：单语言项目可直接写字符串；多语言时按 `i18n.locales` 逐个填写，
@@ -835,9 +835,14 @@ function resolveSites(
   const normalizedOwner = new Map<string, string>()
   const resolved: Record<string, SiteDeclaration> = {}
   for (const [siteId, decl] of entries) {
+    if (siteId === 'default') {
+      throw new RangeError(
+        "template config: sites.default is not a valid site id ('default' 是保留键，请换一个站点 ID)",
+      )
+    }
     if (RESERVED_SITE_IDS.has(siteId) || !SITE_ID_PATTERN.test(siteId)) {
       throw new RangeError(
-        `template config: sites.${siteId} is not a valid site id (expected /^[a-z0-9][a-z0-9-]{0,31}$/ and not 'all' or '${UNASSIGNED_SITE}')`,
+        `template config: sites.${siteId} is not a valid site id (expected /^[a-z0-9][a-z0-9-]{0,31}$/ and not 'all', 'default', or '${UNASSIGNED_SITE}')`,
       )
     }
     if (typeof decl !== 'object' || decl === null || Array.isArray(decl)) {
@@ -1012,7 +1017,7 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
     if (typeof section !== 'object' || section === null || Array.isArray(section))
       throw new RangeError(`template config: plugins.${id} must be an object (use {} for defaults)`)
   }
-  // 多站部署下 plugins.studio.sites 的键必须是顶层 sites 的子集，避免写出无法作为 MCP 参数的站点归属
+  // 多站部署下 plugins.studio.sites 的键必须是顶层 sites 的子集且不得使用保留键 default，避免写出无法作为 MCP 参数的站点归属
   const studioSites = (config.plugins.studio as { sites?: unknown } | undefined)?.sites
   if (
     isMultiSite(config) &&
@@ -1022,6 +1027,11 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
   ) {
     const configured = Object.keys(config.sites)
     for (const key of Object.keys(studioSites)) {
+      if (key === 'default') {
+        throw new RangeError(
+          "template config: plugins.studio.sites.default is not allowed ('default' 是保留键，请换一个站点 ID)",
+        )
+      }
       if (!Object.hasOwn(config.sites, key)) {
         throw new RangeError(
           `template config: plugins.studio.sites.${key} must match a site ID declared in top-level sites (configured: ${configured.join(', ')})`,

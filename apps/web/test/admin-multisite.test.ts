@@ -434,8 +434,11 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     expect(bySite.sites[1]?.dashboard).toEqual(betaSingle)
     expect(alphaSingle.site).toBe('alpha')
     expect(betaSingle.site).toBe('beta')
-    expect(bySite.sites[0]?.dashboard.dataThrough).toBe(bySite.deploymentDashboard.dataThrough)
-    expect(bySite.sites[1]?.dashboard.dataThrough).toBe(bySite.deploymentDashboard.dataThrough)
+    expect(bySite.dataThrough).toBe(bySite.deploymentDashboard?.dataThrough)
+    expect(bySite.sites[0]?.dataThrough).toBe(bySite.deploymentDashboard?.dataThrough)
+    expect(bySite.sites[1]?.dataThrough).toBe(bySite.deploymentDashboard?.dataThrough)
+    expect(bySite.sites[0]?.dashboard?.dataThrough).toBe(bySite.deploymentDashboard?.dataThrough)
+    expect(bySite.sites[1]?.dashboard?.dataThrough).toBe(bySite.deploymentDashboard?.dataThrough)
     // 待处理：confirmations 只出现在 deploymentPending，各站 pending 仅含本站 refunds，unassignedPending 为 0
     expect(bySite.deploymentPending.map((i) => i.id)).toEqual(['confirmations'])
     expect(bySite.sites[0]?.pending.find((i) => i.id === 'refunds')?.count).toBe(1)
@@ -523,12 +526,14 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
       expect(lagged.laggingSites).toEqual(['beta'])
       expect(lagged.partialCoverage).toBe(true)
       // 部署、alpha 与 beta 全部统一对齐到共同截止日 2006-08-13
-      expect(lagged.deploymentDashboard.to).toBe(prevDay)
-      expect(lagged.deploymentDashboard.dataThrough).toBe(prevThrough.toISOString())
+      expect(lagged.dataThrough).toBe(prevThrough.toISOString())
+      expect(lagged.deploymentDashboard?.to).toBe(prevDay)
+      expect(lagged.deploymentDashboard?.dataThrough).toBe(prevThrough.toISOString())
       for (const s of lagged.sites) {
-        expect(s.dashboard.to, s.id).toBe(prevDay)
-        expect(s.dashboard.from, s.id).toBe(lagged.deploymentDashboard.from)
-        expect(s.dashboard.dataThrough, s.id).toBe(prevThrough.toISOString())
+        expect(s.dataThrough, s.id).toBe(prevThrough.toISOString())
+        expect(s.dashboard?.to, s.id).toBe(prevDay)
+        expect(s.dashboard?.from, s.id).toBe(lagged.deploymentDashboard?.from)
+        expect(s.dashboard?.dataThrough, s.id).toBe(prevThrough.toISOString())
       }
     } finally {
       if (savedBetaLatest && savedBetaLatest.day === day) {
@@ -571,15 +576,19 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     const withEmptySite = await readAdminDashboardBySite(db, { range: 7 }, now, threeSiteConfig)
     expect(withEmptySite.laggingSites).toEqual(['gamma'])
     expect(withEmptySite.partialCoverage).toBe(true)
-    expect(withEmptySite.deploymentDashboard.to).toBe(day)
-    expect(withEmptySite.deploymentDashboard.dataThrough).toBe(dayThrough.toISOString())
+    expect(withEmptySite.dataThrough).toBe(dayThrough.toISOString())
+    expect(withEmptySite.deploymentDashboard?.to).toBe(day)
+    expect(withEmptySite.deploymentDashboard?.dataThrough).toBe(dayThrough.toISOString())
+    expect(withEmptySite.sites.find((s) => s.id === 'alpha')?.dashboard?.to).toBe(day)
+    expect(withEmptySite.sites.find((s) => s.id === 'beta')?.dashboard?.to).toBe(day)
     const gammaEntry = withEmptySite.sites.find((s) => s.id === 'gamma')
-    expect(gammaEntry?.dashboard.to).toBe(day)
-    expect(gammaEntry?.dashboard.dataThrough).toBeNull()
-    expect(gammaEntry?.dashboard.firstMetricDay).toBeNull()
+    expect(gammaEntry?.id).toBe('gamma')
+    expect(gammaEntry?.dataThrough).toBeNull()
+    expect(gammaEntry?.dashboard).toBeNull()
 
-    // 场景 D（原报告复现夹具，无共同汇总日）：部署与 Alpha 只有 08-14，Beta 只有 08-13，两日无交集；
-    // 不得混用 Beta 的 08-13 与部署/Alpha 的缺行，各范围统一报 dataThrough: null、全部站点列入 laggingSites、partialCoverage: true，且不生成缺行 0 值序列。
+    // 场景 D（原报告复现夹具，无共同汇总日）：部署与 Alpha 只有 08-14，Beta 只有 08-13，各行均非零但无交集；
+    // 不得混用 Beta 的 08-13 与部署/Alpha 的缺行，也不得把未知总数报成 0：部署与各分站概况载荷整体返回 null，
+    // 保留站点 ID、dataThrough: null、laggingSites 与 partialCoverage: true。
     const [savedBetaForDisjoint] = await db
       .select()
       .from(metricsDailySite)
@@ -596,19 +605,12 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
       const disjoint = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
       expect(disjoint.partialCoverage).toBe(true)
       expect(disjoint.laggingSites).toEqual(['alpha', 'beta'])
-      expect(disjoint.deploymentDashboard.dataThrough).toBeNull()
-      expect(disjoint.deploymentDashboard.series).toEqual([])
-      expect(disjoint.deploymentDashboard.funnel.activated).toBeNull()
-      expect(disjoint.deploymentDashboard.funnel.paid).toBeNull()
-      expect(disjoint.deploymentDashboard.kpis.paidConversion.value).toBeNull()
-      expect(disjoint.deploymentDashboard.mrr).toEqual({})
+      expect(disjoint.dataThrough).toBeNull()
+      expect(disjoint.deploymentDashboard).toBeNull()
+      expect(disjoint.sites.map((s) => s.id)).toEqual(['alpha', 'beta'])
       for (const s of disjoint.sites) {
-        expect(s.dashboard.dataThrough, s.id).toBeNull()
-        expect(s.dashboard.series, s.id).toEqual([])
-        expect(s.dashboard.funnel.activated, s.id).toBeNull()
-        expect(s.dashboard.funnel.paid, s.id).toBeNull()
-        expect(s.dashboard.kpis.paidConversion.value, s.id).toBeNull()
-        expect(s.dashboard.mrr, s.id).toEqual({})
+        expect(s.dataThrough, s.id).toBeNull()
+        expect(s.dashboard, s.id).toBeNull()
       }
     } finally {
       await db.$client`delete from metrics_daily_site where day = ${prevDay} and site = 'beta'`
@@ -663,10 +665,10 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     await db.$client`delete from metrics_daily_site where day = ${day} and site = 'beta'`
     try {
       const funnelMismatch = await readAdminDashboardBySite(db, { range: 7 }, now, multiConfig)
-      expect(funnelMismatch.deploymentDashboard.to).toBe(prevDay)
-      expect(funnelMismatch.deploymentDashboard.funnel.activated).toBeNull()
-      expect(funnelMismatch.deploymentDashboard.funnel.paid).toBeNull()
-      expect(funnelMismatch.deploymentDashboard.kpis.paidConversion.value).toBeNull()
+      expect(funnelMismatch.deploymentDashboard?.to).toBe(prevDay)
+      expect(funnelMismatch.deploymentDashboard?.funnel.activated).toBeNull()
+      expect(funnelMismatch.deploymentDashboard?.funnel.paid).toBeNull()
+      expect(funnelMismatch.deploymentDashboard?.kpis.paidConversion.value).toBeNull()
       const alphaDash = funnelMismatch.sites.find((s) => s.id === 'alpha')?.dashboard
       expect(alphaDash?.funnel.activated).toBeNull()
       expect(alphaDash?.funnel.paid).toBeNull()

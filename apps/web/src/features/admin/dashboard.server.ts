@@ -893,47 +893,20 @@ export async function readAdminPendingScoped(
   return { site, items, deploymentItems }
 }
 
-/** 无共同汇总日时返回的未就绪概况：不凭缺行生成 0 值序列，明确返回 `dataThrough: null` 与缺值漏斗 */
-function unreadyDashboard(
-  range: DashboardRange,
-  end: string,
-  anchorInfo: AnchorInfo,
-  site?: string,
-  unassignedHistory?: boolean,
-): AdminDashboard {
-  const from = addDays(end, 1 - range)
-  const bucket = range === 90 ? 'week' : 'day'
-  return {
-    ...(site !== undefined && { site, unassignedHistory: unassignedHistory ?? false }),
-    range,
-    bucket,
-    from,
-    to: end,
-    dataThrough: null,
-    firstMetricDay: anchorInfo.first,
-    kpis: {
-      registrations: { value: 0, previous: 0, delta: null, spark: [] },
-      revenue: { value: {}, previous: {}, delta: {}, spark: {} },
-      payingUsers: { value: 0, previous: 0, delta: null, spark: [] },
-      paidConversion: { value: null, previous: null, delta: null, spark: [] },
-      creditsConsumed: { value: 0, previous: 0, delta: null, spark: [] },
-    },
-    series: [],
-    funnel: { registered: 0, activated: null, paid: null },
-    retention: [],
-    mrr: {},
-    overage: { total: 0, byModel: {} },
-  }
-}
-
 export type AdminDashboardBySite = {
   siteScopeVersion: 1
   multiSite: boolean
+  /** 共同汇总截止时刻（部署范围的 dataThrough）；无共同日或尚未汇总时为 null */
+  dataThrough: string | null
   sites: (ConfiguredSiteInfo & {
-    dashboard: AdminDashboard
+    /** 该站点的汇总截止时刻；空站或无共同日未就绪时为 null */
+    dataThrough: string | null
+    /** 该站点概况载荷；dataThrough 为 null（空站或无共同日未就绪）时整体为 null，不以 0 代替未知总数 */
+    dashboard: AdminDashboard | null
     pending: AdminPendingItem[]
   })[]
-  deploymentDashboard: AdminDashboard
+  /** 部署合计概况载荷；dataThrough 为 null（无共同日或尚未汇总）时整体为 null，不以 0 代替未知总数 */
+  deploymentDashboard: AdminDashboard | null
   deploymentPending: AdminPendingItem[]
   /** 多站模式下按站待处理项中属于未归属（site 为空或不在已配置站点）的数量，确保各站 + 未归属 = 全量；单站为空数组 */
   unassignedPending: AdminPendingItem[]
@@ -968,12 +941,15 @@ export async function readAdminDashboardBySite(
         throw new Error('Drizzle transaction session client is unavailable')
       }
       if (!multiSite) {
-        const deploymentDashboard = await readAdminDashboardInternal(tx, txSql, { range }, now)
+        const rawDeploymentDashboard = await readAdminDashboardInternal(tx, txSql, { range }, now)
+        const deploymentDashboard =
+          rawDeploymentDashboard.dataThrough === null ? null : rawDeploymentDashboard
         // 单站部署：deploymentPending 返回完整待处理项（含 refunds 等），不遗漏任何按站声明项
         const deploymentPending = await evaluatePendingInTx(tx, decls, (sp, decl) => decl.count(sp))
         return {
           siteScopeVersion: 1 as const,
           multiSite: false,
+          dataThrough: deploymentDashboard?.dataThrough ?? null,
           sites: [],
           deploymentDashboard,
           deploymentPending,
@@ -1047,21 +1023,6 @@ export async function readAdminDashboardBySite(
         const latestRetWeek = latestCohortWeek(fallbackEnd)
         const retentionWeeks = [21, 14, 7, 0].map((days) => addDays(latestRetWeek, -days))
         const unassignedHistory = await hasUnassignedHistory(tx, from, fallbackEnd, retentionWeeks)
-        const deploymentDashboard = unreadyDashboard(range, fallbackEnd, deploymentAnchor)
-        const siteDashboards = configured.map((entry) =>
-          unreadyDashboard(
-            range,
-            fallbackEnd,
-            siteAnchors.get(entry.id) ?? {
-              end: fallbackEnd,
-              latest: null,
-              first: null,
-              firstUser: null,
-            },
-            entry.id,
-            unassignedHistory,
-          ),
-        )
         const deploymentPending = await evaluatePendingInTx(tx, deploymentDecls, (sp, decl) =>
           decl.count(sp),
         )
@@ -1077,12 +1038,14 @@ export async function readAdminDashboardBySite(
         return {
           siteScopeVersion: 1 as const,
           multiSite: true,
+          dataThrough: null,
           sites: configured.map((entry, index) => ({
             ...entry,
-            dashboard: siteDashboards[index] as AdminDashboard,
+            dataThrough: null,
+            dashboard: null,
             pending: sitePendings[index] ?? [],
           })),
-          deploymentDashboard,
+          deploymentDashboard: null,
           deploymentPending,
           unassignedPending,
           unassignedHistory,
@@ -1197,7 +1160,7 @@ export async function readAdminDashboardBySite(
             : endExclusive.getTime()
           : minFunnelThrough
 
-      const deploymentDashboard = await readAdminDashboardInternal(
+      const rawDeploymentDashboard = await readAdminDashboardInternal(
         tx,
         txSql,
         {
@@ -1216,8 +1179,10 @@ export async function readAdminDashboardBySite(
         },
         now,
       )
+      const deploymentDashboard =
+        rawDeploymentDashboard.dataThrough === null ? null : rawDeploymentDashboard
 
-      const siteDashboards: AdminDashboard[] = []
+      const siteDashboards: (AdminDashboard | null)[] = []
       for (const entry of configured) {
         const siteAnchor = siteAnchors.get(entry.id) ?? {
           end: commonEnd,
@@ -1225,29 +1190,33 @@ export async function readAdminDashboardBySite(
           first: null,
           firstUser: null,
         }
-        siteDashboards.push(
-          await readAdminDashboardInternal(
-            tx,
-            txSql,
-            {
-              range,
-              site: entry.id,
-              anchorEnd: commonEnd,
-              expectedFunnelThrough,
-              unassignedHistoryOverride: unassignedHistory,
-              prefetched: {
-                anchor: siteAnchor,
-                read: dailyBySite.get(entry.id) ?? [],
-                payingNow: payingNowBySite.get(entry.id) ?? 0,
-                payingBefore: payingBeforeBySite.get(entry.id) ?? 0,
-                payingBuckets: payingBucketsBySite.get(entry.id) ?? new Map(),
-                digests: digestsBySite.get(entry.id) ?? new Map(),
-                retentionCells: cohortBySite.get(entry.id) ?? [],
-              },
+        if (siteAnchor.latest === null) {
+          // 空站尚无任何汇总行，概况载荷整体返回 null，不以 0 代替未知总数
+          siteDashboards.push(null)
+          continue
+        }
+        const siteDashboard = await readAdminDashboardInternal(
+          tx,
+          txSql,
+          {
+            range,
+            site: entry.id,
+            anchorEnd: commonEnd,
+            expectedFunnelThrough,
+            unassignedHistoryOverride: unassignedHistory,
+            prefetched: {
+              anchor: siteAnchor,
+              read: dailyBySite.get(entry.id) ?? [],
+              payingNow: payingNowBySite.get(entry.id) ?? 0,
+              payingBefore: payingBeforeBySite.get(entry.id) ?? 0,
+              payingBuckets: payingBucketsBySite.get(entry.id) ?? new Map(),
+              digests: digestsBySite.get(entry.id) ?? new Map(),
+              retentionCells: cohortBySite.get(entry.id) ?? [],
             },
-            now,
-          ),
+          },
+          now,
         )
+        siteDashboards.push(siteDashboard.dataThrough === null ? null : siteDashboard)
       }
 
       const deploymentPending = await evaluatePendingInTx(tx, deploymentDecls, (sp, decl) =>
@@ -1266,11 +1235,16 @@ export async function readAdminDashboardBySite(
       return {
         siteScopeVersion: 1 as const,
         multiSite: true,
-        sites: configured.map((entry, index) => ({
-          ...entry,
-          dashboard: siteDashboards[index] as AdminDashboard,
-          pending: sitePendings[index] ?? [],
-        })),
+        dataThrough: deploymentDashboard?.dataThrough ?? null,
+        sites: configured.map((entry, index) => {
+          const dashboard = siteDashboards[index] ?? null
+          return {
+            ...entry,
+            dataThrough: dashboard?.dataThrough ?? null,
+            dashboard,
+            pending: sitePendings[index] ?? [],
+          }
+        }),
         deploymentDashboard,
         deploymentPending,
         unassignedPending,
