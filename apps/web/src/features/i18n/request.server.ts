@@ -52,8 +52,9 @@ function localizeSiteRequest(
   return run(async () => {
     const source = languageUrl(request)
     let locale: Locale | undefined
-    // 声明为公开读取的 server function（server/public-read.ts）：不查实时会话，按语言 Cookie／默认语言继续，
-    // 带会话的访客在公开页上的读取不连接数据库。只影响文字语言，鉴权由各函数自己读会话。
+    // 声明为公开读取的 server function（server/public-read.ts）：浏览器带 x-saas-public-read: 1 且函数 ID 命中服务端登记，
+    // 两者同时满足才不查实时会话；语言取同源公开来源页地址的语言，没有可用的同源来源页才按语言 Cookie／默认语言。
+    // 语言识别不因此连接数据库；函数自身是否读库由函数决定。只影响文字语言，鉴权由各函数自己读会话。
     // 函数 ID 取 /_serverFn/ 后的首个路径段，与 TanStack Start 分发一致。
     // 目标函数须在服务端登记为公开读取（函数 ID 构建时定死，public-read-functions.ts）；
     // 未登记的函数即使带了请求头，也照常同步账号语言并返回私有缓存头。
