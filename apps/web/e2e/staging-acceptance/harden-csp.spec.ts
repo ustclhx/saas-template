@@ -179,7 +179,7 @@ test('安全头覆盖 API、重定向与 404；/assets/* 不经过 Worker 且缓
   for (const asset of assetResults) {
     expect(asset.status).toBe(200)
     expect(asset.viaWorker, '/assets/* 应由 Asset Worker 直接返回').toBe(false)
-    expect(asset.cacheStrategy, `/assets/* cache-control: ${asset.cacheControl}`).not.toBe('other')
+    expect(asset.cacheStrategy, `/assets/* cache-control: ${asset.cacheControl}`).toBe('immutable')
   }
 })
 

@@ -42,7 +42,7 @@ APP_URL=https://example.com pnpm --filter @saas/web build
 `docs/design-system/prototypes/share-cards/Card.dc.html` 的 `default` 变体，浅色主题 token），
 渲染经 `src/node/share-card-renderer.ts`。
 
-字体保存在 `apps/web/public/fonts/share-card/`，作为静态资源发布（`_headers` 长期缓存与 `noindex`）：
+字体保存在 `apps/web/public/fonts/share-card/`，作为静态资源发布（Cloudflare 按默认策略重新验证，Node 长期缓存，两者都带 `noindex`）：
 
 - CJK：Noto Sans SC Regular 的完整简体中文子集 OTF，仅一个字重，原始体积 8,331,336 字节。构建期与 Node 从本地文件读取；
   Workers 只在待渲染文本含 CJK 时经 `ASSETS.fetch` 读取，不进入 Worker 包。

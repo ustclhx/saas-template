@@ -476,7 +476,15 @@ Cloudflare 回滚先读取生产 `/api/health.version`，逐条检查当前版�
 
 完整 CSP 只发送 `Content-Security-Policy-Report-Only`，其中 `frame-ancestors 'none'` 与 X-Frame-Options 一致；当前实际防嵌入由 X-Frame-Options 执行。脚本来源含同源与 Turnstile，表单允许 Stripe Checkout / Portal 跳转，R2 使用 `R2_ACCOUNT_ID` 拼接的精确下载 origin，Node 对象存储使用 `S3_ENDPOINT` 的 origin；Sentry 使用配置 DSN 的 ingest origin（目前 SDK 仅在服务端运行）。不使用全局 `*`。样式允许组件库实际使用的内联 style 属性。
 
-浏览器端提前设置 Zod `jitless`，避免运行时编译与 Function 探测产生 CSP 违规。动态 SSR 为每个请求产生独立 nonce，路由器统一给主题和水合脚本加 nonce，SSR / 对话 API 流继续透传。预渲染静态 HTML 则对构建产物中的内联脚本计算 SHA-256 内容哈希，哈希按 HTML parser 的换行与 NUL 规范化规则计算，原始字节、缓存头及 ETag 保持不变；304 不替换缓存文档已有的哈希策略。Cloudflare 配置 `assets.run_worker_first: ["/*", "!/assets/*", "!/og/*", "!/fonts/share-card/*"]` 与 `ASSETS` 绑定：HTML / 动态路由先返回已有预渲染内容，未命中再走 SSR，因此首页无需访问数据库也能携带安全头。`/assets/*` 的哈希 JS / CSS / 字体等直接由静态服务返回，省去 Worker 调用；`/og/*` 的构建 PNG 同样直出，使用 `_headers` 保留一天缓存、noindex 与 nosniff；`/fonts/share-card/*` 的分享卡片字体直出，长期缓存并带 noindex。其他路径继续经过 Worker；新增静态目录时应核对构建输出后显式添加排除规则。Node 在 Nitro HTTP 外层对静态响应使用同一策略。
+浏览器端提前设置 Zod `jitless`，避免运行时编译与 Function 探测产生 CSP 违规。动态 SSR 为每个请求产生独立 nonce，路由器统一给主题和水合脚本加 nonce，SSR / 对话 API 流继续透传。预渲染静态 HTML 则对构建产物中的内联脚本计算 SHA-256 内容哈希，哈希按 HTML parser 的换行与 NUL 规范化规则计算，原始字节、缓存头及 ETag 保持不变；304 不替换缓存文档已有的哈希策略。
+Cloudflare 配置 `assets.run_worker_first: ["/*", "!/assets/*", "!/og/*", "!/fonts/share-card/*"]` 与 `ASSETS` 绑定。HTML 请求先查预渲染内容，未命中再走 SSR，因此首页无需访问数据库也能携带安全头。Node 在 Nitro HTTP 外层为静态响应补安全头。
+
+Cloudflare 直接返回以下静态资源，响应头由 [`apps/web/public/_headers`](../apps/web/public/_headers) 配置。构建时该文件复制到 `dist/client/_headers`，Workers 只解析规则，不公开文件本身（[官方文档](https://developers.cloudflare.com/workers/static-assets/headers/)，2026-12-13 核对）。
+
+- `/assets/*` 仅放文件名含内容哈希的构建资源。Cloudflare 和 Node（Nitro 自动设置）均返回 `Cache-Control: public, max-age=31536000, immutable`，一年内回访无需重新验证。
+- `/og/*` 的分享图缓存一天，`/fonts/share-card/*` 的字体使用 Cloudflare 默认的重新验证策略，两者均带 `noindex` 与 `nosniff`。Node 沿用原有的字体长期缓存。
+
+其他路径继续经过 Worker。预渲染 HTML、站点图标、robots.txt 与站点地图等固定地址不使用上述一年缓存。新增静态目录时应核对构建输出后显式添加排除规则。
 
 上线步骤：
 

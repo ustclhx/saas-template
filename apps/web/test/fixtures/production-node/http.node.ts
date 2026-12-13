@@ -287,7 +287,14 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   expect(html).toContain('</html>')
   const asset = html.match(/href="([^"]+\.css)"/)?.[1]
   expect(asset).toBeDefined()
-  expect((await fetch(new URL(asset ?? '', base))).status).toBe(200)
+  const stylesheet = await fetch(new URL(asset ?? '', base))
+  expect(stylesheet.status).toBe(200)
+  // 直接核对 Nitro 的实际响应，避免把分享卡片字体的缓存头误当作构建资源的缓存策略。
+  const headers = await readFile(`${root}/public/_headers`, 'utf8')
+  expect(headers).toContain(
+    `/assets/*\n  Cache-Control: ${stylesheet.headers.get('cache-control')}\n`,
+  )
+  expect((await fetch(`${base}/_headers`)).status).toBe(404)
   const files = await readdir(`${root}/.output/server/_ssr`)
   const originFile = files.find(
     (file) => file.startsWith('origin.functions-') && file.endsWith('.mjs'),
