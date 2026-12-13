@@ -160,7 +160,10 @@ describe('概况页面', () => {
     }
   })
   it('单站无站点选择，三站分段，五站下拉', () => {
-    expect(render(null, null)).not.toContain(m.admin_site_filter())
+    const single = render(null, null)
+    expect(single).not.toContain(m.admin_site_filter())
+    expect(single).not.toContain(m.admin_dashboard_all_sites_pending())
+    expect(single).toContain('<p class="text-muted-foreground text-caption">')
     const tabs = render('alpha', batch)
     expect(tabs).toContain(`role="group" aria-label="${m.admin_site_filter()}"`)
     expect(tabs).toContain(m.admin_all_sites())
@@ -193,5 +196,25 @@ describe('概况页面', () => {
     expect(html).toContain(m.admin_dashboard_overview_error())
     expect(html).toContain(m.admin_dashboard_retry())
     expect(html).toContain(m.admin_pending_refunds())
+  })
+  it('分站失败才标注全站待处理，恢复后撤下并改回各站自己的计数', () => {
+    const label = m.admin_dashboard_all_sites_pending()
+    const twoSites = {
+      ...batch,
+      sites: batch.sites.slice(0, 2).map((site, index) => ({
+        ...site,
+        pending: [{ ...pending, count: index + 1 }],
+      })),
+      unassignedPending: [],
+    }
+    const failed = render('alpha', null)
+    expect(failed).toContain(`<h3 class="font-medium text-body">${label}</h3>`)
+    expect(failed).toContain('sc-pending-count-active">3</span>')
+    expect(render('all', null)).not.toContain(label)
+    for (const site of twoSites.sites) {
+      const restored = render(site.id, twoSites)
+      expect(restored).not.toContain(label)
+      expect(restored).toContain(`sc-pending-count-active">${site.pending[0]?.count}</span>`)
+    }
   })
 })

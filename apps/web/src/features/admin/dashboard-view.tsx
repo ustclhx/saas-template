@@ -117,6 +117,14 @@ export function AdminDashboardView(props: AdminDashboardViewProps) {
   const state = scope ? siteDashboard(scope.batch, scope.selected, locale, templateConfig) : null
   const dashboard = state ? (state.kind === 'ready' ? state.dashboard : null) : props.dashboard
   const pending = state && 'pending' in state ? state.pending : props.pending
+  const footer =
+    dashboard &&
+    dashboardFooter(
+      state?.kind === 'ready' ? state.dataThrough : dashboard.dataThrough,
+      templateConfig.admin.timeZone,
+      locale,
+      new Date(),
+    )
   const sites = configuredSiteIds(templateConfig).map((value) => ({
     value,
     label: siteDisplayName(templateConfig, value, locale),
@@ -206,7 +214,11 @@ export function AdminDashboardView(props: AdminDashboardViewProps) {
           </div>
         </SkeletonGroup>
       ) : (
-        <Pending items={pending} retry={retry} />
+        <Pending
+          items={pending}
+          retry={retry}
+          allSitesFallback={state?.kind === 'error' && scope?.selected !== 'all'}
+        />
       )}
       {state?.kind === 'error' ? (
         <ErrorState title={m.admin_dashboard_overview_error()} retry={retry} />
@@ -243,19 +255,16 @@ export function AdminDashboardView(props: AdminDashboardViewProps) {
       {dashboard ? (
         <>
           <Metrics key={scope?.selected} dashboard={dashboard} multiSite={!!scope} />
-          <div className="grid gap-1 text-muted-foreground text-caption">
-            <p>
-              {dashboardFooter(
-                state?.kind === 'ready' ? state.dataThrough : dashboard.dataThrough,
-                templateConfig.admin.timeZone,
-                locale,
-                new Date(),
+          {state?.kind === 'ready' ? (
+            <div className="grid gap-1 text-muted-foreground text-caption">
+              <p>{footer}</p>
+              {state.unassignedHistory && (
+                <p className="text-balance">{m.admin_dashboard_unassigned_history()}</p>
               )}
-            </p>
-            {state?.kind === 'ready' && state.unassignedHistory && (
-              <p className="text-balance">{m.admin_dashboard_unassigned_history()}</p>
-            )}
-          </div>
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-caption">{footer}</p>
+          )}
         </>
       ) : !scope ? (
         <div className="rounded-lg border bg-card">
@@ -267,6 +276,7 @@ export function AdminDashboardView(props: AdminDashboardViewProps) {
 }
 
 function Pending(props: {
+  readonly allSitesFallback: boolean
   readonly items: AdminPendingItem[] | null
   readonly retry: ReturnType<typeof useRetry>
 }) {
@@ -279,9 +289,12 @@ function Pending(props: {
   // 计费与插件都没启用时没有待处理项，整排不显示
   if (props.items.length === 0) return null
   const byId = new Map(props.items.map((item) => [item.id, item]))
-  return (
+  const label = props.allSitesFallback
+    ? m.admin_dashboard_all_sites_pending()
+    : m.admin_dashboard_pending()
+  const strip = (
     <PendingStrip
-      label={m.admin_dashboard_pending()}
+      label={label}
       unknownText={m.admin_dashboard_none()}
       formatCount={(count) => new Intl.NumberFormat(getLocale()).format(count)}
       items={props.items.map((item) => ({
@@ -303,6 +316,14 @@ function Pending(props: {
         )
       }}
     />
+  )
+  return props.allSitesFallback ? (
+    <div className="grid min-w-0 gap-2">
+      <h3 className="font-medium text-body">{label}</h3>
+      {strip}
+    </div>
+  ) : (
+    strip
   )
 }
 

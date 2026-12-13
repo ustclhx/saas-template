@@ -1,13 +1,23 @@
+import { configuredSiteIds, isMultiSite } from '@saas/config'
+import chartsCss from '@saas/ui/charts.css?url'
 import { createLazyFileRoute } from '@tanstack/react-router'
 import { AdminDashboardView } from '../../features/admin/dashboard-view.tsx'
 import { compactSearch } from '../../features/routing/search.ts'
 import { templateConfig } from '../../server/template-config.ts'
 
-const siteIds = Object.keys(templateConfig.sites)
-const multiSite = siteIds.length >= 2
+const siteIds = configuredSiteIds(templateConfig)
+const multiSite = isMultiSite(templateConfig)
 
 export const Route = createLazyFileRoute('/admin/')({
-  ...(multiSite && { pendingComponent: () => <AdminOverview loading /> }),
+  ...(multiSite && {
+    // 首次从其他后台页进入，路由 head 要等 loader 完成才生效，骨架和切换器已需要图表样式。
+    pendingComponent: () => (
+      <>
+        <link rel="stylesheet" href={chartsCss} precedence="default" />
+        <AdminOverview loading />
+      </>
+    ),
+  }),
   component: AdminOverview,
 })
 

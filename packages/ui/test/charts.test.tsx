@@ -750,6 +750,42 @@ describe('FunnelCard / RetentionTable / PendingStrip / RangeTabs', () => {
     expect(within(links[2] as HTMLElement).getByText('—')).toBeTruthy()
   })
 
+  it('窄栏直达末项、选长名第三站和返回首站，选中按钮两端都在栏内', () => {
+    const options = ['alpha', 'beta', 'gamma-long-name', 'all'].map((value) => ({
+      value,
+      label: value,
+    }))
+    const tabs = (value: string) => (
+      <RangeTabs label="sites" value={value} options={options} onChange={() => {}} />
+    )
+    // 390px 手机，栏从 16 到 374。前两项总宽 187，长名第三站 263，末项 77。
+    const edges = [0, 81, 187, 450, 527]
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const group = this.parentElement
+      if (!group || this.tagName !== 'BUTTON') return new DOMRect(16, 0, 358, 44)
+      const index = Array.from(group.children).indexOf(this)
+      const start = edges[index] ?? 0
+      return new DOMRect(16 + start - group.scrollLeft, 4, (edges[index + 1] ?? 0) - start, 36)
+    })
+    const { rerender } = render(tabs('all'))
+    const group = screen.getByRole('group')
+    const check = () => {
+      const selected = within(group).getByRole('button', { pressed: true })
+      const bounds = group.getBoundingClientRect()
+      const item = selected.getBoundingClientRect()
+      expect(item.left).toBeGreaterThanOrEqual(bounds.left)
+      expect(item.right).toBeLessThanOrEqual(bounds.right)
+      expect(document.activeElement).not.toBe(selected)
+    }
+    check()
+    rerender(tabs('gamma-long-name'))
+    check()
+    rerender(tabs('alpha'))
+    check()
+  })
+
   it('时间范围：当前项 aria-pressed，点其他项回调', () => {
     const changes: string[] = []
     render(

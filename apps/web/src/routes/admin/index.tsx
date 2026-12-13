@@ -1,3 +1,4 @@
+import { configuredSiteIds, isMultiSite } from '@saas/config'
 import chartsCss from '@saas/ui/charts.css?url'
 import { createFileRoute } from '@tanstack/react-router'
 import {
@@ -11,8 +12,8 @@ import { templateConfig } from '../../server/template-config.ts'
 // validateSearch 会进水合即加载的路由树分包，不引入 zod。
 const RANGES = [7, 30, 90] as const
 type Range = (typeof RANGES)[number]
-const siteIds = Object.keys(templateConfig.sites)
-const multiSite = siteIds.length >= 2
+const siteIds = configuredSiteIds(templateConfig)
+const multiSite = isMultiSite(templateConfig)
 const allowedSites = multiSite ? [...siteIds, 'all'] : []
 
 export const Route = createFileRoute('/admin/')({

@@ -5,6 +5,7 @@
   "admin_dashboard_range_30": "30 天",
   "admin_dashboard_range_90": "90 天",
   "admin_dashboard_currency": "币种",
+  "admin_dashboard_all_sites_pending": "全部站点待处理",
   "admin_dashboard_pending": "待处理",
   "admin_dashboard_none": "—",
   "admin_dashboard_pending_error": "无法加载待处理事项",

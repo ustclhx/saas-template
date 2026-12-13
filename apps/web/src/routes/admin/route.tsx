@@ -1,3 +1,4 @@
+import { isMultiSite } from '@saas/config'
 import {
   Badge,
   Button,
@@ -82,12 +83,20 @@ function AdminLayout() {
   applyAdminLocale(admin.locale)
   applyAdminReferenceTime(admin.now)
   useAdminDocumentLang()
-  const isLoading = useRouterState({ select: (state) => state.isLoading })
+  // 只有当前画面已切到分站概况的骨架才由骨架播报；首次加载分包和重试仍显示布局提示。
+  const showLoading = useRouterState({
+    select: (state) => {
+      const overview = isMultiSite(templateConfig)
+        ? state.matches.find((match) => match.routeId === '/admin/')
+        : undefined
+      // 重试刷新已显示的数据时，路由只标记该页正在重新读取。
+      return (
+        overview?.status !== 'pending' && (state.isLoading || overview?.isFetching === 'loader')
+      )
+    },
+  })
   const pathname = useLocation({ select: (location) => location.pathname })
   const { stepUp, navCounts } = Route.useLoaderData()
-  // 多站概况的骨架自行播报加载状态，避免重复读出。
-  const overviewLoading =
-    Object.keys(templateConfig.sites).length >= 2 && /^\/admin\/?$/.test(pathname)
   const sections = getAdminSections(admin.navLabels)
   const current = findAdminSection(sections, pathname)
   return (
@@ -111,7 +120,7 @@ function AdminLayout() {
           {current && current.section.tabs.length > 1 && (
             <SectionTabs section={current.section} active={current.tab.to} counts={navCounts} />
           )}
-          {isLoading && !overviewLoading && (
+          {showLoading && (
             <p role="status" className="mb-4 text-muted-foreground text-body">
               {m.admin_loading_page()}
             </p>
