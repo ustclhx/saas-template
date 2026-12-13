@@ -35,6 +35,7 @@ import {
   readAdminPending,
   readAdminPendingScoped,
 } from '../src/features/admin/dashboard.server.ts'
+import { allSitePending } from '../src/features/admin/dashboard-sites.ts'
 import { listAdminUsers } from '../src/features/admin/users.ts'
 import { listAdminWorkspaces } from '../src/features/admin/workspaces.ts'
 import { listAdminPurchases } from '../src/features/billing/admin-data.ts'
@@ -447,6 +448,7 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
     expect(bySite.sites[1]?.pending.find((i) => i.id === 'refunds')?.count).toBe(0)
     expect(bySite.sites[0]?.pending.find((i) => i.id === 'confirmations')).toBeUndefined()
     expect(bySite.unassignedPending.find((i) => i.id === 'refunds')?.count).toBe(0)
+    expect(allSitePending(bySite)).toEqual(await readAdminPending(db))
 
     // 1) 仅存在历史存量（totalUsers > 0，流量全 0）时，unassignedHistory 仍为 true
     await db.insert(metricsDailySite).values({
@@ -705,6 +707,7 @@ describe.skipIf(!defaultConfig.plugins['admin-mcp'])('多站后台服务与 MCP 
       expect(batchUnassigned.sites[0]?.pending.find((i) => i.id === 'refunds')?.count).toBe(0)
       expect(batchUnassigned.sites[1]?.pending.find((i) => i.id === 'refunds')?.count).toBe(0)
       expect(batchUnassigned.unassignedPending.find((i) => i.id === 'refunds')?.count).toBe(1)
+      expect(allSitePending(batchUnassigned)).toEqual(await readAdminPending(db))
     } finally {
       await db.update(organization).set({ site: 'alpha' }).where(eq(organization.id, wsAlpha))
     }

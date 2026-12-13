@@ -1,4 +1,16 @@
-import { Button, ErrorState, Tooltip } from '@saas/ui'
+import { configuredSiteIds, siteDisplayName } from '@saas/config'
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  Skeleton,
+  SkeletonGroup,
+  Tooltip,
+} from '@saas/ui'
 import {
   type ChartPoint,
   DualLineChart,
@@ -11,7 +23,7 @@ import {
   RetentionTable,
   StackedBarChart,
 } from '@saas/ui/charts'
-import { Info } from '@saas/ui/icons'
+import { Clock, Info } from '@saas/ui/icons'
 import { Link, useRouter } from '@tanstack/react-router'
 import { type ReactNode, useState } from 'react'
 import { m } from '../../paraglide-admin/messages.js'
@@ -19,6 +31,7 @@ import { getLocale } from '../../paraglide-admin/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import type {
   AdminDashboard,
+  AdminDashboardBySite,
   AdminPendingItem,
   DashboardBucket,
   DashboardRange,
@@ -37,10 +50,11 @@ import {
   pick,
   revenueSegments,
 } from './dashboard-format.ts'
+import { siteDashboard } from './dashboard-sites.ts'
 import { AdminPage } from './ui.tsx'
 
 // 后台概况的页面主体（openspec admin-charts-console 4.1，设计稿 admin-charts/Main、SiteDark、SiteMobile、SiteEmpty）。
-// 数据全部来自 readAdminDashboard / readAdminPending；本文件只做格式化与布局，口径不在这里另算。
+// 分站及合计共用服务端快照，页面只负责格式化与布局。
 
 function MetricHint(props: { readonly metric: string; readonly children: ReactNode }) {
   const [pinned, setPinned] = useState(false)
@@ -80,63 +94,190 @@ function useRetry() {
   }
 }
 
-/** 待处理项（经 server function 序列化后的 AdminPendingItem） */
-export type PendingRow = Omit<AdminPendingItem, 'search'> & {
-  search?: Record<string, string | number | boolean>
-}
-
 export interface AdminDashboardViewProps {
   readonly range: DashboardRange
   readonly dashboard: AdminDashboard | null
-  readonly pending: PendingRow[] | null
+  readonly pending: AdminPendingItem[] | null
   readonly onRangeChange: (range: DashboardRange) => void
+  readonly scope?: {
+    readonly selected: string
+    readonly batch: AdminDashboardBySite | null | undefined
+    readonly onChange: (site: string) => void
+  }
 }
+
+const tabs =
+  'max-w-full overflow-x-auto whitespace-nowrap pointer-coarse:p-1! pointer-coarse:*:min-h-9!'
+const multiKpis = 'grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5'
 
 export function AdminDashboardView(props: AdminDashboardViewProps) {
   const retry = useRetry()
+  const locale = getLocale()
+  const { scope } = props
+  const state = scope ? siteDashboard(scope.batch, scope.selected, locale, templateConfig) : null
+  const dashboard = state ? (state.kind === 'ready' ? state.dashboard : null) : props.dashboard
+  const pending = state && 'pending' in state ? state.pending : props.pending
+  const footer =
+    dashboard &&
+    dashboardFooter(
+      state?.kind === 'ready' ? state.dataThrough : dashboard.dataThrough,
+      templateConfig.admin.timeZone,
+      locale,
+      new Date(),
+    )
+  const sites = configuredSiteIds(templateConfig).map((value) => ({
+    value,
+    label: siteDisplayName(templateConfig, value, locale),
+  }))
+  const options = [...sites, { value: 'all', label: m.admin_all_sites() }]
   const ranges: readonly DashboardRange[] = [7, 30, 90]
   const rangeLabels = {
     7: m.admin_dashboard_range_7(),
     30: m.admin_dashboard_range_30(),
     90: m.admin_dashboard_range_90(),
   }
+  const rangeTabs = (
+    <RangeTabs
+      {...(scope && { className: tabs })}
+      label={m.admin_dashboard_range()}
+      value={String(props.range)}
+      onChange={(value) => props.onRangeChange(Number(value) as DashboardRange)}
+      options={ranges.map((range) => ({ value: String(range), label: rangeLabels[range] }))}
+    />
+  )
   return (
     <AdminPage
       title={m.admin_overview()}
+      {...(scope && {
+        actionsClassName: 'min-w-0 max-w-full max-lg:w-full max-sm:flex-col max-sm:items-start',
+      })}
       actions={
-        <RangeTabs
-          label={m.admin_dashboard_range()}
-          value={String(props.range)}
-          onChange={(value) => props.onRangeChange(Number(value) as DashboardRange)}
-          options={ranges.map((range) => ({ value: String(range), label: rangeLabels[range] }))}
-        />
+        scope ? (
+          <>
+            {sites.length <= 3 ? (
+              <RangeTabs
+                className={tabs}
+                label={m.admin_site_filter()}
+                value={scope.selected}
+                onChange={scope.onChange}
+                options={options}
+              />
+            ) : (
+              <Select value={scope.selected} onValueChange={scope.onChange}>
+                <SelectTrigger
+                  className="min-w-36"
+                  aria-label={m.admin_site_filter()}
+                  placeholder={m.admin_site_filter()}
+                  valueLabel={options.find(({ value }) => value === scope.selected)?.label}
+                />
+                <SelectContent>
+                  {options.map(({ value, label }, index) => (
+                    <SelectItem key={value} value={value} index={index}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            {rangeTabs}
+          </>
+        ) : (
+          rangeTabs
+        )
       }
     >
-      <Pending items={props.pending} retry={retry} />
-      {props.dashboard ? (
-        <Metrics dashboard={props.dashboard} />
+      {state?.kind === 'loading' ? (
+        <SkeletonGroup label={m.admin_dashboard_loading()}>
+          <div className="grid grid-cols-1 gap-6">
+            <div className="sc-pending">
+              {[1, 2, 3].map((id) => (
+                <Skeleton key={id} shape="block" className="h-11" />
+              ))}
+            </div>
+            <div className={multiKpis}>
+              {[1, 2, 3, 4, 5].map((id) => (
+                <div key={id} className="sc-kpi">
+                  <Skeleton className="h-4 w-1/2" />
+                  <Skeleton className="h-8 w-2/3" />
+                  <Skeleton className="h-12 sm:h-6" />
+                </div>
+              ))}
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              {[1, 2, 3, 4, 5, 6].map((id) => (
+                <div key={id} className="grid gap-4 rounded-xl border bg-card p-4 sm:p-6">
+                  <Skeleton className="h-5 w-1/2" />
+                  <Skeleton shape="block" className="h-45" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </SkeletonGroup>
       ) : (
+        <Pending
+          items={pending}
+          retry={retry}
+          allSitesFallback={state?.kind === 'error' && scope?.selected !== 'all'}
+        />
+      )}
+      {state?.kind === 'error' ? (
+        <ErrorState title={m.admin_dashboard_overview_error()} retry={retry} />
+      ) : state?.kind === 'processing' ? (
+        <div role="status" className="wrap-anywhere">
+          <EmptyState
+            icon={Clock}
+            title={
+              state.site
+                ? m.admin_dashboard_site_pending({ site: state.site })
+                : m.admin_dashboard_totals_pending()
+            }
+            description={
+              <>
+                {state.sites && (
+                  <span className="block">
+                    {m.admin_dashboard_lagging_sites({ sites: state.sites })}
+                  </span>
+                )}
+                {m.admin_dashboard_check_later()}
+              </>
+            }
+          />
+        </div>
+      ) : state?.kind === 'ready' && state.sites ? (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-lg bg-muted px-4 py-3 text-body wrap-anywhere"
+        >
+          <Clock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          {m.admin_dashboard_lagging_sites({ sites: state.sites })}
+        </div>
+      ) : null}
+      {dashboard ? (
+        <>
+          <Metrics key={scope?.selected} dashboard={dashboard} multiSite={!!scope} />
+          {state?.kind === 'ready' ? (
+            <div className="grid gap-1 text-muted-foreground text-caption">
+              <p>{footer}</p>
+              {state.unassignedHistory && (
+                <p className="text-balance">{m.admin_dashboard_unassigned_history()}</p>
+              )}
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-caption">{footer}</p>
+          )}
+        </>
+      ) : !scope ? (
         <div className="rounded-lg border bg-card">
           <ErrorState size="inline" title={m.admin_dashboard_metrics_error()} retry={retry} />
         </div>
-      )}
-      {/* 读取失败时不写截止时间，免得误说成「暂无数据」 */}
-      {props.dashboard ? (
-        <p className="text-muted-foreground text-caption">
-          {dashboardFooter(
-            props.dashboard.dataThrough,
-            templateConfig.admin.timeZone,
-            getLocale(),
-            new Date(),
-          )}
-        </p>
       ) : null}
     </AdminPage>
   )
 }
 
 function Pending(props: {
-  readonly items: PendingRow[] | null
+  readonly allSitesFallback: boolean
+  readonly items: AdminPendingItem[] | null
   readonly retry: ReturnType<typeof useRetry>
 }) {
   if (props.items === null)
@@ -148,9 +289,12 @@ function Pending(props: {
   // 计费与插件都没启用时没有待处理项，整排不显示
   if (props.items.length === 0) return null
   const byId = new Map(props.items.map((item) => [item.id, item]))
-  return (
+  const label = props.allSitesFallback
+    ? m.admin_dashboard_all_sites_pending()
+    : m.admin_dashboard_pending()
+  const strip = (
     <PendingStrip
-      label={m.admin_dashboard_pending()}
+      label={label}
       unknownText={m.admin_dashboard_none()}
       formatCount={(count) => new Intl.NumberFormat(getLocale()).format(count)}
       items={props.items.map((item) => ({
@@ -173,9 +317,23 @@ function Pending(props: {
       }}
     />
   )
+  return props.allSitesFallback ? (
+    <div className="grid min-w-0 gap-2">
+      <h3 className="font-medium text-body">{label}</h3>
+      {strip}
+    </div>
+  ) : (
+    strip
+  )
 }
 
-function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
+function Metrics({
+  dashboard,
+  multiSite,
+}: {
+  readonly dashboard: AdminDashboard
+  readonly multiSite: boolean
+}) {
   const locale = getLocale()
   const currencies = currenciesOf(dashboard)
   const [selected, setCurrency] = useState(currencies[0] ?? 'USD')
@@ -281,7 +439,9 @@ function Metrics({ dashboard }: { readonly dashboard: AdminDashboard }) {
           options={currencies.map((code) => ({ value: code, label: code }))}
         />
       ) : null}
-      <KpiGrid className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <KpiGrid
+        className={multiSite ? multiKpis : 'grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5'}
+      >
         <KpiCard
           label={m.admin_dashboard_registrations()}
           labelAddon={

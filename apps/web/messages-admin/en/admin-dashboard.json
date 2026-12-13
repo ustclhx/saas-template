@@ -5,6 +5,7 @@
   "admin_dashboard_range_30": "30 days",
   "admin_dashboard_range_90": "90 days",
   "admin_dashboard_currency": "Currency",
+  "admin_dashboard_all_sites_pending": "Pending items across all sites",
   "admin_dashboard_pending": "Needs attention",
   "admin_dashboard_none": "—",
   "admin_dashboard_pending_error": "Couldn't load pending items",
@@ -65,5 +66,14 @@
   "admin_dashboard_footer_none": "No data yet. Updated daily at {hour} ({zone}). Grouped by UTC day. Test accounts and admins aren't counted.",
   "admin_dashboard_zone_beijing": "Beijing time",
   "admin_dashboard_people_one": "{count} person",
-  "admin_dashboard_people_other": "{count} people"
+  "admin_dashboard_people_other": "{count} people",
+  "admin_site_filter": "Site",
+  "admin_all_sites": "All sites",
+  "admin_dashboard_loading": "Loading overview",
+  "admin_dashboard_overview_error": "Couldn’t load overview",
+  "admin_dashboard_site_pending": "Data for {site} isn’t ready yet",
+  "admin_dashboard_totals_pending": "Totals aren’t ready yet",
+  "admin_dashboard_lagging_sites": "Still processing data for {sites}.",
+  "admin_dashboard_check_later": "Check back later.",
+  "admin_dashboard_unassigned_history": "Includes older records without a site; they appear under All sites only."
 }

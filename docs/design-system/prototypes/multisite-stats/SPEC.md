@@ -1,9 +1,9 @@
 # 事项 262 多站统计界面设计规格与图表第 3、4 实色
 
-设计师 2026-12-12 定稿。
+设计师 2026-12-12 定稿，2026-12-13 补齐模板后台概况状态画板。
 
 - 确认记录：使用者：「可以，按推荐方案开工」（2026-12-12，bot:saas总管 事项 262，拍板提问事件 e4428 附合成方案第 8 节 Q2 推荐 A「本期同步请设计师为 @saas/ui/charts 补 --chart-3、--chart-4 两个实色（浅深色均达标）并同步到总控台」，主人回复事件 e4430）；设计师：按设计规范 §3.2/§3.4/§8.2 核定色值对比度与全部 16 块样张，2026-12-12 看图验收 PR #732 通过。
-- 样张与导图：本目录下 16 块独立画板 `<画板>.html`（共用 [`styles.css`](./styles.css)，直接离线打开即显示固定状态）与同名 `<画板>.png`（共 16 张，含 6 张 390px 手机画板，其中 1 张英文版；设计师逐张核对确认，零横向溢出）；导图记录见 [`RESULT.md`](./RESULT.md)。
+- 样张与导图：本目录下 27 块独立画板 `<画板>.html`（共用 [`styles.css`](./styles.css)，直接离线打开即显示固定状态）与同名 `<画板>.png`（共 27 张，其中模板概况 15 张；设计师逐张核对确认，零横向溢出）；导图记录见 [`RESULT.md`](./RESULT.md)。
 - 与既有 `admin-charts` 设计系统保持完全同源，只新增两个图表实色 token（`--chart-3`、`--chart-4`），不新增其他颜色、字号、间距档位或新 UI 组件。
 
 ---
@@ -58,6 +58,30 @@
 
 间距全部落于 13 档内：`gap-1`（4）、`gap-2`（8）、`gap-3`（12）、`gap-4`（16）、`gap-6`（24），后台容器内边距沿用 `p-4 sm:p-6`。
 
+### 2.1 概况内容区的状态
+
+所有状态保留标题、站点与时间范围，切站时保留时间范围，不能沿用上一站的数字。768px 保留侧栏，标题下两组切换器按可用宽度换行，指标两列、图表单列。触屏分段组高 44px，内项 36px。独立返回的待处理项按原有范围显示，不用汇总状态推断待处理数。下表的标题与说明分别排一行，长文自然换行。
+
+| 情况 | 布局 | 中文 | English |
+|---|---|---|---|
+| 请求中 | 待处理、5 张指标卡和 6 张图表按原布局用 Skeleton 占位。读屏播报一次，减少动态效果时静止 | 正在加载概况 | Loading overview |
+| 请求失败 | ErrorState，只有圆形感叹号用危险色，描边按钮按原选择重试 | 概况加载失败<br>重试 | Couldn’t load overview<br>Retry |
+| 已有汇总，周期内无活动 | 保留指标、图表卡片和截止日。真实零值显示 0，各图表沿用现有空数据提示 | 沿用各图表中文文案 | 沿用各图表英文文案 |
+| 所选站点无汇总 | 待处理下用时钟图标和 EmptyState 替换指标、图表及截止说明 | {站名}的数据还在汇总<br>请稍后再看。 | Data for {site} isn’t ready yet<br>Check back later. |
+| 全部站点有合计，部分站点滞后 | 待处理下、指标上放一条中性提示，保留服务端合计、图表、实际截止时间和适用的历史说明 | {站名列表}的数据还在汇总。 | Still processing data for {sites}. |
+| 全部站点也无合计 | 待处理下用时钟和 EmptyState，列出未完成站点，不重复提示条 | 合计还没算好<br>{站名列表}的数据还在汇总。<br>请稍后再看。 | Totals aren’t ready yet<br>Still processing data for {sites}.<br>Check back later. |
+
+页面级状态沿用现有组件，图标容器 48px、图标 24px，标题 16/22，说明 14/20，图标到标题 16px、标题到说明 4px、操作上方 24px。中性提示用现有浅底、16px 时钟和正文，内边距 12px × 16px、间隔 8px。汇总中用 `role="status"`，不使用警告色、重试按钮或持续加载动画。
+
+### 2.2 批量概况的判断依据
+
+当前接口按日期生成序列，有截止日就有对应汇总行，没有单独的「汇总完成但没有记录」信号。整页「这段时间暂无数据」画板仅作设计参考，保留在原型目录，不实现整页空态分支。不能用全零、序列长度或单项缺值推断整页为空。
+
+- 依照 [#731](https://github.com/ustclhx/saas-template/pull/731) 的 `readAdminDashboardBySite`。请求成功后，选择分站看该项的 `dashboard` 和 `dataThrough`，选择全部看 `deploymentDashboard` 和顶层 `dataThrough`。当前范围载荷或截止时间为 `null` 时显示汇总中。不能用零、旧值或空图补位。真实的零照常显示，单一指标缺值沿用原样，不能据此判断整页为空。
+- 有共同截止日时，即使有站点落后，也可能返回有效概况。按返回的日期展示。不能仅凭 `partialCoverage` 或 `laggingSites` 隐藏有效合计，不能将已返回分站自行相加，也不声称任何分站已被排除。
+- 在「全部站点」按配置顺序列出 `laggingSites` 对应的站名和缺少汇总的分站，按站点 ID 去重。站名与切换器一致，按当前语言生成列表，如「干支日和Arcanumber」或「Ganjiday and Arcanumber」。站名作为纯文本，允许折行，长名单全部可见。无共同日期时可列出全部站点。没有可列的站名时省略名单句，合计可用且没有滞后站时不显示提示条。
+- 「所选站点」使用当前选中项的名称，不能写死为访问域名对应的站。汇总中仍可切站，转为已就绪后撤下提示。单站项目沿用原流程。
+
 ---
 
 ## 3. 总控台 `saas-console`（`console.ezarouter.cc`）多站总览与分站/部署页
@@ -96,7 +120,7 @@
 
 ## 4. 样张清单与原型索引行
 
-### 4.1 全部 16 块已验收画板与同名 PNG（本目录，含 6 张 390px 手机，其中 1 张英文）
+### 4.1 本目录共 27 块画板与同名 PNG
 
 1. [`ChartTokensLight.html`](./ChartTokensLight.html) / [`ChartTokensLight.png`](./ChartTokensLight.png)（1280 浅色：4 实色 + 90 天不满周 + 5 站斜纹规范）
 2. [`ChartTokensDark.html`](./ChartTokensDark.html) / [`ChartTokensDark.png`](./ChartTokensDark.png)（1280 深色：同上）
@@ -115,12 +139,31 @@
 15. [`ConsoleDeploymentDesktopDark.html`](./ConsoleDeploymentDesktopDark.html) / [`ConsoleDeploymentDesktopDark.png`](./ConsoleDeploymentDesktopDark.png)（1280 深色：玄学部署页概况页签 + 运行状态/告警）
 16. [`ConsoleDeploymentMobileDark.html`](./ConsoleDeploymentMobileDark.html) / [`ConsoleDeploymentMobileDark.png`](./ConsoleDeploymentMobileDark.png)（390 深色：玄学部署页手机设置页签）
 
-### 4.2 原型索引登记（[`../README.md`](../README.md)）
+| 画板与 PNG | 宽度 | board | 内容 |
+|---|---:|---|---|
+| [AdminOverviewDesktopDarkError.html](./AdminOverviewDesktopDarkError.html) / [AdminOverviewDesktopDarkError.png](./AdminOverviewDesktopDarkError.png) | 1440 | `admin-overview-error` | 桌面深色错误 |
+| [AdminOverviewMobileLightEmpty.html](./AdminOverviewMobileLightEmpty.html) / [AdminOverviewMobileLightEmpty.png](./AdminOverviewMobileLightEmpty.png) | 390 | `admin-overview-empty` | 手机浅色整页空态，仅作设计参考，实际验收见 §4.3 |
+| [AdminOverviewMobileLightLoading.html](./AdminOverviewMobileLightLoading.html) / [AdminOverviewMobileLightLoading.png](./AdminOverviewMobileLightLoading.png) | 390 | `admin-overview-loading` | 手机浅色加载 |
+| [AdminOverviewMobileLightError.html](./AdminOverviewMobileLightError.html) / [AdminOverviewMobileLightError.png](./AdminOverviewMobileLightError.png) | 390 | `admin-overview-error` | 手机浅色错误 |
+| [AdminOverviewTabletLight.html](./AdminOverviewTabletLight.html) / [AdminOverviewTabletLight.png](./AdminOverviewTabletLight.png) | 768 | `admin-overview` | 平板浅色正常 |
+| [AdminOverviewMobileLightSitePending.html](./AdminOverviewMobileLightSitePending.html) / [AdminOverviewMobileLightSitePending.png](./AdminOverviewMobileLightSitePending.png) | 390 | `admin-overview-site-pending` | 分站汇总中 |
+| [AdminOverviewDesktopDarkSitePendingEn.html](./AdminOverviewDesktopDarkSitePendingEn.html) / [AdminOverviewDesktopDarkSitePendingEn.png](./AdminOverviewDesktopDarkSitePendingEn.png) | 1440 | `admin-overview-site-pending` | 分站汇总中，英文深色 |
+| [AdminOverviewDesktopLightAllPartial.html](./AdminOverviewDesktopLightAllPartial.html) / [AdminOverviewDesktopLightAllPartial.png](./AdminOverviewDesktopLightAllPartial.png) | 1440 | `admin-overview-all-partial` | 合计可用，干支日汇总中 |
+| [AdminOverviewMobileLightAllPartialEn.html](./AdminOverviewMobileLightAllPartialEn.html) / [AdminOverviewMobileLightAllPartialEn.png](./AdminOverviewMobileLightAllPartialEn.png) | 390 | `admin-overview-all-partial` | 合计可用，Ganjiday 汇总中 |
+| [AdminOverviewMobileLightAllPending.html](./AdminOverviewMobileLightAllPending.html) / [AdminOverviewMobileLightAllPending.png](./AdminOverviewMobileLightAllPending.png) | 390 | `admin-overview-all-pending` | 合计未出，列出两站 |
+| [AdminOverviewMobileLightAllPendingEn.html](./AdminOverviewMobileLightAllPendingEn.html) / [AdminOverviewMobileLightAllPendingEn.png](./AdminOverviewMobileLightAllPendingEn.png) | 390 | `admin-overview-all-pending` | 合计未出，英文两站 |
 
-已按页面拆分登记为 5 行：图表色 token、模板 `/admin/` 概况分站切换、总控台总览、总控台分站页、总控台部署页；画布链接列统一写「本地样张」，副本列逐块列出对应 `.html`。
+### 4.2 模板概况索引行
+
+只更新 `saas-template/docs/design-system/prototypes/README.md` 中已有的模板概况行，保留其他行及总控台未补状态的说明。按 #732 的目录结构登记 15 对同名 HTML 与 PNG，连同样式和规格一起同步。
+
+```markdown
+| 模板 `/admin/` 概况分站切换（1440、768、390，浅深色，空、加载、错误及分站与合计汇总中） | 本地样张 | 2026-12-13 | 使用者：「可以，按推荐方案开工」（saas总管事项 262，e4428/e4430）。设计师：按 §3.2、§3.4、§6.3、§8.2 核对 15 张模板概况画板及同名 PNG，中英文无页面横向溢出。 | multisite-stats/AdminOverviewDesktopLight.html、multisite-stats/AdminOverviewDesktopDark.html、multisite-stats/AdminOverviewMobileLightEn.html、multisite-stats/AdminOverviewMobileDark.html、multisite-stats/AdminOverviewDesktopDarkError.html、multisite-stats/AdminOverviewMobileLightEmpty.html、multisite-stats/AdminOverviewMobileLightLoading.html、multisite-stats/AdminOverviewMobileLightError.html、multisite-stats/AdminOverviewTabletLight.html、multisite-stats/AdminOverviewMobileLightSitePending.html、multisite-stats/AdminOverviewDesktopDarkSitePendingEn.html、multisite-stats/AdminOverviewDesktopLightAllPartial.html、multisite-stats/AdminOverviewMobileLightAllPartialEn.html、multisite-stats/AdminOverviewMobileLightAllPending.html、multisite-stats/AdminOverviewMobileLightAllPendingEn.html | split-multisite-stats（复用 RangeTabs、Select、EmptyState、ErrorState、Skeleton，无新增组件或设计变量，见 multisite-stats/SPEC.md §2） |
+```
 
 ### 4.3 PR 阶段看图验收清单
 
 后续模板与总控台界面 PR 提审时请附以下截图：
-- **模板 PR**：多站 `/admin/` 桌面 1440 浅/深、手机 390 英文浅色（含 `unassignedHistory: true` 页脚）、单站 `/admin/` 确认无切换器；图表 4 实色 + 第 5 系列斜纹 + 90 天不满周浅色描边（浅/深）。
+- **模板概况 PR** 按 §4.1 的 14 张可达画板提供对应页面截图。第 15 项用 390px 浅色零值周期实图替代整页空态图，核对截止日、真实零值和各图表原有空数据提示，不出现汇总中提示。核对英文手机历史说明、两组切换器、深色错误重试、合计可用与不可用两种名单。另附单站无切换器、4 站及以上 Select 的窄屏图，验证切站清除旧值、恢复后撤下提示。
+- **图表配色** 仍以 4 实色、第 5 系列斜纹和 90 天不满周浅色描边（浅/深）为准。
 - **总控台 PR**：总览 1280 浅/深、390 浅/深、多站断连深色态（核对合并提示与两站「连不上」）；分站页（`/sites/xuanxue/s/east`）1280 浅 + 390 浅；部署页（`/sites/xuanxue` 概况 + 设置/模型共用提示）1280 深 + 390 深；单站（`/sites/memewhirl`）确认无范围切换条和共用提示。

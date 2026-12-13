@@ -5,7 +5,7 @@
   "src/charts/index.ts": "a0b16ab1096dbfbaf087f03c8908e5c5b4997b12e15df2893485985516f5bbeb",
   "src/charts/kpi.tsx": "82e9912e09859bd4ee673cfe894695c7d3de6e2301cff553ffe791ca534c95e6",
   "src/charts/pending.tsx": "8cefff38986c77d7e2fc4e96809816d0437ce145563f0284648ee6886d106a30",
-  "src/charts/range-tabs.tsx": "5c11ddfd424f24c40752368f9dea3504cfc8ef7bf55a1ded0f5d53fe5181cb56",
+  "src/charts/range-tabs.tsx": "2bab145e9faae9dd96a2246d67a8c8834299f82703547a611afe8c1d928cbdfa",
   "src/charts/retention.tsx": "5355d820db7d3a9a8cb296e5c2e94c8a1844df97f89b406263b48d84f4333457",
   "src/charts/scale.ts": "204d87bc128a01d32c14e2ee206d7b90f473aac14a51471b70283f4d35097e8c",
   "src/components/alert-dialog.tsx": "9659cbeb17bcdd56297dadbb9b0f86b9b8f78ee7002bf6f238c7bc7a39ec9eaf",
