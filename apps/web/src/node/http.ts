@@ -89,7 +89,7 @@ export async function fetch(request: ServerRequest): Promise<Response> {
           // SSR 已授权本请求的 nonce；Nitro 静态资源（含预渲染首页）在这里补头与内容哈希。
           if (response.headers.has('Content-Security-Policy-Report-Only')) return response
           const secured = await withStaticSecurityHeaders(response, security)
-          // 自托管保留分享卡片字体的长期缓存与 noindex；带指纹的资源由 Nitro 设置缓存头。
+          // 分享卡片字体与 Workers 的 _headers 一致：长期缓存且不被索引
           if (new URL(request.url).pathname.startsWith('/fonts/share-card/') && secured.ok) {
             secured.headers.set('Cache-Control', 'public, max-age=31536000, immutable')
             secured.headers.set('X-Robots-Tag', 'noindex')

@@ -289,10 +289,15 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   expect(asset).toBeDefined()
   const stylesheet = await fetch(new URL(asset ?? '', base))
   expect(stylesheet.status).toBe(200)
-  // 直接核对 Nitro 的实际响应，避免把分享卡片字体的缓存头误当作构建资源的缓存策略。
+  // 构建资源由 Nitro 设置缓存头，分享卡片字体由 HTTP 入口设置，两者都要与 Workers 一致。
   const headers = await readFile(`${root}/public/_headers`, 'utf8')
   expect(headers).toContain(
     `/assets/*\n  Cache-Control: ${stylesheet.headers.get('cache-control')}\n`,
+  )
+  const font = await fetch(`${base}/fonts/share-card/inter-latin-400-normal.woff.bin`)
+  expect(font.status).toBe(200)
+  expect(headers).toContain(
+    `/fonts/share-card/*\n  Cache-Control: ${font.headers.get('cache-control')}\n`,
   )
   expect((await fetch(`${base}/_headers`)).status).toBe(404)
   const files = await readdir(`${root}/.output/server/_ssr`)

@@ -482,7 +482,7 @@ Cloudflare 配置 `assets.run_worker_first: ["/*", "!/assets/*", "!/og/*", "!/fo
 Cloudflare 直接返回以下静态资源，响应头由 [`apps/web/public/_headers`](../apps/web/public/_headers) 配置。构建时该文件复制到 `dist/client/_headers`，Workers 只解析规则，不公开文件本身（[官方文档](https://developers.cloudflare.com/workers/static-assets/headers/)，2026-12-13 核对）。
 
 - `/assets/*` 仅放文件名含内容哈希的构建资源。Cloudflare 和 Node（Nitro 自动设置）均返回 `Cache-Control: public, max-age=31536000, immutable`，一年内回访无需重新验证。
-- `/og/*` 的分享图缓存一天，`/fonts/share-card/*` 的字体使用 Cloudflare 默认的重新验证策略，两者均带 `noindex` 与 `nosniff`。Node 沿用原有的字体长期缓存。
+- `/og/*` 的分享图缓存一天。`/fonts/share-card/*` 的字体内容稳定，Cloudflare 和 Node 均沿用一年缓存。分享图和分享卡片字体在 Cloudflare 上均带 `noindex` 与 `nosniff`。
 
 其他路径继续经过 Worker。预渲染 HTML、站点图标、robots.txt 与站点地图等固定地址不使用上述一年缓存。新增静态目录时应核对构建输出后显式添加排除规则。
 
