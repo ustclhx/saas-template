@@ -79,8 +79,13 @@ function PricingFailed() {
   )
 }
 
+/** 快重读（cachedOnly）只查共享缓存，小时轮询正常读取 */
+const readPricing = (cachedOnly: boolean) => getMarketingPricing({ data: { cachedOnly } })
+
 function PricingPage() {
-  const { catalog, settled } = useLivePricing(Route.useLoaderData(), getMarketingPricing)
+  const router = useRouter()
+  const { catalog, status } = useLivePricing(Route.useLoaderData(), readPricing)
+  const settled = status === 'ready'
   useEffect(() => trackEvent('paywall_view'), [])
   const groups = groupPricingPlans(marketingPlans(catalog))
   const kind = pricingKind(groups)
@@ -97,6 +102,9 @@ function PricingPage() {
           groups={groups}
           paymentsAvailable={catalog.providers.some((provider) => provider.available)}
         />
+      ) : status === 'unavailable' ? (
+        // 冷缓存重读用尽仍没有正式目录：不展示构建快照里的示例金额，交给访客重试（重新读取并调度刷新）
+        <PricingError onRetry={() => void router.invalidate()} />
       ) : (
         <PricingSkeleton />
       )}

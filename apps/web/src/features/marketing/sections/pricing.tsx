@@ -44,12 +44,14 @@ export function Pricing({ plans: initialPlans }: { plans: readonly PricingPlan[]
   const [interval, setInterval] = useState<BillingInterval>('month')
   useEffect(() => {
     let active = true
+    // 首页首屏是预渲染时的构建快照，水合后读一次、之后按小时读；服务端只能给快照（冷缓存）时保留当前展示，
+    // 拿到正式目录后不会被换回快照。
     const refresh = async () => {
       try {
         const catalog = await getMarketingPricing()
-        if (active) setPlans(marketingPlans(catalog))
+        if (active && !catalog.snapshot) setPlans(marketingPlans(catalog))
       } catch {
-        // 网络不可达时保留首屏快照。
+        // 网络不可达时保留当前展示。
       }
     }
     void refresh()

@@ -40,7 +40,9 @@ vi.mock('@tanstack/react-start', () => ({
       middleware: () => builder,
       inputValidator: () => builder,
       validator: () => builder,
-      handler: (handler: (...args: unknown[]) => unknown) => handler,
+      // 与框架一致：不带参数调用时处理函数仍收到 { data: undefined }
+      handler: (handler: (options: unknown) => unknown) => (options?: unknown) =>
+        handler(options ?? { data: undefined }),
     }
     return builder
   },

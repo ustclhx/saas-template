@@ -15,7 +15,7 @@ describe('构建期定价快照', () => {
 
   it('数据库可达时保留真实套餐，构建读取失败时警告并使用仓库示例', async () => {
     const catalog = examplePricingCatalog()
-    vi.mocked(readPricingCatalog).mockResolvedValueOnce(catalog)
+    vi.mocked(readPricingCatalog).mockResolvedValueOnce({ catalog, version: '1:1:' })
     expect(await buildPricingSnapshot('postgres://build')).toBe(catalog)
     vi.mocked(readPricingCatalog).mockRejectedValueOnce(new Error('Connection refused'))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

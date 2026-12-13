@@ -76,6 +76,9 @@ export function registerProjectShareCards() {
 - `digest` 返回值只取前 8 位进入地址（`v=<version>-<digest8>`，项目字体与站点指纹见第 6.1、7.1 节），应是对展示字段的稳定摘要；
   它不承担访问控制，访问始终由随机令牌与 `resolve` 决定。
 - `resolve` 每次缓存未命中、每次打开分享页都会被调用，应只查必要的一两行；数据库不可达时抛错，卡片返回 500。
+- 分享页的文档请求在渲染前同步等待 `resolve`，模板不替它设截止时间：读库的 `resolve` 必须自设截止（例如 2 到 3 秒，
+  超时抛错）。临时失败（超时、连接失败）一律抛错，不能返回 `null`：抛错时分享页显示错误界面并带 `no-store`，
+  返回 `null` 则会被当作撤销，404 页带 `public, s-maxage=300` 进入边缘缓存，在恢复后仍对所有访客显示「已失效」最多 5 分钟。
 - 资源被删除、所属空间已软删除或项目判定不可再分享时，`resolve` 返回 `null`。
   团队空间软删除后的 30 天保留期内模板不会清理卡片（见第 3 节），所以项目的 `resolve` 应排除已删除空间的记录。
 
@@ -158,7 +161,8 @@ export const reportShare = pgTable(
 分享日期与到期日期、前往首页 / 注册的入口；无效、到期、撤销或格式不符时显示 404 页（到期有单独文案）。
 文案在 `apps/web/messages/<locale>/share-page.json`。响应头：
 
-- `Cache-Control: public, s-maxage=<min(300, 剩余秒数)>`：撤销后边缘最多 5 分钟仍返回旧页面；
+- `Cache-Control: public, s-maxage=<min(300, 剩余秒数)>`：撤销后边缘最多 5 分钟仍返回旧页面。带会话的访客拿到的也是同一份可共享的页面，
+  所以分享页（以及根布局）的 HTML 和加载数据里不能放任何会话相关的内容，登录用户专属的提示只在水合后经 `private, no-store` 的接口读取；
 - `X-Robots-Tag: noindex`，页面 `<meta name="robots" content="noindex">`；
 - 限流时直接返回 429 与 `Retry-After: 60`。
 

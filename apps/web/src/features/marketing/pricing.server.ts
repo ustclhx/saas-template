@@ -6,16 +6,20 @@ import { pricingCache } from './pricing-cache.server.ts'
 import type { ProjectPricingData } from './pricing-catalog.project.ts'
 import { serverPricingSnapshot } from './pricing-snapshot.server.ts'
 
-type PricingRuntime = Pick<WebRuntime, 'publicDb' | 'config' | 'cache' | 'background'>
+type PricingRuntime = Pick<WebRuntime, 'db' | 'config' | 'cache' | 'background'>
 
 /**
  * 只有公开目录可跨请求复用，支付可用性始终按当前请求计算。
  * 共享缓存为空或读取超时、只能用构建快照时带 `snapshot: true`：快照里的价格来自构建期（部署构建没有业务库时是
  * 仓库示例），可买状态都未确认。定价页据此先显示加载态并在水合后重新读取，结构化数据不输出套餐报价。
  * 项目附加数据（project）只在服务端使用，不进入公开响应。
+ * `cachedOnly`：水合后的快重读只查内存与共享缓存，不调度读库（不唤醒数据库）。
  */
-export async function readMarketingPricing(runtime: PricingRuntime) {
-  const cached = await pricingCache.read(runtime, serverPricingSnapshot)
+export async function readMarketingPricing(
+  runtime: PricingRuntime,
+  { cachedOnly = false }: { cachedOnly?: boolean } = {},
+) {
+  const cached = await pricingCache.read(runtime, serverPricingSnapshot, { refresh: !cachedOnly })
   const { project: _project, ...catalog } = cached
   // 公开页面保留定价内容，支付未配置或配置错误时关闭全部购买入口。
   const providers = readinessOrClosed(() =>
