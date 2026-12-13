@@ -18,6 +18,18 @@ afterEach(() => {
 })
 
 describe('AnnouncementBanner', () => {
+  it("读取失败（null）保留当前公告，确认的空值（''）才清除", async () => {
+    render(<AnnouncementBanner initial="维护通知" />)
+    api.getAnnouncement.mockResolvedValueOnce(null)
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(api.getAnnouncement).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('status').textContent).toBe('维护通知')
+    api.getAnnouncement.mockResolvedValueOnce('')
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(api.getAnnouncement).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('前台每分钟刷新；标签页隐藏时不访问服务端，回到前台立即读取一次', async () => {
     render(<AnnouncementBanner initial="" />)
     expect(api.getAnnouncement).not.toHaveBeenCalled()
@@ -123,5 +135,18 @@ describe('AnnouncementBanner', () => {
     expect(api.getAnnouncement).not.toHaveBeenCalled()
     expect(screen.getByRole('status').textContent).toBe('已有公告')
     hidden.mockRestore()
+  })
+
+  it('服务端冷库超时（initial 为 null）时水合后补读一次；轮询读到 null 时保留当前内容', async () => {
+    render(<AnnouncementBanner initial={null} poll />)
+    expect(screen.queryByRole('status')).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(api.getAnnouncement).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('status').textContent).toBe('维护通知')
+
+    api.getAnnouncement.mockResolvedValue(null)
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(api.getAnnouncement).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('status').textContent).toBe('维护通知')
   })
 })

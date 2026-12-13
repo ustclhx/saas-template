@@ -28,7 +28,6 @@ vi.mock('@tanstack/react-start', async (importOriginal) => ({
 vi.mock('@tanstack/react-start/server', () => ({ getRequest: vi.fn() }))
 vi.mock('./html-attributes.ts', () => ({ getProjectHtmlAttributes: vi.fn(() => ({})) }))
 vi.mock('../seo/origin.functions.ts', () => ({
-  getSafeImpersonation: vi.fn(),
   getSeoOrigin: vi.fn(),
   getAnalyticsSites: vi.fn(),
 }))

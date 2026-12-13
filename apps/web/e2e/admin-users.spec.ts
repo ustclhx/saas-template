@@ -201,6 +201,21 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     const banner = page.getByRole('status', { name: 'Impersonation' })
     await expect(banner).toContainText(email)
     await expect(banner).toContainText(admin.email)
+    // 带共享缓存头的公开响应（分享页，含未登记类型的 404）里不能有会话内容：HTML 与序列化的加载数据都不含
+    // 模拟双方的邮箱，横幅只在水合后经 private, no-store 的读取补上（模板 0.22.0 审查 r1 第 1 项）。
+    const share = await page.request.get('/s/sample/sample_preview_token_00000000000000000000000')
+    expect(share.headers()['cache-control']).toMatch(/^public, s-maxage=\d+$/)
+    const shareHtml = await share.text()
+    expect(shareHtml).not.toContain(email)
+    expect(shareHtml).not.toContain(admin.email)
+    // 本机登录标记被清掉（或存储不可用）时，直接整页打开公开页，水合后仍读到并显示模拟登录提示（审查 r2 第 5 项）
+    await page.evaluate(() => localStorage.clear())
+    for (const path of ['/s/sample/sample_preview_token_00000000000000000000000', '/pricing']) {
+      await page.goto(path)
+      const publicBanner = page.getByRole('status', { name: message('impersonation_label') })
+      await expect(publicBanner).toContainText(email)
+      await expect(publicBanner).toContainText(admin.email)
+    }
     const result = await checkout(page, target.slug)
     expect(result.rejected).toBe(true)
     expect(result.message).toContain('Sensitive actions')

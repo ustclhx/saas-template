@@ -16,11 +16,7 @@ import { getDocumentLang } from '../features/i18n/document-lang.isomorphic.ts'
 import { LanguageAssist } from '../features/i18n/language-assist.tsx'
 import { LanguageControls } from '../features/i18n/language-controls.tsx'
 import { privateMeta } from '../features/seo/metadata.ts'
-import {
-  getAnalyticsSites,
-  getSafeImpersonation,
-  getSeoOrigin,
-} from '../features/seo/origin.functions.ts'
+import { getAnalyticsSites, getSeoOrigin } from '../features/seo/origin.functions.ts'
 import { getHtmlAttributes } from '../features/theme/html-attributes.isomorphic.ts'
 import { RootDocument } from '../features/theme/root-document.tsx'
 import { SiteSettings } from '../features/theme/site-settings.tsx'
@@ -33,14 +29,17 @@ export const Route = createRootRoute({
     documentLang: getDocumentLang(location.pathname),
   }),
   loader: async () => {
-    const [impersonation, announcement, appUrl, { plausible, pvuv }] = await Promise.all([
-      getSafeImpersonation(),
+    // 公开页不为可选数据等冷库：公告读库有 500 ms 截止（server/optional-read.ts），超时按「暂未读到」返回，
+    // 横幅水合后补读；站点地址与统计配置只读环境变量，不访问数据库。
+    // 根加载数据会进入公开页的 HTML（分享页带共享缓存头），这里不放任何会话相关的内容：
+    // 模拟登录横幅在水合后自行读取（impersonation-banner.tsx）。
+    const [announcement, appUrl, { plausible, pvuv }] = await Promise.all([
       getAnnouncement(),
       getSeoOrigin(),
       getAnalyticsSites(),
     ])
     // 未配置 pvuv 时不加这个键：水合数据与未引入 pvuv 时逐字节相同
-    return { impersonation, announcement, appUrl, plausible, ...(pvuv ? { pvuv } : {}) }
+    return { announcement, appUrl, plausible, ...(pvuv ? { pvuv } : {}) }
   },
   staleTime: Infinity,
   head: ({ matches, loaderData }) => ({
@@ -96,7 +95,7 @@ function RootErrorComponent({ error }: ErrorComponentProps) {
 
 function RootComponent() {
   const loaderData = Route.useLoaderData()
-  const { impersonation, announcement } = loaderData
+  const { announcement } = loaderData
   const { htmlAttributes, documentLang } = Route.useRouteContext()
   // 后台侧栏、认证页脚与工作台侧边栏布局自带控件，路由也可用 staticData.floatingControls = false 声明不需要，
   // 避免浮动控件遮挡正文。
@@ -127,7 +126,7 @@ function RootComponent() {
       lang={documentLang}
     >
       <ProductAnalytics pvuvConfigured={'pvuv' in loaderData} />
-      <ImpersonationBanner viewer={impersonation} />
+      <ImpersonationBanner />
       <AnnouncementBanner initial={announcement} poll={!adminPage} />
       {templateConfig.i18n.enabled && !hasInlineControls && <LanguageControls />}
       <Outlet />

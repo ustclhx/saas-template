@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { publicReadFunctionId } from '../../../scripts/public-read-function-ids.ts'
 import { baseLocale, getLocale, isLocale } from '../../paraglide/runtime.js'
+import { PUBLIC_READ_HEADER } from '../../server/public-read.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { languageUrl } from './preference.ts'
@@ -209,6 +211,75 @@ describe('公开页语言只由 URL 决定（multilingual-seo 2.2、2.4）', () 
     )
     expect(await response.text()).toBe(other)
     expect(response.headers.get('set-cookie')).toBeNull()
+  })
+})
+
+describe('公开读取只对服务端登记的函数生效（不只信请求头）', () => {
+  // 开发服务器的函数 ID：base64url 编码的 {file, export}；生产构建由 generateFunctionId 给登记函数加前缀
+  const devId = (file: string, name: string) =>
+    Buffer.from(
+      JSON.stringify({
+        file: `/${file}?tss-serverfn-split`,
+        export: `${name}_createServerFn_handler`,
+      }),
+    ).toString('base64url')
+  const call = (id: string) =>
+    localizeRequest(
+      new Request(`${origin}/_serverFn/${id}`, {
+        headers: {
+          [PUBLIC_READ_HEADER]: '1',
+          'x-user': 'one',
+          'x-locale': other ?? baseLocale,
+          cookie: `PARAGLIDE_LOCALE=${baseLocale}`,
+          referer: `${origin}/account`,
+        },
+      }),
+      runtime,
+      async () => new Response(getLocale()),
+    )
+  const other = templateConfig.i18n.locales.find((locale) => locale !== baseLocale)
+
+  it('请求头发往受保护函数（通知读取）时照常同步账号语言并返回私有缓存头', async () => {
+    if (!templateConfig.i18n.enabled || !other) return
+    const { requireFreshSession } = await import('@saas/auth')
+    vi.mocked(requireFreshSession).mockClear()
+    for (const id of [
+      devId('src/features/notifications/notifications.functions.ts', 'getNotifications'),
+      publicReadFunctionId(
+        'src/features/notifications/notifications.functions.ts',
+        'getNotifications',
+      ),
+      // 伪造的 ID：任意十六进制、旧前缀加公开函数 ID、公开函数 ID 加后缀，都不在构建时的集合里
+      'a'.repeat(64),
+      `public-read-${publicReadFunctionId('src/features/marketing/pricing.functions.ts', 'getMarketingPricing')}`,
+      `${publicReadFunctionId('src/features/marketing/pricing.functions.ts', 'getMarketingPricing')}x`,
+    ]) {
+      const response = await call(id)
+      expect(await response.text()).toBe(other)
+      expect(response.headers.get('cache-control')).toBe('private, no-store')
+      expect(response.headers.get('set-cookie')).toContain(`PARAGLIDE_LOCALE=${other}`)
+    }
+    expect(requireFreshSession).toHaveBeenCalledTimes(5)
+  })
+
+  it('登记的公开读取函数不读会话，按语言 Cookie 继续', async () => {
+    if (!templateConfig.i18n.enabled || !other) return
+    const { requireFreshSession } = await import('@saas/auth')
+    vi.mocked(requireFreshSession).mockClear()
+    for (const id of [
+      devId('src/features/marketing/pricing.functions.ts', 'getMarketingPricing'),
+      // 生产构建的定价读取 ID：框架默认 ID，与 0.21.1 生产包相同，发布前打开的页面照常可用
+      'c05ac382f275eea1c31b8fc2da11eb53154d99a62de17d502d2b4db48fde05c0',
+      // 尾斜杠、多余路径段：与框架分发一致，只取 /_serverFn/ 后的首个路径段
+      'c05ac382f275eea1c31b8fc2da11eb53154d99a62de17d502d2b4db48fde05c0/',
+      'c05ac382f275eea1c31b8fc2da11eb53154d99a62de17d502d2b4db48fde05c0/extra',
+    ]) {
+      const response = await call(id)
+      expect(await response.text()).toBe(baseLocale)
+      expect(response.headers.get('cache-control')).toBeNull()
+      expect(response.headers.get('set-cookie')).toBeNull()
+    }
+    expect(requireFreshSession).not.toHaveBeenCalled()
   })
 })
 

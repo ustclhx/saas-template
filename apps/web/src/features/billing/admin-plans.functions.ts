@@ -23,11 +23,9 @@ export const saveAdminPlanModels = createServerFn({ method: 'POST' })
       const id = await withAdminAction(context, 'admin.plan.models.update', (scope) =>
         updateAdminPlanModels(scope, data),
       )
-      // 事务提交后从业务库重读，避免公开查询缓存返回修改前的权限。
-      await pricingCache.refresh(
-        getWebRuntime().cache,
-        () => readPricingCatalog(context.db),
-        'admin',
+      // 事务提交后从业务库重读（不经查询缓存）并写入共享缓存；约 10 秒后再确认写一次，纠正保存前开始的旧刷新。
+      await pricingCache.refreshAfterSave(getWebRuntime(), (started) =>
+        readPricingCatalog(context.db, started),
       )
       return { ok: true as const, id }
     } catch (error) {

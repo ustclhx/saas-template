@@ -11,6 +11,7 @@ import {
 } from '../../scripts/plugins/plugins.mjs'
 import templateConfig from '../../template.config.ts'
 import { i18nMessages } from './scripts/i18n-project.ts'
+import { publicReadFunctionIds } from './scripts/public-read-function-ids.ts'
 import { webAlias } from './scripts/web-alias.ts'
 import { APP_AREA_PREFIXES } from './src/features/i18n/app-area.ts'
 
@@ -48,6 +49,7 @@ export default defineConfig({
         // 单元测试会引用 Paraglide 编译产物（src/paraglide），与 vite dev / build 一样先编译
         plugins: [
           webAlias(),
+          publicReadFunctionIds(),
           i18nMessages({
             i18n: templateConfig.i18n,
             appAreaPrefixes: APP_AREA_PREFIXES,
@@ -64,6 +66,9 @@ export default defineConfig({
             'cloudflare:email': fileURLToPath(
               new URL('./test/unit-stubs/cloudflare-email.ts', import.meta.url),
             ),
+            'cloudflare:workflows': fileURLToPath(
+              new URL('./test/unit-stubs/cloudflare-workflows.ts', import.meta.url),
+            ),
           },
         },
         test: {
@@ -79,6 +84,7 @@ export default defineConfig({
             {
               plugins: [
                 webAlias(),
+                publicReadFunctionIds(),
                 cloudflareTest(({ inject }) => ({
                   wrangler: { configPath: './test/wrangler.jsonc' },
                   miniflare: {

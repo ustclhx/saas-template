@@ -1,5 +1,6 @@
 import type { PlanFeatures } from '@saas/db'
 import type { customerCatalog } from '../billing/customer-data.ts'
+import type { ProjectPricingData } from './pricing-catalog.project.ts'
 
 export type BillingInterval = 'month' | 'year'
 
@@ -24,7 +25,10 @@ export interface PricingPlan {
   }[]
 }
 
-export type PricingCatalog = Omit<Awaited<ReturnType<typeof customerCatalog>>, 'providers'>
+export type PricingCatalog = Omit<Awaited<ReturnType<typeof customerCatalog>>, 'providers'> & {
+  /** 项目附加的服务端数据（pricing-catalog.project.ts），只在服务端缓存与快照里，不下发浏览器 */
+  readonly project?: ProjectPricingData
+}
 /** 已打开的页面维持原有刷新频率，避免随服务端内存缓存一起缩短轮询间隔。 */
 export const PRICING_POLL_MS = 60 * 60 * 1000
 

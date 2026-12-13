@@ -30,6 +30,7 @@ export const projectOwnedPaths = new Set([
   'apps/web/src/server/project-gate.ts',
   'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
   'apps/web/src/features/admin/step-up/step-up.project.ts',
+  'apps/web/src/features/marketing/pricing-catalog.project.ts',
   'plugins/agents/src/agents.project.ts',
   'plugins/agents/src/tools.project.ts',
   'plugins/studio/src/studio.project.ts',

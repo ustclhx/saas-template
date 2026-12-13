@@ -98,6 +98,7 @@ export async function createNodeCache(options: NodeCacheOptions) {
     }
     return {
       get,
+      // 每条命令只发一次（maxRetriesPerRequest: 0、不重放未完成命令），`retry: false` 无需另行处理
       async put(key, value, options) {
         const ttl = options?.expirationTtl
         if (ttl !== undefined && (!Number.isSafeInteger(ttl) || ttl < 1))
