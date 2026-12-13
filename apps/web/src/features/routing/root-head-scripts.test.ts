@@ -45,7 +45,6 @@ vi.mock('../../server/template-config.ts', async (original) => {
   }
 })
 vi.mock('../seo/origin.functions.ts', () => ({
-  getSafeImpersonation: vi.fn(),
   getSeoOrigin: vi.fn(),
 }))
 vi.mock('../admin/settings-announcement.functions.ts', () => ({ getAnnouncement: vi.fn() }))

@@ -41,11 +41,10 @@ vi.mock('../../server/runtime.ts', async (original) => ({
 import { Route } from '../../routes/__root.tsx'
 
 describe('根 loader 在数据库与认证故障时降级（public-site-availability）', () => {
-  it('runtime 的 db / auth 抛错时仍 resolve：无模拟登录、无公告', async () => {
+  it('runtime 的 db / auth 抛错时仍 resolve：公告按「这次没读到」（null）返回', async () => {
     const loader = Route.options.loader as unknown as () => Promise<Record<string, unknown>>
     await expect(loader()).resolves.toMatchObject({
-      impersonation: null,
-      announcement: '',
+      announcement: null,
       appUrl: 'https://example.test',
     })
   })
@@ -54,11 +53,7 @@ describe('根 loader 在数据库与认证故障时降级（public-site-availabi
     const loader = Route.options.loader as unknown as () => Promise<Record<string, unknown>>
     const data = await loader()
     expect(data.plausible).toBeNull()
-    expect(Object.keys(data).sort()).toEqual([
-      'announcement',
-      'appUrl',
-      'impersonation',
-      'plausible',
-    ])
+    // 根加载数据不含会话相关内容（模拟登录由横幅水合后读取）
+    expect(Object.keys(data).sort()).toEqual(['announcement', 'appUrl', 'plausible'])
   })
 })

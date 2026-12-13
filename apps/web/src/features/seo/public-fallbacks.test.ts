@@ -22,7 +22,6 @@ const state = vi.hoisted(() => ({
   stored: undefined as unknown,
   /** 设置读库前的等待，模拟冷库 */
   findDelayMs: 0,
-  impersonation: vi.fn(),
 }))
 vi.mock('../../server/runtime.ts', async (original) => ({
   ...(await original<typeof import('../../server/runtime.ts')>()),
@@ -41,11 +40,9 @@ vi.mock('@saas/db', async (original) => ({
     },
   }),
 }))
-vi.mock('../admin/impersonation.functions.ts', () => ({ getImpersonation: state.impersonation }))
 
 import { log } from '@saas/shared/log'
 import { getAnnouncement } from '../admin/settings-announcement.functions.ts'
-import { getSafeImpersonation } from './origin.functions.ts'
 
 const cache = (overrides: Partial<Record<'get' | 'put' | 'delete', unknown>> = {}) => ({
   get: vi.fn(async () => null),
@@ -97,15 +94,23 @@ describe('公告读取降级（public-site-availability「运行时设置值损�
       },
     ],
     [
-      '没有请求 runtime（构建期预渲染）',
+      '数据库立即拒绝连接',
       () => {
-        state.runtime = undefined
+        state.runtime = {
+          db: {},
+          cache: cache({ get: vi.fn(async () => Promise.reject(new Error('ECONNREFUSED'))) }),
+        }
       },
     ],
-  ])('%s 时按无公告处理并记警告', async (_name, arrange) => {
+  ])('%s 时返回 null（读取失败，保留当前显示）并记警告', async (_name, arrange) => {
     arrange()
-    await expect(getAnnouncement()).resolves.toBe('')
+    await expect(getAnnouncement()).resolves.toBeNull()
     expect(log.warn).toHaveBeenCalledWith('site.announcement_read_failed', expect.anything())
+  })
+
+  it('没有请求 runtime（构建期预渲染）时按无公告写进静态 HTML，横幅之后按轮询读取', async () => {
+    state.runtime = undefined
+    await expect(getAnnouncement()).resolves.toBe('')
   })
 })
 
@@ -139,36 +144,5 @@ describe('冷库截止时间', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('模拟登录读取超过 500 ms 返回 unknown，不缓存', async () => {
-    vi.useFakeTimers()
-    try {
-      state.impersonation.mockReturnValueOnce(new Promise(() => {}))
-      const result = getSafeImpersonation()
-      await vi.advanceTimersByTimeAsync(500)
-      await expect(result).resolves.toBe('unknown')
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-})
-
-describe('模拟登录读取降级', () => {
-  it('会话读取的任何错误都按无模拟登录处理', async () => {
-    for (const error of [
-      new Error('connect ECONNREFUSED'),
-      new AppError('CAPABILITY_UNAVAILABLE', 'Unavailable', { status: 503 }),
-    ]) {
-      state.impersonation.mockRejectedValueOnce(error)
-      await expect(getSafeImpersonation()).resolves.toBeNull()
-    }
-    expect(log.warn).toHaveBeenCalledWith('site.impersonation_read_failed', expect.anything())
-  })
-
-  it('正常读取结果原样返回', async () => {
-    const viewer = { userEmail: 'user@example.test', adminEmail: 'admin@example.test' }
-    state.impersonation.mockResolvedValueOnce(viewer)
-    await expect(getSafeImpersonation()).resolves.toEqual(viewer)
   })
 })

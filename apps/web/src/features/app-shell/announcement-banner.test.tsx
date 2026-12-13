@@ -18,6 +18,18 @@ afterEach(() => {
 })
 
 describe('AnnouncementBanner', () => {
+  it("读取失败（null）保留当前公告，确认的空值（''）才清除", async () => {
+    render(<AnnouncementBanner initial="维护通知" />)
+    api.getAnnouncement.mockResolvedValueOnce(null)
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(api.getAnnouncement).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('status').textContent).toBe('维护通知')
+    api.getAnnouncement.mockResolvedValueOnce('')
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(api.getAnnouncement).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('前台每分钟刷新；标签页隐藏时不访问服务端，回到前台立即读取一次', async () => {
     render(<AnnouncementBanner initial="" />)
     expect(api.getAnnouncement).not.toHaveBeenCalled()

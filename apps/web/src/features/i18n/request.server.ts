@@ -2,6 +2,7 @@ import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { baseLocale, cookieName, isLocale, type Locale } from '../../paraglide/runtime.js'
 import { paraglideMiddleware } from '../../paraglide/server.js'
+import { OPTIONAL_READ_DEADLINE_MS, readWithin } from '../../server/optional-read.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { withAdminLocale } from './admin-locale.server.ts'
@@ -49,12 +50,20 @@ function localizeSiteRequest(
     let locale: Locale | undefined
     if (usesAccountLocale(source)) {
       try {
-        const fresh = await readRequestSession({
+        const read = readRequestSession({
           auth: runtime.auth,
           db: runtime.db,
           headers: request.headers,
         })
-        locale = isLocale(fresh.user.locale) ? fresh.user.locale : baseLocale
+        // server function 请求没有同源来源页时，分不清是公开读取（定价、公告、模拟登录横幅）还是应用区操作。
+        // 账号语言只决定文字语言：最多等截止时间，冷库或连接挂起时按语言 Cookie／默认语言继续，不让公开读取
+        // 等数据库。鉴权不在这里：各 server function 自己读会话（同一请求复用这次读取）。应用区页面仍等账号语言。
+        const result = source.pathname.startsWith('/_serverFn/')
+          ? await readWithin(read, OPTIONAL_READ_DEADLINE_MS)
+          : { done: true as const, value: await read }
+        if (result.done)
+          locale = isLocale(result.value.user.locale) ? result.value.user.locale : baseLocale
+        else log.warn('i18n.account_locale_read_slow', { deadlineMs: OPTIONAL_READ_DEADLINE_MS })
       } catch (error) {
         // 未登录（401/403）按 URL / Cookie 规则；其余错误（数据库不可达等）同样降级为无账号语言，
         // 不能让已登录访客在公开页之间导航时的 server function 失败（public-site-availability）。

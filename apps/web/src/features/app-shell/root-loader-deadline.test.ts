@@ -38,11 +38,13 @@ vi.mock('../../server/runtime.ts', async (original) => ({
 vi.mock('@saas/shared/log', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 vi.stubGlobal('__PRICING_SNAPSHOT__', examplePricingCatalog())
 
+import { getLocale } from '../../paraglide/runtime.js'
 import { Route as RootRoute } from '../../routes/__root.tsx'
 import { Route as PricingRoute } from '../../routes/pricing.tsx'
 import { createWebAuth } from '../../server/auth.ts'
 import { OPTIONAL_READ_DEADLINE_MS } from '../../server/optional-read.ts'
 import { templateConfig } from '../../server/template-config.ts'
+import { localizeRequest } from '../i18n/request.server.ts'
 
 const SECRET = 'root-loader-deadline-secret-0123456789abcdef'
 const sockets = new Set<Socket>()
@@ -129,12 +131,12 @@ const loadRoot = () => (RootRoute.options.loader as () => Promise<Record<string,
 const loadPricing = () => (PricingRoute.options.loader as () => Promise<unknown>)()
 
 describe('数据库挂起时公开页的根布局与定价加载按时返回', () => {
-  it('匿名请求：不为模拟登录读库，公告超时按「暂未读到」返回并交给后台继续', async () => {
+  it('匿名请求：公告超时按「暂未读到」返回并交给后台继续', async () => {
     state.request = new Request('https://app.example/pricing')
     const [root, pricing] = await Promise.all([timed(loadRoot), timed(loadPricing)])
     expect(root.ms).toBeLessThan(LIMIT_MS)
     expect(pricing.ms).toBeLessThan(LIMIT_MS)
-    expect(root.value).toMatchObject({ impersonation: null, announcement: null })
+    expect(root.value).toMatchObject({ announcement: null })
     expect(pricing.value).toMatchObject({ plans: examplePricingCatalog().plans, snapshot: true })
     // 构建快照态的可买状态未确认：结构化数据不输出套餐报价，也就不会宣称缺货
     const head = (PricingRoute.options.head as (context: unknown) => unknown)({
@@ -146,13 +148,44 @@ describe('数据库挂起时公开页的根布局与定价加载按时返回', (
     expect(background.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('带有效签名会话：模拟登录状态超时按「未知」返回，水合后由横幅补查', async () => {
+  it('带有效签名会话：根加载不读会话，加载数据与匿名请求相同（会进入可共享缓存的公开页 HTML）', async () => {
+    state.request = new Request('https://app.example/pricing')
+    const anonymous = await loadRoot()
     state.request = new Request('https://app.example/pricing', {
       headers: { cookie: await sessionCookie() },
     })
     const [root, pricing] = await Promise.all([timed(loadRoot), timed(loadPricing)])
     expect(root.ms).toBeLessThan(LIMIT_MS)
     expect(pricing.ms).toBeLessThan(LIMIT_MS)
-    expect(root.value).toMatchObject({ impersonation: 'unknown', announcement: null })
+    expect(root.value).toEqual(anonymous)
+    expect(Object.keys(root.value).sort()).toEqual(['announcement', 'appUrl', 'plausible'])
+  })
+})
+
+describe('数据库挂起时带会话的 server function 请求不被语言中间件卡住', () => {
+  // 走 server.ts 在所有 server function 前面的同一个 HTTP 中间件（localizeRequest），用真实认证和挂起的数据库。
+  // 有同源 Referer 时按来源页 URL 定语言；没有 Referer 时无法区分公开读取与应用区操作，账号语言最多等截止时间。
+  const serverFn = async (headers: Record<string, string>) => {
+    const runtime = state.runtime as Parameters<typeof localizeRequest>[1]
+    const request = new Request('https://app.example/_serverFn/pricing-read', {
+      headers: { cookie: await sessionCookie(), 'x-tsr-serverfn': 'true', ...headers },
+    })
+    return timed(() => localizeRequest(request, runtime, async () => new Response(getLocale())))
+  }
+
+  it.each([
+    ['有同源 Referer', { referer: 'https://app.example/zh/pricing' }],
+    ['没有 Referer', {}],
+  ])('%s：按时交给处理函数', async (_name, headers) => {
+    const { value, ms } = await serverFn(headers)
+    expect(ms).toBeLessThan(LIMIT_MS)
+    expect(value.status).toBe(200)
+    expect(value.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('没有 Referer 时截止后按语言 Cookie 继续', async () => {
+    if (!templateConfig.i18n.enabled) return
+    const { value } = await serverFn({ cookie: `${await sessionCookie()}; PARAGLIDE_LOCALE=zh` })
+    expect(await value.text()).toBe('zh')
   })
 })

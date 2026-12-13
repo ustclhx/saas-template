@@ -2,7 +2,6 @@ import { themeInitScript } from '@saas/ui'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../seo/origin.functions.ts', () => ({
-  getSafeImpersonation: vi.fn(),
   getSeoOrigin: vi.fn(),
 }))
 vi.mock('../admin/settings-announcement.functions.ts', () => ({ getAnnouncement: vi.fn() }))
