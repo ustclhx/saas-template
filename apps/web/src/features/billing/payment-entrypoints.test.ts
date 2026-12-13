@@ -86,8 +86,8 @@ vi.mock('../../server/template-config.ts', () => ({
     billing: { enabled: true, providers: ['stripe', 'paypal'], refundWindowDays: 30 },
   },
 }))
-vi.mock('../marketing/pricing-data.ts', () => ({
-  createPricingCache: () => async () => mocks.catalog,
+vi.mock('../marketing/pricing-cache.server.ts', () => ({
+  pricingCache: { read: async () => mocks.catalog },
 }))
 vi.mock('../marketing/pricing-snapshot.ts', () => ({ pricingSnapshot: {} }))
 

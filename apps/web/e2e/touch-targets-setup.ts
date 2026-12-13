@@ -8,10 +8,10 @@ import { deactivateSmokeCatalog } from './smoke-setup.ts'
  * 冒烟中途退出、未执行 smoke-teardown 时，worktree 库中仍可能留有启用的冒烟套餐。
  *
  * 另外临时启用示例目录中 pro、team 的 stripe 月付与年付价格（touch-pages 截定价页的月付 / 年付切换），返回的函数在全部用例后恢复。
- * 开发服务器把公开价格目录在内存中缓存 1 小时（features/marketing/pricing-data.ts 的 PRICING_TTL_MS），
+ * 开发服务器先读 60 秒内的内存目录，再读共享缓存。共享目录满 5 分钟后由访问触发刷新，
  * 在用例里改价格时，结果取决于哪个用例先访问 /pricing；这里在任何用例之前写入，
  * touch-targets 与 touch-pages 看到的都是同一份目录，与文件顺序和 -g 筛选无关。
- * 本配置的开发服务器不复用（reuseExistingServer: false），不会带着上一次运行的缓存。
+ * 本配置的开发服务器和共享缓存均不跨测试运行复用。
  */
 export default async function touchTargetsSetup() {
   await catalogSetup()
@@ -25,7 +25,7 @@ export default async function touchTargetsSetup() {
   //     "select pp.id, p.key, pp.interval, pp.active from plan_price pp join plan p on p.id = pp.plan_id
   //      where p.key in ('pro','team') and pp.provider = 'stripe' and pp.interval is not null"
   //   …  -c "update plan_price set active = false where id in ('<id>', '<id>')"
-  // 库名见 .env.worktree 的 DATABASE_URL；开发服务器缓存价格目录 1 小时，停用后重启它。
+  // 库名见 .env.worktree 的 DATABASE_URL；停用后按 docs/05-billing.md「公开定价的刷新」核对。
   const sql = fixtureDb()
   let activated: string[]
   try {

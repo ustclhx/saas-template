@@ -283,7 +283,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
     await grantStepUp(sql, userId)
 
     // 定价页月付 / 年付切换用的年付价格由本配置的 globalSetup（e2e/touch-targets-setup.ts）在任何用例之前启用、
-    // 全部用例后恢复：开发服务器把公开价格目录缓存 1 小时，在这里改会依赖用例顺序
+    // 全部用例后恢复：各用例共用定价缓存，在这里改会依赖用例顺序
 
     // 通知：铃铛弹层里有未读行（行尾「标为已读」小图标按钮）
     for (const title of ['Export finished', 'Credits granted', 'Weekly summary'])

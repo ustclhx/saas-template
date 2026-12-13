@@ -8,7 +8,7 @@
 
 `WebRuntime.files` 为可选 `Capability<Storage>`：Node 在 C 未交付时使用 `{ available: false }`，省略字段也明确拒绝。HTTP 文件入口与文件 Server Function middleware 在读取认证、数据库或写文件之前检查能力。两个媒体提交 POST 通过 `getFileMediaHttpDeps()` 先检查文件能力，再获取原 AI 依赖；即使 B 已提供 Workflow，也不会产生任务行或 credit hold。媒体 GET、取消和文本聊天保留原路径。C 接入时装配真实 `Storage`、`MediaOutputCopier` 与既有 AI 下载能力，不提供成功占位实现。
 
-`WebRuntime.publicDb` 是借用的 Database facade；Cloudflare 使用 cached Hyperdrive，Node 后续使用 app pool。定价读取不关闭借用池；构建快照脚本关闭自己创建的连接。公开语言路径只使用 URL/Cookie，不提前取 db/auth；数据库不可达时展示定价快照，支付配置错误时关闭购买。
+`WebRuntime.publicDb` 是借用的 Database facade；Cloudflare 使用 cached Hyperdrive，Node 使用 app pool。定价目录通过 `WebRuntime.background` 在后台刷新，不关闭借用池；构建快照脚本关闭自己创建的连接。公开语言路径只使用 URL/Cookie，不提前取 db/auth；数据库不可达时沿用缓存目录，无缓存时展示定价快照，支付配置错误时关闭购买。
 
 growth 使用 runtime 标量、可信 clientIp、auth policy 限流及中立邮件队列。Newsletter 在新增/重置订阅前检查队列，后台邀请在事务前检查队列；waitlist 报名独立于发信能力。Turnstile 关闭后 IP/邮箱限流继续执行。
 
