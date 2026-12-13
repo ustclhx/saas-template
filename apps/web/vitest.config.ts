@@ -64,6 +64,9 @@ export default defineConfig({
             'cloudflare:email': fileURLToPath(
               new URL('./test/unit-stubs/cloudflare-email.ts', import.meta.url),
             ),
+            'cloudflare:workflows': fileURLToPath(
+              new URL('./test/unit-stubs/cloudflare-workflows.ts', import.meta.url),
+            ),
           },
         },
         test: {

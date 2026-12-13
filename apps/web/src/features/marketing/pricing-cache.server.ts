@@ -3,11 +3,11 @@ import type { KeyValueStore } from '@saas/platform'
 import { log } from '@saas/shared/log'
 import type { WebRuntime } from '../../server/runtime.ts'
 import type { PricingCatalog } from './pricing-data.ts'
-import { readPricingCatalog, type VersionedPricingCatalog } from './pricing-read.ts'
+import { readPricingCatalog } from './pricing-read.ts'
 
 /**
- * 共享缓存键。条目格式升级为带 `version` 后仍用同一个键：滚动发布期间新旧实例读写同一份，
- * 旧实例写入的条目没有 `version`，新实例把它当作最旧的版本（见 isNewerEntry）。
+ * 共享缓存键。条目格式与上一版相同（目录 + fetchedAt）：滚动发布期间新旧实例读写同一份，
+ * 上一版写入的条目若带 `version` 字段，新实例忽略它。
  */
 export const PRICING_CACHE_KEY = 'pricing:catalog:v1'
 const MEMORY_TTL_MS = 60_000
@@ -16,53 +16,25 @@ export const CATALOG_REFRESH_MS = 5 * 60_000
 /** 后台刷新失败后，同一实例至少隔这么久才再查库（冷库、数据库不可达时不按请求频率唤醒数据库） */
 export const REFRESH_RETRY_MS = 60_000
 /**
- * 版本倒退的判定：较低版本的读取比较高版本的读取晚开始这么久以上，只能是数据库回到了更早的状态
- * （时间点恢复、换库），这时以较晚的读取为准，否则共享缓存里的旧高版本会一直赢。
- * 数据库快照随时间单调推进，正常运行时不会出现；墙钟只用于这项判定，余量远大于实例间的时钟偏差。
+ * 管理员保存后，再隔这么久从业务库重读一次并写入（确认写），纠正保存前已经开始、保存后才写回的旧刷新。
+ * 旧刷新从开始读库到发出共享写入最多：读库截止 3 秒（PRICING_READ_TIMEOUT_MS，超时的结果作废）
+ * + 读共享副本截止 0.5 秒；共享写入只发一次、不重放（`retry: false`），本实例最多再等 0.5 秒，合计 4 秒。
+ * 余下约 6 秒留给已发出的那次写入在存储端完成。Workers 的 waitUntil 在响应后还能运行 30 秒
+ * （https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ，2026-12-13 核对），10 秒在其内；
+ * Node 自托管的后台任务没有时限，停机排空时最多等 30 秒（@saas/platform/node createNodeBackgroundTasks）。
  */
-export const VERSION_RESET_MS = 10 * 60_000
+export const ADMIN_CONFIRM_DELAY_MS = 10_000
 
 export interface PricingCacheEntry {
   readonly catalog: PricingCatalog
-  /** 数据库快照版本（pricing-read.ts）；旧版本实例写入的条目没有 */
-  readonly version?: string
-  /** 这次读库开始的墙钟时间：只用于安排刷新与版本倒退判定，不用来比较数据新旧 */
+  /** 这次从业务库（不经查询缓存）开始读取的时间：开始得晚的读取看到的数据不旧于开始得早的，用它比较新旧 */
   readonly fetchedAt: number
-}
-
-function parseVersion(version: string): { xmax: bigint; running: number } | undefined {
-  const [, xmax, xip = ''] = version.split(':')
-  if (!xmax || !/^\d+$/.test(xmax)) return undefined
-  return { xmax: BigInt(xmax), running: xip ? xip.split(',').length : 0 }
-}
-
-/**
- * 比较两个快照版本：> 0 表示 a 更新。快照 xmax 随时间只增不减（64 位事务号，不回绕）；xmax 相同时，
- * 较晚的快照里仍在进行的事务只会更少（新事务的号都 ≥ xmax），所以进行中的事务越少越新。
- * 两项都相同的快照看到的已提交数据相同。没有版本（旧格式）视为最旧。
- */
-export function compareCatalogVersions(a: string | undefined, b: string | undefined): number {
-  const left = a === undefined ? undefined : parseVersion(a)
-  const right = b === undefined ? undefined : parseVersion(b)
-  if (!left || !right) return (left ? 1 : 0) - (right ? 1 : 0)
-  if (left.xmax !== right.xmax) return left.xmax > right.xmax ? 1 : -1
-  return right.running - left.running
-}
-
-/** a 是否比 b 新：先比版本；数据库版本倒退时以较晚的读取为准；都没有版本时按旧规则比读取时间。 */
-export function isNewerEntry(a: PricingCacheEntry, b: PricingCacheEntry): boolean {
-  const order = compareCatalogVersions(a.version, b.version)
-  if (order === 0)
-    return a.version === undefined && b.version === undefined && a.fetchedAt > b.fetchedAt
-  const versioned = a.version !== undefined && b.version !== undefined
-  if (order < 0) return versioned && a.fetchedAt - b.fetchedAt > VERSION_RESET_MS
-  return !(versioned && b.fetchedAt - a.fetchedAt > VERSION_RESET_MS)
 }
 
 function newer(a: PricingCacheEntry | undefined, b: PricingCacheEntry | undefined) {
   if (!a) return b
   if (!b) return a
-  return isNewerEntry(b, a) ? b : a
+  return b.fetchedAt > a.fetchedAt ? b : a
 }
 
 /** 读取不能拖住首屏，写入也不能无限占用实例的刷新标记。 */
@@ -83,8 +55,12 @@ async function cacheOperation<T>(operation: 'read' | 'write', run: () => Promise
   }
 }
 
-function readShared(cache: KeyValueStore) {
-  return cacheOperation('read', () => cache.get<PricingCacheEntry>(PRICING_CACHE_KEY, 'json'))
+async function readShared(cache: KeyValueStore) {
+  const entry = await cacheOperation('read', () =>
+    cache.get<PricingCacheEntry>(PRICING_CACHE_KEY, 'json'),
+  )
+  // 只取目录与时间：上一版条目里的其他字段（如 version）不再使用
+  return entry && { catalog: entry.catalog, fetchedAt: entry.fetchedAt }
 }
 
 type PricingCacheRuntime = Pick<WebRuntime, 'cache' | 'db' | 'background'>
@@ -92,32 +68,32 @@ type PricingCacheRuntime = Pick<WebRuntime, 'cache' | 'db' | 'background'>
 /**
  * 只跨请求保存普通数据和刷新状态，不能复用 Worker 的数据库客户端或 I/O Promise。
  *
- * 新旧判断只看数据库快照版本：读者在本地与共享副本之间取较新的一份，读路径从不写共享缓存。
- * 刷新（后台到期刷新、管理员保存后）从不经查询缓存的业务库读一次，读一次共享副本比较，
- * 只在自己更新时写一次（每轮最多一次共享写入）。
+ * 新旧只看 fetchedAt（从不经查询缓存的业务库开始读取的时间）：读者在本地与共享副本之间取较新的一份，
+ * 读路径从不写共享缓存。刷新（后台到期刷新、管理员保存后）读库一次、读一次共享副本比较，
+ * 共享副本不比自己新就写一次（内容没变也写，成功核验同样推后下一次刷新）；写入只发一次、不重放。
  *
- * KV 没有比较后写入：两个刷新几乎同时进行时，读到较旧快照的一方可能在较新的一方之后写入，共享副本回到较旧的
- * 目录。持有较新目录的实例按取新规则继续用自己的；共享副本在之后第一次成功写入的刷新时被纠正——
- * 该刷新在某个实例收到请求、且它手上的目录（取本地与共享中较新的）已读库满 CATALOG_REFRESH_MS 时触发，
- * 需要读库成功、共享写入成功（未被限流），写入后各地读到新值还要经过 KV 的传播时间。
- * 期间只持有旧副本的实例显示较旧的目录；结账始终以服务端实时价格为准。
+ * KV 没有比较后写入：两个刷新几乎同时进行时，开始得早的一方可能在开始得晚的一方之后写入，共享副本回到它的目录。
+ * 持有较新目录的实例按取新规则继续用自己的。共享副本由之后第一次写入成功的刷新纠正：
+ * 管理员保存触发的刷新另有约 10 秒后的确认写（ADMIN_CONFIRM_DELAY_MS）；后台刷新在某个实例收到请求、
+ * 且它手上的目录已读库满 CATALOG_REFRESH_MS 时触发，需要读库成功、写入成功（未被限流）。
+ * 写入后各地读到新值还要经过 KV 的传播时间。期间只持有旧副本的实例显示较旧的目录；结账始终以服务端实时价格为准。
+ * fetchedAt 是各实例的墙钟，比较依赖实例间时钟大致同步（偏差远小于两次刷新的间隔）。
  */
 export function createPricingCache(
   now = Date.now,
-  readCatalog: (db: Database) => Promise<VersionedPricingCatalog> = readPricingCatalog,
+  readCatalog: (db: Database) => Promise<PricingCatalog> = readPricingCatalog,
 ) {
   let local: PricingCacheEntry | undefined
   let expiresAt = 0
   let refreshing = false
   let retryAt = 0
 
-  /** 读库一次并与共享副本比较；只在读到的目录比共享副本新时写一次共享缓存。 */
-  async function refresh(cache: KeyValueStore, load: () => Promise<VersionedPricingCatalog>) {
+  /** 读库一次并与共享副本比较；共享副本不比这次读取新时写一次共享缓存。 */
+  async function refresh(cache: KeyValueStore, load: () => Promise<PricingCatalog>) {
     const fetchedAt = now()
     let fresh: PricingCacheEntry
     try {
-      const { catalog, version } = await load()
-      fresh = { catalog, version, fetchedAt }
+      fresh = { catalog: await load(), fetchedAt }
     } catch (error) {
       retryAt = now() + REFRESH_RETRY_MS
       log.warn('pricing.database_unavailable', { error })
@@ -130,8 +106,26 @@ export function createPricingCache(
     // 读不到共享副本就无法比较，不盲写
     if (shared === undefined) return
     if (shared) local = newer(local, shared)
-    if (!shared || isNewerEntry(fresh, shared))
-      await cacheOperation('write', () => cache.put(PRICING_CACHE_KEY, JSON.stringify(fresh)))
+    if (!shared || fresh.fetchedAt >= shared.fetchedAt)
+      await cacheOperation('write', () =>
+        cache.put(PRICING_CACHE_KEY, JSON.stringify(fresh), { retry: false }),
+      )
+  }
+
+  /**
+   * 管理员保存提交后调用：立即刷新写入一次，再在后台约 10 秒后重读并写一次（确认写），
+   * 纠正保存前已开始、保存后才写回的旧后台刷新。没有后台任务能力时只做立即刷新。
+   */
+  async function refreshAfterSave(
+    runtime: Pick<WebRuntime, 'cache' | 'background'>,
+    load: () => Promise<PricingCatalog>,
+    delay: (ms: number) => Promise<void> = (ms) =>
+      new Promise((resolve) => setTimeout(resolve, ms)),
+  ) {
+    await refresh(runtime.cache, load)
+    runtime.background?.waitUntil(
+      delay(ADMIN_CONFIRM_DELAY_MS).then(() => refresh(runtime.cache, load)),
+    )
   }
 
   /**
@@ -164,7 +158,7 @@ export function createPricingCache(
     return local?.catalog ?? snapshot
   }
 
-  return { read, refresh }
+  return { read, refresh, refreshAfterSave }
 }
 
 export const pricingCache = createPricingCache()

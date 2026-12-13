@@ -39,7 +39,7 @@ export async function buildPricingSnapshot(connectionString?: string): Promise<P
     // 构建脚本拥有此连接；业务公开读取只借用运行时 facade。
     const db = createDb(connectionString)
     try {
-      return (await readPricingCatalog(db)).catalog
+      return await readPricingCatalog(db)
     } finally {
       await db.$client.end({ timeout: 1 })
     }

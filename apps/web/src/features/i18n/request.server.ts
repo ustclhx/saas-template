@@ -3,6 +3,7 @@ import { log } from '@saas/shared/log'
 import { baseLocale, cookieName, isLocale, type Locale } from '../../paraglide/runtime.js'
 import { paraglideMiddleware } from '../../paraglide/server.js'
 import { OPTIONAL_READ_DEADLINE_MS, readWithin } from '../../server/optional-read.ts'
+import { PUBLIC_READ_HEADER } from '../../server/public-read.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { withAdminLocale } from './admin-locale.server.ts'
@@ -48,16 +49,20 @@ function localizeSiteRequest(
   return run(async () => {
     const source = languageUrl(request)
     let locale: Locale | undefined
-    if (usesAccountLocale(source)) {
+    // 声明为公开读取的 server function（server/public-read.ts）：不查实时会话，按语言 Cookie／默认语言继续，
+    // 带会话的访客在公开页上的读取不连接数据库。只影响文字语言，鉴权由各函数自己读会话。
+    const publicRead =
+      url.pathname.startsWith('/_serverFn/') && request.headers.get(PUBLIC_READ_HEADER) === '1'
+    if (!publicRead && usesAccountLocale(source)) {
       try {
         const read = readRequestSession({
           auth: runtime.auth,
           db: runtime.db,
           headers: request.headers,
         })
-        // server function 请求没有同源来源页时，分不清是公开读取（定价、公告、模拟登录横幅）还是应用区操作。
-        // 账号语言只决定文字语言：最多等截止时间，冷库或连接挂起时按语言 Cookie／默认语言继续，不让公开读取
-        // 等数据库。鉴权不在这里：各 server function 自己读会话（同一请求复用这次读取）。应用区页面仍等账号语言。
+        // 其余 server function 请求（如模拟登录横幅的私有读取）没有同源来源页时，账号语言最多等截止时间，
+        // 冷库或连接挂起时按语言 Cookie／默认语言继续。鉴权不在这里：各 server function 自己读会话
+        // （同一请求复用这次读取）。应用区页面仍等账号语言。
         const result = source.pathname.startsWith('/_serverFn/')
           ? await readWithin(read, OPTIONAL_READ_DEADLINE_MS)
           : { done: true as const, value: await read }

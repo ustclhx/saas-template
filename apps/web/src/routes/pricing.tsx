@@ -80,7 +80,8 @@ function PricingFailed() {
 }
 
 /** 快重读（cachedOnly）只查共享缓存，小时轮询正常读取 */
-const readPricing = (cachedOnly: boolean) => getMarketingPricing({ data: { cachedOnly } })
+const readPricing = (cachedOnly: boolean, signal: AbortSignal) =>
+  getMarketingPricing({ data: { cachedOnly }, signal })
 
 function PricingPage() {
   const router = useRouter()

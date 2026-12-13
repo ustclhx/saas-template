@@ -2,12 +2,9 @@ import { env } from 'cloudflare:workers'
 import { createDb, plan, planPrice } from '@saas/db'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  compareCatalogVersions,
-  createPricingCache,
-} from '../src/features/marketing/pricing-cache.server.ts'
+import { createPricingCache } from '../src/features/marketing/pricing-cache.server.ts'
 import { readPricingCatalog } from '../src/features/marketing/pricing-read.ts'
 import { adminCache } from './admin-test-resources.ts'
 
@@ -66,11 +63,7 @@ describe('公开套餐数据库读取', () => {
           currency: 'USD',
         },
       ])
-      const { catalog: snapshot, version } = await readPricingCatalog(db)
-      // 版本与数据出自同一快照；写入之后再读，版本严格变大（直接 SQL 写入同样推进）
-      await db.execute(sql`update plan set credits = credits where id = ${planId}`)
-      const after = await readPricingCatalog(db)
-      expect(compareCatalogVersions(after.version, version)).toBeGreaterThan(0)
+      const snapshot = await readPricingCatalog(db)
       expect(snapshot.plans.find((p) => p.id === planId)?.credits).toBe(1234)
       expect(snapshot.plans.some((p) => p.id === inactivePlanId)).toBe(false)
       expect(snapshot.prices.filter((p) => p.planId === planId)).toMatchObject([

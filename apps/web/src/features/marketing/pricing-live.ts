@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { timedRead } from '../app-shell/timed-read.ts'
 import { PRICING_POLL_MS } from './pricing-data.ts'
 
 /**
@@ -6,6 +7,8 @@ import { PRICING_POLL_MS } from './pricing-data.ts'
  * 同时打开的大量页面不会同一时刻打到服务端。
  */
 export const SNAPSHOT_RETRY_MS = [1000, 2000, 4000, 8000] as const
+/** 单次读取超过这个时间就中止请求、按失败处理：挂起的读取不会让加载态停在原地，也不与下一笔重叠 */
+export const LIVE_PRICING_READ_TIMEOUT_MS = 10_000
 
 /**
  * - `ready`：正式目录（共享缓存或数据库），可以展示金额与可买状态；
@@ -19,31 +22,52 @@ export type LivePricingStatus = 'ready' | 'loading' | 'unavailable'
  * 快重读 `read(true)` 只查共享缓存、不调度读库（另一实例写好的目录随时可见，重读再多也不唤醒数据库），
  * 只在前台标签执行，隐藏时暂停、回到前台继续。已打开的页面按小时 `read(false)` 正常读取；
  * 拿到正式目录后，任何返回快照的读取都不会把它换回快照。
+ * 每次读取带 AbortSignal：超时（LIVE_PRICING_READ_TIMEOUT_MS）或卸载时中止；同一时间最多一笔读取。
  */
 export function useLivePricing<T extends { readonly snapshot?: true }>(
   initial: T,
-  read: (cachedOnly: boolean) => Promise<T>,
+  read: (cachedOnly: boolean, signal: AbortSignal) => Promise<T>,
 ) {
   const [catalog, setCatalog] = useState(initial)
   const [status, setStatus] = useState<LivePricingStatus>(initial.snapshot ? 'loading' : 'ready')
   useEffect(() => {
     setCatalog(initial)
     setStatus(initial.snapshot ? 'loading' : 'ready')
-    let active = true
+    const lifetime = new AbortController()
     let trusted = !initial.snapshot
     let attempt = 0
+    let reading = false
     let retry: ReturnType<typeof setTimeout> | undefined
     const accept = (refreshed: T) => {
-      if (!active || refreshed.snapshot) return false
+      if (lifetime.signal.aborted || refreshed.snapshot) return false
       trusted = true
       setCatalog(refreshed)
       setStatus('ready')
       return true
     }
+    /** 同一时间最多一笔读取；上一笔未结束时跳过这次 */
+    const readOnce = async (cachedOnly: boolean) => {
+      if (reading) return false
+      reading = true
+      try {
+        return accept(
+          await timedRead(
+            (signal) => read(cachedOnly, signal),
+            LIVE_PRICING_READ_TIMEOUT_MS,
+            lifetime.signal,
+          ),
+        )
+      } catch {
+        // 网络不可达、超时：快重读继续按间隔重试；小时轮询保留当前展示（结账入口始终重新读取服务端价格）
+        return false
+      } finally {
+        reading = false
+      }
+    }
     const scheduleQuickRead = () => {
       clearTimeout(retry)
       retry = undefined
-      if (trusted || document.hidden) return
+      if (trusted || document.hidden || lifetime.signal.aborted) return
       const base = SNAPSHOT_RETRY_MS[attempt]
       if (base === undefined) {
         setStatus('unavailable')
@@ -51,37 +75,30 @@ export function useLivePricing<T extends { readonly snapshot?: true }>(
       }
       retry = setTimeout(
         async () => {
-          retry = undefined
           attempt += 1
-          try {
-            if (accept(await read(true))) return
-          } catch {
-            // 网络不可达时继续按间隔重试
-          }
-          if (active) scheduleQuickRead()
+          await readOnce(true)
+          retry = undefined
+          scheduleQuickRead()
         },
         base * (0.5 + Math.random()),
       )
     }
     const onVisibilityChange = () => {
+      // 读取进行中（retry 仍占着）不另排一笔，读完后自行续排
       if (document.hidden) {
-        clearTimeout(retry)
-        retry = undefined
+        if (!reading) {
+          clearTimeout(retry)
+          retry = undefined
+        }
       } else if (retry === undefined) scheduleQuickRead()
     }
     if (initial.snapshot) {
       document.addEventListener('visibilitychange', onVisibilityChange)
       scheduleQuickRead()
     }
-    const timer = setInterval(async () => {
-      try {
-        accept(await read(false))
-      } catch {
-        // 网络不可达时保留当前展示；结账入口始终重新读取服务端价格。
-      }
-    }, PRICING_POLL_MS)
+    const timer = setInterval(() => void readOnce(false), PRICING_POLL_MS)
     return () => {
-      active = false
+      lifetime.abort()
       clearTimeout(retry)
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)

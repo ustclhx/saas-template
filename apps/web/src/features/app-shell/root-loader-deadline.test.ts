@@ -43,19 +43,24 @@ import { Route as RootRoute } from '../../routes/__root.tsx'
 import { Route as PricingRoute } from '../../routes/pricing.tsx'
 import { createWebAuth } from '../../server/auth.ts'
 import { OPTIONAL_READ_DEADLINE_MS } from '../../server/optional-read.ts'
+import { publicRead } from '../../server/public-read.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { localizeRequest } from '../i18n/request.server.ts'
+import { getMarketingPricing } from '../marketing/pricing.functions.ts'
 
 const SECRET = 'root-loader-deadline-secret-0123456789abcdef'
 const sockets = new Set<Socket>()
 let server: Server
 let port = 0
+/** 挂起端口收到的数据库连接数：连接即会唤醒冷库 */
+let connections = 0
 const hangingDb = () =>
   createDb(`postgres://app:app@127.0.0.1:${port}/db`, { connect_timeout: 30, max: 2 })
 
 beforeAll(async () => {
   server = createServer((socket) => {
     // 接受连接，不回 Postgres 握手：与冷库或网络挂起时的表现相同
+    connections++
     sockets.add(socket)
     socket.on('close', () => sockets.delete(socket))
   })
@@ -163,27 +168,67 @@ describe('数据库挂起时公开页的根布局与定价加载按时返回', (
 })
 
 describe('数据库挂起时带会话的 server function 请求不被语言中间件卡住', () => {
-  // 走 server.ts 在所有 server function 前面的同一个 HTTP 中间件（localizeRequest），用真实认证和挂起的数据库。
-  // 有同源 Referer 时按来源页 URL 定语言；没有 Referer 时无法区分公开读取与应用区操作，账号语言最多等截止时间。
-  const serverFn = async (headers: Record<string, string>) => {
+  // 走 server.ts 在所有 server function 前面的同一个 HTTP 中间件（localizeRequest），用真实认证和挂起的数据库，
+  // 处理函数是真实的定价读取（cachedOnly 快重读）。公开读取的请求头取自真实的 publicRead 客户端中间件。
+  const publicReadHeaders = async () => {
+    const client = (
+      publicRead as unknown as {
+        options: { client: (o: { next: (ctx: unknown) => unknown }) => Promise<unknown> }
+      }
+    ).options.client
+    const { headers } = (await client({ next: (ctx) => ctx })) as {
+      headers: Record<string, string>
+    }
+    return headers
+  }
+  const serverFn = async (headers: Record<string, string>, handle?: () => Promise<Response>) => {
     const runtime = state.runtime as Parameters<typeof localizeRequest>[1]
     const request = new Request('https://app.example/_serverFn/pricing-read', {
       headers: { cookie: await sessionCookie(), 'x-tsr-serverfn': 'true', ...headers },
     })
-    return timed(() => localizeRequest(request, runtime, async () => new Response(getLocale())))
+    return timed(() =>
+      localizeRequest(request, runtime, handle ?? (async () => new Response(getLocale()))),
+    )
   }
+  const quickReread = async () =>
+    Response.json(await getMarketingPricing({ data: { cachedOnly: true } } as never))
 
   it.each([
     ['有同源 Referer', { referer: 'https://app.example/zh/pricing' }],
     ['没有 Referer', {}],
-  ])('%s：按时交给处理函数', async (_name, headers) => {
+  ])('公开读取（定价快重读）%s：不连接数据库，按时返回', async (_name, headers) => {
+    const before = connections
+    const { value, ms } = await serverFn(
+      { ...(await publicReadHeaders()), ...headers },
+      quickReread,
+    )
+    expect(ms).toBeLessThan(LIMIT_MS)
+    expect(value.status).toBe(200)
+    expect(await value.json()).toMatchObject({ snapshot: true })
+    expect(connections - before).toBe(0)
+  })
+
+  it('公开读取按语言 Cookie 定语言，不改 Cookie', async () => {
+    if (!templateConfig.i18n.enabled) return
+    const { value } = await serverFn({
+      ...(await publicReadHeaders()),
+      cookie: `${await sessionCookie()}; PARAGLIDE_LOCALE=zh`,
+    })
+    expect(await value.text()).toBe('zh')
+    expect(value.headers.get('set-cookie')).toBeNull()
+  })
+
+  it.each([
+    ['有同源 Referer', { referer: 'https://app.example/zh/pricing' }],
+    ['没有 Referer', {}],
+  ])('其余 server function %s：按时交给处理函数', async (_name, headers) => {
     const { value, ms } = await serverFn(headers)
     expect(ms).toBeLessThan(LIMIT_MS)
     expect(value.status).toBe(200)
     expect(value.headers.get('set-cookie')).toBeNull()
   })
 
-  it('没有 Referer 时截止后按语言 Cookie 继续', async () => {
+  it('其余 server function 没有 Referer 时截止后按语言 Cookie 继续', async () => {
     if (!templateConfig.i18n.enabled) return
     const { value } = await serverFn({ cookie: `${await sessionCookie()}; PARAGLIDE_LOCALE=zh` })
     expect(await value.text()).toBe('zh')

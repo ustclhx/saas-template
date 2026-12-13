@@ -126,7 +126,7 @@ function RootComponent() {
       lang={documentLang}
     >
       <ProductAnalytics pvuvConfigured={'pvuv' in loaderData} />
-      <ImpersonationBanner appArea={!publicPage} />
+      <ImpersonationBanner />
       <AnnouncementBanner initial={announcement} poll={!adminPage} />
       {templateConfig.i18n.enabled && !hasInlineControls && <LanguageControls />}
       <Outlet />

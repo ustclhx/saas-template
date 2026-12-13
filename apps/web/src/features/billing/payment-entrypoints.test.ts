@@ -34,7 +34,7 @@ vi.mock('@tanstack/react-router', () => ({
   isNotFound: () => false,
 }))
 vi.mock('@tanstack/react-start', () => ({
-  createMiddleware: () => ({ server: () => ({}) }),
+  createMiddleware: () => ({ server: () => ({}), client: () => ({}) }),
   createServerFn: () => {
     const builder = {
       middleware: () => builder,

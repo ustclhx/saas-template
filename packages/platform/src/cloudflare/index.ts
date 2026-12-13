@@ -91,7 +91,7 @@ async function withKvRetry(
   }
 }
 
-/** `retry` 仅供测试注入等待与抖动；值均为字符串，可安全重放。 */
+/** `retry` 仅供测试注入等待与抖动；值均为字符串，可安全重放（put 的 `retry: false` 除外，见 KeyValueStore）。 */
 export function createCloudflareKv(
   binding: KVNamespace,
   retry: Pick<RetryTransientOptions, 'sleep' | 'random'> = {},
@@ -103,19 +103,18 @@ export function createCloudflareKv(
   }
   return {
     get,
-    put: (key, value, options) =>
-      withKvRetry(
-        'put',
-        () =>
-          binding.put(
-            key,
-            value,
-            options?.expirationTtl === undefined
-              ? undefined
-              : { expirationTtl: Math.max(60, options.expirationTtl) },
-          ),
-        retry,
-      ),
+    put: (key, value, options) => {
+      const put = () =>
+        binding.put(
+          key,
+          value,
+          options?.expirationTtl === undefined
+            ? undefined
+            : { expirationTtl: Math.max(60, options.expirationTtl) },
+        )
+      // 调用方要求只写一次：失败原样抛出，不在它放弃等待之后再重放
+      return options?.retry === false ? put() : withKvRetry('put', put, retry)
+    },
     delete: (key) => withKvRetry('delete', () => binding.delete(key), retry),
   }
 }

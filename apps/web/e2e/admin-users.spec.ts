@@ -208,6 +208,14 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     const shareHtml = await share.text()
     expect(shareHtml).not.toContain(email)
     expect(shareHtml).not.toContain(admin.email)
+    // 本机登录标记被清掉（或存储不可用）时，直接整页打开公开页，水合后仍读到并显示模拟登录提示（审查 r2 第 5 项）
+    await page.evaluate(() => localStorage.clear())
+    for (const path of ['/s/sample/sample_preview_token_00000000000000000000000', '/pricing']) {
+      await page.goto(path)
+      const publicBanner = page.getByRole('status', { name: message('impersonation_label') })
+      await expect(publicBanner).toContainText(email)
+      await expect(publicBanner).toContainText(admin.email)
+    }
     const result = await checkout(page, target.slug)
     expect(result.rejected).toBe(true)
     expect(result.message).toContain('Sensitive actions')

@@ -2,6 +2,7 @@ import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { allDocs, allGuides, allLegalPages, allPosts } from 'content-collections'
 import { z } from 'zod'
+import { publicRead } from '../../server/public-read.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { contentParents } from '../seo/content-parents.ts'
 import { hubPagePath } from '../seo/page-links.ts'
@@ -43,6 +44,7 @@ function requireBlog() {
 
 /** 博客列表与标签页（hub）：超过 `seo.linking.hubPageSize` 时分页，`page` 超出范围时 404 */
 export const getBlogIndex = createServerFn({ method: 'GET' })
+  .middleware([publicRead])
   .inputValidator(
     z.object({
       locale,
@@ -77,6 +79,7 @@ export const getBlogIndex = createServerFn({ method: 'GET' })
   })
 
 export const getBlogPost = createServerFn({ method: 'GET' })
+  .middleware([publicRead])
   .inputValidator(z.object({ locale, slug }))
   .handler(({ data }) => {
     requireBlog()
@@ -96,6 +99,7 @@ export const getBlogPost = createServerFn({ method: 'GET' })
   })
 
 export const getLegalPage = createServerFn({ method: 'GET' })
+  .middleware([publicRead])
   .inputValidator(z.object({ locale, slug }))
   .handler(({ data }) => {
     const page = findLocalized(allLegalPages, data.slug, data.locale, defaultLocale, untranslated)
@@ -108,6 +112,7 @@ export const getLegalPage = createServerFn({ method: 'GET' })
   })
 
 export const getDocsPage = createServerFn({ method: 'GET' })
+  .middleware([publicRead])
   .inputValidator(z.object({ locale, slug: slug.optional() }))
   .handler(({ data }) => {
     const result = loadDocsPage(allDocs, {
@@ -132,6 +137,7 @@ function requireGuides() {
 }
 
 export const getGuideIndex = createServerFn({ method: 'GET' })
+  .middleware([publicRead])
   .inputValidator(z.object({ locale }))
   .handler(({ data }) => {
     requireGuides()
@@ -144,6 +150,7 @@ export const getGuideIndex = createServerFn({ method: 'GET' })
   })
 
 export const getGuide = createServerFn({ method: 'GET' })
+  .middleware([publicRead])
   .inputValidator(z.object({ locale, slug }))
   .handler(({ data }) => {
     requireGuides()

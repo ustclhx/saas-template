@@ -291,6 +291,17 @@ describe('Cloudflare capability adapters', () => {
         createCloudflareKv({ put: bad } as unknown as KVNamespace, retry).put('k', 'v'),
       ).rejects.toBe(invalid)
       expect(bad).toHaveBeenCalledTimes(1)
+
+      // retry: false 只写一次：限流原样抛出，之后不再重放
+      const once = vi.fn(async () => {
+        throw new Error('KV PUT failed: 429 Too Many Requests')
+      })
+      await expect(
+        createCloudflareKv({ put: once } as unknown as KVNamespace, retry).put('hot', 'v', {
+          retry: false,
+        }),
+      ).rejects.toThrow('429')
+      expect(once).toHaveBeenCalledTimes(1)
     } finally {
       warn.mockRestore()
     }

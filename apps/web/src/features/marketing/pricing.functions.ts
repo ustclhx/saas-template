@@ -1,5 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { withBilling } from '../../server/feature-gates.ts'
+import { publicRead } from '../../server/public-read.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 
 /**
@@ -7,7 +8,7 @@ import { getWebRuntime } from '../../server/runtime.ts'
  * 重读次数再多也不唤醒数据库（docs/runbooks/production-neon.md §4）。
  */
 export const getMarketingPricing = createServerFn({ method: 'GET' })
-  .middleware([withBilling])
+  .middleware([publicRead, withBilling])
   .inputValidator((input: { cachedOnly?: boolean } | undefined) => ({
     cachedOnly: input?.cachedOnly === true,
   }))

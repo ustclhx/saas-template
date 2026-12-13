@@ -5,15 +5,13 @@ import { examplePricingCatalog } from '../../../scripts/pricing-snapshot.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { readMarketingPricing } from './pricing.server.ts'
 import {
+  ADMIN_CONFIRM_DELAY_MS,
   CATALOG_REFRESH_MS,
-  compareCatalogVersions,
   createPricingCache,
   type PricingCacheEntry,
   REFRESH_RETRY_MS,
-  VERSION_RESET_MS,
 } from './pricing-cache.server.ts'
 import type { PricingCatalog } from './pricing-data.ts'
-import type { VersionedPricingCatalog } from './pricing-read.ts'
 
 vi.mock('./pricing-snapshot.ts', async () => {
   const { examplePricingCatalog } = await import('../../../scripts/pricing-snapshot.ts')
@@ -22,16 +20,10 @@ vi.mock('./pricing-snapshot.ts', async () => {
 
 const snapshot = examplePricingCatalog()
 const key = 'pricing:catalog:v1'
-/** 数据库快照版本 `xmin:xmax:xip`：xmax 越大越新 */
-const v = (xmax: number, running: number[] = []) => `${xmax}:${xmax}:${running.join(',')}`
 /** 内容不同、便于区分的目录 */
 const catalogOf = (name: string): PricingCatalog => ({
   plans: [{ ...snapshot.plans[0], id: name, name }] as PricingCatalog['plans'],
   prices: [],
-})
-const loaded = (name: string, version: string): VersionedPricingCatalog => ({
-  catalog: catalogOf(name),
-  version,
 })
 
 /** 真实语义的共享缓存（单值、后写覆盖），可拦截读写 */
@@ -39,7 +31,7 @@ function sharedStore(initial?: PricingCacheEntry) {
   let value: string | null = initial ? JSON.stringify(initial) : null
   const writes: PricingCacheEntry[] = []
   const get = vi.fn(async () => (value === null ? null : JSON.parse(value)))
-  const put = vi.fn(async (_key: string, next: string) => {
+  const put = vi.fn(async (_key: string, next: string, _options?: { retry?: boolean }) => {
     value = next
     writes.push(JSON.parse(next))
   })
@@ -70,23 +62,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('目录版本比较', () => {
-  it('xmax 大的新；xmax 相同时进行中的事务少的新；没有版本（旧格式）最旧', () => {
-    expect(compareCatalogVersions(v(11), v(10))).toBeGreaterThan(0)
-    expect(compareCatalogVersions(v(10), v(11))).toBeLessThan(0)
-    expect(compareCatalogVersions(v(10, [7]), v(10, [7, 8]))).toBeGreaterThan(0)
-    expect(compareCatalogVersions(v(10, [7]), v(10, [7]))).toBe(0)
-    expect(compareCatalogVersions(v(1), undefined)).toBeGreaterThan(0)
-    expect(compareCatalogVersions(undefined, undefined)).toBe(0)
-    // 64 位事务号按数值而不是字符串比较
-    expect(compareCatalogVersions('9:10000000000:', '9:9999999999:')).toBeGreaterThan(0)
-  })
-})
-
 describe('公开定价目录缓存', () => {
   it('新鲜目录不查库，内存命中不读共享缓存，满 60 秒再读', async () => {
     let now = 0
-    const store = sharedStore({ catalog: catalogOf('A'), version: v(1), fetchedAt: 0 })
+    const store = sharedStore({ catalog: catalogOf('A'), fetchedAt: 0 })
     const readCatalog = vi.fn()
     const cache = createPricingCache(() => now, readCatalog)
     const { runtime, waitUntil } = runtimeOf(store.cache)
@@ -101,13 +80,13 @@ describe('公开定价目录缓存', () => {
     expect(readCatalog).not.toHaveBeenCalled()
   })
 
-  it('满 5 分钟立即返回旧目录，并发请求只调度一次刷新；刷新读业务库（不经查询缓存）并带版本写回', async () => {
+  it('满 5 分钟立即返回旧目录，并发请求只调度一次刷新；刷新读业务库（不经查询缓存）并带读取开始时间写回', async () => {
     let now = CATALOG_REFRESH_MS - 1
-    const store = sharedStore({ catalog: catalogOf('A'), version: v(1), fetchedAt: 0 })
-    let finish!: (value: VersionedPricingCatalog) => void
+    const store = sharedStore({ catalog: catalogOf('A'), fetchedAt: 0 })
+    let finish!: (value: PricingCatalog) => void
     const readCatalog = vi.fn(
       () =>
-        new Promise<VersionedPricingCatalog>((resolve) => {
+        new Promise<PricingCatalog>((resolve) => {
           finish = resolve
         }),
     )
@@ -116,6 +95,7 @@ describe('公开定价目录缓存', () => {
     await cache.read(runtime, snapshot)
     expect(tasks).toHaveLength(0)
     now++
+    const started = now
     const [first, second] = await Promise.all([
       cache.read(runtime, snapshot),
       cache.read(runtime, snapshot),
@@ -123,24 +103,47 @@ describe('公开定价目录缓存', () => {
     expect([nameOf(first), nameOf(second)]).toEqual(['A', 'A'])
     expect(tasks).toHaveLength(1)
     expect(readCatalog).toHaveBeenCalledExactlyOnceWith(db)
-    finish(loaded('B', v(2)))
+    now += 2000
+    finish(catalogOf('B'))
     await tasks[0]
-    expect(store.writes).toEqual([{ catalog: catalogOf('B'), version: v(2), fetchedAt: now }])
+    expect(store.writes).toEqual([{ catalog: catalogOf('B'), fetchedAt: started }])
     expect(nameOf(await cache.read(runtime, snapshot))).toBe('B')
   })
 
-  it('读路径从不写共享缓存：本地比共享副本新时只用本地的', async () => {
+  it('目录没变时成功核验也算刷新：写回新的读取时间，有访问时每 5 分钟才查一次库', async () => {
     let now = 0
+    const store = sharedStore({ catalog: catalogOf('A'), fetchedAt: 0 })
+    const readCatalog = vi.fn(async () => catalogOf('A'))
+    const cache = createPricingCache(() => now, readCatalog)
+    const { runtime, tasks } = runtimeOf(store.cache)
+    // 15 分钟里每分钟一次访问：只在第 5、10、15 分钟各查一次库
+    for (let minute = 1; minute <= 15; minute++) {
+      now = minute * 60_000
+      await cache.read(runtime, snapshot)
+      await Promise.all(tasks)
+    }
+    expect(readCatalog).toHaveBeenCalledTimes(3)
+    expect(store.writes.map((entry) => entry.fetchedAt)).toEqual([
+      CATALOG_REFRESH_MS,
+      2 * CATALOG_REFRESH_MS,
+      3 * CATALOG_REFRESH_MS,
+    ])
+    // 只读共享缓存的冷实例看到刚核验过的目录，不各自立即读库
+    const cold = createPricingCache(() => now, readCatalog)
+    now += 60_000
+    await cold.read(runtimeOf(store.cache).runtime, snapshot)
+    expect(readCatalog).toHaveBeenCalledTimes(3)
+  })
+
+  it('读路径从不写共享缓存：本地比共享副本新时只用本地的', async () => {
+    let now = 1000
     const store = sharedStore()
     const cache = createPricingCache(() => now)
     const { runtime } = runtimeOf(store.cache)
-    await cache.refresh(store.cache, async () => loaded('new', v(5)))
+    await cache.refresh(store.cache, async () => catalogOf('new'))
     store.put.mockClear()
-    // 另一实例把较旧的目录写回了共享缓存
-    await store.cache.put(
-      key,
-      JSON.stringify({ catalog: catalogOf('old'), version: v(3), fetchedAt: 0 }),
-    )
+    // 另一实例把较早开始读取的目录写回了共享缓存
+    await store.cache.put(key, JSON.stringify({ catalog: catalogOf('old'), fetchedAt: 0 }))
     store.put.mockClear()
     for (const step of [60_000, 60_000, 60_000]) {
       now += step
@@ -150,31 +153,40 @@ describe('公开定价目录缓存', () => {
     expect(store.put).not.toHaveBeenCalled()
   })
 
-  it('查询缓存继续返回旧结果：管理员写入新版本后，读到旧快照的刷新不写入，并改用共享的新目录', async () => {
+  it('开始得早、写得晚的刷新：核对时共享副本已更新就不写，并改用共享的新目录', async () => {
     let now = 1000
     const store = sharedStore()
     const admin = createPricingCache(() => now)
     const background = createPricingCache(() => now)
     const { runtime } = runtimeOf(store.cache)
-    await admin.refresh(store.cache, async () => loaded('admin', v(20)))
-    // 71 秒后另一实例的刷新仍拿到管理员保存前的结果（如经过 max_age 60 秒 + 15 秒继续返回旧结果的查询缓存）
-    now += 71_000
-    await background.refresh(store.cache, async () => loaded('stale', v(12)))
+    // 后台刷新在第 1 秒开始读库，读得很慢
+    let finish!: (value: PricingCatalog) => void
+    const slow = background.refresh(
+      store.cache,
+      () =>
+        new Promise<PricingCatalog>((resolve) => {
+          finish = resolve
+        }),
+    )
+    now += 1000
+    await admin.refresh(store.cache, async () => catalogOf('admin'))
+    now += 1000
+    finish(catalogOf('stale'))
+    await slow
     expect(store.writes.map(names)).toEqual(['admin'])
-    expect(nameOf(await background.read(runtime, snapshot))).toBe('admin')
-    // 管理员所在实例同样不会被旧结果带偏
     now += 60_000
+    expect(nameOf(await background.read(runtime, snapshot))).toBe('admin')
     expect(nameOf(await admin.read(runtime, snapshot))).toBe('admin')
   })
 
-  it('真正的第三写者：读-判-写交错时共享副本可能回到旧版本，持有新目录的实例不倒退，下一次到期刷新纠正共享副本', async () => {
+  it('真正的第三写者：读-判-写交错时共享副本可能回到旧目录，持有新目录的实例不倒退，下一次到期刷新纠正共享副本', async () => {
     let now = 0
     const store = sharedStore()
     const a = createPricingCache(() => now)
     const b = createPricingCache(() => now)
     const c = createPricingCache(() => now)
     const d = createPricingCache(() => now)
-    // A 读到 v1 后，核对共享副本（此时为空）与写入之间被拖住
+    // A 第 0 秒开始读到 v1，核对共享副本（此时为空）与写入之间被拖住
     let releaseA!: () => void
     const held = new Promise<void>((resolve) => {
       releaseA = resolve
@@ -183,12 +195,13 @@ describe('公开定价目录缓存', () => {
       await held
       return null
     })
-    const slow = a.refresh(store.cache, async () => loaded('v1', v(1)))
+    const slow = a.refresh(store.cache, async () => catalogOf('v1'))
+    now += 200
+    await b.refresh(store.cache, async () => catalogOf('v3'))
+    // C 更早开始的读取在 B 之后才核对：共享副本已比它新，不写
+    now -= 100
+    await c.refresh(store.cache, async () => catalogOf('v2'))
     now += 100
-    await b.refresh(store.cache, async () => loaded('v3', v(3)))
-    now += 100
-    // C 读到 v2，核对时共享副本已是 v3：不写
-    await c.refresh(store.cache, async () => loaded('v2', v(2)))
     releaseA()
     await slow
     // KV 没有比较后写入：A 在 B 之后写入了较旧的 v1（剩余窗口，文档如实记录）
@@ -200,7 +213,7 @@ describe('公开定价目录缓存', () => {
     expect(nameOf(await c.read(runtime, snapshot))).toBe('v3')
     // 只见过共享副本的新实例此时显示旧目录
     const fresh = runtimeOf(store.cache)
-    const readCatalog = vi.fn(async () => loaded('v3', v(3)))
+    const readCatalog = vi.fn(async () => catalogOf('v3'))
     const e = createPricingCache(() => now, readCatalog)
     expect(nameOf(await e.read(fresh.runtime, snapshot))).toBe('v1')
     expect(readCatalog).not.toHaveBeenCalled()
@@ -213,18 +226,93 @@ describe('公开定价目录缓存', () => {
     expect(nameOf(await d.read(fresh.runtime, snapshot))).toBe('v3')
   })
 
+  it('管理员保存：立即写入，约 10 秒后确认写纠正保存前开始、保存后才写回的旧刷新', async () => {
+    let now = 0
+    const store = sharedStore({ catalog: catalogOf('before'), fetchedAt: 0 })
+    const adminInstance = createPricingCache(() => now)
+    const other = createPricingCache(() => now)
+    // 另一实例的后台刷新在保存前开始读库（读到保存前的目录），核对共享副本时被拖住
+    let releaseOther!: () => void
+    const held = new Promise<void>((resolve) => {
+      releaseOther = resolve
+    })
+    store.get.mockImplementationOnce(async () => {
+      await held
+      return null
+    })
+    now = 1000
+    const stale = other.refresh(store.cache, async () => catalogOf('before'))
+    // 第 2 秒管理员保存
+    now = 2000
+    let confirm!: () => void
+    const confirmed = new Promise<void>((resolve) => {
+      confirm = resolve
+    })
+    const delays: number[] = []
+    const { runtime, tasks } = runtimeOf(store.cache)
+    await adminInstance.refreshAfterSave(
+      runtime,
+      async () => catalogOf('saved'),
+      (ms) => {
+        delays.push(ms)
+        return confirmed
+      },
+    )
+    expect(names(store.current())).toBe('saved')
+    // 旧刷新随后写回：共享副本被覆盖成保存前的目录
+    releaseOther()
+    await stale
+    expect(names(store.current())).toBe('before')
+    // 确认写在约 10 秒后重读业务库并写入
+    expect(delays).toEqual([ADMIN_CONFIRM_DELAY_MS])
+    now = 2000 + ADMIN_CONFIRM_DELAY_MS
+    confirm()
+    await Promise.all(tasks)
+    expect(store.current()).toEqual({ catalog: catalogOf('saved'), fetchedAt: now })
+    // 写回旧目录的实例在本地内存到期（60 秒）后改用共享的新目录
+    now = 2000 + 60_000
+    expect(nameOf(await other.read(runtimeOf(store.cache).runtime, snapshot))).toBe('saved')
+  })
+
+  it('切库或恢复后：新库的读取开始得更晚，直接替换旧库目录', async () => {
+    let now = 0
+    const store = sharedStore({ catalog: catalogOf('old-db'), fetchedAt: 0 })
+    const readCatalog = vi.fn(async () => catalogOf('new-db'))
+    const cache = createPricingCache(() => now, readCatalog)
+    const { runtime, tasks } = runtimeOf(store.cache)
+    expect(nameOf(await cache.read(runtime, snapshot))).toBe('old-db')
+    // 第 2 分钟切库：管理员保存后的刷新从新库读
+    now = 120_000
+    await cache.refresh(store.cache, async () => catalogOf('new-db'))
+    expect(names(store.current())).toBe('new-db')
+    // 旧库目录不会因为任何「版本」更高而赢回来
+    const reader = createPricingCache(() => now)
+    now += 60_000
+    expect(nameOf(await reader.read(runtimeOf(store.cache).runtime, snapshot))).toBe('new-db')
+    // 没有保存时，旧库目录读库满 5 分钟后的后台刷新同样把新库目录写进共享缓存
+    now = CATALOG_REFRESH_MS
+    const idle = sharedStore({ catalog: catalogOf('old-db'), fetchedAt: 0 })
+    const background = createPricingCache(() => now, readCatalog)
+    const bg = runtimeOf(idle.cache)
+    await background.read(bg.runtime, snapshot)
+    await Promise.all(bg.tasks)
+    expect(names(idle.current())).toBe('new-db')
+    expect(tasks).toHaveLength(0)
+  })
+
   it('同键写入限流（429）：本轮不重试，本实例用新目录；下次到期刷新再写', async () => {
     let now = 0
-    const store = sharedStore({ catalog: catalogOf('old'), version: v(1), fetchedAt: 0 })
+    const store = sharedStore({ catalog: catalogOf('old'), fetchedAt: 0 })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     store.put.mockRejectedValueOnce(new Error('KV PUT failed: 429 Too Many Requests'))
-    const readCatalog = vi.fn(async () => loaded('new', v(2)))
+    const readCatalog = vi.fn(async () => catalogOf('new'))
     const cache = createPricingCache(() => now, readCatalog)
     const { runtime, tasks } = runtimeOf(store.cache)
     now = CATALOG_REFRESH_MS
     await cache.read(runtime, snapshot)
     await Promise.all(tasks)
     expect(store.put).toHaveBeenCalledTimes(1)
+    expect(store.put.mock.calls[0]?.[2]).toEqual({ retry: false })
     expect(names(store.current())).toBe('old')
     now += 60_000
     expect(nameOf(await cache.read(runtime, snapshot))).toBe('new')
@@ -236,60 +324,29 @@ describe('公开定价目录缓存', () => {
     expect(names(store.current())).toBe('new')
   })
 
-  it('滚动发布新旧实例混用同一键：旧格式条目（无版本）照常可用、被新版本刷新覆盖；旧实例后写的无版本条目不让新实例倒退', async () => {
+  it('滚动发布：上一版写入的带 version 字段的条目照常可用、按读取时间比较并被覆盖', async () => {
     let now = 0
-    // 旧实例写入的条目：没有 version
-    const store = sharedStore({ catalog: catalogOf('legacy'), fetchedAt: 0 })
-    const readCatalog = vi.fn(async () => loaded('versioned', v(7)))
+    const store = sharedStore({
+      catalog: catalogOf('previous'),
+      fetchedAt: 0,
+      version: '999:999:',
+    } as PricingCacheEntry)
+    const readCatalog = vi.fn(async () => catalogOf('current'))
     const cache = createPricingCache(() => now, readCatalog)
     const { runtime, tasks } = runtimeOf(store.cache)
-    expect(nameOf(await cache.read(runtime, snapshot))).toBe('legacy')
+    expect(nameOf(await cache.read(runtime, snapshot))).toBe('previous')
     expect(readCatalog).not.toHaveBeenCalled()
     now = CATALOG_REFRESH_MS
     await cache.read(runtime, snapshot)
     await Promise.all(tasks)
-    expect(store.current()).toEqual({
-      catalog: catalogOf('versioned'),
-      version: v(7),
-      fetchedAt: now,
-    })
-    // 新条目仍带 fetchedAt：旧实例按它原来的时间规则比较
-    // 旧实例随后写入较晚时间的无版本条目
-    now += 1000
-    await store.cache.put(
-      key,
-      JSON.stringify({ catalog: catalogOf('legacy-late'), fetchedAt: now }),
-    )
-    store.put.mockClear()
-    now += 60_000
-    expect(nameOf(await cache.read(runtime, snapshot))).toBe('versioned')
-    expect(store.put).not.toHaveBeenCalled()
-  })
-
-  it('数据库回到更早状态（恢复、换库）：较低版本的读取晚于较高版本 10 分钟以上时以它为准', async () => {
-    let now = 0
-    const store = sharedStore({
-      catalog: catalogOf('before-restore'),
-      version: v(900),
-      fetchedAt: 0,
-    })
-    const cache = createPricingCache(() => now)
-    const { runtime } = runtimeOf(store.cache)
-    now = VERSION_RESET_MS
-    await cache.refresh(store.cache, async () => loaded('restored', v(50)))
-    expect(store.writes).toHaveLength(0)
-    now = VERSION_RESET_MS + 1
-    await cache.refresh(store.cache, async () => loaded('restored', v(50)))
-    expect(names(store.current())).toBe('restored')
-    now += 60_000
-    expect(nameOf(await cache.read(runtime, snapshot))).toBe('restored')
+    expect(store.current()).toEqual({ catalog: catalogOf('current'), fetchedAt: now })
   })
 
   it('冷缓存：首实例读库失败、另一实例随后写入，首实例下一次请求就读到（不被 60 秒内存窗口挡住），且不重复读库', async () => {
     let now = 0
     const store = sharedStore()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const readCatalog = vi.fn(async (): Promise<VersionedPricingCatalog> => {
+    const readCatalog = vi.fn(async (): Promise<PricingCatalog> => {
       throw new Error('connect ETIMEDOUT')
     })
     const first = createPricingCache(() => now, readCatalog)
@@ -299,7 +356,7 @@ describe('公开定价目录缓存', () => {
     expect(readCatalog).toHaveBeenCalledTimes(1)
     // 另一实例在第 3 秒写好目录
     now = 3000
-    await createPricingCache(() => now).refresh(store.cache, async () => loaded('other', v(4)))
+    await createPricingCache(() => now).refresh(store.cache, async () => catalogOf('other'))
     // 首实例第 3.5 秒的快重读（只查共享缓存）即可读到
     now = 3500
     const quick = await first.read(runtime, snapshot, { refresh: false })
@@ -318,10 +375,7 @@ describe('公开定价目录缓存', () => {
       expect(await cache.read(runtime, snapshot, { refresh: false })).toBe(snapshot)
     }
     expect(store.get).toHaveBeenCalledTimes(5)
-    await store.cache.put(
-      key,
-      JSON.stringify({ catalog: catalogOf('A'), version: v(1), fetchedAt: 0 }),
-    )
+    await store.cache.put(key, JSON.stringify({ catalog: catalogOf('A'), fetchedAt: 0 }))
     now = 10 * CATALOG_REFRESH_MS
     await cache.read(runtime, snapshot, { refresh: false })
     expect(waitUntil).not.toHaveBeenCalled()
@@ -333,9 +387,9 @@ describe('公开定价目录缓存', () => {
     const store = sharedStore()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const readCatalog = vi
-      .fn<(db: Database) => Promise<VersionedPricingCatalog>>()
+      .fn<(db: Database) => Promise<PricingCatalog>>()
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValue(loaded('A', v(1)))
+      .mockResolvedValue(catalogOf('A'))
     const cache = createPricingCache(() => now, readCatalog)
     const { runtime, tasks } = runtimeOf(store.cache)
     await cache.read(runtime, snapshot)
@@ -357,7 +411,7 @@ describe('公开定价目录缓存', () => {
     const store = sharedStore()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     store.get.mockReturnValue(new Promise(() => {}))
-    const cache = createPricingCache(Date.now, async () => loaded('A', v(1)))
+    const cache = createPricingCache(Date.now, async () => catalogOf('A'))
     const { runtime, tasks } = runtimeOf(store.cache)
     const result = cache.read(runtime, snapshot)
     await vi.advanceTimersByTimeAsync(500)
@@ -374,8 +428,7 @@ describe('公开定价目录缓存', () => {
     const store = sharedStore()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     store.put.mockReturnValueOnce(new Promise(() => {}))
-    let version = 1
-    const cache = createPricingCache(Date.now, async () => loaded('A', v(version++)))
+    const cache = createPricingCache(Date.now, async () => catalogOf('A'))
     const { runtime, tasks } = runtimeOf(store.cache)
     expect(await cache.read(runtime, snapshot)).toBe(snapshot)
     await vi.advanceTimersByTimeAsync(500)
@@ -389,13 +442,12 @@ describe('公开定价目录缓存', () => {
   })
 })
 
-/** 只读事务里的查询替身：第一句返回快照版本，之后按套餐、价格的顺序返回行 */
-function fakeDb(rows: { version?: string; plans?: unknown[]; prices?: unknown[] } | 'hang') {
+/** 只读事务里的查询替身：按套餐、价格的顺序返回行 */
+function fakeDb(rows: { plans?: unknown[]; prices?: unknown[] } | 'hang') {
   const transaction = vi.fn(async (run: (tx: unknown) => Promise<unknown>) => {
     if (rows === 'hang') return new Promise(() => {})
     const results = [rows.plans ?? [], rows.prices ?? []]
     const tx = {
-      execute: async () => [{ version: rows.version ?? v(1) }],
       select: () => ({ from: () => ({ where: () => ({ orderBy: async () => results.shift() }) }) }),
     }
     return run(tx)
@@ -436,7 +488,6 @@ describe('公开定价读取（readMarketingPricing）', () => {
     } as WebRuntime['config']
     const planRow = { ...snapshot.plans[0], id: 'plan-live' }
     const db = fakeDb({
-      version: v(3),
       plans: [planRow],
       prices: [
         {
@@ -456,7 +507,7 @@ describe('公开定价读取（readMarketingPricing）', () => {
     expect(first.snapshot).toBe(true)
     expect(first.prices.every((price) => !price.available)).toBe(true)
     await tasks[0]
-    expect(store.current()?.version).toBe(v(3))
+    expect(store.current()?.catalog.plans).toMatchObject([{ id: 'plan-live' }])
     const second = await readMarketingPricing({ ...runtime, db, config })
     expect('snapshot' in second).toBe(false)
     expect('project' in second).toBe(false)

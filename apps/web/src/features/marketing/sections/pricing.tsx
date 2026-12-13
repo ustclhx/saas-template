@@ -12,6 +12,7 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { m } from '../../../paraglide/messages.js'
 import { getLocale } from '../../../paraglide/runtime.js'
+import { timedRead } from '../../app-shell/timed-read.ts'
 import { getMarketingPricing } from '../pricing.functions.ts'
 import {
   type BillingInterval,
@@ -21,6 +22,7 @@ import {
   type PricingPlan,
   pricingForInterval,
 } from '../pricing-data.ts'
+import { LIVE_PRICING_READ_TIMEOUT_MS } from '../pricing-live.ts'
 import { Section } from './section.tsx'
 
 export type { BillingInterval, PricingPlan } from '../pricing-data.ts'
@@ -43,21 +45,30 @@ export function Pricing({ plans: initialPlans }: { plans: readonly PricingPlan[]
   const [plans, setPlans] = useState(initialPlans)
   const [interval, setInterval] = useState<BillingInterval>('month')
   useEffect(() => {
-    let active = true
+    const lifetime = new AbortController()
+    let reading = false
     // 首页首屏是预渲染时的构建快照，水合后读一次、之后按小时读；服务端只能给快照（冷缓存）时保留当前展示，
-    // 拿到正式目录后不会被换回快照。
+    // 拿到正式目录后不会被换回快照。读取超时或卸载时中止请求，同一时间最多一笔。
     const refresh = async () => {
+      if (reading) return
+      reading = true
       try {
-        const catalog = await getMarketingPricing()
-        if (active && !catalog.snapshot) setPlans(marketingPlans(catalog))
+        const catalog = await timedRead(
+          (signal) => getMarketingPricing({ signal }),
+          LIVE_PRICING_READ_TIMEOUT_MS,
+          lifetime.signal,
+        )
+        if (!lifetime.signal.aborted && !catalog.snapshot) setPlans(marketingPlans(catalog))
       } catch {
-        // 网络不可达时保留当前展示。
+        // 网络不可达、超时时保留当前展示。
+      } finally {
+        reading = false
       }
     }
     void refresh()
     const timer = window.setInterval(refresh, PRICING_POLL_MS)
     return () => {
-      active = false
+      lifetime.abort()
       window.clearInterval(timer)
     }
   }, [])

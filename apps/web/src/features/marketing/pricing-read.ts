@@ -1,33 +1,30 @@
 import { type Database, plan, planPrice } from '@saas/db'
-import { asc, desc, eq, sql } from 'drizzle-orm'
+import { asc, desc, eq } from 'drizzle-orm'
 import { readProjectPricingData } from './pricing-catalog.project.ts'
 import type { PricingCatalog } from './pricing-data.ts'
 
-/** 目录读取所在的只读事务：套餐、价格、项目附加数据与目录版本出自同一个数据库快照。 */
-export type PricingReader = Parameters<Parameters<Database['transaction']>[0]>[0]
+/** 读库截止：超时的读取结果作废（不进内存、不写共享缓存），确认写的等待时间据此计算（pricing-cache.server.ts）。 */
+export const PRICING_READ_TIMEOUT_MS = 3000
 
-export interface VersionedPricingCatalog {
-  readonly catalog: PricingCatalog
-  /**
-   * 读取时的数据库快照（`pg_current_snapshot()`，形如 `xmin:xmax:xip,...`），用来比较两份目录谁更新：
-   * 比较规则见 pricing-cache.server.ts 的 compareCatalogVersions。它由数据库给出，不依赖墙钟或 updated_at，
-   * 直接 SQL 改价同样会推进它。
-   */
-  readonly version: string
-}
+/** 目录读取所在的只读事务：套餐、价格与项目附加数据出自同一个数据库快照。 */
+export type PricingReader = Parameters<Parameters<Database['transaction']>[0]>[0]
 
 /**
  * 公开展示只保留有效价格；支付可用性由每次请求的运行时配置决定。
- * 在可重复读的只读事务里读：第一句取快照版本，之后的查询都看到同一个快照，版本与内容严格对应。
- * 调用方须传不经查询缓存的连接（业务库 `runtime.db`）：经缓存连接时版本与数据可能各自来自不同时间的缓存结果。
+ * 在可重复读的只读事务里读：套餐、价格与项目附加数据看到同一个快照，不会拼出半新半旧的目录。
+ * 调用方须传不经查询缓存的连接（业务库 `runtime.db`）：共享缓存按读取开始时间比较新旧
+ * （pricing-cache.server.ts），只有直连数据库时「开始得晚的读取看到的数据不旧于开始得早的」才成立。
  */
-export async function readPricingCatalog(db: Database): Promise<VersionedPricingCatalog> {
+export async function readPricingCatalog(db: Database): Promise<PricingCatalog> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
       db.transaction(read, { isolationLevel: 'repeatable read', accessMode: 'read only' }),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Pricing database timeout')), 3000)
+        timer = setTimeout(
+          () => reject(new Error('Pricing database timeout')),
+          PRICING_READ_TIMEOUT_MS,
+        )
       }),
     ])
   } finally {
@@ -35,11 +32,7 @@ export async function readPricingCatalog(db: Database): Promise<VersionedPricing
   }
 }
 
-async function read(tx: PricingReader): Promise<VersionedPricingCatalog> {
-  const [snapshot] = await tx.execute<{ version: string }>(
-    sql`select pg_current_snapshot()::text as version`,
-  )
-  if (!snapshot) throw new Error('Pricing snapshot version unavailable')
+async function read(tx: PricingReader): Promise<PricingCatalog> {
   const plans = await tx
     .select({
       id: plan.id,
@@ -60,20 +53,17 @@ async function read(tx: PricingReader): Promise<VersionedPricingCatalog> {
     .orderBy(desc(planPrice.createdAt), desc(planPrice.id))
   const project = await readProjectPricingData(tx)
   return {
-    version: snapshot.version,
-    catalog: {
-      plans,
-      prices: prices
-        .filter((price) => plans.some((plan) => plan.id === price.planId))
-        .map(({ providerPriceId, createdAt: _createdAt, updatedAt: _updatedAt, ...price }) => ({
-          ...price,
-          available:
-            Boolean(providerPriceId) &&
-            !providerPriceId.startsWith('unsynced:') &&
-            price.currency.toUpperCase() === 'USD',
-        })),
-      // 母版没有附加数据时不写这个键，缓存与快照内容与以前相同
-      ...(project === undefined ? {} : { project }),
-    },
+    plans,
+    prices: prices
+      .filter((price) => plans.some((plan) => plan.id === price.planId))
+      .map(({ providerPriceId, createdAt: _createdAt, updatedAt: _updatedAt, ...price }) => ({
+        ...price,
+        available:
+          Boolean(providerPriceId) &&
+          !providerPriceId.startsWith('unsynced:') &&
+          price.currency.toUpperCase() === 'USD',
+      })),
+    // 母版没有附加数据时不写这个键，缓存与快照内容与以前相同
+    ...(project === undefined ? {} : { project }),
   }
 }

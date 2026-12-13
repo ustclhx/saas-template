@@ -2,6 +2,7 @@ import { dbSettingStore, getSetting } from '@saas/db'
 import { log } from '@saas/shared/log'
 import { createServerFn } from '@tanstack/react-start'
 import { OPTIONAL_READ_DEADLINE_MS, readWithin } from '../../server/optional-read.ts'
+import { publicRead } from '../../server/public-read.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 
 // 公开入口只返回公告，不暴露后台其余设置。
@@ -11,8 +12,9 @@ import { getWebRuntime } from '../../server/runtime.ts'
 // 横幅据此保留当前显示并在之后补读（announcement-banner.tsx），不把失败当成管理员清空了公告。
 // 截止后读取交给后台继续并写入共享设置缓存。构建期预渲染没有请求 runtime，按无公告写进静态 HTML。
 // 共享缓存里只有这一条全站公告，不放任何登录用户的状态。
-export const getAnnouncement = createServerFn({ method: 'GET' }).handler(
-  async (): Promise<string | null> => {
+export const getAnnouncement = createServerFn({ method: 'GET' })
+  .middleware([publicRead])
+  .handler(async (): Promise<string | null> => {
     let runtime: ReturnType<typeof getWebRuntime>
     try {
       runtime = getWebRuntime()
@@ -39,5 +41,4 @@ export const getAnnouncement = createServerFn({ method: 'GET' }).handler(
       log.warn('site.announcement_read_failed', { error })
       return null
     }
-  },
-)
+  })
