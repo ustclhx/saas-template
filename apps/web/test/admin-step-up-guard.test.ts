@@ -7,6 +7,7 @@ import { and, count, eq, isNotNull, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { adminMcpConfigSchema } from '../../../plugins/admin-mcp/src/config.ts'
 import { tokenTerms } from '../../../plugins/admin-mcp/src/web/api-tokens.ts'
+import type { PricingCatalog } from '../src/features/marketing/pricing-data.ts'
 import { adminCache, createAdminTestDb, rateLimiter } from './admin-test-resources.ts'
 
 // add-admin-step-up tasks.md 1.4：守卫测试。
@@ -360,9 +361,15 @@ const guardCases: Record<string, GuardCase> = {
   },
   'admin.plan.models.update': {
     entry: 'saveAdminPlanModels',
-    run: () => call(saveAdminPlanModels, { id: planId, models: [] }),
+    run: () => call(saveAdminPlanModels, { id: planId, models: ['*'] }),
     state: async () => (await db.$client`select features from plan where id=${planId}`)[0],
-    allowed: succeeded,
+    async allowed(outcome) {
+      succeeded(outcome)
+      const entry = await adminCache.get<{ catalog: PricingCatalog }>('pricing:catalog:v1', 'json')
+      expect(entry?.catalog.plans.find((plan) => plan.id === planId)?.features.models).toEqual([
+        '*',
+      ])
+    },
   },
   'admin.api_token.create': {
     entry: 'createAdminApiTokenFn（admin-mcp 插件）',
@@ -407,7 +414,7 @@ beforeAll(async () => {
   targets.impersonate = (await signUp('user')).id
   await db.$client`update "user" set banned=true, ban_reason='fixture' where id=${targets.unban}`
   await db.$client`insert into organization(id,name,slug) values(${workspaceId},'Step-up guard',${workspaceId})`
-  await db.$client`insert into plan(id,key,name,type,credits,features,active) values(${planId},${planId},'Step-up guard','subscription',100,'{"models":[],"maxConcurrentTasks":1,"maxSeats":1,"storageGb":1,"publicApi":false,"priorityQueue":false,"watermark":false}'::jsonb,false)`
+  await db.$client`insert into plan(id,key,name,type,credits,features,active) values(${planId},${planId},'Step-up guard','subscription',100,'{"models":[],"maxConcurrentTasks":1,"maxSeats":1,"storageGb":1,"publicApi":false,"priorityQueue":false,"watermark":false}'::jsonb,true)`
   originalSettings = await db.$client<{ key: string; value: unknown }[]>`
     select key, value from setting where key in ${db.$client(settingKeys)}`
 })

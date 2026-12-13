@@ -30,7 +30,6 @@ export function examplePricingCatalog(): PricingCatalog {
         })),
       ),
     ),
-    providers: [],
   }
 }
 

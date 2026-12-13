@@ -1,5 +1,4 @@
 import { type Database, plan, planPrice } from '@saas/db'
-import { log } from '@saas/shared/log'
 import { asc, desc, eq } from 'drizzle-orm'
 import type { PricingCatalog } from './pricing-data.ts'
 
@@ -13,32 +12,31 @@ export async function readPricingCatalog(db: Database): Promise<PricingCatalog> 
         timer = setTimeout(() => reject(new Error('Pricing database timeout')), 3000)
       }),
     ])
-  } catch (error) {
-    log.warn('pricing.database_unavailable', { error })
-    throw error
   } finally {
     clearTimeout(timer)
   }
 
   async function read(): Promise<PricingCatalog> {
-    const plans = await db
-      .select({
-        id: plan.id,
-        key: plan.key,
-        name: plan.name,
-        type: plan.type,
-        credits: plan.credits,
-        creditExpiryDays: plan.creditExpiryDays,
-        features: plan.features,
-      })
-      .from(plan)
-      .where(eq(plan.active, true))
-      .orderBy(asc(plan.sort))
-    const prices = await db
-      .select()
-      .from(planPrice)
-      .where(eq(planPrice.active, true))
-      .orderBy(desc(planPrice.createdAt), desc(planPrice.id))
+    const [plans, prices] = await Promise.all([
+      db
+        .select({
+          id: plan.id,
+          key: plan.key,
+          name: plan.name,
+          type: plan.type,
+          credits: plan.credits,
+          creditExpiryDays: plan.creditExpiryDays,
+          features: plan.features,
+        })
+        .from(plan)
+        .where(eq(plan.active, true))
+        .orderBy(asc(plan.sort)),
+      db
+        .select()
+        .from(planPrice)
+        .where(eq(planPrice.active, true))
+        .orderBy(desc(planPrice.createdAt), desc(planPrice.id)),
+    ])
     return {
       plans,
       prices: prices
@@ -50,7 +48,6 @@ export async function readPricingCatalog(db: Database): Promise<PricingCatalog> 
             !providerPriceId.startsWith('unsynced:') &&
             price.currency.toUpperCase() === 'USD',
         })),
-      providers: [],
     }
   }
 }

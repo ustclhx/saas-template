@@ -70,7 +70,8 @@ export default defineConfig({
     globalSetup: './e2e/catalog-setup.ts',
     webServer: [
       {
-        command: logTo('pnpm exec vite dev --config e2e/local.vite.ts', serverLogPath()),
+        // 每轮从本轮夹具填充价格目录，避免上次运行留下的共享缓存干扰。
+        command: logTo('pnpm exec vite dev --mode e2e --config e2e/local.vite.ts', serverLogPath()),
         url: `http://localhost:${webPort}/api/health`,
         reuseExistingServer: false,
         env: Object.fromEntries(paymentKeys.map((key) => [key, ''])),

@@ -21,7 +21,9 @@ import '../../src/features/i18n/preference.functions.ts'
 import { baseLocale, getLocale, locales } from '../../src/paraglide/runtime.js'
 import type { WebRuntime } from '../../src/server/runtime.ts'
 
+const tasks: Promise<unknown>[] = []
 const runtime = {
+  background: { waitUntil: (task: Promise<unknown>) => tasks.push(task) },
   config: { APP_URL: 'https://public.example', PAYMENT_MODE: 'invalid' },
   get db() {
     throw new Error('Public rendering accessed the business database')
@@ -46,8 +48,10 @@ const runtime = {
 } as unknown as WebRuntime
 
 async function main() {
-  // 模块已真实加载；无数据库时读取失败由现有快照缓存处理。
+  // 共享缓存与数据库都不可用，快照仍可渲染，后台刷新失败不影响响应。
   const catalog = await readMarketingPricing(runtime)
+  assert.equal(tasks.length, 1)
+  await Promise.all(tasks)
   assert.deepEqual(catalog.plans, pricingSnapshot.plans)
   assert.equal(
     catalog.prices.every((price) => !price.available),

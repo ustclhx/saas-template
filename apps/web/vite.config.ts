@@ -55,7 +55,7 @@ for (const binding of ['HYPERDRIVE', 'HYPERDRIVE_CACHED']) {
   if (value && !process.env[name]) process.env[name] = value
 }
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   // 本地 dev 时把根目录 .env.local 的五项测试支付配置同步到 .dev.vars 管理区块（#26）
   if (command === 'serve') syncLocalPaymentEnv(new URL('./', import.meta.url))
   const adminMcpLimit = templateConfig.plugins['admin-mcp']?.rateLimitPerMinute
@@ -79,6 +79,7 @@ export default defineConfig(({ command }) => {
         ...(deployConfigPath ? { configPath: deployConfigPath } : {}),
         // Workers AI 无本地模拟；开发与预览禁用远程绑定，避免启动时要求登录或真实推理。
         remoteBindings: false,
+        persistState: mode !== 'e2e',
         inspectorPort,
         config: (config) => {
           // 本地开发时 Better Auth 的 baseURL 跟随 worktree 端口。

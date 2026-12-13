@@ -17,7 +17,7 @@ import {
   type BillingInterval,
   groupPricingPlans,
   marketingPlans,
-  PRICING_TTL_MS,
+  PRICING_POLL_MS,
   type PricingPlan,
   pricingForInterval,
 } from '../pricing-data.ts'
@@ -53,7 +53,7 @@ export function Pricing({ plans: initialPlans }: { plans: readonly PricingPlan[]
       }
     }
     void refresh()
-    const timer = window.setInterval(refresh, PRICING_TTL_MS)
+    const timer = window.setInterval(refresh, PRICING_POLL_MS)
     return () => {
       active = false
       window.clearInterval(timer)

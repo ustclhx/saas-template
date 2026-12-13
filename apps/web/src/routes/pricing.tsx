@@ -7,7 +7,7 @@ import { getMarketingPricing } from '../features/marketing/pricing.functions.ts'
 import {
   groupPricingPlans,
   marketingPlans,
-  PRICING_TTL_MS,
+  PRICING_POLL_MS,
   packExpiryDays,
 } from '../features/marketing/pricing-data.ts'
 import {
@@ -92,7 +92,7 @@ function PricingPage() {
       } catch {
         // 网络不可达时保留当前展示；结账入口始终重新读取服务端价格。
       }
-    }, PRICING_TTL_MS)
+    }, PRICING_POLL_MS)
     return () => {
       active = false
       window.clearInterval(timer)

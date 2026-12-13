@@ -4,8 +4,9 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
-import { createPricingCache, PRICING_TTL_MS } from '../src/features/marketing/pricing-data.ts'
+import { createPricingCache } from '../src/features/marketing/pricing-cache.server.ts'
 import { readPricingCatalog } from '../src/features/marketing/pricing-read.ts'
+import { adminCache } from './admin-test-resources.ts'
 
 describe('公开套餐数据库读取', () => {
   it('读取 plan / plan_price，排除失效套餐和价格，缓存到期反映实际价格变更', async () => {
@@ -70,21 +71,28 @@ describe('公开套餐数据库读取', () => {
       ])
       expect(snapshot.prices.some((p) => p.planId === inactivePlanId)).toBe(false)
       let now = 1000
-      const cached = createPricingCache(snapshot, () => now)
-      const read = () => readPricingCatalog(db)
-      await cached(read)
+      const cached = createPricingCache(() => now)
+      const tasks: Promise<unknown>[] = []
+      const runtime = {
+        cache: adminCache,
+        publicDb: db,
+        background: { waitUntil: (task: Promise<unknown>) => tasks.push(task) },
+      }
+      const amount = async () =>
+        (await cached.read(runtime, snapshot)).prices.find((p) => p.id === priceId)?.amount
+      expect(await amount()).toBe(1900)
+      await Promise.all(tasks)
       await db.update(planPrice).set({ amount: 2900 }).where(eq(planPrice.id, priceId))
-      now += PRICING_TTL_MS - 1
-      expect((await cached(read)).prices.find((p) => p.id === priceId)?.amount).toBe(1900)
-      now++
-      expect((await cached(read)).prices.find((p) => p.id === priceId)?.amount).toBe(2900)
+      now += 300_000
+      expect(await amount()).toBe(1900)
+      await Promise.all(tasks)
+      expect(await amount()).toBe(2900)
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      now += PRICING_TTL_MS
-      // 数据库不可达时继续展示上次成功读取的价格，不退回构建快照
-      expect(
-        (await cached(() => readPricingCatalog(refusedDb))).prices.find((p) => p.id === priceId)
-          ?.amount,
-      ).toBe(2900)
+      now += 300_000
+      runtime.publicDb = refusedDb
+      expect(await amount()).toBe(2900)
+      await Promise.all(tasks)
+      expect(await amount()).toBe(2900)
       warn.mockRestore()
     } finally {
       await db.delete(planPrice).where(eq(planPrice.planId, planId))

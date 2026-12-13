@@ -55,6 +55,8 @@ export interface WebRuntime {
   readonly db: Database
   /** 公开读取保留目标自身的缓存策略，不拥有连接池。 */
   readonly publicDb: Database
+  /** 预渲染没有请求生命周期，不发起后台刷新。 */
+  readonly background?: BackgroundTasks
   readonly auth: Auth
   readonly cache: KeyValueStore
   readonly rateLimiter: RateLimiter

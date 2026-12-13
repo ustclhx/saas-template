@@ -279,7 +279,9 @@ function createCloudflareWebRuntime(
   }
   let auth: ReturnType<typeof createAuth> | undefined
   const textConfig = loadEnv(env, webEnvSchema)
+  const background = createCloudflareBackgroundTasks(ctx)
   const runtime: WebRuntime = {
+    background,
     config,
     cache,
     rateLimiter,
@@ -345,7 +347,7 @@ function createCloudflareWebRuntime(
         workersAi: workersAi
           ? { available: true, value: { run: (model, params) => workersAi.run(model, params) } }
           : { available: false },
-        background: createCloudflareBackgroundTasks(ctx),
+        background,
         workflow: createPluginAiWorkflow(workerPlugins, env),
         downloadFile: {
           available: true,
