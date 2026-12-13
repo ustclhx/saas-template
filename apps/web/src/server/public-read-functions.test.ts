@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, normalize, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
@@ -33,6 +33,18 @@ function walk(node: Node, visit: (node: Node, parent: Node | undefined) => void,
   }
 }
 
+/** 导入路径解析成仓库内的目标文件（去掉 .ts/.js/.mts/.mjs/.tsx/.jsx 扩展名；认 @web/ 别名；目录取 index） */
+const PUBLIC_READ_TARGET = 'src/server/public-read'
+function resolvesToPublicRead(from: string, importer: string) {
+  let target: string
+  if (from.startsWith('@web/')) target = `src/${from.slice(5)}`
+  else if (from.startsWith('.'))
+    target = normalize(join(dirname(importer), from)).replace(/\\/g, '/')
+  else return false
+  target = target.replace(/\.(?:[cm]?[jt]s|[jt]sx)$/, '').replace(/\/$/, '')
+  return target === PUBLIC_READ_TARGET || target === `${PUBLIC_READ_TARGET}/index`
+}
+
 const name = (node: unknown) =>
   isNode(node) && node.type === 'Identifier' ? (node.name as string) : undefined
 
@@ -55,7 +67,7 @@ function scanPublicRead(files: readonly { file: string; source: string }[]) {
     for (const statement of program.body as Node[]) {
       if (statement.type !== 'ImportDeclaration') continue
       const from = (statement.source as { value: string }).value
-      const fromPublicRead = /(^|\/)public-read(\.ts)?$/.test(from)
+      const fromPublicRead = resolvesToPublicRead(from, file)
       for (const specifier of statement.specifiers as Node[]) {
         const local = name(specifier.local) as string
         const imported =
@@ -71,12 +83,20 @@ function scanPublicRead(files: readonly { file: string; source: string }[]) {
           factories.add(local)
       }
     }
+    // 成员名：ns.publicRead 或 ns['publicRead']；其余计算访问返回 undefined（无法静态确认）
+    const memberName = (node: Node) =>
+      node.computed
+        ? isNode(node.property) &&
+          node.property.type === 'Literal' &&
+          typeof node.property.value === 'string'
+          ? node.property.value
+          : undefined
+        : name(node.property)
     const isPublicReadRef = (node: Node) =>
       (node.type === 'Identifier' && locals.has(node.name as string)) ||
       (node.type === 'MemberExpression' &&
-        !node.computed &&
         namespaces.has(name(node.object) ?? '') &&
-        name(node.property) === 'publicRead')
+        memberName(node) === 'publicRead')
     // createServerFn 链里 .middleware([...]) 的直接元素
     const attached = new Set<Node>()
     walk(program, (node) => {
@@ -105,6 +125,13 @@ function scanPublicRead(files: readonly { file: string; source: string }[]) {
     walk(program, (node, parent) => {
       if (parent?.type === 'ImportSpecifier' || parent?.type === 'ImportNamespaceSpecifier') return
       if (parent?.type === 'MemberExpression' && isPublicReadRef(parent)) return
+      // 命名空间只许以 ns.xxx / ns['xxx'] 访问；计算访问、整体传递、解构都无法确认，记为 unresolved
+      if (node.type === 'Identifier' && namespaces.has(node.name as string)) {
+        const member = parent?.type === 'MemberExpression' && parent.object === node
+        if (!member || memberName(parent as Node) === undefined)
+          unresolved.push(`${file}:${source.slice(0, node.start).split('\n').length}`)
+        return
+      }
       if (!isPublicReadRef(node) || attached.has(node)) return
       if (node.type === 'MemberExpression' || name(node))
         unresolved.push(`${file}:${source.slice(0, node.start).split('\n').length}`)
@@ -180,6 +207,11 @@ describe('登记守卫自身', () => {
   it.each([
     ['导入别名', "import { publicRead as markPublic } from './public-read.ts'", 'markPublic'],
     ['命名空间导入', "import * as reads from './public-read.ts'", 'reads.publicRead'],
+    ['方括号访问', "import * as reads from './public-read.ts'", "reads['publicRead']"],
+    ['.js 扩展名导入', "import { publicRead } from './public-read.js'", 'publicRead'],
+    ['.mjs 扩展名导入', "import { publicRead } from './public-read.mjs'", 'publicRead'],
+    ['无扩展名导入', "import { publicRead } from './public-read'", 'publicRead'],
+    ['别名路径导入', "import { publicRead } from '@web/server/public-read.js'", 'publicRead'],
   ])('%s挂上公开中间件、没登记时不一致', (_label, importLine, reference) => {
     const file = 'src/server/guard-fixture.functions.ts'
     const { found } = scanWith({
@@ -190,6 +222,23 @@ describe('登记守卫自身', () => {
     })
     expect(found[file]).toEqual(['publicFixture'])
     expect(sorted(found)).not.toEqual(sorted(PUBLIC_READ_FUNCTIONS))
+  })
+
+  it.each([
+    ['计算访问', 'reads[key]'],
+    ['模板字符串访问', 'reads[`publicRead`]'],
+    ['整体传递', 'pick(reads)'],
+  ])('命名空间%s无法确认时报错', (_label, expression) => {
+    const file = 'src/server/guard-fixture.functions.ts'
+    const { unresolved } = scanWith({
+      file,
+      source: () =>
+        "import { createServerFn } from '@tanstack/react-start'\n" +
+        "import * as reads from './public-read.ts'\n" +
+        `const key = 'publicRead'\nconst pick = (x: unknown) => [x]\nconst list = [${expression}]\n` +
+        "export const hidden = createServerFn({ method: 'GET' }).middleware(list).handler(() => true)\n",
+    })
+    expect(unresolved.length).toBeGreaterThan(0)
   })
 
   it('publicRead 先放进变量再传入时报无法确认', () => {

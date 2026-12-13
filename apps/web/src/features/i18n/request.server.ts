@@ -54,12 +54,13 @@ function localizeSiteRequest(
     let locale: Locale | undefined
     // 声明为公开读取的 server function（server/public-read.ts）：不查实时会话，按语言 Cookie／默认语言继续，
     // 带会话的访客在公开页上的读取不连接数据库。只影响文字语言，鉴权由各函数自己读会话。
+    // 函数 ID 取 /_serverFn/ 后的首个路径段，与 TanStack Start 分发一致。
     // 目标函数须在服务端登记为公开读取（函数 ID 构建时定死，public-read-functions.ts）；
     // 未登记的函数即使带了请求头，也照常同步账号语言并返回私有缓存头。
     const publicRead =
       url.pathname.startsWith(SERVER_FN_PREFIX) &&
       request.headers.get(PUBLIC_READ_HEADER) === '1' &&
-      isPublicReadFunctionId(url.pathname.slice(SERVER_FN_PREFIX.length))
+      isPublicReadFunctionId(url.pathname.slice(SERVER_FN_PREFIX.length).split('/')[0] ?? '')
     if (!publicRead && usesAccountLocale(source)) {
       try {
         const read = readRequestSession({

@@ -270,6 +270,9 @@ describe('公开读取只对服务端登记的函数生效（不只信请求头�
       devId('src/features/marketing/pricing.functions.ts', 'getMarketingPricing'),
       // 生产构建的定价读取 ID：框架默认 ID，与 0.21.1 生产包相同，发布前打开的页面照常可用
       'c05ac382f275eea1c31b8fc2da11eb53154d99a62de17d502d2b4db48fde05c0',
+      // 尾斜杠、多余路径段：与框架分发一致，只取 /_serverFn/ 后的首个路径段
+      'c05ac382f275eea1c31b8fc2da11eb53154d99a62de17d502d2b4db48fde05c0/',
+      'c05ac382f275eea1c31b8fc2da11eb53154d99a62de17d502d2b4db48fde05c0/extra',
     ]) {
       const response = await call(id)
       expect(await response.text()).toBe(baseLocale)
