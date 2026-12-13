@@ -7,27 +7,45 @@ import { expect, it } from 'vitest'
 // 开发服务器只有用默认模式、默认持久化启动时才读同一份本地状态（#743）。
 const webDir = fileURLToPath(new URL('../', import.meta.url))
 
+/** 根目录只看本层，e2e 递归到所有子目录（含 staging-acceptance）。 */
 function files(dir: string, match: (name: string) => boolean): string[] {
   return readdirSync(join(webDir, dir), { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
-    if (entry.isDirectory()) return dir === 'e2e' ? files(path, match) : []
+    if (entry.isDirectory()) return dir === '.' ? [] : files(path, match)
     return match(entry.name) ? [path] : []
   })
 }
 
+/** 文件里所有启动 vite dev 的命令字符串。 */
+function viteDevCommands(source: string) {
+  return [...source.matchAll(/(['"`])((?:(?!\1)[^\n])*?\bvite dev\b(?:(?!\1)[^\n])*)\1/g)].map(
+    (match) => match[2] ?? '',
+  )
+}
+
 it('e2e 开发服务器不改 Vite 模式，也不关闭本地状态持久化', () => {
-  const playwrightConfigs = files('.', (name) => /^playwright.*\.config\.ts$/.test(name))
+  const isConfig = (name: string) => name.endsWith('.config.ts')
+  const configs = [...files('.', isConfig), ...files('e2e', isConfig)]
+  const commands = configs.flatMap((path) =>
+    viteDevCommands(readFileSync(join(webDir, path), 'utf8')).map((command) => ({ path, command })),
+  )
   const viteConfigs = [
     'vite.config.ts',
     ...files('e2e', (name) => name === 'vite.ts' || name.endsWith('.vite.ts')),
   ]
-  expect(playwrightConfigs.length).toBeGreaterThan(1)
+  // 根目录和 staging-acceptance 的本地配置都直接启动 vite dev，扫描范围漏掉时这里先失败。
+  for (const path of [
+    'playwright.config.ts',
+    'e2e/staging-acceptance/local.config.ts',
+    'e2e/staging-acceptance/fault.local.config.ts',
+  ])
+    expect(commands.map((entry) => entry.path)).toContain(path)
   const violations = [
-    ...playwrightConfigs
-      .filter((path) => /vite dev[^\n'`]*--mode/.test(readFileSync(join(webDir, path), 'utf8')))
+    ...commands
+      .filter(({ command }) => /(^|\s)(--mode|-m)(\s|=|$)/.test(command))
       .map(
-        (path) =>
-          `${path}: 开发服务器命令去掉 --mode；要清掉上次运行的缓存，在 globalSetup 里用 deleteLocalCacheKey`,
+        ({ path }) =>
+          `${path}: 开发服务器命令去掉 --mode / -m；要清掉上次运行的缓存，在 globalSetup 里用 deleteLocalCacheKey`,
       ),
     ...viteConfigs
       .filter((path) => readFileSync(join(webDir, path), 'utf8').includes('persistState'))

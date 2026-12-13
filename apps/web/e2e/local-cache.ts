@@ -22,6 +22,6 @@ export function deleteLocalCacheKey(key: string, timeout = 90_000) {
       '--persist-to',
       '.wrangler/state',
     ],
-    { cwd: new URL('../', import.meta.url), timeout, stdio: 'ignore' },
+    { cwd: new URL('../', import.meta.url), timeout, stdio: ['ignore', 'ignore', 'inherit'] },
   )
 }
