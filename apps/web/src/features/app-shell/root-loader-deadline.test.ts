@@ -38,13 +38,13 @@ vi.mock('../../server/runtime.ts', async (original) => ({
 vi.mock('@saas/shared/log', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 vi.stubGlobal('__PRICING_SNAPSHOT__', examplePricingCatalog())
 
+import { publicReadFunctionId } from '../../../scripts/public-read-function-ids.ts'
 import { getLocale } from '../../paraglide/runtime.js'
 import { Route as RootRoute } from '../../routes/__root.tsx'
 import { Route as PricingRoute } from '../../routes/pricing.tsx'
 import { createWebAuth } from '../../server/auth.ts'
 import { OPTIONAL_READ_DEADLINE_MS } from '../../server/optional-read.ts'
 import { publicRead } from '../../server/public-read.ts'
-import { PUBLIC_READ_ID_PREFIX } from '../../server/public-read-functions.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { localizeRequest } from '../i18n/request.server.ts'
 import { getMarketingPricing } from '../marketing/pricing.functions.ts'
@@ -170,7 +170,7 @@ describe('数据库挂起时公开页的根布局与定价加载按时返回', (
 
 describe('数据库挂起时带会话的 server function 请求不被语言中间件卡住', () => {
   // 走 server.ts 在所有 server function 前面的同一个 HTTP 中间件（localizeRequest），用真实认证和挂起的数据库，
-  // 处理函数是真实的定价读取（cachedOnly 快重读）。公开读取的请求头取自真实的 publicRead 客户端中间件，函数 ID 带登记前缀（public-read-functions.ts）。
+  // 处理函数是真实的定价读取（cachedOnly 快重读）。公开读取的请求头取自真实的 publicRead 客户端中间件，函数 ID 是构建时登记的定价读取 ID（scripts/public-read-function-ids.ts）。
   const publicReadHeaders = async () => {
     const client = (
       publicRead as unknown as {
@@ -185,7 +185,7 @@ describe('数据库挂起时带会话的 server function 请求不被语言中�
   const serverFn = async (headers: Record<string, string>, handle?: () => Promise<Response>) => {
     const runtime = state.runtime as Parameters<typeof localizeRequest>[1]
     const request = new Request(
-      `https://app.example/_serverFn/${PUBLIC_READ_ID_PREFIX}pricing-read`,
+      `https://app.example/_serverFn/${publicReadFunctionId('src/features/marketing/pricing.functions.ts', 'getMarketingPricing')}`,
       {
         headers: { cookie: await sessionCookie(), 'x-tsr-serverfn': 'true', ...headers },
       },

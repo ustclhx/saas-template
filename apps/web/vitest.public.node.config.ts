@@ -6,6 +6,7 @@ import {
 } from '../../scripts/plugins/plugins.mjs'
 import templateConfig from '../../template.config.ts'
 import { i18nMessages } from './scripts/i18n-project.ts'
+import { publicReadFunctionIds } from './scripts/public-read-function-ids.ts'
 import { webAlias } from './scripts/web-alias.ts'
 import { APP_AREA_PREFIXES } from './src/features/i18n/app-area.ts'
 
@@ -15,6 +16,7 @@ const { plugins } = await generatePlugins({ config: templateConfig, notify: () =
 export default defineConfig({
   plugins: [
     webAlias(),
+    publicReadFunctionIds(),
     i18nMessages({
       i18n: templateConfig.i18n,
       appAreaPrefixes: APP_AREA_PREFIXES,

@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { resolveTestDatabase } from '@saas/db/test-database'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import { defineConfig } from 'vitest/config'
+import { publicReadFunctionIds } from './scripts/public-read-function-ids.ts'
 import { webAlias } from './scripts/web-alias.ts'
 
 const { appUrl, migratorUrl } =
@@ -15,7 +16,7 @@ process.env.TEST_VALKEY_URL = valkeyUrl
 
 export default defineConfig({
   // 插件代码经 @web/* 访问 web 核心模块
-  plugins: [webAlias()],
+  plugins: [webAlias(), publicReadFunctionIds()],
   resolve: {
     alias: [
       {

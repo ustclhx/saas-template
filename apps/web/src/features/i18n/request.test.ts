@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { publicReadFunctionId } from '../../../scripts/public-read-function-ids.ts'
 import { baseLocale, getLocale, isLocale } from '../../paraglide/runtime.js'
 import { PUBLIC_READ_HEADER } from '../../server/public-read.ts'
-import { PUBLIC_READ_ID_PREFIX } from '../../server/public-read-functions.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { languageUrl } from './preference.ts'
@@ -245,14 +245,21 @@ describe('公开读取只对服务端登记的函数生效（不只信请求头�
     vi.mocked(requireFreshSession).mockClear()
     for (const id of [
       devId('src/features/notifications/notifications.functions.ts', 'getNotifications'),
+      publicReadFunctionId(
+        'src/features/notifications/notifications.functions.ts',
+        'getNotifications',
+      ),
+      // 伪造的 ID：任意十六进制、旧前缀加公开函数 ID、公开函数 ID 加后缀，都不在构建时的集合里
       'a'.repeat(64),
+      `public-read-${publicReadFunctionId('src/features/marketing/pricing.functions.ts', 'getMarketingPricing')}`,
+      `${publicReadFunctionId('src/features/marketing/pricing.functions.ts', 'getMarketingPricing')}x`,
     ]) {
       const response = await call(id)
       expect(await response.text()).toBe(other)
       expect(response.headers.get('cache-control')).toBe('private, no-store')
       expect(response.headers.get('set-cookie')).toContain(`PARAGLIDE_LOCALE=${other}`)
     }
-    expect(requireFreshSession).toHaveBeenCalledTimes(2)
+    expect(requireFreshSession).toHaveBeenCalledTimes(5)
   })
 
   it('登记的公开读取函数不读会话，按语言 Cookie 继续', async () => {
@@ -261,7 +268,8 @@ describe('公开读取只对服务端登记的函数生效（不只信请求头�
     vi.mocked(requireFreshSession).mockClear()
     for (const id of [
       devId('src/features/marketing/pricing.functions.ts', 'getMarketingPricing'),
-      `${PUBLIC_READ_ID_PREFIX}${'b'.repeat(64)}`,
+      // 生产构建的定价读取 ID：框架默认 ID，与 0.21.1 生产包相同，发布前打开的页面照常可用
+      'c05ac382f275eea1c31b8fc2da11eb53154d99a62de17d502d2b4db48fde05c0',
     ]) {
       const response = await call(id)
       expect(await response.text()).toBe(baseLocale)

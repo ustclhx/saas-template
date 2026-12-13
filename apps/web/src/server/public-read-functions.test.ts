@@ -1,8 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseSync } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
-import { PUBLIC_READ_FUNCTIONS } from './public-read-functions.ts'
+import {
+  publicReadFunctionId,
+  publicReadFunctionIdList,
+} from '../../scripts/public-read-function-ids.ts'
+import { isPublicReadFunctionId, PUBLIC_READ_FUNCTIONS } from './public-read-functions.ts'
 
 const webRoot = fileURLToPath(new URL('../../', import.meta.url))
 
@@ -14,27 +19,215 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-describe('公开读取登记表与源码一致', () => {
-  it('挂 publicRead 中间件的 server function 都登记在 PUBLIC_READ_FUNCTIONS，登记的都确实挂了', () => {
-    const found: Record<string, string[]> = {}
-    for (const file of sourceFiles(join(webRoot, 'src'))) {
-      const source = readFileSync(file, 'utf8')
-      // 每个 createServerFn 声明到它的 .handler( 为止，看 .middleware([...]) 里有没有 publicRead
-      for (const match of source.matchAll(
-        /const\s+(\w+)\s*=\s*createServerFn\b([\s\S]*?)\.handler\(/g,
-      )) {
-        if (!/\.middleware\(\s*\[[^\]]*\bpublicRead\b/.test(match[2] ?? '')) continue
-        const key = relative(webRoot, file).replace(/\\/g, '/')
-        found[key] = [...(found[key] ?? []), match[1] as string]
+type Node = { type: string; start: number; [key: string]: unknown }
+type Registry = Readonly<Record<string, readonly string[]>>
+
+const isNode = (value: unknown): value is Node =>
+  typeof value === 'object' && value !== null && typeof (value as Node).type === 'string'
+
+function walk(node: Node, visit: (node: Node, parent: Node | undefined) => void, parent?: Node) {
+  visit(node, parent)
+  for (const value of Object.values(node)) {
+    for (const child of Array.isArray(value) ? value : [value])
+      if (isNode(child)) walk(child, visit, node)
+  }
+}
+
+const name = (node: unknown) =>
+  isNode(node) && node.type === 'Identifier' ? (node.name as string) : undefined
+
+/**
+ * 按语法树找出实际挂了 publicRead（server/public-read.ts）的 createServerFn：认导入别名和命名空间导入，
+ * 注释与字符串不算。publicRead 只许直接写在 createServerFn 链的 .middleware([...]) 里，
+ * 其余引用（先放进变量、数组再传入等）无法确认挂到了哪个函数，记为 unresolved。
+ */
+function scanPublicRead(files: readonly { file: string; source: string }[]) {
+  const found: Record<string, string[]> = {}
+  const unresolved: string[] = []
+  for (const { file, source } of files) {
+    if (file === 'src/server/public-read.ts') continue
+    const result = parseSync(file, source)
+    if (result.errors.length > 0) throw new Error(`${file} 解析失败`)
+    const program = result.program as unknown as Node
+    const locals = new Set<string>()
+    const namespaces = new Set<string>()
+    const factories = new Set<string>()
+    for (const statement of program.body as Node[]) {
+      if (statement.type !== 'ImportDeclaration') continue
+      const from = (statement.source as { value: string }).value
+      const fromPublicRead = /(^|\/)public-read(\.ts)?$/.test(from)
+      for (const specifier of statement.specifiers as Node[]) {
+        const local = name(specifier.local) as string
+        const imported =
+          name(specifier.imported) ?? (specifier.imported as { value?: string })?.value
+        if (fromPublicRead && specifier.type === 'ImportSpecifier' && imported === 'publicRead')
+          locals.add(local)
+        if (fromPublicRead && specifier.type === 'ImportNamespaceSpecifier') namespaces.add(local)
+        if (
+          from === '@tanstack/react-start' &&
+          specifier.type === 'ImportSpecifier' &&
+          imported === 'createServerFn'
+        )
+          factories.add(local)
       }
     }
-    const sorted = (record: Readonly<Record<string, readonly string[]>>) =>
-      Object.fromEntries(
-        Object.entries(record)
-          .map(([file, names]) => [file, [...names].sort()] as const)
-          .sort(([a], [b]) => a.localeCompare(b)),
+    const isPublicReadRef = (node: Node) =>
+      (node.type === 'Identifier' && locals.has(node.name as string)) ||
+      (node.type === 'MemberExpression' &&
+        !node.computed &&
+        namespaces.has(name(node.object) ?? '') &&
+        name(node.property) === 'publicRead')
+    // createServerFn 链里 .middleware([...]) 的直接元素
+    const attached = new Set<Node>()
+    walk(program, (node) => {
+      if (node.type !== 'VariableDeclarator' || !isNode(node.init)) return
+      const variable = name(node.id)
+      let current: Node = node.init
+      const middlewares: Node[] = []
+      while (current.type === 'CallExpression' && isNode(current.callee)) {
+        const callee = current.callee
+        if (callee.type === 'Identifier') break
+        if (callee.type !== 'MemberExpression' || !isNode(callee.object)) break
+        if (name(callee.property) === 'middleware') {
+          const list = (current.arguments as Node[])[0]
+          if (list?.type === 'ArrayExpression')
+            for (const element of list.elements as (Node | null)[])
+              if (element && isPublicReadRef(element)) middlewares.push(element)
+        }
+        current = callee.object
+      }
+      const isServerFn =
+        current.type === 'CallExpression' && factories.has(name(current.callee) ?? '')
+      if (!isServerFn || !variable || middlewares.length === 0) return
+      for (const element of middlewares) attached.add(element)
+      found[file] = [...(found[file] ?? []), variable]
+    })
+    walk(program, (node, parent) => {
+      if (parent?.type === 'ImportSpecifier' || parent?.type === 'ImportNamespaceSpecifier') return
+      if (parent?.type === 'MemberExpression' && isPublicReadRef(parent)) return
+      if (!isPublicReadRef(node) || attached.has(node)) return
+      if (node.type === 'MemberExpression' || name(node))
+        unresolved.push(`${file}:${source.slice(0, node.start).split('\n').length}`)
+    })
+  }
+  return { found, unresolved }
+}
+
+const sorted = (record: Registry) =>
+  Object.fromEntries(
+    Object.entries(record)
+      .map(([file, names]) => [file, [...names].sort()] as const)
+      .sort(([a], [b]) => a.localeCompare(b)),
+  )
+
+const repoFiles = sourceFiles(join(webRoot, 'src')).map((path) => ({
+  file: relative(webRoot, path).replace(/\\/g, '/'),
+  source: readFileSync(path, 'utf8'),
+}))
+
+const PRICING = 'src/features/marketing/pricing.functions.ts'
+
+/** 在源码副本上改一个文件或加一个文件，扫描结果与登记表比对 */
+function scanWith(edit: { file: string; source: (current: string) => string }) {
+  const files = repoFiles.some((entry) => entry.file === edit.file)
+    ? repoFiles.map((entry) =>
+        entry.file === edit.file ? { ...entry, source: edit.source(entry.source) } : entry,
       )
+    : [...repoFiles, { file: edit.file, source: edit.source('') }]
+  return scanPublicRead(files)
+}
+
+describe('公开读取登记表与源码一致', () => {
+  it('实际挂 publicRead 的 server function 都登记在 PUBLIC_READ_FUNCTIONS，登记的都确实挂了', () => {
+    const { found, unresolved } = scanPublicRead(repoFiles)
+    // publicRead 只能直接写在 createServerFn(...).middleware([...]) 里，登记表才能按变量名核对
+    expect(unresolved, 'publicRead 须直接写在 createServerFn 的 .middleware([...]) 里').toEqual([])
     // 不一致时：新挂 publicRead 的函数补进 src/server/public-read-functions.ts，去掉的从登记表删除
     expect(sorted(found)).toEqual(sorted(PUBLIC_READ_FUNCTIONS))
+  })
+})
+
+describe('登记守卫自身', () => {
+  const original = repoFiles.find((entry) => entry.file === PRICING)?.source ?? ''
+  const withMiddleware = '.middleware([publicRead, withBilling])'
+
+  it('定价读取在源码里挂着 publicRead（以下变体以它为准）', () => {
+    expect(original).toContain(withMiddleware)
+  })
+
+  it('删掉登记、源码仍挂着时不一致', () => {
+    const { [PRICING]: _removed, ...registry } = PUBLIC_READ_FUNCTIONS
+    expect(sorted(scanPublicRead(repoFiles).found)).not.toEqual(sorted(registry))
+  })
+
+  it('移除中间件、登记还在时不一致', () => {
+    const { found } = scanWith({
+      file: PRICING,
+      source: (s) => s.replace(withMiddleware, '.middleware([withBilling])'),
+    })
+    expect(sorted(found)).not.toEqual(sorted(PUBLIC_READ_FUNCTIONS))
+  })
+
+  it('中间件只留在注释里不算挂上', () => {
+    const { found } = scanWith({
+      file: PRICING,
+      source: (s) => s.replace(withMiddleware, '.middleware([/* publicRead, */ withBilling])'),
+    })
+    expect(found[PRICING]).toBeUndefined()
+    expect(sorted(found)).not.toEqual(sorted(PUBLIC_READ_FUNCTIONS))
+  })
+
+  it.each([
+    ['导入别名', "import { publicRead as markPublic } from './public-read.ts'", 'markPublic'],
+    ['命名空间导入', "import * as reads from './public-read.ts'", 'reads.publicRead'],
+  ])('%s挂上公开中间件、没登记时不一致', (_label, importLine, reference) => {
+    const file = 'src/server/guard-fixture.functions.ts'
+    const { found } = scanWith({
+      file,
+      source: () =>
+        `import { createServerFn as serverFn } from '@tanstack/react-start'\n${importLine}\n` +
+        `export const publicFixture = serverFn({ method: 'GET' }).middleware([${reference}]).handler(() => true)\n`,
+    })
+    expect(found[file]).toEqual(['publicFixture'])
+    expect(sorted(found)).not.toEqual(sorted(PUBLIC_READ_FUNCTIONS))
+  })
+
+  it('publicRead 先放进变量再传入时报无法确认', () => {
+    const file = 'src/server/guard-fixture.functions.ts'
+    const { unresolved } = scanWith({
+      file,
+      source: () =>
+        "import { createServerFn } from '@tanstack/react-start'\n" +
+        "import { publicRead } from './public-read.ts'\n" +
+        'const list = [publicRead]\n' +
+        "export const hidden = createServerFn({ method: 'GET' }).middleware(list).handler(() => true)\n",
+    })
+    expect(unresolved).toEqual([`${file}:3`])
+  })
+})
+
+describe('公开读取函数 ID', () => {
+  it('沿用框架默认 ID：定价读取与 0.21.1 生产包相同，发布前打开的页面照常可用', () => {
+    expect(publicReadFunctionId(PRICING, 'getMarketingPricing')).toBe(
+      'c05ac382f275eea1c31b8fc2da11eb53154d99a62de17d502d2b4db48fde05c0',
+    )
+  })
+
+  it('登记的 ID 精确命中，伪造的 ID 不算公开读取', () => {
+    const ids = publicReadFunctionIdList()
+    expect(ids).toHaveLength(Object.values(PUBLIC_READ_FUNCTIONS).flat().length)
+    for (const id of ids) expect(isPublicReadFunctionId(id)).toBe(true)
+    const pricing = publicReadFunctionId(PRICING, 'getMarketingPricing')
+    for (const forged of [
+      'a'.repeat(64),
+      `public-read-${pricing}`,
+      `${pricing}_1`,
+      pricing.toUpperCase(),
+      publicReadFunctionId(
+        'src/features/notifications/notifications.functions.ts',
+        'getNotifications',
+      ),
+    ])
+      expect(isPublicReadFunctionId(forged), forged).toBe(false)
   })
 })
