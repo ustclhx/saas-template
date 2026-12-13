@@ -4,7 +4,7 @@ import { templateConfig } from '../../server/template-config.ts'
 import { startPostHog } from './client.ts'
 import { ensureFirstTouch, startClarity, startPvuv, trackEvent } from './track.ts'
 
-export function ProductAnalytics() {
+export function ProductAnalytics({ pvuvConfigured }: { pvuvConfigured: boolean }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   // pvuv 读取根路由 head 输出的 #saas-pvuv：location 在导航开始时就变了，head 按已匹配路由（matches）输出，
   // 要等匹配解析完成才更新（从敏感页客户端跳到公开页时，按 location 触发会读到旧 head 里没有配置）。
@@ -23,7 +23,17 @@ export function ProductAnalytics() {
     startClarity(pathname)
   }, [pathname])
   useLayoutEffect(() => {
-    if (matchedPathname) void startPvuv(matchedPathname)
-  }, [matchedPathname])
+    // 敏感页不输出 #saas-pvuv，是否配置只能看根路由数据。插入或放弃插入后才标记，避免测试猜测下载耗时。
+    if (!pvuvConfigured || !matchedPathname) return
+    let active = true
+    void startPvuv(matchedPathname).then(() => {
+      if (active) document.documentElement.dataset.pvuvSettled = ''
+    })
+    return () => {
+      // 导航后旧页面的异步结果不能让新页面提前标记完成。
+      active = false
+      delete document.documentElement.dataset.pvuvSettled
+    }
+  }, [matchedPathname, pvuvConfigured])
   return null
 }

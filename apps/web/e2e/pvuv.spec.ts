@@ -24,6 +24,13 @@ function field(event: Record<string, unknown>, path: string): unknown {
     .reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], event)
 }
 
+/** 只比较完整路径和查询串，避免把任意以斜杠结尾的页面当成首页。 */
+function reportPath(u: unknown) {
+  if (typeof u !== 'string') return undefined
+  const { pathname, search } = new URL(u)
+  return pathname + search
+}
+
 /** 一个地址字段只能是 origin + 路径（站内路径形式也可），查询串只允许 utm_*，没有 hash */
 function assertCleanAddress(value: string, where: string) {
   const url = new URL(value, 'http://relative.invalid')
@@ -67,7 +74,7 @@ async function interceptPvuv(page: Page) {
           return (
             batch.length > 0 &&
             parseReports(batch).some(
-              (event) => event.e === name && (!path || String(event.u).endsWith(path)),
+              (event) => event.e === name && (path === undefined || reportPath(event.u) === path),
             )
           )
         },
@@ -127,16 +134,11 @@ async function expectNoDrops(page: Page) {
 
 const pvuvScript = (page: Page) => page.locator('#saas-pvuv-script')
 
-/**
- * 敏感页的负向断言要等水合之后再做：f.js 由客户端插入，水合前断言「没有脚本」恒成立、证明不了什么。
- * 等根组件标记水合完成，再等浏览器处理空闲任务，之后 f.js 脚本数量仍为 0。
- * 反向对照：让 loadPvuv 在敏感页也插入时，本断言失败。
- */
-async function expectNoScriptAfterHydration(page: Page) {
-  await expect(page.locator('html[data-hydrated]')).toBeAttached({ timeout: 60_000 })
-  await page.evaluate(() => new Promise<void>((resolve) => requestIdleCallback(() => resolve())))
-  expect(await pvuvScript(page).count()).toBe(0)
-  expect(await page.locator('script[src*="pvuv.ai/f.js"]').count()).toBe(0)
+/** 空闲回调后可能还在下载分包，等初始化确实结束再核对脚本数量。 */
+async function expectPvuvScriptsAfterInit(page: Page, count: 0 | 1) {
+  await expect(page.locator('html[data-pvuv-settled]')).toBeAttached({ timeout: 60_000 })
+  expect(await pvuvScript(page).count()).toBe(count)
+  expect(await page.locator('script[src*="pvuv.ai/f.js"]').count()).toBe(count)
 }
 const pvuvConfig = (page: Page) => page.locator('#saas-pvuv')
 
@@ -150,7 +152,7 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   // 1. 普通公开页：有配置、插入 f.js（证明本用例确实启用了 pvuv）
   await page.goto('/pricing')
   await expect(pvuvConfig(page)).toHaveCount(1)
-  await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
+  await expectPvuvScriptsAfterInit(page, 1)
   await expect.poll(scripts).toBeGreaterThan(0)
 
   // 2. 直接打开敏感页（邮件链接的形态）：不输出配置、不插入 f.js；再客户端跳到普通公开页
@@ -162,7 +164,7 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   ]) {
     await page.goto(path)
     await expect(pvuvConfig(page)).toHaveCount(0)
-    await expectNoScriptAfterHydration(page)
+    await expectPvuvScriptsAfterInit(page, 0)
     await navigateClient(page, '/')
     await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
     await waitForReport('pageview', '/')
@@ -190,9 +192,7 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   const events = parseReports(reports)
   // 正向：带 utm 的公开页只剩 origin + 路径 + utm_source
   const pages = events.filter((event) => event.e === 'pageview').map((event) => event.u)
-  expect(pages.some((u) => typeof u === 'string' && u.endsWith('/pricing?utm_source=e2e'))).toBe(
-    true,
-  )
+  expect(pages.map(reportPath)).toContain('/pricing?utm_source=e2e')
 })
 
 test('自定义事件、外链点击与 not_found：属性与来源里的地址同样改写，不含令牌与个人数据', async ({
@@ -204,7 +204,7 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
 
   // 首触落地在分享页：之后自定义事件的 landing_path 属性来自这个带令牌的路径
   await page.goto(`/s/sample/${TOKEN}`)
-  await expectNoScriptAfterHydration(page)
+  await expectPvuvScriptsAfterInit(page, 0)
   await navigateClient(page, '/pricing')
   await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
   await waitForReport('paywall_view')
@@ -249,7 +249,7 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
   const outbound = events.find((event) => event.e === 'outbound_click')
   expect(field(outbound ?? {}, 'p.href')).toBe('https://external.example')
   const notFound = events.find((event) => event.e === 'not_found')
-  expect(String(notFound?.u)).toMatch(/\/no-such-page-e2e$/)
+  expect(reportPath(notFound?.u)).toBe('/no-such-page-e2e')
 })
 
 test('首触来源是另一个站：外站地址只留 origin，来源主机名照常保留，事件不被丢弃', async ({
@@ -279,9 +279,7 @@ test('首触来源是另一个站：外站地址只留 origin，来源主机名�
   await page.goto('about:blank')
 
   const events = parseReports(reports)
-  const pageview = events.find(
-    (event) => event.e === 'pageview' && String(event.u).endsWith(target),
-  )
+  const pageview = events.find((event) => event.e === 'pageview' && reportPath(event.u) === target)
   expect(pageview?.r).toBe('https://other.example')
   expect(field(pageview ?? {}, 'ft.r')).toBe('https://other.example')
   expect(field(pageview ?? {}, 'ft.s')).toBe('other.example')

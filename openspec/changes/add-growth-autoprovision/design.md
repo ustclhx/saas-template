@@ -439,7 +439,8 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
 
 验证：`pvuv-url.test.ts` 按 f.js 的 `data-exclude` 实现（原样照搬）核对排除范围（语言前缀为小写，`zh-Hant` → `/zh-hant`）；`pvuv-rewrite.test.ts` 与 `pvuv-transport.test.ts`（随 xuanxue 采纳，另保留模板用例）覆盖改写规则、丢弃、失败关闭与各类传输拦截；
 e2e `apps/web/e2e/pvuv.spec.ts`（`playwright.pvuv.config.ts`，开发服务器启用 `PVUV_SITE`，测试时只读下载真实 f.js，拦截上报地址、不向真实服务上报）
-依次直接打开各敏感页（等水合完成和浏览器空闲后断言没有 f.js，水合前的断言证明不了客户端不插入）、客户端跳到普通公开页，打开带外部个人数据与 hash 的普通公开页，f.js 已加载时客户端跳进、跳出敏感页，
+已配置 pvuv 的站点在插入或放弃插入脚本后标记 `html[data-pvuv-settled]`，切换路径时清除上一次的标记。
+依次直接打开各敏感页（等标记出现后断言没有 f.js）、客户端跳到普通公开页，打开带外部个人数据与 hash 的普通公开页，f.js 已加载时客户端跳进、跳出敏感页，
 以及自定义事件（`landing_path` 与 `href` 带令牌）、外链点击、not_found 三个场景，以及首触来源是另一个站
 （本地应答的外站页面用 `unsafe-url` 把含路径与查询的完整地址作为 referrer 带进来，断言 `r` 与 `ft.r` 只剩外站 origin、`ft.s` 与 `p.source` 的主机名照常保留）；
 拦截装在浏览器上下文上，页面关闭时的 sendBeacon 也会截获；

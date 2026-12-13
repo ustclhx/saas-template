@@ -95,7 +95,8 @@ function RootErrorComponent({ error }: ErrorComponentProps) {
 }
 
 function RootComponent() {
-  const { impersonation, announcement } = Route.useLoaderData()
+  const loaderData = Route.useLoaderData()
+  const { impersonation, announcement } = loaderData
   const { htmlAttributes, documentLang } = Route.useRouteContext()
   // 后台侧栏、认证页脚与工作台侧边栏布局自带控件，路由也可用 staticData.floatingControls = false 声明不需要，
   // 避免浮动控件遮挡正文。
@@ -125,7 +126,7 @@ function RootComponent() {
       htmlAttributes={htmlAttributes}
       lang={documentLang}
     >
-      <ProductAnalytics />
+      <ProductAnalytics pvuvConfigured={'pvuv' in loaderData} />
       <ImpersonationBanner viewer={impersonation} />
       <AnnouncementBanner initial={announcement} poll={!adminPage} />
       {templateConfig.i18n.enabled && !hasInlineControls && <LanguageControls />}
