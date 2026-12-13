@@ -144,13 +144,26 @@ test('安全头覆盖 API、重定向与 404；/assets/* 不经过 Worker 且缓
   expect(checks['not-found']?.status).toBe(404)
   for (const check of Object.values(checks)) expect(check.headers.requestId).toBe(true)
 
-  const html = await (await request.get('/')).text()
+  const home = await request.get('/')
+  expect(home.status()).toBe(200)
+  const homeCacheControl = home.headers()['cache-control'] ?? ''
+  expect(homeCacheControl, '首页不能使用 immutable 缓存').not.toMatch(/\bimmutable\b/i)
+  // 多条规则可能合并成一个响应头，逐项检查，避免较短的 max-age 掩盖一年缓存。
+  for (const [, seconds] of homeCacheControl.matchAll(/(?:^|,)\s*max-age\s*=\s*"?(\d+)/gi)) {
+    expect(Number(seconds), `首页 cache-control: ${homeCacheControl}`).toBeLessThan(31_536_000)
+  }
+  const html = await home.text()
   const assets = [...new Set(html.match(/\/assets\/[A-Za-z0-9._-]+\.(?:js|css)/g) ?? [])].slice(
     0,
     3,
   )
   if (!assets.length) {
-    await evidence('harden-csp-headers', { outcome: 'passed', checks, assets: [] })
+    await evidence('harden-csp-headers', {
+      outcome: 'passed',
+      checks,
+      homeCacheControl,
+      assets: [],
+    })
     await unconfirmed(
       'harden-csp-assets',
       local ? '本地 vite dev 不产出 /assets/* 构建资源' : '首页未引用 /assets/* 资源',
@@ -175,11 +188,16 @@ test('安全头覆盖 API、重定向与 404；/assets/* 不经过 Worker 且缓
       viaWorker: Boolean(headers['x-request-id'] || headers['content-security-policy-report-only']),
     })
   }
-  await evidence('harden-csp-headers', { outcome: 'passed', checks, assets: assetResults })
+  await evidence('harden-csp-headers', {
+    outcome: 'passed',
+    checks,
+    homeCacheControl,
+    assets: assetResults,
+  })
   for (const asset of assetResults) {
     expect(asset.status).toBe(200)
     expect(asset.viaWorker, '/assets/* 应由 Asset Worker 直接返回').toBe(false)
-    expect(asset.cacheStrategy, `/assets/* cache-control: ${asset.cacheControl}`).not.toBe('other')
+    expect(asset.cacheStrategy, `/assets/* cache-control: ${asset.cacheControl}`).toBe('immutable')
   }
 })
 

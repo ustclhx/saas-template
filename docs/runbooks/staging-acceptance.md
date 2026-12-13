@@ -18,7 +18,7 @@
 | `studio.config.ts` / `studio.local.config.ts` | Studio 创作、作品发布、公开画廊与媒体、举报与后台审核 |
 | `share-cards.config.ts` | 分享卡片与 OG 图片 |
 | `harden-ai.config.ts` / `harden-ai.local.config.ts` | AI 免费失败与免费取消的限额、窗口，不确定提交的处理 |
-| `harden-auth.config.ts` / `harden-auth.local.config.ts` | CSP 与安全头、删号与保留期清理、验证码与重置密码限流；会触发认证限流，排在其他验收之后最后跑 |
+| `harden-auth.config.ts` / `harden-auth.local.config.ts` | CSP 与安全头、构建后 `/assets/*` 的一年缓存、删号与保留期清理、验证码与重置密码限流；会触发认证限流，排在其他验收之后最后跑 |
 
 只改文案、样式或与上表无关的模块时不需要运行。拿不准是否命中时按命中处理，并在 PR 中说明。
 

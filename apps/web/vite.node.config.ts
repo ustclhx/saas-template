@@ -59,6 +59,8 @@ export default defineConfig({
     ...sitePlugins('server.node.ts', 'node'),
     nitro({
       preset: 'node_server',
+      // 只有 Workers 解析此文件，Nitro 会把它当作普通文件公开。
+      ignore: ['public/_headers'],
       sourcemap: true,
       // bootstrap 独立编译，SDK 仍需被 trace 到可复制的生产产物。
       // cf-workers-og 的 Node 入口按 import.meta.url 读取包内 WASM，必须保留包目录结构，不能打进 _libs。
