@@ -25,6 +25,7 @@ import {
   register,
   simulateClientIp,
 } from './fixtures.ts'
+import { deleteLocalCacheKey } from './local-cache.ts'
 import { expectNoTouchHitOverlap } from './touch-hit.ts'
 import { stubTurnstile } from './turnstile.ts'
 import { changeWorkspaceName } from './workspace-switch.ts'
@@ -246,25 +247,7 @@ function actionDb() {
 
 /** 直接写模型夹具后，清除本地 Worker 的模型列表缓存（同 studio.spec.ts） */
 function clearModelCache() {
-  execFileSync(
-    'pnpm',
-    [
-      'exec',
-      'wrangler',
-      'kv',
-      'key',
-      'delete',
-      MODEL_CACHE_KEY,
-      '--config',
-      'wrangler.jsonc',
-      '--binding',
-      'CACHE',
-      '--local',
-      '--persist-to',
-      '.wrangler/state',
-    ],
-    { cwd: new URL('../', import.meta.url), timeout: 90_000 },
-  )
+  deleteLocalCacheKey(MODEL_CACHE_KEY)
 }
 
 test.beforeAll(async ({ browser }, testInfo) => {
