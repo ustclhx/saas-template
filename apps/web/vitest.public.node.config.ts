@@ -33,5 +33,7 @@ export default defineConfig({
       'src/features/seo/**/*.test.{ts,tsx}',
       'test/public-node/*.node.ts',
     ],
+    // 真实 Workers KV 适配器测试依赖 Workers 运行时模块，Node 无此环境；它在 unit 项目（带替身）里照常执行
+    exclude: ['src/features/marketing/*.cloudflare-*.test.ts'],
   },
 })
