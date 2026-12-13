@@ -176,7 +176,13 @@ pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare �
 | `PVUV_SITE` / `analytics.pvuvSite` | 单站的 site ID。多站时作为未登记域名的兜底，留空则未登记的域名不统计。 |
 | `PVUV_SITES` / `analytics.pvuvSites` | 多站映射，格式为 `host=siteId,host=siteId`。域名比较规则沿用 Plausible，转小写并去掉端口、末尾的点和开头的 `www.`。 |
 
-浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、`/s/…`，含语言前缀）不加载脚本或上报。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求：本站地址只保留 origin、路径（分享页令牌、UUID、长串标识与 JWT 折叠为 `:token`，应用区只留前缀）和 `utm_*` 参数（另保留 pvuv 识别机器人用的 `__pvhp=1`），去掉 hash，外站地址只留 origin。其他字段里出现地址时，删除该字段或丢弃这一条事件，丢弃次数记在页面的 `window.__pvuvDropped` 中。改写规则在 `apps/web/src/features/analytics/pvuv-rewrite.ts`，带令牌的路径形态与含地址的事件属性在 `pvuv-loader.ts` 的 `pvuvRewrite` 中配置。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。符合条件的公开页加载一次 `f.js`：传输闸与改写规则在单独的分包 `pvuv-loader.ts` 中，只在解析到 site、通过 DNT / GPC 与应用区判断、准备插入 `f.js` 时才经 `import()` 加载，未配置 pvuv 时不进任何页面的水合包；分包加载期间的自定义事件先排队，分包加载或传输闸安装失败时不插入 `f.js`，排队的事件整个丢掉、之后也不转发。插入后并通过 `trackEvent` 转发客户端自定义事件，过滤 pvuv 保留的事件名，加载前最多排队 100 条。上报不发送用户标识。
+浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、`/s/…`，含语言前缀）不加载脚本或上报。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求：本站地址只保留 origin、路径（分享页令牌、UUID、长串标识与 JWT 折叠为 `:token`，应用区只留前缀）和 `utm_*` 参数（另保留 pvuv 识别机器人用的 `__pvhp=1`），去掉 hash，外站地址只留 origin。其他字段里出现地址时，删除该字段或丢弃这一条事件，丢弃次数记在页面的 `window.__pvuvDropped` 中。改写规则在 `apps/web/src/features/analytics/pvuv-rewrite.ts`，带令牌的路径形态与含地址的事件属性在 `pvuv-loader.ts` 的 `pvuvRewrite` 中配置。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。
+
+符合条件的公开页会等浏览器空闲再加载统计，避免与首屏渲染和首次交互争抢主线程。浏览器支持 `requestIdleCallback` 时设置 4 秒超时，否则在页面加载完成后延迟 1.5 秒。到时才下载 `pvuv-loader.ts`，先安装上报改写闸，确认生效后再插入一次 `f.js`。未配置 pvuv 时，传输闸与改写规则不进入任何页面的水合包。
+
+等待期间站内跳转不会重复加载。下载前和插入前都会重新检查当前路径。如果跳到了应用区或敏感页，初始化会停止，返回公开页时可以重试。`f.js` 从启动时所在的页面开始统计，不补报之前浏览的页面，浏览器没有保留的早期交互也不会计入 INP。
+
+从安排初始化起，`trackEvent` 转发的客户端自定义事件沿用同一队列，脚本就绪前最多保留 100 条。分包加载或传输闸安装失败时不插入 `f.js`，丢弃排队事件并停止转发。保留事件名不会转发，上报不发送用户标识。
 
 配置 pvuv 后，CSP 才在 `script-src` 放行 `https://www.pvuv.ai`，在 `connect-src` 放行 `https://in.pvuv.ai`。配置为空时页面和 CSP 沿用原输出。只建议配置 `PVUV_SITES` 映射：`PVUV_SITE` 兜底会让所有未登记的访问域名（预览地址、别名）都计入该 site。建站或查询 site ID 可用 `pnpm growth:provision --only pvuv`。 [接入步骤](runbooks/growth-provision.md#pvuv) · [pvuv 浏览器接入](https://api.pvuv.ai/docs/tracking.md)（2026-12-02 核对）
 

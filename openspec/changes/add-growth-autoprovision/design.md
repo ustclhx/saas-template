@@ -350,18 +350,19 @@ site id 本来就会出现在页面上，属于公开值，可以提交；改完
   未配置时页面与现在逐字节相同。根 loader 用一个服务器函数 `getAnalyticsSites` 同时取 Plausible 与 pvuv 配置，未配置 pvuv 时 loader 数据不带 `pvuv` 键，
   客户端重跑根 loader 也不多发请求。
   否则输出一段不执行的内联 JSON `<script type="application/json" id="saas-pvuv">{sites, fallback, scriptUrl, api, exclude}</script>`。
-  浏览器端在检查 DNT / GPC 之后，按 `location.hostname` 解析出 site，再插入一次 `f.js`，带上 `data-site`、`data-api` 和 `data-exclude`。
+  浏览器端在检查 DNT / GPC 之后，按 `location.hostname` 解析出 site，空闲时再插入一次 `f.js`，带上 `data-site`、`data-api` 和 `data-exclude`。
   `data-exclude` 由 `APP_AREA_PREFIXES` 与敏感页（含每种语言前缀）生成，每个前缀写两项 `/app,/app/*`，避免误伤 `/apple` 这样的路径；
   f.js 的 `*` 变成 `.*`、可跨多段路径，没有 `**` 写法。
   单站和多站使用同一种输出，因为预渲染的 HTML 被所有域名共用。用 JSON 而不是可执行的内联脚本，是为了不放宽 CSP 的 `script-src`。
-- **加载方式**（W3 后续 a，2026-12-02）：`pvuv.ts` 只含头部配置、site 解析与事件转发；传输闸、改写规则与插入 f.js 在分包 `pvuv-loader.ts` 中
-  （结构同 xuanxue-saas 的同名文件），`loadPvuv` 在解析到 site、通过 DNT / GPC 与应用区 / 敏感页判断后才 `import()` 它，未配置 pvuv 的项目不在水合包里下载这约 3.7 KB（gzip）。
-  加载期间的重复调用共用同一次加载；加载完成时再核对当前地址，期间客户端跳进了应用区或敏感页则不插入。
+- **加载方式**（W3 后续 a，2026-12-02）：`pvuv.ts` 负责头部配置、site 解析、空闲调度与事件转发；传输闸、改写规则与插入 f.js 在分包 `pvuv-loader.ts` 中
+  （结构同 xuanxue-saas 的同名文件），`loadPvuv` 在解析到 site、通过 DNT / GPC 与应用区 / 敏感页判断后，等浏览器空闲才 `import()` 它，未配置 pvuv 的项目不在水合包里下载这约 3.7 KB（gzip）。
+  `requestIdleCallback` 超时为 4 秒，不支持时从页面加载完成后延迟 1.5 秒。等待空闲与加载期间的重复调用共用同一次初始化。
+  加载前与插入前都核对当前地址，客户端跳进了应用区或敏感页则停止初始化。公开页之间跳转时由 f.js 采集启动时所在的页面。
   失败关闭：分包加载失败、传输闸安装抛错或 `pvuvTransportGuardActive()` 为 false 时不插入 f.js，下次路由变化时重试。
-  加载期间的自定义事件照常进入 `window.pvuv.q`（上限仍为 100）；加载结束而没有插入 f.js 时整个队列丢掉，之后 `sendPvuvEvent` 也不再转发。
+  等待空闲和加载期间的自定义事件照常进入 `window.pvuv.q`（上限仍为 100）；加载结束而没有插入 f.js 时整个队列丢掉，之后 `sendPvuvEvent` 也不再转发。
   客户端与根路由 `head()` 一样按已匹配路由的末项路径（`matches.at(-1).pathname`）、在 layout effect 中调用 `startPvuv`（与新 head、新页面同一次提交，且先于页面组件的 effect，定价页的 `paywall_view` 等事件因此能在加载期间排队），而不是导航一开始就变的 `location`：根路由 head 要等匹配解析完才输出新页面的 `#saas-pvuv`，
   从敏感页（没有这段配置）客户端跳到公开页时，按 `location` 触发会读到旧 head（main 上原有的问题，本次 e2e 改为水合后断言时暴露）。
-- **事件**：`trackEvent` 在已有门禁之后，把客户端事件转发给 `window.pvuv`，只在本文档已插入 f.js、当前页面不是应用区或敏感页时才转发。
+- **事件**：`trackEvent` 在已有门禁之后，把客户端事件转发给 `window.pvuv`，只在本文档已安排初始化或已插入 f.js、当前页面不是应用区或敏感页时才转发。
   `f.js` 对自定义事件不检查 `data-exclude`，所以要自己挡住应用区。遇到保留名（`pageview`、`page_view`、`page_leave`、`outbound_click`、`identify`）时不转发。
   脚本加载前的事件进入队列，队列上限 100 条。永远不调用 `identify`。这些规则移植自 xuanxue 的实现。
 - **CSP**：只要 `PVUV_SITE` 或 `PVUV_SITES` 有一个非空，就在 `script-src` 中加 `https://www.pvuv.ai`，在 `connect-src` 中加 `https://in.pvuv.ai`；
@@ -438,7 +439,8 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
 
 验证：`pvuv-url.test.ts` 按 f.js 的 `data-exclude` 实现（原样照搬）核对排除范围（语言前缀为小写，`zh-Hant` → `/zh-hant`）；`pvuv-rewrite.test.ts` 与 `pvuv-transport.test.ts`（随 xuanxue 采纳，另保留模板用例）覆盖改写规则、丢弃、失败关闭与各类传输拦截；
 e2e `apps/web/e2e/pvuv.spec.ts`（`playwright.pvuv.config.ts`，开发服务器启用 `PVUV_SITE`，测试时只读下载真实 f.js，拦截上报地址、不向真实服务上报）
-依次直接打开各敏感页（等水合完成、再等 1 秒后断言没有 f.js，水合前的断言证明不了客户端不插入）、客户端跳到普通公开页，打开带外部个人数据与 hash 的普通公开页，f.js 已加载时客户端跳进、跳出敏感页，
+已配置 pvuv 的站点在插入或放弃插入脚本后标记 `html[data-pvuv-settled]`，切换路径时清除上一次的标记。
+依次直接打开各敏感页（等标记出现后断言没有 f.js）、客户端跳到普通公开页，打开带外部个人数据与 hash 的普通公开页，f.js 已加载时客户端跳进、跳出敏感页，
 以及自定义事件（`landing_path` 与 `href` 带令牌）、外链点击、not_found 三个场景，以及首触来源是另一个站
 （本地应答的外站页面用 `unsafe-url` 把含路径与查询的完整地址作为 referrer 带进来，断言 `r` 与 `ft.r` 只剩外站 origin、`ft.s` 与 `p.source` 的主机名照常保留）；
 拦截装在浏览器上下文上，页面关闭时的 sendBeacon 也会截获；

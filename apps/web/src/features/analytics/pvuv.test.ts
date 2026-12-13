@@ -44,7 +44,10 @@ beforeEach(() => {
   elements = []
   browser = { location: new URL('https://a.example/') }
   nav = { userAgent: 'Mozilla/5.0 (Macintosh)', doNotTrack: null }
-  vi.stubGlobal('window', browser)
+  vi.stubGlobal(
+    'window',
+    Object.assign(browser, { requestIdleCallback: (run: () => void) => run() }),
+  )
   vi.stubGlobal('navigator', nav)
   // 上报改写闸包住全局 fetch；用替身，测试结束由 unstubAllGlobals 还原
   vi.stubGlobal(
@@ -71,6 +74,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -129,6 +133,53 @@ describe('pvuv 头部配置', () => {
 })
 
 describe('startPvuv', () => {
+  it('等到空闲才加载分包，期间导航共用一次初始化，产品事件照常排队', async () => {
+    render('/', single)
+    const idle = vi.fn<(run: () => void, options: IdleRequestOptions) => void>()
+    Object.assign(browser, { requestIdleCallback: idle })
+    const load = vi.fn(() => import('./pvuv-loader.ts'))
+    const original = globalThis.fetch
+    const first = loadPvuv('/', load)
+    go('https://a.example/pricing')
+    const second = loadPvuv('/pricing', load)
+    trackEvent('checkout_start')
+    expect(queue()).toHaveLength(1)
+    expect(idle).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { timeout: 4000 })
+    expect(load).not.toHaveBeenCalled()
+    expect(globalThis.fetch).toBe(original)
+    expect(inserted()).toEqual([])
+
+    idle.mock.calls[0]?.[0]()
+    expect(await Promise.all([first, second])).toEqual([true, false])
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(inserted()).toHaveLength(1)
+    expect(queue()).toHaveLength(1)
+  })
+
+  it.each(['loading', 'complete'])('没有空闲回调时从 load 后计时（%s）', async (readyState) => {
+    vi.useFakeTimers()
+    const events = new EventTarget()
+    Object.assign(document, { readyState })
+    Object.assign(browser, {
+      requestIdleCallback: undefined,
+      addEventListener: events.addEventListener.bind(events),
+    })
+    render('/', single)
+    const load = vi.fn(() => import('./pvuv-loader.ts'))
+    const pending = loadPvuv('/', load)
+    if (readyState === 'loading') {
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(load).not.toHaveBeenCalled()
+      events.dispatchEvent(new Event('load'))
+    }
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(load).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await pending).toBe(true)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(inserted()).toHaveLength(1)
+  })
+
   it('单站：插入一次 f.js，带 data-site / data-api / data-exclude', async () => {
     render('/', single)
     // 分包加载期间的第二次调用不重复加载；加载完成后按 id 去重
@@ -239,11 +290,9 @@ describe('startPvuv', () => {
     elements = []
     delete browser.pvuv
     render('/', single)
-    let fail: (error: Error) => void = () => {}
-    const failing = loadPvuv('/', () => new Promise((_, reject) => (fail = reject)))
+    const failing = loadPvuv('/', () => Promise.reject(new Error('chunk load failed')))
     for (let i = 0; i < 150; i += 1) trackEvent('checkout_start')
     expect(queue()).toHaveLength(100)
-    fail(new Error('chunk load failed'))
     expect(await failing).toBe(false)
     expect(inserted()).toEqual([])
     expect(browser.pvuv).toBeUndefined()
@@ -251,13 +300,20 @@ describe('startPvuv', () => {
     expect(browser.pvuv).toBeUndefined()
   })
 
-  it('分包加载期间客户端跳进敏感页或应用区：不插入 f.js', async () => {
+  it('等待空闲或加载分包期间跳进敏感页或应用区：不插入 f.js，回到公开页可重试', async () => {
     render('/', single)
-    const loading = startPvuv('/')
+    const load = vi.fn(() => import('./pvuv-loader.ts'))
+    const loading = loadPvuv('/', load)
     go('https://a.example/reset-password?token=PVUV-TOKEN')
     expect(await loading).toBe(false)
-    go('https://a.example/app/personal')
-    expect(await startPvuv('/')).toBe(false)
+    expect(load).not.toHaveBeenCalled()
+    go('https://a.example/')
+    expect(
+      await loadPvuv('/', () => {
+        go('https://a.example/app/personal')
+        return import('./pvuv-loader.ts')
+      }),
+    ).toBe(false)
     expect(inserted()).toEqual([])
     go('https://a.example/pricing')
     expect(await startPvuv('/pricing')).toBe(true)

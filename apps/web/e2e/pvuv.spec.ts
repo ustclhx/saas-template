@@ -24,6 +24,13 @@ function field(event: Record<string, unknown>, path: string): unknown {
     .reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], event)
 }
 
+/** 只比较完整路径和查询串，避免把任意以斜杠结尾的页面当成首页。 */
+function reportPath(u: unknown) {
+  if (typeof u !== 'string') return undefined
+  const { pathname, search } = new URL(u)
+  return pathname + search
+}
+
 /** 一个地址字段只能是 origin + 路径（站内路径形式也可），查询串只允许 utm_*，没有 hash */
 function assertCleanAddress(value: string, where: string) {
   const url = new URL(value, 'http://relative.invalid')
@@ -57,7 +64,27 @@ async function interceptPvuv(page: Page) {
       body: '<!doctype html><title>x</title>',
     }),
   )
-  return { reports, scripts: () => scriptRequests }
+  // f.js 会攒批发送。只认本次导航或操作之后的新事件，避免上一页的 page_leave 提前结束等待。
+  let checked = 0
+  async function waitForReport(name: string, path?: string) {
+    await expect
+      .poll(
+        () => {
+          const batch = reports.slice(checked)
+          return (
+            batch.length > 0 &&
+            parseReports(batch).some(
+              (event) => event.e === name && (path === undefined || reportPath(event.u) === path),
+            )
+          )
+        },
+        { timeout: 60_000, message: `等待 pvuv 上报 ${name} ${path ?? ''}` },
+      )
+      .toBe(true)
+    checked = reports.length
+    await expectNoDrops(page)
+  }
+  return { reports, scripts: () => scriptRequests, waitForReport }
 }
 
 /** 逐条解析上报正文，检查令牌与个人数据，以及每个地址字段只剩 origin + 路径（查询串只有 utm_*、没有 hash） */
@@ -90,10 +117,6 @@ async function navigateClient(page: Page, href: string) {
   await page.waitForURL((url) => `${url.pathname}${url.search}` === href)
 }
 
-/** f.js 把事件攒 3 秒（或满 10 条）再发；每个场景结束前等它发出，否则测试看不到本应被拦下的请求。 */
-const FLUSH_MS = 3_500
-const flush = (page: Page) => page.waitForTimeout(FLUSH_MS)
-
 /**
  * 正常场景下传输闸与改写函数不应丢弃任何东西（window.__pvuvDropped，按文档计数）：
  * 丢弃意味着统计悄悄缺失，或 f.js 发出了改写规则没见过的内容。
@@ -111,30 +134,25 @@ async function expectNoDrops(page: Page) {
 
 const pvuvScript = (page: Page) => page.locator('#saas-pvuv-script')
 
-/**
- * 敏感页的负向断言要等水合之后再做：f.js 由客户端插入，水合前断言「没有脚本」恒成立、证明不了什么。
- * 先等路由挂到 window 上（水合完成），再留出分包加载与插入的时间，之后 f.js 脚本数量仍为 0。
- * 反向对照：让 loadPvuv 在敏感页也插入时，本断言失败。
- */
-async function expectNoScriptAfterHydration(page: Page) {
-  await page.waitForFunction(() => '__TSR_ROUTER__' in window, undefined, { timeout: 60_000 })
-  await page.waitForTimeout(1_000)
-  expect(await pvuvScript(page).count()).toBe(0)
-  expect(await page.locator('script[src*="pvuv.ai/f.js"]').count()).toBe(0)
+/** 空闲回调后可能还在下载分包，等初始化确实结束再核对脚本数量。 */
+async function expectPvuvScriptsAfterInit(page: Page, count: 0 | 1) {
+  await expect(page.locator('html[data-pvuv-settled]')).toBeAttached({ timeout: 60_000 })
+  expect(await pvuvScript(page).count()).toBe(count)
+  expect(await page.locator('script[src*="pvuv.ai/f.js"]').count()).toBe(count)
 }
 const pvuvConfig = (page: Page) => page.locator('#saas-pvuv')
 
 test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上报正文没有令牌与个人数据', async ({
   page,
 }) => {
-  // 每个场景要等 f.js 攒批发出（FLUSH_MS），开发服务器首次编译也慢
+  // 每个场景要等 f.js 攒批发出，开发服务器首次编译也慢
   test.setTimeout(180_000)
-  const { reports, scripts } = await interceptPvuv(page)
+  const { reports, scripts, waitForReport } = await interceptPvuv(page)
 
   // 1. 普通公开页：有配置、插入 f.js（证明本用例确实启用了 pvuv）
   await page.goto('/pricing')
   await expect(pvuvConfig(page)).toHaveCount(1)
-  await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
+  await expectPvuvScriptsAfterInit(page, 1)
   await expect.poll(scripts).toBeGreaterThan(0)
 
   // 2. 直接打开敏感页（邮件链接的形态）：不输出配置、不插入 f.js；再客户端跳到普通公开页
@@ -146,31 +164,26 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   ]) {
     await page.goto(path)
     await expect(pvuvConfig(page)).toHaveCount(0)
-    await expectNoScriptAfterHydration(page)
+    await expectPvuvScriptsAfterInit(page, 0)
     await navigateClient(page, '/')
     await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
-    await flush(page)
-    await expectNoDrops(page)
+    await waitForReport('pageview', '/')
   }
 
   // 3. 普通公开页带着外部传入的个人数据与 hash：页面照常统计，上报地址只剩路径与 utm_source
   await page.goto(`/pricing?utm_source=e2e&email=${encodeURIComponent(PERSONAL)}#r=${TOKEN}`)
   await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
-  await flush(page)
-  await expectNoDrops(page)
+  await waitForReport('pageview', '/pricing?utm_source=e2e')
   await navigateClient(page, '/')
-  await flush(page)
-  await expectNoDrops(page)
+  await waitForReport('pageview', '/')
 
   // 4. f.js 已在运行时客户端跳进敏感页，再跳出（被排除页的地址会成为下一页的 referrer）
   await page.goto('/')
   await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
-  await flush(page)
-  await expectNoDrops(page)
+  await waitForReport('pageview', '/')
   await navigateClient(page, `/reset-password?token=${TOKEN}`)
   await navigateClient(page, '/pricing')
-  await flush(page)
-  await expectNoDrops(page)
+  await waitForReport('pageview', '/pricing')
 
   // 5. 离开页面触发 page_leave（sendBeacon）
   await page.goto('about:blank')
@@ -179,23 +192,22 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   const events = parseReports(reports)
   // 正向：带 utm 的公开页只剩 origin + 路径 + utm_source
   const pages = events.filter((event) => event.e === 'pageview').map((event) => event.u)
-  expect(pages.some((u) => typeof u === 'string' && u.endsWith('/pricing?utm_source=e2e'))).toBe(
-    true,
-  )
+  expect(pages.map(reportPath)).toContain('/pricing?utm_source=e2e')
 })
 
 test('自定义事件、外链点击与 not_found：属性与来源里的地址同样改写，不含令牌与个人数据', async ({
   page,
 }) => {
   test.setTimeout(180_000)
-  const { reports } = await interceptPvuv(page)
+  const { reports, waitForReport } = await interceptPvuv(page)
   await page.context().clearCookies()
 
   // 首触落地在分享页：之后自定义事件的 landing_path 属性来自这个带令牌的路径
   await page.goto(`/s/sample/${TOKEN}`)
-  await expectNoScriptAfterHydration(page)
+  await expectPvuvScriptsAfterInit(page, 0)
   await navigateClient(page, '/pricing')
   await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
+  await waitForReport('paywall_view')
   // 自定义事件：定价页的 paywall_view 由模板 trackEvent 转发；再直接调用 f.js 的接口发一条带地址属性的事件
   await page.evaluate((token) => {
     const pvuv = (window as unknown as { pvuv: (...args: unknown[]) => void }).pvuv
@@ -205,8 +217,7 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
       plan: 'pro',
     })
   }, TOKEN)
-  await flush(page)
-  await expectNoDrops(page)
+  await waitForReport('e2e_custom')
 
   // 外链点击：f.js 记录外链完整地址（p.href），改写后只剩外站 origin
   await page.evaluate((token) => {
@@ -220,15 +231,13 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
   const popup = page.waitForEvent('popup')
   await page.click('#e2e-outbound')
   await (await popup).close()
-  await flush(page)
-  await expectNoDrops(page)
+  await waitForReport('outbound_click')
 
   // not_found：来源（p.referrer）是上一个完整地址，带外部传入的邮箱；当前地址带令牌
   await navigateClient(page, `/?email=${encodeURIComponent(PERSONAL)}`)
   await navigateClient(page, `/no-such-page-e2e?token=${TOKEN}`)
   await page.evaluate(() => (window as unknown as { pvuv: (name: string) => void }).pvuv('404'))
-  await flush(page)
-  await expectNoDrops(page)
+  await waitForReport('not_found')
   await page.goto('about:blank')
 
   const events = parseReports(reports)
@@ -240,14 +249,14 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
   const outbound = events.find((event) => event.e === 'outbound_click')
   expect(field(outbound ?? {}, 'p.href')).toBe('https://external.example')
   const notFound = events.find((event) => event.e === 'not_found')
-  expect(String(notFound?.u)).toMatch(/\/no-such-page-e2e$/)
+  expect(reportPath(notFound?.u)).toBe('/no-such-page-e2e')
 })
 
 test('首触来源是另一个站：外站地址只留 origin，来源主机名照常保留，事件不被丢弃', async ({
   page,
 }) => {
   test.setTimeout(180_000)
-  const { reports } = await interceptPvuv(page)
+  const { reports, waitForReport } = await interceptPvuv(page)
   await page.context().clearCookies()
   const target = `/pricing?utm_source=other.example`
   // 本站 origin 取自 Playwright 配置的 baseURL：不先打开本站页面，外站才是首次来源
@@ -266,16 +275,11 @@ test('首触来源是另一个站：外站地址只留 origin，来源主机名�
   expect(await page.evaluate(() => document.referrer)).toContain(`/landing/${TOKEN}`)
   await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
   // 等 f.js 真正发出页面浏览与模板转发的 paywall_view（机器负载高时脚本加载较慢）
-  await expect
-    .poll(() => reports.some((body) => body.includes('paywall_view')), { timeout: 60_000 })
-    .toBe(true)
-  await expectNoDrops(page)
+  await waitForReport('paywall_view')
   await page.goto('about:blank')
 
   const events = parseReports(reports)
-  const pageview = events.find(
-    (event) => event.e === 'pageview' && String(event.u).endsWith(target),
-  )
+  const pageview = events.find((event) => event.e === 'pageview' && reportPath(event.u) === target)
   expect(pageview?.r).toBe('https://other.example')
   expect(field(pageview ?? {}, 'ft.r')).toBe('https://other.example')
   expect(field(pageview ?? {}, 'ft.s')).toBe('other.example')
