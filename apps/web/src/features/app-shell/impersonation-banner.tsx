@@ -1,13 +1,39 @@
 import { Button } from '@saas/ui'
 import { useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
-import { stopAdminImpersonation } from '../admin/impersonation.functions.ts'
+import {
+  getImpersonation,
+  type ImpersonationViewer,
+  stopAdminImpersonation,
+} from '../admin/impersonation.functions.ts'
 
+/**
+ * 模拟登录横幅是管理员的安全提示。根布局在冷库截止时间内没读到时传 'unknown'，
+ * 水合后用同一个 server function 补查一次，读到才显示；补查失败按无模拟登录处理。
+ */
 export function ImpersonationBanner({
-  viewer,
+  viewer: initial,
 }: {
-  viewer: { userEmail: string; adminEmail: string } | null
+  viewer: ImpersonationViewer | null | 'unknown'
 }) {
+  const [viewer, setViewer] = useState(initial === 'unknown' ? null : initial)
+  useEffect(() => {
+    if (initial !== 'unknown') {
+      setViewer(initial)
+      return
+    }
+    let active = true
+    getImpersonation()
+      .then((value) => {
+        if (active) setViewer(value)
+      })
+      .catch(() => {
+        // 服务端已记录读取失败；不显示横幅，下次进入页面再读
+      })
+    return () => {
+      active = false
+    }
+  }, [initial])
   const [ready, setReady] = useState(false)
   useEffect(() => setReady(true), [])
   const [busy, setBusy] = useState(false)

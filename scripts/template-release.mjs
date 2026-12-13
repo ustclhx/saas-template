@@ -124,6 +124,10 @@ const projectOwnedFiles = [
     guidance:
       'put template step-up wiring in apps/web/src/features/admin/step-up/service.server.ts',
   },
+  {
+    path: 'apps/web/src/features/marketing/pricing-catalog.project.ts',
+    guidance: 'put template pricing catalog reads in apps/web/src/features/marketing/pricing-read.ts',
+  },
 ]
 
 function git(cwd, ...args) {

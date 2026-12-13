@@ -8,9 +8,16 @@ export const PRICING_CACHE_KEY = 'pricing:catalog:v1'
 const MEMORY_TTL_MS = 60_000
 const CACHE_TIMEOUT_MS = 500
 export const CATALOG_REFRESH_MS = 5 * 60_000
+/**
+ * 后台刷新经公开查询（Cloudflare 上是开启缓存的 Hyperdrive，max_age 60 秒）读库，读到的数据最多比开始时间早
+ * 60 秒，所以目录按「开始时间 − 60 秒」记时间。管理员保存走业务库、按开始时间记，保存后 60 秒内开始的后台刷新
+ * 即使读到缓存里的旧目录也排在它后面，不会盖掉它。
+ */
+export const PUBLIC_QUERY_MAX_AGE_MS = 60_000
 
 interface Entry {
   catalog: PricingCatalog
+  /** 目录数据不早于这个时间；比较新旧、计算刷新时间都按它 */
   fetchedAt: number
 }
 
@@ -48,7 +55,8 @@ export function createPricingCache(now = Date.now) {
     source: 'background' | 'admin',
   ) {
     // 以查库开始时间判断先后，避免较慢的旧查询反而得到更新的时间戳。
-    const fetchedAt = now()
+    const startedAt = now()
+    const fetchedAt = source === 'admin' ? startedAt : startedAt - PUBLIC_QUERY_MAX_AGE_MS
     const current = Symbol()
     refreshing = current
     try {
@@ -57,7 +65,7 @@ export function createPricingCache(now = Date.now) {
       // 另一实例的管理员可能刚提交。无法核对共享版本时只更新本地，避免覆盖新目录。
       const shared = source === 'background' ? await readShared(cache) : null
       if (current !== refreshing) return
-      expiresAt = fetchedAt + MEMORY_TTL_MS
+      expiresAt = startedAt + MEMORY_TTL_MS
       if (shared && shared.fetchedAt > fetchedAt) {
         local = shared
         return
@@ -84,6 +92,14 @@ export function createPricingCache(now = Date.now) {
     if (time < expiresAt) return local?.catalog ?? snapshot
     // 按两份目录中较新的时间判断，避免共享副本滞后时每分钟都查库。
     if (shared && (!local || shared.fetchedAt >= local.fetchedAt)) local = shared
+    else if (shared && local && runtime.background) {
+      // 共享副本比本实例的旧：KV 没有比较后写入，并发刷新时较慢的旧目录可能盖掉了较新的，用本地目录补写回去。
+      // 只在本地严格更新时写，多个实例各自补写也只会收敛到最新的一份。
+      const newer = local
+      runtime.background.waitUntil(
+        cacheOperation('write', () => runtime.cache.put(PRICING_CACHE_KEY, JSON.stringify(newer))),
+      )
+    }
     const catalog = local?.catalog ?? snapshot
     expiresAt = time + MEMORY_TTL_MS
     if (shared && local && time < local.fetchedAt + CATALOG_REFRESH_MS) {

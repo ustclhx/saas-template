@@ -12,14 +12,36 @@ export const ANNOUNCEMENT_POLL_INTERVAL_MS = 60_000
  * 后台页面（poll=false）不定时读取，后台概况静置时不发请求（admin-charts-console 空数据与出错一节）；
  * 只在进出后台、回到前台和后台保存公告成功时更新，并保留最新结果。
  */
-export function AnnouncementBanner({ initial, poll = true }: { initial: string; poll?: boolean }) {
-  const [announcement, setAnnouncement] = useState(initial)
+export function AnnouncementBanner({
+  initial,
+  poll = true,
+}: {
+  /** null：服务端在冷库截止时间内没读到（settings-announcement.functions.ts），水合后补读一次 */
+  initial: string | null
+  poll?: boolean
+}) {
+  const [announcement, setAnnouncement] = useState(initial ?? '')
   // 根加载结果变了才覆盖；切换轮询不把已读到的新内容重置回打开时的值
   /** 最近一次读取或保存的序号：只认最新的，晚到的旧读取结果丢弃 */
   const latest = useRef(0)
   useEffect(() => {
     latest.current += 1
-    setAnnouncement(initial)
+    if (initial !== null) {
+      setAnnouncement(initial)
+      return
+    }
+    const request = latest.current
+    let active = true
+    void getAnnouncement()
+      .then((value) => {
+        if (active && value !== null && request === latest.current) setAnnouncement(value)
+      })
+      .catch(() => {
+        // 服务端已记录读取失败；保留当前内容，轮询时再读取。
+      })
+    return () => {
+      active = false
+    }
   }, [initial])
   useEffect(() => {
     const onSaved = (event: Event) => {
@@ -39,7 +61,8 @@ export function AnnouncementBanner({ initial, poll = true }: { initial: string; 
       const request = latest.current
       void getAnnouncement()
         .then((value) => {
-          if (active && request === latest.current) setAnnouncement(value)
+          // null 表示服务端这次没在截止时间内读到，保留当前内容
+          if (active && value !== null && request === latest.current) setAnnouncement(value)
         })
         .catch(() => {
           // 服务端已记录读取失败；保留当前内容，下次时机再读取。

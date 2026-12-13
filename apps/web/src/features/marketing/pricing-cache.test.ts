@@ -67,7 +67,11 @@ describe('公开定价目录', () => {
     finish([])
     await waitUntil.mock.calls[0]?.[0]
     const updated = { plans: [], prices: [] }
-    expect(put).toHaveBeenCalledWith(key, JSON.stringify({ catalog: updated, fetchedAt: now }))
+    // 后台刷新经公开查询缓存读库，按开始时间减 60 秒记
+    expect(put).toHaveBeenCalledWith(
+      key,
+      JSON.stringify({ catalog: updated, fetchedAt: now - 60_000 }),
+    )
     expect(await cache.read(runtime, snapshot)).toEqual(updated)
   })
 
@@ -97,14 +101,21 @@ describe('公开定价目录', () => {
     expect(waitUntil).not.toHaveBeenCalled()
   })
 
-  it('共享副本滞后时按较新的本地目录计算刷新时间', async () => {
+  it('共享副本滞后时按较新的本地目录计算刷新时间，不查库，只把本地目录补写回共享缓存', async () => {
     let now = 300_000
     const cache = createPricingCache(() => now)
-    const { runtime, waitUntil } = fixture(0)
+    const { runtime, waitUntil, put, orderBy } = fixture(0)
     await cache.refresh(runtime.cache, async () => snapshot, 'admin')
+    put.mockClear()
     now += 60_000
     expect(await cache.read(runtime, catalog)).toEqual(snapshot)
-    expect(waitUntil).not.toHaveBeenCalled()
+    expect(waitUntil).toHaveBeenCalledTimes(1)
+    await waitUntil.mock.calls[0]?.[0]
+    expect(put).toHaveBeenCalledExactlyOnceWith(
+      key,
+      JSON.stringify({ catalog: snapshot, fetchedAt: 300_000 }),
+    )
+    expect(orderBy).not.toHaveBeenCalled()
   })
 
   it('共享读取挂起时 500 毫秒内返回快照，并调度后台刷新', async () => {
@@ -157,6 +168,57 @@ describe('公开定价目录', () => {
     await waitUntil.mock.calls[1]?.[0]
   })
 
+  it('并发刷新：较慢的后台目录在管理员写入后盖回旧值，持有新目录的实例下次读共享时补写，其他实例随后读到新目录', async () => {
+    let now = 1000
+    const background = createPricingCache(() => now)
+    const admin = createPricingCache(() => now)
+    const third = createPricingCache(() => now)
+    const { runtime, get, put } = fixture()
+    put.mockImplementation(async (_key: string, value: string) => {
+      get.mockResolvedValue(JSON.parse(value))
+    })
+    // 后台刷新读完库、核对共享副本（此时还是空的）之后才写入：读-判-写之间管理员保存了新目录
+    let releaseCheck!: () => void
+    const checked = new Promise<void>((resolve) => {
+      releaseCheck = resolve
+    })
+    get.mockImplementationOnce(async () => {
+      await checked
+      return null
+    })
+    const stale = background.refresh(runtime.cache, async () => snapshot, 'background')
+    now += 100
+    const fresh = { plans: snapshot.plans.slice(0, 1), prices: [] }
+    await admin.refresh(runtime.cache, async () => fresh, 'admin')
+    releaseCheck()
+    await stale
+    // KV 没有比较后写入：旧目录盖掉了新目录（问题复现）
+    expect(JSON.parse(put.mock.calls.at(-1)?.[1] as string).catalog).toEqual(snapshot)
+    // 管理员所在实例的内存到期后读共享缓存，发现共享副本更旧，补写本地的新目录
+    now += 60_000
+    expect(await admin.read(runtime, snapshot)).toEqual(fresh)
+    const tasks = vi.mocked(runtime.background.waitUntil).mock.calls.map(([task]) => task)
+    await Promise.all(tasks)
+    expect(JSON.parse(put.mock.calls.at(-1)?.[1] as string).catalog).toEqual(fresh)
+    expect(await third.read(runtime, snapshot)).toEqual(fresh)
+  })
+
+  it('管理员保存后 60 秒内开始的后台刷新读到公开查询缓存里的旧目录，也不会盖掉管理员目录', async () => {
+    let now = 1000
+    const admin = createPricingCache(() => now)
+    const background = createPricingCache(() => now)
+    const { runtime, get, put } = fixture()
+    put.mockImplementation(async (_key: string, value: string) => {
+      get.mockResolvedValue(JSON.parse(value))
+    })
+    const fresh = { plans: snapshot.plans.slice(0, 1), prices: [] }
+    await admin.refresh(runtime.cache, async () => fresh, 'admin')
+    now += 30_000
+    await background.refresh(runtime.cache, async () => snapshot, 'background')
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(await background.read(runtime, catalog)).toEqual(fresh)
+  })
+
   it('首次无缓存且两次查询均挂起时，页面在数据库超时前返回快照', async () => {
     vi.useFakeTimers()
     const { runtime, waitUntil, put, orderBy } = fixture()
@@ -173,5 +235,39 @@ describe('公开定价目录', () => {
     await expect(waitUntil.mock.calls[0]?.[0]).resolves.toBeUndefined()
     expect(warn.mock.calls.flat().join(' ')).toContain('pricing.database_unavailable')
     expect(put).not.toHaveBeenCalled()
+  })
+
+  it('共享缓存为空时标记快照态，后台刷新补齐后按实时目录给出可买状态', async () => {
+    // 模块级缓存实例与其他用例隔离：重新加载一份
+    vi.resetModules()
+    const { readMarketingPricing } = await import('./pricing.server.ts')
+    const { runtime, waitUntil, orderBy } = fixture()
+    const config = {
+      PAYMENT_MODE: 'test',
+      STRIPE_SECRET_KEY: 'sk_test_example',
+      STRIPE_WEBHOOK_SECRET: 'whsec_example',
+    } as WebRuntime['config']
+    const planRow = { ...snapshot.plans[0], id: 'plan-live' }
+    orderBy.mockResolvedValueOnce([planRow]).mockResolvedValueOnce([
+      {
+        ...snapshot.prices[0],
+        id: 'price-live',
+        planId: 'plan-live',
+        provider: 'stripe',
+        providerPriceId: 'price_live',
+        currency: 'USD',
+        active: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ])
+    const first = await readMarketingPricing({ ...runtime, config })
+    expect(first.snapshot).toBe(true)
+    expect(first.prices.every((price) => !price.available)).toBe(true)
+    await waitUntil.mock.calls[0]?.[0]
+    const second = await readMarketingPricing({ ...runtime, config })
+    expect('snapshot' in second).toBe(false)
+    expect('project' in second).toBe(false)
+    expect(second.prices).toMatchObject([{ id: 'price-live', available: true }])
   })
 })

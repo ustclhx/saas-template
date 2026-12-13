@@ -1,5 +1,6 @@
 import { type Database, plan, planPrice } from '@saas/db'
 import { asc, desc, eq } from 'drizzle-orm'
+import { readProjectPricingData } from './pricing-catalog.project.ts'
 import type { PricingCatalog } from './pricing-data.ts'
 
 /** 公开展示只保留有效价格；支付可用性由每次请求的运行时配置决定。 */
@@ -17,7 +18,7 @@ export async function readPricingCatalog(db: Database): Promise<PricingCatalog> 
   }
 
   async function read(): Promise<PricingCatalog> {
-    const [plans, prices] = await Promise.all([
+    const [plans, prices, project] = await Promise.all([
       db
         .select({
           id: plan.id,
@@ -36,6 +37,7 @@ export async function readPricingCatalog(db: Database): Promise<PricingCatalog> 
         .from(planPrice)
         .where(eq(planPrice.active, true))
         .orderBy(desc(planPrice.createdAt), desc(planPrice.id)),
+      readProjectPricingData(db),
     ])
     return {
       plans,
@@ -48,6 +50,8 @@ export async function readPricingCatalog(db: Database): Promise<PricingCatalog> 
             !providerPriceId.startsWith('unsynced:') &&
             price.currency.toUpperCase() === 'USD',
         })),
+      // 母版没有附加数据时不写这个键，缓存与快照内容与以前相同
+      ...(project === undefined ? {} : { project }),
     }
   }
 }

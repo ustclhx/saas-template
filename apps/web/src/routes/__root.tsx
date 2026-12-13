@@ -33,6 +33,8 @@ export const Route = createRootRoute({
     documentLang: getDocumentLang(location.pathname),
   }),
   loader: async () => {
+    // 公开页不为可选数据等冷库：公告与模拟登录读库各有 500 ms 截止（server/optional-read.ts），
+    // 超时按「暂未读到」返回，横幅水合后补读；站点地址与统计配置只读环境变量，不访问数据库。
     const [impersonation, announcement, appUrl, { plausible, pvuv }] = await Promise.all([
       getSafeImpersonation(),
       getAnnouncement(),

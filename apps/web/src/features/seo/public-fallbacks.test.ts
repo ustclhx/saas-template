@@ -20,6 +20,8 @@ vi.mock('@saas/shared/log', () => ({ log: { warn: vi.fn(), error: vi.fn(), info:
 const state = vi.hoisted(() => ({
   runtime: undefined as unknown,
   stored: undefined as unknown,
+  /** 设置读库前的等待，模拟冷库 */
+  findDelayMs: 0,
   impersonation: vi.fn(),
 }))
 vi.mock('../../server/runtime.ts', async (original) => ({
@@ -32,7 +34,12 @@ vi.mock('../../server/runtime.ts', async (original) => ({
 }))
 vi.mock('@saas/db', async (original) => ({
   ...(await original<typeof import('@saas/db')>()),
-  dbSettingStore: () => ({ find: async () => state.stored }),
+  dbSettingStore: () => ({
+    find: async () => {
+      if (state.findDelayMs) await new Promise((resolve) => setTimeout(resolve, state.findDelayMs))
+      return state.stored
+    },
+  }),
 }))
 vi.mock('../admin/impersonation.functions.ts', () => ({ getImpersonation: state.impersonation }))
 
@@ -50,6 +57,7 @@ const cache = (overrides: Partial<Record<'get' | 'put' | 'delete', unknown>> = {
 beforeEach(() => {
   vi.mocked(log.warn).mockClear()
   state.stored = undefined
+  state.findDelayMs = 0
   state.runtime = { db: {}, cache: cache() }
 })
 
@@ -98,6 +106,51 @@ describe('公告读取降级（public-site-availability「运行时设置值损�
     arrange()
     await expect(getAnnouncement()).resolves.toBe('')
     expect(log.warn).toHaveBeenCalledWith('site.announcement_read_failed', expect.anything())
+  })
+})
+
+describe('冷库截止时间', () => {
+  it('公告读库超过 500 ms 先返回 null，后台读完写入共享设置缓存，下次请求命中缓存', async () => {
+    vi.useFakeTimers()
+    try {
+      const tasks: Promise<unknown>[] = []
+      const values = new Map<string, string>()
+      const shared = cache({
+        get: vi.fn(async (key: string) => values.get(key) ?? null),
+        put: vi.fn(async (key: string, value: string) => {
+          values.set(key, value)
+        }),
+      })
+      state.runtime = {
+        db: {},
+        cache: shared,
+        background: { waitUntil: (task: Promise<unknown>) => tasks.push(task) },
+      }
+      state.stored = 'Maintenance tonight'
+      state.findDelayMs = 3000
+      const first = getAnnouncement()
+      await vi.advanceTimersByTimeAsync(500)
+      await expect(first).resolves.toBeNull()
+      expect(tasks).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(2500)
+      await tasks[0]
+      expect(shared.put).toHaveBeenCalledTimes(1)
+      await expect(getAnnouncement()).resolves.toBe('Maintenance tonight')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('模拟登录读取超过 500 ms 返回 unknown，不缓存', async () => {
+    vi.useFakeTimers()
+    try {
+      state.impersonation.mockReturnValueOnce(new Promise(() => {}))
+      const result = getSafeImpersonation()
+      await vi.advanceTimersByTimeAsync(500)
+      await expect(result).resolves.toBe('unknown')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

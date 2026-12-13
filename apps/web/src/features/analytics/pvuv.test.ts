@@ -163,6 +163,7 @@ describe('startPvuv', () => {
     Object.assign(browser, {
       requestIdleCallback: undefined,
       addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
     })
     render('/', single)
     const load = vi.fn(() => import('./pvuv-loader.ts'))
@@ -178,6 +179,36 @@ describe('startPvuv', () => {
     expect(await pending).toBe(true)
     expect(load).toHaveBeenCalledTimes(1)
     expect(inserted()).toHaveLength(1)
+  })
+
+  it.each([
+    ['load 在第 5 秒才触发时，第 4 秒开始加载', 5000, 4000],
+    ['load 很早时仍按 load 后 1.5 秒', 300, 1800],
+  ])('没有空闲回调：%s', async (_name, loadAt, startAt) => {
+    vi.useFakeTimers()
+    const events = new EventTarget()
+    const remove = vi.spyOn(events, 'removeEventListener')
+    Object.assign(document, { readyState: 'loading' })
+    Object.assign(browser, {
+      requestIdleCallback: undefined,
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+    })
+    render('/', single)
+    const load = vi.fn(() => import('./pvuv-loader.ts'))
+    const pending = loadPvuv('/', load)
+    setTimeout(() => events.dispatchEvent(new Event('load')), loadAt)
+    await vi.advanceTimersByTimeAsync(startAt - 1)
+    expect(load).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(await pending).toBe(true)
+    // 只放行一次：另一路计时到点或 load 晚到都不再触发，监听已移除
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(inserted()).toHaveLength(1)
+    expect(remove).toHaveBeenCalledWith('load', expect.any(Function))
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('单站：插入一次 f.js，带 data-site / data-api / data-exclude', async () => {

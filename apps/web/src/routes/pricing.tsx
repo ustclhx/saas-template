@@ -1,5 +1,5 @@
 import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect } from 'react'
 import { trackEvent } from '../features/analytics/track.ts'
 import { MarketingShell } from '../features/marketing/marketing-shell.tsx'
 import { StaticPageBreadcrumb, staticTrail } from '../features/marketing/page-links.tsx'
@@ -7,9 +7,9 @@ import { getMarketingPricing } from '../features/marketing/pricing.functions.ts'
 import {
   groupPricingPlans,
   marketingPlans,
-  PRICING_POLL_MS,
   packExpiryDays,
 } from '../features/marketing/pricing-data.ts'
+import { useLivePricing } from '../features/marketing/pricing-live.ts'
 import {
   PricingBody,
   PricingError,
@@ -44,7 +44,8 @@ export const Route = createFileRoute('/pricing')({
     const appUrl = originFromMatches(matches)
     return pageHead(page, appUrl, [
       breadcrumbListData(staticTrail(page.path, page.locale), mainLabel(page), appUrl, page.locale),
-      ...(loaderData ? pricingData(loaderData, appUrl, page.locale) : []),
+      // 构建快照态的可买状态与金额都未确认，不输出套餐报价（不能宣称缺货），水合后取到实时目录
+      ...(loaderData && !loaderData.snapshot ? pricingData(loaderData, appUrl, page.locale) : []),
     ])
   },
 })
@@ -79,37 +80,26 @@ function PricingFailed() {
 }
 
 function PricingPage() {
-  const initialCatalog = Route.useLoaderData()
-  const [catalog, setCatalog] = useState(initialCatalog)
+  const { catalog, settled } = useLivePricing(Route.useLoaderData(), getMarketingPricing)
   useEffect(() => trackEvent('paywall_view'), [])
-  useEffect(() => {
-    setCatalog(initialCatalog)
-    let active = true
-    const timer = window.setInterval(async () => {
-      try {
-        const refreshed = await getMarketingPricing()
-        if (active) setCatalog(refreshed)
-      } catch {
-        // 网络不可达时保留当前展示；结账入口始终重新读取服务端价格。
-      }
-    }, PRICING_POLL_MS)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-    }
-  }, [initialCatalog])
   const groups = groupPricingPlans(marketingPlans(catalog))
   const kind = pricingKind(groups)
   const both = kind === 'both' && groups.subscriptions.length > 0
   return (
     <PricingFrame
       kind={kind}
-      facts={both ? <PricingFacts packExpiry={packExpiryDays(groups.creditPacks)} /> : null}
+      facts={
+        settled && both ? <PricingFacts packExpiry={packExpiryDays(groups.creditPacks)} /> : null
+      }
     >
-      <PricingGroups
-        groups={groups}
-        paymentsAvailable={catalog.providers.some((provider) => provider.available)}
-      />
+      {settled ? (
+        <PricingGroups
+          groups={groups}
+          paymentsAvailable={catalog.providers.some((provider) => provider.available)}
+        />
+      ) : (
+        <PricingSkeleton />
+      )}
     </PricingFrame>
   )
 }
