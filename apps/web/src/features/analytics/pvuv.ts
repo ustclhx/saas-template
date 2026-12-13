@@ -4,7 +4,7 @@ import { pvuvExclude, pvuvPathAllowed } from './pvuv-url.ts'
 
 /**
  * 可选的 pvuv.ai 页面统计（add-growth-autoprovision 决策 7，事件规则移植自 xuanxue 的项目自有实现）。
- * 头部只输出不执行的内联 JSON，浏览器在 DNT / GPC 检查之后按 location.hostname 选出 site 再插入一次 f.js；
+ * 头部只输出不执行的内联 JSON，浏览器在 DNT / GPC 检查之后按 location.hostname 选出 site，等到空闲再加载；
  * 预渲染 HTML 被所有访问域名共用，单站与多站使用同一种输出。发布门禁 check-site-isolation 按同一个 id 校验。
  *
  * 敏感地址：f.js 每个事件都带完整的当前地址与上一个地址。主防线是插入 f.js 之前安装的上报改写闸（pvuv-transport.ts），
@@ -85,7 +85,23 @@ let queueStub: PvuvQueue | null = null
 type PvuvLoader = typeof import('./pvuv-loader.ts')
 const importPvuvLoader = (): Promise<PvuvLoader> => import('./pvuv-loader.ts')
 
-/** 进行中的分包加载：期间的路由变化不重复加载；结束后清空，之后靠 f.js 的 id 去重 */
+const PVUV_IDLE_TIMEOUT_MS = 4000
+const PVUV_AFTER_LOAD_DELAY_MS = 1500
+
+/** 分包的下载和执行也会与首屏水合、首次交互争抢主线程。没有空闲回调时，等页面加载完成再计时。 */
+function waitForIdle(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => resolve(), { timeout: PVUV_IDLE_TIMEOUT_MS })
+      return
+    }
+    const delay = () => setTimeout(resolve, PVUV_AFTER_LOAD_DELAY_MS)
+    if (document.readyState === 'complete') delay()
+    else window.addEventListener('load', delay, { once: true })
+  })
+}
+
+/** 等待空闲和加载分包共用一次初始化，期间导航不重复调度，完成后靠 f.js 的 id 去重。 */
 let pending: Promise<boolean> | null = null
 
 /**
@@ -93,7 +109,7 @@ let pending: Promise<boolean> | null = null
  * 才 import() 加载分包，由分包安装上报改写闸后插入。按 id 去重，水合与导航不会重复加载。
  * 失败关闭：分包加载失败（网络抖动、发版后旧分包失效）、安装抛错、装完后 fetch / sendBeacon 不是包装函数，
  * 或加载期间客户端跳进了应用区 / 敏感页，都不插入 f.js（sendPvuvEvent 也就不转发）；下次路由变化时重试（安装会补装剩余部分）。
- * 站点配置以开始加载时读到的为准，加载完成时只重新检查路径。
+ * 站点配置以调度时读到的为准。等待空闲和下载分包期间都可能发生导航，两次都要重新检查路径。
  * `load` 仅供测试注入加载失败。
  */
 export function loadPvuv(
@@ -106,12 +122,13 @@ export function loadPvuv(
   const config = headConfig()
   const site = config ? currentSite(config) : ''
   if (!config || !site) return Promise.resolve(false)
-  pending = load()
-    .then(({ insertPvuvScript }) =>
-      pvuvPathAllowed(window.location.pathname, locales())
-        ? insertPvuvScript(config, site, PVUV_SCRIPT_ID)
-        : false,
-    )
+  const allowed = () => pvuvPathAllowed(window.location.pathname, locales())
+  pending = waitForIdle()
+    .then(async () => {
+      if (!allowed()) return false
+      const { insertPvuvScript } = await load()
+      return allowed() && insertPvuvScript(config, site, PVUV_SCRIPT_ID)
+    })
     .catch(() => false)
     .finally(() => {
       pending = null
@@ -131,7 +148,7 @@ const RESERVED = new Set(['pageview', 'page_view', 'page_leave', 'outbound_click
 
 /**
  * 把客户端产品事件同步给 pvuv（由 track.ts 在 DNT / GPC 与提供方门禁之后调用）。f.js 对自定义事件不检查 data-exclude，
- * 这里自己挡住：只在本文档已插入 f.js 或正在加载分包、当前页面不是应用区或敏感页时转发；事件里的地址字段由改写闸处理。
+ * 这里自己挡住：只在本文档已调度初始化或已插入 f.js、当前页面不是应用区或敏感页时转发；事件里的地址字段由改写闸处理。
  * 脚本加载前进入 window.pvuv.q，f.js 加载后按序回放；队列限长 100；分包加载失败、没有插入 f.js 时队列整个丢掉。
  * 从不调用 identify，不向第三方发送用户标识。
  */

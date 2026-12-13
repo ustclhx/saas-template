@@ -73,6 +73,9 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
 
 ## pvuv e2e
 
+公开页在浏览器空闲时才下载传输闸分包（空闲回调超时 4 秒，不支持时等页面加载完成后再延迟 1.5 秒）。传输闸生效后才插入 `f.js`。
+核对时先等 `#saas-pvuv-script` 出现，再等相应事件实际发出。等待期间发生站内跳转时，首条页面浏览应对应脚本启动时的页面。
+
 `apps/web/e2e/pvuv.spec.ts` 用真实 f.js 验证改写闸：开发服务器启用 `PVUV_SITE`，测试时从 `www.pvuv.ai` 只读下载 f.js，
 拦截发往 `in.pvuv.ai` 的上报（返回 204，不向真实服务上报），断言上报正文不含令牌、邀请 id 与邮箱，地址字段只剩 origin + 路径，
 丢弃计数为 0。场景与反向对照见 [设计说明](../../openspec/changes/add-growth-autoprovision/design.md) 决策 7 的「验证」一段。
@@ -81,7 +84,7 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
 
 - 升级 pvuv 相关代码，或从 xuanxue-saas / 模板同步 pvuv 实现；
 - 更新 `PVUV_FJS_SHA256`（即 f.js 变化）；
-- 修改改写规则（`pvuv-rewrite.ts`、`pvuv.ts` 的 `pvuvRewrite` 绑定、`pvuv-url.ts` 的敏感页）或传输闸（`pvuv-transport.ts`）。
+- 修改改写规则（`pvuv-rewrite.ts`、`pvuv-loader.ts` 的 `pvuvRewrite` 绑定、`pvuv-url.ts` 的敏感页）或传输闸（`pvuv-transport.ts`）。
 
 **运行方式**（本地，需要访问 `www.pvuv.ai`，以及本 worktree 的本地数据库，与默认 e2e 相同）：
 
