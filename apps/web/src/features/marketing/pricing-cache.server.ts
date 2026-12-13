@@ -4,7 +4,7 @@ import type { WebRuntime } from '../../server/runtime.ts'
 import type { PricingCatalog } from './pricing-data.ts'
 import { readPricingCatalog } from './pricing-read.ts'
 
-const CATALOG_KEY = 'pricing:catalog:v1'
+export const PRICING_CACHE_KEY = 'pricing:catalog:v1'
 const MEMORY_TTL_MS = 60_000
 const CACHE_TIMEOUT_MS = 500
 export const CATALOG_REFRESH_MS = 5 * 60_000
@@ -33,7 +33,7 @@ async function cacheOperation<T>(operation: 'read' | 'write', run: () => Promise
 }
 
 function readShared(cache: KeyValueStore) {
-  return cacheOperation('read', () => cache.get<Entry>(CATALOG_KEY, 'json'))
+  return cacheOperation('read', () => cache.get<Entry>(PRICING_CACHE_KEY, 'json'))
 }
 
 /** 只跨请求保存普通数据和刷新状态，不能复用 Worker 的数据库客户端或 I/O Promise。 */
@@ -65,7 +65,7 @@ export function createPricingCache(now = Date.now) {
       const entry = { catalog, fetchedAt }
       local = entry
       if (shared !== undefined)
-        await cacheOperation('write', () => cache.put(CATALOG_KEY, JSON.stringify(entry)))
+        await cacheOperation('write', () => cache.put(PRICING_CACHE_KEY, JSON.stringify(entry)))
     } catch (error) {
       log.warn('pricing.database_unavailable', { error })
     } finally {

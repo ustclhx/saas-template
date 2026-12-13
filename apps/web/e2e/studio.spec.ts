@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -13,6 +12,7 @@ import { newId } from '@saas/shared'
 import templateConfig from '../../../template.config.ts'
 import { reply, requestData } from './billing-actions-helper.ts'
 import { fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
+import { deleteLocalCacheKey } from './local-cache.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -163,25 +163,7 @@ async function seedStudioModels(workspaceId: string) {
 
 /** 直接写模型夹具后，清除本地 Vite Worker 使用的模型列表 KV 键。 */
 function clearStudioModelCache() {
-  execFileSync(
-    'pnpm',
-    [
-      'exec',
-      'wrangler',
-      'kv',
-      'key',
-      'delete',
-      MODEL_CACHE_KEY,
-      '--config',
-      'wrangler.jsonc',
-      '--binding',
-      'CACHE',
-      '--local',
-      '--persist-to',
-      '.wrangler/state',
-    ],
-    { cwd: new URL('../', import.meta.url), timeout: 15_000 },
-  )
+  deleteLocalCacheKey(MODEL_CACHE_KEY, 15_000)
 }
 
 async function openStudio(page: Page, path: string, modelName: string) {

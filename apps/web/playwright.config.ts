@@ -70,8 +70,8 @@ export default defineConfig({
     globalSetup: './e2e/catalog-setup.ts',
     webServer: [
       {
-        // 每轮从本轮夹具填充价格目录，避免上次运行留下的共享缓存干扰。
-        command: logTo('pnpm exec vite dev --mode e2e --config e2e/local.vite.ts', serverLogPath()),
+        // 保持默认的本地状态持久化：夹具经 wrangler --persist-to 写入的素材和缓存要被开发服务器读到（e2e/local-cache.ts）。
+        command: logTo('pnpm exec vite dev --config e2e/local.vite.ts', serverLogPath()),
         url: `http://localhost:${webPort}/api/health`,
         reuseExistingServer: false,
         env: Object.fromEntries(paymentKeys.map((key) => [key, ''])),
