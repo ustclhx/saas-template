@@ -28,6 +28,7 @@ const generatorSkip = existsSync(new URL('./create-project.mjs', import.meta.url
   : '衍生项目已移除 scripts/create-project.mjs，跳过生成器用例'
 const {
   createProject,
+  omit: omittedFromProject,
   postprocessProject,
   projectOptions,
   projectWorkflow,
@@ -1979,4 +1980,30 @@ test('生成时去掉调用模板专用脚本的步骤：单行、带 if、多�
   assert.match(out, /actions\/checkout@v4/)
   assert.match(out, /keep a\n {8}run: pnpm check/)
   assert.match(out, /keep b\n {8}run: pnpm test\n/)
+})
+
+generatorTest('副本里保留的 apps/web 单测不写死生成器会删掉的文件路径', async () => {
+  const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
+  const scriptsDir = join(repoRoot, 'apps/web/scripts')
+  const violations = []
+  for (const name of await readdir(scriptsDir)) {
+    const test = ['apps/web/scripts', name].join('/')
+    if (!name.endsWith('.test.ts') || omittedFromProject(test)) continue
+    const source = await readFile(join(repoRoot, test), 'utf8')
+    for (const [, , literal] of source.matchAll(/(['"`])((?:\.\.\/|e2e\/)[^'"`\n$]+)\1/g)) {
+      // 字面路径按 apps/web 或本目录解析；解析到模板里存在、却被生成器删掉的文件就是违规
+      for (const base of ['apps/web', 'apps/web/scripts']) {
+        const path = relative(repoRoot, resolve(repoRoot, base, literal))
+        const tracked = spawnSync('git', ['ls-files', '--', path], {
+          cwd: repoRoot,
+          encoding: 'utf8',
+        })
+        if (tracked.stdout.trim() && omittedFromProject(path))
+          violations.push(
+            `${test}: 引用 ${path}，生成器不会复制它；改为不写死路径，或按存在与否判断`,
+          )
+      }
+    }
+  }
+  assert.deepEqual(violations, [])
 })

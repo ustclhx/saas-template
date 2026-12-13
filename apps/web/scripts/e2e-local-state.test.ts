@@ -33,13 +33,13 @@ it('e2e 开发服务器不改 Vite 模式，也不关闭本地状态持久化', 
     'vite.config.ts',
     ...files('e2e', (name) => name === 'vite.ts' || name.endsWith('.vite.ts')),
   ]
-  // 根目录和 staging-acceptance 的本地配置都直接启动 vite dev，扫描范围漏掉时这里先失败。
-  for (const path of [
-    'playwright.config.ts',
-    'e2e/staging-acceptance/local.config.ts',
-    'e2e/staging-acceptance/fault.local.config.ts',
-  ])
-    expect(commands.map((entry) => entry.path)).toContain(path)
+  // 凡是字符串里出现 `vite dev` 的配置都必须被扫到，扫描范围漏掉时这里先失败；
+  // 不写死 staging-acceptance 的路径：生成器会在衍生项目里删掉这个目录。
+  const mentioning = configs.filter((path) =>
+    /['"`][^'"`\n]*\bvite dev\b/.test(readFileSync(join(webDir, path), 'utf8')),
+  )
+  expect(mentioning.length).toBeGreaterThan(0)
+  expect(commands.map((entry) => entry.path)).toEqual(expect.arrayContaining(mentioning))
   const violations = [
     ...commands
       .filter(({ command }) => /(^|\s)(--mode|-m)(\s|=|$)/.test(command))

@@ -231,7 +231,7 @@ function projectText(text, path) {
   return text
 }
 
-function omit(path) {
+export function omit(path) {
   const parts = path.split('/')
   const name = parts.at(-1)
   return (
