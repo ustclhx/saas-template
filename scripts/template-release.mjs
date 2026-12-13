@@ -126,7 +126,8 @@ const projectOwnedFiles = [
   },
   {
     path: 'apps/web/src/features/marketing/pricing-catalog.project.ts',
-    guidance: 'put template pricing catalog reads in apps/web/src/features/marketing/pricing-read.ts',
+    guidance:
+      'put template pricing catalog reads in apps/web/src/features/marketing/pricing-read.ts',
   },
 ]
 
