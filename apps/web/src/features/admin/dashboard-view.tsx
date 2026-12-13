@@ -50,7 +50,7 @@ import {
   pick,
   revenueSegments,
 } from './dashboard-format.ts'
-import { siteDashboard } from './dashboard-sites.ts'
+import { siteDashboard, spaceSiteText } from './dashboard-sites.ts'
 import { AdminPage } from './ui.tsx'
 
 // 后台概况的页面主体（openspec admin-charts-console 4.1，设计稿 admin-charts/Main、SiteDark、SiteMobile、SiteEmpty）。
@@ -127,7 +127,7 @@ export function AdminDashboardView(props: AdminDashboardViewProps) {
     )
   const sites = configuredSiteIds(templateConfig).map((value) => ({
     value,
-    label: siteDisplayName(templateConfig, value, locale),
+    label: spaceSiteText(siteDisplayName(templateConfig, value, locale), locale),
   }))
   const options = [...sites, { value: 'all', label: m.admin_all_sites() }]
   const ranges: readonly DashboardRange[] = [7, 30, 90]
@@ -228,14 +228,14 @@ export function AdminDashboardView(props: AdminDashboardViewProps) {
             icon={Clock}
             title={
               state.site
-                ? m.admin_dashboard_site_pending({ site: state.site })
+                ? spaceSiteText(m.admin_dashboard_site_pending({ site: state.site }), locale)
                 : m.admin_dashboard_totals_pending()
             }
             description={
               <>
                 {state.sites && (
                   <span className="block">
-                    {m.admin_dashboard_lagging_sites({ sites: state.sites })}
+                    {spaceSiteText(m.admin_dashboard_lagging_sites({ sites: state.sites }), locale)}
                   </span>
                 )}
                 {m.admin_dashboard_check_later()}
@@ -249,7 +249,7 @@ export function AdminDashboardView(props: AdminDashboardViewProps) {
           className="flex items-start gap-2 rounded-lg bg-muted px-4 py-3 text-body wrap-anywhere"
         >
           <Clock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          {m.admin_dashboard_lagging_sites({ sites: state.sites })}
+          {spaceSiteText(m.admin_dashboard_lagging_sites({ sites: state.sites }), locale)}
         </div>
       ) : null}
       {dashboard ? (

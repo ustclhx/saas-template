@@ -1,6 +1,14 @@
 import { configuredSiteIds, siteDisplayName, type TemplateConfig } from '@saas/config'
 import type { AdminDashboardBySite, AdminPendingItem } from './dashboard.server.ts'
 
+// 名单里的「和」与句子里的「的」都可能紧贴站名，拼接后只在汉字与拉丁字母或数字之间补空格。
+export function spaceSiteText(text: string, locale: string) {
+  if (!locale.startsWith('zh')) return text
+  return text
+    .replace(/(\p{Script=Han})([\p{Script=Latin}\d])/gu, '$1 $2')
+    .replace(/([\p{Script=Latin}\d])(\p{Script=Han})/gu, '$1 $2')
+}
+
 // 只有按站拆开的待处理计数可以相加。部署项只出现一次，任一分项读不到就保留未知。
 export function allSitePending(batch: AdminDashboardBySite) {
   const totals = new Map<string, AdminPendingItem>()
@@ -34,11 +42,10 @@ export function siteDashboard(
     for (const entry of batch.sites) {
       if (!entry.dashboard || !entry.dataThrough) lagging.add(entry.id)
     }
-    sites = new Intl.ListFormat(locale).format(
-      configuredSiteIds(config)
-        .filter((id) => lagging.has(id))
-        .map(name),
-    )
+    const names = configuredSiteIds(config)
+      .filter((id) => lagging.has(id))
+      .map(name)
+    sites = spaceSiteText(new Intl.ListFormat(locale).format(names), locale)
   }
   // 服务端没有单独的空周期标志。真实零值仍展示指标和各图表自己的空提示。
   if (!dashboard || !dataThrough) {
