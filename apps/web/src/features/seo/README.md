@@ -33,7 +33,7 @@ APP_URL=https://example.com pnpm --filter @saas/web build
 
 使用 `cf-workers-og@3.0.1` 的 Node 入口（satori + resvg-wasm）在构建期为每个公开页面、各语言版本生成
 1200×630 PNG，包含定价、候补名单和通讯等未预渲染路由。图片输出到 `dist/client/og/`，
-页面 `og:image` 指向静态资源；`_headers` 配置一天的公共缓存，不需要 Worker 运行时生成与 Cache API。
+页面 `og:image` 指向静态资源，[`apps/web/public/_headers`](../../../public/_headers) 配置一天的公共缓存，不需要 Worker 运行时生成与 Cache API。
 草稿与未到发布时间的文章不生成图片，定时文章到期后需要重新部署以更新预渲染列表、分享图与内容。
 本地开发使用同一生成器，仅对清单中的公开页面响应图片。
 
@@ -42,7 +42,7 @@ APP_URL=https://example.com pnpm --filter @saas/web build
 `docs/design-system/prototypes/share-cards/Card.dc.html` 的 `default` 变体，浅色主题 token），
 渲染经 `src/node/share-card-renderer.ts`。
 
-字体保存在 `apps/web/public/fonts/share-card/`，作为静态资源发布（`_headers` 长期缓存与 `noindex`）：
+字体保存在 `apps/web/public/fonts/share-card/`，作为静态资源发布（[`apps/web/public/_headers`](../../../public/_headers) 配置一年缓存与 `noindex`）：
 
 - CJK：Noto Sans SC Regular 的完整简体中文子集 OTF，仅一个字重，原始体积 8,331,336 字节。构建期与 Node 从本地文件读取；
   Workers 只在待渲染文本含 CJK 时经 `ASSETS.fetch` 读取，不进入 Worker 包。

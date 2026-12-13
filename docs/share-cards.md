@@ -379,7 +379,7 @@ export const projectShareCardFonts: readonly ProjectShareCardFont[] = [
   超过免费版 3 MiB 上限；付费版上限 10 MB。部署前用下文的 dry-run 确认体积。
 - **`RL_SHARE_CARD` 限流绑定**：在 `apps/web/wrangler.jsonc` 顶层、`env.staging` 与 `env.production` 各声明一次，
   `namespace_id` 在同一账号内不得与其他限流绑定重复；`pnpm check`（`check-wrangler-envs`）会检查。
-- **静态资源直出**：`assets.run_worker_first` 排除 `/fonts/share-card/*`，构建产物 `_headers` 为该路径配置长期缓存与 `noindex`。
+- **静态资源直出**：`assets.run_worker_first` 排除 `/fonts/share-card/*`，[`apps/web/public/_headers`](../apps/web/public/_headers) 为该路径配置一年缓存与 `noindex`。
 - **R2**：使用现有 `FILES` 桶的 `share-cards/` 前缀，不设生命周期自动过期。
 - 运行时没有数据库迁移；回滚只需回退代码，`share-cards/` 下的对象可保留或手动删除。
 
