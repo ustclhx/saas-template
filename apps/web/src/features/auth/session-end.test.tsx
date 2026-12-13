@@ -5,10 +5,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode, startTransition, useLayoutEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
-import { baseLocale, type Locale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
-import { templateConfig } from '../../server/template-config.ts'
+import { baseLocale, type Locale, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { MessageFeedback } from '../ai/chat-extras.tsx'
 import { ChatSession } from '../ai/chat-session.ts'
+import { LANGUAGE_PAIRS, otherLocale } from '../i18n/test-locales.ts'
 import { NotificationBell } from '../notifications/bell.tsx'
 import { NotificationCenter } from '../notifications/center.tsx'
 import {
@@ -135,17 +135,6 @@ const WRITES = [
     retry: m.subject_chat_feedback_failed,
   },
 ] as const
-
-const otherLocale = locales.find((locale) => locale !== baseLocale)
-const loginPath = (locale: Locale) =>
-  templateConfig.i18n.enabled && locale !== baseLocale ? `/${locale.toLowerCase()}/login` : '/login'
-const LANGUAGE_PAIRS: readonly (readonly [page: Locale, other: Locale, login: string])[] =
-  otherLocale
-    ? [
-        [baseLocale, otherLocale, loginPath(baseLocale)],
-        [otherLocale, baseLocale, loginPath(otherLocale)],
-      ]
-    : [[baseLocale, baseLocale, loginPath(baseLocale)]]
 
 describe.each(LANGUAGE_PAIRS)('页面语言 %s（另一标签页换成 %s）', (page, other, login) => {
   const submit = async (show: (typeof WRITES)[number]['show'], error: unknown) => {
@@ -332,7 +321,7 @@ describe('sessionEndMessage 边界情况', () => {
   })
 
   it.skipIf(!otherLocale)('铃铛在同一工作区站内切页后按新页面语言刷新提示', async () => {
-    const other = otherLocale as Locale
+    const other = otherLocale ?? baseLocale
     visit('/app/u-1')
     route.pathname = '/app/u-1'
     overwriteGetLocale(() => baseLocale)
