@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, normalize, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
@@ -7,6 +7,7 @@ import {
   publicReadFunctionId,
   publicReadFunctionIdList,
 } from '../../scripts/public-read-function-ids.ts'
+import { WEB_SRC } from '../../scripts/web-alias.ts'
 import { isPublicReadFunctionId, PUBLIC_READ_FUNCTIONS } from './public-read-functions.ts'
 
 const webRoot = fileURLToPath(new URL('../../', import.meta.url))
@@ -33,16 +34,20 @@ function walk(node: Node, visit: (node: Node, parent: Node | undefined) => void,
   }
 }
 
-/** 导入路径解析成仓库内的目标文件（去掉 .ts/.js/.mts/.mjs/.tsx/.jsx 扩展名；认 @web/ 别名；目录取 index） */
-const PUBLIC_READ_TARGET = 'src/server/public-read'
+/**
+ * 导入路径解析成绝对路径再与 server/public-read 比较（去 .ts/.js/.mts/.mjs/.tsx/.jsx 扩展名；目录取 index）。
+ * 相对路径与 @web/ 别名走同一套 resolve：别名按 Vite 实际的别名目录（scripts/web-alias.ts 的 WEB_SRC，
+ * 与 tsconfig paths 同源，下方有测试对照）展开，./、../、重复斜杠都由 path.resolve 规范化。
+ */
+const PUBLIC_READ_TARGET = resolve(WEB_SRC, 'server/public-read')
 function resolvesToPublicRead(from: string, importer: string) {
-  let target: string
-  if (from.startsWith('@web/')) target = `src/${from.slice(5)}`
-  else if (from.startsWith('.'))
-    target = normalize(join(dirname(importer), from)).replace(/\\/g, '/')
+  let absolute: string
+  if (from.startsWith('@web/'))
+    absolute = resolve(`${WEB_SRC}${from.slice(5)}`) // 与 Vite 别名同为字符串替换，再规范化
+  else if (from.startsWith('.')) absolute = resolve(webRoot, dirname(importer), from)
   else return false
-  target = target.replace(/\.(?:[cm]?[jt]s|[jt]sx)$/, '').replace(/\/$/, '')
-  return target === PUBLIC_READ_TARGET || target === `${PUBLIC_READ_TARGET}/index`
+  absolute = absolute.replace(/\.(?:[cm]?[jt]s|[jt]sx)$/, '')
+  return absolute === PUBLIC_READ_TARGET || absolute === join(PUBLIC_READ_TARGET, 'index')
 }
 
 const name = (node: unknown) =>
@@ -212,6 +217,22 @@ describe('登记守卫自身', () => {
     ['.mjs 扩展名导入', "import { publicRead } from './public-read.mjs'", 'publicRead'],
     ['无扩展名导入', "import { publicRead } from './public-read'", 'publicRead'],
     ['别名路径导入', "import { publicRead } from '@web/server/public-read.js'", 'publicRead'],
+    ['别名含 ./', "import { publicRead } from '@web/server/./public-read.ts'", 'publicRead'],
+    ['别名含 ../', "import { publicRead } from '@web/server/../server/public-read'", 'publicRead'],
+    ['别名含重复斜杠', "import { publicRead } from '@web//server///public-read.ts'", 'publicRead'],
+    [
+      '别名绕出 src 再回来',
+      "import { publicRead } from '@web/../src/server/public-read.ts'",
+      'publicRead',
+    ],
+    [
+      '别名目录 index',
+      "import { publicRead } from '@web/server/public-read/index.ts'",
+      'publicRead',
+    ],
+    ['相对路径含 ./', "import { publicRead } from './././public-read.ts'", 'publicRead'],
+    ['相对路径含 ../', "import { publicRead } from '../server/public-read.ts'", 'publicRead'],
+    ['相对路径含重复斜杠', "import { publicRead } from './/public-read.ts'", 'publicRead'],
   ])('%s挂上公开中间件、没登记时不一致', (_label, importLine, reference) => {
     const file = 'src/server/guard-fixture.functions.ts'
     const { found } = scanWith({
@@ -252,6 +273,14 @@ describe('登记守卫自身', () => {
         "export const hidden = createServerFn({ method: 'GET' }).middleware(list).handler(() => true)\n",
     })
     expect(unresolved).toEqual([`${file}:3`])
+  })
+})
+
+describe('@web 别名来源', () => {
+  it('tsconfig paths 与 Vite 别名指向同一目录（守卫按它展开）', () => {
+    const tsconfig = readFileSync(join(webRoot, 'tsconfig.json'), 'utf8')
+    expect(tsconfig).toMatch(/"@web\/\*":\s*\[\s*"\.\/src\/\*"\s*\]/)
+    expect(resolve(webRoot, 'src')).toBe(resolve(WEB_SRC))
   })
 })
 
