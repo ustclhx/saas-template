@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { baseLocale, type Locale, locales, localizeHref } from '../../paraglide/runtime.js'
+import { baseLocale, locales, localizeHref } from '../../paraglide/runtime.js'
+import { otherLocale as other } from '../i18n/test-locales.ts'
 import {
   alternatesFromLinks,
   alternatesKey,
@@ -8,10 +9,8 @@ import {
   routeLinks,
 } from './alternates.ts'
 
-const other = locales.find((locale) => locale !== baseLocale)
-
 describe.runIf(other !== undefined)('本页语言版本与切换器选项（multilingual-seo 3.2、4.3）', () => {
-  const target = (other ?? baseLocale) as Locale
+  const target = other ?? baseLocale
   const encoded = `/${target.toLowerCase()}/${encodeURIComponent('四柱')}`
   const links = [
     { rel: 'canonical', href: 'https://app.example/four-pillars' },

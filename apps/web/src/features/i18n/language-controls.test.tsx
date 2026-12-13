@@ -34,6 +34,7 @@ import { usePageAccount } from '../auth/page-account.ts'
 import { HOME_LOCALE_KEY, markSignedIn } from './home-locale.ts'
 import { LanguageAssist, PROMPT_DISMISSED_KEY, promptTarget } from './language-assist.tsx'
 import { LanguageControls } from './language-controls.tsx'
+import { otherLocale as other } from './test-locales.ts'
 
 Element.prototype.scrollIntoView ??= () => {}
 Element.prototype.hasPointerCapture ??= () => false
@@ -60,7 +61,7 @@ class MemoryStorage {
 const memory = new MemoryStorage()
 vi.stubGlobal('localStorage', memory)
 
-const other = locales.find((locale) => locale !== baseLocale) as Locale | undefined
+const target = other ?? baseLocale
 const prefix = other ? `/${other.toLowerCase()}` : ''
 const hreflang = (paths: Record<string, string>) => [
   ...Object.entries(paths).map(([hrefLang, path]) => ({
@@ -95,8 +96,6 @@ afterEach(() => {
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 100)))
 
 describe.runIf(other !== undefined)('语言提示条（multilingual-seo 4.2）', () => {
-  const target = other as Locale
-
   it('服务端输出中没有提示（也没有首帧脚本或 data-locale-suggestion 属性）', () => {
     browser([target])
     expect(renderToString(<LanguageAssist />)).toBe('')
@@ -164,7 +163,6 @@ describe.runIf(other !== undefined)('语言提示条（multilingual-seo 4.2）',
 })
 
 describe.runIf(other !== undefined)('首页记住语言（ML-09）', () => {
-  const target = other as Locale
   let replace: ReturnType<typeof vi.fn>
   beforeEach(() => {
     route.pathname = '/'
@@ -213,8 +211,6 @@ describe.runIf(other !== undefined)('首页记住语言（ML-09）', () => {
 })
 
 describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）', () => {
-  const target = other as Locale
-
   async function open() {
     render(<LanguageControls placement="bare" />)
     const trigger = screen.getByRole('button', { name: m.i18n_language() })

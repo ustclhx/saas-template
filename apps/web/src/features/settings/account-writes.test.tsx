@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import { baseLocale, type Locale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
-import { templateConfig } from '../../server/template-config.ts'
+import { LANGUAGE_PAIRS, otherLocale } from '../i18n/test-locales.ts'
 import type { AccountView } from './account.ts'
 
 // 旧标签页换号保护（@saas/auth/account-user）的行为测试：帐户页与删除团队空间的写入都带页面加载时的账号，
@@ -190,15 +190,6 @@ describe('两步验证的状态文字', () => {
   })
 })
 
-// 页面语言 → 另一标签页登录后共用语言 Cookie 变成的语言
-const otherLocale = locales.find((locale) => locale !== baseLocale)
-const LANGUAGES: readonly (readonly [page: Locale, other: Locale])[] = otherLocale
-  ? [
-      [baseLocale, otherLocale],
-      [otherLocale, baseLocale],
-    ]
-  : [[baseLocale, baseLocale]]
-
 const REJECTIONS = [
   ['SESSION_REQUIRED', 401, m.account_errors_session_required],
   ['USER_BANNED', 403, m.account_errors_user_banned],
@@ -251,7 +242,7 @@ const FORMS: readonly (readonly [string, () => void, (locale: Locale) => string]
   ],
 ]
 
-describe.each(LANGUAGES)('页面语言 %s，另一标签页换成 %s', (page, other) => {
+describe.each(LANGUAGE_PAIRS)('页面语言 %s，另一标签页换成 %s', (page, other, login) => {
   it.each(
     FORMS.flatMap(([form, show, submit]) =>
       REJECTIONS.map(([code, status, text]) => ({ form, show, submit, code, status, text })),
@@ -338,11 +329,9 @@ describe.each(LANGUAGES)('页面语言 %s，另一标签页换成 %s', (page, ot
       const button = await show()
       overwriteGetLocale(() => other)
       fireEvent.click(button)
-      const prefix =
-        templateConfig.i18n.enabled && page !== baseLocale ? `/${page.toLowerCase()}` : ''
       await waitFor(() =>
         expect(assign).toHaveBeenCalledExactlyOnceWith(
-          `${prefix}/login?redirect=${encodeURIComponent(path)}`,
+          `${login}?redirect=${encodeURIComponent(path)}`,
         ),
       )
       expect(
@@ -379,11 +368,9 @@ describe.each(LANGUAGES)('页面语言 %s，另一标签页换成 %s', (page, ot
       const button = await show()
       overwriteGetLocale(() => other)
       fireEvent.click(button)
-      const prefix =
-        templateConfig.i18n.enabled && page !== baseLocale ? `/${page.toLowerCase()}` : ''
       await waitFor(() =>
         expect(assign).toHaveBeenCalledExactlyOnceWith(
-          `${prefix}/login?redirect=${encodeURIComponent(path)}`,
+          `${login}?redirect=${encodeURIComponent(path)}`,
         ),
       )
       expect(
