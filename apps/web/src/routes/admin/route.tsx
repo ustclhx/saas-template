@@ -44,6 +44,7 @@ import { ADMIN_UNAVAILABLE } from '../../features/admin/unavailable.ts'
 import { signOut as signOutClient } from '../../features/auth/auth-client.ts'
 import { useSignedInHint } from '../../features/i18n/signed-in.ts'
 import { m } from '../../paraglide-admin/messages.js'
+import { templateConfig } from '../../server/template-config.ts'
 
 // 后台布局：守卫在 server function 中执行（requireFreshSession + admin 角色），
 // 不满足时整个 /admin/** 返回 404（tasks.md 5.1）。
@@ -84,6 +85,9 @@ function AdminLayout() {
   const isLoading = useRouterState({ select: (state) => state.isLoading })
   const pathname = useLocation({ select: (location) => location.pathname })
   const { stepUp, navCounts } = Route.useLoaderData()
+  // 多站概况的骨架自行播报加载状态，避免重复读出。
+  const overviewLoading =
+    Object.keys(templateConfig.sites).length >= 2 && /^\/admin\/?$/.test(pathname)
   const sections = getAdminSections(admin.navLabels)
   const current = findAdminSection(sections, pathname)
   return (
@@ -107,7 +111,7 @@ function AdminLayout() {
           {current && current.section.tabs.length > 1 && (
             <SectionTabs section={current.section} active={current.tab.to} counts={navCounts} />
           )}
-          {isLoading && (
+          {isLoading && !overviewLoading && (
             <p role="status" className="mb-4 text-muted-foreground text-body">
               {m.admin_loading_page()}
             </p>

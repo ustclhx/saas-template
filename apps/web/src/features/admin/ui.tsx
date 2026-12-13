@@ -37,12 +37,14 @@ export function AdminPage({
   title,
   description,
   actions,
+  actionsClassName,
   className,
   children,
 }: {
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
+  actionsClassName?: string
   className?: string
   children?: ReactNode
 }) {
@@ -54,7 +56,9 @@ export function AdminPage({
           <h2 className="font-semibold text-heading-lg tracking-tight wrap-anywhere">{title}</h2>
           {description ? <p className="text-muted-foreground text-body">{description}</p> : null}
         </div>
-        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+        {actions ? (
+          <div className={cn('flex flex-wrap items-center gap-2', actionsClassName)}>{actions}</div>
+        ) : null}
       </header>
       {children}
     </section>

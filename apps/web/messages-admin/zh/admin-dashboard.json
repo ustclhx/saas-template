@@ -65,5 +65,14 @@
   "admin_dashboard_footer_none": "暂无统计数据，每天 {hour}（{zone}）更新。按 UTC 自然日汇总，不含测试账号和管理员。",
   "admin_dashboard_zone_beijing": "北京时间",
   "admin_dashboard_people_one": "{count} 人",
-  "admin_dashboard_people_other": "{count} 人"
+  "admin_dashboard_people_other": "{count} 人",
+  "admin_site_filter": "站点",
+  "admin_all_sites": "全部站点",
+  "admin_dashboard_loading": "正在加载概况",
+  "admin_dashboard_overview_error": "概况加载失败",
+  "admin_dashboard_site_pending": "{site}的数据还在汇总",
+  "admin_dashboard_totals_pending": "合计还没算好",
+  "admin_dashboard_lagging_sites": "{sites}的数据还在汇总。",
+  "admin_dashboard_check_later": "请稍后再看。",
+  "admin_dashboard_unassigned_history": "含未标明所属站点的历史记录；只看单站时不包含这部分数据，切到「全部站点」可查看合计。"
 }

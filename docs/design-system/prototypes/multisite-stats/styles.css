@@ -218,10 +218,62 @@ button, select { font: inherit; color: inherit; }
   background: var(--background);
 }
 @media (max-width: 767px) {
-  .admin-shell { grid-template-columns: minmax(0, 1fr); }
+  .admin-shell { grid-template-columns: minmax(0, 1fr); min-height: calc(100vh - 48px); }
   .admin-sidebar { display: none; }
   .admin-mobile-header { display: flex; }
   .admin-main { padding: 16px; }
+}
+
+/* 模板后台：概况状态与触屏。保留总控台原有栅格。 */
+.admin-main .admin-foot { gap: 4px; }
+.admin-main .admin-foot p { text-wrap: balance; }
+.admin-main .sc-range-option { padding-inline: 12px; }
+.admin-main .sc-card { padding: 24px; }
+.admin-main .sc-pending-item { height: 100%; }
+.admin-main .sc-pending-item > span:first-child { overflow-wrap: anywhere; }
+.admin-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 64px 24px;
+  text-align: center;
+}
+.admin-state .state-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--card-radius);
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  color: var(--muted-foreground);
+  margin-bottom: 16px;
+}
+.admin-state .state-error { color: var(--destructive); }
+.admin-state .sec-h2 { max-width: 100%; overflow-wrap: anywhere; text-wrap: balance; }
+.admin-state p { margin: 4px 0 0; max-width: min(100%, 32ch); overflow-wrap: anywhere; text-wrap: pretty; }
+.admin-state .btn { height: 36px; padding-inline: 16px; font-weight: 500; margin-top: 24px; }
+.admin-notice { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }
+.admin-notice svg { flex: none; margin-top: 2px; color: var(--muted-foreground); }
+.admin-loading .sk { border-radius: 6px; background: var(--active); }
+.admin-loading .todo { height: 44px; border-radius: var(--radius); }
+.admin-loading .label { height: 16px; width: 48%; }
+.admin-loading .value { height: 32px; width: 64%; }
+.admin-loading .trend { min-height: 24px; flex: 1; }
+.admin-loading .plot { height: 180px; border-radius: var(--radius); }
+@media (max-width: 639px) {
+  .admin-state { padding: 48px 16px; }
+  .admin-main .sc-pending-item { padding-inline: 12px; gap: 4px; }
+  .admin-main .sc-card { padding: 16px; }
+  .admin-loading .trend { min-height: 46px; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .admin-main .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-main .charts-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) {
+  .admin-main .sc-range { padding: 4px; }
+  .admin-main .sc-range-option { min-height: 36px; }
+  .admin-state .btn { height: 44px; }
 }
 
 /* ── 总控台外壳（saas-console） ── */
