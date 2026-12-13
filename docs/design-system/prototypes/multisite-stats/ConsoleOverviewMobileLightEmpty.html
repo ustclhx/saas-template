@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ConsoleOverviewMobileLightEmpty — 事项 262 多站统计设计样张</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="is-console">
+  <div id="root">
+        <div class="console-shell">
+
+        <header class="topbar">
+          <a class="topbar-brand" href="#">总控台</a>
+          <nav class="topbar-nav">
+            <a href="#" class="current">总览</a>
+            <a href="#" class="">告警</a>
+            <a href="#" class="">引擎连接</a>
+          </nav>
+          <span class="topbar-me">hxlee@example.com</span>
+        </header>
+          <div class="stack-16">
+            <div class="spread">
+              <h1 class="page-h1">总览</h1>
+              <div class="row">
+                <div class="sc-range"><button type="button" class="sc-range-option" aria-pressed="true">全部站点</button><button type="button" class="sc-range-option" aria-pressed="false">Arcanumber</button><button type="button" class="sc-range-option" aria-pressed="false">干支日</button><button type="button" class="sc-range-option" aria-pressed="false">MemeWhirl</button></div>
+                <div class="row">
+                  <div class="sc-range"><button type="button" class="sc-range-option" aria-pressed="false">7 天</button><button type="button" class="sc-range-option" aria-pressed="true">30 天</button><button type="button" class="sc-range-option" aria-pressed="false">90 天</button></div>
+                  <button type="button" class="btn">刷新</button>
+                </div>
+              </div>
+            </div>
+
+
+
+            <ul class="sc-pending"><li><a class="sc-pending-item" href="#"><span>退款待审</span><span class="sc-pending-count">0</span></a></li><li><a class="sc-pending-item" href="#"><span>投诉待处理</span><span class="sc-pending-count">0</span></a></li><li><a class="sc-pending-item" href="#"><span>作品待审核</span><span class="sc-pending-count">0</span></a></li><li><a class="sc-pending-item" href="#"><span>待本人确认</span><span class="sc-pending-count">0</span></a></li></ul>
+            <div class="kpi-grid">
+        <div class="sc-kpi"><div class="sc-kpi-label">新注册</div><div class="sc-kpi-value">0</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span><svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,21.0 62.0,21.0" /></svg></div></div><div class="sc-kpi"><div class="sc-kpi-label">收入</div><div class="sc-kpi-value">$0</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span><svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,21.0 62.0,21.0" /></svg></div></div><div class="sc-kpi"><div class="sc-kpi-label">付款人数</div><div class="sc-kpi-value">0</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span><svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,21.0 62.0,21.0" /></svg></div></div><div class="sc-kpi"><div class="sc-kpi-label">付费转化</div><div class="sc-kpi-value">—</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span></div></div><div class="sc-kpi"><div class="sc-kpi-label">积分用掉</div><div class="sc-kpi-value">0</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span><svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,21.0 62.0,21.0" /></svg></div></div>
+      </div><div class="charts-grid"><section class="sc-card"><h3 class="sc-title">新注册</h3><div class="empty-plot muted">这段时间还没有注册</div></section><section class="sc-card"><h3 class="sc-title">收入（已扣退款）</h3><div class="empty-plot muted">这段时间还没有收入</div></section><section class="sc-card"><h3 class="sc-title">积分</h3><div class="empty-plot muted">这段时间还没有积分变动</div></section><section class="sc-card"><h3 class="sc-title">生成次数</h3><div class="empty-plot muted">这段时间还没有人生成</div></section></div>
+            <section class="sc-card sc-card-wide compare">
+              <div class="sc-card-head"><h3 class="sc-title">各站对比</h3></div>
+              <div class="table-wrap wide-only">
+                <table class="data">
+                  <thead>
+                    <tr>
+                      <th>站点</th><th>状态</th>
+                      <th class="num">新注册</th><th class="num">收入</th><th class="num">付费转化</th><th class="num">积分用掉</th><th class="num">生成成功率</th><th class="num">待处理</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+
+                      <tr>
+                        <td>
+                          <div class="site-cell">
+                            <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span><a class="strong-link" href="#">Arcanumber</a></span>
+                            <span class="caption muted">arcanumber.com · 玄学 · 上线第 53 天</span>
+                          </div>
+                        </td>
+                        <td><span class="status-ok"><span class="status-mark">✓</span> 正常</span></td>
+                        <td class="num">0</td>
+                        <td class="num">$0</td>
+                        <td class="num">—</td>
+                        <td class="num">0</td>
+                        <td class="num">—</td>
+                        <td class="num">无</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div class="site-cell">
+                            <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span><a class="strong-link" href="#">干支日</a></span>
+                            <span class="caption muted">ganjiday.com · 玄学 · 上线第 53 天</span>
+                          </div>
+                        </td>
+                        <td><span class="status-ok"><span class="status-mark">✓</span> 正常</span></td>
+                        <td class="num">0</td>
+                        <td class="num">$0</td>
+                        <td class="num">—</td>
+                        <td class="num">0</td>
+                        <td class="num">—</td>
+                        <td class="num">无</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div class="site-cell">
+                            <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span><a class="strong-link" href="#">MemeWhirl</a></span>
+                            <span class="caption muted">上线第 18 天</span>
+                          </div>
+                        </td>
+                        <td><span class="status-ok"><span class="status-mark">✓</span> 正常</span></td>
+                        <td class="num">0</td>
+                        <td class="num">$0</td>
+                        <td class="num">—</td>
+                        <td class="num">0</td>
+                        <td class="num">—</td>
+                        <td class="num">无</td>
+                      </tr>
+                  </tbody>
+                </table>
+              </div>
+              <ul class="m-cards narrow-only">
+
+                  <li class="m-card">
+                    <div class="spread-start">
+                      <div class="site-cell">
+                        <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-1"></span><a class="strong-link" href="#">Arcanumber</a></span>
+                        <span class="caption muted">arcanumber.com · 玄学</span>
+                      </div>
+                      <span class="status-ok"><span class="status-mark">✓</span> 正常</span>
+                    </div>
+                    <dl class="m-stats">
+                      <div><dt>新注册</dt><dd>0</dd></div>
+                      <div><dt>收入</dt><dd>$0</dd></div>
+                      <div><dt>付费转化</dt><dd>—</dd></div>
+                      <div><dt>积分用掉</dt><dd>0</dd></div>
+                      <div><dt>生成成功率</dt><dd>—</dd></div>
+                      <div><dt>待处理</dt><dd>无</dd></div>
+                    </dl>
+                  </li>
+                  <li class="m-card">
+                    <div class="spread-start">
+                      <div class="site-cell">
+                        <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-2"></span><a class="strong-link" href="#">干支日</a></span>
+                        <span class="caption muted">ganjiday.com · 玄学</span>
+                      </div>
+                      <span class="status-ok"><span class="status-mark">✓</span> 正常</span>
+                    </div>
+                    <dl class="m-stats">
+                      <div><dt>新注册</dt><dd>0</dd></div>
+                      <div><dt>收入</dt><dd>$0</dd></div>
+                      <div><dt>付费转化</dt><dd>—</dd></div>
+                      <div><dt>积分用掉</dt><dd>0</dd></div>
+                      <div><dt>生成成功率</dt><dd>—</dd></div>
+                      <div><dt>待处理</dt><dd>无</dd></div>
+                    </dl>
+                  </li>
+                  <li class="m-card">
+                    <div class="spread-start">
+                      <div class="site-cell">
+                        <span class="site-name"><span aria-hidden="true" class="sc-swatch sc-fill-3"></span><a class="strong-link" href="#">MemeWhirl</a></span>
+                        <span class="caption muted">上线第 18 天</span>
+                      </div>
+                      <span class="status-ok"><span class="status-mark">✓</span> 正常</span>
+                    </div>
+                    <dl class="m-stats">
+                      <div><dt>新注册</dt><dd>0</dd></div>
+                      <div><dt>收入</dt><dd>$0</dd></div>
+                      <div><dt>付费转化</dt><dd>—</dd></div>
+                      <div><dt>积分用掉</dt><dd>0</dd></div>
+                      <div><dt>生成成功率</dt><dd>—</dd></div>
+                      <div><dt>待处理</dt><dd>无</dd></div>
+                    </dl>
+                  </li>
+              </ul>
+            </section>
+            <p class="caption muted" style="margin:0;">数据到 12 月 11 日 24:00（北京时间），每天早上更新。</p>
+          </div>
+        </div></div>
+</body>
+</html>

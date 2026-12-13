@@ -1,9 +1,9 @@
 # 事项 262 多站统计界面设计规格与图表第 3、4 实色
 
-设计师 2026-12-12 定稿，2026-12-13 补齐模板后台概况状态画板。
+设计师 2026-12-12 定稿，2026-12-13 补齐模板后台概况和总控台三页状态画板。
 
 - 确认记录：使用者：「可以，按推荐方案开工」（2026-12-12，bot:saas总管 事项 262，拍板提问事件 e4428 附合成方案第 8 节 Q2 推荐 A「本期同步请设计师为 @saas/ui/charts 补 --chart-3、--chart-4 两个实色（浅深色均达标）并同步到总控台」，主人回复事件 e4430）；设计师：按设计规范 §3.2/§3.4/§8.2 核定色值对比度与全部 16 块样张，2026-12-12 看图验收 PR #732 通过。
-- 样张与导图：本目录下 27 块独立画板 `<画板>.html`（共用 [`styles.css`](./styles.css)，直接离线打开即显示固定状态）与同名 `<画板>.png`（共 27 张，其中模板概况 15 张；设计师逐张核对确认，零横向溢出）；导图记录见 [`RESULT.md`](./RESULT.md)。
+- 样张与导图：本目录下 54 块独立画板 `<画板>.html`（共用 [`styles.css`](./styles.css)，直接离线打开即显示固定状态）与同名 `<画板>.png`（共 54 张，其中图表配色 2 张、模板概况 15 张、总控台 37 张；设计师逐张核对确认，零横向溢出）；导图记录见 [`RESULT.md`](./RESULT.md)。
 - 与既有 `admin-charts` 设计系统保持完全同源，只新增两个图表实色 token（`--chart-3`、`--chart-4`），不新增其他颜色、字号、间距档位或新 UI 组件。
 
 ---
@@ -118,9 +118,43 @@
 
 ---
 
+### 3.3 总控台的空、加载与错误状态
+
+三页共用中文界面。保留页头、当前站点、可用页签与时间范围。错误或等待期间不得显示上次所选站点的数字。成功读取的独立区块继续展示，样张中部署页的「运行状态」「近期告警」已单独读到。
+
+| 条件 | 展示 | 操作 |
+|---|---|---|
+| 已汇总，所选周期无活动 | 真实计数照常显示 0，无法计算的比例和对比显示「—」。保留截止日和图表卡片，按图显示「这段时间还没有注册」「这段时间还没有收入」等现有提示。总览保留各站对比 | 可切换范围 |
+| 首次加载或新范围未返回 | 按待处理、五张指标卡和图表原位置放骨架。总览保留「各站对比」标题。静态图为动画一帧，减少动态效果时静止。读屏只播报一次「正在加载总览」或「正在加载业务概况」 | 总览刷新按钮显示「正在读取…」并防止重复提交 |
+| 当前请求失败 | 内容区居中使用圆形感叹号与「总览加载失败」或「业务概况加载失败」，仅图标用危险色。分站和部署只替换失败区块 | 描边「重试」保留选择。总览顶部「刷新」与重试执行同一操作 |
+| 部分部署断连 | 沿用 §3.1 的合并警告、缺值与仍在线站点。桌面深色断连图和手机浅色请求失败图分别展示两种情况 | 继续看其他站，或刷新 |
+
+桌面沿用总控台 1280px 样张。768px 指标三列，图表单列，总览改用对比卡，每卡统计三列。390px 指标两列，图表单列，每卡统计两列。站点和时间分组在触屏上高 44px，内项 36px。栏内允许横滑，当前选项在进入、切换和改变宽度时应完整可见，页面不跟着横移。状态图标容器 48px，图标 24px，标题 16/22，说明 14/20，间距沿用 §2.1。优先复用总控台现有样式，无需引入模板组件库。
+
+### 3.4 选中分站，数据还在汇总
+
+- 已支持分站且请求成功，所选站点的概况或截止时间为空时，分站页和总览的单站视图显示同一状态。保留站名、时间、分站页导航和已取到的本站待处理。不能把全部署待处理放进本站卡片。
+- 待处理下方用中性时钟，标题「{站名}的数据还在汇总」，说明「请稍后再看。」。替换业务指标、图表和截止说明，允许长名换行。用 `role="status"`，不显示错误色、重试、无期限骨架或上一站数据。仍可切站查看。拿到有效概况即撤下提示。
+- 有有效截止日和概况时展示实际数据。单项缺值、滞后标记或真实零值均不触发整块提示。总览选「全部站点」时保留可用数据，未就绪的分站标「汇总中」，未知数字用「—」。不把缺失的分站当作零，不把合计再加到分站上。
+
+### 3.5 旧版多站部署只能看合计
+
+只对已知为多站、上游尚未支持分站读取且原部署合计读取成功的情况启用。单站、普通失败、断连与已支持分站但汇总未出，分别按原规则处理。不能靠版本字符串、空值或超时猜测。
+
+| 位置 | 画面与文案 |
+|---|---|
+| 总览 | 站点栏仅保留一个「{部署名}合计」入口。控制栏下、待处理上方显示一条中性信息「{部署名}暂时只能看合计。」。同一部署只提示一次，多个部署分别列名。其他站仍可单独查看 |
+| 图表和各站对比 | 示例为「玄学合计」与「MemeWhirl」。按实际显示的系列顺序统一分配图例、柱段、悬停和对比色块。部署只占一个系列、一行或一张卡，副行列站名，点「玄学合计」进部署页。部署合计与待处理均只计一次，不为两个分站各画一份 |
+| 部署页 | 用同一句中性提示替代分站切换条，位于部署标题与页签之间。保留共用页签、管理入口、运行状态和告警。「业务概况（玄学合计）」只画合计单系列，去掉「分站构成」和分站图例。共用设置提示仍按 §3.2 展示 |
+| 分站旧链接 | 不把部署数字放到分站名下。显示「当前无法按分站查看」和「查看{部署名}合计」，明确跳到对应部署概况并保留时间范围 |
+
+信息条使用现有中性底、16px 信息图标、14/20 正文，内边距上下 12px、左右 16px，图文间距 8px。无警告色、升级时间或升级按钮。支持分站后撤下提示和临时合计项，恢复各站入口。若新接口返回空概况，转入 §3.4。
+
+---
+
 ## 4. 样张清单与原型索引行
 
-### 4.1 本目录共 27 块画板与同名 PNG
+### 4.1 本目录共 54 块画板与同名 PNG
 
 1. [`ChartTokensLight.html`](./ChartTokensLight.html) / [`ChartTokensLight.png`](./ChartTokensLight.png)（1280 浅色：4 实色 + 90 天不满周 + 5 站斜纹规范）
 2. [`ChartTokensDark.html`](./ChartTokensDark.html) / [`ChartTokensDark.png`](./ChartTokensDark.png)（1280 深色：同上）
@@ -153,9 +187,51 @@
 | [AdminOverviewMobileLightAllPending.html](./AdminOverviewMobileLightAllPending.html) / [AdminOverviewMobileLightAllPending.png](./AdminOverviewMobileLightAllPending.png) | 390 | `admin-overview-all-pending` | 合计未出，列出两站 |
 | [AdminOverviewMobileLightAllPendingEn.html](./AdminOverviewMobileLightAllPendingEn.html) / [AdminOverviewMobileLightAllPendingEn.png](./AdminOverviewMobileLightAllPendingEn.png) | 390 | `admin-overview-all-pending` | 合计未出，英文两站 |
 
-### 4.2 模板概况索引行
+总控台新增 27 张，含 17 张矩阵补图、8 张汇总中和旧版场景、2 张部署概况补图。原 10 张见第 7–16 项。文件名中的 Light 和 Dark 分别表示浅色和深色。
 
-只更新 `saas-template/docs/design-system/prototypes/README.md` 中已有的模板概况行，保留其他行及总控台未补状态的说明。按 #732 的目录结构登记 15 对同名 HTML 与 PNG，连同样式和规格一起同步。
+| 画板与 PNG | 宽度 | board | state | 内容 |
+|---|---:|---|---|---|
+| [ConsoleOverviewTabletLight.html](./ConsoleOverviewTabletLight.html) / [ConsoleOverviewTabletLight.png](./ConsoleOverviewTabletLight.png) | 768 | `console-overview` | `normal` | 正常概况 |
+| [ConsoleOverviewMobileLightEmpty.html](./ConsoleOverviewMobileLightEmpty.html) / [ConsoleOverviewMobileLightEmpty.png](./ConsoleOverviewMobileLightEmpty.png) | 390 | `console-overview` | `empty` | 零值周期和图内空态 |
+| [ConsoleOverviewMobileLightLoading.html](./ConsoleOverviewMobileLightLoading.html) / [ConsoleOverviewMobileLightLoading.png](./ConsoleOverviewMobileLightLoading.png) | 390 | `console-overview` | `loading` | 加载 |
+| [ConsoleOverviewMobileLightError.html](./ConsoleOverviewMobileLightError.html) / [ConsoleOverviewMobileLightError.png](./ConsoleOverviewMobileLightError.png) | 390 | `console-overview` | `failed` | 请求失败 |
+| [ConsoleOverviewMobileLightSitePending.html](./ConsoleOverviewMobileLightSitePending.html) / [ConsoleOverviewMobileLightSitePending.png](./ConsoleOverviewMobileLightSitePending.png) | 390 | `console-overview` | `pending` | 所选分站汇总中 |
+| [ConsoleOverviewDesktopLightLegacy.html](./ConsoleOverviewDesktopLightLegacy.html) / [ConsoleOverviewDesktopLightLegacy.png](./ConsoleOverviewDesktopLightLegacy.png) | 1280 | `console-overview` | `legacy` | 旧版仅部署合计 |
+| [ConsoleOverviewMobileLightLegacy.html](./ConsoleOverviewMobileLightLegacy.html) / [ConsoleOverviewMobileLightLegacy.png](./ConsoleOverviewMobileLightLegacy.png) | 390 | `console-overview` | `legacy` | 旧版仅部署合计 |
+| [ConsoleSubsiteDesktopDark.html](./ConsoleSubsiteDesktopDark.html) / [ConsoleSubsiteDesktopDark.png](./ConsoleSubsiteDesktopDark.png) | 1280 | `console-subsite` | `normal` | 正常概况 |
+| [ConsoleSubsiteMobileDark.html](./ConsoleSubsiteMobileDark.html) / [ConsoleSubsiteMobileDark.png](./ConsoleSubsiteMobileDark.png) | 390 | `console-subsite` | `normal` | 正常概况 |
+| [ConsoleSubsiteTabletLight.html](./ConsoleSubsiteTabletLight.html) / [ConsoleSubsiteTabletLight.png](./ConsoleSubsiteTabletLight.png) | 768 | `console-subsite` | `normal` | 正常概况 |
+| [ConsoleSubsiteMobileLightEmpty.html](./ConsoleSubsiteMobileLightEmpty.html) / [ConsoleSubsiteMobileLightEmpty.png](./ConsoleSubsiteMobileLightEmpty.png) | 390 | `console-subsite` | `empty` | 零值周期和图内空态 |
+| [ConsoleSubsiteMobileLightLoading.html](./ConsoleSubsiteMobileLightLoading.html) / [ConsoleSubsiteMobileLightLoading.png](./ConsoleSubsiteMobileLightLoading.png) | 390 | `console-subsite` | `loading` | 加载 |
+| [ConsoleSubsiteMobileLightError.html](./ConsoleSubsiteMobileLightError.html) / [ConsoleSubsiteMobileLightError.png](./ConsoleSubsiteMobileLightError.png) | 390 | `console-subsite` | `failed` | 请求失败 |
+| [ConsoleSubsiteDesktopDarkError.html](./ConsoleSubsiteDesktopDarkError.html) / [ConsoleSubsiteDesktopDarkError.png](./ConsoleSubsiteDesktopDarkError.png) | 1280 | `console-subsite` | `failed` | 请求失败 |
+| [ConsoleSubsiteDesktopDarkPending.html](./ConsoleSubsiteDesktopDarkPending.html) / [ConsoleSubsiteDesktopDarkPending.png](./ConsoleSubsiteDesktopDarkPending.png) | 1280 | `console-subsite` | `pending` | 所选分站汇总中 |
+| [ConsoleSubsiteMobileLightPending.html](./ConsoleSubsiteMobileLightPending.html) / [ConsoleSubsiteMobileLightPending.png](./ConsoleSubsiteMobileLightPending.png) | 390 | `console-subsite` | `pending` | 所选分站汇总中 |
+| [ConsoleSubsiteMobileLightLegacyLink.html](./ConsoleSubsiteMobileLightLegacyLink.html) / [ConsoleSubsiteMobileLightLegacyLink.png](./ConsoleSubsiteMobileLightLegacyLink.png) | 390 | `console-subsite` | `legacy-link` | 旧链接引导到合计 |
+| [ConsoleDeploymentMobileLight.html](./ConsoleDeploymentMobileLight.html) / [ConsoleDeploymentMobileLight.png](./ConsoleDeploymentMobileLight.png) | 390 | `console-deployment-summary` | `normal` | 正常概况 |
+| [ConsoleDeploymentTabletLight.html](./ConsoleDeploymentTabletLight.html) / [ConsoleDeploymentTabletLight.png](./ConsoleDeploymentTabletLight.png) | 768 | `console-deployment-summary` | `normal` | 正常概况 |
+| [ConsoleDeploymentMobileLightEmpty.html](./ConsoleDeploymentMobileLightEmpty.html) / [ConsoleDeploymentMobileLightEmpty.png](./ConsoleDeploymentMobileLightEmpty.png) | 390 | `console-deployment-summary` | `empty` | 零值周期和图内空态 |
+| [ConsoleDeploymentMobileLightLoading.html](./ConsoleDeploymentMobileLightLoading.html) / [ConsoleDeploymentMobileLightLoading.png](./ConsoleDeploymentMobileLightLoading.png) | 390 | `console-deployment-summary` | `loading` | 加载 |
+| [ConsoleDeploymentMobileLightError.html](./ConsoleDeploymentMobileLightError.html) / [ConsoleDeploymentMobileLightError.png](./ConsoleDeploymentMobileLightError.png) | 390 | `console-deployment-summary` | `failed` | 请求失败 |
+| [ConsoleDeploymentDesktopDarkError.html](./ConsoleDeploymentDesktopDarkError.html) / [ConsoleDeploymentDesktopDarkError.png](./ConsoleDeploymentDesktopDarkError.png) | 1280 | `console-deployment-summary` | `failed` | 请求失败 |
+| [ConsoleDeploymentDesktopLightLegacy.html](./ConsoleDeploymentDesktopLightLegacy.html) / [ConsoleDeploymentDesktopLightLegacy.png](./ConsoleDeploymentDesktopLightLegacy.png) | 1280 | `console-deployment-summary` | `legacy` | 旧版仅部署合计 |
+| [ConsoleDeploymentMobileLightLegacy.html](./ConsoleDeploymentMobileLightLegacy.html) / [ConsoleDeploymentMobileLightLegacy.png](./ConsoleDeploymentMobileLightLegacy.png) | 390 | `console-deployment-summary` | `legacy` | 旧版仅部署合计 |
+| [ConsoleDeploymentDesktopLightSummary.html](./ConsoleDeploymentDesktopLightSummary.html) / [ConsoleDeploymentDesktopLightSummary.png](./ConsoleDeploymentDesktopLightSummary.png) | 1280 | `console-deployment-summary` | `normal` | 正常概况 |
+| [ConsoleDeploymentMobileDarkSummary.html](./ConsoleDeploymentMobileDarkSummary.html) / [ConsoleDeploymentMobileDarkSummary.png](./ConsoleDeploymentMobileDarkSummary.png) | 390 | `console-deployment-summary` | `normal` | 正常概况 |
+
+### 4.2 原型索引行
+
+#### 总控台三行
+
+在 `saas-template/docs/design-system/prototypes/README.md` 替换总控台对应三行。按原目录结构登记独立 HTML、同名 PNG，合入共用样式中总控台部分和本规格相关章节。图表配色及模板后台索引保持原样。具体画板共 12 + 12 + 13 对。
+
+```markdown
+| 总控台总览 `/`（三站对比、断连、所选站点汇总中与旧版合计） | 本地样张 | 2026-12-13 | 使用者：「可以，按推荐方案开工」（2026-12-12，saas总管事项 262，e4428/e4430）。设计师：按 §3.2、§3.4、§6.3、§8.2 核对 12 对画板和 PNG，含 1280、768、390，深浅正常态、空、加载和错误态。 | multisite-stats/ConsoleOverviewDesktopLight.html、multisite-stats/ConsoleOverviewDesktopDark.html、multisite-stats/ConsoleOverviewMobileLight.html、multisite-stats/ConsoleOverviewMobileDark.html、multisite-stats/ConsoleOverviewTabletLight.html、multisite-stats/ConsoleOverviewMobileLightEmpty.html、multisite-stats/ConsoleOverviewMobileLightLoading.html、multisite-stats/ConsoleOverviewMobileLightError.html、multisite-stats/ConsoleOverviewDesktopDarkError.html、multisite-stats/ConsoleOverviewMobileLightSitePending.html、multisite-stats/ConsoleOverviewDesktopLightLegacy.html、multisite-stats/ConsoleOverviewMobileLightLegacy.html | split-multisite-stats（沿用现有设计变量与组件，见 multisite-stats/SPEC.md §3） |
+| 总控台分站页 `/sites/$deployment/s/$site`（分站范围、业务概况、汇总中与旧链接） | 本地样张 | 2026-12-13 | 使用者：「可以，按推荐方案开工」（2026-12-12，saas总管事项 262，e4428/e4430）。设计师：按 §3.2、§3.4、§6.3、§8.2 核对 12 对画板和 PNG，含 1280、768、390，深浅正常态、空、加载和错误态。 | multisite-stats/ConsoleSubsiteDesktopLight.html、multisite-stats/ConsoleSubsiteDesktopDark.html、multisite-stats/ConsoleSubsiteMobileLight.html、multisite-stats/ConsoleSubsiteMobileDark.html、multisite-stats/ConsoleSubsiteTabletLight.html、multisite-stats/ConsoleSubsiteMobileLightEmpty.html、multisite-stats/ConsoleSubsiteMobileLightLoading.html、multisite-stats/ConsoleSubsiteMobileLightError.html、multisite-stats/ConsoleSubsiteDesktopDarkError.html、multisite-stats/ConsoleSubsiteDesktopDarkPending.html、multisite-stats/ConsoleSubsiteMobileLightPending.html、multisite-stats/ConsoleSubsiteMobileLightLegacyLink.html | split-multisite-stats（沿用现有设计变量与组件，见 multisite-stats/SPEC.md §3） |
+| 总控台部署页 `/sites/$deployment`（合计概况、共用设置、运行状态、告警与旧版合计） | 本地样张 | 2026-12-13 | 使用者：「可以，按推荐方案开工」（2026-12-12，saas总管事项 262，e4428/e4430）。设计师：按 §3.2、§3.4、§6.3、§8.2 核对 13 对画板和 PNG，含 1280、768、390，深浅正常态、空、加载和错误态。 | multisite-stats/ConsoleDeploymentDesktopLight.html、multisite-stats/ConsoleDeploymentDesktopDark.html、multisite-stats/ConsoleDeploymentMobileLight.html、multisite-stats/ConsoleDeploymentMobileDark.html、multisite-stats/ConsoleDeploymentTabletLight.html、multisite-stats/ConsoleDeploymentMobileLightEmpty.html、multisite-stats/ConsoleDeploymentMobileLightLoading.html、multisite-stats/ConsoleDeploymentMobileLightError.html、multisite-stats/ConsoleDeploymentDesktopDarkError.html、multisite-stats/ConsoleDeploymentDesktopLightLegacy.html、multisite-stats/ConsoleDeploymentMobileLightLegacy.html、multisite-stats/ConsoleDeploymentDesktopLightSummary.html、multisite-stats/ConsoleDeploymentMobileDarkSummary.html | split-multisite-stats（沿用现有设计变量与组件，见 multisite-stats/SPEC.md §3） |
+```
+
+#### 模板概况索引行（已登记）
 
 ```markdown
 | 模板 `/admin/` 概况分站切换（1440、768、390，浅深色，空、加载、错误及分站与合计汇总中） | 本地样张 | 2026-12-13 | 使用者：「可以，按推荐方案开工」（saas总管事项 262，e4428/e4430）。设计师：按 §3.2、§3.4、§6.3、§8.2 核对 15 张模板概况画板及同名 PNG，中英文无页面横向溢出。 | multisite-stats/AdminOverviewDesktopLight.html、multisite-stats/AdminOverviewDesktopDark.html、multisite-stats/AdminOverviewMobileLightEn.html、multisite-stats/AdminOverviewMobileDark.html、multisite-stats/AdminOverviewDesktopDarkError.html、multisite-stats/AdminOverviewMobileLightEmpty.html、multisite-stats/AdminOverviewMobileLightLoading.html、multisite-stats/AdminOverviewMobileLightError.html、multisite-stats/AdminOverviewTabletLight.html、multisite-stats/AdminOverviewMobileLightSitePending.html、multisite-stats/AdminOverviewDesktopDarkSitePendingEn.html、multisite-stats/AdminOverviewDesktopLightAllPartial.html、multisite-stats/AdminOverviewMobileLightAllPartialEn.html、multisite-stats/AdminOverviewMobileLightAllPending.html、multisite-stats/AdminOverviewMobileLightAllPendingEn.html | split-multisite-stats（复用 RangeTabs、Select、EmptyState、ErrorState、Skeleton，无新增组件或设计变量，见 multisite-stats/SPEC.md §2） |
@@ -166,4 +242,5 @@
 后续模板与总控台界面 PR 提审时请附以下截图：
 - **模板概况 PR** 按 §4.1 的 14 张可达画板提供对应页面截图。第 15 项用 390px 浅色零值周期实图替代整页空态图，核对截止日、真实零值和各图表原有空数据提示，不出现汇总中提示。核对英文手机历史说明、两组切换器、深色错误重试、合计可用与不可用两种名单。另附单站无切换器、4 站及以上 Select 的窄屏图，验证切站清除旧值、恢复后撤下提示。
 - **图表配色** 仍以 4 实色、第 5 系列斜纹和 90 天不满周浅色描边（浅/深）为准。
-- **总控台 PR**：总览 1280 浅/深、390 浅/深、多站断连深色态（核对合并提示与两站「连不上」）；分站页（`/sites/xuanxue/s/east`）1280 浅 + 390 浅；部署页（`/sites/xuanxue` 概况 + 设置/模型共用提示）1280 深 + 390 深；单站（`/sites/memewhirl`）确认无范围切换条和共用提示。
+- **总控台 PR** 三页分别看 1280、390 正常浅深色，768 浅色正常，390 浅色零值、加载、失败和桌面深色异常。总览深色核对同部署断联合并提示及两个「连不上」。部署页另看设置和模型共用提示，单站 `/sites/memewhirl` 确认没有范围切换条及共用提示。
+- **总控台特殊状态** 核对总览选中未就绪站、分站 390 浅和 1280 深的缺汇总与恢复、旧版总览和部署页 1280 与 390 两宽、旧分站链接。核对合计只计一次，合计入口、图例和对比行同名同色，恢复分站后撤掉临时项。切换和重试后检查当前选中项、时间范围、待处理归属和无旧值残留。

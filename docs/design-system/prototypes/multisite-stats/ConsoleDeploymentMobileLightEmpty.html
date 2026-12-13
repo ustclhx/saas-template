@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ConsoleDeploymentMobileLightEmpty — 事项 262 多站统计设计样张</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="is-console">
+  <div id="root">
+        <div class="console-shell">
+
+        <header class="topbar">
+          <a class="topbar-brand" href="#">总控台</a>
+          <nav class="topbar-nav">
+            <a href="#" class="">总览</a>
+            <a href="#" class="">告警</a>
+            <a href="#" class="">引擎连接</a>
+          </nav>
+          <span class="topbar-me">hxlee@example.com</span>
+        </header>
+          <div class="stack-16">
+            <div class="spread-start">
+              <div>
+                <h1 class="page-h1">玄学</h1>
+                <div class="caption muted">线上 · 共用部署（arcanumber.com · ganjiday.com）</div>
+              </div>
+              <div class="row">
+                <a class="ext-link" href="#">退款审核 ↗</a>
+                <a class="ext-link" href="#">待本人确认 ↗</a>
+                <a class="ext-link" href="#">原站后台 ↗</a>
+              </div>
+            </div>
+            <div class="spread">
+              <div class="sc-range"><button type="button" class="sc-range-option" aria-pressed="false">Arcanumber</button><button type="button" class="sc-range-option" aria-pressed="false">干支日</button><button type="button" class="sc-range-option" aria-pressed="true">全部（玄学）</button></div>
+            </div>
+            <div class="tabs" role="tablist">
+              <button type="button" role="tab" aria-selected="true">概况</button>
+              <button type="button" role="tab" aria-selected="false">订单</button>
+              <button type="button" role="tab" aria-selected="false">用户</button>
+              <button type="button" role="tab" aria-selected="false">积分</button>
+              <button type="button" role="tab" aria-selected="false">设置</button>
+              <button type="button" role="tab" aria-selected="false">模型</button>
+            </div>
+
+        <div class="spread">
+          <h2 class="sec-h2">业务概况（两站合计）</h2>
+          <div class="sc-range"><button type="button" class="sc-range-option" aria-pressed="false">7 天</button><button type="button" class="sc-range-option" aria-pressed="true">30 天</button><button type="button" class="sc-range-option" aria-pressed="false">90 天</button></div>
+        </div>
+        <ul class="sc-pending"><li><a class="sc-pending-item" href="#"><span>退款待审</span><span class="sc-pending-count">0</span></a></li><li><a class="sc-pending-item" href="#"><span>待本人确认</span><span class="sc-pending-count">0</span></a></li></ul>
+        <div class="kpi-grid">
+        <div class="sc-kpi"><div class="sc-kpi-label">新注册</div><div class="sc-kpi-value">0</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span><svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,21.0 62.0,21.0" /></svg></div></div><div class="sc-kpi"><div class="sc-kpi-label">收入</div><div class="sc-kpi-value">$0</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span><svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,21.0 62.0,21.0" /></svg></div></div><div class="sc-kpi"><div class="sc-kpi-label">付款人数</div><div class="sc-kpi-value">0</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span><svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,21.0 62.0,21.0" /></svg></div></div><div class="sc-kpi"><div class="sc-kpi-label">付费转化</div><div class="sc-kpi-value">—</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span></div></div><div class="sc-kpi"><div class="sc-kpi-label">积分用掉</div><div class="sc-kpi-value">0</div><div class="sc-kpi-foot"><span class="sc-kpi-delta">较上期 —</span><svg class="sc-spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="sc-spark-line" points="2.0,21.0 62.0,21.0" /></svg></div></div>
+      </div><div class="charts-grid"><section class="sc-card"><h3 class="sc-title">新注册</h3><div class="empty-plot muted">这段时间还没有注册</div></section><section class="sc-card"><h3 class="sc-title">收入（已扣退款）</h3><div class="empty-plot muted">这段时间还没有收入</div></section></div>
+        <p class="caption muted" style="margin:0;">数据到 12 月 11 日 24:00（北京时间），每天早上更新。</p>
+        <section class="sc-card sc-card-wide">
+          <div class="spread">
+            <h3 class="sc-title">运行状态</h3>
+            <span class="badge ok">在线正常 · 2 分钟前</span>
+          </div>
+          <dl class="diff">
+            <dt>网站状态</dt><dd><span class="badge ok">正常</span></dd>
+            <dt>当前版本</dt><dd><code>4d12afb</code></dd>
+            <dt>数据库</dt><dd>正常 · 18 毫秒</dd>
+            <dt>最近定时任务</dt><dd>2026-12-12 03:00</dd>
+            <dt>模板版本</dt><dd>0.21.0</dd>
+          </dl>
+        </section>
+        <section class="sc-card sc-card-wide">
+          <h3 class="sc-title">近期告警</h3>
+          <p class="caption muted" style="margin:0;">近 7 天没有告警。</p>
+        </section>
+          </div>
+        </div></div>
+</body>
+</html>
