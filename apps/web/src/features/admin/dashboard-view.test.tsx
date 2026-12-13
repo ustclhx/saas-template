@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { m } from '../../paraglide-admin/messages.js'
+import { baseLocale, overwriteGetLocale } from '../../paraglide-admin/runtime.js'
 import type { AdminDashboard, AdminDashboardBySite } from './dashboard.server.ts'
 import { siteDashboard } from './dashboard-sites.ts'
 import { AdminDashboardView } from './dashboard-view.tsx'
@@ -127,7 +128,7 @@ describe('分站概况', () => {
     expect(select({ ...batch, deploymentDashboard: null }, 'all', 'zh')).toMatchObject({
       kind: 'processing',
       site: null,
-      sites: 'BETA和GAMMA',
+      sites: 'BETA 和 GAMMA',
     })
     expect(select({ ...batch, dataThrough: null }, 'all').kind).toBe('processing')
   })
@@ -145,7 +146,41 @@ function render(selected: string | null, data: AdminDashboardBySite | undefined 
   )
 }
 
+function setSiteNames(locale: 'en' | 'zh', names: readonly string[]) {
+  const original = config.sites
+  onTestFinished(() => {
+    config.sites = original
+    overwriteGetLocale(() => baseLocale)
+  })
+  overwriteGetLocale(() => locale)
+  config.sites = Object.fromEntries(
+    sites.slice(0, names.length).map((site, i) => {
+      const name = names[i] ?? site.name
+      return [site.id, { ...site, name, names: { zh: name } }]
+    }),
+  )
+}
+
 describe('概况页面', () => {
+  it.each([
+    ['zh', ['Ganjiday', 'Arcanumber'], 'Ganjiday 和 Arcanumber '],
+    ['zh', ['干支日', 'Arcanumber'], '干支日和 Arcanumber '],
+    ['zh', ['Alpha', '干支日', 'Beta'], 'Alpha、干支日和 Beta '],
+    ['zh', ['干支日', '星图'], '干支日和星图'],
+    ['en', ['站点1', 'Beta'], '站点1 and Beta'],
+  ] as const)('%s 界面按站名与中文的交界留空格：%s', (locale, names, expected) => {
+    setSiteNames(locale, names)
+    const data = { ...batch, laggingSites: Object.keys(config.sites) }
+    const message = m.admin_dashboard_lagging_sites({ sites: expected })
+    expect(render('all', data)).toContain(message)
+    expect(render('all', { ...data, deploymentDashboard: null })).toContain(message)
+  })
+  it('中文单站汇总提示在数字站名后留空格', () => {
+    setSiteNames('zh', ['Alpha', '站点1'])
+    const waiting = render('beta', batch)
+    expect(waiting).toContain(m.admin_dashboard_site_pending({ site: '站点 1 ' }))
+    expect(waiting).toContain('>站点 1<')
+  })
   it('合并路由搜索参数时清除非法站点和时间范围，保留已配置站点与全部站点', async () => {
     const { Route } = await import('../../routes/admin/index.tsx')
     const validate = Route.options.validateSearch
