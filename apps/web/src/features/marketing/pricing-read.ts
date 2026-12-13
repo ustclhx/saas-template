@@ -12,14 +12,24 @@ export type PricingReader = Parameters<Parameters<Database['transaction']>[0]>[0
 /**
  * 公开展示只保留有效价格；支付可用性由每次请求的运行时配置决定。
  * 在可重复读的只读事务里读：套餐、价格与项目附加数据看到同一个快照，不会拼出半新半旧的目录。
- * 调用方须传不经查询缓存的连接（业务库 `runtime.db`）：共享缓存按读取开始时间比较新旧
- * （pricing-cache.server.ts），只有直连数据库时「开始得晚的读取看到的数据不旧于开始得早的」才成立。
+ * 调用方须传不经查询缓存的连接（业务库 `runtime.db`）：共享缓存按读库开始时间比较新旧（pricing-cache.server.ts）。
+ * `started` 在拿到连接、开启只读事务之后、第一条查询之前调用：可重复读的快照在第一条查询时确定，
+ * 这是应用侧能记到的最贴近快照的时刻；连接握手、排队的等待不算进去。它仍是近似：记时与快照之间还有一次往返。
  */
-export async function readPricingCatalog(db: Database): Promise<PricingCatalog> {
+export async function readPricingCatalog(
+  db: Database,
+  started?: () => void,
+): Promise<PricingCatalog> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      db.transaction(read, { isolationLevel: 'repeatable read', accessMode: 'read only' }),
+      db.transaction(
+        (tx) => {
+          started?.()
+          return read(tx)
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error('Pricing database timeout')),

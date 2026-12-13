@@ -36,6 +36,10 @@
 - **WHEN** 带会话的访客在公开页上触发声明为公开读取的 server function（如定价快重读），有无同源 Referer 均可
 - **THEN** 语言识别不查实时会话，按语言 Cookie 或默认语言继续，请求不连接数据库
 
+#### Scenario: 公开读取请求头发往受保护函数
+- **WHEN** 请求带公开读取请求头，但目标 server function 没有在服务端登记为公开读取（如通知读取）
+- **THEN** 服务端按构建时定死的函数 ID 确认目标未登记，照常同步账号语言并返回 `private, no-store`，不因请求头跳过
+
 #### Scenario: 无来源页的 server function 不等账号语言
 - **WHEN** 带会话、没有同源 Referer、未声明为公开读取的 server function 请求遇到数据库挂起
 - **THEN** 语言识别最多等 500 毫秒后按语言 Cookie 或默认语言继续；鉴权由各 server function 自己读会话，不受影响

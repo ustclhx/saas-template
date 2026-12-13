@@ -27,9 +27,17 @@ export const ADMIN_CONFIRM_DELAY_MS = 10_000
 
 export interface PricingCacheEntry {
   readonly catalog: PricingCatalog
-  /** 这次从业务库（不经查询缓存）开始读取的时间：开始得晚的读取看到的数据不旧于开始得早的，用它比较新旧 */
+  /**
+   * 这次从业务库（不经查询缓存）读库开始的时间：拿到连接、开启只读事务后、第一条查询前记（readPricingCatalog 的 started），
+   * 用它比较新旧。它是近似排序：记时与数据库确定快照之间还隔一次往返，两次读取几乎同时开始时先后可能相反，
+   * 较新的结果被当作较旧而不写共享缓存。管理员保存另有确认写；直接改库（SQL、同步脚本，不经后台保存）
+   * 遇到并发读库时，更新可能多等一轮成功刷新。
+   */
   readonly fetchedAt: number
 }
+
+/** 读库函数：读库开始（拿到连接、开启事务后、第一条查询前）时调用 started。 */
+export type PricingLoader = (started: () => void) => Promise<PricingCatalog>
 
 function newer(a: PricingCacheEntry | undefined, b: PricingCacheEntry | undefined) {
   if (!a) return b
@@ -68,20 +76,22 @@ type PricingCacheRuntime = Pick<WebRuntime, 'cache' | 'db' | 'background'>
 /**
  * 只跨请求保存普通数据和刷新状态，不能复用 Worker 的数据库客户端或 I/O Promise。
  *
- * 新旧只看 fetchedAt（从不经查询缓存的业务库开始读取的时间）：读者在本地与共享副本之间取较新的一份，
+ * 新旧只看 fetchedAt（读库开始时间，见 PricingCacheEntry，近似排序）：读者在本地与共享副本之间取较新的一份，
  * 读路径从不写共享缓存。刷新（后台到期刷新、管理员保存后）读库一次、读一次共享副本比较，
  * 共享副本不比自己新就写一次（内容没变也写，成功核验同样推后下一次刷新）；写入只发一次、不重放。
  *
  * KV 没有比较后写入：两个刷新几乎同时进行时，开始得早的一方可能在开始得晚的一方之后写入，共享副本回到它的目录。
  * 持有较新目录的实例按取新规则继续用自己的。共享副本由之后第一次写入成功的刷新纠正：
- * 管理员保存触发的刷新另有约 10 秒后的确认写（ADMIN_CONFIRM_DELAY_MS）；后台刷新在某个实例收到请求、
+ * 管理员保存触发的刷新另有约 10 秒后的确认写（ADMIN_CONFIRM_DELAY_MS，确认写成功且已发出的旧写入已结束时纠正，
+ * 否则由下一次成功刷新恢复）；后台刷新在某个实例收到请求、
  * 且它手上的目录已读库满 CATALOG_REFRESH_MS 时触发，需要读库成功、写入成功（未被限流）。
- * 写入后各地读到新值还要经过 KV 的传播时间。期间只持有旧副本的实例显示较旧的目录；结账始终以服务端实时价格为准。
+ * 写入后各地读到新值还要经过 KV 的传播时间，传播前刚读到旧副本的实例还会把它在内存里留最多 60 秒（MEMORY_TTL_MS）。
+ * 期间只持有旧副本的实例显示较旧的目录；结账始终以服务端实时价格为准。
  * fetchedAt 是各实例的墙钟，比较依赖实例间时钟大致同步（偏差远小于两次刷新的间隔）。
  */
 export function createPricingCache(
   now = Date.now,
-  readCatalog: (db: Database) => Promise<PricingCatalog> = readPricingCatalog,
+  readCatalog: (db: Database, started: () => void) => Promise<PricingCatalog> = readPricingCatalog,
 ) {
   let local: PricingCacheEntry | undefined
   let expiresAt = 0
@@ -89,11 +99,16 @@ export function createPricingCache(
   let retryAt = 0
 
   /** 读库一次并与共享副本比较；共享副本不比这次读取新时写一次共享缓存。 */
-  async function refresh(cache: KeyValueStore, load: () => Promise<PricingCatalog>) {
-    const fetchedAt = now()
+  async function refresh(cache: KeyValueStore, load: PricingLoader) {
+    const requested = now()
+    let started: number | undefined
     let fresh: PricingCacheEntry
     try {
-      fresh = { catalog: await load(), fetchedAt }
+      const catalog = await load(() => {
+        started ??= now()
+      })
+      // 读库函数没报告开始时间时退回到发起读取的时间（更早，只会让这次结果更容易被当作较旧）
+      fresh = { catalog, fetchedAt: started ?? requested }
     } catch (error) {
       retryAt = now() + REFRESH_RETRY_MS
       log.warn('pricing.database_unavailable', { error })
@@ -118,7 +133,7 @@ export function createPricingCache(
    */
   async function refreshAfterSave(
     runtime: Pick<WebRuntime, 'cache' | 'background'>,
-    load: () => Promise<PricingCatalog>,
+    load: PricingLoader,
     delay: (ms: number) => Promise<void> = (ms) =>
       new Promise((resolve) => setTimeout(resolve, ms)),
   ) {
@@ -150,7 +165,7 @@ export function createPricingCache(
     if (mayRefresh && due && !refreshing && time >= retryAt && runtime.background) {
       refreshing = true
       runtime.background.waitUntil(
-        refresh(runtime.cache, () => readCatalog(runtime.db)).finally(() => {
+        refresh(runtime.cache, (started) => readCatalog(runtime.db, started)).finally(() => {
           refreshing = false
         }),
       )

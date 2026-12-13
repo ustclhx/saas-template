@@ -117,7 +117,7 @@ manifest 与 lockfile 仅增加 platform workspace 依赖。共享入口及后�
 
 `WebRuntime.files` 注入 `Capability<Storage>`，`publicDb` 为惰性的公开读 facade。文件 HTTP 与 RPC 在副作用前检查文件能力，媒体提交 POST 也先检查存储，Node 在 C 之前明确返回 503，无任务/预扣。Cloudflare storage 工厂在 web/jobs entry 装配；R2/FixedLengthStream 细节仅由 `@saas/storage/cloudflare` 导出。C 的 `Storage`/`MediaOutputCopier` 接口见 [storage README](../packages/storage/README.md)，本批验证及 Node 生产预渲染的组 5 边界见 [验收说明](runbooks/selfhost-a4-storage.md)。
 
-公开定价先读实例内存与共享缓存，缺少目录时展示构建快照。后台刷新通过 `WebRuntime.background` 延续并借用 Database，不终止进程池。构建快照由脚本关闭自有池。语言处理在账号区域与 `/_serverFn/` 请求（来源页不是公开页时）读取会话以取账号语言；声明为公开读取的 server function（`server/public-read.ts` 的 `publicRead`，浏览器调用时带 `x-saas-public-read` 请求头）不读会话，按语言 Cookie 或默认语言继续，带会话的访客在公开页上的读取不连接数据库；其余没有来源页的 server function 最多等 500 毫秒账号语言。读取失败（数据库不可达等，401/403 以外的错误）时按无账号语言继续并记 `i18n.account_locale_read_failed` 警告，不让请求失败。growth 限流使用请求 runtime 的可信 IP 与 auth policy，发信依赖缺失时在业务写入前拒绝。
+公开定价先读实例内存与共享缓存，缺少目录时展示构建快照。后台刷新通过 `WebRuntime.background` 延续并借用 Database，不终止进程池。构建快照由脚本关闭自有池。语言处理在账号区域与 `/_serverFn/` 请求（来源页不是公开页时）读取会话以取账号语言；声明为公开读取的 server function（`server/public-read.ts` 的 `publicRead`，浏览器调用时带 `x-saas-public-read` 请求头；服务端另按构建时定死的函数 ID 确认它登记在 `server/public-read-functions.ts`，未登记的函数带了请求头也照常处理账号语言）不读会话，按语言 Cookie 或默认语言继续，带会话的访客在公开页上的读取不连接数据库；其余没有来源页的 server function 最多等 500 毫秒账号语言。读取失败（数据库不可达等，401/403 以外的错误）时按无账号语言继续并记 `i18n.account_locale_read_failed` 警告，不让请求失败。growth 限流使用请求 runtime 的可信 IP 与 auth policy，发信依赖缺失时在业务写入前拒绝。
 
 ## C：Node 存储、邮件与观测接线
 

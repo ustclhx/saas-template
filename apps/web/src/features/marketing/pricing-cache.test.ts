@@ -102,7 +102,7 @@ describe('公开定价目录缓存', () => {
     ])
     expect([nameOf(first), nameOf(second)]).toEqual(['A', 'A'])
     expect(tasks).toHaveLength(1)
-    expect(readCatalog).toHaveBeenCalledExactlyOnceWith(db)
+    expect(readCatalog).toHaveBeenCalledExactlyOnceWith(db, expect.any(Function))
     now += 2000
     finish(catalogOf('B'))
     await tasks[0]
@@ -151,6 +151,33 @@ describe('公开定价目录缓存', () => {
       expect(nameOf(result)).toBe('new')
     }
     expect(store.put).not.toHaveBeenCalled()
+  })
+
+  it('读库开始时间取读库函数报告的时刻（拿到连接、开启事务后）：先发起、后开始读库的一方看到新目录仍写入', async () => {
+    let now = 100_000
+    const store = sharedStore()
+    // A 先发起，等连接（握手或排队）；B 后发起，连接现成，先读到旧目录并写入
+    let connected!: () => void
+    const connection = new Promise<void>((resolve) => {
+      connected = resolve
+    })
+    const a = createPricingCache(() => now).refresh(store.cache, async (started) => {
+      await connection
+      started()
+      return catalogOf('new')
+    })
+    now += 300
+    await createPricingCache(() => now).refresh(store.cache, async (started) => {
+      started()
+      return catalogOf('old')
+    })
+    now += 300
+    connected()
+    await a
+    expect(store.writes.map((entry) => [names(entry), entry.fetchedAt])).toEqual([
+      ['old', 100_300],
+      ['new', 100_600],
+    ])
   })
 
   it('开始得早、写得晚的刷新：核对时共享副本已更新就不写，并改用共享的新目录', async () => {

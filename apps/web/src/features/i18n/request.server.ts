@@ -4,12 +4,15 @@ import { baseLocale, cookieName, isLocale, type Locale } from '../../paraglide/r
 import { paraglideMiddleware } from '../../paraglide/server.js'
 import { OPTIONAL_READ_DEADLINE_MS, readWithin } from '../../server/optional-read.ts'
 import { PUBLIC_READ_HEADER } from '../../server/public-read.ts'
+import { isPublicReadFunctionId } from '../../server/public-read-functions.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { withAdminLocale } from './admin-locale.server.ts'
 import { localeRedirect, requestLocaleRouting } from './locale-url.ts'
 import { languageUrl, localeCookie, readCookie, usesAccountLocale } from './preference.ts'
 import { readRequestSession, withSessionCache } from './session.server.ts'
+
+const SERVER_FN_PREFIX = '/_serverFn/'
 
 /**
  * 中间件内用修改后的 Cookie 决定语言，交给路由器的仍是原地址与原请求头。
@@ -51,8 +54,12 @@ function localizeSiteRequest(
     let locale: Locale | undefined
     // 声明为公开读取的 server function（server/public-read.ts）：不查实时会话，按语言 Cookie／默认语言继续，
     // 带会话的访客在公开页上的读取不连接数据库。只影响文字语言，鉴权由各函数自己读会话。
+    // 目标函数须在服务端登记为公开读取（函数 ID 构建时定死，public-read-functions.ts）；
+    // 未登记的函数即使带了请求头，也照常同步账号语言并返回私有缓存头。
     const publicRead =
-      url.pathname.startsWith('/_serverFn/') && request.headers.get(PUBLIC_READ_HEADER) === '1'
+      url.pathname.startsWith(SERVER_FN_PREFIX) &&
+      request.headers.get(PUBLIC_READ_HEADER) === '1' &&
+      isPublicReadFunctionId(url.pathname.slice(SERVER_FN_PREFIX.length))
     if (!publicRead && usesAccountLocale(source)) {
       try {
         const read = readRequestSession({

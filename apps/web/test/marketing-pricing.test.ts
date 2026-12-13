@@ -1,10 +1,14 @@
 import { env } from 'cloudflare:workers'
 import { createDb, plan, planPrice } from '@saas/db'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
+import type { KeyValueStore } from '@saas/platform'
 import { newId } from '@saas/shared'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
-import { createPricingCache } from '../src/features/marketing/pricing-cache.server.ts'
+import {
+  createPricingCache,
+  type PricingCacheEntry,
+} from '../src/features/marketing/pricing-cache.server.ts'
 import { readPricingCatalog } from '../src/features/marketing/pricing-read.ts'
 import { adminCache } from './admin-test-resources.ts'
 
@@ -101,6 +105,93 @@ describe('公开套餐数据库读取', () => {
       await db.delete(plan).where(eq(plan.id, inactivePlanId))
       await db.$client.end()
       await refusedDb.$client.end()
+    }
+  })
+
+  it('读库开始时间在拿到连接、开启事务后记：先发起、后拿到连接的读取（冷连接握手、热连接排队）看到新数据时仍写入', async () => {
+    const db = createDb(env.HYPERDRIVE)
+    // 只有一个连接的池：被占用时后来的读取排队等连接（热连接乱序）
+    const single = createDb(env.HYPERDRIVE, { max: 1 })
+    const planId = newId()
+    let value: string | null = null
+    const cache = {
+      get: async () => (value === null ? null : JSON.parse(value)),
+      put: async (_key: string, next: string) => {
+        value = next
+      },
+      delete: async () => {},
+    } as unknown as KeyValueStore
+    const sharedCredits = () =>
+      value === null
+        ? undefined
+        : (JSON.parse(value) as PricingCacheEntry).catalog.plans.find((p) => p.id === planId)
+            ?.credits
+    const setCredits = (credits: number) =>
+      db.update(plan).set({ credits }).where(eq(plan.id, planId))
+    try {
+      await db.insert(plan).values({
+        id: planId,
+        key: `pricing-order-${planId}`,
+        name: 'Pricing order',
+        type: 'subscription',
+        credits: 50,
+        features: DEFAULT_FREE_FEATURES,
+      })
+      let now = 100_000
+      // 冷连接：读取先发起，等握手（这里用闸门代替）完成后才开启事务
+      let openHandshake!: () => void
+      const handshake = new Promise<void>((resolve) => {
+        openHandshake = resolve
+      })
+      const cold = createPricingCache(() => now).refresh(cache, async (started) => {
+        await handshake
+        return readPricingCatalog(db, started)
+      })
+      now += 300
+      await createPricingCache(() => now).refresh(cache, (started) =>
+        readPricingCatalog(db, started),
+      )
+      expect(sharedCredits()).toBe(50)
+      await setCredits(51)
+      now += 300
+      openHandshake()
+      await cold
+      expect(sharedCredits()).toBe(51)
+
+      // 热连接排队：唯一的连接被占着，读取先发起、排队，拿到连接后才开启事务
+      let release!: () => void
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let occupied!: () => void
+      const busy = new Promise<void>((resolve) => {
+        occupied = resolve
+      })
+      const blocker = single.transaction(async (tx) => {
+        await tx.execute(sql`select 1`)
+        occupied()
+        await held
+      })
+      await busy
+      now += 300
+      const queued = createPricingCache(() => now).refresh(cache, (started) =>
+        readPricingCatalog(single, started),
+      )
+      now += 300
+      await createPricingCache(() => now).refresh(cache, (started) =>
+        readPricingCatalog(db, started),
+      )
+      expect(sharedCredits()).toBe(51)
+      await setCredits(52)
+      now += 300
+      release()
+      await blocker
+      await queued
+      expect(sharedCredits()).toBe(52)
+    } finally {
+      await db.delete(plan).where(eq(plan.id, planId))
+      await db.$client.end()
+      await single.$client.end()
     }
   })
 })

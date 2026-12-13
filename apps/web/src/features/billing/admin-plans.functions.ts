@@ -24,7 +24,9 @@ export const saveAdminPlanModels = createServerFn({ method: 'POST' })
         updateAdminPlanModels(scope, data),
       )
       // 事务提交后从业务库重读（不经查询缓存）并写入共享缓存；约 10 秒后再确认写一次，纠正保存前开始的旧刷新。
-      await pricingCache.refreshAfterSave(getWebRuntime(), () => readPricingCatalog(context.db))
+      await pricingCache.refreshAfterSave(getWebRuntime(), (started) =>
+        readPricingCatalog(context.db, started),
+      )
       return { ok: true as const, id }
     } catch (error) {
       rethrowStepUpRequired(error)

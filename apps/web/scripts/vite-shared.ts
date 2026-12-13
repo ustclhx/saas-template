@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import contentCollections from '@content-collections/vite'
@@ -17,6 +18,7 @@ import {
 import templateConfig from '../../../template.config.ts'
 import { APP_AREA_PREFIXES } from '../src/features/i18n/app-area.ts'
 import { isPrerenderedPath, prerenderEntryPages } from '../src/features/marketing/prerender.ts'
+import { isDeclaredPublicRead, PUBLIC_READ_ID_PREFIX } from '../src/server/public-read-functions.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
 import { clientTemplateConfig } from './client-template-config.ts'
 import { activeLocales, i18nMessages } from './i18n-project.ts'
@@ -71,6 +73,14 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
       // 核心 src/routes 原样挂在根下，再挂载目标支持的启用插件路由目录（openspec add-plugin-system 决策 4）
       router: { virtualRouteConfig: pluginRouteConfig(REPO_ROOT, enabledPlugins, target) },
       ...(serverEntry ? { server: { entry: serverEntry } } : {}),
+      // 登记为公开读取的函数 ID 带固定前缀，语言中间件据此在服务端确认（src/server/public-read-functions.ts）；
+      // 其余返回 undefined，沿用框架默认 ID。开发服务器不调用它，ID 是可解码的文件与导出名。
+      serverFns: {
+        generateFunctionId: ({ filename, functionName }) =>
+          isDeclaredPublicRead(filename, functionName)
+            ? `${PUBLIC_READ_ID_PREFIX}${createHash('sha256').update(`${filename}--${functionName}`).digest('hex')}`
+            : undefined,
+      },
       pages: marketing.enabled ? prerenderEntryPages(locales, i18n.defaultLocale) : [],
       prerender: {
         enabled: marketing.enabled,
