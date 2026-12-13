@@ -661,6 +661,53 @@ table.data tr:last-child td { border-bottom: 0; }
 .diff dt { color: var(--muted-foreground); }
 .diff dd { margin: 0; }
 
+/* 总控台多站画板 */
+.is-console .empty-plot {
+  min-height: 180px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  text-wrap: balance;
+  background: linear-gradient(var(--chart-grid),var(--chart-grid)) center top / 100% 1px no-repeat,
+              linear-gradient(var(--chart-grid),var(--chart-grid)) center bottom / 100% 1px no-repeat;
+}
+.is-console .sc-card { padding: 24px; }
+.is-console .sc-tooltip { max-width: 100%; left: auto !important; right: 0; }
+.is-console .sc-range { min-width: 0; flex: none; }
+.is-console .sc-pending-item { height: 100%; }
+.is-console .btn:disabled { color: var(--muted-foreground); }
+.is-console .spread-start > div, .is-console .spread > .row { min-width: 0; max-width: 100%; }
+.is-console .spread-start .caption, .is-console .admin-notice > span { overflow-wrap: anywhere; }
+.is-console table.data th, .is-console table.data td { padding: 8px 12px; }
+.is-console table.data th { height: 40px; }
+.is-console .topbar-brand { font-size: var(--fs-title); }
+.is-console .ext-link, .is-console .topbar-me, .is-console .diff { font-size: var(--fs-body); }
+.is-console .site-cell { min-width: 0; }
+.is-console .site-name { overflow-wrap: anywhere; }
+.is-console .sc-range-option { padding-inline: 12px; }
+@media (max-width: 899px) {
+  .is-console .compare .wide-only { display: none; }
+  .is-console .compare .narrow-only { display: grid; }
+}
+@media (min-width: 641px) and (max-width: 899px) {
+  .is-console .compare .m-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .is-console .sc-card { padding: 16px; }
+  .is-console .sc-range-option { padding-inline: 8px; }
+  .is-console .page-h1 { flex-basis: 100%; }
+  .is-console .spread:has(> .page-h1) > .row { width: 100%; flex-direction: column; align-items: flex-start; }
+  .is-console .sc-card-head { row-gap: 8px; }
+  .is-console .ext-link { padding-inline: 8px; font-size: var(--fs-caption); }
+}
+@media (pointer: coarse) {
+  .is-console .sc-range { padding: 4px; }
+  .is-console .sc-range-option { min-height: 36px; }
+  .is-console .btn, .is-console .tabs button, .is-console .ext-link,
+  .is-console .topbar-nav a, .is-console .sub-link { min-height: 44px; display: inline-flex; align-items: center; }
+  .is-console .btn-sm { padding-inline: 12px; font-size: var(--fs-body); }
+}
+
 /* ── 配色规格板（ChartTokens） ── */
 .swatch-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .swatch-card {

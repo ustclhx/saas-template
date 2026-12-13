@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ConsoleOverviewMobileLightLoading — 事项 262 多站统计设计样张</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="is-console">
+  <div id="root">
+        <div class="console-shell">
+
+        <header class="topbar">
+          <a class="topbar-brand" href="#">总控台</a>
+          <nav class="topbar-nav">
+            <a href="#" class="current">总览</a>
+            <a href="#" class="">告警</a>
+            <a href="#" class="">引擎连接</a>
+          </nav>
+          <span class="topbar-me">hxlee@example.com</span>
+        </header>
+          <div class="stack-16">
+            <div class="spread">
+              <h1 class="page-h1">总览</h1>
+              <div class="row">
+                <div class="sc-range"><button type="button" class="sc-range-option" aria-pressed="true">全部站点</button><button type="button" class="sc-range-option" aria-pressed="false">Arcanumber</button><button type="button" class="sc-range-option" aria-pressed="false">干支日</button><button type="button" class="sc-range-option" aria-pressed="false">MemeWhirl</button></div>
+                <div class="row">
+                  <div class="sc-range"><button type="button" class="sc-range-option" aria-pressed="false">7 天</button><button type="button" class="sc-range-option" aria-pressed="true">30 天</button><button type="button" class="sc-range-option" aria-pressed="false">90 天</button></div>
+                  <button type="button" class="btn" disabled>正在读取…</button>
+                </div>
+              </div>
+            </div>
+
+
+            <div class="stack-16 admin-loading" role="status" aria-busy="true" aria-label="正在加载总览">
+          <div class="sc-pending" aria-hidden="true"><div class="sk todo"></div><div class="sk todo"></div><div class="sk todo"></div><div class="sk todo"></div></div>
+          <div class="kpi-grid" aria-hidden="true"><div class="sc-kpi"><div class="sk label"></div><div class="sk value"></div><div class="sk trend"></div></div><div class="sc-kpi"><div class="sk label"></div><div class="sk value"></div><div class="sk trend"></div></div><div class="sc-kpi"><div class="sk label"></div><div class="sk value"></div><div class="sk trend"></div></div><div class="sc-kpi"><div class="sk label"></div><div class="sk value"></div><div class="sk trend"></div></div><div class="sc-kpi"><div class="sk label"></div><div class="sk value"></div><div class="sk trend"></div></div></div>
+          <div class="charts-grid" aria-hidden="true"><div class="sc-card"><div class="sk label"></div><div class="sk plot"></div></div><div class="sc-card"><div class="sk label"></div><div class="sk plot"></div></div><div class="sc-card"><div class="sk label"></div><div class="sk plot"></div></div><div class="sc-card"><div class="sk label"></div><div class="sk plot"></div></div></div>
+          <div class="sc-card"><h3 class="sc-title">各站对比</h3><div class="sk todo"></div><div class="sk todo"></div><div class="sk todo"></div></div>
+        </div>
+          </div>
+        </div></div>
+</body>
+</html>
