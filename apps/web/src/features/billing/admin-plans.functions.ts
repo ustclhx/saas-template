@@ -24,7 +24,11 @@ export const saveAdminPlanModels = createServerFn({ method: 'POST' })
         updateAdminPlanModels(scope, data),
       )
       // 事务提交后从业务库重读，避免公开查询缓存返回修改前的权限。
-      await pricingCache.refresh(getWebRuntime().cache, () => readPricingCatalog(context.db))
+      await pricingCache.refresh(
+        getWebRuntime().cache,
+        () => readPricingCatalog(context.db),
+        'admin',
+      )
       return { ok: true as const, id }
     } catch (error) {
       rethrowStepUpRequired(error)

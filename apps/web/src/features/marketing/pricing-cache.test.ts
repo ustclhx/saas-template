@@ -71,6 +71,76 @@ describe('公开定价目录', () => {
     expect(await cache.read(runtime, snapshot)).toEqual(updated)
   })
 
+  it('较慢的后台查询不会覆盖另一实例刚写入的管理员目录', async () => {
+    let now = 1000
+    const first = createPricingCache(() => now)
+    const second = createPricingCache(() => now)
+    const { runtime, get, put, waitUntil } = fixture()
+    put.mockImplementation((_key: string, value: string) =>
+      get.mockResolvedValue(JSON.parse(value)),
+    )
+    let finish!: (value: typeof snapshot) => void
+    const pending = new Promise<typeof snapshot>((resolve) => {
+      finish = resolve
+    })
+    const old = first.refresh(runtime.cache, () => pending, 'background')
+    now += 100
+    await second.refresh(runtime.cache, async () => catalog, 'admin')
+    expect(get).not.toHaveBeenCalled()
+    now += 900
+    finish(snapshot)
+    await old
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(await first.read(runtime, snapshot)).toEqual(catalog)
+    now += 61_000
+    expect(await second.read(runtime, snapshot)).toEqual(catalog)
+    expect(waitUntil).not.toHaveBeenCalled()
+  })
+
+  it('共享副本滞后时按较新的本地目录计算刷新时间', async () => {
+    let now = 300_000
+    const cache = createPricingCache(() => now)
+    const { runtime, waitUntil } = fixture(0)
+    await cache.refresh(runtime.cache, async () => snapshot, 'admin')
+    now += 60_000
+    expect(await cache.read(runtime, catalog)).toEqual(snapshot)
+    expect(waitUntil).not.toHaveBeenCalled()
+  })
+
+  it('共享读取挂起时 500 毫秒内返回快照，并调度后台刷新', async () => {
+    vi.useFakeTimers()
+    const { runtime, get, waitUntil, put } = fixture()
+    const cache = createPricingCache()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    get.mockReturnValue(new Promise(() => {}))
+    const result = cache.read(runtime, snapshot)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await result).toBe(snapshot)
+    expect(waitUntil).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls.flat().join(' ')).toContain('pricing.cache_unavailable')
+    // 写前复查同样会超时，无法确认共享版本时不能盲写。
+    await vi.advanceTimersByTimeAsync(500)
+    await waitUntil.mock.calls[0]?.[0]
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('共享写入挂起时记录告警并释放刷新标记，到期后可再次刷新', async () => {
+    vi.useFakeTimers()
+    const { runtime, waitUntil, put } = fixture()
+    const cache = createPricingCache()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    put.mockReturnValueOnce(new Promise(() => {}))
+    expect(await cache.read(runtime, snapshot)).toBe(snapshot)
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(waitUntil.mock.calls[0]?.[0]).resolves.toBeUndefined()
+    expect(warn.mock.calls.flat().join(' ')).toContain('pricing.cache_unavailable')
+    await vi.advanceTimersByTimeAsync(300_000)
+    await cache.read(runtime, snapshot)
+    expect(waitUntil).toHaveBeenCalledTimes(2)
+    await waitUntil.mock.calls[1]?.[0]
+    expect(put).toHaveBeenCalledTimes(2)
+  })
+
   it('查库失败时保留旧目录并在下一次检查时重试', async () => {
     let now = 300_000
     const cache = createPricingCache(() => now)
