@@ -5,7 +5,7 @@ import type { KeyValueStore } from '@saas/platform'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { examplePricingCatalog } from '../../../scripts/pricing-snapshot.ts'
 
-// 冷库回归（模板 0.21.2）：业务库与公开查询都接上「接受连接但不握手」的本机端口，
+// 冷库回归（模板 0.22.0）：业务库与公开查询都接上「接受连接但不握手」的本机端口，
 // 跑真实的根布局与 /pricing 路由加载（真实 server function 处理函数、数据库驱动和认证），
 // 匿名与带有效签名会话两种请求都要在截止时间附近返回，不能整页等数据库。
 

@@ -202,7 +202,7 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     await expect(banner).toContainText(email)
     await expect(banner).toContainText(admin.email)
     // 带共享缓存头的公开响应（分享页，含未登记类型的 404）里不能有会话内容：HTML 与序列化的加载数据都不含
-    // 模拟双方的邮箱，横幅只在水合后经 private, no-store 的读取补上（模板 0.21.2 审查 r1 第 1 项）。
+    // 模拟双方的邮箱，横幅只在水合后经 private, no-store 的读取补上（模板 0.22.0 审查 r1 第 1 项）。
     const share = await page.request.get('/s/sample/sample_preview_token_00000000000000000000000')
     expect(share.headers()['cache-control']).toMatch(/^public, s-maxage=\d+$/)
     const shareHtml = await share.text()
