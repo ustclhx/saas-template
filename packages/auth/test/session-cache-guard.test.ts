@@ -5,6 +5,7 @@ import { createCloudflareKv } from '@saas/platform/cloudflare'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { deleteAccount } from '../src/deletion.ts'
 import {
+  AUTH_ERROR_LOG,
   cookieHeader,
   PASSWORD,
   recordingDb,
@@ -102,7 +103,7 @@ describe('KV 会话副本以数据库为准', () => {
     const a = app()
     const user = await signUp(a, 'delete')
     deleted.push({ id: user.userId })
-    silenceExpectedErrors(/kv down/, /credential-cache/)
+    silenceExpectedErrors(/kv down/, /credential-cache/, AUTH_ERROR_LOG)
     await expect(
       deleteAccount({
         auth: a.auth,

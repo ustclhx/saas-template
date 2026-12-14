@@ -29,7 +29,7 @@
   "src/components/dropdown.tsx": "aee891b9cc1b89f6df3b0db4c18cab9dfea8ec71566a94377d8736ed2649584a",
   "src/components/embedded-chat.tsx": "e10d56c5587523d714c2e5173cd621fd32c08c9d4f1577cca987aa3e052a6f5f",
   "src/components/fluid-hover-highlight.tsx": "444d1ca093ede0214a47dbd7bdb209332e0c139f003ed2500d7b0a0c849fb85f",
-  "src/components/form.tsx": "b75fbaba74b79fdff0b40620f4018c7b83eb331aba3fbf24403c04cfac6fc704",
+  "src/components/form.tsx": "a2a737c4846f0332885368ea23e923be2d03e92645452da6c2fb96bdf631f725",
   "src/components/input-message.tsx": "8b29340359eb3a4643c5ca62e69ca9e679c917c10db3ce8ed7211bd02f6da99b",
   "src/components/input-otp.tsx": "1105febb1bd3494a23fdf40f72912264c9d6c935a07d9cdea59735b92ef4eaec",
   "src/components/input.tsx": "9739f2673802b9ad09e16abff6e0bdf7213ee4e95ed6af646f1b01e96b1fd624",

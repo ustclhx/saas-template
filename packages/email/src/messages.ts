@@ -151,7 +151,7 @@ const en: CopyBuilders = {
     }[purpose]
     return {
       subject: `${otp} is your ${appName} verification code`,
-      preview: `Use this code to ${purposeText}.`,
+      preview: `Expires in ${minutesEn(expiresInMinutes)}.`,
       heading: 'Your verification code',
       greeting: greetingEn(recipientName),
       paragraphs: [
@@ -291,7 +291,7 @@ const zh: CopyBuilders = {
     }[purpose]
     return {
       subject: `${otp} 是你的 ${appName} 验证码`,
-      preview: `使用此验证码${purposeText}。`,
+      preview: `${expiresInMinutes} 分钟内有效。`,
       heading: '你的验证码',
       greeting: greetingZh(recipientName),
       paragraphs: [`请使用以下验证码${purposeText}，${expiresInMinutes} 分钟内有效。`],

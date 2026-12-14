@@ -23,7 +23,7 @@ export const SIGN_OUT_FAILED = 'SIGN_OUT_FAILED'
  * 设备列表 `active-sessions-<用户>` 不改：按它枚举会话的接口已关闭（auth.ts 的 disabledPaths），残留条目随 TTL 过期。
  * Better Auth 的 /sign-out 还会为支持 RP-initiated logout 的 OAuth 提供方生成登出地址；模板的 Google / GitHub
  * 不支持（没有 createEndSessionURL），接入支持的提供方时要在这里补上。
- * 日志只记固定错误类型和数据库错误码（safe-error.ts），不带原异常。
+ * 日志只记固定错误类型和数据库错误码（@saas/shared 的 safeErrorSummary），不带原异常。
  */
 export function signOutGuard(db: Database) {
   return {

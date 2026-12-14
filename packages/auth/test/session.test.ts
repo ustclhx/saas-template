@@ -82,11 +82,13 @@ describe('会话三层', () => {
       db: createDb(env.HYPERDRIVE_REFUSED),
       cache: createCloudflareKv(env.CACHE_EMPTY),
     })
-    // Better Auth 会把查库失败记为 error 日志：截获并确认确实尝试了查库
+    // Better Auth 会把查库失败记为 error 日志：截获并确认确实尝试了查库，日志只有固定错误类别、不带令牌（auth-log.ts）
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const miss = await emptyKvNoDb.get('/get-session', { cookie: tokenOnly })
     expect(miss.status === 200 ? await miss.json() : null).toBeNull()
-    expect(logged.mock.calls.flat().join(' ')).toContain('from "session"')
+    const output = logged.mock.calls.flat().join(' ')
+    expect(output).toContain('"errorType":"database_error"')
+    expect(output).not.toContain(token)
     logged.mockRestore()
 
     // KV 未命中、数据库可达：回退查库取到会话

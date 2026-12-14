@@ -1,4 +1,5 @@
 import type { AuthEmail } from '@saas/auth'
+import { EMAIL_OTP_EXPIRES_IN_MINUTES } from '@saas/auth/otp-expiry'
 import { type EmailQueueMessage, parseEmailQueueMessage } from '@saas/email/queue'
 import { describe, expect, it } from 'vitest'
 import { createQueueAuthEmailSender, invitationUrl, toTemplate } from './auth-email.ts'
@@ -73,13 +74,24 @@ describe('toTemplate', () => {
     ],
     [
       { type: 'otp', to: 'a@example.com', otp: '123456', purpose: 'sign-in' },
-      { template: 'otp', props: { otp: '123456', purpose: 'sign-in', expiresInMinutes: 5 } },
+      {
+        template: 'otp',
+        props: {
+          otp: '123456',
+          purpose: 'sign-in',
+          expiresInMinutes: EMAIL_OTP_EXPIRES_IN_MINUTES,
+        },
+      },
     ],
     [
       { type: 'otp', to: 'a@example.com', otp: '123456', purpose: 'change-email' },
       {
         template: 'otp',
-        props: { otp: '123456', purpose: 'email-verification', expiresInMinutes: 5 },
+        props: {
+          otp: '123456',
+          purpose: 'email-verification',
+          expiresInMinutes: EMAIL_OTP_EXPIRES_IN_MINUTES,
+        },
       },
     ],
     [

@@ -13,7 +13,9 @@ import { getAuthUiOptions } from '../../features/auth/options.functions.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
+import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
+import { templateConfig } from '../../server/template-config.ts'
 
 /** 按当前请求或页面语言读取文案，避免在模块初始化时固定语言。 */
 const COPY = {
@@ -76,7 +78,7 @@ const schema = () =>
 
 export const Route = createFileRoute('/(auth)/register')({
   loader: () => getAuthUiOptions(),
-  head: () => ({ meta: [{ title: COPY.metaTitle }] }),
+  head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: RegisterPage,
 })
 

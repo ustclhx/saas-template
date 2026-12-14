@@ -11,6 +11,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { newId } from './id.ts'
 import { redact } from './redact.ts'
+import { isDatabaseError, safeErrorMessage } from './safe-error.ts'
 
 export { isSensitiveKey, REDACTED, redact } from './redact.ts'
 
@@ -53,14 +54,34 @@ export function getLogContext(): LogContext {
   return { ...storage.getStore() }
 }
 
-/** Sentry 的 beforeSend：复用统一脱敏，只保留定位所需的身份 ID，不采集请求正文与面包屑。 */
-export function sentryBeforeSend<T extends object>(event: T): T {
+/**
+ * Sentry 的 beforeSend：复用统一脱敏，只保留定位所需的身份 ID，不采集请求正文与面包屑。
+ * 原始异常是数据库查询异常时，各层异常的消息换成固定错误类型与 SQLSTATE（safe-error.ts），不上报 SQL 参数。
+ */
+export function sentryBeforeSend<T extends object>(
+  event: T,
+  hint?: { readonly originalException?: unknown },
+): T {
   const value = event as Record<string, unknown>
+  const exception = value.exception as { values?: Record<string, unknown>[] } | undefined
+  const scrubbed =
+    exception?.values && isDatabaseError(hint?.originalException)
+      ? {
+          exception: {
+            ...exception,
+            values: exception.values.map((entry) => ({
+              ...entry,
+              value: safeErrorMessage(hint?.originalException),
+            })),
+          },
+        }
+      : {}
   const { requestId, workspaceId, userId } = getLogContext()
   const request = value.request as Record<string, unknown> | undefined
   const user = value.user as { id?: string } | undefined
   return redact({
     ...value,
+    ...scrubbed,
     breadcrumbs: undefined,
     user: userId || user?.id ? { id: userId ?? user?.id } : undefined,
     request: request

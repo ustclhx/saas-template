@@ -36,5 +36,11 @@ export {
   SAME_KEY_RETRY_DELAYS_MS,
   TRANSIENT_RETRY_DELAYS_MS,
 } from './retry.ts'
+export {
+  isDatabaseError,
+  type SafeErrorSummary,
+  safeErrorMessage,
+  safeErrorSummary,
+} from './safe-error.ts'
 export { addDays, addSeconds, parseUtcIso, startOfUtcDay, toUtcIso, utcNow } from './time.ts'
 export { MEDIA_DONE_EVENT } from './workflow-events.ts'

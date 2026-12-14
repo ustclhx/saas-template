@@ -4,6 +4,8 @@
  *
  * 字段名比较时忽略大小写与 `-` / `_`，因此 `Authorization`、`set-cookie`、`api_key` 都能匹配。
  */
+import { isDatabaseError, safeErrorMessage } from './safe-error.ts'
+
 export const REDACTED = '[REDACTED]'
 
 /** 整个字段视为敏感的名称（归一化后精确匹配） */
@@ -47,7 +49,8 @@ export function isSensitiveKey(key: string): boolean {
 
 /**
  * 返回脱敏后的副本（不修改入参）：敏感字段的值替换为 `[REDACTED]`；`Headers` / `Map` 转为普通对象后同样处理；
- * `Error` 只保留 name / message / stack 与 cause；`Request` 只保留方法、不含查询串的地址与脱敏后的头部。
+ * `Error` 只保留 name / message / stack 与 cause，数据库查询异常（message 与 cause 里带 SQL 参数）只留错误类型、
+ * SQLSTATE 错误码与调用栈；`Request` 只保留方法、不含查询串的地址与脱敏后的头部。
  */
 export function redact(value: unknown): unknown {
   return walk(value, 0, new WeakSet())
@@ -72,6 +75,12 @@ function walk(value: unknown, depth: number, seen: WeakSet<object>): unknown {
     // Headers / Map：按键值对处理（Headers 的键已是小写）
     if (isEntriesLike(value)) return walkEntries(value.entries(), depth, seen)
     if (value instanceof Error) {
+      if (isDatabaseError(value))
+        return {
+          name: value.name,
+          message: safeErrorMessage(value),
+          stack: stackFrames(value.stack),
+        }
       const error: Record<string, unknown> = {
         name: value.name,
         message: value.message,
@@ -85,6 +94,14 @@ function walk(value: unknown, depth: number, seen: WeakSet<object>): unknown {
   } finally {
     seen.delete(value)
   }
+}
+
+/** 调用栈只留 `at ...` 帧：首行重复了 message。 */
+export function stackFrames(stack: string | undefined): string | undefined {
+  return stack
+    ?.split('\n')
+    .filter((line) => /^\s+at /.test(line))
+    .join('\n')
 }
 
 // 按结构判断而不用 instanceof：本包不依赖 DOM / Workers 的全局类型，所有运行时都能用

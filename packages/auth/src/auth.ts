@@ -21,11 +21,13 @@ import { accountSettings, userSettingsFields } from './account-settings.ts'
 import { accountUserCheck, accountUserGuard } from './account-user-guard.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
 import type { CleanupWorkspaceShareCards } from './ai-content-cleanup.ts'
+import { authApiErrorOptions, authLogger, logAuthApiError } from './auth-log.ts'
 import { type DeletionStep, deletionPlugin } from './deletion.ts'
 import type { SendAuthEmail } from './email.ts'
 import { emailVerificationOptions } from './email-verification.ts'
 import { type AuthEnv, parseAuthEnv } from './env.ts'
 import { freshSessionGuard } from './fresh-session.ts'
+import { EMAIL_OTP_EXPIRES_IN_SECONDS } from './otp-expiry.ts'
 import { passwordHasher } from './password.ts'
 import { personalWorkspaceHooks } from './personal-workspace.ts'
 import { authProtection, TWO_FACTOR_SIGN_IN_PATHS } from './protection.ts'
@@ -40,6 +42,16 @@ import { workspaceLifecyclePlugin } from './workspace-lifecycle.ts'
 // Better Auth 只支持从头解析 IP；入口包装会强制覆盖，客户端不能选择此值。
 const CLIENT_IP_HEADER = 'x-saas-auth-client-ip'
 const TWO_FACTOR_SIGN_IN_PATH_SET = new Set<string>(TWO_FACTOR_SIGN_IN_PATHS)
+
+/**
+ * emailOTP 插件自带的验证码找回 / 重置密码接口。没有邮箱密码登录（`auth.emailPassword` 关闭）时这组接口用不到，
+ * 却能发事务邮件并写入密码，一并关闭（404）；`/email-otp/send-verification-otp` 的找回密码类型也不再发邮件。
+ */
+export const EMAIL_OTP_PASSWORD_RESET_PATHS = [
+  '/forget-password/email-otp',
+  '/email-otp/request-password-reset',
+  '/email-otp/reset-password',
+] as const
 
 export interface CreateAuthDeps {
   readonly cache?: KeyValueStore | undefined
@@ -76,6 +88,7 @@ export interface CreateAuthDeps {
  * 登录方式按 `config.auth` 开关（specs/user-auth「可配置的登录方式」）：
  * - 邮箱密码关闭时注册 / 登录 / 找回密码接口返回错误；
  * - `emailOTP`、`magicLink`、`twoFactor` 关闭时不注册对应插件，其接口不存在（404）；
+ *   邮箱密码关闭时 emailOTP 的验证码找回 / 重置密码接口同样 404（EMAIL_OTP_PASSWORD_RESET_PATHS）；
  * - 未启用的 OAuth 提供方不注册，以它发起登录会返回错误。
  * 数据库 schema 始终包含全部插件的表与字段（packages/db/src/schema/auth.ts），开关只影响接口。
  */
@@ -104,7 +117,11 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       // （session-cache-failure.test.ts 守护）。改密码里的 revokeOtherSessions 参数走改密接口自己的撤销，不受影响。
       '/revoke-other-sessions',
       '/list-sessions',
+      ...(config.auth.emailPassword ? [] : EMAIL_OTP_PASSWORD_RESET_PATHS),
     ],
+    // 日志与接口异常只记固定错误类别，不带收件地址、验证码与 SQL 参数（auth-log.ts）
+    logger: authLogger,
+    onAPIError: authApiErrorOptions,
     secret: vars.BETTER_AUTH_SECRET,
     database: drizzleAdapter(db, { provider: 'pg', schema }),
     // 会话三层：Cookie 缓存 → KV → 数据库（session.ts）
@@ -311,7 +328,10 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       ...(config.auth.emailOtp
         ? [
             emailOTP({
+              expiresIn: EMAIL_OTP_EXPIRES_IN_SECONDS,
               sendVerificationOTP: async ({ email, otp, type }) => {
+                // 找回密码的验证码只能经已关闭的重置接口使用，不发邮件；接口照常返回成功，不暴露账号是否存在
+                if (type === 'forget-password' && !config.auth.emailPassword) return
                 await sendEmail({ type: 'otp', to: email, otp, purpose: type })
               },
             }),
@@ -351,32 +371,39 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
         : []),
     ],
   })
-  return {
-    ...auth,
-    handler: (request: Request) => {
-      // 在 Better Auth 内置限流与动态 baseURL 解析之前覆盖内部头；插件 onRequest 执行顺序太晚。
-      const headers = new Headers(request.headers)
-      headers.delete(CLIENT_IP_HEADER)
-      headers.delete(SITE_HOST_MISMATCH_HEADER)
-      if (deps.clientIp) headers.set(CLIENT_IP_HEADER, deps.clientIp)
-      if (isMultiSite(config)) {
-        // 清除转发主机头，统一由已核验的规范主机驱动 Better Auth 动态 baseURL（覆盖 www.、大小写、默认端口别名与冲突头）
-        headers.delete('x-forwarded-host')
-        const resolved = resolveVerifiedSiteHost(config, request, deps.site)
-        if (resolved.mismatch) {
-          log.warn('auth.site_host_mismatch', resolved.mismatch)
-          headers.set(SITE_HOST_MISMATCH_HEADER, '1')
-        }
-        if (resolved.canonicalHost) {
-          headers.set('host', resolved.canonicalHost)
-        } else {
-          headers.delete('host')
-        }
+  // Better Auth 的 handler 与 fetch 是同一个请求处理函数，两者都走这里（入口头覆盖与异常脱敏）
+  const handler = async (request: Request) => {
+    // 在 Better Auth 内置限流与动态 baseURL 解析之前覆盖内部头；插件 onRequest 执行顺序太晚。
+    const headers = new Headers(request.headers)
+    headers.delete(CLIENT_IP_HEADER)
+    headers.delete(SITE_HOST_MISMATCH_HEADER)
+    if (deps.clientIp) headers.set(CLIENT_IP_HEADER, deps.clientIp)
+    if (isMultiSite(config)) {
+      // 清除转发主机头，统一由已核验的规范主机驱动 Better Auth 动态 baseURL（覆盖 www.、大小写、默认端口别名与冲突头）
+      headers.delete('x-forwarded-host')
+      const resolved = resolveVerifiedSiteHost(config, request, deps.site)
+      if (resolved.mismatch) {
+        log.warn('auth.site_host_mismatch', resolved.mismatch)
+        headers.set(SITE_HOST_MISMATCH_HEADER, '1')
       }
-      dropTrustDeviceCookie(headers)
-      return auth.handler(new Request(request, { headers }))
-    },
+      if (resolved.canonicalHost) {
+        headers.set('host', resolved.canonicalHost)
+      } else {
+        headers.delete('host')
+      }
+    }
+    dropTrustDeviceCookie(headers)
+    try {
+      const response = await auth.handler(new Request(request, { headers }))
+      if (response.status === 500) logAuthApiError(request)
+      return response
+    } catch (error) {
+      // onAPIError.throw 让未捕获异常抛到这里，只记固定错误类别（auth-log.ts）
+      logAuthApiError(request, error)
+      return new Response(null, { status: 500, statusText: 'Internal Server Error' })
+    }
   }
+  return { ...auth, handler, fetch: handler }
 }
 
 function resolveAuthBaseURL(config: TemplateConfig, appUrl: string) {

@@ -10,6 +10,7 @@ import {
 } from '../../features/auth/auth-layout.tsx'
 import { authErrorMessage } from '../../features/auth/errors.ts'
 import { requiredUuid } from '../../features/routing/search.ts'
+import { withBrand } from '../../features/seo/page-title.ts'
 import {
   actionResult,
   activateWorkspace,
@@ -19,6 +20,7 @@ import {
 import { workspaceRoleLabel } from '../../features/workspace/labels.ts'
 import { getInvitationPage } from '../../features/workspace/workspace.functions.ts'
 import { m } from '../../paraglide/messages.js'
+import { templateConfig } from '../../server/template-config.ts'
 
 export const Route = createFileRoute('/(auth)/accept-invitation')({
   validateSearch: (search: Record<string, unknown>) => ({ id: requiredUuid(search.id, 'id') }),
@@ -26,6 +28,9 @@ export const Route = createFileRoute('/(auth)/accept-invitation')({
   loaderDeps: ({ search }) => search,
   loader: ({ context }) => context.invitationPage,
   staleTime: 0,
+  head: () => ({
+    meta: [{ title: withBrand(m.auth_accept_invitation(), templateConfig.app.name) }],
+  }),
   component: InvitationPage,
 })
 function InvitationPage() {
