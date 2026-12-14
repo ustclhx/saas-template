@@ -116,7 +116,7 @@ wrangler 配置中部署必需的资源 ID 与录制夹具（`packages/billing/s
 |---|---|---|
 | PayPal | 已注册 Webhook 与订阅事件 | [Webhooks Management v1 · List webhooks](https://developer.paypal.com/api/webhooks/v1) |
 | Resend | 发信域名验证状态 | [Retrieve Domain](https://resend.com/docs/api-reference/domains/get-domain) |
-| Cloudflare Email Sending | 发件域名开通状态与设置、发信量和送达率（2026-12-14 核对） | `wrangler email sending list [域名]` / `wrangler email sending settings <域名>`（[Wrangler 4.146 帮助](https://developers.cloudflare.com/email-service/configuration/domains/)）、[Email Sending REST API](https://developers.cloudflare.com/api/resources/email_sending/)、[发信统计（GraphQL）](https://developers.cloudflare.com/email-service/observability/metrics-analytics/) |
+| Cloudflare Email Sending | 发件域名开通状态与设置、发信量和送达率（2026-12-14 核对） | `wrangler email sending list [域名]` / `wrangler email sending settings <域名>`（[Wrangler 4.146 帮助](https://developers.cloudflare.com/email-service/configuration/domains/)）、账户发信额度 `GET /accounts/{account_id}/email/sending/limits`（[Get limits](https://developers.cloudflare.com/api/email-sending/limits/methods/get/)）、[Email Sending REST API](https://developers.cloudflare.com/api/resources/email_sending/)、[发信统计（GraphQL）](https://developers.cloudflare.com/email-service/observability/metrics-analytics/) |
 | Cloudflare Hyperdrive | 配置的源站与缓存设置 | [`wrangler hyperdrive get`](https://developers.cloudflare.com/hyperdrive/reference/wrangler-commands/) |
 | Cloudflare R2 | 桶的 CORS 规则 | [`wrangler r2 bucket cors list`](https://developers.cloudflare.com/r2/reference/wrangler-commands/) |
 | GitHub Actions | environments、保护规则与 secrets 名称 | [Environments API](https://docs.github.com/en/rest/deployments/environments) |

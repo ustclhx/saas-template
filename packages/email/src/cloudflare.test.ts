@@ -66,6 +66,13 @@ describe('createCloudflareEmailSender', () => {
     expect(email.send.mock.calls[1]?.[0]?.replyTo).toBe('owner@example.com')
   })
 
+  it('accepts dots inside the local part', async () => {
+    const email = binding({ messageId: 'cf-msg-dot' })
+    const sender = createCloudflareEmailSender({ binding: email, from: 'first.last@acme.test' })
+    await sender.send(message)
+    expect(email.send.mock.calls[0]?.[0]?.from).toBe('first.last@acme.test')
+  })
+
   it('parses a quoted display name', async () => {
     const email = binding({ messageId: 'cf-msg-3' })
     const sender = createCloudflareEmailSender({
@@ -89,6 +96,10 @@ describe('createCloudflareEmailSender', () => {
     'a@example.test, b@example.test',
     'Wrong < Broken <sender@example.test>',
     'Acme <sender@example.test>>',
+    '.sender@example.test',
+    'sender.@example.test',
+    'first..last@example.test',
+    'Acme <first..last@example.test>',
   ])('rejects malformed from %j', (from) => {
     expect(() => createCloudflareEmailSender({ binding: binding({}), from })).toThrow(TypeError)
   })

@@ -396,7 +396,7 @@ jobs 侧的邮件变量由 `@saas/config` 的 `withEmailEnv()` 校验（`apps/jo
 - 只允许事务邮件（验证码、找回密码、通知）。cloudflare 通道下 `newsletter` 邮件会被丢弃（不发送、不重试），并记 error 级日志 `email.transport_rejected`（含模板名）；开 newsletter 的站请用 resend 通道。
 - 重试规则：官方的限流、服务内部错误、域名开通未完成三个错误码重试，其余错误码（含不认识的值，记为 `E_UNKNOWN`）不重试；没有错误码时，`TypeError`（官方说明为入参不符合接口）不重试，其他异常重试。失败只记固定的错误码摘要，不带原始错误，收件人和正文不会进日志或错误上报。
 - 绑定没有幂等键，队列重试时可能重复投递同一封。
-- 本地 `wrangler dev` 用模拟绑定，会把邮件内容打印到控制台并存成本地文件，本地只用测试收件人和测试数据（[本地发信模拟](https://developers.cloudflare.com/email-service/observability/local-development/sending/)）。
+- 本地 `wrangler dev` 用模拟绑定，会在控制台显示收件地址和主题，正文存到本地文件并显示文件路径，本地只用测试收件人和测试数据（[本地发信模拟](https://developers.cloudflare.com/email-service/observability/local-development/sending/)）。
 - 自托管（Node）不支持该通道，选它会按变量名报错。
 - 绑定名 `EMAIL` 会占用 jobs 里同名的变量或密钥；项目已有名为 `EMAIL` 的变量或密钥时先改名，否则部署时冲突。
 
