@@ -1,6 +1,6 @@
 import { Badge, Button, useAppForm } from '@saas/ui'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { z } from 'zod'
 import { authClient, signInCallbackURL } from '../../features/auth/auth-client.ts'
 import {
@@ -10,6 +10,7 @@ import {
   FormAlert,
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
+import { AUTH_EMAIL_EXPIRY } from '../../features/auth/email-expiry.ts'
 import { AUTH_ERROR_MESSAGES, authErrorMessage } from '../../features/auth/errors.ts'
 import { getAuthUiOptions } from '../../features/auth/options.functions.ts'
 import type { AuthUiOptions, LastLoginMethod } from '../../features/auth/options.ts'
@@ -18,7 +19,9 @@ import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { TwoFactorSignIn } from '../../features/auth/two-factor-sign-in.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
 import { compactSearch, optionalString } from '../../features/routing/search.ts'
+import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
+import { templateConfig } from '../../server/template-config.ts'
 
 /** 按当前请求或页面语言读取文案，避免在模块初始化时固定语言。 */
 const COPY = {
@@ -52,10 +55,15 @@ const COPY = {
   get sendingCode() {
     return m.auth_sending()
   },
-  codeSent: (email: string) => m.auth_we_sent_a_6_digit_code_to_it({ email: email }),
+  codeSent: (email: string) =>
+    m.auth_we_sent_a_6_digit_code_to_it({ email, minutes: AUTH_EMAIL_EXPIRY.otpMinutes }),
   get useAnotherEmail() {
     return m.auth_use_a_different_email()
   },
+  get resendCode() {
+    return m.auth_resend_code()
+  },
+  resendCodeIn: (seconds: number) => m.auth_resend_code_in({ seconds }),
   get sendLink() {
     return m.auth_send_magic_link()
   },
@@ -132,7 +140,7 @@ export const Route = createFileRoute('/(auth)/login')({
       redirect: optionalString(search.redirect),
     }),
   loader: () => getAuthUiOptions(),
-  head: () => ({ meta: [{ title: COPY.metaTitle }] }),
+  head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: LoginPage,
 })
 
@@ -378,6 +386,68 @@ function OtpRequest({
   )
 }
 
+/** 重发验证码的冷却秒数：进入第二步和每次重发成功后重新计时 */
+const RESEND_COOLDOWN_SECONDS = 60
+
+/** 倒计时剩余整秒数；按整秒边界刷新，归零后停止 */
+function useCooldown(seconds: number) {
+  const [until, setUntil] = useState(() => Date.now() + seconds * 1000)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (now >= until) return
+    const timer = setTimeout(() => setNow(Date.now()), (until - now) % 1000 || 1000)
+    return () => clearTimeout(timer)
+  }, [now, until])
+  return {
+    remaining: Math.max(0, Math.ceil((until - now) / 1000)),
+    restart: () => {
+      const start = Date.now()
+      setNow(start)
+      setUntil(start + seconds * 1000)
+    },
+  }
+}
+
+/**
+ * 第二步的重发验证码：走发码接口，人机验证的动作名是 send-otp，不能用登录这一步的令牌。
+ * 开启人机验证时点重发才渲染发码用的小组件，拿到令牌后发送；进入第二步与每次重发成功后冷却 60 秒。
+ */
+function useOtpResend(siteKey: string | null, email: string) {
+  const [pending, setPending] = useState(false)
+  const turnstile = useTurnstile(pending ? siteKey : null, 'send-otp')
+  const { error, setError, run } = useAuthRequest(turnstile)
+  const cooldown = useCooldown(RESEND_COOLDOWN_SECONDS)
+  const send = async () => {
+    const data = await run((headers) =>
+      authClient().emailOtp.sendVerificationOtp({
+        email,
+        type: 'sign-in',
+        fetchOptions: { headers },
+      }),
+    )
+    setPending(false)
+    if (data) cooldown.restart()
+  }
+  const token = turnstile.token
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在拿到新令牌时发送一次
+  useEffect(() => {
+    if (pending && token) void send()
+  }, [pending, token])
+  return {
+    error,
+    setError,
+    pending,
+    remaining: cooldown.remaining,
+    widget: turnstile.widget,
+    start: () => {
+      setError(null)
+      setPending(true)
+      // 未开启人机验证时直接发送；开启时等上面的小组件给出令牌
+      if (!siteKey) void send()
+    },
+  }
+}
+
 function OtpVerify({
   siteKey,
   email,
@@ -391,10 +461,12 @@ function OtpVerify({
 }) {
   const turnstile = useTurnstile(siteKey, 'sign-in-otp')
   const { error, setError, run } = useAuthRequest(turnstile)
+  const resend = useOtpResend(siteKey, email)
   const form = useAppForm({
     defaultValues: { otp: '' },
     validators: { onSubmit: z.object({ otp: z.string().regex(/^\d{6}$/, COPY.invalidCode) }) },
     onSubmit: async ({ value }) => {
+      resend.setError(null)
       const data = await run((headers) =>
         authClient().signIn.emailOtp({ email, otp: value.otp, fetchOptions: { headers } }),
       )
@@ -408,18 +480,37 @@ function OtpVerify({
   return (
     <form.AppForm>
       <form.Form aria-label={COPY.modes.otp}>
-        <StatusAlert>{COPY.codeSent(email)}</StatusAlert>
-        <FormAlert message={error} />
+        <StatusAlert>
+          {/* 长邮箱没有空格可断，允许在任意位置换行 */}
+          <span className="wrap-anywhere">{COPY.codeSent(email)}</span>
+        </StatusAlert>
+        <FormAlert message={resend.error ?? error} />
         <form.AppField name="otp">
           {(field) => (
             <field.TextField
               label={COPY.code}
+              labelAction={
+                // 文字按钮贴在标签行右侧：外观高度随文字，触屏点击区由按钮自带的扩展区撑到 44
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto px-0 tabular-nums pointer-coarse:h-auto"
+                  disabled={resend.remaining > 0 || resend.pending}
+                  onClick={() => {
+                    setError(null)
+                    resend.start()
+                  }}
+                >
+                  {resend.remaining > 0 ? COPY.resendCodeIn(resend.remaining) : COPY.resendCode}
+                </Button>
+              }
               inputMode="numeric"
               autoComplete="one-time-code"
               maxLength={6}
             />
           )}
         </form.AppField>
+        {resend.widget}
         {turnstile.widget}
         <form.SubmitButton pendingLabel={COPY.signingIn} disabled={!turnstile.ready}>
           {COPY.signIn}

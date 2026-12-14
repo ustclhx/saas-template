@@ -54,6 +54,9 @@ export function mockTurnstile() {
   })
 }
 
+/** Better Auth 库日志与接口异常经 auth-log.ts 只输出事件名与错误类别，不带原消息 */
+export const AUTH_ERROR_LOG = /"event":"auth\.(library_log|api_error)"/
+
 /**
  * 静音当前测试中预期出现的错误日志（Better Auth 的 ERROR 日志、better-call 的 SERVER_ERROR）。
  * 只吞掉与任一 pattern 匹配的 `console.error`，其他错误照常输出，不会掩盖非预期错误；

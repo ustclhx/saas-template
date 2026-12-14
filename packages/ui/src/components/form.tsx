@@ -90,10 +90,18 @@ export interface TextFieldProps
   label: ReactNode
   /** 字段说明，显示在输入框下方 */
   description?: ReactNode
+  /** 与标签同一行、靠右的操作（如文字按钮），不计入输入框的可访问名称 */
+  labelAction?: ReactNode
 }
 
 /** 文本类输入字段：标签 + 输入框 + 说明 + 错误（字段失焦过或表单提交过后才显示错误） */
-export function TextField({ label, description, className, ...inputProps }: TextFieldProps) {
+export function TextField({
+  label,
+  description,
+  labelAction,
+  className,
+  ...inputProps
+}: TextFieldProps) {
   const field = useFieldContext<string>()
   const submitPress = useContext(SubmitPressContext)
   const submitted = useStore(field.form.store, (state) => state.submissionAttempts > 0)
@@ -110,7 +118,14 @@ export function TextField({ label, description, className, ...inputProps }: Text
       .join(' ') || undefined
   return (
     <div data-slot="field" className={cn('grid gap-2', className)}>
-      <Label htmlFor={id}>{label}</Label>
+      {labelAction ? (
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor={id}>{label}</Label>
+          {labelAction}
+        </div>
+      ) : (
+        <Label htmlFor={id}>{label}</Label>
+      )}
       <Input
         id={id}
         name={field.name}

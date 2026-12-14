@@ -5,9 +5,11 @@ import { isUuidV7, newId } from '@saas/shared'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAuth } from '../src/index.ts'
 import {
+  AUTH_ERROR_LOG,
   app,
   setup as baseSetup,
   mockTurnstile,
+  PASSWORD,
   type SetupOptions,
   signUpBody,
   silenceExpectedErrors,
@@ -80,7 +82,7 @@ describe('邮箱密码', () => {
   })
 
   it('关闭时注册、登录、找回密码接口都返回错误，不创建用户也不发邮件', async () => {
-    silenceExpectedErrors(/Reset password isn't enabled/, /Email and password is not enabled/)
+    silenceExpectedErrors(AUTH_ERROR_LOG)
     // 先在开启时注册一个已有账号，确认关闭后找回密码也不会给已有账号发邮件
     const existing = email('existing')
     expect((await setup().post('/sign-up/email', signUpBody(existing))).status).toBe(200)
@@ -155,9 +157,115 @@ describe('邮箱验证码', () => {
   })
 })
 
+describe('验证码找回密码跟随邮箱密码开关', () => {
+  const resetCalls = (address: string) =>
+    [
+      ['/forget-password/email-otp', { email: address }],
+      ['/email-otp/request-password-reset', { email: address }],
+      ['/email-otp/reset-password', { email: address, otp: '000000', password: PASSWORD }],
+    ] as const
+
+  it('emailPassword 关闭时三个接口 404，找回密码类型的验证码不发邮件', async () => {
+    const address = email('otp-reset-off')
+    expect((await setup().post('/sign-up/email', signUpBody(address))).status).toBe(200)
+    const { post, sent } = setup({ auth: { emailPassword: false } })
+    for (const [path, body] of resetCalls(address))
+      expect((await post(path, body)).status).toBe(404)
+    const otp = await post('/email-otp/send-verification-otp', {
+      email: address,
+      type: 'forget-password',
+    })
+    expect(otp.status).toBe(200)
+    expect(sent).toEqual([])
+  })
+
+  it('emailPassword 开启时照常发找回密码验证码', async () => {
+    const address = email('otp-reset-on')
+    const { post, sent } = setup()
+    expect((await post('/sign-up/email', signUpBody(address))).status).toBe(200)
+    const [forget, request, reset] = resetCalls(address)
+    expect((await post(...forget)).status).toBe(200)
+    expect((await post(...request)).status).toBe(200)
+    // 验证码不对返回 400 而不是 404：接口存在
+    expect((await post(...reset)).status).toBe(400)
+    expect(sent).toEqual([
+      {
+        type: 'otp',
+        to: address,
+        otp: expect.stringMatching(/^\d{6}$/),
+        purpose: 'forget-password',
+      },
+      {
+        type: 'otp',
+        to: address,
+        otp: expect.stringMatching(/^\d{6}$/),
+        purpose: 'forget-password',
+      },
+    ])
+  })
+})
+
+describe('认证异常不外泄收件地址与验证码', () => {
+  /** 收集本测试里所有控制台输出（日志一行一个 JSON），测试结束还原 */
+  function captureConsole() {
+    const lines: string[] = []
+    const text = (args: unknown[]) =>
+      args
+        .map((a) => (a instanceof Error ? `${a.name}: ${a.message}\n${a.stack}` : String(a)))
+        .join(' ')
+    for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const)
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        lines.push(text(args))
+      })
+    return lines
+  }
+
+  it('发码时数据库写入失败：日志只有固定错误类别，不含收件地址、验证码与 SQL 参数', async () => {
+    // 只读连接让写入验证码记录真实失败（25006），Drizzle 异常的 message 带 SQL 参数（收件地址、明文验证码）
+    const db = createDb(env.HYPERDRIVE, { connection: { default_transaction_read_only: true } })
+    const rows: { identifier?: string; value?: string }[] = []
+    const insert = db.insert.bind(db)
+    db.insert = ((table: Parameters<typeof insert>[0]) => {
+      const builder = insert(table)
+      const values = builder.values.bind(builder)
+      builder.values = ((row: (typeof rows)[number]) => {
+        rows.push(row)
+        return values(row as never)
+      }) as typeof builder.values
+      return builder
+    }) as typeof db.insert
+    const { post, sent } = baseSetup({ db })
+    const address = email('leak-probe')
+    const lines = captureConsole()
+
+    const res = await post('/email-otp/send-verification-otp', { email: address, type: 'sign-in' })
+    expect(res.status).toBe(500)
+    expect(sent).toEqual([])
+    const otp = rows.find((row) => row.identifier?.includes(address))?.value?.split(':')[0]
+    expect(otp).toMatch(/^\d{6}$/)
+
+    const output = lines.join('\n')
+    expect(output).not.toContain(address.split('@')[0])
+    expect(output).not.toContain(otp)
+    expect(output).not.toMatch(/params|Failed query|insert into/i)
+    expect(output).toContain('"event":"auth.api_error"')
+    expect(output).toContain('"dbCode":"25006"')
+  })
+
+  it('正常发码不输出日志', async () => {
+    const { post, sent } = setup()
+    const lines = captureConsole()
+    const address = email('otp-quiet')
+    const res = await post('/email-otp/send-verification-otp', { email: address, type: 'sign-in' })
+    expect(res.status).toBe(200)
+    expect(sent).toHaveLength(1)
+    expect(lines).toEqual([])
+  })
+})
+
 describe('OAuth', () => {
   it('只启用配置中的提供方：启用的返回授权 URL，未启用的返回错误', async () => {
-    silenceExpectedErrors(/Provider not found/)
+    silenceExpectedErrors(AUTH_ERROR_LOG)
     const { post } = setup({ auth: { oauth: ['google'] } })
     const google = await post('/sign-in/social', { provider: 'google', disableRedirect: true })
     expect(google.status).toBe(200)
@@ -170,7 +278,7 @@ describe('OAuth', () => {
   })
 
   it('全部关闭时任何提供方都返回错误', async () => {
-    silenceExpectedErrors(/Provider not found/)
+    silenceExpectedErrors(AUTH_ERROR_LOG)
     const { post } = setup({ auth: { oauth: [] } })
     for (const provider of ['google', 'github']) {
       const res = await post('/sign-in/social', { provider, disableRedirect: true })

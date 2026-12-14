@@ -10,6 +10,7 @@ import {
 import type { QueueProducer } from '@saas/platform'
 import { newId } from '@saas/shared'
 import { withRequestId } from '@saas/shared/log'
+import { AUTH_EMAIL_EXPIRY } from '../features/auth/email-expiry.ts'
 
 /**
  * 认证邮件的发送函数（tasks.md 3.2）：把 `createAuth` 发出的 `AuthEmail` 转成 EMAIL_QUEUE 消息，
@@ -29,18 +30,6 @@ import { withRequestId } from '@saas/shared/log'
  * })
  * ```
  */
-
-/** 邮件文案中的有效期，与认证后端一致 */
-export const AUTH_EMAIL_EXPIRY = {
-  /** emailOTP 插件 `expiresIn` 默认 300 秒 */
-  otpMinutes: 5,
-  /** magicLink 插件 `expiresIn` 默认 300 秒 */
-  magicLinkMinutes: 5,
-  /** `emailAndPassword.resetPasswordTokenExpiresIn` 默认 3600 秒 */
-  resetPasswordMinutes: 60,
-  /** 自定义团队后端 team-workspaces.ts 的邀请有效期为 7 天 */
-  invitationDays: 7,
-} as const
 
 /** 接受邀请页面的地址（页面在 tasks.md 4.5 实现） */
 export function invitationUrl(appUrl: string, invitationId: string): string {

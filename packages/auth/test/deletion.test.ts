@@ -12,6 +12,7 @@ import {
 } from '../src/deletion.ts'
 import { requireFreshSession } from '../src/fresh-session.ts'
 import {
+  AUTH_ERROR_LOG,
   cookieHeader,
   PASSWORD,
   setup,
@@ -275,7 +276,7 @@ describe('atomic deletion in workerd', () => {
     expect(calls).toEqual(['execute', 'after:same-context', 'after:committed'])
   })
   it('keeps native deletion disabled and enforces owner, personal and tenancy boundaries', async () => {
-    silenceExpectedErrors(/Delete user is disabled/)
+    silenceExpectedErrors(AUTH_ERROR_LOG)
     const a = app()
     const owner = await actor(a, 'boundaries')
     const other = await actor(a, 'not-owner')

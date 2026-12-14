@@ -64,7 +64,7 @@ function sourceFrame(frame: StackFrame): StackFrame | undefined {
 /** 先走既有脱敏，再以白名单重建 envelope；任意异常文本无法可靠区分正文与安全消息。 */
 export function nodeBeforeSend(event: ErrorEvent, hint: EventHint): ErrorEvent | null {
   if (ignored(hint.originalException)) return null
-  const redacted = sentryBeforeSend(event)
+  const redacted = sentryBeforeSend(event, hint)
   const tags = identityTags(hint.data?.nodeIdentity ?? getLogContext())
   // 附件不属于安全错误契约，也不能从父级 scope 带出正文。
   hint.attachments = []

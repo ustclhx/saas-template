@@ -8,6 +8,7 @@ import { type CreateAuthDeps, createAuth } from '../src/auth.ts'
 import type { AuthEmail } from '../src/email.ts'
 import {
   APP_URL,
+  AUTH_ERROR_LOG,
   app,
   cookieHeader,
   signUpBody,
@@ -109,7 +110,7 @@ describe('injected signup bonus hook', () => {
     expect(callback).toHaveBeenCalledTimes(1)
   })
   it('propagates grant failures after verification remains committed for an authenticated claim retry', async () => {
-    silenceExpectedErrors(/Grant database unavailable/)
+    silenceExpectedErrors(/Grant database unavailable/, AUTH_ERROR_LOG)
     const callback = vi.fn(async () => {
       throw new Error('Grant database unavailable')
     })

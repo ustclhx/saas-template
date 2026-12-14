@@ -11,7 +11,9 @@ import {
 } from '../../features/auth/auth-layout.tsx'
 import { AUTH_ERROR_MESSAGES, authErrorMessage } from '../../features/auth/errors.ts'
 import { compactSearch, optionalString } from '../../features/routing/search.ts'
+import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
+import { templateConfig } from '../../server/template-config.ts'
 
 /** 按当前请求或页面语言读取文案，避免在模块初始化时固定语言。 */
 const COPY = {
@@ -74,7 +76,7 @@ export const Route = createFileRoute('/(auth)/reset-password')({
       token: optionalString(search.token),
       error: optionalString(search.error),
     }),
-  head: () => ({ meta: [{ title: COPY.metaTitle }] }),
+  head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: ResetPasswordPage,
 })
 
