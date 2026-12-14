@@ -1,11 +1,11 @@
 import type { Database } from '@saas/db'
 import * as schema from '@saas/db/schema'
-import { safeErrorSummary } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import type { BetterAuthPlugin } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { deleteSessionCookie } from 'better-auth/cookies'
 import { eq } from 'drizzle-orm'
+import { safeErrorSummary } from './safe-error.ts'
 
 export const SIGN_OUT_FAILED = 'SIGN_OUT_FAILED'
 
