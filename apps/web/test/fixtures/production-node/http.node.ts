@@ -327,7 +327,9 @@ it('passes native production requests to all auth endpoints without clone failur
   expect(session.status).toBe(200)
   const identity = (await session.json()) as { user?: { id?: string } } | null
   expect(identity?.user?.id).toBe(userId)
-  // 不提供 token，让当前模板的防刷返回明确错误；不调用外部 Turnstile。
+  // 不提供 token，不调用外部 Turnstile：人机验证开时防护先于 Better Auth 拒绝（403），
+  // 与邮箱密码是否开启无关；人机验证关时才轮到 Better Auth 按 emailPassword 判断。
+  const authConfig = templateConfig.auth
   for (const endpoint of ['sign-up/email', 'sign-in/email']) {
     const response = await fetch(`${base}/api/auth/${endpoint}`, {
       method: 'POST',
@@ -338,8 +340,18 @@ it('passes native production requests to all auth endpoints without clone failur
         name: 'Production smoke',
       }),
     })
-    expect(response.status).toBe(403)
-    expect(await response.json()).toMatchObject({ code: 'TURNSTILE_FAILED' })
+    if (authConfig.turnstile) {
+      expect(response.status).toBe(403)
+      expect(await response.json()).toMatchObject({ code: 'TURNSTILE_FAILED' })
+    } else if (!authConfig.emailPassword) {
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({
+        code:
+          endpoint === 'sign-up/email'
+            ? 'EMAIL_PASSWORD_SIGN_UP_DISABLED'
+            : 'EMAIL_PASSWORD_DISABLED',
+      })
+    }
   }
   // 真实注销第二个会话，保留 AI 断连验收使用的原会话。
   const signOut = await fetch(`${base}/api/auth/sign-out`, {
@@ -354,6 +366,35 @@ it('passes native production requests to all auth endpoints without clone failur
   })
   expect(signedOut.status).toBe(200)
   expect((await signedOut.json()) === null).toBe(true)
+})
+
+it('rejects email-password endpoints when emailPassword is off, independent of the current config', async () => {
+  // 人机验证开时生产服务先返回 403，看不到 emailPassword 关闭本身；这里关人机验证单独证明它仍生效。
+  const auth = createAuth({ APP_URL: appUrl, BETTER_AUTH_SECRET: secret }, db, {
+    config: defineTemplateConfig({
+      app: { name: 'Smoke', url: appUrl, supportEmail: 'support@example.com' },
+      auth: { oauth: [], turnstile: false, emailPassword: false },
+    }),
+    sendEmail: async () => {},
+  })
+  for (const [endpoint, code] of [
+    ['sign-up/email', 'EMAIL_PASSWORD_SIGN_UP_DISABLED'],
+    ['sign-in/email', 'EMAIL_PASSWORD_DISABLED'],
+  ] as const) {
+    const response = await auth.handler(
+      new Request(`${appUrl}/api/auth/${endpoint}`, {
+        method: 'POST',
+        headers: { origin: appUrl, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: `${fixtureId}@production-smoke.example`,
+          password: 'correct-horse-battery-staple',
+          name: 'Production smoke',
+        }),
+      }),
+    )
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ code })
+  }
 })
 
 it.skipIf(!templateConfig.plugins.media)(
