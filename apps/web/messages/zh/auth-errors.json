@@ -31,6 +31,6 @@
   "auth_error_not_found": "此登录方式不可用。",
   "auth_error_access_denied": "登录已取消。",
   "auth_error_state_mismatch": "登录失败，请重试。",
-  "auth_error_unable_to_get_user_info": "无法获取第三方账号信息，请重试。",
+  "auth_error_unable_to_get_user_info": "无法获取你的账号信息，请重试。",
   "auth_error_unknown": "操作失败，请重试。"
 }
