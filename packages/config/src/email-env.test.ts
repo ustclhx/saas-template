@@ -43,6 +43,46 @@ describe('withEmailEnv', () => {
     })
   })
 
+  it('cloudflare 通道要求 EMAIL_FROM 与 EMAIL 绑定，不要求 RESEND_API_KEY', () => {
+    let error: unknown
+    try {
+      loadEnv({ HYPERDRIVE, EMAIL_TRANSPORT: 'cloudflare' }, schema)
+    } catch (e) {
+      error = e
+    }
+    expect(error).toBeInstanceOf(EnvValidationError)
+    expect((error as EnvValidationError).missing).toEqual(['EMAIL', 'EMAIL_FROM'])
+  })
+
+  it('cloudflare 通道变量齐全时返回发送配置，绑定不进配置', () => {
+    const EMAIL = { send: async () => ({ messageId: 'm' }) }
+    const env = loadEnv(
+      {
+        HYPERDRIVE,
+        EMAIL,
+        EMAIL_TRANSPORT: 'cloudflare',
+        EMAIL_FROM: 'MyApp <noreply@example.com>',
+        EMAIL_REPLY_TO: 'help@example.com',
+      },
+      schema,
+    )
+    expect(env.EMAIL).toBe(EMAIL)
+    expect(emailTransportConfig(env)).toEqual({
+      transport: 'cloudflare',
+      from: 'MyApp <noreply@example.com>',
+      replyTo: 'help@example.com',
+    })
+  })
+
+  it('EMAIL 不是发信绑定时视为非法取值', () => {
+    expect(() =>
+      loadEnv(
+        { HYPERDRIVE, EMAIL: 'x', EMAIL_TRANSPORT: 'cloudflare', EMAIL_FROM: 'a@example.com' },
+        schema,
+      ),
+    ).toThrow('Invalid environment: invalid EMAIL')
+  })
+
   it('未知通道视为非法取值', () => {
     expect(() => loadEnv({ HYPERDRIVE, EMAIL_TRANSPORT: 'smtp' }, schema)).toThrow(
       'Invalid environment: invalid EMAIL_TRANSPORT',

@@ -133,6 +133,7 @@ selfhost 目标的此步骤仍使用仓库 `pnpm dev` 的本地 workerd 联调�
 | Cloudflare Turnstile 站点 | auth.turnstile / 无 | TURNSTILE_SECRET_KEY：web `.dev.vars`；TURNSTILE_SITE_KEY 为公开 vars |
 | Stripe 测试模式 API key/Webhook signing secret、PayPal Developer 沙箱 App/Webhook | billing 开关/providers / 后台套餐与积分包 | STRIPE_SECRET_KEY、STRIPE_WEBHOOK_SECRET、PAYPAL_CLIENT_ID、PAYPAL_CLIENT_SECRET、PAYPAL_WEBHOOK_ID：根 `.env.local`；PAYMENT_MODE=test 是环境配置；dev 同步到 app |
 | Resend API Keys、已验证发件域名 | 邮件功能 / 邮件模板 | RESEND_API_KEY：jobs `.dev.vars`；EMAIL_TRANSPORT=resend、EMAIL_FROM、EMAIL_REPLY_TO 为非敏感配置；默认 log 无 key |
+| Cloudflare Email Sending：`wrangler email sending enable <域名>` 开通发件域名（发给任意收件人需 Workers Paid） | 邮件功能 / 邮件模板 | 无密钥：EMAIL_TRANSPORT=cloudflare、EMAIL_FROM 为非敏感配置，jobs 已声明 `EMAIL` 绑定；只发事务邮件，newsletter 需要 resend；自托管不支持 |
 | 已选文本服务商控制台 API Keys（OpenAI、Anthropic、Google AI、DeepSeek） | ai.text / `/admin/models` 定价、params_schema、`/admin/billing/plans` 授权 | CF 默认密钥保存在 AI Gateway Provider Keys 的 default alias；可选 OPENAI_API_KEY、ANTHROPIC_API_KEY、GOOGLE_API_KEY、DEEPSEEK_API_KEY 放 web `.dev.vars`；Node 默认 direct：openai 兼容入口需 OPENAI_BASE_URL 与 OPENAI_API_KEY；DeepSeek 使用 DEEPSEEK_API_KEY |
 | Cloudflare AI Gateway 鉴权 token（AI Gateway Run 权限） | ai.text / 后台模型 | AI_GATEWAY_TOKEN：web `.dev.vars`；AI_GATEWAY_ACCOUNT_ID、AI_GATEWAY_ID、AI_TEXT_EGRESS 为非敏感 vars；CF 默认 gateway，Node 默认 direct |
 | fal.ai Keys；回调 HMAC 本地生成 | ai.image/video、ai.mediaProviders / 后台媒体模型 | FAL_KEY、MEDIA_WEBHOOK_SECRET：使用它们的 web/jobs `.dev.vars` |

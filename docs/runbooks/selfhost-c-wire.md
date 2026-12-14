@@ -17,7 +17,7 @@
 开放任意文件读取。URL 禁止内嵌密码、query/fragment，S3 同时禁止 username；production 环境
 要求 S3/DSN 使用 HTTPS。SMTP none 仅供显式受控内部中继或本地协议 fixture，不能自动降级。
 SMTP 配置语法在资源创建前拒绝，服务可达性由异步发送与原重试处理，不在启动时 verify。
-Cloudflare 的邮件 enum/helper 保持 log/resend，不加载任何 Node adapter。
+Cloudflare 的邮件 enum/helper 为 log/resend/cloudflare，不加载任何 Node adapter；Node 不接受 cloudflare。
 
 ## 观测与停机
 

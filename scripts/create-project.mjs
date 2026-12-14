@@ -865,7 +865,7 @@ function cloudflareChecklist(options) {
       : []),
     `Workers：${options.name}-web、${options.name}-jobs（staging 使用 -staging 后缀）`,
     'Hyperdrive：提供数据库 app 账号连接串，为 HYPERDRIVE（关缓存）和 HYPERDRIVE_CACHED（开缓存）准备计划列出的配置',
-    'Resend：验证发件域名；本地 EMAIL_TRANSPORT=log 不需要凭据',
+    '邮件：本地 EMAIL_TRANSPORT=log 不需要凭据；线上二选一——cloudflare（wrangler email sending enable <域名>，不需要密钥，发给任意收件人需 Workers Paid，newsletter 不能走）或 resend（验证发件域名，配 RESEND_API_KEY）',
     '域名 / DNS 与 Cloudflare 部署账号。核对 APP_URL、routes 和 CI 的 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID',
     'Sentry：为 web / jobs 配置 DSN；CI 上传 source map 并使用部署提交 SHA 作为 release',
   ]

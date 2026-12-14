@@ -95,6 +95,7 @@ function createJobsContext(
       eventsDeadLetters: createEventsDeadLetterSink(queue, createCloudflareQueue(env.EVENTS_DLQ)),
     }),
     emailTransport: emailTransportConfig(valid),
+    ...(env.EMAIL && { emailBinding: env.EMAIL }),
     ...(shareCards && { shareCards }),
     files: { available: true, value: createCloudflareObjectDeleter(env.FILES) },
     observer: cloudflareJobObserver,

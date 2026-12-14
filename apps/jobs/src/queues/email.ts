@@ -1,5 +1,7 @@
-import type { EmailTransportConfig } from '@saas/config'
+import { type EmailTransportConfig, EnvValidationError } from '@saas/config'
 import {
+  type CloudflareSendEmailBinding,
+  createCloudflareEmailSender,
   createResendSender,
   EmailSendError,
   type EmailSender,
@@ -26,8 +28,9 @@ import templateConfig from '../../../../template.config.ts'
  * 校验消息 → 用 @saas/email 渲染 → 按 `EMAIL_TRANSPORT` 发送。
  *
  * - 发送成功：确认（ack）。
- * - 可重试的失败（Resend 5xx / 429 / 网络错误）：`retry()`，按指数退避延迟重投；
- *   重投时幂等键不变，Resend 在 24 小时内去重，不会重复发送。
+ * - 可重试的失败（Resend 5xx / 429、Cloudflare 限流与服务错误、网络错误）：`retry()`，按指数退避延迟重投；
+ *   重投时幂等键不变，Resend 在 24 小时内去重，不会重复发送；Cloudflare 通道没有服务商去重，可能重复投递。
+ * - Cloudflare 通道只发事务邮件：newsletter 模板不发送，按不可重试失败处理（newsletter 需要 resend 通道）。
  * - 不可重试的失败（其余 4xx、消息格式错误、链接非法）：确认并记录告警，不再重试。
  * - CF 达到最大投递次数仍失败：确认并记录 `email.dropped` 错误日志。不使用死信队列：
  *   死信队列需要在 Cloudflare 上另建队列，而认证邮件（验证码、魔法链接）过期很快，
@@ -61,29 +64,53 @@ interface EmailBatchOptions {
   observer?: JobObserver
   deadLetters?: DeadLetterSink<unknown>
   sender?: EmailSender
+  /** Cloudflare 入口的 `env.EMAIL`，cloudflare 通道用它建 sender */
+  emailBinding?: CloudflareSendEmailBinding
 }
 
-function createDeliver(transport: JobsEmailTransport, injectedSender?: EmailSender): Deliver {
+/** Cloudflare Email Sending 只允许事务邮件，群发类模板不走该通道 */
+const CLOUDFLARE_BLOCKED_TEMPLATES: ReadonlySet<string> = new Set(['newsletter'])
+
+function createSender(
+  transport: JobsEmailTransport,
+  options: EmailBatchOptions,
+): EmailSender | undefined {
+  if (options.sender) return options.sender
+  if (transport.transport === 'resend') {
+    return createResendSender({
+      apiKey: transport.apiKey,
+      from: transport.from,
+      ...(transport.replyTo === undefined ? {} : { replyTo: transport.replyTo }),
+    })
+  }
+  if (transport.transport === 'cloudflare') {
+    // 与 resend 缺密钥一样按名字报错，整批抛出、消息留在队列里等配置修好
+    if (!options.emailBinding) throw new EnvValidationError(['EMAIL'], [])
+    return createCloudflareEmailSender({
+      binding: options.emailBinding,
+      from: transport.from,
+      ...(transport.replyTo === undefined ? {} : { replyTo: transport.replyTo }),
+    })
+  }
+  return undefined
+}
+
+function createDeliver(transport: JobsEmailTransport, options: EmailBatchOptions): Deliver {
   if (transport.transport === 'log') {
     return async (message) => {
       log.info('email.logged', { template: message.template, to: message.to })
       return null
     }
   }
-  if (transport.transport === 'smtp' && !injectedSender) {
-    throw new EmailSendError('SMTP_SENDER_UNAVAILABLE', { retryable: false })
-  }
-  const sender =
-    injectedSender ??
-    (transport.transport === 'resend'
-      ? createResendSender({
-          apiKey: transport.apiKey,
-          from: transport.from,
-          ...(transport.replyTo === undefined ? {} : { replyTo: transport.replyTo }),
-        })
-      : undefined)
+  const sender = createSender(transport, options)
   if (!sender) throw new EmailSendError('SMTP_SENDER_UNAVAILABLE', { retryable: false })
   return async (message, rendered) => {
+    if (
+      transport.transport === 'cloudflare' &&
+      CLOUDFLARE_BLOCKED_TEMPLATES.has(message.template)
+    ) {
+      throw new EmailSendError('Cloudflare email transactional only', { retryable: false })
+    }
     const result = await sender.send({
       to: message.to,
       subject: rendered.subject,
@@ -114,7 +141,7 @@ export async function handleEmailBatch(
   transport: JobsEmailTransport,
   options: EmailBatchOptions = {},
 ): Promise<void> {
-  const deliver = createDeliver(transport, options.sender)
+  const deliver = createDeliver(transport, options)
   // 每条消息单独确认 / 重试，一条失败不影响同批的其他消息
   const results = await Promise.allSettled(
     batch.messages.map((message) => handleMessage(message, deliver, transport, options)),

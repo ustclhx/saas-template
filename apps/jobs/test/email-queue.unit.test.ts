@@ -118,3 +118,54 @@ it('rejects unassembled SMTP before processing and never falls back to another c
   expect(entry.ack).not.toHaveBeenCalled()
   expect(entry.retry).not.toHaveBeenCalled()
 })
+
+const cloudflare: EmailTransportConfig = {
+  transport: 'cloudflare',
+  from: 'Test <noreply@example.com>',
+  replyTo: undefined,
+}
+
+it('sends through the Cloudflare EMAIL binding and records its message ID', async () => {
+  const remote = vi.spyOn(globalThis, 'fetch')
+  const send = vi.fn().mockResolvedValue({ messageId: 'cf-message-id' })
+  const entry = message()
+  await handleEmailBatch(batch([entry]), cloudflare, { emailBinding: { send }, observer })
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      to: body.to,
+      from: { email: 'noreply@example.com', name: 'Test' },
+      html: expect.stringContaining('https://example.com/reset?token=private'),
+    }),
+  )
+  expect(entry.ack).toHaveBeenCalledOnce()
+  expect(vi.mocked(console.log).mock.calls.flat().join('\n')).toContain('cf-message-id')
+  expect(remote).not.toHaveBeenCalled()
+})
+
+it('rejects the Cloudflare channel without the EMAIL binding and keeps messages queued', async () => {
+  const entry = message()
+  await expect(handleEmailBatch(batch([entry]), cloudflare, { observer })).rejects.toThrow(
+    'Invalid environment: missing EMAIL',
+  )
+  expect(entry.ack).not.toHaveBeenCalled()
+  expect(entry.retry).not.toHaveBeenCalled()
+})
+
+it('refuses newsletters on the Cloudflare channel as a non-retryable failure', async () => {
+  const send = vi.fn()
+  const failed = vi.fn()
+  const entry = message({
+    ...body,
+    template: 'newsletter',
+    props: { subject: 'News', body: 'Hello', unsubscribeUrl: 'https://example.com/u?t=1' },
+  })
+  await handleEmailBatch(batch([entry]), cloudflare, {
+    emailBinding: { send },
+    observer,
+    deadLetters: { failed },
+  })
+  expect(send).not.toHaveBeenCalled()
+  expect(entry.retry).not.toHaveBeenCalled()
+  expect(failed).toHaveBeenCalledWith(entry, { code: 'EMAIL_NON_RETRYABLE', retryable: false })
+  expect(vi.mocked(console.warn).mock.calls.flat().join('\n')).toContain('"template":"newsletter"')
+})

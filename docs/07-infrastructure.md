@@ -376,14 +376,22 @@ AI_GATEWAY_ACCOUNT_ID / AI_GATEWAY_ID
 AI_TEXT_EGRESS=direct|gateway   # CF 缺省 gateway；DeepSeek 需逐块流式时设 direct（Gateway 会整段缓冲 DeepSeek SSE，见 06-ai）
 R2_ACCOUNT_ID / R2_FILES_BUCKET   # 拼接 S3 兼容端点
 TURNSTILE_SITE_KEY(前端公开)
-EMAIL_TRANSPORT=log|resend        # jobs 的邮件发送通道，默认 log：只记录收件人与模板名、不调用外部服务（无 Resend 凭据时使用）
-EMAIL_FROM                        # jobs；EMAIL_TRANSPORT=resend 时必填，如 `MyApp <noreply@example.com>`，域名需在 Resend 验证
+EMAIL_TRANSPORT=log|resend|cloudflare  # jobs 的邮件发送通道，默认 log：只记录收件人与模板名、不调用外部服务
+EMAIL_FROM                        # jobs；resend / cloudflare 通道必填，如 `MyApp <noreply@example.com>`，域名需在 Resend 验证或在 Cloudflare 开通发信
 EMAIL_REPLY_TO                    # jobs，可选；默认回复地址（通常为 app.supportEmail）
 SENTRY_ENVIRONMENT=development|staging|production|smoke  # 服务端 SDK 开关；staging 在对应 Wrangler env 声明
 APP_VERSION                      # CI 完整提交 SHA；jobs 通过 --var 注入，web 在 Vite 构建时固化
 ```
 
-jobs 侧的邮件变量由 `@saas/config` 的 `withEmailEnv()` 校验（`apps/jobs/src/env.ts`），`resend` 通道缺少 `RESEND_API_KEY` / `EMAIL_FROM` 时消费者拒绝处理消息（消息留在队列中重试）。
+jobs 侧的邮件变量由 `@saas/config` 的 `withEmailEnv()` 校验（`apps/jobs/src/env.ts`），`resend` 通道缺少 `RESEND_API_KEY` / `EMAIL_FROM`、`cloudflare` 通道缺少 `EMAIL_FROM` 或 `EMAIL` 绑定时，消费者拒绝处理消息（消息留在队列中重试）。三个通道之间不自动回退。
+
+`EMAIL_TRANSPORT=cloudflare` 经 Cloudflare Email Sending 的 `send_email` 绑定 `EMAIL` 发信，不需要任何密钥；jobs 的 `wrangler.jsonc` 三个环境已声明该绑定（不限制发件地址），没开通发信时部署不受影响。启用步骤：
+
+1. 在发件域名所在账号开通发信：`pnpm --filter @saas/jobs exec wrangler email sending enable <域名>`，Cloudflare 自动添加退信子域的 MX / SPF / DKIM，域名没有 DMARC 时加 `p=reject`；用 `wrangler email sending list <域名>` 查开通状态；以后若有别的服务替该域名发信，先把 DMARC 改成 `p=none`。
+2. 给任意收件人发信需要 Workers Paid；Workers Free 只能发给已验证的收件地址。每账号每月含 3000 封，超出按量计费；新账号日额度共享（超额报 `E_DAILY_LIMIT_EXCEEDED`，不重试）。
+3. jobs 设 `EMAIL_TRANSPORT=cloudflare` 与 `EMAIL_FROM`（发件域名须是已开通的域名）。
+
+限制：只允许事务邮件（验证码、找回密码、通知）；`newsletter` 模板在该通道不发送、按不可重试失败记录，newsletter 需要 resend 通道。绑定没有幂等键，队列重试时可能重复投递同一封。自托管（Node）不支持该通道，选它会按变量名报错。出处：[Workers API 与错误码](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/)、[发信绑定](https://developers.cloudflare.com/email-service/configuration/send-bindings/)、[域名开通](https://developers.cloudflare.com/email-service/configuration/domains/)、[价格](https://developers.cloudflare.com/email-service/platform/pricing/)、[额度](https://developers.cloudflare.com/email-service/platform/limits/)（核对于 2026-12-14）。
 
 ### Bindings
 
@@ -392,6 +400,7 @@ KV、R2、队列与 Hyperdrive 的 ID 由部署资源解析填入部署配置（
 HYPERDRIVE, HYPERDRIVE_CACHED     (Hyperdrive)
 FILES                             (R2)
 CACHE                             (KV)
+EMAIL                             (Send Email，仅 jobs；EMAIL_TRANSPORT=cloudflare 时使用)
 RL_AUTH, RL_AI                    (Rate Limiting)
 EMAIL_QUEUE, EVENTS_QUEUE         (Queues: web 为 producer，jobs 为 consumer)
 AI_MEDIA_WORKFLOW                 (Workflows: 定义在 jobs，web 通过 script_name 绑定)

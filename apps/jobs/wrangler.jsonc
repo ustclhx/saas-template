@@ -7,6 +7,9 @@
   "vars": { "SENTRY_ENVIRONMENT": "development", "PAYMENT_MODE": "test" },
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "files" }],
+  // EMAIL_TRANSPORT=cloudflare 时经此绑定发事务邮件（docs/07 §4）；不限制发件地址，发件人由 EMAIL_FROM 决定。
+  // send_email 不会从顶层继承，每个环境都要重新声明。
+  "send_email": [{ "name": "EMAIL" }],
   // 本地开发时 localConnectionString 指向主 checkout 的 saas_dev；
   // Orca worktree 中由 scripts/dev.mjs（或 web 的 vite.config.ts）从 .env.worktree 读取
   // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE(_CACHED) 覆盖。
@@ -69,6 +72,7 @@
       },
       "ai": { "binding": "AI" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-staging" }],
+      "send_email": [{ "name": "EMAIL" }],
       // 计费 Cron 验收需要查询一小时内的完整日志，staging 开启日志采集。
       "observability": {
         "enabled": true,
@@ -138,6 +142,7 @@
       },
       "ai": { "binding": "AI" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-production" }],
+      "send_email": [{ "name": "EMAIL" }],
       "kv_namespaces": [{ "binding": "CACHE", "id": "00000000000000000000000000000003" }],
       "hyperdrive": [
         { "binding": "HYPERDRIVE", "id": "00000000000000000000000000000004" },

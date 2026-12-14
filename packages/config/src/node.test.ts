@@ -419,6 +419,12 @@ describe('Node runtime config', () => {
       ['RESEND_API_KEY', 'EMAIL_FROM'],
       [],
     )
+    // Cloudflare 发信只有 Workers 绑定，自托管选它按变量名报错，不降级到其他通道
+    failure(
+      () => loadNodeEnv({ dotenvPath: false, env: { ...valid, EMAIL_TRANSPORT: 'cloudflare' } }),
+      ['EMAIL_TRANSPORT'],
+      [],
+    )
   })
 
   it('声明的文件密钥仅去掉一个末尾换行，输出剔除文件路径及无关变量', () => {

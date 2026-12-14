@@ -1,4 +1,9 @@
 export {
+  type CloudflareEmailSenderOptions,
+  type CloudflareSendEmailBinding,
+  createCloudflareEmailSender,
+} from './cloudflare.ts'
+export {
   DEFAULT_EMAIL_LOCALE,
   EMAIL_LOCALES,
   type EmailLocale,
