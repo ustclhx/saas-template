@@ -39,6 +39,8 @@ export interface EmailSender {
 /**
  * 发送失败。`retryable` 表示是否值得重试（服务商 5xx、429、网络错误），
  * 队列消费者据此决定 `retry()` 还是放弃。错误信息不包含收件人与邮件内容。
+ * Cloudflare 通道的例外：绑定抛出没有错误码的 TypeError（官方说明为入参不符合接口）时不重试，
+ * 其他没有错误码的异常仍按暂时性失败重试；该通道的失败一律不附带原始错误（见 cloudflare.ts）。
  */
 export class EmailSendError extends Error {
   override readonly name = 'EmailSendError'

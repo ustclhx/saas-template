@@ -109,7 +109,7 @@
 - 注意 Rate Limiting 绑定的计数是**按 Cloudflare 数据中心分别统计、最终一致**的，不是全局精确计数，只用来防刷和削峰。
 
 ### 邮件
-验证邮件、OTP、重置密码、邀请邮件均通过 `EMAIL_QUEUE` 异步发送；OTP 类邮件若对时效敏感也可同步直发（Resend HTTP API）。
+验证邮件、OTP、重置密码、邀请邮件均只入队 `EMAIL_QUEUE`，由 jobs 按 `EMAIL_TRANSPORT`（log、resend、cloudflare，自托管另有 smtp）异步发送，没有同步直发入口；通道配置见 [基础设施 §4](07-infrastructure.md)。
 
 ## 2. 平台角色 vs 空间角色
 

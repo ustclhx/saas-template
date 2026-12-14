@@ -18,16 +18,15 @@ export const emailEnvShape = {
   EMAIL_FROM: z.string().min(1).optional(),
   /** 默认回复地址（通常为 `app.supportEmail`） */
   EMAIL_REPLY_TO: z.email().optional(),
-  /** Cloudflare `send_email` 绑定（apps/jobs/wrangler.jsonc），cloudflare 通道使用；保留原对象引用 */
-  EMAIL: z.custom<SendEmailBinding>(isSendEmailBinding).optional(),
+  /**
+   * Cloudflare `send_email` 绑定（apps/jobs/wrangler.jsonc），保留原对象引用。
+   * 只在 cloudflare 通道校验形状并要求存在：log / resend 下项目已有的同名普通变量照旧不影响校验。
+   */
+  EMAIL: z.unknown().optional(),
 }
 
-/** 绑定中本包校验的部分；完整结构类型见 `@saas/email` 的 CloudflareSendEmailBinding。 */
-interface SendEmailBinding {
-  send(message: never): Promise<unknown>
-}
-
-function isSendEmailBinding(value: unknown): value is SendEmailBinding {
+/** 绑定中本包校验的部分（有 `send` 方法）；完整结构类型见 `@saas/email` 的 CloudflareSendEmailBinding。 */
+function isSendEmailBinding(value: unknown): boolean {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -56,6 +55,13 @@ export function withEmailEnv<Shape extends z.core.$ZodShape>(schema: z.ZodObject
       if (values[key] === undefined) {
         ctx.addIssue({ code: 'custom', path: [key], message: 'required' })
       }
+    }
+    if (
+      values.EMAIL_TRANSPORT === 'cloudflare' &&
+      values.EMAIL !== undefined &&
+      !isSendEmailBinding(values.EMAIL)
+    ) {
+      ctx.addIssue({ code: 'custom', path: ['EMAIL'], message: 'invalid' })
     }
   })
 }

@@ -83,6 +83,26 @@ describe('withEmailEnv', () => {
     ).toThrow('Invalid environment: invalid EMAIL')
   })
 
+  it('log 通道忽略项目已有的同名普通变量 EMAIL', () => {
+    expect(
+      emailTransportConfig(loadEnv({ HYPERDRIVE, EMAIL: 'existing-project-var' }, schema)),
+    ).toEqual({ transport: 'log' })
+  })
+
+  it('resend 通道忽略项目已有的同名普通变量 EMAIL', () => {
+    const env = loadEnv(
+      {
+        HYPERDRIVE,
+        EMAIL: 'existing-project-var',
+        EMAIL_TRANSPORT: 'resend',
+        RESEND_API_KEY: 're_test_key',
+        EMAIL_FROM: 'MyApp <noreply@example.com>',
+      },
+      schema,
+    )
+    expect(emailTransportConfig(env)).toMatchObject({ transport: 'resend' })
+  })
+
   it('未知通道视为非法取值', () => {
     expect(() => loadEnv({ HYPERDRIVE, EMAIL_TRANSPORT: 'smtp' }, schema)).toThrow(
       'Invalid environment: invalid EMAIL_TRANSPORT',

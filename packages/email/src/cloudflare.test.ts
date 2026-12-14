@@ -84,6 +84,11 @@ describe('createCloudflareEmailSender', () => {
     'Acme <noreply>',
     'Acme noreply@acme.test>',
     'Acme <noreply@acme.test>\r\nBcc: x@y.test',
+    '\nnoreply@acme.test',
+    'sender@example.test,',
+    'a@example.test, b@example.test',
+    'Wrong < Broken <sender@example.test>',
+    'Acme <sender@example.test>>',
   ])('rejects malformed from %j', (from) => {
     expect(() => createCloudflareEmailSender({ binding: binding({}), from })).toThrow(TypeError)
   })
@@ -134,6 +139,30 @@ describe('createCloudflareEmailSender', () => {
     expect(error.retryable).toBe(false)
     expect(error.message).toBe(`Cloudflare email ${code}`)
     expect(error.message).not.toContain('ada@example.com')
+  })
+
+  it('does not retry unknown string codes and writes a fixed code', async () => {
+    const sender = createCloudflareEmailSender({
+      binding: binding(codedError('UNKNOWN_TEST_CODE ada@example.com')),
+      from: 'noreply@acme.test',
+    })
+    const error = await sendError(sender.send(message))
+    expect(error.retryable).toBe(false)
+    expect(error.message).toBe('Cloudflare email E_UNKNOWN')
+  })
+
+  it.each([
+    ['coded', codedError('E_RECIPIENT_SUPPRESSED')],
+    ['runtime', new Error('failed sending <p>Hi</p> to ada@example.com')],
+    ['type', new TypeError('bad message for ada@example.com: <p>Hi</p>')],
+  ])('reports %s failures without the recipient or body anywhere in the error', async (_, raw) => {
+    const sender = createCloudflareEmailSender({ binding: binding(raw), from: 'noreply@acme.test' })
+    const error = await sendError(sender.send(message))
+    // 观测入口（Sentry 的 LinkedErrors）会沿 cause 链上报，固定摘要不得挂原始错误
+    expect(error.cause).toBeUndefined()
+    const seen = [String(error), error.stack, JSON.stringify(error)].join('\n')
+    expect(seen).not.toContain('ada@example.com')
+    expect(seen).not.toContain('<p>Hi</p>')
   })
 
   it('retries runtime failures without a code but not malformed arguments', async () => {

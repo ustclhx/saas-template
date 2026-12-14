@@ -26,8 +26,39 @@ export interface CloudflareEmailSenderOptions {
 }
 
 /**
- * 暂时性失败：限流、服务内部错误、域名开通尚未完成。其余错误码（域名未开通、收件人被屏蔽或受套餐限制、
- * 日额度用完、参数或头部非法）重试也不会成功。
+ * 官方错误码（https://developers.cloudflare.com/email-service/api/send-emails/workers-api/#error-codes，
+ * 核对于 2026-12-14）。不在表内的值写成 `E_UNKNOWN`，避免把任意字符串写进日志和观测。
+ */
+const KNOWN_CODES = new Set([
+  'E_VALIDATION_ERROR',
+  'E_FIELD_MISSING',
+  'E_TOO_MANY_RECIPIENTS',
+  'E_TOO_MANY_ATTACHMENTS',
+  'E_SENDER_NOT_VERIFIED',
+  'E_SENDER_DOMAIN_NOT_AVAILABLE',
+  'E_SENDER_DOMAIN_NOT_CONFIGURED',
+  'E_EMAIL_SENDING_NOT_READY',
+  'E_RECIPIENT_NOT_ALLOWED',
+  'E_RECIPIENT_PLAN_RESTRICTED',
+  'E_RECIPIENT_SUPPRESSED',
+  'E_ACCOUNT_SUSPENDED',
+  'E_CONTENT_TOO_LARGE',
+  'E_DELIVERY_FAILED',
+  'E_RATE_LIMIT_EXCEEDED',
+  'E_DAILY_LIMIT_EXCEEDED',
+  'E_INTERNAL_SERVER_ERROR',
+  'E_HEADER_NOT_ALLOWED',
+  'E_HEADER_USE_API_FIELD',
+  'E_HEADER_VALUE_INVALID',
+  'E_HEADER_VALUE_TOO_LONG',
+  'E_HEADER_NAME_INVALID',
+  'E_HEADERS_TOO_LARGE',
+  'E_HEADERS_TOO_MANY',
+])
+
+/**
+ * 暂时性失败：限流、服务内部错误、域名开通尚未完成。其余错误码（含未知值：域名未开通、收件人被屏蔽或
+ * 受套餐限制、日额度用完、参数或头部非法）重试也不会成功。
  */
 const RETRYABLE_CODES = new Set([
   'E_RATE_LIMIT_EXCEEDED',
@@ -35,18 +66,25 @@ const RETRYABLE_CODES = new Set([
   'E_EMAIL_SENDING_NOT_READY',
 ])
 
-const ADDRESS = /^[^\s<>@"]+@[^\s<>@"]+$/
-const NAMED_ADDRESS = /^(.*?)\s*<([^<>]*)>$/
+/** 单个邮箱地址：常见本地部分字符 + 至少两段的域名，不含空白、括号、引号或分隔符 */
+const ADDRESS =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/
+/** `Name <addr>` 或 `"Name" <addr>`；不带引号的显示名不得含尖括号、引号、逗号或分号 */
+const NAMED_ADDRESS = /^(?:"([^"\\]*)"|([^<>"\\,;]*?))\s*<([^<>]+)>$/
 
-/** `Name <addr>` 解析成绑定接受的 `{ email, name }`；纯地址原样返回；格式不合法时抛出 TypeError。 */
+/**
+ * 只接受一个发件人：`addr`、`Name <addr>`、`"Name" <addr>`。`Name <addr>` 解析成绑定接受的
+ * `{ email, name }`，纯地址原样返回；含换行、多余或未闭合的尖括号、分隔符等不合法写法抛出 TypeError。
+ */
 function parseFrom(from: string): string | { email: string; name: string } {
+  // 在原串上检查换行，不先裁掉首尾空白
+  if (/[\r\n]/.test(from)) throw new TypeError('Invalid EMAIL_FROM')
   const value = from.trim()
-  if (/[\r\n]/.test(value)) throw new TypeError('Invalid EMAIL_FROM')
   if (ADDRESS.test(value)) return value
   const match = NAMED_ADDRESS.exec(value)
-  const email = match?.[2]?.trim() ?? ''
+  const email = match?.[3] ?? ''
   if (!match || !ADDRESS.test(email)) throw new TypeError('Invalid EMAIL_FROM')
-  const name = (match[1] ?? '').trim().replace(/^"(.*)"$/, '$1')
+  const name = (match[1] ?? match[2] ?? '').trim()
   return name === '' ? email : { email, name }
 }
 
@@ -94,15 +132,20 @@ export function createCloudflareEmailSender(options: CloudflareEmailSenderOption
   }
 }
 
+/**
+ * 所有失败只抛固定摘要，不附带原始错误：其 message 可能回显收件人或正文，挂在 cause 上会被观测上报。
+ * - 有字符串 `code`：三个暂时性官方码重试，其余（含未知值，写成 `E_UNKNOWN`）不重试；
+ * - 没有 `code`：TypeError 不重试（官方说明：入参不符合接口时绑定抛无 code 的 TypeError），
+ *   其他异常（网络、运行时）按暂时性失败重试。
+ */
 function toSendError(cause: unknown): EmailSendError {
   const code = (cause as { code?: unknown } | null)?.code
-  if (typeof code === 'string' && /^E_[A-Z_]{1,64}$/.test(code)) {
-    // 不附带原始错误：其 message 可能回显收件人地址
-    return new EmailSendError(`Cloudflare email ${code}`, { retryable: RETRYABLE_CODES.has(code) })
+  if (typeof code === 'string') {
+    const known = KNOWN_CODES.has(code) ? code : 'E_UNKNOWN'
+    return new EmailSendError(`Cloudflare email ${known}`, { retryable: RETRYABLE_CODES.has(code) })
   }
-  // 没有错误码：参数不符合接口时绑定抛出 TypeError（重试无效）；其他为网络或运行时异常，按暂时性失败处理
   if (cause instanceof TypeError) {
-    return new EmailSendError('Cloudflare email TypeError', { retryable: false, cause })
+    return new EmailSendError('Cloudflare email TypeError', { retryable: false })
   }
-  return new EmailSendError('Cloudflare email request failed', { retryable: true, cause })
+  return new EmailSendError('Cloudflare email request failed', { retryable: true })
 }

@@ -151,21 +151,19 @@ it('rejects the Cloudflare channel without the EMAIL binding and keeps messages 
   expect(entry.retry).not.toHaveBeenCalled()
 })
 
-it('refuses newsletters on the Cloudflare channel as a non-retryable failure', async () => {
+it('drops newsletters on the Cloudflare channel with an error log and no send', async () => {
   const send = vi.fn()
-  const failed = vi.fn()
   const entry = message({
     ...body,
     template: 'newsletter',
     props: { subject: 'News', body: 'Hello', unsubscribeUrl: 'https://example.com/u?t=1' },
   })
-  await handleEmailBatch(batch([entry]), cloudflare, {
-    emailBinding: { send },
-    observer,
-    deadLetters: { failed },
-  })
+  await handleEmailBatch(batch([entry]), cloudflare, { emailBinding: { send }, observer })
   expect(send).not.toHaveBeenCalled()
   expect(entry.retry).not.toHaveBeenCalled()
-  expect(failed).toHaveBeenCalledWith(entry, { code: 'EMAIL_NON_RETRYABLE', retryable: false })
-  expect(vi.mocked(console.warn).mock.calls.flat().join('\n')).toContain('"template":"newsletter"')
+  expect(entry.ack).toHaveBeenCalledOnce()
+  const errors = vi.mocked(console.error).mock.calls.flat().join('\n')
+  expect(errors).toContain('"event":"email.transport_rejected"')
+  expect(errors).toContain('"template":"newsletter"')
+  expect(errors).not.toContain(body.to)
 })

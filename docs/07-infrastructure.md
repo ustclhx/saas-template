@@ -383,15 +383,24 @@ SENTRY_ENVIRONMENT=development|staging|production|smoke  # 服务端 SDK 开关�
 APP_VERSION                      # CI 完整提交 SHA；jobs 通过 --var 注入，web 在 Vite 构建时固化
 ```
 
-jobs 侧的邮件变量由 `@saas/config` 的 `withEmailEnv()` 校验（`apps/jobs/src/env.ts`），`resend` 通道缺少 `RESEND_API_KEY` / `EMAIL_FROM`、`cloudflare` 通道缺少 `EMAIL_FROM` 或 `EMAIL` 绑定时，消费者拒绝处理消息（消息留在队列中重试）。三个通道之间不自动回退。
+jobs 侧的邮件变量由 `@saas/config` 的 `withEmailEnv()` 校验（`apps/jobs/src/env.ts`），`resend` 通道缺少 `RESEND_API_KEY` / `EMAIL_FROM`、`cloudflare` 通道缺少 `EMAIL_FROM` 或 `EMAIL` 绑定时，jobs 按变量名报错、整批不确认，由队列按 `max_retries`（5 次）重投；重试用完仍未修好时平台丢弃这些邮件，jobs 只留下每次的环境校验报错（各通道相同，没有额外保留）。这项校验对 jobs 全局生效：缺配置期间定时任务和其他队列也会一起报错，与 Resend 缺密钥时相同。三个通道之间不自动回退。
 
 `EMAIL_TRANSPORT=cloudflare` 经 Cloudflare Email Sending 的 `send_email` 绑定 `EMAIL` 发信，不需要任何密钥；jobs 的 `wrangler.jsonc` 三个环境已声明该绑定（不限制发件地址），没开通发信时部署不受影响。启用步骤：
 
-1. 在发件域名所在账号开通发信：`pnpm --filter @saas/jobs exec wrangler email sending enable <域名>`，Cloudflare 自动添加退信子域的 MX / SPF / DKIM，域名没有 DMARC 时加 `p=reject`；用 `wrangler email sending list <域名>` 查开通状态；以后若有别的服务替该域名发信，先把 DMARC 改成 `p=none`。
+1. 在发件域名所在账号开通发信：`pnpm --filter @saas/jobs exec wrangler email sending enable <域名>`，Cloudflare 自动添加退信子域的 MX / SPF / DKIM，域名没有 DMARC 时加 `p=reject`；用 `wrangler email sending list <域名>` 查开通状态。已有别的服务替该域名发信时，先核对它的邮件 SPF 或 DKIM 是否对齐：已对齐不用改；未对齐才临时把 DMARC 改成 `p=none`，对齐后再恢复到 `p=quarantine` / `p=reject`。
 2. 给任意收件人发信需要 Workers Paid；Workers Free 只能发给已验证的收件地址。每账号每月含 3000 封，超出按量计费；新账号日额度共享（超额报 `E_DAILY_LIMIT_EXCEEDED`，不重试）。
 3. jobs 设 `EMAIL_TRANSPORT=cloudflare` 与 `EMAIL_FROM`（发件域名须是已开通的域名）。
 
-限制：只允许事务邮件（验证码、找回密码、通知）；`newsletter` 模板在该通道不发送、按不可重试失败记录，newsletter 需要 resend 通道。绑定没有幂等键，队列重试时可能重复投递同一封。自托管（Node）不支持该通道，选它会按变量名报错。出处：[Workers API 与错误码](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/)、[发信绑定](https://developers.cloudflare.com/email-service/configuration/send-bindings/)、[域名开通](https://developers.cloudflare.com/email-service/configuration/domains/)、[价格](https://developers.cloudflare.com/email-service/platform/pricing/)、[额度](https://developers.cloudflare.com/email-service/platform/limits/)（核对于 2026-12-14）。
+限制：
+
+- 只允许事务邮件（验证码、找回密码、通知）。cloudflare 通道下 `newsletter` 邮件会被丢弃（不发送、不重试），并记 error 级日志 `email.transport_rejected`（含模板名）；开 newsletter 的站请用 resend 通道。
+- 重试规则：官方的限流、服务内部错误、域名开通未完成三个错误码重试，其余错误码（含不认识的值，记为 `E_UNKNOWN`）不重试；没有错误码时，`TypeError`（官方说明为入参不符合接口）不重试，其他异常重试。失败只记固定的错误码摘要，不带原始错误，收件人和正文不会进日志或错误上报。
+- 绑定没有幂等键，队列重试时可能重复投递同一封。
+- 本地 `wrangler dev` 用模拟绑定，会把邮件内容打印到控制台并存成本地文件，本地只用测试收件人和测试数据（[本地发信模拟](https://developers.cloudflare.com/email-service/observability/local-development/sending/)）。
+- 自托管（Node）不支持该通道，选它会按变量名报错。
+- 绑定名 `EMAIL` 会占用 jobs 里同名的变量或密钥；项目已有名为 `EMAIL` 的变量或密钥时先改名，否则部署时冲突。
+
+出处：[Workers API 与错误码](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/)、[发信绑定](https://developers.cloudflare.com/email-service/configuration/send-bindings/)、[域名开通](https://developers.cloudflare.com/email-service/configuration/domains/)、[价格](https://developers.cloudflare.com/email-service/platform/pricing/)、[额度](https://developers.cloudflare.com/email-service/platform/limits/)（核对于 2026-12-14）。
 
 ### Bindings
 
