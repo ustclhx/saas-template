@@ -721,6 +721,9 @@ function pluginChecklist(options) {
   }))
 }
 
+/** Resend 密钥只属于 resend 通道；log 与 cloudflare 通道不需要 */
+const RESEND_KEY_NOTE = '仅 jobs，只在 EMAIL_TRANSPORT=resend 时需要；log 与 cloudflare 通道不需要'
+
 function selfhostChecklist(options) {
   const resources = [
     `OCI namespace：${options.imageNamespace}；替换 configure-owner 为自己的 registry owner，发布项目自身镜像`,
@@ -865,7 +868,7 @@ function cloudflareChecklist(options) {
       : []),
     `Workers：${options.name}-web、${options.name}-jobs（staging 使用 -staging 后缀）`,
     'Hyperdrive：提供数据库 app 账号连接串，为 HYPERDRIVE（关缓存）和 HYPERDRIVE_CACHED（开缓存）准备计划列出的配置',
-    'Resend：验证发件域名；本地 EMAIL_TRANSPORT=log 不需要凭据',
+    '邮件：本地 EMAIL_TRANSPORT=log 不需要凭据；线上二选一——cloudflare（wrangler email sending enable <域名>，不需要密钥，发给任意收件人需 Workers Paid，newsletter 不能走）或 resend（验证发件域名，配 RESEND_API_KEY）',
     '域名 / DNS 与 Cloudflare 部署账号。核对 APP_URL、routes 和 CI 的 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID',
     'Sentry：为 web / jobs 配置 DSN；CI 上传 source map 并使用部署提交 SHA 作为 release',
   ]
@@ -1310,7 +1313,8 @@ export async function createProject(input, source = root) {
   const pluginSecrets = checklist.plugins.flatMap(({ secrets }) => secrets)
   const vars = [...new Set([...checklist.vars, ...checklist.secrets, ...pluginSecrets])]
     .map(
-      (key) => `${key}=${key === 'APP_URL' ? options.url : key === 'PAYMENT_MODE' ? 'test' : ''}`,
+      (key) =>
+        `${key === 'RESEND_API_KEY' ? `# ${RESEND_KEY_NOTE}\n` : ''}${key}=${key === 'APP_URL' ? options.url : key === 'PAYMENT_MODE' ? 'test' : ''}`,
     )
     .join('\n')
   // 根目录只写本项目要配的密钥与变量清单；apps/web/.dev.vars.example 保留模板内容（含本地假值与说明）。
@@ -1336,7 +1340,7 @@ ${checklist.automaticResources.map((item) => `- ${item}`).join('\n')}
 
 ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
     : ''
-  let report = `# ${options.name} 初始化清单\n\n${cloudflareResources}\n\n## Worker Secrets\n\n${checklist.secrets.map((s) => (s === 'BOOTSTRAP_ADMIN_EMAILS' ? '- BOOTSTRAP_ADMIN_EMAILS（可选，仅 web：逗号分隔邮箱名单；已验证且未封禁才提升，空值禁用）' : `- ${s}`)).join('\n')}\n\n## 非敏感 Worker Vars\n\n${checklist.vars.map((s) => `- ${s}`).join('\n')}\n\n## GitHub staging environment Secrets（不写入 Worker）\n\n${checklist.ciSecrets.map((s) => `- ${s}`).join('\n')}\n\n部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。\n将 .github/workflows/deploy-staging.yml 的 STAGING_URL 占位值改为实际可访问的 staging URL，并核对该环境的 APP_URL。\n上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；把生产段 routes 的 configure-production-domain.invalid 改为生产主域并保留 custom_domain: true（需要 www 跳转时可再加对应的裸域或 www 一条）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。\nSENTRY_DSN 分别写入 web 与 jobs secrets；SENTRY_ENVIRONMENT 设为 staging、production 或临时验收专用 smoke。\nAPP_VERSION 使用同一个完整提交 SHA，CI 已负责注入。预发可以先不接 Sentry：GitHub staging environment 的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配时部署跳过 source map 上传并告警；接入时三项一并配置（只配一部分会报错）。生产 live 阶段仍按发布门禁要求配齐；手动部署按 docs/runbooks/sentry.md 操作。\n复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。\n自检只运行单元测试，集成测试需独立数据库与迁移配置；上线前另做 staging 验收。\n\n## 首次运行\n\n1. 迁移后运行 pnpm billing:seed，首次 free 的 models=[]。\n2. 为 web 配置可选 Worker secret BOOTSTRAP_ADMIN_EMAILS（本地填 apps/web/.dev.vars，逗号分隔、忽略大小写与两侧空白），名单内账号必须先验证邮箱且未封禁。\n3. 用名单账号登录；Google OAuth 返回已验证邮箱可直接提升，邮箱密码账号在账号设置验证后提升，已有账号重新登录也会检查。\n4. 在 /admin/models 创建模型，再到 /admin/billing/plans 为有效套餐（新用户通常为 free）多选模型 key 或 * 并保存；仅建模型或发积分仍不足以授权。\n5. models 在下一次请求生效；历史 key 会警告并保留，其他权益及价格不改。重跑 seed 保留已有 models，其他示例配置仍按 seed 更新。\n\n移除名单不会自动撤销既有管理员；需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下次登录会再次提升。\n线上通过 wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env staging 在 web Worker 配置；本地 .dev.vars 不上传。部署流水线不写入或替换此 secret；不要在模板、PR 或日志中保存真实邮箱。\n`
+  let report = `# ${options.name} 初始化清单\n\n${cloudflareResources}\n\n## Worker Secrets\n\n${checklist.secrets.map((s) => (s === 'BOOTSTRAP_ADMIN_EMAILS' ? '- BOOTSTRAP_ADMIN_EMAILS（可选，仅 web：逗号分隔邮箱名单；已验证且未封禁才提升，空值禁用）' : s === 'RESEND_API_KEY' ? `- RESEND_API_KEY（${RESEND_KEY_NOTE}）` : `- ${s}`)).join('\n')}\n\n## 非敏感 Worker Vars\n\n${checklist.vars.map((s) => `- ${s}`).join('\n')}\n\n## GitHub staging environment Secrets（不写入 Worker）\n\n${checklist.ciSecrets.map((s) => `- ${s}`).join('\n')}\n\n部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。\n将 .github/workflows/deploy-staging.yml 的 STAGING_URL 占位值改为实际可访问的 staging URL，并核对该环境的 APP_URL。\n上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；把生产段 routes 的 configure-production-domain.invalid 改为生产主域并保留 custom_domain: true（需要 www 跳转时可再加对应的裸域或 www 一条）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。\nSENTRY_DSN 分别写入 web 与 jobs secrets；SENTRY_ENVIRONMENT 设为 staging、production 或临时验收专用 smoke。\nAPP_VERSION 使用同一个完整提交 SHA，CI 已负责注入。预发可以先不接 Sentry：GitHub staging environment 的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配时部署跳过 source map 上传并告警；接入时三项一并配置（只配一部分会报错）。生产 live 阶段仍按发布门禁要求配齐；手动部署按 docs/runbooks/sentry.md 操作。\n复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。\n自检只运行单元测试，集成测试需独立数据库与迁移配置；上线前另做 staging 验收。\n\n## 首次运行\n\n1. 迁移后运行 pnpm billing:seed，首次 free 的 models=[]。\n2. 为 web 配置可选 Worker secret BOOTSTRAP_ADMIN_EMAILS（本地填 apps/web/.dev.vars，逗号分隔、忽略大小写与两侧空白），名单内账号必须先验证邮箱且未封禁。\n3. 用名单账号登录；Google OAuth 返回已验证邮箱可直接提升，邮箱密码账号在账号设置验证后提升，已有账号重新登录也会检查。\n4. 在 /admin/models 创建模型，再到 /admin/billing/plans 为有效套餐（新用户通常为 free）多选模型 key 或 * 并保存；仅建模型或发积分仍不足以授权。\n5. models 在下一次请求生效；历史 key 会警告并保留，其他权益及价格不改。重跑 seed 保留已有 models，其他示例配置仍按 seed 更新。\n\n移除名单不会自动撤销既有管理员；需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下次登录会再次提升。\n线上通过 wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env staging 在 web Worker 配置；本地 .dev.vars 不上传。部署流水线不写入或替换此 secret；不要在模板、PR 或日志中保存真实邮箱。\n`
   if (!options.billingEnabled) {
     report = report
       .replace(

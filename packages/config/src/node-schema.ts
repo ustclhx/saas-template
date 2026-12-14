@@ -142,6 +142,7 @@ const nodeEnvBaseSchema = /* @__PURE__ */ (() =>
     AI_GATEWAY_ID: z.string().optional(),
     AI_GATEWAY_TOKEN: secret.optional(),
     RESEND_API_KEY: secret.optional(),
+    // 不含 cloudflare：Cloudflare 发信只有 Workers 绑定，自托管选它在这里按变量名报错
     EMAIL_TRANSPORT: z.enum(['log', 'resend', 'smtp']).default('log'),
     EMAIL_FROM: mailbox.optional(),
     EMAIL_REPLY_TO: mailbox.optional(),

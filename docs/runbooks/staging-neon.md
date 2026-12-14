@@ -165,7 +165,7 @@ STAGING_URL="$STAGING_URL" pnpm --filter @saas/web exec playwright test --projec
 pnpm staging:check-secrets
 ```
 
-脚本按默认功能核对两个 Worker 的 secret 名称；关闭 OAuth/支付等功能时按 `template.config.ts` 与实际消费者解释缺项。必需项缺失退出 1，可选项缺失仍列出。web 必需 Auth、Turnstile、OAuth 四项、Stripe 两项、PayPal 三项；jobs 必需 Stripe 两项和 PayPal 三项。可选为 RESEND_API_KEY、AI_GATEWAY_TOKEN、SENTRY_DSN。真值只通过标准输入写 Wrangler，覆盖已有密钥需明确用户授权；Stripe 仅 Test mode，PayPal 仅 Sandbox，webhook 事件按 P2 runbook。
+脚本按默认功能核对两个 Worker 的 secret 名称；关闭 OAuth/支付等功能时按 `template.config.ts` 与实际消费者解释缺项。必需项缺失退出 1，可选项缺失仍列出。web 必需 Auth、Turnstile、OAuth 四项、Stripe 两项、PayPal 三项；jobs 必需 Stripe 两项和 PayPal 三项。可选为 RESEND_API_KEY（log 与 cloudflare 邮件通道不需要）、AI_GATEWAY_TOKEN、SENTRY_DSN。真值只通过标准输入写 Wrangler，覆盖已有密钥需明确用户授权；Stripe 仅 Test mode，PayPal 仅 Sandbox，webhook 事件按 P2 runbook。
 
 <!-- template-only:start -->
 AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权已开启，账号/Gateway ID 的 web staging vars 与经 stdin 配置的 `AI_GATEWAY_TOKEN` 已部署；secrets 检查及启动配置验收（5.4）通过，见顶部证据。权限仅限当前账户，Cloudflare 无法限单个 Gateway。S3 令牌 `files-staging-s3` 仅授权该桶对象读写、永久有效，凭据已按用户授权保存 `.env.staging-r2`（git 忽略、600、明文），剪贴板已清空；绑定由媒体 change 接入。资源创建不代表 AI 或媒体联通验收；涉及付款/绑卡/条款时交给用户。

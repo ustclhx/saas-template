@@ -29,8 +29,9 @@ export function nodeStorageConfig(env: NodeEnv): NodeStorageConfig | undefined {
   }
 }
 
+/** Cloudflare 发信只有 Workers 绑定，自托管不支持；node-schema 的 EMAIL_TRANSPORT 取值不含它 */
 export type NodeEmailTransportConfig =
-  | EmailTransportConfig
+  | Exclude<EmailTransportConfig, { readonly transport: 'cloudflare' }>
   | {
       readonly transport: 'smtp'
       readonly host: string

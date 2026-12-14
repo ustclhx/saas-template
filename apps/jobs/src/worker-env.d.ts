@@ -13,6 +13,8 @@ declare global {
       PLAUSIBLE_SITES?: string
       CRON_PROFILE?: string
       FILES: R2Bucket
+      /** Cloudflare Email Sending 绑定：EMAIL_TRANSPORT=cloudflare 时发事务邮件 */
+      EMAIL: SendEmail
       EVENTS_QUEUE: Queue<
         | import('@saas/billing').BillingQueueMessage
         | import('./notifications/operations.ts').OperationsQueueMessage

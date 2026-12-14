@@ -51,6 +51,7 @@
 | Anthropic | — | 申请 API Key，或存入 AI Gateway Provider Keys | `packages/ai/src/text/model.ts`、`docs/06-ai.md` | [API 概览](https://platform.claude.com/docs/en/api/overview) | 2026-10-15 | 模拟 |
 | Google AI Studio | — | 申请 Gemini API Key（`GOOGLE_API_KEY`） | `packages/ai/src/text/model.ts`、`docs/06-ai.md` | [API keys](https://aistudio.google.com/docs/api-key) | 2026-10-15 | 模拟 |
 | Resend | `check-secrets.mjs` 核对密钥名 | 添加发信域名并按控制台提示配置 DNS，等待 Verified | `packages/email/src/resend.ts`、`docs/04-auth-and-tenancy.md`、`docs/runbooks/production-neon.md` | [域名](https://resend.com/docs/dashboard/domains/introduction)、[查询域名](https://resend.com/docs/api-reference/domains/get-domain) | 2026-11-25 | 文档 |
+| Cloudflare Email Sending | `deploy-cloudflare` 技能：`wrangler email sending list <域名>` 查发件域名开通状态 | `wrangler email sending enable <域名>` 开通发件域名（自动写 DNS）；jobs 设 `EMAIL_TRANSPORT=cloudflare` 与 `EMAIL_FROM`；发给任意收件人需 Workers Paid | `packages/email/src/cloudflare.ts`、`apps/jobs/src/queues/email.ts`、`apps/jobs/wrangler.jsonc`、`docs/07-infrastructure.md` | [Workers API 与错误码](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/)、[发信绑定](https://developers.cloudflare.com/email-service/configuration/send-bindings/)、[域名](https://developers.cloudflare.com/email-service/configuration/domains/)、[价格](https://developers.cloudflare.com/email-service/platform/pricing/)、[额度](https://developers.cloudflare.com/email-service/platform/limits/) | 2026-12-14 | 文档 |
 | Google OAuth | `check-secrets.mjs` 核对密钥名 | 在 Google Cloud 创建 OAuth 客户端，登记回调 `/api/auth/callback/google` | `apps/web/src/features/auth/options.ts`、`packages/auth/src/env.ts`、`docs/04-auth-and-tenancy.md` | [Web 服务端 OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) | 2026-10-04 | 模拟 |
 | GitHub OAuth | `check-secrets.mjs` 核对密钥名 | 在 Developer settings 创建 OAuth App，登记回调 `/api/auth/callback/github` | `apps/web/src/features/auth/options.ts`、`packages/auth/src/env.ts`、`docs/04-auth-and-tenancy.md` | [授权 OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) | 2026-10-04 | 模拟 |
 | Plausible | `pnpm growth:provision --only plausible` 经 SSH / `bin/plausible rpc` 查站点、目标与自定义属性，执行模式补齐缺项。发布门禁核对页面注入的站点 | 配置自建实例、SSH 与属主邮箱。RPC 不可用时在后台补齐站点、目标与属性 | `scripts/growth/steps/plausible.mjs`、`apps/web/src/features/analytics/`、`docs/analytics.md` | [Community Edition v3.2.1](https://github.com/plausible/community-edition/tree/v3.2.1)、[RPC 对应源码](https://github.com/plausible/analytics/tree/v3.2.1)、[目标配置](https://plausible.io/docs/goal-conversions) | 2026-12-02 | 真账号 |
@@ -91,6 +92,7 @@
 - Plausible：2026-11-05 模板 staging；衍生项目 2026-11-12 生产双站另有记录。
 - GitHub Actions 与 GHCR：最近记录的发布 run 为 2026-10-18。
 - Caddy 与 ACME、S3 兼容对象存储（外部 R2）、WAL-G、Valkey：2026-10-16 自托管服务器实机验收。
+- Cloudflare Email Sending：2026-12-14 按官方文档核对绑定接口、错误码与开通方式，单元测试用模拟绑定；尚无真实发送记录，因此标 `文档`。
 - Resend：2026-10-16 只用 DoH 核对了 DNS 记录，没有真实发送记录，因此标 `文档`（按官方文档于 2026-11-25 核对）。
 - OpenAI：只有本地兼容 SSE 夹具（`add-selfhost-foundation`）；Anthropic、Google AI Studio：只有模型构造与能力单测（`add-ai-text-chat`）。
 - Google / GitHub OAuth：P1 只做了 mock 回调。Telegram、Discord、PostHog：`add-observability-and-optional-features` 的单测与 e2e。
@@ -114,6 +116,7 @@ wrangler 配置中部署必需的资源 ID 与录制夹具（`packages/billing/s
 |---|---|---|
 | PayPal | 已注册 Webhook 与订阅事件 | [Webhooks Management v1 · List webhooks](https://developer.paypal.com/api/webhooks/v1) |
 | Resend | 发信域名验证状态 | [Retrieve Domain](https://resend.com/docs/api-reference/domains/get-domain) |
+| Cloudflare Email Sending | 发件域名开通状态与设置、发信量和送达率（2026-12-14 核对） | `wrangler email sending list [域名]` / `wrangler email sending settings <域名>`（[Wrangler 4.146 帮助](https://developers.cloudflare.com/email-service/configuration/domains/)）、账户发信额度 `GET /accounts/{account_id}/email/sending/limits`（[Get limits](https://developers.cloudflare.com/api/email-sending/limits/methods/get/)）、[Email Sending REST API](https://developers.cloudflare.com/api/resources/email_sending/)、[发信统计（GraphQL）](https://developers.cloudflare.com/email-service/observability/metrics-analytics/) |
 | Cloudflare Hyperdrive | 配置的源站与缓存设置 | [`wrangler hyperdrive get`](https://developers.cloudflare.com/hyperdrive/reference/wrangler-commands/) |
 | Cloudflare R2 | 桶的 CORS 规则 | [`wrangler r2 bucket cors list`](https://developers.cloudflare.com/r2/reference/wrangler-commands/) |
 | GitHub Actions | environments、保护规则与 secrets 名称 | [Environments API](https://docs.github.com/en/rest/deployments/environments) |

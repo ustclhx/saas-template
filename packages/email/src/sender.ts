@@ -19,7 +19,8 @@ export interface EmailMessage {
   /** 回复地址；缺省时使用发送方的默认值 */
   readonly replyTo?: string
   /**
-   * 稳定业务身份：Resend 在服务商去重窗口内使用幂等键；SMTP 生成稳定 Message-ID，仍可能重复投递。
+   * 稳定业务身份：Resend 在服务商去重窗口内使用幂等键；SMTP 生成稳定 Message-ID，仍可能重复投递；
+   * Cloudflare 通道没有服务商去重，重试可能重复投递。
    * 队列重试时应传入同一个值（如消息 ID），实际去重取决于所选通道。
    */
   readonly idempotencyKey?: string
@@ -38,6 +39,8 @@ export interface EmailSender {
 /**
  * 发送失败。`retryable` 表示是否值得重试（服务商 5xx、429、网络错误），
  * 队列消费者据此决定 `retry()` 还是放弃。错误信息不包含收件人与邮件内容。
+ * Cloudflare 通道的例外：绑定抛出没有错误码的 TypeError（官方说明为入参不符合接口）时不重试，
+ * 其他没有错误码的异常仍按暂时性失败重试；该通道的失败一律不附带原始错误（见 cloudflare.ts）。
  */
 export class EmailSendError extends Error {
   override readonly name = 'EmailSendError'

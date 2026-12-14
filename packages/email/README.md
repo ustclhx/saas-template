@@ -1,6 +1,7 @@
 # Email
 
-`@saas/email` 提供 React Email 模板、`EmailSender`、fetch Resend sender；
+`@saas/email` 提供 React Email 模板、`EmailSender`、fetch Resend sender、Cloudflare `send_email` 绑定 sender
+（`createCloudflareEmailSender`，结构类型、不导入 Cloudflare 包；只发事务邮件，newsletter 需要 Resend）；
 `@saas/email/queue` 是不加载模板的 producer 消息入口。
 Node SMTP 仅从 `@saas/email/node` 显式导入，锁定 **Nodemailer 10.1.0**（自带类型）。
 中立入口与 CF consumer 不导入此子入口。
@@ -120,7 +121,7 @@ SMTP 接受后确认前存在不确定结果，可能重复投递；稳定 Messa
 
 1. **`packages/config/src/node-schema.ts`**：Node 专用 schema 接受
    `EMAIL_TRANSPORT=log|resend|smtp`，默认仍为 `log`。保持 CF 的 `withEmailEnv`
-   与 `EMAIL_TRANSPORTS=log|resend` 不变；Node schema 不再经该 helper 把 enum
+   与 `EMAIL_TRANSPORTS=log|resend|cloudflare`（cloudflare 只在 Workers 可用）不变；Node schema 不再经该 helper 把 enum
    覆盖回 CF 枚举。`nodeEnvSchema` 与 `nodeEnvSchemaFor` 共用 Node 邮件校验。
    新增 `SMTP_HOST`（hostname/IP，非 URL、无凭据/空白/路径）、`SMTP_PORT`
    （coerce 整数 1–65535，无默认）、`SMTP_TLS_MODE`

@@ -26,7 +26,7 @@
                                                      │  + cloudflared         │
                                                      │  + 备份(WAL-G → R2)    │
                                                      └────────────────────────┘
- 外部服务：Resend（邮件）· Stripe / PayPal（支付，Webhook 回调 apps/web）
+ 外部服务：Resend 或 Cloudflare Email Sending（邮件）· Stripe / PayPal（支付，Webhook 回调 apps/web）
           fal.ai 等（媒体生成，Webhook 回调 apps/web）· Sentry（错误）
 ```
 
@@ -53,7 +53,7 @@
 | AI 文本 | Vercel AI SDK + Cloudflare AI Gateway | |
 | AI 媒体 | 自定义 `MediaProvider`，首个实现 fal.ai | |
 | 后台任务 | Cloudflare Workflows、Queues、Cron Triggers | |
-| 邮件 | Resend + React Email | 通过 Queue 异步发送 |
+| 邮件 | React Email；发送通道 Resend、Cloudflare Email Sending（事务邮件）或自托管 SMTP，默认 log 不外发 | 通过 Queue 异步发送 |
 | 人机验证 | Cloudflare Turnstile | |
 | 监控 | Sentry（`@sentry/cloudflare`）、Workers Logs、Web Analytics | PostHog 可选 |
 | 测试 | Vitest（`@cloudflare/vitest-plugin`）、Playwright | |
