@@ -4,6 +4,7 @@ import { createDb } from '@saas/db'
 import { isUuidV7, newId } from '@saas/shared'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAuth } from '../src/index.ts'
+import { EMAIL_OTP_EXPIRES_IN_SECONDS } from '../src/otp-expiry.ts'
 import {
   AUTH_ERROR_LOG,
   app,
@@ -141,6 +142,12 @@ describe('邮箱验证码', () => {
     const address = email('otp-on')
     const res = await post('/email-otp/send-verification-otp', { email: address, type: 'sign-in' })
     expect(res.status).toBe(200)
+    // 验证码实际有效期取 otp-expiry.ts，与登录页、邮件文案同一来源
+    const row = await createDb(env.HYPERDRIVE).query.verification.findFirst({
+      where: (v, { eq }) => eq(v.identifier, `sign-in-otp-${address}`),
+    })
+    const seconds = ((row?.expiresAt.getTime() ?? 0) - (row?.createdAt.getTime() ?? 0)) / 1000
+    expect(Math.round(seconds)).toBe(EMAIL_OTP_EXPIRES_IN_SECONDS)
     expect(sent).toEqual([
       { type: 'otp', to: address, otp: expect.stringMatching(/^\d{6}$/), purpose: 'sign-in' },
     ])
@@ -220,37 +227,44 @@ describe('认证异常不外泄收件地址与验证码', () => {
     return lines
   }
 
-  it('发码时数据库写入失败：日志只有固定错误类别，不含收件地址、验证码与 SQL 参数', async () => {
-    // 只读连接让写入验证码记录真实失败（25006），Drizzle 异常的 message 带 SQL 参数（收件地址、明文验证码）
-    const db = createDb(env.HYPERDRIVE, { connection: { default_transaction_read_only: true } })
-    const rows: { identifier?: string; value?: string }[] = []
-    const insert = db.insert.bind(db)
-    db.insert = ((table: Parameters<typeof insert>[0]) => {
-      const builder = insert(table)
-      const values = builder.values.bind(builder)
-      builder.values = ((row: (typeof rows)[number]) => {
-        rows.push(row)
-        return values(row as never)
-      }) as typeof builder.values
-      return builder
-    }) as typeof db.insert
-    const { post, sent } = baseSetup({ db })
-    const address = email('leak-probe')
-    const lines = captureConsole()
+  it.each(['handler', 'fetch'] as const)(
+    '发码时数据库写入失败（%s 入口）：返回空体 500，日志只有固定错误类别，不含收件地址、验证码与 SQL 参数',
+    async (entry) => {
+      // 只读连接让写入验证码记录真实失败（25006），Drizzle 异常的 message 带 SQL 参数（收件地址、明文验证码）
+      const db = createDb(env.HYPERDRIVE, { connection: { default_transaction_read_only: true } })
+      const rows: { identifier?: string; value?: string }[] = []
+      const insert = db.insert.bind(db)
+      db.insert = ((table: Parameters<typeof insert>[0]) => {
+        const builder = insert(table)
+        const values = builder.values.bind(builder)
+        builder.values = ((row: (typeof rows)[number]) => {
+          rows.push(row)
+          return values(row as never)
+        }) as typeof builder.values
+        return builder
+      }) as typeof db.insert
+      const { post, sent } = baseSetup({ db, entry })
+      const address = email('leak-probe')
+      const lines = captureConsole()
 
-    const res = await post('/email-otp/send-verification-otp', { email: address, type: 'sign-in' })
-    expect(res.status).toBe(500)
-    expect(sent).toEqual([])
-    const otp = rows.find((row) => row.identifier?.includes(address))?.value?.split(':')[0]
-    expect(otp).toMatch(/^\d{6}$/)
+      const res = await post('/email-otp/send-verification-otp', {
+        email: address,
+        type: 'sign-in',
+      })
+      expect(res.status).toBe(500)
+      expect(await res.text()).toBe('')
+      expect(sent).toEqual([])
+      const otp = rows.find((row) => row.identifier?.includes(address))?.value?.split(':')[0]
+      expect(otp).toMatch(/^\d{6}$/)
 
-    const output = lines.join('\n')
-    expect(output).not.toContain(address.split('@')[0])
-    expect(output).not.toContain(otp)
-    expect(output).not.toMatch(/params|Failed query|insert into/i)
-    expect(output).toContain('"event":"auth.api_error"')
-    expect(output).toContain('"dbCode":"25006"')
-  })
+      const output = lines.join('\n')
+      expect(output).not.toContain(address.split('@')[0])
+      expect(output).not.toContain(otp)
+      expect(output).not.toMatch(/params|Failed query|insert into/i)
+      expect(output).toContain('"event":"auth.api_error"')
+      expect(output).toContain('"dbCode":"25006"')
+    },
+  )
 
   it('正常发码不输出日志', async () => {
     const { post, sent } = setup()

@@ -5,7 +5,8 @@ import {
 } from 'cloudflare:test'
 import { env, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers'
 import { NonRetryableError } from '@saas/platform'
-import { instrumentWorkflowWithSentry } from '@sentry/cloudflare'
+import { instrumentWorkflowWithSentry, withSentry } from '@sentry/cloudflare'
+import { DrizzleQueryError } from 'drizzle-orm'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as mediaRunner from '../../../plugins/media/src/jobs/media-runner.ts'
 import templateConfig from '../../../template.config.ts'
@@ -339,4 +340,68 @@ it('does not initialize or send from the local handler even when a DSN is presen
   ).rejects.toThrow('Unknown cron')
   await waitOnExecutionContext(ctx)
   expect(send).not.toHaveBeenCalled()
+})
+
+// 合成数据：形状同真实发码失败（Drizzle 查询异常的 message 带参数，cause 是带 SQLSTATE 的驱动异常）
+const LEAK_ADDRESS = 'leak-probe@example.test'
+const LEAK_OTP = '482913'
+function databaseFailure() {
+  const driver = Object.assign(new Error('cannot execute INSERT in a read-only transaction'), {
+    name: 'PostgresError',
+    code: '25006',
+  })
+  return new DrizzleQueryError(
+    'insert into "verification" ("identifier", "value") values ($1, $2)',
+    [`sign-in-otp-${LEAK_ADDRESS}`, `${LEAK_OTP}:0`],
+    driver,
+  )
+}
+
+async function capturedEvent(error: unknown) {
+  const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 200 }))
+  const ctx = createExecutionContext()
+  const handler = withSentry(sentryOptions, {
+    scheduled() {
+      throw error
+    },
+  } as ExportedHandler<Cloudflare.Env>)
+  await expect(
+    Promise.resolve(
+      handler.scheduled?.(
+        createScheduledController({ cron: 'fixture' }),
+        { ...env, SENTRY_DSN: 'https://fixture@example.test/1', SENTRY_ENVIRONMENT: 'staging' },
+        ctx,
+      ),
+    ),
+  ).rejects.toBe(error)
+  await waitOnExecutionContext(ctx)
+  const [event] = sentryEvents(send)
+  send.mockRestore()
+  return event as { exception: { values: { type: string; value: string }[] } }
+}
+
+it.each([
+  ['cause 链', () => new Error('job failed', { cause: databaseFailure() })],
+  [
+    'AggregateError.errors',
+    () => new AggregateError([new Error('other'), databaseFailure()], 'jobs failed'),
+  ],
+])('SDK 展开的数据库异常（%s）各层只上报固定类别，不含参数', async (_name, build) => {
+  const event = await capturedEvent(build())
+  const text = JSON.stringify(event)
+  expect(event.exception.values.length).toBeGreaterThan(1)
+  expect(text).not.toMatch(new RegExp(`${LEAK_ADDRESS}|${LEAK_OTP}|Failed query|insert into`))
+  expect(new Set(event.exception.values.map((v) => v.value))).toEqual(
+    new Set(['database_error 25006']),
+  )
+})
+
+it('普通异常的文本照常上报', async () => {
+  const event = await capturedEvent(
+    new Error('fixture outer', { cause: new Error('fixture inner') }),
+  )
+  expect(event.exception.values.map((v) => v.value).sort()).toEqual([
+    'fixture inner',
+    'fixture outer',
+  ])
 })

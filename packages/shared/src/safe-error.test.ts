@@ -72,3 +72,19 @@ it('Sentry 事件里数据库查询异常的各层消息换成固定类别', () 
     expect.objectContaining({ exception: plain.exception }),
   )
 })
+
+it('AggregateError.errors 与多层 cause 里的数据库异常同样识别，循环引用不卡死', () => {
+  const aggregate = new AggregateError([new Error('other'), drizzleError('25006')], 'jobs failed')
+  expect(safeErrorSummary(aggregate)).toEqual({ errorType: 'database_error', dbCode: '25006' })
+  const wrapped = new Error('outer', { cause: new Error('middle', { cause: aggregate }) })
+  expect(isDatabaseError(wrapped)).toBe(true)
+  const loop: Error & { cause?: unknown } = new Error('loop')
+  loop.cause = new AggregateError([loop])
+  expect(isDatabaseError(loop)).toBe(false)
+  expect(redact({ error: aggregate })).toEqual({
+    error: { name: 'AggregateError', message: 'database_error 25006', stack: expect.any(String) },
+  })
+  expect(redact({ error: new AggregateError([new Error('x')], 'plain') })).toMatchObject({
+    error: { message: 'plain' },
+  })
+})

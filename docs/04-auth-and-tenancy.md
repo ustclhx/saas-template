@@ -6,7 +6,7 @@
 - 邮箱 + 密码。**默认不强制验证邮箱**（`auth.requireEmailVerification = false`）：注册后即可登录使用，注册时不发送验证邮件；用户领取注册赠送积分时才触发验证（发送验证邮件，验证完成后发放，见 05-billing §4「注册赠送防刷」），也可以在「个人资料与安全」页中主动验证。设为 `true` 时注册即发送验证邮件，未验证不能登录。OAuth 提供方返回已验证邮箱的账号直接视为已验证。
   - 「发送验证邮件」入口：`POST /api/auth/send-verification-email`（`{ email, callbackURL }`，客户端为 `authClient.sendVerificationEmail`），「个人资料与安全」页与领取注册赠送积分都用它；已登录时只能为自己的邮箱发送，免 Turnstile，但与其他发信入口一样按 IP + 邮箱限流。
   - 强制验证时，未验证账号的密码登录返回 403 `EMAIL_NOT_VERIFIED`，并自动重发一封验证邮件（`sendOnSignIn`）；点击链接后自动登录。实现见 `packages/auth/src/email-verification.ts`。
-- 邮箱验证码（`emailOTP` 插件，开关 `auth.emailOtp`）。插件自带的验证码找回 / 重置密码接口（`/forget-password/email-otp`、`/email-otp/request-password-reset`、`/email-otp/reset-password`）跟随 `auth.emailPassword`：关闭邮箱密码时这三个接口返回 404，`/email-otp/send-verification-otp` 的 `forget-password` 类型照常返回成功但不发邮件（`packages/auth/src/auth.ts` 的 `EMAIL_OTP_PASSWORD_RESET_PATHS`）。
+- 邮箱验证码（`emailOTP` 插件，开关 `auth.emailOtp`），有效期 `packages/auth/src/otp-expiry.ts`（插件 `expiresIn`、登录页与邮件文案共用）。插件自带的验证码找回 / 重置密码接口（`/forget-password/email-otp`、`/email-otp/request-password-reset`、`/email-otp/reset-password`）跟随 `auth.emailPassword`：关闭邮箱密码时这三个接口返回 404，`/email-otp/send-verification-otp` 的 `forget-password` 类型照常返回成功但不发邮件（`packages/auth/src/auth.ts` 的 `EMAIL_OTP_PASSWORD_RESET_PATHS`）。
 - 魔法链接（`magicLink` 插件，开关 `auth.magicLink`）；两者可同时开启
 - OAuth：Google、GitHub（可扩展其他 provider）
 - 可选：两步验证（开关 `auth.twoFactor`，默认关，只作用于密码登录，见下文「两步验证」）、Passkey（后续）
@@ -22,8 +22,8 @@
 | `twoFactor` | 两步验证：验证器验证码与备用码（`auth.twoFactor`） |
 
 ### 认证日志与错误上报
-- Better Auth 的库日志与接口未捕获异常只记固定错误类别（`packages/auth/src/auth-log.ts`）：库日志为 `auth.library_log`（错误类型、数据库 SQLSTATE 错误码、错误名），接口异常为 `auth.api_error`（路径与同样的类别），请求 ID 等由结构化日志上下文带上；不记录原始异常 message、SQL 参数和 cause 链，因此数据库失败时收件地址、明文验证码与会话令牌不会进日志。为此开启了 `onAPIError.throw`：未捕获异常由 `createAuth` 返回的 `handler` 记录后返回 500，APIError 仍按原状态码返回。
-- 结构化日志（`redact`）与 Sentry 的 `beforeSend`（`sentryBeforeSend`）对数据库查询异常（Drizzle 查询异常或带 SQLSTATE 的驱动异常，`packages/shared/src/safe-error.ts`）同样只保留错误类型、错误码与调用栈；其他异常照旧。
+- Better Auth 的库日志与接口未捕获异常只记固定错误类别（`packages/auth/src/auth-log.ts`）：库日志为 `auth.library_log`（错误类型、数据库 SQLSTATE 错误码、错误名），接口异常为 `auth.api_error`（路径与同样的类别），请求 ID 等由结构化日志上下文带上；不记录原始异常 message、SQL 参数和 cause 链，因此数据库失败时收件地址、明文验证码与会话令牌不会进日志。为此开启了 `onAPIError.throw`：未捕获异常由 `createAuth` 返回的 `handler` 记录后返回空体 500（`fetch` 与 `handler` 是同一个入口），APIError 仍按原状态码返回。
+- 结构化日志（`redact`）与 Sentry 的 `beforeSend`（`sentryBeforeSend`）对数据库查询异常（Drizzle 查询异常或带 SQLSTATE 的驱动异常，出现在异常本身、`cause` 链或 `AggregateError.errors` 里都算，`packages/shared/src/safe-error.ts`）同样只保留错误类型、错误码与调用栈；其他异常照旧。
 
 ### 跨运行时适配要点
 - 每个请求创建 `auth` 实例（`createAuth(env, db, deps)`），env 仅含标量配置；`deps.cache`、`deps.rateLimiter`、`deps.clientIp` 由可信入口注入。内部用本请求的 Drizzle facade（Drizzle adapter，provider `pg`）；Node facade 借用进程池，CF 使用请求客户端。

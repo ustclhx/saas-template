@@ -140,6 +140,8 @@ export interface SetupOptions {
   readonly maxSeats?: number
   /** siteverify 超时（默认 8 s）；超时用例取很小的值 */
   readonly turnstileTimeoutMs?: number
+  /** 请求走 createAuth 返回的哪个入口（两者应等价），默认 handler */
+  readonly entry?: 'handler' | 'fetch'
 }
 
 /**
@@ -203,7 +205,7 @@ export function setup(options: SetupOptions = {}) {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     auth = makeAuth(createCloudflareRequestMetadata(req).clientIp)
-    return auth.handler(req)
+    return options.entry === 'fetch' ? auth.fetch(req) : auth.handler(req)
   }
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     request('POST', path, body, headers)

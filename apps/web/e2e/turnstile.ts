@@ -22,21 +22,29 @@ export type SiteverifyBranch = keyof typeof SITEVERIFY_BRANCH_TOKENS
 
 // 每次回调（首次渲染与每次 reset）依次取出 tokens 中的一个，取完后回调假令牌。
 // 是否回调在定时器里判断：小组件在定时器触发前被移除（如 StrictMode 重新挂载）时不消耗队列。
-const stub = (tokens: readonly string[]) => `
+const stub = (
+  tokens: readonly string[],
+  failRenders: Readonly<Record<string, readonly number[]>>,
+) => `
 (() => {
   const widgets = new Map()
   const queue = ${JSON.stringify(tokens)}
+  const failRenders = ${JSON.stringify(failRenders)}
+  const renders = {}
   let next = 0
   const issue = (id) => {
     setTimeout(() => {
       const w = widgets.get(id)
-      if (w) w.callback(queue.length > 0 ? queue.shift() : ${JSON.stringify(DUMMY_TURNSTILE_TOKEN)})
+      if (w && w.fail) w['error-callback']()
+      else if (w) w.callback(queue.length > 0 ? queue.shift() : ${JSON.stringify(DUMMY_TURNSTILE_TOKEN)})
     }, 50)
   }
   window.turnstile = {
     render(container, options) {
       const id = String(++next)
-      widgets.set(id, options)
+      renders[options.action] = (renders[options.action] ?? 0) + 1
+      const fail = (failRenders[options.action] ?? []).includes(renders[options.action])
+      widgets.set(id, { ...options, fail })
       container.setAttribute('data-turnstile-stub', id)
       issue(id)
       return id
@@ -48,12 +56,19 @@ const stub = (tokens: readonly string[]) => `
 `
 
 /**
+ * `failRenders`：按动作名列出第几次渲染（从 1 数）的小组件改为回调 error-callback，模拟加载或验证失败。
  * `tokens`：先依次发出这些令牌（例如 SITEVERIFY_BRANCH_TOKENS 中的故障令牌），每次 `reset()` 换下一个，
  * 用完后恢复为假令牌，用来测「失败 → 换新令牌 → 成功」。同一页面再次调用时以后一次为准。
  */
-export async function stubTurnstile(page: Page, options: { tokens?: readonly string[] } = {}) {
+export async function stubTurnstile(
+  page: Page,
+  options: {
+    tokens?: readonly string[]
+    failRenders?: Readonly<Record<string, readonly number[]>>
+  } = {},
+) {
   if (process.env.E2E_REAL_TURNSTILE === '1') return
-  const body = stub(options.tokens ?? [])
+  const body = stub(options.tokens ?? [], options.failRenders ?? {})
   await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route) =>
     route.fulfill({ contentType: 'text/javascript', body }),
   )

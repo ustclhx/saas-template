@@ -410,14 +410,18 @@ function useCooldown(seconds: number) {
 
 /**
  * 第二步的重发验证码：走发码接口，人机验证的动作名是 send-otp，不能用登录这一步的令牌。
- * 开启人机验证时点重发才渲染发码用的小组件，拿到令牌后发送；进入第二步与每次重发成功后冷却 60 秒。
+ * 开启人机验证时点重发才渲染发码用的小组件：等令牌（verifying）与发送中（sending）分开，
+ * 拿到令牌只发送一次；小组件加载、渲染或验证失败时按钮恢复可点，再点会换一个新的小组件重试，
+ * 留在第二步，邮箱与已输入的验证码不变。进入第二步与每次重发成功后冷却 60 秒。
  */
 function useOtpResend(siteKey: string | null, email: string) {
-  const [pending, setPending] = useState(false)
-  const turnstile = useTurnstile(pending ? siteKey : null, 'send-otp')
+  const [phase, setPhase] = useState<'idle' | 'verifying' | 'sending'>('idle')
+  const [instance, setInstance] = useState(0)
+  const turnstile = useTurnstile(phase === 'idle' ? null : siteKey, 'send-otp', instance)
   const { error, setError, run } = useAuthRequest(turnstile)
   const cooldown = useCooldown(RESEND_COOLDOWN_SECONDS)
   const send = async () => {
+    setPhase('sending')
     const data = await run((headers) =>
       authClient().emailOtp.sendVerificationOtp({
         email,
@@ -425,25 +429,32 @@ function useOtpResend(siteKey: string | null, email: string) {
         fetchOptions: { headers },
       }),
     )
-    setPending(false)
+    setPhase('idle')
     if (data) cooldown.restart()
   }
   const token = turnstile.token
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在拿到新令牌时发送一次
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在等令牌阶段拿到令牌时发送一次
   useEffect(() => {
-    if (pending && token) void send()
-  }, [pending, token])
+    if (phase === 'verifying' && token) void send()
+  }, [phase, token])
+  const verifyFailed = phase === 'verifying' && turnstile.failed
   return {
     error,
     setError,
-    pending,
     remaining: cooldown.remaining,
+    /** 冷却中、等令牌（未失败）或发送中不可点 */
+    disabled:
+      cooldown.remaining > 0 || phase === 'sending' || (phase === 'verifying' && !verifyFailed),
     widget: turnstile.widget,
     start: () => {
       setError(null)
-      setPending(true)
-      // 未开启人机验证时直接发送；开启时等上面的小组件给出令牌
-      if (!siteKey) void send()
+      if (!siteKey) {
+        void send()
+        return
+      }
+      // 首次点击挂上小组件；失败后再点换一个新的小组件
+      if (verifyFailed) setInstance((value) => value + 1)
+      setPhase('verifying')
     },
   }
 }
@@ -495,7 +506,7 @@ function OtpVerify({
                   type="button"
                   variant="link"
                   className="h-auto px-0 tabular-nums pointer-coarse:h-auto"
-                  disabled={resend.remaining > 0 || resend.pending}
+                  disabled={resend.disabled}
                   onClick={() => {
                     setError(null)
                     resend.start()

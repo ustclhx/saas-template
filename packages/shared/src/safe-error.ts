@@ -6,11 +6,15 @@
  * 按结构判断而不用 instanceof：本包不依赖 drizzle-orm，生产构建也可能改写类名。
  */
 const SQLSTATE = /^[0-9A-Z]{5}$/
-const MAX_CAUSE_DEPTH = 5
+/** 沿 cause 与 AggregateError.errors 最多查看的异常个数（广度优先，防循环）；与 Sentry LinkedErrors 默认展开 5 层相当并留余量 */
+const MAX_LINKS = 32
 
 export type SafeErrorSummary = { readonly errorType: string; readonly dbCode?: string }
 
-/** 异常或其 cause 链中任一环是数据库查询异常（Drizzle 查询异常或带 SQLSTATE 的驱动异常）。 */
+/**
+ * 异常本身、cause 链或 AggregateError.errors 里任一环是数据库查询异常
+ * （Drizzle 查询异常或带 SQLSTATE 的驱动异常）。Sentry 会把这两种关联都展开上报。
+ */
 export function isDatabaseError(error: unknown): boolean {
   return databaseLink(error) !== undefined
 }
@@ -31,15 +35,27 @@ export function safeErrorMessage(error: unknown): string {
   return dbCode ? `${errorType} ${dbCode}` : errorType
 }
 
+/** 广度优先查看 cause 与 errors；先找到的 SQLSTATE 优先，只有 Drizzle 查询异常时不带错误码 */
 function databaseLink(error: unknown): { code?: string } | undefined {
-  let current: unknown = error
+  const queue: unknown[] = [error]
+  const seen = new Set<object>()
   let found: { code?: string } | undefined
-  for (let depth = 0; depth < MAX_CAUSE_DEPTH && current && typeof current === 'object'; depth++) {
-    const link = current as { code?: unknown; query?: unknown; params?: unknown; cause?: unknown }
+  while (queue.length > 0 && seen.size < MAX_LINKS) {
+    const current = queue.shift()
+    if (!current || typeof current !== 'object' || seen.has(current)) continue
+    seen.add(current)
+    const link = current as {
+      code?: unknown
+      query?: unknown
+      params?: unknown
+      cause?: unknown
+      errors?: unknown
+    }
     if (typeof link.code === 'string' && SQLSTATE.test(link.code)) return { code: link.code }
     // Drizzle 的 DrizzleQueryError：带 query 字符串与 params 数组，驱动异常在 cause 里
     if (typeof link.query === 'string' && Array.isArray(link.params)) found ??= {}
-    current = link.cause
+    queue.push(link.cause)
+    if (Array.isArray(link.errors)) queue.push(...link.errors)
   }
   return found
 }

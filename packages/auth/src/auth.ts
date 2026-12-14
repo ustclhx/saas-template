@@ -27,6 +27,7 @@ import type { SendAuthEmail } from './email.ts'
 import { emailVerificationOptions } from './email-verification.ts'
 import { type AuthEnv, parseAuthEnv } from './env.ts'
 import { freshSessionGuard } from './fresh-session.ts'
+import { EMAIL_OTP_EXPIRES_IN_SECONDS } from './otp-expiry.ts'
 import { passwordHasher } from './password.ts'
 import { personalWorkspaceHooks } from './personal-workspace.ts'
 import { authProtection, TWO_FACTOR_SIGN_IN_PATHS } from './protection.ts'
@@ -327,6 +328,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
       ...(config.auth.emailOtp
         ? [
             emailOTP({
+              expiresIn: EMAIL_OTP_EXPIRES_IN_SECONDS,
               sendVerificationOTP: async ({ email, otp, type }) => {
                 // 找回密码的验证码只能经已关闭的重置接口使用，不发邮件；接口照常返回成功，不暴露账号是否存在
                 if (type === 'forget-password' && !config.auth.emailPassword) return
@@ -369,40 +371,39 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
         : []),
     ],
   })
-  return {
-    ...auth,
-    handler: async (request: Request) => {
-      // 在 Better Auth 内置限流与动态 baseURL 解析之前覆盖内部头；插件 onRequest 执行顺序太晚。
-      const headers = new Headers(request.headers)
-      headers.delete(CLIENT_IP_HEADER)
-      headers.delete(SITE_HOST_MISMATCH_HEADER)
-      if (deps.clientIp) headers.set(CLIENT_IP_HEADER, deps.clientIp)
-      if (isMultiSite(config)) {
-        // 清除转发主机头，统一由已核验的规范主机驱动 Better Auth 动态 baseURL（覆盖 www.、大小写、默认端口别名与冲突头）
-        headers.delete('x-forwarded-host')
-        const resolved = resolveVerifiedSiteHost(config, request, deps.site)
-        if (resolved.mismatch) {
-          log.warn('auth.site_host_mismatch', resolved.mismatch)
-          headers.set(SITE_HOST_MISMATCH_HEADER, '1')
-        }
-        if (resolved.canonicalHost) {
-          headers.set('host', resolved.canonicalHost)
-        } else {
-          headers.delete('host')
-        }
+  // Better Auth 的 handler 与 fetch 是同一个请求处理函数，两者都走这里（入口头覆盖与异常脱敏）
+  const handler = async (request: Request) => {
+    // 在 Better Auth 内置限流与动态 baseURL 解析之前覆盖内部头；插件 onRequest 执行顺序太晚。
+    const headers = new Headers(request.headers)
+    headers.delete(CLIENT_IP_HEADER)
+    headers.delete(SITE_HOST_MISMATCH_HEADER)
+    if (deps.clientIp) headers.set(CLIENT_IP_HEADER, deps.clientIp)
+    if (isMultiSite(config)) {
+      // 清除转发主机头，统一由已核验的规范主机驱动 Better Auth 动态 baseURL（覆盖 www.、大小写、默认端口别名与冲突头）
+      headers.delete('x-forwarded-host')
+      const resolved = resolveVerifiedSiteHost(config, request, deps.site)
+      if (resolved.mismatch) {
+        log.warn('auth.site_host_mismatch', resolved.mismatch)
+        headers.set(SITE_HOST_MISMATCH_HEADER, '1')
       }
-      dropTrustDeviceCookie(headers)
-      try {
-        const response = await auth.handler(new Request(request, { headers }))
-        if (response.status === 500) logAuthApiError(request)
-        return response
-      } catch (error) {
-        // onAPIError.throw 让未捕获异常抛到这里，只记固定错误类别（auth-log.ts）
-        logAuthApiError(request, error)
-        return new Response(null, { status: 500, statusText: 'Internal Server Error' })
+      if (resolved.canonicalHost) {
+        headers.set('host', resolved.canonicalHost)
+      } else {
+        headers.delete('host')
       }
-    },
+    }
+    dropTrustDeviceCookie(headers)
+    try {
+      const response = await auth.handler(new Request(request, { headers }))
+      if (response.status === 500) logAuthApiError(request)
+      return response
+    } catch (error) {
+      // onAPIError.throw 让未捕获异常抛到这里，只记固定错误类别（auth-log.ts）
+      logAuthApiError(request, error)
+      return new Response(null, { status: 500, statusText: 'Internal Server Error' })
+    }
   }
+  return { ...auth, handler, fetch: handler }
 }
 
 function resolveAuthBaseURL(config: TemplateConfig, appUrl: string) {

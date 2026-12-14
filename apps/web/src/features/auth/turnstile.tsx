@@ -60,6 +60,8 @@ export interface TurnstileState {
   readonly token: string | null
   /** 未启用，或已拿到令牌 */
   readonly ready: boolean
+  /** 脚本加载、渲染或验证失败（小组件内已显示刷新提示）；换 `instance` 重新渲染后清除 */
+  readonly failed: boolean
   /** 请求头：启用且有令牌时带 `x-turnstile-token` */
   headers(): Record<string, string>
   /** 用掉令牌后换新 */
@@ -69,17 +71,25 @@ export interface TurnstileState {
 }
 
 /**
+ * `instance`：换一个值就移除旧小组件、重新渲染一个（用于失败后在当前页重试），令牌与失败状态一并清空。
  * `action` 必填：服务端按入口核对 siteverify 返回的动作名（@saas/auth 的 TURNSTILE_ACTIONS，
  * 认证接口见 AUTH_TURNSTILE_ACTIONS），传错或漏传时令牌会被拒绝。
  */
-export function useTurnstile(siteKey: string | null, action: TurnstileAction): TurnstileState {
+export function useTurnstile(
+  siteKey: string | null,
+  action: TurnstileAction,
+  instance = 0,
+): TurnstileState {
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetIdRef = useRef<string | undefined>(undefined)
   const [token, setToken] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: instance 只用来触发重新渲染小组件
   useEffect(() => {
     if (!siteKey) return
+    setToken(null)
+    setFailed(false)
     let cancelled = false
     loadTurnstile()
       .then((api) => {
@@ -107,7 +117,7 @@ export function useTurnstile(siteKey: string | null, action: TurnstileAction): T
       widgetIdRef.current = undefined
       if (id !== undefined) window.turnstile?.remove(id)
     }
-  }, [siteKey, action])
+  }, [siteKey, action, instance])
 
   const reset = useCallback(() => {
     setToken(null)
@@ -125,6 +135,7 @@ export function useTurnstile(siteKey: string | null, action: TurnstileAction): T
     enabled,
     token: enabled ? token : null,
     ready: !enabled || token !== null,
+    failed: enabled && failed,
     headers,
     reset,
     widget: enabled ? (
