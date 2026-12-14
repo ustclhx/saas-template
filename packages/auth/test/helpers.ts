@@ -77,8 +77,15 @@ export function silenceExpectedErrors(...patterns: RegExp[]) {
 export function testUsers(prefix: string, tld = 'example') {
   const domain = `${newId()}.${prefix}.auth-test.${tld}`
   const createdOrgs: string[] = []
+  // 规则依赖真实域名（如 gmail.com）的用例用 emailAt 记下完整地址，清理时一并删除
+  const exactEmails: string[] = []
   return {
     email: (name: string) => `${name}-${newId()}@${domain}`,
+    emailAt(name: string, emailDomain: string) {
+      const address = `${name}-${newId()}@${emailDomain}`
+      exactEmails.push(address)
+      return address
+    },
     createdOrgs,
     start() {
       // Retained for existing test lifecycle callers; cleanup is scoped by ownership.
@@ -89,10 +96,12 @@ export function testUsers(prefix: string, tld = 'example') {
       const sql = createDb(env.HYPERDRIVE).$client
       const users = await sql<
         { id: string }[]
-      >`select id from "user" where email like ${`%@${domain}`}`
+      >`select id from "user" where email like ${`%@${domain}`} or email in ${sql(['', ...exactEmails])}`
       const ids = users.map((u) => u.id)
       // Each file owns a unique domain. Never erase challenges/manifests from parallel files.
       await sql`delete from verification where identifier like ${`%@${domain}%`} or value like ${`%@${domain}%`}`
+      for (const address of exactEmails)
+        await sql`delete from verification where identifier like ${`%${address}%`} or value like ${`%${address}%`}`
       if (ids.length) await sql`delete from verification where value in ${sql(ids)}`
       if (ids.length === 0) return
       await sql`delete from session where user_id in ${sql(ids)}`

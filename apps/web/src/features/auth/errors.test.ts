@@ -77,6 +77,7 @@ describe('authErrorMessage（按错误码提示）', () => {
   it('回调 URL 中的错误码（字符串、小写）也能识别', () => {
     expect(authErrorMessage('INVALID_TOKEN')).toBe(AUTH_ERROR_MESSAGES.INVALID_TOKEN)
     expect(authErrorMessage('access_denied')).toBe(AUTH_ERROR_MESSAGES.ACCESS_DENIED)
+    expect(authErrorMessage('account_not_linked')).toBe(AUTH_ERROR_MESSAGES.ACCOUNT_NOT_LINKED)
   })
 
   it('未知错误给通用提示，不回显服务端原文；未启用的接口（404）提示不可用', () => {

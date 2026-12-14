@@ -35,8 +35,16 @@
 - **THEN** 登录被拒绝，并提示重新发送验证邮件
 
 #### Scenario: OAuth 返回已验证邮箱
-- **WHEN** 用户通过 OAuth 注册且提供方返回邮箱已验证
+- **WHEN** 用户通过 Google 注册，Google 返回 `email_verified=true`，且邮箱是 Gmail 地址或 ID token 的 `hd` 等于邮箱域名
 - **THEN** 账号直接视为已验证
+
+#### Scenario: OAuth 邮箱不能证明当前归属
+- **WHEN** 用户通过 Google 登录，邮箱不是 Gmail 地址且没有与邮箱域名一致的 `hd`（即使 `email_verified=true`），或通过 GitHub 登录
+- **THEN** 该邮箱按未验证处理：已有同邮箱账号时不自动关联、不建立该账号的会话，并以 `account_not_linked` 回到登录页；新用户照常注册，邮箱记为未验证
+
+#### Scenario: 已关联的第三方身份登录
+- **WHEN** 已关联到某账号的第三方身份再次登录
+- **THEN** 按提供方用户标识登录该账号，不受上述邮箱条件影响
 
 ### Requirement: 敏感操作实时校验会话
 以下操作 MUST 直接以数据库为准校验会话有效性与用户封禁状态，不得使用任何缓存：修改资料与偏好、修改密码 / 邮箱 / 两步验证、删除账号、计费操作、成员与角色管理、创建 API Key、访问 `/admin`。
