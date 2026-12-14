@@ -37,7 +37,7 @@
 
 首次管理员由协调者在合并后为 web 配置可选 Worker secret `BOOTSTRAP_ADMIN_EMAILS`，
 通过 stdin 录入逗号分隔邮箱名单，仓库与日志不保存真实邮箱。仅已验证且未封禁的名单账号会提升；
-Gmail 或 Google Workspace 账号用 Google 登录即为已验证，其他账号需在「个人资料与安全」页完成验证。用户创建、邮箱验证和重新登录时
+用 Google 登录且Google 返回 `email_verified=true`，且邮箱是 `@gmail.com` / `@googlemail.com`，或 ID token 的 `hd`（Workspace 托管域）与邮箱域名一致时即为已验证；其他账号（邮箱密码、GitHub、非 Gmail 且没有匹配托管域的 Google 账号）需在「个人资料与安全」页完成验证。用户创建、邮箱验证和重新登录时
 都会检查，成功写入 `admin.user.bootstrap` 审计。移除名单不自动降权；撤权先移除名单再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口）。
 现有部署流水线不写入或替换该 secret，配置只由协调者处理。
 

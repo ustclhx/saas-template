@@ -35,11 +35,15 @@
 - **THEN** 登录被拒绝，并提示重新发送验证邮件
 
 #### Scenario: OAuth 返回已验证邮箱
-- **WHEN** 用户通过 Google 注册，Google 返回 `email_verified=true`，且邮箱是 Gmail 地址或 ID token 的 `hd` 等于邮箱域名
+- **WHEN** 用户通过 Google 注册，Google 返回 `email_verified=true`，且邮箱是 `@gmail.com` / `@googlemail.com`，或 ID token 的 `hd`（Workspace 托管域）与邮箱域名一致
 - **THEN** 账号直接视为已验证
 
+#### Scenario: Google 同邮箱并入已有账号
+- **WHEN** 用户通过 Google 登录，满足上一场景的邮箱条件，并且本站已有同邮箱账号且该账号本身已验证邮箱
+- **THEN** Google 身份关联到该账号并登录该账号；旧账号未验证邮箱时不关联
+
 #### Scenario: OAuth 邮箱不能证明当前归属
-- **WHEN** 用户通过 Google 登录，邮箱不是 Gmail 地址且没有与邮箱域名一致的 `hd`（即使 `email_verified=true`），或通过 GitHub 登录
+- **WHEN** 用户通过 Google 登录而不满足「`email_verified=true`，且邮箱是 `@gmail.com` / `@googlemail.com` 或 `hd` 与邮箱域名一致」（例如非 Gmail 且没有匹配托管域，即使 `email_verified=true`），或通过 GitHub 登录
 - **THEN** 该邮箱按未验证处理：已有同邮箱账号时不自动关联、不建立该账号的会话，并以 `account_not_linked` 回到登录页；新用户照常注册，邮箱记为未验证
 
 #### Scenario: 已关联的第三方身份登录

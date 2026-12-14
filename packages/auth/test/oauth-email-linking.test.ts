@@ -39,9 +39,14 @@ function mockProviders(google?: GoogleClaims, github?: { id: number; email: stri
   })
 }
 
-/** 走一次完整的第三方登录：发起 → 回调，返回回调响应 */
+/** 走一次完整的第三方登录：发起（参数同登录页的 OAuthButton）→ 回调，返回回调响应 */
 async function oauthSignIn(s: Setup, provider: 'google' | 'github') {
-  const init = await s.post('/sign-in/social', { provider, disableRedirect: true })
+  const init = await s.post('/sign-in/social', {
+    provider,
+    callbackURL: '/app',
+    errorCallbackURL: '/login',
+    disableRedirect: true,
+  })
   expect(init.status).toBe(200)
   const { url } = (await init.json()) as { url: string }
   const state = new URL(url).searchParams.get('state') ?? ''
@@ -59,12 +64,26 @@ async function verifiedLocalUser(s: Setup, email: string) {
   return user.id
 }
 
-async function sessionUserId(s: Setup, res: Response) {
+type SessionUser = { id: string; email: string; emailVerified: boolean }
+
+async function sessionUser(s: Setup, res: Response): Promise<SessionUser | null> {
   const cookie = cookieHeader(res)
   if (!cookie.includes('session_token')) return null
   const session = await s.get('/get-session', { cookie })
-  return ((await session.json()) as { user?: { id: string } } | null)?.user?.id ?? null
+  return ((await session.json()) as { user?: SessionUser } | null)?.user ?? null
 }
+
+async function sessionUserId(s: Setup, res: Response) {
+  return (await sessionUser(s, res))?.id ?? null
+}
+
+async function dbUser(s: Setup, userId: string) {
+  const [row] = await s.db.$client<{ email: string; email_verified: boolean }[]>`
+    select email, email_verified from "user" where id = ${userId}`
+  return row
+}
+
+const NOT_LINKED = '/login?error=account_not_linked'
 
 async function providerAccounts(s: Setup, userId: string, providerId: string) {
   return s.db
@@ -111,43 +130,75 @@ describe('第三方登录按同邮箱并入已有账号', () => {
     expect(await providerAccounts(s, userId, 'google')).toHaveLength(1)
   })
 
-  it('第三方邮箱只有 email_verified：不关联、不建立旧账号会话', async () => {
+  // 拒绝组：回到登录页（实际的 errorCallbackURL），无会话、无关联，旧账号仍是已验证
+  const rejected: {
+    name: string
+    provider: 'google' | 'github'
+    claims: (email: string) => Parameters<typeof mockProviders>
+    gmail?: boolean
+  }[] = [
+    {
+      name: '非 Gmail 且无 hd，只有 email_verified',
+      provider: 'google',
+      claims: (email) => [{ sub: `g-${newId()}`, email, email_verified: true }],
+    },
+    {
+      name: 'hd 与邮箱域名不一致',
+      provider: 'google',
+      claims: (email) => [
+        { sub: `g-${newId()}`, email, email_verified: true, hd: 'other.example' },
+      ],
+    },
+    {
+      name: 'Gmail 但 email_verified=false',
+      provider: 'google',
+      gmail: true,
+      claims: (email) => [{ sub: `g-${newId()}`, email, email_verified: false }],
+    },
+    {
+      name: 'GitHub 已验证邮箱',
+      provider: 'github',
+      claims: (email) => [undefined, { id: Math.floor(Math.random() * 1e9), email }],
+    },
+  ]
+  it.each(rejected)('不关联：$name', async ({ provider, claims, gmail }) => {
     const s = setup({ config })
-    const email = users.email('third-party')
+    const email = gmail ? users.emailAt('reject', 'gmail.com') : users.email('reject')
     const userId = await verifiedLocalUser(s, email)
-    mockProviders({ sub: `g-${newId()}`, email, email_verified: true })
-    const res = await oauthSignIn(s, 'google')
+    mockProviders(...claims(email))
+    const res = await oauthSignIn(s, provider)
     expect(res.status).toBe(302)
-    expect(res.headers.get('location')).toContain('error=account_not_linked')
+    expect(res.headers.get('location')).toBe(NOT_LINKED)
     expect(await sessionUserId(s, res)).toBeNull()
-    expect(await providerAccounts(s, userId, 'google')).toHaveLength(0)
+    expect(await providerAccounts(s, userId, provider)).toHaveLength(0)
+    expect(await dbUser(s, userId)).toEqual({ email, email_verified: true })
   })
 
-  it('hd 与邮箱域名不一致：不关联', async () => {
-    const s = setup({ config })
-    const email = users.email('hd-mismatch')
-    const userId = await verifiedLocalUser(s, email)
-    mockProviders({ sub: `g-${newId()}`, email, email_verified: true, hd: 'other.example' })
-    const res = await oauthSignIn(s, 'google')
-    expect(res.headers.get('location')).toContain('error=account_not_linked')
-    expect(await sessionUserId(s, res)).toBeNull()
-    expect(await providerAccounts(s, userId, 'google')).toHaveLength(0)
-  })
-
-  it('已关联的 Google 身份照常按提供方用户标识登录（即使是第三方邮箱）', async () => {
-    const s = setup({ config })
-    const email = users.email('linked')
-    const userId = await verifiedLocalUser(s, email)
-    const sub = `g-${newId()}`
-    // 模拟收紧前已经建立的关联
-    await s.db
-      .$client`insert into account (id, account_id, provider_id, user_id, created_at, updated_at)
-      values (${newId()}, ${sub}, 'google', ${userId}, now(), now())`
-    mockProviders({ sub, email, email_verified: true })
-    const res = await oauthSignIn(s, 'google')
-    expect(res.headers.get('location')).not.toContain('error=')
-    expect(await sessionUserId(s, res)).toBe(userId)
-  })
+  // 收紧前已建立的关联：按提供方用户标识登录，提供方返回原邮箱或换了邮箱都不改动站内邮箱与验证标记
+  const linked = (['google', 'github'] as const).flatMap((provider) =>
+    (['same', 'changed'] as const).map((providerEmail) => ({ provider, providerEmail })),
+  )
+  it.each(linked)(
+    '已关联的 $provider 身份照常登录（提供方邮箱：$providerEmail）',
+    async ({ provider, providerEmail }) => {
+      const s = setup({ config })
+      const email = users.email(`linked-${provider}`)
+      const userId = await verifiedLocalUser(s, email)
+      const accountId =
+        provider === 'google' ? `g-${newId()}` : String(Math.floor(Math.random() * 1e9))
+      await s.db
+        .$client`insert into account (id, account_id, provider_id, user_id, created_at, updated_at)
+        values (${newId()}, ${accountId}, ${provider}, ${userId}, now(), now())`
+      const returned = providerEmail === 'same' ? email : users.email(`linked-${provider}-new`)
+      if (provider === 'google')
+        mockProviders({ sub: accountId, email: returned, email_verified: true })
+      else mockProviders(undefined, { id: Number(accountId), email: returned })
+      const res = await oauthSignIn(s, provider)
+      expect(res.headers.get('location')).toBe('/app')
+      expect(await sessionUser(s, res)).toMatchObject({ id: userId, email, emailVerified: true })
+      expect(await dbUser(s, userId)).toEqual({ email, email_verified: true })
+    },
+  )
 
   it('全新 Google 用户照常注册；第三方邮箱记为未验证，Gmail 记为已验证', async () => {
     const s = setup({ config })
@@ -164,16 +215,5 @@ describe('第三方登录按同邮箱并入已有账号', () => {
       select email, email_verified from "user" where email in ${s.db.$client([thirdParty, gmail])}`
     const verified = Object.fromEntries(rows.map((r) => [r.email, r.email_verified]))
     expect(verified).toEqual({ [thirdParty]: false, [gmail]: true })
-  })
-
-  it('GitHub 已验证邮箱也不自动关联旧账号', async () => {
-    const s = setup({ config })
-    const email = users.email('github')
-    const userId = await verifiedLocalUser(s, email)
-    mockProviders(undefined, { id: Math.floor(Math.random() * 1e9), email })
-    const res = await oauthSignIn(s, 'github')
-    expect(res.headers.get('location')).toContain('error=account_not_linked')
-    expect(await sessionUserId(s, res)).toBeNull()
-    expect(await providerAccounts(s, userId, 'github')).toHaveLength(0)
   })
 })
