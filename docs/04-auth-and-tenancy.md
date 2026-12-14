@@ -23,7 +23,7 @@
 
 ### 认证日志与错误上报
 - Better Auth 的库日志与接口未捕获异常只记固定错误类别（`packages/auth/src/auth-log.ts`）：库日志为 `auth.library_log`（错误类型、数据库 SQLSTATE 错误码、错误名），接口异常为 `auth.api_error`（路径与同样的类别），请求 ID 等由结构化日志上下文带上；不记录原始异常 message、SQL 参数和 cause 链，因此数据库失败时收件地址、明文验证码与会话令牌不会进日志。为此开启了 `onAPIError.throw`：未捕获异常由 `createAuth` 返回的 `handler` 记录后返回空体 500（`fetch` 与 `handler` 是同一个入口），APIError 仍按原状态码返回。
-- 结构化日志（`redact`）与 Sentry 的 `beforeSend`（`sentryBeforeSend`）对数据库查询异常（Drizzle 查询异常或带 SQLSTATE 的驱动异常，出现在异常本身、`cause` 链或 `AggregateError.errors` 里都算，`packages/shared/src/safe-error.ts`）同样只保留错误类型、错误码与调用栈；其他异常照旧。
+- 结构化日志（`redact`）与 Sentry 的 `beforeSend`（`sentryBeforeSend`）对数据库查询异常（Drizzle 查询异常或带 SQLSTATE 的驱动异常，出现在异常本身、`cause` 链或 `AggregateError.errors` 里都算，`packages/shared/src/safe-error.ts`）同样只保留错误类型、错误码与调用栈；关联异常超过 32 个查不完时按可能含数据库异常处理，只记 `unchecked_error`；其他异常照旧。
 
 ### 跨运行时适配要点
 - 每个请求创建 `auth` 实例（`createAuth(env, db, deps)`），env 仅含标量配置；`deps.cache`、`deps.rateLimiter`、`deps.clientIp` 由可信入口注入。内部用本请求的 Drizzle facade（Drizzle adapter，provider `pg`）；Node facade 借用进程池，CF 使用请求客户端。
