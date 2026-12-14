@@ -149,8 +149,8 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 1. 为 web 配置可选 `BOOTSTRAP_ADMIN_EMAILS`：线上使用 Worker secret（在 apps/web 执行
    `pnpm exec wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env staging`，通过 stdin 录入）；
    本地填 `apps/web/.dev.vars`。逗号分隔，去除两侧空白并忽略大小写；模板保持空值。
-2. 用名单账号登录。邮箱必须已验证且账号未封禁；Google OAuth 返回已验证邮箱时可直接提升，
-   邮箱密码账号先在「个人资料与安全」页完成验证，再访问后台。已有账号重新登录也会检查并提升。
+2. 用名单账号登录。邮箱必须已验证且账号未封禁；用 Google 登录且Google 返回 `email_verified=true`，且邮箱是 `@gmail.com` / `@googlemail.com`，或 ID token 的 `hd`（Workspace 托管域）与邮箱域名一致时可直接提升；
+   其他账号（邮箱密码、GitHub、非 Gmail 且没有匹配托管域的 Google 账号）先在「个人资料与安全」页完成验证（站点须已接通实际发信），再访问后台。已有账号重新登录也会检查并提升。
 3. 在 `/admin/models` 创建模型，然后到 `/admin/billing/plans` 为用户生效套餐（新用户通常为 free）
    多选模型 key 或 `*`（全部模型）并保存。仅新增模型或发积分仍不足以授予调用权限。
 

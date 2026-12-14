@@ -32,5 +32,6 @@
   "auth_error_access_denied": "登录已取消。",
   "auth_error_state_mismatch": "登录失败，请重试。",
   "auth_error_unable_to_get_user_info": "无法获取你的账号信息，请重试。",
+  "auth_error_account_not_linked": "此邮箱已注册，请改用注册时的方式登录。",
   "auth_error_unknown": "操作失败，请重试。"
 }

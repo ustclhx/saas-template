@@ -111,6 +111,10 @@ export const AUTH_ERROR_MESSAGES = {
   get UNABLE_TO_GET_USER_INFO() {
     return m.auth_error_unable_to_get_user_info()
   },
+  // 第三方登录的邮箱已有账号、但不满足自动关联条件（packages/auth/src/oauth-email.ts）
+  get ACCOUNT_NOT_LINKED() {
+    return m.auth_error_account_not_linked()
+  },
   get UNKNOWN() {
     return m.auth_error_unknown()
   },
