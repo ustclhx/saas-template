@@ -14,6 +14,7 @@ export type SafeErrorSummary = { readonly errorType: string; readonly dbCode?: s
 /**
  * 异常本身、cause 链或 AggregateError.errors 里任一环是数据库查询异常
  * （Drizzle 查询异常或带 SQLSTATE 的驱动异常）。Sentry 会把这两种关联都展开上报。
+ * 查满上限仍有没看过的关联异常时无法确认安全，同样按需要脱敏处理（宁可多遮，不漏）。
  */
 export function isDatabaseError(error: unknown): boolean {
   return databaseLink(error) !== undefined
@@ -22,6 +23,8 @@ export function isDatabaseError(error: unknown): boolean {
 /** 写日志 / 上报用的错误摘要：只留固定错误类型与 SQLSTATE 错误码，不带 message、参数与 cause。 */
 export function safeErrorSummary(error: unknown): SafeErrorSummary {
   const link = databaseLink(error)
+  // 超出查看上限、无法确认是否含数据库异常
+  if (link?.unchecked) return { errorType: 'unchecked_error' }
   if (link)
     return link.code
       ? { errorType: 'database_error', dbCode: link.code }
@@ -29,14 +32,15 @@ export function safeErrorSummary(error: unknown): SafeErrorSummary {
   return { errorType: error instanceof Error ? 'error' : 'unknown' }
 }
 
-/** 数据库异常的替代消息，如 `database_error 23514`。 */
+/** 需脱敏异常的替代消息，如 `database_error 23514`、超出查看上限时 `unchecked_error`。 */
 export function safeErrorMessage(error: unknown): string {
   const { errorType, dbCode } = safeErrorSummary(error)
   return dbCode ? `${errorType} ${dbCode}` : errorType
 }
 
 /** 广度优先查看 cause 与 errors；先找到的 SQLSTATE 优先，只有 Drizzle 查询异常时不带错误码 */
-function databaseLink(error: unknown): { code?: string } | undefined {
+// 查满 MAX_LINKS 个仍有未查看的关联异常、且尚未找到数据库异常时返回 unchecked
+function databaseLink(error: unknown): { code?: string; unchecked?: true } | undefined {
   const queue: unknown[] = [error]
   const seen = new Set<object>()
   let found: { code?: string } | undefined
@@ -57,5 +61,7 @@ function databaseLink(error: unknown): { code?: string } | undefined {
     queue.push(link.cause)
     if (Array.isArray(link.errors)) queue.push(...link.errors)
   }
-  return found
+  if (found) return found
+  const pending = queue.some((item) => item && typeof item === 'object' && !seen.has(item))
+  return pending ? { unchecked: true } : undefined
 }

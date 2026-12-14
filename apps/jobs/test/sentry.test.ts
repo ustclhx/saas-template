@@ -396,6 +396,20 @@ it.each([
   )
 })
 
+it('宽聚合（数据库异常藏在第一项的 cause 里，另有 32 个普通兄弟异常）超出查看上限时整条脱敏', async () => {
+  const siblings = Array.from({ length: 32 }, (_, i) => new Error(`fixture sibling ${i}`))
+  const event = await capturedEvent(
+    new AggregateError(
+      [new Error('fixture first', { cause: databaseFailure() }), ...siblings],
+      'jobs failed',
+    ),
+  )
+  const text = JSON.stringify(event)
+  expect(event.exception.values.length).toBeGreaterThan(32)
+  expect(text).not.toMatch(new RegExp(`${LEAK_ADDRESS}|${LEAK_OTP}|Failed query|insert into`))
+  expect(new Set(event.exception.values.map((v) => v.value))).toEqual(new Set(['unchecked_error']))
+})
+
 it('普通异常的文本照常上报', async () => {
   const event = await capturedEvent(
     new Error('fixture outer', { cause: new Error('fixture inner') }),

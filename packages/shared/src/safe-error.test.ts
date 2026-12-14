@@ -88,3 +88,19 @@ it('AggregateError.errors 与多层 cause 里的数据库异常同样识别，�
     error: { message: 'plain' },
   })
 })
+
+it('查满上限仍有没看过的关联异常时按需脱敏处理，小的普通异常不受影响', () => {
+  const siblings = Array.from({ length: 32 }, (_, i) => new Error(`sibling ${i}`))
+  const wide = new AggregateError(
+    [new Error('first', { cause: drizzleError('25006') }), ...siblings],
+    'jobs failed',
+  )
+  expect(isDatabaseError(wide)).toBe(true)
+  expect(safeErrorSummary(wide)).toEqual({ errorType: 'unchecked_error' })
+  expect(redact({ error: wide })).toMatchObject({ error: { message: 'unchecked_error' } })
+  const plainWide = new AggregateError(siblings, 'many plain')
+  expect(isDatabaseError(plainWide)).toBe(true)
+  const small = new AggregateError(siblings.slice(0, 5), 'few plain')
+  expect(isDatabaseError(small)).toBe(false)
+  expect(redact({ error: small })).toMatchObject({ error: { message: 'few plain' } })
+})
