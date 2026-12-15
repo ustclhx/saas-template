@@ -72,6 +72,17 @@ describe('fallbackDevVars', () => {
     expect(vars.APP_URL).toBe('https://ci.example')
   })
 
+  it('APP_URL 例外：插件选中值与进程值都非空时进程值优先，进程未设置时用插件选中值', () => {
+    const dir = root({ '.dev.vars.example': example })
+    const selected = "APP_URL='https://staging.from-dev-vars.example'\n"
+    vi.stubEnv('APP_URL', 'https://build.example')
+    expect(asPreview(fallbackDevVars(dir, selected)).APP_URL).toBe('https://build.example')
+    vi.stubEnv('APP_URL', '')
+    expect(asPreview(fallbackDevVars(dir, selected)).APP_URL).toBe(
+      'https://staging.from-dev-vars.example',
+    )
+  })
+
   it('行尾注释的空值按空值补齐，多行值原样保留', () => {
     vi.stubEnv('APP_URL', '')
     const key = '-----BEGIN KEY-----\nline-2\n-----END KEY-----'

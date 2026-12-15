@@ -64,7 +64,8 @@ function serialize(vars: Vars): string {
  * - `selected` 为 Cloudflare 插件生成的变量文本（它实际选中的本地变量），其中有值的键原样保留；
  * - 缺失或为空的键用示例值：示例中为空的 OAuth ID 与 Turnstile 凭据用假 ID 和公开测试值，为空的 `*_SECRET` / `*_TOKEN`
  *   每次随机生成（项目新增的必填密钥只需在示例中写空值），空值对 Worker 等于缺失，会让启动校验失败；
- * - 环境变量 APP_URL 最后覆盖（CI 以此指定站点地址）。
+ * - 例外：进程环境变量 APP_URL 非空时覆盖插件选中的值。构建时 vite.config.ts 也把它写进 Worker 的 vars，
+ *   preview 须与之一致，预渲染页的 canonical、sitemap 才用同一地址（features/seo/README.md 的分环境构建）。
  * 构建后链接图检查（check-links.mjs）在 dist/server/.dev.vars 缺失时也用它（不传 selected）：Turbo 缓存刻意不保存
  * .dev.vars（apps/web/turbo.json），缓存命中恢复的产物里没有这个文件。结果只写入已忽略的 dist，不进入提交。
  */
@@ -82,6 +83,7 @@ export function fallbackDevVars(root = WEB_ROOT, selected?: string): string | nu
   if (selected !== undefined)
     for (const [key, value] of Object.entries(parseDevVars(selected)))
       if (value !== '' || !(key in vars)) vars[key] = value
+  // 例外见上：与 vite.config.ts 写进 Worker vars 的 APP_URL 保持一致
   if (process.env.APP_URL) vars.APP_URL = process.env.APP_URL
   return serialize(vars)
 }
