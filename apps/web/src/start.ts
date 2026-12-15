@@ -20,11 +20,19 @@ const sentryRequests = createMiddleware().server(async ({ next }) => {
   }
 })
 
+// 放在请求中间件最后，紧贴框架的函数处理（server/server-fn-guard.ts）
+const serverFnGuard = createMiddleware().server(async ({ next, handlerType }) => {
+  if (handlerType !== 'serverFn') return next()
+  const { guardServerFnCall } = await import('./server/server-fn-guard.ts')
+  return guardServerFnCall(next)
+})
+
 export const startInstance = createStart(() => ({
   // 提供自定义 Start 配置后框架不再补默认 CSRF，保留原有 server function 同源保护。
   requestMiddleware: [
     createCsrfMiddleware({ filter: (context) => context.handlerType === 'serverFn' }),
     sentryRequests,
+    serverFnGuard,
   ],
   functionMiddleware: [sentryErrors],
 }))

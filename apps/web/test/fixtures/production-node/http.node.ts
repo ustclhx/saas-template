@@ -313,6 +313,35 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   })
   expect(rpc.status).toBe(200)
   expect(await rpc.text()).toContain(appUrl)
+  // 无框架头的原始调用：函数返回值不是 Response（扫描器整页打开）回 400，不再是框架的 500
+  const sameOrigin = { origin: base, 'sec-fetch-site': 'same-origin' }
+  const raw = await fetch(`${base}/_serverFn/${id}`, { headers: sameOrigin })
+  expect(raw.status).toBe(400)
+  expect(raw.headers.get('cache-control')).toBe('no-store')
+  const ids = new Map<string, string>()
+  for (const file of files) {
+    if (!file.endsWith('.mjs')) continue
+    const code = await readFile(`${root}/.output/server/_ssr/${file}`, 'utf8')
+    for (const match of code.matchAll(/id: "([a-f0-9]+)",\s*name: "(\w+)"/g))
+      ids.set(match[2] as string, match[1] as string)
+  }
+  // 原生 GET 表单：函数返回跳转（未登录的设置页数据）时照常跳转
+  const nativeGet = await fetch(`${base}/_serverFn/${ids.get('getAccount')}`, {
+    headers: sameOrigin,
+    redirect: 'manual',
+  })
+  expect(nativeGet.status).toBeGreaterThanOrEqual(300)
+  expect(nativeGet.status).toBeLessThan(400)
+  // 函数中间件里的真实错误（文件空间中间件的参数校验失败）：带不带框架头，都原样返回框架序列化的报错，不被改成 400。
+  // 守卫只在框架没有给出任何 Response 时介入，不看状态码；函数代码设置的 5xx 同样原样返回（单测覆盖）。
+  for (const headers of [sameOrigin, { ...sameOrigin, 'x-tsr-serverFn': 'true' }]) {
+    const middlewareError = await fetch(`${base}/_serverFn/${ids.get('getFileStorageUsage')}`, {
+      headers,
+    })
+    expect(middlewareError.status).not.toBe(400)
+    expect(middlewareError.headers.get('x-tss-serialized')).toBe('true')
+    expect(await middlewareError.text()).toContain('invalid_type')
+  }
   expect(await readFile(`${root}/.output/public/index.html`, 'utf8')).toContain('</html>')
   // 只预渲染实际启用的语言：关多语言时只有默认语言首页
   for (const locale of activeLocales(templateConfig.i18n))

@@ -99,6 +99,11 @@ saas-template/
 （`public-site-availability`）。改为 `false` 时沿用 0.9.0 及以前的行为：环境校验失败时所有请求（含静态页）返回 500，
 校验通过后静态资源仍先于 TanStack Start 返回。两种取值下钩子都先执行。Node 自托管入口不经过该钩子。
 
+**服务端函数守卫** `apps/web/src/server/server-fn-guard.ts`：`start.ts` 的最后一个请求中间件，只处理框架判定为
+server function 的请求（`handlerType === 'serverFn'`），Cloudflare 与 Node 入口行为一致。不带框架头 `x-tsr-serverFn: true`
+的原始调用（扫描器整页打开、无 JavaScript 的原生表单）若函数返回值既不是 Response 也不是对象，框架拿不到响应会报 500，
+这里改回 400（`cache-control: no-store`）。框架给出的任何响应（函数返回的 Response 或跳转、序列化结果、函数或中间件报错）都原样返回。
+
 **根 404 与错误界面** `apps/web/src/features/app-shell/root-fallbacks.project.tsx`：导出 `RootNotFound` 与
 `RootError`，默认是模板的 `NotFoundPage` / `ErrorPage`（`features/marketing/not-found.tsx`）。根路由
 （`routes/__root.tsx` 的 `notFoundComponent`、`errorComponent`）与路由器默认的 `defaultNotFoundComponent`、
