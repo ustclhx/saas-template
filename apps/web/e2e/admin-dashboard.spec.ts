@@ -230,6 +230,8 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
       integer(sum(days, (day) => day.registrations)),
     )
     await signups.locator('[data-slot="chart-plot"]').focus()
+    // 最后一周不满 7 天时只写一个日期（当天是周边界时只含 1 天），所以左移一格取完整的一周
+    await page.keyboard.press('ArrowLeft')
     await expect(signups.getByRole('status')).toContainText(/\d{2}\/\d{2} – \d{2}\/\d{2}/)
 
     // 回到 30 天：地址不带 range

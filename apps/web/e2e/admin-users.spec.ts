@@ -213,7 +213,8 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     for (const path of ['/s/sample/sample_preview_token_00000000000000000000000', '/pricing']) {
       await page.goto(path)
       const publicBanner = page.getByRole('status', { name: message('impersonation_label') })
-      await expect(publicBanner).toContainText(email)
+      // 横幅水合后等浏览器空闲（最长 2 秒）才读一次，读失败按 2、5 秒退避重试：默认 5 秒的断言等不到重试
+      await expect(publicBanner).toContainText(email, { timeout: 20_000 })
       await expect(publicBanner).toContainText(admin.email)
     }
     const result = await checkout(page, target.slug)
