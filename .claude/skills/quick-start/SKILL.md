@@ -183,4 +183,7 @@ selfhost 使用 `deploy/selfhost/secrets.example`、受限文件和当前允许�
 - OAuth/Turnstile 或邮件失败：核对选中功能及实际回调/发件域名；AI 403 核对套餐授权，余额错误核对积分，
   上游鉴权错误核对实际出口的 key/Gateway token，均按上述配置入口修正。
 
+新站放开收录或对外发布前，按 [docs/runbooks/launch-gate.md](../../../docs/runbooks/launch-gate.md) 的上线卡点逐条核对；
+本地验收通过不等于可以上线。
+
 维护时编辑 `.agents/skills/quick-start/SKILL.md`，复制到 `.claude/skills/quick-start/SKILL.md`，用 `cmp` 检查逐字节一致。
