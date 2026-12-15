@@ -2,6 +2,8 @@
 
 ## 0. 部署准备
 
+新站在准备任何新环境之前，先按[新站上线卡点](runbooks/launch-gate.md)完成本地 Demo 验收；该清单同时是上线前的核对表。
+
 Cloudflare 项目创建自身的 Postgres、Hyperdrive、KV、Queues、R2 与域名资源；自托管项目从同 SHA 镜像与 release bundle 初始化空白主机。开发使用隔离本地数据库，上线前完成权限、备份恢复、健康与支付配置验收，资源和凭据以本项目 `PROJECT_SETUP.md` 为准。
 
 ### 部署资源自动解析（Cloudflare）
@@ -61,6 +63,8 @@ pnpm deploy:resources --env staging --verify   # 另行核对已固定 ID 在账
   已固定 ID 的项目不受影响；依赖自动解析的项目先把 plan 末尾打印的 ID 清单填回 `wrangler.jsonc`。已创建的资源不删除，命令也没有删除功能。
 
 ### 首次部署后的增长接入
+
+新站上线前的完整卡点见[新站上线卡点](runbooks/launch-gate.md)。
 
 新站按 `create-project` → `deploy:resources`（Cloudflare）→ 首次部署 → `growth:provision` 的顺序接入。自托管项目完成自身的首次部署后也可运行增长命令。
 

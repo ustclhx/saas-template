@@ -2,54 +2,58 @@
 
 新站放开搜索引擎收录或对外发布前，逐条过完下面的清单，并把每条的核对结果写进上线验收记录（真账号数据放私有证据库，见 [AGENTS.md](../../AGENTS.md)）。这是仓库里唯一一份完整清单，其他文档只链接到这里。
 
-状态含义：**模板已内置**表示生成项目后不用再写代码，只需核对；**项目自己做**表示模板没有，需要在项目里配置或实现。`<域名>` 为生产主域。
+状态：**模板已内置**＝生成项目后只需核对；**部分内置**＝模板有一部分，缺的在「怎么做」里写明；**项目自己做**＝模板没有，项目里配置或实现。`<域名>` 为生产主域。
 
-## 0. 先做本地 Demo，主人验收后再上生产
+## 0. 前置闸门：先做本地 Demo，主人验收后再上生产
 
 | 要做到 | 状态 | 怎么做、怎么核对 |
 |---|---|---|
-| 核心交互、视觉、390px 手机宽度、首页 SEO 自检全部在本地跑通 | 项目自己做 | `pnpm dev` 启动，用浏览器打开本地地址逐项点测；改动都在本地迭代 |
-| 界面文字交 Gemini 4 Neon 复审并记录 | 模板已内置检查 | 合并请求说明的「界面文字 Neon 复审」一栏，由 `UI copy review recorded` 检查守着 |
-| 主人明确确认「本地 Demo 验收通过」之前，不配云资源、密钥、发信，不部署生产 | 项目自己做 | 本地服务保持运行，把本地地址与关键截图交给主人；确认后再走 [创建项目 · Cloudflare 部署](../create-project.md#cloudflare-部署) |
+| 本地跑通：核心交互、视觉布局、`390px` 手机宽度、首页 SEO 自检（1–5 词频、标题零跳级、示例图 `alt` 与宽高、零控制台报错与 `pageerror`） | 项目自己做 | `pnpm dev` 后用浏览器逐项点测；词频脚本模板没有，需项目自备（或用 seo-density 方法），不要写不存在的命令 |
+| 界面文字过 Gemini 4 Neon 复审；设计师看截图 | 复审由模板检查守着，看图项目自己做 | 合并请求「界面文字 Neon 复审」一栏由 `UI copy review recorded` 检查；设计师看图按 [设计规范](../design-system.md) 的设计关卡 |
+| 本地 Demo 服务保持运行并记录精确 PID，只结束这个 PID，不按进程名强杀；把本地地址 `http://localhost:<port>` 与关键截图经协调者交主人体验 | 项目自己做 | 记录启动时的 PID；交付时附地址与截图 |
+| 主人明确说「本地 Demo 验收通过」后，才一次性配云资源、密钥、发信，过 Codex 审查并部署生产；主人当次明确要求跳过（如限时活动）的除外 | 项目自己做 | 通过后再走 [创建项目 · Cloudflare 部署](../create-project.md#cloudflare-部署)；本地迭代不反复走线上流水线 |
 
 ## 1. 爬虫与搜索全链路
 
+`/llms.txt`、`/sitemap.xml` 依赖营销站开启（`marketing.enabled`），关闭时不存在；`/pricing` 条目还要启用计费。
+
 | 要做到 | 状态 | 怎么做、怎么核对 |
 |---|---|---|
-| Cloudflare 区域开启 Crawler Hints、Always Use HTTPS、0-RTT | 项目自己做 | Cloudflare 控制台对应域名的设置页；用 `curl -sI http://<域名>/` 应 301 到 https |
-| 不拦搜索与大模型爬虫：关闭 Block AI Bots、AI Labyrinth、Bot Fight Mode；扫描类规则只按路径拦截 | 项目自己做 | 规则写法见 [成本基线 §4](production-neon.md#4-项目设置与预算)；核对见下一行 |
-| 公开页对主流爬虫返回 200 且直出正文 | 项目自己做（页面直出由模板保证） | `curl -s -o /dev/null -w '%{http_code}\n' -A 'GPTBot/1.0' https://<域名>/`，再换 `ChatGPT-User/1.0`、`ClaudeBot`、`PerplexityBot`、`Bingbot`；正文里能 `grep` 到 H1 与 JSON-LD |
-| `robots.txt` 放行爬虫，并排除非公开路由 | 部分内置 | `/robots.txt` 对所有爬虫放行，只禁抓 `/app`、`/account`、`/admin`、`/api`（含各语言前缀）；应用区页面带 `noindex, nofollow`。登录、注册、找回密码等认证页和这些路由的 `X-Robots-Tag` 响应头模板没有，项目自己加（`apps/web/src/features/seo/crawlers.ts`、`metadata.ts` 的 `privateMeta`） |
-| `/llms.txt` | 模板已内置 | `curl -sI https://<域名>/llms.txt`，类型为 `text/plain`；规则见 [analytics.md §6](../analytics.md#6-llmstxtindexnow-与答案页) |
-| `/llms-full.txt` | 项目自己做 | 模板只生成 `/llms.txt` |
-| `/sitemap.xml` 含 `/pricing`，不含 noindex 与分享页；canonical 指向自身 | 模板已内置 | `curl -s https://<域名>/sitemap.xml`；发布流水线的 `scripts/staging/check-site-isolation.mjs` 核对站点地图、robots、canonical、hreflang |
-| JSON-LD（站点、组织、文章、产品与价格） | 模板已内置 | 查看页面源码里的 `application/ld+json`；价格取自套餐目录 |
-| 前端页面统计（pvuv） | 模板已内置，默认关闭 | 在 `PVUV_SITES` 配置域名与 site ID，规则见 [analytics.md §8](../analytics.md#8-pvuv-页面统计)；`pnpm growth:provision --only pvuv` 建站或查询 |
-| pvuv 服务端爬虫上报 | 项目自己做 | 官方说明 <https://api.pvuv.ai/docs/crawler-sync.md>。要点：令牌只放 Workers secret，在 Worker 入口用 `ctx.waitUntil` 异步上报；预渲染的 HTML、`.txt`、`.xml` 也要经过 Worker（模板的 `run_worker_first` 已让它们都经过）；上线后用 `ChatGPT-User/1.0` 请求公开页，在 pvuv 后台确认记到访问 |
-| Google Search Console 网域验证、Bing Webmaster 提交 `sitemap.xml` | 模板已内置（自动接入） | `pnpm growth:provision` 看计划，确认后加 `--apply`；手工兜底见 [增长接入手册](growth-provision.md) |
-| IndexNow 密钥与首次全量提交 | 模板已内置 | 发布流水线按版本增量提交；新站上线当天补交一次 `pnpm growth:provision --only indexnow`，规则见 [analytics.md §6](../analytics.md#6-llmstxtindexnow-与答案页) |
-| 首批高质量外链 | 项目自己做 | 定型后启动，不依赖模板 |
+| Cloudflare 区域开启 Crawler Hints、Always Use HTTPS、0-RTT | 项目自己做 | 控制台对应域名的设置页；`curl -sI http://<域名>/` 应 301 到 https |
+| 放行全部主流爬虫：关闭 Block AI Bots、AI Labyrinth、Bot Fight Mode；扫描类规则只按路径拦截 | 项目自己做 | 规则写法见 [成本基线 §4](production-neon.md#4-项目设置与预算) |
+| 用 `GPTBot/1.0`、`ChatGPT-User/1.0` 实测公开页 `200`，正文与 JSON-LD 直出 | 页面直出模板已内置，核对项目自己做 | `curl -s -A 'GPTBot/1.0' -o /tmp/p.html -w '%{http_code}\n' https://<域名>/`，再 `grep -c 'application/ld+json' /tmp/p.html` 与 `grep -c '<h1' /tmp/p.html`；换 `ChatGPT-User/1.0` 再跑一遍 |
+| `robots.txt` 显式放行主流 AI 爬虫（`GPTBot`、`OAI-SearchBot`、`ChatGPT-User`、`ClaudeBot`、`Claude-SearchBot`、`PerplexityBot`、`Google-Extended`、`Bingbot`、`DuckDuckBot` 等） | 项目自己做 | 模板的 `robots.txt` 只有 `User-agent: *`，隐含放行，没有逐个点名；`apps/web/src/features/seo/crawlers.ts` 的 `robots()` 里按需加入 |
+| 排除非公开、认证、交互路由（`/login`、`/register`、`/account`、`/app`、`/admin`、`/api`，以及项目自己的 `/buy`、`/create` 等需登录入口）；这些路由返回 `X-Robots-Tag: noindex, nofollow`（含 302/307 首跳）和 meta `noindex, nofollow` | 部分内置 | 模板的 `robots.txt` 只禁 `/app`、`/account`、`/admin`、`/api`（含各语言前缀），应用区页面有 meta `noindex, nofollow`（`metadata.ts` 的 `privateMeta`）；认证页的禁抓取与 noindex、全部私有路由的 `X-Robots-Tag` 响应头模板没有，项目自己加。核对：`curl -sI https://<域名>/app`（看 302/307 首跳）与 `curl -sI -L` 终点，响应头与页面 `<meta name="robots">` 都应是 `noindex, nofollow` |
+| `/llms.txt`、`/llms-full.txt` 返回 `text/plain; charset=utf-8`；`/sitemap.xml` 返回 `application/xml; charset=utf-8` | `/llms.txt`、`/sitemap.xml` 模板已内置；`/llms-full.txt` 项目自己做 | `curl -sI https://<域名>/<文件>` 看 `content-type`；`/llms.txt` 规则见 [analytics.md §6](../analytics.md#6-llmstxtindexnow-与答案页) |
+| `/sitemap.xml` 含 `/pricing`，不含 noindex、跳转页和带参数的网址；带参数 URL 的 canonical 指向干净无参页 | 部分内置 | 模板的站点地图排除分享页等 noindex 页，`/pricing` 仅在计费开启时存在，canonical 指向自身；项目自己加的跳转页和带参页要自己核对。`curl -s https://<域名>/sitemap.xml`；`curl -s 'https://<域名>/pricing?x=1' \| grep canonical` |
+| 公开页 JSON-LD（站点、组织、文章、产品与价格） | 模板已内置 | 页面源码里的 `application/ld+json`；套餐报价（Offer）只在取到真实套餐价格时输出，预渲染的快照态不输出，上线后用真实请求核对 |
+| 站点归属核对 | 模板已内置 | `node scripts/staging/check-site-isolation.mjs <环境> <URL>` 只核对站点地图、robots、canonical、hreflang、统计 site 属于本站，不检查爬虫放行与 noindex，不能代替上面几条 |
+| pvuv 前端统计和服务端爬虫上报都要装 | 前端模板已内置（默认关闭）；服务端项目自己做 | 前端：配置 `PVUV_SITES`，见 [analytics.md §8](../analytics.md#8-pvuv-页面统计)。服务端：先请主人批准建单站最小权限的 `Server reporting` 令牌（`PVUV_INGEST_TOKEN`），只存钥匙串和 Workers secret；官方说明 <https://api.pvuv.ai/docs/crawler-sync.md>；Worker 用 `ctx.waitUntil` 异步上报 `crawler_hits`；预渲染的 HTML、`.txt`、`.xml` 也必须经过 Worker（模板 `run_worker_first` 已满足）。核对：用伪装 UA（如 `ChatGPT-User/1.0`）请求公开页，在 pvuv 后台查到记录并看到「未验证」标记 |
+| pvuv 站点与建站 | 模板已内置 | `pnpm growth:provision --only pvuv` 只出计划；确认后加 `--apply`（并 `--env production`）才写入。站点缺失不会自动创建，须看计划里的提示再补 |
+| Google Search Console 网域属性、Bing Webmaster 提交 `sitemap.xml` | 模板已内置（自动接入） | `pnpm growth:provision --env production` 只出计划，确认后加 `--apply`；自动不可用时手工验证，见 [增长接入手册](growth-provision.md) |
+| IndexNow 密钥与上线当天首推 | 部分内置 | `INDEXNOW_KEY` 须手工配置到 web 运行环境和生产部署的 GitHub secret（两处相同）；未设置时 `growth:provision` 的 indexnow 步骤「不适用」，不会首推。手工首推：`node scripts/production/submit-indexnow.mjs full https://<域名>`，并检查提交结果；日常发版不要重复全量提交，规则见 [analytics.md §6](../analytics.md#6-llmstxtindexnow-与答案页) |
+| 首批外链 | 项目自己做 | 定型后尽快启动，选高 DR、免费、不要求挂徽章的站点 |
 
 ## 2. 首页 On Page SEO 体检
 
-目标分数 95 以上，零不合格项。上线后用 seo.web.cafe 或同类工具复核。
+目标 95 分以上、冲 100，零不合格项。上线后用 seo.web.cafe 或同类工具复核。
 
 | 要做到 | 状态 | 怎么做、怎么核对 |
 |---|---|---|
-| Title 含核心主词且不超过 60 个字符；Description 自然含主词且不超过 160 个字符 | 部分内置 | 标题宽度超过 60 不再追加站名（`apps/web/src/features/seo/page-title.ts`）；首页文字改在 `home-copy.ts` 与文案文件，自己数字符、核对主词 |
-| 唯一 H1（含主词，不超过 80 个字符），标题层级 H1→H2→H3 不跳级 | 项目自己做 | 浏览器控制台或页面源码逐级核对 |
-| 折叠线以下有 1200–1800 词的原创正文，主词密度约 2.5%–3.5%，文案过 Neon 复审 | 项目自己做 | 本地跑词频脚本；文案复审见第 0 节 |
-| 首页有真实 `<img>` 示例图，自然 `alt` 与显式 `width`、`height`；配齐分享图 | 部分内置 | 页面 `og:image` 由模板为每个公开页生成；首页示例图项目自己放 |
+| Title 含核心主词且不超过 60 个字符；Description 自然含主词且不超过 160 个字符（绝不超 200、不漏主词） | 部分内置 | 标题宽度超过 60 不再追加站名（`apps/web/src/features/seo/page-title.ts`）；首页文字在 `home-copy.ts` 与文案文件，自己数字符、核对主词 |
+| 唯一 H1（含主词，不超过 80 个字符）；标题层级 H1→H2→H3 零跳级 | 项目自己做 | 页面源码逐级核对；`curl -s https://<域名>/ \| grep -o '<h[1-6]' \| head -30` |
+| 折叠线以下有真实实用的原创正文，目标 1200–1800 词；主词自然落在约 2.5%–3.5%，1–5 词频里核心 2、3、4、5 词组靠前；文案过 Neon 复审，不要长篇 AI 腔副标题，不要生硬堆砌 | 项目自己做 | 词频脚本模板没有，项目自备或用 seo-density 方法；复审见第 0 节 |
+| 首页有真实 `<img>` 示例图（不只靠 `<canvas>`、`<svg>`），自然 `alt` 与显式 `width`、`height`；配齐 OG 分享图 | 部分内置 | 每个公开页的 `og:image` 模板已生成；首页示例图项目自己放。`curl -s https://<域名>/ \| grep -o '<img[^>]*>'` |
 
 ## 3. 功能、登录、支付与发信
 
 | 要做到 | 状态 | 怎么做、怎么核对 |
 |---|---|---|
-| 核心功能尽量免登录就能体验到结果 | 项目自己做 | 用无痕窗口走一遍 |
-| 页面顶栏静态直出「登录」入口，指向 `/login` | 模板已内置 | 在预渲染的 HTML 里 `grep 'href="/login"'` |
-| `/pricing`、`/legal/privacy`、`/legal/terms` 返回 200 | 模板已内置 | `pnpm check` 里的 `check-legal-placeholders` 拦占位文字；上线后逐个 `curl -sI` |
-| 本站独立的 Google Cloud 项目与 OAuth 客户端，授权页只显示本站域名与隐私、条款链接 | 项目自己做 | 按[第三方登记表](../third-party.md)里 Google OAuth 的说明；不借用其他站的项目 |
-| 本业务线独立的 Stripe 账号；未登录点购买，登录后直达所选套餐收银台 | 项目自己做 | 用测试卡走一遍，见 [staging 支付验收](p2-acceptance-stripe.md) |
-| 事务邮件默认走 Cloudflare Email Sending | 模板已内置，需开通 | jobs 设 `EMAIL_TRANSPORT=cloudflare` 与 `EMAIL_FROM`，开通发件域名，步骤见[基础设施文档](../07-infrastructure.md)的邮件通道一节 |
-| 开启邮箱验证码登录必须同时开启 Turnstile | 模板已内置 | 生成时 `--turnstile` 默认开启；填 `TURNSTILE_SITE_KEY` 与 `TURNSTILE_SECRET_KEY` |
-| 390px 手机宽度无横向溢出，首页按钮与导航无 404，控制台无报错 | 项目自己做 | 浏览器 390px 宽度逐页点；深色与浅色各看一遍 |
+| 核心功能尽量免登录就能体验到结果 | 项目自己做 | 无痕窗口走一遍 |
+| 页面顶栏静态直出「登录」入口指向 `/login` | 模板已内置 | `curl -s https://<域名>/ \| grep -c 'href="/login"'` |
+| `/pricing`、`/privacy`、`/terms` 返回 200 | 部分内置 | 模板的法律页在 `/legal/privacy`、`/legal/terms`（另有 `/legal/refund`），没有根路径的 `/privacy`、`/terms`；要这两个地址就由项目加到 `/legal/*` 的跳转或直出页，并核对 200。`/pricing` 仅在计费开启时存在。`pnpm check` 的 `check-legal-placeholders` 拦占位文字 |
+| 本站独立的 Google Cloud 项目与 OAuth 客户端，授权页只显示本站域名与隐私、条款链接，不借用其他站 | 项目自己做 | 步骤见 [第三方登记表](../third-party.md) |
+| 本业务线独立的 Stripe 账号；未登录点购买，登录后直达所选套餐收银台 | 项目自己做 | 模板定价页的购买入口目前只跳 `/app`，不带所选套餐；由项目通过登录的 `redirect` 参数保留所选套餐，并用测试卡验收「登录后直达收银台」，参见 [staging 支付验收](p2-acceptance-stripe.md) |
+| 事务邮件走 Cloudflare Email Sending，不占 Resend 免费域名名额，不走 newsletter | 部分内置 | 模板默认 `EMAIL_TRANSPORT=log`（只记录不发信）；jobs 设 `EMAIL_TRANSPORT=cloudflare` 与 `EMAIL_FROM` 并开通发件域名才生效，见[基础设施文档](../07-infrastructure.md)的邮件通道一节。验收：用真实邮箱收到验证邮件 |
+| 开启邮箱验证码登录必须同时开启 Turnstile | 部分内置 | `auth.turnstile` 默认开启，但可以独立关闭，与邮箱验证码不联动：确认 `template.config.ts` 里 `auth.turnstile` 为 `true`、`TURNSTILE_SITE_KEY` 与 `TURNSTILE_SECRET_KEY` 已配置；验收：不带 Turnstile 令牌请求发送验证码，应被拒绝（403 `TURNSTILE_FAILED`），不发出邮件 |
+| `390px` 手机宽度无横向溢出，首页主按钮与导航无 404，控制台与 `pageerror` 无报错 | 项目自己做 | 浏览器 390px 宽度逐页点，深色与浅色各看一遍 |

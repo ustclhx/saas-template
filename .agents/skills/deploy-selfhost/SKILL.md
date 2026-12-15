@@ -9,6 +9,8 @@ description: 为本 SaaS 模板准备或部署自托管环境，沿主机接入/
 
 ## 1. 默认只读预检
 
+新站首次部署：准备新环境之前，先按 [docs/runbooks/launch-gate.md](../../../docs/runbooks/launch-gate.md) 确认本地 Demo 已验收，再往下做。
+
 核对 `template.config.ts`、目标机器/架构/归属、发布仓库、GHCR namespace、来源 run 和完整 SHA；生成副本必须发布自身功能配置的镜像，模板镜像不能代替它。列出以下资源缺口：
 
 | 资源 | 要求与证据 |
