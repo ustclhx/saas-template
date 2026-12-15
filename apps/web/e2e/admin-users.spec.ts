@@ -292,6 +292,8 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
 })
 
 test('空间详情展示积分、重叠订阅，并恢复原 owner 的访问', async ({ page, browser }) => {
+  // 两个浏览器上下文加夹具写入，审查实测 28.2 秒、本机负载下超过默认 30 秒预算
+  test.slow()
   const admin = await makeAdmin(page)
   const context = await browser.newContext()
   const ownerPage = await context.newPage()

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, type Response, test } from '@playwright/test'
 import { METRICS_VERSION } from '@saas/db'
 import { markMetricsVerified } from '../test/metrics-verified.ts'
 import {
@@ -145,6 +145,12 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
     unpay = await seedPayment(sql)
     await admin(page)
     await page.clock.install()
+    const bannerReads: Response[] = []
+    page.on('response', (response) => {
+      const id = response.url().split('/_serverFn/')[1] ?? ''
+      if (Buffer.from(id, 'base64url').toString().includes('getImpersonation'))
+        bannerReads.push(response)
+    })
     await page.goto('/admin')
     await hydrated(page)
 
@@ -203,17 +209,16 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
       new RegExp(`^${integer(days.at(-1)?.registrations ?? 0)}(?![\\d,])`),
     )
 
+    // 模拟登录横幅水合后读一次（空闲回调，最长 2 秒；读取超过 10 秒会被中止并退避重试，见 impersonation-banner.tsx）。
+    // 假时钟下一次快进 3 分钟会把还在途中的首次读取判成超时、触发重试，所以先让首次读取成功完成，
+    // 再开始计静置期：静置期内任何请求（含横幅读取的重试）都算轮询。
+    await page.clock.runFor(2_500)
+    await expect
+      .poll(() => bannerReads.filter((response) => response.ok()).length, { timeout: 30_000 })
+      .toBeGreaterThan(0)
     // 静置 3 分钟（推进页面时钟）：不轮询
     const requests: string[] = []
-    // 模拟登录横幅在水合后按空闲回调读一次、失败按 2/5/15/30/60 秒重试（impersonation-banner.tsx）；
-    // 假时钟下首次读取推迟到这 3 分钟里，读取超时也被快进，所以它的请求不算指标页的轮询
-    const isBannerRead = (url: string) =>
-      Buffer.from(url.split('/_serverFn/')[1] ?? '', 'base64url')
-        .toString()
-        .includes('getImpersonation')
-    page.on('request', (request) => {
-      if (!isBannerRead(request.url())) requests.push(request.url())
-    })
+    page.on('request', (request) => requests.push(request.url()))
     await page.clock.runFor(180_000)
     expect(requests).toEqual([])
 
