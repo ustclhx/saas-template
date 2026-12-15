@@ -83,6 +83,19 @@ export function message(key: string, locale?: string) {
   return value
 }
 
+/** 把文案里的 `{名}` 占位换成值：只用于只含简单占位、不含复数分支的文案（带 ICU 复数的先取对应分支的键）。 */
+export function fillMessage(template: string, params: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/g, (whole, name: string) =>
+    name in params ? String(params[name]) : whole,
+  )
+}
+
+/** 提交按钮旁的预计消耗原文（含读屏前缀）：整段精确匹配，「~2 credits」「~1–2 credits」不算按次 2 积分 */
+export function exactCreditEstimate(count: number) {
+  const unit = count === 1 ? 'chat_ui_credit_one' : 'chat_ui_credit_other'
+  return `${message('chat_ui_estimate')}: ${fillMessage(message(unit), { count })}`
+}
+
 /**
  * 后台界面文案原文：只查后台文案（apps/web 与各插件的 messages-admin，后台单独的中英文工程）。
  * 缺省取 en 是有意的：后台语言只看后台语言 Cookie 与浏览器语言，与站点默认语言无关；e2e 浏览器默认是英文
