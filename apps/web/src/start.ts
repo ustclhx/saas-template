@@ -1,9 +1,6 @@
 import { createCsrfMiddleware, createMiddleware, createStart } from '@tanstack/react-start'
 
 const sentryErrors = createMiddleware({ type: 'function' }).server(async ({ next }) => {
-  // 标记本次调用已解码完请求、进入函数：守卫据此区分请求体解码失败（400）与函数报错
-  const { markServerFnEntered } = await import('./server/server-fn-guard.ts')
-  markServerFnEntered()
   try {
     return await next()
   } catch (error) {

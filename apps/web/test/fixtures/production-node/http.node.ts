@@ -332,32 +332,15 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   })
   expect(nativeGet.status).toBeGreaterThanOrEqual(300)
   expect(nativeGet.status).toBeLessThan(400)
-  const stop = `${base}/_serverFn/${ids.get('stopAdminImpersonation')}`
-  // 原生 POST 表单（urlencoded、multipart，后者即文件上传的请求体）照常进入函数，不被改成 400
-  const forms: [string, URLSearchParams | FormData][] = [
-    ['urlencoded', new URLSearchParams({ field: 'value' })],
-    [
-      'multipart',
-      (() => {
-        const body = new FormData()
-        body.set('file', new Blob(['hello']), 'hello.txt')
-        return body
-      })(),
-    ],
-  ]
-  for (const [kind, body] of forms) {
-    const form = await fetch(stop, { method: 'POST', headers: sameOrigin, body })
-    expect([kind, form.status]).not.toEqual([kind, 400])
-    expect([kind, form.headers.get('x-tss-serialized')]).not.toEqual([kind, null])
-  }
-  // 带框架头、请求体不是框架格式（手写 JSON、坏 JSON）：解码失败回 400，业务函数不运行
-  for (const body of ['{}', '{oops']) {
-    const handwritten = await fetch(stop, {
-      method: 'POST',
-      headers: { ...sameOrigin, 'x-tsr-serverFn': 'true', 'content-type': 'application/json' },
-      body,
+  // 函数中间件里的真实错误（文件空间中间件的参数校验失败）：带不带框架头，都原样返回框架序列化的报错，不被改成 400。
+  // 守卫只在框架没有给出任何 Response 时介入，不看状态码；函数代码设置的 5xx 同样原样返回（单测覆盖）。
+  for (const headers of [sameOrigin, { ...sameOrigin, 'x-tsr-serverFn': 'true' }]) {
+    const middlewareError = await fetch(`${base}/_serverFn/${ids.get('getFileStorageUsage')}`, {
+      headers,
     })
-    expect([body, handwritten.status]).toEqual([body, 400])
+    expect(middlewareError.status).not.toBe(400)
+    expect(middlewareError.headers.get('x-tss-serialized')).toBe('true')
+    expect(await middlewareError.text()).toContain('invalid_type')
   }
   expect(await readFile(`${root}/.output/public/index.html`, 'utf8')).toContain('</html>')
   // 只预渲染实际启用的语言：关多语言时只有默认语言首页
