@@ -1,5 +1,5 @@
 /**
- * pvuv 上报正文改写（纯函数，无任何导入；模板 saas-template 原样采纳，与 xuanxue-saas 共用）。
+ * pvuv 上报正文改写（纯函数，只导入无依赖的 pvuv-route.ts；源自 xuanxue-saas，模板 0.24.2 起加入路由段判定，与之不再逐字相同）。
  *
  * f.js 的每个事件都带完整的 `location.href`（`u`）、上一个完整地址（`r`）与首次来源（`ft.r`），没有脱敏钩子。
  * 传输闸（pvuv-transport.ts）在请求离开浏览器前调用 {@link rewritePvuvReport}。按字段分四类处理：
@@ -8,6 +8,7 @@
  * 2. 表单标识 `p.form`：`form@<路径>` 的路径按地址路径脱敏（f.js 对无 id / name 的表单用当前路径命名）。
  * 3. 不该含地址的已知字段（{@link PVUV_SOFT_FIELDS}：错误消息、点击摘要、表单标识）：出现地址类值时只删该字段。
  * 4. 其余字段：出现地址类值时丢弃这一条事件；批量上报只丢不合规的事件，全部丢弃时整个请求返回 null。
+ * 另外，事件当前地址 `u` 属于本站应用区（含语言前缀、编码与大小写变体）或无法解码时，整条事件丢弃。
  * 顶层字段名默认按 {@link PVUV_KNOWN_FIELDS} 白名单放行，不认识的顶层字段删除（f.js 变化由巡检脚本报警）。
  * 白名单只管顶层：`ft`、`x`、`wv` 等容器内部的子字段名不受约束，但其中的值仍按上面的地址规则处理。
  * 正文不是 JSON、不是事件对象或事件数组时返回 null。每次删除字段、丢弃事件都会调用 `onDrop`，供调用方计数。
@@ -15,9 +16,19 @@
  * 不改写的内容：utm_* 与 f.js 的 `ft.s/m/c`（来自 utm）只要值本身不像地址、不像个人标识就原样保留，utm 值截到 100 字符。
  *
  * 可能含个人标识的值（含 @ 的邮箱与联邦社媒账号，任意编码与全角写法；多重编码未收敛；超长）一律不外发，
- * 统一由 looksLikePersonalId 判断：保留的查询参数整个删掉，路径段折叠为 `:token`，
+ * 统一由 looksLikePersonalId 判断：保留的查询参数整个删掉，路径段折叠为 `:token`（路径段连单独的 `@账号` 也折叠），
  * 首触字段 `ft.*` 只删该字段（首触存在 Cookie 里，丢整条事件会让这个访客之后的事件全部丢失），其他字段按地址规则处理。
  */
+
+import {
+  isPvuvAppAreaPath,
+  PVUV_APP_AREA_PREFIXES,
+  pvuvRoute,
+  routeSegment,
+  routeStartsWith,
+} from './pvuv-route.ts'
+
+export { PVUV_APP_AREA_PREFIXES }
 
 export type PvuvDropKind = 'field' | 'event'
 
@@ -104,8 +115,10 @@ export const PVUV_KNOWN_FIELDS = [
   'wv',
 ] as const
 
-export const PVUV_TOKEN_PATHS = ['/s/:type/:token'] as const
-export const PVUV_APP_AREA_PREFIXES = ['/app', '/account', '/admin', '/api'] as const
+/** 额外的令牌折叠模式（见 {@link PvuvRewriteOptions.tokenPaths}）；分享页的折叠由 {@link PVUV_COLLAPSE_ROUTES} 内置处理，所以默认为空 */
+export const PVUV_TOKEN_PATHS: readonly string[] = []
+/** 路由名之后的全部路径都可能是令牌（分享页 /s/…、分享卡片图片 /share-card/…）：只留路由名，其后折叠为单个 :token，不依赖类型与令牌的位置 */
+const PVUV_COLLAPSE_ROUTES = ['s', 'share-card']
 
 const MAX_URL_LENGTH = 2048
 const MAX_PARAM_LENGTH = 100
@@ -113,7 +126,6 @@ const MAX_EVENTS = 100
 const MAX_DEPTH = 6
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const JWT = /^[\w-]{4,}\.[\w-]{4,}\.[\w-]+$/
-const LOCALE_LIKE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i
 const ADDRESS_SCHEME = /^(?:https?|wss?|data|blob|javascript|file|mailto|about):/i
 /** 不带协议的「主机/路径」：`example.com/x`、`a.b.co/…` */
 /** 只是一个主机名（可带端口），没有路径、查询串、hash 与协议 */
@@ -187,6 +199,13 @@ function decodeOnce(text: string): string {
  * 3. NFKC 规范化并把 @ 的变体归一后，只要含 `@` 就算，唯一例外是整个值是单独的 `@handle`。
  */
 export function looksLikePersonalId(value: unknown): boolean {
+  return personalId(value, true)
+}
+
+/**
+ * 同一判断；`allowLoneHandle` 为 false 时单独的 `@handle` 也算（路径段用：`/u/@sample` 里的账号同样不外发）。
+ */
+function personalId(value: unknown, allowLoneHandle: boolean): boolean {
   if (typeof value !== 'string') return false
   if (value.length > MAX_CHECKED_LENGTH) return true
   let text = value
@@ -198,7 +217,7 @@ export function looksLikePersonalId(value: unknown): boolean {
   if (decodeOnce(text) !== text) return true
   // 只做 NFKC 与 @ 变体归一，不 trim、不去零宽字符：例外只给本身就以 @ 开头的整个值（「 @foo」「\u200b@foo」不算）
   const canonical = text.normalize('NFKC').replace(AT_VARIANTS, '@')
-  return canonical.includes('@') && !LONE_HANDLE.test(canonical)
+  return canonical.includes('@') && !(allowLoneHandle && LONE_HANDLE.test(canonical))
 }
 
 /**
@@ -232,11 +251,11 @@ export function looksLikeAddress(value: unknown, hosts: readonly string[] = []):
 }
 
 /**
- * 单段：UUID、JWT 形态、可能含个人标识、长串不透明标识（只含字母数字下划线、≥ 20 字符、字母数字混合）折叠；
+ * 单段：UUID、JWT 形态、可能含个人标识（含 @ 即算，单独的 `@账号`、`%40账号` 也折叠）、长串不透明标识（只含字母数字下划线、≥ 20 字符、字母数字混合）折叠；
  * 百分号编码的内容段（`/八字排盤` → `%E5%85%AB…`）保留。
  */
 function maskSegment(segment: string): string {
-  if (UUID.test(segment) || JWT.test(segment) || looksLikePersonalId(segment)) return ':token'
+  if (UUID.test(segment) || JWT.test(segment) || personalId(segment, false)) return ':token'
   if (
     segment.length >= 20 &&
     /^[A-Za-z0-9_]+$/.test(segment) &&
@@ -247,41 +266,54 @@ function maskSegment(segment: string): string {
   return segment
 }
 
-function localePrefixLength(segments: readonly string[], locales?: readonly string[]): number {
-  const first = segments[1] ?? ''
-  if (!first) return 0
-  if (locales) return locales.some((locale) => locale.toLowerCase() === first.toLowerCase()) ? 1 : 0
-  return LOCALE_LIKE.test(first) ? 1 : 0
-}
-
-/** 路径脱敏（只处理 pathname，不含查询串与 hash；匹配不区分大小写） */
+/** 路径脱敏（只处理 pathname，不含查询串与 hash；路由段按解码后小写、去空段的视图匹配，普通路径保留原始形式） */
 export function rewritePvuvPath(
   pathname: string,
   options: Pick<PvuvRewriteOptions, 'tokenPaths' | 'locales' | 'appAreaPrefixes'> = {},
 ): string {
   const path = pathname.startsWith('/') ? pathname : `/${pathname}`
-  const lower = path.toLowerCase()
-  for (const prefix of options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES)
-    if (lower === prefix || lower.startsWith(`${prefix}/`)) return prefix
-  const segments = path.split('/')
-  // 先按原路径匹配令牌模式，再允许跳过一段语言前缀
-  for (const skip of new Set([0, localePrefixLength(segments, options.locales)])) {
-    for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
-      const parts = pattern.split('/').slice(1)
-      const rest = segments.slice(1 + skip)
-      if (rest.length < parts.length) continue
-      const matched = parts.every(
-        (part, index) => part.startsWith(':') || part.toLowerCase() === rest[index]?.toLowerCase(),
-      )
-      if (!matched) continue
-      const head = segments.slice(0, 1 + skip)
-      const body = parts.map((part, index) =>
-        part === ':token' || part === ':id' ? ':token' : maskSegment(rest[index] ?? ''),
-      )
-      return [...head, ...body].join('/')
+  const route = pvuvRoute(path, options.locales)
+  // 无法解码的段不可能是路由名，也无法判断内容：路由匹配时不匹配，输出时折叠该段
+  const mask = (segment: string) =>
+    routeSegment(segment) === null ? ':token' : maskSegment(segment)
+  for (const prefix of options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES) {
+    const parts = prefix
+      .split('/')
+      .slice(1)
+      .map((part) => part.toLowerCase())
+    for (const skip of new Set([0, route.localeLength]))
+      if (routeStartsWith(route, skip, parts)) return prefix
+  }
+  // 分享类路由：前缀之后（含缺类型、多余段）一律折叠为单个 :token
+  for (const skip of new Set([0, route.localeLength])) {
+    const key = route.keys[skip]
+    if (key && PVUV_COLLAPSE_ROUTES.includes(key)) {
+      const head = route.raw.slice(0, skip + 1).join('/')
+      return route.raw.length > skip + 1 ? `/${head}/:token` : `/${head}`
     }
   }
-  return segments.map((segment, index) => (index === 0 ? segment : maskSegment(segment))).join('/')
+  // 先按原路径匹配令牌模式，再允许跳过一段语言前缀
+  for (const skip of new Set([0, route.localeLength])) {
+    for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
+      const parts = pattern.split('/').slice(1)
+      if (route.raw.length - skip < parts.length) continue
+      // 模式的固定段与路径段同一规范化（解码、小写）后再比较：已编码的模式（`/project%20share/:token`）照样匹配
+      const matched = parts.every((part, index) => {
+        if (part.startsWith(':')) return true
+        const key = routeSegment(part)
+        return key !== null && key === route.keys[skip + index]
+      })
+      if (!matched) continue
+      const body = parts.map((part, index) =>
+        part === ':token' || part === ':id' ? ':token' : mask(route.raw[skip + index] ?? ''),
+      )
+      return `/${[...route.raw.slice(0, skip), ...body].join('/')}`
+    }
+  }
+  return path
+    .split('/')
+    .map((segment, index) => (index === 0 ? segment : mask(segment)))
+    .join('/')
 }
 
 function keptQuery(params: URLSearchParams, options: PvuvRewriteOptions): string {
@@ -307,6 +339,36 @@ function ownHosts(options: PvuvRewriteOptions): string[] {
   return [originHost, ...(options.hosts ?? [])].filter(Boolean)
 }
 
+function isOwnUrl(url: URL, base: URL, options: PvuvRewriteOptions): boolean {
+  return (
+    url.host === base.host ||
+    (options.hosts ?? []).some((host) => host.toLowerCase() === url.hostname.toLowerCase())
+  )
+}
+
+/**
+ * 事件当前地址 `u` 是本站应用区或无法解码的路径（与浏览器门禁 pvuv-url.ts 同一判定）。
+ * f.js 已加载后客户端跳进 `/zh/app/…`、`/%61pp/…`、`/APP/…` 这类地址时，data-exclude（区分大小写、不解码）拦不住，
+ * 这里丢弃整条事件；其他事件里作为来源 `r` 出现的这类地址照常按路径规则脱敏后保留。
+ */
+function isAppAreaEvent(value: unknown, options: PvuvRewriteOptions): boolean {
+  if (typeof value !== 'string') return false
+  try {
+    const base = new URL(options.origin)
+    const url = new URL(normalize(value).trim(), base)
+    return (
+      isOwnUrl(url, base, options) &&
+      isPvuvAppAreaPath(
+        url.pathname,
+        options.locales,
+        options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES,
+      )
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
  * 改写一个地址：绝对地址只接受 http / https；本站主机留 origin + 脱敏路径 + 允许的查询参数，外站只留 origin；
  * 以 `/` 开头的站内路径结果仍是路径形式；hash 一律丢掉。无法安全改写时返回 null（调用方删除该字段）。
@@ -325,10 +387,7 @@ export function rewritePvuvUrl(value: unknown, options: PvuvRewriteOptions): str
     return null
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-  const own =
-    url.host === base.host ||
-    (options.hosts ?? []).some((host) => host.toLowerCase() === url.hostname.toLowerCase())
-  if (!own) return relative ? null : url.origin
+  if (!isOwnUrl(url, base, options)) return relative ? null : url.origin
   const path = `${rewritePvuvPath(url.pathname, options)}${keptQuery(url.searchParams, options)}`
   return relative ? path : `${url.origin}${path}`
 }
@@ -415,6 +474,7 @@ function rewriteEvent(event: unknown, index: number, ctx: Context): Json | undef
     if (typeof event !== 'object' || event === null || Array.isArray(event)) throw DROP_EVENT
     const record = event as Record<string, unknown>
     if (typeof record.s !== 'string' || typeof record.e !== 'string') throw DROP_EVENT
+    if (isAppAreaEvent(record.u, ctx.options)) throw DROP_EVENT
     const known =
       ctx.options.knownFields === false
         ? null

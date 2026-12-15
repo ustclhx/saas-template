@@ -38,9 +38,31 @@ describe('pvuv 敏感页', () => {
       '/verify-email',
       '/s/sample/PVUV-TOKEN',
       '/zh/s/sample/PVUV-TOKEN',
+      '/%73/sample/PVUV-TOKEN',
+      '/zh/%73/sample/PVUV-TOKEN',
+      '/zh/app/fake-space',
+      '/zh/account',
+      '/en/admin/users',
+      '/ZH/APP/fake-space/',
+      '/%61dmin/users',
+      '/zh/%61pi/x',
+      '/%ZZ/x',
+      '//s/sample/PVUV-TOKEN',
+      '///s/sample/PVUV-TOKEN',
+      '//zh/s/sample/PVUV-TOKEN',
+      '/zh//app/fake-space/',
     ])
       expect(pvuvPathAllowed(path, locales), path).toBe(false)
-    for (const path of ['/', '/pricing', '/zh/pricing', '/slides', '/blog/login-tips', '/apple'])
+    for (const path of [
+      '/',
+      '/pricing',
+      '/zh/pricing',
+      '/slides',
+      '/blog/login-tips',
+      '/apple',
+      '/blog/tags/AI%2FML',
+      '/blog/tags/AI%5CML',
+    ])
       expect(pvuvPathAllowed(path, locales), path).toBe(true)
     // 只认配置中的语言：未配置的前缀不剥离
     expect(pvuvPathAllowed('/fr/login', locales)).toBe(true)

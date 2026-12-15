@@ -27,6 +27,15 @@ function event(fields: Record<string, unknown>) {
   }
 }
 
+function decodable(path: string) {
+  try {
+    decodeURIComponent(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function base64url(text: string) {
   return Buffer.from(text).toString('base64url')
 }
@@ -62,7 +71,7 @@ describe('rewritePvuvUrl', () => {
   })
 
   it('站内路径保持路径形式；协议相对地址按外站处理', () => {
-    expect(rewritePvuvUrl(`/s/reading/${FAKE}?x=1`, options)).toBe('/s/reading/:token')
+    expect(rewritePvuvUrl(`/s/reading/${FAKE}?x=1`, options)).toBe('/s/:token')
     expect(rewritePvuvUrl(`//evil.example/${FAKE}`, options)).toBe('https://evil.example')
   })
 })
@@ -72,16 +81,45 @@ describe('rewritePvuvPath', () => {
     expect(rewritePvuvPath('/admin/users/abc')).toBe('/admin')
     expect(rewritePvuvPath('/app/personal/billing-return')).toBe('/app')
     expect(rewritePvuvPath('/account')).toBe('/account')
-    expect(rewritePvuvPath(`/s/sample/${FAKE}`)).toBe('/s/sample/:token')
-    expect(rewritePvuvPath(`/zh-hant/s/sample/${FAKE}`)).toBe('/zh-hant/s/sample/:token')
-    expect(rewritePvuvPath(`/ko/s/sample/${FAKE}/x`)).toBe('/ko/s/sample/:token')
+    expect(rewritePvuvPath(`/s/sample/${FAKE}`)).toBe('/s/:token')
+    expect(rewritePvuvPath(`/zh-hant/s/sample/${FAKE}`)).toBe('/zh-hant/s/:token')
+    expect(rewritePvuvPath(`/ko/s/sample/${FAKE}/x`)).toBe('/ko/s/:token')
     expect(rewritePvuvPath(`/x/${FAKE_ID}`)).toBe('/x/:token')
     expect(rewritePvuvPath('/x/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl')).toBe(
       '/x/:token',
     )
-    expect(rewritePvuvPath(`/S/Sample/${FAKE}`)).toBe(
-      '/S/:token'.replace(':token', 'Sample/:token'),
+    expect(rewritePvuvPath(`/S/Sample/${FAKE}`)).toBe('/S/:token')
+    expect(rewritePvuvPath('/share-card/sample/FakeShare-Token_00000001.png')).toBe(
+      '/share-card/:token',
     )
+    expect(rewritePvuvPath('/%73/sample/FakeShare-Token_00000001')).toBe('/%73/:token')
+    expect(rewritePvuvPath('/zh/%73/sample/FakeShare-Token_00000001')).toBe('/zh/%73/:token')
+    expect(rewritePvuvPath('//s/sample/FakeShare-Token_00000001')).toBe('/s/:token')
+    expect(rewritePvuvPath('//zh/s/sample/FakeShare-Token_00000001', { locales: ['zh'] })).toBe(
+      '/zh/s/:token',
+    )
+    expect(rewritePvuvPath('//share-card/sample/FakeShare-Token_00000001.png/')).toBe(
+      '/share-card/:token',
+    )
+    expect(rewritePvuvPath('/zh//app/fake-space/', { locales: ['zh'] })).toBe('/app')
+    expect(rewritePvuvPath('/blog/tags/AI%2FML')).toBe('/blog/tags/AI%2FML')
+    expect(rewritePvuvPath('/s//FakeShare-Token_00000001')).toBe('/s/:token')
+    expect(rewritePvuvPath('/s/sample/FakeShare-Token_00000001/extra')).toBe('/s/:token')
+    expect(rewritePvuvPath('/zh/s//FakeShare-Token_00000001', { locales: ['zh'] })).toBe(
+      '/zh/s/:token',
+    )
+    expect(rewritePvuvPath('//s/FakeShare-Token_00000001')).toBe('/s/:token')
+    expect(rewritePvuvPath('/share-card//FakeShare-Token_00000001.png/')).toBe('/share-card/:token')
+    expect(rewritePvuvPath('/blog/s/sample/article')).toBe('/blog/s/sample/article')
+    expect(rewritePvuvPath('/%61pp/fake-space')).toBe('/app')
+    expect(rewritePvuvPath('/ZH/APP/fake-space/', { locales: ['en', 'zh'] })).toBe('/app')
+    expect(rewritePvuvPath('/%ZZ/x')).toBe('/:token/x')
+    expect(rewritePvuvPath('/u/jane@example.com/profile')).toBe('/u/:token/profile')
+    // 路径段里单独的 @账号 同样折叠（查询参数里的单独 @handle 例外不适用于路径）
+    expect(rewritePvuvPath('/u/@sample')).toBe('/u/:token')
+    expect(rewritePvuvPath('/u/%40sample/posts')).toBe('/u/:token/posts')
+    expect(rewritePvuvPath('/u/%EF%BC%A0sample')).toBe('/u/:token')
+    expect(rewritePvuvPath('/zh/u/jane%40example.com', { locales: ['zh'] })).toBe('/zh/u/:token')
     expect(rewritePvuvPath('/x/AbCdEf0123456789xyzQ')).toBe('/x/:token')
     // 普通内容路径不变
     expect(rewritePvuvPath('/blog/what-does-life-path-number-7-mean')).toBe(
@@ -185,8 +223,9 @@ describe('邮箱不外发', () => {
       expect(JSON.parse(out as string).ft).not.toHaveProperty('c')
     }
     expect(looksLikePersonalId('@foo')).toBe(false)
+    // 单独的 @账号 只在查询参数里保留；路径段里的一律折叠
     expect(rewritePvuvUrl(`${origin}/u/@foo?utm_campaign=@foo`, options)).toBe(
-      `${origin}/u/@foo?utm_campaign=%40foo`,
+      `${origin}/u/:token?utm_campaign=%40foo`,
     )
   })
 
@@ -229,6 +268,11 @@ describe('邮箱不外发', () => {
         }),
       )
       const out = rewritePvuvReport(body, options)
+      // 当前地址有无法解码的段（`%40%E0`）：与浏览器门禁一致，整条事件丢弃
+      if (!decodable(url.pathname)) {
+        expect(out, email).toBeNull()
+        continue
+      }
       expect(out).not.toBeNull()
       expect(leaked(out as string)).toBe(false)
       expect(JSON.parse(out as string)).toMatchObject({
@@ -309,6 +353,68 @@ describe('邮箱不外发', () => {
       u: `${origin}/?utm_source=news&utm_campaign=spring_sale`,
       ft: { s: 'news', c: 'spring_sale' },
     })
+  })
+})
+
+describe('rewritePvuvPath 自定义令牌模式', () => {
+  it('已编码的固定段与路径同一规范化后匹配', () => {
+    const tokenPaths = ['/project%20share/:token', '/Files/:id']
+    expect(rewritePvuvPath('/project%20share/SECRETshort', { tokenPaths })).toBe(
+      '/project%20share/:token',
+    )
+    expect(rewritePvuvPath('/Project%20Share/SECRETshort', { tokenPaths })).toBe(
+      '/Project%20Share/:token',
+    )
+    expect(rewritePvuvPath('/files/SECRETshort', { tokenPaths })).toBe('/files/:token')
+    expect(rewritePvuvPath('/%66iles/SECRETshort', { tokenPaths })).toBe('/%66iles/:token')
+    // 模式本身无法解码的固定段不匹配任何路径
+    expect(rewritePvuvPath('/%ZZ/SECRETshort', { tokenPaths: ['/%ZZ/:token'] })).toBe(
+      '/:token/SECRETshort',
+    )
+  })
+})
+
+describe('rewritePvuvReport 应用区事件', () => {
+  const drops: string[] = []
+  const withDrops = { origin, locales: ['en', 'zh'], onDrop: (kind: string) => drops.push(kind) }
+
+  it('f.js 已加载后客户端跳进带语言前缀、编码或大小写变体的应用区：该页事件整条丢弃', () => {
+    for (const path of [
+      '/zh/app/demo',
+      '/ZH/APP/demo',
+      '/%61pp/demo',
+      '/zh//account',
+      '/en/admin/users',
+      '/%ZZ/x',
+      '/app',
+    ]) {
+      drops.length = 0
+      expect(
+        rewritePvuvReport(
+          JSON.stringify(event({ u: `${origin}${path}`, r: `${origin}/pricing` })),
+          withDrops,
+        ),
+        path,
+      ).toBeNull()
+      expect(drops, path).toEqual(['event'])
+    }
+  })
+
+  it('批量上报只丢应用区那条；下一页把应用区地址作为来源时按路径规则脱敏后保留', () => {
+    const body = JSON.stringify([
+      event({ u: `${origin}/zh/app/demo`, r: `${origin}/pricing` }),
+      event({ u: `${origin}/pricing`, r: `${origin}/zh/app/demo` }),
+    ])
+    const out = JSON.parse(rewritePvuvReport(body, withDrops) as string)
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ u: `${origin}/pricing`, r: `${origin}/app` })
+    expect(body).toContain('demo')
+    expect(JSON.stringify(out)).not.toContain('demo')
+  })
+
+  it('外站与普通公开页的事件不受影响', () => {
+    for (const u of [`${origin}/apple`, `${origin}/zh/pricing`, 'https://other.example/app/x'])
+      expect(rewritePvuvReport(JSON.stringify(event({ u })), withDrops), u).not.toBeNull()
   })
 })
 
@@ -513,8 +619,8 @@ describe('rewritePvuvReport', () => {
           options,
         ) as string,
       ).p.form
-    expect(rewrite(`form@/s/sample/${FAKE}`)).toBe('form@/s/sample/:token')
-    expect(rewrite('form@/s/sample/SECRETshort')).toBe('form@/s/sample/:token')
+    expect(rewrite(`form@/s/sample/${FAKE}`)).toBe('form@/s/:token')
+    expect(rewrite('form@/s/sample/SECRETshort')).toBe('form@/s/:token')
     expect(rewrite(`form@/admin/users/${FAKE_ID}`)).toBe('form@/admin')
     expect(rewrite('form@/pricing')).toBe('form@/pricing')
     expect(rewrite('form[newsletter]')).toBe('form[newsletter]')
@@ -593,7 +699,7 @@ describe('rewritePvuvReport', () => {
     )
     expect(out).toMatchObject({
       u: `${origin}/files/:token`,
-      r: 'https://ganjiday.com/zh-hant/s/sample/:token',
+      r: 'https://ganjiday.com/zh-hant/s/:token',
     })
     expect(
       rewritePvuvUrl(`${origin}/pricing?ref=x&utm_source=a`, { origin, keptQueryParams: ['ref'] }),

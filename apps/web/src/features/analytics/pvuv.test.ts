@@ -271,7 +271,7 @@ describe('startPvuv', () => {
     expect(url).toBe('https://in.pvuv.ai/in')
     expect(JSON.parse(String(init?.body))).toMatchObject({
       u: 'https://a.example/pricing?utm_source=news',
-      r: 'https://www.b.example/s/sample/:token',
+      r: 'https://www.b.example/s/:token',
       ft: { r: 'https://search.example' },
     })
     expect(String(init?.body)).not.toMatch(/PVUV-TOKEN|example\.com|#/)

@@ -66,7 +66,7 @@ async function interceptPvuv(page: Page) {
   )
   // f.js 会攒批发送。只认本次导航或操作之后的新事件，避免上一页的 page_leave 提前结束等待。
   let checked = 0
-  async function waitForReport(name: string, path?: string) {
+  async function waitForReport(name: string, path?: string, { allowDrops = false } = {}) {
     await expect
       .poll(
         () => {
@@ -82,7 +82,7 @@ async function interceptPvuv(page: Page) {
       )
       .toBe(true)
     checked = reports.length
-    await expectNoDrops(page)
+    if (!allowDrops) await expectNoDrops(page)
   }
   return { reports, scripts: () => scriptRequests, waitForReport }
 }
@@ -195,6 +195,40 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   expect(pages.map(reportPath)).toContain('/pricing?utm_source=e2e')
 })
 
+test('f.js 已在运行时客户端跳进带语言前缀或大小写变体的应用区：该页事件整条丢弃，下一页来源只留前缀', async ({
+  page,
+}) => {
+  test.setTimeout(180_000)
+  const { reports, waitForReport } = await interceptPvuv(page)
+  await page.goto('/')
+  await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
+  await waitForReport('pageview', '/')
+  // data-exclude 只认小写、未编码、无语言前缀的 /app：这些地址 f.js 照常发出页面浏览，由改写阶段丢弃。
+  // 模板路由器会去掉语言前缀、应用区要登录，所以直接 pushState（f.js 监听的正是 history 变化）模拟单页应用跳进去
+  for (const path of ['/zh/app/pvuv-e2e-space', '/APP/pvuv-e2e-space', '/%61pp/pvuv-e2e-space']) {
+    await page.evaluate((target) => history.pushState(null, '', target), path)
+    await navigateClient(page, '/pricing')
+    await waitForReport('pageview', '/pricing', { allowDrops: true })
+    await navigateClient(page, '/')
+    await waitForReport('pageview', '/', { allowDrops: true })
+  }
+  // 丢弃的只有应用区那几页的事件，没有字段级删除与整请求丢弃以外的意外
+  const counts = await page.evaluate(
+    () => (window as unknown as { __pvuvDropped?: Record<string, number> }).__pvuvDropped ?? {},
+  )
+  expect(counts.events ?? 0, '应用区事件应被丢弃').toBeGreaterThan(0)
+  expect(counts.fields ?? 0).toBe(0)
+  await page.goto('about:blank')
+  const events = parseReports(reports)
+  expect(JSON.stringify(events)).not.toContain('pvuv-e2e-space')
+  for (const event of events)
+    expect(reportPath(event.u), String(event.e)).not.toMatch(/^\/(?:zh\/)?app\b/i)
+  const referrers = events
+    .filter((event) => event.e === 'pageview' && reportPath(event.u) === '/pricing')
+    .map((event) => reportPath(event.r))
+  expect(referrers).toContain('/app')
+})
+
 test('自定义事件、外链点击与 not_found：属性与来源里的地址同样改写，不含令牌与个人数据', async ({
   page,
 }) => {
@@ -245,7 +279,7 @@ test('自定义事件、外链点击与 not_found：属性与来源里的地址�
   for (const name of ['paywall_view', 'e2e_custom', 'outbound_click', 'not_found'])
     expect(names, `缺少 ${name} 事件`).toContain(name)
   const custom = events.find((event) => event.e === 'e2e_custom')
-  expect(custom?.p).toMatchObject({ plan: 'pro', landing_path: '/s/sample/:token' })
+  expect(custom?.p).toMatchObject({ plan: 'pro', landing_path: '/s/:token' })
   const outbound = events.find((event) => event.e === 'outbound_click')
   expect(field(outbound ?? {}, 'p.href')).toBe('https://external.example')
   const notFound = events.find((event) => event.e === 'not_found')

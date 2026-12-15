@@ -109,7 +109,7 @@ describe('installPvuvTransportGuard', () => {
     expect(ctx.fetched).toHaveLength(1)
     expect(ctx.fetched[0]?.url).toBe(`${API}/in`)
     expect(String(ctx.fetched[0]?.body)).not.toContain(FAKE)
-    expect(String(ctx.fetched[0]?.body)).toContain('/s/sample/:token')
+    expect(String(ctx.fetched[0]?.body)).toContain('/s/:token')
   })
 
   it('其他地址的 fetch 原样放行', async () => {
@@ -360,7 +360,7 @@ describe('installPvuvTransportGuard（模板用例：注入的目标对象）', 
     const sent = String(fetch.mock.calls[0]?.[1]?.body)
     expect(JSON.parse(sent)).toMatchObject({
       u: 'https://a.example/reset-password',
-      r: 'https://a.example/s/sample/:token',
+      r: 'https://a.example/s/:token',
     })
     expect(sent).not.toContain('PVUV-TOKEN')
     await target.fetch(new Request(`${API}/in`, { method: 'POST', body: BODY }))
