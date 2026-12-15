@@ -205,7 +205,15 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
 
     // 静置 3 分钟（推进页面时钟）：不轮询
     const requests: string[] = []
-    page.on('request', (request) => requests.push(request.url()))
+    // 模拟登录横幅在水合后按空闲回调读一次、失败按 2/5/15/30/60 秒重试（impersonation-banner.tsx）；
+    // 假时钟下首次读取推迟到这 3 分钟里，读取超时也被快进，所以它的请求不算指标页的轮询
+    const isBannerRead = (url: string) =>
+      Buffer.from(url.split('/_serverFn/')[1] ?? '', 'base64url')
+        .toString()
+        .includes('getImpersonation')
+    page.on('request', (request) => {
+      if (!isBannerRead(request.url())) requests.push(request.url())
+    })
     await page.clock.runFor(180_000)
     expect(requests).toEqual([])
 

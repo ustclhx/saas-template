@@ -199,7 +199,7 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     await page.getByRole('button', { name: 'Impersonate user' }).click()
     await expect(page).toHaveURL(new RegExp(`/app/${target.slug}$`))
     const banner = page.getByRole('status', { name: 'Impersonation' })
-    await expect(banner).toContainText(email)
+    await expect(banner).toContainText(email, { timeout: 20_000 })
     await expect(banner).toContainText(admin.email)
     // 带共享缓存头的公开响应（分享页，含未登记类型的 404）里不能有会话内容：HTML 与序列化的加载数据都不含
     // 模拟双方的邮箱，横幅只在水合后经 private, no-store 的读取补上（模板 0.22.0 审查 r1 第 1 项）。
@@ -263,7 +263,8 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     ).toBe(403)
     expect((await page.request.get('/admin/users')).status()).toBe(404)
     await page.goto('/account')
-    await expect(banner).toBeVisible()
+    // 横幅水合后等空闲（最长 2 秒）才读，读失败退避重试：默认 5 秒等不到
+    await expect(banner).toBeVisible({ timeout: 20_000 })
     await banner.getByRole('button', { name: 'Stop impersonating' }).click()
     await expect(page).toHaveURL(/\/admin\/users\?offset=0$/)
     await expect(page.getByRole('status', { name: 'Impersonation' })).toHaveCount(0)
