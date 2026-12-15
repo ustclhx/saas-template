@@ -115,6 +115,31 @@ it('创作页 SSR 显示图片表单，无视频模式切换', () => {
   await postprocessProject(target)
 }
 
+// 衍生项目常把示例产品、步骤清空并改首页标题；副本里的测试不能写死模板示例（blocks、seo 曾因此失败）
+async function customizeMarketing(target) {
+  const path = join(target, 'template.config.ts')
+  let source = await readFile(path, 'utf8')
+  for (const key of ['products', 'steps']) {
+    const marketing = staticCollection(
+      source,
+      configCall(source, 'defineTemplateConfig').members.find(({ key }) => key === 'marketing')
+        .valueStart,
+    )
+    const member = marketing.members.find((item) => item.key === key)
+    assert.ok(member, `模板缺少 marketing.${key}`)
+    source = `${source.slice(0, member.valueStart)}[]${source.slice(member.end)}`
+  }
+  await writeFile(path, source)
+  const copyPath = join(target, 'apps/web/src/features/seo/home-copy.ts')
+  const copy = await readFile(copyPath, 'utf8')
+  assert.ok(copy.includes('AI 工作空间') && copy.includes('Your AI workspace'), '首页标题已变化')
+  await writeFile(
+    copyPath,
+    copy.replace('AI 工作空间', '自定义首页标题').replace('Your AI workspace', 'Custom home title'),
+  )
+  await postprocessProject(target)
+}
+
 // 显式运行的端到端自检：真正安装与检查完整副本，避免日常边界测试反复安装依赖。
 test('真实副本通过 check、类型检查、单元测试和目标构建', {
   skip: generatorSkip,
@@ -159,7 +184,16 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
     Date.now().toString(36),
   ].join('_')
   let selfhostSource
-  for (const { id, label, expectedPlugins, imageStudio, database, sentry, ...scenario } of [
+  for (const {
+    id,
+    label,
+    expectedPlugins,
+    imageStudio,
+    customMarketing,
+    database,
+    sentry,
+    ...scenario
+  } of [
     {
       id: 'cf-studio',
       label: 'Cloudflare 显式选择 --plugins studio，只编译英文',
@@ -190,6 +224,7 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
       locale: 'en',
       'billing-enabled': 'false',
       billing: '',
+      customMarketing: true,
       expectedPlugins: ['admin-mcp'],
     },
     {
@@ -448,6 +483,7 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
       // pnpm check 用 Git 索引枚举文件；保留无提交副本再次生成的测试条件。
       const gitOptions = { cwd: result.target }
       if (imageStudio) await configureImageStudio(result.target)
+      if (customMarketing) await customizeMarketing(result.target)
       execFileSync('git', ['init', '--quiet'], gitOptions)
       try {
         execFileSync('git', ['add', '--all'], gitOptions)

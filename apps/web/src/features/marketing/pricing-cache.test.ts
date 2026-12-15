@@ -503,49 +503,49 @@ describe('公开定价读取（readMarketingPricing）', () => {
     expect(store.put).not.toHaveBeenCalled()
   })
 
-  // 没有支付渠道（关闭计费或 billing.providers 为空）的项目价格不可买，用例只在有渠道时成立
-  it.skipIf(!templateConfig.billing.enabled || templateConfig.billing.providers.length === 0)(
-    '共享缓存为空时标记快照态，后台刷新补齐后按实时目录给出可买状态',
-    async () => {
-      // 模块级缓存实例与其他用例隔离：重新加载一份
-      vi.resetModules()
-      const { readMarketingPricing } = await import('./pricing.server.ts')
-      const store = sharedStore()
-      const { runtime, tasks } = runtimeOf(store.cache)
-      const config = {
-        PAYMENT_MODE: 'test',
-        STRIPE_SECRET_KEY: 'sk_test_example',
-        STRIPE_WEBHOOK_SECRET: 'whsec_example',
-      } as WebRuntime['config']
-      const planRow = { ...snapshot.plans[0], id: 'plan-live' }
-      const db = fakeDb({
-        plans: [planRow],
-        prices: [
-          {
-            ...snapshot.prices[0],
-            id: 'price-live',
-            planId: 'plan-live',
-            provider: 'stripe',
-            providerPriceId: 'price_live',
-            currency: 'USD',
-            active: true,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-        ],
-      })
-      const first = await readMarketingPricing({ ...runtime, db, config })
-      expect(first.snapshot).toBe(true)
-      expect(first.prices.every((price) => !price.available)).toBe(true)
-      await tasks[0]
-      expect(store.current()?.catalog.plans).toMatchObject([{ id: 'plan-live' }])
-      const second = await readMarketingPricing({ ...runtime, db, config })
-      expect('snapshot' in second).toBe(false)
-      expect('project' in second).toBe(false)
-      expect(second.prices).toMatchObject([{ id: 'price-live', available: true }])
-    
-    },
-  )
+  // 可买状态按项目实际启用的第一个支付渠道断言；关闭计费或没有渠道时，刷新照常补齐缓存，价格始终不可买
+  it('共享缓存为空时标记快照态，后台刷新补齐后按实时目录给出可买状态', async () => {
+    // 模块级缓存实例与其他用例隔离：重新加载一份
+    vi.resetModules()
+    const { readMarketingPricing } = await import('./pricing.server.ts')
+    const store = sharedStore()
+    const { runtime, tasks } = runtimeOf(store.cache)
+    const config = {
+      PAYMENT_MODE: 'test',
+      STRIPE_SECRET_KEY: 'sk_test_example',
+      STRIPE_WEBHOOK_SECRET: 'whsec_example',
+      PAYPAL_CLIENT_ID: 'paypal-client',
+      PAYPAL_CLIENT_SECRET: 'paypal-secret',
+      PAYPAL_WEBHOOK_ID: 'paypal-webhook',
+    } as WebRuntime['config']
+    const channel = templateConfig.billing.enabled ? templateConfig.billing.providers[0] : undefined
+    const planRow = { ...snapshot.plans[0], id: 'plan-live' }
+    const db = fakeDb({
+      plans: [planRow],
+      prices: [
+        {
+          ...snapshot.prices[0],
+          id: 'price-live',
+          planId: 'plan-live',
+          provider: channel ?? 'stripe',
+          providerPriceId: 'price_live',
+          currency: 'USD',
+          active: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    })
+    const first = await readMarketingPricing({ ...runtime, db, config })
+    expect(first.snapshot).toBe(true)
+    expect(first.prices.every((price) => !price.available)).toBe(true)
+    await tasks[0]
+    expect(store.current()?.catalog.plans).toMatchObject([{ id: 'plan-live' }])
+    const second = await readMarketingPricing({ ...runtime, db, config })
+    expect('snapshot' in second).toBe(false)
+    expect('project' in second).toBe(false)
+    expect(second.prices).toMatchObject([{ id: 'price-live', available: channel !== undefined }])
+  })
 
   it('只查共享缓存的重读（cachedOnly）不调度读库', async () => {
     vi.resetModules()
