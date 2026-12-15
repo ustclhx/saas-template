@@ -1,8 +1,12 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
+import { parseAuthEnv } from '@saas/auth'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fallbackDevVars, mergeDevVars } from './prerender-env.ts'
+import { templateConfig } from '../src/server/template-config.ts'
+import { fallbackDevVars, mergeDevVars, prerenderEnvFallback } from './prerender-env.ts'
 
 const roots: string[] = []
 function root(files: Record<string, string>) {
@@ -51,6 +55,63 @@ describe('fallbackDevVars', () => {
     expect(vars).toContain('SITE_TOKEN=local\n')
     expect(vars).toContain('PROJECT_ONLY=1\n')
     expect(vars).toContain('APP_URL=https://ci.example\n')
+  })
+
+  it('本地 .dev.vars 的空值不覆盖生成的密钥', () => {
+    vi.stubEnv('APP_URL', '')
+    const vars =
+      fallbackDevVars(
+        root({ '.dev.vars.example': example, '.dev.vars': 'BETTER_AUTH_SECRET=""\n' }),
+      ) ?? ''
+    expect(vars).toMatch(/^BETTER_AUTH_SECRET=\S{40,}$/m)
+  })
+})
+
+describe('prerenderEnvFallback', () => {
+  const realExample = readFileSync(
+    fileURLToPath(new URL('../.dev.vars.example', import.meta.url)),
+    'utf8',
+  )
+  // 本地支付同步（scripts/local-payment-env.mjs）在没有认证 .dev.vars 的工作区只写支付五项
+  const paymentOnly =
+    "# BEGIN managed local payment env\nSTRIPE_SECRET_KEY=''\nPAYPAL_CLIENT_ID=''\n# END managed local payment env\n"
+
+  function preview(files: Record<string, string>, copied?: string) {
+    const bundle: Record<string, unknown> = {}
+    if (copied !== undefined)
+      bundle['.dev.vars'] = { type: 'asset', fileName: '.dev.vars', source: copied }
+    const emitted: { source: string }[] = []
+    const plugin = prerenderEnvFallback(root(files))
+    const hook = plugin.generateBundle as (this: unknown, options: unknown, bundle: unknown) => void
+    hook.call({ emitFile: (file: { source: string }) => emitted.push(file) }, {}, bundle)
+    const asset = bundle['.dev.vars'] as { source: string } | undefined
+    return asset?.source ?? emitted[0]?.source ?? ''
+  }
+
+  it.each([
+    ['没有本地变量', undefined],
+    ['本地只有支付项', paymentOnly],
+    ['本地认证密钥为空', "BETTER_AUTH_SECRET=''\nGOOGLE_CLIENT_ID=\n"],
+  ])('%s时 preview 变量仍通过认证启动校验（预渲染首页不 500）', (_name, copied) => {
+    vi.stubEnv('APP_URL', '')
+    const vars = parseEnv(preview({ '.dev.vars.example': realExample }, copied))
+    // APP_URL 在 preview 中来自 wrangler 配置的 vars
+    expect(() =>
+      parseAuthEnv({ APP_URL: 'http://localhost:3000', ...vars }, templateConfig),
+    ).not.toThrow()
+  })
+
+  it('本地非空值优先，APP_URL 环境变量最后覆盖', () => {
+    vi.stubEnv('APP_URL', 'https://ci.example')
+    const vars = parseEnv(
+      preview(
+        { '.dev.vars.example': realExample },
+        `${paymentOnly}STRIPE_WEBHOOK_SECRET='whsec_local'\nAPP_URL='http://localhost:1'\n`,
+      ),
+    )
+    expect(vars.STRIPE_WEBHOOK_SECRET).toBe('whsec_local')
+    expect(vars.APP_URL).toBe('https://ci.example')
+    expect(vars.BETTER_AUTH_SECRET?.length).toBeGreaterThanOrEqual(32)
   })
 })
 
