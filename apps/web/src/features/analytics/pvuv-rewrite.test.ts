@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   looksLikeAddress,
+  looksLikePersonalId,
   rewritePvuvPath,
   rewritePvuvReport,
   rewritePvuvUrl,
@@ -118,6 +119,196 @@ describe('looksLikeAddress', () => {
     expect(looksLikeAddress('open arcanumber.com now', ['arcanumber.com'])).toBe(true)
     for (const value of ['en-US', '12:30', 'desktop', 'TypeError: x', 'Asia/Taipei', 1, null])
       expect(looksLikeAddress(value)).toBe(false)
+  })
+})
+
+describe('邮箱不外发', () => {
+  const EMAILS = [
+    'jane.doe+promo@example.com',
+    'jane.doe%2Bpromo%40example.com',
+    'JANE%40EXAMPLE.CO',
+    'jane%2540example.com',
+    'jane＠example.com',
+    'jane%EF%BC%A0example.com',
+    'jane%25EF%25BC%25A0example.com',
+    'jane%40example%2Ecom',
+    'jane@bücher.de',
+    '@jane@mastodon.social',
+    // 第 5 轮：6 层与 7 层编码（5 轮解不完）、中文句号域名、本地部分以 ! 或撇号结尾、有效编码紧邻畸形字节
+    `jane%${'25'.repeat(5)}40example.com`,
+    `jane%${'25'.repeat(6)}40example.com`,
+    'jane@example。com',
+    'jane!@example.com',
+    "jane'@example.com",
+    'jane%40%E0example.com',
+    'jane%E0%40example.com',
+    'jane%EF%BC%A0%FFexample.com',
+  ]
+  const leaked = (text: string) =>
+    /jane|example|bücher|b%C3%BCcher|mastodon/i.test(text) || /%25(?:25)*40|%40/i.test(text)
+
+  it('含 @（任意编码、全角）、编码未收敛或超长的值算可疑；普通值与单独的 @handle 不算', () => {
+    for (const value of [...EMAILS, 'a@b', '@foo.bar', '@foo。bar', `%${'25'.repeat(8)}41`]) {
+      expect(looksLikePersonalId(value)).toBe(true)
+      expect(looksLikeAddress(value)).toBe(true)
+    }
+    expect(looksLikePersonalId('x'.repeat(2049))).toBe(true)
+    for (const value of [
+      'spring_sale',
+      'launch-2026',
+      '@handle',
+      '@',
+      'news letter',
+      '100%',
+      '%E0',
+    ])
+      expect(looksLikePersonalId(value)).toBe(false)
+  })
+
+  it('前导空格或零宽字符后的 @handle 不算单独账号：路径段、utm、ft.c 都剔除', () => {
+    for (const value of [' @foo', '\u200b@foo']) {
+      expect(looksLikePersonalId(value)).toBe(true)
+      expect(looksLikeAddress(value)).toBe(true)
+      const url = new URL(
+        `${origin}/u/${encodeURIComponent(value)}/profile?utm_campaign=${encodeURIComponent(value)}&utm_source=news`,
+      )
+      expect(rewritePvuvPath(url.pathname)).toBe('/u/:token/profile')
+      expect(rewritePvuvUrl(url.href, options)).toBe(`${origin}/u/:token/profile?utm_source=news`)
+      const out = rewritePvuvReport(
+        JSON.stringify(event({ u: url.href, ft: { s: 'news', c: value } })),
+        options,
+      )
+      expect(JSON.parse(out as string)).toMatchObject({
+        u: `${origin}/u/:token/profile?utm_source=news`,
+        ft: { s: 'news' },
+      })
+      expect(JSON.parse(out as string).ft).not.toHaveProperty('c')
+    }
+    expect(looksLikePersonalId('@foo')).toBe(false)
+    expect(rewritePvuvUrl(`${origin}/u/@foo?utm_campaign=@foo`, options)).toBe(
+      `${origin}/u/@foo?utm_campaign=%40foo`,
+    )
+  })
+
+  it('32768 字符的首触与属性值在 50ms 内处理完，超长字段删除', () => {
+    const long = [
+      'a.'.repeat(16384),
+      '%25'.repeat(10922),
+      `${'a'.repeat(32760)}@b.com`,
+      `${'/x?'.repeat(10922)}`,
+    ]
+    const body = JSON.stringify(
+      event({
+        e: 'share_click',
+        u: `${origin}/?utm_source=news`,
+        ft: { s: long[0], m: long[1], c: long[2], t: long[3] },
+        p: { channel: 'x' },
+      }),
+    )
+    const started = performance.now()
+    const out = rewritePvuvReport(body, options)
+    expect(performance.now() - started).toBeLessThan(50)
+    expect(JSON.parse(out as string)).toMatchObject({ u: `${origin}/?utm_source=news`, ft: {} })
+    expect(JSON.parse(out as string).ft).toEqual({})
+  })
+
+  it('浏览器序列化后的地址（new URL 的 href / pathname）：路径、utm、首触都不外发', () => {
+    for (const email of EMAILS) {
+      // 浏览器把全角＠、非 ASCII 字母在路径与查询串里编码成 %XX；百分号原样保留，形成多重编码
+      const url = new URL(`${origin}/u/${email}/profile?utm_campaign=${email}&utm_source=news`)
+      expect(rewritePvuvPath(url.pathname)).toBe('/u/:token/profile')
+      const rewritten = rewritePvuvUrl(url.href, options)
+      expect(rewritten).toBe(`${origin}/u/:token/profile?utm_source=news`)
+      expect(leaked(rewritten as string)).toBe(false)
+      const body = JSON.stringify(
+        event({
+          e: 'share_click',
+          u: url.href,
+          ft: { s: 'news', c: url.searchParams.get('utm_campaign'), r: url.href },
+          p: { channel: 'x' },
+        }),
+      )
+      const out = rewritePvuvReport(body, options)
+      expect(out).not.toBeNull()
+      expect(leaked(out as string)).toBe(false)
+      expect(JSON.parse(out as string)).toMatchObject({
+        e: 'share_click',
+        u: `${origin}/u/:token/profile?utm_source=news`,
+        ft: { s: 'news', r: `${origin}/u/:token/profile?utm_source=news` },
+      })
+    }
+    // 单独的 @账号 照常保留
+    expect(rewritePvuvUrl(`${origin}/?utm_campaign=@headbop`, options)).toBe(
+      `${origin}/?utm_campaign=%40headbop`,
+    )
+  })
+
+  it('保留参数遇到邮箱整个丢掉，其他 utm 照常保留；路径段含邮箱折叠为 :token', () => {
+    for (const email of EMAILS) {
+      const out = rewritePvuvUrl(
+        `${origin}/?utm_source=news&utm_campaign=${encodeURIComponent(email)}&utm_medium=social`,
+        options,
+      )
+      expect(out).toBe(`${origin}/?utm_source=news&utm_medium=social`)
+      // 地址里已编码的形式原样带进来
+      expect(rewritePvuvUrl(`${origin}/?utm_campaign=${email}&utm_term=gif`, options)).toBe(
+        `${origin}/?utm_term=gif`,
+      )
+    }
+    expect(rewritePvuvPath('/u/jane@example.com/profile')).toBe('/u/:token/profile')
+    expect(rewritePvuvPath('/u/jane%40example.com')).toBe('/u/:token')
+  })
+
+  it('页面浏览与 4 个漏斗事件：u 与 ft.c 都不含邮箱，事件保留，普通 utm 照常保留', () => {
+    for (const email of EMAILS) {
+      const events = [
+        'pageview',
+        'studio_export',
+        'ai_tab_click',
+        'share_click',
+        'referral_copy',
+      ].map((e) =>
+        event({
+          e,
+          u: `${origin}/?utm_source=news&utm_campaign=${encodeURIComponent(email)}`,
+          ft: { s: 'news', m: 'social', c: email, r: `${origin}/?utm_campaign=${email}` },
+          ...(e === 'pageview' ? {} : { p: { channel: 'x' } }),
+        }),
+      )
+      const drops: string[] = []
+      const out = rewritePvuvReport(JSON.stringify(events), {
+        origin,
+        onDrop: (kind, path) => drops.push(`${kind}:${path}`),
+      })
+      expect(out).not.toBeNull()
+      expect(leaked(out as string)).toBe(false)
+      const parsed = JSON.parse(out as string) as { e: string; u: string; ft: object }[]
+      expect(parsed.map((item) => item.e)).toEqual([
+        'pageview',
+        'studio_export',
+        'ai_tab_click',
+        'share_click',
+        'referral_copy',
+      ])
+      for (const item of parsed) {
+        expect(item.u).toBe(`${origin}/?utm_source=news`)
+        expect(item.ft).toEqual({ s: 'news', m: 'social', r: `${origin}/` })
+      }
+      expect(drops).toContain('field:ft.c')
+    }
+  })
+
+  it('普通 utm 值与首触字段原样保留', () => {
+    const body = JSON.stringify(
+      event({
+        u: `${origin}/?utm_campaign=spring_sale&utm_source=news`,
+        ft: { s: 'news', c: 'spring_sale' },
+      }),
+    )
+    expect(JSON.parse(rewritePvuvReport(body, options) as string)).toMatchObject({
+      u: `${origin}/?utm_source=news&utm_campaign=spring_sale`,
+      ft: { s: 'news', c: 'spring_sale' },
+    })
   })
 })
 
@@ -299,7 +490,7 @@ describe('rewritePvuvReport', () => {
                 n: 1,
               },
             ],
-            ck: [{ s: `a.link|https://example.com/?t=${FAKE}`, n: 1 }],
+            ck: [{ s: `a.link|https://headbopcreator.com/?t=${FAKE}`, n: 1 }],
             form: `#${FAKE}?token=x`,
             mm: [1, 2],
           },
