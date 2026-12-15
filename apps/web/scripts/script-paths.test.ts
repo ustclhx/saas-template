@@ -36,6 +36,8 @@ afterEach(() => {
 describe('脚本目录在含空格与中文的路径下', () => {
   it('prerender-env.ts 的默认根目录找到 .dev.vars.example', async () => {
     const web = spacedWebRoot(['prerender-env.ts'])
+    // prerender-env.ts 用 Wrangler 解析变量
+    symlinkSync(join(scripts, '../node_modules'), join(web, 'node_modules'))
     writeFileSync(join(web, '.dev.vars.example'), 'APP_URL=http://localhost:3000\n')
     const module = pathToFileURL(join(web, 'scripts', 'prerender-env.ts'))
     // 旧写法求得的目录不存在
