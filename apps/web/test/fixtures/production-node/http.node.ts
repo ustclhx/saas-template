@@ -318,6 +318,11 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   const raw = await fetch(`${base}/_serverFn/${id}`, { headers: sameOrigin })
   expect(raw.status).toBe(400)
   expect(raw.headers.get('cache-control')).toBe('no-store')
+  // 地址栏直接打开：框架同源校验先于守卫，裸 GET 与 Sec-Fetch-Site: none 都是 403
+  expect((await fetch(`${base}/_serverFn/${id}`)).status).toBe(403)
+  expect(
+    (await fetch(`${base}/_serverFn/${id}`, { headers: { 'sec-fetch-site': 'none' } })).status,
+  ).toBe(403)
   const ids = new Map<string, string>()
   for (const file of files) {
     if (!file.endsWith('.mjs')) continue
