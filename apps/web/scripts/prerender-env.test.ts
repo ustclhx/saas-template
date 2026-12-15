@@ -58,14 +58,12 @@ describe('fallbackDevVars', () => {
     expect(vars.APP_URL).toBe('http://localhost:3000')
   })
 
-  it('本地非空值优先，空值不覆盖示例值，APP_URL 环境变量最后覆盖', () => {
+  it('插件选中的非空值优先，空值不覆盖示例值，APP_URL 环境变量最后覆盖', () => {
     vi.stubEnv('APP_URL', 'https://ci.example')
     const vars = asPreview(
       fallbackDevVars(
-        root({
-          '.dev.vars.example': example,
-          '.dev.vars': 'SITE_TOKEN=local\nPROJECT_ONLY=1\nBETTER_AUTH_SECRET=""\n',
-        }),
+        root({ '.dev.vars.example': example }),
+        "SITE_TOKEN='local'\nPROJECT_ONLY='1'\nBETTER_AUTH_SECRET=''\n",
       ),
     )
     expect(vars.SITE_TOKEN).toBe('local')
@@ -79,31 +77,13 @@ describe('fallbackDevVars', () => {
     const key = '-----BEGIN KEY-----\nline-2\n-----END KEY-----'
     const vars = asPreview(
       fallbackDevVars(
-        root({
-          '.dev.vars.example': 'BETTER_AUTH_SECRET= # 至少 32 个字符\nSITE_TOKEN=\n',
-          '.dev.vars': `SITE_TOKEN= # 本地未填\nPRIVATE_KEY="${key}"\n`,
-        }),
+        root({ '.dev.vars.example': 'BETTER_AUTH_SECRET= # 至少 32 个字符\nSITE_TOKEN=\n' }),
+        `SITE_TOKEN= # 本地未填\nPRIVATE_KEY="${key}"\n`,
       ),
     )
     expect(vars.BETTER_AUTH_SECRET?.length).toBeGreaterThanOrEqual(40)
     expect(vars.SITE_TOKEN?.length).toBeGreaterThanOrEqual(40)
     expect(vars.PRIVATE_KEY).toBe(key)
-  })
-
-  it('按 CLOUDFLARE_ENV 选中 .dev.vars.<env> 时不混入通用 .dev.vars', () => {
-    vi.stubEnv('APP_URL', '')
-    vi.stubEnv('CLOUDFLARE_ENV', 'production')
-    const vars = asPreview(
-      fallbackDevVars(
-        root({
-          '.dev.vars.example': example,
-          '.dev.vars.production': 'SITE_TOKEN=prod\n',
-          '.dev.vars': 'SITE_TOKEN=generic\nGENERIC_ONLY=1\n',
-        }),
-      ),
-    )
-    expect(vars.SITE_TOKEN).toBe('prod')
-    expect(vars.GENERIC_ONLY).toBeUndefined()
   })
 })
 
@@ -116,24 +96,28 @@ describe('prerenderEnvFallback', () => {
   const paymentOnly =
     '# BEGIN managed local payment env\nSTRIPE_SECRET_KEY=""\nPAYPAL_CLIENT_ID=""\n# END managed local payment env\n'
 
-  function preview(local: string | undefined) {
-    const files: Record<string, string> = { '.dev.vars.example': realExample }
-    if (local !== undefined) files['.dev.vars'] = local
-    // Cloudflare 插件发现本地变量时先生成的那份（内容不影响结果：以同一本地来源重新生成）
+  /** copied：Cloudflare 插件生成的变量（它实际选中的本地变量）；undefined 表示插件没有生成 */
+  function preview(copied: string | undefined, files: Record<string, string> = {}) {
     const bundle: Record<string, unknown> =
-      local === undefined
-        ? {}
-        : { '.dev.vars': { type: 'asset', source: "STRIPE_SECRET_KEY=''\n" } }
+      copied === undefined ? {} : { '.dev.vars': { type: 'asset', source: copied } }
     const emitted: { source: string }[] = []
-    const hook = prerenderEnvFallback(root(files)).generateBundle as (
-      this: unknown,
-      options: unknown,
-      bundle: unknown,
-    ) => void
+    const hook = prerenderEnvFallback(root({ '.dev.vars.example': realExample, ...files }))
+      .generateBundle as (this: unknown, options: unknown, bundle: unknown) => void
     hook.call({ emitFile: (file: { source: string }) => emitted.push(file) }, {}, bundle)
     const asset = bundle['.dev.vars'] as { source: string } | undefined
     return asPreview(asset?.source ?? emitted[0]?.source ?? null)
   }
+
+  it('以插件生成的变量为唯一本地来源，不重新读取工作区的 .dev.vars', () => {
+    vi.stubEnv('APP_URL', '')
+    // 插件按备用配置目录、CLOUDFLARE_ENV 或 secrets 声明选中的值，与 apps/web/.dev.vars 不同
+    const vars = preview("SITE_TOKEN='selected'\n", {
+      '.dev.vars': 'SITE_TOKEN=generic\nGENERIC_ONLY=1\n',
+    })
+    expect(vars.SITE_TOKEN).toBe('selected')
+    expect(vars.GENERIC_ONLY).toBeUndefined()
+    expect(vars.BETTER_AUTH_SECRET?.length).toBeGreaterThanOrEqual(40)
+  })
 
   it.each([
     ['没有本地变量', undefined],
@@ -150,15 +134,13 @@ describe('prerenderEnvFallback', () => {
 })
 
 describe('mergeDevVars', () => {
-  it('已有键原位替换、新键追加，忽略注释与空行', () => {
-    expect(mergeDevVars('# a\nA=1\nB=2', '# x\n\nB=3\nC=$4\n')).toBe('# a\nA=1\nB=3\nC=$4\n')
+  it('按键合并，覆盖项优先，新键追加', () => {
+    const merged = asPreview(mergeDevVars('# a\nA=1\nB=2', '# x\n\nB=3\nC=4\n'))
+    expect(merged).toEqual({ A: '1', B: '3', C: '4' })
   })
 
-  it('每个键仅保留最后的赋值，覆盖项优先于基础内容', () => {
-    const base = 'A=first\r\nSITE_TOKEN=generated\r\n# 保留注释\r\nA=last\r\nSITE_TOKEN=old\r\n'
-    const overrides = 'SITE_TOKEN=\nNEW=first\nNEW=last\n'
-    expect(mergeDevVars(base, overrides)).toBe(
-      'A=last\r\nSITE_TOKEN=\r\n# 保留注释\r\nNEW=last\r\n',
-    )
+  it('多行值整体替换，不残留旧值的续行', () => {
+    const merged = asPreview(mergeDevVars('KEY="one\nPART=two"\nA=1\n', 'KEY=new\n'))
+    expect(merged).toEqual({ KEY: 'new', A: '1' })
   })
 })
