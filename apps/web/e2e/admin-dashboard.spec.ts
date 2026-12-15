@@ -198,8 +198,9 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
     // 新注册图最后一根柱子：键盘聚焦默认选最后一点，提示写当天人数
     const signups = chart(page, 'admin_dashboard_registrations')
     await signups.locator('[data-slot="chart-plot"]').focus()
-    await expect(signups.getByRole('status')).toContainText(
-      integer(days.at(-1)?.registrations ?? 0),
+    // 只比提示里的人数元素：整段提示还含日期，子串匹配会让日期里的数字顶替人数
+    await expect(signups.getByRole('status').locator('.sc-tooltip-value')).toHaveText(
+      new RegExp(`^${integer(days.at(-1)?.registrations ?? 0)}(?![\\d,])`),
     )
 
     // 静置 3 分钟（推进页面时钟）：不轮询

@@ -179,7 +179,7 @@ test('chat page picks a model, streams replies, stops and explains errors', asyn
       await expect(page.getByRole('listbox')).toHaveCount(0)
       await chooseOption(trigger, { value: model.modelId })
     }).toPass({ timeout: 90_000, intervals: [2_000, 5_000] })
-    await expect(page.getByTestId('credit-estimate')).toHaveText(/2 credits/)
+    await expect(page.getByTestId('credit-estimate')).toHaveText(/(?<![\d,])2 credits$/)
 
     // 1. 正常回复：只提交本轮用户消息，逐段渲染模拟流
     const messageId = newId()

@@ -200,10 +200,11 @@ test('举报隐藏后恢复、下架原因与批量通过', async ({ page }) => 
       await rowOf(page, title)
         .getByRole('checkbox', { name: `Select: ${title}` })
         .click()
-    await expect(page.getByText('2 selected')).toBeVisible()
+    // exact：避免「12 selected」满足「2 selected」
+    await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
     await shoot(page, 'selected')
     await page.getByRole('button', { name: 'Approve selected' }).click()
-    await expect(page.getByText('2 selected')).toHaveCount(0)
+    await expect(page.getByText('2 selected', { exact: true })).toHaveCount(0)
     for (const id of batchIds) {
       await expect(tenant.findById(studioWork, id)).resolves.toMatchObject({
         moderation: 'approved',

@@ -104,12 +104,17 @@ async function noHorizontalScroll(page: Page, width: number) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
 }
 
+/** 预计消耗恰为「2 credits」：前面不许再有数字（「12 credits」不算） */
+const ESTIMATE_2_CREDITS = /(?<![\d,])2 credits$/
+
 /** 模型列表经 KV 缓存（TTL 60 秒）：刷新直到嵌入式对话拿到新写入的测试模型（预计消耗为 2 积分） */
 async function openWithModel(page: Page, url: string, open: () => Promise<void>) {
   await expect(async () => {
     await page.goto(url)
     await open()
-    await expect(page.getByTestId('credit-estimate')).toContainText('2', { timeout: 3_000 })
+    await expect(page.getByTestId('credit-estimate')).toHaveText(ESTIMATE_2_CREDITS, {
+      timeout: 3_000,
+    })
   }).toPass({ timeout: 90_000, intervals: [2_000, 5_000] })
 }
 
@@ -190,7 +195,7 @@ test('desktop inline card and side panel (5.2 screenshots)', async ({ page }) =>
     const panel = page.locator('[data-embedded-chat="panel"]')
     await page.goto(`/app/${slug}/chat/context?token=panel`)
     await openShell(page, panel)
-    await expect(panel.getByTestId('credit-estimate')).toContainText('2')
+    await expect(panel.getByTestId('credit-estimate')).toHaveText(ESTIMATE_2_CREDITS)
     await panel.locator('textarea').fill('Which of the two causes matters more?')
     await panel.locator('textarea').press('Enter')
     await expect(panel.locator('li[data-role="assistant"]')).toContainText('Long requests')
