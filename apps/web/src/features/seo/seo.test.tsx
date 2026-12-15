@@ -4,6 +4,7 @@ import { templateConfig } from '../../server/template-config.ts'
 import { defaultShareCardLayout } from '../share-cards/layout.tsx'
 import { resolveShareCardTheme } from '../share-cards/theme.ts'
 import { llmsTxt, robots, sitemap } from './crawlers.ts'
+import { homePageCopy } from './home-copy.ts'
 import { validateSeoPages } from './linking.ts'
 import {
   fallbackSourceLocale,
@@ -394,7 +395,7 @@ it('关闭营销时没有公开页面，单语言只生成默认语言页面', (
   expect(new Set(single.map((page) => page.locale))).toEqual(new Set(['zh']))
   expect(single.find((page) => page.path === '/')).toMatchObject({
     locale: 'zh',
-    title: 'AI 工作空间',
+    title: homePageCopy('zh')[0],
   })
   expect(single.find((page) => page.path === '/blog/published')?.title).toBe('已发布文章')
   if (!templateConfig.i18n.enabled) {

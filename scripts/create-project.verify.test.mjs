@@ -186,9 +186,10 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
     },
     {
       id: 'billing-off',
-      label: 'Cloudflare 关闭计费',
+      label: 'Cloudflare 关闭计费且支付渠道为空（生成项目的测试不能写死默认渠道与示例营销配置）',
       locale: 'en',
       'billing-enabled': 'false',
+      billing: '',
       expectedPlugins: ['admin-mcp'],
     },
     {
@@ -290,7 +291,7 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
           scenario['billing-enabled'] === 'false'
             ? []
             : (scenario.ai?.split(',') ?? ['text', 'image', 'video']),
-        billing: ['stripe', 'paypal'],
+        billing: scenario.billing === undefined ? ['stripe', 'paypal'] : [],
         'billing-enabled': scenario['billing-enabled'] !== 'false',
         'credits-enabled': scenario['credits-enabled'] !== 'false',
         domain: `https://${name}.example`,
