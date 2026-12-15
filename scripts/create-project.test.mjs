@@ -1651,6 +1651,8 @@ generatorTest('部署目标默认为 Cloudflare，拒绝旧路径并提示 outpu
     /必须启用 credits/,
   )
   assert.equal(projectOptions(billingOff).creditsEnabled, true)
+  // 关闭计费同时清空支付渠道：生成项目的测试按实际配置断言，这个组合由 verify 矩阵的 billing-off 副本实跑
+  assert.deepEqual(projectOptions({ ...billingOff, billing: '' }).billing, [])
 })
 
 generatorTest('selfhost 继承发布和运维材料，排除真值，并再次生成 namespace', async (t) => {

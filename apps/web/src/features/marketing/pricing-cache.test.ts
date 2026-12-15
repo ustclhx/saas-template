@@ -3,6 +3,7 @@ import type { KeyValueStore } from '@saas/platform'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { examplePricingCatalog } from '../../../scripts/pricing-snapshot.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
+import { templateConfig } from '../../server/template-config.ts'
 import { readMarketingPricing } from './pricing.server.ts'
 import {
   ADMIN_CONFIRM_DELAY_MS,
@@ -502,6 +503,7 @@ describe('公开定价读取（readMarketingPricing）', () => {
     expect(store.put).not.toHaveBeenCalled()
   })
 
+  // 可买状态按项目实际启用的第一个支付渠道断言；关闭计费或没有渠道时，刷新照常补齐缓存，价格始终不可买
   it('共享缓存为空时标记快照态，后台刷新补齐后按实时目录给出可买状态', async () => {
     // 模块级缓存实例与其他用例隔离：重新加载一份
     vi.resetModules()
@@ -512,7 +514,11 @@ describe('公开定价读取（readMarketingPricing）', () => {
       PAYMENT_MODE: 'test',
       STRIPE_SECRET_KEY: 'sk_test_example',
       STRIPE_WEBHOOK_SECRET: 'whsec_example',
+      PAYPAL_CLIENT_ID: 'paypal-client',
+      PAYPAL_CLIENT_SECRET: 'paypal-secret',
+      PAYPAL_WEBHOOK_ID: 'paypal-webhook',
     } as WebRuntime['config']
+    const channel = templateConfig.billing.enabled ? templateConfig.billing.providers[0] : undefined
     const planRow = { ...snapshot.plans[0], id: 'plan-live' }
     const db = fakeDb({
       plans: [planRow],
@@ -521,7 +527,7 @@ describe('公开定价读取（readMarketingPricing）', () => {
           ...snapshot.prices[0],
           id: 'price-live',
           planId: 'plan-live',
-          provider: 'stripe',
+          provider: channel ?? 'stripe',
           providerPriceId: 'price_live',
           currency: 'USD',
           active: true,
@@ -538,7 +544,7 @@ describe('公开定价读取（readMarketingPricing）', () => {
     const second = await readMarketingPricing({ ...runtime, db, config })
     expect('snapshot' in second).toBe(false)
     expect('project' in second).toBe(false)
-    expect(second.prices).toMatchObject([{ id: 'price-live', available: true }])
+    expect(second.prices).toMatchObject([{ id: 'price-live', available: channel !== undefined }])
   })
 
   it('只查共享缓存的重读（cachedOnly）不调度读库', async () => {
