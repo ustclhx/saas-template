@@ -313,6 +313,24 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   })
   expect(rpc.status).toBe(200)
   expect(await rpc.text()).toContain(appUrl)
+  // 无框架头的整页打开（扫描器）与非框架格式的请求体回 400，不再是框架的 500
+  const sameOrigin = { origin: base, 'sec-fetch-site': 'same-origin' }
+  const raw = await fetch(`${base}/_serverFn/${id}`, { headers: sameOrigin })
+  expect(raw.status).toBe(400)
+  expect(raw.headers.get('cache-control')).toBe('no-store')
+  let postId: string | undefined
+  for (const file of files) {
+    if (!file.endsWith('.mjs')) continue
+    const code = await readFile(`${root}/.output/server/_ssr/${file}`, 'utf8')
+    postId ??= code.match(/id: "([a-f0-9]+)",\s*name: "stopAdminImpersonation"/)?.[1]
+  }
+  expect(postId).toBeDefined()
+  const handwritten = await fetch(`${base}/_serverFn/${postId}`, {
+    method: 'POST',
+    headers: { ...sameOrigin, 'x-tsr-serverFn': 'true', 'content-type': 'application/json' },
+    body: '{}',
+  })
+  expect(handwritten.status).toBe(400)
   expect(await readFile(`${root}/.output/public/index.html`, 'utf8')).toContain('</html>')
   // 只预渲染实际启用的语言：关多语言时只有默认语言首页
   for (const locale of activeLocales(templateConfig.i18n))

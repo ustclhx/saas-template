@@ -12,12 +12,38 @@ vi.mock('@tanstack/react-start/server', () => ({
   createStartHandler: () => mocks.start,
   defaultStreamHandler: vi.fn(),
 }))
-vi.mock('@saas/platform/cloudflare', () => ({ createCloudflareRequestMetadata: () => mocks.meta }))
-vi.mock('../../server/cloudflare/env.ts', () => ({ checkEnv: mocks.checkEnv }))
+// 环境校验通过时 Cloudflare 入口在交给 Start 之前装配运行时；这里只给出能装配的空壳
+vi.mock('@saas/platform/cloudflare', () => ({
+  createCloudflareRequestMetadata: () => mocks.meta,
+  createCloudflareBackgroundTasks: () => ({}),
+  createCloudflareDatabase: () => ({}),
+  createCloudflareKv: () => ({}),
+  createCloudflareQueue: () => ({}),
+  createCloudflareRateLimiter: () => ({}),
+}))
+vi.mock('../../features/plugins/extensions.ts', () => ({
+  runPluginFetch: async () => null,
+  createPluginAiWorkflow: () => ({ available: false }),
+}))
+vi.mock('@saas/storage/cloudflare', () => ({ createCloudflareStorage: () => ({}) }))
+vi.mock('@saas/auth', async (original) => ({
+  ...(await original<typeof import('@saas/auth')>()),
+  parseAuthEnv: () => ({}),
+}))
+vi.mock('@saas/config', async (original) => ({
+  ...(await original<typeof import('@saas/config')>()),
+  loadEnv: () => ({}),
+}))
+vi.mock('../../server/cloudflare/env.ts', () => ({
+  checkEnv: mocks.checkEnv,
+  pluginBindingStatus: () => ({}),
+  webEnvSchema: {},
+}))
 vi.mock('../project-gate.ts', () => ({ staticFirst: true, gateProjectRequest: mocks.projectGate }))
 vi.mock('../../server/cloudflare/sentry.ts', () => ({
   instrumentWeb: (handler: unknown) => handler,
   captureServerError: mocks.capture,
+  sentryEnabled: () => false,
 }))
 vi.mock('../../node/request-runtime.ts', () => ({
   requestWebRuntime: () => ({
@@ -37,6 +63,7 @@ vi.mock('../../features/i18n/request.server.ts', () => ({
 
 import node from '../../server.node.ts'
 import cloudflare from '../../server.ts'
+import { markServerFnEntered } from '../server-fn-guard.ts'
 
 afterEach(() => vi.resetAllMocks())
 
@@ -125,5 +152,69 @@ describe('Cloudflare 入口的项目闸门', () => {
     )
     assertHeaders(response, true)
     expect(mocks.start).not.toHaveBeenCalled()
+  })
+})
+
+describe.each(['cloudflare', 'node'] as const)('%s 入口的 Server Function 守卫', (target) => {
+  const call = (init?: RequestInit, path = '/_serverFn/abc123') => {
+    const request = new Request(`https://example.test${path}`, init)
+    return target === 'node'
+      ? node.fetch(request)
+      : cloudflare.fetch(
+          request as Parameters<typeof cloudflare.fetch>[0],
+          {} as Cloudflare.Env,
+          {} as ExecutionContext,
+        )
+  }
+  const fromClient = { 'x-tsr-serverFn': 'true', 'content-type': 'application/json' }
+  /** 模拟框架：进入函数（经过全局函数中间件）后返回 result */
+  const enterFunction = (result: Response) => async () => {
+    markServerFnEntered()
+    return result
+  }
+
+  it.each(['GET', 'HEAD'])('无框架头的 %s 回 400 且不进入框架', async (method) => {
+    const response = await call({ method })
+    expect(response.status).toBe(400)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(mocks.start).not.toHaveBeenCalled()
+    assertHeaders(response, true)
+  })
+
+  it('带框架头的 GET 照常交给框架', async () => {
+    mocks.start.mockImplementation(enterFunction(new Response('ok')))
+    const response = await call({ headers: fromClient })
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe('ok')
+  })
+
+  it('无框架头的 POST（无 JS 表单提交）照常交给框架', async () => {
+    mocks.start.mockImplementation(enterFunction(new Response('ok')))
+    const body = new FormData()
+    body.set('name', 'value')
+    const response = await call({ method: 'POST', body })
+    expect(response.status).toBe(200)
+    expect(mocks.start).toHaveBeenCalledOnce()
+  })
+
+  it('请求体解析失败（未进入函数）的 500 改回 400', async () => {
+    mocks.start.mockResolvedValue(new Response('{"t":0}', { status: 500 }))
+    const response = await call({ method: 'POST', headers: fromClient, body: '{}' })
+    expect(response.status).toBe(400)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    assertHeaders(response, true)
+  })
+
+  it('函数自身报错的 500 保持不变', async () => {
+    mocks.start.mockImplementation(enterFunction(new Response('{"t":0}', { status: 500 })))
+    const response = await call({ method: 'POST', headers: fromClient, body: '{}' })
+    expect(response.status).toBe(500)
+  })
+
+  it('页面请求的 500 不受影响，无框架头的页面 GET 照常', async () => {
+    mocks.start.mockResolvedValue(new Response('boom', { status: 500 }))
+    expect((await call(undefined, '/pricing')).status).toBe(500)
+    mocks.start.mockResolvedValue(new Response('page'))
+    expect((await call(undefined, '/pricing')).status).toBe(200)
   })
 })
