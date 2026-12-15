@@ -233,6 +233,8 @@ production 流水线在构建前用只读资源权限执行 `pnpm deploy:resourc
 
 自动接入不可用时，按清单在 GSC 验证网域、在 Bing 从 GSC 导入或手工验证，再核对两边都收到了本站的 `/sitemap.xml`。Plausible 和 pvuv 也有后台操作指引。 [增长接入手册](runbooks/growth-provision.md) · [Google 网域验证](https://support.google.com/webmasters/answer/9008080?hl=en) · [Bing 添加与验证](https://www.bing.com/webmasters/help/add-and-verify-site-12184f8b)（2026-12-02 核对）
 
+新站放开收录或对外发布前，按[新站上线卡点](runbooks/launch-gate.md)逐条核对（先做本地 Demo、验收通过后再上生产）。
+
 ## 采纳模板更新
 
 同步脚本以目标版本的模板为准，不运行项目里的旧副本。先克隆目标版本，再对项目执行同步：

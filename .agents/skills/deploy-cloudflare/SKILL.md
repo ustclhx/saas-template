@@ -11,6 +11,8 @@ description: 为本 SaaS 模板准备或部署 Cloudflare 环境，检查 Worker
 
 ## 1. 只读预检
 
+新站首次部署：准备新环境之前，先按 [docs/runbooks/launch-gate.md](../../../docs/runbooks/launch-gate.md) 确认本地 Demo 已验收，再往下做。
+
 完整阅读 `docs/07-infrastructure.md` 与 `docs/runbooks/sentry.md`。staging 读 `docs/runbooks/staging-neon.md`、`docs/runbooks/p2-staging-preparation.md`；production 读 `docs/runbooks/production-neon.md`。核对两个 Wrangler 文件与对应的 `.github/workflows/deploy-staging.yml` / `deploy-production.yml`；staging 部署契约见 `openspec/specs/staging-deployment/spec.md`。
 
 1. 确认是新生成项目还是模板已有环境，核对账户/项目归属、部署分支、完整 SHA、环境和域名。原模板共享 staging 只由 main 成功 CI 自动发布，分支只能构建 dry-run；新项目不可复用模板资源 ID、账号、Gateway 或限流 namespace。staging / production 环境块中 KV、R2、队列由部署资源解析处理（`docs/07-infrastructure.md` §0「部署资源自动解析」），Hyperdrive、域名、vars 与凭据仍逐项配置；其他 `--env` 先规划完整环境块。

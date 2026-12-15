@@ -2,6 +2,8 @@
 
 `pnpm growth:provision` 为已部署的站点签发管理员 MCP 只读令牌、接入 Plausible 和 pvuv、验证 Google Search Console（GSC）和 Bing Webmaster 站点并提交站点地图。它也可补交 IndexNow，并生成供增长官取数的标识清单。
 
+上线前的完整卡点清单见[新站上线卡点](launch-gate.md)，本手册只负责其中的增长数据源接入。
+
 建站顺序为 `create-project` → `deploy:resources`（Cloudflare）→ 首次部署 → `growth:provision`。首次部署成功后，在项目根目录、本机 macOS 图形界面会话中运行。所选环境须已迁移数据库，站点地图须可访问，启用了管理员 MCP 时其端点须能响应 `ping`。凭据放本机钥匙串。增长接入出错时，可修复后单独重跑，发布流水线照常运行。参见 [部署准备](../07-infrastructure.md#0-部署准备)。
 
 ## 先计划，再执行
