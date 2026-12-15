@@ -15,10 +15,17 @@ import { expect, type Locator } from '@playwright/test'
 export async function chooseOption(trigger: Locator, option: string | RegExp | { value: string }) {
   const page = trigger.page()
   // 展开后 Radix 给页面其余部分加 aria-hidden，按角色定位的 trigger 就匹配不到了：先固定到元素本身
-  const handle = await trigger.elementHandle()
+  let handle = await trigger.elementHandle()
   if (!handle) throw new Error('Select trigger not found')
   try {
     await expect(async () => {
+      // 水合时 React 可能把触发器整个换掉：旧元素已脱离页面，点它永远展开不了，要重新取
+      if (!(await handle.evaluate((element) => element.isConnected))) {
+        const fresh = await trigger.elementHandle()
+        if (!fresh) throw new Error('Select trigger not found')
+        await handle.dispose()
+        handle = fresh
+      }
       if ((await handle.getAttribute('aria-expanded')) !== 'true') await handle.click()
       expect(await handle.getAttribute('aria-expanded')).toBe('true')
     }).toPass({ intervals: [100, 250, 500, 1_000] })
