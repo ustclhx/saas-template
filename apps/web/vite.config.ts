@@ -99,7 +99,7 @@ export default defineConfig(({ command }) => {
             adminMcpBinding.simple.limit = adminMcpLimit
         },
       }),
-      // 没有 .dev.vars 时（CI）预渲染用的 preview 改用 .dev.vars.example 的假值通过启动校验
+      // 预渲染用的 preview 以 Cloudflare 插件选中的变量为准，缺失或为空的键用 .dev.vars.example 的假值补齐（CI 无本地变量时全部补齐），不改工作区文件
       prerenderEnvFallback(),
       pricingSnapshotPlugin(
         process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED,

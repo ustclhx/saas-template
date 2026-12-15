@@ -195,7 +195,7 @@ pnpm --filter @saas/web check:links --json test-results/evidence/links.json --li
 - 语言首页按路由的实际前缀抓取（取 Paraglide 编译出的运行时 `localizeUrl`）：项目把 URL 前缀改成与语言 id 不同的写法
   （如 `zh-Hant` → `/zh-hant`）时不会误报死链。运行时缺失时退回 `/<语言 id>` 并打印提示。
 - Turbo 缓存命中恢复的产物没有 `dist/server/.dev.vars` 时，检查按 `.dev.vars.example` 临时补一份（结束后删除）：
-  示例中值为空的 `*_SECRET`／`*_TOKEN` 随机生成，本地存在 `apps/web/.dev.vars` 时叠加其中的值。项目新增的
+  示例中值为空的 `*_SECRET`／`*_TOKEN` 随机生成，只从示例和进程中非空的 `APP_URL` 补写，不读工作区里的 `apps/web/.dev.vars`。项目新增的
   Worker 启动必填变量写进 `.dev.vars.example`（密钥写空值）即可，不需要改检查脚本；该文件只写在已忽略的 dist 中。
   项目插件添加或覆盖变量时，使用 `apps/web/scripts/prerender-env.ts` 导出的 `mergeDevVars(base, overrides)`。
   自动填值后键已经存在，直接追加 `KEY=value` 会产生重复键。合并时同一键以最后一次赋值为准，覆盖项优先于基础内容。
