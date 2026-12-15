@@ -6,7 +6,9 @@ const field = (
   <Select name="status" defaultValue="a">
     <SelectTrigger placeholder="状态" valueLabel="甲" aria-label="状态" />
     <SelectContent>
-      <SelectItem value="a">甲</SelectItem>
+      <SelectItem index={0} value="a">
+        甲
+      </SelectItem>
     </SelectContent>
   </Select>
 )
