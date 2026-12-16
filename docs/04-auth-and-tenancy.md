@@ -9,12 +9,12 @@
 - 邮箱验证码（`emailOTP` 插件，开关 `auth.emailOtp`），有效期 `packages/auth/src/otp-expiry.ts`（插件 `expiresIn`、登录页与邮件文案共用）。插件自带的验证码找回 / 重置密码接口（`/forget-password/email-otp`、`/email-otp/request-password-reset`、`/email-otp/reset-password`）跟随 `auth.emailPassword`：关闭邮箱密码时这三个接口返回 404，`/email-otp/send-verification-otp` 的 `forget-password` 类型照常返回成功但不发邮件（`packages/auth/src/auth.ts` 的 `EMAIL_OTP_PASSWORD_RESET_PATHS`）。
 - 魔法链接（`magicLink` 插件，开关 `auth.magicLink`）；两者可同时开启
 - OAuth：Google、GitHub（可扩展其他 provider）
-  - **第三方登录与同邮箱关联**：Better Auth 会把提供方标为已验证的邮箱用于两件事：新用户的邮箱验证标记，以及按同邮箱把新的第三方身份自动并入本站已有账号并直接登录该账号。为防止邮箱换了主人后被拿来接管旧账号，只认能证明邮箱「现在」归该第三方账号控制的情况（`packages/auth/src/oauth-email.ts`，由 `packages/auth/test/oauth-email-linking.test.ts` 守着）：
+  - **第三方登录与同邮箱关联**：Better Auth 会把提供方标为已验证的邮箱用于三件事：新用户的邮箱验证标记，按同邮箱把新的第三方身份自动并入本站已有账号并直接登录该账号，以及已关联账号登录时更新验证状态。为防止邮箱换了主人后被拿来接管旧账号，只认能证明邮箱「现在」归该第三方账号控制的情况（`packages/auth/src/oauth-email.ts`，由 `packages/auth/test/oauth-email-linking.test.ts` 守着）：
     - Google：Google 返回 `email_verified=true`，且邮箱是 `@gmail.com` / `@googlemail.com`，或 ID token 的 `hd`（Workspace 托管域）与邮箱域名一致。Google 说明其他地址的 `email_verified` 只表示建号时验证过，该邮箱之后可能已换主人（[出处](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)，核对于 2026-12-15）。Workspace 用户用组织的次要域名邮箱时 `hd` 与邮箱域名不同，也按未验证处理。
     - GitHub：一律按未验证处理。GitHub 的已验证标记同样是一次性的，没有类似 `hd` 的当前归属证明。
     - 按同邮箱并入旧账号还要求本站旧账号本身已验证邮箱（Better Auth 默认 `requireLocalEmailVerified`，模板未覆盖）。
     - 不满足条件时（例如非 Gmail 且没有匹配托管域的 Google 账号）：邮箱已有本站账号的，不关联、不登录，回到登录页提示改用注册时的方式登录（错误码 `account_not_linked`）；全新用户照常注册登录，邮箱记为未验证，需要已验证邮箱的流程（注册赠送积分、接受团队邀请、管理员引导）照常先走邮箱验证。
-    - 已经关联过的第三方身份按提供方用户标识登录，不受这条规则影响。
+    - 已经关联过的第三方身份按提供方用户标识登录，不受这条规则影响，站内邮箱不变；验证状态只在一种情况下改变：Google 证明邮箱归属、返回的邮箱与站内邮箱相同，而站内账号未验证时，登录把它标为已验证（GitHub 保持原值；邮箱不匹配或无法证明归属时同样保持原值）。每次登录都会独立检查账号是否符合管理员名单（邮箱已验证且在配置名单里），符合就提升为管理员，与登录方式无关。本站旧账号未验证时，新的第三方身份不并入，旧账号保持未验证。
 - 可选：两步验证（开关 `auth.twoFactor`，默认关，只作用于密码登录，见下文「两步验证」）、Passkey（后续）
 
 ### 插件

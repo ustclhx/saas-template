@@ -14,7 +14,8 @@
   不设为分支保护的必需检查，模板发版闸门也不读取它们。
 - `PR description` 要在编辑说明时重跑，`Template release checks` 是生成器会删掉的模板专用文件，所以两者不并进 `ci.yml`；它们各约 1 分钟。
   `Template release checks` 按与 CI `docs` 模式相同的规则判断，只改文档时跳过发版脚本测试、只做迁移、项目自有文件（与最近发布版本比，改了就失败）与升级说明的校验，检查照常给出结果。
-- 分支保护（或规则集）只需把 `CI result`、`Template release checks`（衍生项目不设）、`UI copy review recorded` 设为必需检查；仓库目前不设分支保护，协调者按上述规则判断「全绿」后合并，不等未触发或与本 PR 无关的检查。
+- 分支保护（或规则集）只把 `CI result`、`Template release checks`（衍生项目没有，不设）、`UI copy review recorded` 设为必需检查。模板仓库 main 的分支保护已按这三项启用；
+  协调者按上述规则判断「全绿」后合并，不等未触发或与本 PR 无关的检查。
 
 ## 2. CI 模式与合并前整套检查
 
@@ -25,12 +26,12 @@
 | `docs` | 变更全部是 `docs/**`、`openspec/**`、根目录 `*.md`、`.agents/.claude/.omp` 下的 `.md` | `lint` 只跑 `pnpm check:docs`（biome、第三方登记表、升级说明里的核验 SQL、技能一致性这些读取文档与技能的校验），不跑测试 |
 | `fast` | PR 含代码或配置，且没有「可以合并」标签 | 快检查：`lint`、`build` 只做类型检查、`test-packages` 与 `test-web` 只跑单元测试（连接串留空，集成测试自动跳过） |
 | `full` | PR 有「可以合并」标签；main 上不能复用的 push；手动运行 | 全部任务（整套检查）；Node 目标三项见下 |
-| `reuse` | main 上的 push，提交树与其 PR 最近一次成功 CI 测过的合并树完全相同 | 跳过全部重任务，直接成功并触发 staging；PR 上没跑 Node 目标时只补跑这三项 |
+| `reuse` | main 上的 push，提交树与其 PR 最近一次成功 CI 测过的合并树完全相同 | 跳过 Node 目标以外的重任务，Node 目标三项照跑，成功后触发 staging |
 
 - **Node 目标**（`node-web`、`node-jobs`、`node-build`）由 `plan.mjs` 另输出的 `node` 决定，不随每次整套检查都跑：
   PR 的整套检查只在改动命中 `Selfhost images` 的路径表（§5，`plan.mjs` 运行时读取 `selfhost-images.yml` 的 `image-paths` 锚点，不另抄一份）时跑；
-  main 上的 push 总是跑，`reuse` 时只有该 PR 的整套运行里三项都已成功才跳过；手动运行与判断不了时也跑。
-  `template-v*` 标签不触发 CI，发版闸门要求的是发版提交（main 上的提交）CI 成功，这次 main push 已含 Node 目标。
+  main 上的 push 一律跑，不看路径、是否只改文档或能否复用，所以每个 main 提交（也就是每个可发版提交）都有 Node 结果；手动运行跑全部 job，判断不了时也跑。
+  CI 不由 `template-v*` 标签触发：标签打在已通过 main CI 的提交上，发版闸门看的就是那次 main CI。
   按规则跳过的三项显示为 skipped，`tested-tree` 与 `CI result` 都把它当作通过。PR 上改了应用源码而没命中路径表时，Node 目标要到合并后的 main push 才验，
   出问题在 main 上修。
 
@@ -101,13 +102,13 @@
   本机 Apple Silicon 仍可构建 arm64 镜像做开发测试，但发布只读取 `policy.architectures`。
 - 三个 Selfhost workflow 的 PR 与 main push 用同一份路径表（YAML 锚点），只在改到自建部署相关文件时运行；
   打 `template-v*` 标签（标签推送不看路径）与手动触发总是运行，所以每个模板版本都在发版提交上跑过一遍。
-- `Selfhost images` 与 `Selfhost disabled features` 在 PR 上只随合并前整套检查运行，与 CI 的「可以合并」规则相同（§2）：
+- `Selfhost images` 与 `Selfhost disabled features`（后者只有模板仓库有，生成器会删掉）在 PR 上只随合并前整套检查运行，与 CI 的「可以合并」规则相同（§2）：
   打这个标签（且改动命中路径表）时跑，之后同一 PR 的每次推送都带着标签，继续跑；没有该标签的推送里 job 被 `if` 跳过（显示为 skipped，不计分钟）；
   其他标签的事件同样跳过，并按 `run_id` 单独分组，不取消正在跑的运行。main push 按路径、标签与手动触发不受影响。
   所以 PR 上镜像或功能裁剪坏了，最晚在打标签时发现；`Selfhost deployment gates`（只读 `deploy/selfhost/**`，约 1 分钟）仍按路径在每次推送上跑。
   - `Selfhost images`：selfhost 材料、本 workflow、依赖清单（决定 `pnpm deploy --prod` 闭包与原生 sharp）、initdb、镜像内的 Node 构建入口与插件生成、`template.config.ts`；
-    应用源码本身由 CI 的 `node-build` 覆盖（§2：PR 上随这张路径表，main push 总是跑）。发布调用（`selfhost-publish.yml` 经 `workflow_call`）总是构建。
-  - `Selfhost disabled features`：模板配置、`packages/config`、生成器及其导入的脚本、该测试自身与浏览器夹具、selfhost 材料、
+    应用源码本身由 CI 的 `node-build` 覆盖（§2：PR 上随这张路径表，main push 一律跑）。发布调用（`selfhost-publish.yml` 经 `workflow_call`）总是构建。
+  - `Selfhost disabled features`（模板专用）：模板配置、`packages/config`、生成器及其导入的脚本、该测试自身与浏览器夹具、selfhost 材料、
     用到的共用步骤（`setup-workspace`、`install-chromium`）、锁文件与依赖清单。
   - `Selfhost deployment gates`：`deploy/selfhost/**` 与本 workflow（测试只读这个目录）。
   - `scripts/ci/workflows.test.mjs` 核对路径表覆盖这些任务直接读取的文件：生成器与验收脚本的 import 闭包、用到的本地 action 及其嵌套引用、

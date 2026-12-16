@@ -107,7 +107,7 @@ test('ci.yml 的 Node 目标按 plan 的 node 输出运行，tested 不因它们
     /if: \$\{\{ !failure\(\) && !cancelled\(\) && needs\.changes\.outputs\.mode == 'full' \}\}/,
     'tested：Node 目标按规则跳过时仍要记录被测树，不能用默认的 success()',
   )
-  assert.ok(anchoredPaths(workflow('selfhost-images.yml'), IMAGE_PATHS_ANCHOR).length > 0)
+  assert.ok(anchoredPaths(workflow('selfhost-images.yml'), IMAGE_PATHS_ANCHOR)?.length > 0)
   assert.equal(IMAGE_PATHS_WORKFLOW, '.github/workflows/selfhost-images.yml')
 })
 
@@ -195,8 +195,8 @@ test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、�
   for (const [name, files] of Object.entries(required)) {
     if (!existsSync(join(WORKFLOWS, name))) continue
     const text = workflow(name)
-    const paths = anchoredPaths(text)
-    assert.ok(paths.length > 0, name)
+    const paths = anchoredPaths(text) ?? []
+    assert.ok(paths.length > 0, `${name}：路径表读不全`)
     for (const file of [...files, ...localActions(text).map((dir) => `${dir}/action.yml`)])
       assert.ok(matchesPaths(paths, file), `${name} 的路径表没有覆盖 ${file}`)
     assert.ok(!matchesPaths(paths, 'docs/ci.md'), `${name}：纯文档不触发`)

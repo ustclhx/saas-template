@@ -34,7 +34,7 @@ jobs:
   # full 跑全部 job；fast（PR 未打「可以合并」）只跑 lint、build 的类型检查、test-packages 与 test-web 的单元测试；
   # docs 只跑 lint 里的文档校验（pnpm check:docs，不跑测试）；reuse 表示 PR 已在同一棵树上全量通过，跳过其余全部 job。
   # 另由 outputs.node 决定 node-web / node-jobs / node-build：PR 整套检查只在改动命中 Selfhost images 的路径表时跑，
-  # main push 总是跑（reuse 时 PR 已跑过才跳过），手动运行也跑；发版标签打在跑过它们的 main 提交上。
+  # main push 一律跑（不看路径、文档或复用），手动运行也跑；发版标签打在已有 main CI 结果的提交上，CI 不由标签触发。
   # 被 if 跳过的 job 不影响运行结论，workflow_run 与发布门禁看到的仍是 success。
   changes:
     # 无关标签的 labeled 事件：本 job 与其后全部检查跳过，只剩 result
@@ -366,7 +366,7 @@ jobs:
           if-no-files-found: ignore
 
   # 全量模式下全部 job 成功的记录。job 名携带被测合并树，main push 据此判断能否复用
-  # （scripts/ci/plan.mjs 的 findReuse，Node 目标是否跑过另看这三个 job 的结论）；增删上面的 job 时同步 needs。
+  # （scripts/ci/plan.mjs 的 findReuse）；增删上面的 job 时同步 needs。
   # Node 目标可能按规则跳过，所以不用默认的 success()：没有 job 失败或被取消即记录。
   tested:
     name: tested-tree ${{ needs.changes.outputs.tree }}

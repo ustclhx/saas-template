@@ -5,7 +5,7 @@
 //   打标签后（及其后每次推送）走 full，整套检查在合并前跑一次（docs/ci.md §2）。
 // - reuse：main 上的 push 提交与其 PR 已成功全量测试过的合并树完全相同，跳过重复测试。
 // 另输出 node：Node 目标的三个 job（NODE_JOBS）是否运行。PR 的整套检查只在改动命中 Selfhost images 的
-// 路径表时运行；main push（含 reuse 而 PR 上没跑过它们的）、手动运行与其他回退都运行（docs/ci.md §2）。
+// 路径表时运行；main push 一律运行（不看路径、文档或复用），每个可发版提交都有 Node 结果；手动运行与回退也运行（docs/ci.md §2）。
 // 任何不确定（缺数据、API 失败、事件不认识、树不一致）都回退 full；脚本自身从不因此失败。
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, lstatSync, readFileSync } from 'node:fs'
@@ -41,10 +41,30 @@ export function classify(paths, extraDirs = []) {
     : 'full'
 }
 
-/** workflow 文本里 `paths: &<anchor>` 锚点下的路径表；找不到返回空数组 */
+/**
+ * workflow 文本里 `paths: &<anchor>` 锚点下的路径表（YAML 块序列）。
+ * changes job 不装依赖、没有 YAML 解析器，这里只认单引号、双引号（不含转义）与不加引号的标量条目；
+ * 找不到锚点或有读不懂的行时返回 null，调用方按「读不全」处理，不静默漏掉条目。
+ */
 export function anchoredPaths(text, anchor = '[\\w-]+') {
-  const block = new RegExp(`paths: &${anchor}\\n((?: {6}.*\\n)+)`).exec(text ?? '')?.[1] ?? ''
-  return [...block.matchAll(/^ {6}- '([^']+)'/gm)].map((m) => m[1])
+  const block = new RegExp(`paths: &${anchor}\\n((?: {6}.*\\n)+)`).exec(text ?? '')?.[1]
+  if (!block) return null
+  const paths = []
+  for (const line of block.split('\n')) {
+    const item = line.trim()
+    if (item === '' || item.startsWith('#')) continue
+    const single = /^- '((?:[^']|'')+)'(?:\s+#.*)?$/.exec(item)
+    if (single) {
+      paths.push(single[1].replaceAll("''", "'"))
+      continue
+    }
+    const m =
+      /^- "([^"\\]+)"(?:\s+#.*)?$/.exec(item) ??
+      /^- ([^\s'"#&*!{}[\],|>%@`][^#]*?)(?:\s+#.*)?$/.exec(item)
+    if (!m) return null
+    paths.push(m[1])
+  }
+  return paths.length > 0 ? paths : null
 }
 
 /** GitHub 路径过滤：按顺序匹配，! 开头的排除前面的匹配 */
@@ -68,7 +88,8 @@ export function matchesPaths(patterns, file) {
 /** PR 整套检查是否跑 Node 目标：读不到路径表时按命中处理（宁可多跑） */
 function hitsImagePaths(paths, workflowText) {
   const patterns = anchoredPaths(workflowText, IMAGE_PATHS_ANCHOR)
-  if (patterns.length === 0) return { node: true, why: `读不到 ${IMAGE_PATHS_WORKFLOW} 的路径表` }
+  if (!patterns)
+    return { node: true, why: `读不全 ${IMAGE_PATHS_WORKFLOW} 的路径表，照跑 Node 目标` }
   const hit = paths.find((path) => matchesPaths(patterns, path))
   return hit
     ? { node: true, why: `${hit} 命中 Selfhost images 路径表` }
@@ -112,7 +133,7 @@ function parseDocsPaths(contents, onWarning) {
  *   ciRuns: (headSha: string) => Promise<any[]>,
  *   runJobs: (runId: number) => Promise<any[]>,
  * }, pr?: any }} input
- * @returns {Promise<{ reuse: boolean, nodeTested?: boolean, reason: string, run?: string }>}
+ * @returns {Promise<{ reuse: boolean, reason: string, run?: string }>}
  */
 export async function findReuse({ repo, sha, tree, api, pr }) {
   if (!FULL_SHA.test(tree ?? '')) return { reuse: false, reason: '树哈希无效' }
@@ -174,14 +195,9 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
       reason: `树不一致：PR 测试 ${testedTree}，本次 ${tree}`,
       run: latest.html_url,
     }
-  // PR 整套检查没命中路径表时跳过了 Node 目标；main 复用其余结果，但这三项要补跑
-  const nodeTested = NODE_JOBS.every((name) =>
-    jobs.some((job) => job.name === name && job.conclusion === 'success'),
-  )
   return {
     reuse: true,
-    nodeTested,
-    reason: `PR #${pr.number} 的 CI 已在同一棵树 ${tree} 上全量通过${nodeTested ? '' : '（Node 目标当时按规则跳过，本次补跑）'}`,
+    reason: `PR #${pr.number} 的 CI 已在同一棵树 ${tree} 上全量通过`,
     run: latest.html_url,
   }
 }
@@ -199,18 +215,13 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
  * }} input
  * @returns {Promise<{ mode: 'full' | 'fast' | 'docs' | 'reuse', tree: string, node: boolean, reason: string, run?: string }>}
  */
-export async function plan({
-  event,
-  ref,
-  sha,
-  repo,
-  prHead,
-  before,
-  prLabels,
-  git,
-  api,
-  onWarning,
-}) {
+export async function plan(input) {
+  const result = await planMode(input)
+  // 只有 PR 按路径表决定；main push、手动运行与其他事件一律跑 Node 目标
+  return input.event === 'pull_request' ? result : { ...result, node: true }
+}
+
+async function planMode({ event, ref, sha, repo, prHead, before, prLabels, git, api, onWarning }) {
   let tree = ''
   try {
     tree = git.tree(sha)
@@ -227,6 +238,8 @@ export async function plan({
       if (!git.exists(before) || !git.isAncestor(before, sha))
         return { mode: 'full', tree, node: true, reason: 'before 不可达或非祖先（强推）' }
       base = before
+    } else if (event === 'workflow_dispatch') {
+      return { mode: 'full', tree, node: true, reason: '手动运行跑全部 job' }
     } else {
       return { mode: 'full', tree, node: true, reason: `${event} 事件总是全量运行` }
     }
@@ -262,7 +275,7 @@ export async function plan({
     return {
       mode: reuse.reuse ? 'reuse' : 'full',
       tree,
-      node: !reuse.reuse || !reuse.nodeTested,
+      node: true,
       reason: reuse.reason,
       run: reuse.run,
     }
