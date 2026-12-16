@@ -521,6 +521,27 @@ describe('rewritePvuvReport', () => {
     expect(rewrite('#signup')).toBe('#signup')
   })
 
+  it('事件去重 id ceid 原样保留；值像地址时与其他字段一样丢弃整条事件', () => {
+    const drops: string[] = []
+    const ceid = '3f2b8c1e9d4a4b6f8a1c5e7d9b0a2c4e' // v4 UUID 去连字符，与 f.js 实际生成一致
+    const out = JSON.parse(
+      rewritePvuvReport(JSON.stringify(event({ u: `${origin}/`, ceid })), {
+        ...options,
+        onDrop: (kind, path) => drops.push(`${kind}:${path}`),
+      }) as string,
+    )
+    expect(out.ceid).toBe(ceid)
+    expect(drops).toEqual([])
+    const addressDrops: string[] = []
+    expect(
+      rewritePvuvReport(JSON.stringify(event({ u: `${origin}/`, ceid: `${origin}/s/x/${FAKE}` })), {
+        ...options,
+        onDrop: (kind, path) => addressDrops.push(`${kind}:${path}`),
+      }),
+    ).toBeNull()
+    expect(addressDrops).toHaveLength(1)
+  })
+
   it('不认识的顶层字段删除；关闭白名单时按普通字段处理', () => {
     const drops: string[] = []
     const out = JSON.parse(
