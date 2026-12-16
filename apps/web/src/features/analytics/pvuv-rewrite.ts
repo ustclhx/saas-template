@@ -39,7 +39,8 @@ export interface PvuvRewriteOptions {
   readonly hosts?: readonly string[]
   /**
    * 路径令牌折叠模式：按段匹配，字面段须相等（不区分大小写），`:token` / `:id` 段折叠为 `:token`，
-   * 其他 `:名` 段原样保留，模式之后的段一并丢弃；路径可带 {@link locales} 中的语言前缀。默认 {@link PVUV_TOKEN_PATHS}。
+   * 其他 `:名` 段照常脱敏后保留，模式之后的段一并丢弃；路径可带 {@link locales} 中的语言前缀。按含内部空段与去空段
+   * 两种对齐都匹配，任一对齐里落在 `:token` / `:id` 的段都折叠。默认 {@link PVUV_TOKEN_PATHS}。
    */
   readonly tokenPaths?: readonly string[]
   /**
@@ -286,27 +287,45 @@ export function rewritePvuvPath(
       return route.raw.length > skip + 1 ? `/${head}/:token` : `/${head}`
     }
   }
-  // 令牌模式先按原始段位置（含空段，`/invite//令牌` 的空段占 :mode 的位置）匹配，再按去空段的视图匹配（`//invite/…`）；
-  // 每种视图先按原路径，再允许跳过一段语言前缀
-  for (const view of [pvuvRoute(path, options.locales, { keepEmpty: true }), route]) {
-    for (const skip of new Set([0, view.localeLength])) {
+  // 令牌模式：去掉语言前缀与路由头部多余的斜杠，内部空段保留；按含空段的原始位置（`/invite//令牌` 的空段占 :mode）
+  // 与去空段后的位置两种对齐都匹配，原路径与跳过语言前缀都试。任一匹配里落在 :token / :id 的段一律折叠（取并集），
+  // 只用其中一种会把另一种认出的令牌当成普通参数发出去
+  const segments = path.split('/').slice(1)
+  const keys = segments.map(routeSegment)
+  const nextFilled = (from: number) => {
+    let index = from
+    while (index < segments.length && !segments[index]) index += 1
+    return index
+  }
+  const first = nextFilled(0)
+  const tokens = new Set<number>()
+  let end = -1
+  for (const start of new Set([first, route.localeLength ? nextFilled(first + 1) : first])) {
+    const inner = segments.map((_, index) => index).slice(start)
+    for (const positions of [inner, inner.filter((index) => segments[index])]) {
       for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
         const parts = pattern.split('/').slice(1)
-        if (view.raw.length - skip < parts.length) continue
+        if (positions.length < parts.length) continue
         // 模式的固定段与路径段同一规范化（解码、小写）后再比较：已编码的模式（`/project%20share/:token`）照样匹配
         const matched = parts.every((part, index) => {
           if (part.startsWith(':')) return true
           const key = routeSegment(part)
-          return key !== null && key === view.keys[skip + index]
+          return key !== null && key === keys[positions[index] ?? -1]
         })
         if (!matched) continue
-        const body = parts.map((part, index) =>
-          part === ':token' || part === ':id' ? ':token' : mask(view.raw[skip + index] ?? ''),
-        )
-        return `/${[...view.raw.slice(0, skip), ...body].join('/')}`
+        parts.forEach((part, index) => {
+          if (part === ':token' || part === ':id') tokens.add(positions[index] ?? -1)
+        })
+        end = Math.max(end, positions[parts.length - 1] ?? -1)
       }
     }
   }
+  // 匹配到的最远一段之后的内容丢弃（与旧版一致）
+  if (end >= 0)
+    return `/${segments
+      .slice(0, end + 1)
+      .map((segment, index) => (tokens.has(index) ? ':token' : mask(segment)))
+      .join('/')}`
   return path
     .split('/')
     .map((segment, index) => (index === 0 ? segment : mask(segment)))

@@ -22,7 +22,7 @@ export function routeSegment(raw: string): string | null {
 export interface PvuvRoute {
   /** 有无法解码的段：调用方不上报 */
   readonly malformed: boolean
-  /** 去掉空段（重复斜杠、尾斜杠）后的原始段；`keepEmpty` 时保留空段，与原路径按位置一一对应 */
+  /** 去掉空段（重复斜杠、尾斜杠）后的原始段 */
   readonly raw: readonly string[]
   /** 与 raw 一一对应的解码后小写段；无法解码的为 null */
   readonly keys: readonly (string | null)[]
@@ -30,17 +30,9 @@ export interface PvuvRoute {
   readonly localeLength: 0 | 1
 }
 
-/**
- * `locales` 不给时，形如语言代码的首段算语言前缀。
- * `keepEmpty` 给令牌模式匹配用：按原始段位置（含空段）对齐，`/invite//令牌` 仍能对上 `/invite/:mode/:token`。
- */
-export function pvuvRoute(
-  pathname: string,
-  locales?: readonly string[],
-  { keepEmpty = false }: { keepEmpty?: boolean } = {},
-): PvuvRoute {
-  const segments = pathname.split('/').slice(1)
-  const raw = keepEmpty ? segments : segments.filter(Boolean)
+/** `locales` 不给时，形如语言代码的首段算语言前缀。 */
+export function pvuvRoute(pathname: string, locales?: readonly string[]): PvuvRoute {
+  const raw = pathname.split('/').filter(Boolean)
   const keys = raw.map(routeSegment)
   const first = keys[0] ?? ''
   const localeLength =

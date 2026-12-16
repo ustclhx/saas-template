@@ -367,17 +367,89 @@ describe('rewritePvuvPath 自定义令牌模式', () => {
     )
     expect(rewritePvuvPath('/files/SECRETshort', { tokenPaths })).toBe('/files/:token')
     expect(rewritePvuvPath('/%66iles/SECRETshort', { tokenPaths })).toBe('/%66iles/:token')
-    // 令牌模式按原始段位置（含空段）匹配，与旧版一致：空段占 :mode 的位置，后面的令牌照样折叠
+    // 令牌模式按含空段的原始位置与去空段的位置两种对齐匹配，任一对齐认出的令牌都折叠（取并集）
     const invite = { tokenPaths: ['/invite/:mode/:token'], locales: ['en', 'zh'] }
     expect(rewritePvuvPath('/invite//ShortSecret', invite)).toBe('/invite//:token')
     expect(rewritePvuvPath('/zh/invite//ShortSecret', invite)).toBe('/zh/invite//:token')
     expect(rewritePvuvPath('/invite/email/ShortSecret', invite)).toBe('/invite/email/:token')
-    // 前导重复斜杠按去空段的视图匹配
-    expect(rewritePvuvPath('//invite/email/ShortSecret', invite)).toBe('/invite/email/:token')
+    // 语言前缀之后、路由头部多余的斜杠去掉后再对齐，内部空段照样占位
+    expect(rewritePvuvPath('//invite/email/ShortSecret', invite)).toBe('//invite/email/:token')
+    expect(rewritePvuvPath('/zh//invite//ShortSecret', invite)).toBe('/zh//invite//:token')
+    expect(rewritePvuvPath('//zh///invite//ShortSecret', invite)).toBe('//zh///invite//:token')
+    // 两种对齐认出的令牌不同：都折叠，不把另一种对齐的令牌当成 :via 发出去
+    const via = { tokenPaths: ['/invite/:mode/:token/:via'], locales: ['en', 'zh'] }
+    expect(rewritePvuvPath('/invite//email/ShortSecret/link', via)).toBe(
+      '/invite//:token/:token/link',
+    )
+    expect(rewritePvuvPath('/zh/invite//email/ShortSecret/link', via)).toBe(
+      '/zh/invite//:token/:token/link',
+    )
+    // 多个模式同时命中：各自认出的令牌取并集，最远匹配之后的内容丢弃
+    const both = { tokenPaths: ['/invite/:token', '/invite/:mode/:token'], locales: ['en', 'zh'] }
+    expect(rewritePvuvPath('/invite/SecretA/SecretB/tail', both)).toBe('/invite/:token/:token')
+    expect(rewritePvuvPath('/zh/invite//SecretB', both)).toBe('/zh/invite/:token/:token')
     // 模式本身无法解码的固定段不匹配任何路径
     expect(rewritePvuvPath('/%ZZ/SECRETshort', { tokenPaths: ['/%ZZ/:token'] })).toBe(
       '/:token/SECRETshort',
     )
+  })
+})
+
+describe('rewritePvuvPath 令牌模式不比修复前更差', () => {
+  /** 修复前（template-v0.24.1）的令牌模式匹配，原样照搬：按 split('/') 的原始位置，先原路径再跳过一段语言前缀，取第一个命中 */
+  function before(path: string, tokenPaths: readonly string[], locales: readonly string[]) {
+    const segments = path.split('/')
+    const first = segments[1] ?? ''
+    const localeLength = locales.some((locale) => locale.toLowerCase() === first.toLowerCase())
+      ? 1
+      : 0
+    for (const skip of new Set([0, localeLength])) {
+      for (const pattern of tokenPaths) {
+        const parts = pattern.split('/').slice(1)
+        const rest = segments.slice(1 + skip)
+        if (rest.length < parts.length) continue
+        const matched = parts.every(
+          (part, index) =>
+            part.startsWith(':') || part.toLowerCase() === rest[index]?.toLowerCase(),
+        )
+        if (!matched) continue
+        const body = parts.map((part, index) =>
+          part === ':token' || part === ':id' ? ':token' : (rest[index] ?? ''),
+        )
+        return [...segments.slice(0, 1 + skip), ...body].join('/')
+      }
+    }
+    return path
+  }
+
+  it('修复前遮住的令牌，现在仍然遮住', () => {
+    const locales = ['en', 'zh']
+    const patterns = [
+      ['/invite/:mode/:token'],
+      ['/invite/:mode/:token/:via'],
+      ['/invite/:token', '/invite/:mode/:token'],
+      ['/invite/:mode/:token', '/invite/:token'],
+    ]
+    const paths = [
+      '/invite/email/SecretA',
+      '/invite//SecretA',
+      '/zh/invite//SecretA',
+      '/zh//invite//SecretA',
+      '//invite/email/SecretA',
+      '/invite//email/SecretA/link',
+      '/zh/invite//email/SecretA/link',
+      '/invite/SecretA/SecretB/tail',
+      '/invite///SecretA',
+      '/en/invite/email/SecretA/',
+    ]
+    for (const tokenPaths of patterns)
+      for (const path of paths) {
+        const old = before(path, tokenPaths, locales)
+        const now = rewritePvuvPath(path, { tokenPaths, locales })
+        for (const secret of ['SecretA', 'SecretB'])
+          if (path.includes(secret) && !old.includes(secret))
+            expect(now, `${tokenPaths.join(',')} ${path}`).not.toContain(secret)
+      }
   })
 })
 

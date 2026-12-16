@@ -44,7 +44,8 @@ export function pvuvPathAllowed(
 
 /**
  * f.js 的 data-exclude：被排除的页面不发页面浏览、离开、点击与表单事件（自定义事件与 referrer 不受影响，
- * 所以它只是第二层）。f.js 把每项转成首尾锚定、区分大小写、只匹配 pathname 的正则，`*` 变成 `.*`、可跨多段路径。
+ * 所以它只是第二层）。f.js 把每项转成首尾锚定、区分大小写、只匹配 pathname 的正则，`*` 变成 `.*`、可跨多段路径
+ * （所以前缀本身区分大小写，通配的子路径任意大小写都排除：`/app/Demo` 排除，`/APP/demo` 不排除）。
  * 每个前缀两项 `/app,/app/*`，避免误伤 `/apple`；敏感页另加每种语言前缀的形式（地址中的语言段是小写，
  * `zh-Hant` → `/zh-hant`）。
  * f.js 的匹配区分大小写，大小写不同的路径（`/Reset-Password`、`/zh-Hant/login`）不在这一层的覆盖范围内：

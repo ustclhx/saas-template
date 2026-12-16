@@ -100,6 +100,11 @@ describe('pvuv 敏感页', () => {
     for (const path of ['/', '/apple', '/apps', '/pricing', '/zh/pricing', '/slides', '/blog/s/x'])
       expect(fjsExcluded(exclude, path), path).toBe(false)
     // 每个前缀两项：不带斜杠的本身与 `/前缀/*`；没有 ** 写法
+    // f.js 的正则不忽略大小写：前缀本身区分大小写，`*` 通配的子路径任意大小写都排除
+    expect(fjsExcluded(exclude, '/app/Demo')).toBe(true)
+    expect(fjsExcluded(exclude, '/APP/demo')).toBe(false)
+    expect(fjsExcluded(exclude, '/zh/app/demo')).toBe(false)
+    expect(fjsExcluded(exclude, '/%61pp/demo')).toBe(false)
     expect(exclude.split(',')).toContain('/app')
     expect(exclude.split(',')).toContain('/app/*')
     expect(exclude).not.toContain('**')
