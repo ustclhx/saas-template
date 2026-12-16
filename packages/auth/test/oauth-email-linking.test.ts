@@ -233,11 +233,42 @@ describe('第三方登录按同邮箱并入已有账号', () => {
       await s.db
         .$client`insert into account (id, account_id, provider_id, user_id, created_at, updated_at)
       values (${newId()}, ${accountId}, ${provider}, ${user.id}, now(), now())`
+      expect(await dbUser(s, user.id)).toEqual({ email, email_verified: false })
       if (provider === 'google') mockProviders({ sub: accountId, email, email_verified: true })
       else mockProviders(undefined, { id: Number(accountId), email })
       const res = await oauthSignIn(s, provider)
       expect(await sessionUserId(s, res)).toBe(user.id)
       expect(await dbUser(s, user.id)).toEqual({ email, email_verified: verified })
+    },
+  )
+
+  // 已关联的 Google 身份：邮箱与站内不同，或无法证明归属（非 Gmail 且无匹配托管域、提供方未标已验证）时，验证状态保持未验证
+  it.each([
+    { name: '邮箱与站内邮箱不同', local: 'gmail.com', claimEmail: 'other', claimVerified: true },
+    {
+      name: '非 Gmail 且无匹配托管域',
+      local: 'example.org',
+      claimEmail: 'same',
+      claimVerified: true,
+    },
+    { name: '提供方未标已验证', local: 'gmail.com', claimEmail: 'same', claimVerified: false },
+  ])(
+    '已关联的 Google 身份登录、本站邮箱未验证：$name 时仍为未验证',
+    async ({ local, claimEmail, claimVerified }) => {
+      const s = setup({ config })
+      const email = users.emailAt(`unverified-linked-g-${claimEmail}-${claimVerified}`, local)
+      const res0 = await s.post('/sign-up/email', signUpBody(email))
+      const { user } = (await res0.json()) as { user: { id: string } }
+      const accountId = `g-${newId()}`
+      await s.db
+        .$client`insert into account (id, account_id, provider_id, user_id, created_at, updated_at)
+      values (${newId()}, ${accountId}, 'google', ${user.id}, now(), now())`
+      expect(await dbUser(s, user.id)).toEqual({ email, email_verified: false })
+      const claimed = claimEmail === 'same' ? email : users.emailAt('someone-else', 'gmail.com')
+      mockProviders({ sub: accountId, email: claimed, email_verified: claimVerified })
+      const res = await oauthSignIn(s, 'google')
+      expect(await sessionUserId(s, res)).toBe(user.id)
+      expect(await dbUser(s, user.id)).toEqual({ email, email_verified: false })
     },
   )
 
