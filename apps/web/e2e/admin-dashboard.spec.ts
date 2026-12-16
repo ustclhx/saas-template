@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { expect, type Page, type Response, test } from '@playwright/test'
+import { expect, type Page, type Request, test } from '@playwright/test'
 import { METRICS_VERSION } from '@saas/db'
 import { markMetricsVerified } from '../test/metrics-verified.ts'
 import {
@@ -145,11 +145,26 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
     unpay = await seedPayment(sql)
     await admin(page)
     await page.clock.install()
-    const bannerReads: Response[] = []
-    page.on('response', (response) => {
-      const id = response.url().split('/_serverFn/')[1] ?? ''
-      if (Buffer.from(id, 'base64url').toString().includes('getImpersonation'))
-        bannerReads.push(response)
+    // 横幅首次读取的结局：请求成功收完正文（requestfinished）为 'ok'，请求失败（含响应头 200 后正文中断，
+    // 此时 response.finished() 会一直挂起，只有 requestfailed 会发出）写明原因。在请求事件里同步登记两个监听，不会错过结局。
+    const bannerRead = new Promise<string>((resolve) => {
+      const onRequest = (request: Request) => {
+        const id = request.url().split('/_serverFn/')[1] ?? ''
+        if (!Buffer.from(id, 'base64url').toString().includes('getImpersonation')) return
+        page.off('request', onRequest)
+        const onFinished = async (done: Request) => {
+          if (done !== request) return
+          const status = (await done.response())?.status()
+          resolve(status === 200 ? 'ok' : `模拟登录横幅读取返回 HTTP ${status}`)
+        }
+        const onFailed = (failed: Request) => {
+          if (failed === request)
+            resolve(`模拟登录横幅读取失败：${failed.failure()?.errorText ?? '未知原因'}`)
+        }
+        page.on('requestfinished', onFinished)
+        page.on('requestfailed', onFailed)
+      }
+      page.on('request', onRequest)
     })
     await page.goto('/admin')
     await hydrated(page)
@@ -213,12 +228,18 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
     // 假时钟下一次快进 3 分钟会把还在途中的首次读取判成超时、触发重试，所以先让首次读取成功完成，
     // 再开始计静置期：静置期内任何请求（含横幅读取的重试）都算轮询。
     await page.clock.runFor(2_500)
-    await expect.poll(() => bannerReads.length, { timeout: 30_000 }).toBeGreaterThan(0)
-    // 只有响应头不算读完：等浏览器确认响应正文也收完（finished() 成功返回 null，失败返回错误）
-    for (const response of bannerReads) {
-      expect(response.ok()).toBe(true)
-      expect(await response.finished()).toBeNull()
-    }
+    // 等首次读取成功收完正文，失败或 30 秒仍无结局就立即判失败（不拖到测试总超时）
+    let timer: NodeJS.Timeout | undefined
+    const outcome = await Promise.race([
+      bannerRead,
+      new Promise<string>((resolve) => {
+        timer = setTimeout(
+          () => resolve('模拟登录横幅首次读取 30 秒内没有结束（没发出或正文一直没收完）'),
+          30_000,
+        )
+      }),
+    ]).finally(() => clearTimeout(timer))
+    expect(outcome).toBe('ok')
     // 静置 3 分钟（推进页面时钟）：不轮询
     const requests: string[] = []
     page.on('request', (request) => requests.push(request.url()))
