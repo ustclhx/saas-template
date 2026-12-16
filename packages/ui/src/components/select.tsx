@@ -246,7 +246,7 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
     const sizeClasses = useSize(size)
     const compact = sizeClasses.variant === 'compact'
     // 模板改动：水合前触发器不可点（与 ThemeToggle 同一做法）：水合前点击没有任何效果，用户却看不出来。
-    // 只禁用触发器按钮、不动 Select 根：隐藏的原生 select 仍随表单提交，水合前提交筛选表单不丢值。
+    // 只禁用触发器按钮、不动 Select 根（不做服务端表单回退，水合前也不保证表单里有这个值）。
     const hydrated = useSyncExternalStore(
       noopSubscribe,
       () => true,

@@ -213,9 +213,12 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
     // 假时钟下一次快进 3 分钟会把还在途中的首次读取判成超时、触发重试，所以先让首次读取成功完成，
     // 再开始计静置期：静置期内任何请求（含横幅读取的重试）都算轮询。
     await page.clock.runFor(2_500)
-    await expect
-      .poll(() => bannerReads.filter((response) => response.ok()).length, { timeout: 30_000 })
-      .toBeGreaterThan(0)
+    await expect.poll(() => bannerReads.length, { timeout: 30_000 }).toBeGreaterThan(0)
+    // 只有响应头不算读完：等浏览器确认响应正文也收完（finished() 成功返回 null，失败返回错误）
+    for (const response of bannerReads) {
+      expect(response.ok()).toBe(true)
+      expect(await response.finished()).toBeNull()
+    }
     // 静置 3 分钟（推进页面时钟）：不轮询
     const requests: string[] = []
     page.on('request', (request) => requests.push(request.url()))
