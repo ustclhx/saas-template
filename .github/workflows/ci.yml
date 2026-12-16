@@ -33,6 +33,8 @@ jobs:
   # 计划规则与安全条件见 scripts/ci/plan.mjs：
   # full 跑全部 job；fast（PR 未打「可以合并」）只跑 lint、build 的类型检查、test-packages 与 test-web 的单元测试；
   # docs 只跑 lint 里的文档校验（pnpm check:docs，不跑测试）；reuse 表示 PR 已在同一棵树上全量通过，跳过其余全部 job。
+  # 另由 outputs.node 决定 node-web / node-jobs / node-build：PR 整套检查只在改动命中 Selfhost images 的路径表时跑，
+  # main push 一律跑（不看路径、文档或复用），手动运行也跑；发版标签打在已有 main CI 结果的提交上，CI 不由标签触发。
   # 被 if 跳过的 job 不影响运行结论，workflow_run 与发布门禁看到的仍是 success。
   changes:
     # 无关标签的 labeled 事件：本 job 与其后全部检查跳过，只剩 result
@@ -46,13 +48,19 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       tree: ${{ steps.plan.outputs.tree }}
+      node: ${{ steps.plan.outputs.node }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      # 只有带「可以合并」标签的 PR 要按 Selfhost images 路径表决定 Node 目标，plan.mjs 用根依赖 yaml 解析该 workflow；
+      # 其他运行不装依赖。没装上时 plan 回退为跑 Node 目标。
+      - if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, '可以合并')
+        uses: actions/setup-node@v7
         with:
           node-version: 22
+      - if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, '可以合并')
+        uses: ./.github/actions/setup-workspace
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -238,9 +246,10 @@ jobs:
         run: pnpm check:without-plugins
 
   # Node 目标拆成三组并行；与 CF job 完全独立的临时数据服务，不读取 staging secrets 或执行部署。
+  # 何时运行见 changes 的 outputs.node（scripts/ci/plan.mjs，docs/ci.md §2），三个 job 的 if 由 scripts/ci/workflows.test.mjs 核对。
   node-web:
     needs: changes
-    if: needs.changes.outputs.mode == 'full'
+    if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services: &node-services
@@ -281,7 +290,7 @@ jobs:
 
   node-jobs:
     needs: changes
-    if: needs.changes.outputs.mode == 'full'
+    if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services: *node-services
@@ -298,7 +307,7 @@ jobs:
 
   node-build:
     needs: changes
-    if: needs.changes.outputs.mode == 'full'
+    if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services: *node-services
@@ -363,10 +372,11 @@ jobs:
 
   # 全量模式下全部 job 成功的记录。job 名携带被测合并树，main push 据此判断能否复用
   # （scripts/ci/plan.mjs 的 findReuse）；增删上面的 job 时同步 needs。
+  # Node 目标可能按规则跳过，所以不用默认的 success()：没有 job 失败或被取消即记录。
   tested:
     name: tested-tree ${{ needs.changes.outputs.tree }}
     needs: [changes, lint, build, test-packages, test-web, node-web, node-jobs, node-build, e2e-smoke]
-    if: needs.changes.outputs.mode == 'full'
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -375,7 +385,7 @@ jobs:
           TREE: ${{ needs.changes.outputs.tree }}
 
   # 合并前必须通过的总检查（分支保护只要求它）：汇总上面全部 job，跳过的不算失败，
-  # 所以只改文档的 PR 也会出结果。fast 模式下改名为「CI quick checks」，不产生「CI result」，
+  # 所以只改文档的 PR、按规则跳过 Node 目标的整套检查也会出结果。fast 模式下改名为「CI quick checks」，不产生「CI result」，
   # 分支保护会一直等到打「可以合并」标签后的整套检查给出结果。增删上面的 job 时同步 needs。
   # 无关标签事件里本 job 照常运行（不跳过）并改名「CI ignored label」：跳过的 job 会以 skipped 结论
   # 出现在检查列表，若沿用「CI result」这个名字会被分支保护当成通过。

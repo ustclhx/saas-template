@@ -2,7 +2,10 @@ name: Selfhost disabled features
 
 on:
   pull_request:
-    # PR 只在影响功能裁剪生成与自托管验收的改动上运行：模板开关、配置包、生成器及其导入的脚本、
+    # PR 上只在合并前整套检查时运行：打「可以合并」标签（labeled），及之后带着该标签的推送，与 CI 一致（docs/ci.md §2、§5）；
+    # 没有该标签的推送与其他标签的事件，compose 跳过（job 的 if），不计分钟。
+    types: [opened, synchronize, reopened, labeled]
+    # 路径表：影响功能裁剪生成与自托管验收的改动：模板开关、配置包、生成器及其导入的脚本、
     # selfhost 材料、本验收脚本与其浏览器夹具、共用安装步骤、锁文件与依赖清单及本 workflow。main push 用同一份路径表；
     # 模板发版（template-v* 标签，标签推送不看路径）与手动触发总是运行。
     paths: &feature-paths
@@ -45,13 +48,19 @@ on:
 permissions:
   contents: read
 
-# 同一 PR 的新推送取消旧验收；main push 与手动触发各自独立，不被取消。
+# 同一 PR 的新推送（或打「可以合并」标签）取消旧验收；其他标签的事件按 run_id 独立分组，不取消正在跑的验收
+# （标签字面量由 scripts/ci/workflows.test.mjs 核对）。main push 与手动触发各自独立，不被取消。
 concurrency:
-  group: selfhost-features-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: selfhost-features-${{ (github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == '可以合并')) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == '可以合并') }}
 
 jobs:
   compose:
+    # PR 上只在带「可以合并」标签时运行；其他标签的 labeled 事件跳过
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, '可以合并') &&
+       (github.event.action != 'labeled' || github.event.label.name == '可以合并'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
