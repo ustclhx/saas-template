@@ -4,6 +4,8 @@
 // - fast：PR 还没打「可以合并」标签，只跑快检查（lint、类型检查、单元与包测试）；
 //   打标签后（及其后每次推送）走 full，整套检查在合并前跑一次（docs/ci.md §2）。
 // - reuse：main 上的 push 提交与其 PR 已成功全量测试过的合并树完全相同，跳过重复测试。
+// 另输出 node：Node 目标的三个 job（NODE_JOBS）是否运行。PR 的整套检查只在改动命中 Selfhost images 的
+// 路径表时运行；main push（含 reuse 而 PR 上没跑过它们的）、手动运行与其他回退都运行（docs/ci.md §2）。
 // 任何不确定（缺数据、API 失败、事件不认识、树不一致）都回退 full；脚本自身从不因此失败。
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, lstatSync, readFileSync } from 'node:fs'
@@ -15,6 +17,11 @@ export const TESTED_JOB_PREFIX = 'tested-tree '
 export const READY_LABEL = '可以合并'
 // 无关标签的 labeled 事件只跑 result 并以此命名（ci.yml），复用判断跳过这类运行
 export const IGNORED_LABEL_JOB = 'CI ignored label'
+// Node 目标的 job id（ci.yml）；PR 上按 Selfhost images 的路径表决定是否运行
+export const NODE_JOBS = ['node-web', 'node-jobs', 'node-build']
+// 路径表只维护在这个 workflow 的 YAML 锚点里，plan 在运行时读取，不另抄一份
+export const IMAGE_PATHS_WORKFLOW = '.github/workflows/selfhost-images.yml'
+export const IMAGE_PATHS_ANCHOR = 'image-paths'
 const FULL_SHA = /^[0-9a-f]{40}$/
 const DOCS_PATHS_CONFIG = '.github/ci-docs-paths.json'
 
@@ -32,6 +39,40 @@ export function classify(paths, extraDirs = []) {
     paths.every((path) => isDocsPath(path) || extraDirs.some((dir) => path.startsWith(dir)))
     ? 'docs'
     : 'full'
+}
+
+/** workflow 文本里 `paths: &<anchor>` 锚点下的路径表；找不到返回空数组 */
+export function anchoredPaths(text, anchor = '[\\w-]+') {
+  const block = new RegExp(`paths: &${anchor}\\n((?: {6}.*\\n)+)`).exec(text ?? '')?.[1] ?? ''
+  return [...block.matchAll(/^ {6}- '([^']+)'/gm)].map((m) => m[1])
+}
+
+/** GitHub 路径过滤：按顺序匹配，! 开头的排除前面的匹配 */
+export function matchesPaths(patterns, file) {
+  const toRe = (glob) =>
+    new RegExp(
+      `^${glob
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*\/?/g, '<GLOBSTAR>')
+        .replace(/\*/g, '[^/]*')
+        .replace(/<GLOBSTAR>/g, '(?:.*/)?.*')}$`,
+    )
+  let matched = false
+  for (const pattern of patterns)
+    if (pattern.startsWith('!')) {
+      if (matched && toRe(pattern.slice(1)).test(file)) matched = false
+    } else if (toRe(pattern).test(file)) matched = true
+  return matched
+}
+
+/** PR 整套检查是否跑 Node 目标：读不到路径表时按命中处理（宁可多跑） */
+function hitsImagePaths(paths, workflowText) {
+  const patterns = anchoredPaths(workflowText, IMAGE_PATHS_ANCHOR)
+  if (patterns.length === 0) return { node: true, why: `读不到 ${IMAGE_PATHS_WORKFLOW} 的路径表` }
+  const hit = paths.find((path) => matchesPaths(patterns, path))
+  return hit
+    ? { node: true, why: `${hit} 命中 Selfhost images 路径表` }
+    : { node: false, why: '没有改动命中 Selfhost images 路径表，跳过 Node 目标' }
 }
 
 function isDirectoryPrefix(path) {
@@ -71,7 +112,7 @@ function parseDocsPaths(contents, onWarning) {
  *   ciRuns: (headSha: string) => Promise<any[]>,
  *   runJobs: (runId: number) => Promise<any[]>,
  * }, pr?: any }} input
- * @returns {Promise<{ reuse: boolean, reason: string, run?: string }>}
+ * @returns {Promise<{ reuse: boolean, nodeTested?: boolean, reason: string, run?: string }>}
  */
 export async function findReuse({ repo, sha, tree, api, pr }) {
   if (!FULL_SHA.test(tree ?? '')) return { reuse: false, reason: '树哈希无效' }
@@ -133,9 +174,14 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
       reason: `树不一致：PR 测试 ${testedTree}，本次 ${tree}`,
       run: latest.html_url,
     }
+  // PR 整套检查没命中路径表时跳过了 Node 目标；main 复用其余结果，但这三项要补跑
+  const nodeTested = NODE_JOBS.every((name) =>
+    jobs.some((job) => job.name === name && job.conclusion === 'success'),
+  )
   return {
     reuse: true,
-    reason: `PR #${pr.number} 的 CI 已在同一棵树 ${tree} 上全量通过`,
+    nodeTested,
+    reason: `PR #${pr.number} 的 CI 已在同一棵树 ${tree} 上全量通过${nodeTested ? '' : '（Node 目标当时按规则跳过，本次补跑）'}`,
     run: latest.html_url,
   }
 }
@@ -146,11 +192,12 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
  *   prHead?: string, before?: string, prLabels?: string[],
  *   git: { parents: (rev: string) => string[], tree: (rev: string) => string,
  *          changed: (from: string, to: string) => string[], isAncestor: (a: string, b: string) => boolean,
- *          exists: (rev: string) => boolean, readDocsPathsConfig?: () => string | undefined },
+ *          exists: (rev: string) => boolean, readDocsPathsConfig?: () => string | undefined,
+ *          readImagePathsWorkflow?: () => string | undefined },
  *   api: Parameters<typeof findReuse>[0]['api'],
  *   onWarning?: (message: string) => void,
  * }} input
- * @returns {Promise<{ mode: 'full' | 'fast' | 'docs' | 'reuse', tree: string, reason: string, run?: string }>}
+ * @returns {Promise<{ mode: 'full' | 'fast' | 'docs' | 'reuse', tree: string, node: boolean, reason: string, run?: string }>}
  */
 export async function plan({
   event,
@@ -172,35 +219,60 @@ export async function plan({
       // actions/checkout 检出 refs/pull/N/merge：第一父提交是当时的 base，第二父是 PR head
       const parents = git.parents(sha)
       if (parents.length !== 2 || parents[1] !== prHead)
-        return { mode: 'full', tree, reason: '检出提交不是该 PR head 的合并提交' }
+        return { mode: 'full', tree, node: true, reason: '检出提交不是该 PR head 的合并提交' }
       base = parents[0]
     } else if (event === 'push') {
       if (!FULL_SHA.test(before ?? '') || /^0+$/.test(before))
-        return { mode: 'full', tree, reason: '新分支或缺少 before' }
+        return { mode: 'full', tree, node: true, reason: '新分支或缺少 before' }
       if (!git.exists(before) || !git.isAncestor(before, sha))
-        return { mode: 'full', tree, reason: 'before 不可达或非祖先（强推）' }
+        return { mode: 'full', tree, node: true, reason: 'before 不可达或非祖先（强推）' }
       base = before
     } else {
-      return { mode: 'full', tree, reason: `${event} 事件总是全量运行` }
+      return { mode: 'full', tree, node: true, reason: `${event} 事件总是全量运行` }
     }
     const paths = git.changed(base, sha)
     const extraDirs = parseDocsPaths(git.readDocsPathsConfig?.(), onWarning)
     if (classify(paths, extraDirs) === 'docs')
-      return { mode: 'docs', tree, reason: `${paths.length} 个变更文件都是文档` }
-    if (event === 'pull_request')
-      return prLabels?.includes(READY_LABEL)
-        ? { mode: 'full', tree, reason: `已打「${READY_LABEL}」标签，跑合并前整套检查` }
-        : {
-            mode: 'fast',
-            tree,
-            reason: `${paths.length} 个变更文件包含代码或配置；未打「${READY_LABEL}」标签，只跑快检查`,
-          }
+      return { mode: 'docs', tree, node: false, reason: `${paths.length} 个变更文件都是文档` }
+    if (event === 'pull_request') {
+      if (!prLabels?.includes(READY_LABEL))
+        return {
+          mode: 'fast',
+          tree,
+          node: false,
+          reason: `${paths.length} 个变更文件包含代码或配置；未打「${READY_LABEL}」标签，只跑快检查`,
+        }
+      let images
+      try {
+        images = git.readImagePathsWorkflow?.()
+      } catch {
+        images = undefined
+      }
+      const { node, why } = hitsImagePaths(paths, images)
+      return {
+        mode: 'full',
+        tree,
+        node,
+        reason: `已打「${READY_LABEL}」标签，跑合并前整套检查；${why}`,
+      }
+    }
     if (event !== 'push' || ref !== 'refs/heads/main')
-      return { mode: 'full', tree, reason: `${paths.length} 个变更文件包含代码或配置` }
+      return { mode: 'full', tree, node: true, reason: `${paths.length} 个变更文件包含代码或配置` }
     const reuse = await findReuse({ repo, sha, tree, api })
-    return { mode: reuse.reuse ? 'reuse' : 'full', tree, reason: reuse.reason, run: reuse.run }
+    return {
+      mode: reuse.reuse ? 'reuse' : 'full',
+      tree,
+      node: !reuse.reuse || !reuse.nodeTested,
+      reason: reuse.reason,
+      run: reuse.run,
+    }
   } catch (error) {
-    return { mode: 'full', tree, reason: `计划失败，回退全量：${error?.message ?? error}` }
+    return {
+      mode: 'full',
+      tree,
+      node: true,
+      reason: `计划失败，回退全量：${error?.message ?? error}`,
+    }
   }
 }
 
@@ -226,6 +298,14 @@ export const localGit = {
       throw new Error(`无法读取 ${DOCS_PATHS_CONFIG}（${error.code ?? error.message}）`, {
         cause: error,
       })
+    }
+  },
+  // 读不到（衍生项目删掉了该 workflow）时返回 undefined，计划按命中处理
+  readImagePathsWorkflow: () => {
+    try {
+      return readFileSync(new URL(`../../${IMAGE_PATHS_WORKFLOW}`, import.meta.url), 'utf8')
+    } catch {
+      return undefined
     }
   },
   isAncestor: (a, b) => {
@@ -315,9 +395,15 @@ async function main(argv, env) {
     api,
     onWarning: (message) => report(env, `警告：${message}`),
   })
-  report(env, `CI 计划：${result.mode}。${result.reason}${result.run ? `（${result.run}）` : ''}`)
+  report(
+    env,
+    `CI 计划：${result.mode}${result.node ? '（含 Node 目标）' : ''}。${result.reason}${result.run ? `（${result.run}）` : ''}`,
+  )
   if (env.GITHUB_OUTPUT)
-    appendFileSync(env.GITHUB_OUTPUT, `mode=${result.mode}\ntree=${result.tree}\n`)
+    appendFileSync(
+      env.GITHUB_OUTPUT,
+      `mode=${result.mode}\ntree=${result.tree}\nnode=${result.node}\n`,
+    )
 }
 
 if (isMain(import.meta.url)) {

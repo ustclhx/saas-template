@@ -5,6 +5,8 @@ import {
   findReuse,
   IGNORED_LABEL_JOB,
   isDocsPath,
+  localGit,
+  NODE_JOBS,
   parseLabels,
   plan,
   READY_LABEL,
@@ -429,4 +431,85 @@ test('plan：无法确定 diff 或出错时回退 full', async (t) => {
     )
     assert.deepEqual([result.mode, result.tree], ['full', ''])
   })
+})
+
+// Node 目标（node-web / node-jobs / node-build）何时运行：docs/ci.md §2
+const IMAGES_YML = `on:
+  pull_request:
+    paths: &image-paths
+      - 'deploy/selfhost/**'
+      - 'apps/*/package.json'
+      - '!**/*.md'
+`
+const nodeJobs = (conclusion) => NODE_JOBS.map((name) => ({ name, conclusion }))
+const labeledPr = (changed, readImagePathsWorkflow = () => IMAGES_YML) =>
+  plan({
+    event: 'pull_request',
+    ref: 'refs/pull/7/merge',
+    sha: MERGE,
+    prHead: HEAD,
+    repo: REPO,
+    prLabels: [READY_LABEL],
+    git: { ...fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed }), readImagePathsWorkflow },
+    api: fakeApi(),
+  })
+
+test('plan：PR 整套检查只在改动命中 Selfhost images 路径表时跑 Node 目标', async () => {
+  for (const [changed, node] of [
+    [['apps/web/src/a.ts'], false],
+    [['apps/web/src/a.ts', 'deploy/selfhost/compose.yaml'], true],
+    [['apps/jobs/package.json'], true],
+    [['deploy/selfhost/README.md', 'apps/web/src/a.ts'], false],
+  ]) {
+    const result = await labeledPr(changed)
+    assert.deepEqual([result.mode, result.node], ['full', node], changed.join(','))
+  }
+})
+
+test('plan：读不到路径表时 PR 整套检查照跑 Node 目标', async () => {
+  for (const reader of [
+    () => undefined,
+    () => 'on: push\n',
+    () => {
+      throw new Error('EACCES')
+    },
+  ])
+    assert.equal((await labeledPr(['apps/web/src/a.ts'], reader)).node, true)
+})
+
+test('plan：快检查、只改文档不跑 Node 目标', async () => {
+  const git = fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['deploy/selfhost/x.py'] })
+  const fast = await plan({
+    event: 'pull_request',
+    ref: 'refs/pull/7/merge',
+    sha: MERGE,
+    prHead: HEAD,
+    repo: REPO,
+    git: { ...git, readImagePathsWorkflow: () => IMAGES_YML },
+    api: fakeApi(),
+  })
+  assert.deepEqual([fast.mode, fast.node], ['fast', false])
+  const docs = await plan(pushInput(fakeGit({ changed: ['docs/a.md'] })))
+  assert.deepEqual([docs.mode, docs.node], ['docs', false])
+})
+
+test('plan：main push 跑 Node 目标，复用时只有 PR 已跑通这三项才跳过', async () => {
+  const git = fakeGit({ changed: ['apps/web/src/a.ts'] })
+  const withJobs = (jobs) => fakeApi({ pulls: [mergedPr()], runs: [prRun()], jobs: { 1: jobs } })
+  const ran = await plan(pushInput(git, withJobs([...nodeJobs('success'), testedJob()])))
+  assert.deepEqual([ran.mode, ran.node], ['reuse', false])
+  const skipped = await plan(pushInput(git, withJobs([...nodeJobs('skipped'), testedJob()])))
+  assert.deepEqual([skipped.mode, skipped.node], ['reuse', true])
+  const partial = await plan(
+    pushInput(git, withJobs([...nodeJobs('success').slice(1), testedJob()])),
+  )
+  assert.deepEqual([partial.mode, partial.node], ['reuse', true])
+  const full = await plan(pushInput(git, fakeApi()))
+  assert.deepEqual([full.mode, full.node], ['full', true])
+  for (const event of ['workflow_dispatch'])
+    assert.equal((await plan(pushInput(git, okApi(), { event }))).node, true)
+})
+
+test('localGit 读到仓库里的 Selfhost images 路径表', () => {
+  assert.match(localGit.readImagePathsWorkflow() ?? '', /paths: &image-paths\n/)
 })
