@@ -126,6 +126,29 @@ describe('groupDays', () => {
   })
 })
 
+describe('90 天视图的最新两周（与星期几无关）', () => {
+  // e2e（admin-dashboard.spec.ts）取倒数第二周验证「起止两个日期」：这里固定日期证明它在每个星期几都是整周。
+  // 汇总截止到昨天，所以「今天是周二」就是最新一周只有周一这 1 天。
+  const lastTwo = (end: string) => {
+    const weeks = groupDays(addDaysUtc(end, -89), end, 'week')
+    return weeks.slice(-2).map((days) => ({ start: days[0] ?? '', end: days.at(-1) ?? '' }))
+  }
+  const addDaysUtc = (day: string, offset: number) =>
+    new Date(Date.parse(`${day}T00:00:00.000Z`) + offset * 86_400_000).toISOString().slice(0, 10)
+
+  it('今天是周二（截止周一）：最新周 1 天只写一个日期，倒数第二周是整周起止', () => {
+    const [previous, latest] = lastTwo('2026-12-07')
+    expect(bucketTitle(latest as DashboardBucket, true, 'en')).toBe('12/07')
+    expect(bucketTitle(previous as DashboardBucket, true, 'en')).toBe('11/30 – 12/06')
+  })
+
+  it('截止周日：最新周与倒数第二周都是整周起止', () => {
+    const [previous, latest] = lastTwo('2026-12-06')
+    expect(bucketTitle(latest as DashboardBucket, true, 'en')).toBe('11/30 – 12/06')
+    expect(bucketTitle(previous as DashboardBucket, true, 'en')).toBe('11/23 – 11/29')
+  })
+})
+
 describe('fullSpark', () => {
   it('去掉不满一周的首尾两点，按天原样', () => {
     const weekly = [true, false, false, true].map((partial) => ({ partial }))

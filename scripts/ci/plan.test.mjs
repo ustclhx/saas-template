@@ -5,8 +5,10 @@ import {
   findReuse,
   IGNORED_LABEL_JOB,
   isDocsPath,
+  localGit,
   parseLabels,
   plan,
+  pullRequestPaths,
   READY_LABEL,
   TESTED_JOB_PREFIX,
 } from './plan.mjs'
@@ -429,4 +431,140 @@ test('plan：无法确定 diff 或出错时回退 full', async (t) => {
     )
     assert.deepEqual([result.mode, result.tree], ['full', ''])
   })
+})
+
+// Node 目标（node-web / node-jobs / node-build）何时运行：docs/ci.md §2
+const IMAGES_YML = `on:
+  pull_request:
+    paths: &image-paths
+      - 'deploy/selfhost/**'
+      - 'apps/*/package.json'
+      - '!**/*.md'
+`
+const labeledPr = (changed, readImagePathsWorkflow = () => IMAGES_YML) =>
+  plan({
+    event: 'pull_request',
+    ref: 'refs/pull/7/merge',
+    sha: MERGE,
+    prHead: HEAD,
+    repo: REPO,
+    prLabels: [READY_LABEL],
+    git: { ...fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed }), readImagePathsWorkflow },
+    api: fakeApi(),
+  })
+
+test('plan：PR 整套检查只在改动命中 Selfhost images 路径表时跑 Node 目标', async () => {
+  for (const [changed, node] of [
+    [['apps/web/src/a.ts'], false],
+    [['apps/web/src/a.ts', 'deploy/selfhost/compose.yaml'], true],
+    [['apps/jobs/package.json'], true],
+    [['deploy/selfhost/README.md', 'apps/web/src/a.ts'], false],
+  ]) {
+    const result = await labeledPr(changed)
+    assert.deepEqual([result.mode, result.node], ['full', node], changed.join(','))
+  }
+})
+
+test('plan：读不到路径表时 PR 整套检查照跑 Node 目标', async () => {
+  for (const reader of [
+    () => undefined,
+    () => 'on: push\n',
+    () => {
+      throw new Error('EACCES')
+    },
+  ])
+    assert.equal((await labeledPr(['apps/web/src/a.ts'], reader)).node, true)
+})
+
+test('plan：PR 快检查、PR 只改文档不跑 Node 目标', async () => {
+  const git = fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['deploy/selfhost/x.py'] })
+  const fast = await plan({
+    event: 'pull_request',
+    ref: 'refs/pull/7/merge',
+    sha: MERGE,
+    prHead: HEAD,
+    repo: REPO,
+    git: { ...git, readImagePathsWorkflow: () => IMAGES_YML },
+    api: fakeApi(),
+  })
+  assert.deepEqual([fast.mode, fast.node], ['fast', false])
+  const docs = await labeledPr(['docs/a.md'])
+  assert.deepEqual([docs.mode, docs.node], ['docs', false])
+})
+
+test('plan：main push 一律跑 Node 目标，不看路径、文档或复用', async () => {
+  const code = fakeGit({ changed: ['apps/web/src/a.ts'] })
+  const reuse = await plan(pushInput(code))
+  assert.deepEqual([reuse.mode, reuse.node], ['reuse', true])
+  const full = await plan(pushInput(code, fakeApi()))
+  assert.deepEqual([full.mode, full.node], ['full', true])
+  const docs = await plan(pushInput(fakeGit({ changed: ['docs/a.md'] })))
+  assert.deepEqual([docs.mode, docs.node], ['docs', true])
+})
+
+test('plan：手动运行跑全部 job，含 Node 目标', async () => {
+  const api = okApi()
+  const result = await plan(
+    pushInput(fakeGit({ changed: ['docs/a.md'] }), api, { event: 'workflow_dispatch' }),
+  )
+  assert.deepEqual([result.mode, result.node], ['full', true])
+  assert.match(result.reason, /手动/)
+  assert.deepEqual(api.calls, [])
+})
+
+test('pullRequestPaths：按 YAML 语义读路径表，空行、低缩进注释、引号都不截断', async () => {
+  const text = `on:
+  pull_request:
+    types: [labeled]
+    # 缩进更浅的注释
+    paths: &image-paths
+      - 'a/**'
+
+# 顶格注释
+      - "deploy/selfhost/**"
+  # 中等缩进注释
+      - b.json  # 行尾注释
+      - 'it''s'
+      - '!**/*.md'
+  push:
+    paths: *image-paths
+`
+  assert.deepEqual(await pullRequestPaths(text), [
+    'a/**',
+    'deploy/selfhost/**',
+    'b.json',
+    "it's",
+    '!**/*.md',
+  ])
+})
+
+test('pullRequestPaths：不是非空纯字符串列表或解析失败时返回 null', async () => {
+  for (const bad of [
+    undefined,
+    'on: push\n',
+    'on:\n  pull_request:\n    paths: []\n',
+    'on:\n  pull_request:\n    paths:\n      - a/**\n      - key: value\n',
+    'on:\n  pull_request:\n    paths:\n      - a/**\n      - 1\n',
+    'on:\n  pull_request:\n    paths: deploy/**\n',
+    'on: [\n',
+  ])
+    assert.equal(await pullRequestPaths(bad), null, String(bad))
+})
+
+test('plan：读不全路径表时照跑 Node 目标；双引号条目照常匹配', async () => {
+  const quoted = IMAGES_YML.replace("'deploy/selfhost/**'", '"deploy/selfhost/**"')
+  assert.equal((await labeledPr(['deploy/selfhost/x.py'], () => quoted)).node, true)
+  assert.equal((await labeledPr(['apps/web/src/a.ts'], () => quoted)).node, false)
+  const mapping = IMAGES_YML.replace("- 'apps/*/package.json'", '- key: value')
+  assert.equal((await labeledPr(['apps/web/src/a.ts'], () => mapping)).node, true)
+})
+
+test('plan：用仓库里真实的路径表，只改 pnpm-lock.yaml 的带标签 PR 跑 Node 目标', async () => {
+  const real = localGit.readImagePathsWorkflow
+  assert.equal((await labeledPr(['pnpm-lock.yaml'], real)).node, true)
+  assert.equal((await labeledPr(['apps/web/src/a.ts'], real)).node, false)
+})
+
+test('localGit 读到仓库里的 Selfhost images 路径表', async () => {
+  assert.ok((await pullRequestPaths(localGit.readImagePathsWorkflow()))?.includes('pnpm-lock.yaml'))
 })

@@ -1,11 +1,13 @@
 // workflow 守卫（docs/ci.md §4、§5、§8、§9）：公开仓库不得把任务派到自建执行机，
-// 「可以合并」标签字面量与 plan.mjs 一致，部署排队不丢运行，路径过滤覆盖任务直接读取的文件。
+// 「可以合并」标签字面量与 plan.mjs 一致，Node 目标与 Selfhost 两项只在规则允许时运行，
+// 部署排队不丢运行，路径过滤覆盖任务直接读取的文件。
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { READY_LABEL } from './plan.mjs'
+import { parse } from 'yaml'
+import { IMAGE_PATHS_WORKFLOW, matchesPaths, NODE_JOBS, READY_LABEL } from './plan.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const WORKFLOWS = join(ROOT, '.github/workflows')
@@ -63,12 +65,77 @@ test('可复用 e2e workflow 在自建执行机上先核对触发方式与 main�
   }
 })
 
-test('ci.yml 的标签字面量与 plan.mjs 的 READY_LABEL 一致', () => {
-  const labels = [
-    ...workflow('ci.yml').matchAll(/github\.event\.label\.name [!=]= '([^']*)'/g),
-  ].map((m) => m[1])
-  assert.ok(labels.length >= 3)
-  for (const label of labels) assert.equal(label, READY_LABEL, '改标签名时同步 ci.yml')
+const LABEL_GATED = ['ci.yml', 'selfhost-images.yml', 'selfhost-features.yml']
+
+test('标签字面量与 plan.mjs 的 READY_LABEL 一致', () => {
+  for (const name of LABEL_GATED) {
+    if (!existsSync(join(WORKFLOWS, name))) continue
+    const text = workflow(name)
+    const labels = [
+      ...text.matchAll(/github\.event\.label\.name [!=]= '([^']*)'/g),
+      ...text.matchAll(/contains\(github\.event\.pull_request\.labels\.\*\.name, '([^']*)'\)/g),
+    ].map((m) => m[1])
+    assert.ok(labels.length >= 3, name)
+    for (const label of labels) assert.equal(label, READY_LABEL, `改标签名时同步 ${name}`)
+  }
+})
+
+/** 顶层 job 的块文本 */
+function jobBlock(text, id) {
+  return new RegExp(`^ {2}${id}:\\n((?: {4}.*\\n|\\n)+)`, 'm').exec(text)?.[1] ?? ''
+}
+
+test('ci.yml 的 Node 目标按 plan 的 node 输出运行，tested 不因它们跳过而跳过', () => {
+  const text = workflow('ci.yml')
+  assert.match(jobBlock(text, 'changes'), /node: \$\{\{ steps\.plan\.outputs\.node \}\}/)
+  // 带标签的 PR 要用根依赖 yaml 解析路径表，changes 必须在这类运行里装依赖
+  assert.match(
+    jobBlock(text, 'changes'),
+    /- if: github\.event_name == 'pull_request' && contains\(github\.event\.pull_request\.labels\.\*\.name, '[^']+'\)\n {8}uses: \.\/\.github\/actions\/setup-workspace/,
+    'changes：带「可以合并」的 PR 要装依赖（plan.mjs 用 yaml 解析 Selfhost images 路径表）',
+  )
+  for (const id of NODE_JOBS)
+    assert.match(
+      jobBlock(text, id),
+      /^ {4}if: needs\.changes\.outputs\.node == 'true'$/m,
+      `${id}：何时运行由 plan.mjs 的 node 输出决定（docs/ci.md §2）`,
+    )
+  const tested = jobBlock(text, 'tested')
+  for (const id of NODE_JOBS) assert.match(tested, new RegExp(`needs: \\[.*\\b${id}\\b`))
+  assert.match(
+    tested,
+    /if: \$\{\{ !failure\(\) && !cancelled\(\) && needs\.changes\.outputs\.mode == 'full' \}\}/,
+    'tested：Node 目标按规则跳过时仍要记录被测树，不能用默认的 success()',
+  )
+  assert.equal(IMAGE_PATHS_WORKFLOW, '.github/workflows/selfhost-images.yml')
+})
+
+test('Selfhost images 与 disabled features 在 PR 上只随「可以合并」标签运行', () => {
+  for (const name of ['selfhost-images.yml', 'selfhost-features.yml']) {
+    if (!existsSync(join(WORKFLOWS, name))) continue
+    const text = workflow(name)
+    assert.match(
+      text,
+      /^ {2}pull_request:\n(?: {4}#.*\n)* {4}types: \[opened, synchronize, reopened, labeled\]$/m,
+      `${name}：PR 触发与 ci.yml 相同（标签之后的推送照常运行）`,
+    )
+    const jobs = [...text.slice(text.indexOf('\njobs:\n')).matchAll(/^ {2}([\w-]+):\n/gm)].map(
+      (m) => m[1],
+    )
+    assert.ok(jobs.length > 0, name)
+    for (const id of jobs)
+      assert.match(
+        jobBlock(text, id),
+        /github\.event_name != 'pull_request' \|\|\s+\(contains\(github\.event\.pull_request\.labels\.\*\.name, '[^']+'\) &&\s+\(github\.event\.action != 'labeled' \|\| github\.event\.label\.name == '[^']+'\)\)/,
+        `${name} 的 ${id}：PR 上只在带「${READY_LABEL}」标签时运行，其他标签事件跳过（docs/ci.md §5）`,
+      )
+    const block = /^concurrency:\n((?: {2}.*\n)+)/m.exec(text)?.[1] ?? ''
+    assert.match(
+      block,
+      /github\.event\.action != 'labeled' \|\| github\.event\.label\.name == /,
+      `${name}：其他标签事件不取消正在跑的运行`,
+    )
+  }
 })
 
 test('部署与发布的排队运行逐个保留（queue: max）', () => {
@@ -83,29 +150,6 @@ test('部署与发布的排队运行逐个保留（queue: max）', () => {
     )
   }
 })
-
-/** GitHub 路径过滤：按顺序匹配，! 开头的排除前面的匹配 */
-function matchesPaths(patterns, file) {
-  const toRe = (glob) =>
-    new RegExp(
-      `^${glob
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*\/?/g, '<GLOBSTAR>')
-        .replace(/\*/g, '[^/]*')
-        .replace(/<GLOBSTAR>/g, '(?:.*/)?.*')}$`,
-    )
-  let matched = false
-  for (const pattern of patterns)
-    if (pattern.startsWith('!')) {
-      if (matched && toRe(pattern.slice(1)).test(file)) matched = false
-    } else if (toRe(pattern).test(file)) matched = true
-  return matched
-}
-
-function anchoredPaths(text) {
-  const block = /paths: &[\w-]+\n((?: {6}.*\n)+)/.exec(text)?.[1] ?? ''
-  return [...block.matchAll(/^ {6}- '([^']+)'/gm)].map((m) => m[1])
-}
 
 /** 本仓库脚本的相对 import 闭包 */
 function localImports(entries) {
@@ -150,8 +194,8 @@ test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、�
   for (const [name, files] of Object.entries(required)) {
     if (!existsSync(join(WORKFLOWS, name))) continue
     const text = workflow(name)
-    const paths = anchoredPaths(text)
-    assert.ok(paths.length > 0, name)
+    const paths = parse(text).on?.pull_request?.paths ?? []
+    assert.ok(paths.length > 0, `${name}：路径表读不全`)
     for (const file of [...files, ...localActions(text).map((dir) => `${dir}/action.yml`)])
       assert.ok(matchesPaths(paths, file), `${name} 的路径表没有覆盖 ${file}`)
     assert.ok(!matchesPaths(paths, 'docs/ci.md'), `${name}：纯文档不触发`)
