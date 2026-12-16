@@ -272,6 +272,26 @@ describe('第三方登录按同邮箱并入已有账号', () => {
     },
   )
 
+  // 每次创建会话都独立检查管理员名单：已关联 Google 登录把未验证账号标为已验证后，名单内的账号被提升
+  it('已关联的 Google 身份登录：未验证且在管理员名单的账号变为已验证并提升为管理员', async () => {
+    const email = users.emailAt('unverified-linked-admin', 'gmail.com')
+    const s = setup({ config, env: { BOOTSTRAP_ADMIN_EMAILS: email } })
+    const res0 = await s.post('/sign-up/email', signUpBody(email))
+    const { user } = (await res0.json()) as { user: { id: string } }
+    const accountId = `g-${newId()}`
+    await s.db
+      .$client`insert into account (id, account_id, provider_id, user_id, created_at, updated_at)
+      values (${newId()}, ${accountId}, 'google', ${user.id}, now(), now())`
+    const before = await s.db.query.user.findFirst({ where: (u, { eq }) => eq(u.id, user.id) })
+    expect(before).toMatchObject({ emailVerified: false })
+    expect(before?.role).not.toBe('admin')
+    mockProviders({ sub: accountId, email, email_verified: true })
+    const res = await oauthSignIn(s, 'google')
+    expect(await sessionUserId(s, res)).toBe(user.id)
+    const after = await s.db.query.user.findFirst({ where: (u, { eq }) => eq(u.id, user.id) })
+    expect(after).toMatchObject({ emailVerified: true, role: 'admin' })
+  })
+
   it('全新 Google 用户照常注册；第三方邮箱记为未验证，Gmail 记为已验证', async () => {
     const s = setup({ config })
     const thirdParty = users.email('new-third-party')
