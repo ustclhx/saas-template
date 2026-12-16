@@ -21,6 +21,7 @@
  */
 
 import {
+  hasEmptySegment,
   isPvuvAppAreaPath,
   PVUV_APP_AREA_PREFIXES,
   pvuvRoute,
@@ -39,8 +40,9 @@ export interface PvuvRewriteOptions {
   readonly hosts?: readonly string[]
   /**
    * 路径令牌折叠模式：按段匹配，字面段须相等（不区分大小写），`:token` / `:id` 段折叠为 `:token`，
-   * 其他 `:名` 段照常脱敏后保留，模式之后的段一并丢弃；路径可带 {@link locales} 中的语言前缀。按含内部空段与去空段
-   * 两种对齐都匹配，任一对齐里落在 `:token` / `:id` 的段都折叠。默认 {@link PVUV_TOKEN_PATHS}。
+   * 其他 `:名` 段照常脱敏后保留，模式之后的段一并丢弃；路径可带 {@link locales} 中的语言前缀。多个模式同时命中时
+   * 只遮不放：任一模式里落在 `:token` / `:id` 的段都折叠，截断取最早的位置。含连续斜杠的路径不匹配模式，整条折叠为
+   * `/:token`。默认 {@link PVUV_TOKEN_PATHS}。
    */
   readonly tokenPaths?: readonly string[]
   /**
@@ -267,19 +269,23 @@ function maskSegment(segment: string): string {
   return segment
 }
 
-/** 路径脱敏（只处理 pathname，不含查询串与 hash；路由段按解码后小写、去空段的视图匹配，普通路径保留原始形式） */
+/**
+ * 路径脱敏（只处理 pathname，不含查询串与 hash；路由段按解码后小写匹配，普通路径保留原始形式）。
+ * 含空段（连续斜杠）的路径整条折叠为 `/:token`：空段让令牌位置有多种对齐，不逐个猜。
+ */
 export function rewritePvuvPath(
   pathname: string,
   options: Pick<PvuvRewriteOptions, 'tokenPaths' | 'locales' | 'appAreaPrefixes'> = {},
 ): string {
   const path = pathname.startsWith('/') ? pathname : `/${pathname}`
+  if (hasEmptySegment(path)) return '/:token'
   const route = pvuvRoute(path, options.locales)
   // 无法解码的段不可能是路由名，也无法判断内容：路由匹配时不匹配，输出时折叠该段
   const mask = (segment: string) =>
     routeSegment(segment) === null ? ':token' : maskSegment(segment)
   for (const prefix of options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES)
     if (routeHasPrefix(route, prefix)) return prefix
-  // 分享类路由：前缀之后（含缺类型、多余段）一律折叠为单个 :token
+  // 分享类路由：前缀之后（含多余段）一律折叠为单个 :token
   for (const skip of new Set([0, route.localeLength])) {
     const key = route.keys[skip]
     if (key && PVUV_COLLAPSE_ROUTES.includes(key)) {
@@ -287,49 +293,35 @@ export function rewritePvuvPath(
       return route.raw.length > skip + 1 ? `/${head}/:token` : `/${head}`
     }
   }
-  // 令牌模式：去掉语言前缀与路由头部多余的斜杠，内部空段保留；按含空段的原始位置（`/invite//令牌` 的空段占 :mode）
-  // 与去空段后的位置两种对齐都匹配，原路径与跳过语言前缀都试。任一匹配里落在 :token / :id 的段一律折叠（取并集），
-  // 只用其中一种会把另一种认出的令牌当成普通参数发出去
-  const segments = path.split('/').slice(1)
-  const keys = segments.map(routeSegment)
-  const nextFilled = (from: number) => {
-    let index = from
-    while (index < segments.length && !segments[index]) index += 1
-    return index
-  }
-  const first = nextFilled(0)
+  // 令牌模式只遮不放：原路径与跳过语言前缀都试，全部模式里落在 :token / :id 的段都折叠，
+  // 截断取最早的截断点；任何一种命中能遮住或截掉的段都不会因为另一种命中重新出现
+  // 结尾斜杠留作最后一个空段参与对齐（与 0.24.1 一致：`/invite/email/令牌/` 照样对上 `/invite/:mode/:token/:via`）
+  const raw = path.endsWith('/') && route.raw.length > 0 ? [...route.raw, ''] : route.raw
+  const keys = raw.map(routeSegment)
   const tokens = new Set<number>()
-  let end = -1
-  for (const start of new Set([first, route.localeLength ? nextFilled(first + 1) : first])) {
-    const inner = segments.map((_, index) => index).slice(start)
-    for (const positions of [inner, inner.filter((index) => segments[index])]) {
-      for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
-        const parts = pattern.split('/').slice(1)
-        if (positions.length < parts.length) continue
-        // 模式的固定段与路径段同一规范化（解码、小写）后再比较：已编码的模式（`/project%20share/:token`）照样匹配
-        const matched = parts.every((part, index) => {
-          if (part.startsWith(':')) return true
-          const key = routeSegment(part)
-          return key !== null && key === keys[positions[index] ?? -1]
-        })
-        if (!matched) continue
-        parts.forEach((part, index) => {
-          if (part === ':token' || part === ':id') tokens.add(positions[index] ?? -1)
-        })
-        end = Math.max(end, positions[parts.length - 1] ?? -1)
-      }
+  let end = Number.POSITIVE_INFINITY
+  for (const skip of new Set([0, route.localeLength])) {
+    for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
+      const parts = pattern.split('/').slice(1)
+      if (raw.length - skip < parts.length) continue
+      // 模式的固定段与路径段同一规范化（解码、小写）后再比较：已编码的模式（`/project%20share/:token`）照样匹配；
+      // 无法解码的一侧退回按原文小写比较（与 0.24.1 一致，不因无法解码而少遮）
+      const matched = parts.every((part, index) => {
+        if (part.startsWith(':')) return true
+        const at = skip + index
+        return (routeSegment(part) ?? part.toLowerCase()) === (keys[at] ?? raw[at]?.toLowerCase())
+      })
+      if (!matched) continue
+      parts.forEach((part, index) => {
+        if (part === ':token' || part === ':id') tokens.add(skip + index)
+      })
+      end = Math.min(end, skip + parts.length)
     }
   }
-  // 匹配到的最远一段之后的内容丢弃（与旧版一致）
-  if (end >= 0)
-    return `/${segments
-      .slice(0, end + 1)
-      .map((segment, index) => (tokens.has(index) ? ':token' : mask(segment)))
-      .join('/')}`
-  return path
-    .split('/')
-    .map((segment, index) => (index === 0 ? segment : mask(segment)))
-    .join('/')
+  return `/${raw
+    .slice(0, end)
+    .map((segment, index) => (tokens.has(index) ? ':token' : mask(segment)))
+    .join('/')}`
 }
 
 function keptQuery(params: URLSearchParams, options: PvuvRewriteOptions): string {

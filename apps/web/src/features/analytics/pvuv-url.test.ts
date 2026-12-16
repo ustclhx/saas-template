@@ -51,11 +51,16 @@ describe('pvuv 敏感页', () => {
       '///s/sample/PVUV-TOKEN',
       '//zh/s/sample/PVUV-TOKEN',
       '/zh//app/fake-space/',
+      // 连续斜杠（开头或中间）整条按敏感处理，和无法解码的地址一样
+      '/blog//post',
+      '/pricing//',
+      '//invite/ShortSecret',
     ])
       expect(pvuvPathAllowed(path, locales), path).toBe(false)
     for (const path of [
       '/',
       '/pricing',
+      '/pricing/',
       '/zh/pricing',
       '/slides',
       '/blog/login-tips',

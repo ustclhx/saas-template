@@ -94,22 +94,26 @@ describe('rewritePvuvPath', () => {
     )
     expect(rewritePvuvPath('/%73/sample/FakeShare-Token_00000001')).toBe('/%73/:token')
     expect(rewritePvuvPath('/zh/%73/sample/FakeShare-Token_00000001')).toBe('/zh/%73/:token')
-    expect(rewritePvuvPath('//s/sample/FakeShare-Token_00000001')).toBe('/s/:token')
-    expect(rewritePvuvPath('//zh/s/sample/FakeShare-Token_00000001', { locales: ['zh'] })).toBe(
-      '/zh/s/:token',
-    )
-    expect(rewritePvuvPath('//share-card/sample/FakeShare-Token_00000001.png/')).toBe(
-      '/share-card/:token',
-    )
-    expect(rewritePvuvPath('/zh//app/fake-space/', { locales: ['zh'] })).toBe('/app')
+    // 含空段（连续斜杠，开头或中间）的路径整条按敏感处理
+    for (const path of [
+      '//s/sample/FakeShare-Token_00000001',
+      '//zh/s/sample/FakeShare-Token_00000001',
+      '//share-card/sample/FakeShare-Token_00000001.png/',
+      '/zh//app/fake-space/',
+      '/s//FakeShare-Token_00000001',
+      '/zh/s//FakeShare-Token_00000001',
+      '//s/FakeShare-Token_00000001',
+      '/share-card//FakeShare-Token_00000001.png/',
+      '/blog//post',
+      '/pricing//',
+      '//',
+    ])
+      expect(rewritePvuvPath(path, { locales: ['zh'] }), path).toBe('/:token')
+    // 结尾单个斜杠不算空段
+    expect(rewritePvuvPath('/pricing/')).toBe('/pricing/')
+    expect(rewritePvuvPath('/')).toBe('/')
     expect(rewritePvuvPath('/blog/tags/AI%2FML')).toBe('/blog/tags/AI%2FML')
-    expect(rewritePvuvPath('/s//FakeShare-Token_00000001')).toBe('/s/:token')
     expect(rewritePvuvPath('/s/sample/FakeShare-Token_00000001/extra')).toBe('/s/:token')
-    expect(rewritePvuvPath('/zh/s//FakeShare-Token_00000001', { locales: ['zh'] })).toBe(
-      '/zh/s/:token',
-    )
-    expect(rewritePvuvPath('//s/FakeShare-Token_00000001')).toBe('/s/:token')
-    expect(rewritePvuvPath('/share-card//FakeShare-Token_00000001.png/')).toBe('/share-card/:token')
     expect(rewritePvuvPath('/blog/s/sample/article')).toBe('/blog/s/sample/article')
     expect(rewritePvuvPath('/%61pp/fake-space')).toBe('/app')
     expect(rewritePvuvPath('/ZH/APP/fake-space/', { locales: ['en', 'zh'] })).toBe('/app')
@@ -367,30 +371,32 @@ describe('rewritePvuvPath 自定义令牌模式', () => {
     )
     expect(rewritePvuvPath('/files/SECRETshort', { tokenPaths })).toBe('/files/:token')
     expect(rewritePvuvPath('/%66iles/SECRETshort', { tokenPaths })).toBe('/%66iles/:token')
-    // 令牌模式按含空段的原始位置与去空段的位置两种对齐匹配，任一对齐认出的令牌都折叠（取并集）
+    // 含空段的路径不再逐个对齐，整条按敏感处理（包括复核指出的两个例子）
     const invite = { tokenPaths: ['/invite/:mode/:token'], locales: ['en', 'zh'] }
-    expect(rewritePvuvPath('/invite//ShortSecret', invite)).toBe('/invite//:token')
-    expect(rewritePvuvPath('/zh/invite//ShortSecret', invite)).toBe('/zh/invite//:token')
-    expect(rewritePvuvPath('/invite/email/ShortSecret', invite)).toBe('/invite/email/:token')
-    // 语言前缀之后、路由头部多余的斜杠去掉后再对齐，内部空段照样占位
-    expect(rewritePvuvPath('//invite/email/ShortSecret', invite)).toBe('//invite/email/:token')
-    expect(rewritePvuvPath('/zh//invite//ShortSecret', invite)).toBe('/zh//invite//:token')
-    expect(rewritePvuvPath('//zh///invite//ShortSecret', invite)).toBe('//zh///invite//:token')
-    // 两种对齐认出的令牌不同：都折叠，不把另一种对齐的令牌当成 :via 发出去
     const via = { tokenPaths: ['/invite/:mode/:token/:via'], locales: ['en', 'zh'] }
-    expect(rewritePvuvPath('/invite//email/ShortSecret/link', via)).toBe(
-      '/invite//:token/:token/link',
-    )
-    expect(rewritePvuvPath('/zh/invite//email/ShortSecret/link', via)).toBe(
-      '/zh/invite//:token/:token/link',
-    )
-    // 多个模式同时命中：各自认出的令牌取并集，最远匹配之后的内容丢弃
-    const both = { tokenPaths: ['/invite/:token', '/invite/:mode/:token'], locales: ['en', 'zh'] }
-    expect(rewritePvuvPath('/invite/SecretA/SecretB/tail', both)).toBe('/invite/:token/:token')
-    expect(rewritePvuvPath('/zh/invite//SecretB', both)).toBe('/zh/invite/:token/:token')
-    // 模式本身无法解码的固定段不匹配任何路径
+    const modeFirst = { tokenPaths: ['/:mode/invite/:token'], locales: ['en', 'zh'] }
+    for (const [path, opts] of [
+      ['//invite/ShortSecret', modeFirst],
+      ['/invite/Email/FirstValue//ShortSecret', via],
+      ['/invite//ShortSecret', invite],
+      ['/zh/invite//ShortSecret', invite],
+      ['//invite/email/ShortSecret', invite],
+      ['/zh//invite//ShortSecret', invite],
+      ['//zh///invite//ShortSecret', invite],
+      ['/invite//email/ShortSecret/link', via],
+      ['/zh/invite//email/ShortSecret/link', via],
+    ] as const)
+      expect(rewritePvuvPath(path, opts), path).toBe('/:token')
+    expect(rewritePvuvPath('/invite/email/ShortSecret', invite)).toBe('/invite/email/:token')
+    expect(rewritePvuvPath('/zh/invite/email/ShortSecret', invite)).toBe('/zh/invite/email/:token')
+    // 多个模式同时命中、长短匹配并存：令牌取并集，截断取最早的截断点
+    const both = { tokenPaths: ['/invite/:mode/:token/:via', '/invite/:token'], locales: ['en'] }
+    expect(rewritePvuvPath('/invite/SecretA/SecretB/link/tail', both)).toBe('/invite/:token')
+    const nested = { tokenPaths: ['/invite/:mode/:token', '/invite/:mode/:via/:token'] }
+    expect(rewritePvuvPath('/invite/email/SecretA/SecretB', nested)).toBe('/invite/email/:token')
+    // 无法解码的固定段退回按原文小写比较（与 0.24.1 一致），令牌照样折叠
     expect(rewritePvuvPath('/%ZZ/SECRETshort', { tokenPaths: ['/%ZZ/:token'] })).toBe(
-      '/:token/SECRETshort',
+      '/:token/:token',
     )
   })
 })
@@ -422,33 +428,55 @@ describe('rewritePvuvPath 令牌模式不比修复前更差', () => {
     return path
   }
 
-  it('修复前遮住的令牌，现在仍然遮住', () => {
+  it('修复前遮住或截掉的内容，现在一律不出现；含空段的路径整条折叠', () => {
     const locales = ['en', 'zh']
     const patterns = [
       ['/invite/:mode/:token'],
       ['/invite/:mode/:token/:via'],
+      ['/:mode/invite/:token'],
       ['/invite/:token', '/invite/:mode/:token'],
       ['/invite/:mode/:token', '/invite/:token'],
+      ['/invite/:mode/:token/:via', '/invite/:mode/:token'],
+      ['/invite/:token', '/invite/:mode/:token/:via'],
+      ['/invite/:mode/:token', '/invite/:mode/:via/:token'],
     ]
     const paths = [
+      // 没有空段
       '/invite/email/SecretA',
+      '/INVITE/Email/SecretA',
+      '/en/invite/email/SecretA/',
+      '/invite/SecretA/SecretB/SecretT',
+      '/invite/email/SecretA/SecretB',
+      '/en/invite/email/SecretA/SecretB/SecretT',
+      '/x/invite/SecretA',
+      '/zh/x/invite/SecretA/SecretT',
+      // 开头空段
+      '//invite/SecretA',
+      '//invite/email/SecretA',
+      '//zh/invite/email/SecretA',
+      // 中间空段
       '/invite//SecretA',
+      '/invite///SecretA',
+      '/invite//email/SecretA/SecretT',
+      '/invite/Email/SecretA//SecretB',
+      '/invite/email/SecretA//SecretB',
+      // 语言前缀加空段
       '/zh/invite//SecretA',
       '/zh//invite//SecretA',
-      '//invite/email/SecretA',
-      '/invite//email/SecretA/link',
-      '/zh/invite//email/SecretA/link',
-      '/invite/SecretA/SecretB/tail',
-      '/invite///SecretA',
-      '/en/invite/email/SecretA/',
+      '/zh//invite/email/SecretA',
+      '/en//invite/SecretA/SecretB',
+      '/zh/invite//email/SecretA/SecretT',
     ]
     for (const tokenPaths of patterns)
       for (const path of paths) {
+        const label = `${tokenPaths.join(',')} ${path}`
         const old = before(path, tokenPaths, locales)
         const now = rewritePvuvPath(path, { tokenPaths, locales })
-        for (const secret of ['SecretA', 'SecretB'])
+        if (path.replace(/\/$/, '').slice(1).includes('//') || path.startsWith('//'))
+          expect(now, label).toBe('/:token')
+        for (const secret of ['SecretA', 'SecretB', 'SecretT'])
           if (path.includes(secret) && !old.includes(secret))
-            expect(now, `${tokenPaths.join(',')} ${path}`).not.toContain(secret)
+            expect(now, label).not.toContain(secret)
       }
   })
 })

@@ -20,7 +20,7 @@ export function routeSegment(raw: string): string | null {
 }
 
 export interface PvuvRoute {
-  /** 有无法解码的段：调用方不上报 */
+  /** 有无法解码的段或空段（连续斜杠，见 {@link hasEmptySegment}）：调用方不上报 */
   readonly malformed: boolean
   /** 去掉空段（重复斜杠、尾斜杠）后的原始段 */
   readonly raw: readonly string[]
@@ -28,6 +28,16 @@ export interface PvuvRoute {
   readonly keys: readonly (string | null)[]
   /** 开头的语言段个数（0 或 1） */
   readonly localeLength: 0 | 1
+}
+
+/**
+ * 路径里有空段：连续斜杠，开头或中间都算，结尾单个斜杠除外。正常页面不会产生这种地址，空段让「第几段是令牌」
+ * 有多种对齐，按敏感处理（不上报、路径整条折叠），和无法解码的段一样。
+ */
+export function hasEmptySegment(pathname: string): boolean {
+  const segments = pathname.split('/').slice(1)
+  if (segments.at(-1) === '') segments.pop()
+  return segments.includes('')
 }
 
 /** `locales` 不给时，形如语言代码的首段算语言前缀。 */
@@ -40,7 +50,7 @@ export function pvuvRoute(pathname: string, locales?: readonly string[]): PvuvRo
     (locales ? locales.some((locale) => locale.toLowerCase() === first) : LOCALE_LIKE.test(first))
       ? 1
       : 0
-  return { malformed: keys.includes(null), raw, keys, localeLength }
+  return { malformed: keys.includes(null) || hasEmptySegment(pathname), raw, keys, localeLength }
 }
 
 /** 从第 skip 段起，段是否依次等于 parts（小写） */
@@ -60,7 +70,7 @@ export function routeHasPrefix(route: PvuvRoute, prefix: string): boolean {
   )
 }
 
-/** 应用区（含语言前缀、编码、重复斜杠、大小写变体）与无法判断的畸形路径：不上报 */
+/** 应用区（含语言前缀、编码、大小写变体）与无法判断的畸形路径（无法解码、连续斜杠）：不上报 */
 export function isPvuvAppAreaPath(
   pathname: string,
   locales?: readonly string[],
