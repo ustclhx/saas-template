@@ -64,6 +64,20 @@ describe('pvuv 敏感页', () => {
       '/blog/tags/AI%5CML',
     ])
       expect(pvuvPathAllowed(path, locales), path).toBe(true)
+    // 衍生项目自定义的敏感前缀：单段与多段都整段比较（含语言前缀、编码与大小写变体），不误伤同名的其他路径
+    const custom = [...PVUV_SENSITIVE_PATHS, '/members/settings', '/invite']
+    for (const path of [
+      '/members/settings',
+      '/members/settings/billing',
+      '/zh/members/settings/x',
+      '/Members/%53ettings',
+      '/invite',
+      '/zh/invite/abc',
+      '/INVITE/abc',
+    ])
+      expect(pvuvPathAllowed(path, locales, custom), path).toBe(false)
+    for (const path of ['/members', '/members/list', '/zh/members/settings-help', '/invites'])
+      expect(pvuvPathAllowed(path, locales, custom), path).toBe(true)
     // 只认配置中的语言：未配置的前缀不剥离
     expect(pvuvPathAllowed('/fr/login', locales)).toBe(true)
   })

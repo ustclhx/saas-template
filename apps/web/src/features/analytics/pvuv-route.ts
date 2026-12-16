@@ -22,7 +22,7 @@ export function routeSegment(raw: string): string | null {
 export interface PvuvRoute {
   /** 有无法解码的段：调用方不上报 */
   readonly malformed: boolean
-  /** 去掉空段（重复斜杠、尾斜杠）后的原始段 */
+  /** 去掉空段（重复斜杠、尾斜杠）后的原始段；`keepEmpty` 时保留空段，与原路径按位置一一对应 */
   readonly raw: readonly string[]
   /** 与 raw 一一对应的解码后小写段；无法解码的为 null */
   readonly keys: readonly (string | null)[]
@@ -30,9 +30,17 @@ export interface PvuvRoute {
   readonly localeLength: 0 | 1
 }
 
-/** `locales` 不给时，形如语言代码的首段算语言前缀。 */
-export function pvuvRoute(pathname: string, locales?: readonly string[]): PvuvRoute {
-  const raw = pathname.split('/').filter(Boolean)
+/**
+ * `locales` 不给时，形如语言代码的首段算语言前缀。
+ * `keepEmpty` 给令牌模式匹配用：按原始段位置（含空段）对齐，`/invite//令牌` 仍能对上 `/invite/:mode/:token`。
+ */
+export function pvuvRoute(
+  pathname: string,
+  locales?: readonly string[],
+  { keepEmpty = false }: { keepEmpty?: boolean } = {},
+): PvuvRoute {
+  const segments = pathname.split('/').slice(1)
+  const raw = keepEmpty ? segments : segments.filter(Boolean)
   const keys = raw.map(routeSegment)
   const first = keys[0] ?? ''
   const localeLength =
@@ -48,6 +56,18 @@ export function routeStartsWith(route: PvuvRoute, skip: number, parts: readonly 
   return parts.every((part, index) => route.keys[skip + index] === part)
 }
 
+/**
+ * 路径是否在前缀之下（前缀可多段，如 `/members/settings`）：前缀各段与路径段同一规范化（解码、小写）后逐段比较，
+ * 原段与去掉语言前缀后的段都判断。
+ */
+export function routeHasPrefix(route: PvuvRoute, prefix: string): boolean {
+  const parts = prefix.split('/').filter(Boolean).map(routeSegment)
+  if (parts.length === 0 || parts.includes(null)) return false
+  return [0, route.localeLength].some((skip) =>
+    routeStartsWith(route, skip, parts as readonly string[]),
+  )
+}
+
 /** 应用区（含语言前缀、编码、重复斜杠、大小写变体）与无法判断的畸形路径：不上报 */
 export function isPvuvAppAreaPath(
   pathname: string,
@@ -57,11 +77,5 @@ export function isPvuvAppAreaPath(
   const route = pvuvRoute(pathname, locales)
   if (route.malformed) return true
   // 应用区本不带语言前缀；带了也同样排除，所以原段与去前缀后的段都判断
-  return prefixes.some((prefix) => {
-    const parts = prefix
-      .split('/')
-      .slice(1)
-      .map((part) => part.toLowerCase())
-    return [0, route.localeLength].some((skip) => routeStartsWith(route, skip, parts))
-  })
+  return prefixes.some((prefix) => routeHasPrefix(route, prefix))
 }

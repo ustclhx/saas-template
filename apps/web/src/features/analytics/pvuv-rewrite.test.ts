@@ -367,6 +367,13 @@ describe('rewritePvuvPath 自定义令牌模式', () => {
     )
     expect(rewritePvuvPath('/files/SECRETshort', { tokenPaths })).toBe('/files/:token')
     expect(rewritePvuvPath('/%66iles/SECRETshort', { tokenPaths })).toBe('/%66iles/:token')
+    // 令牌模式按原始段位置（含空段）匹配，与旧版一致：空段占 :mode 的位置，后面的令牌照样折叠
+    const invite = { tokenPaths: ['/invite/:mode/:token'], locales: ['en', 'zh'] }
+    expect(rewritePvuvPath('/invite//ShortSecret', invite)).toBe('/invite//:token')
+    expect(rewritePvuvPath('/zh/invite//ShortSecret', invite)).toBe('/zh/invite//:token')
+    expect(rewritePvuvPath('/invite/email/ShortSecret', invite)).toBe('/invite/email/:token')
+    // 前导重复斜杠按去空段的视图匹配
+    expect(rewritePvuvPath('//invite/email/ShortSecret', invite)).toBe('/invite/email/:token')
     // 模式本身无法解码的固定段不匹配任何路径
     expect(rewritePvuvPath('/%ZZ/SECRETshort', { tokenPaths: ['/%ZZ/:token'] })).toBe(
       '/:token/SECRETshort',

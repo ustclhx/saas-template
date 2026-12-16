@@ -24,8 +24,8 @@ import {
   isPvuvAppAreaPath,
   PVUV_APP_AREA_PREFIXES,
   pvuvRoute,
+  routeHasPrefix,
   routeSegment,
-  routeStartsWith,
 } from './pvuv-route.ts'
 
 export { PVUV_APP_AREA_PREFIXES }
@@ -276,14 +276,8 @@ export function rewritePvuvPath(
   // 无法解码的段不可能是路由名，也无法判断内容：路由匹配时不匹配，输出时折叠该段
   const mask = (segment: string) =>
     routeSegment(segment) === null ? ':token' : maskSegment(segment)
-  for (const prefix of options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES) {
-    const parts = prefix
-      .split('/')
-      .slice(1)
-      .map((part) => part.toLowerCase())
-    for (const skip of new Set([0, route.localeLength]))
-      if (routeStartsWith(route, skip, parts)) return prefix
-  }
+  for (const prefix of options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES)
+    if (routeHasPrefix(route, prefix)) return prefix
   // 分享类路由：前缀之后（含缺类型、多余段）一律折叠为单个 :token
   for (const skip of new Set([0, route.localeLength])) {
     const key = route.keys[skip]
@@ -292,22 +286,25 @@ export function rewritePvuvPath(
       return route.raw.length > skip + 1 ? `/${head}/:token` : `/${head}`
     }
   }
-  // 先按原路径匹配令牌模式，再允许跳过一段语言前缀
-  for (const skip of new Set([0, route.localeLength])) {
-    for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
-      const parts = pattern.split('/').slice(1)
-      if (route.raw.length - skip < parts.length) continue
-      // 模式的固定段与路径段同一规范化（解码、小写）后再比较：已编码的模式（`/project%20share/:token`）照样匹配
-      const matched = parts.every((part, index) => {
-        if (part.startsWith(':')) return true
-        const key = routeSegment(part)
-        return key !== null && key === route.keys[skip + index]
-      })
-      if (!matched) continue
-      const body = parts.map((part, index) =>
-        part === ':token' || part === ':id' ? ':token' : mask(route.raw[skip + index] ?? ''),
-      )
-      return `/${[...route.raw.slice(0, skip), ...body].join('/')}`
+  // 令牌模式先按原始段位置（含空段，`/invite//令牌` 的空段占 :mode 的位置）匹配，再按去空段的视图匹配（`//invite/…`）；
+  // 每种视图先按原路径，再允许跳过一段语言前缀
+  for (const view of [pvuvRoute(path, options.locales, { keepEmpty: true }), route]) {
+    for (const skip of new Set([0, view.localeLength])) {
+      for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
+        const parts = pattern.split('/').slice(1)
+        if (view.raw.length - skip < parts.length) continue
+        // 模式的固定段与路径段同一规范化（解码、小写）后再比较：已编码的模式（`/project%20share/:token`）照样匹配
+        const matched = parts.every((part, index) => {
+          if (part.startsWith(':')) return true
+          const key = routeSegment(part)
+          return key !== null && key === view.keys[skip + index]
+        })
+        if (!matched) continue
+        const body = parts.map((part, index) =>
+          part === ':token' || part === ':id' ? ':token' : mask(view.raw[skip + index] ?? ''),
+        )
+        return `/${[...view.raw.slice(0, skip), ...body].join('/')}`
+      }
     }
   }
   return path

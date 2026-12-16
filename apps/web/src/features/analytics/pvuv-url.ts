@@ -1,5 +1,5 @@
 import { APP_AREA_PREFIXES } from '../i18n/app-area.ts'
-import { isPvuvAppAreaPath, pvuvRoute } from './pvuv-route.ts'
+import { isPvuvAppAreaPath, pvuvRoute, routeHasPrefix } from './pvuv-route.ts'
 
 /**
  * pvuv 的敏感页（与模板 saas-template 的 pvuv-url.ts 导出一致，可互相替换）。
@@ -30,13 +30,16 @@ export const PVUV_SENSITIVE_PATHS = [
 ] as const
 
 /** 这个路径是否可以插入 f.js、转发自定义事件：应用区与敏感页（含语言前缀、编码与大小写变体）都不行。 */
-export function pvuvPathAllowed(pathname: string, locales: readonly string[] = []): boolean {
+export function pvuvPathAllowed(
+  pathname: string,
+  locales: readonly string[] = [],
+  sensitivePaths: readonly string[] = PVUV_SENSITIVE_PATHS,
+): boolean {
   if (isPvuvAppAreaPath(pathname, locales, APP_AREA_PREFIXES)) return false
-  // 路由不区分大小写、认百分号编码（生产上 /Reset-Password 同样返回 200），按解码后的小写段判断
+  // 路由不区分大小写、认百分号编码（生产上 /Reset-Password 同样返回 200），按解码后的小写段逐段判断；
+  // 衍生项目加的多段前缀（如 `/members/settings`）整段比较
   const route = pvuvRoute(pathname, locales)
-  return !PVUV_SENSITIVE_PATHS.some((prefix) =>
-    [0, route.localeLength].some((skip) => route.keys[skip] === prefix.slice(1)),
-  )
+  return !sensitivePaths.some((prefix) => routeHasPrefix(route, prefix))
 }
 
 /**
