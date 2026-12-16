@@ -12,7 +12,7 @@ import {
   seedStudioWorkspace,
 } from '../../../plugins/studio/test/works-fixtures.ts'
 import templateConfig from '../../../template.config.ts'
-import { adminMessage, fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { adminMessage, fillMessage, fixtureDb, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // openspec add-media-studio 任务 7.4：举报达到阈值自动隐藏 → 后台「被举报」栏恢复 → 回到画廊；
@@ -200,10 +200,14 @@ test('举报隐藏后恢复、下架原因与批量通过', async ({ page }) => 
       await rowOf(page, title)
         .getByRole('checkbox', { name: `Select: ${title}` })
         .click()
-    await expect(page.getByText('2 selected')).toBeVisible()
+    // 选择栏内精确比较数量（全页找文字会命中同名作品，「12 selected」也不能满足「2 selected」）
+    const selectionBar = page.locator('[data-slot="data-table-selection-bar"]')
+    await expect(selectionBar.getByRole('status')).toHaveText(
+      fillMessage(adminMessage('studio_admin_selected'), { count: batchTitles.length }),
+    )
     await shoot(page, 'selected')
     await page.getByRole('button', { name: 'Approve selected' }).click()
-    await expect(page.getByText('2 selected')).toHaveCount(0)
+    await expect(selectionBar).toHaveCount(0)
     for (const id of batchIds) {
       await expect(tenant.findById(studioWork, id)).resolves.toMatchObject({
         moderation: 'approved',

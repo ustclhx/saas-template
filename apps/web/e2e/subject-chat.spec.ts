@@ -6,7 +6,7 @@ import { expect, type Locator, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import templateConfig from '../../../template.config.ts'
 import { removeModel, seedChatModel, slugOf } from './chat-fixtures.ts'
-import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
+import { exactCreditEstimate, fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test.skip(!templateConfig.ai.text.enabled, 'AI text chat is disabled')
@@ -109,7 +109,9 @@ async function openWithModel(page: Page, url: string, open: () => Promise<void>)
   await expect(async () => {
     await page.goto(url)
     await open()
-    await expect(page.getByTestId('credit-estimate')).toContainText('2', { timeout: 3_000 })
+    await expect(page.getByTestId('credit-estimate')).toHaveText(exactCreditEstimate(2), {
+      timeout: 3_000,
+    })
   }).toPass({ timeout: 90_000, intervals: [2_000, 5_000] })
 }
 
@@ -190,7 +192,7 @@ test('desktop inline card and side panel (5.2 screenshots)', async ({ page }) =>
     const panel = page.locator('[data-embedded-chat="panel"]')
     await page.goto(`/app/${slug}/chat/context?token=panel`)
     await openShell(page, panel)
-    await expect(panel.getByTestId('credit-estimate')).toContainText('2')
+    await expect(panel.getByTestId('credit-estimate')).toHaveText(exactCreditEstimate(2))
     await panel.locator('textarea').fill('Which of the two causes matters more?')
     await panel.locator('textarea').press('Enter')
     await expect(panel.locator('li[data-role="assistant"]')).toContainText('Long requests')

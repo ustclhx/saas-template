@@ -61,7 +61,13 @@ test('register, sign out/in, and buy a credit pack through the local provider', 
     expect(response.ok()).toBe(true)
   }
   await page.reload()
-  await expect(page.getByText('Available credits: 100', { exact: false })).toBeVisible()
+  // 余额数字在独立元素里，精确比较，避免「100,000」满足「100」
+  await expect(
+    page
+      .locator('p')
+      .filter({ hasText: message('billing_page_available') })
+      .locator('strong'),
+  ).toHaveText('100')
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(2)
   expect(externalRequests).toEqual([])
 })

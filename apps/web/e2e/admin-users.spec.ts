@@ -199,7 +199,7 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     await page.getByRole('button', { name: 'Impersonate user' }).click()
     await expect(page).toHaveURL(new RegExp(`/app/${target.slug}$`))
     const banner = page.getByRole('status', { name: 'Impersonation' })
-    await expect(banner).toContainText(email)
+    await expect(banner).toContainText(email, { timeout: 20_000 })
     await expect(banner).toContainText(admin.email)
     // 带共享缓存头的公开响应（分享页，含未登记类型的 404）里不能有会话内容：HTML 与序列化的加载数据都不含
     // 模拟双方的邮箱，横幅只在水合后经 private, no-store 的读取补上（模板 0.22.0 审查 r1 第 1 项）。
@@ -213,7 +213,8 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     for (const path of ['/s/sample/sample_preview_token_00000000000000000000000', '/pricing']) {
       await page.goto(path)
       const publicBanner = page.getByRole('status', { name: message('impersonation_label') })
-      await expect(publicBanner).toContainText(email)
+      // 横幅水合后等浏览器空闲（最长 2 秒）才读一次，读失败按 2、5 秒退避重试：默认 5 秒的断言等不到重试
+      await expect(publicBanner).toContainText(email, { timeout: 20_000 })
       await expect(publicBanner).toContainText(admin.email)
     }
     const result = await checkout(page, target.slug)
@@ -262,7 +263,8 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     ).toBe(403)
     expect((await page.request.get('/admin/users')).status()).toBe(404)
     await page.goto('/account')
-    await expect(banner).toBeVisible()
+    // 横幅水合后等空闲（最长 2 秒）才读，读失败退避重试：默认 5 秒等不到
+    await expect(banner).toBeVisible({ timeout: 20_000 })
     await banner.getByRole('button', { name: 'Stop impersonating' }).click()
     await expect(page).toHaveURL(/\/admin\/users\?offset=0$/)
     await expect(page.getByRole('status', { name: 'Impersonation' })).toHaveCount(0)
@@ -290,6 +292,8 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
 })
 
 test('空间详情展示积分、重叠订阅，并恢复原 owner 的访问', async ({ page, browser }) => {
+  // 两个浏览器上下文加夹具写入，审查实测 28.2 秒、本机负载下超过默认 30 秒预算
+  test.slow()
   const admin = await makeAdmin(page)
   const context = await browser.newContext()
   const ownerPage = await context.newPage()
@@ -351,8 +355,13 @@ test('空间详情展示积分、重叠订阅，并恢复原 owner 的访问', a
       .and(page.locator(`a[href$="/admin/workspaces/${workspaceId}"]`))
       .click()
     await expect(page.locator('strong').filter({ hasText: 'Overlapping period' })).toHaveCount(2)
-    await expect(page.locator('dl')).toContainText('Held credits10')
-    await expect(page.locator('dl')).toContainText('Credit debt10')
+    // 数字后不许再接数字或千分位：「100」「1,000」不能满足「10」
+    await expect(page.locator('dl')).toContainText(
+      new RegExp(`${adminMessage('admin_held_credits')}10(?![\\d,])`),
+    )
+    await expect(page.locator('dl')).toContainText(
+      new RegExp(`${adminMessage('admin_credit_debt')}10(?![\\d,])`),
+    )
     await expect(page.getByRole('heading', { name: 'Credit batches' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Recent credit ledger' })).toBeVisible()
     await page

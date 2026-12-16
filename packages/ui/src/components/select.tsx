@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import {
   type FluidHoverActiveStore,
@@ -237,11 +238,20 @@ interface SelectTriggerProps
   size?: SizeVariant
 }
 
+const noopSubscribe = () => () => {}
+
 const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
   ({ className, variant, icon: Icon, placeholder, valueLabel, error, size, ...props }, ref) => {
     const shape = useShape()
     const sizeClasses = useSize(size)
     const compact = sizeClasses.variant === 'compact'
+    // 模板改动：水合前触发器不可点（与 ThemeToggle 同一做法）：水合前点击没有任何效果，用户却看不出来。
+    // 只禁用触发器按钮、不动 Select 根（不做服务端表单回退，水合前也不保证表单里有这个值）。
+    const hydrated = useSyncExternalStore(
+      noopSubscribe,
+      () => true,
+      () => false,
+    )
     // 模板改动：错误文字经 aria-describedby 关联到触发器，读屏能读出错误原因
     const errorId = useId()
 
@@ -252,6 +262,7 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
       <div className="flex min-w-0 flex-col gap-1">
         <SelectPrimitive.Trigger
           ref={ref}
+          disabled={!hydrated}
           aria-invalid={!!error || undefined}
           {...(error && { 'aria-describedby': errorId })}
           className={cn(

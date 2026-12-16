@@ -8,20 +8,21 @@ import { expect, type Locator } from '@playwright/test'
  *   数据驱动的验收脚本只有取值时传 `{ value }`，按 SelectItem 的
  *   `data-value` 匹配（「默认」等空值传页面导出的占位值常量）
  *
- * 水合前点击无效，函数会重试点击直到列表展开（触发器 `aria-expanded="true"`），再在本选择框的列表
+ * 触发器水合前是禁用的，函数先等它可用，再只点一次并等列表展开（触发器 `aria-expanded="true"`，没展开就失败），再在本选择框的列表
  * （`aria-controls`）里点选。选中后弹层有约 300ms 的确认动画，期间 Radix 屏蔽页面其余指针事件，
  * 所以等列表移除后再返回。
  */
 export async function chooseOption(trigger: Locator, option: string | RegExp | { value: string }) {
   const page = trigger.page()
+  // 触发器水合前是禁用的（点了无效）：显式等到可用再点
+  await expect(trigger).toBeEnabled({ timeout: 30_000 })
   // 展开后 Radix 给页面其余部分加 aria-hidden，按角色定位的 trigger 就匹配不到了：先固定到元素本身
   const handle = await trigger.elementHandle()
   if (!handle) throw new Error('Select trigger not found')
   try {
-    await expect(async () => {
-      if ((await handle.getAttribute('aria-expanded')) !== 'true') await handle.click()
-      expect(await handle.getAttribute('aria-expanded')).toBe('true')
-    }).toPass({ intervals: [100, 250, 500, 1_000] })
+    // 只点一次：触发器已可用，点了没展开就是缺陷，不靠重试掩盖
+    await handle.click()
+    await expect.poll(() => handle.getAttribute('aria-expanded')).toBe('true')
     const listboxId = await handle.getAttribute('aria-controls')
     if (!listboxId) throw new Error('Select trigger has no aria-controls listbox')
     const listbox = page.locator(`[id=${JSON.stringify(listboxId)}]`)
