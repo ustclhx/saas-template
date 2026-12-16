@@ -6,14 +6,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  anchoredPaths,
-  IMAGE_PATHS_ANCHOR,
-  IMAGE_PATHS_WORKFLOW,
-  matchesPaths,
-  NODE_JOBS,
-  READY_LABEL,
-} from './plan.mjs'
+import { parse } from 'yaml'
+import { IMAGE_PATHS_WORKFLOW, matchesPaths, NODE_JOBS, READY_LABEL } from './plan.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const WORKFLOWS = join(ROOT, '.github/workflows')
@@ -94,6 +88,12 @@ function jobBlock(text, id) {
 test('ci.yml 的 Node 目标按 plan 的 node 输出运行，tested 不因它们跳过而跳过', () => {
   const text = workflow('ci.yml')
   assert.match(jobBlock(text, 'changes'), /node: \$\{\{ steps\.plan\.outputs\.node \}\}/)
+  // 带标签的 PR 要用根依赖 yaml 解析路径表，changes 必须在这类运行里装依赖
+  assert.match(
+    jobBlock(text, 'changes'),
+    /- if: github\.event_name == 'pull_request' && contains\(github\.event\.pull_request\.labels\.\*\.name, '[^']+'\)\n {8}uses: \.\/\.github\/actions\/setup-workspace/,
+    'changes：带「可以合并」的 PR 要装依赖（plan.mjs 用 yaml 解析 Selfhost images 路径表）',
+  )
   for (const id of NODE_JOBS)
     assert.match(
       jobBlock(text, id),
@@ -107,7 +107,6 @@ test('ci.yml 的 Node 目标按 plan 的 node 输出运行，tested 不因它们
     /if: \$\{\{ !failure\(\) && !cancelled\(\) && needs\.changes\.outputs\.mode == 'full' \}\}/,
     'tested：Node 目标按规则跳过时仍要记录被测树，不能用默认的 success()',
   )
-  assert.ok(anchoredPaths(workflow('selfhost-images.yml'), IMAGE_PATHS_ANCHOR)?.length > 0)
   assert.equal(IMAGE_PATHS_WORKFLOW, '.github/workflows/selfhost-images.yml')
 })
 
@@ -195,7 +194,7 @@ test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、�
   for (const [name, files] of Object.entries(required)) {
     if (!existsSync(join(WORKFLOWS, name))) continue
     const text = workflow(name)
-    const paths = anchoredPaths(text) ?? []
+    const paths = parse(text).on?.pull_request?.paths ?? []
     assert.ok(paths.length > 0, `${name}：路径表读不全`)
     for (const file of [...files, ...localActions(text).map((dir) => `${dir}/action.yml`)])
       assert.ok(matchesPaths(paths, file), `${name} 的路径表没有覆盖 ${file}`)

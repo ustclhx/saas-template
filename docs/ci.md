@@ -23,14 +23,15 @@
 
 | 模式 | 条件 | 运行内容 |
 | --- | --- | --- |
-| `docs` | 变更全部是 `docs/**`、`openspec/**`、根目录 `*.md`、`.agents/.claude/.omp` 下的 `.md` | `lint` 只跑 `pnpm check:docs`（biome、第三方登记表、升级说明里的核验 SQL、技能一致性这些读取文档与技能的校验），不跑测试 |
+| `docs` | 变更全部是 `docs/**`、`openspec/**`、根目录 `*.md`、`.agents/.claude/.omp` 下的 `.md` | `lint` 只跑 `pnpm check:docs`（biome、第三方登记表、升级说明里的核验 SQL、技能一致性这些读取文档与技能的校验），不跑测试；main 上的 push 另跑 Node 目标三项 |
 | `fast` | PR 含代码或配置，且没有「可以合并」标签 | 快检查：`lint`、`build` 只做类型检查、`test-packages` 与 `test-web` 只跑单元测试（连接串留空，集成测试自动跳过） |
 | `full` | PR 有「可以合并」标签；main 上不能复用的 push；手动运行 | 全部任务（整套检查）；Node 目标三项见下 |
 | `reuse` | main 上的 push，提交树与其 PR 最近一次成功 CI 测过的合并树完全相同 | 跳过 Node 目标以外的重任务，Node 目标三项照跑，成功后触发 staging |
 
 - **Node 目标**（`node-web`、`node-jobs`、`node-build`）由 `plan.mjs` 另输出的 `node` 决定，不随每次整套检查都跑：
-  PR 的整套检查只在改动命中 `Selfhost images` 的路径表（§5，`plan.mjs` 运行时读取 `selfhost-images.yml` 的 `image-paths` 锚点，不另抄一份）时跑；
-  main 上的 push 一律跑，不看路径、是否只改文档或能否复用，所以每个 main 提交（也就是每个可发版提交）都有 Node 结果；手动运行跑全部 job，判断不了时也跑。
+  PR 的整套检查只在改动命中 `Selfhost images` 的路径表时跑：`plan.mjs` 用根依赖 `yaml` 解析 `selfhost-images.yml` 的 `on.pull_request.paths`（main push 以锚点引用同一份，不另抄），
+  `changes` 只在带「可以合并」的 PR 上为此安装依赖；解析不出非空的纯字符串列表时照跑三项。
+  main 上的每次 push 都跑这三项，`full`、只改文档的 `docs` 和复用的 `reuse` 推送都跑，所以每个 main 提交（也就是每个可发版提交）都有 Node 结果；手动运行跑全部 job，判断不了时也跑。
   CI 不由 `template-v*` 标签触发：标签打在已通过 main CI 的提交上，发版闸门看的就是那次 main CI。
   按规则跳过的三项显示为 skipped，`tested-tree` 与 `CI result` 都把它当作通过。PR 上改了应用源码而没命中路径表时，Node 目标要到合并后的 main push 才验，
   出问题在 main 上修。

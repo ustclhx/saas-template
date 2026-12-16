@@ -19,9 +19,8 @@ export const READY_LABEL = '可以合并'
 export const IGNORED_LABEL_JOB = 'CI ignored label'
 // Node 目标的 job id（ci.yml）；PR 上按 Selfhost images 的路径表决定是否运行
 export const NODE_JOBS = ['node-web', 'node-jobs', 'node-build']
-// 路径表只维护在这个 workflow 的 YAML 锚点里，plan 在运行时读取，不另抄一份
+// 路径表只维护在这个 workflow 的 on.pull_request.paths（main push 用 YAML 锚点引用同一份），plan 运行时解析，不另抄一份
 export const IMAGE_PATHS_WORKFLOW = '.github/workflows/selfhost-images.yml'
-export const IMAGE_PATHS_ANCHOR = 'image-paths'
 const FULL_SHA = /^[0-9a-f]{40}$/
 const DOCS_PATHS_CONFIG = '.github/ci-docs-paths.json'
 
@@ -42,29 +41,21 @@ export function classify(paths, extraDirs = []) {
 }
 
 /**
- * workflow 文本里 `paths: &<anchor>` 锚点下的路径表（YAML 块序列）。
- * changes job 不装依赖、没有 YAML 解析器，这里只认单引号、双引号（不含转义）与不加引号的标量条目；
- * 找不到锚点或有读不懂的行时返回 null，调用方按「读不全」处理，不静默漏掉条目。
+ * workflow 的 on.pull_request.paths，用 yaml 包按 YAML 语义解析（锚点、引号、注释、空行都按规范处理）。
+ * yaml 是根 devDependency；changes job 只在可能走整套检查的 PR 上安装依赖，其余运行不需要它。
+ * 取不到、解析失败或不是非空的纯字符串列表时返回 null，调用方按「读不全」处理。
  */
-export function anchoredPaths(text, anchor = '[\\w-]+') {
-  const block = new RegExp(`paths: &${anchor}\\n((?: {6}.*\\n)+)`).exec(text ?? '')?.[1]
-  if (!block) return null
-  const paths = []
-  for (const line of block.split('\n')) {
-    const item = line.trim()
-    if (item === '' || item.startsWith('#')) continue
-    const single = /^- '((?:[^']|'')+)'(?:\s+#.*)?$/.exec(item)
-    if (single) {
-      paths.push(single[1].replaceAll("''", "'"))
-      continue
-    }
-    const m =
-      /^- "([^"\\]+)"(?:\s+#.*)?$/.exec(item) ??
-      /^- ([^\s'"#&*!{}[\],|>%@`][^#]*?)(?:\s+#.*)?$/.exec(item)
-    if (!m) return null
-    paths.push(m[1])
+export async function pullRequestPaths(text) {
+  if (typeof text !== 'string') return null
+  try {
+    const { parse } = await import('yaml')
+    const paths = parse(text)?.on?.pull_request?.paths
+    return Array.isArray(paths) && paths.length > 0 && paths.every((p) => typeof p === 'string')
+      ? paths
+      : null
+  } catch {
+    return null
   }
-  return paths.length > 0 ? paths : null
 }
 
 /** GitHub 路径过滤：按顺序匹配，! 开头的排除前面的匹配 */
@@ -86,8 +77,8 @@ export function matchesPaths(patterns, file) {
 }
 
 /** PR 整套检查是否跑 Node 目标：读不到路径表时按命中处理（宁可多跑） */
-function hitsImagePaths(paths, workflowText) {
-  const patterns = anchoredPaths(workflowText, IMAGE_PATHS_ANCHOR)
+async function hitsImagePaths(paths, workflowText) {
+  const patterns = await pullRequestPaths(workflowText)
   if (!patterns)
     return { node: true, why: `读不全 ${IMAGE_PATHS_WORKFLOW} 的路径表，照跑 Node 目标` }
   const hit = paths.find((path) => matchesPaths(patterns, path))
@@ -261,7 +252,7 @@ async function planMode({ event, ref, sha, repo, prHead, before, prLabels, git, 
       } catch {
         images = undefined
       }
-      const { node, why } = hitsImagePaths(paths, images)
+      const { node, why } = await hitsImagePaths(paths, images)
       return {
         mode: 'full',
         tree,

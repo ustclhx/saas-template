@@ -53,9 +53,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      # 只有带「可以合并」标签的 PR 要按 Selfhost images 路径表决定 Node 目标，plan.mjs 用根依赖 yaml 解析该 workflow；
+      # 其他运行不装依赖。没装上时 plan 回退为跑 Node 目标。
+      - if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, '可以合并')
+        uses: actions/setup-node@v7
         with:
           node-version: 22
+      - if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, '可以合并')
+        uses: ./.github/actions/setup-workspace
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
