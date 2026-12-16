@@ -5,7 +5,7 @@
  * 传输闸（pvuv-transport.ts）在请求离开浏览器前调用 {@link rewritePvuvReport}。按字段分四类处理：
  * 1. 地址字段（{@link PVUV_URL_FIELDS}）：本站地址只留 origin + 脱敏路径 + 允许的查询参数（默认五个 utm_，
  *    另有 f.js 的蜜罐参数 `__pvhp=1`），丢 hash；外站地址只留 origin；无法安全改写时删除该字段。
- *    站内路径字段（{@link PVUV_PATH_FIELDS}，首触落地路径）永远按本站路径改写，不会被解析成别的主机。
+ *    站内路径字段（{@link PVUV_PATH_FIELDS}，首触落地路径）只留脱敏路径、不带查询，永远按本站路径改写，不会被解析成别的主机。
  * 2. 表单标识 `p.form`：`form@<路径>` 的路径按地址路径脱敏（f.js 对无 id / name 的表单用当前路径命名）。
  * 3. 不该含地址的已知字段（{@link PVUV_SOFT_FIELDS}：错误消息、点击摘要、表单标识）：出现地址类值时只删该字段。
  * 4. 其余字段：出现地址类值时丢弃这一条事件；批量上报只丢不合规的事件，全部丢弃时整个请求返回 null。
@@ -83,7 +83,7 @@ export const PVUV_URL_FIELDS = ['u', 'r', 'ft.r', 'p.referrer', 'p.href', 'p.url
 
 /**
  * 永远是站内路径的字段：模板 analyticsProps 给自定义事件加的首触落地路径 `p.landing_path`（取自 pathname）。
- * 值一律按本站路径处理，路径部分不合白名单（见 isPlainSitePath）的整条折叠为 `/:token`，不会被解析成别的主机。
+ * 只记路径：查询与片段整段丢弃；路径部分不合白名单（见 isPlainSitePath）的整条折叠为 `/:token`，不会被解析成别的主机。
  */
 export const PVUV_PATH_FIELDS = ['p.landing_path'] as const
 
@@ -421,35 +421,24 @@ export function rewritePvuvUrl(value: unknown, options: PvuvRewriteOptions): str
 const PLAIN_SITE_PATH = /^\/[A-Za-z0-9\-._~/]*$/
 
 /**
- * 首触落地路径是否是普通站内路径（白名单）：路径部分（第一个 `?`、`#` 之前）的原文整串只含
- * {@link PLAIN_SITE_PATH} 允许的字符，不含连续的 `/`，没有 `.` / `..` 点段。
- * 不解码、不做 NFKC：含 `%`、反斜杠、非 ASCII 或其他任何字符都不合格。
+ * 首触落地路径（只含路径部分）是否是普通站内路径（白名单）：原文整串只含 {@link PLAIN_SITE_PATH} 允许的字符，
+ * 不含连续的 `/`，没有 `.` / `..` 点段。不解码、不做 NFKC、不 trim：含 `%`、空白、反斜杠、非 ASCII 或其他任何字符都不合格。
  */
-function isPlainSitePath(text: string): boolean {
-  const path = text.split(/[?#]/)[0] ?? ''
+function isPlainSitePath(path: string): boolean {
   if (!PLAIN_SITE_PATH.test(path) || path.includes('//')) return false
   return !path.split('/').some((segment) => segment === '.' || segment === '..')
 }
 
 /**
- * 改写一个站内路径字段（{@link PVUV_PATH_FIELDS}）：路径部分不合白名单的（见 isPlainSitePath）
- * 在解析前就整条折叠为 `/:token`，查询一并丢弃；合格的接在本站 origin 之后解析，
- * 结果是脱敏路径加允许的查询参数，hash 丢掉。
+ * 改写一个站内路径字段（{@link PVUV_PATH_FIELDS}）：只保留路径，第一个 `?` 或 `#` 起全部丢弃（来源渠道由 utm、`ft` 等字段单独记录）；
+ * 路径部分原文不合白名单（见 isPlainSitePath）的整条折叠为 `/:token`，合格的再按路径规则脱敏。
  */
 export function rewritePvuvSitePath(value: unknown, options: PvuvRewriteOptions): string | null {
   if (typeof value !== 'string' || value.length > MAX_URL_LENGTH) return null
-  const text = value.trim()
-  if (!text) return null
-  if (!isPlainSitePath(text)) return '/:token'
-  let url: URL
-  try {
-    const base = new URL(options.origin)
-    url = new URL(`${base.origin}${text}`)
-    if (url.origin !== base.origin) return null
-  } catch {
-    return null
-  }
-  return `${rewritePvuvPath(url.pathname, options)}${keptQuery(url.searchParams, options)}`
+  if (!value) return null
+  const path = value.split(/[?#]/, 1)[0] ?? ''
+  if (!isPlainSitePath(path)) return '/:token'
+  return rewritePvuvPath(path, options)
 }
 
 /** `form@<路径>` 的路径脱敏；`#id`、`form[name]` 等其他写法按普通值处理 */

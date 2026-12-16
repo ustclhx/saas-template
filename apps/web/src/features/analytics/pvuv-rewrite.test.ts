@@ -687,7 +687,7 @@ describe('rewritePvuvReport', () => {
       ['//zh/app/x', '/:token'],
       ['SampleKey/invite', '/:token'],
       ['/zh/app/SampleKey', '/app'],
-      ['/S/SampleKey/x?utm_source=news&token=x#h', '/S/:token?utm_source=news'],
+      ['/S/SampleKey/x?utm_source=news&token=x#h', '/S/:token'],
     ] as const
     for (const [value, expected] of cases) {
       expect(rewritePvuvSitePath(value, options), value).toBe(expected)
@@ -775,18 +775,31 @@ describe('rewritePvuvReport', () => {
     expect(rewritePvuvSitePath('/blog/v1.2/x', invite)).toBe('/blog/v1.2/x')
     expect(rewritePvuvSitePath('/invite/ShortValue', invite)).toBe('/invite/:token')
     expect(rewritePvuvSitePath('/invite/ShortValue?utm_source=news&token=x', invite)).toBe(
-      '/invite/:token?utm_source=news',
+      '/invite/:token',
     )
     expect(rewritePvuvSitePath('/blog/v1.2/...', invite)).toBe('/blog/v1.2/...')
-    expect(rewritePvuvSitePath('/pricing/?utm_source=news#x', invite)).toBe(
-      '/pricing/?utm_source=news',
-    )
+    expect(rewritePvuvSitePath('/pricing/?utm_source=news#x', invite)).toBe('/pricing/')
     expect(rewritePvuvSitePath('/pricing?r=//SampleKey', invite)).toBe('/pricing')
     // 地址字段 u、r 仍按原地址规则：协议后单斜杠是外站地址，只留 origin
     expect(rewritePvuvUrl('http:/SampleKey/invite', invite)).toBe('http://samplekey')
     expect(rewritePvuvUrl(`${origin}/x/../invite/ShortValue`, invite)).toBe(
       `${origin}/invite/:token`,
     )
+  })
+
+  it('首触落地路径不 trim：前导空格整条折叠为 /:token', () => {
+    expect(rewritePvuvSitePath(' /pricing?utm_source=news', options)).toBe('/:token')
+  })
+
+  it('首触落地路径只记路径：查询整段丢弃，分享令牌不随查询外发', () => {
+    const value = '/s/ShortValue?utm_source=ShortValue'
+    expect(rewritePvuvSitePath(value, options)).toBe('/s/:token')
+    const out = rewritePvuvReport(
+      JSON.stringify(event({ e: 'signup_start', p: { landing_path: value } })),
+      options,
+    ) as string
+    expect(JSON.parse(out).p.landing_path).toBe('/s/:token')
+    expect(out).not.toContain('ShortValue')
   })
 
   it('f.js 的指标字段（时长、点击摘要、错误、Web Vitals、信号）原样保留', () => {
