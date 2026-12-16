@@ -102,6 +102,8 @@ export const PVUV_KNOWN_FIELDS = [
   'rg',
   'dc',
   'wv',
+  // 事件去重 id：f.js 用 crypto.randomUUID 生成后去掉连字符（2026-12-16 复核版新增），不含地址
+  'ceid',
 ] as const
 
 export const PVUV_TOKEN_PATHS = ['/s/:type/:token'] as const

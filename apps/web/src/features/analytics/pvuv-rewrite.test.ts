@@ -521,6 +521,25 @@ describe('rewritePvuvReport', () => {
     expect(rewrite('#signup')).toBe('#signup')
   })
 
+  it('事件去重 id ceid 原样保留；值像地址时与其他字段一样丢弃整条事件', () => {
+    const drops: string[] = []
+    const ceid = FAKE_ID.replace(/-/g, '')
+    const out = JSON.parse(
+      rewritePvuvReport(JSON.stringify(event({ u: `${origin}/`, ceid })), {
+        ...options,
+        onDrop: (kind, path) => drops.push(`${kind}:${path}`),
+      }) as string,
+    )
+    expect(out.ceid).toBe(ceid)
+    expect(drops).toEqual([])
+    expect(
+      rewritePvuvReport(
+        JSON.stringify(event({ u: `${origin}/`, ceid: `${origin}/s/x/${FAKE}` })),
+        options,
+      ),
+    ).toBeNull()
+  })
+
   it('不认识的顶层字段删除；关闭白名单时按普通字段处理', () => {
     const drops: string[] = []
     const out = JSON.parse(
