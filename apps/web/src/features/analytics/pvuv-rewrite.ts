@@ -5,6 +5,7 @@
  * 传输闸（pvuv-transport.ts）在请求离开浏览器前调用 {@link rewritePvuvReport}。按字段分四类处理：
  * 1. 地址字段（{@link PVUV_URL_FIELDS}）：本站地址只留 origin + 脱敏路径 + 允许的查询参数（默认五个 utm_，
  *    另有 f.js 的蜜罐参数 `__pvhp=1`），丢 hash；外站地址只留 origin；无法安全改写时删除该字段。
+ *    站内路径字段（{@link PVUV_PATH_FIELDS}，首触落地路径）永远按本站路径改写，不会被解析成别的主机。
  * 2. 表单标识 `p.form`：`form@<路径>` 的路径按地址路径脱敏（f.js 对无 id / name 的表单用当前路径命名）。
  * 3. 不该含地址的已知字段（{@link PVUV_SOFT_FIELDS}：错误消息、点击摘要、表单标识）：出现地址类值时只删该字段。
  * 4. 其余字段：出现地址类值时丢弃这一条事件；批量上报只丢不合规的事件，全部丢弃时整个请求返回 null。
@@ -25,8 +26,9 @@ import {
   isPvuvAppAreaPath,
   PVUV_APP_AREA_PREFIXES,
   pvuvRoute,
-  routeHasPrefix,
   routeSegment,
+  routeStartsWith,
+  sameRouteSegment,
 } from './pvuv-route.ts'
 
 export { PVUV_APP_AREA_PREFIXES }
@@ -39,9 +41,9 @@ export interface PvuvRewriteOptions {
   /** 同属本站的其他主机（多站映射中的全部主机）：这些主机的地址同样保留脱敏路径，其余主机只留 origin */
   readonly hosts?: readonly string[]
   /**
-   * 路径令牌折叠模式：按段匹配，字面段须相等（不区分大小写），`:token` / `:id` 段折叠为 `:token`，
+   * 路径令牌折叠模式：按段匹配，字面段须是同一路由段（原文或解码后、转小写或转大写后任一相等），`:token` / `:id` 段折叠为 `:token`，
    * 其他 `:名` 段照常脱敏后保留，模式之后的段一并丢弃；路径可带 {@link locales} 中的语言前缀。多个模式同时命中时
-   * 只遮不放：任一模式里落在 `:token` / `:id` 的段都折叠，截断取最早的位置。含连续斜杠的路径不匹配模式，整条折叠为
+   * 只遮不放：任一模式里落在 `:token` / `:id` 的段都折叠，截断取最早的位置；与内置的应用区、分享路由规则同样合并计算。含连续斜杠的路径不匹配模式，整条折叠为
    * `/:token`。默认 {@link PVUV_TOKEN_PATHS}。
    */
   readonly tokenPaths?: readonly string[]
@@ -54,6 +56,8 @@ export interface PvuvRewriteOptions {
   readonly locales?: readonly string[]
   /** 要改写的地址字段（`u`、`ft.r`、`p.href` 这类点路径），默认 {@link PVUV_URL_FIELDS} */
   readonly urlFields?: readonly string[]
+  /** 永远按站内路径改写的字段（点路径，优先于 urlFields），默认 {@link PVUV_PATH_FIELDS} */
+  readonly pathFields?: readonly string[]
   /** 出现地址类值时只删该字段的已知字段（点路径，含其下的嵌套），默认 {@link PVUV_SOFT_FIELDS} */
   readonly softFields?: readonly string[]
   /** 顶层字段名白名单，默认 {@link PVUV_KNOWN_FIELDS}；传 false 关闭（不认识的字段按第 4 类处理） */
@@ -74,19 +78,14 @@ export const PVUV_KEPT_QUERY_PARAMS = [
   '__pvhp=1',
 ] as const
 
+/** f.js 2026-12 的地址字段：页面地址、上一个地址、首次来源、not_found 的来源、外链点击、文件下载 */
+export const PVUV_URL_FIELDS = ['u', 'r', 'ft.r', 'p.referrer', 'p.href', 'p.url'] as const
+
 /**
- * f.js 2026-12 的地址字段：页面地址、上一个地址、首次来源、not_found 的来源、外链点击、文件下载；
- * `p.landing_path` 是模板 analyticsProps 给自定义事件加的首触落地路径。
+ * 永远是站内路径的字段：模板 analyticsProps 给自定义事件加的首触落地路径 `p.landing_path`（取自 pathname）。
+ * 值一律按本站路径处理（`//主机/…`、`\\主机`、`https://…` 都只是路径），不会被解析成别的主机。
  */
-export const PVUV_URL_FIELDS = [
-  'u',
-  'r',
-  'ft.r',
-  'p.referrer',
-  'p.href',
-  'p.url',
-  'p.landing_path',
-] as const
+export const PVUV_PATH_FIELDS = ['p.landing_path'] as const
 
 /** 不该含地址的已知字段：错误消息、点击摘要（标签加链接文字）、表单标识 */
 export const PVUV_SOFT_FIELDS = ['p.err', 'p.ck', 'p.form'] as const
@@ -270,8 +269,16 @@ function maskSegment(segment: string): string {
 }
 
 /**
- * 路径脱敏（只处理 pathname，不含查询串与 hash；路由段按解码后小写匹配，普通路径保留原始形式）。
+ * 路径脱敏（只处理 pathname，不含查询串与 hash；路由段按 {@link sameRouteSegment} 比较，普通路径保留原始形式）。
  * 含空段（连续斜杠）的路径整条折叠为 `/:token`：空段让令牌位置有多种对齐，不逐个猜。
+ *
+ * 内置规则与项目自定义的令牌模式合并后统一计算，只遮不放：每条规则给出「要折叠的段」和「从哪里截断」，
+ * 全部规则（原路径与跳过语言前缀两种对齐都试）的折叠段取并集、截断取最早的位置，任何一条规则遮住或截掉的段
+ * 都不会因为另一条规则重新出现。内置规则：
+ * - 应用区前缀（{@link PVUV_APP_AREA_PREFIXES}）：只留前缀本身，写成配置的形式（`/APP/x`、`/zh/app/x` → `/app`），
+ *   前面的语言段与后面的段都去掉（去掉的段同样不会被别的规则放回来）；
+ * - 分享类路由（{@link PVUV_COLLAPSE_ROUTES}）：路由名之后（含多余段）折叠为单个 `:token`；
+ * - 无法解码的段与像令牌的段（UUID、JWT、含 @、长串不透明标识）折叠。
  */
 export function rewritePvuvPath(
   pathname: string,
@@ -280,36 +287,41 @@ export function rewritePvuvPath(
   const path = pathname.startsWith('/') ? pathname : `/${pathname}`
   if (hasEmptySegment(path)) return '/:token'
   const route = pvuvRoute(path, options.locales)
-  // 无法解码的段不可能是路由名，也无法判断内容：路由匹配时不匹配，输出时折叠该段
-  const mask = (segment: string) =>
-    routeSegment(segment) === null ? ':token' : maskSegment(segment)
-  for (const prefix of options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES)
-    if (routeHasPrefix(route, prefix)) return prefix
-  // 分享类路由：前缀之后（含多余段）一律折叠为单个 :token
-  for (const skip of new Set([0, route.localeLength])) {
-    const key = route.keys[skip]
-    if (key && PVUV_COLLAPSE_ROUTES.includes(key)) {
-      const head = route.raw.slice(0, skip + 1).join('/')
-      return route.raw.length > skip + 1 ? `/${head}/:token` : `/${head}`
-    }
-  }
-  // 令牌模式只遮不放：原路径与跳过语言前缀都试，全部模式里落在 :token / :id 的段都折叠，
-  // 截断取最早的截断点；任何一种命中能遮住或截掉的段都不会因为另一种命中重新出现
   // 结尾斜杠留作最后一个空段参与对齐（与 0.24.1 一致：`/invite/email/令牌/` 照样对上 `/invite/:mode/:token/:via`）
   const raw = path.endsWith('/') && route.raw.length > 0 ? [...route.raw, ''] : route.raw
-  const keys = raw.map(routeSegment)
+  const skips = [...new Set([0, route.localeLength])]
   const tokens = new Set<number>()
+  const canonical = new Map<number, string>()
+  let start = Number.POSITIVE_INFINITY
   let end = Number.POSITIVE_INFINITY
-  for (const skip of new Set([0, route.localeLength])) {
-    for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
-      const parts = pattern.split('/').slice(1)
+  for (const prefix of options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES) {
+    const parts = prefix.split('/').filter(Boolean)
+    if (parts.length === 0) continue
+    for (const skip of skips) {
+      if (!routeStartsWith(route, skip, parts)) continue
+      parts.forEach((part, index) => {
+        if (!canonical.has(skip + index)) canonical.set(skip + index, part)
+      })
+      start = Math.min(start, skip)
+      end = Math.min(end, skip + parts.length)
+    }
+  }
+  if (start === Number.POSITIVE_INFINITY) start = 0
+  for (const skip of skips) {
+    const name = route.raw[skip]
+    if (name === undefined || !PVUV_COLLAPSE_ROUTES.some((item) => sameRouteSegment(item, name)))
+      continue
+    const hasTail = route.raw.length > skip + 1
+    if (hasTail) tokens.add(skip + 1)
+    end = Math.min(end, hasTail ? skip + 2 : skip + 1)
+  }
+  for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
+    const parts = pattern.split('/').slice(1)
+    for (const skip of skips) {
       if (raw.length - skip < parts.length) continue
-      // 模式的固定段与路径段同一规范化（解码、小写）后再比较：已编码的模式（`/project%20share/:token`）照样匹配；
-      // 无法解码的一侧退回按原文小写比较（与 0.24.1 一致，不因无法解码而少遮）
       const matched = parts.every((part, index) => {
-        if (part.startsWith(':')) return true
-        const at = skip + index
-        return (routeSegment(part) ?? part.toLowerCase()) === (keys[at] ?? raw[at]?.toLowerCase())
+        const segment = raw[skip + index]
+        return part.startsWith(':') || (segment !== undefined && sameRouteSegment(part, segment))
       })
       if (!matched) continue
       parts.forEach((part, index) => {
@@ -319,8 +331,13 @@ export function rewritePvuvPath(
     }
   }
   return `/${raw
-    .slice(0, end)
-    .map((segment, index) => (tokens.has(index) ? ':token' : mask(segment)))
+    .map((segment, index) => {
+      if (tokens.has(index)) return ':token'
+      // 无法解码的段不可能是路由名，也无法判断内容：折叠
+      if (routeSegment(segment) === null) return ':token'
+      return canonical.get(index) ?? maskSegment(segment)
+    })
+    .slice(start, end)
     .join('/')}`
 }
 
@@ -400,6 +417,26 @@ export function rewritePvuvUrl(value: unknown, options: PvuvRewriteOptions): str
   return relative ? path : `${url.origin}${path}`
 }
 
+/**
+ * 改写一个站内路径字段（{@link PVUV_PATH_FIELDS}）：值无论写成什么形态都当作本站的 pathname（必要时补开头的 `/`），
+ * 接在本站 origin 之后解析，结果是脱敏路径加允许的查询参数，hash 丢掉。`//主机/…` 得到含空段的路径，整条折叠为 `/:token`。
+ */
+export function rewritePvuvSitePath(value: unknown, options: PvuvRewriteOptions): string | null {
+  if (typeof value !== 'string' || value.length > MAX_URL_LENGTH) return null
+  const text = normalize(value).trim()
+  if (!text) return null
+  let url: URL
+  try {
+    const base = new URL(options.origin)
+    // 接在 origin 之后整体解析：主机固定为本站，开头的 `//`、`\\` 只会成为路径里的空段
+    url = new URL(`${base.origin}${/^[/\\]/.test(text) ? '' : '/'}${text}`)
+    if (url.origin !== base.origin) return null
+  } catch {
+    return null
+  }
+  return `${rewritePvuvPath(url.pathname, options)}${keptQuery(url.searchParams, options)}`
+}
+
 /** `form@<路径>` 的路径脱敏；`#id`、`form[name]` 等其他写法按普通值处理 */
 function rewriteFormName(value: string, options: PvuvRewriteOptions): string | null {
   const text = normalize(value).trim()
@@ -419,6 +456,7 @@ const DROP_FIELD = Symbol('drop-field')
 interface Context {
   readonly options: PvuvRewriteOptions
   readonly urlFields: ReadonlySet<string>
+  readonly pathFields: ReadonlySet<string>
   readonly softFields: ReadonlySet<string>
   readonly hosts: readonly string[]
 }
@@ -431,9 +469,12 @@ function walk(
   depth: number,
 ): Json | undefined {
   if (depth > MAX_DEPTH) throw soft ? DROP_FIELD : DROP_EVENT
-  if (ctx.urlFields.has(path)) {
+  const sitePath = ctx.pathFields.has(path)
+  if (sitePath || ctx.urlFields.has(path)) {
     if (value === undefined || value === null) return undefined
-    const rewritten = rewritePvuvUrl(value, ctx.options)
+    const rewritten = sitePath
+      ? rewritePvuvSitePath(value, ctx.options)
+      : rewritePvuvUrl(value, ctx.options)
     if (rewritten === null) ctx.options.onDrop?.('field', path)
     return rewritten ?? undefined
   }
@@ -511,6 +552,7 @@ export function rewritePvuvReport(body: unknown, options: PvuvRewriteOptions): s
   const ctx: Context = {
     options,
     urlFields: new Set(options.urlFields ?? PVUV_URL_FIELDS),
+    pathFields: new Set(options.pathFields ?? PVUV_PATH_FIELDS),
     softFields: new Set(options.softFields ?? PVUV_SOFT_FIELDS),
     hosts: ownHosts(options),
   }

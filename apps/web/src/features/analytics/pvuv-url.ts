@@ -36,7 +36,7 @@ export function pvuvPathAllowed(
   sensitivePaths: readonly string[] = PVUV_SENSITIVE_PATHS,
 ): boolean {
   if (isPvuvAppAreaPath(pathname, locales, APP_AREA_PREFIXES)) return false
-  // 路由不区分大小写、认百分号编码（生产上 /Reset-Password 同样返回 200），按解码后的小写段逐段判断；
+  // 路由不区分大小写、认百分号编码（生产上 /Reset-Password 同样返回 200），按 sameRouteSegment（原文或解码后，大小写不同都算）逐段判断；
   // 衍生项目加的多段前缀（如 `/members/settings`）整段比较
   const route = pvuvRoute(pathname, locales)
   return !sensitivePaths.some((prefix) => routeHasPrefix(route, prefix))

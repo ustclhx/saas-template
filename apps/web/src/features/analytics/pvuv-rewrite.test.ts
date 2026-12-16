@@ -4,6 +4,7 @@ import {
   looksLikePersonalId,
   rewritePvuvPath,
   rewritePvuvReport,
+  rewritePvuvSitePath,
   rewritePvuvUrl,
 } from './pvuv-rewrite.ts'
 
@@ -399,11 +400,54 @@ describe('rewritePvuvPath 自定义令牌模式', () => {
       '/:token/:token',
     )
   })
+
+  it('固定段在原文或解码后（小写或大写）任一相等时命中，只多遮不少遮', () => {
+    const sigma = { tokenPaths: ['/%41Σ/:token'], locales: ['zh'] }
+    for (const path of [
+      '/%41σ/ShortValue',
+      '/%41Σ/ShortValue',
+      '/aσ/ShortValue',
+      '/AΣ/ShortValue',
+      '/%61%CF%83/ShortValue',
+      '/%41ς/ShortValue',
+      '/zh/%41σ/ShortValue',
+      '/ZH/%41σ/ShortValue/',
+    ])
+      expect(rewritePvuvPath(path, sigma), path).not.toContain('ShortValue')
+    // 模式里未编码的 %：与路径的 `%25` 解码后相等
+    expect(rewritePvuvPath('/100%25/ShortValue', { tokenPaths: ['/100%/:token'] })).toBe(
+      '/100%25/:token',
+    )
+    expect(rewritePvuvPath('/%41b/ShortValue', sigma)).toBe('/%41b/ShortValue')
+  })
+
+  it('内置规则（应用区、分享路由）与自定义模式合并计算，任一边遮住或截掉的段都不出现', () => {
+    const zh = { tokenPaths: ['/zh/:token/:mode'], locales: ['en', 'zh'] }
+    // 自定义模式把第 2 段当令牌：应用区命中时它同样折叠，不能退化成露出该段的 `/app`
+    for (const path of ['/zh/app/x', '/zh/APP/x/y', '/zh/%61pp/x', '/ZH/app/x/'])
+      expect(rewritePvuvPath(path, zh), path).toBe('/:token')
+    expect(rewritePvuvPath('/zh/s/SecretA/SecretB', zh)).toBe('/zh/:token/:token')
+    expect(rewritePvuvPath('/zh/share-card/SecretA', zh)).toBe('/zh/:token/:token')
+    // 没有自定义模式命中时与内置规则单独计算的结果相同
+    expect(rewritePvuvPath('/en/app/x', zh)).toBe('/app')
+    expect(rewritePvuvPath('/en/s/SecretA', zh)).toBe('/en/s/:token')
+    const modeToken = { tokenPaths: ['/:mode/:token'], locales: ['en', 'zh'] }
+    expect(rewritePvuvPath('/app/x', modeToken)).toBe('/app')
+    expect(rewritePvuvPath('/s/SecretA', modeToken)).toBe('/s/:token')
+    expect(rewritePvuvPath('/zh/app/x', modeToken)).toBe('/:token')
+    expect(rewritePvuvPath('/zh/s/SecretA/SecretB', modeToken)).toBe('/zh/:token')
+    // 自定义的应用区前缀同样参与合并
+    const custom = { tokenPaths: ['/:token/settings'], appAreaPrefixes: ['/members/settings'] }
+    expect(rewritePvuvPath('/members/settings/billing', custom)).toBe('/:token/settings')
+  })
 })
 
 describe('rewritePvuvPath 令牌模式不比修复前更差', () => {
   /** 修复前（template-v0.24.1）的令牌模式匹配，原样照搬：按 split('/') 的原始位置，先原路径再跳过一段语言前缀，取第一个命中 */
   function before(path: string, tokenPaths: readonly string[], locales: readonly string[]) {
+    const lower = path.toLowerCase()
+    for (const prefix of ['/app', '/account', '/admin', '/api'])
+      if (lower === prefix || lower.startsWith(`${prefix}/`)) return prefix
     const segments = path.split('/')
     const first = segments[1] ?? ''
     const localeLength = locales.some((locale) => locale.toLowerCase() === first.toLowerCase())
@@ -439,6 +483,14 @@ describe('rewritePvuvPath 令牌模式不比修复前更差', () => {
       ['/invite/:mode/:token/:via', '/invite/:mode/:token'],
       ['/invite/:token', '/invite/:mode/:token/:via'],
       ['/invite/:mode/:token', '/invite/:mode/:via/:token'],
+      // 与内置规则（应用区、分享路由）重叠的自定义模式
+      ['/zh/:token/:mode'],
+      ['/:mode/:token'],
+      ['/app/:token'],
+      ['/S/:token/:via'],
+      // 大小写与编码变体的固定段
+      ['/%41Σ/:token'],
+      ['/INVITE/:token'],
     ]
     const paths = [
       // 没有空段
@@ -466,6 +518,20 @@ describe('rewritePvuvPath 令牌模式不比修复前更差', () => {
       '/zh//invite/email/SecretA',
       '/en//invite/SecretA/SecretB',
       '/zh/invite//email/SecretA/SecretT',
+      // 语言前缀下的应用区与分享路由
+      '/zh/app/SecretA',
+      '/zh/APP/SecretA/SecretB',
+      '/zh/%61pp/SecretA',
+      '/app/SecretA/SecretB',
+      '/s/SecretA/SecretB',
+      '/zh/s/SecretA/SecretB/SecretT',
+      '/zh/share-card/SecretA',
+      // 大小写与编码变体
+      '/%41σ/SecretA',
+      '/%41Σ/SecretA/SecretB',
+      '/aσ/SecretA',
+      '/zh/%41ς/SecretA',
+      '/%69nvite/SecretA',
     ]
     for (const tokenPaths of patterns)
       for (const path of paths) {
@@ -609,6 +675,32 @@ describe('rewritePvuvReport', () => {
       href: 'https://partner.example',
       nested: { n: 1 },
     })
+  })
+
+  it('首触落地路径永远按站内路径改写，不会被解析成别的主机', () => {
+    const cases = [
+      ['//SampleKey/invite', '/:token'],
+      ['\\\\SampleKey/invite', '/:token'],
+      ['/\\SampleKey/invite', '/:token'],
+      ['／／SampleKey/invite', '/:token'],
+      ['https://SampleKey/invite', '/:token'],
+      ['//zh/app/x', '/:token'],
+      ['SampleKey/invite', '/SampleKey/invite'],
+      ['/zh/app/SampleKey', '/app'],
+      ['/S/SampleKey/x?utm_source=news&token=x#h', '/S/:token?utm_source=news'],
+    ] as const
+    for (const [value, expected] of cases) {
+      expect(rewritePvuvSitePath(value, options), value).toBe(expected)
+      const out = rewritePvuvReport(
+        JSON.stringify(event({ e: 'signup_start', p: { landing_path: value } })),
+        options,
+      )
+      const landing = JSON.parse(out as string).p.landing_path
+      expect(landing, value).toBe(expected)
+      expect(landing, value).not.toMatch(/^[a-z]+:|^\/\//i)
+    }
+    // 地址字段里的协议相对地址仍按外站处理（只有站内路径字段固定为本站）
+    expect(rewritePvuvUrl('//SampleKey/invite', options)).toBe('https://samplekey')
   })
 
   it('f.js 的指标字段（时长、点击摘要、错误、Web Vitals、信号）原样保留', () => {

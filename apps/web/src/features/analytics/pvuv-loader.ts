@@ -3,6 +3,7 @@ import { APP_AREA_PREFIXES } from '../i18n/app-area.ts'
 import type { PvuvHeadConfig } from './pvuv.ts'
 import {
   PVUV_KEPT_QUERY_PARAMS,
+  PVUV_PATH_FIELDS,
   PVUV_TOKEN_PATHS,
   PVUV_URL_FIELDS,
   rewritePvuvReport,
@@ -35,6 +36,7 @@ export function pvuvRewrite(body: string, config: PvuvHeadConfig): string | null
     keptQueryParams: PVUV_KEPT_QUERY_PARAMS,
     locales: templateConfig.i18n.locales,
     urlFields: PVUV_URL_FIELDS,
+    pathFields: PVUV_PATH_FIELDS,
     appAreaPrefixes: APP_AREA_PREFIXES,
     onDrop: (kind) => recordPvuvDrop(kind === 'event' ? 'events' : 'fields'),
   })

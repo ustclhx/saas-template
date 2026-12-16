@@ -81,6 +81,19 @@ describe('pvuv 敏感页', () => {
       '/INVITE/abc',
     ])
       expect(pvuvPathAllowed(path, locales, custom), path).toBe(false)
+    // 固定段按「原文或解码后，小写或大写相等」任一成立即命中：`%41σ` 与 `%41Σ` 只有原文小写相等、`aσ` 只有解码后大写相等
+    const sigma = [...PVUV_SENSITIVE_PATHS, '/%41Σ', '/100%']
+    for (const path of [
+      '/%41σ/x',
+      '/%41Σ',
+      '/aσ/x',
+      '/AΣ/x',
+      '/%61%CF%83',
+      '/zh/%41ς/x',
+      '/100%25/x',
+    ])
+      expect(pvuvPathAllowed(path, locales, sigma), path).toBe(false)
+    expect(pvuvPathAllowed('/%41b/x', locales, sigma)).toBe(true)
     for (const path of ['/members', '/members/list', '/zh/members/settings-help', '/invites'])
       expect(pvuvPathAllowed(path, locales, custom), path).toBe(true)
     // 只认配置中的语言：未配置的前缀不剥离

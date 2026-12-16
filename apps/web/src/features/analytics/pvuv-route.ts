@@ -40,6 +40,27 @@ export function hasEmptySegment(pathname: string): boolean {
   return segments.includes('')
 }
 
+/** 一段的可比较形式：原文与解码后（无法解码时只有原文） */
+function segmentForms(segment: string): string[] {
+  try {
+    return [segment, decodeURIComponent(segment)]
+  } catch {
+    return [segment]
+  }
+}
+
+/**
+ * 两段是否算同一路由段：原文或解码后的任一形式，转小写或转大写后相等即算（`%41σ` 与 `%41Σ` 原文小写相等、
+ * `%61pp` 与 `APP` 解码后相等、`100%` 与 `100%25` 交叉相等）。只会多判命中：用于敏感前缀与令牌模式时只多遮、不少遮。
+ */
+export function sameRouteSegment(a: string, b: string): boolean {
+  const left = segmentForms(a)
+  const right = segmentForms(b)
+  return left.some((x) =>
+    right.some((y) => x.toLowerCase() === y.toLowerCase() || x.toUpperCase() === y.toUpperCase()),
+  )
+}
+
 /** `locales` 不给时，形如语言代码的首段算语言前缀。 */
 export function pvuvRoute(pathname: string, locales?: readonly string[]): PvuvRoute {
   const raw = pathname.split('/').filter(Boolean)
@@ -47,27 +68,37 @@ export function pvuvRoute(pathname: string, locales?: readonly string[]): PvuvRo
   const first = keys[0] ?? ''
   const localeLength =
     first &&
-    (locales ? locales.some((locale) => locale.toLowerCase() === first) : LOCALE_LIKE.test(first))
+    (locales
+      ? locales.some((locale) => sameRouteSegment(locale, raw[0] ?? ''))
+      : LOCALE_LIKE.test(first))
       ? 1
       : 0
   return { malformed: keys.includes(null) || hasEmptySegment(pathname), raw, keys, localeLength }
 }
 
-/** 从第 skip 段起，段是否依次等于 parts（小写） */
+/** 从第 skip 段起，路径段是否依次与 parts（按配置原样书写的固定段）是同一路由段（{@link sameRouteSegment}） */
 export function routeStartsWith(route: PvuvRoute, skip: number, parts: readonly string[]): boolean {
-  return parts.every((part, index) => route.keys[skip + index] === part)
+  return parts.every((part, index) => {
+    const segment = route.raw[skip + index]
+    return segment !== undefined && sameRouteSegment(part, segment)
+  })
 }
 
 /**
- * 路径是否在前缀之下（前缀可多段，如 `/members/settings`）：前缀各段与路径段同一规范化（解码、小写）后逐段比较，
- * 原段与去掉语言前缀后的段都判断。
+ * 路径在前缀之下时返回命中的起始段（0 或语言前缀长度），否则返回 -1。前缀可多段（如 `/members/settings`），
+ * 各段按 {@link sameRouteSegment} 与路径段比较，原段与去掉语言前缀后的段都判断，原段优先。
  */
+export function routePrefixAt(route: PvuvRoute, prefix: string): number {
+  const parts = prefix.split('/').filter(Boolean)
+  if (parts.length === 0) return -1
+  for (const skip of new Set([0, route.localeLength]))
+    if (routeStartsWith(route, skip, parts)) return skip
+  return -1
+}
+
+/** 路径是否在前缀之下（见 {@link routePrefixAt}） */
 export function routeHasPrefix(route: PvuvRoute, prefix: string): boolean {
-  const parts = prefix.split('/').filter(Boolean).map(routeSegment)
-  if (parts.length === 0 || parts.includes(null)) return false
-  return [0, route.localeLength].some((skip) =>
-    routeStartsWith(route, skip, parts as readonly string[]),
-  )
+  return routePrefixAt(route, prefix) >= 0
 }
 
 /** 应用区（含语言前缀、编码、大小写变体）与无法判断的畸形路径（无法解码、连续斜杠）：不上报 */

@@ -15,7 +15,7 @@ const TOKEN = 'PVUV-E2E-TOKEN-0001'
 const INVITE = '00000000-0000-7000-8000-00000000e2e0'
 const PERSONAL = 'pvuv-e2e-person@example.com'
 const SECRETS = [TOKEN, INVITE, PERSONAL, encodeURIComponent(PERSONAL)]
-/** f.js 事件里的地址字段（与 pvuv-rewrite.ts 的 PVUV_URL_FIELDS 对应） */
+/** f.js 事件里的地址字段（与 pvuv-rewrite.ts 的 PVUV_URL_FIELDS、PVUV_PATH_FIELDS 对应） */
 const URL_FIELDS = ['u', 'r', 'ft.r', 'p.referrer', 'p.href', 'p.url', 'p.landing_path']
 
 function field(event: Record<string, unknown>, path: string): unknown {

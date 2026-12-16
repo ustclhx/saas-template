@@ -418,8 +418,10 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
      `XMLHttpRequest`、`WebSocket`、`EventSource` 指向上报主机时直接抛错；img / iframe / script / link / form / source 等元素的地址属性
      （含 `setAttribute`）指向上报主机时不写入，挡住图片信标之类的方式（本站 CSP 是 Report-Only，不能依赖它拦截）。
    - **改写规则**（`rewritePvuvReport(body, options)`）：字段分四类。
-     - 地址字段（默认 `u`、`r`、`ft.r`、`p.referrer`、`p.href`、`p.url`、`p.landing_path`；最后一个是模板 `analyticsProps` 给自定义事件加的首触落地路径）改写：
+     - 地址字段（默认 `u`、`r`、`ft.r`、`p.referrer`、`p.href`、`p.url`）改写：
        本站地址只留 origin + 脱敏路径 + 允许的查询参数（五个 `utm_*` 与 pvuv 蜜罐 `__pvhp=1`），丢 hash；外站地址只留 origin；无法安全改写的字段删除。
+       站内路径字段（`pathFields`，默认 `p.landing_path`：模板 `analyticsProps` 给自定义事件加的首触落地路径）永远按本站路径改写（模板 0.24.2 起），
+       `//主机/…` 之类的值不会被解析成别的主机。
        `p.form` 的 `form@<路径>` 同样按路径脱敏。
      - 软字段（`p.err`、`p.ck`、`p.form`）出现地址类值时只删这个字段。
      - 顶层字段白名单（`knownFields`，默认 f.js 现有的 23 个字段）之外的字段删除。
@@ -428,14 +430,14 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
      `?/`、`#/`、`%2F` / `%3F` / `%5C`、不带协议的「主机/路径」、含本站任一主机名；纯主机名（可带端口，不带路径、查询串、hash 与协议，
      例如首触来源 `p.source`、`ft.s` 是另一个站的主机名）不算地址。路径脱敏按 `pvuv-route.ts` 的路由段视图（按段解码、转小写、去空段，
      可带语言前缀）判断：应用区（含编码、大小写变体）只留前缀；分享路由 `/s`、`/share-card` 之后整段折叠，结果为 `/s/:token`、`/share-card/:token`；
-     令牌路径模式的固定段与路径段同一规范化后匹配并折叠令牌段；UUID、≥ 20 字符的字母数字混合段、JWT 形态、含 `@` 的段（含单独的 `@账号`）
+     固定段（路由名、敏感前缀、令牌路径模式）在原文或解码后、转小写或转大写后任一相等即算命中；内置规则与令牌路径模式合并计算，令牌段取并集、截断取最早位置；UUID、≥ 20 字符的字母数字混合段、JWT 形态、含 `@` 的段（含单独的 `@账号`）
      与无法解码的段折叠为 `:token`。事件当前地址 `u` 属于本站应用区或无法解码时整条事件丢弃（f.js 已在运行时客户端跳进这类页面，
      data-exclude 区分大小写、不解码，拦不住）。
      丢弃经 `onDrop` 与传输闸计入 `window.__pvuvDropped`（requests、events、fields），e2e 断言正常场景下三项都是 0。
    - **模板的配置点**（`pvuv-loader.ts` 的 `pvuvRewrite` 绑定）：`origin` 为当前 `location.origin`；`hosts` 为 `PVUV_SITES` 映射的全部主机及其 `www.` 形式；
-     `tokenPaths` 为空（分享路由由 `pvuv-rewrite.ts` 内置整段折叠，模板 0.24.2 起；此前为 `['/s/:type/:token']`）；`keptQueryParams` 为五个 `utm_*`；`locales` 为模板配置的语言；`urlFields` 为上面的默认列表；
+     `tokenPaths` 为空（分享路由由 `pvuv-rewrite.ts` 内置整段折叠，模板 0.24.2 起；此前为 `['/s/:type/:token']`）；`keptQueryParams` 为五个 `utm_*`；`locales` 为模板配置的语言；`urlFields`、`pathFields` 为上面的默认列表；
      `appAreaPrefixes` 为 `APP_AREA_PREFIXES`；`softFields`、`knownFields` 用默认值；`onDrop` 接到 `recordPvuvDrop`。
-     衍生项目增加带令牌的路径形态时改 `tokenPaths`，增加含地址的事件属性时改 `urlFields`。
+     衍生项目增加带令牌的路径形态时改 `tokenPaths`，增加含地址的事件属性时改 `urlFields`（只含站内路径的改 `pathFields`）。
    - 不做自建上报代理（会丢失访客 IP，地区统计失真）。
 2. **第二层：敏感页**（`pvuv-url.ts`）。上表中标为「敏感页」的路由（含语言前缀，判定不区分大小写）不输出 `#saas-pvuv`、不插入 f.js、不转发自定义事件，
    并加入 `data-exclude`（f.js 已在运行时客户端跳进来不发页面浏览）。不做「进出敏感页走整页跳转」，也不做 `replaceState` 去掉令牌（见上：对 f.js 无效）。
