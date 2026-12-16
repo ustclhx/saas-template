@@ -4,10 +4,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '../src/compone
 
 const field = (
   <Select name="status" defaultValue="a">
-    <SelectTrigger placeholder="状态" valueLabel="甲" aria-label="状态" />
+    <SelectTrigger placeholder="pick" valueLabel="Alpha" aria-label="pick" />
     <SelectContent>
       <SelectItem index={0} value="a">
-        甲
+        Alpha
       </SelectItem>
     </SelectContent>
   </Select>
