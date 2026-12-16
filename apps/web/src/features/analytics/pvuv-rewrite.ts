@@ -83,7 +83,7 @@ export const PVUV_URL_FIELDS = ['u', 'r', 'ft.r', 'p.referrer', 'p.href', 'p.url
 
 /**
  * 永远是站内路径的字段：模板 analyticsProps 给自定义事件加的首触落地路径 `p.landing_path`（取自 pathname）。
- * 值一律按本站路径处理（`//主机/…`、`\\主机`、`https://…` 都只是路径），不会被解析成别的主机。
+ * 值一律按本站路径处理，路径部分不合白名单（见 isPlainSitePath）的整条折叠为 `/:token`，不会被解析成别的主机。
  */
 export const PVUV_PATH_FIELDS = ['p.landing_path'] as const
 
@@ -417,31 +417,28 @@ export function rewritePvuvUrl(value: unknown, options: PvuvRewriteOptions): str
   return relative ? path : `${url.origin}${path}`
 }
 
+/** 首触落地路径的路径部分只许这些字符（URL 规范里不需要编码的字符加 `/`） */
+const PLAIN_SITE_PATH = /^\/[A-Za-z0-9\-._~/]*$/
+
 /**
- * 首触落地路径是否是以单个 `/` 开头的普通站内路径。在任何地址解析之前判断，路径部分（第一个 `?`、`#` 之前）
- * 原文与逐轮解码（每轮再做 NFKC，全角 `／＼．` 归一）的每一种形态都必须满足：以 `/` 开头、不含 `\\`、
- * 不含连续的 `/`、没有 `.` / `..` 点段。带协议（任意 `xxx:` 开头）、不以 `/` 开头、多重编码未收敛的都不算。
+ * 首触落地路径是否是普通站内路径（白名单）：路径部分（第一个 `?`、`#` 之前）的原文整串只含
+ * {@link PLAIN_SITE_PATH} 允许的字符，不含连续的 `/`，没有 `.` / `..` 点段。
+ * 不解码、不做 NFKC：含 `%`、反斜杠、非 ASCII 或其他任何字符都不合格。
  */
 function isPlainSitePath(text: string): boolean {
-  let path = text.split(/[?#]/)[0] ?? ''
-  for (let round = 0; ; round++) {
-    if (!path.startsWith('/') || path.includes('\\') || path.includes('//')) return false
-    if (path.split('/').some((segment) => segment === '.' || segment === '..')) return false
-    const decoded = normalize(decodeOnce(path))
-    if (decoded === path) return true
-    if (round >= MAX_DECODE_ROUNDS) return false
-    path = decoded
-  }
+  const path = text.split(/[?#]/)[0] ?? ''
+  if (!PLAIN_SITE_PATH.test(path) || path.includes('//')) return false
+  return !path.split('/').some((segment) => segment === '.' || segment === '..')
 }
 
 /**
- * 改写一个站内路径字段（{@link PVUV_PATH_FIELDS}）：不是以单个 `/` 开头的普通站内路径（带协议、连续分隔符、
- * 反斜杠、点段，含编码与全角写法，见 isPlainSitePath）在解析前就整条折叠为 `/:token`；
- * 其余接在本站 origin 之后解析，结果是脱敏路径加允许的查询参数，hash 丢掉。
+ * 改写一个站内路径字段（{@link PVUV_PATH_FIELDS}）：路径部分不合白名单的（见 isPlainSitePath）
+ * 在解析前就整条折叠为 `/:token`，查询一并丢弃；合格的接在本站 origin 之后解析，
+ * 结果是脱敏路径加允许的查询参数，hash 丢掉。
  */
 export function rewritePvuvSitePath(value: unknown, options: PvuvRewriteOptions): string | null {
   if (typeof value !== 'string' || value.length > MAX_URL_LENGTH) return null
-  const text = normalize(value).trim()
+  const text = value.trim()
   if (!text) return null
   if (!isPlainSitePath(text)) return '/:token'
   let url: URL

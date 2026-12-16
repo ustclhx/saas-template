@@ -703,7 +703,7 @@ describe('rewritePvuvReport', () => {
     expect(rewritePvuvUrl('//SampleKey/invite', options)).toBe('https://samplekey')
   })
 
-  it('首触落地路径在解析前判断：带协议、连续分隔符、反斜杠、点段（含编码、全角、大小写）整条折叠为 /:token', () => {
+  it('首触落地路径按白名单判断：路径部分含协议、连续分隔符、反斜杠、点段、编码、全角或非 ASCII 字符的整条折叠为 /:token', () => {
     const invite = { origin, tokenPaths: ['/invite/:token'] }
     const collapsed = [
       // 协议后单斜杠：以前解析出主机名 SampleKey 写进路径
@@ -748,6 +748,17 @@ describe('rewritePvuvReport', () => {
       'invite/ShortValue',
       '?x=/invite/ShortValue',
       `/invite/%${'25'.repeat(8)}2F`,
+      // 白名单：单个编码斜杠、多重编码、编码全角斜杠、任意编码、非 ASCII 都不合格（旧黑名单会放过前四种之一）
+      '/invite%2FShortValue',
+      '/invite%252FShortValue',
+      '/invite%25252FShortValue',
+      '/invite%EF%BC%8FShortValue',
+      '/invite/%41ShortValue',
+      '/pricing%20plan',
+      '/zh/八字',
+      '/invite/ShortValue\u00e9',
+      '/pricing;x',
+      '/pricing:x',
     ]
     for (const value of collapsed) {
       expect(rewritePvuvSitePath(value, invite), value).toBe('/:token')
@@ -759,7 +770,13 @@ describe('rewritePvuvReport', () => {
       expect(landing, value).toBe('/:token')
     }
     // 普通站内路径照常改写；`.` 出现在段内（不是整段点段）不算
+    expect(rewritePvuvSitePath('/', invite)).toBe('/')
+    expect(rewritePvuvSitePath('/zh/pricing', invite)).toBe('/zh/pricing')
+    expect(rewritePvuvSitePath('/blog/v1.2/x', invite)).toBe('/blog/v1.2/x')
     expect(rewritePvuvSitePath('/invite/ShortValue', invite)).toBe('/invite/:token')
+    expect(rewritePvuvSitePath('/invite/ShortValue?utm_source=news&token=x', invite)).toBe(
+      '/invite/:token?utm_source=news',
+    )
     expect(rewritePvuvSitePath('/blog/v1.2/...', invite)).toBe('/blog/v1.2/...')
     expect(rewritePvuvSitePath('/pricing/?utm_source=news#x', invite)).toBe(
       '/pricing/?utm_source=news',
