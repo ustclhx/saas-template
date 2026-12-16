@@ -174,6 +174,23 @@ describe('第三方登录按同邮箱并入已有账号', () => {
     expect(await dbUser(s, userId)).toEqual({ email, email_verified: true })
   })
 
+  // 本站旧账号邮箱未验证：即使 Google 能证明 Gmail 归属也不并入（Better Auth 默认 requireLocalEmailVerified），旧账号保持未验证
+  it('不关联：本站旧账号邮箱未验证（Gmail 已验证也一样）', async () => {
+    const s = setup({ config })
+    const email = users.emailAt('unverified-local', 'gmail.com')
+    const res0 = await s.post('/sign-up/email', signUpBody(email))
+    expect(res0.status).toBe(200)
+    const { user } = (await res0.json()) as { user: { id: string } }
+    expect(await dbUser(s, user.id)).toEqual({ email, email_verified: false })
+    mockProviders({ sub: `g-${newId()}`, email, email_verified: true })
+    const res = await oauthSignIn(s, 'google')
+    expect(res.status).toBe(302)
+    expect(res.headers.get('location')).toBe(NOT_LINKED)
+    expect(await sessionUserId(s, res)).toBeNull()
+    expect(await providerAccounts(s, user.id, 'google')).toHaveLength(0)
+    expect(await dbUser(s, user.id)).toEqual({ email, email_verified: false })
+  })
+
   // 收紧前已建立的关联：按提供方用户标识登录，提供方返回原邮箱或换了邮箱都不改动站内邮箱与验证标记
   const linked = (['google', 'github'] as const).flatMap((provider) =>
     (['same', 'changed'] as const).map((providerEmail) => ({ provider, providerEmail })),
@@ -197,6 +214,30 @@ describe('第三方登录按同邮箱并入已有账号', () => {
       expect(res.headers.get('location')).toBe('/app')
       expect(await sessionUser(s, res)).toMatchObject({ id: userId, email, emailVerified: true })
       expect(await dbUser(s, userId)).toEqual({ email, email_verified: true })
+    },
+  )
+
+  // 已关联的身份：站内邮箱与提供方邮箱相同时，Google 证明归属才会把未验证的旧账号标为已验证；GitHub 不会
+  it.each([
+    { provider: 'google' as const, verified: true },
+    { provider: 'github' as const, verified: false },
+  ])(
+    '已关联的 $provider 身份登录、本站邮箱未验证：验证状态变为 $verified',
+    async ({ provider, verified }) => {
+      const s = setup({ config })
+      const email = users.emailAt(`unverified-linked-${provider}`, 'gmail.com')
+      const res0 = await s.post('/sign-up/email', signUpBody(email))
+      const { user } = (await res0.json()) as { user: { id: string } }
+      const accountId =
+        provider === 'google' ? `g-${newId()}` : String(Math.floor(Math.random() * 1e9))
+      await s.db
+        .$client`insert into account (id, account_id, provider_id, user_id, created_at, updated_at)
+      values (${newId()}, ${accountId}, ${provider}, ${user.id}, now(), now())`
+      if (provider === 'google') mockProviders({ sub: accountId, email, email_verified: true })
+      else mockProviders(undefined, { id: Number(accountId), email })
+      const res = await oauthSignIn(s, provider)
+      expect(await sessionUserId(s, res)).toBe(user.id)
+      expect(await dbUser(s, user.id)).toEqual({ email, email_verified: verified })
     },
   )
 
