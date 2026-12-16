@@ -685,7 +685,7 @@ describe('rewritePvuvReport', () => {
       ['／／SampleKey/invite', '/:token'],
       ['https://SampleKey/invite', '/:token'],
       ['//zh/app/x', '/:token'],
-      ['SampleKey/invite', '/SampleKey/invite'],
+      ['SampleKey/invite', '/:token'],
       ['/zh/app/SampleKey', '/app'],
       ['/S/SampleKey/x?utm_source=news&token=x#h', '/S/:token?utm_source=news'],
     ] as const
@@ -701,6 +701,75 @@ describe('rewritePvuvReport', () => {
     }
     // 地址字段里的协议相对地址仍按外站处理（只有站内路径字段固定为本站）
     expect(rewritePvuvUrl('//SampleKey/invite', options)).toBe('https://samplekey')
+  })
+
+  it('首触落地路径在解析前判断：带协议、连续分隔符、反斜杠、点段（含编码、全角、大小写）整条折叠为 /:token', () => {
+    const invite = { origin, tokenPaths: ['/invite/:token'] }
+    const collapsed = [
+      // 协议后单斜杠：以前解析出主机名 SampleKey 写进路径
+      'http:/SampleKey/invite',
+      'HTTP:/SampleKey/invite',
+      'hTtPs:SampleKey/invite',
+      'https:\\SampleKey/invite',
+      'javascript:/SampleKey',
+      'ftp:/SampleKey/invite',
+      'x-custom:/SampleKey/invite',
+      'SampleKey:8080/invite',
+      'ｈｔｔｐ：／SampleKey/invite',
+      // 点段：以前 https://SampleKey/../../invite/ShortValue 得到 /https:/invite/ShortValue
+      'https://SampleKey/../../invite/ShortValue',
+      '/../invite/ShortValue',
+      '/./invite/ShortValue',
+      '/invite/ShortValue/..',
+      '/invite/./ShortValue',
+      '/x/%2e%2e/invite/ShortValue',
+      '/x/%2E%2E/invite/ShortValue',
+      '/x/.%2e/invite/ShortValue',
+      '/x/%252e%252e/invite/ShortValue',
+      '/x/．．/invite/ShortValue',
+      '/x/%EF%BC%8E%EF%BC%8E/invite/ShortValue',
+      '/x/..?utm_source=news',
+      // 连续分隔符与反斜杠（含编码、全角、混合）
+      '/%2FSampleKey/invite/ShortValue',
+      '/%2fSampleKey/invite/ShortValue',
+      '/%252FSampleKey/invite/ShortValue',
+      '/invite%2F%2FShortValue',
+      '/invite/%5CShortValue',
+      '/invite/%5cShortValue',
+      '/invite\\ShortValue',
+      '/\\/SampleKey/invite',
+      '\\/SampleKey/invite',
+      '/invite／／ShortValue',
+      '/invite/%EF%BC%8F/ShortValue',
+      '/invite/%EF%BC%BCShortValue',
+      '/invite/＼ShortValue',
+      '/invite//ShortValue',
+      // 不以 / 开头、多重编码未收敛
+      'invite/ShortValue',
+      '?x=/invite/ShortValue',
+      `/invite/%${'25'.repeat(8)}2F`,
+    ]
+    for (const value of collapsed) {
+      expect(rewritePvuvSitePath(value, invite), value).toBe('/:token')
+      const out = rewritePvuvReport(
+        JSON.stringify(event({ e: 'signup_start', p: { landing_path: value } })),
+        invite,
+      )
+      const landing = JSON.parse(out as string).p.landing_path
+      expect(landing, value).toBe('/:token')
+    }
+    // 普通站内路径照常改写；`.` 出现在段内（不是整段点段）不算
+    expect(rewritePvuvSitePath('/invite/ShortValue', invite)).toBe('/invite/:token')
+    expect(rewritePvuvSitePath('/blog/v1.2/...', invite)).toBe('/blog/v1.2/...')
+    expect(rewritePvuvSitePath('/pricing/?utm_source=news#x', invite)).toBe(
+      '/pricing/?utm_source=news',
+    )
+    expect(rewritePvuvSitePath('/pricing?r=//SampleKey', invite)).toBe('/pricing')
+    // 地址字段 u、r 仍按原地址规则：协议后单斜杠是外站地址，只留 origin
+    expect(rewritePvuvUrl('http:/SampleKey/invite', invite)).toBe('http://samplekey')
+    expect(rewritePvuvUrl(`${origin}/x/../invite/ShortValue`, invite)).toBe(
+      `${origin}/invite/:token`,
+    )
   })
 
   it('f.js 的指标字段（时长、点击摘要、错误、Web Vitals、信号）原样保留', () => {

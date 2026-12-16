@@ -61,7 +61,7 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
    - **事件字段**：构造事件的顶层字段与 `pvuv-rewrite.ts` 的 `PVUV_KNOWN_FIELDS` 一致；新字段默认会被改写函数删除，需要保留时加进白名单，
      并确认它不含地址。
    - **地址相关的读取**：`location.href`、`location.search`、`location.hash`、`document.referrer`、`a.href` 等的用处。
-     新出现的地址字段要加进 `PVUV_URL_FIELDS`（或 `pvuv.ts` 中 `pvuvRewrite` 绑定的 `urlFields`）；只含站内路径的字段加进 `PVUV_PATH_FIELDS`（按本站路径改写，不会被当成别的主机），`form@路径` 这类带前缀的按 `p.form` 的方式处理。
+     新出现的地址字段要加进 `PVUV_URL_FIELDS`（或 `pvuv.ts` 中 `pvuvRewrite` 绑定的 `urlFields`）；只含站内路径的字段加进 `PVUV_PATH_FIELDS`（按本站路径改写，不会被当成别的主机；带协议、连续分隔符、点段的值整条折叠为 `/:token`），`form@路径` 这类带前缀的按 `p.form` 的方式处理。
    - **排除与 SPA 行为**：`data-exclude` 的匹配规则（`pvuv-url.ts` 照搬了它）、`pushState` / `replaceState` 的处理、referrer 的记法有没有变。
    - **加载位置**：是否新增需要的 `data-*` 属性或改变 `currentScript` 的读取。
 3. 有行为变化时先改代码与测试；无论有没有行为变化，都运行下面的 pvuv e2e。
