@@ -503,7 +503,8 @@ describe('公开定价读取（readMarketingPricing）', () => {
     expect(store.put).not.toHaveBeenCalled()
   })
 
-  // 可买状态按项目实际启用的第一个支付渠道断言；关闭计费或没有渠道时，刷新照常补齐缓存，价格始终不可买
+  // 可买状态按项目配置的第一个支付渠道断言；没有渠道时刷新照常补齐缓存，价格始终不可买。
+  // 关闭计费由公开接口的 withBilling 拦住，本函数只看渠道：关闭计费但保留渠道的项目（如全关副本）这里仍可买
   it('共享缓存为空时标记快照态，后台刷新补齐后按实时目录给出可买状态', async () => {
     // 模块级缓存实例与其他用例隔离：重新加载一份
     vi.resetModules()
@@ -518,7 +519,7 @@ describe('公开定价读取（readMarketingPricing）', () => {
       PAYPAL_CLIENT_SECRET: 'paypal-secret',
       PAYPAL_WEBHOOK_ID: 'paypal-webhook',
     } as WebRuntime['config']
-    const channel = templateConfig.billing.enabled ? templateConfig.billing.providers[0] : undefined
+    const channel = templateConfig.billing.providers[0]
     const planRow = { ...snapshot.plans[0], id: 'plan-live' }
     const db = fakeDb({
       plans: [planRow],
