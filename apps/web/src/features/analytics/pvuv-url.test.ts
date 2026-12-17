@@ -38,10 +38,64 @@ describe('pvuv 敏感页', () => {
       '/verify-email',
       '/s/sample/PVUV-TOKEN',
       '/zh/s/sample/PVUV-TOKEN',
+      '/%73/sample/PVUV-TOKEN',
+      '/zh/%73/sample/PVUV-TOKEN',
+      '/zh/app/fake-space',
+      '/zh/account',
+      '/en/admin/users',
+      '/ZH/APP/fake-space/',
+      '/%61dmin/users',
+      '/zh/%61pi/x',
+      '/%ZZ/x',
+      '//s/sample/PVUV-TOKEN',
+      '///s/sample/PVUV-TOKEN',
+      '//zh/s/sample/PVUV-TOKEN',
+      '/zh//app/fake-space/',
+      // 连续斜杠（开头或中间）整条按敏感处理，和无法解码的地址一样
+      '/blog//post',
+      '/pricing//',
+      '//invite/ShortSecret',
     ])
       expect(pvuvPathAllowed(path, locales), path).toBe(false)
-    for (const path of ['/', '/pricing', '/zh/pricing', '/slides', '/blog/login-tips', '/apple'])
+    for (const path of [
+      '/',
+      '/pricing',
+      '/pricing/',
+      '/zh/pricing',
+      '/slides',
+      '/blog/login-tips',
+      '/apple',
+      '/blog/tags/AI%2FML',
+      '/blog/tags/AI%5CML',
+    ])
       expect(pvuvPathAllowed(path, locales), path).toBe(true)
+    // 衍生项目自定义的敏感前缀：单段与多段都整段比较（含语言前缀、编码与大小写变体），不误伤同名的其他路径
+    const custom = [...PVUV_SENSITIVE_PATHS, '/members/settings', '/invite']
+    for (const path of [
+      '/members/settings',
+      '/members/settings/billing',
+      '/zh/members/settings/x',
+      '/Members/%53ettings',
+      '/invite',
+      '/zh/invite/abc',
+      '/INVITE/abc',
+    ])
+      expect(pvuvPathAllowed(path, locales, custom), path).toBe(false)
+    // 固定段按「原文或解码后，小写或大写相等」任一成立即命中：`%41σ` 与 `%41Σ` 只有原文小写相等、`aσ` 只有解码后大写相等
+    const sigma = [...PVUV_SENSITIVE_PATHS, '/%41Σ', '/100%']
+    for (const path of [
+      '/%41σ/x',
+      '/%41Σ',
+      '/aσ/x',
+      '/AΣ/x',
+      '/%61%CF%83',
+      '/zh/%41ς/x',
+      '/100%25/x',
+    ])
+      expect(pvuvPathAllowed(path, locales, sigma), path).toBe(false)
+    expect(pvuvPathAllowed('/%41b/x', locales, sigma)).toBe(true)
+    for (const path of ['/members', '/members/list', '/zh/members/settings-help', '/invites'])
+      expect(pvuvPathAllowed(path, locales, custom), path).toBe(true)
     // 只认配置中的语言：未配置的前缀不剥离
     expect(pvuvPathAllowed('/fr/login', locales)).toBe(true)
   })
@@ -64,6 +118,11 @@ describe('pvuv 敏感页', () => {
     for (const path of ['/', '/apple', '/apps', '/pricing', '/zh/pricing', '/slides', '/blog/s/x'])
       expect(fjsExcluded(exclude, path), path).toBe(false)
     // 每个前缀两项：不带斜杠的本身与 `/前缀/*`；没有 ** 写法
+    // f.js 的正则不忽略大小写：前缀本身区分大小写，`*` 通配的子路径任意大小写都排除
+    expect(fjsExcluded(exclude, '/app/Demo')).toBe(true)
+    expect(fjsExcluded(exclude, '/APP/demo')).toBe(false)
+    expect(fjsExcluded(exclude, '/zh/app/demo')).toBe(false)
+    expect(fjsExcluded(exclude, '/%61pp/demo')).toBe(false)
     expect(exclude.split(',')).toContain('/app')
     expect(exclude.split(',')).toContain('/app/*')
     expect(exclude).not.toContain('**')

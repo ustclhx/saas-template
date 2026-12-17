@@ -4,6 +4,7 @@ import {
   looksLikePersonalId,
   rewritePvuvPath,
   rewritePvuvReport,
+  rewritePvuvSitePath,
   rewritePvuvUrl,
 } from './pvuv-rewrite.ts'
 
@@ -24,6 +25,15 @@ function event(fields: Record<string, unknown>) {
     lang: 'en',
     ts: 1,
     ...fields,
+  }
+}
+
+function decodable(path: string) {
+  try {
+    decodeURIComponent(path)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -62,7 +72,7 @@ describe('rewritePvuvUrl', () => {
   })
 
   it('站内路径保持路径形式；协议相对地址按外站处理', () => {
-    expect(rewritePvuvUrl(`/s/reading/${FAKE}?x=1`, options)).toBe('/s/reading/:token')
+    expect(rewritePvuvUrl(`/s/reading/${FAKE}?x=1`, options)).toBe('/s/:token')
     expect(rewritePvuvUrl(`//evil.example/${FAKE}`, options)).toBe('https://evil.example')
   })
 })
@@ -72,16 +82,49 @@ describe('rewritePvuvPath', () => {
     expect(rewritePvuvPath('/admin/users/abc')).toBe('/admin')
     expect(rewritePvuvPath('/app/personal/billing-return')).toBe('/app')
     expect(rewritePvuvPath('/account')).toBe('/account')
-    expect(rewritePvuvPath(`/s/sample/${FAKE}`)).toBe('/s/sample/:token')
-    expect(rewritePvuvPath(`/zh-hant/s/sample/${FAKE}`)).toBe('/zh-hant/s/sample/:token')
-    expect(rewritePvuvPath(`/ko/s/sample/${FAKE}/x`)).toBe('/ko/s/sample/:token')
+    expect(rewritePvuvPath(`/s/sample/${FAKE}`)).toBe('/s/:token')
+    expect(rewritePvuvPath(`/zh-hant/s/sample/${FAKE}`)).toBe('/zh-hant/s/:token')
+    expect(rewritePvuvPath(`/ko/s/sample/${FAKE}/x`)).toBe('/ko/s/:token')
     expect(rewritePvuvPath(`/x/${FAKE_ID}`)).toBe('/x/:token')
     expect(rewritePvuvPath('/x/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl')).toBe(
       '/x/:token',
     )
-    expect(rewritePvuvPath(`/S/Sample/${FAKE}`)).toBe(
-      '/S/:token'.replace(':token', 'Sample/:token'),
+    expect(rewritePvuvPath(`/S/Sample/${FAKE}`)).toBe('/S/:token')
+    expect(rewritePvuvPath('/share-card/sample/FakeShare-Token_00000001.png')).toBe(
+      '/share-card/:token',
     )
+    expect(rewritePvuvPath('/%73/sample/FakeShare-Token_00000001')).toBe('/%73/:token')
+    expect(rewritePvuvPath('/zh/%73/sample/FakeShare-Token_00000001')).toBe('/zh/%73/:token')
+    // 含空段（连续斜杠，开头或中间）的路径整条按敏感处理
+    for (const path of [
+      '//s/sample/FakeShare-Token_00000001',
+      '//zh/s/sample/FakeShare-Token_00000001',
+      '//share-card/sample/FakeShare-Token_00000001.png/',
+      '/zh//app/fake-space/',
+      '/s//FakeShare-Token_00000001',
+      '/zh/s//FakeShare-Token_00000001',
+      '//s/FakeShare-Token_00000001',
+      '/share-card//FakeShare-Token_00000001.png/',
+      '/blog//post',
+      '/pricing//',
+      '//',
+    ])
+      expect(rewritePvuvPath(path, { locales: ['zh'] }), path).toBe('/:token')
+    // 结尾单个斜杠不算空段
+    expect(rewritePvuvPath('/pricing/')).toBe('/pricing/')
+    expect(rewritePvuvPath('/')).toBe('/')
+    expect(rewritePvuvPath('/blog/tags/AI%2FML')).toBe('/blog/tags/AI%2FML')
+    expect(rewritePvuvPath('/s/sample/FakeShare-Token_00000001/extra')).toBe('/s/:token')
+    expect(rewritePvuvPath('/blog/s/sample/article')).toBe('/blog/s/sample/article')
+    expect(rewritePvuvPath('/%61pp/fake-space')).toBe('/app')
+    expect(rewritePvuvPath('/ZH/APP/fake-space/', { locales: ['en', 'zh'] })).toBe('/app')
+    expect(rewritePvuvPath('/%ZZ/x')).toBe('/:token/x')
+    expect(rewritePvuvPath('/u/jane@example.com/profile')).toBe('/u/:token/profile')
+    // 路径段里单独的 @账号 同样折叠（查询参数里的单独 @handle 例外不适用于路径）
+    expect(rewritePvuvPath('/u/@sample')).toBe('/u/:token')
+    expect(rewritePvuvPath('/u/%40sample/posts')).toBe('/u/:token/posts')
+    expect(rewritePvuvPath('/u/%EF%BC%A0sample')).toBe('/u/:token')
+    expect(rewritePvuvPath('/zh/u/jane%40example.com', { locales: ['zh'] })).toBe('/zh/u/:token')
     expect(rewritePvuvPath('/x/AbCdEf0123456789xyzQ')).toBe('/x/:token')
     // 普通内容路径不变
     expect(rewritePvuvPath('/blog/what-does-life-path-number-7-mean')).toBe(
@@ -185,8 +228,9 @@ describe('邮箱不外发', () => {
       expect(JSON.parse(out as string).ft).not.toHaveProperty('c')
     }
     expect(looksLikePersonalId('@foo')).toBe(false)
+    // 单独的 @账号 只在查询参数里保留；路径段里的一律折叠
     expect(rewritePvuvUrl(`${origin}/u/@foo?utm_campaign=@foo`, options)).toBe(
-      `${origin}/u/@foo?utm_campaign=%40foo`,
+      `${origin}/u/:token?utm_campaign=%40foo`,
     )
   })
 
@@ -229,6 +273,11 @@ describe('邮箱不外发', () => {
         }),
       )
       const out = rewritePvuvReport(body, options)
+      // 当前地址有无法解码的段（`%40%E0`）：与浏览器门禁一致，整条事件丢弃
+      if (!decodable(url.pathname)) {
+        expect(out, email).toBeNull()
+        continue
+      }
       expect(out).not.toBeNull()
       expect(leaked(out as string)).toBe(false)
       expect(JSON.parse(out as string)).toMatchObject({
@@ -309,6 +358,236 @@ describe('邮箱不外发', () => {
       u: `${origin}/?utm_source=news&utm_campaign=spring_sale`,
       ft: { s: 'news', c: 'spring_sale' },
     })
+  })
+})
+
+describe('rewritePvuvPath 自定义令牌模式', () => {
+  it('已编码的固定段与路径同一规范化后匹配', () => {
+    const tokenPaths = ['/project%20share/:token', '/Files/:id']
+    expect(rewritePvuvPath('/project%20share/SECRETshort', { tokenPaths })).toBe(
+      '/project%20share/:token',
+    )
+    expect(rewritePvuvPath('/Project%20Share/SECRETshort', { tokenPaths })).toBe(
+      '/Project%20Share/:token',
+    )
+    expect(rewritePvuvPath('/files/SECRETshort', { tokenPaths })).toBe('/files/:token')
+    expect(rewritePvuvPath('/%66iles/SECRETshort', { tokenPaths })).toBe('/%66iles/:token')
+    // 含空段的路径不再逐个对齐，整条按敏感处理（包括复核指出的两个例子）
+    const invite = { tokenPaths: ['/invite/:mode/:token'], locales: ['en', 'zh'] }
+    const via = { tokenPaths: ['/invite/:mode/:token/:via'], locales: ['en', 'zh'] }
+    const modeFirst = { tokenPaths: ['/:mode/invite/:token'], locales: ['en', 'zh'] }
+    for (const [path, opts] of [
+      ['//invite/ShortSecret', modeFirst],
+      ['/invite/Email/FirstValue//ShortSecret', via],
+      ['/invite//ShortSecret', invite],
+      ['/zh/invite//ShortSecret', invite],
+      ['//invite/email/ShortSecret', invite],
+      ['/zh//invite//ShortSecret', invite],
+      ['//zh///invite//ShortSecret', invite],
+      ['/invite//email/ShortSecret/link', via],
+      ['/zh/invite//email/ShortSecret/link', via],
+    ] as const)
+      expect(rewritePvuvPath(path, opts), path).toBe('/:token')
+    expect(rewritePvuvPath('/invite/email/ShortSecret', invite)).toBe('/invite/email/:token')
+    expect(rewritePvuvPath('/zh/invite/email/ShortSecret', invite)).toBe('/zh/invite/email/:token')
+    // 多个模式同时命中、长短匹配并存：令牌取并集，截断取最早的截断点
+    const both = { tokenPaths: ['/invite/:mode/:token/:via', '/invite/:token'], locales: ['en'] }
+    expect(rewritePvuvPath('/invite/SecretA/SecretB/link/tail', both)).toBe('/invite/:token')
+    const nested = { tokenPaths: ['/invite/:mode/:token', '/invite/:mode/:via/:token'] }
+    expect(rewritePvuvPath('/invite/email/SecretA/SecretB', nested)).toBe('/invite/email/:token')
+    // 无法解码的固定段退回按原文小写比较（与 0.24.1 一致），令牌照样折叠
+    expect(rewritePvuvPath('/%ZZ/SECRETshort', { tokenPaths: ['/%ZZ/:token'] })).toBe(
+      '/:token/:token',
+    )
+  })
+
+  it('固定段在原文或解码后（小写或大写）任一相等时命中，只多遮不少遮', () => {
+    const sigma = { tokenPaths: ['/%41Σ/:token'], locales: ['zh'] }
+    for (const path of [
+      '/%41σ/ShortValue',
+      '/%41Σ/ShortValue',
+      '/aσ/ShortValue',
+      '/AΣ/ShortValue',
+      '/%61%CF%83/ShortValue',
+      '/%41ς/ShortValue',
+      '/zh/%41σ/ShortValue',
+      '/ZH/%41σ/ShortValue/',
+    ])
+      expect(rewritePvuvPath(path, sigma), path).not.toContain('ShortValue')
+    // 模式里未编码的 %：与路径的 `%25` 解码后相等
+    expect(rewritePvuvPath('/100%25/ShortValue', { tokenPaths: ['/100%/:token'] })).toBe(
+      '/100%25/:token',
+    )
+    expect(rewritePvuvPath('/%41b/ShortValue', sigma)).toBe('/%41b/ShortValue')
+  })
+
+  it('内置规则（应用区、分享路由）与自定义模式合并计算，任一边遮住或截掉的段都不出现', () => {
+    const zh = { tokenPaths: ['/zh/:token/:mode'], locales: ['en', 'zh'] }
+    // 自定义模式把第 2 段当令牌：应用区命中时它同样折叠，不能退化成露出该段的 `/app`
+    for (const path of ['/zh/app/x', '/zh/APP/x/y', '/zh/%61pp/x', '/ZH/app/x/'])
+      expect(rewritePvuvPath(path, zh), path).toBe('/:token')
+    expect(rewritePvuvPath('/zh/s/SecretA/SecretB', zh)).toBe('/zh/:token/:token')
+    expect(rewritePvuvPath('/zh/share-card/SecretA', zh)).toBe('/zh/:token/:token')
+    // 没有自定义模式命中时与内置规则单独计算的结果相同
+    expect(rewritePvuvPath('/en/app/x', zh)).toBe('/app')
+    expect(rewritePvuvPath('/en/s/SecretA', zh)).toBe('/en/s/:token')
+    const modeToken = { tokenPaths: ['/:mode/:token'], locales: ['en', 'zh'] }
+    expect(rewritePvuvPath('/app/x', modeToken)).toBe('/app')
+    expect(rewritePvuvPath('/s/SecretA', modeToken)).toBe('/s/:token')
+    expect(rewritePvuvPath('/zh/app/x', modeToken)).toBe('/:token')
+    expect(rewritePvuvPath('/zh/s/SecretA/SecretB', modeToken)).toBe('/zh/:token')
+    // 自定义的应用区前缀同样参与合并
+    const custom = { tokenPaths: ['/:token/settings'], appAreaPrefixes: ['/members/settings'] }
+    expect(rewritePvuvPath('/members/settings/billing', custom)).toBe('/:token/settings')
+  })
+})
+
+describe('rewritePvuvPath 令牌模式不比修复前更差', () => {
+  /** 修复前（template-v0.24.1）的令牌模式匹配，原样照搬：按 split('/') 的原始位置，先原路径再跳过一段语言前缀，取第一个命中 */
+  function before(path: string, tokenPaths: readonly string[], locales: readonly string[]) {
+    const lower = path.toLowerCase()
+    for (const prefix of ['/app', '/account', '/admin', '/api'])
+      if (lower === prefix || lower.startsWith(`${prefix}/`)) return prefix
+    const segments = path.split('/')
+    const first = segments[1] ?? ''
+    const localeLength = locales.some((locale) => locale.toLowerCase() === first.toLowerCase())
+      ? 1
+      : 0
+    for (const skip of new Set([0, localeLength])) {
+      for (const pattern of tokenPaths) {
+        const parts = pattern.split('/').slice(1)
+        const rest = segments.slice(1 + skip)
+        if (rest.length < parts.length) continue
+        const matched = parts.every(
+          (part, index) =>
+            part.startsWith(':') || part.toLowerCase() === rest[index]?.toLowerCase(),
+        )
+        if (!matched) continue
+        const body = parts.map((part, index) =>
+          part === ':token' || part === ':id' ? ':token' : (rest[index] ?? ''),
+        )
+        return [...segments.slice(0, 1 + skip), ...body].join('/')
+      }
+    }
+    return path
+  }
+
+  it('修复前遮住或截掉的内容，现在一律不出现；含空段的路径整条折叠', () => {
+    const locales = ['en', 'zh']
+    const patterns = [
+      ['/invite/:mode/:token'],
+      ['/invite/:mode/:token/:via'],
+      ['/:mode/invite/:token'],
+      ['/invite/:token', '/invite/:mode/:token'],
+      ['/invite/:mode/:token', '/invite/:token'],
+      ['/invite/:mode/:token/:via', '/invite/:mode/:token'],
+      ['/invite/:token', '/invite/:mode/:token/:via'],
+      ['/invite/:mode/:token', '/invite/:mode/:via/:token'],
+      // 与内置规则（应用区、分享路由）重叠的自定义模式
+      ['/zh/:token/:mode'],
+      ['/:mode/:token'],
+      ['/app/:token'],
+      ['/S/:token/:via'],
+      // 大小写与编码变体的固定段
+      ['/%41Σ/:token'],
+      ['/INVITE/:token'],
+    ]
+    const paths = [
+      // 没有空段
+      '/invite/email/SecretA',
+      '/INVITE/Email/SecretA',
+      '/en/invite/email/SecretA/',
+      '/invite/SecretA/SecretB/SecretT',
+      '/invite/email/SecretA/SecretB',
+      '/en/invite/email/SecretA/SecretB/SecretT',
+      '/x/invite/SecretA',
+      '/zh/x/invite/SecretA/SecretT',
+      // 开头空段
+      '//invite/SecretA',
+      '//invite/email/SecretA',
+      '//zh/invite/email/SecretA',
+      // 中间空段
+      '/invite//SecretA',
+      '/invite///SecretA',
+      '/invite//email/SecretA/SecretT',
+      '/invite/Email/SecretA//SecretB',
+      '/invite/email/SecretA//SecretB',
+      // 语言前缀加空段
+      '/zh/invite//SecretA',
+      '/zh//invite//SecretA',
+      '/zh//invite/email/SecretA',
+      '/en//invite/SecretA/SecretB',
+      '/zh/invite//email/SecretA/SecretT',
+      // 语言前缀下的应用区与分享路由
+      '/zh/app/SecretA',
+      '/zh/APP/SecretA/SecretB',
+      '/zh/%61pp/SecretA',
+      '/app/SecretA/SecretB',
+      '/s/SecretA/SecretB',
+      '/zh/s/SecretA/SecretB/SecretT',
+      '/zh/share-card/SecretA',
+      // 大小写与编码变体
+      '/%41σ/SecretA',
+      '/%41Σ/SecretA/SecretB',
+      '/aσ/SecretA',
+      '/zh/%41ς/SecretA',
+      '/%69nvite/SecretA',
+    ]
+    for (const tokenPaths of patterns)
+      for (const path of paths) {
+        const label = `${tokenPaths.join(',')} ${path}`
+        const old = before(path, tokenPaths, locales)
+        const now = rewritePvuvPath(path, { tokenPaths, locales })
+        if (path.replace(/\/$/, '').slice(1).includes('//') || path.startsWith('//'))
+          expect(now, label).toBe('/:token')
+        for (const secret of ['SecretA', 'SecretB', 'SecretT'])
+          if (path.includes(secret) && !old.includes(secret))
+            expect(now, label).not.toContain(secret)
+      }
+  })
+})
+
+describe('rewritePvuvReport 应用区事件', () => {
+  const drops: string[] = []
+  const withDrops = { origin, locales: ['en', 'zh'], onDrop: (kind: string) => drops.push(kind) }
+
+  it('f.js 已加载后客户端跳进带语言前缀、编码或大小写变体的应用区：该页事件整条丢弃', () => {
+    for (const path of [
+      '/zh/app/demo',
+      '/ZH/APP/demo',
+      '/%61pp/demo',
+      '/zh//account',
+      '/en/admin/users',
+      '/%ZZ/x',
+      '/app',
+    ]) {
+      drops.length = 0
+      expect(
+        rewritePvuvReport(
+          JSON.stringify(event({ u: `${origin}${path}`, r: `${origin}/pricing` })),
+          withDrops,
+        ),
+        path,
+      ).toBeNull()
+      expect(drops, path).toEqual(['event'])
+    }
+  })
+
+  it('批量上报只丢应用区那条；下一页把应用区地址作为来源时按路径规则脱敏后保留', () => {
+    const body = JSON.stringify([
+      event({ u: `${origin}/zh/app/demo`, r: `${origin}/pricing` }),
+      event({ u: `${origin}/pricing`, r: `${origin}/zh/app/demo` }),
+    ])
+    const out = JSON.parse(rewritePvuvReport(body, withDrops) as string)
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ u: `${origin}/pricing`, r: `${origin}/app` })
+    expect(body).toContain('demo')
+    expect(JSON.stringify(out)).not.toContain('demo')
+  })
+
+  it('外站与普通公开页的事件不受影响', () => {
+    for (const u of [`${origin}/apple`, `${origin}/zh/pricing`, 'https://other.example/app/x'])
+      expect(rewritePvuvReport(JSON.stringify(event({ u })), withDrops), u).not.toBeNull()
   })
 })
 
@@ -396,6 +675,131 @@ describe('rewritePvuvReport', () => {
       href: 'https://partner.example',
       nested: { n: 1 },
     })
+  })
+
+  it('首触落地路径永远按站内路径改写，不会被解析成别的主机', () => {
+    const cases = [
+      ['//SampleKey/invite', '/:token'],
+      ['\\\\SampleKey/invite', '/:token'],
+      ['/\\SampleKey/invite', '/:token'],
+      ['／／SampleKey/invite', '/:token'],
+      ['https://SampleKey/invite', '/:token'],
+      ['//zh/app/x', '/:token'],
+      ['SampleKey/invite', '/:token'],
+      ['/zh/app/SampleKey', '/app'],
+      ['/S/SampleKey/x?utm_source=news&token=x#h', '/S/:token'],
+    ] as const
+    for (const [value, expected] of cases) {
+      expect(rewritePvuvSitePath(value, options), value).toBe(expected)
+      const out = rewritePvuvReport(
+        JSON.stringify(event({ e: 'signup_start', p: { landing_path: value } })),
+        options,
+      )
+      const landing = JSON.parse(out as string).p.landing_path
+      expect(landing, value).toBe(expected)
+      expect(landing, value).not.toMatch(/^[a-z]+:|^\/\//i)
+    }
+    // 地址字段里的协议相对地址仍按外站处理（只有站内路径字段固定为本站）
+    expect(rewritePvuvUrl('//SampleKey/invite', options)).toBe('https://samplekey')
+  })
+
+  it('首触落地路径按白名单判断：路径部分含协议、连续分隔符、反斜杠、点段、编码、全角或非 ASCII 字符的整条折叠为 /:token', () => {
+    const invite = { origin, tokenPaths: ['/invite/:token'] }
+    const collapsed = [
+      // 协议后单斜杠：以前解析出主机名 SampleKey 写进路径
+      'http:/SampleKey/invite',
+      'HTTP:/SampleKey/invite',
+      'hTtPs:SampleKey/invite',
+      'https:\\SampleKey/invite',
+      'javascript:/SampleKey',
+      'ftp:/SampleKey/invite',
+      'x-custom:/SampleKey/invite',
+      'SampleKey:8080/invite',
+      'ｈｔｔｐ：／SampleKey/invite',
+      // 点段：以前 https://SampleKey/../../invite/ShortValue 得到 /https:/invite/ShortValue
+      'https://SampleKey/../../invite/ShortValue',
+      '/../invite/ShortValue',
+      '/./invite/ShortValue',
+      '/invite/ShortValue/..',
+      '/invite/./ShortValue',
+      '/x/%2e%2e/invite/ShortValue',
+      '/x/%2E%2E/invite/ShortValue',
+      '/x/.%2e/invite/ShortValue',
+      '/x/%252e%252e/invite/ShortValue',
+      '/x/．．/invite/ShortValue',
+      '/x/%EF%BC%8E%EF%BC%8E/invite/ShortValue',
+      '/x/..?utm_source=news',
+      // 连续分隔符与反斜杠（含编码、全角、混合）
+      '/%2FSampleKey/invite/ShortValue',
+      '/%2fSampleKey/invite/ShortValue',
+      '/%252FSampleKey/invite/ShortValue',
+      '/invite%2F%2FShortValue',
+      '/invite/%5CShortValue',
+      '/invite/%5cShortValue',
+      '/invite\\ShortValue',
+      '/\\/SampleKey/invite',
+      '\\/SampleKey/invite',
+      '/invite／／ShortValue',
+      '/invite/%EF%BC%8F/ShortValue',
+      '/invite/%EF%BC%BCShortValue',
+      '/invite/＼ShortValue',
+      '/invite//ShortValue',
+      // 不以 / 开头、多重编码未收敛
+      'invite/ShortValue',
+      '?x=/invite/ShortValue',
+      `/invite/%${'25'.repeat(8)}2F`,
+      // 白名单：单个编码斜杠、多重编码、编码全角斜杠、任意编码、非 ASCII 都不合格（旧黑名单会放过前四种之一）
+      '/invite%2FShortValue',
+      '/invite%252FShortValue',
+      '/invite%25252FShortValue',
+      '/invite%EF%BC%8FShortValue',
+      '/invite/%41ShortValue',
+      '/pricing%20plan',
+      '/zh/八字',
+      '/invite/ShortValue\u00e9',
+      '/pricing;x',
+      '/pricing:x',
+    ]
+    for (const value of collapsed) {
+      expect(rewritePvuvSitePath(value, invite), value).toBe('/:token')
+      const out = rewritePvuvReport(
+        JSON.stringify(event({ e: 'signup_start', p: { landing_path: value } })),
+        invite,
+      )
+      const landing = JSON.parse(out as string).p.landing_path
+      expect(landing, value).toBe('/:token')
+    }
+    // 普通站内路径照常改写；`.` 出现在段内（不是整段点段）不算
+    expect(rewritePvuvSitePath('/', invite)).toBe('/')
+    expect(rewritePvuvSitePath('/zh/pricing', invite)).toBe('/zh/pricing')
+    expect(rewritePvuvSitePath('/blog/v1.2/x', invite)).toBe('/blog/v1.2/x')
+    expect(rewritePvuvSitePath('/invite/ShortValue', invite)).toBe('/invite/:token')
+    expect(rewritePvuvSitePath('/invite/ShortValue?utm_source=news&token=x', invite)).toBe(
+      '/invite/:token',
+    )
+    expect(rewritePvuvSitePath('/blog/v1.2/...', invite)).toBe('/blog/v1.2/...')
+    expect(rewritePvuvSitePath('/pricing/?utm_source=news#x', invite)).toBe('/pricing/')
+    expect(rewritePvuvSitePath('/pricing?r=//SampleKey', invite)).toBe('/pricing')
+    // 地址字段 u、r 仍按原地址规则：协议后单斜杠是外站地址，只留 origin
+    expect(rewritePvuvUrl('http:/SampleKey/invite', invite)).toBe('http://samplekey')
+    expect(rewritePvuvUrl(`${origin}/x/../invite/ShortValue`, invite)).toBe(
+      `${origin}/invite/:token`,
+    )
+  })
+
+  it('首触落地路径不 trim：前导空格整条折叠为 /:token', () => {
+    expect(rewritePvuvSitePath(' /pricing?utm_source=news', options)).toBe('/:token')
+  })
+
+  it('首触落地路径只记路径：查询整段丢弃，分享令牌不随查询外发', () => {
+    const value = '/s/ShortValue?utm_source=ShortValue'
+    expect(rewritePvuvSitePath(value, options)).toBe('/s/:token')
+    const out = rewritePvuvReport(
+      JSON.stringify(event({ e: 'signup_start', p: { landing_path: value } })),
+      options,
+    ) as string
+    expect(JSON.parse(out).p.landing_path).toBe('/s/:token')
+    expect(out).not.toContain('ShortValue')
   })
 
   it('f.js 的指标字段（时长、点击摘要、错误、Web Vitals、信号）原样保留', () => {
@@ -513,8 +917,8 @@ describe('rewritePvuvReport', () => {
           options,
         ) as string,
       ).p.form
-    expect(rewrite(`form@/s/sample/${FAKE}`)).toBe('form@/s/sample/:token')
-    expect(rewrite('form@/s/sample/SECRETshort')).toBe('form@/s/sample/:token')
+    expect(rewrite(`form@/s/sample/${FAKE}`)).toBe('form@/s/:token')
+    expect(rewrite('form@/s/sample/SECRETshort')).toBe('form@/s/:token')
     expect(rewrite(`form@/admin/users/${FAKE_ID}`)).toBe('form@/admin')
     expect(rewrite('form@/pricing')).toBe('form@/pricing')
     expect(rewrite('form[newsletter]')).toBe('form[newsletter]')
@@ -614,7 +1018,7 @@ describe('rewritePvuvReport', () => {
     )
     expect(out).toMatchObject({
       u: `${origin}/files/:token`,
-      r: 'https://ganjiday.com/zh-hant/s/sample/:token',
+      r: 'https://ganjiday.com/zh-hant/s/:token',
     })
     expect(
       rewritePvuvUrl(`${origin}/pricing?ref=x&utm_source=a`, { origin, keptQueryParams: ['ref'] }),
