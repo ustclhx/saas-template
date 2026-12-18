@@ -24,6 +24,7 @@
     "apps/jobs/test/email-queue.test.ts": ["cloudflare:test", "cloudflare:workers"],
     "apps/jobs/test/jobs.test.ts": ["cloudflare:test", "cloudflare:workers"],
     "apps/jobs/test/media-hold-sweep.test.ts": ["cloudflare:workers"],
+    "apps/jobs/test/media-orphan-reclaim.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/media-settlement.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/media-workflow.test.ts": ["cloudflare:workers"],
     "apps/jobs/test/metrics-daily.test.ts": ["cloudflare:test", "cloudflare:workers"],

@@ -2,6 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { TemplateConfig } from '@saas/config'
 import type { NodeEnv, NodeStorageConfig } from '@saas/config/node'
+import type { Workflow } from '@saas/platform'
 import type { createNodeWorkflow } from '@saas/platform/node'
 import type { JobObserver } from '@saas/shared/log'
 import type { JobsPluginModule } from '../plugins/module.ts'
@@ -21,6 +22,8 @@ export interface NodePluginWorkflows {
     Record<string, (request: IncomingMessage, response: ServerResponse) => Promise<void>>
   >
   stopReceiving?(): void
+  /** 按 Cloudflare 绑定名登记的工作流，供定时任务查询实例（与 Cloudflare 的 JobsContext.workflows 同名） */
+  readonly workflows?: Readonly<Record<string, Pick<Workflow, 'get'>>>
 }
 
 /** Node（selfhost）jobs 入口：在共用部分之外注册 Node 持久任务（Cloudflare 上对应 Workflow 类） */

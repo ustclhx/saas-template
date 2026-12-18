@@ -245,9 +245,15 @@ function dependencies(
     invalidProviderSignature?: boolean
     /** 服务商作业状态；'error' 表示状态查询失败。 */
     providerStatus?: 'queued' | 'running' | 'error'
+    /** 查询工作流实例：missing 为绑定报不存在，error 为查询失败 */
+    instance?: 'present' | 'missing' | 'error'
+    /** 启动工作流前等待：模拟请求在建单后、启动完成前被取消 */
+    startGate?: Promise<void>
   } = {},
 ) {
   let parsed = 0
+  let created = 0
+  const background: Promise<unknown>[] = []
   let canceled = 0
   let terminated = 0
   let events = 0
@@ -282,6 +288,9 @@ function dependencies(
     auth,
     env: { MEDIA_WEBHOOK_SECRET: SECRET },
     rateLimiter: createCloudflareRateLimiter({ RL_AI: { limit: async () => ({ success: true }) } }),
+    waitUntil: (promise) => {
+      background.push(promise)
+    },
     providerFactory: () => provider,
     entitlements: async () => ({
       key: 'fixture',
@@ -292,6 +301,8 @@ function dependencies(
       available: true,
       value: createCloudflareWorkflow({
         create: async () => {
+          await options.startGate
+          created++
           if (options.startFails) throw new Error('fixture start unavailable')
           return {
             id: 'fixture-created',
@@ -301,6 +312,9 @@ function dependencies(
           }
         },
         get: async (instanceId: string) => {
+          if (options.instance === 'missing')
+            throw new Error('WorkflowError: (instance.not_found) Instance not found')
+          if (options.instance === 'error') throw new Error('fixture lookup unavailable')
           let finished = false
           return {
             id: instanceId,
@@ -328,7 +342,11 @@ function dependencies(
       } as unknown as Parameters<typeof createCloudflareWorkflow>[0]),
     },
   }
-  return { deps, counts: () => ({ parsed, canceled, terminated, events, statusChecks }) }
+  return {
+    deps,
+    background,
+    counts: () => ({ parsed, canceled, terminated, events, statusChecks, created }),
+  }
 }
 function post(path: string, who: { cookie: string }, body: unknown) {
   return new Request(`${APP_URL}${path}`, {
@@ -807,11 +825,81 @@ describe.skipIf(!templateConfig.plugins.media)('media tasks API', () => {
 
   it('releases the reservation when Workflow creation fails', async () => {
     const who = await account('start-failure')
-    const { deps } = dependencies({ startFails: true })
-    expect((await submit(who, await model(), deps)).status).toBe(503)
+    const state = dependencies({ startFails: true })
+    expect((await submit(who, await model(), state.deps)).status).toBe(503)
+    // 结算发生在后台登记的同一次提交里，请求与后台只启动一次
+    expect(state.background).toHaveLength(1)
+    expect(state.counts().created).toBe(1)
     const [task] = await scoped(db, who.workspaceId).select(aiTask)
-    expect(task?.status).toBe('failed')
+    expect(task).toMatchObject({ status: 'failed', errorCode: 'MEDIA_WORKFLOW_START_FAILED' })
     expect(await getCreditBalance(db, who.workspaceId)).toMatchObject({ available: 100, held: 0 })
+  })
+
+  it('建单后请求被中断：整段提交已登记到后台，工作流仍只启动一次、预扣只一次', async () => {
+    const who = await account('interrupted-submit')
+    const resolved = await resolveDefaultWorkspace(db, { id: who.userId }, who.workspaceId)
+    if (!resolved) throw new Error('Missing fixture workspace')
+    let open = () => {}
+    const startGate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const state = dependencies({ startGate })
+    const request = submitWorkspaceMedia(
+      { modelKey: await model(), params: { prompt: 'fixture' } },
+      resolved,
+      { ...state.deps, callbackOrigin: APP_URL },
+    )
+    // 进入建单事务之前就已登记，请求随后被取消（不再等待它）也不影响后台跑完
+    expect(state.background).toHaveLength(1)
+    void request.catch(() => undefined)
+    open()
+    await Promise.all(state.background)
+    expect(state.counts().created).toBe(1)
+    const tasks = await scoped(db, who.workspaceId).select(aiTask)
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]?.status).toBe('queued')
+    expect(
+      await sql`select id from credit_hold where workspace_id=${who.workspaceId} and ref_type='ai_task'`,
+    ).toHaveLength(1)
+    expect(await getCreditBalance(db, who.workspaceId)).toMatchObject({ available: 97, held: 3 })
+    expect((await request).id).toBe(tasks[0]?.id)
+  })
+
+  it('同一幂等键重试遇到已确认的孤立任务：判启动失败并退回预扣；仍在宽限期或实例存在时保持原样', async () => {
+    const who = await account('idempotent-orphan')
+    const resolved = await resolveDefaultWorkspace(db, { id: who.userId }, who.workspaceId)
+    if (!resolved) throw new Error('Missing fixture workspace')
+    const key = await model()
+    const replay = (instance: 'present' | 'missing' | 'error', idempotencyKey: string) => {
+      const state = dependencies({ instance })
+      return submitWorkspaceMedia(
+        { modelKey: key, params: { prompt: 'fixture' }, idempotencyKey },
+        resolved,
+        { ...state.deps, callbackOrigin: APP_URL },
+      )
+    }
+    // 第一次提交：夹具的工作流不留实例，之后按实例是否存在模拟孤立与正常两种情况
+    const orphan = await replay('present', 'orphan-key')
+    expect(orphan.status).toBe('queued')
+    // 宽限期内即使实例不存在也无法判断，原样返回
+    expect((await replay('missing', 'orphan-key')).status).toBe('queued')
+    // 已过截止时间的归预扣回收按超时结算，重放不按孤立任务处理
+    await sql`update ai_task set created_at = now() - interval '3 hours', deadline_at = now() - interval '1 hour' where id=${orphan.id}`
+    expect((await replay('missing', 'orphan-key')).status).toBe('queued')
+    await sql`update ai_task set created_at = now() - interval '6 minutes', deadline_at = now() + interval '1 hour' where id=${orphan.id}`
+    // 实例存在或查询失败：保持原样
+    expect((await replay('present', 'orphan-key')).status).toBe('queued')
+    expect((await replay('error', 'orphan-key')).status).toBe('queued')
+    const settled = await replay('missing', 'orphan-key')
+    expect(settled).toMatchObject({
+      id: orphan.id,
+      status: 'failed',
+      errorCode: 'MEDIA_WORKFLOW_START_FAILED',
+    })
+    expect(await getCreditBalance(db, who.workspaceId)).toMatchObject({ available: 100, held: 0 })
+    // 已结算后再重放只返回失败结果，不新建任务
+    expect((await replay('missing', 'orphan-key')).status).toBe('failed')
+    expect(await scoped(db, who.workspaceId).count(aiTask)).toBe(1)
   })
 
   it('persists an early verified callback before sending an event, deduplicates it, and returns 200 on event failure', async () => {

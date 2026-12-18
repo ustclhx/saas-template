@@ -334,6 +334,8 @@ export const aiTask = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     deadlineAt: timestamp('deadline_at', { withTimezone: true }).notNull(),
+    /** 孤立任务回收上次核对的时间；回收按它轮转（从未核对的最先），见 packages/ai/src/media/orphans.ts */
+    orphanCheckedAt: timestamp('orphan_checked_at', { withTimezone: true }),
     ...timestamps,
   },
   (t) => [

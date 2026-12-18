@@ -63,8 +63,20 @@ async function defaultModelKey(ctx: PluginAgentToolContext, kind: MediaKind, env
   return model.key
 }
 
+/** 重放时任务已结束（如确认未启动而判失败）：直接给出终态，与对话实例改写后的结果同形 */
+interface MediaToolSettledOutput {
+  readonly taskId: string
+  readonly kind: MediaKind
+  readonly status: 'failed' | 'canceled'
+  readonly errorCode: string | null
+}
+
 function mediaTool(kind: MediaKind) {
-  return defineAgentTool<typeof input, AgentPendingTaskOutput, PluginAgentToolContext>({
+  return defineAgentTool<
+    typeof input,
+    AgentPendingTaskOutput | MediaToolSettledOutput,
+    PluginAgentToolContext
+  >({
     name: kind === 'image' ? 'generate_image' : 'generate_video',
     description:
       kind === 'image'
@@ -96,6 +108,8 @@ function mediaTool(kind: MediaKind) {
         },
       )
       ctx.log.info('media.agent_tool.submitted', { taskId: task.id, kind })
+      if (task.status === 'failed' || task.status === 'canceled')
+        return { taskId: task.id, kind, status: task.status, errorCode: task.errorCode }
       return pendingTaskOutput(task.id, kind)
     },
   })
