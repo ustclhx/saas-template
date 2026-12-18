@@ -11,7 +11,27 @@
 | 本地跑通：核心交互、视觉布局、`390px` 手机宽度、首页 SEO 自检（1–5 词频、标题零跳级、示例图 `alt` 与宽高、零控制台报错与 `pageerror`） | 项目自己做 | `pnpm dev` 后用浏览器逐项点测；词频脚本模板没有，需项目自备（或用 seo-density 方法），不要写不存在的命令 |
 | 界面文字过 Gemini 4 Neon 复审；设计师看截图 | 复审由模板检查守着，看图项目自己做 | 合并请求「界面文字 Neon 复审」一栏由 `UI copy review recorded` 检查；设计师看图按 [设计规范](../design-system.md) 的设计关卡 |
 | 本地 Demo 服务保持运行并记录精确 PID，只结束这个 PID，不按进程名强杀；把本地地址 `http://localhost:<port>` 与关键截图经协调者交主人体验 | 项目自己做 | 记录启动时的 PID；交付时附地址与截图 |
+| 本地正式构建预览：`pnpm build` 后在 `apps/web` 运行 `pnpm preview`，打开首页、定价、登录与核心页面，确认生产构建与开发模式表现一致 | 项目自己做 | 新项目不带预发（线上只有正式环境），生产构建问题只能在这里先发现；构建失败或页面报错不进入下一步 |
+| 本地队列与定时任务各跑通一次：`pnpm dev` 同时启动 web 与 jobs，触发一次会入队的操作（如注册发信），再用 `curl "http://localhost:$JOBS_PORT/__scheduled?cron=*/5+*+*+*+*"` 触发 Cron | 项目自己做 | 看 jobs 进程日志里队列消费与 Cron 任务完成；本地双进程说明见 [基础设施](../07-infrastructure.md) |
+| 本地测试模式支付与回调：Stripe 用 `pnpm --filter @saas/web exec playwright test -c playwright.stripe.config.ts`（自动 `stripe listen` 转发回调）；其他服务商回调用自建接收器 + Cloudflare quick tunnel，不用第三方接收器 | 启用支付时项目自己做 | 下单、回调入账、积分或套餐生效各核对一次；quick tunnel 用完即停 |
 | 主人明确说「本地 Demo 验收通过」后，才一次性配云资源、密钥、发信，过 Codex 审查并部署生产；主人当次明确要求跳过（如限时活动）的除外 | 项目自己做 | 通过后再走 [创建项目 · Cloudflare 部署](../create-project.md#cloudflare-部署)；本地迭代不反复走线上流水线 |
+
+## 正式环境首次上线核对
+
+新项目不带预发，本地演示覆盖不了的只能在正式环境首次发布后核对。首次正式发布在仓库变量 `RELEASE_PHASE` 为 `testing` 时进行；在下面各条全部通过前，不提交搜索引擎收录、不开放购买、不对外发布，全部通过后把 `RELEASE_PHASE` 改为 `live`，再继续本文后面各节。
+
+| 要做到 | 怎么做、怎么核对 |
+|---|---|
+| 正式资源齐全 | 首次发布前在本机运行 `pnpm deploy:resources --env production --apply --allow-production` 创建 KV、R2 桶与队列；Hyperdrive 按 [production-neon §3a](production-neon.md#3a-hyperdrive)。发布流水线「解析资源（只查找）」通过 |
+| 密钥齐全 | `wrangler secret list --env production`（web、jobs 各一次）名称与 `PROJECT_SETUP.md` 清单一致；GitHub `production` environment 的部署与迁移凭据齐全。只核对名称，不打印值 |
+| 迁移与版本 | 发布流水线迁移成功，`/api/health` 返回 200、`db.status=up`、`version` 为本次完整 SHA；流水线的版本核对显示 web 与 jobs 各只有一个版本占 100% |
+| 域名与站点归属 | 自定义域名 HTTPS 可访问，`APP_URL`、路由与 `PRODUCTION_URL` 一致；`node scripts/deploy/check-site-isolation.mjs production <URL>` 通过 |
+| 数据库链路 | 登录、写入一条业务数据再读出，确认 Hyperdrive → Neon 的真实连接正常（本地 Postgres 测不到）；页面响应没有明显变慢 |
+| 登录与发信 | 各 OAuth 应用已登记正式域名回调并能登录；Turnstile 使用正式站点密钥；注册或找回密码的邮件真实送达 |
+| 文件存储 | 正式域名下上传、下载各一次（R2 预签名与 CORS） |
+| 队列、Workflows 与定时任务 | jobs 日志或后台任务记录里，队列消费、Workflow（启用媒体时）与 Cron 各至少成功一次 |
+| 支付 | 启用支付时按 [计费 §8](../05-billing.md#8-支付模式与生产切换清单) 登记正式 webhook，做一笔真实小额收款并退款，核对入账与退款记录 |
+| 错误追踪 | Sentry 收到正式环境的一条事件，堆栈显示源码位置 |
 
 ## 1. 爬虫与搜索全链路
 
@@ -53,7 +73,7 @@
 | 页面顶栏静态直出「登录」入口指向 `/login` | 模板已内置 | `curl -s https://<域名>/ \| grep -c 'href="/login"'` |
 | `/pricing`、`/privacy`、`/terms` 直接返回 200（不接受跳转） | 部分内置 | 模板的法律页在 `/legal/privacy`、`/legal/terms`（另有 `/legal/refund`），没有根路径的 `/privacy`、`/terms`；项目要让这两个根路径直出页面内容，不用跳转。逐条核对：`for p in pricing privacy terms; do curl -s -o /dev/null -w "$p %{http_code}\n" https://<域名>/$p; done`，每条都应是 200。`/pricing` 仅在计费开启时存在。`pnpm check` 的 `check-legal-placeholders` 拦占位文字 |
 | 本站独立的 Google Cloud 项目与 OAuth 客户端，授权页只显示本站域名与隐私、条款链接，不借用其他站 | 项目自己做 | 步骤见 [第三方登记表](../third-party.md) |
-| 本业务线独立的 Stripe 账号；未登录点购买，登录后直达所选套餐收银台 | 项目自己做 | 模板定价页的购买入口目前只跳 `/app`，不带所选套餐；由项目通过登录的 `redirect` 参数保留所选套餐，并用测试卡验收「登录后直达收银台」，参见 [staging 支付验收](p2-acceptance-stripe.md) |
+| 本业务线独立的 Stripe 账号；未登录点购买，登录后直达所选套餐收银台 | 项目自己做 | 模板定价页的购买入口目前只跳 `/app`，不带所选套餐；由项目通过登录的 `redirect` 参数保留所选套餐，并用测试卡验收「登录后直达收银台」，参见 [Stripe 支付验收记录](p2-acceptance-stripe.md) |
 | 事务邮件走 Cloudflare Email Sending，不占 Resend 免费域名名额，不走 newsletter | 部分内置 | 模板默认 `EMAIL_TRANSPORT=log`（只记录不发信）；jobs 设 `EMAIL_TRANSPORT=cloudflare` 与 `EMAIL_FROM` 并开通发件域名才生效；只适用于 Cloudflare Workers 部署，自托管（Node）不支持，设了会被配置校验拒绝（`packages/config/src/node-schema.ts`），自托管改用 `resend` 或 `smtp`，见[基础设施文档](../07-infrastructure.md)的邮件通道一节。验收：用真实邮箱收到验证邮件 |
 | 开启邮箱验证码登录必须同时开启 Turnstile | 部分内置 | `auth.turnstile` 默认开启，但可以独立关闭，与邮箱验证码不联动：确认 `template.config.ts` 里 `auth.turnstile` 为 `true`、`TURNSTILE_SITE_KEY` 与 `TURNSTILE_SECRET_KEY` 已配置；验收：不带 Turnstile 令牌请求发送验证码，应被拒绝（403 `TURNSTILE_FAILED`），不发出邮件 |
 | `390px` 手机宽度无横向溢出，首页主按钮与导航无 404，控制台与 `pageerror` 无报错 | 项目自己做 | 浏览器 390px 宽度逐页点，深色与浅色各看一遍 |

@@ -13,11 +13,11 @@ pnpm growth:provision
 pnpm growth:provision --apply
 ```
 
-第一条查询现状和凭据有效性，列出拟执行动作。确认环境、项目名和动作后再运行第二条。已就绪的资源直接沿用，各步骤可以单独重跑。首次只部署了 staging 时，给两条命令都加 `--env staging`。**同一项目、同一环境请串行运行**，两次并发执行可能互相吊销刚签发的令牌。
+第一条查询现状和凭据有效性，列出拟执行动作。确认环境、项目名和动作后再运行第二条。已就绪的资源直接沿用，各步骤可以单独重跑。命令只处理 `apps/web/wrangler.jsonc` 中实际存在的环境，新项目只有 production；带预发的项目首次只部署了 staging 时，给两条命令都加 `--env staging`。**同一项目、同一环境请串行运行**，两次并发执行可能互相吊销刚签发的令牌。
 
 | 参数 | 用途 |
 |---|---|
-| `--env production\|staging\|all` | 默认 `all`。管理员令牌和 Plausible 按环境处理。pvuv、GSC、Bing 和 IndexNow 只处理 production，单跑 staging 时这四步为「不适用」。 |
+| `--env production\|staging\|all` | 默认 `all`，展开为实际存在的环境；显式指定不存在的环境时报错退出。管理员令牌和 Plausible 按环境处理。pvuv、GSC、Bing 和 IndexNow 只处理 production，单跑 staging 时这四步为「不适用」。 |
 | `--apply` | 执行计划中的写入并更新项目数据源文档。 |
 | `--only <步骤,...>` / `--skip <步骤,...>` | 只运行指定步骤或跳过指定步骤，二者互斥。 |
 | `--rotate` | 强制轮换管理员 MCP 令牌。 |

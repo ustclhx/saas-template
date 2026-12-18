@@ -1,6 +1,6 @@
 # CI 规范
 
-目标：PR 检查约 5 分钟内出结果，合并到 staging 约 3 分钟；整套检查每个 PR 只在合并前跑，控制 Actions 用量。改 workflow 前先读本文。
+目标：PR 检查约 5 分钟内出结果，合并到 staging（模板与带预发的项目）约 3 分钟；整套检查每个 PR 只在合并前跑，控制 Actions 用量。改 workflow 前先读本文。
 衍生项目同步模板时沿用同一套规则；项目自己新增的 workflow 也按本文写。
 
 ## 1. 合并前必须通过的检查
@@ -94,7 +94,7 @@
   被取消的 main CI 会让该 SHA 永远不部署、不能发布。
 - 固定分组且不取消时，GitHub 默认每组只保留**一个**排队中的 run，较早排队的会被较新的替换（状态为 cancelled）。
   部署与发布（`deploy-staging`、`deploy-production`、`selfhost-publish`）因此加 `queue: max`：排队的 run 按先来后到逐个执行（最多 100 个），
-  连续合并或连推两个 `v*` tag 时每个提交都部署，staging 的成功记录不会丢（生产发布要求该 SHA 有成功的 staging 部署）。
+  连续合并或连推两个 `v*` tag 时每个提交都部署，staging 的成功记录不会丢（带预发的仓库生产发布要求该 SHA 有成功的 staging 部署；没有 `deploy-staging.yml` 的项目只要求 CI 成功）。
   `queue: max` 不能与 `cancel-in-progress: true` 同用；actionlint 1.7.12 还不认识这个键，`.github/actionlint.yaml` 对这几个文件忽略该条。
   `scripts/ci/workflows.test.mjs` 检查这三个 workflow 带着它。
   `nightly`、`backup-production` 保持默认：排队中的旧运行被新运行替换正合适（只需要最新一次）。
@@ -219,4 +219,4 @@
 - 设置了正确的 `concurrency`（PR 取消、main 不取消）。
 - 是否引入新的串行长步骤？超过 2 分钟的步骤先考虑并行或缓存。
 - 不在公开仓库使用 `self-hosted` 或 `pull_request_target`（§8，`scripts/ci/workflows.test.mjs` 检查）；部署与发布类固定分组加 `queue: max`（§4）。
-- 合并后核对 main 的 CI、staging 部署与发布流水线结论。
+- 合并后核对 main 的 CI、staging 部署（带预发的仓库）与发布流水线结论。

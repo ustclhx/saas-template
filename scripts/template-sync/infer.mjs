@@ -147,6 +147,10 @@ export function inferParams(project, commit, overrides = []) {
       if (appUrl) break
     }
   }
+  // 不带预发的副本（drop-derived-staging）：web 配置没有 env.staging 时记为 staging=off；带预发是缺省，不记录
+  const web = read('apps/web/wrangler.jsonc')
+  if (web && !/["']?staging["']?\s*:\s*\{/.test(web))
+    put('staging', 'off', 'apps/web/wrangler.jsonc')
   const workflowPath = '.github/workflows/selfhost-publish.yml'
   const cf = ['deploy-staging.yml', 'deploy-production.yml'].some((name) =>
     files.includes(`.github/workflows/${name}`),
@@ -231,6 +235,7 @@ export function inferParams(project, commit, overrides = []) {
     oauth: params.oauth,
     plugins: params.plugins,
     defaultPlugins,
+    staging: params.staging,
     supportEmail: params['support-email'],
     target: params.target,
     turnstile: params.turnstile,

@@ -24,7 +24,7 @@ pnpm check:singletons
 
 有源码变化时按影响范围运行 typecheck、相关测试与目标构建，命令从对应 manifest 核对；避免为了扫描重复生成所有产物。`pnpm check` 包含积分写入/支付运行时边界检查；`check:deps` 检查包依赖和 Cloudflare 导入；`check:singletons` 检查关键依赖实例。它们都不能代替凭据或业务安全审查。
 
-仓库没有专用源码泄漏扫描脚本。`pnpm staging:check-secrets` / `scripts/staging/check-secrets.mjs` 检查远端 Worker secret 名称是否齐全，需要云端权限；它不是源码凭据扫描，本流程不调用。
+仓库没有专用源码泄漏扫描脚本。<!-- template-only:start -->`pnpm staging:check-secrets` / `scripts/staging/check-secrets.mjs` 检查远端 Worker secret 名称是否齐全，需要云端权限；它不是源码凭据扫描，本流程不调用。<!-- template-only:end -->
 
 完成标准：确定可重现的基准、变更清单和工程检查结果，失败项保持原始原因，不弱化检查。
 

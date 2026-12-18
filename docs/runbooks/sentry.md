@@ -1,16 +1,16 @@
 # Sentry 服务端错误与 source map
 
 适用范围：`add-observability-and-optional-features` 1.2，web/jobs 的服务端异常。
-staging 只由 main 自动发布；本分支不手动部署。原接入验收已由协调者完成，见 §6；
-Workflow 原始错误补报修复（#160 后续）仍需合并后按 §3 复核。
+线上环境为 production（带预发的项目另有 staging，只由 main 自动发布）。<!-- template-only:start -->原接入验收已由协调者完成，见 §6；
+Workflow 原始错误补报修复（#160 后续）仍需合并后按 §3 复核。<!-- template-only:end -->
 
 ## 1. 配置与安全
 
 | 配置 | 位置 | 用途 |
 |---|---|---|
-| `SENTRY_DSN` | web-staging、jobs-staging 的 Wrangler secrets | 服务端发送事件 |
+| `SENTRY_DSN` | web、jobs 各线上环境（production，带预发时另有 staging）的 Wrangler secrets | 服务端发送事件 |
 | `SENTRY_ENVIRONMENT` | 对应 Wrangler 环境 vars | 仅 staging / production / smoke 启用；development 与测试默认不初始化 |
-| `SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` | GitHub staging environment secrets | CI 创建 release、上传 source map、finalize |
+| `SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` | GitHub `production`（带预发时另有 `staging`）environment secrets | CI 创建 release、上传 source map、finalize |
 | `APP_VERSION` | CI 构建/部署参数 | 完整提交 SHA；web health version 与 Sentry release 相同 |
 
 不要将上传 token 放进 Worker secrets、Wrangler vars、`.sentryclirc`、前端构建变量或产物。
@@ -20,14 +20,14 @@ source map 含源代码，只上传至指定 Sentry 项目，不发布为静态�
 
 ## 2. 自动发布产物与 release
 
-`.github/workflows/deploy-staging.yml` 只接受本仓库 main push 的成功 CI，或 main 的手动运行。
-PR CI 不读取 staging secrets，也不上传 source map。
+生产由 `.github/workflows/deploy-production.yml` 在 `v*` tag 上发布；带预发的项目 `.github/workflows/deploy-staging.yml` 只接受本仓库 main push 的成功 CI，或 main 的手动运行。
+PR CI 不读取线上环境 secrets，也不上传 source map。以下以 `<env>` 表示所发布的环境。
 
-1. jobs 用 staging Wrangler dry-run 输出 `apps/jobs/dist`，web 用 staging Vite 构建输出 `apps/web/dist`。web 预渲染保留不可达的本地 Hyperdrive 占位连接，绝不连接真实库。
+1. jobs 用 `<env>` Wrangler dry-run 输出 `apps/jobs/dist`，web 用 `<env>` Vite 构建输出 `apps/web/dist`。web 预渲染保留不可达的本地 Hyperdrive 占位连接，绝不连接真实库。
 2. `sentry-cli releases new <完整SHA>`；对 web SSR 与 jobs 产物分别 `sourcemaps inject`。
 3. 分别 `sourcemaps upload --release <完整SHA> --dist web|jobs --validate --strict --wait`。上传完成后删除 web `dist/client/**/*.map`，SSR/jobs map 在私有 Worker 目录内。
-4. jobs 使用 `dist/index.js --env staging --no-bundle --var APP_VERSION:<完整SHA>`；web 使用 Vite 输出的 `dist/server/wrangler.json --no-bundle`。部署直接读取注入过 debug ID 的 JS，不能再次构建。
-5. 版本健康检查与 staging 冒烟成功后 `releases finalize <完整SHA>`。失败运行不 finalize；修复后从 main 重新运行，不能跳过上传步骤。
+4. jobs 使用 `dist/index.js --env <env> --no-bundle --var APP_VERSION:<完整SHA>`；web 使用 Vite 输出的 `dist/server/wrangler.json --no-bundle`。部署直接读取注入过 debug ID 的 JS，不能再次构建。
+5. 版本健康检查与冒烟成功后 `releases finalize <完整SHA>`。失败运行不 finalize；修复后从 main 重新运行，不能跳过上传步骤。
 
 上传与 finalize 都经 `scripts/deploy/sentry-release.sh`（预发与生产共用）：三项 GitHub secret 都没配时视为项目没接 Sentry，跳过并告警、不挡部署；只配一部分时报错退出。
 
@@ -39,6 +39,8 @@ Debug ID 注入后的 JS 注释 `debugId` 应与相应 map 的 `debugId`（CLI 3
 [Wrangler deploy / no-bundle](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy)。
 
 ## 3. 合并后的 staging 验收（协调者执行）
+
+不带预发的项目在首次正式发布后（`RELEASE_PHASE=testing` 期间）按同样步骤在 production 验收：等待的是 `v*` tag 的生产发布，查询条件里的 environment 换成 `production`。
 
 1. 等待 main 自动发布全部成功。读取 `GET /api/health`，记录 UTC 时间、完整 `version`、`db.status=up` 与 Actions run 链接。
 2. 在指定 Sentry 项目 **Project Settings → Source Maps → Artifact Bundles** 确认该 SHA 的 web/jobs 两组 artifact bundle；release 页面确认已 finalize。
@@ -97,7 +99,7 @@ eventId=`a9a002c620074b97a8f328a04a1e5a43`。
 - release 不一致：比较事件 release、health version、Actions 检出 SHA 与 jobs 部署 `APP_VERSION` var，必须都是完整 SHA。
 - 没有源码映射：确认 bundle 的 release/dist、debug ID、map 的 `sourcesContent`，以及部署确实读取注入后的 JS。可在仅含 Sentry 环境变量的受控终端运行 `pnpm exec sentry-cli sourcemaps explain <event-id>`；不要开启含敏感请求详情的 debug 日志。
 - Workflow 引擎帧：`ContextImpl.wrapper` 等 Cloudflare Workflows 引擎代码不属于仓库源码，无法用项目 source map 映射属于预期。引擎脚本也可能叫 `index.js`，误关联我方 debug ID/map 时会出现 `js_invalid_sourcemap_location`；不能仅凭该引擎帧判定 bundle 注入、上传或部署损坏。若 step 回调已抛错，应检查 SDK step 事件或 run 级补报事件中的原始错误及项目 TypeScript 帧，并按同一 request ID、release 与步骤确认仅有一次上报；未执行回调的引擎错误才保留包装错误。当前保留 jobs 的 `dist/index.js`：去重与原始错误补报对应已核实的捕获问题，改名会扩大构建/注入/部署链路修改且不能提供引擎源码；若后续仍有独立的同名误关联，再单独评估改名。
-- 上传失败：检查 GitHub staging secrets 与 token 的项目上传权限；保持失败阻止部署，不增加忽略错误或本地上传绕过。
+- 上传失败：检查所发布环境的 GitHub environment secrets 与 token 的项目上传权限；保持失败阻止部署，不增加忽略错误或本地上传绕过。
 
 <!-- template-only:start -->
 ## 6. 验收记录

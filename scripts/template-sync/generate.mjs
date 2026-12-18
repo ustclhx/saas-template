@@ -145,12 +145,25 @@ export async function generateAt(clone, rev, params, outDir) {
     if (untar.status !== 0) throw new Error(`解包模板提交 ${rev} 失败：${untar.stderr}`)
     const generator = join(tree, 'scripts/create-project.mjs')
     if (!existsSync(generator)) throw new Error(`模板提交 ${rev} 中没有 scripts/create-project.mjs`)
-    const args = paramsToArgs(params)
-    const result = spawnSync(
-      process.execPath,
-      [generator, ...args, '--output', outDir, '--skip-check'],
-      { cwd: tree, encoding: 'utf8', env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'] },
+    const generate = (args) =>
+      spawnSync(process.execPath, [generator, ...args, '--output', outDir, '--skip-check'], {
+        cwd: tree,
+        encoding: 'utf8',
+        env: gitEnv(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    // 基准记录没有 staging 键 = 该项目生成时带预发（drop-derived-staging D2）。新生成器默认不带预发，
+    // 必须显式传 --staging on；更早的生成器不认识该参数（本来就带预发），被拒绝时去掉它重试。
+    let args = paramsToArgs(params)
+    const legacyStaging = !Object.hasOwn(params, 'staging')
+    let result = generate(legacyStaging ? [...args, '--staging', 'on'] : args)
+    if (
+      legacyStaging &&
+      result.status !== 0 &&
+      /Unknown option '--staging'/.test(`${result.stderr}\n${result.stdout}`)
     )
+      result = generate(args)
+    else if (legacyStaging) args = [...args, '--staging', 'on']
     if (result.error) throw result.error
     if (result.status !== 0) {
       const message = `${result.stderr}\n${result.stdout}`.trim()

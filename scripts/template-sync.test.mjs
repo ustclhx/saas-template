@@ -528,6 +528,49 @@ test('a generator that rejects a recorded parameter stops with the parameter and
   assert.deepEqual(await branches(project.dir), ['main'])
 })
 
+// 带 staging 参数的新生成器桩：只有 --staging on 才复制 staging/ 下的文件（模拟新项目不带预发）。
+const stagingAwareStub = () =>
+  generatorStub([...allOptions, 'staging']).replace(
+    "if (path === 'setup.txt') continue",
+    "if (path === 'setup.txt' || (values.staging !== 'on' && path.startsWith('staging'))) continue",
+  )
+
+test('没有 staging 键的老项目同步到新生成器后预发文件保留并照常更新', async (t) => {
+  const template = await fakeTemplate(t)
+  const base = await template.commit({ 'staging/deploy.yml': 'deploy: v1\n' }, 'old staging')
+  const project = await fakeProject(t, template, base)
+  const target = await template.commit(
+    { 'scripts/create-project.mjs': stagingAwareStub(), 'staging/deploy.yml': 'deploy: v2\n' },
+    'generator learns --staging',
+  )
+  const { runner } = stubRunner()
+  const result = await runSync({ project: project.dir, template: template.dir, runner, log: quiet })
+  assert.equal(result.status, 'synced')
+  assert.deepEqual(result.report.conflicts, [])
+  assert.equal(await readFile(join(project.dir, 'staging/deploy.yml'), 'utf8'), 'deploy: v2\n')
+  const updated = await readBaseRecord(project.dir)
+  assert.equal(updated.commit, target)
+  assert.equal(Object.hasOwn(updated.params, 'staging'), false)
+})
+
+test('staging=off 的项目同步时不引入预发文件', async (t) => {
+  const template = await fakeTemplate(t)
+  const base = await template.commit(
+    { 'scripts/create-project.mjs': stagingAwareStub(), 'staging/deploy.yml': 'deploy: v1\n' },
+    'new generator',
+  )
+  const recorded = { ...params, staging: 'off' }
+  const project = await fakeProject(t, template, base, { params: recorded })
+  assert.equal(existsSync(join(project.dir, 'staging/deploy.yml')), false)
+  await template.commit({ 'staging/deploy.yml': 'deploy: v2\n' }, 'update staging')
+  const { runner } = stubRunner()
+  const result = await runSync({ project: project.dir, template: template.dir, runner, log: quiet })
+  assert.equal(result.status, 'synced')
+  assert.deepEqual(result.report.conflicts, [])
+  assert.equal(existsSync(join(project.dir, 'staging/deploy.yml')), false)
+  assert.equal((await readBaseRecord(project.dir)).params.staging, 'off')
+})
+
 test('sync replays plugin selection and merges disabled plugin source as ordinary files', async (t) => {
   const template = await fakeTemplate(t)
   const source = 'plugins/example/src/index.ts'

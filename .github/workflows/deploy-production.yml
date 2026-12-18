@@ -1,6 +1,6 @@
 name: Deploy production
 
-# production-deployment spec：只由 v* tag 触发；被发布的提交必须在 main 上且已成功发布到 staging，
+# production-deployment spec：只由 v* tag 触发；被发布的提交必须在 main 上且 CI 成功（仓库带预发时还须已成功发布到 staging），
 # 经 production environment 审批后按「解析资源（只查找）→ 构建 → 迁移 → jobs → web → 健康完整 SHA → 只读冒烟」串行执行。
 # 回滚从 main 的当前 workflow 执行并指定 tag，门禁脚本不取自旧 tag。
 on:

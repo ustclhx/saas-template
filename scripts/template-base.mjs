@@ -20,7 +20,14 @@ const switches = [
   'multi-tenant',
   'turnstile',
 ]
-const optionalParamKeys = ['analytics', 'plausible-domain', 'plausible-host', 'plugins', 'theme']
+const optionalParamKeys = [
+  'analytics',
+  'plausible-domain',
+  'plausible-host',
+  'plugins',
+  'staging',
+  'theme',
+]
 const paramKeys = [
   ...Object.keys(lists),
   ...switches,
@@ -91,6 +98,8 @@ function optionalParams(options) {
       ['analytics', options.analytics, 'plausible'],
       ['plausible-domain', options.plausibleDomain, options.name],
       ['plausible-host', options.plausibleHost, ''],
+      // 缺省 on：本参数出现之前生成的项目都带预发，记录里没有该键即按带预发重新生成
+      ['staging', options.staging, 'on'],
     ]
       .filter(([, value, fallback]) => value !== undefined && value !== fallback)
       .map(([key, value]) => [key, value]),
@@ -157,6 +166,7 @@ function validateParams(params) {
     'plausible-domain': domain_,
     'plausible-host': host,
     plugins,
+    staging,
     theme,
     ...required
   } = params
@@ -176,6 +186,7 @@ function validateParams(params) {
     throw new Error('Invalid params.plugins')
   }
   if (theme !== undefined && !themeNames.includes(theme)) throw new Error('Invalid params.theme')
+  if (staging !== undefined && staging !== 'off') throw new Error('Invalid params.staging')
   for (const [key, allowed] of Object.entries(lists)) {
     if (
       !Array.isArray(params[key]) ||

@@ -1,5 +1,7 @@
 # P2 支付联通与 staging 验收
 
+> 本文按模板 staging 写。不带预发的项目：本地用测试模式联通（见 [上线门禁](./launch-gate.md) §0），线上把下文的 `--env staging`、`web-staging` / `jobs-staging` 换成 production，在首次正式发布的 `RELEASE_PHASE=testing` 阶段用测试模式核对，再按 [生产切换清单](../05-billing.md#8-支付模式与生产切换清单) 切 live。
+
 <!-- template-only:start -->
 P2 离线基线：PR #24 / `458fafdef81cf30cc41516eec15fc4d1e7122725`，2026-10-05；staging 状态更新至 2026-10-09 UTC。P2 离线验收为 28/34；本文件记录操作步骤与有限联通证据。1.3、3.2、3.3、10.1、10.4、11.1 在完整门槛经 supervisor 核验前保持未完成；离线结果见 [p2-offline-acceptance.md](./p2-offline-acceptance.md)。
 

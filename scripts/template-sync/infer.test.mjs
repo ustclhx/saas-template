@@ -88,8 +88,11 @@ async function fixture(t, initialGenerator = generator) {
     'scripts/create-project.mjs': initialGenerator,
     'template.config.ts': `export default defineTemplateConfig(${JSON.stringify(config, null, 2)})\n`,
     'package.json': '{"name":"@acme/root"}\n',
-    'apps/web/wrangler.jsonc': '{"vars":{"APP_URL":"https://acme.example"}}\n',
+    // 带预发的老副本：env.staging 存在时推断不写 staging 键
+    'apps/web/wrangler.jsonc':
+      '{"vars":{"APP_URL":"https://acme.example"},"env":{"staging":{"vars":{}}}}\n',
     '.github/workflows/deploy-staging.yml': 'name: staging\n',
+    '.github/workflows/deploy-production.yml': 'name: production\n',
     '.github/workflows/selfhost-publish.yml': `inputs:\n      namespace:\n        default: ${params['image-namespace']}\n`,
     'packages/db/migrations/meta/_journal.json': '{"entries":[{"tag":"0000_init"}]}\n',
     'app.txt': 'correct version\n',
@@ -503,7 +506,8 @@ test('real generator roundtrip recovers Cloudflare and selfhost parameters', asy
   t.after(() => rm(root, { recursive: true, force: true }))
   for (const target of ['cloudflare', 'selfhost']) {
     const project = join(root, target)
-    const expected = { ...params, features: ['blog', 'docs'], target }
+    // 新生成的副本不带预发，推断还原为 staging=off
+    const expected = { ...params, features: ['blog', 'docs'], staging: 'off', target }
     const args = paramsToArgs(expected)
     const input = Object.fromEntries(
       Array.from({ length: args.length / 2 }, (_, index) => [

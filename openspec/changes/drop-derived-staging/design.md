@@ -48,9 +48,9 @@
 
 template-sync 用基准提交与目标提交的生成器各生成一份再三方合并。若新生成器默认不带预发，老项目（记录里没有这个键）的目标副本没有预发，三方合并就会删除它们的预发配置与工作流。因此：
 
-- `normalizeParams` 中 `staging` 缺省值为 `true`（等于「老项目都带预发」），只在偏离缺省（`false`）时写入记录——与现有「后加参数只在偏离默认值时记录，旧生成器不认识也不会收到」规则一致。
-- `create-project` 新建项目时固定传 `staging=false`，写入 `.template-base.json`；命令行帮助把 `--staging on` 标为「仅供同步已有带预发的项目」，交互式问答不问这一项，文档不把它列为新项目选项。
-- 基准推断（`infer.mjs`）：副本有 `deploy-staging.yml` 推断为 `true`，没有则 `false`。
+- `normalizeParams` 中 `staging` 缺省值为 `on`（等于「老项目都带预发」），只在偏离缺省（`off`）时写入记录——与现有「后加参数只在偏离默认值时记录，旧生成器不认识也不会收到」规则一致。
+- `create-project` 新建项目时固定传 `staging=off`，写入 `.template-base.json`；命令行帮助把 `--staging on` 标为「仅供同步已有带预发的项目」，交互式问答不问这一项，文档不把它列为新项目选项。
+- 基准推断（`infer.mjs`）：副本 `apps/web/wrangler.jsonc` 有 `env.staging` 时按带预发处理（不写该键），没有则推断为 `off`。以 Wrangler 配置为准，因为预发工作流可能被项目单独删改，而绑定段决定实际部署。
 - 「衍生项目可选择开启预发」：**不提供**（主人 2026-12-18 定）。这个参数只为保护三个老站而存在；老站的预发全部拆掉后（另行决定），连同 `true` 分支一起删除。
 
 ### D3 正式发布用到的两个脚本迁到 `scripts/deploy/`，旧 tag 回滚走旧路径
@@ -97,7 +97,7 @@ Wrangler 的绑定不从顶层继承，原来靠「staging 与 production 绑定
 
 ### D6 文档与技能的处理方式
 
-共享文档与技能里「模板自身预发」的段落加 `<!-- template-only:start/end -->`，生成器已有逻辑会在副本中删掉；衍生项目看到的默认流程是「本地演示 → 首次正式上线核对 → 正式发布」。`staging-neon.md`、`p2-staging-preparation.md` 在 `staging=false` 时不复制（指向它们的链接由现有逻辑改成说明文字），`resources.mjs` 的 Hyperdrive 提示改为按环境指向对应 runbook。`deploy-cloudflare` 技能：模板默认 `--env staging` 不变，衍生项目默认 `--env production`（首次上线走 D5 清单）。`template-sync` 技能的界面基线截图改为取正式环境当前版本或本地 main。
+共享文档与技能里「模板自身预发」的段落加 `<!-- template-only:start/end -->`，生成器已有逻辑会在副本中删掉；衍生项目看到的默认流程是「本地演示 → 首次正式上线核对 → 正式发布」。`staging-neon.md`、`p2-staging-preparation.md` 在 `staging=off` 时不复制（指向它们的链接由现有逻辑改成说明文字），`resources.mjs` 的 Hyperdrive 提示改为按环境指向对应 runbook。`deploy-cloudflare` 技能：模板默认 `--env staging` 不变，衍生项目默认 `--env production`（首次上线走 D5 清单）。`template-sync` 技能的界面基线截图改为取正式环境当前版本或本地 main。
 
 ### D8 其余默认带 staging 的脚本：只对实际存在的环境运行
 
@@ -125,13 +125,13 @@ Wrangler 的绑定不从顶层继承，原来靠「staging 与 production 绑定
 - [老项目同步时预发被误删] → D2 缺省值语义 + template-sync 测试覆盖「无 `staging` 键的记录同步后预发文件仍在」。
 - [删掉流水线文件即可跳过门禁] → 见 D1；模板仓库有守卫测试。
 - [故障注入只认 staging 标签，正式环境永远无法开启] → 这是现有安全设计（生产禁止），不变。
-- [生成器多一个组合] → 只有 `staging=true/false` 两种，verify 矩阵各留一个用例，老站拆完后删除 `true`。
+- [生成器多一个组合] → 只有 `staging=on/off` 两种，verify 矩阵各留一个用例，老站拆完后删除 `on`。
 
 ## Migration Plan
 
 1. 合并请求一（模板与老站行为不变，含本 change 文件）：脚本迁到 `scripts/deploy/` 并从发布工具调用；`check-release.mjs`、`check-wrangler-envs.mjs`、`check-plugins.mjs`、`growth:provision` 支持没有预发；工作流守卫；合并后核对 main 上 Deploy staging 成功。#776 未合并前不碰 `CF_VERSION_METADATA`；#776 合并后在随后的合并请求里补上「production 对顶层比对」纳入该绑定的用例。
-3. 合并请求二：生成器 `staging` 参数与新项目默认关闭、template-sync / 基准推断、`PROJECT_SETUP.md`、文档与技能、上线核对清单、升级说明；`pnpm test:create-project:verify` 全通过（含 `staging=false` 与 `staging=true` 各一）。
+3. 合并请求二：生成器 `staging` 参数与新项目默认关闭、template-sync / 基准推断、`PROJECT_SETUP.md`、文档与技能、上线核对清单、升级说明；`pnpm test:create-project:verify` 全通过（含 `staging=off` 与 `staging=on` 各一）。
 4. 发模板 MINOR（按现有发版门槛：Deploy staging 成功 + 完整 nightly + verify 7/7）。
 5. 通知三个衍生站：同步这一版不变；不动它们的预发。
 
-回滚：撤回对应合并请求即可，模板与老站从未改变行为。若在此期间已生成没有预发的新项目又需要预发，把它的 `.template-base.json` 里 `staging` 改为 `true` 后同步，即可得到预发配置（线上资源另建）。
+回滚：撤回对应合并请求即可，模板与老站从未改变行为。若在此期间已生成没有预发的新项目又需要预发，删掉它 `.template-base.json` 里的 `staging` 键后同步，即可得到预发配置（线上资源另建）。

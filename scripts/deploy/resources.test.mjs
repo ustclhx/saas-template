@@ -120,6 +120,15 @@ test('missing credentials explain the token permissions', async () => {
   assert.doesNotMatch(result.err, /Hyperdrive Write/)
 })
 
+test('production 缺 Hyperdrive 时指向正式数据库手册', async () => {
+  const { root } = repo(generatedTexts())
+  const result = await exec(root, ['--env', 'production'], { fake: fakeCloudflare() })
+  assert.equal(result.code, 1)
+  assert.match(result.err, /Hyperdrive HYPERDRIVE：期望名称 acme-hyperdrive-production/)
+  assert.match(result.err, /production-neon\.md §3a/)
+  assert.doesNotMatch(result.err, /staging-neon/)
+})
+
 test('first apply creates KV, R2 and queues in order, fails on Hyperdrive, then reruns cleanly', async () => {
   const { root, status } = repo(generatedTexts())
   const fake = fakeCloudflare()
@@ -137,6 +146,7 @@ test('first apply creates KV, R2 and queues in order, fails on Hyperdrive, then 
   )
   assert.match(first.err, /Hyperdrive HYPERDRIVE：期望名称 acme-hyperdrive-staging/)
   assert.match(first.err, /--create-hyperdrive/)
+  assert.match(first.err, /staging-neon\.md §3/)
   assert.equal(existsSync(join(root, 'apps', 'web', DEPLOY_CONFIG)), false)
 
   // 维护者在控制台建好 Hyperdrive 后重跑：沿用已建资源，不再创建

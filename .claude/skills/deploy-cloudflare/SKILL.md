@@ -5,7 +5,7 @@ description: 为本 SaaS 模板准备或部署 Cloudflare 环境，检查 Worker
 
 # Cloudflare 部署
 
-在含 `template.config.ts` 的项目根执行。技能接受 `--env <name>`（默认 staging）、`--domain <HTTPS主机名>`、`--admin-email <邮箱>`；这些是技能输入，不是新 shell CLI。读取 `apps/{web,jobs}/package.json` 获取当前包名，下面 `@saas/*` 示例在生成项目中替换为实际 scope。管理员邮箱仅作为受限 secret 输入，报告中脱敏。
+在含 `template.config.ts` 的项目根执行。技能接受 `--env <name>`（模板仓库默认 staging；新生成的项目不带预发，默认 production）、`--domain <HTTPS主机名>`、`--admin-email <邮箱>`；这些是技能输入，不是新 shell CLI。读取 `apps/{web,jobs}/package.json` 获取当前包名，下面 `@saas/*` 示例在生成项目中替换为实际 scope。管理员邮箱仅作为受限 secret 输入，报告中脱敏。
 
 本机可能另装有 Cloudflare / Neon 官方 skill 或 MCP，它们只作命令语法与平台能力参考；与本技能或所引 runbook 冲突时以本技能为准：先只读预检、写入前确认动作清单，不经 Cloudflare / Neon 的 API 类 MCP 写入资源，写操作使用仓库内 wrangler 与 runbook 命令。
 
@@ -13,10 +13,10 @@ description: 为本 SaaS 模板准备或部署 Cloudflare 环境，检查 Worker
 
 新站首次部署：准备新环境之前，先按 [docs/runbooks/launch-gate.md](../../../docs/runbooks/launch-gate.md) 确认本地 Demo 已验收，再往下做。
 
-完整阅读 `docs/07-infrastructure.md` 与 `docs/runbooks/sentry.md`。staging 读 `docs/runbooks/staging-neon.md`、`docs/runbooks/p2-staging-preparation.md`；production 读 `docs/runbooks/production-neon.md`。核对两个 Wrangler 文件与对应的 `.github/workflows/deploy-staging.yml` / `deploy-production.yml`；staging 部署契约见 `openspec/specs/staging-deployment/spec.md`。
+完整阅读 `docs/07-infrastructure.md` 与 `docs/runbooks/sentry.md`。production 读 `docs/runbooks/production-neon.md`，首次正式上线另读 `docs/runbooks/launch-gate.md`「正式环境首次上线核对」。核对两个 Wrangler 文件与 `.github/workflows/deploy-production.yml`。<!-- template-only:start -->模板与保留预发的项目：staging 读 `docs/runbooks/staging-neon.md`、`docs/runbooks/p2-staging-preparation.md`，核对 `.github/workflows/deploy-staging.yml`，部署契约见 `openspec/specs/staging-deployment/spec.md`。<!-- template-only:end -->
 
-1. 确认是新生成项目还是模板已有环境，核对账户/项目归属、部署分支、完整 SHA、环境和域名。原模板共享 staging 只由 main 成功 CI 自动发布，分支只能构建 dry-run；新项目不可复用模板资源 ID、账号、Gateway 或限流 namespace。staging / production 环境块中 KV、R2、队列由部署资源解析处理（`docs/07-infrastructure.md` §0「部署资源自动解析」），Hyperdrive、域名、vars 与凭据仍逐项配置；其他 `--env` 先规划完整环境块。
-2. 读 `template.config.ts` 与 `PROJECT_SETUP.md`（生成项目有此文件），按开关建立绑定与 secret **名称**清单。billing 要求 credits；AI 要求 billing/credits；关闭媒体跳过 Workflow 与媒体密钥，FILES 仍供清理 Cron 使用。故障注入仅模板 staging 验收使用，新环境常规部署省略 `AI_FAULT_INJECTION`，production 禁止该项。
+1. 确认是新生成项目还是模板已有环境，核对账户/项目归属、部署分支、完整 SHA、环境和域名。新生成的项目不带预发，线上只有 production，上线前在本地演示里检查；首次正式发布在 `RELEASE_PHASE=testing` 下进行。<!-- template-only:start -->原模板共享 staging 只由 main 成功 CI 自动发布，分支只能构建 dry-run。<!-- template-only:end -->新项目不可复用模板资源 ID、账号、Gateway 或限流 namespace。各环境块中 KV、R2、队列由部署资源解析处理（`docs/07-infrastructure.md` §0「部署资源自动解析」），Hyperdrive、域名、vars 与凭据仍逐项配置；其他 `--env` 先规划完整环境块。
+2. 读 `template.config.ts` 与 `PROJECT_SETUP.md`（生成项目有此文件），按开关建立绑定与 secret **名称**清单。billing 要求 credits；AI 要求 billing/credits；关闭媒体跳过 Workflow 与媒体密钥，FILES 仍供清理 Cron 使用。故障注入只在本地验收与模板 staging 使用，新环境常规部署省略 `AI_FAULT_INJECTION`，production 禁止该项。
 3. 用部署资源解析的只读计划核对 KV、R2、队列与 Hyperdrive：它按约定名称查找，列出每个绑定的期望名称、来源（已固定 / 按名称找到 / 待创建 / 不能自动创建）与 ID，不创建资源，只写已 gitignore 的部署配置。
    它读取进程环境的 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`（`wrangler login` 不能代替）；缺凭据时退出 1 并列出所需令牌权限，记录缺口后交用户提供令牌再续跑。
    全部已固定 ID 的环境不调用 API。Worker、Workflow 与 secret 名称仍用 wrangler 只读命令核对，先读对应 `--help`，外部返回只保留资源身份和缺项，隐藏连接详情与邮箱。
@@ -30,7 +30,7 @@ pnpm --dir apps/web exec wrangler secret list --env <env> --format json
 pnpm --dir apps/jobs exec wrangler secret list --env <env> --format json
 ```
 
-`pnpm staging:check-secrets` 只针对 staging 且按原模板默认功能检查 secret 名称；关闭 OAuth/支付等时根据实际开关解释缺项，其他 env 用上面参数化列表。它不读取 secret 值，也不是源码泄漏扫描。
+<!-- template-only:start -->`pnpm staging:check-secrets` 只针对 staging 且按原模板默认功能检查 secret 名称；关闭 OAuth/支付等时根据实际开关解释缺项，其他 env 用上面参数化列表。它不读取 secret 值，也不是源码泄漏扫描。<!-- template-only:end -->
 
 4. 只做本地构建验证。确认依赖已安装、工作树干净；构建不加载真实迁移凭据，不上传 Sentry source map。构建使用不可达的本地数据库占位环境，保留营销页降级。`APP_VERSION` 使用 `git rev-parse HEAD` 的完整 SHA，`CLOUDFLARE_ENV` 与所选 Wrangler 环境一致。
    构建读取第 3 步 plan 写出的 `wrangler.deploy.json`（与流水线一致）；plan 仍有缺项、没有写出部署配置时，先报告缺口，不改用已提交的占位 ID 构建。
@@ -57,16 +57,16 @@ pnpm --dir apps/web exec wrangler deploy --config dist/server/wrangler.json --no
 
 | 资源 | 执行入口与完成条件 |
 | --- | --- |
-| Neon Postgres 17 | 按 `docs/runbooks/staging-neon.md` §1–2 创建 staging 项目/库；production 同时按 `docs/runbooks/production-neon.md` §1–2 核对生产隔离与凭据，SQL 建受限 app/migrator/readonly；Console 创建角色默认带 neon_superuser，不能直接用作 app。先核对目标库、角色 flags/owner；业务走 app、迁移走 migrator。非 pooled TLS 直连，无 D1、无需 Tunnel。 |
-| Hyperdrive 两个 | 部署资源解析只按约定名称（`<前缀>hyperdrive<后缀>` / `<前缀>hyperdrive-cached<后缀>`）查找，缺失即失败。两种做法：① 用户在已授权的控制台按 `docs/runbooks/staging-neon.md` §3 输入受保护 app 连接，分别关闭缓存、开启缓存 max_age=60，并回填两 app 同一环境 HYPERDRIVE/HYPERDRIVE_CACHED ID；② 仅限本地手动：`pnpm deploy:resources --env <env> --apply --create-hyperdrive`，连接串经进程环境 `HYPERDRIVE_APP_URL` 由用户安全输入，不进入 argv 或输出，CI 不使用此开关。agent 只记录名称、ID 与缓存状态。 |
-| KV CACHE、R2 FILES、EMAIL/EVENTS 队列（含死信队列） | 由 `pnpm deploy:resources --env <env> --apply` 按约定名称创建（staging 流水线每次部署前自动运行）；production 只由维护者本地加 `--allow-production` 一次性补齐，CI 只查找。核对 plan 中的名称与前缀属于本项目后再执行；创建后不回填 `wrangler.jsonc`，已填的真实 ID 不要删除。R2 保持私有；媒体开启时按 `scripts/deploy/files-cors.json` 的新 APP_URL 配 CORS 和仅该桶的 S3 token（通过安全输入）。 |
-| CI 令牌权限 | GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 增加 KV / R2 / Queues 写权限与 Hyperdrive 读权限；`production` environment 的令牌只加这四类读权限。全部已固定 ID 的环境无需新增。权限名见 `docs/07-infrastructure.md` §0。 |
+| Neon Postgres 17 | production 按 `docs/runbooks/production-neon.md` §1–3 建项目/库、核对隔离与凭据，SQL 建受限 app/migrator/readonly（带预发的项目，staging 另见预发数据库手册）；Console 创建角色默认带 neon_superuser，不能直接用作 app。先核对目标库、角色 flags/owner；业务走 app、迁移走 migrator。非 pooled TLS 直连，无 D1、无需 Tunnel。 |
+| Hyperdrive 两个 | 部署资源解析只按约定名称（`<前缀>hyperdrive<后缀>` / `<前缀>hyperdrive-cached<后缀>`）查找，缺失即失败。两种做法：① 用户在已授权的控制台按 `docs/runbooks/production-neon.md` §3a 输入受保护 app 连接，分别关闭缓存、开启缓存 max_age=60，并回填两 app 同一环境 HYPERDRIVE/HYPERDRIVE_CACHED ID；② 仅限本地手动：`pnpm deploy:resources --env <env> --apply --create-hyperdrive`，连接串经进程环境 `HYPERDRIVE_APP_URL` 由用户安全输入，不进入 argv 或输出，CI 不使用此开关。agent 只记录名称、ID 与缓存状态。 |
+| KV CACHE、R2 FILES、EMAIL/EVENTS 队列（含死信队列） | production 由维护者在本地运行 `pnpm deploy:resources --env production --apply --allow-production` 一次性补齐，CI 只查找（带预发的项目 staging 流水线每次部署前自动 `--apply`）。核对 plan 中的名称与前缀属于本项目后再执行；创建后不回填 `wrangler.jsonc`，已填的真实 ID 不要删除。R2 保持私有；媒体开启时按 `scripts/deploy/files-cors.json` 的新 APP_URL 配 CORS 和仅该桶的 S3 token（通过安全输入）。 |
+| CI 令牌权限 | `production` environment 的 `CLOUDFLARE_API_TOKEN` 只加 KV / R2 / Queues / Hyperdrive 四类读权限（带预发的项目 `staging` environment 的令牌另加 KV / R2 / Queues 写权限）。全部已固定 ID 的环境无需新增。权限名见 `docs/07-infrastructure.md` §0。 |
 | Workers / Workflow | 在配置中声明明确 Worker 名；jobs 定义 Workflow，web 同名并用 `script_name` 指向 jobs。Workflow 随 jobs 发布创建，没有 `wrangler workflows create` 命令。 |
 | RL_AUTH/RL_AI/RL_API | 在 web 环境分配独立整数 namespace_id，与已有绑定核对不冲突；只防刷，不实现配额。 |
 | 邮件通道 | jobs 三个环境已声明 `send_email` 绑定 `EMAIL`，不开通也能部署。选 `EMAIL_TRANSPORT=cloudflare` 时：只读用 `wrangler email sending list <域名>` 查开通状态；开通 `wrangler email sending enable <域名>` 会写 DNS（退信子域 MX/SPF/DKIM，无 DMARC 时加 `p=reject`），列入写入清单；发给任意收件人需 Workers Paid；不需要 `RESEND_API_KEY`，newsletter 需要 resend 通道。见 `docs/07-infrastructure.md` §4。 |
-| 域名/vars | 非敏感 APP_URL、R2/Gateway ID、TURNSTILE_SITE_KEY、EMAIL_FROM、SENTRY_ENVIRONMENT、PAYMENT_MODE 放对应环境 vars；域名用 Worker custom domain 配置（当前 schema/help 核验后编辑 routes），核对 DNS/TLS 与 OAuth/Webhook 回调。staging 保持 test；live 支付另按 `docs/05-billing.md` 的生产清单确认。 |
+| 域名/vars | 非敏感 APP_URL、R2/Gateway ID、TURNSTILE_SITE_KEY、EMAIL_FROM、SENTRY_ENVIRONMENT、PAYMENT_MODE 放对应环境 vars；域名用 Worker custom domain 配置（当前 schema/help 核验后编辑 routes），核对 DNS/TLS 与 OAuth/Webhook 回调。本地与 staging 保持 test；live 支付另按 `docs/05-billing.md` 的生产清单确认。 |
 
-bindings/vars 不从顶层继承，复制完整所需环境块并逐项更新，不能只新增 name。新环境不沿用模板 staging 的 reduced Cron 除非用户选择；心跳核验按实际调度。
+bindings/vars 不从顶层继承，复制完整所需环境块并逐项更新，不能只新增 name。新环境 Cron 档位按成本基线与用户选择；心跳核验按实际调度。
 
 secret 来源与归属见 quick-start 和 `docs/07-infrastructure.md` §4。对获准缺项在对应 app 执行交互输入（真值不写参数、vars、PR、日志）：
 
@@ -79,7 +79,7 @@ web 包括 BETTER_AUTH_SECRET、可选 BOOTSTRAP_ADMIN_EMAILS、所选 OAuth/Tur
 ## 4. 迁移、发布与验收
 
 1. 从受保护环境读取新库 migrator URL（禁用 tracing，禁止输出连接串），核对库名/角色后以 `MIGRATION_DATABASE_URL` 进程环境运行 `pnpm --filter @saas/db db:migrate`。billing 开启才从受保护输入取得目标app URL，先核对 current_database/current_user，再显式设置 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` 进程环境运行 `pnpm billing:seed`；seed 不读取 DATABASE_URL/MIGRATION_DATABASE_URL，不让它回退到当前 `.env.worktree`。首次 free.models=[]，重跑保留既有模型授权。`billing:sync` 会调用支付平台，单独确认测试模式/目标账户后才运行。
-2. 原模板走 main CI 自动发布；新项目配置好的 staging 同样走 `.github/workflows/deploy-staging.yml`，先核对 STAGING_URL、GitHub environment、secrets 和所部署 SHA。获授权重发已合入 main 的版本：`gh workflow run deploy-staging.yml --ref main`。production 按 `docs/runbooks/production-neon.md` §7 的 staging 成功门、`v*` tag 与 environment 审批发布及回滚；其他环境由已审阅的发布方案承载。
+2. production 按 `docs/runbooks/production-neon.md` §7 的 `v*` tag 与 environment 审批发布及回滚（仓库带预发时还要求该提交 staging 发布成功）。新项目首次正式发布在 `RELEASE_PHASE=testing` 下进行，发布后按 `docs/runbooks/launch-gate.md`「正式环境首次上线核对」逐条核对，全部通过再切 `live`。<!-- template-only:start -->原模板 staging 走 main CI 自动发布（`.github/workflows/deploy-staging.yml`），先核对 STAGING_URL、GitHub environment、secrets 和所部署 SHA；获授权重发已合入 main 的版本：`gh workflow run deploy-staging.yml --ref main`。<!-- template-only:end -->其他环境由已审阅的发布方案承载。
 3. 明确允许手工部署的新环境，沿现有 workflow 的资源解析、构建与 Sentry 步骤制作同 SHA 产物，迁移 → jobs → web；部署注入后的产物，不再重建：
 
 ```sh
@@ -90,7 +90,7 @@ pnpm --filter @saas/web exec wrangler deploy --config dist/server/wrangler.json 
 node scripts/deploy/wait-healthy.mjs https://<domain>/api/health <full-sha>
 ```
 
-4. 版本门要求 HTTP200、db.up、完整 SHA 相等。核对 jobs 心跳按调度推进（模板 staging reduced 是半小时，不要求10分钟），注册/登录/个人空间与所启功能冒烟。staging 浏览器配置先核对 `apps/web/playwright.config.ts` 的 URL 来源，再运行 `pnpm --filter @saas/web exec playwright test --project staging`。
+4. 版本门要求 HTTP200、db.up、完整 SHA 相等。核对 jobs 心跳按调度推进（reduced 档是半小时，不要求10分钟），注册/登录/个人空间与所启功能冒烟。production 只读冒烟：`PRODUCTION_URL=<URL> pnpm --filter @saas/web exec playwright test --project production`。<!-- template-only:start -->staging 浏览器配置先核对 `apps/web/playwright.config.ts` 的 URL 来源，再运行 `pnpm --filter @saas/web exec playwright test --project staging`。<!-- template-only:end -->
 5. BOOTSTRAP_ADMIN_EMAILS 仅 web secret；名单内账号已验证且未封禁才提升。注册→验证邮箱→重新登录→访问 `/admin`，核对 bootstrap 审计。移除名单不自动撤权。按 quick-start 完成模型、套餐授权、余额与首个 AI 调用；缺凭据标记待验收。
 
 ## 故障与完成条件
