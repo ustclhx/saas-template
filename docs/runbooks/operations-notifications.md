@@ -105,7 +105,8 @@ Idempotency-Key: <event>:<sourceId>
   这时页面不受影响（设置、公告、模型列表的缓存写失败只记日志，照样返回已查到的值）。Workers 运行时对 KV 写失败只给 HTTP 状态，
   同键限流和账户额度用完都可能是 429，适配层不做猜测，一律计数，宁可偶发多报也不漏报真实故障。
 - **收到后**：收到 429 引起的告警时，看 Cloudflare 后台的 KV 用量与 Cloudflare 服务状态。若同一时段有扫描突发，且几分钟内自行停止、
-  用量与状态正常，可视为突发限流，不用处理（日志 `cache.kv.same_key_rate_limited` 是所有 429 的通用日志，不能单凭它判断是同键限流）。
+  用量与状态正常，可视为突发限流，不用处理。日志 `cache.kv.same_key_rate_limited` 只是带重试的写入重试耗尽时的 429 日志，
+  不区分同键限流与账户额度；`retry: false` 的写入（如定价缓存）不出这条日志，但照样计入告警。排查以 KV 用量与服务状态为准，不能单凭这条日志判断。
   其他情况在 Cloudflare 后台看 KV 的状态与 Workers 日志里的 `auth.session_cache_write_failed`；自托管看 Valkey 是否在线
   （`/api/health` 的 cache 依赖）。会话以数据库为准，缓存里残留的会话副本读到时会被拒绝并清掉；删号的缓存清单由 jobs 心跳继续重试。
 - **健康检查**：Cloudflare 的 `/api/health` 不加 KV 检查。健康检查会被拨测频繁调用，每次读写 KV 有费用，KV 的故障也常是个别地区、

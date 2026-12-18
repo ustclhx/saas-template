@@ -50,9 +50,17 @@ describe('stripeApi 报错', () => {
 describe('deleteTestClock', () => {
   it.each([
     ['带 resource_missing', { error: { code: 'resource_missing', message: 'No such clock' } }],
-    ['正文为空或无法解析', {}],
+    ['正文为空对象', {}],
+    ['正文为 JSON null', null],
+    ['正文为数组', []],
+    ['正文为字符串', 'gone'],
   ])('HTTP 404（%s）视为已删，不依赖响应正文', async (_name, body) => {
     fetchMock.mockResolvedValueOnce(json(404, body))
+    await expect(deleteTestClock('clock_gone')).resolves.toBeUndefined()
+  })
+
+  it('HTTP 404 且正文无法解析也视为已删', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>not found</html>', { status: 404 }))
     await expect(deleteTestClock('clock_gone')).resolves.toBeUndefined()
   })
 

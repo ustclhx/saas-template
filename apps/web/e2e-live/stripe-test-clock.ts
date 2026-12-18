@@ -73,12 +73,18 @@ export async function stripeApi<T = Record<string, unknown>>(
   }).catch(() => {
     throw new Error(`Stripe acceptance ${method} ${path.split('/')[0]} failed`)
   })
-  const result = (await response.json().catch(() => ({}))) as T & {
-    livemode?: boolean
-    error?: { code?: string; type?: string; message?: string }
+  // 正文可能是 null、数组或无法解析：只当对象读，其余按空对象处理，不在报错路径上再抛读属性错误
+  const parsed: unknown = await response.json().catch(() => null)
+  const result = (parsed !== null && typeof parsed === 'object' ? parsed : {}) as T & {
+    livemode?: unknown
+    error?: unknown
   }
   if (!response.ok) {
-    const code = safeErrorCode(result.error?.code ?? result.error?.type)
+    const error =
+      result.error !== null && typeof result.error === 'object'
+        ? (result.error as { code?: unknown; type?: unknown })
+        : {}
+    const code = safeErrorCode(error.code ?? error.type)
     throw new StripeAcceptanceError(
       `Stripe acceptance ${method} ${path.split('/')[0]} returned HTTP ${response.status}${code ? ` ${code}` : ''}`,
       response.status,
