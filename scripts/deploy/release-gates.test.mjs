@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { submitIndexNow } from '../production/submit-indexnow.mjs'
 import { checkSiteIsolation, expectedFromWrangler } from './check-site-isolation.mjs'
 import { waitHealthy } from './wait-healthy.mjs'
@@ -494,8 +495,11 @@ test('gate expectations for pvuv follow the env vars and turn off only with anal
   assert.deepEqual(await expected("features: { analytics: 'posthog' }"), on)
   assert.deepEqual(await expected('features: { blog: true }'), on)
   assert.deepEqual(await expected('features: { analytics: false }'), ['', ''])
-  // 模板自己的配置：两个环境都为空值
-  for (const environment of ['staging', 'production']) {
+  // 本仓库自己的配置：实际存在的环境（不带预发的项目只有 production）都为空值
+  const own = parseJsonc(
+    await readFile(new URL('../../apps/web/wrangler.jsonc', import.meta.url), 'utf8'),
+  )
+  for (const environment of ['staging', 'production'].filter((name) => own.env?.[name])) {
     const { pvuvSite, pvuvSites } = expectedFromWrangler(environment)
     assert.deepEqual([pvuvSite, pvuvSites], ['', ''])
   }
