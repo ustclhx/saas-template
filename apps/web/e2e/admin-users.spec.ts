@@ -5,6 +5,7 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { actionDb, actor } from './billing-actions-helper.ts'
 import {
   adminMessage,
+  detailValue,
   fixtureDb,
   grantStepUp,
   message,
@@ -355,13 +356,9 @@ test('空间详情展示积分、重叠订阅，并恢复原 owner 的访问', a
       .and(page.locator(`a[href$="/admin/workspaces/${workspaceId}"]`))
       .click()
     await expect(page.locator('strong').filter({ hasText: 'Overlapping period' })).toHaveCount(2)
-    // 数字后不许再接数字或千分位：「100」「1,000」不能满足「10」
-    await expect(page.locator('dl')).toContainText(
-      new RegExp(`${adminMessage('admin_held_credits')}10(?![\\d,])`),
-    )
-    await expect(page.locator('dl')).toContainText(
-      new RegExp(`${adminMessage('admin_credit_debt')}10(?![\\d,])`),
-    )
+    // 按字段名找到对应的值，整格精确比较：「100」「1,000」不能满足「10」
+    await expect(detailValue(page, adminMessage('admin_held_credits'))).toHaveText('10')
+    await expect(detailValue(page, adminMessage('admin_credit_debt'))).toHaveText('10')
     await expect(page.getByRole('heading', { name: 'Credit batches' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Recent credit ledger' })).toBeVisible()
     await page

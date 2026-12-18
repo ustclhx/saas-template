@@ -4,7 +4,7 @@
 // - fast：PR 还没打「可以合并」标签，只跑快检查（lint、类型检查、单元与包测试）；
 //   打标签后（及其后每次推送）走 full，整套检查在合并前跑一次（docs/ci.md §2）。
 // - reuse：main 上的 push 提交与其 PR 已成功全量测试过的合并树完全相同，跳过重复测试。
-// 另输出 node：Node 目标的三个 job（NODE_JOBS）是否运行。PR 的整套检查只在改动命中 Selfhost images 的
+// 另输出 node：Node 目标的三个 job（NODE_JOBS）是否运行；仓库有没有这几项看 ci.yml 声明的 CI_NODE_JOBS。PR 的整套检查只在改动命中 Selfhost images 的
 // 路径表时运行；main push 一律运行（不看路径、文档或复用），每个可发版提交都有 Node 结果；手动运行与回退也运行（docs/ci.md §2）。
 // 任何不确定（缺数据、API 失败、事件不认识、树不一致）都回退 full；脚本自身从不因此失败。
 import { execFileSync } from 'node:child_process'
@@ -56,6 +56,15 @@ export async function pullRequestPaths(text) {
   } catch {
     return null
   }
+}
+
+/**
+ * 仓库有没有 Node 目标：读 ci.yml 的 changes 作业里显式声明的 CI_NODE_JOBS（空格分隔的 job id），不在运行时解析 YAML，
+ * 不装依赖的运行（main push、未打标签的 PR）也判得准。声明与 jobs 一致由 workflows.test.mjs 守着。
+ * 只有声明存在且为空时才返回 false（衍生项目删掉了自托管交付层）；没有声明（旧 workflow）按有处理，计划照旧按路径表决定。
+ */
+export function hasNodeJobs(declared) {
+  return typeof declared !== 'string' || declared.split(/[\s,]+/).some(Boolean)
 }
 
 /** GitHub 路径过滤：按顺序匹配，! 开头的排除前面的匹配 */
@@ -201,6 +210,7 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
  *          changed: (from: string, to: string) => string[], isAncestor: (a: string, b: string) => boolean,
  *          exists: (rev: string) => boolean, readDocsPathsConfig?: () => string | undefined,
  *          readImagePathsWorkflow?: () => string | undefined },
+ *   nodeJobs?: string,
  *   api: Parameters<typeof findReuse>[0]['api'],
  *   onWarning?: (message: string) => void,
  * }} input
@@ -208,11 +218,24 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
  */
 export async function plan(input) {
   const result = await planMode(input)
-  // 只有 PR 按路径表决定；main push、手动运行与其他事件一律跑 Node 目标
+  // 仓库没有 Node 目标时一律如实输出 false（含计划失败的回退）；否则只有 PR 按路径表决定，main push、手动运行与其他事件一律跑
+  if (!hasNodeJobs(input.nodeJobs)) return { ...result, node: false }
   return input.event === 'pull_request' ? result : { ...result, node: true }
 }
 
-async function planMode({ event, ref, sha, repo, prHead, before, prLabels, git, api, onWarning }) {
+async function planMode({
+  event,
+  ref,
+  sha,
+  repo,
+  prHead,
+  before,
+  prLabels,
+  nodeJobs,
+  git,
+  api,
+  onWarning,
+}) {
   let tree = ''
   try {
     tree = git.tree(sha)
@@ -245,6 +268,14 @@ async function planMode({ event, ref, sha, repo, prHead, before, prLabels, git, 
           tree,
           node: false,
           reason: `${paths.length} 个变更文件包含代码或配置；未打「${READY_LABEL}」标签，只跑快检查`,
+        }
+      // 仓库没有 Node 目标（衍生项目删掉了自托管交付层）：不读路径表，说明里也不提 Node 目标
+      if (!hasNodeJobs(nodeJobs))
+        return {
+          mode: 'full',
+          tree,
+          node: false,
+          reason: `已打「${READY_LABEL}」标签，跑合并前整套检查`,
         }
       let images
       try {
@@ -395,6 +426,7 @@ async function main(argv, env) {
     prHead: env.PR_HEAD_SHA,
     before: env.PUSH_BEFORE,
     prLabels: parseLabels(env.PR_LABELS),
+    nodeJobs: env.CI_NODE_JOBS,
     git: localGit,
     api,
     onWarning: (message) => report(env, `警告：${message}`),

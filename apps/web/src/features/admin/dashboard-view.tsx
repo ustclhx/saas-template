@@ -541,7 +541,9 @@ function Metrics({
           formatValue={number}
           formatAxis={axisNumber}
           tooltip={(point) => (
-            <div className="sc-tooltip-value">{people(point.values[0] ?? 0)}</div>
+            <div className="sc-tooltip-value" data-testid="registrations-tooltip-count">
+              {people(point.values[0] ?? 0)}
+            </div>
           )}
         />
         <StackedBarChart

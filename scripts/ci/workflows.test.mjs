@@ -85,29 +85,121 @@ function jobBlock(text, id) {
   return new RegExp(`^ {2}${id}:\\n((?: {4}.*\\n|\\n)+)`, 'm').exec(text)?.[1] ?? ''
 }
 
-test('ci.yml 的 Node 目标按 plan 的 node 输出运行，tested 不因它们跳过而跳过', () => {
-  const text = workflow('ci.yml')
-  assert.match(jobBlock(text, 'changes'), /node: \$\{\{ steps\.plan\.outputs\.node \}\}/)
-  // 带标签的 PR 要用根依赖 yaml 解析路径表，changes 必须在这类运行里装依赖
-  assert.match(
-    jobBlock(text, 'changes'),
-    /- if: github\.event_name == 'pull_request' && contains\(github\.event\.pull_request\.labels\.\*\.name, '[^']+'\)\n {8}uses: \.\/\.github\/actions\/setup-workspace/,
-    'changes：带「可以合并」的 PR 要装依赖（plan.mjs 用 yaml 解析 Selfhost images 路径表）',
+/** ci.yml 实际有哪些 Node 目标 job，与 changes 作业 plan 步骤声明的 CI_NODE_JOBS（按 YAML 语义解析，锚点、注释、引号都按规范） */
+function nodeJobsOf(text) {
+  const jobs = parse(text, { merge: true })?.jobs
+  assert.ok(jobs && typeof jobs === 'object' && !Array.isArray(jobs), 'ci.yml 要有 jobs 映射')
+  const plan = jobs.changes?.steps?.find((step) => step?.id === 'plan')
+  return {
+    actual: NODE_JOBS.filter((id) => Object.hasOwn(jobs, id)),
+    declared: plan?.env?.CI_NODE_JOBS,
+  }
+}
+
+/** 声明只与实际存在的 Node 目标 job 比较；不一致时报错直接给出应写的值 */
+function assertNodeJobsDeclared(text) {
+  const { actual, declared } = nodeJobsOf(text)
+  const expected = actual.length ? actual.join(' ') : "''"
+  const fix = `ci.yml：changes 作业 plan 步骤的 env 应写 CI_NODE_JOBS: ${expected}（按 ci.yml 实际存在的 Node 目标作业；声明不对时 plan.mjs 的 node 输出与说明会错）`
+  assert.equal(typeof declared, 'string', fix)
+  assert.deepEqual(
+    declared
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .sort(),
+    [...actual].sort(),
+    fix,
   )
-  for (const id of NODE_JOBS)
+  return actual
+}
+
+/** Node 目标的运行规则：只检查 ci.yml 里实际存在的 Node 目标作业（衍生项目可以全部删掉） */
+function assertNodeJobRules(text) {
+  const actual = assertNodeJobsDeclared(text)
+  assert.match(jobBlock(text, 'changes'), /node: \$\{\{ steps\.plan\.outputs\.node \}\}/)
+  // 有 Node 目标时，带标签的 PR 要用根依赖 yaml 解析路径表，changes 必须在这类运行里装依赖
+  if (actual.length > 0)
+    assert.match(
+      jobBlock(text, 'changes'),
+      /- if: github\.event_name == 'pull_request' && contains\(github\.event\.pull_request\.labels\.\*\.name, '[^']+'\)\n {8}uses: \.\/\.github\/actions\/setup-workspace/,
+      'changes：带「可以合并」的 PR 要装依赖（plan.mjs 用 yaml 解析 Selfhost images 路径表）',
+    )
+  for (const id of actual)
     assert.match(
       jobBlock(text, id),
       /^ {4}if: needs\.changes\.outputs\.node == 'true'$/m,
       `${id}：何时运行由 plan.mjs 的 node 输出决定（docs/ci.md §2）`,
     )
   const tested = jobBlock(text, 'tested')
-  for (const id of NODE_JOBS) assert.match(tested, new RegExp(`needs: \\[.*\\b${id}\\b`))
+  for (const id of actual)
+    assert.match(tested, new RegExp(`needs: \\[.*\\b${id}\\b`), `tested：要等 ${id}`)
   assert.match(
     tested,
     /if: \$\{\{ !failure\(\) && !cancelled\(\) && needs\.changes\.outputs\.mode == 'full' \}\}/,
     'tested：Node 目标按规则跳过时仍要记录被测树，不能用默认的 success()',
   )
+  return actual
+}
+
+/** 删掉指定的 Node 目标作业及其在 needs 里的引用（由仓库 ci.yml 得到衍生项目形态） */
+function withoutJobs(text, ids) {
+  let out = text
+  for (const id of ids) {
+    out = out.replace(new RegExp(`^ {2}${id}:\\n(?: {4}.*\\n|\\n)+`, 'm'), '')
+    out = out.replace(new RegExp(`, ${id}\\b`, 'g'), '')
+  }
+  return out
+}
+
+test('ci.yml 的 Node 目标按 plan 的 node 输出运行，tested 不因它们跳过而跳过', () => {
+  const text = workflow('ci.yml')
+  assert.ok(text.includes('jobs:'), '读到的 ci.yml 不能为空')
+  assertNodeJobRules(text)
   assert.equal(IMAGE_PATHS_WORKFLOW, '.github/workflows/selfhost-images.yml')
+})
+
+test('删掉 Node 目标作业的完整 ci.yml：清空 CI_NODE_JOBS 前报错并给出正确写法，清空后通过', () => {
+  const real = workflow('ci.yml')
+  const derived = withoutJobs(real, NODE_JOBS)
+  assert.deepEqual(nodeJobsOf(derived).actual, [], '夹具里不能再有 Node 目标作业')
+  assert.throws(() => assertNodeJobRules(derived), /应写 CI_NODE_JOBS: ''/)
+  const cleared = derived.replace(/^( +CI_NODE_JOBS:).*$/m, "$1 ''")
+  assert.notEqual(cleared, derived)
+  assert.deepEqual(assertNodeJobRules(cleared), [])
+  // 只删了一个作业：报错给出剩下的两项
+  assert.throws(
+    () => assertNodeJobRules(withoutJobs(real, ['node-build'])),
+    /应写 CI_NODE_JOBS: node-web node-jobs（/,
+  )
+})
+
+test('CI_NODE_JOBS 一致性检查：衍生项目形态、锚点、行尾注释与引号键都判得对', () => {
+  const changes = (declared) => `  changes:
+    steps:
+      - id: plan
+        env:
+          CI_NODE_JOBS: ${declared}
+        run: node scripts/ci/plan.mjs
+`
+  // 衍生项目删掉了 Node 目标：声明为空才通过
+  const derived = `jobs:\n${changes("''")}  lint: # 行尾注释\n    steps:\n      - run: echo node-web\n`
+  assert.deepEqual(assertNodeJobsDeclared(derived), [])
+  assert.throws(() => assertNodeJobsDeclared(derived.replace("''", 'node-web')), /CI_NODE_JOBS/)
+  // 锚点与合并键：job 由别名展开也算实际存在
+  const anchored = `x-node: &node\n  runs-on: ubuntu-latest\njobs:\n${changes('node-web node-jobs')}  "node-web": # 注释\n    <<: *node\n  'node-jobs': *node\n`
+  assert.deepEqual(assertNodeJobsDeclared(anchored), ['node-web', 'node-jobs'])
+  assert.throws(
+    () => assertNodeJobsDeclared(anchored.replace('node-web node-jobs', "''")),
+    /CI_NODE_JOBS/,
+  )
+  // 声明本身用锚点引用
+  const aliasDecl = `x-ids: &ids node-web\njobs:\n${changes('*ids')}  node-web: {}\n`
+  assert.deepEqual(assertNodeJobsDeclared(aliasDecl), ['node-web'])
+  // 没有声明
+  assert.throws(
+    () => assertNodeJobsDeclared('jobs:\n  changes:\n    steps:\n      - id: plan\n'),
+    /应写 CI_NODE_JOBS: ''/,
+  )
 })
 
 test('Selfhost images 与 disabled features 在 PR 上只随「可以合并」标签运行', () => {

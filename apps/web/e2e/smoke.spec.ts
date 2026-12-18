@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import {
   APP_URL,
   login,
@@ -10,6 +10,14 @@ import {
 } from './fixtures.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
+
+/**
+ * 账单页余额：按文案键拼出「标签 + 数字」，与元素全文精确比较（「100,000」不能满足「100」），不依赖余额数字所在的标签结构。
+ * 衍生项目改了余额文案只要沿用 billing_page_available 就不用改；换成别的文案键时改这里。
+ */
+function availableCredits(page: Page, count: number) {
+  return page.getByText(`${message('billing_page_available')} ${count}`, { exact: true })
+}
 
 test('register, sign out/in, and buy a credit pack through the local provider', async ({
   page,
@@ -41,7 +49,7 @@ test('register, sign out/in, and buy a credit pack through the local provider', 
   await expect(page.getByTestId('current-user')).toContainText(email)
 
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
-  await expect(page.getByText('Available credits: 0', { exact: false })).toBeVisible()
+  await expect(availableCredits(page, 0)).toBeVisible()
   await chooseOption(page.getByRole('combobox', { name: 'Payment method', exact: true }), {
     value: 'stripe',
   })
@@ -52,7 +60,7 @@ test('register, sign out/in, and buy a credit pack through the local provider', 
   expect(providerRef?.startsWith('smoke:')).toBe(true)
   await page.getByRole('link', { name: 'Return to billing' }).click()
   // 回跳不能发积分，必须经过真实 Webhook 管线确认付款。
-  await expect(page.getByText('Available credits: 0', { exact: false })).toBeVisible()
+  await expect(availableCredits(page, 0)).toBeVisible()
   for (let delivery = 0; delivery < 2; delivery++) {
     const response = await context.request.post('/api/billing/webhooks/stripe', {
       headers: { 'x-smoke-payment': 'local-fixture' },
@@ -61,13 +69,7 @@ test('register, sign out/in, and buy a credit pack through the local provider', 
     expect(response.ok()).toBe(true)
   }
   await page.reload()
-  // 余额数字在独立元素里，精确比较，避免「100,000」满足「100」
-  await expect(
-    page
-      .locator('p')
-      .filter({ hasText: message('billing_page_available') })
-      .locator('strong'),
-  ).toHaveText('100')
+  await expect(availableCredits(page, 100)).toBeVisible()
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(2)
   expect(externalRequests).toEqual([])
 })
