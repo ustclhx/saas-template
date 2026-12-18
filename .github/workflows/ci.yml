@@ -150,6 +150,20 @@ jobs:
       - name: Check internal link graph
         if: needs.changes.outputs.mode == 'full'
         run: pnpm --filter @saas/web check:links
+      # Worker 服务端预算（docs/ci.md §3）：复用上面的生产构建产物，用 wrangler check startup 在本机测启动耗时，
+      # 与 scripts/worker-budget.json 的 gzip 体积与启动耗时上限比较；实测两个 Worker 合计约 10 秒
+      - name: Check Worker size and startup budget
+        id: worker-budget
+        if: needs.changes.outputs.mode == 'full'
+        run: pnpm check:worker-budget
+      # 超限时上传启动 CPU 剖析，下载后拖进 Chrome DevTools 或用 VS Code 打开看火焰图
+      - uses: actions/upload-artifact@v6
+        if: failure() && steps.worker-budget.outcome == 'failure'
+        with:
+          name: worker-startup-profiles
+          path: test-results/worker-budget/*.cpuprofile
+          retention-days: 7
+          if-no-files-found: ignore
 
   # pnpm test 拆成两个 job：web 的 vitest 最慢，且它与 jobs 共享 jobs.lastCronAt 键而在同一库中串行；
   # 各用独立的临时 Postgres 后可以并行。两个 job 合起来仍是 turbo run test 的全部任务。
