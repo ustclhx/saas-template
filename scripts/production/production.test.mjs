@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -116,6 +117,24 @@ test('web declares CF_VERSION_METADATA in every environment, checked one by one'
   }
   // jobs 不要求
   assert.deepEqual(checkEnvs('jobs', wrangler('jobs')), [])
+})
+
+test('an unterminated block comment is a parse error, not a hang', () => {
+  // 旧实现在这里死循环，同进程里的断言等不到结果：放进子进程并限时
+  const module = new URL('./check-wrangler-envs.mjs', import.meta.url).href
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { parseJsonc } from ${JSON.stringify(module)}
+try { parseJsonc('{ "name": "web" } /* tail'); console.log('parsed') }
+catch (error) { console.log(error.name + ': ' + error.message) }`,
+    ],
+    { encoding: 'utf8', timeout: 5_000 },
+  )
+  assert.equal(result.signal, null, '解析未闭合注释超时')
+  assert.match(result.stdout, /SyntaxError: Unterminated \/\* comment/)
 })
 
 test('check-wrangler-envs fails on a config that cannot be parsed instead of passing', async () => {

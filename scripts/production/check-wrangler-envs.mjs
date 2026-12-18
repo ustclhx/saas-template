@@ -41,7 +41,10 @@ export function parseJsonc(text) {
       while (i < text.length && text[i] !== '\n') i += 1
       out += '\n'
     } else if (char === '/' && text[i + 1] === '*') {
-      i = text.indexOf('*/', i + 2) + 1
+      const end = text.indexOf('*/', i + 2)
+      // 未闭合的块注释：indexOf 为 -1 会把下标拉回开头死循环，直接报解析错误
+      if (end < 0) throw new SyntaxError(`Unterminated /* comment at offset ${i}`)
+      i = end + 1
     } else out += char
   }
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))

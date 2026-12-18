@@ -3,7 +3,7 @@
 // 部署排队不丢运行，路径过滤覆盖任务直接读取的文件。
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, posix, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
@@ -253,11 +253,13 @@ function productionVerifyProblems(workflowDoc) {
   const find = (title) => steps.findIndex((step) => step.name === title)
   const problems = []
   const outputs = {}
-  // ${{ runner.temp }} 与 $RUNNER_TEMP 是同一个目录
+  // ${{ runner.temp }} 与 $RUNNER_TEMP 是同一个目录；./、/./、..、多余斜杠规范化后再比较
   const normalize = (path) =>
-    String(path ?? '')
-      .replace(/\$\{\{\s*runner\.temp\s*\}\}/g, '$RUNNER_TEMP')
-      .replace(/\$\{RUNNER_TEMP\}/g, '$RUNNER_TEMP')
+    posix.normalize(
+      String(path ?? '')
+        .replace(/\$\{\{\s*runner\.temp\s*\}\}/g, '$RUNNER_TEMP')
+        .replace(/\$\{RUNNER_TEMP\}/g, '$RUNNER_TEMP'),
+    )
   for (const [label, title] of [
     ['jobs', 'Deploy built jobs'],
     ['web', 'Deploy built web'],
@@ -287,9 +289,11 @@ function productionVerifyProblems(workflowDoc) {
   if (job['continue-on-error'] !== undefined && job['continue-on-error'] !== false)
     problems.push('deploy job 不得 continue-on-error')
   if (/\|\|\s*(true|:|exit 0)/.test(run)) problems.push('核对步骤不得吞掉失败（|| true）')
+  const args = [...run.matchAll(/--([\w-]+)(?:[\s=]+"?([^"\s]+)"?)?/g)]
   for (const label of ['jobs', 'web']) {
-    const arg = /--(\w+)\s+"?([^"\s]+)"?/g
-    const given = [...run.matchAll(arg)].find((match) => match[1] === label)?.[2]
+    const values = args.filter((match) => match[1] === label).map((match) => match[2])
+    if (values.length > 1) problems.push(`核对步骤重复给了 --${label}（${values.join('，')}）`)
+    const given = values[0]
     if (!given) problems.push(`核对步骤缺少 --${label}`)
     else if (outputs[label] && normalize(given) !== outputs[label])
       problems.push(`核对步骤的 --${label} ${given} 不是 ${label} 部署写出的 ${outputs[label]}`)
@@ -383,8 +387,53 @@ test('生产版本核对守卫：删健康步骤、禁用或吞掉核对、两�
       },
       /健康检查之后、冒烟之前/,
     ],
+    [
+      // 追加一个指向 web 输出的 --jobs：只看第一个参数会放过
+      (_steps, step) => {
+        step('Verify active Worker versions').run += ' --jobs "$RUNNER_TEMP/wrangler-web.ndjson"'
+      },
+      /重复给了 --jobs/,
+    ],
+    [
+      (_steps, step) => {
+        step('Verify active Worker versions').run += ' --web "$RUNNER_TEMP/wrangler-web.ndjson"'
+      },
+      /重复给了 --web/,
+    ],
+    [
+      // 两个部署的输出路径只差 /./：规范化前不同、实际是同一个文件
+      (_steps, step) => {
+        step('Deploy built jobs').env.WRANGLER_OUTPUT_FILE_PATH =
+          '${{ runner.temp }}/./wrangler-web.ndjson'
+      },
+      /同一份输出文件/,
+    ],
+    [
+      (_steps, step) => {
+        step('Deploy built jobs').env.WRANGLER_OUTPUT_FILE_PATH =
+          '${{ runner.temp }}/x/..//wrangler-web.ndjson'
+      },
+      /同一份输出文件/,
+    ],
   ]
   for (const [change, expected] of cases) assert.match(mutate(change), expected)
+  // 规范化不误报：等价写法的 --jobs 仍对得上
+  assert.deepEqual(
+    productionVerifyProblems(
+      (() => {
+        const doc = productionWorkflow()
+        const verify = doc.jobs.deploy.steps.find(
+          (step) => step.name === 'Verify active Worker versions',
+        )
+        verify.run = verify.run.replace(
+          '$RUNNER_TEMP/wrangler-jobs.ndjson',
+          '$RUNNER_TEMP/./wrangler-jobs.ndjson',
+        )
+        return doc
+      })(),
+    ),
+    [],
+  )
 })
 
 /** 本仓库脚本的相对 import 闭包 */

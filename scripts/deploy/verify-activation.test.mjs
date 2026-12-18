@@ -242,16 +242,92 @@ test('retries stop at the overall deadline even with attempts left', async () =>
   assert.match(output, /核对已到总时限 25 秒/)
 })
 
-test('jobs and web reading the same upload output are rejected before any query', async () => {
-  const { api, calls } = fakeApi({ 'web-production': [[WEB.versionId, 100]] })
+for (const [name, jobs] of [
+  ['the same upload output', WEB],
+  ['only the same Worker name', { workerName: WEB.workerName, versionId: JOBS.versionId }],
+  ['only the same version ID', { workerName: JOBS.workerName, versionId: WEB.versionId }],
+])
+  test(`jobs and web with ${name} are rejected before any query`, async () => {
+    const { api, calls } = fakeApi({
+      'web-production': [[WEB.versionId, 100]],
+      'jobs-production': [[JOBS.versionId, 100]],
+    })
+    let probes = 0
+    const { code, output } = await run({
+      api,
+      uploads: { jobs, web: WEB },
+      fetch: async () => {
+        probes += 1
+        return json({ workerVersionId: WEB.versionId })
+      },
+    })
+    assert.equal(code, 1)
+    assert.equal(calls.length, 0)
+    assert.equal(probes, 0)
+    assert.match(output, /各 Worker 必须读自己那一步的上传输出/)
+  })
+
+test('a hung first query is cut at the 15-second cap even with a longer overall budget', {
+  timeout: 5_000,
+}, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let aborted = false
+  const fetch = (_url, init) =>
+    new Promise((_resolve, reject) =>
+      init.signal.addEventListener('abort', () => {
+        aborted = true
+        reject(init.signal.reason)
+      }),
+    )
+  const api = createCloudflareApi({ token: 'tok', accountId: 'acct', fetch })
+  // 调用方给 120 秒（总时限剩余），单次仍不超过 15 秒
+  const pending = api.currentDeployment('jobs-production', { timeoutMs: 120_000 })
+  const settled = pending.then(
+    () => 'resolved',
+    (error) => error.message,
+  )
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  t.mock.timers.tick(14_999)
+  await flush()
+  assert.equal(aborted, false)
+  t.mock.timers.tick(1)
+  await flush()
+  const cutAt15s = aborted
+  // 失败时也把挂起的请求放掉，测试立即结束而不是挂住
+  t.mock.timers.tick(200_000)
+  assert.equal(cutAt15s, true, '首笔查询没有在 15 秒时中止')
+  assert.match(await settled, /Worker 部署 列表失败：请求超时/)
+})
+
+test('once the overall deadline passes no further deployment or health request is sent', async () => {
+  let clock = 0
+  const paths = []
+  let probes = 0
+  const fetch = async (input) => {
+    paths.push(new URL(input).pathname)
+    clock += 200_000 // 第一笔查询就耗尽总时限
+    return json({
+      success: true,
+      result: {
+        deployments: [{ id: 'd', versions: [{ version_id: JOBS.versionId, percentage: 100 }] }],
+      },
+    })
+  }
+  const api = createCloudflareApi({ token: 'tok', accountId: 'acct', fetch })
   const { code, output } = await run({
     api,
-    uploads: { jobs: WEB, web: WEB },
-    fetch: healthReturning(WEB.versionId),
+    now: () => clock,
+    timeoutMs: 120_000,
+    fetch: async () => {
+      probes += 1
+      return json({ workerVersionId: WEB.versionId })
+    },
   })
   assert.equal(code, 1)
-  assert.equal(calls.length, 0)
-  assert.match(output, /各 Worker 必须读自己那一步的上传输出/)
+  assert.deepEqual(paths, ['/client/v4/accounts/acct/workers/scripts/jobs-production/deployments'])
+  assert.equal(probes, 0)
+  assert.match(output, /::error::核对已到总时限 120 秒，未完成/)
+  assert.match(output, /排查：核对超过总时限/)
 })
 
 test('upload files yield the last deploy entry; config detects the binding', () => {

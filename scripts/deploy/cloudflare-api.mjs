@@ -176,15 +176,26 @@ export function createCloudflareApi({
     /**
      * Worker 当前承接流量的部署：列表第一项。只取第一页，不需要历史部署；
      * 返回 `{ id, versions: [{ versionId, percentage }] }`，Worker 还没有部署时为 null。
-     * 单次请求限时 `timeoutMs`，挂住的连接不会拖住发布。
+     * 单次请求限时取 `timeoutMs`（调用方剩余时间）与 DEPLOYMENT_TIMEOUT_MS 的较小值，调用方放不宽单次上限。
      */
     async currentDeployment(scriptName, { timeoutMs = DEPLOYMENT_TIMEOUT_MS } = {}) {
-      const payload = await request(
-        'deployment',
-        'list',
-        `/workers/scripts/${encodeURIComponent(scriptName)}/deployments?per_page=1`,
-        { signal: AbortSignal.timeout(timeoutMs) },
+      const limit = Math.max(1, Math.min(timeoutMs, DEPLOYMENT_TIMEOUT_MS))
+      const controller = new AbortController()
+      const timer = setTimeout(
+        () => controller.abort(new DOMException('timeout', 'TimeoutError')),
+        limit,
       )
+      let payload
+      try {
+        payload = await request(
+          'deployment',
+          'list',
+          `/workers/scripts/${encodeURIComponent(scriptName)}/deployments?per_page=1`,
+          { signal: controller.signal },
+        )
+      } finally {
+        clearTimeout(timer)
+      }
       const current = payload.result?.deployments?.[0]
       if (!current) return null
       return {

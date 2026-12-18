@@ -110,6 +110,8 @@ const HINTS = {
     '当前部署在多个版本间分流（有人用过 wrangler versions deploy 做灰度，或分流没有收尾）：只读查看 `wrangler deployments status --name <Worker>`，确认后重跑本次发布，让这次的版本占 100%。',
   mismatch:
     '部署后又有别的部署覆盖了这次版本（另一条流水线或手工 wrangler deploy / rollback）：只读查看 `wrangler deployments list --name <Worker>` 的作者与时间，弄清是谁之后重跑本次发布或按回滚说明处理。',
+  timeout:
+    '核对超过总时限：Cloudflare API 或健康接口响应过慢，稍后只读重跑本脚本确认；不要在超时状态下直接放行。',
   health:
     '健康接口的 Worker 版本与控制面不一致：边缘传播通常一分钟内完成；持续不一致时检查自定义域名是否绑到了别的 Worker，以及 web 的 version_metadata 绑定（CF_VERSION_METADATA）是否在该环境声明。',
 }
@@ -148,10 +150,21 @@ export async function verifyActivation({
   const remaining = () => Math.max(1, Math.floor(deadline - now()))
   let problems = []
   let attempt = 0
-  while (attempt < attempts) {
+  // 每次发请求前检查截止时间：过了就不再发后续查询，直接按超时失败
+  const expired = () => now() >= deadline
+  const timedOut = {
+    kind: 'timeout',
+    text: `核对已到总时限 ${Math.round(timeoutMs / 1000)} 秒，未完成`,
+  }
+  let outOfTime = false
+  while (attempt < attempts && !outOfTime) {
     attempt += 1
     problems = []
     for (const [label, upload] of entries) {
+      if (expired()) {
+        outOfTime = true
+        break
+      }
       try {
         problems.push(...(await checkWorker(api, label, upload, remaining())))
       } catch (error) {
@@ -163,6 +176,11 @@ export async function verifyActivation({
         }
         problems.push({ kind: 'api', text: `${label}：${error.message}` })
       }
+    }
+    if (!outOfTime && checkHealthVersion && healthUrl && uploads.web && expired()) outOfTime = true
+    if (outOfTime) {
+      problems.push(timedOut)
+      break
     }
     if (checkHealthVersion && healthUrl && uploads.web)
       problems.push(
