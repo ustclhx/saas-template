@@ -94,6 +94,6 @@ pnpm --filter @saas/web exec playwright test -c playwright.pvuv.config.ts
 ```
 
 它不在 CI 中运行：默认 Playwright 配置的 `testIgnore` 忽略 `pvuv.spec.ts`，nightly 的 `test:e2e`、CI 的 smoke 与部署流水线都不会选中它；
-`playwright.pvuv.config.ts` 设置了 `STAGING_URL` 或 `PRODUCTION_URL` 时直接报错，只对本地开发服务器运行。
+`playwright.pvuv.config.ts` 设置了 `PRODUCTION_URL`（或带预发项目的 `STAGING_URL`）时直接报错，只对本地开发服务器运行。
 原因是每次运行都要下载真实 f.js，结果随 pvuv 发版变化，放进合并检查会让无关 PR 失败；f.js 的变化由 nightly 的哈希巡检报警。
 在 PR 描述中写明运行结果。

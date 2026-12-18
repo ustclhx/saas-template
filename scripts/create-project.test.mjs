@@ -30,6 +30,7 @@ const {
   createProject,
   postprocessProject,
   projectOptions,
+  projectText,
   projectWorkflow,
   sortLockfileImporters,
 } = generatorSkip ? {} : await import('./create-project.mjs')
@@ -1165,6 +1166,53 @@ generatorTest('交付只保留项目基线与必需夹具，模板历史及远�
   assert.equal(manifest.scripts['create-project'], 'node scripts/create-project')
 })
 
+generatorTest('不带预发的副本：文档与技能不再引导预发步骤，标记全部去掉', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'bootstrap-no-staging-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const result = await createProject({
+    name: 'acme',
+    domain: 'acme.example',
+    target: 'cloudflare',
+    output: join(dir, 'acme'),
+  })
+  // 预发操作步骤的写法；说明「带预发的项目 / 模板」时才允许出现（drop-derived-staging）
+  const step =
+    /--env staging|deploy-staging|STAGING_URL|staging-neon|p2-staging-preparation|staging:check-secrets|deploy:staging|staging 验收|-staging\b/
+  const qualified = /带预发|保留预发|模板/
+  const problems = []
+  for (const path of await files(result.target)) {
+    const rel = relative(result.target, path)
+    if (!rel.endsWith('.md') || rel.startsWith('docs/upgrades/')) continue
+    if (!/^(?:docs|\.agents|\.claude)\/|^(?:README|PROJECT_SETUP|AGENTS)\.md$/.test(rel)) continue
+    const lines = (await readFile(path, 'utf8')).split('\n')
+    lines.forEach((line, index) => {
+      if (/<!-- (?:template|staging)-only:/.test(line))
+        problems.push(`${rel}:${index + 1} 残留标记`)
+      else if (step.test(line) && !qualified.test(line))
+        problems.push(`${rel}:${index + 1} ${line.slice(0, 120)}`)
+    })
+  }
+  assert.deepEqual(
+    problems,
+    [],
+    '不带预发的副本里出现了预发步骤：改成按正式环境写，或注明「带预发的项目」，或把整段包进 <!-- staging-only:start/end -->',
+  )
+})
+
+generatorTest('template-only / staging-only 标记嵌套或不成对时生成失败', () => {
+  const options = { staging: 'off' }
+  const nested =
+    '<!-- template-only:start -->\na\n<!-- template-only:start -->\nb\n<!-- template-only:end -->\n<!-- template-only:end -->\n'
+  assert.throws(() => projectText(nested, 'docs/x.md', options), /template-only 标记嵌套或不成对/)
+  assert.throws(
+    () => projectText('<!-- staging-only:start -->\na\n', 'docs/x.md', options),
+    /staging-only 标记不成对/,
+  )
+  const text = 'keep\n<!-- staging-only:start -->\nstaging step\n<!-- staging-only:end -->\nend\n'
+  assert.equal(projectText(text, 'docs/x.md', { staging: 'off' }), 'keep\nend\n')
+  assert.equal(projectText(text, 'docs/x.md', { staging: 'on' }), 'keep\nstaging step\nend\n')
+})
+
 generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用存在且没有重复占位文字', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'bootstrap-docs-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -1218,7 +1266,7 @@ generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用�
   // 正式手册自包含：不带预发的项目没有 staging-neon.md
   assert.doesNotMatch(production, /staging-neon/)
   assert.match(production, /CREATE ROLE app LOGIN NOSUPERUSER/)
-  assert.match(production, /acme-production-neon-cached/)
+  assert.match(production, /acme-hyperdrive-cached-production/)
   assert.match(production, /--name acme-production/)
   assert.match(production, /acme_production/)
   assert.match(production, /age-keygen/)

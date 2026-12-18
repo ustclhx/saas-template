@@ -13,7 +13,7 @@ on:
         type: string
         required: false
       bypass:
-        description: 'CI bypass (staging success and production approval still required)'
+        description: 'CI bypass (main history, production approval and, if the repo has staging, staging success still required)'
         type: choice
         options: [none, hotfix]
         default: none
@@ -46,7 +46,7 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Resolve version tag and verify main, staging and CI
+      - name: Resolve version tag and verify main, CI and staging (if present)
         id: release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -393,7 +393,7 @@ export const projectShareCardFonts: readonly ProjectShareCardFont[] = [
   从不登记。项目注册了同名类型时不覆盖。
 - `/dev/ui` 的「分享卡片」一节用真实渲染器展示中文、英文、长标题与默认分享图，浅色 / 深色各一张，
   图片来自 `/api/dev/share-card-preview?variant=<zh|en|long|default>&mode=<light|dark>`（同受 `UI_PREVIEW` 开关与限流约束）。
-- `POST /api/dev/share-cards` 是 e2e 与 staging 验收夹具，需要**平台管理员会话**，否则 404：
+- `POST /api/dev/share-cards` 是 e2e 与线上验收夹具，需要**平台管理员会话**，否则 404：
   - `{"action":"create"}`：用固定示例数据登记一条新的 `sample` 分享，返回 `{ token, page }`。
     记录存 KV（`share-sample:<token>`，TTL 1 天），staging 多个隔离区之间也能解析；
   - `{"action":"invalidate","token":"<令牌>"}`：对 `sample` 令牌调用失效函数，与项目撤销分享相同。

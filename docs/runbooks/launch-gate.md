@@ -13,25 +13,25 @@
 | 本地 Demo 服务保持运行并记录精确 PID，只结束这个 PID，不按进程名强杀；把本地地址 `http://localhost:<port>` 与关键截图经协调者交主人体验 | 项目自己做 | 记录启动时的 PID；交付时附地址与截图 |
 | 本地正式构建预览：`pnpm build` 后在 `apps/web` 运行 `pnpm preview`，打开首页、定价、登录与核心页面，确认生产构建与开发模式表现一致 | 项目自己做 | 新项目不带预发（线上只有正式环境），生产构建问题只能在这里先发现；构建失败或页面报错不进入下一步 |
 | 本地队列与定时任务各跑通一次：`pnpm dev` 同时启动 web 与 jobs，触发一次会入队的操作（如注册发信），再用 `curl "http://localhost:$JOBS_PORT/__scheduled?cron=*/5+*+*+*+*"` 触发 Cron | 项目自己做 | 看 jobs 进程日志里队列消费与 Cron 任务完成；本地双进程说明见 [基础设施](../07-infrastructure.md) |
-| 本地测试模式支付与回调：Stripe 用 `pnpm --filter @saas/web exec playwright test -c playwright.stripe.config.ts`（自动 `stripe listen` 转发回调）；其他服务商回调用自建接收器 + Cloudflare quick tunnel，不用第三方接收器 | 启用支付时项目自己做 | 下单、回调入账、积分或套餐生效各核对一次；quick tunnel 用完即停 |
+| 本地测试模式支付与回调：本地 web 经 Cloudflare quick tunnel 对外；Stripe 用接口建一个测试模式端点指向 tunnel 地址并带代码锁定的 `api_version`（`POST /v1/webhook_endpoints`；`stripe listen` 不能指定版本，推送的新版本事件会被拒收），PayPal 在 Sandbox App 登记同一 tunnel 地址；不用第三方接收器 | 启用支付时项目自己做 | 下单、回调入账、积分或套餐生效各核对一次；做法见 [支付联通](p2-payment-integration.md)。用完删除临时端点、停掉 tunnel |
 | 主人明确说「本地 Demo 验收通过」后，才一次性配云资源、密钥、发信，过 Codex 审查并部署生产；主人当次明确要求跳过（如限时活动）的除外 | 项目自己做 | 通过后再走 [创建项目 · Cloudflare 部署](../create-project.md#cloudflare-部署)；本地迭代不反复走线上流水线 |
 
 ## 正式环境首次上线核对
 
-新项目不带预发，本地演示覆盖不了的只能在正式环境首次发布后核对。首次正式发布在仓库变量 `RELEASE_PHASE` 为 `testing` 时进行；在下面各条全部通过前，不提交搜索引擎收录、不开放购买、不对外发布，全部通过后把 `RELEASE_PHASE` 改为 `live`，再继续本文后面各节。
+新项目不带预发，本地演示覆盖不了的只能在正式环境首次发布后核对。首次正式发布在仓库变量 `RELEASE_PHASE` 为 `testing` 时进行。`testing` 只放宽发布门禁（可绕过 CI、Sentry 缺项只告警），不会关掉站点上的任何功能，所以下面各条全部通过前：不配置 GitHub `production` environment 的 `INDEXNOW_KEY`（配了每次生产发布都会自动向搜索引擎提交新网址），不在 Search Console 等处提交站点地图，不开放收款（正式环境不设 `PAYMENT_MODE` 时结账与支付回调关闭），不对外发布。全部通过后把 `RELEASE_PHASE` 改为 `live`，再继续本文后面各节。
 
 | 要做到 | 怎么做、怎么核对 |
 |---|---|
 | 正式资源齐全 | 首次发布前在本机运行 `pnpm deploy:resources --env production --apply --allow-production` 创建 KV、R2 桶与队列；Hyperdrive 按 [production-neon §3a](production-neon.md#3a-hyperdrive)。发布流水线「解析资源（只查找）」通过 |
-| 密钥齐全 | `wrangler secret list --env production`（web、jobs 各一次）名称与 `PROJECT_SETUP.md` 清单一致；GitHub `production` environment 的部署与迁移凭据齐全。只核对名称，不打印值 |
-| 迁移与版本 | 发布流水线迁移成功，`/api/health` 返回 200、`db.status=up`、`version` 为本次完整 SHA；流水线的版本核对显示 web 与 jobs 各只有一个版本占 100% |
+| 密钥齐全 | `wrangler secret list --env production`（web、jobs 各一次）名称与 `PROJECT_SETUP.md` 清单一致；GitHub `production` environment 的部署与迁移凭据，以及 `SENTRY_DSN`、`SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 齐全（切 `live` 前四项缺一项，发布在迁移前就会停下）。只核对名称，不打印值 |
+| 迁移与版本 | 发布流水线迁移成功，「健康与完整 SHA」一步通过：`/api/health` 返回 200、`db.status=up`、`version` 为本次完整 SHA。流水线里有 web 与 jobs 各自的线上版本核对步骤时，再确认两者各只有一个版本占 100% |
 | 域名与站点归属 | 自定义域名 HTTPS 可访问，`APP_URL`、路由与 `PRODUCTION_URL` 一致；`node scripts/deploy/check-site-isolation.mjs production <URL>` 通过 |
 | 数据库链路 | 登录、写入一条业务数据再读出，确认 Hyperdrive → Neon 的真实连接正常（本地 Postgres 测不到）；页面响应没有明显变慢 |
 | 登录与发信 | 各 OAuth 应用已登记正式域名回调并能登录；Turnstile 使用正式站点密钥；注册或找回密码的邮件真实送达 |
 | 文件存储 | 正式域名下上传、下载各一次（R2 预签名与 CORS） |
 | 队列、Workflows 与定时任务 | jobs 日志或后台任务记录里，队列消费、Workflow（启用媒体时）与 Cron 各至少成功一次 |
-| 支付 | 启用支付时按 [计费 §8](../05-billing.md#8-支付模式与生产切换清单) 登记正式 webhook，做一笔真实小额收款并退款，核对入账与退款记录 |
-| 错误追踪 | Sentry 收到正式环境的一条事件，堆栈显示源码位置 |
+| 支付 | 测试卡与测试回调只在本地验收（§0）；正式环境默认不收款。主人决定开放收款后，按 [计费 §8](../05-billing.md#8-支付模式与生产切换清单) 配 live 凭据与正式 webhook、切 `PAYMENT_MODE=live`，由主人指定的账号做一笔真实小额付款并退款，核对入账与退款记录 |
+| 错误追踪 | Sentry 收到正式环境的一条事件，堆栈显示源码位置。首发时 Sentry 四项没配齐，`testing` 只告警并跳过源码映射上传，这时的堆栈看不到源码：配齐后在 `testing` 阶段重发一次，再核对 |
 
 ## 1. 爬虫与搜索全链路
 

@@ -103,9 +103,22 @@ REVOKE migrator FROM neondb_owner;
 
 三个非 pooled 直连 URL（`sslmode=require`）保存在当前 checkout 被忽略的 `.env.production-neon`（600），键名 `NEON_MIGRATOR_URL`、`NEON_APP_URL`、`NEON_READONLY_URL`。该文件只用于运维与恢复演练；CI 迁移凭据按 §6 写入 GitHub `production` environment。
 
+连接串含口令，不能直接作为 `psql` 参数（会出现在进程列表里）。先把它拆成 `PG*` 环境变量再运行 `psql`；连接串只经环境变量进入 node，导出语句由 `eval` 直接读取、不显示：
+
 ```sh
 set -a; . ./.env.production-neon; set +a
-psql "$NEON_MIGRATOR_URL" -X -c 'select current_user, current_database()'   # 应为 migrator | saas_production
+# 用法：pg_as <保存连接串的变量名>；只影响当前 shell，用完可开新终端
+pg_as() {
+  eval "$(URL_VAR="$1" node -e '
+    const u = new URL(process.env[process.env.URL_VAR])
+    const q = (v) => `'"'"'${String(v).replaceAll("'"'"'", "'"'"'\\'"'"''"'"'")}'"'"'`
+    const env = { PGHOST: u.hostname, PGPORT: u.port || "5432", PGUSER: decodeURIComponent(u.username),
+      PGPASSWORD: decodeURIComponent(u.password), PGDATABASE: decodeURIComponent(u.pathname.slice(1)),
+      PGSSLMODE: u.searchParams.get("sslmode") || "require" }
+    for (const [k, v] of Object.entries(env)) console.log(`export ${k}=${q(v)}`)')"
+}
+pg_as NEON_MIGRATOR_URL
+psql -X -w -c 'select current_user, current_database()'   # 应为 migrator | saas_production
 ```
 
 ## 3. 权限与迁移验证
@@ -113,10 +126,11 @@ psql "$NEON_MIGRATOR_URL" -X -c 'select current_user, current_database()'   # �
 以 migrator 执行权限脚本与迁移：
 
 ```sh
-psql "$NEON_MIGRATOR_URL" -X -v ON_ERROR_STOP=1 -f infra/local/initdb/02-db-grants.sql
-psql "$NEON_MIGRATOR_URL" -X -c '\dn+ public'
-MIGRATION_DATABASE_URL="$NEON_MIGRATOR_URL" pnpm --filter @saas/db db:migrate
-psql "$NEON_MIGRATOR_URL" -X -c 'select count(*) from drizzle.__drizzle_migrations'
+pg_as NEON_MIGRATOR_URL   # 见 §2
+psql -X -w -v ON_ERROR_STOP=1 -f infra/local/initdb/02-db-grants.sql
+psql -X -w -c '\dn+ public'
+MIGRATION_DATABASE_URL="$NEON_MIGRATOR_URL" pnpm --filter @saas/db db:migrate   # 连接串经环境变量传入，不进参数
+psql -X -w -c 'select count(*) from drizzle.__drizzle_migrations'
 ```
 
 若 Neon 拒绝权限语句，停止并核对角色来源、owner 与授权，由默认 owner 修复必要授权；不改 SQL 的本地与 CI 行为。核对数据库和 public schema owner 均为 migrator，app/readonly 只有预期权限，三角色高权限 flags 与 `neon_superuser` 成员身份均为 false。
@@ -136,7 +150,7 @@ psql "$NEON_MIGRATOR_URL" -X -c 'select count(*) from drizzle.__drizzle_migratio
 
 ## 3a. Hyperdrive
 
-创建 `saas-production-neon`（关闭缓存）与 `saas-production-neon-cached`（开启缓存，默认 `max_age` 60 秒），两者都连接 app 角色、`saas_production`、非 pooled 直连与 `sslmode=require`。通过已登录的 Cloudflare 控制台输入连接串，或在本机提供 `HYPERDRIVE_APP_URL` 后运行 `pnpm deploy:resources --env production --apply --allow-production --create-hyperdrive`（连接串不进命令参数和输出）。回读只记录资源 ID 与缓存配置；`HYPERDRIVE` 用关缓存配置，`HYPERDRIVE_CACHED` 用开缓存配置。缓存默认值见 [Hyperdrive 查询缓存](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/#default-cache-settings)（2026-12-18 核对）。
+名称以 `pnpm deploy:resources --env production` 计划输出为准（部署资源解析只按约定名称查找）：创建 `saas-hyperdrive-production`（关闭缓存）与 `saas-hyperdrive-cached-production`（开启缓存，默认 `max_age` 60 秒），两者都连接 app 角色、`saas_production`、非 pooled 直连与 `sslmode=require`。通过已登录的 Cloudflare 控制台输入连接串，或在本机提供 `HYPERDRIVE_APP_URL` 后运行 `pnpm deploy:resources --env production --apply --allow-production --create-hyperdrive`（连接串不进命令参数和输出）。回读只记录资源 ID 与缓存配置；`HYPERDRIVE` 用关缓存配置，`HYPERDRIVE_CACHED` 用开缓存配置。缓存默认值见 [Hyperdrive 查询缓存](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/#default-cache-settings)（2026-12-18 核对）。
 
 ## 4. 项目设置与预算
 
@@ -161,7 +175,7 @@ psql "$NEON_MIGRATOR_URL" -X -c 'select count(*) from drizzle.__drizzle_migratio
    ```
 
    只按路径拦截。不要按 User-Agent 或机房 IP 封禁，也不要开启 Bot Fight Mode、Block AI bots，否则会误伤搜索引擎和大模型爬虫。配置后确认首页、博客与 `robots.txt` 仍返回 200。
-4. **轮询**：`/api/health` 每次都查库，只用于发布验证和低频人工检查，不接高频外部监控，也不让 agent 循环调用。验收结束关闭后台页面，已登录页面的轮询同样会让数据库常驻。前端新增轮询必须在 `document.hidden` 时暂停（参照通知与公告横幅）；间隔不长于设置 KV 缓存 TTL（60 秒）的轮询每次都会穿透到数据库。2026-11 saas-staging 曾因四个遗忘的后台标签页每分钟读公告而全天常驻（约 6 CU-h/天）。
+4. **轮询**：`/api/health` 每次都查库，只用于发布验证和低频人工检查，不接高频外部监控，也不让 agent 循环调用。验收结束关闭后台页面，已登录页面的轮询同样会让数据库常驻。前端新增轮询必须在 `document.hidden` 时暂停（参照通知与公告横幅）；间隔不长于设置 KV 缓存 TTL（60 秒）的轮询每次都会穿透到数据库。2026-11 模板的预发库曾因四个遗忘的后台标签页每分钟读公告而全天常驻（约 6 CU-h/天）。
 5. **复核**：发布后一周内查看 Neon Usage；运行时长接近 24 小时/天时，先查清是谁在唤醒，再考虑调整配置。
 
 <!-- template-only:start -->
@@ -252,7 +266,7 @@ Cloudflare token 按实际部署资源配置账号权限和目标 Zone 的 Worke
 | production-backup | `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | secret | 用户 2026-10-16 04:13Z 重写（`saas-production-backups-rw`：Object Read & Write，仅限桶 `saas-production-backups`） |
 | production-backup | `BACKUP_BUCKET` / `BACKUP_AGE_RECIPIENT` / `R2_ACCOUNT_ID` | variable | 已写入（非机密） |
 
-secret 均经 stdin 写入（无末尾换行），不出现在命令参数或输出中。仓库级 secrets 为空，生产值只存在于上述两个 environment；PR 与 `deploy-staging.yml`（environment `staging`）的作业无法读取。
+secret 均经 stdin 写入（无末尾换行），不出现在命令参数或输出中。仓库级 secrets 为空，生产值只存在于上述两个 environment；PR 的作业（以及带预发仓库里 environment 为 `staging` 的 `deploy-staging.yml`）无法读取。
 
 用户自行写入时须在**真实终端**执行 `gh secret set <NAME> --env <environment>`（交互提示、输入不回显），或从 600 权限文件经 stdin 写入（`gh secret set <NAME> --env <environment> < <文件>`）。**不要**在 Claude Code 提示符用 `!` 执行不带输入的 `gh secret set`：该模式没有 TTY，gh 会把空值写成 secret（2026-10-15 实际发生，`CLOUDFLARE_API_TOKEN` 与 `R2_ACCESS_KEY_ID` 被写为空，需重写）。写入前应先用只读 API 验证凭据（token verify、Zone 与资源读取、R2 列桶 HTTP 200）。
 
@@ -262,7 +276,7 @@ wrangler 无法创建 API token（无对应命令，OAuth 可选范围不含 API
 
 ## 7. 发布与回滚
 
-仓库变量 `RELEASE_PHASE` 仅取 `testing` 或 `live`，未设置按 `live`。测试阶段可以绕过 CI；正式上线后只有紧急修复可绕过。CI 必须是本仓库 `main` 分支上同一完整 SHA 的成功 `CI` push 运行，PR 检查不算。生产始终要求目标 tag 的提交在 main 历史上并经 `production` environment 审批；仓库带预发（有 `deploy-staging.yml`）时还要求该提交已成功发布 staging。这些条件不能绕过。新项目不带预发，首次正式发布在 `testing` 阶段进行，按 [上线卡点](launch-gate.md#正式环境首次上线核对) 逐条核对后再切 `live`。
+仓库变量 `RELEASE_PHASE` 仅取 `testing` 或 `live`，未设置按 `live`。测试阶段可以绕过 CI；正式上线后只有紧急修复可绕过。CI 必须是本仓库 `main` 分支上同一完整 SHA 的成功 `CI` push 运行，PR 检查不算。生产始终要求目标 tag 的提交在 main 历史上并经 `production` environment 审批；仓库带预发（`deploy-staging.yml` 与 web / jobs 两份 `env.staging` 齐全；只有一部分时门禁报错）时还要求该提交已成功发布 staging。这些条件不能绕过。新项目不带预发，首次正式发布在 `testing` 阶段进行，按 [上线卡点](launch-gate.md#正式环境首次上线核对) 逐条核对后再切 `live`。
 
 正常发布：对已验证的提交推送 `v*` tag。批准后先核对生产域名（自定义域名、`APP_URL` 与 `PRODUCTION_URL` 一致且不是占位值），再只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署 web、校验 `/api/health` 完整 SHA，最后执行只读 Playwright 冒烟。两个构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
 
@@ -271,8 +285,11 @@ wrangler 无法创建 API token（无对应命令，OAuth 可选范围不含 API
 ```sh
 # 普通手动重发 / 回滚，仍需 CI 与审批（带预发的仓库还需 staging）
 gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z
-# 紧急修复：带预发的仓库先部署同一 main SHA 到 staging（不带预发的项目跳过这一行），生产仍需审批
+# 紧急修复（绕过 CI），生产仍需审批
+<!-- staging-only:start -->
+# 带预发的仓库先部署同一 main SHA 到 staging
 gh workflow run deploy-staging.yml --ref main -f bypass=hotfix -f reason='修复正在发生的生产故障，关联事件编号'
+<!-- staging-only:end -->
 gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z -f bypass=hotfix -f reason='修复正在发生的生产故障，关联事件编号'
 ```
 
@@ -354,8 +371,8 @@ GRANT pg_read_all_data TO readonly;
 
 | 资源 | production（新建） | 说明 |
 |---|---|---|
-| Hyperdrive | `saas-production-neon` / `saas-production-neon-cached` | 指向 `saas_production` 的 app 非 pooled 直连，`sslmode=require`；缓存版沿用默认 max_age |
-| KV `CACHE` | 新 KV namespace `saas-production-cache` | web 与 jobs 共用 |
+| Hyperdrive | `saas-hyperdrive-production` / `saas-hyperdrive-cached-production`（以 `deploy:resources` 计划输出为准） | 指向 `saas_production` 的 app 非 pooled 直连，`sslmode=require`；缓存版沿用默认 max_age |
+| KV `CACHE` | 新 KV namespace `saas-cache-production`（同上，由 `deploy:resources --apply --allow-production` 创建） | web 与 jobs 共用 |
 | R2 `FILES` | `saas-files-production` + CORS（origin 为本项目生产 `APP_URL`，PUT/GET/HEAD，同 `scripts/deploy/files-cors.json`） | 用户文件；与备份桶 `saas-production-backups` 分开 |
 | Queues | `saas-email-production` / `saas-events-production` | 消费者参数同 `wrangler.jsonc` 顶层 |
 | Workflow | `saas-ai-media-production`（随 jobs 部署创建） | web 经 `script_name: saas-jobs-production` 调用 |

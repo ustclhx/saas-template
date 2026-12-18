@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { postprocessProject } from '../create-project.mjs'
 import { staticCollection, staticValue } from '../plugins/static-config.mjs'
+import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import {
   normalizeParams,
   paramsToArgs,
@@ -149,8 +150,16 @@ export function inferParams(project, commit, overrides = []) {
   }
   // 不带预发的副本（drop-derived-staging）：web 配置没有 env.staging 时记为 staging=off；带预发是缺省，不记录
   const web = read('apps/web/wrangler.jsonc')
-  if (web && !/["']?staging["']?\s*:\s*\{/.test(web))
-    put('staging', 'off', 'apps/web/wrangler.jsonc')
+  if (web) {
+    let staging = true
+    try {
+      // 按结构读实际的 env.staging，注释里提到 staging 不算
+      staging = Boolean(parseJsonc(web).env?.staging)
+    } catch {
+      /* 解析不了的配置按带预发（缺省）处理，需要时用 --param staging=off 指定。 */
+    }
+    if (!staging) put('staging', 'off', 'apps/web/wrangler.jsonc')
+  }
   const workflowPath = '.github/workflows/selfhost-publish.yml'
   const cf = ['deploy-staging.yml', 'deploy-production.yml'].some((name) =>
     files.includes(`.github/workflows/${name}`),
@@ -190,7 +199,7 @@ export function inferParams(project, commit, overrides = []) {
     const separator = entry.indexOf('=')
     const key = entry.slice(0, separator)
     const raw = entry.slice(separator + 1)
-    if (separator < 1 || (!keys.includes(key) && key !== 'plugins'))
+    if (separator < 1 || (!keys.includes(key) && key !== 'plugins' && key !== 'staging'))
       throw new Error(`无效 --param ${key}，应为已知的 key=value`)
     if (booleanKeys.includes(key) && !['true', 'false'].includes(raw))
       throw new Error(`--param ${key} 必须为 true 或 false`)
@@ -377,14 +386,12 @@ export async function runInfer(options) {
       try {
         await generateAt(clone, commit, params, copy)
       } catch (error) {
-        if (
-          !Object.hasOwn(params, 'plugins') ||
-          !(error instanceof UnsupportedGeneratorOption) ||
-          error.option !== 'plugins'
-        ) {
+        // 后加的参数：较早的候选生成器不认识它时只跳过该候选，不丢掉其他有效候选
+        const skippable = ['plugins', 'staging'].filter((key) => Object.hasOwn(params, key))
+        if (!(error instanceof UnsupportedGeneratorOption) || !skippable.includes(error.option)) {
           throw error
         }
-        log(`跳过候选 ${commit}：生成器不支持 --plugins`)
+        log(`跳过候选 ${commit}：生成器不支持 --${error.option}`)
         continue
       }
       await postprocessProject(copy, postprocess)

@@ -26,7 +26,7 @@
 | `docs` | 变更全部是 `docs/**`、`openspec/**`、根目录 `*.md`、`.agents/.claude/.omp` 下的 `.md` | `lint` 只跑 `pnpm check:docs`（biome、第三方登记表、升级说明里的核验 SQL、技能一致性这些读取文档与技能的校验），不跑测试；main 上的 push 另跑 Node 目标三项 |
 | `fast` | PR 含代码或配置，且没有「可以合并」标签 | 快检查：`lint`、`build` 只做类型检查、`test-packages` 与 `test-web` 只跑单元测试（连接串留空，集成测试自动跳过） |
 | `full` | PR 有「可以合并」标签；main 上不能复用的 push；手动运行 | 全部任务（整套检查）；Node 目标三项见下 |
-| `reuse` | main 上的 push，提交树与其 PR 最近一次成功 CI 测过的合并树完全相同 | 跳过 Node 目标以外的重任务，Node 目标三项照跑，成功后触发 staging |
+| `reuse` | main 上的 push，提交树与其 PR 最近一次成功 CI 测过的合并树完全相同 | 跳过 Node 目标以外的重任务，Node 目标三项照跑，成功后触发 staging（带预发的仓库） |
 
 - **Node 目标**（`node-web`、`node-jobs`、`node-build`）由 `plan.mjs` 另输出的 `node` 决定，不随每次整套检查都跑：
   PR 的整套检查只在改动命中 `Selfhost images` 的路径表时跑：`plan.mjs` 用根依赖 `yaml` 解析 `selfhost-images.yml` 的 `on.pull_request.paths`（main push 以锚点引用同一份，不另抄），
@@ -49,7 +49,7 @@
 - `reuse` 的条件全部满足才成立：提交恰好是一个本仓库 PR 的合并提交；该 PR head 最近一次 CI 已完成且成功；
   该次运行恰好有一个成功的 `tested-tree <T>` job；`T` 等于本次提交树。PR 合并后 main 有其他提交时自然回退 `full`。
 - 手动运行 `ci.yml` 并填 `probe_sha` 可只打印某个提交的复用判断（本次运行仍为 `full`，不部署）。
-- 被跳过的 job 不影响 workflow 结论；`deploy-staging` 只看 CI 是否成功。
+- 被跳过的 job 不影响 workflow 结论；带预发的仓库，`deploy-staging` 只看 CI 是否成功。
 
 ## 3. 任务拆分与缓存
 
@@ -93,7 +93,7 @@
 - main push 与发布调用不得被取消：按 SHA 或 `run_id` 分组，`cancel-in-progress` 只在 `pull_request` 时为真。
   被取消的 main CI 会让该 SHA 永远不部署、不能发布。
 - 固定分组且不取消时，GitHub 默认每组只保留**一个**排队中的 run，较早排队的会被较新的替换（状态为 cancelled）。
-  部署与发布（`deploy-staging`、`deploy-production`、`selfhost-publish`）因此加 `queue: max`：排队的 run 按先来后到逐个执行（最多 100 个），
+  部署与发布（`deploy-production`、`selfhost-publish`，带预发的仓库另有 `deploy-staging`）因此加 `queue: max`：排队的 run 按先来后到逐个执行（最多 100 个），
   连续合并或连推两个 `v*` tag 时每个提交都部署，staging 的成功记录不会丢（带预发的仓库生产发布要求该 SHA 有成功的 staging 部署；没有 `deploy-staging.yml` 的项目只要求 CI 成功）。
   `queue: max` 不能与 `cancel-in-progress: true` 同用；actionlint 1.7.12 还不认识这个键，`.github/actionlint.yaml` 对这几个文件忽略该条。
   `scripts/ci/workflows.test.mjs` 检查这三个 workflow 带着它。
@@ -127,7 +127,7 @@
 
 | 配置 | PR CI | nightly | 其他 |
 | --- | --- | --- | --- |
-| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell、account-switch（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | `staging` project 在 `deploy-staging`，`production` project 在 `deploy-production`（`v*` tag） |
+| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell、account-switch（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | `production` project 在 `deploy-production`（`v*` tag）；带预发的仓库另有 `staging` project 在 `deploy-staging` |
 | `playwright.smoke.config.ts` | `e2e-smoke`（只在合并前整套检查与 main 全量） | 否 | — |
 | `playwright.subject-chat.config.ts` | 否 | `e2e-full` 的一步 | — |
 | `playwright.disconnect.config.ts` | 否 | `e2e-full` 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |

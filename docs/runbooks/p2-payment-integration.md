@@ -1,6 +1,6 @@
-# P2 支付联通与 staging 验收
+# P2 支付测试模式联通与验收
 
-> 本文按模板 staging 写。不带预发的项目：本地用测试模式联通（见 [上线门禁](./launch-gate.md) §0），线上把下文的 `--env staging`、`web-staging` / `jobs-staging` 换成 production，在首次正式发布的 `RELEASE_PHASE=testing` 阶段用测试模式核对，再按 [生产切换清单](../05-billing.md#8-支付模式与生产切换清单) 切 live。
+> 测试模式联通的环境：不带预发的项目只在本地（回调经 Cloudflare quick tunnel 转到本地，见 [上线门禁](./launch-gate.md) §0），正式环境不设测试模式，开放收款时按 [生产切换清单](../05-billing.md#8-支付模式与生产切换清单) 直接配 live；带预发的项目另在 staging 联通。
 
 <!-- template-only:start -->
 P2 离线基线：PR #24 / `458fafdef81cf30cc41516eec15fc4d1e7122725`，2026-10-05；staging 状态更新至 2026-10-09 UTC。P2 离线验收为 28/34；本文件记录操作步骤与有限联通证据。1.3、3.2、3.3、10.1、10.4、11.1 在完整门槛经 supervisor 核验前保持未完成；离线结果见 [p2-offline-acceptance.md](./p2-offline-acceptance.md)。
@@ -36,12 +36,12 @@ P2 离线基线：PR #24 / `458fafdef81cf30cc41516eec15fc4d1e7122725`，2026-10-
 | 用途 | 必须使用的变量 | 来源 / 约束 |
 |---|---|---|
 | web、jobs 运行时 | `STRIPE_SECRET_KEY` | 测试环境密钥，代码拒绝非 `sk_test_` 前缀 |
-| web、jobs 运行时 | `STRIPE_WEBHOOK_SECRET` | staging Stripe endpoint 的 `whsec_…`；不是 CLI 本地 listener secret |
+| web、jobs 运行时 | `STRIPE_WEBHOOK_SECRET` | 所联通环境 Stripe endpoint 的 `whsec_…`（本地用 `stripe listen` 时为它给出的 secret） |
 | web、jobs 运行时 | `PAYPAL_CLIENT_ID`、`PAYPAL_CLIENT_SECRET` | sandbox REST App；工厂固定 sandbox |
-| web、jobs 运行时 | `PAYPAL_WEBHOOK_ID` | 同一 App、同一 staging URL 的已注册 Webhook ID，不是事件 ID |
+| web、jobs 运行时 | `PAYPAL_WEBHOOK_ID` | 同一 App、同一回调地址（本地 quick tunnel 或预发 URL）的已注册 Webhook ID，不是事件 ID |
 | 本机 sync CLI | `BILLING_SYNC_MODE=test`、`STRIPE_SECRET_KEY` | 测试开关与同一 Stripe 测试环境的 secret key |
 | 本机 sync CLI | `PAYPAL_CLIENT_ID`、`PAYPAL_CLIENT_SECRET` | 同一 PayPal sandbox App；CLI 不要求 Webhook ID |
-| 本机 seed / sync CLI | `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` | 直连目标 staging 的 **app** DML 连接，不能误用本 worktree 开发库或生产库 |
+| 本机 seed / sync CLI | `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` | 直连目标库（本地隔离库，带预发的项目可为 staging）的 **app** DML 连接，不能误用本 worktree 开发库或生产库 |
 
 运行时和 CLI 共用同一套支付变量名。在仓库根目录复制模板后，只在本地文件填入真值：
 
@@ -52,16 +52,17 @@ chmod 600 .env.local
 
 根目录 [.env.example](../../.env.example) 只含键和空占位符；`.env.local` 已被 `.gitignore` 忽略。填写五个支付变量，保留 `BILLING_SYNC_MODE=test`。无需 Stripe publishable key：当前结账使用服务端创建的托管 Checkout。PayPal 买家密码只用于沙箱登录，不填入 Worker 配置。Webhook secret / ID 必须对应实际接收 URL：本地 Stripe CLI listener 的 secret 与 staging endpoint 的 secret 不能混用。
 
-`pnpm billing:seed`、`pnpm billing:sync` 自动读取根目录 `.env.local`，进程环境优先；数据库连接未填写时回退到 `.env.worktree`。同步 staging 前必须明确填写或注入目标 staging 的 app 连接，核对库名后再执行。每个 Orca worktree 单独创建自己的 `.env.local`；该文件不通过 `.worktreeinclude` 自动复制，避免把 staging 数据库连接带入开发分支。数据库和端口继续由 `.env.worktree` 隔离。
+`pnpm billing:seed`、`pnpm billing:sync` 自动读取根目录 `.env.local`，进程环境优先；数据库连接未填写时回退到 `.env.worktree`。同步线上测试库（带预发项目的 staging）前必须明确填写或注入目标库的 app 连接，核对库名后再执行。每个 Orca worktree 单独创建自己的 `.env.local`；该文件不通过 `.worktreeinclude` 自动复制，避免把 staging 数据库连接带入开发分支。数据库和端口继续由 `.env.worktree` 隔离。
 
 `pnpm --filter @saas/web dev` 与 `pnpm --filter @saas/jobs dev` 启动时，将五个支付变量写入对应 app 已忽略的 `.dev.vars` 管理区块，供 Cloudflare 本地运行时读取；原有认证配置保留。只需维护根目录 `.env.local`，不需要手动重复填写两个 app。进程环境覆盖本地文件；留空会清除旧的管理区块值，删除 `.env.local` 且未显式设置任何支付进程变量时，再次启动会移除该区块。构建/部署不执行此同步，也不会自动上传本地凭据。OAuth mock 与邮件 log 设置保持原配置。
 
-两 Worker 都调用 `createTestPaymentRuntime`；PayPal 还要求 `CACHE` KV。`docs/07` 中的通用 `PAYPAL_ENV` 不控制当前 P2 工厂，设置 live 不会使其变为 live。staging 仍使用下面的 Cloudflare secrets 配置入口。
+两 Worker 都调用 `createTestPaymentRuntime`；PayPal 还要求 `CACHE` KV。`docs/07` 中的通用 `PAYPAL_ENV` 不控制当前 P2 工厂，设置 live 不会使其变为 live。带预发的项目，staging 使用下面的 Cloudflare secrets 配置入口。
 
 离线 Playwright 的 dev 子进程把五项支付变量设为空，并强制启动独立服务；不会复用先前启用真实凭据的 Worker。测试父进程仍不得注入支付凭据。该套离线测试不能用于声明真实支付端到端通过。
 
 构建/部署不调用 dotenv 同步；但 Cloudflare Vite 插件会把它实际选中的变量（可能来自 `.dev.vars.<env>` 等）写入 SSR 构建目录，供 `vite preview` 读取构建时快照；构建预渲染时缺失或为空的键由 `.dev.vars.example` 的假值补齐，工作区文件不被改动。此文件被 Git 和前端资源忽略，Web 的 Turbo build 也不缓存该密钥快照；不要把整个 `dist` 当作不含密钥的可分享产物。修改根 `.env.local` 后应重启 dev；只修改根文件不会更新既有 preview 快照。
 
+<!-- staging-only:start -->
 由操作者在 Cloudflare Dashboard 分别选择 `web-staging`、`jobs-staging` → Settings → Variables and Secrets，按上表录入五个运行时名字。也可从对应 app 目录逐项执行交互式命令（值在提示中输入，不拼进命令）；例如在 `apps/web` 和 `apps/jobs` 各执行一次：
 
 ```sh
@@ -73,6 +74,7 @@ pnpm exec wrangler secret put PAYPAL_WEBHOOK_ID --env staging
 ```
 
 Cloudflare secrets 按环境配置，不应假设从顶层继承；`secret put` 会更新已部署 Worker，纳入发布记录。需要资源/代码发布时使用现有 `pnpm --filter @saas/jobs deploy:staging`、`pnpm --filter @saas/web deploy:staging`。不要打印 secret 内容验证配置。官方依据：[Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
+<!-- staging-only:end -->
 
 Stripe 账号应选择专用 sandbox / 测试模式，密钥、事件 destination、价格、客户和 Portal 配置保持在同一测试环境。用 sandbox 买家登录 PayPal，不用真实钱包；账号与 App 准备见 [PayPal sandbox](https://developer.paypal.com/sandbox-testing/overview)。
 
@@ -84,7 +86,13 @@ Stripe 账号应选择专用 sandbox / 测试模式，密钥、事件 destinatio
 
 当前测试环境的既有 HTTPS destination 已经 API 核对；新环境需在 Workbench / Webhooks 创建，已有匹配 endpoint 时直接复用：
 
+本地联通填 `https://<quick tunnel 域名>/api/billing/webhooks/stripe`（tunnel 用完即停，端点随之删除）。
+
+<!-- staging-only:start -->
+带预发的项目填预发地址：
+
 `https://web-staging.saas-jobs.workers.dev/api/billing/webhooks/stripe`
+<!-- staging-only:end -->
 
 选择当前账号的 **snapshot** 事件，API 版本必须为代码锁定的 `2026-09-30.endive`（SDK `stripe@23.0.0`）。当前既有 endpoint 配置已通过 API 核对，CLI 触发后 Neon 记录的实际事件版本也是 `2026-09-30.endive`；这不是控制台选版操作证据。新环境不可选时记录界面/版本差异并交 supervisor 处理，不直接改代码锁定或升级全账号。SDK 请求版本不等于 destination 版本；代码对收到的 `event.api_version` 严格相等校验，版本不匹配会 500，且可能在登记前失败。
 
@@ -112,7 +120,13 @@ charge.dispute.created
 
 当前 Sandbox App 的既有 Webhook 地址与 12 项事件已通过 API 核对。新环境在 Developer Dashboard → Apps & Credentials → **Sandbox** → 当前 REST App 下创建，已有匹配 Webhook 时直接复用：
 
+本地联通填 `https://<quick tunnel 域名>/api/billing/webhooks/paypal`（tunnel 用完即停，端点随之删除）。
+
+<!-- staging-only:start -->
+带预发的项目填预发地址：
+
 `https://web-staging.saas-jobs.workers.dev/api/billing/webhooks/paypal`
+<!-- staging-only:end -->
 
 保存该 URL 的 Webhook ID，并选择代码支持的事件：
 
@@ -153,6 +167,7 @@ CUSTOMER.DISPUTE.CREATED
 2026-10-09 UTC 已在 Neon 完成同步：写入前 guard 核验 `saas_staging / app`，Stripe API 核验目标 Sandbox account，PayPal Sandbox OAuth 通过。网络失败后安全续跑 `billing:sync` 两次均退出 0；readonly 复核全部 10 项映射 active，UUID 与远端 ID 稳定。此证据供 P2 1.3 完整门槛核验，不代替购买验收。
 <!-- template-only:end -->
 
+<!-- staging-only:start -->
 以下为后续重验命令，从受保护 `.env.staging-neon` 加载连接，核对目标 Neon staging / app，并保存原报价快照。命令在仓库根目录执行，前提是上述支付 CLI 变量已在根目录 `.env.local` 配置，或通过安全方式注入进程环境；明确覆盖数据库连接，避免回退到 worktree 开发库：
 
 ```sh
@@ -166,6 +181,7 @@ CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$NEON_APP_URL" pnpm bi
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$NEON_APP_URL" BILLING_SYNC_MODE=test pnpm billing:sync
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$NEON_APP_URL" BILLING_SYNC_MODE=test pnpm billing:sync
 ```
+<!-- staging-only:end -->
 
 seed 会 upsert 示例套餐，不能当成不会覆盖配置的只读操作。默认 USD 最小货币单位：Pro 月 1900 / 年 19000、每月 1000 积分；Team 月 4900 / 年 49000、每月 5000 积分；积分包 1000、1000 积分、365 天；free 没有远端价格。
 
@@ -194,7 +210,8 @@ seed 会 upsert 示例套餐，不能当成不会覆盖配置的只读操作。�
 - 本地：在 Orca worktree 中执行 `pnpm --filter @saas/web test:e2e:stripe`。需要根目录 `.env.local` 的测试凭据，以及已登录的 Stripe CLI 或提供同一测试账号的 `STRIPE_API_KEY`，`STRIPE_WEBHOOK_SECRET` 与 `stripe listen --print-secret` 一致；只连接 worktree 隔离库。
   - 本地数据库要先迁移并上架目录，且只能写当前工作区的隔离库：`billing:seed` / `billing:sync` 优先读进程环境和根目录 `.env.local` 里的连接，可能指向 staging。先确认 `.env.local` 不含数据库连接（只放支付测试凭据），再显式用本工作区 `.env.worktree` 的连接执行：`MIGRATION_DATABASE_URL=<.env.worktree 里同名值> pnpm --filter @saas/db db:migrate`；`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=<.env.worktree 里同名值> pnpm billing:seed`；同一连接加 `BILLING_SYNC_MODE=test` 执行 `pnpm billing:sync`。
   - 凭据分两类：目录同步要 `.env.local` 里的 Stripe 测试密钥和 PayPal 沙箱凭据（`PAYPAL_CLIENT_ID`、`PAYPAL_CLIENT_SECRET`）；`stripe listen` 要已登录的 Stripe CLI，或提供同一测试账号的 `STRIPE_API_KEY`（与 `stripe-listen.ts` 开头说明一致）。
-  - **2026-12-07 实测本地跑不通**：`stripe listen` 只能按账户默认 API 版本或 `--latest`（Stripe 端当前最新版本）推送事件，不能指定版本（[Stripe CLI listen](https://docs.stripe.com/cli/listen)，2026-12-07 核对）。当天 CLI 1.53.1 的 `--latest` 推送的是 `2026-11-18.endive`，与代码锁定的 `STRIPE_API_VERSION`（`2026-09-30.endive`）不同，本地回调全部按版本不符拒收（500），付款不入账。在 staging 跑（staging 端点固定为锁定版本），或升级 `STRIPE_API_VERSION` 后再在本地跑。同日实测 Stripe 托管结账页把整个付款表单放进一层 iframe，`e2e-live/stripe-checkout.ts` 已兼容新旧两版。
+  - **2026-12-07 实测本地跑不通**：`stripe listen` 只能按账户默认 API 版本或 `--latest`（Stripe 端当前最新版本）推送事件，不能指定版本（[Stripe CLI listen](https://docs.stripe.com/cli/listen)，2026-12-07 核对）。当天 CLI 1.53.1 的 `--latest` 推送的是 `2026-11-18.endive`，与代码锁定的 `STRIPE_API_VERSION`（`2026-09-30.endive`）不同，本地回调全部按版本不符拒收（500），付款不入账。改用固定版本的测试端点：本地 web 经 quick tunnel 对外，用接口建测试模式端点指向 tunnel 地址并带锁定的 `api_version`（见 §3），用完删除；带预发的项目也可在 staging 跑（staging 端点固定为锁定版本）。同日实测 Stripe 托管结账页把整个付款表单放进一层 iframe，`e2e-live/stripe-checkout.ts` 已兼容新旧两版。
+<!-- staging-only:start -->
 - staging：设置 `STAGING_URL` 与 `STAGING_READONLY_DATABASE_URL`（必须是 `readonly` 账号）后执行同一命令。换套餐用例（`stripe-plan-changes.spec.ts`）还要直接读 Stripe 订阅，需另在进程环境提供与 staging 同一测试账号的 `STRIPE_SECRET_KEY`（`sk_test_`）；月付↔年付切换用例在 staging 按设计跳过。不启动本地服务和 `stripe listen`，回调由 Stripe 投递到 staging 登记的 webhook；用例只读核对数据库。
 
 当前线上 Worker 已连接 Neon，使用同一受保护文件中的 readonly 直连配置执行 staging 用例；以后变更绑定时仍需核对线上 Worker 与只读查询指向同一目标库：
@@ -204,6 +221,7 @@ STAGING_URL=https://web-staging.saas-jobs.workers.dev \
   STAGING_READONLY_DATABASE_URL="$NEON_READONLY_URL" \
   pnpm --filter @saas/web test:e2e:stripe
 ```
+<!-- staging-only:end -->
 
 **10.1 已通过（2026-10-09 07:4x UTC，staging `ce623ca`）**：上面的命令对 Neon staging 执行 1 passed（35.3 秒）——新用户从 `/pricing` 选 Stripe Pro 月付 → 托管结账页 4242 测试卡 → billing-return，readonly 核对付款 `initial:succeeded:1900`、唯一 `subscription:1000` 积分批次与 active 订阅。首次运行暴露两处 Stripe 页面差异并已在 `stripe-checkout.ts` 处理：已有 Customer 时邮箱只读（不再等待输入框），Link「保存信息」默认勾选时要求手机号（取消勾选）。
 

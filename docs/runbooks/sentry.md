@@ -38,13 +38,13 @@ Debug ID 注入后的 JS 注释 `debugId` 应与相应 map 的 `debugId`（CLI 3
 [release 创建与 finalize](https://docs.sentry.io/cli/releases/)、
 [Wrangler deploy / no-bundle](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy)。
 
-## 3. 合并后的 staging 验收（协调者执行）
+## 3. 发布后的可读堆栈验收
 
-不带预发的项目在首次正式发布后（`RELEASE_PHASE=testing` 期间）按同样步骤在 production 验收：等待的是 `v*` tag 的生产发布，查询条件里的 environment 换成 `production`。
+不带预发的项目在首次正式发布后（`RELEASE_PHASE=testing` 期间）在 production 验收；带预发的项目在 main 自动发布到 staging 后验收。
 
-1. 等待 main 自动发布全部成功。读取 `GET /api/health`，记录 UTC 时间、完整 `version`、`db.status=up` 与 Actions run 链接。
+1. 等待发布全部成功（生产为 `v*` tag 的发布，预发为 main 自动发布）。读取 `GET /api/health`，记录 UTC 时间、完整 `version`、`db.status=up` 与 Actions run 链接。
 2. 在指定 Sentry 项目 **Project Settings → Source Maps → Artifact Bundles** 确认该 SHA 的 web/jobs 两组 artifact bundle；release 页面确认已 finalize。
-3. 使用平台管理员账号新鲜登录 staging。在同源页面的浏览器控制台执行以下一次性请求；使用浏览器会话，不粘贴 Cookie/token：
+3. 使用平台管理员账号新鲜登录所验收的环境（production，或带预发项目的 staging）。在同源页面的浏览器控制台执行以下一次性请求；使用浏览器会话，不粘贴 Cookie/token：
 
    ```js
    const response = await fetch('/api/admin/observability/sentry-test', {
@@ -55,7 +55,7 @@ Debug ID 注入后的 JS 注释 `debugId` 应与相应 map 的 `debugId`（CLI 3
    ```
 
    预期 500：授权与审计成功后，Worker 入口故意抛出测试异常。503 表示该环境未启用 Sentry，应先核对 DSN 与环境 gate；权限或同源校验失败不算成功触发。
-4. 在 Sentry Issues 查询 `environment:staging release:<完整SHA> requestId:<响应请求ID>`。打开事件，确认 release、dist=`web`、requestId，且堆栈显示仓库 TypeScript 源路径、函数、行号与源码上下文，不能仅有打包后的 `index.js` 行号。检查事件 JSON 不含 Authorization、Cookie、邮箱、支付凭据与对话内容。
+4. 在 Sentry Issues 查询 `environment:<production|staging> release:<完整SHA> requestId:<响应请求ID>`。打开事件，确认 release、dist=`web`、requestId，且堆栈显示仓库 TypeScript 源路径、函数、行号与源码上下文，不能仅有打包后的 `index.js` 行号。检查事件 JSON 不含 Authorization、Cookie、邮箱、支付凭据与对话内容。
 5. jobs 原始错误补报修复合并后，由协调者等待 main 自动发布成功，确认 health `version` 等于合并提交的完整 SHA，再复跑既有故障套件的 `workers-error` 场景；可另核 `fal-submit-response-lost`。按场景对应 request ID 与同一 release 查询 Sentry，确认 dist=`jobs`、仅上报一次、事件保留原始业务错误与我方 TypeScript 源码堆栈，并检查事件 JSON 脱敏。Workflow 的预期如下：
 
    - SDK 在 step 最终尝试上报（mechanism=`auto.faas.cloudflare.workflow`）后，外围捕获跳过，不再上报引擎包装错误。
@@ -64,7 +64,7 @@ Debug ID 注入后的 JS 注释 `debugId` 应与相应 map 的 `debugId`（CLI 3
    - 重试后成功的 step 不上报错误。
 
    不新增公开 jobs 触发接口，不用破坏业务数据的方式制造错误。
-6. 保存脱敏证据：UTC、完整 SHA、Actions run、event ID/事件链接、request ID、映射后的源路径与行号、web/jobs dist、脱敏检查结论。协调者完成所需 staging 验收后才勾选 1.2；此 runbook 不提前宣称通过。
+6. 保存脱敏证据：UTC、完整 SHA、Actions run、event ID/事件链接、request ID、映射后的源路径与行号、web/jobs dist、脱敏检查结论。验收通过前不宣称可读堆栈已可用。
 
 ## 4. 本地一次真实事件
 
@@ -75,7 +75,7 @@ Debug ID 注入后的 JS 注释 `debugId` 应与相应 map 的 `debugId`（CLI 3
 SDK envelope，并确认 Sentry 接收端 HTTP 状态；应用使用 SDK 的默认 Cloudflare 传输。DSN 从忽略的 `.env.local` / 进程环境
 读入，只发送固定测试异常，不把上传 token 或应用凭据放进事件。
 本机探针发送成功后以 Sentry event ID 确认事件，记录 request ID、UTC、release 和脱敏结果。
-本地未上传该次构建 source map 的事件只证明发送链路；可读堆栈仍以 main staging 发布产物验收为准。
+本地未上传该次构建 source map 的事件只证明发送链路；可读堆栈仍以线上发布产物（§3）验收为准。
 
 显式命令（凭据值不出现在参数中）：
 
@@ -90,7 +90,7 @@ requestId=`03630046-7fe8-45af-bd88-5077170ad292`，
 eventId=`a9a002c620074b97a8f328a04a1e5a43`。
 当前本地上传 token 查询事件返回 403，因此这次只确认接收，不能宣称事件已经出现在 Issues。
 协调者可按上述 event ID 在指定项目核对，或为本地 token 提供事件读取权限后再次显式运行。
-探针不创建 release、不上传 source map；staging 的可读堆栈仍待合并后验证。
+探针不创建 release、不上传 source map；线上可读堆栈按 §3 验收。
 
 <!-- template-only:end -->
 ## 5. 排查
@@ -104,12 +104,10 @@ eventId=`a9a002c620074b97a8f328a04a1e5a43`。
 <!-- template-only:start -->
 ## 6. 验收记录
 
-<!-- template-only:start -->
 | 环境 | 状态 | 证据 |
 |---|---|---|
 | 本地真实事件 | 接收端 200；入库确认待协调者（查询 403） | `a9a002c620074b97a8f328a04a1e5a43`，详见 §4 |
 | main staging 可读堆栈 | 2026-10-14 协调者已核验 web 与 jobs SDK step 的 TypeScript 帧及脱敏；另发现 jobs 重复上报 | 事件与源码映射证据（私有证据库 `saas-template-evidence:staging-acceptance/2026-10-13/acceptance-2026-10-13j-sentry-verification.json`） |
-<!-- template-only:end -->
 
 OpenSpec 1.2 已由协调者在 main 勾选；此修复不更改任务勾选、不手动部署 staging。
 本次 Workflow 原始错误补报的 staging 复核待 main 合并自动发布后进行，历史事件不代表修复已上线。
