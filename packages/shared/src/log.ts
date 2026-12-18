@@ -121,25 +121,34 @@ export function withRequestId<T extends object>(message: T): T & { requestId?: s
 }
 
 /**
+ * 合并日志行：上下文与字段在前，最后写回 level / event。
+ * 两者保持在行首，同时不被异步上下文或字段覆盖（正常与序列化失败两条路径共用）。
+ */
+function logEntry(
+  level: LogLevel,
+  event: string,
+  context: Readonly<Record<string, unknown>> | undefined,
+  fields: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const entry: Record<string, unknown> = { level, event, ...context, ...fields }
+  entry.level = level
+  entry.event = event
+  return entry
+}
+
+/**
  * 输出一行结构化日志：`{ level, event, ...上下文, ...fields }`，经脱敏后序列化。
  * `error` 字段可以直接传入捕获到的异常，输出时只保留 name / message / stack。写日志本身不会抛错。
  */
 export function writeLog(level: LogLevel, event: string, fields: LogFields = {}): void {
   let line: string
   try {
-    // 合并后再写回 level / event：保持它们在行首，同时不让上下文或字段覆盖日志事件名。
-    const entry: Record<string, unknown> = { level, event, ...storage.getStore(), ...fields }
-    entry.level = level
-    entry.event = event
-    line = JSON.stringify(redact(entry))
+    line = JSON.stringify(redact(logEntry(level, event, storage.getStore(), fields)))
   } catch {
     // 日志永远不影响业务流程：字段无法序列化（如 getter 抛错）时只记录事件名
-    line = JSON.stringify({
-      level,
-      event,
-      ...(redact(storage.getStore() ?? {}) as LogFields),
-      logError: true,
-    })
+    line = JSON.stringify(
+      logEntry(level, event, redact(storage.getStore() ?? {}) as LogFields, { logError: true }),
+    )
   }
   if (level === 'error') console.error(line)
   else if (level === 'warn') console.warn(line)
