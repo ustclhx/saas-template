@@ -19,6 +19,8 @@ const local = liveTarget === 'local'
 
 export default defineConfig({
   testDir: './e2e-live',
+  // 同目录的 *.test.ts 是 vitest 单元测试（替身 fetch）
+  testMatch: '**/*.spec.ts',
   workers: 1,
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),

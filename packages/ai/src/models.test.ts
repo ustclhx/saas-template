@@ -317,6 +317,41 @@ describe('listAvailableModels', () => {
   })
 })
 
+describe('模型缓存回填失败', () => {
+  it.each([
+    ['同键限流 429', new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })],
+    ['5xx', new Error('KV PUT failed: 503')],
+  ])('%s：照样返回已查到并按权限筛选的模型', async (_name, error) => {
+    const { store } = memoryStore([row({ id: 'm1', key: 'gpt-a' }), row({ id: 'm2', key: 'flux' })])
+    const cache: ModelCache = {
+      get: async () => null,
+      put: async () => {
+        throw error
+      },
+      delete: async () => {},
+    }
+    expect(
+      (await listAvailableModels({ store, cache }, plan(['gpt-a']))).map((model) => model.key),
+    ).toEqual(['gpt-a'])
+  })
+
+  it('有后台任务能力时不等回填写完', async () => {
+    const { store } = memoryStore([row({ id: 'm1', key: 'gpt-a' })])
+    const tasks: Promise<unknown>[] = []
+    const cache: ModelCache = {
+      get: async () => null,
+      put: () => new Promise<void>(() => {}),
+      delete: async () => {},
+    }
+    const models = await listAvailableModels(
+      { store, cache, background: { waitUntil: (task) => tasks.push(task) } },
+      all,
+    )
+    expect(models.map((model) => model.key)).toEqual(['gpt-a'])
+    expect(tasks).toHaveLength(1)
+  })
+})
+
 describe('requireAvailableModel', () => {
   it('直接调用重新核验故障授权与当前配置，列表缓存不能授权或复活停用模型', async () => {
     const { store, rows } = memoryStore([faultRow()])

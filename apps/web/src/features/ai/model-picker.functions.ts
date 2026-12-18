@@ -30,6 +30,7 @@ export const getPickerModels = createServerFn({ method: 'GET' })
       {
         store: dbModelStore(context.db),
         cache: runtime.cache,
+        background: runtime.background,
         workersAi: runtime.ai?.available === true && runtime.ai.value.workersAi.available,
         faultAccess: await readFaultAccess({
           auth: runtime.auth,

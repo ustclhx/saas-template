@@ -1,4 +1,6 @@
 import type { KeyValueStore } from '@saas/platform'
+import { AppError, backfillCache } from '@saas/shared'
+import { log } from '@saas/shared/log'
 import { abortable, markRequestNotExecuted } from '../request-outcome.ts'
 
 // OAuth 仅读取文本；写入使用平台 TTL 契约，适配器负责目标平台细节。
@@ -131,14 +133,26 @@ export function createPayPalTransport(options: PayPalTransportOptions): PayPalTr
     const expiresAt = startedAt + ttl * 1000
     const remaining = Math.floor((expiresAt - now()) / 1000)
     // KV requires a minimum TTL of 60; short-lived tokens can still be used once.
+    // 令牌缓存只是加速：写失败（同键 429、5xx）只记日志，照样用刚换到的令牌；调用方中止照常抛出
     if (remaining >= 60)
-      await abortable(
-        options.cache.put(
-          cacheKey,
-          JSON.stringify({ accessToken: token.access_token, expiresAt }),
-          { expirationTtl: remaining },
-        ),
-        signal,
+      await backfillCache(
+        () =>
+          abortable(
+            options.cache.put(
+              cacheKey,
+              JSON.stringify({ accessToken: token.access_token, expiresAt }),
+              { expirationTtl: remaining },
+            ),
+            signal,
+          ),
+        {
+          onError: (error) => {
+            if (signal?.aborted) throw error
+            log.warn('paypal.token_cache_write_failed', {
+              error: error instanceof AppError ? error.code : 'unknown',
+            })
+          },
+        },
       )
     return token.access_token
   }

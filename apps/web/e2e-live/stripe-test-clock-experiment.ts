@@ -14,15 +14,14 @@ import {
   advanceTestClockTo,
   cleanupStaleAcceptanceClocks,
   createClockCustomer,
-  createTestClock,
   customerEvents,
   customerInvoices,
-  deleteTestClock,
   productInvoiceKind,
   productScheduleChange,
   scheduleSummary,
   stripeApi,
   subscriptionSummary,
+  withTestClocks,
 } from './stripe-test-clock.ts'
 
 const PRODUCT_ID = 'saas_acceptance_harden_7_3'
@@ -63,8 +62,8 @@ async function runDirection(
   toAmount: number,
 ) {
   const startedAt = Math.floor(Date.now() / 1000) - 60
-  const clock = await createTestClock(name)
-  try {
+  return withTestClocks(async (clocks) => {
+    const clock = await clocks.create(name)
     const customer = await createClockCustomer(
       clock.id,
       `stripe-test-clock-${crypto.randomUUID()}@example.com`,
@@ -160,9 +159,7 @@ async function runDirection(
           ? 'pass'
           : 'product-defect',
     }
-  } finally {
-    await deleteTestClock(clock.id)
-  }
+  })
 }
 
 async function main() {

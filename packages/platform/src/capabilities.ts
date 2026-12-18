@@ -41,6 +41,7 @@ export interface KeyValueStore {
    * `retry: false`：只尝试一次，失败直接抛出，不按适配器的限流/临时错误策略重放。
    * 用于调用方自己设了截止、过后不能再写入的值（如按读取时间比较新旧的共享目录）：
    * 适配器在调用方放弃等待之后重放旧值，会覆盖别人刚写入的较新值。
+   * 能确认的同键限流按与重试路径同一判定换成带 `details.sameKeyRateLimited` 的 `CACHE_UNAVAILABLE`。
    */
   put(
     key: string,

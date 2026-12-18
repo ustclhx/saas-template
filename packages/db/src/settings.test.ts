@@ -228,6 +228,34 @@ describe('getSetting 缓存写入失败', () => {
     }
     expect(await getSetting({ store, cache }, 'site.announcement')).toBe('维护中')
   })
+
+  it('有后台任务能力时回填交给后台，不等写完（同键限流重试会拖过调用方截止）', async () => {
+    const { store } = memoryStore({ 'site.announcement': '维护中' })
+    const tasks: Promise<unknown>[] = []
+    const cache: SettingCache = { get: async () => null, put: () => new Promise<void>(() => {}) }
+    const background = { waitUntil: (task: Promise<unknown>) => tasks.push(task) }
+    expect(await getSetting({ store, cache, background }, 'site.announcement')).toBe('维护中')
+    expect(tasks).toHaveLength(1)
+  })
+
+  it('读缓存或查库失败照常抛出', async () => {
+    const { store } = memoryStore({})
+    await expect(
+      getSetting(
+        {
+          store,
+          cache: { get: async () => Promise.reject(new Error('KV GET')), put: async () => {} },
+        },
+        'site.announcement',
+      ),
+    ).rejects.toThrow('KV GET')
+    await expect(
+      getSetting(
+        { store: { find: async () => Promise.reject(new Error('ECONNREFUSED')) } },
+        'site.announcement',
+      ),
+    ).rejects.toThrow('ECONNREFUSED')
+  })
 })
 
 describe('ai.freeFailures', () => {

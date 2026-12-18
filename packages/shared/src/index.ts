@@ -1,3 +1,4 @@
+export { backfillCache, type CacheBackfillBackground } from './cache-backfill.ts'
 export {
   isSignupEmailBlacklisted,
   normalizeSignupEmail,
