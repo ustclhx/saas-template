@@ -36,17 +36,19 @@ selfhost 媒体选择 Node 已支持的 fal；workers-ai 是 Cloudflare 绑定�
 
 ## 2. 预览、非交互生成与离线自检
 
-先用完整参数加 `--plan --json` 预览，不写任何文件：
+先用完整参数加 `--plan --json` 预览，不写任何文件（`--json` 必须给出 `--name` 与 `--domain`）：
 
 ```sh
-pnpm create-project --plan --json --name acme --domain acme.example --output ../acme ...（与下方生成参数相同）
+pnpm create-project --plan --json --name acme --domain acme.example --target cloudflare --output ../acme \
+  --locale zh --support-email support@acme.example \
+  --billing-enabled true --credits-enabled true --marketing true --i18n true \
+  --ai text --media-providers '' --features blog,waitlist \
+  --billing stripe --oauth '' --turnstile false --multi-tenant true
 ```
 
 把目标目录、启用与跳过的插件及原因、web / jobs 的绑定与密钥名给用户核对。`ok` 为 false 时按
 `conflicts` 换目录或改参数后重新预览，不删除或覆盖已有目录；跳过的插件与用户意图不符时先调整开关。
-预览通过后，去掉 `--plan --json`、其余参数原样执行生成。
-
-例如以下 Cloudflare 文本项目（按用户选择替换公开值）：
+预览通过后，以相同参数去掉 `--plan` 和 `--json` 执行生成。上例（Cloudflare 文本项目，按用户选择替换公开值）对应：
 
 ```sh
 pnpm create-project --name acme --domain acme.example --target cloudflare --output ../acme \

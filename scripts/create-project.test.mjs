@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -81,6 +82,7 @@ async function fixture(t) {
     export default definePlugin({
       id: 'media', targets: ['cloudflare', 'node'],
       config: z.object({ providers: z.array(z.enum(['fal', 'workers-ai', 'replicate'])) }),
+      entries: { web: 'src/web/web.ts', jobs: 'src/jobs/jobs.ts' },
       bindings: { web: [workflow, workersAi], jobs: [workflow, workersAi] },
       secrets: ['FAL_KEY', 'MEDIA_WEBHOOK_SECRET', 'REPLICATE_API_TOKEN', 'REPLICATE_WEBHOOK_SECRET'],
     })`,
@@ -91,6 +93,7 @@ async function fixture(t) {
       `apps/${app}/wrangler.jsonc`,
       JSON.stringify({
         name: app,
+        ...(app === 'web' ? { assets: { binding: 'ASSETS', directory: './dist/client' } } : {}),
         ai: { binding: 'AI' },
         r2_buckets: [{ binding: 'FILES', bucket_name: 'files' }],
         vars: { R2_FILES_BUCKET: 'files', PAYMENT_MODE: 'test' },
@@ -1391,6 +1394,7 @@ async function pluginFixture(t) {
         jobs: [{ name: 'STORY_AGENT', kind: 'durable_object', className: 'StoryAgent' },
           { name: 'STORY_WORKFLOW', kind: 'workflow', className: 'StoryWorkflow' }],
       },
+      entries: { web: 'src/web.ts', jobs: 'src/jobs.ts' },
       secrets: ['STORY_SECRET'],
     })`,
   )
@@ -1441,13 +1445,69 @@ async function snapshot(dir) {
     entries
       .map((entry) => join(entry.parentPath, entry.name))
       .sort()
-      .map(async (path) => `${path} ${(await stat(path)).mtimeMs}`),
+      .map(async (path) => {
+        const info = await lstat(path)
+        return `${path} ${info.mode} ${info.size} ${info.mtimeMs}`
+      }),
   )
 }
 
-generatorTest('--plan 预览不写任何文件，选择结果与实际生成一致', async (t) => {
+// 生产段有效绑定：按 Wrangler 环境规则，assets 未在环境段声明时继承顶层，其余绑定不继承。
+function productionBindings(source) {
+  const config = parseJsonc(source)
+  const env = config.env.production
+  const assets = env.assets ?? config.assets
+  return [
+    ...(env.ai ? [env.ai.binding] : []),
+    ...(assets?.binding ? [assets.binding] : []),
+    ...(env.r2_buckets ?? []).map(({ binding }) => binding),
+    ...(env.kv_namespaces ?? []).map(({ binding }) => binding),
+    ...(env.hyperdrive ?? []).map(({ binding }) => binding),
+    ...(env.workflows ?? []).map(({ binding }) => binding),
+    ...(env.queues?.producers ?? []).map(({ binding }) => binding),
+    ...(env.durable_objects?.bindings ?? []).map(({ name }) => name),
+    ...(env.ratelimits ?? []).map(({ name }) => name),
+    ...(env.services ?? []).map(({ binding }) => binding),
+    ...(env.send_email ?? []).map(({ name }) => name),
+  ].sort()
+}
+
+async function assertPlanMatches(summary, result) {
+  assert.equal(summary.target, result.target)
+  assert.deepEqual(summary.params, (await readBase(result.target)).params)
+  assert.deepEqual(summary.plugins.enabled.map(({ id }) => id).sort(), result.options.plugins)
+  assert.deepEqual(summary.plugins.skipped, result.options.skippedPlugins)
+  for (const app of ['web', 'jobs']) {
+    if (result.options.target === 'selfhost') {
+      assert.deepEqual(summary.apps[app].bindings, [])
+      continue
+    }
+    const source = await readFile(join(result.target, `apps/${app}/wrangler.jsonc`), 'utf8')
+    assert.deepEqual(
+      summary.apps[app].bindings.map(({ name }) => name).sort(),
+      productionBindings(source),
+      `${app} 预览绑定与生成副本不一致`,
+    )
+  }
+}
+
+generatorTest('--plan 预览不写任何文件、不运行 git，选择结果与实际生成一致', async (t) => {
   const f = await pluginFixture(t)
   t.mock.method(console, 'warn', () => {})
+  // 来源是 Git 仓库：预览前后 .git 也不能有任何变化。
+  git(f.source, 'init', '--quiet')
+  git(f.source, 'add', '-A')
+  git(
+    f.source,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'fixture',
+  )
   const cases = [
     {},
     { ai: 'text', plugins: 'story-agent' },
@@ -1459,101 +1519,88 @@ generatorTest('--plan 预览不写任何文件，选择结果与实际生成一�
     const input = { ...f.input, ...extra, output: join(f.dir, `nested-${index}`, 'out', 'acme') }
     const before = await snapshot(f.dir)
     const summary = describePlan(await planProject(input, f.source))
-    assert.deepEqual(await snapshot(f.dir), before, '预览不得建目录或写文件')
+    assert.deepEqual(await snapshot(f.dir), before, '预览不得建目录、写文件或改动 .git')
     assert.equal(summary.ok, true)
     assert.deepEqual(summary.conflicts, [])
-
-    const result = await createProject(input, f.source)
-    assert.equal(summary.target, result.target)
-    assert.deepEqual(summary.params, (await readBase(result.target)).params)
-    assert.deepEqual(summary.plugins.enabled.map(({ id }) => id).sort(), result.options.plugins)
-    assert.deepEqual(summary.plugins.skipped, result.options.skippedPlugins)
     if (extra.ai === 'image')
       assert.deepEqual(summary.plugins.enabled, [
         { id: 'media', reason: '启用了图片或视频 AI，自动加入' },
       ])
-    for (const app of ['web', 'jobs']) {
-      const secrets = summary.apps[app].secrets
-      for (const { secrets: pluginSecrets } of result.checklist.plugins)
-        for (const name of pluginSecrets) assert.ok(secrets.includes(name), name)
-      if (input.target === 'selfhost') {
-        assert.deepEqual(summary.apps[app].bindings, [])
-        continue
-      }
-      // 预览列出的绑定与生成副本生产段的实际绑定一致。
-      const production = parseJsonc(
-        await readFile(join(result.target, `apps/${app}/wrangler.jsonc`), 'utf8'),
-      ).env.production
-      const actual = [
-        ...(production.ai ? [production.ai.binding] : []),
-        ...(production.r2_buckets ?? []).map(({ binding }) => binding),
-        ...(production.hyperdrive ?? []).map(({ binding }) => binding),
-        ...(production.workflows ?? []).map(({ binding }) => binding),
-        ...(production.queues?.producers ?? []).map(({ binding }) => binding),
-        ...(production.durable_objects?.bindings ?? []).map(({ name }) => name),
-      ]
-      assert.deepEqual(summary.apps[app].bindings.map(({ name }) => name).sort(), actual.sort())
-    }
+    await assertPlanMatches(summary, await createProject(input, f.source))
   }
+})
+
+generatorTest('从副本再生成时，预览与生成的绑定一致（改名与继承的 assets）', async (t) => {
+  const f = await fixture(t)
+  t.mock.method(console, 'warn', () => {})
+  const copy = await createProject(
+    { ...f.input, name: 'ai-media', ai: 'image', output: join(f.dir, 'ai-media') },
+    f.source,
+  )
+  const input = { ...f.input, ai: 'image', output: join(f.dir, 'regenerated') }
+  const summary = describePlan(await planProject(input, copy.target))
+  assert.ok(
+    summary.apps.web.bindings.some(({ kind, name }) => kind === 'assets' && name === 'ASSETS'),
+  )
+  await assertPlanMatches(summary, await createProject(input, copy.target))
 })
 
 generatorTest('--plan 列出目标冲突，生成按同一结果拒绝', async (t) => {
   const f = await fixture(t)
+  const codes = async (output) =>
+    describePlan(await planProject({ ...f.input, output }, f.source)).conflicts.map(
+      ({ code }) => code,
+    )
   await mkdir(f.input.output)
-  const exists = describePlan(await planProject(f.input, f.source))
-  assert.equal(exists.ok, false)
-  assert.deepEqual(
-    exists.conflicts.map(({ code }) => code),
-    ['target-exists'],
-  )
+  assert.deepEqual(await codes(f.input.output), ['target-exists'])
   await assert.rejects(createProject(f.input, f.source), /目标已存在/)
-  const inside = describePlan(
-    await planProject({ ...f.input, output: join(f.source, 'child') }, f.source),
-  )
-  assert.deepEqual(
-    inside.conflicts.map(({ code }) => code),
-    ['inside-template'],
-  )
+  assert.deepEqual(await codes(join(f.source, 'child')), ['inside-template'])
   await writeFile(join(f.dir, 'file'), '')
-  const parent = describePlan(
-    await planProject({ ...f.input, output: join(f.dir, 'file', 'acme') }, f.source),
-  )
-  assert.deepEqual(
-    parent.conflicts.map(({ code }) => code),
-    ['parent-not-directory'],
+  assert.deepEqual(await codes(join(f.dir, 'file', 'acme')), ['parent-not-directory'])
+  // 中间某级是普通文件（ENOTDIR）与上级是失效链接（ENOENT）也是结构化冲突，不抛异常。
+  assert.deepEqual(await codes(join(f.dir, 'file', 'sub', 'acme')), ['parent-not-directory'])
+  await symlink(join(f.dir, 'missing'), join(f.dir, 'dangling'))
+  assert.deepEqual(await codes(join(f.dir, 'dangling', 'acme')), ['parent-not-directory'])
+  await assert.rejects(
+    createProject({ ...f.input, output: join(f.dir, 'dangling', 'acme') }, f.source),
+    /失效的符号链接/,
   )
 })
 
-generatorTest('命令行 --plan --json 在冲突时输出 JSON 并以非零状态退出', async (t) => {
+generatorTest('命令行 --plan --json：只输出 JSON，冲突与缺参数以非零状态退出', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'bootstrap-plan-cli-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const script = fileURLToPath(new URL('./create-project.mjs', import.meta.url))
-  const run = (output) =>
-    spawnSync(
-      process.execPath,
-      [
-        script,
-        '--plan',
-        '--json',
-        '--name',
-        'acme',
-        '--domain',
-        'acme.example',
-        '--output',
-        output,
-      ],
-      { encoding: 'utf8' },
-    )
-  const fresh = run(join(dir, 'acme'))
+  const run = (...args) =>
+    spawnSync(process.execPath, [script, '--plan', '--json', ...args], {
+      encoding: 'utf8',
+      input: '',
+    })
+  const fresh = run('--name', 'acme', '--domain', 'acme.example', '--output', join(dir, 'acme'))
   assert.equal(fresh.status, 0, fresh.stderr)
-  assert.equal(JSON.parse(fresh.stdout).ok, true)
+  const summary = JSON.parse(fresh.stdout)
+  assert.equal(summary.ok, true)
+  assert.equal(Object.hasOwn(summary, 'rateLimitNamespaceIds'), false)
   assert.deepEqual(await readdir(dir), [])
-  const taken = run(dir)
+  // 密钥按读取它的运行入口分配：OAuth 与 Studio 清缓存只在 web，Resend 只在 jobs。
+  for (const name of ['GOOGLE_CLIENT_SECRET', 'BETTER_AUTH_SECRET']) {
+    assert.ok(summary.apps.web.secrets.includes(name), name)
+    assert.ok(!summary.apps.jobs.secrets.includes(name), name)
+  }
+  if (summary.plugins.enabled.some(({ id }) => id === 'studio'))
+    assert.ok(!summary.apps.jobs.secrets.includes('CF_PURGE_TOKEN'))
+  assert.ok(summary.apps.jobs.secrets.includes('RESEND_API_KEY'))
+  assert.ok(!summary.apps.web.secrets.includes('RESEND_API_KEY'))
+  const taken = run('--name', 'acme', '--domain', 'acme.example', '--output', dir)
   assert.equal(taken.status, 1)
   assert.deepEqual(
     JSON.parse(taken.stdout).conflicts.map(({ code }) => code),
     ['target-exists'],
   )
+  const missing = run('--domain', 'acme.example')
+  assert.equal(missing.status, 1)
+  assert.equal(missing.stdout, '')
+  assert.match(missing.stderr, /--name 与 --domain/)
 })
 
 generatorTest('图片自动启用 media，selfhost 剔除未选插件的绑定并拒绝显式选择', async (t) => {

@@ -1085,12 +1085,20 @@ async function resolveTarget(sourcePath, output) {
     try {
       ancestorStat = await lstat(ancestor)
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error
+      // 中间某级是普通文件时为 ENOTDIR，继续向上找到它，再按「上级不是目录」报冲突。
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
       ancestor = dirname(ancestor)
     }
   }
   // realpath 已存在的上级，避免通过符号链接把输出放回源树中。
-  const real = await realpath(ancestor)
+  let real
+  try {
+    real = await realpath(ancestor)
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR' && error.code !== 'ELOOP') throw error
+    const message = `输出路径的上级 ${ancestor} 是失效的符号链接`
+    return { target: output, conflicts: [{ code: 'parent-not-directory', message }] }
+  }
   const target = join(real, relative(ancestor, output))
   if (!(await lstat(real)).isDirectory()) {
     conflicts.push({ code: 'parent-not-directory', message: `输出路径的上级 ${real} 不是目录` })
@@ -1107,9 +1115,13 @@ async function resolveTarget(sourcePath, output) {
   return { target, conflicts }
 }
 
-function wranglerAppBindings(env) {
+// 生产段的有效绑定：绑定类键不从顶层继承，assets 未在环境段声明时继承顶层（Wrangler 环境规则）。
+function wranglerAppBindings(config) {
+  const env = config.env?.production ?? config
+  const assets = env.assets ?? config.assets
   const groups = {
     ai: env.ai ? [env.ai] : [],
+    assets: assets?.binding ? [assets] : [],
     durable_object: env.durable_objects?.bindings,
     hyperdrive: env.hyperdrive,
     kv: env.kv_namespaces,
@@ -1125,21 +1137,71 @@ function wranglerAppBindings(env) {
   )
 }
 
-// 密钥只列名称；BOOTSTRAP_ADMIN_EMAILS 仅 web，RESEND_API_KEY 仅 jobs，其余与清单一致两端都配。
-function appSecrets(checklist, app) {
+// 核心密钥由哪个运行入口读取：Cloudflare 以 apps/web/src/env.d.ts、apps/jobs/src/worker-env.d.ts 及其引入的
+// 包类型为准，selfhost 以 deploy/selfhost/compose.yaml 各服务挂载的 secret 为准（migrate 为迁移服务）。
+// 清单新增密钥必须在此登记，否则预览直接报错，避免默默归到错误的应用。
+const secretApps = {
+  BETTER_AUTH_SECRET: ['web'],
+  BOOTSTRAP_ADMIN_EMAILS: ['web'],
+  SENTRY_DSN: ['web', 'jobs'],
+  RESEND_API_KEY: ['jobs'],
+  GOOGLE_CLIENT_ID: ['web'],
+  GOOGLE_CLIENT_SECRET: ['web'],
+  GITHUB_CLIENT_ID: ['web'],
+  GITHUB_CLIENT_SECRET: ['web'],
+  TURNSTILE_SECRET_KEY: ['web'],
+  STRIPE_SECRET_KEY: ['web', 'jobs'],
+  STRIPE_WEBHOOK_SECRET: ['web', 'jobs'],
+  PAYPAL_CLIENT_ID: ['web', 'jobs'],
+  PAYPAL_CLIENT_SECRET: ['web', 'jobs'],
+  PAYPAL_WEBHOOK_ID: ['web', 'jobs'],
+  AI_GATEWAY_TOKEN: ['web'],
+  OPENAI_API_KEY: ['web'],
+  ANTHROPIC_API_KEY: ['web'],
+  GOOGLE_API_KEY: ['web'],
+  DEEPSEEK_API_KEY: ['web'],
+  R2_ACCESS_KEY_ID: ['web'],
+  R2_SECRET_ACCESS_KEY: ['web'],
+  S3_ACCESS_KEY_ID: ['web', 'jobs'],
+  S3_SECRET_ACCESS_KEY: ['web', 'jobs'],
+  DATABASE_URL: ['web', 'jobs'],
+  VALKEY_URL: ['web', 'jobs'],
+  MIGRATION_DATABASE_URL: ['migrate'],
+}
+
+// 插件密钥归到插件声明了运行入口的应用（entries 的 web/worker/webNode 属 web，jobs/jobsNode 属 jobs）。
+function pluginApps(manifest) {
+  const entries = Object.keys(manifest.entries ?? {})
   return [
-    ...checklist.secrets.filter(
-      (name) =>
-        !(name === 'BOOTSTRAP_ADMIN_EMAILS' && app !== 'web') &&
-        !(name === 'RESEND_API_KEY' && app !== 'jobs'),
-    ),
-    ...checklist.plugins.flatMap(({ secrets }) => secrets),
+    ...(entries.some((key) => ['web', 'worker', 'webNode'].includes(key)) ? ['web'] : []),
+    ...(entries.some((key) => ['jobs', 'jobsNode'].includes(key)) ? ['jobs'] : []),
   ]
+}
+
+function secretsByApp(options, checklist) {
+  const apps = { web: [], jobs: [] }
+  const add = (name, targets) => {
+    for (const app of targets) {
+      apps[app] ??= []
+      apps[app].push(name)
+    }
+  }
+  for (const name of checklist.secrets) {
+    if (!secretApps[name]) throw new Error(`密钥 ${name} 未在 secretApps 登记所属应用`)
+    add(name, secretApps[name])
+  }
+  for (const { id, secrets } of checklist.plugins) {
+    const targets = pluginApps(options.selectedPlugins.find((manifest) => manifest.id === id))
+    if (secrets.length && !targets.length)
+      throw new Error(`插件 ${id} 有密钥但没有声明 web 或 jobs 运行入口`)
+    for (const name of secrets) add(name, targets)
+  }
+  return apps
 }
 
 function planNextSteps(options, target) {
   return [
-    `去掉 --plan 用同样参数运行生成，写入 ${target}`,
+    `以相同参数去掉 --plan 和 --json 执行，生成到 ${target}`,
     '生成后自动格式化，并在副本中运行 pnpm install --frozen-lockfile、pnpm typecheck、pnpm test（--skip-check 只跳过这三步）',
     '阅读副本的 PROJECT_SETUP.md，按清单准备资源、密钥与变量；本地开发复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 再填写',
     options.target === 'selfhost'
@@ -1165,27 +1227,49 @@ export async function planProject(input, source = root) {
   const options = projectOptions(input, await loadProjectPlugins(sourcePath), defaults)
   const { target, conflicts } = await resolveTarget(sourcePath, options.output)
   const checklist = setupChecklist(options)
-  const apps = {}
-  for (const app of ['web', 'jobs']) {
-    let bindings = []
-    if (options.target === 'cloudflare') {
-      const path = join(sourcePath, `apps/${app}/wrangler.jsonc`)
-      if (existsSync(path)) {
-        const wrangler = parseJsonc(wranglerConfig(await readFile(path, 'utf8'), options, app))
-        bindings = wranglerAppBindings(wrangler.env?.production ?? wrangler)
-      }
-    }
-    apps[app] = { bindings, secrets: appSecrets(checklist, app) }
-  }
+  const manifest = JSON.parse(await readFile(join(sourcePath, 'package.json'), 'utf8'))
+  const replace = await replacements(sourcePath, manifest.name, options, appValues(config))
+  // 最终 wrangler 配置在计划里生成一次：预览读它的有效绑定，生成原样写入。
+  // 按复制顺序（jobs 先于 web）分配同一号段的限流 namespace_id。
   const blockStart = rateLimitBlockStart(options.name)
+  let nextNamespaceId = blockStart
+  const wrangler = {}
+  for (const app of ['jobs', 'web']) {
+    const path = `apps/${app}/wrangler.jsonc`
+    if (!existsSync(join(sourcePath, path))) continue
+    const text = wranglerConfig(
+      replace(projectText(await readFile(join(sourcePath, path), 'utf8'), path)),
+      options,
+      app,
+    )
+    wrangler[app] = assignRateLimitIds(text, () => {
+      if (nextNamespaceId === blockStart + rateLimitBlockSize)
+        throw new Error('项目限流绑定超出 100 个 namespace_id 的号段')
+      return String(nextNamespaceId++)
+    })
+  }
+  const secrets = secretsByApp(options, checklist)
+  const apps = Object.fromEntries(
+    Object.entries(secrets).map(([app, names]) => [
+      app,
+      {
+        bindings:
+          options.target === 'cloudflare' && wrangler[app]
+            ? wranglerAppBindings(parseJsonc(wrangler[app]))
+            : [],
+        secrets: names,
+      },
+    ]),
+  )
   return {
     sourcePath,
     config,
     options,
-    state: sourceState(sourcePath),
     target,
     conflicts,
     checklist,
+    replace,
+    wrangler,
     apps,
     rateLimitBlock: [blockStart, blockStart + rateLimitBlockSize - 1],
     params: normalizeParams(options),
@@ -1206,7 +1290,6 @@ export function describePlan(plan) {
     apps: plan.apps,
     vars: checklist.vars,
     ciSecrets: checklist.ciSecrets,
-    ...(options.target === 'cloudflare' ? { rateLimitNamespaceIds: plan.rateLimitBlock } : {}),
     conflicts: plan.conflicts,
     nextSteps: planNextSteps(options, plan.target),
   }
@@ -1242,12 +1325,11 @@ export async function createProject(input, source = root) {
 async function executePlan(plan) {
   if (plan.conflicts.length)
     throw new Error(plan.conflicts.map(({ message }) => message).join('；'))
-  const { sourcePath, config, options, state, target, checklist } = plan
-  await mkdir(dirname(target), { recursive: true })
-  const manifest = JSON.parse(await readFile(join(sourcePath, 'package.json'), 'utf8'))
-  const replace = await replacements(sourcePath, manifest.name, options, appValues(config))
+  const { sourcePath, options, target, checklist, replace } = plan
+  // 来源状态只在真正生成时读取：预览不运行 git，不会在来源仓库留下任何东西。
+  const state = sourceState(sourcePath)
   const blockStart = plan.rateLimitBlock[0]
-  let nextNamespaceId = blockStart
+  await mkdir(dirname(target), { recursive: true })
   await mkdir(target)
   await chmod(target, 0o755)
   async function copy(folder = '') {
@@ -1305,15 +1387,9 @@ async function executePlan(plan) {
           }
           if (path === 'pnpm-lock.yaml') text = sortLockfileImporters(text)
           if (path === 'template.config.ts') text = templateConfig(text, options)
-          if (/^apps\/(web|jobs)\/wrangler.jsonc$/.test(path)) {
-            text = wranglerConfig(text, options, path.split('/')[1])
-            // web 和 jobs 共用同一个号段，停用插件的绑定已移除。
-            text = assignRateLimitIds(text, () => {
-              if (nextNamespaceId === blockStart + rateLimitBlockSize)
-                throw new Error('项目限流绑定超出 100 个 namespace_id 的号段')
-              return String(nextNamespaceId++)
-            })
-          }
+          // 最终配置已在计划中生成（含停用插件的绑定裁剪与限流号段），这里原样写入。
+          if (/^apps\/(web|jobs)\/wrangler.jsonc$/.test(path))
+            text = plan.wrangler[path.split('/')[1]]
           // 消费者与测试 fixture 使用同一组队列名，避免改 manifest 后消息全部进入未知队列分支。
           if (
             [
@@ -1648,7 +1724,7 @@ export function verifyProject(
   }
 }
 
-const help = `用法：pnpm create-project [参数]\n无参数时交互输入；非交互必须提供 --name 与 --domain。\n  --name acme --domain acme.example --target cloudflare|selfhost --output /tmp/acme\n  --image-namespace ghcr.io/owner/acme（selfhost，默认 ghcr.io/configure-owner/acme）\n  --locale en|zh --support-email support@acme.example\n  --theme ${themeNames.join('|')}（默认 neutral）\n  --analytics plausible|off（默认 plausible；长期词站可 off）--plausible-domain acme --plausible-host https://plausible.example\n  --ai text,image,video --features blog,docs,waitlist,newsletter,publicApi\n  --plugins studio,agents（省略时按目标和依赖筛选模板默认插件；图片或视频自动启用 media）\n  --media-providers fal,workers-ai,replicate（默认 fal,workers-ai）\n  --billing stripe,paypal --billing-enabled true|false --credits-enabled true|false\n  --marketing true|false --i18n true|false --oauth google,github\n  --turnstile true|false --multi-tenant true|false\n旧 --target <path> 已迁移至 --output <path>；部署目标默认 cloudflare。\n列表参数传空字符串可关闭全部。启用计费时默认全开 AI，关闭计费时默认关闭 AI。\n默认 billing / oauth 列表全开，features=blog。\n生成后使用 Biome 格式化并整理 import。默认安装依赖并运行 typecheck 与单元测试；--skip-check 只跳过安装与自检。\n  --plan 只预览：不建目录、不写文件，列出目标目录、启用与跳过的插件及原因、各应用的绑定与密钥名和后续步骤；目标已存在或冲突时以非零状态退出\n  --json 与 --plan 一起使用，输出 JSON\n  --help 显示帮助\n`
+const help = `用法：pnpm create-project [参数]\n无参数时交互输入；非交互必须提供 --name 与 --domain。\n  --name acme --domain acme.example --target cloudflare|selfhost --output /tmp/acme\n  --image-namespace ghcr.io/owner/acme（selfhost，默认 ghcr.io/configure-owner/acme）\n  --locale en|zh --support-email support@acme.example\n  --theme ${themeNames.join('|')}（默认 neutral）\n  --analytics plausible|off（默认 plausible；长期词站可 off）--plausible-domain acme --plausible-host https://plausible.example\n  --ai text,image,video --features blog,docs,waitlist,newsletter,publicApi\n  --plugins studio,agents（省略时按目标和依赖筛选模板默认插件；图片或视频自动启用 media）\n  --media-providers fal,workers-ai,replicate（默认 fal,workers-ai）\n  --billing stripe,paypal --billing-enabled true|false --credits-enabled true|false\n  --marketing true|false --i18n true|false --oauth google,github\n  --turnstile true|false --multi-tenant true|false\n旧 --target <path> 已迁移至 --output <path>；部署目标默认 cloudflare。\n列表参数传空字符串可关闭全部。启用计费时默认全开 AI，关闭计费时默认关闭 AI。\n默认 billing / oauth 列表全开，features=blog。\n生成后使用 Biome 格式化并整理 import。默认安装依赖并运行 typecheck 与单元测试；--skip-check 只跳过安装与自检。\n  --plan 只预览：不建目录、不写文件，列出目标目录、启用与跳过的插件及原因、各应用的绑定与密钥名和后续步骤；目标已存在或冲突时以非零状态退出\n  --json 与 --plan 一起使用，输出 JSON；须同时提供 --name 与 --domain，不进入交互\n  --help 显示帮助\n`
 
 export async function main() {
   const { values } = parseArgs({
@@ -1688,6 +1764,9 @@ export async function main() {
   })
   if (values.help) return console.log(help)
   if (values.json && !values.plan) throw new Error('--json 只能与 --plan 一起使用')
+  // JSON 输出给程序读取，stdout 只能有 JSON：不进入交互提问。
+  if (values.json && (!values.name || !values.domain))
+    throw new Error('--plan --json 必须提供 --name 与 --domain，不进入交互')
   if (!values.name || !values.domain) {
     if (!process.stdin.isTTY) throw new Error('非交互模式必须提供 --name 与 --domain')
     const rl = createInterface({ input: process.stdin, output: process.stdout })

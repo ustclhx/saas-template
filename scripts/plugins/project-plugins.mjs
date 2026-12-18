@@ -24,7 +24,9 @@ export async function loadProjectPlugins(root) {
       const constants = staticConstants(source.slice(0, start))
       const manifest = Object.fromEntries(
         members
-          .filter(({ key }) => ['id', 'targets', 'requires', 'bindings', 'secrets'].includes(key))
+          .filter(({ key }) =>
+            ['id', 'targets', 'requires', 'bindings', 'secrets', 'entries'].includes(key),
+          )
           .map(({ key, valueStart, end }) => [
             key,
             staticValue(source.slice(valueStart, end), constants),
