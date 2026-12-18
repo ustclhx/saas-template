@@ -4,6 +4,7 @@ import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import {
   adminMessage,
+  fillMessage,
   fixtureDb,
   grantStepUp,
   hydrated,
@@ -234,7 +235,9 @@ test('saved media parameter schemas drive submit fields, defaults and validation
     await expect(reference).toContainText(readyFileId)
     await chooseOption(reference, { value: EMPTY_MEDIA_PARAMETER })
     await expect(reference).toHaveText(message('media_file'))
-    await expect(page.getByTestId('media-credit-estimate')).toHaveText('Estimated cost: 2 credits')
+    await expect(page.getByTestId('media-credit-estimate')).toHaveText(
+      fillMessage(message('media_estimate'), { credits: 2 }),
+    )
     const submitted: unknown[] = []
     await page.route('**/api/ai/tasks', async (route) => {
       submitted.push(route.request().postDataJSON())

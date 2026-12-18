@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   classify,
   findReuse,
+  hasNodeJobs,
   IGNORED_LABEL_JOB,
   isDocsPath,
   localGit,
@@ -567,4 +568,74 @@ test('plan：用仓库里真实的路径表，只改 pnpm-lock.yaml 的带标签
 
 test('localGit 读到仓库里的 Selfhost images 路径表', async () => {
   assert.ok((await pullRequestPaths(localGit.readImagePathsWorkflow()))?.includes('pnpm-lock.yaml'))
+})
+
+// 仓库有没有 Node 目标：读 ci.yml 里显式声明的 CI_NODE_JOBS（与 jobs 一致由 workflows.test.mjs 核对）
+const ALL_NODE = 'node-web node-jobs node-build'
+
+test('hasNodeJobs：声明为空才算没有，没有声明按有处理', () => {
+  for (const declared of [undefined, ALL_NODE, 'node-web', ' node-web,node-jobs '])
+    assert.equal(hasNodeJobs(declared), true, String(declared))
+  for (const declared of ['', '  ', ','])
+    assert.equal(hasNodeJobs(declared), false, JSON.stringify(declared))
+})
+
+const labeledPrWithDecl = (nodeJobs, readImagePathsWorkflow) =>
+  plan({
+    event: 'pull_request',
+    ref: 'refs/pull/7/merge',
+    sha: MERGE,
+    prHead: HEAD,
+    repo: REPO,
+    prLabels: [READY_LABEL],
+    nodeJobs,
+    git: {
+      ...fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['apps/web/src/a.ts'] }),
+      readImagePathsWorkflow,
+    },
+    api: fakeApi(),
+  })
+
+test('plan：带标签 PR 有 Node 目标（或没有声明）时照旧按路径表说明和决定', async () => {
+  for (const declared of [ALL_NODE, undefined]) {
+    const hit = await labeledPrWithDecl(declared, () => undefined)
+    assert.deepEqual([hit.mode, hit.node], ['full', true])
+    assert.equal(
+      hit.reason,
+      `已打「${READY_LABEL}」标签，跑合并前整套检查；读不全 .github/workflows/selfhost-images.yml 的路径表，照跑 Node 目标`,
+    )
+    const miss = await labeledPrWithDecl(declared, () => IMAGES_YML)
+    assert.deepEqual([miss.mode, miss.node], ['full', false])
+    assert.match(miss.reason, /跳过 Node 目标$/)
+  }
+})
+
+test('plan：带标签 PR 声明没有 Node 目标时跑整套检查，说明不提 Node 目标、不读路径表', async () => {
+  let read = 0
+  const result = await labeledPrWithDecl('', () => {
+    read++
+    return undefined
+  })
+  assert.deepEqual([result.mode, result.node], ['full', false])
+  assert.equal(result.reason, `已打「${READY_LABEL}」标签，跑合并前整套检查`)
+  assert.equal(read, 0)
+})
+
+test('plan：声明没有 Node 目标的仓库 main push 与计划失败都输出 node=false，模式不变', async () => {
+  const git = fakeGit({ changed: ['apps/web/src/a.ts'] })
+  const without = await plan(pushInput(git, okApi(), { nodeJobs: '' }))
+  assert.deepEqual([without.mode, without.node], ['reuse', false])
+  // 计划失败回退全量时也不报 Node 目标
+  const broken = {
+    ...git,
+    tree: () => {
+      throw new Error('boom')
+    },
+  }
+  const failed = await plan(pushInput(broken, okApi(), { nodeJobs: '', event: 'pull_request' }))
+  assert.deepEqual([failed.mode, failed.node], ['full', false])
+  for (const nodeJobs of [ALL_NODE, undefined]) {
+    const withNode = await plan(pushInput(git, okApi(), { nodeJobs }))
+    assert.deepEqual([withNode.mode, withNode.node], ['reuse', true])
+  }
 })

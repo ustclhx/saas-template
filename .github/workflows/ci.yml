@@ -68,6 +68,9 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PUSH_BEFORE: ${{ github.event.before }}
           CI_PLAN_PROBE_SHA: ${{ inputs.probe_sha }}
+          # 本文件里 Node 目标的 job id（空格分隔）。删掉这几个 job 的项目写成 ''：plan.mjs 不读路径表、说明不提 Node 目标；
+          # 与下方 jobs 一致由 scripts/ci/workflows.test.mjs 核对
+          CI_NODE_JOBS: node-web node-jobs node-build
         run: node scripts/ci/plan.mjs
 
   lint:

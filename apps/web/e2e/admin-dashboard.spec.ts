@@ -4,6 +4,7 @@ import { METRICS_VERSION } from '@saas/db'
 import { markMetricsVerified } from '../test/metrics-verified.ts'
 import {
   adminMessage,
+  fillMessage,
   fixtureDb,
   hydrated,
   message,
@@ -219,9 +220,15 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
     // 新注册图最后一根柱子：键盘聚焦默认选最后一点，提示写当天人数
     const signups = chart(page, 'admin_dashboard_registrations')
     await signups.locator('[data-slot="chart-plot"]').focus()
-    // 只比提示里的人数元素：整段提示还含日期，子串匹配会让日期里的数字顶替人数
-    await expect(signups.getByRole('status').locator('.sc-tooltip-value')).toHaveText(
-      new RegExp(`^${integer(days.at(-1)?.registrations ?? 0)}(?![\\d,])`),
+    // 只比提示里的人数元素（整段提示还含日期）：按人数文案键拼出整句精确比较，「12 people」不能满足「2 people」
+    const lastSignups = days.at(-1)?.registrations ?? 0
+    await expect(signups.getByRole('status').getByTestId('registrations-tooltip-count')).toHaveText(
+      fillMessage(
+        adminMessage(
+          lastSignups === 1 ? 'admin_dashboard_people_one' : 'admin_dashboard_people_other',
+        ),
+        { count: integer(lastSignups) },
+      ),
     )
 
     // 模拟登录横幅水合后读一次（空闲回调，最长 2 秒；读取超过 10 秒会被中止并退避重试，见 impersonation-banner.tsx）。
