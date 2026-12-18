@@ -7,6 +7,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
+import { stagingPresence } from '../production/staging-presence.mjs'
 import { IMAGE_PATHS_WORKFLOW, matchesPaths, NODE_JOBS, READY_LABEL } from './plan.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -243,12 +244,14 @@ test('部署与发布的排队运行逐个保留（queue: max）', () => {
   }
 })
 
-test('模板仓库保留预发：发版门槛要求 Deploy staging 成功', () => {
+test('预发配置完整或完全没有；模板仓库必须带预发', () => {
+  // 与发布门禁同一个判断（stagingPresence）：工作流与两份 env.staging 只删一部分时直接报错
+  const hasStaging = stagingPresence(ROOT)
   // 只有模板本身（带发版脚本）必须有预发；新生成的衍生项目不带预发（drop-derived-staging D1）
   if (!existsSync(join(ROOT, 'scripts/template-release.mjs'))) return
   assert.ok(
-    existsSync(join(WORKFLOWS, 'deploy-staging.yml')),
-    '模板必须保留 .github/workflows/deploy-staging.yml：正式发布与模板发版门槛以它判断是否要求预发成功，删掉会让门禁静默放行。衍生项目才可以没有预发',
+    hasStaging,
+    '模板必须保留预发（deploy-staging.yml 与 web / jobs 的 env.staging）：正式发布与模板发版门槛以它判断是否要求预发成功。衍生项目才可以没有预发',
   )
 })
 

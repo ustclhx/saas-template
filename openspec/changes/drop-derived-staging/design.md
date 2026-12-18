@@ -38,11 +38,11 @@
 
 ### D1 以「仓库里有没有预发流水线 / 配置」决定门禁，而不是加开关
 
-正式发布门禁（`check-release.mjs`）读 main 发布工具检出里是否存在 `.github/workflows/deploy-staging.yml`：存在就照旧要求该 SHA 预发成功；不存在就只要求 main + CI（原有 CI 绕过规则不变）+ `production` 审批。`check-wrangler-envs.mjs` 同理看 `env.staging` 是否存在。
+「有没有预发」只用一个判断 `scripts/production/staging-presence.mjs` 的 `stagingPresence`：`.github/workflows/deploy-staging.yml` 与 web / jobs 两份 `env.staging` 三者都在为带预发，都不在为不带预发，只有一部分（半残）直接报错。正式发布门禁（`check-release.mjs`，读 main 发布工具检出）与 CI 守卫（`scripts/ci/workflows.test.mjs`）、`staging:check-secrets` 的默认环境都用它：带预发照旧要求该 SHA 预发成功；不带预发只要求 main + CI（原有 CI 绕过规则不变）+ `production` 审批。`check-wrangler-envs.mjs` 的生产自身规则（不许 workers.dev、不许 `-staging` 资源名、Plausible / pvuv 映射可解析）始终执行，只有两环境对比看 `env.staging` 是否存在。
 
 - 为什么：模板与老站有这个文件，行为零变化；新项目没有，自然放行。不需要新的仓库变量或配置项，也不会出现「文件还在、开关关了」的不一致。
 - 备选：仓库变量 `REQUIRE_STAGING`——多一个要配、会被配错的开关，否决。生成器改写 `check-release.mjs` 内容——同一脚本两种版本，template-sync 每次都冲突，否决。
-- 风险：有人删掉预发流水线文件来跳过门禁。这只在本仓库发生、要过合并请求审查，且等价于「决定不要预发」，可以接受。模板仓库自己的保护靠 `scripts/ci/workflows.test.mjs` 新增守卫：模板（存在 `scripts/template-release.mjs` 时）必须有 `deploy-staging.yml`。
+- 风险：有人只删掉预发流水线文件来跳过门禁。半残由 `stagingPresence` 报错拦住；三者一起删等价于「决定不要预发」，要过合并请求审查，可以接受。模板仓库自己的保护靠 `scripts/ci/workflows.test.mjs` 守卫：模板（存在 `scripts/template-release.mjs` 时）`stagingPresence` 必须为带预发。
 
 ### D2 生成参数 `staging`：新项目关闭，缺省（老记录）按开启；不作为新项目的可选项
 

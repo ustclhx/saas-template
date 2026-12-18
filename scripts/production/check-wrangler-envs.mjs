@@ -101,10 +101,11 @@ export function pvuvSiteIds(vars = {}) {
  * pvuv 配置（add-growth-autoprovision 决策 7）：PVUV_SITES 与 PLAUSIBLE_SITES 同一格式，PVUV_SITE 为单个 site id；
  * staging 与 production 不得共用任何一个 pvuv site id，否则测试流量会计入生产站。
  */
-export function checkPvuvVars(app, staging = {}, production = {}) {
+export function checkPvuvVars(app, staging, production = {}) {
   const problems = []
+  // staging 为 undefined 表示仓库没有预发：只校验生产自己的映射
   for (const [environment, vars = {}] of [
-    ['staging', staging],
+    ...(staging === undefined ? [] : [['staging', staging]]),
     ['production', production],
   ]) {
     const parsed = parsePlausibleSites(vars.PVUV_SITES)
@@ -114,7 +115,7 @@ export function checkPvuvVars(app, staging = {}, production = {}) {
       problems.push(`${app}: env.${environment} PVUV_SITE "${site}" is not a valid site id`)
   }
   const productionSites = pvuvSiteIds(production)
-  for (const site of pvuvSiteIds(staging))
+  for (const site of staging === undefined ? [] : pvuvSiteIds(staging))
     if (productionSites.has(site))
       problems.push(`${app}: staging and production share pvuv site ${site}`)
   return problems
@@ -156,7 +157,12 @@ export function checkEnvs(app, config) {
     problems.push(`${app}: production is missing binding ${name}${against}`)
   for (const name of b.filter((item) => !a.includes(item)))
     problems.push(`${app}: production has extra binding ${name}${against}`)
+  // 生产自身的规则始终执行；两环境对比只在仓库带预发时执行（drop-derived-staging D4）
+  problems.push(...checkProduction(app, production))
   if (staging) problems.push(...checkStagingIsolation(app, staging, production))
+  problems.push(
+    ...checkPvuvVars(app, staging ? (staging.vars ?? {}) : undefined, production.vars ?? {}),
+  )
   for (const key of FORBIDDEN_PRODUCTION_VARS)
     if (production.vars && key in production.vars)
       problems.push(`${app}: production must not set ${key}`)
@@ -196,6 +202,17 @@ export function checkEnvs(app, config) {
   return problems
 }
 
+/** 生产自身：不得指向预发或 workers.dev，分析站点映射必须能解析（有无预发都执行） */
+function checkProduction(app, production) {
+  const problems = []
+  for (const value of strings(production))
+    if (/-staging$|workers\.dev/.test(value))
+      problems.push(`${app}: production references staging value ${value}`)
+  const parsed = parsePlausibleSites(production.vars?.PLAUSIBLE_SITES)
+  if (parsed.error) problems.push(`${app}: env.production PLAUSIBLE_SITES ${parsed.error}`)
+  return problems
+}
+
 /** 预发与生产不得共用资源与站点（只在仓库带预发时适用） */
 function checkStagingIsolation(app, staging, production) {
   const problems = []
@@ -205,12 +222,9 @@ function checkStagingIsolation(app, staging, production) {
   )
   // 账号 ID 在两个环境中合法相同（R2 / Gateway 账号）
   for (const value of strings(staging.vars ?? {})) stagingIds.delete(value)
-  for (const value of strings(production)) {
+  for (const value of strings(production))
     if (stagingIds.has(value))
       problems.push(`${app}: production reuses staging resource id ${value}`)
-    if (/-staging$|workers\.dev/.test(value))
-      problems.push(`${app}: production references staging value ${value}`)
-  }
   // 站点串扰：staging 不得复用生产域名或分析 site，否则 sitemap / canonical / 埋点都会串站。
   if (staging.vars?.APP_URL && staging.vars.APP_URL === production.vars?.APP_URL)
     problems.push(`${app}: staging and production share APP_URL ${staging.vars.APP_URL}`)
@@ -222,13 +236,8 @@ function checkStagingIsolation(app, staging, production) {
       `${app}: staging and production share PLAUSIBLE_DOMAIN ${staging.vars.PLAUSIBLE_DOMAIN}`,
     )
   // 多站映射同样不得把 staging 的任何访问域名指向生产 site（含生产兜底），反之亦然。
-  for (const [environment, env] of [
-    ['staging', staging],
-    ['production', production],
-  ]) {
-    const parsed = parsePlausibleSites(env.vars?.PLAUSIBLE_SITES)
-    if (parsed.error) problems.push(`${app}: env.${environment} PLAUSIBLE_SITES ${parsed.error}`)
-  }
+  const parsed = parsePlausibleSites(staging.vars?.PLAUSIBLE_SITES)
+  if (parsed.error) problems.push(`${app}: env.staging PLAUSIBLE_SITES ${parsed.error}`)
   const productionSites = plausibleSiteIds(production.vars)
   for (const site of plausibleSiteIds(staging.vars)) {
     // 两边兜底相同已在上面报告，这里只报涉及映射的共用。
@@ -237,7 +246,6 @@ function checkStagingIsolation(app, staging, production) {
     if (productionSites.has(site) && !bothFallback)
       problems.push(`${app}: staging and production share Plausible site ${site}`)
   }
-  problems.push(...checkPvuvVars(app, staging.vars, production.vars))
   return problems
 }
 

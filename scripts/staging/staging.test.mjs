@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkSecrets, secretRequirements } from './check-secrets.mjs'
+import { checkSecrets, resolveEnvironment, secretRequirements } from './check-secrets.mjs'
 
 test('secret check reports the actual staging payment gaps without printing present secrets', async () => {
   const lines = []
@@ -59,4 +59,42 @@ test('secret list failure and invalid output fail closed without exposing CLI ou
   })
   assert.equal(code, 1)
   assert.deepEqual(errors, ['web: secret list failed', 'jobs: secret list failed'])
+})
+
+test('显式 --env 生效；不指定时带预发默认 staging、不带预发默认 production', async () => {
+  assert.equal(
+    resolveEnvironment(['--env', 'production'], () => true),
+    'production',
+  )
+  assert.equal(
+    resolveEnvironment(['--env=staging'], () => false),
+    'staging',
+  )
+  assert.equal(
+    resolveEnvironment([], () => true),
+    'staging',
+  )
+  assert.equal(
+    resolveEnvironment([], () => false),
+    'production',
+  )
+  assert.throws(() => resolveEnvironment(['--env', 'Prod;rm']), /--env 无效/)
+  // 半残配置：判断本身报错，不悄悄选一个环境
+  assert.throws(
+    () =>
+      resolveEnvironment([], () => {
+        throw new Error('预发配置不完整')
+      }),
+    /预发配置不完整/,
+  )
+  const asked = []
+  await checkSecrets({
+    environment: 'production',
+    list: async (worker, environment) => {
+      asked.push(`${worker}:${environment}`)
+      return secretRequirements[worker].required.map((name) => ({ name }))
+    },
+    write: () => {},
+  })
+  assert.deepEqual(asked, ['web:production', 'jobs:production'])
 })
