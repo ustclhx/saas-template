@@ -70,7 +70,8 @@
   和启动活跃耗时分别与 `scripts/worker-budget.json` 的 `gzipKiB`、`startupMs` 比较，超出即失败；某个 Worker 写 `null` 只报告。
   未压缩体积另按平台上限 64 MiB 检查（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)：未压缩 64 MiB、启动 1 秒，
   没有压缩后上限，2026-12-18 核对）。启动耗时是执行机上的本机测量，只用来发现回归，不等于线上值，所以上限远低于平台的 1 秒。
-  - 上限按实测值加余量设定（2026-12-18：web gzip 4902 KiB、jobs 830 KiB；启动见 PR #<PR> 的 CI 实测）；
+  - 上限按 GitHub 执行机实测值加余量设定（2026-12-18：web gzip 4923 KiB、启动 114 ms，上限 5400 KiB、250 ms；
+    jobs gzip 831 KiB、启动 77 ms，上限 950 KiB、160 ms）。体积留约一成，启动留约一倍（执行机之间波动大）。
     确属必要的增长在同一 PR 调高上限并在说明里写原因。衍生项目按自己的实测改这份文件。
   - 失败时输出最大的上传模块、按 source map 汇总的来源包（读构建目录里的 `.map`）与启动时自身耗时最多的脚本，
     并上传 `worker-startup-profiles` 剖析文件（拖进 Chrome DevTools 或 VS Code 看火焰图）。查谁变大了：在 main 上同样
