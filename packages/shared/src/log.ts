@@ -23,7 +23,14 @@ export interface LogContext {
 }
 
 export type LogLevel = 'info' | 'warn' | 'error'
-export type LogFields = Readonly<Record<string, unknown>>
+/**
+ * 日志字段。`level`、`event` 是日志自身的级别与事件名，字段不能占用：业务上的事件名请用 `eventName`
+ * （类型在此拦住；运行时 writeLog 也以参数为准，防止 any 绕过后覆盖）。
+ */
+export type LogFields = Readonly<Record<string, unknown>> & {
+  readonly level?: never
+  readonly event?: never
+}
 
 // 本包不引入 DOM / Workers 的全局类型，只声明用到的 console 方法
 declare const console: {
@@ -120,7 +127,11 @@ export function withRequestId<T extends object>(message: T): T & { requestId?: s
 export function writeLog(level: LogLevel, event: string, fields: LogFields = {}): void {
   let line: string
   try {
-    line = JSON.stringify(redact({ level, event, ...storage.getStore(), ...fields }))
+    // 合并后再写回 level / event：保持它们在行首，同时不让上下文或字段覆盖日志事件名。
+    const entry: Record<string, unknown> = { level, event, ...storage.getStore(), ...fields }
+    entry.level = level
+    entry.event = event
+    line = JSON.stringify(redact(entry))
   } catch {
     // 日志永远不影响业务流程：字段无法序列化（如 getter 抛错）时只记录事件名
     line = JSON.stringify({

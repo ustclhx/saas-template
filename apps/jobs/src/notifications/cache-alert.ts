@@ -30,7 +30,7 @@ export function monitorJobsCache(
           timeoutMs,
         })
       } catch (error) {
-        log.warn('operations.enqueue_failed', { event: 'cache.failing', sourceId: alert.kind })
+        log.warn('operations.enqueue_failed', { eventName: 'cache.failing', sourceId: alert.kind })
         throw error
       }
     },

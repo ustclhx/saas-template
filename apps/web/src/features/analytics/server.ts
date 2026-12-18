@@ -22,7 +22,7 @@ export async function enqueueServerAnalytics(
   try {
     await queue.send(withRequestId({ v: 1, analytics }))
   } catch {
-    log.warn('analytics.enqueue_failed', { event: analytics.event })
+    log.warn('analytics.enqueue_failed', { eventName: analytics.event })
   }
 }
 
