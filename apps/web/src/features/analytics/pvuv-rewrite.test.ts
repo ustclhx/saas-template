@@ -7,7 +7,7 @@ import {
   rewritePvuvSitePath,
   rewritePvuvUrl,
 } from './pvuv-rewrite.ts'
-import { pvuvPathAllowed } from './pvuv-url.ts'
+import { PVUV_SENSITIVE_PATHS, pvuvPathAllowed } from './pvuv-url.ts'
 
 const origin = 'https://arcanumber.com'
 const options = { origin }
@@ -675,7 +675,14 @@ describe('编码斜杠、多重编码与点段变体', () => {
   })
 
   it('普通路径里合法的编码斜杠：门禁放行，u 与来源都保留原样', () => {
-    for (const path of ['/blog/AI%2FML', '/blog/100%25-guide', '/zh/blog/a%2Fb']) {
+    for (const path of [
+      '/blog/AI%2FML',
+      '/blog/100%25-guide',
+      '/blog/100%25%2Fguide',
+      '/blog/AI%252FML',
+      '/zh/blog/a%2Fb',
+    ]) {
+      expect(rewritePvuvPath(path, { locales }), path).toBe(path)
       expect(pvuvPathAllowed(path, locales), path).toBe(true)
       const out = rewritePvuvReport(
         JSON.stringify(event({ u: `${origin}${path}`, r: `${origin}${path}` })),
@@ -686,6 +693,41 @@ describe('编码斜杠、多重编码与点段变体', () => {
         r: `${origin}${path}`,
       })
     }
+  })
+})
+
+describe('来源指向敏感前缀：前缀后的段一律不保留', () => {
+  const locales = ['en', 'zh']
+
+  it('原有规则不认识的令牌形态也裁到前缀，分享页与应用区保留已有脱敏形式', () => {
+    const cases: [string, string][] = [
+      ['/login/plain-code', '/login/:token'],
+      ['/Reset-Password/abc123/extra', '/Reset-Password/:token'],
+      ['/zh/verify-email/short', '/zh/verify-email/:token'],
+      ['/accept-invitation/inv42', '/accept-invitation/:token'],
+      ['/s/sample/short/extra', '/s/:token'],
+      ['/zh/s/sample/short', '/zh/s/:token'],
+      ['/zh/app/projects/p1', '/app'],
+      ['/login', '/login'],
+      ['/zh/register/', '/zh/register'],
+    ]
+    for (const [path, expected] of cases) {
+      expect(rewritePvuvPath(path, { locales }), path).toBe(expected)
+      const out = rewritePvuvReport(
+        JSON.stringify(event({ u: `${origin}/pricing`, r: `${origin}${path}` })),
+        { origin, locales },
+      )
+      expect(JSON.parse(out as string).r, path).toBe(`${origin}${expected}`)
+    }
+  })
+
+  it('衍生项目加的多段敏感前缀同样裁剪', () => {
+    expect(
+      rewritePvuvPath('/members/settings/plain-code', {
+        locales,
+        sensitivePaths: [...PVUV_SENSITIVE_PATHS, '/members/settings'],
+      }),
+    ).toBe('/members/settings/:token')
   })
 })
 

@@ -153,8 +153,22 @@ function decodeValidRuns(text: string): string {
 }
 
 /** 两个归一化段是否相同：转小写或转大写后任一相等（`ſ` 与 `S`、`σ` 与 `Σ` 都算），只会多判命中 */
-function sameRouteKey(a: string, b: string): boolean {
+export function sameRouteKey(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase() || a.toUpperCase() === b.toUpperCase()
+}
+
+/** 归一化段的对齐起点：0，开头是语言段时再加 1 */
+export function pvuvKeySkips(
+  keys: readonly string[],
+  locales: readonly string[] | undefined,
+): number[] {
+  const first = keys[0] ?? ''
+  const localeLength =
+    first &&
+    (locales ? locales.some((locale) => sameRouteKey(locale, first)) : LOCALE_LIKE.test(first))
+      ? 1
+      : 0
+  return [...new Set([0, localeLength])]
 }
 
 /** 归一化段在前缀之下：原段与去掉开头语言段后的段都判断；前缀同样归一化后逐段比较 */
@@ -165,13 +179,7 @@ function keysHavePrefix(
 ): boolean {
   const parts = pvuvRouteKeys(prefix) ?? prefix.split('/').filter(Boolean)
   if (parts.length === 0) return false
-  const first = keys[0] ?? ''
-  const localeLength =
-    first &&
-    (locales ? locales.some((locale) => sameRouteKey(locale, first)) : LOCALE_LIKE.test(first))
-      ? 1
-      : 0
-  return [...new Set([0, localeLength])].some((skip) =>
+  return pvuvKeySkips(keys, locales).some((skip) =>
     parts.every((part, index) => {
       const key = keys[skip + index]
       return key !== undefined && sameRouteKey(part, key)
@@ -200,7 +208,7 @@ export function isPvuvAppAreaPath(
 /**
  * 这个路径的页面不进 pvuv：应用区、畸形路径（{@link isPvuvAppAreaPath}）与敏感页，变体范围同上（判定只看 {@link pvuvRouteKeys}）。
  * 服务端是否输出 pvuv 配置（pvuv.ts，按实际请求路径）、浏览器门禁（pvuv-url.ts：不插入 f.js、不转发事件）、
- * 上报改写（pvuv-rewrite.ts：当前地址 `u` 命中就丢弃整条事件；来源等地址字段命中且按段规则对不齐时整条折叠）共用这一个判定。
+ * 上报改写（pvuv-rewrite.ts：当前地址 `u` 命中就丢弃整条事件；来源等地址字段命中时裁到敏感前缀，按段规则对不齐时整条折叠）共用这一个判定。
  * 衍生项目加的多段敏感前缀（如 `/members/settings`）整段比较。
  */
 export function isPvuvBlockedPath(
