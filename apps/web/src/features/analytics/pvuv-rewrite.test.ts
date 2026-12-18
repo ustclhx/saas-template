@@ -640,6 +640,55 @@ describe('rewritePvuvReport 敏感页事件', () => {
   })
 })
 
+describe('编码斜杠、多重编码与点段变体', () => {
+  const locales = ['en', 'zh']
+  const blocked = [
+    `/s%2Fsample%2F${FAKE}`,
+    `/S%2fsample%2f${FAKE}`,
+    `/s%252Fsample%252F${FAKE}`,
+    `/%2573/sample/${FAKE}`,
+    `/zh%2Fs%2Fsample%2F${FAKE}`,
+    `/blog/..%2F..%2Fs/sample/${FAKE}`,
+    `/blog/%252E%252E/s/sample/${FAKE}`,
+    `/x/..%5Creset-password%2F${FAKE}`,
+    `/Login%2F${FAKE}`,
+    `/zh/reset-password%252F${FAKE}`,
+    `/%2561pp/${FAKE}`,
+    `/zh%2Fapp%2F${FAKE}`,
+  ]
+
+  it('门禁、当前地址 u、来源三处结果一致：门禁拒绝、u 整条丢弃、来源不含令牌', () => {
+    for (const path of blocked) {
+      expect(pvuvPathAllowed(path, locales), path).toBe(false)
+      expect(
+        rewritePvuvReport(JSON.stringify(event({ u: `${origin}${path}` })), { origin, locales }),
+        path,
+      ).toBeNull()
+      const out = rewritePvuvReport(
+        JSON.stringify(event({ u: `${origin}/pricing`, r: `${origin}${path}` })),
+        { origin, locales },
+      )
+      expect(out, path).not.toBeNull()
+      expect(out, path).not.toContain(FAKE)
+      expect(rewritePvuvPath(path, { locales }), path).not.toContain(FAKE)
+    }
+  })
+
+  it('普通路径里合法的编码斜杠：门禁放行，u 与来源都保留原样', () => {
+    for (const path of ['/blog/AI%2FML', '/blog/100%25-guide', '/zh/blog/a%2Fb']) {
+      expect(pvuvPathAllowed(path, locales), path).toBe(true)
+      const out = rewritePvuvReport(
+        JSON.stringify(event({ u: `${origin}${path}`, r: `${origin}${path}` })),
+        { origin, locales },
+      )
+      expect(JSON.parse(out as string), path).toMatchObject({
+        u: `${origin}${path}`,
+        r: `${origin}${path}`,
+      })
+    }
+  })
+})
+
 describe('首触落地路径 landing_path', () => {
   function landing(value: string) {
     const out = rewritePvuvReport(

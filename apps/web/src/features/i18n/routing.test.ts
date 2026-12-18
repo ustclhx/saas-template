@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { baseLocale, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
-import { NOT_FOUND_PATH } from './app-area.ts'
+import { NOT_FOUND_PATH } from '../admin/gate.ts'
 import { gateLocaleRequest } from './gate.ts'
 import { localeRewrite } from './routing.ts'
 import { otherLocale as other } from './test-locales.ts'

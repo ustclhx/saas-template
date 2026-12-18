@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'en' }))
 
 import { templateConfig } from '../../server/template-config.ts'
-import { NOT_FOUND_PATH } from '../i18n/app-area.ts'
 import { analyticsHeadScripts } from './head.ts'
 import { loadPvuv, PVUV_CONFIG_ID, PVUV_EXCLUDE, pvuvHeadScript } from './pvuv.ts'
 import { resetPvuvTransportGuardForTest } from './pvuv-transport.ts'
@@ -118,8 +117,6 @@ describe('pvuv 头部配置', () => {
       '/verify-email',
       '/s/sample/PVUV-TOKEN',
       '/zh/s/sample/PVUV-TOKEN',
-      // 守卫把 /zh/app/…、非管理员访问的 /admin/… 改写到这里渲染 404，原地址是应用区
-      NOT_FOUND_PATH,
     ])
       expect(pvuvHeadScript(pathname, multi)).toEqual([])
     for (const pathname of ['/', '/zh/pricing', '/slides', '/blog/login-tips'])
@@ -127,6 +124,14 @@ describe('pvuv 头部配置', () => {
     expect(analyticsHeadScripts('/', templateConfig, null, single)).toEqual(
       pvuvHeadScript('/', single),
     )
+  })
+
+  it('404 页按访客实际请求的路径判断：路由路径是 `/` 时，敏感地址与应用区仍不输出', () => {
+    const single = { fallback: 'site_x', sites: {} }
+    for (const path of ['/s', '/s/sample', '/zh/app/x', '/admin/x', '/s%2Fsample%2Fx'])
+      expect(analyticsHeadScripts('/', templateConfig, null, single, path), path).toEqual([])
+    for (const path of ['/__not-found', '/zh/__not-found', '/missing'])
+      expect(analyticsHeadScripts('/', templateConfig, null, single, path), path).toHaveLength(1)
   })
 
   it('转义 `<`，内容不能提前结束 script', () => {

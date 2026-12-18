@@ -105,38 +105,103 @@ export function routeStartsWith(route: PvuvRoute, skip: number, parts: readonly 
 }
 
 /**
- * 路径在前缀之下时返回命中的起始段（0 或语言前缀长度），否则返回 -1。前缀可多段（如 `/members/settings`），
- * 各段按 {@link sameRouteSegment} 与路径段比较，原段与去掉语言前缀后的段都判断，原段优先。
+ * 路径在前缀之下（按段比较）：前缀可多段（如 `/members/settings`），各段按 {@link sameRouteSegment} 与路径段比较，
+ * 原段与去掉语言前缀后的段都判断。
  */
-export function routePrefixAt(route: PvuvRoute, prefix: string): number {
+function routeHasPrefix(route: PvuvRoute, prefix: string): boolean {
   const parts = prefix.split('/').filter(Boolean)
-  if (parts.length === 0) return -1
-  for (const skip of new Set([0, route.localeLength]))
-    if (routeStartsWith(route, skip, parts)) return skip
-  return -1
+  if (parts.length === 0) return false
+  return [...new Set([0, route.localeLength])].some((skip) => routeStartsWith(route, skip, parts))
 }
 
-/** 路径是否在前缀之下（见 {@link routePrefixAt}） */
-export function routeHasPrefix(route: PvuvRoute, prefix: string): boolean {
-  return routePrefixAt(route, prefix) >= 0
+/** 判定用归一化最多解码几轮：`%252F` 这类多重编码解到稳定为止，超过仍在变化按畸形处理 */
+const MAX_DECODE_ROUNDS = 10
+
+/**
+ * 判定用的归一化路由段（只用来判断是否上报、是否整条折叠，不改写上报值，所以博客标签 `AI%2FML` 这类合法的编码斜杠
+ * 在上报值里保留原样）：整条路径反复解码到稳定（编码斜杠 `%2F` / `%2f`、多重编码 `%252F` 都还原成分隔符），
+ * 反斜杠当斜杠，去掉空段与 `.`，按 `..` 回退上一段；保留大小写，比较时不区分（{@link sameRouteKey}）。
+ * 无法解码的字节（`%ZZ`、不成 UTF-8 的 `%C0`）原样留下、其余照常解码（这类路径另由 {@link PvuvRoute.malformed} 按畸形处理）；
+ * 解了 {@link MAX_DECODE_ROUNDS} 轮仍在变化时返回 null（畸形，按敏感处理）。
+ */
+export function pvuvRouteKeys(pathname: string): string[] | null {
+  let text = pathname
+  for (let round = 0; ; round += 1) {
+    const next = decodeValidRuns(text)
+    if (next === text) break
+    if (round === MAX_DECODE_ROUNDS) return null
+    text = next
+  }
+  const keys: string[] = []
+  for (const segment of text.replaceAll('\\', '/').split('/')) {
+    if (segment === '' || segment === '.') continue
+    if (segment === '..') keys.pop()
+    else keys.push(segment)
+  }
+  return keys
 }
 
-/** 应用区（含语言前缀、编码、大小写变体）与无法判断的畸形路径（无法解码、连续斜杠）：不上报 */
+/** 解码一轮：连续的 `%XX` 整段解码，不成 UTF-8 的原样保留 */
+function decodeValidRuns(text: string): string {
+  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
+}
+
+/** 两个归一化段是否相同：转小写或转大写后任一相等（`ſ` 与 `S`、`σ` 与 `Σ` 都算），只会多判命中 */
+function sameRouteKey(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase() || a.toUpperCase() === b.toUpperCase()
+}
+
+/** 归一化段在前缀之下：原段与去掉开头语言段后的段都判断；前缀同样归一化后逐段比较 */
+function keysHavePrefix(
+  keys: readonly string[],
+  prefix: string,
+  locales: readonly string[] | undefined,
+): boolean {
+  const parts = pvuvRouteKeys(prefix) ?? prefix.split('/').filter(Boolean)
+  if (parts.length === 0) return false
+  const first = keys[0] ?? ''
+  const localeLength =
+    first &&
+    (locales ? locales.some((locale) => sameRouteKey(locale, first)) : LOCALE_LIKE.test(first))
+      ? 1
+      : 0
+  return [...new Set([0, localeLength])].some((skip) =>
+    parts.every((part, index) => {
+      const key = keys[skip + index]
+      return key !== undefined && sameRouteKey(part, key)
+    }),
+  )
+}
+
+/**
+ * 应用区（含语言前缀、编码、多重编码、编码斜杠、点段与大小写变体）与无法判断的畸形路径（无法解码、连续斜杠）：不上报。
+ * 判定只看 {@link pvuvRouteKeys} 的归一化结果。
+ */
 export function isPvuvAppAreaPath(
   pathname: string,
   locales?: readonly string[],
   prefixes: readonly string[] = PVUV_APP_AREA_PREFIXES,
 ): boolean {
+  const keys = pvuvRouteKeys(pathname)
   const route = pvuvRoute(pathname, locales)
-  if (route.malformed) return true
-  // 应用区本不带语言前缀；带了也同样排除，所以原段与去前缀后的段都判断
-  return prefixes.some((prefix) => routeHasPrefix(route, prefix))
+  if (!keys || route.malformed) return true
+  // 应用区本不带语言前缀；带了也同样排除，所以原段与去前缀后的段都判断。按段比较（routeHasPrefix）与归一化比较任一命中即算，只多拦
+  return prefixes.some(
+    (prefix) => keysHavePrefix(keys, prefix, locales) || routeHasPrefix(route, prefix),
+  )
 }
 
 /**
- * 这个路径的页面不进 pvuv：应用区、畸形路径（{@link isPvuvAppAreaPath}）与敏感页（含语言前缀、编码与大小写变体）。
- * 浏览器门禁（pvuv-url.ts：不插入 f.js、不转发事件）与上报改写（pvuv-rewrite.ts：f.js 已在运行时客户端跳进来，
- * 当前地址 `u` 命中就丢弃整条事件）共用这一个判定。衍生项目加的多段敏感前缀（如 `/members/settings`）整段比较。
+ * 这个路径的页面不进 pvuv：应用区、畸形路径（{@link isPvuvAppAreaPath}）与敏感页，变体范围同上（判定只看 {@link pvuvRouteKeys}）。
+ * 服务端是否输出 pvuv 配置（pvuv.ts，按实际请求路径）、浏览器门禁（pvuv-url.ts：不插入 f.js、不转发事件）、
+ * 上报改写（pvuv-rewrite.ts：当前地址 `u` 命中就丢弃整条事件；来源等地址字段命中且按段规则对不齐时整条折叠）共用这一个判定。
+ * 衍生项目加的多段敏感前缀（如 `/members/settings`）整段比较。
  */
 export function isPvuvBlockedPath(
   pathname: string,
@@ -145,6 +210,9 @@ export function isPvuvBlockedPath(
   sensitivePaths: readonly string[] = PVUV_SENSITIVE_PATHS,
 ): boolean {
   if (isPvuvAppAreaPath(pathname, locales, appAreaPrefixes)) return true
+  const keys = pvuvRouteKeys(pathname) ?? []
   const route = pvuvRoute(pathname, locales)
-  return sensitivePaths.some((prefix) => routeHasPrefix(route, prefix))
+  return sensitivePaths.some(
+    (prefix) => keysHavePrefix(keys, prefix, locales) || routeHasPrefix(route, prefix),
+  )
 }

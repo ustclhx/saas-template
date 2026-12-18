@@ -160,17 +160,22 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   await expectPvuvScriptsAfterInit(page, 1)
   await expect.poll(scripts).toBeGreaterThan(0)
 
-  // 应用区地址的 404（守卫改写后渲染，服务端只看得到 404 路径）同样不输出配置；普通不存在的公开地址照常输出
-  for (const path of [
-    '/admin/pvuv-e2e-space',
-    ...(PREFIX_LOCALE ? [`/${PREFIX_LOCALE.toLowerCase()}/app/pvuv-e2e-space`] : []),
-  ]) {
-    const response = await page.goto(path)
-    expect(response?.status(), path).toBe(404)
-    await expect(pvuvConfig(page), path).toHaveCount(0)
+  // HTTP 级：404 页面按访客实际请求的路径判断，敏感地址与应用区（含守卫改写成 404 的）不输出配置，普通 404 照常输出
+  const prefix = PREFIX_LOCALE ? `/${PREFIX_LOCALE.toLowerCase()}` : ''
+  const notFound = [
+    ['/s', 0],
+    ['/s/sample', 0],
+    ['/admin/pvuv-e2e-space', 0],
+    ...(prefix ? [[`${prefix}/app/pvuv-e2e-space`, 0] as const] : []),
+    ['/__not-found', 1],
+    ...(prefix ? [[`${prefix}/__not-found`, 1] as const] : []),
+    ['/pvuv-e2e-missing', 1],
+  ] as const
+  for (const [path, count] of notFound) {
+    const response = await page.request.get(path, { maxRedirects: 0 })
+    expect(response.status(), path).toBe(404)
+    expect((await response.text()).split('id="saas-pvuv"').length - 1, path).toBe(count)
   }
-  expect((await page.goto('/pvuv-e2e-missing'))?.status()).toBe(404)
-  await expect(pvuvConfig(page)).toHaveCount(1)
 
   // 2. 直接打开敏感页（邮件链接的形态）：不输出配置、不插入 f.js；再客户端跳到普通公开页
   for (const path of [

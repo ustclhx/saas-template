@@ -28,6 +28,7 @@ import {
   PVUV_APP_AREA_PREFIXES,
   PVUV_SENSITIVE_PATHS,
   pvuvRoute,
+  pvuvRouteKeys,
   routeSegment,
   routeStartsWith,
   sameRouteSegment,
@@ -288,9 +289,48 @@ function maskSegment(segment: string): string {
  */
 export function rewritePvuvPath(
   pathname: string,
-  options: Pick<PvuvRewriteOptions, 'tokenPaths' | 'locales' | 'appAreaPrefixes'> = {},
+  options: Pick<
+    PvuvRewriteOptions,
+    'tokenPaths' | 'locales' | 'appAreaPrefixes' | 'sensitivePaths'
+  > = {},
 ): string {
   const path = pathname.startsWith('/') ? pathname : `/${pathname}`
+  if (hasEmptySegment(path)) return '/:token'
+  const keys = pvuvRouteKeys(path)
+  if (!keys) return '/:token'
+  const route = pvuvRoute(path, options.locales)
+  // 归一化视图（pvuv-route.ts 的 pvuvRouteKeys：编码斜杠、多重编码、点段、反斜杠都还原）与按段解码的视图不同时，
+  // 下面按段的规则可能对不齐（`/s%2Fsample%2F令牌` 只有一段，认不出分享页）。归一化后属于应用区、敏感页，
+  // 或会被任何规则改写的，整条折叠；其余（如博客标签 `/blog/AI%2FML`）保留原样，再按段脱敏
+  const segmentKeys = route.keys.map((key, index) => key ?? (route.raw[index] ?? '').toLowerCase())
+  const aligned =
+    keys.length === segmentKeys.length &&
+    keys.every((key, index) => key.toLowerCase() === segmentKeys[index])
+  if (!aligned) {
+    const view = `/${keys.join('/')}`
+    if (
+      isPvuvBlockedPath(
+        view,
+        options.locales,
+        options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES,
+        options.sensitivePaths ?? PVUV_SENSITIVE_PATHS,
+      ) ||
+      rewriteRoutePath(view, options, false) !== view
+    )
+      return '/:token'
+  }
+  return rewriteRoutePath(path, options)
+}
+
+/**
+ * 按段规则脱敏（见 {@link rewritePvuvPath}）；path 以 `/` 开头。`mask` 为 false 时只套用应用区、分享路由与令牌模式这些
+ * 结构规则，不遮单段内容（用来判断归一化视图是否命中结构规则）。
+ */
+function rewriteRoutePath(
+  path: string,
+  options: Pick<PvuvRewriteOptions, 'tokenPaths' | 'locales' | 'appAreaPrefixes'>,
+  mask = true,
+): string {
   if (hasEmptySegment(path)) return '/:token'
   const route = pvuvRoute(path, options.locales)
   // 结尾斜杠留作最后一个空段参与对齐（与 0.24.1 一致：`/invite/email/令牌/` 照样对上 `/invite/:mode/:token/:via`）
@@ -339,6 +379,7 @@ export function rewritePvuvPath(
   return `/${raw
     .map((segment, index) => {
       if (tokens.has(index)) return ':token'
+      if (!mask) return canonical.get(index) ?? segment
       // 无法解码的段不可能是路由名，也无法判断内容：折叠
       if (routeSegment(segment) === null) return ':token'
       return canonical.get(index) ?? maskSegment(segment)

@@ -49,6 +49,8 @@ export function analyticsHeadScripts(
     sites?: Readonly<Record<string, string>> | undefined
   } | null,
   pvuv?: { fallback: string; sites: Readonly<Record<string, string>> } | null,
+  /** pvuv 按访客实际地址判断（page-path.isomorphic.ts），不给时同 pathname */
+  pvuvPathname = pathname,
 ) {
   return [
     ...(plausible && !NOT_TRACKED.test(pathname) ? [plausibleScript(plausible)] : []),
@@ -65,6 +67,6 @@ export function analyticsHeadScripts(
             }),
           },
         ]),
-    ...pvuvHeadScript(pathname, pvuv),
+    ...pvuvHeadScript(pvuvPathname, pvuv),
   ]
 }

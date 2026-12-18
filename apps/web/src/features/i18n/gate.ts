@@ -1,5 +1,6 @@
 import { templateConfig } from '../../server/template-config.ts'
-import { isAppAreaPath, NOT_FOUND_PATH } from './app-area.ts'
+import { NOT_FOUND_PATH } from '../admin/gate.ts'
+import { isAppAreaPath } from './app-area.ts'
 import { prefixLocale } from './locale-url.ts'
 
 /**
