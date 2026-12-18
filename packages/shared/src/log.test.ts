@@ -43,6 +43,33 @@ describe('structured log', () => {
     ])
   })
 
+  it('keeps the log event name when fields try to override it', () => {
+    const read = lines()
+    // 类型已拒绝 event / level 字段；这里模拟 any 绕过，运行时仍以参数为准
+    const fields = { event: 'sign_up', level: 'info', eventName: 'sign_up' } as never
+    log.warn('analytics.pvuv_delivered', fields)
+    expect(read()).toEqual([
+      { level: 'warn', event: 'analytics.pvuv_delivered', eventName: 'sign_up' },
+    ])
+  })
+
+  it('keeps level and event when the async context carries them, on both paths', () => {
+    const read = lines()
+    const broken = {
+      get broken(): never {
+        throw new Error('getter')
+      },
+    }
+    withLogContext({ requestId: 'r1', event: 'ctx.event', level: 'error' }, () => {
+      log.info('normal.path', { count: 1 })
+      log.warn('fallback.path', broken)
+    })
+    expect(read()).toEqual([
+      { level: 'info', event: 'normal.path', requestId: 'r1', count: 1 },
+      { level: 'warn', event: 'fallback.path', requestId: 'r1', logError: true },
+    ])
+  })
+
   it('serializes errors and redacts sensitive fields', () => {
     const read = lines()
     log.error('failed', { error: new TypeError('boom'), authorization: 'Bearer x' })

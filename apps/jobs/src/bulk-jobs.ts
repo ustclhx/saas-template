@@ -26,7 +26,10 @@ export async function enqueueOperations(
     await eventsQueue.send(withRequestId({ v: 1, operations }))
     return true
   } catch {
-    log.warn('operations.enqueue_failed', { event: operations[0]?.event, count: operations.length })
+    log.warn('operations.enqueue_failed', {
+      eventName: operations[0]?.event,
+      count: operations.length,
+    })
     return false
   }
 }
