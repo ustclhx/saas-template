@@ -28,6 +28,8 @@ const generatorSkip = existsSync(new URL('./create-project.mjs', import.meta.url
   : '衍生项目已移除 scripts/create-project.mjs，跳过生成器用例'
 const {
   createProject,
+  describePlan,
+  planProject,
   postprocessProject,
   projectOptions,
   projectWorkflow,
@@ -1431,6 +1433,127 @@ generatorTest('显式选择插件时保留默认配置段和各环境的插件�
     }
   }
   assert.ok(existsSync(join(result.target, 'plugins/media/plugin.ts')))
+})
+
+async function snapshot(dir) {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true })
+  return Promise.all(
+    entries
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort()
+      .map(async (path) => `${path} ${(await stat(path)).mtimeMs}`),
+  )
+}
+
+generatorTest('--plan 预览不写任何文件，选择结果与实际生成一致', async (t) => {
+  const f = await pluginFixture(t)
+  t.mock.method(console, 'warn', () => {})
+  const cases = [
+    {},
+    { ai: 'text', plugins: 'story-agent' },
+    { ai: 'image', plugins: '' },
+    { target: 'selfhost', ai: '' },
+  ]
+  for (const [index, extra] of cases.entries()) {
+    // 输出放在尚不存在的多级目录下，预览也不能建出上级目录。
+    const input = { ...f.input, ...extra, output: join(f.dir, `nested-${index}`, 'out', 'acme') }
+    const before = await snapshot(f.dir)
+    const summary = describePlan(await planProject(input, f.source))
+    assert.deepEqual(await snapshot(f.dir), before, '预览不得建目录或写文件')
+    assert.equal(summary.ok, true)
+    assert.deepEqual(summary.conflicts, [])
+
+    const result = await createProject(input, f.source)
+    assert.equal(summary.target, result.target)
+    assert.deepEqual(summary.params, (await readBase(result.target)).params)
+    assert.deepEqual(summary.plugins.enabled.map(({ id }) => id).sort(), result.options.plugins)
+    assert.deepEqual(summary.plugins.skipped, result.options.skippedPlugins)
+    if (extra.ai === 'image')
+      assert.deepEqual(summary.plugins.enabled, [
+        { id: 'media', reason: '启用了图片或视频 AI，自动加入' },
+      ])
+    for (const app of ['web', 'jobs']) {
+      const secrets = summary.apps[app].secrets
+      for (const { secrets: pluginSecrets } of result.checklist.plugins)
+        for (const name of pluginSecrets) assert.ok(secrets.includes(name), name)
+      if (input.target === 'selfhost') {
+        assert.deepEqual(summary.apps[app].bindings, [])
+        continue
+      }
+      // 预览列出的绑定与生成副本生产段的实际绑定一致。
+      const production = parseJsonc(
+        await readFile(join(result.target, `apps/${app}/wrangler.jsonc`), 'utf8'),
+      ).env.production
+      const actual = [
+        ...(production.ai ? [production.ai.binding] : []),
+        ...(production.r2_buckets ?? []).map(({ binding }) => binding),
+        ...(production.hyperdrive ?? []).map(({ binding }) => binding),
+        ...(production.workflows ?? []).map(({ binding }) => binding),
+        ...(production.queues?.producers ?? []).map(({ binding }) => binding),
+        ...(production.durable_objects?.bindings ?? []).map(({ name }) => name),
+      ]
+      assert.deepEqual(summary.apps[app].bindings.map(({ name }) => name).sort(), actual.sort())
+    }
+  }
+})
+
+generatorTest('--plan 列出目标冲突，生成按同一结果拒绝', async (t) => {
+  const f = await fixture(t)
+  await mkdir(f.input.output)
+  const exists = describePlan(await planProject(f.input, f.source))
+  assert.equal(exists.ok, false)
+  assert.deepEqual(
+    exists.conflicts.map(({ code }) => code),
+    ['target-exists'],
+  )
+  await assert.rejects(createProject(f.input, f.source), /目标已存在/)
+  const inside = describePlan(
+    await planProject({ ...f.input, output: join(f.source, 'child') }, f.source),
+  )
+  assert.deepEqual(
+    inside.conflicts.map(({ code }) => code),
+    ['inside-template'],
+  )
+  await writeFile(join(f.dir, 'file'), '')
+  const parent = describePlan(
+    await planProject({ ...f.input, output: join(f.dir, 'file', 'acme') }, f.source),
+  )
+  assert.deepEqual(
+    parent.conflicts.map(({ code }) => code),
+    ['parent-not-directory'],
+  )
+})
+
+generatorTest('命令行 --plan --json 在冲突时输出 JSON 并以非零状态退出', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'bootstrap-plan-cli-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const script = fileURLToPath(new URL('./create-project.mjs', import.meta.url))
+  const run = (output) =>
+    spawnSync(
+      process.execPath,
+      [
+        script,
+        '--plan',
+        '--json',
+        '--name',
+        'acme',
+        '--domain',
+        'acme.example',
+        '--output',
+        output,
+      ],
+      { encoding: 'utf8' },
+    )
+  const fresh = run(join(dir, 'acme'))
+  assert.equal(fresh.status, 0, fresh.stderr)
+  assert.equal(JSON.parse(fresh.stdout).ok, true)
+  assert.deepEqual(await readdir(dir), [])
+  const taken = run(dir)
+  assert.equal(taken.status, 1)
+  assert.deepEqual(
+    JSON.parse(taken.stdout).conflicts.map(({ code }) => code),
+    ['target-exists'],
+  )
 })
 
 generatorTest('图片自动启用 media，selfhost 剔除未选插件的绑定并拒绝显式选择', async (t) => {

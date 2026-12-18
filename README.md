@@ -70,6 +70,7 @@
 ```sh
 pnpm install --frozen-lockfile
 pnpm create-project                      # 交互式，或使用下面的非交互参数
+pnpm create-project --plan --name acme --domain acme.example --output ../acme   # 先预览，不写文件
 pnpm create-project --name acme --domain acme.example --target cloudflare --output ../acme \
   --locale zh --ai text,image --billing stripe --oauth google
 ```

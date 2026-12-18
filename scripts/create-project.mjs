@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { constants, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import {
   access,
   chmod,
@@ -13,7 +13,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { isPlaceholderId } from './deploy/resources-lib.mjs'
@@ -413,8 +413,8 @@ export function projectOptions(input, manifests = [], templatePlugins = []) {
     pluginFeatures,
   )
   let selection = defaults
+  const requested = input.plugins === undefined ? [] : list(input.plugins, available, 'plugins')
   if (input.plugins !== undefined) {
-    const requested = list(input.plugins, available, 'plugins')
     for (const plugin of manifests) {
       if (requested.includes(plugin.id) && !plugin.targets.includes(deployment)) {
         throw new Error(
@@ -433,6 +433,16 @@ export function projectOptions(input, manifests = [], templatePlugins = []) {
     const { reason } = selection.skipped.find(({ id }) => id === 'media')
     throw new Error(`media ${reason}，请关闭图片和视频 AI`)
   }
+  // 启用原因与上面的选择同源，预览直接展示，不另行推断。
+  const chosen = input.plugins === undefined ? templateDefaults : requested
+  const enabledPlugins = selection.selected.map(({ id }) => ({
+    id,
+    reason: chosen.includes(id)
+      ? input.plugins === undefined
+        ? '模板默认启用'
+        : '--plugins 指定'
+      : '启用了图片或视频 AI，自动加入',
+  }))
   return {
     name: input.name,
     url: url.origin,
@@ -442,6 +452,7 @@ export function projectOptions(input, manifests = [], templatePlugins = []) {
     ai,
     manifests,
     selectedPlugins: selection.selected,
+    enabledPlugins,
     skippedPlugins: selection.skipped,
     plugins: selection.selected.map(({ id }) => id).sort(),
     defaultPlugins: defaults.selected.map(({ id }) => id).sort(),
@@ -1058,7 +1069,93 @@ export async function postprocessProject(target, { source = root, reference = ta
   if (version) await formatProject(target, source, reference, version)
 }
 
-export async function createProject(input, source = root) {
+// 目标目录可能尚不存在：解析最近的已存在上级的真实路径，再拼回其余部分，预览时不建任何目录。
+async function resolveTarget(sourcePath, output) {
+  const conflicts = []
+  const inside = (path) => {
+    const rel = relative(sourcePath, path)
+    return !rel || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  }
+  const insideMessage = '目标不能位于模板目录内'
+  if (inside(output))
+    return { target: output, conflicts: [{ code: 'inside-template', message: insideMessage }] }
+  let ancestor = dirname(output)
+  let ancestorStat
+  while (!ancestorStat) {
+    try {
+      ancestorStat = await lstat(ancestor)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      ancestor = dirname(ancestor)
+    }
+  }
+  // realpath 已存在的上级，避免通过符号链接把输出放回源树中。
+  const real = await realpath(ancestor)
+  const target = join(real, relative(ancestor, output))
+  if (!(await lstat(real)).isDirectory()) {
+    conflicts.push({ code: 'parent-not-directory', message: `输出路径的上级 ${real} 不是目录` })
+  } else if (inside(target)) {
+    conflicts.push({ code: 'inside-template', message: insideMessage })
+  } else {
+    try {
+      await lstat(target)
+      conflicts.push({ code: 'target-exists', message: `目标已存在，请使用新的目录：${target}` })
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+  return { target, conflicts }
+}
+
+function wranglerAppBindings(env) {
+  const groups = {
+    ai: env.ai ? [env.ai] : [],
+    durable_object: env.durable_objects?.bindings,
+    hyperdrive: env.hyperdrive,
+    kv: env.kv_namespaces,
+    queue: env.queues?.producers,
+    r2: env.r2_buckets,
+    rate_limit: env.ratelimits,
+    send_email: env.send_email,
+    service: env.services,
+    workflow: env.workflows,
+  }
+  return Object.entries(groups).flatMap(([kind, items = []]) =>
+    items.map((item) => ({ kind, name: item.binding ?? item.name })),
+  )
+}
+
+// 密钥只列名称；BOOTSTRAP_ADMIN_EMAILS 仅 web，RESEND_API_KEY 仅 jobs，其余与清单一致两端都配。
+function appSecrets(checklist, app) {
+  return [
+    ...checklist.secrets.filter(
+      (name) =>
+        !(name === 'BOOTSTRAP_ADMIN_EMAILS' && app !== 'web') &&
+        !(name === 'RESEND_API_KEY' && app !== 'jobs'),
+    ),
+    ...checklist.plugins.flatMap(({ secrets }) => secrets),
+  ]
+}
+
+function planNextSteps(options, target) {
+  return [
+    `去掉 --plan 用同样参数运行生成，写入 ${target}`,
+    '生成后自动格式化，并在副本中运行 pnpm install --frozen-lockfile、pnpm typecheck、pnpm test（--skip-check 只跳过这三步）',
+    '阅读副本的 PROJECT_SETUP.md，按清单准备资源、密钥与变量；本地开发复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 再填写',
+    options.target === 'selfhost'
+      ? `复制 deploy/selfhost/.env.example，配置镜像 namespace ${options.imageNamespace}、域名、TLS 与受限 secret 文件`
+      : '在副本根目录运行 pnpm deploy:resources --env staging，查看部署资源计划与缺项',
+    options.billingEnabled
+      ? '迁移后运行 pnpm billing:seed，再在后台配置模型与套餐授权'
+      : '应用现有数据库迁移；支付模块关闭',
+    '把副本根的 .template-base.json 随首个提交一起提交，之后用 template-sync 采纳模板更新',
+  ]
+}
+
+/**
+ * 解析参数并算出生成计划，不写任何文件。预览直接输出它，生成只消费它，二者不会分叉。
+ */
+export async function planProject(input, source = root) {
   const sourcePath = await realpath(source)
   const config = await readFile(join(sourcePath, 'template.config.ts'), 'utf8')
   const pluginField = templatePluginField(config)
@@ -1066,29 +1163,90 @@ export async function createProject(input, source = root) {
     ? staticCollection(config, pluginField.valueStart).members.map(({ key }) => key)
     : []
   const options = projectOptions(input, await loadProjectPlugins(sourcePath), defaults)
-  const state = sourceState(sourcePath)
-  const lexicalRel = relative(sourcePath, options.output)
-  if (
-    !lexicalRel ||
-    (lexicalRel !== '..' && !lexicalRel.startsWith(`..${sep}`) && !isAbsolute(lexicalRel))
-  ) {
-    throw new Error('目标不能位于模板目录内')
+  const { target, conflicts } = await resolveTarget(sourcePath, options.output)
+  const checklist = setupChecklist(options)
+  const apps = {}
+  for (const app of ['web', 'jobs']) {
+    let bindings = []
+    if (options.target === 'cloudflare') {
+      const path = join(sourcePath, `apps/${app}/wrangler.jsonc`)
+      if (existsSync(path)) {
+        const wrangler = parseJsonc(wranglerConfig(await readFile(path, 'utf8'), options, app))
+        bindings = wranglerAppBindings(wrangler.env?.production ?? wrangler)
+      }
+    }
+    apps[app] = { bindings, secrets: appSecrets(checklist, app) }
   }
-  // realpath 父目录避免通过符号链接把输出放回源树中。
-  await mkdir(dirname(options.output), { recursive: true })
-  const target = join(await realpath(dirname(options.output)), basename(options.output))
-  const rel = relative(sourcePath, target)
-  if (!rel || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)))
-    throw new Error('目标不能位于模板目录内')
-  try {
-    await access(target, constants.F_OK)
-    throw new Error('目标已存在，请使用新的目录')
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error
+  const blockStart = rateLimitBlockStart(options.name)
+  return {
+    sourcePath,
+    config,
+    options,
+    state: sourceState(sourcePath),
+    target,
+    conflicts,
+    checklist,
+    apps,
+    rateLimitBlock: [blockStart, blockStart + rateLimitBlockSize - 1],
+    params: normalizeParams(options),
   }
+}
+
+/** 预览输出：只含名称与选择，不含任何密钥值。 */
+export function describePlan(plan) {
+  const { options, checklist } = plan
+  return {
+    ok: plan.conflicts.length === 0,
+    target: plan.target,
+    name: options.name,
+    url: options.url,
+    deployment: options.target,
+    params: plan.params,
+    plugins: { enabled: options.enabledPlugins, skipped: options.skippedPlugins },
+    apps: plan.apps,
+    vars: checklist.vars,
+    ciSecrets: checklist.ciSecrets,
+    ...(options.target === 'cloudflare' ? { rateLimitNamespaceIds: plan.rateLimitBlock } : {}),
+    conflicts: plan.conflicts,
+    nextSteps: planNextSteps(options, plan.target),
+  }
+}
+
+function planText(summary) {
+  const lines = [
+    `目标目录：${summary.target}`,
+    `项目：${summary.name}（${summary.url}，部署到 ${summary.deployment}）`,
+    `启用插件：${summary.plugins.enabled.map(({ id, reason }) => `${id}（${reason}）`).join('、') || '无'}`,
+  ]
+  if (summary.plugins.skipped.length)
+    lines.push(
+      `跳过插件：${summary.plugins.skipped.map(({ id, reason }) => `${id}（${reason}）`).join('、')}`,
+    )
+  for (const [app, { bindings, secrets }] of Object.entries(summary.apps)) {
+    if (bindings.length)
+      lines.push(
+        `${app} 绑定：${bindings.map(({ kind, name }) => `${name}（${kind}）`).join('、')}`,
+      )
+    lines.push(`${app} 密钥名：${secrets.join('、') || '无'}`)
+  }
+  if (summary.conflicts.length)
+    lines.push('冲突：', ...summary.conflicts.map(({ message }) => `- ${message}`))
+  lines.push('后续步骤：', ...summary.nextSteps.map((step, index) => `${index + 1}. ${step}`))
+  return lines.join('\n')
+}
+
+export async function createProject(input, source = root) {
+  return executePlan(await planProject(input, source))
+}
+
+async function executePlan(plan) {
+  if (plan.conflicts.length)
+    throw new Error(plan.conflicts.map(({ message }) => message).join('；'))
+  const { sourcePath, config, options, state, target, checklist } = plan
+  await mkdir(dirname(target), { recursive: true })
   const manifest = JSON.parse(await readFile(join(sourcePath, 'package.json'), 'utf8'))
   const replace = await replacements(sourcePath, manifest.name, options, appValues(config))
-  const blockStart = rateLimitBlockStart(options.name)
+  const blockStart = plan.rateLimitBlock[0]
   let nextNamespaceId = blockStart
   await mkdir(target)
   await chmod(target, 0o755)
@@ -1305,11 +1463,10 @@ export async function createProject(input, source = root) {
     serializeBaseRecord({
       schemaVersion: 1,
       ...state,
-      params: normalizeParams(options),
+      params: plan.params,
       migrations: journal.entries.map((entry) => entry.tag),
     }),
   )
-  const checklist = setupChecklist(options)
   const pluginSecrets = checklist.plugins.flatMap(({ secrets }) => secrets)
   const vars = [...new Set([...checklist.vars, ...checklist.secrets, ...pluginSecrets])]
     .map(
@@ -1491,7 +1648,7 @@ export function verifyProject(
   }
 }
 
-const help = `用法：pnpm create-project [参数]\n无参数时交互输入；非交互必须提供 --name 与 --domain。\n  --name acme --domain acme.example --target cloudflare|selfhost --output /tmp/acme\n  --image-namespace ghcr.io/owner/acme（selfhost，默认 ghcr.io/configure-owner/acme）\n  --locale en|zh --support-email support@acme.example\n  --theme ${themeNames.join('|')}（默认 neutral）\n  --analytics plausible|off（默认 plausible；长期词站可 off）--plausible-domain acme --plausible-host https://plausible.example\n  --ai text,image,video --features blog,docs,waitlist,newsletter,publicApi\n  --plugins studio,agents（省略时按目标和依赖筛选模板默认插件；图片或视频自动启用 media）\n  --media-providers fal,workers-ai,replicate（默认 fal,workers-ai）\n  --billing stripe,paypal --billing-enabled true|false --credits-enabled true|false\n  --marketing true|false --i18n true|false --oauth google,github\n  --turnstile true|false --multi-tenant true|false\n旧 --target <path> 已迁移至 --output <path>；部署目标默认 cloudflare。\n列表参数传空字符串可关闭全部。启用计费时默认全开 AI，关闭计费时默认关闭 AI。\n默认 billing / oauth 列表全开，features=blog。\n生成后使用 Biome 格式化并整理 import。默认安装依赖并运行 typecheck 与单元测试；--skip-check 只跳过安装与自检。\n  --help 显示帮助\n`
+const help = `用法：pnpm create-project [参数]\n无参数时交互输入；非交互必须提供 --name 与 --domain。\n  --name acme --domain acme.example --target cloudflare|selfhost --output /tmp/acme\n  --image-namespace ghcr.io/owner/acme（selfhost，默认 ghcr.io/configure-owner/acme）\n  --locale en|zh --support-email support@acme.example\n  --theme ${themeNames.join('|')}（默认 neutral）\n  --analytics plausible|off（默认 plausible；长期词站可 off）--plausible-domain acme --plausible-host https://plausible.example\n  --ai text,image,video --features blog,docs,waitlist,newsletter,publicApi\n  --plugins studio,agents（省略时按目标和依赖筛选模板默认插件；图片或视频自动启用 media）\n  --media-providers fal,workers-ai,replicate（默认 fal,workers-ai）\n  --billing stripe,paypal --billing-enabled true|false --credits-enabled true|false\n  --marketing true|false --i18n true|false --oauth google,github\n  --turnstile true|false --multi-tenant true|false\n旧 --target <path> 已迁移至 --output <path>；部署目标默认 cloudflare。\n列表参数传空字符串可关闭全部。启用计费时默认全开 AI，关闭计费时默认关闭 AI。\n默认 billing / oauth 列表全开，features=blog。\n生成后使用 Biome 格式化并整理 import。默认安装依赖并运行 typecheck 与单元测试；--skip-check 只跳过安装与自检。\n  --plan 只预览：不建目录、不写文件，列出目标目录、启用与跳过的插件及原因、各应用的绑定与密钥名和后续步骤；目标已存在或冲突时以非零状态退出\n  --json 与 --plan 一起使用，输出 JSON\n  --help 显示帮助\n`
 
 export async function main() {
   const { values } = parseArgs({
@@ -1524,10 +1681,13 @@ export async function main() {
         ].map((name) => [name, { type: 'string' }]),
       ),
       help: { type: 'boolean' },
+      plan: { type: 'boolean' },
+      json: { type: 'boolean' },
       'skip-check': { type: 'boolean' },
     },
   })
   if (values.help) return console.log(help)
+  if (values.json && !values.plan) throw new Error('--json 只能与 --plan 一起使用')
   if (!values.name || !values.domain) {
     if (!process.stdin.isTTY) throw new Error('非交互模式必须提供 --name 与 --domain')
     const rl = createInterface({ input: process.stdin, output: process.stdout })
@@ -1583,6 +1743,12 @@ export async function main() {
     } finally {
       rl.close()
     }
+  }
+  if (values.plan) {
+    const summary = describePlan(await planProject(values))
+    console.log(values.json ? JSON.stringify(summary, null, 2) : planText(summary))
+    if (!summary.ok) process.exitCode = 1
+    return
   }
   const result = await createProject(values)
   console.log(`已生成：${result.target}\n${result.report}`)

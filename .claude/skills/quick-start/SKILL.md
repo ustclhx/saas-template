@@ -34,7 +34,17 @@ selfhost 媒体选择 Node 已支持的 fal；workers-ai 是 Cloudflare 绑定�
 
 完成条件：名称/目录合法，所有开关已明确，组合满足依赖关系；缺少决定项目形态的信息时先收集。
 
-## 2. 非交互生成与离线自检
+## 2. 预览、非交互生成与离线自检
+
+先用完整参数加 `--plan --json` 预览，不写任何文件：
+
+```sh
+pnpm create-project --plan --json --name acme --domain acme.example --output ../acme ...（与下方生成参数相同）
+```
+
+把目标目录、启用与跳过的插件及原因、web / jobs 的绑定与密钥名给用户核对。`ok` 为 false 时按
+`conflicts` 换目录或改参数后重新预览，不删除或覆盖已有目录；跳过的插件与用户意图不符时先调整开关。
+预览通过后，去掉 `--plan --json`、其余参数原样执行生成。
 
 例如以下 Cloudflare 文本项目（按用户选择替换公开值）：
 
@@ -177,7 +187,7 @@ selfhost 使用 `deploy/selfhost/secrets.example`、受限文件和当前允许�
 输出目录、选择摘要、每项实际命令/退出码和证据；把「生成/安装/typecheck/unit」与
 「PG/迁移/登录/管理员/AI」分列为通过、跳过或未验收。外部验收未做时说明缺口。
 
-- 生成拒绝：核对 --output、名称/域名与开关关系，不覆盖已有目录。
+- 生成拒绝：先用 `--plan --json` 看 `conflicts`，核对 --output、名称/域名与开关关系，不覆盖已有目录。
 - frozen-lockfile 失败：核对 Node >=22 与根 packageManager 的 pnpm 版本，保留第一条失败，不修改锁文件绕过。
 - filter 无包：从副本 manifest 重读 scope；数据库不可达：核对 PG healthy、端口、库名与 app/migrator 权限。
 - OAuth/Turnstile 或邮件失败：核对选中功能及实际回调/发件域名；AI 403 核对套餐授权，余额错误核对积分，

@@ -13,6 +13,20 @@ pnpm create-project --name acme --domain acme.example --target cloudflare --outp
   --ai text --features blog,waitlist --billing stripe --oauth google
 ```
 
+生成前先用同样参数加 `--plan` 预览（`--json` 输出 JSON，供 Agent 读取）：
+
+```sh
+pnpm create-project --plan --json --name acme --domain acme.example --target cloudflare --output ../acme \
+  --locale zh --ai text --features blog,waitlist --billing stripe --oauth google
+```
+
+预览不建目录、不写任何文件，列出解析后的目标目录、项目名与生成参数（即将写入 `.template-base.json`
+的 `params`）、启用的插件及原因（模板默认、`--plugins` 指定或图片 / 视频 AI 自动加入）、跳过的插件及原因、
+web 与 jobs 各自需要的绑定（Cloudflare 生产段）和密钥名、非敏感变量与 CI secret 名称，以及后续步骤；
+只列名称，不含任何值。目标目录已存在、位于模板目录内或上级路径不是目录时，`conflicts` 列出原因、
+`ok` 为 false 并以非零状态退出。预览与生成使用同一份解析结果：生成先算出同一计划，有冲突就拒绝，
+否则只按计划写入，所以两者的目标目录、插件选择和参数不会不一致。
+
 **Breaking 参数迁移**：旧 `--target ../acme` 改为 `--output ../acme`。旧路径或非法部署目标
 会明确失败并提示新用法，不会创建副本。
 
