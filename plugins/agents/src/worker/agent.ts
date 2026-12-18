@@ -289,7 +289,7 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
         ],
       })
     } catch {
-      log.warn('operations.enqueue_failed', { event: 'ops.bulk_job.guard_tripped' })
+      log.warn('operations.enqueue_failed', { eventName: 'ops.bulk_job.guard_tripped' })
     }
   }
 

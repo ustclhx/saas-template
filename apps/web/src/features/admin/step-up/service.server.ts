@@ -47,7 +47,7 @@ export async function notifyRescue(runtime: WebRuntime, verified: StepUpVerified
   const events = runtime.eventsQueue
   if (!events.available) {
     log.warn('operations.enqueue_failed', {
-      event: 'admin.step_up.rescue',
+      eventName: 'admin.step_up.rescue',
       sourceId: verified.auditId,
     })
     return
