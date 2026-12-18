@@ -5,6 +5,7 @@ import {
   MEDIA_ORPHAN_RECLAIM_CAP,
   MEDIA_TASK_TTL_MS,
   type MediaProvider,
+  reclaimOrphanedMediaTask,
   runMediaOrphanReclaim,
   type SyncMediaProvider,
 } from '@saas/ai'
@@ -380,6 +381,61 @@ it('轮转：一直存在或查询失败的候选不会挡住后面的候选', a
   expect(second.reclaimed).toBe(1)
   expect((await state(target)).task.status).toBe('failed')
   vi.restoreAllMocks()
+})
+
+it('两轮并发时原子领取，批次不相交', async () => {
+  const tasks = []
+  for (let i = 0; i < 4; i++)
+    tasks.push(await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + (30 + i) * 60_000 }))
+  const scope = tasks.map((f) => f.workspaceId)
+  const asked: string[][] = [[], []]
+  // 实例都存在、查询稍慢：两轮的领取与核对在时间上重叠
+  const lookup = (round: number) => async (instanceId: string) => {
+    asked[round]?.push(instanceId)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    return false
+  }
+  const [first, second] = await Promise.all([
+    reclaim(lookup(0), 2, scope),
+    reclaim(lookup(1), 2, scope),
+  ])
+  expect(first.guard.processed + second.guard.processed).toBe(4)
+  const [a = [], b = []] = asked
+  expect(a.filter((taskId) => b.includes(taskId))).toEqual([])
+  expect(new Set([...a, ...b])).toEqual(new Set(tasks.map((f) => f.taskId)))
+})
+
+it('第 1 条结算出错：其余照常结算，出错那条恢复原核对时间、下一轮最先取到', async () => {
+  const tasks = []
+  for (let i = 0; i < 3; i++)
+    tasks.push(await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + (40 - i) * 60_000 }))
+  const [broken, ...rest] = tasks
+  if (!broken) throw new Error('fixture')
+  const scope = tasks.map((f) => f.workspaceId)
+  const mine = new Set(tasks.map((f) => f.taskId))
+  const settled: string[] = []
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const result = await runMediaOrphanReclaim(db, async (id) => mine.has(id), undefined, {
+    workspaceIds: scope,
+    settle: async (database, ref) => {
+      settled.push(ref.taskId)
+      if (ref.taskId === broken.taskId) throw new Error('fixture settle failed')
+      return reclaimOrphanedMediaTask(database, ref)
+    },
+  })
+  vi.restoreAllMocks()
+  // 按领取顺序，出错的是第 1 条；其余两条照常处理
+  expect(settled[0]).toBe(broken.taskId)
+  expect(result).toMatchObject({ reclaimed: 2, failed: 1 })
+  for (const f of rest) expect((await state(f)).task.status).toBe('failed')
+  expect(await state(broken)).toMatchObject(untouched)
+  const [row] = await sql<{ checked: string | null }[]>`
+    select orphan_checked_at::text as checked from ai_task where id=${broken.taskId}`
+  expect(row?.checked).toBeNull()
+  // 下一轮（上限 1）最先取到它并结算
+  const next = await reclaim(async (id) => id === broken.taskId, 1, scope)
+  expect(next.reclaimed).toBe(1)
+  expect((await state(broken)).task.status).toBe('failed')
 })
 
 it('候选超过每轮 50 条上限时，多轮能轮到全部，进度记在任务行上', async () => {

@@ -8,7 +8,7 @@ import {
   cutoffBefore,
 } from '@saas/shared/bulk-job'
 import { log } from '@saas/shared/log'
-import { and, asc, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 import { settleMediaTask } from './tasks.ts'
 
 /**
@@ -107,14 +107,16 @@ export interface MediaOrphanReclaimResult {
   reclaimed: number
   /** 实例查询失败（超时、权限等）而未处理的任务数 */
   unchecked: number
+  /** 确认不存在后结算出错的任务数；这些任务恢复原核对时间，下一轮最先再取 */
+  failed: number
   guard: BulkJobOutcome
 }
 
 /**
  * 定时回收孤立媒体任务：建单与预扣已提交、工作流却没有启动（提交请求在两步之间被中断）。
  * 候选按上次核对时间（任务行的 orphan_checked_at，从未核对的最先）、再按建单时间升序，
- * 每轮限量；取出即记下本轮核对时间，实例一直存在或一直查询失败的任务排到最后，
- * 不会让后面的候选永远轮不到。进度只在任务行上，不依赖缓存。
+ * 每轮限量原子领取并记下本轮核对时间（并发两轮批次不相交），实例一直存在或一直查询失败的
+ * 任务排到最后，不会让后面的候选永远轮不到；结算出错的恢复原核对时间。进度只在任务行上，不依赖缓存。
  * `isMissing` 只有实例明确不存在才返回 true；查询失败与实例存在都不改动任务，也不重新提交。
  */
 export async function runMediaOrphanReclaim(
@@ -123,6 +125,8 @@ export async function runMediaOrphanReclaim(
   now = new Date(),
   options: {
     cap?: number
+    /** 仅供测试：替换单条结算，用来模拟结算出错 */
+    settle?: typeof reclaimOrphanedMediaTask
     /** 仅供测试：把候选收窄到给定空间（scripts/check-cleanup-scope.mjs 检查） */
     workspaceIds?: readonly string[]
   } = {},
@@ -143,6 +147,7 @@ export async function runMediaOrphanReclaim(
     return {
       reclaimed: 0,
       unchecked: 0,
+      failed: 0,
       guard: bulkJobSkipped(verdict.reason),
     }
   const { workspaceIds } = options
@@ -151,33 +156,48 @@ export async function runMediaOrphanReclaim(
       ? inArray(aiTask.workspaceId, [...workspaceIds])
       : sql`false`
     : undefined
-  const candidates = await db
-    .select({
-      id: aiTask.id,
-      workspaceId: aiTask.workspaceId,
-      workflowInstanceId: aiTask.workflowInstanceId,
-    })
-    .from(aiTask)
-    .where(and(orphanEligible, scope))
-    .orderBy(sql`${aiTask.orphanCheckedAt} asc nulls first`, asc(aiTask.createdAt), asc(aiTask.id))
-    .limit(cap)
-  // 先记下核对时间再逐条查：中途失败也不会下一轮反复卡在同一批；不改 updated_at
-  if (candidates.length)
-    await db
-      .update(aiTask)
-      .set({ orphanCheckedAt: sql`now()`, updatedAt: sql`${aiTask.updatedAt}` })
-      .where(
-        inArray(
-          aiTask.id,
-          candidates.map((candidate) => candidate.id),
-        ),
-      )
+  // 原子领取：同一条语句里挑出候选、加锁并记下本轮核对时间，并发的另一轮跳过已锁的行、
+  // 领取时排在最后，两轮拿到不相交的批次。返回领取前的核对时间，结算出错时恢复它
+  const claimed = (await db.execute(sql`
+    with picked as (
+      select ${aiTask.id} as id, ${aiTask.orphanCheckedAt} as prev
+      from ${aiTask}
+      where ${and(orphanEligible, scope)}
+      order by ${aiTask.orphanCheckedAt} asc nulls first, ${aiTask.createdAt} asc, ${aiTask.id} asc
+      limit ${cap}
+      for update skip locked
+    )
+    update ${aiTask} set orphan_checked_at = clock_timestamp(), updated_at = ${aiTask.updatedAt}
+    from picked where ${aiTask.id} = picked.id
+    returning ${aiTask.id} as id, ${aiTask.workspaceId} as workspace_id,
+      ${aiTask.workflowInstanceId} as workflow_instance_id,
+      ${aiTask.createdAt}::text as created_at, picked.prev::text as prev,
+      ${aiTask.orphanCheckedAt}::text as checked_at
+  `)) as unknown as {
+    id: string
+    workspace_id: string
+    workflow_instance_id: string | null
+    created_at: string
+    prev: string | null
+    checked_at: string
+  }[]
+  // returning 不保证顺序：按领取时的顺序逐条处理（时间文本同格式，可按字典序比较）
+  const candidates = [...claimed].sort(
+    (a, b) =>
+      Number(a.prev !== null) - Number(b.prev !== null) ||
+      (a.prev ?? '').localeCompare(b.prev ?? '') ||
+      a.created_at.localeCompare(b.created_at) ||
+      a.id.localeCompare(b.id),
+  )
+  const settle = options.settle ?? reclaimOrphanedMediaTask
   let reclaimed = 0
   let unchecked = 0
+  let failed = 0
+  // 每条的查询与结算各自隔离：单条出错只记日志，不回滚别的、不中断整轮
   for (const candidate of candidates) {
     let missing: boolean
     try {
-      missing = await isMissing(candidate.workflowInstanceId ?? candidate.id)
+      missing = await isMissing(candidate.workflow_instance_id ?? candidate.id)
     } catch (error) {
       unchecked++
       log.warn('ai.media.orphan_check_failed', {
@@ -187,21 +207,49 @@ export async function runMediaOrphanReclaim(
       continue
     }
     if (!missing) continue
-    const settled = await reclaimOrphanedMediaTask(db, {
-      workspaceId: candidate.workspaceId,
-      taskId: candidate.id,
-    })
-    if (settled) {
-      reclaimed++
-      log.info('ai.media.orphan_reclaimed', {
+    try {
+      const settled = await settle(db, {
+        workspaceId: candidate.workspace_id,
         taskId: candidate.id,
-        workspaceId: candidate.workspaceId,
       })
+      if (settled) {
+        reclaimed++
+        log.info('ai.media.orphan_reclaimed', {
+          taskId: candidate.id,
+          workspaceId: candidate.workspace_id,
+        })
+      }
+    } catch (error) {
+      failed++
+      log.error('ai.media.orphan_reclaim_failed', {
+        taskId: candidate.id,
+        errorName: error instanceof Error ? error.name : typeof error,
+      })
+      // 结算没完成：恢复领取前的核对时间，下一轮仍最先取到它（之后又被领取过的不动）
+      await db
+        .update(aiTask)
+        .set({
+          orphanCheckedAt: candidate.prev === null ? null : sql`${candidate.prev}::timestamptz`,
+          updatedAt: sql`${aiTask.updatedAt}`,
+        })
+        .where(
+          and(
+            eq(aiTask.id, candidate.id),
+            sql`${aiTask.orphanCheckedAt} = ${candidate.checked_at}::timestamptz`,
+          ),
+        )
+        .catch((restoreError: unknown) =>
+          log.warn('ai.media.orphan_restore_failed', {
+            taskId: candidate.id,
+            errorName: restoreError instanceof Error ? restoreError.name : typeof restoreError,
+          }),
+        )
     }
   }
   return {
     reclaimed,
     unchecked,
+    failed,
     guard: bulkJobOutcome({ processed: candidates.length, cap, outOfRange }),
   }
 }
