@@ -28,6 +28,7 @@ import {
   PVUV_APP_AREA_PREFIXES,
   PVUV_SENSITIVE_PATHS,
   pvuvKeySkips,
+  pvuvPrefixEnds,
   pvuvRoute,
   pvuvRouteKeys,
   routeSegment,
@@ -396,12 +397,11 @@ function rewriteRoutePath(
   if (start === Number.POSITIVE_INFINITY) start = 0
   // 敏感前缀（分享页、认证页等）：只留前缀本身，其后还有段时写成一个 :token（`/login/任意` → `/login/:token`），
   // 前缀后的任何段都不保留，不依赖令牌长什么样
+  // 与门禁同一个前缀比对（pvuvPrefixEnds：归一化段，配置的前缀也归一化）。归一化段与原始段数不同的路径命中时
+  // 已在 rewritePvuvPath 整条折叠，到这里的命中位置与原始段一一对应
+  const keys = pvuvRouteKeys(path)
   for (const prefix of options.sensitivePaths ?? PVUV_SENSITIVE_PATHS) {
-    const parts = prefix.split('/').filter(Boolean)
-    if (parts.length === 0) continue
-    for (const skip of skips) {
-      if (!routeStartsWith(route, skip, parts)) continue
-      const stop = skip + parts.length
+    for (const stop of pvuvPrefixEnds(route, keys, prefix, options.locales)) {
       const hasTail = route.raw.length > stop
       if (hasTail) tokens.add(stop)
       end = Math.min(end, hasTail ? stop + 1 : stop)

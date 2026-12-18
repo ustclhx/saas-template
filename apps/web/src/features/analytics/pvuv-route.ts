@@ -104,16 +104,6 @@ export function routeStartsWith(route: PvuvRoute, skip: number, parts: readonly 
   })
 }
 
-/**
- * 路径在前缀之下（按段比较）：前缀可多段（如 `/members/settings`），各段按 {@link sameRouteSegment} 与路径段比较，
- * 原段与去掉语言前缀后的段都判断。
- */
-function routeHasPrefix(route: PvuvRoute, prefix: string): boolean {
-  const parts = prefix.split('/').filter(Boolean)
-  if (parts.length === 0) return false
-  return [...new Set([0, route.localeLength])].some((skip) => routeStartsWith(route, skip, parts))
-}
-
 /** 判定用归一化最多解码几轮：`%252F` 这类多重编码解到稳定为止，超过仍在变化按畸形处理 */
 const MAX_DECODE_ROUNDS = 10
 
@@ -171,20 +161,34 @@ export function pvuvKeySkips(
   return [...new Set([0, localeLength])]
 }
 
-/** 归一化段在前缀之下：原段与去掉开头语言段后的段都判断；前缀同样归一化后逐段比较 */
-function keysHavePrefix(
-  keys: readonly string[],
+/**
+ * 路径在前缀之下时，前缀结束于第几段（可能有多个：原段与去掉语言段后都判断）；不在前缀之下返回空数组。
+ * 门禁（{@link isPvuvAppAreaPath}、{@link isPvuvBlockedPath}）与来源裁剪（pvuv-rewrite.ts）共用这一个比对：
+ * 归一化段（{@link pvuvRouteKeys}，配置的前缀同样归一化，`/members/%2573ettings` 与 `/Members/Settings` 相同）
+ * 与按段比较（原始段按 {@link sameRouteSegment}，衍生项目的多段前缀整段比较）任一命中即算，只多判命中。
+ */
+export function pvuvPrefixEnds(
+  route: PvuvRoute,
+  keys: readonly string[] | null,
   prefix: string,
   locales: readonly string[] | undefined,
-): boolean {
-  const parts = pvuvRouteKeys(prefix) ?? prefix.split('/').filter(Boolean)
-  if (parts.length === 0) return false
-  return pvuvKeySkips(keys, locales).some((skip) =>
-    parts.every((part, index) => {
-      const key = keys[skip + index]
-      return key !== undefined && sameRouteKey(part, key)
-    }),
-  )
+): number[] {
+  const ends = new Set<number>()
+  const raw = prefix.split('/').filter(Boolean)
+  if (raw.length > 0)
+    for (const skip of new Set([0, route.localeLength]))
+      if (routeStartsWith(route, skip, raw)) ends.add(skip + raw.length)
+  const parts = pvuvRouteKeys(prefix) ?? raw
+  if (keys && parts.length > 0)
+    for (const skip of pvuvKeySkips(keys, locales))
+      if (
+        parts.every((part, index) => {
+          const key = keys[skip + index]
+          return key !== undefined && sameRouteKey(part, key)
+        })
+      )
+        ends.add(skip + parts.length)
+  return [...ends]
 }
 
 /**
@@ -199,10 +203,8 @@ export function isPvuvAppAreaPath(
   const keys = pvuvRouteKeys(pathname)
   const route = pvuvRoute(pathname, locales)
   if (!keys || route.malformed) return true
-  // 应用区本不带语言前缀；带了也同样排除，所以原段与去前缀后的段都判断。按段比较（routeHasPrefix）与归一化比较任一命中即算，只多拦
-  return prefixes.some(
-    (prefix) => keysHavePrefix(keys, prefix, locales) || routeHasPrefix(route, prefix),
-  )
+  // 应用区本不带语言前缀；带了也同样排除，所以原段与去前缀后的段都判断。按段比较与归一化比较任一命中即算（pvuvPrefixEnds），只多拦
+  return prefixes.some((prefix) => pvuvPrefixEnds(route, keys, prefix, locales).length > 0)
 }
 
 /**
@@ -220,7 +222,5 @@ export function isPvuvBlockedPath(
   if (isPvuvAppAreaPath(pathname, locales, appAreaPrefixes)) return true
   const keys = pvuvRouteKeys(pathname) ?? []
   const route = pvuvRoute(pathname, locales)
-  return sensitivePaths.some(
-    (prefix) => keysHavePrefix(keys, prefix, locales) || routeHasPrefix(route, prefix),
-  )
+  return sensitivePaths.some((prefix) => pvuvPrefixEnds(route, keys, prefix, locales).length > 0)
 }

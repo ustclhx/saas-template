@@ -7,6 +7,7 @@ import {
   rewritePvuvSitePath,
   rewritePvuvUrl,
 } from './pvuv-rewrite.ts'
+import { isPvuvBlockedPath } from './pvuv-route.ts'
 import { PVUV_SENSITIVE_PATHS, pvuvPathAllowed } from './pvuv-url.ts'
 
 const origin = 'https://arcanumber.com'
@@ -728,6 +729,18 @@ describe('来源指向敏感前缀：前缀后的段一律不保留', () => {
         sensitivePaths: [...PVUV_SENSITIVE_PATHS, '/members/settings'],
       }),
     ).toBe('/members/settings/:token')
+  })
+
+  it('配置里的敏感前缀写成编码形式：按段对齐的来源与门禁同一比对，门禁拦下、来源裁成前缀 + :token', () => {
+    const sensitivePaths = [...PVUV_SENSITIVE_PATHS, '/members/%2573ettings']
+    const path = '/ZH/Members/Settings/plain-code/'
+    expect(isPvuvBlockedPath(path, locales, undefined, sensitivePaths)).toBe(true)
+    expect(rewritePvuvPath(path, { locales, sensitivePaths })).toBe('/ZH/Members/Settings/:token')
+    const out = rewritePvuvReport(
+      JSON.stringify(event({ u: `${origin}/pricing`, r: `${origin}${path}` })),
+      { origin, locales, sensitivePaths },
+    )
+    expect(JSON.parse(out as string).r).toBe(`${origin}/ZH/Members/Settings/:token`)
   })
 })
 
