@@ -883,7 +883,10 @@ describe.skipIf(!templateConfig.plugins.media)('media tasks API', () => {
     expect(orphan.status).toBe('queued')
     // 宽限期内即使实例不存在也无法判断，原样返回
     expect((await replay('missing', 'orphan-key')).status).toBe('queued')
-    await sql`update ai_task set created_at = now() - interval '6 minutes' where id=${orphan.id}`
+    // 已过截止时间的归预扣回收按超时结算，重放不按孤立任务处理
+    await sql`update ai_task set created_at = now() - interval '3 hours', deadline_at = now() - interval '1 hour' where id=${orphan.id}`
+    expect((await replay('missing', 'orphan-key')).status).toBe('queued')
+    await sql`update ai_task set created_at = now() - interval '6 minutes', deadline_at = now() + interval '1 hour' where id=${orphan.id}`
     // 实例存在或查询失败：保持原样
     expect((await replay('present', 'orphan-key')).status).toBe('queued')
     expect((await replay('error', 'orphan-key')).status).toBe('queued')

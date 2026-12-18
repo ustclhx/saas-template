@@ -68,8 +68,12 @@ describe('Cloudflare capability adapters', () => {
     state = { status: 'waiting' }
     await handle.sendEvent({ type: 'media-done', payload: { ready: true } })
     expect(sendEvent).toHaveBeenCalledWith({ type: 'media-done', payload: { ready: true } })
+    // 句柄存在但状态 unknown：状态不明，不当成实例不存在（不能据此退款）
     state = { status: 'unknown' }
-    await expect(workflow.get('missing')).rejects.toMatchObject({ code: 'WORKFLOW_NOT_FOUND' })
+    await expect(workflow.get('missing')).rejects.toMatchObject({ code: 'WORKFLOW_UNKNOWN_STATUS' })
+    await expect(isWorkflowInstanceMissing(workflow, 'missing')).rejects.toMatchObject({
+      code: 'WORKFLOW_UNKNOWN_STATUS',
+    })
   })
 
   it('只把绑定的 instance.not_found 归为实例不存在；权限错误与超时原样抛出', async () => {

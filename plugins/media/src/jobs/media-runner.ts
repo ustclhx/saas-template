@@ -155,6 +155,25 @@ function syncSubmitFailure(taskId: string, error: unknown): Error {
     : new NonRetryableError(`Media generation failed (${errorName})`, { cause: error })
 }
 
+/**
+ * 取得执行权：条件更新把排队或运行中的任务置为 running（已在运行的保留开始时间），
+ * 更新零行表示任务已终态（被取消、或被孤立任务回收判为启动失败），调用方不得再调用服务商。
+ * 孤立任务回收只认 queued 且无开始时间，并在同一行锁下复核，二者谁先拿到行锁谁生效。
+ */
+export async function claimMediaExecution(
+  db: Database | Parameters<Parameters<Database['transaction']>[0]>[0],
+  task: Pick<AiTask, 'id' | 'workspaceId'>,
+): Promise<boolean> {
+  const claimed = await scoped(db as Database, task.workspaceId)
+    .update(
+      aiTask,
+      { status: 'running', startedAt: sql`coalesce(${aiTask.startedAt}, now())` },
+      and(eq(aiTask.id, task.id), inArray(aiTask.status, ['queued', 'running'])),
+    )
+    .returning({ id: aiTask.id })
+  return claimed.length > 0
+}
+
 /** 无幂等能力时，进程在受理/落库间崩溃后也不能再次提交。 */
 export async function submitMediaOnce(
   task: AiTask,
@@ -194,6 +213,8 @@ export async function submitMediaOnce(
     if (current.output?.submissionAttempted && !provider.capabilities.idempotentSubmit)
       return { ...current, errorCode: UNCERTAIN }
     if (disabled && !current.output?.submissionAttempted) return { ...current, errorCode: DISABLED }
+    // 取得执行权：行锁已在手且上面已排除终态，条件更新必然成功；置为 running 后孤立任务回收不再认它
+    await claimMediaExecution(tx, task)
     const fault = readMediaFault(current)
     await tenant.updateById(aiTask, task.id, {
       output: { submissionAttempted: true },
@@ -372,11 +393,8 @@ async function submitSynchronousMedia(
   if (terminal(fresh)) return []
   // 同步服务商以 running 表示已开始生成；仍在排队的才是新尝试，受启用列表约束。
   if (fresh.status === 'queued' && (await providerDisabled(deps, fresh))) throw disabledError()
-  await scoped(deps.db, task.workspaceId).update(
-    aiTask,
-    { status: 'running', startedAt: new Date() },
-    and(eq(aiTask.id, task.id), eq(aiTask.status, 'queued')),
-  )
+  // 取得执行权才调用服务商：与孤立任务回收在同一行锁上互斥，回收先结算时这里更新零行、不生成。
+  if (!(await claimMediaExecution(deps.db, task))) return []
   const generated = await provider.run({
     modelId: mediaAttemptRequest(task).providerModelId,
     params: await deps.params(task),

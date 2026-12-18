@@ -22,7 +22,7 @@ import {
   mediaAttemptAt,
   mediaAttemptIndex,
   mediaTaskFullCredits,
-  mediaTaskMaybeOrphaned,
+  mediaTaskOrphanCandidate,
   parseMediaCallbackAttempt,
   readEnabledMediaProviders,
   readMediaFault,
@@ -413,16 +413,15 @@ async function settleIfOrphaned(
   deps: WorkspaceMediaDeps,
   workflow: Workflow<{ taskId: string }>,
 ): Promise<AiTask> {
-  if (!mediaTaskMaybeOrphaned(task)) return task
+  const ref = { workspaceId: task.workspaceId, taskId: task.id }
+  // 与定时回收同一套资格（数据库时钟、建单时间下限、截止时间），不在资格内就不查实例
+  if (task.status !== 'queued' || !(await mediaTaskOrphanCandidate(deps.db, ref))) return task
   const missing = await isWorkflowInstanceMissing(
     workflow,
     task.workflowInstanceId ?? task.id,
   ).catch(() => false)
   if (!missing) return task
-  const settled = await reclaimOrphanedMediaTask(deps.db, {
-    workspaceId: task.workspaceId,
-    taskId: task.id,
-  })
+  const settled = await reclaimOrphanedMediaTask(deps.db, ref)
   if (settled) log.info('ai.media.orphan_reclaimed', { taskId: task.id, via: 'idempotent_retry' })
   return settled ?? scoped(deps.db, task.workspaceId).findById(aiTask, task.id)
 }

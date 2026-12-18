@@ -3,14 +3,25 @@ import {
   MEDIA_HOLD_SWEEP_BUFFER_MS,
   MEDIA_ORPHAN_GRACE_MS,
   MEDIA_TASK_TTL_MS,
+  type MediaOrphanCursor,
+  type MediaProvider,
   runMediaOrphanReclaim,
+  type SyncMediaProvider,
 } from '@saas/ai'
 import { getCreditBalance, grant, hold } from '@saas/credits'
 import { aiTask, createDb, member, organization, scoped, user } from '@saas/db'
-import { isWorkflowInstanceMissing } from '@saas/platform'
+import { isWorkflowInstanceMissing, type WorkflowStep } from '@saas/platform'
 import { AppError } from '@saas/shared'
 import { afterAll, expect, it, vi } from 'vitest'
-import { mediaOrphanReclaim } from '../../../plugins/media/src/jobs/orphan-reclaim.ts'
+import {
+  type MediaRunnerDeps,
+  runMediaTask,
+  submitMediaOnce,
+} from '../../../plugins/media/src/jobs/media-runner.ts'
+import {
+  MEDIA_ORPHAN_CURSOR_KEY,
+  mediaOrphanReclaim,
+} from '../../../plugins/media/src/jobs/orphan-reclaim.ts'
 
 const db = createDb(env.HYPERDRIVE)
 const sql = db.$client
@@ -51,7 +62,13 @@ async function orphan(
     kind: 'video',
     modelKey: 'orphan-video',
     pricing: { mode: 'per_call', credits: 8 },
-    input: { params: {}, providerModelId: 'fake/video', unitsLimit: 1, fileParams: [] },
+    input: {
+      params: {},
+      providerModelId: 'fake/video',
+      unitsLimit: 1,
+      fileParams: [],
+      storageBytes: 1000,
+    },
     provider: 'fake',
     providerRequestKey: taskId,
     workflowInstanceId: taskId,
@@ -73,11 +90,73 @@ async function state(f: Awaited<ReturnType<typeof orphan>>) {
 }
 
 /** 只回收本文件造的任务：测试文件并行运行、共用一个库 */
-function reclaim(isMissing: (instanceId: string) => Promise<boolean>, cap?: number) {
+function reclaim(
+  isMissing: (instanceId: string) => Promise<boolean>,
+  cap?: number,
+  after?: MediaOrphanCursor | null,
+) {
   return runMediaOrphanReclaim(db, isMissing, undefined, {
     workspaceIds: workspaces,
     ...(cap === undefined ? {} : { cap }),
+    ...(after === undefined ? {} : { after }),
   })
+}
+
+/** 只认指定任务的回收：实例「不存在」 */
+const onlyMissing = (taskId: string) => async (instanceId: string) => instanceId === taskId
+
+/** 媒体执行器的夹具：同步或异步服务商，步骤直接执行；beforeClaim 在执行器取得执行权之前运行 */
+function executor(kind: 'sync' | 'async', beforeClaim?: () => Promise<void>) {
+  const run = vi.fn<SyncMediaProvider['run']>(async (_input) => ({
+    outputs: [{ body: new Uint8Array([1]), mime: 'image/png' }],
+  }))
+  const submit = vi.fn<MediaProvider['submit']>(async () => ({ jobId: 'orphan-job' }))
+  const provider =
+    kind === 'sync'
+      ? ({ id: 'fake', capabilities: { synchronous: true, idempotentSubmit: false }, run } as const)
+      : ({
+          id: 'fake',
+          capabilities: { idempotentSubmit: false },
+          submit,
+          getStatus: vi.fn(),
+          parseWebhook: vi.fn(),
+        } satisfies MediaProvider)
+  const persist = vi.fn<MediaRunnerDeps['persist']>(async () => [
+    { id: crypto.randomUUID(), mime: 'image/png', size: 1 },
+  ])
+  const deps: MediaRunnerDeps = {
+    db,
+    provider: () => provider,
+    // 执行器在取得执行权之前读取启用列表（同步与异步路径都是），借它确定性地插入回收
+    enabledProviders: async () => {
+      await beforeClaim?.()
+      return ['fake']
+    },
+    params: async () => ({}),
+    callbackOrigin: 'https://app.example.test',
+    callbackSecret: 'media-orphan-secret',
+    persist,
+  }
+  const step = {
+    do: vi.fn(
+      async (_name: string, configOrCallback: unknown, maybeCallback?: () => Promise<unknown>) =>
+        ((maybeCallback ?? configOrCallback) as () => Promise<unknown>)(),
+    ),
+    waitForEvent: vi.fn(async () => {
+      throw new Error('Event timeout')
+    }),
+    sleep: vi.fn(),
+  } as unknown as WorkflowStep
+  return { run, submit, persist, deps, step }
+}
+
+/** 积分流水：释放与实扣各发生了几次 */
+async function ledger(f: Awaited<ReturnType<typeof orphan>>) {
+  const holds = await sql<{ status: string; captured_amount: number }[]>`
+    select status, captured_amount from credit_hold where workspace_id=${f.workspaceId}`
+  const consumed = await sql<{ delta: number }[]>`
+    select delta from credit_ledger where workspace_id=${f.workspaceId} and type='consume'`
+  return { holds, consumed }
 }
 
 const untouched = {
@@ -203,7 +282,113 @@ it('每轮上限生效：按建单时间从早到晚处理，超出的留到下�
 
 it('定时任务在没有装配媒体工作流时不查库也不处理', async () => {
   const business = vi.fn()
-  const result = await mediaOrphanReclaim.run({ db: { business, public: business } as never })
+  const result = await mediaOrphanReclaim.run({
+    db: { business, public: business } as never,
+    cache: { get: vi.fn(), put: vi.fn(), delete: vi.fn() } as never,
+  })
   expect(business).not.toHaveBeenCalled()
   expect(result.guard).toMatchObject({ processed: 0, capReached: false })
+})
+
+for (const kind of ['sync', 'async'] as const) {
+  it(`${kind}：回收判不存在并结算后工作流才启动，执行器取不到执行权、不调用服务商，只退款一次`, async () => {
+    const f = await orphan()
+    let reclaimed = 0
+    const h = executor(kind, async () => {
+      // 执行器已过入口自检、尚未取得执行权时，回收确认实例不存在并结算
+      reclaimed += (await reclaim(onlyMissing(f.taskId))).reclaimed
+    })
+    const outcome = await runMediaTask(f.taskId, h.step, h.deps)
+    expect(reclaimed).toBe(1)
+    expect(outcome).toMatchObject({ status: 'failed' })
+    expect(h.run).not.toHaveBeenCalled()
+    expect(h.submit).not.toHaveBeenCalled()
+    expect(h.persist).not.toHaveBeenCalled()
+    expect(await state(f)).toMatchObject({
+      task: { status: 'failed', errorCode: 'MEDIA_WORKFLOW_START_FAILED' },
+      hold: { status: 'released' },
+      notices: [{ type: 'ai_task.failed' }],
+      balance: { available: 100, held: 0 },
+    })
+    expect(await ledger(f)).toEqual({
+      holds: [{ status: 'released', captured_amount: 0 }],
+      consumed: [],
+    })
+  })
+
+  it(`${kind}：工作流先取得执行权，回收随后复核不动，不退款`, async () => {
+    const f = await orphan()
+    const h = executor(kind)
+    const result = await reclaim(async (instanceId) => {
+      if (instanceId !== f.taskId) return false
+      // 查得「不存在」与加锁复核之间，工作流启动并调用了服务商
+      if (kind === 'sync') await runMediaTask(f.taskId, h.step, h.deps)
+      else await submitMediaOnce(await scoped(db, f.workspaceId).findById(aiTask, f.taskId), h.deps)
+      return true
+    })
+    expect(result.reclaimed).toBe(0)
+    expect(kind === 'sync' ? h.run : h.submit).toHaveBeenCalledTimes(1)
+    const after = await state(f)
+    expect(after.notices.filter((notice) => notice.type === 'ai_task.failed')).toEqual([])
+    if (kind === 'sync')
+      expect(after).toMatchObject({ task: { status: 'succeeded' }, hold: { status: 'captured' } })
+    else expect(after).toMatchObject({ task: { status: 'running' }, hold: { status: 'held' } })
+  })
+}
+
+it('同步执行器在任务已终态时取不到执行权', async () => {
+  const f = await orphan()
+  await reclaim(onlyMissing(f.taskId))
+  const h = executor('sync')
+  await runMediaTask(f.taskId, h.step, h.deps)
+  expect(h.run).not.toHaveBeenCalled()
+})
+
+it('轮转：一直存在或查询失败的候选不会挡住后面的候选', async () => {
+  const stuck = [
+    await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 50 * 60_000 }),
+    await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 49 * 60_000 }),
+  ]
+  const target = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 48 * 60_000 })
+  const stuckIds = new Set(stuck.map((f) => f.taskId))
+  const lookup = async (instanceId: string) => {
+    if (stuckIds.has(instanceId)) throw new Error('fixture lookup unavailable')
+    return instanceId === target.taskId
+  }
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  // 上限 2：第一轮只轮到最早的两条（查询失败），进度停在第二条之后
+  const first = await reclaim(lookup, 2)
+  expect(first.unchecked).toBe(2)
+  expect((await state(target)).task.status).toBe('queued')
+  const second = await reclaim(lookup, 2, first.next)
+  expect(second.reclaimed).toBe(1)
+  expect((await state(target)).task.status).toBe('failed')
+  vi.restoreAllMocks()
+})
+
+it('定时任务从缓存读写轮转进度', async () => {
+  const values = new Map<string, string>()
+  const cache = {
+    get: vi.fn(async (key: string) => {
+      const value = values.get(key)
+      return value ? JSON.parse(value) : null
+    }),
+    put: vi.fn(async (key: string, value: string) => {
+      values.set(key, value)
+    }),
+    delete: vi.fn(),
+  }
+  // 只有一条已推进的任务：查询结果为存在，不改动任何数据（不收窄空间也安全）
+  await mediaOrphanReclaim.run({
+    db: { business: () => db, public: () => db },
+    cache: cache as never,
+    workflows: { AI_MEDIA_WORKFLOW: { get: vi.fn(async () => ({}) as never) } },
+  })
+  expect(cache.get).toHaveBeenCalledWith(MEDIA_ORPHAN_CURSOR_KEY, 'json')
+  const saved = values.get(MEDIA_ORPHAN_CURSOR_KEY)
+  if (saved)
+    expect(JSON.parse(saved)).toMatchObject({
+      createdAt: expect.any(String),
+      id: expect.any(String),
+    })
 })

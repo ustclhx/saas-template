@@ -616,6 +616,16 @@ describe.skipIf(!enabled || !templateConfig.plugins.media || !templateConfig.ai.
       // 另一个工具调用（新的幂等键）会提交新任务
       await bound('call-2').execute({ prompt: 'a dog' }, { toolCallId: 'call-2' })
       expect(create).toHaveBeenCalledTimes(2)
+
+      // 已结束的任务（如确认未启动而判失败）重放时直接给出终态，不再包装成 pending
+      const taskId = (first as { taskId: string }).taskId
+      await sql`update ai_task set status='failed', error_code='MEDIA_WORKFLOW_START_FAILED' where id=${taskId}`
+      expect(await bound('call-1').execute({ prompt: 'a cat' }, { toolCallId: 'call-1' })).toEqual({
+        taskId,
+        kind: 'video',
+        status: 'failed',
+        errorCode: 'MEDIA_WORKFLOW_START_FAILED',
+      })
     })
   },
 )
