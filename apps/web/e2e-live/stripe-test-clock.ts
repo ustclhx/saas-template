@@ -30,20 +30,24 @@ function encode(params: Params, prefix = '', out = new URLSearchParams()) {
   return out
 }
 
-/** Stripe 错误码只取 `resource_missing` 这类小写标识，其他内容（含调试模式下的响应正文）不带出 */
+/** Stripe 错误码只取 `resource_missing` 这类小写标识，其他内容不带出 */
 function safeErrorCode(code: unknown) {
   return typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : undefined
 }
 
-/** 带 HTTP 状态与安全错误码，供调用方按类型判断（如删除时 404 resource_missing 视为已删） */
+/**
+ * 带 HTTP 状态与安全错误码，供调用方按类型判断（如删除时 404 resource_missing 视为已删）。
+ * 消息只含方法、路径首段、HTTP 状态和安全错误码，任何路径都不带 Stripe 响应正文。
+ * 字段显式赋值：`node --experimental-strip-types` 只擦除类型，不支持构造器参数属性。
+ */
 export class StripeAcceptanceError extends Error {
   override readonly name = 'StripeAcceptanceError'
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code: string | undefined,
-  ) {
+  readonly status: number
+  readonly code: string | undefined
+  constructor(message: string, status: number, code: string | undefined) {
     super(message)
+    this.status = status
+    this.code = code
   }
 }
 
@@ -73,12 +77,14 @@ export async function stripeApi<T = Record<string, unknown>>(
     livemode?: boolean
     error?: { code?: string; type?: string; message?: string }
   }
-  if (!response.ok)
+  if (!response.ok) {
+    const code = safeErrorCode(result.error?.code ?? result.error?.type)
     throw new StripeAcceptanceError(
-      `Stripe acceptance ${method} ${path.split('/')[0]} returned HTTP ${response.status} ${result.error?.code ?? result.error?.type ?? ''} ${process.env.STRIPE_ACCEPTANCE_DEBUG ? (result.error?.message ?? '') : ''}`.trim(),
+      `Stripe acceptance ${method} ${path.split('/')[0]} returned HTTP ${response.status}${code ? ` ${code}` : ''}`,
       response.status,
-      safeErrorCode(result.error?.code ?? result.error?.type),
+      code,
     )
+  }
   if (result.livemode === true) throw new Error('Stripe acceptance returned a live-mode object')
   return result
 }
@@ -87,42 +93,17 @@ export interface TestClock {
   id: string
   status: 'ready' | 'advancing' | 'internal_failure'
   frozen_time: number
-  created?: number
-  name?: string | null
-}
-
-/**
- * 在用标记：时钟名字里写明本次验收最晚用到什么时候（`until=<秒>`），清旧时钟只删租期已过的；
- * 本进程在租期之后不再推进它（见 advanceTestClock），所以租期内一定没人会删，租期后一定没人在用。
- * 单个付费用例 10 分钟内结束；独立实验每个方向最多推进约 8 段、每段最多等 4 分钟。
- */
-export const TEST_CLOCK_LEASE_SECONDS = 2 * 3600
-const leases = new Map<string, number>()
-
-export function acceptanceClockName(name: string, until: number) {
-  return `${ACCEPTANCE_CLOCK_NAME_PREFIX}until=${until} ${name}`.slice(0, 300)
 }
 
 export async function createTestClock(name: string, frozenTime = Math.floor(Date.now() / 1000)) {
-  const until = Math.floor(Date.now() / 1000) + TEST_CLOCK_LEASE_SECONDS
-  const clock = await stripeApi<TestClock>('POST', 'test_helpers/test_clocks', {
+  return stripeApi<TestClock>('POST', 'test_helpers/test_clocks', {
     frozen_time: frozenTime,
-    name: acceptanceClockName(name, until),
+    name: `saasAcceptance=${ACCEPTANCE_TAG} ${name}`.slice(0, 300),
   })
-  leases.set(clock.id, until)
-  return clock
-}
-
-/** 租期已过的时钟可能已被另一轮清掉，不再使用 */
-function assertLease(id: string) {
-  const until = leases.get(id)
-  if (until !== undefined && Date.now() / 1000 >= until)
-    throw new Error(`Stripe test clock ${id} lease expired; it may be cleaned up by another run`)
 }
 
 /** 推进到目标时间并等待 Stripe 处理完该时段内的续费、开票与扣款 */
 export async function advanceTestClock(id: string, to: number, timeoutMs = 240_000) {
-  assertLease(id)
   await stripeApi('POST', `test_helpers/test_clocks/${id}/advance`, { frozen_time: to })
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -147,13 +128,12 @@ export async function advanceTestClockTo(clock: TestClock, to: number) {
 }
 
 /**
- * 删除测试时钟，会同时删除挂在其上的 customer 与订阅（订阅被取消，测试环境的 webhook 端点会收到相应通知）。
- * 删除失败必须报错、不能吞掉：遗留的时钟 30 天后会被 Stripe 自动删除，并给共用这个 Stripe 测试环境的端点
+ * 删除测试时钟，会同时删除挂在其上的 customer 与订阅（订阅被取消，订阅了该事件的 webhook 端点会收到通知）。
+ * 删除失败必须报错、不能吞掉：遗留的时钟 30 天后会被 Stripe 自动删除，并给同一 Stripe 测试环境中订阅了该事件的端点
  * 推一条本库不认识的 customer.subscription.deleted，触发 webhook.failed 告警。
- * 已不存在（404 resource_missing，如另一轮清理刚删掉）视为已删。报错只带时钟 ID、HTTP 状态与安全错误码。
+ * 已不存在（404 resource_missing）视为已删。报错只带时钟 ID、HTTP 状态与安全错误码。
  */
 export async function deleteTestClock(id: string) {
-  leases.delete(id)
   try {
     await stripeApi('DELETE', `test_helpers/test_clocks/${id}`)
   } catch (error) {
@@ -169,48 +149,11 @@ export async function deleteTestClock(id: string) {
         : 'request failed'
     throw new Error(
       `Stripe test clock ${id} was NOT deleted (${detail}). ` +
-        'Delete it manually in the Stripe test environment: Subscriptions → Simulations → End simulation, ' +
+        'Delete it manually in the Stripe test environment: Subscriptions → Simulations → Finish simulation (then Finish in the dialog), ' +
         `or DELETE /v1/test_helpers/test_clocks/${id}; otherwise Stripe auto-deletes it after 30 days ` +
-        'and sends an unmatched customer.subscription.deleted to every webhook endpoint of that test environment.',
+        'and sends an unmatched customer.subscription.deleted to the webhook endpoints subscribed to that event.',
     )
   }
-}
-
-/** 本验收创建的时钟名字前缀（见 createTestClock）；只认它，不碰其他人的测试时钟 */
-export const ACCEPTANCE_CLOCK_NAME_PREFIX = `saasAcceptance=${ACCEPTANCE_TAG} `
-
-/**
- * 名字前缀匹配本验收、租期（`until=`）已过、且不在推进中的时钟。
- * 没写租期的同前缀时钟无法确认是否在用，一律不删。
- */
-export function staleAcceptanceClocks(
-  clocks: TestClock[],
-  nowSeconds = Math.floor(Date.now() / 1000),
-) {
-  return clocks.filter((clock) => {
-    if (!clock.name?.startsWith(ACCEPTANCE_CLOCK_NAME_PREFIX)) return false
-    const until = /^until=(\d+) /.exec(clock.name.slice(ACCEPTANCE_CLOCK_NAME_PREFIX.length))?.[1]
-    return until !== undefined && nowSeconds >= Number(until) && clock.status !== 'advancing'
-  })
-}
-
-/** 付费验收开始时先清掉上几次遗留的本验收时钟；删除失败照样报错（带时钟 ID） */
-export async function cleanupStaleAcceptanceClocks() {
-  const clocks: TestClock[] = []
-  let startingAfter: string | undefined
-  for (let page = 0; page < 20; page++) {
-    const result = await stripeApi<{ data: TestClock[]; has_more: boolean }>(
-      'GET',
-      'test_helpers/test_clocks',
-      { limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) },
-    )
-    clocks.push(...result.data)
-    if (!result.has_more) break
-    startingAfter = result.data.at(-1)?.id
-  }
-  const stale = staleAcceptanceClocks(clocks)
-  for (const clock of stale) await deleteTestClock(clock.id)
-  return stale.length
 }
 
 /**

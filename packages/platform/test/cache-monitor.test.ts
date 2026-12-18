@@ -311,40 +311,4 @@ describe('给缓存包一层计数', () => {
     await Promise.all(kept)
     expect(send).toHaveBeenCalledOnce()
   })
-
-  it('同键限流（429）不计入持续故障，也不清空已有失败；5xx 照常计数', async () => {
-    const alerts: unknown[] = []
-    const kept: Promise<void>[] = []
-    const limited = Object.assign(new Error('limited'), { details: { sameKeyRateLimited: true } })
-    let failWith: Error = limited
-    const kv = monitorKeyValueStore(
-      {
-        get: (async () => null) as KeyValueStore['get'],
-        put: async () => {
-          throw failWith
-        },
-        delete: async () => {},
-      },
-      createCacheFailureMonitor(),
-      async (alert) => {
-        alerts.push(alert)
-      },
-      (pending) => kept.push(pending),
-    )
-    for (let i = 0; i < CACHE_FAILURE_THRESHOLD * 3; i++)
-      await expect(kv.put('hot', 'v')).rejects.toBe(limited)
-    await Promise.all(kept)
-    expect(alerts).toHaveLength(0)
-
-    failWith = new Error('KV PUT failed: 503')
-    for (let i = 0; i < CACHE_FAILURE_THRESHOLD; i++) {
-      await expect(kv.put('k', 'v')).rejects.toThrow('503')
-      // 夹在 5xx 之间的 429 不打断连续失败的计数
-      failWith = limited
-      await expect(kv.put('hot', 'v')).rejects.toBe(limited)
-      failWith = new Error('KV PUT failed: 503')
-    }
-    await Promise.all(kept)
-    expect(alerts).toHaveLength(1)
-  })
 })

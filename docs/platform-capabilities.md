@@ -144,7 +144,7 @@ source maps、上传入口和未完成外部验收见 [共享接线验收](runbo
 | --- | --- | --- | --- |
 | Cloudflare R2 | `Storage.delete`、jobs 的 `createCloudflareObjectDeleter`、`shareCards.put/delete`、媒体内存字节写入 | `@saas/shared` 的 `retryTransient`：临时错误（10001 / 10043 / 10054、「Network connection lost」、`internal error`）最多 3 次，100/300/900 ms ±50%；同键限流 10058 最多 2 次，1000/2000 ms + 0–250 ms；两类分别计数 | 统一 `STORAGE_UNAVAILABLE`（503），不带原始错误；日志 `storage.r2.unavailable` / `storage.r2.same_key_rate_limited` 记录类别、错误码与两类次数，不含对象键 |
 | Cloudflare R2 | 媒体流式写入（`FixedLengthStream`）与分片上传 | 不在适配层重试（请求体不可重放） | 原错误抛给外层 Workflow 步骤，重试整段下载与写入 |
-| Cloudflare KV | `KeyValueStore.put/delete` | 5xx、网络中断、内部错误按临时错误；`KV PUT failed: 429 Too Many Requests` 按同键限流；参数与次数同上 | 耗尽返回 `CACHE_UNAVAILABLE`（503），日志 `cache.kv.unavailable` / `cache.kv.same_key_rate_limited`；本实例另有写入同一个键（进行中或 1 秒内刚成功）时的 429 才确认为同键，带 `details.sameKeyRateLimited`，不计入 `cache.failing`；参数错误等不可重试的错误原样抛出。`put(key, value, { retry: false })` 只写一次、错误原样抛出（确认的同键限流同样换成带标记的 `CACHE_UNAVAILABLE`），供调用方设了截止、过后不能再写的值（公开定价目录） |
+| Cloudflare KV | `KeyValueStore.put/delete` | 5xx、网络中断、内部错误按临时错误；`KV PUT failed: 429 Too Many Requests` 按同键限流；参数与次数同上 | 耗尽返回 `CACHE_UNAVAILABLE`（503），日志 `cache.kv.unavailable` / `cache.kv.same_key_rate_limited`；参数错误等不可重试的错误原样抛出。`put(key, value, { retry: false })` 只写一次、错误原样抛出，供调用方设了截止、过后不能再写的值（公开定价目录） |
 | Node S3 | 全部对象操作 | SDK 自身 `retryMode: 'standard'`、`maxAttempts: 3`（含首次），显式设置，不受 `AWS_MAX_ATTEMPTS` / `AWS_RETRY_MODE` 影响 | 现有 `storageError`（502），不叠加 `retryTransient` |
 | Node Redis 缓存 | 全部命令 | 不重试（`maxRetriesPerRequest: 0`），快速失败 | `CACHE_UNAVAILABLE`（503），语义见 [Node 适配](platform-node-adapters.md) |
 

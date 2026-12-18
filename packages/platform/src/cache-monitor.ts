@@ -6,8 +6,6 @@ import type { KeyValueStore } from './capabilities.ts'
 // 怎么算：同一类（读 / 写，写含删除）最近 CACHE_FAILURE_THRESHOLD 次失败都落在 CACHE_FAILURE_WINDOW_MS 内、
 // 期间没有一次成功。每类只留最近 CACHE_FAILURE_THRESHOLD 个失败时间（固定容量，持续故障时每次失败的开销不变），
 // 一有成功就清空。理由：单次失败多是瞬时抖动（Cloudflare KV 偶发超时、Valkey 重连）；10 分钟内 5 次失败且没有成功基本是持续故障。
-// 能确认的同键限流（适配器标 details.sameKeyRateLimited：本实例 1 秒内另有写入同一个键时的 429）不计入；
-// 来源不明的 429（可能是账户级限额）、5xx、网络错误等照常计数。限流另有 cache.kv.same_key_rate_limited 日志。
 // 计数按进程（Workers 隔离环境）各自算，低流量时可能晚一些才触发。
 //
 // 上报：同一类同一时刻只有一次在途尝试；发送有期限（CACHE_ALERT_SEND_TIMEOUT_MS），到期按失败处理；
@@ -96,11 +94,6 @@ export function cacheFailingEvent(alert: CacheFailureAlert) {
   }
 }
 
-function isSameKeyRateLimited(error: unknown) {
-  const details = (error as { details?: { sameKeyRateLimited?: unknown } } | null)?.details
-  return details?.sameKeyRateLimited === true
-}
-
 /**
  * 给缓存包一层计数：get 记为读，put / delete 记为写；结果与异常原样返回 / 抛出。
  * 告警只带操作类型、次数和时间窗，不带键名（会话缓存的键就是令牌）。
@@ -136,20 +129,13 @@ export function monitorKeyValueStore(
   }
   async function observe<T>(kind: CacheOperationKind, run: () => Promise<T>): Promise<T> {
     let ok = false
-    let ignore = false
     try {
       const result = await run()
       ok = true
       return result
-    } catch (error) {
-      // 能确认的同键限流是单个热键被并发回填，不是缓存故障：不计入失败，也不清空已有的失败计数
-      ignore = isSameKeyRateLimited(error)
-      throw error
     } finally {
-      if (!ignore) {
-        const alert = monitor.record(kind, ok)
-        if (alert) report(alert)
-      }
+      const alert = monitor.record(kind, ok)
+      if (alert) report(alert)
     }
   }
   return {

@@ -15,13 +15,7 @@ import {
   createCloudflareWorkflow,
   createCloudflareWorkflowStep,
 } from '../src/cloudflare/index.ts'
-import {
-  CACHE_FAILURE_THRESHOLD,
-  createCacheFailureMonitor,
-  monitorKeyValueStore,
-  NonRetryableError,
-  requireCapability,
-} from '../src/index.ts'
+import { NonRetryableError, requireCapability } from '../src/index.ts'
 
 describe('Cloudflare capability adapters', () => {
   it('preserves queue delivery ids, per-message retry/ack and producer delays', async () => {
@@ -277,12 +271,7 @@ describe('Cloudflare capability adapters', () => {
       })
       await expect(
         createCloudflareKv({ put: limited } as unknown as KVNamespace, retry).put('hot', 'v'),
-      ).rejects.toMatchObject({
-        code: 'CACHE_UNAVAILABLE',
-        status: 503,
-        // 本实例没有其他写入同一个键：来源不明（可能是账户级限额），不标同键
-        details: undefined,
-      })
+      ).rejects.toMatchObject({ code: 'CACHE_UNAVAILABLE', status: 503 })
       expect(limited).toHaveBeenCalledTimes(3)
       expect(String(warn.mock.calls.at(-1)?.[0])).toContain('cache.kv.same_key_rate_limited')
 
@@ -291,7 +280,7 @@ describe('Cloudflare capability adapters', () => {
       })
       await expect(
         createCloudflareKv({ delete: down } as unknown as KVNamespace, retry).delete('k'),
-      ).rejects.toMatchObject({ code: 'CACHE_UNAVAILABLE', details: undefined })
+      ).rejects.toMatchObject({ code: 'CACHE_UNAVAILABLE' })
       expect(down).toHaveBeenCalledTimes(4)
 
       const invalid = new TypeError('Invalid expiration_ttl')
@@ -316,124 +305,6 @@ describe('Cloudflare capability adapters', () => {
     } finally {
       warn.mockRestore()
     }
-  })
-
-  describe('同键限流只按能确认的信号标记', () => {
-    const limitedError = () => new Error('KV PUT failed: 429 Too Many Requests')
-    const retry = { sleep: async () => {}, random: () => 0 }
-
-    /** 第一笔写入挂起直到放行，其间同一个键的第二笔写入被 429 */
-    function concurrentBinding() {
-      let release = () => {}
-      let calls = 0
-      const put = vi.fn(() => {
-        calls += 1
-        if (calls === 1)
-          return new Promise<void>((resolve) => {
-            release = resolve
-          })
-        return Promise.reject(limitedError())
-      })
-      return { binding: { put } as unknown as KVNamespace, release: () => release() }
-    }
-
-    it('本实例并发写同一个键时 429 标为同键（含 retry: false 的单次写）', async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      try {
-        for (const options of [undefined, { retry: false }]) {
-          const { binding, release } = concurrentBinding()
-          const kv = createCloudflareKv(binding, retry)
-          const first = kv.put('hot', 'a')
-          await expect(kv.put('hot', 'b', options)).rejects.toMatchObject({
-            code: 'CACHE_UNAVAILABLE',
-            details: { sameKeyRateLimited: true },
-          })
-          release()
-          await first
-        }
-      } finally {
-        warn.mockRestore()
-      }
-    })
-
-    it('1 秒内另一笔写入刚结束也算同键；超过 1 秒或不同键不算', async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      try {
-        let time = 0
-        let fail = false
-        const put = vi.fn(async () => {
-          if (fail) throw limitedError()
-        })
-        const kv = createCloudflareKv({ put } as unknown as KVNamespace, {
-          ...retry,
-          now: () => time,
-        })
-        await kv.put('hot', 'a')
-        fail = true
-        time = 500
-        await expect(kv.put('hot', 'b', { retry: false })).rejects.toMatchObject({
-          details: { sameKeyRateLimited: true },
-        })
-        await expect(kv.put('other', 'b', { retry: false })).rejects.toThrow('429')
-        time = 5000
-        await expect(kv.put('hot', 'c', { retry: false })).rejects.toThrow('429')
-      } finally {
-        warn.mockRestore()
-      }
-    })
-
-    it('经计数层：来源不明的 429、账户额度报错连续 5 次告警，能确认的同键 429 不告警', async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      try {
-        const run = async (
-          binding: KVNamespace,
-          write: (kv: ReturnType<typeof createCloudflareKv>) => Promise<unknown>,
-        ) => {
-          const alerts: unknown[] = []
-          const kept: Promise<void>[] = []
-          const kv = monitorKeyValueStore(
-            createCloudflareKv(binding, retry),
-            createCacheFailureMonitor(),
-            async (alert) => void alerts.push(alert),
-            (pending) => kept.push(pending),
-          )
-          for (let i = 0; i < CACHE_FAILURE_THRESHOLD; i++) await write(kv).catch(() => {})
-          await Promise.all(kept)
-          return alerts.length
-        }
-        const always = (message: string) =>
-          ({
-            put: vi.fn(async () => {
-              throw new Error(message)
-            }),
-          }) as unknown as KVNamespace
-        expect(
-          await run(always('KV PUT failed: 429 Too Many Requests'), (kv) => kv.put('k', 'v')),
-        ).toBe(1)
-        expect(
-          await run(always('KV PUT failed: 429 Too Many Requests'), (kv) =>
-            kv.put('k', 'v', { retry: false }),
-          ),
-        ).toBe(1)
-        expect(
-          await run(always('KV put() limit exceeded for the day.'), (kv) => kv.put('k', 'v')),
-        ).toBe(1)
-        // 一笔慢写一直挂着，其间同一个键的单次写被 429
-        const slow = {
-          put: vi.fn((_key: string, value: string) =>
-            value === 'slow' ? new Promise<void>(() => {}) : Promise.reject(limitedError()),
-          ),
-        } as unknown as KVNamespace
-        expect(
-          await run(slow, async (kv) => {
-            void kv.put('hot', 'slow')
-            await kv.put('hot', 'fast', { retry: false })
-          }),
-        ).toBe(0)
-      } finally {
-        warn.mockRestore()
-      }
-    })
   })
 
   it('routes policy bindings and lifecycle calls through the current request context', async () => {

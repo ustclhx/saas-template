@@ -59,72 +59,9 @@ export function classifyKvError(error: unknown): RetryClassification {
   return { category: 'fatal' }
 }
 
-/** KV 同一个键每秒只许写一次（https://developers.cloudflare.com/kv/platform/limits/ ，2026-11-25）。 */
-const SAME_KEY_WRITE_WINDOW_MS = 1000
-const TRACKED_KEYS_LIMIT = 256
-
-type KvAdapterOptions = Pick<RetryTransientOptions, 'sleep' | 'random'> & {
-  /** 测试注入；默认 Date.now。 */
-  readonly now?: () => number
-}
-
-/**
- * 同键限流的可确认信号。Workers 运行时对 KV 写入失败只给 HTTP 状态和状态文字
- * （workerd `KV PUT failed: 429 Too Many Requests`），同键限流与账户级限额都可能是 429，单看报错分不清。
- * 能确认的只有：本实例另有一笔对同一个键的写入正在进行，或 1 秒内刚成功写过（都不算本次调用自己的重试）。
- * 只有这样的 429 才标 `sameKeyRateLimited`，供 cache-monitor 不计入持续故障；来源不明的 429 照常计数。
- */
-function createSameKeyTracker(now: () => number) {
-  const inFlight = new Map<string, Set<object>>()
-  // 每个键最近一次成功写入的开始时间；失败的写入不占用这一秒，不算信号
-  const lastSuccess = new Map<string, { owner: object; at: number }>()
-  return {
-    /** 包一次写入：报 429 且能确认同键时把 `confirmed` 置真。 */
-    async track(
-      key: string,
-      owner: object,
-      state: { confirmed: boolean },
-      run: () => Promise<void>,
-    ) {
-      const at = now()
-      const last = lastSuccess.get(key)
-      const running = inFlight.get(key) ?? new Set<object>()
-      const sibling =
-        [...running].some((other) => other !== owner) ||
-        (last !== undefined && last.owner !== owner && at - last.at < SAME_KEY_WRITE_WINDOW_MS)
-      running.add(owner)
-      inFlight.set(key, running)
-      try {
-        await run()
-        if (lastSuccess.size >= TRACKED_KEYS_LIMIT && !lastSuccess.has(key))
-          for (const [k, v] of lastSuccess)
-            if (at - v.at >= SAME_KEY_WRITE_WINDOW_MS) lastSuccess.delete(k)
-        lastSuccess.set(key, { owner, at })
-      } catch (error) {
-        if (sibling && classifyKvError(error).category === 'sameKeyRateLimit')
-          state.confirmed = true
-        throw error
-      } finally {
-        running.delete(owner)
-        if (running.size === 0) inFlight.delete(key)
-      }
-    },
-  }
-}
-
-function cacheUnavailable(sameKeyRateLimited: boolean, cause?: unknown) {
-  return new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', {
-    status: 503,
-    // 供缓存失败计数识别：只有能确认的同键限流不算持续故障（见 cache-monitor）
-    ...(sameKeyRateLimited ? { details: { sameKeyRateLimited: true } } : {}),
-    ...(cause === undefined ? {} : { cause }),
-  })
-}
-
 async function withKvRetry(
   operation: 'put' | 'delete',
   run: () => Promise<void>,
-  state: { confirmed: boolean },
   options: Pick<RetryTransientOptions, 'sleep' | 'random'>,
 ) {
   try {
@@ -143,7 +80,6 @@ async function withKvRetry(
       code: error.code,
       transientRetries: error.retries.transient,
       sameKeyRetries: error.retries.sameKeyRateLimit,
-      ...(error.category === 'sameKeyRateLimit' ? { sameKeyConfirmed: state.confirmed } : {}),
     }
     log.warn(
       error.category === 'sameKeyRateLimit'
@@ -151,17 +87,15 @@ async function withKvRetry(
         : 'cache.kv.unavailable',
       fields,
     )
-    throw cacheUnavailable(error.category === 'sameKeyRateLimit' && state.confirmed)
+    throw new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })
   }
 }
 
-/** `retry` 仅供测试注入等待、抖动与时钟；值均为字符串，可安全重放（put 的 `retry: false` 除外，见 KeyValueStore）。 */
+/** `retry` 仅供测试注入等待与抖动；值均为字符串，可安全重放（put 的 `retry: false` 除外，见 KeyValueStore）。 */
 export function createCloudflareKv(
   binding: KVNamespace,
-  retry: KvAdapterOptions = {},
+  retry: Pick<RetryTransientOptions, 'sleep' | 'random'> = {},
 ): KeyValueStore {
-  const { now = Date.now, ...retryOptions } = retry
-  const tracker = createSameKeyTracker(now)
   function get(key: string): Promise<string | null>
   function get<T>(key: string, type: 'json'): Promise<T | null>
   function get<T>(key: string, type?: 'json'): Promise<T | string | null> {
@@ -169,45 +103,19 @@ export function createCloudflareKv(
   }
   return {
     get,
-    put: async (key, value, options) => {
-      const owner = {}
-      const state = { confirmed: false }
+    put: (key, value, options) => {
       const put = () =>
-        tracker.track(key, owner, state, () =>
-          binding.put(
-            key,
-            value,
-            options?.expirationTtl === undefined
-              ? undefined
-              : { expirationTtl: Math.max(60, options.expirationTtl) },
-          ),
+        binding.put(
+          key,
+          value,
+          options?.expirationTtl === undefined
+            ? undefined
+            : { expirationTtl: Math.max(60, options.expirationTtl) },
         )
-      if (options?.retry !== false) return withKvRetry('put', put, state, retryOptions)
-      // 调用方要求只写一次：不在它放弃等待之后再重放；失败原样抛出，
-      // 只有能确认的同键限流换成带标记的 CACHE_UNAVAILABLE（与重试路径同一判定）
-      try {
-        await put()
-      } catch (error) {
-        if (!state.confirmed) throw error
-        log.warn('cache.kv.same_key_rate_limited', {
-          operation: 'put',
-          code: '429',
-          sameKeyRetries: 0,
-          sameKeyConfirmed: true,
-        })
-        throw cacheUnavailable(true, error)
-      }
+      // 调用方要求只写一次：失败原样抛出，不在它放弃等待之后再重放
+      return options?.retry === false ? put() : withKvRetry('put', put, retry)
     },
-    delete: (key) => {
-      const owner = {}
-      const state = { confirmed: false }
-      return withKvRetry(
-        'delete',
-        () => tracker.track(key, owner, state, () => binding.delete(key)),
-        state,
-        retryOptions,
-      )
-    },
+    delete: (key) => withKvRetry('delete', () => binding.delete(key), retry),
   }
 }
 
