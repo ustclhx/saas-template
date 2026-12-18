@@ -10,6 +10,7 @@ import templateConfig from '../../../template.config.ts'
 import {
   expectHeadingsWithoutSkips,
   expectPageTitle,
+  fillMessage,
   fixtureDb,
   hydrated,
   message,
@@ -190,7 +191,9 @@ test('submits, follows progress, previews and downloads a result, and manages it
     }).toPass({ timeout: 90_000, intervals: [2_000, 5_000] })
     await expectPageTitle(page, 'Generate media')
     await page.getByLabel('Prompt').fill('A forest')
-    await expect(page.getByTestId('media-credit-estimate')).toHaveText('Estimated cost: 2 credits')
+    await expect(page.getByTestId('media-credit-estimate')).toHaveText(
+      fillMessage(message('media_estimate'), { credits: 2 }),
+    )
 
     const task = taskFixture(workspace, { modelKey: model.key })
     await persistTasks(task)

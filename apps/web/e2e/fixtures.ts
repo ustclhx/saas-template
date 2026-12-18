@@ -90,7 +90,10 @@ export function fillMessage(template: string, params: Record<string, string | nu
   )
 }
 
-/** 提交按钮旁的预计消耗原文（含读屏前缀）：整段精确匹配，「~2 credits」「~1–2 credits」不算按次 2 积分 */
+/**
+ * 提交按钮旁的预计消耗原文（含读屏前缀）：整段精确匹配，「~2 credits」「~1–2 credits」不算按次 2 积分。
+ * 由 chat_ui_estimate 与 chat_ui_credit_one/other 拼出；衍生项目换了输入区文案组合时改这里（升级说明 0.24.3）。
+ */
 export function exactCreditEstimate(count: number) {
   const unit = count === 1 ? 'chat_ui_credit_one' : 'chat_ui_credit_other'
   return `${message('chat_ui_estimate')}: ${fillMessage(message(unit), { count })}`

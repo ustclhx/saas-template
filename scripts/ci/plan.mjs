@@ -58,6 +58,24 @@ export async function pullRequestPaths(text) {
   }
 }
 
+/**
+ * ci.yml 里是否有 Node 目标的 job：用 yaml 包按 YAML 语义解析（行尾注释、引号键、流式写法都按规范处理）。
+ * 只有确认 jobs 是非空映射且不含 NODE_JOBS 时才返回 false（衍生项目删掉了自托管交付层）；
+ * 读不到、yaml 不可用、解析失败或 jobs 形状不对都按有处理，计划照旧按路径表决定。
+ */
+export async function hasNodeJobs(text) {
+  if (typeof text !== 'string') return true
+  try {
+    const { parse } = await import('yaml')
+    const jobs = parse(text)?.jobs
+    if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs)) return true
+    const ids = Object.keys(jobs)
+    return ids.length === 0 || NODE_JOBS.some((id) => ids.includes(id))
+  } catch {
+    return true
+  }
+}
+
 /** GitHub 路径过滤：按顺序匹配，! 开头的排除前面的匹配 */
 export function matchesPaths(patterns, file) {
   const toRe = (glob) =>
@@ -200,7 +218,7 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
  *   git: { parents: (rev: string) => string[], tree: (rev: string) => string,
  *          changed: (from: string, to: string) => string[], isAncestor: (a: string, b: string) => boolean,
  *          exists: (rev: string) => boolean, readDocsPathsConfig?: () => string | undefined,
- *          readImagePathsWorkflow?: () => string | undefined },
+ *          readImagePathsWorkflow?: () => string | undefined, readCiWorkflow?: () => string | undefined },
  *   api: Parameters<typeof findReuse>[0]['api'],
  *   onWarning?: (message: string) => void,
  * }} input
@@ -208,8 +226,20 @@ export async function findReuse({ repo, sha, tree, api, pr }) {
  */
 export async function plan(input) {
   const result = await planMode(input)
-  // 只有 PR 按路径表决定；main push、手动运行与其他事件一律跑 Node 目标
-  return input.event === 'pull_request' ? result : { ...result, node: true }
+  // 只有 PR 按路径表决定；main push、手动运行与其他事件一律跑 Node 目标（仓库没有 Node 目标时如实输出 false）
+  if (input.event === 'pull_request') return result
+  return { ...result, node: await repoHasNodeJobs(input.git) }
+}
+
+/** 读 ci.yml 判断有没有 Node 目标；读取出错按有处理 */
+async function repoHasNodeJobs(git) {
+  let text
+  try {
+    text = git.readCiWorkflow?.()
+  } catch {
+    text = undefined
+  }
+  return hasNodeJobs(text)
 }
 
 async function planMode({ event, ref, sha, repo, prHead, before, prLabels, git, api, onWarning }) {
@@ -245,6 +275,14 @@ async function planMode({ event, ref, sha, repo, prHead, before, prLabels, git, 
           tree,
           node: false,
           reason: `${paths.length} 个变更文件包含代码或配置；未打「${READY_LABEL}」标签，只跑快检查`,
+        }
+      // 仓库没有 Node 目标（衍生项目删掉了自托管交付层）：不读路径表，说明里也不提 Node 目标
+      if (!(await repoHasNodeJobs(git)))
+        return {
+          mode: 'full',
+          tree,
+          node: false,
+          reason: `已打「${READY_LABEL}」标签，跑合并前整套检查`,
         }
       let images
       try {
@@ -308,6 +346,17 @@ export const localGit = {
   readImagePathsWorkflow: () => {
     try {
       return readFileSync(new URL(`../../${IMAGE_PATHS_WORKFLOW}`, import.meta.url), 'utf8')
+    } catch {
+      return undefined
+    }
+  },
+  // 读不到时返回 undefined，按有 Node 目标处理
+  readCiWorkflow: () => {
+    try {
+      return readFileSync(
+        new URL(`../../.github/workflows/${WORKFLOW_FILE}`, import.meta.url),
+        'utf8',
+      )
     } catch {
       return undefined
     }

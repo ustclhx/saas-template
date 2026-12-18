@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   classify,
   findReuse,
+  hasNodeJobs,
   IGNORED_LABEL_JOB,
   isDocsPath,
   localGit,
@@ -567,4 +568,99 @@ test('plan：用仓库里真实的路径表，只改 pnpm-lock.yaml 的带标签
 
 test('localGit 读到仓库里的 Selfhost images 路径表', async () => {
   assert.ok((await pullRequestPaths(localGit.readImagePathsWorkflow()))?.includes('pnpm-lock.yaml'))
+})
+
+// 仓库有没有 Node 目标：按 YAML 语义读 ci.yml 的 jobs，确认没有才不提 Node 目标
+const CI_WITH_NODE = `jobs:
+  lint:
+    runs-on: ubuntu-latest
+  node-web: # 行尾注释
+    needs: lint
+`
+const CI_WITHOUT_NODE = `on: push
+jobs:
+  lint: # 行尾注释
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo node-web node-jobs node-build
+  "unit": {}
+  build:
+`
+
+test('hasNodeJobs：行尾注释、引号键、流式写法、空值都认得出 Node 目标', async () => {
+  for (const text of [
+    CI_WITH_NODE,
+    'jobs:\n  "node-jobs":\n    runs-on: x\n',
+    "jobs:\n  'node-build': {}\n",
+    'jobs: { lint: {}, node-web: {} }\n',
+    'jobs:\n    lint:\n    node-web:\n',
+    'jobs:\n  "node\\x2dweb": {}\n',
+  ])
+    assert.equal(await hasNodeJobs(text), true, text)
+  assert.equal(await hasNodeJobs(CI_WITHOUT_NODE), false)
+})
+
+test('hasNodeJobs：读不到、解析失败或 jobs 形状不对时按有处理', async () => {
+  for (const text of [
+    undefined,
+    'on: push\n',
+    'jobs: [\n',
+    'jobs:\n',
+    'jobs: {}\n',
+    'jobs:\n  - lint\n',
+    'jobs: lint\n',
+    'jobs:\n  lint: {}\n  lint: {}\n',
+  ])
+    assert.equal(await hasNodeJobs(text), true, String(text))
+})
+
+const labeledPrWithCi = (ci, readImagePathsWorkflow) =>
+  plan({
+    event: 'pull_request',
+    ref: 'refs/pull/7/merge',
+    sha: MERGE,
+    prHead: HEAD,
+    repo: REPO,
+    prLabels: [READY_LABEL],
+    git: {
+      ...fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['apps/web/src/a.ts'] }),
+      readImagePathsWorkflow,
+      readCiWorkflow: () => ci,
+    },
+    api: fakeApi(),
+  })
+
+test('plan：带标签 PR 有 Node 目标时照旧按路径表说明和决定', async () => {
+  const hit = await labeledPrWithCi(CI_WITH_NODE, () => undefined)
+  assert.deepEqual([hit.mode, hit.node], ['full', true])
+  assert.equal(
+    hit.reason,
+    `已打「${READY_LABEL}」标签，跑合并前整套检查；读不全 .github/workflows/selfhost-images.yml 的路径表，照跑 Node 目标`,
+  )
+  const miss = await labeledPrWithCi(CI_WITH_NODE, () => IMAGES_YML)
+  assert.deepEqual([miss.mode, miss.node], ['full', false])
+  assert.match(miss.reason, /跳过 Node 目标$/)
+})
+
+test('plan：带标签 PR 没有 Node 目标时跑整套检查，说明不提 Node 目标、不读路径表', async () => {
+  let read = 0
+  const result = await labeledPrWithCi(CI_WITHOUT_NODE, () => {
+    read++
+    return undefined
+  })
+  assert.deepEqual([result.mode, result.node], ['full', false])
+  assert.equal(result.reason, `已打「${READY_LABEL}」标签，跑合并前整套检查`)
+  assert.equal(read, 0)
+})
+
+test('plan：main push 在没有 Node 目标的仓库输出 node=false，模式不变', async () => {
+  const git = (ci) => ({ ...fakeGit({ changed: ['apps/web/src/a.ts'] }), readCiWorkflow: () => ci })
+  const without = await plan(pushInput(git(CI_WITHOUT_NODE)))
+  assert.deepEqual([without.mode, without.node], ['reuse', false])
+  const withNode = await plan(pushInput(git(CI_WITH_NODE)))
+  assert.deepEqual([withNode.mode, withNode.node], ['reuse', true])
+})
+
+test('localGit 读到仓库里的 ci.yml，模板有 Node 目标', async () => {
+  assert.equal(await hasNodeJobs(localGit.readCiWorkflow()), true)
 })

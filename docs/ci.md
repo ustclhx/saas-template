@@ -35,6 +35,7 @@
   CI 不由 `template-v*` 标签触发：标签打在已通过 main CI 的提交上，发版闸门看的就是那次 main CI。
   按规则跳过的三项显示为 skipped，`tested-tree` 与 `CI result` 都把它当作通过。PR 上改了应用源码而没命中路径表时，Node 目标要到合并后的 main push 才验，
   出问题在 main 上修。
+  `ci.yml` 里没有这三项（衍生项目删掉了自托管交付层）时，`plan.mjs` 用 `yaml` 解析 `jobs` 确认后 `node` 一律为 false，不读路径表，计划说明也不提 Node 目标；读不到或解析不出时仍按有处理。
 
 - **合并前整套检查**用标签触发：协调者审阅后给 PR 打「可以合并」标签（`labeled` 事件），本次运行走 `full`；之后同一 PR 的每次推送都带着标签，继续走 `full`。
   选标签而不是合并队列：合并由协调者手工逐个进行，标签不需要分支保护也能用，合并队列还要求 workflow 改听 `merge_group` 事件。标签名由 `plan.mjs` 的 `READY_LABEL` 决定，改名时同步本文与仓库标签。
