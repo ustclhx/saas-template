@@ -885,6 +885,23 @@ generatorTest('events-dlq 的默认、staging 和 production 队列与消费者�
     assert.equal(sourceQueue(`${name}-events-dlq${suffix}`), `${name}-events${suffix}`)
 })
 
+generatorTest('生成副本带上「向模板反馈问题」规则入口与 template-sync 技能两份', async (t) => {
+  const f = await fixture(t)
+  const repo = fileURLToPath(new URL('..', import.meta.url))
+  const paths = [
+    'AGENTS.md',
+    '.agents/skills/template-sync/SKILL.md',
+    '.claude/skills/template-sync/SKILL.md',
+  ]
+  for (const path of paths) await f.file(path, await readFile(join(repo, path), 'utf8'))
+  const result = await createProject(f.input, f.source)
+  for (const path of paths) {
+    const text = await readFile(join(result.target, path), 'utf8')
+    assert.match(text, /脱敏报告/, path)
+    assert.match(text, /经同意|同意后/, path)
+  }
+})
+
 generatorTest('生成副本改名与配置，排除各级密钥、链接和产物', async (t) => {
   const f = await fixture(t)
   for (const path of [
