@@ -1,11 +1,15 @@
 // 批量删除 / 群发任务守卫（openspec add-ops-safeguards D1、tasks 1.5）：从实际注册的任务枚举，
 // 与 docs/bulk-jobs.md 登记表双向核对，并核对各环境 wrangler crons 与 CRON_TASK_GROUPS 一致。
-import { existsSync, readFileSync } from 'node:fs'
+// 插件 cron 从仓库内全部插件清单枚举，不看 template.config.ts 是否启用：生成项目关闭插件时插件源码仍在，
+// 登记表不随项目配置变化，任何插件组合下比对结果都相同。
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { PluginManifest } from '@saas/config'
 import type { BulkJobSafety } from '@saas/shared/bulk-job'
 import { defineBulkJob } from '@saas/shared/bulk-job'
 import { describe, expect, it, vi } from 'vitest'
+import type { JobsPluginModule } from '../src/plugins/module.ts'
 
 // 插件 jobs 入口导出 Workflow / Durable Object 类，node 中以空实现替代 Cloudflare 运行时模块
 vi.mock('cloudflare:workers', () => ({
@@ -27,11 +31,24 @@ const { CORE_JOBS, CORE_TASK_GROUP_JOBS, NON_CRON_BULK_JOBS } = await import(
   '../src/bulk-job-registry.ts'
 )
 const { CRON_TASK_GROUPS, PLUGIN_CRON_GROUPS } = await import('../src/handlers.ts')
-const cloudflarePlugins = (await import('../src/plugins.gen.ts')).default
-const nodePlugins = (await import('../src/plugins.node.gen.ts')).default
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const read = (path: string) => readFileSync(join(root, path), 'utf8')
+
+// 全部插件（含未启用的）的 jobs 入口：Cloudflare 与 Node 各一份
+const pluginJobs: { id: string; entry: JobsPluginModule }[] = []
+for (const name of readdirSync(join(root, 'plugins'))) {
+  const dir = join(root, 'plugins', name)
+  if (!existsSync(join(dir, 'plugin.ts'))) continue
+  const manifest = (await import(pathToFileURL(join(dir, 'plugin.ts')).href))
+    .default as PluginManifest
+  for (const entry of [manifest.entries?.jobs, manifest.entries?.jobsNode])
+    if (entry)
+      pluginJobs.push({
+        id: manifest.id,
+        entry: (await import(pathToFileURL(join(dir, entry)).href)).default,
+      })
+}
 
 interface Enumerated {
   id: string
@@ -63,8 +80,8 @@ function scheduledJobs(): Enumerated[] {
               add({ id: billing.id, safety: billing.safety, source: 'billing' })
         }
         const pluginGroup = PLUGIN_CRON_GROUPS.get(group)
-        for (const plugin of [...cloudflarePlugins, ...nodePlugins])
-          for (const task of plugin.entry?.crons ?? [])
+        for (const plugin of pluginJobs)
+          for (const task of plugin.entry.crons ?? [])
             if (task.group === pluginGroup)
               add({ id: task.id, safety: task.safety, source: `plugin:${plugin.id}` })
       }
@@ -113,6 +130,13 @@ describe('bulk job registry guard', () => {
       expect(row.cells, row.id).toHaveLength(6)
       expect(row.cap, row.id).toBe(job.safety.cap)
       expect(existsSync(join(root, row.location)), `${row.id}: ${row.location}`).toBe(true)
+      // 插件任务的触发列写明所属插件，读者能看出关闭该插件的项目不会运行这一行
+      const plugin = /^plugin:(.+)$/.exec(job.source)?.[1]
+      if (plugin)
+        expect(
+          row.cells[1],
+          `${row.id} 属于 ${plugin} 插件：触发列写成「<触发组>（${plugin} 插件）」`,
+        ).toContain(`（${plugin} 插件）`)
     }
   })
 
