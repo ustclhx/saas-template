@@ -126,11 +126,21 @@ test('拆分后的 e2e-full 缺片、跳片、某部分失败或只剩汇总成�
     第2片被跳过: [splitE2eFull({ '2/3': 'skipped' }), /2\/3=skipped/],
     缺独立配置: [splitE2eFull({ 'other configs': null }), /other configs=缺失/],
     汇总被跳过: [splitE2eFull({ results: 'skipped' }), /results=skipped/],
-    只剩汇总成功: [[job('e2e-full / e2e-full (results)')], /全量分片/],
+    只剩汇总成功: [[job('e2e-full / e2e-full (results)')], /1\/3=缺失/],
     分片总数不一致: [
       [...splitE2eFull({ '3/3': null }), job('e2e-full / e2e-full (3/4)')],
-      /全量分片/,
+      /3\/3=缺失.*多出 3\/4/,
     ],
+    片数变少但全绿: [
+      [
+        job('e2e-full / e2e-full (1/2)'),
+        job('e2e-full / e2e-full (2/2)'),
+        job('e2e-full / e2e-full (other configs)'),
+        job('e2e-full / e2e-full (results)'),
+      ],
+      /1\/3=缺失.*多出 1\/2/,
+    ],
+    片数变多但全绿: [[...splitE2eFull(), job('e2e-full / e2e-full (4/4)')], /多出 4\/4/],
   }
   for (const [name, [e2e, reason]] of Object.entries(cases))
     await t.test(name, async () => {

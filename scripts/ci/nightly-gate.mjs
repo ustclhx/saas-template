@@ -12,6 +12,7 @@
 //（需要 gh 已登录或 GH_TOKEN，以及含 main 历史的本地仓库）。
 import { execFileSync } from 'node:child_process'
 import { isMain } from '../lib/is-main.mjs'
+import { e2eFullJobParts } from './nightly-failure.mjs'
 
 export const WORKFLOW_FILE = 'nightly.yml'
 export const SUITES = ['e2e-full', 'e2e-multi-tenant', 'create-project-verify', 'pvuv-fjs-check']
@@ -35,12 +36,11 @@ function suiteJobs(jobs, suite) {
 }
 
 // e2e-full 拆成多个 job（e2e-full.yml）：全量分片「(i/N)」、独立配置「(other configs)」、汇总「(results)」。
+// 片数用与 e2e-full.yml 矩阵共用的常量（nightly-failure.test.mjs 断言二者一致），不从运行结果推断。
 // 旧结构只有一个「e2e-full / e2e-full」，旧的完整 Nightly 照常认。
 const PART = /^e2e-full \/ e2e-full \((.+)\)$/
-const SHARD = /^(\d+)\/(\d+)$/
-const E2E_FULL_FIXED_PARTS = ['other configs', 'results']
 
-/** 拆分结构下缺了或没成功的部分（空数组表示齐全且全部成功）；不是拆分结构时返回 null */
+/** 拆分结构下缺了、没成功或多出来的部分（空数组表示齐全且全部成功）；不是拆分结构时返回 null */
 function e2eFullProblems(own) {
   const parts = new Map()
   for (const job of own) {
@@ -48,21 +48,14 @@ function e2eFullProblems(own) {
     if (part) parts.set(part, job.conclusion)
   }
   if (!parts.size) return null
-  const totals = new Set(
-    [...parts.keys()].map((part) => SHARD.exec(part)?.[2]).filter((total) => total !== undefined),
-  )
+  const expected = e2eFullJobParts()
   const problems = []
-  // 分片总数取自分片 job 名；一片都没有或各片总数不一致都算不齐
-  if (totals.size !== 1) problems.push('全量分片')
-  const total = totals.size === 1 ? Number([...totals][0]) : 0
-  const expected = [
-    ...Array.from({ length: total }, (_, i) => `${i + 1}/${total}`),
-    ...E2E_FULL_FIXED_PARTS,
-  ]
   for (const part of expected) {
     const conclusion = parts.get(part)
     if (conclusion !== 'success') problems.push(`${part}=${conclusion ?? '缺失'}`)
   }
+  // 片数不符（如 1/2、2/2）的 job 不能代替应有的分片
+  for (const part of parts.keys()) if (!expected.includes(part)) problems.push(`多出 ${part}`)
   return problems
 }
 

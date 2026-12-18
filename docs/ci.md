@@ -141,15 +141,15 @@
 - `e2e-full` 由并行的几个 job 组成，每个 job 有自己的 runner、临时数据库和 dev 服务器，不跑生产构建（CI 的 `build` 已覆盖）：
   - **全量 3 片**（`e2e-full (1/3)` … `(3/3)`）：默认配置 `workers: 1` 串行（认证入口按 IP 限流），单个 runner 跑完 158 条要 23–33 分钟，
     按测试文件 `--shard` 分 3 片；每片多出约 1 分钟的安装与迁移。用例必须不依赖其他文件留下的数据（分片后各自从空库开始）。
-    Playwright 按用例条数、文件名顺序连续切片，耗时最长的 admin-*、ai-chat、ai-media 都落在第 1 片，它最慢（2026-12-18 实测 12.2 分钟，另两片 5–6 分钟）。
+    Playwright 按用例条数、文件名顺序连续切片，耗时最长的 admin-*、ai-chat、ai-media 都落在第 1 片，它最慢（2026-12-18 实测：centralus 13 分 2 秒，另两片 6–8 分钟；eastus 15 分 32 秒，另两片 9–10 分钟）。
     用例增多后最慢一片接近 20 分钟时加片数，不调大时限。
   - **other configs**：subject-chat、disconnect、agents、two-factor 四套独立配置各自启动 dev 服务器，合计约 9–10 分钟，
     在同一个 job 里依次跑。各步骤互不影响：前一步失败时后续照常运行，每步写自己的 `--output` 与 HTML 报告子目录。新增独立配置追加到这个 job。
   - **results**：几秒钟的汇总，读全量分片合起来的结论与各配置步骤的结果，作为可复用 workflow 的 outputs（matrix 的 outputs 只留最后一个成功分片的值，不能用来报失败）。
-- 时限：3 个分片与 other configs 各 30 分钟（实测最慢 13 分钟，留两倍余量）；results 只读结论，5 分钟。所有步骤都用 `list` 报告逐条打印用例耗时，变慢时从日志直接找出慢用例。失败时上传报告：
+- 时限：3 个分片与 other configs 各 30 分钟；results 只读结论，5 分钟。最慢的是第 1 片，同一份代码随机房不同：2026-12-18 分到 centralus 时 13 分 2 秒，分到 eastus 时 15 分 32 秒（eastus 一向慢约 30%），离时限约一倍余量。所有步骤都用 `list` 报告逐条打印用例耗时，变慢时从日志直接找出慢用例。失败时上传报告：
   全量每片一个 artifact `playwright-full-report-and-traces-<片号>`，其余配置在 `playwright-configs-report-and-traces` 的同名子目录。
 - `notify-failure` 的 issue 标题列出未通过的部分及其结论，如 `e2e-full（2/3 超时或被取消） 超时或被取消`、`e2e-full（chat-disconnect 失败） 失败`：
-  片号与配置名取自本次运行的 job 记录（文案由 `scripts/ci/nightly-failure.mjs` 生成，有单元测试），正文写出每一片与每套配置的结果；括号为空说明失败在安装等 e2e 之外的步骤。job 超时或被取消（结果为 `cancelled`）同样开 issue，
+  片号取自本次运行的 job 记录，other configs 超时、步骤来不及写结果时按 job 记录里的步骤补出配置名（文案由 `scripts/ci/nightly-failure.mjs` 生成，有单元测试；片数与步骤名和 `e2e-full.yml` 一致也由该测试核对，发版闸门按同一份片数核验），正文写出每一片与每套配置的结果；括号为空说明失败在安装等 e2e 之外的步骤。job 超时或被取消（结果为 `cancelled`）同样开 issue，
   标为「超时或被取消」，正文提示看最后在跑的步骤与耗时。取消时 job 可能来不及写出步骤结果（正文记为「无结果」，标题也可能没有括号里的步骤名），
   Playwright 报告也只在失败时上传，以该 job 的日志为准。
 - 自建 Mac 只有一台执行机，这几个 job 在上面依次排队跑，总时长与拆分前相近。

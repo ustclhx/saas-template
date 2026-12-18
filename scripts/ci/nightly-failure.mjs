@@ -8,8 +8,27 @@ const BAD = new Set(['failure', 'cancelled'])
 // job 记录里超时或被取消的结论；GitHub 对超过 timeout-minutes 的 job 记为 cancelled，个别接口给 timed_out
 const CANCELLED = new Set(['cancelled', 'timed_out'])
 const FAILED = new Set(['failure', 'startup_failure'])
-const E2E_FULL_STEPS = ['subject-chat', 'chat-disconnect', 'agents', 'two-factor']
 const E2E_FULL_PART = /^e2e-full \/ e2e-full \((.+)\)$/
+
+// 与 .github/workflows/e2e-full.yml 一致（nightly-failure.test.mjs 断言）：全量矩阵片数、other configs job 里各配置的步骤名。
+// 发版闸门（nightly-gate.mjs）按同一份片数核验，改矩阵时同步这里。
+export const E2E_FULL_SHARDS = 3
+export const E2E_FULL_CONFIG_STEPS = {
+  'subject-chat': 'Run embedded subject chat e2e',
+  'chat-disconnect': 'Run chat disconnect e2e',
+  agents: 'Run agents e2e',
+  'two-factor': 'Run two-factor sign-in e2e',
+}
+const E2E_FULL_STEPS = Object.keys(E2E_FULL_CONFIG_STEPS)
+
+/** 拆分后 e2e-full 应有的全部 job（名字括号里的部分） */
+export function e2eFullJobParts() {
+  return [
+    ...Array.from({ length: E2E_FULL_SHARDS }, (_, i) => `${i + 1}/${E2E_FULL_SHARDS}`),
+    'other configs',
+    'results',
+  ]
+}
 
 const word = (conclusion) => (CANCELLED.has(conclusion) ? '超时或被取消' : '失败')
 
@@ -20,9 +39,22 @@ function e2eFullParts(runJobs) {
     .filter(({ part }) => part && part !== 'results')
 }
 
+/**
+ * other configs 各配置的结论：优先取 outputs；job 超时或被取消时 outputs 为空，按 job 记录里的步骤补上
+ * （正在跑的那一步为 cancelled，没轮到的为 skipped 或空）。
+ */
+function configOutcomes(result, runJobs) {
+  const outputs = result.outputs ?? {}
+  const job = (runJobs ?? []).find((j) => j.name === 'e2e-full / e2e-full (other configs)')
+  const steps = new Map((job?.steps ?? []).map((step) => [step.name, step.conclusion]))
+  return Object.fromEntries(
+    E2E_FULL_STEPS.map((key) => [key, outputs[key] || steps.get(E2E_FULL_CONFIG_STEPS[key]) || '']),
+  )
+}
+
 /** e2e-full 未通过的部分，如「2/3 超时或被取消」「chat-disconnect 失败」 */
 function e2eFullBadParts(result, runJobs) {
-  const outputs = result.outputs ?? {}
+  const outputs = { ...(result.outputs ?? {}), ...configOutcomes(result, runJobs) }
   const steps = E2E_FULL_STEPS.filter((step) => BAD.has(outputs[step])).map(
     (step) => `${step} ${word(outputs[step])}`,
   )
@@ -43,7 +75,7 @@ function e2eFullBadParts(result, runJobs) {
 /** e2e-full 正文一行：每一部分的结论 */
 function e2eFullLine(result, runJobs) {
   const missing = result.result === 'cancelled' ? '无结果' : '未运行'
-  const outputs = result.outputs ?? {}
+  const outputs = { ...(result.outputs ?? {}), ...configOutcomes(result, runJobs) }
   const value = (v) => (v ? v : missing)
   const parts = e2eFullParts(runJobs)
   const jobs = parts.length

@@ -142,12 +142,14 @@ jobs:
       # 读当前运行的 job 记录，写明 e2e-full 哪一片、哪套配置失败或超时
       actions: read
     steps:
-      # 只取问题单文案脚本，不运行被测应用
+      # 只取问题单文案脚本及其导入的文件（非 cone 模式，不带根目录文件），不运行被测应用；
+      # 列表与脚本的导入关系一致由 scripts/ci/nightly-failure.test.mjs 核对。
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
-            scripts/ci
-            scripts/lib
+            /scripts/ci/nightly-failure.mjs
+            /scripts/lib/is-main.mjs
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Create or update nightly failure issue
         env:

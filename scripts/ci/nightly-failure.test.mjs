@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { composeFailure } from './nightly-failure.mjs'
+import { parse } from 'yaml'
+import {
+  composeFailure,
+  E2E_FULL_CONFIG_STEPS,
+  E2E_FULL_SHARDS,
+  e2eFullJobParts,
+} from './nightly-failure.mjs'
 
 const ok = { result: 'success', outputs: {} }
 const configsOk = {
@@ -23,7 +29,7 @@ const needsWith = (e2e, rest = {}) => ({
 })
 // 当前运行的 job 记录（拆分后的 e2e-full）
 const runJobs = (over = {}) =>
-  ['1/3', '2/3', '3/3', 'other configs', 'results'].map((part) => ({
+  e2eFullJobParts().map((part) => ({
     name: `e2e-full / e2e-full (${part})`,
     conclusion: over[part] ?? 'success',
   }))
@@ -135,4 +141,88 @@ test('命令行入口：读 JOB_RESULTS 与 job 记录文件输出标题和正�
   const { title, body } = JSON.parse(out)
   assert.match(title, /e2e-full（2\/3 超时或被取消） 超时或被取消$/)
   assert.match(body, /运行：https:\/\/example\/run\/1/)
+})
+
+test('other configs 超时、outputs 为空时按 job 记录的步骤写出具体配置', () => {
+  const jobs = runJobs({ 'other configs': 'cancelled' }).map((job) =>
+    job.name.endsWith('(other configs)')
+      ? {
+          ...job,
+          steps: [
+            { name: 'Run actions/checkout@v7', conclusion: 'success' },
+            { name: E2E_FULL_CONFIG_STEPS['subject-chat'], conclusion: 'success' },
+            { name: E2E_FULL_CONFIG_STEPS['chat-disconnect'], conclusion: 'success' },
+            { name: E2E_FULL_CONFIG_STEPS.agents, conclusion: 'success' },
+            { name: E2E_FULL_CONFIG_STEPS['two-factor'], conclusion: 'cancelled' },
+          ],
+        }
+      : job,
+  )
+  const { title, body } = compose(
+    needsWith({ result: 'cancelled', outputs: { full: 'success' } }),
+    jobs,
+  )
+  assert.equal(title, '[Nightly] 2026-12-19: e2e-full（two-factor 超时或被取消） 超时或被取消')
+  assert.match(
+    body,
+    /other configs=cancelled；subject-chat=success，chat-disconnect=success，agents=success，two-factor=cancelled/,
+  )
+})
+
+test('片数与配置步骤名和 e2e-full.yml 一致', () => {
+  const wf = parse(
+    readFileSync(
+      fileURLToPath(new URL('../../.github/workflows/e2e-full.yml', import.meta.url)),
+      'utf8',
+    ),
+  )
+  const full = wf.jobs.full
+  assert.deepEqual(
+    full.strategy.matrix.shard,
+    Array.from({ length: E2E_FULL_SHARDS }, (_, i) => i + 1),
+    '改 e2e-full.yml 的分片矩阵时同步 nightly-failure.mjs 的 E2E_FULL_SHARDS',
+  )
+  assert.equal(full.name, `e2e-full (\${{ matrix.shard }}/${E2E_FULL_SHARDS})`)
+  const run = full.steps.find((step) => step.name === 'Run full local e2e').run
+  assert.match(run, new RegExp(`--shard=\\$\\{\\{ matrix\\.shard \\}\\}/${E2E_FULL_SHARDS} `))
+  assert.equal(wf.jobs.configs.name, 'e2e-full (other configs)')
+  assert.equal(wf.jobs.results.name, 'e2e-full (results)')
+  for (const [id, name] of Object.entries(E2E_FULL_CONFIG_STEPS)) {
+    const step = wf.jobs.configs.steps.find((s) => s.id === id)
+    assert.equal(step?.name, name, `configs job 的步骤 ${id} 改名时同步 E2E_FULL_CONFIG_STEPS`)
+  }
+})
+
+/** 从 entry 出发、按相对 import 收集的文件（仓库相对路径） */
+function importClosure(entry) {
+  const root = fileURLToPath(new URL('../../', import.meta.url))
+  const seen = new Set()
+  const visit = (rel) => {
+    if (seen.has(rel)) return
+    seen.add(rel)
+    const text = readFileSync(join(root, rel), 'utf8')
+    for (const [, spec] of text.matchAll(/^import[^'"]*['"](\.{1,2}\/[^'"]+)['"]/gm))
+      visit(relative(root, join(root, dirname(rel), spec)))
+  }
+  visit(entry)
+  return [...seen].sort()
+}
+
+test('notify-failure 只检出问题单脚本及其导入的文件', () => {
+  const wf = parse(
+    readFileSync(
+      fileURLToPath(new URL('../../.github/workflows/nightly.yml', import.meta.url)),
+      'utf8',
+    ),
+  )
+  const checkout = wf.jobs['notify-failure'].steps.find((step) =>
+    step.uses?.startsWith('actions/checkout@'),
+  )
+  assert.equal(checkout.with['sparse-checkout-cone-mode'], false, '用非 cone 模式，不带根目录文件')
+  const patterns = checkout.with['sparse-checkout']
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().replace(/^\//, ''))
+    .sort()
+  assert.deepEqual(patterns, importClosure('scripts/ci/nightly-failure.mjs'))
 })
