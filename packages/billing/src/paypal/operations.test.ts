@@ -218,6 +218,19 @@ describe('PayPal transport', () => {
     expect(values.size).toBe(3)
   })
 
+  it('uses the fresh token when the token cache write fails', async () => {
+    const h = harness([token(), { path: '/v1/billing/plans/P-TEST', method: 'GET' }], {
+      cache: {
+        get: async () => null,
+        put: async () => {
+          throw new Error('KV PUT failed: 429')
+        },
+      },
+    })
+    await h.transport.request('GET', '/v1/billing/plans/P-TEST')
+    h.done()
+  })
+
   it('exposes safe HTTP status without reflecting OAuth secrets or remote bodies', async () => {
     const h = harness([
       { path: '/v1/oauth2/token', status: 401, response: { client_secret: 'secret' } },

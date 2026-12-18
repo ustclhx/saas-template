@@ -1,7 +1,8 @@
 import type { PricingMode } from '@saas/config'
 import { type AiModel, aiModel, type Database, type NewAiModel } from '@saas/db'
 import { can, type Entitlements, requireEntitlement } from '@saas/entitlements'
-import { AppError } from '@saas/shared'
+import { AppError, backfillCache, type CacheBackfillBackground } from '@saas/shared'
+import { log } from '@saas/shared/log'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { MAX_MODEL_FALLBACKS, type ModelFallback } from './failover/fallbacks.ts'
@@ -58,6 +59,8 @@ export interface ModelRegistryContext {
   /** 目标未装配 Workers AI 时显式传 false；省略保留既有调用方行为。 */
   workersAi?: boolean | undefined
   faultAccess?: FaultAccessContext | undefined
+  /** 有后台任务能力时缓存回填不阻塞读取（同键限流重试从 1 秒起退避）。 */
+  background?: CacheBackfillBackground | undefined
 }
 
 export interface ModelAvailabilityOptions {
@@ -164,9 +167,21 @@ export async function listEnabledModels(
     if (requiresTools && !supportsToolCalls(row)) return []
     return toAvailable(row) ?? []
   })
-  await cache?.put(MODEL_CACHE_KEY, JSON.stringify(models), {
-    expirationTtl: MODEL_CACHE_TTL_SECONDS,
-  })
+  // 缓存只是加速：回填失败（同键 429、5xx）只记日志，照样返回已查到的模型
+  if (cache)
+    await backfillCache(
+      () =>
+        cache.put(MODEL_CACHE_KEY, JSON.stringify(models), {
+          expirationTtl: MODEL_CACHE_TTL_SECONDS,
+        }),
+      {
+        background: ctx.background,
+        onError: (error) =>
+          log.warn('ai.models.cache_write_failed', {
+            error: error instanceof AppError ? error.code : 'unknown',
+          }),
+      },
+    )
   // 缓存保留完整注册表，每次读取后按目标、环境和身份过滤，避免共享缓存串权。
   return models.filter(
     (model) => providerAvailable(ctx, model.provider) && faultAvailable(ctx, model),

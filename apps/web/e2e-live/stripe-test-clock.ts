@@ -30,6 +30,27 @@ function encode(params: Params, prefix = '', out = new URLSearchParams()) {
   return out
 }
 
+/** Stripe 错误码只取 `resource_missing` 这类小写标识，其他内容不带出 */
+function safeErrorCode(code: unknown) {
+  return typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : undefined
+}
+
+/**
+ * 带 HTTP 状态与安全错误码，供调用方按类型判断（如删除时 HTTP 404 视为已删）。
+ * 消息只含方法、路径首段、HTTP 状态和安全错误码，任何路径都不带 Stripe 响应正文。
+ * 字段显式赋值：`node --experimental-strip-types` 只擦除类型，不支持构造器参数属性。
+ */
+export class StripeAcceptanceError extends Error {
+  override readonly name = 'StripeAcceptanceError'
+  readonly status: number
+  readonly code: string | undefined
+  constructor(message: string, status: number, code: string | undefined) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
 export async function stripeApi<T = Record<string, unknown>>(
   method: 'GET' | 'POST' | 'DELETE',
   path: string,
@@ -52,14 +73,24 @@ export async function stripeApi<T = Record<string, unknown>>(
   }).catch(() => {
     throw new Error(`Stripe acceptance ${method} ${path.split('/')[0]} failed`)
   })
-  const result = (await response.json().catch(() => ({}))) as T & {
-    livemode?: boolean
-    error?: { code?: string; type?: string; message?: string }
+  // 正文可能是 null、数组或无法解析：只当对象读，其余按空对象处理，不在报错路径上再抛读属性错误
+  const parsed: unknown = await response.json().catch(() => null)
+  const result = (parsed !== null && typeof parsed === 'object' ? parsed : {}) as T & {
+    livemode?: unknown
+    error?: unknown
   }
-  if (!response.ok)
-    throw new Error(
-      `Stripe acceptance ${method} ${path.split('/')[0]} returned HTTP ${response.status} ${result.error?.code ?? result.error?.type ?? ''} ${process.env.STRIPE_ACCEPTANCE_DEBUG ? (result.error?.message ?? '') : ''}`.trim(),
+  if (!response.ok) {
+    const error =
+      result.error !== null && typeof result.error === 'object'
+        ? (result.error as { code?: unknown; type?: unknown })
+        : {}
+    const code = safeErrorCode(error.code ?? error.type)
+    throw new StripeAcceptanceError(
+      `Stripe acceptance ${method} ${path.split('/')[0]} returned HTTP ${response.status}${code ? ` ${code}` : ''}`,
+      response.status,
+      code,
     )
+  }
   if (result.livemode === true) throw new Error('Stripe acceptance returned a live-mode object')
   return result
 }
@@ -102,9 +133,65 @@ export async function advanceTestClockTo(clock: TestClock, to: number) {
   return advanceTestClock(clock.id, to)
 }
 
-/** 删除测试时钟会同时删除挂在其上的 customer 与订阅；清理失败不覆盖原始断言错误 */
+/**
+ * 删除测试时钟，会同时删除挂在其上的 customer 与订阅（订阅被取消，订阅了该事件的 webhook 端点会收到通知）。
+ * 删除失败必须报错、不能吞掉：遗留的时钟 30 天后会被 Stripe 自动删除，并给同一 Stripe 测试环境中订阅了该事件的端点
+ * 推一条本库不认识的 customer.subscription.deleted，触发 webhook.failed 告警。
+ * 已不存在（HTTP 404）视为已删。报错只带时钟 ID、HTTP 状态与安全错误码。
+ */
 export async function deleteTestClock(id: string) {
-  await stripeApi('DELETE', `test_helpers/test_clocks/${id}`).catch(() => undefined)
+  try {
+    await stripeApi('DELETE', `test_helpers/test_clocks/${id}`)
+  } catch (error) {
+    // 已不存在（另一处刚删掉或 Stripe 已自动删除）：只看 HTTP 404，不依赖响应正文
+    if (error instanceof StripeAcceptanceError && error.status === 404) return
+    const detail =
+      error instanceof StripeAcceptanceError
+        ? `HTTP ${error.status}${error.code ? ` ${error.code}` : ''}`
+        : 'request failed'
+    throw new Error(
+      `Stripe test clock ${id} was NOT deleted (${detail}). ` +
+        'Delete it manually in the Stripe test environment: Subscriptions → Simulations → Finish simulation (then Finish in the dialog), ' +
+        `or DELETE /v1/test_helpers/test_clocks/${id}; otherwise Stripe auto-deletes it after 30 days ` +
+        'and sends an unmatched customer.subscription.deleted to the webhook endpoints subscribed to that event.',
+    )
+  }
+}
+
+/**
+ * 建时钟即登记清理：`create` 建好就记下，主体结束（成功或失败）都删除。
+ * 主体与删除都失败时两份信息都保留：抛出 AggregateError，消息里先写原失败、再写删除失败。
+ */
+export async function withTestClocks<T>(
+  body: (clocks: { create: typeof createTestClock }) => Promise<T>,
+): Promise<T> {
+  const created: string[] = []
+  const create: typeof createTestClock = async (...args) => {
+    const clock = await createTestClock(...args)
+    created.push(clock.id)
+    return clock
+  }
+  let outcome: { ok: true; value: T } | { ok: false; error: unknown }
+  try {
+    outcome = { ok: true, value: await body({ create }) }
+  } catch (error) {
+    outcome = { ok: false, error }
+  }
+  const cleanupErrors: unknown[] = []
+  for (const id of created)
+    await deleteTestClock(id).catch((error: unknown) => cleanupErrors.push(error))
+  if (outcome.ok && cleanupErrors.length === 0) return outcome.value
+  if (!outcome.ok && cleanupErrors.length === 0) throw outcome.error
+  const errors = outcome.ok ? cleanupErrors : [outcome.error, ...cleanupErrors]
+  const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
+  throw new AggregateError(
+    errors,
+    [
+      ...(outcome.ok ? [] : [`Acceptance failed: ${describe(outcome.error)}`]),
+      ...cleanupErrors.map((error) => `Cleanup failed: ${describe(error)}`),
+    ].join('\n'),
+    outcome.ok ? undefined : { cause: outcome.error },
+  )
 }
 
 /** 挂在测试时钟上的 customer；只有创建时能指定 test_clock，因此必须由验收预先建立 */
@@ -347,14 +434,35 @@ function productStripe() {
   return createStripeClient(secret)
 }
 
+/**
+ * 产品 Stripe SDK 调用的异常统一转成安全错误：SDK 异常的 message 与 raw 带 Stripe 响应正文，
+ * 进入聚合报错（withTestClocks）或实验输出前只留操作名、HTTP 状态和安全错误码。
+ */
+async function productCall<T>(operation: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    const raw = error as { statusCode?: unknown; code?: unknown; type?: unknown } | null
+    const status = typeof raw?.statusCode === 'number' ? raw.statusCode : 0
+    const code = safeErrorCode(raw?.code ?? raw?.type)
+    throw new StripeAcceptanceError(
+      `Stripe acceptance SDK ${operation} failed${status ? ` with HTTP ${status}` : ''}${code ? ` ${code}` : ''}`,
+      status,
+      code,
+    )
+  }
+}
+
 /** 直接调用产品的发票分类（含发票订阅行），判断这张发票会按哪类付款入账；不在验收侧另维护镜像 */
 export async function productInvoiceKind(invoiceId: string) {
   const stripe = productStripe()
-  const invoice = await stripe.invoices.retrieve(invoiceId)
-  return classifyStripeBillingReason(
-    invoice.billing_reason,
-    stripeSubscriptionLines(invoice, await stripeInvoiceLines(stripe, invoice)),
-  )
+  return productCall('invoice classification', async () => {
+    const invoice = await stripe.invoices.retrieve(invoiceId)
+    return classifyStripeBillingReason(
+      invoice.billing_reason,
+      stripeSubscriptionLines(invoice, await stripeInvoiceLines(stripe, invoice)),
+    )
+  })
 }
 
 /** 直接调用产品的 changeStripePlan(atPeriodEnd) 写入 schedule，Stripe 侧参数与线上完全一致 */
@@ -362,21 +470,24 @@ export async function productScheduleChange(
   subscriptionId: string,
   target: { providerPriceId: string; interval: 'month' | 'year'; amount: number },
 ) {
-  await changeStripePlan(
-    productStripe(),
-    subscriptionId,
-    {
-      id: crypto.randomUUID(),
-      planId: crypto.randomUUID(),
-      provider: 'stripe',
-      providerPriceId: target.providerPriceId,
-      interval: target.interval,
-      amount: target.amount,
-      currency: 'USD',
-      active: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    },
-    { atPeriodEnd: true },
+  const stripe = productStripe()
+  await productCall('schedule change', () =>
+    changeStripePlan(
+      stripe,
+      subscriptionId,
+      {
+        id: crypto.randomUUID(),
+        planId: crypto.randomUUID(),
+        provider: 'stripe',
+        providerPriceId: target.providerPriceId,
+        interval: target.interval,
+        amount: target.amount,
+        currency: 'USD',
+        active: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      { atPeriodEnd: true },
+    ),
   )
 }

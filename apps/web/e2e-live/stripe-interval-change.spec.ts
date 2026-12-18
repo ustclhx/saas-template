@@ -20,13 +20,12 @@ import {
 import {
   advanceTestClockTo,
   createClockCustomer,
-  createTestClock,
   customerInvoices,
-  deleteTestClock,
   productInvoiceKind,
   scheduleSummary,
   subscriptionSummary,
   type TestClock,
+  withTestClocks,
 } from './stripe-test-clock.ts'
 
 // harden-audit-findings 7.3：月付与年付互换在当前周期结束时生效（specs/subscriptions「Stripe 升降级」）。
@@ -67,12 +66,18 @@ function pending(evidence: BillingEvidence) {
 }
 
 /** 注册新空间，并把挂在测试时钟上的 Stripe customer 预置为该空间的映射 */
-async function clockOwner(page: Page, sql: LiveSql, name: string) {
+async function clockOwner(
+  page: Page,
+  sql: LiveSql,
+  clocks: { create: (name: string) => Promise<TestClock> },
+  name: string,
+) {
   const email = `stripe-interval-${randomUUID()}@example.com`
   await register(page, email)
   const slug = new URL(page.url()).pathname.split('/')[2]
   if (!slug) throw new Error('Registered acceptance workspace slug is missing')
-  const clock = await createTestClock(name)
+  // 建好即登记清理（withTestClocks），之后建 customer、写库失败也会删掉
+  const clock = await clocks.create(name)
   const customer = await createClockCustomer(clock.id, email, false)
   const [workspace] = await sql`select id from organization where slug = ${slug}`
   if (!workspace) throw new Error('Registered acceptance workspace is missing')
@@ -316,30 +321,32 @@ test('Stripe 月付 Pro 切换年付：当前周期不开票，周期末开出�
 }) => {
   test.setTimeout(480_000)
   const sql = liveDb()
-  let clock: TestClock | undefined
   try {
-    const owner = await clockOwner(page, sql, 'monthly-to-yearly')
-    clock = owner.clock
-    const paid = await subscribe(page, sql, owner, PRO_MONTHLY, 1900)
-    expect(paid.subscriptions[0]).toMatchObject({ interval: 'month', cancel_at_period_end: false })
-    await saveBillingEvidence('interval-monthly-initial', paid)
-    const change = await scheduleIntervalChange(page, sql, owner, paid, PRO_YEARLY, 'year')
-    await saveBillingEvidence('interval-monthly-to-yearly-scheduled', {
-      ...change.evidence,
-      providerSubscription: change.before,
-      schedule: change.schedule,
-      providerInvoices: change.invoices,
-    } as BillingEvidence)
-    await expectSwitchedAtPeriodEnd(
-      sql,
-      owner,
-      paid,
-      change,
-      { interval: 'year', amount: 19000 },
-      'interval-monthly-to-yearly-period-end',
-    )
+    await withTestClocks(async (clocks) => {
+      const owner = await clockOwner(page, sql, clocks, 'monthly-to-yearly')
+      const paid = await subscribe(page, sql, owner, PRO_MONTHLY, 1900)
+      expect(paid.subscriptions[0]).toMatchObject({
+        interval: 'month',
+        cancel_at_period_end: false,
+      })
+      await saveBillingEvidence('interval-monthly-initial', paid)
+      const change = await scheduleIntervalChange(page, sql, owner, paid, PRO_YEARLY, 'year')
+      await saveBillingEvidence('interval-monthly-to-yearly-scheduled', {
+        ...change.evidence,
+        providerSubscription: change.before,
+        schedule: change.schedule,
+        providerInvoices: change.invoices,
+      } as BillingEvidence)
+      await expectSwitchedAtPeriodEnd(
+        sql,
+        owner,
+        paid,
+        change,
+        { interval: 'year', amount: 19000 },
+        'interval-monthly-to-yearly-period-end',
+      )
+    })
   } finally {
-    if (clock) await deleteTestClock(clock.id)
     await sql.end()
   }
 })
@@ -347,30 +354,29 @@ test('Stripe 月付 Pro 切换年付：当前周期不开票，周期末开出�
 test('Stripe 年付 Pro 切换月付：schedule 正确，周期末按月付续费入账', async ({ page }) => {
   test.setTimeout(600_000)
   const sql = liveDb()
-  let clock: TestClock | undefined
   try {
-    const owner = await clockOwner(page, sql, 'yearly-to-monthly')
-    clock = owner.clock
-    const paid = await subscribe(page, sql, owner, PRO_YEARLY, 19000)
-    expect(paid.subscriptions[0]).toMatchObject({ interval: 'year', cancel_at_period_end: false })
-    await saveBillingEvidence('interval-yearly-initial', paid)
-    const change = await scheduleIntervalChange(page, sql, owner, paid, PRO_MONTHLY, 'month')
-    await saveBillingEvidence('interval-yearly-to-monthly-scheduled', {
-      ...change.evidence,
-      providerSubscription: change.before,
-      schedule: change.schedule,
-      providerInvoices: change.invoices,
-    } as BillingEvidence)
-    await expectSwitchedAtPeriodEnd(
-      sql,
-      owner,
-      paid,
-      change,
-      { interval: 'month', amount: 1900 },
-      'interval-yearly-to-monthly-period-end',
-    )
+    await withTestClocks(async (clocks) => {
+      const owner = await clockOwner(page, sql, clocks, 'yearly-to-monthly')
+      const paid = await subscribe(page, sql, owner, PRO_YEARLY, 19000)
+      expect(paid.subscriptions[0]).toMatchObject({ interval: 'year', cancel_at_period_end: false })
+      await saveBillingEvidence('interval-yearly-initial', paid)
+      const change = await scheduleIntervalChange(page, sql, owner, paid, PRO_MONTHLY, 'month')
+      await saveBillingEvidence('interval-yearly-to-monthly-scheduled', {
+        ...change.evidence,
+        providerSubscription: change.before,
+        schedule: change.schedule,
+        providerInvoices: change.invoices,
+      } as BillingEvidence)
+      await expectSwitchedAtPeriodEnd(
+        sql,
+        owner,
+        paid,
+        change,
+        { interval: 'month', amount: 1900 },
+        'interval-yearly-to-monthly-period-end',
+      )
+    })
   } finally {
-    if (clock) await deleteTestClock(clock.id)
     await sql.end()
   }
 })

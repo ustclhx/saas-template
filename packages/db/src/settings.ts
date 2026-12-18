@@ -1,4 +1,4 @@
-import { AppError } from '@saas/shared'
+import { AppError, backfillCache, type CacheBackfillBackground } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -240,6 +240,8 @@ export interface SettingCache {
 export interface SettingsContext {
   store: SettingStore
   cache?: SettingCache | undefined
+  /** 有后台任务能力时缓存回填不阻塞读取（公告有 500 ms 截止，同键限流重试从 1 秒起）。 */
+  background?: CacheBackfillBackground | undefined
 }
 
 /** KV 允许的最小 TTL 为 60 秒；后台修改设置后最多 60 秒生效。 */
@@ -277,9 +279,24 @@ export async function getSettingValue(ctx: SettingsContext, key: string): Promis
   }
   const value = await ctx.store.find(key)
   const resolved = resolveStoredSetting(key, value)
-  await ctx.cache?.put(cacheKey(key), JSON.stringify(value === undefined ? {} : { v: value }), {
-    expirationTtl: SETTING_CACHE_TTL_SECONDS,
-  })
+  // 缓存只是加速：写失败（含同键 429 限流，扫描突发时几十个并发请求同时回填同一键）不能丢掉
+  // 已从数据库查到的值，只记日志，下一次请求再查库。日志不带键值。
+  const cache = ctx.cache
+  if (cache)
+    await backfillCache(
+      () =>
+        cache.put(cacheKey(key), JSON.stringify(value === undefined ? {} : { v: value }), {
+          expirationTtl: SETTING_CACHE_TTL_SECONDS,
+        }),
+      {
+        background: ctx.background,
+        onError: (error) =>
+          log.warn('runtime_setting.cache_write_failed', {
+            key,
+            error: error instanceof AppError ? error.code : 'unknown',
+          }),
+      },
+    )
   return resolved.value
 }
 
