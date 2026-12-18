@@ -73,7 +73,13 @@ export default defineConfig({
         },
         test: {
           name: 'unit',
-          include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts', ...pluginUnitTests],
+          include: [
+            'src/**/*.test.{ts,tsx}',
+            'scripts/**/*.test.ts',
+            // 付费验收辅助的纯逻辑（替身 fetch，不调用真实 Stripe）；Playwright 只跑 *.spec.ts
+            'e2e-live/**/*.test.ts',
+            ...pluginUnitTests,
+          ],
           environment: 'node',
           // 外部依赖默认由 Node 直接加载、不经别名；SDK 需经 Vite 转换，`cloudflare:workers` 别名才生效
           server: { deps: { inline: ['agents', '@cloudflare/ai-chat'] } },

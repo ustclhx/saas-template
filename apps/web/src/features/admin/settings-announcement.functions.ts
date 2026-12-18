@@ -10,7 +10,8 @@ import { getWebRuntime } from '../../server/runtime.ts'
 // 返回值：字符串是确认读到的公告（'' 为确认没有公告，或存储值不合规时的默认值）；null 是「这次没读到」——
 // 读取失败（数据库不可达、缓存出错）或共享设置缓存未命中且数据库在截止时间内没有返回（冷库、连接挂起），
 // 横幅据此保留当前显示并在之后补读（announcement-banner.tsx），不把失败当成管理员清空了公告。
-// 截止后读取交给后台继续并写入共享设置缓存。构建期预渲染没有请求 runtime，按无公告写进静态 HTML。
+// 截止后读取交给后台继续并写入共享设置缓存；缓存回填本身也交给后台，写入慢或被限流（429）不拖过截止时间、
+// 不丢已查到的公告。构建期预渲染没有请求 runtime，按无公告写进静态 HTML。
 // 共享缓存里只有这一条全站公告，不放任何登录用户的状态。
 export const getAnnouncement = createServerFn({ method: 'GET' })
   .middleware([publicRead])
@@ -24,7 +25,7 @@ export const getAnnouncement = createServerFn({ method: 'GET' })
     }
     try {
       const read = getSetting(
-        { store: dbSettingStore(runtime.db), cache: runtime.cache },
+        { store: dbSettingStore(runtime.db), cache: runtime.cache, background: runtime.background },
         'site.announcement',
       )
       const result = await readWithin(read, OPTIONAL_READ_DEADLINE_MS)

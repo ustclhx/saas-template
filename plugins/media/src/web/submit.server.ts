@@ -29,6 +29,7 @@ export async function getWorkspaceMediaSubmitOptions(
     {
       store: dbModelStore(db),
       cache: runtime.cache,
+      background: runtime.background,
       workersAi: runtime.ai?.available ? runtime.ai.value.workersAi.available : false,
       faultAccess: await readFaultAccess({
         auth: runtime.auth,

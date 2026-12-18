@@ -84,16 +84,6 @@ describe('公告读取降级（public-site-availability「运行时设置值损�
       },
     ],
     [
-      'KV 写入失败',
-      () => {
-        state.stored = 'Hello'
-        state.runtime = {
-          db: {},
-          cache: cache({ put: vi.fn(async () => Promise.reject(new Error('KV PUT failed'))) }),
-        }
-      },
-    ],
-    [
       '数据库立即拒绝连接',
       () => {
         state.runtime = {
@@ -106,6 +96,55 @@ describe('公告读取降级（public-site-availability「运行时设置值损�
     arrange()
     await expect(getAnnouncement()).resolves.toBeNull()
     expect(log.warn).toHaveBeenCalledWith('site.announcement_read_failed', expect.anything())
+  })
+
+  it.each([
+    ['KV 写入失败', Object.assign(new Error('KV PUT failed'), { code: 'CACHE_UNAVAILABLE' })],
+    ['同键限流 429', new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })],
+  ])('%s（没有后台任务能力）时照样返回已查到的公告，只记缓存写入警告', async (_name, error) => {
+    state.stored = 'Hello'
+    state.runtime = { db: {}, cache: cache({ put: vi.fn(async () => Promise.reject(error)) }) }
+    await expect(getAnnouncement()).resolves.toBe('Hello')
+    expect(log.warn).toHaveBeenCalledWith('runtime_setting.cache_write_failed', expect.anything())
+    expect(log.warn).not.toHaveBeenCalledWith('site.announcement_read_failed', expect.anything())
+  })
+
+  it('快库、慢写或持续 429：回填交给后台，截止前返回已查到的公告', async () => {
+    vi.useFakeTimers()
+    try {
+      const tasks: Promise<unknown>[] = []
+      // 持续同键限流时适配层重试约 3 秒后才放弃，远超公告的 500 ms 截止
+      const put = vi.fn(
+        () =>
+          new Promise<void>((_resolve, reject) =>
+            setTimeout(
+              () =>
+                reject(new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })),
+              3000,
+            ),
+          ),
+      )
+      state.stored = 'Hello'
+      state.runtime = {
+        db: {},
+        cache: cache({ put }),
+        background: { waitUntil: (task: Promise<unknown>) => tasks.push(task) },
+      }
+      const first = getAnnouncement()
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(first).resolves.toBe('Hello')
+      expect(put).toHaveBeenCalledTimes(1)
+      expect(tasks).toHaveLength(1)
+      expect(log.warn).not.toHaveBeenCalledWith('site.announcement_read_slow', expect.anything())
+      await vi.advanceTimersByTimeAsync(3000)
+      await Promise.all(tasks)
+      expect(log.warn).toHaveBeenCalledWith('runtime_setting.cache_write_failed', {
+        key: 'site.announcement',
+        error: 'CACHE_UNAVAILABLE',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('没有请求 runtime（构建期预渲染）时按无公告写进静态 HTML，横幅之后按轮询读取', async () => {
@@ -139,6 +178,8 @@ describe('冷库截止时间', () => {
       expect(tasks).toHaveLength(1)
       await vi.advanceTimersByTimeAsync(2500)
       await tasks[0]
+      // 读完后缓存回填也登记为后台任务
+      await Promise.all(tasks)
       expect(shared.put).toHaveBeenCalledTimes(1)
       await expect(getAnnouncement()).resolves.toBe('Maintenance tonight')
     } finally {
