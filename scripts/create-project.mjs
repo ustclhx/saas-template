@@ -981,12 +981,52 @@ async function replacements(source, packageName, options, app) {
   return (value) => value.replace(new RegExp(pattern, 'g'), (match) => map.get(match))
 }
 
-async function formatProject(target, source, reference, version) {
+// 优先用模板已安装且版本一致的 Biome；没有时只经 pnpm 获取模板锁定的版本。
+async function biomeCommand(source, version) {
   const installed = join(source, 'node_modules/@biomejs/biome')
   const installedManifest = join(installed, 'package.json')
   const pinnedInstalled =
     existsSync(installedManifest) &&
     JSON.parse(await readFile(installedManifest, 'utf8')).version === version
+  return pinnedInstalled
+    ? [process.execPath, join(installed, 'bin/biome')]
+    : ['pnpm', `--package=@biomejs/biome@${version}`, 'dlx', 'biome']
+}
+
+// 计划中的生成文件按与整理副本相同的 Biome 规则在内存中格式化（经标准输入输出，不写文件）。
+async function formatInMemory(source, version, path, text) {
+  const [command, ...prefix] = await biomeCommand(source, version)
+  const config = ['biome.json', 'biome.jsonc'].find((name) => existsSync(join(source, name)))
+  const result = spawnSync(
+    command,
+    [
+      ...prefix,
+      'check',
+      '--write',
+      '--linter-enabled=false',
+      ...(config ? ['--config-path', join(source, config)] : []),
+      `--stdin-file-path=${path}`,
+    ],
+    { cwd: source, encoding: 'utf8', input: text },
+  )
+  if (result.error) throw result.error
+  if (result.status !== 0)
+    throw new Error(
+      `${path} Biome 格式化失败（${result.status}）\n${result.stdout}${result.stderr}`,
+    )
+  return result.stdout
+}
+
+// 把全零或旧顺序编号的资源占位 ID 按出现顺序重新编号；已配置的真实资源 ID 保留。
+function numberResourceIds(text) {
+  let resourceIndex = 0
+  return text.replace(wranglerResourceId, (match, prefix, id) => {
+    const placeholder = (resourceIndex++).toString(16).padStart(32, '0')
+    return isPlaceholderId(id) ? `${prefix}${placeholder}"` : match
+  })
+}
+
+async function formatProject(target, source, reference, version, frozen) {
   const config = ['biome.json', 'biome.jsonc'].find((path) => existsSync(join(reference, path)))
   const settings = config ? parseJsonc(await readFile(join(reference, config), 'utf8')) : {}
   // Biome 即使关闭 lint 也会加载插件，历史副本可能没有目标版本的插件文件。
@@ -1014,15 +1054,17 @@ async function formatProject(target, source, reference, version) {
           formatter: { enabled: false },
           assist: { enabled: false },
         },
+        // 计划中已定稿的生成文件原样落盘，不做二次改写。
+        ...(frozen.length
+          ? [{ includes: frozen, formatter: { enabled: false }, assist: { enabled: false } }]
+          : []),
       ],
     }),
     { flag: 'wx' },
   )
   try {
     // 同步从 git archive 生成参照副本，此时只下载模板锁定的 Biome。
-    const [command, ...prefix] = pinnedInstalled
-      ? [process.execPath, join(installed, 'bin/biome')]
-      : ['pnpm', `--package=@biomejs/biome@${version}`, 'dlx', 'biome']
+    const [command, ...prefix] = await biomeCommand(source, version)
     // scope 的字母顺序也可能改变，使用同一次 Biome 调用整理 import。
     const result = spawnSync(
       command,
@@ -1047,26 +1089,30 @@ async function formatProject(target, source, reference, version) {
 }
 
 /** 对已经生成的副本整理占位 ID、格式与 import，可以用同一参照重复执行。 */
-export async function postprocessProject(target, { source = root, reference = target } = {}) {
+/**
+ * frozen 为计划中已定稿的相对路径：不重新编号、不格式化，保证落盘与计划逐字节一致。
+ */
+export async function postprocessProject(
+  target,
+  { source = root, reference = target, frozen = [] } = {},
+) {
   // Biome 的 Git ignore 匹配要求配置和工作目录使用同一种真实路径。
   target = await realpath(target)
   reference = await realpath(reference)
   for (const app of ['web', 'jobs']) {
-    const path = join(target, 'apps', app, 'wrangler.jsonc')
+    const relativePath = `apps/${app}/wrangler.jsonc`
+    if (frozen.includes(relativePath)) continue
+    const path = join(target, relativePath)
     if (!existsSync(path) || (await realpath(path)) !== path || !(await lstat(path)).isFile())
       continue
     const text = await readFile(path, 'utf8')
-    let resourceIndex = 0
-    const numbered = text.replace(wranglerResourceId, (match, prefix, id) => {
-      const placeholder = (resourceIndex++).toString(16).padStart(32, '0')
-      // 兼容旧副本的全零 ID 与顺序编号。推断时要保留已配置的真实资源。
-      return isPlaceholderId(id) ? `${prefix}${placeholder}"` : match
-    })
+    // 兼容旧副本的全零 ID 与顺序编号。推断时要保留已配置的真实资源。
+    const numbered = numberResourceIds(text)
     if (numbered !== text) await writeFile(path, numbered)
   }
   const manifest = JSON.parse(await readFile(join(reference, 'package.json'), 'utf8'))
   const version = manifest.devDependencies?.['@biomejs/biome']
-  if (version) await formatProject(target, source, reference, version)
+  if (version) await formatProject(target, source, reference, version, frozen)
 }
 
 // 目标目录可能尚不存在：解析最近的已存在上级的真实路径，再拼回其余部分，预览时不建任何目录。
@@ -1079,40 +1125,41 @@ async function resolveTarget(sourcePath, output) {
   const insideMessage = '目标不能位于模板目录内'
   if (inside(output))
     return { target: output, conflicts: [{ code: 'inside-template', message: insideMessage }] }
+  // 上溯与解析中的任何文件系统错误（中间是普通文件、失效或循环链接、无权限等）都转成结构化冲突，
+  // 预览照常输出 JSON 并以非零退出，生成按同一冲突拒绝；非文件系统错误照常抛出。
   let ancestor = dirname(output)
-  let ancestorStat
-  while (!ancestorStat) {
-    try {
-      ancestorStat = await lstat(ancestor)
-    } catch (error) {
-      // 中间某级是普通文件时为 ENOTDIR，继续向上找到它，再按「上级不是目录」报冲突。
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
-      ancestor = dirname(ancestor)
-    }
-  }
-  // realpath 已存在的上级，避免通过符号链接把输出放回源树中。
-  let real
   try {
-    real = await realpath(ancestor)
+    for (;;) {
+      try {
+        await lstat(ancestor)
+        break
+      } catch (error) {
+        // 不存在的层级继续向上；ENOTDIR 表示更上面某级是普通文件，上溯到它后按「不是目录」报冲突。
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
+        ancestor = dirname(ancestor)
+      }
+    }
+    // realpath 已存在的上级，避免通过符号链接把输出放回源树中。
+    const real = await realpath(ancestor)
+    const target = join(real, relative(ancestor, output))
+    if (!(await lstat(real)).isDirectory()) {
+      conflicts.push({ code: 'parent-not-directory', message: `输出路径的上级 ${real} 不是目录` })
+    } else if (inside(target)) {
+      conflicts.push({ code: 'inside-template', message: insideMessage })
+    } else {
+      try {
+        await lstat(target)
+        conflicts.push({ code: 'target-exists', message: `目标已存在，请使用新的目录：${target}` })
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }
+    return { target, conflicts }
   } catch (error) {
-    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR' && error.code !== 'ELOOP') throw error
-    const message = `输出路径的上级 ${ancestor} 是失效的符号链接`
+    if (typeof error?.code !== 'string' || typeof error.syscall !== 'string') throw error
+    const message = `输出路径的上级 ${ancestor} 不可用（${error.code}）：不存在、是失效或循环的符号链接，或无权访问`
     return { target: output, conflicts: [{ code: 'parent-not-directory', message }] }
   }
-  const target = join(real, relative(ancestor, output))
-  if (!(await lstat(real)).isDirectory()) {
-    conflicts.push({ code: 'parent-not-directory', message: `输出路径的上级 ${real} 不是目录` })
-  } else if (inside(target)) {
-    conflicts.push({ code: 'inside-template', message: insideMessage })
-  } else {
-    try {
-      await lstat(target)
-      conflicts.push({ code: 'target-exists', message: `目标已存在，请使用新的目录：${target}` })
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error
-    }
-  }
-  return { target, conflicts }
 }
 
 // 生产段的有效绑定：绑定类键不从顶层继承，assets 未在环境段声明时继承顶层（Wrangler 环境规则）。
@@ -1137,45 +1184,65 @@ function wranglerAppBindings(config) {
   )
 }
 
-// 核心密钥由哪个运行入口读取：Cloudflare 以 apps/web/src/env.d.ts、apps/jobs/src/worker-env.d.ts 及其引入的
-// 包类型为准，selfhost 以 deploy/selfhost/compose.yaml 各服务挂载的 secret 为准（migrate 为迁移服务）。
-// 清单新增密钥必须在此登记，否则预览直接报错，避免默默归到错误的应用。
-const secretApps = {
-  BETTER_AUTH_SECRET: ['web'],
-  BOOTSTRAP_ADMIN_EMAILS: ['web'],
-  SENTRY_DSN: ['web', 'jobs'],
-  RESEND_API_KEY: ['jobs'],
-  GOOGLE_CLIENT_ID: ['web'],
-  GOOGLE_CLIENT_SECRET: ['web'],
-  GITHUB_CLIENT_ID: ['web'],
-  GITHUB_CLIENT_SECRET: ['web'],
-  TURNSTILE_SECRET_KEY: ['web'],
-  STRIPE_SECRET_KEY: ['web', 'jobs'],
-  STRIPE_WEBHOOK_SECRET: ['web', 'jobs'],
-  PAYPAL_CLIENT_ID: ['web', 'jobs'],
-  PAYPAL_CLIENT_SECRET: ['web', 'jobs'],
-  PAYPAL_WEBHOOK_ID: ['web', 'jobs'],
-  AI_GATEWAY_TOKEN: ['web'],
-  OPENAI_API_KEY: ['web'],
-  ANTHROPIC_API_KEY: ['web'],
-  GOOGLE_API_KEY: ['web'],
-  DEEPSEEK_API_KEY: ['web'],
-  R2_ACCESS_KEY_ID: ['web'],
-  R2_SECRET_ACCESS_KEY: ['web'],
-  S3_ACCESS_KEY_ID: ['web', 'jobs'],
-  S3_SECRET_ACCESS_KEY: ['web', 'jobs'],
-  DATABASE_URL: ['web', 'jobs'],
-  VALKEY_URL: ['web', 'jobs'],
-  MIGRATION_DATABASE_URL: ['migrate'],
+// 核心密钥按读取它的运行入口登记，分部署目标维护。手工表由 scripts/create-project.test.mjs
+// 「密钥归属表与各运行入口的环境类型双向一致」守着：Cloudflare 以 web / jobs 的 Cloudflare.Env 与 jobs 的
+// requireEnv 返回类型为准，selfhost 以 web、jobs 共用的 loadNodeEnv（NodeEnv）为准，迁移服务只读迁移库连接串。
+// 清单新增密钥未在此登记时预览直接报错，避免默默归到错误的应用。
+const both = ['web', 'jobs']
+export const secretApps = {
+  cloudflare: {
+    BETTER_AUTH_SECRET: ['web'],
+    BOOTSTRAP_ADMIN_EMAILS: ['web'],
+    SENTRY_DSN: both,
+    RESEND_API_KEY: ['jobs'],
+    GOOGLE_CLIENT_ID: ['web'],
+    GOOGLE_CLIENT_SECRET: ['web'],
+    GITHUB_CLIENT_ID: ['web'],
+    GITHUB_CLIENT_SECRET: ['web'],
+    TURNSTILE_SECRET_KEY: ['web'],
+    STRIPE_SECRET_KEY: both,
+    STRIPE_WEBHOOK_SECRET: both,
+    PAYPAL_CLIENT_ID: both,
+    PAYPAL_CLIENT_SECRET: both,
+    PAYPAL_WEBHOOK_ID: both,
+    AI_GATEWAY_TOKEN: ['web'],
+    R2_ACCESS_KEY_ID: both,
+    R2_SECRET_ACCESS_KEY: both,
+  },
+  selfhost: {
+    BETTER_AUTH_SECRET: both,
+    BOOTSTRAP_ADMIN_EMAILS: both,
+    DATABASE_URL: both,
+    VALKEY_URL: both,
+    GOOGLE_CLIENT_SECRET: both,
+    GITHUB_CLIENT_SECRET: both,
+    TURNSTILE_SECRET_KEY: both,
+    STRIPE_SECRET_KEY: both,
+    STRIPE_WEBHOOK_SECRET: both,
+    PAYPAL_CLIENT_ID: both,
+    PAYPAL_CLIENT_SECRET: both,
+    PAYPAL_WEBHOOK_ID: both,
+    OPENAI_API_KEY: both,
+    ANTHROPIC_API_KEY: both,
+    GOOGLE_API_KEY: both,
+    DEEPSEEK_API_KEY: both,
+    S3_ACCESS_KEY_ID: both,
+    S3_SECRET_ACCESS_KEY: both,
+    MIGRATION_DATABASE_URL: ['migrate'],
+  },
 }
 
-// 插件密钥归到插件声明了运行入口的应用（entries 的 web/worker/webNode 属 web，jobs/jobsNode 属 jobs）。
-function pluginApps(manifest) {
+// 插件密钥归到插件在该部署目标声明了运行入口的应用：Cloudflare 看 web / worker / jobs，Node 看 webNode / jobsNode。
+const pluginEntryApps = {
+  cloudflare: { web: ['web', 'worker'], jobs: ['jobs'] },
+  selfhost: { web: ['webNode'], jobs: ['jobsNode'] },
+}
+
+function pluginApps(manifest, target) {
   const entries = Object.keys(manifest.entries ?? {})
-  return [
-    ...(entries.some((key) => ['web', 'worker', 'webNode'].includes(key)) ? ['web'] : []),
-    ...(entries.some((key) => ['jobs', 'jobsNode'].includes(key)) ? ['jobs'] : []),
-  ]
+  return Object.entries(pluginEntryApps[target])
+    .filter(([, kinds]) => entries.some((key) => kinds.includes(key)))
+    .map(([app]) => app)
 }
 
 function secretsByApp(options, checklist) {
@@ -1187,13 +1254,15 @@ function secretsByApp(options, checklist) {
     }
   }
   for (const name of checklist.secrets) {
-    if (!secretApps[name]) throw new Error(`密钥 ${name} 未在 secretApps 登记所属应用`)
-    add(name, secretApps[name])
+    const owners = secretApps[options.target][name]
+    if (!owners) throw new Error(`密钥 ${name} 未在 secretApps.${options.target} 登记所属应用`)
+    add(name, owners)
   }
   for (const { id, secrets } of checklist.plugins) {
-    const targets = pluginApps(options.selectedPlugins.find((manifest) => manifest.id === id))
+    const manifest = options.selectedPlugins.find((plugin) => plugin.id === id)
+    const targets = pluginApps(manifest, options.target)
     if (secrets.length && !targets.length)
-      throw new Error(`插件 ${id} 有密钥但没有声明 web 或 jobs 运行入口`)
+      throw new Error(`插件 ${id} 有密钥但没有声明 ${options.target} 的 web 或 jobs 运行入口`)
     for (const name of secrets) add(name, targets)
   }
   return apps
@@ -1233,20 +1302,28 @@ export async function planProject(input, source = root) {
   // 按复制顺序（jobs 先于 web）分配同一号段的限流 namespace_id。
   const blockStart = rateLimitBlockStart(options.name)
   let nextNamespaceId = blockStart
+  // 定稿顺序与整理副本一致：改名与裁剪、限流号段、资源占位 ID 编号，最后按副本的 Biome 规则格式化。
+  const biomeVersion = manifest.devDependencies?.['@biomejs/biome']
   const wrangler = {}
+  const files = {}
   for (const app of ['jobs', 'web']) {
     const path = `apps/${app}/wrangler.jsonc`
     if (!existsSync(join(sourcePath, path))) continue
-    const text = wranglerConfig(
+    const configured = wranglerConfig(
       replace(projectText(await readFile(join(sourcePath, path), 'utf8'), path)),
       options,
       app,
     )
-    wrangler[app] = assignRateLimitIds(text, () => {
-      if (nextNamespaceId === blockStart + rateLimitBlockSize)
-        throw new Error('项目限流绑定超出 100 个 namespace_id 的号段')
-      return String(nextNamespaceId++)
-    })
+    let text = numberResourceIds(
+      assignRateLimitIds(configured, () => {
+        if (nextNamespaceId === blockStart + rateLimitBlockSize)
+          throw new Error('项目限流绑定超出 100 个 namespace_id 的号段')
+        return String(nextNamespaceId++)
+      }),
+    )
+    if (biomeVersion) text = await formatInMemory(sourcePath, biomeVersion, path, text)
+    wrangler[app] = text
+    files[replace(path)] = text
   }
   const secrets = secretsByApp(options, checklist)
   const apps = Object.fromEntries(
@@ -1270,6 +1347,7 @@ export async function planProject(input, source = root) {
     checklist,
     replace,
     wrangler,
+    files,
     apps,
     rateLimitBlock: [blockStart, blockStart + rateLimitBlockSize - 1],
     params: normalizeParams(options),
@@ -1353,6 +1431,10 @@ async function executePlan(plan) {
         await mkdir(to, { recursive: true })
         await chmod(to, 0o755)
         await copy(path)
+      } else if (stat.isFile() && Object.hasOwn(plan.files, replace(path))) {
+        // 计划中已定稿的生成文件原样写入，执行阶段不再改写。
+        await writeFile(to, plan.files[replace(path)])
+        await chmod(to, stat.mode & 0o111 ? 0o755 : 0o644)
       } else if (stat.isFile()) {
         const buffer = await readFile(from)
         let content = buffer
@@ -1387,9 +1469,6 @@ async function executePlan(plan) {
           }
           if (path === 'pnpm-lock.yaml') text = sortLockfileImporters(text)
           if (path === 'template.config.ts') text = templateConfig(text, options)
-          // 最终配置已在计划中生成（含停用插件的绑定裁剪与限流号段），这里原样写入。
-          if (/^apps\/(web|jobs)\/wrangler.jsonc$/.test(path))
-            text = plan.wrangler[path.split('/')[1]]
           // 消费者与测试 fixture 使用同一组队列名，避免改 manifest 后消息全部进入未知队列分支。
           if (
             [
@@ -1626,9 +1705,9 @@ ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
   }
   if (options.marketing) report += `\n${growthChecklist(options)}`
   await writeGenerated('PROJECT_SETUP.md', report)
-  await postprocessProject(target, { source: sourcePath })
+  await postprocessProject(target, { source: sourcePath, frozen: Object.keys(plan.files) })
   for (const { id, reason } of options.skippedPlugins) console.warn(`已跳过插件 ${id}，${reason}`)
-  return { target, options, checklist, report }
+  return { target, options, checklist, report, plan }
 }
 
 /**
