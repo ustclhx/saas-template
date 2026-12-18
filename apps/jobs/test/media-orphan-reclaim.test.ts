@@ -2,8 +2,8 @@ import { env } from 'cloudflare:workers'
 import {
   MEDIA_HOLD_SWEEP_BUFFER_MS,
   MEDIA_ORPHAN_GRACE_MS,
+  MEDIA_ORPHAN_RECLAIM_CAP,
   MEDIA_TASK_TTL_MS,
-  type MediaOrphanCursor,
   type MediaProvider,
   runMediaOrphanReclaim,
   type SyncMediaProvider,
@@ -18,10 +18,7 @@ import {
   runMediaTask,
   submitMediaOnce,
 } from '../../../plugins/media/src/jobs/media-runner.ts'
-import {
-  MEDIA_ORPHAN_CURSOR_KEY,
-  mediaOrphanReclaim,
-} from '../../../plugins/media/src/jobs/orphan-reclaim.ts'
+import { mediaOrphanReclaim } from '../../../plugins/media/src/jobs/orphan-reclaim.ts'
 
 const db = createDb(env.HYPERDRIVE)
 const sql = db.$client
@@ -93,13 +90,32 @@ async function state(f: Awaited<ReturnType<typeof orphan>>) {
 function reclaim(
   isMissing: (instanceId: string) => Promise<boolean>,
   cap?: number,
-  after?: MediaOrphanCursor | null,
+  workspaceIds: readonly string[] = workspaces,
 ) {
   return runMediaOrphanReclaim(db, isMissing, undefined, {
-    workspaceIds: workspaces,
+    workspaceIds,
     ...(cap === undefined ? {} : { cap }),
-    ...(after === undefined ? {} : { after }),
   })
+}
+
+/** 服务商调用的闸门：entered 在服务商被调用时兑现，release 之后调用才返回 */
+function gate() {
+  let entered!: () => void
+  let release!: () => void
+  const called = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const opened = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return {
+    called,
+    release,
+    block: async () => {
+      entered()
+      await opened
+    },
+  }
 }
 
 /** 只认指定任务的回收：实例「不存在」 */
@@ -284,7 +300,6 @@ it('定时任务在没有装配媒体工作流时不查库也不处理', async (
   const business = vi.fn()
   const result = await mediaOrphanReclaim.run({
     db: { business, public: business } as never,
-    cache: { get: vi.fn(), put: vi.fn(), delete: vi.fn() } as never,
   })
   expect(business).not.toHaveBeenCalled()
   expect(result.guard).toMatchObject({ processed: 0, capReached: false })
@@ -350,45 +365,130 @@ it('轮转：一直存在或查询失败的候选不会挡住后面的候选', a
     await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 49 * 60_000 }),
   ]
   const target = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 48 * 60_000 })
+  const scope = [...stuck, target].map((f) => f.workspaceId)
   const stuckIds = new Set(stuck.map((f) => f.taskId))
   const lookup = async (instanceId: string) => {
     if (stuckIds.has(instanceId)) throw new Error('fixture lookup unavailable')
     return instanceId === target.taskId
   }
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  // 上限 2：第一轮只轮到最早的两条（查询失败），进度停在第二条之后
-  const first = await reclaim(lookup, 2)
+  // 上限 2：第一轮只轮到最早的两条（查询失败），它们记下核对时间后排到后面
+  const first = await reclaim(lookup, 2, scope)
   expect(first.unchecked).toBe(2)
   expect((await state(target)).task.status).toBe('queued')
-  const second = await reclaim(lookup, 2, first.next)
+  const second = await reclaim(lookup, 2, scope)
   expect(second.reclaimed).toBe(1)
   expect((await state(target)).task.status).toBe('failed')
   vi.restoreAllMocks()
 })
 
-it('定时任务从缓存读写轮转进度', async () => {
-  const values = new Map<string, string>()
-  const cache = {
-    get: vi.fn(async (key: string) => {
-      const value = values.get(key)
-      return value ? JSON.parse(value) : null
-    }),
-    put: vi.fn(async (key: string, value: string) => {
-      values.set(key, value)
-    }),
-    delete: vi.fn(),
+it('候选超过每轮 50 条上限时，多轮能轮到全部，进度记在任务行上', async () => {
+  const tasks = []
+  for (let i = 0; i < MEDIA_ORPHAN_RECLAIM_CAP + 5; i++)
+    tasks.push(await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + (60 + i) * 60_000 }))
+  const scope = tasks.map((f) => f.workspaceId)
+  const rounds: string[][] = []
+  for (let round = 0; round < 2; round++) {
+    const asked: string[] = []
+    // 实例都存在：只核对、不改动，候选一直留在池里
+    const result = await reclaim(
+      async (instanceId) => {
+        asked.push(instanceId)
+        return false
+      },
+      undefined,
+      scope,
+    )
+    expect(result.guard.processed).toBe(MEDIA_ORPHAN_RECLAIM_CAP)
+    rounds.push(asked)
   }
-  // 只有一条已推进的任务：查询结果为存在，不改动任何数据（不收窄空间也安全）
-  await mediaOrphanReclaim.run({
-    db: { business: () => db, public: () => db },
-    cache: cache as never,
-    workflows: { AI_MEDIA_WORKFLOW: { get: vi.fn(async () => ({}) as never) } },
-  })
-  expect(cache.get).toHaveBeenCalledWith(MEDIA_ORPHAN_CURSOR_KEY, 'json')
-  const saved = values.get(MEDIA_ORPHAN_CURSOR_KEY)
-  if (saved)
-    expect(JSON.parse(saved)).toMatchObject({
-      createdAt: expect.any(String),
-      id: expect.any(String),
+  const [first = [], second = []] = rounds
+  expect(new Set(first).size).toBe(MEDIA_ORPHAN_RECLAIM_CAP)
+  // 第一轮没轮到的 5 条从未核对，第二轮最先核对
+  const missed = tasks.map((f) => f.taskId).filter((taskId) => !first.includes(taskId))
+  expect(missed).toHaveLength(5)
+  expect(second.slice(0, 5).sort()).toEqual([...missed].sort())
+  expect(new Set([...first, ...second]).size).toBe(tasks.length)
+  const checked = await sql<{ checked: boolean }[]>`
+    select orphan_checked_at is not null as checked from ai_task
+    where id in ${sql(tasks.map((f) => f.taskId))}`
+  expect(checked.every((row) => row.checked)).toBe(true)
+  for (const f of tasks.slice(0, 3)) expect(await state(f)).toMatchObject(untouched)
+}, 60_000)
+
+for (const crossed of [true, false]) {
+  it(`加锁复核以实时时钟为准：等锁期间${crossed ? '越过' : '未越过'}截止时间${crossed ? '不结算' : '照常结算'}`, async () => {
+    const f = await orphan()
+    // 截止时间按数据库时钟设在几秒后（越过）或远在之后（未越过）
+    await sql`update ai_task set deadline_at = now() + ${crossed ? '3 seconds' : '1 hour'}::interval
+      where id=${f.taskId}`
+    let startedBeforeDeadline = false
+    let holder: Promise<unknown> | undefined
+    const result = await reclaim(async (instanceId) => {
+      if (instanceId !== f.taskId) return false
+      // 查得「不存在」之后、回收开事务之前，另一个事务（如执行器）拿住任务行锁，回收只能等锁
+      await new Promise<void>((locked) => {
+        holder = sql.begin(async (tx) => {
+          const [row] = await tx<{ before: boolean }[]>`
+            select clock_timestamp() < deadline_at as before from ai_task
+            where id=${f.taskId} for update`
+          startedBeforeDeadline = Boolean(row?.before)
+          locked()
+          // 等回收的事务开始、排到行锁后面；越过的情况再等到截止时间之后才放锁
+          await new Promise((resolve) => setTimeout(resolve, 300))
+          if (crossed)
+            for (;;) {
+              const [check] = await tx<{ passed: boolean }[]>`
+                select clock_timestamp() > deadline_at + interval '200 milliseconds' as passed
+                from ai_task where id=${f.taskId}`
+              if (check?.passed) break
+              await new Promise((resolve) => setTimeout(resolve, 100))
+            }
+        })
+      })
+      return true
     })
-})
+    await holder
+    // 回收的事务在截止前就已开始：事务时间 now() 仍早于截止，只有实时时钟能看出已到期
+    expect(startedBeforeDeadline).toBe(true)
+    if (crossed) {
+      expect(result.reclaimed).toBe(0)
+      expect(await state(f)).toMatchObject(untouched)
+    } else {
+      expect(result.reclaimed).toBe(1)
+      expect(await state(f)).toMatchObject({
+        task: { status: 'failed', errorCode: 'MEDIA_WORKFLOW_START_FAILED' },
+        hold: { status: 'released' },
+      })
+    }
+  }, 30_000)
+}
+
+for (const kind of ['sync', 'async'] as const) {
+  it(`${kind}：服务商被调用的那一刻任务已取得执行权（生成中），回收不再认它`, async () => {
+    const f = await orphan()
+    const h = executor(kind)
+    const provider = gate()
+    h.run.mockImplementationOnce(async () => {
+      await provider.block()
+      return { outputs: [{ body: new Uint8Array([1]), mime: 'image/png' }] }
+    })
+    h.submit.mockImplementationOnce(async () => {
+      await provider.block()
+      return { jobId: 'orphan-job' }
+    })
+    const running =
+      kind === 'sync'
+        ? runMediaTask(f.taskId, h.step, h.deps)
+        : submitMediaOnce(await scoped(db, f.workspaceId).findById(aiTask, f.taskId), h.deps)
+    await provider.called
+    // 服务商调用尚未返回：任务必须已是 running 并记下开始时间
+    expect((await state(f)).task).toMatchObject({ status: 'running', startedAt: expect.any(Date) })
+    expect((await reclaim(onlyMissing(f.taskId))).reclaimed).toBe(0)
+    provider.release()
+    await running
+    expect((await state(f)).notices.filter((notice) => notice.type === 'ai_task.failed')).toEqual(
+      [],
+    )
+  })
+}

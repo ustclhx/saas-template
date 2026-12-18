@@ -1,0 +1,1 @@
+ALTER TABLE "ai_task" ADD COLUMN "orphan_checked_at" timestamp with time zone;
