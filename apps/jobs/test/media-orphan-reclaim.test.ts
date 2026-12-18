@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers'
 import {
   MEDIA_HOLD_SWEEP_BUFFER_MS,
+  MEDIA_ORPHAN_CLAIM_LEASE_MS,
   MEDIA_ORPHAN_GRACE_MS,
   MEDIA_ORPHAN_RECLAIM_CAP,
   MEDIA_TASK_TTL_MS,
@@ -97,6 +98,13 @@ function reclaim(
     workspaceIds,
     ...(cap === undefined ? {} : { cap }),
   })
+}
+
+/** 把领取时间往前推过租约，模拟下一轮定时任务在租约过后才运行 */
+async function expireLeases(taskIds: readonly string[]) {
+  await sql`update ai_task
+    set orphan_checked_at = orphan_checked_at - make_interval(secs => ${MEDIA_ORPHAN_CLAIM_LEASE_MS / 1000 + 1})
+    where id in ${sql([...taskIds])} and orphan_checked_at is not null`
 }
 
 /** 服务商调用的闸门：entered 在服务商被调用时兑现，release 之后调用才返回 */
@@ -239,7 +247,7 @@ it('实例存在、查询失败或超时都不改动任务，也不重新提交'
     isWorkflowInstanceMissing(lookup(new Error('Authentication error')), instanceId),
   )
   expect(denied).toMatchObject({ reclaimed: 0 })
-  expect(denied.unchecked).toBeGreaterThanOrEqual(1)
+  expect(denied.failed).toBeGreaterThanOrEqual(1)
   const hanging = await reclaim((instanceId) =>
     isWorkflowInstanceMissing({ get: () => new Promise(() => {}) }, instanceId, 10),
   )
@@ -360,27 +368,85 @@ it('同步执行器在任务已终态时取不到执行权', async () => {
   expect(h.run).not.toHaveBeenCalled()
 })
 
-it('轮转：一直存在或查询失败的候选不会挡住后面的候选', async () => {
+it('轮转：一直存在的候选不会挡住后面的候选', async () => {
   const stuck = [
     await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 50 * 60_000 }),
     await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 49 * 60_000 }),
   ]
   const target = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 48 * 60_000 })
   const scope = [...stuck, target].map((f) => f.workspaceId)
-  const stuckIds = new Set(stuck.map((f) => f.taskId))
-  const lookup = async (instanceId: string) => {
-    if (stuckIds.has(instanceId)) throw new Error('fixture lookup unavailable')
-    return instanceId === target.taskId
-  }
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
-  // 上限 2：第一轮只轮到最早的两条（查询失败），它们记下核对时间后排到后面
+  const lookup = async (instanceId: string) => instanceId === target.taskId
+  // 上限 2：第一轮只轮到最早的两条（实例存在），它们记下核对时间后排到后面
   const first = await reclaim(lookup, 2, scope)
-  expect(first.unchecked).toBe(2)
+  expect(first).toMatchObject({ reclaimed: 0, failed: 0 })
   expect((await state(target)).task.status).toBe('queued')
+  await expireLeases(stuck.map((f) => f.taskId))
   const second = await reclaim(lookup, 2, scope)
   expect(second.reclaimed).toBe(1)
   expect((await state(target)).task.status).toBe('failed')
+})
+
+it('租约：前一轮卡在实例查询时，后一轮领不到同一任务', async () => {
+  const f = await orphan()
+  const scope = [f.workspaceId]
+  const lookup = gate()
+  const first = reclaim(
+    async () => {
+      await lookup.block()
+      return false
+    },
+    undefined,
+    scope,
+  )
+  await lookup.called
+  // 第一轮的领取早已提交、行锁已释放，只有租约挡住第二轮
+  const askedSecond: string[] = []
+  const second = await reclaim(
+    async (instanceId) => {
+      askedSecond.push(instanceId)
+      return false
+    },
+    undefined,
+    scope,
+  )
+  expect(askedSecond).toEqual([])
+  expect(second.guard.processed).toBe(0)
+  lookup.release()
+  expect((await first).guard.processed).toBe(1)
+})
+
+it('实例查询出错：计 failed、恢复领取前的核对时间，下一轮最先重查', async () => {
+  const f = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 45 * 60_000 })
+  const other = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 44 * 60_000 })
+  const scope = [f.workspaceId, other.workspaceId]
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const first = await reclaim(
+    async (instanceId) => {
+      if (instanceId === f.taskId) throw new Error('fixture lookup unavailable')
+      return false
+    },
+    undefined,
+    scope,
+  )
   vi.restoreAllMocks()
+  expect(first).toMatchObject({ reclaimed: 0, failed: 1 })
+  const [row] = await sql<{ checked: string | null }[]>`
+    select orphan_checked_at::text as checked from ai_task where id=${f.taskId}`
+  expect(row?.checked).toBeNull()
+  expect(await state(f)).toMatchObject(untouched)
+  // 上限 1：下一轮最先取到它，确认不存在后当场结算
+  const asked: string[] = []
+  const next = await reclaim(
+    async (instanceId) => {
+      asked.push(instanceId)
+      return instanceId === f.taskId
+    },
+    1,
+    scope,
+  )
+  expect(asked).toEqual([f.taskId])
+  expect(next.reclaimed).toBe(1)
+  expect((await state(f)).task.status).toBe('failed')
 })
 
 it('两轮并发时原子领取，批次不相交', async () => {
@@ -457,6 +523,8 @@ it('候选超过每轮 50 条上限时，多轮能轮到全部，进度记在任
     )
     expect(result.guard.processed).toBe(MEDIA_ORPHAN_RECLAIM_CAP)
     rounds.push(asked)
+    // 下一轮在租约过后才开始（定时任务两轮相隔至少 10 分钟）
+    await expireLeases(tasks.map((f) => f.taskId))
   }
   const [first = [], second = []] = rounds
   expect(new Set(first).size).toBe(MEDIA_ORPHAN_RECLAIM_CAP)
