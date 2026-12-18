@@ -742,6 +742,37 @@ describe('来源指向敏感前缀：前缀后的段一律不保留', () => {
     )
     expect(JSON.parse(out as string).r).toBe(`${origin}/ZH/Members/Settings/:token`)
   })
+
+  it('自定义敏感前缀替换默认列表时，分享前缀仍固定生效：来源折叠为 :token，当前页整条不上报', () => {
+    const custom = { origin, locales, sensitivePaths: ['/members/settings'] }
+    const share = 'AbCdEfGhIjKlMnOpQrStUv'
+    const cases: [string, string][] = [
+      [`/s/sample/${share}`, '/s/:token'],
+      [`/share-card/sample/${share}.png`, '/share-card/:token'],
+      [`/zh/s/sample/${share}`, '/zh/s/:token'],
+      [`/S/Sample/${share}`, '/S/:token'],
+      [`/Share-Card/sample/${share}.png`, '/Share-Card/:token'],
+      [`/s%2Fsample%2F${share}`, '/:token'],
+      [`/share-card%2Fsample%2F${share}.png`, '/:token'],
+    ]
+    for (const [path, expected] of cases) {
+      expect(rewritePvuvPath(path, custom), path).toBe(expected)
+      const referrer = rewritePvuvReport(
+        JSON.stringify(event({ u: `${origin}/pricing`, r: `${origin}${path}` })),
+        custom,
+      )
+      expect(referrer, path).not.toContain(share)
+      expect(JSON.parse(referrer as string).r, path).toBe(`${origin}${expected}`)
+      expect(isPvuvBlockedPath(path, locales, undefined, custom.sensitivePaths), path).toBe(true)
+      expect(
+        rewritePvuvReport(JSON.stringify(event({ u: `${origin}${path}` })), custom),
+        path,
+      ).toBeNull()
+    }
+    expect(pvuvPathAllowed(`/share-card/sample/${share}.png`, locales, ['/members/settings'])).toBe(
+      false,
+    )
+  })
 })
 
 describe('首触落地路径 landing_path', () => {

@@ -9,7 +9,8 @@
  * 2. 表单标识 `p.form`：`form@<路径>` 的路径按地址路径脱敏（f.js 对无 id / name 的表单用当前路径命名）。
  * 3. 不该含地址的已知字段（{@link PVUV_SOFT_FIELDS}：错误消息、点击摘要、表单标识）：出现地址类值时只删该字段。
  * 4. 其余字段：出现地址类值时丢弃这一条事件；批量上报只丢不合规的事件，全部丢弃时整个请求返回 null。
- * 另外，事件当前地址 `u` 属于本站应用区（含语言前缀、编码与大小写变体）或无法解码时，整条事件丢弃。
+ * 另外，事件当前地址 `u` 属于本站应用区、敏感页（敏感前缀 {@link PVUV_SENSITIVE_PATHS}，其中分享页 `/s`、分享卡片 `/share-card`
+ * 两个分享前缀任何配置都去不掉；含语言前缀、编码与大小写变体）或无法解码时，整条事件丢弃。
  * 顶层字段名默认按 {@link PVUV_KNOWN_FIELDS} 白名单放行，不认识的顶层字段删除（f.js 变化由巡检脚本报警）。
  * 白名单只管顶层：`ft`、`x`、`wv` 等容器内部的子字段名不受约束，但其中的值仍按上面的地址规则处理。
  * 正文不是 JSON、不是事件对象或事件数组时返回 null。每次删除字段、丢弃事件都会调用 `onDrop`，供调用方计数。
@@ -31,6 +32,7 @@ import {
   pvuvPrefixEnds,
   pvuvRoute,
   pvuvRouteKeys,
+  pvuvSensitivePrefixes,
   routeSegment,
   routeStartsWith,
   sameRouteKey,
@@ -70,7 +72,10 @@ export interface PvuvRewriteOptions {
   readonly knownFields?: readonly string[] | false
   /** 应用区路径前缀：只保留前缀本身，默认 {@link PVUV_APP_AREA_PREFIXES} */
   readonly appAreaPrefixes?: readonly string[]
-  /** 敏感页前缀（与浏览器门禁 pvuv-url.ts 同一份）：当前地址 `u` 在其下时丢弃整条事件，默认 {@link PVUV_SENSITIVE_PATHS} */
+  /**
+   * 敏感页前缀（与浏览器门禁 pvuv-url.ts 同一份）：当前地址 `u` 在其下时丢弃整条事件，来源等地址字段裁到前缀；
+   * 默认 {@link PVUV_SENSITIVE_PATHS}。传入时替换默认列表，但分享前缀（`/s`、`/share-card`）固定生效
+   */
   readonly sensitivePaths?: readonly string[]
   /** 删除字段或丢弃事件时调用（`path` 为字段点路径或事件序号），用于本地计数；不影响结果 */
   readonly onDrop?: (kind: PvuvDropKind, path: string) => void
@@ -285,7 +290,7 @@ function maskSegment(segment: string): string {
  * 都不会因为另一条规则重新出现。内置规则：
  * - 应用区前缀（{@link PVUV_APP_AREA_PREFIXES}）：只留前缀本身，写成配置的形式（`/APP/x`、`/zh/app/x` → `/app`），
  *   前面的语言段与后面的段都去掉（去掉的段同样不会被别的规则放回来）；
- * - 敏感前缀（{@link PVUV_SENSITIVE_PATHS}，分享页、分享卡片、认证页等）：只留前缀，其后还有段（含多余段）时写成单个 `:token`，
+ * - 敏感前缀（{@link PVUV_SENSITIVE_PATHS}，分享页、分享卡片、认证页等；分享前缀不随配置去掉）：只留前缀，其后还有段（含多余段）时写成单个 `:token`，
  *   不依赖类型与令牌的位置；
  * - 无法解码的段与像令牌的段（UUID、JWT、含 @、长串不透明标识）折叠。
  */
@@ -391,7 +396,7 @@ function rewriteRoutePath(
   // 与门禁同一个前缀比对（pvuvPrefixEnds：归一化段，配置的前缀也归一化）。归一化段与原始段数不同的路径命中时
   // 已在 rewritePvuvPath 整条折叠，到这里的命中位置与原始段一一对应
   const keys = pvuvRouteKeys(path)
-  for (const prefix of options.sensitivePaths ?? PVUV_SENSITIVE_PATHS) {
+  for (const prefix of pvuvSensitivePrefixes(options.sensitivePaths ?? PVUV_SENSITIVE_PATHS)) {
     for (const stop of pvuvPrefixEnds(route, keys, prefix, options.locales)) {
       const hasTail = route.raw.length > stop
       if (hasTail) tokens.add(stop)

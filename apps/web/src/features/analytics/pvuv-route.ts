@@ -6,14 +6,19 @@
 export const PVUV_APP_AREA_PREFIXES = ['/app', '/account', '/admin', '/api'] as const
 
 /**
- * 公开页中地址带令牌、一次性 id、回跳地址或错误信息的路由（可带语言前缀）：
+ * 分享前缀：令牌在路径里（/s/<类型>/<令牌> 分享页、/share-card/<类型>/<令牌>.png 分享卡片图片）。
+ * 固定参与敏感前缀判定，任何 `sensitivePaths` 配置都去不掉（见 {@link pvuvSensitivePrefixes}）。
+ */
+export const PVUV_SHARE_PATHS = ['/s', '/share-card'] as const
+
+/**
+ * 公开页中地址带令牌、一次性 id、回跳地址或错误信息的路由（可带语言前缀），默认的敏感前缀列表：
  * - /reset-password?token=…：重置密码令牌
  * - /accept-invitation?id=…：空间邀请 id
  * - /login、/register?redirect=…：回跳地址可能带 /accept-invitation?id=…；?error=…
  * - /forgot-password：认证流程页，与上面同组处理
  * - /verify-email?error=…：Better Auth 校验令牌后重定向到这里
- * - /s/<类型>/<令牌>：分享页，令牌在路径里
- * - /share-card/<类型>/<令牌>.png：分享卡片图片，令牌在路径里
+ * - 分享前缀 {@link PVUV_SHARE_PATHS}：/s 分享页、/share-card 分享卡片图片，令牌在路径里
  * 应用区（/app、/account、/admin、/api）整体不进 pvuv，见 {@link PVUV_APP_AREA_PREFIXES}。
  */
 export const PVUV_SENSITIVE_PATHS = [
@@ -23,9 +28,16 @@ export const PVUV_SENSITIVE_PATHS = [
   '/register',
   '/forgot-password',
   '/verify-email',
-  '/s',
-  '/share-card',
+  ...PVUV_SHARE_PATHS,
 ] as const
+
+/**
+ * 实际生效的敏感前缀：分享前缀 ∪ 配置的列表。衍生项目传入的 `sensitivePaths` 替换默认列表时，分享前缀仍然生效，
+ * 当前页在其下整条不上报、作为来源时折叠为 `/<前缀>/:token`。门禁（{@link isPvuvBlockedPath}）与改写（pvuv-rewrite.ts）都经过这里。
+ */
+export function pvuvSensitivePrefixes(configured: readonly string[]): string[] {
+  return [...new Set([...PVUV_SHARE_PATHS, ...configured])]
+}
 
 const LOCALE_LIKE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i
 
@@ -213,7 +225,7 @@ export function isPvuvAppAreaPath(
  * 这个路径的页面不进 pvuv：应用区、畸形路径（{@link isPvuvAppAreaPath}）与敏感页，变体范围同上（判定只看 {@link pvuvRouteKeys}）。
  * 服务端是否输出 pvuv 配置（pvuv.ts，按实际请求路径）、浏览器门禁（pvuv-url.ts：不插入 f.js、不转发事件）、
  * 上报改写（pvuv-rewrite.ts：当前地址 `u` 命中就丢弃整条事件；来源等地址字段命中时裁到敏感前缀，按段规则对不齐时整条折叠）共用这一个判定。
- * 衍生项目加的多段敏感前缀（如 `/members/settings`）整段比较。
+ * 衍生项目加的多段敏感前缀（如 `/members/settings`）整段比较；分享前缀固定参与（{@link pvuvSensitivePrefixes}）。
  */
 export function isPvuvBlockedPath(
   pathname: string,
@@ -224,5 +236,7 @@ export function isPvuvBlockedPath(
   if (isPvuvAppAreaPath(pathname, locales, appAreaPrefixes)) return true
   const keys = pvuvRouteKeys(pathname) ?? []
   const route = pvuvRoute(pathname, locales)
-  return sensitivePaths.some((prefix) => pvuvPrefixEnds(route, keys, prefix, locales).length > 0)
+  return pvuvSensitivePrefixes(sensitivePaths).some(
+    (prefix) => pvuvPrefixEnds(route, keys, prefix, locales).length > 0,
+  )
 }
