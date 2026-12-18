@@ -103,13 +103,13 @@ describe('installPvuvTransportGuard', () => {
     await ctx.win.fetch(
       new Request(`${API}/in`, {
         method: 'POST',
-        body: pageview(`${origin}/s/sample/${FAKE}`),
+        body: pageview(`${origin}/share-card/sample/${FAKE}.png`),
       }),
     )
     expect(ctx.fetched).toHaveLength(1)
     expect(ctx.fetched[0]?.url).toBe(`${API}/in`)
     expect(String(ctx.fetched[0]?.body)).not.toContain(FAKE)
-    expect(String(ctx.fetched[0]?.body)).toContain('/s/:token')
+    expect(String(ctx.fetched[0]?.body)).toContain('/share-card/:token')
   })
 
   it('其他地址的 fetch 原样放行', async () => {
@@ -118,9 +118,12 @@ describe('installPvuvTransportGuard', () => {
   })
 
   it('sendBeacon 改写正文；非字符串或改写失败时不发送', () => {
-    expect(ctx.win.navigator.sendBeacon(`${API}/in`, pageview(`${origin}/s/sample/${FAKE}`))).toBe(
-      true,
-    )
+    expect(
+      ctx.win.navigator.sendBeacon(
+        `${API}/in`,
+        pageview(`${origin}/share-card/sample/${FAKE}.png`),
+      ),
+    ).toBe(true)
     expect(ctx.win.navigator.sendBeacon(`${API}/in`, 'garbage')).toBe(false)
     expect(ctx.win.navigator.sendBeacon(`${API}/in`, new ctx.win.Blob([pageview(origin)]))).toBe(
       false,
@@ -325,7 +328,7 @@ describe('installPvuvTransportGuard（模板用例：注入的目标对象）', 
   const BODY = JSON.stringify({
     s: 'site',
     e: 'pageview',
-    u: 'https://a.example/reset-password?token=PVUV-TOKEN',
+    u: 'https://a.example/pricing?token=PVUV-TOKEN',
     r: 'https://a.example/s/sample/PVUV-TOKEN',
   })
 
@@ -359,7 +362,7 @@ describe('installPvuvTransportGuard（模板用例：注入的目标对象）', 
     await target.fetch(`${API}/in`, { method: 'POST', body: BODY })
     const sent = String(fetch.mock.calls[0]?.[1]?.body)
     expect(JSON.parse(sent)).toMatchObject({
-      u: 'https://a.example/reset-password',
+      u: 'https://a.example/pricing',
       r: 'https://a.example/s/:token',
     })
     expect(sent).not.toContain('PVUV-TOKEN')

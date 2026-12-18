@@ -8,6 +8,7 @@ import {
 import { getAnnouncement } from '../features/admin/settings-announcement.functions.ts'
 import { ProductAnalytics } from '../features/analytics/analytics.tsx'
 import { analyticsHeadScripts } from '../features/analytics/head.ts'
+import { pvuvPagePath } from '../features/analytics/page-path.isomorphic.ts'
 import { AnnouncementBanner } from '../features/app-shell/announcement-banner.tsx'
 import { ImpersonationBanner } from '../features/app-shell/impersonation-banner.tsx'
 import { RootError, RootNotFound } from '../features/app-shell/root-fallbacks.project.tsx'
@@ -62,6 +63,7 @@ export const Route = createRootRoute({
         templateConfig,
         loaderData?.plausible,
         loaderData && 'pvuv' in loaderData ? loaderData.pvuv : null,
+        pvuvPagePath(matches.at(-1)?.pathname ?? '/'),
       ),
     ],
   }),
