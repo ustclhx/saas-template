@@ -139,11 +139,11 @@ jobs:
           --no-bundle --no-x-provision --message "$DEPLOY_SHA"
 
       - name: Confirm deployment health and version
-        run: node scripts/staging/wait-healthy.mjs "$STAGING_URL/api/health" "$DEPLOY_SHA"
+        run: node scripts/deploy/wait-healthy.mjs "$STAGING_URL/api/health" "$DEPLOY_SHA"
 
       # P0 门禁：sitemap / canonical / 分析脚本不得指向他站（docs/analytics.md）
       - name: Check site isolation
-        run: node scripts/staging/check-site-isolation.mjs staging "$STAGING_URL"
+        run: node scripts/deploy/check-site-isolation.mjs staging "$STAGING_URL"
 
       # 本地 action 必须位于 workspace，使用发布工具版本，兼容较旧的部署提交。
       - name: Prepare Chromium installer

@@ -799,7 +799,7 @@ function plausibleChecklist(options) {
     '（未填写：在 web / jobs 的 wrangler vars 或 selfhost .env 配置 PLAUSIBLE_HOST 后才启用）'
   return [
     `为 Plausible 配置自建实例 ${host}，生产 site 为 ${options.plausibleDomain}，staging 为 ${options.plausibleDomain}-staging。首次部署后接入，手工步骤见 [Plausible 新站开通](docs/analytics.md#新站开通)`,
-    'Plausible 开关：长期词站把 template.config.ts 的 features.analytics 改为 false（或生成时 --analytics off）；发布门禁 scripts/staging/check-site-isolation.mjs 会校验脚本 site 与本环境一致',
+    'Plausible 开关：长期词站把 template.config.ts 的 features.analytics 改为 false（或生成时 --analytics off）；发布门禁 scripts/deploy/check-site-isolation.mjs 会校验脚本 site 与本环境一致',
     'GEO 链接统一带 utm_source=chatgpt 等 UTM：AI 助手流量常无 referrer，不能只靠来源页判断',
   ]
 }
@@ -1209,7 +1209,7 @@ export async function createProject(input, source = root) {
               '$1https://configure-staging-url.invalid',
             )
           }
-          if (path === 'scripts/staging/files-cors.json') {
+          if (path === 'scripts/deploy/files-cors.json') {
             text = text.replace(/https:\/\/web-staging\.[^"\s]+/g, options.url)
           }
           if (!options.billingEnabled && path === '.env.example') {

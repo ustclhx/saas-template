@@ -146,7 +146,7 @@ async function fixture(t) {
     'jobs:\n  check:\n    steps:\n      - run: pnpm check\n      - if: always()\n        run: pnpm test:create-project\n      - run: pnpm typecheck\n',
   )
   await file(
-    'scripts/staging/files-cors.json',
+    'scripts/deploy/files-cors.json',
     '{"origins":["https://web-staging.old.workers.dev"]}',
   )
   return {
@@ -1031,7 +1031,7 @@ generatorTest('生成副本改名与配置，排除各级密钥、链接和产�
   assert.match(ci, /STAGING_URL: https:\/\/configure-staging-url\.invalid/)
   assert.doesNotMatch(ci, /old\.workers\.dev/)
   assert.equal(
-    JSON.parse(await readFile(join(result.target, 'scripts/staging/files-cors.json'), 'utf8'))
+    JSON.parse(await readFile(join(result.target, 'scripts/deploy/files-cors.json'), 'utf8'))
       .origins[0],
     'https://acme.example',
   )
@@ -1102,7 +1102,7 @@ generatorTest('交付只保留项目基线与必需夹具，模板历史及远�
     'docs/runbooks/staging-neon.md',
     'docs/runbooks/production-neon.md',
     'docs/runbooks/p2-staging-preparation.md',
-    'scripts/staging/wait-healthy.mjs',
+    'scripts/deploy/wait-healthy.mjs',
   ]
   for (const path of kept) await f.file(path, 'PROJECT_BASELINE_SENTINEL')
   await f.file(
@@ -1133,7 +1133,7 @@ generatorTest('交付只保留项目基线与必需夹具，模板历史及远�
         'create-project': 'node scripts/create-project',
         'test:create-project': 'node --test scripts/create-project.test.mjs',
         'test:create-project:verify': 'node --test scripts/create-project.verify.test.mjs',
-        check: 'node scripts/staging/wait-healthy.mjs',
+        check: 'node scripts/deploy/wait-healthy.mjs',
       },
     }),
   )

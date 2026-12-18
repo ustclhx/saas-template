@@ -140,7 +140,7 @@ psql "$NEON_APP_URL" -X -c 'select key from plan order by key'
 ```sh
 pnpm --filter @saas/jobs deploy:staging
 APP_VERSION="$(git rev-parse HEAD)" pnpm --filter @saas/web deploy:staging
-node scripts/staging/wait-healthy.mjs "${STAGING_URL:?先设置本项目 staging URL}/api/health" "$(git rev-parse HEAD)"
+node scripts/deploy/wait-healthy.mjs "${STAGING_URL:?先设置本项目 staging URL}/api/health" "$(git rev-parse HEAD)"
 STAGING_URL="$STAGING_URL" pnpm --filter @saas/web exec playwright test --project staging
 ```
 

@@ -243,6 +243,15 @@ test('部署与发布的排队运行逐个保留（queue: max）', () => {
   }
 })
 
+test('模板仓库保留预发：发版门槛要求 Deploy staging 成功', () => {
+  // 只有模板本身（带发版脚本）必须有预发；新生成的衍生项目不带预发（drop-derived-staging D1）
+  if (!existsSync(join(ROOT, 'scripts/template-release.mjs'))) return
+  assert.ok(
+    existsSync(join(WORKFLOWS, 'deploy-staging.yml')),
+    '模板必须保留 .github/workflows/deploy-staging.yml：正式发布与模板发版门槛以它判断是否要求预发成功，删掉会让门禁静默放行。衍生项目才可以没有预发',
+  )
+})
+
 /** 本仓库脚本的相对 import 闭包 */
 function localImports(entries) {
   const seen = new Set()

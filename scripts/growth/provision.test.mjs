@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { runCommand } from './lib/exec.mjs'
-import { createFixtureRepo } from './lib/fixture-repo.mjs'
+import { createFixtureRepo, FIXTURE_WRANGLER } from './lib/fixture-repo.mjs'
 import { createRedactor } from './lib/redact.mjs'
 import { ArgumentError, exitCodeFor, runSteps, STATUS, selectSteps } from './lib/steps.mjs'
 import {
@@ -36,6 +37,13 @@ function fixtureRoot(files) {
   fixtureRoots.push(root)
   return root
 }
+/** 夹具配置去掉 env.staging（新生成的项目形态） */
+const WRANGLER_WITHOUT_STAGING = (() => {
+  const config = parseJsonc(FIXTURE_WRANGLER)
+  delete config.env.staging
+  return JSON.stringify(config, null, 2)
+})()
+
 const FAKE_SECRET = 'fake-secret-value-0123456789'
 
 function step(id, status, extra = {}) {
@@ -415,10 +423,23 @@ describe('目标推导', () => {
 
   it('本仓库的配置可以读取（只核对结构，不比对具体值）', async () => {
     const targets = await loadTargets({ root: ROOT })
-    assert.deepEqual(Object.keys(targets.environments), ['production', 'staging'])
+    // 新生成的项目不带预发，只有 production
+    const hasStaging = /"staging"\s*:/.test(
+      readFileSync(join(ROOT, 'apps/web/wrangler.jsonc'), 'utf8'),
+    )
+    assert.deepEqual(
+      Object.keys(targets.environments),
+      hasStaging ? ['production', 'staging'] : ['production'],
+    )
     assert.ok(Array.isArray(targets.analytics.goals))
     assert.ok(!targets.analytics.goals.includes('page_view'))
     assert.ok(Array.isArray(targets.analytics.props))
+  })
+
+  it('不带预发的项目只构造 production 目标', async () => {
+    const root = fixtureRoot({ 'apps/web/wrangler.jsonc': WRANGLER_WITHOUT_STAGING })
+    const targets = await loadTargets({ root })
+    assert.deepEqual(Object.keys(targets.environments), ['production'])
   })
 
   it('--app-url 只作用于指定环境', async () => {
@@ -429,6 +450,44 @@ describe('目标推导', () => {
     })
     assert.equal(targets.environments.production.appUrl, 'https://self.example')
     assert.equal(targets.environments.staging.appUrl, 'https://staging.example.org')
+  })
+})
+
+describe('不带预发的项目', () => {
+  async function runOn(argv) {
+    const root = fixtureRoot({ 'apps/web/wrangler.jsonc': WRANGLER_WITHOUT_STAGING })
+    const out = []
+    const err = []
+    const dir = mkdtempSync(join(tmpdir(), 'growth-'))
+    try {
+      const code = await run([...argv, '--manifest-dir', dir], {
+        root,
+        registry: makeRegistry({ p: 'ok' }),
+        env: { GROWTH_PROJECT: 'demo' },
+        keychain: {
+          read: async () => ({ ok: false, reason: 'missing', message: 'missing' }),
+          write: async () => {},
+        },
+        exec: async () => ({ code: 1, stdout: '', stderr: '' }),
+        stdout: (text) => out.push(text),
+        stderr: (text) => err.push(text),
+      })
+      return { code, out: out.join('\n'), err: err.join('\n') }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('默认 --env all 只对 production 运行', async () => {
+    const { code, out } = await runOn([])
+    assert.equal(code, 0)
+    assert.match(out, /环境 production(?!、)/)
+  })
+
+  it('显式 --env staging 报清楚的参数错误', async () => {
+    const { code, err } = await runOn(['--env', 'staging'])
+    assert.equal(code, 2)
+    assert.match(err, /没有 env\.staging/)
   })
 })
 

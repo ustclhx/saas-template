@@ -5,7 +5,7 @@ import { isPlaceholderId } from '../deploy/resources-lib.mjs'
 import { isMain } from '../lib/is-main.mjs'
 
 /**
- * add-cloud-production-neon 2.1：web / jobs 的 env.production 与 env.staging 绑定名集合一致，
+ * add-cloud-production-neon 2.1：web / jobs 的 env.production 与 env.staging（不带预发时为顶层）绑定名集合一致，
  * production 不含任何 staging 资源 ID 或名称，且不设 PAYMENT_MODE（Q9 前关闭支付）、AI_FAULT_INJECTION（生产禁止）
  * 与 UI_PREVIEW（组件预览页 /dev/ui 只在开发与 staging 开放，openspec add-ui-design-system D6）；
  * web 在开发、staging、production 都声明 RL_SHARE_CARD，且各限流 namespace_id 互不相同。
@@ -147,59 +147,23 @@ export function checkEnvs(app, config) {
   const problems = []
   const staging = config.env?.staging
   const production = config.env?.production
-  if (!staging || !production) return [`${app}: env.staging and env.production are both required`]
-  const a = bindingNames(staging)
+  if (!production) return [`${app}: env.production is required`]
+  // 绑定不从顶层继承：有预发时与 staging 比对；不带预发的项目与顶层（本地开发）比对（drop-derived-staging D4）。
+  const against = staging ? '' : ' (compared with top-level; this project has no staging)'
+  const a = bindingNames(staging ?? config)
   const b = bindingNames(production)
   for (const name of a.filter((item) => !b.includes(item)))
-    problems.push(`${app}: production is missing binding ${name}`)
+    problems.push(`${app}: production is missing binding ${name}${against}`)
   for (const name of b.filter((item) => !a.includes(item)))
-    problems.push(`${app}: production has extra binding ${name}`)
-  // 生成器占位 ID 不是真实资源，按共享判定排除（add-deploy-autoprovision 1.2，design 决策 3）。
-  const stagingIds = new Set(
-    strings(staging).filter((value) => /^[a-f0-9]{32}$/.test(value) && !isPlaceholderId(value)),
-  )
-  // 账号 ID 在两个环境中合法相同（R2 / Gateway 账号）
-  for (const value of strings(staging.vars ?? {})) stagingIds.delete(value)
-  for (const value of strings(production)) {
-    if (stagingIds.has(value))
-      problems.push(`${app}: production reuses staging resource id ${value}`)
-    if (/-staging$|workers\.dev/.test(value))
-      problems.push(`${app}: production references staging value ${value}`)
-  }
+    problems.push(`${app}: production has extra binding ${name}${against}`)
+  if (staging) problems.push(...checkStagingIsolation(app, staging, production))
   for (const key of FORBIDDEN_PRODUCTION_VARS)
     if (production.vars && key in production.vars)
       problems.push(`${app}: production must not set ${key}`)
-  // 站点串扰：staging 不得复用生产域名或分析 site，否则 sitemap / canonical / 埋点都会串站。
-  if (staging.vars?.APP_URL && staging.vars.APP_URL === production.vars?.APP_URL)
-    problems.push(`${app}: staging and production share APP_URL ${staging.vars.APP_URL}`)
-  if (
-    staging.vars?.PLAUSIBLE_DOMAIN &&
-    staging.vars.PLAUSIBLE_DOMAIN === production.vars?.PLAUSIBLE_DOMAIN
-  )
-    problems.push(
-      `${app}: staging and production share PLAUSIBLE_DOMAIN ${staging.vars.PLAUSIBLE_DOMAIN}`,
-    )
-  // 多站映射同样不得把 staging 的任何访问域名指向生产 site（含生产兜底），反之亦然。
-  for (const [environment, env] of [
-    ['staging', staging],
-    ['production', production],
-  ]) {
-    const parsed = parsePlausibleSites(env.vars?.PLAUSIBLE_SITES)
-    if (parsed.error) problems.push(`${app}: env.${environment} PLAUSIBLE_SITES ${parsed.error}`)
-  }
-  const productionSites = plausibleSiteIds(production.vars)
-  for (const site of plausibleSiteIds(staging.vars)) {
-    // 两边兜底相同已在上面报告，这里只报涉及映射的共用。
-    const bothFallback =
-      site === staging.vars?.PLAUSIBLE_DOMAIN && site === production.vars?.PLAUSIBLE_DOMAIN
-    if (productionSites.has(site) && !bothFallback)
-      problems.push(`${app}: staging and production share Plausible site ${site}`)
-  }
-  problems.push(...checkPvuvVars(app, staging.vars, production.vars))
   // 限流命名空间按账号计数：任意两个环境共用 namespace_id 会让计数串到一起。
   const environments = [
     ['top-level', config],
-    ['staging', staging],
+    ...(staging ? [['staging', staging]] : []),
     ['production', production],
   ]
   const namespaces = new Map()
@@ -232,10 +196,58 @@ export function checkEnvs(app, config) {
   return problems
 }
 
+/** 预发与生产不得共用资源与站点（只在仓库带预发时适用） */
+function checkStagingIsolation(app, staging, production) {
+  const problems = []
+  // 生成器占位 ID 不是真实资源，按共享判定排除（add-deploy-autoprovision 1.2，design 决策 3）。
+  const stagingIds = new Set(
+    strings(staging).filter((value) => /^[a-f0-9]{32}$/.test(value) && !isPlaceholderId(value)),
+  )
+  // 账号 ID 在两个环境中合法相同（R2 / Gateway 账号）
+  for (const value of strings(staging.vars ?? {})) stagingIds.delete(value)
+  for (const value of strings(production)) {
+    if (stagingIds.has(value))
+      problems.push(`${app}: production reuses staging resource id ${value}`)
+    if (/-staging$|workers\.dev/.test(value))
+      problems.push(`${app}: production references staging value ${value}`)
+  }
+  // 站点串扰：staging 不得复用生产域名或分析 site，否则 sitemap / canonical / 埋点都会串站。
+  if (staging.vars?.APP_URL && staging.vars.APP_URL === production.vars?.APP_URL)
+    problems.push(`${app}: staging and production share APP_URL ${staging.vars.APP_URL}`)
+  if (
+    staging.vars?.PLAUSIBLE_DOMAIN &&
+    staging.vars.PLAUSIBLE_DOMAIN === production.vars?.PLAUSIBLE_DOMAIN
+  )
+    problems.push(
+      `${app}: staging and production share PLAUSIBLE_DOMAIN ${staging.vars.PLAUSIBLE_DOMAIN}`,
+    )
+  // 多站映射同样不得把 staging 的任何访问域名指向生产 site（含生产兜底），反之亦然。
+  for (const [environment, env] of [
+    ['staging', staging],
+    ['production', production],
+  ]) {
+    const parsed = parsePlausibleSites(env.vars?.PLAUSIBLE_SITES)
+    if (parsed.error) problems.push(`${app}: env.${environment} PLAUSIBLE_SITES ${parsed.error}`)
+  }
+  const productionSites = plausibleSiteIds(production.vars)
+  for (const site of plausibleSiteIds(staging.vars)) {
+    // 两边兜底相同已在上面报告，这里只报涉及映射的共用。
+    const bothFallback =
+      site === staging.vars?.PLAUSIBLE_DOMAIN && site === production.vars?.PLAUSIBLE_DOMAIN
+    if (productionSites.has(site) && !bothFallback)
+      problems.push(`${app}: staging and production share Plausible site ${site}`)
+  }
+  problems.push(...checkPvuvVars(app, staging.vars, production.vars))
+  return problems
+}
+
 /** 同一环境的 web 与 jobs 必须上报到同一站点，否则服务端事件会串到别的 site。 */
 export function checkSiteVars(web, jobs) {
   const problems = []
-  for (const environment of ['staging', 'production'])
+  const environments = ['staging', 'production'].filter(
+    (environment) => web.env?.[environment] || jobs.env?.[environment],
+  )
+  for (const environment of environments)
     for (const key of ['APP_URL', 'PLAUSIBLE_DOMAIN', 'PLAUSIBLE_HOST', 'PLAUSIBLE_SITES']) {
       const a = web.env?.[environment]?.vars?.[key]
       const b = jobs.env?.[environment]?.vars?.[key]

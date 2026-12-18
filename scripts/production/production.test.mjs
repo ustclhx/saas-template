@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { checkRelease } from './check-release.mjs'
+import { checkRelease, repositoryHasStaging } from './check-release.mjs'
 import {
   checkEnvs,
   checkSiteVars,
@@ -52,6 +55,33 @@ test('production drift, staging reuse and forbidden vars are reported', () => {
   assert.ok(problems.includes('web: production references staging value email-staging'))
   assert.ok(problems.includes('web: production must not set PAYMENT_MODE'))
   assert.ok(problems.includes('web: production must not set UI_PREVIEW'))
+})
+
+test('a project without staging compares production bindings with the top level', () => {
+  for (const app of ['web', 'jobs']) {
+    const config = wrangler(app)
+    delete config.env.staging
+    assert.deepEqual(checkEnvs(app, config), [])
+  }
+  const config = wrangler('web')
+  delete config.env.staging
+  config.env.production.kv_namespaces = []
+  config.env.production.vars.AI_FAULT_INJECTION = 'enabled'
+  const problems = checkEnvs('web', config)
+  assert.ok(
+    problems.includes(
+      'web: production is missing binding kv:CACHE (compared with top-level; this project has no staging)',
+    ),
+  )
+  assert.ok(problems.includes('web: production must not set AI_FAULT_INJECTION'))
+  assert.ok(!problems.some((line) => /staging is missing|env\.staging/.test(line)))
+  const web = wrangler('web')
+  const jobs = wrangler('jobs')
+  delete web.env.staging
+  delete jobs.env.staging
+  assert.deepEqual(checkSiteVars(web, jobs), [])
+  delete web.env.production
+  assert.deepEqual(checkEnvs('web', web), ['web: env.production is required'])
 })
 
 test('generator placeholder ids shared by staging and production are not staging reuse', () => {
@@ -157,6 +187,50 @@ test('rejects a commit without a successful staging deployment of the same SHA',
     const { code, lines } = await run({ stagingRuns: async () => runs })
     assert.equal(code, 1)
     assert.match(lines[0], /no successful Deploy staging run/)
+  }
+})
+
+test('a repository without staging releases main commits that passed CI without querying staging', async () => {
+  let queried = false
+  const { code, lines } = await run({
+    hasStaging: false,
+    stagingRuns: async () => {
+      queried = true
+      return []
+    },
+  })
+  assert.equal(code, 0)
+  assert.equal(queried, false)
+  assert.match(lines[0], /has no staging deployment/)
+})
+
+test('a repository without staging still rejects commits off main or with failed CI', async () => {
+  assert.equal((await run({ hasStaging: false, isOnMain: async () => false })).code, 1)
+  const failed = await run({
+    hasStaging: false,
+    phase: 'live',
+    ciRuns: async () => [
+      {
+        head_sha: sha,
+        head_branch: 'main',
+        event: 'push',
+        status: 'completed',
+        conclusion: 'failure',
+      },
+    ],
+  })
+  assert.equal(failed.code, 1)
+})
+
+test('staging requirement follows the staging workflow file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'release-staging-'))
+  try {
+    assert.equal(repositoryHasStaging(root), false)
+    await mkdir(join(root, '.github/workflows'), { recursive: true })
+    await writeFile(join(root, '.github/workflows/deploy-staging.yml'), 'name: x\n')
+    assert.equal(repositoryHasStaging(root), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 

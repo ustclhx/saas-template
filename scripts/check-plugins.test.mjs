@@ -65,6 +65,17 @@ test('对应 Worker 的三个环境各自声明必需绑定，可选绑定允许
   assert.deepEqual(await check(), [])
 })
 
+test('不带预发的配置只检查顶层与 production，production 缺绑定仍报告', async (t) => {
+  const { web, jobs, check } = fixture(t)
+  delete web.env.staging
+  delete jobs.env.staging
+  assert.deepEqual(await check(), [])
+  delete web.env.production.durable_objects
+  assert.deepEqual(await check(), [
+    'apps/web/wrangler.jsonc env.production: plugin sample binding CONVERSATION is missing (expected durable_object)',
+  ])
+})
+
 test('逐环境报告 web 和 jobs 缺失或类型错误的绑定', async (t) => {
   const { web, jobs, check } = fixture(t)
   delete web.durable_objects

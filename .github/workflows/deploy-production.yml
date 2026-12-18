@@ -189,12 +189,19 @@ jobs:
           pnpm --filter @saas/web exec wrangler deploy --config dist/server/wrangler.json
           --no-bundle --no-x-provision --message "$DEPLOY_SHA"
 
+      # 门禁脚本取自被发布的提交；回滚到脚本迁入 scripts/deploy/ 之前的旧 tag 时用旧路径
       - name: Confirm deployment health and version
-        run: node scripts/staging/wait-healthy.mjs "$PRODUCTION_URL/api/health" "$DEPLOY_SHA"
+        run: |
+          script=scripts/deploy/wait-healthy.mjs
+          [ -f "$script" ] || script=scripts/staging/wait-healthy.mjs
+          node "$script" "$PRODUCTION_URL/api/health" "$DEPLOY_SHA"
 
       # P0 门禁：sitemap / canonical / 分析脚本不得指向他站（docs/analytics.md）
       - name: Check site isolation
-        run: node scripts/staging/check-site-isolation.mjs production "$PRODUCTION_URL"
+        run: |
+          script=scripts/deploy/check-site-isolation.mjs
+          [ -f "$script" ] || script=scripts/staging/check-site-isolation.mjs
+          node "$script" production "$PRODUCTION_URL"
 
       # 本地 action 必须位于 workspace，使用发布工具版本，兼容较旧的回滚 tag。
       - name: Prepare Chromium installer

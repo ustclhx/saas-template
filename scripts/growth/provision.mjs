@@ -39,6 +39,16 @@ import { dirtyConfigFiles } from './steps/manifest.mjs'
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 export const DEFAULT_MANIFEST_DIR = 'test-results/growth'
 
+/** `all` 只展开项目实际有的环境；显式指定不存在的环境（如不带预发的项目用 --env staging）按参数错误处理 */
+export function resolveEnvironments(options, targets) {
+  const present = options.environments.filter((name) => targets.environments?.[name])
+  if (options.env !== 'all' && present.length === 0)
+    throw new ArgumentError(
+      `apps/web/wrangler.jsonc 没有 env.${options.env}：本项目没有这个环境，去掉 --env ${options.env} 或改用 --env production`,
+    )
+  return present
+}
+
 export const USAGE = `用法：pnpm growth:provision [--env production|staging|all] [--apply]
   [--only <步骤,...> | --skip <步骤,...>] [--rotate] [--days <天>] [--project <名称>]
   [--manifest-dir <目录>] [--app-url <地址>] [--timezone <时区>] [--write-config]
@@ -222,6 +232,7 @@ export async function run(argv, deps = {}) {
     project = projectInfo.name
     targets =
       deps.targets ?? (await loadTargets({ root, appUrl: options.appUrl, appUrlEnv: options.env }))
+    options.environments = resolveEnvironments(options, targets)
     options.days = resolveDays(options.days, targets.adminMcp)
   } catch (error) {
     if (error instanceof ArgumentError || error instanceof TargetConfigError) {
