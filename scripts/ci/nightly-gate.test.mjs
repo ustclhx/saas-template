@@ -106,6 +106,19 @@ test('超时或被取消算失败', async () => {
   assert.match(result.reason, /e2e-full/)
 })
 
+test('e2e-full 拆成多个 job 时任一分片失败都算失败', async () => {
+  const shards = (failed) => [
+    ...[1, 2, 3].map((n) => job(`e2e-full / e2e-full (${n}/3)`, n === failed ? 'failure' : 'success')),
+    job('e2e-full / e2e-full (other configs)'),
+    job('e2e-full / e2e-full (results)'),
+  ]
+  const green = await gate({ runs: [run(1)], jobs: { 1: [...shards(0), ...allGreen().slice(1)] } })
+  assert.equal(green.ok, true, green.reason)
+  const red = await gate({ runs: [run(1)], jobs: { 1: [...shards(2), ...allGreen().slice(1)] } })
+  assert.equal(red.ok, false)
+  assert.match(red.reason, /e2e-full/)
+})
+
 test('只认发版提交及其祖先上的 main 运行', async (t) => {
   const cases = {
     不是祖先: run(1, { head_sha: OTHER }),

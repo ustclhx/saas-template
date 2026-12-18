@@ -162,16 +162,16 @@ jobs:
             printf '\n超时或被取消：job 没有跑完（超过 timeout-minutes，或运行被手动取消），结果不完整。看日志里最后在跑的步骤和耗时，常见原因是用例变慢或卡住、累计超过时限；不要只调大时限掩盖。\n' >> "$body_file"
           fi
           if jq -e '."e2e-full".result == "failure" or ."e2e-full".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
-            # 每一步各有报告目录：playwright-report/ 根为全量，其余在同名子目录（artifact playwright-full-report-and-traces）。
+            # 全量分 3 片，每片一个 artifact（playwright-full-report-and-traces-<片号>）；其余配置在 playwright-configs-report-and-traces 的同名子目录。
             # 空值的 output 可能不出现在 needs 中，按固定步骤列表取值。
             # 取消（含超时）时 job 可能来不及写出步骤结果，缺失的记为「无结果」而不是「未运行」；
             # 报告只在失败时上传，取消时以日志为准
             if jq -e '."e2e-full".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
               missing='无结果'
-              report_note='job 超时或被取消，报告可能没有上传，先看该 job 的日志；已上传时在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
+              report_note='job 超时或被取消，报告可能没有上传，先看各 job 的日志；已上传时全量在 artifact playwright-full-report-and-traces-<片号>，其余配置在 playwright-configs-report-and-traces 的同名子目录。'
             else
               missing='未运行'
-              report_note='报告在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
+              report_note='全量的报告在 artifact playwright-full-report-and-traces-<片号>，其余配置在 playwright-configs-report-and-traces 的同名子目录。'
             fi
             steps_line=$(jq -r --arg missing "$missing" '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents", "two-factor"]
               | map(. as $k | "\($k)=\(($o[$k] // "") | if . == "" then $missing else . end)") | join("，")' <<< "$JOB_RESULTS")
