@@ -4,6 +4,18 @@ name: E2E full
 # 大版本发版前由那里的受信 workflow 手动以 @main 调用本文件、只传入公开仓库 main 上已有的提交（docs/ci.md §8）。
 # 默认配置全量离线 e2e 分 3 片并行，subject-chat、chat-disconnect、agents、two-factor 四套独立配置在另一个 job 里依次跑（docs/ci.md §6）。
 on:
+  # 临时：分支上手动验收用时，合并前删除
+  workflow_dispatch:
+    inputs:
+      runs-on:
+        type: string
+        default: '"ubuntu-latest"'
+      repository:
+        type: string
+        default: ''
+      ref:
+        type: string
+        default: ''
   workflow_call:
     inputs:
       runs-on:
