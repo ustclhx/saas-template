@@ -10,6 +10,8 @@
 - **声明**：核心任务的防护写在 `apps/jobs/src/bulk-job-registry.ts`，计费子任务写在
   `apps/jobs/src/billing.ts` 的 `BILLING_JOBS`，插件 cron 写在 `PluginCronTask.safety`（必填）。
   只读或只写入自身状态的任务声明 `{ kind: 'none', reason }`，不进登记表。
+- **插件任务**：守卫枚举 `plugins/` 下全部插件的 cron，不看项目是否启用该插件，所以登记行不随插件开关增删，
+  关闭插件的生成项目照样保留这一行；触发列写成「<触发组>（<插件> 插件）」，标明只在启用该插件时运行。
 - **每轮上限**：代码常量，不做运行时设置。超出部分留到下一轮，并记录 `job.cap_reached` 警告日志。
 - **顺序**：候选按到期时间（或进入待处理状态的时间）升序，同一时间再按 ID，积压时不饿死最早的记录。
 - **整轮时间防护**（`@saas/shared/bulk-job` 的 `checkBulkJobTime`）：删除类任务以数据库时钟为基准，
