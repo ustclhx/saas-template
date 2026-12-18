@@ -415,38 +415,53 @@ it('租约：前一轮卡在实例查询时，后一轮领不到同一任务', a
   expect((await first).guard.processed).toBe(1)
 })
 
-it('实例查询出错：计 failed、恢复领取前的核对时间，下一轮最先重查', async () => {
-  const f = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 45 * 60_000 })
-  const other = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 44 * 60_000 })
-  const scope = [f.workspaceId, other.workspaceId]
+it('实例查询持续出错的最早一批不占满每轮上限：保留本轮核对时间，后面中断的任务照常回收，租约过后再重查', async () => {
+  const failing = [
+    await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 47 * 60_000 }),
+    await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 46 * 60_000 }),
+  ]
+  const early = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 45 * 60_000 })
+  const late = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 44 * 60_000 })
+  const failingIds = failing.map((f) => f.taskId)
+  const scope = [...failing, early, late].map((f) => f.workspaceId)
+  let lookupDown = true
+  const asked: string[][] = []
+  const round = async (cap: number) => {
+    const mine: string[] = []
+    asked.push(mine)
+    return reclaim(
+      async (instanceId) => {
+        mine.push(instanceId)
+        if (lookupDown && failingIds.includes(instanceId))
+          throw new Error('fixture lookup unavailable')
+        return true
+      },
+      cap,
+      scope,
+    )
+  }
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const first = await reclaim(
-    async (instanceId) => {
-      if (instanceId === f.taskId) throw new Error('fixture lookup unavailable')
-      return false
-    },
-    undefined,
-    scope,
-  )
+  // 第一轮（上限 2）：最早的两条都查询出错，计 failed，保留本轮核对时间
+  expect(await round(2)).toMatchObject({ reclaimed: 0, failed: 2 })
+  const rows = await sql<{ checked: string | null }[]>`
+    select orphan_checked_at::text as checked from ai_task where id in ${sql(failingIds)}`
+  expect(rows.every((row) => row.checked !== null)).toBe(true)
+  for (const f of failing) expect(await state(f)).toMatchObject(untouched)
+  // 第二轮在租约内：出错那批领不到，后面真正中断的任务被领取并回收
+  expect(await round(2)).toMatchObject({ reclaimed: 2, failed: 0 })
+  expect([...(asked[1] ?? [])].sort()).toEqual([early.taskId, late.taskId].sort())
+  // 租约过后：出错那批按核对时间排在队尾，后建的候选仍先轮到
+  const fresh = await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + 43 * 60_000 })
+  scope.push(fresh.workspaceId)
+  await expireLeases(failingIds)
+  expect(await round(1)).toMatchObject({ reclaimed: 1, failed: 0 })
+  expect(asked[2]).toEqual([fresh.taskId])
+  // 再下一轮重查出错那批：查询恢复后确认不存在并结算
+  lookupDown = false
+  expect(await round(2)).toMatchObject({ reclaimed: 2, failed: 0 })
+  expect([...(asked[3] ?? [])].sort()).toEqual([...failingIds].sort())
   vi.restoreAllMocks()
-  expect(first).toMatchObject({ reclaimed: 0, failed: 1 })
-  const [row] = await sql<{ checked: string | null }[]>`
-    select orphan_checked_at::text as checked from ai_task where id=${f.taskId}`
-  expect(row?.checked).toBeNull()
-  expect(await state(f)).toMatchObject(untouched)
-  // 上限 1：下一轮最先取到它，确认不存在后当场结算
-  const asked: string[] = []
-  const next = await reclaim(
-    async (instanceId) => {
-      asked.push(instanceId)
-      return instanceId === f.taskId
-    },
-    1,
-    scope,
-  )
-  expect(asked).toEqual([f.taskId])
-  expect(next.reclaimed).toBe(1)
-  expect((await state(f)).task.status).toBe('failed')
+  for (const f of failing) expect((await state(f)).task.status).toBe('failed')
 })
 
 it('两轮并发时原子领取，批次不相交', async () => {
@@ -471,7 +486,7 @@ it('两轮并发时原子领取，批次不相交', async () => {
   expect(new Set([...a, ...b])).toEqual(new Set(tasks.map((f) => f.taskId)))
 })
 
-it('第 1 条结算出错：其余照常结算，出错那条恢复原核对时间、下一轮最先取到', async () => {
+it('第 1 条结算出错：其余照常结算，出错那条保留本轮核对时间，租约过后再重查', async () => {
   const tasks = []
   for (let i = 0; i < 3; i++)
     tasks.push(await orphan({ ageMs: MEDIA_ORPHAN_GRACE_MS + (40 - i) * 60_000 }))
@@ -497,8 +512,11 @@ it('第 1 条结算出错：其余照常结算，出错那条恢复原核对时�
   expect(await state(broken)).toMatchObject(untouched)
   const [row] = await sql<{ checked: string | null }[]>`
     select orphan_checked_at::text as checked from ai_task where id=${broken.taskId}`
-  expect(row?.checked).toBeNull()
-  // 下一轮（上限 1）最先取到它并结算
+  expect(row?.checked).not.toBeNull()
+  // 租约内不再领取
+  expect((await reclaim(async (id) => id === broken.taskId, 1, scope)).guard.processed).toBe(0)
+  // 租约过后重查并结算
+  await expireLeases([broken.taskId])
   const next = await reclaim(async (id) => id === broken.taskId, 1, scope)
   expect(next.reclaimed).toBe(1)
   expect((await state(broken)).task.status).toBe('failed')
