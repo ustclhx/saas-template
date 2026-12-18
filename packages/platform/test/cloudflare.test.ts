@@ -271,7 +271,11 @@ describe('Cloudflare capability adapters', () => {
       })
       await expect(
         createCloudflareKv({ put: limited } as unknown as KVNamespace, retry).put('hot', 'v'),
-      ).rejects.toMatchObject({ code: 'CACHE_UNAVAILABLE', status: 503 })
+      ).rejects.toMatchObject({
+        code: 'CACHE_UNAVAILABLE',
+        status: 503,
+        details: { sameKeyRateLimited: true },
+      })
       expect(limited).toHaveBeenCalledTimes(3)
       expect(String(warn.mock.calls.at(-1)?.[0])).toContain('cache.kv.same_key_rate_limited')
 
@@ -280,7 +284,7 @@ describe('Cloudflare capability adapters', () => {
       })
       await expect(
         createCloudflareKv({ delete: down } as unknown as KVNamespace, retry).delete('k'),
-      ).rejects.toMatchObject({ code: 'CACHE_UNAVAILABLE' })
+      ).rejects.toMatchObject({ code: 'CACHE_UNAVAILABLE', details: undefined })
       expect(down).toHaveBeenCalledTimes(4)
 
       const invalid = new TypeError('Invalid expiration_ttl')

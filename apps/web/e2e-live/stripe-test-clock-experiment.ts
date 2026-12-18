@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import {
   ACCEPTANCE_TAG,
   advanceTestClockTo,
+  cleanupStaleAcceptanceClocks,
   createClockCustomer,
   createTestClock,
   customerEvents,
@@ -165,6 +166,7 @@ async function runDirection(
 }
 
 async function main() {
+  await cleanupStaleAcceptanceClocks()
   const monthly = await experimentPrice('month', 1900)
   const yearly = await experimentPrice('year', 19000)
   const results = [

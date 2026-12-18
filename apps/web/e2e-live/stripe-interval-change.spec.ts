@@ -19,6 +19,7 @@ import {
 } from './stripe-checkout.ts'
 import {
   advanceTestClockTo,
+  cleanupStaleAcceptanceClocks,
   createClockCustomer,
   createTestClock,
   customerInvoices,
@@ -49,6 +50,12 @@ test.skip(
   liveTarget === 'staging',
   'staging 不能预置测试时钟 customer 映射；改跑 stripe-test-clock-experiment.ts（平台侧）',
 )
+
+// 开始前先清掉之前几次遗留的本验收时钟（只清名字前缀匹配且超过 2 小时的），
+// 否则 30 天后 Stripe 自动删时钟会给预发推一条本库不认识的订阅删除通知。
+test.beforeAll(async () => {
+  await cleanupStaleAcceptanceClocks()
+})
 
 type LiveSql = ReturnType<typeof liveDb>
 
@@ -339,8 +346,11 @@ test('Stripe 月付 Pro 切换年付：当前周期不开票，周期末开出�
       'interval-monthly-to-yearly-period-end',
     )
   } finally {
-    if (clock) await deleteTestClock(clock.id)
-    await sql.end()
+    try {
+      if (clock) await deleteTestClock(clock.id)
+    } finally {
+      await sql.end()
+    }
   }
 })
 
@@ -370,7 +380,10 @@ test('Stripe 年付 Pro 切换月付：schedule 正确，周期末按月付续�
       'interval-yearly-to-monthly-period-end',
     )
   } finally {
-    if (clock) await deleteTestClock(clock.id)
-    await sql.end()
+    try {
+      if (clock) await deleteTestClock(clock.id)
+    } finally {
+      await sql.end()
+    }
   }
 })

@@ -68,12 +68,14 @@ export interface TestClock {
   id: string
   status: 'ready' | 'advancing' | 'internal_failure'
   frozen_time: number
+  created?: number
+  name?: string | null
 }
 
 export async function createTestClock(name: string, frozenTime = Math.floor(Date.now() / 1000)) {
   return stripeApi<TestClock>('POST', 'test_helpers/test_clocks', {
     frozen_time: frozenTime,
-    name: `saasAcceptance=${ACCEPTANCE_TAG} ${name}`.slice(0, 300),
+    name: `${ACCEPTANCE_CLOCK_NAME_PREFIX}${name}`.slice(0, 300),
   })
 }
 
@@ -102,9 +104,60 @@ export async function advanceTestClockTo(clock: TestClock, to: number) {
   return advanceTestClock(clock.id, to)
 }
 
-/** 删除测试时钟会同时删除挂在其上的 customer 与订阅；清理失败不覆盖原始断言错误 */
+/**
+ * 删除测试时钟，会同时删除挂在其上的 customer 与订阅。删除失败必须报错、不能吞掉：
+ * 遗留的时钟 30 天后会被 Stripe 自动删除，并给预发端点推一条本库不认识的 customer.subscription.deleted，
+ * 触发 webhook.failed 告警。报错写明时钟 ID 与手工清法；在 finally 里调用时它会盖过原始断言错误，
+ * 所以调用方应先记下原始错误（如有）再抛。
+ */
 export async function deleteTestClock(id: string) {
-  await stripeApi('DELETE', `test_helpers/test_clocks/${id}`).catch(() => undefined)
+  try {
+    await stripeApi('DELETE', `test_helpers/test_clocks/${id}`)
+  } catch (error) {
+    throw new Error(
+      `Stripe test clock ${id} was NOT deleted (${error instanceof Error ? error.message : 'unknown error'}). ` +
+        `Delete it manually in test mode: Dashboard → Developers → Test clocks, or ` +
+        `DELETE /v1/test_helpers/test_clocks/${id}; otherwise Stripe auto-deletes it after 30 days ` +
+        `and sends an unmatched customer.subscription.deleted to the staging webhook.`,
+    )
+  }
+}
+
+/** 本验收创建的时钟名字前缀（见 createTestClock）；只认它，不碰其他人的测试时钟 */
+export const ACCEPTANCE_CLOCK_NAME_PREFIX = `saasAcceptance=${ACCEPTANCE_TAG} `
+/** 只清超过这个年龄的旧时钟，避免误删同时在跑的另一次验收 */
+const STALE_CLOCK_AGE_SECONDS = 2 * 3600
+
+/** 名字前缀匹配本验收、且已存在超过 STALE_CLOCK_AGE_SECONDS 的时钟 */
+export function staleAcceptanceClocks(
+  clocks: TestClock[],
+  nowSeconds = Math.floor(Date.now() / 1000),
+) {
+  return clocks.filter(
+    (clock) =>
+      clock.name?.startsWith(ACCEPTANCE_CLOCK_NAME_PREFIX) === true &&
+      typeof clock.created === 'number' &&
+      nowSeconds - clock.created > STALE_CLOCK_AGE_SECONDS,
+  )
+}
+
+/** 付费验收开始时先清掉上几次遗留的本验收时钟；删除失败照样报错（带时钟 ID） */
+export async function cleanupStaleAcceptanceClocks() {
+  const clocks: TestClock[] = []
+  let startingAfter: string | undefined
+  for (let page = 0; page < 20; page++) {
+    const result = await stripeApi<{ data: TestClock[]; has_more: boolean }>(
+      'GET',
+      'test_helpers/test_clocks',
+      { limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) },
+    )
+    clocks.push(...result.data)
+    if (!result.has_more) break
+    startingAfter = result.data.at(-1)?.id
+  }
+  const stale = staleAcceptanceClocks(clocks)
+  for (const clock of stale) await deleteTestClock(clock.id)
+  return stale.length
 }
 
 /** 挂在测试时钟上的 customer；只有创建时能指定 test_clock，因此必须由验收预先建立 */

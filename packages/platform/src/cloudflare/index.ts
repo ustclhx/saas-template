@@ -87,7 +87,11 @@ async function withKvRetry(
         : 'cache.kv.unavailable',
       fields,
     )
-    throw new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })
+    throw new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', {
+      status: 503,
+      // 供缓存失败计数识别：同键限流不算持续故障（见 cache-monitor）
+      ...(error.category === 'sameKeyRateLimit' ? { details: { sameKeyRateLimited: true } } : {}),
+    })
   }
 }
 

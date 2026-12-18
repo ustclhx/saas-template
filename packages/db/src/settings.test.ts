@@ -214,6 +214,22 @@ describe('getSetting', () => {
   })
 })
 
+describe('getSetting 缓存写入失败', () => {
+  it.each([
+    ['同键限流 429', Object.assign(new Error('limited'), { code: 'CACHE_UNAVAILABLE' })],
+    ['5xx', new Error('KV PUT failed: 503')],
+  ])('%s：照样返回数据库值，只记日志', async (_name, error) => {
+    const { store } = memoryStore({ 'site.announcement': '维护中' })
+    const cache: SettingCache = {
+      get: async () => null,
+      put: async () => {
+        throw error
+      },
+    }
+    expect(await getSetting({ store, cache }, 'site.announcement')).toBe('维护中')
+  })
+})
+
 describe('ai.freeFailures', () => {
   it('默认每小时 3 次免费失败', async () => {
     const { store } = memoryStore({})
