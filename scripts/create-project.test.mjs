@@ -1441,8 +1441,9 @@ generatorTest('显式选择插件时保留默认配置段和各环境的插件�
   )
   assert.match(
     result.report,
-    /### story-agent\n[\s\S]*配置绑定 `web` 的 `STORY_AGENT`[\s\S]*配置密钥 `STORY_SECRET`/,
+    /### story-agent\n[\s\S]*配置绑定 `web` 的 `STORY_AGENT`[\s\S]*标注 story-agent 插件的密钥/,
   )
+  assert.match(result.report, /^- STORY_SECRET（story-agent 插件）$/m)
   assert.doesNotMatch(result.report, /### media|FAL_KEY|AI_MEDIA_WORKFLOW/)
   const example = await readFile(join(result.target, '.dev.vars.example'), 'utf8')
   assert.match(example, /^STORY_SECRET=$/m)
@@ -1504,13 +1505,16 @@ function productionBindings(source) {
 
 async function assertPlanMatches(summary, result) {
   assert.equal(summary.target, result.target)
-  // 预览的密钥清单与 PROJECT_SETUP.md、根目录 .dev.vars.example 出自同一份清单。
+  // 预览、PROJECT_SETUP.md 的密钥段与根目录 .dev.vars.example 的键名完全相同（双向）。
   const example = await readFile(join(result.target, '.dev.vars.example'), 'utf8')
+  const exampleKeys = [...example.matchAll(/^([A-Z][A-Z0-9_]*)=/gm)].map(([, key]) => key)
+  assert.deepEqual(exampleKeys.sort(), [...new Set([...summary.vars, ...summary.secrets])].sort())
   const report = await readFile(join(result.target, 'PROJECT_SETUP.md'), 'utf8')
-  for (const name of summary.secrets) {
-    assert.match(example, new RegExp(`^${name}=`, 'm'), `${name} 不在 .dev.vars.example`)
-    assert.ok(report.includes(name), `${name} 不在 PROJECT_SETUP.md`)
-  }
+  const heading = result.options.target === 'selfhost' ? '## 密钥（' : '## Worker Secrets'
+  const section = report.split(heading)[1]?.split('\n## ')[0]
+  assert.ok(section, `PROJECT_SETUP.md 缺少 ${heading} 段`)
+  const reportKeys = [...section.matchAll(/^- ([A-Z][A-Z0-9_]*)/gm)].map(([, key]) => key)
+  assert.deepEqual(reportKeys, summary.secrets)
   assert.deepEqual(summary.params, (await readBase(result.target)).params)
   assert.deepEqual(summary.plugins.enabled.map(({ id }) => id).sort(), result.options.plugins)
   assert.deepEqual(summary.plugins.skipped, result.options.skippedPlugins)
@@ -1702,7 +1706,8 @@ generatorTest('图片自动启用 media，selfhost 剔除未选插件的绑定�
   )
   const config = await readFile(join(result.target, 'template.config.ts'), 'utf8')
   assert.match(config, /plugins: \{ "media": \{ providers: \["fal"\] \} \}/)
-  assert.match(result.report, /### media\n[\s\S]*配置密钥 `FAL_KEY`/)
+  assert.match(result.report, /### media\n[\s\S]*标注 media 插件的密钥/)
+  assert.match(result.report, /^- FAL_KEY（media 插件）$/m)
   assert.doesNotMatch(result.report, /STORY_SECRET|### story-agent|配置绑定/)
   assert.match(notices.mock.calls[0].arguments[0], /story-agent.*仅支持 cloudflare/)
   const base = JSON.parse(await readFile(join(result.target, '.template-base.json'), 'utf8'))
