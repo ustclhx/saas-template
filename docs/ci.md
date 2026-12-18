@@ -146,10 +146,10 @@
   - **other configs**：subject-chat、disconnect、agents、two-factor 四套独立配置各自启动 dev 服务器，合计约 9–10 分钟，
     在同一个 job 里依次跑。各步骤互不影响：前一步失败时后续照常运行，每步写自己的 `--output` 与 HTML 报告子目录。新增独立配置追加到这个 job。
   - **results**：几秒钟的汇总，读全量分片合起来的结论与各配置步骤的结果，作为可复用 workflow 的 outputs（matrix 的 outputs 只留最后一个成功分片的值，不能用来报失败）。
-- 各 job 时限 30 分钟。所有步骤都用 `list` 报告逐条打印用例耗时，变慢时从日志直接找出慢用例。失败时上传报告：
+- 时限：3 个分片与 other configs 各 30 分钟（实测最慢 13 分钟，留两倍余量）；results 只读结论，5 分钟。所有步骤都用 `list` 报告逐条打印用例耗时，变慢时从日志直接找出慢用例。失败时上传报告：
   全量每片一个 artifact `playwright-full-report-and-traces-<片号>`，其余配置在 `playwright-configs-report-and-traces` 的同名子目录。
-- `notify-failure` 的 issue 标题列出失败部分，如 `e2e-full（chat-disconnect） 失败`、`e2e-full（full） 失败`（哪一片看各 job），
-  正文写出每部分结果；括号为空说明失败在安装等 e2e 之外的步骤。job 超时或被取消（结果为 `cancelled`）同样开 issue，
+- `notify-failure` 的 issue 标题列出未通过的部分及其结论，如 `e2e-full（2/3 超时或被取消） 超时或被取消`、`e2e-full（chat-disconnect 失败） 失败`：
+  片号与配置名取自本次运行的 job 记录（文案由 `scripts/ci/nightly-failure.mjs` 生成，有单元测试），正文写出每一片与每套配置的结果；括号为空说明失败在安装等 e2e 之外的步骤。job 超时或被取消（结果为 `cancelled`）同样开 issue，
   标为「超时或被取消」，正文提示看最后在跑的步骤与耗时。取消时 job 可能来不及写出步骤结果（正文记为「无结果」，标题也可能没有括号里的步骤名），
   Playwright 报告也只在失败时上传，以该 job 的日志为准。
 - 自建 Mac 只有一台执行机，这几个 job 在上面依次排队跑，总时长与拆分前相近。
@@ -169,7 +169,8 @@
   打版本号前跑发版闸门 `node scripts/ci/nightly-gate.mjs <发版提交> --version <x.y.z>`，`Template release` workflow 在标签上再跑一次同一检查：
   - **所有版本**：发版提交或它在 main 上的祖先最近一次**完整**的 Nightly，同一次运行里四项全绿。只跑部分 job 的手动运行、
     按频率全部跳过的定时运行不算完整，会被跳过，不同运行的结果不拼在一起；同一运行里重跑失败项后按最新结果算。
-    最近一次完整运行有失败时只重跑失败项（§7）直到全绿。
+    最近一次完整运行有失败时只重跑失败项（§7）直到全绿。拆分后的 `e2e-full` 要每一片、other configs 与 results 都在且成功，
+    缺片、某片被跳过或只剩 results 成功都不算通过；拆分前只有一个 `e2e-full` job 的旧运行照常认。
   - **MINOR 及以上（版本号末位为 0）**：发版提交上还要有 Mac 跑的 `nightly-mac/e2e-full`、`nightly-mac/e2e-multi-tenant` 都成功（§8）。
     准备大版本时，确定发版提交后在私有仓库手动触发一次：`gh workflow run nightly-mac.yml --repo <私有仓库> -f sha=<发版提交完整 SHA>`
     （Mac 需开机、不休眠，约 40 分钟），两项全绿再打标签；失败时修复后在新的发版提交上重新触发。

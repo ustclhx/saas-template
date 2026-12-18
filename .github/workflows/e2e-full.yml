@@ -198,6 +198,8 @@ jobs:
   # 汇总结果：full 取 3 个分片合起来的 job 结论（任一片失败即 failure，超时或被取消为 cancelled）；
   # matrix job 的 outputs 只保留最后一个成功分片写的值，不能用来报失败，所以在这里读 needs 的结论。
   # 其余取 configs job 各步骤的结果（success / failure / skipped；前置步骤失败或 job 被取消时为空）。不检出、不运行被测代码。
+  # full 只有合并后的结论；Nightly 的问题单另读本次运行的 job 记录，写明具体哪一片、哪套配置失败或超时（scripts/ci/nightly-failure.mjs）。
+  # 发版闸门同样逐项核验每一片、configs 与本 job（scripts/ci/nightly-gate.mjs）。
   results:
     name: e2e-full (results)
     needs: [full, configs]
