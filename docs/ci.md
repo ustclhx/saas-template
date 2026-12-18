@@ -142,25 +142,32 @@
 
 | 配置 | PR CI | nightly | 其他 |
 | --- | --- | --- | --- |
-| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell、account-switch（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | `staging` project 在 `deploy-staging`，`production` project 在 `deploy-production`（`v*` tag） |
+| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量（分 3 片并行）；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell、account-switch（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | `staging` project 在 `deploy-staging`，`production` project 在 `deploy-production`（`v*` tag） |
 | `playwright.smoke.config.ts` | `e2e-smoke`（只在合并前整套检查与 main 全量） | 否 | — |
-| `playwright.subject-chat.config.ts` | 否 | `e2e-full` 的一步 | — |
-| `playwright.disconnect.config.ts` | 否 | `e2e-full` 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
-| `playwright.agents.config.ts` | 否 | `e2e-full` 的一步；插件解析结果中没有 agents 时跳过 | 改 agents 插件或升级其 SDK 时本地先跑 |
-| `playwright.two-factor.config.ts` | 否 | `e2e-full` 的一步 | 改登录页、两步验证或升级 Better Auth 时本地先跑 |
+| `playwright.subject-chat.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | — |
+| `playwright.disconnect.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
+| `playwright.agents.config.ts` | 否 | `e2e-full` 中 other configs job 的一步；插件解析结果中没有 agents 时跳过 | 改 agents 插件或升级其 SDK 时本地先跑 |
+| `playwright.two-factor.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | 改登录页、两步验证或升级 Better Auth 时本地先跑 |
 | `playwright.selfhost.config.ts` | `Selfhost disabled features`（打「可以合并」且按路径触发） | 否 | main push 按路径、`template-v*` 标签必跑 |
 | `playwright.pvuv.config.ts` | 否 | 否（nightly 只跑 `pvuv-fjs-check` 哈希巡检） | 按需，时机见下 |
 | `playwright.touch-targets.config.ts` | 否 | 否 | 按需截图，时机见下 |
 | `playwright.stripe.config.ts`（`e2e-live/`） | 否 | 否 | 需要真实 Stripe 测试凭据与 `stripe listen`，时机见下 |
 
-- `e2e-full` 的各步骤互不影响：前一步失败时后续照常运行，每步有自己的 `--output` 与 HTML 报告子目录
-  （全量在 `test-results/`、`playwright-report/` 根，其余在同名子目录，失败时一并上传）。只能在全量步骤之后追加新步骤，
-  Playwright 运行前会清空自己的输出目录。`notify-failure` 的 issue 标题列出失败步骤，如 `e2e-full（chat-disconnect） 失败`，
-  正文写出每步结果；括号为空说明失败在安装、构建等 e2e 之外的步骤。job 超时或被取消（结果为 `cancelled`）同样开 issue，
+- `e2e-full` 由并行的几个 job 组成，每个 job 有自己的 runner、临时数据库和 dev 服务器，不跑生产构建（CI 的 `build` 已覆盖）：
+  - **全量 3 片**（`e2e-full (1/3)` … `(3/3)`）：默认配置 `workers: 1` 串行（认证入口按 IP 限流），单个 runner 跑完 158 条要 23–33 分钟，
+    按测试文件 `--shard` 分 3 片；每片多出约 1 分钟的安装与迁移。用例必须不依赖其他文件留下的数据（分片后各自从空库开始）。
+    Playwright 按用例条数、文件名顺序连续切片，耗时最长的 admin-*、ai-chat、ai-media 都落在第 1 片，它最慢（2026-12-18 实测：centralus 13 分 2 秒，另两片 6–8 分钟；eastus 15 分 32 秒，另两片 9–10 分钟）。
+    用例增多后最慢一片接近 20 分钟时加片数，不调大时限。
+  - **other configs**：subject-chat、disconnect、agents、two-factor 四套独立配置各自启动 dev 服务器，合计约 9–10 分钟，
+    在同一个 job 里依次跑。各步骤互不影响：前一步失败时后续照常运行，每步写自己的 `--output` 与 HTML 报告子目录。新增独立配置追加到这个 job。
+  - **results**：几秒钟的汇总，读全量分片合起来的结论与各配置步骤的结果，作为可复用 workflow 的 outputs（matrix 的 outputs 只留最后一个成功分片的值，不能用来报失败）。
+- 时限：3 个分片与 other configs 各 30 分钟；results 只读结论，5 分钟。最慢的是第 1 片，同一份代码随机房不同：2026-12-18 分到 centralus 时 13 分 2 秒，分到 eastus 时 15 分 32 秒（eastus 一向慢约 30%），离时限约一倍余量。所有步骤都用 `list` 报告逐条打印用例耗时，变慢时从日志直接找出慢用例。失败时上传报告：
+  全量每片一个 artifact `playwright-full-report-and-traces-<片号>`，其余配置在 `playwright-configs-report-and-traces` 的同名子目录。
+- `notify-failure` 的 issue 标题列出未通过的部分及其结论，如 `e2e-full（2/3 超时或被取消） 超时或被取消`、`e2e-full（chat-disconnect 失败） 失败`：
+  片号取自本次运行的 job 记录，other configs 超时、步骤来不及写结果时按 job 记录里的步骤补出配置名（文案由 `scripts/ci/nightly-failure.mjs` 生成，有单元测试；片数与步骤名和 `e2e-full.yml` 一致也由该测试核对，发版闸门按同一份片数核验），正文写出每一片与每套配置的结果；括号为空说明失败在安装等 e2e 之外的步骤。job 超时或被取消（结果为 `cancelled`）同样开 issue，
   标为「超时或被取消」，正文提示看最后在跑的步骤与耗时。取消时 job 可能来不及写出步骤结果（正文记为「无结果」，标题也可能没有括号里的步骤名），
   Playwright 报告也只在失败时上传，以该 job 的日志为准。
-- 在 `e2e-full` 中，disconnect 与 agents 本地实测各约 2 分钟（agents 含首次编译，webServer 超时 240 秒），two-factor 约 3 分钟，
-  不另起 runner，省去重复的安装与迁移。
+- 自建 Mac 只有一台执行机，这几个 job 在上面依次排队跑，总时长与拆分前相近。
 
 按需配置不进 CI，下列改动在本地运行并在 PR 描述写明结果：
 
@@ -177,7 +184,8 @@
   打版本号前跑发版闸门 `node scripts/ci/nightly-gate.mjs <发版提交> --version <x.y.z>`，`Template release` workflow 在标签上再跑一次同一检查：
   - **所有版本**：发版提交或它在 main 上的祖先最近一次**完整**的 Nightly，同一次运行里四项全绿。只跑部分 job 的手动运行、
     按频率全部跳过的定时运行不算完整，会被跳过，不同运行的结果不拼在一起；同一运行里重跑失败项后按最新结果算。
-    最近一次完整运行有失败时只重跑失败项（§7）直到全绿。
+    最近一次完整运行有失败时只重跑失败项（§7）直到全绿。拆分后的 `e2e-full` 要每一片、other configs 与 results 都在且成功，
+    缺片、某片被跳过或只剩 results 成功都不算通过；拆分前只有一个 `e2e-full` job 的旧运行照常认。
   - **MINOR 及以上（版本号末位为 0）**：发版提交上还要有 Mac 跑的 `nightly-mac/e2e-full`、`nightly-mac/e2e-multi-tenant` 都成功（§8）。
     准备大版本时，确定发版提交后在私有仓库手动触发一次：`gh workflow run nightly-mac.yml --repo <私有仓库> -f sha=<发版提交完整 SHA>`
     （Mac 需开机、不休眠，约 40 分钟），两项全绿再打标签；失败时修复后在新的发版提交上重新触发。
