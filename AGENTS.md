@@ -101,6 +101,12 @@ config/db 不反向依赖 platform。业务包之间允许依赖，检查器没�
 持续开发使用根 package.json 的 dev 脚本，启动 web 与 jobs；停止时仅结束自己启动的进程。
 新项目生成与自检见 [创建项目](docs/create-project.md)。
 
+## 向模板反馈问题
+
+在由本模板生成的衍生项目（根目录有 `.template-base.json`）里，发现疑似模板缺陷时，先起草一份脱敏报告：
+模板版本与 SHA（取自 `.template-base.json`）、运行目标（cloudflare 或 selfhost）、启用的插件、最小复现、本项目里已用的修法。
+不写密钥、云资源 ID、账号、本机路径和真实用户数据。先给使用者看，经同意后再提交到模板仓库，或交给模板维护会话。
+
 ## OpenSpec 工作流
 
 需求探索、提案、实施、同步与归档分别使用 `.agents/skills/openspec-*` 中对应的技能。
