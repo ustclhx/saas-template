@@ -21,10 +21,12 @@
  * 首触字段 `ft.*` 只删该字段（首触存在 Cookie 里，丢整条事件会让这个访客之后的事件全部丢失），其他字段按地址规则处理。
  */
 
+import { ANALYTICS_UNSET } from '@saas/shared/analytics'
 import {
   hasEmptySegment,
-  isPvuvAppAreaPath,
+  isPvuvBlockedPath,
   PVUV_APP_AREA_PREFIXES,
+  PVUV_SENSITIVE_PATHS,
   pvuvRoute,
   routeSegment,
   routeStartsWith,
@@ -64,6 +66,8 @@ export interface PvuvRewriteOptions {
   readonly knownFields?: readonly string[] | false
   /** 应用区路径前缀：只保留前缀本身，默认 {@link PVUV_APP_AREA_PREFIXES} */
   readonly appAreaPrefixes?: readonly string[]
+  /** 敏感页前缀（与浏览器门禁 pvuv-url.ts 同一份）：当前地址 `u` 在其下时丢弃整条事件，默认 {@link PVUV_SENSITIVE_PATHS} */
+  readonly sensitivePaths?: readonly string[]
   /** 删除字段或丢弃事件时调用（`path` 为字段点路径或事件序号），用于本地计数；不影响结果 */
   readonly onDrop?: (kind: PvuvDropKind, path: string) => void
 }
@@ -74,7 +78,7 @@ export const PVUV_KEPT_QUERY_PARAMS = [
   'utm_campaign',
   'utm_term',
   'utm_content',
-  // f.js 在每页插入指向 `?__pvhp=1` 的隐藏链接识别爬虫，保留它 pvuv 才能剔除这部分流量
+  // f.js 在每页插入指向 `?__pvhp=1` 的隐藏链接识别爬虫，保留它 pvuv 才能剔除这部分流量。
   '__pvhp=1',
 ] as const
 
@@ -374,21 +378,22 @@ function isOwnUrl(url: URL, base: URL, options: PvuvRewriteOptions): boolean {
 }
 
 /**
- * 事件当前地址 `u` 是本站应用区或无法解码的路径（与浏览器门禁 pvuv-url.ts 同一判定）。
- * f.js 已加载后客户端跳进 `/zh/app/…`、`/%61pp/…`、`/APP/…` 这类地址时，data-exclude（区分大小写、不解码）拦不住，
- * 这里丢弃整条事件；其他事件里作为来源 `r` 出现的这类地址照常按路径规则脱敏后保留。
+ * 事件当前地址 `u` 是本站不进 pvuv 的页面：应用区、敏感页或无法判断的路径（与浏览器门禁 pvuv-url.ts 同一判定
+ * isPvuvBlockedPath）。f.js 已加载后客户端跳进 `/zh/app/…`、`/%61pp/…`、`/APP/…`、`/Login`、`/zh/S/…` 这类地址时，
+ * data-exclude（区分大小写、不解码）拦不住，这里丢弃整条事件；其他事件里作为来源 `r` 出现的这类地址照常按路径规则脱敏后保留。
  */
-function isAppAreaEvent(value: unknown, options: PvuvRewriteOptions): boolean {
+function isBlockedPageEvent(value: unknown, options: PvuvRewriteOptions): boolean {
   if (typeof value !== 'string') return false
   try {
     const base = new URL(options.origin)
     const url = new URL(normalize(value).trim(), base)
     return (
       isOwnUrl(url, base, options) &&
-      isPvuvAppAreaPath(
+      isPvuvBlockedPath(
         url.pathname,
         options.locales,
         options.appAreaPrefixes ?? PVUV_APP_AREA_PREFIXES,
+        options.sensitivePaths ?? PVUV_SENSITIVE_PATHS,
       )
     )
   } catch {
@@ -478,6 +483,9 @@ function walk(
   const sitePath = ctx.pathFields.has(path)
   if (sitePath || ctx.urlFields.has(path)) {
     if (value === undefined || value === null) return undefined
+    // 站内路径字段的显式缺省值（没有首触记录时 analyticsProps 填 `(none)`）不是路径：省略该字段，
+    // 不折叠成 `/:token`，否则「没有首触」会和「落地路径被隐私折叠」混在同一项
+    if (sitePath && value === ANALYTICS_UNSET) return undefined
     const rewritten = sitePath
       ? rewritePvuvSitePath(value, ctx.options)
       : rewritePvuvUrl(value, ctx.options)
@@ -529,7 +537,7 @@ function rewriteEvent(event: unknown, index: number, ctx: Context): Json | undef
     if (typeof event !== 'object' || event === null || Array.isArray(event)) throw DROP_EVENT
     const record = event as Record<string, unknown>
     if (typeof record.s !== 'string' || typeof record.e !== 'string') throw DROP_EVENT
-    if (isAppAreaEvent(record.u, ctx.options)) throw DROP_EVENT
+    if (isBlockedPageEvent(record.u, ctx.options)) throw DROP_EVENT
     const known =
       ctx.options.knownFields === false
         ? null

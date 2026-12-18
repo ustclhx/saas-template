@@ -7,6 +7,7 @@ import {
   rewritePvuvSitePath,
   rewritePvuvUrl,
 } from './pvuv-rewrite.ts'
+import { pvuvPathAllowed } from './pvuv-url.ts'
 
 const origin = 'https://arcanumber.com'
 const options = { origin }
@@ -591,6 +592,82 @@ describe('rewritePvuvReport 应用区事件', () => {
   })
 })
 
+describe('rewritePvuvReport 敏感页事件', () => {
+  const drops: string[] = []
+  const withDrops = { origin, locales: ['en', 'zh'], onDrop: (kind: string) => drops.push(kind) }
+  const sensitive = [
+    `/s/sample/${FAKE}`,
+    `/zh/S/sample/${FAKE}`,
+    `/%73/sample/${FAKE}`,
+    '/Login?redirect=%2Faccept-invitation%3Fid%3Dx',
+    `/ZH/Reset-Password?token=${FAKE}`,
+    `/accept-invitation?id=${FAKE_ID}`,
+    '/zh/verify-email?error=x',
+  ]
+
+  it('f.js 已加载后客户端跳进分享页或认证页（含语言前缀、编码与大小写变体）：该页事件整条丢弃', () => {
+    for (const path of sensitive) {
+      drops.length = 0
+      expect(
+        rewritePvuvReport(
+          JSON.stringify(event({ u: `${origin}${path}`, r: `${origin}/pricing` })),
+          withDrops,
+        ),
+        path,
+      ).toBeNull()
+      expect(drops, path).toEqual(['event'])
+    }
+  })
+
+  it('与浏览器门禁同一判定：门禁拒绝的路径事件丢弃，放行的保留', () => {
+    for (const path of [...sensitive, '/pricing', '/slides', '/blog/login-tips', '/zh/pricing']) {
+      const out = rewritePvuvReport(JSON.stringify(event({ u: `${origin}${path}` })), withDrops)
+      expect(out === null, path).toBe(!pvuvPathAllowed(path.split('?')[0] ?? '', ['en', 'zh']))
+    }
+  })
+
+  it('批量上报只丢敏感页那条；下一页把它作为来源时按路径规则脱敏后保留', () => {
+    const body = JSON.stringify([
+      event({ u: `${origin}/zh/S/sample/${FAKE}`, r: `${origin}/pricing` }),
+      event({ u: `${origin}/pricing`, r: `${origin}/zh/S/sample/${FAKE}` }),
+      event({ u: `${origin}/`, r: `${origin}/Login?redirect=%2Fapp%2F${FAKE}` }),
+    ])
+    const out = JSON.parse(rewritePvuvReport(body, withDrops) as string)
+    expect(out).toHaveLength(2)
+    expect(out[0]).toMatchObject({ u: `${origin}/pricing`, r: `${origin}/zh/S/:token` })
+    expect(out[1]).toMatchObject({ u: `${origin}/`, r: `${origin}/Login` })
+    expect(JSON.stringify(out)).not.toContain(FAKE)
+  })
+})
+
+describe('首触落地路径 landing_path', () => {
+  function landing(value: string) {
+    const out = rewritePvuvReport(
+      JSON.stringify(
+        event({ e: 'signup_start', u: `${origin}/`, p: { landing_path: value, plan: 'pro' } }),
+      ),
+      { origin },
+    )
+    return JSON.parse(out as string).p
+  }
+
+  it('没有首触记录（缺省值 (none)）时省略该字段，不折叠成 /:token', () => {
+    expect(landing('(none)')).toEqual({ plan: 'pro' })
+  })
+
+  it('正常路径照常记录', () => {
+    expect(landing('/pricing?utm_source=x')).toEqual({ landing_path: '/pricing', plan: 'pro' })
+  })
+
+  it('无法安全记录的路径隐私折叠为 /:token', () => {
+    expect(landing(`/${encodeURIComponent('八字')}`)).toEqual({
+      landing_path: '/:token',
+      plan: 'pro',
+    })
+    expect(landing('/八字')).toEqual({ landing_path: '/:token', plan: 'pro' })
+  })
+})
+
 describe('rewritePvuvReport', () => {
   it('页面浏览：u、r 与 first-touch 的 r 都改写', () => {
     const body = JSON.stringify(
@@ -615,7 +692,7 @@ describe('rewritePvuvReport', () => {
     const drops: string[] = []
     const out = rewritePvuvReport(
       JSON.stringify([
-        event({ e: 'page_leave', u: `${origin}/s/sample/${FAKE}` }),
+        event({ e: 'page_leave', u: `${origin}/share-card/sample/${FAKE}.png` }),
         event({ u: `${origin}/`, r: `${origin}/s/sample/${FAKE}` }),
         event({ e: 'custom', u: `${origin}/`, p: { other: `/s/sample/${FAKE}` } }),
         { e: 'no-site' },

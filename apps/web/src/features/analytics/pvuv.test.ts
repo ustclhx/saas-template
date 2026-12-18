@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'en' }))
 
 import { templateConfig } from '../../server/template-config.ts'
+import { NOT_FOUND_PATH } from '../i18n/app-area.ts'
 import { analyticsHeadScripts } from './head.ts'
 import { loadPvuv, PVUV_CONFIG_ID, PVUV_EXCLUDE, pvuvHeadScript } from './pvuv.ts'
 import { resetPvuvTransportGuardForTest } from './pvuv-transport.ts'
@@ -117,6 +118,8 @@ describe('pvuv 头部配置', () => {
       '/verify-email',
       '/s/sample/PVUV-TOKEN',
       '/zh/s/sample/PVUV-TOKEN',
+      // 守卫把 /zh/app/…、非管理员访问的 /admin/… 改写到这里渲染 404，原地址是应用区
+      NOT_FOUND_PATH,
     ])
       expect(pvuvHeadScript(pathname, multi)).toEqual([])
     for (const pathname of ['/', '/zh/pricing', '/slides', '/blog/login-tips'])

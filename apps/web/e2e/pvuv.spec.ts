@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 
 /**
  * pvuv 敏感地址（add-growth-autoprovision 决策 7）：有 pvuv 配置时，打开带令牌 / 一次性 id 的页面，再客户端跳到普通公开页，
@@ -17,6 +18,10 @@ const PERSONAL = 'pvuv-e2e-person@example.com'
 const SECRETS = [TOKEN, INVITE, PERSONAL, encodeURIComponent(PERSONAL)]
 /** f.js 事件里的地址字段（与 pvuv-rewrite.ts 的 PVUV_URL_FIELDS、PVUV_PATH_FIELDS 对应） */
 const URL_FIELDS = ['u', 'r', 'ft.r', 'p.referrer', 'p.href', 'p.url', 'p.landing_path']
+/** 语言前缀用例用模板配置里的第一个非默认语言（衍生项目不一定有 zh）；未启用多语言或只有一种语言时不测前缀写法 */
+const PREFIX_LOCALE = templateConfig.i18n.enabled
+  ? templateConfig.i18n.locales.find((locale) => locale !== templateConfig.i18n.defaultLocale)
+  : undefined
 
 function field(event: Record<string, unknown>, path: string): unknown {
   return path
@@ -155,6 +160,18 @@ test('敏感页不输出配置、不加载 f.js；跳到普通公开页后，上
   await expectPvuvScriptsAfterInit(page, 1)
   await expect.poll(scripts).toBeGreaterThan(0)
 
+  // 应用区地址的 404（守卫改写后渲染，服务端只看得到 404 路径）同样不输出配置；普通不存在的公开地址照常输出
+  for (const path of [
+    '/admin/pvuv-e2e-space',
+    ...(PREFIX_LOCALE ? [`/${PREFIX_LOCALE.toLowerCase()}/app/pvuv-e2e-space`] : []),
+  ]) {
+    const response = await page.goto(path)
+    expect(response?.status(), path).toBe(404)
+    await expect(pvuvConfig(page), path).toHaveCount(0)
+  }
+  expect((await page.goto('/pvuv-e2e-missing'))?.status()).toBe(404)
+  await expect(pvuvConfig(page)).toHaveCount(1)
+
   // 2. 直接打开敏感页（邮件链接的形态）：不输出配置、不插入 f.js；再客户端跳到普通公开页
   for (const path of [
     `/reset-password?token=${TOKEN}`,
@@ -205,7 +222,14 @@ test('f.js 已在运行时客户端跳进带语言前缀或大小写变体的应
   await waitForReport('pageview', '/')
   // data-exclude 只认小写、未编码、无语言前缀的 /app：这些地址 f.js 照常发出页面浏览，由改写阶段丢弃。
   // 模板路由器会去掉语言前缀、应用区要登录，所以直接 pushState（f.js 监听的正是 history 变化）模拟单页应用跳进去
-  for (const path of ['/zh/app/pvuv-e2e-space', '/APP/pvuv-e2e-space', '/%61pp/pvuv-e2e-space']) {
+  const appPaths = ['/APP/pvuv-e2e-space', '/%61pp/pvuv-e2e-space']
+  // 带语言前缀（大写变体）的应用区：/zh/app/…、/ZH/ACCOUNT/… 这类
+  if (PREFIX_LOCALE)
+    appPaths.unshift(
+      `/${PREFIX_LOCALE.toLowerCase()}/app/pvuv-e2e-space`,
+      `/${PREFIX_LOCALE.toUpperCase()}/ACCOUNT/pvuv-e2e-space`,
+    )
+  for (const path of appPaths) {
     await page.evaluate((target) => history.pushState(null, '', target), path)
     await navigateClient(page, '/pricing')
     await waitForReport('pageview', '/pricing', { allowDrops: true })
@@ -222,11 +246,46 @@ test('f.js 已在运行时客户端跳进带语言前缀或大小写变体的应
   const events = parseReports(reports)
   expect(JSON.stringify(events)).not.toContain('pvuv-e2e-space')
   for (const event of events)
-    expect(reportPath(event.u), String(event.e)).not.toMatch(/^\/(?:zh\/)?app\b/i)
+    expect(reportPath(event.u), String(event.e)).not.toMatch(/^\/(?:[^/]+\/)?(?:app|account)\b/i)
   const referrers = events
     .filter((event) => event.e === 'pageview' && reportPath(event.u) === '/pricing')
     .map((event) => reportPath(event.r))
   expect(referrers).toContain('/app')
+  if (PREFIX_LOCALE) expect(referrers).toContain('/account')
+})
+
+test('f.js 已在运行时客户端跳进大小写变体的分享页与认证页：该页事件整条丢弃，下一页来源脱敏', async ({
+  page,
+}) => {
+  test.setTimeout(180_000)
+  const { reports, waitForReport } = await interceptPvuv(page)
+  await page.goto('/')
+  await expect(pvuvScript(page)).toHaveCount(1, { timeout: 60_000 })
+  await waitForReport('pageview', '/')
+  // data-exclude 区分大小写：这些地址 f.js 照常发出页面浏览，由改写阶段按门禁同一判定（isPvuvBlockedPath）丢弃。
+  // 带语言前缀的写法由 pvuv-rewrite.test.ts 覆盖：停在带前缀的地址时客户端跳转会被改写到同一语言，等不到 /pricing
+  const sensitive = [`/S/sample/${TOKEN}`, `/Login?redirect=%2Fapp%2F${TOKEN}`]
+  for (const path of sensitive) {
+    await page.evaluate((target) => history.pushState(null, '', target), path)
+    await navigateClient(page, '/pricing')
+    await waitForReport('pageview', '/pricing', { allowDrops: true })
+    await navigateClient(page, '/')
+    await waitForReport('pageview', '/', { allowDrops: true })
+  }
+  const counts = await page.evaluate(
+    () => (window as unknown as { __pvuvDropped?: Record<string, number> }).__pvuvDropped ?? {},
+  )
+  expect(counts.events ?? 0, '敏感页事件应被丢弃').toBeGreaterThan(0)
+  await page.goto('about:blank')
+  const events = parseReports(reports)
+  expect(JSON.stringify(events)).not.toContain(TOKEN)
+  for (const event of events)
+    expect(reportPath(event.u), String(event.e)).not.toMatch(/^\/(?:s|login)\b/i)
+  const referrers = events
+    .filter((event) => event.e === 'pageview' && reportPath(event.u) === '/pricing')
+    .map((event) => reportPath(event.r))
+  expect(referrers).toContain('/S/:token')
+  expect(referrers).toContain('/Login')
 })
 
 test('自定义事件、外链点击与 not_found：属性与来源里的地址同样改写，不含令牌与个人数据', async ({

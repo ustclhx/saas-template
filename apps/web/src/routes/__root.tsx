@@ -11,7 +11,7 @@ import { analyticsHeadScripts } from '../features/analytics/head.ts'
 import { AnnouncementBanner } from '../features/app-shell/announcement-banner.tsx'
 import { ImpersonationBanner } from '../features/app-shell/impersonation-banner.tsx'
 import { RootError, RootNotFound } from '../features/app-shell/root-fallbacks.project.tsx'
-import { isAppAreaPath } from '../features/i18n/app-area.ts'
+import { isAppAreaPath, NOT_FOUND_PATH } from '../features/i18n/app-area.ts'
 import { getDocumentLang } from '../features/i18n/document-lang.isomorphic.ts'
 import { LanguageAssist } from '../features/i18n/language-assist.tsx'
 import { LanguageControls } from '../features/i18n/language-controls.tsx'
@@ -27,6 +27,9 @@ export const Route = createRootRoute({
   beforeLoad: ({ location }) => ({
     htmlAttributes: getHtmlAttributes(location.pathname),
     documentLang: getDocumentLang(location.pathname),
+    // 守卫改写到 NOT_FOUND_PATH 的 404 只匹配根路由（head 里的路径是 `/`），记下来让 head 按原地址属应用区处理；
+    // 只在这种页面加这个键，其余页面的水合数据不变
+    ...(location.pathname === NOT_FOUND_PATH ? { gatedNotFound: true as const } : {}),
   }),
   loader: async () => {
     // 公开页不为可选数据等冷库：公告读库有 500 ms 截止（server/optional-read.ts），超时按「暂未读到」返回，
@@ -58,7 +61,9 @@ export const Route = createRootRoute({
     scripts: [
       { children: themeInitScript() },
       ...analyticsHeadScripts(
-        matches.at(-1)?.pathname ?? '/',
+        (matches[0]?.context as { gatedNotFound?: true } | undefined)?.gatedNotFound
+          ? NOT_FOUND_PATH
+          : (matches.at(-1)?.pathname ?? '/'),
         templateConfig,
         loaderData?.plausible,
         loaderData && 'pvuv' in loaderData ? loaderData.pvuv : null,

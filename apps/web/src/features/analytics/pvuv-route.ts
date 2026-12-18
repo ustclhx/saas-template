@@ -5,6 +5,26 @@
 
 export const PVUV_APP_AREA_PREFIXES = ['/app', '/account', '/admin', '/api'] as const
 
+/**
+ * 公开页中地址带令牌、一次性 id、回跳地址或错误信息的路由（可带语言前缀）：
+ * - /reset-password?token=…：重置密码令牌
+ * - /accept-invitation?id=…：空间邀请 id
+ * - /login、/register?redirect=…：回跳地址可能带 /accept-invitation?id=…；?error=…
+ * - /forgot-password：认证流程页，与上面同组处理
+ * - /verify-email?error=…：Better Auth 校验令牌后重定向到这里
+ * - /s/<类型>/<令牌>：分享页，令牌在路径里
+ * 应用区（/app、/account、/admin、/api）整体不进 pvuv，见 {@link PVUV_APP_AREA_PREFIXES}。
+ */
+export const PVUV_SENSITIVE_PATHS = [
+  '/reset-password',
+  '/accept-invitation',
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/verify-email',
+  '/s',
+] as const
+
 const LOCALE_LIKE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i
 
 /**
@@ -111,4 +131,20 @@ export function isPvuvAppAreaPath(
   if (route.malformed) return true
   // 应用区本不带语言前缀；带了也同样排除，所以原段与去前缀后的段都判断
   return prefixes.some((prefix) => routeHasPrefix(route, prefix))
+}
+
+/**
+ * 这个路径的页面不进 pvuv：应用区、畸形路径（{@link isPvuvAppAreaPath}）与敏感页（含语言前缀、编码与大小写变体）。
+ * 浏览器门禁（pvuv-url.ts：不插入 f.js、不转发事件）与上报改写（pvuv-rewrite.ts：f.js 已在运行时客户端跳进来，
+ * 当前地址 `u` 命中就丢弃整条事件）共用这一个判定。衍生项目加的多段敏感前缀（如 `/members/settings`）整段比较。
+ */
+export function isPvuvBlockedPath(
+  pathname: string,
+  locales?: readonly string[],
+  appAreaPrefixes: readonly string[] = PVUV_APP_AREA_PREFIXES,
+  sensitivePaths: readonly string[] = PVUV_SENSITIVE_PATHS,
+): boolean {
+  if (isPvuvAppAreaPath(pathname, locales, appAreaPrefixes)) return true
+  const route = pvuvRoute(pathname, locales)
+  return sensitivePaths.some((prefix) => routeHasPrefix(route, prefix))
 }
