@@ -83,6 +83,8 @@ export async function bundleSizes(form) {
   return {
     size: all.length,
     gzipSize: gzipSync(all).length,
+    // 拼接顺序（与 wrangler deploy 一致），测试据此核对，不依赖压缩结果
+    order: ordered.map(({ name }) => name),
     modules: modules.map(({ bytes: _, ...module }) => module),
   }
 }

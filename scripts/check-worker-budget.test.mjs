@@ -47,9 +47,8 @@ test('包体积按 wrangler deploy 的算法：其余模块在前、入口在最
   const joined = Buffer.concat([Buffer.from(a), Buffer.from(b), wasm, Buffer.from(index)])
   assert.equal(sizes.size, joined.length)
   assert.equal(sizes.gzipSize, gzipSync(joined).length)
-  // 入口在前时 gzip 结果不同，顺序确实影响数值
-  const entryFirst = Buffer.concat([Buffer.from(index), Buffer.from(a), Buffer.from(b), wasm])
-  assert.notEqual(gzipSync(entryFirst).length, gzipSync(joined).length)
+  // 直接核对拼接顺序：入口在最后，metadata 与 source map 不参与（不依赖压缩结果碰巧不同）
+  assert.deepEqual(sizes.order, ['assets/a.js', 'assets/b.js', 'assets/x.wasm', 'index.js'])
   assert.deepEqual(
     sizes.modules.map(({ name }) => name),
     ['index.js', 'assets/a.js', 'assets/b.js', 'assets/x.wasm'],
