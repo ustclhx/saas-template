@@ -12,6 +12,9 @@
  *   page / per_page ≤ 500，result 为数组（queue_id、queue_name）。
  * - Hyperdrive：https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/list/ 、…/create/
  *   page / per_page ≤ 100，result 为数组（id、name）；创建体为 name、origin、caching。
+ * - Worker 部署（发布后核对，只读）：https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/list/
+ *   GET /workers/scripts/{script_name}/deployments，result.deployments 第一项是当前承接流量的部署，
+ *   其 versions 为 [{ version_id, percentage }]；Workers Scripts Read 或 Write 均可读取（核对于 2026-12-18）。
  */
 
 const API_BASE = 'https://api.cloudflare.com/client/v4'
@@ -28,6 +31,7 @@ export const PERMISSIONS = {
   zone: { list: 'Zone Read' },
   dns: { list: 'DNS Read', create: 'DNS Write' },
   token: { verify: '（无需额外权限）' },
+  deployment: { list: 'Workers Scripts Read' },
 }
 
 const LABELS = {
@@ -38,6 +42,7 @@ const LABELS = {
   zone: 'Zone',
   dns: 'DNS 记录',
   token: 'API 令牌',
+  deployment: 'Worker 部署',
   guard: 'Cloudflare 请求',
 }
 const ACTION_LABELS = { create: '创建', list: '列表', verify: '校验', request: '' }
@@ -163,6 +168,27 @@ export function createCloudflareApi({
   }
 
   return {
+    /**
+     * Worker 当前承接流量的部署：列表第一项。只取第一页，不需要历史部署；
+     * 返回 `{ id, versions: [{ versionId, percentage }] }`，Worker 还没有部署时为 null。
+     */
+    async currentDeployment(scriptName) {
+      const payload = await request(
+        'deployment',
+        'list',
+        `/workers/scripts/${encodeURIComponent(scriptName)}/deployments?per_page=1`,
+      )
+      const current = payload.result?.deployments?.[0]
+      if (!current) return null
+      return {
+        id: current.id,
+        versions: (current.versions ?? []).map((item) => ({
+          versionId: item.version_id,
+          percentage: item.percentage,
+        })),
+      }
+    },
+
     list(kind) {
       switch (kind) {
         case 'kv':

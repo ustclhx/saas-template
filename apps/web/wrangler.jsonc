@@ -19,6 +19,9 @@
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "ai": { "binding": "AI" },
+  // 当前 Worker 版本 ID，由 /api/health 回报给发布后核对（scripts/deploy/verify-activation.mjs）；只暴露 id。
+  // version_metadata 不从顶层继承，各环境重复声明。
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // FILES 专用私有桶；顶层由 Miniflare 模拟，预签名配置必须与绑定一致。
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "files" }],
   // 本地开发时 localConnectionString 指向主 checkout 的 saas_dev；
@@ -93,6 +96,7 @@
     "staging": {
       "name": "web-staging",
       "ai": { "binding": "AI" },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-staging" }],
       "vars": {
         "SENTRY_ENVIRONMENT": "staging",
@@ -157,6 +161,7 @@
       "preview_urls": false,
       "routes": [{ "pattern": "app.ezarouter.cc", "custom_domain": true }],
       "ai": { "binding": "AI" },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-production" }],
       "vars": {
         "SENTRY_ENVIRONMENT": "production",

@@ -243,6 +243,28 @@ test('部署与发布的排队运行逐个保留（queue: max）', () => {
   }
 })
 
+test('生产发布在健康检查后核对线上 Worker 版本，两次部署都写出上传版本', () => {
+  const name = 'deploy-production.yml'
+  if (!existsSync(join(WORKFLOWS, name))) return
+  const steps = parse(workflow(name)).jobs.deploy.steps
+  const index = (title) => steps.findIndex((step) => step.name === title)
+  const hint =
+    '：部署步骤要设 WRANGLER_OUTPUT_FILE_PATH，并在健康检查后、冒烟前运行 scripts/deploy/verify-activation.mjs（docs/ci.md §9）'
+  for (const [title, file] of [
+    ['Deploy built jobs', 'wrangler-jobs.ndjson'],
+    ['Deploy built web', 'wrangler-web.ndjson'],
+  ])
+    assert.match(
+      String(steps[index(title)]?.env?.WRANGLER_OUTPUT_FILE_PATH),
+      new RegExp(file),
+      `${title}${hint}`,
+    )
+  const verify = index('Verify active Worker versions')
+  assert.ok(verify > index('Confirm deployment health and version'), `${name}${hint}`)
+  assert.ok(verify < index('Read-only smoke test production'), `${name}${hint}`)
+  assert.match(steps[verify].run, /verify-activation\.mjs/, `${name}${hint}`)
+})
+
 /** 本仓库脚本的相对 import 闭包 */
 function localImports(entries) {
   const seen = new Set()

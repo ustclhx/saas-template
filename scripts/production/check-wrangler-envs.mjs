@@ -123,6 +123,7 @@ export function checkPvuvVars(app, staging = {}, production = {}) {
 export function bindingNames(env = {}) {
   const names = [
     ...(env.ai ? [`ai:${env.ai.binding}`] : []),
+    ...(env.version_metadata ? [`version-metadata:${env.version_metadata.binding}`] : []),
     ...(env.r2_buckets ?? []).map((item) => `r2:${item.binding}`),
     ...(env.kv_namespaces ?? []).map((item) => `kv:${item.binding}`),
     ...(env.hyperdrive ?? []).map((item) => `hyperdrive:${item.binding}`),

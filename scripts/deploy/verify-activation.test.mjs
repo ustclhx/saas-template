@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createCloudflareApi } from './cloudflare-api.mjs'
+import { declaresVersionMetadata, parseUpload, verifyActivation } from './verify-activation.mjs'
+
+const WEB = { workerName: 'web-production', versionId: 'aaaaaaaa-0000-4000-8000-000000000001' }
+const JOBS = { workerName: 'jobs-production', versionId: 'bbbbbbbb-0000-4000-8000-000000000002' }
+const OLD = 'cccccccc-0000-4000-8000-000000000003'
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+/** 假 Cloudflare：按官方响应形状返回每个 Worker 当前部署，`deployments[名称]` 为 [版本 ID, 百分比] 列表。 */
+function fakeApi(deployments) {
+  const calls = []
+  const fetch = async (input, init = {}) => {
+    const url = new URL(input)
+    calls.push({ path: url.pathname, query: url.search, headers: init.headers })
+    const name = url.pathname.match(/\/workers\/scripts\/([^/]+)\/deployments$/)?.[1]
+    const versions = deployments[name]
+    if (!versions) return json({ success: false, errors: [{ code: 10007 }] }, 404)
+    return json({
+      success: true,
+      result: {
+        deployments: [
+          {
+            id: `dep-${name}`,
+            source: 'wrangler',
+            strategy: 'percentage',
+            annotations: { 'workers/triggered_by': 'upload' },
+            versions: versions.map(([version_id, percentage]) => ({ version_id, percentage })),
+          },
+        ],
+      },
+    })
+  }
+  return { api: createCloudflareApi({ token: 'tok', accountId: 'acct', fetch }), calls }
+}
+
+const healthReturning = (...ids) => {
+  let index = 0
+  return async () => {
+    const id = ids[Math.min(index, ids.length - 1)]
+    index += 1
+    return json({ status: 'ok', version: 'sha', ...(id && { workerVersionId: id }) })
+  }
+}
+
+async function run(options) {
+  const lines = []
+  const code = await verifyActivation({
+    uploads: { jobs: JOBS, web: WEB },
+    healthUrl: 'https://app.example.com/api/health',
+    attempts: 3,
+    intervalMs: 1,
+    sleep: async () => {},
+    write: (line) => lines.push(line),
+    ...options,
+  })
+  return { code, output: lines.join('\n') }
+}
+
+test('passes when both Workers serve only this upload at 100% and health agrees', async () => {
+  const { api, calls } = fakeApi({
+    'web-production': [[WEB.versionId, 100]],
+    'jobs-production': [[JOBS.versionId, 100]],
+  })
+  const { code, output } = await run({ api, fetch: healthReturning(WEB.versionId) })
+  assert.equal(code, 0)
+  assert.match(output, /web（web-production）：版本 aaaaaaaa-.* 占 100%/)
+  assert.equal(
+    calls[0].path,
+    '/client/v4/accounts/acct/workers/scripts/jobs-production/deployments',
+  )
+  assert.equal(calls[0].query, '?per_page=1')
+  assert.doesNotMatch(output, /tok|acct/)
+})
+
+test('a gradual split between two versions fails with a split hint', async () => {
+  const { api } = fakeApi({
+    'web-production': [
+      [WEB.versionId, 90],
+      [OLD, 10],
+    ],
+    'jobs-production': [[JOBS.versionId, 100]],
+  })
+  const { code, output } = await run({ api, fetch: healthReturning(WEB.versionId) })
+  assert.equal(code, 1)
+  assert.match(output, /::error::web（web-production）当前部署有 2 个版本分流/)
+  assert.match(output, /90%.*10%/)
+  assert.match(output, /排查：当前部署在多个版本间分流/)
+  assert.match(output, /第 3\/3 次核对未通过/)
+})
+
+test('a different active version fails even at 100%', async () => {
+  const { api } = fakeApi({
+    'web-production': [[WEB.versionId, 100]],
+    'jobs-production': [[OLD, 100]],
+  })
+  const { code, output } = await run({ api, fetch: healthReturning(WEB.versionId) })
+  assert.equal(code, 1)
+  assert.match(output, /jobs（jobs-production）当前版本 cccccccc-.* 不是这次上传的 bbbbbbbb-/)
+  assert.match(output, /排查：部署后又有别的部署覆盖了这次版本/)
+})
+
+test('health lagging behind the control plane is retried until the edge catches up', async () => {
+  const { api } = fakeApi({
+    'web-production': [[WEB.versionId, 100]],
+    'jobs-production': [[JOBS.versionId, 100]],
+  })
+  const { code, output } = await run({ api, fetch: healthReturning(OLD, OLD, WEB.versionId) })
+  assert.equal(code, 0)
+  assert.match(output, /第 1\/3 次核对未通过：web 健康接口返回的 Worker 版本 cccccccc-/)
+})
+
+test('health that never matches fails with the propagation hint', async () => {
+  const { api } = fakeApi({
+    'web-production': [[WEB.versionId, 100]],
+    'jobs-production': [[JOBS.versionId, 100]],
+  })
+  const { code, output } = await run({ api, fetch: healthReturning(OLD) })
+  assert.equal(code, 1)
+  assert.match(output, /排查：健康接口的 Worker 版本与控制面不一致/)
+})
+
+test('missing health version fails unless the deployed web predates the binding', async () => {
+  const deployments = {
+    'web-production': [[WEB.versionId, 100]],
+    'jobs-production': [[JOBS.versionId, 100]],
+  }
+  const required = await run({ api: fakeApi(deployments).api, fetch: healthReturning(null) })
+  assert.equal(required.code, 1)
+  assert.match(required.output, /没有返回 Worker 版本 ID/)
+  const rollback = await run({
+    api: fakeApi(deployments).api,
+    fetch: healthReturning(null),
+    requireHealthVersion: false,
+  })
+  assert.equal(rollback.code, 0)
+  assert.match(rollback.output, /::warning::.*只核对了控制面/)
+})
+
+test('API permission errors are reported without the response body', async () => {
+  const fetch = async () =>
+    json({ success: false, errors: [{ code: 10000, message: 'secret body echo' }] }, 403)
+  const api = createCloudflareApi({ token: 'tok', accountId: 'acct', fetch })
+  const { code, output } = await run({ api, fetch: healthReturning(WEB.versionId), attempts: 1 })
+  assert.equal(code, 1)
+  assert.match(output, /缺少「Workers Scripts Read」权限/)
+  assert.doesNotMatch(output, /secret body echo/)
+})
+
+test('upload files yield the last deploy entry; config detects the binding', () => {
+  const text = [
+    JSON.stringify({ type: 'wrangler-session', version: 1 }),
+    'not json',
+    JSON.stringify({ type: 'deploy', worker_name: 'web-production', version_id: OLD }),
+    JSON.stringify({ type: 'deploy', worker_name: 'web-production', version_id: WEB.versionId }),
+  ].join('\n')
+  assert.deepEqual(parseUpload(text, 'web'), WEB)
+  assert.throws(() => parseUpload('', 'jobs'), /jobs：wrangler 输出文件里没有部署记录/)
+  assert.equal(
+    declaresVersionMetadata('{"version_metadata":{"binding":"CF_VERSION_METADATA"}}'),
+    true,
+  )
+  assert.equal(declaresVersionMetadata('{"name":"web-production"}'), false)
+})
