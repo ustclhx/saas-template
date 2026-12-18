@@ -92,6 +92,7 @@ config/db 不反向依赖 platform。业务包之间允许依赖，检查器没�
 | `pnpm check:singletons` | 关键依赖唯一实例检查 |
 | `pnpm test` | 单元测试与已启用的集成测试 |
 | `pnpm build` | web 生产构建与 jobs 部署 dry-run |
+| `pnpm check:worker-budget` | 构建后检查两个 Worker 的 gzip 体积与本机启动耗时上限 |
 | `pnpm eval:prompts --suite <name>` | 提示词评测，默认离线回放；真实调用须 `--live`/`--record` 与 `--budget-usd` |
 | `pnpm create-project --help` | 查看生成器的交互和非交互参数 |
 | `pnpm test:create-project` | 临时目录中的生成器边界测试 |
