@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createClockCustomer,
   deleteTestClock,
+  productInvoiceKind,
+  productScheduleChange,
   stripeApi,
   type TestClock,
   withTestClocks,
@@ -46,10 +48,11 @@ describe('stripeApi 报错', () => {
 })
 
 describe('deleteTestClock', () => {
-  it('404 resource_missing（另一轮刚删掉）视为已删', async () => {
-    fetchMock.mockResolvedValueOnce(
-      json(404, { error: { code: 'resource_missing', message: 'No such clock' } }),
-    )
+  it.each([
+    ['带 resource_missing', { error: { code: 'resource_missing', message: 'No such clock' } }],
+    ['正文为空或无法解析', {}],
+  ])('HTTP 404（%s）视为已删，不依赖响应正文', async (_name, body) => {
+    fetchMock.mockResolvedValueOnce(json(404, body))
     await expect(deleteTestClock('clock_gone')).resolves.toBeUndefined()
   })
 
@@ -65,8 +68,8 @@ describe('deleteTestClock', () => {
     expect(error?.message).not.toContain('leaked')
     expect(error?.message).not.toContain(FAKE_SECRET)
 
-    fetchMock.mockResolvedValueOnce(json(404, { error: { code: 'Weird Code <b>' } }))
-    await expect(deleteTestClock('clock_2')).rejects.toThrow(/clock_2 was NOT deleted \(HTTP 404\)/)
+    fetchMock.mockResolvedValueOnce(json(400, { error: { code: 'Weird Code <b>' } }))
+    await expect(deleteTestClock('clock_2')).rejects.toThrow(/clock_2 was NOT deleted \(HTTP 400\)/)
   })
 })
 
@@ -140,5 +143,47 @@ describe('withTestClocks', () => {
         return 'ok'
       }),
     ).rejects.toThrow('clock_c was NOT deleted')
+  })
+})
+
+describe('产品 Stripe SDK 调用', () => {
+  // SDK 异常的 message / raw 带响应正文；用 400 避免 SDK 自动重试
+  it.each([
+    ['发票分类', () => productInvoiceKind('in_1')],
+    [
+      '预约切换',
+      () =>
+        productScheduleChange('sub_1', { providerPriceId: 'price_1', interval: 'year', amount: 1 }),
+    ],
+  ])('%s失败时只带操作名、HTTP 状态和安全错误码', async (_name, run) => {
+    fetchMock.mockResolvedValue(leaky(400, 'resource_missing'))
+    const error = await run().then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    )
+    expect(error?.message).toMatch(
+      /^Stripe acceptance SDK .+ failed with HTTP 400 resource_missing$/,
+    )
+    expect(JSON.stringify(error)).not.toContain('leaked')
+    expect(String(error?.stack)).not.toContain(FAKE_SECRET)
+  })
+
+  it('经 withTestClocks 聚合后也不带响应正文', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(200, clock('clock_e')))
+      .mockResolvedValueOnce(leaky(400, 'invalid_request_error'))
+      .mockResolvedValueOnce(leaky(500, 'api_error'))
+    const error = await withTestClocks(async (clocks) => {
+      await clocks.create('e')
+      await productInvoiceKind('in_1')
+    }).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    )
+    expect(error).toBeInstanceOf(AggregateError)
+    expect(error?.message).toContain('Stripe acceptance SDK invoice classification failed')
+    expect(error?.message).toContain('clock_e was NOT deleted (HTTP 500 api_error)')
+    expect(error?.message).not.toContain('leaked')
+    expect(JSON.stringify((error as AggregateError).errors)).not.toContain('leaked')
   })
 })

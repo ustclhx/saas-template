@@ -36,7 +36,7 @@ function safeErrorCode(code: unknown) {
 }
 
 /**
- * 带 HTTP 状态与安全错误码，供调用方按类型判断（如删除时 404 resource_missing 视为已删）。
+ * 带 HTTP 状态与安全错误码，供调用方按类型判断（如删除时 HTTP 404 视为已删）。
  * 消息只含方法、路径首段、HTTP 状态和安全错误码，任何路径都不带 Stripe 响应正文。
  * 字段显式赋值：`node --experimental-strip-types` 只擦除类型，不支持构造器参数属性。
  */
@@ -131,18 +131,14 @@ export async function advanceTestClockTo(clock: TestClock, to: number) {
  * 删除测试时钟，会同时删除挂在其上的 customer 与订阅（订阅被取消，订阅了该事件的 webhook 端点会收到通知）。
  * 删除失败必须报错、不能吞掉：遗留的时钟 30 天后会被 Stripe 自动删除，并给同一 Stripe 测试环境中订阅了该事件的端点
  * 推一条本库不认识的 customer.subscription.deleted，触发 webhook.failed 告警。
- * 已不存在（404 resource_missing）视为已删。报错只带时钟 ID、HTTP 状态与安全错误码。
+ * 已不存在（HTTP 404）视为已删。报错只带时钟 ID、HTTP 状态与安全错误码。
  */
 export async function deleteTestClock(id: string) {
   try {
     await stripeApi('DELETE', `test_helpers/test_clocks/${id}`)
   } catch (error) {
-    if (
-      error instanceof StripeAcceptanceError &&
-      error.status === 404 &&
-      error.code === 'resource_missing'
-    )
-      return
+    // 已不存在（另一处刚删掉或 Stripe 已自动删除）：只看 HTTP 404，不依赖响应正文
+    if (error instanceof StripeAcceptanceError && error.status === 404) return
     const detail =
       error instanceof StripeAcceptanceError
         ? `HTTP ${error.status}${error.code ? ` ${error.code}` : ''}`
@@ -432,14 +428,35 @@ function productStripe() {
   return createStripeClient(secret)
 }
 
+/**
+ * 产品 Stripe SDK 调用的异常统一转成安全错误：SDK 异常的 message 与 raw 带 Stripe 响应正文，
+ * 进入聚合报错（withTestClocks）或实验输出前只留操作名、HTTP 状态和安全错误码。
+ */
+async function productCall<T>(operation: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    const raw = error as { statusCode?: unknown; code?: unknown; type?: unknown } | null
+    const status = typeof raw?.statusCode === 'number' ? raw.statusCode : 0
+    const code = safeErrorCode(raw?.code ?? raw?.type)
+    throw new StripeAcceptanceError(
+      `Stripe acceptance SDK ${operation} failed${status ? ` with HTTP ${status}` : ''}${code ? ` ${code}` : ''}`,
+      status,
+      code,
+    )
+  }
+}
+
 /** 直接调用产品的发票分类（含发票订阅行），判断这张发票会按哪类付款入账；不在验收侧另维护镜像 */
 export async function productInvoiceKind(invoiceId: string) {
   const stripe = productStripe()
-  const invoice = await stripe.invoices.retrieve(invoiceId)
-  return classifyStripeBillingReason(
-    invoice.billing_reason,
-    stripeSubscriptionLines(invoice, await stripeInvoiceLines(stripe, invoice)),
-  )
+  return productCall('invoice classification', async () => {
+    const invoice = await stripe.invoices.retrieve(invoiceId)
+    return classifyStripeBillingReason(
+      invoice.billing_reason,
+      stripeSubscriptionLines(invoice, await stripeInvoiceLines(stripe, invoice)),
+    )
+  })
 }
 
 /** 直接调用产品的 changeStripePlan(atPeriodEnd) 写入 schedule，Stripe 侧参数与线上完全一致 */
@@ -447,21 +464,24 @@ export async function productScheduleChange(
   subscriptionId: string,
   target: { providerPriceId: string; interval: 'month' | 'year'; amount: number },
 ) {
-  await changeStripePlan(
-    productStripe(),
-    subscriptionId,
-    {
-      id: crypto.randomUUID(),
-      planId: crypto.randomUUID(),
-      provider: 'stripe',
-      providerPriceId: target.providerPriceId,
-      interval: target.interval,
-      amount: target.amount,
-      currency: 'USD',
-      active: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    },
-    { atPeriodEnd: true },
+  const stripe = productStripe()
+  await productCall('schedule change', () =>
+    changeStripePlan(
+      stripe,
+      subscriptionId,
+      {
+        id: crypto.randomUUID(),
+        planId: crypto.randomUUID(),
+        provider: 'stripe',
+        providerPriceId: target.providerPriceId,
+        interval: target.interval,
+        amount: target.amount,
+        currency: 'USD',
+        active: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      { atPeriodEnd: true },
+    ),
   )
 }
