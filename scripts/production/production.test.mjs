@@ -29,6 +29,11 @@ const shareCardLimit = (namespace_id) => [
 const wrangler = (app) =>
   parseJsonc(readFileSync(new URL(`../../apps/${app}/wrangler.jsonc`, import.meta.url), 'utf8'))
 
+// 读本仓库真实配置、又依赖预发环境的用例：不带预发的项目（drop-derived-staging）跳过
+const hasStaging = Boolean(wrangler('web').env?.staging)
+const stagingTest = (name, run) =>
+  test(name, { skip: hasStaging ? false : '本项目没有预发环境' }, run)
+
 test('JSONC parser keeps // inside strings and drops comments and trailing commas', () => {
   assert.deepEqual(parseJsonc('{ "url": "https://a.b", // c\n "x": [1, 2,], /* d */ }'), {
     url: 'https://a.b',
@@ -40,7 +45,7 @@ test('real web and jobs configs keep production aligned with staging', () => {
   for (const app of ['web', 'jobs']) assert.deepEqual(checkEnvs(app, wrangler(app)), [])
 })
 
-test('production drift, staging reuse and forbidden vars are reported', () => {
+stagingTest('production drift, staging reuse and forbidden vars are reported', () => {
   const config = wrangler('web')
   const production = config.env.production
   production.kv_namespaces = []
@@ -84,20 +89,25 @@ test('a project without staging compares production bindings with the top level'
   assert.deepEqual(checkEnvs('web', web), ['web: env.production is required'])
 })
 
-test('generator placeholder ids shared by staging and production are not staging reuse', () => {
-  const config = wrangler('web')
-  const placeholder = `${'0'.repeat(24)}00000003`
-  config.env.staging.kv_namespaces[0].id = placeholder
-  config.env.production.kv_namespaces[0].id = placeholder
-  assert.deepEqual(checkEnvs('web', config), [])
-  // 真实 ID 复用仍然报告
-  config.env.staging.hyperdrive[0].id = 'f'.repeat(32)
-  config.env.production.hyperdrive[0].id = config.env.staging.hyperdrive[0].id
-  assert.ok(checkEnvs('web', config).some((line) => line.includes('reuses staging resource id')))
-})
+stagingTest(
+  'generator placeholder ids shared by staging and production are not staging reuse',
+  () => {
+    const config = wrangler('web')
+    const placeholder = `${'0'.repeat(24)}00000003`
+    config.env.staging.kv_namespaces[0].id = placeholder
+    config.env.production.kv_namespaces[0].id = placeholder
+    assert.deepEqual(checkEnvs('web', config), [])
+    // 真实 ID 复用仍然报告
+    config.env.staging.hyperdrive[0].id = 'f'.repeat(32)
+    config.env.production.hyperdrive[0].id = config.env.staging.hyperdrive[0].id
+    assert.ok(checkEnvs('web', config).some((line) => line.includes('reuses staging resource id')))
+  },
+)
 
 test('web declares RL_SHARE_CARD in every environment with its own namespace', () => {
-  for (const environment of ['top-level', 'staging', 'production']) {
+  for (const environment of ['top-level', 'staging', 'production'].filter(
+    (name) => name !== 'staging' || hasStaging,
+  )) {
     const config = wrangler('web')
     const env = environment === 'top-level' ? config : config.env[environment]
     env.ratelimits = env.ratelimits.filter((item) => item.name !== 'RL_SHARE_CARD')
@@ -107,7 +117,9 @@ test('web declares RL_SHARE_CARD in every environment with its own namespace', (
     )
   }
   const shared = wrangler('web')
-  const card = shared.env.staging.ratelimits.find((item) => item.name === 'RL_SHARE_CARD')
+  const card = shared.env[hasStaging ? 'staging' : 'production'].ratelimits.find(
+    (item) => item.name === 'RL_SHARE_CARD',
+  )
   card.namespace_id = shared.ratelimits.find((item) => item.name === 'RL_SHARE_CARD').namespace_id
   assert.ok(
     checkEnvs('web', shared).some((line) =>
@@ -452,9 +464,9 @@ test('pvuv vars: PVUV_SITES must parse, PVUV_SITE must be one id, staging and pr
     checkEnvs('web', config({ PVUV_SITE: 'a b' }, {})).join(),
     /env\.staging PVUV_SITE "a b" is not a valid site id/,
   )
-  // 模板自己的 wrangler 两个环境都为空值
+  // 本仓库的 wrangler：实际存在的环境都为空值
   const web = wrangler('web')
-  for (const environment of ['staging', 'production']) {
+  for (const environment of ['staging', 'production'].filter((name) => web.env[name])) {
     assert.equal(web.env[environment].vars.PVUV_SITE, '')
     assert.equal(web.env[environment].vars.PVUV_SITES, '')
   }
@@ -464,7 +476,7 @@ test('pvuv vars: PVUV_SITES must parse, PVUV_SITE must be one id, staging and pr
 test('UI_PREVIEW opens /dev/ui in development and staging only (add-ui-design-system D6)', () => {
   const config = wrangler('web')
   assert.equal(config.vars.UI_PREVIEW, 'true')
-  assert.equal(config.env.staging.vars.UI_PREVIEW, 'true')
+  if (hasStaging) assert.equal(config.env.staging.vars.UI_PREVIEW, 'true')
   assert.equal('UI_PREVIEW' in config.env.production.vars, false)
   assert.equal('UI_PREVIEW' in (wrangler('jobs').env.production.vars ?? {}), false)
 })
