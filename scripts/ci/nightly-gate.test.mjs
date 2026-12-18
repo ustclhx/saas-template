@@ -141,6 +141,15 @@ test('拆分后的 e2e-full 缺片、跳片、某部分失败或只剩汇总成�
       /1\/3=缺失.*多出 1\/2/,
     ],
     片数变多但全绿: [[...splitE2eFull(), job('e2e-full / e2e-full (4/4)')], /多出 4\/4/],
+    // 完整的四片，编号自洽：从运行结果推断片数的旧写法会放行，只有按固定片数核验才拒绝
+    完整四片全绿: [
+      [
+        ...['1/4', '2/4', '3/4', '4/4'].map((part) => job(`e2e-full / e2e-full (${part})`)),
+        job('e2e-full / e2e-full (other configs)'),
+        job('e2e-full / e2e-full (results)'),
+      ],
+      /1\/3=缺失.*多出 1\/4.*多出 4\/4/,
+    ],
   }
   for (const [name, [e2e, reason]] of Object.entries(cases))
     await t.test(name, async () => {
