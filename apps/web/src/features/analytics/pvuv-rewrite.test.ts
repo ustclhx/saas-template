@@ -423,7 +423,7 @@ describe('rewritePvuvPath 自定义令牌模式', () => {
     expect(rewritePvuvPath('/%41b/ShortValue', sigma)).toBe('/%41b/ShortValue')
   })
 
-  it('内置规则（应用区、分享路由）与自定义模式合并计算，任一边遮住或截掉的段都不出现', () => {
+  it('内置规则（应用区、敏感前缀）与自定义模式合并计算，任一边遮住或截掉的段都不出现', () => {
     const zh = { tokenPaths: ['/zh/:token/:mode'], locales: ['en', 'zh'] }
     // 自定义模式把第 2 段当令牌：应用区命中时它同样折叠，不能退化成露出该段的 `/app`
     for (const path of ['/zh/app/x', '/zh/APP/x/y', '/zh/%61pp/x', '/ZH/app/x/'])
@@ -485,7 +485,7 @@ describe('rewritePvuvPath 令牌模式不比修复前更差', () => {
       ['/invite/:mode/:token/:via', '/invite/:mode/:token'],
       ['/invite/:token', '/invite/:mode/:token/:via'],
       ['/invite/:mode/:token', '/invite/:mode/:via/:token'],
-      // 与内置规则（应用区、分享路由）重叠的自定义模式
+      // 与内置规则（应用区、敏感前缀）重叠的自定义模式
       ['/zh/:token/:mode'],
       ['/:mode/:token'],
       ['/app/:token'],
@@ -520,7 +520,7 @@ describe('rewritePvuvPath 令牌模式不比修复前更差', () => {
       '/zh//invite/email/SecretA',
       '/en//invite/SecretA/SecretB',
       '/zh/invite//email/SecretA/SecretT',
-      // 语言前缀下的应用区与分享路由
+      // 语言前缀下的应用区与分享页、分享卡片
       '/zh/app/SecretA',
       '/zh/APP/SecretA/SecretB',
       '/zh/%61pp/SecretA',
@@ -796,7 +796,7 @@ describe('rewritePvuvReport', () => {
     const drops: string[] = []
     const out = rewritePvuvReport(
       JSON.stringify([
-        event({ e: 'page_leave', u: `${origin}/share-card/sample/${FAKE}.png` }),
+        event({ e: 'page_leave', u: `${origin}/blog/${FAKE_ID}` }),
         event({ u: `${origin}/`, r: `${origin}/s/sample/${FAKE}` }),
         event({ e: 'custom', u: `${origin}/`, p: { other: `/s/sample/${FAKE}` } }),
         { e: 'no-site' },

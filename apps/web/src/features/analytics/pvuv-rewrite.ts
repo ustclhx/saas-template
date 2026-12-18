@@ -49,7 +49,7 @@ export interface PvuvRewriteOptions {
   /**
    * 路径令牌折叠模式：按段匹配，字面段须是同一路由段（原文或解码后、转小写或转大写后任一相等），`:token` / `:id` 段折叠为 `:token`，
    * 其他 `:名` 段照常脱敏后保留，模式之后的段一并丢弃；路径可带 {@link locales} 中的语言前缀。多个模式同时命中时
-   * 只遮不放：任一模式里落在 `:token` / `:id` 的段都折叠，截断取最早的位置；与内置的应用区、分享路由规则同样合并计算。含连续斜杠的路径不匹配模式，整条折叠为
+   * 只遮不放：任一模式里落在 `:token` / `:id` 的段都折叠，截断取最早的位置；与内置的应用区、敏感前缀规则同样合并计算。含连续斜杠的路径不匹配模式，整条折叠为
    * `/:token`。默认 {@link PVUV_TOKEN_PATHS}。
    */
   readonly tokenPaths?: readonly string[]
@@ -127,10 +127,8 @@ export const PVUV_KNOWN_FIELDS = [
   'ceid',
 ] as const
 
-/** 额外的令牌折叠模式（见 {@link PvuvRewriteOptions.tokenPaths}）；分享页的折叠由 {@link PVUV_COLLAPSE_ROUTES} 内置处理，所以默认为空 */
+/** 额外的令牌折叠模式（见 {@link PvuvRewriteOptions.tokenPaths}）；分享页与分享卡片在敏感前缀（{@link PVUV_SENSITIVE_PATHS}）里，前缀之后整段折叠，所以默认为空 */
 export const PVUV_TOKEN_PATHS: readonly string[] = []
-/** 路由名之后的全部路径都可能是令牌（分享页 /s/…、分享卡片图片 /share-card/…）：只留路由名，其后折叠为单个 :token，不依赖类型与令牌的位置 */
-const PVUV_COLLAPSE_ROUTES = ['s', 'share-card']
 
 const MAX_URL_LENGTH = 2048
 const MAX_PARAM_LENGTH = 100
@@ -287,8 +285,8 @@ function maskSegment(segment: string): string {
  * 都不会因为另一条规则重新出现。内置规则：
  * - 应用区前缀（{@link PVUV_APP_AREA_PREFIXES}）：只留前缀本身，写成配置的形式（`/APP/x`、`/zh/app/x` → `/app`），
  *   前面的语言段与后面的段都去掉（去掉的段同样不会被别的规则放回来）；
- * - 分享类路由（{@link PVUV_COLLAPSE_ROUTES}）：路由名之后（含多余段）折叠为单个 `:token`；
- * - 敏感前缀（{@link PVUV_SENSITIVE_PATHS}，分享页、认证页等）：同样只留前缀，其后还有段时写成单个 `:token`；
+ * - 敏感前缀（{@link PVUV_SENSITIVE_PATHS}，分享页、分享卡片、认证页等）：只留前缀，其后还有段（含多余段）时写成单个 `:token`，
+ *   不依赖类型与令牌的位置；
  * - 无法解码的段与像令牌的段（UUID、JWT、含 @、长串不透明标识）折叠。
  */
 export function rewritePvuvPath(
@@ -305,7 +303,7 @@ export function rewritePvuvPath(
   const route = pvuvRoute(path, options.locales)
   // 归一化段（pvuv-route.ts 的 pvuvRouteKeys：编码斜杠、多重编码、点段、反斜杠都还原）与按段解码的结果不同时，
   // 下面按段的规则可能对不齐（`/s%2Fsample%2F令牌` 只有一段，认不出分享页）。这时直接在归一化段上判断：
-  // 属于应用区、敏感页，或命中分享路由、令牌模式、像令牌的段，整条折叠；其余（如博客标签 `/blog/AI%2FML`、
+  // 属于应用区、敏感页，或命中令牌模式、像令牌的段，整条折叠；其余（如博客标签 `/blog/AI%2FML`、
   // `/blog/100%25%2Fguide`）保留原样，再按段脱敏
   const segmentKeys = route.keys.map((key, index) => key ?? (route.raw[index] ?? '').toLowerCase())
   const aligned =
@@ -337,7 +335,7 @@ function sameSegments(keys: readonly string[], raw: readonly string[]): boolean 
 }
 
 /**
- * 归一化段是否命中分享路由（且后面还有段）、令牌模式，或（段对不上时）有像令牌的段：命中的对不齐路径整条折叠。
+ * 归一化段是否命中令牌模式，或（段对不上时）有像令牌的段：命中的对不齐路径整条折叠。
  * 段一一对应时像令牌的段交给按段脱敏，只折叠那一段
  */
 function keysHitRule(
@@ -346,23 +344,16 @@ function keysHitRule(
   segmentsMatch: boolean,
 ): boolean {
   if (!segmentsMatch && keys.some((key) => maskSegment(key) !== key)) return true
-  return pvuvKeySkips(keys, options.locales).some((skip) => {
-    const name = keys[skip]
-    if (
-      name !== undefined &&
-      keys.length > skip + 1 &&
-      PVUV_COLLAPSE_ROUTES.some((item) => sameRouteKey(item, name))
-    )
-      return true
-    return (options.tokenPaths ?? PVUV_TOKEN_PATHS).some((pattern) => {
+  return pvuvKeySkips(keys, options.locales).some((skip) =>
+    (options.tokenPaths ?? PVUV_TOKEN_PATHS).some((pattern) => {
       const parts = pattern.split('/').slice(1)
       if (keys.length - skip < parts.filter(Boolean).length) return false
       return parts.every((part, index) => {
         const key = keys[skip + index]
         return part.startsWith(':') || (key !== undefined && sameRouteKey(part, key))
       })
-    })
-  })
+    }),
+  )
 }
 
 /** 按段规则脱敏（见 {@link rewritePvuvPath}）；path 以 `/` 开头 */
@@ -406,14 +397,6 @@ function rewriteRoutePath(
       if (hasTail) tokens.add(stop)
       end = Math.min(end, hasTail ? stop + 1 : stop)
     }
-  }
-  for (const skip of skips) {
-    const name = route.raw[skip]
-    if (name === undefined || !PVUV_COLLAPSE_ROUTES.some((item) => sameRouteSegment(item, name)))
-      continue
-    const hasTail = route.raw.length > skip + 1
-    if (hasTail) tokens.add(skip + 1)
-    end = Math.min(end, hasTail ? skip + 2 : skip + 1)
   }
   for (const pattern of options.tokenPaths ?? PVUV_TOKEN_PATHS) {
     const parts = pattern.split('/').slice(1)

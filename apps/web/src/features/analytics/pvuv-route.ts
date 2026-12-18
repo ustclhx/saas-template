@@ -13,6 +13,7 @@ export const PVUV_APP_AREA_PREFIXES = ['/app', '/account', '/admin', '/api'] as 
  * - /forgot-password：认证流程页，与上面同组处理
  * - /verify-email?error=…：Better Auth 校验令牌后重定向到这里
  * - /s/<类型>/<令牌>：分享页，令牌在路径里
+ * - /share-card/<类型>/<令牌>.png：分享卡片图片，令牌在路径里
  * 应用区（/app、/account、/admin、/api）整体不进 pvuv，见 {@link PVUV_APP_AREA_PREFIXES}。
  */
 export const PVUV_SENSITIVE_PATHS = [
@@ -23,6 +24,7 @@ export const PVUV_SENSITIVE_PATHS = [
   '/forgot-password',
   '/verify-email',
   '/s',
+  '/share-card',
 ] as const
 
 const LOCALE_LIKE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i

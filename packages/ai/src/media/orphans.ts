@@ -111,7 +111,7 @@ export function reclaimOrphanedMediaTask(
 export interface MediaOrphanReclaimResult {
   /** 确认工作流不存在并已结算的任务数 */
   reclaimed: number
-  /** 实例查询或结算出错的任务数；这些任务恢复领取前的核对时间，下一轮优先重查 */
+  /** 实例查询或结算出错的任务数；这些任务保留本轮核对时间，租约过后排到队尾重查 */
   failed: number
   guard: BulkJobOutcome
 }
@@ -119,9 +119,9 @@ export interface MediaOrphanReclaimResult {
 /**
  * 定时回收孤立媒体任务：建单与预扣已提交、工作流却没有启动（提交请求在两步之间被中断）。
  * 候选按上次核对时间（任务行的 orphan_checked_at，从未核对的最先）、再按建单时间升序，
- * 每轮限量原子领取并记下本轮核对时间，核对时间还在租约内的不再领取（仍持租约的任务不会被另一轮领取，出错恢复的下一轮可再被领取）；
- * 实例一直存在的任务排到最后，不会让后面的候选永远轮不到；查询或结算出错的恢复领取前的
- * 核对时间，下一轮优先重查。进度只在任务行上，不依赖缓存。
+ * 每轮限量原子领取并记下本轮核对时间，核对时间还在租约内的不再领取（仍持租约的任务不会被另一轮领取）；
+ * 实例一直存在与查询或结算出错的任务都保留本轮核对时间，租约过后按核对时间排到队尾重查：
+ * 持续出错的一批不会每轮占满上限，后面真正中断的任务照常轮到。进度只在任务行上，不依赖缓存。
  * `isMissing` 只有实例明确不存在才返回 true；查询失败与实例存在都不改动任务，也不重新提交。
  */
 export async function runMediaOrphanReclaim(
@@ -161,8 +161,8 @@ export async function runMediaOrphanReclaim(
       : sql`false`
     : undefined
   // 原子领取：同一条语句里挑出候选并记下本轮核对时间。核对时间还在租约内的不领取，
-  // 仍持租约（15 分钟内刚领取）的任务不会被另一轮领取；出错恢复的任务下一轮可再被领取
-  // （SKIP LOCKED 只是让同时领取的两条语句互不等待，正确性靠租约）。返回领取前的核对时间，出错时恢复它
+  // 仍持租约（15 分钟内刚领取）的任务不会被另一轮领取；出错的任务也保留本轮核对时间，租约过后排到队尾重查
+  // （SKIP LOCKED 只是让同时领取的两条语句互不等待，正确性靠租约）。返回领取前的核对时间，只用来按领取顺序处理
   const claimed = (await db.execute(sql`
     with picked as (
       select ${aiTask.id} as id, ${aiTask.orphanCheckedAt} as prev
@@ -180,15 +180,13 @@ export async function runMediaOrphanReclaim(
     from picked where ${aiTask.id} = picked.id
     returning ${aiTask.id} as id, ${aiTask.workspaceId} as workspace_id,
       ${aiTask.workflowInstanceId} as workflow_instance_id,
-      ${aiTask.createdAt}::text as created_at, picked.prev::text as prev,
-      ${aiTask.orphanCheckedAt}::text as checked_at
+      ${aiTask.createdAt}::text as created_at, picked.prev::text as prev
   `)) as unknown as {
     id: string
     workspace_id: string
     workflow_instance_id: string | null
     created_at: string
     prev: string | null
-    checked_at: string
   }[]
   // returning 不保证顺序：按领取时的顺序逐条处理（时间文本同格式，可按字典序比较）
   const candidates = [...claimed].sort(
@@ -201,26 +199,6 @@ export async function runMediaOrphanReclaim(
   const settle = options.settle ?? reclaimOrphanedMediaTask
   let reclaimed = 0
   let failed = 0
-  // 出错时恢复领取前的核对时间，下一轮优先重查、不推迟退积分；之后又被领取过的不动
-  const restore = (candidate: (typeof candidates)[number]) =>
-    db
-      .update(aiTask)
-      .set({
-        orphanCheckedAt: candidate.prev === null ? null : sql`${candidate.prev}::timestamptz`,
-        updatedAt: sql`${aiTask.updatedAt}`,
-      })
-      .where(
-        and(
-          eq(aiTask.id, candidate.id),
-          sql`${aiTask.orphanCheckedAt} = ${candidate.checked_at}::timestamptz`,
-        ),
-      )
-      .catch((restoreError: unknown) =>
-        log.warn('ai.media.orphan_restore_failed', {
-          taskId: candidate.id,
-          errorName: restoreError instanceof Error ? restoreError.name : typeof restoreError,
-        }),
-      )
   // 每条的查询与结算各自隔离：单条出错只记日志，不回滚别的、不中断整轮
   for (const candidate of candidates) {
     let missing: boolean
@@ -232,7 +210,6 @@ export async function runMediaOrphanReclaim(
         taskId: candidate.id,
         errorName: error instanceof Error ? error.name : typeof error,
       })
-      await restore(candidate)
       continue
     }
     if (!missing) continue
@@ -254,7 +231,6 @@ export async function runMediaOrphanReclaim(
         taskId: candidate.id,
         errorName: error instanceof Error ? error.name : typeof error,
       })
-      await restore(candidate)
     }
   }
   return {
