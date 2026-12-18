@@ -108,7 +108,9 @@ test('超时或被取消算失败', async () => {
 
 test('e2e-full 拆成多个 job 时任一分片失败都算失败', async () => {
   const shards = (failed) => [
-    ...[1, 2, 3].map((n) => job(`e2e-full / e2e-full (${n}/3)`, n === failed ? 'failure' : 'success')),
+    ...[1, 2, 3].map((n) =>
+      job(`e2e-full / e2e-full (${n}/3)`, n === failed ? 'failure' : 'success'),
+    ),
     job('e2e-full / e2e-full (other configs)'),
     job('e2e-full / e2e-full (results)'),
   ]
