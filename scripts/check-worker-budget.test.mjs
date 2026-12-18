@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import {
   budgetFailures,
+  bundleArgs,
   bundleSizes,
   bytesBySource,
+  measure,
   PLATFORM_SIZE_KIB,
   parseWorkerBundle,
   readBudgets,
   sourceGroup,
   summarizeProfile,
+  WORKERS,
 } from './check-worker-budget.mjs'
 
 /** 与 `wrangler deploy --outfile` 相同的 multipart 包 */
@@ -23,26 +27,83 @@ async function bundle(entries) {
   return Buffer.from(await new Response(form).arrayBuffer())
 }
 
-test('包体积按 wrangler 的算法：除 source map 外整体拼接后 gzip', async () => {
-  const index = 'export default { fetch() { return new Response("ok") } }\n'.repeat(20)
-  const chunk = 'export const big = "x".repeat(1000)\n'
+test('包体积按 wrangler deploy 的算法：其余模块在前、入口在最后，不含 metadata 与 source map', async () => {
+  const index = 'import "./assets/a.js"\nexport default { fetch() { return new Response("ok") } }\n'
+  const a = 'export const a = "a".repeat(1000)\n'
+  const b = 'export const b = [1, 2, 3].map(String)\n'
+  const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])
   const sizes = await bundleSizes(
     await parseWorkerBundle(
       await bundle([
         ['metadata', '{"main_module":"index.js"}', 'application/json'],
         ['index.js', index, 'application/javascript+module'],
-        ['assets/chunk.js', chunk, 'application/javascript+module'],
+        ['assets/a.js', a, 'application/javascript+module'],
+        ['assets/b.js', b, 'application/javascript+module'],
+        ['assets/x.wasm', wasm, 'application/wasm'],
         ['index.js.map', '{"version":3}', 'application/source-map'],
       ]),
     ),
   )
-  const joined = Buffer.from(`{"main_module":"index.js"}${index}${chunk}`)
+  const joined = Buffer.concat([Buffer.from(a), Buffer.from(b), wasm, Buffer.from(index)])
   assert.equal(sizes.size, joined.length)
   assert.equal(sizes.gzipSize, gzipSync(joined).length)
+  // 入口在前时 gzip 结果不同，顺序确实影响数值
+  const entryFirst = Buffer.concat([Buffer.from(index), Buffer.from(a), Buffer.from(b), wasm])
+  assert.notEqual(gzipSync(entryFirst).length, gzipSync(joined).length)
   assert.deepEqual(
     sizes.modules.map(({ name }) => name),
-    ['metadata', 'index.js', 'assets/chunk.js'],
+    ['index.js', 'assets/a.js', 'assets/b.js', 'assets/x.wasm'],
   )
+})
+
+test('jobs 用构建产物生成上传包（--no-bundle），web 用 Vite 写出的部署配置', () => {
+  assert.deepEqual(bundleArgs(WORKERS.jobs, '/tmp/jobs.bundle'), [
+    'deploy',
+    'dist/index.js',
+    '--no-bundle',
+    '--dry-run',
+    '--outfile=/tmp/jobs.bundle',
+  ])
+  assert.deepEqual(bundleArgs(WORKERS.web, '/tmp/web.bundle'), [
+    'deploy',
+    '-c',
+    'dist/server/wrangler.json',
+    '--dry-run',
+    '--outfile=/tmp/web.bundle',
+  ])
+})
+
+test('只有构建产物、没有源码与生成文件时也能测出体积与启动耗时', { timeout: 120_000 }, async () => {
+  // 模拟构建缓存命中的干净工作区：wrangler 配置的 main 指向不存在的源码，只有 dist/index.js
+  const dir = mkdtempSync(join(tmpdir(), 'worker-budget-artifact-'))
+  writeFileSync(
+    join(dir, 'wrangler.jsonc'),
+    JSON.stringify({
+      name: 'artifact-only',
+      main: './src/index.ts',
+      compatibility_date: '2026-01-01',
+    }),
+  )
+  mkdirSync(join(dir, 'dist'))
+  const code =
+    'const table = Array.from({ length: 1000 }, (_, i) => i * 2)\n' +
+    'export default { fetch() { return new Response(String(table.length)) } }\n'
+  writeFileSync(join(dir, 'dist/index.js'), code)
+  const out = join(dir, 'out')
+  mkdirSync(out)
+  const result = await measure(
+    'artifact',
+    { dir, config: null, script: 'dist/index.js', outDir: 'dist' },
+    out,
+    {
+      runs: 2,
+      bin: fileURLToPath(new URL('../apps/jobs/node_modules/.bin/wrangler', import.meta.url)),
+    },
+  )
+  assert.equal(result.sizes.size, Buffer.byteLength(code))
+  assert.equal(result.startupRuns.length, 2)
+  assert.equal(result.startupMs, Math.min(...result.startupRuns))
+  assert.ok(existsSync(result.profileFile))
 })
 
 test('启动耗时取活跃时间（去掉 idle），并按脚本汇总自身耗时', () => {

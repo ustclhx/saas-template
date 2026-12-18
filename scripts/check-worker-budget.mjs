@@ -1,10 +1,12 @@
 // Worker 服务端预算（docs/ci.md §3）：web、jobs 两个 Worker 的生产构建产物 gzip 体积与本机启动耗时上限。
-// 先 `wrangler deploy --dry-run --outfile` 打出与上传内容相同的包，再用官方的 `wrangler check startup --worker`
-// 在本机 workerd 里执行入口模块的顶层代码并记录 CPU 剖析；体积与启动耗时按 wrangler 的同一算法从包与剖析文件算出。
+// 先用 `pnpm build` 的产物 `wrangler deploy --dry-run --outfile` 打出与上传内容相同的包（不从源码重新打包），
+// 再用官方的 `wrangler check startup --worker` 在本机 workerd 里执行入口模块的顶层代码并记录 CPU 剖析；
+// 体积与启动耗时按 wrangler 的同一算法从包与剖析文件算出。
 // 上限在 scripts/worker-budget.json（单位 KiB 与毫秒，某个 Worker 写 null 只报告不检查）。
-// 用法：先 `pnpm build`，再 `pnpm check:worker-budget`；剖析文件写到 test-results/worker-budget/<worker>.cpuprofile。
+// 用法：先 `pnpm build`，再 `pnpm check:worker-budget`；加 `--report` 时通过预算也列出最大模块、来源包与启动耗时最多的脚本。
+// 剖析文件写到 test-results/worker-budget/<worker>.cpuprofile（取启动耗时最小的那次）。
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { isMain } from './lib/is-main.mjs'
@@ -16,12 +18,32 @@ export const PLATFORM_SIZE_KIB = 64 * 1024
 export const PLATFORM_STARTUP_MS = 1000
 
 /**
- * 两个 Worker 的构建入口：web 用 Vite 生成的部署配置（已打包，no_bundle），jobs 由 wrangler 从源码打包。
- * outDir 是 `pnpm build` 的产物目录，其中的 JS 与同名 .map 用于超限时按来源包汇总（上传包里不带 source map）。
+ * 两个 Worker 的构建产物：web 用 Vite 生成的部署配置（已打包，no_bundle）；jobs 用 `wrangler deploy --outdir dist`
+ * 打好的 dist/index.js 加 --no-bundle，不从源码重新打包（构建缓存命中的干净工作区没有插件生成文件，重新打包会失败）。
+ * outDir 是产物目录，其中的 JS 与同名 .map 用于按来源包汇总（上传包里不带 source map）。
  */
 export const WORKERS = {
-  web: { dir: 'apps/web', config: 'dist/server/wrangler.json', outDir: 'dist/server' },
-  jobs: { dir: 'apps/jobs', config: null, outDir: 'dist' },
+  web: {
+    dir: 'apps/web',
+    config: 'dist/server/wrangler.json',
+    script: null,
+    outDir: 'dist/server',
+  },
+  jobs: { dir: 'apps/jobs', config: null, script: 'dist/index.js', outDir: 'dist' },
+}
+
+/** 启动耗时在执行机之间、同一包多次之间波动很大（同一包 5 次 92–175 ms），测 3 次取最小值 */
+export const STARTUP_RUNS = 3
+
+/** 生成上传包的 wrangler 参数：有 script 时用构建产物并跳过打包 */
+export function bundleArgs({ config, script }, bundleFile) {
+  return [
+    'deploy',
+    ...(script ? [script, '--no-bundle'] : []),
+    ...(config ? ['-c', config] : []),
+    '--dry-run',
+    `--outfile=${bundleFile}`,
+  ]
 }
 
 const KIB = 1024
@@ -37,20 +59,32 @@ export async function parseWorkerBundle(buffer) {
 }
 
 /**
- * 包体积：与 wrangler 的 getBundleSize 相同，把除 source map 外的全部条目拼接后整体 gzip。
- * modules 是逐个条目的原始与 gzip 大小，超限时列出最大的几个。
+ * 包体积：与 wrangler deploy 打印 `Total Upload` 的算法相同——其余模块按包内顺序在前、入口模块
+ * （metadata.main_module）在最后，拼接后整体 gzip；metadata 与 source map 不计入。
+ * modules 是逐个模块的原始与 gzip 大小，用于列出最大的几个。
  */
 export async function bundleSizes(form) {
-  const blobs = []
+  const metadata = form.get('metadata')
+  const main = JSON.parse(
+    typeof metadata === 'string' ? metadata : await metadata.text(),
+  ).main_module
   const modules = []
   for (const [name, entry] of form.entries()) {
-    if (!(entry instanceof Blob) || entry.type === 'application/source-map') continue
+    if (name === 'metadata' || !(entry instanceof Blob)) continue
+    if (entry.type === 'application/source-map') continue
     const bytes = Buffer.from(await entry.arrayBuffer())
-    blobs.push(entry)
-    modules.push({ name, size: bytes.length, gzipSize: gzipSync(bytes).length })
+    modules.push({ name, size: bytes.length, gzipSize: gzipSync(bytes).length, bytes })
   }
-  const all = Buffer.from(await new Blob(blobs).arrayBuffer())
-  return { size: all.length, gzipSize: gzipSync(all).length, modules }
+  const ordered = [
+    ...modules.filter(({ name }) => name !== main),
+    ...modules.filter(({ name }) => name === main),
+  ]
+  const all = Buffer.concat(ordered.map(({ bytes }) => bytes))
+  return {
+    size: all.length,
+    gzipSize: gzipSync(all).length,
+    modules: modules.map(({ bytes: _, ...module }) => module),
+  }
 }
 
 /** 启动剖析摘要：与 wrangler 的 summarizeStartupProfile 相同，活跃时间 = 采样总时长 − (idle) */
@@ -201,9 +235,8 @@ export function readBudgets(file = join(root, 'scripts/worker-budget.json')) {
   return budgets
 }
 
-function wrangler(dir, args) {
-  const cwd = join(root, dir)
-  const bin = join(cwd, 'node_modules/.bin/wrangler')
+function wrangler(dir, args, bin = join(root, dir, 'node_modules/.bin/wrangler')) {
+  const cwd = resolve(root, dir)
   const result = spawnSync(bin, args, {
     cwd,
     encoding: 'utf8',
@@ -219,53 +252,65 @@ function wrangler(dir, args) {
   }
 }
 
-async function measure(name, { dir, config }, outDir) {
+/** 打包一次、测启动 runs 次；startupMs 取最小值，startupRuns 是每次的实测值，剖析文件保留最小的那次 */
+export async function measure(name, worker, outDir, { runs = STARTUP_RUNS, bin } = {}) {
+  const { dir, config } = worker
   const configArgs = config ? ['-c', config] : []
   const bundleFile = join(outDir, `${name}.bundle`)
   const profileFile = join(outDir, `${name}.cpuprofile`)
-  wrangler(dir, ['deploy', ...configArgs, '--dry-run', `--outfile=${bundleFile}`])
-  wrangler(dir, [
-    'check',
-    'startup',
-    ...configArgs,
-    `--worker=${bundleFile}`,
-    `--outfile=${profileFile}`,
-  ])
+  wrangler(dir, bundleArgs(worker, bundleFile), bin)
   const sizes = await bundleSizes(await parseWorkerBundle(readFileSync(bundleFile)))
-  const profile = summarizeProfile(JSON.parse(readFileSync(profileFile, 'utf8')))
+  let best = null
+  const startupRuns = []
+  for (let run = 0; run < runs; run += 1) {
+    const runFile = join(outDir, `${name}.run${run}.cpuprofile`)
+    wrangler(
+      dir,
+      ['check', 'startup', ...configArgs, `--worker=${bundleFile}`, `--outfile=${runFile}`],
+      bin,
+    )
+    const text = readFileSync(runFile, 'utf8')
+    rmSync(runFile)
+    const profile = summarizeProfile(JSON.parse(text))
+    startupRuns.push(profile.activeMs)
+    if (!best || profile.activeMs < best.profile.activeMs) best = { profile, text }
+  }
+  writeFileSync(profileFile, best.text)
   return {
     sizeKiB: sizes.size / KIB,
     gzipKiB: sizes.gzipSize / KIB,
-    startupMs: profile.activeMs,
+    startupMs: best.profile.activeMs,
+    startupRuns,
     sizes,
-    profile,
+    profile: best.profile,
     profileFile,
   }
 }
 
 const kib = (bytes) => `${(bytes / KIB).toFixed(1)} KiB`
 
-function explainSize(name, sizes, dir) {
-  console.error(`  ${name} 最大的上传模块（逐个 gzip）：`)
+function explainSize(name, sizes, dir, log) {
+  log(`  ${name} 最大的上传模块（逐个 gzip）：`)
   for (const module of [...sizes.modules].sort((a, b) => b.gzipSize - a.gzipSize).slice(0, 10))
-    console.error(`    · ${module.name}  gzip ${kib(module.gzipSize)}（原始 ${kib(module.size)}）`)
+    log(`    · ${module.name}  gzip ${kib(module.gzipSize)}（原始 ${kib(module.size)}）`)
   const groups = sourceTotals(sizes.modules, dir).slice(0, 15)
   if (groups.length > 0) {
-    console.error(`  ${name} JS 按来源包汇总（按 source map 计原始字节）：`)
-    for (const { group, size } of groups) console.error(`    · ${group}  ${kib(size)}`)
+    log(`  ${name} JS 按来源包汇总（按 source map 计原始字节）：`)
+    for (const { group, size } of groups) log(`    · ${group}  ${kib(size)}`)
   }
 }
 
-function explainStartup(name, { profile, profileFile }) {
-  console.error(`  ${name} 启动时自身耗时最多的脚本：`)
+function explainStartup(name, { profile, profileFile }, log) {
+  log(`  ${name} 启动时自身耗时最多的脚本（最快一次）：`)
   for (const { script, ms } of profile.byScript.slice(0, 10))
-    console.error(`    · ${script}  ${ms.toFixed(1)} ms`)
-  console.error(
+    log(`    · ${script}  ${ms.toFixed(1)} ms`)
+  log(
     `  完整剖析：${profileFile}（拖进 Chrome DevTools 的 Performance 面板或用 VS Code 打开看火焰图）`,
   )
 }
 
 if (isMain(import.meta.url)) {
+  const report = process.argv.includes('--report')
   const budgets = readBudgets()
   const outDir = join(root, 'test-results/worker-budget')
   mkdirSync(outDir, { recursive: true })
@@ -276,19 +321,21 @@ if (isMain(import.meta.url)) {
     console.log(
       `${name}：gzip ${result.gzipKiB.toFixed(2)} KiB${budget ? ` / 上限 ${budget.gzipKiB} KiB` : ''}，` +
         `未压缩 ${result.sizeKiB.toFixed(2)} KiB / 平台上限 ${PLATFORM_SIZE_KIB} KiB；` +
-        `本机启动 ${result.startupMs.toFixed(1)} ms${budget ? ` / 上限 ${budget.startupMs} ms` : ''}`,
+        `本机启动 ${result.startupMs.toFixed(1)} ms${budget ? ` / 上限 ${budget.startupMs} ms` : ''}` +
+        `（${STARTUP_RUNS} 次取最小，各次 ${result.startupRuns.map((ms) => ms.toFixed(1)).join(' / ')} ms）`,
     )
     const failures = budgetFailures(name, result, budget)
-    if (failures.length === 0) continue
-    failed = true
+    if (failures.length > 0) failed = true
     for (const { message } of failures) console.error(`Worker 预算检查失败：${message}`)
-    if (failures.some(({ kind }) => kind === 'size'))
-      explainSize(name, result.sizes, join(root, worker.dir, worker.outDir))
-    if (failures.some(({ kind }) => kind === 'startup')) explainStartup(name, result)
+    const dir = join(root, worker.dir, worker.outDir)
+    if (report || failures.some(({ kind }) => kind === 'size'))
+      explainSize(name, result.sizes, dir, failures.length > 0 ? console.error : console.log)
+    if (report || failures.some(({ kind }) => kind === 'startup'))
+      explainStartup(name, result, failures.length > 0 ? console.error : console.log)
   }
   if (failed) {
     console.error(
-      '查谁变大了：在 main 上 `pnpm build && pnpm check:worker-budget` 得到同样的列表对比；' +
+      '查谁变大了：在本分支与 main 上分别 `pnpm build && pnpm check:worker-budget --report`，对比两份列表；' +
         '体积多出来的包改为按需 import() 或换更小的库，启动耗时多出来的顶层代码移进请求处理函数或构建期。' +
         '确属必要的增长，在同一 PR 调高 scripts/worker-budget.json 并在说明里写明原因（docs/ci.md §3）。',
     )

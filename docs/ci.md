@@ -63,19 +63,21 @@
   不重复构建、不需要数据库，模板约 30 个地址实测约 5 秒。`e2e-smoke` 跑的是 `vite dev`，没有生产产物，不放在那里。
   Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），检查脚本会按 `.dev.vars.example` 临时补一份。
   `vite preview` 还读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
-- `build` 随后跑 Worker 服务端预算 `pnpm check:worker-budget`（`scripts/check-worker-budget.mjs`，只在 `full` 跑，两个 Worker 合计约 10 秒）：
-  对 web、jobs 各自 `wrangler deploy --dry-run --outfile` 打出与上传相同的包，再用官方的 `wrangler check startup --worker`
+- `build` 随后跑 Worker 服务端预算 `pnpm check:worker-budget`（`scripts/check-worker-budget.mjs`，只在 `full` 跑，两个 Worker 合计约 20 秒）：
+  用 `pnpm build` 的产物生成与上传相同的包（web 用 `dist/server/wrangler.json`，jobs 用 `dist/index.js` 加 `--no-bundle`，
+  都不从源码重新打包，构建缓存命中、没有插件生成文件的干净工作区也能跑），再用官方的 `wrangler check startup --worker`
   在执行机上的 workerd 里执行入口模块顶层代码并录 CPU 剖析（[命令说明](https://developers.cloudflare.com/workers/wrangler/commands/workers/#startup)，
-  2026-12-18 按锁定的 wrangler 4.146 的 `--help` 与官方文档核对）。gzip 体积（与部署日志的 `Total Upload … / gzip` 同一算法）
-  和启动活跃耗时分别与 `scripts/worker-budget.json` 的 `gzipKiB`、`startupMs` 比较，超出即失败；某个 Worker 写 `null` 只报告。
-  未压缩体积另按平台上限 64 MiB 检查（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)：未压缩 64 MiB、启动 1 秒，
-  没有压缩后上限，2026-12-18 核对）。启动耗时是执行机上的本机测量，只用来发现回归，不等于线上值，所以上限远低于平台的 1 秒。
-  - 上限按 GitHub 执行机实测值加余量设定（2026-12-18：web gzip 4923 KiB、启动 114 ms，上限 5400 KiB、250 ms；
-    jobs gzip 831 KiB、启动 77 ms，上限 950 KiB、160 ms）。体积留约一成，启动留约一倍（执行机之间波动大）。
-    确属必要的增长在同一 PR 调高上限并在说明里写原因。衍生项目按自己的实测改这份文件。
-  - 失败时输出最大的上传模块、按 source map 汇总的来源包（读构建目录里的 `.map`）与启动时自身耗时最多的脚本，
-    并上传 `worker-startup-profiles` 剖析文件（拖进 Chrome DevTools 或 VS Code 看火焰图）。查谁变大了：在 main 上同样
-    `pnpm build && pnpm check:worker-budget`，对比两份列表。
+  2026-12-18 按锁定的 wrangler 4.146 的 `--help` 与官方文档核对）。某个 Worker 在 `scripts/worker-budget.json` 写 `null` 只报告。
+  - **体积**（确定值，硬性阻断）：gzip 按部署日志 `Total Upload … / gzip` 的同一算法（其余模块在前、入口在最后拼接后整体压缩）算出，
+    超过 `gzipKiB` 即失败；未压缩体积另按平台上限 64 MiB 检查（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)：
+    未压缩 64 MiB、启动 1 秒，没有压缩后上限，2026-12-18 核对）。上限按实测加约一成余量（2026-12-18 GitHub 执行机：
+    web 4923 KiB → 5400 KiB，jobs 831 KiB → 950 KiB）；确属必要的增长在同一 PR 调高并在说明里写原因，衍生项目按自己的实测改。
+  - **启动耗时**（本机测量，只防严重退化）：同一个包测 3 次取最小值，每次的实测值都打在日志里供看趋势。
+    同一包多次测量波动很大（关闭插件的生成项目 jobs 5 次 92–175 ms），贴着实测值设上限会偶发失败，
+    所以 `startupMs` 以平台的 1 秒上限为准留一半安全余量，两个 Worker 都是 500 ms；超过它说明顶层代码已接近会被平台拒绝部署的程度。
+  - 超限时输出最大的上传模块、按 source map 汇总的来源包（读构建目录里的 `.map`）与启动时自身耗时最多的脚本，
+    并上传 `worker-startup-profiles` 剖析文件（拖进 Chrome DevTools 或 VS Code 看火焰图）。
+    查谁变大了：在本分支与 main 上分别 `pnpm build && pnpm check:worker-budget --report`（通过预算也列出这些清单，不判失败），对比两份列表。
 - `test-web` 最后一步 `pnpm check:without-plugins`（只在 `full` 跑，单测要该 job 装的 Chromium）：临时改写 `template.config.ts` 去掉全部可选插件，跑 web 类型检查与单元测试，拦住依赖某个插件存在的核心测试。
   多语言打开时，再只编译默认语言，重跑覆盖 web 源码与测试的 `tsc -p tsconfig.json`，提前发现测试假设存在第二种语言的问题。
   这一步复用已安装的依赖和生成的路由、内容，必须放在该 job 最后，结束后恢复配置并重新生成插件注册文件和文案。
