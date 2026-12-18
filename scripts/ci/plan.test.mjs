@@ -570,51 +570,17 @@ test('localGit 读到仓库里的 Selfhost images 路径表', async () => {
   assert.ok((await pullRequestPaths(localGit.readImagePathsWorkflow()))?.includes('pnpm-lock.yaml'))
 })
 
-// 仓库有没有 Node 目标：按 YAML 语义读 ci.yml 的 jobs，确认没有才不提 Node 目标
-const CI_WITH_NODE = `jobs:
-  lint:
-    runs-on: ubuntu-latest
-  node-web: # 行尾注释
-    needs: lint
-`
-const CI_WITHOUT_NODE = `on: push
-jobs:
-  lint: # 行尾注释
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo node-web node-jobs node-build
-  "unit": {}
-  build:
-`
+// 仓库有没有 Node 目标：读 ci.yml 里显式声明的 CI_NODE_JOBS（与 jobs 一致由 workflows.test.mjs 核对）
+const ALL_NODE = 'node-web node-jobs node-build'
 
-test('hasNodeJobs：行尾注释、引号键、流式写法、空值都认得出 Node 目标', async () => {
-  for (const text of [
-    CI_WITH_NODE,
-    'jobs:\n  "node-jobs":\n    runs-on: x\n',
-    "jobs:\n  'node-build': {}\n",
-    'jobs: { lint: {}, node-web: {} }\n',
-    'jobs:\n    lint:\n    node-web:\n',
-    'jobs:\n  "node\\x2dweb": {}\n',
-  ])
-    assert.equal(await hasNodeJobs(text), true, text)
-  assert.equal(await hasNodeJobs(CI_WITHOUT_NODE), false)
+test('hasNodeJobs：声明为空才算没有，没有声明按有处理', () => {
+  for (const declared of [undefined, ALL_NODE, 'node-web', ' node-web,node-jobs '])
+    assert.equal(hasNodeJobs(declared), true, String(declared))
+  for (const declared of ['', '  ', ','])
+    assert.equal(hasNodeJobs(declared), false, JSON.stringify(declared))
 })
 
-test('hasNodeJobs：读不到、解析失败或 jobs 形状不对时按有处理', async () => {
-  for (const text of [
-    undefined,
-    'on: push\n',
-    'jobs: [\n',
-    'jobs:\n',
-    'jobs: {}\n',
-    'jobs:\n  - lint\n',
-    'jobs: lint\n',
-    'jobs:\n  lint: {}\n  lint: {}\n',
-  ])
-    assert.equal(await hasNodeJobs(text), true, String(text))
-})
-
-const labeledPrWithCi = (ci, readImagePathsWorkflow) =>
+const labeledPrWithDecl = (nodeJobs, readImagePathsWorkflow) =>
   plan({
     event: 'pull_request',
     ref: 'refs/pull/7/merge',
@@ -622,29 +588,31 @@ const labeledPrWithCi = (ci, readImagePathsWorkflow) =>
     prHead: HEAD,
     repo: REPO,
     prLabels: [READY_LABEL],
+    nodeJobs,
     git: {
       ...fakeGit({ parents: { [MERGE]: [BASE, HEAD] }, changed: ['apps/web/src/a.ts'] }),
       readImagePathsWorkflow,
-      readCiWorkflow: () => ci,
     },
     api: fakeApi(),
   })
 
-test('plan：带标签 PR 有 Node 目标时照旧按路径表说明和决定', async () => {
-  const hit = await labeledPrWithCi(CI_WITH_NODE, () => undefined)
-  assert.deepEqual([hit.mode, hit.node], ['full', true])
-  assert.equal(
-    hit.reason,
-    `已打「${READY_LABEL}」标签，跑合并前整套检查；读不全 .github/workflows/selfhost-images.yml 的路径表，照跑 Node 目标`,
-  )
-  const miss = await labeledPrWithCi(CI_WITH_NODE, () => IMAGES_YML)
-  assert.deepEqual([miss.mode, miss.node], ['full', false])
-  assert.match(miss.reason, /跳过 Node 目标$/)
+test('plan：带标签 PR 有 Node 目标（或没有声明）时照旧按路径表说明和决定', async () => {
+  for (const declared of [ALL_NODE, undefined]) {
+    const hit = await labeledPrWithDecl(declared, () => undefined)
+    assert.deepEqual([hit.mode, hit.node], ['full', true])
+    assert.equal(
+      hit.reason,
+      `已打「${READY_LABEL}」标签，跑合并前整套检查；读不全 .github/workflows/selfhost-images.yml 的路径表，照跑 Node 目标`,
+    )
+    const miss = await labeledPrWithDecl(declared, () => IMAGES_YML)
+    assert.deepEqual([miss.mode, miss.node], ['full', false])
+    assert.match(miss.reason, /跳过 Node 目标$/)
+  }
 })
 
-test('plan：带标签 PR 没有 Node 目标时跑整套检查，说明不提 Node 目标、不读路径表', async () => {
+test('plan：带标签 PR 声明没有 Node 目标时跑整套检查，说明不提 Node 目标、不读路径表', async () => {
   let read = 0
-  const result = await labeledPrWithCi(CI_WITHOUT_NODE, () => {
+  const result = await labeledPrWithDecl('', () => {
     read++
     return undefined
   })
@@ -653,14 +621,21 @@ test('plan：带标签 PR 没有 Node 目标时跑整套检查，说明不提 No
   assert.equal(read, 0)
 })
 
-test('plan：main push 在没有 Node 目标的仓库输出 node=false，模式不变', async () => {
-  const git = (ci) => ({ ...fakeGit({ changed: ['apps/web/src/a.ts'] }), readCiWorkflow: () => ci })
-  const without = await plan(pushInput(git(CI_WITHOUT_NODE)))
+test('plan：声明没有 Node 目标的仓库 main push 与计划失败都输出 node=false，模式不变', async () => {
+  const git = fakeGit({ changed: ['apps/web/src/a.ts'] })
+  const without = await plan(pushInput(git, okApi(), { nodeJobs: '' }))
   assert.deepEqual([without.mode, without.node], ['reuse', false])
-  const withNode = await plan(pushInput(git(CI_WITH_NODE)))
-  assert.deepEqual([withNode.mode, withNode.node], ['reuse', true])
-})
-
-test('localGit 读到仓库里的 ci.yml，模板有 Node 目标', async () => {
-  assert.equal(await hasNodeJobs(localGit.readCiWorkflow()), true)
+  // 计划失败回退全量时也不报 Node 目标
+  const broken = {
+    ...git,
+    tree: () => {
+      throw new Error('boom')
+    },
+  }
+  const failed = await plan(pushInput(broken, okApi(), { nodeJobs: '', event: 'pull_request' }))
+  assert.deepEqual([failed.mode, failed.node], ['full', false])
+  for (const nodeJobs of [ALL_NODE, undefined]) {
+    const withNode = await plan(pushInput(git, okApi(), { nodeJobs }))
+    assert.deepEqual([withNode.mode, withNode.node], ['reuse', true])
+  }
 })

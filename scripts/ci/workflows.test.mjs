@@ -110,6 +110,70 @@ test('ci.yml 的 Node 目标按 plan 的 node 输出运行，tested 不因它们
   assert.equal(IMAGE_PATHS_WORKFLOW, '.github/workflows/selfhost-images.yml')
 })
 
+/** ci.yml 实际有哪些 Node 目标 job，与 changes 作业 plan 步骤声明的 CI_NODE_JOBS（按 YAML 语义解析，锚点、注释、引号都按规范） */
+function nodeJobsOf(text) {
+  const jobs = parse(text, { merge: true })?.jobs
+  assert.ok(jobs && typeof jobs === 'object' && !Array.isArray(jobs), 'ci.yml 要有 jobs 映射')
+  const plan = jobs.changes?.steps?.find((step) => step?.id === 'plan')
+  return {
+    actual: NODE_JOBS.filter((id) => Object.hasOwn(jobs, id)),
+    declared: plan?.env?.CI_NODE_JOBS,
+  }
+}
+
+function assertNodeJobsDeclared(text) {
+  const { actual, declared } = nodeJobsOf(text)
+  assert.equal(
+    typeof declared,
+    'string',
+    "ci.yml：changes 作业 plan 步骤的 env 要声明 CI_NODE_JOBS（删掉 Node 目标的项目写成空字符串 ''）",
+  )
+  assert.deepEqual(
+    declared
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .sort(),
+    [...actual].sort(),
+    `ci.yml：CI_NODE_JOBS 要与实际的 Node 目标 job 一致（现有：${actual.join(' ') || '无'}），否则 plan.mjs 的 node 输出与说明会错`,
+  )
+  return actual
+}
+
+test('ci.yml 声明的 CI_NODE_JOBS 与实际 Node 目标 job 一致（模板三项都有）', () => {
+  const text = workflow('ci.yml')
+  assert.ok(text.includes('jobs:'), '读到的 ci.yml 不能为空')
+  assert.deepEqual(assertNodeJobsDeclared(text), NODE_JOBS)
+})
+
+test('CI_NODE_JOBS 一致性检查：衍生项目形态、锚点、行尾注释与引号键都判得对', () => {
+  const changes = (declared) => `  changes:
+    steps:
+      - id: plan
+        env:
+          CI_NODE_JOBS: ${declared}
+        run: node scripts/ci/plan.mjs
+`
+  // 衍生项目删掉了 Node 目标：声明为空才通过
+  const derived = `jobs:\n${changes("''")}  lint: # 行尾注释\n    steps:\n      - run: echo node-web\n`
+  assert.deepEqual(assertNodeJobsDeclared(derived), [])
+  assert.throws(() => assertNodeJobsDeclared(derived.replace("''", 'node-web')), /CI_NODE_JOBS/)
+  // 锚点与合并键：job 由别名展开也算实际存在
+  const anchored = `x-node: &node\n  runs-on: ubuntu-latest\njobs:\n${changes('node-web node-jobs')}  "node-web": # 注释\n    <<: *node\n  'node-jobs': *node\n`
+  assert.deepEqual(assertNodeJobsDeclared(anchored), ['node-web', 'node-jobs'])
+  assert.throws(
+    () => assertNodeJobsDeclared(anchored.replace('node-web node-jobs', "''")),
+    /CI_NODE_JOBS/,
+  )
+  // 声明本身用锚点引用
+  const aliasDecl = `x-ids: &ids node-web\njobs:\n${changes('*ids')}  node-web: {}\n`
+  assert.deepEqual(assertNodeJobsDeclared(aliasDecl), ['node-web'])
+  // 没有声明
+  assert.throws(
+    () => assertNodeJobsDeclared('jobs:\n  changes:\n    steps:\n      - id: plan\n'),
+    /声明 CI_NODE_JOBS/,
+  )
+})
+
 test('Selfhost images 与 disabled features 在 PR 上只随「可以合并」标签运行', () => {
   for (const name of ['selfhost-images.yml', 'selfhost-features.yml']) {
     if (!existsSync(join(WORKFLOWS, name))) continue
