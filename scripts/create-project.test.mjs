@@ -21,7 +21,6 @@ import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
 import { PLACEHOLDER_ID } from './deploy/resources-lib.mjs'
-import { loadProjectPlugins } from './plugins/project-plugins.mjs'
 import { checkEnvs, parseJsonc } from './production/check-wrangler-envs.mjs'
 import { themeNames } from './template-base.mjs'
 
@@ -35,8 +34,6 @@ const {
   postprocessProject,
   projectOptions,
   projectWorkflow,
-  secretApps,
-  setupChecklist,
   sortLockfileImporters,
 } = generatorSkip ? {} : await import('./create-project.mjs')
 const generatorTest = (name, run) => test(name, { skip: generatorSkip }, run)
@@ -100,7 +97,6 @@ async function fixture(t) {
     export default definePlugin({
       id: 'media', targets: ['cloudflare', 'node'],
       config: z.object({ providers: z.array(z.enum(['fal', 'workers-ai', 'replicate'])) }),
-      entries: { web: 'src/web/web.ts', jobs: 'src/jobs/jobs.ts', webNode: 'src/node/web.ts', jobsNode: 'src/node/jobs.ts' },
       bindings: { web: [workflow, workersAi], jobs: [workflow, workersAi] },
       secrets: ['FAL_KEY', 'MEDIA_WEBHOOK_SECRET', 'REPLICATE_API_TOKEN', 'REPLICATE_WEBHOOK_SECRET'],
     })`,
@@ -1412,7 +1408,6 @@ async function pluginFixture(t) {
         jobs: [{ name: 'STORY_AGENT', kind: 'durable_object', className: 'StoryAgent' },
           { name: 'STORY_WORKFLOW', kind: 'workflow', className: 'StoryWorkflow' }],
       },
-      entries: { web: 'src/web.ts', jobs: 'src/jobs.ts' },
       secrets: ['STORY_SECRET'],
     })`,
   )
@@ -1492,6 +1487,13 @@ function productionBindings(source) {
 
 async function assertPlanMatches(summary, result) {
   assert.equal(summary.target, result.target)
+  // 预览的密钥清单与 PROJECT_SETUP.md、根目录 .dev.vars.example 出自同一份清单。
+  const example = await readFile(join(result.target, '.dev.vars.example'), 'utf8')
+  const report = await readFile(join(result.target, 'PROJECT_SETUP.md'), 'utf8')
+  for (const name of summary.secrets) {
+    assert.match(example, new RegExp(`^${name}=`, 'm'), `${name} 不在 .dev.vars.example`)
+    assert.ok(report.includes(name), `${name} 不在 PROJECT_SETUP.md`)
+  }
   assert.deepEqual(summary.params, (await readBase(result.target)).params)
   assert.deepEqual(summary.plugins.enabled.map(({ id }) => id).sort(), result.options.plugins)
   assert.deepEqual(summary.plugins.skipped, result.options.skippedPlugins)
@@ -1563,6 +1565,29 @@ generatorTest('从副本再生成时，预览与生成的绑定一致（改名�
   await assertPlanMatches(summary, await createProject(input, copy.target))
 })
 
+generatorTest('符号链接形式的 wrangler 配置：预览与生成一致地跳过', async (t) => {
+  const f = await fixture(t)
+  t.mock.method(console, 'warn', () => {})
+  // web 的配置文件本身是链接；jobs 整个目录是链接。复制时两者都不落盘，预览也不能承诺其绑定。
+  const outside = join(f.dir, 'outside')
+  await mkdir(join(outside, 'jobs'), { recursive: true })
+  await writeFile(
+    join(outside, 'web.jsonc'),
+    await readFile(join(f.source, 'apps/web/wrangler.jsonc')),
+  )
+  await rm(join(f.source, 'apps/web/wrangler.jsonc'))
+  await symlink(join(outside, 'web.jsonc'), join(f.source, 'apps/web/wrangler.jsonc'))
+  await rm(join(f.source, 'apps/jobs'), { recursive: true })
+  await symlink(join(outside, 'jobs'), join(f.source, 'apps/jobs'))
+  const plan = await planProject(f.input, f.source)
+  assert.deepEqual(Object.keys(plan.files), [])
+  assert.deepEqual(plan.apps.web.bindings, [])
+  assert.deepEqual(plan.apps.jobs.bindings, [])
+  const result = await createProject(f.input, f.source)
+  assert.equal(existsSync(join(result.target, 'apps/web/wrangler.jsonc')), false)
+  assert.equal(existsSync(join(result.target, 'apps/jobs')), false)
+})
+
 generatorTest('--plan 列出目标冲突，生成按同一结果拒绝', async (t) => {
   const f = await fixture(t)
   const codes = async (output) =>
@@ -1611,22 +1636,15 @@ generatorTest('命令行 --plan --json：只输出 JSON，冲突与缺参数以�
   assert.equal(summary.ok, true)
   assert.equal(Object.hasOwn(summary, 'rateLimitNamespaceIds'), false)
   assert.deepEqual(await readdir(dir), [])
-  // 密钥按读取它的运行入口分配：OAuth 与 Studio 清缓存只在 web，Resend 只在 jobs。
-  for (const name of ['GOOGLE_CLIENT_SECRET', 'BETTER_AUTH_SECRET']) {
-    assert.ok(summary.apps.web.secrets.includes(name), name)
-    assert.ok(!summary.apps.jobs.secrets.includes(name), name)
-  }
-  if (summary.plugins.enabled.some(({ id }) => id === 'studio'))
-    assert.ok(!summary.apps.jobs.secrets.includes('CF_PURGE_TOKEN'))
-  assert.ok(summary.apps.jobs.secrets.includes('RESEND_API_KEY'))
-  assert.ok(!summary.apps.web.secrets.includes('RESEND_API_KEY'))
+  for (const name of ['BETTER_AUTH_SECRET', 'GOOGLE_CLIENT_SECRET', 'RESEND_API_KEY'])
+    assert.ok(summary.secrets.includes(name), name)
   const taken = run('--name', 'acme', '--domain', 'acme.example', '--output', dir)
   assert.equal(taken.status, 1)
   assert.deepEqual(
     JSON.parse(taken.stdout).conflicts.map(({ code }) => code),
     ['target-exists'],
   )
-  // selfhost 的 web 与 jobs 都经 loadNodeEnv 校验同一套环境：jobs 也要认证与已启用的 OAuth、Turnstile 密钥。
+  // selfhost 的 web 与 jobs 都经 loadNodeEnv 校验：启动必需的密钥都要在清单里。
   const selfhost = JSON.parse(
     run(
       '--name',
@@ -1639,105 +1657,18 @@ generatorTest('命令行 --plan --json：只输出 JSON，冲突与缺参数以�
       join(dir, 'acme'),
     ).stdout,
   )
-  for (const name of ['BETTER_AUTH_SECRET', 'GOOGLE_CLIENT_SECRET', 'TURNSTILE_SECRET_KEY'])
-    assert.ok(selfhost.apps.jobs.secrets.includes(name), name)
-  assert.deepEqual(selfhost.apps.migrate.secrets, ['MIGRATION_DATABASE_URL'])
+  for (const name of [
+    'BETTER_AUTH_SECRET',
+    'DATABASE_URL',
+    'VALKEY_URL',
+    'GOOGLE_CLIENT_SECRET',
+    'TURNSTILE_SECRET_KEY',
+  ])
+    assert.ok(selfhost.secrets.includes(name), name)
   const missing = run('--domain', 'acme.example')
   assert.equal(missing.status, 1)
   assert.equal(missing.stdout, '')
   assert.match(missing.stderr, /--name 与 --domain/)
-})
-
-// 读取运行入口实际校验的环境类型的属性名（真实仓库与 tsconfig，需要已安装依赖）。
-function entryEnvKeys(repo) {
-  const api = new API({ cwd: repo })
-  const read = (tsconfig, file, pick) => {
-    const snapshot = api.updateSnapshot({ openProjects: [join(repo, tsconfig)] })
-    try {
-      const project = snapshot.getProject(join(repo, tsconfig))
-      const source = project.program.getSourceFile(join(repo, file))
-      assert.ok(source, `${file} 不在 ${tsconfig} 中`)
-      let found
-      const visit = (node) => {
-        if (!found && pick(node)) found = node
-        else node.forEachChild?.(visit)
-      }
-      visit(source)
-      assert.ok(found, `${file} 中找不到环境声明`)
-      const checker = project.checker
-      const type = ts.isFunctionDeclaration(found)
-        ? checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(found))
-        : checker.getTypeAtLocation(found.name)
-      return new Set(checker.getPropertiesOfType(type).map(({ name }) => name))
-    } finally {
-      snapshot.dispose()
-    }
-  }
-  const env = (node) => ts.isInterfaceDeclaration(node) && node.name.text === 'Env'
-  const fn = (name) => (node) => ts.isFunctionDeclaration(node) && node.name?.text === name
-  try {
-    return {
-      cloudflare: {
-        web: read('apps/web/tsconfig.json', 'apps/web/src/env.d.ts', env),
-        jobs: new Set([
-          ...read('apps/jobs/tsconfig.json', 'apps/jobs/src/worker-env.d.ts', env),
-          ...read('apps/jobs/tsconfig.json', 'apps/jobs/src/env.ts', fn('requireEnv')),
-        ]),
-      },
-      node: read('packages/config/tsconfig.json', 'packages/config/src/node.ts', fn('loadNodeEnv')),
-    }
-  } finally {
-    api.close()
-  }
-}
-
-generatorTest('密钥归属表与各运行入口的环境类型双向一致', async () => {
-  const repo = fileURLToPath(new URL('..', import.meta.url))
-  const keys = entryEnvKeys(repo)
-  // selfhost 的 web 与 jobs 入口都用 loadNodeEnv 校验同一套环境。
-  for (const entry of ['apps/web/src/node/bootstrap.ts', 'apps/jobs/src/index.node.ts'])
-    assert.match(
-      await readFile(join(repo, entry), 'utf8'),
-      /loadNodeEnv\(/,
-      `${entry} 不再调用 loadNodeEnv`,
-    )
-  const compose = await readFile(join(repo, 'deploy/selfhost/compose.yaml'), 'utf8')
-  const migrate = compose.slice(compose.indexOf('\n  migrate:'), compose.indexOf('\n  web:'))
-  const migrateKeys = new Set(
-    [...migrate.matchAll(/^ {6}([A-Z][A-Z0-9_]*)_FILE:/gm)].map(([, key]) => key),
-  )
-  const owners = {
-    cloudflare: (name) => ['web', 'jobs'].filter((app) => keys.cloudflare[app].has(name)),
-    selfhost: (name) => [
-      ...(keys.node.has(name) ? ['web', 'jobs'] : []),
-      ...(migrateKeys.has(name) ? ['migrate'] : []),
-    ],
-  }
-  const manifests = await loadProjectPlugins(repo)
-  const problems = []
-  for (const target of ['cloudflare', 'selfhost']) {
-    // 生成器可能列出的全部核心密钥：功能全开时的清单。
-    const options = projectOptions(
-      { name: 'acme', domain: 'acme.example', target, ai: 'text,image,video', plugins: '' },
-      manifests,
-    )
-    const listed = new Set(setupChecklist(options).secrets)
-    for (const name of new Set([...listed, ...Object.keys(secretApps[target])])) {
-      const expected = owners[target](name)
-      const actual = [...(secretApps[target][name] ?? [])].sort()
-      if (!listed.has(name))
-        problems.push(`secretApps.${target}.${name} 不在生成清单中：从 secretApps 删除`)
-      else if (!expected.length)
-        problems.push(
-          `${target} 清单列出的 ${name} 没有任何运行入口的环境类型声明：从清单删除，或补进对应入口的环境类型`,
-        )
-      else if (expected.sort().join() !== actual.join())
-        problems.push(
-          `secretApps.${target}.${name} 应为 [${expected.join(', ')}]（按入口环境类型），现为 [${actual.join(', ')}]：改 scripts/create-project.mjs 的 secretApps`,
-        )
-    }
-  }
-  assert.deepEqual(problems, [])
 })
 
 generatorTest('图片自动启用 media，selfhost 剔除未选插件的绑定并拒绝显式选择', async (t) => {

@@ -23,8 +23,8 @@ pnpm create-project --name acme --domain acme.example --target cloudflare --outp
 
 预览不建目录、不写任何文件，列出解析后的目标目录、项目名与生成参数（即将写入 `.template-base.json`
 的 `params`）、启用的插件及原因（模板默认、`--plugins` 指定或图片 / 视频 AI 自动加入）、跳过的插件及原因、
-web 与 jobs 各自需要的绑定（Cloudflare 生产段的有效绑定，含继承的 assets）和密钥名（按读取它的运行入口
-与插件入口分到 web、jobs，selfhost 的迁移库连接串归 migrate）、非敏感变量与 CI secret 名称，以及后续步骤；
+web 与 jobs 各自需要的绑定（Cloudflare 生产段的有效绑定，含继承的 assets）、要配置的密钥名（与生成的
+`PROJECT_SETUP.md` 和根目录 `.dev.vars.example` 是同一份清单）、非敏感变量与 CI secret 名称，以及后续步骤；
 只列名称，不含任何值，不运行 git。目标目录已存在、位于模板目录内、上级路径是普通文件或失效链接时，`conflicts` 列出原因、
 `ok` 为 false 并以非零状态退出。预览与生成使用同一份解析结果：生成先算出同一计划，有冲突就拒绝，
 否则只按计划写入（最终 wrangler 配置也在计划中生成、原样写入），所以两者的目标目录、插件选择、参数和绑定不会不一致。

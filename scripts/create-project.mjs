@@ -1184,88 +1184,48 @@ function wranglerAppBindings(config) {
   )
 }
 
-// 核心密钥按读取它的运行入口登记，分部署目标维护。手工表由 scripts/create-project.test.mjs
-// 「密钥归属表与各运行入口的环境类型双向一致」守着：Cloudflare 以 web / jobs 的 Cloudflare.Env 与 jobs 的
-// requireEnv 返回类型为准，selfhost 以 web、jobs 共用的 loadNodeEnv（NodeEnv）为准，迁移服务只读迁移库连接串。
-// 清单新增密钥未在此登记时预览直接报错，避免默默归到错误的应用。
-const both = ['web', 'jobs']
-export const secretApps = {
-  cloudflare: {
-    BETTER_AUTH_SECRET: ['web'],
-    BOOTSTRAP_ADMIN_EMAILS: ['web'],
-    SENTRY_DSN: both,
-    RESEND_API_KEY: ['jobs'],
-    GOOGLE_CLIENT_ID: ['web'],
-    GOOGLE_CLIENT_SECRET: ['web'],
-    GITHUB_CLIENT_ID: ['web'],
-    GITHUB_CLIENT_SECRET: ['web'],
-    TURNSTILE_SECRET_KEY: ['web'],
-    STRIPE_SECRET_KEY: both,
-    STRIPE_WEBHOOK_SECRET: both,
-    PAYPAL_CLIENT_ID: both,
-    PAYPAL_CLIENT_SECRET: both,
-    PAYPAL_WEBHOOK_ID: both,
-    AI_GATEWAY_TOKEN: ['web'],
-    R2_ACCESS_KEY_ID: both,
-    R2_SECRET_ACCESS_KEY: both,
-  },
-  selfhost: {
-    BETTER_AUTH_SECRET: both,
-    BOOTSTRAP_ADMIN_EMAILS: both,
-    DATABASE_URL: both,
-    VALKEY_URL: both,
-    GOOGLE_CLIENT_SECRET: both,
-    GITHUB_CLIENT_SECRET: both,
-    TURNSTILE_SECRET_KEY: both,
-    STRIPE_SECRET_KEY: both,
-    STRIPE_WEBHOOK_SECRET: both,
-    PAYPAL_CLIENT_ID: both,
-    PAYPAL_CLIENT_SECRET: both,
-    PAYPAL_WEBHOOK_ID: both,
-    OPENAI_API_KEY: both,
-    ANTHROPIC_API_KEY: both,
-    GOOGLE_API_KEY: both,
-    DEEPSEEK_API_KEY: both,
-    S3_ACCESS_KEY_ID: both,
-    S3_SECRET_ACCESS_KEY: both,
-    MIGRATION_DATABASE_URL: ['migrate'],
-  },
+// 项目要配置的密钥名：PROJECT_SETUP.md、根目录 .dev.vars.example 与预览都用这一份，核心密钥在前，插件密钥随后。
+function setupSecretNames(checklist) {
+  return [
+    ...new Set([...checklist.secrets, ...checklist.plugins.flatMap(({ secrets }) => secrets)]),
+  ]
 }
 
-// 插件密钥归到插件在该部署目标声明了运行入口的应用：Cloudflare 看 web / worker / jobs，Node 看 webNode / jobsNode。
-const pluginEntryApps = {
-  cloudflare: { web: ['web', 'worker'], jobs: ['jobs'] },
-  selfhost: { web: ['webNode'], jobs: ['jobsNode'] },
+// 生成器对源树中每一项的处理：跳过、作为目录递归、作为普通文件复制。复制与计划共用，
+// 保证计划只为确实会落盘的文件定稿（符号链接、排除路径与目标不需要的工作流都不复制）。
+function copyKind(path, stat, options) {
+  if (omit(path)) return 'skip'
+  // 自托管项目不继承 CF 发布和 Neon 备份工作流，避免要求另一目标的凭据。
+  if (
+    options.target === 'selfhost' &&
+    ['deploy-staging.yml', 'deploy-production.yml', 'backup-production.yml'].some(
+      (name) => path === `.github/workflows/${name}`,
+    )
+  )
+    return 'skip'
+  // 不跟随链接，防止源目录外的密钥或共享缓存进入副本。
+  if (stat.isSymbolicLink()) return 'skip'
+  if (stat.isDirectory()) return 'directory'
+  if (stat.isFile()) return 'file'
+  return 'skip'
 }
 
-function pluginApps(manifest, target) {
-  const entries = Object.keys(manifest.entries ?? {})
-  return Object.entries(pluginEntryApps[target])
-    .filter(([, kinds]) => entries.some((key) => kinds.includes(key)))
-    .map(([app]) => app)
-}
-
-function secretsByApp(options, checklist) {
-  const apps = { web: [], jobs: [] }
-  const add = (name, targets) => {
-    for (const app of targets) {
-      apps[app] ??= []
-      apps[app].push(name)
+// 沿路径逐级按 copyKind 判断，与复制时的逐层递归一致：任一级被跳过或不是目录，文件就不会落盘。
+async function copiedAsFile(sourcePath, path, options) {
+  const parts = path.split('/')
+  for (let index = 1; index <= parts.length; index++) {
+    const current = parts.slice(0, index).join('/')
+    let stat
+    try {
+      stat = await lstat(join(sourcePath, current))
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false
+      throw error
     }
+    const kind = copyKind(current, stat, options)
+    if (kind !== (index === parts.length ? 'file' : 'directory')) return false
   }
-  for (const name of checklist.secrets) {
-    const owners = secretApps[options.target][name]
-    if (!owners) throw new Error(`密钥 ${name} 未在 secretApps.${options.target} 登记所属应用`)
-    add(name, owners)
-  }
-  for (const { id, secrets } of checklist.plugins) {
-    const manifest = options.selectedPlugins.find((plugin) => plugin.id === id)
-    const targets = pluginApps(manifest, options.target)
-    if (secrets.length && !targets.length)
-      throw new Error(`插件 ${id} 有密钥但没有声明 ${options.target} 的 web 或 jobs 运行入口`)
-    for (const name of secrets) add(name, targets)
-  }
-  return apps
+  return true
 }
 
 function planNextSteps(options, target) {
@@ -1308,7 +1268,7 @@ export async function planProject(input, source = root) {
   const files = {}
   for (const app of ['jobs', 'web']) {
     const path = `apps/${app}/wrangler.jsonc`
-    if (!existsSync(join(sourcePath, path))) continue
+    if (!(await copiedAsFile(sourcePath, path, options))) continue
     const configured = wranglerConfig(
       replace(projectText(await readFile(join(sourcePath, path), 'utf8'), path)),
       options,
@@ -1325,16 +1285,14 @@ export async function planProject(input, source = root) {
     wrangler[app] = text
     files[replace(path)] = text
   }
-  const secrets = secretsByApp(options, checklist)
   const apps = Object.fromEntries(
-    Object.entries(secrets).map(([app, names]) => [
+    ['web', 'jobs'].map((app) => [
       app,
       {
         bindings:
           options.target === 'cloudflare' && wrangler[app]
             ? wranglerAppBindings(parseJsonc(wrangler[app]))
             : [],
-        secrets: names,
       },
     ]),
   )
@@ -1366,6 +1324,7 @@ export function describePlan(plan) {
     params: plan.params,
     plugins: { enabled: options.enabledPlugins, skipped: options.skippedPlugins },
     apps: plan.apps,
+    secrets: setupSecretNames(checklist),
     vars: checklist.vars,
     ciSecrets: checklist.ciSecrets,
     conflicts: plan.conflicts,
@@ -1383,13 +1342,13 @@ function planText(summary) {
     lines.push(
       `跳过插件：${summary.plugins.skipped.map(({ id, reason }) => `${id}（${reason}）`).join('、')}`,
     )
-  for (const [app, { bindings, secrets }] of Object.entries(summary.apps)) {
+  for (const [app, { bindings }] of Object.entries(summary.apps)) {
     if (bindings.length)
       lines.push(
         `${app} 绑定：${bindings.map(({ kind, name }) => `${name}（${kind}）`).join('、')}`,
       )
-    lines.push(`${app} 密钥名：${secrets.join('、') || '无'}`)
   }
+  lines.push(`密钥名（同 PROJECT_SETUP.md）：${summary.secrets.join('、') || '无'}`)
   if (summary.conflicts.length)
     lines.push('冲突：', ...summary.conflicts.map(({ message }) => `- ${message}`))
   lines.push('后续步骤：', ...summary.nextSteps.map((step, index) => `${index + 1}. ${step}`))
@@ -1413,29 +1372,20 @@ async function executePlan(plan) {
   async function copy(folder = '') {
     for (const name of (await readdir(join(sourcePath, folder))).sort()) {
       const path = folder ? `${folder}/${name}` : name
-      if (omit(path)) continue
-      // 自托管项目不继承 CF 发布和 Neon 备份工作流，避免要求另一目标的凭据。
-      if (
-        options.target === 'selfhost' &&
-        ['deploy-staging.yml', 'deploy-production.yml', 'backup-production.yml'].some(
-          (name) => path === `.github/workflows/${name}`,
-        )
-      )
-        continue
       const from = join(sourcePath, path)
       const to = join(target, replace(path))
       const stat = await lstat(from)
-      // 不跟随链接，防止源目录外的密钥或共享缓存进入副本。
-      if (stat.isSymbolicLink()) continue
-      if (stat.isDirectory()) {
+      const kind = copyKind(path, stat, options)
+      if (kind === 'skip') continue
+      if (kind === 'directory') {
         await mkdir(to, { recursive: true })
         await chmod(to, 0o755)
         await copy(path)
-      } else if (stat.isFile() && Object.hasOwn(plan.files, replace(path))) {
+      } else if (Object.hasOwn(plan.files, replace(path))) {
         // 计划中已定稿的生成文件原样写入，执行阶段不再改写。
         await writeFile(to, plan.files[replace(path)])
         await chmod(to, stat.mode & 0o111 ? 0o755 : 0o644)
-      } else if (stat.isFile()) {
+      } else {
         const buffer = await readFile(from)
         let content = buffer
         let decoded = null
@@ -1622,8 +1572,7 @@ async function executePlan(plan) {
       migrations: journal.entries.map((entry) => entry.tag),
     }),
   )
-  const pluginSecrets = checklist.plugins.flatMap(({ secrets }) => secrets)
-  const vars = [...new Set([...checklist.vars, ...checklist.secrets, ...pluginSecrets])]
+  const vars = [...new Set([...checklist.vars, ...setupSecretNames(checklist)])]
     .map(
       (key) =>
         `${key === 'RESEND_API_KEY' ? `# ${RESEND_KEY_NOTE}\n` : ''}${key}=${key === 'APP_URL' ? options.url : key === 'PAYMENT_MODE' ? 'test' : ''}`,

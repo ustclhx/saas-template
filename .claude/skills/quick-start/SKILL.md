@@ -46,7 +46,7 @@ pnpm create-project --plan --json --name acme --domain acme.example --target clo
   --billing stripe --oauth '' --turnstile false --multi-tenant true
 ```
 
-把目标目录、启用与跳过的插件及原因、web / jobs 的绑定与密钥名给用户核对。`ok` 为 false 时按
+把目标目录、启用与跳过的插件及原因、web / jobs 的绑定与要配置的密钥名给用户核对。`ok` 为 false 时按
 `conflicts` 换目录或改参数后重新预览，不删除或覆盖已有目录；跳过的插件与用户意图不符时先调整开关。
 预览通过后，以相同参数去掉 `--plan` 和 `--json` 执行生成。上例（Cloudflare 文本项目，按用户选择替换公开值）对应：
 
