@@ -1,5 +1,3 @@
-import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { isMain } from '../lib/is-main.mjs'
 import {
   checkCi,
@@ -9,10 +7,11 @@ import {
   runSucceeded,
   workflowRunsViaGh,
 } from './release-policy.mjs'
+import { stagingPresence } from './staging-presence.mjs'
 
 /**
  * 生产发布前置校验（production-deployment spec）：被发布的提交必须在 main 历史上，
- * 且该完整 SHA 有成功的 main push CI 运行；仓库带预发（存在 deploy-staging.yml）时还要求同一 SHA
+ * 且该完整 SHA 有成功的 main push CI 运行；仓库带预发（stagingPresence：预发工作流与两份 env.staging 齐全）时还要求同一 SHA
  * 有成功的 staging 发布。新生成的衍生项目不带预发（openspec drop-derived-staging D1）。
  * CI 仅允许共享策略声明的绕过。只输出结论，不输出 API 响应正文。
  */
@@ -42,19 +41,15 @@ export async function checkRelease(
   return checkCi(sha, { ...policy, write })
 }
 
-/** 门禁从 main 的检出运行，以 main 上是否有预发工作流为准 */
-export function repositoryHasStaging(root = fileURLToPath(new URL('../../', import.meta.url))) {
-  return existsSync(`${root}/.github/workflows/deploy-staging.yml`)
-}
-
 export function stagingRunsViaGh(sha, exec) {
   return workflowRunsViaGh('deploy-staging.yml', sha, {}, exec)
 }
 
 if (isMain(import.meta.url)) {
+  // 门禁从 main 的检出运行，以 main 上的预发配置为准；配置不完整时抛错，发布停下
   process.exitCode = await checkRelease(process.argv[2], {
     isOnMain: isOnMainViaGit,
-    hasStaging: repositoryHasStaging(),
+    hasStaging: stagingPresence(),
     stagingRuns: stagingRunsViaGh,
     ciRuns: ciRunsViaGh,
     ...policyEnv(),
