@@ -15,7 +15,7 @@ import {
   createCloudflareWorkflow,
   createCloudflareWorkflowStep,
 } from '../src/cloudflare/index.ts'
-import { NonRetryableError, requireCapability } from '../src/index.ts'
+import { isWorkflowInstanceMissing, NonRetryableError, requireCapability } from '../src/index.ts'
 
 describe('Cloudflare capability adapters', () => {
   it('preserves queue delivery ids, per-message retry/ack and producer delays', async () => {
@@ -70,6 +70,35 @@ describe('Cloudflare capability adapters', () => {
     expect(sendEvent).toHaveBeenCalledWith({ type: 'media-done', payload: { ready: true } })
     state = { status: 'unknown' }
     await expect(workflow.get('missing')).rejects.toMatchObject({ code: 'WORKFLOW_NOT_FOUND' })
+  })
+
+  it('只把绑定的 instance.not_found 归为实例不存在；权限错误与超时原样抛出', async () => {
+    const failing = (error: Error) =>
+      createCloudflareWorkflow({
+        create: vi.fn(),
+        get: vi.fn(async () => {
+          throw error
+        }),
+      } as unknown as Parameters<typeof createCloudflareWorkflow>[0])
+    for (const message of [
+      'WorkflowError: (instance.not_found) Instance not found',
+      'instance.not_found',
+    ]) {
+      await expect(failing(new Error(message)).get('missing')).rejects.toMatchObject({
+        code: 'WORKFLOW_NOT_FOUND',
+      })
+      expect(await isWorkflowInstanceMissing(failing(new Error(message)), 'missing')).toBe(true)
+    }
+    const denied = failing(new Error('Authentication error'))
+    await expect(isWorkflowInstanceMissing(denied, 'task')).rejects.toThrow('Authentication error')
+    const running = createCloudflareWorkflow({
+      create: vi.fn(),
+      get: vi.fn(async () => ({ id: 'task', status: async () => ({ status: 'running' }) })),
+    } as unknown as Parameters<typeof createCloudflareWorkflow>[0])
+    expect(await isWorkflowInstanceMissing(running, 'task')).toBe(false)
+    await expect(
+      isWorkflowInstanceMissing({ get: () => new Promise(() => {}) }, 'task', 5),
+    ).rejects.toThrow('Workflow lookup timed out')
   })
 
   it('treats terminate of an instance that already finished as done, and rethrows otherwise', async () => {

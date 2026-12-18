@@ -7,6 +7,7 @@ import type {
   QueueBatch,
   ScheduledHandler,
   Scheduler,
+  Workflow,
 } from '@saas/platform'
 import {
   type JobObserver,
@@ -54,6 +55,11 @@ export interface JobsContext extends BillingEnv {
   billingEnabled?: boolean
   /** 启用插件的 jobs 入口（各目标入口从生成文件传入）：队列消费者与挂在已有触发器上的定时任务 */
   plugins?: readonly JobsPluginModule[]
+  /**
+   * 启用插件在 jobs 侧声明的工作流，按绑定名（如 AI_MEDIA_WORKFLOW）索引，只供定时任务查询实例；
+   * Cloudflare 来自插件声明的 workflow 绑定，Node 来自插件 registerWorkflows 返回的 workflows。
+   */
+  workflows?: Readonly<Record<string, Pick<Workflow, 'get'>>>
 }
 
 const EMAIL_QUEUES = new Set(['email', 'email-staging', 'email-production'])

@@ -62,7 +62,16 @@ export function createCloudflareWorkflow<P extends JsonValue, R extends JsonValu
   return {
     create: async (options) => adaptInstance<R>(await binding.create(options)),
     async get(id) {
-      const instance = await binding.get(id)
+      let instance: WorkflowInstance
+      try {
+        instance = await binding.get(id)
+      } catch (error) {
+        // 绑定对不存在的实例抛 "(instance.not_found) ..."（本地 miniflare 为 "instance.not_found"）；
+        // 只把这一种归为不存在，其他错误原样抛出。
+        if (error instanceof Error && /\binstance\.not_found\b/.test(error.message))
+          throw new AppError('WORKFLOW_NOT_FOUND', 'Workflow instance not found', { status: 404 })
+        throw error
+      }
       // CF get 可返回不存在的 handle；在中立边界明确拒绝缺失实例。
       normalizeState(await instance.status())
       return adaptInstance<R>(instance)

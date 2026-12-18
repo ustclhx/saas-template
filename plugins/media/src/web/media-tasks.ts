@@ -13,6 +13,7 @@ import {
   isSyncMediaProvider,
   MEDIA_HOLD_SWEEP_BUFFER_MS,
   MEDIA_TASK_TTL_MS,
+  MEDIA_WORKFLOW_START_FAILED,
   type MediaFailoverCandidate,
   type MediaFailoverSnapshot,
   type MediaProviderEnv,
@@ -21,9 +22,11 @@ import {
   mediaAttemptAt,
   mediaAttemptIndex,
   mediaTaskFullCredits,
+  mediaTaskMaybeOrphaned,
   parseMediaCallbackAttempt,
   readEnabledMediaProviders,
   readMediaFault,
+  reclaimOrphanedMediaTask,
   requireAvailableModel,
   resolveModelCandidates,
   settleMediaTask,
@@ -54,7 +57,14 @@ import {
   scoped,
 } from '@saas/db'
 import { type Entitlements, getEntitlements, requireEntitlement } from '@saas/entitlements'
-import { type Capability, type RateLimiter, requireCapability, type Workflow } from '@saas/platform'
+import {
+  type BackgroundTasks,
+  type Capability,
+  isWorkflowInstanceMissing,
+  type RateLimiter,
+  requireCapability,
+  type Workflow,
+} from '@saas/platform'
 import { AppError, MEDIA_DONE_EVENT, newId, toErrorResponse } from '@saas/shared'
 import { log, setLogContext } from '@saas/shared/log'
 import { getStorageUsage } from '@saas/storage'
@@ -72,6 +82,12 @@ export interface MediaHttpDeps {
   auth: AuthContextSource
   env: MediaHttpEnv
   workflow: Capability<Workflow<{ taskId: string }>>
+  /**
+   * 请求入口的后台登记（web 运行时 `getAiHttpDeps().waitUntil`）：提交时把建单、预扣与启动工作流
+   * 整段登记到后台，请求被取消也能跑完或结算启动失败。经 HTTP 请求提交的入口都要传；对话实例
+   * （Durable Object）等不随客户端断开中止的调用方可以不传，漏掉的孤立任务由 jobs 定时回收。
+   */
+  waitUntil?: BackgroundTasks['waitUntil'] | undefined
   rateLimiter: RateLimiter
   providerFactory?: (env: MediaHttpEnv, task: AiTask) => TaskMediaProvider
   entitlements?: (
@@ -366,9 +382,10 @@ async function findIdempotentTask(
 /**
  * 入口已解析空间及成员；计费、配额和任务创建由站内、公开 API 与 agent 工具共用。
  * 带 `idempotencyKey` 时（agent 工具，openspec add-ai-agents 决策 4）：同一空间已有该键的任务就直接
- * 返回它，不再限流、预扣或启动工作流；查重在空间锁内完成，并发重放也只创建一个任务。
+ * 返回它，不再限流、预扣或启动工作流；查重在空间锁内完成，并发重放也只创建一个任务。已有任务
+ * 确认为孤立任务（建单满 5 分钟、工作流实例明确不存在）时先按启动失败结算再返回。
  */
-export async function submitWorkspaceMedia(
+export function submitWorkspaceMedia(
   input: {
     modelKey: string
     params: Record<string, unknown>
@@ -379,12 +396,48 @@ export async function submitWorkspaceMedia(
   resolved: ResolvedWorkspace,
   deps: WorkspaceMediaDeps,
 ): Promise<AiTask> {
+  // 建单、预扣与启动工作流必须作为一个整体跑完：在进入建单事务之前就把同一个 Promise 登记到后台，
+  // 请求在两步之间被取消时它仍会启动工作流或结算启动失败；请求本身等待同一个结果，不会提交两次。
+  const submission = submitMediaTask(input, resolved, deps)
+  // 失败已经交给请求处理，后台登记只为延长执行，不重复报错。
+  deps.waitUntil?.(submission.catch(() => undefined))
+  return submission
+}
+
+/**
+ * 幂等重放读到的任务若已确认为孤立任务（建单后工作流没有启动），按启动失败结算后返回，
+ * 不让调用方以为还在生成。实例查询失败或仍在宽限期内时无法判断，原样返回。
+ */
+async function settleIfOrphaned(
+  task: AiTask,
+  deps: WorkspaceMediaDeps,
+  workflow: Workflow<{ taskId: string }>,
+): Promise<AiTask> {
+  if (!mediaTaskMaybeOrphaned(task)) return task
+  const missing = await isWorkflowInstanceMissing(
+    workflow,
+    task.workflowInstanceId ?? task.id,
+  ).catch(() => false)
+  if (!missing) return task
+  const settled = await reclaimOrphanedMediaTask(deps.db, {
+    workspaceId: task.workspaceId,
+    taskId: task.id,
+  })
+  if (settled) log.info('ai.media.orphan_reclaimed', { taskId: task.id, via: 'idempotent_retry' })
+  return settled ?? scoped(deps.db, task.workspaceId).findById(aiTask, task.id)
+}
+
+async function submitMediaTask(
+  input: Parameters<typeof submitWorkspaceMedia>[0],
+  resolved: ResolvedWorkspace,
+  deps: WorkspaceMediaDeps,
+): Promise<AiTask> {
   const workflow = requireCapability(deps.workflow, 'Media workflow')
   const callbackOrigin = deps.callbackOrigin
   const { idempotencyKey } = input
   if (idempotencyKey) {
     const existing = await findIdempotentTask(deps.db, resolved.workspace.id, idempotencyKey)
-    if (existing) return existing
+    if (existing) return settleIfOrphaned(existing, deps, workflow)
   }
   if (
     deps.rateLimiter &&
@@ -545,7 +598,7 @@ export async function submitWorkspaceMedia(
     }
   })
   const { task } = submitted
-  if (!submitted.created) return task
+  if (!submitted.created) return settleIfOrphaned(task, deps, workflow)
   try {
     await workflow.create({ id: task.id, params: { taskId: task.id } })
   } catch {
@@ -553,7 +606,7 @@ export async function submitWorkspaceMedia(
       workspaceId: task.workspaceId,
       taskId: task.id,
       outcome: 'failed',
-      error: { code: 'MEDIA_WORKFLOW_START_FAILED', message: 'Media task could not start' },
+      error: MEDIA_WORKFLOW_START_FAILED,
     })
     throw new AppError(
       'MEDIA_WORKFLOW_START_FAILED',

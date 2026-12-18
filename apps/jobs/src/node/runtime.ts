@@ -3,7 +3,7 @@ import type { Socket } from 'node:net'
 import type { TemplateConfig } from '@saas/config'
 import { type NodeEnv, nodeEmailTransportConfig, nodeStorageConfig } from '@saas/config/node'
 import { createDb, pingDatabase } from '@saas/db'
-import { createCacheFailureMonitor } from '@saas/platform'
+import { createCacheFailureMonitor, type Workflow } from '@saas/platform'
 import {
   createNodeBackgroundTasks,
   createNodeCache,
@@ -72,6 +72,8 @@ export async function startNodeJobs(config: NodeEnv, options: NodeJobsOptions) {
   let dispose = () => {}
   // 启用插件（plugins.node.gen.ts）注册的 Node 持久任务与内部 HTTP 路由
   const pluginWorkflows: NodePluginWorkflows[] = []
+  // 插件在 engine.register 内登记工作流后才填入；定时任务在 register 结束后才开始运行
+  const workflows: Record<string, Pick<Workflow, 'get'>> = {}
   let engine: NodeJobEngine
   const template = options.template ?? templateConfig
   const features = getNodeJobFeatures(template)
@@ -126,6 +128,7 @@ export async function startNodeJobs(config: NodeEnv, options: NodeJobsOptions) {
     billingEnabled: features.billing,
     analytics: serverAnalyticsTarget(config),
     plugins: nodePlugins.map((plugin) => plugin.entry),
+    workflows,
   }
   try {
     engine = await createNodeJobEngine({
@@ -161,7 +164,10 @@ export async function startNodeJobs(config: NodeEnv, options: NodeJobsOptions) {
             observer,
             storage: storageConfig,
           })
-          if (registered) pluginWorkflows.push(registered)
+          if (registered) {
+            pluginWorkflows.push(registered)
+            Object.assign(workflows, registered.workflows)
+          }
         }
         scheduler = createNodeScheduler({ engine })
         dispose = registerNodeJobsSchedules(scheduler, context, template)

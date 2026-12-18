@@ -3,6 +3,7 @@ import type { NodeEnv, NodeStorageConfig } from '@saas/config/node'
 import { createNodeWorkflow } from '@saas/platform/node'
 import type { JobObserver } from '@saas/shared/log'
 import { holdSweepers } from '../jobs/hold-sweep.ts'
+import { mediaOrphanReclaim } from '../jobs/orphan-reclaim.ts'
 import { createNodeMediaHandler } from './media.ts'
 import { createNodeMediaWorkflowHttpHandler } from './media-http.ts'
 
@@ -66,7 +67,9 @@ function registerWorkflows({
     stopReceiving() {
       workflow?.stopReceiving()
     },
+    // 与 Cloudflare jobs 侧的 workflow 绑定同名，孤立任务回收据此查询实例
+    workflows: workflow ? { AI_MEDIA_WORKFLOW: workflow } : {},
   }
 }
 
-export default { holdSweepers, registerWorkflows }
+export default { holdSweepers, crons: [mediaOrphanReclaim], registerWorkflows }
