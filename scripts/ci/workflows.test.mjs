@@ -243,26 +243,148 @@ test('部署与发布的排队运行逐个保留（queue: max）', () => {
   }
 })
 
-test('生产发布在健康检查后核对线上 Worker 版本，两次部署都写出上传版本', () => {
-  const name = 'deploy-production.yml'
-  if (!existsSync(join(WORKFLOWS, name))) return
-  const steps = parse(workflow(name)).jobs.deploy.steps
-  const index = (title) => steps.findIndex((step) => step.name === title)
-  const hint =
-    '：部署步骤要设 WRANGLER_OUTPUT_FILE_PATH，并在健康检查后、冒烟前运行 scripts/deploy/verify-activation.mjs（docs/ci.md §9）'
-  for (const [title, file] of [
-    ['Deploy built jobs', 'wrangler-jobs.ndjson'],
-    ['Deploy built web', 'wrangler-web.ndjson'],
-  ])
-    assert.match(
-      String(steps[index(title)]?.env?.WRANGLER_OUTPUT_FILE_PATH),
-      new RegExp(file),
-      `${title}${hint}`,
-    )
-  const verify = index('Verify active Worker versions')
-  assert.ok(verify > index('Confirm deployment health and version'), `${name}${hint}`)
-  assert.ok(verify < index('Read-only smoke test production'), `${name}${hint}`)
-  assert.match(steps[verify].run, /verify-activation\.mjs/, `${name}${hint}`)
+/**
+ * 生产发布的线上版本核对（docs/ci.md §9）：两步部署各写自己的上传输出，健康检查后、冒烟前运行核对，
+ * 核对步骤不得被条件跳过或吞掉失败，--jobs / --web 与各自部署的输出文件一一对应。
+ */
+function productionVerifyProblems(workflowDoc) {
+  const job = workflowDoc?.jobs?.deploy
+  const steps = job?.steps ?? []
+  const find = (title) => steps.findIndex((step) => step.name === title)
+  const problems = []
+  const outputs = {}
+  // ${{ runner.temp }} 与 $RUNNER_TEMP 是同一个目录
+  const normalize = (path) =>
+    String(path ?? '')
+      .replace(/\$\{\{\s*runner\.temp\s*\}\}/g, '$RUNNER_TEMP')
+      .replace(/\$\{RUNNER_TEMP\}/g, '$RUNNER_TEMP')
+  for (const [label, title] of [
+    ['jobs', 'Deploy built jobs'],
+    ['web', 'Deploy built web'],
+  ]) {
+    const step = steps[find(title)]
+    const output = step?.env?.WRANGLER_OUTPUT_FILE_PATH
+    if (!output) problems.push(`${title} 要设 WRANGLER_OUTPUT_FILE_PATH`)
+    else outputs[label] = normalize(output)
+  }
+  if (outputs.jobs && outputs.jobs === outputs.web)
+    problems.push('jobs 与 web 的部署写到了同一份输出文件')
+  const health = find('Confirm deployment health and version')
+  const verifyIndex = find('Verify active Worker versions')
+  const smoke = find('Read-only smoke test production')
+  if (health < 0) problems.push('缺少健康检查步骤 Confirm deployment health and version')
+  if (verifyIndex < 0) problems.push('缺少核对步骤 Verify active Worker versions')
+  if (smoke < 0) problems.push('缺少冒烟步骤 Read-only smoke test production')
+  if (problems.some((line) => line.startsWith('缺少'))) return problems
+  if (!(health < verifyIndex && verifyIndex < smoke))
+    problems.push('核对步骤要在健康检查之后、冒烟之前')
+  const verify = steps[verifyIndex]
+  const run = String(verify.run ?? '')
+  if (!/verify-activation\.mjs/.test(run)) problems.push('核对步骤要运行 verify-activation.mjs')
+  if (verify.if !== undefined) problems.push(`核对步骤不得带 if（现为 ${verify.if}）`)
+  if (verify['continue-on-error'] !== undefined && verify['continue-on-error'] !== false)
+    problems.push('核对步骤不得 continue-on-error，失败必须阻止发布')
+  if (job['continue-on-error'] !== undefined && job['continue-on-error'] !== false)
+    problems.push('deploy job 不得 continue-on-error')
+  if (/\|\|\s*(true|:|exit 0)/.test(run)) problems.push('核对步骤不得吞掉失败（|| true）')
+  for (const label of ['jobs', 'web']) {
+    const arg = /--(\w+)\s+"?([^"\s]+)"?/g
+    const given = [...run.matchAll(arg)].find((match) => match[1] === label)?.[2]
+    if (!given) problems.push(`核对步骤缺少 --${label}`)
+    else if (outputs[label] && normalize(given) !== outputs[label])
+      problems.push(`核对步骤的 --${label} ${given} 不是 ${label} 部署写出的 ${outputs[label]}`)
+  }
+  return problems
+}
+
+const productionWorkflow = () => parse(workflow('deploy-production.yml'))
+const verifyHint =
+  '（docs/ci.md §9：部署步骤设 WRANGLER_OUTPUT_FILE_PATH，健康检查后、冒烟前无条件运行 scripts/deploy/verify-activation.mjs，--jobs/--web 各读自己的输出）'
+
+test('生产发布在健康检查后核对线上 Worker 版本，两次部署各自写出上传版本', () => {
+  if (!existsSync(join(WORKFLOWS, 'deploy-production.yml'))) return
+  assert.deepEqual(productionVerifyProblems(productionWorkflow()), [], verifyHint)
+})
+
+test('生产版本核对守卫：删健康步骤、禁用或吞掉核对、两个 Worker 读同一份输出都会报出', () => {
+  if (!existsSync(join(WORKFLOWS, 'deploy-production.yml'))) return
+  const mutate = (change) => {
+    const doc = productionWorkflow()
+    const steps = doc.jobs.deploy.steps
+    change(steps, (title) => steps.find((step) => step.name === title), doc)
+    return productionVerifyProblems(doc).join('\n')
+  }
+  const cases = [
+    [
+      (steps) =>
+        steps.splice(
+          steps.findIndex((step) => step.name === 'Confirm deployment health and version'),
+          1,
+        ),
+      /缺少健康检查步骤/,
+    ],
+    [
+      (steps) =>
+        steps.splice(
+          steps.findIndex((step) => step.name === 'Verify active Worker versions'),
+          1,
+        ),
+      /缺少核对步骤/,
+    ],
+    [
+      (_steps, step) => {
+        step('Verify active Worker versions').if = 'false'
+      },
+      /不得带 if/,
+    ],
+    [
+      (_steps, step) => {
+        step('Verify active Worker versions')['continue-on-error'] = true
+      },
+      /不得 continue-on-error/,
+    ],
+    [
+      (_steps, _step, doc) => {
+        doc.jobs.deploy['continue-on-error'] = true
+      },
+      /deploy job 不得 continue-on-error/,
+    ],
+    [
+      (_steps, step) => {
+        step('Verify active Worker versions').run += ' || true'
+      },
+      /不得吞掉失败/,
+    ],
+    [
+      (_steps, step) => {
+        const verify = step('Verify active Worker versions')
+        verify.run = verify.run.replace('wrangler-jobs.ndjson', 'wrangler-web.ndjson')
+      },
+      /--jobs \S+wrangler-web\.ndjson 不是 jobs 部署写出的/,
+    ],
+    [
+      (_steps, step) => {
+        step('Deploy built jobs').env.WRANGLER_OUTPUT_FILE_PATH =
+          step('Deploy built web').env.WRANGLER_OUTPUT_FILE_PATH
+      },
+      /同一份输出文件/,
+    ],
+    [
+      (_steps, step) => {
+        delete step('Deploy built web').env.WRANGLER_OUTPUT_FILE_PATH
+      },
+      /Deploy built web 要设 WRANGLER_OUTPUT_FILE_PATH/,
+    ],
+    [
+      (steps) => {
+        const index = steps.findIndex((step) => step.name === 'Verify active Worker versions')
+        const [verify] = steps.splice(index, 1)
+        steps.push(verify)
+      },
+      /健康检查之后、冒烟之前/,
+    ],
+  ]
+  for (const [change, expected] of cases) assert.match(mutate(change), expected)
 })
 
 /** 本仓库脚本的相对 import 闭包 */

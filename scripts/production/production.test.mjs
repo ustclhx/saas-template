@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { checkRelease } from './check-release.mjs'
 import {
@@ -8,6 +11,7 @@ import {
   parseJsonc,
   parsePlausibleSites,
   resolvePlausibleSite,
+  wranglerEnvProblems,
 } from './check-wrangler-envs.mjs'
 import {
   buildChecks,
@@ -18,10 +22,11 @@ import {
   verifyRestore,
 } from './verify-restore.mjs'
 
-/** 只验证单项规则的最小 web 配置：三个环境都带 RL_SHARE_CARD，namespace_id 各不相同。 */
+/** 只验证单项规则的最小 web 配置：三个环境都带 RL_SHARE_CARD（namespace_id 各不相同）与版本元数据绑定。 */
 const shareCardLimit = (namespace_id) => [
   { name: 'RL_SHARE_CARD', namespace_id, simple: { limit: 30, period: 60 } },
 ]
+const versionMetadata = { binding: 'CF_VERSION_METADATA' }
 
 const wrangler = (app) =>
   parseJsonc(readFileSync(new URL(`../../apps/${app}/wrangler.jsonc`, import.meta.url), 'utf8'))
@@ -84,6 +89,51 @@ test('web declares RL_SHARE_CARD in every environment with its own namespace', (
       line.includes(`namespace_id ${card.namespace_id} is shared by top-level RL_SHARE_CARD`),
     ),
   )
+})
+
+test('web declares CF_VERSION_METADATA in every environment, checked one by one', () => {
+  const envOf = (config, environment) =>
+    environment === 'top-level' ? config : config.env[environment]
+  const message = (environment) =>
+    `web: ${environment} must declare "version_metadata": { "binding": "CF_VERSION_METADATA" }`
+  // 单个环境漏绑（含顶层）
+  for (const environment of ['top-level', 'staging', 'production']) {
+    const config = wrangler('web')
+    delete envOf(config, environment).version_metadata
+    assert.ok(checkEnvs('web', config).includes(message(environment)), environment)
+  }
+  // staging 与 production 同时漏绑、同时错绑：两环境互比看不出来，逐环境核对要报出
+  const missing = wrangler('web')
+  delete missing.env.staging.version_metadata
+  delete missing.env.production.version_metadata
+  const wrong = wrangler('web')
+  wrong.env.staging.version_metadata = { binding: 'VERSION' }
+  wrong.env.production.version_metadata = { binding: 'VERSION' }
+  for (const config of [missing, wrong]) {
+    const problems = checkEnvs('web', config)
+    assert.ok(problems.includes(message('staging')))
+    assert.ok(problems.includes(message('production')))
+  }
+  // jobs 不要求
+  assert.deepEqual(checkEnvs('jobs', wrangler('jobs')), [])
+})
+
+test('check-wrangler-envs fails on a config that cannot be parsed instead of passing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wrangler-envs-'))
+  try {
+    for (const app of ['web', 'jobs']) {
+      await mkdir(join(root, 'apps', app), { recursive: true })
+      await writeFile(join(root, 'apps', app, 'wrangler.jsonc'), JSON.stringify(wrangler(app)))
+    }
+    assert.deepEqual(wranglerEnvProblems(root), [])
+    await writeFile(join(root, 'apps/web/wrangler.jsonc'), '{ "name": "web", ')
+    assert.match(
+      wranglerEnvProblems(root).join(),
+      /web: apps\/web\/wrangler\.jsonc cannot be parsed/,
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('production jobs must declare a Cron profile that matches its triggers', () => {
@@ -245,11 +295,13 @@ test('testing CI bypass still requires main ancestry and staging success', async
 test('site vars: staging must not share production site settings, web and jobs must agree', () => {
   const env = (vars) => ({
     ratelimits: shareCardLimit('1'),
+    version_metadata: versionMetadata,
     env: {
-      staging: { vars, ratelimits: shareCardLimit('2') },
+      staging: { vars, ratelimits: shareCardLimit('2'), version_metadata: versionMetadata },
       production: {
         vars: { APP_URL: 'https://a.example', PLAUSIBLE_DOMAIN: 'a' },
         ratelimits: shareCardLimit('3'),
+        version_metadata: versionMetadata,
       },
     },
   })
@@ -292,14 +344,17 @@ for (const item of sitesCases)
 test('site vars: PLAUSIBLE_SITES must parse, stay apart across environments and match in web/jobs', () => {
   const config = (staging, production) => ({
     ratelimits: shareCardLimit('1'),
+    version_metadata: versionMetadata,
     env: {
       staging: {
         vars: { APP_URL: 'https://s.example', ...staging },
         ratelimits: shareCardLimit('2'),
+        version_metadata: versionMetadata,
       },
       production: {
         vars: { APP_URL: 'https://a.example', ...production },
         ratelimits: shareCardLimit('3'),
+        version_metadata: versionMetadata,
       },
     },
   })
@@ -338,14 +393,17 @@ test('site vars: PLAUSIBLE_SITES must parse, stay apart across environments and 
 test('pvuv vars: PVUV_SITES must parse, PVUV_SITE must be one id, staging and production never share a site (add-growth-autoprovision 3.3)', () => {
   const config = (staging, production) => ({
     ratelimits: shareCardLimit('1'),
+    version_metadata: versionMetadata,
     env: {
       staging: {
         vars: { APP_URL: 'https://s.example', ...staging },
         ratelimits: shareCardLimit('2'),
+        version_metadata: versionMetadata,
       },
       production: {
         vars: { APP_URL: 'https://a.example', ...production },
         ratelimits: shareCardLimit('3'),
+        version_metadata: versionMetadata,
       },
     },
   })

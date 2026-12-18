@@ -479,7 +479,7 @@ pnpm --filter @saas/web test:e2e:smoke
 
 Cloudflare 回滚先读取生产 `/api/health.version`，逐条检查当前版本相对目标 tag 新增的迁移。只有每条都声明 `-- rollback-safe: <旧代码仍兼容的具体原因>` 才允许回滚，否则向前修复。该声明只说明 Worker 回退兼容性，不表示 SQL 可以反向执行。新迁移由协调者合并后统一生成并判断；worker 不生成迁移。
 
-**生产部署顺序**：门禁 → production environment 审批 → 核对生产域名（不合格在迁移前停下）→ 构建 `apps/jobs` 与 `apps/web` → source map 上传 → 迁移 → jobs → web → 健康完整 SHA → 线上版本核对 → 只读冒烟。构建失败不执行迁移。线上版本核对（`scripts/deploy/verify-activation.mjs`，只读 Cloudflare API）要求 web 与 jobs 的当前部署都只有这次上传的一个版本且占 100%，web `/api/health.workerVersionId`（`version_metadata` 绑定 `CF_VERSION_METADATA`，只回报版本 ID）与控制面一致；边缘传播有限次重试，回滚到还没有该绑定的旧 tag 时只核对控制面。生产仍要求 main 历史、staging 发布成功与审批，CI 绕过不影响这些要求。`RELEASE_PHASE=live` 必须配置 Sentry DSN 与上传配置，`testing` 缺失仅在 warning 与摘要中提示。详见 [生产发布 runbook](./runbooks/production-neon.md#7-发布与回滚)。
+**生产部署顺序**：门禁 → production environment 审批 → 核对生产域名（不合格在迁移前停下）→ 构建 `apps/jobs` 与 `apps/web` → source map 上传 → 迁移 → jobs → web → 健康完整 SHA → 线上版本核对 → 只读冒烟。构建失败不执行迁移。线上版本核对（`scripts/deploy/verify-activation.mjs`，只读 Cloudflare API）要求 web 与 jobs 的当前部署都只有这次上传的一个版本且占 100%，web `/api/health.workerVersionId`（`version_metadata` 绑定 `CF_VERSION_METADATA`，只回报版本 ID）与控制面一致；边缘传播有限次重试且有总时限，令牌被拒直接失败；回滚到还没有该绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面（完整提交仍由健康检查核对）。生产仍要求 main 历史、staging 发布成功与审批，CI 绕过不影响这些要求。`RELEASE_PHASE=live` 必须配置 Sentry DSN 与上传配置，`testing` 缺失仅在 warning 与摘要中提示。详见 [生产发布 runbook](./runbooks/production-neon.md#7-发布与回滚)。
 
 ## 6. 安全清单
 

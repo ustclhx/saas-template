@@ -33,7 +33,7 @@
 - **THEN** 流水线继续，并在摘要中记录本次未要求 CI
 
 ### Requirement: 生产发布顺序、串行与版本确认
-生产发布 MUST 串行执行，按「解析部署资源 → 构建 jobs 与 web → 数据库迁移 → 部署 jobs → 部署 web」顺序进行，任一步失败 MUST 停止后续步骤；资源解析或构建失败时 MUST NOT 执行迁移。生产资源解析 MUST 只查找、不创建，jobs 与 web MUST 使用解析生成的部署配置。web 部署后 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 等于本次提交的完整 SHA；限定时间内未满足 MUST 使流水线失败。随后 SHALL 只读核对 web 与 jobs 的当前部署都只有本次上传的一个版本且占 100%，web 健康接口回报的 Worker 版本 ID 与控制面一致；边缘传播 SHALL 有限次重试，仍不满足 MUST 使流水线失败并给出排查提示。日志 MUST NOT 包含连接串或密钥。
+生产发布 MUST 串行执行，按「解析部署资源 → 构建 jobs 与 web → 数据库迁移 → 部署 jobs → 部署 web」顺序进行，任一步失败 MUST 停止后续步骤；资源解析或构建失败时 MUST NOT 执行迁移。生产资源解析 MUST 只查找、不创建，jobs 与 web MUST 使用解析生成的部署配置。web 部署后 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 等于本次提交的完整 SHA；限定时间内未满足 MUST 使流水线失败。随后 SHALL 只读核对 web 与 jobs 的当前部署都只有本次上传的一个版本且占 100%，web 健康接口回报的 Worker 版本 ID 与控制面一致；边缘传播 SHALL 有限次重试且有总时限，令牌被拒（401/403）MUST 直接失败不重试，仍不满足 MUST 使流水线失败并给出排查提示。例外：回滚到 web 部署配置未声明 version_metadata 绑定的旧 tag 时，MUST NOT 探测健康接口的 Worker 版本字段（边缘上可能仍是上一版回报的 ID），只核对控制面，旧 tag 的完整提交仍由上述健康检查核对。日志 MUST NOT 包含连接串或密钥。
 
 #### Scenario: 正常发布
 - **WHEN** 已审批的生产发布开始

@@ -123,7 +123,7 @@ test('health that never matches fails with the propagation hint', async () => {
   assert.match(output, /排查：健康接口的 Worker 版本与控制面不一致/)
 })
 
-test('missing health version fails unless the deployed web predates the binding', async () => {
+test('missing health version fails when the deployed web declares the binding', async () => {
   const deployments = {
     'web-production': [[WEB.versionId, 100]],
     'jobs-production': [[JOBS.versionId, 100]],
@@ -131,23 +131,127 @@ test('missing health version fails unless the deployed web predates the binding'
   const required = await run({ api: fakeApi(deployments).api, fetch: healthReturning(null) })
   assert.equal(required.code, 1)
   assert.match(required.output, /没有返回 Worker 版本 ID/)
-  const rollback = await run({
-    api: fakeApi(deployments).api,
-    fetch: healthReturning(null),
-    requireHealthVersion: false,
-  })
-  assert.equal(rollback.code, 0)
-  assert.match(rollback.output, /::warning::.*只核对了控制面/)
 })
 
-test('API permission errors are reported without the response body', async () => {
-  const fetch = async () =>
-    json({ success: false, errors: [{ code: 10000, message: 'secret body echo' }] }, 403)
+test('rollback to a tag without the binding never probes the health version field', async () => {
+  const deployments = {
+    'web-production': [[WEB.versionId, 100]],
+    'jobs-production': [[JOBS.versionId, 100]],
+  }
+  // 边缘上可能还是上一版带的 Worker 版本 ID：探测了就会误报，所以根本不该请求
+  let probes = 0
+  const lingering = async () => {
+    probes += 1
+    return json({ status: 'ok', version: 'sha', workerVersionId: OLD })
+  }
+  const rollback = await run({
+    api: fakeApi(deployments).api,
+    fetch: lingering,
+    checkHealthVersion: false,
+  })
+  assert.equal(rollback.code, 0)
+  assert.equal(probes, 0)
+  assert.match(rollback.output, /::warning::.*只核对了控制面/)
+  // 控制面问题照样拦住
+  const split = await run({
+    api: fakeApi({
+      ...deployments,
+      'web-production': [
+        [WEB.versionId, 50],
+        [OLD, 50],
+      ],
+    }).api,
+    fetch: lingering,
+    checkHealthVersion: false,
+  })
+  assert.equal(split.code, 1)
+  assert.equal(probes, 0)
+})
+
+for (const status of [401, 403])
+  test(`API ${status} fails at once without retrying or echoing the body`, async () => {
+    let calls = 0
+    const fetch = async () => {
+      calls += 1
+      return json(
+        { success: false, errors: [{ code: 10000, message: 'secret body echo' }] },
+        status,
+      )
+    }
+    const api = createCloudflareApi({ token: 'tok', accountId: 'acct', fetch })
+    const { code, output } = await run({ api, fetch: healthReturning(WEB.versionId), attempts: 5 })
+    assert.equal(code, 1)
+    assert.equal(calls, 1)
+    assert.doesNotMatch(output, /次核对未通过/)
+    assert.match(output, status === 403 ? /缺少「Workers Scripts Read」权限/ : /令牌无效或已过期/)
+    assert.match(output, /排查：Cloudflare API 读取失败/)
+    assert.doesNotMatch(output, /secret body echo/)
+  })
+
+test('a hung deployment request times out and other API errors are retried', async () => {
+  const fetch = (_url, init) =>
+    new Promise((_resolve, reject) =>
+      init.signal.addEventListener('abort', () => reject(init.signal.reason)),
+    )
   const api = createCloudflareApi({ token: 'tok', accountId: 'acct', fetch })
-  const { code, output } = await run({ api, fetch: healthReturning(WEB.versionId), attempts: 1 })
+  await assert.rejects(
+    api.currentDeployment('web-production', { timeoutMs: 5 }),
+    /Worker 部署 列表失败：请求超时/,
+  )
+  let calls = 0
+  const flaky = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    fetch: async (input) => {
+      calls += 1
+      if (calls === 1) return json({ success: false, errors: [{ code: 10001 }] }, 500)
+      const name = new URL(input).pathname.split('/').at(-2)
+      const id = name === 'web-production' ? WEB.versionId : JOBS.versionId
+      return json({
+        success: true,
+        result: { deployments: [{ id: 'd', versions: [{ version_id: id, percentage: 100 }] }] },
+      })
+    },
+  })
+  const { code, output } = await run({ api: flaky, fetch: healthReturning(WEB.versionId) })
+  assert.equal(code, 0)
+  assert.match(output, /第 1\/3 次核对未通过：jobs：.*HTTP 500/)
+})
+
+test('retries stop at the overall deadline even with attempts left', async () => {
+  const { api } = fakeApi({
+    'web-production': [[WEB.versionId, 100]],
+    'jobs-production': [[OLD, 100]],
+  })
+  let clock = 0
+  const { code, output } = await run({
+    api,
+    fetch: healthReturning(WEB.versionId),
+    attempts: 100,
+    intervalMs: 10_000,
+    timeoutMs: 25_000,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms
+    },
+  })
   assert.equal(code, 1)
-  assert.match(output, /缺少「Workers Scripts Read」权限/)
-  assert.doesNotMatch(output, /secret body echo/)
+  // 0、10、20 秒各核对一次；再等 10 秒就超过 25 秒总时限
+  assert.match(output, /第 3\/100 次核对未通过/)
+  assert.doesNotMatch(output, /第 4\/100 次/)
+  assert.match(output, /核对已到总时限 25 秒/)
+})
+
+test('jobs and web reading the same upload output are rejected before any query', async () => {
+  const { api, calls } = fakeApi({ 'web-production': [[WEB.versionId, 100]] })
+  const { code, output } = await run({
+    api,
+    uploads: { jobs: WEB, web: WEB },
+    fetch: healthReturning(WEB.versionId),
+  })
+  assert.equal(code, 1)
+  assert.equal(calls.length, 0)
+  assert.match(output, /各 Worker 必须读自己那一步的上传输出/)
 })
 
 test('upload files yield the last deploy entry; config detects the binding', () => {
@@ -164,4 +268,5 @@ test('upload files yield the last deploy entry; config detects the binding', () 
     true,
   )
   assert.equal(declaresVersionMetadata('{"name":"web-production"}'), false)
+  assert.throws(() => declaresVersionMetadata('{"name":'), /不是合法 JSON/)
 })

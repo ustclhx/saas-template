@@ -20,6 +20,8 @@
 const API_BASE = 'https://api.cloudflare.com/client/v4'
 /** 防止异常分页信息造成死循环；单账号的资源数量远低于此上限。 */
 const MAX_PAGES = 200
+/** 发布后核对读部署的单次请求时限 */
+export const DEPLOYMENT_TIMEOUT_MS = 15_000
 
 /** 各资源读取 / 创建所需的令牌权限（官方 API 参考的 Token permissions，取最小的一项）。 */
 export const PERMISSIONS = {
@@ -106,7 +108,7 @@ export function createCloudflareApi({
   if (!token || !accountId) throw new Error('需要 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID')
   const root = `${base}/accounts/${encodeURIComponent(accountId)}`
 
-  async function request(kind, action, path, { method = 'GET', body } = {}) {
+  async function request(kind, action, path, { method = 'GET', body, signal } = {}) {
     let response
     try {
       response = await fetch(`${root}${path}`, {
@@ -116,8 +118,11 @@ export function createCloudflareApi({
           ...(body ? { 'content-type': 'application/json' } : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
+        ...(signal && { signal }),
       })
     } catch (error) {
+      if (error?.name === 'TimeoutError')
+        throw new CloudflareApiError({ kind, action, reason: '请求超时' })
       // 只保留错误类别，不带可能回显请求内容的消息
       throw new CloudflareApiError({
         kind,
@@ -171,12 +176,14 @@ export function createCloudflareApi({
     /**
      * Worker 当前承接流量的部署：列表第一项。只取第一页，不需要历史部署；
      * 返回 `{ id, versions: [{ versionId, percentage }] }`，Worker 还没有部署时为 null。
+     * 单次请求限时 `timeoutMs`，挂住的连接不会拖住发布。
      */
-    async currentDeployment(scriptName) {
+    async currentDeployment(scriptName, { timeoutMs = DEPLOYMENT_TIMEOUT_MS } = {}) {
       const payload = await request(
         'deployment',
         'list',
         `/workers/scripts/${encodeURIComponent(scriptName)}/deployments?per_page=1`,
+        { signal: AbortSignal.timeout(timeoutMs) },
       )
       const current = payload.result?.deployments?.[0]
       if (!current) return null

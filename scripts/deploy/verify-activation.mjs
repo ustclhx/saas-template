@@ -5,17 +5,22 @@
  * 3. web 健康接口返回的 Worker 版本 ID（version_metadata 绑定）与控制面一致（拦住域名指向别的 Worker）。
  *
  * 只读：控制面经 cloudflare-api.mjs 的 HTTP 客户端读当前部署，不调用 CLI，不写任何东西。
- * 边缘传播需要时间，整组检查有限次重试；全部失败时按问题类别给出排查提示。
+ * 边缘传播需要时间，整组检查有限次重试且有总时限；令牌被拒（401/403）不重试；全部失败时按问题类别给出排查提示。
+ * 回滚到还没有 version_metadata 绑定的旧 tag 时不探测健康接口的版本字段（边缘上可能还是上一版带的 ID，会误报），
+ * 只核对控制面；旧 tag 的完整提交仍由之前的健康检查（wait-healthy.mjs）核对。
  * 输出只含 Worker 名、版本 ID 与百分比，不含令牌、账号 ID 与响应正文。
  */
 import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { isMain } from '../lib/is-main.mjs'
-import { createCloudflareApi } from './cloudflare-api.mjs'
+import { CloudflareApiError, createCloudflareApi } from './cloudflare-api.mjs'
 
 export const DEFAULT_ATTEMPTS = 6
 export const DEFAULT_INTERVAL_MS = 10_000
+/** 整段核对的总时限：重试、单次请求与等待都不超过它 */
+export const DEFAULT_TIMEOUT_MS = 120_000
 
 /** 从 wrangler 输出文件（每行一个 JSON）取最后一条 deploy 记录的 Worker 名与版本 ID。 */
 export function parseUpload(text, label) {
@@ -39,8 +44,8 @@ export function parseUpload(text, label) {
 }
 
 /** 控制面：当前部署须单一版本、100%、且是这次上传的版本。 */
-async function checkWorker(api, label, upload) {
-  const deployment = await api.currentDeployment(upload.workerName)
+async function checkWorker(api, label, upload, timeoutMs) {
+  const deployment = await api.currentDeployment(upload.workerName, { timeoutMs })
   if (!deployment)
     return [{ kind: 'missing', text: `${label}（${upload.workerName}）没有部署记录` }]
   const versions = deployment.versions
@@ -69,7 +74,7 @@ async function checkWorker(api, label, upload) {
 }
 
 /** 线上：web 健康接口回报的 Worker 版本 ID 须与这次上传一致。 */
-async function checkHealth(fetchImpl, url, versionId, required, timeoutMs) {
+async function checkHealth(fetchImpl, url, versionId, timeoutMs) {
   let body = null
   let status = null
   try {
@@ -84,27 +89,18 @@ async function checkHealth(fetchImpl, url, versionId, required, timeoutMs) {
     // 不输出网络异常与响应正文
   }
   const reported = typeof body?.workerVersionId === 'string' ? body.workerVersionId : null
-  if (reported === null) {
-    if (!required) return { problems: [], skipped: true }
-    return {
-      problems: [
-        {
-          kind: 'health',
-          text: `web 健康接口没有返回 Worker 版本 ID（HTTP ${status ?? '无响应'}）`,
-        },
-      ],
-    }
-  }
+  if (reported === null)
+    return [
+      { kind: 'health', text: `web 健康接口没有返回 Worker 版本 ID（HTTP ${status ?? '无响应'}）` },
+    ]
   if (reported !== versionId)
-    return {
-      problems: [
-        {
-          kind: 'health',
-          text: `web 健康接口返回的 Worker 版本 ${reported} 与控制面 ${versionId} 不一致`,
-        },
-      ],
-    }
-  return { problems: [] }
+    return [
+      {
+        kind: 'health',
+        text: `web 健康接口返回的 Worker 版本 ${reported} 与控制面 ${versionId} 不一致`,
+      },
+    ]
+  return []
 }
 
 const HINTS = {
@@ -118,72 +114,98 @@ const HINTS = {
     '健康接口的 Worker 版本与控制面不一致：边缘传播通常一分钟内完成；持续不一致时检查自定义域名是否绑到了别的 Worker，以及 web 的 version_metadata 绑定（CF_VERSION_METADATA）是否在该环境声明。',
 }
 
+const PERMISSION_HINT =
+  'Cloudflare API 读取失败：令牌需要 Workers Scripts Read（发布令牌已有的 Workers Scripts Write 也可）。'
+
 /**
- * 整组检查最多 `attempts` 次，间隔 `intervalMs`；返回进程退出码。
- * `requireHealthVersion` 为 false 时（回滚到没有 version_metadata 绑定的旧版本）只核对控制面。
+ * 整组检查最多 `attempts` 次、间隔 `intervalMs`，总时长不超过 `timeoutMs`；返回进程退出码。
+ * `checkHealthVersion` 为 false 时（回滚到没有 version_metadata 绑定的旧版本）不探测健康接口，只核对控制面。
+ * jobs 与 web 必须来自各自的上传输出：两者 Worker 名或版本 ID 相同即拒绝（多半是两步读了同一份输出文件）。
  */
 export async function verifyActivation({
   api,
   uploads,
   healthUrl,
-  requireHealthVersion = true,
+  checkHealthVersion = true,
   attempts = DEFAULT_ATTEMPTS,
   intervalMs = DEFAULT_INTERVAL_MS,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  now = () => performance.now(),
   fetch: fetchImpl = globalThis.fetch,
   sleep = delay,
   write = console.error,
 }) {
+  const entries = Object.entries(uploads)
+  const workers = new Set(entries.map(([, upload]) => upload.workerName))
+  const versions = new Set(entries.map(([, upload]) => upload.versionId))
+  if (workers.size !== entries.length || versions.size !== entries.length) {
+    write(
+      `::error::${entries.map(([label, upload]) => `${label}=${upload.workerName} ${upload.versionId}`).join('，')}：各 Worker 必须读自己那一步的上传输出（--jobs 与 --web 指向了同一份？）`,
+    )
+    return 1
+  }
+  const deadline = now() + timeoutMs
+  const remaining = () => Math.max(1, Math.floor(deadline - now()))
   let problems = []
-  let skipped = false
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  let attempt = 0
+  while (attempt < attempts) {
+    attempt += 1
     problems = []
-    for (const [label, upload] of Object.entries(uploads)) {
+    for (const [label, upload] of entries) {
       try {
-        problems.push(...(await checkWorker(api, label, upload)))
+        problems.push(...(await checkWorker(api, label, upload, remaining())))
       } catch (error) {
+        // 令牌无效或缺权限，重试也不会好：直接失败
+        if (error instanceof CloudflareApiError && (error.status === 401 || error.status === 403)) {
+          write(`::error::${label}：${error.message}`)
+          write(`排查：${PERMISSION_HINT}`)
+          return 1
+        }
         problems.push({ kind: 'api', text: `${label}：${error.message}` })
       }
     }
-    if (healthUrl && uploads.web) {
-      const health = await checkHealth(
-        fetchImpl,
-        healthUrl,
-        uploads.web.versionId,
-        requireHealthVersion,
-        Math.max(1_000, intervalMs),
+    if (checkHealthVersion && healthUrl && uploads.web)
+      problems.push(
+        ...(await checkHealth(
+          fetchImpl,
+          healthUrl,
+          uploads.web.versionId,
+          Math.min(Math.max(1_000, intervalMs), remaining()),
+        )),
       )
-      problems.push(...health.problems)
-      skipped = Boolean(health.skipped)
-    }
     if (problems.length === 0) {
-      for (const [label, upload] of Object.entries(uploads))
+      for (const [label, upload] of entries)
         write(`${label}（${upload.workerName}）：版本 ${upload.versionId} 占 100%`)
-      if (skipped)
+      if (!checkHealthVersion)
         write(
-          '::warning::web 健康接口没有 Worker 版本 ID：本次发布的版本还没有 version_metadata 绑定，只核对了控制面',
+          '::warning::发布的 web 版本没有 version_metadata 绑定（回滚到旧 tag）：没有比对健康接口的 Worker 版本，只核对了控制面；完整提交已由健康检查核对',
         )
       return 0
     }
     write(`第 ${attempt}/${attempts} 次核对未通过：${problems.map((item) => item.text).join('；')}`)
-    if (attempt < attempts) await sleep(intervalMs)
+    if (attempt >= attempts) break
+    if (now() + intervalMs >= deadline) {
+      write(`核对已到总时限 ${Math.round(timeoutMs / 1000)} 秒，停止重试`)
+      break
+    }
+    await sleep(intervalMs)
   }
   for (const item of problems) write(`::error::${item.text}`)
   const kinds = [...new Set(problems.map((item) => item.kind))]
   for (const kind of kinds) if (HINTS[kind]) write(`排查：${HINTS[kind]}`)
-  if (kinds.includes('api'))
-    write(
-      '排查：Cloudflare API 读取失败：令牌需要 Workers Scripts Read（发布令牌已有的 Workers Scripts Write 也可）。',
-    )
+  if (kinds.includes('api')) write(`排查：${PERMISSION_HINT}`)
   return 1
 }
 
-/** 部署配置里是否声明了 version_metadata 绑定（决定健康接口是否必须回报 Worker 版本）。 */
+/** 部署配置里是否声明了 version_metadata 绑定（决定是否比对健康接口的 Worker 版本）；配置不是合法 JSON 时报错。 */
 export function declaresVersionMetadata(configText) {
+  let config
   try {
-    return Boolean(JSON.parse(configText)?.version_metadata?.binding)
+    config = JSON.parse(configText)
   } catch {
-    return false
+    throw new Error('web 部署配置（dist/server/wrangler.json）不是合法 JSON')
   }
+  return Boolean(config?.version_metadata?.binding)
 }
 
 const USAGE =
@@ -202,12 +224,18 @@ if (isMain(import.meta.url)) {
     console.error(USAGE)
     process.exit(1)
   }
+  if (resolve(values.jobs) === resolve(values.web)) {
+    console.error(
+      '::error::--jobs 与 --web 指向同一份 wrangler 输出文件，两个 Worker 必须各读自己那一步的输出',
+    )
+    process.exit(1)
+  }
   try {
     const uploads = {
       jobs: parseUpload(await readFile(values.jobs, 'utf8'), 'jobs'),
       web: parseUpload(await readFile(values.web, 'utf8'), 'web'),
     }
-    const requireHealthVersion = values['web-config']
+    const checkHealthVersion = values['web-config']
       ? declaresVersionMetadata(await readFile(values['web-config'], 'utf8'))
       : true
     const api = createCloudflareApi({
@@ -218,7 +246,7 @@ if (isMain(import.meta.url)) {
       api,
       uploads,
       healthUrl: values.health,
-      requireHealthVersion,
+      checkHealthVersion,
     })
   } catch (error) {
     console.error(`::error::${error.message}`)

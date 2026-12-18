@@ -16,6 +16,11 @@ const CRON_PROFILE_TRIGGERS = { reduced: '*/30 * * * *', default: '*/5 * * * *' 
 const FORBIDDEN_PRODUCTION_VARS = ['PAYMENT_MODE', 'AI_FAULT_INJECTION', 'UI_PREVIEW']
 /** ratelimits 不从顶层继承：这些绑定在开发、staging 与 production 都必须各自声明（add-og-images 5.2）。 */
 const REQUIRED_RATE_LIMITS = { web: ['RL_SHARE_CARD'] }
+/**
+ * version_metadata 同样不继承：web 的每个环境都要声明 CF_VERSION_METADATA，健康接口才回报 Worker 版本，
+ * 发布后核对（scripts/deploy/verify-activation.mjs）才能比对。逐环境核对，不靠 staging 与 production 互比。
+ */
+const REQUIRED_VERSION_METADATA = { web: 'CF_VERSION_METADATA' }
 
 /** 去掉 JSONC 注释与尾逗号；字符串内的 `//`（如 URL）保持不变 */
 export function parseJsonc(text) {
@@ -123,7 +128,6 @@ export function checkPvuvVars(app, staging = {}, production = {}) {
 export function bindingNames(env = {}) {
   const names = [
     ...(env.ai ? [`ai:${env.ai.binding}`] : []),
-    ...(env.version_metadata ? [`version-metadata:${env.version_metadata.binding}`] : []),
     ...(env.r2_buckets ?? []).map((item) => `r2:${item.binding}`),
     ...(env.kv_namespaces ?? []).map((item) => `kv:${item.binding}`),
     ...(env.hyperdrive ?? []).map((item) => `hyperdrive:${item.binding}`),
@@ -205,6 +209,11 @@ export function checkEnvs(app, config) {
   ]
   const namespaces = new Map()
   for (const [environment, env] of environments) {
+    const versionBinding = REQUIRED_VERSION_METADATA[app]
+    if (versionBinding && env.version_metadata?.binding !== versionBinding)
+      problems.push(
+        `${app}: ${environment} must declare "version_metadata": { "binding": "${versionBinding}" }`,
+      )
     const names = new Set((env.ratelimits ?? []).map((item) => item.name))
     for (const name of REQUIRED_RATE_LIMITS[app] ?? [])
       if (!names.has(name)) problems.push(`${app}: ${environment} is missing ratelimit ${name}`)
@@ -246,13 +255,26 @@ export function checkSiteVars(web, jobs) {
   return problems
 }
 
-if (isMain(import.meta.url)) {
-  const read = (app) =>
-    parseJsonc(readFileSync(resolve(repoRoot, `apps/${app}/wrangler.jsonc`), 'utf8'))
-  const problems = [
-    ...['web', 'jobs'].flatMap((app) => checkEnvs(app, read(app))),
-    ...checkSiteVars(read('web'), read('jobs')),
+/** 读取 `root` 下 web 与 jobs 的配置并核对；读不出或不是合法 JSONC 时直接报错，不把它当成「没有问题」。 */
+export function wranglerEnvProblems(root = repoRoot) {
+  const configs = {}
+  const problems = []
+  for (const app of ['web', 'jobs']) {
+    try {
+      configs[app] = parseJsonc(readFileSync(resolve(root, `apps/${app}/wrangler.jsonc`), 'utf8'))
+    } catch (error) {
+      problems.push(`${app}: apps/${app}/wrangler.jsonc cannot be parsed (${error.message})`)
+    }
+  }
+  if (problems.length) return problems
+  return [
+    ...['web', 'jobs'].flatMap((app) => checkEnvs(app, configs[app])),
+    ...checkSiteVars(configs.web, configs.jobs),
   ]
+}
+
+if (isMain(import.meta.url)) {
+  const problems = wranglerEnvProblems()
   for (const line of problems) console.error(line)
   process.exitCode = problems.length ? 1 : 0
 }
