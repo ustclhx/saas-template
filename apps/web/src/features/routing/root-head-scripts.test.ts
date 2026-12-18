@@ -84,6 +84,8 @@ async function headScripts(
 ) {
   const head = Route.options.head as Head
   state.side = side
+  // 浏览器端按地址栏路径判断 pvuv（page-path.isomorphic.ts）：地址栏就是这个页面
+  if (side === 'client') vi.stubGlobal('window', { location: { pathname } })
   try {
     const result = await head({
       matches: [{ pathname }],
@@ -92,6 +94,7 @@ async function headScripts(
     return (result?.scripts ?? []).map((script) => JSON.stringify(script ?? null))
   } finally {
     state.side = 'server'
+    vi.unstubAllGlobals()
   }
 }
 

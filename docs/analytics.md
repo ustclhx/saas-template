@@ -32,7 +32,7 @@
 | `checkout_start` | 浏览器 | 发起结账 |
 | `payment_success` | **服务端** | 验签并提交后的支付事件（含后台重放） |
 
-每个事件都带 `source`、`landing_path`、`locale`、`plan`、`device`，无值时为 `(none)`。
+每个事件都带 `source`、`landing_path`、`locale`、`plan`、`device`，无值时为 `(none)`（转发到 pvuv 时省略值为 `(none)` 的 `landing_path`，见下文 pvuv 一节）。
 
 浏览器统一调用 `trackEvent`（`apps/web/src/features/analytics/track.ts`），类型上不接受 `sign_up` 与 `payment_success`。
 
@@ -176,7 +176,7 @@ pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare �
 | `PVUV_SITE` / `analytics.pvuvSite` | 单站的 site ID。多站时作为未登记域名的兜底，留空则未登记的域名不统计。 |
 | `PVUV_SITES` / `analytics.pvuvSites` | 多站映射，格式为 `host=siteId,host=siteId`。域名比较规则沿用 Plausible，转小写并去掉端口、末尾的点和开头的 `www.`。 |
 
-浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、`/s/…`，含语言前缀）不加载脚本或上报。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求：本站地址只保留 origin、路径（分享页 `/s/…` 与分享卡片 `/share-card/…` 前缀之后整体、UUID、长串标识、JWT 与含 `@` 的段折叠为 `:token`，应用区只留前缀）和 `utm_*` 参数（另保留 pvuv 识别机器人用的 `__pvhp=1`），去掉 hash，外站地址只留 origin。脚本已在运行时客户端跳进应用区（含语言前缀、编码与大小写变体）或无法解码的地址时，这一页的事件整条丢弃。其他字段里出现地址时，删除该字段或丢弃这一条事件，丢弃次数记在页面的 `window.__pvuvDropped` 中。改写规则在 `apps/web/src/features/analytics/pvuv-rewrite.ts`，分享类路由（`/s`、`/share-card`）内置折叠，含地址的事件属性在 `pvuv-loader.ts` 的 `pvuvRewrite` 中配置。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。
+浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、`/s/…`，含语言前缀）不加载脚本或上报；这些地址返回 404 时（如 `/s`、`/s/sample`、`/zh/app/…`、非管理员访问 `/admin/…`）服务端按访客实际请求的路径判断，同样不输出 pvuv 配置，普通不存在的公开地址照常输出。判断前路径先反复解码、还原编码斜杠（`%2F`）与点段、忽略大小写与语言前缀（`pvuv-route.ts` 的 `pvuvRouteKeys`），只用于判断，正常路径上报时保留原样。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求：本站地址只保留 origin、路径（分享页 `/s/…` 与分享卡片 `/share-card/…` 前缀之后整体、UUID、长串标识、JWT 与含 `@` 的段折叠为 `:token`，应用区只留前缀）和 `utm_*` 参数（另保留 pvuv 识别机器人用的 `__pvhp=1`），去掉 hash，外站地址只留 origin。脚本已在运行时客户端跳进应用区、上面这些认证页与分享页（含语言前缀、编码与大小写变体）或无法解码的地址时，这一页的事件整条丢弃（与是否加载脚本同一判定，`pvuv-route.ts` 的 `isPvuvBlockedPath`），下一页把它当来源时只留到敏感前缀，前缀后的段一律不保留（`/login/…` 记成 `/login/:token`，分享页 `/s/:token`、应用区只留前缀；编码斜杠、多重编码这类按段对不齐的写法整条记成 `/:token`）。自定义事件的首触落地路径 `landing_path` 只记路径；没有首触记录（缺省值 `(none)`）时不发送这个字段。其他字段里出现地址时，删除该字段或丢弃这一条事件，丢弃次数记在页面的 `window.__pvuvDropped` 中。改写规则在 `apps/web/src/features/analytics/pvuv-rewrite.ts`，分享类路由（`/s`、`/share-card`）内置折叠，含地址的事件属性在 `pvuv-loader.ts` 的 `pvuvRewrite` 中配置。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。
 
 符合条件的公开页会等浏览器空闲再加载统计，避免与首屏渲染和首次交互争抢主线程。浏览器支持 `requestIdleCallback` 时设置 4 秒超时，否则在页面加载完成后延迟 1.5 秒。到时才下载 `pvuv-loader.ts`，先安装上报改写闸，确认生效后再插入一次 `f.js`。未配置 pvuv 时，传输闸与改写规则不进入任何页面的水合包。
 

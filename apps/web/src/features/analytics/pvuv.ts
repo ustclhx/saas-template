@@ -29,6 +29,8 @@ export interface PvuvHeadConfig {
 
 /**
  * 未配置、应用区或敏感路由时不输出任何内容；未配置时页面与未引入 pvuv 时逐字节相同。
+ * 服务端按访客实际请求的路径判断（page-path.isomorphic.ts）：守卫改写成 404 的 `/zh/app/…`、非管理员访问的 `/admin/…`，
+ * 以及没有对应页面的敏感地址（`/s`、`/s/sample`）同样不输出；普通不存在的公开地址照常输出。
  * 转义 `<` 防止内容提前结束 script。
  */
 export function pvuvHeadScript(

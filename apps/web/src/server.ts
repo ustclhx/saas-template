@@ -57,6 +57,7 @@ import { responseBeforeRuntime } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
 import { captureServerError, instrumentWeb, sentryEnabled } from './server/cloudflare/sentry.ts'
 import { renderPage } from './server/render.ts'
+import { withRequestedPath } from './server/request-path.server.ts'
 import { getWebRuntime, type WebRuntime, withWebRuntime } from './server/runtime.ts'
 import { SENTRY_TEST_PATH, sentryTest } from './server/sentry-test.ts'
 import { templateConfig } from './server/template-config.ts'
@@ -76,7 +77,9 @@ const worker = instrumentWeb({
       async () =>
         (await runPluginFetch(workerPlugins, request, env, ctx)) ??
         gatePublicApiRequest(request, templateConfig) ??
-        (await localized(gateLocaleRequest(await gateAdminRequest(request, getWebRuntime())))),
+        (await withRequestedPath(request, async () =>
+          localized(gateLocaleRequest(await gateAdminRequest(request, getWebRuntime()))),
+        )),
     )
   },
 } satisfies ExportedHandler<Cloudflare.Env>)

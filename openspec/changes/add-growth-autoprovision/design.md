@@ -432,12 +432,13 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
      例如首触来源 `p.source`、`ft.s` 是另一个站的主机名）不算地址。路径脱敏按 `pvuv-route.ts` 的路由段视图（按段解码、转小写、去空段，
      可带语言前缀）判断：应用区（含编码、大小写变体）只留前缀；分享路由 `/s`、`/share-card` 之后整段折叠，结果为 `/s/:token`、`/share-card/:token`；
      固定段（路由名、敏感前缀、令牌路径模式）在原文或解码后、转小写或转大写后任一相等即算命中；内置规则与令牌路径模式合并计算，令牌段取并集、截断取最早位置；UUID、≥ 20 字符的字母数字混合段、JWT 形态、含 `@` 的段（含单独的 `@账号`）
-     与无法解码的段折叠为 `:token`。事件当前地址 `u` 属于本站应用区或无法解码时整条事件丢弃（f.js 已在运行时客户端跳进这类页面，
-     data-exclude 区分大小写、不解码，拦不住）。
+     与无法解码的段折叠为 `:token`。事件当前地址 `u` 属于本站应用区、敏感页（`PVUV_SENSITIVE_PATHS`，含语言前缀、编码与大小写变体）
+     或无法解码时整条事件丢弃，与浏览器门禁、服务端头部配置（按访客实际请求路径）同一判定 `isPvuvBlockedPath`（先经 `pvuvRouteKeys` 反复解码、还原编码斜杠与点段再比较；来源等地址字段在归一化后命中敏感规则、按段又对不齐时整条折叠为 `/:token`）（f.js 已在运行时客户端跳进这类页面，data-exclude 区分大小写、不解码，拦不住；模板 0.24.3 起含敏感页）。
+     站内路径字段（`pathFields`，如 `p.landing_path`）值为显式缺省值 `(none)` 时省略该字段，不折叠为 `/:token`（模板 0.24.3 起）。
      丢弃经 `onDrop` 与传输闸计入 `window.__pvuvDropped`（requests、events、fields），e2e 断言正常场景下三项都是 0。
    - **模板的配置点**（`pvuv-loader.ts` 的 `pvuvRewrite` 绑定）：`origin` 为当前 `location.origin`；`hosts` 为 `PVUV_SITES` 映射的全部主机及其 `www.` 形式；
      `tokenPaths` 为空（分享路由由 `pvuv-rewrite.ts` 内置整段折叠，模板 0.24.2 起；此前为 `['/s/:type/:token']`）；`keptQueryParams` 为五个 `utm_*`；`locales` 为模板配置的语言；`urlFields`、`pathFields` 为上面的默认列表；
-     `appAreaPrefixes` 为 `APP_AREA_PREFIXES`；`softFields`、`knownFields` 用默认值；`onDrop` 接到 `recordPvuvDrop`。
+     `appAreaPrefixes` 为 `APP_AREA_PREFIXES`；`softFields`、`knownFields`、`sensitivePaths` 用默认值；`onDrop` 接到 `recordPvuvDrop`。
      衍生项目增加带令牌的路径形态时改 `tokenPaths`，增加含地址的事件属性时改 `urlFields`（只含站内路径的改 `pathFields`）。
    - 不做自建上报代理（会丢失访客 IP，地区统计失真）。
 2. **第二层：敏感页**（`pvuv-url.ts`）。上表中标为「敏感页」的路由（含语言前缀，判定不区分大小写）不输出 `#saas-pvuv`、不插入 f.js、不转发自定义事件，

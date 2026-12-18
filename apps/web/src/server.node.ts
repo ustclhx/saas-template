@@ -16,6 +16,7 @@ import nodePlugins from './plugins.node-server.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders } from './security-headers.ts'
 import { renderPage } from './server/render.ts'
+import { withRequestedPath } from './server/request-path.server.ts'
 import { withWebRuntime } from './server/runtime.ts'
 import { captureServerError } from './server/sentry.ts'
 import { SENTRY_TEST_PATH, sentryTest } from './server/sentry-test.ts'
@@ -42,8 +43,10 @@ export default {
                 (await runPluginFetch(nodePlugins, request)) ??
                 gatePublicApiRequest(request, templateConfig)
               if (!response) {
-                const localized = gateLocaleRequest(await gateAdminRequest(request, runtime))
-                response = await localizeRequest(localized, runtime, () => startHandler(localized))
+                response = await withRequestedPath(request, async () => {
+                  const localized = gateLocaleRequest(await gateAdminRequest(request, runtime))
+                  return localizeRequest(localized, runtime, () => startHandler(localized))
+                })
               }
               const result = isPublicApiPath(path)
                 ? await normalizePublicApiNotFound(response)
