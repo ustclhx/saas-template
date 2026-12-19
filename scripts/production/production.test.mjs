@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { entryFixture } from '../lib/entry-fixture.mjs'
 import { checkRelease } from './check-release.mjs'
 import {
   checkEnvs,
@@ -559,4 +560,62 @@ test('UI_PREVIEW opens /dev/ui in development and staging only (add-ui-design-sy
   if (config.env.staging) assert.equal(config.env.staging.vars.UI_PREVIEW, 'true')
   assert.equal('UI_PREVIEW' in config.env.production.vars, false)
   assert.equal('UI_PREVIEW' in (wrangler('jobs').env.production.vars ?? {}), false)
+})
+
+test('发布命令入口按真实文件布局决定是否查预发：有预发要求预发成功，无预发只查 CI，半残停下', () => {
+  const sha = 'b'.repeat(40)
+  const success = JSON.stringify({
+    head_sha: sha,
+    head_branch: 'main',
+    event: 'push',
+    status: 'completed',
+    conclusion: 'success',
+  })
+  const scripts = [
+    'scripts/lib/is-main.mjs',
+    'scripts/deploy/resources-lib.mjs',
+    'scripts/production/check-wrangler-envs.mjs',
+    'scripts/production/staging-presence.mjs',
+    'scripts/production/release-policy.mjs',
+    'scripts/production/check-release.mjs',
+  ]
+  // 替身 gh：按查询的工作流返回对应运行记录；替身 git：提交都在 main 上
+  const bins = {
+    gh: 'case "$*" in *deploy-staging.yml*) printf "%s" "$STAGING_RUNS" ;; *) printf "%s" "$CI_RUNS" ;; esac',
+    git: 'exit 0',
+  }
+  const release = (staging, runs) => {
+    const fixture = entryFixture({ staging, scripts, bins })
+    try {
+      const result = fixture.run('scripts/production/check-release.mjs', [sha], {
+        GITHUB_REPOSITORY: 'acme/app',
+        RELEASE_PHASE: 'live',
+        RELEASE_BYPASS: 'none',
+        STAGING_RUNS: runs.staging ?? '',
+        CI_RUNS: runs.ci ?? '',
+      })
+      return { ...result, queried: fixture.calls().filter((line) => line.startsWith('gh ')) }
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+    }
+  }
+
+  const full = release('full', { staging: success, ci: success })
+  assert.equal(full.code, 0, full.out)
+  assert.ok(full.queried.some((line) => line.includes('deploy-staging.yml')))
+  const fullWithoutStaging = release('full', { ci: success })
+  assert.equal(fullWithoutStaging.code, 1, fullWithoutStaging.out)
+  assert.match(fullWithoutStaging.out, /no successful Deploy staging run/)
+
+  const none = release('none', { ci: success })
+  assert.equal(none.code, 0, none.out)
+  assert.match(none.out, /no staging deployment/)
+  assert.ok(!none.queried.some((line) => line.includes('deploy-staging.yml')))
+  assert.ok(none.queried.some((line) => line.includes('ci.yml')))
+  assert.equal(release('none', {}).code, 1)
+
+  const half = release('half', { staging: success, ci: success })
+  assert.notEqual(half.code, 0)
+  assert.match(half.out, /预发配置不完整/)
+  assert.deepEqual(half.queried, [])
 })
