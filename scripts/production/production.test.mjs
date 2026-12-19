@@ -44,6 +44,8 @@ const webFixture = () => {
     hyperdrive: [{ binding: 'HYPERDRIVE', id: hyperdrive }],
     queues: { producers: [{ binding: 'EMAIL_QUEUE', queue: `acme-email${suffix}` }] },
     ratelimits: shareCardLimit(namespace),
+    // main 起 web 每个环境都要声明版本元数据绑定（check-wrangler-envs REQUIRED_VERSION_METADATA）
+    version_metadata: { binding: 'CF_VERSION_METADATA' },
     vars,
   })
   return {
