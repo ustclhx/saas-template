@@ -10,7 +10,7 @@
 - [x] 1.4 `scripts/ci/workflows.test.mjs`：现有针对 `deploy-staging.yml` 的断言在文件不存在时跳过；新增守卫——仓库含 `scripts/template-release.mjs`（即模板本身）时 `deploy-staging.yml` 必须存在，报错写明「模板必须保留预发，衍生项目才可以没有」。验证：在临时副本删掉该工作流时守卫失败，模板本身通过。
 - [x] 1.5 `scripts/check-plugins.mjs`：插件绑定只检查顶层、`env.production`（必需）与实际存在的其他环境，不再把缺失的 `env.staging` 补成空对象。验证：`scripts/check-plugins.test.mjs` 新增「无 staging 段通过」「production 缺插件绑定仍失败」用例通过。
 - [x] 1.6 `pnpm growth:provision`：`loadTargets` 只为配置中存在的环境（或 `--app-url` 指定的环境）构造目标；`--env all` 只展开存在的环境；显式 `--env staging` 而配置没有该段时以参数错误（退出码 2）退出并提示「本项目没有预发环境」。验证：`scripts/growth/provision.test.mjs` 新增「无 staging 时 all 只跑 production」「显式 staging 报清楚错误」，原有带 staging 的用例不变，`node --test 'scripts/growth/**/*.test.mjs'` 通过。
-- [ ] 1.7 （#776 合并后）在 1.3 的比对用例中加入 `CF_VERSION_METADATA`：production 漏声明该绑定时失败。验证：对应用例通过。
+- [x] 1.7 （#776 合并后）在 1.3 的比对用例中加入 `CF_VERSION_METADATA`：production 漏声明该绑定时失败。验证：对应用例通过。
 - [ ] 1.8 合并请求一合并后核对 main 的 CI、Deploy staging 成功（模板预发照常发布）。验证：Actions 中该 SHA 的两条运行结论为 success，链接写入合并请求说明。
 
 ## 2. 生成器：新项目不带预发
