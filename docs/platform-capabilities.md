@@ -69,7 +69,9 @@ web 的 `server/cloudflare/env.ts` 与 `server/cloudflare/sentry.ts` 是显式 C
 - `pnpm --filter @saas/platform typecheck`：中立/Node 无 Workers 声明，另行检查 CF 适配器和测试类型，包含 B 接入夹具。
 - `pnpm --filter @saas/platform test`：原生 CF batch 确认/重试，Workflow 状态与事件边界，step 参数与异常转换，UTC Cron 独立执行，KV JSON/TTL，Node 缺失能力与真实 Node 导入。
 - `pnpm check:deps`：工程扫描加检查器正反例，含 routes/features 拒绝及清单收缩。
+<!-- template-only:start -->
 - 根检查、全部现有测试与默认 CF 构建仍为 PR 门槛，e2e-smoke 与模板 main 自动 staging 发布保持原流水线；合并后的模板 staging 验收由协调者完成。
+<!-- template-only:end -->
 
 ## A 4.1：认证与空间的请求上下文
 

@@ -45,7 +45,10 @@ pnpm growth:provision --apply
 
 ## 钥匙串与环境变量
 
-项目名取值顺序为 `--project` → `GROWTH_PROJECT` → git `origin` 的仓库名 → 根 `package.json` 的 `name`。命令会打印名称及来源，供运行前核对。名称只允许小写字母、数字、`.`、`_` 和 `-`。例如，xuanxue-saas 的生产条目为 `growth-admin-mcp-xuanxue-saas` 和 `growth-db-xuanxue-saas`，模板的令牌条目为 `growth-admin-mcp-saas-template` 和 `growth-admin-mcp-saas-template-staging`。
+项目名取值顺序为 `--project` → `GROWTH_PROJECT` → git `origin` 的仓库名 → 根 `package.json` 的 `name`。命令会打印名称及来源，供运行前核对。名称只允许小写字母、数字、`.`、`_` 和 `-`。例如，xuanxue-saas 的生产条目为 `growth-admin-mcp-xuanxue-saas` 和 `growth-db-xuanxue-saas`。
+<!-- template-only:start -->
+模板仓库的令牌条目为 `growth-admin-mcp-saas-template` 和 `growth-admin-mcp-saas-template-staging`。
+<!-- template-only:end -->
 
 在 macOS 登录钥匙串中按 `service` 存放 generic password 条目，每个条目名只保留一项。脚本读取时优先使用下表的环境变量。脚本写入的条目使用 `account=growth`。真实连接串、邮箱、令牌和 OAuth JSON 只在本机提供。
 

@@ -27,6 +27,7 @@ on:
       - 'scripts/lib/is-main.mjs'
       - 'scripts/lib/scope-prefixes.mjs'
       - 'scripts/production/check-wrangler-envs.mjs'
+      - 'scripts/production/release-policy.mjs'
       - 'scripts/template-sync/git.mjs'
       - 'scripts/template-sync/merge.mjs'
       # 本 job 用到的共用步骤，及裁剪副本安装依赖读取的锁文件与依赖清单

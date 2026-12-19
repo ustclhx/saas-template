@@ -109,7 +109,7 @@
   被取消的 main CI 会让该 SHA 永远不部署、不能发布。
 - 固定分组且不取消时，GitHub 默认每组只保留**一个**排队中的 run，较早排队的会被较新的替换（状态为 cancelled）。
   部署与发布（`deploy-production`、`selfhost-publish`，带预发的仓库另有 `deploy-staging`）因此加 `queue: max`：排队的 run 按先来后到逐个执行（最多 100 个），
-  连续合并或连推两个 `v*` tag 时每个提交都部署，staging 的成功记录不会丢（带预发的仓库生产发布要求该 SHA 有成功的 staging 部署；没有 `deploy-staging.yml` 的项目只要求 CI 成功）。
+  连续合并或连推两个 `v*` tag 时每个提交都部署，staging 的成功记录不会丢（生产发布门禁：提交在 main 历史上、同一 SHA 有成功的 main push CI，并经 `production` environment 人工审批；`RELEASE_PHASE=testing` 或 `hotfix` 绕过只免 CI，其余不免；带预发的仓库另要求该 SHA 有成功的 staging 部署，见 `scripts/production/check-release.mjs`）。
   `queue: max` 不能与 `cancel-in-progress: true` 同用；actionlint 1.7.12 还不认识这个键，`.github/actionlint.yaml` 对这几个文件忽略该条。
   `scripts/ci/workflows.test.mjs` 检查这三个 workflow 带着它。
   `nightly`、`backup-production` 保持默认：排队中的旧运行被新运行替换正合适（只需要最新一次）。

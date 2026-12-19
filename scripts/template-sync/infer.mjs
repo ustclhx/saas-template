@@ -379,6 +379,7 @@ export async function runInfer(options) {
     const postprocess = { reference: toolRoot }
     if (commits.length) await postprocessProject(original, postprocess)
     const candidates = []
+    const skippedOptions = new Set()
     for (const commit of commits) {
       const directory = join(work, commit)
       await mkdir(directory)
@@ -392,6 +393,7 @@ export async function runInfer(options) {
           throw error
         }
         log(`跳过候选 ${commit}：生成器不支持 --${error.option}`)
+        skippedOptions.add(error.option)
         continue
       }
       await postprocessProject(copy, postprocess)
@@ -437,8 +439,9 @@ export async function runInfer(options) {
       candidates,
     }
     if (!candidates.length) {
+      // 按实际跳过的参数报错（候选可能因 --staging 或 --plugins 被跳过）
       const reason = commits.length
-        ? '时间窗内的 main 候选提交均不支持 --plugins'
+        ? `时间窗内的 main 候选提交均不支持 ${[...skippedOptions].map((option) => `--${option}`).join('、')}`
         : '时间窗内没有 main 候选提交'
       throw new Error(`${reason}，请调整 --since/--until`)
     }

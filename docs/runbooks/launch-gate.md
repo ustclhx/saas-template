@@ -18,7 +18,7 @@
 
 ## 正式环境首次上线核对
 
-新项目不带预发，本地演示覆盖不了的只能在正式环境首次发布后核对。首次正式发布在仓库变量 `RELEASE_PHASE` 为 `testing` 时进行。`testing` 只放宽发布门禁（可绕过 CI、Sentry 缺项只告警），不会关掉站点上的任何功能，所以下面各条全部通过前：不配置 GitHub `production` environment 的 `INDEXNOW_KEY`（配了每次生产发布都会自动向搜索引擎提交新网址），不在 Search Console 等处提交站点地图，不开放收款（正式环境不设 `PAYMENT_MODE` 时结账与支付回调关闭），不对外发布。全部通过后把 `RELEASE_PHASE` 改为 `live`，再继续本文后面各节。
+新项目不带预发，本地演示覆盖不了的只能在正式环境首次发布后核对。首次正式发布在仓库变量 `RELEASE_PHASE` 为 `testing` 时进行。`testing` 只放宽发布门禁（可绕过 CI；Sentry 前置检查缺项只告警，但源码映射上传仍按下方「错误追踪」一行的三种情况处理），不会关掉站点上的任何功能，所以下面各条全部通过前：不配置 GitHub `production` environment 的 `INDEXNOW_KEY`（配了每次生产发布都会自动向搜索引擎提交新网址），不在 Search Console 等处提交站点地图，不开放收款（正式环境不设 `PAYMENT_MODE` 时结账与支付回调关闭），不对外发布。全部通过后把 `RELEASE_PHASE` 改为 `live`，再继续本文后面各节。
 
 | 要做到 | 怎么做、怎么核对 |
 |---|---|
@@ -31,7 +31,7 @@
 | 文件存储 | 正式域名下上传、下载各一次（R2 预签名与 CORS） |
 | 队列、Workflows 与定时任务 | jobs 日志或后台任务记录里，队列消费、Workflow（启用媒体时）与 Cron 各至少成功一次 |
 | 支付 | 测试卡与测试回调只在本地验收（§0）；正式环境默认不收款。主人决定开放收款后，按 [计费 §8](../05-billing.md#8-支付模式与生产切换清单) 配 live 凭据与正式 webhook、切 `PAYMENT_MODE=live`，由主人指定的账号做一笔真实小额付款并退款，核对入账与退款记录 |
-| 错误追踪 | Sentry 收到正式环境的一条事件，堆栈显示源码位置。首发时 Sentry 四项没配齐，`testing` 只告警并跳过源码映射上传，这时的堆栈看不到源码：配齐后在 `testing` 阶段重发一次，再核对 |
+| 错误追踪 | Sentry 收到正式环境的一条事件，堆栈显示源码位置。GitHub `production` environment 的四项按实际状态处理：上传用的 `SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 三项**都不配**时，`testing` 发布告警并跳过源码映射上传，堆栈看不到源码，三项配齐后在 `testing` 阶段重发一次再核对；三项**只配了一部分**时，上传步骤报错、发布失败（`testing` 也一样），补齐或全部删掉后重发；三项齐全、只缺 `SENTRY_DSN` 时，源码映射照常上传，前置检查只告警，切 `live` 前补上即可，不用为此重发。Worker 的 `SENTRY_DSN`（web、jobs 各一份）没配时收不到任何事件 |
 
 ## 1. 爬虫与搜索全链路
 

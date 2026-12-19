@@ -22,6 +22,7 @@ import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
 import { PLACEHOLDER_ID } from './deploy/resources-lib.mjs'
 import { checkEnvs, parseJsonc } from './production/check-wrangler-envs.mjs'
+import { SENTRY_RELEASE_SECRETS } from './production/release-policy.mjs'
 import { themeNames } from './template-base.mjs'
 
 const generatorSkip = existsSync(new URL('./create-project.mjs', import.meta.url))
@@ -1202,38 +1203,97 @@ generatorTest('交付只保留项目基线与必需夹具，模板历史及远�
   assert.equal(manifest.scripts['create-project'], 'node scripts/create-project')
 })
 
-generatorTest('不带预发的副本：文档与技能不再引导预发步骤，标记全部去掉', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'bootstrap-no-staging-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const result = await createProject({
-    name: 'acme',
-    domain: 'acme.example',
-    target: 'cloudflare',
-    output: join(dir, 'acme'),
-  })
-  // 预发操作步骤的写法；说明「带预发的项目 / 模板」时才允许出现（drop-derived-staging）
-  const step =
-    /--env staging|deploy-staging|STAGING_URL|staging-neon|p2-staging-preparation|staging:check-secrets|deploy:staging|staging 验收|-staging\b/
-  const qualified = /带预发|保留预发|模板/
-  const problems = []
-  for (const path of await files(result.target)) {
-    const rel = relative(result.target, path)
-    if (!rel.endsWith('.md') || rel.startsWith('docs/upgrades/')) continue
-    if (!/^(?:docs|\.agents|\.claude)\/|^(?:README|PROJECT_SETUP|AGENTS)\.md$/.test(rel)) continue
-    const lines = (await readFile(path, 'utf8')).split('\n')
-    lines.forEach((line, index) => {
-      if (/<!-- (?:template|staging)-only:/.test(line))
-        problems.push(`${rel}:${index + 1} 残留标记`)
-      else if (step.test(line) && !qualified.test(line))
-        problems.push(`${rel}:${index + 1} ${line.slice(0, 120)}`)
+generatorTest(
+  '不带预发的副本：文档、技能、工作流与常用入口不再引导预发步骤，上线说明与实际一致',
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'bootstrap-no-staging-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const result = await createProject({
+      name: 'acme',
+      domain: 'acme.example',
+      target: 'cloudflare',
+      output: join(dir, 'acme'),
     })
-  }
-  assert.deepEqual(
-    problems,
-    [],
-    '不带预发的副本里出现了预发步骤：改成按正式环境写，或注明「带预发的项目」，或把整段包进 <!-- staging-only:start/end -->',
-  )
-})
+    const problems = []
+    const read = (rel) => readFile(join(result.target, rel), 'utf8')
+    const scan = async (rel, test) =>
+      (await read(rel)).split('\n').forEach((line, index) => {
+        const problem = test(line)
+        if (problem) problems.push(`${rel}:${index + 1} ${problem}：${line.slice(0, 120)}`)
+      })
+    // 预发操作步骤的写法（drop-derived-staging）。例外只有两种：写明只对「带预发 / 保留预发」的项目成立，
+    // 或说明新项目「不再带」哪些预发材料；不能靠出现「模板」二字放过
+    const step =
+      /--env staging|deploy-staging|STAGING_URL|staging-neon|p2-staging-preparation|staging:check-secrets|deploy:staging|staging 验收|预发验收|先(?:上|发|部署到)预发|在预发(?:运行|验收|跑)|-staging\b/
+    const qualified = /带预发|保留预发|不再带/
+    // 生产与连接串操作的回归：生产写资源必须带 --allow-production；连接串不进 psql 参数；Hyperdrive 用资源计划的名字
+    const unsafe = (line) =>
+      (/deploy:resources --env production --apply/.test(line) && !/--allow-production/.test(line)
+        ? '生产写资源命令缺 --allow-production'
+        : '') ||
+      (/psql\s+"?(?:\$\{?\w*(?:URL|DSN)|postgres(?:ql)?:\/\/)/.test(line)
+        ? '连接串不能作为 psql 参数（用 pg_as 转成 PG* 环境变量）'
+        : '') ||
+      (/(?<!add-cloud)-production-neon/.test(line)
+        ? 'Hyperdrive 名称应为 <前缀>hyperdrive[-cached]<后缀>'
+        : '')
+    for (const path of await files(result.target)) {
+      const rel = relative(result.target, path)
+      if (!rel.endsWith('.md')) continue
+      if (!/^(?:docs|\.agents|\.claude)\/|^(?:README|PROJECT_SETUP|AGENTS)\.md$/.test(rel)) continue
+      // 0.25.0 之前的升级说明是历史记录，按当时带预发的流程写；0.25.0 起的说明面向不带预发的项目
+      const version = /^docs\/upgrades\/(\d+)\.(\d+)\.(\d+)\.md$/.exec(rel)
+      if (version && Number(version[1]) === 0 && Number(version[2]) < 25) continue
+      await scan(rel, (line) => {
+        if (/<!-- (?:template|staging)-only:/.test(line)) return '残留标记'
+        if (step.test(line) && !qualified.test(line)) return '预发步骤'
+        return unsafe(line)
+      })
+    }
+    // 工作流里的提示：只许写明「带预发时」，或兼容迁移前旧提交的脚本路径回退
+    for (const name of await readdir(join(result.target, '.github/workflows')))
+      await scan(`.github/workflows/${name}`, (line) =>
+        /staging/i.test(line) &&
+        !/带预发|if present|if the repo has staging|script=scripts\/staging\//.test(line)
+          ? '工作流预发提示'
+          : '',
+      )
+    // 常用入口：根与各应用的 package.json 脚本
+    for (const rel of ['package.json', 'apps/web/package.json', 'apps/jobs/package.json']) {
+      const scripts = JSON.parse(await read(rel)).scripts ?? {}
+      for (const [name, command] of Object.entries(scripts))
+        if (/staging/.test(`${name} ${command}`)) problems.push(`${rel} 脚本 ${name} 仍指向预发`)
+    }
+    // 首次上线核对与实际行为一致：收录、收款在核对通过前关闭；版本占比只在流水线有这一步时核对
+    const gate = await read('docs/runbooks/launch-gate.md')
+    const firstLaunch = /^## 正式环境首次上线核对\n([\s\S]*?)\n## /m.exec(gate)?.[1] ?? ''
+    const row = (title) =>
+      firstLaunch.split('\n').find((line) => line.startsWith(`| ${title} |`)) ?? ''
+    if (!/INDEXNOW_KEY/.test(firstLaunch) || !/PAYMENT_MODE/.test(firstLaunch))
+      problems.push('launch-gate 首次上线：要写明核对通过前不配 INDEXNOW_KEY、不设 PAYMENT_MODE')
+    if (!/正式环境默认不收款/.test(row('支付')))
+      problems.push('launch-gate 支付：正式环境默认不收款，主人决定开放后才切 live')
+    const production = await read('.github/workflows/deploy-production.yml')
+    if (
+      /占 100%/.test(row('迁移与版本')) &&
+      !/100%/.test(production) &&
+      !/步骤时/.test(row('迁移与版本'))
+    )
+      problems.push('launch-gate 迁移与版本：发布流水线没有版本占比核对，不能无条件要求')
+    if (!/都不配[\s\S]*只配了一部分[\s\S]*只缺 `SENTRY_DSN`/.test(row('错误追踪')))
+      problems.push('launch-gate 错误追踪：按上传三项都不配、只配一部分、只缺 DSN 三种情况说明')
+    for (const line of gate.split('\n'))
+      if (/stripe listen/.test(line) && !/不能指定版本/.test(line))
+        problems.push(
+          'launch-gate：本地 Stripe 回调用带 api_version 的接口端点，stripe listen 不能指定版本',
+        )
+    assert.deepEqual(
+      problems,
+      [],
+      '不带预发的副本里有预发步骤或与实际不符的上线说明：改成按正式环境写，或注明「带预发的项目」，或把整段包进 <!-- staging-only:start/end -->',
+    )
+  },
+)
 
 generatorTest('template-only / staging-only 标记嵌套或不成对时生成失败', () => {
   const options = { staging: 'off' }
@@ -1342,6 +1402,15 @@ generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用�
   assert.doesNotMatch(setup, /staging|STAGING/)
   assert.match(setup, /pnpm deploy:resources --env production --apply --allow-production/)
   assert.match(setup, /PRODUCTION_MIGRATION_DATABASE_URL/)
+  // 只看 GitHub production environment 小节：Worker Secrets 里也有 SENTRY_DSN，全文匹配会漏掉缺项
+  const githubSection =
+    /^## GitHub production environment Secrets[^\n]*\n([\s\S]*?)(?=\n## |\n[^-\n])/m.exec(
+      setup,
+    )?.[1]
+  assert.ok(githubSection, 'PROJECT_SETUP.md 缺少 GitHub production environment 小节')
+  const githubSecrets = githubSection.match(/^- (\S+)/gm).map((line) => line.slice(2))
+  for (const name of SENTRY_RELEASE_SECRETS)
+    assert.ok(githubSecrets.includes(name), `GitHub production 清单缺少发布门禁要求的 ${name}`)
   assert.match(setup, /正式环境首次上线核对/)
   assert.doesNotMatch(bootstrapDocs, /--env staging|STAGING_URL|deploy-staging/)
 

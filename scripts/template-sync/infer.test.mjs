@@ -318,6 +318,29 @@ test('无预发副本：同一时间窗里不认识 --staging 的旧生成器只
   assert.ok(logs.includes(`跳过候选 ${f.first}：生成器不支持 --staging`))
 })
 
+test('无预发副本：时间窗里只有不认识 --staging 的旧生成器时，按实际跳过的参数报错', async (t) => {
+  const legacy = generator.replace(
+    'const out =',
+    `if (args.includes('--staging')) throw new Error("Unknown option '--staging'")\nconst out =`,
+  )
+  const f = await fixture(t, legacy)
+  await files(f.project, {
+    'apps/web/wrangler.jsonc': '{"vars":{"APP_URL":"https://acme.example"}}\n',
+  })
+  git(f.project, 'commit', '--quiet', '-am', 'drop staging')
+  const generationCommit = git(f.project, 'rev-parse', 'HEAD')
+  const logs = []
+  await assert.rejects(
+    runInfer(options(f, { generationCommit, log: (message) => logs.push(message) })),
+    (error) => {
+      assert.match(error.message, /候选提交均不支持 --staging，/)
+      assert.doesNotMatch(error.message, /--plugins/)
+      return true
+    },
+  )
+  assert.ok(logs.includes(`跳过候选 ${f.first}：生成器不支持 --staging`))
+})
+
 test('infers an explicit plugin selection across commits before plugin support', async (t) => {
   const legacy = generator.replace(
     'const out =',

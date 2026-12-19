@@ -141,7 +141,7 @@ jobs:
           CLOUDFLARE_ENV: production
           WRANGLER_DEPLOY_CONFIG: wrangler.deploy.json
           APP_VERSION: ${{ env.DEPLOY_SHA }}
-          # 与 staging 相同：预渲染只用不可达的本地占位连接，绝不指向真实数据库。
+          # 预渲染只用不可达的本地占位连接，绝不指向真实数据库。
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: 'postgres://app:app@127.0.0.1:1/unused'
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: 'postgres://app:app@127.0.0.1:1/unused'
         run: pnpm --filter @saas/web build
