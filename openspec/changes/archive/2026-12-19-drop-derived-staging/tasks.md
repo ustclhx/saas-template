@@ -11,7 +11,7 @@
 - [x] 1.5 `scripts/check-plugins.mjs`：插件绑定只检查顶层、`env.production`（必需）与实际存在的其他环境，不再把缺失的 `env.staging` 补成空对象。验证：`scripts/check-plugins.test.mjs` 新增「无 staging 段通过」「production 缺插件绑定仍失败」用例通过。
 - [x] 1.6 `pnpm growth:provision`：`loadTargets` 只为配置中存在的环境（或 `--app-url` 指定的环境）构造目标；`--env all` 只展开存在的环境；显式 `--env staging` 而配置没有该段时以参数错误（退出码 2）退出并提示「本项目没有预发环境」。验证：`scripts/growth/provision.test.mjs` 新增「无 staging 时 all 只跑 production」「显式 staging 报清楚错误」，原有带 staging 的用例不变，`node --test 'scripts/growth/**/*.test.mjs'` 通过。
 - [x] 1.7 （#776 合并后）在 1.3 的比对用例中加入 `CF_VERSION_METADATA`：production 漏声明该绑定时失败。验证：对应用例通过。
-- [ ] 1.8 合并请求一合并后核对 main 的 CI、Deploy staging 成功（模板预发照常发布）。验证：Actions 中该 SHA 的两条运行结论为 success，链接写入合并请求说明。
+- [x] 1.8 合并请求一合并后核对 main 的 CI、Deploy staging 成功（模板预发照常发布）。验证：Actions 中该 SHA 的两条运行结论为 success，链接写入合并请求说明。 （#780、#781 合并后 main CI 与 Deploy staging 成功；Deploy staging https://github.com/ustclhx/saas-template/actions/runs/50451418021；模板 MINOR template-v0.25.0 已发，tag 5ca2e56c）
 
 ## 2. 生成器：新项目不带预发
 
@@ -19,7 +19,7 @@
 - [x] 2.2 `scripts/create-project.mjs`：新建项目固定写 `staging=off`；接受 `--staging on|off`（帮助文字注明仅供同步已有带预发项目），交互问答不新增问题。`staging=off` 时：删除两份 wrangler 的 `env.staging` 段（含其中注释）、不复制 `deploy-staging.yml`、`scripts/staging/`、`apps/web/e2e/staging/`、`docs/runbooks/staging-neon.md`、`docs/runbooks/p2-staging-preparation.md`；删除 `apps/*/package.json` 的 `deploy:staging` 与根 `staging:check-secrets`，并把 `staging.test.mjs` 从根 `check` 脚本中去掉；`apps/web/playwright.config.ts` 去掉 `STAGING_URL` 与 `staging` 项目；不再执行 staging APP_URL、Plausible `-staging`、`STAGING_URL` 占位替换。验证：`create-project.test.mjs` 新增「默认副本无任何预发文件与配置」断言（列出上述每一项）以及「`--staging on` 副本与改动前一致」断言，均通过。
 - [x] 2.3 生成器写出的 `PROJECT_SETUP.md` 与 `.dev.vars.example` 注释：`staging=off` 时资源计划改为 `pnpm deploy:resources --env production`，写明首次发布前本机运行 `--apply --allow-production`；GitHub secrets 段改为 `production` environment；去掉 `STAGING_URL`、`STAGING_MIGRATION_DATABASE_URL`、`BOOTSTRAP_ADMIN_EMAILS --env staging`、growth `--env staging`、`growth-*-staging`、Plausible staging site、「上线前另做 staging 验收」，改为指向本地演示与「正式环境首次上线核对」。验证：测试断言默认副本的 `PROJECT_SETUP.md` 不含 `staging`（忽略大小写），且含 `--env production` 与核对清单链接。
 - [x] 2.4 `scripts/deploy/resources.mjs` 的 Hyperdrive 提示按环境指向 runbook（staging → `staging-neon.md`，production → `production-neon.md`），用法说明保持两种环境。验证：`scripts/deploy/resources.test.mjs` 断言 production 缺 Hyperdrive 时提示指向 `production-neon.md`。
-- [ ] 2.5 `create-project.verify.test.mjs`：默认组合（`staging=off`）真实副本通过安装、`pnpm check`、`pnpm typecheck`、单元测试与构建；保留一个 `staging=on` 组合。验证：`pnpm test:create-project:verify` 全部通过（不放宽现有超时）。
+- [x] 2.5 `create-project.verify.test.mjs`：默认组合（`staging=off`）真实副本通过安装、`pnpm check`、`pnpm typecheck`、单元测试与构建；保留一个 `staging=on` 组合。验证：`pnpm test:create-project:verify` 全部通过（不放宽现有超时）。 （完整 Nightly https://github.com/ustclhx/saas-template/actions/runs/50451000302 的 create-project-verify 全部组合通过，含默认无预发组合，未放宽超时）
 
 ## 3. template-sync 与基准推断保留老项目预发
 
@@ -39,5 +39,5 @@
 
 ## 5. 发版与通知
 
-- [ ] 5.1 合并请求二合并后核对 main CI 与 Deploy staging 成功；按现有门槛发模板 MINOR（完整 nightly、`test:create-project:verify` 7/7），Release 说明附验证链接。验证：tag 发布流水线成功。
-- [ ] 5.2 通知 xuanxue、headbop、memewhirl 维护方：同步这一版预发保持不变；拆除预发另行请主人决定。验证：通知记录在协调者交接中（不删除任何线上资源）。
+- [x] 5.1 合并请求二合并后核对 main CI 与 Deploy staging 成功；按现有门槛发模板 MINOR（完整 nightly、`test:create-project:verify` 7/7），Release 说明附验证链接。验证：tag 发布流水线成功。 （template-v0.25.0：完整 Nightly https://github.com/ustclhx/saas-template/actions/runs/50451000302，Deploy staging https://github.com/ustclhx/saas-template/actions/runs/50451418021，Template release https://github.com/ustclhx/saas-template/actions/runs/50453584927，Release https://github.com/ustclhx/saas-template/releases/tag/template-v0.25.0）
+- [x] 5.2 通知 xuanxue、headbop、memewhirl 维护方：同步这一版预发保持不变；拆除预发另行请主人决定。验证：通知记录在协调者交接中（不删除任何线上资源）。 （2026-12-19 已通知 xuanxue、headbop、memewhirl 维护方同步，预发保持不变；拆除另行请主人决定）
