@@ -139,7 +139,7 @@ export async function runMediaOrphanReclaim(
   const cap = options.cap ?? MEDIA_ORPHAN_RECLAIM_CAP
   const { dbNow, outOfRange } = await probeBulkJob(
     db,
-    sql`select count(*) from ${aiTask} where ${aiTask.status}='queued' and ${aiTask.startedAt} is null and ${aiTask.createdAt}<${bulkJobFloorSql}`,
+    sql`select count(*) from ${aiTask} where ${aiTask.status}='queued' and ${aiTask.startedAt} is null and ${aiTask.createdAt}<${bulkJobFloorSql} and ${aiTask.deadlineAt}>now()`,
   )
   const verdict = checkBulkJobTime({
     appNow: now,

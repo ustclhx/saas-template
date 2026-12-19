@@ -302,6 +302,7 @@ function createCloudflareWebRuntime(
         }
       : { available: false },
     pluginStatus: pluginBindingStatus(env),
+    ...(env.CF_VERSION_METADATA?.id && { workerVersionId: env.CF_VERSION_METADATA.id }),
     // 分享卡片的数据中心级缓存；写入放进 waitUntil，不阻塞本次响应。
     shareCardCache: {
       available: true,
