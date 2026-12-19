@@ -198,23 +198,25 @@ test('web declares CF_VERSION_METADATA in every environment, checked one by one'
     environment === 'top-level' ? config : config.env[environment]
   const message = (environment) =>
     `web: ${environment} must declare "version_metadata": { "binding": "CF_VERSION_METADATA" }`
+  // 环境列表取自实际配置：模板带 staging，新生成的衍生项目默认没有 env.staging
+  const named = Object.keys(wrangler('web').env)
+  assert.ok(named.includes('production'))
   // 单个环境漏绑（含顶层）
-  for (const environment of ['top-level', 'staging', 'production']) {
+  for (const environment of ['top-level', ...named]) {
     const config = wrangler('web')
     delete envOf(config, environment).version_metadata
     assert.ok(checkEnvs('web', config).includes(message(environment)), environment)
   }
-  // staging 与 production 同时漏绑、同时错绑：两环境互比看不出来，逐环境核对要报出
+  // 各环境同时漏绑、同时错绑：环境互比看不出来，逐环境核对要报出（无预发时即 production 单独漏绑、错绑）
   const missing = wrangler('web')
-  delete missing.env.staging.version_metadata
-  delete missing.env.production.version_metadata
   const wrong = wrangler('web')
-  wrong.env.staging.version_metadata = { binding: 'VERSION' }
-  wrong.env.production.version_metadata = { binding: 'VERSION' }
+  for (const environment of named) {
+    delete missing.env[environment].version_metadata
+    wrong.env[environment].version_metadata = { binding: 'VERSION' }
+  }
   for (const config of [missing, wrong]) {
     const problems = checkEnvs('web', config)
-    assert.ok(problems.includes(message('staging')))
-    assert.ok(problems.includes(message('production')))
+    for (const environment of named) assert.ok(problems.includes(message(environment)), environment)
   }
   // jobs 不要求
   assert.deepEqual(checkEnvs('jobs', wrangler('jobs')), [])
