@@ -85,14 +85,18 @@ web 包括 BETTER_AUTH_SECRET、可选 BOOTSTRAP_ADMIN_EMAILS、所选 OAuth/Tur
 3. 明确允许手工部署的新环境，沿现有 workflow 的资源解析、构建与 Sentry 步骤制作同 SHA 产物，迁移 → jobs → web；部署注入后的产物，不再重建：
 
 ```sh
-pnpm --filter @saas/jobs exec wrangler deploy dist/index.js --config wrangler.deploy.json --env <env> \
-  --no-bundle --no-x-provision --var "APP_VERSION:$(git rev-parse HEAD)" --message "$(git rev-parse HEAD)"
-pnpm --filter @saas/web exec wrangler deploy --config dist/server/wrangler.json --no-bundle \
-  --no-x-provision --message "$(git rev-parse HEAD)"
+out=$(mktemp -d)
+WRANGLER_OUTPUT_FILE_PATH="$out/jobs.ndjson" pnpm --filter @saas/jobs exec wrangler deploy dist/index.js \
+  --config wrangler.deploy.json --env <env> --no-bundle --no-x-provision \
+  --var "APP_VERSION:$(git rev-parse HEAD)" --message "$(git rev-parse HEAD)"
+WRANGLER_OUTPUT_FILE_PATH="$out/web.ndjson" pnpm --filter @saas/web exec wrangler deploy \
+  --config dist/server/wrangler.json --no-bundle --no-x-provision --message "$(git rev-parse HEAD)"
 node scripts/deploy/wait-healthy.mjs https://<domain>/api/health <full-sha>
+node scripts/deploy/verify-activation.mjs --jobs "$out/jobs.ndjson" --web "$out/web.ndjson" \
+  --health https://<domain>/api/health --web-config apps/web/dist/server/wrangler.json
 ```
 
-4. 版本门要求 HTTP200、db.up、完整 SHA 相等。核对 jobs 心跳按调度推进（reduced 档是半小时，不要求10分钟），注册/登录/个人空间与所启功能冒烟。production 只读冒烟：`PRODUCTION_URL=<URL> pnpm --filter @saas/web exec playwright test --project production`。<!-- template-only:start -->staging 浏览器配置先核对 `apps/web/playwright.config.ts` 的 URL 来源，再运行 `pnpm --filter @saas/web exec playwright test --project staging`。<!-- template-only:end -->
+4. 版本门要求 HTTP200、db.up、完整 SHA 相等；`verify-activation.mjs`（只读，需 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`）再要求 web 与 jobs 当前部署都只有这次上传的版本且占 100%，`/api/health.workerVersionId` 与控制面一致，失败按输出的「排查」提示处理，不自行改分流或回滚；每个参数只写一次，重复参数会被直接拒绝。核对 jobs 心跳按调度推进（reduced 档是半小时，不要求10分钟），注册/登录/个人空间与所启功能冒烟。production 只读冒烟：`PRODUCTION_URL=<URL> pnpm --filter @saas/web exec playwright test --project production`。<!-- template-only:start -->staging 浏览器配置先核对 `apps/web/playwright.config.ts` 的 URL 来源，再运行 `pnpm --filter @saas/web exec playwright test --project staging`。<!-- template-only:end -->
 5. BOOTSTRAP_ADMIN_EMAILS 仅 web secret；名单内账号已验证且未封禁才提升。注册→验证邮箱→重新登录→访问 `/admin`，核对 bootstrap 审计。移除名单不自动撤权。按 quick-start 完成模型、套餐授权、余额与首个 AI 调用；缺凭据标记待验收。
 
 ## 故障与完成条件

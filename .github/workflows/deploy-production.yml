@@ -1,7 +1,7 @@
 name: Deploy production
 
 # production-deployment spec：只由 v* tag 触发；被发布的提交必须在 main 上且 CI 成功（仓库带预发时还须已成功发布到 staging），
-# 经 production environment 审批后按「解析资源（只查找）→ 构建 → 迁移 → jobs → web → 健康完整 SHA → 只读冒烟」串行执行。
+# 经 production environment 审批后按「解析资源（只查找）→ 构建 → 迁移 → jobs → web → 健康完整 SHA → 线上版本核对 → 只读冒烟」串行执行。
 # 回滚从 main 的当前 workflow 执行并指定 tag，门禁脚本不取自旧 tag。
 on:
   push:
@@ -171,11 +171,13 @@ jobs:
           MIGRATION_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
         run: node "$RELEASE_TOOLS/migrate.mjs"
 
+      # 两次部署各自把上传的 Worker 名与版本 ID 写进输出文件，供部署后的版本核对比对
       - name: Deploy built jobs
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           APP_VERSION: ${{ env.DEPLOY_SHA }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-jobs.ndjson
         run: >-
           pnpm --filter @saas/jobs exec wrangler deploy dist/index.js --config wrangler.deploy.json
           --env production --no-bundle --no-x-provision --var "APP_VERSION:$APP_VERSION"
@@ -185,6 +187,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-web.ndjson
         run: >-
           pnpm --filter @saas/web exec wrangler deploy --config dist/server/wrangler.json
           --no-bundle --no-x-provision --message "$DEPLOY_SHA"
@@ -195,6 +198,20 @@ jobs:
           script=scripts/deploy/wait-healthy.mjs
           [ -f "$script" ] || script=scripts/staging/wait-healthy.mjs
           node "$script" "$PRODUCTION_URL/api/health" "$DEPLOY_SHA"
+
+      # 线上跑的就是这次构建：web 与 jobs 的当前部署都只有这次上传的一个版本、占 100%，
+      # web 健康接口回报的 Worker 版本 ID 与控制面一致（只读 Cloudflare API，有限次重试等边缘传播）。
+      # 脚本取自 main 的发布工具；回滚到还没有 version_metadata 绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面。
+      # 不加 if / continue-on-error：失败必须阻止发布。两个输出路径与本命令是固定写法，
+      # scripts/ci/workflows.test.mjs 逐字比对其中的约定常量，改动时两边一起改。
+      - name: Verify active Worker versions
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: >-
+          node "$RELEASE_TOOLS/../deploy/verify-activation.mjs"
+          --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson"
+          --health "$PRODUCTION_URL/api/health" --web-config apps/web/dist/server/wrangler.json
 
       # P0 门禁：sitemap / canonical / 分析脚本不得指向他站（docs/analytics.md）
       - name: Check site isolation

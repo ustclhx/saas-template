@@ -798,6 +798,8 @@ generatorTest('副本跳过源项目清单、模板测试与发布材料，保�
     'scripts/deploy/resources.mjs',
     'scripts/deploy/resources-lib.mjs',
     'scripts/deploy/cloudflare-api.test.mjs',
+    'scripts/deploy/verify-activation.mjs',
+    'scripts/deploy/verify-activation.test.mjs',
     'scripts/template-base.mjs',
     'scripts/template-sync.mjs',
     'scripts/template-sync/infer.mjs',

@@ -62,6 +62,8 @@ export interface WebRuntime {
   readonly rateLimiter: RateLimiter
   readonly requestMeta: RequestMetadata
   readonly health?: { cache(): Promise<void>; tasks: TaskHealth }
+  /** Cloudflare 当前 Worker 版本 ID（version_metadata），由健康接口回报给发布后核对；Node 不装配 */
+  readonly workerVersionId?: string
   /** 目标入口注入观测；C 尚未接入时使用共享日志。 */
   readonly observability?: {
     readonly enabled: boolean

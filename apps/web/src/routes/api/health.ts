@@ -10,6 +10,7 @@ export const Route = createFileRoute('/api/health')({
         return healthResponse({
           database: () => runtime.db,
           version: __APP_VERSION__,
+          ...(runtime.workerVersionId && { workerVersionId: runtime.workerVersionId }),
           ...(runtime.health && { dependencies: runtime.health }),
           ...(runtime.pluginStatus && { plugins: runtime.pluginStatus }),
         })
