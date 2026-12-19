@@ -12,6 +12,7 @@
 //（需要 gh 已登录或 GH_TOKEN，以及含 main 历史的本地仓库）。
 import { execFileSync } from 'node:child_process'
 import { isMain } from '../lib/is-main.mjs'
+import { e2eFullJobParts } from './nightly-failure.mjs'
 
 export const WORKFLOW_FILE = 'nightly.yml'
 export const SUITES = ['e2e-full', 'e2e-multi-tenant', 'create-project-verify', 'pvuv-fjs-check']
@@ -34,13 +35,49 @@ function suiteJobs(jobs, suite) {
   return jobs.filter((job) => job.name === suite || job.name?.startsWith(`${suite} / `))
 }
 
-/** 单个套件在一次运行里的结论：ok / failed / missing */
-export function jobVerdict(jobs, suite) {
-  const own = suiteJobs(jobs, suite)
-  if (own.some((job) => FAILED.has(job.conclusion))) return 'failed'
-  if (own.some((job) => job.conclusion === 'success')) return 'ok'
-  return 'missing'
+// e2e-full 拆成多个 job（e2e-full.yml）：全量分片「(i/N)」、独立配置「(other configs)」、汇总「(results)」。
+// 片数用与 e2e-full.yml 矩阵共用的常量（nightly-failure.test.mjs 断言二者一致），不从运行结果推断。
+// 旧结构只有一个「e2e-full / e2e-full」，旧的完整 Nightly 照常认。
+const PART = /^e2e-full \/ e2e-full \((.+)\)$/
+
+/** 拆分结构下缺了、没成功或多出来的部分（空数组表示齐全且全部成功）；不是拆分结构时返回 null */
+function e2eFullProblems(own) {
+  const parts = new Map()
+  for (const job of own) {
+    const part = PART.exec(job.name ?? '')?.[1]
+    if (part) parts.set(part, job.conclusion)
+  }
+  if (!parts.size) return null
+  const expected = e2eFullJobParts()
+  const problems = []
+  for (const part of expected) {
+    const conclusion = parts.get(part)
+    if (conclusion !== 'success') problems.push(`${part}=${conclusion ?? '缺失'}`)
+  }
+  // 片数不符（如 1/2、2/2）的 job 不能代替应有的分片
+  for (const part of parts.keys()) if (!expected.includes(part)) problems.push(`多出 ${part}`)
+  return problems
 }
+
+/**
+ * 单个套件在一次运行里的结论：ok / failed / missing，detail 写明拆分结构下哪一部分不对。
+ * 拆分后的 e2e-full 要求每一片、独立配置与汇总 job 都在且成功：缺片、跳片或只剩汇总成功都不放行。
+ */
+export function suiteVerdict(jobs, suite) {
+  const own = suiteJobs(jobs, suite)
+  if (suite === 'e2e-full') {
+    const problems = e2eFullProblems(own)
+    if (problems)
+      return problems.length
+        ? { verdict: 'failed', detail: problems.join('、') }
+        : { verdict: 'ok' }
+  }
+  if (own.some((job) => FAILED.has(job.conclusion))) return { verdict: 'failed' }
+  if (own.some((job) => job.conclusion === 'success')) return { verdict: 'ok' }
+  return { verdict: 'missing' }
+}
+
+export const jobVerdict = (jobs, suite) => suiteVerdict(jobs, suite).verdict
 
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const RUN_PATH = /^\/([^/]+)\/([^/]+)\/actions\/runs\/\d+(?:\/(?:job|attempts)\/\d+)?$/
@@ -106,7 +143,7 @@ export async function checkNightly({ sha, api, isAncestor }) {
   for (const run of runs) {
     if (run.head_sha !== sha && !isAncestor(run.head_sha, sha)) continue
     const jobs = await api.runJobs(run.id)
-    const verdicts = SUITES.map((suite) => ({ suite, verdict: jobVerdict(jobs, suite) }))
+    const verdicts = SUITES.map((suite) => ({ suite, ...suiteVerdict(jobs, suite) }))
     const missing = verdicts.filter((v) => v.verdict === 'missing')
     if (missing.length) {
       skipped.push(`${run.html_url}（缺 ${missing.map((v) => v.suite).join('、')}）`)
@@ -117,7 +154,7 @@ export async function checkNightly({ sha, api, isAncestor }) {
     if (failed.length)
       return {
         ok: false,
-        reason: `${where} 是最近一次完整的 Nightly，未通过：${failed.map((v) => v.suite).join('、')}。在该运行上重跑失败项（gh run rerun ${run.id} --failed），全绿后再发版`,
+        reason: `${where} 是最近一次完整的 Nightly，未通过：${failed.map((v) => (v.detail ? `${v.suite}（${v.detail}）` : v.suite)).join('、')}。在该运行上重跑失败项（gh run rerun ${run.id} --failed），全绿后再发版`,
         run: run.html_url,
         skipped,
       }

@@ -10,6 +10,8 @@
 - **声明**：核心任务的防护写在 `apps/jobs/src/bulk-job-registry.ts`，计费子任务写在
   `apps/jobs/src/billing.ts` 的 `BILLING_JOBS`，插件 cron 写在 `PluginCronTask.safety`（必填）。
   只读或只写入自身状态的任务声明 `{ kind: 'none', reason }`，不进登记表。
+- **插件任务**：守卫枚举 `plugins/` 下全部插件的 cron，不看项目是否启用该插件，所以登记行不随插件开关增删，
+  关闭插件的生成项目照样保留这一行；触发列写成「<触发组>（<插件> 插件）」，标明只在启用该插件时运行。
 - **每轮上限**：代码常量，不做运行时设置。超出部分留到下一轮，并记录 `job.cap_reached` 警告日志。
 - **顺序**：候选按到期时间（或进入待处理状态的时间）升序，同一时间再按 ID，积压时不饿死最早的记录。
 - **整轮时间防护**（`@saas/shared/bulk-job` 的 `checkBulkJobTime`）：删除类任务以数据库时钟为基准，
@@ -47,7 +49,7 @@ staging / production 的 `CRON_PROFILE=reduced` 合并为 `*/30`；「十分钟�
 | `admin-confirmations-cleanup` | 每日 03:00 | 到期的待确认记录（admin MCP 发起）置为过期并清空密文，删除 30 天前结束的终态记录 | 500 条待确认记录（两步合计） | 截止 = 数据库时钟 − 30 天（最小 1 天）；偏差 ≤5 分钟；结束时间早于下限的记录不删除并告警 | `packages/db/src/admin-pending-actions.ts` |
 | `credit_expiration` | 每小时 | 积分批次置过期并记账 | 200 个空间 | 偏差 ≤5 分钟；`expires_at` 早于下限的批次不过期并告警 | `packages/billing/src/cron.ts` |
 | `hold_sweep` | 十分钟组 | 超时预扣交给登记的结算器 | 500 条预扣 | 偏差 ≤5 分钟；`expires_at` 早于下限的预扣不结算并告警 | `packages/billing/src/cron.ts` |
-| `media_orphan_reclaim` | 十分钟组（media 插件） | 建单后工作流没有启动的排队媒体任务：查实例，明确不存在才判 `MEDIA_WORKFLOW_START_FAILED`、全额释放预扣并发失败通知；查询失败或实例存在不动、不重新提交 | 50 个排队任务（每个一次实例查询；上次核对时间升序、从未核对的最先，再按建单时间升序；进度记在任务行 `orphan_checked_at`，不依赖缓存；仍持租约（15 分钟内刚领取）的任务不会被另一轮领取；出错恢复的任务下一轮可再被领取；单条查询或结算出错只记日志并恢复领取前的核对时间，下一轮优先重查，不中断整轮；积压超过每轮 50 条时，后面的任务核对会延后到下一轮或更晚） | 偏差 ≤5 分钟；只处理建单已满 5 分钟、未到截止时间的任务（到期的归 `hold_sweep`）；`created_at` 早于下限的不处理并告警；结算前在行锁下按同一资格、以实时时钟复核，与执行器取得执行权互斥 | `packages/ai/src/media/orphans.ts` |
+| `media_orphan_reclaim` | 十分钟组（media 插件） | 建单后工作流没有启动的排队媒体任务：查实例，明确不存在才判 `MEDIA_WORKFLOW_START_FAILED`、全额释放预扣并发失败通知；查询失败或实例存在不改业务状态、不退积分、不重新提交 | 50 个排队任务（每个一次实例查询；上次核对时间升序、从未核对的最先，再按建单时间升序；进度记在任务行 `orphan_checked_at`，不依赖缓存；仍持租约（15 分钟内刚领取）的任务不会被另一轮领取；单条查询或结算出错只记日志、不改业务状态、不退积分，保留本轮核对时间，租约（15 分钟）结束后按核对时间排到队尾重查，不中断整轮，持续出错的一批不会每轮占满上限；积压超过每轮 50 条时，后面的任务核对会延后到下一轮或更晚） | 偏差 ≤5 分钟；只处理建单已满 5 分钟、未到截止时间的任务（到期的归 `hold_sweep`）；`created_at` 早于下限的不处理并告警；结算前在行锁下按同一资格、以实时时钟复核，与执行器取得执行权互斥 | `packages/ai/src/media/orphans.ts` |
 | `compensation` | 十分钟组 | 调支付平台取消订阅 / 退款 | 25 个补偿任务 | 只领取 `created_at` 在下限与数据库当前时间之间的任务；区间外保留并告警；租约沿用应用时钟围栏 | `packages/billing/src/compensation.ts` |
 | `refund_notifications` | 十分钟组 | 退款结果邮件入队 | 100 封邮件 | 只发送 `updated_at` 在下限与数据库当前时间之间的申请；区间外保留并告警；按审计标记去重 | `packages/billing/src/notifications.ts` |
 | `subscription_reconciliation` | 每日 04:00 | PayPal 到期订阅调平台取消；其余只读同步 | 50 次外部取消 | 整段 8 分钟、单次远端调用 20 秒；偏差超过 5 分钟时只同步不取消；`current_period_end` 早于下限的订阅不取消并告警；平台已续费的只同步；同一账期只发一次取消，结果不明不重发 | `packages/billing/src/subscription-reconciliation.ts` |

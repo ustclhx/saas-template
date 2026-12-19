@@ -379,8 +379,10 @@ export const projectShareCardFonts: readonly ProjectShareCardFont[] = [
 
 ## 11. 部署要求
 
-- **Workers 付费版**：渲染器（satori 与 resvg WASM、西文字体）使 web Worker 整包 gzip 约 3.5 MiB，
-  超过免费版 3 MiB 上限；付费版上限 10 MB。部署前用下文的 dry-run 确认体积。
+- **体积**：渲染器（satori 与 resvg WASM、西文字体）是 web Worker 最大的一块，resvg WASM 单个 gzip 约 0.9 MiB。
+  平台现在只限制未压缩体积 64 MiB、不再限制压缩后体积（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)，2026-12-18 核对）；
+  模板在合并前用 `pnpm check:worker-budget` 按 `scripts/worker-budget.json` 检查 gzip 体积与启动耗时（[CI 规范](ci.md) §3），
+  新增大字体或换渲染器后先跑一次。
 - **`RL_SHARE_CARD` 限流绑定**：在 `apps/web/wrangler.jsonc` 顶层、`env.staging` 与 `env.production` 各声明一次，
   `namespace_id` 在同一账号内不得与其他限流绑定重复；`pnpm check`（`check-wrangler-envs`）会检查。
 - **静态资源直出**：`assets.run_worker_first` 排除 `/fonts/share-card/*`，[`apps/web/public/_headers`](../apps/web/public/_headers) 为该路径配置一年缓存与 `noindex`。
@@ -421,7 +423,7 @@ pnpm --filter @saas/web exec vitest run --project unit src/features/share-cards 
 pnpm --filter @saas/storage test
 pnpm --filter @saas/web test:e2e share-cards.spec.ts
 pnpm --filter @saas/web build        # 含首页包检查：首页服务端与客户端闭包中不得出现渲染器、satori、resvg 与字体
-cd apps/web && pnpm exec wrangler deploy --dry-run --outdir /tmp/share-card-worker   # 查看 Total Upload 的 gzip 体积
+pnpm check:worker-budget             # 先 pnpm build；web 与 jobs 的 gzip 体积、本机启动耗时与上限
 ```
 
 `pnpm --filter @saas/storage test` 的对象存储集成用例使用本地 R2 / KV 模拟，不需要外部凭据；
