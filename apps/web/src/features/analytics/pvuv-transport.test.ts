@@ -10,6 +10,8 @@ import {
 
 const API = 'https://in.pvuv.ai'
 const FAKE = 'FAKE-TOKEN-0001'
+/** 仍应上报、但路径里有像令牌的段需要改写的地址（UUID 段折叠为 :token） */
+const FAKE_ID = '00000000-0000-4000-8000-00000000f001'
 const origin = 'https://arcanumber.com'
 
 /** 新建一个独立窗口（传输闸按窗口只安装一次），并记录真正发出的 fetch / beacon */
@@ -103,13 +105,28 @@ describe('installPvuvTransportGuard', () => {
     await ctx.win.fetch(
       new Request(`${API}/in`, {
         method: 'POST',
-        body: pageview(`${origin}/share-card/sample/${FAKE}.png`),
+        body: pageview(`${origin}/blog/${FAKE_ID}`),
       }),
     )
     expect(ctx.fetched).toHaveLength(1)
     expect(ctx.fetched[0]?.url).toBe(`${API}/in`)
+    expect(String(ctx.fetched[0]?.body)).not.toContain(FAKE_ID)
+    expect(String(ctx.fetched[0]?.body)).toContain('/blog/:token')
+  })
+
+  it('当前地址是分享卡片（令牌在路径里）时整条不上报；作为来源出现时只留 /share-card/:token', async () => {
+    const card = `${origin}/share-card/sample/${FAKE}.png`
+    for (const body of [pageview(card), pageview(`${origin}/zh/Share-Card/sample/${FAKE}.png`)]) {
+      const response = await ctx.win.fetch(`${API}/in`, { method: 'POST', body })
+      expect(response.status).toBe(204)
+    }
+    expect(ctx.win.navigator.sendBeacon(`${API}/in`, pageview(card))).toBe(false)
+    expect(ctx.fetched).toEqual([])
+    expect(ctx.beacons).toEqual([])
+    await ctx.win.fetch(`${API}/in`, { method: 'POST', body: pageview(`${origin}/`, card) })
+    expect(ctx.fetched).toHaveLength(1)
     expect(String(ctx.fetched[0]?.body)).not.toContain(FAKE)
-    expect(String(ctx.fetched[0]?.body)).toContain('/share-card/:token')
+    expect(JSON.parse(String(ctx.fetched[0]?.body)).r).toBe(`${origin}/share-card/:token`)
   })
 
   it('其他地址的 fetch 原样放行', async () => {
@@ -118,18 +135,15 @@ describe('installPvuvTransportGuard', () => {
   })
 
   it('sendBeacon 改写正文；非字符串或改写失败时不发送', () => {
-    expect(
-      ctx.win.navigator.sendBeacon(
-        `${API}/in`,
-        pageview(`${origin}/share-card/sample/${FAKE}.png`),
-      ),
-    ).toBe(true)
+    expect(ctx.win.navigator.sendBeacon(`${API}/in`, pageview(`${origin}/blog/${FAKE_ID}`))).toBe(
+      true,
+    )
     expect(ctx.win.navigator.sendBeacon(`${API}/in`, 'garbage')).toBe(false)
     expect(ctx.win.navigator.sendBeacon(`${API}/in`, new ctx.win.Blob([pageview(origin)]))).toBe(
       false,
     )
     expect(ctx.beacons).toHaveLength(1)
-    expect(String(ctx.beacons[0]?.body)).not.toContain(FAKE)
+    expect(String(ctx.beacons[0]?.body)).not.toContain(FAKE_ID)
     expect(ctx.win.navigator.sendBeacon(`${origin}/api/x`, 'raw')).toBe(true)
     expect(ctx.beacons).toHaveLength(2)
   })

@@ -106,6 +106,69 @@ test('超时或被取消算失败', async () => {
   assert.match(result.reason, /e2e-full/)
 })
 
+// 拆分后的 e2e-full：3 个分片、独立配置与汇总 job
+const splitE2eFull = (over = {}) =>
+  ['1/3', '2/3', '3/3', 'other configs', 'results']
+    .filter((part) => over[part] !== null)
+    .map((part) => job(`e2e-full / e2e-full (${part})`, over[part] ?? 'success'))
+const withE2eFull = (e2e) => [...e2e, ...allGreen().slice(1)]
+
+test('拆分后的 e2e-full 各部分齐全且成功时通过', async () => {
+  const result = await gate({ runs: [run(1)], jobs: { 1: withE2eFull(splitE2eFull()) } })
+  assert.equal(result.ok, true, result.reason)
+})
+
+test('拆分后的 e2e-full 缺片、跳片、某部分失败或只剩汇总成功都不放行', async (t) => {
+  const cases = {
+    分片失败: [splitE2eFull({ '2/3': 'failure' }), /2\/3=failure/],
+    分片超时: [splitE2eFull({ '3/3': 'cancelled' }), /3\/3=cancelled/],
+    缺第2片: [splitE2eFull({ '2/3': null }), /2\/3=缺失/],
+    第2片被跳过: [splitE2eFull({ '2/3': 'skipped' }), /2\/3=skipped/],
+    缺独立配置: [splitE2eFull({ 'other configs': null }), /other configs=缺失/],
+    汇总被跳过: [splitE2eFull({ results: 'skipped' }), /results=skipped/],
+    只剩汇总成功: [[job('e2e-full / e2e-full (results)')], /1\/3=缺失/],
+    分片总数不一致: [
+      [...splitE2eFull({ '3/3': null }), job('e2e-full / e2e-full (3/4)')],
+      /3\/3=缺失.*多出 3\/4/,
+    ],
+    片数变少但全绿: [
+      [
+        job('e2e-full / e2e-full (1/2)'),
+        job('e2e-full / e2e-full (2/2)'),
+        job('e2e-full / e2e-full (other configs)'),
+        job('e2e-full / e2e-full (results)'),
+      ],
+      /1\/3=缺失.*多出 1\/2/,
+    ],
+    片数变多但全绿: [[...splitE2eFull(), job('e2e-full / e2e-full (4/4)')], /多出 4\/4/],
+    // 完整的四片，编号自洽：从运行结果推断片数的旧写法会放行，只有按固定片数核验才拒绝
+    完整四片全绿: [
+      [
+        ...['1/4', '2/4', '3/4', '4/4'].map((part) => job(`e2e-full / e2e-full (${part})`)),
+        job('e2e-full / e2e-full (other configs)'),
+        job('e2e-full / e2e-full (results)'),
+      ],
+      /1\/3=缺失.*多出 1\/4.*多出 4\/4/,
+    ],
+  }
+  for (const [name, [e2e, reason]] of Object.entries(cases))
+    await t.test(name, async () => {
+      const result = await gate({ runs: [run(1)], jobs: { 1: withE2eFull(e2e) } })
+      assert.equal(result.ok, false)
+      assert.match(result.reason, reason)
+    })
+})
+
+test('旧结构（单个 e2e-full job）的完整 Nightly 仍然认', async () => {
+  const result = await gate({ runs: [run(1)], jobs: { 1: allGreen() } })
+  assert.equal(result.ok, true, result.reason)
+  const red = await gate({
+    runs: [run(1)],
+    jobs: { 1: [job('e2e-full / e2e-full', 'failure'), ...allGreen().slice(1)] },
+  })
+  assert.equal(red.ok, false)
+})
+
 test('只认发版提交及其祖先上的 main 运行', async (t) => {
   const cases = {
     不是祖先: run(1, { head_sha: OTHER }),

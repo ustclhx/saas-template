@@ -24,7 +24,8 @@ import {
 /**
  * 上报正文改写（pvuv-rewrite.ts 的纯函数）绑定本站配置：
  * 当前 origin 与 PVUV_SITES 映射的全部主机（含 www. 形式）算本站，本站地址只留脱敏路径与 utm_*；
- * 分享页 /s/… 前缀之后折叠为单个 :token；语言前缀按模板配置；应用区只留前缀。查询参数保留 utm_* 与 pvuv 的蜜罐 __pvhp=1；
+ * 敏感前缀（pvuv-route.ts 的 PVUV_SENSITIVE_PATHS：认证页、分享页 /s、分享卡片 /share-card 等）作为当前页时整条事件丢弃，
+ * 作为来源等地址时前缀之后折叠为单个 :token；语言前缀按模板配置；应用区只留前缀。查询参数保留 utm_* 与 pvuv 的蜜罐 __pvhp=1；
  * 字段白名单与软字段用默认值。改写时丢弃的事件与字段计入 window.__pvuvDropped（e2e 断言正常场景为 0）。
  */
 export function pvuvRewrite(body: string, config: PvuvHeadConfig): string | null {
