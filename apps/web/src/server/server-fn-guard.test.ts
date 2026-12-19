@@ -25,12 +25,27 @@ describe('guardServerFnCall', () => {
 })
 
 describe('guardServerFnCall 查函数失败', () => {
-  it('框架按 ID 查不到函数而抛错时回 404，不让外层转成 500', async () => {
-    const result = (await guardServerFnCall(async () => {
-      throw new Error('Server function info not found for deadbeef')
-    })) as Response
+  const failing = (error: Error) => async () => {
+    throw error
+  }
+
+  it.each([
+    'Server function info not found for deadbeef',
+    'Server function not accessible from client: deadbeef',
+    'Invalid server function ID: deadbeef',
+  ])('解析器表示没有这个函数（%s）时回 404 纯文本、不缓存', async (message) => {
+    const result = (await guardServerFnCall(failing(new Error(message)))) as Response
     expect(result.status).toBe(404)
     expect(result.headers.get('cache-control')).toBe('no-store')
+    expect(result.headers.get('content-type')).toContain('text/plain')
+  })
+
+  it.each([
+    new Error('Server function module not resolved for abc'),
+    new Error('Server function module export not resolved for serverFn ID: abc'),
+    new TypeError('Failed to fetch dynamically imported module: /assets/fn.mjs'),
+  ])('已登记函数的模块加载失败（%s）原样抛回，仍由外层回 5xx', async (error) => {
+    await expect(guardServerFnCall(failing(error))).rejects.toBe(error)
   })
 })
 
@@ -39,16 +54,21 @@ describe('guardServerFnPath', () => {
   const guarded = guardServerFnPath(async () => passed)
   const call = (path: string) => guarded(new Request(`https://example.test${path}`))
 
-  it.each(['/_serverFn/', '/_serverFn//', '/_serverFn//abc'])(
-    '函数 ID 为空（%s）时不交给框架，回 404',
-    async (path) => {
-      const response = await call(path)
-      expect(response.status).toBe(404)
-      expect(response.headers.get('cache-control')).toBe('no-store')
-    },
-  )
+  it.each([
+    '/_serverFn/',
+    '/_serverFn//',
+    '/_serverFn//abc',
+    '/%5FserverFn/',
+    '/%5FserverFn//',
+    '/_server%46n/',
+  ])('函数 ID 为空（%s）时不交给框架，回 404', async (path) => {
+    const response = await call(path)
+    expect(response.status).toBe(404)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('content-type')).toContain('text/plain')
+  })
 
-  it.each(['/_serverFn/abc123', '/_serverFn', '/', '/app'])(
+  it.each(['/_serverFn/abc123', '/%5FserverFn/abc123', '/_serverFn', '/', '/app'])(
     '其他地址（%s）照常交给框架',
     async (path) => {
       expect(await call(path)).toBe(passed)
