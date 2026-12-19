@@ -2305,30 +2305,39 @@ generatorTest('Cloudflare 生成副本使用稳定且独立的限流号段与资
   assert.deepEqual(assignments[0], assignments[2])
 })
 
+// 默认副本里不跑的脚本测试：只登记确需安装子包依赖的文件并写明原因，由 verify 的真实安装覆盖。
+// 目录下其余测试一律交给 Node 直接跑，新出现的缺依赖（ERR_MODULE_NOT_FOUND 等）会让用例失败；
+// 登记的文件在副本里不存在同样失败，名单不会过期。
+const NEEDS_INSTALL = {
+  'scripts/production/migration-safety.test.mjs':
+    '经 createRequire 从 packages/db 加载 postgres 与 drizzle-orm，副本未安装子包依赖',
+  'scripts/deploy/cloudflare-api-dns.test.mjs':
+    '导入工作区包（副本里改名为 @acme/*）与 packages/shared 的 uuid，副本未安装依赖',
+}
+
 /**
- * 从测试文件出发沿相对 import 递归（require 同样计入），凡是依赖只有 node: 内置模块与模板根 node_modules 里能找到的包，
- * 就能在未安装依赖的副本里直接跑；引到工作区包（副本里已改名）或子包依赖的跳过，留给 verify 的真实安装。
+ * 从 TAP 输出里取出每个 not ok 段（测试名、异常、位置）与文件级报错行（如加载失败的 ERR_MODULE_NOT_FOUND，
+ * TAP 以 # 注释输出），截断前先保留，合并前日志能直接定位。
  */
-async function runnableWithoutInstall(file, nodeModules, seen = new Set()) {
-  if (seen.has(file)) return true
-  seen.add(file)
-  const text = await readFile(file, 'utf8')
-  for (const [, spec] of text.matchAll(
-    /(?:\bfrom\s*|\b(?:import|require)\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]/gm,
-  )) {
-    if (spec.startsWith('node:')) continue
-    if (spec.startsWith('.')) {
-      const base = resolve(dirname(file), spec)
-      const found = ['', '.mjs', '.js', '.ts', '/index.mjs', '/index.js', '/index.ts']
-        .map((suffix) => base + suffix)
-        .find((path) => existsSync(path) && !path.endsWith('/'))
-      if (!found || !(await runnableWithoutInstall(found, nodeModules, seen))) return false
+function failedTapBlocks(output) {
+  const blocks = []
+  let indent = null
+  for (const line of output.split('\n')) {
+    if (indent === null) {
+      if (/^\s*# .*\b(?:Error|ERR_[A-Z_]+)\b/.test(line)) {
+        blocks.push([line])
+        continue
+      }
+      const match = /^(\s*)not ok /.exec(line)
+      if (!match) continue
+      indent = match[1]
+      blocks.push([line])
       continue
     }
-    const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]
-    if (!existsSync(join(nodeModules, name))) return false
+    blocks.at(-1).push(line)
+    if (line === `${indent}  ...`) indent = null
   }
-  return true
+  return blocks.map((block) => block.join('\n')).join('\n')
 }
 
 test('默认（不带预发）副本里，发布与环境相关的脚本测试在不安装依赖时直接通过', {
@@ -2338,43 +2347,51 @@ test('默认（不带预发）副本里，发布与环境相关的脚本测试�
   const temp = await mkdtemp(join(tmpdir(), 'bootstrap-scripts-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
   const root = fileURLToPath(new URL('..', import.meta.url))
-  const nodeModules = join(root, 'node_modules')
   const result = await createProject(
     { name: 'acme', domain: 'acme.example', output: join(temp, 'acme') },
     root,
   )
   const web = parseJsonc(await readFile(join(result.target, 'apps/web/wrangler.jsonc'), 'utf8'))
   assert.equal(web.env.staging, undefined, '默认副本应不带预发')
-  await symlink(nodeModules, join(result.target, 'node_modules'))
+  await symlink(join(root, 'node_modules'), join(result.target, 'node_modules'))
+  for (const [path, reason] of Object.entries(NEEDS_INSTALL))
+    assert.ok(
+      existsSync(join(result.target, path)),
+      `NEEDS_INSTALL 登记的 ${path} 在默认副本里不存在（原因：${reason}）：文件已删除或改名时同步更新登记表`,
+    )
   // 这些目录的测试读副本自己的 wrangler 与 workflow 配置：写死 env.staging 的用例在这里就会失败，不必等 nightly 的 verify
   const files = []
-  const skipped = []
   for (const dir of ['scripts/production', 'scripts/ci', 'scripts/deploy', 'scripts/staging']) {
     if (!existsSync(join(result.target, dir))) continue
     for (const name of (await readdir(join(result.target, dir))).sort()) {
-      if (!name.endsWith('.test.mjs') || name.includes('.integration.')) continue
       const path = `${dir}/${name}`
-      if (await runnableWithoutInstall(join(result.target, path), nodeModules)) files.push(path)
-      else skipped.push(path)
+      if (name.endsWith('.test.mjs') && !name.includes('.integration.') && !NEEDS_INSTALL[path])
+        files.push(path)
     }
   }
   for (const required of [
     'scripts/production/production.test.mjs',
     'scripts/ci/workflows.test.mjs',
   ])
-    assert.ok(files.includes(required), `${required} 应能不安装依赖直接运行（跳过：${skipped}）`)
-  // 去掉父进程的测试上下文，子进程按独立 node --test 运行并给出自己的退出码
+    assert.ok(files.includes(required), `${required} 应在默认副本里直接运行`)
+  // 子进程的临时文件写进本用例会清理的目录；去掉父进程的测试上下文，子进程按独立 node --test 运行
+  const childTemp = join(temp, 'tmp')
+  await mkdir(childTemp)
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env
-  const run = spawnSync(process.execPath, ['--test', ...files], {
+  const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...files], {
     cwd: result.target,
     encoding: 'utf8',
-    env,
+    env: { ...env, TMPDIR: childTemp, TMP: childTemp, TEMP: childTemp },
     maxBuffer: 64 * 1024 * 1024,
   })
-  assert.equal(
-    run.status,
-    0,
-    `默认副本里脚本测试失败：测试读取的环境要从实际配置取（Object.keys(config.env)），只在有 staging 时检查 staging\n${run.stdout.slice(-8000)}\n${run.stderr.slice(-4000)}`,
+  if (run.status === 0) return
+  assert.fail(
+    [
+      '默认（不带预发）副本里脚本测试失败。环境要从实际配置取（Object.keys(config.env)），只在有 staging 时检查 staging；',
+      '报 ERR_MODULE_NOT_FOUND 时：改成不依赖子包或模板专用文件，确需安装依赖的登记进 NEEDS_INSTALL 并写原因。',
+      `失败用例：\n${failedTapBlocks(run.stdout).slice(0, 20_000) || '（未解析到 not ok 段）'}`,
+      `输出末尾：\n${run.stdout.slice(-3000)}\n${run.stderr.slice(-3000)}`,
+    ].join('\n'),
   )
 })
 
