@@ -31,7 +31,7 @@
 
    ```bash
    cd apps/web
-   pnpm exec wrangler secret put ADMIN_STEP_UP_RESCUE --env staging   # 输入 1
+   pnpm exec wrangler secret put ADMIN_STEP_UP_RESCUE --env production   # 输入 1；带预发的项目 staging 另设
    ```
 
    自托管：在 web 服务的环境变量中加入 `ADMIN_STEP_UP_RESCUE=1` 并重启 web。
@@ -49,8 +49,8 @@
 
 ```bash
 cd apps/web
-pnpm exec wrangler secret delete ADMIN_STEP_UP_RESCUE --env staging
-pnpm exec wrangler secret list --env staging   # 确认列表中已无 ADMIN_STEP_UP_RESCUE
+pnpm exec wrangler secret delete ADMIN_STEP_UP_RESCUE --env production
+pnpm exec wrangler secret list --env production   # 确认列表中已无 ADMIN_STEP_UP_RESCUE
 ```
 
 自托管：从环境变量中删除该项并重启 web。在审计日志中按 `admin.step_up.verified` 筛选，

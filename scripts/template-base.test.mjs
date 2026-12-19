@@ -55,7 +55,8 @@ async function repository(t) {
 }
 
 generatorTest('expanded defaults equal interactive answers and never retain output paths', () => {
-  assert.deepEqual(normalizeParams(projectOptions(minimalInput)), params)
+  // 新项目默认不带预发，记录 staging=off
+  assert.deepEqual(normalizeParams(projectOptions(minimalInput)), { ...params, staging: 'off' })
   const explicit = projectOptions({
     ...minimalInput,
     domain: 'https://acme.example',
@@ -74,6 +75,7 @@ generatorTest('expanded defaults equal interactive answers and never retain outp
     'multi-tenant': 'false',
     marketing: 'true',
     i18n: 'true',
+    staging: 'on',
   })
   assert.deepEqual(normalizeParams(explicit), params)
   assert.deepEqual(Object.keys(params), Object.keys(params).sort())
@@ -353,4 +355,22 @@ test('后加的分析参数只在偏离默认值时记录，旧基准不含它�
   assert.equal(custom['plausible-host'], 'https://p.example')
   const args = paramsToArgs(custom)
   assert.equal(args[args.indexOf('--analytics') + 1], 'off')
+})
+
+test('staging 缺省为带预发不写入记录，off 写入并能往返', () => {
+  assert.equal(Object.hasOwn(params, 'staging'), false)
+  assert.equal(paramsToArgs(params).includes('--staging'), false)
+  assert.equal(
+    Object.hasOwn(normalizeParams({ ...minimalOptions, staging: 'on' }), 'staging'),
+    false,
+  )
+  const off = normalizeParams({ ...minimalOptions, staging: 'off' })
+  assert.equal(off.staging, 'off')
+  const args = paramsToArgs(off)
+  assert.equal(args[args.indexOf('--staging') + 1], 'off')
+  assert.doesNotThrow(() => validateBaseRecord({ ...baseline, params: off }))
+  assert.throws(
+    () => validateBaseRecord({ ...baseline, params: { ...params, staging: 'on' } }),
+    /staging/,
+  )
 })

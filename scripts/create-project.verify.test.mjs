@@ -225,6 +225,8 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
       'billing-enabled': 'false',
       billing: '',
       customMarketing: true,
+      // 已有带预发项目的重新生成路径（template-sync 传 --staging on），保留一个组合守住
+      staging: 'on',
       expectedPlugins: ['admin-mcp'],
     },
     {
@@ -345,6 +347,7 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
         target: scenario.target ?? 'cloudflare',
         theme: scenario.theme ?? 'neutral',
         turnstile: true,
+        ...(scenario.staging === 'on' ? {} : { staging: 'off' }),
       })
       const journal = JSON.parse(
         await readFile(join(result.target, 'packages/db/migrations/meta/_journal.json'), 'utf8'),
@@ -466,8 +469,16 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
         if (!expectedPlugins.includes('media')) {
           assert.doesNotMatch(JSON.stringify(wrangler), /AI_MEDIA_WORKFLOW|AiMediaWorkflow/)
         }
+        // 新项目不带预发；--staging on 的组合保留预发配置
+        assert.equal(
+          Boolean(wrangler.env?.staging),
+          scenario.staging === 'on',
+          `${app} env.staging`,
+        )
         if (expectedPlugins.includes('agents') && app === 'web') {
-          for (const scope of [wrangler, wrangler.env.staging, wrangler.env.production]) {
+          for (const scope of [wrangler, wrangler.env.staging, wrangler.env.production].filter(
+            Boolean,
+          )) {
             assert.ok(
               scope.durable_objects?.bindings.some(
                 ({ name, class_name }) =>
@@ -495,19 +506,24 @@ test('真实副本通过 check、类型检查、单元测试和目标构建', {
           const env = { ...process.env }
           delete env.CLOUDFLARE_API_TOKEN
           delete env.CLOUDFLARE_ACCOUNT_ID
-          const plan = spawnSync('pnpm', ['deploy:resources', '--env', 'staging'], {
+          const planEnv = scenario.staging === 'on' ? 'staging' : 'production'
+          assert.equal(
+            existsSync(join(result.target, '.github/workflows/deploy-staging.yml')),
+            scenario.staging === 'on',
+          )
+          const plan = spawnSync('pnpm', ['deploy:resources', '--env', planEnv], {
             cwd: result.target,
             env,
             encoding: 'utf8',
           })
           if (plan.error) throw plan.error
           assert.equal(plan.status, 1, `${plan.stdout}${plan.stderr}`)
-          assert.match(plan.stdout, /资源解析计划：env\.staging（模式：plan）/)
-          assert.ok(plan.stdout.includes(`${name}-cache-staging`), plan.stdout)
+          assert.ok(plan.stdout.includes(`资源解析计划：env.${planEnv}（模式：plan）`), plan.stdout)
+          assert.ok(plan.stdout.includes(`${name}-cache-${planEnv}`), plan.stdout)
           assert.match(plan.stdout, /待查找（缺少凭据）/)
           assert.match(plan.stderr, /缺少 CLOUDFLARE_API_TOKEN 或 CLOUDFLARE_ACCOUNT_ID/)
           execFileSync('git', ['diff', '--exit-code', before], gitOptions)
-          console.log('已验证无凭据的 staging 计划退出 1，已跟踪文件无变化')
+          console.log(`已验证无凭据的 ${planEnv} 计划退出 1，已跟踪文件无变化`)
         }
         // CI 的建项目验证提供测试库；本地未设置连接串时只跑单元测试并说明
         const withDatabase =

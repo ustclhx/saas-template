@@ -13,16 +13,16 @@ KV、R2 桶与队列（含死信队列）不再手工创建和回填 ID，由 `p
 设计与取舍见 `openspec/changes/archive/2026-12-11-add-deploy-autoprovision/design.md`。
 
 ```sh
-pnpm deploy:resources --env staging            # 只读计划：列出每个绑定的期望名称、来源与 ID
-pnpm deploy:resources --env staging --apply    # 创建缺失的 KV / R2 / 队列（staging 流水线即运行此命令）
+pnpm deploy:resources --env production            # 只读计划：列出每个绑定的期望名称、来源与 ID
 pnpm deploy:resources --env production --apply --allow-production   # 维护者本地一次性补齐生产资源
-pnpm deploy:resources --env staging --verify   # 另行核对已固定 ID 在账号中存在
+pnpm deploy:resources --env production --verify   # 另行核对已固定 ID 在账号中存在
+pnpm deploy:resources --env staging --apply       # 带预发的项目：创建缺失的 KV / R2 / 队列（staging 流水线即运行此命令）
 ```
 
 - **已固定优先**：`wrangler.jsonc` 中写着真实 ID 的 KV / Hyperdrive 原样沿用，不查找也不创建；只有缺少 ID 或占位格式（24 个 0 加 8 位十六进制）才解析。
   目标环境的 KV 与 Hyperdrive 全部已固定时，R2 与队列按配置名称沿用，整次解析不调用 API，已有项目不需要给令牌加权限。
   **不要删除已填写的 ID**：删除后会按约定名称新建空资源（新 KV 意味着全部会话失效）。
-- **命名约定**：前缀与后缀从该环境 web Worker 名推出（`acme-web-staging` → `acme-` 与 `-staging`）。
+- **命名约定**：前缀与后缀从该环境 web Worker 名推出（`acme-web-production` → `acme-` 与 `-production`）。
   `CACHE` → `<前缀>cache<后缀>`，`HYPERDRIVE` / `HYPERDRIVE_CACHED` → `<前缀>hyperdrive<后缀>` / `<前缀>hyperdrive-cached<后缀>`，
   插件新增的 KV → `<前缀><绑定名小写，_ 换成 -><后缀>`；R2 与队列用配置里的 `bucket_name` / `queue`。web 与 jobs 的同名绑定解析为同一个资源。
   改 Worker 名或前缀会改变约定名称；同一账号中两个项目不要用相同前缀，按名称找到的资源无法自动判定归属。
@@ -30,7 +30,7 @@ pnpm deploy:resources --env staging --verify   # 另行核对已固定 ID 在账
   production 不加 `--allow-production` 时只查找不创建。每次运行先删除上次的部署配置；退出码 0 已写出部署配置，1 解析失败或仍有缺项，2 参数错误。
   同名资源多于一个、令牌缺权限时失败并指出缺少的权限，不跳过绑定。
 - **不能自动创建的资源**：
-  - Hyperdrive 需要数据库连接串，默认只按名称查找，缺失即失败。做法二选一：按 [staging runbook §3](./runbooks/staging-neon.md#3-hyperdrive-与切换)
+  - Hyperdrive 需要数据库连接串，默认只按名称查找，缺失即失败。做法二选一：按 [production runbook §3a](./runbooks/production-neon.md#3a-hyperdrive)（带预发的项目 staging 按预发数据库手册 §3）
     在控制台创建（一个关闭缓存，一个开启缓存 `max_age=60`）并填回 ID；或仅在本地运行
     `HYPERDRIVE_APP_URL=… pnpm deploy:resources --env <env> --apply --create-hyperdrive`（连接串只从进程环境读取，不进参数与输出，CI 不启用）。
   - 限流 `namespace_id` 由项目分配：Cloudflare 没有列出或创建它的接口，账号内同一 ID 共享计数（[Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)，2026-11-25 核对）。命令只检查项目内互不相同。
@@ -48,12 +48,12 @@ pnpm deploy:resources --env staging --verify   # 另行核对已固定 ID 在账
 
   | 令牌 | 在部署权限之外增加 | 说明 |
   | --- | --- | --- |
-  | GitHub `staging` environment | Workers KV Storage Write、Workers R2 Storage Write、Queues Write，以及 Hyperdrive Read（查找需要对应的 Read） | 流水线 `--apply` 创建缺失资源 |
+  | GitHub `staging` environment（带预发的项目） | Workers KV Storage Write、Workers R2 Storage Write、Queues Write，以及 Hyperdrive Read（查找需要对应的 Read） | 流水线 `--apply` 创建缺失资源 |
   | GitHub `production` environment | Workers KV Storage Read、Workers R2 Storage Read、Queues Read、Hyperdrive Read | 只查找；缺资源即失败 |
   | 维护者本地令牌 | 按需加 Write 与 Hyperdrive Write | `--allow-production`、`--create-hyperdrive` 只在本地运行 |
 
   所有资源都已固定 ID 的环境不调用这些 API，无需新增权限。
-- **流水线接入**（§5）：staging 在迁移前运行 `--apply`，production 在构建前只做 plan；jobs 构建与部署加 `--config wrangler.deploy.json`，
+- **流水线接入**（§5）：production 在构建前只做 plan，带预发的项目 staging 在迁移前运行 `--apply`；jobs 构建与部署加 `--config wrangler.deploy.json`，
   web 构建设 `WRANGLER_DEPLOY_CONFIG=wrangler.deploy.json`（`vite.config.ts` 把它作为 Cloudflare 插件的 `configPath`，仍需 `CLOUDFLARE_ENV` 选择环境）。
   部署命令加 `--no-x-provision` 关闭 Wrangler 自身的自动创建（wrangler 4.146.0 实测，见 design 决策 1），并以 `--message <完整 SHA>` 在控制台的部署记录中标出提交。
 - **Workers Builds 不是支持的部署入口**：它的默认部署命令直接读取已提交配置，占位 ID 会部署失败；Builds 用环境变量覆盖 Worker 名；构建变量在运行时不可见；
@@ -312,11 +312,11 @@ export function createDb(hd: Hyperdrive) {
 | 环境 | Web | 数据库 | 支付 | 说明 |
 |---|---|---|---|---|
 | local | `wrangler dev` / `vite dev`（workerd） | 本地 Docker PG | Stripe test / PayPal sandbox | Hyperdrive 使用 `localConnectionString` 直连本地 PG；R2/KV/Queues 由 Miniflare 模拟 |
-| preview | 每个 PR 一个 Worker 预览版本 | staging 库（**只读 schema**） | 测试模式 | 可选；PR 不得对 staging 库执行迁移，含 schema 变更的 PR 不部署预览（或改用本地验证） |
-| staging | 阶段一：`*.workers.dev`；阶段二：`*.staging.<域名>` | 阶段一线上：Neon `saas_staging`；阶段二：生产服务器上的独立 database 或独立实例 | 测试模式 | main 自动发布已验收；24 小时观察见 Neon runbook |
+| preview（模板） | 每个 PR 一个 Worker 预览版本 | staging 库（**只读 schema**） | 测试模式 | 可选；PR 不得对 staging 库执行迁移，含 schema 变更的 PR 不部署预览（或改用本地验证） |
+| staging（模板与保留预发的项目） | 阶段一：`*.workers.dev`；阶段二：`*.staging.<域名>` | 阶段一线上：Neon `saas_staging`；阶段二：生产服务器上的独立 database 或独立实例 | 测试模式 | main 自动发布已验收；24 小时观察见 Neon runbook |
 | production | 自定义域名（派生项目） | 生产库 | 正式 | 模板演示实例已于 2026-10-18 拆除；`env.production` 保留为参考 |
 
-Wrangler 使用 `env.staging` / `env.production` 区分绑定与变量。
+Wrangler 使用 `env.production`（带预发时另有 `env.staging`）区分绑定与变量。新生成的项目不带预发：上线前在本地演示里检查，首次正式发布在 `RELEASE_PHASE=testing` 下进行并按 [上线门禁](./runbooks/launch-gate.md) 的「正式环境首次上线核对」逐条核对。
 
 ### 本地多 Worker 联调（已实测，wrangler 4.146 / @cloudflare/vite-plugin 1.62）
 
@@ -341,7 +341,7 @@ Wrangler 使用 `env.staging` / `env.production` 区分绑定与变量。
 - 认证：仍按 `apps/web/.dev.vars.example` 配置 app `.dev.vars`，OAuth mock 与邮件 log 保持原配置。
 - 文本 AI：默认 Provider 密钥存于 Cloudflare AI Gateway BYOK；本地手动把 `AI_GATEWAY_TOKEN` 写入 `apps/web/.dev.vars`，可选的 Provider 密钥也写入同一文件的支付管理区块之外。默认 dev 支付同步只管理五项支付变量，不会把根 `.env.local` 或 shell 中的 AI 密钥同步到 Worker；非敏感 `AI_GATEWAY_ACCOUNT_ID` / `AI_GATEWAY_ID` 配置在 web 的 Wrangler vars（本地使用顶层 `vars`，线上使用对应环境的 `vars`）。不要把 AI 真值写入 vars 或前端环境变量。
 - Orca：`.env.local` 不自动复制到子 worktree，每个 worktree 独立配置；数据库/端口仍用生成的 `.env.worktree`。
-- 线上：`.env.local` 不自动上传，分别为 web/jobs 的 staging 环境配置 Cloudflare secrets。
+- 线上：`.env.local` 不自动上传，分别为 web/jobs 的线上环境（production，带预发时另有 staging）配置 Cloudflare secrets。
 
 构建/部署不执行支付同步，也不会把根 dotenv 真值注入前端代码或 Wrangler vars。Cloudflare Vite 插件会把 **它实际选中的变量**（可能来自 `.dev.vars.<env>` 等，不一定是 app 的 `.dev.vars`）写入 SSR 构建目录的 `.dev.vars`，供本地 `vite preview` 使用；构建预渲染时对其中缺失或为空的键用 `.dev.vars.example` 的假值补齐（非空值保留，唯一例外是构建进程里非空的 `APP_URL` 优先；只写构建产物，不改工作区文件，也不随部署上传，见 `apps/web/scripts/prerender-env.ts`）；该文件也是被忽略的本地密钥文件，Web 的 Turbo build 排除它以防共享缓存携带本地密钥；整个 `dist` 目录不应作为可公开分享的纯静态产物。`vite preview` 使用构建时的密钥快照，并非直接读取最新根 dotenv。配置详情见 [支付联通 runbook](./runbooks/p2-payment-integration.md)。
 
@@ -364,10 +364,10 @@ SENTRY_DSN
 
 文本 AI 默认在 Cloudflare **AI > AI Gateway > 所用 Gateway > Provider Keys** 保存所用 Provider 的 API Key（`default` alias），并开启 Gateway 鉴权。Worker 端只保存 `AI_GATEWAY_TOKEN` secret 与下方 account/gateway vars；Gateway 在请求不含 Provider 授权头时注入 BYOK 密钥。可选地将 Provider 密钥存为对应 Worker secret，模型工厂再经 Gateway 传给 Provider；显式 Provider 授权头会优先于 BYOK。两种方式的 Gateway 鉴权均使用 `cf-aig-authorization: Bearer <AI_GATEWAY_TOKEN>`，token 需有 **AI Gateway Run** 权限。见 [Cloudflare BYOK](https://developers.cloudflare.com/ai-gateway/configuration/bring-your-own-keys/)、[Gateway 鉴权](https://developers.cloudflare.com/ai-gateway/configuration/authentication/) 与 [AI 配置说明](./06-ai.md#gateway-与密钥)。
 
-线上在 `apps/web` 目录通过 `pnpm exec wrangler secret put AI_GATEWAY_TOKEN --env staging` 交互输入 Gateway token；该命令会创建新 Worker 版本并立即部署。采用可选方式时，用同一命令分别配置实际使用的 Provider secret。生产环境改用 `--env production`，各环境独立配置。本地 `.dev.vars` 不会随部署上传；凭据只在交互输入或本地被忽略文件中填写，不出现在命令参数、提交或日志中。见 [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
+线上在 `apps/web` 目录通过 `pnpm exec wrangler secret put AI_GATEWAY_TOKEN --env production` 交互输入 Gateway token；该命令会创建新 Worker 版本并立即部署。采用可选方式时，用同一命令分别配置实际使用的 Provider secret。带预发的项目 staging 改用 `--env staging`，各环境独立配置。本地 `.dev.vars` 不会随部署上传；凭据只在交互输入或本地被忽略文件中填写，不出现在命令参数、提交或日志中。见 [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
 
-Sentry 的 `SENTRY_DSN` 仅供 web/jobs 服务端上报，两个 Worker 的 staging secret 分别配置；
-`SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 只用于 GitHub `staging` environment 的
+Sentry 的 `SENTRY_DSN` 仅供 web/jobs 服务端上报，两个 Worker 的各线上环境 secret 分别配置；
+`SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 只用于 GitHub `production`（带预发时另有 `staging`）environment 的
 source map 上传，不进入 Wrangler vars、Worker bundle 或浏览器。运行时必须同时有 DSN 与
 `SENTRY_ENVIRONMENT=staging|production|smoke` 才初始化 SDK；顶层 development 与测试默认不发送。
 本地一次真实事件的显式验证及凭据处理见 [Sentry runbook](./runbooks/sentry.md)。
@@ -427,18 +427,22 @@ AI                                (Workers AI，可选)
 PR:    install → biome check → typecheck → unit test (vitest-plugin) → build
        并行 e2e-smoke：临时 PG → migrate → 本地 vite dev → Chromium 冒烟
        → （可选，且 PR 不含新迁移时）部署预览版本
-main:  以上 + 数据库迁移(staging) → 部署 staging → e2e (Playwright) 
+main:  以上；带预发的仓库另有 数据库迁移(staging) → 部署 staging → e2e (Playwright)
 tag:   发布门禁 → production 审批 → 核对生产域名 → 解析部署资源（只查找） → 构建 jobs/web → 数据库迁移 → 部署 jobs/web → 冒烟测试
 ```
 
-**staging 自动发布**：`.github/workflows/deploy-staging.yml` 跟随 main 上成功的 `CI`，检出该次 CI 的提交；也可在 main 上手动触发 `workflow_dispatch`。手动发布复用生产 CI 门禁：目标 SHA 必须有本仓库 main 上成功的 `CI` push 运行。仓库变量 `RELEASE_PHASE` 仅接受 `testing|live`，未设置按 `live`；`testing` 可绕过 CI，上线后仅手动选择 `bypass=hotfix` 并填写非空 `reason` 才能绕过。每次绕过都会输出 warning 与 Job Summary，记录类型、原因和触发人。发布使用 GitHub `staging` environment，`staging-deploy` concurrency 串行执行且不取消进行中的运行。PR 的 `ci.yml` 不引用 staging secrets，只操作临时 CI 数据库。
+<!-- staging-only:start -->
+**staging 自动发布**（只在模板与保留预发的项目中存在）：`.github/workflows/deploy-staging.yml` 跟随 main 上成功的 `CI`，检出该次 CI 的提交；也可在 main 上手动触发 `workflow_dispatch`。手动发布复用生产 CI 门禁：目标 SHA 必须有本仓库 main 上成功的 `CI` push 运行。仓库变量 `RELEASE_PHASE` 仅接受 `testing|live`，未设置按 `live`；`testing` 可绕过 CI，上线后仅手动选择 `bypass=hotfix` 并填写非空 `reason` 才能绕过。每次绕过都会输出 warning 与 Job Summary，记录类型、原因和触发人。发布使用 GitHub `staging` environment，`staging-deploy` concurrency 串行执行且不取消进行中的运行。PR 的 `ci.yml` 不引用 staging secrets，只操作临时 CI 数据库。
 
 发布顺序为 install → 解析部署资源（`--apply`）→ Neon 迁移 → 构建 jobs 与 web → Sentry release / source map 上传 → 部署 jobs → 部署 web → 健康检查 → Playwright `staging` 项目 → finalize release。release 与两个 Worker 的 `APP_VERSION` 均为所检出提交的完整 SHA（`workflow_run.head_sha`，手动运行时为 `github.sha`），与 `/api/health.version` 一致。迁移通过 environment 的 `STAGING_MIGRATION_DATABASE_URL` 直连 Neon，以 `migrator` 执行；Cloudflare 认证使用 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。健康检查每 5 秒轮询、最多 3 分钟，要求 200、`db.status=up`、`version` 等于目标 SHA；之后用 Chromium 检查首页、定价与一次随机邮箱注册。任一步失败即停止发布；资源解析失败时不迁移、不部署。解析脚本取自 main 的发布工具（与迁移脚本相同），以 `--root` 指向所检出的提交，只注入 Cloudflare 凭据。
+<!-- staging-only:end -->
 production 在 deploy job 的构建前运行同一脚本的只读 plan，缺资源即失败；回滚到本功能之前的 tag 时脚本仍来自 main，旧 tag 的 web 按其 `wrangler.jsonc` 构建。
 
+<!-- staging-only:start -->
 jobs 用 `wrangler deploy --config wrangler.deploy.json --env staging --dry-run --no-x-provision --outdir dist --var APP_VERSION:<SHA>` 构建；web 用 `CLOUDFLARE_ENV=staging WRANGLER_DEPLOY_CONFIG=wrangler.deploy.json APP_VERSION=<SHA> vite build`，两个不可达的 Hyperdrive 占位连接保留。构建后 `sentry-cli releases new` 创建 release，分别对 `apps/web/dist/server` 与 `apps/jobs/dist` 执行 `sourcemaps inject`，再以 `--release <SHA> --dist web|jobs --validate --strict --wait` 上传。web/jobs 的独立 dist 避免同名文件冲突，并与各自 SDK 配置一致。上传经 `scripts/deploy/sentry-release.sh`：三项 Sentry secret 都没配时跳过并告警，只配一部分时报错；上传失败阻止部署；浏览器尚未接入 SDK，CI 在部署前删除 `dist/client` 下的全部 `.map`。SSR 与 jobs map 不在静态 assets 目录内。
 
 部署直接使用注入后的产物：jobs 指定 `dist/index.js --config wrangler.deploy.json --no-bundle` 并再次传入版本 var；web 指定 Vite 生成的 `dist/server/wrangler.json --no-bundle`（包含 staging 绑定与 client assets 路径）。两条部署命令都带 `--no-x-provision --message <SHA>`。CI 不调用会重新构建的 `deploy:staging` 脚本。Sentry 认证只在上传与 finalize 步骤从 environment secrets 读取，PR CI 不上传。验收与失败排查见 [Sentry runbook](./runbooks/sentry.md)。
+<!-- staging-only:end -->
 
 <!-- template-only:start -->
 GitHub `staging` environment 三项 secrets（`CLOUDFLARE_ACCOUNT_ID`、`STAGING_MIGRATION_DATABASE_URL`、`CLOUDFLARE_API_TOKEN`）已配置，CI token 已验证 active 与当前 account。PR #62 合并为 `ad1b5da` 后的首次自动发布在 web 预渲染阶段失败：本地 Hyperdrive 缺少模拟连接串，迁移与 jobs 已成功。PR #64 合并为 `ce623ca`，在 Deploy web 的环境变量中为两个 Hyperdrive 绑定设置不可达的本地占位连接；仅使预渲染 preview 能启动，快照按既有设计降级为示例数据，绝不连接真实库。其触发的 [Deploy staging run 37894416572](https://github.com/ustclhx/saas-template/actions/runs/37894416572) 于 `2026-10-09T06:36:31Z–06:38:28Z` 全部成功：Neon 迁移 → jobs → web → 版本健康检查 → staging 冒烟（`3 passed (10.0s)`）。健康检查匹配完整 `ce623cab63a99d6eee8c8ba67eeb09e564f97779` 且 `db.status=up`，任务 7.4 已验收；本机原三项冒烟（6.2）亦已通过，断言与超时未改。PR3 仅补齐文档与任务记录，9.2 24 小时观察保留未完成。操作与回滚见 [Neon staging runbook](./runbooks/staging-neon.md)。
@@ -479,7 +483,7 @@ pnpm --filter @saas/web test:e2e:smoke
 
 Cloudflare 回滚先读取生产 `/api/health.version`，逐条检查当前版本相对目标 tag 新增的迁移。只有每条都声明 `-- rollback-safe: <旧代码仍兼容的具体原因>` 才允许回滚，否则向前修复。该声明只说明 Worker 回退兼容性，不表示 SQL 可以反向执行。新迁移由协调者合并后统一生成并判断；worker 不生成迁移。
 
-**生产部署顺序**：门禁 → production environment 审批 → 核对生产域名（不合格在迁移前停下）→ 构建 `apps/jobs` 与 `apps/web` → source map 上传 → 迁移 → jobs → web → 健康完整 SHA → 线上版本核对 → 只读冒烟。构建失败不执行迁移。线上版本核对（`scripts/deploy/verify-activation.mjs`，只读 Cloudflare API）要求 web 与 jobs 的当前部署都只有这次上传的一个版本且占 100%，web `/api/health.workerVersionId`（`version_metadata` 绑定 `CF_VERSION_METADATA`，只回报版本 ID）与控制面一致；边缘传播有限次重试且有总时限，令牌被拒直接失败；回滚到还没有该绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面（完整提交仍由健康检查核对）。生产仍要求 main 历史、staging 发布成功与审批，CI 绕过不影响这些要求。`RELEASE_PHASE=live` 必须配置 Sentry DSN 与上传配置，`testing` 缺失仅在 warning 与摘要中提示。详见 [生产发布 runbook](./runbooks/production-neon.md#7-发布与回滚)。
+**生产部署顺序**：门禁 → production environment 审批 → 核对生产域名（不合格在迁移前停下）→ 构建 `apps/jobs` 与 `apps/web` → source map 上传 → 迁移 → jobs → web → 健康完整 SHA → 线上版本核对 → 只读冒烟。构建失败不执行迁移。线上版本核对（`scripts/deploy/verify-activation.mjs`，只读 Cloudflare API）要求 web 与 jobs 的当前部署都只有这次上传的一个版本且占 100%，web `/api/health.workerVersionId`（`version_metadata` 绑定 `CF_VERSION_METADATA`，只回报版本 ID）与控制面一致；边缘传播有限次重试且有总时限，令牌被拒直接失败；回滚到还没有该绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面（完整提交仍由健康检查核对）。生产仍要求 main 历史与审批（仓库带预发时另要求 staging 发布成功），CI 绕过不影响这些要求。`RELEASE_PHASE=live` 必须配置 Sentry DSN 与上传配置，`testing` 缺失仅在 warning 与摘要中提示。详见 [生产发布 runbook](./runbooks/production-neon.md#7-发布与回滚)。
 
 ## 6. 安全清单
 
@@ -512,7 +516,7 @@ Cloudflare 直接返回以下静态资源，响应头由 [`apps/web/public/_head
 上线步骤：
 
 1. 本地 `pnpm build` 后，用浏览器检查预渲染首页、登录与已登录对话页的主题、水合、导航和 CSP 违规事件；保留结果到私有证据库，并在 PR 中引用。
-2. 在 staging 检查真实 Turnstile、Stripe 结账跳转、对话流、R2 媒体预览及 Sentry 错误上报；按浏览器 `securitypolicyviolation` 事件 / 控制台定位策略外来源。当前未设置自动报告接收端，需主动收集浏览器事件。
+2. 在线上环境检查真实 Turnstile、对话流、R2 媒体预览及 Sentry 错误上报（新项目在首次正式发布的 `RELEASE_PHASE=testing` 阶段，结账跳转在开放收款后；带预发的项目在 staging）；按浏览器 `securitypolicyviolation` 事件 / 控制台定位策略外来源。当前未设置自动报告接收端，需主动收集浏览器事件。
 3. 新增集成时只添加实际 origin，复测对应流程。Report-Only 无违规和功能验收通过后，再单独决定是否切换为强制 CSP；本次不切换。
 
 ## 7. 可观测性
@@ -532,14 +536,13 @@ Sentry 只在服务端启用，接入 web fetch 与 jobs fetch / Queue / Cron / 
 生产 web/jobs 在 Wrangler 的 `env.production.observability` 开启日志并设 `head_sampling_rate: 1`。
 
 events 消费失败达到 6 次或出现不可重试错误时进入 `events-dlq`（线上分别为
-`events-dlq-staging`、`events-dlq-production`）。jobs 通过 producer 绑定直接转投不可重试消息，
+`events-dlq-production`，带预发时另有 `events-dlq-staging`）。jobs 通过 producer 绑定直接转投不可重试消息，
 确认发送成功后才 ack；死信消费者复用 `job_engine.message` 与 `job_engine.dead_letter`，
 持久化原消息 ID、原队列、尝试次数、失败原因与时间，再直接发送运营告警，避免告警再次进入失败队列。
 邮件队列继续沿用现有丢弃策略。队列创建、数据库最小授权和上线清单见
 [生产 runbook §7a](./runbooks/production-neon.md#7a-events-死信队列与上线清单)。
 管理员测试异常入口需新鲜的实时平台管理员会话、同源 POST 与后台审计；没有公开测试入口。
-本地真实事件与合并后 staging 可读堆栈的验收记录见 [Sentry runbook](./runbooks/sentry.md)，
-staging 尚未通过前不勾选 OpenSpec 1.2。
+本地真实事件与线上可读堆栈的验收步骤见 [Sentry runbook](./runbooks/sentry.md) §3。
 
 <!-- template-only:start -->
 ## 8. 延迟基线（Phase 0 实测 7.4，2026-10-03）

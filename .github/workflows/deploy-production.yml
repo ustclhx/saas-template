@@ -1,6 +1,6 @@
 name: Deploy production
 
-# production-deployment spec：只由 v* tag 触发；被发布的提交必须在 main 上且已成功发布到 staging，
+# production-deployment spec：只由 v* tag 触发；被发布的提交必须在 main 上且 CI 成功（仓库带预发时还须已成功发布到 staging），
 # 经 production environment 审批后按「解析资源（只查找）→ 构建 → 迁移 → jobs → web → 健康完整 SHA → 线上版本核对 → 只读冒烟」串行执行。
 # 回滚从 main 的当前 workflow 执行并指定 tag，门禁脚本不取自旧 tag。
 on:
@@ -13,7 +13,7 @@ on:
         type: string
         required: false
       bypass:
-        description: 'CI bypass (staging success and production approval still required)'
+        description: 'CI bypass (main history, production approval and, if the repo has staging, staging success still required)'
         type: choice
         options: [none, hotfix]
         default: none
@@ -46,7 +46,7 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Resolve version tag and verify main, staging and CI
+      - name: Resolve version tag and verify main, CI and staging (if present)
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -141,7 +141,7 @@ jobs:
           CLOUDFLARE_ENV: production
           WRANGLER_DEPLOY_CONFIG: wrangler.deploy.json
           APP_VERSION: ${{ env.DEPLOY_SHA }}
-          # 与 staging 相同：预渲染只用不可达的本地占位连接，绝不指向真实数据库。
+          # 预渲染只用不可达的本地占位连接，绝不指向真实数据库。
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: 'postgres://app:app@127.0.0.1:1/unused'
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: 'postgres://app:app@127.0.0.1:1/unused'
         run: pnpm --filter @saas/web build

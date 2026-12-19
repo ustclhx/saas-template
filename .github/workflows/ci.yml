@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   # PR 新提交取消旧运行；main 每个提交独立分组且不取消：被取消的 main 运行没有成功结论，
-  # 该 SHA 既不会触发 staging 发布，也无法通过生产发布门禁。
+  # 该 SHA 无法通过生产发布门禁（带预发的仓库也不会触发预发发布）。
   # 无关标签的 labeled 事件按 run_id 独立分组，不会取消正在跑的整套检查（标签字面量由 scripts/ci/workflows.test.mjs 核对）。
   group: ci-${{ (github.event.action == 'labeled' && github.event.label.name != '可以合并') && github.run_id || (github.event_name == 'pull_request' && github.ref || github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == '可以合并') }}
@@ -262,7 +262,7 @@ jobs:
         if: needs.changes.outputs.mode == 'full'
         run: pnpm check:without-plugins
 
-  # Node 目标拆成三组并行；与 CF job 完全独立的临时数据服务，不读取 staging secrets 或执行部署。
+  # Node 目标拆成三组并行；与 CF job 完全独立的临时数据服务，不读取部署环境的 secrets，也不执行部署。
   # 何时运行见 changes 的 outputs.node（scripts/ci/plan.mjs，docs/ci.md §2），三个 job 的 if 由 scripts/ci/workflows.test.mjs 核对。
   node-web:
     needs: changes

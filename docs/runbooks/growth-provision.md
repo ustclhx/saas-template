@@ -13,18 +13,18 @@ pnpm growth:provision
 pnpm growth:provision --apply
 ```
 
-第一条查询现状和凭据有效性，列出拟执行动作。确认环境、项目名和动作后再运行第二条。已就绪的资源直接沿用，各步骤可以单独重跑。首次只部署了 staging 时，给两条命令都加 `--env staging`。**同一项目、同一环境请串行运行**，两次并发执行可能互相吊销刚签发的令牌。
+第一条查询现状和凭据有效性，列出拟执行动作。确认环境、项目名和动作后再运行第二条。已就绪的资源直接沿用，各步骤可以单独重跑。命令只处理 `apps/web/wrangler.jsonc` 中实际存在的环境，新项目只有 production；带预发的项目首次只部署了 staging 时，给两条命令都加 `--env staging`。**同一项目、同一环境请串行运行**，两次并发执行可能互相吊销刚签发的令牌。
 
 | 参数 | 用途 |
 |---|---|
-| `--env production\|staging\|all` | 默认 `all`。管理员令牌和 Plausible 按环境处理。pvuv、GSC、Bing 和 IndexNow 只处理 production，单跑 staging 时这四步为「不适用」。 |
+| `--env production\|staging\|all` | 默认 `all`，展开为实际存在的环境；显式指定不存在的环境时报错退出。管理员令牌和 Plausible 按环境处理。pvuv、GSC、Bing 和 IndexNow 只处理 production，单跑 staging 时这四步为「不适用」。 |
 | `--apply` | 执行计划中的写入并更新项目数据源文档。 |
 | `--only <步骤,...>` / `--skip <步骤,...>` | 只运行指定步骤或跳过指定步骤，二者互斥。 |
 | `--rotate` | 强制轮换管理员 MCP 令牌。 |
 | `--days <天>` | 只设置管理员令牌期限。默认 90 天，受 `min(365, maxTokenDays)` 上限约束。 |
 | `--project <名称>` | 显式指定钥匙串条目后缀和清单文件名。 |
 | `--manifest-dir <目录>` | 本机 JSON 和 Markdown 清单输出目录，默认已忽略的 `test-results/growth/`。 |
-| `--app-url <HTTPS 地址>` | 覆盖单个环境的 `APP_URL`，须同时指定 `--env production` 或 `--env staging`。自托管项目用它传入已部署的站点地址。本仓库该环境已提交的 `APP_URL` 是公开 https 域名、且与 `--app-url` 的域名（去 `www`、不分大小写）不同时，视为在核对别的项目：输出给出提示，pvuv 只查 site ID、不建议写入本仓库配置，给了 `--write-config` 时 pvuv 报「阻塞」且不写任何文件，`manifest` 只写本机清单、不改写 `docs/growth-sources.md`。`APP_URL` 为空或 localhost 时不受影响。 |
+| `--app-url <HTTPS 地址>` | 覆盖单个环境的 `APP_URL`，须同时指定 `--env production`（带预发的项目也可为 `--env staging`）。自托管项目用它传入已部署的站点地址。本仓库该环境已提交的 `APP_URL` 是公开 https 域名、且与 `--app-url` 的域名（去 `www`、不分大小写）不同时，视为在核对别的项目：输出给出提示，pvuv 只查 site ID、不建议写入本仓库配置，给了 `--write-config` 时 pvuv 报「阻塞」且不写任何文件，`manifest` 只写本机清单、不改写 `docs/growth-sources.md`。`APP_URL` 为空或 localhost 时不受影响。 |
 | `--timezone <时区>` | 新建 Plausible 和 pvuv site 使用的时区，默认 `Etc/UTC`。 |
 | `--write-config` | 与 `--apply` 一起使用时，把 pvuv 的公开 site ID 写入 web 的 production vars 和 `template.config.ts` 的 `analytics` 段。一律只写 `PVUV_SITES` 映射，单站也写成一项，在已有映射上合并；不写也不新建 `PVUV_SITE`，已有的兜底保留不动。不带 `--apply` 时不写文件，计划中列出将写入的文件、键、值和被保留的值。审阅配置差异后提交并重新部署。 |
 
@@ -45,14 +45,17 @@ pnpm growth:provision --apply
 
 ## 钥匙串与环境变量
 
-项目名取值顺序为 `--project` → `GROWTH_PROJECT` → git `origin` 的仓库名 → 根 `package.json` 的 `name`。命令会打印名称及来源，供运行前核对。名称只允许小写字母、数字、`.`、`_` 和 `-`。例如，xuanxue-saas 的生产条目为 `growth-admin-mcp-xuanxue-saas` 和 `growth-db-xuanxue-saas`，模板的令牌条目为 `growth-admin-mcp-saas-template` 和 `growth-admin-mcp-saas-template-staging`。
+项目名取值顺序为 `--project` → `GROWTH_PROJECT` → git `origin` 的仓库名 → 根 `package.json` 的 `name`。命令会打印名称及来源，供运行前核对。名称只允许小写字母、数字、`.`、`_` 和 `-`。例如，xuanxue-saas 的生产条目为 `growth-admin-mcp-xuanxue-saas` 和 `growth-db-xuanxue-saas`。
+<!-- template-only:start -->
+模板仓库的令牌条目为 `growth-admin-mcp-saas-template` 和 `growth-admin-mcp-saas-template-staging`。
+<!-- template-only:end -->
 
 在 macOS 登录钥匙串中按 `service` 存放 generic password 条目，每个条目名只保留一项。脚本读取时优先使用下表的环境变量。脚本写入的条目使用 `account=growth`。真实连接串、邮箱、令牌和 OAuth JSON 只在本机提供。
 
 | 钥匙串条目名 | 环境变量覆盖 | 内容与来源 | 步骤 |
 |---|---|---|---|
-| `growth-admin-mcp-<项目名>` / `growth-admin-mcp-<项目名>-staging` | — | 命令生成的管理员 MCP 只读令牌。每个部署环境一个，多域名共用。 | `admin-token` 写入，增长官读取 |
-| `growth-db-<项目名>` / `growth-db-<项目名>-staging` | `GROWTH_DATABASE_URL`（production）/ `GROWTH_DATABASE_URL_STAGING`（staging） | 维护者提供目标库 `app` 角色的非 pooled TLS 直连串。模板 production 可复用本机 `.env.production-neon` 的 `NEON_APP_URL`。[Neon 连接说明](https://neon.com/docs/connect/connect-from-any-app) | `admin-token` |
+| `growth-admin-mcp-<项目名>`（带预发时另有 `growth-admin-mcp-<项目名>-staging`） | — | 命令生成的管理员 MCP 只读令牌。每个部署环境一个，多域名共用。 | `admin-token` 写入，增长官读取 |
+| `growth-db-<项目名>`（带预发时另有 `growth-db-<项目名>-staging`） | `GROWTH_DATABASE_URL`（production；带预发时另有 `GROWTH_DATABASE_URL_STAGING`） | 维护者提供目标库 `app` 角色的非 pooled TLS 直连串。模板 production 可复用本机 `.env.production-neon` 的 `NEON_APP_URL`。[Neon 连接说明](https://neon.com/docs/connect/connect-from-any-app) | `admin-token` |
 | `growth-admin-email` | `GROWTH_ADMIN_EMAIL` | 维护者提供的引导管理员邮箱。 | `admin-token` |
 | `growth-plausible-owner-email` | `GROWTH_PLAUSIBLE_OWNER_EMAIL` | Plausible 实例属主邮箱。维护者还须有实例的 SSH 访问权。[Community Edition v3.2.1](https://github.com/plausible/community-edition/tree/v3.2.1) | `plausible` |
 | `pvuv-provision-token` | `PVUV_PROVISION_TOKEN` | 全站点、具备建站能力的令牌（read, edit funnels, create sites）。[pvuv API](https://api.pvuv.ai/docs/api.md) | `pvuv` |

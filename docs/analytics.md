@@ -81,7 +81,7 @@ order by payments desc;
 
 | 变量（公开，非密钥） | 含义 |
 |---|---|
-| `PLAUSIBLE_DOMAIN` | 本环境的 site_id：生产 `<项目名>`，staging `<项目名>-staging` |
+| `PLAUSIBLE_DOMAIN` | 本环境的 site_id：生产 `<项目名>`；带预发的项目 staging 用 `<项目名>-staging` |
 | `PLAUSIBLE_HOST` | 自建实例地址，如 `https://plausible.example` |
 
 - Cloudflare：写在 `apps/web/wrangler.jsonc` 与 `apps/jobs/wrangler.jsonc` 对应环境的 `vars`，两者须一致；jobs 还需要 `APP_URL`。
@@ -89,7 +89,9 @@ order by payments desc;
 
 两个变量任一为空时不注入脚本，也不发送服务端事件。首触归因不依赖它们，仍然写库。
 
+<!-- template-only:start -->
 模板仓库自身的 staging 已接入 `https://stats.ganjiday.com`（site `saas-template-staging`），production 两个变量为空，不启用。
+<!-- template-only:end -->
 
 ### 多站（按访问域名选择 site）
 
@@ -128,11 +130,11 @@ order by payments desc;
 
 ### 新站开通
 
-首次部署成功后，运行 `pnpm growth:provision --only plausible` 查看计划，核对环境和 site 后用同一命令加 `--apply`。只开通一个环境时同时指定 `--env production` 或 `--env staging`。 [凭据与步骤](runbooks/growth-provision.md#plausible)
+首次部署成功后，运行 `pnpm growth:provision --only plausible` 查看计划，核对环境和 site 后用同一命令加 `--apply`。命令只处理 `wrangler.jsonc` 中实际存在的环境（新项目只有 production）；带预发的项目只开通一个环境时同时指定 `--env production` 或 `--env staging`。 [凭据与步骤](runbooks/growth-provision.md#plausible)
 
 SSH 或 RPC 不可用时，按以下步骤在 Plausible 实例后台手工开通。
 
-1. 为已配置的生产和 staging site ID 分别添加站点。 [添加站点](https://plausible.io/docs/add-website)（2026-12-02 核对）
+1. 为已配置的生产 site ID（带预发时另有 staging）分别添加站点。 [添加站点](https://plausible.io/docs/add-website)（2026-12-02 核对）
 2. 在 Goals 中添加 `sign_up`、`upload`、`generate_start`、`generate_success`、`generate_fail`、`paywall_view`、`checkout_start`、`payment_success`。添加后事件目标才会显示在仪表盘。 [目标](https://plausible.io/docs/goal-conversions)（2026-12-02 核对）
 3. 在 Site settings 启用 `source`、`landing_path`、`locale`、`plan`、`device` 五个自定义属性。 [自定义属性](https://plausible.io/docs/custom-props/introduction)（2026-12-02 核对）
 
@@ -147,12 +149,12 @@ SSH 或 RPC 不可用时，按以下步骤在 Plausible 实例后台手工开通
 
 | 检查 | 时机 | 内容 |
 |---|---|---|
-| `scripts/production/check-wrangler-envs.mjs` | `pnpm check` | staging 与生产不得共用 `APP_URL` / `PLAUSIBLE_DOMAIN`，也不得共用 `PLAUSIBLE_SITES` 映射中的任一 site（含对方的兜底）；映射必须能解析；web 与 jobs 的站点变量（含 `PLAUSIBLE_SITES`）一致 |
+| `scripts/production/check-wrangler-envs.mjs` | `pnpm check` | 带预发的项目：staging 与生产不得共用 `APP_URL` / `PLAUSIBLE_DOMAIN`，也不得共用 `PLAUSIBLE_SITES` 映射中的任一 site（含对方的兜底）；映射必须能解析；web 与 jobs 的站点变量（含 `PLAUSIBLE_SITES`）一致 |
 | `scripts/deploy/check-site-isolation.mjs <环境> <URL>` | 部署后，失败则阻断发布 | sitemap（含子地图）、robots、canonical、hreflang、`og:url`、favicon 都属于本环境 `APP_URL` 且可访问；期望的 site 按被检查 URL 的域名在映射中查找，未登记时取 `PLAUSIBLE_DOMAIN`。单站页面比较脚本的 `data-domain`；多站页面读取内联配置 `#saas-plausible`，校验它为本域名解析出的 site 与 `scriptUrl` 的实例地址。期望为空时页面不得出现脚本或内联配置 |
 
 pvuv 同样由 `check-wrangler-envs` 校验映射格式和环境间 site ID 隔离。`check-site-isolation` 按访问域名核对 `#saas-pvuv` 解析出的 site，期望为空时不得有该配置，同一页面发现两个 pvuv 脚本时也报错。
 
-新项目的 staging `APP_URL` 默认是 `https://staging.<域名>`，部署前改成实际地址，否则门禁会失败。selfhost 的部署流程尚未接入这个脚本（它从 `wrangler.jsonc` 读取期望值）。
+新项目不带预发。用 `--staging on` 重新生成（只供 template-sync 保护老项目）时 staging `APP_URL` 默认是 `https://staging.<域名>`，部署前改成实际地址，否则门禁会失败。selfhost 的部署流程尚未接入这个脚本（它从 `wrangler.jsonc` 读取期望值）。
 
 ## 6. llms.txt、IndexNow 与答案页
 

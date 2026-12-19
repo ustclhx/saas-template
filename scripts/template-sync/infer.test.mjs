@@ -88,8 +88,11 @@ async function fixture(t, initialGenerator = generator) {
     'scripts/create-project.mjs': initialGenerator,
     'template.config.ts': `export default defineTemplateConfig(${JSON.stringify(config, null, 2)})\n`,
     'package.json': '{"name":"@acme/root"}\n',
-    'apps/web/wrangler.jsonc': '{"vars":{"APP_URL":"https://acme.example"}}\n',
+    // 带预发的老副本：env.staging 存在时推断不写 staging 键
+    'apps/web/wrangler.jsonc':
+      '{"vars":{"APP_URL":"https://acme.example"},"env":{"staging":{"vars":{}}}}\n',
     '.github/workflows/deploy-staging.yml': 'name: staging\n',
+    '.github/workflows/deploy-production.yml': 'name: production\n',
     '.github/workflows/selfhost-publish.yml': `inputs:\n      namespace:\n        default: ${params['image-namespace']}\n`,
     'packages/db/migrations/meta/_journal.json': '{"entries":[{"tag":"0000_init"}]}\n',
     'app.txt': 'correct version\n',
@@ -286,6 +289,56 @@ await createProject(input, fileURLToPath(new URL('..', import.meta.url)))
   const result = await runInfer(options(f, { project, write: target, threshold: 0 }))
   assert.deepEqual(result.record.params.plugins, [])
   assert.equal(result.candidates[0].score, 0)
+})
+
+test('无预发副本：同一时间窗里不认识 --staging 的旧生成器只跳过，注释里提到 staging 不算带预发', async (t) => {
+  const legacy = generator.replace(
+    'const out =',
+    `if (args.includes('--staging')) throw new Error("Unknown option '--staging'")\nconst out =`,
+  )
+  const noStaging =
+    '{"vars":{"APP_URL":"https://acme.example"}}\n// 旧版这里还有 "staging": { … }\n'
+  const f = await fixture(t, legacy)
+  const supported = `${generator}if (args[args.indexOf('--staging') + 1] === 'off') writeFileSync(join(out, 'apps/web/wrangler.jsonc'), ${JSON.stringify(noStaging)})\n`
+  await files(f.template, { 'scripts/create-project.mjs': supported })
+  const target = f.commit('support staging option')
+  await files(f.project, { 'apps/web/wrangler.jsonc': noStaging })
+  git(f.project, 'commit', '--quiet', '-am', 'drop staging')
+  const generationCommit = git(f.project, 'rev-parse', 'HEAD')
+  assert.equal(inferParams(f.project, generationCommit).params.staging, 'off')
+  const logs = []
+  const result = await runInfer(
+    options(f, { generationCommit, write: target, log: (message) => logs.push(message) }),
+  )
+  assert.equal(result.record.params.staging, 'off')
+  assert.deepEqual(
+    result.candidates.map(({ commit, score }) => [commit, score]),
+    [[target, 0]],
+  )
+  assert.ok(logs.includes(`跳过候选 ${f.first}：生成器不支持 --staging`))
+})
+
+test('无预发副本：时间窗里只有不认识 --staging 的旧生成器时，按实际跳过的参数报错', async (t) => {
+  const legacy = generator.replace(
+    'const out =',
+    `if (args.includes('--staging')) throw new Error("Unknown option '--staging'")\nconst out =`,
+  )
+  const f = await fixture(t, legacy)
+  await files(f.project, {
+    'apps/web/wrangler.jsonc': '{"vars":{"APP_URL":"https://acme.example"}}\n',
+  })
+  git(f.project, 'commit', '--quiet', '-am', 'drop staging')
+  const generationCommit = git(f.project, 'rev-parse', 'HEAD')
+  const logs = []
+  await assert.rejects(
+    runInfer(options(f, { generationCommit, log: (message) => logs.push(message) })),
+    (error) => {
+      assert.match(error.message, /候选提交均不支持 --staging，/)
+      assert.doesNotMatch(error.message, /--plugins/)
+      return true
+    },
+  )
+  assert.ok(logs.includes(`跳过候选 ${f.first}：生成器不支持 --staging`))
 })
 
 test('infers an explicit plugin selection across commits before plugin support', async (t) => {
@@ -503,7 +556,8 @@ test('real generator roundtrip recovers Cloudflare and selfhost parameters', asy
   t.after(() => rm(root, { recursive: true, force: true }))
   for (const target of ['cloudflare', 'selfhost']) {
     const project = join(root, target)
-    const expected = { ...params, features: ['blog', 'docs'], target }
+    // 新生成的副本不带预发，推断还原为 staging=off
+    const expected = { ...params, features: ['blog', 'docs'], staging: 'off', target }
     const args = paramsToArgs(expected)
     const input = Object.fromEntries(
       Array.from({ length: args.length / 2 }, (_, index) => [

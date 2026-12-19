@@ -18,7 +18,7 @@
 | 后台管理 | 用户搜索/封禁/模拟登录、积分补发与收回、回调事件列表与重放、退款审核、运行时设置、每日指标看板；所有写操作带审计日志 |
 | 营销与增长 | 首页、定价、博客、文档、法律页；多语言（en/zh）与 SEO（sitemap、robots、OG 图、预渲染）；候补名单、邮件订阅、站内通知 |
 | 开放 API | API Key 调用 `/api/v1`（文本补全、媒体任务），默认关闭 |
-| 可观测与运维 | 结构化日志与请求 ID、Sentry（含 source map）、`/api/health`（数据库与版本 SHA）、受控故障注入验收套件（仅 staging） |
+| 可观测与运维 | 结构化日志与请求 ID、Sentry（含 source map）、`/api/health`（数据库与版本 SHA）、受控故障注入验收套件（本地与模板 staging） |
 | 自托管 | linux/amd64 GHCR 镜像与同 SHA release bundle；一键初始化空白主机、部署/回滚、Caddy/外部代理/cloudflared 接入；WAL-G 备份、保留策略、指定时间点恢复与第二目标副本 |
 | 项目生成 | `pnpm create-project` 改名生成新项目，按目标与功能开关裁剪；内置 Agent Skills 引导启动与扩展 |
 
@@ -56,7 +56,7 @@
 | Resend、Cloudflare Email Sending 或 SMTP | 认证与通知邮件（默认 log 通道不外发；Cloudflare 只发事务邮件、只在 Workers 可用，SMTP 只在自托管可用） |
 | Google / GitHub OAuth App | 第三方登录 |
 | Sentry | 错误追踪与 source map |
-| GitHub Actions + GHCR | CI、staging 自动发布、自托管镜像发布 |
+| GitHub Actions + GHCR | CI、正式环境发布（模板另有 staging 自动发布）、自托管镜像发布 |
 
 完整的 secret、变量与绑定清单见 [基础设施文档 §4](docs/07-infrastructure.md#4-环境变量与绑定清单)，
 新项目生成后另有按所选功能列出的 `PROJECT_SETUP.md`。
@@ -117,7 +117,7 @@ pnpm dev        # web 默认 http://localhost:3000，jobs 默认 8788
 **5. 部署**
 
 - Cloudflare：按 `PROJECT_SETUP.md` 创建资源并配置 Wrangler secrets 与 GitHub environment secrets，
-  main 分支 CI 通过后自动发布 staging；见 [基础设施文档](docs/07-infrastructure.md)。
+  模板仓库 main 分支 CI 通过后自动发布 staging；新生成的项目不带预发，上线前在本地演示里检查，再发布正式环境；见 [基础设施文档](docs/07-infrastructure.md)。
 - 自托管：发布 GHCR 镜像后在空白主机执行初始化与部署脚本；见 [自托管说明](deploy/selfhost/README.md)。
 
 也可以让 AI 代劳：在项目根运行 `/quick-start`（Claude）或 `$quick-start`（Codex），它会询问选项并完成上述步骤。

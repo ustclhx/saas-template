@@ -325,7 +325,7 @@ export async function run({
     for (const item of pending) {
       if (item.status === 'cannot-create')
         lines.push(
-          `- ${describe(item)}：期望名称 ${item.name}。按 docs/runbooks/staging-neon.md §3 在控制台创建（${/_CACHED$/.test(item.binding) ? '开启缓存 max_age=60' : '关闭缓存'}），或在本地运行 --apply --create-hyperdrive 并提供 HYPERDRIVE_APP_URL。`,
+          `- ${describe(item)}：期望名称 ${item.name}。按 ${isProduction ? 'docs/runbooks/production-neon.md §3a' : 'docs/runbooks/staging-neon.md §3'} 在控制台创建（${/_CACHED$/.test(item.binding) ? '开启缓存 max_age=60' : '关闭缓存'}），或在本地运行 --apply --create-hyperdrive 并提供 HYPERDRIVE_APP_URL。`,
         )
       else lines.push(`- ${describe(item)}：期望名称 ${item.name}`)
     }

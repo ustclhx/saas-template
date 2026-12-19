@@ -65,10 +65,11 @@ robots 与 sitemap 不加入路由，营销页不预渲染，也不生成营销 
 `image` 和 `video`。若传入显式插件列表，列表也应省去 `media`。见 [媒体配置](06-ai.md#4-图片--视频异步任务)。
 
 `--analytics plausible|off` 选择产品分析：默认 plausible（新词站），长期词站可 off，写入
-`features.analytics`。`--plausible-domain` 是该站 site_id（默认项目名，staging 自动加 `-staging`），
+`features.analytics`。`--plausible-domain` 是该站 site_id（默认项目名），
 `--plausible-host` 是共用的自建实例 HTTPS 地址；未提供地址时脚本不注入，配置后才启用，见
-[埋点文档](analytics.md)。staging 的 APP_URL 默认生成为 `https://staging.<域名>`，不沿用生产域名，
-部署前改成实际 staging 地址。
+[埋点文档](analytics.md)。
+新项目不带预发（staging）：线上只有正式环境，上线前的检查在本地演示里做，见 [新站上线卡点](runbooks/launch-gate.md) §0
+与「正式环境首次上线核对」。`--staging on` 只供 template-sync 重新生成已有带预发的项目，不作为新项目选项。
 `--features guides` 开启答案优先指南页（`/guides`），副本带三类可修改的示例，默认关闭。
 `--turnstile false` 关闭 Turnstile，`--multi-tenant true` 启用团队空间，
 `--support-email` 设置支持邮箱。完整参数见帮助命令。
@@ -94,11 +95,11 @@ CLI 参数，键排序、列表去重保序，不包含输出目录）和 `migra
 用已生成副本再次生成时，会重新记录当前源状态，不继承旧记录。
 同一源与参数的生成文件列表、内容和权限保持一致；普通文件为 0644、可执行文件和目录为 0755。
 Hyperdrive / KV 的部署 ID 使用可识别的占位值，AI Gateway / R2 账号标识保持为空，由部署资源解析补齐。
-生成器根据项目名分配限流号段，在 web 与 jobs 的顶层、staging 和 production 配置中为每个限流绑定分配不同的 ID。
+生成器根据项目名分配限流号段，在 web 与 jobs 的顶层与各环境配置中为每个限流绑定分配不同的 ID。
 Queue 名会同步到 jobs 消费者与测试。
 FILES 桶按项目改名，R2_FILES_BUCKET 与绑定保持一致；文本模式也保留文件清理 Cron 所需的 FILES 桶。
 清单按 AI、支付、OAuth 与 Turnstile 开关列出资源与密钥，并按启用的插件列出所需绑定与密钥。
-生成器按插件清单移除未启用插件在 Wrangler 顶层、staging 与 production 的绑定。
+生成器按插件清单移除未启用插件在 Wrangler 顶层与各环境的绑定。
 生成新副本时，Durable Object 迁移会移除停用插件的类，同一迁移 tag 下的其他类继续保留。
 关闭 `media` 时会移除它声明的 Workflow 和 Workers AI 绑定，清单也省略媒体服务商与媒体 R2 S3 密钥。
 所有插件源码都随副本保留。日后启停插件时，更新 `template.config.ts` 的 `plugins` 键和部署绑定，再重新构建。
@@ -125,11 +126,11 @@ Compose、同 SHA release、health/jobs/heartbeat、兼容回滚、ownership 与
 恢复/drill 材料尚未交付，首次真实 registry 发布与 B/D ownership 签收仍待协调者确认。缺失文件
 在清单中标为待交付，不将生成成功当成实际部署或恢复验收通过。
 <!-- template-only:end -->
-自托管 secret 通过受限文件与对应 `_FILE` 配置，示例值为空；不使用 CF staging 凭据。
-自托管副本不复制 Cloudflare staging/production 发布与 Neon 备份 workflow；Cloudflare 副本保留这些通用发布/备份入口，需配置自身资源与凭据。
+自托管 secret 通过受限文件与对应 `_FILE` 配置，示例值为空；不使用 Cloudflare 凭据。
+自托管副本不复制 Cloudflare 正式发布与 Neon 备份 workflow；Cloudflare 副本保留这些通用发布/备份入口，需配置自身资源与凭据。
 OAuth/Turnstile 关闭时副本 Compose 和示例同步移除其要求；原模板文件保持不变。
 
-生成器只交付初始化与运行新项目需要的材料：排除模板路线图、并行波次、一次性验收/交接记录、全部历史 change、Phase 0 探针、Orca 生命周期脚本与模板验收 workflow。业务单测/类型检查依赖的本地夹具、脱敏支付回调录制、OpenSpec 主规格及项目扩展技能保留。Neon staging / production 与 staging 准备 runbook 保留建库、受限角色、资源、密钥和发布/回滚步骤，资源名随项目改写。混合文档以 `template-only` 注释标明仅供模板维护的部分，派生时删除；指向排除资料的链接改为说明文字。新项目自行建立私有验收记录，证据写入 `EVIDENCE_DIR`，默认落在已忽略的 `test-results/evidence/`。
+生成器只交付初始化与运行新项目需要的材料：排除模板路线图、并行波次、一次性验收/交接记录、全部历史 change、Phase 0 探针、Orca 生命周期脚本与模板验收 workflow。业务单测/类型检查依赖的本地夹具、脱敏支付回调录制、OpenSpec 主规格及项目扩展技能保留。Neon production runbook 保留建库、受限角色、Hyperdrive、资源、密钥和发布/回滚步骤，资源名随项目改写；只服务预发的工作流、脚本、冒烟用例与 runbook 不复制。混合文档以 `template-only` 注释标明仅供模板维护的部分，派生时删除；指向排除资料的链接改为说明文字。新项目自行建立私有验收记录，证据写入 `EVIDENCE_DIR`，默认落在已忽略的 `test-results/evidence/`。
 
 复制排除各级 `.git`、node_modules、`.env` / `.env.*` 和 `.dev.vars*`（保留 example）、
 `.wrangler`、dist、`.turbo`、coverage、构建和测试生成目录、进行中的 `openspec/changes`、
@@ -137,7 +138,7 @@ OAuth/Turnstile 关闭时副本 Compose 和示例同步移除其要求；原模�
 backups/backup-data/、releases/release-state/、state/.state/ 等运行目录。
 无扩展名密码与 owner/release 状态不会复制；`.env.example`、`secrets.example` 和运维脚本保留。符号链接不复制，二进制文件原样保留。
 脚本不创建远程资源、不写入密钥；上线前按清单和 [基础设施文档](07-infrastructure.md) 配置，
-另行验证数据库迁移、集成测试与 staging 端到端流程。
+另行在本地验证数据库迁移、集成测试与端到端流程。
 
 测试使用 Node 内置 test runner，在临时目录验证改名、真值排除、功能清单和路径边界，
 无论成功或失败均清理测试目录；不向源树注入测试密钥。
@@ -146,7 +147,7 @@ backups/backup-data/、releases/release-state/、state/.state/ 等运行目录�
 完整副本验证使用 `pnpm test:create-project:verify`，覆盖五种配置：Cloudflare 显式选择 `--plugins studio`（只英文、关闭多语言，
 测试写死其他语言会在此失败）或 `--plugins agents`（均连带 `media`）、Cloudflare 关闭计费并清空支付渠道（自动关闭 AI，保留积分；副本的测试须按实际配置断言）、selfhost 默认插件，
 以及从 selfhost 副本再次生成的全关组合（计费、积分、营销、i18n、AI 与插件）。各副本检查模板原名称与排除目录，
-安装依赖并运行 check、typecheck、单元测试和部署目标的构建。Cloudflare 副本验证无凭据的 staging plan 报告缺凭据、
+安装依赖并运行 check、typecheck、单元测试和部署目标的构建。Cloudflare 副本验证无凭据的 production plan 报告缺凭据、
 退出 1 且保持已跟踪文件未变。selfhost 默认插件副本配置 `plugins.studio.kinds: ['image']`，验证图片创作与导航，
 并检查 Node 产物排除 `agents`。停用 Studio 的副本检查路由与产物中没有 Studio 入口和模块。关闭 AI 的副本检查媒体与
 `agents` 执行代码已移除，全关 selfhost 副本另运行 Cloudflare web 构建。矩阵还验证 `--target selfhost --plugins agents`
@@ -163,7 +164,7 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 首次 seed 的 `free.features.models=[]`，不开放任何 AI 模型。按以下顺序完成首次运行：
 
 1. 为 web 配置可选 `BOOTSTRAP_ADMIN_EMAILS`：线上使用 Worker secret（在 apps/web 执行
-   `pnpm exec wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env staging`，通过 stdin 录入）；
+   `pnpm exec wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env production`，通过 stdin 录入）；
    本地填 `apps/web/.dev.vars`。逗号分隔，去除两侧空白并忽略大小写；模板保持空值。
 2. 用名单账号登录。邮箱必须已验证且账号未封禁；用 Google 登录且Google 返回 `email_verified=true`，且邮箱是 `@gmail.com` / `@googlemail.com`，或 ID token 的 `hd`（Workspace 托管域）与邮箱域名一致时可直接提升；
    其他账号（邮箱密码、GitHub、非 Gmail 且没有匹配托管域的 Google 账号）先在「个人资料与安全」页完成验证（站点须已接通实际发信），再访问后台。已有账号重新登录也会检查并提升。
@@ -178,34 +179,35 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下一次登录会再次提升。
 提升写入 `admin.user.bootstrap` 审计。真实邮箱不要写入代码、文档、PR 或日志。
 `BOOTSTRAP_ADMIN_EMAILS` 不放在 wrangler vars 中；现有部署流水线只部署 Worker，
-不写入或替换此 secret。staging 配置与部署验收由协调者合并后执行。
+不写入或替换此 secret。
 
 ## Cloudflare 部署
+
+新项目线上只有正式环境。顺序是：本地演示验收通过（[上线卡点](runbooks/launch-gate.md) §0）→ 首次创建正式资源 →
+在 `RELEASE_PHASE=testing` 下首次正式发布 → 按「正式环境首次上线核对」逐条核对 → 改为 `live`。
 
 1. 在项目根目录先运行只读计划。将目标账号的 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 提供给当前进程。
 
    ```sh
-   pnpm deploy:resources --env staging
+   pnpm deploy:resources --env production
    ```
 
-   plan 列出各绑定的来源、期望名称与缺项。KV 按 Worker 的项目名前缀和环境后缀命名，例如 `acme-cache-staging`；
+   plan 列出各绑定的来源、期望名称与缺项。KV 按 Worker 的项目名前缀和环境后缀命名，例如 `acme-cache-production`；
    R2 桶和队列（含死信队列）沿用配置中的名称。同一账号下每个项目使用不同前缀，确认按名称找到的资源归属后再部署。
    全部资源就绪时 plan 写出两份 Git 忽略的 `apps/*/wrangler.deploy.json`。缺凭据或缺资源时退出 1。
 
-2. 按 `PROJECT_SETUP.md` 准备 plan 列出的两个 Hyperdrive 配置，使用数据库 app 账号连接串，分别关闭和开启缓存。
-   Neon staging 使用 TLS 直连。可按计划中的名称在控制台创建，或由维护者在本地提供 `HYPERDRIVE_APP_URL`，
-   使用有 `Hyperdrive Write` 及下列资源写权限的令牌运行 `pnpm deploy:resources --env staging --apply --create-hyperdrive`。
-   此命令也会创建缺失的 KV、R2 桶和队列。
-   在各环境填写 `APP_URL`、自定义域名的 `routes`，以及所选功能需要的 `TURNSTILE_SITE_KEY` 和 `AI_GATEWAY_ID`。
+2. 按 [production-neon](runbooks/production-neon.md) 建库、受限角色与两个 Hyperdrive 配置（§2–§3a）。核对计划后，
+   由维护者在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production`
+   创建缺失的 KV、R2 桶和队列；提供 `HYPERDRIVE_APP_URL` 并加 `--create-hyperdrive` 时一并创建 Hyperdrive。
+   正式发布流水线只查找、不创建，缺资源会在构建前失败。
+   在 `env.production` 填写 `APP_URL`、自定义域名的 `routes`，以及所选功能需要的 `TURNSTILE_SITE_KEY` 和 `AI_GATEWAY_ID`。
    [Hyperdrive](https://developers.cloudflare.com/hyperdrive/get-started/) ·
    [Hyperdrive 创建权限](https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/create/) ·
    [自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) ·
    [Turnstile](https://developers.cloudflare.com/turnstile/get-started/) ·
    [AI Gateway](https://developers.cloudflare.com/ai-gateway/get-started/)（2026-11-26 核对）
 
-3. 在 GitHub `staging` environment 配置项目的部署和迁移凭据。需要自动创建资源时，解析使用的令牌需有
-   `Workers KV Storage Write`、`Workers R2 Storage Write`、`Queues Write` 和 `Hyperdrive Read`。
-   设置 `.github/workflows/deploy-staging.yml` 的 `STAGING_URL`，并核对 staging 的 `APP_URL`。
+3. 在 GitHub `production` environment 配置项目的部署和迁移凭据（`PROJECT_SETUP.md` 列出名称），流水线令牌只需读取资源。
    上线前定好生产主域：核对 `apps/web/wrangler.jsonc` 生产段 `vars.APP_URL` 是 `https://<生产主域>`（生成时按 `--domain` 写入，
    主域不同就改）；把生产段 `routes` 的 `configure-production-domain.invalid` 改为生产主域并保留 `custom_domain: true`
    （需要 www 跳转时可再加对应的裸域或 www 一条）；把 `.github/workflows/deploy-production.yml` 的 `PRODUCTION_URL` 改为同一个
@@ -218,14 +220,16 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
    [Queues 创建权限](https://developers.cloudflare.com/api/resources/queues/methods/create/) ·
    [Hyperdrive 读取权限](https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/list/)（2026-11-26 核对）
 
-4. 保留 `wrangler.jsonc` 的占位 ID，由 staging 流水线在迁移前运行 `pnpm deploy:resources --env staging --apply`，
-   创建 plan 中仍缺的 KV、R2 桶和队列。资源解析通过后应用迁移并发布 jobs、web。
-   首次部署的数据库迁移完成后，按启用功能运行 seed 并配置后台模型授权。
+4. 把仓库变量 `RELEASE_PHASE` 设为 `testing`，对 main 上已通过 CI 的提交推送 `v*` tag，审批后流水线迁移并发布 jobs、web。
+   首次部署的数据库迁移完成后，按启用功能运行 seed 并配置后台模型授权，再按 [上线卡点](runbooks/launch-gate.md)
+   「正式环境首次上线核对」逐条核对，全部通过后改为 `live`。发布与回滚见 [production-neon §7](runbooks/production-neon.md#7-发布与回滚)
+   与 [基础设施文档](07-infrastructure.md) §5。
 
-production 流水线在构建前用只读资源权限执行 `pnpm deploy:resources --env production`。
-如需补齐生产资源，由维护者在本地核对计划后运行 `pnpm deploy:resources --env production --apply --allow-production`。
-完整流程见 [基础设施文档](07-infrastructure.md) §5。
+<!-- template-only:start -->
+模板仓库自身保留预发：main CI 通过后自动发布 staging（流水线在迁移前运行 `pnpm deploy:resources --env staging --apply`
+创建缺失资源），正式发布与模板发版都要求同一提交预发成功。预发的建库与 Hyperdrive 见 [staging-neon](runbooks/staging-neon.md)。
 
+<!-- template-only:end -->
 限流 ID 使用 `10000–999999` 中以项目名哈希选出的连续 100 个整数。
 同一 Cloudflare 账号内的项目仍可能选中同一号段。部署前可按 `PROJECT_SETUP.md` 登记并核对各项目的号段。
 [Cloudflare Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)（2026-11-26 核对）
@@ -243,7 +247,7 @@ production 流水线在构建前用只读资源权限执行 `pnpm deploy:resourc
 
 ## 首次部署后的增长接入
 
-启用了营销站的新项目，在 `create-project` → `deploy:resources`（Cloudflare）→ 首次部署成功后，按 `PROJECT_SETUP.md` 在本机先运行 `pnpm growth:provision` 查看计划，确认后加 `--apply`。只部署了 staging 时加 `--env staging`。自托管项目按清单用 `--env production --app-url <已部署的 HTTPS 地址>` 指定目标。
+启用了营销站的新项目，在 `create-project` → `deploy:resources`（Cloudflare）→ 首次部署成功后，按 `PROJECT_SETUP.md` 在本机先运行 `pnpm growth:provision` 查看计划，确认后加 `--apply`（只对项目实际有的环境运行）。自托管项目按清单用 `--env production --app-url <已部署的 HTTPS 地址>` 指定目标。
 
 清单列出各数据源所需的本机钥匙串条目，包括按新项目名生成的数据库连接和管理员令牌条目。若仓库名与生成时的项目名不同，核对命令输出的实际项目名及条目后缀。首次接入后审阅并提交 `docs/growth-sources.md`。
 
@@ -341,11 +345,11 @@ Codex 使用项目内的 `.agents/skills/`，Claude 使用 `.claude/skills/`。
 | [ui-design](../.agents/skills/ui-design/SKILL.md) | 是否需要设计稿的判断、衍生项目视觉方向（brand.css / 多站点）、Design 画布状态矩阵与确认、离线副本与 OpenSpec 记录 |
 
 示例：`$quick-start 创建 acme，目标 selfhost，默认中文，关闭计费和 AI`；
-`/deploy-cloudflare --env staging --domain app.example.com --admin-email <管理员邮箱>`；
+`/deploy-cloudflare --env production --domain app.example.com --admin-email <管理员邮箱>`；
 `$new-page 新增 app 通知列表`。管理员真实邮箱与 key 只填受限配置，不进入提交或公开报告。
 
 部署技能默认只读预检与本地 dry-run；列出具体动作清单并确认后才创建资源、
-写配置/secret、迁移或发布。模板共享 staging 继续只由 main 自动发布。
+写配置/secret、迁移或发布。<!-- template-only:start -->模板共享 staging 继续只由 main 自动发布。<!-- template-only:end -->
 quick-start 的生成/安装/typecheck/unit 与本地/外部验收分开报告：
 缺凭据的 AI、邮件、支付和部署保持待验收，dry-run 不代表部署成功。
 

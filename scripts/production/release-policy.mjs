@@ -119,6 +119,14 @@ export async function checkCi(
   return 0
 }
 
+/** 生产发布的 Sentry 门禁读取的 GitHub production environment secrets；生成器的清单复用同一份 */
+export const SENTRY_RELEASE_SECRETS = [
+  'SENTRY_DSN',
+  'SENTRY_AUTH_TOKEN',
+  'SENTRY_ORG',
+  'SENTRY_PROJECT',
+]
+
 export function checkSentry(
   env = process.env,
   { write = console.error, summary = jobSummary } = {},
@@ -128,9 +136,7 @@ export function checkSentry(
     write('release check: RELEASE_PHASE must be testing or live')
     return 1
   }
-  const missing = ['SENTRY_DSN', 'SENTRY_AUTH_TOKEN', 'SENTRY_ORG', 'SENTRY_PROJECT'].filter(
-    (name) => !env[name]?.trim(),
-  )
+  const missing = SENTRY_RELEASE_SECRETS.filter((name) => !env[name]?.trim())
   if (!missing.length) return 0
   const message = `Production Sentry configuration missing: ${missing.join(', ')}`
   write(`::${phase === 'testing' ? 'warning' : 'error'}::${message}`)

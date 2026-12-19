@@ -1,6 +1,6 @@
 # Neon production 操作与验收
 
-生产使用独立于 staging 的 Neon 项目与数据库，计划、区域、备份保留期和预算由项目负责人选择。先完成 [staging-neon](staging-neon.md) §1–2 的建库与受限角色流程，再按本文配置生产资源、备份与发布门。示例资源名由生成器改为本项目名称；资源 ID、账号、域名与凭据由项目自身配置。
+生产使用独立的 Neon 项目与数据库（带预发的项目不与 staging 共用），计划、区域、备份保留期和预算由项目负责人选择。本文自包含建库、受限角色、权限迁移、Hyperdrive、备份与发布门的全部步骤。示例资源名由生成器改为本项目名称；资源 ID、账号、域名与凭据由项目自身配置。
 
 <!-- template-only:start -->
 > **实例状态（2026-10-18）**：用户确认拆除模板演示的生产实例与自托管测试实例。`saas-production` Neon 项目及生产 Workers、KV、Queues、Hyperdrive、Turnstile、空文件桶和 GitHub `production` environment 已删除；备份开关变量 `PRODUCTION_BACKUP_SCHEDULE` 已删除。生产备份桶已解除 `retain-30d` 锁并设为所有对象 1 天后过期，待次日核空删除；Sentry Uptime 监控待用户手动删除。完整结果与手动收尾见拆除记录（私有证据库 `saas-template-evidence:teardown-2026-10-18.md`）。下文为历史验收与派生项目操作参考，原资源 ID、凭据路径及已写入状态不代表仍可使用；`env.production` 与 workflow 保留，重新上线须创建项目自身资源和凭据。GitHub `production-backup` environment 本次未在删除范围内，仍保留。
@@ -11,7 +11,7 @@
 
 ## 1. 项目
 
-核对组织与区域，创建独立项目 `saas-production`、Postgres 17（与 staging 同一主版本即可；逻辑备份按服务器主版本选导出工具，新建项目用 18 也可以，把下面的 `--pg-version` 和 `scripts/production/verify-restore.mjs` 的 `PRODUCTION_PG_MAJOR` 一并改掉，测试会核对两者一致）、数据库 `saas_production`；确认默认分支与非 pooled endpoint，不从 staging 复制资源 ID 或凭据。以下参数先由项目负责人选择，`--no-secrets` 避免输出密码：
+核对组织与区域，创建独立项目 `saas-production`、Postgres 17（带预发时与 staging 同一主版本即可；逻辑备份按服务器主版本选导出工具，新建项目用 18 也可以，把下面的 `--pg-version` 和 `scripts/production/verify-restore.mjs` 的 `PRODUCTION_PG_MAJOR` 一并改掉，测试会核对两者一致）、数据库 `saas_production`；确认默认分支与非 pooled endpoint，不从 staging 复制资源 ID 或凭据。以下参数先由项目负责人选择，`--no-secrets` 避免输出密码：
 
 ```sh
 neonctl projects create --org-id "${NEON_ORG_ID:?选择本项目组织}" --name saas-production \
@@ -49,7 +49,7 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 
 核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。web `env.production.routes` 使用 `custom_domain: true`，`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也是同一个主域；两处地址都逐字写成 `https://<小写主机名>`（不带末尾斜杠、端口、路径、问号、井号或末尾点——部署后的健康检查和站点隔离检查按这个写法拼地址、比主机），`routes` 的域名同样小写、不带末尾点。新项目生成时自定义域名和 `PRODUCTION_URL` 是占位值，`APP_URL` 按 `--domain` 写入，上线前核对它是否就是生产主域；需要 www 跳转时，`routes` 可再加主域对应的裸域或 www 一条。生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位、写法不对、缺主域路由或彼此不一致会在迁移前失败，此时不需要回滚；已有同名 DNS 记录先核对用途，不直接覆盖。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
 
-域名同时用于 Google/GitHub OAuth 回调 `/api/auth/callback/<provider>`、Turnstile 允许的 hostname、支付 webhook `/api/billing/webhooks/<provider>`、生产只读冒烟 URL 与文件桶 CORS。邮件发件域在服务商验证，按要求设置 SPF/DKIM 等 DNS 记录。staging 使用独立 URL 与测试凭据。
+域名同时用于 Google/GitHub OAuth 回调 `/api/auth/callback/<provider>`、Turnstile 允许的 hostname、支付 webhook `/api/billing/webhooks/<provider>`、生产只读冒烟 URL 与文件桶 CORS。邮件发件域在服务商验证，按要求设置 SPF/DKIM 等 DNS 记录。带预发的项目 staging 使用独立 URL 与测试凭据。
 
 <!-- template-only:start -->
 ## 1a. 生产域名（任务 1.2，2026-10-15）
@@ -74,7 +74,21 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 
 ## 2. 受限角色与凭据
 
-按 [staging-neon §1](staging-neon.md#1-建库受限角色与本地凭据) 以 **SQL** 创建 `migrator` / `app` / `readonly`（NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOREPLICATION、NOBYPASSRLS），`GRANT migrator TO neondb_owner` → `ALTER DATABASE saas_production OWNER TO migrator` → `REVOKE migrator FROM neondb_owner`；再以 migrator 执行 `infra/local/initdb/02-db-grants.sql`。
+Neon Console / CLI / API 创建的角色自动成为 `neon_superuser` 成员，受限业务角色必须用 SQL 创建并显式授权（[Neon 角色文档](https://neon.com/docs/manage/roles)，2026-12-18 核对）。不对已有项目盲目重建同名角色；已有资源覆盖、删除由项目负责人决定。
+
+1. 通过受保护的临时凭据，以默认 owner 直连 `saas_production`，先核对 `current_user = neondb_owner`、`current_database() = saas_production`，确认三角色尚不存在。
+2. 以 SQL 创建三角色（密码按下方「Neon 密码设置」经 stdin 设置，不写进 SQL 文件、命令参数或历史）：
+
+```sql
+CREATE ROLE migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE readonly LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT migrator TO neondb_owner;
+ALTER DATABASE saas_production OWNER TO migrator;
+REVOKE migrator FROM neondb_owner;
+```
+
+3. 以 `migrator` 重连，按 §3 执行 `infra/local/initdb/02-db-grants.sql`，令 public schema owner 与默认权限归属 migrator。核对三角色高权限 flags 均为 false，且 `pg_has_role(rolname, 'neon_superuser', 'MEMBER')` 均为 false；不把 `neon_superuser` 设为数据库 owner。不在 Neon 执行含本地密码的 `01-roles.sql`。
 
 > **必做，别漏：给 readonly 授 `pg_read_all_data`。** 生产逻辑备份以 readonly 导出，没有这一步每日备份会因 `permission denied for schema drizzle` 失败。以 `neondb_owner` 执行一次并回读：
 >
@@ -89,14 +103,37 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 
 三个非 pooled 直连 URL（`sslmode=require`）保存在当前 checkout 被忽略的 `.env.production-neon`（600），键名 `NEON_MIGRATOR_URL`、`NEON_APP_URL`、`NEON_READONLY_URL`。该文件只用于运维与恢复演练；CI 迁移凭据按 §6 写入 GitHub `production` environment。
 
+连接串含口令，不能直接作为 `psql` 参数（会出现在进程列表里）。先把它拆成 `PG*` 环境变量再运行 `psql`；连接串只经环境变量进入 node，导出语句由 `eval` 直接读取、不显示：
+
 ```sh
 set -a; . ./.env.production-neon; set +a
-psql "$NEON_MIGRATOR_URL" -X -c 'select current_user, current_database()'   # 应为 migrator | saas_production
+# 用法：pg_as <保存连接串的变量名>；只影响当前 shell，用完可开新终端
+pg_as() {
+  eval "$(URL_VAR="$1" node -e '
+    const u = new URL(process.env[process.env.URL_VAR])
+    const q = (v) => `'"'"'${String(v).replaceAll("'"'"'", "'"'"'\\'"'"''"'"'")}'"'"'`
+    const env = { PGHOST: u.hostname, PGPORT: u.port || "5432", PGUSER: decodeURIComponent(u.username),
+      PGPASSWORD: decodeURIComponent(u.password), PGDATABASE: decodeURIComponent(u.pathname.slice(1)),
+      PGSSLMODE: u.searchParams.get("sslmode") || "require" }
+    for (const [k, v] of Object.entries(env)) console.log(`export ${k}=${q(v)}`)')"
+}
+pg_as NEON_MIGRATOR_URL
+psql -X -w -c 'select current_user, current_database()'   # 应为 migrator | saas_production
 ```
 
 ## 3. 权限与迁移验证
 
-按 [staging-neon §2](staging-neon.md#2-权限迁移与-seed) 执行 `infra/local/initdb/02-db-grants.sql` 与迁移。核对数据库和 public schema owner 均为 migrator，app/readonly 只有预期权限，三角色高权限 flags 与 `neon_superuser` 成员身份均为 false。
+以 migrator 执行权限脚本与迁移：
+
+```sh
+pg_as NEON_MIGRATOR_URL   # 见 §2
+psql -X -w -v ON_ERROR_STOP=1 -f infra/local/initdb/02-db-grants.sql
+psql -X -w -c '\dn+ public'
+MIGRATION_DATABASE_URL="$NEON_MIGRATOR_URL" pnpm --filter @saas/db db:migrate   # 连接串经环境变量传入，不进参数
+psql -X -w -c 'select count(*) from drizzle.__drizzle_migrations'
+```
+
+若 Neon 拒绝权限语句，停止并核对角色来源、owner 与授权，由默认 owner 修复必要授权；不改 SQL 的本地与 CI 行为。核对数据库和 public schema owner 均为 migrator，app/readonly 只有预期权限，三角色高权限 flags 与 `neon_superuser` 成员身份均为 false。
 
 迁移记录数应等于 journal 条目数。app 建表、修改审计日志与 readonly 写业务表均应被拒绝；每次权限探测使用独立事务并 ROLLBACK。billing 启用时仅在确认目标库、角色和支付模式后 seed / sync；验证完成不自动接入 live 支付。
 
@@ -110,6 +147,10 @@ psql "$NEON_MIGRATOR_URL" -X -c 'select current_user, current_database()'   # �
 - 尚未迁移（0 张业务表）：app 修改 `audit_log`、readonly 写业务表的拒绝验证在首次生产发布（任务 3.3）迁移后执行，届时迁移记录数应等于 `packages/db/migrations/meta/_journal.json` 条目数。
 
 <!-- template-only:end -->
+
+## 3a. Hyperdrive
+
+名称以 `pnpm deploy:resources --env production` 计划输出为准（部署资源解析只按约定名称查找）：创建 `saas-hyperdrive-production`（关闭缓存）与 `saas-hyperdrive-cached-production`（开启缓存，默认 `max_age` 60 秒），两者都连接 app 角色、`saas_production`、非 pooled 直连与 `sslmode=require`。通过已登录的 Cloudflare 控制台输入连接串，或在本机提供 `HYPERDRIVE_APP_URL` 后运行 `pnpm deploy:resources --env production --apply --allow-production --create-hyperdrive`（连接串不进命令参数和输出）。回读只记录资源 ID 与缓存配置；`HYPERDRIVE` 用关缓存配置，`HYPERDRIVE_CACHED` 用开缓存配置。缓存默认值见 [Hyperdrive 查询缓存](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/#default-cache-settings)（2026-12-18 核对）。
 
 ## 4. 项目设置与预算
 
@@ -134,7 +175,7 @@ psql "$NEON_MIGRATOR_URL" -X -c 'select current_user, current_database()'   # �
    ```
 
    只按路径拦截。不要按 User-Agent 或机房 IP 封禁，也不要开启 Bot Fight Mode、Block AI bots，否则会误伤搜索引擎和大模型爬虫。配置后确认首页、博客与 `robots.txt` 仍返回 200。
-4. **轮询**：`/api/health` 每次都查库，只用于发布验证和低频人工检查，不接高频外部监控，也不让 agent 循环调用。验收结束关闭后台页面，已登录页面的轮询同样会让数据库常驻。前端新增轮询必须在 `document.hidden` 时暂停（参照通知与公告横幅）；间隔不长于设置 KV 缓存 TTL（60 秒）的轮询每次都会穿透到数据库。2026-11 saas-staging 曾因四个遗忘的后台标签页每分钟读公告而全天常驻（约 6 CU-h/天）。
+4. **轮询**：`/api/health` 每次都查库，只用于发布验证和低频人工检查，不接高频外部监控，也不让 agent 循环调用。验收结束关闭后台页面，已登录页面的轮询同样会让数据库常驻。前端新增轮询必须在 `document.hidden` 时暂停（参照通知与公告横幅）；间隔不长于设置 KV 缓存 TTL（60 秒）的轮询每次都会穿透到数据库。2026-11 模板的预发库曾因四个遗忘的后台标签页每分钟读公告而全天常驻（约 6 CU-h/天）。
 5. **复核**：发布后一周内查看 Neon Usage；运行时长接近 24 小时/天时，先查清是谁在唤醒，再考虑调整配置。
 
 <!-- template-only:start -->
@@ -225,7 +266,7 @@ Cloudflare token 按实际部署资源配置账号权限和目标 Zone 的 Worke
 | production-backup | `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | secret | 用户 2026-10-16 04:13Z 重写（`saas-production-backups-rw`：Object Read & Write，仅限桶 `saas-production-backups`） |
 | production-backup | `BACKUP_BUCKET` / `BACKUP_AGE_RECIPIENT` / `R2_ACCOUNT_ID` | variable | 已写入（非机密） |
 
-secret 均经 stdin 写入（无末尾换行），不出现在命令参数或输出中。仓库级 secrets 为空，生产值只存在于上述两个 environment；PR 与 `deploy-staging.yml`（environment `staging`）的作业无法读取。
+secret 均经 stdin 写入（无末尾换行），不出现在命令参数或输出中。仓库级 secrets 为空，生产值只存在于上述两个 environment；PR 的作业（以及带预发仓库里 environment 为 `staging` 的 `deploy-staging.yml`）无法读取。
 
 用户自行写入时须在**真实终端**执行 `gh secret set <NAME> --env <environment>`（交互提示、输入不回显），或从 600 权限文件经 stdin 写入（`gh secret set <NAME> --env <environment> < <文件>`）。**不要**在 Claude Code 提示符用 `!` 执行不带输入的 `gh secret set`：该模式没有 TTY，gh 会把空值写成 secret（2026-10-15 实际发生，`CLOUDFLARE_API_TOKEN` 与 `R2_ACCESS_KEY_ID` 被写为空，需重写）。写入前应先用只读 API 验证凭据（token verify、Zone 与资源读取、R2 列桶 HTTP 200）。
 
@@ -235,17 +276,20 @@ wrangler 无法创建 API token（无对应命令，OAuth 可选范围不含 API
 
 ## 7. 发布与回滚
 
-仓库变量 `RELEASE_PHASE` 仅取 `testing` 或 `live`，未设置按 `live`。测试阶段可以绕过 CI；正式上线后只有紧急修复可绕过。CI 必须是本仓库 `main` 分支上同一完整 SHA 的成功 `CI` push 运行，PR 检查不算。生产始终要求目标 tag 的提交在 main 历史上、已成功发布 staging，并经 `production` environment 审批；这些条件不能绕过。
+仓库变量 `RELEASE_PHASE` 仅取 `testing` 或 `live`，未设置按 `live`。测试阶段可以绕过 CI；正式上线后只有紧急修复可绕过。CI 必须是本仓库 `main` 分支上同一完整 SHA 的成功 `CI` push 运行，PR 检查不算。生产始终要求目标 tag 的提交在 main 历史上并经 `production` environment 审批；仓库带预发（`deploy-staging.yml` 与 web / jobs 两份 `env.staging` 齐全；只有一部分时门禁报错）时还要求该提交已成功发布 staging。这些条件不能绕过。新项目不带预发，首次正式发布在 `testing` 阶段进行，按 [上线卡点](launch-gate.md#正式环境首次上线核对) 逐条核对后再切 `live`。
 
 正常发布：对已验证的提交推送 `v*` tag。批准后先核对生产域名（自定义域名、`APP_URL` 与 `PRODUCTION_URL` 一致且不是占位值），再只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署 web、校验 `/api/health` 完整 SHA，再核对线上版本（`scripts/deploy/verify-activation.mjs`：web 与 jobs 当前部署都只有这次上传的版本、占 100%，`/api/health.workerVersionId` 与控制面一致，最多 6 次、总时限 2 分钟，令牌被拒直接失败），最后执行只读 Playwright 冒烟。核对失败时按日志的「排查」提示处理：多个版本分流说明有人做过灰度没收尾，版本不符说明部署后又被别的部署覆盖，健康接口不一致先看自定义域名是否绑到了别的 Worker；查清后重跑本次发布或按下文回滚。回滚到还没有 `version_metadata` 绑定的旧 tag 时，核对不探测健康接口的 Worker 版本字段（边缘上可能还是上一版回报的 ID，会误报），只核对控制面，并在日志留一条 warning；旧 tag 的完整提交照常由健康检查核对。两个构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
 
 手动操作从 **main 的当前工作流** 运行并指定目标 tag，避免旧 tag 自带的旧工作流缺少新检查。`production` environment 的 deployment branches/tags 需同时允许 `main` 与 `v*`，保留必需审批人。维护者应先确认目标 tag 与摘要中的解析 SHA 一致。
 
 ```sh
-# 普通手动重发 / 回滚，仍需 CI、staging 与审批
+# 普通手动重发 / 回滚，仍需 CI 与审批（带预发的仓库还需 staging）
 gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z
-# 紧急修复：先部署同一 main SHA 到 staging，生产仍需审批
+# 紧急修复（绕过 CI），生产仍需审批
+<!-- staging-only:start -->
+# 带预发的仓库先部署同一 main SHA 到 staging
 gh workflow run deploy-staging.yml --ref main -f bypass=hotfix -f reason='修复正在发生的生产故障，关联事件编号'
+<!-- staging-only:end -->
 gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z -f bypass=hotfix -f reason='修复正在发生的生产故障，关联事件编号'
 ```
 
@@ -253,7 +297,7 @@ gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z -f bypass=hotfix 
 
 回滚 dispatch 读取当前生产 `/api/health.version`，比较当前版本与目标 tag 的迁移文件。每条新增迁移必须在**当前生产提交**中有 `-- rollback-safe: <具体原因>`，否则部署前失败并改为向前修复。只新增表、可空列等且旧代码仍兼容时才能标注；删除/改名字段、增加旧写入无法满足的非空约束等不得标注。旧生产提交未带声明时会保守阻止跨迁移回滚；后来补注释不会追溯改变旧提交。历史 `0003`（变更约束）、`0004`（原非空列可为 null）与 `0009`（撤销权限）未声明安全，禁止自动跨越。该检查只允许回退 Worker，schema 与数据不回退；数据恢复按 [restore](restore.md)。
 
-staging/production 共用 `node scripts/production/migrate.mjs`，连接启动参数强制 `lock_timeout=5s`、`statement_timeout=15min`，避免等锁长期阻塞。CI 以固定版本 `squawk-cli@2.67.0` 检查相对 base 新增的迁移，危险 SQL 会阻断 PR。依赖来源核对为 [sbdchd/squawk 官方仓库](https://github.com/sbdchd/squawk) 的 [npm 包 squawk-cli](https://www.npmjs.com/package/squawk-cli)，该版本 publisher 为 `sbdchd`，maintainers 为 `sbdchd` / `cdignam`。例外按 [原生 ignore 语法](https://squawkhq.com/docs/cli/) 在同一行写原因，例如下列空表上的已评审索引；迁移在事务内执行，`CONCURRENTLY` 需要另行规划，不盲目照搬建议。不要为回滚执行反向 SQL。
+各环境共用 `node scripts/production/migrate.mjs`，连接启动参数强制 `lock_timeout=5s`、`statement_timeout=15min`，避免等锁长期阻塞。CI 以固定版本 `squawk-cli@2.67.0` 检查相对 base 新增的迁移，危险 SQL 会阻断 PR。依赖来源核对为 [sbdchd/squawk 官方仓库](https://github.com/sbdchd/squawk) 的 [npm 包 squawk-cli](https://www.npmjs.com/package/squawk-cli)，该版本 publisher 为 `sbdchd`，maintainers 为 `sbdchd` / `cdignam`。例外按 [原生 ignore 语法](https://squawkhq.com/docs/cli/) 在同一行写原因，例如下列空表上的已评审索引；迁移在事务内执行，`CONCURRENTLY` 需要另行规划，不盲目照搬建议。不要为回滚执行反向 SQL。
 
 ```sql
 SET lock_timeout = '5s';
@@ -269,13 +313,13 @@ CREATE INDEX example_idx ON example_table (id);
 合并后由协调者在确认 Cloudflare 账号后创建两个独立队列，资源名称必须与 jobs 的对应 Wrangler 环境一致；此步骤不由 worker 执行。Queues 的死信配置放在原队列 consumer 上，详见 [Cloudflare 死信队列文档](https://developers.cloudflare.com/queues/configuration/dead-letter-queues/)。
 
 ```sh
-pnpm --dir apps/jobs exec wrangler queues create events-dlq-staging --env staging
+# 带预发的项目另建 staging 的：wrangler queues create events-dlq-staging --env staging
 pnpm --dir apps/jobs exec wrangler queues create events-dlq-production --env production
 ```
 
-随后部署 jobs，使 `apps/jobs/wrangler.jsonc` 中 staging 与 production 的 events 队列的 `dead_letter_queue` 与 `EVENTS_DLQ` producer、死信 consumer 同时生效。认证邮件不加 DLQ。不可重试和达到尝试上限的错误用信封保留真实错误、原队列、原 ID 与失败时间，投递成功后确认原消息；原生 DLQ 同时保留意外消费者失败的落点。死信落库或告警失败时继续重试，运营告警直接发渠道，避免循环进入 events。
+随后部署 jobs，使 `apps/jobs/wrangler.jsonc` 中各环境 events 队列的 `dead_letter_queue` 与 `EVENTS_DLQ` producer、死信 consumer 同时生效。认证邮件不加 DLQ。不可重试和达到尝试上限的错误用信封保留真实错误、原队列、原 ID 与失败时间，投递成功后确认原消息；原生 DLQ 同时保留意外消费者失败的落点。死信落库或告警失败时继续重试，运营告警直接发渠道，避免循环进入 events。
 
-Cloudflare 过去只授权 public schema；复用 job-engine 死信表前，在 staging/production 各以 migrator 对已迁移的目标库授予最小权限（不调用 Node/DBOS 迁移，也不授予 app DDL）：
+Cloudflare 过去只授权 public schema；复用 job-engine 死信表前，在每个线上环境各以 migrator 对已迁移的目标库授予最小权限（不调用 Node/DBOS 迁移，也不授予 app DDL）：
 
 ```sql
 GRANT USAGE ON SCHEMA job_engine TO app;
@@ -313,7 +357,7 @@ GRANT SELECT, INSERT ON job_engine.queue, job_engine.message, job_engine.dead_le
 
 <!-- template-only:end -->
 
-按 deploy-cloudflare 技能「写入前确认动作清单」，以下操作会在 Cloudflare 账号或生产库产生真实资源 / 权限变更，批准后由协调者执行并回读核对。名称与 staging 一一对应。
+按 deploy-cloudflare 技能「写入前确认动作清单」，以下操作会在 Cloudflare 账号或生产库产生真实资源 / 权限变更，批准后由协调者执行并回读核对。下表列出需新建的生产资源与说明。
 
 **A. 生产库备份权限**——以 `neondb_owner` 执行一次：
 
@@ -325,19 +369,19 @@ GRANT pg_read_all_data TO readonly;
 
 **B. Cloudflare 资源**——先核对当前登录身份与写权限：
 
-| staging | production（新建） | 说明 |
+| 资源 | production（新建） | 说明 |
 |---|---|---|
-| Hyperdrive `saas-staging-neon` / `-cached` | `saas-production-neon` / `saas-production-neon-cached` | 指向 `saas_production` 的 app 非 pooled 直连，`sslmode=require`；缓存版沿用默认 max_age |
-| KV `CACHE` | 新 KV namespace `saas-production-cache` | web 与 jobs 共用 |
-| R2 `saas-files-staging` | `saas-files-production` + CORS（origin 为本项目生产 `APP_URL`，PUT/GET/HEAD，同 `scripts/deploy/files-cors.json`） | 用户文件；与备份桶 `saas-production-backups` 分开 |
-| Queues `saas-email-staging` / `saas-events-staging` | `saas-email-production` / `saas-events-production` | 消费者参数同 staging |
-| Workflow `saas-ai-media-staging` | `saas-ai-media-production`（随 jobs 部署创建） | web 经 `script_name: saas-jobs-production` 调用 |
-| 限流 namespace | 为本项目环境分配三个独立整数 | 与 staging、本地不共享计数 |
-| Worker `saas-web-staging` / `saas-jobs-staging` | `saas-web-production` / `saas-jobs-production`（首次发布创建） | web 绑定自定义域名为本项目生产域名 |
+| Hyperdrive | `saas-hyperdrive-production` / `saas-hyperdrive-cached-production`（以 `deploy:resources` 计划输出为准） | 指向 `saas_production` 的 app 非 pooled 直连，`sslmode=require`；缓存版沿用默认 max_age |
+| KV `CACHE` | 新 KV namespace `saas-cache-production`（同上，由 `deploy:resources --apply --allow-production` 创建） | web 与 jobs 共用 |
+| R2 `FILES` | `saas-files-production` + CORS（origin 为本项目生产 `APP_URL`，PUT/GET/HEAD，同 `scripts/deploy/files-cors.json`） | 用户文件；与备份桶 `saas-production-backups` 分开 |
+| Queues | `saas-email-production` / `saas-events-production` | 消费者参数同 `wrangler.jsonc` 顶层 |
+| Workflow | `saas-ai-media-production`（随 jobs 部署创建） | web 经 `script_name: saas-jobs-production` 调用 |
+| 限流 namespace | 为本项目环境分配三个独立整数 | 与其他环境、本地不共享计数 |
+| Worker | `saas-web-production` / `saas-jobs-production`（首次发布创建） | web 绑定自定义域名为本项目生产域名 |
 
 vars：`SENTRY_ENVIRONMENT=production`、`APP_URL`（本项目生产 HTTPS URL），按已确认的支付模式配置 `PAYMENT_MODE`（未接入 live 前关闭生产支付），jobs 的 `CRON_PROFILE` 按本项目调度需求选择。资源创建后把 ID 写入两个 `wrangler.jsonc` 的 `env.production`，以 `wrangler deploy --dry-run --env production` 与绑定名一致性检查验证。
 
-**C. 生产 Worker secrets**——名称同 `scripts/staging/check-secrets.mjs` 的 web / jobs 清单（支付类除外），值需用户提供或新生成（如 `BETTER_AUTH_SECRET` 新随机值，OAuth / Turnstile 需为本项目生产域名新建生产应用）。
+**C. 生产 Worker secrets**——名称同 `PROJECT_SETUP.md`「Worker Secrets」清单（支付类除外），值需用户提供或新生成（如 `BETTER_AUTH_SECRET` 新随机值，OAuth / Turnstile 需为本项目生产域名新建生产应用）。
 
 ## 9. 生产 Worker secrets
 
