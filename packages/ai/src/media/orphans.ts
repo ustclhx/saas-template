@@ -31,22 +31,31 @@ export const MEDIA_WORKFLOW_START_FAILED = {
 } as const
 
 /**
- * 孤立候选的完整资格，全部以数据库时钟判断；定时扫描、幂等重放的预检与加锁复核共用：
+ * 孤立任务除建单下限之外的共同条件，全部以数据库时钟判断：
  * 排队中且没有任何提交痕迹（执行器取得执行权时会把任务置为 running，见 media-runner），
- * 建单时间不早于下限且已过宽限期，尚未到截止时间（到期的归预扣回收按超时结算）。
+ * 已过宽限期，尚未到截止时间（到期的归预扣回收按超时结算）。
+ * 候选资格与越界告警计数都由它派生，只差建单时间与下限的比较方向，两处口径不会分叉。
  * `clock` 是比较用的数据库时钟：扫描与预检用语句时间 now()；加锁复核用 clock_timestamp()，
  * 因为 now() 是事务开始时间，等锁期间越过截止的任务会被误判为仍未到期。
  */
-const orphanEligibleAt = (clock: SQL) =>
+const orphanShapeAt = (clock: SQL) =>
   and(
     eq(aiTask.status, 'queued'),
     isNull(aiTask.startedAt),
     isNull(aiTask.providerJobId),
     sql`coalesce(${aiTask.output}->>'submissionAttempted', 'false') <> 'true'`,
-    sql`${aiTask.createdAt} >= ${bulkJobFloorSql}`,
     sql`${aiTask.createdAt} <= ${clock} - make_interval(secs => ${MEDIA_ORPHAN_GRACE_MS / 1000})`,
     sql`${aiTask.deadlineAt} > ${clock}`,
   ) as SQL
+
+/** 孤立候选的完整资格：共同条件加「建单时间不早于下限」；定时扫描、幂等重放的预检与加锁复核共用 */
+const orphanEligibleAt = (clock: SQL) =>
+  and(orphanShapeAt(clock), sql`${aiTask.createdAt} >= ${bulkJobFloorSql}`) as SQL
+/** 越界告警：共同条件相同、只是建单时间早于下限，本该是候选却因下限没处理的任务 */
+const orphanOutOfRange = and(
+  orphanShapeAt(sql`now()`),
+  sql`${aiTask.createdAt} < ${bulkJobFloorSql}`,
+) as SQL
 const orphanEligible = orphanEligibleAt(sql`now()`)
 
 /** 任务此刻是否是孤立候选（按数据库时钟）；还要查工作流实例才能确定 */
@@ -139,7 +148,7 @@ export async function runMediaOrphanReclaim(
   const cap = options.cap ?? MEDIA_ORPHAN_RECLAIM_CAP
   const { dbNow, outOfRange } = await probeBulkJob(
     db,
-    sql`select count(*) from ${aiTask} where ${aiTask.status}='queued' and ${aiTask.startedAt} is null and ${aiTask.createdAt}<${bulkJobFloorSql} and ${aiTask.deadlineAt}>now()`,
+    sql`select count(*) from ${aiTask} where ${orphanOutOfRange}`,
   )
   const verdict = checkBulkJobTime({
     appNow: now,

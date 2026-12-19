@@ -649,3 +649,19 @@ it('越界告警只计未到截止时间的旧记录：已过截止的归预扣�
   await orphan({ ageMs: longAgo, task: { deadlineAt: new Date(Date.now() + 3_600_000) } })
   expect(await outOfRange()).toBe(base + 1)
 })
+
+it('越界告警与候选同一口径：有提交痕迹的旧任务不计，无提交痕迹、未到截止的计入', async () => {
+  const outOfRange = async () =>
+    (await reclaim(async () => false)).guard.tripped.find(
+      ({ reason }) => reason === 'rows-out-of-range',
+    )?.count ?? 0
+  const base = await outOfRange()
+  const longAgo = Date.now() - new Date('2023-06-01T00:00:00Z').getTime()
+  const deadlineAt = new Date(Date.now() + 3_600_000)
+  // 已拿到服务商任务号、或已尝试提交的旧任务不是孤立候选，也不计入越界
+  await orphan({ ageMs: longAgo, task: { deadlineAt, providerJobId: 'old-job' } })
+  await orphan({ ageMs: longAgo, task: { deadlineAt, output: { submissionAttempted: true } } })
+  expect(await outOfRange()).toBe(base)
+  await orphan({ ageMs: longAgo, task: { deadlineAt } })
+  expect(await outOfRange()).toBe(base + 1)
+})

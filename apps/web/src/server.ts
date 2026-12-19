@@ -60,11 +60,14 @@ import { renderPage } from './server/render.ts'
 import { withRequestedPath } from './server/request-path.server.ts'
 import { getWebRuntime, type WebRuntime, withWebRuntime } from './server/runtime.ts'
 import { SENTRY_TEST_PATH, sentryTest } from './server/sentry-test.ts'
+import { guardServerFnPath } from './server/server-fn-guard.ts'
 import { templateConfig } from './server/template-config.ts'
 
 export * from './plugins.worker.gen.ts'
 
-const startHandler = createStartHandler((context) => renderPage(context, captureServerError))
+const startHandler = guardServerFnPath(
+  createStartHandler((context) => renderPage(context, captureServerError)),
+)
 
 const worker = instrumentWeb({
   fetch(request, env, ctx) {
