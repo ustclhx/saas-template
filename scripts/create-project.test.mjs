@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -27,7 +28,9 @@ const generatorSkip = existsSync(new URL('./create-project.mjs', import.meta.url
   ? false
   : '衍生项目已移除 scripts/create-project.mjs，跳过生成器用例'
 const {
-  createProject,
+  createProject: generateProject,
+  describePlan,
+  planProject,
   postprocessProject,
   projectOptions,
   projectText,
@@ -35,6 +38,21 @@ const {
   sortLockfileImporters,
 } = generatorSkip ? {} : await import('./create-project.mjs')
 const generatorTest = (name, run) => test(name, { skip: generatorSkip }, run)
+
+// 本文件每个生成组合都经过这里：计划中列出的生成文件必须与落盘内容逐字节一致。
+// 执行阶段（含整理副本的编号与格式化）对这些文件做任何二次改写都会在此失败：
+// 把改写挪进 planProject，让计划直接产出最终内容。
+async function createProject(input, source) {
+  const result = await generateProject(input, source)
+  for (const [path, content] of Object.entries(result.plan.files)) {
+    assert.equal(
+      await readFile(join(result.target, path), 'utf8'),
+      content,
+      `${path} 落盘内容与计划不一致：执行阶段不得再改写计划中的文件，改动应放进 planProject`,
+    )
+  }
+  return result
+}
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'bootstrap-test-'))
@@ -90,6 +108,7 @@ async function fixture(t) {
       `apps/${app}/wrangler.jsonc`,
       JSON.stringify({
         name: app,
+        ...(app === 'web' ? { assets: { binding: 'ASSETS', directory: './dist/client' } } : {}),
         ai: { binding: 'AI' },
         r2_buckets: [{ binding: 'FILES', bucket_name: 'files' }],
         vars: { R2_FILES_BUCKET: 'files', PAYMENT_MODE: 'test' },
@@ -870,6 +889,23 @@ generatorTest('events-dlq 的默认、staging 和 production 队列与消费者�
     assert.equal(sourceQueue(`${name}-events-dlq${suffix}`), `${name}-events${suffix}`)
 })
 
+generatorTest('生成副本带上「向模板反馈问题」规则入口与 template-sync 技能两份', async (t) => {
+  const f = await fixture(t)
+  const repo = fileURLToPath(new URL('..', import.meta.url))
+  const paths = [
+    'AGENTS.md',
+    '.agents/skills/template-sync/SKILL.md',
+    '.claude/skills/template-sync/SKILL.md',
+  ]
+  for (const path of paths) await f.file(path, await readFile(join(repo, path), 'utf8'))
+  const result = await createProject(f.input, f.source)
+  for (const path of paths) {
+    const text = await readFile(join(result.target, path), 'utf8')
+    assert.match(text, /脱敏报告/, path)
+    assert.match(text, /经同意|同意后/, path)
+  }
+})
+
 generatorTest('生成副本改名与配置，排除各级密钥、链接和产物', async (t) => {
   const f = await fixture(t)
   for (const path of [
@@ -1517,8 +1553,9 @@ generatorTest('显式选择插件时保留默认配置段和各环境的插件�
   )
   assert.match(
     result.report,
-    /### story-agent\n[\s\S]*配置绑定 `web` 的 `STORY_AGENT`[\s\S]*配置密钥 `STORY_SECRET`/,
+    /### story-agent\n[\s\S]*配置绑定 `web` 的 `STORY_AGENT`[\s\S]*标注 story-agent 插件的密钥/,
   )
+  assert.match(result.report, /^- STORY_SECRET（story-agent 插件）$/m)
   assert.doesNotMatch(result.report, /### media|FAL_KEY|AI_MEDIA_WORKFLOW/)
   const example = await readFile(join(result.target, '.dev.vars.example'), 'utf8')
   assert.match(example, /^STORY_SECRET=$/m)
@@ -1545,6 +1582,228 @@ generatorTest('显式选择插件时保留默认配置段和各环境的插件�
   assert.ok(existsSync(join(result.target, 'plugins/media/plugin.ts')))
 })
 
+async function snapshot(dir) {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true })
+  return Promise.all(
+    entries
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort()
+      .map(async (path) => {
+        const info = await lstat(path)
+        return `${path} ${info.mode} ${info.size} ${info.mtimeMs}`
+      }),
+  )
+}
+
+// 生产段有效绑定：按 Wrangler 环境规则，assets 未在环境段声明时继承顶层，其余绑定不继承。
+function productionBindings(source) {
+  const config = parseJsonc(source)
+  const env = config.env.production
+  const assets = env.assets ?? config.assets
+  return [
+    ...(env.ai ? [env.ai.binding] : []),
+    ...(assets?.binding ? [assets.binding] : []),
+    ...(env.r2_buckets ?? []).map(({ binding }) => binding),
+    ...(env.kv_namespaces ?? []).map(({ binding }) => binding),
+    ...(env.hyperdrive ?? []).map(({ binding }) => binding),
+    ...(env.workflows ?? []).map(({ binding }) => binding),
+    ...(env.queues?.producers ?? []).map(({ binding }) => binding),
+    ...(env.durable_objects?.bindings ?? []).map(({ name }) => name),
+    ...(env.ratelimits ?? []).map(({ name }) => name),
+    ...(env.services ?? []).map(({ binding }) => binding),
+    ...(env.send_email ?? []).map(({ name }) => name),
+  ].sort()
+}
+
+async function assertPlanMatches(summary, result) {
+  assert.equal(summary.target, result.target)
+  // 预览、PROJECT_SETUP.md 的密钥段与根目录 .dev.vars.example 的键名完全相同（双向）。
+  const example = await readFile(join(result.target, '.dev.vars.example'), 'utf8')
+  const exampleKeys = [...example.matchAll(/^([A-Z][A-Z0-9_]*)=/gm)].map(([, key]) => key)
+  assert.deepEqual(exampleKeys.sort(), [...new Set([...summary.vars, ...summary.secrets])].sort())
+  const report = await readFile(join(result.target, 'PROJECT_SETUP.md'), 'utf8')
+  const heading = result.options.target === 'selfhost' ? '## 密钥（' : '## Worker Secrets'
+  const section = report.split(heading)[1]?.split('\n## ')[0]
+  assert.ok(section, `PROJECT_SETUP.md 缺少 ${heading} 段`)
+  const reportKeys = [...section.matchAll(/^- ([A-Z][A-Z0-9_]*)/gm)].map(([, key]) => key)
+  assert.deepEqual(reportKeys, summary.secrets)
+  assert.deepEqual(summary.params, (await readBase(result.target)).params)
+  assert.deepEqual(summary.plugins.enabled.map(({ id }) => id).sort(), result.options.plugins)
+  assert.deepEqual(summary.plugins.skipped, result.options.skippedPlugins)
+  for (const app of ['web', 'jobs']) {
+    if (result.options.target === 'selfhost') {
+      assert.deepEqual(summary.apps[app].bindings, [])
+      continue
+    }
+    const source = await readFile(join(result.target, `apps/${app}/wrangler.jsonc`), 'utf8')
+    assert.deepEqual(
+      summary.apps[app].bindings.map(({ name }) => name).sort(),
+      productionBindings(source),
+      `${app} 预览绑定与生成副本不一致`,
+    )
+  }
+}
+
+generatorTest('--plan 预览不写任何文件、不运行 git，选择结果与实际生成一致', async (t) => {
+  const f = await pluginFixture(t)
+  t.mock.method(console, 'warn', () => {})
+  // 来源是 Git 仓库：预览前后 .git 也不能有任何变化。
+  git(f.source, 'init', '--quiet')
+  git(f.source, 'add', '-A')
+  git(
+    f.source,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'fixture',
+  )
+  const cases = [
+    {},
+    { ai: 'text', plugins: 'story-agent' },
+    { ai: 'image', plugins: '' },
+    { target: 'selfhost', ai: '' },
+  ]
+  for (const [index, extra] of cases.entries()) {
+    // 输出放在尚不存在的多级目录下，预览也不能建出上级目录。
+    const input = { ...f.input, ...extra, output: join(f.dir, `nested-${index}`, 'out', 'acme') }
+    const before = await snapshot(f.dir)
+    const summary = describePlan(await planProject(input, f.source))
+    assert.deepEqual(await snapshot(f.dir), before, '预览不得建目录、写文件或改动 .git')
+    assert.equal(summary.ok, true)
+    assert.deepEqual(summary.conflicts, [])
+    if (extra.ai === 'image')
+      assert.deepEqual(summary.plugins.enabled, [
+        { id: 'media', reason: '启用了图片或视频 AI，自动加入' },
+      ])
+    await assertPlanMatches(summary, await createProject(input, f.source))
+  }
+})
+
+generatorTest('从副本再生成时，预览与生成的绑定一致（改名与继承的 assets）', async (t) => {
+  const f = await fixture(t)
+  t.mock.method(console, 'warn', () => {})
+  const copy = await createProject(
+    { ...f.input, name: 'ai-media', ai: 'image', output: join(f.dir, 'ai-media') },
+    f.source,
+  )
+  const input = { ...f.input, ai: 'image', output: join(f.dir, 'regenerated') }
+  const summary = describePlan(await planProject(input, copy.target))
+  assert.ok(
+    summary.apps.web.bindings.some(({ kind, name }) => kind === 'assets' && name === 'ASSETS'),
+  )
+  await assertPlanMatches(summary, await createProject(input, copy.target))
+})
+
+generatorTest('符号链接形式的 wrangler 配置：预览与生成一致地跳过', async (t) => {
+  const f = await fixture(t)
+  t.mock.method(console, 'warn', () => {})
+  // web 的配置文件本身是链接；jobs 整个目录是链接。复制时两者都不落盘，预览也不能承诺其绑定。
+  const outside = join(f.dir, 'outside')
+  await mkdir(join(outside, 'jobs'), { recursive: true })
+  await writeFile(
+    join(outside, 'web.jsonc'),
+    await readFile(join(f.source, 'apps/web/wrangler.jsonc')),
+  )
+  await rm(join(f.source, 'apps/web/wrangler.jsonc'))
+  await symlink(join(outside, 'web.jsonc'), join(f.source, 'apps/web/wrangler.jsonc'))
+  await rm(join(f.source, 'apps/jobs'), { recursive: true })
+  await symlink(join(outside, 'jobs'), join(f.source, 'apps/jobs'))
+  const plan = await planProject(f.input, f.source)
+  assert.deepEqual(Object.keys(plan.files), [])
+  assert.deepEqual(plan.apps.web.bindings, [])
+  assert.deepEqual(plan.apps.jobs.bindings, [])
+  const result = await createProject(f.input, f.source)
+  assert.equal(existsSync(join(result.target, 'apps/web/wrangler.jsonc')), false)
+  assert.equal(existsSync(join(result.target, 'apps/jobs')), false)
+})
+
+generatorTest('--plan 列出目标冲突，生成按同一结果拒绝', async (t) => {
+  const f = await fixture(t)
+  const codes = async (output) =>
+    describePlan(await planProject({ ...f.input, output }, f.source)).conflicts.map(
+      ({ code }) => code,
+    )
+  await mkdir(f.input.output)
+  assert.deepEqual(await codes(f.input.output), ['target-exists'])
+  await assert.rejects(createProject(f.input, f.source), /目标已存在/)
+  assert.deepEqual(await codes(join(f.source, 'child')), ['inside-template'])
+  await writeFile(join(f.dir, 'file'), '')
+  assert.deepEqual(await codes(join(f.dir, 'file', 'acme')), ['parent-not-directory'])
+  // 中间某级是普通文件（ENOTDIR）与上级是失效链接（ENOENT）也是结构化冲突，不抛异常。
+  assert.deepEqual(await codes(join(f.dir, 'file', 'sub', 'acme')), ['parent-not-directory'])
+  await symlink(join(f.dir, 'missing'), join(f.dir, 'dangling'))
+  assert.deepEqual(await codes(join(f.dir, 'dangling', 'acme')), ['parent-not-directory'])
+  // 循环链接（ELOOP）与无权访问（EACCES）同样是结构化冲突。
+  await symlink(join(f.dir, 'loop-b'), join(f.dir, 'loop-a'))
+  await symlink(join(f.dir, 'loop-a'), join(f.dir, 'loop-b'))
+  assert.deepEqual(await codes(join(f.dir, 'loop-a', 'acme')), ['parent-not-directory'])
+  if (process.getuid?.() !== 0) {
+    await mkdir(join(f.dir, 'locked'))
+    await chmod(join(f.dir, 'locked'), 0o000)
+    const locked = await codes(join(f.dir, 'locked', 'sub', 'acme'))
+    await chmod(join(f.dir, 'locked'), 0o755)
+    assert.deepEqual(locked, ['parent-not-directory'])
+  }
+  await assert.rejects(
+    createProject({ ...f.input, output: join(f.dir, 'dangling', 'acme') }, f.source),
+    /不可用/,
+  )
+})
+
+generatorTest('命令行 --plan --json：只输出 JSON，冲突与缺参数以非零状态退出', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'bootstrap-plan-cli-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const script = fileURLToPath(new URL('./create-project.mjs', import.meta.url))
+  const run = (...args) =>
+    spawnSync(process.execPath, [script, '--plan', '--json', ...args], {
+      encoding: 'utf8',
+      input: '',
+    })
+  const fresh = run('--name', 'acme', '--domain', 'acme.example', '--output', join(dir, 'acme'))
+  assert.equal(fresh.status, 0, fresh.stderr)
+  const summary = JSON.parse(fresh.stdout)
+  assert.equal(summary.ok, true)
+  assert.equal(Object.hasOwn(summary, 'rateLimitNamespaceIds'), false)
+  assert.deepEqual(await readdir(dir), [])
+  for (const name of ['BETTER_AUTH_SECRET', 'GOOGLE_CLIENT_SECRET', 'RESEND_API_KEY'])
+    assert.ok(summary.secrets.includes(name), name)
+  const taken = run('--name', 'acme', '--domain', 'acme.example', '--output', dir)
+  assert.equal(taken.status, 1)
+  assert.deepEqual(
+    JSON.parse(taken.stdout).conflicts.map(({ code }) => code),
+    ['target-exists'],
+  )
+  // selfhost 的 web 与 jobs 都经 loadNodeEnv 校验：启动必需的密钥都要在清单里。
+  const selfhost = JSON.parse(
+    run(
+      '--name',
+      'acme',
+      '--domain',
+      'acme.example',
+      '--target',
+      'selfhost',
+      '--output',
+      join(dir, 'acme'),
+    ).stdout,
+  )
+  for (const name of [
+    'BETTER_AUTH_SECRET',
+    'DATABASE_URL',
+    'VALKEY_URL',
+    'GOOGLE_CLIENT_SECRET',
+    'TURNSTILE_SECRET_KEY',
+  ])
+    assert.ok(selfhost.secrets.includes(name), name)
+  const missing = run('--domain', 'acme.example')
+  assert.equal(missing.status, 1)
+  assert.equal(missing.stdout, '')
+  assert.match(missing.stderr, /--name 与 --domain/)
+})
+
 generatorTest('图片自动启用 media，selfhost 剔除未选插件的绑定并拒绝显式选择', async (t) => {
   const f = await pluginFixture(t)
   const notices = t.mock.method(console, 'warn', () => {})
@@ -1559,7 +1818,8 @@ generatorTest('图片自动启用 media，selfhost 剔除未选插件的绑定�
   )
   const config = await readFile(join(result.target, 'template.config.ts'), 'utf8')
   assert.match(config, /plugins: \{ "media": \{ providers: \["fal"\] \} \}/)
-  assert.match(result.report, /### media\n[\s\S]*配置密钥 `FAL_KEY`/)
+  assert.match(result.report, /### media\n[\s\S]*标注 media 插件的密钥/)
+  assert.match(result.report, /^- FAL_KEY（media 插件）$/m)
   assert.doesNotMatch(result.report, /STORY_SECRET|### story-agent|配置绑定/)
   assert.match(notices.mock.calls[0].arguments[0], /story-agent.*仅支持 cloudflare/)
   const base = JSON.parse(await readFile(join(result.target, '.template-base.json'), 'utf8'))

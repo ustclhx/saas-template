@@ -137,61 +137,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       issues: write
+      # 读当前运行的 job 记录，写明 e2e-full 哪一片、哪套配置失败或超时
+      actions: read
     steps:
+      # 只取问题单文案脚本及其导入的文件（非 cone 模式，不带根目录文件），不运行被测应用；
+      # 列表与脚本的导入关系一致由 scripts/ci/nightly-failure.test.mjs 核对。
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            /scripts/ci/nightly-failure.mjs
+            /scripts/lib/is-main.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Create or update nightly failure issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           JOB_RESULTS: ${{ toJSON(needs) }}
           PVUV_REASON: ${{ needs.pvuv-fjs-check.outputs.reason }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # e2e-full 含多套 e2e 步骤，未通过的 job 后用括号列出其失败或中断的步骤（取自该 job 的 outputs），
-          # 如「e2e-full（chat-disconnect） 失败」。括号为空说明问题在 e2e 步骤之外（安装、构建等），看日志。
-          # 每个 job 后标明「失败」或「超时或被取消」（result 为 cancelled：超过 timeout-minutes，或运行被取消）。
-          bad_jobs=$(jq -r 'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled") | .key + (
-            [(.value.outputs // {}) | to_entries[] | select(.value == "failure" or .value == "cancelled") | .key]
-            | if length > 0 then "（" + join("、") + "）" else "" end)
-            + (if .value.result == "cancelled" then " 超时或被取消" else " 失败" end)) | join(", ")' <<< "$JOB_RESULTS")
-          run_date=$(date -u +%F)
-          title="[Nightly] ${run_date}: ${bad_jobs}"
+          # 标题与正文由 scripts/ci/nightly-failure.mjs 生成（有单元测试）：每个未通过的 job 标明「失败」或「超时或被取消」，
+          # e2e-full 在括号里写明未通过的分片（如 2/3）、独立配置的步骤（如 chat-disconnect）及各自结论。
+          # 读不到 job 记录时脚本退回 needs 的 outputs，问题单照常开。
+          RUN_JOBS_FILE="$RUNNER_TEMP/run-jobs.json"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs' > "$RUN_JOBS_FILE" || echo '[]' > "$RUN_JOBS_FILE"
+          export RUN_JOBS_FILE
+          composed=$(node scripts/ci/nightly-failure.mjs)
+          title=$(jq -r .title <<< "$composed")
           body_file="$RUNNER_TEMP/nightly-failure.md"
-          printf '日期（UTC）：%s\n\n未通过的 job：%s\n\n运行：%s\n' "$run_date" "$bad_jobs" "$RUN_URL" > "$body_file"
-          if jq -e 'any(.[]; .result == "cancelled")' <<< "$JOB_RESULTS" > /dev/null; then
-            printf '\n超时或被取消：job 没有跑完（超过 timeout-minutes，或运行被手动取消），结果不完整。看日志里最后在跑的步骤和耗时，常见原因是用例变慢或卡住、累计超过时限；不要只调大时限掩盖。\n' >> "$body_file"
-          fi
-          if jq -e '."e2e-full".result == "failure" or ."e2e-full".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
-            # 每一步各有报告目录：playwright-report/ 根为全量，其余在同名子目录（artifact playwright-full-report-and-traces）。
-            # 空值的 output 可能不出现在 needs 中，按固定步骤列表取值。
-            # 取消（含超时）时 job 可能来不及写出步骤结果，缺失的记为「无结果」而不是「未运行」；
-            # 报告只在失败时上传，取消时以日志为准
-            if jq -e '."e2e-full".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
-              missing='无结果'
-              report_note='job 超时或被取消，报告可能没有上传，先看该 job 的日志；已上传时在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
-            else
-              missing='未运行'
-              report_note='报告在 artifact 的 playwright-report/ 根目录（full）与同名子目录。'
-            fi
-            steps_line=$(jq -r --arg missing "$missing" '(."e2e-full".outputs // {}) as $o | ["full", "subject-chat", "chat-disconnect", "agents", "two-factor"]
-              | map(. as $k | "\($k)=\(($o[$k] // "") | if . == "" then $missing else . end)") | join("，")' <<< "$JOB_RESULTS")
-            printf '\ne2e-full 各步骤：%s。%s\n' "$steps_line" "$report_note" >> "$body_file"
-          fi
-          # e2e 与生成器的指引不适用于 pvuv 巡检，按失败的 job 分别追加。
-          if jq -e 'to_entries | any((.value.result == "failure" or .value.result == "cancelled") and .key != "pvuv-fjs-check")' <<< "$JOB_RESULTS" > /dev/null; then
-            printf '\ne2e 与生成器验证：请检查日志与 Playwright artifact（如已上传），区分过时断言与真实缺陷；不得跳过、删除用例或增加 retry 掩盖失败。\n' >> "$body_file"
-          fi
-          if jq -e '."pvuv-fjs-check".result == "cancelled"' <<< "$JOB_RESULTS" > /dev/null; then
-            printf '\npvuv-fjs-check 超时或被取消：巡检没有跑完，不代表 f.js 变化；手动重跑 nightly，持续超时时查看该 job 日志。\n' >> "$body_file"
-          fi
-          if jq -e '."pvuv-fjs-check".result == "failure"' <<< "$JOB_RESULTS" > /dev/null; then
-            case "$PVUV_REASON" in
-              changed) pvuv_note='线上 f.js 内容变化（哈希不同或辅助检查不通过），按 docs/runbooks/pvuv-fjs.md「收到报警后」核对，确认后再更新哈希。' ;;
-              download) pvuv_note='下载 f.js 失败（已重试一次），不代表内容变化；手动重跑 nightly，持续失败时见 docs/runbooks/pvuv-fjs.md「报警含义」。' ;;
-              *) pvuv_note='巡检脚本异常或原因未知，查看该 job 日志；见 docs/runbooks/pvuv-fjs.md。' ;;
-            esac
-            printf '\npvuv-fjs-check（reason=%s）：%s\n' "${PVUV_REASON:-unknown}" "$pvuv_note" >> "$body_file"
-          fi
+          jq -j .body <<< "$composed" > "$body_file"
           if [ "$(gh label list --limit 1000 --json name --jq 'any(.name == "nightly-failure")')" != true ]; then
             gh label create nightly-failure --color B60205 --description 'Nightly e2e or generator verification failure'
           fi

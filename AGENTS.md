@@ -92,6 +92,7 @@ config/db 不反向依赖 platform。业务包之间允许依赖，检查器没�
 | `pnpm check:singletons` | 关键依赖唯一实例检查 |
 | `pnpm test` | 单元测试与已启用的集成测试 |
 | `pnpm build` | web 生产构建与 jobs 部署 dry-run |
+| `pnpm check:worker-budget` | 构建后检查两个 Worker 的 gzip 体积与本机启动耗时上限 |
 | `pnpm eval:prompts --suite <name>` | 提示词评测，默认离线回放；真实调用须 `--live`/`--record` 与 `--budget-usd` |
 | `pnpm create-project --help` | 查看生成器的交互和非交互参数 |
 | `pnpm test:create-project` | 临时目录中的生成器边界测试 |
@@ -100,6 +101,12 @@ config/db 不反向依赖 platform。业务包之间允许依赖，检查器没�
 
 持续开发使用根 package.json 的 dev 脚本，启动 web 与 jobs；停止时仅结束自己启动的进程。
 新项目生成与自检见 [创建项目](docs/create-project.md)。
+
+## 向模板反馈问题
+
+在由本模板生成的衍生项目（根目录有 `.template-base.json`）里，发现疑似模板缺陷时，先起草一份脱敏报告：
+模板版本与 SHA（取自 `.template-base.json`）、运行目标（cloudflare 或 selfhost）、启用的插件、最小复现、本项目里已用的修法。
+不写密钥、云资源 ID、账号、本机路径和真实用户数据。先给使用者看，经同意后再提交到模板仓库，或交给模板维护会话。
 
 ## OpenSpec 工作流
 
