@@ -23,7 +23,7 @@
 | 要做到 | 怎么做、怎么核对 |
 |---|---|
 | 正式资源齐全 | 首次发布前在本机运行 `pnpm deploy:resources --env production --apply --allow-production` 创建 KV、R2 桶与队列；Hyperdrive 按 [production-neon §3a](production-neon.md#3a-hyperdrive)。发布流水线「解析资源（只查找）」通过 |
-| 密钥齐全 | `wrangler secret list --env production`（web、jobs 各一次）名称与 `PROJECT_SETUP.md` 清单一致；GitHub `production` environment 的部署与迁移凭据，以及 `SENTRY_DSN`、`SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 齐全（切 `live` 前四项缺一项，发布在迁移前就会停下）。只核对名称，不打印值 |
+| 密钥齐全 | `wrangler secret list --env production`（web、jobs 各一次）名称与 `PROJECT_SETUP.md` 清单一致；GitHub `production` environment 的部署与迁移凭据，以及 `SENTRY_DSN`、`SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 齐全（`live` 阶段四项缺一项，发布在迁移前就会停下；`testing` 阶段缺项时怎么处理见下面「错误追踪」一行的三种情况）。只核对名称，不打印值 |
 | 迁移与版本 | 发布流水线迁移成功，「健康与完整 SHA」一步通过：`/api/health` 返回 200、`db.status=up`、`version` 为本次完整 SHA。流水线里有 web 与 jobs 各自的线上版本核对步骤时，再确认两者各只有一个版本占 100% |
 | 域名与站点归属 | 自定义域名 HTTPS 可访问，`APP_URL`、路由与 `PRODUCTION_URL` 一致；`node scripts/deploy/check-site-isolation.mjs production <URL>` 通过 |
 | 数据库链路 | 登录、写入一条业务数据再读出，确认 Hyperdrive → Neon 的真实连接正常（本地 Postgres 测不到）；页面响应没有明显变慢 |
