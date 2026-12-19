@@ -122,6 +122,13 @@ test('a project without staging compares production bindings with the top level'
   )
   assert.ok(problems.includes('web: production must not set AI_FAULT_INJECTION'))
   assert.ok(!problems.some((line) => /staging is missing|env\.staging/.test(line)))
+  // 不带预发时版本元数据绑定照样逐环境检查：production 漏声明 CF_VERSION_METADATA 要失败（drop-derived-staging 1.7）
+  const noVersion = wrangler('web')
+  delete noVersion.env.staging
+  delete noVersion.env.production.version_metadata
+  assert.deepEqual(checkEnvs('web', noVersion), [
+    'web: production must declare "version_metadata": { "binding": "CF_VERSION_METADATA" }',
+  ])
   const web = wrangler('web')
   const jobs = wrangler('jobs')
   delete web.env.staging
