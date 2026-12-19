@@ -243,6 +243,166 @@ test('部署与发布的排队运行逐个保留（queue: max）', () => {
   }
 })
 
+/**
+ * 生产发布的线上版本核对（docs/ci.md §9）：两步部署各写自己的上传输出，健康检查后、冒烟前运行核对，
+ * 核对步骤不得被条件跳过或吞掉失败。约定写法（docs/ci.md §9）。两个输出路径是固定常量，核对命令逐字比对：
+ * 不解析 Bash 参数，任何改写（换路径、加重复参数、|| true）都和常量对不上。改约定时改这里并同步 workflow。
+ */
+const JOBS_UPLOAD_OUTPUT = '${{ runner.temp }}/wrangler-jobs.ndjson'
+const WEB_UPLOAD_OUTPUT = '${{ runner.temp }}/wrangler-web.ndjson'
+const VERIFY_ACTIVATION_RUN =
+  'node "$RELEASE_TOOLS/../deploy/verify-activation.mjs" --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson" --health "$PRODUCTION_URL/api/health" --web-config apps/web/dist/server/wrangler.json'
+
+function productionVerifyProblems(workflowDoc) {
+  const job = workflowDoc?.jobs?.deploy
+  const steps = job?.steps ?? []
+  const find = (title) => steps.findIndex((step) => step.name === title)
+  const problems = []
+  for (const [title, expected] of [
+    ['Deploy built jobs', JOBS_UPLOAD_OUTPUT],
+    ['Deploy built web', WEB_UPLOAD_OUTPUT],
+  ]) {
+    const output = steps[find(title)]?.env?.WRANGLER_OUTPUT_FILE_PATH
+    if (output !== expected)
+      problems.push(`${title} 的 WRANGLER_OUTPUT_FILE_PATH 要写成 ${expected}（现为 ${output}）`)
+  }
+  const health = find('Confirm deployment health and version')
+  const verifyIndex = find('Verify active Worker versions')
+  const smoke = find('Read-only smoke test production')
+  if (health < 0) problems.push('缺少健康检查步骤 Confirm deployment health and version')
+  if (verifyIndex < 0) problems.push('缺少核对步骤 Verify active Worker versions')
+  if (smoke < 0) problems.push('缺少冒烟步骤 Read-only smoke test production')
+  if (problems.some((line) => line.startsWith('缺少'))) return problems
+  if (!(health < verifyIndex && verifyIndex < smoke))
+    problems.push('核对步骤要在健康检查之后、冒烟之前')
+  const verify = steps[verifyIndex]
+  if (String(verify.run ?? '').trim() !== VERIFY_ACTIVATION_RUN)
+    problems.push(`核对步骤的命令要逐字写成：${VERIFY_ACTIVATION_RUN}`)
+  if (verify.if !== undefined) problems.push(`核对步骤不得带 if（现为 ${verify.if}）`)
+  if (verify['continue-on-error'] !== undefined && verify['continue-on-error'] !== false)
+    problems.push('核对步骤不得 continue-on-error，失败必须阻止发布')
+  if (job['continue-on-error'] !== undefined && job['continue-on-error'] !== false)
+    problems.push('deploy job 不得 continue-on-error')
+  return problems
+}
+
+const productionWorkflow = () => parse(workflow('deploy-production.yml'))
+const verifyHint =
+  '（docs/ci.md §9：部署步骤的 WRANGLER_OUTPUT_FILE_PATH 与核对命令按本文件的约定常量逐字书写，核对步骤在健康检查后、冒烟前无条件运行）'
+
+test('生产发布在健康检查后核对线上 Worker 版本，两次部署各自写出上传版本', () => {
+  if (!existsSync(join(WORKFLOWS, 'deploy-production.yml'))) return
+  assert.deepEqual(productionVerifyProblems(productionWorkflow()), [], verifyHint)
+})
+
+test('生产版本核对守卫：删健康步骤、禁用或吞掉核对、两个 Worker 读同一份输出都会报出', () => {
+  if (!existsSync(join(WORKFLOWS, 'deploy-production.yml'))) return
+  const mutate = (change) => {
+    const doc = productionWorkflow()
+    const steps = doc.jobs.deploy.steps
+    change(steps, (title) => steps.find((step) => step.name === title), doc)
+    return productionVerifyProblems(doc).join('\n')
+  }
+  const cases = [
+    [
+      (steps) =>
+        steps.splice(
+          steps.findIndex((step) => step.name === 'Confirm deployment health and version'),
+          1,
+        ),
+      /缺少健康检查步骤/,
+    ],
+    [
+      (steps) =>
+        steps.splice(
+          steps.findIndex((step) => step.name === 'Verify active Worker versions'),
+          1,
+        ),
+      /缺少核对步骤/,
+    ],
+    [
+      (_steps, step) => {
+        step('Verify active Worker versions').if = 'false'
+      },
+      /不得带 if/,
+    ],
+    [
+      (_steps, step) => {
+        step('Verify active Worker versions')['continue-on-error'] = true
+      },
+      /不得 continue-on-error/,
+    ],
+    [
+      (_steps, _step, doc) => {
+        doc.jobs.deploy['continue-on-error'] = true
+      },
+      /deploy job 不得 continue-on-error/,
+    ],
+    [
+      (_steps, step) => {
+        step('Verify active Worker versions').run += ' || true'
+      },
+      /命令要逐字写成/,
+    ],
+    [
+      (_steps, step) => {
+        const verify = step('Verify active Worker versions')
+        verify.run = verify.run.replace('wrangler-jobs.ndjson', 'wrangler-web.ndjson')
+      },
+      /命令要逐字写成/,
+    ],
+    [
+      (_steps, step) => {
+        step('Deploy built jobs').env.WRANGLER_OUTPUT_FILE_PATH =
+          step('Deploy built web').env.WRANGLER_OUTPUT_FILE_PATH
+      },
+      /Deploy built jobs 的 WRANGLER_OUTPUT_FILE_PATH 要写成/,
+    ],
+    [
+      (_steps, step) => {
+        delete step('Deploy built web').env.WRANGLER_OUTPUT_FILE_PATH
+      },
+      /Deploy built web 的 WRANGLER_OUTPUT_FILE_PATH 要写成/,
+    ],
+    [
+      (steps) => {
+        const index = steps.findIndex((step) => step.name === 'Verify active Worker versions')
+        const [verify] = steps.splice(index, 1)
+        steps.push(verify)
+      },
+      /健康检查之后、冒烟之前/,
+    ],
+    // 上轮文本解析漏掉或误判的写法：引号展开后的重复参数、等价路径、相对路径，一律对不上常量
+    ...[
+      ' --"jobs" "$RUNNER_TEMP/wrangler-web.ndjson"',
+      ' --web "$RUNNER_TEMP/wrangler-web.ndjson"',
+    ].map((extra) => [
+      (_steps, step) => {
+        step('Verify active Worker versions').run += extra
+      },
+      /命令要逐字写成/,
+    ]),
+    ...[
+      ['"$RUNNER_TEMP/wrangler-jobs.ndjson"', '"./$RUNNER_TEMP/wrangler-jobs.ndjson"'],
+      ['"$RUNNER_TEMP/wrangler-jobs.ndjson"', '"$RUNNER_TEMP"/./wrangler-jobs.ndjson'],
+    ].map(([from, to]) => [
+      (_steps, step) => {
+        const verify = step('Verify active Worker versions')
+        verify.run = verify.run.replace(from, to)
+      },
+      /命令要逐字写成/,
+    ]),
+    [
+      (_steps, step) => {
+        step('Deploy built jobs').env.WRANGLER_OUTPUT_FILE_PATH =
+          '${{ runner.temp }}/./wrangler-jobs.ndjson'
+      },
+      /Deploy built jobs 的 WRANGLER_OUTPUT_FILE_PATH 要写成/,
+    ],
+  ]
+  for (const [change, expected] of cases) assert.match(mutate(change), expected)
+})
+
 /** 本仓库脚本的相对 import 闭包 */
 function localImports(entries) {
   const seen = new Set()

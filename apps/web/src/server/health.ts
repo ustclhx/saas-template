@@ -9,6 +9,8 @@ export interface HealthOptions {
   /** 惰性获取无缓存的业务 facade；连接初始化失败也由探活返回脱敏 503。 */
   database(): Database
   version: string
+  /** Cloudflare Worker 版本 ID（只此一项，不含 tag 与时间），供发布后核对线上版本（scripts/deploy/verify-activation.mjs） */
+  workerVersionId?: string
   timeoutMs?: number
   dependencies?: { cache(): Promise<void>; tasks: TaskHealth }
   /**
@@ -22,6 +24,7 @@ export type HealthBody =
   | {
       status: 'ok'
       version: string
+      workerVersionId?: string
       db: { status: 'up'; latencyMs: number }
       jobs: { lastCronAt: string | null }
       plugins?: Readonly<Record<string, 'up' | 'unavailable'>>
@@ -29,6 +32,7 @@ export type HealthBody =
   | {
       status: 'error'
       version: string
+      workerVersionId?: string
       db: { status: 'down' }
       plugins?: Readonly<Record<string, 'up' | 'unavailable'>>
     }
@@ -47,11 +51,13 @@ class ProbeTimeoutError extends Error {
 export async function healthResponse({
   database,
   version,
+  workerVersionId,
   timeoutMs = HEALTH_DB_TIMEOUT_MS,
   dependencies,
   plugins,
 }: HealthOptions): Promise<Response> {
   const headers = { 'cache-control': 'no-store' }
+  const identity = { version, ...(workerVersionId && { workerVersionId }) }
   const pluginBody = plugins && Object.keys(plugins).length > 0 ? { plugins: { ...plugins } } : {}
   if (dependencies) {
     const [databaseResult, cacheResult, queueResult, schedulerResult] = await Promise.allSettled([
@@ -88,7 +94,7 @@ export async function healthResponse({
     return Response.json(
       {
         status: ready ? 'ok' : 'error',
-        version,
+        ...identity,
         db,
         cache,
         queue,
@@ -104,7 +110,7 @@ export async function healthResponse({
     const { latencyMs, lastCronAt } = await withTimeout(probe(db), timeoutMs)
     const body: HealthBody = {
       status: 'ok',
-      version,
+      ...identity,
       db: { status: 'up', latencyMs },
       jobs: { lastCronAt },
       ...pluginBody,
@@ -112,7 +118,12 @@ export async function healthResponse({
     return Response.json(body, { headers })
   } catch (error) {
     log.error('health.db_down', { reason: describe(error) })
-    const body: HealthBody = { status: 'error', version, db: { status: 'down' }, ...pluginBody }
+    const body: HealthBody = {
+      status: 'error',
+      ...identity,
+      db: { status: 'down' },
+      ...pluginBody,
+    }
     return Response.json(body, { status: 503, headers })
   }
 }

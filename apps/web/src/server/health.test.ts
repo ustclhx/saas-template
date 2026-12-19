@@ -31,6 +31,18 @@ it.each([200, 503])('%s 响应原样返回构建提交标识', async (status) =>
   expect(await response.json()).toMatchObject({ version })
 })
 
+it.each([200, 503])('%s 响应带上 Cloudflare Worker 版本 ID，只此一项版本元数据', async (status) => {
+  if (status === 503) vi.mocked(pingDatabase).mockRejectedValue(new Error('unavailable'))
+  const workerVersionId = 'aaaaaaaa-0000-4000-8000-000000000001'
+  const response = await healthResponse({
+    database: () => ({}) as Database,
+    version: 'build-sha',
+    workerVersionId,
+  })
+  const body = await response.json()
+  expect(body).toMatchObject({ version: 'build-sha', workerVersionId })
+})
+
 it('数据库初始化失败也返回脱敏 503 与版本', async () => {
   const response = await healthResponse({
     database: () => {
