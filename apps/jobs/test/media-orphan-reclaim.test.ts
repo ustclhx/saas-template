@@ -634,3 +634,18 @@ for (const kind of ['sync', 'async'] as const) {
     )
   })
 }
+
+it('越界告警只计未到截止时间的旧记录：已过截止的归预扣回收，不计入', async () => {
+  const outOfRange = async () =>
+    (await reclaim(async () => false)).guard.tripped.find(
+      ({ reason }) => reason === 'rows-out-of-range',
+    )?.count ?? 0
+  const base = await outOfRange()
+  // 建单早于时间下限：已过截止的一条不计
+  const longAgo = Date.now() - new Date('2023-06-01T00:00:00Z').getTime()
+  await orphan({ ageMs: longAgo })
+  expect(await outOfRange()).toBe(base)
+  // 同样早于下限但尚未到截止：计入
+  await orphan({ ageMs: longAgo, task: { deadlineAt: new Date(Date.now() + 3_600_000) } })
+  expect(await outOfRange()).toBe(base + 1)
+})
