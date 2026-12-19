@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createCloudflareApi } from './cloudflare-api.mjs'
-import { declaresVersionMetadata, parseUpload, verifyActivation } from './verify-activation.mjs'
+import {
+  declaresVersionMetadata,
+  parseCliArgs,
+  parseUpload,
+  verifyActivation,
+} from './verify-activation.mjs'
 
 const WEB = { workerName: 'web-production', versionId: 'aaaaaaaa-0000-4000-8000-000000000001' }
 const JOBS = { workerName: 'jobs-production', versionId: 'bbbbbbbb-0000-4000-8000-000000000002' }
@@ -328,6 +333,93 @@ test('once the overall deadline passes no further deployment or health request i
   assert.equal(probes, 0)
   assert.match(output, /::error::核对已到总时限 120 秒，未完成/)
   assert.match(output, /排查：核对超过总时限/)
+})
+
+test('the last deployment query using up the time stops the health request', async () => {
+  let clock = 0
+  let probes = 0
+  const api = {
+    currentDeployment: async (name) => {
+      // web 是本轮最后一笔部署查询，它耗尽总时限
+      if (name === WEB.workerName) clock += 200_000
+      const upload = name === WEB.workerName ? WEB : JOBS
+      return { versions: [{ versionId: upload.versionId, percentage: 100 }] }
+    },
+  }
+  const { code, output } = await run({
+    api,
+    now: () => clock,
+    timeoutMs: 120_000,
+    fetch: async () => {
+      probes += 1
+      return json({ workerVersionId: WEB.versionId })
+    },
+  })
+  assert.equal(code, 1)
+  assert.equal(probes, 0)
+  assert.match(output, /::error::核对已到总时限 120 秒，未完成/)
+})
+
+test('no request is sent at or after the deadline, whichever clock read crosses it', async () => {
+  // 每读一次钟走 1 毫秒：截止时间落在任意两次读钟之间，都不能再发请求，也不能给超过剩余时间的限时
+  for (let timeoutMs = 1; timeoutMs <= 12; timeoutMs += 1) {
+    let clock = -1
+    const now = () => {
+      clock += 1
+      return clock
+    }
+    const deadline = timeoutMs // 第一次读钟是 0
+    const sent = []
+    const api = {
+      currentDeployment: async (name, { timeoutMs: limit }) => {
+        sent.push({ at: clock, limit })
+        return {
+          versions: [{ versionId: name === WEB.workerName ? WEB.versionId : OLD, percentage: 100 }],
+        }
+      },
+    }
+    await run({
+      api,
+      now,
+      timeoutMs,
+      attempts: 100,
+      intervalMs: 0,
+      fetch: async () => {
+        sent.push({ at: clock, limit: 0 })
+        return json({ workerVersionId: WEB.versionId })
+      },
+    })
+    for (const request of sent) {
+      assert.ok(request.at < deadline, `总时限 ${timeoutMs}：第 ${request.at} 毫秒仍发出请求`)
+      assert.ok(request.at + request.limit <= deadline, `总时限 ${timeoutMs}：单次限时超出剩余时间`)
+    }
+  }
+})
+
+test('the CLI rejects a repeated argument with a fix, and both Workers on one file', () => {
+  const base = [
+    '--jobs',
+    'a/jobs.ndjson',
+    '--web',
+    'a/web.ndjson',
+    '--health',
+    'https://x/api/health',
+  ]
+  assert.ok(parseCliArgs(base).values)
+  for (const extra of [
+    ['--jobs', 'a/web.ndjson'],
+    ['--web', 'a/web.ndjson'],
+    ['--jobs=a/jobs.ndjson'],
+    ['--health', 'https://y/api/health'],
+  ]) {
+    const { values, error } = parseCliArgs([...base, ...extra])
+    assert.equal(values, undefined)
+    assert.match(error, /出现了两次：每个参数只写一次/)
+  }
+  assert.match(
+    parseCliArgs(['--jobs', 'a/./web.ndjson', ...base.slice(2)]).error,
+    /指向同一份 wrangler 输出文件/,
+  )
 })
 
 test('upload files yield the last deploy entry; config detects the binding', () => {

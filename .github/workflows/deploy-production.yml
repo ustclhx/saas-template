@@ -198,7 +198,8 @@ jobs:
       # 线上跑的就是这次构建：web 与 jobs 的当前部署都只有这次上传的一个版本、占 100%，
       # web 健康接口回报的 Worker 版本 ID 与控制面一致（只读 Cloudflare API，有限次重试等边缘传播）。
       # 脚本取自 main 的发布工具；回滚到还没有 version_metadata 绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面。
-      # 不加 if / continue-on-error：失败必须阻止发布（scripts/ci/workflows.test.mjs 检查）。
+      # 不加 if / continue-on-error：失败必须阻止发布。两个输出路径与本命令是固定写法，
+      # scripts/ci/workflows.test.mjs 逐字比对其中的约定常量，改动时两边一起改。
       - name: Verify active Worker versions
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

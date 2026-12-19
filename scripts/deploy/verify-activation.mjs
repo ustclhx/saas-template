@@ -147,26 +147,24 @@ export async function verifyActivation({
     return 1
   }
   const deadline = now() + timeoutMs
-  const remaining = () => Math.max(1, Math.floor(deadline - now()))
+  // 唯一读钟处：每次发请求前算一次剩余时间，同一个值既决定还发不发，也作这次请求的限时；
+  // 两次读钟之间不会再跨过截止时间。过了截止返回 0。
+  const timeLeft = () => Math.max(0, Math.floor(deadline - now()))
+  const probeHealth = checkHealthVersion && healthUrl && uploads.web
   let problems = []
   let attempt = 0
-  // 每次发请求前检查截止时间：过了就不再发后续查询，直接按超时失败
-  const expired = () => now() >= deadline
-  const timedOut = {
-    kind: 'timeout',
-    text: `核对已到总时限 ${Math.round(timeoutMs / 1000)} 秒，未完成`,
-  }
   let outOfTime = false
   while (attempt < attempts && !outOfTime) {
     attempt += 1
     problems = []
     for (const [label, upload] of entries) {
-      if (expired()) {
+      const left = timeLeft()
+      if (left === 0) {
         outOfTime = true
         break
       }
       try {
-        problems.push(...(await checkWorker(api, label, upload, remaining())))
+        problems.push(...(await checkWorker(api, label, upload, left)))
       } catch (error) {
         // 令牌无效或缺权限，重试也不会好：直接失败
         if (error instanceof CloudflareApiError && (error.status === 401 || error.status === 403)) {
@@ -177,20 +175,26 @@ export async function verifyActivation({
         problems.push({ kind: 'api', text: `${label}：${error.message}` })
       }
     }
-    if (!outOfTime && checkHealthVersion && healthUrl && uploads.web && expired()) outOfTime = true
+    if (!outOfTime && probeHealth) {
+      const left = timeLeft()
+      if (left === 0) outOfTime = true
+      else
+        problems.push(
+          ...(await checkHealth(
+            fetchImpl,
+            healthUrl,
+            uploads.web.versionId,
+            Math.min(Math.max(1_000, intervalMs), left),
+          )),
+        )
+    }
     if (outOfTime) {
-      problems.push(timedOut)
+      problems.push({
+        kind: 'timeout',
+        text: `核对已到总时限 ${Math.round(timeoutMs / 1000)} 秒，未完成`,
+      })
       break
     }
-    if (checkHealthVersion && healthUrl && uploads.web)
-      problems.push(
-        ...(await checkHealth(
-          fetchImpl,
-          healthUrl,
-          uploads.web.versionId,
-          Math.min(Math.max(1_000, intervalMs), remaining()),
-        )),
-      )
     if (problems.length === 0) {
       for (const [label, upload] of entries)
         write(`${label}（${upload.workerName}）：版本 ${upload.versionId} 占 100%`)
@@ -202,7 +206,7 @@ export async function verifyActivation({
     }
     write(`第 ${attempt}/${attempts} 次核对未通过：${problems.map((item) => item.text).join('；')}`)
     if (attempt >= attempts) break
-    if (now() + intervalMs >= deadline) {
+    if (timeLeft() <= intervalMs) {
       write(`核对已到总时限 ${Math.round(timeoutMs / 1000)} 秒，停止重试`)
       break
     }
@@ -229,8 +233,14 @@ export function declaresVersionMetadata(configText) {
 const USAGE =
   'Usage: node scripts/deploy/verify-activation.mjs --jobs <wrangler output file> --web <wrangler output file> --health <health URL> [--web-config <dist/server/wrangler.json>]'
 
-if (isMain(import.meta.url)) {
-  const { values } = parseArgs({
+/**
+ * 读命令行参数：同一参数出现两次直接报错（parseArgs 默认取最后一个，会悄悄换掉前面那份输出文件），
+ * --jobs 与 --web 指向同一份文件也报错。返回 { values } 或 { error }。
+ */
+export function parseCliArgs(args) {
+  const { values, tokens } = parseArgs({
+    args,
+    tokens: true,
     options: {
       jobs: { type: 'string' },
       web: { type: 'string' },
@@ -238,14 +248,27 @@ if (isMain(import.meta.url)) {
       'web-config': { type: 'string' },
     },
   })
-  if (!values.jobs || !values.web || !values.health) {
-    console.error(USAGE)
-    process.exit(1)
+  const seen = new Set()
+  for (const token of tokens) {
+    if (token.kind !== 'option') continue
+    if (seen.has(token.name))
+      return {
+        error: `--${token.name} 出现了两次：每个参数只写一次，--jobs 给 jobs 部署写出的输出文件，--web 给 web 部署写出的输出文件`,
+      }
+    seen.add(token.name)
   }
-  if (resolve(values.jobs) === resolve(values.web)) {
-    console.error(
-      '::error::--jobs 与 --web 指向同一份 wrangler 输出文件，两个 Worker 必须各读自己那一步的输出',
-    )
+  if (!values.jobs || !values.web || !values.health) return { error: USAGE }
+  if (resolve(values.jobs) === resolve(values.web))
+    return {
+      error: '--jobs 与 --web 指向同一份 wrangler 输出文件，两个 Worker 必须各读自己那一步的输出',
+    }
+  return { values }
+}
+
+if (isMain(import.meta.url)) {
+  const { values, error } = parseCliArgs(process.argv.slice(2))
+  if (error) {
+    console.error(`::error::${error}`)
     process.exit(1)
   }
   try {

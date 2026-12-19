@@ -242,5 +242,5 @@
 - 设置了正确的 `concurrency`（PR 取消、main 不取消）。
 - 是否引入新的串行长步骤？超过 2 分钟的步骤先考虑并行或缓存。
 - 不在公开仓库使用 `self-hosted` 或 `pull_request_target`（§8，`scripts/ci/workflows.test.mjs` 检查）；部署与发布类固定分组加 `queue: max`（§4）。
-- 生产发布（`deploy-production.yml`）的线上版本核对：jobs / web 两步部署各设自己的 `WRANGLER_OUTPUT_FILE_PATH`，健康检查之后、冒烟之前无条件运行 `Verify active Worker versions`（不带 `if`、不 `continue-on-error`），`--jobs` / `--web` 各读对应部署的输出；由 `scripts/ci/workflows.test.mjs` 检查。
+- 生产发布（`deploy-production.yml`）的线上版本核对：jobs / web 两步部署的 `WRANGLER_OUTPUT_FILE_PATH` 与 `Verify active Worker versions` 的命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定常量逐字一致；核对步骤在健康检查之后、冒烟之前无条件运行（不带 `if`、不 `continue-on-error`）。改写法时同时改这两处。核对脚本自己拒绝重复参数和 `--jobs` / `--web` 指向同一文件。
 - 合并后核对 main 的 CI、staging 部署与发布流水线结论。
