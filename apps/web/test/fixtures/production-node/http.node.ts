@@ -323,6 +323,16 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   expect(
     (await fetch(`${base}/_serverFn/${id}`, { headers: { 'sec-fetch-site': 'none' } })).status,
   ).toBe(403)
+  // 函数 ID 为空或不存在（扫描器常探）：带不带同源头、框架头都回 404 且不缓存，不再是框架的 500；
+  // 无尾斜杠的 `/_serverFn` 不是函数地址，走页面路由的 404
+  for (const path of ['/_serverFn/', '/_serverFn//', '/_serverFn/deadbeef'])
+    for (const headers of [sameOrigin, { ...sameOrigin, 'x-tsr-serverFn': 'true' }]) {
+      const missing = await fetch(`${base}${path}`, { headers })
+      expect(missing.status).toBe(404)
+      expect(missing.headers.get('cache-control')).toBe('no-store')
+    }
+  expect((await fetch(`${base}/_serverFn/`)).status).toBe(404)
+  expect((await fetch(`${base}/_serverFn`)).status).toBe(404)
   const ids = new Map<string, string>()
   for (const file of files) {
     if (!file.endsWith('.mjs')) continue

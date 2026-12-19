@@ -20,10 +20,13 @@ import { withRequestedPath } from './server/request-path.server.ts'
 import { withWebRuntime } from './server/runtime.ts'
 import { captureServerError } from './server/sentry.ts'
 import { SENTRY_TEST_PATH, sentryTest } from './server/sentry-test.ts'
+import { guardServerFnPath } from './server/server-fn-guard.ts'
 import { templateConfig } from './server/template-config.ts'
 
 // Router 已把 loader 错误转换为匹配状态，需在 SSR 响应前沿用 CF 的采集点。
-const startHandler = createStartHandler((context) => renderPage(context, captureServerError))
+const startHandler = guardServerFnPath(
+  createStartHandler((context) => renderPage(context, captureServerError)),
+)
 
 export default {
   async fetch(request: Request): Promise<Response> {

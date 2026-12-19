@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { guardServerFnCall } from './server-fn-guard.ts'
+import { guardServerFnCall, guardServerFnPath } from './server-fn-guard.ts'
 
 const handled = (response: Response | undefined) => async () =>
   ({ response }) as { response: Response }
@@ -22,4 +22,36 @@ describe('guardServerFnCall', () => {
     const result = await guardServerFnCall(handled(response))
     expect((result as { response: Response }).response).toBe(response)
   })
+})
+
+describe('guardServerFnCall 查函数失败', () => {
+  it('框架按 ID 查不到函数而抛错时回 404，不让外层转成 500', async () => {
+    const result = (await guardServerFnCall(async () => {
+      throw new Error('Server function info not found for deadbeef')
+    })) as Response
+    expect(result.status).toBe(404)
+    expect(result.headers.get('cache-control')).toBe('no-store')
+  })
+})
+
+describe('guardServerFnPath', () => {
+  const passed = new Response('framework')
+  const guarded = guardServerFnPath(async () => passed)
+  const call = (path: string) => guarded(new Request(`https://example.test${path}`))
+
+  it.each(['/_serverFn/', '/_serverFn//', '/_serverFn//abc'])(
+    '函数 ID 为空（%s）时不交给框架，回 404',
+    async (path) => {
+      const response = await call(path)
+      expect(response.status).toBe(404)
+      expect(response.headers.get('cache-control')).toBe('no-store')
+    },
+  )
+
+  it.each(['/_serverFn/abc123', '/_serverFn', '/', '/app'])(
+    '其他地址（%s）照常交给框架',
+    async (path) => {
+      expect(await call(path)).toBe(passed)
+    },
+  )
 })
