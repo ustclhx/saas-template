@@ -2,11 +2,22 @@
 // 「可以合并」标签字面量与 plan.mjs 一致，Node 目标与 Selfhost 两项只在规则允许时运行，
 // 部署排队不丢运行，路径过滤覆盖任务直接读取的文件。
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
+import { stagingPresence } from '../production/staging-presence.mjs'
 import { IMAGE_PATHS_WORKFLOW, matchesPaths, NODE_JOBS, READY_LABEL } from './plan.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -243,6 +254,17 @@ test('部署与发布的排队运行逐个保留（queue: max）', () => {
   }
 })
 
+test('预发配置完整或完全没有；模板仓库必须带预发', () => {
+  // 与发布门禁同一个判断（stagingPresence）：工作流与两份 env.staging 只删一部分时直接报错
+  const hasStaging = stagingPresence(ROOT)
+  // 只有模板本身（带发版脚本）必须有预发；新生成的衍生项目不带预发（drop-derived-staging D1）
+  if (!existsSync(join(ROOT, 'scripts/template-release.mjs'))) return
+  assert.ok(
+    hasStaging,
+    '模板必须保留预发（deploy-staging.yml 与 web / jobs 的 env.staging）：正式发布与模板发版门槛以它判断是否要求预发成功。衍生项目才可以没有预发',
+  )
+})
+
 /**
  * 生产发布的线上版本核对（docs/ci.md §9）：两步部署各写自己的上传输出，健康检查后、冒烟前运行核对，
  * 核对步骤不得被条件跳过或吞掉失败。约定写法（docs/ci.md §9）。两个输出路径是固定常量，核对命令逐字比对：
@@ -451,5 +473,54 @@ test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、�
     for (const file of [...files, ...localActions(text).map((dir) => `${dir}/action.yml`)])
       assert.ok(matchesPaths(paths, file), `${name} 的路径表没有覆盖 ${file}`)
     assert.ok(!matchesPaths(paths, 'docs/ci.md'), `${name}：纯文档不触发`)
+  }
+})
+
+test('预发工作流的健康检查与站点隔离步骤：新旧提交各自找到脚本，参数原样传入', {
+  skip: !existsSync(join(WORKFLOWS, 'deploy-staging.yml')) && '仓库不带预发',
+}, () => {
+  const steps = Object.values(parse(workflow('deploy-staging.yml')).jobs).flatMap(
+    (job) => job.steps ?? [],
+  )
+  const step = (name) => {
+    const found = steps.find((item) => item.name === name)
+    assert.ok(found?.run, `deploy-staging.yml 缺少步骤「${name}」`)
+    return found.run
+  }
+  const cases = [
+    [
+      'Confirm deployment health and version',
+      'wait-healthy.mjs',
+      ['https://s.example/api/health', 'c'.repeat(40)],
+    ],
+    ['Check site isolation', 'check-site-isolation.mjs', ['staging', 'https://s.example']],
+  ]
+  for (const [name, file, args] of cases) {
+    // deploy 是迁移后的新路径，staging 是迁移前旧 main 提交里的路径
+    for (const dir of ['deploy', 'staging', null]) {
+      const root = mkdtempSync(join(tmpdir(), 'staging-step-'))
+      try {
+        if (dir) {
+          mkdirSync(join(root, 'scripts', dir), { recursive: true })
+          writeFileSync(
+            join(root, 'scripts', dir, file),
+            `console.log(JSON.stringify([${JSON.stringify(dir)}, ...process.argv.slice(2)]))\n`,
+          )
+        }
+        const result = spawnSync('bash', ['-e', '-c', step(name)], {
+          cwd: root,
+          encoding: 'utf8',
+          env: { ...process.env, STAGING_URL: 'https://s.example', DEPLOY_SHA: 'c'.repeat(40) },
+        })
+        if (!dir) {
+          assert.notEqual(result.status, 0, `${name}：新旧脚本都不存在时必须失败`)
+          continue
+        }
+        assert.equal(result.status, 0, `${name}（${dir}）：${result.stderr}`)
+        assert.deepEqual(JSON.parse(result.stdout), [dir, ...args], `${name}（${dir}）`)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
   }
 })

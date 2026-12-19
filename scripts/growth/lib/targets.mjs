@@ -173,7 +173,10 @@ export async function loadTargets({ root, appUrl, appUrlEnv, templateConfig } = 
   const config =
     templateConfig ?? (await import(pathToFileURL(join(root, 'template.config.ts')).href)).default
   const environments = {}
-  for (const name of ENVIRONMENTS)
+  // production 总是构造；其他环境只在 wrangler 配置里有该段（或用 --app-url 指定）时才有（新项目不带预发）
+  for (const name of ENVIRONMENTS.filter(
+    (name) => name === 'production' || wrangler.env?.[name] || (appUrl && appUrlEnv === name),
+  ))
     environments[name] = environmentTarget(name, wrangler.env?.[name]?.vars, {
       appUrl: appUrlEnv === name ? appUrl : undefined,
     })

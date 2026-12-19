@@ -184,10 +184,11 @@ export async function checkPlugins(root = REPO_ROOT) {
   for (const app of ['web', 'jobs']) {
     const file = `apps/${app}/wrangler.jsonc`
     const wrangler = parseJsonc(readFileSync(join(root, file), 'utf8'))
-    const { staging = {}, production = {}, ...other } = wrangler.env ?? {}
+    // 顶层与 production 必查；其余只查实际存在的环境（新项目不带预发，drop-derived-staging D8）
+    const { staging, production = {}, ...other } = wrangler.env ?? {}
     const environments = [
       ['top-level', wrangler],
-      ['env.staging', staging],
+      ...(staging ? [['env.staging', staging]] : []),
       ['env.production', production],
       ...Object.entries(other).map(([name, env]) => [`env.${name}`, env]),
     ]

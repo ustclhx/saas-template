@@ -44,7 +44,7 @@ export async function waitHealthy(
 if (isMain(import.meta.url)) {
   const [url, expectedVersion] = process.argv.slice(2)
   if (!url || !expectedVersion) {
-    console.error('Usage: node scripts/staging/wait-healthy.mjs <health URL> <expected version>')
+    console.error('Usage: node scripts/deploy/wait-healthy.mjs <health URL> <expected version>')
     process.exitCode = 1
   } else {
     process.exitCode = await waitHealthy(url, expectedVersion)

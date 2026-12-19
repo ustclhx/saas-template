@@ -38,7 +38,7 @@ APP_VERSION="$(git rev-parse HEAD)" pnpm --filter @saas/web deploy:staging
 发布后运行：
 
 ```sh
-node scripts/staging/wait-healthy.mjs "${STAGING_URL:?先设置本项目 staging URL}/api/health" "$(git rev-parse HEAD)"
+node scripts/deploy/wait-healthy.mjs "${STAGING_URL:?先设置本项目 staging URL}/api/health" "$(git rev-parse HEAD)"
 STAGING_URL="$STAGING_URL" pnpm --filter @saas/web exec playwright test --project staging
 ```
 

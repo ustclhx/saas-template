@@ -329,7 +329,7 @@ GRANT pg_read_all_data TO readonly;
 |---|---|---|
 | Hyperdrive `saas-staging-neon` / `-cached` | `saas-production-neon` / `saas-production-neon-cached` | 指向 `saas_production` 的 app 非 pooled 直连，`sslmode=require`；缓存版沿用默认 max_age |
 | KV `CACHE` | 新 KV namespace `saas-production-cache` | web 与 jobs 共用 |
-| R2 `saas-files-staging` | `saas-files-production` + CORS（origin 为本项目生产 `APP_URL`，PUT/GET/HEAD，同 `scripts/staging/files-cors.json`） | 用户文件；与备份桶 `saas-production-backups` 分开 |
+| R2 `saas-files-staging` | `saas-files-production` + CORS（origin 为本项目生产 `APP_URL`，PUT/GET/HEAD，同 `scripts/deploy/files-cors.json`） | 用户文件；与备份桶 `saas-production-backups` 分开 |
 | Queues `saas-email-staging` / `saas-events-staging` | `saas-email-production` / `saas-events-production` | 消费者参数同 staging |
 | Workflow `saas-ai-media-staging` | `saas-ai-media-production`（随 jobs 部署创建） | web 经 `script_name: saas-jobs-production` 调用 |
 | 限流 namespace | 为本项目环境分配三个独立整数 | 与 staging、本地不共享计数 |

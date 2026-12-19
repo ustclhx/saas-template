@@ -61,7 +61,7 @@ pnpm --dir apps/web exec wrangler deploy --config dist/server/wrangler.json --no
 | --- | --- |
 | Neon Postgres 17 | 按 `docs/runbooks/staging-neon.md` §1–2 创建 staging 项目/库；production 同时按 `docs/runbooks/production-neon.md` §1–2 核对生产隔离与凭据，SQL 建受限 app/migrator/readonly；Console 创建角色默认带 neon_superuser，不能直接用作 app。先核对目标库、角色 flags/owner；业务走 app、迁移走 migrator。非 pooled TLS 直连，无 D1、无需 Tunnel。 |
 | Hyperdrive 两个 | 部署资源解析只按约定名称（`<前缀>hyperdrive<后缀>` / `<前缀>hyperdrive-cached<后缀>`）查找，缺失即失败。两种做法：① 用户在已授权的控制台按 `docs/runbooks/staging-neon.md` §3 输入受保护 app 连接，分别关闭缓存、开启缓存 max_age=60，并回填两 app 同一环境 HYPERDRIVE/HYPERDRIVE_CACHED ID；② 仅限本地手动：`pnpm deploy:resources --env <env> --apply --create-hyperdrive`，连接串经进程环境 `HYPERDRIVE_APP_URL` 由用户安全输入，不进入 argv 或输出，CI 不使用此开关。agent 只记录名称、ID 与缓存状态。 |
-| KV CACHE、R2 FILES、EMAIL/EVENTS 队列（含死信队列） | 由 `pnpm deploy:resources --env <env> --apply` 按约定名称创建（staging 流水线每次部署前自动运行）；production 只由维护者本地加 `--allow-production` 一次性补齐，CI 只查找。核对 plan 中的名称与前缀属于本项目后再执行；创建后不回填 `wrangler.jsonc`，已填的真实 ID 不要删除。R2 保持私有；媒体开启时按 `scripts/staging/files-cors.json` 的新 APP_URL 配 CORS 和仅该桶的 S3 token（通过安全输入）。 |
+| KV CACHE、R2 FILES、EMAIL/EVENTS 队列（含死信队列） | 由 `pnpm deploy:resources --env <env> --apply` 按约定名称创建（staging 流水线每次部署前自动运行）；production 只由维护者本地加 `--allow-production` 一次性补齐，CI 只查找。核对 plan 中的名称与前缀属于本项目后再执行；创建后不回填 `wrangler.jsonc`，已填的真实 ID 不要删除。R2 保持私有；媒体开启时按 `scripts/deploy/files-cors.json` 的新 APP_URL 配 CORS 和仅该桶的 S3 token（通过安全输入）。 |
 | CI 令牌权限 | GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 增加 KV / R2 / Queues 写权限与 Hyperdrive 读权限；`production` environment 的令牌只加这四类读权限。全部已固定 ID 的环境无需新增。权限名见 `docs/07-infrastructure.md` §0。 |
 | Workers / Workflow | 在配置中声明明确 Worker 名；jobs 定义 Workflow，web 同名并用 `script_name` 指向 jobs。Workflow 随 jobs 发布创建，没有 `wrangler workflows create` 命令。 |
 | RL_AUTH/RL_AI/RL_API | 在 web 环境分配独立整数 namespace_id，与已有绑定核对不冲突；只防刷，不实现配额。 |
@@ -91,7 +91,7 @@ WRANGLER_OUTPUT_FILE_PATH="$out/jobs.ndjson" pnpm --filter @saas/jobs exec wrang
   --var "APP_VERSION:$(git rev-parse HEAD)" --message "$(git rev-parse HEAD)"
 WRANGLER_OUTPUT_FILE_PATH="$out/web.ndjson" pnpm --filter @saas/web exec wrangler deploy \
   --config dist/server/wrangler.json --no-bundle --no-x-provision --message "$(git rev-parse HEAD)"
-node scripts/staging/wait-healthy.mjs https://<domain>/api/health <full-sha>
+node scripts/deploy/wait-healthy.mjs https://<domain>/api/health <full-sha>
 node scripts/deploy/verify-activation.mjs --jobs "$out/jobs.ndjson" --web "$out/web.ndjson" \
   --health https://<domain>/api/health --web-config apps/web/dist/server/wrangler.json
 ```
