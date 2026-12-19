@@ -2305,6 +2305,79 @@ generatorTest('Cloudflare 生成副本使用稳定且独立的限流号段与资
   assert.deepEqual(assignments[0], assignments[2])
 })
 
+/**
+ * 从测试文件出发沿相对 import 递归（require 同样计入），凡是依赖只有 node: 内置模块与模板根 node_modules 里能找到的包，
+ * 就能在未安装依赖的副本里直接跑；引到工作区包（副本里已改名）或子包依赖的跳过，留给 verify 的真实安装。
+ */
+async function runnableWithoutInstall(file, nodeModules, seen = new Set()) {
+  if (seen.has(file)) return true
+  seen.add(file)
+  const text = await readFile(file, 'utf8')
+  for (const [, spec] of text.matchAll(
+    /(?:\bfrom\s*|\b(?:import|require)\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]/gm,
+  )) {
+    if (spec.startsWith('node:')) continue
+    if (spec.startsWith('.')) {
+      const base = resolve(dirname(file), spec)
+      const found = ['', '.mjs', '.js', '.ts', '/index.mjs', '/index.js', '/index.ts']
+        .map((suffix) => base + suffix)
+        .find((path) => existsSync(path) && !path.endsWith('/'))
+      if (!found || !(await runnableWithoutInstall(found, nodeModules, seen))) return false
+      continue
+    }
+    const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]
+    if (!existsSync(join(nodeModules, name))) return false
+  }
+  return true
+}
+
+test('默认（不带预发）副本里，发布与环境相关的脚本测试在不安装依赖时直接通过', {
+  skip: generatorSkip,
+  timeout: 300_000,
+}, async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), 'bootstrap-scripts-'))
+  t.after(() => rm(temp, { recursive: true, force: true }))
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const nodeModules = join(root, 'node_modules')
+  const result = await createProject(
+    { name: 'acme', domain: 'acme.example', output: join(temp, 'acme') },
+    root,
+  )
+  const web = parseJsonc(await readFile(join(result.target, 'apps/web/wrangler.jsonc'), 'utf8'))
+  assert.equal(web.env.staging, undefined, '默认副本应不带预发')
+  await symlink(nodeModules, join(result.target, 'node_modules'))
+  // 这些目录的测试读副本自己的 wrangler 与 workflow 配置：写死 env.staging 的用例在这里就会失败，不必等 nightly 的 verify
+  const files = []
+  const skipped = []
+  for (const dir of ['scripts/production', 'scripts/ci', 'scripts/deploy', 'scripts/staging']) {
+    if (!existsSync(join(result.target, dir))) continue
+    for (const name of (await readdir(join(result.target, dir))).sort()) {
+      if (!name.endsWith('.test.mjs') || name.includes('.integration.')) continue
+      const path = `${dir}/${name}`
+      if (await runnableWithoutInstall(join(result.target, path), nodeModules)) files.push(path)
+      else skipped.push(path)
+    }
+  }
+  for (const required of [
+    'scripts/production/production.test.mjs',
+    'scripts/ci/workflows.test.mjs',
+  ])
+    assert.ok(files.includes(required), `${required} 应能不安装依赖直接运行（跳过：${skipped}）`)
+  // 去掉父进程的测试上下文，子进程按独立 node --test 运行并给出自己的退出码
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+  const run = spawnSync(process.execPath, ['--test', ...files], {
+    cwd: result.target,
+    encoding: 'utf8',
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  assert.equal(
+    run.status,
+    0,
+    `默认副本里脚本测试失败：测试读取的环境要从实际配置取（Object.keys(config.env)），只在有 staging 时检查 staging\n${run.stdout.slice(-8000)}\n${run.stderr.slice(-4000)}`,
+  )
+})
+
 generatorTest('Plausible 一站一 site，staging 不沿用生产域名，长期词站可关闭', async (t) => {
   const temp = await mkdtemp(join(tmpdir(), 'bootstrap-analytics-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
