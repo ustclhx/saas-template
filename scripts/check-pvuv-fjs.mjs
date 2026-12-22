@@ -21,8 +21,8 @@ export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
 
 /**
  * 已复核的 f.js 版本（2026-12-21 复核，21370 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md。
- * 这一版新增：页面有 `[data-pvuv-slot]` 时从 f.js 所在主机加载 fs.js；本项目不拦截，由 scripts/check-pvuv-slot.mjs
- * 禁止可渲染的源码与内容出现该标记。
+ * 这一版新增：页面有 `[data-pvuv-slot]` 时从 f.js 所在主机加载 fs.js；传输闸不拦它。scripts/check-pvuv-slot.mjs
+ * 只拦已覆盖写法的已跟踪源码，其余写法靠人工复核。
  */
 export const PVUV_FJS_SHA256 = '47d09fc4590814feb867c467c3b449d8a5a201210577652353a1c407e7c5c932'
 

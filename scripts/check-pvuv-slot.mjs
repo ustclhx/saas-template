@@ -11,6 +11,9 @@
 // 已知限制：经 Object.assign 写 dataset（如 `Object.assign(el.dataset, { ns: 'x' })` 或 `{ pvuvSlot: 'a' }`）
 // 设命名空间或广告位，本检查识别不了；项目不这样写，复核时按 docs/runbooks/pvuv-fjs.md 人工确认。
 // 已知误报：JSX title 等属性值或正文、文案里恰好等于属性名的字符串、被注释掉的标签可能被拦下，误报时改写法或加说明。
+// 已知漏报（少见写法，靠人工复核）：JSX 属性值以反斜杠结尾时其后的标记；JSON 字符串里转义引号的 HTML 属性
+// （如 "<div data-pvuv-slot=\"x\">"）；嵌套 JSX 正文带撇号时外层的标记；`setAttribute (` 括号前有空格或首参前有注释的
+// 无插值模板字面量。
 // 本检查只拦已覆盖写法的已跟踪源码，其余写法靠人工复核。
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -136,6 +139,7 @@ export function tagAttributeNames(text) {
  * 更长的属性名（data-pvuv-slot-label）与正文里提到的字样不算。
  * 已知限制（会误报）：JSX 里 title 等属性值或正文恰好等于属性名的字符串、文案里恰好等于属性名的字符串、
  * 被注释掉的标签。误报时改写法（如改成描述性文字）或在旁边加说明。
+ * 已知漏报：见文件头「已知漏报」。
  */
 function slotPatterns(ns) {
   const name = `data-${ns}-slot`
