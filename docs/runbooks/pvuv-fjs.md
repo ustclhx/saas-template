@@ -22,6 +22,7 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
 | 3 / `error` | `pvuv f.js 巡检脚本异常：…` | 脚本自身出错（不是下载或内容问题），按日志中的堆栈修脚本。 |
 
 巡检只负责报警，不阻止加载：哈希变化后、复核完成前，线上页面照常从远程地址加载新版 f.js。现有保护只覆盖已列明的传输方式和地址：传输闸对发往上报主机的未知路径、传输方式和字段失败关闭（最坏情况是统计数据变少），新版若改用其他主机、其他加载方式或新的触发条件，在复核并改好规则之前不受保护，所以报警后要尽快复核。
+传输闸只管上报，不管 f.js 加载的其他脚本：12-20 版起页面有 pvuv 广告位标记（`data-pvuv-slot`）时 f.js 会加载未复核的 `fs.js`，传输闸不拦它，靠 `scripts/check-pvuv-slot.mjs`（`pnpm check`）保证页面不出现该标记。
 本地丢弃计数在页面的 `window.__pvuvDropped`（requests / events / fields），排查统计变少时可以在浏览器控制台查看。
 
 ## 模板与 xuanxue-saas 各有一份固定哈希
@@ -59,8 +60,8 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
    - **传输方式**：发送仍只用全局 `fetch(api + "/in", { body: JSON 字符串 })` 与 `navigator.sendBeacon(api + "/in", JSON 字符串)`。
      出现 XHR、图片、iframe、WebSocket、`fetchLater`、新的上报路径等，要先在传输闸里处理，再更新哈希。
    - **加载其他脚本**：f.js 按自身地址拼出、再插入页面的脚本。12-20 版在页面有 `[data-pvuv-slot]`（或 `data-<data-ns>-slot`）时
-     从 f.js 所在主机加载未复核的 `fs.js`；本项目不拦截它，而是由 `scripts/check-pvuv-slot.mjs`（在 `pnpm check` 中）禁止
-     可渲染的源码与内容出现该标记。这是源码字面量守卫：只认直接写出的属性名与 `dataset` 直接赋值，项目不动态构造
+     从 f.js 所在主机加载未复核的 `fs.js`；传输闸不拦它，靠 `scripts/check-pvuv-slot.mjs`（在 `pnpm check` 中）保证
+     可渲染的源码、文案与内容不出现该标记。这是源码字面量守卫：只认标签属性、属性名字符串、选择器里直接写出的完整属性名与 `dataset` 直接赋值，项目不动态构造
      pvuv 广告位属性，运行时拼出的属性名不在它的覆盖范围内；加载器设置命名空间只认 `setAttribute('data-ns', '<字面量>')`，
      其他写法会被它拒绝。已知限制：经 `Object.assign` 写 `dataset`（如 `Object.assign(el.dataset, { ns: 'x' })` 或 `{ pvuvSlot: 'a' }`）
      设命名空间或广告位识别不了，复核时人工确认没有这种写法。巡检脚本的 `KNOWN_EXTRA_SCRIPTS` 辅助检查只提示新的 `new URL()` 字面量首参，不能代替通读：复核时还要确认每个额外脚本的触发条件、地址来源和插入方式，触发条件变了要同步改标记检查。
