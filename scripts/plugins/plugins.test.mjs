@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { defineTemplateConfig } from '@saas/config'
 import {
   GENERATED_FILES,
@@ -133,7 +133,7 @@ test('启用：生成文件导入启用插件入口，Worker 只导出类模块�
   // 登记副作用不在模块顶层：只在 setupWorkerPlugins 里逐个插件执行 setup，成功的不重复
   assert.match(
     worker,
-    /export function setupWorkerPlugins\(\): void \{\n {2}for \(const \{ id, entry \} of plugins\) \{\n {4}if \(ready\.has\(id\) \|\| !entry\?\.setup\) continue\n {4}entry\.setup\(\)\n {4}ready\.add\(id\)/,
+    /export function setupWorkerPlugins\(\): void \{\n {2}for \(const \{ id, entry \} of plugins\) \{\n {4}if \(ready\.has\(id\) \|\| !entry\?\.setup\) continue\n {4}const result: unknown = entry\.setup\(\)\n.*\n.*must be synchronous.*\n {4}ready\.add\(id\)/,
   )
   assert.match(
     worker,
@@ -450,4 +450,69 @@ test('check-artifacts 在含空格与中文的路径下直接运行仍执行检�
   )
   assert.equal(child.status, 1, child.stderr)
   assert.match(child.stdout, /✗ web: PLUGIN_MARKER_ABSENT 命中 1 个文件（apps\/web\/dist\/a\.js）/)
+})
+
+// 用实际生成器输出的 setupWorkerPlugins 与真实删号登记表（packages/auth）：插件 setup 写入一半后抛错、下一次重试，
+// 登记结果仍各只有一份、顺序不变；返回 Promise 的 setup 按失败处理，不标记成功。
+test('setupWorkerPlugins：插件写入后抛错，重试后各插件登记只有一份；异步 setup 不标记成功', async () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'saas-plugins-setup-'))
+  const deletion = pathToFileURL(join(REPO_ROOT, 'packages/auth/src/deletion.ts')).href
+  const plugin = (id, body) => {
+    mkdirSync(join(fixture, 'plugins', id, 'src'), { recursive: true })
+    writeFileSync(join(fixture, 'plugins', id, 'src/worker.ts'), body)
+    return {
+      manifest: { id, targets: ['cloudflare'], entries: { worker: 'src/worker.ts' } },
+      dir: join(fixture, 'plugins', id),
+    }
+  }
+  const generate = async (name, loaded) => {
+    const { files } = await generatePlugins({
+      root: fixture,
+      config: config(Object.fromEntries(loaded.map(({ manifest }) => [manifest.id, {}]))),
+      loaded,
+      write: false,
+      notify: () => {},
+    })
+    const file = join(fixture, GENERATED_FILES.worker.replace('.gen.ts', `.${name}.gen.ts`))
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(file, files[GENERATED_FILES.worker])
+    return import(pathToFileURL(file).href)
+  }
+  try {
+    const a = plugin(
+      'setup-a',
+      `import { registerDeletionStep } from '${deletion}'
+export default { setup() { registerDeletionStep('account', 'setup-a:rows', {}) } }
+`,
+    )
+    const b = plugin(
+      'setup-b',
+      `import { registerDeletionStep } from '${deletion}'
+let calls = 0
+export default {
+  setup() {
+    registerDeletionStep('account', 'setup-b:rows', {})
+    registerDeletionStep('workspace', 'setup-b:rows', {})
+    calls += 1
+    if (calls === 1) throw new Error('setup-b first call fails')
+  },
+}
+`,
+    )
+    const { deletionStepIds } = await import(deletion)
+    const { setupWorkerPlugins } = await generate('retry', [a, b])
+    assert.throws(() => setupWorkerPlugins(), /setup-b first call fails/)
+    setupWorkerPlugins()
+    setupWorkerPlugins()
+    assert.deepEqual(deletionStepIds('account'), ['setup-a:rows', 'setup-b:rows'])
+    assert.deepEqual(deletionStepIds('workspace'), ['setup-b:rows'])
+
+    const async = plugin('setup-async', 'export default { async setup() {} }\n')
+    const { setupWorkerPlugins: setupAsync } = await generate('async', [async])
+    assert.throws(() => setupAsync(), /Plugin setup-async: setup\(\) must be synchronous/)
+    // 未标记成功：下一次仍执行并报同样的错，不会当作已登记
+    assert.throws(() => setupAsync(), /must be synchronous/)
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
 })

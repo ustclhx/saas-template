@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { join } from 'node:path'
 import { PLUGIN_ADMIN_MESSAGES_DIR, pluginsForTarget, resolvePlugins } from '@saas/config'
 import { adminMatchProblems, adminSectionProblems } from '@saas/config/admin-sections'
 import * as ts from 'typescript/unstable/ast'
@@ -57,8 +57,6 @@ function wranglerBindings(env) {
       kind,
       name: kind === 'durable_object' || kind === 'rate_limit' ? binding.name : binding.binding,
       className: binding.class_name,
-      // 有 script_name 的 Durable Object / Workflow 绑定指向别的 Worker 导出的类，本 Worker 不导出
-      scriptName: binding.script_name,
     })),
   )
 }
@@ -78,77 +76,6 @@ function pluginClassOwners(loaded) {
 
 const literal = (node) =>
   node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null
-
-/** 模块的值导出名（class / const / function、export { a as b }）与 `export * from` 的相对路径；只看语法，不解析类型 */
-function readExports(source) {
-  const found = { names: [], stars: [] }
-  for (const node of source.statements) {
-    if (ts.isExportDeclaration(node)) {
-      if (node.isTypeOnly) continue
-      if (!node.exportClause) {
-        if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier))
-          found.stars.push(node.moduleSpecifier.text)
-      } else if (ts.isNamedExports(node.exportClause))
-        for (const element of node.exportClause.elements)
-          if (!element.isTypeOnly) found.names.push(element.name.text)
-      continue
-    }
-    if (!node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue
-    if ((ts.isClassDeclaration(node) || ts.isFunctionDeclaration(node)) && node.name)
-      found.names.push(node.name.text)
-    else if (ts.isVariableStatement(node))
-      for (const declaration of node.declarationList.declarations)
-        if (ts.isIdentifier(declaration.name)) found.names.push(declaration.name.text)
-  }
-  return found
-}
-
-/** 插件入口文件的值导出名，跟随插件目录内的相对 `export *`（文件不存在时 checkManifestPaths 已报出） */
-function exportedNames(dir, file) {
-  const names = new Set()
-  const seen = new Set()
-  const pending = [file]
-  while (pending.length > 0) {
-    const current = pending.pop()
-    const path = join(dir, current)
-    if (seen.has(current) || !statSync(path, { throwIfNoEntry: false })?.isFile()) continue
-    seen.add(current)
-    const found = parseFiles({ [current]: readFileSync(path, 'utf8') }, readExports).get(current)
-    for (const name of found.names) names.add(name)
-    for (const specifier of found.stars)
-      if (specifier.startsWith('.'))
-        pending.push(
-          relative(dir, resolve(dirname(path), specifier))
-            .split('\\')
-            .join('/'),
-        )
-  }
-  return names
-}
-
-/** 本 Worker 导出类的入口：web 为 workerExports（Web Worker 入口启动时原样导出），jobs 为 jobs 入口 */
-const CLASS_ENTRY = { web: 'workerExports', jobs: 'jobs' }
-
-/**
- * 本地（没有 script_name）的 Durable Object / Workflow 绑定：类必须从对应入口导出，否则部署时 wrangler 找不到类。
- * web 的类留在 worker 入口时不会被导出（worker 入口到首个动态请求才加载），提示移到 workerExports。
- */
-function checkLocalClassExports(app, plugin, declared, binding, cache) {
-  const { manifest, dir } = plugin
-  const kind = CLASS_ENTRY[app]
-  const entry = manifest.entries?.[kind]
-  const names = (file) => {
-    const key = `${manifest.id}:${file}`
-    if (!cache.has(key)) cache.set(key, exportedNames(dir, file))
-    return cache.get(key)
-  }
-  if (entry && names(entry).has(declared.className)) return null
-  const location = `plugins/${manifest.id}/plugin.ts: ${app} ${declared.kind} binding ${binding.name} is local (no script_name)`
-  const worker = app === 'web' && manifest.entries?.worker
-  if (worker && names(worker).has(declared.className))
-    return `${location}, but ${declared.className} is exported from entries.worker (${worker}), which the web Worker entry no longer exports; move the class export into entries.workerExports`
-  return `${location}, but ${declared.className} is not exported from entries.${kind}${entry ? ` (${entry})` : ' (not declared)'}; export the class there, or set script_name if another Worker exports it`
-}
 
 /** 读 web 入口里 adminNav 的 section / to / matches 与 adminSections 的 id（按语法树，只认字面量） */
 function readAdminSections(source) {
@@ -253,9 +180,6 @@ export async function checkPlugins(root = REPO_ROOT) {
   const enabled = new Set(included.map(({ manifest }) => manifest.id))
   const owners = pluginClassOwners(loaded)
   const problems = [...checkManifestPaths(loaded), ...checkAdminSections(root, included)]
-  const classProblems = new Set()
-  const exportsCache = new Map()
-  const dirs = new Map(loaded.map(({ manifest, dir }) => [manifest.id, dir]))
 
   for (const app of ['web', 'jobs']) {
     const file = `apps/${app}/wrangler.jsonc`
@@ -284,16 +208,6 @@ export async function checkPlugins(root = REPO_ROOT) {
               problems.push(
                 `${label} references ${binding.className ?? 'no class'}, expected ${declared.className}`,
               )
-            else if (declared.className && !binding.scriptName) {
-              const problem = checkLocalClassExports(
-                app,
-                { manifest, dir: dirs.get(manifest.id) },
-                declared,
-                binding,
-                exportsCache,
-              )
-              if (problem) classProblems.add(problem)
-            }
           }
         }
       }
@@ -307,7 +221,7 @@ export async function checkPlugins(root = REPO_ROOT) {
       }
     }
   }
-  return [...problems, ...classProblems]
+  return problems
 }
 
 if (isMain(import.meta.url)) {

@@ -14,7 +14,7 @@ import {
   eagerSourceGroups,
   entryExports,
   exportFailures,
-  localClassNames,
+  localClassBindings,
   measure,
   PLATFORM_SIZE_KIB,
   parseWorkerBundle,
@@ -288,18 +288,67 @@ test('入口具名导出只能是本 Worker 绑定的类，跟随入口的 expor
     [],
   )
   chunk('assets/classes.js', 'export class AgentConversation {}\nexport function setup() {}', [])
-  const classes = localClassNames({
+  const bindings = localClassBindings({
     durable_objects: { bindings: [{ name: 'A', class_name: 'AgentConversation' }] },
     workflows: [{ binding: 'W', class_name: 'Remote', script_name: 'jobs' }],
     env: {
       production: { durable_objects: { bindings: [{ name: 'R', class_name: 'RoomObject' }] } },
     },
   })
-  assert.deepEqual([...classes].sort(), ['AgentConversation', 'RoomObject'])
+  assert.deepEqual(bindings, [
+    { env: '顶层', kind: 'Durable Object', binding: 'A', className: 'AgentConversation' },
+    { env: 'production', kind: 'Durable Object', binding: 'R', className: 'RoomObject' },
+  ])
   const exported = entryExports(dir, 'index.js')
   assert.deepEqual([...exported].sort(), ['AgentConversation', 'RoomObject', 'setup'])
-  const failures = exportFailures('web', exported, classes)
+  const failures = exportFailures('web', exported, bindings)
   assert.equal(failures.length, 1)
   assert.equal(failures[0].kind, 'exports')
   assert.match(failures[0].message, /web 入口具名导出了 setup，它不是本 Worker 绑定/)
+})
+
+test('每个环境的本地类绑定都要在入口具名导出：default 导出报缺，export * 转导出通过，跨 Worker 绑定不查', (t) => {
+  const { dir, chunk } = chunks(t)
+  // 跨 Worker 绑定写在顶层与 production，本地绑定只写在额外的 preview 环境
+  const config = {
+    durable_objects: { bindings: [{ name: 'ROOM', class_name: 'Room', script_name: 'rooms' }] },
+    workflows: [{ binding: 'FLOW', class_name: 'Flow', script_name: 'jobs' }],
+    env: {
+      production: {
+        durable_objects: {
+          bindings: [{ name: 'ROOM', class_name: 'Room', script_name: 'rooms-production' }],
+        },
+      },
+      preview: {
+        durable_objects: { bindings: [{ name: 'ROOM', class_name: 'Room' }] },
+        workflows: [{ binding: 'FLOW', class_name: 'Flow' }],
+      },
+    },
+  }
+  const bindings = localClassBindings(config)
+
+  // 只有 default 导出：export * 不转发 default，按缺类报出环境、绑定名、类名与改法
+  chunk('index.js', 'export default class Room {}', [])
+  const missing = exportFailures('jobs', entryExports(dir, 'index.js'), bindings)
+  assert.deepEqual(
+    missing.map(({ kind }) => kind),
+    ['exports', 'exports'],
+  )
+  assert.match(
+    missing[0].message,
+    /jobs 的 wrangler 配置（环境 preview）里 Durable Object 绑定 ROOM 使用类 Room，但构建产物入口没有具名导出它/,
+  )
+  assert.match(missing[0].message, /entries\.jobs.*export class Room.*script_name/)
+  assert.match(missing[1].message, /（环境 preview）里 Workflow 绑定 FLOW 使用类 Flow/)
+
+  // 经 export * from 转导出的具名类：通过
+  chunk('index.js', 'export * from "./assets/room.js";\nexport default { fetch() {} }', [])
+  chunk('assets/room.js', 'export class Room {}\nclass F {}\nexport { F as Flow }', [])
+  assert.deepEqual(exportFailures('jobs', entryExports(dir, 'index.js'), bindings), [])
+
+  // 只有跨 Worker 绑定（去掉 preview 环境）：入口不导出类也通过
+  const remoteOnly = localClassBindings({ ...config, env: { production: config.env.production } })
+  assert.deepEqual(remoteOnly, [])
+  chunk('index.js', 'export default { fetch() {} }', [])
+  assert.deepEqual(exportFailures('web', entryExports(dir, 'index.js'), remoteOnly), [])
 })

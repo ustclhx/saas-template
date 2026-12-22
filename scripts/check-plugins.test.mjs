@@ -25,28 +25,7 @@ function withEnvironments(bindings) {
   }
 }
 
-/** 声明了类绑定的插件默认带好类导出入口（web 的 workerExports、jobs 入口），各用例只关心自己检查的那一项 */
-function withClassExports(manifest, write) {
-  const classes = (side) =>
-    (manifest.bindings?.[side] ?? []).flatMap(({ className }) => (className ? [className] : []))
-  const entries = { ...manifest.entries }
-  for (const [side, kind, file] of [
-    ['web', 'workerExports', 'src/worker-exports.ts'],
-    ['jobs', 'jobs', 'src/jobs.ts'],
-  ]) {
-    if (classes(side).length === 0 || entries[kind]) continue
-    entries[kind] = file
-    write(
-      `plugins/${manifest.id}/${file}`,
-      classes(side)
-        .map((name) => `export class ${name} {}\n`)
-        .join(''),
-    )
-  }
-  return { ...manifest, entries }
-}
-
-function fixture(t, { manifests = [sample], plugins = { sample: {} }, classExports = true } = {}) {
+function fixture(t, { manifests = [sample], plugins = { sample: {} } } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'saas-check-plugins-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   function write(file, content) {
@@ -60,10 +39,7 @@ function fixture(t, { manifests = [sample], plugins = { sample: {} }, classExpor
   })
   write('template.config.ts', `export default ${JSON.stringify(config)}\n`)
   for (const manifest of manifests)
-    write(
-      `plugins/${manifest.id}/plugin.ts`,
-      `export default ${JSON.stringify(classExports ? withClassExports(manifest, write) : manifest)}\n`,
-    )
+    write(`plugins/${manifest.id}/plugin.ts`, `export default ${JSON.stringify(manifest)}\n`)
 
   const web = withEnvironments({
     durable_objects: { bindings: [{ name: 'CONVERSATION', class_name: 'Conversation' }] },
@@ -174,59 +150,6 @@ test('报告跨 Worker 且改名后仍引用未启用插件的 Durable Object �
   assert.deepEqual(await check(), [
     'apps/web/wrangler.jsonc env.preview: remove workflow binding EXTERNAL_WORKFLOW (ReportWorkflow belongs to disabled plugin sample)',
     'apps/jobs/wrangler.jsonc env.production: remove durable_object binding EXTERNAL_OBJECT (Conversation belongs to disabled plugin sample)',
-  ])
-})
-
-test('本地 Durable Object / Workflow 的类须从对应入口导出；跨 Worker（script_name）绑定不要求本 Worker 导出', async (t) => {
-  const room = {
-    id: 'room',
-    targets: ['cloudflare'],
-    entries: { worker: 'src/worker.ts', workerExports: 'src/exports.ts' },
-    bindings: {
-      web: [
-        { name: 'ROOM', kind: 'durable_object', className: 'RoomObject' },
-        { name: 'REPORT', kind: 'workflow', className: 'RoomReport' },
-      ],
-    },
-  }
-  // 另一个插件只有 worker 前置处理，Durable Object 由独立的对象 Worker 导出
-  const remote = {
-    id: 'remote',
-    targets: ['cloudflare'],
-    entries: { worker: 'src/worker.ts' },
-    bindings: { web: [{ name: 'REMOTE', kind: 'durable_object', className: 'RemoteObject' }] },
-  }
-  const { web, write, check } = fixture(t, {
-    manifests: [room, remote],
-    plugins: { room: {}, remote: {} },
-    classExports: false,
-  })
-  // 类导出模块经 export * 转发 Durable Object；Workflow 类留在了 worker 入口
-  write('plugins/room/src/exports.ts', "export * from './room-object.ts'\n")
-  write('plugins/room/src/room-object.ts', 'export class RoomObject {}\n')
-  write('plugins/room/src/worker.ts', 'export class RoomReport {}\nexport default {}\n')
-  write('plugins/remote/src/worker.ts', 'export default {}\n')
-  const bindings = {
-    durable_objects: {
-      bindings: [
-        { name: 'ROOM', class_name: 'RoomObject' },
-        { name: 'REMOTE', class_name: 'RemoteObject', script_name: 'objects' },
-      ],
-    },
-    workflows: [{ name: 'room-report', binding: 'REPORT', class_name: 'RoomReport' }],
-  }
-  Object.assign(web, withEnvironments(bindings))
-
-  assert.deepEqual(await check(), [
-    'plugins/room/plugin.ts: web workflow binding REPORT is local (no script_name), but RoomReport is exported from entries.worker (src/worker.ts), which the web Worker entry no longer exports; move the class export into entries.workerExports',
-  ])
-
-  // 本地绑定的类完全没有导出时，指出缺的入口
-  write('plugins/room/src/worker.ts', 'export default {}\n')
-  write('plugins/room/src/room-object.ts', 'export class OtherObject {}\n')
-  assert.deepEqual(await check(), [
-    'plugins/room/plugin.ts: web durable_object binding ROOM is local (no script_name), but RoomObject is not exported from entries.workerExports (src/exports.ts); export the class there, or set script_name if another Worker exports it',
-    'plugins/room/plugin.ts: web workflow binding REPORT is local (no script_name), but RoomReport is not exported from entries.workerExports (src/exports.ts); export the class there, or set script_name if another Worker exports it',
   ])
 })
 

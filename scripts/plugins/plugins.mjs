@@ -200,7 +200,7 @@ function setupFunction(list, agentsWorker) {
     // 键为插件 id；agents 工具登记用 :agent-tools（id 不含冒号，不会重名）
     'const ready = new Set<string>()',
     '',
-    '/** 本隔离环境的插件登记：每一步成功后不再执行，抛错的那一步下一次重试 */',
+    '/** 本隔离环境的插件登记：每一步成功后不再执行，抛错的那一步下一次重试（登记按编号覆盖，重试不会重复） */',
     'export function setupWorkerPlugins(): void {',
     // 第二个参数为 Worker 插件注册表：对话实例据此取得插件提供的 AI 任务工作流（工具的 services）
     ...(agentsWorker
@@ -213,7 +213,11 @@ function setupFunction(list, agentsWorker) {
       : []),
     `  for (const { id, entry } of ${list}) {`,
     '    if (ready.has(id) || !entry?.setup) continue',
-    '    entry.setup()',
+    // setup 限定同步：返回 thenable 说明写成了异步，登记可能尚未完成，按失败处理、不标记成功
+    '    const result: unknown = entry.setup()',
+    "    if (typeof (result as PromiseLike<unknown> | undefined)?.then === 'function')",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: 生成的 TS 里是模板字符串
+    '      throw new Error(`Plugin ${id}: setup() must be synchronous; do not return a Promise`)',
     '    ready.add(id)',
     '  }',
     '}',

@@ -219,7 +219,7 @@ describe('atomic deletion in workerd', () => {
     const owner = await actor(a, 'hooks')
     const id = await team(a, owner)
     const calls: string[] = []
-    const dispose = registerDeletionStep('workspace', {
+    const dispose = registerDeletionStep('workspace', 'test:1', {
       before: async () => {
         calls.push('before')
       },
@@ -247,7 +247,7 @@ describe('atomic deletion in workerd', () => {
     const calls: string[] = []
     let seen: unknown
     const disposers = [
-      registerDeletionStep('workspace', {
+      registerDeletionStep('workspace', 'test:2', {
         execute: async (context) => {
           seen = context
           calls.push('execute')
@@ -257,7 +257,7 @@ describe('atomic deletion in workerd', () => {
           throw new Error('external cleanup failed')
         },
       }),
-      registerDeletionStep('workspace', {
+      registerDeletionStep('workspace', 'test:3', {
         after: async () => {
           const row = await a.db.query.organization.findFirst({
             where: (o, { eq }) => eq(o.id, id),
@@ -393,7 +393,7 @@ describe('atomic deletion in workerd', () => {
     const owner = await actor(a, 'before-hook')
     const id = await team(a, owner)
     let executed = false
-    const dispose = registerDeletionStep('workspace', {
+    const dispose = registerDeletionStep('workspace', 'test:4', {
       before: async () => {
         throw new Error('provider refused')
       },

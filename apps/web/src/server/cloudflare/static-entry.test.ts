@@ -71,9 +71,13 @@ const STATIC: Record<string, { body: string; headers: Record<string, string> }> 
   },
 }
 
+/** 衍生站开启单页回退（assets.not_found_handling = single-page-application）时，未知路径也返回 index.html 与 200 */
+const SPA_PREFIX = '/w/'
+
 const assets = {
   fetch: async (request: Request) => {
-    const hit = STATIC[new URL(request.url).pathname]
+    const path = new URL(request.url).pathname
+    const hit = STATIC[path.startsWith(SPA_PREFIX) ? '/' : path]
     return hit
       ? new Response(hit.body, { headers: hit.headers })
       : new Response('Not found', { status: 404 })
@@ -169,32 +173,43 @@ describe('Worker 入口的静态路径', () => {
     `)
   })
 
-  it('静态命中输出一行 http.static，带首次调用标志与分段计时，不含查询串', async () => {
+  const staticLines = (calls: unknown[][]) =>
+    calls
+      .map(([value]) => JSON.parse(String(value)))
+      .filter((entry) => entry.event === 'http.static')
+
+  it('静态命中输出一行 http.static，只有状态、首次调用标志与分段计时，不记地址', async () => {
     const info = vi.spyOn(console, 'log').mockImplementation(() => undefined)
     await call('/about?token=secret')
-    const line = info.mock.calls
-      .map(([value]) => JSON.parse(String(value)))
-      .find((entry) => entry.event === 'http.static')
+    const [line, ...rest] = staticLines(info.mock.calls)
+    expect(rest).toEqual([])
     expect(line).toMatchObject({
-      method: 'GET',
-      source: 'asset',
-      path: '/about',
       status: 200,
       coldStart: expect.any(Boolean),
       assetMs: expect.any(Number),
       headersMs: expect.any(Number),
     })
-    expect(JSON.stringify(line)).not.toContain('secret')
+    for (const key of ['path', 'url', 'method', 'source']) expect(line).not.toHaveProperty(key)
+    expect(JSON.stringify(info.mock.calls)).not.toMatch(/\/about|secret/)
   })
 
-  it('项目闸门直接返回的响应只记来源，不记带令牌的原始路径', async () => {
+  it('单页回退返回 index.html 时，日志不出现请求路径', async () => {
+    const info = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const response = await call(`${SPA_PREFIX}share-token-123`)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe(STATIC['/']?.body)
+    const [line] = staticLines(info.mock.calls)
+    expect(line).toMatchObject({ status: 200 })
+    expect(line).not.toHaveProperty('path')
+    expect(JSON.stringify(info.mock.calls)).not.toContain('share-token')
+  })
+
+  it('项目闸门直接返回的响应同样不记带令牌的原始路径', async () => {
     const info = vi.spyOn(console, 'log').mockImplementation(() => undefined)
     const response = await call('/s/share-token-123')
     expect(response.status).toBe(302)
-    const line = info.mock.calls
-      .map(([value]) => JSON.parse(String(value)))
-      .find((entry) => entry.event === 'http.static')
-    expect(line).toMatchObject({ source: 'gate', status: 302 })
+    const [line] = staticLines(info.mock.calls)
+    expect(line).toMatchObject({ status: 302 })
     expect(line).not.toHaveProperty('path')
     expect(JSON.stringify(info.mock.calls)).not.toContain('share-token')
   })

@@ -316,17 +316,31 @@ export function eagerFailures(name, { groups, missingMaps }, dynamicOnly = []) {
   return failures
 }
 
-/** 本 Worker 自己导出的 Durable Object / Workflow 类名（没有 script_name 的绑定），顶层与各环境取并集 */
-export function localClassNames(config) {
-  const names = new Set()
-  for (const section of [config, ...Object.values(config.env ?? {})]) {
-    for (const binding of [
-      ...(section.durable_objects?.bindings ?? []),
-      ...(section.workflows ?? []),
-    ])
-      if (binding.class_name && !binding.script_name) names.add(binding.class_name)
+/**
+ * wrangler 配置里由本 Worker 自己导出类的绑定：顶层与每个 env.* 环境中没有 script_name 的 Durable Object 与 Workflow。
+ * 这两类绑定不随环境继承，各环境分别列出；带 script_name 的指向别的 Worker 导出的类，不归本 Worker 检查。
+ */
+export function localClassBindings(config) {
+  const found = []
+  for (const [env, section] of [['顶层', config], ...Object.entries(config.env ?? {})]) {
+    for (const binding of section.durable_objects?.bindings ?? [])
+      if (binding.class_name && !binding.script_name)
+        found.push({
+          env,
+          kind: 'Durable Object',
+          binding: binding.name,
+          className: binding.class_name,
+        })
+    for (const binding of section.workflows ?? [])
+      if (binding.class_name && !binding.script_name)
+        found.push({
+          env,
+          kind: 'Workflow',
+          binding: binding.binding,
+          className: binding.class_name,
+        })
   }
-  return names
+  return found
 }
 
 /** 入口模块的具名导出（跟随入口里的 `export *`），即 Worker 的公开接口 */
@@ -347,28 +361,45 @@ export function entryExports(dir, main) {
   return names
 }
 
-/** 入口具名导出只能是本 Worker 绑定的类：函数等内部接口经 `export *` 漏到入口时失败 */
-export function exportFailures(name, exported, classes) {
-  return [...exported]
-    .filter((exportName) => !classes.has(exportName))
-    .map((exportName) => ({
-      kind: 'exports',
-      message: `${name} 入口具名导出了 ${exportName}，它不是本 Worker 绑定（无 script_name）的 Durable Object / Workflow 类。入口的具名导出就是 Worker 的公开接口：插件的 workerExports / jobs 入口只导出类，初始化函数等从内部模块导入（如 @saas/platform/cloudflare/worker-setup）`,
-    }))
+/**
+ * 构建产物入口的具名导出与本地类绑定逐一核对：每个环境的每个本地绑定，入口都要具名导出它的类（default 导出不算，
+ * 部署时 wrangler 按类名找）；反过来，入口具名导出只能是这些类，函数等内部接口经 `export *` 漏到入口时失败。
+ */
+export function exportFailures(name, exported, bindings) {
+  const failures = []
+  for (const { env, kind, binding, className } of bindings)
+    if (!exported.has(className))
+      failures.push({
+        kind: 'exports',
+        message:
+          `${name} 的 wrangler 配置（${env === '顶层' ? '顶层' : `环境 ${env}`}）里 ${kind} 绑定 ${binding} 使用类 ${className}，但构建产物入口没有具名导出它，部署会失败。` +
+          `改法：在插件的 ${name === 'web' ? 'entries.workerExports' : 'entries.jobs'} 入口写 \`export class ${className}\` 或 \`export { ${className} } from './…'\`（不要只用 export default，\`export *\` 不转发 default）；类由另一个 Worker 导出时，给绑定加 script_name`,
+      })
+  const classes = new Set(bindings.map(({ className }) => className))
+  for (const exportName of exported)
+    if (!classes.has(exportName))
+      failures.push({
+        kind: 'exports',
+        message: `${name} 入口具名导出了 ${exportName}，它不是本 Worker 绑定（无 script_name）的 Durable Object / Workflow 类。入口的具名导出就是 Worker 的公开接口：插件的 workerExports / jobs 入口只导出类，初始化函数等从内部模块导入（如 @saas/platform/cloudflare/worker-setup）`,
+      })
+  return failures
 }
 
-/** 部署配置与入口：web 读构建生成的 wrangler.json，jobs 读 wrangler.jsonc 与构建产物 */
+/**
+ * 部署入口与 wrangler 配置：web 的入口取 Vite 写出的 wrangler.json（只含构建时的环境），jobs 的入口是构建产物；
+ * 类绑定按源码 wrangler.jsonc 读（含顶层与全部 env.* 环境）
+ */
 export function deployedEntry(worker, workerRoot = join(root, worker.dir)) {
   const outDir = join(workerRoot, worker.outDir)
+  const config = parseJsonc(readFileSync(join(workerRoot, 'wrangler.jsonc'), 'utf8'))
   if (worker.config) {
     const configPath = join(workerRoot, worker.config)
-    const config = JSON.parse(readFileSync(configPath, 'utf8'))
-    const main = relative(outDir, resolve(dirname(configPath), config.main))
+    const built = JSON.parse(readFileSync(configPath, 'utf8'))
+    const main = relative(outDir, resolve(dirname(configPath), built.main))
       .split('\\')
       .join('/')
     return { outDir, main, config }
   }
-  const config = parseJsonc(readFileSync(join(workerRoot, 'wrangler.jsonc'), 'utf8'))
   return { outDir, main: relative(outDir, join(workerRoot, worker.script)), config }
 }
 
@@ -508,7 +539,7 @@ if (isMain(import.meta.url)) {
       ...(worker.dynamicOnly
         ? eagerFailures(name, eagerSourceGroups(dir, main), worker.dynamicOnly)
         : []),
-      ...exportFailures(name, entryExports(dir, main), localClassNames(config)),
+      ...exportFailures(name, entryExports(dir, main), localClassBindings(config)),
     ]
     if (failures.length > 0) failed = true
     for (const { message } of failures) console.error(`Worker 预算检查失败：${message}`)

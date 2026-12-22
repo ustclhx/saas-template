@@ -82,13 +82,10 @@ export default {
           const assetMs = Date.now() - assetStarted
           if (before) {
             const headersStarted = Date.now()
-            const response = await withStaticSecurityHeaders(before.response, security)
+            const response = await withStaticSecurityHeaders(before, security)
             response.headers.set('x-request-id', context.requestId)
-            // 不记原始地址（分享令牌等可能在路径里）：静态资源记实际查到的公开资源路径，项目闸门的响应不记路径
+            // 不记地址：分享令牌等可能在路径里，单页回退返回 index.html 时原始路径也不是资源文件
             log.info('http.static', {
-              method: request.method,
-              source: before.source,
-              ...(before.source === 'asset' ? { path: before.path } : {}),
               status: response.status,
               coldStart,
               assetMs,

@@ -36,14 +36,28 @@ export interface DeletionStep {
    */
   readonly after?: (context: DeletionContext) => Promise<void>
 }
-const steps: Record<DeletionKind, DeletionStep[]> = { account: [], workspace: [] }
-/** Register once at application startup; the returned disposer is useful in tests. */
-export function registerDeletionStep(kind: DeletionKind, step: DeletionStep): () => void {
-  steps[kind].push(step)
+// 按登记编号保存：同一编号再次登记时原位覆盖（顺序不变），插件初始化失败后重试或重复执行只留一份
+const steps: Record<DeletionKind, Map<string, DeletionStep>> = {
+  account: new Map(),
+  workspace: new Map(),
+}
+/**
+ * 应用启动（或 Worker 插件 setup）时登记。`id` 在同一 kind 内唯一，约定以插件编号开头（如 `studio:works`）；
+ * 同一 `id` 再次登记覆盖原步骤并保持原位置。返回的撤销函数供测试使用，只撤销本次登记的步骤。
+ */
+export function registerDeletionStep(
+  kind: DeletionKind,
+  id: string,
+  step: DeletionStep,
+): () => void {
+  steps[kind].set(id, step)
   return () => {
-    const index = steps[kind].indexOf(step)
-    if (index >= 0) steps[kind].splice(index, 1)
+    if (steps[kind].get(id) === step) steps[kind].delete(id)
   }
+}
+/** 已登记的步骤编号（按登记顺序），供测试核对重试后的登记结果 */
+export function deletionStepIds(kind: DeletionKind): readonly string[] {
+  return [...steps[kind].keys()]
 }
 interface Options {
   readonly cleanupShareCards?: CleanupWorkspaceShareCards | undefined
@@ -256,7 +270,7 @@ export async function deleteTeamWorkspace(
     actorUserId: fresh.user.id,
     workspaceIds: [workspaceId],
   }
-  const registered = [...steps.workspace, ...(options.additionalSteps ?? [])]
+  const registered = [...steps.workspace.values(), ...(options.additionalSteps ?? [])]
   for (const step of registered) await step.before?.(context)
   const keys = await options.db.$client.begin(async (sql) => {
     await sql`select pg_advisory_xact_lock(hashtextextended(${`owner:${fresh.user.id}`},0))`
@@ -327,7 +341,7 @@ export async function deleteAccount(options: Options) {
     actorUserId: fresh.user.id,
     workspaceIds: [fresh.user.id],
   }
-  const registered = [...steps.account, ...(options.additionalSteps ?? [])]
+  const registered = [...steps.account.values(), ...(options.additionalSteps ?? [])]
   // 前置步骤会在支付平台取消订阅，数据库回滚也撤不回，所以先查一遍再做；事务内拿锁后再查，防并发变更
   await assertNotSoleOwner(options.db.$client, fresh.user.id)
   for (const step of registered) await step.before?.(context)
