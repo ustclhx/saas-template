@@ -122,11 +122,19 @@ test('启用：生成文件导入启用插件入口，Worker 只导出类模块�
   const worker = files[GENERATED_FILES.worker]
   // fetch 前置处理由入口按需加载，不能 `export *`：否则静态请求也要求值它们（Worker 入口顶层只导出类模块）
   assert.doesNotMatch(worker, /export \*/)
-  // 生成文件头注释与空行之后只有类模块的 `export *`
+  // 生成文件头注释与空行之后：共享初始化从内部模块导入（不转发），只 `export *` 类模块
   assert.deepEqual(files[GENERATED_FILES.workerExports].split('\n').slice(2), [
+    "import { setWorkerSetup } from '@saas/platform/cloudflare/worker-setup'",
     "export * from '../../../plugins/cf-only/src/worker-exports.ts'",
     '',
+    "setWorkerSetup(async () => (await import('./plugins.worker.gen.ts')).setupWorkerPlugins())",
+    '',
   ])
+  // 登记副作用不在模块顶层：只在 setupWorkerPlugins 里逐个插件执行 setup，成功的不重复
+  assert.match(
+    worker,
+    /export function setupWorkerPlugins\(\): void \{\n {2}for \(const \{ id, entry \} of plugins\) \{\n {4}if \(ready\.has\(id\) \|\| !entry\?\.setup\) continue\n {4}entry\.setup\(\)\n {4}ready\.add\(id\)/,
+  )
   assert.match(
     worker,
     /\{ id: 'cf-only', entry: cfOnlyWorker, bindings: \[\{ name: 'AGENT', kind: 'durable_object' \}\] \}/,
@@ -174,7 +182,7 @@ test('关闭：生成文件不含任何插件导入，注册列表为空', async
   const files = renderPluginFiles(root, plugins)
   for (const [path, content] of Object.entries(files)) {
     assert.doesNotMatch(content, /plugins\/(both|cf-only)/, path)
-    if (path === GENERATED_FILES.workerExports) assert.match(content, /\nexport \{\}\n$/, path)
+    if (path === GENERATED_FILES.workerExports) assert.doesNotMatch(content, /^export /m, path)
     else if (path.endsWith('.ts')) assert.match(content, /= \[\]\n/, path)
   }
 })
@@ -201,7 +209,7 @@ test('Studio 启停控制 Cloudflare 与 Node 的注册入口和文案', async (
   }
 })
 
-test('工具扩展点随 Cloudflare agents 启用，随注册表加载登记，Durable Object 首轮对话前也能按需加载', async () => {
+test('工具扩展点随 Cloudflare agents 启用，在共享初始化里登记，Durable Object 首轮对话前也能按需完成', async () => {
   const loaded = await loadPluginManifests(root)
   const other = loaded.find(({ manifest }) => manifest.id === 'cf-only')
   const agents = {
@@ -219,15 +227,19 @@ test('工具扩展点随 Cloudflare agents 启用，随注册表加载登记，D
 
   assert.match(files[GENERATED_FILES.web], /import \* as bothAgentTools from /)
   assert.match(files[GENERATED_FILES.web], /\{ id: 'both', entry: bothAgentTools \}/)
+  // 工具登记在共享初始化里（首个动态请求与实例首轮对话前共用），不在模块顶层
+  const worker = files[GENERATED_FILES.worker]
   assert.match(
-    files[GENERATED_FILES.worker],
-    /registerPluginAgentTools\(agentToolPlugins, plugins\)/,
+    worker,
+    /export function setupWorkerPlugins\(\): void \{\n {2}if \(!ready\.has\(':agent-tools'\)\) \{\n {4}registerPluginAgentTools\(agentToolPlugins, plugins\)/,
   )
-  // 实例不经入口 fetch：类模块登记注册表的加载函数，入口顶层仍只导出类
+  assert.doesNotMatch(worker, /^registerPluginAgentTools/m)
+  // 实例不经入口 fetch：类模块登记共享初始化，入口顶层仍只导出类
   assert.deepEqual(files[GENERATED_FILES.workerExports].split('\n').slice(2), [
-    "import { setAgentWorkerSetup } from '../../../plugins/cf-only/src/worker-exports.ts'",
+    "import { setWorkerSetup } from '@saas/platform/cloudflare/worker-setup'",
     "export * from '../../../plugins/cf-only/src/worker-exports.ts'",
-    "setAgentWorkerSetup(() => import('./plugins.worker.gen.ts'))",
+    '',
+    "setWorkerSetup(async () => (await import('./plugins.worker.gen.ts')).setupWorkerPlugins())",
     '',
   ])
   assert.doesNotMatch(files[GENERATED_FILES.webNode], /agentToolPlugins/)

@@ -22,15 +22,30 @@ export * from './plugins.worker-exports.gen.ts'
 
 type DynamicModule = typeof import('./server/cloudflare/dynamic.ts')
 
-/** 动态处理模块；加载失败不缓存，下一个动态请求重新加载 */
+/** 动态处理模块装载失败（模块求值或共享初始化）：不论原错误是什么都返回 500，与请求处理阶段的业务错误区分 */
+class DynamicLoadError extends Error {
+  constructor(cause: unknown) {
+    super('Dynamic handler failed to load', { cause })
+  }
+}
+
+/**
+ * 动态处理模块：导入成功后调用一次 setupDynamic（插件登记），只缓存成功结果与进行中的装载。
+ * setupDynamic 抛错时下一个动态请求重试；模块求值本身抛错会被运行时记住，同一隔离环境内重试仍失败，
+ * 要等新实例或修复后重新发布，所以 dynamic.ts 的导入链不在模块顶层做会抛错的登记（插件写在 WorkerPluginModule.setup）。
+ */
 let dynamicModule: Promise<DynamicModule> | undefined
 
 function loadDynamic(): Promise<DynamicModule> {
-  dynamicModule ??= import('./server/cloudflare/dynamic.ts').catch((error: unknown) => {
-    dynamicModule = undefined
-    log.error('http.dynamic_load_failed', { error })
-    throw error
-  })
+  dynamicModule ??= import('./server/cloudflare/dynamic.ts')
+    .then((dynamic) => {
+      dynamic.setupDynamic()
+      return dynamic
+    })
+    .catch((error: unknown) => {
+      dynamicModule = undefined
+      throw new DynamicLoadError(error)
+    })
   return dynamicModule
 }
 
@@ -63,16 +78,17 @@ export default {
           // 静态 HTML 不使用运行时绑定；只有动态请求因校验失败返回 500。项目可用 staticFirst 关闭。
           // Workers 里 Date.now() 只在 I/O 后前进，下面的分段计时反映等待（取资源、加载模块），不含纯 CPU 时间。
           const assetStarted = Date.now()
-          const asset = await responseBeforeRuntime(request, { env, envValid: !invalid })
+          const before = await responseBeforeRuntime(request, { env, envValid: !invalid })
           const assetMs = Date.now() - assetStarted
-          if (asset) {
+          if (before) {
             const headersStarted = Date.now()
-            const response = await withStaticSecurityHeaders(asset, security)
+            const response = await withStaticSecurityHeaders(before.response, security)
             response.headers.set('x-request-id', context.requestId)
-            // 只记录方法与路径：查询串可能带令牌
+            // 不记原始地址（分享令牌等可能在路径里）：静态资源记实际查到的公开资源路径，项目闸门的响应不记路径
             log.info('http.static', {
               method: request.method,
-              path: url.pathname,
+              source: before.source,
+              ...(before.source === 'asset' ? { path: before.path } : {}),
               status: response.status,
               coldStart,
               assetMs,
@@ -103,7 +119,9 @@ export default {
           })
         } catch (error) {
           // 包装器已经捕获异常；返回无敏感细节的响应与请求 ID，便于管理员验收定位。
-          log.error('http.unhandled', { error })
+          if (error instanceof DynamicLoadError)
+            log.error('http.dynamic_load_failed', { error: error.cause })
+          else log.error('http.unhandled', { error })
           if (error instanceof AppError) {
             const { status, body } = toErrorResponse(error)
             return Response.json(body, {

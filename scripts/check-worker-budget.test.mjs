@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -12,6 +12,9 @@ import {
   bytesBySource,
   eagerFailures,
   eagerSourceGroups,
+  entryExports,
+  exportFailures,
+  localClassNames,
   measure,
   PLATFORM_SIZE_KIB,
   parseWorkerBundle,
@@ -186,20 +189,36 @@ test('上限文件：仓库内的值有效，写错形状时报出是哪个 Work
   assert.deepEqual(readBudgets(file), { web: null, jobs: null })
 })
 
-test('web 入口的静态导入闭包不跟 import()，动态专用的包出现在顶层即失败并指出所在产物', () => {
+/** 产物目录夹具：每块写代码与 source map（sources 为 null 时不写 map） */
+function chunks(t) {
   const dir = mkdtempSync(join(tmpdir(), 'worker-eager-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
   mkdirSync(join(dir, 'assets'))
-  const chunk = (file, code, sources) => {
-    writeFileSync(join(dir, file), code)
-    writeFileSync(join(dir, `${file}.map`), JSON.stringify({ version: 3, sources, mappings: '' }))
+  return {
+    dir,
+    chunk(file, code, sources) {
+      writeFileSync(join(dir, file), code)
+      if (sources)
+        writeFileSync(
+          join(dir, `${file}.map`),
+          JSON.stringify({ version: 3, sources, mappings: '' }),
+        )
+    },
   }
+}
+
+test('web 入口的静态导入闭包不跟 import()，动态专用的包出现在顶层即失败并给出源文件与导入链', (t) => {
+  const { dir, chunk } = chunks(t)
   chunk(
     'index.js',
     'import { a } from "./assets/env.js";\nexport * from "./assets/classes.js";\n' +
       'const d = () => import("./assets/dynamic.js");',
     ['../../src/server.ts'],
   )
-  chunk('assets/env.js', 'import "./zod.js";export const a = 1', ['../../../node_modules/zod/a.js'])
+  chunk('assets/env.js', 'import "./zod.js";export const a = 1', [
+    '../../../src/server/cloudflare/env.ts',
+    '../../../node_modules/zod/a.js',
+  ])
   chunk('assets/zod.js', '', ['../../../node_modules/zod/b.js'])
   chunk('assets/classes.js', '', [
     '../../../node_modules/.pnpm/agents@1.0.0/node_modules/agents/x.js',
@@ -208,17 +227,79 @@ test('web 入口的静态导入闭包不跟 import()，动态专用的包出现�
   chunk('assets/auth.js', '', [
     '../../../node_modules/.pnpm/better-auth@1.7.7/node_modules/better-auth/a.js',
   ])
+  // 打包器运行时辅助块没有 source map，不算缺映射
+  chunk('assets/rolldown-runtime-abc.js', 'export const r = 1', null)
+  writeFileSync(
+    join(dir, 'index.js'),
+    `import { r } from "./assets/rolldown-runtime-abc.js";\n${readFileSync(join(dir, 'index.js'), 'utf8')}`,
+  )
 
-  const groups = eagerSourceGroups(dir)
-  assert.deepEqual([...groups.keys()].sort(), ['agents', 'src/server.ts', 'zod'])
-  assert.deepEqual(eagerFailures('web', groups, WEB_DYNAMIC_ONLY), [])
+  const eager = eagerSourceGroups(dir)
+  assert.deepEqual(
+    [...eager.groups.keys()].sort(),
+    ['agents', 'src/server', 'src/server.ts', 'zod'].sort(),
+  )
+  assert.deepEqual(eager.missingMaps, [])
+  assert.deepEqual(eagerFailures('web', eager, WEB_DYNAMIC_ONLY), [])
   assert.deepEqual(WORKERS.web.dynamicOnly, WEB_DYNAMIC_ONLY)
 
-  // 入口顶层直接导入认证块：报出包名与所在产物
-  writeFileSync(join(dir, 'index.js'), 'import "./assets/auth.js";')
+  // 经中间块用压缩写法导入认证块：报出包名、源文件与入口到它的导入链
+  writeFileSync(join(dir, 'assets/env.js'), 'import{a as b}from"./auth.js";export const a=1')
   const [failure, ...rest] = eagerFailures('web', eagerSourceGroups(dir), WEB_DYNAMIC_ONLY)
   assert.equal(rest.length, 0)
   assert.equal(failure.kind, 'eager')
-  assert.match(failure.message, /web 入口顶层静态导入了 better-auth（在 assets\/auth\.js）/)
+  assert.match(
+    failure.message,
+    /web 入口顶层静态导入了 better-auth（源文件 [^）]*better-auth\/a\.js）/,
+  )
+  assert.match(
+    failure.message,
+    /导入链：index\.js（[^）]*\/src\/server\.ts） → assets\/env\.js（[^）]*\/src\/server\/cloudflare\/env\.ts） → assets\/auth\.js/,
+  )
   assert.match(failure.message, /server\/cloudflare\/dynamic\.ts/)
+})
+
+test('字符串与模板字符串里的导入文本不算静态导入；缺 source map 的块明确报错', (t) => {
+  const { dir, chunk } = chunks(t)
+  chunk(
+    'index.js',
+    'const doc = `\nimport "./assets/auth.js";\nexport * from "./assets/auth.js"\n`;\n' +
+      'const s = \'import "./assets/auth.js"\';\nimport "./assets/plain.js";',
+    ['../../src/server.ts'],
+  )
+  chunk('assets/auth.js', '', [
+    '../../../node_modules/.pnpm/better-auth@1.7.7/node_modules/better-auth/a.js',
+  ])
+  chunk('assets/plain.js', 'export const p = 1', null)
+  const eager = eagerSourceGroups(dir)
+  assert.equal(eager.groups.has('better-auth'), false)
+  assert.deepEqual(eager.missingMaps, ['assets/plain.js'])
+  const failures = eagerFailures('web', eager, WEB_DYNAMIC_ONLY)
+  assert.equal(failures.length, 1)
+  assert.match(failures[0].message, /assets\/plain\.js 没有 source map/)
+})
+
+test('入口具名导出只能是本 Worker 绑定的类，跟随入口的 export *', (t) => {
+  const { dir, chunk } = chunks(t)
+  chunk(
+    'index.js',
+    'export * from "./assets/classes.js";\nclass Local {}\nexport { Local as RoomObject };\n' +
+      'export default { fetch() {} }',
+    [],
+  )
+  chunk('assets/classes.js', 'export class AgentConversation {}\nexport function setup() {}', [])
+  const classes = localClassNames({
+    durable_objects: { bindings: [{ name: 'A', class_name: 'AgentConversation' }] },
+    workflows: [{ binding: 'W', class_name: 'Remote', script_name: 'jobs' }],
+    env: {
+      production: { durable_objects: { bindings: [{ name: 'R', class_name: 'RoomObject' }] } },
+    },
+  })
+  assert.deepEqual([...classes].sort(), ['AgentConversation', 'RoomObject'])
+  const exported = entryExports(dir, 'index.js')
+  assert.deepEqual([...exported].sort(), ['AgentConversation', 'RoomObject', 'setup'])
+  const failures = exportFailures('web', exported, classes)
+  assert.equal(failures.length, 1)
+  assert.equal(failures[0].kind, 'exports')
+  assert.match(failures[0].message, /web 入口具名导出了 setup，它不是本 Worker 绑定/)
 })

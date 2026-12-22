@@ -166,24 +166,6 @@ describe('definePlugin', () => {
     ])
     expect(() => definePlugin(bad)).toThrow(PluginConfigError)
   })
-
-  it('requires workerExports when the plugin binds a web Durable Object class', () => {
-    const durable = {
-      id: 'room',
-      targets: ['cloudflare'],
-      entries: { worker: 'src/worker/index.ts' },
-      bindings: { web: [{ name: 'ROOM', kind: 'durable_object', className: 'RoomObject' }] },
-    } satisfies PluginManifest
-    expect(pluginManifestIssues(durable)).toEqual([
-      'plugin room: entries binds a web durable_object but lacks workerExports (move the class exports out of the worker entry into that module)',
-    ])
-    expect(
-      pluginManifestIssues({
-        ...durable,
-        entries: { ...durable.entries, workerExports: 'src/worker/exports.ts' },
-      }),
-    ).toEqual([])
-  })
 })
 
 describe('pluginsForTarget', () => {

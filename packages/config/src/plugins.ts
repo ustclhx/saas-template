@@ -163,16 +163,6 @@ export function pluginManifestIssues(manifest: PluginManifest): string[] {
   if (manifest.entries?.webNode !== undefined || manifest.entries?.jobsNode !== undefined)
     if (!manifest.targets?.includes('node'))
       at('entries', "declares Node entries but targets lacks 'node'")
-  // Web Worker 入口只 `export *` workerExports；Durable Object 类留在 worker 入口里不会被导出，部署时 wrangler 才报错
-  if (
-    manifest.entries?.worker !== undefined &&
-    manifest.entries.workerExports === undefined &&
-    manifest.bindings?.web?.some((binding) => binding.kind === 'durable_object')
-  )
-    at(
-      'entries',
-      'binds a web durable_object but lacks workerExports (move the class exports out of the worker entry into that module)',
-    )
   if (manifest.messages !== undefined && !relativePath(manifest.messages))
     at('messages', 'must be a relative path')
   if (manifest.adminMessages !== undefined && manifest.adminMessages !== PLUGIN_ADMIN_MESSAGES_DIR)

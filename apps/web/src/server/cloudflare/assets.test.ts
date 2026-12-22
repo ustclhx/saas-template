@@ -19,8 +19,10 @@ function setup(gate: Partial<ProjectGate> = {}) {
   }
   return {
     fetch,
-    run: (url: string, envValid = true) =>
-      responseBeforeRuntime(new Request(url), { env, envValid }, project),
+    run: async (url: string, envValid = true) =>
+      (await responseBeforeRuntime(new Request(url), { env, envValid }, project))?.response ?? null,
+    lookup: (url: string) =>
+      responseBeforeRuntime(new Request(url), { env, envValid: true }, project),
   }
 }
 
@@ -78,5 +80,24 @@ describe('静态资源前的项目闸门', () => {
     expect(fetch).not.toHaveBeenCalled()
     expect((await run('https://a.example/gone', false))?.status).toBe(404)
     expect(await (await run('https://a.example/about', true))?.text()).toBe('site-a')
+  })
+
+  it('只给日志静态资源的实际路径；闸门响应不带路径（原始地址可能含令牌）', async () => {
+    const { lookup } = setup({
+      gateProjectRequest: (request) => {
+        const url = new URL(request.url)
+        if (url.pathname.startsWith('/s/')) return Response.redirect('https://a.example/about', 302)
+        if (url.hostname !== 'b.example') return undefined
+        url.pathname = `/sites/b${url.pathname}`
+        return new Request(url, request)
+      },
+    })
+    const gated = await lookup('https://a.example/s/share-token-123')
+    expect(gated?.source).toBe('gate')
+    expect(JSON.stringify(gated && { ...gated, response: undefined })).not.toContain('share-token')
+    expect(await lookup('https://b.example/about')).toMatchObject({
+      source: 'asset',
+      path: '/sites/b/about',
+    })
   })
 })

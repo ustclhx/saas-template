@@ -43,7 +43,7 @@ import {
   type OperationsQueueMessage,
 } from '../../features/notifications/operations.ts'
 import { createPluginAiWorkflow, runPluginFetch } from '../../features/plugins/extensions.ts'
-import workerPlugins from '../../plugins.worker.gen.ts'
+import workerPlugins, { setupWorkerPlugins } from '../../plugins.worker.gen.ts'
 import { createWebAuth } from '../auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from '../auth-email.ts'
 import { renderPage } from '../render.ts'
@@ -127,6 +127,14 @@ async function logged(request: Request, handle: () => Promise<Response>): Promis
 // 交给 TanStack Start 的仍是原始地址，语言前缀由路由器的 rewrite 去掉（与 SSR 后的客户端一致）
 function localized(request: Request): Promise<Response> {
   return localizeRequest(request, getWebRuntime(), () => startHandler(request))
+}
+
+/**
+ * 入口导入本模块成功后调用一次（只缓存成功）：插件登记等可能失败、允许重试的副作用放在这里，不放模块顶层。
+ * 与类实例的共享初始化（@saas/platform/cloudflare/worker-setup）共用 setupWorkerPlugins，已成功的步骤不重复。
+ */
+export function setupDynamic(): void {
+  setupWorkerPlugins()
 }
 
 /** 环境校验已通过的动态请求：装配本请求的运行时，交给插件、各闸门与 TanStack Start。 */

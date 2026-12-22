@@ -1,6 +1,7 @@
 import { AIChatAgent, type OnChatMessageOptions } from '@cloudflare/ai-chat'
 import { DEFAULT_TOKENS_PER_CHAR, type Pricing } from '@saas/ai'
 import { aiAgentTurn, scoped } from '@saas/db'
+import { workerSetup } from '@saas/platform/cloudflare/worker-setup'
 import { AppError, toErrorResponse } from '@saas/shared'
 import { utcDay } from '@saas/shared/bulk-job'
 import { log } from '@saas/shared/log'
@@ -36,7 +37,6 @@ import { agentsConfig } from './config.ts'
 import { type AgentEnv, createAgentTurnDeps } from './deps.ts'
 import { type OpenTurnStore, runAgentTurn } from './runner.ts'
 import { createToolServices } from './services.ts'
-import { agentWorkerSetup } from './setup.ts'
 
 // 每个 agent 对话一个实例（openspec add-ai-agents 决策 1），实例名为 PG ai_conversation.id。
 // 本文件是 Agents SDK 的适配层（决策 10）：身份比对（3.2）、开放轮次存储、chatRecovery 与 SDK 钩子；
@@ -166,8 +166,8 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     const owner = this.owner()
     const conversationId = this.ctx.id.name
     if (!owner || !conversationId) throw rejection(new AppError('FORBIDDEN', 'Forbidden'))
-    // 工具与插件工作流的注册表在实例所在隔离环境里可能尚未加载（setup.ts）
-    await agentWorkerSetup()
+    // 实例不经 Worker 入口的 fetch：工具与插件工作流的注册表在本隔离环境里可能尚未登记（共享初始化）
+    await workerSetup()
     const deps = this.turnDeps()
     const requestId = options?.requestId ?? crypto.randomUUID()
     // 新一轮开始前先写回已完成的异步任务结果（8.2），模型能在本轮看到

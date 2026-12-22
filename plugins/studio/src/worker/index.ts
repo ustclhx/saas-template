@@ -28,10 +28,13 @@ const invalidate = Object.assign(
   (work: Parameters<typeof invalidateMedia>[0]) => invalidateMany([work]),
   { many: invalidateMany },
 ) satisfies typeof invalidateMedia
-setStudioMediaInvalidator(invalidate)
-registerStudioDeletionSteps(invalidate)
 
 export default {
+  // 登记副作用不放模块顶层（WorkerPluginModule.setup）：由 setupWorkerPlugins 在本隔离环境成功调用一次
+  setup() {
+    setStudioMediaInvalidator(invalidate)
+    registerStudioDeletionSteps(invalidate)
+  },
   async fetch(request, env, ctx) {
     const page = await studioPublicPagesFetch(request, edgeCache(), ctx)
     if (page) return page

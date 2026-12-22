@@ -1,10 +1,13 @@
+import { AppError } from '@saas/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // Worker 入口的静态路径：响应头与入口瘦身（动态处理改为按需加载）之前逐字一致，
-// 静态命中不加载动态处理模块；模块加载失败时返回 500 并记日志，下一个请求重新加载。
+// 静态命中不加载动态处理模块；动态模块的共享初始化失败时返回 500 并记日志，下一个请求重试初始化。
+// 模块求值失败在同一隔离环境内不能恢复，见 entry-workerd.test.ts（原生 workerd，不用可重复执行的模拟工厂）。
 const mocks = vi.hoisted(() => ({
   loads: 0,
-  fail: false,
+  setups: 0,
+  setupError: undefined as unknown,
   envValid: false,
   handle: vi.fn(async () => new Response('dynamic', { status: 200 })),
 }))
@@ -13,9 +16,22 @@ vi.mock('@saas/platform/cloudflare/request-metadata', () => ({
 }))
 vi.mock('./dynamic.ts', () => {
   mocks.loads += 1
-  if (mocks.fail) throw new Error('chunk load failed')
-  return { handleDynamicRequest: mocks.handle }
+  return {
+    setupDynamic: () => {
+      mocks.setups += 1
+      if (mocks.setupError) throw mocks.setupError
+    },
+    handleDynamicRequest: mocks.handle,
+  }
 })
+// 项目闸门：/s/<令牌> 直接跳转（衍生站分享页的常见写法），其余不处理
+vi.mock('../project-gate.ts', () => ({
+  staticFirst: true,
+  gateProjectRequest: (request: Request) =>
+    new URL(request.url).pathname.startsWith('/s/')
+      ? Response.redirect('https://example.test/', 302)
+      : undefined,
+}))
 
 // 只看加载行为的用例把环境校验视为通过
 vi.mock('./env.ts', async (original) => {
@@ -79,7 +95,7 @@ const call = (path: string) =>
   )
 
 afterEach(() => {
-  mocks.fail = false
+  mocks.setupError = undefined
   mocks.envValid = false
   vi.restoreAllMocks()
 })
@@ -161,6 +177,7 @@ describe('Worker 入口的静态路径', () => {
       .find((entry) => entry.event === 'http.static')
     expect(line).toMatchObject({
       method: 'GET',
+      source: 'asset',
       path: '/about',
       status: 200,
       coldStart: expect.any(Boolean),
@@ -168,6 +185,18 @@ describe('Worker 入口的静态路径', () => {
       headersMs: expect.any(Number),
     })
     expect(JSON.stringify(line)).not.toContain('secret')
+  })
+
+  it('项目闸门直接返回的响应只记来源，不记带令牌的原始路径', async () => {
+    const info = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const response = await call('/s/share-token-123')
+    expect(response.status).toBe(302)
+    const line = info.mock.calls
+      .map(([value]) => JSON.parse(String(value)))
+      .find((entry) => entry.event === 'http.static')
+    expect(line).toMatchObject({ source: 'gate', status: 302 })
+    expect(line).not.toHaveProperty('path')
+    expect(JSON.stringify(info.mock.calls)).not.toContain('share-token')
   })
 })
 
@@ -179,22 +208,26 @@ describe('Worker 入口的动态路径', () => {
     expect(mocks.loads).toBe(0)
   })
 
-  it('动态模块加载失败时返回 500 并记日志，下一个请求重新加载', async () => {
+  it('共享初始化失败时一律 500（即使抛的是 4xx AppError）并记日志，下一个请求重试初始化', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     mocks.envValid = true
-    mocks.fail = true
+    mocks.setupError = new AppError('NOT_FOUND', 'Agent not found', { status: 404 })
     const failed = await call('/login')
     expect(failed.status).toBe(500)
     expect(failed.headers.get('x-request-id')).toBe('entry-request')
     const events = error.mock.calls.map(([value]) => JSON.parse(String(value)).event)
     expect(events).toContain('http.dynamic_load_failed')
-    expect(events).toContain('http.unhandled')
+    expect(events).not.toContain('http.unhandled')
 
-    mocks.fail = false
+    mocks.setupError = undefined
     const recovered = await call('/login')
     expect(recovered.status).toBe(200)
     expect(await recovered.text()).toBe('dynamic')
+    expect(mocks.setups).toBe(2)
+    // 成功后只缓存结果，不再初始化
+    await call('/login')
+    expect(mocks.setups).toBe(2)
     expect(mocks.handle).toHaveBeenCalledWith(
       expect.any(Request),
       env,
