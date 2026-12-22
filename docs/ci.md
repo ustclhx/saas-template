@@ -74,7 +74,12 @@
     web 4923 KiB → 5400 KiB，jobs 831 KiB → 950 KiB）；确属必要的增长在同一 PR 调高并在说明里写原因，衍生项目按自己的实测改。
   - **启动耗时**（本机测量，只防严重退化）：同一个包测 3 次取最小值，每次的实测值都打在日志里供看趋势。
     同一包多次测量波动很大（关闭插件的生成项目 jobs 5 次 92–175 ms），贴着实测值设上限会偶发失败，
-    所以 `startupMs` 以平台的 1 秒上限为准留一半安全余量，两个 Worker 都是 500 ms；超过它说明顶层代码已接近会被平台拒绝部署的程度。
+    所以 jobs 的 `startupMs` 以平台的 1 秒上限为准留一半安全余量（500 ms），超过它说明顶层代码已接近会被平台拒绝部署的程度。
+    web 入口顶层只留静态路径的依赖（动态处理按需加载，见下一条），上限收紧到 300 ms（2026-12-22 GitHub 执行机改造前实测
+    155–163 ms，本机改造前后中位数 75 → 63 ms），约为执行机实测的两倍。
+  - **web 入口顶层依赖**（确定值，硬性阻断）：沿 `index.js` 的静态导入（不跟 `import()`）收集各块 source map 的来源包，
+    出现 `WEB_DYNAMIC_ONLY`（better-auth、kysely、stripe、react-dom、TanStack Start 服务端）即失败并指出所在产物。
+    这些依赖只能经 `apps/web/src/server/cloudflare/dynamic.ts` 进入，预渲染静态页命中时新实例不为它们付启动成本。
   - 超限时输出最大的上传模块、按 source map 汇总的来源包（读构建目录里的 `.map`）与启动时自身耗时最多的脚本，
     并上传 `worker-startup-profiles` 剖析文件（拖进 Chrome DevTools 或 VS Code 看火焰图）。
     查谁变大了：在本分支与 main 上分别 `pnpm build && pnpm check:worker-budget --report`（通过预算也列出这些清单，不判失败），对比两份列表。

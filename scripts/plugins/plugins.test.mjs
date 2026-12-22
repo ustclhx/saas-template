@@ -52,7 +52,7 @@ const cfOnly = {
   targets: ['cloudflare'],
   routes: { dir: 'routes', mount: '' },
   messages: 'messages',
-  entries: { web: 'src/web.ts', worker: 'src/worker.ts' },
+  entries: { web: 'src/web.ts', worker: 'src/worker.ts', workerExports: 'src/worker-exports.ts' },
   bindings: { web: [{ name: 'AGENT', kind: 'durable_object', className: 'Agent' }] },
 }
 
@@ -105,7 +105,7 @@ test('读取 plugins/*/plugin.ts，按 id 排序；目录名须与 id 一致', a
   }
 })
 
-test('启用：生成文件导入启用插件入口，Worker / jobs 原样导出具名类，绑定随注册传给运行时校验', async () => {
+test('启用：生成文件导入启用插件入口，Worker 只导出类模块、jobs 原样导出具名类，绑定随注册传给运行时校验', async () => {
   const loaded = await loadPluginManifests(root)
   const notices = []
   const { files, excluded } = await generatePlugins({
@@ -120,7 +120,13 @@ test('启用：生成文件导入启用插件入口，Worker / jobs 原样导出
   assert.match(web, /import cfOnlyWeb from '\.\.\/\.\.\/\.\.\/plugins\/cf-only\/src\/web\.ts'/)
   assert.match(web, /\{ id: 'both', entry: bothWeb \},\n {2}\{ id: 'cf-only', entry: cfOnlyWeb \},/)
   const worker = files[GENERATED_FILES.worker]
-  assert.match(worker, /export \* from '\.\.\/\.\.\/\.\.\/plugins\/cf-only\/src\/worker\.ts'/)
+  // fetch 前置处理由入口按需加载，不能 `export *`：否则静态请求也要求值它们（Worker 入口顶层只导出类模块）
+  assert.doesNotMatch(worker, /export \*/)
+  // 生成文件头注释与空行之后只有类模块的 `export *`
+  assert.deepEqual(files[GENERATED_FILES.workerExports].split('\n').slice(2), [
+    "export * from '../../../plugins/cf-only/src/worker-exports.ts'",
+    '',
+  ])
   assert.match(
     worker,
     /\{ id: 'cf-only', entry: cfOnlyWorker, bindings: \[\{ name: 'AGENT', kind: 'durable_object' \}\] \}/,
@@ -168,7 +174,8 @@ test('关闭：生成文件不含任何插件导入，注册列表为空', async
   const files = renderPluginFiles(root, plugins)
   for (const [path, content] of Object.entries(files)) {
     assert.doesNotMatch(content, /plugins\/(both|cf-only)/, path)
-    if (path.endsWith('.ts')) assert.match(content, /= \[\]\n/, path)
+    if (path === GENERATED_FILES.workerExports) assert.match(content, /\nexport \{\}\n$/, path)
+    else if (path.endsWith('.ts')) assert.match(content, /= \[\]\n/, path)
   }
 })
 
@@ -194,12 +201,16 @@ test('Studio 启停控制 Cloudflare 与 Node 的注册入口和文案', async (
   }
 })
 
-test('工具扩展点随 Cloudflare agents 启用，只在 Worker 启动时登记', async () => {
+test('工具扩展点随 Cloudflare agents 启用，随注册表加载登记，Durable Object 首轮对话前也能按需加载', async () => {
   const loaded = await loadPluginManifests(root)
   const other = loaded.find(({ manifest }) => manifest.id === 'cf-only')
   const agents = {
     dir: other.dir,
-    manifest: { ...other.manifest, id: 'agents', entries: { worker: 'src/worker.ts' } },
+    manifest: {
+      ...other.manifest,
+      id: 'agents',
+      entries: { worker: 'src/worker.ts', workerExports: 'src/worker-exports.ts' },
+    },
   }
   const files = renderPluginFiles(
     root,
@@ -212,6 +223,13 @@ test('工具扩展点随 Cloudflare agents 启用，只在 Worker 启动时登�
     files[GENERATED_FILES.worker],
     /registerPluginAgentTools\(agentToolPlugins, plugins\)/,
   )
+  // 实例不经入口 fetch：类模块登记注册表的加载函数，入口顶层仍只导出类
+  assert.deepEqual(files[GENERATED_FILES.workerExports].split('\n').slice(2), [
+    "import { setAgentWorkerSetup } from '../../../plugins/cf-only/src/worker-exports.ts'",
+    "export * from '../../../plugins/cf-only/src/worker-exports.ts'",
+    "setAgentWorkerSetup(() => import('./plugins.worker.gen.ts'))",
+    '',
+  ])
   assert.doesNotMatch(files[GENERATED_FILES.webNode], /agentToolPlugins/)
   const withoutAgents = renderPluginFiles(root, resolveEnabledPlugins(config({ both: {} }), loaded))
   assert.doesNotMatch(withoutAgents[GENERATED_FILES.web], /agentToolPlugins/)
@@ -322,7 +340,7 @@ test('配置错误与清单路径缺失时失败并指出插件', async () => {
   )
   const missing = [
     {
-      manifest: { ...cfOnly, entries: { web: 'src/missing.ts' } },
+      manifest: { ...cfOnly, entries: { ...cfOnly.entries, web: 'src/missing.ts' } },
       dir: join(root, 'plugins/cf-only'),
     },
   ]
@@ -372,6 +390,7 @@ test('项目删除 Node 入口（只部署 Cloudflare）时不生成 Node 注册
         GENERATED_FILES.styles,
         GENERATED_FILES.web,
         GENERATED_FILES.worker,
+        GENERATED_FILES.workerExports,
       ].sort(),
     )
     for (const path of [

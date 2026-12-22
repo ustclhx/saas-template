@@ -10,12 +10,15 @@ import {
   bundleArgs,
   bundleSizes,
   bytesBySource,
+  eagerFailures,
+  eagerSourceGroups,
   measure,
   PLATFORM_SIZE_KIB,
   parseWorkerBundle,
   readBudgets,
   sourceGroup,
   summarizeProfile,
+  WEB_DYNAMIC_ONLY,
   WORKERS,
 } from './check-worker-budget.mjs'
 
@@ -181,4 +184,41 @@ test('上限文件：仓库内的值有效，写错形状时报出是哪个 Work
   assert.throws(() => readBudgets(file), /jobs 应为 null/)
   writeFileSync(file, JSON.stringify({ web: null, jobs: null }))
   assert.deepEqual(readBudgets(file), { web: null, jobs: null })
+})
+
+test('web 入口的静态导入闭包不跟 import()，动态专用的包出现在顶层即失败并指出所在产物', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'worker-eager-'))
+  mkdirSync(join(dir, 'assets'))
+  const chunk = (file, code, sources) => {
+    writeFileSync(join(dir, file), code)
+    writeFileSync(join(dir, `${file}.map`), JSON.stringify({ version: 3, sources, mappings: '' }))
+  }
+  chunk(
+    'index.js',
+    'import { a } from "./assets/env.js";\nexport * from "./assets/classes.js";\n' +
+      'const d = () => import("./assets/dynamic.js");',
+    ['../../src/server.ts'],
+  )
+  chunk('assets/env.js', 'import "./zod.js";export const a = 1', ['../../../node_modules/zod/a.js'])
+  chunk('assets/zod.js', '', ['../../../node_modules/zod/b.js'])
+  chunk('assets/classes.js', '', [
+    '../../../node_modules/.pnpm/agents@1.0.0/node_modules/agents/x.js',
+  ])
+  chunk('assets/dynamic.js', 'import "./auth.js"', ['../../src/server/cloudflare/dynamic.ts'])
+  chunk('assets/auth.js', '', [
+    '../../../node_modules/.pnpm/better-auth@1.7.7/node_modules/better-auth/a.js',
+  ])
+
+  const groups = eagerSourceGroups(dir)
+  assert.deepEqual([...groups.keys()].sort(), ['agents', 'src/server.ts', 'zod'])
+  assert.deepEqual(eagerFailures('web', groups, WEB_DYNAMIC_ONLY), [])
+  assert.deepEqual(WORKERS.web.dynamicOnly, WEB_DYNAMIC_ONLY)
+
+  // 入口顶层直接导入认证块：报出包名与所在产物
+  writeFileSync(join(dir, 'index.js'), 'import "./assets/auth.js";')
+  const [failure, ...rest] = eagerFailures('web', eagerSourceGroups(dir), WEB_DYNAMIC_ONLY)
+  assert.equal(rest.length, 0)
+  assert.equal(failure.kind, 'eager')
+  assert.match(failure.message, /web 入口顶层静态导入了 better-auth（在 assets\/auth\.js）/)
+  assert.match(failure.message, /server\/cloudflare\/dynamic\.ts/)
 })

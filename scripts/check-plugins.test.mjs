@@ -158,7 +158,7 @@ test('清单中声明的入口必须是文件，路由和文案必须是目录',
     manifests: [
       {
         ...sample,
-        entries: { web: 'missing.ts', worker: 'worker.ts' },
+        entries: { web: 'missing.ts', worker: 'worker.ts', workerExports: 'exports.ts' },
         routes: { dir: 'routes', mount: '' },
         messages: 'messages',
       },
@@ -166,6 +166,7 @@ test('清单中声明的入口必须是文件，路由和文案必须是目录',
     ],
   })
   write('plugins/sample/worker.ts/child.ts', '')
+  write('plugins/sample/exports.ts', '')
   write('plugins/sample/routes', '')
   write('plugins/sample/messages/en/test.json', '{}')
 

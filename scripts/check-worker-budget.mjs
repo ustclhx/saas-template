@@ -18,6 +18,18 @@ export const PLATFORM_SIZE_KIB = 64 * 1024
 export const PLATFORM_STARTUP_MS = 1000
 
 /**
+ * web 入口顶层不能求值的来源包：只能经动态处理模块（apps/web/src/server/cloudflare/dynamic.ts，入口按需 import()）进入，
+ * 预渲染静态页命中时新实例不为它们付启动成本。出现在入口模块的静态导入闭包里即失败。
+ */
+export const WEB_DYNAMIC_ONLY = [
+  'better-auth',
+  'kysely',
+  'stripe',
+  'react-dom',
+  '@tanstack/start-server-core',
+]
+
+/**
  * 两个 Worker 的构建产物：web 用 Vite 生成的部署配置（已打包，no_bundle）；jobs 用 `wrangler deploy --outdir dist`
  * 打好的 dist/index.js 加 --no-bundle，不从源码重新打包（构建缓存命中的干净工作区没有插件生成文件，重新打包会失败）。
  * outDir 是产物目录，其中的 JS 与同名 .map 用于按来源包汇总（上传包里不带 source map）。
@@ -28,6 +40,7 @@ export const WORKERS = {
     config: 'dist/server/wrangler.json',
     script: null,
     outDir: 'dist/server',
+    dynamicOnly: WEB_DYNAMIC_ONLY,
   },
   jobs: { dir: 'apps/jobs', config: null, script: 'dist/index.js', outDir: 'dist' },
 }
@@ -197,6 +210,47 @@ export function sourceTotals(modules, dir) {
   return [...totals].map(([group, size]) => ({ group, size })).sort((a, b) => b.size - a.size)
 }
 
+const STATIC_IMPORT =
+  /(?:^|[;\n}])\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?["'](\.{1,2}\/[^"']+)["']/g
+
+/**
+ * 入口模块的静态导入闭包（不跟 `import()`）里出现的来源包：返回 group → 首个出现它的产物文件。
+ * 按产物目录里的 .map 归类（sourceGroup），没有 source map 的块不计入。
+ */
+export function eagerSourceGroups(dir, main = 'index.js') {
+  const groups = new Map()
+  const seen = new Set()
+  const pending = [main]
+  while (pending.length > 0) {
+    const file = pending.pop()
+    if (seen.has(file) || !existsSync(join(dir, file))) continue
+    seen.add(file)
+    for (const [, specifier] of readFileSync(join(dir, file), 'utf8').matchAll(STATIC_IMPORT))
+      pending.push(
+        relative(dir, resolve(dir, dirname(file), specifier))
+          .split('\\')
+          .join('/'),
+      )
+    if (!existsSync(join(dir, `${file}.map`))) continue
+    const map = JSON.parse(readFileSync(join(dir, `${file}.map`), 'utf8'))
+    for (const source of map.sources ?? []) {
+      const group = sourceGroup(source)
+      if (!groups.has(group)) groups.set(group, file)
+    }
+  }
+  return groups
+}
+
+/** 入口顶层不该出现的来源包（WORKERS.web.dynamicOnly），返回失败说明 */
+export function eagerFailures(name, groups, dynamicOnly = []) {
+  return dynamicOnly
+    .filter((group) => groups.has(group))
+    .map((group) => ({
+      kind: 'eager',
+      message: `${name} 入口顶层静态导入了 ${group}（在 ${groups.get(group)}）：静态请求在新实例上也要求值它。把引入它的导入移进 apps/web/src/server/cloudflare/dynamic.ts 的导入链（入口按需 import()），不要从 src/server.ts 或其静态依赖直接导入`,
+    }))
+}
+
 /** 与上限比较，返回超出项 { kind: 'size' | 'startup', message }（空数组即通过）；budget 为 null 时只检查平台限制 */
 export function budgetFailures(name, { sizeKiB, gzipKiB, startupMs }, budget) {
   const failures = []
@@ -326,10 +380,13 @@ if (isMain(import.meta.url)) {
         `本机启动 ${result.startupMs.toFixed(1)} ms${budget ? ` / 上限 ${budget.startupMs} ms` : ''}` +
         `（${STARTUP_RUNS} 次取最小，各次 ${result.startupRuns.map((ms) => ms.toFixed(1)).join(' / ')} ms）`,
     )
-    const failures = budgetFailures(name, result, budget)
+    const dir = join(root, worker.dir, worker.outDir)
+    const failures = [
+      ...budgetFailures(name, result, budget),
+      ...eagerFailures(name, eagerSourceGroups(dir), worker.dynamicOnly),
+    ]
     if (failures.length > 0) failed = true
     for (const { message } of failures) console.error(`Worker 预算检查失败：${message}`)
-    const dir = join(root, worker.dir, worker.outDir)
     if (report || failures.some(({ kind }) => kind === 'size'))
       explainSize(name, result.sizes, dir, failures.length > 0 ? console.error : console.log)
     if (report || failures.some(({ kind }) => kind === 'startup'))

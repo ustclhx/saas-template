@@ -1,31 +1,25 @@
 import { env as workerEnv } from 'cloudflare:workers'
 import { log } from '@saas/shared/log'
-import { instrumentAgentWithSentry } from '@sentry/cloudflare'
-import { sentryEnabled, sentryOptions } from '@web/server/cloudflare/sentry.ts'
 import { getWebRuntime, pluginUnavailable } from '@web/server/runtime.ts'
 import { routeAgentRequest } from 'agents'
 import { registerAgentDeletionSteps } from '../core/deletion.ts'
 import { agentInstanceCleaner, setAgentInstanceCleaner } from '../instances.ts'
 import { registerPluginAgentTools as registerAgentTools } from '../registry.ts'
-import { AgentConversation as AgentConversationBase } from './agent.ts'
+import type { AgentConversation } from './agent.ts'
 import { authorizeAgentRequest } from './gate.ts'
 import { registerWorkerPlugins } from './services.ts'
 
-// agents 插件的 Worker 入口（openspec add-ai-agents 决策 2、12）：具名导出 Durable Object 类，
-// default 导出 fetch 前置处理，只接管 `/agents/` 前缀。前置处理运行在 web 的请求运行时中
-// （server.ts 的 withWebRuntime），复用站点会话与按请求创建的数据库客户端。
-// Durable Object 中的错误上报 Sentry（任务 4.5）：与 web 相同的选项与开关，本地与未配置 DSN 时不启用
-export const AgentConversation = instrumentAgentWithSentry(
-  (env: Cloudflare.Env) => ({ ...sentryOptions(env), enabled: sentryEnabled(env) }),
-  AgentConversationBase,
-)
+// agents 插件的 Worker 入口（openspec add-ai-agents 决策 2、12）：default 导出 fetch 前置处理，只接管 `/agents/` 前缀，
+// 由 plugins.worker.gen.ts 在首个动态请求时加载。前置处理运行在 web 的请求运行时中
+// （server/cloudflare/dynamic.ts 的 withWebRuntime），复用站点会话与按请求创建的数据库客户端。
+// Durable Object 类在 exports.ts（entries.workerExports），由 Worker 入口启动时导出。
 
 interface AgentsEnv {
-  AGENT_CONVERSATION: DurableObjectNamespace<AgentConversationBase>
+  AGENT_CONVERSATION: DurableObjectNamespace<AgentConversation>
 }
 
 /**
- * 由 plugins.worker.gen.ts 在 Worker 启动时调用一次：汇总插件工具，并登记 Worker 插件注册表
+ * 由 plugins.worker.gen.ts 在加载时调用一次（首个动态请求，或实例首轮对话前经 setup.ts）：汇总插件工具，并登记 Worker 插件注册表
  * （工具 services 中的 AI 任务工作流取自其中，见 services.ts）。
  */
 export function registerPluginAgentTools(

@@ -13,6 +13,8 @@ export const REPO_ROOT = resolve(import.meta.dirname, '../..')
 export const GENERATED_FILES = {
   web: 'apps/web/src/plugins.gen.ts',
   worker: 'apps/web/src/plugins.worker.gen.ts',
+  // Worker 入口顶层 `export *` 的类导出（entries.workerExports）；plugins.worker.gen.ts 由入口按需加载
+  workerExports: 'apps/web/src/plugins.worker-exports.gen.ts',
   webNode: 'apps/web/src/plugins.node.gen.ts',
   // Node 服务端入口（webNode）单独成文件：只由 Node 服务端导入，不能随别名进入浏览器分包
   webNodeServer: 'apps/web/src/plugins.node-server.gen.ts',
@@ -119,7 +121,7 @@ function bindingsLiteral(bindings = []) {
 /**
  * 注册模块：每个列表为 `{ id, entry?, bindings? }`（entry 为入口模块的 default 导出），第一个列表为 default 导出。
  * 列表声明 `bindings`（web / jobs）时，声明了该侧绑定但没有入口的插件也在列表中，供运行时校验绑定；
- * `reexport` 时另 `export *` 入口的具名导出（Durable Object / Workflow 类等，由 Worker 入口原样导出）。
+ * `reexport` 时另 `export *` 入口的具名导出（jobs 的 Workflow 类等，由 jobs Worker 入口原样导出；web 的类导出见 workerExportsModule）。
  */
 function registry(
   root,
@@ -185,6 +187,29 @@ function registry(
   // 第二个参数为 Worker 插件注册表：对话实例据此取得插件提供的 AI 任务工作流（工具的 services）
   if (agentsWorker) lines.push('registerPluginAgentTools(agentToolPlugins, plugins)')
   lines.push(`export default ${lists[0].name}`)
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * Worker 入口（src/server.ts）顶层 `export *` 的类导出模块：清单 entries.workerExports（Durable Object 类等，
+ * wrangler 按类名绑定）。fetch 前置处理与插件注册表在 plugins.worker.gen.ts，入口在首个动态请求时才加载，
+ * 静态请求不为它们付求值成本。agents 的 Durable Object 不经入口 fetch，首轮对话前经 setAgentWorkerSetup
+ * 登记的加载函数补上工具与 Worker 插件注册（plugins.worker.gen.ts 的 registerPluginAgentTools）。
+ */
+function workerExportsModule(root, generated, plugins, agentsWorker) {
+  const lines = [HEADER]
+  const agentsExports = agentsWorker?.manifest.entries.workerExports
+  if (agentsExports)
+    lines.push(
+      `import { setAgentWorkerSetup } from '${importPath(root, generated, agentsWorker.dir, agentsExports)}'`,
+    )
+  for (const { manifest, dir } of plugins)
+    if (manifest.entries?.workerExports)
+      lines.push(
+        `export * from '${importPath(root, generated, dir, manifest.entries.workerExports)}'`,
+      )
+  if (agentsExports) lines.push("setAgentWorkerSetup(() => import('./plugins.worker.gen.ts'))")
+  if (lines.length === 1) lines.push('export {}')
   return `${lines.join('\n')}\n`
 }
 
@@ -257,7 +282,13 @@ export function renderPluginFiles(root, plugins) {
       GENERATED_FILES.worker,
       cloudflare,
       [{ name: 'plugins', kind: 'worker', type: 'WorkerPluginRegistration', bindings: 'web' }],
-      { typeFrom: './server/cloudflare/plugins.ts', reexport: true, agentsWorker },
+      { typeFrom: './server/cloudflare/plugins.ts', agentsWorker },
+    ),
+    [GENERATED_FILES.workerExports]: workerExportsModule(
+      root,
+      GENERATED_FILES.workerExports,
+      cloudflare,
+      agentsWorker,
     ),
     [GENERATED_FILES.styles]: styles(root, GENERATED_FILES.styles, cloudflare),
     [GENERATED_FILES.jobs]: registry(

@@ -3,7 +3,7 @@ import { createCloudflareRateLimiter } from '@saas/platform/cloudflare'
 import type { AgentToolServices } from '../tool-context.ts'
 
 // 工具 services 的装配（openspec add-ai-agents 决策 4、8）：实例不在 web 的请求运行时中，
-// 按 Worker 绑定创建与 web 运行时同源的依赖。Worker 插件注册表在启动时由生成文件登记一次，
+// 按 Worker 绑定创建与 web 运行时同源的依赖。Worker 插件注册表由生成文件在加载时登记一次（实例内经 setup.ts 在首轮对话前加载），
 // 只含模块定义、不含租户状态（决策 11）。
 
 type AiWorkflow = Capability<Workflow<{ taskId: string }>>

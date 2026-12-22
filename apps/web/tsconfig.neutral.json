@@ -10,6 +10,7 @@
     "src/server/cloudflare",
     "src/server/project-gate.ts",
     "src/plugins.worker.gen.ts",
+    "src/plugins.worker-exports.gen.ts",
     "src/features/marketing/pricing-cache.cloudflare-kv.test.ts"
   ]
 }

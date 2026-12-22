@@ -83,7 +83,8 @@ saas-template/
 
 **项目闸门** `apps/web/src/server/project-gate.ts`：Cloudflare Worker 入口（`server.ts`）对每个请求先调用
 `gateProjectRequest(request, { env, envValid })`，再查预渲染静态资源，最后才是环境校验结果、插件前置处理、
-公开 API / 后台 / 语言闸门与 TanStack Start。环境校验失败时同样先调用它。返回值：
+公开 API / 后台 / 语言闸门与 TanStack Start。项目闸门随入口顶层加载，只导入轻量依赖：认证、数据库驱动等
+放进它会让每个新实例的静态请求也为其付启动成本（动态处理在按需加载的 `server/cloudflare/dynamic.ts`）。环境校验失败时同样先调用它。返回值：
 
 | 返回 | 行为 |
 |---|---|
