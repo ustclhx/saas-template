@@ -6,9 +6,9 @@
  * 2. 辅助检查（下面的说明）：
  * 公开页的保护靠客户端传输闸（apps/web/src/features/analytics/pvuv-transport.ts）——只放行 fetch / sendBeacon 到 `/in`
  * 并改写正文，XHR、WebSocket、EventSource 与图片等元素地址一律拦截。本脚本每晚下载线上 f.js，
- * 发现它改用了传输闸会拦截或不认识的方式时失败，提示复核传输闸与改写规则（届时统计可能已被传输闸丢弃，但不会泄露）。
+ * 发现它改用了传输闸会拦截或不认识的方式时失败，提示复核传输闸与改写规则（届时统计可能已被传输闸丢弃）。
  * 传输闸只管上报，不管 f.js 加载的其他脚本：12-20 版起页面有 pvuv 广告位标记（data-pvuv-slot）时 f.js 会加载未复核的 fs.js，
- * 传输闸不拦它，靠 scripts/check-pvuv-slot.mjs（pnpm check）保证页面不出现该标记。
+ * 传输闸不拦它。scripts/check-pvuv-slot.mjs（pnpm check）只拦已覆盖写法的已跟踪源码，其余写法靠人工复核。
  *
  * 运行：nightly.yml 的 pvuv-fjs-check job；失败时 notify-failure 开或更新 `nightly-failure` issue，
  * 并按退出码（{@link EXIT}）区分下载失败与内容变化。

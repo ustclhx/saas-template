@@ -39,6 +39,26 @@ test('只认属性位置的完整属性名：标签属性、属性名字符串�
     assert.equal(pvuvSlotProblems([{ path: 'apps/web/src/a.tsx', text }]).length, 1, text)
 })
 
+test('R2 回归：前面属性带比较或嵌套元素、无插值模板字面量的 setAttribute 仍被拦下', () => {
+  for (const text of [
+    '<div a={b > c} data-pvuv-slot="top" />',
+    '<Card icon={<Icon size={2} />} data-pvuv-slot />',
+    '<div onClick={() => (x > 1 ? f() : g())}\n  title="a > b"\n  data-pvuv-slot\n>',
+    "<Outer><Inner a={n > 0} data-pvuv-slot='x' /></Outer>",
+    'el.setAttribute(`data-pvuv-slot`, "top")',
+    'el.toggleAttribute( `data-pvuv-slot` )',
+  ])
+    assert.equal(pvuvSlotProblems([{ path: 'apps/web/src/a.tsx', text }]).length, 1, text)
+  // 带插值的模板字面量是运行时拼出的属性名，不在覆盖范围内；正文里的模板字面量也不报
+  assert.deepEqual(
+    pvuvSlotProblems([
+      { path: 'apps/web/src/a.tsx', text: 'el.setAttribute(`data-$' + '{ns}-slot`, "top")' },
+      { path: 'apps/web/src/b.tsx', text: '<div a={b > c} data-pvuv-slot-label />' },
+    ]),
+    [],
+  )
+})
+
 test('更长的属性名与正文里的字样不报', () => {
   for (const text of [
     '<div data-pvuv-slot-label="x" />',
@@ -119,6 +139,16 @@ test('git 实际枚举：排除说明文件、脚本、测试、e2e、夹具、�
     'apps/web/src/__fixtures__/a.json',
     'plugins/studio/dist/index.js',
     'scripts/check.mjs',
+    'apps/web/src/features/legal/fragment.html',
+    'apps/web/content/emails/snippet.html',
+    'plugins/studio/src/embed.html',
+    'packages/ui/src/fragments/ad.html',
+    'packages/ui/package.json',
+    'packages/ui/tsconfig.json',
+    'plugins/studio/tsconfig.build.json',
+    'plugins/studio/vitest.config.ts',
+    'packages/ui/tools/contrast.mjs',
+    'plugins/admin-mcp/src/web/tools/audit.ts',
   ]
   for (const path of files) {
     mkdirSync(dirname(join(repo, path)), { recursive: true })
@@ -127,10 +157,15 @@ test('git 实际枚举：排除说明文件、脚本、测试、e2e、夹具、�
   execFileSync('git', ['init', '-q'], { cwd: repo })
   execFileSync('git', ['add', '-A', '-f'], { cwd: repo })
   assert.deepEqual(listFiles(repo).sort(), [
+    'apps/web/content/emails/snippet.html',
     'apps/web/public/verify.html',
     'apps/web/public/widget.js',
+    'apps/web/src/features/legal/fragment.html',
     'apps/web/src/routes/index.tsx',
     'packages/ui/src/card.tsx',
+    'packages/ui/src/fragments/ad.html',
+    'plugins/admin-mcp/src/web/tools/audit.ts',
+    'plugins/studio/src/embed.html',
   ])
 })
 

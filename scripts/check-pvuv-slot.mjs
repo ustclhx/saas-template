@@ -10,6 +10,8 @@
 // 属性名字符串、选择器里直接写出的完整属性名与 dataset 直接赋值；项目约定不动态构造 pvuv 广告位属性，运行时拼出的属性名不在覆盖范围内。
 // 已知限制：经 Object.assign 写 dataset（如 `Object.assign(el.dataset, { ns: 'x' })` 或 `{ pvuvSlot: 'a' }`）
 // 设命名空间或广告位，本检查识别不了；项目不这样写，复核时按 docs/runbooks/pvuv-fjs.md 人工确认。
+// 已知误报：JSX title 等属性值或正文、文案里恰好等于属性名的字符串、被注释掉的标签可能被拦下，误报时改写法或加说明。
+// 本检查只拦已覆盖写法的已跟踪源码，其余写法靠人工复核。
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -32,25 +34,30 @@ const ROOTS = [
   'plugins',
   'packages/ui',
 ]
-/** 不扫的目录：测试、e2e、夹具、工程脚本与构建产物 */
+/** 不扫的目录：测试、e2e、夹具、工程脚本、维护工具与构建产物 */
 const EXCLUDED_DIR =
-  /(^|\/)(__tests__|__fixtures__|fixtures|tests?|e2e|e2e-live|scripts|dist|node_modules)\//
-/** 可渲染源码与文案的扩展名；.md 说明文件（如 packages/ui/UPSTREAM.md）不扫，内容目录另认 .md/.mdx */
-const SOURCE_EXT = /\.(?:[cm]?[jt]sx?|json|ya?ml)$/
+  /(^|\/)(__tests__|__fixtures__|fixtures|tests?|e2e|e2e-live|scripts|dist|node_modules)\/|^(packages\/ui|plugins\/[^/]+)\/tools\//
+/** 工程文件：包清单、TS/构建/测试配置、组件锁文件，不参与渲染 */
+const PROJECT_FILE =
+  /(^|\/)(package\.json|tsconfig[^/]*\.json|turbo\.jsonc?|components\.lock\.json|(vite|vitest|playwright)\.[^/]*config\.[cm]?[jt]s|[^/]*\.config\.[cm]?[jt]s)$/
+/** 可渲染源码、文案与 raw import 渲染的 html 片段；.md 说明文件（如 packages/ui/UPSTREAM.md）不扫，内容目录另认 .md */
+const SOURCE_EXT = /\.(?:[cm]?[jt]sx?|json|ya?ml|mdx|html?)$/
 
 /**
  * 扫描范围：web 源码、内容（.md/.mdx）与文案（messages、messages-admin）、构建期生成内容 HTML 的
- * content-collections.ts、插件（plugin.ts、routes、src、messages 等）、共享 UI、public 下的 js 与 html。
- * 测试、e2e、夹具、scripts/、dist/、node_modules/ 与 .md 说明文件不扫。
+ * content-collections.ts、插件（plugin.ts、routes、src、messages 等）、共享 UI、public 下的 js 与 html，
+ * 以及上述目录里会被 raw import 渲染的 .html 片段。
+ * 测试、e2e、夹具、scripts/、packages/ui 与插件根下的 tools/、dist/、node_modules/、.md 说明文件与工程文件
+ * （package.json、tsconfig*.json、各类 *.config.*）不扫。
  */
 export function isScanned(path) {
   if (path === 'apps/web/content-collections.ts') return true
   if (!ROOTS.some((root) => path.startsWith(`${root}/`))) return false
-  if (EXCLUDED_DIR.test(path)) return false
+  if (EXCLUDED_DIR.test(path) || PROJECT_FILE.test(path)) return false
   if (/\.(test|spec|d)\.[cm]?[jt]sx?$/.test(path)) return false
   if (path.startsWith('apps/web/public/')) return /\.(?:[cm]?js|html?)$/.test(path)
-  if (path.startsWith('apps/web/content/')) return /\.(?:mdx?|[cm]?[jt]sx?|json|ya?ml)$/.test(path)
-  return SOURCE_EXT.test(path) || /\.mdx$/.test(path)
+  if (path.startsWith('apps/web/content/')) return /\.md$/.test(path) || SOURCE_EXT.test(path)
+  return SOURCE_EXT.test(path)
 }
 
 /** 去掉 JS 注释，保留字符串字面量（注释里提到 data-ns 不算配置） */
@@ -78,21 +85,67 @@ export function loaderNamespaces(loaderText) {
 }
 
 /**
+ * 逐个找 `<标签`，按引号与花括号深度走到标签结束的 `>`，返回顶层（不在属性值里）的属性名。
+ * 属性值里的比较（`a={b > c}`）与嵌套元素（`icon={<Icon />}`）不会提前结束标签；嵌套元素本身作为另一个标签单独解析。
+ */
+export function tagAttributeNames(text) {
+  const names = []
+  for (const match of text.matchAll(/<[A-Za-z][\w.:-]*/g)) {
+    let depth = 0
+    let quote = ''
+    let name = ''
+    let prev = ' '
+    const flush = () => {
+      if (name) names.push(name)
+      name = ''
+    }
+    for (let i = match.index + match[0].length; i < text.length; i++) {
+      const char = text[i]
+      if (quote) {
+        if (char === '\\') i++
+        else if (char === quote) quote = ''
+      } else if (depth > 0) {
+        if (char === '{') depth++
+        else if (char === '}') depth--
+        else if (char === '"' || char === "'" || char === '`') quote = char
+      } else if (char === '>' || char === '<') {
+        flush()
+        break
+      } else if (char === '{') {
+        flush()
+        depth++
+      } else if (char === '"' || char === "'") {
+        flush()
+        quote = char
+      } else if (/[\s=/]/.test(char)) {
+        flush()
+      } else if (name || /\s/.test(prev)) name += char
+      prev = char
+    }
+  }
+  return names
+}
+
+/**
  * f.js 用 querySelector('[data-<ns>-slot]') 找标记，所以只认完整属性名出现在这些位置：
  * - JSX/HTML 标签里的属性（`<div data-pvuv-slot>`、`data-pvuv-slot="x"`，HTML 属性名不分大小写）；
- * - 整个字符串字面量就是属性名（setAttribute / 对象键 / JSX 展开，`'data-pvuv-slot'`）；
+ * - 整个字符串字面量就是属性名（setAttribute / 对象键 / JSX 展开，`'data-pvuv-slot'`），
+ *   以及 *Attribute(…) 调用里不带插值的模板字面量（`` setAttribute(`data-pvuv-slot`, …) ``）；
  * - 选择器里的属性（`[data-pvuv-slot]`、`[data-pvuv-slot="x"]`）；
  * - dataset 写法（驼峰 <ns>Slot，点号或方括号，允许空白）。
  * 更长的属性名（data-pvuv-slot-label）与正文里提到的字样不算。
+ * 已知限制（会误报）：JSX 里 title 等属性值或正文恰好等于属性名的字符串、文案里恰好等于属性名的字符串、
+ * 被注释掉的标签。误报时改写法（如改成描述性文字）或在旁边加说明。
  */
 function slotPatterns(ns) {
   const name = `data-${ns}-slot`
   return [
-    new RegExp(`<[A-Za-z][\\w.:-]*(?:[^<>]|=>)*?\\s${name}(?=\\s*=|\\s|/?>)`, 'i'),
+    (text) => tagAttributeNames(text).some((attr) => attr.toLowerCase() === name),
     new RegExp(`(['"])${name}\\1`, 'i'),
+    new RegExp(`Attribute\\w*\\(\\s*(?:[^,()]*,\\s*)?\`${name}\``, 'i'),
     new RegExp(`\\[\\s*${name}\\s*(?:[~|^$*]?=|\\])`, 'i'),
     new RegExp(`\\bdataset\\s*(?:\\.\\s*|\\[\\s*['"\`])${ns}Slot(?![\\w$])`),
-  ]
+  ].map((pattern) => (typeof pattern === 'function' ? pattern : (text) => pattern.test(text)))
 }
 
 /** 返回违规说明；files 为 [{ path, text }] */
@@ -100,7 +153,7 @@ export function pvuvSlotProblems(files, namespaces = ['pvuv']) {
   const problems = []
   for (const { path, text } of files)
     for (const ns of namespaces)
-      if (slotPatterns(ns).some((pattern) => pattern.test(text)))
+      if (slotPatterns(ns).some((matches) => matches(text)))
         problems.push(`${path}: 出现 data-${ns}-slot。${REASON}。改法：${HOW}`)
   return problems
 }
