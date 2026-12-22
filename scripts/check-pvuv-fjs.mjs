@@ -17,8 +17,18 @@ import { isMain } from './lib/is-main.mjs'
 
 export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
 
-/** 已复核的 f.js 版本（2026-12-16 复核，20750 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md */
-export const PVUV_FJS_SHA256 = '067c1c8f9da6b0549d479f6ce0ed2fb8482aaf3b56da42531222c2d52c0b8ba0'
+/**
+ * 已复核的 f.js 版本（2026-12-21 复核，21370 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md。
+ * 这一版新增：页面有 `[data-pvuv-slot]` 时从 f.js 所在主机加载 fs.js；本项目不拦截，由 scripts/check-pvuv-slot.mjs
+ * 禁止可渲染的源码与内容出现该标记。
+ */
+export const PVUV_FJS_SHA256 = '47d09fc4590814feb867c467c3b449d8a5a201210577652353a1c407e7c5c932'
+
+/**
+ * 已复核过触发条件的额外脚本名（f.js 按自身地址拼出）。辅助检查只认 `new URL("<文件>", …)` 这一种写法，
+ * 只作人工复核的线索，不代表已覆盖其他写法。
+ */
+const KNOWN_EXTRA_SCRIPTS = ['fs.js']
 
 export async function sha256(text) {
   const { createHash } = await import('node:crypto')
@@ -47,7 +57,8 @@ const FORBIDDEN = [
  * 检查 f.js 源码，返回问题列表（空数组表示与传输闸的假设一致）：
  * - 仍有 `sendBeacon(` 与 `fetch(`；
  * - 拼在上报地址后的路径只有传输闸放行的 `/in` 与已知的 `/v`（adguard，默认关闭，传输闸丢弃）；
- * - 没有出现传输闸拦截或未处理的传输方式。
+ * - 没有出现传输闸拦截或未处理的传输方式；
+ * - `new URL("<文件>", …)` 拼出的额外脚本名都在 {@link KNOWN_EXTRA_SCRIPTS} 中（只是线索，见那里的说明）。
  */
 export function checkPvuvScript(source) {
   const problems = []
@@ -62,6 +73,13 @@ export function checkPvuvScript(source) {
   if (!paths.has('/in')) problems.push('上报路径中没有 /in')
   const unknown = [...paths].filter((path) => !['/in', '/v'].includes(path))
   if (unknown.length) problems.push(`出现新的上报路径：${unknown.join(', ')}`)
+  const extra = [...source.matchAll(/new\s+URL\(\s*["'`]([^"'`]+)["'`]/g)]
+    .map((match) => match[1])
+    .filter((name) => !KNOWN_EXTRA_SCRIPTS.includes(name))
+  if (extra.length)
+    problems.push(
+      `发现新的 new URL() 字面量首参：${extra.join(', ')}，需人工复核其用途、触发条件、地址来源和插入方式`,
+    )
   for (const [name, pattern] of FORBIDDEN)
     if (pattern.test(source)) problems.push(`出现传输闸拦截或未处理的传输方式：${name}`)
   return problems

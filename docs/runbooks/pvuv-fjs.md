@@ -21,7 +21,7 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
 | 2 / `download` | `下载 … 失败，重试后仍失败：HTTP …` 或 `超时` | 下载失败已自动重试一次（间隔 5 秒），仍失败才报警；不代表 f.js 内容变化。多为 pvuv 服务或网络问题：手动重跑一次 nightly（`workflow_dispatch`）；持续失败时到 pvuv 确认脚本地址是否变更。 |
 | 3 / `error` | `pvuv f.js 巡检脚本异常：…` | 脚本自身出错（不是下载或内容问题），按日志中的堆栈修脚本。 |
 
-巡检只负责报警。哈希变化期间公开页的保护不受影响：传输闸对不认识的传输方式和字段失败关闭，最坏情况是统计数据变少。
+巡检只负责报警，不阻止加载：哈希变化后、复核完成前，线上页面照常从远程地址加载新版 f.js。现有保护只覆盖已列明的传输方式和地址：传输闸对发往上报主机的未知路径、传输方式和字段失败关闭（最坏情况是统计数据变少），新版若改用其他主机、其他加载方式或新的触发条件，在复核并改好规则之前不受保护，所以报警后要尽快复核。
 本地丢弃计数在页面的 `window.__pvuvDropped`（requests / events / fields），排查统计变少时可以在浏览器控制台查看。
 
 ## 模板与 xuanxue-saas 各有一份固定哈希
@@ -58,7 +58,13 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
 2. 逐项核对：
    - **传输方式**：发送仍只用全局 `fetch(api + "/in", { body: JSON 字符串 })` 与 `navigator.sendBeacon(api + "/in", JSON 字符串)`。
      出现 XHR、图片、iframe、WebSocket、`fetchLater`、新的上报路径等，要先在传输闸里处理，再更新哈希。
-   - **事件字段**：构造事件的顶层字段与 `pvuv-rewrite.ts` 的 `PVUV_KNOWN_FIELDS` 一致；新字段默认会被改写函数删除，需要保留时加进白名单，
+   - **加载其他脚本**：f.js 按自身地址拼出、再插入页面的脚本。12-20 版在页面有 `[data-pvuv-slot]`（或 `data-<data-ns>-slot`）时
+     从 f.js 所在主机加载未复核的 `fs.js`；本项目不拦截它，而是由 `scripts/check-pvuv-slot.mjs`（在 `pnpm check` 中）禁止
+     可渲染的源码与内容出现该标记。这是源码字面量守卫：只认直接写出的属性名与 `dataset` 直接赋值，项目不动态构造
+     pvuv 广告位属性，运行时拼出的属性名不在它的覆盖范围内；加载器设置命名空间只认 `setAttribute('data-ns', '<字面量>')`，
+     其他写法会被它拒绝。已知限制：经 `Object.assign` 写 `dataset`（如 `Object.assign(el.dataset, { ns: 'x' })` 或 `{ pvuvSlot: 'a' }`）
+     设命名空间或广告位识别不了，复核时人工确认没有这种写法。巡检脚本的 `KNOWN_EXTRA_SCRIPTS` 辅助检查只提示新的 `new URL()` 字面量首参，不能代替通读：复核时还要确认每个额外脚本的触发条件、地址来源和插入方式，触发条件变了要同步改标记检查。
+   - **事件字段**：事件构造函数（压缩名每版不同，12-20 版是美化件第 895 行的 `T()`）构造的顶层字段与 `pvuv-rewrite.ts` 的 `PVUV_KNOWN_FIELDS` 一致；新字段默认会被改写函数删除，需要保留时加进白名单，
      并确认它不含地址。
    - **地址相关的读取**：`location.href`、`location.search`、`location.hash`、`document.referrer`、`a.href` 等的用处。
      新出现的地址字段要加进 `PVUV_URL_FIELDS`（或 `pvuv.ts` 中 `pvuvRewrite` 绑定的 `urlFields`）；只含站内路径的字段加进 `PVUV_PATH_FIELDS`（按本站路径改写，不会被当成别的主机；只记路径，第一个 `?` 或 `#` 起的查询和片段整段丢弃、不去空白；路径部分原文只许英文字母、数字、`-._~/`，不含连续 `/` 与点段，否则整条折叠为 `/:token`；首次落在含中文或编码字符的页面时也记为 `/:token`），`form@路径` 这类带前缀的按 `p.form` 的方式处理。
