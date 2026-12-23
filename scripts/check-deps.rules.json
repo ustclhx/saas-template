@@ -12,6 +12,8 @@
   "compositionEntries": [
     "apps/jobs/src/index.ts",
     "apps/web/src/server.ts",
+    "apps/web/src/server/cloudflare/dynamic.ts",
+    "apps/web/src/plugins.worker-exports.gen.ts",
     "apps/web/src/server/cloudflare/env.ts",
     "apps/web/src/server/cloudflare/sentry.ts",
     "apps/web/src/env.d.ts",
@@ -104,6 +106,7 @@
     "apps/web/test/admin-node-resources.ts": ["node"],
     "apps/web/src/features/marketing/pricing-cache.cloudflare-kv.test.ts": ["cloudflare"],
     "packages/platform/test/cloudflare.test.ts": ["cloudflare"],
+    "packages/platform/test/worker-setup.test.ts": ["cloudflare"],
     "packages/platform/test/node.test.ts": ["node"],
     "packages/platform/test/node/background.test.ts": ["node"],
     "packages/platform/test/node/ownership.test.ts": ["node"],

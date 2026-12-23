@@ -10,6 +10,7 @@ export default defineConfig({
           include: [
             'test/node.test.ts',
             'test/cache-monitor.test.ts',
+            'test/worker-setup.test.ts',
             'test/node/request.test.ts',
             'test/node/background.test.ts',
             'test/node/task-health.test.ts',

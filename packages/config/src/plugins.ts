@@ -67,7 +67,14 @@ const FEATURE_PATHS: Record<PluginFeature, string> = {
 /** 插件后台文案目录的固定名字（相对插件目录） */
 export const PLUGIN_ADMIN_MESSAGES_DIR = 'messages-admin'
 
-export const PLUGIN_ENTRY_KINDS = ['web', 'worker', 'jobs', 'webNode', 'jobsNode'] as const
+export const PLUGIN_ENTRY_KINDS = [
+  'web',
+  'worker',
+  'workerExports',
+  'jobs',
+  'webNode',
+  'jobsNode',
+] as const
 export type PluginEntryKind = (typeof PLUGIN_ENTRY_KINDS)[number]
 
 /** 插件清单；路径均相对插件目录 */
@@ -82,7 +89,8 @@ export interface PluginManifest {
   /** web 文件路由目录与挂载前缀；路由文件写完整路径，mount 一般为空串（根） */
   readonly routes?: { readonly dir: string; readonly mount: string }
   /**
-   * web：导航、后台菜单、消息部件渲染器等（两目标共用）；worker：Cloudflare Worker 导出与 fetch 前置处理；
+   * web：导航、后台菜单、消息部件渲染器等（两目标共用）；worker：Cloudflare Web Worker 的 fetch 前置处理
+   * （首个动态请求时按需加载）；workerExports：由 Web Worker 入口启动时原样导出的类（Durable Object 等）；
    * jobs：Cloudflare jobs 的 Workflow 类、队列、Cron 与积分预扣清理器；webNode / jobsNode：Node 目标对应入口。
    */
   readonly entries?: { readonly [K in PluginEntryKind]?: string }

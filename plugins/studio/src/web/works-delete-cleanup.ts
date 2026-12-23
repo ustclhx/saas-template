@@ -46,8 +46,16 @@ function studioDeletionStep(
 }
 
 export function registerStudioDeletionSteps(invalidate?: InvalidateStudioWork): () => void {
-  const account = registerDeletionStep('account', studioDeletionStep('account', invalidate))
-  const workspace = registerDeletionStep('workspace', studioDeletionStep('workspace', invalidate))
+  const account = registerDeletionStep(
+    'account',
+    'studio:works',
+    studioDeletionStep('account', invalidate),
+  )
+  const workspace = registerDeletionStep(
+    'workspace',
+    'studio:works',
+    studioDeletionStep('workspace', invalidate),
+  )
   return () => {
     account()
     workspace()

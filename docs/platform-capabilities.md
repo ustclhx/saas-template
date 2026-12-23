@@ -77,7 +77,7 @@ web 的 `server/cloudflare/env.ts` 与 `server/cloudflare/sentry.ts` 是显式 C
 
 `apps/web/src/server/runtime.ts` 导出中立 `WebRuntime`、`getWebRuntime()` 和
 `withWebRuntime(runtime, handler)`。AsyncLocalStorage 隔离每个请求，CF composition entry
-`apps/web/src/server.ts` 在环境校验后装配；同一个 requestId 用于日志与响应。数据库和认证
+`apps/web/src/server.ts` 在环境校验后、经按需加载的 `server/cloudflare/dynamic.ts` 装配；同一个 requestId 用于日志与响应。数据库和认证
 使用请求内惰性 getter，公开页面不会因建立上下文而提前连接数据库。
 
 | runtime 字段 | 使用方式 |

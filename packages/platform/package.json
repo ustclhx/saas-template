@@ -6,6 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./cloudflare": "./src/cloudflare/index.ts",
+    "./cloudflare/request-metadata": "./src/cloudflare/request-metadata.ts",
+    "./cloudflare/worker-setup": "./src/cloudflare/worker-setup.ts",
     "./node": "./src/node/index.ts"
   },
   "scripts": {

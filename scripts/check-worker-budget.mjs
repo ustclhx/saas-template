@@ -9,13 +9,27 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { parseSync } from 'oxc-parser'
 import { isMain } from './lib/is-main.mjs'
+import { parseJsonc } from './production/check-wrangler-envs.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 
 /** 平台限制：未压缩体积 64 MiB、启动 1 秒（https://developers.cloudflare.com/workers/platform/limits/ ，2026-12-18 核对） */
 export const PLATFORM_SIZE_KIB = 64 * 1024
 export const PLATFORM_STARTUP_MS = 1000
+
+/**
+ * web 入口顶层不能求值的来源包：只能经动态处理模块（apps/web/src/server/cloudflare/dynamic.ts，入口按需 import()）进入，
+ * 预渲染静态页命中时新实例不为它们付启动成本。出现在入口模块的静态导入闭包里即失败。
+ */
+export const WEB_DYNAMIC_ONLY = [
+  'better-auth',
+  'kysely',
+  'stripe',
+  'react-dom',
+  '@tanstack/start-server-core',
+]
 
 /**
  * 两个 Worker 的构建产物：web 用 Vite 生成的部署配置（已打包，no_bundle）；jobs 用 `wrangler deploy --outdir dist`
@@ -28,6 +42,7 @@ export const WORKERS = {
     config: 'dist/server/wrangler.json',
     script: null,
     outDir: 'dist/server',
+    dynamicOnly: WEB_DYNAMIC_ONLY,
   },
   jobs: { dir: 'apps/jobs', config: null, script: 'dist/index.js', outDir: 'dist' },
 }
@@ -197,6 +212,199 @@ export function sourceTotals(modules, dir) {
   return [...totals].map(([group, size]) => ({ group, size })).sort((a, b) => b.size - a.size)
 }
 
+/** 打包器自己的运行时辅助块不带 source map（没有对应源码），不算缺映射 */
+const RUNTIME_CHUNK = /(?:^|\/)rolldown-runtime[-.][^/]*\.js$/
+
+/** 用语法分析器读模块的静态导入、转导出（不含 `import()`）与具名导出；压缩写法与字符串里的同样文本都不会误判 */
+export function moduleRecord(code, file) {
+  const { module, errors } = parseSync(file, code, { sourceType: 'module', lang: 'js' })
+  if (errors.length > 0) throw new Error(`${file}：语法分析失败（${errors[0].message}）`)
+  const requests = new Set(module.staticImports.map(({ moduleRequest }) => moduleRequest.value))
+  const exports = []
+  for (const { entries } of module.staticExports)
+    for (const { moduleRequest, exportName } of entries) {
+      if (moduleRequest) requests.add(moduleRequest.value)
+      exports.push({
+        name: exportName.kind === 'Default' ? 'default' : exportName.name,
+        star: exportName.kind === 'None',
+        from: moduleRequest?.value,
+      })
+    }
+  return { imports: [...requests], exports }
+}
+
+const resolveChunk = (dir, from, specifier) =>
+  relative(dir, resolve(dir, dirname(from), specifier))
+    .split('\\')
+    .join('/')
+
+/** 产物块里第一个仓库内源文件（不在 node_modules 里），用来标出导入链上每一块来自哪份源码 */
+function firstRepoSource(map) {
+  return (map.sources ?? []).find((source) => !source.includes('node_modules/')) ?? map.sources?.[0]
+}
+
+/**
+ * 入口模块（部署配置的 main）的静态导入闭包，不跟 `import()`：按产物目录里的 .map 把每块归到来源包（sourceGroup）。
+ * 返回 groups：group → { chain: 入口到该块的导入链 [{ file, source }]，source: 该块里属于这个包的第一个源文件 }；
+ * missingMaps：闭包里没有 source map、无法判断来源包的块（打包器运行时辅助块除外）。
+ */
+export function eagerSourceGroups(dir, main = 'index.js') {
+  const groups = new Map()
+  const missingMaps = []
+  const parents = new Map([[main, null]])
+  const queue = [main]
+  const labels = new Map()
+  const chainOf = (file) => {
+    const chain = []
+    for (let current = file; current !== null; current = parents.get(current))
+      chain.unshift({ file: current, source: labels.get(current) })
+    return chain
+  }
+  while (queue.length > 0) {
+    const file = queue.shift()
+    const path = join(dir, file)
+    if (!existsSync(path)) throw new Error(`${relative(root, path)} 不存在：先运行 pnpm build`)
+    for (const specifier of moduleRecord(readFileSync(path, 'utf8'), file).imports) {
+      if (!specifier.startsWith('.')) continue
+      const child = resolveChunk(dir, file, specifier)
+      if (parents.has(child)) continue
+      parents.set(child, file)
+      queue.push(child)
+    }
+    if (!existsSync(`${path}.map`)) {
+      if (!RUNTIME_CHUNK.test(file)) missingMaps.push(file)
+      continue
+    }
+    const map = JSON.parse(readFileSync(`${path}.map`, 'utf8'))
+    // 显示用的源文件路径相对仓库根（map 里相对 map 所在目录）
+    const toRepo = (source) =>
+      /^[a-z][a-z\d+.-]*:/i.test(source) ? source : relative(root, resolve(dirname(path), source))
+    const label = firstRepoSource(map)
+    if (label) labels.set(file, toRepo(label))
+    for (const source of map.sources ?? []) {
+      const group = sourceGroup(source)
+      if (!groups.has(group)) groups.set(group, { file, source: toRepo(source) })
+    }
+  }
+  for (const [group, { file, source }] of groups)
+    groups.set(group, { source, chain: chainOf(file) })
+  return { groups, missingMaps }
+}
+
+const formatChain = (chain) =>
+  chain.map(({ file, source }) => (source ? `${file}（${source}）` : file)).join(' → ')
+
+/** 入口顶层不该出现的来源包（WORKERS.web.dynamicOnly）与缺 source map 的块，返回失败说明 */
+export function eagerFailures(name, { groups, missingMaps }, dynamicOnly = []) {
+  const failures = dynamicOnly
+    .filter((group) => groups.has(group))
+    .map((group) => {
+      const { source, chain } = groups.get(group)
+      return {
+        kind: 'eager',
+        message:
+          `${name} 入口顶层静态导入了 ${group}（源文件 ${source}），静态请求在新实例上也要求值它。导入链：${formatChain(chain)}。` +
+          '括号里是每一块产物的首个仓库源文件：从链上最后一个属于本仓库的文件找到引入它的导入，移进 apps/web/src/server/cloudflare/dynamic.ts 的导入链（入口按需 import()），不要从 src/server.ts 或其静态依赖直接导入',
+      }
+    })
+  if (dynamicOnly.length > 0)
+    for (const file of missingMaps)
+      failures.push({
+        kind: 'eager',
+        message: `${name} 入口静态导入闭包里的 ${file} 没有 source map，无法判断它带进了哪些包：确认构建开启了 sourcemap（apps/web/vite.config.ts）`,
+      })
+  return failures
+}
+
+/**
+ * wrangler 配置里由本 Worker 自己导出类的绑定：顶层与每个 env.* 环境中没有 script_name 的 Durable Object 与 Workflow。
+ * 这两类绑定不随环境继承，各环境分别列出；带 script_name 的指向别的 Worker 导出的类，不归本 Worker 检查。
+ */
+export function localClassBindings(config) {
+  const found = []
+  for (const [env, section] of [['顶层', config], ...Object.entries(config.env ?? {})]) {
+    for (const binding of section.durable_objects?.bindings ?? [])
+      if (binding.class_name && !binding.script_name)
+        found.push({
+          env,
+          kind: 'Durable Object',
+          binding: binding.name,
+          className: binding.class_name,
+        })
+    for (const binding of section.workflows ?? [])
+      if (binding.class_name && !binding.script_name)
+        found.push({
+          env,
+          kind: 'Workflow',
+          binding: binding.binding,
+          className: binding.class_name,
+        })
+  }
+  return found
+}
+
+/** 入口模块的具名导出（跟随入口里的 `export *`），即 Worker 的公开接口 */
+export function entryExports(dir, main) {
+  const names = new Set()
+  const seen = new Set()
+  const pending = [main]
+  while (pending.length > 0) {
+    const file = pending.pop()
+    if (seen.has(file)) continue
+    seen.add(file)
+    for (const { name, star, from } of moduleRecord(readFileSync(join(dir, file), 'utf8'), file)
+      .exports) {
+      if (star && from?.startsWith('.')) pending.push(resolveChunk(dir, file, from))
+      else if (!star && name !== 'default') names.add(name)
+    }
+  }
+  return names
+}
+
+/**
+ * 默认构建的产物入口与各环境的本地类绑定逐一核对：每个环境的每个本地绑定，入口都要具名导出它的类（default 导出不算，
+ * 部署时 wrangler 按类名找）；反过来，入口具名导出只能是这些类，函数等内部接口经 `export *` 漏到入口时失败。
+ * 已知限制：只拿默认构建的一份产物入口比对。某个环境在 wrangler 里单独配了 main（独立入口）时，那个入口漏导出类
+ * 这里看不出，要到构建该环境时由 wrangler 报错中断；这样配置的站要自己对该环境的产物核对。
+ */
+export function exportFailures(name, exported, bindings) {
+  const failures = []
+  for (const { env, kind, binding, className } of bindings)
+    if (!exported.has(className))
+      failures.push({
+        kind: 'exports',
+        message:
+          `${name} 的 wrangler 配置（${env === '顶层' ? '顶层' : `环境 ${env}`}）里 ${kind} 绑定 ${binding} 使用类 ${className}，但构建产物入口没有具名导出它，部署会失败。` +
+          `改法：在插件的 ${name === 'web' ? 'entries.workerExports' : 'entries.jobs'} 入口写 \`export class ${className}\` 或 \`export { ${className} } from './…'\`（不要只用 export default，\`export *\` 不转发 default）；类由另一个 Worker 导出时，给绑定加 script_name`,
+      })
+  const classes = new Set(bindings.map(({ className }) => className))
+  for (const exportName of exported)
+    if (!classes.has(exportName))
+      failures.push({
+        kind: 'exports',
+        message: `${name} 入口具名导出了 ${exportName}，它不是本 Worker 绑定（无 script_name）的 Durable Object / Workflow 类。入口的具名导出就是 Worker 的公开接口：插件的 workerExports / jobs 入口只导出类，初始化函数等从内部模块导入（如 @saas/platform/cloudflare/worker-setup）`,
+      })
+  return failures
+}
+
+/**
+ * 部署入口与 wrangler 配置：web 的入口取 Vite 写出的 wrangler.json（只含构建时的环境），jobs 的入口是构建产物；
+ * 类绑定按源码 wrangler.jsonc 读（含顶层与全部 env.* 环境）
+ */
+export function deployedEntry(worker, workerRoot = join(root, worker.dir)) {
+  const outDir = join(workerRoot, worker.outDir)
+  const config = parseJsonc(readFileSync(join(workerRoot, 'wrangler.jsonc'), 'utf8'))
+  if (worker.config) {
+    const configPath = join(workerRoot, worker.config)
+    const built = JSON.parse(readFileSync(configPath, 'utf8'))
+    const main = relative(outDir, resolve(dirname(configPath), built.main))
+      .split('\\')
+      .join('/')
+    return { outDir, main, config }
+  }
+  return { outDir, main: relative(outDir, join(workerRoot, worker.script)), config }
+}
+
 /** 与上限比较，返回超出项 { kind: 'size' | 'startup', message }（空数组即通过）；budget 为 null 时只检查平台限制 */
 export function budgetFailures(name, { sizeKiB, gzipKiB, startupMs }, budget) {
   const failures = []
@@ -326,10 +534,17 @@ if (isMain(import.meta.url)) {
         `本机启动 ${result.startupMs.toFixed(1)} ms${budget ? ` / 上限 ${budget.startupMs} ms` : ''}` +
         `（${STARTUP_RUNS} 次取最小，各次 ${result.startupRuns.map((ms) => ms.toFixed(1)).join(' / ')} ms）`,
     )
-    const failures = budgetFailures(name, result, budget)
+    const dir = join(root, worker.dir, worker.outDir)
+    const { main, config } = deployedEntry(worker)
+    const failures = [
+      ...budgetFailures(name, result, budget),
+      ...(worker.dynamicOnly
+        ? eagerFailures(name, eagerSourceGroups(dir, main), worker.dynamicOnly)
+        : []),
+      ...exportFailures(name, entryExports(dir, main), localClassBindings(config)),
+    ]
     if (failures.length > 0) failed = true
     for (const { message } of failures) console.error(`Worker 预算检查失败：${message}`)
-    const dir = join(root, worker.dir, worker.outDir)
     if (report || failures.some(({ kind }) => kind === 'size'))
       explainSize(name, result.sizes, dir, failures.length > 0 ? console.error : console.log)
     if (report || failures.some(({ kind }) => kind === 'startup'))

@@ -38,7 +38,11 @@ export async function deleteUserAgentConversationRows(
 export function registerAgentDeletionSteps(
   cleaner: () => AgentInstanceCleaner | undefined,
 ): () => void {
-  return registerDeletionStep('account', createAgentAccountDeletionStep(cleaner))
+  return registerDeletionStep(
+    'account',
+    'agents:conversations',
+    createAgentAccountDeletionStep(cleaner),
+  )
 }
 
 export function createAgentAccountDeletionStep(

@@ -21,7 +21,7 @@
 | --- | --- |
 | `packages/platform/src/cloudflare/**` | 平台 CF adapter |
 | `packages/storage/src/cloudflare/**` | 目标文件 adapter，R2/FixedLengthStream 隔离 |
-| web `server.ts`、`server/cloudflare/{env,sentry}.ts` 与 jobs `index.ts` | 逐文件登记的 CF composition |
+| web `server.ts`、`server/cloudflare/{env,sentry,dynamic}.ts` 与 jobs `index.ts` | 逐文件登记的 CF composition |
 | web `env.d.ts`、jobs `worker-env.d.ts` | 逐文件登记的 composition 绑定声明 |
 | `scripts/check-deps.rules.json` 的 targetFixtures / targetAdapterFixtures | 明确的 CF 测试、探针和本地 e2e 夹具；仅类型的文件使用空模块列表，不授权平台 import |
 

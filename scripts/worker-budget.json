@@ -1,4 +1,10 @@
 {
-  "web": { "gzipKiB": 5400, "startupMs": 500 },
-  "jobs": { "gzipKiB": 950, "startupMs": 500 }
+  "web": {
+    "gzipKiB": 5400,
+    "startupMs": 300
+  },
+  "jobs": {
+    "gzipKiB": 950,
+    "startupMs": 500
+  }
 }
