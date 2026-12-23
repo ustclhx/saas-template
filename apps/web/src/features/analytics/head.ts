@@ -45,7 +45,7 @@ function plausibleScript(plausible: {
  * Cloudflare 脚本的守门代码，紧跟在它前面同步执行。脚本启动时把标签里的配置写进 `window.__cfBeacon` 再读回，每次上报前也都读它，
  * 读不到就不启动、不上报（xuanxue-saas #469 于 2026-12-23 核对 beacon.min.js 2026.10.1；官方没有停用接口）。这里接管这个变量：
  * 地址带令牌，或文档到过带令牌的地址，就读不到。因此脚本不论还在下载、已启动，还是页面尚未水合就后退，都同时停住，
- * 等整页重载（track.ts 的 reloadTrackedPage）。水合前没有应用代码可用，所以把 shared 的 isTokenAddress 在这里再写一遍：
+ * 直到下一次整页打开；没有别的兜底。水合前没有应用代码可用，所以把 shared 的 isTokenAddress 在这里再写一遍：
  * 函数逐个对应（z 反复解码、t 分享路径、h 段比较），正则、前缀与轮数直接取自 shared，一致性由 head.test.ts 用大量组合逐条比对，
  * 改 route-path.ts 的判定时两处一起改。再次执行（路由重插）时保留第一次的状态。
  */
@@ -69,7 +69,7 @@ Object.defineProperty(w,k,{get:function(){return c()?void 0:v},set:function(x){v
 /**
  * 无 Cookie 的流量统计只放在公开页面；未配置公开 token 时不输出脚本。
  * 它自己读取地址、没有脱敏钩子：到过带令牌地址（分享页、重置密码、邀请等）的文档全程不输出，站内跳到别的页面也不补上。
- * 输出过脚本的文档后来到了这种地址的，由 {@link cloudflareGuardScript} 当场停住，再整页重载。
+ * 输出过脚本的文档后来到了这种地址的，由 {@link cloudflareGuardScript} 当场停住，离开后也不恢复，直到下一次整页打开。
  * Plausible 负责产品漏斗，应用区也要加载，但不进入后台与接口路径。
  * pvuv 是可选的附加流量统计，只在公开页面输出配置（pvuv.ts）；未配置时不输出任何内容。
  */

@@ -3,18 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'zh' }))
 
-vi.mock('./clarity-gate.ts', () => ({ installClarityGate: vi.fn(), stopClarity: vi.fn() }))
+vi.mock('./clarity-gate.ts', () => ({ installClarityGate: vi.fn() }))
 
 import { templateConfig } from '../../server/template-config.ts'
-import { stopClarity } from './clarity-gate.ts'
-import { ensureFirstTouch, reloadTrackedPage, startClarity, trackEvent } from './track.ts'
+import { ensureFirstTouch, startClarity, trackEvent } from './track.ts'
 
 type Queued = ((...args: unknown[]) => void) & { q?: unknown[][] }
 let browser: { location: URL; plausible?: Queued }
 let nav: { userAgent: string; doNotTrack: string | null }
 let scripts: { id?: string; src?: string; textContent?: string; 'data-domain'?: string }[]
 let cookie: string
-let root: { inert: boolean }
 
 const go = (path: string) => {
   browser.location = new URL(path, 'https://acme.example')
@@ -24,15 +22,12 @@ const queue = () => browser.plausible?.q ?? []
 beforeEach(() => {
   cookie = ''
   scripts = []
-  root = { inert: false }
-  vi.useFakeTimers()
   browser = { location: new URL('https://acme.example/guides/x?utm_source=chatgpt&token=secret') }
   nav = { userAgent: 'Mozilla/5.0 (Macintosh)', doNotTrack: null }
   vi.stubGlobal('window', browser)
   vi.stubGlobal('navigator', nav)
   vi.stubGlobal('document', {
     referrer: '',
-    documentElement: root,
     get cookie() {
       return cookie
     },
@@ -50,7 +45,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -199,74 +193,6 @@ describe('trackEvent 多站', () => {
   })
 })
 
-describe('reloadTrackedPage', () => {
-  it('输出过 Cloudflare 脚本的文档站内进入带令牌的地址时整页重载；直接打开的与其他页面不动', () => {
-    const reload = vi.fn()
-    let opened = '/pricing'
-    vi.stubGlobal('performance', {
-      getEntriesByType: () => [{ name: `https://acme.example${opened}` }],
-    })
-    const at = (path: string) => {
-      browser.location = Object.assign(new URL(path, 'https://acme.example'), { reload })
-      reloadTrackedPage()
-    }
-    at('/zh/s/sample/T')
-    // 守门代码在脚本前定义，脚本没下载完时值是 undefined
-    Object.defineProperty(browser, '__cfBeacon', { get: () => undefined, configurable: true })
-    at('/pricing')
-    expect(reload).not.toHaveBeenCalled()
-    at('/zh/s/sample/T')
-    // 重载还没生效时同一地址不再重复；离开后再来才重新判断
-    at('/zh/s/sample/T')
-    expect(reload).toHaveBeenCalledTimes(1)
-    at('/pricing')
-    // 只变查询参数也算进入
-    at('/pricing?token=T')
-    expect(reload).toHaveBeenCalledTimes(2)
-    // 预渲染页带着 ?token= 打开：重载后还是同一份 HTML，不能循环
-    opened = '/?token=T'
-    at('/?token=T')
-    expect(reload).toHaveBeenCalledTimes(2)
-  })
-
-  it('发出重载后页面不可操作；离开就恢复，新文档迟迟不到则取消重载再恢复；没有这两家脚本时不动', () => {
-    const reload = vi.fn()
-    const stop = vi.fn()
-    vi.stubGlobal('performance', {
-      getEntriesByType: () => [{ name: 'https://acme.example/pricing' }],
-    })
-    Object.assign(browser, { stop })
-    const at = (path: string) => {
-      browser.location = Object.assign(new URL(path, 'https://acme.example'), { reload })
-      reloadTrackedPage()
-    }
-    at('/reset-password?token=T')
-    expect(root.inert).toBe(false)
-    expect(vi.getTimerCount()).toBe(0)
-
-    Object.defineProperty(browser, '__cfBeacon', { get: () => undefined, configurable: true })
-    at('/pricing')
-    at('/reset-password?token=T')
-    expect(root.inert).toBe(true)
-    at('/login')
-    expect(root.inert).toBe(false)
-    vi.runAllTimers()
-    expect(stop).not.toHaveBeenCalled()
-
-    at('/reset-password?token=T')
-    stop.mockImplementation(() => expect(root.inert).toBe(true))
-    vi.runAllTimers()
-    expect(stop).toHaveBeenCalledTimes(1)
-    expect(stopClarity).toHaveBeenCalledTimes(1)
-    expect(root.inert).toBe(false)
-    // 放弃后同一地址不再重载
-    at('/reset-password?token=T')
-    expect(root.inert).toBe(false)
-    expect(reload).toHaveBeenCalledTimes(2)
-    at('/pricing')
-  })
-})
-
 describe('startClarity', () => {
   it('默认关闭：未配置项目 ID 时任何页面都不加载', () => {
     startClarity('/')
@@ -287,15 +213,12 @@ describe('startClarity', () => {
       startClarity('/')
       startClarity('/pricing')
       expect(scripts.map((script) => script.src)).toEqual(['https://www.clarity.ms/tag/abc123'])
-      // 已插入：进入应用区或带令牌的地址由 reloadTrackedPage 整页卸载
+      // 已插入：进入应用区整页刷新卸载，进入带令牌的地址不刷新
       const reload = vi.fn()
-      vi.stubGlobal('performance', {
-        getEntriesByType: () => [{ name: 'https://acme.example/pricing' }],
-      })
-      for (const [index, path] of ['/app/x', '/s/sample/T'].entries()) {
+      for (const path of ['/app/x', '/s/sample/T']) {
         browser.location = Object.assign(new URL(path, 'https://acme.example'), { reload })
-        reloadTrackedPage()
-        expect(reload).toHaveBeenCalledTimes(index + 1)
+        startClarity(path)
+        expect(reload).toHaveBeenCalledTimes(1)
       }
       // 到过带令牌的地址后，这份文档不再启动
       scripts = []

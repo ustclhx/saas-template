@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, type Page, type Route, test } from '@playwright/test'
 import { hydrated, message } from './fixtures.ts'
+import { stubTurnstile } from './turnstile.ts'
 
 /**
  * 带令牌的地址（分享页、重置密码等）不进第三方统计（docs/analytics.md「带令牌的地址」）。
@@ -116,8 +117,6 @@ async function setup(page: Page) {
   await context.addInitScript((key) => {
     const save = (text: string) =>
       sessionStorage.setItem(key, `${sessionStorage.getItem(key) ?? ''}${text}\n`)
-    // 每加载一份分享页文档记一次（开发模式会把首次 effect 跑两遍，连发的重载请求只有最后一个生效，所以数文档不数请求）
-    if (location.pathname.startsWith('/s/')) save('share-document')
     Navigator.prototype.sendBeacon = (_url, data) => {
       if (data instanceof Blob) {
         const url = URL.createObjectURL(data)
@@ -128,17 +127,7 @@ async function setup(page: Page) {
       } else save(String(data))
       return true
     }
-    // 整页重载挂起时 Playwright 不能再往页面里执行代码：由页面自己在后退 1 秒后触发一次「页面隐藏」上报并留下标记
-    addEventListener('popstate', () => {
-      console.log('e2e-popstate')
-      setTimeout(() => {
-        const share = location.pathname.startsWith('/s/')
-        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
-        document.dispatchEvent(new Event('visibilitychange'))
-        Reflect.deleteProperty(document, 'visibilityState')
-        save(`gap-hidden:${share}`)
-      }, 1000)
-    })
+    addEventListener('popstate', () => console.log('e2e-popstate'))
   }, SENT)
   const collect = (route: Route) => {
     reports.push(route.request().postData() ?? '')
@@ -165,16 +154,8 @@ async function setup(page: Page) {
       .catch(() => {})
   })
   /** 全部上报：页面隐藏时的那部分写在本标签的 sessionStorage */
-  const stored = (): Promise<string> =>
-    page
-      .evaluate((key) => sessionStorage.getItem(key) ?? '', SENT)
-      // 正好赶上整页重载换文档时再读一次
-      .catch((error: unknown) => {
-        if (String(error).includes('Execution context was destroyed')) return stored()
-        throw error
-      })
   const all = async () => {
-    const kept = await stored()
+    const kept = await page.evaluate((key) => sessionStorage.getItem(key) ?? '', SENT)
     return `${reports.join('\n')}\n${kept}`
   }
   return { script, clarity, all }
@@ -199,15 +180,63 @@ const hide = (page: Page) =>
     Reflect.deleteProperty(document, 'visibilityState')
   })
 
-/** 走真实路由的站内跳转，等定价页内容出现 */
-async function navigateToPricing(page: Page) {
-  await page.evaluate(() =>
-    (
-      window as unknown as { __TSR_ROUTER__: { navigate(o: { href: string }): Promise<void> } }
-    ).__TSR_ROUTER__.navigate({ href: '/pricing' }),
+/** 走真实路由的站内跳转 */
+const navigate = (page: Page, href: string) =>
+  page.evaluate(
+    (to) =>
+      (
+        window as unknown as { __TSR_ROUTER__: { navigate(o: { href: string }): Promise<void> } }
+      ).__TSR_ROUTER__.navigate({ href: to }),
+    href,
   )
+
+/** 站内跳到定价页，等内容出现 */
+async function navigateToPricing(page: Page) {
+  await navigate(page, '/pricing')
   await page.waitForURL('**/pricing', { waitUntil: 'commit' })
   await expect(page.locator('[data-share-page]')).toHaveCount(0, { timeout: 30_000 })
+}
+
+/** 给当前这份文档做记号：之后 sameDocument 仍为 true，就说明没有整页重载过 */
+const markDocument = (page: Page) =>
+  page.evaluate(() => {
+    ;(window as Window & { e2eDocument?: boolean }).e2eDocument = true
+  })
+const sameDocument = (page: Page) =>
+  page.evaluate(() => Boolean((window as Window & { e2eDocument?: boolean }).e2eDocument))
+
+/** Cloudflare 与 Clarity 已收到的上报条数 */
+const counts = async (all: () => Promise<string>) => {
+  const text = await all()
+  return {
+    cloudflare: text.match(/"location"/g)?.length ?? 0,
+    clarity: text.match(/"clarity"/g)?.length ?? 0,
+  }
+}
+
+/**
+ * 已到带令牌的地址（文档先用 markDocument 做过记号）：停留、页面隐藏、站内跳到普通页后，两家都没有新上报，始终是同一份文档；
+ * 整页打开普通页后两家恢复上报。
+ */
+async function expectStoppedUntilFullLoad(page: Page, all: () => Promise<string>) {
+  // 到达之前已经发出的几条先收完，再停留到远超 Clarity 的重启与上报间隔
+  await page.waitForTimeout(300)
+  const before = await counts(all)
+  await hide(page)
+  await page.waitForTimeout(1500)
+  expect(await counts(all)).toEqual(before)
+  await navigateToPricing(page)
+  await hide(page)
+  await page.waitForTimeout(1500)
+  expect(await counts(all)).toEqual(before)
+  expect(await sameDocument(page)).toBe(true)
+
+  await page.goto('/pricing')
+  await hydrated(page)
+  expect(await sameDocument(page)).toBe(false)
+  await expect.poll(async () => (await counts(all)).cloudflare).toBeGreaterThan(before.cloudflare)
+  await expect.poll(async () => (await counts(all)).clarity).toBeGreaterThan(before.clarity)
+  expect(await all()).not.toContain(TOKEN)
 }
 
 // 刚启动的开发服务器要现场编译第一页的几百个模块，机器忙时超过 30 秒，不是页面水合慢。编译放在用例计时之外，用例里的水合时限不变
@@ -307,9 +336,8 @@ for (const [name, stage] of [
   ['Clarity 还在下载', 'clarity-loading'],
   ['两家脚本都已启动', 'started'],
 ] as const)
-  test(`普通页刷新后后退到分享页，${name}：空档内不上报令牌，分享页整页重载一次`, async ({
+  test(`普通页刷新后后退到分享页，${name}：不重载，当场停住，离开后也不恢复，整页打开普通页才恢复`, async ({
     page,
-    baseURL,
   }) => {
     const { script, clarity, all } = await setup(page)
     await page.goto(SHARE)
@@ -333,62 +361,33 @@ for (const [name, stage] of [
     if (stage === 'started')
       await expect.poll(all).toMatch(/"clarity":"start","at":"[^"]*\/pricing"/)
 
-    // 拦住分享页的整页重载，停在「已后退、新文档还没到」的空档
-    const reload = gate()
-    await page.route(`${baseURL}${SHARE}`, async (route) => {
-      if (route.request().resourceType() === 'document') await reload.opened
-      await route.continue()
-    })
+    await markDocument(page)
     const popped = page.waitForEvent('console', (message) => message.text() === 'e2e-popstate')
     await page.evaluate(() => history.back())
     await popped
+    expect(page.url()).toContain(TOKEN)
     if (stage === 'hydrating') await expect(page.locator('html[data-hydrated]')).toHaveCount(0)
     download.open()
-    // 页面自己在 1 秒后触发「页面隐藏」上报，留足它、脚本初始化与 Clarity 重新开始的时间
-    await page.waitForTimeout(2500)
-    reload.open()
-    await expect.poll(all, { timeout: 30_000 }).toContain('gap-hidden:true')
-    expect(await all()).not.toContain(TOKEN)
-    // 打开时一份，重载一份：两家同时启用也只重载一次
-    const documents = async () => (await all()).match(/share-document/g)?.length
-    await expect.poll(documents, { timeout: 30_000 }).toBe(2)
     await expect(page.locator('[data-share-page]')).toBeVisible({ timeout: 30_000 })
     await hydrated(page)
-    await hide(page)
-    expect(await documents()).toBe(2)
-    expect(await page.evaluate(() => '__cfBeacon' in window)).toBe(false)
-    await expect(page.locator('#saas-clarity')).toHaveCount(0)
-    expect(await all()).not.toContain(TOKEN)
+    await expectStoppedUntilFullLoad(page, all)
   })
 
-test('脚本已启动的普通页，站内只把查询参数换成带令牌的：不上报令牌，整页重载一次', async ({
+test('脚本已启动的普通页，站内只把查询参数换成带令牌的：不重载，当场停住，整页打开普通页才恢复', async ({
   page,
 }) => {
   const { all } = await setup(page)
-  let documents = 0
-  page.on('request', (request) => {
-    if (request.isNavigationRequest()) documents += 1
-  })
   await page.goto('/pricing')
   await hydrated(page)
+  await expect.poll(all).toMatch(/"location":"[^"]*\/pricing"/)
   await expect.poll(all).toMatch(/"clarity":"start","at":"[^"]*\/pricing"/)
-  await page.evaluate(
-    (href) =>
-      (
-        window as unknown as { __TSR_ROUTER__: { navigate(o: { href: string }): Promise<void> } }
-      ).__TSR_ROUTER__.navigate({ href }),
-    `/pricing?token=${TOKEN}`,
-  )
-  await expect.poll(() => documents, { timeout: 30_000 }).toBe(2)
-  await page.waitForLoadState('load')
-  await hydrated(page)
-  await hide(page)
-  expect(documents).toBe(2)
-  await expect(page.locator('#saas-clarity')).toHaveCount(0)
-  expect(await all()).not.toContain(TOKEN)
+  await markDocument(page)
+  await navigate(page, `/pricing?token=${TOKEN}`)
+  expect(page.url()).toContain(TOKEN)
+  await expectStoppedUntilFullLoad(page, all)
 })
 
-test('普通页带着 ?token= 打开（预渲染页的 HTML 里有脚本）：守门代码拦住上报，不循环重载', async ({
+test('普通页带着 ?token= 打开（预渲染页的 HTML 里有脚本）：守门代码拦住上报，不重载', async ({
   page,
 }) => {
   const { script, all } = await setup(page)
@@ -429,7 +428,7 @@ test('普通页快速后退到分享页又前进、停在原页：Clarity 停掉
       () => (window as unknown as { __clarityState: { active: boolean } }).__clarityState,
     )
   expect((await state()).active).toBe(true)
-  // 在同一次 popstate 里就前进，页面来不及处理分享页的地址，文档不会重载
+  // 在同一次 popstate 里就前进，页面来不及渲染分享页
   await page.evaluate(
     () =>
       new Promise<void>((resolve) => {
@@ -452,124 +451,64 @@ test('普通页快速后退到分享页又前进、停在原页：Clarity 停掉
   await page.waitForTimeout(1500)
   expect(await state()).toEqual({ active: false, pending: 0 })
   expect(await count()).toBe(before)
-  expect(await page.evaluate(() => document.documentElement.inert)).toBe(false)
   expect(await all()).not.toContain(TOKEN)
 })
 
-/**
- * 从带令牌的表单页站内跳到定价页，刷新它，等 Clarity 启动后再后退，并拦住整页重载的响应。
- * 重载挂起时 Playwright 不能往页面里执行代码：由页面自己反复尝试聚焦密码框，把结果写到控制台，按键由用例发出。
- */
-async function returnToForm(page: Page, address: string) {
-  const { all } = await setup(page)
-  const logs: string[] = []
-  page.on('console', (entry) => {
-    if (entry.text().startsWith('form:')) logs.push(entry.text())
-  })
-  await page.addInitScript(() => {
-    addEventListener('input', () => console.log('form:input'), true)
-    addEventListener('popstate', () => {
-      const timer = setInterval(() => {
-        const field = document.querySelector<HTMLInputElement>('input[type="password"]')
-        if (!field) return
-        field.focus()
-        console.log(document.activeElement === field ? 'form:open' : 'form:locked')
-      }, 100)
-      setTimeout(clearInterval, 20_000, timer)
-    })
-  })
-  await page.goto(address)
-  await hydrated(page)
-  await expect(page.locator('input[type="password"]').first()).toBeVisible()
-  await navigateToPricing(page)
-  await page.reload()
-  await hydrated(page)
-  await expect.poll(all).toMatch(/"clarity":"start","at":"[^"]*\/pricing"/)
-
-  const reload = gate()
-  let requested = false
-  await page.route(
-    (url) => `${url.pathname}${url.search}` === address,
-    async (route) => {
-      if (route.request().resourceType() === 'document') {
-        requested = true
-        await reload.opened
-      }
-      // 重载已取消时请求也没了，忽略
-      await route.fallback().catch(() => {})
-    },
-  )
-  await page.evaluate(() => {
-    ;(window as Window & { oldDocument?: boolean }).oldDocument = true
-    setTimeout(() => history.back())
-  })
-  await expect.poll(() => requested).toBe(true)
-  await expect.poll(() => logs.filter((line) => line === 'form:locked').length).toBeGreaterThan(5)
-  await page.keyboard.type('typed while waiting')
-  // 表单出现后一次也没能操作过
-  expect(logs).not.toContain('form:open')
-  expect(logs).not.toContain('form:input')
-  return { all, logs, reload }
-}
-
-const oldDocument = (page: Page) =>
-  page.evaluate(() => Boolean((window as Window & { oldDocument?: boolean }).oldDocument))
-
-for (const [name, address] of [
-  ['重置密码页', RESET],
-  ['套着邀请的登录页', NESTED],
-  ['套着邀请的注册页', NESTED.replace('/login', '/register')],
+for (const [name, address, api, account] of [
+  ['重置密码页', RESET, 'reset-password', {}],
+  ['套着邀请的登录页', NESTED, 'sign-in/email', { email: 'e2e@example.com' }],
+  [
+    '套着邀请的注册页',
+    NESTED.replace('/login', '/register'),
+    'sign-up/email',
+    { name: 'E2E', email: 'e2e@example.com' },
+  ],
 ] as const)
-  test(`后退到${name}、整页重载还没到：旧页面填不了，新页面可以正常填写`, async ({ page }) => {
-    const { all, reload } = await returnToForm(page, address)
-    reload.open()
-    await expect.poll(() => oldDocument(page).catch(() => true), { timeout: 30_000 }).toBe(false)
+  test(`两家脚本已启动后后退到${name}：不重载，表单立即可填，内容保留并可提交，之后仍不上报`, async ({
+    page,
+  }) => {
+    const { all } = await setup(page)
+    await stubTurnstile(page)
+    // 提交到此为止，不改数据库；登录与注册返回失败，停在原页
+    let posted = ''
+    await page.route(`**/api/auth/${api}`, async (route) => {
+      posted = route.request().postData() ?? ''
+      await route.fulfill(
+        address === RESET
+          ? { json: { status: true } }
+          : { status: 400, json: { code: 'E2E_REJECTED', message: 'rejected' } },
+      )
+    })
+    await page.goto(address)
     await hydrated(page)
-    const fields = page.locator('input[type="password"]')
-    await expect(fields.first()).toHaveValue('')
-    for (const field of await fields.all()) {
+    await navigateToPricing(page)
+    await page.reload()
+    await hydrated(page)
+    await expect.poll(all).toMatch(/"location":"[^"]*\/pricing"/)
+    await expect.poll(all).toMatch(/"clarity":"start","at":"[^"]*\/pricing"/)
+
+    await markDocument(page)
+    await page.evaluate(() => history.back())
+    const passwords = page.locator('form input[type="password"]')
+    await expect(passwords.first()).toBeVisible()
+    for (const [field, value] of Object.entries(account))
+      await page.locator(`form input[name="${field}"]`).fill(value)
+    for (const field of await passwords.all()) {
       await field.click()
       await page.keyboard.type('synthetic-input-1')
-      await expect(field).toHaveValue('synthetic-input-1')
     }
-    if (address === RESET) {
-      let posted = ''
-      await page.route('**/api/auth/reset-password', async (route) => {
-        posted = route.request().postData() ?? ''
-        await route.fulfill({ json: { status: true } })
-      })
-      await page.locator('form button[type="submit"]').click()
+    await page.waitForTimeout(1500)
+    for (const field of await passwords.all()) await expect(field).toHaveValue('synthetic-input-1')
+    await page.locator('form button[type="submit"]').click()
+    await expect.poll(() => posted).not.toBe('')
+    expect(JSON.parse(posted)).toMatchObject(
+      address === RESET
+        ? { newPassword: 'synthetic-input-1', token: TOKEN }
+        : { ...account, password: 'synthetic-input-1' },
+    )
+    if (address === RESET)
       await expect(
         page.getByText(message('auth_your_password_has_been_updated_other_signed_in')),
       ).toBeVisible()
-      expect(JSON.parse(posted)).toEqual({ newPassword: 'synthetic-input-1', token: TOKEN })
-    }
-    expect(await all()).not.toContain(TOKEN)
+    await expectStoppedUntilFullLoad(page, all)
   })
-
-test('后退到重置密码页、整页重载还没到就前进离开：页面立即恢复操作', async ({ page }) => {
-  const { all, reload } = await returnToForm(page, RESET)
-  // 前进让浏览器取消了还没到的重载，Playwright 把这次取消报成 goForward 的错误；到没到定价页由下一行判断
-  await page.goForward({ waitUntil: 'commit' }).catch((error: unknown) => {
-    if (!String(error).includes('net::ERR_ABORTED')) throw error
-  })
-  await page.waitForURL('**/pricing', { waitUntil: 'commit' })
-  await expect(page.locator('html[inert]')).toHaveCount(0)
-  reload.open()
-  await page.locator('footer a[href$="/legal/privacy"]').click()
-  await page.waitForURL('**/legal/privacy')
-  expect(await all()).not.toContain(TOKEN)
-})
-
-test('后退到重置密码页、整页重载迟迟不到：放弃重载并恢复操作，填写的内容不再丢失', async ({
-  page,
-}) => {
-  const { all, logs, reload } = await returnToForm(page, RESET)
-  await expect.poll(() => logs, { timeout: 15_000 }).toContain('form:open')
-  await page.keyboard.type('synthetic-input-1')
-  reload.open()
-  await page.waitForTimeout(1500)
-  expect(await oldDocument(page)).toBe(true)
-  await expect(page.locator('input[type="password"]').first()).toHaveValue('synthetic-input-1')
-  expect(await all()).not.toContain(TOKEN)
-})
