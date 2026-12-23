@@ -26,7 +26,7 @@ plugins/<id>/
 | `targets` | 支持的目标列表，使用 `cloudflare` 或 `node`。双目标插件声明两者。 |
 | `requires` | `plugins` 列出直接依赖的插件 id。`features` 列出需要开启的模板开关，如 `billing`、`credits`。 |
 | `routes` | `dir` 指定文件路由目录。`mount: ''` 挂到根，非空前缀省略首尾斜杠。例如挂到根时，`routes/app/$slug/example.tsx` 使用 `/app/$slug/example`。 |
-| `entries` | 按扩展点填写 `web`、`worker`、`workerExports`、`jobs`、`webNode`、`jobsNode` 的文件路径。 |
+| `entries` | 按扩展点填写 `web`、`worker`、`jobs`、`webNode`、`jobsNode` 的文件路径。 |
 | `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`rate_limit`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
 | `secrets` | 声明所需的密钥名称。实际值按环境配置。 |
 | `messages` | 文案目录，例如 `messages`。目录内使用 `<locale>/<feature>.json`。 |
@@ -35,20 +35,17 @@ plugins/<id>/
 
 ## 扩展点
 
-入口默认导出约定的注册对象。Cloudflare `jobs` 入口可额外具名导出 Workflow 类，由 jobs Worker 导出。Web Worker 要导出的类（Durable Object 等）写在 `workerExports` 入口，不写在 `worker` 入口：Web Worker 入口启动时只 `export *` 各插件的 `workerExports`（生成文件 `plugins.worker-exports.gen.ts`），`worker` 入口与插件注册表（`plugins.worker.gen.ts`）到首个动态请求才加载，预渲染静态页命中时不为它们付启动成本。`workerExports` 只导出具名类（`export class X` 或 `export { X } from '…'`，不用 `export default`：生成文件的 `export *` 不转发默认导出）。构建后 `pnpm check:worker-budget` 核对默认构建的产物入口：wrangler 配置各环境（顶层与 `env.*`）里没有 `script_name` 的 Durable Object 与 Workflow 绑定，web 与 jobs 入口都要具名导出它的类，入口的具名导出也只能是这些类；带 `script_name` 的跨 Worker 绑定由别的 Worker 导出，不查。它只比对默认构建的那一份产物入口；某个环境在 wrangler 里单独配了 `main`（独立入口）时，那个入口漏导出类本检查看不出，要到构建该环境时由 wrangler 报错中断，这样配置的站要自己对该环境的产物核对。类模块会在每个新实例启动时求值，只导入类本身需要的代码。
-
-`worker` 入口的登记副作用（删号步骤、注册表等）写在默认导出的 `setup()` 里，不写在模块顶层：模块求值时抛错会被运行时记住，同一隔离环境内再次导入仍然失败，只能等新实例或修复后重新发布；`setup()` 由生成的 `setupWorkerPlugins()` 在本隔离环境里成功执行一次，抛错时下一次重试。`setup()` 只能是同步函数（类型为 `WorkerPluginSetup`，`async setup()` 类型检查不通过，运行时返回 Promise 也按失败处理），且只做按编号覆盖的登记，写到一半抛错后重试不会留下重复：删号步骤用 `registerDeletionStep(kind, '<插件 id>:<名字>', step)`，同一编号再次登记原位覆盖；`setXxx(...)` 这类单值赋值本身可重复。会失败的校验放在登记之前。不同插件之间的同名冲突照常报错（例如 agents 工具名重复）。首个动态请求会先完成这一步；Durable Object 与 Workflow 的实例不经 Web Worker 的 fetch 入口，用到这些登记前先 `await workerSetup()`（`@saas/platform/cloudflare/worker-setup`，agents 的 `AgentConversation.onChatMessage` 即如此），它与首个动态请求共用同一份初始化，只缓存成功结果。
+入口默认导出约定的注册对象。Cloudflare `worker`、`jobs` 入口可额外具名导出 Durable Object 或 Workflow 类，分别由 Web 与 jobs Worker 导出。
 
 | 入口 | 扩展点 |
 |---|---|
 | `web` | `appNav` 增加应用区导航（侧栏与顶栏布局共用），同 id 依模板、插件、项目的次序覆盖。`adminNav` 向后台栏目追加页内标签（`section` 只收核心栏目与已登记的插件栏目，写错或写旧分组名时类型检查报错，`pnpm check` 的插件检查报出对应新栏目），栏目内按 `order` 排序，详情页地址不在列表地址之下时用 `matches` 登记路径前缀；`adminSections` 声明插件自己的栏目（`id`、`label`、侧栏位置 `order`），id 先在 web.ts 里用 `declare module '@web/features/plugins/contract.ts' { interface AdminPluginSections { <id>: true } }` 登记，不能与核心栏目或其他插件的栏目同名；栏目里没有标签时不显示。`matches` 与核心后台页面、其他标签的地址或 matches 相同时，`pnpm check` 的插件检查报出是哪个插件的哪条 matches 与谁冲突（运行时该条不生效）。可选 `count` 在后台布局加载时读取，大于 0 时在标签旁显示数量，栏目显示其下各标签数量之和（读取失败不显示）；`count` 要读的模块经 `import()` 加载。`adminPending` 向后台概况「待处理」加项（`id`、`label`、`to`、可选 `visible`、`scope`；`order` 定位置：退款待审 10、投诉待处理 20、作品待审核 30、待本人确认 40），`count(db)` 只在服务端调用，用 `createServerOnlyFn` 包裹并按需 `import()`；缺省 `scope` 为 `'deployment'`（全署共用），声明 `scope: 'site'` 时须同时提供 `countUnassigned(db, knownSites)` 以确保多站批量概况中各站与未归属合计对平。`toolRenderers` 注册对话工具卡片，项目可覆盖。`sitemaps` 声明插件提供的站点地图根路径，由 `robots.txt` 输出完整网址。具名导出 `adminMcpTools` 注册管理员工具。 |
-| `worker` | 可选同步 `setup()` 放按编号覆盖的登记副作用（见上文，不写在模块顶层）。`fetch(request, env, ctx)` 在网关与 TanStack Start 之前运行。返回 `Response` 即结束，返回 `undefined` 继续请求链。它晚于预渲染静态资源与环境校验，静态页命中时不会调用（模块也不会加载）；必须早于静态页生效的项目规则写在[项目闸门](02-project-structure.md#项目自有扩展文件)。 |
-| `workerExports` | Web Worker 入口原样导出的具名类（Durable Object、Workflow 类，wrangler 按 `className` 绑定），每个新实例启动时求值；只具名导出类，不用 `export default`。 |
+| `worker` | `fetch(request, env, ctx)` 在网关与 TanStack Start 之前运行。返回 `Response` 即结束，返回 `undefined` 继续请求链。它晚于预渲染静态资源与环境校验，静态页命中时不会调用；必须早于静态页生效的项目规则写在[项目闸门](02-project-structure.md#项目自有扩展文件)。 |
 | `jobs` | `queues` 按基础队列名注册处理器，Cloudflare 同时匹配 `-production` 与（带预发时）`-staging` 后缀。`crons` 使用已有 `heartbeat`、`ten-minute`、`daily` 分组，每个任务必须声明 `safety`：会删除、销毁积分、外部写或群发时写明每轮上限、顺序与时间防护并登记到 [批量任务登记表](bulk-jobs.md)，否则写 `{ kind: 'none', reason }`。`holdSweepers` 按预扣来源注册清理器。 |
 | `webNode` | Node Web 的 `fetch(request)`，采用同样的请求链约定。 |
 | `jobsNode` | 共用 jobs 的队列、Cron 与清理器。`registerWorkflows` 装配 Node 持久任务，可以返回内部 HTTP 路由与停机时停止接收的回调。 |
 
-插件可在 `web` 入口具名导出 `agentTools` 数组或返回数组的同步函数，使用 `@saas/ai` 的 `defineAgentTool` 定义工具。工具依赖服务端模块时，用 `createServerOnlyFn(() => tools)` 导出同步函数，将工具实现模块仅引用在函数体内。启用 `agents` 后，Cloudflare Worker 加载插件注册表时（首个动态请求，或对话实例首轮对话前）汇总工具，名称须与所有已启用插件和项目工具中的名称互不重复。有副作用的工具须声明 `needsApproval`，用 `ctx.idempotencyKey` 在业务写入边界去重，并在重放时返回已有结果。工具在对话实例（Durable Object）中执行，不在 web 请求运行时内：数据库用 `ctx.db`，Worker 绑定与变量、插件提供的 AI 任务工作流和限流器取自 `ctx.services`（类型 `AgentToolServices`，见 Web 契约）。提交长任务的工具立即返回 `@saas/ai` 的 `pendingTaskOutput(taskId)`；对话实例按 taskId 轮询 `ai_task`，终态时把该工具调用的输出改写为结果，不自动续轮。
+插件可在 `web` 入口具名导出 `agentTools` 数组或返回数组的同步函数，使用 `@saas/ai` 的 `defineAgentTool` 定义工具。工具依赖服务端模块时，用 `createServerOnlyFn(() => tools)` 导出同步函数，将工具实现模块仅引用在函数体内。启用 `agents` 后，Cloudflare Worker 启动时汇总工具，名称须与所有已启用插件和项目工具中的名称互不重复。有副作用的工具须声明 `needsApproval`，用 `ctx.idempotencyKey` 在业务写入边界去重，并在重放时返回已有结果。工具在对话实例（Durable Object）中执行，不在 web 请求运行时内：数据库用 `ctx.db`，Worker 绑定与变量、插件提供的 AI 任务工作流和限流器取自 `ctx.services`（类型 `AgentToolServices`，见 Web 契约）。提交长任务的工具立即返回 `@saas/ai` 的 `pendingTaskOutput(taskId)`；对话实例按 taskId 轮询 `ai_task`，终态时把该工具调用的输出改写为结果，不自动续轮。
 
 后台栏目（侧栏位置 `order`）：概况 10、用户 20、订单与退款 30、作品审核（studio）40、模型 50、设置 60、操作记录 70、开发者 80。核心栏目 id 为 `users`、`orders`、`models`、`settings`、`audit`、`developer`；0.x 的 `group` 字段已删除（类型检查报错），按下表改成 `section`：
 

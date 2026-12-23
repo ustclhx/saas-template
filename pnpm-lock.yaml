@@ -178,9 +178,6 @@ importers:
       '@sentry/cli':
         specifier: ^3.8.0
         version: 3.8.0
-      oxc-parser:
-        specifier: 0.152.0
-        version: 0.152.0
       source-map:
         specifier: 0.7.6
         version: 0.7.6
