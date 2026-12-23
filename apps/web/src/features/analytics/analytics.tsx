@@ -2,7 +2,14 @@ import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect } from 'react'
 import { templateConfig } from '../../server/template-config.ts'
 import { startPostHog } from './client.ts'
-import { ensureFirstTouch, startClarity, startPvuv, trackEvent } from './track.ts'
+import { tokenAddressState } from './page-path.isomorphic.ts'
+import {
+  ensureFirstTouch,
+  reloadTokenAddress,
+  startClarity,
+  startPvuv,
+  trackEvent,
+} from './track.ts'
 
 export function ProductAnalytics({ pvuvConfigured }: { pvuvConfigured: boolean }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
@@ -14,13 +21,15 @@ export function ProductAnalytics({ pvuvConfigured }: { pvuvConfigured: boolean }
   useEffect(() => {
     if (templateConfig.features.analytics !== 'posthog' || /^\/(admin|api)(\/|$)/.test(pathname))
       return
-    return startPostHog(templateConfig)
+    return startPostHog(templateConfig, tokenAddressState(pathname).seen)
   }, [pathname])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 每次站内跳转后按地址栏判断一次
+  useLayoutEffect(reloadTokenAddress, [pathname])
   useEffect(() => {
     // 先写首触再发事件，首个 page_view 就能带上来源。
     ensureFirstTouch()
     trackEvent('page_view')
-    startClarity(pathname)
+    startClarity(pathname, tokenAddressState(pathname).seen)
   }, [pathname])
   useLayoutEffect(() => {
     // 敏感页不输出 #saas-pvuv，是否配置只能看根路由数据。插入或放弃插入后才标记，避免测试猜测下载耗时。

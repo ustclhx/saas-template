@@ -44,8 +44,12 @@ export function mayCapture(config: TemplateConfig): boolean {
   }
 }
 
-/** 路由切换时重新挂载；关闭自动采集，避免从应用区跳到后台后继续发送事件。 */
-export function startPostHog(config: TemplateConfig): () => void {
+/**
+ * 路由切换时重新挂载；关闭自动采集，避免从应用区跳到后台后继续发送事件。
+ * SDK 自己附带当前地址：到过带令牌地址的文档（page-path.isomorphic.ts）不再启动，已启动的在离开上一页时停止采集。
+ */
+export function startPostHog(config: TemplateConfig, sawTokenAddress: boolean): () => void {
+  if (sawTokenAddress) return () => {}
   let active = true
   let script: HTMLScriptElement | undefined
   const sdk = () => (window as PostHogWindow).posthog

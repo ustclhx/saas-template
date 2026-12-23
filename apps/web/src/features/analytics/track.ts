@@ -12,6 +12,7 @@ import {
   plausibleEventName,
   readCookie,
 } from '@saas/shared/analytics'
+import { isTokenAddress } from '@saas/shared/route-path'
 import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { isAppAreaPath } from '../i18n/app-area.ts'
@@ -99,16 +100,43 @@ function loadPlausible(scriptUrl: string, domain: string) {
 }
 
 /**
- * 可选热力图：默认关闭，只看公开页面，且不进入任何事件字典（不作为转化真相源）。
- * 由客户端注入才能判断 DNT / GPC。脚本加载后会持续录制，站内导航进入应用区时整页刷新卸载它，
+ * 整页重载。重载时浏览器把当前地址当作来源，新文档的 `document.referrer` 就是它，会被 Plausible 等脚本读走；
+ * 此刻 head 可能还没换成新页面的来源策略（head.ts 的 referrerMeta），所以先收紧到只留域名。
+ */
+function reloadWithoutReferrer() {
+  const meta = document.createElement('meta')
+  meta.name = 'referrer'
+  meta.content = 'strict-origin'
+  document.head.appendChild(meta)
+  window.location.reload()
+}
+
+/**
+ * 站内进入带令牌的地址（isTokenAddress），而这份文档输出过 Cloudflare 脚本（守门代码 cloudflareGuardScript 定义了 `__cfBeacon`，
+ * 不管脚本是否下载完）：整页重新加载，换成不带脚本的新文档；重载生效前由守门代码拦住脚本。
+ * 只看地址栏当前的地址：快速后退又前进、已离开时不重载。文档本来就是在带令牌的地址打开的（预渲染页带着 `?token=`，
+ * 服务端输出不看查询参数）重载也换不掉脚本，不重载，免得循环，由守门代码拦住。
+ */
+export function reloadTokenAddress() {
+  const { location } = window
+  if (!('__cfBeacon' in window) || !isTokenAddress(location.pathname, location.search)) return
+  const [opened] = performance.getEntriesByType('navigation')
+  if (!opened) return
+  const { pathname, search } = new URL(opened.name, location.origin)
+  if (!isTokenAddress(pathname, search)) reloadWithoutReferrer()
+}
+
+/**
+ * 可选热力图：默认关闭，只看公开页面，到过带令牌地址的文档不启动，且不进入任何事件字典（不作为转化真相源）。
+ * 由客户端注入才能判断 DNT / GPC。脚本加载后会持续录制，站内导航进入应用区或带令牌的地址时整页刷新卸载它，
  * 这一步只影响主动开启 Clarity 的站点。
  */
-export function startClarity(pathname: string) {
+export function startClarity(pathname: string, sawTokenAddress: boolean) {
   const id = templateConfig.analytics.clarityProjectId.trim()
   if (!id || !/^[a-z0-9]+$/i.test(id)) return
   const loaded = Boolean(document.getElementById(CLARITY_SCRIPT_ID))
-  if (isAppAreaPath(pathname)) {
-    if (loaded) window.location.reload()
+  if (isAppAreaPath(pathname) || sawTokenAddress) {
+    if (loaded) reloadWithoutReferrer()
     return
   }
   if (loaded || !trackingAllowed()) return

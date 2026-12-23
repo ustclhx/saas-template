@@ -1,15 +1,15 @@
+import { isPvuvBlockedPath, PVUV_SENSITIVE_PATHS } from '@saas/shared/route-path'
 import { APP_AREA_PREFIXES } from '../i18n/app-area.ts'
-import { isPvuvBlockedPath, PVUV_SENSITIVE_PATHS } from './pvuv-route.ts'
 
 /**
  * pvuv 的敏感页（与模板 saas-template 的 pvuv-url.ts 导出一致，可互相替换）。
  *
  * f.js 每个事件都带当前完整地址（含查询串与 hash），客户端跳转时把上一个完整地址作为 referrer。
  * 主防线是上报请求改写（pvuv-transport.ts + pvuv-rewrite.ts）；这里是第二层：敏感页不插入 f.js、不转发自定义事件，
- * 并加入 data-exclude，f.js 已在运行时客户端跳进来也不发页面浏览（data-exclude 区分大小写、不解码，漏掉的写法由改写阶段按同一判定整条丢弃）。本模块只依赖 APP_AREA_PREFIXES 与无依赖的路由段模块 pvuv-route.ts（不静态引入改写规则，改写规则由 pvuv-loader.ts 按需加载）。
+ * 并加入 data-exclude，f.js 已在运行时客户端跳进来也不发页面浏览（data-exclude 区分大小写、不解码，漏掉的写法由改写阶段按同一判定整条丢弃）。本模块只依赖 APP_AREA_PREFIXES 与无依赖的路由段模块 route-path.ts（不静态引入改写规则，改写规则由 pvuv-loader.ts 按需加载）。
  */
 
-/** 敏感页列表定义在 pvuv-route.ts，与上报改写共用 */
+/** 敏感页列表定义在 route-path.ts，与上报改写共用 */
 export { PVUV_SENSITIVE_PATHS }
 
 /** 这个路径是否可以插入 f.js、转发自定义事件：应用区与敏感页（含语言前缀、编码与大小写变体）都不行。 */
@@ -18,7 +18,7 @@ export function pvuvPathAllowed(
   locales: readonly string[] = [],
   sensitivePaths: readonly string[] = PVUV_SENSITIVE_PATHS,
 ): boolean {
-  // 路由不区分大小写、认百分号编码（生产上 /Reset-Password 同样返回 200），判定见 pvuv-route.ts 的 isPvuvBlockedPath
+  // 路由不区分大小写、认百分号编码（生产上 /Reset-Password 同样返回 200），判定见 route-path.ts 的 isPvuvBlockedPath
   return !isPvuvBlockedPath(pathname, locales, APP_AREA_PREFIXES, sensitivePaths)
 }
 

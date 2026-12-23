@@ -46,6 +46,26 @@
 
 路径中的空间 slug 与 UUID 替换为 `:slug` / `:id`，URL 查询参数只保留 UTM。
 
+### 带令牌的地址
+
+分享页 `/s/…` 与分享卡片 `/share-card/…` 的令牌在路径里，前缀之后整段换成 `:token`（`/zh/s/sample/令牌` → `/zh/s/:token`），带语言前缀、大小写与编码写法都认；编码斜杠、连续斜杠等对不齐段的写法整条换成 `/:token`。页面地址、首触 Cookie、注册归因、浏览器与 jobs 发送的 `landing_path` 都经过 `packages/shared/src/analytics.ts` 的 `analyticsPath`；读取旧 Cookie 与发送前再过一遍，规则生效前写下的原始路径也不会发出去，不需要迁移数据。
+
+另一些页面的令牌在查询参数里：重置密码 `?token=`、空间邀请 `/accept-invitation?id=`、登录与注册 `redirect=` 里套着的这些地址、临时对话 `/app/…/chat/context?token=`、PayPal 回跳 `?token=`。Plausible 的地址本来就只留 UTM，pvuv 不进这些页面；会自己读完整地址的脚本用同一判定（`route-path.ts` 的 `isTokenAddress`，包含上面的分享路径）处理：
+
+| 来源 | 会带什么 | 在带令牌的地址上 |
+|---|---|---|
+| Plausible | 我们传入的页面地址；脚本自带 `document.referrer` | 页面地址已脱敏；来源只剩域名（见下） |
+| pvuv | 当前地址、上一页、首触来源 | 不加载；脚本已在运行时整条丢弃，作来源时折叠（§8） |
+| Cloudflare Web Analytics | 当前地址、`document.referrer`，没有脱敏设置（[字段说明](https://developers.cloudflare.com/speed/observatory/rum-beacon/)，2026-12-23 核对） | 不输出脚本，在这种地址打开的文档之后站内跳到哪里都不再加载。输出过脚本的文档站内进入这种地址时整页重载一次；重载生效前由脚本标签前的守门代码（`features/analytics/head.ts` 的 `cloudflareGuardScript`）让脚本读不到配置，不启动、不上报。预渲染页带着 `?token=` 打开时 HTML 里已有脚本，只由守门代码停住 |
+| Clarity、PostHog（默认关闭） | SDK 自带当前地址 | 文档到过这种地址就不再启动；Clarity 已加载时整页刷新卸载，PostHog 停止采集 |
+| Sentry（只在服务端） | 出错请求的地址 | web 与 jobs 共用 `packages/shared/src/log.ts` 的 `sentryBeforeSend`：去掉查询参数，遮掉分享路径，以及文件分享 `/api/files/shared/…`、重置密码邮件链接 `/api/auth/reset-password/…` 里的令牌。自托管的 Node 事件不含请求地址 |
+
+这些页面另输出 `<meta name="referrer" content="strict-origin">`：整页离开或新标签打开链接时，下一页读到的来源只有域名；站内跳走后换回全站默认值。服务端函数请求在 `apps/web/src/start.ts` 单独要求完整的同源来源，语言仍按来源页判断。
+
+邮件验证、魔法链接、订阅确认与退订、候补名单的链接都是 `/api/…` 接口，不是页面，不加载任何统计脚本；出错上报时查询参数已去掉。
+
+新增路径里带令牌的公开页面时，把前缀加进 `route-path.ts` 的 `PVUV_SHARE_PATHS`；新增查询参数带令牌的页面时，参数用 `token` 这个名字就已覆盖，用别的名字要改 `TOKEN_QUERY_PATTERN`。守门代码把 `isTokenAddress` 在页面里重写了一遍（水合前没有应用代码可用），两边由 `features/analytics/head.test.ts` 逐条比对。端到端见 `playwright.token-address.config.ts`。
+
 ## 3. 首触归因
 
 1. 首次进站时，浏览器写第一方 Cookie `saas_ft`（180 天，已存在则不覆盖）：UTM、来源主机名、落地路径、设备。公开页可能是静态预渲染，所以由客户端写入。
@@ -167,7 +187,7 @@ pvuv 同样由 `check-wrangler-envs` 校验映射格式和环境间 site ID 隔�
 
 ## 7. Clarity（默认关闭）
 
-在 `template.config.ts` 设置 `analytics.clarityProjectId` 后才加载，只在公开页面运行，遵守 DNT / GPC；站内导航进入应用区时整页刷新以卸载脚本。Clarity 会录制会话，启用前须更新隐私政策；它不产生漏斗事件，不作为转化真相源。
+在 `template.config.ts` 设置 `analytics.clarityProjectId` 后才加载，只在公开页面运行（到过带令牌地址的文档除外），遵守 DNT / GPC；站内导航进入应用区或带令牌的地址时整页刷新以卸载脚本。Clarity 会录制会话，启用前须更新隐私政策；它不产生漏斗事件，不作为转化真相源。
 
 ## 8. pvuv 页面统计
 
@@ -178,7 +198,7 @@ pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare �
 | `PVUV_SITE` / `analytics.pvuvSite` | 单站的 site ID。多站时作为未登记域名的兜底，留空则未登记的域名不统计。 |
 | `PVUV_SITES` / `analytics.pvuvSites` | 多站映射，格式为 `host=siteId,host=siteId`。域名比较规则沿用 Plausible，转小写并去掉端口、末尾的点和开头的 `www.`。 |
 
-浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、分享页 `/s/…`、分享卡片 `/share-card/…`，含语言前缀）不加载脚本或上报；这些地址返回 404 时（如 `/s`、`/s/sample`、`/share-card/sample/…`、`/zh/app/…`、非管理员访问 `/admin/…`）服务端按访客实际请求的路径判断，同样不输出 pvuv 配置，普通不存在的公开地址照常输出。判断前路径先反复解码、还原编码斜杠（`%2F`）与点段、忽略大小写与语言前缀（`pvuv-route.ts` 的 `pvuvRouteKeys`），只用于判断，正常路径上报时保留原样。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求：本站地址只保留 origin、路径（分享页 `/s/…` 与分享卡片 `/share-card/…` 前缀之后整体、UUID、长串标识、JWT 与含 `@` 的段折叠为 `:token`，应用区只留前缀）和 `utm_*` 参数（另保留 pvuv 识别机器人用的 `__pvhp=1`），去掉 hash，外站地址只留 origin。脚本已在运行时客户端跳进应用区、上面这些认证页、分享页与分享卡片（含语言前缀、编码与大小写变体）或无法解码的地址时，这一页的事件整条丢弃（与是否加载脚本同一判定，`pvuv-route.ts` 的 `isPvuvBlockedPath`），下一页把它当来源时只留到敏感前缀，前缀后的段一律不保留（`/login/…` 记成 `/login/:token`，分享页 `/s/:token`、分享卡片 `/share-card/:token`、应用区只留前缀；编码斜杠、多重编码这类按段对不齐的写法整条记成 `/:token`）。自定义事件的首触落地路径 `landing_path` 只记路径；没有首触记录（缺省值 `(none)`）时不发送这个字段。其他字段里出现地址时，删除该字段或丢弃这一条事件，丢弃次数记在页面的 `window.__pvuvDropped` 中。改写规则在 `apps/web/src/features/analytics/pvuv-rewrite.ts`，敏感前缀默认取 `pvuv-route.ts` 的 `PVUV_SENSITIVE_PATHS`；改写或门禁传入自定义 `sensitivePaths` 时替换默认列表，但分享页 `/s` 与分享卡片 `/share-card` 两个分享前缀（`PVUV_SHARE_PATHS`）仍然生效。含地址的事件属性在 `pvuv-loader.ts` 的 `pvuvRewrite` 中配置。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。
+浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、分享页 `/s/…`、分享卡片 `/share-card/…`，含语言前缀）不加载脚本或上报；这些地址返回 404 时（如 `/s`、`/s/sample`、`/share-card/sample/…`、`/zh/app/…`、非管理员访问 `/admin/…`）服务端按访客实际请求的路径判断，同样不输出 pvuv 配置，普通不存在的公开地址照常输出。判断前路径先反复解码、还原编码斜杠（`%2F`）与点段、忽略大小写与语言前缀（`packages/shared/src/route-path.ts` 的 `pvuvRouteKeys`），只用于判断，正常路径上报时保留原样。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求：本站地址只保留 origin、路径（分享页 `/s/…` 与分享卡片 `/share-card/…` 前缀之后整体、UUID、长串标识、JWT 与含 `@` 的段折叠为 `:token`，应用区只留前缀）和 `utm_*` 参数（另保留 pvuv 识别机器人用的 `__pvhp=1`），去掉 hash，外站地址只留 origin。脚本已在运行时客户端跳进应用区、上面这些认证页、分享页与分享卡片（含语言前缀、编码与大小写变体）或无法解码的地址时，这一页的事件整条丢弃（与是否加载脚本同一判定，`route-path.ts` 的 `isPvuvBlockedPath`），下一页把它当来源时只留到敏感前缀，前缀后的段一律不保留（`/login/…` 记成 `/login/:token`，分享页 `/s/:token`、分享卡片 `/share-card/:token`、应用区只留前缀；编码斜杠、多重编码这类按段对不齐的写法整条记成 `/:token`）。自定义事件的首触落地路径 `landing_path` 只记路径；没有首触记录（缺省值 `(none)`）时不发送这个字段。其他字段里出现地址时，删除该字段或丢弃这一条事件，丢弃次数记在页面的 `window.__pvuvDropped` 中。改写规则在 `apps/web/src/features/analytics/pvuv-rewrite.ts`，敏感前缀默认取 `route-path.ts` 的 `PVUV_SENSITIVE_PATHS`；改写或门禁传入自定义 `sensitivePaths` 时替换默认列表，但分享页 `/s` 与分享卡片 `/share-card` 两个分享前缀（`PVUV_SHARE_PATHS`）仍然生效。含地址的事件属性在 `pvuv-loader.ts` 的 `pvuvRewrite` 中配置。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。
 
 符合条件的公开页会等浏览器空闲再加载统计，避免与首屏渲染和首次交互争抢主线程。浏览器支持 `requestIdleCallback` 时设置 4 秒超时，否则在页面加载完成后延迟 1.5 秒。到时才下载 `pvuv-loader.ts`，先安装上报改写闸，确认生效后再插入一次 `f.js`。未配置 pvuv 时，传输闸与改写规则不进入任何页面的水合包。
 

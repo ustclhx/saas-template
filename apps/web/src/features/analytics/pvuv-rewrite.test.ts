@@ -1,3 +1,5 @@
+import { analyticsPath } from '@saas/shared/analytics'
+import { isPvuvBlockedPath, PVUV_SHARE_PATHS } from '@saas/shared/route-path'
 import { describe, expect, it } from 'vitest'
 import {
   looksLikeAddress,
@@ -7,7 +9,6 @@ import {
   rewritePvuvSitePath,
   rewritePvuvUrl,
 } from './pvuv-rewrite.ts'
-import { isPvuvBlockedPath } from './pvuv-route.ts'
 import { PVUV_SENSITIVE_PATHS, pvuvPathAllowed } from './pvuv-url.ts'
 
 const origin = 'https://arcanumber.com'
@@ -1252,4 +1253,22 @@ describe('rewritePvuvReport', () => {
     expect(rewritePvuvReport(JSON.stringify([1]), options)).toBeNull()
     expect(rewritePvuvReport(JSON.stringify(Array(101).fill(event({}))), options)).toBeNull()
   })
+})
+
+it('Plausible 与首触归因的分享路径脱敏结果与 pvuv 相同', () => {
+  for (const locale of ['', '/en', '/zh'])
+    for (const share of PVUV_SHARE_PATHS)
+      for (const path of [
+        `${locale}${share}/sample/RAW-TOKEN`,
+        `${locale}${share}/sample/RAW-TOKEN/x/`,
+        `${locale}${share.toUpperCase()}/sample/RAW-TOKEN`,
+        `${locale}/%${share.charCodeAt(1).toString(16)}${share.slice(2)}/sample/RAW-TOKEN`,
+        `${locale}/%25${share.charCodeAt(1).toString(16)}${share.slice(2)}/sample/RAW-TOKEN`,
+        `${locale}${share}%2Fsample%2FRAW-TOKEN`,
+        `${locale}${share}//sample/RAW-TOKEN`,
+        `${locale}/blog/..%2F..%2F${share.slice(1)}/RAW-TOKEN`,
+      ]) {
+        expect(analyticsPath(path), path).toBe(rewritePvuvPath(path, { locales: ['en', 'zh'] }))
+        expect(analyticsPath(path), path).not.toContain('RAW-TOKEN')
+      }
 })

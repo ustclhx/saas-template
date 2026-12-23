@@ -65,16 +65,16 @@ function finishLoading() {
 describe('PostHog 同意与路由边界', () => {
   it('默认关闭，即使已有用户同意也不加载；仅开启但未同意同样不加载', () => {
     grantAnalyticsConsent()
-    stop = startPostHog({ ...config, features: { ...config.features, analytics: false } })
+    stop = startPostHog({ ...config, features: { ...config.features, analytics: false } }, false)
     expect(scripts).toHaveLength(0)
     stop()
     revokeAnalyticsConsent()
-    stop = startPostHog(config)
+    stop = startPostHog(config, false)
     expect(scripts).toHaveLength(0)
   })
 
   it('同意后异步加载配置的 host 与 key，撤销后停止采集', () => {
-    stop = startPostHog(config)
+    stop = startPostHog(config, false)
     grantAnalyticsConsent()
     expect(localStorage.getItem(ANALYTICS_CONSENT_KEY)).toBe('granted')
     expect(scripts).toHaveLength(1)
@@ -101,20 +101,39 @@ describe('PostHog 同意与路由边界', () => {
     expect(posthog.capture).toHaveBeenCalledTimes(1)
   })
 
+  it('文档到过带令牌的地址：不加载；已启动的停止采集，之后也不恢复', () => {
+    grantAnalyticsConsent()
+    stop = startPostHog(config, true)
+    expect(scripts).toHaveLength(0)
+    stop()
+    stop = startPostHog(config, false)
+    finishLoading()
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    stop()
+    browser.location.pathname = '/s/sample/RAW-TOKEN'
+    stop = startPostHog(config, true)
+    expect(posthog.opt_out_capturing).toHaveBeenCalled()
+    stop()
+    browser.location.pathname = '/pricing'
+    stop = startPostHog(config, true)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(posthog.opt_in_capturing).toHaveBeenCalledTimes(1)
+  })
+
   it('设置 Do Not Track 时，已有同意也不加载', () => {
     grantAnalyticsConsent()
     vi.stubGlobal('navigator', { doNotTrack: '1' })
-    stop = startPostHog(config)
+    stop = startPostHog(config, false)
     expect(scripts).toHaveLength(0)
   })
 
   it('应用区导航复用已初始化 SDK，进入后台后过滤后续事件', () => {
     grantAnalyticsConsent()
-    stop = startPostHog(config)
+    stop = startPostHog(config, false)
     finishLoading()
     stop()
     browser.location.pathname = '/app/personal/chat'
-    stop = startPostHog(config)
+    stop = startPostHog(config, false)
     expect(posthog.init).toHaveBeenCalledTimes(1)
     expect(posthog.capture).toHaveBeenLastCalledWith('$pageview', {
       $current_url: 'https://example.com/app/personal/chat',
@@ -129,12 +148,12 @@ describe('PostHog 同意与路由边界', () => {
     grantAnalyticsConsent()
     for (const path of ['/admin', '/admin/users', '/api/health']) {
       browser.location.pathname = path
-      stop = startPostHog(config)
+      stop = startPostHog(config, false)
       expect(scripts).toHaveLength(0)
       stop()
     }
     browser.location.pathname = '/app/personal/chat'
-    stop = startPostHog(config)
+    stop = startPostHog(config, false)
     expect(scripts).toHaveLength(1)
     browser.location.pathname = '/admin/users'
     finishLoading()
@@ -148,14 +167,17 @@ describe('PostHog 同意与路由边界', () => {
       { ...config.analytics, posthogKey: '' },
       { ...config.analytics, posthogHost: '' },
     ]) {
-      stop = startPostHog({ ...config, analytics })
+      stop = startPostHog({ ...config, analytics }, false)
       expect(scripts).toHaveLength(0)
       stop()
     }
-    stop = startPostHog({
-      ...config,
-      analytics: { ...config.analytics, posthogHost: 'https://analytics.example.com/proxy/' },
-    })
+    stop = startPostHog(
+      {
+        ...config,
+        analytics: { ...config.analytics, posthogHost: 'https://analytics.example.com/proxy/' },
+      },
+      false,
+    )
     expect(scripts[0]?.src).toBe('https://analytics.example.com/proxy/static/array.js')
   })
 })

@@ -18,6 +18,7 @@ export const E2E_FULL_CONFIG_STEPS = {
   'chat-disconnect': 'Run chat disconnect e2e',
   agents: 'Run agents e2e',
   'two-factor': 'Run two-factor sign-in e2e',
+  'token-address': 'Run token address analytics e2e',
 }
 const E2E_FULL_STEPS = Object.keys(E2E_FULL_CONFIG_STEPS)
 

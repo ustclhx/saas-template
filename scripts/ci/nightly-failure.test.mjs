@@ -19,6 +19,7 @@ const configsOk = {
   'chat-disconnect': 'success',
   agents: 'success',
   'two-factor': 'success',
+  'token-address': 'success',
 }
 const needsWith = (e2e, rest = {}) => ({
   'e2e-full': e2e,
@@ -85,7 +86,7 @@ test('独立配置 job 超时、步骤来不及写结果：写 other configs，�
   assert.equal(title, '[Nightly] 2026-12-19: e2e-full（other configs 超时或被取消） 超时或被取消')
   assert.match(
     body,
-    /subject-chat=success，chat-disconnect=无结果，agents=无结果，two-factor=无结果/,
+    /subject-chat=success，chat-disconnect=无结果，agents=无结果，two-factor=无结果，token-address=无结果/,
   )
 })
 
@@ -165,7 +166,7 @@ test('other configs 超时、outputs 为空时按 job 记录的步骤写出具�
   assert.equal(title, '[Nightly] 2026-12-19: e2e-full（two-factor 超时或被取消） 超时或被取消')
   assert.match(
     body,
-    /other configs=cancelled；subject-chat=success，chat-disconnect=success，agents=success，two-factor=cancelled/,
+    /other configs=cancelled；subject-chat=success，chat-disconnect=success，agents=success，two-factor=cancelled，token-address=无结果/,
   )
 })
 

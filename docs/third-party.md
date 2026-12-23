@@ -39,7 +39,7 @@
 | Cloudflare Rate Limiting | `check-wrangler-envs.mjs` 静态核对 `namespace_id` 唯一 | 生成器按项目名分配整数命名空间，多项目在账号内核对号段 | `packages/platform/src/cloudflare/index.ts`、`apps/web/src/server/cloudflare/env.ts`、`docs/04-auth-and-tenancy.md` | [Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) | 2026-11-26 | 真账号 |
 | Cloudflare Tunnel 与 Workers VPC | — | 历史链路：建 Tunnel、运行 cloudflared、创建 Workers VPC 服务（现已改用 Neon） | `infra/local/docker-compose.yml`、`docs/07-infrastructure.md`、`docs/runbooks/selfhost-proxy.md` | [Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)、[Workers VPC](https://developers.cloudflare.com/workers-vpc/) | 2026-10-03 | 真账号 |
 | Cloudflare Durable Objects 与 Agents SDK | — | 声明 DO 绑定与迁移标签；升级 SDK 时按升级说明操作 | `plugins/agents/`、`apps/web/wrangler.jsonc`、`docs/06-ai.md` | [Durable Objects](https://developers.cloudflare.com/durable-objects/)、[Agents](https://developers.cloudflare.com/agents/) | 2026-11-25 | 真账号 |
-| Cloudflare Web Analytics | — | 填写 `analytics.cloudflareToken`（默认已改用 Plausible） | `apps/web/src/features/analytics/head.ts`、`docs/analytics.md` | [Web Analytics](https://developers.cloudflare.com/web-analytics/) | — | 未核对 |
+| Cloudflare Web Analytics | — | 填写 `analytics.cloudflareToken`（默认已改用 Plausible）；脚本自己读取当前地址与来源、不能脱敏，带令牌的地址不加载 | `apps/web/src/features/analytics/head.ts`、`docs/analytics.md` | [Web Analytics](https://developers.cloudflare.com/web-analytics/)、[上报字段](https://developers.cloudflare.com/speed/observatory/rum-beacon/)、[站内导航设置](https://developers.cloudflare.com/web-analytics/get-started/web-analytics-spa/) | 2026-12-23 | 文档 |
 | Cloudflare DNS 与自定义域名 | `pnpm growth:provision` 查询 zone、验证记录和令牌，执行模式只新增落在该 zone 内的 Google 验证 TXT 与指向 `verify.bing.com` 的 CNAME（代码白名单限制，不跟随重定向） | 添加 Zone、配置 `routes` 的 `custom_domain`，为增长接入提供 `cloudflare-api-token` | `apps/web/wrangler.jsonc`、`docs/runbooks/production-neon.md`、`docs/runbooks/growth-provision.md` | [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)、[DNS API](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/)、[API 令牌权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) | 2026-12-02 | 真账号 |
 | Neon | 健康检查 `db.up`；`scripts/production/verify-restore.mjs` 核对恢复库 | 控制台建项目、受限角色、预算与 PITR 设置、恢复分支 | `packages/db/src/client.ts`、`docs/runbooks/production-neon.md` | [Neon CLI](https://neon.com/docs/cli)、[API keys](https://neon.com/docs/manage/api-keys) | 2026-11-15 | 真账号 |
 | fal.ai | — | 申请 `FAL_KEY` | `packages/ai/src/media/fal.ts`、`docs/06-ai.md` | [Queue API](https://fal.ai/docs/documentation/model-apis/inference/queue) | 2026-10-15 | 真账号 |
@@ -97,7 +97,7 @@
 - OpenAI：只有本地兼容 SSE 夹具（`add-selfhost-foundation`）；Anthropic、Google AI Studio：只有模型构造与能力单测（`add-ai-text-chat`）。
 - Google / GitHub OAuth：P1 只做了 mock 回调。Telegram、Discord、PostHog：`add-observability-and-optional-features` 的单测与 e2e。
 - 汇率源：`add-fx-rates` 单测（真实接口任务未勾选）；IndexNow、Clarity：`add-analytics-plausible-geo` 单测。SMTP：自托管 SMTP 捕获夹具。
-- Cloudflare Web Analytics：没有真账号或测试记录。
+- Cloudflare Web Analytics：没有真账号记录；`playwright.token-address.config.ts` 用脚本替身覆盖加载、停用与上报内容。
 
 ### 已脱敏的现有文档
 

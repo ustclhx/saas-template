@@ -71,7 +71,15 @@ const loaderVariants: Record<string, Record<string, unknown> | undefined> = {
     pvuv: { fallback: '', sites: { 'a.example': 'p1' } },
   },
 }
-const pathnames = ['/', '/pricing', '/zh', '/app/personal/chat', '/admin/users']
+const pathnames = [
+  '/',
+  '/pricing',
+  '/zh',
+  '/s/sample/T',
+  '/zh/s/sample/T',
+  '/app/personal/chat',
+  '/admin/users',
+]
 
 // 确认各种统计脚本确实被覆盖到，而不是 head 恰好为空
 const seen = new Set<string>()
@@ -81,14 +89,19 @@ async function headScripts(
   side: 'server' | 'client',
   pathname: string,
   loaderData: Record<string, unknown> | undefined,
+  // 站内跳转时传同一个对象：浏览器端把「到过带令牌的地址」记在 window 上
+  page: Record<string, unknown> = {},
 ) {
   const head = Route.options.head as Head
   state.side = side
   // 浏览器端按地址栏路径判断 pvuv（page-path.isomorphic.ts）：地址栏就是这个页面
-  if (side === 'client') vi.stubGlobal('window', { location: { pathname } })
+  if (side === 'client') {
+    const location = new URL(pathname, 'https://acme.example')
+    vi.stubGlobal('window', Object.assign(page, { location }))
+  }
   try {
     const result = await head({
-      matches: [{ pathname }],
+      matches: [{ pathname: pathname.split('?')[0] }],
       loaderData,
     } as unknown as Parameters<Head>[0])
     return (result?.scripts ?? []).map((script) => JSON.stringify(script ?? null))
@@ -128,6 +141,31 @@ async function problems(label: string, pathname: string, loaderData?: Record<str
       )
   return found
 }
+
+it('文档到过带令牌的地址后，站内跳到公开页、再回来，浏览器端都不补 Cloudflare 脚本；整页加载后照常输出', async () => {
+  /** 同一份文档里依次站内打开这些地址，各有几个 Cloudflare 脚本 */
+  const visit = async (page: Record<string, unknown>, ...paths: string[]) => {
+    const counts: number[] = []
+    for (const path of paths)
+      counts.push(
+        (await headScripts('client', path, { plausible: null }, page)).filter((script) =>
+          script.includes('cloudflareinsights'),
+        ).length,
+      )
+    return counts
+  }
+  state.token = 'guard-token'
+  overwriteGetLocale(() => baseLocale)
+  try {
+    expect(await visit({}, '/s/sample/T', '/', '/pricing', '/s/sample/T')).toEqual([0, 0, 0, 0])
+    expect(await visit({}, '/reset-password?token=T', '/')).toEqual([0, 0])
+    expect(await visit({}, '/', '/login?redirect=%2Fapp', '/pricing')).toEqual([1, 1, 1])
+    // 预渲染页带着 ?token= 打开：HTML 里已有脚本与守门代码，浏览器端列表保持一致，脚本由守门代码停住
+    expect(await visit({ __cfBeacon: undefined }, '/?token=T')).toEqual([1])
+  } finally {
+    state.token = null
+  }
+})
 
 describe('根布局 head 脚本两端一致（防水合错位 #418）', () => {
   it('各语言、各统计配置下没有空脚本、没有重复条目，服务端与浏览器端逐条相同', async () => {

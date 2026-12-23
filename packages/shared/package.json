@@ -9,7 +9,8 @@
     "./bulk-job": "./src/bulk-job.ts",
     "./fx": "./src/fx.ts",
     "./log": "./src/log.ts",
-    "./lastmod": "./src/lastmod.ts"
+    "./lastmod": "./src/lastmod.ts",
+    "./route-path": "./src/route-path.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
