@@ -15,11 +15,15 @@ export function usedCss(
   css: string,
   options?: { allowRules?: (string | RegExp)[] },
 ): Promise<string>
+export function entryStylesheets(js: string): string[]
 export function optimizeHtml(
   html: string,
   performance: Partial<MarketingPerformance>,
   readCss: (href: string) => Promise<string>,
-  options?: { allowRules?: (string | RegExp)[] },
+  options?: {
+    allowRules?: (string | RegExp)[]
+    readScript?: (src: string) => Promise<string>
+  },
 ): Promise<{ html: string; inlined: number; styles: string[]; scripts: string[] }>
 export function assertSameHead(before: string, after: string): void
 export function decodeClassAttributes(html: string): string

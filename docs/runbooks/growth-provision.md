@@ -146,7 +146,7 @@ xuanxue 等已有自有 pvuv 代码的项目，在同一个 PR 中先删除项�
 
 ### IndexNow
 
-`indexnow` 对每个生产访问域名复用现有提交脚本，失败只告警。未设置 `INDEXNOW_KEY` 时为「不适用」。需要手工补交时，将密钥注入当前进程环境，在项目根目录运行 `node scripts/production/submit-indexnow.mjs full https://example.com`。全量提交只在新站上线当天做一次，日常发版由生产流水线只提交新增和改动的地址。 [项目提交约定](../analytics.md#6-llmstxtindexnow-与答案页) · [IndexNow 文档](https://www.indexnow.org/documentation)（2026-12-02 核对）
+`indexnow` 对每个生产访问域名复用现有提交脚本，失败只告警。未设置 `INDEXNOW_KEY` 或它不合格式（8–128 位字母、数字或连字符）时为「不适用」。生产访问域名取 `PLAUSIBLE_SITES` 登记的域名，没有登记时只有主站，未登记的域名要用下面的命令单独提交。只提交给 `api.indexnow.org`，由它共享给必应等引擎。需要手工补交时，将密钥注入当前进程环境，在项目根目录运行 `node scripts/production/submit-indexnow.mjs full https://example.com`。全量提交只在新站上线当天，或某一版真实改动超过 50 个需要补交时做一次；日常发版由生产流水线只提交主站新增和改动的地址，同一部署的其他域名不自动提交。 [项目提交约定](../analytics.md#6-llmstxtindexnow-与答案页) · [IndexNow 文档](https://www.indexnow.org/documentation) · [FAQ](https://www.indexnow.org/faq)（2026-12-23 核对）
 
 ### 尚未在真实域名上实测的路径
 

@@ -98,13 +98,13 @@ const run = async (options) => {
   return { result, log }
 }
 
-test('changedUrls: new and lastmod-changed URLs; unchanged and blank<->date switches left out', () => {
+test('changedUrls: new, lastmod-changed and newly dated URLs (last); unchanged and date->blank left out', () => {
   assert.deepEqual(
     changedUrls(
-      { a: '2026-11-01', b: '2026-11-01', c: '', d: '', e: '2026-11-01', gone: '' },
-      { a: '2026-11-01', b: '2026-12-04', c: '', d: '2026-12-01', e: '', new: '' },
+      { a: '2026-11-01', d: '', b: '2026-11-01', c: '', e: '2026-11-01', gone: '' },
+      { a: '2026-11-01', d: '2026-12-01', b: '2026-12-04', c: '', e: '', new: '' },
     ),
-    { added: ['new'], updated: ['b'] },
+    { added: ['new'], updated: ['b', 'd'] },
   )
 })
 
@@ -117,6 +117,30 @@ test('a fix-only release with an unchanged sitemap submits nothing', async () =>
   assert.deepEqual(result, { status: 'submitted', count: 0 })
   assert.equal(posts.length, 0)
   assert.match(log, /result: submitted 0 URLs \(0 new, 0 updated\)/)
+})
+
+test('a sitemap that starts emitting lastmod is submitted once, capped, and not again', async () => {
+  const paths = Array.from({ length: 60 }, (_, i) => `/p${i}`)
+  const undated = site({ maps: { '/en.xml': urlset(...paths.map((path) => url(path))) } })
+  const dated = site({
+    maps: { '/en.xml': urlset(...paths.map((path) => url(path, '2026-12-01'))) },
+  })
+  const { before } = await snapshot(undated.fetchImpl)
+  const first = await run({ before, fetchImpl: dated.fetchImpl })
+  assert.deepEqual(first.result, { status: 'submitted', count: 50 })
+  assert.match(first.log, /10 changed URLs exceed the limit of 50 and are left out/)
+  // 超出的地址以后不会自动补交，告警要写明这一点和手动补交的命令
+  assert.match(first.log, /they will not be submitted by later releases/)
+  assert.ok(first.log.includes(`submit-indexnow.mjs full ${SITE} `))
+  // 下一版对比的两侧都有日期：不再提交
+  const next = await snapshot(dated.fetchImpl)
+  const second = await run({ before: next.before, fetchImpl: dated.fetchImpl })
+  assert.deepEqual(second.result, { status: 'submitted', count: 0 })
+  assert.equal(dated.posts.length, 1)
+  // 日期消失（如回滚）不提交
+  const back = await run({ before: next.before, fetchImpl: undated.fetchImpl })
+  assert.deepEqual(back.result, { status: 'submitted', count: 0 })
+  assert.equal(undated.posts.length, 0)
 })
 
 test('submits new and updated pages, excluding noindex and non-200 pages', async () => {
@@ -145,7 +169,7 @@ test('submits new and updated pages, excluding noindex and non-200 pages', async
     {
       host: 'own.example',
       key: 'secret-key',
-      keyLocation: `${SITE}/indexnow.txt`,
+      keyLocation: `${SITE}/secret-key.txt`,
       urlList: [`${SITE}/new`, `${SITE}/b`],
     },
   ])
@@ -177,7 +201,57 @@ test('caps the submission at the limit and says so in the log', async () => {
   const { result, log } = await run({ before, limit: 3, fetchImpl })
   assert.deepEqual(result, { status: 'submitted', count: 3 })
   assert.deepEqual(posts[0].urlList, [`${SITE}/p1`, `${SITE}/p2`, `${SITE}/p3`])
-  assert.match(log, /8 changed URLs exceed the limit of 3, submitting the first 3 only/)
+  assert.match(log, /5 changed URLs exceed the limit of 3 and are left out/)
+})
+
+test('warns about the limit only when URLs are really left out', async () => {
+  const release = (count, noindex = []) => {
+    const paths = Array.from({ length: count }, (_, i) => `/p${i}`)
+    const { fetchImpl, posts } = site({
+      maps: { '/en.xml': urlset(...paths.map((path) => url(path))) },
+      noindex,
+    })
+    const before = { children: [`${SITE}/en.xml`], urls: { [`${SITE}/old`]: '' } }
+    return run({ before, fetchImpl }).then((outcome) => ({ ...outcome, posts }))
+  }
+  // 恰好 50 个；51 个里 1 个 noindex、其余 50 个全部提交：都没有剩余，不提示补交
+  for (const { result, log, posts } of [await release(50), await release(51, ['/p0'])]) {
+    assert.deepEqual(result, { status: 'submitted', count: 50 })
+    assert.equal(posts[0].urlList.length, 50)
+    assert.doesNotMatch(log, /exceed the limit|submit-indexnow\.mjs full/)
+  }
+  const over = await release(51)
+  assert.deepEqual(over.result, { status: 'submitted', count: 50 })
+  assert.match(over.log, / 1 changed URLs exceed the limit of 50 and are left out/)
+})
+
+test('no limit warning when nothing was submitted: rejected, or out of time before sending', async (t) => {
+  const maps = { '/en.xml': urlset(...Array.from({ length: 51 }, (_, i) => url(`/p${i}`))) }
+  const before = { children: [`${SITE}/en.xml`], urls: { [`${SITE}/old`]: '' } }
+  const noWarning = /exceed the limit|submit-indexnow\.mjs full/
+
+  const rejected = await run({ before, fetchImpl: site({ maps, post: 500 }).fetchImpl })
+  assert.deepEqual(rejected.result, { status: 'failed', count: 0 })
+  assert.match(rejected.log, /submitted 0 URLs \(.*submit: indexnow status 500\)/)
+  assert.doesNotMatch(rejected.log, noWarning)
+
+  // 第 50 个页面开始确认时把时钟拨过截止时间：已凑满 50 个，但来不及发送
+  const realNow = Date.now
+  let offset = 0
+  t.mock.method(Date, 'now', () => realNow() + offset)
+  const { fetchImpl, posts, pages } = site({ maps })
+  const late = await run({
+    before,
+    fetchImpl: async (...args) => {
+      const response = await fetchImpl(...args)
+      if (pages.length >= 50) offset = 600_000
+      return response
+    },
+  })
+  assert.deepEqual(late.result, { status: 'failed', count: 0 })
+  assert.equal(posts.length, 0)
+  assert.match(late.log, /submit: time budget used up before sending/)
+  assert.doesNotMatch(late.log, noWarning)
 })
 
 test('sitemaps that are not complete XML are rejected', () => {
@@ -273,7 +347,10 @@ test('every failure logs the site, the step and the reason', async () => {
 
   const noKey = await run({ before, key: '', fetchImpl })
   assert.deepEqual(noKey.result, { status: 'skipped', count: 0 })
-  assert.match(noKey.log, /own\.example result: submitted 0 URLs \(INDEXNOW_KEY not set\)/)
+  assert.match(
+    noKey.log,
+    /own\.example result: submitted 0 URLs \(INDEXNOW_KEY not set or not 8-128 letters, digits or dashes\)/,
+  )
 
   const noSnapshot = await run({ before: undefined, fetchImpl })
   assert.match(noSnapshot.log, /submitted 0 URLs \(snapshot: no pre-deploy sitemap snapshot/)

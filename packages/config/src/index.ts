@@ -31,6 +31,7 @@ export {
   resolvePaymentMode,
   validateAiFaultInjectionEnv,
 } from './env.ts'
+export { indexNowKey } from './indexnow.ts'
 export * from './media.ts'
 export { type NodeEnv, nodeEnvSchema, nodeEnvSchemaFor, nodeSecretNames } from './node-schema.ts'
 export {
