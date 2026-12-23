@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { defineTemplateConfig } from '@saas/config'
 import {
   GENERATED_FILES,
@@ -52,7 +52,7 @@ const cfOnly = {
   targets: ['cloudflare'],
   routes: { dir: 'routes', mount: '' },
   messages: 'messages',
-  entries: { web: 'src/web.ts', worker: 'src/worker.ts', workerExports: 'src/worker-exports.ts' },
+  entries: { web: 'src/web.ts', worker: 'src/worker.ts' },
   bindings: { web: [{ name: 'AGENT', kind: 'durable_object', className: 'Agent' }] },
 }
 
@@ -105,7 +105,7 @@ test('读取 plugins/*/plugin.ts，按 id 排序；目录名须与 id 一致', a
   }
 })
 
-test('启用：生成文件导入启用插件入口，Worker 只导出类模块、jobs 原样导出具名类，绑定随注册传给运行时校验', async () => {
+test('启用：生成文件导入启用插件入口，Worker / jobs 原样导出具名类，绑定随注册传给运行时校验', async () => {
   const loaded = await loadPluginManifests(root)
   const notices = []
   const { files, excluded } = await generatePlugins({
@@ -120,21 +120,7 @@ test('启用：生成文件导入启用插件入口，Worker 只导出类模块�
   assert.match(web, /import cfOnlyWeb from '\.\.\/\.\.\/\.\.\/plugins\/cf-only\/src\/web\.ts'/)
   assert.match(web, /\{ id: 'both', entry: bothWeb \},\n {2}\{ id: 'cf-only', entry: cfOnlyWeb \},/)
   const worker = files[GENERATED_FILES.worker]
-  // fetch 前置处理由入口按需加载，不能 `export *`：否则静态请求也要求值它们（Worker 入口顶层只导出类模块）
-  assert.doesNotMatch(worker, /export \*/)
-  // 生成文件头注释与空行之后：共享初始化从内部模块导入（不转发），只 `export *` 类模块
-  assert.deepEqual(files[GENERATED_FILES.workerExports].split('\n').slice(2), [
-    "import { setWorkerSetup } from '@saas/platform/cloudflare/worker-setup'",
-    "export * from '../../../plugins/cf-only/src/worker-exports.ts'",
-    '',
-    "setWorkerSetup(async () => (await import('./plugins.worker.gen.ts')).setupWorkerPlugins())",
-    '',
-  ])
-  // 登记副作用不在模块顶层：只在 setupWorkerPlugins 里逐个插件执行 setup，成功的不重复
-  assert.match(
-    worker,
-    /export function setupWorkerPlugins\(\): void \{\n {2}for \(const \{ id, entry \} of plugins\) \{\n {4}if \(ready\.has\(id\) \|\| !entry\?\.setup\) continue\n {4}const result: unknown = entry\.setup\(\)\n.*\n.*must be synchronous.*\n {4}ready\.add\(id\)/,
-  )
+  assert.match(worker, /export \* from '\.\.\/\.\.\/\.\.\/plugins\/cf-only\/src\/worker\.ts'/)
   assert.match(
     worker,
     /\{ id: 'cf-only', entry: cfOnlyWorker, bindings: \[\{ name: 'AGENT', kind: 'durable_object' \}\] \}/,
@@ -182,8 +168,7 @@ test('关闭：生成文件不含任何插件导入，注册列表为空', async
   const files = renderPluginFiles(root, plugins)
   for (const [path, content] of Object.entries(files)) {
     assert.doesNotMatch(content, /plugins\/(both|cf-only)/, path)
-    if (path === GENERATED_FILES.workerExports) assert.doesNotMatch(content, /^export /m, path)
-    else if (path.endsWith('.ts')) assert.match(content, /= \[\]\n/, path)
+    if (path.endsWith('.ts')) assert.match(content, /= \[\]\n/, path)
   }
 })
 
@@ -209,16 +194,12 @@ test('Studio 启停控制 Cloudflare 与 Node 的注册入口和文案', async (
   }
 })
 
-test('工具扩展点随 Cloudflare agents 启用，在共享初始化里登记，Durable Object 首轮对话前也能按需完成', async () => {
+test('工具扩展点随 Cloudflare agents 启用，只在 Worker 启动时登记', async () => {
   const loaded = await loadPluginManifests(root)
   const other = loaded.find(({ manifest }) => manifest.id === 'cf-only')
   const agents = {
     dir: other.dir,
-    manifest: {
-      ...other.manifest,
-      id: 'agents',
-      entries: { worker: 'src/worker.ts', workerExports: 'src/worker-exports.ts' },
-    },
+    manifest: { ...other.manifest, id: 'agents', entries: { worker: 'src/worker.ts' } },
   }
   const files = renderPluginFiles(
     root,
@@ -227,21 +208,10 @@ test('工具扩展点随 Cloudflare agents 启用，在共享初始化里登记�
 
   assert.match(files[GENERATED_FILES.web], /import \* as bothAgentTools from /)
   assert.match(files[GENERATED_FILES.web], /\{ id: 'both', entry: bothAgentTools \}/)
-  // 工具登记在共享初始化里（首个动态请求与实例首轮对话前共用），不在模块顶层
-  const worker = files[GENERATED_FILES.worker]
   assert.match(
-    worker,
-    /export function setupWorkerPlugins\(\): void \{\n {2}if \(!ready\.has\(':agent-tools'\)\) \{\n {4}registerPluginAgentTools\(agentToolPlugins, plugins\)/,
+    files[GENERATED_FILES.worker],
+    /registerPluginAgentTools\(agentToolPlugins, plugins\)/,
   )
-  assert.doesNotMatch(worker, /^registerPluginAgentTools/m)
-  // 实例不经入口 fetch：类模块登记共享初始化，入口顶层仍只导出类
-  assert.deepEqual(files[GENERATED_FILES.workerExports].split('\n').slice(2), [
-    "import { setWorkerSetup } from '@saas/platform/cloudflare/worker-setup'",
-    "export * from '../../../plugins/cf-only/src/worker-exports.ts'",
-    '',
-    "setWorkerSetup(async () => (await import('./plugins.worker.gen.ts')).setupWorkerPlugins())",
-    '',
-  ])
   assert.doesNotMatch(files[GENERATED_FILES.webNode], /agentToolPlugins/)
   const withoutAgents = renderPluginFiles(root, resolveEnabledPlugins(config({ both: {} }), loaded))
   assert.doesNotMatch(withoutAgents[GENERATED_FILES.web], /agentToolPlugins/)
@@ -352,7 +322,7 @@ test('配置错误与清单路径缺失时失败并指出插件', async () => {
   )
   const missing = [
     {
-      manifest: { ...cfOnly, entries: { ...cfOnly.entries, web: 'src/missing.ts' } },
+      manifest: { ...cfOnly, entries: { web: 'src/missing.ts' } },
       dir: join(root, 'plugins/cf-only'),
     },
   ]
@@ -402,7 +372,6 @@ test('项目删除 Node 入口（只部署 Cloudflare）时不生成 Node 注册
         GENERATED_FILES.styles,
         GENERATED_FILES.web,
         GENERATED_FILES.worker,
-        GENERATED_FILES.workerExports,
       ].sort(),
     )
     for (const path of [
@@ -450,69 +419,4 @@ test('check-artifacts 在含空格与中文的路径下直接运行仍执行检�
   )
   assert.equal(child.status, 1, child.stderr)
   assert.match(child.stdout, /✗ web: PLUGIN_MARKER_ABSENT 命中 1 个文件（apps\/web\/dist\/a\.js）/)
-})
-
-// 用实际生成器输出的 setupWorkerPlugins 与真实删号登记表（packages/auth）：插件 setup 写入一半后抛错、下一次重试，
-// 登记结果仍各只有一份、顺序不变；返回 Promise 的 setup 按失败处理，不标记成功。
-test('setupWorkerPlugins：插件写入后抛错，重试后各插件登记只有一份；异步 setup 不标记成功', async () => {
-  const fixture = mkdtempSync(join(tmpdir(), 'saas-plugins-setup-'))
-  const deletion = pathToFileURL(join(REPO_ROOT, 'packages/auth/src/deletion.ts')).href
-  const plugin = (id, body) => {
-    mkdirSync(join(fixture, 'plugins', id, 'src'), { recursive: true })
-    writeFileSync(join(fixture, 'plugins', id, 'src/worker.ts'), body)
-    return {
-      manifest: { id, targets: ['cloudflare'], entries: { worker: 'src/worker.ts' } },
-      dir: join(fixture, 'plugins', id),
-    }
-  }
-  const generate = async (name, loaded) => {
-    const { files } = await generatePlugins({
-      root: fixture,
-      config: config(Object.fromEntries(loaded.map(({ manifest }) => [manifest.id, {}]))),
-      loaded,
-      write: false,
-      notify: () => {},
-    })
-    const file = join(fixture, GENERATED_FILES.worker.replace('.gen.ts', `.${name}.gen.ts`))
-    mkdirSync(join(file, '..'), { recursive: true })
-    writeFileSync(file, files[GENERATED_FILES.worker])
-    return import(pathToFileURL(file).href)
-  }
-  try {
-    const a = plugin(
-      'setup-a',
-      `import { registerDeletionStep } from '${deletion}'
-export default { setup() { registerDeletionStep('account', 'setup-a:rows', {}) } }
-`,
-    )
-    const b = plugin(
-      'setup-b',
-      `import { registerDeletionStep } from '${deletion}'
-let calls = 0
-export default {
-  setup() {
-    registerDeletionStep('account', 'setup-b:rows', {})
-    registerDeletionStep('workspace', 'setup-b:rows', {})
-    calls += 1
-    if (calls === 1) throw new Error('setup-b first call fails')
-  },
-}
-`,
-    )
-    const { deletionStepIds } = await import(deletion)
-    const { setupWorkerPlugins } = await generate('retry', [a, b])
-    assert.throws(() => setupWorkerPlugins(), /setup-b first call fails/)
-    setupWorkerPlugins()
-    setupWorkerPlugins()
-    assert.deepEqual(deletionStepIds('account'), ['setup-a:rows', 'setup-b:rows'])
-    assert.deepEqual(deletionStepIds('workspace'), ['setup-b:rows'])
-
-    const async = plugin('setup-async', 'export default { async setup() {} }\n')
-    const { setupWorkerPlugins: setupAsync } = await generate('async', [async])
-    assert.throws(() => setupAsync(), /Plugin setup-async: setup\(\) must be synchronous/)
-    // 未标记成功：下一次仍执行并报同样的错，不会当作已登记
-    assert.throws(() => setupAsync(), /must be synchronous/)
-  } finally {
-    rmSync(fixture, { recursive: true, force: true })
-  }
 })

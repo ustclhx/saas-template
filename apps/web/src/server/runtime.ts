@@ -79,7 +79,7 @@ export interface WebRuntime {
   readonly shareCardRenderer?: Capability<() => Promise<ShareCardRenderer>>
   readonly shareCardCache?: Capability<ShareCardEdgeCache>
   /**
-   * 声明了 Cloudflare 绑定的启用插件的可用状态（server/cloudflare/plugin-status.ts 的 pluginBindingStatus）。
+   * 声明了 Cloudflare 绑定的启用插件的可用状态（server/cloudflare/env.ts 的 pluginBindingStatus）。
    * `unavailable` 时该插件入口返回 503，公开页面不受影响；Node 不装配，视为全部可用。
    */
   readonly pluginStatus?: Readonly<Record<string, 'up' | 'unavailable'>>

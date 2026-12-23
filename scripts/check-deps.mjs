@@ -290,7 +290,6 @@ function pluginBoundaries(source, dir) {
     routes: entry(property(manifest, 'routes'), 'dir', 'routes.dir'),
     web: entry(entries, 'web', 'entries.web'),
     worker: entry(entries, 'worker', 'entries.worker'),
-    workerExports: entry(entries, 'workerExports', 'entries.workerExports'),
     jobs: entry(entries, 'jobs', 'entries.jobs'),
     webNode: entry(entries, 'webNode', 'entries.webNode'),
     jobsNode: entry(entries, 'jobsNode', 'entries.jobsNode'),
@@ -376,7 +375,6 @@ function pluginCloudflareEntry(file, dir, plugin) {
   if (isInside(file, join(dir, 'src/node'))) return false
   return (
     file === plugin?.worker ||
-    file === plugin?.workerExports ||
     file === plugin?.jobs ||
     isInside(file, join(dir, 'src/worker')) ||
     isInside(file, join(dir, 'src/jobs'))
@@ -547,7 +545,6 @@ export function checkWorkspace(
     webEntries.push(
       plugin?.web,
       plugin?.worker,
-      plugin?.workerExports,
       plugin?.webNode,
       ...files.filter((file) => isInside(file, routes) || isInside(file, join(path, 'src/web'))),
     )
