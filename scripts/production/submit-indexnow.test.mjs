@@ -129,6 +129,9 @@ test('a sitemap that starts emitting lastmod is submitted once, capped, and not 
   const first = await run({ before, fetchImpl: dated.fetchImpl })
   assert.deepEqual(first.result, { status: 'submitted', count: 50 })
   assert.match(first.log, /60 changed URLs exceed the limit of 50/)
+  // 超出的地址以后不会自动补交，告警要写明这一点和手动补交的命令
+  assert.match(first.log, /the rest will not be submitted by later releases/)
+  assert.ok(first.log.includes(`submit-indexnow.mjs full ${SITE} `))
   // 下一版对比的两侧都有日期：不再提交
   const next = await snapshot(dated.fetchImpl)
   const second = await run({ before: next.before, fetchImpl: dated.fetchImpl })
@@ -296,7 +299,7 @@ test('every failure logs the site, the step and the reason', async () => {
   assert.deepEqual(noKey.result, { status: 'skipped', count: 0 })
   assert.match(
     noKey.log,
-    /own\.example result: submitted 0 URLs \(no valid INDEXNOW_KEY or INDEXNOW_KEYS entry for this site\)/,
+    /own\.example result: submitted 0 URLs \(INDEXNOW_KEY not set or not 8-128 letters, digits or dashes\)/,
   )
 
   const noSnapshot = await run({ before: undefined, fetchImpl })

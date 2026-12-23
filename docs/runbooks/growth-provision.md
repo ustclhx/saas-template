@@ -65,7 +65,7 @@ pnpm growth:provision --apply
 | `cloudflare-api-token` | `GROWTH_CLOUDFLARE_API_TOKEN` | 使用者提供的通用 Cloudflare API 令牌。目标 zone 需要 Zone Read 与 DNS Edit 权限。[Cloudflare 权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) | `gsc`、`bing` |
 | `bing-webmaster-api-key` | `BING_WEBMASTER_API_KEY` | 在 Bing Webmaster 的 Settings → API Access 生成。每个用户一个 key，作用于其所有站点。[Bing API 访问](https://learn.microsoft.com/en-us/bingwebmaster/getting-access) | `bing` |
 
-以上官方文档于 2026-12-02 核对。`GROWTH_PLAUSIBLE_SSH`（默认 `plausible-ecs`）和 `GROWTH_PLAUSIBLE_DIR`（默认 `/opt/plausible/deploy`）由环境变量设置。可选的 `INDEXNOW_KEY` 与多站点的 `INDEXNOW_KEYS` 也只从进程环境读取。
+以上官方文档于 2026-12-02 核对。`GROWTH_PLAUSIBLE_SSH`（默认 `plausible-ecs`）和 `GROWTH_PLAUSIBLE_DIR`（默认 `/opt/plausible/deploy`）由环境变量设置。可选的 `INDEXNOW_KEY` 也只从进程环境读取。
 
 使用者提供的 Cloudflare 通用令牌权限多于 DNS 步骤所需。命令只用它查询 zone、列 DNS 记录、新增 TXT / CNAME 与校验令牌，不修改或删除已有记录。代码按白名单在每个请求发出前核对：新增记录的名称必须是该 zone 名或其子域名，且 zone 必须是本次经名称查到的；TXT 只能是 `google-site-verification=` 开头的验证值，值本身不能含引号（否则会写出多段 TXT）；CNAME 只能指向 `verify.bing.com` 且不开代理，记录名至少比 zone 多一级（不能写在 zone 顶点）；Bing 返回的验证记录名必须是「32 位十六进制.访问域名」。zone 状态不是 active 时，GSC 与 Bing 对该域名报阻塞，不写记录。所有 Cloudflare、Google、Bing 请求都不跟随重定向。 [查询 zone](https://developers.cloudflare.com/api/resources/zones/methods/list/) · [列记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/) · [创建记录](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/) · [校验令牌](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/)（2026-12-02 核对）
 
@@ -146,7 +146,7 @@ xuanxue 等已有自有 pvuv 代码的项目，在同一个 PR 中先删除项�
 
 ### IndexNow
 
-`indexnow` 对每个生产访问域名复用现有提交脚本，失败只告警。`INDEXNOW_KEY` 与 `INDEXNOW_KEYS` 都未设置时为「不适用」；某个域名没有可用密钥时只跳过它并告警。只提交给 `api.indexnow.org`，由它共享给必应等引擎。需要手工补交时，将密钥注入当前进程环境，在项目根目录运行 `node scripts/production/submit-indexnow.mjs full https://example.com`。全量提交只在新站上线当天做一次，日常发版由生产流水线只提交新增和改动的地址。 [项目提交约定](../analytics.md#6-llmstxtindexnow-与答案页) · [IndexNow 文档](https://www.indexnow.org/documentation) · [FAQ](https://www.indexnow.org/faq)（2026-12-23 核对）
+`indexnow` 对每个生产访问域名复用现有提交脚本，失败只告警。未设置 `INDEXNOW_KEY` 或它不合格式（8–128 位字母、数字或连字符）时为「不适用」。生产访问域名取 `PLAUSIBLE_SITES` 登记的域名，没有登记时只有主站，未登记的域名要用下面的命令单独提交。只提交给 `api.indexnow.org`，由它共享给必应等引擎。需要手工补交时，将密钥注入当前进程环境，在项目根目录运行 `node scripts/production/submit-indexnow.mjs full https://example.com`。全量提交只在新站上线当天，或某一版真实改动超过 50 个需要补交时做一次；日常发版由生产流水线只提交主站新增和改动的地址，同一部署的其他域名不自动提交。 [项目提交约定](../analytics.md#6-llmstxtindexnow-与答案页) · [IndexNow 文档](https://www.indexnow.org/documentation) · [FAQ](https://www.indexnow.org/faq)（2026-12-23 核对）
 
 ### 尚未在真实域名上实测的路径
 

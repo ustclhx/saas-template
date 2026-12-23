@@ -15,7 +15,7 @@ const paymentSecrets = [
 ]
 // RESEND_API_KEY 只有 EMAIL_TRANSPORT=resend 需要；log 与 cloudflare 通道不缺它，所以只列为可选。
 const optionalSecrets = ['RESEND_API_KEY', 'AI_GATEWAY_TOKEN', 'SENTRY_DSN']
-const webOnlyOptionalSecrets = ['INDEXNOW_KEY', 'INDEXNOW_KEYS']
+const webOnlyOptionalSecrets = ['INDEXNOW_KEY']
 // 缺少时仅文件签名入口返回 503，不阻断认证、营销页和不需要 S3 的清理 Cron。
 const storageSecrets = ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']
 

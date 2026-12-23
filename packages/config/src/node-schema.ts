@@ -115,7 +115,6 @@ const nodeEnvBaseSchema = /* @__PURE__ */ (() =>
       .optional()
       .transform((value) => (value?.trim() ? value : undefined)),
     INDEXNOW_KEY: z.string().optional(),
-    INDEXNOW_KEYS: z.string().optional(),
     TURNSTILE_SECRET_KEY: secret.optional(),
     STRIPE_SECRET_KEY: secret.optional(),
     STRIPE_WEBHOOK_SECRET: secret.optional(),

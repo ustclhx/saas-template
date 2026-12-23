@@ -69,37 +69,15 @@ describe('indexnow 步骤（add-growth-autoprovision 4.5）', () => {
     assertNoSecrets(assert, result, [KEY])
   })
 
-  it('多站点：INDEXNOW_KEYS 登记的域名用自己的密钥，其余用 INDEXNOW_KEY；没有可用密钥的只告警', async () => {
-    const OWN = 'own-site-key-0004'
-    const args = ['--env', 'production', '--only', 'indexnow', '--apply']
-    const hosts = ['a.com', 'b.com']
-    const both = fakeSites()
-    const result = await runProvision(args, {
-      fetch: both.fetch,
-      env: { INDEXNOW_KEY: ` ${KEY}\n`, INDEXNOW_KEYS: `b.com=${OWN}` },
-      hosts,
+  it('INDEXNOW_KEY 不合协议格式：不适用，不发请求，不输出其内容', async () => {
+    const sites = fakeSites()
+    const result = await runProvision(['--env', 'production', '--only', 'indexnow', '--apply'], {
+      fetch: sites.fetch,
+      env: { INDEXNOW_KEY: 'bad/key/0005' },
     })
-    const bodies = both.calls
-      .filter((call) => call.host === 'api.indexnow.org')
-      .map((call) => JSON.parse(call.body))
-    assert.deepEqual(
-      bodies.map(({ key, keyLocation }) => [key, keyLocation]),
-      [
-        [KEY, `https://a.com/${KEY}.txt`],
-        [OWN, `https://b.com/${OWN}.txt`],
-      ],
-    )
-    assertNoSecrets(assert, result, [KEY, OWN])
-
-    const one = fakeSites()
-    const partial = await runProvision(args, {
-      fetch: one.fetch,
-      env: { INDEXNOW_KEYS: `b.com=${OWN}` },
-      hosts,
-    })
-    assert.match(partial.out, /告警：https:\/\/a\.com 没有可用密钥，未提交/)
-    assert.equal(one.calls.filter((call) => call.host === 'api.indexnow.org').length, 1)
-    assertNoSecrets(assert, partial, [OWN])
+    assert.match(result.out, /indexnow）：不适用，INDEXNOW_KEY 须为 8–128 位字母、数字或连字符/)
+    assert.equal(sites.calls.length, 0)
+    assertNoSecrets(assert, result, ['bad/key/0005'])
   })
 
   it('--env staging 时不适用', async () => {

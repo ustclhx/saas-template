@@ -158,13 +158,12 @@ jobs:
           bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" upload
 
       # IndexNow 只提交这一版新增和 lastmod 变化的网址（docs/analytics.md §6）：部署前记下线上站点地图，
-      # 部署后对比提交。脚本取自 main 的发布工具，失败只告警；未配置 INDEXNOW_KEY / INDEXNOW_KEYS 时跳过。
+      # 部署后对比提交。脚本取自 main 的发布工具，失败只告警；未配置 INDEXNOW_KEY 时跳过。
       - name: Snapshot sitemap for IndexNow
         continue-on-error: true
         timeout-minutes: 5
         env:
           INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
-          INDEXNOW_KEYS: ${{ secrets.INDEXNOW_KEYS }}
         run: node "$RELEASE_TOOLS/submit-indexnow.mjs" snapshot "$RUNNER_TEMP/indexnow-before.json" "$PRODUCTION_URL"
 
       - name: Migrate production database
@@ -240,7 +239,6 @@ jobs:
         timeout-minutes: 5
         env:
           INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
-          INDEXNOW_KEYS: ${{ secrets.INDEXNOW_KEYS }}
         run: node "$RELEASE_TOOLS/submit-indexnow.mjs" changed "$RUNNER_TEMP/indexnow-before.json" "$PRODUCTION_URL"
 
       - name: Upload smoke traces

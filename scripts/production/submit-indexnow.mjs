@@ -9,7 +9,8 @@ import { LEGACY, NAMED } from './html-entities.mjs'
  *
  * 生产发布只提交这一版新增和内容改过的网址：部署前 `snapshot` 记下线上站点地图（子地图清单、地址与 lastmod），
  * 部署后 `changed` 读新的站点地图并对比。每次发版全量提交会让必应收到远超网址总数的重复提交，
- * 必应建议避免批量提交。`full` 全量提交只用于新站上线当天手动补交（growth:provision 的 indexnow 步骤）。
+ * 必应建议避免批量提交。`full` 全量提交只用于新站上线当天（growth:provision 的 indexnow 步骤）
+ * 和一版真实改动超过上限后的手动补交，各一次。
  * 对比依赖两侧站点地图都完整：任何一侧无法确认完整时该站不提交（宁可不推，不能把旧地址当新增推出去）。
  *
  * 只提交给 api.indexnow.org 一个端点：协议规定各参与引擎（含必应）自动共享收到的网址，FAQ 要求只选一个端点提交
@@ -17,7 +18,7 @@ import { LEGACY, NAMED } from './html-entities.mjs'
  */
 const ENDPOINT = 'https://api.indexnow.org/indexnow'
 const MAX_URLS = 10_000
-const NO_KEY = 'no valid INDEXNOW_KEY or INDEXNOW_KEYS entry for this site'
+const NO_KEY = 'INDEXNOW_KEY not set or not 8-128 letters, digits or dashes'
 /** 一次普通发版应为零或个位数；超过说明对比可能误判，截断防止又全量推 */
 export const CHANGED_LIMIT = 50
 /** 每站读图与逐页确认的总时限，超过就只提交已确认的地址 */
@@ -350,7 +351,7 @@ async function post({ origin, host, key, urlList, fetchImpl, signal }) {
   if (!response.ok) throw new StepError('submit', `indexnow status ${response.status}`)
 }
 
-/** 全量提交站点地图中的本站地址：只用于新站上线当天手动补交，不在日常发版后运行 */
+/** 全量提交站点地图中的本站地址：只用于新站上线当天，或一版真实改动超过上限后手动补交一次，不在日常发版后运行 */
 export async function submitIndexNow({ baseUrl, key, fetchImpl = fetch, write = console.error }) {
   if (!key) {
     write(`indexnow: ${NO_KEY}, skipped`)
@@ -494,7 +495,9 @@ export async function submitChanged({
     if (candidates.length > limit && urlList.length === limit)
       write(
         `warning: indexnow ${host}: ${candidates.length} changed URLs exceed the limit of ${limit}, ` +
-          `submitting the first ${limit} only; check whether sitemap lastmod changed unexpectedly`,
+          `submitting the first ${limit} only; the rest will not be submitted by later releases unless they change again. ` +
+          'Check whether sitemap lastmod changed unexpectedly; if the changes are real, set INDEXNOW_KEY and run once: ' +
+          `node scripts/production/submit-indexnow.mjs full ${origin} (submits the whole sitemap)`,
       )
     if (!urlList.length) return result(outOfTime ? 'failed' : 'submitted', 0, notes.join('; '))
     if (Date.now() >= deadline)
@@ -518,15 +521,14 @@ export async function submitChanged({
  * 用法：
  *   submit-indexnow.mjs snapshot <快照文件> <站点地址>...   部署前
  *   submit-indexnow.mjs changed <快照文件> <站点地址>...    部署后
- *   submit-indexnow.mjs full <站点地址>                     新站上线手动全量补交
+ *   submit-indexnow.mjs full <站点地址>                     新站上线，或超过上限后手动全量补交一次
  */
 async function main([command, ...args]) {
-  // 多站点各用各的密钥，与站点 /<密钥>.txt 同一份解析
-  const keyFor = (baseUrl) => indexNowKey(process.env, new URL(baseUrl).host)
-  if (command === 'full') return submitIndexNow({ baseUrl: args[0], key: keyFor(args[0]) })
+  const key = indexNowKey(process.env)
+  if (command === 'full') return submitIndexNow({ baseUrl: args[0], key })
   const [file, ...baseUrls] = args
   if (command === 'snapshot') {
-    if (!baseUrls.some(keyFor)) return console.error(`indexnow: ${NO_KEY}, snapshot skipped`)
+    if (!key) return console.error(`indexnow: ${NO_KEY}, snapshot skipped`)
     writeFileSync(file, JSON.stringify(await snapshotSitemaps({ baseUrls })))
     return
   }
@@ -538,11 +540,7 @@ async function main([command, ...args]) {
       // 快照缺失或损坏按「没有完整快照」处理，不退回全量
     }
     for (const baseUrl of baseUrls)
-      await submitChanged({
-        baseUrl,
-        key: keyFor(baseUrl),
-        before: snapshot?.[new URL(baseUrl).origin],
-      })
+      await submitChanged({ baseUrl, key, before: snapshot?.[new URL(baseUrl).origin] })
     return
   }
   console.error('usage: submit-indexnow.mjs snapshot|changed <file> <url>... | full <url>')

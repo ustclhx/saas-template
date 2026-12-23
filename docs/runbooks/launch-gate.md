@@ -18,7 +18,7 @@
 
 ## 正式环境首次上线核对
 
-新项目不带预发，本地演示覆盖不了的只能在正式环境首次发布后核对。首次正式发布在仓库变量 `RELEASE_PHASE` 为 `testing` 时进行。`testing` 只放宽发布门禁（可绕过 CI；Sentry 前置检查缺项只告警，但源码映射上传仍按下方「错误追踪」一行的三种情况处理），不会关掉站点上的任何功能，所以下面各条全部通过前：不配置 GitHub `production` environment 的 `INDEXNOW_KEY` 与 `INDEXNOW_KEYS`（配了每次生产发布都会自动向搜索引擎提交新网址），不在 Search Console 等处提交站点地图，不开放收款（正式环境不设 `PAYMENT_MODE` 时结账与支付回调关闭），不对外发布。全部通过后把 `RELEASE_PHASE` 改为 `live`，再继续本文后面各节。
+新项目不带预发，本地演示覆盖不了的只能在正式环境首次发布后核对。首次正式发布在仓库变量 `RELEASE_PHASE` 为 `testing` 时进行。`testing` 只放宽发布门禁（可绕过 CI；Sentry 前置检查缺项只告警，但源码映射上传仍按下方「错误追踪」一行的三种情况处理），不会关掉站点上的任何功能，所以下面各条全部通过前：不配置 GitHub `production` environment 的 `INDEXNOW_KEY`（配了每次生产发布都会自动向搜索引擎提交新网址），不在 Search Console 等处提交站点地图，不开放收款（正式环境不设 `PAYMENT_MODE` 时结账与支付回调关闭），不对外发布。全部通过后把 `RELEASE_PHASE` 改为 `live`，再继续本文后面各节。
 
 | 要做到 | 怎么做、怎么核对 |
 |---|---|
@@ -50,8 +50,8 @@
 | 站点归属核对 | 模板已内置 | `node scripts/deploy/check-site-isolation.mjs <环境> <URL>` 只核对站点地图、robots、canonical、hreflang、统计 site 属于本站，不检查爬虫放行与 noindex，不能代替上面几条 |
 | pvuv 前端统计和服务端爬虫上报都要装 | 前端模板已内置（默认关闭）；服务端项目自己做 | 前端：配置 `PVUV_SITES`，见 [analytics.md §8](../analytics.md#8-pvuv-页面统计)。服务端：先请主人批准建单站最小权限的 `Server reporting` 令牌（`PVUV_INGEST_TOKEN`），只存钥匙串和 Workers secret；官方说明 <https://api.pvuv.ai/docs/crawler-sync.md>；Worker 用 `ctx.waitUntil` 异步上报 `crawler_hits`；预渲染的 HTML、`.txt`、`.xml` 也必须经过 Worker（模板 `run_worker_first` 已满足）。核对：用伪装 UA（如 `ChatGPT-User/1.0`）请求公开页，在 pvuv 后台查到记录并看到「未验证」标记 |
 | pvuv 站点与建站 | 模板已内置 | `pnpm growth:provision --only pvuv` 只列出拟建的站点，不创建；确认后加 `--apply` 才会建缺失的站点；要把站点 ID 写进 `PVUV_SITES` 与 `template.config.ts`，还需同时加 `--write-config`，三者缺一不可 |
-| Google Search Console 网域属性、Bing Webmaster 提交 `sitemap.xml` | 模板已内置（自动接入） | 只做搜索验证用 `pnpm growth:provision --env production --only gsc,bing` 出计划，确认后加 `--apply`；不加 `--only` 且进程里有 `INDEXNOW_KEY` 或 `INDEXNOW_KEYS` 时，`--apply` 会一并全量提交 IndexNow。自动不可用时手工验证，见 [增长接入手册](growth-provision.md) |
-| IndexNow 密钥与上线当天首推 | 部分内置 | `INDEXNOW_KEY`（多站点各用各的密钥时另配 `INDEXNOW_KEYS`）须手工配置到 web 运行环境和生产部署的 GitHub secret（两处相同），配好后打开 `https://<域名>/<密钥>.txt` 应显示密钥；未设置时 `growth:provision` 的 indexnow 步骤「不适用」，不会首推。手工首推：先把 `INDEXNOW_KEY` 注入当前进程环境，再执行 `node scripts/production/submit-indexnow.mjs full https://<域名>`，并检查提交结果；日常发版不要重复全量提交，规则见 [analytics.md §6](../analytics.md#6-llmstxtindexnow-与答案页) |
+| Google Search Console 网域属性、Bing Webmaster 提交 `sitemap.xml` | 模板已内置（自动接入） | 只做搜索验证用 `pnpm growth:provision --env production --only gsc,bing` 出计划，确认后加 `--apply`；不加 `--only` 且进程里有 `INDEXNOW_KEY` 时，`--apply` 会一并全量提交 IndexNow。自动不可用时手工验证，见 [增长接入手册](growth-provision.md) |
+| IndexNow 密钥与上线当天首推 | 部分内置 | `INDEXNOW_KEY` 须手工配置到 web 运行环境和生产部署的 GitHub secret（两处相同），配好后打开 `https://<域名>/<密钥>.txt` 应显示密钥；未设置时 `growth:provision` 的 indexnow 步骤「不适用」，不会首推。手工首推：先把 `INDEXNOW_KEY` 注入当前进程环境，再执行 `node scripts/production/submit-indexnow.mjs full https://<域名>`，并检查提交结果；一个部署服务多个域名时，每个域名各执行一次（日常发版只自动提交主站）；日常发版不要重复全量提交，规则见 [analytics.md §6](../analytics.md#6-llmstxtindexnow-与答案页) |
 | 首批外链 | 项目自己做 | 定型后尽快启动，选高 DR、免费、不要求挂徽章的站点 |
 
 ## 2. 首页 On Page SEO 体检

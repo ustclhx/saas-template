@@ -51,8 +51,6 @@ declare namespace Cloudflare {
     PVUV_SITES?: string
     /** IndexNow 密钥（secret；协议要求可公开访问，但不进仓库） */
     INDEXNOW_KEY?: string
-    /** 可选：一个部署服务多个域名时各站的 IndexNow 密钥，`host=key,host=key`（secret），INDEXNOW_KEY 兜底未登记的域名 */
-    INDEXNOW_KEYS?: string
     // 以下为 secrets（wrangler secret / .dev.vars），按模板配置在 checkEnv 中校验
     BETTER_AUTH_SECRET?: string
     /** 可选首次管理员邮箱名单；仅已验证且未封禁账号会被提升 */

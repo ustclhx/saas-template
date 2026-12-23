@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { indexNowKeyFile, indexNowKeyResponse, requestLogPath } from './indexnow-key.ts'
 
 const KEY = 'fake0key0for0tests0Abcd'
-const OTHER = 'other-site-fake-key-0002'
-const ENV = { INDEXNOW_KEY: KEY, INDEXNOW_KEYS: `two.example=${OTHER}` }
+const ENV = { INDEXNOW_KEY: KEY }
 const config = (enabled: boolean) =>
   ({ marketing: { enabled } }) as Parameters<typeof indexNowKeyFile>[1]
 const get = (path: string, { env = ENV as object, host = 'one.example', method = 'GET' } = {}) =>
@@ -24,12 +23,8 @@ describe('IndexNow 密钥文件', () => {
     expect(await head?.text()).toBe('')
   })
 
-  it('多站点各用各的密钥，拿别站的密钥访问不算', async () => {
-    expect(await get(`/${OTHER}.txt`, { host: 'two.example' })?.text()).toBe(OTHER)
-    expect(get(`/${KEY}.txt`, { host: 'two.example' })).toBeNull()
-    expect(get(`/${OTHER}.txt`)).toBeNull()
-    const legacy = indexNowKeyResponse(new Request('https://two.example/indexnow.txt'), ENV)
-    expect(await legacy.text()).toBe(OTHER)
+  it('同一部署的每个域名都返回同一密钥', async () => {
+    expect(await get(`/${KEY}.txt`, { host: 'two.example' })?.text()).toBe(KEY)
   })
 
   it('不匹配、大小写或编码变体、语言前缀、其他方法、未配置、营销站关闭：交给后续的 404', () => {
