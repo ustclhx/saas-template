@@ -223,7 +223,8 @@ export function installPvuvTransportGuard(
       const url = requestUrl(input)
       if (!toReport(url) || (init as Record<symbol, unknown> | undefined)?.[PASSED])
         return originalFetch(input, init)
-      // 丢弃时返回 204：f.js 只在 200 与 503 时读响应、状态码 500 及以上才重试，204 两样都不触发
+      // 丢弃时返回 204，不触发 f.js 的两种后续处理：仍允许 Cookie 且访客未明确同意时读 200 / 503 响应里的撤回指令；
+      // 首次 fetch 遇网络失败或 500 及以上时重试一次
       const dropped = () => {
         drop()
         return new Response(null, { status: 204 })
