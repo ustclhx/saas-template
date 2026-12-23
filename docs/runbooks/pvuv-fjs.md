@@ -60,7 +60,7 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
    - **传输方式**：发送仍只用全局 `fetch(api + "/in", { body: JSON 字符串 })` 与 `navigator.sendBeacon(api + "/in", JSON 字符串)`。
      出现 XHR、图片、iframe、WebSocket、`fetchLater`、新的上报路径等，要先在传输闸里处理，再更新哈希。
    - **加载其他脚本**：f.js 按自身地址拼出、再插入页面的脚本。12-20 版在页面有 `[data-pvuv-slot]`（或 `data-<data-ns>-slot`）时
-     从 f.js 所在主机加载未复核的 `fs.js`；传输闸不拦它。`scripts/check-pvuv-slot.mjs`（在 `pnpm check` 中）只拦已覆盖写法的已跟踪源码，
+     从 f.js 所在主机加载未复核的 `fs.js`（部分自动化访问、带 `__pvhp=1` 的访问和已缓存判定为机器人或爬虫的访客除外）；传输闸不拦它。`scripts/check-pvuv-slot.mjs`（在 `pnpm check` 中）只拦已覆盖写法的已跟踪源码，
      其余写法靠人工复核。它扫描可渲染的源码、文案、内容与 raw import 的 html 片段，认标签属性、属性名字符串（含 `*Attribute()` 里不带插值的模板字面量）、
      选择器里直接写出的完整属性名与 `dataset` 直接赋值；项目不动态构造 pvuv 广告位属性，运行时拼出的属性名不在覆盖范围内。
      加载器设置命名空间只认 `setAttribute('data-ns', '<字面量>')`，其他写法会被它拒绝。已知限制：经 `Object.assign` 写 `dataset`
