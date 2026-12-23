@@ -16,9 +16,11 @@ import { isTokenAddress } from '@saas/shared/route-path'
 import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { isAppAreaPath } from '../i18n/app-area.ts'
+import { installClarityGate } from './clarity-gate.ts'
 import { mayCapture } from './client.ts'
 import { type MultiSiteConfig, PLAUSIBLE_CONFIG_ID } from './head.ts'
 import { loadPvuv, sendPvuvEvent } from './pvuv.ts'
+import { sawTokenAddress } from './token-address.ts'
 
 interface PlausibleQueue {
   (event: string, options: { u: string; props: Record<string, string> }): void
@@ -99,47 +101,52 @@ function loadPlausible(scriptUrl: string, domain: string) {
   document.head.appendChild(script)
 }
 
-/**
- * 整页重载。重载时浏览器把当前地址当作来源，新文档的 `document.referrer` 就是它，会被 Plausible 等脚本读走；
- * 此刻 head 可能还没换成新页面的来源策略（head.ts 的 referrerMeta），所以先收紧到只留域名。
- */
-function reloadWithoutReferrer() {
-  const meta = document.createElement('meta')
-  meta.name = 'referrer'
-  meta.content = 'strict-origin'
-  document.head.appendChild(meta)
-  window.location.reload()
-}
+/** 已发出重载的地址：重载生效前（以及开发模式把 effect 跑两遍时）同一地址不再重复；换了地址后清掉。 */
+let reloadingAt: string | undefined
 
 /**
- * 站内进入带令牌的地址（isTokenAddress），而这份文档输出过 Cloudflare 脚本（守门代码 cloudflareGuardScript 定义了 `__cfBeacon`，
- * 不管脚本是否下载完）：整页重新加载，换成不带脚本的新文档；重载生效前由守门代码拦住脚本。
- * 只看地址栏当前的地址：快速后退又前进、已离开时不重载。文档本来就是在带令牌的地址打开的（预渲染页带着 `?token=`，
- * 服务端输出不看查询参数）重载也换不掉脚本，不重载，免得循环，由守门代码拦住。
+ * 每次地址变化（含只变查询参数）后判断一次是否整页重载，换成不带这些脚本的新文档。Cloudflare 与 Clarity 共用这一处，同时启用也只重载一次：
+ * - Clarity 已插入的文档进入应用区：脚本会持续录制，只能整页卸载；
+ * - 站内进入带令牌的地址，而文档输出过 Cloudflare 脚本（守门代码 cloudflareGuardScript 定义了 `__cfBeacon`，不管脚本是否下载完）
+ *   或插入过 Clarity。重载生效前由守门代码与 clarity-gate.ts 拦住上报。只看地址栏当前的地址：快速后退又前进、已离开时不重载。
+ *   文档本来就是在带令牌的地址打开的（预渲染页带着 `?token=`，服务端输出不看查询参数）重载也换不掉脚本，不重载，免得循环。
  */
-export function reloadTokenAddress() {
+export function reloadTrackedPage() {
   const { location } = window
-  if (!('__cfBeacon' in window) || !isTokenAddress(location.pathname, location.search)) return
+  const clarity = Boolean(document.getElementById(CLARITY_SCRIPT_ID))
+  const needed =
+    (clarity && isAppAreaPath(location.pathname)) ||
+    ((clarity || '__cfBeacon' in window) &&
+      isTokenAddress(location.pathname, location.search) &&
+      !openedAtTokenAddress())
+  if (!needed) {
+    reloadingAt = undefined
+    return
+  }
+  if (reloadingAt === location.href) return
+  reloadingAt = location.href
+  location.reload()
+}
+
+function openedAtTokenAddress(): boolean {
   const [opened] = performance.getEntriesByType('navigation')
-  if (!opened) return
-  const { pathname, search } = new URL(opened.name, location.origin)
-  if (!isTokenAddress(pathname, search)) reloadWithoutReferrer()
+  if (!opened) return true
+  const { pathname, search } = new URL(opened.name, window.location.origin)
+  return isTokenAddress(pathname, search)
 }
 
 /**
  * 可选热力图：默认关闭，只看公开页面，到过带令牌地址的文档不启动，且不进入任何事件字典（不作为转化真相源）。
- * 由客户端注入才能判断 DNT / GPC。脚本加载后会持续录制，站内导航进入应用区或带令牌的地址时整页刷新卸载它，
+ * 由客户端注入才能判断 DNT / GPC。脚本加载后会持续录制，进入应用区或带令牌的地址时由 {@link reloadTrackedPage} 整页卸载，
  * 这一步只影响主动开启 Clarity 的站点。
  */
-export function startClarity(pathname: string, sawTokenAddress: boolean) {
+export function startClarity(pathname: string) {
   const id = templateConfig.analytics.clarityProjectId.trim()
   if (!id || !/^[a-z0-9]+$/i.test(id)) return
-  const loaded = Boolean(document.getElementById(CLARITY_SCRIPT_ID))
-  if (isAppAreaPath(pathname) || sawTokenAddress) {
-    if (loaded) reloadWithoutReferrer()
-    return
-  }
-  if (loaded || !trackingAllowed()) return
+  if (document.getElementById(CLARITY_SCRIPT_ID)) return
+  if (isAppAreaPath(pathname) || sawTokenAddress() || !trackingAllowed()) return
+  // 插入脚本之前先装好出站闸
+  installClarityGate()
   const script = document.createElement('script')
   script.id = CLARITY_SCRIPT_ID
   script.async = true
@@ -176,8 +183,8 @@ export function trackEvent(event: ClientAnalyticsEvent, input: { plan?: string }
   if (event !== 'page_view') sendPvuvEvent(event, { ...props })
   const target = window as AnalyticsWindow
   if (templateConfig.features.analytics === 'posthog') {
-    // 页面浏览由 startPostHog 负责，避免重复计数。
-    if (event !== 'page_view') target.posthog?.capture(event, { ...props })
+    // 页面浏览由 startPostHog 负责，避免重复计数。SDK 自带当前地址，还会把它存进会话属性，带令牌时连调用都不能有。
+    if (event !== 'page_view' && !sawTokenAddress()) target.posthog?.capture(event, { ...props })
     return
   }
   const multi = multiSiteConfig()

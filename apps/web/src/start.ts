@@ -36,8 +36,8 @@ export const startInstance = createStart(() => ({
   ],
   functionMiddleware: [sentryErrors],
   serverFns: {
-    // 带令牌的页面把来源收紧到只剩域名（features/analytics/head.ts）；同源的服务端函数仍要完整来源，
-    // 才能按来源页判断语言（features/i18n/preference.ts 的 languageUrl）
+    // 全站来源策略只带域名（security-headers.ts）；服务端函数按来源页判断语言（features/i18n/preference.ts 的
+    // languageUrl），浏览器端的调用都经过这里，单独要求完整的同源来源
     fetch: (input, init) =>
       fetch(input, { ...init, referrerPolicy: 'strict-origin-when-cross-origin' }),
   },

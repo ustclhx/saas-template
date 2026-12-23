@@ -24,7 +24,7 @@ describe('统一安全响应头', () => {
     const result = withSecurityHeaders({}, { https })
     expect(result.get('X-Frame-Options')).toBe('DENY')
     expect(result.get('X-Content-Type-Options')).toBe('nosniff')
-    expect(result.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin')
+    expect(result.get('Referrer-Policy')).toBe('strict-origin')
     expect(result.get('Strict-Transport-Security')).toBe(
       https ? 'max-age=31536000; includeSubDomains' : null,
     )

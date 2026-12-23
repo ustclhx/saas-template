@@ -290,11 +290,11 @@ export function isSharePath(pathname: string): boolean {
 
 /**
  * 查询参数里带令牌的地址，在「路径 + 查询」反复解码后的文本上匹配（不区分大小写）：
- * - 任何页面的 `token=`：重置密码、临时对话 `/app/…/chat/context`、PayPal 回跳；
+ * - 任何页面的 `token=` 与 `providerRef=`：重置密码、临时对话 `/app/…/chat/context`、PayPal 与 Stripe 支付回跳；
  * - 空间邀请 `/accept-invitation?id=…`，以及登录、注册页 `redirect=` 里套着的邀请、令牌或分享地址。
  * 写成正则源文本：Cloudflare 的守门代码（web 的 analytics/head.ts）在浏览器里用同一份。
  */
-export const TOKEN_QUERY_PATTERN = `[?&]token=|/accept-invitation/?\\?(?:[^#]*&)?id=|=(?:https?://[^/?&#]*)?(?:/[a-z]{2,3}(?:-[a-z0-9]{2,8})?)?(?:${PVUV_SHARE_PATHS.join('|')})/`
+export const TOKEN_QUERY_PATTERN = `[?&](?:token|providerRef)=|/accept-invitation/?\\?(?:[^#]*&)?id=|=(?:https?://[^/?&#]*)?(?:/[a-z]{2,3}(?:-[a-z0-9]{2,8})?)?(?:${PVUV_SHARE_PATHS.join('|')})/`
 const TOKEN_QUERY = new RegExp(TOKEN_QUERY_PATTERN, 'i')
 
 /** 当前地址带令牌（分享路径，或 {@link TOKEN_QUERY_PATTERN} 的查询参数）：自己读取地址的第三方脚本不能在这里运行。 */

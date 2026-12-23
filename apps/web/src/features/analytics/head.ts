@@ -42,20 +42,10 @@ function plausibleScript(plausible: {
 }
 
 /**
- * 带令牌的地址上的来源策略：整页离开或新标签打开链接时，浏览器只把域名当来源（`document.referrer`），下一页的统计脚本读不到令牌。
- * 从那里站内跳走后换回全站默认值（security-headers.ts）；移除 meta 不会恢复策略，所以要写明。
- * 服务端函数请求按来源页判断语言，不受它影响（start.ts 单独指定）。
- */
-export function referrerMeta({ now, seen }: { now: boolean; seen: boolean }) {
-  if (now) return [{ name: 'referrer', content: 'strict-origin' }]
-  return seen ? [{ name: 'referrer', content: 'strict-origin-when-cross-origin' }] : []
-}
-
-/**
  * Cloudflare 脚本的守门代码，紧跟在它前面同步执行。脚本启动时把标签里的配置写进 `window.__cfBeacon` 再读回，每次上报前也都读它，
  * 读不到就不启动、不上报（xuanxue-saas #469 于 2026-12-23 核对 beacon.min.js 2026.10.1；官方没有停用接口）。这里接管这个变量：
  * 地址带令牌，或文档到过带令牌的地址，就读不到。因此脚本不论还在下载、已启动，还是页面尚未水合就后退，都同时停住，
- * 等整页重载（track.ts 的 reloadTokenAddress）。水合前没有应用代码可用，所以把 shared 的 isTokenAddress 在这里再写一遍：
+ * 等整页重载（track.ts 的 reloadTrackedPage）。水合前没有应用代码可用，所以把 shared 的 isTokenAddress 在这里再写一遍：
  * 函数逐个对应（z 反复解码、t 分享路径、h 段比较），正则、前缀与轮数直接取自 shared，一致性由 head.test.ts 用大量组合逐条比对，
  * 改 route-path.ts 的判定时两处一起改。再次执行（路由重插）时保留第一次的状态。
  */
@@ -94,7 +84,7 @@ export function analyticsHeadScripts(
   pvuv?: { fallback: string; sites: Readonly<Record<string, string>> } | null,
   /** pvuv 按访客实际地址判断（page-path.isomorphic.ts），不给时同 pathname */
   pvuvPathname = pathname,
-  /** 这份文档能否带 Cloudflare 脚本（page-path.isomorphic.ts 的 tokenAddressState），不给时按 pathname 判断 */
+  /** 这份文档能否带 Cloudflare 脚本（page-path.isomorphic.ts 的 cloudflareAllowed），不给时按 pathname 判断 */
   beaconAllowed = !isTokenAddress(pathname),
 ) {
   return [

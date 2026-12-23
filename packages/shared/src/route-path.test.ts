@@ -11,6 +11,7 @@ it.each([
   ['/reset-password', '?token=T'],
   ['/zh/reset-password', '?lang=zh&%74oken=T'],
   ['/app/acme/chat/context', '?token=T'],
+  ['/app/acme/billing-return', '?provider=stripe&providerRef=cs_test_1'],
   ['/zh/accept-invitation', '?from=mail&id=1'],
   // 登录、注册的回跳地址里套着的令牌、邀请与分享地址
   ['/login', '?redirect=%2Faccept-invitation%3Fid%3D1'],

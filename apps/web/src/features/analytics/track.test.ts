@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'zh' }))
 
+vi.mock('./clarity-gate.ts', () => ({ installClarityGate: vi.fn() }))
+
 import { templateConfig } from '../../server/template-config.ts'
-import { ensureFirstTouch, reloadTokenAddress, startClarity, trackEvent } from './track.ts'
+import { ensureFirstTouch, reloadTrackedPage, startClarity, trackEvent } from './track.ts'
 
 type Queued = ((...args: unknown[]) => void) & { q?: unknown[][] }
 let browser: { location: URL; plausible?: Queued }
@@ -191,7 +193,7 @@ describe('trackEvent 多站', () => {
   })
 })
 
-describe('reloadTokenAddress', () => {
+describe('reloadTrackedPage', () => {
   it('输出过 Cloudflare 脚本的文档站内进入带令牌的地址时整页重载；直接打开的与其他页面不动', () => {
     const reload = vi.fn()
     let opened = '/pricing'
@@ -200,7 +202,7 @@ describe('reloadTokenAddress', () => {
     })
     const at = (path: string) => {
       browser.location = Object.assign(new URL(path, 'https://acme.example'), { reload })
-      reloadTokenAddress()
+      reloadTrackedPage()
     }
     at('/zh/s/sample/T')
     // 守门代码在脚本前定义，脚本没下载完时值是 undefined
@@ -208,12 +210,13 @@ describe('reloadTokenAddress', () => {
     at('/pricing')
     expect(reload).not.toHaveBeenCalled()
     at('/zh/s/sample/T')
-    at('/reset-password?token=T')
+    // 重载还没生效时同一地址不再重复；离开后再来才重新判断
+    at('/zh/s/sample/T')
+    expect(reload).toHaveBeenCalledTimes(1)
+    at('/pricing')
+    // 只变查询参数也算进入
+    at('/pricing?token=T')
     expect(reload).toHaveBeenCalledTimes(2)
-    // 重载会把当前地址当来源：先收紧来源策略，新文档的 document.referrer 才不带令牌
-    expect(scripts).toContainEqual(
-      expect.objectContaining({ name: 'referrer', content: 'strict-origin' }),
-    )
     // 预渲染页带着 ?token= 打开：重载后还是同一份 HTML，不能循环
     opened = '/?token=T'
     at('/?token=T')
@@ -223,30 +226,40 @@ describe('reloadTokenAddress', () => {
 
 describe('startClarity', () => {
   it('默认关闭：未配置项目 ID 时任何页面都不加载', () => {
-    startClarity('/', false)
+    startClarity('/')
     expect(scripts).toEqual([])
   })
 
   it('配置后只在公开页加载一次，应用区与 DNT 不加载', () => {
     const { analytics } = templateConfig
     Object.assign(templateConfig, { analytics: { ...analytics, clarityProjectId: 'abc123' } })
+    go('/')
     try {
-      startClarity('/app/personal/chat', false)
-      startClarity('/pricing', true)
+      startClarity('/app/personal/chat')
       expect(scripts).toEqual([])
       nav.doNotTrack = '1'
-      startClarity('/', false)
+      startClarity('/')
       expect(scripts).toEqual([])
       nav.doNotTrack = null
-      startClarity('/', false)
-      startClarity('/pricing', false)
+      startClarity('/')
+      startClarity('/pricing')
       expect(scripts.map((script) => script.src)).toEqual(['https://www.clarity.ms/tag/abc123'])
+      // 已插入：进入应用区或带令牌的地址由 reloadTrackedPage 整页卸载
       const reload = vi.fn()
-      browser.location = Object.assign(new URL('https://acme.example/app/x'), { reload })
-      startClarity('/app/x', false)
-      expect(reload).toHaveBeenCalledTimes(1)
-      startClarity('/s/sample/T', true)
-      expect(reload).toHaveBeenCalledTimes(2)
+      vi.stubGlobal('performance', {
+        getEntriesByType: () => [{ name: 'https://acme.example/pricing' }],
+      })
+      for (const [index, path] of ['/app/x', '/s/sample/T'].entries()) {
+        browser.location = Object.assign(new URL(path, 'https://acme.example'), { reload })
+        reloadTrackedPage()
+        expect(reload).toHaveBeenCalledTimes(index + 1)
+      }
+      // 到过带令牌的地址后，这份文档不再启动
+      scripts = []
+      startClarity('/s/sample/T')
+      go('/pricing')
+      startClarity('/pricing')
+      expect(scripts).toEqual([])
     } finally {
       Object.assign(templateConfig, { analytics })
     }

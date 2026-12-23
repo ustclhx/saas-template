@@ -19,7 +19,8 @@ let posthog: {
   opt_out_capturing: ReturnType<typeof vi.fn>
 }
 let browser: EventTarget & {
-  location: { pathname: string; origin: string }
+  location: { pathname: string; search: string; origin: string }
+  history: Pick<History, 'pushState' | 'replaceState'>
   posthog?: typeof posthog
 }
 let scripts: HTMLScriptElement[]
@@ -34,7 +35,8 @@ beforeEach(() => {
   }
   scripts = []
   browser = Object.assign(new EventTarget(), {
-    location: { pathname: '/', origin: 'https://example.com' },
+    location: { pathname: '/', search: '', origin: 'https://example.com' },
+    history: { pushState: vi.fn(), replaceState: vi.fn() },
   })
   const values = new Map<string, string>()
   vi.stubGlobal('window', browser)
@@ -65,16 +67,16 @@ function finishLoading() {
 describe('PostHog 同意与路由边界', () => {
   it('默认关闭，即使已有用户同意也不加载；仅开启但未同意同样不加载', () => {
     grantAnalyticsConsent()
-    stop = startPostHog({ ...config, features: { ...config.features, analytics: false } }, false)
+    stop = startPostHog({ ...config, features: { ...config.features, analytics: false } })
     expect(scripts).toHaveLength(0)
     stop()
     revokeAnalyticsConsent()
-    stop = startPostHog(config, false)
+    stop = startPostHog(config)
     expect(scripts).toHaveLength(0)
   })
 
   it('同意后异步加载配置的 host 与 key，撤销后停止采集', () => {
-    stop = startPostHog(config, false)
+    stop = startPostHog(config)
     grantAnalyticsConsent()
     expect(localStorage.getItem(ANALYTICS_CONSENT_KEY)).toBe('granted')
     expect(scripts).toHaveLength(1)
@@ -103,37 +105,50 @@ describe('PostHog 同意与路由边界', () => {
 
   it('文档到过带令牌的地址：不加载；已启动的停止采集，之后也不恢复', () => {
     grantAnalyticsConsent()
-    stop = startPostHog(config, true)
-    expect(scripts).toHaveLength(0)
-    stop()
-    stop = startPostHog(config, false)
+    stop = startPostHog(config)
     finishLoading()
     expect(posthog.capture).toHaveBeenCalledTimes(1)
-    stop()
-    browser.location.pathname = '/s/sample/RAW-TOKEN'
-    stop = startPostHog(config, true)
+    const beforeSend = posthog.init.mock.calls[0]?.[1].before_send
+    // 地址已变（这里只变查询参数）、页面还没重新渲染：发送与同意状态事件都即时拦住
+    browser.location.search = '?token=RAW-TOKEN'
+    expect(beforeSend({ event: 'chat_first' })).toBeNull()
+    grantAnalyticsConsent()
     expect(posthog.opt_out_capturing).toHaveBeenCalled()
     stop()
-    browser.location.pathname = '/pricing'
-    stop = startPostHog(config, true)
+    browser.location.search = ''
+    stop = startPostHog(config)
+    expect(beforeSend({ event: '$pageview' })).toBeNull()
     expect(posthog.capture).toHaveBeenCalledTimes(1)
     expect(posthog.opt_in_capturing).toHaveBeenCalledTimes(1)
+  })
+
+  it('脚本加载期间进入带令牌的地址：加载完也不初始化；直接打开的不加载', () => {
+    grantAnalyticsConsent()
+    stop = startPostHog(config)
+    browser.location.pathname = '/s/sample/RAW-TOKEN'
+    finishLoading()
+    expect(posthog.init).not.toHaveBeenCalled()
+    expect(posthog.capture).not.toHaveBeenCalled()
+    stop()
+    Reflect.deleteProperty(browser, 'posthog')
+    stop = startPostHog(config)
+    expect(scripts).toHaveLength(1)
   })
 
   it('设置 Do Not Track 时，已有同意也不加载', () => {
     grantAnalyticsConsent()
     vi.stubGlobal('navigator', { doNotTrack: '1' })
-    stop = startPostHog(config, false)
+    stop = startPostHog(config)
     expect(scripts).toHaveLength(0)
   })
 
   it('应用区导航复用已初始化 SDK，进入后台后过滤后续事件', () => {
     grantAnalyticsConsent()
-    stop = startPostHog(config, false)
+    stop = startPostHog(config)
     finishLoading()
     stop()
     browser.location.pathname = '/app/personal/chat'
-    stop = startPostHog(config, false)
+    stop = startPostHog(config)
     expect(posthog.init).toHaveBeenCalledTimes(1)
     expect(posthog.capture).toHaveBeenLastCalledWith('$pageview', {
       $current_url: 'https://example.com/app/personal/chat',
@@ -148,12 +163,12 @@ describe('PostHog 同意与路由边界', () => {
     grantAnalyticsConsent()
     for (const path of ['/admin', '/admin/users', '/api/health']) {
       browser.location.pathname = path
-      stop = startPostHog(config, false)
+      stop = startPostHog(config)
       expect(scripts).toHaveLength(0)
       stop()
     }
     browser.location.pathname = '/app/personal/chat'
-    stop = startPostHog(config, false)
+    stop = startPostHog(config)
     expect(scripts).toHaveLength(1)
     browser.location.pathname = '/admin/users'
     finishLoading()
@@ -167,17 +182,14 @@ describe('PostHog 同意与路由边界', () => {
       { ...config.analytics, posthogKey: '' },
       { ...config.analytics, posthogHost: '' },
     ]) {
-      stop = startPostHog({ ...config, analytics }, false)
+      stop = startPostHog({ ...config, analytics })
       expect(scripts).toHaveLength(0)
       stop()
     }
-    stop = startPostHog(
-      {
-        ...config,
-        analytics: { ...config.analytics, posthogHost: 'https://analytics.example.com/proxy/' },
-      },
-      false,
-    )
+    stop = startPostHog({
+      ...config,
+      analytics: { ...config.analytics, posthogHost: 'https://analytics.example.com/proxy/' },
+    })
     expect(scripts[0]?.src).toBe('https://analytics.example.com/proxy/static/array.js')
   })
 })

@@ -67,7 +67,9 @@ export function withSecurityHeaders(headers: HeadersInit, options: SecurityHeade
   const defaults: Record<string, string> = {
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    // 站内跳转也只带域名：地址里可能有令牌（分享页、重置密码、邀请等），下一页的统计脚本会读 document.referrer。
+    // 需要完整来源的只有服务端函数，在 start.ts 单独指定。
+    'Referrer-Policy': 'strict-origin',
     'Content-Security-Policy-Report-Only': contentSecurityPolicy(options),
   }
   if (options.https) defaults['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'

@@ -1,0 +1,31 @@
+import { isTokenAddress } from '@saas/shared/route-path'
+
+/**
+ * 这份文档（一次整页加载）是否到过带令牌的地址（shared 的 isTokenAddress：分享页，以及重置密码、邀请、支付回跳等），
+ * 每次调用都先看地址栏当前的地址。自己读取地址的脚本（Cloudflare、Clarity、PostHog）到过之后不再启动、不再上报，
+ * 它们先前记下的地址会随后续上报发出。记在 window 上，整页加载才清掉；Cloudflare 的守门代码（head.ts）也读它。
+ */
+export function sawTokenAddress(): boolean {
+  const page = window as Window & { __sawTokenAddress?: boolean }
+  page.__sawTokenAddress ||= isTokenAddress(window.location.pathname, window.location.search)
+  return page.__sawTokenAddress
+}
+
+let watching = false
+
+/**
+ * 地址一变就记下，不等页面渲染：快速后退又前进、跳转途中改道时，也不会漏掉短暂到过的带令牌地址。
+ * 在插入 Clarity、PostHog 脚本之前调用，没有启用它们的站不改动 history。
+ */
+export function watchTokenAddress() {
+  if (watching) return
+  watching = true
+  window.addEventListener('popstate', sawTokenAddress, true)
+  for (const method of ['pushState', 'replaceState'] as const) {
+    const original = window.history[method]
+    window.history[method] = function (this: History, ...args) {
+      original.apply(this, args)
+      sawTokenAddress()
+    }
+  }
+}

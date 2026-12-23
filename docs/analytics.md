@@ -50,17 +50,22 @@
 
 分享页 `/s/…` 与分享卡片 `/share-card/…` 的令牌在路径里，前缀之后整段换成 `:token`（`/zh/s/sample/令牌` → `/zh/s/:token`），带语言前缀、大小写与编码写法都认；编码斜杠、连续斜杠等对不齐段的写法整条换成 `/:token`。页面地址、首触 Cookie、注册归因、浏览器与 jobs 发送的 `landing_path` 都经过 `packages/shared/src/analytics.ts` 的 `analyticsPath`；读取旧 Cookie 与发送前再过一遍，规则生效前写下的原始路径也不会发出去，不需要迁移数据。
 
-另一些页面的令牌在查询参数里：重置密码 `?token=`、空间邀请 `/accept-invitation?id=`、登录与注册 `redirect=` 里套着的这些地址、临时对话 `/app/…/chat/context?token=`、PayPal 回跳 `?token=`。Plausible 的地址本来就只留 UTM，pvuv 不进这些页面；会自己读完整地址的脚本用同一判定（`route-path.ts` 的 `isTokenAddress`，包含上面的分享路径）处理：
+另一些页面的令牌在查询参数里：重置密码 `?token=`、空间邀请 `/accept-invitation?id=`、登录与注册 `redirect=` 里套着的这些地址、临时对话 `/app/…/chat/context?token=`、PayPal 回跳 `?token=`、Stripe 回跳 `?providerRef=`。Plausible 的地址本来就只留 UTM，pvuv 不进这些页面；会自己读完整地址的脚本用同一判定（`route-path.ts` 的 `isTokenAddress`，包含上面的分享路径）处理：
 
 | 来源 | 会带什么 | 在带令牌的地址上 |
 |---|---|---|
-| Plausible | 我们传入的页面地址；脚本自带 `document.referrer` | 页面地址已脱敏；来源只剩域名（见下） |
+| Plausible | 我们传入的页面地址；脚本自带 `document.referrer` | 页面地址已脱敏；来源只有域名（见下） |
 | pvuv | 当前地址、上一页、首触来源 | 不加载；脚本已在运行时整条丢弃，作来源时折叠（§8） |
-| Cloudflare Web Analytics | 当前地址、`document.referrer`，没有脱敏设置（[字段说明](https://developers.cloudflare.com/speed/observatory/rum-beacon/)，2026-12-23 核对） | 不输出脚本，在这种地址打开的文档之后站内跳到哪里都不再加载。输出过脚本的文档站内进入这种地址时整页重载一次；重载生效前由脚本标签前的守门代码（`features/analytics/head.ts` 的 `cloudflareGuardScript`）让脚本读不到配置，不启动、不上报。预渲染页带着 `?token=` 打开时 HTML 里已有脚本，只由守门代码停住 |
-| Clarity、PostHog（默认关闭） | SDK 自带当前地址 | 文档到过这种地址就不再启动；Clarity 已加载时整页刷新卸载，PostHog 停止采集 |
+| Cloudflare Web Analytics | 当前地址、`document.referrer`，没有脱敏设置（[字段说明](https://developers.cloudflare.com/speed/observatory/rum-beacon/)，2026-12-23 核对） | 不输出脚本，在这种地址打开的文档之后站内跳到哪里都不再加载。已输出过脚本的文档由脚本标签前的守门代码（`features/analytics/head.ts` 的 `cloudflareGuardScript`）让脚本读不到配置，不启动、不上报。预渲染页带着 `?token=` 打开时 HTML 里已有脚本，也由守门代码停住 |
+| Clarity（默认关闭） | 当前地址、`document.referrer`；自己监听地址变化，一变就重新采集 | 文档到过这种地址就不再启动；插入脚本前装好出站闸（`clarity-gate.ts`），之后发往 `clarity.ms` 的上报全部丢弃，脚本还在下载时也有效 |
+| PostHog（默认关闭） | SDK 自带当前地址 | 文档到过这种地址就不再启动或停止采集；加载回调、同意状态事件与发送前都即时检查地址 |
 | Sentry（只在服务端） | 出错请求的地址 | web 与 jobs 共用 `packages/shared/src/log.ts` 的 `sentryBeforeSend`：去掉查询参数，遮掉分享路径，以及文件分享 `/api/files/shared/…`、重置密码邮件链接 `/api/auth/reset-password/…` 里的令牌。自托管的 Node 事件不含请求地址 |
 
-这些页面另输出 `<meta name="referrer" content="strict-origin">`：整页离开或新标签打开链接时，下一页读到的来源只有域名；站内跳走后换回全站默认值。服务端函数请求在 `apps/web/src/start.ts` 单独要求完整的同源来源，语言仍按来源页判断。
+普通页装了 Cloudflare 或 Clarity 脚本后，站内进入这种地址（含只变查询参数）时，除了当场拦住上报，还会整页重载一次换成不带脚本的文档，两家共用一处判断（`track.ts` 的 `reloadTrackedPage`）。
+
+全站的来源策略是 `strict-origin`（`apps/web/src/security-headers.ts`，预渲染页同样带这个响应头）：不论从哪一页离开，下一页读到的来源只有域名，站外来源的归因不变。服务端函数请求在 `apps/web/src/start.ts` 单独要求完整的同源来源，语言仍按来源页判断；新增代码要读来源页地址的，也要在请求里单独指定。
+
+以上只管模板自己接入的脚本。Cloudflare 后台添加代理的域名后，默认自动注入 Web Analytics（[说明](https://developers.cloudflare.com/web-analytics/get-started/)，2026-12-23 核对），不经过这里的控制；有带令牌地址的站要在后台改成手动安装或关闭。
 
 邮件验证、魔法链接、订阅确认与退订、候补名单的链接都是 `/api/…` 接口，不是页面，不加载任何统计脚本；出错上报时查询参数已去掉。
 

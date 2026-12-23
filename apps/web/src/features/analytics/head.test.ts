@@ -13,7 +13,7 @@ vi.mock('../i18n/language-controls.tsx', () => ({ LanguageControls: () => null }
 
 import { Route } from '../../routes/__root.tsx'
 import { templateConfig } from '../../server/template-config.ts'
-import { analyticsHeadScripts, cloudflareGuardScript, referrerMeta } from './head.ts'
+import { analyticsHeadScripts, cloudflareGuardScript } from './head.ts'
 
 const site = { domain: 'acme-staging', scriptUrl: 'https://plausible.example/js/script.manual.js' }
 
@@ -94,14 +94,6 @@ describe('分析脚本页面 head', () => {
       expect(beacons(path), path).toBe(0)
     for (const path of ['/', '/zh/pricing', '/samples/s']) expect(beacons(path), path).toBe(1)
     expect(beacons('/', false)).toBe(0)
-  })
-
-  it('带令牌的地址把来源收紧到域名，站内跳走后换回默认，其他页面不输出', () => {
-    const policy = (now: boolean, seen: boolean) =>
-      referrerMeta({ now, seen }).map((meta) => meta.content)
-    expect(policy(true, true)).toEqual(['strict-origin'])
-    expect(policy(false, true)).toEqual(['strict-origin-when-cross-origin'])
-    expect(policy(false, false)).toEqual([])
   })
 })
 
@@ -186,6 +178,7 @@ describe('Cloudflare 守门代码', () => {
       ['/login?redirect=%2Fzh%2Fs%2Fsample%2FT', true],
       ['/login?redirect=%2Fapp', false],
       ['/app/demo/chat/context?token=T', true],
+      ['/app/demo/billing-return?provider=stripe&providerRef=cs_1', true],
       ['/pricing?utm_source=x&id=1', false],
       ['/pricing?q=100%', false],
     ] as const) {
