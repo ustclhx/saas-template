@@ -22,7 +22,7 @@ export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
 /**
  * 已复核的 f.js 版本（2026-12-23 复核，21583 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md。
  * 这一版两处行为变化（改写规则、字段白名单与传输闸不用改）：走后备 fetch（失败重试，或离页时 sendBeacon 不可用、返回失败、抛错）时访客已撤回同意的，未带 cl 的事件先去掉 vid、sid、ft
- * 并标记 cl=1，uid 不去掉；503 与 200 一样读取响应里的 cl。
+ * 并标记 cl=1，uid 不去掉；503 与 200 一样读取响应里的 cl（只在仍允许 Cookie 且访客未明确同意时）。
  * 12-20 版起：按页面广告位标记从 f.js 所在主机加载 fs.js（触发条件见 docs/runbooks/pvuv-fjs.md「加载其他脚本」）；传输闸不拦它。scripts/check-pvuv-slot.mjs
  * 只拦已覆盖写法的已跟踪源码，其余写法靠人工复核。
  */
