@@ -27,7 +27,6 @@ export declare const REPO_ROOT: string
 export declare const GENERATED_FILES: {
   readonly web: string
   readonly worker: string
-  readonly workerExports: string
   readonly webNode: string
   readonly webNodeServer: string
   readonly adminMcp: string

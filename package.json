@@ -39,7 +39,6 @@
     "@saas/config": "workspace:*",
     "@saas/evals": "workspace:*",
     "@sentry/cli": "^3.8.0",
-    "oxc-parser": "0.152.0",
     "source-map": "0.7.6",
     "squawk-cli": "2.67.0",
     "turbo": "^2.11.7",

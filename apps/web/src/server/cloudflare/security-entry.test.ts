@@ -12,9 +12,7 @@ vi.mock('@tanstack/react-start/server', () => ({
   createStartHandler: () => mocks.start,
   defaultStreamHandler: vi.fn(),
 }))
-vi.mock('@saas/platform/cloudflare/request-metadata', () => ({
-  createCloudflareRequestMetadata: () => mocks.meta,
-}))
+vi.mock('@saas/platform/cloudflare', () => ({ createCloudflareRequestMetadata: () => mocks.meta }))
 vi.mock('../../server/cloudflare/env.ts', () => ({ checkEnv: mocks.checkEnv }))
 vi.mock('../project-gate.ts', () => ({ staticFirst: true, gateProjectRequest: mocks.projectGate }))
 vi.mock('../../server/cloudflare/sentry.ts', () => ({

@@ -13,8 +13,6 @@ export const REPO_ROOT = resolve(import.meta.dirname, '../..')
 export const GENERATED_FILES = {
   web: 'apps/web/src/plugins.gen.ts',
   worker: 'apps/web/src/plugins.worker.gen.ts',
-  // Worker 入口顶层 `export *` 的类导出（entries.workerExports）；plugins.worker.gen.ts 由入口按需加载
-  workerExports: 'apps/web/src/plugins.worker-exports.gen.ts',
   webNode: 'apps/web/src/plugins.node.gen.ts',
   // Node 服务端入口（webNode）单独成文件：只由 Node 服务端导入，不能随别名进入浏览器分包
   webNodeServer: 'apps/web/src/plugins.node-server.gen.ts',
@@ -121,14 +119,14 @@ function bindingsLiteral(bindings = []) {
 /**
  * 注册模块：每个列表为 `{ id, entry?, bindings? }`（entry 为入口模块的 default 导出），第一个列表为 default 导出。
  * 列表声明 `bindings`（web / jobs）时，声明了该侧绑定但没有入口的插件也在列表中，供运行时校验绑定；
- * `reexport` 时另 `export *` 入口的具名导出（jobs 的 Workflow 类等，由 jobs Worker 入口原样导出；web 的类导出见 workerExportsModule）。
+ * `reexport` 时另 `export *` 入口的具名导出（Durable Object / Workflow 类等，由 Worker 入口原样导出）。
  */
 function registry(
   root,
   generated,
   plugins,
   lists,
-  { typeFrom, reexport = false, agentToolEntries, agentsWorker, setup = false },
+  { typeFrom, reexport = false, agentToolEntries, agentsWorker },
 ) {
   const lines = [HEADER]
   // 列表可声明自己的 typeFrom（如 Node 入口类型），其余从共用契约导入
@@ -184,63 +182,9 @@ function registry(
       `export const agentToolPlugins: readonly WebAgentToolRegistration[] = [${entries.join(', ')}]`,
     )
   }
-  if (setup) lines.push(...setupFunction(lists[0].name, agentsWorker))
+  // 第二个参数为 Worker 插件注册表：对话实例据此取得插件提供的 AI 任务工作流（工具的 services）
+  if (agentsWorker) lines.push('registerPluginAgentTools(agentToolPlugins, plugins)')
   lines.push(`export default ${lists[0].name}`)
-  return `${lines.join('\n')}\n`
-}
-
-/**
- * Worker 插件的共享初始化（plugins.worker.gen.ts 的 setupWorkerPlugins）：登记副作用不放模块顶层，
- * 因为模块求值失败会被运行时记住、同一隔离环境内无法恢复；放进这个函数后，失败的那一步下一次重试，
- * 已成功的插件不重复登记。入口的 loadDynamic 与类实例的共享初始化（@saas/platform/cloudflare/worker-setup）都调用它。
- */
-function setupFunction(list, agentsWorker) {
-  return [
-    '',
-    // 键为插件 id；agents 工具登记用 :agent-tools（id 不含冒号，不会重名）
-    'const ready = new Set<string>()',
-    '',
-    '/** 本隔离环境的插件登记：每一步成功后不再执行，抛错的那一步下一次重试（登记按编号覆盖，重试不会重复） */',
-    'export function setupWorkerPlugins(): void {',
-    // 第二个参数为 Worker 插件注册表：对话实例据此取得插件提供的 AI 任务工作流（工具的 services）
-    ...(agentsWorker
-      ? [
-          "  if (!ready.has(':agent-tools')) {",
-          `    registerPluginAgentTools(agentToolPlugins, ${list})`,
-          "    ready.add(':agent-tools')",
-          '  }',
-        ]
-      : []),
-    `  for (const { id, entry } of ${list}) {`,
-    '    if (ready.has(id) || !entry?.setup) continue',
-    // setup 限定同步：返回 thenable 说明写成了异步，登记可能尚未完成，按失败处理、不标记成功
-    '    const result: unknown = entry.setup()',
-    "    if (typeof (result as PromiseLike<unknown> | undefined)?.then === 'function')",
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: 生成的 TS 里是模板字符串
-    '      throw new Error(`Plugin ${id}: setup() must be synchronous; do not return a Promise`)',
-    '    ready.add(id)',
-    '  }',
-    '}',
-  ]
-}
-
-/**
- * Worker 入口（src/server.ts）顶层 `export *` 的类导出模块：清单 entries.workerExports（Durable Object、Workflow 类，
- * wrangler 按类名绑定）。入口的具名导出就是 Worker 的公开接口，这里只转发插件的类。
- * fetch 前置处理与插件注册表在 plugins.worker.gen.ts，入口在首个动态请求时才加载，静态请求不为它们付求值成本。
- * 类实例不经入口的 fetch：这里登记共享初始化，类在用到插件登记前 `await workerSetup()`（@saas/platform/cloudflare/worker-setup）。
- */
-function workerExportsModule(root, generated, plugins) {
-  const lines = [HEADER, "import { setWorkerSetup } from '@saas/platform/cloudflare/worker-setup'"]
-  for (const { manifest, dir } of plugins)
-    if (manifest.entries?.workerExports)
-      lines.push(
-        `export * from '${importPath(root, generated, dir, manifest.entries.workerExports)}'`,
-      )
-  lines.push('')
-  lines.push(
-    "setWorkerSetup(async () => (await import('./plugins.worker.gen.ts')).setupWorkerPlugins())",
-  )
   return `${lines.join('\n')}\n`
 }
 
@@ -313,12 +257,7 @@ export function renderPluginFiles(root, plugins) {
       GENERATED_FILES.worker,
       cloudflare,
       [{ name: 'plugins', kind: 'worker', type: 'WorkerPluginRegistration', bindings: 'web' }],
-      { typeFrom: './server/cloudflare/plugins.ts', agentsWorker, setup: true },
-    ),
-    [GENERATED_FILES.workerExports]: workerExportsModule(
-      root,
-      GENERATED_FILES.workerExports,
-      cloudflare,
+      { typeFrom: './server/cloudflare/plugins.ts', reexport: true, agentsWorker },
     ),
     [GENERATED_FILES.styles]: styles(root, GENERATED_FILES.styles, cloudflare),
     [GENERATED_FILES.jobs]: registry(

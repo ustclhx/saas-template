@@ -1,7 +1,6 @@
 import { AIChatAgent, type OnChatMessageOptions } from '@cloudflare/ai-chat'
 import { DEFAULT_TOKENS_PER_CHAR, type Pricing } from '@saas/ai'
 import { aiAgentTurn, scoped } from '@saas/db'
-import { workerSetup } from '@saas/platform/cloudflare/worker-setup'
 import { AppError, toErrorResponse } from '@saas/shared'
 import { utcDay } from '@saas/shared/bulk-job'
 import { log } from '@saas/shared/log'
@@ -166,8 +165,6 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     const owner = this.owner()
     const conversationId = this.ctx.id.name
     if (!owner || !conversationId) throw rejection(new AppError('FORBIDDEN', 'Forbidden'))
-    // 实例不经 Worker 入口的 fetch：工具与插件工作流的注册表在本隔离环境里可能尚未登记（共享初始化）
-    await workerSetup()
     const deps = this.turnDeps()
     const requestId = options?.requestId ?? crypto.randomUUID()
     // 新一轮开始前先写回已完成的异步任务结果（8.2），模型能在本轮看到
