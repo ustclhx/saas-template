@@ -1,8 +1,7 @@
 import { withLogContext } from '@saas/shared/log'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { templateConfig } from '../template-config.ts'
-import { checkEnv } from './env.ts'
-import { pluginBindingStatus } from './plugin-status.ts'
+import { checkEnv, pluginBindingStatus } from './env.ts'
 
 // 用例首次导入整个服务端入口，建项目验证矩阵并行构建副本、机器负载高时会超过默认 5 秒（审查与本地都复现过），
 // 这里只放宽时限，不改断言
@@ -10,8 +9,8 @@ vi.setConfig({ testTimeout: 20_000 })
 
 // Node 单元测试只校验清单声明的绑定形状，不装配 Workerd Workflow adapter。
 // 入口用例（server.ts）只走到静态资源与环境校验，Start 处理器与 Sentry 包装换成替身。
-vi.mock('@saas/platform/cloudflare', () => ({ createCloudflareWorkflow: vi.fn() }))
-vi.mock('@saas/platform/cloudflare/request-metadata', () => ({
+vi.mock('@saas/platform/cloudflare', () => ({
+  createCloudflareWorkflow: vi.fn(),
   createCloudflareRequestMetadata: () => ({ requestId: 'entry-request', clientIp: null }),
 }))
 vi.mock('@tanstack/react-start/server', async (original) => ({

@@ -168,17 +168,14 @@ describe('Studio 作品缓存失效', () => {
     const cache = { delete: vi.fn().mockResolvedValue(true) }
     registerStudioDeletionSteps(createStudioWorkInvalidator({ originForSite, cache }))
     const steps = vi.mocked(registerDeletionStep).mock.calls
-    expect(steps.map(([kind, id]) => `${kind}/${id}`)).toEqual([
-      'account/studio:works',
-      'workspace/studio:works',
-    ])
+    expect(steps.map(([kind]) => kind)).toEqual(['account', 'workspace'])
     const context: DeletionContext = {
       actorUserId: work.id,
       workspaceIds: [work.id],
       db: {} as DeletionContext['db'],
     }
 
-    for (const [, , step] of steps) {
+    for (const [, step] of steps) {
       const sql = vi.fn((strings: TemplateStringsArray | string[]) => {
         const query = strings.join('')
         if (query.includes('select w.id')) return [{ id: work.id }]
