@@ -23,6 +23,7 @@ vi.mock('../../server/cloudflare/sentry.ts', () => ({
 }))
 vi.mock('../../node/request-runtime.ts', () => ({
   requestWebRuntime: () => ({
+    config: {},
     requestMeta: mocks.meta,
     observability: { captureError: mocks.capture },
   }),
