@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { indexNowKey } from '../../packages/config/src/indexnow.ts'
 import { lastmodChanged, validLastmod } from '../../packages/shared/src/lastmod.ts'
 import { isMain } from '../lib/is-main.mjs'
 import { LEGACY, NAMED } from './html-entities.mjs'
@@ -10,9 +11,13 @@ import { LEGACY, NAMED } from './html-entities.mjs'
  * 部署后 `changed` 读新的站点地图并对比。每次发版全量提交会让必应收到远超网址总数的重复提交，
  * 必应建议避免批量提交。`full` 全量提交只用于新站上线当天手动补交（growth:provision 的 indexnow 步骤）。
  * 对比依赖两侧站点地图都完整：任何一侧无法确认完整时该站不提交（宁可不推，不能把旧地址当新增推出去）。
+ *
+ * 只提交给 api.indexnow.org 一个端点：协议规定各参与引擎（含必应）自动共享收到的网址，FAQ 要求只选一个端点提交
+ * （https://www.indexnow.org/documentation、https://www.indexnow.org/faq，2026-12-23 核对）。
  */
 const ENDPOINT = 'https://api.indexnow.org/indexnow'
 const MAX_URLS = 10_000
+const NO_KEY = 'no valid INDEXNOW_KEY or INDEXNOW_KEYS entry for this site'
 /** 一次普通发版应为零或个位数；超过说明对比可能误判，截断防止又全量推 */
 export const CHANGED_LIMIT = 50
 /** 每站读图与逐页确认的总时限，超过就只提交已确认的地址 */
@@ -257,16 +262,20 @@ export function snapshotProblem(value, origin) {
 
 /**
  * 部署前后站点地图对比：新增的地址在前，lastmod 变了的在后，各自保持站点地图顺序。
- * lastmod 只在两侧都有日期且表示的时刻不同时算改动（同一时刻换了时区写法不算）；空与有日期互换是输出口径变化，不代表内容改了。
+ * 两侧都有日期时，表示的时刻不同才算改动（同一时刻换了时区写法不算）；从没有日期变为有日期也算（给页面补填更新日期），
+ * 排在日期变化的后面，数量超过上限时先提交后者；从有日期变为没有不算。
  */
 export function changedUrls(before, after) {
   const added = []
   const updated = []
+  const dated = []
   for (const [loc, lastmod] of Object.entries(after)) {
     if (!(loc in before)) added.push(loc)
-    else if (before[loc] && lastmod && lastmodChanged(before[loc], lastmod)) updated.push(loc)
+    else if (!lastmod) continue
+    else if (!before[loc]) dated.push(loc)
+    else if (lastmodChanged(before[loc], lastmod)) updated.push(loc)
   }
-  return { added, updated }
+  return { added, updated: [...updated, ...dated] }
 }
 
 /**
@@ -332,7 +341,7 @@ async function post({ origin, host, key, urlList, fetchImpl, signal }) {
       method: 'POST',
       signal: signal ?? AbortSignal.timeout(TIMEOUT),
       headers: { 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({ host, key, keyLocation: `${origin}/indexnow.txt`, urlList }),
+      body: JSON.stringify({ host, key, keyLocation: `${origin}/${key}.txt`, urlList }),
     })
   } catch (error) {
     // 请求已发出但没等到回复：对方可能收到了，结果未知
@@ -344,7 +353,7 @@ async function post({ origin, host, key, urlList, fetchImpl, signal }) {
 /** 全量提交站点地图中的本站地址：只用于新站上线当天手动补交，不在日常发版后运行 */
 export async function submitIndexNow({ baseUrl, key, fetchImpl = fetch, write = console.error }) {
   if (!key) {
-    write('indexnow: INDEXNOW_KEY not set, skipped')
+    write(`indexnow: ${NO_KEY}, skipped`)
     return { status: 'skipped' }
   }
   try {
@@ -402,7 +411,7 @@ export async function submitChanged({
     )
     return { status, count }
   }
-  if (!key) return result('skipped', 0, 'INDEXNOW_KEY not set')
+  if (!key) return result('skipped', 0, NO_KEY)
   if (before === undefined)
     return result(
       'skipped',
@@ -512,11 +521,12 @@ export async function submitChanged({
  *   submit-indexnow.mjs full <站点地址>                     新站上线手动全量补交
  */
 async function main([command, ...args]) {
-  const key = process.env.INDEXNOW_KEY
-  if (command === 'full') return submitIndexNow({ baseUrl: args[0], key })
+  // 多站点各用各的密钥，与站点 /<密钥>.txt 同一份解析
+  const keyFor = (baseUrl) => indexNowKey(process.env, new URL(baseUrl).host)
+  if (command === 'full') return submitIndexNow({ baseUrl: args[0], key: keyFor(args[0]) })
   const [file, ...baseUrls] = args
   if (command === 'snapshot') {
-    if (!key) return console.error('indexnow: INDEXNOW_KEY not set, snapshot skipped')
+    if (!baseUrls.some(keyFor)) return console.error(`indexnow: ${NO_KEY}, snapshot skipped`)
     writeFileSync(file, JSON.stringify(await snapshotSitemaps({ baseUrls })))
     return
   }
@@ -528,7 +538,11 @@ async function main([command, ...args]) {
       // 快照缺失或损坏按「没有完整快照」处理，不退回全量
     }
     for (const baseUrl of baseUrls)
-      await submitChanged({ baseUrl, key, before: snapshot?.[new URL(baseUrl).origin] })
+      await submitChanged({
+        baseUrl,
+        key: keyFor(baseUrl),
+        before: snapshot?.[new URL(baseUrl).origin],
+      })
     return
   }
   console.error('usage: submit-indexnow.mjs snapshot|changed <file> <url>... | full <url>')

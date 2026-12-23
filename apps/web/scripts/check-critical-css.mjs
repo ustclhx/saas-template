@@ -1,8 +1,9 @@
 // 关键样式视觉核对（openspec add-marketing-critical-path 4.1，验收用，不在 pnpm build 中运行）：
 // 对预渲染页分别以「只有内联关键样式」（拦截完整样式表）和「完整样式」渲染，阻止水合脚本使两次都停在预渲染 DOM，
 // 在手机与桌面宽度、浅色与深色下整页截图并逐字节比较。需要先 `pnpm build` 并启动 `vite preview`。
-// 只拦截构建后处理延后的样式表（页面 <noscript> 回退中列出的那些）；项目在首帧后自行插入的样式表（如站点字体）
-// 两次都正常加载，避免因字体不同误判（衍生项目 xuanxue 反馈，0.5.5）。
+// 只拦截构建后处理延后的样式表（首帧后加载器列出的那些）；项目在首帧后自行插入的样式表（如站点字体）
+// 两次都正常加载，避免因字体不同误判（衍生项目 xuanxue 反馈，0.5.5）。<noscript> 里还有入口脚本插入的样式表，
+// 这里不水合、不会加载它们，所以不按 <noscript> 取。
 // 用法：node scripts/check-critical-css.mjs <base-url> [输出目录] [路径,…]
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -30,13 +31,10 @@ const viewports = [
 ]
 const schemes = ['light', 'dark']
 
-/** 页面 <noscript> 回退中列出的样式表：即构建后处理延后、由首帧后加载器追加的完整样式表 */
+/** 首帧后加载器（marketing-html.mjs 的 afterPaintLoader）追加的样式表：即构建后处理延后的完整样式表 */
 function deferredStylesheets(html) {
-  const hrefs = []
-  for (const [, block] of html.matchAll(/<noscript>([\s\S]*?)<\/noscript>/gi))
-    for (const [, href] of block.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"/g))
-      hrefs.push(href)
-  return hrefs
+  const list = html.match(/<script>\(function\(\)\{var d=document,done=0,css=(\[[^\]]*\])/)?.[1]
+  return list ? JSON.parse(list) : []
 }
 
 /**

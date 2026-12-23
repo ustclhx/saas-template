@@ -13,7 +13,7 @@
 // 已知误报：JSX title 等属性值或正文、文案里恰好等于属性名的字符串、被注释掉的标签可能被拦下，误报时改写法或加说明。
 // 已知漏报（少见写法，靠人工复核）：JSX 属性值以反斜杠结尾时其后的标记；JSON 字符串里转义引号的 HTML 属性
 // （如 "<div data-pvuv-slot=\"x\">"）；嵌套 JSX 正文带撇号时外层的标记；`setAttribute (` 括号前有空格或首参前有注释的
-// 无插值模板字面量。
+// 无插值模板字面量；无插值模板字面量作对象键再展开到 JSX（`{...{[`data-pvuv-slot`]: "x"}}`）。
 // 本检查只拦已覆盖写法的已跟踪源码，其余写法靠人工复核。
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'

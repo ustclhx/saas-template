@@ -13,7 +13,7 @@ vi.mock('@sentry/cloudflare', () => ({
   getClient: () => (mocks.client ? {} : undefined),
 }))
 
-import { captureServerError, instrumentWeb, sentryOptions } from './sentry.ts'
+import { captureServerError, instrumentWeb, sentryOptions, webBeforeSend } from './sentry.ts'
 
 afterEach(() => {
   vi.clearAllMocks()
@@ -71,4 +71,26 @@ it('>=500 AppError 仍向 Cloudflare Sentry 上报', () => {
   const error = new AppError('CREDIT_STORAGE_FAILED', 'Internal credit failure', { status: 500 })
   captureServerError(error)
   expect(mocks.capture).toHaveBeenCalledWith(error, expect.any(Object))
+})
+
+it('上报前把 IndexNow 密钥文件地址换成模板，其他路径不变', () => {
+  vi.stubGlobal('__APP_VERSION__', 'test')
+  expect(sentryOptions({} as Cloudflare.Env).beforeSend).toBe(webBeforeSend)
+  const key = 'fake0key0for0tests0123'
+  const send = (path: string) =>
+    webBeforeSend({
+      type: undefined,
+      transaction: `GET ${path}`,
+      request: { method: 'GET', url: `https://own.example${path}?a=1` },
+    })
+  for (const path of [`/${key}.txt`, `/${key}.TXT`, `/zh/${key}.txt/`]) {
+    const event = send(path)
+    expect(JSON.stringify(event).toLowerCase()).not.toContain(key)
+    expect(event.request?.url).toBe('https://own.example/{key}.txt')
+    expect(event.transaction).toBe('GET /{key}.txt')
+  }
+  for (const path of ['/robots.txt', '/api/ai/chat']) {
+    expect(send(path).request?.url).toBe(`https://own.example${path}`)
+    expect(send(path).transaction).toBe(`GET ${path}`)
+  }
 })

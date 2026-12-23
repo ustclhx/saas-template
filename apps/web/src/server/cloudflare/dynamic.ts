@@ -1,8 +1,8 @@
 // web Worker 的动态请求处理（入口 src/server.ts 在首个未命中静态资源的请求时按需 import()，隔离环境内只加载一次）。
 // 认证、存储、计费、增长、插件前置处理、TanStack Start 处理器与 Sentry 包装都只从这里进入，
 // 预渲染静态页命中时不加载、不求值这些依赖。
-// 顺序：插件 fetch 前置处理（plugins.worker.gen.ts）→ 公开 API 闸 → /admin/** 角色守卫（features/admin/gate.ts，
-// 非 admin 与不存在的页面得到相同的 404）→ Paraglide 按 URL 前缀 / Cookie 确定语言（features/i18n/routing.ts）→ Start。
+// 顺序：插件 fetch 前置处理（plugins.worker.gen.ts）→ 公开 API 闸 → IndexNow 密钥文件（features/seo/indexnow-key.ts）
+// → /admin/** 角色守卫（features/admin/gate.ts，非 admin 与不存在的页面得到相同的 404）→ Paraglide 按 URL 前缀 / Cookie 确定语言（features/i18n/routing.ts）→ Start。
 // 结束时输出一行 `http.request`（@saas/shared/log），带入口传来的分段计时。
 import { type AuthEmail, parseAuthEnv, type SendAuthEmail } from '@saas/auth'
 import { loadEnv } from '@saas/config'
@@ -43,6 +43,7 @@ import {
   type OperationsQueueMessage,
 } from '../../features/notifications/operations.ts'
 import { createPluginAiWorkflow, runPluginFetch } from '../../features/plugins/extensions.ts'
+import { indexNowKeyFile, requestLogPath } from '../../features/seo/indexnow-key.ts'
 import workerPlugins, { setupWorkerPlugins } from '../../plugins.worker.gen.ts'
 import { createWebAuth } from '../auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from '../auth-email.ts'
@@ -71,6 +72,7 @@ const worker = instrumentWeb({
       async () =>
         (await runPluginFetch(workerPlugins, request, env, ctx)) ??
         gatePublicApiRequest(request, templateConfig) ??
+        indexNowKeyFile(request, templateConfig, env) ??
         (await withRequestedPath(request, async () =>
           localized(gateLocaleRequest(await gateAdminRequest(request, getWebRuntime()))),
         )),
@@ -98,11 +100,13 @@ const entryTimings = new WeakMap<Request, EntryTiming>()
 async function logged(request: Request, handle: () => Promise<Response>): Promise<Response> {
   const started = Date.now()
   const { method } = request
-  const path = new URL(request.url).pathname
+  const pathname = new URL(request.url).pathname
+  // 密钥文件地址只记模板，不把密钥写进日志
+  const path = requestLogPath(pathname)
   const timing = entryTimings.get(request)
   try {
     const handled = await handle()
-    const response = isPublicApiPath(path) ? await normalizePublicApiNotFound(handled) : handled
+    const response = isPublicApiPath(pathname) ? await normalizePublicApiNotFound(handled) : handled
     log.info('http.request', {
       method,
       path,
@@ -171,6 +175,7 @@ function createCloudflareWebRuntime(
     PVUV_SITE: env.PVUV_SITE,
     PVUV_SITES: env.PVUV_SITES,
     INDEXNOW_KEY: env.INDEXNOW_KEY,
+    INDEXNOW_KEYS: env.INDEXNOW_KEYS,
     PAYMENT_MODE: env.PAYMENT_MODE,
     SENTRY_ENVIRONMENT: env.SENTRY_ENVIRONMENT,
     AI_FAULT_INJECTION: env.AI_FAULT_INJECTION,

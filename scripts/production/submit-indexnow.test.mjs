@@ -98,13 +98,13 @@ const run = async (options) => {
   return { result, log }
 }
 
-test('changedUrls: new and lastmod-changed URLs; unchanged and blank<->date switches left out', () => {
+test('changedUrls: new, lastmod-changed and newly dated URLs (last); unchanged and date->blank left out', () => {
   assert.deepEqual(
     changedUrls(
-      { a: '2026-11-01', b: '2026-11-01', c: '', d: '', e: '2026-11-01', gone: '' },
-      { a: '2026-11-01', b: '2026-12-04', c: '', d: '2026-12-01', e: '', new: '' },
+      { a: '2026-11-01', d: '', b: '2026-11-01', c: '', e: '2026-11-01', gone: '' },
+      { a: '2026-11-01', d: '2026-12-01', b: '2026-12-04', c: '', e: '', new: '' },
     ),
-    { added: ['new'], updated: ['b'] },
+    { added: ['new'], updated: ['b', 'd'] },
   )
 })
 
@@ -117,6 +117,27 @@ test('a fix-only release with an unchanged sitemap submits nothing', async () =>
   assert.deepEqual(result, { status: 'submitted', count: 0 })
   assert.equal(posts.length, 0)
   assert.match(log, /result: submitted 0 URLs \(0 new, 0 updated\)/)
+})
+
+test('a sitemap that starts emitting lastmod is submitted once, capped, and not again', async () => {
+  const paths = Array.from({ length: 60 }, (_, i) => `/p${i}`)
+  const undated = site({ maps: { '/en.xml': urlset(...paths.map((path) => url(path))) } })
+  const dated = site({
+    maps: { '/en.xml': urlset(...paths.map((path) => url(path, '2026-12-01'))) },
+  })
+  const { before } = await snapshot(undated.fetchImpl)
+  const first = await run({ before, fetchImpl: dated.fetchImpl })
+  assert.deepEqual(first.result, { status: 'submitted', count: 50 })
+  assert.match(first.log, /60 changed URLs exceed the limit of 50/)
+  // 下一版对比的两侧都有日期：不再提交
+  const next = await snapshot(dated.fetchImpl)
+  const second = await run({ before: next.before, fetchImpl: dated.fetchImpl })
+  assert.deepEqual(second.result, { status: 'submitted', count: 0 })
+  assert.equal(dated.posts.length, 1)
+  // 日期消失（如回滚）不提交
+  const back = await run({ before: next.before, fetchImpl: undated.fetchImpl })
+  assert.deepEqual(back.result, { status: 'submitted', count: 0 })
+  assert.equal(undated.posts.length, 0)
 })
 
 test('submits new and updated pages, excluding noindex and non-200 pages', async () => {
@@ -145,7 +166,7 @@ test('submits new and updated pages, excluding noindex and non-200 pages', async
     {
       host: 'own.example',
       key: 'secret-key',
-      keyLocation: `${SITE}/indexnow.txt`,
+      keyLocation: `${SITE}/secret-key.txt`,
       urlList: [`${SITE}/new`, `${SITE}/b`],
     },
   ])
@@ -273,7 +294,10 @@ test('every failure logs the site, the step and the reason', async () => {
 
   const noKey = await run({ before, key: '', fetchImpl })
   assert.deepEqual(noKey.result, { status: 'skipped', count: 0 })
-  assert.match(noKey.log, /own\.example result: submitted 0 URLs \(INDEXNOW_KEY not set\)/)
+  assert.match(
+    noKey.log,
+    /own\.example result: submitted 0 URLs \(no valid INDEXNOW_KEY or INDEXNOW_KEYS entry for this site\)/,
+  )
 
   const noSnapshot = await run({ before: undefined, fetchImpl })
   assert.match(noSnapshot.log, /submitted 0 URLs \(snapshot: no pre-deploy sitemap snapshot/)

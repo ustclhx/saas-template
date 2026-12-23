@@ -73,11 +73,19 @@
 - **THEN** 不包含 `/app`、`/admin` 与 `/api`
 
 ### Requirement: IndexNow 提交
-配置 IndexNow 密钥后，站点 SHALL 在 `/indexnow.txt` 公开该密钥，生产发布后 SHALL 提交站点地图中的本站地址；提交失败 MUST NOT 使发布失败。未配置时 `/indexnow.txt` MUST 返回 404，MUST NOT 提交。密钥 MUST NOT 写入仓库。
+配置 IndexNow 密钥后，站点 SHALL 在根目录的 `/<密钥>.txt` 与 `/indexnow.txt` 公开该密钥，生产发布后 SHALL 以 `/<密钥>.txt` 为 keyLocation 提交这一版新增、lastmod 变化或首次带上 lastmod 的本站地址，只提交给一个 IndexNow 端点；提交失败 MUST NOT 使发布失败。同一部署服务多个域名时 SHALL 能为各域名配置各自的密钥，一个域名 MUST NOT 返回登记给其他域名的密钥。未配置或文件名与本站密钥不完全相同时 MUST 返回 404；未配置时 MUST NOT 提交。密钥 MUST NOT 写入仓库，密钥文件路径 MUST NOT 出现在应用请求日志与错误上报中。
 
 #### Scenario: 未配置密钥
 - **WHEN** 没有配置 `INDEXNOW_KEY`
-- **THEN** `/indexnow.txt` 返回 404，发布步骤跳过提交
+- **THEN** `/indexnow.txt` 与任何 `/<名称>.txt` 密钥文件地址返回 404，发布步骤跳过提交
+
+#### Scenario: 标准密钥文件
+- **WHEN** 配置了密钥并请求本域名的 `/<密钥>.txt`
+- **THEN** 返回 200 与 `text/plain; charset=utf-8`，正文只有密钥；请求日志中的路径为 `/{key}.txt`
+
+#### Scenario: 首次带上 lastmod
+- **WHEN** 已有页面在部署前没有 lastmod、部署后有
+- **THEN** 这些页面在这一版提交一次（受每站上限约束），之后日期不变的发布不再提交；日期消失不触发提交
 
 #### Scenario: 提交失败
 - **WHEN** IndexNow 服务返回错误

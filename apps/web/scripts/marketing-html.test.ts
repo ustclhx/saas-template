@@ -5,6 +5,7 @@ import {
   brandOverridesFontSans,
   decodeClassAttributes,
   documentClasses,
+  entryStylesheets,
   fontFaceRules,
   headSignature,
   optimizeHtml,
@@ -78,6 +79,43 @@ describe('营销页构建后处理', () => {
     expect(html).toContain('<script type="module" async="" src="/assets/index-1.js"')
     // 不新增 preload（字体 preload 只保留项目声明的那一个）
     expect(html.match(/rel="preload"/g)).toHaveLength(1)
+  })
+
+  it('noscript 补上入口脚本自己插入、本页没有带上的样式表；开启 JS 时的请求不变', async () => {
+    // Vite 产物形状：预加载清单里是 assets/x.css，?url 导入是 /assets/x.css
+    const entry =
+      'const d=(m.f||(m.f=["assets/client-1.js","assets/client-1.css"]));const app="/assets/app-1.css",c="/assets/charts-1.css"'
+    expect(entryStylesheets(entry)).toEqual(['/assets/client-1.css'])
+    const readScript = async (src: string) => {
+      expect(src).toBe('/assets/index-1.js')
+      return entry
+    }
+    const links = (html: string) =>
+      [...(html.match(/<noscript>(.*?)<\/noscript>/)?.[1] ?? '').matchAll(/href="([^"]+)"/g)].map(
+        ([, href]) => href,
+      )
+    for (const hydration of ['after-paint', 'eager'] as const) {
+      const options = { hydration, criticalCss: 'used' as const }
+      const before = await optimizeHtml(HTML, options, readCss)
+      const after = await optimizeHtml(HTML, options, readCss, { readScript })
+      expect(links(after.html)).toEqual(['/assets/app-1.css', '/assets/client-1.css'])
+      // 除 noscript 外逐字节相同：加载器清单与其余标签都没有多出这份样式表
+      const rest = (html: string) => html.replace(/<noscript>.*?<\/noscript>/, '')
+      expect(rest(after.html)).toBe(rest(before.html))
+    }
+    // 整份内联时完整样式已在页面里，只补入口脚本插入的
+    expect(links((await optimizeHtml(HTML, {}, readCss, { readScript })).html)).toEqual([
+      '/assets/client-1.css',
+    ])
+    // 本页已经带上的不重复
+    const linked = HTML.replace(
+      '<link rel="stylesheet" href="/assets/app-1.css"/>',
+      '$&<link rel="stylesheet" href="/assets/client-1.css"/>',
+    )
+    const both = await optimizeHtml(linked, { criticalCss: 'used' }, async () => CSS, {
+      readScript,
+    })
+    expect(links(both.html)).toEqual(['/assets/app-1.css', '/assets/client-1.css'])
   })
 
   it('hydration after-paint：去掉 modulepreload，入口改由加载器在首帧后插入', async () => {

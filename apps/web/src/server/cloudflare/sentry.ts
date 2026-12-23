@@ -1,7 +1,15 @@
 import { AppError } from '@saas/shared'
 import { getLogContext, sentryBeforeSend } from '@saas/shared/log'
-import { type CloudflareOptions, captureException, getClient, withSentry } from '@sentry/cloudflare'
+import {
+  type CloudflareOptions,
+  captureException,
+  type ErrorEvent,
+  type EventHint,
+  getClient,
+  withSentry,
+} from '@sentry/cloudflare'
 import { isNotFound, isRedirect } from '@tanstack/react-router'
+import { requestLogPath } from '../../features/seo/indexnow-key.ts'
 
 export function sentryEnabled(env: Pick<Cloudflare.Env, 'SENTRY_DSN' | 'SENTRY_ENVIRONMENT'>) {
   return Boolean(
@@ -30,8 +38,17 @@ export function sentryOptions(env: Cloudflare.Env): CloudflareOptions {
       stackFrameVariables: false,
     },
     tracesSampleRate: 0,
-    beforeSend: sentryBeforeSend,
+    beforeSend: webBeforeSend,
   }
+}
+
+/** 共用脱敏之后，把 IndexNow 密钥文件地址换成与请求日志相同的模板；其他路径不变，便于定位。 */
+export function webBeforeSend(event: ErrorEvent, hint?: EventHint): ErrorEvent {
+  const scrubbed = sentryBeforeSend(event, hint)
+  const { request, transaction } = scrubbed
+  if (request?.url) request.url = request.url.replace(/(?<=^https?:\/\/[^/]+)\/.*$/, requestLogPath)
+  if (transaction) scrubbed.transaction = transaction.replace(/\/\S*/, requestLogPath)
+  return scrubbed
 }
 
 /** 没有 DSN 或本地环境时连 SDK 初始化也跳过；withSentry 会原地修改 handler，必须复制。 */

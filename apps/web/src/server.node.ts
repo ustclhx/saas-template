@@ -11,6 +11,7 @@ import {
 import { gateLocaleRequest } from './features/i18n/gate.ts'
 import { localizeRequest } from './features/i18n/request.server.ts'
 import { runPluginFetch } from './features/plugins/extensions.ts'
+import { indexNowKeyFile, requestLogPath } from './features/seo/indexnow-key.ts'
 import { requestWebRuntime } from './node/request-runtime.ts'
 import nodePlugins from './plugins.node-server.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
@@ -44,7 +45,8 @@ export default {
               // 启用插件（plugins.node-server.gen.ts）的前置处理先于网关与 Start，返回 Response 即结束
               let response =
                 (await runPluginFetch(nodePlugins, request)) ??
-                gatePublicApiRequest(request, templateConfig)
+                gatePublicApiRequest(request, templateConfig) ??
+                indexNowKeyFile(request, templateConfig, runtime.config)
               if (!response) {
                 response = await withRequestedPath(request, async () => {
                   const localized = gateLocaleRequest(await gateAdminRequest(request, runtime))
@@ -56,7 +58,8 @@ export default {
                 : response
               log.info('http.request', {
                 method: request.method,
-                path,
+                // 密钥文件地址只记模板，不把密钥写进日志
+                path: requestLogPath(path),
                 status: result.status,
                 durationMs: Date.now() - started,
               })

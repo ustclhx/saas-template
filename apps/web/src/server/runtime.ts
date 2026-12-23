@@ -49,6 +49,7 @@ export interface WebRuntime {
       readonly PVUV_SITE?: string | undefined
       readonly PVUV_SITES?: string | undefined
       readonly INDEXNOW_KEY?: string | undefined
+      readonly INDEXNOW_KEYS?: string | undefined
       /** 组件预览页 /dev/ui 开关，仅 `true` 时开放（features/ui-preview） */
       readonly UI_PREVIEW?: string | undefined
     } & AiFaultInjectionEnv
