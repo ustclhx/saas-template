@@ -215,21 +215,38 @@ export async function usedCss(html, css, { allowRules = DEFAULT_ALLOW_RULES } = 
 }
 
 /**
+ * 入口脚本自己会插入的样式表：脚本里导入的 CSS（如 fonts.project.ts 导入的站点字体）由 Vite 打成独立文件，
+ * 地址写在入口脚本的预加载清单里（不带开头斜杠的 `assets/x.css`），入口加载客户端代码时插入。
+ * `?url` 导入得到的是带斜杠的 `/assets/x.css`，不会被自动插入，不算在内。
+ */
+export function entryStylesheets(js) {
+  return [
+    ...new Set(
+      [...js.matchAll(/(["'`])(assets\/[^"'`]+\.css)\1/g)].map(([, , path]) => `/${path}`),
+    ),
+  ]
+}
+
+/**
  * 按 `marketing.performance` 改写一个预渲染 HTML。
  * - criticalCss full：整份样式表内联（改动前的行为）；used：只内联该页用到的规则并补回全部 @font-face，
  *   完整样式表由首帧后加载器追加。
  * - hydration after-paint：去掉 modulepreload，水合入口改由首帧后加载器插入。
+ * - 关闭 JS 的访客：noscript 引入开启 JS 时会由脚本插入、而本页没有直接带上的全部样式表——延后的完整样式表，
+ *   加上入口脚本自己插入的（传入 readScript 时查；框架只给部分路由输出这些样式表，首页就没有）。
  * 处理前后 head 的 SEO 内容必须一致，否则抛错。
  */
-export async function optimizeHtml(html, performance, readCss, { allowRules } = {}) {
+export async function optimizeHtml(html, performance, readCss, { allowRules, readScript } = {}) {
   const options = { ...DEFAULT_PERFORMANCE, ...performance }
   let out = html
   let inlined = 0
   const styles = []
   const scripts = []
+  const linked = new Set()
   for (const [tag] of html.matchAll(STYLESHEET)) {
     const href = tag.match(STYLESHEET_HREF)?.[1]
     if (!href) continue
+    linked.add(href)
     inlined += 1
     const css = await readCss(href)
     if (css.includes('</style')) throw new Error(`${href} 含有 </style>，无法内联`)
@@ -250,9 +267,18 @@ export async function optimizeHtml(html, performance, readCss, { allowRules } = 
       return ''
     })
   }
-  // 关闭 JS 的访客：加载器不会运行，用 noscript 引入完整样式表（开启 JS 时 noscript 内容不解析、不发请求）
-  if (styles.length) {
-    const fallback = `<noscript>${styles.map((href) => `<link rel="stylesheet" href="${href}"/>`).join('')}</noscript>`
+  const injected = new Set()
+  if (readScript)
+    for (const [tag] of html.matchAll(MODULE_SCRIPT)) {
+      const src = tag.match(SCRIPT_SRC)?.[1]
+      if (src)
+        for (const href of entryStylesheets(await readScript(src)))
+          if (!linked.has(href)) injected.add(href)
+    }
+  // 关闭 JS 的访客：加载器和入口脚本都不会运行，用 noscript 引入（开启 JS 时 noscript 内容不解析、不发请求）
+  const fallbackStyles = [...styles, ...injected]
+  if (fallbackStyles.length) {
+    const fallback = `<noscript>${fallbackStyles.map((href) => `<link rel="stylesheet" href="${href}"/>`).join('')}</noscript>`
     out = out.replace(/<\/head>/i, () => `${fallback}</head>`)
   }
   if (styles.length || scripts.length) {

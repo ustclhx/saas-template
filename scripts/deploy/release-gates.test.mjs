@@ -383,7 +383,7 @@ test('IndexNow submits only this site URLs, skips without a key and never fails 
   assert.deepEqual(JSON.parse(calls[1].init.body), {
     host: 'own.example',
     key: 'k1',
-    keyLocation: `${SITE}/indexnow.txt`,
+    keyLocation: `${SITE}/k1.txt`,
     urlList: [`${SITE}/a`],
   })
   assert.deepEqual(

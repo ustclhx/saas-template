@@ -37,10 +37,10 @@ async function* htmlFiles(dir) {
   }
 }
 
-const sheets = new Map()
-const readCss = async (href) => {
-  if (!sheets.has(href)) sheets.set(href, await readFile(join(root, href), 'utf8'))
-  return sheets.get(href)
+const assets = new Map()
+const readAsset = async (path) => {
+  if (!assets.has(path)) assets.set(path, await readFile(join(root, path), 'utf8'))
+  return assets.get(path)
 }
 
 let pages = 0
@@ -49,7 +49,7 @@ for await (const file of htmlFiles(root)) {
   const html = await readFile(file, 'utf8')
   let result
   try {
-    result = await optimizeHtml(html, performance, readCss, { allowRules })
+    result = await optimizeHtml(html, performance, readAsset, { allowRules, readScript: readAsset })
   } catch (error) {
     throw new Error(`${relative(root, file)}: ${error instanceof Error ? error.message : error}`)
   }

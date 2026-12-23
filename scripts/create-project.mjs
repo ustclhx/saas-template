@@ -937,7 +937,7 @@ ${credentials.join('\n')}
 - 在 Bing Webmaster 从 GSC 导入已验证站点，或手工添加 \`${options.url}\` 并按提示验证。在 Sitemaps 确认已导入或提交 \`${sitemap}\`。 [添加与验证](https://www.bing.com/webmasters/help/add-and-verify-site-12184f8b)（2026-12-02 核对）
 - 统计服务的后台操作见 [手工兜底](docs/runbooks/growth-provision.md#步骤与手工兜底)。
 
-IndexNow 可选。先为 web 配置 \`INDEXNOW_KEY\`。Cloudflare 的生产发布流程也需要同值的 CI secret。用增长命令补交时，将该值提供给本机进程。 [IndexNow 文档](https://www.indexnow.org/documentation)（2026-12-02 核对）
+IndexNow 可选。先为 web 配置 \`INDEXNOW_KEY\`（8–128 位字母、数字或连字符）。Cloudflare 的生产发布流程也需要同值的 CI secret。用增长命令补交时，将该值提供给本机进程。 [IndexNow 文档](https://www.indexnow.org/documentation)（2026-12-23 核对）
 `
 }
 

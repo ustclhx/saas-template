@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { indexNowKey } from '../../packages/config/src/indexnow.ts'
 import { lastmodChanged, validLastmod } from '../../packages/shared/src/lastmod.ts'
 import { isMain } from '../lib/is-main.mjs'
 import { LEGACY, NAMED } from './html-entities.mjs'
@@ -8,11 +9,16 @@ import { LEGACY, NAMED } from './html-entities.mjs'
  *
  * 生产发布只提交这一版新增和内容改过的网址：部署前 `snapshot` 记下线上站点地图（子地图清单、地址与 lastmod），
  * 部署后 `changed` 读新的站点地图并对比。每次发版全量提交会让必应收到远超网址总数的重复提交，
- * 必应建议避免批量提交。`full` 全量提交只用于新站上线当天手动补交（growth:provision 的 indexnow 步骤）。
+ * 必应建议避免批量提交。`full` 全量提交只用于新站上线当天（growth:provision 的 indexnow 步骤）
+ * 和一版真实改动超过上限后的手动补交，各一次。
  * 对比依赖两侧站点地图都完整：任何一侧无法确认完整时该站不提交（宁可不推，不能把旧地址当新增推出去）。
+ *
+ * 只提交给 api.indexnow.org 一个端点：协议规定各参与引擎（含必应）自动共享收到的网址，FAQ 要求只选一个端点提交
+ * （https://www.indexnow.org/documentation、https://www.indexnow.org/faq，2026-12-23 核对）。
  */
 const ENDPOINT = 'https://api.indexnow.org/indexnow'
 const MAX_URLS = 10_000
+const NO_KEY = 'INDEXNOW_KEY not set or not 8-128 letters, digits or dashes'
 /** 一次普通发版应为零或个位数；超过说明对比可能误判，截断防止又全量推 */
 export const CHANGED_LIMIT = 50
 /** 每站读图与逐页确认的总时限，超过就只提交已确认的地址 */
@@ -257,16 +263,20 @@ export function snapshotProblem(value, origin) {
 
 /**
  * 部署前后站点地图对比：新增的地址在前，lastmod 变了的在后，各自保持站点地图顺序。
- * lastmod 只在两侧都有日期且表示的时刻不同时算改动（同一时刻换了时区写法不算）；空与有日期互换是输出口径变化，不代表内容改了。
+ * 两侧都有日期时，表示的时刻不同才算改动（同一时刻换了时区写法不算）；从没有日期变为有日期也算（给页面补填更新日期），
+ * 排在日期变化的后面，数量超过上限时先提交后者；从有日期变为没有不算。
  */
 export function changedUrls(before, after) {
   const added = []
   const updated = []
+  const dated = []
   for (const [loc, lastmod] of Object.entries(after)) {
     if (!(loc in before)) added.push(loc)
-    else if (before[loc] && lastmod && lastmodChanged(before[loc], lastmod)) updated.push(loc)
+    else if (!lastmod) continue
+    else if (!before[loc]) dated.push(loc)
+    else if (lastmodChanged(before[loc], lastmod)) updated.push(loc)
   }
-  return { added, updated }
+  return { added, updated: [...updated, ...dated] }
 }
 
 /**
@@ -332,7 +342,7 @@ async function post({ origin, host, key, urlList, fetchImpl, signal }) {
       method: 'POST',
       signal: signal ?? AbortSignal.timeout(TIMEOUT),
       headers: { 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({ host, key, keyLocation: `${origin}/indexnow.txt`, urlList }),
+      body: JSON.stringify({ host, key, keyLocation: `${origin}/${key}.txt`, urlList }),
     })
   } catch (error) {
     // 请求已发出但没等到回复：对方可能收到了，结果未知
@@ -341,10 +351,10 @@ async function post({ origin, host, key, urlList, fetchImpl, signal }) {
   if (!response.ok) throw new StepError('submit', `indexnow status ${response.status}`)
 }
 
-/** 全量提交站点地图中的本站地址：只用于新站上线当天手动补交，不在日常发版后运行 */
+/** 全量提交站点地图中的本站地址：只用于新站上线当天，或一版真实改动超过上限后手动补交一次，不在日常发版后运行 */
 export async function submitIndexNow({ baseUrl, key, fetchImpl = fetch, write = console.error }) {
   if (!key) {
-    write('indexnow: INDEXNOW_KEY not set, skipped')
+    write(`indexnow: ${NO_KEY}, skipped`)
     return { status: 'skipped' }
   }
   try {
@@ -402,7 +412,7 @@ export async function submitChanged({
     )
     return { status, count }
   }
-  if (!key) return result('skipped', 0, 'INDEXNOW_KEY not set')
+  if (!key) return result('skipped', 0, NO_KEY)
   if (before === undefined)
     return result(
       'skipped',
@@ -482,11 +492,6 @@ export async function submitChanged({
       notes.push(
         `check-pages: time budget of ${budgetMs / 1000}s used up, ${notReached} not checked`,
       )
-    if (candidates.length > limit && urlList.length === limit)
-      write(
-        `warning: indexnow ${host}: ${candidates.length} changed URLs exceed the limit of ${limit}, ` +
-          `submitting the first ${limit} only; check whether sitemap lastmod changed unexpectedly`,
-      )
     if (!urlList.length) return result(outOfTime ? 'failed' : 'submitted', 0, notes.join('; '))
     if (Date.now() >= deadline)
       return result(
@@ -500,6 +505,18 @@ export async function submitChanged({
       const unknown = /result unknown/.test(error.message)
       return result(unknown ? 'unknown' : 'failed', 0, [...notes, reason(error)].join('; '))
     }
+    // 提交成功后才提示：没发出或被拒时一个都没提交，只报失败原因。
+    // 只算因上限没提交的：已确认可索引但排不进的，加上凑够上限后没再检查的；noindex 等已排除的不算
+    const confirmed = checked.filter((state) => state === 'ok').length - urlList.length
+    const cut = urlList.length === limit ? confirmed + notReached : 0
+    if (cut)
+      write(
+        `warning: indexnow ${host}: ${cut} changed URLs exceed the limit of ${limit} and are left out ` +
+          `(${confirmed} confirmed indexable, ${notReached} not checked, may be noindex); ` +
+          'they will not be submitted by later releases unless they change again. ' +
+          'Check whether sitemap lastmod changed unexpectedly; if the changes are real, set INDEXNOW_KEY and run once: ' +
+          `node scripts/production/submit-indexnow.mjs full ${origin} (submits the whole sitemap)`,
+      )
     for (const url of urlList) write(`  ${url}`)
     return result(outOfTime ? 'failed' : 'submitted', urlList.length, notes.join('; '))
   }
@@ -509,14 +526,14 @@ export async function submitChanged({
  * 用法：
  *   submit-indexnow.mjs snapshot <快照文件> <站点地址>...   部署前
  *   submit-indexnow.mjs changed <快照文件> <站点地址>...    部署后
- *   submit-indexnow.mjs full <站点地址>                     新站上线手动全量补交
+ *   submit-indexnow.mjs full <站点地址>                     新站上线，或超过上限后手动全量补交一次
  */
 async function main([command, ...args]) {
-  const key = process.env.INDEXNOW_KEY
+  const key = indexNowKey(process.env)
   if (command === 'full') return submitIndexNow({ baseUrl: args[0], key })
   const [file, ...baseUrls] = args
   if (command === 'snapshot') {
-    if (!key) return console.error('indexnow: INDEXNOW_KEY not set, snapshot skipped')
+    if (!key) return console.error(`indexnow: ${NO_KEY}, snapshot skipped`)
     writeFileSync(file, JSON.stringify(await snapshotSitemaps({ baseUrls })))
     return
   }

@@ -69,6 +69,17 @@ describe('indexnow 步骤（add-growth-autoprovision 4.5）', () => {
     assertNoSecrets(assert, result, [KEY])
   })
 
+  it('INDEXNOW_KEY 不合协议格式：不适用，不发请求，不输出其内容', async () => {
+    const sites = fakeSites()
+    const result = await runProvision(['--env', 'production', '--only', 'indexnow', '--apply'], {
+      fetch: sites.fetch,
+      env: { INDEXNOW_KEY: 'bad/key/0005' },
+    })
+    assert.match(result.out, /indexnow）：不适用，INDEXNOW_KEY 须为 8–128 位字母、数字或连字符/)
+    assert.equal(sites.calls.length, 0)
+    assertNoSecrets(assert, result, ['bad/key/0005'])
+  })
+
   it('--env staging 时不适用', async () => {
     const sites = fakeSites()
     const result = await runProvision(['--env', 'staging', '--only', 'indexnow', '--apply'], {

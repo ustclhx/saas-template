@@ -39,7 +39,7 @@ description: 在本模板新增或修改公开静态页、法律页、博客与�
 | 各集合通用 | 可选内链字段 `parent`（默认集合列表页）、`anchor_short`、`related`（不带语言前缀的站内地址） |
 | docs | `title`、`description`、`section`；可选 `order`、`requires: publicApi`、`updatedAt` |
 
-`updatedAt` 填正文最后一次实质修改的日期，站点地图按它输出 lastmod（博客未写时取 `date`，文档未写时不输出）；只改错别字、样式不必更新。改了正文要同步更新它，生产发版只向 IndexNow 提交新增和 lastmod 变化的网址。
+`updatedAt` 填正文最后一次实质修改的日期，站点地图按它输出 lastmod（博客未写时取 `date`，文档未写时不输出）；只改错别字、样式不必更新。改了正文要同步更新它，生产发版只向 IndexNow 提交新增和 lastmod 变化或新填的网址。
 
 可从 `apps/web/content/legal/en/privacy.mdx` 复制结构；法律与文档可复用 `{{appName}}`、`{{appUrl}}`、`{{supportEmail}}`、`{{refundWindowDays}}` 占位符。保留用户提供的条款与授权范围，法律内容审核和发布仍由用户决定。
 
