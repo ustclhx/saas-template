@@ -492,10 +492,14 @@ export async function submitChanged({
       notes.push(
         `check-pages: time budget of ${budgetMs / 1000}s used up, ${notReached} not checked`,
       )
-    if (candidates.length > limit && urlList.length === limit)
+    // 只算因上限没提交的：已确认可索引但排不进的，加上凑够上限后没再检查的；noindex 等已排除的不算
+    const confirmed = checked.filter((state) => state === 'ok').length - urlList.length
+    const cut = urlList.length === limit ? confirmed + notReached : 0
+    if (cut)
       write(
-        `warning: indexnow ${host}: ${candidates.length} changed URLs exceed the limit of ${limit}, ` +
-          `submitting the first ${limit} only; the rest will not be submitted by later releases unless they change again. ` +
+        `warning: indexnow ${host}: ${cut} changed URLs exceed the limit of ${limit} and are left out ` +
+          `(${confirmed} confirmed indexable, ${notReached} not checked, may be noindex); ` +
+          'they will not be submitted by later releases unless they change again. ' +
           'Check whether sitemap lastmod changed unexpectedly; if the changes are real, set INDEXNOW_KEY and run once: ' +
           `node scripts/production/submit-indexnow.mjs full ${origin} (submits the whole sitemap)`,
       )

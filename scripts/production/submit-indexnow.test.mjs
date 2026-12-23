@@ -128,9 +128,9 @@ test('a sitemap that starts emitting lastmod is submitted once, capped, and not 
   const { before } = await snapshot(undated.fetchImpl)
   const first = await run({ before, fetchImpl: dated.fetchImpl })
   assert.deepEqual(first.result, { status: 'submitted', count: 50 })
-  assert.match(first.log, /60 changed URLs exceed the limit of 50/)
+  assert.match(first.log, /10 changed URLs exceed the limit of 50 and are left out/)
   // 超出的地址以后不会自动补交，告警要写明这一点和手动补交的命令
-  assert.match(first.log, /the rest will not be submitted by later releases/)
+  assert.match(first.log, /they will not be submitted by later releases/)
   assert.ok(first.log.includes(`submit-indexnow.mjs full ${SITE} `))
   // 下一版对比的两侧都有日期：不再提交
   const next = await snapshot(dated.fetchImpl)
@@ -201,7 +201,28 @@ test('caps the submission at the limit and says so in the log', async () => {
   const { result, log } = await run({ before, limit: 3, fetchImpl })
   assert.deepEqual(result, { status: 'submitted', count: 3 })
   assert.deepEqual(posts[0].urlList, [`${SITE}/p1`, `${SITE}/p2`, `${SITE}/p3`])
-  assert.match(log, /8 changed URLs exceed the limit of 3, submitting the first 3 only/)
+  assert.match(log, /5 changed URLs exceed the limit of 3 and are left out/)
+})
+
+test('warns about the limit only when URLs are really left out', async () => {
+  const release = (count, noindex = []) => {
+    const paths = Array.from({ length: count }, (_, i) => `/p${i}`)
+    const { fetchImpl, posts } = site({
+      maps: { '/en.xml': urlset(...paths.map((path) => url(path))) },
+      noindex,
+    })
+    const before = { children: [`${SITE}/en.xml`], urls: { [`${SITE}/old`]: '' } }
+    return run({ before, fetchImpl }).then((outcome) => ({ ...outcome, posts }))
+  }
+  // 恰好 50 个；51 个里 1 个 noindex、其余 50 个全部提交：都没有剩余，不提示补交
+  for (const { result, log, posts } of [await release(50), await release(51, ['/p0'])]) {
+    assert.deepEqual(result, { status: 'submitted', count: 50 })
+    assert.equal(posts[0].urlList.length, 50)
+    assert.doesNotMatch(log, /exceed the limit|submit-indexnow\.mjs full/)
+  }
+  const over = await release(51)
+  assert.deepEqual(over.result, { status: 'submitted', count: 50 })
+  assert.match(over.log, / 1 changed URLs exceed the limit of 50 and are left out/)
 })
 
 test('sitemaps that are not complete XML are rejected', () => {
