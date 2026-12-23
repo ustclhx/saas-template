@@ -492,17 +492,6 @@ export async function submitChanged({
       notes.push(
         `check-pages: time budget of ${budgetMs / 1000}s used up, ${notReached} not checked`,
       )
-    // 只算因上限没提交的：已确认可索引但排不进的，加上凑够上限后没再检查的；noindex 等已排除的不算
-    const confirmed = checked.filter((state) => state === 'ok').length - urlList.length
-    const cut = urlList.length === limit ? confirmed + notReached : 0
-    if (cut)
-      write(
-        `warning: indexnow ${host}: ${cut} changed URLs exceed the limit of ${limit} and are left out ` +
-          `(${confirmed} confirmed indexable, ${notReached} not checked, may be noindex); ` +
-          'they will not be submitted by later releases unless they change again. ' +
-          'Check whether sitemap lastmod changed unexpectedly; if the changes are real, set INDEXNOW_KEY and run once: ' +
-          `node scripts/production/submit-indexnow.mjs full ${origin} (submits the whole sitemap)`,
-      )
     if (!urlList.length) return result(outOfTime ? 'failed' : 'submitted', 0, notes.join('; '))
     if (Date.now() >= deadline)
       return result(
@@ -516,6 +505,18 @@ export async function submitChanged({
       const unknown = /result unknown/.test(error.message)
       return result(unknown ? 'unknown' : 'failed', 0, [...notes, reason(error)].join('; '))
     }
+    // 提交成功后才提示：没发出或被拒时一个都没提交，只报失败原因。
+    // 只算因上限没提交的：已确认可索引但排不进的，加上凑够上限后没再检查的；noindex 等已排除的不算
+    const confirmed = checked.filter((state) => state === 'ok').length - urlList.length
+    const cut = urlList.length === limit ? confirmed + notReached : 0
+    if (cut)
+      write(
+        `warning: indexnow ${host}: ${cut} changed URLs exceed the limit of ${limit} and are left out ` +
+          `(${confirmed} confirmed indexable, ${notReached} not checked, may be noindex); ` +
+          'they will not be submitted by later releases unless they change again. ' +
+          'Check whether sitemap lastmod changed unexpectedly; if the changes are real, set INDEXNOW_KEY and run once: ' +
+          `node scripts/production/submit-indexnow.mjs full ${origin} (submits the whole sitemap)`,
+      )
     for (const url of urlList) write(`  ${url}`)
     return result(outOfTime ? 'failed' : 'submitted', urlList.length, notes.join('; '))
   }

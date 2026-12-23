@@ -225,6 +225,35 @@ test('warns about the limit only when URLs are really left out', async () => {
   assert.match(over.log, / 1 changed URLs exceed the limit of 50 and are left out/)
 })
 
+test('no limit warning when nothing was submitted: rejected, or out of time before sending', async (t) => {
+  const maps = { '/en.xml': urlset(...Array.from({ length: 51 }, (_, i) => url(`/p${i}`))) }
+  const before = { children: [`${SITE}/en.xml`], urls: { [`${SITE}/old`]: '' } }
+  const noWarning = /exceed the limit|submit-indexnow\.mjs full/
+
+  const rejected = await run({ before, fetchImpl: site({ maps, post: 500 }).fetchImpl })
+  assert.deepEqual(rejected.result, { status: 'failed', count: 0 })
+  assert.match(rejected.log, /submitted 0 URLs \(.*submit: indexnow status 500\)/)
+  assert.doesNotMatch(rejected.log, noWarning)
+
+  // 第 50 个页面开始确认时把时钟拨过截止时间：已凑满 50 个，但来不及发送
+  const realNow = Date.now
+  let offset = 0
+  t.mock.method(Date, 'now', () => realNow() + offset)
+  const { fetchImpl, posts, pages } = site({ maps })
+  const late = await run({
+    before,
+    fetchImpl: async (...args) => {
+      const response = await fetchImpl(...args)
+      if (pages.length >= 50) offset = 600_000
+      return response
+    },
+  })
+  assert.deepEqual(late.result, { status: 'failed', count: 0 })
+  assert.equal(posts.length, 0)
+  assert.match(late.log, /submit: time budget used up before sending/)
+  assert.doesNotMatch(late.log, noWarning)
+})
+
 test('sitemaps that are not complete XML are rejected', () => {
   assert.throws(
     () => parseSitemap('<!doctype html><html>error</html>', '/en.xml'),
