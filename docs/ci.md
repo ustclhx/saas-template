@@ -82,9 +82,9 @@
     TanStack Start 服务端）即失败，报出源文件与入口到它的导入链；闭包里有块缺 source map（打包器运行时辅助块除外）同样失败。
     这些依赖只能经 `apps/web/src/server/cloudflare/dynamic.ts` 进入，预渲染静态页命中时新实例不为它们付启动成本。
   - **入口具名导出**（确定值，硬性阻断，web 与 jobs）：按源码 `wrangler.jsonc` 的顶层与每个 `env.*` 环境，逐个核对没有
-    `script_name` 的 Durable Object / Workflow 绑定，构建产物入口（跟随 `export *`）都要具名导出它的类，缺少时报出环境、
+    `script_name` 的 Durable Object / Workflow 绑定，默认构建的产物入口（跟随 `export *`）都要具名导出它的类，缺少时报出环境、
     绑定名、类名与改法（`export default` 不算，`export *` 不转发它）；反过来，入口的具名导出只能是这些类，函数等内部接口
-    经插件的类导出漏到入口时失败。带 `script_name` 的跨 Worker 绑定不查。
+    经插件的类导出漏到入口时失败。带 `script_name` 的跨 Worker 绑定不查。已知限制：只比对默认构建的那一份产物入口；某个环境在 wrangler 里单独配了 `main`（独立入口）时，那个入口漏导出类本检查看不出，要到构建该环境时由 wrangler 报错中断，这样配置的站要自己对该环境的产物核对。
   - 超限时输出最大的上传模块、按 source map 汇总的来源包（读构建目录里的 `.map`）与启动时自身耗时最多的脚本，
     并上传 `worker-startup-profiles` 剖析文件（拖进 Chrome DevTools 或 VS Code 看火焰图）。
     查谁变大了：在本分支与 main 上分别 `pnpm build && pnpm check:worker-budget --report`（通过预算也列出这些清单，不判失败），对比两份列表。

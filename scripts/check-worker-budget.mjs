@@ -362,8 +362,10 @@ export function entryExports(dir, main) {
 }
 
 /**
- * 构建产物入口的具名导出与本地类绑定逐一核对：每个环境的每个本地绑定，入口都要具名导出它的类（default 导出不算，
+ * 默认构建的产物入口与各环境的本地类绑定逐一核对：每个环境的每个本地绑定，入口都要具名导出它的类（default 导出不算，
  * 部署时 wrangler 按类名找）；反过来，入口具名导出只能是这些类，函数等内部接口经 `export *` 漏到入口时失败。
+ * 已知限制：只拿默认构建的一份产物入口比对。某个环境在 wrangler 里单独配了 main（独立入口）时，那个入口漏导出类
+ * 这里看不出，要到构建该环境时由 wrangler 报错中断；这样配置的站要自己对该环境的产物核对。
  */
 export function exportFailures(name, exported, bindings) {
   const failures = []
