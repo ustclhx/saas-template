@@ -20,11 +20,13 @@ import { isMain } from './lib/is-main.mjs'
 export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
 
 /**
- * 已复核的 f.js 版本（2026-12-21 复核，21370 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md。
- * 这一版新增：页面有 `[data-pvuv-slot]` 时从 f.js 所在主机加载 fs.js；传输闸不拦它。scripts/check-pvuv-slot.mjs
+ * 已复核的 f.js 版本（2026-12-23 复核，21583 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md。
+ * 这一版两处行为变化（改写规则、字段白名单与传输闸不用改）：后备重发时访客已撤回同意的，未带 cl 的事件先去掉 vid、sid、ft
+ * 并标记 cl=1，uid 不去掉；503 与 200 一样读取响应里的 cl。
+ * 12-20 版起：页面有 `[data-pvuv-slot]` 时从 f.js 所在主机加载 fs.js；传输闸不拦它。scripts/check-pvuv-slot.mjs
  * 只拦已覆盖写法的已跟踪源码，其余写法靠人工复核。
  */
-export const PVUV_FJS_SHA256 = '47d09fc4590814feb867c467c3b449d8a5a201210577652353a1c407e7c5c932'
+export const PVUV_FJS_SHA256 = '890f21ae7afad6b974d49622c4d583965b4799e2ffc0d61e8fbbe9771a73f557'
 
 /**
  * 已复核过触发条件的额外脚本名（f.js 按自身地址拼出）。辅助检查只认 `new URL("<文件>", …)` 这一种写法，
