@@ -7,17 +7,21 @@ import { isTokenAddress } from '@saas/shared/route-path'
  */
 export function sawTokenAddress(): boolean {
   const page = window as Window & { __sawTokenAddress?: boolean }
-  page.__sawTokenAddress ||= isTokenAddress(window.location.pathname, window.location.search)
+  if (page.__sawTokenAddress) return true
+  page.__sawTokenAddress = isTokenAddress(window.location.pathname, window.location.search)
+  if (page.__sawTokenAddress) onFirstSeen?.()
   return page.__sawTokenAddress
 }
 
 let watching = false
+let onFirstSeen: (() => void) | undefined
 
 /**
  * 地址一变就记下，不等页面渲染：快速后退又前进、跳转途中改道时，也不会漏掉短暂到过的带令牌地址。
- * 在插入 Clarity、PostHog 脚本之前调用，没有启用它们的站不改动 history。
+ * 在插入 Clarity、PostHog 脚本之前调用，没有启用它们的站不改动 history。首次到过时当场调用 onSeen（Clarity 用它停掉 SDK）。
  */
-export function watchTokenAddress() {
+export function watchTokenAddress(onSeen?: () => void) {
+  onFirstSeen ??= onSeen
   if (watching) return
   watching = true
   window.addEventListener('popstate', sawTokenAddress, true)

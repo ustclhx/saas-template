@@ -1,4 +1,9 @@
 # https://developers.cloudflare.com/workers/static-assets/headers/ （2026-12-13 核对）
+# 地址里可能有令牌，来源只带域名，与 src/security-headers.ts 一致。经过 Worker 的响应由它补，不经过的（wrangler.jsonc 的
+# run_worker_first 排除路径）靠这一条。多条规则命中时同名头会用逗号拼起来，下面各条不要再写这个头。
+/*
+  Referrer-Policy: strict-origin
+
 # Vite 在内容变化时更新文件名，浏览器可直接复用旧地址的资源。
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

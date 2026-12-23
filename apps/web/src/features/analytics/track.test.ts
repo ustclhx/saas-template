@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'zh' }))
 
-vi.mock('./clarity-gate.ts', () => ({ installClarityGate: vi.fn() }))
+vi.mock('./clarity-gate.ts', () => ({ installClarityGate: vi.fn(), stopClarity: vi.fn() }))
 
 import { templateConfig } from '../../server/template-config.ts'
+import { stopClarity } from './clarity-gate.ts'
 import { ensureFirstTouch, reloadTrackedPage, startClarity, trackEvent } from './track.ts'
 
 type Queued = ((...args: unknown[]) => void) & { q?: unknown[][] }
@@ -13,6 +14,7 @@ let browser: { location: URL; plausible?: Queued }
 let nav: { userAgent: string; doNotTrack: string | null }
 let scripts: { id?: string; src?: string; textContent?: string; 'data-domain'?: string }[]
 let cookie: string
+let root: { inert: boolean }
 
 const go = (path: string) => {
   browser.location = new URL(path, 'https://acme.example')
@@ -22,12 +24,15 @@ const queue = () => browser.plausible?.q ?? []
 beforeEach(() => {
   cookie = ''
   scripts = []
+  root = { inert: false }
+  vi.useFakeTimers()
   browser = { location: new URL('https://acme.example/guides/x?utm_source=chatgpt&token=secret') }
   nav = { userAgent: 'Mozilla/5.0 (Macintosh)', doNotTrack: null }
   vi.stubGlobal('window', browser)
   vi.stubGlobal('navigator', nav)
   vi.stubGlobal('document', {
     referrer: '',
+    documentElement: root,
     get cookie() {
       return cookie
     },
@@ -45,6 +50,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -221,6 +227,43 @@ describe('reloadTrackedPage', () => {
     opened = '/?token=T'
     at('/?token=T')
     expect(reload).toHaveBeenCalledTimes(2)
+  })
+
+  it('发出重载后页面不可操作；离开就恢复，新文档迟迟不到则取消重载再恢复；没有这两家脚本时不动', () => {
+    const reload = vi.fn()
+    const stop = vi.fn()
+    vi.stubGlobal('performance', {
+      getEntriesByType: () => [{ name: 'https://acme.example/pricing' }],
+    })
+    Object.assign(browser, { stop })
+    const at = (path: string) => {
+      browser.location = Object.assign(new URL(path, 'https://acme.example'), { reload })
+      reloadTrackedPage()
+    }
+    at('/reset-password?token=T')
+    expect(root.inert).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+
+    Object.defineProperty(browser, '__cfBeacon', { get: () => undefined, configurable: true })
+    at('/pricing')
+    at('/reset-password?token=T')
+    expect(root.inert).toBe(true)
+    at('/login')
+    expect(root.inert).toBe(false)
+    vi.runAllTimers()
+    expect(stop).not.toHaveBeenCalled()
+
+    at('/reset-password?token=T')
+    stop.mockImplementation(() => expect(root.inert).toBe(true))
+    vi.runAllTimers()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(stopClarity).toHaveBeenCalledTimes(1)
+    expect(root.inert).toBe(false)
+    // 放弃后同一地址不再重载
+    at('/reset-password?token=T')
+    expect(root.inert).toBe(false)
+    expect(reload).toHaveBeenCalledTimes(2)
+    at('/pricing')
   })
 })
 

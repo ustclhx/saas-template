@@ -182,6 +182,7 @@ test('安全头覆盖 API、重定向与 404；/assets/* 不经过 Worker 且缓
       kind: path.endsWith('.css') ? 'css' : 'js',
       status: response.status(),
       cacheControl,
+      referrerPolicy: headers['referrer-policy'],
       etag: Boolean(headers.etag),
       cacheStrategy: immutable ? 'immutable' : revalidate ? 'revalidate' : 'other',
       // Worker 入口统一附加请求 ID 与 CSP；静态资源由 Asset Worker 直接返回时两者都不存在。
@@ -197,6 +198,9 @@ test('安全头覆盖 API、重定向与 404；/assets/* 不经过 Worker 且缓
   for (const asset of assetResults) {
     expect(asset.status).toBe(200)
     expect(asset.viaWorker, '/assets/* 应由 Asset Worker 直接返回').toBe(false)
+    expect(asset.referrerPolicy, '/assets/* 的来源策略由 public/_headers 设置').toBe(
+      'strict-origin',
+    )
     expect(asset.cacheStrategy, `/assets/* cache-control: ${asset.cacheControl}`).toBe('immutable')
   }
 })

@@ -511,6 +511,8 @@ Cloudflare 直接返回以下静态资源，响应头由 [`apps/web/public/_head
   Cloudflare 本地预览中，`/assets/*` 下不存在的文件返回 404 时也带一年缓存头（线上尚未核实）。若发版前打开的页面请求已移除的脚本，浏览器可能缓存该地址的 404，即使回滚后脚本恢复也可能继续加载失败，其他哈希地址不受影响。
 - `/og/*` 的分享图缓存一天。`/fonts/share-card/*` 的字体内容稳定，Cloudflare 和 Node 均沿用一年缓存。分享图和分享卡片字体在 Cloudflare 上均带 `noindex` 与 `nosniff`。
 
+这些静态资源的 `Referrer-Policy: strict-origin` 由 `_headers` 的 `/*` 规则统一提供，新增排除路径自动带上。多条规则命中时 Cloudflare 会把同名头用逗号拼接，这个头只能写在 `/*` 一处，由 `apps/web/scripts/asset-headers.test.ts` 检查。
+
 其他路径继续经过 Worker。预渲染 HTML、站点图标、robots.txt 与站点地图等固定地址不使用上述一年缓存。新增静态目录时应核对构建输出后显式添加排除规则。
 
 上线步骤：

@@ -16,7 +16,7 @@ import { isTokenAddress } from '@saas/shared/route-path'
 import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { isAppAreaPath } from '../i18n/app-area.ts'
-import { installClarityGate } from './clarity-gate.ts'
+import { installClarityGate, stopClarity } from './clarity-gate.ts'
 import { mayCapture } from './client.ts'
 import { type MultiSiteConfig, PLAUSIBLE_CONFIG_ID } from './head.ts'
 import { loadPvuv, sendPvuvEvent } from './pvuv.ts'
@@ -104,12 +104,36 @@ function loadPlausible(scriptUrl: string, domain: string) {
 /** 已发出重载的地址：重载生效前（以及开发模式把 effect 跑两遍时）同一地址不再重复；换了地址后清掉。 */
 let reloadingAt: string | undefined
 
+/** 等新文档的最长时间。到时还没换掉（网络太慢，或重载被用户、浏览器取消）就放弃这次重载，免得页面一直点不动 */
+const RELOAD_WAIT_MS = 10_000
+let reloadTimer: ReturnType<typeof setTimeout> | undefined
+
+/** 重载发出后旧页面不可操作：此时在表单里填写的内容，新文档一到就没了。在 layout effect 里设置，先于首次绘制。 */
+function lockPage() {
+  clearTimeout(reloadTimer)
+  document.documentElement.inert = true
+  reloadTimer = setTimeout(() => {
+    // 先取消重载再恢复操作，之后填写的内容不会被迟到的新文档清掉。旧文档留了下来，Clarity 就地停掉；Cloudflare 由守门代码拦着
+    window.stop()
+    stopClarity()
+    unlockPage()
+  }, RELOAD_WAIT_MS)
+}
+
+function unlockPage() {
+  if (reloadTimer === undefined) return
+  clearTimeout(reloadTimer)
+  reloadTimer = undefined
+  document.documentElement.inert = false
+}
+
 /**
  * 每次地址变化（含只变查询参数）后判断一次是否整页重载，换成不带这些脚本的新文档。Cloudflare 与 Clarity 共用这一处，同时启用也只重载一次：
  * - Clarity 已插入的文档进入应用区：脚本会持续录制，只能整页卸载；
  * - 站内进入带令牌的地址，而文档输出过 Cloudflare 脚本（守门代码 cloudflareGuardScript 定义了 `__cfBeacon`，不管脚本是否下载完）
  *   或插入过 Clarity。重载生效前由守门代码与 clarity-gate.ts 拦住上报。只看地址栏当前的地址：快速后退又前进、已离开时不重载。
  *   文档本来就是在带令牌的地址打开的（预渲染页带着 `?token=`，服务端输出不看查询参数）重载也换不掉脚本，不重载，免得循环。
+ * 从发出重载到新文档到达，页面不可操作（{@link lockPage}）；其间离开了需要重载的地址就立即恢复。
  */
 export function reloadTrackedPage() {
   const { location } = window
@@ -121,10 +145,12 @@ export function reloadTrackedPage() {
       !openedAtTokenAddress())
   if (!needed) {
     reloadingAt = undefined
+    unlockPage()
     return
   }
   if (reloadingAt === location.href) return
   reloadingAt = location.href
+  lockPage()
   location.reload()
 }
 

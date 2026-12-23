@@ -57,13 +57,13 @@
 | Plausible | 我们传入的页面地址；脚本自带 `document.referrer` | 页面地址已脱敏；来源只有域名（见下） |
 | pvuv | 当前地址、上一页、首触来源 | 不加载；脚本已在运行时整条丢弃，作来源时折叠（§8） |
 | Cloudflare Web Analytics | 当前地址、`document.referrer`，没有脱敏设置（[字段说明](https://developers.cloudflare.com/speed/observatory/rum-beacon/)，2026-12-23 核对） | 不输出脚本，在这种地址打开的文档之后站内跳到哪里都不再加载。已输出过脚本的文档由脚本标签前的守门代码（`features/analytics/head.ts` 的 `cloudflareGuardScript`）让脚本读不到配置，不启动、不上报。预渲染页带着 `?token=` 打开时 HTML 里已有脚本，也由守门代码停住 |
-| Clarity（默认关闭） | 当前地址、`document.referrer`；自己监听地址变化，一变就重新采集 | 文档到过这种地址就不再启动；插入脚本前装好出站闸（`clarity-gate.ts`），之后发往 `clarity.ms` 的上报全部丢弃，脚本还在下载时也有效 |
+| Clarity（默认关闭） | 当前地址、`document.referrer`；自己监听地址变化，一变就重新采集 | 文档到过这种地址就不再启动；已启动的当场停掉，不再采集、不积压待发记录，它自己安排的重启与晚到的脚本也不再运行；插入脚本前装好的出站闸把发往 `clarity.ms` 的上报全部丢弃（都在 `clarity-gate.ts`） |
 | PostHog（默认关闭） | SDK 自带当前地址 | 文档到过这种地址就不再启动或停止采集；加载回调、同意状态事件与发送前都即时检查地址 |
 | Sentry（只在服务端） | 出错请求的地址 | web 与 jobs 共用 `packages/shared/src/log.ts` 的 `sentryBeforeSend`：去掉查询参数，遮掉分享路径，以及文件分享 `/api/files/shared/…`、重置密码邮件链接 `/api/auth/reset-password/…` 里的令牌。自托管的 Node 事件不含请求地址 |
 
-普通页装了 Cloudflare 或 Clarity 脚本后，站内进入这种地址（含只变查询参数）时，除了当场拦住上报，还会整页重载一次换成不带脚本的文档，两家共用一处判断（`track.ts` 的 `reloadTrackedPage`）。
+普通页装了 Cloudflare 或 Clarity 脚本后，站内进入这种地址（含只变查询参数）时，除了当场拦住上报，还会整页重载一次换成不带脚本的文档，两家共用一处判断（`track.ts` 的 `reloadTrackedPage`）。重载发出后到新文档到达前，旧页面不可操作（给 `<html>` 设 `inert`），免得在重置密码、登录、注册表单里填写的内容被刷新清空；其间离开这种地址就立即恢复。10 秒后新文档还没到，就取消这次重载、停掉 Clarity 并恢复操作，上报仍然拦着。
 
-全站的来源策略是 `strict-origin`（`apps/web/src/security-headers.ts`，预渲染页同样带这个响应头）：不论从哪一页离开，下一页读到的来源只有域名，站外来源的归因不变。服务端函数请求在 `apps/web/src/start.ts` 单独要求完整的同源来源，语言仍按来源页判断；新增代码要读来源页地址的，也要在请求里单独指定。
+全站的来源策略是 `strict-origin`（`apps/web/src/security-headers.ts`，预渲染页同样带这个响应头；不经过 Worker 的静态资源由 `apps/web/public/_headers` 的 `/*` 规则补上）：不论从哪一页离开，下一页读到的来源只有域名，站外来源的归因不变。服务端函数请求在 `apps/web/src/start.ts` 单独要求完整的同源来源，语言仍按来源页判断；新增代码要读来源页地址的，也要在请求里单独指定。
 
 以上只管模板自己接入的脚本。Cloudflare 后台添加代理的域名后，默认自动注入 Web Analytics（[说明](https://developers.cloudflare.com/web-analytics/get-started/)，2026-12-23 核对），不经过这里的控制；有带令牌地址的站要在后台改成手动安装或关闭。
 

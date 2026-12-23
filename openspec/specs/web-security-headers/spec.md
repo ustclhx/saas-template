@@ -6,7 +6,7 @@
 ## Requirements
 
 ### Requirement: 所有响应携带基础安全响应头
-web 应用的每个 HTTP 响应（页面、Server Function、API、重定向、错误响应，Cloudflare 与 Node 目标一致）SHALL 携带：禁止被任何站点嵌入（`X-Frame-Options: DENY` 与 CSP `frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin`，并在 HTTPS 下携带 `Strict-Transport-Security`（至少一年，含子域名）。上游已设置同名头时 MUST NOT 被覆盖为更宽松的值。
+web 应用的每个 HTTP 响应（页面、Server Function、API、重定向、错误响应，Cloudflare 与 Node 目标一致）SHALL 携带：禁止被任何站点嵌入（`X-Frame-Options: DENY` 与 CSP `frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin`，并在 HTTPS 下携带 `Strict-Transport-Security`（至少一年，含子域名）。Cloudflare 静态资源层直接返回、不经过 Worker 的资源（构建资源、分享图、分享卡片字体）SHALL 至少携带 `Referrer-Policy: strict-origin`。上游已设置同名头时 MUST NOT 被覆盖为更宽松的值。
 
 #### Scenario: 后台页面被第三方站点嵌入
 - **WHEN** 第三方页面用 iframe 加载 `/admin/users/<id>`
