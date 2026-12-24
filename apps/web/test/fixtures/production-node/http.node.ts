@@ -300,6 +300,19 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
     `/fonts/share-card/*\n  Cache-Control: ${font.headers.get('cache-control')}\n`,
   )
   expect((await fetch(`${base}/_headers`)).status).toBe(404)
+  // 缺失的静态文件不能带 Nitro 按路径加的一年缓存，也不渲染页面
+  for (const path of [
+    '/assets/missing.js',
+    '/%61ssets/missing.css',
+    '/assets/missing.js.map',
+    '/fonts/share-card/missing.otf',
+    '/og/missing.png',
+  ]) {
+    const missing = await fetch(`${base}${path}`)
+    expect(missing.status, path).toBe(404)
+    expect(missing.headers.get('cache-control'), path).toBe('no-store')
+    expect(await missing.text(), path).toBe('Not Found')
+  }
   const files = await readdir(`${root}/.output/server/_ssr`)
   const originFile = files.find(
     (file) => file.startsWith('origin.functions-') && file.endsWith('.mjs'),

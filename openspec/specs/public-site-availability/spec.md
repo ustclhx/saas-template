@@ -103,8 +103,12 @@ Worker 入口 SHALL 在查找预渲染静态资源之前调用项目自有的闸
 - **THEN** 显示项目的品牌错误界面，根路由出错时该界面仍带 HTML 外壳
 
 ### Requirement: 构建资源与分享卡片字体缓存
-Cloudflare 和 Node SHALL 对 `/assets/*` 下文件名含内容哈希的构建资源和 `/fonts/share-card/*` 下的分享卡片字体返回 `Cache-Control: public, max-age=31536000, immutable`。Cloudflare SHALL 对 `/og/*` 的分享图缓存一天，MUST NOT 将一年缓存用于其他路径，包括预渲染页面、站点图标、robots.txt 和站点地图。两个目标 MUST NOT 将 `_headers` 作为静态文件提供。
+Cloudflare 和 Node SHALL 对 `/assets/*` 下文件名含内容哈希的构建资源和 `/fonts/share-card/*` 下的分享卡片字体返回 `Cache-Control: public, max-age=31536000, immutable`。Cloudflare SHALL 对 `/og/*` 的分享图缓存一天，MUST NOT 将一年缓存用于其他路径，包括预渲染页面、站点图标、robots.txt 和站点地图。两个目标 MUST NOT 将 `_headers` 作为静态文件提供。登记为静态文件的路径下，不存在的文件在两个目标上 SHALL 返回 `Cache-Control: no-store` 的 404 且不渲染页面，MUST NOT 带上述长期缓存；构建产物中没有登记归属的文件 SHALL 使构建失败。
 
 #### Scenario: 回访时加载新版页面
 - **WHEN** 新版本更新了样式表，访客再次打开首页
 - **THEN** 首页不受一年缓存限制，引用新地址的样式表，未变更的带指纹资源可继续复用
+
+#### Scenario: 发版瞬间取不到脚本
+- **WHEN** 发版后新旧版本混用，页面引用的脚本短暂返回 404，之后恢复
+- **THEN** 该 404 不被浏览器缓存，再次请求能取到脚本

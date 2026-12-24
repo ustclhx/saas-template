@@ -5,6 +5,7 @@ import { parseEnv } from 'node:util'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { defineConfig, type Plugin } from 'vite'
 import templateConfig from '../../../../template.config.ts'
+import { devWorkerFirst } from '../../scripts/check-static-routing.ts'
 import { pricingSnapshotPlugin } from '../../scripts/pricing-snapshot.ts'
 import { sitePlugins } from '../../scripts/vite-shared.ts'
 
@@ -80,14 +81,15 @@ export default defineConfig({
       viteEnvironment: { name: 'ssr' },
       remoteBindings: false,
       inspectorPort: Number(worktree.WEB_INSPECTOR_PORT ?? 9229),
-      config: {
-        vars: {
+      config: (config) => {
+        if (config.assets) config.assets.run_worker_first = devWorkerFirst()
+        Object.assign(config.vars, {
           APP_URL: process.env.STAGING_URL ?? `http://localhost:${worktree.WEB_PORT ?? 3000}`,
           SENTRY_ENVIRONMENT: 'staging',
           AI_FAULT_INJECTION: 'enabled',
           SENTRY_DSN: '',
           LOCAL_WORKFLOW_START_DELAY_MS: process.env.LOCAL_WORKFLOW_START_DELAY_MS ?? '0',
-        },
+        })
       },
     }),
     // 与 vite.config.ts 一致：dev 下注入示例价格目录，否则页面引用 __PRICING_SNAPSHOT__ 时客户端报错。

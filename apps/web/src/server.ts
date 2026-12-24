@@ -1,5 +1,6 @@
 // Worker 入口（wrangler.jsonc 的 main）。
-// 每个请求先经项目闸门（server/project-gate.ts，项目自有），再查预渲染静态资源，命中直接返回；
+// 静态文件（server/static-files.ts）由静态层直接返回，缺失的才到这里，回不缓存的 404。
+// 其他请求先经项目闸门（server/project-gate.ts，项目自有），再查预渲染静态资源，命中直接返回；
 // 其余请求在交给 TanStack Start 处理之前校验环境变量与核心绑定，缺失或非法时返回 500。
 // 启用插件声明的绑定按插件单独校验，缺失只让该插件入口返回 503（env.ts）。
 // IndexNow 密钥文件（features/seo/indexnow-key.ts）在公开 API 闸之后、Start 之前返回。
@@ -55,7 +56,7 @@ import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from './security-headers.ts'
 import { createWebAuth } from './server/auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from './server/auth-email.ts'
-import { responseBeforeRuntime } from './server/cloudflare/assets.ts'
+import { responseBeforeRuntime, staticFileResponse } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
 import { captureServerError, instrumentWeb, sentryEnabled } from './server/cloudflare/sentry.ts'
 import { renderPage } from './server/render.ts'
@@ -113,7 +114,9 @@ export default {
           const invalid = checkEnv(env)
           // 公开页面优先（public-site-availability）：项目闸门与命中的预渲染静态资源先于环境校验结果返回，
           // 静态 HTML 不使用运行时绑定；只有动态请求因校验失败返回 500。项目可用 staticFirst 关闭。
-          const asset = await responseBeforeRuntime(request, { env, envValid: !invalid })
+          const asset =
+            (await staticFileResponse(request, env.ASSETS)) ??
+            (await responseBeforeRuntime(request, { env, envValid: !invalid }))
           if (asset) {
             const response = await withStaticSecurityHeaders(asset, security)
             response.headers.set('x-request-id', context.requestId)

@@ -74,6 +74,12 @@ test('register, sign out/in, and buy a credit pack through the local provider', 
   expect(externalRequests).toEqual([])
 })
 
+test('dev server serves the scripts pages are built from', async ({ request }) => {
+  const response = await request.get('/@vite/client')
+  expect(response.status()).toBe(200)
+  expect(response.headers()['content-type']).toMatch(/javascript/)
+})
+
 // 触屏触控目标（add-ui-touch-targets 3.6）：粗指针下登录表单的输入框与提交按钮为 44，鼠标设备仍为 36。
 // 完整的触屏截图与其余高度断言在 touch-targets.spec.ts（按需运行）。
 test('login controls are 44px on touch screens and stay 36px with a mouse', async ({

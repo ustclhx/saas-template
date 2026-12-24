@@ -72,6 +72,8 @@ export interface RunAgentTurnInput {
    * 由实例字段持有（不放模块级变量，决策 11）；省略时不中止。
    */
   readonly active?: Map<string, AbortController>
+  /** 开始前旧轮或本轮已不在执行（见 BeginTurnInput.onSettled）；本轮自己的结算看 `done` */
+  readonly onSettled?: () => void
   /** 轮次已过期时把等待中的确认改为过期并持久化 */
   readonly persistMessages?: (messages: UIMessage[]) => Promise<void>
 }
@@ -152,6 +154,7 @@ export async function runAgentTurn(
       respondedApprovals: respondedApprovalIds(messages),
       visibleChars,
       ...(open ? { openVisibleChars: outputCharsForTurn(messages, open.userMessageId) } : {}),
+      ...(input.onSettled ? { onSettled: input.onSettled } : {}),
       // 估算已写入检查点：立即清除进行中标记，之后再被驱逐也不会重复估算
       onEvictionRecorded: () => {
         const current = store.get()
