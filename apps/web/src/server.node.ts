@@ -22,6 +22,7 @@ import { withWebRuntime } from './server/runtime.ts'
 import { captureServerError } from './server/sentry.ts'
 import { SENTRY_TEST_PATH, sentryTest } from './server/sentry-test.ts'
 import { guardServerFnPath } from './server/server-fn-guard.ts'
+import { isStaticFile, missingStaticFile } from './server/static-files.ts'
 import { templateConfig } from './server/template-config.ts'
 
 // Router 已把 loader 错误转换为匹配状态，需在 SSR 响应前沿用 CF 的采集点。
@@ -41,6 +42,8 @@ export default {
             const started = Date.now()
             const path = new URL(request.url).pathname
             try {
+              // Nitro 已先查过静态文件，到这里的都是缺失的
+              if (isStaticFile(request)) return missingStaticFile()
               if (path === SENTRY_TEST_PATH) return await sentryTest(request, runtime)
               // 启用插件（plugins.node-server.gen.ts）的前置处理先于网关与 Start，返回 Response 即结束
               let response =

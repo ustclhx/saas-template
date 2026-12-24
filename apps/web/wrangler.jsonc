@@ -3,17 +3,32 @@
   "name": "web",
   // 自定义入口：先校验环境变量，再交给 TanStack Start（src/server.ts）
   "main": "./src/server.ts",
-  // HTML / 动态路由走安全头入口；构建静态资源、OG 图片与分享卡片字体直接由 Asset Worker 返回。
+  // 静态文件与 Worker 的分工（scripts/check-static-routing.ts 在构建后核对每个文件的归属）：
+  // - 列在 run_worker_first 里的先到 Worker（src/server.ts）：预渲染 HTML 要补安全头并过项目闸门；站点图标与 .txt、.xml
+  //   可能按域名改写，也要让服务端统计看到；路径里用 %2x–%7x 转义 ASCII 字符的写法（如 /about%2Ehtml）同样，
+  //   否则静态层会先 307 到真实地址；
+  // - src/server/static-files.ts 登记的（/assets/、/og/、/fonts/share-card/）不列在这里：文件存在由静态层直接返回，
+  //   不经 Worker（目录里的 .html、.txt、.xml 与带转义的地址碰到上一条，仍先到 Worker，内容与缓存不变）；
+  // - 其余地址没有对应的文件，都到 Worker；静态文件缺失时在那里得到不缓存的 404。
+  // 不要写 "/*" 加 "!/assets/*"：被排除的路径不论文件在不在都归静态层，_headers 又只按路径生效，404 会带上一年缓存，
+  // 发版瞬间取不到的脚本会被浏览器记住一年。本地开发仍是整站先到 Worker（vite.config.ts 的 devWorkerFirst）。
+  // html_handling 必须为 none：默认值会让静态层把 /about 直接对应到 about.html，绕过 Worker；对应关系在 server/cloudflare/assets.ts。
+  // https://developers.cloudflare.com/workers/static-assets/routing/worker-script/ 与
+  // https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/#requests-for-missing-assets （2026-12-24 核对）
   "assets": {
     "binding": "ASSETS",
+    "html_handling": "none",
     "run_worker_first": [
-      "/*",
-      "!/assets/*",
-      "!/og/*",
-      "!/fonts/share-card/*",
-      // 本地 dev：嵌入式对话 e2e 的测试模块（e2e/subject-chat，playwright.subject-chat.config.ts）由 Vite 提供，
-      // 不经 Worker（项目的站点守卫会拦下）；生产没有 /e2e 下的资源，由 Asset Worker 返回 404（#373）
-      "!/e2e/*"
+      "/favicon.ico",
+      "/*.html",
+      "/*.txt",
+      "/*.xml",
+      "/*%2*",
+      "/*%3*",
+      "/*%4*",
+      "/*%5*",
+      "/*%6*",
+      "/*%7*"
     ]
   },
   "compatibility_date": "2026-10-01",

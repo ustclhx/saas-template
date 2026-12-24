@@ -33,6 +33,8 @@
     "build": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        // check-static-routing.ts 用它的 JSONC 解析读 wrangler.jsonc
+        "$TURBO_ROOT$/scripts/production/check-wrangler-envs.*",
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",

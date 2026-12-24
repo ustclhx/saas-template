@@ -32,6 +32,7 @@ export default defineConfig({
     // 测试模型由 playwright.agents.config.ts 的独立 Vite 配置注入。
     '**/agents.spec.ts',
     '**/agents-lifecycle.spec.ts',
+    '**/agents-balance.spec.ts',
     // 需要填了 Cloudflare 统计令牌的 dev 服务器，由 playwright.token-address.config.ts 运行
     '**/token-address.spec.ts',
     // 触屏验收截图只按需运行，由 playwright.touch-targets.config.ts 运行。
