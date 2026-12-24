@@ -89,10 +89,11 @@ export function findRoutingProblems(
 export function findConfigProblems(
   config: { assets?: Assets; env?: Record<string, { assets?: Assets }> },
   files: readonly string[] = [],
+  file = 'wrangler.jsonc',
 ): string[] {
   const own = Object.entries(config.env ?? {}).filter(([, env]) => env.assets)
   return [['顶层', config] as const, ...own].flatMap(([name, { assets }]) =>
-    findRoutingProblems(assets, files).map((text) => `[wrangler.jsonc ${name}] ${text}`),
+    findRoutingProblems(assets, files).map((text) => `[${file} ${name}] ${text}`),
   )
 }
 
@@ -101,14 +102,25 @@ if (isMain(import.meta.url)) {
     process.argv[2] ?? fileURLToPath(new URL('../dist/client', import.meta.url)),
   )
   if (!existsSync(client)) throw new Error(`没有找到构建产物 ${client}，先运行 pnpm build`)
-  const config = parseJsonc(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'))
+  const read = (file: string) =>
+    parseJsonc(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')) as Parameters<
+      typeof findConfigProblems
+    >[0]
   const files = readdirSync(client, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => {
       const path = relative(client, join(entry.parentPath, entry.name)).replaceAll('\\', '/')
       return `/${path.split('/').map(encodeURIComponent).join('/')}`
     })
-  const problems = findConfigProblems(config as Parameters<typeof findConfigProblems>[0], files)
+  // 前置与主 Worker 各带一份同样的静态文件，规则也要相同
+  const problems = ['wrangler.jsonc', 'wrangler.front.jsonc'].flatMap((file) =>
+    findConfigProblems(read(file), files, file),
+  )
+  const rules = (file: string) => JSON.stringify(read(file).assets?.run_worker_first)
+  if (rules('wrangler.jsonc') !== rules('wrangler.front.jsonc'))
+    problems.push(
+      'wrangler.jsonc 与 wrangler.front.jsonc 的 assets.run_worker_first 不同：两边带同样的静态文件，改一处时另一处一起改。',
+    )
   if (problems.length) {
     for (const problem of problems) console.error(`✗ ${problem}`)
     process.exit(1)

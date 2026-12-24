@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build && node scripts/inline-critical-css.mjs && node scripts/check-home-bundle.mjs && node scripts/check-client-server-only.mjs && node --experimental-strip-types scripts/check-static-routing.ts",
+    "build": "vite build && node scripts/inline-critical-css.mjs && node scripts/check-home-bundle.mjs && node scripts/check-client-server-only.mjs && node --experimental-strip-types scripts/check-static-routing.ts && node --experimental-strip-types scripts/build-front.ts",
     "deploy:staging": "CLOUDFLARE_ENV=staging vite build && wrangler deploy",
     "preview": "vite preview",
     "check:links": "node scripts/check-links.mjs",

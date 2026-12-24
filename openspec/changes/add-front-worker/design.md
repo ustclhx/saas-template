@@ -58,7 +58,7 @@
 
 ### 1. 只有一条分流规则
 
-前置收到请求后依次：生成请求编号 → 项目闸门 → GET/HEAD 且非 WebSocket 时查静态文件 → 命中即返回，否则把原请求转给主 Worker → 项目最终响应钩子 → 返回。前置不维护动态路径清单，新增路由不用改它。
+前置收到请求后依次：生成请求编号 → 项目闸门（静态目录里的文件不过闸门，与主 Worker 一致）→ GET/HEAD 且非 WebSocket 时查静态文件 → 命中即返回，否则把原请求转给主 Worker → 项目最终响应钩子 → 返回。前置不维护动态路径清单，新增路由不用改它。
 
 | 内容 | 归属 | 说明 |
 |---|---|---|
@@ -104,7 +104,7 @@ CSP 里的 Sentry 地址来自主 Worker 的密钥，前置拿不到。浏览器
 
 - 前置源码在 `apps/web/src/front/`：`index.ts`（模板）与 `project.ts`（项目自有）。
 - 配置在 `apps/web/wrangler.front.jsonc`：名称、域名、静态规则、到主 Worker 的绑定、版本元数据。没有密钥、数据库、KV 或队列。
-- 主程序的 Vite 构建不变；之后单独打包前置，写出 `dist/front/index.js` 和已选定环境的 `dist/front/wrangler.json`。两者用同一份 `dist/client`。
+- 主程序的 Vite 构建不变；之后由 `scripts/build-front.ts` 单独打包前置，写出 `dist/front/index.js` 和已选定环境的 `dist/front/wrangler.json`。两者用同一份 `dist/client`。
 - 需要轻量子入口 `@saas/config/analytics` 与 `@saas/platform/cloudflare/request-metadata`，避免带入校验库。
 
 不用 Cloudflare Vite 插件的附属 Worker：该插件只给入口 Worker 配静态资源（[官方说明](https://developers.cloudflare.com/workers/vite-plugin/reference/static-assets/)），而主 Worker 必须保留自己的静态副本；源码里也只搬运入口 Worker 引用的资源。单独打包影响最小。
@@ -245,7 +245,7 @@ CSP 里的 Sentry 地址来自主 Worker 的密钥，前置拿不到。浏览器
 
 | 类别 | 位置 |
 |---|---|
-| 入口与配置 | `apps/web/{wrangler.jsonc,wrangler.front.jsonc,package.json,turbo.json,tsconfig*.json}`、`vite.config.ts`、`vite.front.config.ts`、`src/env.d.ts` |
+| 入口与配置 | `apps/web/{wrangler.jsonc,wrangler.front.jsonc,package.json,turbo.json,tsconfig*.json}`、`vite.config.ts`、`scripts/{build-front,app-version,check-static-routing}.ts`、`src/env.d.ts` |
 | 运行代码 | `apps/web/src/server.ts`、`src/front/*`、`src/security-headers.ts`、`src/server/{health,project-gate}.ts`、`src/server/cloudflare/{assets,env}.ts`；`packages/config`、`packages/platform` 的子入口与导出 |
 | web 测试与脚本 | `security-entry.test.ts`、`assets.test.ts`、`scripts/{asset-headers.test,asset-cache.test,check-client-server-only,check-home-bundle,check-links,inline-critical-css,prerender-env,marketing-html,script-paths.test}`、`public/_headers`、各 Playwright 配置、`e2e/staging*`、`e2e/production`、`test/sentry-local/probe.node.ts` |
 | 仓库检查 | `scripts/{check-worker-budget,check-plugins,check-deps,check-turbo-inputs}`、`worker-budget.json`、`check-deps.rules.json` 与对应测试 |
