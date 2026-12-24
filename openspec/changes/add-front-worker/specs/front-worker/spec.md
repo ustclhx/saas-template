@@ -47,6 +47,25 @@ Cloudflare 部署 SHALL 以前置 Worker 作为唯一公开入口。前置 Worke
 - **WHEN** 发布后主 Worker 的 workers.dev 地址实际为开启
 - **THEN** 发布流水线失败并指出该地址需要关闭
 
+### Requirement: 主 Worker 在数据库附近运行
+前置 Worker SHALL 在访客附近执行，MUST NOT 设置运行位置。主 Worker 的每个部署环境 SHALL 显式写明运行位置或显式关闭；写明的地区 SHALL 来自按数据库地区实测的对照表，MUST NOT 按同名地区推断。前置 MUST 调用主 Worker 的默认 `fetch` 入口。合并前检查 SHALL 拦住漏写、前置设置了位置、绑定使用具名入口，以及没有前置却设置了位置的配置。
+
+#### Scenario: 多次查库的请求
+- **WHEN** 东京访客打开需要多次串行查库的工作台页面
+- **THEN** 主 Worker 在数据库附近执行全部查询，访客请求只跨洋一次
+
+#### Scenario: 静态页不随主 Worker 变远
+- **WHEN** 主 Worker 固定在美国东部，东京访客打开预渲染首页
+- **THEN** 首页由访客附近的前置返回，不经过美国东部
+
+#### Scenario: 漏写运行位置
+- **WHEN** 某个部署环境既没有写明地区，也没有显式关闭
+- **THEN** 合并前检查失败，并指出环境与应填的字段
+
+#### Scenario: 保留了单独的登录 Worker
+- **WHEN** 主 Worker 已设置运行位置，配置中仍绑定单独放置的登录 Worker
+- **THEN** 合并前检查失败，并说明应移除登录 Worker 的绑定
+
 ### Requirement: 静态文件在新旧版本间可取
 前置与主 Worker SHALL 携带各自构建的静态文件。直出目录中存在的文件 SHALL 由前置的静态层直接返回；前置没有时 SHALL 再由主 Worker 查找，两边都没有才返回不缓存的 404。需要先经闸门的静态文件 MUST 先进入前置 Worker，构建检查 SHALL 拦住未登记的静态文件与排除式规则。
 
@@ -81,11 +100,15 @@ Cloudflare 部署 SHALL 以前置 Worker 作为唯一公开入口。前置 Worke
 - **THEN** 预算检查失败，并列出该依赖
 
 ### Requirement: 切换前隔离与验收
-在切换获批之前，实施 MUST NOT 改变现有预发主 Worker 的代码、绑定、密钥与访问地址。预发切换后 SHALL 完成连接成功率、多地区首字节、真实启动 CPU、功能、绕过与回滚的前后对比；任一项未达到 design 第 7 节的标准 MUST NOT 视为通过，也 MUST NOT 据此切换正式网站。
+在切换获批之前，实施 MUST NOT 改变现有预发主 Worker 的代码、绑定、密钥与访问地址。预发切换后 SHALL 完成连接成功率、首字节、真实启动 CPU、功能、绕过、运行位置与回滚的前后对比，并分别从东京和首尔入口测量首页、定价、登录与工作台，冷热分开；任一项未达到 design 第 7 节的标准 MUST NOT 视为通过，也 MUST NOT 据此切换正式网站。
 
 #### Scenario: 切换前试跑
 - **WHEN** 独立的预发前置绑定现有 web-staging 进行测量
 - **THEN** 现有预发地址、登录与发布流程不变
+
+#### Scenario: 缺少东京或首尔的真实网络出口
+- **WHEN** 只能从东京、首尔机房的探针测量，没有当地真实网络出口
+- **THEN** 结论写明仅为机房级结果、真实访客未测，不以其他城市的结果代替
 
 #### Scenario: 连接失败仍可重现
 - **WHEN** 只有前置地址出现连接失败，且在同一网络的对照地址没有

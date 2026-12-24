@@ -47,3 +47,16 @@ main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署�
 #### Scenario: 前置仍是旧版本
 - **WHEN** 健康检查的 `version` 是本次提交，但 `front.version` 是上一提交
 - **THEN** 流水线继续等待，超过时限则失败并指出是前置版本不一致
+
+## ADDED Requirements
+
+### Requirement: 核对主 Worker 运行位置
+staging 部署前，流水线 SHALL 只读识别数据库所在地区，并与实测对照表核对主 Worker 配置的运行位置；不一致或对照表没有该地区时 MUST 在迁移前停止并给出实测办法。显式关闭运行位置时 SHALL 跳过该比较。部署后 SHALL 核对 Cloudflare 上的实际设置与配置一致，不一致 MUST 使流水线失败；实际执行机房与数据库往返耗时 SHALL 写入摘要，缺失或偏离时 SHALL 警告。日志 MUST NOT 包含数据库主机名。
+
+#### Scenario: 数据库换了地区
+- **WHEN** 数据库迁到另一地区，主 Worker 的运行位置没有更新
+- **THEN** 流水线在迁移前失败，指出数据库地区与应核对的配置
+
+#### Scenario: 线上设置与配置不同
+- **WHEN** 部署后 Cloudflare 上主 Worker 的运行位置与配置不同
+- **THEN** 流水线失败，并列出两者的值
