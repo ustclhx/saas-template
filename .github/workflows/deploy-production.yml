@@ -1,9 +1,9 @@
 name: Deploy production
 
-# production-deployment spec：只由 v* tag 触发；被发布的提交必须在 main 上且 CI 成功（仓库带预发时还须已成功发布到 staging），
+# production-deployment spec：给带有当前发布流程的提交推送 v* tag 触发；被发布的提交必须在 main 上且 CI 成功（仓库带预发时还须已成功发布到 staging），
 # 经 production environment 审批后按「解析资源（只查找）→ 核对域名与运行位置 → 构建 → 迁移 → jobs → 主 Worker 与前置 → 线上版本核对 → 只读冒烟」串行执行。
 # 主 Worker 与前置谁先由 scripts/deploy/deploy-web.mjs 按域名归属决定；目标提交没有前置时只部署 web。
-# 回滚从 main 的当前 workflow 执行并指定 tag，门禁脚本不取自旧 tag。
+# 旧提交与回滚一律从 main 手动运行并指定 tag：推送 tag 时 GitHub 运行的是该提交自带的流程，与 main 不同就由 check-release.mjs 停下。
 on:
   push:
     tags: ['v*']
@@ -114,7 +114,7 @@ jobs:
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
         run: node "$RELEASE_TOOLS/release-policy.mjs" sentry
 
-      # 每次发布都跑：只读查数据库已应用的迁移，比目标提交新的必须声明兼容旧代码。推送标签也可能指向旧提交
+      # 推送标签与手动触发都跑：只读查数据库已应用的迁移，与目标提交逐条对照，对不上就停
       - name: Check release against applied migrations
         timeout-minutes: 5
         env:

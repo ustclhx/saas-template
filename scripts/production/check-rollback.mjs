@@ -5,8 +5,11 @@
  * 记录表为 drizzle.__drizzle_migrations：created_at 等于迁移日志的 when，hash 是 SQL 文件全文的 SHA-256
  * （drizzle-orm 0.45.3 的 migrator.js 与 pg-core/dialect.js）。
  *
- * 已应用而目标提交没有的，就是比目标新的迁移：在 main 历史里找到内容与数据库一致的那一份，它带 `-- rollback-safe: <原因>` 才放行。
- * 目标提交已有的迁移不比哈希：同步模板时只改注释的旧迁移哈希会变，不能因此拦住正常发布。
+ * 三种情况会停下：
+ * - 已应用而目标提交没有的迁移：在 main 历史里找到内容与数据库一致的那一份，它带 `-- rollback-safe: <原因>` 才放行。
+ * - 两边都有而内容不同：迁移器只比较时间，会把它们当成同一条。与数据库一致的那一份和目标只差整行注释与空行才放行
+ *   （模板会给旧迁移补说明，哈希因此不同），`--> statement-breakpoint` 决定怎么分句，算内容。
+ * - 目标有、数据库没有，而时间不晚于最新一条记录：迁移器只执行 when 严格大于最新 created_at 的迁移，它永远不会被执行。
  *
  * 用法：在目标提交的检出里、安装依赖之后运行 node check-rollback.mjs，连接串读 MIGRATION_DATABASE_URL。
  */
@@ -49,14 +52,29 @@ const git = async (root, args) =>
 /** main 历史里同一个 when 的迁移的各个版本，新的在前：[{ tag, sql }]。迁移被改过或后来删掉都能找到。 */
 export async function mainMigrations(root, whens) {
   const found = new Map(whens.map((when) => [when, []]))
-  const commits = await git(root, ['log', '--format=%H', 'origin/main', '--', MIGRATIONS])
+  const commits = await git(root, [
+    'log',
+    '--full-history',
+    '--format=%H',
+    'origin/main',
+    '--',
+    MIGRATIONS,
+  ])
+  const texts = new Map()
   for (const commit of commits.split('\n').filter(Boolean)) {
     try {
       const journal = JSON.parse(await git(root, ['show', `${commit}:${JOURNAL}`]))
+      // 一次取出这个提交里各文件的内容编号，同样的内容只读一次
+      const tree = await git(root, ['ls-tree', commit, `${MIGRATIONS}/`])
+      const blobs = new Map(
+        tree.split('\n').map((line) => [line.split('\t')[1], line.split(/\s/)[2]]),
+      )
       for (const { when, tag } of journal.entries) {
         const versions = found.get(when)
         if (!versions) continue
-        const sql = await git(root, ['show', `${commit}:${MIGRATIONS}/${tag}.sql`])
+        const blob = blobs.get(`${MIGRATIONS}/${tag}.sql`)
+        if (!texts.has(blob)) texts.set(blob, await git(root, ['cat-file', 'blob', blob]))
+        const sql = texts.get(blob)
         if (!versions.some((version) => version.sql === sql)) versions.push({ tag, sql })
       }
     } catch {
@@ -66,42 +84,74 @@ export async function mainMigrations(root, whens) {
   return found
 }
 
+/** 目标提交检出里的迁移 [{ when, tag, sql }] */
+export const targetMigrations = (root) =>
+  JSON.parse(readFileSync(join(root, JOURNAL), 'utf8')).entries.map(({ when, tag }) => ({
+    when,
+    tag,
+    sql: readFileSync(join(root, MIGRATIONS, `${tag}.sql`), 'utf8'),
+  }))
+
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 
-/** 返回退出码。`targetWhens` 为目标提交迁移日志里的 when。 */
-export async function checkRollback({ applied, targetWhens, migrations, write = console.error }) {
+/** 去掉整行注释与空行。drizzle 按 `--> statement-breakpoint` 的文字分句，含它的行都留下。 */
+const statements = (sql) =>
+  sql
+    .split('\n')
+    .filter((line) => line.trim() && (!/^\s*--/.test(line) || line.includes('-->')))
+    .join('\n')
+
+/** 返回退出码。`target` 给出目标提交迁移日志里的各条 [{ when, tag, sql }]。 */
+export async function checkRollback({ applied, target, migrations, write = console.error }) {
   let step = '读取生产数据库的迁移记录'
   try {
     const rows = await applied()
     if (!rows.every(({ when, hash }) => Number.isSafeInteger(when) && when > 0 && hash))
       throw new Error('unexpected migration record')
     step = '读取目标提交与 main 历史里的迁移'
-    const target = new Set(await targetWhens())
-    const newer = rows.filter(({ when }) => !target.has(when))
-    if (!newer.length) {
-      write(`迁移兼容检查通过：数据库已应用 ${rows.length} 条迁移，目标提交都有`)
-      return 0
-    }
-    const known = await migrations(newer.map(({ when }) => when))
+    const entries = await target()
+    const own = new Map(entries.map((entry) => [entry.when, entry]))
+    const differing = rows.filter(
+      ({ when, hash }) => !own.has(when) || hash !== sha256(own.get(when).sql),
+    )
+    const known = differing.length ? await migrations(differing.map(({ when }) => when)) : new Map()
     const problems = []
-    for (const { when, hash } of newer) {
+    for (const { when, hash } of differing) {
       const versions = known.get(when) ?? []
       const match = versions.find(({ sql }) => sha256(sql) === hash)
-      if (!versions.length)
+      const mine = own.get(when)
+      if (mine) {
+        if (match && statements(match.sql) === statements(mine.sql)) continue
         problems.push(
-          `数据库里有一条迁移（when ${when}）在 main 历史里找不到，可能是手工或从别的分支应用的`,
+          `迁移 ${mine.tag} 与数据库里已应用的那一份内容不同${match ? `（数据库里的是 ${match.tag}）` : '，数据库里的那一份在 main 历史里也找不到'}。先核对数据库的实际结构与哪一版一致，把这条迁移恢复成那一版，还缺的改动另写一条新迁移`,
+        )
+      } else if (!versions.length)
+        problems.push(
+          `数据库里有一条迁移（when ${when}）在 main 历史里找不到，可能是手工或从别的分支应用的。先查明它的来源，把原文和迁移日志补回 main 再发布`,
         )
       else if (!match)
-        problems.push(`迁移 ${versions[0].tag} 在 main 历史里的内容与数据库记录的哈希不一致`)
+        problems.push(
+          `迁移 ${versions[0].tag} 在 main 历史里的内容与数据库记录的哈希不一致。先核对数据库的实际结构与哪一版一致，把那一版原文补回 main 再发布`,
+        )
       else if (!ROLLBACK_SAFE.test(match.sql))
         problems.push(
-          `迁移 ${match.tag} 应用时没有声明 -- rollback-safe: <原因>，目标提交的代码可能配合不了现在的数据库`,
+          `迁移 ${match.tag} 应用时没有声明 -- rollback-safe: <原因>，目标提交的代码可能配合不了现在的数据库。改为在 main 上向前修复，再对新提交推送 v* 标签`,
         )
       else write(`比目标提交新的迁移 ${match.tag} 已声明兼容旧代码`)
     }
-    if (!problems.length) return 0
-    for (const problem of problems) write(`::error::${problem}`)
-    write(`${STOP}：改为在 main 上向前修复，再对新提交推送 v* 标签。`)
+    const seen = new Set(rows.map(({ when }) => when))
+    const latest = Math.max(0, ...seen)
+    for (const { when, tag } of entries)
+      if (!seen.has(when) && when <= latest)
+        problems.push(
+          `迁移 ${tag} 还没有应用，而它的 when（${when}）早于数据库最新的记录（${latest}），迁移时会被永远跳过。把它在迁移日志里的 when 改到 ${latest} 之后，再发布新的提交`,
+        )
+    if (!problems.length) {
+      write(`迁移兼容检查通过：数据库已应用 ${rows.length} 条迁移`)
+      return 0
+    }
+    for (const problem of problems) write(`::error::${problem}。`)
+    write(`${STOP}。`)
     return 1
   } catch {
     // 驱动与 git 的原始错误可能含主机名、库名或凭据，只写固定文字
@@ -115,8 +165,7 @@ if (isMain(import.meta.url)) {
   process.exitCode = await checkRollback({
     // biome-ignore lint/suspicious/noUndeclaredEnvVars: 发布入口直接执行，不经过 Turbo 缓存。
     applied: () => appliedMigrations({ url: process.env.MIGRATION_DATABASE_URL }),
-    targetWhens: () =>
-      JSON.parse(readFileSync(join(root, JOURNAL), 'utf8')).entries.map(({ when }) => when),
+    target: () => targetMigrations(root),
     migrations: (whens) => mainMigrations(root, whens),
   })
 }

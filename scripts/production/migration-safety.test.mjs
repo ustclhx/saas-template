@@ -158,7 +158,7 @@ test('发布门禁读真实的迁移记录：记录表不存在、迁移器写�
   const check = (content) =>
     checkRollback({
       applied: read,
-      targetWhens: async () => [1000],
+      target: async () => [{ when: 1000, tag: '0000_base', sql: sql['0000_base'] }],
       migrations: async () => new Map([[1001, [{ tag: '0001_next', sql: content }]]]),
       write: () => {},
     })
@@ -186,6 +186,99 @@ test('发布门禁读真实的迁移记录：记录表不存在、迁移器写�
     await owner.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
     await owner.end()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('发布门禁对照真实迁移器：同一时间不同内容、被跳过的迁移停下；只改注释、正常待执行放行', {
+  skip: !isolated,
+  timeout: 30000,
+}, async (t) => {
+  const owner = postgres(localUrl, { max: 1, onnotice: () => {} })
+  const table = `release_probe_${process.pid}`
+  const base = { when: 1000, tag: '0000_base', sql: `CREATE TABLE "${table}" (id integer);` }
+  const next = {
+    when: 1002,
+    tag: '0001_next',
+    sql: `ALTER TABLE "${table}" ADD COLUMN a text NOT NULL;\n--> statement-breakpoint\nSELECT 1;`,
+  }
+  const cases = [
+    ['空库首发', [], [base, next], 0, ['a']],
+    [
+      '只改整行注释与空行',
+      [base, next],
+      [base, { ...next, sql: `-- 说明\n\n${next.sql}` }],
+      0,
+      ['a'],
+    ],
+    [
+      '时间更晚的正常待执行',
+      [base, next],
+      [base, next, { when: 1003, tag: '0002_b', sql: `ALTER TABLE "${table}" ADD COLUMN b text;` }],
+      0,
+      ['a', 'b'],
+    ],
+    // 以下停下的三种，真的去迁移时都会静默跳过，留下与目标代码对不上的结构
+    [
+      '同一时间不同 SQL',
+      [base, next],
+      [base, { ...next, tag: '0001_b', sql: `ALTER TABLE "${table}" ADD COLUMN b text;` }],
+      /0001_b 与数据库里已应用的那一份内容不同/,
+      ['a'],
+    ],
+    [
+      '去掉分句标记',
+      [base, next],
+      [base, { ...next, sql: next.sql.replace('--> statement-breakpoint\n', '') }],
+      /0001_next 与数据库里已应用的那一份内容不同/,
+      ['a'],
+    ],
+    [
+      '时间早于最新记录',
+      [base, next],
+      [base, { when: 1001, tag: '0001_b', sql: `ALTER TABLE "${table}" ADD COLUMN b text;` }, next],
+      /0001_b 还没有应用.*永远跳过/,
+      ['a'],
+    ],
+  ]
+  try {
+    for (const [index, [name, before, target, expected, columns]] of cases.entries())
+      await t.test(name, async () => {
+        const schema = `release_probe_${process.pid}_${index}`
+        const dir = mkdtempSync(join(tmpdir(), 'release-probe-'))
+        const migrate = async (list) => {
+          mkdirSync(join(dir, 'meta'), { recursive: true })
+          for (const { tag, sql } of list) writeFileSync(join(dir, `${tag}.sql`), sql)
+          const entries = list.map(({ when, tag }, idx) => ({ idx, when, tag, breakpoints: true }))
+          writeFileSync(join(dir, 'meta/_journal.json'), JSON.stringify({ entries }))
+          await runMigrations({ url: localUrl, migrationsFolder: dir, migrationsSchema: schema })
+        }
+        try {
+          if (before.length) await migrate(before)
+          const lines = []
+          const code = await checkRollback({
+            applied: () => appliedMigrations({ url: localUrl, schema }),
+            target: async () => target,
+            migrations: async () => new Map(before.map((item) => [item.when, [item]])),
+            write: (line) => lines.push(line),
+          })
+          assert.equal(code, expected === 0 ? 0 : 1, lines.join('\n'))
+          if (expected) assert.match(lines.join('\n'), expected)
+          await migrate(target)
+          const found = await owner`
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = ${table} AND column_name <> 'id' ORDER BY column_name`
+          assert.deepEqual(
+            found.map((row) => row.column_name),
+            columns,
+          )
+        } finally {
+          await owner.unsafe(`DROP TABLE IF EXISTS "${table}"`)
+          await owner.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
+          rmSync(dir, { recursive: true, force: true })
+        }
+      })
+  } finally {
+    await owner.end()
   }
 })
 
