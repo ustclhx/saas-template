@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { expectStaticFileCaching } from '../static-cache.ts'
 
 // 生产只读冒烟（production-deployment spec「生产冒烟只读」）：只发 GET，
 // 不注册、不登录、不支付，也不提交任何表单，生产库中不会留下冒烟数据。
@@ -15,6 +16,11 @@ test('定价页渲染', async ({ page }) => {
   expect(response?.status()).toBe(200)
   // 首屏标题随套餐分组变化（订阅与积分包 / 只有订阅 / 只有积分包），只断言 h1 存在
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+})
+
+test('存在的脚本缓存一年，不存在的脚本 404 且不缓存', async ({ request }) => {
+  test.setTimeout(120_000)
+  await expectStaticFileCaching(request)
 })
 
 test('健康接口返回本次版本且数据库可用', async ({ request }) => {

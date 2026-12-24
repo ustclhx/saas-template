@@ -503,17 +503,19 @@ Cloudflare 回滚先读取生产 `/api/health.version`，逐条检查当前版�
 完整 CSP 只发送 `Content-Security-Policy-Report-Only`，其中 `frame-ancestors 'none'` 与 X-Frame-Options 一致；当前实际防嵌入由 X-Frame-Options 执行。脚本来源含同源与 Turnstile，表单允许 Stripe Checkout / Portal 跳转，R2 使用 `R2_ACCOUNT_ID` 拼接的精确下载 origin，Node 对象存储使用 `S3_ENDPOINT` 的 origin。Sentry SDK 只在服务端运行，策略不含它的域名。不使用全局 `*`。样式允许组件库实际使用的内联 style 属性。
 
 浏览器端提前设置 Zod `jitless`，避免运行时编译与 Function 探测产生 CSP 违规。动态 SSR 为每个请求产生独立 nonce，路由器统一给主题和水合脚本加 nonce，SSR / 对话 API 流继续透传。预渲染静态 HTML 则对构建产物中的内联脚本计算 SHA-256 内容哈希，哈希按 HTML parser 的换行与 NUL 规范化规则计算，原始字节、缓存头及 ETag 保持不变；304 不替换缓存文档已有的哈希策略。
-Cloudflare 配置 `assets.run_worker_first: ["/*", "!/assets/*", "!/og/*", "!/fonts/share-card/*"]` 与 `ASSETS` 绑定。HTML 请求先查预渲染内容，未命中再走 SSR，因此首页无需访问数据库也能携带安全头。Node 在 Nitro HTTP 外层为静态响应补安全头。
+Cloudflare 配置 `ASSETS` 绑定、`assets.html_handling: "none"` 与 `assets.run_worker_first`（以 `apps/web/wrangler.jsonc` 为准）：只列必须先到 Worker 的预渲染 HTML、站点图标、`.txt`、`.xml` 与转义写法；登记的静态文件存在时由静态层直接返回，其余地址都到 Worker。地址与 HTML 文件的对应（`/about` 读 `about.html`、`/about/` 与 `/about.html` 307 到 `/about`）由 `src/server/cloudflare/assets.ts` 处理，与平台默认一致。HTML 请求先查预渲染内容，未命中再走 SSR，因此首页无需访问数据库也能携带安全头。Node 在 Nitro HTTP 外层为静态响应补安全头。
 
 Cloudflare 直接返回以下静态资源，响应头由 [`apps/web/public/_headers`](../apps/web/public/_headers) 配置。构建时该文件复制到 `dist/client/_headers`，Workers 只解析规则，不公开文件本身（[官方文档](https://developers.cloudflare.com/workers/static-assets/headers/)，2026-12-13 核对）。
 
 - `/assets/*` 仅放文件名含内容哈希的构建资源。Cloudflare 和 Node（Nitro 自动设置）均返回 `Cache-Control: public, max-age=31536000, immutable`，一年内回访无需重新验证。
-  Cloudflare 本地预览中，`/assets/*` 下不存在的文件返回 404 时也带一年缓存头（线上尚未核实）。若发版前打开的页面请求已移除的脚本，浏览器可能缓存该地址的 404，即使回滚后脚本恢复也可能继续加载失败，其他哈希地址不受影响。
 - `/og/*` 的分享图缓存一天。`/fonts/share-card/*` 的字体内容稳定，Cloudflare 和 Node 均沿用一年缓存。分享图和分享卡片字体在 Cloudflare 上均带 `noindex` 与 `nosniff`。
 
-这些静态资源的 `Referrer-Policy: strict-origin` 由 `_headers` 的 `/*` 规则统一提供，新增排除路径自动带上。多条规则命中时 Cloudflare 会把同名头用逗号拼接，这个头只能写在 `/*` 一处，由 `apps/web/scripts/asset-headers.test.ts` 检查。
+静态目录里不存在的文件，两个目标都返回 `no-store` 的 404，不渲染页面（`src/server/static-files.ts`）。不要在 `run_worker_first` 里用 `!` 排除静态目录：`_headers` 只按路径生效、不分状态码，404 会带上一年缓存，发版时短暂取不到的脚本会被浏览器记住一年。发布后的只读冒烟会请求一个不存在的脚本核对。
+这项改动上线前的版本返回的 404 带一年缓存；已经记住它的浏览器不会再请求那个地址，要等文件内容变化、换了文件名才好（或由访客清除缓存）。
 
-其他路径继续经过 Worker。预渲染 HTML、站点图标、robots.txt 与站点地图等固定地址不使用上述一年缓存。新增静态目录时应核对构建输出后显式添加排除规则。
+这些静态资源的 `Referrer-Policy: strict-origin` 由 `_headers` 的 `/*` 规则统一提供，新增静态目录自动带上。多条规则命中时 Cloudflare 会把同名头用逗号拼接，这个头只能写在 `/*` 一处，由 `apps/web/scripts/asset-headers.test.ts` 检查。
+
+其他路径继续经过 Worker。预渲染 HTML、站点图标、robots.txt 与站点地图等固定地址不使用上述一年缓存。`public/` 下新增静态文件或目录时登记归属：直接公开的加进 `src/server/static-files.ts` 的 `STATIC_FILES`（要长期缓存的另在 `_headers` 写规则），要先过项目闸门的加进 `run_worker_first`；没登记的由 `apps/web/scripts/check-static-routing.ts` 在 `pnpm build` 里拦下并写明怎么改。
 
 上线步骤：
 
