@@ -23,7 +23,9 @@ test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留�
   })
   // 带前缀的地址只取实际启用的语言（关多语言时其他前缀返回 404）
   const prefixed = otherLocales.slice(0, 1).map((locale) => localePath(locale, '/pricing'))
-  for (const pathname of ['/', '/pricing', ...prefixed, '/legal/privacy']) {
+  // 关闭计费的项目没有定价页
+  const pricing = templateConfig.billing.enabled ? ['/pricing', ...prefixed] : []
+  for (const pathname of ['/', ...pricing, '/legal/privacy']) {
     const response = await page.goto(pathname)
     expect(response?.status()).toBe(200)
     await expect(page.locator('head script[src*="posthog"]')).toHaveCount(0)

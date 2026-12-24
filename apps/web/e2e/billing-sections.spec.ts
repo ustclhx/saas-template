@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
+import templateConfig from '../../../template.config.ts'
 import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { pricingArea } from './pricing-catalog.ts'
 import { stubTurnstile } from './turnstile.ts'
@@ -16,6 +17,7 @@ async function expectNoHorizontalScroll(page: Page) {
 }
 
 test('账单页三分区按数据来源渲染，窄屏无横向滚动', async ({ page }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有账单页')
   const sql = fixtureDb()
   const suffix = randomUUID()
   const subPlan = randomUUID()
