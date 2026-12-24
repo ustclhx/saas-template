@@ -21,7 +21,6 @@ let observer: NodeWebObserver | undefined
 export async function fetch(request: ServerRequest): Promise<Response> {
   const security = {
     https: new URL(request.url).protocol === 'https:',
-    sentryDsn: process.env.SENTRY_DSN,
     analyticsOrigin: (
       plausibleSite(templateConfig.features.analytics, process.env) ??
       plausibleSite(templateConfig.features.analytics, {
