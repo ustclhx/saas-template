@@ -5,9 +5,9 @@ import { defineConfig, loadEnv } from 'vite'
 import { syncLocalPaymentEnv } from '../../scripts/local-payment-env.mjs'
 import templateConfig from '../../template.config.ts'
 import { resolveAppVersion } from './scripts/app-version.ts'
-import { devWorkerFirst } from './scripts/check-static-routing.ts'
 import { marketingPerformanceOptions } from './scripts/client-template-config.ts'
 import { ogImages } from './scripts/og-images.ts'
+import { assertNoOldProjectGate } from './scripts/old-project-gate.ts'
 import { prerenderEnvFallback } from './scripts/prerender-env.ts'
 import { pricingSnapshotPlugin } from './scripts/pricing-snapshot.ts'
 import { sitePlugins } from './scripts/vite-shared.ts'
@@ -39,6 +39,7 @@ for (const binding of ['HYPERDRIVE', 'HYPERDRIVE_CACHED']) {
 }
 
 export default defineConfig(({ command, isPreview }) => {
+  if (command === 'build') assertNoOldProjectGate()
   // 本地 dev 时把根目录 .env.local 的五项测试支付配置同步到 .dev.vars 管理区块（#26）
   if (command === 'serve') syncLocalPaymentEnv(new URL('./', import.meta.url))
   const adminMcpLimit = templateConfig.plugins['admin-mcp']?.rateLimitPerMinute
@@ -64,8 +65,9 @@ export default defineConfig(({ command, isPreview }) => {
         remoteBindings: false,
         inspectorPort,
         config: (config) => {
+          // 开发服务器只跑主 Worker：源码模块与 public/ 里的文件由 Vite 直接提供，其余才到 Worker
           if (command === 'serve' && !isPreview && config.assets)
-            config.assets.run_worker_first = devWorkerFirst()
+            delete config.assets.run_worker_first
           // 本地开发时 Better Auth 的 baseURL 跟随 worktree 端口。
           if (command === 'serve' || process.env.APP_URL) {
             config.vars.APP_URL = process.env.APP_URL ?? `http://localhost:${port}`
