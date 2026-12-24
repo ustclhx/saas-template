@@ -24,7 +24,8 @@ export function gateProjectRequest(
  * 改响应头用 `withResponseHeaders(response, { 'x-robots-tag': 'noindex' })`（./response.ts），不要自己重建响应。
  * 例外：静态目录（server/static-files.ts）里存在的文件由静态层直接返回，不到这里；它们的响应头写在 public/_headers，
  * 整站 noindex 时在其中还没有 X-Robots-Tag 的目录下加上 `X-Robots-Tag: noindex`（模板是 /assets/*），不要写进 `/*`，同名头会重复。
- * 请求体可能已转给主 Worker，不能再读。抛错时记录错误类型与位置，并返回原响应。
+ * 请求体可能已转给主 Worker，不能再读。抛错时只记录事件名与错误类型，并返回原响应。
+ * 钩子里需要更多定位信息的，自己记录固定文字，不要把异常正文写进日志。
  */
 export function finalizeResponse(
   _request: Request,

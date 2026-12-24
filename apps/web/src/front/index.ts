@@ -10,6 +10,7 @@ import {
 } from '../security-headers.ts'
 import { staticAsset } from '../server/cloudflare/assets.ts'
 import { isStaticFile } from '../server/static-files.ts'
+import type { ProjectGateResult } from './contract.ts'
 import { logFailure } from './error-log.ts'
 import { finalizeResponse, gateProjectRequest, type ProjectFrontEnv } from './project.ts'
 import { FRONT_VERSION_HEADER, formatFrontVersion } from './version-header.ts'
@@ -42,15 +43,27 @@ export default {
 
 async function respond(request: Request, env: ProjectFrontEnv, requestId: string) {
   const security = { ...__FRONT_SECURITY__, https: new URL(request.url).protocol === 'https:' }
+  let gated: ProjectGateResult
   try {
-    const found = await findStatic(request, env)
+    // 静态目录与主 Worker 的顺序一致：不过闸门。到这里说明前置没有这个文件，或地址带转义（跳到规范地址）。
+    // 没有时也要问主 Worker：发布途中它可能先有新文件，两边都没有才由它回不缓存的 404。
+    if (!isStaticFile(request)) gated = await gateProjectRequest(request, env)
+  } catch (error) {
+    logFailure('front.gate_failed', error)
+    return failure(500, 'Internal Server Error')
+  }
+  try {
+    // 闸门的响应或命中的静态文件；null 表示交给主 Worker
+    const found =
+      gated instanceof Response ? gated : await staticAsset(gated ?? request, env.ASSETS)
     if (found) {
       const response = await withStaticSecurityHeaders(found, security)
       response.headers.set('x-request-id', requestId)
       return response
     }
   } catch (error) {
-    logFailure('front.unhandled', error)
+    // 闸门给的响应无法加安全头时算闸门的错
+    logFailure(gated instanceof Response ? 'front.gate_failed' : 'front.static_failed', error)
     return failure(500, 'Internal Server Error')
   }
   try {
@@ -70,16 +83,6 @@ async function respond(request: Request, env: ProjectFrontEnv, requestId: string
       ),
     })
   }
-}
-
-/** 闸门的响应或命中的静态文件；null 表示交给主 Worker */
-async function findStatic(request: Request, env: ProjectFrontEnv): Promise<Response | null> {
-  // 静态目录与主 Worker 的顺序一致：不过闸门。到这里说明前置没有这个文件，或地址带转义（跳到规范地址）。
-  // 没有时也要问主 Worker：发布途中它可能先有新文件，两边都没有才由它回不缓存的 404。
-  if (isStaticFile(request)) return staticAsset(request, env.ASSETS)
-  const gated = await gateProjectRequest(request, env)
-  if (gated instanceof Response) return gated
-  return staticAsset(gated ?? request, env.ASSETS)
 }
 
 /** 只覆盖两个内部头；方法、地址、请求体、客户端 IP、地区、取消信号与不跟随重定向都随原请求保留 */

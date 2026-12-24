@@ -256,31 +256,43 @@ describe('最终响应钩子', () => {
 })
 
 describe('错误日志', () => {
-  it.each([
-    ['front.unhandled', (error: Error) => project.gateProjectRequest.mockRejectedValue(error)],
-    ['front.unhandled', (error: Error) => assets.mockRejectedValue(error)],
-    ['front.main_unavailable', (error: Error) => main.mockRejectedValue(error)],
-    ['front.finalize_failed', (error: Error) => project.finalizeResponse.mockRejectedValue(error)],
+  const steps: [string, (error: unknown) => void][] = [
+    ['front.gate_failed', (error) => project.gateProjectRequest.mockRejectedValue(error)],
+    ['front.static_failed', (error) => assets.mockRejectedValue(error)],
+    ['front.main_unavailable', (error) => main.mockRejectedValue(error)],
+    ['front.finalize_failed', (error) => project.finalizeResponse.mockRejectedValue(error)],
     [
       'front.background_failed',
-      (error: Error) =>
+      (error) =>
         project.finalizeResponse.mockImplementation((_request, response, context) => {
           context.waitUntil(Promise.reject(error))
           return response
         }),
     ],
-  ])('%s 有错误类型与代码位置，不含异常正文与 cause', async (event, fail) => {
-    const error = new TypeError('MARK-1 https://a.example/cb?token=MARK-2\n    at MARK-3:1:2', {
-      cause: new Error('MARK-4'),
-    })
-    fail(error)
-    await call('https://a.example/login?code=MARK-5')
+  ]
+  async function logged() {
+    await call('https://a.example/login?code=MARK-url')
     await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
     const lines = vi.mocked(console.error).mock.calls.map(([line]) => String(line))
     expect(lines).toHaveLength(1)
     expect(lines[0]).not.toContain('MARK')
-    const entry = JSON.parse(lines[0] ?? '')
+    return JSON.parse(lines[0] ?? '')
+  }
+
+  it.each(steps)('%s 只有事件名与错误类型，不含异常正文、cause 与堆栈', async (event, fail) => {
+    const error = new TypeError('MARK-message?token=1', { cause: new Error('MARK-cause') })
+    error.stack = 'TypeError: other\n    at probe (MARK-stack.js:1:2)'
+    fail(error)
+    const entry = await logged()
     expect(entry).toMatchObject({ event, errorType: 'TypeError', requestId: expect.any(String) })
-    expect(entry.stack).toMatch(/^\s+at .*index\.test\.ts:\d+:\d+/)
+    for (const key of ['message', 'cause', 'stack', 'error']) expect(entry).not.toHaveProperty(key)
+  })
+
+  it.each([
+    ['string', 'MARK-thrown'],
+    [Error.name, Object.assign(new Error('x'), { name: 'MARK name?token=1' })],
+  ])('不是 Error 或名字不合格式时类型记为 %s', async (errorType, error) => {
+    main.mockRejectedValue(error)
+    expect(await logged()).toMatchObject({ errorType })
   })
 })
