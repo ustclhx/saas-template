@@ -306,6 +306,13 @@ function pathImport(file, specifier) {
   }
 }
 
+// 与 apps/web/scripts/web-alias.ts、tsconfig 的 paths 一致：@web/* 指向 apps/web/src/*
+function webAliasPath(webSrc, specifier) {
+  if (specifier.startsWith('@web/')) {
+    return join(webSrc, specifier.slice('@web/'.length).split(/[?#]/, 1)[0])
+  }
+}
+
 function exportedPaths(value) {
   if (typeof value === 'string') return [value]
   if (value && typeof value === 'object') return Object.values(value).flatMap(exportedPaths)
@@ -429,7 +436,8 @@ export function checkWorkspace(
   const plugins = readWorkspace(root, 'plugins')
   const pluginRoot = join(root, 'plugins')
   const webPath = join(root, 'apps/web')
-  const frontPath = join(webPath, 'src/front')
+  const webSrc = join(webPath, 'src')
+  const frontPath = join(webSrc, 'front')
   const webPackage = apps.find(({ path }) => path === webPath)?.manifest.name
   const uiManifest = join(root, 'packages/ui/package.json')
   const uiPackage = JSON.parse(readFileSync(uiManifest, 'utf8')).name
@@ -618,13 +626,13 @@ export function checkWorkspace(
         ) {
           violations.push(`${where} → ${specifier}：插件的 web 入口须通过 @web/* 导入 web 核心模块`)
         }
-        // 自托管会裁掉前置目录，留下的文件连类型也不能引用它
+        // 自托管会裁掉前置目录，留下的文件（web 源码与插件）连类型也不能引用它
+        const webTarget = target ?? webAliasPath(webSrc, specifier)
         if (
-          /^@web\/front(?:\/|$)/.test(specifier) ||
-          (target &&
-            (target === frontPath || isInside(target, frontPath)) &&
-            isInside(file, join(webPath, 'src')) &&
-            !isInside(file, frontPath))
+          webTarget &&
+          (webTarget === frontPath || isInside(webTarget, frontPath)) &&
+          (isPlugin || isInside(file, webSrc)) &&
+          !isInside(file, frontPath)
         ) {
           violations.push(
             `${where} → ${specifier}：src/front 只属于 Cloudflare 前置 Worker，自托管会裁掉它；两边都要用的代码或类型放到 apps/web/src/server/，由 front 引用`,

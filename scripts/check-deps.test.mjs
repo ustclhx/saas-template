@@ -367,12 +367,18 @@ test('src files kept in self-hosted projects cannot import the front Worker dire
     'apps/web/src/server/health.ts': "import type { Version } from '../front/version.ts'",
     'apps/web/src/server/runtime.ts': "type Version = import('../front/version.ts').Version",
     'apps/web/src/routes/alias.ts': "import type { Version } from '@web/front/version.ts'",
+    'apps/web/src/routes/parent.ts': "import type { Version } from '@web/../src/front/version.ts'",
+    'apps/web/src/routes/slash.ts': "import type { Version } from '@web//front/version.ts'",
+    'plugins/demo/package.json': manifest('@saas/plugin-demo'),
+    'plugins/demo/src/web/index.ts': "import type { Version } from '@web/front/version.ts'",
+    'apps/web/src/routes/kept.ts': "import '@web/front/../server/ok.ts'; import '@web/frontier.ts'",
     'apps/web/src/server/ok.ts': "import './front-version.ts'",
-    'apps/web/src/front/index.ts': "import './version.ts'; import '../server/ok.ts'",
+    'apps/web/src/front/index.ts':
+      "import './version.ts'; import '@web/front/version.ts'; import '../server/ok.ts'",
     'apps/web/scripts/build-front.ts': "import '../src/front/index.ts'",
   })
   const violations = check()
-  assert.equal(violations.length, 4)
+  assert.equal(violations.length, 7, violations.join('\n'))
   for (const message of violations)
     assert.match(message, /自托管会裁掉它；.*放到 apps\/web\/src\/server\//)
 })
