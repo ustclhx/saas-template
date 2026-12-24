@@ -126,8 +126,12 @@ describe('构建产物的文件', () => {
       expect(problems(broken).join()).toContain(`${file} 会被公开`)
   })
 
-  it('同名的 X 与 X.html 报错；登记的静态文件不受影响', () => {
-    expect(findFileProblems(['/item', '/item.html'], [...rules, '/item']).join()).toContain('改名')
-    expect(findFileProblems(['/og/item', '/og/item.html'], rules)).toEqual([])
+  it.each([
+    ['只登记 /item', rules, ['/item']],
+    ['/item 先到 Worker', [...rules, '/item'], []],
+    ['都没登记', [], []],
+  ])('同名的 X 与 X.html 报错：%s', (_, workerRules, registered) => {
+    const problems = findFileProblems(['/item', '/item.html'], workerRules, { registered })
+    expect(problems[0]).toMatch(/\/item 与 \/item\.html 同名.*改名/)
   })
 })
