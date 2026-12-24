@@ -68,6 +68,9 @@ const STATE = {
   'legacy:web': '域名可能仍归前置，也可能已回到 web。',
 }
 const RERUN = '处理上面的问题后重跑本次发布即可继续：会重新读取域名归属，再决定先部署哪一个。'
+/** 首次上线没有可退的提交，不写这句。生产的回退门禁读 Cloudflare 的部署记录，健康接口不通时也能退。 */
+const RETREAT =
+  '一时修不好，就重新发布上一个正常的提交，它会把 Worker 和域名一起换回去；生产会先核对数据库迁移能否兼容。'
 
 export function parseCliArgs(argv) {
   let parsed
@@ -450,7 +453,7 @@ export async function run({
     }
     if (!ok) {
       error(
-        `::error::${label === 'front' ? '前置' : '主 Worker'}这一步没有完成，已停止。${STATE[`${plan}:${label}`]}${RERUN}`,
+        `::error::${label === 'front' ? '前置' : '主 Worker'}这一步没有完成，已停止。${STATE[`${plan}:${label}`]}${RERUN}${plan === 'first' ? '' : RETREAT}`,
       )
       return 1
     }

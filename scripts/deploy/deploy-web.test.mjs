@@ -472,8 +472,10 @@ test('每一步失败、写入后报错或超时都立即停下；原样重跑�
     assert.equal(stopped.code, 1, name)
     assert.deepEqual(stopped.deploys, deploys, name)
     assert.match(stopped.output, pattern, name)
-    // 健康接口不通时生产回退门禁走不通，提示里不能建议发布旧提交
-    assert.doesNotMatch(stopped.output, /上一个提交|旧提交|回滚/, name)
+    // 首次上线没有可退的提交
+    const retreat = /重新发布上一个正常的提交/
+    if (name.startsWith('首次上线')) assert.doesNotMatch(stopped.output, retreat, name)
+    else assert.match(stopped.output, retreat, name)
     const again = await exec('deploy', root, sim)
     assert.equal(again.code, 0, `${name}：${again.output}`)
   }

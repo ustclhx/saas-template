@@ -147,3 +147,34 @@ test('network failures keep only the error category', async () => {
   })
   assert.throws(() => createCloudflareApi({ token: '', accountId: 'a' }), /CLOUDFLARE_API_TOKEN/)
 })
+
+test('回退门禁用的版本说明与代码哈希：路径、缺字段与内容不对时的处理', async () => {
+  const replies = {
+    '/workers/scripts/web/deployments?per_page=100': {
+      deployments: [{ id: 'd', versions: [{ version_id: 'v1', percentage: 100 }] }],
+    },
+    '/workers/workers/web/versions/v1': { id: 'v1', annotations: { 'workers/message': 'abc' } },
+    '/workers/workers/web/versions/v2': { id: 'v2' },
+    '/workers/workers/web/versions/v3': { id: 'v1' },
+    '/workers/scripts/web/versions/v1': { id: 'v1', resources: { script: { etag: 'h1' } } },
+    '/workers/scripts/web/versions/v2': { id: 'v2', resources: {} },
+  }
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    fetch: async (input) => {
+      const path = String(input).split('/accounts/acct')[1]
+      assert.ok(replies[path], path)
+      return new Response(JSON.stringify({ success: true, result: replies[path] }))
+    },
+  })
+  assert.deepEqual(await client.recentDeployments('web'), [
+    { id: 'd', versions: [{ versionId: 'v1', percentage: 100 }] },
+  ])
+  assert.equal(await client.versionMessage('web', 'v1'), 'abc')
+  assert.equal(await client.versionMessage('web', 'v2'), undefined)
+  await assert.rejects(client.versionMessage('web', 'v3'), /返回内容不完整/)
+  assert.equal(await client.versionCodeHash('web', 'v1'), 'h1')
+  // 没有哈希不能当成「相同」
+  await assert.rejects(client.versionCodeHash('web', 'v2'), /返回内容不完整/)
+})

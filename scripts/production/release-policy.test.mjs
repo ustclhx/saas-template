@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { ReleaseBlocked } from '../deploy/release-target.mjs'
 import { checkRelease, stagingRunsViaGh } from './check-release.mjs'
-import { checkRollback } from './check-rollback.mjs'
+import { checkRollback, runningCommit } from './check-rollback.mjs'
 import { checkCi, checkSentry, ciRunsViaGh, workflowRunsViaGh } from './release-policy.mjs'
 
 const sha = 'a'.repeat(40)
@@ -110,7 +111,8 @@ test('Sentry configuration is required in live, including when the phase is unse
 function rollback(options = {}) {
   return checkRollback(sha, {
     ...quiet,
-    currentVersion: async () => current,
+    runningCommits: async () => [current],
+    isReleased: async () => true,
     isAncestor: async (a, b) => a === sha && b === current,
     addedMigrations: async () => ['packages/db/migrations/0016_change.sql'],
     migrationSql: async () =>
@@ -146,7 +148,7 @@ test('rollback reads migration content from the running production SHA', async (
 })
 
 test('forward release and same version need no rollback migration declarations', async () => {
-  assert.equal(await rollback({ currentVersion: async () => sha }), 0)
+  assert.equal(await rollback({ runningCommits: async () => [sha] }), 0)
   assert.equal(
     await rollback({
       isAncestor: async (a, b) => a === current && b === sha,
@@ -158,19 +160,83 @@ test('forward release and same version need no rollback migration declarations',
 })
 
 test('rollback refuses unknown production versions and divergent history', async () => {
-  assert.equal(await rollback({ currentVersion: async () => 'unknown' }), 1)
+  assert.equal(await rollback({ runningCommits: async () => ['unknown'] }), 1)
   assert.equal(await rollback({ isAncestor: async () => false }), 1)
   assert.equal(
     await rollback({
-      currentVersion: async () => {
+      runningCommits: async () => {
         throw new Error('unavailable')
       },
     }),
     1,
   )
+  assert.equal(await rollback({ isReleased: async () => false }), 1)
 })
 
-test('rollback CLI uses real git history from an old checkout without release scripts', (t) => {
+test('发布停在半路时 jobs 与主 Worker 是两个提交：逐个核对，任一个不兼容就不放行', async () => {
+  const jobs = 'c'.repeat(40)
+  const checked = []
+  const options = {
+    runningCommits: async () => [jobs, current],
+    isAncestor: async (a) => a === sha,
+    addedMigrations: async (_target, running) => {
+      checked.push(running)
+      return ['packages/db/migrations/0016_change.sql']
+    },
+  }
+  assert.equal(await rollback(options), 0)
+  assert.deepEqual(checked, [jobs, current])
+  const unsafe = async (running) => (running === current ? 'DROP TABLE x;' : '-- rollback-safe: ok')
+  assert.equal(await rollback({ ...options, migrationSql: unsafe }), 1)
+  // 主 Worker 就是目标提交、jobs 已更新：仍要核对 jobs 带来的迁移
+  assert.equal(
+    await rollback({
+      ...options,
+      runningCommits: async () => [sha, jobs],
+      migrationSql: async () => 'DROP TABLE x;',
+    }),
+    1,
+  )
+})
+
+const at = (...versionIds) => ({
+  versions: versionIds.map((versionId) => ({ versionId, percentage: 100 / versionIds.length })),
+})
+/** 部署记录替身：versions 每项 [说明, 代码哈希] */
+const recordApi = (deployments, versions) => ({
+  recentDeployments: async () => deployments,
+  versionMessage: async (_worker, id) => versions[id][0],
+  versionCodeHash: async (_worker, id) => versions[id][1],
+})
+
+test('线上提交取自当前部署的版本说明；改密钥产生的版本按代码哈希找回原提交', async () => {
+  const running = (...args) => runningCommit(recordApi(...args), 'web-production')
+  assert.equal(
+    await running([at('v1'), at('v0')], { v1: [current, 'h1'], v0: [sha, 'h0'] }),
+    current,
+  )
+  // 改了两次密钥：代码没变，版本说明为空或是 wrangler 自己写的文字
+  const rotated = { v3: [undefined, 'h1'], v2: ['Updated secret "X"', 'h1'], v1: [current, 'h1'] }
+  assert.equal(await running([at('v3'), at('v2'), at('v1')], rotated), current)
+  for (const [deployments, versions, reason] of [
+    [[], {}, /还没有部署/],
+    [[at('v1', 'v0')], { v1: [current, 'h1'], v0: [sha, 'h0'] }, /多个版本在分流/],
+    [[at('v1')], { v1: [undefined, 'h1'] }, /没有对应的提交/],
+    // 从控制台改过代码：不能当成上一个提交，也不能越过它去认更早的
+    [
+      [at('v2'), at('v1'), at('v0')],
+      { v2: [undefined, 'h2'], v1: [current, 'h1'], v0: [sha, 'h2'] },
+      /没有对应的提交/,
+    ],
+  ])
+    await assert.rejects(running(deployments, versions), (error) => {
+      assert.ok(error instanceof ReleaseBlocked)
+      assert.match(error.message, reason)
+      return true
+    })
+})
+
+test('回退门禁命令：健康接口返回 502、503 或连不上时仍按部署记录与真实 git 历史给出结论', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'release-rollback-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const git = (...args) =>
@@ -183,6 +249,13 @@ test('rollback CLI uses real git history from an old checkout without release sc
   git('config', 'user.name', 'Release test')
   git('config', 'user.email', 'release@example.test')
   mkdirSync(join(dir, 'packages/db/migrations'), { recursive: true })
+  for (const app of ['web', 'jobs']) {
+    mkdirSync(join(dir, 'apps', app), { recursive: true })
+    writeFileSync(
+      join(dir, 'apps', app, 'wrangler.jsonc'),
+      `// ${app}\n${JSON.stringify({ env: { production: { name: `acme-${app}-production` } } })}`,
+    )
+  }
   writeFileSync(join(dir, 'packages/db/migrations/0000_base.sql'), 'SELECT 1;')
   git('add', '.')
   git('commit', '-m', 'base')
@@ -198,25 +271,64 @@ test('rollback CLI uses real git history from an old checkout without release sc
   git('add', '.')
   git('commit', '-m', 'unsafe migration')
   const unsafe = git('rev-parse', 'HEAD')
+  git('update-ref', 'refs/remotes/origin/main', unsafe)
+  git('commit', '--allow-empty', '-m', 'not on main')
+  const stray = git('rev-parse', 'HEAD')
   git('checkout', target)
-  const preload = join(dir, 'health.mjs')
+  const preload = join(dir, 'cloudflare.mjs')
   writeFileSync(
     preload,
-    'globalThis.fetch = async () => new Response(JSON.stringify({ version: process.env.RUNNING_SHA }))',
+    `const running = JSON.parse(process.env.RUNNING)
+const json = (result, status = 200) =>
+  new Response(JSON.stringify({ success: status === 200, errors: status === 200 ? [] : [{ code: 10000 }], result }), { status })
+globalThis.fetch = async (input) => {
+  const url = new URL(input)
+  if (url.hostname !== 'api.cloudflare.com') {
+    if (process.env.HEALTH === 'down') throw new TypeError('fetch failed')
+    return new Response('bad gateway', { status: Number(process.env.HEALTH) })
+  }
+  if (process.env.DENY) return json(null, 403)
+  const [, app] = url.pathname.match(/acme-(web|jobs)-production/)
+  if (url.pathname.endsWith('/deployments'))
+    return json({ deployments: [{ id: 'd', versions: [{ version_id: 'v', percentage: 100 }] }] })
+  return json({ id: 'v', annotations: { 'workers/message': running[app] } })
+}`,
   )
   const cli = fileURLToPath(new URL('./check-rollback.mjs', import.meta.url))
-  const invoke = (current) =>
-    spawnSync(process.execPath, ['--import', preload, cli, target], {
+  const invoke = (web, { jobs = web, health = '503', ...env } = {}) => {
+    const result = spawnSync(process.execPath, ['--import', preload, cli, target], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, RUNNING_SHA: current, PRODUCTION_URL: 'https://production.example' },
+      env: {
+        ...process.env,
+        RUNNING: JSON.stringify({ web, jobs }),
+        HEALTH: health,
+        PRODUCTION_URL: 'https://production.example',
+        CLOUDFLARE_API_TOKEN: 'secret-token',
+        CLOUDFLARE_ACCOUNT_ID: 'secret-account',
+        ...env,
+      },
     })
-  const allowed = invoke(safe)
-  assert.equal(allowed.status, 0, allowed.stderr)
-  assert.match(allowed.stderr, /0001_safe.sql/)
-  const rejected = invoke(unsafe)
-  assert.equal(rejected.status, 1, rejected.stderr)
-  assert.match(rejected.stderr, /0002_unsafe.sql lacks -- rollback-safe/)
+    assert.doesNotMatch(result.stderr, /secret-/)
+    return result
+  }
+  for (const health of ['502', '503', 'down']) {
+    const allowed = invoke(safe, { health })
+    assert.equal(allowed.status, 0, allowed.stderr)
+    assert.match(allowed.stderr, /0001_safe.sql/)
+  }
+  for (const [result, reason] of [
+    [invoke(unsafe), /0002_unsafe.sql lacks -- rollback-safe/],
+    [invoke(target, { jobs: unsafe }), /0002_unsafe.sql lacks -- rollback-safe/],
+    [invoke(stray), /不在 main 的历史上/],
+    [invoke('f'.repeat(40)), /不在 main 的历史上/],
+    [invoke('手工部署'), /没有对应的提交/],
+    [invoke(safe, { DENY: '1' }), /HTTP 403.*Workers Scripts Read/],
+    [invoke(safe, { CLOUDFLARE_API_TOKEN: '' }), /需要 CLOUDFLARE_API_TOKEN/],
+  ]) {
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, reason)
+  }
 })
 
 // ---------- 读取运行记录：按 head_sha、逐页读完、不用 status=success 筛选 ----------

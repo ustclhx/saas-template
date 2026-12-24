@@ -64,7 +64,7 @@ pnpm deploy:resources --env staging --apply       # 带预发的项目：创建�
   | 只读核对 | [Zone](https://developers.cloudflare.com/api/zones/methods/list/)、[DNS 记录](https://developers.cloudflare.com/api/dns/records/methods/list/) | Zone · Zone · Read、Zone · DNS · Read | 只在公开域名还没有归任何 Worker 时（首次上线、新增域名） |
   | 写入域名 | 部署带自定义域名的 Worker：前置每次发布，以及退回旧结构时的 web。归属没有变化时 wrangler 也会提交一次域名（4.146.0 源码 `publishCustomDomains`） | Account · Workers Scripts · Write，另加每个涉及的 Zone 的 Zone · Workers Routes · Write | 每次，含日常发布 |
 
-  只有 Workers Routes Read 的令牌能通过核对，却会在上传代码之后才因为改不了域名而失败，所以发布令牌一律给 Write。
+  只有 Workers Routes Read 的令牌能通过核对，却会在上传代码之后才因为改不了域名而失败，所以发布令牌一律给 Write。退回没有前置的旧提交时，核对同样读这些接口，需要的权限相同。流水线在迁移数据库之前运行这些只读核对，缺读取权限会当场停下；缺 Write 查不出来，换令牌后要自己核对一次。
 
   **域名被跳转规则先截走**：发布提示某个域名没有前置标识，而它在 Cloudflare 的跳转规则（Rules › Redirect Rules）里先被跳走时，先弄清那条规则是谁的、还要不要：
   1. 主域，或本应由前置处理的域名：停用那条规则或让它不再匹配这个域名，然后重跑发布。
@@ -455,7 +455,7 @@ tag:   发布门禁 → production 审批 → 核对生产域名 → 解析部�
 <!-- staging-only:start -->
 **staging 自动发布**（只在模板与保留预发的项目中存在）：`.github/workflows/deploy-staging.yml` 跟随 main 上成功的 `CI`，检出该次 CI 的提交；也可在 main 上手动触发 `workflow_dispatch`。手动发布复用生产 CI 门禁：目标 SHA 必须有本仓库 main 上成功的 `CI` push 运行。仓库变量 `RELEASE_PHASE` 仅接受 `testing|live`，未设置按 `live`；`testing` 可绕过 CI，上线后仅手动选择 `bypass=hotfix` 并填写非空 `reason` 才能绕过。每次绕过都会输出 warning 与 Job Summary，记录类型、原因和触发人。发布使用 GitHub `staging` environment，`staging-deploy` concurrency 串行执行且不取消进行中的运行。PR 的 `ci.yml` 不引用 staging secrets，只操作临时 CI 数据库。
 
-发布顺序为 install → 解析部署资源（`--apply`）→ Neon 迁移 → 构建 jobs 与 web → Sentry release / source map 上传 → 部署 jobs → 部署 web → 健康检查 → Playwright `staging` 项目 → finalize release。release 与两个 Worker 的 `APP_VERSION` 均为所检出提交的完整 SHA（`workflow_run.head_sha`，手动运行时为 `github.sha`），与 `/api/health.version` 一致。迁移通过 environment 的 `STAGING_MIGRATION_DATABASE_URL` 直连 Neon，以 `migrator` 执行；Cloudflare 认证使用 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。健康检查每 5 秒轮询、最多 3 分钟，要求 200、`db.status=up`、`version` 等于目标 SHA；之后用 Chromium 检查首页、定价与一次随机邮箱注册。任一步失败即停止发布；资源解析失败时不迁移、不部署。解析脚本取自 main 的发布工具（与迁移脚本相同），以 `--root` 指向所检出的提交，只注入 Cloudflare 凭据。
+发布顺序为 install → 解析部署资源（`--apply`）→ 核对域名归属与运行位置 → Neon 迁移 → 构建 jobs 与 web → Sentry release / source map 上传 → 部署 jobs → 主 Worker 与前置（先后由 `deploy-web.mjs` 决定，每步确认健康）→ 线上版本核对 → Playwright `staging` 项目 → finalize release。release 与两个 Worker 的 `APP_VERSION` 均为所检出提交的完整 SHA（`workflow_run.head_sha`，手动运行时为 `github.sha`），与 `/api/health.version` 一致。迁移通过 environment 的 `STAGING_MIGRATION_DATABASE_URL` 直连 Neon，以 `migrator` 执行；Cloudflare 认证使用 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。健康检查每 5 秒轮询、最多 3 分钟，要求 200、`db.status=up`、`version` 等于目标 SHA；之后用 Chromium 检查首页、定价与一次随机邮箱注册。任一步失败即停止发布；资源解析失败时不迁移、不部署。解析脚本取自 main 的发布工具（与迁移脚本相同），以 `--root` 指向所检出的提交，只注入 Cloudflare 凭据。
 <!-- staging-only:end -->
 production 在 deploy job 的构建前运行同一脚本的只读 plan，缺资源即失败；回滚到本功能之前的 tag 时脚本仍来自 main，旧 tag 的 web 按其 `wrangler.jsonc` 构建。
 
@@ -502,9 +502,9 @@ pnpm --filter @saas/web test:e2e:smoke
 
 **迁移原则**：只做向后兼容的变更（先加字段/表 → 部署代码 → 再删旧字段），保证 web/jobs 滚动发布期间新旧代码都能运行。staging 与 production 共用 `node scripts/production/migrate.mjs`，强制 `lock_timeout=5s`、`statement_timeout=15min`；锁超时后停止部署。CI 用固定版本 `squawk-cli` 检查相对 base 新增的 SQL；例外必须用 squawk ignore 注释并在同一行说明原因，不修改历史 SQL 来隐藏风险。
 
-Cloudflare 回滚先读取生产 `/api/health.version`，逐条检查当前版本相对目标 tag 新增的迁移。只有每条都声明 `-- rollback-safe: <旧代码仍兼容的具体原因>` 才允许回滚，否则向前修复。该声明只说明 Worker 回退兼容性，不表示 SQL 可以反向执行。新迁移由协调者合并后统一生成并判断；worker 不生成迁移。
+Cloudflare 回滚先从 Cloudflare 的部署记录认出线上 jobs 与主 Worker 各是哪个提交（健康接口不通时也能判断），逐条检查它们相对目标 tag 新增的迁移；认不出就停。只有每条都声明 `-- rollback-safe: <旧代码仍兼容的具体原因>` 才允许回滚，否则向前修复。该声明只说明 Worker 回退兼容性，不表示 SQL 可以反向执行。新迁移由协调者合并后统一生成并判断；worker 不生成迁移。
 
-**生产部署顺序**：门禁 → production environment 审批 → 核对生产域名（不合格在迁移前停下）→ 构建 `apps/jobs` 与 `apps/web` → source map 上传 → 迁移 → jobs → web → 健康完整 SHA → 线上版本核对 → 只读冒烟。构建失败不执行迁移。线上版本核对（`scripts/deploy/verify-activation.mjs`，只读 Cloudflare API）要求 web 与 jobs 的当前部署都只有这次上传的一个版本且占 100%，web `/api/health.workerVersionId`（`version_metadata` 绑定 `CF_VERSION_METADATA`，只回报版本 ID）与控制面一致；边缘传播有限次重试且有总时限，令牌被拒直接失败；回滚到还没有该绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面（完整提交仍由健康检查核对）。生产仍要求 main 历史与审批（仓库带预发时另要求 staging 发布成功），CI 绕过不影响这些要求。`RELEASE_PHASE=live` 必须配置 Sentry DSN 与上传配置，`testing` 缺失仅在 warning 与摘要中提示。详见 [生产发布 runbook](./runbooks/production-neon.md#7-发布与回滚)。
+**生产部署顺序**：门禁 → production environment 审批 → 核对生产域名 → 解析部署资源 → 核对域名归属与运行位置（以上不合格都在迁移前停下）→ 构建 `apps/jobs` 与 `apps/web`（含前置 Worker）→ source map 上传 → 迁移 → jobs → 主 Worker 与前置（先后由 `deploy-web.mjs` 决定，每步确认健康）→ 线上版本核对 → 只读冒烟。构建失败不执行迁移。线上版本核对（`scripts/deploy/verify-activation.mjs`，只读 Cloudflare API）要求 jobs、主 Worker 与前置的当前部署都只有这次上传的一个版本且占 100%，web `/api/health.workerVersionId`（`version_metadata` 绑定 `CF_VERSION_METADATA`，只回报版本 ID）与控制面一致；边缘传播有限次重试且有总时限，令牌被拒直接失败；回滚到还没有该绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面（完整提交仍由健康检查核对）。生产仍要求 main 历史与审批（仓库带预发时另要求 staging 发布成功），CI 绕过不影响这些要求。`RELEASE_PHASE=live` 必须配置 Sentry DSN 与上传配置，`testing` 缺失仅在 warning 与摘要中提示。详见 [生产发布 runbook](./runbooks/production-neon.md#7-发布与回滚)。
 
 ## 6. 安全清单
 

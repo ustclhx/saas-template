@@ -37,7 +37,8 @@
         "!dist/**",
         "!.output/**",
         "!src/server/cloudflare/**",
-        "!wrangler.jsonc"
+        "!wrangler.jsonc",
+        "!wrangler.front.jsonc"
       ],
       "outputs": [".output/**"],
       "env": ["APP_VERSION"]

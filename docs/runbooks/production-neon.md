@@ -278,7 +278,7 @@ wrangler 无法创建 API token（无对应命令，OAuth 可选范围不含 API
 
 仓库变量 `RELEASE_PHASE` 仅取 `testing` 或 `live`，未设置按 `live`。测试阶段可以绕过 CI；正式上线后只有紧急修复可绕过。CI 必须是本仓库 `main` 分支上同一完整 SHA 的成功 `CI` push 运行，PR 检查不算。生产始终要求目标 tag 的提交在 main 历史上并经 `production` environment 审批；仓库带预发（`deploy-staging.yml` 与 web / jobs 两份 `env.staging` 齐全；只有一部分时门禁报错）时还要求该提交已成功发布 staging。这些条件不能绕过。新项目不带预发，首次正式发布在 `testing` 阶段进行，按 [上线卡点](launch-gate.md#正式环境首次上线核对) 逐条核对后再切 `live`。
 
-正常发布：对已验证的提交推送 `v*` tag。批准后先核对生产域名（自定义域名、`APP_URL` 与 `PRODUCTION_URL` 一致且不是占位值），再只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署 web、校验 `/api/health` 完整 SHA，再核对线上版本（`scripts/deploy/verify-activation.mjs`：web 与 jobs 当前部署都只有这次上传的版本、占 100%，`/api/health.workerVersionId` 与控制面一致，最多 6 次、总时限 2 分钟，令牌被拒直接失败），最后执行只读 Playwright 冒烟。核对失败时按日志的「排查」提示处理：多个版本分流说明有人做过灰度没收尾，版本不符说明部署后又被别的部署覆盖，健康接口不一致先看自定义域名是否绑到了别的 Worker；查清后重跑本次发布或按下文回滚。回滚到还没有 `version_metadata` 绑定的旧 tag 时，核对不探测健康接口的 Worker 版本字段（边缘上可能还是上一版回报的 ID，会误报），只核对控制面，并在日志留一条 warning；旧 tag 的完整提交照常由健康检查核对。两个构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
+正常发布：对已验证的提交推送 `v*` tag。批准后先核对生产域名（自定义域名、`APP_URL` 与 `PRODUCTION_URL` 一致且不是占位值），再只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），核对域名归属与运行位置，再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署主 Worker 与前置（`scripts/deploy/deploy-web.mjs` 按域名归属决定先后，每步校验 `/api/health` 完整 SHA），再核对线上版本（`scripts/deploy/verify-activation.mjs`：jobs、主 Worker 与前置当前部署都只有这次上传的版本、占 100%，`/api/health.workerVersionId` 与控制面一致，最多 6 次、总时限 2 分钟，令牌被拒直接失败），最后执行只读 Playwright 冒烟。核对失败时按日志的「排查」提示处理：多个版本分流说明有人做过灰度没收尾，版本不符说明部署后又被别的部署覆盖，健康接口不一致先看自定义域名是否绑到了别的 Worker；查清后重跑本次发布或按下文回滚。回滚到还没有 `version_metadata` 绑定的旧 tag 时，核对不探测健康接口的 Worker 版本字段（边缘上可能还是上一版回报的 ID，会误报），只核对控制面，并在日志留一条 warning；旧 tag 的完整提交照常由健康检查核对。构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
 
 手动操作从 **main 的当前工作流** 运行并指定目标 tag，避免旧 tag 自带的旧工作流缺少新检查。`production` environment 的 deployment branches/tags 需同时允许 `main` 与 `v*`，保留必需审批人。维护者应先确认目标 tag 与摘要中的解析 SHA 一致。
 
@@ -295,7 +295,11 @@ gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z -f bypass=hotfix 
 
 每次 CI 绕过都有 `::warning` 和 Job Summary，记录 `testing` 或 `hotfix` 类型、原因及 `github.actor`。testing 未填写原因时摘要会使用测试阶段说明；live 的 hotfix 原因必须非空。不得把 testing 长期当作上线后的发布通道。
 
-回滚 dispatch 读取当前生产 `/api/health.version`，比较当前版本与目标 tag 的迁移文件。每条新增迁移必须在**当前生产提交**中有 `-- rollback-safe: <具体原因>`，否则部署前失败并改为向前修复。只新增表、可空列等且旧代码仍兼容时才能标注；删除/改名字段、增加旧写入无法满足的非空约束等不得标注。旧生产提交未带声明时会保守阻止跨迁移回滚；后来补注释不会追溯改变旧提交。历史 `0003`（变更约束）、`0004`（原非空列可为 null）与 `0009`（撤销权限）未声明安全，禁止自动跨越。该检查只允许回退 Worker，schema 与数据不回退；数据恢复按 [restore](restore.md)。
+回滚 dispatch 从 Cloudflare 的部署记录认出线上 jobs 与主 Worker 各是哪个提交，不读健康接口，所以 `/api/health` 返回 502、503 时也能回滚。流水线上传时把完整提交写进版本说明；改密钥产生的新版本没有提交，按代码哈希找回原提交（[版本说明](https://developers.cloudflare.com/api/workers/versions/methods/get/)、[代码哈希](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/versions/methods/get/)，2026-12-24 核对接口文档，未在真账号验证）。以下情形停止并写明原因，改为推送新的 `v*` 标签向前修复：有多个版本分流、线上版本不是流水线部署的、提交不在 main 历史上、令牌读不到。发布停在半路时两个 Worker 可能是不同的提交，逐个核对。
+
+首次切换到前置 Worker 之前，先发布过一个域名写在 web 配置里、仍由主 Worker 直接服务的 tag，它就是可以退回的目标；没有声明公开域名的旧 tag 拿不回域名，流水线会在迁移前停下。
+
+门禁比较线上提交与目标 tag 的迁移文件。每条新增迁移必须在**当前生产提交**中有 `-- rollback-safe: <具体原因>`，否则部署前失败并改为向前修复。只新增表、可空列等且旧代码仍兼容时才能标注；删除/改名字段、增加旧写入无法满足的非空约束等不得标注。旧生产提交未带声明时会保守阻止跨迁移回滚；后来补注释不会追溯改变旧提交。历史 `0003`（变更约束）、`0004`（原非空列可为 null）与 `0009`（撤销权限）未声明安全，禁止自动跨越。该检查只允许回退 Worker，schema 与数据不回退；数据恢复按 [restore](restore.md)。
 
 各环境共用 `node scripts/production/migrate.mjs`，连接启动参数强制 `lock_timeout=5s`、`statement_timeout=15min`，避免等锁长期阻塞。CI 以固定版本 `squawk-cli@2.67.0` 检查相对 base 新增的迁移，危险 SQL 会阻断 PR。依赖来源核对为 [sbdchd/squawk 官方仓库](https://github.com/sbdchd/squawk) 的 [npm 包 squawk-cli](https://www.npmjs.com/package/squawk-cli)，该版本 publisher 为 `sbdchd`，maintainers 为 `sbdchd` / `cdignam`。例外按 [原生 ignore 语法](https://squawkhq.com/docs/cli/) 在同一行写原因，例如下列空表上的已评审索引；迁移在事务内执行，`CONCURRENTLY` 需要另行规划，不盲目照搬建议。不要为回滚执行反向 SQL。
 

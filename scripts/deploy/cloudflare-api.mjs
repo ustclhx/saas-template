@@ -24,6 +24,9 @@
  * - 版本详情：https://developers.cloudflare.com/api/workers/versions/methods/get/
  *   GET /workers/workers/{名称}/versions/{版本 ID}，placement 为该版本的运行位置，没有设置时不返回该字段。
  *   以上两项代替官方已标为停用的 /workers/scripts/{名称}/subdomain 与 /settings。
+ *   annotations["workers/message"] 是上传这个版本时的说明，流水线写的是完整提交。
+ * - 版本的代码哈希：https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/versions/methods/get/
+ *   GET /workers/scripts/{名称}/versions/{版本 ID}，resources.script.etag 为脚本内容的哈希；上一项接口不返回它。
  * - Zone 路由：https://developers.cloudflare.com/api/workers/routes/methods/list/
  *   GET /zones/{zone_id}/workers/routes，result 为数组（pattern、script）；需要该 Zone 的 Workers Routes Read 或 Write。
  *   路由优先于同名的自定义域名：https://developers.cloudflare.com/workers/configuration/routing/routes/
@@ -244,6 +247,23 @@ export function createCloudflareApi({
     throw malformed(kind, 'list', `分页超过 ${MAX_PAGES} 页`)
   }
 
+  const deployment = (item) => {
+    if (
+      !Array.isArray(item?.versions) ||
+      !item.versions.every(
+        (version) => isText(version?.version_id) && Number.isFinite(version.percentage),
+      )
+    )
+      throw malformed('deployment', 'list')
+    return {
+      id: item.id,
+      versions: item.versions.map((version) => ({
+        versionId: version.version_id,
+        percentage: version.percentage,
+      })),
+    }
+  }
+
   const domains = async (query, options, matches) =>
     (
       await readList(
@@ -309,22 +329,42 @@ export function createCloudflareApi({
       )
       const deployments = payload.result?.deployments
       if (!Array.isArray(deployments)) throw malformed('deployment', 'list')
-      const [current] = deployments
-      if (!current) return null
-      if (
-        !Array.isArray(current.versions) ||
-        !current.versions.every(
-          (item) => isText(item?.version_id) && Number.isFinite(item.percentage),
-        )
+      return deployments.length ? deployment(deployments[0]) : null
+    },
+
+    /** 最近的部署，新的在前，第一项承接流量；只取一页（接口上限 100 条）。 */
+    async recentDeployments(scriptName, options) {
+      const { result } = await read(
+        'deployment',
+        'list',
+        `/workers/scripts/${encodeURIComponent(scriptName)}/deployments?per_page=100`,
+        options,
       )
-        throw malformed('deployment', 'list')
-      return {
-        id: current.id,
-        versions: current.versions.map((item) => ({
-          versionId: item.version_id,
-          percentage: item.percentage,
-        })),
-      }
+      if (!Array.isArray(result?.deployments)) throw malformed('deployment', 'list')
+      return result.deployments.map(deployment)
+    },
+
+    /** 上传某个版本时写的说明；没有写时为 undefined。 */
+    async versionMessage(name, versionId, options) {
+      const { annotations } = await readObject(
+        'version',
+        `/workers/workers/${encodeURIComponent(name)}/versions/${encodeURIComponent(versionId)}`,
+        options,
+        (item) =>
+          item.id === versionId && (item.annotations === undefined || isRecord(item.annotations)),
+      )
+      return annotations?.['workers/message']
+    },
+
+    /** 某个版本的代码哈希：只改密钥产生的新版本与原版本相同。 */
+    async versionCodeHash(scriptName, versionId, options) {
+      const { resources } = await readObject(
+        'version',
+        `/workers/scripts/${encodeURIComponent(scriptName)}/versions/${encodeURIComponent(versionId)}`,
+        options,
+        (item) => item.id === versionId && isText(item.resources?.script?.etag),
+      )
+      return resources.script.etag
     },
 
     /** 自定义域名当前归哪个 Worker；没有归属时为 null。 */
