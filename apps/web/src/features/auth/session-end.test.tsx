@@ -5,7 +5,13 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode, startTransition, useLayoutEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
-import { baseLocale, type Locale, overwriteGetLocale } from '../../paraglide/runtime.js'
+import {
+  baseLocale,
+  type Locale,
+  locales,
+  localizeHref,
+  overwriteGetLocale,
+} from '../../paraglide/runtime.js'
 import { MessageFeedback } from '../ai/chat-extras.tsx'
 import { ChatSession } from '../ai/chat-session.ts'
 import { LANGUAGE_PAIRS, otherLocale } from '../i18n/test-locales.ts'
@@ -382,7 +388,13 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     ['/app/u-1/billing?tab=a', '/app/u-1/billing?tab=a'],
     ['/app/u-1?returnTo=%2Fapp%2Fu-1', '/app/u-1?returnTo=%2Fapp%2Fu-1'],
     [invitation, invitation],
-  ])('放行合法的应用区与邀请回跳：%s', (target, expected) => {
+    ['/gallery/misty-lake', '/gallery/misty-lake'],
+    // 做同款与举报：登录后回到原页，各语言前缀保留
+    ...locales.map((locale) => {
+      const path = localizeHref('/gallery/remix/misty-lake', { locale })
+      return [path, path]
+    }),
+  ])('放行合法的应用区、画廊与邀请回跳：%s', (target, expected) => {
     expect(signInDestination(`?redirect=${encodeURIComponent(target)}`)).toBe(expected)
   })
 
@@ -397,6 +409,11 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     '/account-evil',
     '/pricing',
     '/admin',
+    '/gallery-evil/x',
+    '/gallery/../admin',
+    '/gallery/%2fadmin',
+    '/xx/gallery/remix/misty-lake',
+    '//evil.example/gallery/x',
     '/app/u-1\r\nSet-Cookie: a=1',
     '/app/u-1#notifications',
     '/app/%2fadmin',
@@ -406,7 +423,7 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     '/app/u-1%1f',
     '/app/u-1%7f',
     `${invitation}&next=https://evil.example`,
-  ])('拒绝非法或越出应用区的回跳：%s', (bad) => {
+  ])('拒绝非法或越出允许范围的回跳：%s', (bad) => {
     expect(signInDestination(`?redirect=${encodeURIComponent(bad)}`)).toBe(AFTER_SIGN_IN_PATH)
   })
 

@@ -7,7 +7,9 @@ import {
   organizationClient,
   twoFactorClient,
 } from 'better-auth/client/plugins'
+import { templateConfig } from '../../server/template-config.ts'
 import { forgetSignedIn } from '../i18n/home-locale.ts'
+import { localePrefix } from '../i18n/locale-url.ts'
 
 /**
  * 浏览器端的 Better Auth 客户端（接口挂在同源的 /api/auth/*）。
@@ -102,7 +104,15 @@ function hasControlChar(value: string): boolean {
   return false
 }
 
-/** 校验回跳路径：只允许 /account、/app 或 /app/...（可带查询串），拒绝协议、//、\、控制字符、编码分隔符与片段 */
+/** 公开画廊（studio 插件的 /gallery/...）：做同款与举报登录后回到原页，可带已启用语言的前缀 */
+const GALLERY_PREFIXES = [
+  '/gallery/',
+  ...(templateConfig.i18n.enabled
+    ? templateConfig.i18n.locales.map((locale) => `/${localePrefix(locale)}/gallery/`)
+    : []),
+]
+
+/** 校验回跳路径：只允许 /account、/app、/app/... 与画廊 /gallery/...（可带查询串），拒绝协议、//、\、控制字符、编码分隔符与片段 */
 function safeAppDestination(redirect: string): string | null {
   if (!redirect.startsWith('/') || redirect.startsWith('//')) return null
   if (redirect.includes('\\') || redirect.includes('#') || hasControlChar(redirect)) return null
@@ -116,7 +126,13 @@ function safeAppDestination(redirect: string): string | null {
   }
   if (url.origin !== REDIRECT_ORIGIN) return null
   if (ENCODED_AMBIGUOUS_PATH.test(url.pathname)) return null
-  if (url.pathname !== '/account' && url.pathname !== '/app' && !url.pathname.startsWith('/app/'))
+  const { pathname } = url
+  if (
+    pathname !== '/account' &&
+    pathname !== '/app' &&
+    !pathname.startsWith('/app/') &&
+    !GALLERY_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+  )
     return null
   return `${url.pathname}${url.search}`
 }
@@ -129,7 +145,7 @@ export function signInDestination(search: string): string {
   return safeAppDestination(redirect) ?? AFTER_SIGN_IN_PATH
 }
 
-/** 回到应用区或帐户页时接回登录页地址末尾的片段（#…）；片段不放进 redirect 查询参数 */
+/** 回到应用区、帐户页或画廊时接回登录页地址末尾的片段（#…）；片段不放进 redirect 查询参数 */
 export function signInCallbackURL() {
   const destination = signInDestination(window.location.search)
   const hash = window.location.hash ?? ''
