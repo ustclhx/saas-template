@@ -18,6 +18,8 @@ test('public pricing describes unavailable payments without a checkout success',
   page,
 }) => {
   await page.goto('/pricing')
+  // 套餐由页面脚本读取：开发服务器首次编译可能要几十秒，先等脚本就绪
+  await hydrated(page)
   // 首屏标题随套餐分组变化（订阅与积分包 / 只有订阅 / 只有积分包），只断言 h1 存在
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   await expect(page.getByRole('heading', { name: message('pricing_page_faq_title') })).toBeVisible()
@@ -26,7 +28,8 @@ test('public pricing describes unavailable payments without a checkout success',
     page
       .getByText(message('pricing_page_payments_unavailable'), { exact: false })
       .or(page.getByRole('heading', { name: message('pricing_page_empty_title') })),
-  ).toBeVisible()
+    // 冷缓存时要等后台刷新后重读
+  ).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('button', { name: /checkout|pay now/i })).toHaveCount(0)
 })
 

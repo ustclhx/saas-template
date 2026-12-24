@@ -54,7 +54,7 @@ async function openPricing() {
 const offers = () =>
   [...document.querySelectorAll('script[type="application/ld+json"]')]
     .map((script) => JSON.parse(script.textContent ?? '{}'))
-    .filter((data) => data['@type'] === 'Product')
+    .filter((data) => 'offers' in data)
 const empty = () => screen.queryByRole('heading', { name: m.pricing_page_empty_title() })
 const skeleton = () => screen.queryByRole('status', { name: m.pricing_page_loading() })
 

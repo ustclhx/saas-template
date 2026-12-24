@@ -90,6 +90,7 @@ test('定价页有站点导航，CTA 未登录经登录页；首页 CTA 到注�
   await expect(page.locator('header nav')).toBeVisible()
   await expect(page.locator('footer')).toBeVisible()
   // 套餐在页面打开后才读取，等加载态结束再找购买入口
+  await hydrated(page)
   await expect(page.getByRole('status', { name: message('pricing_page_loading') })).toHaveCount(0, {
     timeout: 20_000,
   })
