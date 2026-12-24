@@ -220,19 +220,45 @@ describe('健康接口的前置标识', () => {
     },
   )
 
-  it('主 Worker 调不通、闸门跳转或出错、项目钩子改写时也带', async () => {
-    const commit = async (url = health) =>
-      (await call(url, forged)).headers.get(FRONT_COMMIT_HEADER)
+  it('主 Worker 调不通、闸门跳转、项目钩子改写时也带，一律不缓存', async () => {
+    const commit = async (url = health) => {
+      const { headers } = await call(url, forged)
+      expect(headers.get('cache-control')).toBe('no-store')
+      return headers.get(FRONT_COMMIT_HEADER)
+    }
     main.mockRejectedValue(new Error('down'))
     expect(await commit()).toBe('commit-sha')
     project.finalizeResponse.mockImplementation((_request, response) =>
-      withResponseHeaders(response, { [FRONT_COMMIT_HEADER]: 'hook' }),
+      withResponseHeaders(response, {
+        [FRONT_COMMIT_HEADER]: 'hook',
+        'cache-control': 'public, max-age=60',
+      }),
     )
     expect(await commit()).toBe('commit-sha')
     project.gateProjectRequest.mockReturnValue(Response.redirect(health, 301))
     expect(await commit('https://www.a.example/api/health')).toBe('commit-sha')
-    project.gateProjectRequest.mockRejectedValue(new Error('gate'))
-    expect(await commit()).toBe('commit-sha')
+  })
+
+  it.each<[string, () => void]>([
+    ['闸门抛错', () => project.gateProjectRequest.mockRejectedValue(new Error('gate'))],
+    [
+      '闸门自己给 500',
+      () =>
+        project.gateProjectRequest.mockReturnValue(
+          new Response('x', { status: 500, headers: forged.headers }),
+        ),
+    ],
+    ['静态查找抛错', () => assets.mockRejectedValue(new Error('assets'))],
+    [
+      '项目钩子把正常响应改成 500',
+      () => project.finalizeResponse.mockReturnValue(new Response('x', { status: 500 })),
+    ],
+  ])('前置自己出错时不带，也不缓存：%s', async (_name, fail) => {
+    fail()
+    const response = await call(health, forged)
+    expect(response.status).toBe(500)
+    expect(response.headers.has(FRONT_COMMIT_HEADER)).toBe(false)
+    expect(response.headers.get('cache-control')).toBe('no-store')
   })
 
   it('其他地址不带', async () => {

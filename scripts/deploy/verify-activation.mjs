@@ -373,7 +373,7 @@ export function declaresVersionMetadata(configText) {
  * 核对通过后报告主 Worker 实际在哪个机房执行、查库多久。只警告不失败：
  * cf-placement 官方说明将来可能取消（https://developers.cloudflare.com/workers/configuration/placement/ ，2026-12-24 核对），
  * 查库耗时也会受数据库休眠影响。
- * 只统计 HTTP 200 且版本 ID 是 `versionId`（本次部署的主 Worker）的样本。返回要写进摘要的行。
+ * 只统计 HTTP 200、数据库可用且版本 ID 是 `versionId`（本次部署的主 Worker）的样本。返回要写进摘要的行。
  */
 export async function reportRuntime({
   healthUrl,
@@ -394,12 +394,17 @@ export async function reportRuntime({
         headers: { 'cache-control': 'no-cache' },
       })
       const body = await response.json()
-      if (response.status !== 200 || body?.workerVersionId !== versionId) continue
+      if (
+        response.status !== 200 ||
+        body?.db?.status !== 'up' ||
+        body.workerVersionId !== versionId
+      )
+        continue
       const colo = /^(?:remote|local)-([A-Z]{3})$/.exec(
         response.headers.get('cf-placement') ?? '',
       )?.[1]
       if (colo) colos.add(colo)
-      const latency = body.db?.latencyMs
+      const latency = body.db.latencyMs
       if (Number.isFinite(latency)) latencies.push(latency)
     } catch {
       // 单次失败只少一个样本；不输出网络异常与响应正文
@@ -437,19 +442,26 @@ const USAGE =
  * 几个输出文件指向同一份也报错。返回 { values } 或 { error }。
  */
 export function parseCliArgs(args) {
-  const { values, tokens } = parseArgs({
-    args,
-    tokens: true,
-    options: {
-      jobs: { type: 'string' },
-      web: { type: 'string' },
-      front: { type: 'string' },
-      health: { type: 'string' },
-      'web-config': { type: 'string' },
-      root: { type: 'string' },
-      sha: { type: 'string' },
-    },
-  })
+  let parsed
+  try {
+    parsed = parseArgs({
+      args,
+      tokens: true,
+      options: {
+        jobs: { type: 'string' },
+        web: { type: 'string' },
+        front: { type: 'string' },
+        health: { type: 'string' },
+        'web-config': { type: 'string' },
+        root: { type: 'string' },
+        sha: { type: 'string' },
+      },
+    })
+  } catch {
+    // 解析异常会带原参数，不回显
+    return { error: USAGE }
+  }
+  const { values, tokens } = parsed
   const seen = new Set()
   for (const token of tokens) {
     if (token.kind !== 'option') continue

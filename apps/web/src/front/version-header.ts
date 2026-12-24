@@ -3,7 +3,7 @@ export const FRONT_VERSION_HEADER = 'x-front-version'
 
 /**
  * 前置在 `/api/health` 的响应上带的标识，值只有构建提交。发布脚本凭它确认某个域名确实由前置处理，
- * 主 Worker 不可用时也有；名字与发布脚本（scripts/deploy/release-target.mjs）里的一致。
+ * 主 Worker 不可用时也有，前置自己出错时没有（那时要先修前置）；名字与发布脚本（scripts/deploy/release-target.mjs）里的一致。
  */
 export const FRONT_COMMIT_HEADER = 'x-front-commit'
 

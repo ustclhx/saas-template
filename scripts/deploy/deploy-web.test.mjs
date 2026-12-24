@@ -41,7 +41,10 @@ const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers })
 
 /** 目标检出：源配置、资源解析结果与构建产物。`legacy` 时没有前置文件，域名在 web。 */
-function checkout(t, { legacy = false, placement = EAST, main = {}, front = {}, dist = {} } = {}) {
+function checkout(
+  t,
+  { legacy = false, placement = EAST, main = {}, front = {}, dist = {}, frontDist = {} } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-web-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const web = join(root, 'apps', 'web')
@@ -69,7 +72,7 @@ function checkout(t, { legacy = false, placement = EAST, main = {}, front = {}, 
       ...front,
     }
     write('wrangler.front.jsonc', { name: 'web-front', env: { production: frontSection } })
-    write(FRONT_DIST, frontSection)
+    write(FRONT_DIST, { ...frontSection, ...frontDist })
   }
   return root
 }
@@ -93,7 +96,7 @@ const daily = () => ({
 /**
  * 模拟的 Cloudflare 账号与公开网站。每个域名分开记录控制面归属 `owner` 与边缘上实际回应的 `serves`，两者可以不同。
  * `workers` 每项 { sha, versionId, legacy, placement, down, crashed }：legacy 为旧结构的主 Worker（自己做闸门，不认识前置），
- * down 为数据库不可用，crashed 为脚本起不来。`lag` 列出部署后边缘迟迟不切的域名；`onRead(path, state)` 在每次只读请求前调用。
+ * down 为数据库不可用，crashed 为脚本起不来，gateBroken 为前置的项目闸门抛错（前置回 500，不带标识）。`lag` 列出部署后边缘迟迟不切的域名；`onRead(path, state)` 在每次只读请求前调用。
  */
 function world({
   domains = {},
@@ -108,6 +111,7 @@ function world({
   health = {},
   onRead = () => {},
   reply = () => undefined,
+  respond = (_hostname, response) => response,
 } = {}) {
   const state = {
     domains: structuredClone(domains),
@@ -118,6 +122,7 @@ function world({
   const calls = []
   const deploys = []
   const exposed = []
+  const probes = new Set()
   let sequence = 0
   const ok = (result, info) =>
     json({ success: true, errors: [], result, ...(info && { result_info: info }) })
@@ -127,7 +132,7 @@ function world({
   function healthOf(hostname) {
     const name = state.domains[hostname]?.serves
     const entry = state.workers[name]
-    if (!entry || entry.crashed) return json({}, 500)
+    if (!entry || entry.crashed || entry.gateBroken) return json({}, 500)
     const viaFront = name === FRONT
     const mark = viaFront ? { 'x-front-commit': entry.sha } : {}
     // 闸门在前置和旧主 Worker 里都有：www 跳到主域同一地址
@@ -154,14 +159,20 @@ function world({
 
   async function fetch(input, init = {}) {
     const url = new URL(input)
-    if (url.hostname !== 'api.cloudflare.com') return healthOf(url.hostname)
+    if (url.hostname !== 'api.cloudflare.com') {
+      if (url.search) {
+        assert.equal(probes.has(url.search), false, '每次探测要换查询参数')
+        probes.add(url.search)
+      }
+      return respond(url.hostname, healthOf(url.hostname))
+    }
     const path = url.pathname.replace('/client/v4', '').replace(/^\/accounts\/[^/]+/, '')
     assert.equal(init.method ?? 'GET', 'GET', '只允许只读请求')
     assert.ok(init.signal, `${path} 没有时限`)
     calls.push(path)
     onRead(path, state)
     if (deny?.test(path)) return json({ success: false, errors: [{ code: 10000 }] }, 403)
-    const custom = reply(path)
+    const custom = reply(path, url)
     if (custom) return custom
     const [, name, versionId] =
       path.match(/^\/workers\/workers\/([^/]+)(?:\/versions\/(.+))?$/) ?? []
@@ -323,13 +334,16 @@ test('首次切换：先前置后主 Worker，逐域确认', async (t) => {
   assert.deepEqual(Object.values(sim.state.domains), [at(FRONT), at(FRONT)])
 })
 
-test('主域已切、www 仍由旧主跳到主域：停下说明是哪个域名和两种可能；边缘切完后重跑走完', async (t) => {
+test('主域已切、www 仍由旧主跳到主域：停下说明是哪个域名和三种可能；边缘切完后重跑走完', async (t) => {
   const root = checkout(t)
   const sim = world({ ...before(), lag: [WWW] })
   const first = await exec('deploy', root, sim)
   assert.equal(first.code, 1)
   assert.deepEqual(first.deploys, ['front'])
-  assert.match(first.output, /域名 www\.acme\.dev 的响应没有前置标识.*稍后重跑.*跳转规则.*去掉/)
+  assert.match(
+    first.output,
+    /域名 www\.acme\.dev 的响应没有前置标识.*稍后重跑.*前置自身出错.*跳转规则/,
+  )
   assert.doesNotMatch(first.output, /域名 app\.acme\.dev 的响应没有/)
   assert.match(first.output, /重跑本次发布即可继续/)
   // 控制面已显示两个域名都归前置，但 www 证明不了：重跑仍先前置，不会当成日常
@@ -364,6 +378,7 @@ test('主 Worker 坏了：健康接口 503 时日常发布照样先修主 Worker
 test('前置坏了、域名停用、只加了新域名：先前置后主 Worker，不要求主 Worker 健康', async (t) => {
   for (const change of [
     (state) => (state.workers[FRONT].crashed = true),
+    (state) => (state.workers[FRONT].gateBroken = true),
     (state) => (state.domains[WWW].enabled = false),
     (state) => delete state.domains[WWW],
   ]) {
@@ -374,6 +389,16 @@ test('前置坏了、域名停用、只加了新域名：先前置后主 Worker�
     assert.equal(code, 0, output)
     assert.deepEqual(deploys, ['front', 'web'])
   }
+})
+
+test('日常换上的前置闸门抛错：重跑先部署前置并走完，不会反复只更新主 Worker', async (t) => {
+  const root = checkout(t)
+  const sim = world(daily())
+  const broken = { apply: { [FRONT_DIST]: { gateBroken: true } } }
+  assert.deepEqual((await exec('deploy', root, sim, broken)).deploys, ['web', 'front'])
+  const fixed = await exec('deploy', root, sim)
+  assert.equal(fixed.code, 0, fixed.output)
+  assert.deepEqual(fixed.deploys, ['front', 'web'])
 })
 
 test('首次上线：域名没有归属，或主 Worker 不存在时，先主 Worker 后前置', async (t) => {
@@ -412,6 +437,13 @@ test('每一步失败、写入后报错或超时都立即停下；原样重跑�
       { apply: { [FRONT_DIST]: { crashed: true } } },
       ['front'],
       /没有前置标识/,
+    ],
+    [
+      '日常换上的前置闸门抛错',
+      daily(),
+      { apply: { [FRONT_DIST]: { gateBroken: true } } },
+      ['web', 'front'],
+      /没有前置标识.*前置自身出错/,
     ],
     ['切换时主 Worker 失败', before(), { fail: MAIN_DIST }, ['front', 'web'], /域名已归前置/],
     ['切换时主 Worker 写入后超时', before(), { hang: MAIN_DIST }, ['front', 'web'], /已是新版本/],
@@ -593,6 +625,7 @@ test('只读响应不完整一律算读取失败，不当成「没有」', async
     () =>
       json({ success: true, result: [], result_info: { page: 1, total_count: 3, total_pages: 1 } }),
     () => json({ success: true, result: [], result_info: { page: 1, total_pages: 2 } }),
+    () => json({ success: true, result: [], result_info: 'x' }),
   ]
   for (const make of bad)
     for (const pattern of [
@@ -613,6 +646,87 @@ test('只读响应不完整一律算读取失败，不当成「没有」', async
       const sim = world({ reply: (path) => (pattern.test(path) ? make() : undefined) })
       assert.equal((await exec('check', root, sim)).code, 1)
     }
+})
+
+test('分页中断：第 2 页缺失、信息前后不一致或条数不够时，回退零写入', async (t) => {
+  const first = { page: 1, per_page: 1, total_count: 2, total_pages: 2 }
+  const item = (hostname) => ({ hostname, service: FRONT, zone_id: ZONE, enabled: true })
+  const page = (result, info) => json({ success: true, result, result_info: info })
+  for (const [name, second] of [
+    ['空数组且没有分页信息', () => page([])],
+    ['有内容但没有分页信息', () => page([item(WWW)])],
+    ['页码不对', () => page([item(WWW)], first)],
+    ['总数变了', () => page([item(WWW)], { ...first, page: 2, total_count: 3 })],
+    ['总页数变了', () => page([item(WWW)], { ...first, page: 2, total_pages: 3 })],
+    ['类型不对', () => page([item(WWW)], { ...first, page: 2, total_count: '2' })],
+    ['条数不够', () => page([], { ...first, page: 2 })],
+  ]) {
+    const sim = world({
+      ...daily(),
+      reply: (path, url) => {
+        if (path !== '/workers/domains' || url.searchParams.get('service') !== FRONT) return
+        return url.searchParams.has('page') ? second() : page([item(HOST)], first)
+      },
+    })
+    const root = checkout(t, { legacy: true, main: { routes: custom(HOST) } })
+    const { code, output, deploys } = await exec('deploy', root, sim)
+    assert.equal(code, 1, name)
+    assert.match(output, /Worker 自定义域名 列表失败：分页/, name)
+    assert.deepEqual(deploys, [], name)
+  }
+})
+
+test('外部 Worker 的名字碰巧是对象的继承属性时也不接管', async (t) => {
+  for (const name of ['constructor', 'toString', '__proto__']) {
+    const sim = world(daily())
+    sim.state.domains[WWW] = at(name)
+    const { code, output, deploys } = await exec('deploy', checkout(t), sim)
+    assert.equal(code, 1)
+    assert.match(output, /域名 www\.acme\.dev 现在归本项目以外的 Worker/)
+    assert.deepEqual(deploys, [])
+  }
+})
+
+test('逐域证明要连续满 3 次：次数用完时末轮正常、中间断过都不算', async (t) => {
+  // 每轮 www 是否带标识；served 的次数等于数组长度
+  for (const [rounds, code] of [
+    [[0, 0, 0, 1], 1],
+    [[0, 0, 1, 1], 1],
+    [[1, 1, 0, 1, 1], 1],
+    [[0, 1, 1, 1], 0],
+  ]) {
+    let round = 0
+    const sim = world({
+      ...before(),
+      respond: (hostname, response) => {
+        if (hostname !== WWW || !response.headers.has('x-front-commit')) return response
+        if (rounds[round++] !== 0) return response
+        return new Response(null, { status: 301, headers: { location: `${URL_}/api/health` } })
+      },
+    })
+    const result = await exec(
+      'deploy',
+      checkout(t),
+      sim,
+      {},
+      {
+        wait: {
+          health: { intervalMs: 5, timeoutMs: 40, requestTimeoutMs: 1_000 },
+          activation: { attempts: 2, intervalMs: 1 },
+          served: { attempts: rounds.length, intervalMs: 1 },
+        },
+      },
+    )
+    assert.equal(result.code, code, `${rounds}：${result.output}`)
+    assert.deepEqual(result.deploys, code ? ['front'] : ['front', 'web'])
+    if (code) assert.match(result.output, /只连续 [12] 次由本次前置回应，需要连续 3 次/)
+  }
+})
+
+test('Worker 详情省略两个地址开关时按关闭处理', async (t) => {
+  const subdomain = { enabled: undefined, previews_enabled: undefined }
+  assert.equal((await exec('check', checkout(t), world({ ...before(), subdomain }))).code, 0)
+  assert.equal((await verifyLive(t, undefined, { subdomain })).code, 0)
 })
 
 test('令牌被拒：指出缺哪项权限，不部署', async (t) => {
@@ -642,6 +756,25 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
     [{ dist: { route: `${HOST}/*` } }, /构建产物不能有 route/],
     [{ dist: { workers_dev: true } }, /构建产物要写明 "workers_dev": false/],
     [{ dist: { preview_urls: undefined } }, /构建产物要写明 "preview_urls": false/],
+    [{ dist: { account_id: 'e'.repeat(32) } }, /主 Worker 构建产物写的 account_id 不是本次/],
+    [{ frontDist: { account_id: 'e'.repeat(32) } }, /前置构建产物写的 account_id 不是本次/],
+    [
+      {
+        frontDist: { routes: [...ROUTES, { pattern: 'other.acme.dev/*', zone_name: 'acme.dev' }] },
+      },
+      /前置构建产物的.*路由与配置不同/,
+    ],
+    [{ frontDist: { routes: [...ROUTES, 'other.acme.dev/*'] } }, /路由与配置不同/],
+    [{ frontDist: { route: 'other.acme.dev/*' } }, /路由与配置不同/],
+    [{ frontDist: { routes: [ROUTES[0], { ...ROUTES[1], enabled: false }] } }, /路由与配置不同/],
+    [{ front: { routes: [...ROUTES, 'other.acme.dev/*'] } }, /每条只能写 pattern/],
+    [{ front: { routes: [ROUTES[0], { ...ROUTES[1], enabled: false }] } }, /每条只能写 pattern/],
+    [{ front: { routes: [ROUTES[0], { ...ROUTES[1], zone_id: ZONE }] } }, /每条只能写 pattern/],
+    [
+      { legacy: true, dist: { routes: [...ROUTES, 'other.acme.dev/*'] } },
+      /web 构建产物里的路由与配置不同/,
+    ],
+    [{ legacy: true, dist: { account_id: 'e'.repeat(32) } }, /web 构建产物写的 account_id/],
     [{ dist: { name: 'acme-web-staging' } }, /核对 CLOUDFLARE_ENV/],
     [{ dist: { placement: { mode: 'off' } } }, /运行位置与配置不同/],
     [{ front: { routes: custom(WWW) } }, /没有公开域名/],
@@ -654,6 +787,7 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
     const { code, output, deploys } = await exec('deploy', checkout(t, options), world(daily()))
     assert.equal(code, 1)
     assert.match(output, pattern)
+    assert.doesNotMatch(output, /e{32}/)
     assert.deepEqual(deploys, [])
   }
 })
@@ -878,7 +1012,7 @@ test('发布后核对：全部一致时通过；任一项不符时失败并指�
     [route('*.acme.dev/x', 'logger'), {}, /路由 \*\.acme\.dev\/x 与 .* 相交/],
     [undefined, { subdomain: { enabled: true } }, /workers\.dev 地址没有关闭/],
     [undefined, { subdomain: { previews_enabled: true } }, /版本预览地址没有关闭/],
-    [undefined, { subdomain: { enabled: undefined } }, /Worker 详情 读取失败/],
+    [undefined, { subdomain: { enabled: 'no' } }, /Worker 详情 读取失败/],
     [(state) => (state.workers[MAIN].down = true), {}, /健康接口返回 HTTP 503，应为 200/],
     [undefined, { health: { db: { status: 'down' } } }, /显示数据库不可用/],
     [undefined, { health: { version: OLD } }, /web 提交 b{40} 不是本次提交/],
@@ -955,7 +1089,7 @@ test('核对范围取自目标提交：有前置时漏写 --front 或 --sha 报�
 test('运行报告：只算本次版本的成功样本；响应头缺失、机房或耗时偏离只警告', async () => {
   const sample = (latencyMs, header = 'remote-IAD', status = 200, id = version(1)) =>
     json(
-      { workerVersionId: id, db: { latencyMs } },
+      { workerVersionId: id, db: { status: 'up', latencyMs } },
       status,
       header ? { 'cf-placement': header } : {},
     )
@@ -978,6 +1112,9 @@ test('运行报告：只算本次版本的成功样本；响应头缺失、机�
       sample(10),
       sample(20),
       sample(900, 'remote-ORD', 503),
+      json({ workerVersionId: version(1), db: { status: 'down', latencyMs: 900 } }, 200, {
+        'cf-placement': 'remote-ORD',
+      }),
       sample(900, 'remote-ORD', 200, version(2)),
     ]),
     ['主 Worker 运行位置：aws:us-east-1；实际机房：IAD；查库中位数：15 ms（2 次）'],

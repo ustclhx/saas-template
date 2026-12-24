@@ -14,6 +14,7 @@
  * 退出码：0 成功，1 核对或部署失败，2 用法错误。
  */
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -24,7 +25,6 @@ import { createCloudflareApi } from './cloudflare-api.mjs'
 import { checkPlacement, placementRegion } from './placement.mjs'
 import {
   bindsMain,
-  customDomains,
   errorText,
   FRONT_COMMIT_HEADER,
   inspectDomains,
@@ -33,6 +33,7 @@ import {
   ReleaseBlocked,
   readJson,
   releaseOrder,
+  routeList,
 } from './release-target.mjs'
 import { parseUpload, verifyActivation } from './verify-activation.mjs'
 import { waitHealthy } from './wait-healthy.mjs'
@@ -112,36 +113,43 @@ async function placementLine({ target, environment, api, table }) {
   return message
 }
 
-/** 构建产物必须来自同一环境、同一结构；主 Worker 产物不能带任何公开入口。 */
-function checkArtifacts(root, target) {
+/** 构建产物必须来自同一环境、同一结构；主 Worker 产物不能带任何公开入口，路由与配置逐条相同。 */
+function checkArtifacts(root, target, accountId) {
   const read = (path) => readJson(join(root, 'apps', 'web', path), `apps/web/${path}，先构建 web`)
   const same = (a, b) => [...a].sort().join() === [...b].sort().join()
   const problems = []
   const main = read('dist/server/wrangler.json')
   if (main.name !== target.main.name)
     problems.push(`主 Worker 构建产物不是 ${target.main.name}：核对 CLOUDFLARE_ENV`)
+  // wrangler 优先用产物里的 account_id，而核对用的是环境变量里的账号
+  const checkAccount = (config, label) => {
+    if (config.account_id && config.account_id !== accountId)
+      problems.push(`${label}构建产物写的 account_id 不是本次发布使用的账号`)
+  }
+  checkAccount(main, target.structure === 'legacy' ? 'web ' : '主 Worker ')
   if (target.structure === 'legacy') {
-    if (!same(customDomains(main.routes), target.domains))
-      problems.push('web 构建产物里的域名与配置不同，重新构建')
+    if (!same(routeList(main), target.main.routes))
+      problems.push('web 构建产物里的路由与配置不同，重新构建')
   } else {
     const front = read('dist/front/wrangler.json')
+    checkAccount(front, '前置')
     problems.push(...mainEntries(main).map((text) => `主 Worker 构建产物${text}`))
     if (placementRegion(main.placement) !== placementRegion(target.main.placement))
       problems.push('主 Worker 构建产物的运行位置与配置不同，重新构建')
     if (
       front.name !== target.front.name ||
       !bindsMain(front, target.main.name) ||
-      !same(customDomains(front.routes), target.domains)
+      !same(routeList(front), target.front.routes)
     )
-      problems.push('前置构建产物的名称、MAIN 绑定或域名与配置不同，重新构建')
+      problems.push('前置构建产物的名称、MAIN 绑定或路由与配置不同，重新构建')
   }
   if (problems.length) throw new ReleaseBlocked(problems)
 }
 
-/** 读一次某个域名的健康接口：由哪个提交的前置回应（没有标识为 null），以及状态码。跳转不跟随，也不算证明。 */
+/** 读一次某个域名的健康接口，每次换一个查询参数，不会读到缓存：由哪个提交的前置回应（没有标识为 null），以及状态码。跳转不跟随，也不算证明。 */
 async function probe(host, fetch) {
   try {
-    const response = await fetch(`https://${host}/api/health`, {
+    const response = await fetch(`https://${host}/api/health?probe=${randomUUID()}`, {
       redirect: 'manual',
       headers: { 'cache-control': 'no-cache' },
       signal: AbortSignal.timeout(10_000),
@@ -156,7 +164,8 @@ async function probe(host, fetch) {
 }
 
 const NO_MARK =
-  '的响应没有前置标识。两种可能：还没有切到前置，稍后重跑；或它在 Cloudflare 跳转规则里先被跳走了，应从前置的域名配置里去掉'
+  '的响应没有前置标识。三种可能：还没有切到前置，稍后重跑；前置自身出错，看前置的错误日志，修好后重跑；' +
+  '或它在 Cloudflare 跳转规则里先被跳走了，按 docs/07-infrastructure.md「域名被跳转规则先截走」的顺序处理'
 
 /** 部署前判断：每个域名连续几次都由前置（任何提交）回应才算。只看标识，不看主 Worker 是否健康。 */
 async function proveDomains(hosts, fetch) {
@@ -172,7 +181,8 @@ async function proveDomains(hosts, fetch) {
 
 /**
  * 部署前置后逐域证明：每个域名都由本次提交的前置回应，连续 PROOF_ROUNDS 轮。
- * `healthyHost` 只在首次切换时给：此时旧主 Worker 仍在服务，主域健康接口应为 200。返回最后一轮的问题，空数组为通过。
+ * `healthyHost` 只在首次切换时给：此时旧主 Worker 仍在服务，主域健康接口应为 200。
+ * 返回最后一轮的问题；只有连续满 PROOF_ROUNDS 轮才返回空数组（通过），次数用完时末轮正常也不算。
  */
 async function waitServed(hosts, { sha, healthyHost, fetch, attempts = 60, intervalMs = 5_000 }) {
   let passed = 0
@@ -191,7 +201,9 @@ async function waitServed(hosts, { sha, healthyHost, fetch, attempts = 60, inter
     if (passed === PROOF_ROUNDS) return []
     if (attempt < attempts) await sleep(intervalMs)
   }
-  return problems
+  return problems.length
+    ? problems
+    : [`全部域名只连续 ${passed} 次由本次前置回应，需要连续 ${PROOF_ROUNDS} 次，稍后重跑`]
 }
 
 /**
@@ -330,7 +342,7 @@ export async function run({
         appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.map((line) => `- ${line}`).join('\n')}\n`)
       return 0
     }
-    checkArtifacts(root, target)
+    checkArtifacts(root, target, env.CLOUDFLARE_ACCOUNT_ID)
     const outputDir = resolve(options.outputDir)
     if (!existsSync(outputDir)) throw new ReleaseBlocked('--output-dir 指向的目录不存在')
     for (const label of ['web', 'front']) {

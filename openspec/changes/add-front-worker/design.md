@@ -148,20 +148,23 @@ CSP 里的 Sentry 地址来自主 Worker 的密钥，前置拿不到。浏览器
 
 旧主 Worker 自己能处理闸门和静态页，前置接上它即可工作；新主 Worker 已不含闸门，所以前置没有接住全部域名之前不更新主 Worker。
 
-**逐域证明**：前置在 `/api/health` 的响应上带 `x-front-commit`，值只有它的构建提交；主 Worker 返回 502、503 或前置自己跳转时也带，并覆盖任何同名值。每个域名（含 www）只认这个标识，不看主 Worker 是否健康，否则主 Worker 坏了时修它的发布会被卡住。跳转目标不算证明：旧主 Worker 也会把 www 跳到主域的同一地址。部署前置后，标识必须是本次提交，且连续多次通过才继续；首次切换另要求主域健康接口返回 200，因为此时旧主 Worker 仍在服务。没有标识时停下，写明是哪个域名和两种可能：还没有切过来，稍后重跑；或该域名在 Cloudflare 跳转规则里先被跳走，应从前置的域名配置里去掉。
+**逐域证明**：前置在 `/api/health` 的响应上带 `x-front-commit`，值只有它的构建提交；主 Worker 返回任何状态、转发主 Worker 失败或前置自己跳转时都带，并覆盖任何同名值；前置自己出错（例如项目闸门抛错，由它给出 500）时不带，这样会被判成先修前置，而不是反复只更新主 Worker。这些响应一律 `no-store`，探测每次换一个查询参数，避免读到缓存里的旧标识。每个域名（含 www）只认这个标识，不看主 Worker 是否健康，否则主 Worker 坏了时修它的发布会被卡住。跳转目标不算证明：旧主 Worker 也会把 www 跳到主域的同一地址。部署前置后，标识必须是本次提交，且连续 3 次通过才继续，次数用完时末次正常也不算；首次切换另要求主域健康接口返回 200，因为此时旧主 Worker 仍在服务。没有标识时停下，写明是哪个域名和三种可能：还没有切过来，稍后重跑；前置自身出错，修好后重跑；或该域名在 Cloudflare 跳转规则里先被跳走，按 `docs/07-infrastructure.md` §0 的顺序处理。
 
 **接受的两个短窗口**，不为它们加机制：
 
 - 边缘传播无法完全证明。逐域证明通过后，个别机房仍可能在短时间内把请求送到旧入口。
 - 核对归属与 wrangler 写入之间隔着几秒，这期间域名被别人改走时仍会被接管。每次部署前都紧挨着重新核对，把它压到最短。
 
+**不加外层监督进程**：脚本被强制杀死时，它启动的 wrangler 理论上仍可能写完。发布只在 GitHub Actions 里跑，取消时运行器先发中断，约 10 秒后结束整个进程树（[取消流程](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation)），作业收尾时再按环境变量 `RUNNER_TRACKING_ID` 清理遗留进程（官方文档没有写这一步，依据是[运行器源码](https://github.com/actions/runner/blob/main/src/Runner.Worker/JobExtension.cs)）；同环境的发布由并发组排队，[同一时间只有一个在跑](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)，所以重跑不会与旧写入争用。以上 2026-12-24 核对。脚本能收到的中断仍会转给 wrangler 的整个进程组。
+
 **域名移动**：读 wrangler 4.146.0 源码可知，在流水线里（非交互）部署自定义域名会自动接管已归其他 Worker 的域名，也会覆盖同名 DNS 记录；配置里没有 `routes` 时则不改动已有域名。因此：
 
 - 前置部署时域名自动移过来，新主 Worker 部署时不会把它抢回去。
 - 主 Worker 配置若误留 `routes`，下一次部署会抢走域名，合并前检查必须拦住。
 - 更新主 Worker 前，它不能有本次配置之外的自定义域名，同 Zone 也不能有路由指向它，否则停下并列出。workers.dev 与预览地址由新配置关闭，发布后核对。
+- 部署前，前置产物的路由必须与配置逐条相同，每条只能是 `pattern` 加 `custom_domain: true`；旧结构产物的完整路由声明也与配置比较。产物里若写了 `account_id`，必须是本次使用的账号，因为 wrangler 优先用它。
 - 当前归前置的域名必须全部在目标提交的配置里，缺一个就在任何写入前停止并列出，避免回退时只取回一部分域名。
-- 读取到空正文、缺字段、类型不对或分页不完整时算读取失败，不当成「没有」。
+- 读取到空正文、缺字段、类型不对或分页不完整（含后续页缺分页信息、与第一页对不上）时算读取失败，不当成「没有」。Worker 详情里可选的两个地址开关省略时按关闭处理。
 - 部署前增加只读核对：域名只能归本项目的前置或主 Worker，归别的 Worker 或已有普通 DNS 记录时停止。[路由优先于同名的自定义域名](https://developers.cloudflare.com/workers/configuration/routing/routes/)，所以有路由与该域名相交并指向别的 Worker 时也停止，只列出规则并说明原因，不建议删除：它可能属于别的项目。`production-neon.md` 中「存在同名 DNS 记录时绑定失败」的说法只适用于交互部署，要一并改正。
 
 **版本一致**：三个 Worker 用同一个提交构建。`/api/health` 的 `version` 仍为主 Worker 版本，另加 `front: { version, workerVersionId }`，由前置写入的内部头提供。发布后核对：同一次健康请求里 HTTP 200、数据库可用、两个 `version` 都等于本次提交、两个版本 ID 与 Cloudflare 一致；三个 Worker 各只有一个版本且占 100%；域名归前置；主 Worker 没有自定义域名、同 Zone 路由、workers.dev 与预览地址。

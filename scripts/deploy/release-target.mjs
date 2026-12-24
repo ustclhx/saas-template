@@ -72,6 +72,24 @@ export function mainEntries(config, inherited = {}) {
   return problems
 }
 
+/** 配置里的完整路由声明（单数 route 与 routes 合在一起），用于逐条比较；对象按键名排序，不受书写顺序影响。 */
+export const routeList = (config) =>
+  [config.route, ...(config.routes ?? [])]
+    .filter(Boolean)
+    .map((route) =>
+      typeof route === 'string'
+        ? route
+        : JSON.stringify(
+            Object.fromEntries(Object.entries(route).sort(([a], [b]) => (a < b ? -1 : 1))),
+          ),
+    )
+
+/** 前置的路由只允许 { pattern, custom_domain: true }：普通路由、停用项与 Zone 选择项都不在发布前核对的范围内。 */
+const plainDomain = (route) =>
+  route?.custom_domain === true &&
+  typeof route.pattern === 'string' &&
+  Object.keys(route).length === 2
+
 /** 前置的 MAIN 是否指向主 Worker 的默认入口 */
 export const bindsMain = (config, name) => {
   const binding = config.services?.find((item) => item.binding === 'MAIN')
@@ -105,6 +123,7 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
   const main = {
     name: section.name,
     domains: customDomains(routes),
+    routes: routeList({ route: section.route ?? config.route, routes }),
     placement: section.placement ?? config.placement,
     hyperdrive: (section.hyperdrive ?? []).map((item) => item.id),
   }
@@ -132,8 +151,10 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
     problems.push(
       `${FRONT_CONFIG} env.${environment} 的 MAIN 绑定应指向 ${main.name} 的默认入口，不写 entrypoint`,
     )
-  if (front.routes.length !== front.domains.length)
-    problems.push(`${FRONT_CONFIG} env.${environment} 的 routes 每条都要写 "custom_domain": true`)
+  if (!front.plainRoutes)
+    problems.push(
+      `${FRONT_CONFIG} env.${environment} 的 routes 每条只能写 pattern 与 "custom_domain": true，也不能另写 route`,
+    )
   if (!front.domains.includes(host))
     problems.push(`${FRONT_CONFIG} env.${environment} 的 routes 没有公开域名 ${host}`)
   if (problems.length) throw new ReleaseBlocked(problems)
@@ -154,7 +175,8 @@ function readFront(root, environment) {
   return {
     name: section.name,
     services: section.services,
-    routes,
+    plainRoutes: !(section.route ?? config.route) && routes.every(plainDomain),
+    routes: routeList({ routes }),
     domains: customDomains(routes),
   }
 }
@@ -186,7 +208,9 @@ export async function inspectDomains({ target, api }) {
   const cover = (zoneId, host) => zones.set(zoneId, [...(zones.get(zoneId) ?? []), host])
   for (const host of target.domains) {
     const record = await api.workerDomain(host)
-    const owner = { [main.name]: 'main', [front.name]: 'front' }[record?.service] ?? null
+    let owner = null
+    if (record?.service === main.name) owner = 'main'
+    else if (record?.service === front.name) owner = 'front'
     domains.push({ host, owner, enabled: record?.enabled ?? false })
     if (record) {
       if (owner) cover(record.zoneId, host)

@@ -62,9 +62,13 @@ pnpm deploy:resources --env staging --apply       # 带预发的项目：创建�
   | 只读核对 | [Zone 的路由](https://developers.cloudflare.com/api/workers/routes/methods/list/) | Zone · Workers Routes · Read（Write 也可） | 每次 |
   | 只读核对 | [Hyperdrive 指向的数据库地区](https://developers.cloudflare.com/api/hyperdrive/methods/get/) | Account · Hyperdrive · Read | 每次；`placement` 写 `{ "mode": "off" }` 时不查 |
   | 只读核对 | [Zone](https://developers.cloudflare.com/api/zones/methods/list/)、[DNS 记录](https://developers.cloudflare.com/api/dns/records/methods/list/) | Zone · Zone · Read、Zone · DNS · Read | 只在公开域名还没有归任何 Worker 时（首次上线、新增域名） |
-  | 变更域名 | 首次切换、首次上线、新增域名、退回旧结构时，部署会移动自定义域名 | Account · Workers Scripts · Write，另加每个涉及的 Zone 的 Zone · Workers Routes · Write | 域名归属有变化时 |
+  | 写入域名 | 部署带自定义域名的 Worker：前置每次发布，以及退回旧结构时的 web。归属没有变化时 wrangler 也会提交一次域名（4.146.0 源码 `publishCustomDomains`） | Account · Workers Scripts · Write，另加每个涉及的 Zone 的 Zone · Workers Routes · Write | 每次，含日常发布 |
 
-  只有 Workers Routes Read 的令牌能通过核对，却会在上传代码之后才因为改不了域名而失败，所以会变更域名的发布要先确认有 Write。
+  只有 Workers Routes Read 的令牌能通过核对，却会在上传代码之后才因为改不了域名而失败，所以发布令牌一律给 Write。
+
+  **域名被跳转规则先截走**：发布提示某个域名没有前置标识，而它在 Cloudflare 的跳转规则（Rules › Redirect Rules）里先被跳走时，先弄清那条规则是谁的、还要不要：
+  1. 主域，或本应由前置处理的域名：停用那条规则或让它不再匹配这个域名，然后重跑发布。
+  2. 确实要由跳转规则独立处理的附加域名（例如 www）：先在控制台解除它与前置 Worker 的绑定，确认它仍有一条开启代理的 DNS 记录、跳转正常，再从前置的 `routes` 里去掉它，最后重跑。只改配置、不先解除绑定，下次会因为「前置还持有目标提交没有声明的域名」而停下。
 - **主 Worker 的运行位置**：`apps/web/wrangler.jsonc` 每个部署环境写 `placement: { "region": "<地区>" }` 或 `{ "mode": "off" }`。发布前按 `scripts/deploy/placement-regions.json` 核对，对照表没有数据库所在地区时停止。补一条的办法：
   1. 部署一个只绑定该库 Hyperdrive 的临时 Worker，分别放到数据库附近的几个候选地区，另测一次不放置；每处至少 60 次 `select 1`，记下每次耗时与 Worker 内读到的执行机房（`cdn-cgi/trace` 的 `colo`）。同名地区不一定最快，要实测。
   2. 取查库中位数最小的地区，在 `databases` 加 `"<数据库地区>": { "region", "colos", "queryMs", "measuredOn" }`：放置地区、实际机房、查库中位数（毫秒）、实测日期。Neon 的数据库地区写它的地区 ID（如 `aws-us-east-2`）。

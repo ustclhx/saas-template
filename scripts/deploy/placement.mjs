@@ -38,6 +38,9 @@ export function placementRegion(placement) {
   return placement.region ?? placement.target?.[0]?.region ?? null
 }
 
+/** 只取对象自己的键：地区与环境名来自外部，不能命中继承属性 */
+const own = (object, key) => (object && Object.hasOwn(object, key) ? object[key] : undefined)
+
 /** 写进日志的放置地区：只写对照表里登记过的，其他值一律不回显。 */
 export const regionText = (region, table = placementTable()) =>
   region === 'off' || Object.values(table.databases ?? {}).some((entry) => entry.region === region)
@@ -56,12 +59,12 @@ export function checkPlacement({ placement, hosts, environment, table = placemen
   const regions = [...new Set(hosts.map(databaseRegion))]
   if (regions.length > 1)
     return { problem: `env.${environment} 的 Hyperdrive 指向不同地区的数据库，先统一再发布` }
-  const database = regions[0] ?? table.environments?.[environment]
+  const database = regions[0] ?? own(table.environments, environment)
   if (!database)
     return {
       problem: `认不出 env.${environment} 的数据库在哪个地区（不是 Neon）：在 ${TABLE} 的 environments 写上 "${environment}": "<databases 里的键>"`,
     }
-  const entry = table.databases?.[database]
+  const entry = own(table.databases, database)
   if (!entry)
     return {
       problem:

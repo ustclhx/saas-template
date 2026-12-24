@@ -207,9 +207,10 @@ export function createCloudflareApi({
     return result
   }
 
-  /** 读完整个列表。分页信息缺失时按单页处理（路由接口不分页）；给了就必须翻完且条数对得上。 */
+  /** 读完整个列表。第一页没有分页信息时按单页处理（路由接口不分页）；给了就必须翻完，后续页的分页信息要与第一页一致，条数要对得上。 */
   async function readList(kind, path, { query = {}, prefix, remaining, timeoutMs }, valid) {
     const items = []
+    let first
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const search = new URLSearchParams({ ...query, ...(page > 1 && { page: String(page) }) })
       const { result, result_info: info } = await read(
@@ -221,17 +222,23 @@ export function createCloudflareApi({
       if (!Array.isArray(result) || !result.every((item) => isRecord(item) && valid(item)))
         throw malformed(kind, 'list')
       items.push(...result)
-      if (info === undefined || info === null) {
+      if (page === 1 && (info === undefined || info === null)) {
         if (kind !== 'route' && items.length >= DEFAULT_PER_PAGE)
           throw malformed(kind, 'list', '分页不完整')
         return items
       }
-      const pages = info.total_pages ?? 1
-      const total = info.total_count ?? items.length
-      if (!Number.isInteger(pages) || !Number.isInteger(total) || (info.page ?? page) !== page)
+      if (
+        !isRecord(info) ||
+        info.page !== page ||
+        !Number.isInteger(info.total_pages) ||
+        !Number.isInteger(info.total_count)
+      )
         throw malformed(kind, 'list', '分页信息不对')
-      if (page < pages && result.length) continue
-      if (page < pages || items.length !== total) throw malformed(kind, 'list', '分页不完整')
+      first ??= info
+      if (info.total_pages !== first.total_pages || info.total_count !== first.total_count)
+        throw malformed(kind, 'list', '分页信息前后不一致')
+      if (page < first.total_pages) continue
+      if (items.length !== first.total_count) throw malformed(kind, 'list', '分页不完整')
       return items
     }
     throw malformed(kind, 'list', `分页超过 ${MAX_PAGES} 页`)
@@ -343,10 +350,16 @@ export function createCloudflareApi({
           `/workers/workers/${encodeURIComponent(name)}`,
           options,
           (item) =>
-            typeof item.subdomain?.enabled === 'boolean' &&
-            typeof item.subdomain?.previews_enabled === 'boolean',
+            isRecord(item.subdomain) &&
+            ['enabled', 'previews_enabled'].every((key) =>
+              ['boolean', 'undefined'].includes(typeof item.subdomain[key]),
+            ),
         )
-        return { workersDev: subdomain.enabled, previewUrls: subdomain.previews_enabled }
+        // 两项在接口里都是可选的，省略即关闭（wrangler 4.146.0 读同一接口时也按 false）
+        return {
+          workersDev: subdomain.enabled ?? false,
+          previewUrls: subdomain.previews_enabled ?? false,
+        }
       } catch (error) {
         if (error instanceof CloudflareApiError && error.status === 404) return null
         throw error

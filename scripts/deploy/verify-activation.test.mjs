@@ -427,6 +427,14 @@ test('the CLI rejects a repeated argument with a fix, and both Workers on one fi
   )
 })
 
+test('an unexpected argument prints only the usage, never the argument itself', () => {
+  for (const extra of [['pasted-secret'], ['--pasted-secret'], ['--sha']]) {
+    const { error } = parseCliArgs(['--jobs', 'a', '--web', 'b', '--health', 'c', ...extra])
+    assert.match(error, /^Usage: /)
+    assert.doesNotMatch(error, /pasted-secret/)
+  }
+})
+
 test('upload files yield the last deploy entry; config detects the binding', () => {
   const text = [
     JSON.stringify({ type: 'wrangler-session', version: 1 }),
