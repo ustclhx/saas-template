@@ -99,6 +99,10 @@ function pageFiles(path: string): [file: string, address: string][] {
 
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 
+/** 3xx（304 除外）是静态层对别的地址的跳转，不是找到了文件：转发会让访客跳到候选文件的地址，甚至来回循环 */
+const isFile = ({ status }: Response) =>
+  status !== 404 && (status < 300 || status === 304 || status >= 400)
+
 /** 命中的预渲染页面或其他静态文件；地址不是规范写法时 307 到规范地址；未命中返回 null。 */
 export async function staticAsset(
   request: Request,
@@ -112,7 +116,7 @@ export async function staticAsset(
       assets.fetch(new Request(new URL(encodePath(file) + url.search, url), request)),
     ),
   )
-  const found = responses.findIndex((response) => response.status !== 404)
+  const found = responses.findIndex(isFile)
   const address = encodePath(files[found]?.[1] ?? '')
   const moved = found >= 0 && address !== url.pathname
   await Promise.all(
