@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./cloudflare": "./src/cloudflare/index.ts",
+    "./cloudflare/request-metadata": "./src/cloudflare/request-metadata.ts",
     "./node": "./src/node/index.ts"
   },
   "scripts": {

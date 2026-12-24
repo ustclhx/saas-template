@@ -103,7 +103,6 @@ export default {
       https: new URL(request.url).protocol === 'https:',
       nonce,
       r2AccountId: env.R2_ACCOUNT_ID,
-      sentryDsn: env.SENTRY_DSN,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, env)?.origin,
       clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),
       pvuv: pvuvSite(templateConfig.features.analytics, env) !== null,

@@ -1,11 +1,11 @@
-import { PVUV_API_ORIGIN, PVUV_SCRIPT_ORIGIN } from '@saas/config'
+// 从子入口导入：静态页面的响应头不需要配置包根入口带来的校验库
+import { PVUV_API_ORIGIN, PVUV_SCRIPT_ORIGIN } from '@saas/config/analytics'
 
 export interface SecurityHeaderOptions {
   readonly https: boolean
   readonly nonce?: string | undefined
   readonly scriptHashes?: readonly string[]
   readonly r2AccountId?: string | undefined
-  readonly sentryDsn?: string | undefined
   readonly storageOrigin?: string | undefined
   /** 本环境 Plausible 实例的 origin；未配置时 CSP 不放行任何分析域名 */
   readonly analyticsOrigin?: string | undefined
@@ -15,15 +15,13 @@ export interface SecurityHeaderOptions {
   readonly pvuv?: boolean | undefined
 }
 
-/** 只列出浏览器实际使用的集成；Sentry 目前仅在服务端运行，预留配置的精确 ingest origin。 */
+/** 只列出浏览器实际使用的集成。Sentry 只在服务端运行，浏览器不连接它，策略不含其域名。 */
 export function contentSecurityPolicy(options: SecurityHeaderOptions): string {
   const turnstile = 'https://challenges.cloudflare.com'
   const r2 =
     options.r2AccountId && /^[a-f0-9]{32}$/.test(options.r2AccountId)
       ? `https://${options.r2AccountId}.r2.cloudflarestorage.com`
       : ''
-  const sentry =
-    options.sentryDsn && URL.canParse(options.sentryDsn) ? new URL(options.sentryDsn).origin : ''
   const storage =
     options.storageOrigin && URL.canParse(options.storageOrigin)
       ? new URL(options.storageOrigin).origin
@@ -50,7 +48,7 @@ export function contentSecurityPolicy(options: SecurityHeaderOptions): string {
     `img-src 'self' data: blob: ${r2} ${storage} ${clarity}`.replace(/ +/g, ' ').trim(),
     `media-src 'self' blob: ${r2} ${storage}`.trim(),
     "font-src 'self' data:",
-    `connect-src 'self' ${turnstile} ${r2} ${storage} ${sentry} ${analytics} ${clarity} ${options.pvuv ? PVUV_API_ORIGIN : ''}`
+    `connect-src 'self' ${turnstile} ${r2} ${storage} ${analytics} ${clarity} ${options.pvuv ? PVUV_API_ORIGIN : ''}`
       .replace(/ +/g, ' ')
       .trim(),
     `frame-src ${turnstile}`,
