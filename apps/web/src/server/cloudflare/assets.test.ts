@@ -1,103 +1,51 @@
 import { describe, expect, it, vi } from 'vitest'
-import { type ProjectGate, responseBeforeRuntime } from './assets.ts'
+import { staticAsset, staticFileResponse } from './assets.ts'
 
-const html = (body: string) => new Response(body, { headers: { 'content-type': 'text/html' } })
-
-/** 只有 /about 与 /sites/b/about 两份预渲染页的 ASSETS。 */
-function setup(gate: Partial<ProjectGate> = {}) {
-  const fetch = vi.fn(async (request: Request) => {
-    const path = new URL(request.url).pathname
-    if (path === '/about.html') return html('site-a')
-    if (path === '/sites/b/about.html') return html('site-b')
-    return new Response('missing', { status: 404 })
-  })
-  const env = { ASSETS: { fetch } } as unknown as Cloudflare.Env
-  const project: ProjectGate = {
-    staticFirst: true,
-    gateProjectRequest: () => undefined,
-    ...gate,
-  }
-  return {
-    fetch,
-    run: (url: string, envValid = true) =>
-      responseBeforeRuntime(new Request(url), { env, envValid }, project),
-  }
+/** 只含给定文件的 ASSETS；与 html_handling 为 none 的静态层一样只按完整文件名查找 */
+function assets(files: Record<string, () => Response>) {
+  const fetch = vi.fn(
+    async (request: Request) =>
+      files[new URL(request.url).pathname]?.() ?? new Response('missing', { status: 404 }),
+  )
+  return { fetch } as unknown as Cloudflare.Env['ASSETS'] & { fetch: typeof fetch }
 }
+const get = (path: string, init?: RequestInit) => new Request(`https://a.example${path}`, init)
 
-describe('静态资源前的项目闸门', () => {
-  it('默认实现不处理：命中的静态页直接返回，未命中交给运行时', async () => {
-    const { run } = setup()
-    expect(await (await run('https://a.example/about'))?.text()).toBe('site-a')
-    expect(await run('https://a.example/login')).toBeNull()
+describe('预渲染页查找（前置 Worker 用）', () => {
+  it('命中时返回页面，未命中返回 null', async () => {
+    const pages = assets({ '/about.html': () => new Response('about') })
+    expect(await (await staticAsset(get('/about'), pages))?.text()).toBe('about')
+    expect(await staticAsset(get('/login'), pages)).toBeNull()
   })
 
   it('候选文件的地址被静态层跳转时不算命中，不转发；304 照常返回', async () => {
-    const run = (path: string, status: number, location = '/item') =>
-      responseBeforeRuntime(
-        new Request('https://a.example/item'),
-        {
-          env: {
-            ASSETS: {
-              fetch: async (request: Request) =>
-                new URL(request.url).pathname === path
-                  ? new Response(null, { status, headers: { location } })
-                  : new Response(null, { status: 404 }),
-            },
-          } as unknown as Cloudflare.Env,
-          envValid: true,
-        },
-        { staticFirst: true, gateProjectRequest: () => undefined },
+    const run = (status: number) =>
+      staticAsset(
+        get('/item'),
+        assets({
+          '/item.html': () => new Response(null, { status, headers: { location: '/item' } }),
+        }),
       )
-    for (const status of [301, 302, 307, 308]) expect(await run('/item.html', status)).toBeNull()
-    expect((await run('/item.html', 304))?.status).toBe(304)
+    for (const status of [301, 302, 307, 308]) expect(await run(status)).toBeNull()
+    expect((await run(304))?.status).toBe(304)
+  })
+})
+
+describe('主 Worker 的静态文件', () => {
+  it('前置没有而主 Worker 有的脚本照常返回', async () => {
+    const files = assets({ '/assets/new.js': () => new Response('new') })
+    expect(await (await staticFileResponse(get('/assets/new.js'), files))?.text()).toBe('new')
   })
 
-  it('钩子返回 Response 时短路，不查静态资源', async () => {
-    const { run, fetch } = setup({
-      gateProjectRequest: (request) =>
-        new URL(request.url).pathname.startsWith('/en/')
-          ? Response.redirect('https://a.example/about', 301)
-          : undefined,
-    })
-    const response = await run('https://a.example/en/about')
-    expect(response?.status).toBe(301)
-    expect(fetch).not.toHaveBeenCalled()
+  it.each(['GET', 'HEAD', 'POST'])('%s 不存在的静态文件是不缓存的 404', async (method) => {
+    const response = await staticFileResponse(get('/assets/old.js', { method }), assets({}))
+    expect(response?.status).toBe(404)
+    expect(response?.headers.get('cache-control')).toBe('no-store')
   })
 
-  it('钩子改写的请求只用于查找静态资源', async () => {
-    const { run, fetch } = setup({
-      gateProjectRequest: (request) => {
-        const url = new URL(request.url)
-        if (url.hostname !== 'b.example') return undefined
-        url.pathname = `/sites/b${url.pathname}`
-        return new Request(url, request)
-      },
-    })
-    expect(await (await run('https://b.example/about'))?.text()).toBe('site-b')
-    expect(await (await run('https://a.example/about'))?.text()).toBe('site-a')
-    // 改写后未命中：交给运行时（入口沿用原始请求）
-    expect(await run('https://b.example/login')).toBeNull()
-    expect(new URL(fetch.mock.calls.at(-1)?.[0].url ?? '').pathname).toMatch(/^\/sites\/b\/login/)
-  })
-
-  it('环境校验失败时钩子仍先执行，命中的静态页照常返回', async () => {
-    const gate = vi.fn(() => undefined)
-    const { run } = setup({ gateProjectRequest: gate })
-    expect(await (await run('https://a.example/about', false))?.text()).toBe('site-a')
-    expect(gate).toHaveBeenCalledWith(
-      expect.any(Request),
-      expect.objectContaining({ envValid: false }),
-    )
-  })
-
-  it('staticFirst 为 false：校验失败时不返回静态页，钩子仍先执行；校验通过时照常返回', async () => {
-    const gate = vi.fn((request: Request) =>
-      new URL(request.url).pathname === '/gone' ? new Response('gone', { status: 404 }) : undefined,
-    )
-    const { run, fetch } = setup({ staticFirst: false, gateProjectRequest: gate })
-    expect(await run('https://a.example/about', false)).toBeNull()
-    expect(fetch).not.toHaveBeenCalled()
-    expect((await run('https://a.example/gone', false))?.status).toBe(404)
-    expect(await (await run('https://a.example/about', true))?.text()).toBe('site-a')
+  it('其他路径不查静态文件，交给页面处理', async () => {
+    const files = assets({ '/about.html': () => new Response('about') })
+    expect(await staticFileResponse(get('/about'), files)).toBeNull()
+    expect(files.fetch).not.toHaveBeenCalled()
   })
 })

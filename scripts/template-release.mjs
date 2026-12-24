@@ -111,8 +111,8 @@ const projectOwnedFiles = [
     guidance: 'put template feature model changes outside the project-owned extension',
   },
   {
-    path: 'apps/web/src/server/project-gate.ts',
-    guidance: 'put template request handling in apps/web/src/server/cloudflare/assets.ts',
+    path: 'apps/web/src/front/project.ts',
+    guidance: 'put template request handling in apps/web/src/front/index.ts',
   },
   {
     path: 'apps/web/src/features/app-shell/root-fallbacks.project.tsx',

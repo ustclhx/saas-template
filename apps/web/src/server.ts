@@ -1,12 +1,12 @@
 // Worker 入口（wrangler.jsonc 的 main）。
-// 静态文件（server/static-files.ts）由静态层直接返回，缺失的才到这里，回不缓存的 404。
-// 其他请求先经项目闸门（server/project-gate.ts，项目自有），再查预渲染静态资源，命中直接返回；
-// 其余请求在交给 TanStack Start 处理之前校验环境变量与核心绑定，缺失或非法时返回 500。
+// 只处理前置 Worker（src/front/index.ts）转来的请求：预渲染页与项目闸门都在前置，这里不再查找预渲染页。
+// 静态文件（server/static-files.ts）前置没有时才到这里再查一次，两边都没有就回不缓存的 404。
+// 请求在交给 TanStack Start 处理之前校验环境变量与核心绑定，缺失或非法时返回 500。
 // 启用插件声明的绑定按插件单独校验，缺失只让该插件入口返回 503（env.ts）。
 // IndexNow 密钥文件（features/seo/indexnow-key.ts）在公开 API 闸之后、Start 之前返回。
 // /admin/** 的请求先经角色守卫，非 admin 与不存在的页面得到相同的 404（features/admin/gate.ts）。
 // 之后由 Paraglide 按 URL 前缀 / Cookie 确定本次请求的语言（features/i18n/routing.ts）。
-// 每个请求先建立日志上下文（新生成的 UUIDv7 请求 ID，附 Cloudflare 的 cf-ray 便于对照平台日志），
+// 每个请求先建立日志上下文（前置给的请求 ID，没有经过前置时新生成 UUIDv7；附 Cloudflare 的 cf-ray 便于对照平台日志），
 // 结束时输出一行 `http.request`（@saas/shared/log）。
 // 启用插件（plugins.worker.gen.ts）的 fetch 前置处理在网关与 Start 之前依次调用，返回 Response 即结束；
 // 插件入口的具名导出（Durable Object 类等）由本入口原样导出，wrangler 绑定按类名引用。
@@ -27,7 +27,7 @@ import {
   createCloudflareRateLimiter,
   createCloudflareRequestMetadata,
 } from '@saas/platform/cloudflare'
-import { AppError, toErrorResponse } from '@saas/shared'
+import { AppError, isUuidV7, toErrorResponse } from '@saas/shared'
 import { log, withLogContext } from '@saas/shared/log'
 import { createShareCardInvalidator, getFileDownload } from '@saas/storage'
 import { createCloudflareStorage } from '@saas/storage/cloudflare'
@@ -51,12 +51,17 @@ import {
 } from './features/notifications/operations.ts'
 import { createPluginAiWorkflow, runPluginFetch } from './features/plugins/extensions.ts'
 import { indexNowKeyFile, requestLogPath } from './features/seo/indexnow-key.ts'
+import {
+  FRONT_VERSION_HEADER,
+  type FrontVersion,
+  parseFrontVersion,
+} from './front/version-header.ts'
 import workerPlugins from './plugins.worker.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from './security-headers.ts'
 import { createWebAuth } from './server/auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from './server/auth-email.ts'
-import { responseBeforeRuntime, staticFileResponse } from './server/cloudflare/assets.ts'
+import { staticFileResponse } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
 import { captureServerError, instrumentWeb, sentryEnabled } from './server/cloudflare/sentry.ts'
 import { renderPage } from './server/render.ts'
@@ -96,8 +101,14 @@ const cacheMonitor = createCacheFailureMonitor()
 
 export default {
   fetch(request, env, ctx) {
-    // 不信任入站的 x-request-id：可被客户端伪造，且会混入他人的检索结果
-    const requestMeta = createCloudflareRequestMetadata(request)
+    // 前置总会覆盖访客传来的这两个头。没有前置版本头说明请求没有经过前置（本地开发、构建期预渲染、尚未切换的环境）：
+    // 此时不信任入站的 x-request-id（可被伪造，且会混入他人的检索结果），用自己生成的编号，健康接口的 front 为 null。
+    const front = parseFrontVersion(request.headers.get(FRONT_VERSION_HEADER))
+    const frontRequestId = front && request.headers.get('x-request-id')
+    const requestMeta = {
+      ...createCloudflareRequestMetadata(request),
+      ...(frontRequestId && isUuidV7(frontRequestId) && { requestId: frontRequestId }),
+    }
     const context = { requestId: requestMeta.requestId, cfRay: requestMeta.cfRay }
     const nonce = crypto.randomUUID()
     const security = {
@@ -112,11 +123,8 @@ export default {
       withLogContext(context, async () => {
         try {
           const invalid = checkEnv(env)
-          // 公开页面优先（public-site-availability）：项目闸门与命中的预渲染静态资源先于环境校验结果返回，
-          // 静态 HTML 不使用运行时绑定；只有动态请求因校验失败返回 500。项目可用 staticFirst 关闭。
-          const asset =
-            (await staticFileResponse(request, env.ASSETS)) ??
-            (await responseBeforeRuntime(request, { env, envValid: !invalid }))
+          // 静态文件不使用运行时绑定，先于环境校验结果返回：配置有误时已打开的页面仍能取到脚本
+          const asset = await staticFileResponse(request, env.ASSETS)
           if (asset) {
             const response = await withStaticSecurityHeaders(asset, security)
             response.headers.set('x-request-id', context.requestId)
@@ -124,7 +132,7 @@ export default {
           }
           const response =
             invalid ??
-            (await withWebRuntime(createCloudflareWebRuntime(env, requestMeta, ctx), () =>
+            (await withWebRuntime(createCloudflareWebRuntime(env, requestMeta, ctx, front), () =>
               worker.fetch(request, env, ctx),
             ))
           // WebSocket 升级（插件前置处理，如 Durable Object 连接）不能重新构造，原样返回
@@ -201,6 +209,7 @@ function createCloudflareWebRuntime(
   env: Cloudflare.Env,
   requestMeta: RequestMetadata,
   ctx: ExecutionContext,
+  front: FrontVersion | null,
 ): WebRuntime {
   const config = {
     ...parseAuthEnv(env, templateConfig),
@@ -313,6 +322,7 @@ function createCloudflareWebRuntime(
       : { available: false },
     pluginStatus: pluginBindingStatus(env),
     ...(env.CF_VERSION_METADATA?.id && { workerVersionId: env.CF_VERSION_METADATA.id }),
+    front,
     // 分享卡片的数据中心级缓存；写入放进 waitUntil，不阻塞本次响应。
     shareCardCache: {
       available: true,

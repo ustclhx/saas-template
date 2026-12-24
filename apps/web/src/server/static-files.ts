@@ -2,7 +2,7 @@
  * 只放静态文件的路径（`*` 匹配任意字符）：文件存在时由 Cloudflare 静态层直接返回，不存在时返回不缓存的 404、不渲染页面。
  * `.html`、`.txt`、`.xml` 与带转义的地址会先经过 Worker（wrangler.jsonc 的 run_worker_first），内容与缓存不变。
  * 写解码后的路径，中文等字符照写，不写 `%E4` 这类编码。
- * 项目自有的静态目录或文件加在这里；要先过项目闸门（project-gate.ts）的改为写进 wrangler.jsonc 的 run_worker_first。
+ * 项目自有的静态目录或文件加在这里；要先过项目闸门（front/project.ts）的改为写进 wrangler.jsonc 的 run_worker_first。
  * 两边都没登记的文件由 scripts/check-static-routing.ts 在构建时拦下。只写静态文件：命中的地址不会再进路由。
  */
 export const STATIC_FILES: readonly string[] = ['/assets/*', '/fonts/share-card/*', '/og/*']

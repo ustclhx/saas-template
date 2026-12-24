@@ -23,13 +23,6 @@ const PLATFORM_FILES = ['/_headers', '/.assetsignore']
 /** Cloudflare Vite 插件写进 .assetsignore 的配置文件名；在里面才不会上传 */
 const CONFIG_FILES = ['/.dev.vars', '/wrangler.json']
 
-/** 开发服务器整站先到 Worker，静态文件与端到端的测试模块（e2e/）由 Vite 提供。线上不能这样写，见上面第 1 条。 */
-export const devWorkerFirst = (): string[] => [
-  '/*',
-  ...STATIC_FILES.map((pattern) => `!${pattern}`),
-  '!/e2e/*',
-]
-
 /** 两条规则有没有可能匹配到同一个地址；记住比过的位置，多个 `*` 时不重复计算 */
 export function patternsOverlap(a: string, b: string): boolean {
   const seen = new Set<number>()
@@ -82,7 +75,7 @@ export function findRoutingProblems(
     if (rule.startsWith('!')) {
       problems.push(
         `run_worker_first 里的 ${rule}：被排除的路径下，不存在的文件也由静态层返回 404，并带上 _headers 的长期缓存，浏览器会一直记住。` +
-          `删掉这条，把 ${rule.slice(1)} 加进 ${REGISTER}；只给本地开发用的写进 scripts/check-static-routing.ts 的 devWorkerFirst。`,
+          `删掉这条，把 ${rule.slice(1)} 加进 ${REGISTER}；只给本地开发用的直接删掉，开发服务器不用这些规则（vite.config.ts）。`,
       )
       continue
     }
@@ -113,7 +106,7 @@ export function findFileProblems(
   if (files.includes('/_redirects'))
     problems.push(
       '构建产物里有 _redirects：里面的跳转与改写由静态层执行，不经过项目闸门，也没有安全头。' +
-        '删掉这个文件，把规则移到 apps/web/src/server/project-gate.ts 的 gateProjectRequest。',
+        '删掉这个文件，把规则移到 apps/web/src/front/project.ts 的 gateProjectRequest。',
     )
   const ignored = assetsIgnore.split(/\r?\n/).map((line) => line.trim())
   const excluded = (file: string) =>

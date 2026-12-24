@@ -129,7 +129,7 @@ describe('构建产物的文件', () => {
 
   it('有 _redirects 时报错，要求移到项目闸门', () => {
     expect(findFileProblems(['/_redirects'], rules)).toEqual([
-      expect.stringContaining('project-gate.ts'),
+      expect.stringContaining('src/front/project.ts'),
     ])
   })
 

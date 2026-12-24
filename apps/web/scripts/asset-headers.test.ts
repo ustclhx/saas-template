@@ -36,14 +36,14 @@ describe('真实 workerd 按仓库的路由规则与 _headers 应答', () => {
     for (const page of ['index', 'zh', 'blog/a b', 'docs/index']) write(`${page}.html`, page)
     write('favicon.ico', 'icon')
     cpSync(path('../public/_headers'), join(root, 'public/_headers'))
-    // 与 src/server.ts 相同的查找顺序；其余请求回 worker，读到它就说明交给了页面渲染
+    // 前置（src/front/index.ts）查完再由主 Worker（src/server.ts）查，这里合在一个 Worker 里；其余请求回 worker，读到它就说明交给了页面渲染
     writeFileSync(
       join(root, 'worker.ts'),
-      `import { responseBeforeRuntime, staticFileResponse } from ${JSON.stringify(path('../src/server/cloudflare/assets.ts'))}
+      `import { staticAsset, staticFileResponse } from ${JSON.stringify(path('../src/server/cloudflare/assets.ts'))}
 export default {
   async fetch(request, env) {
-    const response = (await staticFileResponse(request, env.ASSETS)) ??
-      (await responseBeforeRuntime(request, { env, envValid: true })) ??
+    const response = (await staticAsset(request, env.ASSETS)) ??
+      (await staticFileResponse(request, env.ASSETS)) ??
       new Response('worker')
     const headers = new Headers(response.headers)
     headers.set('x-via', 'worker')

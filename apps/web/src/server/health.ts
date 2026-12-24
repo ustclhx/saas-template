@@ -1,6 +1,7 @@
 import { type Database, pingDatabase, readLastCronAt } from '@saas/db'
 import type { TaskHealth } from '@saas/platform'
 import { log } from '@saas/shared/log'
+import type { FrontVersion } from '../front/version-header.ts'
 
 /** 数据库探测超过该时间视为不可达（specs/system-health） */
 export const HEALTH_DB_TIMEOUT_MS = 5_000
@@ -11,6 +12,8 @@ export interface HealthOptions {
   version: string
   /** Cloudflare Worker 版本 ID（只此一项，不含 tag 与时间），供发布后核对线上版本（scripts/deploy/verify-activation.mjs） */
   workerVersionId?: string
+  /** 转来本次请求的前置 Worker 版本；null 表示没有经过前置，如实显示；Node 不传，响应里没有这一项 */
+  front?: FrontVersion | null
   timeoutMs?: number
   dependencies?: { cache(): Promise<void>; tasks: TaskHealth }
   /**
@@ -25,6 +28,7 @@ export type HealthBody =
       status: 'ok'
       version: string
       workerVersionId?: string
+      front?: FrontVersion | null
       db: { status: 'up'; latencyMs: number }
       jobs: { lastCronAt: string | null }
       plugins?: Readonly<Record<string, 'up' | 'unavailable'>>
@@ -33,6 +37,7 @@ export type HealthBody =
       status: 'error'
       version: string
       workerVersionId?: string
+      front?: FrontVersion | null
       db: { status: 'down' }
       plugins?: Readonly<Record<string, 'up' | 'unavailable'>>
     }
@@ -52,12 +57,17 @@ export async function healthResponse({
   database,
   version,
   workerVersionId,
+  front,
   timeoutMs = HEALTH_DB_TIMEOUT_MS,
   dependencies,
   plugins,
 }: HealthOptions): Promise<Response> {
   const headers = { 'cache-control': 'no-store' }
-  const identity = { version, ...(workerVersionId && { workerVersionId }) }
+  const identity = {
+    version,
+    ...(workerVersionId && { workerVersionId }),
+    ...(front !== undefined && { front }),
+  }
   const pluginBody = plugins && Object.keys(plugins).length > 0 ? { plugins: { ...plugins } } : {}
   if (dependencies) {
     const [databaseResult, cacheResult, queueResult, schedulerResult] = await Promise.allSettled([

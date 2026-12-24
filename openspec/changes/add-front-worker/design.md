@@ -94,7 +94,7 @@ CSP 里的 Sentry 地址来自主 Worker 的密钥，前置拿不到。浏览器
 | WebSocket 与 Durable Object | 升级请求跳过静态查找；类和数据仍属于原主 Worker，不迁移 |
 | 后台延续任务 | 仍由主 Worker 自己的 `waitUntil` 承担 |
 
-**请求编号**：前置总是新生成并覆盖访客传来的值；主 Worker 在值为合法 UUID 时沿用，否则自己生成。主 Worker 没有公开地址，所以这个头不能由访客直接送达。
+**请求编号**：前置总是新生成并覆盖访客传来的值；主 Worker 在请求带前置版本头、且编号为合法 UUIDv7 时沿用，否则自己生成。没有前置版本头就是没有经过前置（本地开发、构建期预渲染、尚未切换的环境），此时入站编号不可信；不为此设开关。主 Worker 没有公开地址，所以这个头不能由访客直接送达。
 
 **防绕过**：主 Worker 每个环境都不写 `routes`，`workers_dev: false`，`preview_urls: false`。`check-wrangler-envs` 在合并前检查；发布后再从 Cloudflare 读取实际状态，确认主 Worker 没有域名、没有公开地址。即使误开了地址，客户端 IP 仍由边缘写入，登录与权限也由主 Worker 自己校验，不会因此失守。
 
@@ -109,7 +109,7 @@ CSP 里的 Sentry 地址来自主 Worker 的密钥，前置拿不到。浏览器
 
 不用 Cloudflare Vite 插件的附属 Worker：该插件只给入口 Worker 配静态资源（[官方说明](https://developers.cloudflare.com/workers/vite-plugin/reference/static-assets/)），而主 Worker 必须保留自己的静态副本；源码里也只搬运入口 Worker 引用的资源。单独打包影响最小。
 
-本地开发仍是 `vite dev` 只跑主程序。前置在构建产物上验证：wrangler 4.146.0 在一个进程里同时跑两个带静态资源的 Worker 时，读取另一份资源会返回 500，换成两个进程后正常，所以测试脚本固定用两个进程。
+本地开发仍是 `vite dev` 只跑主程序：页面实时渲染，源码模块与 `public/` 里的文件由 Vite 直接提供，不用 `run_worker_first` 规则。前置在构建产物上验证：wrangler 4.146.0 在一个进程里同时跑两个带静态资源的 Worker 时，读取另一份资源会返回 500，换成两个进程后正常，所以测试脚本固定用两个进程。
 
 ### 4. 静态文件与新旧混用
 
@@ -144,7 +144,7 @@ CSP 里的 Sentry 地址来自主 Worker 的密钥，前置拿不到。浏览器
 - 主 Worker 配置若误留 `routes`，下一次部署会抢走域名，合并前检查必须拦住。
 - 部署前增加只读核对：域名只能归本项目的前置或主 Worker，归别的 Worker 或已有普通 DNS 记录时停止。`production-neon.md` 中「存在同名 DNS 记录时绑定失败」的说法只适用于交互部署，要一并改正。
 
-**版本一致**：三个 Worker 用同一个提交构建。`/api/health` 的 `version` 仍为主 Worker 版本，另加 `front: { version, workerVersionId }`，由前置写入的内部头提供。发布后核对：两个 `version` 都等于本次提交；三个 Worker 各只有一个版本且占 100%；健康接口回报的版本 ID 与 Cloudflare 一致；域名归前置；主 Worker 无公开入口。
+**版本一致**：三个 Worker 用同一个提交构建。`/api/health` 的 `version` 仍为主 Worker 版本，另加 `front: { version, workerVersionId }`，由前置写入的内部头提供；没有经过前置时为 `null`。发布后核对：两个 `version` 都等于本次提交；三个 Worker 各只有一个版本且占 100%；健康接口回报的版本 ID 与 Cloudflare 一致；域名归前置；主 Worker 无公开入口。
 
 **失败处理**：
 
