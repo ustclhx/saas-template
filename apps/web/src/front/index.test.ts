@@ -43,6 +43,8 @@ const sent = () => {
 }
 
 beforeEach(() => {
+  // 前置只在构建产物里运行，不走本地开发的查找方式
+  vi.stubEnv('DEV', false)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   project.gateProjectRequest.mockReturnValue(undefined)
   project.finalizeResponse.mockImplementation((_request, response) => response)
@@ -58,7 +60,10 @@ beforeEach(() => {
     })
   })
 })
-afterEach(() => vi.resetAllMocks())
+afterEach(() => {
+  vi.resetAllMocks()
+  vi.unstubAllEnvs()
+})
 
 describe('静态页', () => {
   it.each([

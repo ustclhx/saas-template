@@ -122,6 +122,8 @@ export interface BeginTurnInput {
   readonly openVisibleChars?: number
   /** 被驱逐调用的估算已写入检查点：调用方应立即清除开放轮次上的进行中标记，避免重复估算 */
   readonly onEvictionRecorded?: () => void
+  /** 旧轮或本轮已不在执行（刚结算，或此前已结算），页面应重新读取；之后仍可能拒绝开始新的一轮 */
+  readonly onSettled?: () => void
 }
 
 export interface TurnHandle {
@@ -248,8 +250,10 @@ export async function beginTurn(deps: TurnServiceDeps, input: BeginTurnInput): P
     const turn = await loadTurn(db, workspaceId, open.turnId)
     const sameTurn = open.userMessageId === input.userMessageId
     if (turn?.status !== 'running') {
-      if (sameTurn)
+      if (sameTurn) {
+        input.onSettled?.()
         throw new AppError(AGENT_TURN_EXPIRED, 'This agent turn has expired', { status: 409 })
+      }
     } else if (sameTurn) {
       let usage = readTurnUsage(turn.usageCheckpoint)
       if (open.inFlightInputTokens !== undefined) {
@@ -281,6 +285,7 @@ export async function beginTurn(deps: TurnServiceDeps, input: BeginTurnInput): P
           errorCode: remainingSteps <= 0 ? 'STEP_LIMIT' : 'TURN_BUDGET_EXCEEDED',
           freeFailures: deps.freeFailures,
         })
+        input.onSettled?.()
         throw new AppError(AGENT_TURN_LIMIT, 'This agent turn reached its limit', { status: 409 })
       }
       await touchConversation(db, workspaceId, conversationId)
@@ -319,6 +324,7 @@ export async function beginTurn(deps: TurnServiceDeps, input: BeginTurnInput): P
         freeFailures: deps.freeFailures,
       })
       superseded = open.turnId
+      input.onSettled?.()
     }
   }
 

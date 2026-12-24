@@ -21,6 +21,13 @@ describe('前置 Worker 打包', () => {
     )
   })
 
+  it('产物不留只有 Vite 才提供的 import.meta.env', async () => {
+    const { outputFiles } = await bundleFront({ security: {}, version: 'v' })
+    const code = outputFiles?.find(({ path }) => path.endsWith('.js'))?.text
+    expect(code).toContain('ASSETS')
+    expect(code, '在 build-front.ts 的 define 里补上这个值').not.toContain('import.meta.env')
+  })
+
   it.each(environments)('环境 %s 的前置转给同一环境的主 Worker', (env) => {
     const front = read('wrangler.front.jsonc', env)
     const config = frontDeployConfig(front, read('wrangler.jsonc', env).name)

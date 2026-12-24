@@ -109,6 +109,13 @@ export async function staticAsset(
   assets: Cloudflare.Env['ASSETS'] | undefined,
 ): Promise<Response | null> {
   if (!assets || !readable(request)) return null
+  // 本地开发由 Vite 按原地址提供文件：重新编码会把 /@vite/client 变成 /%40vite/client，页面脚本全部 404
+  if (import.meta.env.DEV) {
+    const asset = await assets.fetch(request)
+    if (asset.status !== 404) return asset
+    await asset.body?.cancel()
+    return null
+  }
   const url = new URL(request.url)
   const files = pageFiles(decodePath(url.pathname))
   const responses = await Promise.all(

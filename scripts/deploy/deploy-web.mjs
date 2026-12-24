@@ -19,7 +19,7 @@ import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { parseArgs, stripVTControlCharacters } from 'node:util'
+import { isDeepStrictEqual, parseArgs, stripVTControlCharacters } from 'node:util'
 import { isMain } from '../lib/is-main.mjs'
 import { createCloudflareApi } from './cloudflare-api.mjs'
 import { checkPlacement, placementRegion } from './placement.mjs'
@@ -116,7 +116,8 @@ async function placementLine({ target, environment, api, table }) {
 /** 构建产物必须来自同一环境、同一结构；主 Worker 产物不能带任何公开入口，路由与配置逐条相同。 */
 function checkArtifacts(root, target, accountId) {
   const read = (path) => readJson(join(root, 'apps', 'web', path), `apps/web/${path}，先构建 web`)
-  const same = (a, b) => [...a].sort().join() === [...b].sort().join()
+  // 逐项比较：拼成一个字符串时，一条含逗号的路由会与两条路由相等
+  const same = (a, b) => isDeepStrictEqual([...a].sort(), [...b].sort())
   const problems = []
   const main = read('dist/server/wrangler.json')
   if (main.name !== target.main.name)

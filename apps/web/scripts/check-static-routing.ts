@@ -124,6 +124,12 @@ export function findFileProblems(
       `构建产物里的 ${exposed.join('、')} 会被公开：.assetsignore 没有排除它。把它移出 apps/web/public；` +
         '自己写了 public/.assetsignore 的，确认末尾有换行、没有 `!` 规则。',
     )
+  // 与登记无关：只登记 /item 时，/item.html 照样会跳到 /item
+  const twins = files.filter((file) => files.includes(`${file}.html`))
+  if (twins.length)
+    problems.push(
+      `构建产物里 ${twins.map((file) => `${file} 与 ${file}.html`).join('、')} 同名：两个文件会对应到同一个地址，后者打不开。给其中一个改名。`,
+    )
   const known = ['/_redirects', ...CONFIG_FILES, ...PLATFORM_FILES]
   const others = files.filter((file) => !known.includes(file) && !matches(registered, file))
   const unknown = others.filter((file) => !matches(rules, encodePattern(file)))
@@ -132,11 +138,6 @@ export function findFileProblems(
       `构建产物里有 ${unknown.length} 个文件没有登记归属（如 ${unknown.slice(0, 3).join('、')}）：` +
         `可以直接公开的（图片、字体等），把路径（如 /images/*）加进 ${REGISTER}；` +
         '要先过项目闸门或补安全头的，加进 wrangler.jsonc 的 run_worker_first（中文等字符写编码后的地址）。',
-    )
-  const twins = others.filter((file) => files.includes(`${file}.html`))
-  if (twins.length)
-    problems.push(
-      `构建产物里 ${twins.map((file) => `${file} 与 ${file}.html`).join('、')} 同名：两个文件会对应到同一个地址，后者打不开。给其中一个改名。`,
     )
   return problems
 }

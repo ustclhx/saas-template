@@ -774,6 +774,15 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
       { legacy: true, dist: { routes: [...ROUTES, 'other.acme.dev/*'] } },
       /web 构建产物里的路由与配置不同/,
     ],
+    [
+      // 一条含逗号的路由不能与配置里的两条相等
+      {
+        legacy: true,
+        main: { routes: [...ROUTES, 'a.acme.dev/*', 'b.acme.dev/*'] },
+        dist: { routes: [...ROUTES, 'a.acme.dev/*,b.acme.dev/*'] },
+      },
+      /web 构建产物里的路由与配置不同/,
+    ],
     [{ legacy: true, dist: { account_id: 'e'.repeat(32) } }, /web 构建产物写的 account_id/],
     [{ dist: { name: 'acme-web-staging' } }, /核对 CLOUDFLARE_ENV/],
     [{ dist: { placement: { mode: 'off' } } }, /运行位置与配置不同/],

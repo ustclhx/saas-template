@@ -16,6 +16,10 @@ export const assistant = (page: Page) =>
   page.getByRole('listitem', { name: 'E2E assistant', exact: true })
 export const sendButton = (page: Page) => page.getByRole('button', { name: 'Send', exact: true })
 
+/** 输入区显示的余额（文案末尾的数字） */
+export const shownBalance = async (page: Page) =>
+  Number((await page.locator('[data-agent-reserve]').textContent())?.match(/(\d+)\D*$/)?.[1])
+
 export async function newUser(page: Page) {
   const email = `agents-e2e-${newId()}@example.com`
   await simulateClientIp(page)
@@ -96,11 +100,18 @@ export async function modelFixture(sql: Sql) {
     /** 给空间授予该套餐与积分 */
     async enable(workspaceId: string, credits: number) {
       await grantPlan(sql, workspaceId, planId, priceId)
-      if (credits <= 0) return
+      if (credits > 0) await this.credit(workspaceId, credits)
+    },
+    async credit(workspaceId: string, credits: number) {
       // 另开客户端给 drizzle：包装 sql 会让它之后的 sql.json 失效（见 fixtureDb）
       const db = drizzle(fixtureDb()) as Database
       try {
-        await grant(db, { workspaceId, source: 'admin', sourceRef: modelKey, amount: credits })
+        await grant(db, {
+          workspaceId,
+          source: 'admin',
+          sourceRef: `${modelKey}:${credits}`,
+          amount: credits,
+        })
       } finally {
         await db.$client.end()
       }

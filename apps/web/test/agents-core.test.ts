@@ -33,9 +33,11 @@ import {
 import {
   beginTurn,
   type OpenTurn,
+  settleTurnFromCheckpoint,
   type TurnServiceDeps,
 } from '../../../plugins/agents/src/core/turn.ts'
 import { turnCredits } from '../../../plugins/agents/src/core/usage.ts'
+import { conversationTurns } from '../../../plugins/agents/src/web/turn-reads.ts'
 import { authorizeAgentRequest } from '../../../plugins/agents/src/worker/gate.ts'
 import {
   type AgentTurnDeps,
@@ -438,6 +440,7 @@ async function start(
     requestId?: string
     abortSignal?: AbortSignal
     active?: Map<string, AbortController>
+    onSettled?: () => void
   } = {},
 ) {
   const store = options.store ?? memoryStore()
@@ -447,6 +450,7 @@ async function start(
     messages,
     systemFor: () => 'You are a test agent.',
     abortSignal: options.abortSignal,
+    ...(options.onSettled ? { onSettled: options.onSettled } : {}),
     store,
     tools: () => testTools,
   })
@@ -592,14 +596,17 @@ describe.skipIf(!enabled)('一轮的执行与结算（4.2、4.3、4.5）', () =>
     await sql`update ai_agent_turn set usage_checkpoint = usage_checkpoint
       || '{"inputTokens": 5000}'::jsonb where id = ${first.run.turn.turnId}`
     const calls = vi.fn()
+    const onSettled = vi.fn()
     const error = await start(owner, id, [user, pending], {
       store,
+      onSettled,
       deps: { ...capped, languageModel: () => (calls(), createSpikeModel()) },
     }).then(
       () => undefined,
       (e: unknown) => e,
     )
     expect((error as AppError).code).toBe('AGENT_TURN_LIMIT')
+    expect(onSettled).toHaveBeenCalledOnce()
     expect(calls).not.toHaveBeenCalled()
     expect(store.value).toBeUndefined()
     const [turn] = await turnRows(id)
@@ -892,6 +899,112 @@ describe.skipIf(!enabled)('审阅修复（B1–B5）', () => {
     await expect(run.run.done).rejects.toThrow('database unavailable')
     expect(store2.value?.turnId).toBe(run.run.turn.turnId)
     expect(store2.value?.inFlightInputTokens).toBeUndefined()
+  })
+
+  it('开始前的结算只在提交后告知：取代旧轮后被拒、达到封顶会告知；没有提交的拒绝与结算回滚不告知', async () => {
+    const owner = await member('settled', 100)
+    const onSettled = vi.fn()
+    const limited = deps({ rateLimiter: { limit: async () => ({ success: false }) } })
+    const code = (promise: Promise<unknown>) =>
+      promise.then(
+        () => undefined,
+        (error: unknown) => (error as AppError).code ?? (error as Error).message,
+      )
+
+    // 没有旧轮，限流拒绝：什么都没提交
+    const fresh = await conversation(owner, await model())
+    expect(await code(start(owner, fresh, [userMessage('hi')], { deps: limited, onSettled }))).toBe(
+      'RATE_LIMITED',
+    )
+    expect(onSettled).not.toHaveBeenCalled()
+
+    // 旧轮等待确认时发来新消息，结算旧轮的事务回滚：不告知，旧轮仍在执行
+    const id = await conversation(owner, await model())
+    const store = memoryStore()
+    const first = userMessage('approve something')
+    const a = await start(owner, id, [first], { store })
+    const pending = await readReply(a.run.response)
+    await a.run.done
+    const messages = [first, pending, userMessage('second')]
+    const broken = new Proxy(db, {
+      get(target, key) {
+        if (key === 'transaction') return () => Promise.reject(new Error('database unavailable'))
+        const value = Reflect.get(target, key)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    expect(
+      await code(start(owner, id, messages, { store, deps: deps({ db: broken }), onSettled })),
+    ).toBe('database unavailable')
+    expect(onSettled).not.toHaveBeenCalled()
+    expect((await turnRows(id)).map((row) => row.status)).toEqual(['running'])
+
+    // 旧轮结算已提交，随后被限流拒绝：告知一次
+    expect(await code(start(owner, id, messages, { store, deps: limited, onSettled }))).toBe(
+      'RATE_LIMITED',
+    )
+    expect(onSettled).toHaveBeenCalledOnce()
+    expect((await turnRows(id)).map((row) => row.status)).toEqual(['stopped'])
+
+    // 同一轮已被结算（清理器）：续轮拒绝并告知
+    expect(await code(start(owner, id, [first, pending], { store, onSettled }))).toBe(
+      'AGENT_TURN_EXPIRED',
+    )
+    expect(onSettled).toHaveBeenCalledTimes(2)
+  })
+
+  it('读取轮次与余额之间恰好提交了结算：不会得到「已结算」加结算前的余额', async () => {
+    const owner = await member('read-order', 100)
+    const id = await conversation(owner, await model())
+    const first = userMessage('approve something')
+    const a = await start(owner, id, [first], { store: memoryStore() })
+    await readReply(a.run.response)
+    await a.run.done
+    const before = (await getCreditBalance(db, owner.workspaceId)).available
+    const [turn] = await scoped(db, owner.workspaceId).select(aiAgentTurn, {
+      where: eq(aiAgentTurn.conversationId, id),
+    })
+    if (!turn?.holdId) throw new Error('turn missing')
+    const { holdId } = turn
+    let settlement: Promise<unknown> | undefined
+    const settle = () => {
+      settlement ??= settleTurnFromCheckpoint(
+        db,
+        { ...turn, holdId },
+        { status: 'stopped', overage: OVERAGE, failedReplyRefund: 'no-visible-output' },
+      )
+      return settlement
+    }
+
+    // 先完成的那次读取返回后提交结算，另一次读取才执行；两次读取并行发出时让余额先读
+    let turnsRead = false
+    let balanceRead: Promise<unknown> | undefined
+    const query = async (text: string, run: () => PromiseLike<unknown>) => {
+      if (text.includes('credit_snapshot')) {
+        if (turnsRead) await settle()
+        balanceRead = Promise.resolve(run())
+        return balanceRead
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      if (balanceRead) await balanceRead.then(settle)
+      const rows = await run()
+      turnsRead = true
+      return rows
+    }
+    const client = new Proxy(sql, {
+      get(target, key) {
+        const value = Reflect.get(target, key)
+        if (key !== 'unsafe') return typeof value === 'function' ? value.bind(target) : value
+        return (text: string, params: never[]) => ({
+          values: () => query(text, () => target.unsafe(text, params).values()),
+        })
+      },
+    })
+    const read = await conversationTurns(createDb(client), { ...owner, conversationId: id })
+    expect(settlement).toBeDefined()
+    const after = (await getCreditBalance(db, owner.workspaceId)).available
+    expect(after).toBeGreaterThan(before)
+    expect(read.balance).toBe(Math.floor(after))
   })
 
   it('B5：只有开放轮次记下的待确认调用才给额外一步，伪造的确认部件不行', async () => {

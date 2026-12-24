@@ -4,7 +4,6 @@ import {
   listAvailableModels,
   requireAvailableModel,
 } from '@saas/ai'
-import { getCreditBalance } from '@saas/credits'
 import { aiAgentTurn, aiConversation, type Database, scoped } from '@saas/db'
 import { getEntitlements } from '@saas/entitlements'
 import { AppError } from '@saas/shared'
@@ -25,6 +24,7 @@ import { deleteOwnAgentConversation } from '../core/lifecycle.ts'
 import { agentInstanceCleaner } from '../instances.ts'
 import { findAgentOption, listAgentOptions } from './catalog.ts'
 import { agentsWebConfig } from './config.ts'
+import { conversationTurns, turnFields } from './turn-reads.ts'
 import { type AgentTurnView, toTurnView } from './turns.ts'
 
 // agent 对话列表与对话页的数据（openspec add-ai-agents 任务 6.2、决策 1、6、7）。
@@ -38,8 +38,6 @@ const conversationPageInput = workspace.extend({ conversationId: z.string() })
 
 /** 列表最多返回的对话数（与文本对话一致） */
 const LIST_LIMIT = 100
-/** 对话页带回的最近轮次数（回答下方的本轮摘要） */
-const TURN_LIMIT = 50
 
 /**
  * 自己的、未删除的 agent 对话。删除沿用文本对话的字段语义（`archived = true`，见 deleteAgentConversation）。
@@ -126,17 +124,6 @@ async function requireToolModel(context: RequestContext, modelId: string) {
   )
 }
 
-const turnFields = {
-  id: aiAgentTurn.id,
-  conversationId: aiAgentTurn.conversationId,
-  status: aiAgentTurn.status,
-  steps: aiAgentTurn.steps,
-  creditsCharged: aiAgentTurn.creditsCharged,
-  modelKey: aiAgentTurn.modelKey,
-  errorCode: aiAgentTurn.errorCode,
-  toolCalls: aiAgentTurn.toolCalls,
-}
-
 /** 各对话最近一轮（外层已按空间过滤；相关子查询按同一对话取 id 最大的一行，走唯一约束的前缀索引） */
 async function latestTurns(context: RequestContext, conversationIds: readonly string[]) {
   if (conversationIds.length === 0) return new Map<string, AgentTurnView>()
@@ -153,23 +140,11 @@ async function latestTurns(context: RequestContext, conversationIds: readonly st
   return new Map(rows.map((row) => [row.conversationId, toTurnView(row)]))
 }
 
-/** 一个对话的最近轮次（时间正序）与当前可用余额 */
-async function conversationTurns(context: RequestContext, conversationId: string) {
-  const [rows, balance] = await Promise.all([
-    scoped(context.db, context.workspace.id)
-      .select(aiAgentTurn, {
-        fields: turnFields,
-        where: and(
-          eq(aiAgentTurn.userId, context.user.id),
-          eq(aiAgentTurn.conversationId, conversationId),
-        ) as SQL,
-      })
-      .orderBy(desc(aiAgentTurn.id))
-      .limit(TURN_LIMIT),
-    getCreditBalance(context.db, context.workspace.id),
-  ])
-  return { turns: rows.reverse().map(toTurnView), balance: Math.floor(balance.available) }
-}
+const turnsOf = (context: RequestContext, conversationId: string) => ({
+  workspaceId: context.workspace.id,
+  userId: context.user.id,
+  conversationId,
+})
 
 async function ownConversation(context: RequestContext, conversationId: string) {
   const [conversation] = await scoped(context.db, context.workspace.id)
@@ -234,7 +209,7 @@ export const getAgentConversation = createServerFn({ method: 'GET' })
     if (!conversation) throw notFound()
     const [models, { turns, balance }] = await Promise.all([
       toolModels(context),
-      conversationTurns(context, conversation.id),
+      conversationTurns(context.db, turnsOf(context, conversation.id)),
     ])
     const agentId = conversation.agentId ?? ''
     return {
@@ -260,13 +235,13 @@ export const getAgentConversation = createServerFn({ method: 'GET' })
     }
   })
 
-/** 一轮结束后刷新回答下方的本轮摘要与余额；他人或不存在的对话返回 null */
+/** 收到实例的变化通知或重新连上时刷新回答下方的本轮摘要与余额；他人或不存在的对话返回 null */
 export const getAgentTurns = createServerFn({ method: 'GET' })
   .middleware([withBilling, withWorkspace])
   .inputValidator(conversationInput)
   .handler(async ({ context, data }) => {
     if (!(await ownConversation(context, data.conversationId))) return null
-    return conversationTurns(context, data.conversationId)
+    return conversationTurns(context.db, turnsOf(context, data.conversationId))
   })
 
 /**
