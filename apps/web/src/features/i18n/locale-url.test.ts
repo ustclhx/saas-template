@@ -79,15 +79,22 @@ describe('语言前缀规范化（multilingual-seo 2.2）', () => {
   })
 
   it('预渲染入口与范围使用小写前缀，静态输出中没有默认语言前缀目录', () => {
-    expect(prerenderEntryPages(routing.locales, routing.defaultLocale)).toEqual([
-      { path: '/' },
-      { path: '/zh' },
-      { path: '/zh-hant' },
-      { path: '/ar' },
+    const config = { marketing: { enabled: true }, billing: { enabled: true } }
+    expect(
+      prerenderEntryPages(routing.locales, routing.defaultLocale, config).map(({ path }) => path),
+    ).toEqual([
+      '/',
+      '/pricing',
+      '/zh',
+      '/zh/pricing',
+      '/zh-hant',
+      '/zh-hant/pricing',
+      '/ar',
+      '/ar/pricing',
     ])
-    expect(isPrerenderedPath('/zh-hant/blog/welcome', routing.locales)).toBe(true)
-    expect(isPrerenderedPath('/zh-hant', routing.locales)).toBe(true)
-    expect(isPrerenderedPath('/zh-hant/pricing', routing.locales)).toBe(false)
+    expect(isPrerenderedPath('/zh-hant/blog/welcome', routing.locales, config)).toBe(true)
+    expect(isPrerenderedPath('/zh-hant', routing.locales, config)).toBe(true)
+    expect(isPrerenderedPath('/zh-hant/pricing', routing.locales, config)).toBe(true)
   })
 })
 

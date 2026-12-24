@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PRICING_POLL_MS } from './pricing-data.ts'
 import { LIVE_PRICING_READ_TIMEOUT_MS, SNAPSHOT_RETRY_MS, useLivePricing } from './pricing-live.ts'
 
-type Catalog = { readonly id: string; readonly snapshot?: true }
+type Catalog = { readonly id: string; readonly snapshot?: true; readonly unread?: true }
+const unread: Catalog = { id: 'unread', snapshot: true, unread: true }
 const snapshot: Catalog = { id: 'snapshot', snapshot: true }
 const cached: Catalog = { id: 'cached' }
 let hidden = false
@@ -39,6 +40,40 @@ describe('useLivePricing', () => {
     expect(read.mock.calls.map(([cachedOnly]) => cachedOnly)).toEqual([true, true])
     await act(() => vi.advanceTimersByTimeAsync(60_000))
     expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('预渲染页水合后立即读取一次并允许后台刷新，仍没有正式目录才按间隔快重读', async () => {
+    const read = vi
+      .fn<(cachedOnly: boolean, signal: AbortSignal) => Promise<Catalog>>()
+      .mockResolvedValueOnce(snapshot)
+      .mockResolvedValue(cached)
+    const { result } = renderHook(() => useLivePricing(unread, read))
+    expect(result.current.status).toBe('loading')
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(read.mock.calls.map(([cachedOnly]) => cachedOnly)).toEqual([false])
+    expect(result.current.status).toBe('loading')
+    await act(() => vi.advanceTimersByTimeAsync(SNAPSHOT_RETRY_MS[0]))
+    expect(read.mock.calls.map(([cachedOnly]) => cachedOnly)).toEqual([false, true])
+    expect(result.current).toEqual({ catalog: cached, status: 'ready' })
+  })
+
+  it('首次读取进行中切换前后台不另排一笔；读取失败后快重读用尽才显示失败', async () => {
+    const read = vi
+      .fn<(cachedOnly: boolean, signal: AbortSignal) => Promise<Catalog>>()
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue(snapshot)
+    const { result } = renderHook(() => useLivePricing(unread, read))
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(LIVE_PRICING_READ_TIMEOUT_MS - 1)
+    })
+    expect(read).toHaveBeenCalledTimes(1)
+    await act(() => vi.advanceTimersByTimeAsync(1 + total))
+    expect(read.mock.calls.map(([cachedOnly]) => cachedOnly)).toEqual([
+      false,
+      ...SNAPSHOT_RETRY_MS.map(() => true),
+    ])
+    expect(result.current.status).toBe('unavailable')
   })
 
   it('每次重读在基准间隔上随机错峰', async () => {

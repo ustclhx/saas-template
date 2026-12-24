@@ -20,6 +20,7 @@ import {
   type BillingInterval,
   type groupPricingPlans,
   type PricingFeature,
+  type PricingKind,
   type PricingPlan,
   packExpiryDays,
   planPrice,
@@ -32,15 +33,6 @@ import { formatPrice } from './sections/pricing.tsx'
 export type PricingGroupsData = ReturnType<typeof groupPricingPlans<PricingPlan>>
 
 const credits = (count: number) => new Intl.NumberFormat(getLocale()).format(count)
-
-/** 套餐分组决定首屏文案：只有一种类型时不提叠加使用 */
-export type PricingKind = 'both' | 'subscriptions' | 'packs'
-
-export function pricingKind(groups: PricingGroupsData): PricingKind {
-  if (groups.subscriptions.length > 0 && groups.creditPacks.length === 0) return 'subscriptions'
-  if (groups.subscriptions.length === 0 && groups.creditPacks.length > 0) return 'packs'
-  return 'both'
-}
 
 const heroCopy = {
   both: [m.pricing_page_title, m.pricing_page_subtitle],

@@ -13,6 +13,7 @@ import {
   REFRESH_RETRY_MS,
 } from './pricing-cache.server.ts'
 import type { PricingCatalog } from './pricing-data.ts'
+import { PROJECT_PRICING_KIND } from './pricing-kind.project.ts'
 
 vi.mock('./pricing-snapshot.ts', async () => {
   const { examplePricingCatalog } = await import('../../../scripts/pricing-snapshot.ts')
@@ -484,7 +485,7 @@ function fakeDb(rows: { plans?: unknown[]; prices?: unknown[] } | 'hang') {
 }
 
 describe('公开定价读取（readMarketingPricing）', () => {
-  it('首次无缓存且读库挂起时，页面在数据库超时前返回快照', async () => {
+  it('首次无缓存且读库挂起时，页面在数据库超时前返回快照态，不下发示例套餐与金额', async () => {
     vi.useFakeTimers()
     const store = sharedStore()
     const { runtime, tasks } = runtimeOf(store.cache)
@@ -494,7 +495,7 @@ describe('公开定价读取（readMarketingPricing）', () => {
       db: fakeDb('hang'),
       config: { PAYMENT_MODE: 'test' } as WebRuntime['config'],
     })
-    expect(result.plans).toEqual(snapshot.plans)
+    expect(result).toMatchObject({ plans: [], prices: [], snapshot: true })
     expect(tasks).toHaveLength(1)
     expect(warn.mock.calls.flat().join(' ')).not.toContain('pricing.database_unavailable')
     await vi.advanceTimersByTimeAsync(3000)
@@ -561,5 +562,24 @@ describe('公开定价读取（readMarketingPricing）', () => {
     expect(result.snapshot).toBe(true)
     expect(waitUntil).not.toHaveBeenCalled()
     expect(vi.mocked(db.transaction)).not.toHaveBeenCalled()
+  })
+})
+
+describe('套餐类型常量核对', () => {
+  it('刷新读到的套餐类型与项目常量不一致时记警告，一致或目录为空时不记', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const warned = async (plans: PricingCatalog['plans']) => {
+      warn.mockClear()
+      await createPricingCache().refresh(sharedStore().cache, async () => ({ plans, prices: [] }))
+      return warn.mock.calls.flat().join(' ').includes('pricing.kind_mismatch')
+    }
+    const byKind = {
+      both: snapshot.plans,
+      subscriptions: snapshot.plans.filter((plan) => plan.type === 'subscription'),
+      packs: snapshot.plans.filter((plan) => plan.type === 'credit_pack'),
+    }
+    expect(await warned([])).toBe(false)
+    for (const [kind, plans] of Object.entries(byKind))
+      expect(await warned(plans), kind).toBe(kind !== PROJECT_PRICING_KIND)
   })
 })

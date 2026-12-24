@@ -1,4 +1,9 @@
-import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
+import {
+  createFileRoute,
+  notFound as featureNotFound,
+  getRouteApi,
+  useRouter,
+} from '@tanstack/react-router'
 import { type ReactNode, useEffect } from 'react'
 import { trackEvent } from '../features/analytics/track.ts'
 import { MarketingShell } from '../features/marketing/marketing-shell.tsx'
@@ -7,9 +12,14 @@ import { getMarketingPricing } from '../features/marketing/pricing.functions.ts'
 import {
   groupPricingPlans,
   marketingPlans,
+  type PricingCatalog,
+  type PricingKind,
   packExpiryDays,
+  pricingKind,
 } from '../features/marketing/pricing-data.ts'
+import { PROJECT_PRICING_KIND } from '../features/marketing/pricing-kind.project.ts'
 import { useLivePricing } from '../features/marketing/pricing-live.ts'
+import { loadPricing } from '../features/marketing/pricing-loader.isomorphic.ts'
 import {
   PricingBody,
   PricingError,
@@ -17,11 +27,14 @@ import {
   PricingFaq,
   PricingGroups,
   PricingHero,
-  type PricingKind,
   PricingSkeleton,
-  pricingKind,
 } from '../features/marketing/pricing-page.tsx'
-import { originFromMatches, pageHead, staticPage } from '../features/seo/metadata.ts'
+import {
+  originFromMatches,
+  pageHead,
+  staticPage,
+  structuredDataJson,
+} from '../features/seo/metadata.ts'
 import { mainLabel } from '../features/seo/page-links.ts'
 import { breadcrumbListData, pricingData } from '../features/seo/structured-data.ts'
 import { getLocale } from '../paraglide/runtime.js'
@@ -31,7 +44,7 @@ export const Route = createFileRoute('/pricing')({
   beforeLoad: () => {
     if (!templateConfig.billing.enabled) throw featureNotFound()
   },
-  loader: () => getMarketingPricing(),
+  loader: () => loadPricing(),
   component: PricingPage,
   pendingComponent: () => (
     <PricingFrame>
@@ -39,25 +52,39 @@ export const Route = createFileRoute('/pricing')({
     </PricingFrame>
   ),
   errorComponent: PricingFailed,
-  head: ({ matches, loaderData }) => {
+  head: ({ matches }) => {
     const page = staticPage('/pricing', getLocale())
     const appUrl = originFromMatches(matches)
     return pageHead(page, appUrl, [
       breadcrumbListData(staticTrail(page.path, page.locale), mainLabel(page), appUrl, page.locale),
-      // 构建快照态的可买状态与金额都未确认，不输出套餐报价（不能宣称缺货），水合后取到实时目录
-      ...(loaderData && !loaderData.snapshot ? pricingData(loaderData, appUrl, page.locale) : []),
     ])
   },
 })
 
+/**
+ * 套餐报价的结构化数据：只在页面显示正式目录时输出，金额始终与显示一致（按小时重读后一起更新）。
+ * 目录未确认时不输出，不能把示例金额或「缺货」告诉搜索引擎。
+ */
+function PricingOffers({ catalog }: { catalog: PricingCatalog }) {
+  const { appUrl } = getRouteApi('__root__').useLoaderData()
+  return pricingData(catalog, appUrl, getLocale()).map((data) => (
+    <script
+      key={data.productID}
+      type="application/ld+json"
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: 自有目录数据，已转义 `<`
+      dangerouslySetInnerHTML={{ __html: structuredDataJson(data) }}
+    />
+  ))
+}
+
 function PricingFrame({
   children,
   facts,
-  kind,
+  kind = PROJECT_PRICING_KIND,
 }: {
   children: ReactNode
   facts?: ReactNode
-  kind?: PricingKind
+  kind?: PricingKind | undefined
 }) {
   return (
     <MarketingShell>
@@ -88,23 +115,28 @@ function PricingPage() {
   const { catalog, status } = useLivePricing(Route.useLoaderData(), readPricing)
   const settled = status === 'ready'
   useEffect(() => trackEvent('paywall_view'), [])
-  const groups = groupPricingPlans(marketingPlans(catalog))
-  const kind = pricingKind(groups)
-  const both = kind === 'both' && groups.subscriptions.length > 0
+  const plans = marketingPlans(catalog)
+  const groups = groupPricingPlans(plans)
+  const kind = pricingKind(plans)
   return (
     <PricingFrame
       kind={kind}
       facts={
-        settled && both ? <PricingFacts packExpiry={packExpiryDays(groups.creditPacks)} /> : null
+        settled && kind === 'both' ? (
+          <PricingFacts packExpiry={packExpiryDays(groups.creditPacks)} />
+        ) : null
       }
     >
       {settled ? (
-        <PricingGroups
-          groups={groups}
-          paymentsAvailable={catalog.providers.some((provider) => provider.available)}
-        />
+        <>
+          <PricingOffers catalog={catalog} />
+          <PricingGroups
+            groups={groups}
+            paymentsAvailable={catalog.providers.some((provider) => provider.available)}
+          />
+        </>
       ) : status === 'unavailable' ? (
-        // 冷缓存重读用尽仍没有正式目录：不展示构建快照里的示例金额，交给访客重试（重新读取并调度刷新）
+        // 重读用尽仍没有正式目录：不展示任何金额，交给访客重试（重新读取并调度刷新）
         <PricingError onRetry={() => void router.invalidate()} />
       ) : (
         <PricingSkeleton />

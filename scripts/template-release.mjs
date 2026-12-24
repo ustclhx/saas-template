@@ -129,6 +129,10 @@ const projectOwnedFiles = [
     guidance:
       'put template pricing catalog reads in apps/web/src/features/marketing/pricing-read.ts',
   },
+  {
+    path: 'apps/web/src/features/marketing/pricing-kind.project.ts',
+    guidance: 'put template pricing kind logic in apps/web/src/features/marketing/pricing-data.ts',
+  },
 ]
 
 function git(cwd, ...args) {

@@ -81,6 +81,19 @@ export function groupPricingPlans<T extends { readonly type: 'subscription' | 'c
   }
 }
 
+/** 套餐分组决定首屏文案：只有一种类型时不提叠加使用 */
+export type PricingKind = 'both' | 'subscriptions' | 'packs'
+
+/** 目录实际的套餐类型；目录为空时没有类型 */
+export function pricingKind(
+  plans: readonly { readonly type: 'subscription' | 'credit_pack' }[],
+): PricingKind | undefined {
+  const { subscriptions, creditPacks } = groupPricingPlans(plans)
+  if (subscriptions.length > 0 && creditPacks.length > 0) return 'both'
+  if (subscriptions.length > 0) return 'subscriptions'
+  return creditPacks.length > 0 ? 'packs' : undefined
+}
+
 export function pricingForInterval<P extends { readonly interval: BillingInterval | null }>(
   plan: { readonly type: 'subscription' | 'credit_pack'; readonly prices: readonly P[] },
   interval: BillingInterval,

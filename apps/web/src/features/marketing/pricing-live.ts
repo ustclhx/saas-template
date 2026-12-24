@@ -3,7 +3,7 @@ import { timedRead } from '../app-shell/timed-read.ts'
 import { PRICING_POLL_MS } from './pricing-data.ts'
 
 /**
- * 冷缓存只能给构建快照时，水合后按这些基准间隔重读，直到拿到正式目录。每次在基准上随机错峰（0.5–1.5 倍），
+ * 还没有正式目录时，水合后按这些基准间隔重读，直到拿到正式目录。每次在基准上随机错峰（0.5–1.5 倍），
  * 同时打开的大量页面不会同一时刻打到服务端。
  */
 export const SNAPSHOT_RETRY_MS = [1000, 2000, 4000, 8000] as const
@@ -12,19 +12,21 @@ export const LIVE_PRICING_READ_TIMEOUT_MS = 10_000
 
 /**
  * - `ready`：正式目录（共享缓存或数据库），可以展示金额与可买状态；
- * - `loading`：服务端只给了构建快照，正在重读；
+ * - `loading`：还没有正式目录（页面是预渲染的，或服务端只给了构建快照），正在读取；
  * - `unavailable`：重读用尽仍没有正式目录。页面保持中性（不展示快照里的示例金额），由访客手动重试。
  */
 export type LivePricingStatus = 'ready' | 'loading' | 'unavailable'
 
 /**
- * 定价页的目录。服务端只能给构建快照（`snapshot: true`）时先不展示金额，水合后按 SNAPSHOT_RETRY_MS 快重读：
+ * 定价页的目录。预渲染页（`unread: true`）还没读过目录，水合后立即 `read(false)` 一次，允许服务端调度一次后台刷新；
+ * 不经过这一次，静态页的访客就没有请求会触发刷新，共享缓存一直不更新。
+ * 仍没有正式目录，或服务端只能给构建快照（`snapshot: true`）时不展示金额，按 SNAPSHOT_RETRY_MS 快重读：
  * 快重读 `read(true)` 只查共享缓存、不调度读库（另一实例写好的目录随时可见，重读再多也不唤醒数据库），
  * 只在前台标签执行，隐藏时暂停、回到前台继续。已打开的页面按小时 `read(false)` 正常读取；
  * 拿到正式目录后，任何返回快照的读取都不会把它换回快照。
  * 每次读取带 AbortSignal：超时（LIVE_PRICING_READ_TIMEOUT_MS）或卸载时中止；同一时间最多一笔读取。
  */
-export function useLivePricing<T extends { readonly snapshot?: true }>(
+export function useLivePricing<T extends { readonly snapshot?: true; readonly unread?: true }>(
   initial: T,
   read: (cachedOnly: boolean, signal: AbortSignal) => Promise<T>,
 ) {
@@ -90,11 +92,12 @@ export function useLivePricing<T extends { readonly snapshot?: true }>(
           clearTimeout(retry)
           retry = undefined
         }
-      } else if (retry === undefined) scheduleQuickRead()
+      } else if (retry === undefined && !reading) scheduleQuickRead()
     }
     if (initial.snapshot) {
       document.addEventListener('visibilitychange', onVisibilityChange)
-      scheduleQuickRead()
+      if (initial.unread) void readOnce(false).then(scheduleQuickRead)
+      else scheduleQuickRead()
     }
     const timer = setInterval(() => void readOnce(false), PRICING_POLL_MS)
     return () => {
