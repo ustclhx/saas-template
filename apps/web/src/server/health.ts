@@ -1,7 +1,7 @@
 import { type Database, pingDatabase, readLastCronAt } from '@saas/db'
 import type { TaskHealth } from '@saas/platform'
 import { log } from '@saas/shared/log'
-import type { FrontVersion } from '../front/version-header.ts'
+import type { FrontVersion } from './front-version.ts'
 
 /** 数据库探测超过该时间视为不可达（specs/system-health） */
 export const HEALTH_DB_TIMEOUT_MS = 5_000

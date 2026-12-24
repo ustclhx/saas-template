@@ -1,3 +1,4 @@
+// 放在 server/ 而不是 front/：主 Worker 入口、健康接口与运行时类型都要用，而自托管只裁掉 front/。
 /** 前置转给主 Worker 的版本信息，由健康接口回报，供发布后核对两个 Worker 的版本 */
 export const FRONT_VERSION_HEADER = 'x-front-version'
 

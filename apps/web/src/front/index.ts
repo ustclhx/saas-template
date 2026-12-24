@@ -9,11 +9,11 @@ import {
   withStaticSecurityHeaders,
 } from '../security-headers.ts'
 import { staticAsset } from '../server/cloudflare/assets.ts'
+import { FRONT_VERSION_HEADER, formatFrontVersion } from '../server/front-version.ts'
 import { isStaticFile } from '../server/static-files.ts'
 import type { ProjectGateResult } from './contract.ts'
 import { logFailure } from './error-log.ts'
 import { finalizeResponse, gateProjectRequest, type ProjectFrontEnv } from './project.ts'
-import { FRONT_VERSION_HEADER, formatFrontVersion } from './version-header.ts'
 
 /** 构建时注入（scripts/build-front.ts） */
 declare const __FRONT_SECURITY__: FrontSecurity

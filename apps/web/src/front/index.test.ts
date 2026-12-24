@@ -5,9 +5,9 @@ vi.mock('./project.ts', () => project)
 vi.stubGlobal('__FRONT_SECURITY__', { analyticsOrigin: 'https://stats.example', clarity: false })
 vi.stubGlobal('__APP_VERSION__', 'commit-sha')
 
+import { FRONT_VERSION_HEADER, parseFrontVersion } from '../server/front-version.ts'
 import front from './index.ts'
 import { withResponseHeaders } from './response.ts'
-import { FRONT_VERSION_HEADER, parseFrontVersion } from './version-header.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const FILES: Record<string, string> = {

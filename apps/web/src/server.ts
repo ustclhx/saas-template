@@ -51,11 +51,6 @@ import {
 } from './features/notifications/operations.ts'
 import { createPluginAiWorkflow, runPluginFetch } from './features/plugins/extensions.ts'
 import { indexNowKeyFile, requestLogPath } from './features/seo/indexnow-key.ts'
-import {
-  FRONT_VERSION_HEADER,
-  type FrontVersion,
-  parseFrontVersion,
-} from './front/version-header.ts'
 import workerPlugins from './plugins.worker.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from './security-headers.ts'
@@ -64,6 +59,11 @@ import { createQueueAuthEmailSender, userLocaleByEmail } from './server/auth-ema
 import { staticFileResponse } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
 import { captureServerError, instrumentWeb, sentryEnabled } from './server/cloudflare/sentry.ts'
+import {
+  FRONT_VERSION_HEADER,
+  type FrontVersion,
+  parseFrontVersion,
+} from './server/front-version.ts'
 import { renderPage } from './server/render.ts'
 import { withRequestedPath } from './server/request-path.server.ts'
 import { getWebRuntime, type WebRuntime, withWebRuntime } from './server/runtime.ts'

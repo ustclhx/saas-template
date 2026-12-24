@@ -360,6 +360,23 @@ test('target adapters are restricted for named and relative imports, with exact 
   assert.ok(violations.every((message) => message.includes('业务仅可依赖 platform 中立入口')))
 })
 
+test('src files kept in self-hosted projects cannot import the front Worker directory, even for types', (t) => {
+  const check = workspace(t, {
+    'apps/web/package.json': manifest('@saas/web'),
+    'apps/web/src/server.ts': "import { parse } from './front/version.ts'",
+    'apps/web/src/server/health.ts': "import type { Version } from '../front/version.ts'",
+    'apps/web/src/server/runtime.ts': "type Version = import('../front/version.ts').Version",
+    'apps/web/src/routes/alias.ts': "import type { Version } from '@web/front/version.ts'",
+    'apps/web/src/server/ok.ts': "import './front-version.ts'",
+    'apps/web/src/front/index.ts': "import './version.ts'; import '../server/ok.ts'",
+    'apps/web/scripts/build-front.ts': "import '../src/front/index.ts'",
+  })
+  const violations = check()
+  assert.equal(violations.length, 4)
+  for (const message of violations)
+    assert.match(message, /自托管会裁掉它；.*放到 apps\/web\/src\/server\//)
+})
+
 test('relative cross-package imports enforce foundation layers and packages cannot reference apps', (t) => {
   const check = workspace(t, {
     'apps/web/package.json': manifest('@saas/web'),

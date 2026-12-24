@@ -429,6 +429,7 @@ export function checkWorkspace(
   const plugins = readWorkspace(root, 'plugins')
   const pluginRoot = join(root, 'plugins')
   const webPath = join(root, 'apps/web')
+  const frontPath = join(webPath, 'src/front')
   const webPackage = apps.find(({ path }) => path === webPath)?.manifest.name
   const uiManifest = join(root, 'packages/ui/package.json')
   const uiPackage = JSON.parse(readFileSync(uiManifest, 'utf8')).name
@@ -616,6 +617,18 @@ export function checkWorkspace(
             (target && (target === webPath || isInside(target, webPath))))
         ) {
           violations.push(`${where} → ${specifier}：插件的 web 入口须通过 @web/* 导入 web 核心模块`)
+        }
+        // 自托管会裁掉前置目录，留下的文件连类型也不能引用它
+        if (
+          /^@web\/front(?:\/|$)/.test(specifier) ||
+          (target &&
+            (target === frontPath || isInside(target, frontPath)) &&
+            isInside(file, join(webPath, 'src')) &&
+            !isInside(file, frontPath))
+        ) {
+          violations.push(
+            `${where} → ${specifier}：src/front 只属于 Cloudflare 前置 Worker，自托管会裁掉它；两边都要用的代码或类型放到 apps/web/src/server/，由 front 引用`,
+          )
         }
         // UI 原语检查覆盖所有源码，不能被生产 src 或目标夹具豁免。
         if (dep) checkUiDependency(manifest.name, dep, where)

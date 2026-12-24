@@ -16,7 +16,8 @@ it('还留着旧闸门文件时停止，并写明每类规则移到哪里', () =
     'new Request',
     'withResponseHeaders',
     'finalizeResponse',
-    '_headers',
+    '只给还没有 X-Robots-Tag 的目录加一次',
+    '放在别的路径',
   ])
     expect(stop).toThrow(text)
 })
