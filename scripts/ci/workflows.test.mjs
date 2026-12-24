@@ -465,21 +465,39 @@ test('发布步骤守卫：删步骤、换顺序、跳过、吞掉失败、改�
   }
 })
 
-test('生产回退门禁：只在手动触发时运行，在改动任何东西之前，读 Cloudflare 而不是健康接口', () => {
+test('迁移兼容门禁：推送标签与手动触发都跑，在改动任何东西之前，只用迁移库连接', () => {
   if (!existsSync(join(WORKFLOWS, 'deploy-production.yml'))) return
   const { steps } = parse(workflow('deploy-production.yml')).jobs.deploy
   const index = steps.findIndex((step) => /check-rollback\.mjs/.test(step.run ?? ''))
   const gate = steps[index]
-  assert.equal(gate?.run, 'node "$RELEASE_TOOLS/check-rollback.mjs" "$DEPLOY_SHA"')
-  assert.equal(gate.if, "github.event_name == 'workflow_dispatch'")
+  assert.equal(gate?.run, 'node "$RELEASE_TOOLS/check-rollback.mjs"')
+  assert.equal(gate.if, undefined, '向旧提交打标签也会部署旧代码，不能按触发方式跳过')
   assert.equal(gate['continue-on-error'], undefined)
-  assert.deepEqual(gate.env, CLOUDFLARE_CREDENTIALS)
+  assert.deepEqual(gate.env, {
+    MIGRATION_DATABASE_URL: '${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}',
+  })
+  const install = steps.findIndex((step) => /^pnpm install/.test(step.run ?? ''))
   const migrate = steps.findIndex((step) => step.name === 'Migrate production database')
-  assert.ok(index < migrate, '回退门禁要在数据库迁移之前')
-  // 没走到迁移就失败时线上没有改动，不提示回滚
-  const hint = steps.find((step) => step.name === 'Rollback hint')
-  assert.equal(steps[migrate].id, 'migrate')
+  assert.ok(install < index && index < migrate, '门禁要用已安装的数据库驱动，并在迁移之前')
+  assert.equal(steps[migrate].env.MIGRATION_DATABASE_URL, gate.env.MIGRATION_DATABASE_URL)
+})
+
+test('生产失败提示：没走到迁移不提示；首次上线只提示重跑，有可退版本时才给回退命令', () => {
+  if (!existsSync(join(WORKFLOWS, 'deploy-production.yml'))) return
+  const { steps } = parse(workflow('deploy-production.yml')).jobs.deploy
+  const find = (name) => steps.find((step) => step.name === name)
+  const hint = find('Rollback hint')
+  assert.equal(find('Migrate production database').id, 'migrate')
+  assert.equal(find('Check domains and Worker placement').id, 'domains')
   assert.equal(hint.if, "failure() && steps.migrate.outcome != 'skipped'")
+  assert.deepEqual(hint.env, { FIRST_RELEASE: '${{ steps.domains.outputs.first_release }}' })
+  const say = (FIRST_RELEASE) =>
+    spawnSync('bash', ['-e', '-c', hint.run], { encoding: 'utf8', env: { FIRST_RELEASE } }).stdout
+  assert.match(say('false'), /re-run this release[\s\S]*-f tag=<previous-tag>/)
+  for (const first of ['true', '']) {
+    assert.match(say(first), /re-run this release/)
+    assert.doesNotMatch(say(first), /previous-tag/)
+  }
 })
 
 /** 本仓库脚本的相对 import 闭包 */

@@ -295,11 +295,11 @@ gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z -f bypass=hotfix 
 
 每次 CI 绕过都有 `::warning` 和 Job Summary，记录 `testing` 或 `hotfix` 类型、原因及 `github.actor`。testing 未填写原因时摘要会使用测试阶段说明；live 的 hotfix 原因必须非空。不得把 testing 长期当作上线后的发布通道。
 
-回滚 dispatch 从 Cloudflare 的部署记录认出线上 jobs 与主 Worker 各是哪个提交，不读健康接口，所以 `/api/health` 返回 502、503 时也能回滚。流水线上传时把完整提交写进版本说明；改密钥产生的新版本没有提交，按代码哈希找回原提交（[版本说明](https://developers.cloudflare.com/api/workers/versions/methods/get/)、[代码哈希](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/versions/methods/get/)，2026-12-24 核对接口文档，未在真账号验证）。以下情形停止并写明原因，改为推送新的 `v*` 标签向前修复：有多个版本分流、线上版本不是流水线部署的、提交不在 main 历史上、令牌读不到。发布停在半路时两个 Worker 可能是不同的提交，逐个核对。
+每次生产发布（推送标签、手动重发、回滚）在迁移前都运行 `scripts/production/check-rollback.mjs`：用迁移步骤的连接串 `PRODUCTION_MIGRATION_DATABASE_URL`，在只读事务里查询数据库已应用的迁移，与目标提交的迁移日志比较。它不读健康接口，也不判断线上跑的是哪个提交，所以 `/api/health` 返回 502、503，发布停在迁移之后，或手工部署过时，都照常判断。
 
 首次切换到前置 Worker 之前，先发布过一个域名写在 web 配置里、仍由主 Worker 直接服务的 tag，它就是可以退回的目标；没有声明公开域名的旧 tag 拿不回域名，流水线会在迁移前停下。
 
-门禁比较线上提交与目标 tag 的迁移文件。每条新增迁移必须在**当前生产提交**中有 `-- rollback-safe: <具体原因>`，否则部署前失败并改为向前修复。只新增表、可空列等且旧代码仍兼容时才能标注；删除/改名字段、增加旧写入无法满足的非空约束等不得标注。旧生产提交未带声明时会保守阻止跨迁移回滚；后来补注释不会追溯改变旧提交。历史 `0003`（变更约束）、`0004`（原非空列可为 null）与 `0009`（撤销权限）未声明安全，禁止自动跨越。该检查只允许回退 Worker，schema 与数据不回退；数据恢复按 [restore](restore.md)。
+数据库已应用、而目标提交没有的每一条迁移，都要在 main 历史里找到内容哈希与数据库记录一致的那一份，并且那一份带 `-- rollback-safe: <具体原因>`。找不到、哈希不一致、没有声明，或者数据库连不上，都在部署前停止，并写明是哪一条；前三种改为推送新的 `v*` 标签向前修复，连不上时恢复后重跑。没有这样的迁移，或迁移记录表还不存在（首次上线），直接放行。只新增表、可空列等且旧代码仍兼容时才能标注；删除/改名字段、增加旧写入无法满足的非空约束等不得标注。迁移应用之后才补的声明不算数，因为内容已与数据库记录不同。历史 `0003`（变更约束）、`0004`（原非空列可为 null）与 `0009`（撤销权限）未声明安全，禁止自动跨越。该检查只允许回退 Worker，schema 与数据不回退；数据恢复按 [restore](restore.md)。
 
 各环境共用 `node scripts/production/migrate.mjs`，连接启动参数强制 `lock_timeout=5s`、`statement_timeout=15min`，避免等锁长期阻塞。CI 以固定版本 `squawk-cli@2.67.0` 检查相对 base 新增的迁移，危险 SQL 会阻断 PR。依赖来源核对为 [sbdchd/squawk 官方仓库](https://github.com/sbdchd/squawk) 的 [npm 包 squawk-cli](https://www.npmjs.com/package/squawk-cli)，该版本 publisher 为 `sbdchd`，maintainers 为 `sbdchd` / `cdignam`。例外按 [原生 ignore 语法](https://squawkhq.com/docs/cli/) 在同一行写原因，例如下列空表上的已评审索引；迁移在事务内执行，`CONCURRENTLY` 需要另行规划，不盲目照搬建议。不要为回滚执行反向 SQL。
 

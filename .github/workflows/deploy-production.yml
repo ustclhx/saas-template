@@ -114,13 +114,12 @@ jobs:
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
         run: node "$RELEASE_TOOLS/release-policy.mjs" sentry
 
-      # 线上是哪个提交取自 Cloudflare 的部署记录，健康接口不通时照样能判断
-      - name: Check rollback schema compatibility against running production
-        if: github.event_name == 'workflow_dispatch'
+      # 每次发布都跑：只读查数据库已应用的迁移，比目标提交新的必须声明兼容旧代码。推送标签也可能指向旧提交
+      - name: Check release against applied migrations
+        timeout-minutes: 5
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node "$RELEASE_TOOLS/check-rollback.mjs" "$DEPLOY_SHA"
+          MIGRATION_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}
+        run: node "$RELEASE_TOOLS/check-rollback.mjs"
 
       # 生产只做 plan：按约定名称查找、不创建，缺资源即在构建前失败（已拍板事项 1）；
       # 由维护者在本地运行 --apply --allow-production 补齐。production 令牌只需读取权限。
@@ -134,6 +133,7 @@ jobs:
       # 改动数据库之前先只读核对：域名归属、路由、数据库地区与运行位置。缺读取权限也在这里停下；
       # 路由写入权限无法只读查出（docs/07-infrastructure.md §0）。
       - name: Check domains and Worker placement
+        id: domains
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -261,12 +261,16 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      # 还没走到数据库迁移就失败时线上没有改动，不需要回滚
+      # 还没走到数据库迁移就失败时线上没有改动，不需要回滚；首次上线没有可退的版本，只提示重跑
       - name: Rollback hint
         if: failure() && steps.migrate.outcome != 'skipped'
-        run: >-
-          echo "::error::Production deploy failed. Fix the cause and re-run this release, or roll back by running this workflow on the previous tag:
-          gh workflow run deploy-production.yml --ref main -f tag=<previous-tag>. Schema is not rolled back; see docs/runbooks/production-neon.md."
+        env:
+          FIRST_RELEASE: ${{ steps.domains.outputs.first_release }}
+        run: |
+          echo '::error::Production deploy failed. Fix the cause and re-run this release.'
+          if [ "$FIRST_RELEASE" = false ]; then
+            echo '::error::If an earlier tag was released successfully, you can roll back by running this workflow on it: gh workflow run deploy-production.yml --ref main -f tag=<previous-tag>. Schema is not rolled back; see docs/runbooks/production-neon.md.'
+          fi
 
       - name: Finalize Sentry release
         env:

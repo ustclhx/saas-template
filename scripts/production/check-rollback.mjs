@@ -1,149 +1,122 @@
 /**
- * 手动发布（含回退）前核对数据库迁移能否兼容：线上正在运行的每个提交相对目标提交新增的迁移，都必须声明 rollback-safe。
+ * 生产发布前核对：目标提交的代码能不能配合数据库里已经应用的迁移。每次发布都跑，回退与向旧提交打标签也一样。
  *
- * 线上运行的是哪个提交，取自 Cloudflare 的部署记录，不读公开健康接口：需要回退时它往往正返回 502 或 503。
- * 流水线上传 jobs 与主 Worker 时都把完整提交写进版本说明（wrangler deploy --message）。两个都读：发布停在半路时
- * 它们可能是不同的提交，要逐个核对。前置 Worker 不访问数据库，不读。
- * 提交还必须在 main 的历史上；读不到或对不上就停，不猜。
+ * 直接只读查询 drizzle 的迁移记录，不推断线上跑的是哪个提交：迁移成功而 Worker 没部署、手工部署过、健康接口不通时都准确。
+ * 记录表为 drizzle.__drizzle_migrations：created_at 等于迁移日志的 when，hash 是 SQL 文件全文的 SHA-256
+ * （drizzle-orm 0.45.3 的 migrator.js 与 pg-core/dialect.js）。
  *
- * 用法：在目标提交的检出里运行 node check-rollback.mjs <目标提交>，凭据读 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID。
+ * 已应用而目标提交没有的，就是比目标新的迁移：在 main 历史里找到内容与数据库一致的那一份，它带 `-- rollback-safe: <原因>` 才放行。
+ * 目标提交已有的迁移不比哈希：同步模板时只改注释的旧迁移哈希会变，不能因此拦住正常发布。
+ *
+ * 用法：在目标提交的检出里、安装依赖之后运行 node check-rollback.mjs，连接串读 MIGRATION_DATABASE_URL。
  */
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { createCloudflareApi } from '../deploy/cloudflare-api.mjs'
-import { errorText, ReleaseBlocked } from '../deploy/release-target.mjs'
 import { isMain } from '../lib/is-main.mjs'
-import { parseJsonc } from './check-wrangler-envs.mjs'
-import { isOnMainViaGit } from './release-policy.mjs'
 
 const execFileAsync = promisify(execFile)
-const fullSha = /^[0-9a-f]{40}$/
-const FORWARD = '改为推送新的 v* 标签向前修复'
+const MIGRATIONS = 'packages/db/migrations'
+const JOURNAL = `${MIGRATIONS}/meta/_journal.json`
+const ROLLBACK_SAFE = /^\s*-- rollback-safe:[ \t]*\S[^\r\n]*$/m
+const STOP = '已在改动数据库和线上版本之前停止'
 
-/**
- * 某个 Worker 线上版本的提交。改密钥也会产生并部署一个新版本
- * （https://developers.cloudflare.com/workers/configuration/secrets/ ，2026-12-24 核对），它的说明里没有提交：
- * 这时往前找最近一个写了提交的版本，代码哈希相同才采用。
- */
-export async function runningCommit(api, worker) {
-  const deployments = await api.recentDeployments(worker)
-  const active = deployments[0]?.versions ?? []
-  if (active.length !== 1 || active[0].percentage !== 100)
-    throw new ReleaseBlocked(
-      `${worker} ${active.length ? '有多个版本在分流' : '还没有部署'}，无法确定线上是哪个提交；${FORWARD}`,
-    )
-  const current = active[0].versionId
-  const versions = deployments.flatMap((item) => item.versions.map(({ versionId }) => versionId))
-  for (const versionId of new Set(versions)) {
-    const commit = await api.versionMessage(worker, versionId)
-    if (!fullSha.test(commit ?? '')) continue
-    if (versionId === current) return commit
-    const [running, recorded] = await Promise.all([
-      api.versionCodeHash(worker, current),
-      api.versionCodeHash(worker, versionId),
-    ])
-    if (running === recorded) return commit
-    break
+/** 数据库里已应用的迁移 [{ when, hash }]；记录表不存在（真正首次上线）时为空。只读事务，不建表。 */
+export async function appliedMigrations({ url, schema = 'drizzle', root = process.cwd() }) {
+  const { migrationUrl } = await import('./migrate.mjs')
+  const postgres = createRequire(join(root, 'packages/db/package.json'))('postgres')
+  const client = postgres(migrationUrl(url), { max: 1, connect_timeout: 15, onnotice: () => {} })
+  try {
+    return await client.begin('read only', async (sql) => {
+      await sql`SET LOCAL statement_timeout = '15s'`
+      const table = `"${schema}"."__drizzle_migrations"`
+      const [{ found }] = await sql`SELECT to_regclass(${table}) IS NOT NULL AS found`
+      if (!found) return []
+      const rows = await sql.unsafe(`SELECT created_at, hash FROM ${table} ORDER BY created_at`)
+      return rows.map((row) => ({ when: Number(row.created_at), hash: row.hash }))
+    })
+  } finally {
+    await client.end({ timeout: 5 })
   }
-  throw new ReleaseBlocked(
-    `${worker} 线上版本的部署记录里没有对应的提交，可能不是由发布流水线部署的；${FORWARD}`,
-  )
 }
 
-export async function checkRollback(
-  target,
-  { runningCommits, isReleased, isAncestor, addedMigrations, migrationSql, write = console.error },
-) {
+const git = async (root, args) =>
+  (await execFileAsync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 })).stdout
+
+/** main 历史里同一个 when 的迁移的各个版本，新的在前：[{ tag, sql }]。迁移被改过或后来删掉都能找到。 */
+export async function mainMigrations(root, whens) {
+  const found = new Map(whens.map((when) => [when, []]))
+  const commits = await git(root, ['log', '--format=%H', 'origin/main', '--', MIGRATIONS])
+  for (const commit of commits.split('\n').filter(Boolean)) {
+    try {
+      const journal = JSON.parse(await git(root, ['show', `${commit}:${JOURNAL}`]))
+      for (const { when, tag } of journal.entries) {
+        const versions = found.get(when)
+        if (!versions) continue
+        const sql = await git(root, ['show', `${commit}:${MIGRATIONS}/${tag}.sql`])
+        if (!versions.some((version) => version.sql === sql)) versions.push({ tag, sql })
+      }
+    } catch {
+      // 这个提交还没有迁移日志，或日志与文件不齐：当它没有，别处也找不到时照样停下
+    }
+  }
+  return found
+}
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex')
+
+/** 返回退出码。`targetWhens` 为目标提交迁移日志里的 when。 */
+export async function checkRollback({ applied, targetWhens, migrations, write = console.error }) {
+  let step = '读取生产数据库的迁移记录'
   try {
-    if (!fullSha.test(target ?? '')) {
-      write('rollback check: target must be a full commit SHA')
-      return 1
+    const rows = await applied()
+    if (!rows.every(({ when, hash }) => Number.isSafeInteger(when) && when > 0 && hash))
+      throw new Error('unexpected migration record')
+    step = '读取目标提交与 main 历史里的迁移'
+    const target = new Set(await targetWhens())
+    const newer = rows.filter(({ when }) => !target.has(when))
+    if (!newer.length) {
+      write(`迁移兼容检查通过：数据库已应用 ${rows.length} 条迁移，目标提交都有`)
+      return 0
     }
-    for (const current of new Set(await runningCommits())) {
-      if (!fullSha.test(current ?? '') || !(await isReleased(current)))
-        throw new ReleaseBlocked(`线上版本记录的提交不在 main 的历史上；${FORWARD}`)
-      write(`rollback check: production is running ${current}`)
-      if (target === current || (await isAncestor(current, target))) {
-        write('rollback check: same version or forward release')
-        continue
-      }
-      if (!(await isAncestor(target, current))) {
-        write('rollback check: versions have divergent history; use a forward fix')
-        return 1
-      }
-      const files = await addedMigrations(target, current)
-      for (const file of files) {
-        // 声明必须来自已运行版本，不能用目标 tag 或后补注释冒充已部署的兼容约定。
-        const sql = await migrationSql(current, file)
-        if (!/^\s*-- rollback-safe:[ \t]*\S[^\r\n]*$/m.test(sql)) {
-          write(`rollback check: ${file} lacks -- rollback-safe: <reason>; use a forward fix`)
-          return 1
-        }
-        write(`rollback check: compatible migration ${file}`)
-      }
-      write(`rollback check: ${files.length} newer migrations are compatible`)
+    const known = await migrations(newer.map(({ when }) => when))
+    const problems = []
+    for (const { when, hash } of newer) {
+      const versions = known.get(when) ?? []
+      const match = versions.find(({ sql }) => sha256(sql) === hash)
+      if (!versions.length)
+        problems.push(
+          `数据库里有一条迁移（when ${when}）在 main 历史里找不到，可能是手工或从别的分支应用的`,
+        )
+      else if (!match)
+        problems.push(`迁移 ${versions[0].tag} 在 main 历史里的内容与数据库记录的哈希不一致`)
+      else if (!ROLLBACK_SAFE.test(match.sql))
+        problems.push(
+          `迁移 ${match.tag} 应用时没有声明 -- rollback-safe: <原因>，目标提交的代码可能配合不了现在的数据库`,
+        )
+      else write(`比目标提交新的迁移 ${match.tag} 已声明兼容旧代码`)
     }
-    return 0
-  } catch (error) {
-    // git 的原始错误可能含地址或凭据；errorText 只放行自己拼的文字与脱敏后的接口错误
-    write(`rollback check: ${errorText(error)}`)
-    write(
-      'rollback check: cannot verify production version or migration history; use a forward fix',
-    )
+    if (!problems.length) return 0
+    for (const problem of problems) write(`::error::${problem}`)
+    write(`${STOP}：改为在 main 上向前修复，再对新提交推送 v* 标签。`)
+    return 1
+  } catch {
+    // 驱动与 git 的原始错误可能含主机名、库名或凭据，只写固定文字
+    write(`::error::${step}失败，无法确认目标提交与数据库是否兼容。${STOP}；恢复后重跑本次发布。`)
     return 1
   }
 }
 
-async function git(args) {
-  return (await execFileAsync('git', args)).stdout.trim()
-}
-
-async function isAncestor(a, b) {
-  try {
-    await git(['merge-base', '--is-ancestor', a, b])
-    return true
-  } catch (error) {
-    if (error.code === 1) return false
-    throw error
-  }
-}
-
-function productionWorkers(root) {
-  return ['jobs', 'web'].map((app) => {
-    const path = `apps/${app}/wrangler.jsonc`
-    const name = parseJsonc(readFileSync(join(root, path), 'utf8')).env?.production?.name
-    if (!name) throw new ReleaseBlocked(`${path} 的 env.production 没有 name`)
-    return name
-  })
-}
-
 if (isMain(import.meta.url)) {
-  process.exitCode = await checkRollback(process.argv[2], {
-    runningCommits: async () => {
-      const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: accountId } = process.env
-      if (!token || !accountId)
-        throw new ReleaseBlocked('需要 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID')
-      const api = createCloudflareApi({ token, accountId })
-      return Promise.all(
-        productionWorkers(process.cwd()).map((worker) => runningCommit(api, worker)),
-      )
-    },
-    isReleased: isOnMainViaGit,
-    isAncestor,
-    addedMigrations: async (target, current) => {
-      const files = await git([
-        'diff',
-        '--name-only',
-        '--diff-filter=A',
-        target,
-        current,
-        '--',
-        'packages/db/migrations/*.sql',
-      ])
-      return files ? files.split('\n') : []
-    },
-    migrationSql: (current, file) => git(['show', `${current}:${file}`]),
+  const root = process.cwd()
+  process.exitCode = await checkRollback({
+    // biome-ignore lint/suspicious/noUndeclaredEnvVars: 发布入口直接执行，不经过 Turbo 缓存。
+    applied: () => appliedMigrations({ url: process.env.MIGRATION_DATABASE_URL }),
+    targetWhens: () =>
+      JSON.parse(readFileSync(join(root, JOURNAL), 'utf8')).entries.map(({ when }) => when),
+    migrations: (whens) => mainMigrations(root, whens),
   })
 }

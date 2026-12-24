@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { appliedMigrations, checkRollback } from './check-rollback.mjs'
 import { checkIgnoreReasons, lintMigrations } from './lint-migrations.mjs'
 import { migrationUrl, runMigrations } from './migrate.mjs'
 
@@ -128,6 +129,85 @@ test('postgres.js startup options enforce timeouts and a blocked migration fails
     await owner.unsafe(`DROP TABLE IF EXISTS "${table}"`)
     await owner.unsafe(`DROP SCHEMA IF EXISTS "${journal}" CASCADE`)
     await Promise.all([owner.end(), session.end()])
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('发布门禁读真实的迁移记录：记录表不存在、迁移器写入的时间与哈希、只读且带时限', {
+  skip: !isolated,
+  timeout: 30000,
+}, async () => {
+  const schema = `rollback_probe_${process.pid}`
+  const dir = mkdtempSync(join(tmpdir(), 'rollback-probe-'))
+  const owner = postgres(localUrl, { max: 1, onnotice: () => {} })
+  const entries = [
+    { idx: 0, when: 1000, tag: '0000_base', breakpoints: true },
+    { idx: 1, when: 1001, tag: '0001_next', breakpoints: true },
+  ]
+  const sql = { '0000_base': 'SELECT 1;', '0001_next': '-- rollback-safe: 只加可空列\nSELECT 2;' }
+  const migrateTo = async (count) => {
+    mkdirSync(join(dir, 'meta'), { recursive: true })
+    for (const { tag } of entries) writeFileSync(join(dir, `${tag}.sql`), sql[tag])
+    writeFileSync(
+      join(dir, 'meta/_journal.json'),
+      JSON.stringify({ entries: entries.slice(0, count) }),
+    )
+    await runMigrations({ url: localUrl, migrationsFolder: dir, migrationsSchema: schema })
+  }
+  const read = () => appliedMigrations({ url: localUrl, schema })
+  const check = (content) =>
+    checkRollback({
+      applied: read,
+      targetWhens: async () => [1000],
+      migrations: async () => new Map([[1001, [{ tag: '0001_next', sql: content }]]]),
+      write: () => {},
+    })
+  try {
+    assert.deepEqual(await read(), [])
+    const [{ found }] = await owner`SELECT to_regnamespace(${schema}) IS NOT NULL AS found`
+    assert.equal(found, false, '只读查询不能建表或建 schema')
+    await migrateTo(1)
+    assert.equal(await check(''), 0)
+    // 迁移成功、Worker 没有部署：数据库已经比目标提交新
+    await migrateTo(2)
+    assert.deepEqual(
+      (await read()).map(({ when }) => when),
+      [1000, 1001],
+    )
+    assert.equal(await check(sql['0001_next']), 0)
+    assert.equal(await check(sql['0001_next'].replace('可空', '非空')), 1)
+    // 表被锁住时在 5 秒锁时限内失败，不会一直等
+    await owner.unsafe('BEGIN')
+    await owner.unsafe(`LOCK TABLE "${schema}"."__drizzle_migrations" IN ACCESS EXCLUSIVE MODE`)
+    await assert.rejects(read(), (error) => error.code === '55P03')
+    await owner.unsafe('ROLLBACK')
+  } finally {
+    await owner.unsafe('ROLLBACK')
+    await owner.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
+    await owner.end()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('发布门禁命令：数据库不可达或没给连接串时停下，不输出连接信息，也不请求健康接口', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rollback-cli-'))
+  try {
+    const preload = join(dir, 'fetch.mjs')
+    writeFileSync(
+      preload,
+      "globalThis.fetch = () => { console.error('发出了公开请求'); throw new Error('502') }",
+    )
+    for (const url of ['postgres://user:secret-pass@127.0.0.1:1/secret_db', '']) {
+      const result = spawnSync(
+        process.execPath,
+        ['--import', preload, join(import.meta.dirname, 'check-rollback.mjs')],
+        { encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: url } },
+      )
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /读取生产数据库的迁移记录失败/)
+      assert.doesNotMatch(result.stderr, /secret|127\.0\.0\.1|ECONN|公开请求/)
+    }
+  } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
