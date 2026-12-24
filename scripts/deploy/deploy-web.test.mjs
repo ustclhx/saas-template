@@ -810,6 +810,14 @@ test('运行位置：与数据库不符、对照表缺地区、占位、漏写�
     [{ region: 'aws:us-east-2' }, {}, {}, 1, /应放在 aws:us-east-1.*写的是 没有登记的地区/],
     [EAST, { host: west }, {}, 1, /没有实测结果/],
     [{ region: PLACEHOLDER_REGION }, {}, {}, 1, /还是占位值.*aws:us-east-1/],
+    // 表里还没有该地区：说明先实测再填到哪个字段
+    [
+      { region: PLACEHOLDER_REGION },
+      { host: west },
+      {},
+      1,
+      /没有实测结果.*填到 .*env\.production\.placement/,
+    ],
     [null, {}, {}, 1, /没有写 placement/],
     [{ mode: 'smart' }, {}, {}, 1, /只能写/],
     [EAST, { host: 'secret-token.db.internal' }, {}, 1, /认不出.*environments 写上 "production"/],

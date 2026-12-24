@@ -106,4 +106,22 @@ test('routes：缺主域、主域未设 custom_domain、无关域名、缺 route
   )
 })
 
+test('有前置配置时只看前置的 routes，报错指向前置文件', () => {
+  const wrangler = {
+    env: { production: { routes: routes('old.dev'), vars: { APP_URL: 'https://app.acme.dev' } } },
+  }
+  const withFront = (...items) =>
+    checkProductionDomain({
+      wrangler,
+      front: { declared: routes(...items) },
+      productionUrl: 'https://app.acme.dev',
+    }).join('\n')
+  assert.equal(withFront('app.acme.dev'), '')
+  assert.match(withFront(), /wrangler\.front\.jsonc 生产段没有 routes/)
+  assert.match(
+    withFront('configure-production-domain.invalid'),
+    /wrangler\.front\.jsonc 生产段 routes 里的 .* 是占位值/,
+  )
+})
+
 // 不在测试里读仓库自己的生产配置：生成的新项目保留占位值到上线前，同一组测试会在它们的 pnpm check 里跑。

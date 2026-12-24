@@ -20,7 +20,9 @@ import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
+import { PLACEHOLDER_REGION } from './deploy/placement.mjs'
 import { PLACEHOLDER_ID } from './deploy/resources-lib.mjs'
+import { frontWorkerProblems } from './production/check-front-worker.mjs'
 import { checkEnvs, parseJsonc } from './production/check-wrangler-envs.mjs'
 import { SENTRY_RELEASE_SECRETS } from './production/release-policy.mjs'
 import { themeNames } from './template-base.mjs'
@@ -1451,6 +1453,28 @@ generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用�
     assert.deepEqual(checkEnvs(app, config), [])
   }
   assert.equal((await readBase(legacy.target)).params.staging, undefined)
+
+  // 前置与主 Worker 一起改名、改绑定目标，域名换成占位；不带预发的副本两份都没有 env.staging
+  for (const [copy, environments] of [
+    [result.target, ['production']],
+    [legacy.target, ['staging', 'production']],
+  ]) {
+    assert.deepEqual(frontWorkerProblems(copy), [])
+    const text = await readFile(join(copy, 'apps/web/wrangler.front.jsonc'), 'utf8')
+    const front = parseJsonc(text)
+    assert.doesNotMatch(text, /ezarouter/)
+    assert.equal(front.name, 'acme-web-front')
+    assert.deepEqual(Object.keys(front.env), environments)
+    for (const name of environments) {
+      assert.equal(front.env[name].name, `acme-web-front-${name}`)
+      assert.equal(front.env[name].services[0].service, `acme-web-${name}`)
+    }
+    assert.deepEqual(front.env.production.routes, [
+      { pattern: 'configure-production-domain.invalid', custom_domain: true },
+    ])
+    const main = parseJsonc(await readFile(join(copy, 'apps/web/wrangler.jsonc'), 'utf8'))
+    assert.deepEqual(main.env.production.placement, { region: PLACEHOLDER_REGION })
+  }
 })
 
 generatorTest('媒体功能与支付开启时，清单和 Worker 引用同步生成', async (t) => {

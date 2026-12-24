@@ -744,9 +744,11 @@ function assignRateLimitIds(source, nextId) {
 function wranglerConfig(source, options, app) {
   let result = source
     .replace(
-      /("(?:name|script_name|queue|dead_letter_queue|bucket_name)"\s*:\s*")([^"\n]+)"/g,
+      /("(?:name|script_name|service|queue|dead_letter_queue|bucket_name)"\s*:\s*")([^"\n]+)"/g,
       (_match, prefix, value) =>
-        /^(?:web|jobs|email|events(?:-dlq)?|ai-media|files)(?:-staging|-production)?$/.test(value)
+        /^(?:web|web-front|jobs|email|events(?:-dlq)?|ai-media|files)(?:-staging|-production)?$/.test(
+          value,
+        )
           ? `${prefix}${options.name}-${value}"`
           : `${prefix}${value}"`,
     )
@@ -1359,8 +1361,12 @@ export async function planProject(input, source = root) {
   const biomeVersion = manifest.devDependencies?.['@biomejs/biome']
   const wrangler = {}
   const files = {}
-  for (const app of ['jobs', 'web']) {
-    const path = `apps/${app}/wrangler.jsonc`
+  // 前置（wrangler.front.jsonc）与主 Worker 一起改名、改绑定目标、换掉域名并去掉预发，两份才对得上。
+  for (const [app, path] of [
+    ['jobs', 'apps/jobs/wrangler.jsonc'],
+    ['web', 'apps/web/wrangler.jsonc'],
+    ['front', 'apps/web/wrangler.front.jsonc'],
+  ]) {
     if (!(await copiedAsFile(sourcePath, path, options))) continue
     let source = replace(projectText(await readFile(join(sourcePath, path), 'utf8'), path, options))
     if (options.staging === 'off') source = withoutStagingEnv(source)

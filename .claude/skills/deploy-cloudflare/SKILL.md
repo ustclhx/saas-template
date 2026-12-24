@@ -45,7 +45,7 @@ CLOUDFLARE_ENV=<env> WRANGLER_DEPLOY_CONFIG=wrangler.deploy.json APP_VERSION="$(
 pnpm --dir apps/web exec wrangler deploy --config dist/server/wrangler.json --no-x-provision --dry-run
 ```
 
-预检报告附上 `pnpm check:worker-budget` 的结果（两个 Worker 的 gzip 体积与本机启动耗时，与 `scripts/worker-budget.json` 的上限比较；平台在启动超过 1 秒时拒绝部署，见 `docs/ci.md` §3）。
+预检报告附上 `pnpm check:worker-budget` 的结果（三个 Worker 的 gzip 体积与本机启动耗时，与 `scripts/worker-budget.json` 的上限比较；平台在启动超过 1 秒时拒绝部署，见 `docs/ci.md` §3）。
 
 已有 `.dev.vars` 可能复制进 SSR dist 供本地 preview 使用；dist 不公开分享、不提交。无目标环境配置时先报告缺口，待授权本地配置编辑后再执行该环境 dry-run。
 

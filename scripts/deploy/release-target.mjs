@@ -20,8 +20,8 @@ import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { CloudflareApiError } from './cloudflare-api.mjs'
 import { envSection, namingFromWorker } from './resources-lib.mjs'
 
-const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
-const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
+export const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
+export const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
 
 /** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/front/version-header.ts 一致。 */
 export const FRONT_COMMIT_HEADER = 'x-front-commit'
@@ -161,7 +161,8 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
   return { structure: 'front', host, main, front, domains: front.domains }
 }
 
-function readFront(root, environment) {
+/** 前置在该环境的名称、绑定与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为未整理的路由原文。 */
+export function readFront(root, environment) {
   const path = join(root, FRONT_CONFIG)
   if (!existsSync(path)) return null
   let config
@@ -176,6 +177,7 @@ function readFront(root, environment) {
     name: section.name,
     services: section.services,
     plainRoutes: !(section.route ?? config.route) && routes.every(plainDomain),
+    declared: routes,
     routes: routeList({ routes }),
     domains: customDomains(routes),
   }

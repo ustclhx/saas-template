@@ -200,7 +200,9 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
    由维护者在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production`
    创建缺失的 KV、R2 桶和队列；提供 `HYPERDRIVE_APP_URL` 并加 `--create-hyperdrive` 时一并创建 Hyperdrive。
    正式发布流水线只查找、不创建，缺资源会在构建前失败。
-   在 `env.production` 填写 `APP_URL`、自定义域名的 `routes`，以及所选功能需要的 `TURNSTILE_SITE_KEY` 和 `AI_GATEWAY_ID`。
+   在 `apps/web/wrangler.jsonc` 的 `env.production` 填写 `APP_URL`、所选功能需要的 `TURNSTILE_SITE_KEY` 和 `AI_GATEWAY_ID`，
+   以及主 Worker 的运行位置 `placement`：按数据库所在地区从 `scripts/deploy/placement-regions.json` 取，占位值不改会在发布前停下。
+   自定义域名的 `routes` 填在 `apps/web/wrangler.front.jsonc` 的 `env.production`。
    [Hyperdrive](https://developers.cloudflare.com/hyperdrive/get-started/) ·
    [Hyperdrive 创建权限](https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/create/) ·
    [自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) ·
@@ -209,7 +211,7 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 
 3. 在 GitHub `production` environment 配置项目的部署和迁移凭据（`PROJECT_SETUP.md` 列出名称），流水线令牌只需读取资源。
    上线前定好生产主域：核对 `apps/web/wrangler.jsonc` 生产段 `vars.APP_URL` 是 `https://<生产主域>`（生成时按 `--domain` 写入，
-   主域不同就改）；把生产段 `routes` 的 `configure-production-domain.invalid` 改为生产主域并保留 `custom_domain: true`
+   主域不同就改）；把 `apps/web/wrangler.front.jsonc` 生产段 `routes` 的 `configure-production-domain.invalid` 改为生产主域并保留 `custom_domain: true`
    （需要 www 跳转时可再加对应的裸域或 www 一条）；把 `.github/workflows/deploy-production.yml` 的 `PRODUCTION_URL` 改为同一个
    `https://<生产主域>`。两处地址都要逐字写成 `https://<小写主机名>`，不带末尾斜杠、端口、路径、问号、井号或末尾点；`routes` 的域名同样小写、
    不带末尾点。生产发布第一步（`scripts/production/check-production-domain.mjs`）会检查，不合格会在迁移前失败并给出应写成的样子。
