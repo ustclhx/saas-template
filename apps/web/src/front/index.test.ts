@@ -6,6 +6,7 @@ vi.stubGlobal('__FRONT_SECURITY__', { analyticsOrigin: 'https://stats.example', 
 vi.stubGlobal('__APP_VERSION__', 'commit-sha')
 
 import front from './index.ts'
+import { withResponseHeaders } from './response.ts'
 import { FRONT_VERSION_HEADER, parseFrontVersion } from './version-header.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -210,9 +211,7 @@ describe('最终响应钩子', () => {
     const report = Promise.resolve()
     project.finalizeResponse.mockImplementation((_request, response, { waitUntil: later }) => {
       later(report)
-      const headers = new Headers(response.headers)
-      headers.set('x-robots-tag', 'noindex')
-      return new Response(response.body, { status: response.status, headers })
+      return withResponseHeaders(response, { 'x-robots-tag': 'noindex' })
     })
     main.mockResolvedValue(new Response('none', { status: 404 }))
     const statuses: number[] = []
@@ -225,12 +224,63 @@ describe('最终响应钩子', () => {
     expect((await call('https://www.a.example/')).headers.get('x-robots-tag')).toBe('noindex')
     expect(statuses).toEqual([200, 404])
     expect(waitUntil).toHaveBeenCalledTimes(3)
-    expect(waitUntil).toHaveBeenCalledWith(report)
+  })
+
+  it('改响应头保留状态、状态文字、跳转地址与全部 Cookie', async () => {
+    project.finalizeResponse.mockImplementation((_request, response) =>
+      withResponseHeaders(response, { 'x-robots-tag': 'noindex' }),
+    )
+    for (const [status, statusText, body] of [
+      [302, 'Found', null],
+      [404, 'Nothing Here', 'none'],
+      [304, 'Not Modified', null],
+    ] as const) {
+      const headers = new Headers({ location: '/app', 'x-robots-tag': 'all' })
+      headers.append('set-cookie', 'a=1; HttpOnly')
+      headers.append('set-cookie', 'b=2; HttpOnly')
+      main.mockResolvedValue(new Response(body, { status, statusText, headers }))
+      const response = await call('https://a.example/login')
+      expect([response.status, response.statusText]).toEqual([status, statusText])
+      expect(response.headers.get('location')).toBe('/app')
+      expect(response.headers.get('x-robots-tag')).toBe('noindex')
+      expect(response.headers.getSetCookie()).toEqual(['a=1; HttpOnly', 'b=2; HttpOnly'])
+      expect(await response.text()).toBe(body ?? '')
+    }
   })
 
   it('出错时返回原响应', async () => {
     project.finalizeResponse.mockRejectedValue(new Error('hook'))
     expect(await (await call('https://a.example/login')).text()).toBe('main')
     expect((await call('https://a.example/about')).status).toBe(200)
+  })
+})
+
+describe('错误日志', () => {
+  it.each([
+    ['front.unhandled', (error: Error) => project.gateProjectRequest.mockRejectedValue(error)],
+    ['front.unhandled', (error: Error) => assets.mockRejectedValue(error)],
+    ['front.main_unavailable', (error: Error) => main.mockRejectedValue(error)],
+    ['front.finalize_failed', (error: Error) => project.finalizeResponse.mockRejectedValue(error)],
+    [
+      'front.background_failed',
+      (error: Error) =>
+        project.finalizeResponse.mockImplementation((_request, response, context) => {
+          context.waitUntil(Promise.reject(error))
+          return response
+        }),
+    ],
+  ])('%s 有错误类型与代码位置，不含异常正文与 cause', async (event, fail) => {
+    const error = new TypeError('MARK-1 https://a.example/cb?token=MARK-2\n    at MARK-3:1:2', {
+      cause: new Error('MARK-4'),
+    })
+    fail(error)
+    await call('https://a.example/login?code=MARK-5')
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
+    const lines = vi.mocked(console.error).mock.calls.map(([line]) => String(line))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).not.toContain('MARK')
+    const entry = JSON.parse(lines[0] ?? '')
+    expect(entry).toMatchObject({ event, errorType: 'TypeError', requestId: expect.any(String) })
+    expect(entry.stack).toMatch(/^\s+at .*index\.test\.ts:\d+:\d+/)
   })
 })

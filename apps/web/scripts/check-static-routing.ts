@@ -5,7 +5,8 @@
 // 3. html_handling 为 none，预渲染页才会先到 Worker；
 // 4. 构建产物里每个文件都有归属：要么登记为静态文件，要么在 run_worker_first 里，免得悄悄绕过项目闸门与安全头；
 // 5. 没有 _redirects（在静态层生效，绕过项目闸门）、没有会公开的配置文件、没有同名的 X 与 X.html。
-// 前三条对 wrangler.jsonc 的顶层与各环境、以及这次构建实际生效的 dist/server/wrangler.json 都查。
+// 6. 前置（wrangler.front.jsonc）与主 Worker 带同样的静态文件，每个环境实际生效的规则要相同。
+// 前三条对两份配置的顶层与各环境、以及这次构建实际生效的 dist/server/wrangler.json 都查。
 // 用法：node --experimental-strip-types scripts/check-static-routing.ts [构建目录，默认 dist]
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -140,15 +141,30 @@ export function findFileProblems(
   return problems
 }
 
-/** 顶层与各环境的配置都查：环境里另写 assets 会整个替换顶层的 */
-export function findConfigProblems(config: {
+interface Config {
   assets?: Assets
   env?: Record<string, { assets?: Assets }>
-}): string[] {
+}
+
+/** 顶层与各环境的配置都查：环境里另写 assets 会整个替换顶层的 */
+export function findConfigProblems(config: Config, file = 'wrangler.jsonc'): string[] {
   const own = Object.entries(config.env ?? {}).filter(([, env]) => env.assets)
   return [['顶层', config] as const, ...own].flatMap(([name, { assets }]) =>
-    findRoutingProblems(assets).map((text) => `[wrangler.jsonc ${name}] ${text}`),
+    findRoutingProblems(assets).map((text) => `[${file} ${name}] ${text}`),
   )
+}
+
+/** 逐个环境比较两份配置实际生效的规则：环境里没写 assets 时沿用顶层 */
+export function findConfigMismatches(main: Config, front: Config): string[] {
+  const environments = new Set([...Object.keys(main.env ?? {}), ...Object.keys(front.env ?? {})])
+  const rules = (config: Config, env?: string) =>
+    JSON.stringify(((env && config.env?.[env]?.assets) || config.assets)?.run_worker_first)
+  return [undefined, ...environments]
+    .filter((env) => rules(main, env) !== rules(front, env))
+    .map(
+      (env) =>
+        `[${env ?? '顶层'}] wrangler.jsonc 与 wrangler.front.jsonc 实际生效的 assets.run_worker_first 不同：两边带同样的静态文件，改一处时另一处一起改。`,
+    )
 }
 
 if (isMain(import.meta.url)) {
@@ -157,7 +173,10 @@ if (isMain(import.meta.url)) {
   const built = join(dist, 'server/wrangler.json')
   for (const path of [client, built])
     if (!existsSync(path)) throw new Error(`没有找到构建产物 ${path}，先运行 pnpm build`)
-  const source = parseJsonc(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'))
+  const read = (file: string) =>
+    parseJsonc(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')) as Config
+  const source = read('wrangler.jsonc')
+  const front = read('wrangler.front.jsonc')
   const { assets } = JSON.parse(readFileSync(built, 'utf8')) as { assets?: Assets }
   const files = readdirSync(client, { recursive: true, withFileTypes: true })
     .filter((entry) => !entry.isDirectory())
@@ -166,7 +185,9 @@ if (isMain(import.meta.url)) {
     )
   const ignoreFile = join(client, '.assetsignore')
   const problems = [
-    ...findConfigProblems(source as Parameters<typeof findConfigProblems>[0]),
+    ...findConfigProblems(source),
+    ...findConfigProblems(front, 'wrangler.front.jsonc'),
+    ...findConfigMismatches(source, front),
     ...findRoutingProblems(assets).map((text) => `[本次构建的配置] ${text}`),
     ...(resolve(dirname(built), assets?.directory ?? '') === client
       ? []

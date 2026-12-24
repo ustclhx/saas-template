@@ -2,7 +2,7 @@
 // 顺序：请求编号 → 静态目录 → 项目闸门 → 预渲染页 → 其余原样转给主 Worker → 项目最终响应钩子。
 // 不维护动态路径清单：查不到静态文件的都转发。保持轻量，不从 @saas/config 等包的根入口导入。
 import { createCloudflareRequestMetadata } from '@saas/platform/cloudflare/request-metadata'
-import { log, withLogContext } from '@saas/shared/log'
+import { withLogContext } from '@saas/shared/log'
 import {
   type FrontSecurity,
   withSecurityHeaders,
@@ -10,6 +10,7 @@ import {
 } from '../security-headers.ts'
 import { staticAsset } from '../server/cloudflare/assets.ts'
 import { isStaticFile } from '../server/static-files.ts'
+import { logFailure } from './error-log.ts'
 import { finalizeResponse, gateProjectRequest, type ProjectFrontEnv } from './project.ts'
 import { FRONT_VERSION_HEADER, formatFrontVersion } from './version-header.ts'
 
@@ -27,10 +28,12 @@ export default {
       try {
         return await finalizeResponse(request, response, {
           env,
-          waitUntil: (promise) => ctx.waitUntil(promise),
+          // 后台工作失败时由这里记录；交给平台会把异常正文写进日志
+          waitUntil: (promise) =>
+            ctx.waitUntil(promise.catch((error) => logFailure('front.background_failed', error))),
         })
       } catch (error) {
-        log.error('front.finalize_failed', { error })
+        logFailure('front.finalize_failed', error)
         return response
       }
     })
@@ -47,14 +50,14 @@ async function respond(request: Request, env: ProjectFrontEnv, requestId: string
       return response
     }
   } catch (error) {
-    log.error('front.unhandled', { error })
+    logFailure('front.unhandled', error)
     return failure(500, 'Internal Server Error')
   }
   try {
     return await env.MAIN.fetch(forwarded(request, env, requestId))
   } catch (error) {
     // 主 Worker 自己会处理业务异常；走到这里说明它没能启动或被平台中止
-    log.error('front.main_unavailable', { error })
+    logFailure('front.main_unavailable', error)
     return failure(503, 'Service Unavailable')
   }
 

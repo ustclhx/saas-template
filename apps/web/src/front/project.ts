@@ -20,9 +20,11 @@ export function gateProjectRequest(
 }
 
 /**
- * 每个响应（静态页、闸门、主 Worker）返回前调用一次，WebSocket 除外；可以读到最终状态码，适合爬虫上报与整站 noindex。
- * 改响应头时返回 `new Response(response.body, { ...response, headers })` 形式的新响应，不要读取响应体；
- * 请求体可能已转给主 Worker，不能再读。抛错时记录错误并返回原响应。
+ * 经过前置的每个响应（预渲染页、闸门、主 Worker）返回前调用一次，WebSocket 除外；能读到最终状态码，适合爬虫上报与整站 noindex。
+ * 改响应头用 `withResponseHeaders(response, { 'x-robots-tag': 'noindex' })`（./response.ts），不要自己重建响应。
+ * 例外：静态目录（server/static-files.ts）里存在的文件由静态层直接返回，不到这里；它们的响应头写在 public/_headers，
+ * 整站 noindex 时在其中还没有 X-Robots-Tag 的目录下加上 `X-Robots-Tag: noindex`（模板是 /assets/*），不要写进 `/*`，同名头会重复。
+ * 请求体可能已转给主 Worker，不能再读。抛错时记录错误类型与位置，并返回原响应。
  */
 export function finalizeResponse(
   _request: Request,
