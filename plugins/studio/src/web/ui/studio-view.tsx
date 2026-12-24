@@ -47,12 +47,13 @@ import { Link } from '@tanstack/react-router'
 import { trackEvent } from '@web/features/analytics/track.ts'
 import { AppShellBar } from '@web/features/app-shell/bar.tsx'
 import { FormAlert } from '@web/features/auth/auth-layout.tsx'
+import { useSettledRead } from '@web/features/billing/use-settled-read.ts'
 import { HydratedControls } from '@web/features/workspace/components.tsx'
 import { m } from '@web/paraglide/messages.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { StudioKind } from '../../kinds.ts'
 import type { getStudioSubmitPage } from '../submit.functions.ts'
-import { submitStudio } from '../submit.functions.ts'
+import { getStudioBalance, submitStudio } from '../submit.functions.ts'
 import { studioFileUrl } from '../work-urls.ts'
 import type { StudioWorksPage } from '../works.functions.ts'
 import { type PublishedWork, type PublishTarget, PublishWorkDialog } from './publish-dialog.tsx'
@@ -182,6 +183,8 @@ export function StudioView({
   const [published, setPublished] = useState<Record<string, PublishedWork>>({})
   const [publishTarget, setPublishTarget] = useState<PublishTarget | null>(null)
   const [quota, setQuota] = useState(recent?.quota ?? null)
+  const [balance, setBalance] = useState(page.balance)
+  useEffect(() => setBalance(page.balance), [page.balance])
   const promptId = useId()
   const modelId = useId()
 
@@ -204,8 +207,8 @@ export function StudioView({
   }
   const insufficient =
     shortfall ??
-    (estimate !== undefined && (page.balance.debt > 0 || estimate > page.balance.available)
-      ? { estimated: estimate, available: page.balance.available }
+    (estimate !== undefined && (balance.debt > 0 || estimate > balance.available)
+      ? { estimated: estimate, available: balance.available }
       : null)
   const canSubmit =
     !page.readOnly && !busy && model !== undefined && prompt.trim().length > 0 && !insufficient
@@ -229,6 +232,13 @@ export function StudioView({
       if (poll.current === handle) poll.current = null
     }
   }, [taskId, page.workspaceId])
+
+  // 终态（含取消返回的终态）与积分结算同时写入，此时读到的就是结算后的余额
+  const refreshBalance = useSettledRead(() => getStudioBalance({ data: { slug } }), setBalance)
+  const settledTaskId = run?.task && !running ? run.taskId : undefined
+  useEffect(() => {
+    if (settledTaskId) refreshBalance()
+  }, [settledTaskId, refreshBalance])
 
   function changeParam(name: string, value: string | number | boolean | undefined) {
     if (!model) return
@@ -306,9 +316,7 @@ export function StudioView({
           estimated:
             details && 'estimatedCredits' in details ? details.estimatedCredits : (estimate ?? 0),
           available:
-            details && 'availableCredits' in details
-              ? details.availableCredits
-              : page.balance.available,
+            details && 'availableCredits' in details ? details.availableCredits : balance.available,
         })
         return
       }
@@ -329,7 +337,7 @@ export function StudioView({
       <AppShellBar
         actions={
           <span className="text-caption text-muted-foreground" data-testid="studio-balance">
-            {m.studio_balance({ credits: page.balance.available })}
+            {m.studio_balance({ credits: balance.available })}
           </span>
         }
       />

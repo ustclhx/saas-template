@@ -53,6 +53,15 @@ export const getStudioSubmitPage = createServerFn({ method: 'GET' })
     }
   })
 
+/** 创作页显示的余额；任务到达终态后页面再读一次（终态与结算在同一事务） */
+export const getStudioBalance = createServerFn({ method: 'GET' })
+  .middleware([withBilling, withWorkspace])
+  .inputValidator(z.strictObject({ slug: z.string().min(1).max(64) }))
+  .handler(async ({ context }) => {
+    const { available, debt } = await getCreditBalance(context.db, context.workspace.id)
+    return { available, debt }
+  })
+
 export const submitStudio = createServerFn({ method: 'POST' })
   .middleware([withBilling, withWorkspace])
   .inputValidator(
