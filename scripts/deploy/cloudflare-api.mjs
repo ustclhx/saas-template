@@ -15,6 +15,20 @@
  * - Worker 部署（发布后核对，只读）：https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/list/
  *   GET /workers/scripts/{script_name}/deployments，result.deployments 第一项是当前承接流量的部署，
  *   其 versions 为 [{ version_id, percentage }]；Workers Scripts Read 或 Write 均可读取（核对于 2026-12-18）。
+ *
+ * 前置 Worker 发布用到的只读接口（核对于 2026-12-24；除注明外 Workers Scripts Read 或 Write 即可）：
+ * - 自定义域名归属：https://developers.cloudflare.com/api/workers/domains/methods/list/
+ *   GET /workers/domains?hostname=，result 为数组（hostname、service、zone_id、enabled）。
+ * - Worker 详情：https://developers.cloudflare.com/api/workers/methods/get/
+ *   GET /workers/workers/{名称}，references.domains 为自定义域名，subdomain.enabled / previews_enabled 为两种公开地址。
+ * - 版本详情：https://developers.cloudflare.com/api/workers/versions/methods/get/
+ *   GET /workers/workers/{名称}/versions/{版本 ID}，placement 为该版本的运行位置，没有设置时不返回该字段。
+ *   以上两项代替官方已标为停用的 /workers/scripts/{名称}/subdomain 与 /settings。
+ * - Zone 路由：https://developers.cloudflare.com/api/workers/routes/methods/list/
+ *   GET /zones/{zone_id}/workers/routes，result 为数组（pattern、script）；需要该 Zone 的 Workers Routes Read 或 Write。
+ *   路由优先于同名的自定义域名：https://developers.cloudflare.com/workers/configuration/routing/routes/
+ * - Hyperdrive 详情：https://developers.cloudflare.com/api/hyperdrive/methods/get/
+ *   GET /hyperdrive/configs/{id}，origin.host 为数据库主机；需要 Hyperdrive Read。
  */
 
 const API_BASE = 'https://api.cloudflare.com/client/v4'
@@ -28,12 +42,16 @@ export const PERMISSIONS = {
   kv: { list: 'Workers KV Storage Read', create: 'Workers KV Storage Write' },
   r2: { list: 'Workers R2 Storage Read', create: 'Workers R2 Storage Write' },
   queue: { list: 'Queues Read', create: 'Queues Write' },
-  hyperdrive: { list: 'Hyperdrive Read', create: 'Hyperdrive Write' },
+  hyperdrive: { list: 'Hyperdrive Read', read: 'Hyperdrive Read', create: 'Hyperdrive Write' },
   // add-growth-autoprovision 4.2：增长数据源接入的 DNS 客户端（见文件后半部分）
   zone: { list: 'Zone Read' },
   dns: { list: 'DNS Read', create: 'DNS Write' },
   token: { verify: '（无需额外权限）' },
   deployment: { list: 'Workers Scripts Read' },
+  domain: { list: 'Workers Scripts Read' },
+  worker: { read: 'Workers Scripts Read' },
+  version: { read: 'Workers Scripts Read' },
+  route: { list: 'Workers Routes Read（限该域名所在的 Zone）' },
 }
 
 const LABELS = {
@@ -45,9 +63,13 @@ const LABELS = {
   dns: 'DNS 记录',
   token: 'API 令牌',
   deployment: 'Worker 部署',
+  domain: 'Worker 自定义域名',
+  worker: 'Worker 详情',
+  version: 'Worker 版本详情',
+  route: 'Workers 路由',
   guard: 'Cloudflare 请求',
 }
-const ACTION_LABELS = { create: '创建', list: '列表', verify: '校验', request: '' }
+const ACTION_LABELS = { create: '创建', list: '列表', read: '读取', verify: '校验', request: '' }
 
 export class CloudflareApiError extends Error {
   constructor({ kind, action, status, codes = [], reason }) {
@@ -108,10 +130,10 @@ export function createCloudflareApi({
   if (!token || !accountId) throw new Error('需要 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID')
   const root = `${base}/accounts/${encodeURIComponent(accountId)}`
 
-  async function request(kind, action, path, { method = 'GET', body, signal } = {}) {
+  async function request(kind, action, path, { method = 'GET', body, signal, prefix = root } = {}) {
     let response
     try {
-      response = await fetch(`${root}${path}`, {
+      response = await fetch(`${prefix}${path}`, {
         method,
         headers: {
           authorization: `Bearer ${token}`,
@@ -140,6 +162,21 @@ export function createCloudflareApi({
     if (!response.ok || payload?.success === false)
       throw new CloudflareApiError({ kind, action, status: response.status || undefined, codes })
     return payload ?? {}
+  }
+
+  /** 只读请求加单次限时：取 `timeoutMs`（调用方剩余时间）与 DEPLOYMENT_TIMEOUT_MS 的较小值，调用方放不宽单次上限。 */
+  async function read(kind, action, path, { timeoutMs = DEPLOYMENT_TIMEOUT_MS, prefix } = {}) {
+    const limit = Math.max(1, Math.min(timeoutMs, DEPLOYMENT_TIMEOUT_MS))
+    const controller = new AbortController()
+    const timer = setTimeout(
+      () => controller.abort(new DOMException('timeout', 'TimeoutError')),
+      limit,
+    )
+    try {
+      return await request(kind, action, path, { signal: controller.signal, prefix })
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** page / per_page 分页：直到本页不满、达到 total_count 或 total_pages。 */
@@ -176,26 +213,14 @@ export function createCloudflareApi({
     /**
      * Worker 当前承接流量的部署：列表第一项。只取第一页，不需要历史部署；
      * 返回 `{ id, versions: [{ versionId, percentage }] }`，Worker 还没有部署时为 null。
-     * 单次请求限时取 `timeoutMs`（调用方剩余时间）与 DEPLOYMENT_TIMEOUT_MS 的较小值，调用方放不宽单次上限。
      */
-    async currentDeployment(scriptName, { timeoutMs = DEPLOYMENT_TIMEOUT_MS } = {}) {
-      const limit = Math.max(1, Math.min(timeoutMs, DEPLOYMENT_TIMEOUT_MS))
-      const controller = new AbortController()
-      const timer = setTimeout(
-        () => controller.abort(new DOMException('timeout', 'TimeoutError')),
-        limit,
+    async currentDeployment(scriptName, options) {
+      const payload = await read(
+        'deployment',
+        'list',
+        `/workers/scripts/${encodeURIComponent(scriptName)}/deployments?per_page=1`,
+        options,
       )
-      let payload
-      try {
-        payload = await request(
-          'deployment',
-          'list',
-          `/workers/scripts/${encodeURIComponent(scriptName)}/deployments?per_page=1`,
-          { signal: controller.signal },
-        )
-      } finally {
-        clearTimeout(timer)
-      }
       const current = payload.result?.deployments?.[0]
       if (!current) return null
       return {
@@ -205,6 +230,68 @@ export function createCloudflareApi({
           percentage: item.percentage,
         })),
       }
+    },
+
+    /** 自定义域名当前归哪个 Worker；没有归属时为 null。 */
+    async workerDomain(hostname, options) {
+      const { result, result_info: info } = await read(
+        'domain',
+        'list',
+        `/workers/domains?hostname=${encodeURIComponent(hostname)}`,
+        options,
+      )
+      const found = (result ?? []).find((item) => normalizeHost(item.hostname) === hostname)
+      if (found)
+        return { service: found.service, zoneId: found.zone_id, enabled: found.enabled !== false }
+      // 接口若没有按 hostname 过滤而只给了第一页，不能当成「没有归属」
+      if (info?.total_pages > 1)
+        throw new CloudflareApiError({ kind: 'domain', action: 'list', reason: '返回结果不完整' })
+      return null
+    },
+
+    /** Worker 的公开入口：自定义域名、workers.dev 地址与版本预览地址。 */
+    async workerExposure(name, options) {
+      const { result } = await read(
+        'worker',
+        'read',
+        `/workers/workers/${encodeURIComponent(name)}`,
+        options,
+      )
+      return {
+        domains: result?.references?.domains?.map((item) => item.hostname),
+        workersDev: result?.subdomain?.enabled,
+        previewUrls: result?.subdomain?.previews_enabled,
+      }
+    },
+
+    /** 某个版本实际生效的运行位置；没有设置时为 undefined。 */
+    async versionPlacement(name, versionId, options) {
+      const { result } = await read(
+        'version',
+        'read',
+        `/workers/workers/${encodeURIComponent(name)}/versions/${encodeURIComponent(versionId)}`,
+        options,
+      )
+      return result?.placement ?? undefined
+    },
+
+    async zoneRoutes(zoneId, options) {
+      const { result } = await read('route', 'list', '/workers/routes', {
+        ...options,
+        prefix: `${base}/zones/${encodeURIComponent(zoneId)}`,
+      })
+      return (result ?? []).map((item) => ({ pattern: item.pattern, script: item.script }))
+    },
+
+    /** 数据库主机名只用于认出地区，调用方不得写进日志。 */
+    async hyperdriveHost(id, options) {
+      const { result } = await read(
+        'hyperdrive',
+        'read',
+        `/hyperdrive/configs/${encodeURIComponent(id)}`,
+        options,
+      )
+      return result?.origin?.host
     },
 
     list(kind) {

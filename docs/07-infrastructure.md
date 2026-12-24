@@ -52,7 +52,21 @@ pnpm deploy:resources --env staging --apply       # 带预发的项目：创建�
   | GitHub `production` environment | Workers KV Storage Read、Workers R2 Storage Read、Queues Read、Hyperdrive Read | 只查找；缺资源即失败 |
   | 维护者本地令牌 | 按需加 Write 与 Hyperdrive Write | `--allow-production`、`--create-hyperdrive` 只在本地运行 |
 
-  所有资源都已固定 ID 的环境不调用这些 API，无需新增权限。
+  所有资源都已固定 ID 的环境，资源解析不调用这些 API，无需新增权限。
+
+  有前置 Worker 的项目，`scripts/deploy/deploy-web.mjs` 与 `verify-activation.mjs` 另外只读查询下表内容（2026-12-24 核对各接口页面的 Accepted token permissions）。「Zone」权限只需给公开域名所在的那一个 Zone：
+
+  | 查询 | 需要的权限 | 何时用到 |
+  | --- | --- | --- |
+  | [域名归哪个 Worker](https://developers.cloudflare.com/api/workers/domains/methods/list/)、[Worker 的公开地址](https://developers.cloudflare.com/api/workers/methods/get/)、[版本的运行位置](https://developers.cloudflare.com/api/workers/versions/methods/get/) | Workers Scripts Read（部署已有的 Write 也可） | 每次 |
+  | [Zone 的路由](https://developers.cloudflare.com/api/workers/routes/methods/list/) | Zone · Workers Routes Read 或 Write | 每次 |
+  | [Hyperdrive 指向的数据库地区](https://developers.cloudflare.com/api/hyperdrive/methods/get/) | Hyperdrive Read | 每次；`placement` 写 `{ "mode": "off" }` 时不查 |
+  | [Zone](https://developers.cloudflare.com/api/zones/methods/list/)、[DNS 记录](https://developers.cloudflare.com/api/dns/records/methods/list/) | Zone Read、DNS Read | 只在公开域名还没有归任何 Worker 时（首次上线、新增域名） |
+- **主 Worker 的运行位置**：`apps/web/wrangler.jsonc` 每个部署环境写 `placement: { "region": "<地区>" }` 或 `{ "mode": "off" }`。发布前按 `scripts/deploy/placement-regions.json` 核对，对照表没有数据库所在地区时停止。补一条的办法：
+  1. 部署一个只绑定该库 Hyperdrive 的临时 Worker，分别放到数据库附近的几个候选地区，另测一次不放置；每处至少 60 次 `select 1`，记下每次耗时与 Worker 内读到的执行机房（`cdn-cgi/trace` 的 `colo`）。同名地区不一定最快，要实测。
+  2. 取查库中位数最小的地区，在 `databases` 加 `"<数据库地区>": { "region", "colos", "queryMs", "measuredOn" }`：放置地区、实际机房、查库中位数（毫秒）、实测日期。Neon 的数据库地区写它的地区 ID（如 `aws-us-east-2`）。
+  3. 自建数据库从主机名认不出地区，自取一个名字作键，并在 `environments` 写 `"<环境>": "<这个名字>"`。
+  4. 测完删除临时 Worker。
 - **流水线接入**（§5）：production 在构建前只做 plan，带预发的项目 staging 在迁移前运行 `--apply`；jobs 构建与部署加 `--config wrangler.deploy.json`，
   web 构建设 `WRANGLER_DEPLOY_CONFIG=wrangler.deploy.json`（`vite.config.ts` 把它作为 Cloudflare 插件的 `configPath`，仍需 `CLOUDFLARE_ENV` 选择环境）。
   部署命令加 `--no-x-provision` 关闭 Wrangler 自身的自动创建（wrangler 4.146.0 实测，见 design 决策 1），并以 `--message <完整 SHA>` 在控制台的部署记录中标出提交。

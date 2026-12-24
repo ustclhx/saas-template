@@ -142,7 +142,7 @@ CSP 里的 Sentry 地址来自主 Worker 的密钥，前置拿不到。浏览器
 
 - 前置部署时域名自动移过来，新主 Worker 部署时不会把它抢回去。
 - 主 Worker 配置若误留 `routes`，下一次部署会抢走域名，合并前检查必须拦住。
-- 部署前增加只读核对：域名只能归本项目的前置或主 Worker，归别的 Worker 或已有普通 DNS 记录时停止。`production-neon.md` 中「存在同名 DNS 记录时绑定失败」的说法只适用于交互部署，要一并改正。
+- 部署前增加只读核对：域名只能归本项目的前置或主 Worker，归别的 Worker 或已有普通 DNS 记录时停止。[路由优先于同名的自定义域名](https://developers.cloudflare.com/workers/configuration/routing/routes/)，所以有路由把该域名交给别的 Worker 时也停止。`production-neon.md` 中「存在同名 DNS 记录时绑定失败」的说法只适用于交互部署，要一并改正。
 
 **版本一致**：三个 Worker 用同一个提交构建。`/api/health` 的 `version` 仍为主 Worker 版本，另加 `front: { version, workerVersionId }`，由前置写入的内部头提供。发布后核对：两个 `version` 都等于本次提交；三个 Worker 各只有一个版本且占 100%；健康接口回报的版本 ID 与 Cloudflare 一致；域名归前置；主 Worker 无公开入口。
 
@@ -340,7 +340,7 @@ CSP 里的 Sentry 地址来自主 Worker 的密钥，前置拿不到。浏览器
 
 **核对实际执行机房**：
 
-1. 发布后读 Cloudflare 的脚本设置接口，`placement` 必须等于配置，不等就失败。
+1. 发布后读 Cloudflare 的[版本详情接口](https://developers.cloudflare.com/api/workers/versions/methods/get/)，本次版本的 `placement` 必须等于配置，不等就失败。原先设想的脚本设置接口官方已标为停用（2026-12-24 核对）。
 2. 读公开健康接口的 `cf-placement` 响应头：`remote-IAD` 表示转到了 IAD，`local-IAD` 表示入口就在 IAD。从两个以上入口请求，机房都应与对照表一致。官方提醒这个头将来可能取消，经服务绑定后是否仍出现在公开响应也要在预发确认，所以发布时缺失或机房变化只警告。
 3. 健康接口已有的 `db.latencyMs`：库已唤醒时，中位数应接近对照表。发布时超出只警告，验收时必须达标。
 4. 头不可用时，用临时探针在 Worker 内读 `cdn-cgi/trace` 的 `colo`（`scripts/probes/latency` 的现有做法），不往线上请求里加这一步。
