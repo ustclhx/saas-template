@@ -31,6 +31,27 @@ describe('静态资源前的项目闸门', () => {
     expect(await run('https://a.example/login')).toBeNull()
   })
 
+  it('候选文件的地址被静态层跳转时不算命中，不转发；304 照常返回', async () => {
+    const run = (path: string, status: number, location = '/item') =>
+      responseBeforeRuntime(
+        new Request('https://a.example/item'),
+        {
+          env: {
+            ASSETS: {
+              fetch: async (request: Request) =>
+                new URL(request.url).pathname === path
+                  ? new Response(null, { status, headers: { location } })
+                  : new Response(null, { status: 404 }),
+            },
+          } as unknown as Cloudflare.Env,
+          envValid: true,
+        },
+        { staticFirst: true, gateProjectRequest: () => undefined },
+      )
+    for (const status of [301, 302, 307, 308]) expect(await run('/item.html', status)).toBeNull()
+    expect((await run('/item.html', 304))?.status).toBe(304)
+  })
+
   it('钩子返回 Response 时短路，不查静态资源', async () => {
     const { run, fetch } = setup({
       gateProjectRequest: (request) =>
