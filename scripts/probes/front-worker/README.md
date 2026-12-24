@@ -2,22 +2,41 @@
 
 `openspec/changes/add-front-worker` 任务 1.3。标准见该 change 的 design 第 7 节。需要 curl 7.84 以上与 Node 22。
 
-结果与截图写入私有证据库（`EVIDENCE_DIR`），不提交到本仓库。
+结果与截图写入私有证据库（`EVIDENCE_DIR`），不提交到本仓库。先设好再运行下面的命令：
+
+```bash
+export EVIDENCE_DIR="$HOME/evidence/front-worker"
+mkdir -p "$EVIDENCE_DIR"
+```
+
+示例里的 `front.example.com`、`main.example.com` 换成被测地址，`example-front`、`example-main` 换成 Worker 名称，其余可直接复制。
+
+两个脚本都只测第一跳，不跟随跳转；跳转后的页面要另列一个地址测。地址只支持 http 与 https，不能带用户名密码。本机的 `.curlrc` 不生效。
 
 ## 连接测试：`connect.mjs`
 
-轮流请求各个地址，每次用一个新的 curl 进程，因此必定新建连接。每行结果保存时间、退出码、错误原文、解析到的 IP、连接与握手时间、HTTP 版本和数据中心；失败时另存 curl 的连接过程。不发送凭据。
+轮流请求各个地址，每次用一个新的 curl 进程，因此必定新建连接。不发送凭据。
 
 ```bash
-node scripts/probes/front-worker/connect.mjs --network mac --n 300 \
-  --target front=https://<前置地址>/ --target main=https://<现有预发地址>/ \
-  --target control=https://developers.cloudflare.com/ --out "$EVIDENCE_DIR/connect-mac.jsonl"
+node scripts/probes/front-worker/connect.mjs --network "mac" --n 300 \
+  --target "front=https://front.example.com/" \
+  --target "main=https://main.example.com/" \
+  --target "control=https://developers.cloudflare.com/" \
+  --out "$EVIDENCE_DIR/connect-mac.jsonl"
 ```
 
 - `--bypass-proxy` 忽略代理环境变量；本机代理以虚拟网卡接管流量时，另用 `--interface en0` 指定真实网卡。
 - `--ip 4`、`--ip 6` 只用一种 IP。`--interval` 是两次请求之间的毫秒数。
 
-退出码与是否失败无关：有连接失败时脚本仍正常结束，看汇总与结果文件。
+每行结果保存起止时间、退出码、失败阶段（`stage`）、curl 的错误信息、尝试的 IP、连接与握手时间、HTTP 版本和数据中心。错误信息已去掉代理地址和地址里的用户信息。连接失败或没有拿到状态码都算失败；有失败时脚本仍正常结束，看汇总与结果文件。
+
+值为 `null` 表示未知：
+
+- `proxyUsed`：这个版本的 curl 不提供该信息，不代表没有走代理。
+- `ip`、`triedIps`：可能经过代理，curl 给出的是代理的 IP。要看被测地址的 IP，用 `--bypass-proxy`。
+- `colo`、`placement`：响应没有对应的头，或格式不对。
+
+「握手」阶段在经过代理时包含代理建立通道的时间。
 
 ## 首字节：`ttfb.mjs`
 
@@ -25,33 +44,39 @@ node scripts/probes/front-worker/connect.mjs --network mac --n 300 \
 
 ```bash
 # 热：连续请求
-node scripts/probes/front-worker/ttfb.mjs sample --phase 甲 --n 50 --interval 1 \
-  --target home=https://<地址>/ --out hot.jsonl
+node scripts/probes/front-worker/ttfb.mjs sample --phase "甲" --n 50 --interval 1 \
+  --target "home=https://front.example.com/" --out "$EVIDENCE_DIR/hot.jsonl"
 # 冷：每 4 分钟一次，对齐到整分，让一分钟内只有一次请求
-node scripts/probes/front-worker/ttfb.mjs sample --phase 甲 --n 25 --interval 240 \
-  --target home=https://<地址>/ --out cold.jsonl
+node scripts/probes/front-worker/ttfb.mjs sample --phase "甲" --n 25 --interval 240 \
+  --target "home=https://front.example.com/" --out "$EVIDENCE_DIR/cold.jsonl"
 ```
 
+- 预期状态码默认 200；登录提交等以跳转为成功的地址用 `--expect "login=302"` 声明。状态码不符或没有状态码都算请求失败。
 - 登录后的页面用 `--cookie-env 变量名` 或 `--cookie-keychain 条目名` 提供 Cookie，本次全部地址都会带上它，所以只写自己的站点。
-- 登录提交用 `--body-env 名称=变量名`：该地址改发 JSON POST，请求体取自环境变量。注意认证限流。
+- 登录提交用 `--body-env "login=变量名"`：该地址改发 JSON POST，请求体取自环境变量。注意认证限流。
 
-`report` 读取 Cloudflare 的 `workersInvocationsAdaptive.startupCpuTimeUs`，按时间与数据中心对应后分冷热：
+`report` 读取 Cloudflare 的 `workersInvocationsAdaptive.startupCpuTimeUs`，与采样对应后分冷热：
 
 ```bash
-CLOUDFLARE_ACCOUNT_ID=<账号> node scripts/probes/front-worker/ttfb.mjs report hot.jsonl cold.jsonl \
-  --script home=<前置 Worker> --script login=<前置 Worker>,<主 Worker> \
-  --placed <主 Worker> --out report.jsonl
+export CLOUDFLARE_ACCOUNT_ID="换成账号 ID"
+node scripts/probes/front-worker/ttfb.mjs report "$EVIDENCE_DIR/hot.jsonl" "$EVIDENCE_DIR/cold.jsonl" \
+  --script "home=example-front" --out "$EVIDENCE_DIR/report.jsonl"
 ```
 
-`--script` 只写该地址会调用到的 Worker。`--placed` 写设了运行位置的 Worker：它不在入口数据中心执行，只能按分钟对应。
+- `--script` 为每个地址声明必经的 Worker。前置直接返回的静态地址只写前置；会转给主 Worker 的写两个，如 `--script "login=example-front,example-main"`。
+- `--placed "example-main"` 写设了运行位置的 Worker：它不在入口数据中心执行，只能按分钟对应。
 
-令牌取自 `CLOUDFLARE_API_TOKEN`，或 `--token-keychain 条目名`；只需账号统计的读取权限。统计有几分钟延迟，采样结束后等 5 分钟再跑。
+令牌取自 `CLOUDFLARE_API_TOKEN`，或 `--token-keychain 条目名`；只需账号统计的读取权限。
 
 | 结果 | 条件 |
 |---|---|
-| 热 | 该分钟内相关 Worker 的启动 CPU 都为 0 |
-| 冷 | 该分钟只有这一次请求，且至少一个 Worker 的启动 CPU 大于 0 |
-| 分不清 | 该分钟有启动，但不止一次请求；不计入冷热 |
-| 没有统计 | 该分钟查不到任何相关 Worker 的记录 |
+| 热 | 每个必经 Worker 都有唯一对应的统计行，启动 CPU 都为 0 |
+| 冷 | 同上，且至少一个 Worker 的启动 CPU 大于 0，那一行只有这一次请求 |
+| 未知 | 其余情况，不计入冷热：请求跨了分钟；某个必经 Worker 缺统计行、数值为空或无效、次数比采样少；同一分钟有另一条经过它、但归属不明的采样（跨分钟、没有响应、没有结束时间或入口数据中心未知）；有多个机房或多个版本；有启动但不止一次请求 |
+| 请求失败 | 连接失败、没有状态码，或状态码与预期不符 |
 
-其他人同时访问被测地址会让样本变成「分不清」，不会误判。
+`workers` 里写明每个 Worker 的判定与未知的原因。未放置的 Worker 按同一分钟、同一入口数据中心对应。
+
+统计可能迟到。采样结束后等 5 分钟再跑；仍有「未知」时，稍后用同一采样文件重跑 `report`，不用重新采样。
+
+其他人同时访问被测地址会让更多样本变成「未知」。
