@@ -249,6 +249,42 @@ test('跨分钟的样本是未知', async () => {
   assert.deepEqual(states(result), ['未知'])
 })
 
+test('归属不明的请求碰到同一分钟时，另一条也是未知；没有重叠时照常分冷热', async () => {
+  const stats = {
+    front: [1, 2, 3].map((n) => stat(`00:0${n}`, 'NRT', 1, 0)),
+    // 00:01 只到了前一条请求的统计
+    main: [
+      stat('00:01', 'SJC', 1, 9000),
+      stat('00:02', 'SJC', 1, 4000),
+      stat('00:03', 'SJC', 1, 0),
+    ],
+  }
+  const later = [hit('00:01:05'), hit('00:02:05'), hit('00:03:05')]
+  const failed = { exitCode: 28, status: null, colo: null }
+  for (const [name, first, expected] of [
+    ['跨分钟', hit('00:00:59', '00:01:01'), ['未知', '未知', '冷', '热']],
+    ['跨分钟且超时', hit('00:00:59', '00:01:01', failed), ['请求失败', '未知', '冷', '热']],
+    ['同一分钟内超时', hit('00:01:01', '00:01:03', failed), ['请求失败', '未知', '冷', '热']],
+    ['跨过整分钟', hit('00:00:59', '00:02:01'), ['未知', '未知', '未知', '热']],
+    ['没有结束时间', { ...hit('00:02:01'), endedAt: undefined }, ['未知', '冷', '未知', '未知']],
+    ['没有重叠', hit('00:00:05'), ['未知', '冷', '冷', '热']],
+  ])
+    assert.deepEqual(states(await report([first, ...later], stats)), expected, name)
+
+  // 未放置的 Worker：入口未知排除不了，入口不同可以排除
+  for (const [colo, expected] of [
+    [null, '未知'],
+    ['ICN', '冷'],
+  ]) {
+    const result = await report(
+      [hit('00:00:59', '00:01:01', { colo }), hit('00:01:05')],
+      { front: [stat('00:01', 'NRT', 1, 9000)] },
+      ['--script', 'page=front'],
+    )
+    assert.deepEqual(states(result), ['未知', expected])
+  }
+})
+
 test('同一分钟打到不同入口数据中心时各自对应', async () => {
   const result = await report(
     [hit('00:00:05'), hit('00:00:15', '00:00:16', { colo: 'ICN' })],

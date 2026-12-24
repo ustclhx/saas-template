@@ -265,17 +265,19 @@ function classifyWorker(sample, samples, { script, scripts, rows, placed }) {
   // 设了运行位置的 Worker 不在入口执行；响应头给出的执行机房与统计不同，说明不是同一次
   if (placed && sample.placement && sample.placement.slice(-3) !== colo)
     return unknown('执行机房对不上')
-  // 本次采样里有响应、应落在这一行的请求，状态码不符的也算；统计比它少，说明还没到齐
-  const ours = samples.filter(
+  // 采样里可能落在这一行的请求：起止窗口碰到这一分钟（没有结束时间就当一直没结束），机房也排除不了
+  const nearby = samples.filter(
     (other) =>
-      other.exitCode === 0 &&
-      other.status !== null &&
-      withinMinute(other) &&
-      minuteOf(other) === minute &&
-      (placed || other.colo === sample.colo) &&
-      scripts.get(other.target).includes(script),
-  ).length
-  if (requests < ours) return unknown('统计没有到齐')
+      scripts.get(other.target).includes(script) &&
+      minuteOf(other) <= minute &&
+      minute <= (other.endedAt?.slice(0, 16) ?? minute) &&
+      (placed || !other.colo || other.colo === sample.colo),
+  )
+  // 有响应、整个落在这一分钟、机房明确的才肯定算在这一行；状态码不符的也算
+  const certain = (other) =>
+    other.exitCode === 0 && other.status !== null && withinMinute(other) && (placed || other.colo)
+  if (!nearby.every(certain)) return unknown('同一分钟有归属不明的请求')
+  if (requests < nearby.length) return unknown('统计没有到齐')
   if (startupMs === 0) return { state: '热', colo, version }
   if (requests === 1) return { state: '冷', startupMs, colo, version }
   return unknown('该分钟有启动，但不止一次请求')
