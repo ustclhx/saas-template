@@ -178,7 +178,7 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     return false
   }
 
-  /** SDK 与本类写消息后都会把对话广播给各连接，统一在这里先核对；没有连接时照常保存 */
+  /** 写回对话前先核对；没有连接时照常保存 */
   override async persistMessages(
     ...args: Parameters<AIChatAgent<Cloudflare.Env>['persistMessages']>
   ): Promise<void> {

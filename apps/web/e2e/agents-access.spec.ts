@@ -38,24 +38,23 @@ const post = async (page: Page, path: string, data: unknown) => {
   expect(response.status(), await response.text()).toBe(200)
 }
 
-/** 成员资格不再有效的各种原因；`null` 为正常成员对照 */
+/** 成员资格核对的各种情形；`null` 为正常成员对照 */
 const CASES: Record<string, ((scene: Scene) => Promise<unknown>) | null> = {
-  'member removed': ({ owner, workspaceId, memberId }) =>
+  removed: ({ owner, workspaceId, memberId }) =>
     post(owner, '/organization/remove-member', {
       memberIdOrEmail: memberId,
       organizationId: workspaceId,
     }),
-  'member left': ({ member, workspaceId }) =>
+  left: ({ member, workspaceId }) =>
     post(member, '/organization/leave', { organizationId: workspaceId }),
-  'workspace deleted': ({ owner, workspaceId }) =>
-    post(owner, '/deletion/workspace', { workspaceId }),
-  // 后台封禁需要管理员二次验证，这里写入相同的字段并删除会话
-  'user suspended': async ({ sql, userId }) => {
+  workspace: ({ owner, workspaceId }) => post(owner, '/deletion/workspace', { workspaceId }),
+  // 对应的后台操作需要管理员二次验证，这里直接写入相同的字段
+  user: async ({ sql, userId }) => {
     await sql`update "user" set banned = true, ban_reason = 'e2e' where id = ${userId}`
     await sql`delete from session where user_id = ${userId}`
   },
-  'account deleted': ({ member }) => post(member, '/deletion/account', {}),
-  'active member': null,
+  account: ({ member }) => post(member, '/deletion/account', {}),
+  active: null,
 }
 
 /** 打开对话并记录收到的帧；`mark` 之后的帧由 `late` 返回 */
@@ -78,7 +77,10 @@ async function openChat(context: BrowserContext) {
 const closed = (page: Page) => page.getByText(message('agents_connection_error'))
 
 for (const [name, revoke] of Object.entries(CASES))
-  test(`conversation connections follow workspace access: ${name}`, async ({ page, browser }) => {
+  test(`workspace membership is rechecked before writing back: ${name}`, async ({
+    page,
+    browser,
+  }) => {
     test.setTimeout(150_000)
     const sql = fixtureDb()
     const fixture = await modelFixture(sql)
@@ -134,8 +136,8 @@ for (const [name, revoke] of Object.entries(CASES))
         output = ${sql.json({ files: [{ id: newId(), mime: 'image/png' }] })}
         where workspace_id = ${workspaceId} and status = 'running'`
       await send(tab.page, 'hello')
-      // 删号会清空实例，不再有后续事件
-      if (name === 'account deleted') await page.waitForTimeout(8_000)
+      // 实例随后清空，没有后续事件可等
+      if (name === 'account') await page.waitForTimeout(8_000)
       else {
         const poll = { timeout: 40_000 }
         await expect.poll(() => logged(streamingChat, 'agents.turn.end'), poll).toBe(true)
@@ -152,11 +154,11 @@ for (const [name, revoke] of Object.entries(CASES))
         for (const chat of Object.values(chats)) await expect(closed(chat.page)).toHaveCount(0)
         return
       }
-      expect.soft(task.late(), 'background task').toEqual([])
-      expect.soft(other.late(), 'another tab').toEqual([])
-      expect.soft(sawSecondStep, 'next step of a running reply').toBe(false)
+      expect.soft(task.late(), 'task').toEqual([])
+      expect.soft(other.late(), 'other').toEqual([])
+      expect.soft(sawSecondStep, 'streaming').toBe(false)
       // 实例清空时的断开由 SDK 发出，页面不显示这条提示
-      if (name === 'account deleted') return
+      if (name === 'account') return
       for (const [key, chat] of Object.entries(chats))
         await expect.soft(closed(chat.page), key).toBeVisible()
     } finally {
@@ -169,7 +171,7 @@ for (const [name, revoke] of Object.entries(CASES))
     }
   })
 
-test('an active member reconnects after the access check could not reach the database', async ({
+test('an active member reconnects after the membership check could not reach the database', async ({
   page,
 }) => {
   test.setTimeout(120_000)
