@@ -52,7 +52,7 @@ import { m } from '@web/paraglide/messages.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { StudioKind } from '../../kinds.ts'
 import type { getStudioSubmitPage } from '../submit.functions.ts'
-import { submitStudio } from '../submit.functions.ts'
+import { getStudioBalance, submitStudio } from '../submit.functions.ts'
 import { studioFileUrl } from '../work-urls.ts'
 import type { StudioWorksPage } from '../works.functions.ts'
 import { type PublishedWork, type PublishTarget, PublishWorkDialog } from './publish-dialog.tsx'
@@ -182,6 +182,8 @@ export function StudioView({
   const [published, setPublished] = useState<Record<string, PublishedWork>>({})
   const [publishTarget, setPublishTarget] = useState<PublishTarget | null>(null)
   const [quota, setQuota] = useState(recent?.quota ?? null)
+  const [balance, setBalance] = useState(page.balance)
+  useEffect(() => setBalance(page.balance), [page.balance])
   const promptId = useId()
   const modelId = useId()
 
@@ -204,8 +206,8 @@ export function StudioView({
   }
   const insufficient =
     shortfall ??
-    (estimate !== undefined && (page.balance.debt > 0 || estimate > page.balance.available)
-      ? { estimated: estimate, available: page.balance.available }
+    (estimate !== undefined && (balance.debt > 0 || estimate > balance.available)
+      ? { estimated: estimate, available: balance.available }
       : null)
   const canSubmit =
     !page.readOnly && !busy && model !== undefined && prompt.trim().length > 0 && !insufficient
@@ -220,6 +222,9 @@ export function StudioView({
       onTask: (task) => {
         setRun((current) => (current?.taskId === task.id ? { ...current, task } : current))
         if (task.status === 'succeeded') trackEvent('generate_success')
+        // 终态与积分结算同时写入，此时读到的就是结算后的余额
+        if (!['queued', 'running'].includes(task.status))
+          void getStudioBalance({ data: { slug } }).then(setBalance, () => {})
       },
       onError: () => setError(m.studio_error_poll()),
     })
@@ -228,7 +233,7 @@ export function StudioView({
       handle.stop()
       if (poll.current === handle) poll.current = null
     }
-  }, [taskId, page.workspaceId])
+  }, [taskId, page.workspaceId, slug])
 
   function changeParam(name: string, value: string | number | boolean | undefined) {
     if (!model) return
@@ -306,9 +311,7 @@ export function StudioView({
           estimated:
             details && 'estimatedCredits' in details ? details.estimatedCredits : (estimate ?? 0),
           available:
-            details && 'availableCredits' in details
-              ? details.availableCredits
-              : page.balance.available,
+            details && 'availableCredits' in details ? details.availableCredits : balance.available,
         })
         return
       }
@@ -329,7 +332,7 @@ export function StudioView({
       <AppShellBar
         actions={
           <span className="text-caption text-muted-foreground" data-testid="studio-balance">
-            {m.studio_balance({ credits: page.balance.available })}
+            {m.studio_balance({ credits: balance.available })}
           </span>
         }
       />

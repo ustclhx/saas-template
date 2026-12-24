@@ -56,7 +56,8 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
 }))
 
-import { renameAgentConversation } from './agents.functions.ts'
+import { TURNS_CHANGED_MESSAGE } from '../turn-events.ts'
+import { getAgentTurns, renameAgentConversation } from './agents.functions.ts'
 import { AgentChatPage, type AgentChatPageData, turnForMessage, turnReserve } from './chat-page.tsx'
 import type { AgentTurnView } from './turns.ts'
 
@@ -172,7 +173,7 @@ describe('页面标题', () => {
 describe('连接', () => {
   it('按对话 id 连接 agent-conversation 实例，历史由实例端点读取', async () => {
     await renderPage()
-    expect(state.agentOptions[0]).toEqual({ agent: 'agent-conversation', name: 'c1' })
+    expect(state.agentOptions[0]).toMatchObject({ agent: 'agent-conversation', name: 'c1' })
     expect(state.chatOptions[0]?.getInitialMessages).toBeTypeOf('function')
   })
 })
@@ -276,6 +277,37 @@ describe('对话', () => {
     expect(
       screen.getByRole('button', { name: m.chat_ui_credits_reopen(), hidden: true }),
     ).toBeTruthy()
+  })
+
+  it('收到实例的结算通知或重新连上时更新余额与本轮摘要，较早发起的读取晚到不覆盖', async () => {
+    chat({ messages: [user('统计文件'), assistant([{ type: 'text', text: '共 48 个文件' }])] })
+    await renderPage(page({ balance: 100 }))
+    const connection = state.agentOptions.at(-1) as {
+      onOpen: () => void
+      onMessage: (event: { data: string }) => void
+    }
+    const replies: ((value: Awaited<ReturnType<typeof getAgentTurns>>) => void)[] = []
+    vi.mocked(getAgentTurns).mockImplementation(
+      () => new Promise((resolve) => replies.push(resolve)) as never,
+    )
+    const reserve = (balance: string) => m.agents_reserve({ credits: '24', balance })
+    const shown = () => document.querySelector('[data-agent-reserve]')?.textContent
+
+    act(() => connection.onOpen())
+    act(() => connection.onMessage({ data: '{"type":"cf_agent_use_chat_response","done":true}' }))
+    expect(replies).toHaveLength(1)
+    act(() => connection.onMessage({ data: TURNS_CHANGED_MESSAGE }))
+    expect(replies).toHaveLength(2)
+
+    await act(async () =>
+      replies[1]?.({ turns: [turn({ steps: 1, creditsCharged: 3 })], balance: 97 }),
+    )
+    expect(shown()).toBe(reserve('97'))
+    expect(
+      screen.getByText(m.agents_turn_summary({ steps: 1, credits: '3', model: 'general' })),
+    ).toBeTruthy()
+    await act(async () => replies[0]?.({ turns: [turn({ status: 'running' })], balance: 28 }))
+    expect(shown()).toBe(reserve('97'))
   })
 
   it('首轮结束后用首条消息作为标题', async () => {

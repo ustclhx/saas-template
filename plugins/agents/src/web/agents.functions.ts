@@ -260,7 +260,7 @@ export const getAgentConversation = createServerFn({ method: 'GET' })
     }
   })
 
-/** 一轮结束后刷新回答下方的本轮摘要与余额；他人或不存在的对话返回 null */
+/** 收到实例的变化通知或重新连上时刷新回答下方的本轮摘要与余额；他人或不存在的对话返回 null */
 export const getAgentTurns = createServerFn({ method: 'GET' })
   .middleware([withBilling, withWorkspace])
   .inputValidator(conversationInput)

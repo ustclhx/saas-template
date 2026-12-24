@@ -32,6 +32,7 @@ import {
   turnCredits,
 } from '../core/usage.ts'
 import { getAgent, resolveAgentTools } from '../registry.ts'
+import { TURNS_CHANGED_MESSAGE } from '../turn-events.ts'
 import { agentsConfig } from './config.ts'
 import { type AgentEnv, createAgentTurnDeps } from './deps.ts'
 import { type OpenTurnStore, runAgentTurn } from './runner.ts'
@@ -199,7 +200,10 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
       this.ctx.waitUntil(
         run.done
           .catch(() => {})
-          .then(() => this.afterTurn())
+          .then(() => {
+            this.notifyTurnsChanged()
+            return this.afterTurn()
+          })
           .catch(() => {}),
       )
       return run.response
@@ -211,6 +215,8 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
       } else if (!(error instanceof AppError) || error.status >= 500) {
         captureException(error, { tags: { conversationId } })
       }
+      // 被拒前可能已结算旧轮（过期、超过封顶、被新消息取代）
+      this.notifyTurnsChanged()
       throw rejection(error)
     }
   }
@@ -312,6 +318,11 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     this.ctx.storage.kv.put(LIFECYCLE_KEY, { id: schedule.id, at: when.getTime() })
   }
 
+  /** 通知本对话的所有连接重新读取余额与本轮摘要；须在 PG 写入提交之后调用 */
+  private notifyTurnsChanged() {
+    this.broadcast(TURNS_CHANGED_MESSAGE)
+  }
+
   /** 一轮结束（含等待确认）后：保证有空闲检查，并开始轮询本轮可能提交的异步任务 */
   private async afterTurn() {
     await this.ensureLifecycleCheck(new Date())
@@ -343,6 +354,8 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     if (results.size > 0) {
       const updated = applyTaskResults(this.messages, results)
       if (updated !== this.messages) await this.persistMessages(updated)
+      // 任务的预扣随终态一起结算，余额已变化
+      this.notifyTurnsChanged()
       log.info('agents.task.results', {
         conversationId: this.ctx.id.name,
         resolved: results.size,
@@ -369,6 +382,7 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     this.openTurns.clear()
     const expired = expireTurnApprovals(this.messages, open.userMessageId)
     if (expired !== this.messages) await this.persistMessages(expired)
+    this.notifyTurnsChanged()
     log.info('agents.turn.reconciled', {
       conversationId: this.ctx.id.name,
       turnId: open.turnId,
@@ -404,6 +418,7 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
         errorCode: 'RECOVERY_EXHAUSTED',
       })
     this.openTurns.clear()
+    this.notifyTurnsChanged()
   }
 
   /** 被驱逐调用的保守估算：输入按调用前估算，输出按检查点之后新增的可见字符（每字符 1 token） */

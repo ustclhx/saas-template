@@ -7,11 +7,15 @@ import { StudioView } from './studio-view.tsx'
 
 const fns = vi.hoisted(() => ({
   submitStudio: vi.fn(),
+  getStudioBalance: vi.fn(),
   getMediaTask: vi.fn(),
   previewMediaCancel: vi.fn(),
   cancelMediaTask: vi.fn(),
 }))
-vi.mock('../submit.functions.ts', () => ({ submitStudio: fns.submitStudio }))
+vi.mock('../submit.functions.ts', () => ({
+  submitStudio: fns.submitStudio,
+  getStudioBalance: fns.getStudioBalance,
+}))
 vi.mock('../works.functions.ts', () => ({ publishStudioWorkFn: vi.fn() }))
 vi.mock('@saas/plugin-media/tasks-client', () => ({
   getMediaTask: fns.getMediaTask,
@@ -98,6 +102,7 @@ const generate = () => screen.getByRole('button', { name: m.studio_generate() })
 
 beforeEach(() => {
   for (const fn of Object.values(fns)) fn.mockReset()
+  fns.getStudioBalance.mockResolvedValue({ available: 100, debt: 0 })
 })
 afterEach(() => cleanup())
 
@@ -197,6 +202,34 @@ describe('创作页', () => {
     expect(screen.getByRole('button', { name: m.studio_publish_to_gallery() })).toBeTruthy()
     expect(fns.getMediaTask.mock.calls[0]?.slice(0, 2)).toEqual([WS, TASK])
   })
+
+  it.each(['succeeded', 'failed', 'canceled'])(
+    '任务到达终态（%s）后重新读取余额，不需要刷新页面',
+    async (status) => {
+      fns.submitStudio.mockResolvedValue({ ok: true, taskId: TASK, status: 'queued' })
+      const task = { id: TASK, status: 'running', creditsCharged: 0, canCancel: false, files: [] }
+      let finish = (_task: typeof task) => {}
+      fns.getMediaTask.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      )
+      fns.getStudioBalance.mockResolvedValue({ available: 2, debt: 0 })
+      render(<StudioView page={page()} recent={null} search={{ prompt: '山间木屋' }} />)
+      await act(async () => {
+        fireEvent.click(generate())
+      })
+      expect(fns.getStudioBalance).not.toHaveBeenCalled()
+      await act(async () => finish({ ...task, status }))
+      // 余额 2 不够下一次的 4 积分：恰好一条积分不足提示，且按新余额；失败与取消另有各自的提示
+      const shortfalls = screen
+        .queryAllByRole('alert')
+        .filter((alert) => within(alert).queryByRole('link', { name: m.studio_recharge() }))
+      expect(shortfalls).toHaveLength(1)
+      expect(shortfalls[0]?.textContent).toContain(m.studio_insufficient({ cost: 4, balance: 2 }))
+      expect(fns.getStudioBalance).toHaveBeenCalledExactlyOnceWith({ data: { slug: 'ws' } })
+    },
+  )
 
   it('以图生视频缺少参考图时不提交并指出原因（选择参考图的提交见 e2e）', async () => {
     fns.submitStudio.mockResolvedValue({ ok: true, taskId: TASK, status: 'queued' })

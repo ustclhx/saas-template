@@ -42,6 +42,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { TURNS_CHANGED_MESSAGE } from '../turn-events.ts'
 import {
   deleteAgentConversation,
   type getAgentConversation,
@@ -356,7 +357,7 @@ interface AgentChatProps {
   readonly readOnly: boolean
   readonly title: string
   readonly onTitle: (title: string) => void
-  readonly onTurnEnd: () => void
+  readonly onTurnsChanged: () => void
   readonly inputRef: RefObject<HTMLTextAreaElement | null>
 }
 
@@ -377,10 +378,18 @@ function AgentChat({
   readOnly,
   title,
   onTitle,
-  onTurnEnd,
+  onTurnsChanged,
   inputRef,
 }: AgentChatProps) {
-  const connection = useAgent({ agent: AGENT_ROUTE_NAME, name: conversationId })
+  const connection = useAgent({
+    agent: AGENT_ROUTE_NAME,
+    name: conversationId,
+    // 连上（含断线重连）时补读一次：断开期间的通知收不到
+    onOpen: onTurnsChanged,
+    onMessage: (event) => {
+      if (event.data === TURNS_CHANGED_MESSAGE) onTurnsChanged()
+    },
+  })
   const [draft, setDraft] = useState('')
   const [stopped, setStopped] = useState<string | null>(null)
   const lastSent = useRef('')
@@ -402,7 +411,6 @@ function AgentChat({
     onTurnEnd: (event) => {
       // 本轮被拒（余额不足、限流等）时保留草稿，处理后可直接再次发送
       if (event.outcome === 'error') setDraft((current) => current || lastSent.current)
-      onTurnEnd()
     },
   })
   const busy = status === 'submitted' || status === 'streaming' || isServerStreaming || isRecovering
@@ -679,9 +687,13 @@ export function AgentChatPage({ slug, page }: { slug: string; page: AgentChatPag
   const conversationId = page.conversation.id
   const modelId = page.models.find((model) => model.key === modelKey)?.id
 
+  // 连续多次读取时，较早发起的结果晚到也不覆盖较新的
+  const reads = useRef({ started: 0, applied: 0 })
   async function refreshTurns() {
+    const read = ++reads.current.started
     const next = await getAgentTurns({ data: { slug, conversationId } }).catch(() => null)
-    if (!next) return
+    if (!next || read < reads.current.applied) return
+    reads.current.applied = read
     setTurns(next.turns)
     setBalance(next.balance)
   }
@@ -739,7 +751,7 @@ export function AgentChatPage({ slug, page }: { slug: string; page: AgentChatPag
               readOnly={page.readOnly}
               title={title}
               onTitle={setTitle}
-              onTurnEnd={() => void refreshTurns()}
+              onTurnsChanged={() => void refreshTurns()}
               inputRef={inputRef}
             />
           </Suspense>
