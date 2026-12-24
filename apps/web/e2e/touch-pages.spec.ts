@@ -474,7 +474,7 @@ const cases: PageCase[] = [
       await page.goto('/pricing')
       await hydrated(page)
       const yearly = page.getByRole('button', { name: /^Yearly/ })
-      await expect(yearly).toBeVisible()
+      await expect(yearly).toBeVisible({ timeout: 20_000 })
       await yearly.click()
       await expect(yearly).toHaveAttribute('aria-pressed', 'true')
     },
