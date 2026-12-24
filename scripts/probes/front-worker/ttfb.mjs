@@ -8,6 +8,7 @@ import {
   classify,
   createRecorder,
   parsePairs,
+  parseTargets,
   readSecret,
   request,
   startupRows,
@@ -25,6 +26,7 @@ async function sample() {
     options: {
       target: { type: 'string', multiple: true },
       'body-env': { type: 'string', multiple: true },
+      expect: { type: 'string', multiple: true },
       'cookie-env': { type: 'string' },
       'cookie-keychain': { type: 'string' },
       phase: { type: 'string' },
@@ -33,17 +35,23 @@ async function sample() {
       out: { type: 'string' },
     },
   })
-  const targets = parsePairs(values.target, 'target')
+  const targets = parseTargets(values.target)
   const interval = Number(values.interval) * 1000
   if (targets.length === 0 || !values.phase || !values.out)
     throw new Error('需要 --target 名称=地址（可多个）、--phase 状态名称、--out 结果文件')
-  const bodies = new Map(
-    parsePairs(values['body-env'], 'body-env').map(([name, env]) => {
-      if (!targets.some(([target]) => target === name))
-        throw new Error(`--body-env 没有对应的地址：${name}`)
-      return [name, readSecret({ env }, `${name} 的请求体`)]
-    }),
-  )
+  const perTarget = (option, read) =>
+    new Map(
+      parsePairs(values[option], option).map(([name, value]) => {
+        if (!targets.some(([target]) => target === name))
+          throw new Error(`--${option} 没有对应的地址：${name}`)
+        return [name, read(name, value)]
+      }),
+    )
+  const bodies = perTarget('body-env', (name, env) => readSecret({ env }, `${name} 的请求体`))
+  const expected = perTarget('expect', (name, value) => {
+    if (!/^[1-5]\d\d$/.test(value)) throw new Error(`--expect ${name} 应是一个状态码`)
+    return Number(value)
+  })
   const cookie =
     values['cookie-env'] || values['cookie-keychain']
       ? readSecret({ env: values['cookie-env'], keychain: values['cookie-keychain'] }, ' Cookie')
@@ -57,6 +65,7 @@ async function sample() {
       const result = record({
         phase: values.phase,
         target: name,
+        expectedStatus: expected.get(name) ?? 200,
         ...(await request(url, { cookie, body: bodies.get(name) })),
       })
       console.log(
@@ -85,15 +94,21 @@ async function report() {
       .map((line) => JSON.parse(line)),
   )
   const scripts = new Map(
-    parsePairs(values.script, 'script').map(([name, list]) => [name, list.split(',')]),
+    parsePairs(values.script, 'script').map(([name, list]) => [
+      name,
+      list.split(',').filter(Boolean),
+    ]),
   )
   const unlisted = [...new Set(samples.map((item) => item.target))].filter(
-    (name) => !scripts.has(name),
+    (name) => !scripts.get(name)?.length,
   )
   if (samples.length === 0 || unlisted.length > 0)
     throw new Error(
       `需要采样文件，并为每个地址写 --script 名称=Worker[,Worker]：${unlisted.join('、')}`,
     )
+  const names = new Set([...scripts.values()].flat())
+  const unused = values.placed.filter((script) => !names.has(script))
+  if (unused.length > 0) throw new Error(`--placed 没有出现在 --script 里：${unused.join('、')}`)
   const account = readSecret({ env: 'CLOUDFLARE_ACCOUNT_ID' }, '账号')
   const token = readSecret(
     { env: values['token-env'], keychain: values['token-keychain'] },
@@ -104,7 +119,7 @@ async function report() {
   const from = new Date(Math.min(...times) - 60_000).toISOString()
   const to = new Date(Math.max(...times) + 60_000).toISOString()
   const rows = new Map()
-  for (const script of new Set([...scripts.values()].flat())) {
+  for (const script of names) {
     rows.set(script, await startupRows({ account, token, script, from, to }))
     console.log(`${script}：${rows.get(script).length} 行统计`)
   }
@@ -112,29 +127,15 @@ async function report() {
   const record = createRecorder(values.out, [token])
   const groups = new Map()
   const startups = new Map()
+  let unknown = 0
   for (const item of samples) {
-    const names = scripts.get(item.target)
-    const workers = Object.fromEntries(
-      names.map((script) => {
-        // 同一分钟内打到同一个 Worker 的其他采样也会计入它的启动统计
-        const together = samples.filter(
-          (other) =>
-            other.at.slice(0, 16) === item.at.slice(0, 16) &&
-            scripts.get(other.target).includes(script),
-        ).length
-        return [script, classify(item, rows.get(script), together, values.placed.includes(script))]
-      }),
-    )
-    const states = Object.values(workers).map(({ state }) => state)
-    let state = '热'
-    if (item.exitCode !== 0 || !(item.status < 400)) state = '请求失败'
-    else if (states.includes('分不清')) state = '分不清'
-    else if (states.includes('冷')) state = '冷'
-    else if (states.every((value) => value === '未调用')) state = '没有统计'
-    const saved = record({ ...item, state, workers })
-    const key = `${item.phase} ${item.target} ${item.colo ?? '-'} ${state}`
+    const result = classify(item, samples, { scripts, rows, placed: values.placed })
+    const saved = record({ ...item, ...result })
+    const key = `${item.phase} ${item.target} ${item.colo ?? '-'} ${result.state}`
     groups.set(key, [...(groups.get(key) ?? []), saved.waitMs])
-    for (const [script, worker] of Object.entries(workers))
+    if (result.state === '未知') unknown++
+    if (result.state !== '冷') continue
+    for (const [script, worker] of Object.entries(result.workers))
       if (worker.state === '冷') {
         const startup = `${item.phase} ${script} ${worker.colo}`
         startups.set(startup, [...(startups.get(startup) ?? []), worker.startupMs])
@@ -149,4 +150,8 @@ async function report() {
   }
   print('首字节（已扣除连接时间）：状态 地址 入口数据中心 冷热', groups)
   print('启动 CPU：状态 Worker 执行数据中心', startups)
+  if (unknown > 0)
+    console.log(
+      `\n${unknown} 条未知，不计入冷热。Cloudflare 的统计可能迟到，可稍后用同一采样文件重跑。`,
+    )
 }
