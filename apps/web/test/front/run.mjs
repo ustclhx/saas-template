@@ -3,35 +3,54 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTestHarness } from 'wrangler'
-import { localConfig, localDirectory, startLocalSite } from '../../scripts/local-site.ts'
+import {
+  localConfig,
+  localDirectory,
+  onExit,
+  startLocalSite,
+  stopGroup,
+  trackGroup,
+} from '../../scripts/local-site.ts'
 import { fallbackDevVars, mergeDevVars } from '../../scripts/prerender-env.ts'
 import { startModel } from './model.ts'
 
 const web = fileURLToPath(new URL('../../', import.meta.url))
 const repository = join(web, '../..')
-const container = `front-worker-test-${process.pid}`
 const started = performance.now()
 const step = (name) =>
   console.log(`[test:front] ${((performance.now() - started) / 1000).toFixed(1)}s ${name}`)
 
 function docker(...args) {
-  const result = spawnSync('docker', args, { encoding: 'utf8', timeout: 60_000 })
-  if (result.status !== 0) throw new Error(`docker ${args[0]} 失败：${result.stderr}`)
+  // 首次运行要下载镜像，时限放宽
+  const result = spawnSync('docker', args, { encoding: 'utf8', timeout: 300_000 })
+  if (result.error?.code === 'ENOENT')
+    throw new Error('找不到 docker 命令：test:front 用它起一次性数据库，请先安装并启动 Docker')
+  if (result.error) throw new Error(`docker ${args[0]} 没有完成：${result.error.message}`)
+  if (result.status !== 0)
+    throw new Error(
+      `docker ${args[0]} 失败（${result.signal ?? `退出码 ${result.status}`}）：${result.stderr.trim()}`,
+    )
   return result.stdout.trim()
 }
 
 async function startDatabase() {
-  process.on('exit', () => spawnSync('docker', ['rm', '-f', container], { stdio: 'ignore' }))
+  // 编号由 docker 在建好容器时写入：命令中途被打断也能按编号清理；没有编号就什么都不删
+  const idFile = join(localDirectory(), 'container-id')
+  const id = () => (existsSync(idFile) ? readFileSync(idFile, 'utf8').trim() : '')
+  onExit(() => {
+    if (id()) spawnSync('docker', ['rm', '--force', id()], { stdio: 'ignore', timeout: 30_000 })
+  })
   // 账号与权限用本地开发同一套初始化脚本；库名须是隔离检查接受的测试库
   docker(
     'run',
     '--detach',
     '--rm',
-    '--name',
-    container,
+    '--cidfile',
+    idFile,
     '--publish',
     '127.0.0.1::5432',
     '--tmpfs',
@@ -44,9 +63,9 @@ async function startDatabase() {
     `${join(repository, 'infra/local/initdb')}:/docker-entrypoint-initdb.d:ro`,
     'postgres:17',
   )
-  const port = docker('port', container, '5432/tcp').split(':').at(-1)
+  const port = docker('port', id(), '5432/tcp').split(':').at(-1)
   // 初始化期间的临时实例只监听 socket，从 TCP 连得上才算就绪
-  const ready = ['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
+  const ready = ['exec', id(), 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
   for (let attempt = 0; spawnSync('docker', ready).status !== 0; attempt++) {
     if (attempt > 150) throw new Error('测试数据库没有就绪')
     await new Promise((done) => setTimeout(done, 200))
@@ -87,21 +106,32 @@ function runTests(context) {
       {
         cwd: web,
         stdio: 'inherit',
-        env: { ...process.env, FRONT_TEST_CONTEXT: JSON.stringify(context) },
+        detached: true,
+        env: {
+          ...process.env,
+          FRONT_TEST_CONTEXT: JSON.stringify(context),
+        },
       },
     )
     child.on('error', reject)
-    child.on('exit', (code) => done(code ?? 1))
+    const pid = trackGroup(child)
+    child.on('exit', (code) => stopGroup(pid).then(() => done(code ?? 1), reject))
   })
 }
 
 async function assertClosed(processes) {
-  for (const { url } of processes) {
-    const open = await fetch(url).then(
-      () => true,
-      () => false,
-    )
-    if (open) throw new Error(`${url} 在退出后仍有进程监听`)
+  for (const { url, pid } of processes) {
+    const open = await new Promise((done) => {
+      const socket = connect({ port: Number(new URL(url).port), timeout: 5_000 })
+      const finish = (result) => {
+        socket.destroy()
+        done(result)
+      }
+      // 迟迟没有结果也当作仍被占用
+      socket.on('connect', () => finish(true)).on('timeout', () => finish(true))
+      socket.on('error', () => finish(false))
+    })
+    if (open) throw new Error(`${url} 在退出后仍有进程监听${pid ? `（进程组 ${pid}）` : ''}`)
   }
 }
 
@@ -119,6 +149,8 @@ const secrets = {
   AI_TEXT_EGRESS: 'direct',
   OPENAI_API_KEY: 'local',
 }
+// 本进程、Vitest 与故障站点的临时文件都放进来，退出时一起删
+process.env.TMPDIR = localDirectory()
 const model = await startModel()
 const devVars = Object.entries({ ...secrets, OPENAI_BASE_URL: `${model.url}/v1` })
   .map(([key, value]) => `${key}=${value}\n`)

@@ -25,6 +25,7 @@ import { fallbackDevVars } from './prerender-env.ts'
 const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const WORKER = join(WEB_ROOT, 'scripts/local-worker.mjs')
 const START_TIMEOUT_MS = 60_000
+const STOP_TIMEOUT_MS = 10_000
 const HYPERDRIVE = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_'
 
 type Config = Record<string, unknown> & { vars?: Record<string, string> }
@@ -38,9 +39,10 @@ export interface LocalProcess {
   stop(): Promise<void>
 }
 
-// 只记录自己启动的进程组与自己建的目录。退出时同步清理，中断与抛错都会走到这里
+// 只记录自己启动的进程组、自己建的目录与调用方登记的清理。退出时同步执行，中断与抛错都会走到这里
 const groups = new Set<number>()
 const directories = new Set<string>()
+const cleanups = new Set<() => void>()
 let hooked = false
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
@@ -57,11 +59,40 @@ function hookExit() {
   hooked = true
   process.on('exit', () => {
     for (const pid of groups) signalGroup(pid, 'SIGKILL')
+    for (const clean of cleanups) clean()
     for (const directory of directories) rmSync(directory, { recursive: true, force: true })
   })
   process.once('SIGINT', () => process.exit(130))
   process.once('SIGTERM', () => process.exit(143))
   process.once('SIGHUP', () => process.exit(129))
+}
+
+/** 登记退出时要做的同步清理；登记时即接管中断信号，须在建出要清理的东西之前调用 */
+export function onExit(clean: () => void) {
+  hookExit()
+  cleanups.add(clean)
+}
+
+/** 登记一个以 `detached` 启动的子进程：本进程退出或中断时结束它的整个进程组 */
+export function trackGroup(child: ChildProcess): number {
+  hookExit()
+  const { pid } = child
+  if (pid === undefined) throw new Error(`没能启动 ${child.spawnfile}`)
+  groups.add(pid)
+  return pid
+}
+
+/** 结束自己启动的进程组并等它全部退出；超时报错，不一直等下去 */
+export async function stopGroup(pid: number): Promise<void> {
+  // 数据都是临时的，不需要等它收尾
+  signalGroup(pid, 'SIGKILL')
+  const deadline = Date.now() + STOP_TIMEOUT_MS
+  while (signalGroup(pid, 0)) {
+    if (Date.now() > deadline)
+      throw new Error(`进程组 ${pid} 在 ${STOP_TIMEOUT_MS / 1000} 秒内没有退出`)
+    await new Promise((done) => setTimeout(done, 20))
+  }
+  groups.delete(pid)
 }
 
 function freePort(): Promise<number> {
@@ -108,26 +139,27 @@ async function startWorker(options: {
   const child: ChildProcess = spawn(
     process.execPath,
     [WORKER, options.config, String(options.port), options.directory],
-    { cwd: options.directory, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env },
+    { cwd: options.directory, detached: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env },
   )
-  const pid = child.pid
-  if (pid === undefined) throw new Error('没能启动本机 Worker')
-  groups.add(pid)
+  const pid = trackGroup(child)
+  let listening = false
+  child.once('message', (message: { port: number }) => {
+    listening = message.port === options.port
+    child.disconnect()
+  })
   let log = ''
   const keep = (chunk: Buffer) => {
     log = (log + chunk).slice(-20_000)
   }
   child.stdout?.on('data', keep)
   child.stderr?.on('data', keep)
-  const stop = async () => {
-    // 数据都是临时的，不需要等它收尾
-    signalGroup(pid, 'SIGKILL')
-    while (signalGroup(pid, 0)) await new Promise((done) => setTimeout(done, 20))
-    groups.delete(pid)
-  }
+  const stop = () => stopGroup(pid)
   const url = `http://localhost:${options.port}`
   const deadline = Date.now() + START_TIMEOUT_MS
   while (Date.now() < deadline && child.exitCode === null) {
+    await new Promise((done) => setTimeout(done, 100))
+    // 子进程确认端口由它监听之后才探测，否则应答的可能是占着端口的别的服务
+    if (!listening) continue
     try {
       const response = await fetch(url + options.ready, {
         redirect: 'manual',
@@ -136,12 +168,13 @@ async function startWorker(options: {
       await response.body?.cancel()
       if (response.status < 500) return { url, pid, log: () => log, stop }
     } catch {
-      // 尚未监听
+      // 还不能应答
     }
-    await new Promise((done) => setTimeout(done, 200))
   }
   await stop()
-  throw new Error(`本机 Worker 没有就绪（${options.ready}）：\n${log}`)
+  throw new Error(
+    `本机 Worker 没有就绪（端口 ${options.port}，${listening ? `${options.ready} 没有正常应答` : '没能监听'}）：\n${log}`,
+  )
 }
 
 /** 读构建产物的配置，相对路径改为绝对路径，写到临时目录后返回新配置的地址 */

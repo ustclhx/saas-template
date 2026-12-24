@@ -181,29 +181,38 @@ describe('登录', () => {
 })
 
 describe('请求体', () => {
-  it.skipIf(
+  // 大正文接近接口上限 1 MiB：经两个进程转发，签名对得上就说明每个字节都没变
+  describe.skipIf(
     !templateConfig.billing.enabled || !templateConfig.billing.providers.includes('stripe'),
-  )('有效签名的支付回调原样到达并记录，改动一个字节就被拒绝', async () => {
-    const id = `evt_${newId()}`
-    // 多余的空格与非 ASCII 字符：正文重新编码过签名就对不上
-    const body = `{ "id":"${id}",  "object":"event","api_version":"2026-09-30.endive","created":1,"livemode":false,
-  "type":"customer.created","data":{"object":{"id":"cus_1","object":"customer","name":"测试 é"}} }`
-    const time = Math.floor(Date.now() / 1000)
-    const signature = createHmac('sha256', context.stripeSecret)
-      .update(`${time}.${body}`)
-      .digest('hex')
-    const deliver = (payload: string) =>
-      visit('/api/billing/webhooks/stripe', {
-        method: 'POST',
-        headers: { 'stripe-signature': `t=${time},v1=${signature}` },
-        body: payload,
-      })
-    expect((await deliver(body.replace('cus_1', 'cus_2'))).status).toBe(400)
-    expect((await deliver(body)).status).toBe(200)
-    expect(await sql`select 1 from webhook_event where provider_event_id = ${id}`).toHaveLength(1)
+  )('支付回调', () => {
+    it.each([
+      ['小正文', 0],
+      ['约 1 MB', 1_000_000],
+    ])('有效签名的支付回调原样到达并记录，改动一个字节就被拒绝：%s', async (_, size) => {
+      const id = `evt_${newId()}`
+      const filler = randomBytes(size / 2).toString('hex')
+      // 多余的空格与非 ASCII 字符：正文重新编码过签名就对不上
+      const body = `{ "id":"${id}",  "object":"event","api_version":"2026-09-30.endive","created":1,"livemode":false,
+  "type":"customer.created","data":{"object":{"id":"cus_1","object":"customer","name":"测试 é","filler":"${filler}","last":"cus_1"}} }`
+      const time = Math.floor(Date.now() / 1000)
+      const signature = createHmac('sha256', context.stripeSecret)
+        .update(`${time}.${body}`)
+        .digest('hex')
+      const deliver = (payload: string) =>
+        visit('/api/billing/webhooks/stripe', {
+          method: 'POST',
+          headers: { 'stripe-signature': `t=${time},v1=${signature}` },
+          body: payload,
+        })
+      const changed = body.replace('"last":"cus_1"', '"last":"cus_2"')
+      expect(changed).not.toBe(body)
+      expect((await deliver(changed)).status).toBe(400)
+      expect((await deliver(body)).status).toBe(200)
+      expect(await sql`select 1 from webhook_event where provider_event_id = ${id}`).toHaveLength(1)
+    })
   })
 
-  it('已登录的上传：申请、写入、确认、下载', async () => {
+  it('已登录的上传：申请、写入、确认、读回内容一致、下载', async () => {
     const post = (path: string, body: object, cookie = user.cookie) =>
       visit(path, {
         method: 'POST',
@@ -236,6 +245,10 @@ describe('请求体', () => {
     expect(await sql`select status from file where id = ${file?.id ?? ''}`).toEqual([
       { status: 'ready' },
     ])
+    const saved = await fetch(object)
+    expect(saved.status).toBe(200)
+    const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
+    expect(sha256(new Uint8Array(await saved.arrayBuffer()))).toBe(sha256(bytes))
     const download = await visit(`/api/files/${file?.id}?workspaceId=${workspaceId}`, {
       headers: { cookie: user.cookie },
     })
@@ -312,7 +325,8 @@ describe('流式对话与 WebSocket', () => {
     expect(new TextDecoder().decode((await reader?.read())?.value)).toContain('tick')
     expect(await state()).toEqual({ aborted: false })
     leave.abort()
-    await expect.poll(state).toEqual({ aborted: true })
+    // 机器忙时断开要过一会儿才传到
+    await expect.poll(state, { timeout: 10_000 }).toEqual({ aborted: true })
   })
 
   it.skipIf(!('agents' in templateConfig.plugins))(
@@ -437,11 +451,13 @@ describe('主 Worker 故障', () => {
   it('停掉主 Worker 进程后首页仍是 200', async () => {
     process.kill(-context.main.pid, 'SIGKILL')
     await expect
-      .poll(() =>
-        fetch(context.main.url).then(
-          () => 'up',
-          () => 'down',
-        ),
+      .poll(
+        () =>
+          fetch(context.main.url).then(
+            () => 'up',
+            () => 'down',
+          ),
+        { timeout: 10_000 },
       )
       .toBe('down')
     const home = await visit('/')
