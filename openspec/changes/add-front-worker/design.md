@@ -132,7 +132,12 @@
 | 前置已新，访客还开着旧页 | 旧脚本两边都没有 | 与今天一样取不到，但 404 不再被记住一年 |
 | 回滚中 | 先回主 Worker，再回前置 | 静态文件规则相同；新页面调用旧接口的短暂不匹配与今天的回滚相同 |
 
-构建后检查（`apps/web/scripts/check-static-routing.ts`，已随 #798、#799 合并）：`dist/client` 的每个文件要么已登记，要么命中 `run_worker_first`；不得有 `!` 规则；`run_worker_first` 不得碰到登记的目录；`html_handling` 必须为 `none`；不得有 `_redirects`、会被公开的配置文件、同名的 `X` 与 `X.html`；两份配置每个环境生效的规则相同。新增静态文件漏登记会直接失败。
+构建后检查（`apps/web/scripts/check-static-routing.ts`，已随 #798、#799 合并）：
+
+- 配置：`assets.binding` 为 `ASSETS`；`html_handling` 必须为 `none`；`not_found_handling` 不写或为 `none`，否则静态层会代替缺失的文件返回页面；`run_worker_first` 是路径列表，不得有 `!` 规则。查两份配置的顶层与各环境，以及本次构建实际生效的主 Worker 配置；两份配置每个环境生效的 `run_worker_first` 相同。
+- `run_worker_first` 不得碰到登记的目录。例外是全站规则 `/*.html`、`/*.txt`、`/*.xml` 与 `/*%2*` 到 `/*%7*`：它们本来就会覆盖登记目录里的同类地址，只多经一次 Worker。
+- 文件：`dist/client` 的每个文件要么已登记，要么命中 `run_worker_first`，新增文件漏登记会直接失败。例外是平台自己读取、不公开的 `/_headers`、`/.assetsignore`；`/.dev.vars`、`/wrangler.json` 只有被 `.assetsignore` 排除才放行，否则按会被公开报错。
+- 不得有 `_redirects`（报错指向 `apps/web/src/front/project.ts` 的 `gateProjectRequest`），不得有同名的 `X` 与 `X.html`。
 
 ### 5. 部署、核对与回滚
 

@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 
 /** 生成器给新项目写的占位值：合并前检查放行，发布前在这里停下。 */
 export const PLACEHOLDER_REGION = 'configure:database-region'
+const REGION = /^(?:aws|gcp|azure):[a-z0-9-]+$/
 const TABLE = 'scripts/deploy/placement-regions.json'
 const FIELD = (environment) => `apps/web/wrangler.jsonc 的 env.${environment}.placement`
 
@@ -29,13 +30,23 @@ export function databaseRegion(host) {
 }
 
 /**
- * 把配置或接口返回的 placement 统一成一个可比较的值：地区名或 'off'。
- * 本项目不用的写法（smart、host、hostname）返回 null。
+ * 把接口返回的 placement 统一成一个可比较的值：地区名或 'off'。
+ * 本项目不用的写法（smart、host、hostname）返回 null。配置的写法用 configuredRegion 核对。
  */
 export function placementRegion(placement) {
   if (!placement || placement.mode === 'off') return 'off'
   if (placement.mode && placement.mode !== 'targeted') return null
   return placement.region ?? placement.target?.[0]?.region ?? null
+}
+
+/** 配置里只认两种写法：{ "region": "<云>:<地区>" }（含占位值）与 { "mode": "off" }；返回地区或 'off'，其余返回 null。 */
+export function configuredRegion(placement) {
+  const [entry, ...rest] = Object.entries(placement ?? {})
+  if (!entry || rest.length) return null
+  const [key, value] = entry
+  if (key === 'mode') return value === 'off' ? 'off' : null
+  const known = typeof value === 'string' && (value === PLACEHOLDER_REGION || REGION.test(value))
+  return key === 'region' && known ? value : null
 }
 
 /** 只取对象自己的键：地区与环境名来自外部，不能命中继承属性 */
@@ -53,7 +64,7 @@ export const regionText = (region, table = placementTable()) =>
  */
 export function checkPlacement({ placement, hosts, environment, table = placementTable() }) {
   const field = FIELD(environment)
-  const region = placementRegion(placement)
+  const region = configuredRegion(placement)
   if (region === null)
     return { problem: `${field} 只能写 { "region": "<地区>" } 或 { "mode": "off" }` }
   const regions = [...new Set(hosts.map(databaseRegion))]

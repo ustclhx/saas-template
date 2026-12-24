@@ -47,7 +47,7 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 
 ## 1a. 生产域名
 
-核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。`apps/web/wrangler.front.jsonc` 的 `env.production.routes` 使用 `custom_domain: true`（主 Worker 的 `wrangler.jsonc` 不写域名），`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也是同一个主域；两处地址都逐字写成 `https://<小写主机名>`（不带末尾斜杠、端口、路径、问号、井号或末尾点——部署后的健康检查和站点隔离检查按这个写法拼地址、比主机），`routes` 的域名同样小写、不带末尾点。新项目生成时自定义域名和 `PRODUCTION_URL` 是占位值，`APP_URL` 按 `--domain` 写入，上线前核对它是否就是生产主域；需要 www 跳转时，`routes` 可再加主域对应的裸域或 www 一条。生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位、写法不对、缺主域路由或彼此不一致会在迁移前失败，此时不需要回滚；已有同名 DNS 记录先核对用途，不直接覆盖。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
+核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。`apps/web/wrangler.front.jsonc` 的 `env.production.routes` 使用 `custom_domain: true`（主 Worker 的 `wrangler.jsonc` 不写域名），`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也是同一个主域；两处地址都逐字写成 `https://<小写主机名>`（不带末尾斜杠、端口、路径、问号、井号或末尾点——部署后的健康检查和站点隔离检查按这个写法拼地址、比主机），`routes` 的域名同样小写、不带末尾点。新项目生成时自定义域名和 `PRODUCTION_URL` 是占位值，`APP_URL` 按 `--domain` 写入，上线前核对它是否就是生产主域；裸域、www 或其他自有域名可以在 `routes` 里各加一条，主域必须在内。`apps/web/wrangler.jsonc` 生产段的 `placement` 也是占位值，按数据库所在地区从 `scripts/deploy/placement-regions.json` 取值填写，不填时发布会在迁移前停下。生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位、写法不对、缺主域路由或彼此不一致会在迁移前失败，此时不需要回滚；已有同名 DNS 记录先核对用途：流水线里的 wrangler 会直接覆盖它，所以发布脚本在部署前查到就停下。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
 
 域名同时用于 Google/GitHub OAuth 回调 `/api/auth/callback/<provider>`、Turnstile 允许的 hostname、支付 webhook `/api/billing/webhooks/<provider>`、生产只读冒烟 URL 与文件桶 CORS。邮件发件域在服务商验证，按要求设置 SPF/DKIM 等 DNS 记录。带预发的项目 staging 使用独立 URL 与测试凭据。
 
@@ -57,7 +57,7 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 - 用户选定 production web 域名 **`app.ezarouter.cc`**；staging 保持 `web-staging.saas-jobs.workers.dev`，不绑定自定义域名。
 - Zone `ezarouter.cc`（`<CF_ZONE_ID>`）在本 Cloudflare 账号 `<CF_ACCOUNT_ID>` 下，`active`，Free Website 计划；NS 为 Cloudflare（`<分配的 NS>`）。apex 已在使用（Cloudflare 代理），不改动 apex 及其他记录。
 - `app.ezarouter.cc` 公共 DNS（DoH `cloudflare-dns.com`）查询 A/AAAA/CNAME 均为 NXDOMAIN，未被占用。本机经代理的普通 `dig` 返回 `198.18.x.x`（fake-ip），不能作为依据。
-- 绑定方式：web Worker `env.production` 的 Workers 自定义域名（`routes` 中 `custom_domain: true`），由 Cloudflare 自动建 DNS 记录与证书；存在同名 DNS 记录时绑定失败而不会覆盖。
+- 绑定方式：前置 Worker（`apps/web/wrangler.front.jsonc`）`env.production` 的 Workers 自定义域名（`routes` 中 `custom_domain: true`），由 Cloudflare 自动建 DNS 记录与证书。在流水线等非交互环境里部署时，wrangler 会直接覆盖同名 DNS 记录；发布脚本先只读核对，有同名记录就停止。
 - 权限：本机 wrangler OAuth 有 `zone (read)`、`workers_routes (write)`、`ssl_certs (write)`，无 DNS 读取权限（DNS records API 返回 Authentication error），实际绑定在 2.1 / 3.3 首次部署时验证。CI 使用的生产 Cloudflare API token（任务 1.4）须对 Zone `ezarouter.cc` 具备 Workers Routes 编辑权限，不能直接沿用只含账号级权限的 staging token。
 
 域名确定后连带的配置（在对应任务中完成）：

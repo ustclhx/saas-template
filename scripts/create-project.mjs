@@ -16,6 +16,7 @@ import {
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
+import { configuredRegion, PLACEHOLDER_REGION } from './deploy/placement.mjs'
 import { isPlaceholderId } from './deploy/resources-lib.mjs'
 import { isMain } from './lib/is-main.mjs'
 import { scopePrefixes } from './lib/scope-prefixes.mjs'
@@ -740,9 +741,37 @@ function assignRateLimitIds(source, nextId) {
   return source
 }
 
+/**
+ * 去掉来源的 Cloudflare 账号（wrangler 会优先用配置里的 account_id，不论写在哪一层），
+ * 主 Worker 的放置地区改回占位值：它跟着数据库走，新项目的数据库还没定。不放置（mode: off）照旧。
+ */
+function withoutSourceAccount(source, app) {
+  const edits = []
+  const visit = (start) => {
+    const { members } = staticCollection(source, start)
+    for (const [index, { key, start: from, valueStart, end, comma }] of members.entries()) {
+      if (key === 'account_id') {
+        const last = comma === undefined
+        const after = last ? end : comma + 1
+        // 同一行后面的注释常写着账号名，一起去掉
+        const note = /^[ \t]*\/\/[^\n]*/.exec(source.slice(after))?.[0] ?? ''
+        edits.push([last && index ? members[index - 1].end : from, after + note.length, ''])
+      } else if (key === 'placement') {
+        const placement = parseJsonc(source.slice(valueStart, end))
+        if (app === 'web' && configuredRegion(placement) !== 'off')
+          edits.push([valueStart, end, JSON.stringify({ region: PLACEHOLDER_REGION })])
+      } else if ('{['.includes(source[valueStart])) visit(valueStart)
+    }
+  }
+  visit()
+  for (const [start, end, value] of edits.reverse())
+    source = source.slice(0, start) + value + source.slice(end)
+  return source
+}
+
 // 仅在配置语义位置改 Worker / Queue 名；资源 ID 清空，避免新项目复用模板的 staging / production。
 function wranglerConfig(source, options, app) {
-  let result = source
+  let result = withoutSourceAccount(source, app)
     .replace(
       /("(?:name|script_name|service|queue|dead_letter_queue|bucket_name)"\s*:\s*")([^"\n]+)"/g,
       (_match, prefix, value) =>
@@ -968,10 +997,11 @@ function cloudflareChecklist(options) {
           '数据库：迁移后运行 pnpm billing:seed；首次 free.models=[]，模型授权在后台套餐页面配置，重跑保留已有 models',
         ]
       : []),
-    `Workers：${options.name}-web、${options.name}-jobs（${options.staging === 'on' ? 'staging 使用 -staging 后缀，' : ''}production 使用 -production 后缀）`,
+    `Workers：${options.name}-web、${options.name}-web-front（前置，公开域名在它上面）、${options.name}-jobs（${options.staging === 'on' ? 'staging 使用 -staging 后缀，' : ''}production 使用 -production 后缀）`,
     'Hyperdrive：提供数据库 app 账号连接串，为 HYPERDRIVE（关缓存）和 HYPERDRIVE_CACHED（开缓存）准备计划列出的配置',
     '邮件：本地 EMAIL_TRANSPORT=log 不需要凭据；线上二选一——cloudflare（wrangler email sending enable <域名>，不需要密钥，发给任意收件人需 Workers Paid，newsletter 不能走）或 resend（验证发件域名，配 RESEND_API_KEY）',
-    '域名 / DNS 与 Cloudflare 部署账号。核对 APP_URL、routes 和 CI 的 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID',
+    '域名 / DNS 与 Cloudflare 部署账号。核对 apps/web/wrangler.jsonc 的 APP_URL、apps/web/wrangler.front.jsonc 的 routes 和 CI 的 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID',
+    `主 Worker 的放置地区：把 apps/web/wrangler.jsonc 生产段 placement 的 ${PLACEHOLDER_REGION} 改成离数据库最近的地区，按 scripts/deploy/placement-regions.json 的实测结果填；表里没有数据库所在地区时，先按 docs/07-infrastructure.md「主 Worker 的运行位置」实测；不填时发布会在迁移前停下`,
     'Sentry：为 web / jobs 配置 DSN；CI 上传 source map 并使用部署提交 SHA 作为 release',
   ]
   if (options.analytics === 'plausible') resources.push(...plausibleChecklist(options))
@@ -1722,7 +1752,7 @@ ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
     )
     .join('\n')
   // 新项目不带预发（drop-derived-staging）；stagingOn 只在为已有带预发项目重新生成时为真
-  let report = `# ${options.name} 初始化清单\n\n${cloudflareResources}\n\n## Worker Secrets\n\n${secretSection}\n\n## 非敏感 Worker Vars\n\n${checklist.vars.map((s) => `- ${s}`).join('\n')}\n\n## GitHub ${stagingOn ? 'staging' : 'production'} environment Secrets（不写入 Worker）\n\n${checklist.ciSecrets.map((s) => `- ${s}`).join('\n')}\n\n部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。\n${stagingOn ? '将 .github/workflows/deploy-staging.yml 的 STAGING_URL 占位值改为实际可访问的 staging URL，并核对该环境的 APP_URL。\n' : '本项目没有预发环境：上线前在本地演示里检查（docs/runbooks/launch-gate.md §0），首次正式发布在仓库变量 RELEASE_PHASE 为测试阶段时进行，按「正式环境首次上线核对」逐条核对后再切上线阶段。\n'}上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；把生产段 routes 的 configure-production-domain.invalid 改为生产主域并保留 custom_domain: true（需要 www 跳转时可再加对应的裸域或 www 一条）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。\nSENTRY_DSN 分别写入 web 与 jobs secrets${stagingOn ? '' : '，并写入 GitHub production environment（发布门禁检查）'}；SENTRY_ENVIRONMENT 设为 ${stagingOn ? 'staging、' : ''}production 或临时验收专用 smoke。\nAPP_VERSION 使用同一个完整提交 SHA，CI 已负责注入。${stagingOn ? '预发可以先不接 Sentry：GitHub staging environment 的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配时部署跳过 source map 上传并告警；接入时三项一并配置（只配一部分会报错）。' : ''}生产 live 阶段仍按发布门禁要求配齐${stagingOn ? '' : '。首发在 testing 阶段时：上传用的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配会告警并跳过源码映射上传，配齐后在 testing 阶段重发一次 Sentry 才显示源码堆栈；三项只配一部分时上传步骤报错、发布失败；三项齐全只缺 GitHub 的 SENTRY_DSN 时照常上传，前置检查告警，切 live 前补上即可'}；手动部署按 docs/runbooks/sentry.md 操作。\n复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。\n自检只运行单元测试，集成测试需独立数据库与迁移配置；${stagingOn ? '上线前另做 staging 验收。' : '上线前在本地演示里验收，首次正式发布后按 docs/runbooks/launch-gate.md「正式环境首次上线核对」逐条核对。'}\n\n## 首次运行\n\n1. 迁移后运行 pnpm billing:seed，首次 free 的 models=[]。\n2. 为 web 配置可选 Worker secret BOOTSTRAP_ADMIN_EMAILS（本地填 apps/web/.dev.vars，逗号分隔、忽略大小写与两侧空白），名单内账号必须先验证邮箱且未封禁。\n3. 用名单账号登录；Google OAuth 返回已验证邮箱可直接提升，邮箱密码账号在账号设置验证后提升，已有账号重新登录也会检查。\n4. 在 /admin/models 创建模型，再到 /admin/billing/plans 为有效套餐（新用户通常为 free）多选模型 key 或 * 并保存；仅建模型或发积分仍不足以授权。\n5. models 在下一次请求生效；历史 key 会警告并保留，其他权益及价格不改。重跑 seed 保留已有 models，其他示例配置仍按 seed 更新。\n\n移除名单不会自动撤销既有管理员；需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下次登录会再次提升。\n线上通过 wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env ${stagingOn ? 'staging' : 'production'} 在 web Worker 配置；本地 .dev.vars 不上传。部署流水线不写入或替换此 secret；不要在模板、PR 或日志中保存真实邮箱。\n`
+  let report = `# ${options.name} 初始化清单\n\n${cloudflareResources}\n\n## Worker Secrets\n\n${secretSection}\n\n## 非敏感 Worker Vars\n\n${checklist.vars.map((s) => `- ${s}`).join('\n')}\n\n## GitHub ${stagingOn ? 'staging' : 'production'} environment Secrets（不写入 Worker）\n\n${checklist.ciSecrets.map((s) => `- ${s}`).join('\n')}\n\n部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。\n${stagingOn ? '将 .github/workflows/deploy-staging.yml 的 STAGING_URL 占位值改为实际可访问的 staging URL，并核对该环境的 APP_URL。\n' : '本项目没有预发环境：上线前在本地演示里检查（docs/runbooks/launch-gate.md §0），首次正式发布在仓库变量 RELEASE_PHASE 为测试阶段时进行，按「正式环境首次上线核对」逐条核对后再切上线阶段。\n'}上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；把 apps/web/wrangler.front.jsonc 生产段 routes 的 configure-production-domain.invalid 改为生产主域并保留 custom_domain: true（裸域、www 或其他自有域名可以各加一条；apps/web/wrangler.jsonc 不写 routes）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。\nSENTRY_DSN 分别写入 web 与 jobs secrets${stagingOn ? '' : '，并写入 GitHub production environment（发布门禁检查）'}；SENTRY_ENVIRONMENT 设为 ${stagingOn ? 'staging、' : ''}production 或临时验收专用 smoke。\nAPP_VERSION 使用同一个完整提交 SHA，CI 已负责注入。${stagingOn ? '预发可以先不接 Sentry：GitHub staging environment 的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配时部署跳过 source map 上传并告警；接入时三项一并配置（只配一部分会报错）。' : ''}生产 live 阶段仍按发布门禁要求配齐${stagingOn ? '' : '。首发在 testing 阶段时：上传用的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配会告警并跳过源码映射上传，配齐后在 testing 阶段重发一次 Sentry 才显示源码堆栈；三项只配一部分时上传步骤报错、发布失败；三项齐全只缺 GitHub 的 SENTRY_DSN 时照常上传，前置检查告警，切 live 前补上即可'}；手动部署按 docs/runbooks/sentry.md 操作。\n复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。\n自检只运行单元测试，集成测试需独立数据库与迁移配置；${stagingOn ? '上线前另做 staging 验收。' : '上线前在本地演示里验收，首次正式发布后按 docs/runbooks/launch-gate.md「正式环境首次上线核对」逐条核对。'}\n\n## 首次运行\n\n1. 迁移后运行 pnpm billing:seed，首次 free 的 models=[]。\n2. 为 web 配置可选 Worker secret BOOTSTRAP_ADMIN_EMAILS（本地填 apps/web/.dev.vars，逗号分隔、忽略大小写与两侧空白），名单内账号必须先验证邮箱且未封禁。\n3. 用名单账号登录；Google OAuth 返回已验证邮箱可直接提升，邮箱密码账号在账号设置验证后提升，已有账号重新登录也会检查。\n4. 在 /admin/models 创建模型，再到 /admin/billing/plans 为有效套餐（新用户通常为 free）多选模型 key 或 * 并保存；仅建模型或发积分仍不足以授权。\n5. models 在下一次请求生效；历史 key 会警告并保留，其他权益及价格不改。重跑 seed 保留已有 models，其他示例配置仍按 seed 更新。\n\n移除名单不会自动撤销既有管理员；需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下次登录会再次提升。\n线上通过 wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env ${stagingOn ? 'staging' : 'production'} 在 web Worker 配置；本地 .dev.vars 不上传。部署流水线不写入或替换此 secret；不要在模板、PR 或日志中保存真实邮箱。\n`
   if (!options.billingEnabled) {
     report = report
       .replace(

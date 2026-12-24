@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PLACEHOLDER_REGION, placementRegion } from '../deploy/placement.mjs'
-import { bindsMain, FRONT_CONFIG, MAIN_CONFIG, mainEntries } from '../deploy/release-target.mjs'
+import { mainBindingProblem } from '../deploy/front-binding.mjs'
+import { configuredRegion } from '../deploy/placement.mjs'
+import { FRONT_CONFIG, MAIN_CONFIG, mainEntries, topRoutes } from '../deploy/release-target.mjs'
 import { isMain } from '../lib/is-main.mjs'
 import { parseJsonc } from './check-wrangler-envs.mjs'
 
@@ -15,7 +16,6 @@ import { parseJsonc } from './check-wrangler-envs.mjs'
  * 生产域名由 check-production-domain.mjs、数据库地区由 scripts/deploy/deploy-web.mjs 在发布前核对。
  */
 const JOBS_CONFIG = 'apps/jobs/wrangler.jsonc'
-const REGION = /^(?:aws|gcp|azure):[a-z0-9-]+$/
 /** 前置允许的配置项。用允许清单：以后新增的绑定种类默认不放行。项目钩子要用的密钥只在 secrets.required 登记名称。 */
 const FRONT_KEYS = new Set([
   '$schema',
@@ -47,16 +47,12 @@ const scopes = (config) => [
 ]
 
 function placementProblems(section) {
-  const { placement } = section
-  if (!placement)
+  if (!('placement' in section))
     return [
       '没有写 placement：写 { "region": "<地区>" }（按 scripts/deploy/placement-regions.json 的实测结果），不放置写 { "mode": "off" }',
     ]
-  const region = placementRegion(placement)
-  const valid =
-    Object.keys(placement).length === 1 &&
-    (region === 'off' || region === PLACEHOLDER_REGION || REGION.test(region ?? ''))
-  if (!valid)
+  const region = configuredRegion(section.placement)
+  if (!region)
     return [
       'placement 只能写 { "region": "<云>:<地区>" }（如 aws:us-east-1）或 { "mode": "off" }，不加其他字段',
     ]
@@ -67,15 +63,21 @@ function placementProblems(section) {
   return []
 }
 
+/** 密钥只登记名称：secrets 只能是 { "required": ["<密钥名>", …] } */
+const namesOnly = (secrets) =>
+  Object.keys(secrets ?? {}).join() === 'required' &&
+  Array.isArray(secrets.required) &&
+  secrets.required.every((name) => typeof name === 'string' && /^[A-Za-z_]\w*$/.test(name))
+
 function mainProblems(main) {
   return scopes(main).flatMap(({ name, label, section }) => {
-    if (!name)
-      return section.placement
-        ? [`${MAIN_CONFIG} ${label} 不要写 placement：逐个环境写，漏写时才看得出来`]
-        : []
-    return [...mainEntries(section, main), ...placementProblems(section)].map(
-      (text) => `${MAIN_CONFIG} ${label} ${text}`,
-    )
+    const problems = name
+      ? [...mainEntries(section, main), ...placementProblems(section)]
+      : [
+          ...topRoutes(section),
+          ...('placement' in section ? ['不要写 placement：逐个环境写，漏写时才看得出来'] : []),
+        ]
+    return problems.map((text) => `${MAIN_CONFIG} ${label} ${text}`)
   })
 }
 
@@ -88,7 +90,7 @@ function frontProblems(front, main) {
       add(`在 ${MAIN_CONFIG} 没有对应的环境：两份配置的环境要一致`)
       continue
     }
-    if (section.placement) add('不能写 placement：前置要留在访客附近')
+    if ('placement' in section) add('不能写 placement：前置要留在访客附近')
     const extra = Object.keys(section).filter(
       (key) => !FRONT_KEYS.has(key) && key !== 'placement' && !(key === 'env' && !name),
     )
@@ -98,13 +100,10 @@ function frontProblems(front, main) {
       )
     if ((section.assets ?? front.assets)?.binding !== 'ASSETS')
       add('的 assets.binding 应为 "ASSETS"')
-    const others = (section.services ?? []).filter(({ binding }) => binding !== 'MAIN')
-    if (others.length)
-      add(
-        `的 services 只能有 MAIN，去掉 ${others.map(({ binding }) => binding).join('、')}：前置只转给主 Worker`,
-      )
-    if (!bindsMain(section, target.name))
-      add(`的 MAIN 绑定应指向同一环境的主 Worker ${target.name}，不写 entrypoint`)
+    if ('secrets' in section && !namesOnly(section.secrets))
+      add('的 secrets 只能写 { "required": ["<密钥名>"] }：这里只登记名称，不写值')
+    const binding = mainBindingProblem(section.services, target.name)
+    if (binding) add(binding)
     if (section.version_metadata?.binding !== 'CF_VERSION_METADATA')
       add('要声明 "version_metadata": { "binding": "CF_VERSION_METADATA" }，发布后靠它核对版本')
   }
@@ -138,7 +137,7 @@ export function checkFrontWorker({ main, front, jobs }) {
   else {
     problems.push(`找不到 ${FRONT_CONFIG}：主 Worker 没有公开地址，访客只能经前置访问`)
     for (const { name, label, section } of scopes(main))
-      if (name && placementRegion(section.placement) !== 'off')
+      if (name && 'placement' in section && configuredRegion(section.placement) !== 'off')
         problems.push(
           `${MAIN_CONFIG} ${label} 写了 placement 却没有前置：首页等静态页会跟着搬到数据库旁边，离访客变远`,
         )

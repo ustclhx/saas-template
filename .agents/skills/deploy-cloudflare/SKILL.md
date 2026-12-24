@@ -66,7 +66,7 @@ pnpm --dir apps/web exec wrangler deploy --config dist/server/wrangler.json --no
 | Workers / Workflow | 在配置中声明明确 Worker 名；jobs 定义 Workflow，web 同名并用 `script_name` 指向 jobs。Workflow 随 jobs 发布创建，没有 `wrangler workflows create` 命令。 |
 | RL_AUTH/RL_AI/RL_API | 在 web 环境分配独立整数 namespace_id，与已有绑定核对不冲突；只防刷，不实现配额。 |
 | 邮件通道 | jobs 三个环境已声明 `send_email` 绑定 `EMAIL`，不开通也能部署。选 `EMAIL_TRANSPORT=cloudflare` 时：只读用 `wrangler email sending list <域名>` 查开通状态；开通 `wrangler email sending enable <域名>` 会写 DNS（退信子域 MX/SPF/DKIM，无 DMARC 时加 `p=reject`），列入写入清单；发给任意收件人需 Workers Paid；不需要 `RESEND_API_KEY`，newsletter 需要 resend 通道。见 `docs/07-infrastructure.md` §4。 |
-| 域名/vars | 非敏感 APP_URL、R2/Gateway ID、TURNSTILE_SITE_KEY、EMAIL_FROM、SENTRY_ENVIRONMENT、PAYMENT_MODE 放对应环境 vars；域名用 Worker custom domain 配置（当前 schema/help 核验后编辑 routes），核对 DNS/TLS 与 OAuth/Webhook 回调。本地与 staging 保持 test；live 支付另按 `docs/05-billing.md` 的生产清单确认。 |
+| 域名/vars | 非敏感 APP_URL、R2/Gateway ID、TURNSTILE_SITE_KEY、EMAIL_FROM、SENTRY_ENVIRONMENT、PAYMENT_MODE 放对应环境 vars；域名用 Worker custom domain 配置（当前 schema/help 核验后编辑 `apps/web/wrangler.front.jsonc` 的 routes，主 Worker 不写），主 Worker 的 placement 按 `scripts/deploy/placement-regions.json` 填写，核对 DNS/TLS 与 OAuth/Webhook 回调。本地与 staging 保持 test；live 支付另按 `docs/05-billing.md` 的生产清单确认。 |
 
 bindings/vars 不从顶层继承，复制完整所需环境块并逐项更新，不能只新增 name。新环境 Cron 档位按成本基线与用户选择；心跳核验按实际调度。
 

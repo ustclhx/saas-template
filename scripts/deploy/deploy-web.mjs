@@ -22,9 +22,9 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs, stripVTControlCharacters } from 'node:util'
 import { isMain } from '../lib/is-main.mjs'
 import { createCloudflareApi } from './cloudflare-api.mjs'
-import { checkPlacement, placementRegion } from './placement.mjs'
+import { mainBindingProblem } from './front-binding.mjs'
+import { checkPlacement, configuredRegion } from './placement.mjs'
 import {
-  bindsMain,
   errorText,
   FRONT_COMMIT_HEADER,
   inspectDomains,
@@ -106,7 +106,7 @@ async function placementLine({ target, environment, api, table }) {
     throw new ReleaseBlocked(
       `apps/web/wrangler.jsonc 的 env.${environment} 没有写 placement：写 { "region": "<地区>" }，确实不要放置时写 { "mode": "off" }`,
     )
-  if (placementRegion(placement) === 'off') return '主 Worker 不设运行位置，跳过地区比较'
+  if (configuredRegion(placement) === 'off') return '主 Worker 不设运行位置，跳过地区比较'
   const hosts = await Promise.all(hyperdrive.map((id) => api.hyperdriveHost(id)))
   const { problem, message } = checkPlacement({ placement, hosts, environment, table })
   if (problem) throw new ReleaseBlocked(problem)
@@ -135,14 +135,12 @@ function checkArtifacts(root, target, accountId) {
     const front = read('dist/front/wrangler.json')
     checkAccount(front, '前置')
     problems.push(...mainEntries(main).map((text) => `主 Worker 构建产物${text}`))
-    if (placementRegion(main.placement) !== placementRegion(target.main.placement))
+    if (!isDeepStrictEqual(main.placement, target.main.placement))
       problems.push('主 Worker 构建产物的运行位置与配置不同，重新构建')
-    if (
-      front.name !== target.front.name ||
-      !bindsMain(front, target.main.name) ||
-      !same(routeList(front), target.front.routes)
-    )
-      problems.push('前置构建产物的名称、MAIN 绑定或路由与配置不同，重新构建')
+    const binding = mainBindingProblem(front.services, target.main.name)
+    if (binding) problems.push(`前置构建产物${binding}`)
+    if (front.name !== target.front.name || !same(routeList(front), target.front.routes))
+      problems.push('前置构建产物的名称或路由与配置不同，重新构建')
   }
   if (problems.length) throw new ReleaseBlocked(problems)
 }
