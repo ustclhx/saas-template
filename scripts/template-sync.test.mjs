@@ -764,6 +764,7 @@ test('sync delivers project-owned extensions once and skips later template chang
     'apps/web/src/features/app-shell/nav.project.ts',
     'apps/web/src/server/project-gate.ts',
     'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
+    'packages/shared/src/token-params.project.ts',
   ]
   const ownedFiles = (content) => Object.fromEntries(owned.map((path) => [path, content]))
   await template.commit(

@@ -6,7 +6,7 @@ import { APP_AREA_PREFIXES } from '../i18n/app-area.ts'
  *
  * f.js 每个事件都带当前完整地址（含查询串与 hash），客户端跳转时把上一个完整地址作为 referrer。
  * 主防线是上报请求改写（pvuv-transport.ts + pvuv-rewrite.ts）；这里是第二层：敏感页不插入 f.js、不转发自定义事件，
- * 并加入 data-exclude，f.js 已在运行时客户端跳进来也不发页面浏览（data-exclude 区分大小写、不解码，漏掉的写法由改写阶段按同一判定整条丢弃）。本模块只依赖 APP_AREA_PREFIXES 与无依赖的路由段模块 route-path.ts（不静态引入改写规则，改写规则由 pvuv-loader.ts 按需加载）。
+ * 并加入 data-exclude，f.js 已在运行时客户端跳进来也不发页面浏览（data-exclude 区分大小写、不解码，漏掉的写法由改写阶段按同一判定整条丢弃）。本模块只依赖 APP_AREA_PREFIXES 与轻量的路由段模块 route-path.ts（不静态引入改写规则，改写规则由 pvuv-loader.ts 按需加载）。
  */
 
 /** 敏感页列表定义在 route-path.ts，与上报改写共用 */
