@@ -23,7 +23,7 @@ import { envSection, namingFromWorker } from './resources-lib.mjs'
 const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
 const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
 
-/** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/front/version-header.ts 一致。 */
+/** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/server/front-version.ts 一致。 */
 export const FRONT_COMMIT_HEADER = 'x-front-commit'
 
 /** 能说明白的发布问题。文字只由固定内容、公开域名和配置里的名称组成，可以直接写进日志。 */

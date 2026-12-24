@@ -458,9 +458,9 @@ for (const [file, initial, modifiedContent] of [
     "export const featureModels = { reports: { kind: 'text' } }\n",
   ],
   [
-    'apps/web/src/server/project-gate.ts',
-    'export const staticFirst = true\n',
-    'export const staticFirst = false\n',
+    'apps/web/src/front/project.ts',
+    'export const gateProjectRequest = () => undefined\n',
+    'export const gateProjectRequest = () => null\n',
   ],
   [
     'apps/web/src/features/app-shell/root-fallbacks.project.tsx',

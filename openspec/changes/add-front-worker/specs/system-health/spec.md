@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 健康检查端点
-系统 SHALL 提供无需认证的 GET /api/health，包含数据库耗时与构建期确定的版本。Cloudflare 保留数据库可达时 200、不可达时 503，CI 完整 SHA、本地短 SHA/无 Git 回退包版本的兼容行为；Node 本地/CI/镜像均 MUST 使用完整 git SHA，必需依赖不可用返回 503。所有响应 MUST 脱敏且包含 version。Cloudflare 响应 SHALL 另含主 Worker 版本 ID（`workerVersionId`，来自 version_metadata 绑定）；请求经前置 Worker 转来时 SHALL 另含 `front`，只有前置的构建版本 `version` 与 Worker 版本 ID `workerVersionId`。访客传入的前置版本头 MUST 被前置 Worker 覆盖。响应 MUST NOT 包含版本 tag、时间等其他元数据。（O2）
+系统 SHALL 提供无需认证的 GET /api/health，包含数据库耗时与构建期确定的版本。Cloudflare 保留数据库可达时 200、不可达时 503，CI 完整 SHA、本地短 SHA/无 Git 回退包版本的兼容行为；Node 本地/CI/镜像均 MUST 使用完整 git SHA，必需依赖不可用返回 503。所有响应 MUST 脱敏且包含 version。Cloudflare 响应 SHALL 另含主 Worker 版本 ID（`workerVersionId`，来自 version_metadata 绑定）；请求经前置 Worker 转来时 SHALL 另含 `front`，只有前置的构建版本 `version` 与 Worker 版本 ID `workerVersionId`；没有经过前置时 `front` SHALL 为 `null`。访客传入的前置版本头 MUST 被前置 Worker 覆盖。响应 MUST NOT 包含版本 tag、时间等其他元数据。（O2）
 
 #### Scenario: 数据库正常
 - **WHEN** 探活请求 Cloudflare health 且数据库可达
@@ -32,6 +32,10 @@
 #### Scenario: 经前置 Worker 访问
 - **WHEN** 访客带伪造的前置版本头请求 Cloudflare health
 - **THEN** 响应的 `front` 为实际前置 Worker 的版本，不含伪造值
+
+#### Scenario: 没有经过前置 Worker
+- **WHEN** 本地开发或尚未切换的环境直接请求主 Worker 的 health
+- **THEN** `front` 为 `null`
 
 #### Scenario: 自托管
 - **WHEN** 请求 Node 目标的 health

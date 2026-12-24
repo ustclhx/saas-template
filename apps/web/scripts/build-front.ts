@@ -62,7 +62,7 @@ export function bundleFront(
     conditions: ['workerd', 'worker', 'browser'],
     external: ['node:*', 'cloudflare:*'],
     define: {
-      // 与主 Worker 共用的模块会读它；这里不经 Vite，不写就在运行时抛错
+      // 与主 Worker 共用的模块可能读它；这里不经 Vite，不写就在运行时抛错
       'import.meta.env.DEV': 'false',
       __APP_VERSION__: JSON.stringify(options.version),
       __FRONT_SECURITY__: JSON.stringify(options.security),
