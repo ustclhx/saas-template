@@ -1,0 +1,12 @@
+{
+  "databases": {
+    "aws-us-east-2": {
+      "region": "aws:us-east-1",
+      "colos": ["IAD"],
+      "queryMs": 18,
+      "measuredOn": "2026-12-24",
+      "note": "实测 13–18 ms，原始记录没有中位数，这里取上限；同名的 aws:us-east-2 落在 ORD，36–42 ms"
+    }
+  },
+  "environments": {}
+}
