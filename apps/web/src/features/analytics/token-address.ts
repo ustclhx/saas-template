@@ -4,6 +4,8 @@ import { isTokenAddress } from '@saas/shared/route-path'
  * 这份文档（一次整页加载）是否到过带令牌的地址（shared 的 isTokenAddress：分享页，以及重置密码、邀请、支付回跳等），
  * 每次调用都先看地址栏当前的地址。自己读取地址的脚本（Cloudflare、Clarity、PostHog）到过之后不再启动、不再上报，
  * 它们先前记下的地址会随后续上报发出。记在 window 上，下一次整页打开才清掉；Cloudflare 的守门代码（head.ts）也读它。
+ * 水合前没有应用代码来记：水合前后退到这种地址、又在水合前前进回普通页的，只有守门代码自己记住、Cloudflare 一直停着；
+ * Clarity 与 PostHog 水合后照常在普通页启动，它们只看得到普通页地址和只有域名的来源，不含令牌。
  */
 export function sawTokenAddress(): boolean {
   const page = window as Window & { __sawTokenAddress?: boolean }

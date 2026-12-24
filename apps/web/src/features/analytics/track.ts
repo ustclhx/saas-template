@@ -101,9 +101,9 @@ function loadPlausible(scriptUrl: string, domain: string) {
 }
 
 /**
- * 可选热力图：默认关闭，只看公开页面，到过带令牌地址的文档不启动，且不进入任何事件字典（不作为转化真相源）。
+ * 可选热力图：默认关闭，只看公开页面，水合后到过带令牌地址的文档不启动（token-address.ts），且不进入任何事件字典（不作为转化真相源）。
  * 由客户端注入才能判断 DNT / GPC。脚本加载后会持续录制，站内导航进入应用区时整页刷新卸载它，
- * 这一步只影响主动开启 Clarity 的站点。站内进入带令牌的地址时不刷新，由 clarity-gate.ts 就地停掉。
+ * 这一步只影响主动开启 Clarity 的站点。站内进入公开页面里带令牌的地址时不刷新，由 clarity-gate.ts 就地停掉。
  */
 export function startClarity(pathname: string) {
   const id = templateConfig.analytics.clarityProjectId.trim()

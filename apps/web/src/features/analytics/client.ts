@@ -47,7 +47,7 @@ export function mayCapture(config: TemplateConfig): boolean {
 
 /**
  * 路由切换时重新挂载；关闭自动采集，避免从应用区跳到后台后继续发送事件。
- * SDK 自己附带当前地址：到过带令牌地址的文档（token-address.ts）不再启动，已启动的停止采集。地址先于页面渲染改变，
+ * SDK 自己附带当前地址：水合后到过带令牌地址的文档（token-address.ts）不再启动，已启动的停止采集。地址先于页面渲染改变，
  * 所以加载回调、同意状态事件与发送前都即时检查，不只在挂载时判断。
  */
 export function startPostHog(config: TemplateConfig): () => void {
