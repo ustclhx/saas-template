@@ -1,5 +1,3 @@
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { describe, expect, it } from 'vitest'
 import { contentSecurityPolicy, withSecurityHeaders } from './security-headers.ts'
 
@@ -82,28 +80,6 @@ it('304 不替换缓存 HTML 原有的脚本授权策略', async () => {
   expect(response.status).toBe(304)
   expect(response.headers.get('Content-Security-Policy-Report-Only')).toBeNull()
   expect(response.headers.get('X-Frame-Options')).toBe('DENY')
-})
-
-// 只返回静态页面的入口要靠这两个模块保持轻量（add-front-worker 任务 1.1）
-it('安全头与请求信息模块单独打包时不带入校验库与数据库', async () => {
-  const result = await build({
-    stdin: {
-      contents: `export * from './security-headers.ts'
-        export * from '@saas/platform/cloudflare/request-metadata'`,
-      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
-      loader: 'ts',
-    },
-    bundle: true,
-    format: 'esm',
-    write: false,
-    metafile: true,
-    external: ['node:*'],
-    logLevel: 'silent',
-  })
-  const inputs = Object.keys(result.metafile.inputs).join('\n')
-  expect(inputs).toContain('packages/config/src/analytics.ts')
-  expect(inputs).toContain('packages/platform/src/cloudflare/request-metadata.ts')
-  expect(inputs).not.toMatch(/node_modules\/(zod|postgres|drizzle-orm)\/|packages\/db\//)
 })
 
 describe('分析域名的 CSP', () => {

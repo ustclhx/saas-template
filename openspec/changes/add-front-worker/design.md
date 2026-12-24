@@ -58,7 +58,7 @@
 
 ### 1. 只有一条分流规则
 
-前置收到请求后依次：生成请求编号 → 项目闸门 → GET/HEAD 且非 WebSocket 时查静态文件 → 命中即返回，否则把原请求转给主 Worker → 项目最终响应钩子 → 返回。前置不维护动态路径清单，新增路由不用改它。
+前置收到请求后依次：生成请求编号 → 项目闸门（静态目录里的文件不过闸门，与主 Worker 一致）→ GET/HEAD 且非 WebSocket 时查静态文件 → 命中即返回，否则把原请求转给主 Worker → 项目最终响应钩子 → 返回。前置不维护动态路径清单，新增路由不用改它。
 
 | 内容 | 归属 | 说明 |
 |---|---|---|
@@ -71,12 +71,12 @@
 | robots.txt、站点地图、IndexNow 密钥文件 | 主 Worker | 当前即动态生成 |
 | 分享卡片与字体 | 主 Worker | 继续从自己的静态副本读取字体，不经前置绕回 |
 | 登录提交、接口、支付、上传、对话、WebSocket、Durable Object、限流 | 主 Worker | 绑定与密钥全部留在主 Worker。登录、注册、定价页的页面外壳改由前置返回，见第 13 节 |
-| 爬虫上报 | 前置的最终响应钩子 | 静态和动态都能拿到最终状态码；模板默认不做事 |
-| 整站 noindex | 前置的最终响应钩子；robots.txt 仍由主 Worker | 响应头一处生效 |
+| 爬虫上报 | 前置的最终响应钩子 | 预渲染页和动态响应都能拿到最终状态码；静态目录里存在的文件由静态层直出，不经过钩子；模板默认不做事 |
+| 整站 noindex | 前置的最终响应钩子，加 `public/_headers`；robots.txt 仍由主 Worker | 钩子用 `withResponseHeaders` 加头；直出目录不经过钩子，在 `_headers` 中还没有该头的目录（模板是 `/assets/*`）下加 `X-Robots-Tag: noindex` |
 | 静态 HTML 的 CSP 哈希 | 前置 | 复用 `withStaticSecurityHeaders` |
 | 动态页的 CSP nonce | 主 Worker | 前置不改动已有安全头 |
 | 请求编号 | 前置生成，主 Worker 沿用 | 见第 2 节 |
-| 日志 | 主 Worker 照旧写 `http.request`；前置只写异常 | 与现状一致：静态命中今天也不写日志，不新增日志量 |
+| 日志 | 主 Worker 照旧写 `http.request`；前置只写异常的事件名与错误类型，闸门、静态查找、主 Worker、最终钩子、后台工作各一个事件名，不写正文、cause 与堆栈 | 与现状一致：静态命中今天也不写日志，不新增日志量 |
 
 任务 1.2 之前，CSP 里带有取自主 Worker 密钥的 Sentry 地址，前置拿不到。浏览器端并没有使用 Sentry（模板与三个衍生站都没有浏览器 SDK），而现有规范要求只列实际使用的来源，所以 1.2 已从两边一起去掉该来源。其余公开值（分析、pvuv、R2 账号）在构建前置时从 web 已选定环境的配置读入，只有一份来源。
 
@@ -104,7 +104,7 @@
 
 - 前置源码在 `apps/web/src/front/`：`index.ts`（模板）与 `project.ts`（项目自有）。
 - 配置在 `apps/web/wrangler.front.jsonc`：名称、域名、静态规则、到主 Worker 的绑定、版本元数据。没有密钥、数据库、KV 或队列。
-- 主程序的 Vite 构建不变；之后单独打包前置，写出 `dist/front/index.js` 和已选定环境的 `dist/front/wrangler.json`。两者用同一份 `dist/client`。
+- 主程序的 Vite 构建不变；之后由 `scripts/build-front.ts` 单独打包前置，写出 `dist/front/index.js` 和已选定环境的 `dist/front/wrangler.json`。两者用同一份 `dist/client`。
 - 需要轻量子入口 `@saas/config/analytics` 与 `@saas/platform/cloudflare/request-metadata`，避免带入校验库。
 
 不用 Cloudflare Vite 插件的附属 Worker：该插件只给入口 Worker 配静态资源（[官方说明](https://developers.cloudflare.com/workers/vite-plugin/reference/static-assets/)），而主 Worker 必须保留自己的静态副本；源码里也只搬运入口 Worker 引用的资源。单独打包影响最小。
@@ -233,7 +233,7 @@
 | WebSocket | 连接、发消息、刷新、重新部署后重连；放置前建的旧对话与放置后建的新对话各一 | 101 原样返回；会话内容连续；分别记录消息往返耗时 |
 | 运行位置 | 从至少两个入口机房请求健康接口 | 见第 11 节「核对」 |
 | 分享卡片 | 中文卡片、重复请求、撤销 | 字形正确，缓存与撤销同基线 |
-| 主 Worker 故障 | 本地停掉主 Worker | 预渲染页 200；动态请求 5xx、`no-store`、带编号 |
+| 主 Worker 故障 | 本地停掉主 Worker | 预渲染页 200；动态请求 5xx、`no-store`、带编号。故障用例让绑定调用抛错；本地停掉进程时看到的 503 是 Wrangler 代理自己返回的，不作依据。业务 503 原样透传 |
 | 绕过 | 旧地址、版本预览地址、控制面 | 均不可访问，无域名 |
 | 发布与回滚 | 日常发布一次；退回旧结构一次；再次切换一次 | 期间每秒请求首页与健康接口，无 5xx；版本最终一致 |
 
@@ -245,7 +245,7 @@
 
 | 类别 | 位置 |
 |---|---|
-| 入口与配置 | `apps/web/{wrangler.jsonc,wrangler.front.jsonc,package.json,turbo.json,tsconfig*.json}`、`vite.config.ts`、`vite.front.config.ts`、`src/env.d.ts` |
+| 入口与配置 | `apps/web/{wrangler.jsonc,wrangler.front.jsonc,package.json,turbo.json,tsconfig*.json}`、`vite.config.ts`、`scripts/{build-front,app-version,check-static-routing}.ts`、`src/env.d.ts` |
 | 运行代码 | `apps/web/src/server.ts`、`src/front/*`、`src/security-headers.ts`、`src/server/{health,project-gate}.ts`、`src/server/cloudflare/{assets,env}.ts`；`packages/config`、`packages/platform` 的子入口与导出 |
 | web 测试与脚本 | `security-entry.test.ts`、`assets.test.ts`、`scripts/{asset-headers.test,asset-cache.test,check-client-server-only,check-home-bundle,check-links,inline-critical-css,prerender-env,marketing-html,script-paths.test}`、`public/_headers`、各 Playwright 配置、`e2e/staging*`、`e2e/production`、`test/sentry-local/probe.node.ts` |
 | 仓库检查 | `scripts/{check-worker-budget,check-plugins,check-deps,check-turbo-inputs}`、`worker-budget.json`、`check-deps.rules.json` 与对应测试 |

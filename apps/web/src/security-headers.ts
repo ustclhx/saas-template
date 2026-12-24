@@ -15,6 +15,12 @@ export interface SecurityHeaderOptions {
   readonly pvuv?: boolean | undefined
 }
 
+/** 前置 Worker 的静态页策略用到的公开值，构建时从 web 已选定环境的配置算出（scripts/build-front.ts） */
+export type FrontSecurity = Pick<
+  SecurityHeaderOptions,
+  'r2AccountId' | 'analyticsOrigin' | 'clarity' | 'pvuv'
+>
+
 /** 只列出浏览器实际使用的集成。Sentry 只在服务端运行，浏览器不连接它，策略不含其域名。 */
 export function contentSecurityPolicy(options: SecurityHeaderOptions): string {
   const turnstile = 'https://challenges.cloudflare.com'

@@ -1,11 +1,10 @@
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { defineConfig, loadEnv } from 'vite'
 import { syncLocalPaymentEnv } from '../../scripts/local-payment-env.mjs'
 import templateConfig from '../../template.config.ts'
+import { resolveAppVersion } from './scripts/app-version.ts'
 import { devWorkerFirst } from './scripts/check-static-routing.ts'
 import { marketingPerformanceOptions } from './scripts/client-template-config.ts'
 import { ogImages } from './scripts/og-images.ts'
@@ -17,24 +16,7 @@ const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const performanceOptionsFile = fileURLToPath(
   new URL('./dist/.build/marketing-performance.json', import.meta.url),
 )
-const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
-  version: string
-}
-const appVersion = (() => {
-  if (process.env.APP_VERSION) return process.env.APP_VERSION
-  try {
-    return (
-      execFileSync('git', ['rev-parse', 'HEAD'], {
-        cwd: repoRoot,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim() || pkg.version
-    )
-  } catch {
-    // 源码归档或无 git 的构建环境仍可构建，包版本作为最后回退。
-    return pkg.version
-  }
-})()
+const appVersion = resolveAppVersion()
 
 // 部署流水线先运行 `pnpm deploy:resources` 写出已填好资源 ID 的 wrangler.deploy.json，
 // 再经此变量让 Cloudflare 插件读取它（add-deploy-autoprovision 决策 4）；相对路径按 apps/web 解析。
