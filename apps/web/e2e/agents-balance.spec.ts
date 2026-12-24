@@ -25,6 +25,17 @@ const lastTurn = (page: Page) => assistant(page).last().locator('[data-agent-tur
 const stopButton = (page: Page) =>
   page.getByRole('button', { name: message('chat_ui_stop'), exact: true })
 
+/** 页面收到的「请重新读取」通知数；须在打开对话之前调用 */
+function countNotices(page: Page) {
+  let count = 0
+  page.on('websocket', (socket) =>
+    socket.on('framereceived', ({ payload }) => {
+      if (payload === TURNS_CHANGED_MESSAGE) count += 1
+    }),
+  )
+  return () => count
+}
+
 test('balance and turn summary show the settled numbers without a reload', async ({
   page,
   context,
@@ -34,6 +45,7 @@ test('balance and turn summary show the settled numbers without a reload', async
   // 持锁期间还要查询轮次状态；fixtureDb 每个客户端只有一个连接，锁另开一个
   const lockSql = fixtureDb()
   const fixture = await modelFixture(sql)
+  const notices = countNotices(page)
   try {
     const owner = await newUser(page)
     const workspaceId = await workspace(sql, owner.slug)
@@ -92,6 +104,7 @@ test('balance and turn summary show the settled numbers without a reload', async
       [DENY, 'agents_approval_deny', 88],
     ] as const)
       await test.step(`Continue after approval: ${prompt}`, async () => {
+        const before = notices()
         await send(page, prompt)
         const button = page.getByRole('button', { name: message(action), exact: true })
         await expect(button).toBeVisible()
@@ -101,6 +114,8 @@ test('balance and turn summary show the settled numbers without a reload', async
           await expect.poll(() => shownBalance(tab)).toBe(after)
           await expect(lastTurn(tab)).toHaveAttribute('data-agent-turn', 'completed')
         }
+        // 停在等待确认时预扣还在，不通知；只有结算后的一次
+        expect(notices()).toBe(before + 1)
       })
   } finally {
     try {
@@ -119,12 +134,7 @@ test('a rolled back settlement sends no notice; the page catches up when it retu
   const lockSql = fixtureDb()
   const db = drizzle(fixtureDb()) as Database
   const fixture = await modelFixture(sql)
-  let notices = 0
-  page.on('websocket', (socket) =>
-    socket.on('framereceived', ({ payload }) => {
-      if (payload === TURNS_CHANGED_MESSAGE) notices += 1
-    }),
-  )
+  const notices = countNotices(page)
   try {
     const owner = await newUser(page)
     const workspaceId = await workspace(sql, owner.slug)
@@ -140,24 +150,22 @@ test('a rolled back settlement sends no notice; the page catches up when it retu
     await expect(assistant(page).last()).toContainText(PARTIAL)
     await lockSql.begin(async (tx) => {
       await tx`select pg_advisory_xact_lock(hashtextextended(${`credits:${workspaceId}`}, 0))`
-      // 取消正在等锁的结算语句：事务报错回滚，等同于结算时数据库出错
-      await expect
-        .poll(
-          async () =>
-            (
-              await sql`select pg_cancel_backend(pid) from pg_locks
-                where locktype = 'advisory' and not granted
-                  and database = (select oid from pg_database where datname = current_database())`
-            ).length,
-          { timeout: 20_000 },
-        )
-        .toBe(1)
+      // 只取消被这把锁挡住的结算语句：事务报错回滚，等同于结算时数据库出错
+      const [holder] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`
+      const waiters = () =>
+        sql<{ pid: number }[]>`select pid from pg_stat_activity
+          where ${holder?.pid ?? 0}::int = any(pg_blocking_pids(pid))`
+      await expect.poll(async () => (await waiters()).length, { timeout: 20_000 }).toBe(1)
+      const [waiter] = await waiters()
+      const [cancel] = await sql<{ canceled: boolean }[]>`
+        select pg_cancel_backend(${waiter?.pid ?? 0}::int) as canceled`
+      expect(cancel?.canceled).toBe(true)
     })
     await expect(stopButton(page)).toHaveCount(0)
     // 退避重试读到的仍是预扣后的余额；没有任何通知
     await expect.poll(() => shownBalance(page), { timeout: 15_000 }).toBe(84)
     expect((await turn())?.status).toBe('running')
-    expect(notices).toBe(0)
+    expect(notices()).toBe(0)
 
     // 后台清理按检查点结算；它不通知实例，已打开的页面保持原样
     const [hold] = await sql<{ id: string; workspaceId: string }[]>`
@@ -175,7 +183,7 @@ test('a rolled back settlement sends no notice; the page catches up when it retu
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await expect.poll(() => shownBalance(page), { timeout: 15_000 }).toBe(98)
     await expect(lastTurn(page)).toHaveAttribute('data-agent-turn', 'expired')
-    expect(notices).toBe(0)
+    expect(notices()).toBe(0)
   } finally {
     try {
       await fixture.disable()

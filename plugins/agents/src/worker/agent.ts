@@ -200,9 +200,11 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
       })
       this.ctx.waitUntil(
         run.done
-          // 结算回滚时不通知：什么都没有提交，之后由后台清理结算，页面自行补读
+          // 等待确认时预扣仍在，结算回滚时什么都没有提交：都不通知
           .then(
-            () => this.notifyTurnsChanged(),
+            (outcome) => {
+              if (outcome.status !== 'awaiting_approval') this.notifyTurnsChanged()
+            },
             () => {},
           )
           .then(() => this.afterTurn())
@@ -318,7 +320,10 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     this.ctx.storage.kv.put(LIFECYCLE_KEY, { id: schedule.id, at: when.getTime() })
   }
 
-  /** 通知本对话的所有连接重新读取余额与本轮摘要；须在 PG 写入提交之后调用。不抛错，不影响后续步骤 */
+  /**
+   * 请本对话的所有连接重新读取余额与本轮摘要（含义见 TURNS_CHANGED_MESSAGE）；在 PG 写入提交之后调用。
+   * 不抛错，不影响后续步骤。
+   */
   private notifyTurnsChanged() {
     try {
       this.broadcast(TURNS_CHANGED_MESSAGE)

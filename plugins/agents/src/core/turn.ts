@@ -122,7 +122,7 @@ export interface BeginTurnInput {
   readonly openVisibleChars?: number
   /** 被驱逐调用的估算已写入检查点：调用方应立即清除开放轮次上的进行中标记，避免重复估算 */
   readonly onEvictionRecorded?: () => void
-  /** 旧轮或本轮的结算已提交（含清理器此前已结算）；之后仍可能拒绝开始新的一轮 */
+  /** 旧轮或本轮已不在执行（刚结算，或此前已结算），页面应重新读取；之后仍可能拒绝开始新的一轮 */
   readonly onSettled?: () => void
 }
 

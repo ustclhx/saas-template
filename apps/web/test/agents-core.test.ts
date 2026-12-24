@@ -33,9 +33,11 @@ import {
 import {
   beginTurn,
   type OpenTurn,
+  settleTurnFromCheckpoint,
   type TurnServiceDeps,
 } from '../../../plugins/agents/src/core/turn.ts'
 import { turnCredits } from '../../../plugins/agents/src/core/usage.ts'
+import { conversationTurns } from '../../../plugins/agents/src/web/turn-reads.ts'
 import { authorizeAgentRequest } from '../../../plugins/agents/src/worker/gate.ts'
 import {
   type AgentTurnDeps,
@@ -949,6 +951,60 @@ describe.skipIf(!enabled)('审阅修复（B1–B5）', () => {
       'AGENT_TURN_EXPIRED',
     )
     expect(onSettled).toHaveBeenCalledTimes(2)
+  })
+
+  it('读取轮次与余额之间恰好提交了结算：不会得到「已结算」加结算前的余额', async () => {
+    const owner = await member('read-order', 100)
+    const id = await conversation(owner, await model())
+    const first = userMessage('approve something')
+    const a = await start(owner, id, [first], { store: memoryStore() })
+    await readReply(a.run.response)
+    await a.run.done
+    const before = (await getCreditBalance(db, owner.workspaceId)).available
+    const [turn] = await scoped(db, owner.workspaceId).select(aiAgentTurn, {
+      where: eq(aiAgentTurn.conversationId, id),
+    })
+    if (!turn?.holdId) throw new Error('turn missing')
+    const { holdId } = turn
+    let settlement: Promise<unknown> | undefined
+    const settle = () => {
+      settlement ??= settleTurnFromCheckpoint(
+        db,
+        { ...turn, holdId },
+        { status: 'stopped', overage: OVERAGE, failedReplyRefund: 'no-visible-output' },
+      )
+      return settlement
+    }
+
+    // 先完成的那次读取返回后提交结算，另一次读取才执行；两次读取并行发出时让余额先读
+    let turnsRead = false
+    let balanceRead: Promise<unknown> | undefined
+    const query = async (text: string, run: () => PromiseLike<unknown>) => {
+      if (text.includes('credit_snapshot')) {
+        if (turnsRead) await settle()
+        balanceRead = Promise.resolve(run())
+        return balanceRead
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      if (balanceRead) await balanceRead.then(settle)
+      const rows = await run()
+      turnsRead = true
+      return rows
+    }
+    const client = new Proxy(sql, {
+      get(target, key) {
+        const value = Reflect.get(target, key)
+        if (key !== 'unsafe') return typeof value === 'function' ? value.bind(target) : value
+        return (text: string, params: never[]) => ({
+          values: () => query(text, () => target.unsafe(text, params).values()),
+        })
+      },
+    })
+    const read = await conversationTurns(createDb(client), { ...owner, conversationId: id })
+    expect(settlement).toBeDefined()
+    const after = (await getCreditBalance(db, owner.workspaceId)).available
+    expect(after).toBeGreaterThan(before)
+    expect(read.balance).toBe(Math.floor(after))
   })
 
   it('B5：只有开放轮次记下的待确认调用才给额外一步，伪造的确认部件不行', async () => {

@@ -72,7 +72,7 @@ export interface RunAgentTurnInput {
    * 由实例字段持有（不放模块级变量，决策 11）；省略时不中止。
    */
   readonly active?: Map<string, AbortController>
-  /** 开始前已有结算提交（见 BeginTurnInput.onSettled）；本轮自己的结算看 `done` */
+  /** 开始前旧轮或本轮已不在执行（见 BeginTurnInput.onSettled）；本轮自己的结算看 `done` */
   readonly onSettled?: () => void
   /** 轮次已过期时把等待中的确认改为过期并持久化 */
   readonly persistMessages?: (messages: UIMessage[]) => Promise<void>
