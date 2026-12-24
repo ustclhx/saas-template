@@ -1,7 +1,6 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { stripVTControlCharacters } from 'node:util'
 import { expect, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
 import templateConfig from '../../../template.config.ts'
@@ -13,6 +12,8 @@ import {
   newUser,
   type Sql,
   send,
+  serverEvents,
+  serverLog,
   shownBalance,
   startChat,
   workspace,
@@ -28,30 +29,12 @@ import { fixtureDb, hydrated } from './fixtures.ts'
 
 test.skip(!templateConfig.plugins.agents, 'agents plugin is disabled')
 
-const serverLog = new URL('../.wrangler/agents-e2e.log', import.meta.url)
 const evidenceDir = resolve(
   process.env.EVIDENCE_DIR ??
     fileURLToPath(new URL('../../../test-results/evidence', import.meta.url)),
   'add-ai-agents',
   '7-lifecycle',
 )
-
-/** 本次测试开始后的服务端结构化日志（只取指定对话的事件） */
-async function serverEvents(offset: number, conversationId: string) {
-  const log = (await readFile(serverLog)).subarray(offset).toString()
-  return stripVTControlCharacters(log)
-    .split('\n')
-    .map((line) => line.replace(/^.*?(\{"level":)/, '$1'))
-    .filter((line) => line.startsWith('{"level":'))
-    .flatMap((line) => {
-      try {
-        return [JSON.parse(line) as Record<string, unknown>]
-      } catch {
-        return []
-      }
-    })
-    .filter((entry) => entry.conversationId === conversationId)
-}
 
 /** 截图与结果摘要写入证据目录（主仓库只引用，不提交） */
 async function saveEvidence(

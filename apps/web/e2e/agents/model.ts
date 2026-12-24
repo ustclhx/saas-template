@@ -14,6 +14,9 @@ export const RESUME = 'Resume the long reply'
 export const ASYNC = 'Submit the fixture task'
 /** 不调用工具的单步回复：先流出一段，停 5 秒再结束，用例据此在结束前锁住结算 */
 export const SINGLE_STEP = 'Answer in a single step'
+/** 第一步流出一段、停 5 秒后调用工具，第二步再回复 */
+export const PAUSE_THEN_TOOL = 'Pause and then use a tool'
+export const SECOND_STEP = 'The second step has replied.'
 export const SUBMITTED = 'The fixture task was submitted.'
 export const PARTIAL = 'The reply is still streaming.'
 export const TAIL = 'The reply finished after reconnect.'
@@ -74,13 +77,16 @@ export const model: Model = {
             ? APPROVAL_TOOL
             : text === ASYNC && results.length === 0
               ? ASYNC_TOOL
-              : undefined
+              : text === PAUSE_THEN_TOOL && results.length === 0
+                ? 'current_time'
+                : undefined
     if (toolName && !tools?.some((tool) => tool.name === toolName))
       throw new Error(`Missing fixture tool: ${toolName}`)
 
     const reply = (() => {
       if (text === MULTI_STEP) return 'Both workspace tools returned results.'
       if (text === ASYNC) return SUBMITTED
+      if (text === PAUSE_THEN_TOOL) return SECOND_STEP
       if (text === STOP || text === RESUME || text === SINGLE_STEP) return PARTIAL
       const output = results.at(-1)?.output
       // AI SDK 在供应商调用边界把拒绝结果转为 error-text。
@@ -95,6 +101,13 @@ export const model: Model = {
       async start(controller) {
         controller.enqueue({ type: 'stream-start', warnings: [] })
         if (toolName) {
+          if (text === PAUSE_THEN_TOOL) {
+            controller.enqueue({ type: 'text-start', id: 'reply' })
+            controller.enqueue({ type: 'text-delta', id: 'reply', delta: PARTIAL })
+            await pause(5_000, abortSignal)
+            if (abortSignal?.aborted) return
+            controller.enqueue({ type: 'text-end', id: 'reply' })
+          }
           controller.enqueue({
             type: 'tool-call',
             toolCallId: crypto.randomUUID(),

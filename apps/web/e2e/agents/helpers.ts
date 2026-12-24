@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { stripVTControlCharacters } from 'node:util'
 import { expect, type Page } from '@playwright/test'
 import { grant } from '@saas/credits'
 import type { Database } from '@saas/db'
@@ -119,4 +121,23 @@ export async function modelFixture(sql: Sql) {
     grantPlan: (workspaceId: string) => grantPlan(sql, workspaceId, planId, priceId),
     disable: () => sql`update ai_model set enabled = false where id = ${modelId}`,
   }
+}
+
+export const serverLog = new URL('../../.wrangler/agents-e2e.log', import.meta.url)
+
+/** 本次测试开始后的服务端结构化日志（只取指定对话的事件） */
+export async function serverEvents(offset: number, conversationId: string) {
+  const log = (await readFile(serverLog)).subarray(offset).toString()
+  return stripVTControlCharacters(log)
+    .split('\n')
+    .map((line) => line.replace(/^.*?(\{"level":)/, '$1'))
+    .filter((line) => line.startsWith('{"level":'))
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line) as Record<string, unknown>]
+      } catch {
+        return []
+      }
+    })
+    .filter((entry) => entry.conversationId === conversationId)
 }
