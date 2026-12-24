@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ProjectGate, responseBeforeRuntime } from './assets.ts'
 
 const html = (body: string) => new Response(body, { headers: { 'content-type': 'text/html' } })
@@ -23,6 +23,23 @@ function setup(gate: Partial<ProjectGate> = {}) {
       responseBeforeRuntime(new Request(url), { env, envValid }, project),
   }
 }
+
+// Vitest 里 DEV 默认为 true；这里测线上的查找方式，本地开发的单独一条
+beforeEach(() => {
+  vi.stubEnv('DEV', false)
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+it('本地开发按原地址查一次，不重新编码（/@vite/client 等由 Vite 提供）', async () => {
+  vi.stubEnv('DEV', true)
+  const { run, fetch } = setup()
+  expect(await run('https://a.example/@id/virtual:entry')).toBeNull()
+  expect(fetch.mock.calls.map(([request]) => request.url)).toEqual([
+    'https://a.example/@id/virtual:entry',
+  ])
+})
 
 describe('静态资源前的项目闸门', () => {
   it('默认实现不处理：命中的静态页直接返回，未命中交给运行时', async () => {

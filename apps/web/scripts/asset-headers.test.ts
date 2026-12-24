@@ -59,6 +59,8 @@ export default {
         main: 'worker.ts',
         compatibility_date: '2026-10-01',
         assets: { ...assets, directory: 'public' },
+        // 与生产构建一致：vite build 把它替换为 false
+        define: { 'import.meta.env.DEV': 'false' },
       }),
     )
     worker = await unstable_startWorker({
