@@ -21,7 +21,7 @@
 - **BREAKING**：`apps/web/src/server/project-gate.ts` 由 `apps/web/src/front/project.ts` 取代，增加「最终响应」钩子；`staticFirst` 开关取消。
 - **BREAKING**：Cloudflare 部署一律为前置加主 Worker 两层，不保留单 Worker 结构，不设开关。自托管不变。
 - **BREAKING**：每个 Cloudflare 部署环境必须写明主 Worker 的运行位置，或显式关闭。
-- **BREAKING（仅模板预发）**：预发访问地址改变（见 design「需要主人拍板」）。
+- **BREAKING（仅模板预发）**：预发访问地址改为 `staging-app.ezarouter.cc`。
 
 ## Capabilities
 

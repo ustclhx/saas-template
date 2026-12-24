@@ -7,7 +7,7 @@ import {
   type RetryTransientOptions,
   retryTransient,
 } from '@saas/shared'
-import { log, newRequestId } from '@saas/shared/log'
+import { log } from '@saas/shared/log'
 import type {
   BackgroundTasks,
   ConfigScalar,
@@ -15,10 +15,10 @@ import type {
   KeyValueStore,
   PlatformEnv,
   RateLimiter,
-  RequestMetadata,
 } from '../index.ts'
 
 export * from './queue.ts'
+export * from './request-metadata.ts'
 export * from './scheduler.ts'
 export * from './workflow.ts'
 
@@ -149,14 +149,4 @@ export function createCloudflareBackgroundTasks(
   ctx: Pick<ExecutionContext, 'waitUntil'>,
 ): BackgroundTasks {
   return { waitUntil: (promise) => ctx.waitUntil(promise) }
-}
-
-/** 仅可信 CF composition entry 调用；Node 不得把 cf-connecting-ip 作为客户端 IP。 */
-export function createCloudflareRequestMetadata(request: Request): RequestMetadata {
-  const cfRay = request.headers.get('cf-ray')
-  return {
-    requestId: newRequestId(),
-    clientIp: request.headers.get('cf-connecting-ip'),
-    ...(cfRay === null ? {} : { cfRay }),
-  }
 }

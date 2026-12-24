@@ -78,7 +78,6 @@ export default {
     const headers = withSecurityHeaders(response.headers, {
       https: new URL(request.url).protocol === 'https:',
       nonce,
-      sentryDsn: process.env.SENTRY_DSN,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, process.env)?.origin,
       clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),
       pvuv: pvuvSite(templateConfig.features.analytics, process.env) !== null,

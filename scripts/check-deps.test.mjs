@@ -335,10 +335,12 @@ test('target adapters are restricted for named and relative imports, with exact 
     t,
     {
       'apps/web/package.json': manifest('@saas/web'),
-      'apps/web/src/server.ts': "import '@saas/platform/cloudflare'",
+      'apps/web/src/server.ts':
+        "import '@saas/platform/cloudflare'; import '@saas/platform/cloudflare/request-metadata'",
       'apps/web/src/routes/neutral.ts': "import '@saas/platform'",
       'apps/web/src/routes/adapter.ts':
         "import '@saas/platform/cloudflare'; import '@saas/platform/node'; import '../../../../packages/platform/src/cloudflare/index.ts'",
+      'apps/web/src/routes/subpath.ts': "import '@saas/platform/cloudflare/request-metadata'",
       'apps/web/test/cloudflare.test.ts': "import '@saas/platform/cloudflare'",
       'apps/web/test/unknown.test.ts': "import '@saas/platform/cloudflare'",
       'apps/web/src/server.node.ts': "import '@saas/platform/node'",
@@ -354,7 +356,7 @@ test('target adapters are restricted for named and relative imports, with exact 
     rules,
   )
   const violations = check()
-  assert.equal(violations.length, 7)
+  assert.equal(violations.length, 8)
   assert.ok(violations.every((message) => message.includes('业务仅可依赖 platform 中立入口')))
 })
 
