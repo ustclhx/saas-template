@@ -93,7 +93,8 @@ saas-template/
 
 适合放必须早于静态页生效的规则：多站点按 Host 选预渲染目录、不属于本站的语言前缀返回 404、默认语言前缀 301
 到无前缀、站点专属 favicon。钩子运行在环境校验与运行时之前，只能使用 `env` 中的静态绑定（如 `ASSETS`），
-不能查库或读会话。插件的 `worker.fetch` 晚于静态资源，不能承担这类规则。
+不能查库或读会话。钩子里自己读预渲染页时用 `server/cloudflare/assets.ts` 的 `staticAsset(request, env.ASSETS)`：
+`html_handling` 为 `none`，直接 `env.ASSETS.fetch('/about')` 找不到 `about.html`。登记为静态文件的路径（`server/static-files.ts`）不经过钩子。插件的 `worker.fetch` 晚于静态资源，不能承担这类规则。
 
 同一文件导出 `staticFirst`（默认 `true`）：命中的预渲染静态资源先于环境校验返回，配置故障时公开页仍可访问
 （`public-site-availability`）。改为 `false` 时沿用 0.9.0 及以前的行为：环境校验失败时所有请求（含静态页）返回 500，

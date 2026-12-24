@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 import { message } from '../fixtures.ts'
+import { expectStaticFileCaching } from '../static-cache.ts'
 
 /**
  * 认证页 fieldset 在 hydration 前保持 disabled。发布刚生效时曾两次出现 30 秒内未 hydration
@@ -56,6 +57,11 @@ test('定价页渲染', async ({ page }) => {
   expect(response?.status()).toBe(200)
   // 首屏标题随套餐分组变化（订阅与积分包 / 只有订阅 / 只有积分包），只断言 h1 存在
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+})
+
+test('存在的脚本缓存一年，不存在的脚本 404 且不缓存', async ({ request }) => {
+  test.setTimeout(120_000)
+  await expectStaticFileCaching(request)
 })
 
 test('随机邮箱注册后进入个人空间', async ({ page }) => {

@@ -256,7 +256,7 @@ describe('预渲染页面不受运行时环境校验影响（public-site-availab
     const { BETTER_AUTH_SECRET: _, ...env } = completeEnv()
     const assets = {
       fetch: vi.fn(async (request: Request) =>
-        ['/', '/blog'].includes(new URL(request.url).pathname)
+        ['/index.html', '/blog.html'].includes(new URL(request.url).pathname)
           ? new Response('<!doctype html><title>prerendered</title>', {
               headers: { 'content-type': 'text/html; charset=utf-8' },
             })

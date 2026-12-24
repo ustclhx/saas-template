@@ -7,8 +7,8 @@ const html = (body: string) => new Response(body, { headers: { 'content-type': '
 function setup(gate: Partial<ProjectGate> = {}) {
   const fetch = vi.fn(async (request: Request) => {
     const path = new URL(request.url).pathname
-    if (path === '/about') return html('site-a')
-    if (path === '/sites/b/about') return html('site-b')
+    if (path === '/about.html') return html('site-a')
+    if (path === '/sites/b/about.html') return html('site-b')
     return new Response('missing', { status: 404 })
   })
   const env = { ASSETS: { fetch } } as unknown as Cloudflare.Env
@@ -56,7 +56,7 @@ describe('静态资源前的项目闸门', () => {
     expect(await (await run('https://a.example/about'))?.text()).toBe('site-a')
     // 改写后未命中：交给运行时（入口沿用原始请求）
     expect(await run('https://b.example/login')).toBeNull()
-    expect(new URL(fetch.mock.calls.at(-1)?.[0].url ?? '').pathname).toBe('/sites/b/login')
+    expect(new URL(fetch.mock.calls.at(-1)?.[0].url ?? '').pathname).toMatch(/^\/sites\/b\/login/)
   })
 
   it('环境校验失败时钩子仍先执行，命中的静态页照常返回', async () => {
