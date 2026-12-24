@@ -1,8 +1,8 @@
-import { aiConversation, type Database, member, organization, scoped } from '@saas/db'
-import { and, eq, isNull, type SQL } from 'drizzle-orm'
+import { aiConversation, type Database, member, organization, scoped, user } from '@saas/db'
+import { and, eq, isNull, type SQL, sql } from 'drizzle-orm'
 
-// agent 对话的归属查询（openspec add-ai-agents 决策 2、3）：前置处理与实例每轮开始前共用。
-// 只认创建者本人、仍是空间成员、空间未软删、未归档的 agent 对话；其余情况一律当作不存在（404）。
+// agent 对话的归属查询（openspec add-ai-agents 决策 2、3）：前置处理、实例每轮开始前与写回对话前共用。
+// 只认创建者本人、账号未被封禁、仍是空间成员、空间未软删、未归档的 agent 对话；其余情况一律当作不存在（404）。
 // 已归档（用户删除对话的现有语义）与 PG 中不存在等同：实例据此自清理。
 
 export interface AgentConversationRow {
@@ -56,6 +56,14 @@ export async function findOwnedAgentConversation(
       member,
       and(eq(member.organizationId, aiConversation.workspaceId), eq(member.userId, input.userId)),
     )
+    .innerJoin(
+      user,
+      and(
+        eq(user.id, member.userId),
+        // 与站点会话的封禁判断一致：ban_expires 为空表示永久封禁
+        sql`not (coalesce(${user.banned}, false) and (${user.banExpires} is null or ${user.banExpires} > now()))`,
+      ),
+    )
     .where(
       and(
         eq(aiConversation.id, input.conversationId),
@@ -72,10 +80,10 @@ export type ConversationAccess =
   | { readonly kind: 'ok'; readonly conversation: AgentConversationRow }
   /** PG 中已没有这个对话或已归档（已删除）：实例应拒绝并自清理 */
   | { readonly kind: 'gone' }
-  /** 对话仍在，但用户已不是成员、空间已删除或归属不符：拒绝，不清理 */
+  /** 对话仍在，但用户已不是成员、账号被封禁、空间已删除或归属不符：拒绝，不清理 */
   | { readonly kind: 'denied' }
 
-/** 实例每轮开始前重新校验（决策 3 第一步）：空间来自实例记住的归属，查询经 `scoped` */
+/** 实例每轮开始前（决策 3 第一步）与写回对话前重新校验：空间来自实例记住的归属，查询经 `scoped` */
 export async function checkConversationAccess(
   db: Database,
   input: { workspaceId: string; userId: string; conversationId: string },

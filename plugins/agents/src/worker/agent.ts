@@ -5,6 +5,7 @@ import { AppError, toErrorResponse } from '@saas/shared'
 import { utcDay } from '@saas/shared/bulk-job'
 import { log } from '@saas/shared/log'
 import { captureException } from '@sentry/cloudflare'
+import type { Connection } from 'agents'
 import { eq } from 'drizzle-orm'
 import { expireTurnApprovals } from '../approval.ts'
 import {
@@ -103,6 +104,24 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
   /** 本实例中仍在进行的轮次，新消息取代旧轮时据此中止旧轮（实例字段，不放模块级变量） */
   private readonly activeTurns = new Map<string, AbortController>()
 
+  /** 收到的消息按到达顺序逐条核对，核对期间后到的消息不会先处理 */
+  private incoming: Promise<unknown> = Promise.resolve()
+
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env)
+    // SDK 在构造函数里给 onMessage 赋值，这里包在最外层：处理消息前先核对。
+    // 排队期间连接已关闭的消息直接丢弃；仍打开的必须核对，不套用「没有连接时不查库」
+    const handle = this.onMessage
+    this.onMessage = (connection, message) => {
+      const allowed = this.incoming.then(
+        () =>
+          connection.readyState === WebSocket.OPEN && this.checkAccess([...this.getConnections()]),
+      )
+      this.incoming = allowed
+      return allowed.then((ok) => (ok ? handle(connection, message) : undefined))
+    }
+  }
+
   private owner(): AgentOwner | undefined {
     return this.ctx.storage.kv.get<AgentOwner>(OWNER_KEY)
   }
@@ -134,6 +153,51 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
       await this.ensureLifecycleCheck(new Date())
     }
     return super.fetch(request)
+  }
+
+  /**
+   * 主动写回对话或发变化通知之前，重新核对空间成员资格。没有可发送的连接时不查库：
+   * 定时任务等无人在看的写回不会因此多唤醒数据库。不抛错。
+   */
+  private async confirmAccess(exclude: readonly string[] = []): Promise<void> {
+    const connections = [...this.getConnections()]
+    if (connections.some(({ id }) => !exclude.includes(id))) await this.checkAccess(connections)
+  }
+
+  /**
+   * 核对空间成员资格，不通过就关闭 `connections` 并返回 false。不抛错。
+   * 只关闭核对开始时已打开的连接：核对期间新建的连接刚通过前置处理，不受这次结果影响。
+   * 查库失败时无法确认资格，同样关闭而不是继续发送；用可重连的关闭码，页面自动重连并由前置处理重新核对，
+   * 正常成员恢复后接着用。资格不通过用 1008，页面不再重连，不会反复查库。
+   */
+  private async checkAccess(connections: readonly Connection[]): Promise<boolean> {
+    const owner = this.owner()
+    const conversationId = this.ctx.id.name
+    let close: [code: number, reason: string] = [1008, 'Access denied']
+    try {
+      if (owner && conversationId) {
+        const access = await checkConversationAccess(this.turnDeps().db, {
+          ...owner,
+          conversationId,
+        })
+        if (access.kind === 'ok') return true
+      }
+      log.info('agents.connection.closed', { conversationId })
+    } catch (error) {
+      close = [1013, 'Try again later']
+      log.error('agents.connection.check_failed', { conversationId, errorCode: errorCodeOf(error) })
+    }
+    for (const connection of connections)
+      if (connection.readyState === WebSocket.OPEN) connection.close(...close)
+    return false
+  }
+
+  /** 写回对话前先核对；没有连接时照常保存 */
+  override async persistMessages(
+    ...args: Parameters<AIChatAgent<Cloudflare.Env>['persistMessages']>
+  ): Promise<void> {
+    await this.confirmAccess(args[1])
+    return super.persistMessages(...args)
   }
 
   /** 不使用子 agent：经路由到达的子 agent 路径一律 404 */
@@ -196,14 +260,15 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
             services: createToolServices(this.env),
           }),
         persistMessages: (messages) => this.persistMessages(messages),
-        onSettled: () => this.notifyTurnsChanged(),
+        onSettled: () => this.ctx.waitUntil(this.notifyTurnsChanged()),
+        beforeStep: () => this.confirmAccess(),
       })
       this.ctx.waitUntil(
         run.done
           // 等待确认时预扣仍在，结算回滚时什么都没有提交：都不通知
           .then(
             (outcome) => {
-              if (outcome.status !== 'awaiting_approval') this.notifyTurnsChanged()
+              if (outcome.status !== 'awaiting_approval') return this.notifyTurnsChanged()
             },
             () => {},
           )
@@ -322,9 +387,10 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
 
   /**
    * 请本对话的所有连接重新读取余额与本轮摘要（含义见 TURNS_CHANGED_MESSAGE）；在 PG 写入提交之后调用。
-   * 不抛错，不影响后续步骤。
+   * 核对不通过的连接已关闭，广播只发给仍打开的。不抛错，不影响后续步骤。
    */
-  private notifyTurnsChanged() {
+  private async notifyTurnsChanged() {
+    await this.confirmAccess()
     try {
       this.broadcast(TURNS_CHANGED_MESSAGE)
     } catch (error) {
@@ -368,7 +434,7 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
       if (updated !== this.messages) await this.persistMessages(updated)
       // 任务的预扣随终态一起结算，余额已变化；只是等待超时的任务还没有结算
       if ([...results.values()].some((result) => result.status !== 'timeout'))
-        this.notifyTurnsChanged()
+        await this.notifyTurnsChanged()
       log.info('agents.task.results', {
         conversationId: this.ctx.id.name,
         resolved: results.size,
@@ -395,7 +461,7 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     this.openTurns.clear()
     const expired = expireTurnApprovals(this.messages, open.userMessageId)
     if (expired !== this.messages) await this.persistMessages(expired)
-    this.notifyTurnsChanged()
+    await this.notifyTurnsChanged()
     log.info('agents.turn.reconciled', {
       conversationId: this.ctx.id.name,
       turnId: open.turnId,
@@ -431,7 +497,7 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
         errorCode: 'RECOVERY_EXHAUSTED',
       })
     this.openTurns.clear()
-    this.notifyTurnsChanged()
+    await this.notifyTurnsChanged()
   }
 
   /** 被驱逐调用的保守估算：输入按调用前估算，输出按检查点之后新增的可见字符（每字符 1 token） */
