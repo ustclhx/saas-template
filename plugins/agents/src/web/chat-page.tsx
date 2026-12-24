@@ -28,6 +28,7 @@ import { ChatMessageView } from '@web/features/ai/message-parts.tsx'
 import { creditEstimate, type PickerModel } from '@web/features/ai/model-picker.ts'
 import { ModelPicker } from '@web/features/ai/model-picker.tsx'
 import { useAppShellBarAvailable } from '@web/features/app-shell/bar.tsx'
+import { useSettledRead } from '@web/features/billing/use-settled-read.ts'
 import { m } from '@web/paraglide/messages.js'
 import { useAgent } from 'agents/react'
 import { isToolUIPart } from 'ai'
@@ -352,12 +353,12 @@ interface AgentChatProps {
   readonly modelError: string | null
   readonly maxSteps: number
   readonly maxTurnCredits: number | null
-  readonly turns: readonly AgentTurnView[]
-  readonly balance: number
+  /** 打开页面时的轮次与余额，之后由本组件重新读取 */
+  readonly initialTurns: readonly AgentTurnView[]
+  readonly initialBalance: number
   readonly readOnly: boolean
   readonly title: string
   readonly onTitle: (title: string) => void
-  readonly onTurnsChanged: () => void
   readonly inputRef: RefObject<HTMLTextAreaElement | null>
 }
 
@@ -373,21 +374,32 @@ function AgentChat({
   modelError,
   maxSteps,
   maxTurnCredits,
-  turns,
-  balance,
+  initialTurns,
+  initialBalance,
   readOnly,
   title,
   onTitle,
-  onTurnsChanged,
   inputRef,
 }: AgentChatProps) {
+  const [turns, setTurns] = useState(initialTurns)
+  const [balance, setBalance] = useState(initialBalance)
+  /** 回复已经结束，但读到的轮次还没结算（结算回滚后等后台清理，或通知没有送达） */
+  const [unsettled, setUnsettled] = useState(false)
+  const refreshTurns = useSettledRead(
+    () => getAgentTurns({ data: { slug, conversationId } }),
+    (next) => {
+      setTurns(next.turns)
+      setBalance(next.balance)
+    },
+    unsettled,
+  )
   const connection = useAgent({
     agent: AGENT_ROUTE_NAME,
     name: conversationId,
     // 连上（含断线重连）时补读一次：断开期间的通知收不到
-    onOpen: onTurnsChanged,
+    onOpen: refreshTurns,
     onMessage: (event) => {
-      if (event.data === TURNS_CHANGED_MESSAGE) onTurnsChanged()
+      if (event.data === TURNS_CHANGED_MESSAGE) refreshTurns()
     },
   })
   const [draft, setDraft] = useState('')
@@ -417,6 +429,13 @@ function AgentChat({
   const last = messages.at(-1)
   const lastReply = messages.findLast((message) => message.role === 'assistant')
   const awaiting = !busy && awaitingApproval(last)
+  const replyTurnId = (lastReply?.metadata as { turnId?: unknown } | undefined)?.turnId
+  const pendingSettlement =
+    !busy &&
+    !awaiting &&
+    (turns.at(-1)?.status === 'running' ||
+      (typeof replyTurnId === 'string' && !turns.some((turn) => turn.id === replyTurnId)))
+  if (pendingSettlement !== unsettled) setUnsettled(pendingSettlement)
   const model = models.find((item) => item.id === modelId)
   const canSend = !readOnly && Boolean(model)
 
@@ -681,22 +700,9 @@ export function AgentChatPage({ slug, page }: { slug: string; page: AgentChatPag
   const [title, setTitle] = useState(page.conversation.title)
   const [modelKey, setModelKey] = useState(page.conversation.modelKey)
   const [modelError, setModelError] = useState<string | null>(null)
-  const [turns, setTurns] = useState(page.turns)
-  const [balance, setBalance] = useState(page.balance)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const conversationId = page.conversation.id
   const modelId = page.models.find((model) => model.key === modelKey)?.id
-
-  // 连续多次读取时，较早发起的结果晚到也不覆盖较新的
-  const reads = useRef({ started: 0, applied: 0 })
-  async function refreshTurns() {
-    const read = ++reads.current.started
-    const next = await getAgentTurns({ data: { slug, conversationId } }).catch(() => null)
-    if (!next || read < reads.current.applied) return
-    reads.current.applied = read
-    setTurns(next.turns)
-    setBalance(next.balance)
-  }
 
   async function changeModel(id: string) {
     const previous = modelKey
@@ -746,12 +752,11 @@ export function AgentChatPage({ slug, page }: { slug: string; page: AgentChatPag
               modelError={modelError}
               maxSteps={page.maxSteps}
               maxTurnCredits={page.maxTurnCredits}
-              turns={turns}
-              balance={balance}
+              initialTurns={page.turns}
+              initialBalance={page.balance}
               readOnly={page.readOnly}
               title={title}
               onTitle={setTitle}
-              onTurnsChanged={() => void refreshTurns()}
               inputRef={inputRef}
             />
           </Suspense>

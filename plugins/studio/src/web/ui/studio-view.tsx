@@ -47,6 +47,7 @@ import { Link } from '@tanstack/react-router'
 import { trackEvent } from '@web/features/analytics/track.ts'
 import { AppShellBar } from '@web/features/app-shell/bar.tsx'
 import { FormAlert } from '@web/features/auth/auth-layout.tsx'
+import { useSettledRead } from '@web/features/billing/use-settled-read.ts'
 import { HydratedControls } from '@web/features/workspace/components.tsx'
 import { m } from '@web/paraglide/messages.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -222,9 +223,6 @@ export function StudioView({
       onTask: (task) => {
         setRun((current) => (current?.taskId === task.id ? { ...current, task } : current))
         if (task.status === 'succeeded') trackEvent('generate_success')
-        // 终态与积分结算同时写入，此时读到的就是结算后的余额
-        if (!['queued', 'running'].includes(task.status))
-          void getStudioBalance({ data: { slug } }).then(setBalance, () => {})
       },
       onError: () => setError(m.studio_error_poll()),
     })
@@ -233,7 +231,14 @@ export function StudioView({
       handle.stop()
       if (poll.current === handle) poll.current = null
     }
-  }, [taskId, page.workspaceId, slug])
+  }, [taskId, page.workspaceId])
+
+  // 终态（含取消返回的终态）与积分结算同时写入，此时读到的就是结算后的余额
+  const refreshBalance = useSettledRead(() => getStudioBalance({ data: { slug } }), setBalance)
+  const settledTaskId = run?.task && !running ? run.taskId : undefined
+  useEffect(() => {
+    if (settledTaskId) refreshBalance()
+  }, [settledTaskId, refreshBalance])
 
   function changeParam(name: string, value: string | number | boolean | undefined) {
     if (!model) return

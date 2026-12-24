@@ -56,6 +56,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
 }))
 
+import { SETTLED_READ_RETRY_MS } from '@web/features/billing/use-settled-read.ts'
 import { TURNS_CHANGED_MESSAGE } from '../turn-events.ts'
 import { getAgentTurns, renameAgentConversation } from './agents.functions.ts'
 import { AgentChatPage, type AgentChatPageData, turnForMessage, turnReserve } from './chat-page.tsx'
@@ -308,6 +309,76 @@ describe('对话', () => {
     ).toBeTruthy()
     await act(async () => replies[0]?.({ turns: [turn({ status: 'running' })], balance: 28 }))
     expect(shown()).toBe(reserve('97'))
+  })
+
+  describe('没有等到结算结果时的补读', () => {
+    const settled = { turns: [turn({ steps: 1, creditsCharged: 3 })], balance: 97 }
+    const held = { turns: [turn({ status: 'running', steps: 1, creditsCharged: 0 })], balance: 28 }
+    const reserve = (balance: string) => m.agents_reserve({ credits: '24', balance })
+    const shown = () => document.querySelector('[data-agent-reserve]')?.textContent
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    const foreground = () =>
+      act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('读取失败时退避重试一次；仍失败的回到前台时补读，拿到后停止', async () => {
+      chat({ messages: [user('统计文件'), assistant([{ type: 'text', text: '好的' }])] })
+      await renderPage(page({ balance: 28 }))
+      const { onMessage } = state.agentOptions.at(-1) as {
+        onMessage: (event: { data: string }) => void
+      }
+      vi.useFakeTimers()
+      vi.mocked(getAgentTurns).mockRejectedValue(new Error('offline'))
+      act(() => onMessage({ data: TURNS_CHANGED_MESSAGE }))
+      await wait(0) // 先处理完失败，重试计时才开始
+      await wait(SETTLED_READ_RETRY_MS)
+      expect(getAgentTurns).toHaveBeenCalledTimes(2)
+      // 不持续轮询
+      await wait(120_000)
+      expect(getAgentTurns).toHaveBeenCalledTimes(2)
+      vi.mocked(getAgentTurns).mockResolvedValue(settled)
+      await foreground()
+      expect(shown()).toBe(reserve('97'))
+      await foreground()
+      await wait(120_000)
+      expect(getAgentTurns).toHaveBeenCalledTimes(3)
+    })
+
+    it('回复已结束而该轮仍未结算（没有收到通知）：重试一次，回到前台时再补读，离开页面即停止', async () => {
+      const reply = {
+        ...assistant([{ type: 'text', text: '好的' }]),
+        metadata: { turnId: 't1' },
+      } as ChatUIMessage
+      chat({ status: 'streaming', messages: [user('统计文件'), reply] })
+      const view = await renderPage(page({ balance: 100 }))
+      vi.useFakeTimers()
+      vi.mocked(getAgentTurns).mockResolvedValue(held)
+      // 生成中不读
+      await wait(120_000)
+      expect(getAgentTurns).not.toHaveBeenCalled()
+      chat({ messages: [user('统计文件'), reply] })
+      view.rerender(<AgentChatPage slug="personal" page={page({ balance: 100 })} />)
+      await wait(SETTLED_READ_RETRY_MS)
+      expect(getAgentTurns).toHaveBeenCalledTimes(1)
+      await wait(120_000)
+      expect(getAgentTurns).toHaveBeenCalledTimes(1)
+      // 仍未结算时每次回到前台补读一次，结算后停止
+      await foreground()
+      expect(getAgentTurns).toHaveBeenCalledTimes(2)
+      vi.mocked(getAgentTurns).mockResolvedValue(settled)
+      await foreground()
+      expect(shown()).toBe(reserve('97'))
+      await foreground()
+      expect(getAgentTurns).toHaveBeenCalledTimes(3)
+      view.unmount()
+      await foreground()
+      expect(getAgentTurns).toHaveBeenCalledTimes(3)
+    })
   })
 
   it('首轮结束后用首条消息作为标题', async () => {

@@ -196,14 +196,16 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
             services: createToolServices(this.env),
           }),
         persistMessages: (messages) => this.persistMessages(messages),
+        onSettled: () => this.notifyTurnsChanged(),
       })
       this.ctx.waitUntil(
         run.done
-          .catch(() => {})
-          .then(() => {
-            this.notifyTurnsChanged()
-            return this.afterTurn()
-          })
+          // 结算回滚时不通知：什么都没有提交，之后由后台清理结算，页面自行补读
+          .then(
+            () => this.notifyTurnsChanged(),
+            () => {},
+          )
+          .then(() => this.afterTurn())
           .catch(() => {}),
       )
       return run.response
@@ -215,8 +217,6 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
       } else if (!(error instanceof AppError) || error.status >= 500) {
         captureException(error, { tags: { conversationId } })
       }
-      // 被拒前可能已结算旧轮（过期、超过封顶、被新消息取代）
-      this.notifyTurnsChanged()
       throw rejection(error)
     }
   }
@@ -318,9 +318,16 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     this.ctx.storage.kv.put(LIFECYCLE_KEY, { id: schedule.id, at: when.getTime() })
   }
 
-  /** 通知本对话的所有连接重新读取余额与本轮摘要；须在 PG 写入提交之后调用 */
+  /** 通知本对话的所有连接重新读取余额与本轮摘要；须在 PG 写入提交之后调用。不抛错，不影响后续步骤 */
   private notifyTurnsChanged() {
-    this.broadcast(TURNS_CHANGED_MESSAGE)
+    try {
+      this.broadcast(TURNS_CHANGED_MESSAGE)
+    } catch (error) {
+      log.warn('agents.turn.notify_failed', {
+        conversationId: this.ctx.id.name,
+        errorCode: errorCodeOf(error),
+      })
+    }
   }
 
   /** 一轮结束（含等待确认）后：保证有空闲检查，并开始轮询本轮可能提交的异步任务 */
@@ -354,8 +361,9 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     if (results.size > 0) {
       const updated = applyTaskResults(this.messages, results)
       if (updated !== this.messages) await this.persistMessages(updated)
-      // 任务的预扣随终态一起结算，余额已变化
-      this.notifyTurnsChanged()
+      // 任务的预扣随终态一起结算，余额已变化；只是等待超时的任务还没有结算
+      if ([...results.values()].some((result) => result.status !== 'timeout'))
+        this.notifyTurnsChanged()
       log.info('agents.task.results', {
         conversationId: this.ctx.id.name,
         resolved: results.size,

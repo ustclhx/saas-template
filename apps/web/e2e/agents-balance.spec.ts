@@ -1,4 +1,8 @@
 import { expect, type Page, test } from '@playwright/test'
+import type { CreditHold, Database } from '@saas/db'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { agentTurnHoldSweeper } from '../../../plugins/agents/src/core/sweeper.ts'
+import { TURNS_CHANGED_MESSAGE } from '../../../plugins/agents/src/turn-events.ts'
 import templateConfig from '../../../template.config.ts'
 import {
   assistant,
@@ -103,6 +107,80 @@ test('balance and turn summary show the settled numbers without a reload', async
       await fixture.disable()
     } finally {
       await Promise.all([sql.end(), lockSql.end()])
+    }
+  }
+})
+
+test('a rolled back settlement sends no notice; the page catches up when it returns to the foreground', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const sql = fixtureDb()
+  const lockSql = fixtureDb()
+  const db = drizzle(fixtureDb()) as Database
+  const fixture = await modelFixture(sql)
+  let notices = 0
+  page.on('websocket', (socket) =>
+    socket.on('framereceived', ({ payload }) => {
+      if (payload === TURNS_CHANGED_MESSAGE) notices += 1
+    }),
+  )
+  try {
+    const owner = await newUser(page)
+    const workspaceId = await workspace(sql, owner.slug)
+    await fixture.enable(workspaceId, 100)
+    const id = await startChat(page, owner.slug, fixture.modelId)
+    const turn = async () =>
+      (
+        await sql<{ status: string; hold_id: string }[]>`
+          select status, hold_id from ai_agent_turn where conversation_id = ${id}`
+      )[0]
+
+    await send(page, SINGLE_STEP)
+    await expect(assistant(page).last()).toContainText(PARTIAL)
+    await lockSql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${`credits:${workspaceId}`}, 0))`
+      // 取消正在等锁的结算语句：事务报错回滚，等同于结算时数据库出错
+      await expect
+        .poll(
+          async () =>
+            (
+              await sql`select pg_cancel_backend(pid) from pg_locks
+                where locktype = 'advisory' and not granted
+                  and database = (select oid from pg_database where datname = current_database())`
+            ).length,
+          { timeout: 20_000 },
+        )
+        .toBe(1)
+    })
+    await expect(stopButton(page)).toHaveCount(0)
+    // 退避重试读到的仍是预扣后的余额；没有任何通知
+    await expect.poll(() => shownBalance(page), { timeout: 15_000 }).toBe(84)
+    expect((await turn())?.status).toBe('running')
+    expect(notices).toBe(0)
+
+    // 后台清理按检查点结算；它不通知实例，已打开的页面保持原样
+    const [hold] = await sql<{ id: string; workspaceId: string }[]>`
+      select id, workspace_id as "workspaceId" from credit_hold
+      where id = ${(await turn())?.hold_id ?? ''}`
+    await db.transaction((tx) =>
+      agentTurnHoldSweeper({
+        overage: templateConfig.billing.overage,
+        failedReplyRefund: templateConfig.ai.text.failedReplyRefund,
+      })({ db, tx, hold: hold as unknown as CreditHold }),
+    )
+    expect((await turn())?.status).toBe('expired')
+    expect(await shownBalance(page)).toBe(84)
+
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect.poll(() => shownBalance(page), { timeout: 15_000 }).toBe(98)
+    await expect(lastTurn(page)).toHaveAttribute('data-agent-turn', 'expired')
+    expect(notices).toBe(0)
+  } finally {
+    try {
+      await fixture.disable()
+    } finally {
+      await Promise.all([sql.end(), lockSql.end(), db.$client.end()])
     }
   }
 })
