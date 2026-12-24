@@ -5,9 +5,13 @@ vi.mock('./project.ts', () => project)
 vi.stubGlobal('__FRONT_SECURITY__', { analyticsOrigin: 'https://stats.example', clarity: false })
 vi.stubGlobal('__APP_VERSION__', 'commit-sha')
 
+import {
+  FRONT_COMMIT_HEADER,
+  FRONT_VERSION_HEADER,
+  parseFrontVersion,
+} from '../server/front-version.ts'
 import front from './index.ts'
 import { withResponseHeaders } from './response.ts'
-import { FRONT_COMMIT_HEADER, FRONT_VERSION_HEADER, parseFrontVersion } from './version-header.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const FILES: Record<string, string> = {
@@ -43,8 +47,6 @@ const sent = () => {
 }
 
 beforeEach(() => {
-  // 前置只在构建产物里运行，不走本地开发的查找方式
-  vi.stubEnv('DEV', false)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   project.gateProjectRequest.mockReturnValue(undefined)
   project.finalizeResponse.mockImplementation((_request, response) => response)
@@ -60,10 +62,7 @@ beforeEach(() => {
     })
   })
 })
-afterEach(() => {
-  vi.resetAllMocks()
-  vi.unstubAllEnvs()
-})
+afterEach(() => vi.resetAllMocks())
 
 describe('静态页', () => {
   it.each([

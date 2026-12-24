@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { FRONT_COMMIT_HEADER as WORKER_FRONT_COMMIT_HEADER } from '../../apps/web/src/server/front-version.ts'
 import { createCloudflareApi } from './cloudflare-api.mjs'
 import { parseCliArgs, run, runWrangler } from './deploy-web.mjs'
 import {
@@ -15,7 +16,7 @@ import {
   placementRegion,
   placementTable,
 } from './placement.mjs'
-import { releaseOrder, routeCovers } from './release-target.mjs'
+import { FRONT_COMMIT_HEADER, releaseOrder, routeCovers } from './release-target.mjs'
 import { reportRuntime, verificationScope, verifyActivation } from './verify-activation.mjs'
 
 const NEW = 'a'.repeat(40)
@@ -296,6 +297,10 @@ async function exec(command, root, sim, failure = {}, options = {}) {
   assert.deepEqual(sim.exposed, [])
   return { code, output, deploys: [...sim.deploys] }
 }
+
+test('发布脚本读的响应头就是前置 Worker 写的那个', () => {
+  assert.equal(FRONT_COMMIT_HEADER, WORKER_FRONT_COMMIT_HEADER)
+})
 
 test('顺序判定表：逐行', () => {
   const front = { owner: 'front', enabled: true, proven: true }

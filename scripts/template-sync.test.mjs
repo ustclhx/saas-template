@@ -762,7 +762,7 @@ test('sync delivers project-owned extensions once and skips later template chang
   // 应用区导航、项目闸门与根兜底页：与发版检查的 projectOwnedFiles 一致
   const owned = [
     'apps/web/src/features/app-shell/nav.project.ts',
-    'apps/web/src/server/project-gate.ts',
+    'apps/web/src/front/project.ts',
     'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
   ]
   const ownedFiles = (content) => Object.fromEntries(owned.map((path) => [path, content]))

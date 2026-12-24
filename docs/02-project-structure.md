@@ -81,24 +81,25 @@ saas-template/
 的 `projectOwnedPaths`）。项目在这些文件里接管模板行为，template-sync 更新引用它们的模板文件时不会产生冲突。
 各领域的文件见对应文档（分享卡片、设计规范、SEO 内链、运行时设置、功能模型等）。以下列出请求入口、兜底页面、后台重新验证和 Studio 的扩展。
 
-**项目闸门** `apps/web/src/server/project-gate.ts`：Cloudflare Worker 入口（`server.ts`）对每个请求先调用
-`gateProjectRequest(request, { env, envValid })`，再查预渲染静态资源，最后才是环境校验结果、插件前置处理、
-公开 API / 后台 / 语言闸门与 TanStack Start。环境校验失败时同样先调用它。返回值：
+**项目闸门与最终响应** `apps/web/src/front/project.ts`：前置 Worker（`src/front/index.ts`，Cloudflare 上唯一的公开入口）的两个钩子。
+`gateProjectRequest(request, env)` 在查找预渲染页之前调用，返回值：
 
 | 返回 | 行为 |
 |---|---|
-| `Response` | 直接返回，不再查静态资源与运行时；按静态响应补安全头（HTML 按内联脚本哈希补 CSP）与请求 ID |
-| `Request` | 只用于查找静态资源的改写请求（如多站点按 Host 把 `/about` 改为 `/sites/b/about`）；未命中时动态流程仍用原始请求 |
+| `Response` | 直接返回，不再查静态文件与主 Worker；补安全头（HTML 按内联脚本哈希补 CSP）与请求 ID |
+| `Request` | 只用于查找静态文件的改写请求（如多站点按 Host 把 `/about` 改为 `/sites/b/about`）；未命中时主 Worker 收到的仍是原始请求 |
 | `undefined` | 不处理，沿用模板流程（默认实现） |
 
-适合放必须早于静态页生效的规则：多站点按 Host 选预渲染目录、不属于本站的语言前缀返回 404、默认语言前缀 301
-到无前缀、站点专属 favicon。钩子运行在环境校验与运行时之前，只能使用 `env` 中的静态绑定（如 `ASSETS`），
-不能查库或读会话。钩子里自己读预渲染页时用 `server/cloudflare/assets.ts` 的 `staticAsset(request, env.ASSETS)`：
-`html_handling` 为 `none`，直接 `env.ASSETS.fetch('/about')` 找不到 `about.html`。登记为静态文件的路径（`server/static-files.ts`）不经过钩子。插件的 `worker.fetch` 晚于静态资源，不能承担这类规则。
+适合放必须早于静态页生效的规则：www 跳转、多站点按 Host 选预渲染目录、不属于本站的语言前缀返回 404、默认语言前缀 301
+到无前缀、站点专属 favicon。钩子里自己读预渲染页时用 `server/cloudflare/assets.ts` 的 `staticAsset(request, env.ASSETS)`：
+`html_handling` 为 `none`，直接 `env.ASSETS.fetch('/about')` 找不到 `about.html`。
 
-同一文件导出 `staticFirst`（默认 `true`）：命中的预渲染静态资源先于环境校验返回，配置故障时公开页仍可访问
-（`public-site-availability`）。改为 `false` 时沿用 0.9.0 及以前的行为：环境校验失败时所有请求（含静态页）返回 500，
-校验通过后静态资源仍先于 TanStack Start 返回。两种取值下钩子都先执行。Node 自托管入口不经过该钩子。
+`finalizeResponse(request, response, { env, waitUntil })` 在响应返回前调用，能读到最终状态码，用于爬虫上报与整站 noindex；
+改响应头用 `front/response.ts` 的 `withResponseHeaders`。登记为静态文件的路径（`server/static-files.ts`）存在时由静态层直接返回，不经过两个钩子。
+
+前置没有数据库、会话与主 Worker 的密钥，静态页不受主 Worker 配置错误影响（`public-site-availability`）。插件的 `worker.fetch` 在主 Worker 里，
+静态页命中时不会执行，不能承担这类规则。Node 自托管没有前置，也不经过这两个钩子。
+旧文件 `apps/web/src/server/project-gate.ts` 与 `staticFirst` 已取消；旧文件还在时 `pnpm build` 会停下并写明怎么迁移（`apps/web/scripts/old-project-gate.ts`）。
 
 **服务端函数守卫** `apps/web/src/server/server-fn-guard.ts`：`start.ts` 的最后一个请求中间件，只处理框架判定为
 server function 的请求（`handlerType === 'serverFn'`），Cloudflare 与 Node 入口行为一致。不带框架头 `x-tsr-serverFn: true`
