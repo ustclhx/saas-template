@@ -47,7 +47,12 @@ const healthReturning = (...ids) => {
   return async () => {
     const id = ids[Math.min(index, ids.length - 1)]
     index += 1
-    return json({ status: 'ok', version: 'sha', ...(id && { workerVersionId: id }) })
+    return json({
+      status: 'ok',
+      version: 'sha',
+      db: { status: 'up' },
+      ...(id && { workerVersionId: id }),
+    })
   }
 }
 
@@ -125,7 +130,7 @@ test('health that never matches fails with the propagation hint', async () => {
   })
   const { code, output } = await run({ api, fetch: healthReturning(OLD) })
   assert.equal(code, 1)
-  assert.match(output, /排查：健康接口的 Worker 版本与控制面不一致/)
+  assert.match(output, /排查：健康接口不正常，或 Worker 版本与控制面不一致/)
 })
 
 test('missing health version fails when the deployed web declares the binding', async () => {

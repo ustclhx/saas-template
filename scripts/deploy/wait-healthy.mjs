@@ -1,6 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isMain } from '../lib/is-main.mjs'
 
+/** 日志只写完整提交：接口正文里的其他内容一律不回显，格式不对写 invalid。 */
+const shown = (version) =>
+  version === null || /^[0-9a-f]{40}$/.test(version) ? version : 'invalid'
+
 /**
  * 等健康接口返回 200、数据库可用且版本等于本次提交。`front` 为 true 时还要求前置 Worker 的版本（body.front.version）相同；
  * 前置总在主 Worker 之后更新的那一步才传它，旧结构与「只部署了主 Worker」时不传。
@@ -45,7 +49,13 @@ export async function waitHealthy(
       // 不输出网络异常、URL 或响应正文，避免泄漏数据库与认证信息。
     }
     if (healthy) return 0
-    write(JSON.stringify({ status, version, ...(front && { front: frontVersion }) }))
+    write(
+      JSON.stringify({
+        status,
+        version: shown(version),
+        ...(front && { front: shown(frontVersion) }),
+      }),
+    )
     const delay = Math.min(intervalMs - (performance.now() - started), deadline - performance.now())
     if (delay > 0) await sleep(delay)
   }

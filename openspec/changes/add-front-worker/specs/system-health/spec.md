@@ -9,6 +9,10 @@
 - **WHEN** 探活请求 Cloudflare health 且数据库可达
 - **THEN** 返回 200，包含 db.latencyMs 与 version
 
+#### Scenario: 确认域名由前置处理
+- **WHEN** 健康请求经前置 Worker 到达，包括主 Worker 返回 502、503、调用失败，或前置自己跳转
+- **THEN** 响应带 `x-front-commit` 头，值只有前置的构建提交，并覆盖访客、主 Worker 或项目钩子给出的同名值
+
 #### Scenario: 数据库不可达
 - **WHEN** 数据库连接失败或超过 5 秒探测上限
 - **THEN** 返回 503 并标明数据库不可用，不泄露连接串或主机名

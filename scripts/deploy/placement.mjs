@@ -38,8 +38,14 @@ export function placementRegion(placement) {
   return placement.region ?? placement.target?.[0]?.region ?? null
 }
 
+/** 写进日志的放置地区：只写对照表里登记过的，其他值一律不回显。 */
+export const regionText = (region, table = placementTable()) =>
+  region === 'off' || Object.values(table.databases ?? {}).some((entry) => entry.region === region)
+    ? region
+    : '没有登记的地区'
+
 /**
- * 发布前核对。`hosts` 为主 Worker 全部 Hyperdrive 的数据库主机名，只用来认地区，不进任何返回文字。
+ * 发布前核对。`hosts` 为主 Worker 全部 Hyperdrive 的数据库主机名（经 Workers VPC 时为 null），只用来认地区，不进任何返回文字。
  * 返回 { problem } 或 { message }。
  */
 export function checkPlacement({ placement, hosts, environment, table = placementTable() }) {
@@ -59,8 +65,8 @@ export function checkPlacement({ placement, hosts, environment, table = placemen
   if (!entry)
     return {
       problem:
-        `数据库在 ${database}，${TABLE} 没有这个地区的实测结果，不能按同名地区猜。` +
-        `按 docs/07-infrastructure.md「主 Worker 的运行位置」实测后，在 databases 加上 "${database}"，再把 region 填到 ${field}`,
+        `数据库所在地区在 ${TABLE} 里没有实测结果，不能按同名地区猜。` +
+        `先在数据库控制台看它的地区，按 docs/07-infrastructure.md「主 Worker 的运行位置」实测后加进 databases，再把 region 填到 ${field}`,
     }
   if (region === PLACEHOLDER_REGION)
     return {
@@ -68,7 +74,7 @@ export function checkPlacement({ placement, hosts, environment, table = placemen
     }
   if (region !== entry.region)
     return {
-      problem: `数据库在 ${database}，按 ${TABLE} 主 Worker 应放在 ${entry.region}，${field} 写的是 ${region}`,
+      problem: `数据库在 ${database}，按 ${TABLE} 主 Worker 应放在 ${entry.region}，${field} 写的是 ${regionText(region, table)}`,
     }
   return { message: `数据库在 ${database}，主 Worker 放在 ${region}，与实测对照表一致` }
 }

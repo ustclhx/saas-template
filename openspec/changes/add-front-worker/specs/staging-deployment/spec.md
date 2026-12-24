@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: main 合并后自动部署 staging
-main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署资源 → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」的顺序更新 staging；staging 域名仍归主 Worker 时 SHALL 改为先部署前置 Worker、再部署主 Worker；任一步失败 MUST 停止后续步骤并使流水线失败。资源解析在 staging 允许创建缺失的可自动创建资源，jobs 与主 Worker MUST 使用解析生成的部署配置构建和部署。手动触发的 staging 发布 MUST 同样要求被发布的 main 提交已通过 CI，只有仓库发布阶段为测试阶段，或上线后手动选择紧急修复并填写原因时可以不要求，并 MUST 在流水线摘要中记录绕过类型、原因与触发人。
+main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署资源 → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」的顺序更新 staging；任一 staging 域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker；任一步失败 MUST 停止后续步骤并使流水线失败。资源解析在 staging 允许创建缺失的可自动创建资源，jobs 与主 Worker MUST 使用解析生成的部署配置构建和部署。手动触发的 staging 发布 MUST 同样要求被发布的 main 提交已通过 CI，只有仓库发布阶段为测试阶段，或上线后手动选择紧急修复并填写原因时可以不要求，并 MUST 在流水线摘要中记录绕过类型、原因与触发人。
 
 #### Scenario: 正常发布
 - **WHEN** 一个提交合并到 main 且 CI 检查通过

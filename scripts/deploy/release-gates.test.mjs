@@ -9,6 +9,10 @@ import { submitIndexNow } from '../production/submit-indexnow.mjs'
 import { checkSiteIsolation, expectedFromWrangler } from './check-site-isolation.mjs'
 import { waitHealthy } from './wait-healthy.mjs'
 
+const OLD_SHA = 'b'.repeat(40)
+const NEW_SHA = 'a'.repeat(40)
+const OLD_LINE = JSON.stringify({ status: 200, version: OLD_SHA })
+
 async function mockHealth(t, handler) {
   const server = createServer(handler)
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -21,10 +25,10 @@ async function mockHealth(t, handler) {
 
 test('health waits through an old version, database downtime and non-200 before succeeding', async (t) => {
   const responses = [
-    [200, { version: 'old-sha', db: { status: 'up' } }],
-    [200, { version: 'new-sha', db: { status: 'down' }, private: 'connection-string' }],
-    [503, { version: 'new-sha', db: { status: 'up' } }],
-    [200, { version: 'new-sha', db: { status: 'up' } }],
+    [200, { version: OLD_SHA, db: { status: 'up' } }],
+    [200, { version: NEW_SHA, db: { status: 'down' }, private: 'connection-string' }],
+    [503, { version: NEW_SHA, db: { status: 'up' } }],
+    [200, { version: NEW_SHA, db: { status: 'up' } }],
   ]
   let requests = 0
   const url = await mockHealth(t, (_request, response) => {
@@ -34,7 +38,7 @@ test('health waits through an old version, database downtime and non-200 before 
   })
   const lines = []
   assert.equal(
-    await waitHealthy(url, 'new-sha', {
+    await waitHealthy(url, NEW_SHA, {
       intervalMs: 200,
       // CI 冷启动时首个 fetch 可能超过 200ms：请求被中止而 mock 已消费第一条响应，日志多出 null 行（#212）。
       // 本用例验证的是响应序列的处理，单次请求时限与间隔分开设置
@@ -48,21 +52,21 @@ test('health waits through an old version, database downtime and non-200 before 
   assert.deepEqual(
     lines.map((line) => JSON.parse(line)),
     [
-      { status: 200, version: 'old-sha' },
-      { status: 200, version: 'new-sha' },
-      { status: 503, version: 'new-sha' },
+      { status: 200, version: OLD_SHA },
+      { status: 200, version: NEW_SHA },
+      { status: 503, version: NEW_SHA },
     ],
   )
 })
 
 test('wrong deployed version times out and emits only status and version', async (t) => {
   const url = await mockHealth(t, (_request, response) => {
-    response.end(JSON.stringify({ version: 'old-sha', db: { status: 'up' }, secret: 'private' }))
+    response.end(JSON.stringify({ version: OLD_SHA, db: { status: 'up' }, secret: 'private' }))
   })
   const lines = []
   const started = performance.now()
   assert.equal(
-    await waitHealthy(url, 'new-sha', {
+    await waitHealthy(url, NEW_SHA, {
       intervalMs: 20,
       timeoutMs: 100,
       write: (line) => lines.push(line),
@@ -71,14 +75,9 @@ test('wrong deployed version times out and emits only status and version', async
   )
   assert.ok(performance.now() - started >= 90)
   assert.ok(lines.length >= 2)
-  assert.ok(lines.filter((line) => line === '{"status":200,"version":"old-sha"}').length >= 2)
+  assert.ok(lines.filter((line) => line === OLD_LINE).length >= 2)
   // 总时限附近的最后一轮可在取得响应前中止，同样只能记录两个允许字段。
-  assert.ok(
-    lines.every(
-      (line) =>
-        line === '{"status":200,"version":"old-sha"}' || line === '{"status":null,"version":null}',
-    ),
-  )
+  assert.ok(lines.every((line) => line === OLD_LINE || line === '{"status":null,"version":null}'))
 })
 
 test('invalid response and hanging requests stay bounded and do not reveal response or URL', async (t) => {
@@ -89,7 +88,7 @@ test('invalid response and hanging requests stay bounded and do not reveal respo
   const lines = []
   const started = performance.now()
   assert.equal(
-    await waitHealthy(url, 'new-sha', {
+    await waitHealthy(url, NEW_SHA, {
       intervalMs: 30,
       timeoutMs: 130,
       write: (line) => lines.push(line),

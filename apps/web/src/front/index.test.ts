@@ -7,7 +7,7 @@ vi.stubGlobal('__APP_VERSION__', 'commit-sha')
 
 import front from './index.ts'
 import { withResponseHeaders } from './response.ts'
-import { FRONT_VERSION_HEADER, parseFrontVersion } from './version-header.ts'
+import { FRONT_COMMIT_HEADER, FRONT_VERSION_HEADER, parseFrontVersion } from './version-header.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const FILES: Record<string, string> = {
@@ -203,6 +203,41 @@ describe('转发', () => {
     expect(response.headers.get('x-request-id')).toMatch(UUID)
     expect(await response.text()).not.toContain('private')
     expect((await call('https://a.example/')).status).toBe(200)
+  })
+})
+
+describe('健康接口的前置标识', () => {
+  const health = 'https://a.example/api/health'
+  const forged = { headers: { [FRONT_COMMIT_HEADER]: 'forged' } }
+
+  it.each([200, 502, 503])(
+    '主 Worker 回 %i 时带前置提交，覆盖同名值，状态与正文不变',
+    async (status) => {
+      main.mockResolvedValue(new Response('body', { status, headers: forged.headers }))
+      const response = await call(health, forged)
+      expect(response.headers.get(FRONT_COMMIT_HEADER)).toBe('commit-sha')
+      expect([response.status, await response.text()]).toEqual([status, 'body'])
+    },
+  )
+
+  it('主 Worker 调不通、闸门跳转或出错、项目钩子改写时也带', async () => {
+    const commit = async (url = health) =>
+      (await call(url, forged)).headers.get(FRONT_COMMIT_HEADER)
+    main.mockRejectedValue(new Error('down'))
+    expect(await commit()).toBe('commit-sha')
+    project.finalizeResponse.mockImplementation((_request, response) =>
+      withResponseHeaders(response, { [FRONT_COMMIT_HEADER]: 'hook' }),
+    )
+    expect(await commit()).toBe('commit-sha')
+    project.gateProjectRequest.mockReturnValue(Response.redirect(health, 301))
+    expect(await commit('https://www.a.example/api/health')).toBe('commit-sha')
+    project.gateProjectRequest.mockRejectedValue(new Error('gate'))
+    expect(await commit()).toBe('commit-sha')
+  })
+
+  it('其他地址不带', async () => {
+    for (const path of ['/', '/login', '/api/health/x'])
+      expect((await call(`https://a.example${path}`)).headers.has(FRONT_COMMIT_HEADER)).toBe(false)
   })
 })
 
