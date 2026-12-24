@@ -1,0 +1,50 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // 前置 Worker：全站唯一的公开入口，静态页直接返回，其余转给主 Worker（wrangler.jsonc）。
+  // 单独打包（scripts/build-front.ts），产物在 dist/front/；构建所选环境与主 Worker 相同（CLOUDFLARE_ENV）。
+  // 不写 vars：静态页安全头用到的公开值在构建时取自主 Worker 的配置。不写 placement：前置要留在访客附近。
+  "name": "web-front",
+  "main": "./src/front/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // 与 wrangler.jsonc 的 assets 相同，说明见那里；scripts/check-static-routing.ts 核对两份一致。
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": [
+      "/favicon.ico",
+      "/*.html",
+      "/*.txt",
+      "/*.xml",
+      "/*%2*",
+      "/*%3*",
+      "/*%4*",
+      "/*%5*",
+      "/*%6*",
+      "/*%7*"
+    ]
+  },
+  // services 与 version_metadata 不从顶层继承，各环境重复声明。
+  // 域名（routes）现在仍在 wrangler.jsonc，与生成器的改写一起移过来（add-front-worker 任务 3.5）；在那之前本文件不能用于切换。
+  // MAIN 不写 entrypoint：调用具名入口会让主 Worker 的运行位置设置失效。
+  "services": [{ "binding": "MAIN", "service": "web" }],
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  "env": {
+    "staging": {
+      "name": "web-front-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "services": [{ "binding": "MAIN", "service": "web-staging" }],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" }
+    },
+    "production": {
+      "name": "web-front-production",
+      "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } },
+      "workers_dev": false,
+      "preview_urls": false,
+      "services": [{ "binding": "MAIN", "service": "web-production" }],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" }
+    }
+  }
+}

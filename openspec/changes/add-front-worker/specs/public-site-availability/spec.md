@@ -1,18 +1,5 @@
 # public-site-availability Delta
 
-## MODIFIED Requirements
-
-### Requirement: 构建资源与分享卡片字体缓存
-Cloudflare 和 Node SHALL 对 `/assets/*` 下文件名含内容哈希的构建资源和 `/fonts/share-card/*` 下的分享卡片字体返回 `Cache-Control: public, max-age=31536000, immutable`。Cloudflare SHALL 对 `/og/*` 的分享图缓存一天，MUST NOT 将一年缓存用于其他路径，包括预渲染页面、站点图标、robots.txt 和站点地图。Cloudflare 对 `/assets/*`、`/og/*` 与 `/fonts/share-card/*` 下不存在的文件 SHALL 返回 `Cache-Control: no-store` 的 404，MUST NOT 带长期缓存。两个目标 MUST NOT 将 `_headers` 作为静态文件提供。
-
-#### Scenario: 回访时加载新版页面
-- **WHEN** 新版本更新了样式表，访客再次打开首页
-- **THEN** 首页不受一年缓存限制，引用新地址的样式表，未变更的带指纹资源可继续复用
-
-#### Scenario: 发版时请求尚不存在的脚本
-- **WHEN** 浏览器请求 `/assets/` 下前置与主 Worker 都没有的文件
-- **THEN** 得到 404 与 `Cache-Control: no-store`，该文件上线后再次请求可正常取得
-
 ## REMOVED Requirements
 
 ### Requirement: 静态资源之前的项目闸门

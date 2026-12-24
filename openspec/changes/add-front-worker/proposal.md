@@ -33,7 +33,7 @@
 
 - `marketing-site`: 定价页改为预渲染，打开后读取真实目录并输出报价数据。
 - `user-auth`: Cloudflare 上登录、注册、忘记密码页预渲染，登录方式与验证组件不得取自构建环境的假值。
-- `public-site-availability`: 项目闸门移到前置并取消 `staticFirst`；静态目录 404 不得长期缓存。
+- `public-site-availability`: 项目闸门移到前置并取消 `staticFirst`。
 - `staging-deployment`: 部署顺序与部署后核对加入前置，并核对主 Worker 的运行位置。
 - `production-deployment`: 部署顺序、版本与域名核对加入前置，并核对主 Worker 的运行位置。
 - `system-health`: Cloudflare 健康响应加入前置版本。

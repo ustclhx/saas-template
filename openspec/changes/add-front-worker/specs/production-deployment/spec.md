@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 生产发布顺序、串行与版本确认
-生产发布 MUST 串行执行，按「解析部署资源 → 构建 jobs、主 Worker 与前置 Worker → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」顺序进行；生产域名仍归主 Worker 时 SHALL 改为先部署前置 Worker、再部署主 Worker。任一步失败 MUST 停止后续步骤；资源解析或构建失败时 MUST NOT 执行迁移。生产资源解析 MUST 只查找、不创建，jobs 与主 Worker MUST 使用解析生成的部署配置。部署后 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 与 `front.version` 都等于本次提交的完整 SHA；限定时间内未满足 MUST 使流水线失败。日志 MUST NOT 包含连接串或密钥。
+生产发布 MUST 串行执行，按「解析部署资源 → 构建 jobs、主 Worker 与前置 Worker → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」顺序进行；任一生产域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker。任一步失败 MUST 停止后续步骤；资源解析或构建失败时 MUST NOT 执行迁移。生产资源解析 MUST 只查找、不创建，jobs 与主 Worker MUST 使用解析生成的部署配置。部署后 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 与 `front.version` 都等于本次提交的完整 SHA；限定时间内未满足 MUST 使流水线失败。日志 MUST NOT 包含连接串或密钥。
 
 #### Scenario: 正常发布
 - **WHEN** 已审批的生产发布开始
@@ -28,11 +28,11 @@
 ## ADDED Requirements
 
 ### Requirement: 发布前核对生产域名归属
-迁移前，流水线 SHALL 只读查询生产域名当前归属。域名归本项目以外的 Worker，或已有普通 DNS 记录时，MUST 停止并指出当前归属，MUST NOT 自动接管。
+迁移前，流水线 SHALL 只读查询生产域名当前归属。域名归本项目以外的 Worker，或已有普通 DNS 记录时，MUST 停止并指出是哪个域名及原因，MUST NOT 自动接管。当前归前置的域名不在目标提交的配置里时，MUST 在任何写入前停止并列出。
 
 #### Scenario: 域名被其他 Worker 占用
 - **WHEN** 生产域名当前归本项目以外的 Worker
-- **THEN** 流水线在迁移前失败并指出当前归属，不接管该域名
+- **THEN** 流水线在迁移前失败并指出是哪个域名，不接管该域名
 
 ### Requirement: 发布后核对线上 Worker
 健康检查通过后，流水线 SHALL 只读核对前置、主 Worker 与 jobs 的当前部署都只有本次上传的一个版本且占 100%，健康接口回报的前置与主 Worker 版本 ID 与控制面一致，生产域名归前置 Worker，主 Worker 没有域名、workers.dev 地址与版本预览地址。边缘传播 SHALL 有限次重试且有总时限；令牌被拒（401/403）MUST 直接失败不重试；仍不满足 MUST 使流水线失败并给出排查提示。
