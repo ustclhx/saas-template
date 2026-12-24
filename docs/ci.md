@@ -148,6 +148,7 @@
 | `playwright.disconnect.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
 | `playwright.agents.config.ts` | 否 | `e2e-full` 中 other configs job 的一步；插件解析结果中没有 agents 时跳过 | 改 agents 插件或升级其 SDK 时本地先跑 |
 | `playwright.two-factor.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | 改登录页、两步验证或升级 Better Auth 时本地先跑 |
+| `playwright.token-address.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | 改 `features/analytics/` 的统计脚本、守门代码或 `route-path.ts` 时本地先跑 |
 | `playwright.selfhost.config.ts` | `Selfhost disabled features`（打「可以合并」且按路径触发） | 否 | main push 按路径、`template-v*` 标签必跑 |
 | `playwright.pvuv.config.ts` | 否 | 否（nightly 只跑 `pvuv-fjs-check` 哈希巡检） | 按需，时机见下 |
 | `playwright.touch-targets.config.ts` | 否 | 否 | 按需截图，时机见下 |
@@ -158,7 +159,7 @@
     按测试文件 `--shard` 分 3 片；每片多出约 1 分钟的安装与迁移。用例必须不依赖其他文件留下的数据（分片后各自从空库开始）。
     Playwright 按用例条数、文件名顺序连续切片，耗时最长的 admin-*、ai-chat、ai-media 都落在第 1 片，它最慢（2026-12-18 实测：centralus 13 分 2 秒，另两片 6–8 分钟；eastus 15 分 32 秒，另两片 9–10 分钟）。
     用例增多后最慢一片接近 20 分钟时加片数，不调大时限。
-  - **other configs**：subject-chat、disconnect、agents、two-factor 四套独立配置各自启动 dev 服务器，合计约 9–10 分钟，
+  - **other configs**：subject-chat、disconnect、agents、two-factor、token-address 五套独立配置各自启动 dev 服务器，合计约 10–12 分钟（前四套实测 9–10 分钟，token-address 本机 1.3 分钟），
     在同一个 job 里依次跑。各步骤互不影响：前一步失败时后续照常运行，每步写自己的 `--output` 与 HTML 报告子目录。新增独立配置追加到这个 job。
   - **results**：几秒钟的汇总，读全量分片合起来的结论与各配置步骤的结果，作为可复用 workflow 的 outputs（matrix 的 outputs 只留最后一个成功分片的值，不能用来报失败）。
 - 时限：3 个分片与 other configs 各 30 分钟；results 只读结论，5 分钟。最慢的是第 1 片，同一份代码随机房不同：2026-12-18 分到 centralus 时 13 分 2 秒，分到 eastus 时 15 分 32 秒（eastus 一向慢约 30%），离时限约一倍余量。所有步骤都用 `list` 报告逐条打印用例耗时，变慢时从日志直接找出慢用例。失败时上传报告：

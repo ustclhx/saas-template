@@ -3,6 +3,8 @@
  * 这里只放纯函数，发送由 web 的 trackEvent 与 jobs 的服务端投递各自负责。
  */
 
+import { sharePath } from './route-path.ts'
+
 export const ANALYTICS_EVENTS = [
   'page_view',
   'sign_up',
@@ -37,7 +39,8 @@ export function analyticsProps(
 ): AnalyticsProps {
   return {
     source: input.source || ANALYTICS_UNSET,
-    landing_path: input.landing_path || ANALYTICS_UNSET,
+    // 旧 Cookie 与已入库的首触路径可能写于脱敏规则之前，发送前再过一遍
+    landing_path: input.landing_path ? analyticsPath(input.landing_path) : ANALYTICS_UNSET,
     locale: input.locale || ANALYTICS_UNSET,
     plan: input.plan || ANALYTICS_UNSET,
     device: input.device || ANALYTICS_UNSET,
@@ -61,8 +64,10 @@ export function analyticsDevice(userAgent: string | null | undefined): Analytics
 const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_PATH = 200
 
-/** 空间 slug 与资源 ID 不进入分析系统；保留路由形状，漏斗仍可按页面聚合。 */
+/** 分享令牌、空间 slug 与资源 ID 不进入分析系统；保留路由形状，漏斗仍可按页面聚合。重复调用结果不变。 */
 export function analyticsPath(pathname: string): string {
+  const shared = sharePath(pathname)
+  if (shared) return shared.slice(0, MAX_PATH)
   const segments = pathname
     .split('/')
     .map((segment) => (UUID_SEGMENT.test(segment) ? ':id' : segment))
@@ -157,11 +162,13 @@ export function parseFirstTouch(encoded: string | null | undefined): FirstTouch 
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const input = value as Record<string, unknown>
   const source = clean(input.source)
-  const landingPath = clean(input.landingPath)
+  const rawPath = clean(input.landingPath)
+  // 旧 Cookie 里可能是脱敏规则之前写下的分享路径
+  const landingPath = rawPath?.startsWith('/') ? analyticsPath(rawPath) : null
   const firstSeenAt = typeof input.firstSeenAt === 'string' ? new Date(input.firstSeenAt) : null
   if (
     !source ||
-    !landingPath?.startsWith('/') ||
+    !landingPath ||
     !firstSeenAt ||
     !Number.isFinite(firstSeenAt.getTime()) ||
     // 超出四位年份的日期能通过 Date 解析，却会被 Postgres 拒绝。

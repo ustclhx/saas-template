@@ -1,5 +1,5 @@
 /**
- * pvuv 上报正文改写（纯函数，只导入无依赖的 pvuv-route.ts；源自 xuanxue-saas，模板 0.24.2 起加入路由段判定，与之不再逐字相同）。
+ * pvuv 上报正文改写（纯函数，只导入无依赖的 route-path.ts；源自 xuanxue-saas，模板 0.24.2 起加入路由段判定，与之不再逐字相同）。
  *
  * f.js 的每个事件都带完整的 `location.href`（`u`）、上一个完整地址（`r`）与首次来源（`ft.r`），没有脱敏钩子。
  * 传输闸（pvuv-transport.ts）在请求离开浏览器前调用 {@link rewritePvuvReport}。按字段分四类处理：
@@ -37,7 +37,7 @@ import {
   routeStartsWith,
   sameRouteKey,
   sameRouteSegment,
-} from './pvuv-route.ts'
+} from '@saas/shared/route-path'
 
 export { PVUV_APP_AREA_PREFIXES }
 
@@ -306,7 +306,7 @@ export function rewritePvuvPath(
   const keys = pvuvRouteKeys(path)
   if (!keys) return '/:token'
   const route = pvuvRoute(path, options.locales)
-  // 归一化段（pvuv-route.ts 的 pvuvRouteKeys：编码斜杠、多重编码、点段、反斜杠都还原）与按段解码的结果不同时，
+  // 归一化段（route-path.ts 的 pvuvRouteKeys：编码斜杠、多重编码、点段、反斜杠都还原）与按段解码的结果不同时，
   // 下面按段的规则可能对不齐（`/s%2Fsample%2F令牌` 只有一段，认不出分享页）。这时直接在归一化段上判断：
   // 属于应用区、敏感页，或命中令牌模式、像令牌的段，整条折叠；其余（如博客标签 `/blog/AI%2FML`、
   // `/blog/100%25%2Fguide`）保留原样，再按段脱敏

@@ -152,7 +152,7 @@ export function checkSecurityHeaders(
   }
   expect.soft(result.frame, `${label}: X-Frame-Options`).toBe('DENY')
   expect.soft(result.nosniff, `${label}: X-Content-Type-Options`).toBe('nosniff')
-  expect.soft(result.referrer, `${label}: Referrer-Policy`).toBe('strict-origin-when-cross-origin')
+  expect.soft(result.referrer, `${label}: Referrer-Policy`).toBe('strict-origin')
   expect.soft(result.cspReportOnly, `${label}: CSP Report-Only`).toBe(true)
   expect.soft(result.cspEnforced, `${label}: CSP 仍处于 Report-Only 阶段`).toBe(false)
   expect.soft(result.frameAncestorsNone, `${label}: frame-ancestors 'none'`).toBe(true)

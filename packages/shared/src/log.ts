@@ -11,6 +11,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { newId } from './id.ts'
 import { redact } from './redact.ts'
+import { reportedPath } from './route-path.ts'
 import { isDatabaseError, safeErrorMessage } from './safe-error.ts'
 
 export { isSensitiveKey, REDACTED, redact } from './redact.ts'
@@ -61,6 +62,13 @@ export function getLogContext(): LogContext {
   return { ...storage.getStore() }
 }
 
+/** 错误上报里的请求地址：去掉查询与片段；路径里的令牌（分享页、分享卡片、文件分享与重置密码链接）遮掉。 */
+function reportedUrl(url: string): string {
+  const [bare = ''] = url.split(/[?#]/)
+  const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/]*/i.exec(bare)?.[0] ?? ''
+  return `${origin}${reportedPath(bare.slice(origin.length))}`
+}
+
 /**
  * Sentry 的 beforeSend：复用统一脱敏，只保留定位所需的身份 ID，不采集请求正文与面包屑。
  * 原始异常是数据库查询异常时，各层异常的消息换成固定错误类型与 SQLSTATE（safe-error.ts），不上报 SQL 参数。
@@ -94,7 +102,7 @@ export function sentryBeforeSend<T extends object>(
     request: request
       ? {
           method: request.method,
-          url: typeof request.url === 'string' ? request.url.split(/[?#]/)[0] : undefined,
+          url: typeof request.url === 'string' ? reportedUrl(request.url) : undefined,
           headers: request.headers,
         }
       : undefined,

@@ -498,7 +498,7 @@ Cloudflare 回滚先读取生产 `/api/health.version`，逐条检查当前版�
 
 ### 安全响应头与 CSP 上线
 
-`apps/web/src/security-headers.ts` 是 Cloudflare / Node 共用的响应头策略。页面、API、Server Function、重定向与错误响应都补齐 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`；只有 HTTPS 响应补 `Strict-Transport-Security: max-age=31536000; includeSubDomains`。已有同名头原样保留，错误响应也携带请求 ID。
+`apps/web/src/security-headers.ts` 是 Cloudflare / Node 共用的响应头策略。页面、API、Server Function、重定向与错误响应都补齐 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin`；只有 HTTPS 响应补 `Strict-Transport-Security: max-age=31536000; includeSubDomains`。已有同名头原样保留，错误响应也携带请求 ID。来源策略只带域名：地址里可能有令牌，见[产品分析](analytics.md#带令牌的地址)。
 
 完整 CSP 只发送 `Content-Security-Policy-Report-Only`，其中 `frame-ancestors 'none'` 与 X-Frame-Options 一致；当前实际防嵌入由 X-Frame-Options 执行。脚本来源含同源与 Turnstile，表单允许 Stripe Checkout / Portal 跳转，R2 使用 `R2_ACCOUNT_ID` 拼接的精确下载 origin，Node 对象存储使用 `S3_ENDPOINT` 的 origin；Sentry 使用配置 DSN 的 ingest origin（目前 SDK 仅在服务端运行）。不使用全局 `*`。样式允许组件库实际使用的内联 style 属性。
 
@@ -510,6 +510,8 @@ Cloudflare 直接返回以下静态资源，响应头由 [`apps/web/public/_head
 - `/assets/*` 仅放文件名含内容哈希的构建资源。Cloudflare 和 Node（Nitro 自动设置）均返回 `Cache-Control: public, max-age=31536000, immutable`，一年内回访无需重新验证。
   Cloudflare 本地预览中，`/assets/*` 下不存在的文件返回 404 时也带一年缓存头（线上尚未核实）。若发版前打开的页面请求已移除的脚本，浏览器可能缓存该地址的 404，即使回滚后脚本恢复也可能继续加载失败，其他哈希地址不受影响。
 - `/og/*` 的分享图缓存一天。`/fonts/share-card/*` 的字体内容稳定，Cloudflare 和 Node 均沿用一年缓存。分享图和分享卡片字体在 Cloudflare 上均带 `noindex` 与 `nosniff`。
+
+这些静态资源的 `Referrer-Policy: strict-origin` 由 `_headers` 的 `/*` 规则统一提供，新增排除路径自动带上。多条规则命中时 Cloudflare 会把同名头用逗号拼接，这个头只能写在 `/*` 一处，由 `apps/web/scripts/asset-headers.test.ts` 检查。
 
 其他路径继续经过 Worker。预渲染 HTML、站点图标、robots.txt 与站点地图等固定地址不使用上述一年缓存。新增静态目录时应核对构建输出后显式添加排除规则。
 

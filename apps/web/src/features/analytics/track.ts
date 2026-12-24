@@ -15,9 +15,11 @@ import {
 import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { isAppAreaPath } from '../i18n/app-area.ts'
+import { installClarityGate } from './clarity-gate.ts'
 import { mayCapture } from './client.ts'
 import { type MultiSiteConfig, PLAUSIBLE_CONFIG_ID } from './head.ts'
 import { loadPvuv, sendPvuvEvent } from './pvuv.ts'
+import { sawTokenAddress } from './token-address.ts'
 
 interface PlausibleQueue {
   (event: string, options: { u: string; props: Record<string, string> }): void
@@ -99,9 +101,9 @@ function loadPlausible(scriptUrl: string, domain: string) {
 }
 
 /**
- * 可选热力图：默认关闭，只看公开页面，且不进入任何事件字典（不作为转化真相源）。
+ * 可选热力图：默认关闭，只看公开页面，水合后到过带令牌地址的文档不启动（token-address.ts），且不进入任何事件字典（不作为转化真相源）。
  * 由客户端注入才能判断 DNT / GPC。脚本加载后会持续录制，站内导航进入应用区时整页刷新卸载它，
- * 这一步只影响主动开启 Clarity 的站点。
+ * 这一步只影响主动开启 Clarity 的站点。站内进入公开页面里带令牌的地址时不刷新，由 clarity-gate.ts 就地停掉。
  */
 export function startClarity(pathname: string) {
   const id = templateConfig.analytics.clarityProjectId.trim()
@@ -111,7 +113,9 @@ export function startClarity(pathname: string) {
     if (loaded) window.location.reload()
     return
   }
-  if (loaded || !trackingAllowed()) return
+  if (loaded || sawTokenAddress() || !trackingAllowed()) return
+  // 插入脚本之前先装好出站闸
+  installClarityGate()
   const script = document.createElement('script')
   script.id = CLARITY_SCRIPT_ID
   script.async = true
@@ -148,8 +152,8 @@ export function trackEvent(event: ClientAnalyticsEvent, input: { plan?: string }
   if (event !== 'page_view') sendPvuvEvent(event, { ...props })
   const target = window as AnalyticsWindow
   if (templateConfig.features.analytics === 'posthog') {
-    // 页面浏览由 startPostHog 负责，避免重复计数。
-    if (event !== 'page_view') target.posthog?.capture(event, { ...props })
+    // 页面浏览由 startPostHog 负责，避免重复计数。SDK 自带当前地址，还会把它存进会话属性，带令牌时连调用都不能有。
+    if (event !== 'page_view' && !sawTokenAddress()) target.posthog?.capture(event, { ...props })
     return
   }
   const multi = multiSiteConfig()

@@ -35,4 +35,10 @@ export const startInstance = createStart(() => ({
     serverFnGuard,
   ],
   functionMiddleware: [sentryErrors],
+  serverFns: {
+    // 全站来源策略只带域名（security-headers.ts）；服务端函数按来源页判断语言（features/i18n/preference.ts 的
+    // languageUrl），浏览器端的调用都经过这里，单独要求完整的同源来源
+    fetch: (input, init) =>
+      fetch(input, { ...init, referrerPolicy: 'strict-origin-when-cross-origin' }),
+  },
 }))

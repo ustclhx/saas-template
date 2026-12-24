@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'zh' }))
 
+vi.mock('./clarity-gate.ts', () => ({ installClarityGate: vi.fn() }))
+
 import { templateConfig } from '../../server/template-config.ts'
 import { ensureFirstTouch, startClarity, trackEvent } from './track.ts'
 
@@ -80,6 +82,24 @@ describe('trackEvent', () => {
       ],
     ])
     expect(JSON.stringify(queue())).not.toContain('secret')
+  })
+
+  it('从分享页进站：页面浏览与字典事件都不带分享令牌，旧 Cookie 里的原始路径同样遮掉', () => {
+    go('/zh/s/sample/RAW-TOKEN')
+    ensureFirstTouch()
+    expect(cookie).not.toContain('RAW-TOKEN')
+    trackEvent('page_view')
+    const touch = parseFirstTouch(readCookie(cookie, FIRST_TOUCH_COOKIE))
+    cookie = `${FIRST_TOUCH_COOKIE}=${encodeURIComponent(
+      JSON.stringify({ ...touch, landingPath: '/zh/s/sample/RAW-TOKEN' }),
+    )}`
+    go('/pricing')
+    trackEvent('paywall_view')
+    const sent = queue() as [string, { u: string; props: Record<string, string> }][]
+    expect(sent.map(([name, { u, props }]) => [name, u, props.landing_path])).toEqual([
+      ['pageview', 'https://acme.example/zh/s/:token', '/zh/s/:token'],
+      ['paywall_view', 'https://acme.example/pricing', '/zh/s/:token'],
+    ])
   })
 
   it('脚本加载前事件先进队列且限长，加载后直接交给脚本', () => {
@@ -182,6 +202,7 @@ describe('startClarity', () => {
   it('配置后只在公开页加载一次，应用区与 DNT 不加载', () => {
     const { analytics } = templateConfig
     Object.assign(templateConfig, { analytics: { ...analytics, clarityProjectId: 'abc123' } })
+    go('/')
     try {
       startClarity('/app/personal/chat')
       expect(scripts).toEqual([])
@@ -192,10 +213,19 @@ describe('startClarity', () => {
       startClarity('/')
       startClarity('/pricing')
       expect(scripts.map((script) => script.src)).toEqual(['https://www.clarity.ms/tag/abc123'])
+      // 已插入：进入应用区整页刷新卸载，进入带令牌的地址不刷新
       const reload = vi.fn()
-      browser.location = Object.assign(new URL('https://acme.example/app/x'), { reload })
-      startClarity('/app/x')
-      expect(reload).toHaveBeenCalledTimes(1)
+      for (const path of ['/app/x', '/s/sample/T']) {
+        browser.location = Object.assign(new URL(path, 'https://acme.example'), { reload })
+        startClarity(path)
+        expect(reload).toHaveBeenCalledTimes(1)
+      }
+      // 到过带令牌的地址后，这份文档不再启动
+      scripts = []
+      startClarity('/s/sample/T')
+      go('/pricing')
+      startClarity('/pricing')
+      expect(scripts).toEqual([])
     } finally {
       Object.assign(templateConfig, { analytics })
     }

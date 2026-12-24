@@ -407,7 +407,7 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
 修法（两层）：
 1. **主防线：上报请求改写**。改写规则是纯函数 `apps/web/src/features/analytics/pvuv-rewrite.ts`，传输闸是 `pvuv-transport.ts`，
    两个文件源自 xuanxue-saas PR #322 的 `apps/web/src/features/site/` 同名文件（#322 经三轮评审后的最终版：PR 最后一个提交 854dda30，
-   合并提交 a6bd3d56）；模板 0.24.2 起改写规则加入路由段判定（`pvuv-route.ts`，回收自 headbopcreator #22），与 xuanxue 的版本不再逐字相同。
+   合并提交 a6bd3d56）；模板 0.24.2 起改写规则加入路由段判定（`packages/shared/src/route-path.ts`（原 `pvuv-route.ts`），回收自 headbopcreator #22），与 xuanxue 的版本不再逐字相同。
    - **传输闸**：插入 f.js 之前安装。按解析后的主机名（忽略大小写与末尾的点）判断是否发往上报主机。
      fetch / sendBeacon / fetchLater 发往上报主机的请求只放行 `<data-api>/in`，路径不同或带查询串、hash 时丢弃；sendBeacon 包在
      `Navigator.prototype` 上（`Navigator.prototype.sendBeacon.call` 同样经过）。每一步先检查是否已包过，全部装完才记为已安装；
@@ -430,7 +430,7 @@ f.js 的实际行为（读 https://www.pvuv.ai/f.js 压缩代码，2026-12-02；
      - 其余字段出现地址类值时丢弃这一条事件；批量里只丢不合规的事件，全部丢弃时才返回 null。正文不是事件对象 / 事件数组（最多 100 条）时返回 null。
      「地址类值」先做 NFKC 规范化并去掉零宽与控制字符，再判断：带协议、`//`、以 `/` 或 `\` 开头、含 `://`、任意位置的 `?键=` 或 `#键=`、
      `?/`、`#/`、`%2F` / `%3F` / `%5C`、不带协议的「主机/路径」、含本站任一主机名；纯主机名（可带端口，不带路径、查询串、hash 与协议，
-     例如首触来源 `p.source`、`ft.s` 是另一个站的主机名）不算地址。路径脱敏按 `pvuv-route.ts` 的路由段视图（按段解码、转小写、去空段，
+     例如首触来源 `p.source`、`ft.s` 是另一个站的主机名）不算地址。路径脱敏按 `packages/shared/src/route-path.ts`（原 `pvuv-route.ts`） 的路由段视图（按段解码、转小写、去空段，
      可带语言前缀）判断：应用区（含编码、大小写变体）只留前缀；敏感前缀之后整段折叠，结果如 `/s/:token`、`/share-card/:token`、`/login/:token`（模板 0.24.2 起分享页 `/s/…`、分享卡片 `/share-card/…` 两种分享地址都做这种折叠；0.24.3 起分享页 `/s/…` 作为事件当前地址 `u` 时整条丢弃；0.25.0 起分享卡片 `/share-card/…` 纳入同一规则，两个分享前缀（`PVUV_SHARE_PATHS`）固定生效，替换 `sensitivePaths` 也去不掉）；
      固定段（路由名、敏感前缀、令牌路径模式）在原文或解码后、转小写或转大写后任一相等即算命中；内置规则与令牌路径模式合并计算，令牌段取并集、截断取最早位置；UUID、≥ 20 字符的字母数字混合段、JWT 形态、含 `@` 的段（含单独的 `@账号`）
      与无法解码的段折叠为 `:token`。事件当前地址 `u` 属于本站应用区、敏感页（`PVUV_SENSITIVE_PATHS`，含语言前缀、编码与大小写变体）

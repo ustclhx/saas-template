@@ -108,6 +108,20 @@ describe('deliverServerAnalytics', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('已入库的旧首触路径是分享路径时，注册与付款事件都遮掉令牌', async () => {
+    const fetchMock = vi.fn(async () => new Response('ok', { status: 202 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const old = { ...attribution, landingPath: '/zh-hant/s/sample/RAW-TOKEN' }
+    await deliverServerAnalytics(fakeDb([[old]]).db, target, { event: 'sign_up', userId: 'u1' })
+    await deliverServerAnalytics(fakeDb([[paid], [old]]).db, target, event)
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][]
+    const bodies = calls.map(([, init]) => JSON.parse(String(init.body)))
+    expect(bodies.map(({ name, props }) => [name, props.landing_path])).toEqual([
+      ['sign_up', '/zh-hant/s/:token'],
+      ['payment_success', '/zh-hant/s/:token'],
+    ])
+  })
+
   it('sign_up 用真实访客的 IP 与 UA，便于与页面浏览串联', async () => {
     const fetchMock = vi.fn(async () => new Response('ok', { status: 202 }))
     vi.stubGlobal('fetch', fetchMock)

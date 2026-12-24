@@ -45,7 +45,7 @@ function assertHeaders(response: Response, https: boolean) {
   expect(response.headers.get('x-request-id')).toBe(mocks.meta.requestId)
   expect(response.headers.get('x-frame-options')).toBe('DENY')
   expect(response.headers.get('x-content-type-options')).toBe('nosniff')
-  expect(response.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin')
+  expect(response.headers.get('referrer-policy')).toBe('strict-origin')
   expect(response.headers.has('strict-transport-security')).toBe(https)
   expect(response.headers.get('content-security-policy-report-only')).toContain(
     "frame-ancestors 'none'",
