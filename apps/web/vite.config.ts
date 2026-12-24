@@ -6,6 +6,7 @@ import { cloudflare } from '@cloudflare/vite-plugin'
 import { defineConfig, loadEnv } from 'vite'
 import { syncLocalPaymentEnv } from '../../scripts/local-payment-env.mjs'
 import templateConfig from '../../template.config.ts'
+import { devWorkerFirst } from './scripts/check-static-routing.ts'
 import { marketingPerformanceOptions } from './scripts/client-template-config.ts'
 import { ogImages } from './scripts/og-images.ts'
 import { prerenderEnvFallback } from './scripts/prerender-env.ts'
@@ -55,7 +56,7 @@ for (const binding of ['HYPERDRIVE', 'HYPERDRIVE_CACHED']) {
   if (value && !process.env[name]) process.env[name] = value
 }
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, isPreview }) => {
   // 本地 dev 时把根目录 .env.local 的五项测试支付配置同步到 .dev.vars 管理区块（#26）
   if (command === 'serve') syncLocalPaymentEnv(new URL('./', import.meta.url))
   const adminMcpLimit = templateConfig.plugins['admin-mcp']?.rateLimitPerMinute
@@ -81,6 +82,8 @@ export default defineConfig(({ command }) => {
         remoteBindings: false,
         inspectorPort,
         config: (config) => {
+          if (command === 'serve' && !isPreview && config.assets)
+            config.assets.run_worker_first = devWorkerFirst()
           // 本地开发时 Better Auth 的 baseURL 跟随 worktree 端口。
           if (command === 'serve' || process.env.APP_URL) {
             config.vars.APP_URL = process.env.APP_URL ?? `http://localhost:${port}`

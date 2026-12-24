@@ -2,9 +2,10 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { unstable_readConfig, unstable_startWorker } from 'wrangler'
 import { withSecurityHeaders } from '../src/security-headers.ts'
+import { STATIC_FILES } from '../src/server/static-files.ts'
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
 const policy = withSecurityHeaders({}, { https: true }).get('Referrer-Policy')
@@ -20,49 +21,111 @@ it('来源策略只在 /* 规则里写一次：命中多条规则时同名头会
   expect(found, 'public/_headers 只在 /* 下写 Referrer-Policy').toEqual([['/*', policy]])
 })
 
-it('wrangler.jsonc 里每个不经 Worker 的路径，静态资源层直接返回时都带来源策略与原有缓存头', async () => {
-  const { assets } = unstable_readConfig({ config: path('../wrangler.jsonc') })
-  const rules = assets?.run_worker_first
-  if (!Array.isArray(rules)) throw new Error('wrangler.jsonc 没有 assets.run_worker_first 列表')
-  const files = rules.filter((rule) => rule.startsWith('!')).map((rule) => rule.slice(1, -1))
-  expect(files).toContain('/assets/')
+describe('真实 workerd 按仓库的路由规则与 _headers 应答', () => {
   const root = mkdtempSync(join(tmpdir(), 'asset-headers-'))
-  try {
-    // 用真实规则和占位文件启动 workerd；Worker 只回 worker，读到文件内容就说明没有经过它
-    for (const dir of files) {
-      const file = join(root, 'public', dir, 'probe.txt')
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, 'asset')
-    }
+  let worker: Awaited<ReturnType<typeof unstable_startWorker>>
+  const probe = (pattern: string) => pattern.replace('*', 'probe.bin')
+  const get = (url: string) => worker.fetch(`http://localhost${url}`, { redirect: 'manual' })
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(root, 'public', file)), { recursive: true })
+    writeFileSync(join(root, 'public', file), text)
+  }
+
+  beforeAll(async () => {
+    for (const pattern of STATIC_FILES) write(probe(pattern), 'asset')
+    for (const page of ['index', 'zh', 'blog/a b', 'docs/index']) write(`${page}.html`, page)
+    write('favicon.ico', 'icon')
     cpSync(path('../public/_headers'), join(root, 'public/_headers'))
-    writeFileSync(join(root, 'worker.js'), 'export default { fetch: () => new Response("worker") }')
+    // 与 src/server.ts 相同的查找顺序；其余请求回 worker，读到它就说明交给了页面渲染
+    writeFileSync(
+      join(root, 'worker.ts'),
+      `import { responseBeforeRuntime, staticFileResponse } from ${JSON.stringify(path('../src/server/cloudflare/assets.ts'))}
+export default {
+  async fetch(request, env) {
+    const response = (await staticFileResponse(request, env.ASSETS)) ??
+      (await responseBeforeRuntime(request, { env, envValid: true })) ??
+      new Response('worker')
+    const headers = new Headers(response.headers)
+    headers.set('x-via', 'worker')
+    return new Response(response.body, { status: response.status, headers })
+  },
+}`,
+    )
+    const { assets } = unstable_readConfig({ config: path('../wrangler.jsonc') })
     writeFileSync(
       join(root, 'wrangler.json'),
       JSON.stringify({
         name: 'asset-headers-test',
-        main: 'worker.js',
+        main: 'worker.ts',
         compatibility_date: '2026-10-01',
-        assets: { directory: 'public', binding: 'ASSETS', run_worker_first: rules },
+        assets: { ...assets, directory: 'public' },
+        // 与生产构建一致：vite build 把它替换为 false
+        define: { 'import.meta.env.DEV': 'false' },
       }),
     )
-    const worker = await unstable_startWorker({
+    worker = await unstable_startWorker({
       config: join(root, 'wrangler.json'),
       dev: { server: { port: 0 }, inspector: false, logLevel: 'error', watch: false },
     })
-    try {
-      const get = (url: string) => worker.fetch(`http://localhost${url}`)
-      expect(await (await get('/probe.txt')).text()).toBe('worker')
-      for (const dir of files) {
-        const response = await get(`${dir}probe.txt`)
-        expect(await response.text(), dir).toBe('asset')
-        expect(response.headers.get('Referrer-Policy'), dir).toBe(policy)
-        if (dir !== '/e2e/')
-          expect(response.headers.get('Cache-Control'), dir).toMatch(/^public, max-age=\d+/)
-      }
-    } finally {
-      await worker.dispose()
-    }
-  } finally {
+  }, 60_000)
+
+  afterAll(async () => {
+    await worker?.dispose()
     rmSync(root, { recursive: true, force: true })
-  }
-}, 60_000)
+  })
+
+  it.each(STATIC_FILES)('%s：文件存在时由静态层直接返回，缓存与来源策略不变', async (pattern) => {
+    const response = await get(probe(pattern))
+    expect(await response.text()).toBe('asset')
+    expect(response.headers.has('x-via')).toBe(false)
+    expect(response.headers.get('Referrer-Policy')).toBe(policy)
+    expect(response.headers.get('Cache-Control')).toMatch(/^public, max-age=\d+/)
+  })
+
+  it.each([
+    ...STATIC_FILES.map((pattern) => pattern.replace('*', 'missing.js')),
+    '/assets/missing.css',
+    '/assets/missing.txt',
+    '/%61ssets/missing.js',
+  ])('%s：文件不存在时是不缓存的 404，不渲染页面', async (url) => {
+    const response = await get(url)
+    expect(response.status).toBe(404)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(await response.text()).toBe('Not Found')
+  })
+
+  it.each([
+    ['/', 'index'],
+    ['/zh', 'zh'],
+    ['/blog/a%20b', 'blog/a b'],
+    ['/docs/', 'docs/index'],
+    ['/favicon.ico', 'icon'],
+    ['/login', 'worker'],
+    ['/probe.txt', 'worker'],
+    ['/e2e/missing.ts', 'worker'],
+  ])('%s 先到 Worker', async (url, body) => {
+    const response = await get(url)
+    expect(response.headers.get('x-via')).toBe('worker')
+    expect(response.headers.get('Cache-Control') ?? '').not.toMatch(/max-age=[1-9]/)
+    expect(await response.text()).toBe(body)
+  })
+
+  it.each([
+    ['/index.html', '/'],
+    ['/index', '/'],
+    ['/zh/', '/zh'],
+    ['/zh.html?a=1', '/zh?a=1'],
+    ['/zh/index', '/zh'],
+    ['/zh/index.html', '/zh'],
+    ['/zh%2Ehtml', '/zh'],
+    ['/%7Ah', '/zh'],
+    ['/%2Fzh/', '/zh'],
+    ['/docs', '/docs/'],
+    ['/docs/index.html', '/docs/'],
+    ['/assets/probe%2Ebin', '/assets/probe.bin'],
+  ])('%s 跳到规范地址 %s', async (url, location) => {
+    const response = await get(url)
+    expect(response.status).toBe(307)
+    expect(response.headers.get('location')).toBe(location)
+  })
+})

@@ -249,14 +249,17 @@ describe('checkEnv（请求入口的环境校验）', () => {
 describe('预渲染页面不受运行时环境校验影响（public-site-availability）', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   it('认证密钥缺失时预渲染首页 200，动态请求 500', async () => {
     const error = captureErrors()
+    // Vitest 里 DEV 默认为 true；测线上查找预渲染页的方式
+    vi.stubEnv('DEV', false)
     const { BETTER_AUTH_SECRET: _, ...env } = completeEnv()
     const assets = {
       fetch: vi.fn(async (request: Request) =>
-        ['/', '/blog'].includes(new URL(request.url).pathname)
+        ['/index.html', '/blog.html'].includes(new URL(request.url).pathname)
           ? new Response('<!doctype html><title>prerendered</title>', {
               headers: { 'content-type': 'text/html; charset=utf-8' },
             })
