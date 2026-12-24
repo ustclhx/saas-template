@@ -10,7 +10,7 @@ import {
   Plus,
 } from '@saas/ui/icons'
 import { Link } from '@tanstack/react-router'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, type Ref, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
@@ -29,8 +29,12 @@ import {
   yearlySavings,
 } from './pricing-data.ts'
 import { PROJECT_PRICING_KIND } from './pricing-kind.project.ts'
+import type { LivePricingStatus } from './pricing-live.ts'
 import { placeholderPlans } from './pricing-placeholder.ts'
 import { formatPrice } from './sections/pricing.tsx'
+
+/** 目录区的状态：`loading` 目录未确认，`ready` 正式目录，`unavailable` 读取失败 */
+export type PricingState = LivePricingStatus
 
 export type PricingGroupsData = ReturnType<typeof groupPricingPlans<PricingPlan>>
 
@@ -60,28 +64,32 @@ export function PricingHero({ kind = 'both' }: { kind?: PricingKind | undefined 
 
 /**
  * 积分规则条：只在订阅与积分包并存时说明叠加和扣费顺序。目录未确认时（不传 `packExpiry`）先占住位置，
- * 有效期由目录决定，这一项的说明留空，不提前承诺
+ * 有效期由目录决定，这一项整项留空，不提前承诺
  */
 export function PricingFacts({ packExpiry }: { packExpiry?: number | null | undefined }) {
   const facts = [
     {
+      key: 'monthly',
       icon: Calendar,
       title: m.pricing_page_fact_monthly_title(),
       desc: m.pricing_page_fact_monthly_desc(),
     },
     packExpiry === undefined
       ? {
+          key: 'pack',
           icon: Package,
-          title: m.pricing_page_fact_pack_title_expiry(),
+          title: <Bone className="h-lh w-24 max-w-full text-subtitle" />,
           desc: <Bone className="h-lh w-32 max-w-full" />,
         }
-      : { icon: Package, ...pricingPacksCopy(packExpiry) },
+      : { key: 'pack', icon: Package, ...pricingPacksCopy(packExpiry) },
     {
+      key: 'stack',
       icon: Plus,
       title: m.pricing_page_fact_stack_title(),
       desc: m.pricing_page_fact_stack_desc(),
     },
     {
+      key: 'order',
       icon: Clock,
       title: m.pricing_page_fact_order_title(),
       desc: m.pricing_page_fact_order_desc(),
@@ -91,8 +99,8 @@ export function PricingFacts({ packExpiry }: { packExpiry?: number | null | unde
     <section aria-label={m.pricing_page_facts_label()} className="px-4 pb-12 md:px-8">
       {/* 间隙露出边框色作分隔线，任意列数下都不需要按位置判断边框 */}
       <ul className="mx-auto grid max-w-6xl gap-px overflow-hidden rounded-xl bg-border shadow-surface-2 sm:grid-cols-2 lg:grid-cols-4">
-        {facts.map(({ icon: Icon, title, desc }) => (
-          <li key={title} className="flex gap-3 bg-card p-4">
+        {facts.map(({ key, icon: Icon, title, desc }) => (
+          <li key={key} className="flex gap-3 bg-card p-4">
             <span
               aria-hidden="true"
               className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-active"
@@ -465,10 +473,10 @@ const placeholder = groupPricingPlans(placeholderPlans)
 const FALLBACK_ENTITLEMENTS = [4, 4, 4]
 const FALLBACK_PACKS = 3
 
-/** 加载态：与真实内容同一套布局、同样的行高，只画本项目有的套餐类型，目录到达后不跳动 */
+/** 加载态：与真实内容同一套布局、同样的行高，只画本项目有的套餐类型，目录到达后不跳动；读屏由 PricingBody 播报 */
 export function PricingSkeleton({ kind = PROJECT_PRICING_KIND }: { kind?: PricingKind }) {
   return (
-    <div role="status" aria-label={m.pricing_page_loading()}>
+    <div aria-hidden="true">
       <SkeletonColumns kind={kind} />
     </div>
   )
@@ -549,6 +557,8 @@ export function PricingError({
       </div>
       <Alert
         variant="destructive"
+        // 由 PricingBody 的状态区播报，这里不再重复
+        role="group"
         className="z-10 col-start-1 row-start-1 mt-16 max-w-xl self-start justify-self-center shadow-surface-4"
       >
         <CircleAlert />
@@ -601,9 +611,44 @@ export function PricingFaq() {
   )
 }
 
-export function PricingBody({ children }: { children: ReactNode }) {
+const stateMessage = {
+  loading: () => m.pricing_page_loading(),
+  ready: () => m.pricing_page_loaded(),
+  unavailable: () => `${m.pricing_page_error_title()} ${m.pricing_page_error_desc()}`,
+} as const satisfies Record<PricingState, () => string>
+
+/**
+ * 目录区。`data-pricing-state` 供构建检查确认静态页只有加载态（scripts/check-pricing-html.mjs）；
+ * 读屏的状态区一直挂载，只在状态变化时更新文字，按小时的重读不会重复播报。
+ * `ref` 用于手动重试后接住焦点：重试按钮随失败提示一起消失。
+ */
+export function PricingBody({
+  state,
+  ref,
+  children,
+}: {
+  state: PricingState
+  ref?: Ref<HTMLElement>
+  children: ReactNode
+}) {
   return (
-    <section aria-label={m.pricing_page_plans_label()} className="px-4 pb-16 md:px-8">
+    <section
+      ref={ref}
+      tabIndex={-1}
+      aria-label={m.pricing_page_plans_label()}
+      data-pricing-state={state}
+      className="px-4 pb-16 outline-none md:px-8"
+    >
+      <p role="status" className="sr-only">
+        {stateMessage[state]()}
+      </p>
+      {state === 'loading' && (
+        <noscript>
+          <p className="mx-auto max-w-6xl pb-8 text-center text-muted-foreground">
+            {m.pricing_page_noscript()}
+          </p>
+        </noscript>
+      )}
       <div className="mx-auto max-w-6xl">{children}</div>
     </section>
   )

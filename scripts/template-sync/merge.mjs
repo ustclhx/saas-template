@@ -32,6 +32,7 @@ export const projectOwnedPaths = new Set([
   'apps/web/src/features/admin/step-up/step-up.project.ts',
   'apps/web/src/features/marketing/pricing-catalog.project.ts',
   'apps/web/src/features/marketing/pricing-kind.project.ts',
+  'apps/web/src/features/marketing/pricing-pages.project.ts',
   'plugins/agents/src/agents.project.ts',
   'plugins/agents/src/tools.project.ts',
   'plugins/studio/src/studio.project.ts',

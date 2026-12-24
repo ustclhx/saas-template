@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
-import { fixtureDb, hydrated, message, register, simulateClientIp } from './fixtures.ts'
+import { isPricingPrerendered } from '../src/features/marketing/prerender.ts'
+import {
+  fillMessage,
+  fixtureDb,
+  hydrated,
+  message,
+  register,
+  simulateClientIp,
+} from './fixtures.ts'
 import { localePath, otherLocales } from './locales.ts'
+import { pricingArea, routePricing, SUBSCRIPTION_CATALOG } from './pricing-catalog.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留首屏主题脚本', async ({
@@ -86,17 +95,25 @@ test('答案页结论置顶并输出 FAQ 结构化数据，进入站点地图', 
 })
 
 test('定价页有站点导航，CTA 未登录经登录页；首页 CTA 到注册；404 有回导航', async ({ page }) => {
-  await page.goto('/pricing')
+  // 固定的有订阅目录：购买入口必须出现，不取决于本地库里有什么
+  await routePricing(page, () => SUBSCRIPTION_CATALOG)
+  // 关闭计费的项目没有定价页，直接看首页
+  await page.goto(templateConfig.billing.enabled ? '/pricing' : '/')
   await expect(page.locator('header nav')).toBeVisible()
   await expect(page.locator('footer')).toBeVisible()
-  // 套餐在页面打开后才读取，等加载态结束再找购买入口
-  await hydrated(page)
-  await expect(page.getByRole('status', { name: message('pricing_page_loading') })).toHaveCount(0, {
-    timeout: 20_000,
-  })
-  const cta = page.getByRole('link', { name: /^Subscribe to / }).first()
-  if (await cta.count()) {
-    await cta.click()
+  if (templateConfig.billing.enabled) {
+    await hydrated(page)
+    // 保持动态的项目首屏是服务端读到的目录，经站内跳转重新读取才换成上面的固定目录
+    if (!isPricingPrerendered(templateConfig)) {
+      await page.locator('header a[href$="/blog"]').first().click()
+      await page.locator('header a[href$="/pricing"]').first().click()
+    }
+    await expect(pricingArea(page, 'ready')).toBeVisible({ timeout: 20_000 })
+    await page
+      .getByRole('link', {
+        name: fillMessage(message('pricing_page_subscribe_label'), { name: 'E2E Basic' }),
+      })
+      .click()
     await expect(page).toHaveURL(/\/login/)
   }
   await page.goto('/')

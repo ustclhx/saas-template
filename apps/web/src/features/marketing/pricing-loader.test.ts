@@ -1,0 +1,52 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const pricing = vi.hoisted(() => ({ read: vi.fn() }))
+vi.mock('./pricing.functions.ts', () => ({ getMarketingPricing: pricing.read }))
+
+import { LIVE_PRICING_READ_TIMEOUT_MS } from './pricing-live.ts'
+import { readPricingInBrowser } from './pricing-loader.isomorphic.ts'
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  pricing.read.mockReset()
+})
+
+/** 一直不返回的读取，记下收到的取消信号 */
+function hang() {
+  const signals: AbortSignal[] = []
+  pricing.read.mockImplementation(({ signal }: { signal: AbortSignal }) => {
+    signals.push(signal)
+    return new Promise(() => {})
+  })
+  return signals
+}
+
+describe('浏览器里读取定价目录（站内跳转、出错后重新加载）', () => {
+  it('一直挂起时到时取消请求，按还没有正式目录返回，页面接着重读', async () => {
+    const signals = hang()
+    const loaded = readPricingInBrowser(new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(LIVE_PRICING_READ_TIMEOUT_MS)
+    await expect(loaded).resolves.toEqual({ plans: [], prices: [], providers: [], snapshot: true })
+    expect(signals[0]?.aborted).toBe(true)
+  })
+
+  it('中途离开页面时立即取消请求', async () => {
+    const signals = hang()
+    const leave = new AbortController()
+    const loaded = expect(readPricingInBrowser(leave.signal)).rejects.toThrow()
+    leave.abort()
+    await loaded
+    expect(signals[0]?.aborted).toBe(true)
+  })
+
+  it('读到的目录原样返回，其他错误照常抛出', async () => {
+    const leave = new AbortController().signal
+    const catalog = { plans: [], prices: [], providers: [] }
+    pricing.read.mockResolvedValueOnce(catalog)
+    await expect(readPricingInBrowser(leave)).resolves.toBe(catalog)
+    const failure = new Error('offline')
+    pricing.read.mockRejectedValueOnce(failure)
+    await expect(readPricingInBrowser(leave)).rejects.toBe(failure)
+  })
+})

@@ -573,10 +573,13 @@ describe('套餐类型常量核对', () => {
       await createPricingCache().refresh(sharedStore().cache, async () => ({ plans, prices: [] }))
       return warn.mock.calls.flat().join(' ').includes('pricing.kind_mismatch')
     }
+    // 固定两类各一个，不随项目的示例目录变化
+    const planOf = (type: 'subscription' | 'credit_pack') =>
+      ({ ...snapshot.plans[0], id: type, key: type, type }) as PricingCatalog['plans'][number]
     const byKind = {
-      both: snapshot.plans,
-      subscriptions: snapshot.plans.filter((plan) => plan.type === 'subscription'),
-      packs: snapshot.plans.filter((plan) => plan.type === 'credit_pack'),
+      both: [planOf('subscription'), planOf('credit_pack')],
+      subscriptions: [planOf('subscription')],
+      packs: [planOf('credit_pack')],
     }
     expect(await warned([])).toBe(false)
     for (const [kind, plans] of Object.entries(byKind))

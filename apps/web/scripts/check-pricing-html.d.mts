@@ -1,3 +1,5 @@
+import type { PrerenderRules } from '../src/features/marketing/prerender.ts'
+
 export function pricingHtmlProblems(html: string): string[]
 export function checkPricingHtml(
   clientDir: string,
@@ -10,4 +12,5 @@ export function checkPricingHtml(
       readonly defaultLocale: string
     }
   },
+  rules?: PrerenderRules,
 ): string[]

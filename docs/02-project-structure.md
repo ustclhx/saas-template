@@ -125,6 +125,9 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 **定价页套餐类型** `apps/web/src/features/marketing/pricing-kind.project.ts`：`PROJECT_PRICING_KIND` 写明本项目卖订阅、积分包还是两者都有，
 默认 `both`。预渲染的定价页和加载中的标题按它显示，与实际套餐不一致时服务端记 `pricing.kind_mismatch` 警告。
 
+**定价页预渲染清单** `apps/web/src/features/marketing/pricing-pages.project.ts`：`PROJECT_PRICING_PAGES` 列出构建期生成的定价页完整路径，
+默认 `undefined`，按启用的语言各一份 `/pricing`。生成与构建检查共用这份清单，见 [计费 · 公开定价的刷新](05-billing.md)。
+
 **Studio 创作预设与发布检查** `plugins/studio/src/studio.project.ts` 导出 `studioPromptPresets`，默认空数组。
 项目可按 `id`、`name`、`mode`（图片或视频）与 `text` 定义附加到用户提示词的预设。
 `plugins/studio/src/moderation.project.ts` 导出异步 `checkPublish({ title, prompt, kind, modelKey, workspaceId })`，

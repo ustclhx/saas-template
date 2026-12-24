@@ -133,6 +133,10 @@ const projectOwnedFiles = [
     path: 'apps/web/src/features/marketing/pricing-kind.project.ts',
     guidance: 'put template pricing kind logic in apps/web/src/features/marketing/pricing-data.ts',
   },
+  {
+    path: 'apps/web/src/features/marketing/pricing-pages.project.ts',
+    guidance: 'put template prerender rules in apps/web/src/features/marketing/prerender.ts',
+  },
 ]
 
 function git(cwd, ...args) {

@@ -4,6 +4,7 @@ import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import templateConfig from '../../../template.config.ts'
+import { isPricingPrerendered } from '../src/features/marketing/prerender.ts'
 import {
   expectPageTitle,
   fixtureDb,
@@ -12,11 +13,13 @@ import {
   register,
   simulateClientIp,
 } from './fixtures.ts'
+import { pricingArea } from './pricing-catalog.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('public pricing describes unavailable payments without a checkout success', async ({
   page,
 }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有定价页')
   await page.goto('/pricing')
   // 套餐由页面脚本读取：开发服务器首次编译可能要几十秒，先等脚本就绪
   await hydrated(page)
@@ -34,6 +37,7 @@ test('public pricing describes unavailable payments without a checkout success',
 })
 
 test('public pricing renders before hydration', async ({ browser, baseURL }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有定价页')
   const context = await browser.newContext({
     ...(baseURL ? { baseURL } : {}),
     javaScriptEnabled: false,
@@ -42,11 +46,19 @@ test('public pricing renders before hydration', async ({ browser, baseURL }) => 
   try {
     await page.goto('/pricing')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    // 首屏 HTML 只有加载态：不含金额与套餐报价（预渲染产物另由 scripts/check-pricing-html.mjs 检查）
-    await expect(page.getByRole('status', { name: message('pricing_page_loading') })).toBeVisible()
-    await expect(page.getByText(/\p{Sc}\s*\d/u)).toHaveCount(0)
     const jsonLd = await page.locator('script[type="application/ld+json"]').allTextContents()
-    expect(jsonLd.join('')).not.toContain('"Offer"')
+    // 只有加载态时不含金额与套餐报价，并说明为什么没有价格（预渲染产物另由 scripts/check-pricing-html.mjs 检查）；
+    // 保持动态的项目，服务端读到正式目录时金额随 HTML 返回
+    const loading = (await pricingArea(page, 'loading').count()) > 0
+    if (isPricingPrerendered(templateConfig)) expect(loading).toBe(true)
+    if (loading) {
+      // getByText 不匹配 noscript 里的文字
+      const noscript = page.locator('noscript p')
+      await expect(noscript).toBeVisible()
+      await expect(noscript).toHaveText(message('pricing_page_noscript'))
+      await expect(page.getByText(/\p{Sc}\s*\d/u)).toHaveCount(0)
+      expect(jsonLd.join('')).not.toContain('"Offer"')
+    } else await expect(pricingArea(page, 'ready')).toBeVisible()
     const language = page.getByRole('button', { name: 'Language', exact: true })
     await expect(language).toHaveText('English')
     await expect(language).toBeDisabled()

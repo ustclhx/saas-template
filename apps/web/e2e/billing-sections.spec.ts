@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
-import { fixtureDb, hydrated, message, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
+import { pricingArea } from './pricing-catalog.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 // add-ui-design-system 8.7：账单页按「订阅 / 积分包 / 免费积分」分区，390px 无横向滚动。
@@ -54,9 +55,7 @@ test('账单页三分区按数据来源渲染，窄屏无横向滚动', async ({
 
     await page.goto('/pricing')
     await hydrated(page)
-    await expect(
-      page.getByRole('heading', { name: message('pricing_page_subscriptions') }),
-    ).toBeVisible({ timeout: 20_000 })
+    await expect(pricingArea(page, 'ready')).toBeVisible({ timeout: 20_000 })
     await expectNoHorizontalScroll(page)
   } finally {
     await sql`delete from plan_price where plan_id in (${subPlan}, ${packPlan})`

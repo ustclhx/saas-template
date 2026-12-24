@@ -155,7 +155,9 @@ describe('数据库挂起时公开页的根布局与定价加载按时返回', (
     '预渲染的定价页：服务端渲染不读目录，不连接数据库，也不触发后台刷新',
     async () => {
       const before = connections
-      const loaded = await (PricingRoute.options.loader as () => unknown)()
+      const loaded = await (PricingRoute.options.loader as (context: object) => unknown)({
+        abortController: new AbortController(),
+      })
       expect(loaded).toEqual({ plans: [], prices: [], providers: [], snapshot: true, unread: true })
       expect(connections - before).toBe(0)
       expect(background).toHaveLength(0)

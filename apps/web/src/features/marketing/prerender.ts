@@ -1,4 +1,5 @@
 import { localePath, prefixLocale } from '../i18n/locale-url.ts'
+import { PROJECT_PRICING_PAGES } from './pricing-pages.project.ts'
 
 /**
  * 预渲染范围（openspec add-marketing-i18n-seo design.md 决策 2）：首页、博客、法律页与文档页在构建期
@@ -22,9 +23,42 @@ export interface PrerenderConfig {
   readonly billing: { readonly enabled: boolean }
 }
 
+/** 项目的预渲染规则；测试传入固定规则，不随项目的选择变化 */
+export interface PrerenderRules {
+  readonly prefixes: readonly string[]
+  /** 项目自有的定价页清单；`undefined` 按启用的语言各一份 */
+  readonly pricingPages: readonly string[] | undefined
+}
+
+const PROJECT_RULES: PrerenderRules = {
+  prefixes: PRERENDERED_PREFIXES,
+  pricingPages: PROJECT_PRICING_PAGES,
+}
+
 /** 定价页是否由构建期生成：构建清单、页面取数与产物检查共用这一个判断 */
-export function isPricingPrerendered({ marketing, billing }: PrerenderConfig): boolean {
-  return marketing.enabled && billing.enabled && PRERENDERED_PREFIXES.includes('/pricing')
+export function isPricingPrerendered(
+  { marketing, billing }: PrerenderConfig,
+  { prefixes, pricingPages }: PrerenderRules = PROJECT_RULES,
+): boolean {
+  return (
+    marketing.enabled &&
+    billing.enabled &&
+    prefixes.includes('/pricing') &&
+    pricingPages?.length !== 0
+  )
+}
+
+/** 构建期生成的全部定价页路径：构建入口、预渲染范围与产物检查只认这一份 */
+export function prerenderedPricingPages(
+  locales: readonly string[],
+  defaultLocale: string,
+  config: PrerenderConfig,
+  rules: PrerenderRules = PROJECT_RULES,
+): readonly string[] {
+  if (!isPricingPrerendered(config, rules)) return []
+  return (
+    rules.pricingPages ?? locales.map((locale) => localePath('/pricing', locale, defaultLocale))
+  )
 }
 
 /** 去掉语言前缀后判断是否预渲染；`locales` 为模板配置中的全部语言 */
@@ -32,18 +66,22 @@ export function isPrerenderedPath(
   path: string,
   locales: readonly string[],
   config: PrerenderConfig,
+  rules: PrerenderRules = PROJECT_RULES,
 ): boolean {
   if (!config.marketing.enabled) return false
   const pathname = (path.split(/[?#]/)[0] ?? '').replace(/\/+$/, '') || '/'
+  const pricing = isPricingPrerendered(config, rules)
+  if (pricing && rules.pricingPages?.includes(pathname)) return true
   const [, first = '', ...rest] = pathname.split('/')
   const delocalized = prefixLocale(first, locales)
     ? `/${rest.join('/')}`.replace(/\/$/, '') || '/'
     : pathname
   if (delocalized === '/') return true
-  return PRERENDERED_PREFIXES.some(
+  return rules.prefixes.some(
     (prefix) =>
       (delocalized === prefix || delocalized.startsWith(`${prefix}/`)) &&
-      (prefix !== '/pricing' || isPricingPrerendered(config)),
+      // 项目写了自有清单时，定价页只认清单里的路径
+      (prefix !== '/pricing' || (pricing && !rules.pricingPages)),
   )
 }
 
@@ -52,10 +90,11 @@ export function prerenderEntryPages(
   locales: readonly string[],
   defaultLocale: string,
   config: PrerenderConfig,
+  rules: PrerenderRules = PROJECT_RULES,
 ): { path: string }[] {
   if (!config.marketing.enabled) return []
-  const paths = isPricingPrerendered(config) ? ['/', '/pricing'] : ['/']
-  return locales.flatMap((locale) =>
-    paths.map((path) => ({ path: localePath(path, locale, defaultLocale) })),
-  )
+  return [
+    ...locales.map((locale) => localePath('/', locale, defaultLocale)),
+    ...prerenderedPricingPages(locales, defaultLocale, config, rules),
+  ].map((path) => ({ path }))
 }

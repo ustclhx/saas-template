@@ -4,7 +4,7 @@ import {
   getRouteApi,
   useRouter,
 } from '@tanstack/react-router'
-import { type ReactNode, useEffect } from 'react'
+import { type ReactNode, type Ref, useEffect, useRef } from 'react'
 import { trackEvent } from '../features/analytics/track.ts'
 import { MarketingShell } from '../features/marketing/marketing-shell.tsx'
 import { StaticPageBreadcrumb, staticTrail } from '../features/marketing/page-links.tsx'
@@ -28,6 +28,7 @@ import {
   PricingGroups,
   PricingHero,
   PricingSkeleton,
+  type PricingState,
 } from '../features/marketing/pricing-page.tsx'
 import {
   originFromMatches,
@@ -44,10 +45,10 @@ export const Route = createFileRoute('/pricing')({
   beforeLoad: () => {
     if (!templateConfig.billing.enabled) throw featureNotFound()
   },
-  loader: () => loadPricing(),
+  loader: ({ abortController }) => loadPricing(abortController.signal),
   component: PricingPage,
   pendingComponent: () => (
-    <PricingFrame>
+    <PricingFrame state="loading">
       <PricingSkeleton />
     </PricingFrame>
   ),
@@ -78,10 +79,14 @@ function PricingOffers({ catalog }: { catalog: PricingCatalog }) {
 }
 
 function PricingFrame({
+  state,
+  bodyRef,
   children,
   packExpiry,
   kind = PROJECT_PRICING_KIND,
 }: {
+  state: PricingState
+  bodyRef?: Ref<HTMLElement>
   children: ReactNode
   /** 真实目录里积分包的有效期；目录未确认时不传，规则条先占位 */
   packExpiry?: number | null | undefined
@@ -92,7 +97,9 @@ function PricingFrame({
       <StaticPageBreadcrumb path="/pricing" className="mx-auto max-w-6xl px-4 pt-12 md:px-8" />
       <PricingHero kind={kind} />
       {kind === 'both' && <PricingFacts packExpiry={packExpiry} />}
-      <PricingBody>{children}</PricingBody>
+      <PricingBody state={state} {...(bodyRef && { ref: bodyRef })}>
+        {children}
+      </PricingBody>
       <PricingFaq />
     </MarketingShell>
   )
@@ -101,7 +108,7 @@ function PricingFrame({
 function PricingFailed() {
   const router = useRouter()
   return (
-    <PricingFrame>
+    <PricingFrame state="unavailable">
       <PricingError onRetry={() => void router.invalidate()} />
     </PricingFrame>
   )
@@ -112,15 +119,20 @@ const readPricing = (cachedOnly: boolean, signal: AbortSignal) =>
   getMarketingPricing({ data: { cachedOnly }, signal })
 
 function PricingPage() {
-  const router = useRouter()
-  const { catalog, status } = useLivePricing(Route.useLoaderData(), readPricing)
+  const body = useRef<HTMLElement>(null)
+  const { catalog, status, retry } = useLivePricing(Route.useLoaderData(), readPricing)
   const settled = status === 'ready'
   useEffect(() => trackEvent('paywall_view'), [])
   const plans = marketingPlans(catalog)
   const groups = groupPricingPlans(plans)
   const kind = pricingKind(plans)
   return (
-    <PricingFrame kind={kind} packExpiry={settled ? packExpiryDays(groups.creditPacks) : undefined}>
+    <PricingFrame
+      state={status}
+      bodyRef={body}
+      kind={kind}
+      packExpiry={settled ? packExpiryDays(groups.creditPacks) : undefined}
+    >
       {settled ? (
         <>
           <PricingOffers catalog={catalog} />
@@ -131,7 +143,12 @@ function PricingPage() {
         </>
       ) : status === 'unavailable' ? (
         // 重读用尽仍没有正式目录：不展示任何金额，交给访客重试（重新读取并调度刷新）
-        <PricingError onRetry={() => void router.invalidate()} />
+        <PricingError
+          onRetry={() => {
+            body.current?.focus({ preventScroll: true })
+            retry()
+          }}
+        />
       ) : (
         <PricingSkeleton />
       )}
