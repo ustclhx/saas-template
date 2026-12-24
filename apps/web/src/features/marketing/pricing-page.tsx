@@ -18,7 +18,7 @@ import { pricingPackExpiry, pricingPacksCopy } from '../billing/expiry-copy.ts'
 import { Bone } from '../shared/bone.tsx'
 import {
   type BillingInterval,
-  type groupPricingPlans,
+  groupPricingPlans,
   type PricingFeature,
   type PricingKind,
   type PricingPlan,
@@ -28,6 +28,8 @@ import {
   subscriptionDisplayPrice,
   yearlySavings,
 } from './pricing-data.ts'
+import { PROJECT_PRICING_KIND } from './pricing-kind.project.ts'
+import { placeholderPlans } from './pricing-placeholder.ts'
 import { formatPrice } from './sections/pricing.tsx'
 
 export type PricingGroupsData = ReturnType<typeof groupPricingPlans<PricingPlan>>
@@ -56,15 +58,24 @@ export function PricingHero({ kind = 'both' }: { kind?: PricingKind | undefined 
   )
 }
 
-/** 积分规则条：只在订阅与积分包并存时说明叠加和扣费顺序 */
-export function PricingFacts({ packExpiry }: { packExpiry: number | null }) {
+/**
+ * 积分规则条：只在订阅与积分包并存时说明叠加和扣费顺序。目录未确认时（不传 `packExpiry`）先占住位置，
+ * 有效期由目录决定，这一项的说明留空，不提前承诺
+ */
+export function PricingFacts({ packExpiry }: { packExpiry?: number | null | undefined }) {
   const facts = [
     {
       icon: Calendar,
       title: m.pricing_page_fact_monthly_title(),
       desc: m.pricing_page_fact_monthly_desc(),
     },
-    { icon: Package, ...pricingPacksCopy(packExpiry) },
+    packExpiry === undefined
+      ? {
+          icon: Package,
+          title: m.pricing_page_fact_pack_title_expiry(),
+          desc: <Bone className="h-lh w-32 max-w-full" />,
+        }
+      : { icon: Package, ...pricingPacksCopy(packExpiry) },
     {
       icon: Plus,
       title: m.pricing_page_fact_stack_title(),
@@ -88,7 +99,7 @@ export function PricingFacts({ packExpiry }: { packExpiry: number | null }) {
             >
               <Icon className="size-4" />
             </span>
-            <span className="grid gap-0.5">
+            <span className="grid flex-1 gap-0.5">
               <span className="font-semibold text-subtitle">{title}</span>
               <span className="text-caption text-muted-foreground">{desc}</span>
             </span>
@@ -127,43 +138,40 @@ export function PricingGroups({
     'usd'
   return (
     <div className="grid gap-4">
-      <div className={cn('grid items-start gap-8', both && 'lg:grid-cols-10')}>
-        {groups.subscriptions.length > 0 && (
-          <section aria-labelledby="pricing-subscriptions" className="grid gap-4 lg:col-span-7">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <GroupHeading
-                id="pricing-subscriptions"
-                title={m.pricing_page_subscriptions()}
-                desc={m.pricing_page_subscriptions_desc()}
-              />
-              {hasYearly && (
-                // 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻选项（设计规范 §4 触控目标）
-                <fieldset className="inline-flex gap-0.5 rounded-lg bg-muted p-0.5 pointer-coarse:gap-2">
-                  <legend className="sr-only">{m.pricing_page_cycle()}</legend>
-                  {(['month', 'year'] as const).map((value) => (
-                    <Button
-                      key={value}
-                      type="button"
-                      size="compact"
-                      variant={interval === value ? 'outline' : 'ghost'}
-                      aria-pressed={interval === value}
-                      className={cn(interval === value && 'bg-surface-3 shadow-surface-2')}
-                      onClick={() => setInterval(value)}
-                    >
-                      {value === 'month' ? m.pricing_page_monthly() : m.pricing_page_yearly()}
-                      {value === 'year' && saving.max > 0 && (
-                        <Badge color="green" size="compact">
-                          {saving.uniform
-                            ? m.pricing_page_save({ percent: saving.max })
-                            : m.pricing_page_save_up_to({ percent: saving.max })}
-                        </Badge>
-                      )}
-                    </Button>
-                  ))}
-                </fieldset>
-              )}
-            </div>
-            <ul className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+      <PricingColumns
+        subscriptions={
+          groups.subscriptions.length > 0 && (
+            <SubscriptionGroup
+              labelled
+              cycle={
+                hasYearly && (
+                  // 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻选项（设计规范 §4 触控目标）
+                  <fieldset className="inline-flex gap-0.5 rounded-lg bg-muted p-0.5 pointer-coarse:gap-2">
+                    <legend className="sr-only">{m.pricing_page_cycle()}</legend>
+                    {(['month', 'year'] as const).map((value) => (
+                      <Button
+                        key={value}
+                        type="button"
+                        size="compact"
+                        variant={interval === value ? 'outline' : 'ghost'}
+                        aria-pressed={interval === value}
+                        className={cn(interval === value && 'bg-surface-3 shadow-surface-2')}
+                        onClick={() => setInterval(value)}
+                      >
+                        {value === 'month' ? m.pricing_page_monthly() : m.pricing_page_yearly()}
+                        {value === 'year' && saving.max > 0 && (
+                          <Badge color="green" size="compact">
+                            {saving.uniform
+                              ? m.pricing_page_save({ percent: saving.max })
+                              : m.pricing_page_save_up_to({ percent: saving.max })}
+                          </Badge>
+                        )}
+                      </Button>
+                    ))}
+                  </fieldset>
+                )
+              }
+            >
               {groups.subscriptions.map((plan) => (
                 <SubscriptionCard
                   key={plan.key}
@@ -172,29 +180,19 @@ export function PricingGroups({
                   currency={currency}
                 />
               ))}
-            </ul>
-          </section>
-        )}
-        {groups.creditPacks.length > 0 && (
-          <section aria-labelledby="pricing-packs" className="grid gap-4 lg:col-span-3">
-            <div className="flex min-h-8 items-center">
-              <GroupHeading
-                id="pricing-packs"
-                title={m.pricing_page_packs()}
-                desc={pricingPacksCopy(packExpiry).group}
-              />
-            </div>
-            <ul className={cn('grid gap-3', !both && 'sm:grid-cols-2 lg:grid-cols-3')}>
+            </SubscriptionGroup>
+          )
+        }
+        packs={
+          groups.creditPacks.length > 0 && (
+            <PackGroup labelled wide={!both} desc={pricingPacksCopy(packExpiry).group}>
               {groups.creditPacks.map((plan) => (
                 <PackRow key={plan.key} plan={plan} />
               ))}
-            </ul>
-            {both && (
-              <p className="text-caption text-muted-foreground">{m.pricing_page_pack_order()}</p>
-            )}
-          </section>
-        )}
-      </div>
+            </PackGroup>
+          )
+        }
+      />
       {!paymentsAvailable && (
         <p role="status" className="text-caption text-muted-foreground">
           {m.pricing_page_payments_unavailable()}
@@ -204,12 +202,90 @@ export function PricingGroups({
   )
 }
 
-function GroupHeading({ id, title, desc }: { id: string; title: string; desc: string }) {
+// 以下布局由真实内容与加载骨架共用：骨架占住同样的位置，目录到达后页面不跳动（e2e/pricing-layout.spec.ts）
+
+function PricingColumns({ subscriptions, packs }: { subscriptions: ReactNode; packs: ReactNode }) {
+  return (
+    <div className={cn('grid items-start gap-8', subscriptions && packs && 'lg:grid-cols-10')}>
+      {subscriptions}
+      {packs}
+    </div>
+  )
+}
+
+function SubscriptionGroup({
+  labelled = false,
+  cycle,
+  children,
+}: {
+  labelled?: boolean
+  cycle: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section
+      aria-labelledby={labelled ? 'pricing-subscriptions' : undefined}
+      className="grid gap-4 lg:col-span-7"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <GroupHeading
+          id={labelled ? 'pricing-subscriptions' : undefined}
+          title={m.pricing_page_subscriptions()}
+          desc={m.pricing_page_subscriptions_desc()}
+        />
+        {cycle}
+      </div>
+      <ul className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">{children}</ul>
+    </section>
+  )
+}
+
+function PackGroup({
+  labelled = false,
+  wide,
+  desc,
+  children,
+}: {
+  labelled?: boolean
+  /** 只有积分包时占满整行、横向排列 */
+  wide: boolean
+  desc: string
+  children: ReactNode
+}) {
+  return (
+    <section
+      aria-labelledby={labelled ? 'pricing-packs' : undefined}
+      className="grid gap-4 lg:col-span-3"
+    >
+      <div className="flex min-h-8 items-center">
+        <GroupHeading
+          id={labelled ? 'pricing-packs' : undefined}
+          title={m.pricing_page_packs()}
+          desc={desc}
+        />
+      </div>
+      <ul className={cn('grid gap-3', wide && 'sm:grid-cols-2 lg:grid-cols-3')}>{children}</ul>
+      {!wide && <p className="text-caption text-muted-foreground">{m.pricing_page_pack_order()}</p>}
+    </section>
+  )
+}
+
+/** 分组标题；加载骨架里没有 `id`，不进入标题大纲 */
+function GroupHeading({
+  id,
+  title,
+  desc,
+}: {
+  id: string | undefined
+  title: string
+  desc: string
+}) {
+  const Title = id ? 'h2' : 'p'
   return (
     <div className="grid gap-0.5">
-      <h2 id={id} className="font-semibold text-title">
+      <Title id={id} className="font-semibold text-title">
         {title}
-      </h2>
+      </Title>
       <p className="text-caption text-muted-foreground">{desc}</p>
     </div>
   )
@@ -235,6 +311,14 @@ function featureLabel(item: PricingFeature): string | null {
     default:
       return null
   }
+}
+
+/** 订阅卡列出的权益：每月积分与各项权益，加载骨架按它的条数占位 */
+function planEntitlements(plan: PricingPlan): string[] {
+  return [
+    plan.credits > 0 ? m.pricing_page_credits_monthly({ count: credits(plan.credits) }) : null,
+    ...pricingFeatures(plan.features).map(featureLabel),
+  ].filter((item): item is string => Boolean(item))
 }
 
 function SubscriptionCard({
@@ -264,10 +348,6 @@ function SubscriptionCard({
               ),
             })
           : m.pricing_page_note_monthly()
-  const entitlements = [
-    plan.credits > 0 ? m.pricing_page_credits_monthly({ count: credits(plan.credits) }) : null,
-    ...pricingFeatures(plan.features).map(featureLabel),
-  ].filter((item): item is string => Boolean(item))
   return (
     <li
       className={cn(
@@ -316,7 +396,7 @@ function SubscriptionCard({
         )}
       </Button>
       <ul className="grid gap-2 border-t pt-4">
-        {entitlements.map((item) => (
+        {planEntitlements(plan).map((item) => (
           <li key={item} className="flex items-start gap-2">
             <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
             <span>{item}</span>
@@ -377,55 +457,110 @@ function PricingEmpty() {
   )
 }
 
-/** 加载态：保留分组骨架，避免数据到达后布局跳动 */
-export function PricingSkeleton() {
+/**
+ * 骨架按构建快照（没有数据库时是仓库的套餐目录）决定卡片数与权益条数，只取数量，不显示快照里的名称和金额。
+ * 快照里没有某一类套餐时，用常见数量占位
+ */
+const placeholder = groupPricingPlans(placeholderPlans)
+const FALLBACK_ENTITLEMENTS = [4, 4, 4]
+const FALLBACK_PACKS = 3
+
+/** 加载态：与真实内容同一套布局、同样的行高，只画本项目有的套餐类型，目录到达后不跳动 */
+export function PricingSkeleton({ kind = PROJECT_PRICING_KIND }: { kind?: PricingKind }) {
   return (
-    <div role="status" aria-label={m.pricing_page_loading()} className="grid gap-8 lg:grid-cols-10">
-      <div className="grid gap-4 lg:col-span-7">
-        <Bone className="h-8 w-40" />
-        <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
-          {[0, 1, 2].map((key) => (
-            <div key={key} className="grid gap-4 rounded-xl bg-card p-6 shadow-surface-2">
-              <Bone className="h-5 w-24" />
-              <Bone className="h-8 w-30" />
-              <Bone className="h-9 w-full" />
-              <div className="grid gap-2 border-t pt-4">
-                <Bone className="h-3 w-4/5" />
-                <Bone className="h-3 w-2/3" />
-                <Bone className="h-3 w-3/4" />
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="grid content-start gap-3 lg:col-span-3">
-        <Bone className="h-8 w-32" />
-        {[0, 1, 2].map((key) => (
-          <div
-            key={key}
-            className="flex items-center gap-3 rounded-xl bg-card p-4 shadow-surface-2"
-          >
-            <Bone className="h-4 flex-1" />
-            <Bone className="h-5 w-14" />
-          </div>
-        ))}
-      </div>
+    <div role="status" aria-label={m.pricing_page_loading()}>
+      <SkeletonColumns kind={kind} />
     </div>
   )
 }
 
-export function PricingError({ onRetry }: { onRetry(): void }) {
+function SkeletonColumns({ kind }: { kind: PricingKind }) {
+  const plans = placeholder.subscriptions
+  const entitlements = plans.length
+    ? plans.map((plan) => planEntitlements(plan).length)
+    : FALLBACK_ENTITLEMENTS
+  const yearly =
+    !plans.length || plans.some((plan) => plan.prices.some((price) => price.interval === 'year'))
+  const packs = placeholder.creditPacks.length || FALLBACK_PACKS
   return (
-    <Alert variant="destructive">
-      <CircleAlert />
-      <AlertTitle>{m.pricing_page_error_title()}</AlertTitle>
-      <AlertDescription>
-        <p>{m.pricing_page_error_desc()}</p>
-        <Button type="button" size="sm" variant="outline" className="mt-1" onClick={onRetry}>
-          {m.pricing_page_retry()}
-        </Button>
-      </AlertDescription>
-    </Alert>
+    <PricingColumns
+      subscriptions={
+        kind !== 'packs' && (
+          <SubscriptionGroup cycle={yearly && <Bone className="h-8 w-40" />}>
+            {entitlements.map((count, index) => (
+              <li
+                // biome-ignore lint/suspicious/noArrayIndexKey: 固定数量的占位卡片
+                key={index}
+                className="flex flex-col gap-4 rounded-xl bg-card p-6 shadow-surface-2"
+              >
+                <Bone className="h-lh w-24 text-title" />
+                <div className="grid gap-0.5">
+                  <Bone className="h-lh w-30 text-display" />
+                  <Bone className="h-lh w-4/5 text-caption" />
+                </div>
+                <Bone className="h-9 w-full pointer-coarse:h-11" />
+                <div className="grid gap-2 border-t pt-4">
+                  {Array.from({ length: count }, (_, row) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 固定数量的占位行
+                    <Bone key={row} className="h-lh w-3/4" />
+                  ))}
+                </div>
+              </li>
+            ))}
+          </SubscriptionGroup>
+        )
+      }
+      packs={
+        kind !== 'subscriptions' && (
+          <PackGroup wide={kind === 'packs'} desc={m.pricing_page_packs_desc_expiry()}>
+            {Array.from({ length: packs }, (_, index) => (
+              <li
+                // biome-ignore lint/suspicious/noArrayIndexKey: 固定数量的占位行
+                key={index}
+                className="flex items-center gap-3 rounded-xl bg-card p-4 shadow-surface-2"
+              >
+                <div className="grid flex-1 gap-0.5">
+                  <Bone className="h-lh w-24 text-subtitle" />
+                  <Bone className="h-lh w-4/5 text-caption" />
+                </div>
+                <Bone className="h-lh w-14 text-title" />
+                <Bone className="h-8 w-14" />
+              </li>
+            ))}
+          </PackGroup>
+        )
+      }
+    />
+  )
+}
+
+/** 读取失败：提示叠在骨架上方，骨架留在原位，下方内容不上移，重试时也不跳动 */
+export function PricingError({
+  onRetry,
+  kind = PROJECT_PRICING_KIND,
+}: {
+  onRetry(): void
+  kind?: PricingKind
+}) {
+  return (
+    <div className="grid">
+      <div aria-hidden="true" className="col-start-1 row-start-1 opacity-50">
+        <SkeletonColumns kind={kind} />
+      </div>
+      <Alert
+        variant="destructive"
+        className="z-10 col-start-1 row-start-1 mt-16 max-w-xl self-start justify-self-center shadow-surface-4"
+      >
+        <CircleAlert />
+        <AlertTitle>{m.pricing_page_error_title()}</AlertTitle>
+        <AlertDescription>
+          <p>{m.pricing_page_error_desc()}</p>
+          <Button type="button" size="sm" variant="outline" className="mt-1" onClick={onRetry}>
+            {m.pricing_page_retry()}
+          </Button>
+        </AlertDescription>
+      </Alert>
+    </div>
   )
 }
 

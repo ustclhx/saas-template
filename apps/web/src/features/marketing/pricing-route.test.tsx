@@ -81,7 +81,7 @@ describe.skipIf(!templateConfig.billing.enabled)('定价页：目录为空且未
       pricing.load.mockResolvedValue(initial)
       pricing.read.mockResolvedValue(snapshot)
       await openPricing()
-      expect(skeleton()?.children).toHaveLength(2)
+      expect(skeleton()?.querySelectorAll('section')).toHaveLength(2)
       expect(empty()).toBeNull()
       expect(offers()).toEqual([])
 

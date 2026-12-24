@@ -79,18 +79,19 @@ function PricingOffers({ catalog }: { catalog: PricingCatalog }) {
 
 function PricingFrame({
   children,
-  facts,
+  packExpiry,
   kind = PROJECT_PRICING_KIND,
 }: {
   children: ReactNode
-  facts?: ReactNode
+  /** 真实目录里积分包的有效期；目录未确认时不传，规则条先占位 */
+  packExpiry?: number | null | undefined
   kind?: PricingKind | undefined
 }) {
   return (
     <MarketingShell>
       <StaticPageBreadcrumb path="/pricing" className="mx-auto max-w-6xl px-4 pt-12 md:px-8" />
       <PricingHero kind={kind} />
-      {facts}
+      {kind === 'both' && <PricingFacts packExpiry={packExpiry} />}
       <PricingBody>{children}</PricingBody>
       <PricingFaq />
     </MarketingShell>
@@ -119,14 +120,7 @@ function PricingPage() {
   const groups = groupPricingPlans(plans)
   const kind = pricingKind(plans)
   return (
-    <PricingFrame
-      kind={kind}
-      facts={
-        settled && kind === 'both' ? (
-          <PricingFacts packExpiry={packExpiryDays(groups.creditPacks)} />
-        ) : null
-      }
-    >
+    <PricingFrame kind={kind} packExpiry={settled ? packExpiryDays(groups.creditPacks) : undefined}>
       {settled ? (
         <>
           <PricingOffers catalog={catalog} />
