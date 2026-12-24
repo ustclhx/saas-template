@@ -5,6 +5,7 @@ import { AppError, toErrorResponse } from '@saas/shared'
 import { utcDay } from '@saas/shared/bulk-job'
 import { log } from '@saas/shared/log'
 import { captureException } from '@sentry/cloudflare'
+import type { Connection } from 'agents'
 import { eq } from 'drizzle-orm'
 import { expireTurnApprovals } from '../approval.ts'
 import {
@@ -108,10 +109,14 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env)
-    // SDK 在构造函数里给 onMessage 赋值，这里包在最外层：处理消息前先核对
+    // SDK 在构造函数里给 onMessage 赋值，这里包在最外层：处理消息前先核对。
+    // 排队期间连接已关闭的消息直接丢弃；仍打开的必须核对，不套用「没有连接时不查库」
     const handle = this.onMessage
     this.onMessage = (connection, message) => {
-      const allowed = this.incoming.then(() => this.confirmAccess())
+      const allowed = this.incoming.then(
+        () =>
+          connection.readyState === WebSocket.OPEN && this.checkAccess([...this.getConnections()]),
+      )
       this.incoming = allowed
       return allowed.then((ok) => (ok ? handle(connection, message) : undefined))
     }
@@ -151,13 +156,21 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
   }
 
   /**
-   * 向连接发送对话内容或变化通知之前，重新核对空间成员资格；不通过就关闭本对话的全部连接并返回 false。不抛错。
-   * 没有可发送的连接时不查库：定时任务等无人在看的写回不会因此多唤醒数据库。
+   * 主动写回对话或发变化通知之前，重新核对空间成员资格。没有可发送的连接时不查库：
+   * 定时任务等无人在看的写回不会因此多唤醒数据库。不抛错。
+   */
+  private async confirmAccess(exclude: readonly string[] = []): Promise<void> {
+    const connections = [...this.getConnections()]
+    if (connections.some(({ id }) => !exclude.includes(id))) await this.checkAccess(connections)
+  }
+
+  /**
+   * 核对空间成员资格，不通过就关闭 `connections` 并返回 false。不抛错。
+   * 只关闭核对开始时已打开的连接：核对期间新建的连接刚通过前置处理，不受这次结果影响。
    * 查库失败时无法确认资格，同样关闭而不是继续发送；用可重连的关闭码，页面自动重连并由前置处理重新核对，
    * 正常成员恢复后接着用。资格不通过用 1008，页面不再重连，不会反复查库。
    */
-  private async confirmAccess(exclude: readonly string[] = []): Promise<boolean> {
-    if (![...this.getConnections()].some(({ id }) => !exclude.includes(id))) return true
+  private async checkAccess(connections: readonly Connection[]): Promise<boolean> {
     const owner = this.owner()
     const conversationId = this.ctx.id.name
     let close: [code: number, reason: string] = [1008, 'Access denied']
@@ -174,7 +187,8 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
       close = [1013, 'Try again later']
       log.error('agents.connection.check_failed', { conversationId, errorCode: errorCodeOf(error) })
     }
-    for (const connection of this.getConnections()) connection.close(...close)
+    for (const connection of connections)
+      if (connection.readyState === WebSocket.OPEN) connection.close(...close)
     return false
   }
 
@@ -373,10 +387,10 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
 
   /**
    * 请本对话的所有连接重新读取余额与本轮摘要（含义见 TURNS_CHANGED_MESSAGE）；在 PG 写入提交之后调用。
-   * 不抛错，不影响后续步骤。
+   * 核对不通过的连接已关闭，广播只发给仍打开的。不抛错，不影响后续步骤。
    */
   private async notifyTurnsChanged() {
-    if (!(await this.confirmAccess())) return
+    await this.confirmAccess()
     try {
       this.broadcast(TURNS_CHANGED_MESSAGE)
     } catch (error) {

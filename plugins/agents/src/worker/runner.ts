@@ -74,7 +74,7 @@ export interface RunAgentTurnInput {
   readonly active?: Map<string, AbortController>
   /** 开始前旧轮或本轮已不在执行（见 BeginTurnInput.onSettled）；本轮自己的结算看 `done` */
   readonly onSettled?: () => void
-  /** 同一次运行的第二步起，每步开始前调用一次；须自行处理失败，不抛错 */
+  /** 每一步（含第一步）开始前调用一次；须自行处理失败，不抛错 */
   readonly beforeStep?: () => Promise<unknown>
   /** 轮次已过期时把等待中的确认改为过期并持久化 */
   readonly persistMessages?: (messages: UIMessage[]) => Promise<void>
@@ -266,9 +266,8 @@ export async function runAgentTurn(
         })
       },
     ],
-    prepareStep: async ({ stepNumber }) => {
-      // 第一步之前 beginTurn 刚核对过
-      if (stepNumber > 0) await input.beforeStep?.()
+    prepareStep: async () => {
+      await input.beforeStep?.()
       return undefined
     },
     maxOutputTokens: turn.maxOutputTokens,
