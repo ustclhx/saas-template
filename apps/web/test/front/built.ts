@@ -1,0 +1,451 @@
+import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { request as httpRequest } from 'node:http'
+import { createAuth } from '@saas/auth'
+import { grant } from '@saas/credits'
+import { createDb } from '@saas/db'
+import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
+import { newId } from '@saas/shared'
+import { createEmailVerificationToken } from 'better-auth/api'
+import postgres from 'postgres'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import templateConfig from '../../../../template.config.ts'
+import { REPLY } from './model.ts'
+
+// 构建产物上的前置与主 Worker（run.mjs 起好环境后运行）。除注明的以外，请求都发给前置。
+
+const context = JSON.parse(process.env.FRONT_TEST_CONTEXT ?? '{}') as {
+  url: string
+  main: { url: string; pid: number }
+  fault: string
+  model: string
+  database: string
+  mainOnly: string
+  secret: string
+  stripeSecret: string
+}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const db = createDb({ connectionString: context.database })
+// 另开连接：drizzle 包装过的客户端不能再用 sql.json
+const sql = postgres(context.database)
+const full = REPLY.join('')
+
+const visit = (path: string, init?: RequestInit) =>
+  fetch(new URL(path, context.url), { redirect: 'manual', ...init })
+const cookieHeader = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(';')[0])
+    .join('; ')
+
+/** 用同一数据库与签名密钥注册并登录：HTTP 入口要过人机验证，会连外部服务 */
+const auth = createAuth({ BETTER_AUTH_SECRET: context.secret, APP_URL: context.url }, db, {
+  config: {
+    ...templateConfig,
+    auth: {
+      ...templateConfig.auth,
+      emailPassword: true,
+      requireEmailVerification: false,
+      oauth: [],
+      turnstile: false,
+    },
+  },
+  sendEmail: async () => {},
+})
+
+async function member() {
+  const account = {
+    email: `front-${newId()}@example.com`,
+    password: randomBytes(16).toString('hex'),
+  }
+  const post = (path: string, body: object) =>
+    auth.handler(
+      new Request(`${context.url}/api/auth${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: context.url },
+        body: JSON.stringify(body),
+      }),
+    )
+  expect((await post('/sign-up/email', { ...account, name: 'Front' })).status).toBe(200)
+  const cookie = cookieHeader(await post('/sign-in/email', account))
+  const [row] = await sql<{ id: string; slug: string }[]>`
+    select o.id, o.slug from organization o join "user" u on u.id = o.id where u.email = ${account.email}`
+  if (!row) throw new Error('没有个人空间')
+  return { email: account.email, cookie, userId: row.id, workspaceId: row.id, slug: row.slug }
+}
+
+type Member = Awaited<ReturnType<typeof member>>
+let user: Member
+let modelId = ''
+const modelKey = 'front-local'
+
+beforeAll(async () => {
+  user = await member()
+  modelId = newId()
+  const [planId, priceId] = [newId(), newId()]
+  await sql`insert into ai_model (id,key,kind,provider,provider_model_id,pricing,params_schema,supports_tools,sort)
+    values (${modelId},${modelKey},'text','openai','local',
+      ${sql.json({ mode: 'per_call', credits: 2, limits: { maxInputTokens: 20_000, maxOutputTokens: 1_000 } })},'{}',true,-1000)`
+  await sql`insert into plan (id,key,name,type,credits,features,sort,active)
+    values (${planId},${modelKey},'Front','subscription',0,
+      ${sql.json({ ...DEFAULT_FREE_FEATURES, models: [modelKey] })},1000,false)`
+  await sql`insert into plan_price (id,plan_id,provider,provider_price_id,interval,amount,currency,active)
+    values (${priceId},${planId},'stripe',${priceId},'month',0,'usd',false)`
+  await sql`insert into subscription (id,workspace_id,plan_id,plan_price_id,provider,
+    provider_subscription_id,status,current_period_start,current_period_end,cancel_at_period_end,canceled_at,last_event_at)
+    values (${newId()},${user.workspaceId},${planId},${priceId},'stripe',${newId()},
+      'canceled',now(),now()+interval '1 day',true,now(),now())`
+  const { workspaceId } = user
+  await grant(db, {
+    workspaceId,
+    source: 'admin',
+    sourceRef: modelKey,
+    amount: 100,
+  })
+})
+afterAll(() => Promise.all([sql.end(), db.$client.end()]))
+
+describe('静态内容', () => {
+  it('首页与脚本由前置返回，带安全头、编号与缓存规则', async () => {
+    const home = await visit('/', { headers: { 'x-request-id': 'forged' } })
+    const html = await home.text()
+    expect(home.status).toBe(200)
+    expect(home.headers.get('x-request-id')).toMatch(UUID)
+    expect(home.headers.get('x-frame-options')).toBe('DENY')
+    const script = html.match(/\/assets\/[\w./-]+\.(?:js|css)/)?.[0] ?? ''
+    const asset = await visit(script)
+    expect(asset.status).toBe(200)
+    expect(asset.headers.get('cache-control')).toContain('immutable')
+    await asset.body?.cancel()
+  })
+
+  it('/favicon.ico 可以打开，带 .html 的地址跳到规范地址', async () => {
+    const icon = await visit('/favicon.ico')
+    expect(icon.status).toBe(200)
+    await icon.body?.cancel()
+    const page = await visit('/index.html?a=1')
+    expect([page.status, page.headers.get('location')]).toEqual([307, '/?a=1'])
+  })
+
+  it('只有主 Worker 有的文件照常返回', async () => {
+    const response = await visit(context.mainOnly)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('main-only')
+  })
+
+  it('两边都没有的文件是不缓存的 404', async () => {
+    const response = await visit('/assets/missing.js')
+    expect(response.status).toBe(404)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('健康接口报告两个 Worker 的版本', async () => {
+    const response = await visit('/api/health', {
+      headers: { 'x-front-version': 'version=forged' },
+    })
+    const health = (await response.json()) as {
+      version: string
+      front: { version: string }
+      db: { status: string }
+    }
+    expect(health.front.version).toBe(health.version)
+    expect(health.db.status).toBe('up')
+    expect(response.headers.get('x-front-commit')).toBe(health.version)
+  })
+})
+
+describe('登录', () => {
+  it('未登录打开应用时跳到本站登录页，与直接访问主 Worker 相同', async () => {
+    const path = `/app/${user.slug}/usage`
+    const [viaFront, direct] = await Promise.all([
+      visit(path),
+      fetch(context.main.url + path, { redirect: 'manual' }),
+    ])
+    expect([viaFront.status, viaFront.headers.get('location')]).toEqual([307, '/login'])
+    expect([direct.status, direct.headers.get('location')]).toEqual([307, '/login'])
+  })
+
+  it('登录链接返回跳转与全部 Cookie，由浏览器自己跳转，之后能打开应用', async () => {
+    const target = await member()
+    const token = await createEmailVerificationToken(context.secret, target.email)
+    const response = await visit(
+      `/api/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent('/app')}`,
+    )
+    expect([response.status, response.headers.get('location')]).toEqual([302, '/app'])
+    expect(response.headers.getSetCookie().length).toBeGreaterThan(1)
+    const app = await visit(`/app/${target.slug}/usage`, {
+      headers: { cookie: cookieHeader(response) },
+    })
+    expect(app.status).toBe(200)
+    await app.body?.cancel()
+  })
+})
+
+describe('请求体', () => {
+  it.skipIf(
+    !templateConfig.billing.enabled || !templateConfig.billing.providers.includes('stripe'),
+  )('有效签名的支付回调原样到达并记录，改动一个字节就被拒绝', async () => {
+    const id = `evt_${newId()}`
+    // 多余的空格与非 ASCII 字符：正文重新编码过签名就对不上
+    const body = `{ "id":"${id}",  "object":"event","api_version":"2026-09-30.endive","created":1,"livemode":false,
+  "type":"customer.created","data":{"object":{"id":"cus_1","object":"customer","name":"测试 é"}} }`
+    const time = Math.floor(Date.now() / 1000)
+    const signature = createHmac('sha256', context.stripeSecret)
+      .update(`${time}.${body}`)
+      .digest('hex')
+    const deliver = (payload: string) =>
+      visit('/api/billing/webhooks/stripe', {
+        method: 'POST',
+        headers: { 'stripe-signature': `t=${time},v1=${signature}` },
+        body: payload,
+      })
+    expect((await deliver(body.replace('cus_1', 'cus_2'))).status).toBe(400)
+    expect((await deliver(body)).status).toBe(200)
+    expect(await sql`select 1 from webhook_event where provider_event_id = ${id}`).toHaveLength(1)
+  })
+
+  it('已登录的上传：申请、写入、确认、下载', async () => {
+    const post = (path: string, body: object, cookie = user.cookie) =>
+      visit(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: context.url, cookie },
+        body: JSON.stringify(body),
+      })
+    const bytes = randomBytes(64 * 1024)
+    const { workspaceId } = user
+    const declared = { workspaceId, mime: 'image/png', size: bytes.length }
+    expect((await post('/api/files/uploads', declared, '')).status).toBe(404)
+    const response = await post('/api/files/uploads', declared)
+    expect(response.status).toBe(200)
+    const upload = (await response.json()) as Record<string, unknown> & { uploadUrl: string }
+    const [bucket = '', ...key] = decodeURIComponent(new URL(upload.uploadUrl).pathname)
+      .slice(1)
+      .split('/')
+    // 浏览器直传的是真实 R2，本机没有这个接口：写进主 Worker 用的本地桶
+    const object = `${context.main.url}/cdn-cgi/local/explorer/api/r2/buckets/${bucket}/objects/${encodeURIComponent(key.join('/'))}`
+    const stored = await fetch(object, {
+      method: 'PUT',
+      headers: { 'content-type': 'image/png' },
+      body: bytes,
+    })
+    expect(stored.status, await stored.text()).toBe(200)
+    const [file] = await sql<
+      { id: string }[]
+    >`select id from file where workspace_id = ${workspaceId}`
+    const completed = await post(`/api/files/${file?.id}/complete`, { workspaceId })
+    expect(completed.status, await completed.text()).toBe(200)
+    expect(await sql`select status from file where id = ${file?.id ?? ''}`).toEqual([
+      { status: 'ready' },
+    ])
+    const download = await visit(`/api/files/${file?.id}?workspaceId=${workspaceId}`, {
+      headers: { cookie: user.cookie },
+    })
+    expect(download.status).toBe(302)
+    expect(new URL(download.headers.get('location') ?? '').pathname).toBe(
+      new URL(upload.uploadUrl).pathname,
+    )
+  })
+
+  it('8 MB 请求体的哈希、签名头与方法不变（故障用主 Worker）', async () => {
+    const body = randomBytes(8 * 1024 * 1024)
+    const response = await fetch(`${context.fault}/api/digest`, {
+      method: 'PUT',
+      headers: { 'x-signature': 'abc=' },
+      body,
+    })
+    expect(await response.json()).toEqual({
+      method: 'PUT',
+      size: body.length,
+      sha256: createHash('sha256').update(body).digest('hex'),
+      signature: 'abc=',
+    })
+  })
+})
+
+const finished = async () =>
+  ((await (await fetch(`${context.model}/state`)).json()) as { finished: number }).finished
+
+describe('流式对话与 WebSocket', () => {
+  it.skipIf(!templateConfig.ai.text.enabled)(
+    '回复边生成边到达；中途断开后仍写完并结算一次',
+    async () => {
+      const before = await finished()
+      const leave = new AbortController()
+      const response = await visit('/api/ai/chat', {
+        method: 'POST',
+        signal: leave.signal,
+        headers: { 'content-type': 'application/json', origin: context.url, cookie: user.cookie },
+        body: JSON.stringify({
+          slug: user.slug,
+          modelId,
+          message: { role: 'user', parts: [{ type: 'text', text: 'hello' }] },
+        }),
+      })
+      expect(response.status).toBe(200)
+      const conversation = response.headers.get('x-conversation-id') ?? ''
+      let received = ''
+      for await (const chunk of response.body?.pipeThrough(new TextDecoderStream()) ?? []) {
+        received += chunk
+        if (received.includes('word1')) break
+      }
+      expect(received).toContain('word1')
+      // 收到开头时模型还没写完：响应没有被攒成一整段
+      expect(await finished()).toBe(before)
+      leave.abort()
+      const reply = () => sql<{ id: string; status: string; parts: unknown }[]>`
+        select id, status, parts from ai_message
+        where conversation_id = ${conversation} and role = 'assistant'`
+      await expect
+        .poll(async () => (await reply())[0]?.status, { timeout: 15_000 })
+        .toBe('completed')
+      const [saved] = await reply()
+      expect(JSON.stringify(saved?.parts)).toContain(full.trim())
+      const ledger = await sql`select type from credit_ledger where ref_id = ${saved?.id ?? ''}`
+      expect(ledger).toEqual([{ type: 'consume' }])
+    },
+  )
+
+  it('访客断开会传给主 Worker（故障用主 Worker）', async () => {
+    const state = async () => (await fetch(`${context.fault}/api/stream/state`)).json()
+    const leave = new AbortController()
+    const response = await fetch(`${context.fault}/api/stream`, { signal: leave.signal })
+    const reader = response.body?.getReader()
+    expect(new TextDecoder().decode((await reader?.read())?.value)).toContain('tick')
+    expect(await state()).toEqual({ aborted: false })
+    leave.abort()
+    await expect.poll(state).toEqual({ aborted: true })
+  })
+
+  it.skipIf(!('agents' in templateConfig.plugins))(
+    '登录后的 WebSocket 能收发消息，重连后内容还在；未登录不能连接',
+    async () => {
+      const id = newId()
+      await sql`insert into ai_conversation (id,workspace_id,user_id,title,model_key,kind,agent_id)
+        values (${id},${user.workspaceId},${user.userId},'Front',${modelKey},'agent','assistant')`
+      const path = `/agents/agent-conversation/${id}`
+      const refused = await new Promise<number | undefined>((done, reject) => {
+        httpRequest(new URL(path, context.url), {
+          headers: {
+            connection: 'Upgrade',
+            upgrade: 'websocket',
+            'sec-websocket-version': '13',
+            'sec-websocket-key': randomBytes(16).toString('base64'),
+          },
+        })
+          .on('response', (response) => {
+            response.resume()
+            done(response.statusCode)
+          })
+          .on('upgrade', (_, socket) => {
+            socket.destroy()
+            done(101)
+          })
+          .on('error', reject)
+          .end()
+      })
+      expect(refused).toBe(401)
+
+      const connect = async () => {
+        // Node 的 WebSocket 支持第二个参数带请求头，DOM 类型里没有
+        const socket = new WebSocket(new URL(path, context.url.replace('http', 'ws')), {
+          headers: { cookie: user.cookie, origin: context.url },
+        } as unknown as string[])
+        const state = { text: '' }
+        socket.addEventListener('message', ({ data }) => {
+          state.text += data
+        })
+        await new Promise((done, reject) => {
+          socket.addEventListener('open', done, { once: true })
+          socket.addEventListener('error', reject, { once: true })
+        })
+        return { socket, state }
+      }
+      const first = await connect()
+      const message = {
+        id: newId(),
+        role: 'user',
+        parts: [{ type: 'text', text: 'over the socket' }],
+      }
+      first.socket.send(
+        JSON.stringify({
+          type: 'cf_agent_use_chat_request',
+          id: newId(),
+          init: { method: 'POST', body: JSON.stringify({ messages: [message] }) },
+        }),
+      )
+      await expect.poll(() => first.state.text, { timeout: 15_000 }).toContain('word14')
+      await expect
+        .poll(() => sql`select status from ai_agent_turn where conversation_id = ${id}`, {
+          timeout: 10_000,
+        })
+        .toEqual([{ status: 'completed' }])
+      first.socket.close()
+      const second = await connect()
+      const history = await visit(`${path}/get-messages`, { headers: { cookie: user.cookie } })
+      expect(await history.text()).toContain('over the socket')
+      second.socket.close()
+    },
+  )
+})
+
+it('分享卡片：两次返回同样的图片，字体取自主 Worker 自己的静态文件', async () => {
+  const admin = await member()
+  await sql`update "user" set role = 'admin' where id = ${admin.userId}`
+  const created = await visit('/api/dev/share-cards', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: context.url, cookie: admin.cookie },
+    body: JSON.stringify({ action: 'create' }),
+  })
+  expect(created.status).toBe(200)
+  const { page } = (await created.json()) as { page: string }
+  const share = await visit(page)
+  expect(share.status).toBe(200)
+  const html = await share.text()
+  const image = html.match(/property="og:image" content="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
+  expect(new URL(image ?? '').origin).toBe(context.url)
+  const card = async () => {
+    const response = await visit(image ?? '')
+    expect([response.status, response.headers.get('content-type')]).toEqual([200, 'image/png'])
+    return Buffer.from(await response.arrayBuffer())
+  }
+  const body = await card()
+  expect([body.readUInt32BE(16), body.readUInt32BE(20)]).toEqual([1200, 630])
+  expect((await card()).equals(body)).toBe(true)
+})
+
+describe('主 Worker 故障', () => {
+  it('绑定调用抛错：动态请求是带编号、不缓存的 503，首页照常', async () => {
+    const response = await fetch(`${context.fault}/api/throw`)
+    expect(response.status).toBe(503)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('x-request-id')).toMatch(UUID)
+    expect(await response.text()).toBe('Service Unavailable')
+    const home = await fetch(context.fault)
+    expect(home.status).toBe(200)
+    await home.body?.cancel()
+  })
+
+  it('主 Worker 自己返回的 503 原样透传', async () => {
+    const response = await fetch(`${context.fault}/api/busy`)
+    expect(response.status).toBe(503)
+    expect(await response.text()).toBe('busy')
+    expect(response.headers.get('retry-after')).toBe('7')
+    expect(response.headers.get('cache-control')).toBe('private')
+    expect(response.headers.getSetCookie()).toEqual(['a=1; Path=/', 'b=2; Path=/; HttpOnly'])
+  })
+
+  // 放最后：之后的用例没有主 Worker 可用
+  it('停掉主 Worker 进程后首页仍是 200', async () => {
+    process.kill(-context.main.pid, 'SIGKILL')
+    await expect
+      .poll(() =>
+        fetch(context.main.url).then(
+          () => 'up',
+          () => 'down',
+        ),
+      )
+      .toBe('down')
+    const home = await visit('/')
+    expect(home.status).toBe(200)
+    expect(await home.text()).toContain('<html')
+  })
+})

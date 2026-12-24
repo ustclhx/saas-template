@@ -17,5 +17,5 @@
     "e2e/staging-acceptance/fault-local-media.ts",
     "src/version.d.ts"
   ],
-  "exclude": ["test/global-setup.ts"]
+  "exclude": ["test/global-setup.ts", "test/front"]
 }
