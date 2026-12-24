@@ -9,6 +9,14 @@
 - **WHEN** 探活请求 Cloudflare health 且数据库可达
 - **THEN** 返回 200，包含 db.latencyMs 与 version
 
+#### Scenario: 确认域名由前置处理
+- **WHEN** 健康请求经前置 Worker 到达，包括主 Worker 返回任何状态、转发主 Worker 失败，或前置自己跳转
+- **THEN** 响应带 `x-front-commit` 头，值只有前置的构建提交，并覆盖访客、主 Worker 或项目钩子给出的同名值；响应为 `cache-control: no-store`
+
+#### Scenario: 前置自身出错
+- **WHEN** 健康请求经前置 Worker 到达，前置自己出错并返回 500，例如项目闸门抛错
+- **THEN** 响应不带 `x-front-commit`，并为 `cache-control: no-store`，发布流程据此先修前置
+
 #### Scenario: 数据库不可达
 - **WHEN** 数据库连接失败或超过 5 秒探测上限
 - **THEN** 返回 503 并标明数据库不可用，不泄露连接串或主机名

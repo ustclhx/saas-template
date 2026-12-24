@@ -9,11 +9,16 @@ import {
   withStaticSecurityHeaders,
 } from '../security-headers.ts'
 import { staticAsset } from '../server/cloudflare/assets.ts'
-import { FRONT_VERSION_HEADER, formatFrontVersion } from '../server/front-version.ts'
+import {
+  FRONT_COMMIT_HEADER,
+  FRONT_VERSION_HEADER,
+  formatFrontVersion,
+} from '../server/front-version.ts'
 import { isStaticFile } from '../server/static-files.ts'
 import type { ProjectGateResult } from './contract.ts'
 import { logFailure } from './error-log.ts'
 import { finalizeResponse, gateProjectRequest, type ProjectFrontEnv } from './project.ts'
+import { withResponseHeaders } from './response.ts'
 
 /** 构建时注入（scripts/build-front.ts） */
 declare const __FRONT_SECURITY__: FrontSecurity
@@ -23,9 +28,15 @@ export default {
     // 总是新生成并覆盖访客传来的 x-request-id：可被伪造，且会混入他人的检索结果
     const { requestId, cfRay } = createCloudflareRequestMetadata(request)
     return withLogContext({ requestId, cfRay }, async () => {
-      const response = await respond(request, env, requestId)
+      const { response, toMain } = await respond(request, env, requestId)
       // WebSocket 升级不能重新构造，原样返回
       if (response.status === 101) return response
+      const final = await finalized(response)
+      // 5xx 只有原本就出自主 Worker 时才不算前置的错；项目钩子改出来的也算前置的
+      return identified(request, final, final.status >= 500 && !(toMain && response.status >= 500))
+    })
+
+    async function finalized(response: Response) {
       try {
         return await finalizeResponse(request, response, {
           env,
@@ -37,11 +48,28 @@ export default {
         logFailure('front.finalize_failed', error)
         return response
       }
-    })
+    }
   },
 } satisfies ExportedHandler<ProjectFrontEnv>
 
-async function respond(request: Request, env: ProjectFrontEnv, requestId: string) {
+/**
+ * 健康接口的响应带上前置的提交，最后才写：覆盖主 Worker、项目钩子或访客带来的同名值。主 Worker 返回任何状态、转发失败、前置跳转时都带；
+ * 前置自己出错（`ownFailure`）时不带，发布脚本据此先修前置。一律不缓存，免得旧标识被重放。
+ */
+function identified(request: Request, response: Response, ownFailure: boolean): Response {
+  if (new URL(request.url).pathname !== '/api/health') return response
+  const result = withResponseHeaders(response, { 'cache-control': 'no-store' })
+  if (ownFailure) result.headers.delete(FRONT_COMMIT_HEADER)
+  else result.headers.set(FRONT_COMMIT_HEADER, __APP_VERSION__)
+  return result
+}
+
+/** `toMain` 表示响应来自主 Worker，或是转发主 Worker 失败 */
+async function respond(
+  request: Request,
+  env: ProjectFrontEnv,
+  requestId: string,
+): Promise<{ response: Response; toMain: boolean }> {
   const security = { ...__FRONT_SECURITY__, https: new URL(request.url).protocol === 'https:' }
   let gated: ProjectGateResult
   try {
@@ -50,7 +78,7 @@ async function respond(request: Request, env: ProjectFrontEnv, requestId: string
     if (!isStaticFile(request)) gated = await gateProjectRequest(request, env)
   } catch (error) {
     logFailure('front.gate_failed', error)
-    return failure(500, 'Internal Server Error')
+    return { response: failure(500, 'Internal Server Error'), toMain: false }
   }
   try {
     // 闸门的响应或命中的静态文件；null 表示交给主 Worker
@@ -59,19 +87,19 @@ async function respond(request: Request, env: ProjectFrontEnv, requestId: string
     if (found) {
       const response = await withStaticSecurityHeaders(found, security)
       response.headers.set('x-request-id', requestId)
-      return response
+      return { response, toMain: false }
     }
   } catch (error) {
     // 闸门给的响应无法加安全头时算闸门的错
     logFailure(gated instanceof Response ? 'front.gate_failed' : 'front.static_failed', error)
-    return failure(500, 'Internal Server Error')
+    return { response: failure(500, 'Internal Server Error'), toMain: false }
   }
   try {
-    return await env.MAIN.fetch(forwarded(request, env, requestId))
+    return { response: await env.MAIN.fetch(forwarded(request, env, requestId)), toMain: true }
   } catch (error) {
     // 主 Worker 自己会处理业务异常；走到这里说明它没能启动或被平台中止
     logFailure('front.main_unavailable', error)
-    return failure(503, 'Service Unavailable')
+    return { response: failure(503, 'Service Unavailable'), toMain: true }
   }
 
   function failure(status: number, text: string) {

@@ -13,6 +13,7 @@ import {
   newUser,
   type Sql,
   send,
+  shownBalance,
   startChat,
   workspace,
 } from './agents/helpers.ts'
@@ -131,6 +132,8 @@ test('agent instances write back async task results without a new turn', async (
       // 轮次结束 5 秒后实例第一次轮询，任务仍在运行，按退避继续；之后再模拟媒体 Workflow 完成任务
       await page.waitForTimeout(7_000)
       expect((await toolOutput())?.status).toBe('pending')
+      // 任务的积分变化发生在轮次之外：用补发 10 积分模拟，写回结果后页面余额应随之更新
+      await fixture.credit(workspaceId, 10)
       const before = await ledger()
       const fileId = newId()
       await sql`update ai_task set status = 'succeeded', finished_at = now(),
@@ -152,6 +155,7 @@ test('agent instances write back async task results without a new turn', async (
       expect(await turns()).toEqual([{ status: 'completed', credits_charged: 4 }])
       expect(await ledger()).toEqual(before)
       summary.ledgerUnchanged = true
+      await expect.poll(() => shownBalance(page)).toBe(106)
       // 消息由水合后的客户端向实例读取，先等水合（dev 冷加载模块可超过断言默认的 5 秒）
       await page.reload({ waitUntil: 'domcontentloaded' })
       await hydrated(page)

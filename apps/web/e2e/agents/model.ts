@@ -12,6 +12,8 @@ export const DENY = 'Deny the fixture note'
 export const STOP = 'Stop the long reply'
 export const RESUME = 'Resume the long reply'
 export const ASYNC = 'Submit the fixture task'
+/** 不调用工具的单步回复：先流出一段，停 5 秒再结束，用例据此在结束前锁住结算 */
+export const SINGLE_STEP = 'Answer in a single step'
 export const SUBMITTED = 'The fixture task was submitted.'
 export const PARTIAL = 'The reply is still streaming.'
 export const TAIL = 'The reply finished after reconnect.'
@@ -42,14 +44,14 @@ function currentTurn(prompt: CallOptions['prompt']) {
   return { text, results }
 }
 
-function pause(signal?: AbortSignal) {
+function pause(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve) => {
     function done() {
       clearTimeout(timer)
       signal?.removeEventListener('abort', done)
       resolve()
     }
-    const timer = setTimeout(done, 30_000)
+    const timer = setTimeout(done, ms)
     if (signal?.aborted) done()
     else signal?.addEventListener('abort', done, { once: true })
   })
@@ -79,7 +81,7 @@ export const model: Model = {
     const reply = (() => {
       if (text === MULTI_STEP) return 'Both workspace tools returned results.'
       if (text === ASYNC) return SUBMITTED
-      if (text === STOP || text === RESUME) return PARTIAL
+      if (text === STOP || text === RESUME || text === SINGLE_STEP) return PARTIAL
       const output = results.at(-1)?.output
       // AI SDK 在供应商调用边界把拒绝结果转为 error-text。
       if (output?.type === 'error-text' && output.value === 'Tool call execution denied.')
@@ -102,8 +104,8 @@ export const model: Model = {
         } else {
           controller.enqueue({ type: 'text-start', id: 'reply' })
           controller.enqueue({ type: 'text-delta', id: 'reply', delta: reply })
-          if (text === STOP || text === RESUME) {
-            await pause(abortSignal)
+          if (text === STOP || text === RESUME || text === SINGLE_STEP) {
+            await pause(text === SINGLE_STEP ? 5_000 : 30_000, abortSignal)
             if (abortSignal?.aborted) return
             controller.enqueue({ type: 'text-delta', id: 'reply', delta: ` ${TAIL}` })
           }

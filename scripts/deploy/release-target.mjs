@@ -1,0 +1,269 @@
+/**
+ * 前置 Worker 发布：读出目标提交要部署什么、公开域名现在归谁，由此决定部署顺序（openspec add-front-worker design §5）。
+ * 只读，不改任何东西。中断后重跑时按当时的归属重新决定，不另存进度。
+ *
+ * | 控制面与探测 | 顺序 |
+ * |---|---|
+ * | 主 Worker 不存在，或配置里的域名都没有归属 | first：主 Worker → 前置 |
+ * | 任一域名仍归主 Worker（含只切了一部分） | switch：前置 → 逐域证明 → 主 Worker |
+ * | 域名全归前置且启用，每个域名都能证明由前置处理 | daily：主 Worker → 前置 |
+ * | 其余：有域名停用、证明不了，或部分归前置、部分没有归属 | repair：前置 → 逐域证明 → 主 Worker |
+ * | 目标提交没有 wrangler.front.jsonc（旧结构） | legacy：只部署 web，由它取回域名 |
+ *
+ * 旧主 Worker 自己能处理闸门与静态页，新主 Worker 不能直接面对访客，所以前置没有接住全部域名之前不更新主 Worker。
+ * 必须在部署前核对归属：wrangler 在流水线里会直接接管归别的 Worker 的域名、覆盖同名 DNS 记录
+ * （wrangler 4.146.0 源码 publishCustomDomains，非交互时 override_existing_origin 与 override_existing_dns_record 均为 true）。
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseJsonc } from '../production/check-wrangler-envs.mjs'
+import { CloudflareApiError } from './cloudflare-api.mjs'
+import { envSection, namingFromWorker } from './resources-lib.mjs'
+
+const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
+const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
+
+/** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/server/front-version.ts 一致。 */
+export const FRONT_COMMIT_HEADER = 'x-front-commit'
+
+/** 能说明白的发布问题。文字只由固定内容、公开域名和配置里的名称组成，可以直接写进日志。 */
+export class ReleaseBlocked extends Error {
+  constructor(problems) {
+    super([problems].flat().join('\n'))
+    this.name = 'ReleaseBlocked'
+    this.problems = [problems].flat()
+  }
+}
+
+const customRoutes = (routes) =>
+  (routes ?? []).filter((route) => route?.custom_domain === true && route.pattern)
+
+export const customDomains = (routes) =>
+  customRoutes(routes).map((route) => route.pattern.toLowerCase())
+
+const isCommit = (value) => /^[0-9a-f]{40}$/.test(value ?? '')
+/** 日志只写格式正确的提交，其余一律不回显 */
+export const commitText = (value) => (isCommit(value) ? value : '（没有或格式不对）')
+
+/** 错误写进日志前的统一出口：只有自己拼的文字原样输出，其他异常正文可能含主机名或凭据，不转发。 */
+export const errorText = (cause) =>
+  cause instanceof ReleaseBlocked || cause instanceof CloudflareApiError
+    ? cause.message
+    : `读取或执行出错${/^E[A-Z]+$/.test(cause?.code ?? '') ? `（${cause.code}）` : ''}`
+
+/** 读 JSON 文件；解析异常会带原文片段，换成固定文字。 */
+export function readJson(path, label) {
+  if (!existsSync(path)) throw new ReleaseBlocked(`找不到 ${label}`)
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    throw new ReleaseBlocked(`${label} 不是合法 JSON`)
+  }
+}
+
+/** 主 Worker 配置里会让它直接对外的写法；`inherited` 为顶层配置，这几项都会从顶层继承。 */
+export function mainEntries(config, inherited = {}) {
+  const value = (key) => config[key] ?? inherited[key]
+  const problems = []
+  if (value('route') || value('routes')?.length)
+    problems.push(`不能有 route 或 routes：部署时会把域名从前置抢回去，移到 ${FRONT_CONFIG}`)
+  for (const key of ['workers_dev', 'preview_urls'])
+    if (value(key) !== false) problems.push(`要写明 "${key}": false，主 Worker 只能经前置访问`)
+  return problems
+}
+
+/** 配置里的完整路由声明（单数 route 与 routes 合在一起），用于逐条比较；对象按键名排序，不受书写顺序影响。 */
+export const routeList = (config) =>
+  [config.route, ...(config.routes ?? [])]
+    .filter(Boolean)
+    .map((route) =>
+      typeof route === 'string'
+        ? route
+        : JSON.stringify(
+            Object.fromEntries(Object.entries(route).sort(([a], [b]) => (a < b ? -1 : 1))),
+          ),
+    )
+
+/** 前置的路由只允许 { pattern, custom_domain: true }：普通路由、停用项与 Zone 选择项都不在发布前核对的范围内。 */
+const plainDomain = (route) =>
+  route?.custom_domain === true &&
+  typeof route.pattern === 'string' &&
+  Object.keys(route).length === 2
+
+/** 前置的 MAIN 是否指向主 Worker 的默认入口 */
+export const bindsMain = (config, name) => {
+  const binding = config.services?.find((item) => item.binding === 'MAIN')
+  return binding?.service === name && !binding.entrypoint
+}
+
+/** 路由规则是否覆盖某个域名（只看主机部分）：https://developers.cloudflare.com/workers/configuration/routing/routes/#matching-behavior */
+export function routeCovers(pattern, host) {
+  const target = String(pattern)
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split('/')[0]
+  const expression = target.split('*').map((part) => part.replace(/[.\\+?^${}()|[\]]/g, '\\$&'))
+  return new RegExp(`^${expression.join('.*')}$`).test(host)
+}
+
+/**
+ * 目标提交在该环境要部署的 Worker 与域名。主 Worker 取资源解析写出的 wrangler.deploy.json（Hyperdrive ID 已解析）。
+ * `toolsRoot` 为发布脚本自己的检出：旧提交里没有前置名称，从那里取，才能认出现在持有域名的前置。
+ */
+export function loadTarget({ root, environment, url, toolsRoot = root }) {
+  const deployConfig = join(root, 'apps', 'web', 'wrangler.deploy.json')
+  if (!existsSync(deployConfig))
+    throw new ReleaseBlocked(
+      '找不到 apps/web/wrangler.deploy.json：先运行 scripts/deploy/resources.mjs 解析部署资源',
+    )
+  const config = readJson(deployConfig, 'apps/web/wrangler.deploy.json')
+  const section = envSection(config, environment)
+  // routes 与 placement 会从顶层继承
+  const routes = section.routes ?? config.routes ?? []
+  const main = {
+    name: section.name,
+    domains: customDomains(routes),
+    routes: routeList({ route: section.route ?? config.route, routes }),
+    placement: section.placement ?? config.placement,
+    hyperdrive: (section.hyperdrive ?? []).map((item) => item.id),
+  }
+  const host = new URL(url).hostname
+  const front = readFront(root, environment)
+  if (!front) {
+    if (!main.domains.includes(host) && (main.domains.length || !host.endsWith('.workers.dev')))
+      throw new ReleaseBlocked(
+        `旧提交的 ${MAIN_CONFIG} env.${environment} 没有声明公开域名 ${host}，部署它拿不回域名：换一个声明了该域名的提交`,
+      )
+    const naming = namingFromWorker(main.name)
+    const current = readFront(toolsRoot, environment)
+    return {
+      structure: 'legacy',
+      host,
+      main,
+      front: { name: current?.name ?? `${naming.prefix}web-front${naming.suffix}` },
+      domains: main.domains,
+    }
+  }
+  const problems = mainEntries(section, config).map(
+    (text) => `${MAIN_CONFIG} env.${environment} ${text}`,
+  )
+  if (!bindsMain(front, main.name))
+    problems.push(
+      `${FRONT_CONFIG} env.${environment} 的 MAIN 绑定应指向 ${main.name} 的默认入口，不写 entrypoint`,
+    )
+  if (!front.plainRoutes)
+    problems.push(
+      `${FRONT_CONFIG} env.${environment} 的 routes 每条只能写 pattern 与 "custom_domain": true，也不能另写 route`,
+    )
+  if (!front.domains.includes(host))
+    problems.push(`${FRONT_CONFIG} env.${environment} 的 routes 没有公开域名 ${host}`)
+  if (problems.length) throw new ReleaseBlocked(problems)
+  return { structure: 'front', host, main, front, domains: front.domains }
+}
+
+function readFront(root, environment) {
+  const path = join(root, FRONT_CONFIG)
+  if (!existsSync(path)) return null
+  let config
+  try {
+    config = parseJsonc(readFileSync(path, 'utf8'))
+  } catch {
+    throw new ReleaseBlocked(`${FRONT_CONFIG} 不是合法 JSONC`)
+  }
+  const section = envSection(config, environment)
+  const routes = section.routes ?? config.routes ?? []
+  return {
+    name: section.name,
+    services: section.services,
+    plainRoutes: !(section.route ?? config.route) && routes.every(plainDomain),
+    routes: routeList({ routes }),
+    domains: customDomains(routes),
+  }
+}
+
+/** 顺序判定，见文件开头的表。`domains` 每项为 { owner: 'main' | 'front' | null, enabled, proven }。 */
+export function releaseOrder({ mainExists, domains }) {
+  if (!mainExists || domains.every((item) => !item.owner)) return 'first'
+  if (domains.some((item) => item.owner === 'main')) return 'switch'
+  return domains.every((item) => item.owner === 'front' && item.enabled && item.proven)
+    ? 'daily'
+    : 'repair'
+}
+
+const ADDRESS_RECORDS = ['A', 'AAAA', 'CNAME']
+export const routeText = (pattern) =>
+  /^[a-z0-9.*:/_-]{1,200}$/i.test(pattern) ? pattern : '（含特殊字符，未列出原文）'
+
+/**
+ * 读出每个公开域名现在归谁。以下情形抛 ReleaseBlocked：域名归别的 Worker、已有普通 DNS 记录、被路由截走；
+ * 前置还持有目标提交没有声明的域名；主 Worker 另有本次配置之外的入口。
+ * 只有还没有归属的域名才查 Zone 与 DNS 记录，所以日常发布的令牌不需要 Zone Read 与 DNS Read。
+ */
+export async function inspectDomains({ target, api }) {
+  const { main, front, structure } = target
+  const serving = structure === 'legacy' ? main.name : front.name
+  const problems = []
+  const domains = []
+  const zones = new Map()
+  const cover = (zoneId, host) => zones.set(zoneId, [...(zones.get(zoneId) ?? []), host])
+  for (const host of target.domains) {
+    const record = await api.workerDomain(host)
+    let owner = null
+    if (record?.service === main.name) owner = 'main'
+    else if (record?.service === front.name) owner = 'front'
+    domains.push({ host, owner, enabled: record?.enabled ?? false })
+    if (record) {
+      if (owner) cover(record.zoneId, host)
+      else
+        problems.push(
+          `域名 ${host} 现在归本项目以外的 Worker，已停止，没有接管。确认不再需要后在 Cloudflare 控制台解除绑定，或换一个域名`,
+        )
+      continue
+    }
+    const zoneId = await api.activeZone(host)
+    if (!zoneId) {
+      problems.push(
+        `在这个 Cloudflare 账号里找不到 ${host} 所在且已启用的 Zone：先添加域名并等它启用，或给令牌加上该 Zone 的 Zone Read`,
+      )
+      continue
+    }
+    const types = (await api.recordTypes(zoneId, host)).filter((type) =>
+      ADDRESS_RECORDS.includes(type),
+    )
+    if (types.length)
+      problems.push(
+        `域名 ${host} 已有普通 DNS 记录（${[...new Set(types)].join('、')}），继续部署会覆盖它，已停止。确认不再需要后先删掉该记录`,
+      )
+    else cover(zoneId, host)
+  }
+  const extra = async (name) =>
+    (await api.serviceDomains(name))
+      .map((item) => item.hostname)
+      .filter((host) => !target.domains.includes(host))
+  for (const host of await extra(front.name))
+    problems.push(
+      `域名 ${host} 现在归前置，但目标提交的域名配置里没有它，发布后它会留在旧版本上或失去归属：换一个声明了它的提交；确实不再使用时先在 Cloudflare 控制台解除绑定`,
+    )
+  if (structure === 'front')
+    for (const host of await extra(main.name))
+      problems.push(
+        `主 Worker 另有域名 ${host}，不在本次配置里：更新后访客会绕过前置，先加进 ${FRONT_CONFIG} 或解除绑定`,
+      )
+  for (const [zoneId, hosts] of zones)
+    for (const { pattern, script } of await api.zoneRoutes(zoneId)) {
+      if (!script || script === serving) continue
+      if (structure === 'front' && script === main.name) {
+        problems.push(
+          `路由 ${routeText(pattern)} 直接指向主 Worker：更新后访客会绕过前置，先处理它`,
+        )
+        continue
+      }
+      const covered = hosts.filter((host) => routeCovers(pattern, host))
+      if (covered.length)
+        problems.push(
+          `路由 ${routeText(pattern)} 与 ${covered.join('、')} 相交，指向的不是 ${serving}。路由优先于自定义域名，脚本无法确定哪些请求会被它截走，所以停止。这条路由可能属于别的项目：先弄清它的用途，再调整它的范围或本项目的域名`,
+        )
+    }
+  if (problems.length) throw new ReleaseBlocked(problems)
+  return domains
+}

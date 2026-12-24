@@ -135,7 +135,7 @@ psql "$NEON_APP_URL" -X -c 'select key from plan order by key'
 
 <!-- template-only:end -->
 
-以下为获准手动发布时的参考；日常发布走 §4 流水线。先将 `STAGING_URL` 设为本项目的实际 HTTPS URL。
+以下为获准手动发布时的参考；日常发布走 §4 流水线。先将 `STAGING_URL` 设为本项目的实际 HTTPS URL。web 的 `deploy:staging` 先跑完整的 `build`（含产物检查），有一项不通过就不发布。
 
 ```sh
 pnpm --filter @saas/jobs deploy:staging

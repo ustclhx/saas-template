@@ -119,7 +119,7 @@ W hyperdrive create saas-template-staging-cached --service-id <VPC_SERVICE_ID> \
 ```bash
 pnpm --dir apps/jobs exec wrangler queues create email-staging
 pnpm --filter @saas/jobs deploy:staging      # 先部署 jobs：web 的 Workflow 绑定指向 jobs-staging
-pnpm --filter @saas/web deploy:staging       # CLOUDFLARE_ENV=staging vite build && wrangler deploy
+pnpm --filter @saas/web deploy:staging       # 先跑完整构建（含产物检查），通过后再 wrangler deploy
 curl -s https://web-staging.saas-jobs.workers.dev/api/health   # 期望 200，db.status = up
 ```
 
