@@ -18,12 +18,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { CloudflareApiError } from './cloudflare-api.mjs'
+import { mainBindingProblem } from './front-binding.mjs'
 import { envSection, namingFromWorker } from './resources-lib.mjs'
 
-const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
-const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
+export const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
+export const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
 
-/** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/front/version-header.ts 一致。 */
+/** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/server/front-version.ts 一致。 */
 export const FRONT_COMMIT_HEADER = 'x-front-commit'
 
 /** 能说明白的发布问题。文字只由固定内容、公开域名和配置里的名称组成，可以直接写进日志。 */
@@ -36,7 +37,9 @@ export class ReleaseBlocked extends Error {
 }
 
 const customRoutes = (routes) =>
-  (routes ?? []).filter((route) => route?.custom_domain === true && route.pattern)
+  (routes ?? []).filter(
+    (route) => route?.custom_domain === true && route.pattern && typeof route.pattern === 'string',
+  )
 
 export const customDomains = (routes) =>
   customRoutes(routes).map((route) => route.pattern.toLowerCase())
@@ -61,14 +64,23 @@ export function readJson(path, label) {
   }
 }
 
-/** 主 Worker 配置里会让它直接对外的写法；`inherited` 为顶层配置，这几项都会从顶层继承。 */
+const NO_ROUTES = `部署时会把域名从前置抢回去，移到 ${FRONT_CONFIG}`
+
+/** 主 Worker 顶层不许出现路由字段，不看值：各环境会继承它，环境里写空字符串也盖不掉。 */
+export const topRoutes = (config) =>
+  ['route', 'routes']
+    .filter((key) => key in config)
+    .map((key) => `不能写 ${key}：各环境会继承它，${NO_ROUTES}`)
+
+/** 主 Worker 某个环境（或构建产物）里会让它直接对外的写法；`inherited` 为顶层配置，两个地址开关会从那里继承。 */
 export function mainEntries(config, inherited = {}) {
-  const value = (key) => config[key] ?? inherited[key]
   const problems = []
-  if (value('route') || value('routes')?.length)
-    problems.push(`不能有 route 或 routes：部署时会把域名从前置抢回去，移到 ${FRONT_CONFIG}`)
+  if ('route' in config) problems.push(`不能写 route：${NO_ROUTES}`)
+  if ('routes' in config && !(Array.isArray(config.routes) && config.routes.length === 0))
+    problems.push(`不能有 routes（只允许不写或空数组）：${NO_ROUTES}`)
   for (const key of ['workers_dev', 'preview_urls'])
-    if (value(key) !== false) problems.push(`要写明 "${key}": false，主 Worker 只能经前置访问`)
+    if ((config[key] ?? inherited[key]) !== false)
+      problems.push(`要写明 "${key}": false，主 Worker 只能经前置访问`)
   return problems
 }
 
@@ -90,10 +102,45 @@ const plainDomain = (route) =>
   typeof route.pattern === 'string' &&
   Object.keys(route).length === 2
 
-/** 前置的 MAIN 是否指向主 Worker 的默认入口 */
-export const bindsMain = (config, name) => {
-  const binding = config.services?.find((item) => item.binding === 'MAIN')
-  return binding?.service === name && !binding.entrypoint
+/** 不能真正上线的主机名：新项目的占位值与保留域名 */
+export const PLACEHOLDER_HOST = /(^|\.)(invalid|example|test|localhost)$/
+
+export const normalizeHost = (host) =>
+  String(host ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/, '')
+
+/** 该环境实际生效的路由条目，未整理。route 与 routes 都会从顶层继承；wrangler 忽略空的 route。 */
+export function effectiveRoutes(config, environment) {
+  const section = envSection(config, environment)
+  return [section.route || config.route || [], section.routes ?? config.routes ?? []].flat()
+}
+
+/**
+ * 公开域名的声明是否合格。发布脚本与生产域名检查共用，两边结论才一致；返回问题列表。
+ * 前置：每条都是自有域名，可以有多个，公开地址的主机必须在内。
+ * 旧结构（`legacy`，域名在 web 里）：只看自有域名，普通路由照旧放行。
+ */
+export function domainProblems({ routes, host, environment, legacy = false }) {
+  const where = `${legacy ? MAIN_CONFIG : FRONT_CONFIG} env.${environment} 的 routes`
+  const problems = []
+  if (!legacy && !routes.every(plainDomain))
+    problems.push(`${where} 每条只能写 pattern 与 "custom_domain": true，也不能另写 route`)
+  for (const { pattern } of customRoutes(routes)) {
+    const name = normalizeHost(pattern)
+    if (PLACEHOLDER_HOST.test(name)) problems.push(`${where} 里的 ${name} 是占位值，改成真实域名`)
+    else if (pattern !== name || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name))
+      problems.push(`${where} 里的 ${pattern} 要写成小写主机名，不带协议、端口、路径或末尾点`)
+  }
+  const domains = customDomains(routes)
+  // 旧结构没有自有域名时，公开地址可以是 workers.dev
+  const onWorkersDev = legacy && !domains.length && host?.endsWith('.workers.dev')
+  if (host && !domains.includes(host) && !onWorkersDev)
+    problems.push(
+      `${where} 没有公开域名 ${host}${legacy ? '，部署它拿不回域名：换一个声明了该域名的提交' : `：加上 { "pattern": "${host}", "custom_domain": true }`}`,
+    )
+  return problems
 }
 
 /** 路由规则是否覆盖某个域名（只看主机部分）：https://developers.cloudflare.com/workers/configuration/routing/routes/#matching-behavior */
@@ -118,22 +165,19 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
     )
   const config = readJson(deployConfig, 'apps/web/wrangler.deploy.json')
   const section = envSection(config, environment)
-  // routes 与 placement 会从顶层继承
-  const routes = section.routes ?? config.routes ?? []
+  const routes = effectiveRoutes(config, environment)
   const main = {
     name: section.name,
     domains: customDomains(routes),
-    routes: routeList({ route: section.route ?? config.route, routes }),
+    routes: routeList({ routes }),
     placement: section.placement ?? config.placement,
     hyperdrive: (section.hyperdrive ?? []).map((item) => item.id),
   }
   const host = new URL(url).hostname
   const front = readFront(root, environment)
   if (!front) {
-    if (!main.domains.includes(host) && (main.domains.length || !host.endsWith('.workers.dev')))
-      throw new ReleaseBlocked(
-        `旧提交的 ${MAIN_CONFIG} env.${environment} 没有声明公开域名 ${host}，部署它拿不回域名：换一个声明了该域名的提交`,
-      )
+    const problems = domainProblems({ routes, host, environment, legacy: true })
+    if (problems.length) throw new ReleaseBlocked(problems)
     const naming = namingFromWorker(main.name)
     const current = readFront(toolsRoot, environment)
     return {
@@ -144,24 +188,19 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
       domains: main.domains,
     }
   }
-  const problems = mainEntries(section, config).map(
-    (text) => `${MAIN_CONFIG} env.${environment} ${text}`,
-  )
-  if (!bindsMain(front, main.name))
-    problems.push(
-      `${FRONT_CONFIG} env.${environment} 的 MAIN 绑定应指向 ${main.name} 的默认入口，不写 entrypoint`,
-    )
-  if (!front.plainRoutes)
-    problems.push(
-      `${FRONT_CONFIG} env.${environment} 的 routes 每条只能写 pattern 与 "custom_domain": true，也不能另写 route`,
-    )
-  if (!front.domains.includes(host))
-    problems.push(`${FRONT_CONFIG} env.${environment} 的 routes 没有公开域名 ${host}`)
+  const binding = mainBindingProblem(front.services, main.name)
+  const problems = [
+    ...topRoutes(config).map((text) => `${MAIN_CONFIG} 顶层 ${text}`),
+    ...mainEntries(section, config).map((text) => `${MAIN_CONFIG} env.${environment} ${text}`),
+    ...(binding ? [`${FRONT_CONFIG} env.${environment} ${binding}`] : []),
+    ...domainProblems({ routes: front.declared, host, environment }),
+  ]
   if (problems.length) throw new ReleaseBlocked(problems)
   return { structure: 'front', host, main, front, domains: front.domains }
 }
 
-function readFront(root, environment) {
+/** 前置在该环境的名称、绑定与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为实际生效、未整理的路由条目。 */
+export function readFront(root, environment) {
   const path = join(root, FRONT_CONFIG)
   if (!existsSync(path)) return null
   let config
@@ -171,11 +210,11 @@ function readFront(root, environment) {
     throw new ReleaseBlocked(`${FRONT_CONFIG} 不是合法 JSONC`)
   }
   const section = envSection(config, environment)
-  const routes = section.routes ?? config.routes ?? []
+  const routes = effectiveRoutes(config, environment)
   return {
     name: section.name,
     services: section.services,
-    plainRoutes: !(section.route ?? config.route) && routes.every(plainDomain),
+    declared: routes,
     routes: routeList({ routes }),
     domains: customDomains(routes),
   }

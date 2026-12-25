@@ -15,6 +15,7 @@
         "!$TURBO_ROOT$/apps/jobs/.turbo",
         "!$TURBO_ROOT$/apps/jobs/.dev.vars",
         "$TURBO_ROOT$/scripts/production/check-wrangler-envs.*",
+        "$TURBO_ROOT$/scripts/deploy/front-binding.*",
         "$TURBO_ROOT$/scripts/sentry-node-maps.mjs",
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
@@ -35,6 +36,7 @@
         "$TURBO_DEFAULT$",
         // check-static-routing.ts 用它的 JSONC 解析读 wrangler.jsonc
         "$TURBO_ROOT$/scripts/production/check-wrangler-envs.*",
+        "$TURBO_ROOT$/scripts/deploy/front-binding.*",
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
@@ -45,7 +47,7 @@
         "$TURBO_EXTENDS$",
         "!dist/**/.dev.vars",
         ".content-collections/generated/**",
-        // Cloudflare 插件写出的部署配置；vite preview（链接图检查）读取它，缓存命中时也要恢复
+        // Cloudflare 插件写出的部署配置；vite preview 读取它，缓存命中时也要恢复
         ".wrangler/deploy/config.json"
       ]
     },

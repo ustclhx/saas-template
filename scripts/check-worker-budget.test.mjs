@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
@@ -14,6 +22,7 @@ import {
   PLATFORM_SIZE_KIB,
   parseWorkerBundle,
   readBudgets,
+  reportWorker,
   sourceGroup,
   summarizeProfile,
   WORKERS,
@@ -105,6 +114,56 @@ test('只有构建产物、没有源码与生成文件时也能测出体积与�
   assert.ok(existsSync(result.profileFile))
 })
 
+test('前置从 @saas/config 根入口导入时超出 20 KiB，并列出 zod；模板自己的前置通过', {
+  timeout: 120_000,
+}, async (t) => {
+  const { bundleFront } = await import('../apps/web/scripts/build-front.ts')
+  const web = fileURLToPath(new URL('../apps/web/', import.meta.url))
+  // 真实路径：macOS 的临时目录是符号链接，来源包按真实路径归类
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'worker-budget-front-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const config = 'node_modules/@saas/config'
+  mkdirSync(dirname(join(dir, config)), { recursive: true })
+  symlinkSync(join(web, config), join(dir, config))
+  const entry = join(dir, 'entry.ts')
+  writeFileSync(
+    entry,
+    `import { plausibleSite } from '@saas/config'
+import front from ${JSON.stringify(join(web, 'src/front/index.ts'))}
+export default { ...front, site: plausibleSite }
+`,
+  )
+  const check = async (name, source) => {
+    const outDir = join(dir, name)
+    mkdirSync(outDir)
+    await bundleFront({ security: {}, version: 'v', outfile: join(outDir, 'index.js') }, source)
+    writeFileSync(
+      join(outDir, 'wrangler.json'),
+      JSON.stringify({
+        name,
+        main: 'index.js',
+        no_bundle: true,
+        compatibility_date: '2026-01-01',
+        compatibility_flags: ['nodejs_compat'],
+      }),
+    )
+    const worker = { dir, config: join(name, 'wrangler.json'), script: null, outDir: name }
+    const bin = join(web, 'node_modules/.bin/wrangler')
+    const result = await measure(name, worker, outDir, { runs: 1, bin })
+    const lines = []
+    const out = { log: (line) => lines.push(line), error: (line) => lines.push(line) }
+    // 只看体积：启动耗时随本机负载波动，由构建后的 check:worker-budget 测
+    const passed = reportWorker(name, worker, result, { gzipKiB: 20, startupMs: 1000 }, { out })
+    return { passed, text: lines.join('\n') }
+  }
+  const heavy = await check('heavy', entry)
+  assert.equal(heavy.passed, false)
+  assert.match(heavy.text, /heavy gzip [\d.]+ KiB，超出上限 20 KiB/)
+  assert.match(heavy.text, /来源包汇总[\s\S]*· zod /)
+  const template = await check('template', join(web, 'src/front/index.ts'))
+  assert.equal(template.passed, true, template.text)
+})
+
 test('启动耗时取活跃时间（去掉 idle），并按脚本汇总自身耗时', () => {
   const profile = {
     nodes: [
@@ -174,11 +233,12 @@ test('超限说明写出当前值与上限，null 只查平台限制', () => {
 
 test('上限文件：仓库内的值有效，写错形状时报出是哪个 Worker', () => {
   const budgets = readBudgets()
-  for (const name of ['web', 'jobs']) assert.ok(budgets[name] === null || budgets[name].gzipKiB > 0)
+  for (const name of Object.keys(WORKERS))
+    assert.ok(budgets[name] === null || budgets[name].gzipKiB > 0)
   const dir = mkdtempSync(join(tmpdir(), 'worker-budget-'))
   const file = join(dir, 'budget.json')
-  writeFileSync(file, JSON.stringify({ web: null, jobs: { gzipKiB: 100 } }))
+  writeFileSync(file, JSON.stringify({ web: null, front: null, jobs: { gzipKiB: 100 } }))
   assert.throws(() => readBudgets(file), /jobs 应为 null/)
-  writeFileSync(file, JSON.stringify({ web: null, jobs: null }))
-  assert.deepEqual(readBudgets(file), { web: null, jobs: null })
+  writeFileSync(file, JSON.stringify({ web: null, front: null, jobs: null }))
+  assert.deepEqual(readBudgets(file), { web: null, front: null, jobs: null })
 })

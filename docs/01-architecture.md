@@ -81,7 +81,7 @@
 | 约束 | 影响与对策 |
 |---|---|
 | 需要 **Workers Paid 套餐** | 免费套餐 10ms CPU 无法承受密码哈希（scrypt）等操作；Paid 默认 30s CPU/请求（可调高） |
-| 打包体积上限（未压缩 64 MiB）与启动耗时上限（顶层代码 1 秒），见 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)（2026-12-18 核对） | 控制依赖；重型逻辑放 `apps/jobs`；选库前确认 edge 兼容；合并前由 `pnpm check:worker-budget` 按 `scripts/worker-budget.json` 检查两个 Worker 的 gzip 体积与本机启动耗时（[CI 规范](ci.md) §3） |
+| 打包体积上限（未压缩 64 MiB）与启动耗时上限（顶层代码 1 秒），见 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)（2026-12-18 核对） | 控制依赖；重型逻辑放 `apps/jobs`；选库前确认 edge 兼容；合并前由 `pnpm check:worker-budget` 按 `scripts/worker-budget.json` 检查主 Worker、前置与 jobs 三个 Worker 的 gzip 体积与本机启动耗时（[CI 规范](ci.md) §3） |
 | 无原生 Node 模块 | 不用 sharp / bcrypt(native) / canvas；图片处理用 Cloudflare Images 或服务商 |
 | 需开启 `nodejs_compat` | postgres.js、Better Auth 依赖部分 Node API |
 | **DB 客户端不能跨请求复用** | 每个请求创建 Drizzle 实例（Hyperdrive 负责真正的连接池） |

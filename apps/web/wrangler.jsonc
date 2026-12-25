@@ -1,17 +1,18 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "web",
-  // 自定义入口：先校验环境变量，再交给 TanStack Start（src/server.ts）
+  // 主 Worker：只处理前置 Worker（wrangler.front.jsonc）转来的请求，先校验环境变量，再交给 TanStack Start（src/server.ts）
   "main": "./src/server.ts",
   // 静态文件与 Worker 的分工（scripts/check-static-routing.ts 在构建后核对每个文件的归属）：
-  // - 列在 run_worker_first 里的先到 Worker（src/server.ts）：预渲染 HTML 要补安全头并过项目闸门；站点图标与 .txt、.xml
+  // 两份配置用同一组规则：访客的请求先由前置按它分流，前置没有的文件再到这里按同样的规则查一次。
+  // - 列在 run_worker_first 里的先到 Worker：预渲染 HTML 要补安全头并过项目闸门；站点图标与 .txt、.xml
   //   可能按域名改写，也要让服务端统计看到；路径里用 %2x–%7x 转义 ASCII 字符的写法（如 /about%2Ehtml）同样，
   //   否则静态层会先 307 到真实地址；
   // - src/server/static-files.ts 登记的（/assets/、/og/、/fonts/share-card/）不列在这里：文件存在由静态层直接返回，
   //   不经 Worker（目录里的 .html、.txt、.xml 与带转义的地址碰到上一条，仍先到 Worker，内容与缓存不变）；
   // - 其余地址没有对应的文件，都到 Worker；静态文件缺失时在那里得到不缓存的 404。
   // 不要写 "/*" 加 "!/assets/*"：被排除的路径不论文件在不在都归静态层，_headers 又只按路径生效，404 会带上一年缓存，
-  // 发版瞬间取不到的脚本会被浏览器记住一年。本地开发仍是整站先到 Worker（vite.config.ts 的 devWorkerFirst）。
+  // 发版瞬间取不到的脚本会被浏览器记住一年。本地开发不用这些规则（vite.config.ts）。
   // html_handling 必须为 none：默认值会让静态层把 /about 直接对应到 about.html，绕过 Worker；对应关系在 server/cloudflare/assets.ts。
   // https://developers.cloudflare.com/workers/static-assets/routing/worker-script/ 与
   // https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/#requests-for-missing-assets （2026-12-24 核对）
@@ -103,6 +104,8 @@
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
     "R2_FILES_BUCKET": "files"
   },
+  // 每个环境都没有 routes 和公开地址：访客只经前置（wrangler.front.jsonc）进来，域名写在那里。
+  // placement 每个环境都要写明，不放置写 { "mode": "off" }；由 scripts/production/check-front-worker.mjs 检查。
   // hyperdrive / workflows / queues / kv_namespaces / ratelimits / vars 不会从顶层继承，每个环境都要重新声明。
   "env": {
     // 预发（只有模板与保留预发的项目有；新生成的项目不带）：认证使用独立 KV、限流命名空间和官方 Turnstile 测试 key。
@@ -110,6 +113,10 @@
     // 构建时用 CLOUDFLARE_ENV=staging 选择该环境（见 package.json 的 deploy:staging）。
     "staging": {
       "name": "web-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // 切换到前置时先不放置，静态与转发核对通过后再单独打开（add-front-worker 任务 5.3、5.4）
+      "placement": { "mode": "off" },
       "ai": { "binding": "AI" },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-staging" }],
@@ -174,7 +181,8 @@
       "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } },
       "workers_dev": false,
       "preview_urls": false,
-      "routes": [{ "pattern": "app.ezarouter.cc", "custom_domain": true }],
+      // 占位值：合并前放行，发布前拦住。按数据库所在地区从 scripts/deploy/placement-regions.json 取实测过的地区填上。
+      "placement": { "region": "configure:database-region" },
       "ai": { "binding": "AI" },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-production" }],

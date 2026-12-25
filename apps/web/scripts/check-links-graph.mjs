@@ -1,5 +1,5 @@
 // 构建后链接图检查的纯函数部分（openspec seo-internal-linking design 决策 2、3，tasks 4.1–4.3）。
-// HTML 解析、配置合并与规则判断都在这里，便于用固定夹具单测；启动 preview 与抓取由 check-links.mjs 负责。
+// HTML 解析、配置合并与规则判断都在这里，便于用固定夹具单测；启动本机站点与抓取由 check-links.mjs 负责。
 // 只解析 `<a href>`：按钮、onclick 与脚本跳转不进入链接图（spec「只有真实链接计入链接图」）。
 // 默认值、禁用词与配置合并只在 packages/config 维护一份：template.config.ts 已经过 defineTemplateConfig 解析，
 // 这里再经 resolveSeoLinking 补全（对已解析的配置结果不变），衍生项目旧配置缺字段时同样取默认值。
@@ -244,7 +244,7 @@ export function normalizePath(pathname, search = '') {
 }
 
 /**
- * 把 href 解析为站内路径或站外地址。`internalHosts` 为本站地址（preview 地址、站点地图与 app.url 的 host）。
+ * 把 href 解析为站内路径或站外地址。`internalHosts` 为本站地址（本机站点地址、站点地图与 app.url 的 host）。
  * 返回 null 表示不是可抓取的链接（mailto、tel、javascript、纯锚点）。
  */
 export function classifyHref(href, pageUrl, internalHosts) {
@@ -286,8 +286,8 @@ function delocalize(path, prefixes) {
 /**
  * 链接图的抓取计划（docs/seo-internal-linking.md「多站点」）。`localize(locale)` 返回该语言首页的 path，
  * 须与路由的语言前缀一致（check-links.mjs 用 Paraglide 运行时的 localizeUrl，路由前缀不是语言 id 本身时也正确）。
- * - 没有站点声明 `previewHost`（模板默认）：整个 preview 为一张图，种子含全部语言首页；
- * - 否则每个声明了 `previewHost` 的站点各成一张图：以 `<previewHost>:<preview 端口>` 访问，种子只含该站点语言的首页，
+ * - 没有站点声明 `previewHost`（模板默认）：整个站点为一张图，种子含全部语言首页；
+ * - 否则每个声明了 `previewHost` 的站点各成一张图：以 `<previewHost>:<本机站点端口>` 访问，种子只含该站点语言的首页，
  *   其他站点的主机不算站内（指向它们的链接不跟随、不并入本图）。
  * `localePrefixes` 是全部语言首页的首段（如 `zh`），钱页统计据此去掉语言前缀。
  * `defaultLocale` 为该图以无前缀地址服务的语言（单站点为 i18n.defaultLocale；多站点为站点默认语言，见

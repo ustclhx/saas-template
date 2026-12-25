@@ -423,7 +423,7 @@ pnpm --filter @saas/web exec vitest run --project unit src/features/share-cards 
 pnpm --filter @saas/storage test
 pnpm --filter @saas/web test:e2e share-cards.spec.ts
 pnpm --filter @saas/web build        # 含首页包检查：首页服务端与客户端闭包中不得出现渲染器、satori、resvg 与字体
-pnpm check:worker-budget             # 先 pnpm build；web 与 jobs 的 gzip 体积、本机启动耗时与上限
+pnpm check:worker-budget             # 先 pnpm build；web、front 与 jobs 的 gzip 体积、本机启动耗时与上限
 ```
 
 `pnpm --filter @saas/storage test` 的对象存储集成用例使用本地 R2 / KV 模拟，不需要外部凭据；

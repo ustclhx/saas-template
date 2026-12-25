@@ -1,4 +1,4 @@
-// Worker 服务端预算（docs/ci.md §3）：web、jobs 两个 Worker 的生产构建产物 gzip 体积与本机启动耗时上限。
+// Worker 服务端预算（docs/ci.md §3）：web、front、jobs 三个 Worker 的生产构建产物 gzip 体积与本机启动耗时上限。
 // 先用 `pnpm build` 的产物 `wrangler deploy --dry-run --outfile` 打出与上传内容相同的包（不从源码重新打包），
 // 再用官方的 `wrangler check startup --worker` 在本机 workerd 里执行入口模块的顶层代码并记录 CPU 剖析；
 // 体积与启动耗时按 wrangler 的同一算法从包与剖析文件算出。
@@ -18,7 +18,7 @@ export const PLATFORM_SIZE_KIB = 64 * 1024
 export const PLATFORM_STARTUP_MS = 1000
 
 /**
- * 两个 Worker 的构建产物：web 用 Vite 生成的部署配置（已打包，no_bundle）；jobs 用 `wrangler deploy --outdir dist`
+ * 各 Worker 的构建产物：web 用 Vite 生成的部署配置、front（前置）用 scripts/build-front.ts 写出的部署配置（都已打包，no_bundle）；jobs 用 `wrangler deploy --outdir dist`
  * 打好的 dist/index.js 加 --no-bundle，不从源码重新打包（构建缓存命中的干净工作区没有插件生成文件，重新打包会失败）。
  * outDir 是产物目录，其中的 JS 与同名 .map 用于按来源包汇总（上传包里不带 source map）。
  */
@@ -28,6 +28,12 @@ export const WORKERS = {
     config: 'dist/server/wrangler.json',
     script: null,
     outDir: 'dist/server',
+  },
+  front: {
+    dir: 'apps/web',
+    config: 'dist/front/wrangler.json',
+    script: null,
+    outDir: 'dist/front',
   },
   jobs: { dir: 'apps/jobs', config: null, script: 'dist/index.js', outDir: 'dist' },
 }
@@ -311,6 +317,23 @@ function explainStartup(name, { profile, profileFile }, log) {
   )
 }
 
+/** 打印一个 Worker 的实测值；超限（或 report）时列出最大的模块、来源包与启动耗时。返回是否通过。 */
+export function reportWorker(name, worker, result, budget, { report = false, out = console } = {}) {
+  out.log(
+    `${name}：gzip ${result.gzipKiB.toFixed(2)} KiB${budget ? ` / 上限 ${budget.gzipKiB} KiB` : ''}，` +
+      `未压缩 ${result.sizeKiB.toFixed(2)} KiB / 平台上限 ${PLATFORM_SIZE_KIB} KiB；` +
+      `本机启动 ${result.startupMs.toFixed(1)} ms${budget ? ` / 上限 ${budget.startupMs} ms` : ''}` +
+      `（${result.startupRuns.length} 次取最小，各次 ${result.startupRuns.map((ms) => ms.toFixed(1)).join(' / ')} ms）`,
+  )
+  const failures = budgetFailures(name, result, budget)
+  for (const { message } of failures) out.error(`Worker 预算检查失败：${message}`)
+  const log = failures.length > 0 ? out.error : out.log
+  if (report || failures.some(({ kind }) => kind === 'size'))
+    explainSize(name, result.sizes, resolve(root, worker.dir, worker.outDir), log)
+  if (report || failures.some(({ kind }) => kind === 'startup')) explainStartup(name, result, log)
+  return failures.length === 0
+}
+
 if (isMain(import.meta.url)) {
   const report = process.argv.includes('--report')
   const budgets = readBudgets()
@@ -319,21 +342,7 @@ if (isMain(import.meta.url)) {
   let failed = false
   for (const [name, worker] of Object.entries(WORKERS)) {
     const result = await measure(name, worker, outDir)
-    const budget = budgets[name]
-    console.log(
-      `${name}：gzip ${result.gzipKiB.toFixed(2)} KiB${budget ? ` / 上限 ${budget.gzipKiB} KiB` : ''}，` +
-        `未压缩 ${result.sizeKiB.toFixed(2)} KiB / 平台上限 ${PLATFORM_SIZE_KIB} KiB；` +
-        `本机启动 ${result.startupMs.toFixed(1)} ms${budget ? ` / 上限 ${budget.startupMs} ms` : ''}` +
-        `（${STARTUP_RUNS} 次取最小，各次 ${result.startupRuns.map((ms) => ms.toFixed(1)).join(' / ')} ms）`,
-    )
-    const failures = budgetFailures(name, result, budget)
-    if (failures.length > 0) failed = true
-    for (const { message } of failures) console.error(`Worker 预算检查失败：${message}`)
-    const dir = join(root, worker.dir, worker.outDir)
-    if (report || failures.some(({ kind }) => kind === 'size'))
-      explainSize(name, result.sizes, dir, failures.length > 0 ? console.error : console.log)
-    if (report || failures.some(({ kind }) => kind === 'startup'))
-      explainStartup(name, result, failures.length > 0 ? console.error : console.log)
+    if (!reportWorker(name, worker, result, budgets[name], { report })) failed = true
   }
   if (failed) {
     console.error(

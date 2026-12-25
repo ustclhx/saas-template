@@ -77,6 +77,12 @@ test('JSONC parser keeps // inside strings and drops comments and trailing comma
     url: 'https://a.b',
     x: [1, 2],
   })
+  // 字符串里的逗号加括号不是尾逗号
+  const strings = { x: 'a,]', y: ['b, }', 'c,"]', '// d,]'] }
+  assert.deepEqual(
+    parseJsonc('{ "x": "a,]", /* ,] */ "y": ["b, }", "c,\\"]", "// d,]", // ,}\n ], }'),
+    strings,
+  )
 })
 
 test('real web and jobs configs keep production aligned with staging', () => {

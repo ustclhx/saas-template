@@ -62,7 +62,7 @@
 
 | 内容 | 归属 | 说明 |
 |---|---|---|
-| `/assets/*`、`/og/*`、`/fonts/share-card/*` | 前置的静态层 | 存在时不执行 Worker 代码；不存在时见第 4 节 |
+| `/assets/*`、`/og/*`、`/fonts/share-card/*`（登记在 `static-files.ts`） | 前置的静态层 | 存在时不执行 Worker 代码（其中的 `.html`、`.txt`、`.xml` 与带转义的地址除外）；不存在时见第 4 节 |
 | 预渲染页（完整清单见第 13 节）、`favicon.ico` | 前置 | 先经闸门，再补安全头 |
 | 尾斜杠、`.html`、`/index` | 前置 | 沿用现有 307 到规范地址，只对存在的预渲染页生效 |
 | www 跳转、多域名选页 | 前置的项目闸门 | 选页只影响静态查找，未命中时转发原始请求 |
@@ -94,9 +94,9 @@
 | WebSocket 与 Durable Object | 升级请求跳过静态查找；类和数据仍属于原主 Worker，不迁移 |
 | 后台延续任务 | 仍由主 Worker 自己的 `waitUntil` 承担 |
 
-**请求编号**：前置总是新生成并覆盖访客传来的值；主 Worker 在值为合法 UUID 时沿用，否则自己生成。主 Worker 没有公开地址，所以这个头不能由访客直接送达。
+**请求编号**：前置总是新生成并覆盖访客传来的值；主 Worker 在请求带前置版本头、且编号为合法 UUIDv7 时沿用，否则自己生成。没有前置版本头就是没有经过前置（本地开发、构建期预渲染、尚未切换的环境），此时入站编号不可信；不为此设开关。主 Worker 没有公开地址，所以这个头不能由访客直接送达。
 
-**防绕过**：主 Worker 每个环境都不写 `routes`，`workers_dev: false`，`preview_urls: false`。`check-wrangler-envs` 在合并前检查；发布后再从 Cloudflare 读取实际状态，确认主 Worker 没有域名、没有公开地址。即使误开了地址，客户端 IP 仍由边缘写入，登录与权限也由主 Worker 自己校验，不会因此失守。
+**防绕过**：主 Worker 每个环境都不写 `routes`，`workers_dev: false`，`preview_urls: false`。`scripts/production/check-front-worker.mjs` 在合并前检查（`pnpm check`）；发布后再从 Cloudflare 读取实际状态，确认主 Worker 没有域名、没有公开地址。即使误开了地址，客户端 IP 仍由边缘写入，登录与权限也由主 Worker 自己校验，不会因此失守。
 
 不用共享密钥：它会多一份要轮换的凭据，而没有公开地址已经足够。不用绑定的 `ctx.props`：主 Worker 设了运行位置后，跨机房时该值不会传递。前置必须调用主 Worker 的默认 `fetch`，绑定不得写具名入口，否则放置不生效。
 
@@ -109,18 +109,20 @@
 
 不用 Cloudflare Vite 插件的附属 Worker：该插件只给入口 Worker 配静态资源（[官方说明](https://developers.cloudflare.com/workers/vite-plugin/reference/static-assets/)），而主 Worker 必须保留自己的静态副本；源码里也只搬运入口 Worker 引用的资源。单独打包影响最小。
 
-本地开发仍是 `vite dev` 只跑主程序。前置在构建产物上验证：wrangler 4.146.0 在一个进程里同时跑两个带静态资源的 Worker 时，读取另一份资源会返回 500，换成两个进程后正常，所以测试脚本固定用两个进程。
+本地开发仍是 `vite dev` 只跑主程序：页面实时渲染，源码模块与 `public/` 里的文件由 Vite 直接提供，不用 `run_worker_first` 规则。前置在构建产物上验证：wrangler 4.146.0 在一个进程里同时跑两个带静态资源的 Worker 时，读取另一份资源会返回 500，换成两个进程后正常，所以测试脚本固定用两个进程。
 
 ### 4. 静态文件与新旧混用
 
-主 Worker 的静态规则修复（静态目录 404 被缓存一年）已单独派出，随 0.26.1 发布。**规则清单、缺失文件的处理函数和构建检查都以它合并后的写法为准**，本 change 不另写一套，只把同一组规则用到前置。写本文时该修复尚未合并，下面按它依据的 xuanxue-saas #477 描述，合并后由任务 1.0 逐条校对。
+主 Worker 的静态规则修复（静态目录 404 被缓存一年）已由 #798 合并，随 0.27.0 发布。规则清单、缺失文件的处理函数和构建检查都以它为准，本 change 不另写一套，只把同一组规则用到前置。
 
-前置和主 Worker 都带同一次构建的静态文件，使用同一组规则：
+前置和主 Worker 都带同一次构建的静态文件，`assets` 使用同一组规则：
 
-- `html_handling: "none"`；`run_worker_first` 只列必须先进 Worker 的内容：`/*.html`、`/favicon.ico`，以及 ASCII 转义写法 `/*%2*` 到 `/*%7*`。转义写法若直接进静态层，会先 307 到真实文件名，绕开闸门。
-- 不再使用 `"/*"` 加 `"!/assets/*"`。排除路径即使文件不存在也归静态层，而 `_headers` 按路径生效，于是 404 会带上一年缓存。做法与 xuanxue-saas #477 一致。
-- 前置查不到就问主 Worker；主 Worker 也没有，才返回 404 `no-store`。
-- 前置把 `/about/`、`/about.html`、`/index.html` 规范到无后缀地址；静态层返回的 `.html` 跳转地址同样去掉后缀，不能露给访客。
+- `html_handling: "none"`；`run_worker_first` 只列必须先进 Worker 的内容：`/favicon.ico`、`/*.html`、`/*.txt`、`/*.xml`，以及 ASCII 转义写法 `/*%2*` 到 `/*%7*`。图标与 `.txt`、`.xml` 可能按域名改写，也要让服务端统计看到；转义写法若直接进静态层，会先 307 到真实文件名，绕开闸门。
+- 可以直接公开的静态目录登记在 `src/server/static-files.ts` 的 `STATIC_FILES`（模板为 `/assets/*`、`/og/*`、`/fonts/share-card/*`），不进 `run_worker_first`：文件存在就由静态层返回，不执行 Worker。目录里的 `.html`、`.txt`、`.xml` 与带转义的地址仍先到 Worker，内容与缓存不变。
+- 不使用 `"/*"` 加 `"!/assets/*"`。排除路径即使文件不存在也归静态层，而 `_headers` 按路径生效，于是 404 会带上一年缓存。
+- 登记的静态路径不过闸门。前置查不到就问主 Worker；主 Worker 也没有，才由 `staticFileResponse` 返回 404 `no-store`，不渲染页面。
+- 预渲染页由 `staticAsset` 自己按地址找文件，把 `/about/`、`/about.html`、`/index.html` 等写法 307 到无后缀的规范地址。静态层对别的地址的跳转不算找到文件，不转给访客。
+- 本地开发不用这组规则，页面脚本由 Vite 提供。
 
 | 时间窗 | 页面与脚本 | 结果 |
 |---|---|---|
@@ -130,7 +132,12 @@
 | 前置已新，访客还开着旧页 | 旧脚本两边都没有 | 与今天一样取不到，但 404 不再被记住一年 |
 | 回滚中 | 先回主 Worker，再回前置 | 静态文件规则相同；新页面调用旧接口的短暂不匹配与今天的回滚相同 |
 
-构建后检查：列出 `dist/client` 的每个文件，不在直出目录的必须命中 `run_worker_first`，直出目录不得有 `!` 规则。新增静态文件漏登记会直接失败。
+构建后检查（`apps/web/scripts/check-static-routing.ts`，已随 #798、#799 合并）：
+
+- 配置：`assets.binding` 为 `ASSETS`；`html_handling` 必须为 `none`；`not_found_handling` 不写或为 `none`，否则静态层会代替缺失的文件返回页面；`run_worker_first` 是路径列表，不得有 `!` 规则。查两份配置的顶层与各环境，以及本次构建实际生效的主 Worker 配置；两份配置每个环境生效的 `run_worker_first` 相同。
+- `run_worker_first` 不得碰到登记的目录。例外是全站规则 `/*.html`、`/*.txt`、`/*.xml` 与 `/*%2*` 到 `/*%7*`：它们本来就会覆盖登记目录里的同类地址，只多经一次 Worker。
+- 文件：`dist/client` 的每个文件要么已登记，要么命中 `run_worker_first`，新增文件漏登记会直接失败。例外是平台自己读取、不公开的 `/_headers`、`/.assetsignore`；`/.dev.vars`、`/wrangler.json` 只有被 `.assetsignore` 排除才放行，否则按会被公开报错。
+- 不得有 `_redirects`（报错指向 `apps/web/src/front/project.ts` 的 `gateProjectRequest`），不得有同名的 `X` 与 `X.html`。
 
 ### 5. 部署、核对与回滚
 
@@ -167,7 +174,7 @@
 - 读取到空正文、缺字段、类型不对或分页不完整（含后续页缺分页信息、与第一页对不上）时算读取失败，不当成「没有」。Worker 详情里可选的两个地址开关省略时按关闭处理。
 - 部署前增加只读核对：域名只能归本项目的前置或主 Worker，归别的 Worker 或已有普通 DNS 记录时停止。[路由优先于同名的自定义域名](https://developers.cloudflare.com/workers/configuration/routing/routes/)，所以有路由与该域名相交并指向别的 Worker 时也停止，只列出规则并说明原因，不建议删除：它可能属于别的项目。`production-neon.md` 中「存在同名 DNS 记录时绑定失败」的说法只适用于交互部署，要一并改正。
 
-**版本一致**：三个 Worker 用同一个提交构建。`/api/health` 的 `version` 仍为主 Worker 版本，另加 `front: { version, workerVersionId }`，由前置写入的内部头提供。发布后核对：同一次健康请求里 HTTP 200、数据库可用、两个 `version` 都等于本次提交、两个版本 ID 与 Cloudflare 一致；三个 Worker 各只有一个版本且占 100%；域名归前置；主 Worker 没有自定义域名、同 Zone 路由、workers.dev 与预览地址。
+**版本一致**：三个 Worker 用同一个提交构建。`/api/health` 的 `version` 仍为主 Worker 版本，另加 `front: { version, workerVersionId }`，由前置写入的内部头提供；没有经过前置时为 `null`。发布后核对：同一次健康请求里 HTTP 200、数据库可用、两个 `version` 都等于本次提交、两个版本 ID 与 Cloudflare 一致；三个 Worker 各只有一个版本且占 100%；域名归前置；主 Worker 没有自定义域名、同 Zone 路由、workers.dev 与预览地址。
 
 **失败处理**：
 
@@ -178,7 +185,11 @@
 | 首次切换时前置验证失败 | 主 Worker 未动，域名可能已部分归前置 | 修好后重跑 |
 | 首次切换后主 Worker 失败 | 前置已接管 | 修好后重跑 |
 
-wrangler 报错或超时不代表没有生效，所以失败后总是停下、不再写入，重跑时重新读取归属。要退回旧结构时重新部署旧提交；健康接口不通时现有的生产回退门禁走不通，由任务 3.4 改掉，在那之前脚本的提示只写重跑。
+wrangler 报错或超时不代表没有生效，所以失败后总是停下、不再写入，重跑时重新读取归属。一时修不好就重新发布上一个正常的提交，脚本的提示也这样写（首次上线没有可退的提交，只写重跑）。带域名的 Worker 部署失败时，另外提示检查该域名所在 Zone 的 Workers Routes 写入权限：发布前的只读核对查不出缺少写入权限。
+
+**生产回退门禁**：门禁要回答的是「目标提交的代码能不能配合数据库里已经应用的迁移」，所以直接只读查询 drizzle 的迁移记录，不推断线上跑的是哪个提交。迁移成功而 Worker 没部署、手工部署过、健康接口返回 502 时，结论都准确。是否在目标里按迁移日志的 `when` 对应。比目标新的每一条，在 main 历史里找到内容哈希与数据库一致的那一份，带 `-- rollback-safe` 才放行；找不到、不一致、没有声明或读不到数据库都停。两边都有的也比内容，因为 drizzle 只比较时间，同一 `when` 的不同 SQL 会被当成同一条；只差整行注释与空行的放行，模板会给旧迁移补说明。目标里还没应用、`when` 却不晚于最新记录的会被永远跳过，也停下。记录表不存在即首次上线，放行。
+
+**旧提交只从 main 发布**：推送标签时 GitHub 运行标签所指提交里的流程，旧流程只在手动触发时核对迁移。旧流程的验证步骤本来就从 main 的检出运行 `check-release.mjs`，所以在那里拦：流程文件与 main 不同就停，先于所有 CI 绕过，不需要改 GitHub 设置。从旧标签手动运行也不会漏：各版旧流程都从 main 的发布工具运行迁移核对，但没有传数据库连接，会停在这一步。最早一版（2026-10-15）的验证不检出 main，拦不住，生产手册写明旧提交一律走 main 的手动入口。
 
 回滚总是把前置和主 Worker 作为一对回到同一提交。跨越结构变更时，重新部署旧提交的主 Worker 即可取回域名；流水线对没有前置配置的旧提交跳过前置步骤。主 Worker 的 Durable Object 类不变，不碰平台「不能跨类变更回滚」的限制（[官方说明](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)）。
 
@@ -274,8 +285,8 @@ wrangler 报错或超时不代表没有生效，所以失败后总是停下、�
 | 运行代码 | `apps/web/src/server.ts`、`src/front/*`、`src/security-headers.ts`、`src/server/{health,project-gate}.ts`、`src/server/cloudflare/{assets,env}.ts`；`packages/config`、`packages/platform` 的子入口与导出 |
 | web 测试与脚本 | `security-entry.test.ts`、`assets.test.ts`、`scripts/{asset-headers.test,asset-cache.test,check-client-server-only,check-home-bundle,check-links,inline-critical-css,prerender-env,marketing-html,script-paths.test}`、`public/_headers`、各 Playwright 配置、`e2e/staging*`、`e2e/production`、`test/sentry-local/probe.node.ts` |
 | 仓库检查 | `scripts/{check-worker-budget,check-plugins,check-deps,check-turbo-inputs}`、`worker-budget.json`、`check-deps.rules.json` 与对应测试 |
-| 部署与门禁 | `scripts/deploy/{resources,resources-lib,cloudflare-api,verify-activation,wait-healthy,check-site-isolation,sentry-release.sh,files-cors.json}`；`scripts/production/{check-wrangler-envs,check-production-domain,staging-presence,check-rollback,check-release}`；`scripts/staging/check-secrets.mjs`；各自测试与夹具 |
-| 运行位置 | `apps/web/wrangler.jsonc` 各环境、`scripts/deploy/placement-regions.json`、`scripts/deploy/{resources,resources-lib,cloudflare-api,verify-activation}`、`scripts/production/check-wrangler-envs`、`scripts/probes/latency`；`docs/01-architecture.md` 的延迟说明、`docs/07-infrastructure.md` §8、`docs/runbooks/{production-neon,staging-neon}.md` 的选区步骤 |
+| 部署与门禁 | `scripts/deploy/{resources,resources-lib,cloudflare-api,verify-activation,wait-healthy,check-site-isolation,sentry-release.sh,files-cors.json}`；`scripts/production/{check-wrangler-envs,check-front-worker,check-production-domain,staging-presence,check-rollback,check-release}`；`scripts/staging/check-secrets.mjs`；各自测试与夹具 |
+| 运行位置 | `apps/web/wrangler.jsonc` 各环境、`scripts/deploy/placement-regions.json`、`scripts/deploy/{resources,resources-lib,cloudflare-api,verify-activation}`、`scripts/production/check-front-worker`、`scripts/probes/latency`；`docs/01-architecture.md` 的延迟说明、`docs/07-infrastructure.md` §8、`docs/runbooks/{production-neon,staging-neon}.md` 的选区步骤 |
 | 定价与登录页预渲染 | `features/marketing/{prerender,pricing-live,pricing.server,pricing-snapshot,pricing-page}`、`routes/pricing.tsx`、`routes/(auth)/{login,register,forgot-password}.tsx`、`features/auth/options*`、`features/seo/structured-data`、`scripts/{vite-shared,pricing-snapshot,prerender-env,inline-critical-css,check-links-graph}`；相关 e2e（`seo`、`billing-pages`、`i18n-*`、`pvuv`、`harden-csp`、预发与生产冒烟） |
 | CI | `.github/workflows/{ci,deploy-staging,deploy-production,nightly}.yml`、`scripts/ci/{plan,workflows.test}.mjs`、`.gitignore` |
 | 生成与同步 | `scripts/create-project.mjs`、`selfhost-features.mjs`、`template-release.mjs`、`template-sync/{merge,infer}.mjs`、`lib/entry-fixture.mjs`、对应测试与真实副本验收 |
@@ -359,7 +370,7 @@ wrangler 报错或超时不代表没有生效，所以失败后总是停下、�
 
 **检查**：
 
-- 合并前：每个环境已显式写明；格式正确；前置没写；到主 Worker 的绑定没有具名入口；存在 `placement` 就必须有前置。
+- 合并前（`scripts/production/check-front-worker.mjs`）：每个环境已显式写明；格式正确；前置没写；到主 Worker 的绑定没有具名入口；存在 `placement` 就必须有前置。模板生产资源已拆除，`env.production` 写占位值 `configure:database-region`：合并前放行，发布前拦住并说明该填什么。
 - 发布前：资源解析已能读到 Hyperdrive。再从其 `origin.host` 认出 Neon 地区，与对照表比较；不一致或表里没有就停止，并写出实测办法。日志只写地区，不写主机名。认不出的自建数据库，须在对照表按环境写明地区。
 - 数据库换地区时，对照表对不上会挡住发布，提醒重测。
 
@@ -477,7 +488,7 @@ xuanxue-saas 的登录页按域名区分账户站点，采用前须单独核对�
 
 ## Migration Plan
 
-1. 静态文件 404 被缓存一年的修复已单独派出，随 0.26.1 发布；发布后并入集成分支。
+1. 静态文件 404 被缓存一年的修复（#798）随 0.27.0 发布，已并入集成分支。
 2. 在集成分支完成代码、定价与登录页预渲染、检查、文档和本地双 Worker 验证，预发不变。
 3. 新建独立的预发前置，绑定现有 `web-staging`，复测连接与静态首页；用临时探针选定预发的放置地区。
 4. 先让现有主程序使用 `staging-app.ezarouter.cc`，并更新测试环境的外部设置。

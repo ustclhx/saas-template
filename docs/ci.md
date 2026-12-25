@@ -59,22 +59,23 @@
 - 依赖缓存：`setup-workspace` 与 `prepare-local-tests` 经 `actions/setup-node` 的 `cache: pnpm` 缓存 pnpm store，键含 `pnpm-lock.yaml` 的哈希；
   需要安装依赖的 workflow 都用这两个 action，不直接 `pnpm install`。自建执行机的 store 留在本机，不下载缓存。
 - `build` 在 `pnpm build` 之后运行构建后链接图检查 `pnpm --filter @saas/web check:links`
-  （[站内链接规范](seo-internal-linking.md)）：复用同一 job 的 web 生产构建产物启动 `vite preview` 抓取，
+  （[站内链接规范](seo-internal-linking.md)）：复用同一 job 的 web 生产构建产物，在本机启动前置与主 Worker（`apps/web/scripts/local-site.ts`），从前置抓取，
   不重复构建、不需要数据库，模板约 30 个地址实测约 5 秒。`e2e-smoke` 跑的是 `vite dev`，没有生产产物，不放在那里。
-  Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），检查脚本会按 `.dev.vars.example` 临时补一份。
-  `vite preview` 还读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
-- `build` 随后跑 Worker 服务端预算 `pnpm check:worker-budget`（`scripts/check-worker-budget.mjs`，只在 `full` 跑，两个 Worker 合计约 20 秒）：
-  用 `pnpm build` 的产物生成与上传相同的包（web 用 `dist/server/wrangler.json`，jobs 用 `dist/index.js` 加 `--no-bundle`，
+  Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），启动脚本会按 `.dev.vars.example` 在临时目录里补一份。
+  `vite preview` 读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
+- `build` 随后跑 Worker 服务端预算 `pnpm check:worker-budget`（`scripts/check-worker-budget.mjs`，只在 `full` 跑，三个 Worker 合计约 30 秒）：
+  用 `pnpm build` 的产物生成与上传相同的包（web 用 `dist/server/wrangler.json`，前置 front 用 `dist/front/wrangler.json`，jobs 用 `dist/index.js` 加 `--no-bundle`，
   都不从源码重新打包，构建缓存命中、没有插件生成文件的干净工作区也能跑），再用官方的 `wrangler check startup --worker`
   在执行机上的 workerd 里执行入口模块顶层代码并录 CPU 剖析（[命令说明](https://developers.cloudflare.com/workers/wrangler/commands/workers/#startup)，
   2026-12-18 按锁定的 wrangler 4.146 的 `--help` 与官方文档核对）。某个 Worker 在 `scripts/worker-budget.json` 写 `null` 只报告。
   - **体积**（确定值，硬性阻断）：gzip 按部署日志 `Total Upload … / gzip` 的同一算法（其余模块在前、入口在最后拼接后整体压缩）算出，
     超过 `gzipKiB` 即失败；未压缩体积另按平台上限 64 MiB 检查（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)：
     未压缩 64 MiB、启动 1 秒，没有压缩后上限，2026-12-18 核对）。上限按实测加约一成余量（2026-12-18 GitHub 执行机：
-    web 4923 KiB → 5400 KiB，jobs 831 KiB → 950 KiB）；确属必要的增长在同一 PR 调高并在说明里写原因，衍生项目按自己的实测改。
+    web 4923 KiB → 5400 KiB，jobs 831 KiB → 950 KiB）。front 定为 20 KiB：模板实测 6.8 KiB（2026-12-24），误从 `@saas/config` 等包的根入口导入、带进校验库就会超出；确属必要的增长在同一 PR 调高并在说明里写原因，衍生项目按自己的实测改。
   - **启动耗时**（本机测量，只防严重退化）：同一个包测 3 次取最小值，每次的实测值都打在日志里供看趋势。
     同一包多次测量波动很大（关闭插件的生成项目 jobs 5 次 92–175 ms），贴着实测值设上限会偶发失败，
-    所以 `startupMs` 以平台的 1 秒上限为准留一半安全余量，两个 Worker 都是 500 ms；超过它说明顶层代码已接近会被平台拒绝部署的程度。
+    所以 web 与 jobs 的 `startupMs` 以平台的 1 秒上限为准留一半安全余量，都是 500 ms；超过它说明顶层代码已接近会被平台拒绝部署的程度。
+    front 要让访客打开静态页时几乎不用等启动，定为 50 ms；它的启动短于剖析的采样间隔，实测值可能是 0。
   - 超限时输出最大的上传模块、按 source map 汇总的来源包（读构建目录里的 `.map`）与启动时自身耗时最多的脚本，
     并上传 `worker-startup-profiles` 剖析文件（拖进 Chrome DevTools 或 VS Code 看火焰图）。
     查谁变大了：在本分支与 main 上分别 `pnpm build && pnpm check:worker-budget --report`（通过预算也列出这些清单，不判失败），对比两份列表。
@@ -243,5 +244,10 @@
 - 设置了正确的 `concurrency`（PR 取消、main 不取消）。
 - 是否引入新的串行长步骤？超过 2 分钟的步骤先考虑并行或缓存。
 - 不在公开仓库使用 `self-hosted` 或 `pull_request_target`（§8，`scripts/ci/workflows.test.mjs` 检查）；部署与发布类固定分组加 `queue: max`（§4）。
-- 生产发布（`deploy-production.yml`）的线上版本核对：jobs / web 两步部署的 `WRANGLER_OUTPUT_FILE_PATH` 与 `Verify active Worker versions` 的命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定常量逐字一致；核对步骤在健康检查之后、冒烟之前无条件运行（不带 `if`、不 `continue-on-error`）。改写法时同时改这两处。核对脚本自己拒绝重复参数和 `--jobs` / `--web` 指向同一文件。
+- 生产的发布步骤（`deploy-production.yml`；带预发的项目另有 `deploy-staging.yml`）：步骤名、先后与三个发布命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定逐字一致，这些步骤不带 `if`、不 `continue-on-error`；改写法时两处一起改。
+  - 顺序：解析资源 → `deploy-web.mjs check` 只读核对 → 构建与迁移（生产先构建；带预发的项目，预发先迁移）→ jobs → `deploy-web.mjs deploy` → `verify-activation.mjs` → 站点隔离 → 冒烟。
+  - 主 Worker 与前置谁先由 `deploy-web.mjs` 按域名归属决定，它自己等每一步健康；工作流里不另写部署 web 或等待健康的步骤。目标提交没有前置时只部署 web。
+  - 脚本取自发布工具的检出，以 `--root` 指向目标提交。`scripts/deploy/release-workflow.test.mjs` 把工作流里的命令取出来，用替身实跑两种顺序、退回旧提交与失败即停。
+  - 生产发布在改动任何东西之前运行 `check-rollback.mjs`：只读查询数据库已应用的迁移，判断目标提交能不能配合。它不读健康接口（[生产发布 runbook](runbooks/production-neon.md)「回滚」）。
+  - 推送标签时 GitHub 运行的是标签所指提交里的工作流。`check-release.mjs` 从 main 运行，发现那份 `deploy-production.yml` 与 main 不同就停下，`testing` 与 `hotfix` 都不能绕过；旧提交从 main 手动运行并填写标签。改了 `deploy-production.yml` 之后，之前的提交都要这样发布。
 - 合并后核对 main 的 CI、staging 部署（带预发的仓库）与发布流水线结论。

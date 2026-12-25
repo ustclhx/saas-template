@@ -5,7 +5,6 @@ import { parseEnv } from 'node:util'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { defineConfig, type Plugin } from 'vite'
 import templateConfig from '../../../../template.config.ts'
-import { devWorkerFirst } from '../../scripts/check-static-routing.ts'
 import { pricingSnapshotPlugin } from '../../scripts/pricing-snapshot.ts'
 import { sitePlugins } from '../../scripts/vite-shared.ts'
 
@@ -82,7 +81,7 @@ export default defineConfig({
       remoteBindings: false,
       inspectorPort: Number(worktree.WEB_INSPECTOR_PORT ?? 9229),
       config: (config) => {
-        if (config.assets) config.assets.run_worker_first = devWorkerFirst()
+        if (config.assets) delete config.assets.run_worker_first
         Object.assign(config.vars, {
           APP_URL: process.env.STAGING_URL ?? `http://localhost:${worktree.WEB_PORT ?? 3000}`,
           SENTRY_ENVIRONMENT: 'staging',
