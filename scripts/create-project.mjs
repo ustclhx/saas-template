@@ -1612,7 +1612,7 @@ async function executePlan(plan) {
             if (options.staging === 'off') withoutStagingScripts(manifest)
             text = `${JSON.stringify(manifest, null, 2)}\n`
           }
-          if (options.staging === 'off' && /^apps\/(?:web|jobs)\/package\.json$/.test(path)) {
+          if (options.staging === 'off' && path === 'apps/jobs/package.json') {
             const manifest = JSON.parse(text)
             delete manifest.scripts?.['deploy:staging']
             text = `${JSON.stringify(manifest, null, 2)}\n`

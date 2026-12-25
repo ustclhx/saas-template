@@ -47,17 +47,19 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 
 ## 1a. 生产域名
 
-核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。`apps/web/wrangler.front.jsonc` 的 `env.production.routes` 使用 `custom_domain: true`（主 Worker 的 `wrangler.jsonc` 不写域名），`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也是同一个主域；两处地址都逐字写成 `https://<小写主机名>`（不带末尾斜杠、端口、路径、问号、井号或末尾点——部署后的健康检查和站点隔离检查按这个写法拼地址、比主机），`routes` 的域名同样小写、不带末尾点。新项目生成时自定义域名和 `PRODUCTION_URL` 是占位值，`APP_URL` 按 `--domain` 写入，上线前核对它是否就是生产主域；裸域、www 或其他自有域名可以在 `routes` 里各加一条，主域必须在内。`apps/web/wrangler.jsonc` 生产段的 `placement` 也是占位值，按数据库所在地区从 `scripts/deploy/placement-regions.json` 取值填写，不填时发布会在迁移前停下。生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位、写法不对、缺主域路由或彼此不一致会在迁移前失败，此时不需要回滚；已有同名 DNS 记录先核对用途：流水线里的 wrangler 会直接覆盖它，所以发布脚本在部署前查到就停下。CI token 需有目标 Zone 的 Workers Routes 权限及实际资源所需账号权限。
+核对本项目生产域名的 Zone、DNS 占用、账户权限及 TLS。`apps/web/wrangler.front.jsonc` 的 `env.production.routes` 使用 `custom_domain: true`（主 Worker 的 `wrangler.jsonc` 不写域名），`APP_URL` 与实际 HTTPS 域名一致，发布流水线的 `PRODUCTION_URL` 也是同一个主域；两处地址都逐字写成 `https://<小写主机名>`（不带末尾斜杠、端口、路径、问号、井号或末尾点——部署后的健康检查和站点隔离检查按这个写法拼地址、比主机），`routes` 的域名同样小写、不带末尾点。新项目生成时自定义域名和 `PRODUCTION_URL` 是占位值，`APP_URL` 按 `--domain` 写入，上线前核对它是否就是生产主域；裸域、www 或其他自有域名可以在 `routes` 里各加一条，主域必须在内。`apps/web/wrangler.jsonc` 生产段的 `placement` 也是占位值，按数据库所在地区从 `scripts/deploy/placement-regions.json` 取值填写，不填时发布会在迁移前停下。生产发布第一步（`scripts/production/check-production-domain.mjs`）发现占位、写法不对、缺主域路由或彼此不一致会在迁移前失败，此时不需要回滚。CI token 需有目标 Zone 的 Workers Routes Write，以及域名还没归任何 Worker 时要用的 Zone Read 与 DNS Read；完整清单见 [07 §0](../07-infrastructure.md#部署资源自动解析cloudflare)。
+
+同名 DNS 记录怎么处理取决于从哪里绑定：控制台里已有同名 CNAME 时不能创建自定义域名（[官方说明](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)，2026-12-25 核对）；在交互终端里，wrangler 会先问是否改指过来；在流水线等非交互环境里，wrangler 不问，直接覆盖同名记录，也会接管归别的 Worker 的域名（wrangler 4.146.0 源码 `publishCustomDomains`，2026-12-25 核对）。所以发布脚本在部署前只读核对，查到同名记录就停下：先弄清那条记录的用途，确认不要了再由维护者删除，然后重跑。
 
 域名同时用于 Google/GitHub OAuth 回调 `/api/auth/callback/<provider>`、Turnstile 允许的 hostname、支付 webhook `/api/billing/webhooks/<provider>`、生产只读冒烟 URL 与文件桶 CORS。邮件发件域在服务商验证，按要求设置 SPF/DKIM 等 DNS 记录。带预发的项目 staging 使用独立 URL 与测试凭据。
 
 <!-- template-only:start -->
 ## 1a. 生产域名（任务 1.2，2026-10-15）
 
-- 用户选定 production web 域名 **`app.ezarouter.cc`**；staging 当时保持 workers.dev，现在改用固定自定义域名 `staging-app.ezarouter.cc`（见 `docs/07-infrastructure.md` §3）。
+- 用户选定 production web 域名 **`app.ezarouter.cc`**；staging 使用固定域名 `staging-app.ezarouter.cc`（2026-12-24 用户决定，取代 2026-10-15「staging 不绑定自定义域名」的决定；切换步骤见 [staging-neon](staging-neon.md)）。
 - Zone `ezarouter.cc`（`<CF_ZONE_ID>`）在本 Cloudflare 账号 `<CF_ACCOUNT_ID>` 下，`active`，Free Website 计划；NS 为 Cloudflare（`<分配的 NS>`）。apex 已在使用（Cloudflare 代理），不改动 apex 及其他记录。
 - `app.ezarouter.cc` 公共 DNS（DoH `cloudflare-dns.com`）查询 A/AAAA/CNAME 均为 NXDOMAIN，未被占用。本机经代理的普通 `dig` 返回 `198.18.x.x`（fake-ip），不能作为依据。
-- 绑定方式：前置 Worker（`apps/web/wrangler.front.jsonc`）`env.production` 的 Workers 自定义域名（`routes` 中 `custom_domain: true`），由 Cloudflare 自动建 DNS 记录与证书。在流水线等非交互环境里部署时，wrangler 会直接覆盖同名 DNS 记录；发布脚本先只读核对，有同名记录就停止。
+- 绑定方式：前置 Worker（`apps/web/wrangler.front.jsonc`）`env.production` 的 Workers 自定义域名（`routes` 中 `custom_domain: true`），由 Cloudflare 自动建 DNS 记录与证书；同名 DNS 记录的处理见上文。
 - 权限：本机 wrangler OAuth 有 `zone (read)`、`workers_routes (write)`、`ssl_certs (write)`，无 DNS 读取权限（DNS records API 返回 Authentication error），实际绑定在 2.1 / 3.3 首次部署时验证。CI 使用的生产 Cloudflare API token（任务 1.4）须对 Zone `ezarouter.cc` 具备 Workers Routes 编辑权限，不能直接沿用只含账号级权限的 staging token。
 
 域名确定后连带的配置（在对应任务中完成）：
@@ -278,9 +280,9 @@ wrangler 无法创建 API token（无对应命令，OAuth 可选范围不含 API
 
 仓库变量 `RELEASE_PHASE` 仅取 `testing` 或 `live`，未设置按 `live`。测试阶段可以绕过 CI；正式上线后只有紧急修复可绕过。CI 必须是本仓库 `main` 分支上同一完整 SHA 的成功 `CI` push 运行，PR 检查不算。生产始终要求目标 tag 的提交在 main 历史上并经 `production` environment 审批；仓库带预发（`deploy-staging.yml` 与 web / jobs 两份 `env.staging` 齐全；只有一部分时门禁报错）时还要求该提交已成功发布 staging。这些条件不能绕过。新项目不带预发，首次正式发布在 `testing` 阶段进行，按 [上线卡点](launch-gate.md#正式环境首次上线核对) 逐条核对后再切 `live`。
 
-正常发布：对已验证的提交推送 `v*` tag，该提交的 `deploy-production.yml` 必须与 main 上的相同。批准后先核对生产域名（自定义域名、`APP_URL` 与 `PRODUCTION_URL` 一致且不是占位值），再只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），核对域名归属与运行位置，再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署主 Worker 与前置（`scripts/deploy/deploy-web.mjs` 按域名归属决定先后，每步校验 `/api/health` 完整 SHA），再核对线上版本（`scripts/deploy/verify-activation.mjs`：jobs、主 Worker 与前置当前部署都只有这次上传的版本、占 100%，`/api/health.workerVersionId` 与控制面一致，最多 6 次、总时限 2 分钟，令牌被拒直接失败），最后执行只读 Playwright 冒烟。核对失败时按日志的「排查」提示处理：多个版本分流说明有人做过灰度没收尾，版本不符说明部署后又被别的部署覆盖，健康接口不一致先看自定义域名是否绑到了别的 Worker；查清后重跑本次发布或按下文回滚。回滚到还没有 `version_metadata` 绑定的旧 tag 时，核对不探测健康接口的 Worker 版本字段（边缘上可能还是上一版回报的 ID，会误报），只核对控制面，并在日志留一条 warning；旧 tag 的完整提交照常由健康检查核对。构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，web/jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置，发布门禁不代替实际事件验收。
+正常发布：对已验证的提交推送 `v*` tag，该提交的 `deploy-production.yml` 必须与 main 上的相同。批准后先核对生产域名（自定义域名、`APP_URL` 与 `PRODUCTION_URL` 一致且不是占位值），再只读解析部署资源（缺资源即失败、不创建，见 `docs/07-infrastructure.md` §0），核对域名归属与运行位置，再依次构建 jobs/web、上传 source map、迁移、部署 jobs、部署主 Worker 与前置（`scripts/deploy/deploy-web.mjs` 按域名归属决定先后，每步校验 `/api/health` 完整 SHA），再核对线上版本（`scripts/deploy/verify-activation.mjs`：jobs、主 Worker 与前置当前部署都只有这次上传的版本、占 100%，`/api/health` 回报的主 Worker 与前置版本都与控制面一致，域名归前置、主 Worker 没有公开地址，最多 6 次、总时限 2 分钟，令牌被拒直接失败），最后执行只读 Playwright 冒烟。核对失败时按日志的「排查」提示处理：多个版本分流说明有人做过灰度没收尾，版本不符说明部署后又被别的部署覆盖，健康接口不一致先看自定义域名是否绑到了别的 Worker（`front` 为 `null` 说明请求没有经过前置）；查清后重跑本次发布或按下文回滚。回滚到还没有 `version_metadata` 绑定的旧 tag 时，核对不探测健康接口的 Worker 版本字段（边缘上可能还是上一版回报的 ID，会误报），只核对控制面，并在日志留一条 warning；旧 tag 的完整提交照常由健康检查核对。构建产物保留在同一 job，构建失败不会触及数据库。live 阶段缺少 `SENTRY_DSN` 或 source map 上传配置会在迁移前失败；testing 只发 warning 并写摘要。GitHub production DSN 用于发布门禁，主 Worker 与 jobs 的运行时 `SENTRY_DSN` secrets 也必须分别配置（前置不接 Sentry），发布门禁不代替实际事件验收。
 
-旧提交（包括回滚）一律从 **main 的手动入口** 发布：在 Actions 里选 main 分支运行 Deploy production，填写目标 tag。推送 tag 时 GitHub 运行的是该提交自带的发布流程（[官方说明](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflows)，2026-12-24 核对），旧流程可能缺少新检查，所以与 main 不同就会在验证阶段停下，什么都不改动，CI 绕过也跳不过。手动运行时也不要选旧 tag 或旧分支。`production` environment 的 deployment branches/tags 需同时允许 `main` 与 `v*`，保留必需审批人。维护者应先确认目标 tag 与摘要中的解析 SHA 一致。
+旧提交（包括回滚）一律从 **main 的手动入口** 发布：在 Actions 里选 main 分支运行 Deploy production，填写目标 tag。推送 tag 时 GitHub 运行的是该提交自带的发布流程（[官方说明](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflows)，2026-12-24 核对），旧流程可能缺少新检查，所以目标版本的流程会取 main 上的验证脚本来核对，发现自己与 main 不同就在验证阶段停下，什么都不改动，CI 绕过也跳不过。这只对流程里会取 main 验证脚本的版本有效：最早一版流程（模板提交 `5766a1f2`，对应模板 `v0.1.0`–`v0.1.3`）用的是它自己那份旧脚本，不会因此停下，所以不要给这类旧提交推送新标签，只从 main 手动发布。手动运行时也不要选旧 tag 或旧分支。`production` environment 的 deployment branches/tags 需同时允许 `main` 与 `v*`，保留必需审批人。维护者应先确认目标 tag 与摘要中的解析 SHA 一致。
 
 ```sh
 # 普通手动重发 / 回滚，仍需 CI 与审批（带预发的仓库还需 staging）
@@ -297,7 +299,7 @@ gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z -f bypass=hotfix 
 
 新提交推送标签、手动重发和回滚，在迁移前都运行 `scripts/production/check-rollback.mjs`：用迁移步骤的连接串 `PRODUCTION_MIGRATION_DATABASE_URL`，在只读事务里查询数据库已应用的迁移，与目标提交的迁移日志比较。它不读健康接口，也不判断线上跑的是哪个提交，所以 `/api/health` 返回 502、503，发布停在迁移之后，或手工部署过时，都照常判断。
 
-首次切换到前置 Worker 之前，先发布过一个域名写在 web 配置里、仍由主 Worker 直接服务的 tag，它就是可以退回的目标；没有声明公开域名的旧 tag 拿不回域名，流水线会在迁移前停下。
+回滚把主 Worker 与前置一起换回目标提交；目标提交没有前置时只部署 web，由它取回域名，多出来的前置 Worker 留着不影响访问，删除前先取得同意。首次切换到前置 Worker 之前，先发布过一个域名写在 web 配置里、仍由主 Worker 直接服务的 tag，它就是可以退回的目标；没有声明公开域名的旧 tag 拿不回域名，流水线会在迁移前停下。
 
 数据库已应用、而目标提交没有的每一条迁移，都要在 main 历史里找到内容哈希与数据库记录一致的那一份，并且那一份带 `-- rollback-safe: <具体原因>`。找不到、哈希不一致、没有声明，或者数据库连不上，都在部署前停止，并写明是哪一条。没有声明的改为推送新的 `v*` 标签向前修复；找不到或哈希不一致的，先查明数据库里那一版的来源，把原文补回 main；连不上时恢复后重跑。迁移记录表还不存在（首次上线）时直接放行。只新增表、可空列等且旧代码仍兼容时才能标注；删除/改名字段、增加旧写入无法满足的非空约束等不得标注。迁移应用之后才补的声明不算数，因为内容已与数据库记录不同。
 
@@ -339,7 +341,7 @@ GRANT SELECT, INSERT ON job_engine.queue, job_engine.message, job_engine.dead_le
 
 上线前逐项核对：
 
-- 两个 DLQ 已创建，jobs consumer 与 producer 指向各自环境；生产两个 Worker 的日志开启且采样率为 1。
+- 两个 DLQ 已创建，jobs consumer 与 producer 指向各自环境；生产三个 Worker（前置、主 Worker、jobs）的日志开启且采样率为 1。
 - app 可以幂等写入死信表，死信记录包含原 ID、原队列、尝试次数、原因、时间，运营渠道收到测试告警。
 - production environment 允许 main 手动入口与 v* tag，保留审批；Sentry DSN 两端绑定、GitHub 上传配置及真实事件均已验收。
 - 新迁移已由协调者生成、审阅 squawk 结果并判断 rollback-safe；两环境迁移入口的锁超时验证通过。
@@ -388,9 +390,9 @@ GRANT pg_read_all_data TO readonly;
 | Queues | `saas-email-production` / `saas-events-production` | 消费者参数同 `wrangler.jsonc` 顶层 |
 | Workflow | `saas-ai-media-production`（随 jobs 部署创建） | web 经 `script_name: saas-jobs-production` 调用 |
 | 限流 namespace | 为本项目环境分配三个独立整数 | 与其他环境、本地不共享计数 |
-| Worker | `saas-web-production` / `saas-jobs-production`（首次发布创建） | web 绑定自定义域名为本项目生产域名 |
+| Worker | `saas-web-front-production` / `saas-web-production` / `saas-jobs-production`（首次发布创建） | 自定义域名绑在前置（`saas-web-front-production`）；主 Worker 与 jobs 没有公开地址 |
 
-vars：`SENTRY_ENVIRONMENT=production`、`APP_URL`（本项目生产 HTTPS URL），按已确认的支付模式配置 `PAYMENT_MODE`（未接入 live 前关闭生产支付），jobs 的 `CRON_PROFILE` 按本项目调度需求选择。资源创建后把 ID 写入两个 `wrangler.jsonc` 的 `env.production`，以 `wrangler deploy --dry-run --env production` 与绑定名一致性检查验证。
+vars：`SENTRY_ENVIRONMENT=production`、`APP_URL`（本项目生产 HTTPS URL），按已确认的支付模式配置 `PAYMENT_MODE`（未接入 live 前关闭生产支付），jobs 的 `CRON_PROFILE` 按本项目调度需求选择。资源创建后把 ID 写入主 Worker 与 jobs 两份 `wrangler.jsonc` 的 `env.production`（前置不绑这些资源），构建后以 dry-run 与绑定名一致性检查验证。
 
 **C. 生产 Worker secrets**——名称同 `PROJECT_SETUP.md`「Worker Secrets」清单（支付类除外），值需用户提供或新生成（如 `BETTER_AUTH_SECRET` 新随机值，OAuth / Turnstile 需为本项目生产域名新建生产应用）。
 
@@ -402,6 +404,7 @@ vars：`SENTRY_ENVIRONMENT=production`、`APP_URL`（本项目生产 HTTPS URL�
 |---|---|
 | `saas-web-production` | 独立随机 `BETTER_AUTH_SECRET`；所选 OAuth 的生产 client ID/secret；本项目 Turnstile secret；可选 `BOOTSTRAP_ADMIN_EMAILS` |
 | web / jobs 按消费者配置 | 文件桶的 `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`；AI Gateway token 或直连 Provider key；媒体 `FAL_KEY` / `MEDIA_WEBHOOK_SECRET`（两端共享值）；可选 `SENTRY_DSN` |
+| `saas-web-front-production` | 默认没有。只有项目钩子（`apps/web/src/front/project.ts`）用到的密钥，名称登记在 `wrangler.front.jsonc` 的 `secrets.required` |
 | `saas-jobs-production` | `EMAIL_TRANSPORT` / `EMAIL_FROM`；resend 通道另需已验证发件域的 `RESEND_API_KEY`，cloudflare 通道不需要密钥、发件域名先开通 Cloudflare 发信（[基础设施 §4](../07-infrastructure.md)）；支付与媒体功能所需 secrets |
 
 OAuth 回调使用 §1a 的生产域名。文件与备份 R2 token 分开；同一绑定名只声明为 secret 或 var 之一。支付 secrets 仅在确认 live 账户、webhook 与生产支付清单后配置，详见 [支付联通](p2-payment-integration.md)。邮件 DNS 与服务商 Verified 状态需独立核验（cloudflare 通道用 `wrangler email sending list <域名>` 查）。
@@ -409,6 +412,8 @@ OAuth 回调使用 §1a 的生产域名。文件与备份 R2 token 分开；同�
 ```sh
 pnpm --dir apps/web exec wrangler secret put <SECRET_NAME> --env production
 pnpm --dir apps/jobs exec wrangler secret put <SECRET_NAME> --env production
+# 只在项目钩子用到密钥时
+pnpm --dir apps/web exec wrangler secret put <SECRET_NAME> --config wrangler.front.jsonc --env production
 pnpm --dir apps/web exec wrangler secret list --env production
 pnpm --dir apps/jobs exec wrangler secret list --env production
 ```

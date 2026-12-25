@@ -63,7 +63,7 @@ chmod 600 .env.local
 构建/部署不调用 dotenv 同步；但 Cloudflare Vite 插件会把它实际选中的变量（可能来自 `.dev.vars.<env>` 等）写入 SSR 构建目录，供 `vite preview` 读取构建时快照；构建预渲染时缺失或为空的键由 `.dev.vars.example` 的假值补齐，工作区文件不被改动。此文件被 Git 和前端资源忽略，Web 的 Turbo build 也不缓存该密钥快照；不要把整个 `dist` 当作不含密钥的可分享产物。修改根 `.env.local` 后应重启 dev；只修改根文件不会更新既有 preview 快照。
 
 <!-- staging-only:start -->
-由操作者在 Cloudflare Dashboard 分别选择 `web-staging`、`jobs-staging` → Settings → Variables and Secrets，按上表录入五个运行时名字。也可从对应 app 目录逐项执行交互式命令（值在提示中输入，不拼进命令）；例如在 `apps/web` 和 `apps/jobs` 各执行一次：
+由操作者在 Cloudflare Dashboard 分别选择主 Worker `web-staging` 与 `jobs-staging`（前置不需要支付密钥）→ Settings → Variables and Secrets，按上表录入五个运行时名字。也可从对应 app 目录逐项执行交互式命令（值在提示中输入，不拼进命令）；例如在 `apps/web` 和 `apps/jobs` 各执行一次：
 
 ```sh
 pnpm exec wrangler secret put STRIPE_SECRET_KEY --env staging
@@ -73,7 +73,7 @@ pnpm exec wrangler secret put PAYPAL_CLIENT_SECRET --env staging
 pnpm exec wrangler secret put PAYPAL_WEBHOOK_ID --env staging
 ```
 
-Cloudflare secrets 按环境配置，不应假设从顶层继承；`secret put` 会更新已部署 Worker，纳入发布记录。需要资源/代码发布时使用现有 `pnpm --filter @saas/jobs deploy:staging`、`pnpm --filter @saas/web deploy:staging`。不要打印 secret 内容验证配置。官方依据：[Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
+Cloudflare secrets 按环境配置，不应假设从顶层继承；`secret put` 会更新已部署 Worker，纳入发布记录。需要发布代码时走流水线，手动发布见 [staging-neon §3](staging-neon.md)。不要打印 secret 内容验证配置。官方依据：[Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
 <!-- staging-only:end -->
 
 Stripe 账号应选择专用 sandbox / 测试模式，密钥、事件 destination、价格、客户和 Portal 配置保持在同一测试环境。用 sandbox 买家登录 PayPal，不用真实钱包；账号与 App 准备见 [PayPal sandbox](https://developer.paypal.com/sandbox-testing/overview)。
@@ -91,7 +91,7 @@ Stripe 账号应选择专用 sandbox / 测试模式，密钥、事件 destinatio
 <!-- staging-only:start -->
 带预发的项目填预发地址：
 
-`https://<预发域名>/api/billing/webhooks/stripe`
+`https://<预发域名>/api/billing/webhooks/stripe`（预发域名取 `apps/web/wrangler.jsonc` 的 `env.staging` 的 `APP_URL`）
 <!-- staging-only:end -->
 
 选择当前账号的 **snapshot** 事件，API 版本必须为代码锁定的 `2026-09-30.endive`（SDK `stripe@23.0.0`）。当前既有 endpoint 配置已通过 API 核对，CLI 触发后 Neon 记录的实际事件版本也是 `2026-09-30.endive`；这不是控制台选版操作证据。新环境不可选时记录界面/版本差异并交 supervisor 处理，不直接改代码锁定或升级全账号。SDK 请求版本不等于 destination 版本；代码对收到的 `event.api_version` 严格相等校验，版本不匹配会 500，且可能在登记前失败。

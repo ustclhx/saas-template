@@ -278,8 +278,8 @@ render: (data, theme, site) =>
 - **运行时卡片**：卡片路由、通用分享页、`shareCardMeta` 与 `/dev/ui` 预览按**请求 URL 的 host** 解析（不读转发头）。
   返回覆盖的站点，`og:site_name` 为站点品牌名，卡片地址的 `v` 追加站点指纹，不同站点的缓存互不混用。
 - **绝对地址用规范域名**：覆盖返回的 `host` 是该站点的规范域名，分享页的 `og:url`、`og:image` 使用
-  `<APP_URL 的协议>//<host>`，从不使用请求的原始 Host（www 变体、预览与 `workers.dev` 域名不会进入对外元数据）。
-  请把 www 与预览域名也映射到同一个覆盖。覆盖不返回 `host` 时绝对地址仍是 `APP_URL`，卡片请求会落到 `APP_URL` 的站点，
+  `<APP_URL 的协议>//<host>`，从不使用请求的原始 Host（www 变体等其他域名不会进入对外元数据）。
+  请把 www 等其他域名也映射到同一个覆盖。覆盖不返回 `host` 时绝对地址仍是 `APP_URL`，卡片请求会落到 `APP_URL` 的站点，
   所以多站点覆盖应总是返回 `host`。`host` 必须是裸主机名（可带端口，不含协议、路径与用户信息），
   不合法时整个覆盖被忽略、按单站点输出（不报错，单测覆盖）。没有覆盖时地址与 `APP_URL` 均不变。
 - **构建期默认分享图**：没有请求，按 `app.url` 的 host 与页面的 `locale`、`pathname` 解析。静态图按路径输出
@@ -350,6 +350,7 @@ export const projectShareCardFonts: readonly ProjectShareCardFont[] = [
 
 - **只渲染一次**：同一令牌、版式版本与展示数据的图片写入 R2 `share-cards/img/<type>/<token>/<v>.png`，
   并写空间索引 `share-cards/ws/<workspaceId>/<type>/<token>`。命中 Cache API 或 R2 时**不调用 `resolve`、不查库**。
+  Cache API 只在执行机房内有效：主 Worker 设了运行位置时，缓存集中在数据库附近的那一处，离它远的访客重复打开会多一段来回。
 - **R2 永久存储**：图片不设生命周期，直到失效、到期命中时删除或删空间清理。不要给 `share-cards/` 前缀配置自动过期规则：
   索引与墓碑被自动删除会导致删空间清理漏删、已撤销令牌重新可用。
 - **浏览器与公共缓存最长 1 天**，且不超过剩余有效期：`Cache-Control: public, max-age=N, s-maxage=N`，
@@ -379,7 +380,7 @@ export const projectShareCardFonts: readonly ProjectShareCardFont[] = [
 
 ## 11. 部署要求
 
-- **体积**：渲染器（satori 与 resvg WASM、西文字体）是 web Worker 最大的一块，resvg WASM 单个 gzip 约 0.9 MiB。
+- **体积**：渲染器（satori 与 resvg WASM、西文字体）是主 Worker 最大的一块（前置 Worker 不含它），resvg WASM 单个 gzip 约 0.9 MiB。
   平台现在只限制未压缩体积 64 MiB、不再限制压缩后体积（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)，2026-12-18 核对）；
   模板在合并前用 `pnpm check:worker-budget` 按 `scripts/worker-budget.json` 检查 gzip 体积与启动耗时（[CI 规范](ci.md) §3），
   新增大字体或换渲染器后先跑一次。

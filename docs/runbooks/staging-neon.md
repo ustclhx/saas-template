@@ -1,6 +1,6 @@
 # Neon staging 操作与验收
 
-为项目创建独立的 staging Neon Postgres（模板用 17；新项目用 17 或 18 均可，生产与 staging 保持同一主版本），数据库 `saas_staging`，角色 `migrator` / `app` / `readonly`；区域由项目负责人选择。Hyperdrive 使用非 pooled 直连与 TLS `sslmode=require`。资源名示例随生成器改名，资源 ID 必须使用本项目新建或明确复用的资源。
+为项目创建独立的 staging Neon Postgres（模板用 17；新项目用 17 或 18 均可，生产与 staging 保持同一主版本），数据库 `saas_staging`，角色 `migrator` / `app` / `readonly`；区域由项目负责人选择；选定后主 Worker 的运行位置要跟着它，按 `docs/07-infrastructure.md` §0「主 Worker 的运行位置」实测并填写，没有实测前写 `{ "mode": "off" }`。Hyperdrive 使用非 pooled 直连与 TLS `sslmode=require`。资源名示例随生成器改名，资源 ID 必须使用本项目新建或明确复用的资源。
 
 <!-- template-only:start -->
 ## 当前进度与证据（2026-10-09 UTC）
@@ -135,12 +135,9 @@ psql "$NEON_APP_URL" -X -c 'select key from plan order by key'
 
 <!-- template-only:end -->
 
-以下为获准手动发布时的参考；日常发布走 §4 流水线。先将 `STAGING_URL` 设为本项目的实际 HTTPS URL。web 的 `deploy:staging` 先跑完整的 `build`（含产物检查），有一项不通过就不发布。
+以下为获准手动发布时的参考；日常发布走 §4 流水线。先将 `STAGING_URL` 设为本项目的实际 HTTPS URL（写成 `https://<小写主机名>`），构建、部署命令与参数见 deploy-cloudflare 技能 §4，环境取 `staging`：解析资源 → `deploy-web.mjs check` → 迁移 → 构建 → jobs → `deploy-web.mjs deploy`（决定主 Worker 与前置的先后，每步确认健康）→ `verify-activation.mjs`。不要直接运行 `wrangler deploy` 部署网站：它只部署主 Worker，不处理域名和前置。发布后运行：
 
 ```sh
-pnpm --filter @saas/jobs deploy:staging
-APP_VERSION="$(git rev-parse HEAD)" pnpm --filter @saas/web deploy:staging
-node scripts/deploy/wait-healthy.mjs "${STAGING_URL:?先设置本项目 staging URL}/api/health" "$(git rev-parse HEAD)"
 STAGING_URL="$STAGING_URL" pnpm --filter @saas/web exec playwright test --project staging
 ```
 
@@ -165,7 +162,7 @@ STAGING_URL="$STAGING_URL" pnpm --filter @saas/web exec playwright test --projec
 pnpm staging:check-secrets
 ```
 
-脚本按默认功能核对两个 Worker 的 secret 名称；关闭 OAuth/支付等功能时按 `template.config.ts` 与实际消费者解释缺项。必需项缺失退出 1，可选项缺失仍列出。web 必需 Auth、Turnstile、OAuth 四项、Stripe 两项、PayPal 三项；jobs 必需 Stripe 两项和 PayPal 三项。可选为 RESEND_API_KEY（log 与 cloudflare 邮件通道不需要）、AI_GATEWAY_TOKEN、SENTRY_DSN。真值只通过标准输入写 Wrangler，覆盖已有密钥需明确用户授权；Stripe 仅 Test mode，PayPal 仅 Sandbox，webhook 事件按 P2 runbook。
+脚本按默认功能核对主 Worker 与 jobs 的 secret 名称（前置 Worker 默认没有密钥）；关闭 OAuth/支付等功能时按 `template.config.ts` 与实际消费者解释缺项。必需项缺失退出 1，可选项缺失仍列出。web 必需 Auth、Turnstile、OAuth 四项、Stripe 两项、PayPal 三项；jobs 必需 Stripe 两项和 PayPal 三项。可选为 RESEND_API_KEY（log 与 cloudflare 邮件通道不需要）、AI_GATEWAY_TOKEN、SENTRY_DSN。真值只通过标准输入写 Wrangler，覆盖已有密钥需明确用户授权；Stripe 仅 Test mode，PayPal 仅 Sandbox，webhook 事件按 P2 runbook。
 
 <!-- template-only:start -->
 AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权已开启，账号/Gateway ID 的 web staging vars 与经 stdin 配置的 `AI_GATEWAY_TOKEN` 已部署；secrets 检查及启动配置验收（5.4）通过，见顶部证据。权限仅限当前账户，Cloudflare 无法限单个 Gateway。S3 令牌 `files-staging-s3` 仅授权该桶对象读写、永久有效，凭据已按用户授权保存 `.env.staging-r2`（git 忽略、600、明文），剪贴板已清空；绑定由媒体 change 接入。资源创建不代表 AI 或媒体联通验收；涉及付款/绑卡/条款时交给用户。
@@ -174,9 +171,9 @@ AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权�
 
 按所选功能创建私有 R2 文件桶 `saas-files-staging`，CORS 仅允许本项目 staging URL；S3 token 限该桶对象读写。启用 Gateway 时创建本项目 Gateway、配置账号/Gateway vars，并经 stdin 写入 `AI_GATEWAY_TOKEN`。web/jobs 的绑定、桶名与 `R2_FILES_BUCKET` 保持一致；密钥仅进入受保护本地文件或目标 Worker。
 
-GitHub environment `staging` 需要 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、STAGING_MIGRATION_DATABASE_URL。先只读验证 token 归属与资源权限，再配置并核对名称。CI token 权限按当前 workflow 使用的资源确定；参考权限为 Workers Scripts 编辑，Workers KV / Queues / Hyperdrive / Account Settings 读取；Workflows API 使用 Workers Scripts 权限；以当前平台控制台与部署操作所需权限为准。token 从控制台 Copy 后经剪贴板 stdin 写 `gh secret set`，立即清空；迁移 URL 只从忽略文件 stdin 传入。用 `gh secret list --env staging` 仅核对名称。
+GitHub environment `staging` 需要 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、STAGING_MIGRATION_DATABASE_URL。先只读验证 token 归属与资源权限，再配置并核对名称。CI token 权限按当前 workflow 使用的资源确定；参考权限为 Workers Scripts 编辑，Workers KV / Queues / Hyperdrive / Account Settings 读取；Workflows API 使用 Workers Scripts 权限；预发使用自定义域名，另需该 Zone 的 Workers Routes Write，以及域名还没归任何 Worker 时要用的 Zone Read、DNS Read（清单见 `docs/07-infrastructure.md` §0）；以当前平台控制台与部署操作所需权限为准。token 从控制台 Copy 后经剪贴板 stdin 写 `gh secret set`，立即清空；迁移 URL 只从忽略文件 stdin 传入。用 `gh secret list --env staging` 仅核对名称。
 
-`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 核对域名归属与运行位置 → 迁移 → jobs → 主 Worker 与前置（完整 SHA，每步确认健康）→ 线上版本核对 → staging Chromium 冒烟。先把 workflow 的 `STAGING_URL` 与两个 Worker 的 `APP_URL` 改为本项目可访问 URL，核对所选功能的 secrets 与绑定。获准手动重发：
+`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 核对域名归属与运行位置 → 迁移 → jobs → 主 Worker 与前置（完整 SHA，每步确认健康）→ 线上版本核对 → staging Chromium 冒烟。先把 workflow 的 `STAGING_URL`、主 Worker 与 jobs 的 `APP_URL`、前置 `env.staging.routes` 的域名改为同一个预发域名，核对所选功能的 secrets 与绑定。获准手动重发：
 
 ```sh
 gh workflow run deploy-staging.yml --ref main
@@ -186,6 +183,22 @@ gh workflow run deploy-staging.yml --ref main
 版本探活（7.1）已验证正确版本退出 0，错误版本 36 轮约 180 秒后退出 1。staging 原三项 Chromium 冒烟（6.2）已在本机现有 HTTP 代理下通过，临时等效配置未修改断言或超时，详见顶部证据。PR #62 与 #64 均已合并；补正后的 main 自动发布（7.4）已通过，Actions 原三项 Chromium 冒烟为 3 passed（10.0 秒），见顶部成功运行。
 
 jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jobs → web 完成重部署。近 1 小时 Workers Logs 的 `billing.provider_unconfigured` 检查（5.6）已通过：2026-10-09 03:39–04:39 UTC 的固定窗口检索为 0 条，同窗口有 48 条 scheduled 记录与 13 条结构化心跳，详见顶部证据。注册与两平台选择已完成；Managed Payments 与重复投递最小补正均已应用并部署，Stripe Sandbox 积分包付款、余额增加、同一原始事件重投 200 且无重复入账均通过，购买（9.1）已完成。Cron 心跳已通过 2.3；固定窗口 5.6 结果保留，不因本轮重部署重置。
+
+<!-- template-only:end -->
+
+<!-- template-only:start -->
+### 切到固定域名与前置 Worker（add-front-worker）
+
+本节之外的内容按切换后的状态写。切换分三次发布，前一次核对通过才做下一次；第 1 次由任务 5.1 执行，第 2、3 次由任务 5.3、5.4 执行。
+
+1. **现有主程序先用上固定域名。** 依次：
+   1. 给 GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 加上 Zone `ezarouter.cc` 的 Workers Routes Write，以及域名还没归任何 Worker 时要用的 Zone Read、DNS Read（改权限前先取得同意）。
+   2. 确认 `staging-app.ezarouter.cc` 没有同名 DNS 记录；有就先查清用途，处理办法见 [production-neon §1a](production-neon.md#1a-生产域名)。
+   3. 把域名写进 main 上 `apps/web/wrangler.jsonc` 的 `env.staging.routes`（`custom_domain: true`），由正常发布绑到现有的 `web-staging`，此时还没有前置。必须写在配置里：第 2 次发布要退回时，靠这个提交取回域名。同时显式保留 `"workers_dev": true`，迁移外部设置期间旧地址才继续可用。
+   4. 一起改地址：web 与 jobs 的预发 `APP_URL`、`deploy-staging.yml` 的 `STAGING_URL`、文件桶跨域规则 `scripts/deploy/files-cors.json`；Stripe 与 PayPal 的测试回调、第三方登录回调、Turnstile 允许的主机名各加上新地址；统计站点的域名映射也加上，再重新运行 `pnpm growth:provision` 生成 `docs/growth-sources.md`。
+   5. 在新地址完成登录、测试付款回调、上传各一次。旧的 `workers.dev` 地址在第 2 次发布后失效，先确认没有外部设置还指着它。
+2. **首次切换，运行位置写 `off`。** 集成分支合并到 main，由流水线发布：先部署前置并接过域名，每个域名都证明由前置处理后，才更新主 Worker。核对首页与登录正常、`/api/health` 的 `front.version` 与 `version` 都是本次提交、`web-staging` 没有公开地址。失败就从 main 手动重新发布上一个正常的提交，它会取回域名。
+3. **单独一次发布打开运行位置。** 把 `env.staging.placement` 改为 `placement-regions.json` 里实测选定的地区。核对 `/api/health` 的响应头 `cf-placement` 与正文 `db.latencyMs`，首页响应不应变化。要撤回就把 `placement` 改回 `{ "mode": "off" }` 再发布一次。
 
 <!-- template-only:end -->
 
@@ -202,7 +215,7 @@ jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jo
 
 <!-- template-only:end -->
 
-回滚到本项目已验证的上一版本与绑定，按 jobs → web 发布并重新检查健康和心跳；必要时暂停自动发布，防止覆盖回滚。保留新库与资源，schema 迁移保持向前兼容；数据恢复见 [restore](restore.md)。不同数据库之间的数据迁移需要单独方案，不随应用回滚自动执行。
+回滚到本项目已验证的上一版本与绑定：从 main 手动重新发布那个提交，主 Worker 与前置会一起换回去（那个提交没有前置时只部署 web，由它取回域名），再检查健康和心跳；必要时暂停自动发布，防止覆盖回滚。保留新库与资源，schema 迁移保持向前兼容；数据恢复见 [restore](restore.md)。不同数据库之间的数据迁移需要单独方案，不随应用回滚自动执行。
 
 ## 6. 运行观察与调度
 

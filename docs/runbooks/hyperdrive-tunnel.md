@@ -4,10 +4,12 @@
 
 > 历史记录：本文保存 Neon 切换前的阶段一配置与命令，仅用于核对旧链路或经用户确认的回滚。当前 staging 目标、迁移与发布流程见 [Neon runbook](staging-neon.md)；main 已自动发布到 Neon staging，当前完整代码版本 `ce623cab63a99d6eee8c8ba67eeb09e564f97779`；[run 37894416572](https://github.com/ustclhx/saas-template/actions/runs/37894416572)（2026-10-09 06:36:31–06:38:28 UTC）迁移、jobs → web、版本探活与三项冒烟均 success。Neon change 最终为 28/29，仅24 小时观察（9.2）未完成；以 2026-10-09 03:38 UTC 切换为基线，最早 2026-10-16 同时刻完成，旧资源继续保留。下文“每次合并后手动迁移”等说明属于历史流程，不适用于 Neon 自动发布。
 
+> 本文的 `*.workers.dev` 地址、`web-staging` 直接对外、`deploy:staging` 手动部署都是当时的结构（web 包的 `deploy:staging` 已删除）。现在预发使用固定域名 `staging-app.ezarouter.cc`，由前置 Worker `web-front-staging` 对外，主 Worker 没有公开地址；真要重建时，发布与地址按 [staging-neon.md](staging-neon.md) 与 deploy-cloudflare 技能执行。
+
 把开发者本机 Docker 中的 Postgres 接到 Cloudflare 上的 staging Worker：
 
 ```
-Worker（staging-app.ezarouter.cc）→ Hyperdrive → Workers VPC 服务（TCP）→ Tunnel → cloudflared ×2（本机 Docker）→ Postgres（TLS）
+Worker（*.workers.dev）→ Hyperdrive → Workers VPC 服务（TCP）→ Tunnel → cloudflared ×2（本机 Docker）→ Postgres（TLS）
 ```
 
 不需要域名、DNS 记录、Access 应用或 Service Token。背景与取舍见 `docs/07-infrastructure.md` §0、§2。
@@ -22,7 +24,7 @@ Worker（staging-app.ezarouter.cc）→ Hyperdrive → Workers VPC 服务（TCP�
 | 旧 Hyperdrive（开缓存，max_age 60s） | `saas-template-staging-cached`（历史 `HYPERDRIVE_CACHED` 绑定） | `1b360caddf134503af774993499bdc4e` |
 | Queue | `email-staging` | — |
 | Workflow | `ai-media-staging`（定义在 `jobs-staging`） | — |
-| Worker | `jobs-staging`、`web-staging` | `https://staging-app.ezarouter.cc` |
+| Worker | `jobs-staging`、`web-staging` | `https://web-staging.saas-jobs.workers.dev` |
 
 workers.dev 子域名 `saas-jobs` 是账号级设置（第一次部署时由 wrangler 自动注册），可在 Cloudflare 控制台 Workers → 子域名处修改；修改后所有 `*.workers.dev` 地址随之改变。
 
@@ -43,7 +45,7 @@ docker compose -f infra/local/docker-compose.yml --profile tunnel logs cloudflar
 W tunnel info saas-template-local
 
 # 检查 staging 链路
-curl -s https://staging-app.ezarouter.cc/api/health
+curl -s https://web-staging.saas-jobs.workers.dev/api/health
 
 # 不用 staging 时只停 cloudflared（本机开发不受影响）
 docker compose -f infra/local/docker-compose.yml --profile tunnel stop cloudflared
@@ -120,7 +122,7 @@ W hyperdrive create saas-template-staging-cached --service-id <VPC_SERVICE_ID> \
 pnpm --dir apps/jobs exec wrangler queues create email-staging
 pnpm --filter @saas/jobs deploy:staging      # 先部署 jobs：web 的 Workflow 绑定指向 jobs-staging
 pnpm --filter @saas/web deploy:staging       # 先跑完整构建（含产物检查），通过后再 wrangler deploy
-curl -s https://staging-app.ezarouter.cc/api/health   # 期望 200，db.status = up
+curl -s https://web-staging.saas-jobs.workers.dev/api/health   # 期望 200，db.status = up
 ```
 
 `jobs.lastCronAt` 在下一次 Cron（每 5 分钟）后出现。
