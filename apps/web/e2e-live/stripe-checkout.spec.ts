@@ -13,7 +13,7 @@ const PRO_MONTHLY = priceOption('Pro', '$19.00', 'month')
 
 // tasks.md 10.1：从定价页进入，在 Stripe 托管结账页用官方测试卡付款，回跳应用后
 // 由真实签名回调入账：付款 succeeded，且首付只发放一份订阅积分（Pro 每月 1000）。
-// 本地与 staging 共用（见 live-env.ts）；staging 上回调由 Stripe 直接投递到 workers.dev。
+// 本地与 staging 共用（见 live-env.ts）；staging 上回调由 Stripe 直接投递到预发地址。
 test('Stripe 测试卡订阅：从定价页结账、回跳与回调入账只发放一次积分', async ({ page }) => {
   const email = `stripe-live-${Date.now()}@example.com`
   await register(page, email)

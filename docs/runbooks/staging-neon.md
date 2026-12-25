@@ -135,7 +135,7 @@ psql "$NEON_APP_URL" -X -c 'select key from plan order by key'
 
 <!-- template-only:end -->
 
-以下为获准手动发布时的参考；日常发布走 §4 流水线。先将 `STAGING_URL` 设为本项目的实际 HTTPS URL（写成 `https://<小写主机名>`），构建、部署命令与参数见 deploy-cloudflare 技能 §4，环境取 `staging`：解析资源 → `deploy-web.mjs check` → 迁移 → 构建 → jobs → `deploy-web.mjs deploy`（决定主 Worker 与前置的先后，每步确认健康）→ `verify-activation.mjs`。不要用 `pnpm --filter @saas/web deploy:staging`：它只部署主 Worker，不处理域名和前置。发布后运行：
+以下为获准手动发布时的参考；日常发布走 §4 流水线。先将 `STAGING_URL` 设为本项目的实际 HTTPS URL（写成 `https://<小写主机名>`），构建、部署命令与参数见 deploy-cloudflare 技能 §4，环境取 `staging`：解析资源 → `deploy-web.mjs check` → 迁移 → 构建 → jobs → `deploy-web.mjs deploy`（决定主 Worker 与前置的先后，每步确认健康）→ `verify-activation.mjs`。不要直接运行 `wrangler deploy` 部署网站：它只部署主 Worker，不处理域名和前置。发布后运行：
 
 ```sh
 STAGING_URL="$STAGING_URL" pnpm --filter @saas/web exec playwright test --project staging

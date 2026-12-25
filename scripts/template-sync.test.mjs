@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { frontWorkerProblems } from './production/check-front-worker.mjs'
+import { parseJsonc } from './production/check-wrangler-envs.mjs'
 import { normalizeParams, readBaseRecord, serializeBaseRecord } from './template-base.mjs'
 import { cloneTemplate, generateAt } from './template-sync/generate.mjs'
 import { diffLockPackages } from './template-sync/report.mjs'
@@ -768,6 +770,8 @@ test('sync delivers project-owned extensions once and skips later template chang
     'apps/web/src/front/project.ts',
     'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
     'packages/shared/src/token-params.project.ts',
+    'apps/web/src/features/marketing/pricing-kind.project.ts',
+    'apps/web/src/features/marketing/pricing-pages.project.ts',
   ]
   const ownedFiles = (content) => Object.fromEntries(owned.map((path) => [path, content]))
   await template.commit(
@@ -862,6 +866,423 @@ test('sync delivers project-owned extensions once and skips later template chang
   assert.equal(await readFile(join(project.dir, featureModels), 'utf8'), customFeatureModels)
   for (const path of owned)
     assert.equal(await readFile(join(project.dir, path), 'utf8'), '// project version\n', path)
+})
+
+const MAIN = 'apps/web/wrangler.jsonc'
+const FRONT = 'apps/web/wrangler.front.jsonc'
+const OLD_GATE = 'apps/web/src/server/project-gate.ts'
+const NEW_GATE = 'apps/web/src/front/project.ts'
+const JOBS = 'apps/jobs/wrangler.jsonc'
+/** `production` 与 `staging` 为该环境里的配置行；不给 staging 就没有这个环境 */
+const webConfig = (production, { staging, extra = '' } = {}) => {
+  const section = (name, lines) =>
+    `    "${name}": {\n      "name": "saas-worker-${name}",\n${lines.map((line) => `      ${line}\n`).join('')}      "ai": { "binding": "AI" },\n      "vars": { "APP_URL": "https://${name}.example"${extra} }\n    }`
+  const sections = [
+    ...(staging ? [section('staging', staging)] : []),
+    section('production', production),
+  ]
+  return `{\n  "name": "saas-worker",\n  "env": {\n${sections.join(',\n')}\n  }\n}\n`
+}
+const CLOSED = [
+  '"workers_dev": false,',
+  '"preview_urls": false,',
+  '"placement": { "mode": "off" },',
+]
+const domains = (host) => `"routes": [{ "pattern": "${host}", "custom_domain": true }],`
+const TOKENS = 'packages/shared/src/token-params.project.ts'
+const PLACEHOLDER = domains('configure-production-domain.invalid')
+const frontConfig = ({ compatibility = '2026-10-01', staging = false } = {}) => {
+  const section = (name) =>
+    `    "${name}": {\n      "name": "saas-worker-front-${name}",\n      "workers_dev": false,\n      ${domains(`configure-${name}-domain.invalid`)}\n      "services": [{ "binding": "MAIN", "service": "saas-worker-${name}" }],\n      "version_metadata": { "binding": "CF_VERSION_METADATA" }\n    }`
+  const names = staging ? ['staging', 'production'] : ['production']
+  return `{\n  "name": "saas-worker-front",\n  "compatibility_date": "${compatibility}",\n  "assets": { "binding": "ASSETS" },\n  "services": [{ "binding": "MAIN", "service": "saas-worker" }],\n  "version_metadata": { "binding": "CF_VERSION_METADATA" },\n  "env": {\n${names.map(section).join(',\n')}\n  }\n}\n`
+}
+const oldGate =
+  'export const staticFirst = false\nexport const gateProjectRequest = () => undefined\n'
+
+/** 模板从「域名写在主 Worker」换到「域名写在前置」；project 为升级前的衍生项目 */
+async function beforeFront(t, { staging = false } = {}) {
+  const template = await fakeTemplate(t)
+  const old = await template.commit(
+    {
+      [MAIN]: webConfig([PLACEHOLDER], staging ? { staging: [] } : {}),
+      [JOBS]: '{ "name": "saas-worker-jobs" }\n',
+      [OLD_GATE]: oldGate,
+    },
+    'before front',
+    'template-v0.2.0',
+  )
+  const project = await fakeProject(t, template, old)
+  await template.commit(
+    {
+      [MAIN]: webConfig(CLOSED, staging ? { staging: CLOSED } : {}),
+      [FRONT]: frontConfig({ staging }),
+      [NEW_GATE]: oldGate.replace('export const staticFirst = false\n', ''),
+      [OLD_GATE]: null,
+      [TOKENS]: 'export const projectTokenParams = []\n',
+    },
+    'front worker',
+    'template-v0.3.0',
+  )
+  const sync = (options = {}) =>
+    runSync({
+      project: project.dir,
+      template: template.dir,
+      runner: stubRunner().runner,
+      log: quiet,
+      ...options,
+    })
+  const read = (path) => readFile(join(project.dir, path), 'utf8')
+  return { template, project, sync, read }
+}
+
+test('首次同步把项目的域名搬到前置，没改过的旧闸门自动删除；以后同步保留项目写的值', async (t) => {
+  const { template, project, sync, read } = await beforeFront(t)
+  await project.change(
+    {
+      [MAIN]: webConfig([domains('acme.dev')], { extra: ', "PVUV_SITE": "s1"' }).replaceAll(
+        'saas-worker',
+        'acme-worker',
+      ),
+    },
+    'domain',
+  )
+  const first = await sync()
+  assert.equal(first.status, 'synced', JSON.stringify(first.report.conflicts))
+  const main = await read(MAIN)
+  assert.doesNotMatch(main, /routes|acme\.dev/)
+  assert.match(main, /"placement": \{ "mode": "off" \}/)
+  assert.match(main, /"PVUV_SITE": "s1"/)
+  const front = await read(FRONT)
+  assert.match(front, /"pattern": "acme\.dev"/)
+  assert.doesNotMatch(front, /\.invalid/)
+  assert.equal(existsSync(join(project.dir, OLD_GATE)), false)
+  // 项目还没有的自有文件照样交付
+  assert.ok(existsSync(join(project.dir, NEW_GATE)))
+  assert.equal(await read(TOKENS), 'export const projectTokenParams = []\n')
+  assert.deepEqual(first.report.retained, [])
+  // 已同步过：同目标重跑什么都不变
+  const tree = git(project.dir, 'rev-parse', 'HEAD^{tree}')
+  assert.equal((await sync()).status, 'up-to-date')
+  assert.equal(git(project.dir, 'rev-parse', 'HEAD^{tree}'), tree)
+  assert.equal(git(project.dir, 'status', '--porcelain'), '')
+  const report = await readFile(first.reportPath, 'utf8')
+  assert.match(report, /注意：env\.production 的域名 acme\.dev 已从 .*wrangler\.jsonc 搬到/)
+  assert.match(report, /旧闸门 .*已删除/)
+
+  // 项目改了前置的名称、所绑主 Worker、账号、域名，主 Worker 的地区，以及钩子
+  git(project.dir, 'switch', '--quiet', 'main')
+  git(project.dir, 'merge', '--quiet', '--ff-only', first.branch)
+  const own = front
+    .replace('acme-worker-front-production', 'acme-edge')
+    .replace('"service": "acme-worker-production"', '"service": "acme-live"')
+    .replace('"workers_dev"', `"account_id": "${'a'.repeat(32)}",\n      "workers_dev"`)
+    .replace('acme.dev', 'www.acme.dev')
+  const region = main
+    .replace('{ "mode": "off" }', '{ "region": "aws:us-east-1" }')
+    .replace('"acme-worker-production"', '"acme-live"')
+  await project.change({ [FRONT]: own, [MAIN]: region, [NEW_GATE]: '// 项目钩子\n' }, 'own values')
+  await template.commit(
+    { [FRONT]: frontConfig({ compatibility: '2026-12-01' }), [NEW_GATE]: '// template v2\n' },
+    'later template',
+    'template-v0.4.0',
+  )
+  const second = await sync()
+  assert.equal(second.status, 'synced', JSON.stringify(second.report.conflicts))
+  assert.equal(await read(FRONT), own.replace('2026-10-01', '2026-12-01'))
+  assert.equal(await read(MAIN), region)
+  assert.equal(await read(NEW_GATE), '// 项目钩子\n')
+})
+
+test('旧闸门有改动时报人工迁移，文件留在原处', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  const custom = oldGate.replace('() => undefined', '() => Response.redirect("https://acme.dev")')
+  await project.change({ [OLD_GATE]: custom }, 'custom gate')
+  const result = await sync()
+  assert.equal(result.status, 'conflicts')
+  assert.deepEqual(
+    result.report.conflicts.map(({ path }) => path),
+    [OLD_GATE],
+  )
+  assert.match(result.report.conflicts[0].reason, /需人工迁移.*src\/front\/project\.ts/)
+  assert.equal(await read(OLD_GATE), custom)
+  assert.ok(existsSync(join(project.dir, NEW_GATE)))
+  // 搬完并删除旧文件后继续同步
+  await project.change({ [OLD_GATE]: null, [NEW_GATE]: custom }, 'move gate')
+  const resumed = await sync()
+  assert.equal(resumed.status, 'synced')
+  assert.equal(await read(NEW_GATE), custom)
+})
+
+test('首次同步前项目已有自己的 front/project.ts 与令牌参数清单：内容不变，没有冲突标记', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  const own = oldGate.replace('undefined', 'new Response("own")')
+  const tokens = "export const projectTokenParams = ['claimCode']\n"
+  await project.change({ [NEW_GATE]: own, [TOKENS]: tokens }, 'own front hooks')
+  const result = await sync()
+  assert.equal(result.status, 'synced', JSON.stringify(result.report.conflicts))
+  assert.equal(await read(NEW_GATE), own)
+  assert.equal(await read(TOKENS), tokens)
+})
+
+/** 停下时仓库一字未动：没有新分支、提交、改动或同步记录 */
+async function refusedUntouched(project, sync, ...reasons) {
+  const state = () => [
+    git(project.dir, 'rev-parse', 'HEAD', 'HEAD^{tree}'),
+    git(project.dir, 'branch', '--show-current'),
+    git(project.dir, 'status', '--porcelain', '--untracked-files=all'),
+    git(project.dir, 'config', '--local', '--list'),
+    readFileSync(join(project.dir, '.git/FETCH_HEAD'), 'utf8'),
+  ]
+  writeFileSync(join(project.dir, '.git/FETCH_HEAD'), '使用者上次抓取的记录\n')
+  const before = state()
+  await assert.rejects(sync(), (error) => {
+    assert.ok(error instanceof PreflightError, error.stack)
+    for (const reason of reasons) assert.match(error.message, reason)
+    return true
+  })
+  assert.deepEqual(state(), before)
+  assert.deepEqual(await branches(project.dir), ['main'])
+}
+
+test('首次同步：预发与正式各自的域名搬到各自环境，主 Worker 的公开地址一律关掉，运行位置留项目的', async (t) => {
+  const { project, sync, read } = await beforeFront(t, { staging: true })
+  await project.change(
+    {
+      [MAIN]: webConfig([domains('acme.dev'), '"placement": { "region": "aws:us-east-1" },'], {
+        staging: ['"workers_dev": true,', '"preview_urls": true,', domains('staging.acme.dev')],
+      }),
+    },
+    'own domains',
+  )
+  const result = await sync()
+  assert.equal(result.status, 'synced', JSON.stringify(result.report.conflicts))
+  const main = parseJsonc(await read(MAIN))
+  const front = parseJsonc(await read(FRONT))
+  for (const [env, host, placement] of [
+    ['staging', 'staging.acme.dev', { mode: 'off' }],
+    ['production', 'acme.dev', { region: 'aws:us-east-1' }],
+  ]) {
+    assert.deepEqual(front.env[env].routes, [{ pattern: host, custom_domain: true }])
+    assert.equal(front.env[env].services[0].service, main.env[env].name)
+    const { routes, workers_dev, preview_urls } = main.env[env]
+    assert.deepEqual([routes, workers_dev, preview_urls], [undefined, false, false])
+    assert.deepEqual(main.env[env].placement, placement)
+  }
+  assert.deepEqual(frontWorkerProblems(project.dir), [])
+  const report = await readFile(result.reportPath, 'utf8')
+  for (const key of ['workers_dev', 'preview_urls'])
+    assert.match(report, new RegExp(`env\\.staging 的 ${key} 原来是 true，已改为 false`))
+})
+
+test('首次同步：两条正式域名带行内、行尾注释与尾逗号，和环境开头写在同一行，前置的绑定不丢', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  const compact = webConfig([]).replace(
+    '"production": {\n      "name": "saas-worker-production",\n',
+    `"production": { "name": "saas-worker-production", "routes": [
+        { "pattern": "acme.dev", "custom_domain": true }, // 主域
+        { "pattern": "www.acme.dev", /* 跳到主域 */ "custom_domain": true, },
+      ], // 2026 年起
+`,
+  )
+  await project.change({ [MAIN]: compact }, 'compact config')
+  const result = await sync()
+  const front = parseJsonc(await read(FRONT)).env.production
+  assert.deepEqual(
+    front.routes.map(({ pattern }) => pattern),
+    ['acme.dev', 'www.acme.dev'],
+  )
+  assert.equal(front.services[0].service, 'saas-worker-production')
+  for (const comment of ['// 主域\n', '/* 跳到主域 */', '// 2026 年起\n'])
+    assert.ok((await read(FRONT)).includes(comment), comment)
+  // 项目把环境开头写成一行，和模板的改动在同一处：主配置留给人工合并，前置已经搬对
+  if (result.status === 'synced') assert.deepEqual(frontWorkerProblems(project.dir), [])
+  else
+    assert.deepEqual(
+      result.report.conflicts.map(({ path }) => path),
+      [MAIN],
+    )
+})
+
+test('不能自动搬的写法在动任何文件之前一次列全', async (t) => {
+  const { project, sync } = await beforeFront(t)
+  const custom = domains('acme.dev')
+  const demo =
+    '"env": {\n    "demo": { "name": "demo", "routes": [{ "pattern": "demo.acme.dev", "custom_domain": true }] },'
+  await project.change(
+    {
+      [MAIN]: webConfig(['"route": "acme.dev/api/*",', '"routes": ["acme.dev/*"],']).replace(
+        '"env": {',
+        `${custom}\n  ${demo}`,
+      ),
+    },
+    'every unsupported form',
+  )
+  await refusedUntouched(
+    project,
+    sync,
+    /没有改动任何文件/,
+    /顶层 写了 routes：各环境会继承它/,
+    /env\.demo 在模板的前置配置里没有对应的环境/,
+    /env\.production 写了 route：只搬 routes/,
+    /env\.production 的 routes 有普通路由或多写的字段/,
+  )
+  for (const [lines, reason] of [
+    [['"route": "acme.dev/*",'], /env\.production 写了 route/],
+    [[domains('acme.dev').replace('true', 'true, "zone_name": "acme.dev"')], /多写的字段/],
+    [['"placement": { "mode": "smart" },'], /placement 只能写/],
+  ]) {
+    await project.change({ [MAIN]: webConfig(lines) }, 'one unsupported form')
+    await refusedUntouched(project, sync, reason)
+  }
+  await project.change({ [MAIN]: webConfig([custom]), [FRONT]: frontConfig() }, 'own front')
+  await refusedUntouched(project, sync, /项目已有自己的 .*wrangler\.front\.jsonc/)
+})
+
+// 第三项是 shell 的 case 模式，匹配要让它失败的 git 参数
+for (const [name, at, pattern] of [
+  ['登记主配置', '把域名搬到前置', `"add -- ${MAIN}"`],
+  ['写同步范围记录', '记录同步范围', '"config --local "*".template-sync "*..*'],
+])
+  test(`${name}失败时停在同步分支，使用者的改动都在；照打印的步骤恢复后能重跑`, async (t) => {
+    const { project, sync, read } = await beforeFront(t)
+    await project.change(
+      { [MAIN]: webConfig([domains('acme.dev')]), 'notes.md': 'old\n' },
+      'domain',
+    )
+    const before = [git(project.dir, 'rev-parse', 'main'), await read('.template-base.json')]
+    // 换一个 git：使用者在同步期间改了别的文件，随后这一步失败
+    const bin = await scratch(t, 'template-sync-bin-')
+    const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+    await writeFile(
+      join(bin, 'git'),
+      `#!/bin/sh\ncase "$*" in ${pattern}) echo mine > notes.md; echo mine > draft.md; echo "disk full" >&2; exit 1;; esac\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    )
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    let message
+    try {
+      await assert.rejects(sync(), (error) => {
+        message = error.message
+        return true
+      })
+    } finally {
+      process.env.PATH = path
+    }
+    const [branch] = (await branches(project.dir)).filter((item) => item !== 'main')
+    assert.ok(message.includes(`停在「${at}」：git`) && message.includes('disk full'), message)
+    assert.ok(message.includes(`当前分支是 ${branch}，同步前在分支 main，它没有被改动`), message)
+    assert.equal(git(project.dir, 'branch', '--show-current'), branch)
+    assert.equal(await read('notes.md'), 'mine\n')
+    assert.equal(await read('draft.md'), 'mine\n')
+    const baseline = git(project.dir, 'show', 'main:.template-base.json')
+    assert.deepEqual([git(project.dir, 'rev-parse', 'main'), `${baseline}\n`], before)
+    // 使用者把自己的改动存到别处，再照打印的命令恢复
+    await rm(join(project.dir, 'draft.md'))
+    assert.ok(
+      message.includes(`2. 运行 git log main..${branch}，看有没有自己的提交`) &&
+        message.includes('3. 运行 git switch'),
+      message,
+    )
+    const commands = [...message.matchAll(/^\d\. 运行 git ((?:switch|branch) [\w/. -]+)/gm)]
+    assert.equal(commands.length, 2, message)
+    for (const [, args] of commands) git(project.dir, ...args.trim().split(' '))
+    assert.equal(git(project.dir, 'status', '--porcelain', '--untracked-files=all'), '')
+    assert.deepEqual(await branches(project.dir), ['main'])
+    assert.equal((await sync()).status, 'synced')
+  })
+
+test('起点记录没写成时，直接重跑不会把空的同步分支当成已合并', async (t) => {
+  const { project, sync } = await beforeFront(t)
+  const lock = join(project.dir, '.git/config.lock')
+  await writeFile(lock, '')
+  await assert.rejects(sync(), /停在「记录本轮起点」/)
+  await rm(lock)
+  assert.equal(git(project.dir, 'status', '--porcelain'), '')
+  await assert.rejects(sync(), /没有匹配的同步记录.*切回原分支，删除它再重跑/)
+  assert.equal(existsSync(join(project.dir, FRONT)), false)
+})
+
+test('同步期间有了新提交就停下，什么都不写', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  await project.change({ [MAIN]: webConfig([domains('acme.dev')]) }, 'domain')
+  const newer = webConfig([domains('www.acme.dev')])
+  await assert.rejects(
+    sync({
+      log: (message) => {
+        if (!message.startsWith('生成基准')) return
+        writeFileSync(join(project.dir, MAIN), newer)
+        git(project.dir, 'commit', '--quiet', '--all', '-m', 'newer domain')
+      },
+    }),
+    (error) =>
+      error instanceof PreflightError && /有了新提交，没有写入任何内容/.test(error.message),
+  )
+  assert.equal(await read(MAIN), newer)
+  assert.equal(git(project.dir, 'status', '--porcelain', '--untracked-files=all'), '')
+  assert.deepEqual(await branches(project.dir), ['main'])
+})
+
+test('同步脚本自己不执行会丢掉工作区改动的 git 命令', () => {
+  const directory = fileURLToPath(new URL('./template-sync/', import.meta.url))
+  const scripts = readdirSync(directory).filter((name) => /(?<!\.test)\.mjs$/.test(name))
+  for (const path of [
+    fileURLToPath(new URL('./template-sync.mjs', import.meta.url)),
+    ...scripts.map((name) => join(directory, name)),
+  ])
+    assert.doesNotMatch(
+      readFileSync(path, 'utf8'),
+      /'(?:reset|checkout|restore|clean|stash|--hard|--discard-changes)'/,
+      `${path}：使用者可能正在同一工作区编辑，失败时只打印恢复步骤，不替他退回`,
+    )
+})
+
+test('写了一半的同步分支提交后不能当成已合并接着同步；同步期间改过的主配置不被覆盖', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  await project.change({ [MAIN]: webConfig([domains('acme.dev')]) }, 'domain')
+  const mine = `${await read(MAIN)}// mine\n`
+  await assert.rejects(
+    sync({
+      log: (message) => {
+        if (message.startsWith('生成基准')) writeFileSync(join(project.dir, MAIN), mine)
+      },
+    }),
+    /停在「把域名搬到前置」：.*在同步期间被改过，没有覆盖/,
+  )
+  assert.equal(await read(MAIN), mine)
+  git(project.dir, 'commit', '--quiet', '--all', '-m', 'half')
+  await assert.rejects(sync(), /没有匹配的同步记录：上次写入没有完成/)
+})
+
+test('冲突解决后续跑时，主 Worker 仍留着域名就不更新基准', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  await project.change({ [OLD_GATE]: '// 项目规则\n' }, 'custom gate')
+  assert.equal((await sync()).status, 'conflicts')
+  await project.change(
+    {
+      [OLD_GATE]: null,
+      [MAIN]: (await read(MAIN)).replace('"ai"', `${domains('acme.dev')}\n      "ai"`),
+    },
+    'resolved wrongly',
+  )
+  const result = await sync()
+  assert.equal(result.status, 'failed')
+  assert.match(
+    result.report.checks.find(({ status }) => status === 'fail').detail,
+    /env\.production 不能有 routes/,
+  )
+  assert.equal(result.report.baseUpdated, false)
+})
+
+test('主 Worker 配置读不懂时在建同步分支之前停下', async (t) => {
+  const { project, sync } = await beforeFront(t)
+  await project.change({ [MAIN]: '{ "name": "acme", "env": { ' }, 'broken')
+  await assert.rejects(
+    sync(),
+    (error) => error instanceof PreflightError && /无法把域名从/.test(error.message),
+  )
+  assert.deepEqual(await branches(project.dir), ['main'])
 })
 
 test('sync ignores new generator formatting and placeholder numbering while applying template edits', async (t) => {

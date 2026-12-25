@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -298,7 +299,9 @@ function oldWorkflow() {
   return shown.stdout
 }
 
-test('旧提交打新标签：旧流程也会走到 main 的检查并停下，绕过不管用；从 main 手动发布同一提交可以通过', (t) => {
+test('旧提交打新标签：旧流程也会走到 main 的检查并停下，绕过不管用；从 main 手动发布同一提交可以通过', {
+  skip: !existsSync(join(ROOT, WORKFLOW)) && '自托管项目没有这个工作流',
+}, (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'release-old-workflow-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')

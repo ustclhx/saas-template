@@ -1,18 +1,20 @@
 // 关键样式视觉核对（openspec add-marketing-critical-path 4.1，验收用，不在 pnpm build 中运行）：
 // 对预渲染页分别以「只有内联关键样式」（拦截完整样式表）和「完整样式」渲染，阻止水合脚本使两次都停在预渲染 DOM，
 // 在手机与桌面宽度、浅色与深色下整页截图并逐字节比较。需要先 `pnpm build`。
-// 不给地址时自己在本机启动构建产物的前置与主 Worker（local-site.ts），从前置访问，结束后关掉。
+// 不给地址时自己在本机启动构建产物的前置与主 Worker（local-site.ts），从前置访问，结束后关掉；自托管项目没有前置，必须给地址。
 // 只拦截构建后处理延后的样式表（首帧后加载器列出的那些）；项目在首帧后自行插入的样式表（如站点字体）
 // 两次都正常加载，避免因字体不同误判（衍生项目 xuanxue 反馈，0.5.5）。<noscript> 里还有入口脚本插入的样式表，
 // 这里不水合、不会加载它们，所以不按 <noscript> 取。
 // 用法：node scripts/check-critical-css.mjs [地址] [输出目录] [路径,…]
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
-import { startLocalSite } from './local-site.ts'
 
 const args = process.argv.slice(2)
 const given = /^https?:\/\//.test(args[0] ?? '') ? args.shift() : undefined
+// 自托管项目没有前置 Worker 与 local-site.ts：先启动 Node 构建产物，再给出地址
+if (!given && !existsSync(new URL('./local-site.ts', import.meta.url)))
+  throw new Error('本项目没有前置 Worker：先启动站点，再把它的地址作第一个参数')
 const [out = 'test-results/critical-css', list] = args
 // 默认路径按实际编译的语言生成：关多语言的项目没有其他语言前缀（访问会得到 404 而不是预渲染页）
 const { baseLocale, locales } = await import('../src/paraglide/runtime.js')
@@ -95,7 +97,7 @@ async function shot(browser, url, viewport, colorScheme, fullCss, deferred) {
 }
 
 mkdirSync(out, { recursive: true })
-const site = given ? undefined : await startLocalSite()
+const site = given ? undefined : await (await import('./local-site.ts')).startLocalSite()
 const base = given ?? site.url
 const browser = await chromium.launch()
 const failures = []

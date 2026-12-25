@@ -67,6 +67,10 @@ node "$TEMPLATE_DIR/scripts/template-sync.mjs" sync --project . --to <目标> \
 
 冲突逐个处理：先比较模板侧（`git diff refs/template-sync/base refs/template-sync/target -- <文件>`）
 与项目侧改动，向使用者说明取舍后再改；不得整体采用任一方，不得删除冲突文件了事。
+首次同步到带前置 Worker 的版本时，工具先把主 Worker 配置里的域名搬到 `apps/web/wrangler.front.jsonc`，再合并。只自动搬 staging、production 环境里 `custom_domain: true` 的 `routes`；
+其他写法会在改动任何文件之前一次列全并停下，按提示改好、提交后重跑。项目有 `AUTH_NEAR_DB` 绑定的，先把主 Worker 该环境的 `placement` 写成 `{ "mode": "off" }`、保留绑定，提交后再同步。写入中途失败时工具停在同步分支、不还原文件：先看 `git status` 和同步分支上的新提交，把使用者自己的改动存到别处，再按打印的步骤恢复并重跑。核对报告的「注意」：
+每个环境的域名恰好出现在前置一处；仍是 `.invalid` 占位的环境先向使用者确认域名，不自行编造。旧闸门 `project-gate.ts` 没改过的已自动删除，
+改过的报「需人工迁移」：按 `apps/web/scripts/old-project-gate.ts` 的对照把规则搬到 `apps/web/src/front/project.ts`，再删除旧文件并提交。
 报告「模板已删除、项目中保留的文件」不会被自动删除：逐个检查项目是否仍引用，列出拟删清单，
 经使用者确认后再 `git rm` 并提交；验证因这些文件失败时，提交后按下文重跑。全部解决并提交后，在同步分支上保留原参数（包括已指定的 `--branch` 和 `--to`）重跑第 2 节，
 工具会跳过文件合并、继续迁移移植与验证。`PROJECT_SETUP.md` 的新增清单项按需手动吸收。

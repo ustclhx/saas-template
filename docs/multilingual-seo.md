@@ -125,7 +125,7 @@ Paraglide 的 URL 规则（`localeUrlPatterns`）、`localizeHref` 与预渲染�
 
 ## 验收与检查规则对照
 
-`pnpm --filter @saas/web check:links` 在构建后运行（CI 的 build job 中也会运行）：
+`pnpm --filter @saas/web check:links` 在构建后运行（Cloudflare 项目的 CI build job 也会运行；自托管项目先启动站点，再加 `--base-url <地址>`）：
 
 | 规范验收项 | 检查规则 |
 |---|---|

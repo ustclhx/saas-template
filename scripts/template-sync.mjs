@@ -7,8 +7,16 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { postprocessProject } from './create-project.mjs'
 import { isMain } from './lib/is-main.mjs'
+import { frontWorkerProblems } from './production/check-front-worker.mjs'
 import { readBaseRecord, serializeBaseRecord } from './template-base.mjs'
 import { compareVersions, listReleases } from './template-release.mjs'
+import {
+  applyFront,
+  FRONT_CONFIG,
+  MAIN_CONFIG,
+  planFront,
+  retireOldGate,
+} from './template-sync/front.mjs'
 import { cloneTemplate, generateAt, resolveCommit } from './template-sync/generate.mjs'
 import { git, gitRaw } from './template-sync/git.mjs'
 import { inferCommand } from './template-sync/infer.mjs'
@@ -249,6 +257,37 @@ function hasOnlySyncCommits(project, target, priorBase) {
 }
 
 /**
+ * 写入中途失败的说明。只说明、不还原：同步期间使用者可能在同一工作区改过别的文件，自动退回会把那些改动一起丢掉。
+ */
+function writeFailure(project, { at, error, original, start, branch, onBranch }) {
+  const now = git(project, ['branch', '--show-current']) || '（不在任何分支上）'
+  const back = original
+    ? `git switch --discard-changes ${original}`
+    : `git switch --discard-changes --detach ${start}`
+  const created =
+    !onBranch &&
+    gitRaw(project, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0
+  const steps = [
+    '运行 git status，确认列出的都是同步写入的内容；有自己的改动，先存到别处',
+    ...(created
+      ? [
+          `运行 git log ${original || start}..${branch}，看有没有自己的提交；有就记下，切回后先挑到别的分支，再删同步分支`,
+        ]
+      : []),
+    `运行 ${back}（会丢掉工作区里没提交的改动）`,
+    ...(created ? [`运行 git branch -D ${branch}，删除没写完的同步分支`] : []),
+    '用原来的参数重跑同步',
+  ]
+  return new Error(
+    [
+      `写入同步内容失败，停在「${at}」：${error.message}`,
+      `当前分支是 ${now}，同步前在${original ? `分支 ${original}` : `提交 ${start} 上`}，它没有被改动。工具没有还原任何文件，请按顺序恢复：`,
+      ...steps.map((text, index) => `${index + 1}. ${text}`),
+    ].join('\n'),
+  )
+}
+
+/**
  * Sync a derived project to a template commit on a local sync branch.
  * Preflight failures throw PreflightError before any branch or file change.
  * @param {SyncOptions} options
@@ -290,6 +329,7 @@ export async function runSync(options) {
   if (git(project, ['status', '--porcelain', '--untracked-files=all'])) {
     throw new PreflightError('项目工作区有未提交的改动或未跟踪文件，请先提交或清理后再同步')
   }
+  const start = git(project, ['rev-parse', 'HEAD'])
 
   const source = options.template ?? record.repository
   const work = await mkdtemp(join(tmpdir(), 'template-sync-'))
@@ -403,18 +443,17 @@ export async function runSync(options) {
       log(`同步报告：${reportPath}`)
       return { status: 'up-to-date', report, reportPath }
     }
-    const defaultBranch = syncBranchName(target)
-    const branch = options.branch ?? defaultBranch
+    const branch = options.branch ?? syncBranchName(target)
     const branchRef = `refs/heads/${branch}`
     const onBranch = current === branch
     const resumed = onBranch && !advance
     const syncKey = `branch.${branch}.template-sync`
     const syncRange = `${base}..${target}`
     if (resumed) {
-      // 自定义分支名不含目标 SHA，恢复时须确认该分支已合并本次区间的文件变更。
-      if ((previous || branch !== defaultBranch) && previous !== syncRange) {
+      // 同步范围在写入全部完成后才记录：没有或不一致，就不能当成已合并本次区间的文件变更。
+      if (previous !== syncRange) {
         throw new PreflightError(
-          `分支 ${branch} 没有匹配的同步记录；请在同步分支使用原目标，或切回原分支并指定新的 --branch`,
+          `分支 ${branch} 没有匹配的同步记录：上次写入没有完成，或目标与上次不同。请切回原分支，删除它再重跑；分支上有要保留的内容时，改用原目标或指定新的 --branch`,
         )
       }
     } else if (
@@ -449,6 +488,15 @@ export async function runSync(options) {
       fetchCopies(project, copies.repo)
     } finally {
       await copies.cleanup()
+    }
+    /** 首次引入前置 Worker 时要搬的域名等；不能自动搬就在建分支之前停下 */
+    let front = null
+    try {
+      front = resumed ? null : planFront(project)
+    } catch (error) {
+      throw new PreflightError(
+        `无法把域名从 ${MAIN_CONFIG} 搬到 ${FRONT_CONFIG}，没有改动任何文件：\n${error.message}`,
+      )
     }
     const changes = templateChanges(project)
 
@@ -505,20 +553,37 @@ export async function runSync(options) {
 
     report.retained = retainedDeletions(project, changes)
     if (!resumed) {
-      if (!onBranch) {
-        git(project, ['switch', '--quiet', '--create', branch])
-        // 同名分支删除后重建时清掉旧记录
-        gitRaw(project, ['config', '--local', '--unset-all', roundKey(branch)])
+      if (git(project, ['rev-parse', 'HEAD']) !== start)
+        throw new PreflightError('项目在同步期间有了新提交，没有写入任何内容；请重跑同步')
+      const added = []
+      let at = '建立同步分支'
+      try {
+        if (!onBranch) {
+          git(project, ['switch', '--quiet', '--create', branch])
+          // 同名分支删除后重建时清掉旧记录
+          gitRaw(project, ['config', '--local', '--unset-all', roundKey(branch)])
+        }
+        at = '记录本轮起点'
+        git(project, ['config', '--local', '--add', roundKey(branch), start])
+        if (front) {
+          at = '把域名搬到前置'
+          applyFront(project, front)
+          added.push(...front.notes)
+        }
+        at = '合并模板改动'
+        Object.assign(report, applyTemplateChanges(project, changes))
+        at = '处理旧闸门'
+        const gate = retireOldGate(project)
+        if (gate.conflict) report.conflicts.push(gate.conflict)
+        if (gate.note) added.push(gate.note)
+        report.retained = report.retained.filter(({ path }) => path !== gate.path)
+        at = '记录同步范围'
+        git(project, ['config', '--local', syncKey, syncRange])
+      } catch (error) {
+        throw writeFailure(project, { at, error, original: current, start, branch, onBranch })
       }
-      git(project, [
-        'config',
-        '--local',
-        '--add',
-        roundKey(branch),
-        git(project, ['rev-parse', 'HEAD']),
-      ])
-      Object.assign(report, applyTemplateChanges(project, changes))
-      git(project, ['config', '--local', syncKey, syncRange])
+      for (const note of added) log(note)
+      notes.push(...added)
       if (report.conflicts.length) {
         report.checks.push({
           name: '依赖安装与验证',
@@ -633,6 +698,12 @@ export async function runSync(options) {
       ])
     }
 
+    // 冲突由人工解决后续跑时，也不能留着主 Worker 的域名或公开地址就更新基准
+    if (existsSync(join(project, FRONT_CONFIG)))
+      await attempt('前置与主 Worker 配置', 'check-front-worker', async () => {
+        const problems = frontWorkerProblems(project)
+        if (problems.length) throw new Error(problems.join('\n'))
+      })
     await attempt('drizzle-kit generate 无变化', drizzleCommand, async () => {
       if (await drizzleGenerate(project, migrationsDir, runner)) {
         throw new Error('合并后的 schema 与迁移不一致，drizzle-kit 会生成新迁移')

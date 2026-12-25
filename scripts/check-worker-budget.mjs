@@ -29,12 +29,15 @@ export const WORKERS = {
     script: null,
     outDir: 'dist/server',
   },
-  front: {
-    dir: 'apps/web',
-    config: 'dist/front/wrangler.json',
-    script: null,
-    outDir: 'dist/front',
-  },
+  // 自托管项目没有前置 Worker
+  ...(existsSync(join(root, 'apps/web/wrangler.front.jsonc')) && {
+    front: {
+      dir: 'apps/web',
+      config: 'dist/front/wrangler.json',
+      script: null,
+      outDir: 'dist/front',
+    },
+  }),
   jobs: { dir: 'apps/jobs', config: null, script: 'dist/index.js', outDir: 'dist' },
 }
 

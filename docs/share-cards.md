@@ -380,7 +380,7 @@ export const projectShareCardFonts: readonly ProjectShareCardFont[] = [
 
 ## 11. 部署要求
 
-- **体积**：渲染器（satori 与 resvg WASM、西文字体）是主 Worker 最大的一块（前置 Worker 不含它），resvg WASM 单个 gzip 约 0.9 MiB。
+- **体积**：渲染器（satori 与 resvg WASM、西文字体）是主 Worker 最大的一块<!-- cloudflare-only:start -->（前置 Worker 不含它）<!-- cloudflare-only:end -->，resvg WASM 单个 gzip 约 0.9 MiB。
   平台现在只限制未压缩体积 64 MiB、不再限制压缩后体积（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)，2026-12-18 核对）；
   模板在合并前用 `pnpm check:worker-budget` 按 `scripts/worker-budget.json` 检查 gzip 体积与启动耗时（[CI 规范](ci.md) §3），
   新增大字体或换渲染器后先跑一次。
