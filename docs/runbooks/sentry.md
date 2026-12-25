@@ -26,7 +26,7 @@ PR CI 不读取线上环境 secrets，也不上传 source map。以下以 `<env>
 1. jobs 用 `<env>` Wrangler dry-run 输出 `apps/jobs/dist`，web 用 `<env>` Vite 构建输出 `apps/web/dist`。web 预渲染保留不可达的本地 Hyperdrive 占位连接，绝不连接真实库。
 2. `sentry-cli releases new <完整SHA>`；对 web SSR 与 jobs 产物分别 `sourcemaps inject`。
 3. 分别 `sourcemaps upload --release <完整SHA> --dist web|jobs --validate --strict --wait`。上传完成后删除 web `dist/client/**/*.map`，SSR/jobs map 在私有 Worker 目录内。
-4. jobs 使用 `dist/index.js --env <env> --no-bundle --var APP_VERSION:<完整SHA>`；web 使用 Vite 输出的 `dist/server/wrangler.json --no-bundle`。部署直接读取注入过 debug ID 的 JS，不能再次构建。
+4. jobs 使用 `dist/index.js --env <env> --no-bundle --var APP_VERSION:<完整SHA>`；主 Worker 与前置由 `scripts/deploy/deploy-web.mjs` 用 `dist/server/wrangler.json`、`dist/front/wrangler.json` 部署，同样不重新打包。前置不接 Sentry，不上传它的 source map。部署直接读取注入过 debug ID 的 JS，不能再次构建。
 5. 版本健康检查与冒烟成功后 `releases finalize <完整SHA>`。失败运行不 finalize；修复后从 main 重新运行，不能跳过上传步骤。
 
 上传与 finalize 都经 `scripts/deploy/sentry-release.sh`（预发与生产共用）：三项 GitHub secret 都没配时视为项目没接 Sentry，跳过并告警、不挡部署；只配一部分时报错退出。

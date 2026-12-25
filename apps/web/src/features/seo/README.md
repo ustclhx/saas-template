@@ -67,7 +67,8 @@ pnpm --filter @saas/web test --project unit src/features/seo
 pnpm --filter @saas/web test:e2e seo.spec.ts
 pnpm --filter @saas/web build
 cd apps/web
-pnpm exec wrangler deploy --dry-run --outdir /tmp/seo-worker
+pnpm exec wrangler deploy --config dist/server/wrangler.json --dry-run --no-x-provision --outdir "$(mktemp -d)"
+pnpm exec wrangler deploy --config dist/front/wrangler.json --dry-run --no-x-provision --outdir "$(mktemp -d)"
 ```
 
 离线单元测试解析 JSON-LD，检查 Organization、WebSite、BlogPosting、Product、Offer 的关键字段与套餐价格、货币。

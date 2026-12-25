@@ -5,8 +5,9 @@
 ```
 saas-template/
 ├─ apps/
-│  ├─ web/                        # TanStack Start，部署为 Worker
+│  ├─ web/                        # TanStack Start，部署为前置 Worker 与主 Worker
 │  │  ├─ src/
+│  │  │  ├─ front/                # 前置 Worker：唯一公开入口；project.ts 是项目自有的闸门与响应钩子
 │  │  │  ├─ routes/               # 文件路由
 │  │  │  │  ├─ (marketing)/       # 首页、定价、博客、法律页（尽量预渲染）
 │  │  │  │  ├─ (auth)/            # 登录、注册、找回密码、邀请接受
@@ -23,7 +24,8 @@ saas-template/
 │  │  ├─ messages/                # Paraglide 文案，按功能拆分：<locale>/<feature>.json
 │  │  ├─ messages-admin/          # 后台文案（单独的工程，固定 en、zh）：{en,zh}/<feature>.json
 │  │  ├─ .dev.vars.example       # 本地认证模板；支付配置使用根目录 .env.example
-│  │  └─ wrangler.jsonc
+│  │  ├─ wrangler.front.jsonc    # 前置 Worker：公开域名（routes）只写在这里
+│  │  └─ wrangler.jsonc          # 主 Worker：绑定、vars 与运行位置（placement），没有公开地址
 │  └─ jobs/                       # 纯 Worker：Workflows / Queue 消费者 / Cron
 │     ├─ src/
 │     │  ├─ workflows/ai-media.ts
