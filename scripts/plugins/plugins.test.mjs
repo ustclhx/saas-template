@@ -464,6 +464,27 @@ test('类型检查生成的插件文件都随 Turbo 缓存恢复，且不进入�
   )
 })
 
+test('读插件目录的任务都排除 Turbo 写在插件里的日志，否则跑过一次后哈希就变', () => {
+  const log = 'plugins/agents/.turbo/turbo-typecheck.log'
+  const prefix = '$TURBO_ROOT$/'
+  let checked = 0
+  for (const file of ['turbo.json', 'apps/web/turbo.json', 'apps/jobs/turbo.json']) {
+    const { tasks } = parseJsonc(readFileSync(join(REPO_ROOT, file), 'utf8'))
+    for (const [task, { inputs = [] }] of Object.entries(tasks)) {
+      if (!inputs.includes(`${prefix}plugins/**`)) continue
+      checked++
+      assert.ok(
+        inputs.some(
+          (glob) =>
+            glob.startsWith(`!${prefix}`) && globToRegExp(glob.slice(prefix.length + 1)).test(log),
+        ),
+        `${file}：${task} 的 inputs 加上 "!${prefix}plugins/*/.turbo/**"`,
+      )
+    }
+  }
+  assert.ok(checked > 0)
+})
+
 test('工具扩展点随 Cloudflare agents 启用，只在 Worker 启动时登记', async () => {
   const loaded = await loadPluginManifests(root)
   const other = loaded.find(({ manifest }) => manifest.id === 'cf-only')

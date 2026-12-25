@@ -30,6 +30,7 @@
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/**",
         "$TURBO_ROOT$/scripts/plugins/**"
       ],
       // typecheck 脚本先生成插件注册文件；声明为 outputs 才能在缓存命中时恢复
@@ -41,6 +42,7 @@
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/**",
         "$TURBO_ROOT$/scripts/plugins/**"
       ]
     },
