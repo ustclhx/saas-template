@@ -4,7 +4,9 @@
 // 办法：真实构建产物的前置与主 Worker，一次性数据库，真浏览器从前置打开页面。
 // - 数据库前有一个转发层（proxy.mjs），每次应答固定晚送到；同一时间在路上的往返算一轮，前后相接的才累加。
 // - 主 Worker 的副本外包一层记录（entry.js、recorder.js）：KV、外部请求、队列等绑定各调用几次。
-// - 每一步各跑三遍：清空缓存、缓存已热、缓存已热且延迟加大。后两遍响应时间之差除以延迟之差，应与数出的轮数一致。
+// - 交给后台的工作推迟到正文发完再开始（background.mjs），与响应自己等的分开。
+// - 每一步各跑三遍：新启动的进程（KV 与进程内缓存都空）、缓存已热、缓存已热且延迟加大。
+//   后两遍响应时间之差除以延迟之差，应与数出的往返轮数一致。
 import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +20,7 @@ import { fallbackDevVars, mergeDevVars } from '../../../scripts/prerender-env.ts
 import { startModel } from '../model.ts'
 import { seedChat } from '../seed.ts'
 import { secrets, startDatabase } from '../services.mjs'
+import { deferBackgroundIn } from './background.mjs'
 import { startProxy } from './proxy.mjs'
 import { summarize } from './summarize.mjs'
 
@@ -25,7 +28,7 @@ const { values } = parseArgs({ options: { json: { type: 'string' } } })
 const web = fileURLToPath(new URL('../../../', import.meta.url))
 const PASSWORD = 'correct-horse-battery'
 const PASSES = [
-  { name: '缓存空', delay: 50, cold: true },
+  { name: '新启动', delay: 50, cold: true },
   { name: '缓存热', delay: 50 },
   { name: '缓存热、延迟加大', delay: 200 },
 ]
@@ -39,7 +42,7 @@ const proxy = await startProxy(database)
 const devVars = Object.entries({ ...secrets, OPENAI_BASE_URL: `${model.url}/v1` })
   .map(([key, value]) => `${key}=${value}\n`)
   .join('')
-const site = await startLocalSite({
+const options = {
   database: proxy.url,
   devVars: mergeDevVars(fallbackDevVars() ?? '', devVars),
   prepareMain(config, directory) {
@@ -50,9 +53,11 @@ const site = await startLocalSite({
       ['recorder.js', 'rounds-recorder.js'],
     ])
       cpSync(join(web, 'test/front/rounds', from), join(copy, to))
+    deferBackgroundIn(copy)
     config.main = join(copy, 'rounds-entry.js')
   },
-})
+}
+let site = await startLocalSite(options)
 const sql = postgres(database)
 const db = createDb(database)
 const browser = await chromium.launch()
@@ -62,9 +67,14 @@ let chatter
 
 for (const pass of PASSES) {
   proxy.state.delay = pass.delay
+  /** 第一遍里，每次打开页面都换一个新启动的站点；提交紧接着打开之后，用同一个 */
+  const fresh = async () => {
+    if (!pass.cold) return
+    await site.stop()
+    site = await startLocalSite(options)
+  }
   /** 执行一步，等它引起的请求全部结束后汇总 */
   const measure = async (name, act) => {
-    if (pass.cold) await fetch(`${site.main.url}/__rounds?clear`)
     await collect()
     const started = performance.now()
     await act()
@@ -77,20 +87,49 @@ for (const pass of PASSES) {
   const member = await visitor()
   await measure('打开注册页', () => open(member, '/register'))
   await measure('提交注册', () => submit(member, email, 'Rounds'))
+  await fresh()
   await measure('打开工作台', () => open(member, new URL(member.url()).pathname))
+  await fresh()
   await measure('打开账单', () => open(member, `${new URL(member.url()).pathname}/billing`))
   chatter ??= await prepareChat(member, email)
   await member.context().close()
 
+  await fresh()
   const guest = await visitor()
   await measure('打开登录页', () => open(guest, '/login'))
   await measure('提交登录', () => submit(guest, email))
   await guest.context().close()
 
+  await fresh()
   const reader = await visitor()
-  await measure('打开定价页', () => open(reader, '/pricing'))
-  await reader.context().close()
+  /** 页面脚本读实时价格的请求，留着在新启动的进程上单独重放 */
+  let livePrice
+  reader.on('request', (request) => {
+    if (functions.get(request.url().match(/_serverFn\/(\w+)/)?.[1]) === 'getMarketingPricing')
+      livePrice = request
+  })
+  await measure('打开定价页', async () => {
+    await open(reader, '/pricing')
+    // 新启动时页面先给快照，约一秒后脚本才读实时价格
+    if (pass.cold) for (let i = 0; !livePrice && i < 50; i++) await reader.waitForTimeout(100)
+  })
+  if (livePrice) {
+    const { origin, pathname, search } = new URL(livePrice.url())
+    const sent = Object.entries(await livePrice.allHeaders())
+    await reader.context().close()
+    await fresh()
+    // 来源要换成现在的站点，否则会被当作跨站请求拦下
+    const headers = Object.fromEntries(
+      sent.map(([name, value]) => [name, value.replaceAll(origin, site.url)]),
+    )
+    await measure('单独读实时价格', async () => {
+      const response = await fetch(site.url + pathname + search, { headers })
+      if (response.status !== 200) throw new Error(`实时价格返回 ${response.status}`)
+      await response.text()
+    })
+  } else await reader.context().close()
 
+  await fresh()
   let conversationId
   const chat = async () => {
     const response = await fetch(`${site.url}/api/ai/chat`, {

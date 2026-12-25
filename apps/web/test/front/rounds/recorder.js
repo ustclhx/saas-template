@@ -10,6 +10,22 @@ export const drain = () => {
   return all
 }
 
+const responses = new Map()
+/** 登记一个请求，返回「正文已发完」时要调用的函数 */
+export function responding(request) {
+  const { promise, resolve } = Promise.withResolvers()
+  responses.set(request, promise)
+  return () => {
+    responses.delete(request)
+    resolve()
+  }
+}
+/** 交给后台的工作等所属请求的正文发完再开始（background.mjs 改写的调用处用它） */
+globalThis.__afterResponse = async (start) => {
+  await responses.get(requests.getStore())
+  return start()
+}
+
 /** 记录一次异步调用的起止；`request` 为发起它的请求编号 */
 export function timed(request, kind, name, call) {
   const start = Date.now()

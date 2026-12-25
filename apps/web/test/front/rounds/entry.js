@@ -1,7 +1,7 @@
 // 主 Worker 副本的入口：产品代码原样执行，只在绑定外包一层计数（README 见 run.mjs 开头）。
 
 import main from './index.js'
-import { drain, record, requests, timed } from './rounds-recorder.js'
+import { drain, record, requests, responding, timed } from './rounds-recorder.js'
 
 export * from './index.js'
 
@@ -53,27 +53,22 @@ function countedEnv(env, request) {
   })
 }
 
-/** 交出记录；带 clear 时另清空会话以外的缓存，模拟长时间没人访问 */
-async function report(url, env) {
-  if (url.searchParams.has('clear')) {
-    const { keys } = await env.CACHE.list()
-    for (const { name } of keys) if (name.includes(':')) await env.CACHE.delete(name)
-  }
-  return Response.json(drain())
-}
-
 export default {
   fetch(request, env, ctx) {
     const url = new URL(request.url)
-    if (url.pathname === '/__rounds') return report(url, env)
+    if (url.pathname === '/__rounds') return Response.json(drain())
     const id = ++next
     const event = { request: id, kind: 'request', name: `${request.method} ${url.pathname}` }
     event.start = Date.now()
+    const responded = responding(id)
     return requests.run(id, async () => {
       const response = await main.fetch(request, countedEnv(env, id), ctx)
       event.headers = Date.now()
       event.status = response.status
-      const finish = () => record({ ...event, end: Date.now() })
+      const finish = () => {
+        record({ ...event, end: Date.now() })
+        responded()
+      }
       if (!response.body || response.status === 101) {
         finish()
         return response
