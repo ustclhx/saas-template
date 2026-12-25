@@ -20,7 +20,9 @@ import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
+import { PLACEHOLDER_REGION } from './deploy/placement.mjs'
 import { PLACEHOLDER_ID } from './deploy/resources-lib.mjs'
+import { frontWorkerProblems } from './production/check-front-worker.mjs'
 import { checkEnvs, parseJsonc } from './production/check-wrangler-envs.mjs'
 import { SENTRY_RELEASE_SECRETS } from './production/release-policy.mjs'
 import { themeNames } from './template-base.mjs'
@@ -1451,6 +1453,79 @@ generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用�
     assert.deepEqual(checkEnvs(app, config), [])
   }
   assert.equal((await readBase(legacy.target)).params.staging, undefined)
+
+  // 前置与主 Worker 一起改名、改绑定目标，域名换成占位；不带预发的副本两份都没有 env.staging
+  for (const [copy, environments] of [
+    [result.target, ['production']],
+    [legacy.target, ['staging', 'production']],
+  ]) {
+    assert.deepEqual(frontWorkerProblems(copy), [])
+    const text = await readFile(join(copy, 'apps/web/wrangler.front.jsonc'), 'utf8')
+    const front = parseJsonc(text)
+    assert.doesNotMatch(text, /ezarouter/)
+    assert.equal(front.name, 'acme-web-front')
+    assert.deepEqual(Object.keys(front.env), environments)
+    for (const name of environments) {
+      assert.equal(front.env[name].name, `acme-web-front-${name}`)
+      assert.equal(front.env[name].services[0].service, `acme-web-${name}`)
+    }
+    assert.deepEqual(front.env.production.routes, [
+      { pattern: 'configure-production-domain.invalid', custom_domain: true },
+    ])
+    // 清单与两份手册都把域名指到前置、放置地区指到主 Worker
+    const setup = await readFile(join(copy, 'PROJECT_SETUP.md'), 'utf8')
+    assert.match(
+      setup,
+      /把 apps\/web\/wrangler\.front\.jsonc 生产段 routes 的 configure-production-domain/,
+    )
+    assert.match(setup, /apps\/web\/wrangler\.jsonc 生产段 placement 的 configure:database-region/)
+    for (const path of ['docs/create-project.md', 'docs/runbooks/production-neon.md']) {
+      const guide = await readFile(join(copy, path), 'utf8')
+      assert.match(guide, /apps\/web\/wrangler\.front\.jsonc/, path)
+      assert.match(guide, /placement-regions\.json/, path)
+      assert.doesNotMatch(guide, /绑定失败而不会覆盖/, path)
+    }
+    const main = parseJsonc(await readFile(join(copy, 'apps/web/wrangler.jsonc'), 'utf8'))
+    assert.deepEqual(main.env.production.placement, { region: PLACEHOLDER_REGION })
+  }
+})
+
+generatorTest('来源的 Cloudflare 账号与数据库地区不带进新项目，不放置的选择保留', async (t) => {
+  const f = await fixture(t)
+  const account = 'e'.repeat(32)
+  const paths = [
+    'apps/web/wrangler.jsonc',
+    'apps/web/wrangler.front.jsonc',
+    'apps/jobs/wrangler.jsonc',
+  ]
+  for (const path of paths)
+    await f.file(
+      path,
+      `{
+  "account_id": "${account}", // 某某的账号
+  "name": "web",
+  "env": {
+    "staging": { "account_id": "${account}", "name": "web-staging", "placement": { "mode": "off" } },
+    "production": {
+      "name": "web-production",
+      "placement": { "region": "aws:us-east-1" },
+      "services": [{ "binding": "X", "service": "jobs", "account_id": "${account}" }],
+      "account_id": "${account}"
+    }
+  }
+}
+`,
+    )
+  const { files } = await planProject(f.input, f.source)
+  for (const path of paths) {
+    assert.doesNotMatch(files[path], /account_id|eeee|某某/, path)
+    const { env } = parseJsonc(files[path])
+    assert.equal(env.production.name, 'acme-web-production')
+    assert.deepEqual(env.staging.placement, { mode: 'off' })
+  }
+  assert.deepEqual(parseJsonc(files['apps/web/wrangler.jsonc']).env.production.placement, {
+    region: PLACEHOLDER_REGION,
+  })
 })
 
 generatorTest('媒体功能与支付开启时，清单和 Worker 引用同步生成', async (t) => {

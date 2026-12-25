@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { plausibleSite, pvuvSite } from '@saas/config/analytics'
 import { type BuildResult, build } from 'esbuild'
 import { type Unstable_Config, unstable_readConfig } from 'wrangler'
+import { mainBindingProblem } from '../../../scripts/deploy/front-binding.mjs'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import templateConfig from '../../../template.config.ts'
 import type { FrontSecurity } from '../src/security-headers.ts'
@@ -31,11 +32,11 @@ export function frontSecurity(
 
 /** 前置产物的部署配置；两个 Worker 不是同一环境时停止，否则预发前置可能转到生产 */
 export function frontDeployConfig(front: Unstable_Config, mainName: string | undefined) {
-  const target = front.services?.find(({ binding }) => binding === 'MAIN')?.service
-  if (!mainName || target !== mainName)
+  const problem = mainBindingProblem(front.services, mainName)
+  if (problem)
     throw new Error(
-      `前置 Worker ${front.name} 转给 ${target ?? '（没有 MAIN 绑定）'}，但本次构建的主 Worker 是 ${mainName ?? '（没有名称）'}：` +
-        '两次构建要用同一个 CLOUDFLARE_ENV，并让 wrangler.front.jsonc 该环境的 services 指向 wrangler.jsonc 同一环境的 name。',
+      `前置 Worker ${front.name} ${problem}。本次构建的主 Worker 是 ${mainName ?? '（没有名称）'}：` +
+        '两次构建要用同一个 CLOUDFLARE_ENV，绑定在 wrangler.front.jsonc 该环境的 services 里改。',
     )
   // 去掉本机路径，以及只会引出警告的空字段
   const { configPath: _, userConfigPath: __, unsafe: ___, ...config } = front

@@ -11,6 +11,7 @@ import { createCloudflareApi } from './cloudflare-api.mjs'
 import { parseCliArgs, run, runWrangler } from './deploy-web.mjs'
 import {
   checkPlacement,
+  configuredRegion,
   databaseRegion,
   PLACEHOLDER_REGION,
   placementRegion,
@@ -44,7 +45,15 @@ const json = (body, status = 200, headers = {}) =>
 /** 目标检出：源配置、资源解析结果与构建产物。`legacy` 时没有前置文件，域名在 web。 */
 function checkout(
   t,
-  { legacy = false, placement = EAST, main = {}, front = {}, dist = {}, frontDist = {} } = {},
+  {
+    legacy = false,
+    placement = EAST,
+    top = {},
+    main = {},
+    front = {},
+    dist = {},
+    frontDist = {},
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-web-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -63,7 +72,7 @@ function checkout(
     version_metadata: { binding: 'CF_VERSION_METADATA' },
     ...main,
   }
-  write('wrangler.deploy.json', { name: 'web', env: { production: mainSection } })
+  write('wrangler.deploy.json', { name: 'web', ...top, env: { production: mainSection } })
   write(MAIN_DIST, { ...mainSection, ...dist })
   if (!legacy) {
     const frontSection = {
@@ -764,8 +773,13 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
   for (const [options, pattern] of [
     [{ main: { routes: ROUTES } }, /不能有 route/],
     [{ main: { workers_dev: undefined } }, /要写明 "workers_dev": false/],
-    [{ dist: { routes: ROUTES } }, /构建产物不能有 route/],
-    [{ dist: { route: `${HOST}/*` } }, /构建产物不能有 route/],
+    [{ dist: { routes: ROUTES } }, /构建产物不能有 routes/],
+    [{ dist: { route: `${HOST}/*` } }, /构建产物不能写 route/],
+    [{ dist: { route: '' } }, /构建产物不能写 route/],
+    [{ main: { route: '' } }, /不能写 route/],
+    [{ top: { route: `${HOST}/*` } }, /顶层 不能写 route/],
+    [{ top: { routes: [] } }, /顶层 不能写 routes/],
+    [{ front: { routes: [...ROUTES, ...custom('x.invalid')] } }, /x\.invalid 是占位值/],
     [{ dist: { workers_dev: true } }, /构建产物要写明 "workers_dev": false/],
     [{ dist: { preview_urls: undefined } }, /构建产物要写明 "preview_urls": false/],
     [{ dist: { account_id: 'e'.repeat(32) } }, /主 Worker 构建产物写的 account_id 不是本次/],
@@ -799,10 +813,17 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
     [{ dist: { name: 'acme-web-staging' } }, /核对 CLOUDFLARE_ENV/],
     [{ dist: { placement: { mode: 'off' } } }, /运行位置与配置不同/],
     [{ front: { routes: custom(WWW) } }, /没有公开域名/],
-    [{ front: { services: [{ binding: 'MAIN', service: 'web-staging' }] } }, /MAIN 绑定应指向/],
+    [
+      { front: { services: [{ binding: 'MAIN', service: 'web-staging' }] } },
+      /指向同一环境的主 Worker/,
+    ],
     [
       { front: { services: [{ binding: 'MAIN', service: MAIN, entrypoint: 'Login' }] } },
-      /MAIN 绑定应指向/,
+      /MAIN 绑定多写了 entrypoint/,
+    ],
+    [
+      { frontDist: { services: [{ binding: 'MAIN', service: MAIN, environment: 'staging' }] } },
+      /前置构建产物的 MAIN 绑定多写了 environment/,
     ],
   ]) {
     const { code, output, deploys } = await exec('deploy', checkout(t, options), world(daily()))
@@ -822,8 +843,17 @@ test('运行位置：与数据库不符、对照表缺地区、占位、漏写�
     [{ region: 'aws:us-east-2' }, {}, {}, 1, /应放在 aws:us-east-1.*写的是 没有登记的地区/],
     [EAST, { host: west }, {}, 1, /没有实测结果/],
     [{ region: PLACEHOLDER_REGION }, {}, {}, 1, /还是占位值.*aws:us-east-1/],
+    // 表里还没有该地区：说明先实测再填到哪个字段
+    [
+      { region: PLACEHOLDER_REGION },
+      { host: west },
+      {},
+      1,
+      /没有实测结果.*填到 .*env\.production\.placement/,
+    ],
     [null, {}, {}, 1, /没有写 placement/],
     [{ mode: 'smart' }, {}, {}, 1, /只能写/],
+    [{ region: 'off' }, {}, {}, 1, /只能写/],
     [EAST, { host: 'secret-token.db.internal' }, {}, 1, /认不出.*environments 写上 "production"/],
     [EAST, { host: 'secret-token.db.internal' }, { table }, 0, /与实测对照表一致/],
     [EAST, viaVpc, { table }, 0, /与实测对照表一致/],
@@ -856,6 +886,17 @@ test('地区识别、路由覆盖与放置写法', () => {
   assert.equal(placementRegion(undefined), 'off')
   assert.equal(placementRegion({ mode: 'targeted', target: [{ region: 'aws:x' }] }), 'aws:x')
   assert.equal(placementRegion({ mode: 'smart' }), null)
+  assert.equal(configuredRegion({ mode: 'off' }), 'off')
+  assert.equal(configuredRegion(EAST), EAST.region)
+  for (const placement of [
+    null,
+    {},
+    { region: 'off' },
+    { region: [EAST.region] },
+    { mode: 'targeted', region: 'aws:x' },
+    { target: [EAST] },
+  ])
+    assert.equal(configuredRegion(placement), null, JSON.stringify(placement))
   assert.equal(routeCovers('app.acme.dev/blog/*', HOST), true)
   assert.equal(routeCovers('https://*acme.dev/*', HOST), true)
   assert.equal(routeCovers('acme.dev/*', HOST), false)

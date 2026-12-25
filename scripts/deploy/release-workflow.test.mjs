@@ -154,22 +154,13 @@ const publicUrl = (file) => {
   return env.STAGING_URL ?? env.PRODUCTION_URL
 }
 
-/**
- * 仓库里真实的两份配置。域名还写在主 Worker 上时，用夹具按搬家后的样子挪到前置；
- * 待 add-front-worker 3.1 搬完，主 Worker 不再对外，下面的 if 不会成立，读的就是真实配置，届时删掉它。
- */
+/** 仓库里真实的两份配置。预发的固定域名由 add-front-worker 3.5 写入，此前按工作流的地址补上，写入后删掉这个 if */
 function repositoryConfigs(environment, url) {
   const [main, front] = ['wrangler.jsonc', 'wrangler.front.jsonc'].map((name) =>
     parseJsonc(readFileSync(join(ROOT, 'apps/web', name), 'utf8')),
   )
-  const web = main.env[environment]
-  if (web.routes || web.workers_dev !== false) {
-    front.env[environment].routes = web.routes ?? [
-      { pattern: new URL(url).hostname, custom_domain: true },
-    ]
-    delete web.routes
-    Object.assign(web, { workers_dev: false, preview_urls: false })
-  }
+  if (environment === 'staging' && !front.env.staging.routes)
+    front.env.staging.routes = [{ pattern: new URL(url).hostname, custom_domain: true }]
   return { main, front }
 }
 
@@ -368,6 +359,6 @@ for (const [file, environment] of [
       assert.throws(() => load('https://other.acme.dev', front), /没有公开域名 other\.acme\.dev/)
       const unbound = structuredClone(front)
       unbound.env[environment].services[0].service = 'other'
-      assert.throws(() => load(url, unbound), /MAIN 绑定应指向/)
+      assert.throws(() => load(url, unbound), /指向同一环境的主 Worker，现在是 MAIN → other/)
     })
   })

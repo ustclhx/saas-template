@@ -145,13 +145,13 @@ jobs:
       # turbo run build：没有 build 脚本的包会被跳过
       - if: needs.changes.outputs.mode == 'full'
         run: pnpm build
-      # 构建后链接图检查（docs/seo-internal-linking.md）：复用上一步的 web 生产构建产物启动 vite preview 抓取，
+      # 构建后链接图检查（docs/seo-internal-linking.md）：复用上一步的 web 生产构建产物，在本机启动前置与主 Worker 抓取，
       # 不重复构建、不需要数据库；模式取 template.config.ts 的 seo.linking.mode（模板为 enforce）
       - name: Check internal link graph
         if: needs.changes.outputs.mode == 'full'
         run: pnpm --filter @saas/web check:links
       # Worker 服务端预算（docs/ci.md §3）：复用上面的生产构建产物（不重新打包），gzip 体积硬性比较上限，
-      # 启动耗时用 wrangler check startup 测 3 次取最小、上限按平台 1 秒留余量；两个 Worker 合计约 20 秒
+      # 启动耗时用 wrangler check startup 测 3 次取最小、上限按平台 1 秒留余量；三个 Worker 合计约 30 秒
       - name: Check Worker size and startup budget
         id: worker-budget
         if: needs.changes.outputs.mode == 'full'
