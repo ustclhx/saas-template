@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { configuredRegion } from '../deploy/placement.mjs'
 import { FRONT_CONFIG, MAIN_CONFIG, plainDomain } from '../deploy/release-target.mjs'
 import { staticCollection } from '../plugins/static-config.mjs'
 import { checkFrontWorker } from '../production/check-front-worker.mjs'
@@ -100,7 +101,7 @@ const scopes = (config) => [
 const labelOf = (env) => (env ? `env.${env}` : '顶层')
 
 /** 不自动搬的写法，一次列全：每条写明哪一项、为什么、人工怎么改 */
-function unsupported(config, front) {
+function unsupported(config, front, target) {
   const problems = []
   for (const [env, section] of scopes(config)) {
     const add = (text) => problems.push(`${MAIN_CONFIG} ${labelOf(env)} ${text}`)
@@ -114,6 +115,16 @@ function unsupported(config, front) {
       )
       continue
     }
+    const added = target.env?.[env]?.placement
+    if (
+      added &&
+      !('placement' in section) &&
+      configuredRegion(added) !== 'off' &&
+      section.services?.some(({ binding }) => binding === 'AUTH_NEAR_DB')
+    )
+      add(
+        `有 AUTH_NEAR_DB 绑定，没有写 placement：新模板会在这里补上数据库地区的占位值，两者不能并存。在当前配置的 env.${env} 写 "placement": { "mode": "off" }，保留现有服务绑定，提交后重跑`,
+      )
     if (!('routes' in section)) continue
     if (!env)
       add('写了 routes：各环境会继承它，看不出归谁。移到 env.staging 或 env.production 的 routes')
@@ -147,7 +158,7 @@ function likeBase(project, base, env, key) {
 export function moveToFront({ project, base, target, front }) {
   const original = project
   const config = parseJsonc(original)
-  const problems = unsupported(config, parseJsonc(front))
+  const problems = unsupported(config, parseJsonc(front), parseJsonc(target))
   if (problems.length) throw new Error(problems.join('\n'))
   const notes = []
   for (const [env, own] of scopes(config)) {
@@ -284,6 +295,8 @@ export function planFront(project) {
 
 /** 在同步分支上、逐文件合并之前调用 */
 export function applyFront(project, plan) {
+  if (gitRaw(project, ['diff', '--quiet', 'HEAD', '--', MAIN_CONFIG]).status !== 0)
+    throw new Error(`${MAIN_CONFIG} 在同步期间被改过，没有覆盖`)
   writeFileSync(join(project, MAIN_CONFIG), plan.project)
   git(project, ['add', '--', MAIN_CONFIG])
 }

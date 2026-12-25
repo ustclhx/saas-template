@@ -285,7 +285,7 @@ node /tmp/template/scripts/template-sync.mjs sync --project . --to template-v0.3
 5. 全部通过后，在同步分支上提交基准记录的更新。工具不会推送，也不会合并。
 
 **首次同步到带前置 Worker 的版本**（Cloudflare 项目，`scripts/template-sync/front.mjs`）：合并前先把项目写在主 Worker（`apps/web/wrangler.jsonc`）各环境的 `routes`
-连注释搬到前置（`apps/web/wrangler.front.jsonc`），主配置里不再保留；前置绑定改成项目实际的主 Worker 名称，`account_id` 一并带上。主 Worker 的 `workers_dev`、`preview_urls` 一律改为 `false`，原来开着的会写进报告；`placement` 写过的保留。以后的同步按普通合并保留前置里项目写的值。写入中途失败会恢复到同步前的状态，可以直接重跑。
+连注释搬到前置（`apps/web/wrangler.front.jsonc`），主配置里不再保留；前置绑定改成项目实际的主 Worker 名称，`account_id` 一并带上。主 Worker 的 `workers_dev`、`preview_urls` 一律改为 `false`，原来开着的会写进报告；`placement` 写过的保留。以后的同步按普通合并保留前置里项目写的值。写入中途失败时停在同步分支、不还原任何文件，原分支不变；按打印的步骤恢复后重跑。
 
 只自动搬一种写法：`env.staging`、`env.production` 的 `routes`，每条都是 `{ "pattern": "<主机名>", "custom_domain": true }`。下面几种在建同步分支之前一次列全并停下，不改任何文件，按提示改好、提交后重跑：
 
@@ -293,7 +293,7 @@ node /tmp/template/scripts/template-sync.mjs sync --project . --to template-v0.3
 - `routes` 里有普通路由（带路径、通配符、`zone_name` 等）；
 - 有 staging、production 以外的环境，或缺少模板带的环境；
 - 项目已有自己的 `apps/web/wrangler.front.jsonc`；
-- 搬完核对不符，例如 `AUTH_NEAR_DB` 绑定与 `placement` 的地区并存（先写 `"placement": { "mode": "off" }` 再同步）。
+- 搬完核对不符，例如 `AUTH_NEAR_DB` 绑定与 `placement` 的地区并存（在该环境写 `"placement": { "mode": "off" }`，保留绑定，提交后重跑）。
 
 没有真实域名的环境（如预发还在用 `workers.dev`）保留占位值，报告的「注意」会列出，切换前要填。
 项目已有自己的 `apps/web/src/front/project.ts` 时内容不变。旧闸门 `apps/web/src/server/project-gate.ts` 没改过的自动删除，这是删除文件的唯一例外；改过的列为冲突「需人工迁移」：

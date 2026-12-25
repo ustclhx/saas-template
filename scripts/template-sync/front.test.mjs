@@ -105,6 +105,36 @@ test('域名与环境开头同一行、行尾带注释时，后面的内容不�
   }
 })
 
+test('有 AUTH_NEAR_DB、没写运行位置：说明冲突来自模板的地区占位，照提示写 off 后能搬', () => {
+  const services = '"services": [{ "binding": "AUTH_NEAR_DB", "service": "acme-auth" }],'
+  const region = main([
+    section('staging', closed),
+    section('production', [
+      ...closed.slice(0, 2),
+      '"placement": { "region": "configure:database-region" },',
+    ]),
+  ])
+  const move = (lines) =>
+    moveToFront({
+      project: main([section('staging', [services]), section('production', [...lines, services])]),
+      base,
+      target: region,
+      front,
+    })
+  assert.throws(
+    () => move([]),
+    ({ message }) => {
+      assert.match(message, /env\.production .*模板会在这里补上数据库地区的占位值/)
+      assert.match(message, /写 "placement": \{ "mode": "off" \}，保留现有服务绑定，提交后重跑/)
+      assert.doesNotMatch(message, /env\.staging|去掉|删/)
+      return true
+    },
+  )
+  const result = move(['"placement": { "mode": "off" },'])
+  assert.deepEqual(parseJsonc(result.target).env.production.placement, { mode: 'off' })
+  assert.match(result.project, /AUTH_NEAR_DB/)
+})
+
 test('核对搬迁结果：域名不符、少了模板的键、主 Worker 残留入口或绑错都报出来', () => {
   const before = parseJsonc(
     main([

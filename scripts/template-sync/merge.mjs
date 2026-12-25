@@ -109,6 +109,8 @@ export function fetchCopies(project, repo) {
   git(project, [
     'fetch',
     '--quiet',
+    // 不改使用者仓库里上次抓取的记录（FETCH_HEAD）
+    '--no-write-fetch-head',
     '--no-tags',
     repo,
     `+refs/heads/raw-base:${rawBaseRef}`,

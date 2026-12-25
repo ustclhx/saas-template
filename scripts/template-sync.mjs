@@ -256,22 +256,30 @@ function hasOnlySyncCommits(project, target, priorBase) {
   return true
 }
 
-/** 写入中途失败：同步前工作区是干净的，退回原提交与原分支，并删掉本次新建的同步分支（连同它的本地记录） */
-function undoWrites(project, { current, start, branch, onBranch }) {
-  try {
-    git(project, ['reset', '--quiet', '--hard', start])
-    if (onBranch) {
-      git(project, ['config', '--local', '--unset', roundKey(branch), `^${start}$`])
-      return
-    }
-    git(project, ['switch', '--quiet', ...(current ? [current] : ['--detach', start])])
-    if (gitRaw(project, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0)
-      git(project, ['branch', '--quiet', '-D', branch])
-  } catch (error) {
-    throw new Error(
-      `写入同步内容失败，自动恢复也没有成功：${error.message}。同步前的提交是 ${start}${current ? `，分支是 ${current}` : ''}`,
-    )
-  }
+/**
+ * 写入中途失败的说明。只说明、不还原：同步期间使用者可能在同一工作区改过别的文件，自动退回会把那些改动一起丢掉。
+ */
+function writeFailure(project, { at, error, original, start, branch, onBranch }) {
+  const now = git(project, ['branch', '--show-current']) || '（不在任何分支上）'
+  const back = original
+    ? `git switch --discard-changes ${original}`
+    : `git switch --discard-changes --detach ${start}`
+  const created =
+    !onBranch &&
+    gitRaw(project, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0
+  const steps = [
+    '运行 git status，确认列出的都是同步写入的内容；有自己的改动，先存到别处',
+    `运行 ${back}（会丢掉工作区里没提交的改动）`,
+    ...(created ? [`运行 git branch -D ${branch}，删除没写完的同步分支`] : []),
+    '用原来的参数重跑同步',
+  ]
+  return new Error(
+    [
+      `写入同步内容失败，停在「${at}」：${error.message}`,
+      `当前分支是 ${now}，同步前在${original ? `分支 ${original}` : `提交 ${start} 上`}，它没有被改动。工具没有还原任何文件，请按顺序恢复：`,
+      ...steps.map((text, index) => `${index + 1}. ${text}`),
+    ].join('\n'),
+  )
 }
 
 /**
@@ -437,6 +445,12 @@ export async function runSync(options) {
     const syncKey = `branch.${branch}.template-sync`
     const syncRange = `${base}..${target}`
     if (resumed) {
+      // 有起点、没有同步范围：上次写入中途失败，内容不全，不能当成已合并继续
+      if (!previous && roundStarts(project, branch).size) {
+        throw new PreflightError(
+          `分支 ${branch} 上次的写入没有完成，不能接着同步；保存好自己的改动，切回原分支并删除它，再重新同步`,
+        )
+      }
       // 自定义分支名不含目标 SHA，恢复时须确认该分支已合并本次区间的文件变更。
       if ((previous || branch !== defaultBranch) && previous !== syncRange) {
         throw new PreflightError(
@@ -542,29 +556,34 @@ export async function runSync(options) {
     if (!resumed) {
       const start = git(project, ['rev-parse', 'HEAD'])
       const added = []
+      let at = '建立同步分支'
       try {
         if (!onBranch) {
           git(project, ['switch', '--quiet', '--create', branch])
           // 同名分支删除后重建时清掉旧记录
           gitRaw(project, ['config', '--local', '--unset-all', roundKey(branch)])
         }
+        at = '记录本轮起点'
         git(project, ['config', '--local', '--add', roundKey(branch), start])
         if (front) {
+          at = '把域名搬到前置'
           applyFront(project, front)
           added.push(...front.notes)
         }
+        at = '合并模板改动'
         Object.assign(report, applyTemplateChanges(project, changes))
+        at = '处理旧闸门'
         const gate = retireOldGate(project)
         if (gate.conflict) report.conflicts.push(gate.conflict)
         if (gate.note) added.push(gate.note)
         report.retained = report.retained.filter(({ path }) => path !== gate.path)
+        at = '记录同步范围'
+        git(project, ['config', '--local', syncKey, syncRange])
       } catch (error) {
-        undoWrites(project, { current, start, branch, onBranch })
-        throw new Error(`写入同步内容失败，已恢复到同步前的状态，可以直接重跑：${error.message}`)
+        throw writeFailure(project, { at, error, original: current, start, branch, onBranch })
       }
       for (const note of added) log(note)
       notes.push(...added)
-      git(project, ['config', '--local', syncKey, syncRange])
       if (report.conflicts.length) {
         report.checks.push({
           name: '依赖安装与验证',

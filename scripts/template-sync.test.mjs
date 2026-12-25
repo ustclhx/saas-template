@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -1032,7 +1032,9 @@ async function refusedUntouched(project, sync, ...reasons) {
     git(project.dir, 'branch', '--show-current'),
     git(project.dir, 'status', '--porcelain', '--untracked-files=all'),
     git(project.dir, 'config', '--local', '--list'),
+    readFileSync(join(project.dir, '.git/FETCH_HEAD'), 'utf8'),
   ]
+  writeFileSync(join(project.dir, '.git/FETCH_HEAD'), '使用者上次抓取的记录\n')
   const before = state()
   await assert.rejects(sync(), (error) => {
     assert.ok(error instanceof PreflightError, error.stack)
@@ -1137,33 +1139,84 @@ test('不能自动搬的写法在动任何文件之前一次列全', async (t) =
   await refusedUntouched(project, sync, /项目已有自己的 .*wrangler\.front\.jsonc/)
 })
 
-test('写入中途失败时退回原分支与干净状态，直接重跑即可', async (t) => {
+// 第三项是 shell 的 case 模式，匹配要让它失败的 git 参数
+for (const [name, at, pattern] of [
+  ['登记主配置', '把域名搬到前置', `"add -- ${MAIN}"`],
+  ['写同步范围记录', '记录同步范围', '"config --local "*".template-sync "*..*'],
+])
+  test(`${name}失败时停在同步分支，使用者的改动都在；照打印的步骤恢复后能重跑`, async (t) => {
+    const { project, sync, read } = await beforeFront(t)
+    await project.change(
+      { [MAIN]: webConfig([domains('acme.dev')]), 'notes.md': 'old\n' },
+      'domain',
+    )
+    const before = [git(project.dir, 'rev-parse', 'main'), await read('.template-base.json')]
+    // 换一个 git：使用者在同步期间改了别的文件，随后这一步失败
+    const bin = await scratch(t, 'template-sync-bin-')
+    const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+    await writeFile(
+      join(bin, 'git'),
+      `#!/bin/sh\ncase "$*" in ${pattern}) echo mine > notes.md; echo mine > draft.md; echo "disk full" >&2; exit 1;; esac\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    )
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    let message
+    try {
+      await assert.rejects(sync(), (error) => {
+        message = error.message
+        return true
+      })
+    } finally {
+      process.env.PATH = path
+    }
+    const [branch] = (await branches(project.dir)).filter((item) => item !== 'main')
+    assert.ok(message.includes(`停在「${at}」：git`) && message.includes('disk full'), message)
+    assert.ok(message.includes(`当前分支是 ${branch}，同步前在分支 main，它没有被改动`), message)
+    assert.equal(git(project.dir, 'branch', '--show-current'), branch)
+    assert.equal(await read('notes.md'), 'mine\n')
+    assert.equal(await read('draft.md'), 'mine\n')
+    const baseline = git(project.dir, 'show', 'main:.template-base.json')
+    assert.deepEqual([git(project.dir, 'rev-parse', 'main'), `${baseline}\n`], before)
+    // 使用者把自己的改动存到别处，再照打印的命令恢复
+    await rm(join(project.dir, 'draft.md'))
+    const commands = [...message.matchAll(/^\d\. 运行 git ((?:switch|branch) [\w/. -]+)/gm)]
+    assert.equal(commands.length, 2, message)
+    for (const [, args] of commands) git(project.dir, ...args.trim().split(' '))
+    assert.equal(git(project.dir, 'status', '--porcelain', '--untracked-files=all'), '')
+    assert.deepEqual(await branches(project.dir), ['main'])
+    assert.equal((await sync()).status, 'synced')
+  })
+
+test('同步脚本自己不执行会丢掉工作区改动的 git 命令', () => {
+  const directory = fileURLToPath(new URL('./template-sync/', import.meta.url))
+  const scripts = readdirSync(directory).filter((name) => /(?<!\.test)\.mjs$/.test(name))
+  for (const path of [
+    fileURLToPath(new URL('./template-sync.mjs', import.meta.url)),
+    ...scripts.map((name) => join(directory, name)),
+  ])
+    assert.doesNotMatch(
+      readFileSync(path, 'utf8'),
+      /'(?:reset|checkout|restore|clean|stash|--hard|--discard-changes)'/,
+      `${path}：使用者可能正在同一工作区编辑，失败时只打印恢复步骤，不替他退回`,
+    )
+})
+
+test('写了一半的同步分支提交后不能当成已合并接着同步；同步期间改过的主配置不被覆盖', async (t) => {
   const { project, sync, read } = await beforeFront(t)
   await project.change({ [MAIN]: webConfig([domains('acme.dev')]) }, 'domain')
-  const before = [git(project.dir, 'rev-parse', 'HEAD'), await read(MAIN)]
-  // 换一个 git：主配置已写进工作区、正要登记时失败
-  const bin = await scratch(t, 'template-sync-bin-')
-  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
-  await writeFile(
-    join(bin, 'git'),
-    `#!/bin/sh\n[ "$1 $2 $3" = "add -- ${MAIN}" ] && { echo "disk full" >&2; exit 1; }\nexec "${real}" "$@"\n`,
-    { mode: 0o755 },
+  const mine = `${await read(MAIN)}// mine\n`
+  await assert.rejects(
+    sync({
+      log: (message) => {
+        if (message.startsWith('生成基准')) writeFileSync(join(project.dir, MAIN), mine)
+      },
+    }),
+    /停在「把域名搬到前置」：.*在同步期间被改过，没有覆盖/,
   )
-  const path = process.env.PATH
-  process.env.PATH = `${bin}:${path}`
-  try {
-    await assert.rejects(
-      sync(),
-      /写入同步内容失败，已恢复到同步前的状态，可以直接重跑：.*disk full/,
-    )
-  } finally {
-    process.env.PATH = path
-  }
-  assert.deepEqual([git(project.dir, 'rev-parse', 'HEAD'), await read(MAIN)], before)
-  assert.equal(git(project.dir, 'status', '--porcelain', '--untracked-files=all'), '')
-  assert.equal(git(project.dir, 'branch', '--show-current'), 'main')
-  assert.deepEqual(await branches(project.dir), ['main'])
-  assert.equal((await sync()).status, 'synced')
+  assert.equal(await read(MAIN), mine)
+  git(project.dir, 'commit', '--quiet', '--all', '-m', 'half')
+  await assert.rejects(sync(), /上次的写入没有完成/)
 })
 
 test('冲突解决后续跑时，主 Worker 仍留着域名就不更新基准', async (t) => {
