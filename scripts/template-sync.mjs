@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { postprocessProject } from './create-project.mjs'
 import { isMain } from './lib/is-main.mjs'
+import { frontWorkerProblems } from './production/check-front-worker.mjs'
 import { readBaseRecord, serializeBaseRecord } from './template-base.mjs'
 import { compareVersions, listReleases } from './template-release.mjs'
 import {
@@ -255,6 +256,24 @@ function hasOnlySyncCommits(project, target, priorBase) {
   return true
 }
 
+/** 写入中途失败：同步前工作区是干净的，退回原提交与原分支，并删掉本次新建的同步分支（连同它的本地记录） */
+function undoWrites(project, { current, start, branch, onBranch }) {
+  try {
+    git(project, ['reset', '--quiet', '--hard', start])
+    if (onBranch) {
+      git(project, ['config', '--local', '--unset', roundKey(branch), `^${start}$`])
+      return
+    }
+    git(project, ['switch', '--quiet', ...(current ? [current] : ['--detach', start])])
+    if (gitRaw(project, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0)
+      git(project, ['branch', '--quiet', '-D', branch])
+  } catch (error) {
+    throw new Error(
+      `写入同步内容失败，自动恢复也没有成功：${error.message}。同步前的提交是 ${start}${current ? `，分支是 ${current}` : ''}`,
+    )
+  }
+}
+
 /**
  * Sync a derived project to a template commit on a local sync branch.
  * Preflight failures throw PreflightError before any branch or file change.
@@ -457,6 +476,15 @@ export async function runSync(options) {
     } finally {
       await copies.cleanup()
     }
+    /** 首次引入前置 Worker 时要搬的域名等；不能自动搬就在建分支之前停下 */
+    let front = null
+    try {
+      front = resumed ? null : planFront(project)
+    } catch (error) {
+      throw new PreflightError(
+        `无法把域名从 ${MAIN_CONFIG} 搬到 ${FRONT_CONFIG}，没有改动任何文件：\n${error.message}`,
+      )
+    }
     const changes = templateChanges(project)
 
     /** @type {import('./template-sync/report.mjs').SyncReport} */
@@ -511,47 +539,31 @@ export async function runSync(options) {
     }
 
     report.retained = retainedDeletions(project, changes)
-    /** 首次引入前置 Worker 时要搬的域名等；配置读不懂就在建分支之前停下 */
-    let front = null
-    try {
-      front = resumed ? null : planFront(project)
-    } catch (error) {
-      throw new PreflightError(
-        `无法把域名从 ${MAIN_CONFIG} 搬到 ${FRONT_CONFIG}：${error.message}；请先修正项目的配置`,
-      )
-    }
     if (!resumed) {
-      if (!onBranch) {
-        git(project, ['switch', '--quiet', '--create', branch])
-        // 同名分支删除后重建时清掉旧记录
-        gitRaw(project, ['config', '--local', '--unset-all', roundKey(branch)])
-      }
-      git(project, [
-        'config',
-        '--local',
-        '--add',
-        roundKey(branch),
-        git(project, ['rev-parse', 'HEAD']),
-      ])
+      const start = git(project, ['rev-parse', 'HEAD'])
       const added = []
-      if (front) {
-        applyFront(project, front)
-        added.push(...front.notes)
+      try {
+        if (!onBranch) {
+          git(project, ['switch', '--quiet', '--create', branch])
+          // 同名分支删除后重建时清掉旧记录
+          gitRaw(project, ['config', '--local', '--unset-all', roundKey(branch)])
+        }
+        git(project, ['config', '--local', '--add', roundKey(branch), start])
+        if (front) {
+          applyFront(project, front)
+          added.push(...front.notes)
+        }
+        Object.assign(report, applyTemplateChanges(project, changes))
+        const gate = retireOldGate(project)
+        if (gate.conflict) report.conflicts.push(gate.conflict)
+        if (gate.note) added.push(gate.note)
+        report.retained = report.retained.filter(({ path }) => path !== gate.path)
+      } catch (error) {
+        undoWrites(project, { current, start, branch, onBranch })
+        throw new Error(`写入同步内容失败，已恢复到同步前的状态，可以直接重跑：${error.message}`)
       }
-      Object.assign(
-        report,
-        applyTemplateChanges(
-          project,
-          // 项目自己的前置配置已就地补好，不再套用模板的新增
-          changes.filter(({ path }) => !(front?.ownFront && path === FRONT_CONFIG)),
-        ),
-      )
-      const gate = retireOldGate(project)
-      if (gate.conflict) report.conflicts.push(gate.conflict)
-      if (gate.note) added.push(gate.note)
       for (const note of added) log(note)
       notes.push(...added)
-      report.retained = report.retained.filter(({ path }) => path !== gate.path)
       git(project, ['config', '--local', syncKey, syncRange])
       if (report.conflicts.length) {
         report.checks.push({
@@ -667,6 +679,12 @@ export async function runSync(options) {
       ])
     }
 
+    // 冲突由人工解决后续跑时，也不能留着主 Worker 的域名或公开地址就更新基准
+    if (existsSync(join(project, FRONT_CONFIG)))
+      await attempt('前置与主 Worker 配置', 'check-front-worker', async () => {
+        const problems = frontWorkerProblems(project)
+        if (problems.length) throw new Error(problems.join('\n'))
+      })
     await attempt('drizzle-kit generate 无变化', drizzleCommand, async () => {
       if (await drizzleGenerate(project, migrationsDir, runner)) {
         throw new Error('合并后的 schema 与迁移不一致，drizzle-kit 会生成新迁移')

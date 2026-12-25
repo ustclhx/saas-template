@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
-import { moveToFront } from './front.mjs'
+import { moveProblems, moveToFront } from './front.mjs'
 
 const section = (name, lines = []) =>
   `    "${name}": {\n      "name": "acme-web-${name}",\n${lines.map((line) => `      ${line}\n`).join('')}      "ai": { "binding": "AI" }\n    }`
@@ -76,38 +76,74 @@ test('主 Worker 改过名称、写了账号和运行位置时，前置跟着项
     [moved, moved.env.staging, moved.env.production].map(({ services }) => services[0].service),
     ['shop', 'acme-web-staging', 'shop-live'],
   )
-  assert.deepEqual(Object.keys(parseJsonc(result.target).env.production), [
-    'name',
-    'preview_urls',
-    'ai',
-  ])
+  // 项目的值写进目标一侧，项目一侧退回基准：三方合并后各出现一次
+  const { name, account_id, placement } = parseJsonc(result.target).env.production
+  assert.deepEqual(
+    [name, account_id, placement],
+    ['shop-live', account, { region: 'aws:us-east-1' }],
+  )
+  assert.deepEqual(parseJsonc(result.project).env, parseJsonc(base).env)
   assert.deepEqual(parseJsonc(result.target).env.staging, parseJsonc(target).env.staging)
 })
 
-test('项目已有自己的前置配置时保留原内容，只补缺的域名', () => {
-  const ownFront = front
-    .replace('configure-production-domain.invalid', 'acme.dev')
-    .replace('"name": "acme-web-front-production"', '"name": "acme-edge"')
-  const project = main([
-    section('staging'),
-    section('production', [
-      '"routes": [{ "pattern": "acme.dev", "custom_domain": true }, { "pattern": "www.acme.dev", "custom_domain": true }],',
-    ]),
-  ])
-  const result = moveToFront({ project, base, target, front, ownFront })
-  assert.equal(parseJsonc(result.front).env.production.name, 'acme-edge')
-  assert.deepEqual(hosts(result.front, 'production'), ['acme.dev', 'www.acme.dev'])
-  assert.equal(result.project, base)
-  assert.match(result.notes.at(-1), /项目已有自己的/)
+test('域名与环境开头同一行、行尾带注释时，后面的内容不会被吞进注释', () => {
+  const project = base.replace(
+    /"production": \{\n\s*"name": "acme-web-production",\n\s*"routes"[^\n]*/,
+    '"production": { "name": "acme-web-production", "routes": [{ "pattern": "acme.dev", "custom_domain": true }], // 正式',
+  )
+  assert.notEqual(project, base)
+  const oneLine = front.replace(
+    /"production": \{\n\s*("name"[^\n]*)\n\s*("routes"[^\n]*)\n\s*/,
+    '"production": { $1 $2 ',
+  )
+  for (const template of [front, oneLine]) {
+    const result = moveToFront({ project, base, target, front: template })
+    const { services, routes } = parseJsonc(result.front).env.production
+    assert.deepEqual(services, [{ binding: 'MAIN', service: 'acme-web-production' }])
+    assert.deepEqual(routes, [{ pattern: 'acme.dev', custom_domain: true }])
+    assert.deepEqual(parseJsonc(result.project), parseJsonc(base))
+  }
 })
 
-test('域名是最后一项、模板原来没有写时也能搬走，配置仍可解析；前置没有的环境留在原处并说明', () => {
-  const only = '{ "name": "acme-web", "env": { "production": { "name": "acme-web-production" } } }'
-  const project =
-    '{ "name": "acme-web", "env": { "production": { "name": "acme-web-production", "routes": ["acme.dev/*"] }, "preview": { "name": "p", "routes": ["p.acme.dev/*"] } } }'
-  const result = moveToFront({ project, base: only, target: only, front })
-  assert.deepEqual(parseJsonc(result.front).env.production.routes, ['acme.dev/*'])
-  assert.deepEqual(parseJsonc(result.project).env.production, { name: 'acme-web-production' })
-  assert.deepEqual(parseJsonc(result.project).env.preview.routes, ['p.acme.dev/*'])
-  assert.ok(result.notes.some((note) => /没有 env\.preview/.test(note)))
+test('核对搬迁结果：域名不符、少了模板的键、主 Worker 残留入口或绑错都报出来', () => {
+  const before = parseJsonc(
+    main([
+      section('production', [
+        PRODUCTION.replace('configure-production-domain.invalid', 'acme.dev'),
+      ]),
+    ]),
+  )
+  const template = {
+    name: 'f',
+    assets: { binding: 'ASSETS' },
+    services: [{ binding: 'MAIN', service: 'acme-web' }],
+    version_metadata: { binding: 'CF_VERSION_METADATA' },
+  }
+  template.env = {
+    production: {
+      ...template,
+      name: 'f-production',
+      services: [{ binding: 'MAIN', service: 'acme-web-production' }],
+      routes: [{ pattern: 'acme.dev', custom_domain: true }],
+    },
+  }
+  const moved = parseJsonc(main([section('production', closed)]))
+  const problems = (change) => {
+    const value = structuredClone({ before, template, main: moved })
+    value.front = structuredClone(template)
+    change(value)
+    return moveProblems(value)
+  }
+  assert.deepEqual(
+    problems(() => {}),
+    [],
+  )
+  for (const [change, reason] of [
+    [({ front }) => (front.env.production.routes = []), /域名应为 acme\.dev，搬完是 （没有）/],
+    [({ front }) => delete front.env.production.version_metadata, /少了 version_metadata/],
+    [({ front }) => (front.env.production.services[0].service = 'x'), /services 应为/],
+    [({ main }) => (main.env.production.routes = before.env.production.routes), /不能有 routes/],
+    [({ main }) => (main.env.production.workers_dev = true), /"workers_dev": false/],
+  ])
+    assert.match(problems(change).join('\n'), reason)
 })

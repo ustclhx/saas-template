@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isMain } from './lib/is-main.mjs'
+import { parseJsonc } from './production/check-wrangler-envs.mjs'
 
 const semver =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
@@ -142,6 +143,27 @@ const projectOwnedFiles = [
     guidance: 'put template prerender rules in apps/web/src/features/marketing/prerender.ts',
   },
 ]
+
+/** wrangler 配置里各环境（含顶层）声明的绑定名；没有这个文件时为空 */
+function environmentBindings(text) {
+  const names = (section) => {
+    // Rate Limiting 使用 name 声明绑定，不能与 Worker 或 Workflow 的资源名称混算。
+    const found = new Set((section.ratelimits ?? []).map(({ name }) => name))
+    const visit = (value) => {
+      if (!value || typeof value !== 'object') return
+      if (typeof value.binding === 'string') found.add(value.binding)
+      for (const [key, item] of Object.entries(value)) if (key !== 'vars') visit(item)
+    }
+    visit(section)
+    return found
+  }
+  if (!text) return new Map()
+  const { env = {}, ...top } = parseJsonc(text)
+  return new Map([
+    ['顶层', names(top)],
+    ...Object.entries(env).map(([name, section]) => [`env.${name}`, names(section)]),
+  ])
+}
 
 function git(cwd, ...args) {
   return execFileSync('git', args, {
@@ -654,16 +676,15 @@ export function analyzeChanges(base, target, cwd = process.cwd()) {
     'apps/web/wrangler.front.jsonc',
     'apps/jobs/wrangler.jsonc',
   ]) {
-    const extract = (text) => {
-      const clean = text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '')
-      const bindings = keys(clean, /["']binding["']\s*:\s*["']([^"']+)["']/g)
-      // Rate Limiting 使用 name 声明绑定，不能与 Worker 或 Workflow 的资源名称混算。
-      for (const section of clean.matchAll(/["']ratelimits["']\s*:\s*\[([^\]]*)\]/g))
-        for (const name of keys(section[1], /["']name["']\s*:\s*["']([^"']+)["']/g))
-          bindings.add(name)
-      return bindings
-    }
-    const diff = delta(extract(show(base, path, cwd)), extract(show(target, path, cwd)))
+    const [before, after] = [base, target].map((ref) => environmentBindings(show(ref, path, cwd)))
+    // 绑定不从顶层继承，各环境各自声明：逐个环境比，只少了一个环境的也要列出来
+    const changes = [...new Set([...before.keys(), ...after.keys()])].map((name) => ({
+      name,
+      ...delta(before.get(name) ?? new Set(), after.get(name) ?? new Set()),
+    }))
+    const label = (key) =>
+      changes.flatMap(({ name, ...diff }) => diff[key].map((item) => `${name} ${item}`))
+    const diff = { added: label('added'), removed: label('removed') }
     if (diff.added.length || diff.removed.length) {
       details.push({ path, kind: '部署绑定键', ...diff })
       breakingReasons.push(

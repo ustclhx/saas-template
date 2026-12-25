@@ -989,6 +989,25 @@ test('draft reports binding changes in the front Worker configuration', (t) => {
   assert.match(output, /apps\/web\/wrangler\.front\.jsonc.*\n?.*MAIN/)
 })
 
+for (const path of [
+  'apps/web/wrangler.jsonc',
+  'apps/web/wrangler.front.jsonc',
+  'apps/jobs/wrangler.jsonc',
+])
+  test(`draft reports a binding removed from one environment only: ${path}`, (t) => {
+    const { cwd } = repo(t)
+    const config = (production) =>
+      `{ // "binding": "COMMENTED"\n"name":"x","env":{"staging":{"services":[{"binding":"MAIN","service":"s"}]},"production":${JSON.stringify(production)}}}\n`
+    put(cwd, path, config({ services: [{ binding: 'MAIN', service: 'p' }] }))
+    commit(cwd)
+    tag(cwd, 'template-v0.3.0')
+    put(cwd, path, config({}))
+    commit(cwd)
+    const output = succeeds(cli(cwd, 'draft', '--version', '0.4.0'))
+    assert.match(output, /env\.production MAIN/)
+    assert.doesNotMatch(output, /env\.staging MAIN|COMMENTED/)
+  })
+
 test('draft reports Rate Limiting binding names without treating resource names as bindings', (t) => {
   const { cwd } = repo(t)
   put(

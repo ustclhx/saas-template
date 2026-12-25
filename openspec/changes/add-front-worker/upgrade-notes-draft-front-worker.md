@@ -48,12 +48,12 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 ## 必须执行的动作
 
 1. 先准备好退路：确认线上正在运行的提交，已经把公开域名写在 `apps/web/wrangler.jsonc` 对应环境的 `routes` 里。域名是在控制台手工绑定、配置里没有的，先按旧结构补上并正常发布一次。没有这样一个版本，切换后就退不回去。（适用：target=cloudflare）
-2. 同步代码。项目还没有 `apps/web/src/front/project.ts` 时由同步工具交付一份空的；已经有自己写的，保留你的，不会被覆盖。同步报告的「注意」会写明搬了哪些域名、哪个环境还缺域名，逐条看完再往下做。
+2. 同步代码。同步工具只自动搬一种写法：`apps/web/wrangler.jsonc` 的 `env.staging`、`env.production` 里，`routes` 每条都是 `{ "pattern": "<主机名>", "custom_domain": true }`。顶层的 `routes`、任何一层的 `route`、带路径或通配符的普通路由、另加的环境，以及你已有自己的 `wrangler.front.jsonc`，都会在改动任何文件之前一次列全并停下：按提示改好、提交，再重跑。自己加过 `AUTH_NEAR_DB` 绑定的，先在该环境写 `"placement": { "mode": "off" }` 再同步。项目还没有 `apps/web/src/front/project.ts` 时由同步工具交付一份空的；已经有自己写的，保留你的，不会被覆盖。同步报告的「注意」会写明搬了哪些域名、哪个环境还缺域名，逐条看完再往下做。
 3. 把 `apps/web/src/server/project-gate.ts` 里的规则移到 `apps/web/src/front/project.ts`，然后删掉旧文件并提交。没改过的旧文件由同步工具删掉，这条可跳过；改过的会列为冲突「需人工迁移」，原文件不动。旧文件还在时构建会停下，并写明怎么移。
    - 跳转、按域名选预渲染目录、非本站语言返回 404：放进 `gateProjectRequest(request, env)`。第二个参数现在直接是 `env`，不再是 `{ env, envValid }`。
    - 爬虫访问上报、整站 noindex：放进 `finalizeResponse`，它能读到最终状态码，用 `context.waitUntil` 发送。
    - 这里拿不到数据库、会话和主 Worker 的密钥，只能做轻量判断；大小有上限，由 `pnpm check:worker-budget` 检查。（适用：target=cloudflare）
-4. 核对公开域名已从 `apps/web/wrangler.jsonc` 移到 `apps/web/wrangler.front.jsonc` 的同一环境。同步工具会把各环境的 `routes` 连同注释整段搬过去，值不变，裸域、www 和其他自有域名一起搬；你已有自己的 `wrangler.front.jsonc` 时保留原内容，只补缺的域名。下面几种要自己动手：手工合并、没有用同步工具的，自己剪切过去并保留 `custom_domain: true`；前置配置里没有对应环境的；仍是 `.invalid` 占位域名的（原来的配置里没写域名）。主 Worker 各环境写 `"workers_dev": false`、`"preview_urls": false`，不留 `routes`。`APP_URL` 仍写在主 Worker 与 jobs，值不变。（适用：target=cloudflare）
+4. 核对公开域名已从 `apps/web/wrangler.jsonc` 移到 `apps/web/wrangler.front.jsonc` 的同一环境。同步工具会把各环境的 `routes` 连同注释整段搬过去，值不变，裸域、www 和其他自有域名一起搬。下面两种要自己动手：没有用同步工具的，自己剪切过去并保留 `custom_domain: true`；仍是 `.invalid` 占位域名的（原来的配置里没写域名），填上真实域名。主 Worker 各环境的 `"workers_dev"`、`"preview_urls"` 都是 `false`，不留 `routes`；同步工具会一律关掉，原来开着的写进报告，切换后原来的 `workers.dev` 地址不再可用。`APP_URL` 仍写在主 Worker 与 jobs，值不变。（适用：target=cloudflare）
 5. 核对前置的名称和指向（同步工具已把 `MAIN` 改成你的主 Worker 名称，并带上 `account_id`）：`name` 不能与主 Worker 或 jobs 相同；`services` 里的 `MAIN` 指向同一环境的主 Worker，不加其他字段。主 Worker **保留原名**，改名会牵动智能体对话数据、密钥和任务流程。（适用：target=cloudflare）
 6. 填主 Worker 的运行位置。`apps/web/wrangler.jsonc` 每个环境写 `"placement": { "region": "<地区>" }`，值按数据库所在地从 `scripts/deploy/placement-regions.json` 取。表里没有你的数据库地区时，按 `docs/07-infrastructure.md` §0「主 Worker 的运行位置」实测后补一条，不要凭地区同名去猜。第一次切换先写 `{ "mode": "off" }`，见「部署顺序」。（适用：target=cloudflare）
 7. 自己加过 `AUTH_NEAR_DB` 绑定（把登录转到另一个 Worker）的，填了地区后删掉这个绑定，检查不允许两者并存；登录相关的业务修复照常保留。（适用：target=cloudflare）
@@ -71,8 +71,9 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - `scripts/worker-budget.json` 新增 `front`：压缩后 20 KiB、本机启动 50 毫秒。项目钩子确实需要更多的，先去掉重依赖，再按实测调高并写明原因。
 - `/api/health` 新增 `front`（前置的版本；为 `null` 说明请求没有经过前置），响应头新增 `x-front-commit`。
 - 预渲染清单加入定价页，新增项目自有文件，见 `upgrade-notes-draft.md`。〔待 1.5 合入后核对〕
-- 模板同步：首次同步到本版本时先搬域名再合并，之后的同步保留你在前置里写的名称、域名和主 Worker 指向。配置文件读不懂时，会在改动任何文件之前停下。推断基准版本时，域名改从前置配置读取。
-- 发版前的绑定变化检查把 `wrangler.front.jsonc` 一并算进去。
+- 模板同步：首次同步到本版本时先搬域名再合并，之后的同步保留你在前置里写的名称、域名和主 Worker 指向。配置文件读不懂、写法不能自动搬或搬完核对不符时，会在改动任何文件之前停下；写入中途失败会恢复原状，可以直接重跑。推断基准版本时，域名改从前置配置读取。
+- 发版前的绑定变化检查把 `wrangler.front.jsonc` 一并算进去，并按环境分别比较。
+- 用已有项目再生成新项目时，Worker、队列、桶、KV、Hyperdrive 的名称与 ID、域名和统计归属都按新项目重建或留空，不会指向来源项目的线上资源。
 - 新生成的 Cloudflare 项目自带前置；正式域名填在 `wrangler.front.jsonc`，运行位置填在 `wrangler.jsonc`，两处都是占位值，不填就不能发布。
 - 新生成的自托管项目不带前置的源码、配置、用例和发布工作流。链接检查和关键样式核对（`apps/web/scripts/check-links.mjs`、`check-critical-css.mjs`）要自己给出网站地址，自动检查里不跑链接检查。
 - 自动检查的构建一项新增 `test:front`，只在完整检查时运行，见 `docs/ci.md`。

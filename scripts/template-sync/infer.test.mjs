@@ -598,6 +598,16 @@ test('配置里没有 APP_URL 时从前置的域名推断，跳过占位域名',
     'https://live.example',
     'apps/web/wrangler.front.jsonc',
   ])
+  // 注释里的地址与其他环境的域名都不算
+  assert.deepEqual(
+    await domain(
+      routes('live.example').replace(
+        '"production":{',
+        '"production":{ // "pattern": "comment.example"\n',
+      ),
+    ),
+    ['https://live.example', 'apps/web/wrangler.front.jsonc'],
+  )
   assert.deepEqual(await domain(routes('configure-production-domain.invalid')), [
     'https://fallback.example',
     '.dev.vars.example',

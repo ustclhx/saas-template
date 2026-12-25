@@ -145,7 +145,7 @@ const cloudflareOnly = [
   'apps/web/scripts/build-front.test.ts',
   'apps/web/scripts/local-site.ts',
   'apps/web/scripts/local-worker.mjs',
-  'scripts/production/check-front-worker.mjs',
+  // check-front-worker.mjs 保留：模板同步工具引用它；自托管的 pnpm check 不运行（withoutFront）
   'scripts/production/check-front-worker.test.mjs',
 ]
 /** 自托管副本的 web 里依赖前置的命令；CI 里调用它们的步骤一并去掉（check:links 要先有运行中的站点） */
@@ -842,41 +842,138 @@ function withoutSourceAccount(source, app) {
   return source
 }
 
-// 仅在配置语义位置改 Worker / Queue 名；资源 ID 清空，避免新项目复用模板的 staging / production。
-function wranglerConfig(source, options, app) {
-  let result = withoutSourceAccount(source, app)
-    .replace(
-      /("(?:name|script_name|service|queue|dead_letter_queue|bucket_name)"\s*:\s*")([^"\n]+)"/g,
-      (_match, prefix, value) =>
-        /^(?:web|web-front|jobs|email|events(?:-dlq)?|ai-media|files)(?:-staging|-production)?$/.test(
-          value,
-        )
-          ? `${prefix}${options.name}-${value}"`
-          : `${prefix}${value}"`,
-    )
+const workerNames = { jobs: 'jobs', web: 'web', front: 'web-front' }
+/** 模板自带的绑定对应的资源名；来源项目改过名称也按绑定重建 */
+const boundNames = {
+  EMAIL_QUEUE: 'email',
+  EVENTS_QUEUE: 'events',
+  EVENTS_DLQ: 'events-dlq',
+  FILES: 'files',
+  AI_MEDIA_WORKFLOW: 'ai-media',
+}
+/** 指向线上资源的名称与 ID 字段；KV 与 Hyperdrive 的 `id` 另行编号（numberResourceIds） */
+const resourceNameKeys = new Set([
+  'script_name',
+  'service',
+  'queue',
+  'dead_letter_queue',
+  'bucket_name',
+  'preview_bucket_name',
+  'database_name',
+  'index_name',
+  'dataset',
+  'namespace',
+  'pipeline',
+])
+const resourceIdKeys = new Set([
+  'preview_id',
+  'database_id',
+  'preview_database_id',
+  'certificate_id',
+  'store_id',
+  'service_id',
+  'tunnel_id',
+  'network_id',
+])
+
+/**
+ * 来源各环境的 Worker、队列名 → 新名称。消费者、死信队列与跨 Worker 引用只写名称不写绑定，靠它对应。
+ * 键为「环境 名称」；`queues` 与 `buckets` 另供源码里写死的名称使用，不分环境。
+ */
+function sourceResources(configs, options) {
+  const names = new Map()
+  const queues = new Map()
+  const buckets = new Map()
+  for (const [app, config] of Object.entries(configs))
+    for (const [env, section] of [['', config], ...Object.entries(config.env ?? {})]) {
+      const suffix = env && `-${env}`
+      const rename = (base) => `${options.name}-${base}${suffix}`
+      if (section.name) names.set(`${env} ${section.name}`, rename(workerNames[app]))
+      for (const { binding, queue } of section.queues?.producers ?? [])
+        if (Object.hasOwn(boundNames, binding)) {
+          names.set(`${env} ${queue}`, rename(boundNames[binding]))
+          queues.set(queue, rename(boundNames[binding]))
+        }
+      for (const { binding, bucket_name: bucket } of section.r2_buckets ?? [])
+        if (Object.hasOwn(boundNames, binding)) buckets.set(bucket, rename(boundNames[binding]))
+    }
+  return { names, queues, buckets }
+}
+
+/**
+ * 按结构重建一份 wrangler 配置里指向线上的内容：Worker 与各类资源的名称、资源 ID、域名、统计归属。
+ * 认不出的名称一律加上新项目名前缀，不会指到来源项目的资源。
+ */
+function rebuildResources(source, options, app, { names }) {
+  const edits = []
+  const site = options.analytics === 'plausible'
+  const vars = (env) => ({
+    // 一站一 site：生产用项目名，staging 用 -staging 后缀；其余环境与未启用时留空即不注入。
+    PLAUSIBLE_DOMAIN:
+      { staging: `${options.plausibleDomain}-staging`, production: options.plausibleDomain }[env] ??
+      '',
+    PLAUSIBLE_HOST: env ? options.plausibleHost : '',
+    ...(site ? {} : { PLAUSIBLE_DOMAIN: '', PLAUSIBLE_HOST: '' }),
+    // 下面几项都带着来源项目的归属：留着会把新站的流量与报错记到来源项目名下。
+    PLAUSIBLE_SITES: '',
+    PVUV_SITE: '',
+    PVUV_SITES: '',
+    SENTRY_DSN: '',
+    INDEXNOW_KEY: '',
+  })
+  const visit = (start, env, field) => {
+    const { members } = staticCollection(source, start)
+    const binding = members.find(({ key }) => key === 'binding')
+    const bound = binding && boundNames[parseJsonc(source.slice(binding.valueStart, binding.end))]
+    const suffix = env && `-${env}`
+    for (const { key, valueStart, end } of members) {
+      const set = (value) => edits.push([valueStart, end, JSON.stringify(value)])
+      if (field === 'section' && key === 'routes') {
+        // 多个域名也只留一条占位：填几个由新项目决定
+        if (staticCollection(source, valueStart).members.length)
+          set([{ pattern: 'configure-production-domain.invalid', custom_domain: true }])
+      } else if (field === 'section' && key === 'route') set('configure-production-domain.invalid')
+      else if (field === 'section' && key === 'env')
+        for (const child of staticCollection(source, valueStart).members)
+          visit(child.valueStart, child.key, 'section')
+      else if ('{['.includes(source[valueStart]))
+        visit(valueStart, env, field === 'section' || key !== undefined ? key : field)
+      else if (field === 'vars') {
+        const value = vars(env)[key]
+        if (value !== undefined) set(value)
+        else if (key === 'R2_FILES_BUCKET') set(`${options.name}-files${suffix}`)
+      } else if (resourceIdKeys.has(key)) set('0'.repeat(32))
+      else if (source[valueStart] === '"') {
+        const value = parseJsonc(source.slice(valueStart, end))
+        if (field === 'section' && key === 'name')
+          set(`${options.name}-${workerNames[app]}${suffix}`)
+        else if (resourceNameKeys.has(key) || (field === 'workflows' && key === 'name')) {
+          // 前置的 MAIN 只能是同环境的主 Worker，不看来源写的是什么
+          if (app === 'front' && key === 'service') set(`${options.name}-web${suffix}`)
+          else if (bound && ['name', 'queue', 'bucket_name', 'preview_bucket_name'].includes(key))
+            set(`${options.name}-${bound}${suffix}`)
+          else if (names.has(`${env} ${value}`)) set(names.get(`${env} ${value}`))
+          else if (!value.startsWith(`${options.name}-`)) set(`${options.name}-${value}`)
+        }
+      }
+    }
+  }
+  visit(staticCollection(source).start, '', 'section')
+  for (const [start, end, value] of edits.reverse())
+    source = source.slice(0, start) + value + source.slice(end)
+  return source
+}
+
+// 仅在配置语义位置改资源名；资源 ID 清空，避免新项目复用来源的 staging / production。
+function wranglerConfig(source, options, app, resources) {
+  let result = rebuildResources(withoutSourceAccount(source, app), options, app, resources)
     .replace(wranglerResourceId, `$1${'0'.repeat(32)}"`)
     .replace(/("APP_URL"\s*:\s*")https:[^"]+"/g, `$1${options.url}"`)
     // staging 绝不能沿用生产域名：sitemap / canonical / 埋点都由它决定，部署前改成实际 staging 地址。
     .replace(/("staging"\s*:\s*\{[\s\S]*?"APP_URL"\s*:\s*")[^"]+"/, `$1${stagingUrl(options)}"`)
-    // 一站一 site：生产用项目名，staging 用 -staging 后缀；未启用时留空即不注入。
-    .replace(
-      /("(staging|production)"\s*:\s*\{[\s\S]*?"PLAUSIBLE_DOMAIN"\s*:\s*")[^"]*("\s*,\s*"PLAUSIBLE_HOST"\s*:\s*")[^"]*"/g,
-      (_match, before, environment, between) =>
-        options.analytics === 'plausible'
-          ? `${before}${options.plausibleDomain}${environment === 'staging' ? '-staging' : ''}${between}${options.plausibleHost}"`
-          : `${before}${between}"`,
-    )
-    // 多站映射指向具体域名，新项目一律清空（--analytics off 时也随之移除）。
-    .replace(/("PLAUSIBLE_SITES"\s*:\s*")[^"]*"/g, '$1"')
-    // 模板生产自定义域名与真实 Turnstile 站点 key 不能被新项目复用；部署前按新项目配置（测试 key 1x… 保留）
+    // 真实 Turnstile 站点 key 不能被新项目复用；部署前按新项目配置（测试 key 1x… 保留）
     .replace(/("TURNSTILE_SITE_KEY"\s*:\s*")0x[^"]*"/g, '$1"')
-    .replace(/("pattern"\s*:\s*")[^"]+"/g, '$1configure-production-domain.invalid"')
-  result = result
     .replace(/("(?:AI_GATEWAY_ACCOUNT_ID|AI_GATEWAY_ID|R2_ACCOUNT_ID)"\s*:\s*")[^"]*"/g, '$1"')
-    .replace(
-      /("R2_FILES_BUCKET"\s*:\s*")(files(?:-staging|-production)?)"/g,
-      `$1${options.name}-$2"`,
-    )
   result = withStagingDomainPlaceholder(result)
   const retained = options.selectedPlugins.flatMap((manifest) =>
     pluginBindings(options, manifest, app),
@@ -1459,15 +1556,22 @@ export async function planProject(input, source = root) {
   const wrangler = {}
   const files = {}
   // 前置（wrangler.front.jsonc）与主 Worker 一起改名、改绑定目标、换掉域名并去掉预发，两份才对得上。
+  const sources = []
   for (const [app, path] of [
     ['jobs', 'apps/jobs/wrangler.jsonc'],
     ['web', 'apps/web/wrangler.jsonc'],
     ['front', 'apps/web/wrangler.front.jsonc'],
   ]) {
     if (!(await copiedAsFile(sourcePath, path, options))) continue
-    let source = replace(projectText(await readFile(join(sourcePath, path), 'utf8'), path, options))
-    if (options.staging === 'off') source = withoutStagingEnv(source)
-    const configured = wranglerConfig(source, options, app)
+    const text = replace(projectText(await readFile(join(sourcePath, path), 'utf8'), path, options))
+    sources.push([app, path, options.staging === 'off' ? withoutStagingEnv(text) : text])
+  }
+  const resources = sourceResources(
+    Object.fromEntries(sources.map(([app, , text]) => [app, parseJsonc(text)])),
+    options,
+  )
+  for (const [app, path, source] of sources) {
+    const configured = wranglerConfig(source, options, app, resources)
     let text = numberResourceIds(
       assignRateLimitIds(configured, () => {
         if (nextNamespaceId === blockStart + rateLimitBlockSize)
@@ -1499,6 +1603,7 @@ export async function planProject(input, source = root) {
     checklist,
     replace,
     wrangler,
+    resources,
     files,
     apps,
     rateLimitBlock: [blockStart, blockStart + rateLimitBlockSize - 1],
@@ -1556,7 +1661,12 @@ export async function createProject(input, source = root) {
 async function executePlan(plan) {
   if (plan.conflicts.length)
     throw new Error(plan.conflicts.map(({ message }) => message).join('；'))
-  const { sourcePath, options, target, checklist, replace } = plan
+  const { sourcePath, options, target, checklist, replace, resources } = plan
+  // 来源改过队列或桶的名称时，源码里写死的同名字符串一起换
+  const renameLiterals = (text, names) =>
+    text.replace(/(['"`])([\w.-]+)\1/g, (match, quote, value) =>
+      names.has(value) ? `${quote}${names.get(value)}${quote}` : match,
+    )
   // 来源状态只在真正生成时读取：预览不运行 git，不会在来源仓库留下任何东西。
   const state = sourceState(sourcePath)
   const blockStart = plan.rateLimitBlock[0]
@@ -1637,7 +1747,7 @@ async function executePlan(plan) {
             ].includes(path) ||
             /^apps\/jobs\/test\/.*\.ts$/.test(path)
           ) {
-            text = text.replace(
+            text = renameLiterals(text, resources.queues).replace(
               /(['"])(email|events(?:-dlq)?)(-staging|-production)?\1/g,
               (_match, quote, queue, suffix = '') =>
                 `${quote}${options.name}-${queue}${suffix}${quote}`,
@@ -1662,7 +1772,7 @@ async function executePlan(plan) {
             path === 'packages/storage/src/cloudflare/presign.ts' ||
             path === 'packages/storage/test/presign.unit.test.ts'
           ) {
-            text = text.replace(
+            text = renameLiterals(text, resources.buckets).replace(
               /(?<=['"`/])files(-staging|-production)?(?=['"`/])/g,
               (_match, suffix = '') => `${options.name}-files${suffix}`,
             )
@@ -1685,6 +1795,12 @@ async function executePlan(plan) {
           if (!options.billingEnabled && path === '.env.example') {
             text = text.replace(/^(?:STRIPE_[A-Z_]+|PAYPAL_[A-Z_]+|PAYMENT_MODE)=.*\n?/gm, '')
           }
+          // 统计、报错与收录密钥都带着来源项目的归属，新项目一律留空
+          if (path === 'deploy/selfhost/.env.example')
+            text = text.replace(
+              /^((?:PLAUSIBLE_(?:DOMAIN|HOST|SITES)|PVUV_SITES?|INDEXNOW_KEY|SENTRY_DSN)=).*$/gm,
+              '$1',
+            )
           if (options.target === 'selfhost' && path === 'deploy/selfhost/.env.example') {
             text = text.replace(
               /^IMAGE_NAMESPACE=.*$/m,
@@ -1704,7 +1820,6 @@ async function executePlan(plan) {
               )
               .replace(/^APP_DOMAIN=.*$/m, `APP_DOMAIN=${new URL(options.url).hostname}`)
               .replace(/^APP_URL=.*$/m, `APP_URL=${options.url}`)
-              .replace(/^PLAUSIBLE_SITES=.*$/m, 'PLAUSIBLE_SITES=')
               .replace(/^ACME_EMAIL=.*$/m, `ACME_EMAIL=${options.supportEmail}`)
             for (const provider of ['google', 'github']) {
               if (!options.oauth.includes(provider))
