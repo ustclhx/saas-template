@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { type BrowserContext, expect, type Page, test } from '@playwright/test'
 import { newId } from '@saas/shared'
+import { TURNS_CHANGED_MESSAGE } from '../../../plugins/agents/src/turn-events.ts'
 import templateConfig from '../../../template.config.ts'
 import {
   assistant,
@@ -225,8 +226,13 @@ test('an active member reconnects after the membership check could not reach the
   const fixture = await modelFixture(sql)
   let restore: (() => Promise<void>) | undefined
   let sockets = 0
+  let settled = false
   page.on('websocket', (socket) => {
-    if (socket.url().includes('/agents/')) sockets += 1
+    if (!socket.url().includes('/agents/')) return
+    sockets += 1
+    socket.on('framereceived', ({ payload }) => {
+      if (payload === TURNS_CHANGED_MESSAGE) settled = true
+    })
   })
   try {
     const { slug } = await newUser(page)
@@ -234,6 +240,8 @@ test('an active member reconnects after the membership check could not reach the
     await startChat(page, slug, fixture.modelId)
     await send(page, ASYNC)
     await expect(assistant(page).last()).toContainText(SUBMITTED)
+    // 回复显示后本轮还要核对一次才发通知：等到通知再断库，否则断开连接的可能是这次收尾，不是下面这条消息
+    await expect.poll(() => settled).toBe(true)
     const before = sockets
     restore = await refuseDatabaseConnections()
     await send(page, 'hello')
