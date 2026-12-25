@@ -170,4 +170,6 @@ secret 只列名称与配置位置，不读取、不输出、不写入其值；�
 | 迁移因缺表失败 | 项目删除了该表；确认后用 `--skip-migration`，并检查依赖它的代码 |
 | `drizzle-kit generate` 有变化 | 合并后 schema 与迁移不一致，多为冲突解决遗漏 schema 文件 |
 | 同步后按钮圆角、颜色与项目规范不符 | 按第 5 节截图对比，在 `brand.css` 或项目组件中修正，不改模板组件 |
+| 构建报 `src/server/project-gate.ts` 已停用 | 模板改为前置 Worker 对外。按报错把跳转、选页规则移到 `apps/web/src/front/project.ts` 的 `gateProjectRequest`，爬虫上报与整站 noindex 移到 `finalizeResponse`，再删旧文件；项目已有的 `front/project.ts` 保留 |
+| `pnpm check` 报主 Worker 不能有域名或公开地址、没有写 `placement`，或 `AUTH_NEAR_DB` 与 `placement` 并存 | 公开域名从 `apps/web/wrangler.jsonc` 移到 `apps/web/wrangler.front.jsonc` 的同一环境，值不变；按数据库所在地区填运行位置；主 Worker 已放到数据库旁边时删掉 `AUTH_NEAR_DB` 绑定。首次切换到前置要单独发布，先按升级说明列清单并取得确认 |
 | 停在 `requiresDeployed` 边界 | 先部署边界版本，核实健康版本后用 `--confirm-deployed` 继续 |

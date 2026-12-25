@@ -23,10 +23,10 @@
 | 要做到 | 怎么做、怎么核对 |
 |---|---|
 | 正式资源齐全 | 首次发布前在本机运行 `pnpm deploy:resources --env production --apply --allow-production` 创建 KV、R2 桶与队列；Hyperdrive 按 [production-neon §3a](production-neon.md#3a-hyperdrive)。发布流水线「解析资源（只查找）」通过 |
-| 密钥齐全 | `wrangler secret list --env production`（web、jobs 各一次）名称与 `PROJECT_SETUP.md` 清单一致；GitHub `production` environment 的部署与迁移凭据，以及 `SENTRY_DSN`、`SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 齐全（`live` 阶段四项缺一项，发布在迁移前就会停下；`testing` 阶段缺项时怎么处理见下面「错误追踪」一行的三种情况）。只核对名称，不打印值 |
-| 迁移与版本 | 发布流水线迁移成功，「健康与完整 SHA」一步通过：`/api/health` 返回 200、`db.status=up`、`version` 为本次完整 SHA。流水线里有 web 与 jobs 各自的线上版本核对步骤时，再确认两者各只有一个版本占 100% |
-| 域名与站点归属 | 自定义域名 HTTPS 可访问，`APP_URL`、路由与 `PRODUCTION_URL` 一致；`node scripts/deploy/check-site-isolation.mjs production <URL>` 通过 |
-| 数据库链路 | 登录、写入一条业务数据再读出，确认 Hyperdrive → Neon 的真实连接正常（本地 Postgres 测不到）；页面响应没有明显变慢 |
+| 密钥齐全 | `wrangler secret list --env production`（web、jobs 各一次；项目钩子用到密钥时，再加 `--config wrangler.front.jsonc` 查前置）名称与 `PROJECT_SETUP.md` 清单一致；GitHub `production` environment 的部署与迁移凭据，以及 `SENTRY_DSN`、`SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 齐全（`live` 阶段四项缺一项，发布在迁移前就会停下；`testing` 阶段缺项时怎么处理见下面「错误追踪」一行的三种情况）。只核对名称，不打印值 |
+| 迁移与版本 | 发布流水线迁移成功，「健康与完整 SHA」一步通过：`/api/health` 返回 200、`db.status=up`、`version`（主 Worker）与 `front.version`（前置）都是本次完整 SHA。「线上版本核对」一步通过：前置、主 Worker 与 jobs 各只有一个版本占 100%，域名归前置，主 Worker 没有公开地址 |
+| 域名与站点归属 | 自定义域名 HTTPS 可访问，`APP_URL`、前置配置（`apps/web/wrangler.front.jsonc`）的 `routes` 与 `PRODUCTION_URL` 一致，每个域名的 `/api/health` 都带响应头 `x-front-commit`（说明由前置处理）；`node scripts/deploy/check-site-isolation.mjs production <URL>` 通过 |
+| 数据库链路 | 登录、写入一条业务数据再读出，确认 Hyperdrive → Neon 的真实连接正常（本地 Postgres 测不到）；页面响应没有明显变慢；`/api/health` 响应头 `cf-placement` 的机房与 `scripts/deploy/placement-regions.json` 一致，正文的 `db.latencyMs` 接近表中的实测值 |
 | 登录与发信 | 各 OAuth 应用已登记正式域名回调并能登录；Turnstile 使用正式站点密钥；注册或找回密码的邮件真实送达 |
 | 文件存储 | 正式域名下上传、下载各一次（R2 预签名与 CORS） |
 | 队列、Workflows 与定时任务 | jobs 日志或后台任务记录里，队列消费、Workflow（启用媒体时）与 Cron 各至少成功一次 |
@@ -48,7 +48,7 @@
 | `/sitemap.xml` 含 `/pricing`，不含 noindex、跳转页和带参数的网址；带参数 URL 的 canonical 指向干净无参页 | 部分内置 | 模板的站点地图排除分享页等 noindex 页，`/pricing` 仅在计费开启时存在，canonical 指向自身；项目自己加的跳转页和带参页要自己核对。`curl -s https://<域名>/sitemap.xml`；`curl -s 'https://<域名>/pricing?x=1' \| grep canonical` |
 | 公开页 JSON-LD（站点、组织、文章、产品与价格） | 模板已内置 | 页面源码里的 `application/ld+json`；套餐报价（Offer）只在取到真实套餐价格时输出，预渲染的快照态不输出，上线后用真实请求核对 |
 | 站点归属核对 | 模板已内置 | `node scripts/deploy/check-site-isolation.mjs <环境> <URL>` 只核对站点地图、robots、canonical、hreflang、统计 site 属于本站，不检查爬虫放行与 noindex，不能代替上面几条 |
-| pvuv 前端统计和服务端爬虫上报都要装 | 前端模板已内置（默认关闭）；服务端项目自己做 | 前端：配置 `PVUV_SITES`，见 [analytics.md §8](../analytics.md#8-pvuv-页面统计)。服务端：先请主人批准建单站最小权限的 `Server reporting` 令牌（`PVUV_INGEST_TOKEN`），只存钥匙串和 Workers secret；官方说明 <https://api.pvuv.ai/docs/crawler-sync.md>；Worker 用 `ctx.waitUntil` 异步上报 `crawler_hits`；预渲染的 HTML、`.txt`、`.xml` 也必须经过 Worker（模板 `run_worker_first` 已满足）。核对：用伪装 UA（如 `ChatGPT-User/1.0`）请求公开页，在 pvuv 后台查到记录并看到「未验证」标记 |
+| pvuv 前端统计和服务端爬虫上报都要装 | 前端模板已内置（默认关闭）；服务端项目自己做 | 前端：配置 `PVUV_SITES`，见 [analytics.md §8](../analytics.md#8-pvuv-页面统计)。服务端：先请主人批准建单站最小权限的 `Server reporting` 令牌（`PVUV_INGEST_TOKEN`），只存钥匙串和前置 Worker 的 secret（名称登记在 `apps/web/wrangler.front.jsonc` 的 `secrets.required`）；官方说明 <https://api.pvuv.ai/docs/crawler-sync.md>；在 `apps/web/src/front/project.ts` 的 `finalizeResponse` 里读最终状态码，用 `context.waitUntil` 异步上报 `crawler_hits`；预渲染的 HTML、`.txt`、`.xml` 与动态页都经过它，不要写在主 Worker 或插件里，静态页到不了那里。自托管没有前置，要在自己的入口上报。核对：用伪装 UA（如 `ChatGPT-User/1.0`）请求公开页，在 pvuv 后台查到记录并看到「未验证」标记 |
 | pvuv 站点与建站 | 模板已内置 | `pnpm growth:provision --only pvuv` 只列出拟建的站点，不创建；确认后加 `--apply` 才会建缺失的站点；要把站点 ID 写进 `PVUV_SITES` 与 `template.config.ts`，还需同时加 `--write-config`，三者缺一不可 |
 | Google Search Console 网域属性、Bing Webmaster 提交 `sitemap.xml` | 模板已内置（自动接入） | 只做搜索验证用 `pnpm growth:provision --env production --only gsc,bing` 出计划，确认后加 `--apply`；不加 `--only` 且进程里有 `INDEXNOW_KEY` 时，`--apply` 会一并全量提交 IndexNow。自动不可用时手工验证，见 [增长接入手册](growth-provision.md) |
 | IndexNow 密钥与上线当天首推 | 部分内置 | `INDEXNOW_KEY` 须手工配置到 web 运行环境和生产部署的 GitHub secret（两处相同），配好后打开 `https://<域名>/<密钥>.txt` 应显示密钥；未设置时 `growth:provision` 的 indexnow 步骤「不适用」，不会首推。手工首推：先把 `INDEXNOW_KEY` 注入当前进程环境，再执行 `node scripts/production/submit-indexnow.mjs full https://<域名>`，并检查提交结果；一个部署服务多个域名时，每个域名各执行一次（日常发版只自动提交主站）；日常发版不要重复全量提交，规则见 [analytics.md §6](../analytics.md#6-llmstxtindexnow-与答案页) |

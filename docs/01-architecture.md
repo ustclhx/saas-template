@@ -4,7 +4,11 @@
 
 ```
                         ┌──────────────────── Cloudflare ─────────────────────┐
- 浏览器 / API 客户端 ──► │  apps/web  (Worker, TanStack Start: SSR + API)       │
+ 浏览器 / API 客户端 ──► │  前置 Worker（apps/web/src/front）：域名只归它       │
+                        │    ├─ 项目闸门、预渲染页、静态文件（ASSETS）         │
+                        │    └─ 服务绑定 MAIN，其余请求转给主 Worker ↓         │
+                        │                                                      │
+                        │  主 Worker（apps/web，TanStack Start：SSR + API）    │
                         │    ├─ HYPERDRIVE / HYPERDRIVE_CACHED ──┐             │
                         │    ├─ R2 (FILES)                       │             │
                         │    ├─ KV (CACHE: 会话二级存储/配置)      │             │
@@ -38,7 +42,7 @@
 |---|---|---|
 | 语言 | TypeScript（strict） | |
 | 包管理 | pnpm workspaces（+ Turborepo 可选） | |
-| Web 框架 | TanStack Start（Router + Server Functions） | 已实测可用（P0 4.1）：`@cloudflare/vite-plugin` 置于 `tanstackStart()` 之前并设 `viteEnvironment: { name: 'ssr' }`，`wrangler.jsonc` 的 `main` 指向 `@tanstack/react-start/server-entry`、开 `nodejs_compat`；`vite dev` 与 `vite preview` 的 SSR 均在 workerd 中执行，`vite build` 产出 `dist/server/wrangler.json` 供部署。注意：pnpm 需在 `allowBuilds` 中放行 `workerd`、`esbuild` 的安装脚本；`routeTree.gen.ts` 不提交，typecheck 前用 `vite.resolveConfig()` 触发 Start 插件生成（`tsr generate` 缺少 Start 的 `Register` 声明） |
+| Web 框架 | TanStack Start（Router + Server Functions） | 已实测可用（P0 4.1）：`@cloudflare/vite-plugin` 置于 `tanstackStart()` 之前并设 `viteEnvironment: { name: 'ssr' }`，`wrangler.jsonc` 的 `main` 指向 `@tanstack/react-start/server-entry`、开 `nodejs_compat`；`vite dev` 与 `vite preview` 的 SSR 均在 workerd 中执行，`vite build` 产出 `dist/server/wrangler.json` 供主 Worker 部署；前置 Worker 由 `apps/web/scripts/build-front.ts` 单独打包到 `dist/front/`。注意：pnpm 需在 `allowBuilds` 中放行 `workerd`、`esbuild` 的安装脚本；`routeTree.gen.ts` 不提交，typecheck 前用 `vite.resolveConfig()` 触发 Start 插件生成（`tsr generate` 缺少 Start 的 `Register` 声明） |
 | 数据请求 | TanStack Query | |
 | 表单 | TanStack Form 或 react-hook-form + Zod | 脚手架阶段二选一 |
 | 校验 | Zod | 前后端共享 schema |
@@ -63,7 +67,7 @@
 
 | 服务 | 绑定名（建议） | 用途 |
 |---|---|---|
-| Workers | — | `apps/web`、`apps/jobs` |
+| Workers | `MAIN`（前置到主 Worker 的服务绑定） | 前置 Worker 与主 Worker（同在 `apps/web`）、`apps/jobs` |
 | Hyperdrive | `HYPERDRIVE`（关缓存）、`HYPERDRIVE_CACHED`（开缓存） | 连接自建 Postgres |
 | R2 | `FILES` | 用户上传、AI 产出、（另一个桶）数据库备份 |
 | KV | `CACHE` | Better Auth 会话二级存储、系统配置缓存、功能开关 |
@@ -86,7 +90,7 @@
 | 需开启 `nodejs_compat` | postgres.js、Better Auth 依赖部分 Node API |
 | **DB 客户端不能跨请求复用** | 每个请求创建 Drizzle 实例（Hyperdrive 负责真正的连接池） |
 | 请求有墙钟/CPU 限制 | 长任务一律进 Workflows / Queues，不在请求里同步等待 |
-| 边缘到数据库有网络延迟 | 合并查询、减少请求内串行查询；保持 `prepare: true`；营销页预渲染；可缓存的读走 `HYPERDRIVE_CACHED`。**不依赖 Smart Placement**：实测它不会因 Hyperdrive 访问而把 Worker 移到数据库附近（7.4，`docs/07` §8），阶段二按需评估显式放置 |
+| 边缘到数据库有网络延迟 | 合并查询、减少请求内串行查询；保持 `prepare: true`；营销页预渲染；可缓存的读走 `HYPERDRIVE_CACHED`。分工是：前置 Worker 不设运行位置，在访客附近直接返回静态页；主 Worker 用 `placement.region` 固定在离数据库最近的机房，连续查库不再来回跨洋（取值与实测办法见 [07 §0](07-infrastructure.md#部署资源自动解析cloudflare)）。一次都不查库的动态请求会多一段跨洋的路，所以能预渲染的页面尽量预渲染。不用 Smart Placement：实测它不会因 Hyperdrive 访问而把 Worker 移到数据库附近（`docs/07` §8） |
 
 ## 5. 数据库访问策略
 
