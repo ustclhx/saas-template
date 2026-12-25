@@ -4,8 +4,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { pluginsForTarget, resolvePlugins } from '@saas/config'
+import { PluginConfigError, pluginsForTarget, resolvePlugins } from '@saas/config'
 import { adminMcpContributors } from './admin-mcp-tools.mjs'
+import { signInReturnPathProblems } from './route-paths.mjs'
 
 export const REPO_ROOT = resolve(import.meta.dirname, '../..')
 
@@ -18,6 +19,9 @@ export const GENERATED_FILES = {
   webNodeServer: 'apps/web/src/plugins.node-server.gen.ts',
   adminMcp: 'apps/web/src/plugins.admin-mcp.gen.ts',
   adminMcpNode: 'apps/web/src/plugins.admin-mcp.node.gen.ts',
+  // 登录页会带进浏览器：只放地址前缀，不导入任何插件代码
+  signIn: 'apps/web/src/plugins.sign-in.gen.ts',
+  signInNode: 'apps/web/src/plugins.sign-in.node.gen.ts',
   styles: 'apps/web/src/styles/plugins.gen.css',
   stylesNode: 'apps/web/src/styles/plugins.node.gen.css',
   jobs: 'apps/jobs/src/plugins.gen.ts',
@@ -40,6 +44,7 @@ export const NODE_PLUGIN_CONTRACTS = {
 export const NODE_WEB_ALIASES = {
   [GENERATED_FILES.web]: GENERATED_FILES.webNode,
   [GENERATED_FILES.adminMcp]: GENERATED_FILES.adminMcpNode,
+  [GENERATED_FILES.signIn]: GENERATED_FILES.signInNode,
   [GENERATED_FILES.styles]: GENERATED_FILES.stylesNode,
 }
 
@@ -208,6 +213,13 @@ function adminMcpRegistry(root, generated, plugins, contributors) {
   return `${lines.join('\n')}\n`
 }
 
+/** 启用插件声明的登录回跳前缀（去重、排序）；没有插件声明时为空，产物里不留任何插件地址。 */
+function signInRegistry(plugins) {
+  const paths = [...new Set(plugins.flatMap(({ manifest }) => manifest.signInReturnPaths ?? []))]
+  const items = paths.sort().map((path) => `'${path}'`)
+  return `${HEADER}\nexport const signInReturnPaths: readonly string[] = [${items.join(', ')}]\n`
+}
+
 function styles(root, generated, plugins) {
   const lines = [
     '/* 由 scripts/plugins/generate.mjs 生成（已 gitignore）：启用插件的 Tailwind 扫描目录，只含 @source */',
@@ -259,6 +271,7 @@ export function renderPluginFiles(root, plugins) {
       [{ name: 'plugins', kind: 'worker', type: 'WorkerPluginRegistration', bindings: 'web' }],
       { typeFrom: './server/cloudflare/plugins.ts', reexport: true, agentsWorker },
     ),
+    [GENERATED_FILES.signIn]: signInRegistry(cloudflare),
     [GENERATED_FILES.styles]: styles(root, GENERATED_FILES.styles, cloudflare),
     [GENERATED_FILES.jobs]: registry(
       root,
@@ -300,6 +313,7 @@ export function renderPluginFiles(root, plugins) {
         node,
         adminMcpIds,
       ),
+      [GENERATED_FILES.signInNode]: signInRegistry(node),
       [GENERATED_FILES.stylesNode]: styles(root, GENERATED_FILES.stylesNode, node),
     })
   }
@@ -374,6 +388,8 @@ export async function generatePlugins({
   const templateConfig = config ?? (await loadTemplateConfig(root))
   const manifests = loaded ?? (await loadPluginManifests(root))
   const plugins = resolveEnabledPlugins(templateConfig, manifests)
+  const returnPathProblems = signInReturnPathProblems(root, plugins)
+  if (returnPathProblems.length) throw new PluginConfigError(returnPathProblems)
   const files = renderPluginFiles(root, plugins)
   const excluded = pluginsForTarget(plugins, 'node').excluded
   for (const { manifest } of excluded)

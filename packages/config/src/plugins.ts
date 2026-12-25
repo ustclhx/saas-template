@@ -86,6 +86,11 @@ export interface PluginManifest {
    * jobs：Cloudflare jobs 的 Workflow 类、队列、Cron 与积分预扣清理器；webNode / jobsNode：Node 目标对应入口。
    */
   readonly entries?: { readonly [K in PluginEntryKind]?: string }
+  /**
+   * 登录后可以回到的公开页地址前缀，如 `['/gallery/']`；登录页只认启用插件声明的前缀（可带已启用语言的前缀）。
+   * 应用区 /app/... 本来就能回到，不用声明。须覆盖本插件自己的页面，且顶层地址不与核心路由相同（生成时检查）。
+   */
+  readonly signInReturnPaths?: readonly string[]
   readonly bindings?: {
     readonly web?: readonly PluginBinding[]
     readonly jobs?: readonly PluginBinding[]
@@ -110,6 +115,8 @@ export type PluginConfigSection = Readonly<Record<string, unknown>>
 
 const ID = /^[a-z][a-z0-9-]*$/
 const BINDING = /^[A-Z][A-Z0-9_]*$/
+/** 登录回跳前缀：只有普通路径段，首尾都是 /；不含通配、$参数、点段、编码与查询 */
+const RETURN_PATH = /^(?:\/[A-Za-z0-9][A-Za-z0-9_-]*)+\/$/
 const CLASS_NAME = /^[A-Za-z_$][\w$]*$/
 
 function relativePath(value: unknown) {
@@ -155,6 +162,15 @@ export function pluginManifestIssues(manifest: PluginManifest): string[] {
   if (manifest.entries?.webNode !== undefined || manifest.entries?.jobsNode !== undefined)
     if (!manifest.targets?.includes('node'))
       at('entries', "declares Node entries but targets lacks 'node'")
+  if (manifest.signInReturnPaths !== undefined && !Array.isArray(manifest.signInReturnPaths))
+    at('signInReturnPaths', "must be a list of path prefixes, e.g. ['/example/']")
+  else
+    for (const path of manifest.signInReturnPaths ?? [])
+      if (typeof path !== 'string' || !RETURN_PATH.test(path))
+        at(
+          'signInReturnPaths',
+          `has invalid prefix ${JSON.stringify(path)}; write a fixed path that starts and ends with '/', e.g. '/example/' (letters, digits, - and _ only; not '/' itself, no wildcards or $params)`,
+        )
   if (manifest.messages !== undefined && !relativePath(manifest.messages))
     at('messages', 'must be a relative path')
   if (manifest.adminMessages !== undefined && manifest.adminMessages !== PLUGIN_ADMIN_MESSAGES_DIR)

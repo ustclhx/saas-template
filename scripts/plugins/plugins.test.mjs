@@ -134,6 +134,7 @@ test('启用：生成文件导入启用插件入口，Worker / jobs 原样导出
     GENERATED_FILES.webNode,
     GENERATED_FILES.webNodeServer,
     GENERATED_FILES.jobsNode,
+    GENERATED_FILES.signInNode,
     GENERATED_FILES.stylesNode,
   ])
     assert.doesNotMatch(files[file], /cf-only|cfOnly/, file)
@@ -191,6 +192,102 @@ test('Studio 启停控制 Cloudflare 与 Node 的注册入口和文案', async (
   for (const target of ['cloudflare', 'node']) {
     assert.ok(pluginMessageDirs(enabled.plugins, target).includes(messages), target)
     assert.ok(!pluginMessageDirs(disabled.plugins, target).includes(messages), target)
+  }
+})
+
+test('登录回跳前缀：只汇总启用且支持该目标的插件，生成文件不导入插件代码', async () => {
+  const [bothPlugin, cfOnlyPlugin] = await loadPluginManifests(root)
+  const loaded = [
+    { ...bothPlugin, manifest: { ...bothPlugin.manifest, signInReturnPaths: ['/b/', '/a/'] } },
+    { ...cfOnlyPlugin, manifest: { ...cfOnlyPlugin.manifest, signInReturnPaths: ['/x/'] } },
+  ]
+  const render = (plugins) => {
+    const files = renderPluginFiles(root, resolveEnabledPlugins(config(plugins), loaded))
+    return [files[GENERATED_FILES.signIn], files[GENERATED_FILES.signInNode]]
+  }
+  const [web, node] = render({ both: {}, 'cf-only': {} })
+  assert.match(web, /signInReturnPaths: readonly string\[\] = \['\/a\/', '\/b\/', '\/x\/'\]\n$/)
+  assert.match(node, /signInReturnPaths: readonly string\[\] = \['\/a\/', '\/b\/'\]\n$/)
+  for (const content of [web, node]) assert.doesNotMatch(content, /import/)
+  for (const content of render({})) assert.match(content, /= \[\]\n$/)
+})
+
+test('Studio 声明画廊；停用后 Cloudflare 与 Node 的登录回跳清单都没有它', async () => {
+  const loaded = await loadPluginManifests()
+  const options = { root, loaded, write: false }
+  const enabled = await generatePlugins({ ...options, config: config({ media: {}, studio: {} }) })
+  const disabled = await generatePlugins({ ...options, config: config({ media: {} }) })
+  for (const file of [GENERATED_FILES.signIn, GENERATED_FILES.signInNode]) {
+    assert.match(enabled.files[file], /= \['\/gallery\/'\]\n$/)
+    assert.match(disabled.files[file], /= \[\]\n$/)
+  }
+})
+
+test('登录回跳前缀写错、与核心地址冲突或不是本插件的页面时，生成报错并说明怎么改', async () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'saas-plugins-sign-in-'))
+  try {
+    const dir = join(fixture, 'plugins/cf-only')
+    for (const file of [
+      'apps/web/src/routes/(auth)/login.tsx',
+      'apps/web/src/routes/api/health.ts',
+      'apps/web/src/routes/admin/index.tsx',
+      'plugins/cf-only/routes/works/$slug.tsx',
+      'plugins/cf-only/routes/api/works/list.ts',
+    ]) {
+      mkdirSync(join(fixture, file, '..'), { recursive: true })
+      writeFileSync(join(fixture, file), '')
+    }
+    const generate = (signInReturnPaths) =>
+      generatePlugins({
+        root: fixture,
+        config: config({ 'cf-only': {} }),
+        loaded: [
+          {
+            manifest: {
+              id: 'cf-only',
+              targets: ['cloudflare'],
+              routes: { dir: 'routes', mount: '' },
+              signInReturnPaths,
+            },
+            dir,
+          },
+        ],
+        write: false,
+        notify: () => {},
+      })
+    const { files } = await generate(['/works/'])
+    assert.match(files[GENERATED_FILES.signIn], /= \['\/works\/'\]/)
+    for (const path of [
+      '/',
+      '//',
+      '',
+      'works/',
+      '/works',
+      '//works/',
+      '/works//x/',
+      '/works/*/',
+      '/works/$slug/',
+      '/works/../',
+      '/./',
+      '/works%2f/',
+      '/works\\/',
+      '/works/?a=/',
+      '/works/#/',
+      "/works'/",
+      '/works/\n',
+      7,
+    ])
+      await assert.rejects(
+        generate([path]),
+        /signInReturnPaths has invalid prefix .*starts and ends/,
+      )
+    await assert.rejects(generate('/works/'), /signInReturnPaths must be a list/)
+    for (const path of ['/api/', '/api/works/', '/admin/', '/login/'])
+      await assert.rejects(generate([path]), /与核心地址 \/(api|admin|login) 冲突：.*删掉这一条/)
+    for (const path of ['/other/', '/wor/', '/zh/works/'])
+      await assert.rejects(generate([path]), /不对应本插件的任何页面：改成 routes 目录里/)
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
   }
 })
 
@@ -352,6 +449,7 @@ test('项目删除 Node 入口（只部署 Cloudflare）时不生成 Node 注册
     for (const path of [
       GENERATED_FILES.webNode,
       GENERATED_FILES.adminMcpNode,
+      GENERATED_FILES.signInNode,
       GENERATED_FILES.stylesNode,
       GENERATED_FILES.jobsNode,
     ]) {
@@ -369,6 +467,7 @@ test('项目删除 Node 入口（只部署 Cloudflare）时不生成 Node 注册
       [
         GENERATED_FILES.adminMcp,
         GENERATED_FILES.jobs,
+        GENERATED_FILES.signIn,
         GENERATED_FILES.styles,
         GENERATED_FILES.web,
         GENERATED_FILES.worker,
@@ -377,6 +476,7 @@ test('项目删除 Node 入口（只部署 Cloudflare）时不生成 Node 注册
     for (const path of [
       GENERATED_FILES.webNode,
       GENERATED_FILES.adminMcpNode,
+      GENERATED_FILES.signInNode,
       GENERATED_FILES.stylesNode,
       GENERATED_FILES.jobsNode,
     ])

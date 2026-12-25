@@ -6,6 +6,7 @@ import * as ts from 'typescript/unstable/ast'
 import { parseFiles } from './check-deps.mjs'
 import { isMain } from './lib/is-main.mjs'
 import { loadPluginManifests, loadTemplateConfig, REPO_ROOT } from './plugins/plugins.mjs'
+import { signInReturnPathProblems } from './plugins/route-paths.mjs'
 import { parseJsonc } from './production/check-wrangler-envs.mjs'
 
 function checkManifestPaths(loaded) {
@@ -179,7 +180,11 @@ export async function checkPlugins(root = REPO_ROOT) {
   const { included } = pluginsForTarget(resolved, 'cloudflare')
   const enabled = new Set(included.map(({ manifest }) => manifest.id))
   const owners = pluginClassOwners(loaded)
-  const problems = [...checkManifestPaths(loaded), ...checkAdminSections(root, included)]
+  const problems = [
+    ...checkManifestPaths(loaded),
+    ...signInReturnPathProblems(root, loaded),
+    ...checkAdminSections(root, included),
+  ]
 
   for (const app of ['web', 'jobs']) {
     const file = `apps/${app}/wrangler.jsonc`
