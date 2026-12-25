@@ -104,13 +104,18 @@ function hasControlChar(value: string): boolean {
   return false
 }
 
-/** 公开画廊（studio 插件的 /gallery/...）：做同款与举报登录后回到原页，可带已启用语言的前缀 */
-const GALLERY_PREFIXES = [
-  '/gallery/',
-  ...(templateConfig.i18n.enabled
-    ? templateConfig.i18n.locales.map((locale) => `/${localePrefix(locale)}/gallery/`)
-    : []),
-]
+/**
+ * 公开画廊（studio 插件的 /gallery/...）：做同款与举报登录后回到原页，可带已启用语言的前缀。
+ * 用到时才读配置：本模块被很多页面引用，加载时读取会让与登录无关的页面也依赖 i18n 配置。
+ */
+function isGalleryPath(pathname: string): boolean {
+  if (pathname.startsWith('/gallery/')) return true
+  const { i18n } = templateConfig
+  return (
+    i18n.enabled &&
+    i18n.locales.some((locale) => pathname.startsWith(`/${localePrefix(locale)}/gallery/`))
+  )
+}
 
 /** 校验回跳路径：只允许 /account、/app、/app/... 与画廊 /gallery/...（可带查询串），拒绝协议、//、\、控制字符、编码分隔符与片段 */
 function safeAppDestination(redirect: string): string | null {
@@ -131,7 +136,7 @@ function safeAppDestination(redirect: string): string | null {
     pathname !== '/account' &&
     pathname !== '/app' &&
     !pathname.startsWith('/app/') &&
-    !GALLERY_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+    !isGalleryPath(pathname)
   )
     return null
   return `${url.pathname}${url.search}`
