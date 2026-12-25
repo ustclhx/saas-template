@@ -66,8 +66,8 @@ function serialize(vars: Vars): string {
  *   每次随机生成（项目新增的必填密钥只需在示例中写空值），空值对 Worker 等于缺失，会让启动校验失败；
  * - 例外：进程环境变量 APP_URL 非空时覆盖插件选中的值。构建时 vite.config.ts 也把它写进 Worker 的 vars，
  *   preview 须与之一致，预渲染页的 canonical、sitemap 才用同一地址（features/seo/README.md 的分环境构建）。
- * 构建后链接图检查（check-links.mjs）在 dist/server/.dev.vars 缺失时也用它（不传 selected）：Turbo 缓存刻意不保存
- * .dev.vars（apps/web/turbo.json），缓存命中恢复的产物里没有这个文件。结果只写入已忽略的 dist，不进入提交。
+ * 在本机运行构建产物（local-site.ts，链接图检查等都经它启动）时，dist/server/.dev.vars 缺失也用它（不传 selected）：Turbo 缓存刻意不保存
+ * .dev.vars（apps/web/turbo.json），缓存命中恢复的产物里没有这个文件。结果只写入已忽略的 dist 或临时目录，不进入提交。
  */
 export function fallbackDevVars(root = WEB_ROOT, selected?: string): string | null {
   if (!existsSync(join(root, '.dev.vars.example'))) return null

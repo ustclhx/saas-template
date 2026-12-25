@@ -145,7 +145,7 @@ jobs:
       # turbo run build：没有 build 脚本的包会被跳过
       - if: needs.changes.outputs.mode == 'full'
         run: pnpm build
-      # 构建后链接图检查（docs/seo-internal-linking.md）：复用上一步的 web 生产构建产物启动 vite preview 抓取，
+      # 构建后链接图检查（docs/seo-internal-linking.md）：复用上一步的 web 生产构建产物，在本机启动前置与主 Worker 抓取，
       # 不重复构建、不需要数据库；模式取 template.config.ts 的 seo.linking.mode（模板为 enforce）
       - name: Check internal link graph
         if: needs.changes.outputs.mode == 'full'

@@ -59,10 +59,10 @@
 - 依赖缓存：`setup-workspace` 与 `prepare-local-tests` 经 `actions/setup-node` 的 `cache: pnpm` 缓存 pnpm store，键含 `pnpm-lock.yaml` 的哈希；
   需要安装依赖的 workflow 都用这两个 action，不直接 `pnpm install`。自建执行机的 store 留在本机，不下载缓存。
 - `build` 在 `pnpm build` 之后运行构建后链接图检查 `pnpm --filter @saas/web check:links`
-  （[站内链接规范](seo-internal-linking.md)）：复用同一 job 的 web 生产构建产物启动 `vite preview` 抓取，
+  （[站内链接规范](seo-internal-linking.md)）：复用同一 job 的 web 生产构建产物，在本机启动前置与主 Worker（`apps/web/scripts/local-site.ts`），从前置抓取，
   不重复构建、不需要数据库，模板约 30 个地址实测约 5 秒。`e2e-smoke` 跑的是 `vite dev`，没有生产产物，不放在那里。
-  Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），检查脚本会按 `.dev.vars.example` 临时补一份。
-  `vite preview` 还读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
+  Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），启动脚本会按 `.dev.vars.example` 在临时目录里补一份。
+  `vite preview` 读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
 - `build` 随后跑 Worker 服务端预算 `pnpm check:worker-budget`（`scripts/check-worker-budget.mjs`，只在 `full` 跑，三个 Worker 合计约 30 秒）：
   用 `pnpm build` 的产物生成与上传相同的包（web 用 `dist/server/wrangler.json`，前置 front 用 `dist/front/wrangler.json`，jobs 用 `dist/index.js` 加 `--no-bundle`，
   都不从源码重新打包，构建缓存命中、没有插件生成文件的干净工作区也能跑），再用官方的 `wrangler check startup --worker`

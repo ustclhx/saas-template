@@ -1,21 +1,18 @@
 // 构建后链接图检查（openspec seo-internal-linking design 决策 2，tasks 4.1–4.2）。
-// 启动 `vite preview` 运行构建产物，以站点地图全部地址加各语言首页为种子按 HTTP 抓取，解析 `<a href>` 构建站内链接图，
+// 在本机启动构建产物的前置与主 Worker（local-site.ts），从前置访问：以站点地图全部地址加各语言首页为种子按 HTTP 抓取，解析 `<a href>` 构建站内链接图，
 // 规则见 check-links-graph.mjs。只读构建产物与模板配置，不依赖 publicPages() 的实现。
 //
 // 同一次运行还检查多语言规则（openspec multilingual-seo design 决策 7）：页面级与 hreflang 规则在
 // check-links-graph.mjs，这里补充需要额外请求的三项——Accept-Language 对比、公开页语言 Set-Cookie、默认语言前缀 301。
 //
 // 用法（先 `pnpm build`）：pnpm --filter @saas/web check:links [--mode report|enforce] [--json <文件>] [--limit <条数>]
-//   --base-url <地址>：检查已在运行的服务，不启动 preview。
+//   --base-url <地址>：检查已在运行的服务，不自己启动。
 //   --accept-language-samples <n>：除各语言首页外，抽样做 Accept-Language 对比的可索引页数（默认 3）。
 // report 只报告并以 0 退出；enforce 有失败项时以 1 退出。未传 --mode 时取 template config 的 seo.linking.mode。
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import { createServer } from 'node:net'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import {
@@ -37,11 +34,9 @@ import {
   resolveLinkingConfig,
   sitemapLocations,
 } from './check-links-graph.mjs'
-import { fallbackDevVars } from './prerender-env.ts'
+import { startLocalSite } from './local-site.ts'
 
-const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CONCURRENCY = 8
-const START_TIMEOUT_MS = 60_000
 const ACCEPT = 'text/html,*/*'
 const DEFAULT_ACCEPT_LANGUAGE_SAMPLES = 3
 
@@ -50,77 +45,6 @@ async function loadTemplateConfig() {
   // 不静默回退默认值，避免 enforce 配置在 CI 中被悄悄降级为 report。
   const module = await import(new URL('../../../template.config.ts', import.meta.url).href)
   return module.default
-}
-
-function freePort() {
-  return new Promise((resolvePort, reject) => {
-    const server = createServer()
-    server.unref()
-    server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address()
-      server.close(() => resolvePort(port))
-    })
-  })
-}
-
-/** 与构建期预渲染相同：`vite preview` 在 workerd 中运行 dist 产物；只结束自己启动的进程组 */
-async function startPreview() {
-  if (!existsSync(resolve(WEB_ROOT, 'dist/server/index.js')))
-    throw new Error('缺少构建产物 apps/web/dist，请先运行 pnpm --filter @saas/web build')
-  // Turbo 缓存命中恢复的产物不含 .dev.vars（刻意不缓存），没有它时 Worker 启动校验让所有页面返回 500；
-  // 与构建期预渲染一样补一份示例值，检查结束后删除
-  const devVars = resolve(WEB_ROOT, 'dist/server/.dev.vars')
-  let wroteDevVars = false
-  if (!existsSync(devVars)) {
-    const source = fallbackDevVars()
-    if (source !== null) {
-      writeFileSync(devVars, source, { mode: 0o600 })
-      wroteDevVars = true
-    }
-  }
-  const removeDevVars = () => {
-    if (wroteDevVars) rmSync(devVars, { force: true })
-  }
-  const port = await freePort()
-  const child = spawn('pnpm', ['exec', 'vite', 'preview', '--port', String(port), '--strictPort'], {
-    cwd: WEB_ROOT,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
-  })
-  let log = ''
-  const keep = (chunk) => {
-    log = (log + chunk).slice(-8000)
-  }
-  child.stdout.on('data', keep)
-  child.stderr.on('data', keep)
-  const stop = () => {
-    removeDevVars()
-    if (child.exitCode !== null) return
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {
-      // 进程组已退出
-    }
-  }
-  const baseUrl = `http://localhost:${port}`
-  const deadline = Date.now() + START_TIMEOUT_MS
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      removeDevVars()
-      throw new Error(`vite preview 已退出（${child.exitCode}）：\n${log}`)
-    }
-    try {
-      const response = await fetch(`${baseUrl}/`, { redirect: 'manual' })
-      if (response.status < 500) return { baseUrl, stop }
-    } catch {
-      // 尚未监听
-    }
-    await new Promise((done) => setTimeout(done, 300))
-  }
-  stop()
-  throw new Error(`vite preview 在 ${START_TIMEOUT_MS / 1000} 秒内未就绪：\n${log}`)
 }
 
 /**
@@ -159,7 +83,7 @@ export async function fetchRequest(url, headers = {}) {
 }
 
 /**
- * 多站点检查的请求：主机名在 `hosts` 中的地址一律连接 `baseUrl`（preview）并以原主机作 Host 请求头，
+ * 多站点检查的请求：主机名在 `hosts` 中的地址一律连接 `baseUrl`（本机站点）并以原主机作 Host 请求头，
  * 等价于 curl --resolve；不依赖 DNS（Node 不一定能解析 `*.localhost`）。其他地址照常请求。
  */
 export function hostRequest(baseUrl, hosts) {
@@ -360,7 +284,7 @@ async function checkLanguageRequests({
   return findings
 }
 
-/** 检查一张链接图（单站点为整个 preview，多站点为一个站点） */
+/** 检查一张链接图（单站点为整个本机站点，多站点为一个站点） */
 async function checkGraph({ graph, send, config, i18n, locales, appUrl, language }) {
   const { origin, homes } = graph
   const locations = await readSitemap(origin, send)
@@ -412,7 +336,7 @@ async function checkGraph({ graph, send, config, i18n, locales, appUrl, language
 }
 
 /**
- * 按 seo.linking 检查 `baseUrl` 上运行的站点。未声明 `seo.linking.sites[].previewHost` 时整个 preview 为一张图；
+ * 按 seo.linking 检查 `baseUrl` 上运行的站点。未声明 `seo.linking.sites[].previewHost` 时整个站点为一张图；
  * 声明后每个站点各自成图（docs/seo-internal-linking.md「多站点」），结果合并并保留各主机摘要，明细带主机名。
  */
 export async function checkLinks({
@@ -459,7 +383,7 @@ export async function checkLinks({
       locales: graph.localePrefixes,
       language: {
         ...language,
-        // 有无前缀默认语言的站点（单站点即整个 preview，多站点取站点默认语言）检查 `/<默认语言>` 的 301
+        // 有无前缀默认语言的站点（单站点即整个本机站点，多站点取站点默认语言）检查 `/<默认语言>` 的 301
         defaultPrefix:
           multilingual && graph.defaultLocale && graph.homes.includes('/')
             ? `/${graph.defaultLocale.toLowerCase()}`
@@ -490,8 +414,8 @@ async function main() {
     throw new Error('--mode 只接受 report 或 enforce')
   const started = performance.now()
   const templateConfig = await loadTemplateConfig()
-  const preview = values['base-url'] ? null : await startPreview()
-  const baseUrl = values['base-url'] ?? preview.baseUrl
+  const site = values['base-url'] ? null : await startLocalSite({ appUrl: 'built' })
+  const baseUrl = values['base-url'] ?? site.url
   try {
     const { result, mode } = await checkLinks({
       baseUrl,
@@ -501,7 +425,7 @@ async function main() {
     })
     const seconds = ((performance.now() - started) / 1000).toFixed(1)
     console.log(formatReport(result, { mode, limit: Number(values.limit ?? 20) }))
-    console.log(`耗时 ${seconds} 秒（含 preview 启动）`)
+    console.log(`耗时 ${seconds} 秒（含启动本机站点）`)
     if (values.json) {
       mkdirSync(dirname(resolve(values.json)), { recursive: true })
       writeFileSync(
@@ -516,7 +440,7 @@ async function main() {
       console.log(`report 模式：${result.failures.length} 项失败级问题只报告，不影响退出码`)
     process.exitCode = code
   } finally {
-    preview?.stop()
+    await site?.stop()
   }
 }
 
