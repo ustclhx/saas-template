@@ -27,9 +27,9 @@ psql "$NEON_MIGRATOR_URL" -X -v ON_ERROR_STOP=1 \
 MIGRATION_DATABASE_URL="$NEON_MIGRATOR_URL" pnpm --filter @saas/db db:migrate
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$NEON_APP_URL" pnpm billing:seed
 pnpm --dir apps/web exec wrangler queues create saas-events-staging --env staging
-pnpm --filter @saas/jobs deploy:staging
-APP_VERSION="$(git rev-parse HEAD)" pnpm --filter @saas/web deploy:staging
 ```
+
+随后按 deploy-cloudflare 技能 §4 发布 jobs、主 Worker 与前置，环境取 `staging`。不要用 web 包的 `deploy:staging`，它只部署主 Worker。
 
 队列已存在后跳过 create；发布顺序与配置见 [Cloudflare 官方 Queues 配置说明](https://developers.cloudflare.com/queues/configuration/configure-queues/)。
 

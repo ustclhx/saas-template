@@ -553,7 +553,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 - [ ] 为生产配置独立数据库、KV、队列、域名与价格对象。不要复用测试数据库的 customer、subscription、payment、price ID；`billing:sync` 仍要求 `BILLING_SYNC_MODE=test`，不能用它创建 live 价格。Stripe live 价格用 `billing:sync-stripe-live`（见下文「Stripe live 价格映射」），先演练、经使用者确认后再写入。
 - [ ] 核对根配置的 `billing.appId`。同一 Stripe 账户下的各项目使用不同标识，上线后保持固定。标识相同时，对方的付款通知照原流程处理，关联不上的会反复报错重投。
 - [ ] 在生产 web **和** jobs 配置 `SENTRY_ENVIRONMENT=production`、`PAYMENT_MODE=live`；staging 继续 `PAYMENT_MODE=test`，不修改 staging secrets。生产配置由上线任务单独建立。
-- [ ] 分别为两个 Worker 配置生产 `STRIPE_SECRET_KEY`（优先用受限密钥 `rk_live_`，权限见下表）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
+- [ ] 分别为主 Worker 与 jobs 配置生产 `STRIPE_SECRET_KEY`（优先用受限密钥 `rk_live_`，权限见下表）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
 
   受限密钥的权限（网站运行用；权限名以 Stripe 后台受限密钥编辑页为准，表里给出对应接口便于对照；写权限包含读）。这张表由 `packages/billing/scripts/stripe-key-permissions.test.mjs`（`pnpm check` 里运行）与代码对 Stripe 的真实调用逐方法核对，代码增删 Stripe 调用而表没跟上时检查失败：
 
@@ -573,7 +573,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
   价格同步 `billing:sync-stripe-live` 另需 Products 写、Prices 写；设了 `billing.statementSuffix` 且可能新建订阅商品时，写入前还要读一次账户的卡账单前缀，需 Account 读（可用单独的密钥）。 2026-12-07 核对（订阅计划归 Subscriptions：同日在 Stripe 后台受限密钥编辑页只读核实，Billing 分组下没有单独的订阅计划项）。[受限密钥](https://docs.stripe.com/keys/restricted-api-keys)
 - [ ] 在 Stripe live 环境登记 `https://<生产域名>/api/billing/webhooks/stripe`，订阅 §2 的事件并匹配固定 API 版本（`STRIPE_API_VERSION`，见 `packages/billing/src/stripe/client.ts`）；后台新建端点常常只能选账户默认版本，选不到时用接口建（`POST /v1/webhook_endpoints` 带 `api_version`）。取此 live endpoint 的 signing secret。不要复用 test endpoint 或本地 `stripe listen` secret；签名不通过或事件模式错配都会拒绝入账。
 - [ ] 开收款前、换端点、换签名密钥或换密钥后跑 `pnpm billing:check-stripe-webhook`（环境变量 `STRIPE_SECRET_KEY`、`APP_URL`，只读）：核对通知端点唯一、API 版本与代码锁定一致、事件齐全，并逐项探测上表的读权限；有问题时逐条打印并以 1 退出。
-- [ ] 在 PayPal live 应用取得生产 `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET`，登记 `https://<生产域名>/api/billing/webhooks/paypal` 并订阅 §2 所需事件，将此 live webhook ID 配到两个 Worker 的 `PAYPAL_WEBHOOK_ID`。Sandbox 应用、账号、ID 与当前验收 runbook 保持独立。
+- [ ] 在 PayPal live 应用取得生产 `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET`，登记 `https://<生产域名>/api/billing/webhooks/paypal` 并订阅 §2 所需事件，将此 live webhook ID 配到主 Worker 与 jobs 的 `PAYPAL_WEBHOOK_ID`。Sandbox 应用、账号、ID 与当前验收 runbook 保持独立。
 - [ ] 上线负责人完成受控真实付款、订阅、退款、回调和 Jobs 对账验收，核对后台 live 标识、账务幂等和积分。回滚到已验证部署；已有 live 账务的数据库不能直接切回 test。
 
 ### Stripe live 价格映射（`billing:sync-stripe-live`）

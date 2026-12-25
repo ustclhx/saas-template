@@ -34,7 +34,7 @@ pnpm deploy:resources --env staging --apply       # 带预发的项目：创建�
     在控制台创建（一个关闭缓存，一个开启缓存 `max_age=60`）并填回 ID；或仅在本地运行
     `HYPERDRIVE_APP_URL=… pnpm deploy:resources --env <env> --apply --create-hyperdrive`（连接串只从进程环境读取，不进参数与输出，CI 不启用）。
   - 限流 `namespace_id` 由项目分配：Cloudflare 没有列出或创建它的接口，账号内同一 ID 共享计数（[Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)，2026-11-25 核对）。命令只检查项目内互不相同。
-  - `R2_ACCOUNT_ID` / `AI_GATEWAY_ACCOUNT_ID` 为空时用 `CLOUDFLARE_ACCOUNT_ID` 补齐；`AI_GATEWAY_ID`、`TURNSTILE_SITE_KEY`、`routes`、`APP_URL` 仍由项目填写，plan 中列为缺项。
+  - `R2_ACCOUNT_ID` / `AI_GATEWAY_ACCOUNT_ID` 为空时用 `CLOUDFLARE_ACCOUNT_ID` 补齐；`AI_GATEWAY_ID`、`TURNSTILE_SITE_KEY`、`APP_URL` 与前置 Worker 的 `routes`（`apps/web/wrangler.front.jsonc`）仍由项目填写，plan 中列为缺项。
 - **API 令牌权限**（按 GitHub environment 拆分，使用者 2026-11-25 确认）。命令只读取 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，`wrangler login` 的登录态不能代替；
   缺凭据时 plan 会列出所需权限。权限名在各 API 页面的 Token permissions 核对（2026-11-25）：
   [KV list](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/list/) /
@@ -334,8 +334,10 @@ export function createDb(hd: Hyperdrive) {
 |---|---|---|---|---|
 | local | `wrangler dev` / `vite dev`（workerd） | 本地 Docker PG | Stripe test / PayPal sandbox | Hyperdrive 使用 `localConnectionString` 直连本地 PG；R2/KV/Queues 由 Miniflare 模拟 |
 | preview（模板） | 每个 PR 一个 Worker 预览版本 | staging 库（**只读 schema**） | 测试模式 | 可选；PR 不得对 staging 库执行迁移，含 schema 变更的 PR 不部署预览（或改用本地验证） |
-| staging（模板与保留预发的项目） | 阶段一：`*.workers.dev`；阶段二：`*.staging.<域名>` | 阶段一线上：Neon `saas_staging`；阶段二：生产服务器上的独立 database 或独立实例 | 测试模式 | main 自动发布已验收；24 小时观察见 Neon runbook |
-| production | 自定义域名（派生项目） | 生产库 | 正式 | 模板演示实例已于 2026-10-18 拆除；`env.production` 保留为参考 |
+| staging（模板与保留预发的项目） | 固定的自定义域名（如 `staging-app.<域名>`），由前置 Worker 持有；不用 `*.workers.dev` | 阶段一线上：Neon `saas_staging`；阶段二：生产服务器上的独立 database 或独立实例 | 测试模式 | main 自动发布已验收；24 小时观察见 Neon runbook |
+| production | 自定义域名（派生项目），由前置 Worker 持有 | 生产库 | 正式 | 模板演示实例已于 2026-10-18 拆除；`env.production` 保留为参考 |
+
+线上访客只经过前置 Worker：域名写在 `apps/web/wrangler.front.jsonc` 对应环境的 `routes`；主 Worker（`apps/web/wrangler.jsonc`）与 jobs 没有公开地址。
 
 Wrangler 使用 `env.production`（带预发时另有 `env.staging`）区分绑定与变量。新生成的项目不带预发：上线前在本地演示里检查，首次正式发布在 `RELEASE_PHASE=testing` 下进行并按 [上线门禁](./runbooks/launch-gate.md) 的「正式环境首次上线核对」逐条核对。
 
@@ -385,9 +387,11 @@ SENTRY_DSN
 
 文本 AI 默认在 Cloudflare **AI > AI Gateway > 所用 Gateway > Provider Keys** 保存所用 Provider 的 API Key（`default` alias），并开启 Gateway 鉴权。Worker 端只保存 `AI_GATEWAY_TOKEN` secret 与下方 account/gateway vars；Gateway 在请求不含 Provider 授权头时注入 BYOK 密钥。可选地将 Provider 密钥存为对应 Worker secret，模型工厂再经 Gateway 传给 Provider；显式 Provider 授权头会优先于 BYOK。两种方式的 Gateway 鉴权均使用 `cf-aig-authorization: Bearer <AI_GATEWAY_TOKEN>`，token 需有 **AI Gateway Run** 权限。见 [Cloudflare BYOK](https://developers.cloudflare.com/ai-gateway/configuration/bring-your-own-keys/)、[Gateway 鉴权](https://developers.cloudflare.com/ai-gateway/configuration/authentication/) 与 [AI 配置说明](./06-ai.md#gateway-与密钥)。
 
-线上在 `apps/web` 目录通过 `pnpm exec wrangler secret put AI_GATEWAY_TOKEN --env production` 交互输入 Gateway token；该命令会创建新 Worker 版本并立即部署。采用可选方式时，用同一命令分别配置实际使用的 Provider secret。带预发的项目 staging 改用 `--env staging`，各环境独立配置。本地 `.dev.vars` 不会随部署上传；凭据只在交互输入或本地被忽略文件中填写，不出现在命令参数、提交或日志中。见 [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
+前置 Worker 不持有上述任何密钥。只有项目在 `apps/web/src/front/project.ts` 的钩子里用到密钥（如爬虫上报）时才需要：把名称写进 `apps/web/wrangler.front.jsonc` 对应环境的 `"secrets": { "required": ["<名称>"] }`，在 `apps/web` 目录用 `pnpm exec wrangler secret put <名称> --config wrangler.front.jsonc --env production` 录入；登记了却没录入时，部署会失败。
 
-Sentry 的 `SENTRY_DSN` 仅供 web/jobs 服务端上报，两个 Worker 的各线上环境 secret 分别配置；
+主 Worker 的密钥在线上通过 `apps/web` 目录的 `pnpm exec wrangler secret put AI_GATEWAY_TOKEN --env production` 交互输入 Gateway token；该命令会创建新 Worker 版本并立即部署。采用可选方式时，用同一命令分别配置实际使用的 Provider secret。带预发的项目 staging 改用 `--env staging`，各环境独立配置。本地 `.dev.vars` 不会随部署上传；凭据只在交互输入或本地被忽略文件中填写，不出现在命令参数、提交或日志中。见 [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
+
+Sentry 的 `SENTRY_DSN` 仅供主 Worker 与 jobs 服务端上报，两者的各线上环境 secret 分别配置（前置 Worker 不接 Sentry，出错只写 Workers 日志）；
 `SENTRY_AUTH_TOKEN`、`SENTRY_ORG`、`SENTRY_PROJECT` 只用于 GitHub `production`（带预发时另有 `staging`）environment 的
 source map 上传，不进入 Wrangler vars、Worker bundle 或浏览器。运行时必须同时有 DSN 与
 `SENTRY_ENVIRONMENT=staging|production|smoke` 才初始化 SDK；顶层 development 与测试默认不发送。
@@ -449,20 +453,20 @@ PR:    install → biome check → typecheck → unit test (vitest-plugin) → b
        并行 e2e-smoke：临时 PG → migrate → 本地 vite dev → Chromium 冒烟
        → （可选，且 PR 不含新迁移时）部署预览版本
 main:  以上；带预发的仓库另有 数据库迁移(staging) → 部署 staging → e2e (Playwright)
-tag:   发布门禁 → production 审批 → 核对生产域名 → 解析部署资源（只查找） → 构建 jobs/web → 数据库迁移 → 部署 jobs/web → 冒烟测试
+tag:   发布门禁 → production 审批 → 核对生产域名 → 解析部署资源（只查找） → 核对域名归属与运行位置 → 构建 jobs/web/前置 → 数据库迁移 → 部署 jobs → 主 Worker 与前置 → 线上版本核对 → 冒烟测试
 ```
 
 <!-- staging-only:start -->
 **staging 自动发布**（只在模板与保留预发的项目中存在）：`.github/workflows/deploy-staging.yml` 跟随 main 上成功的 `CI`，检出该次 CI 的提交；也可在 main 上手动触发 `workflow_dispatch`。手动发布复用生产 CI 门禁：目标 SHA 必须有本仓库 main 上成功的 `CI` push 运行。仓库变量 `RELEASE_PHASE` 仅接受 `testing|live`，未设置按 `live`；`testing` 可绕过 CI，上线后仅手动选择 `bypass=hotfix` 并填写非空 `reason` 才能绕过。每次绕过都会输出 warning 与 Job Summary，记录类型、原因和触发人。发布使用 GitHub `staging` environment，`staging-deploy` concurrency 串行执行且不取消进行中的运行。PR 的 `ci.yml` 不引用 staging secrets，只操作临时 CI 数据库。
 
-发布顺序为 install → 解析部署资源（`--apply`）→ 核对域名归属与运行位置 → Neon 迁移 → 构建 jobs 与 web → Sentry release / source map 上传 → 部署 jobs → 主 Worker 与前置（先后由 `deploy-web.mjs` 决定，每步确认健康）→ 线上版本核对 → Playwright `staging` 项目 → finalize release。release 与两个 Worker 的 `APP_VERSION` 均为所检出提交的完整 SHA（`workflow_run.head_sha`，手动运行时为 `github.sha`），与 `/api/health.version` 一致。迁移通过 environment 的 `STAGING_MIGRATION_DATABASE_URL` 直连 Neon，以 `migrator` 执行；Cloudflare 认证使用 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。健康检查每 5 秒轮询、最多 3 分钟，要求 200、`db.status=up`、`version` 等于目标 SHA；之后用 Chromium 检查首页、定价与一次随机邮箱注册。任一步失败即停止发布；资源解析失败时不迁移、不部署。解析脚本取自 main 的发布工具（与迁移脚本相同），以 `--root` 指向所检出的提交，只注入 Cloudflare 凭据。
+发布顺序为 install → 解析部署资源（`--apply`）→ 核对域名归属与运行位置 → Neon 迁移 → 构建 jobs、主 Worker 与前置 → Sentry release / source map 上传 → 部署 jobs → 主 Worker 与前置（先后由 `deploy-web.mjs` 决定，每步确认健康）→ 线上版本核对 → Playwright `staging` 项目 → finalize release。release 与三个 Worker 的 `APP_VERSION` 均为所检出提交的完整 SHA（`workflow_run.head_sha`，手动运行时为 `github.sha`），与 `/api/health` 的 `version`（主 Worker）和 `front.version`（前置）一致。迁移通过 environment 的 `STAGING_MIGRATION_DATABASE_URL` 直连 Neon，以 `migrator` 执行；Cloudflare 认证使用 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。健康检查每 5 秒轮询、最多 3 分钟，要求 200、`db.status=up`、当步应当更新的 Worker 版本等于目标 SHA；之后用 Chromium 检查首页、定价与一次随机邮箱注册。任一步失败即停止发布；资源解析失败时不迁移、不部署。解析脚本取自 main 的发布工具（与迁移脚本相同），以 `--root` 指向所检出的提交，只注入 Cloudflare 凭据。
 <!-- staging-only:end -->
-production 在 deploy job 的构建前运行同一脚本的只读 plan，缺资源即失败；回滚到本功能之前的 tag 时脚本仍来自 main，旧 tag 的 web 按其 `wrangler.jsonc` 构建。
+production 在 deploy job 的构建前运行同一脚本的只读 plan，缺资源即失败；回滚到本功能之前的 tag 时脚本仍来自 main，旧 tag 的 web 按其 `wrangler.jsonc` 构建。目标提交没有 `apps/web/wrangler.front.jsonc` 时跳过前置，只部署 web，由它取回域名。
 
 <!-- staging-only:start -->
 jobs 用 `wrangler deploy --config wrangler.deploy.json --env staging --dry-run --no-x-provision --outdir dist --var APP_VERSION:<SHA>` 构建；web 用 `CLOUDFLARE_ENV=staging WRANGLER_DEPLOY_CONFIG=wrangler.deploy.json APP_VERSION=<SHA> pnpm --filter @saas/web build`（含产物检查），两个不可达的 Hyperdrive 占位连接保留。构建后 `sentry-cli releases new` 创建 release，分别对 `apps/web/dist/server` 与 `apps/jobs/dist` 执行 `sourcemaps inject`，再以 `--release <SHA> --dist web|jobs --validate --strict --wait` 上传。web/jobs 的独立 dist 避免同名文件冲突，并与各自 SDK 配置一致。上传经 `scripts/deploy/sentry-release.sh`：三项 Sentry secret 都没配时跳过并告警，只配一部分时报错；上传失败阻止部署；浏览器尚未接入 SDK，CI 在部署前删除 `dist/client` 下的全部 `.map`。SSR 与 jobs map 不在静态 assets 目录内。
 
-部署直接使用注入后的产物：jobs 指定 `dist/index.js --config wrangler.deploy.json --no-bundle` 并再次传入版本 var；web 指定 Vite 生成的 `dist/server/wrangler.json --no-bundle`（包含 staging 绑定与 client assets 路径）。两条部署命令都带 `--no-x-provision --message <SHA>`。CI 不调用会重新构建的 `deploy:staging` 脚本。Sentry 认证只在上传与 finalize 步骤从 environment secrets 读取，PR CI 不上传。验收与失败排查见 [Sentry runbook](./runbooks/sentry.md)。
+部署直接使用注入后的产物：jobs 指定 `dist/index.js --config wrangler.deploy.json --no-bundle` 并再次传入版本 var；主 Worker 与前置由 `scripts/deploy/deploy-web.mjs` 部署，分别用 `dist/server/wrangler.json` 与 `dist/front/wrangler.json`（包含所选环境的绑定与 client assets 路径），不重新打包。部署都带 `--no-x-provision --message <SHA>`。不要用 web 包的 `deploy:staging`：它只部署主 Worker，不看域名归属、不部署前置，也不核对健康。Sentry 认证只在上传与 finalize 步骤从 environment secrets 读取，PR CI 不上传。验收与失败排查见 [Sentry runbook](./runbooks/sentry.md)。
 <!-- staging-only:end -->
 
 <!-- template-only:start -->
@@ -504,7 +508,7 @@ pnpm --filter @saas/web test:e2e:smoke
 
 每次生产发布在迁移前都只读查询数据库里已应用的迁移，和目标提交比较（`scripts/production/check-rollback.mjs`，回滚也一样）。目标提交没有的每一条，应用时的内容都要声明 `-- rollback-safe: <旧代码仍兼容的具体原因>` 才放行，否则停下，改为向前修复。两边都有的，除整行注释与空行外内容必须相同；目标里还没应用、`when` 却早于数据库最新记录的会被迁移器永远跳过，也停下。旧提交只能从 main 手动发布，推送标签会被拦下。该声明只说明 Worker 回退兼容性，不表示 SQL 可以反向执行。新迁移由协调者合并后统一生成并判断；worker 不生成迁移。
 
-**生产部署顺序**：门禁 → production environment 审批 → 核对生产域名 → 核对目标提交与数据库已应用的迁移 → 解析部署资源 → 核对域名归属与运行位置（以上不合格都在迁移前停下）→ 构建 `apps/jobs` 与 `apps/web`（含前置 Worker）→ source map 上传 → 迁移 → jobs → 主 Worker 与前置（先后由 `deploy-web.mjs` 决定，每步确认健康）→ 线上版本核对 → 只读冒烟。构建失败不执行迁移。线上版本核对（`scripts/deploy/verify-activation.mjs`，只读 Cloudflare API）要求 jobs、主 Worker 与前置的当前部署都只有这次上传的一个版本且占 100%，web `/api/health.workerVersionId`（`version_metadata` 绑定 `CF_VERSION_METADATA`，只回报版本 ID）与控制面一致；边缘传播有限次重试且有总时限，令牌被拒直接失败；回滚到还没有该绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面（完整提交仍由健康检查核对）。生产仍要求 main 历史与审批（仓库带预发时另要求 staging 发布成功），CI 绕过不影响这些要求。`RELEASE_PHASE=live` 必须配置 Sentry DSN 与上传配置，`testing` 缺失仅在 warning 与摘要中提示。详见 [生产发布 runbook](./runbooks/production-neon.md#7-发布与回滚)。
+**生产部署顺序**：门禁 → production environment 审批 → 核对生产域名 → 核对目标提交与数据库已应用的迁移 → 解析部署资源 → 核对域名归属与运行位置（以上不合格都在迁移前停下）→ 构建 `apps/jobs` 与 `apps/web`（含前置 Worker）→ source map 上传 → 迁移 → jobs → 主 Worker 与前置（先后由 `deploy-web.mjs` 决定，每步确认健康）→ 线上版本核对 → 只读冒烟。构建失败不执行迁移。线上版本核对（`scripts/deploy/verify-activation.mjs`，只读 Cloudflare API）要求 jobs、主 Worker 与前置的当前部署都只有这次上传的一个版本且占 100%，web `/api/health` 的 `workerVersionId` 与 `front.workerVersionId`（两个 Worker 各自的 `version_metadata` 绑定 `CF_VERSION_METADATA`，只回报版本 ID）与控制面一致；域名归前置、主 Worker 没有任何公开地址、运行位置与配置相同；边缘传播有限次重试且有总时限，令牌被拒直接失败；回滚到还没有该绑定的旧 tag 时不探测健康接口的版本字段，只核对控制面（完整提交仍由健康检查核对）。生产仍要求 main 历史与审批（仓库带预发时另要求 staging 发布成功），CI 绕过不影响这些要求。`RELEASE_PHASE=live` 必须配置 Sentry DSN 与上传配置，`testing` 缺失仅在 warning 与摘要中提示。详见 [生产发布 runbook](./runbooks/production-neon.md#7-发布与回滚)。
 
 ## 6. 安全清单
 
@@ -524,7 +528,7 @@ pnpm --filter @saas/web test:e2e:smoke
 完整 CSP 只发送 `Content-Security-Policy-Report-Only`，其中 `frame-ancestors 'none'` 与 X-Frame-Options 一致；当前实际防嵌入由 X-Frame-Options 执行。脚本来源含同源与 Turnstile，表单允许 Stripe Checkout / Portal 跳转，R2 使用 `R2_ACCOUNT_ID` 拼接的精确下载 origin，Node 对象存储使用 `S3_ENDPOINT` 的 origin。Sentry SDK 只在服务端运行，策略不含它的域名。不使用全局 `*`。样式允许组件库实际使用的内联 style 属性。
 
 浏览器端提前设置 Zod `jitless`，避免运行时编译与 Function 探测产生 CSP 违规。动态 SSR 为每个请求产生独立 nonce，路由器统一给主题和水合脚本加 nonce，SSR / 对话 API 流继续透传。预渲染静态 HTML 则对构建产物中的内联脚本计算 SHA-256 内容哈希，哈希按 HTML parser 的换行与 NUL 规范化规则计算，原始字节、缓存头及 ETag 保持不变；304 不替换缓存文档已有的哈希策略。
-Cloudflare 配置 `ASSETS` 绑定、`assets.html_handling: "none"` 与 `assets.run_worker_first`（以 `apps/web/wrangler.jsonc` 为准）：只列必须先到 Worker 的预渲染 HTML、站点图标、`.txt`、`.xml` 与转义写法；登记的静态文件存在时由静态层直接返回（登记目录里的 `.html`、`.txt`、`.xml` 和带转义写法的地址仍先到 Worker，内容与缓存不变，每次请求多经一次 Worker），其余地址都到 Worker。地址与 HTML 文件的对应（`/about` 读 `about.html`、`/about/` 与 `/about.html` 307 到 `/about`）由 `src/server/cloudflare/assets.ts` 处理，与平台默认一致。这些规则由前置 Worker（`wrangler.front.jsonc`）与主 Worker 共用：前置先查预渲染内容，未命中再转给主 Worker 渲染，因此首页不访问数据库、不等主 Worker 也能携带安全头。Node 在 Nitro HTTP 外层为静态响应补安全头。
+Cloudflare 上前置与主 Worker 都配置 `ASSETS` 绑定、`assets.html_handling: "none"` 与 `assets.run_worker_first`（两份必须一致，由 `apps/web/scripts/check-static-routing.ts` 核对）：只列必须先到前置 Worker 的预渲染 HTML、站点图标、`.txt`、`.xml` 与转义写法；登记的静态文件存在时由静态层直接返回（登记目录里的 `.html`、`.txt`、`.xml` 和带转义写法的地址仍先到 Worker，内容与缓存不变，每次请求多经一次 Worker），其余地址都到 Worker。地址与 HTML 文件的对应（`/about` 读 `about.html`、`/about/` 与 `/about.html` 307 到 `/about`）由 `src/server/cloudflare/assets.ts` 处理，与平台默认一致。这些规则由前置 Worker（`wrangler.front.jsonc`）与主 Worker 共用：前置先查预渲染内容，未命中再转给主 Worker 渲染，因此首页不访问数据库、不等主 Worker 也能携带安全头。Node 在 Nitro HTTP 外层为静态响应补安全头。
 
 以下静态资源的响应头由 [`apps/web/public/_headers`](../apps/web/public/_headers) 配置。构建时该文件复制到 `dist/client/_headers`，Workers 只解析规则，不公开文件本身（[官方文档](https://developers.cloudflare.com/workers/static-assets/headers/)，2026-12-13 核对）。
 
@@ -536,7 +540,7 @@ Cloudflare 配置 `ASSETS` 绑定、`assets.html_handling: "none"` 与 `assets.r
 
 这些静态资源的 `Referrer-Policy: strict-origin` 由 `_headers` 的 `/*` 规则统一提供，新增静态目录自动带上。多条规则命中时 Cloudflare 会把同名头用逗号拼接，这个头只能写在 `/*` 一处，由 `apps/web/scripts/asset-headers.test.ts` 检查。
 
-其他路径继续经过 Worker。预渲染 HTML、站点图标、robots.txt 与站点地图等固定地址不使用上述一年缓存。`public/` 下新增静态文件或目录时登记归属：直接公开的加进 `src/server/static-files.ts` 的 `STATIC_FILES`（要长期缓存的另在 `_headers` 写规则），要先过项目闸门的加进 `run_worker_first`；没登记的由 `apps/web/scripts/check-static-routing.ts` 在 `pnpm build` 里拦下并写明怎么改。同一检查也不许产物里有 `_redirects`（在静态层生效，绕过项目闸门，跳转写进 `src/front/project.ts`）、没被 `.assetsignore` 排除的 `.dev.vars` 与 `wrangler.json`、同名的 `X` 与 `X.html`。
+其他路径继续经过前置 Worker。预渲染 HTML、站点图标、robots.txt 与站点地图等固定地址不使用上述一年缓存。`public/` 下新增静态文件或目录时登记归属：直接公开的加进 `src/server/static-files.ts` 的 `STATIC_FILES`（要长期缓存的另在 `_headers` 写规则），要先过项目闸门的加进两份配置的 `run_worker_first`；没登记的由 `apps/web/scripts/check-static-routing.ts` 在 `pnpm build` 里拦下并写明怎么改。同一检查也不许产物里有 `_redirects`（在静态层生效，绕过项目闸门，跳转写进 `src/front/project.ts`）、没被 `.assetsignore` 排除的 `.dev.vars` 与 `wrangler.json`、同名的 `X` 与 `X.html`。
 
 上线步骤：
 
@@ -558,7 +562,7 @@ Cloudflare 配置 `ASSETS` 绑定、`assets.html_handling: "none"` 与 `assets.r
 Sentry 只在服务端启用，接入 web fetch 与 jobs fetch / Queue / Cron / Workflow；事件经统一
 `beforeSend` 脱敏过滤器处理，不采集邮箱、Authorization、Cookie、支付凭据或 AI 对话内容。
 事件 release 为完整部署 SHA，dist 为 `web` 或 `jobs`，request ID 标签用于关联 Workers Logs。
-生产 web/jobs 在 Wrangler 的 `env.production.observability` 开启日志并设 `head_sampling_rate: 1`。
+生产的前置、主 Worker 与 jobs 都在各自 Wrangler 配置的 `env.production.observability` 开启日志并设 `head_sampling_rate: 1`。
 
 events 消费失败达到 6 次或出现不可重试错误时进入 `events-dlq`（线上分别为
 `events-dlq-production`，带预发时另有 `events-dlq-staging`）。jobs 通过 producer 绑定直接转投不可重试消息，
@@ -571,6 +575,9 @@ events 消费失败达到 6 次或出现不可重试错误时进入 `events-dlq`
 
 <!-- template-only:start -->
 ## 8. 延迟基线（Phase 0 实测 7.4，2026-10-03）
+
+**现行做法**：前置 Worker 不设运行位置，主 Worker 按环境显式写 `placement`，固定在离数据库往返最短的机房。取值只认 `scripts/deploy/placement-regions.json` 的实测结果，补一条的步骤见 §0「主 Worker 的运行位置」。
+同名地区不一定最近：Neon `aws-us-east-2` 实测应填 `aws:us-east-1`（每次查库 13–18 ms），填同名的 `aws:us-east-2` 是 36–42 ms（2026-12-24）。发布后可从 `/api/health` 的响应头 `cf-placement` 与正文 `db.latencyMs` 核对。官方说明见 [Placement](https://developers.cloudflare.com/workers/configuration/placement/)（2026-12-25 核对）。以下为得出这一做法之前的历史测量。
 
 ### 生产初测（2026-10-16，v0.1.0）
 
@@ -624,5 +631,5 @@ events 消费失败达到 6 次或出现不可重试错误时进入 `events-dlq`
 
 - 保持 `createDb` 的 `prepare: true`（§2）：同一请求内的重复查询只需 1 次往返；改为 `false` 会让每次查询多一次往返。
 - 请求内顺序执行的查询次数直接放大延迟（阶段一每次约 160–310 ms）。后续 change 应尽量合并查询（CTE、`returning`、一个事务内少次往返），避免在一个请求中串行多次读库；这一点在阶段二数据库离用户较远时同样适用。
-- 不依赖 Smart Placement 把访问数据库的 Worker 移到数据库附近。阶段二若用户与数据库不在同一地区，建议对以数据库为主的 Worker 评估显式放置（`placement.mode = "targeted"`，`region` 或 `host` 指向数据库所在地区），并在阶段二重新测量本基线后再决定。
+- 不依赖 Smart Placement 把访问数据库的 Worker 移到数据库附近。阶段二若用户与数据库不在同一地区，当时建议评估显式放置，现已采用，见本节开头的「现行做法」。
 <!-- template-only:end -->

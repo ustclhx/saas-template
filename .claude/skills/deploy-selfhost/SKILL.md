@@ -7,6 +7,8 @@ description: 为本 SaaS 模板准备或部署自托管环境，沿主机接入/
 
 先在项目根完整阅读 `deploy/selfhost/README.md`、`deploy/selfhost/OPERATIONS.md` 与 `docs/runbooks/selfhost-{init,release,deploy,proxy}.md`；涉及备份恢复再读 `selfhost-backup.md`、`selfhost-backup-retention.md`、`selfhost-replica.md`、`selfhost-restore.md`。技能输入可提供 `--host <明确user@host>`、`--dir </srv或/opt绝对路径>`、`--sha <完整40位SHA>`、`--domain <主机名>`、`--admin-email <邮箱>`；不是新建 shell CLI，最终使用现有脚本参数。邮箱只走受限配置，不进入报告。
 
+自托管的访客经反向代理直接到 `web` 服务，没有 Cloudflare 上的前置 Worker：`apps/web/wrangler.front.jsonc`、运行位置与 `apps/web/src/front/project.ts` 的钩子都不生效，跳转、按域名选页、爬虫上报等规则写在反向代理或自己的入口里。
+
 ## 1. 默认只读预检
 
 新站首次部署：准备新环境之前，先按 [docs/runbooks/launch-gate.md](../../../docs/runbooks/launch-gate.md) 确认本地 Demo 已验收，再往下做。
