@@ -68,6 +68,9 @@ const STATE = {
   'legacy:web': '域名可能仍归前置，也可能已回到 web。',
 }
 const RERUN = '处理上面的问题后重跑本次发布即可继续：会重新读取域名归属，再决定先部署哪一个。'
+/** 首次上线没有可退的提交，不写这句。生产的回退门禁只查数据库的迁移记录，健康接口不通时也能退。 */
+const RETREAT =
+  '一时修不好，而此前有正常发布过的提交，可以重新发布它，Worker 和域名会一起换回去；生产会先核对数据库迁移能否兼容。'
 
 export function parseCliArgs(argv) {
   let parsed
@@ -341,6 +344,9 @@ export async function run({
     if (command === 'check') {
       if (env.GITHUB_STEP_SUMMARY)
         appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.map((line) => `- ${line}`).join('\n')}\n`)
+      // 供工作流失败时决定要不要提示回退
+      if (env.GITHUB_OUTPUT)
+        appendFileSync(env.GITHUB_OUTPUT, `first_release=${plan === 'first'}\n`)
       return 0
     }
     checkArtifacts(root, target, env.CLOUDFLARE_ACCOUNT_ID)
@@ -374,6 +380,11 @@ export async function run({
         `域名 ${changed.map((item) => item.host).join('、')} 的归属在发布途中变了，没有继续部署：先弄清是谁改的`,
       )
   }
+  /** 只有这一步会改域名。错误码认不准原因，所以写成条件式。 */
+  const routePermission = (label, { timedOut }) =>
+    !timedOut && (label === 'front' || target.structure === 'legacy') && target.domains.length
+      ? `。如果是没有权限改域名：检查发布令牌对 ${target.domains.join('、')} 所在的 Zone 有没有 Workers Routes 写入权限（只有读取权限能通过发布前核对），补上后重跑`
+      : ''
   const deployWorker = async (label) => {
     const step = label === 'front' ? '前置' : '主 Worker'
     await recheck()
@@ -382,7 +393,7 @@ export async function run({
     const result = await wrangler({ root, config, sha, output: outputs[label], env })
     if (result.timedOut || result.code !== 0)
       throw new ReleaseBlocked(
-        `部署${step}${result.timedOut ? '超时或被中断，已终止' : `失败，退出码 ${result.code}`}${result.codes.length ? `，Cloudflare 错误码 ${result.codes.join('、')}` : ''}。改动可能已经生效`,
+        `部署${step}${result.timedOut ? '超时或被中断，已终止' : `失败，退出码 ${result.code}`}${result.codes.length ? `，Cloudflare 错误码 ${result.codes.join('、')}` : ''}。改动可能已经生效${routePermission(label, result)}`,
       )
     uploads[label] = parseUpload(readFileSync(outputs[label], 'utf8'), step)
     if (uploads[label].workerName !== target[label === 'front' ? 'front' : 'main'].name)
@@ -450,7 +461,7 @@ export async function run({
     }
     if (!ok) {
       error(
-        `::error::${label === 'front' ? '前置' : '主 Worker'}这一步没有完成，已停止。${STATE[`${plan}:${label}`]}${RERUN}`,
+        `::error::${label === 'front' ? '前置' : '主 Worker'}这一步没有完成，已停止。${STATE[`${plan}:${label}`]}${RERUN}${plan === 'first' ? '' : RETREAT}`,
       )
       return 1
     }

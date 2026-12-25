@@ -243,5 +243,10 @@
 - 设置了正确的 `concurrency`（PR 取消、main 不取消）。
 - 是否引入新的串行长步骤？超过 2 分钟的步骤先考虑并行或缓存。
 - 不在公开仓库使用 `self-hosted` 或 `pull_request_target`（§8，`scripts/ci/workflows.test.mjs` 检查）；部署与发布类固定分组加 `queue: max`（§4）。
-- 生产发布（`deploy-production.yml`）的线上版本核对：jobs / web 两步部署的 `WRANGLER_OUTPUT_FILE_PATH` 与 `Verify active Worker versions` 的命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定常量逐字一致；核对步骤在健康检查之后、冒烟之前无条件运行（不带 `if`、不 `continue-on-error`）。改写法时同时改这两处。核对脚本自己拒绝重复参数和 `--jobs` / `--web` 指向同一文件。
+- 生产的发布步骤（`deploy-production.yml`；带预发的项目另有 `deploy-staging.yml`）：步骤名、先后与三个发布命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定逐字一致，这些步骤不带 `if`、不 `continue-on-error`；改写法时两处一起改。
+  - 顺序：解析资源 → `deploy-web.mjs check` 只读核对 → 构建与迁移（生产先构建；带预发的项目，预发先迁移）→ jobs → `deploy-web.mjs deploy` → `verify-activation.mjs` → 站点隔离 → 冒烟。
+  - 主 Worker 与前置谁先由 `deploy-web.mjs` 按域名归属决定，它自己等每一步健康；工作流里不另写部署 web 或等待健康的步骤。目标提交没有前置时只部署 web。
+  - 脚本取自发布工具的检出，以 `--root` 指向目标提交。`scripts/deploy/release-workflow.test.mjs` 把工作流里的命令取出来，用替身实跑两种顺序、退回旧提交与失败即停。
+  - 生产发布在改动任何东西之前运行 `check-rollback.mjs`：只读查询数据库已应用的迁移，判断目标提交能不能配合。它不读健康接口（[生产发布 runbook](runbooks/production-neon.md)「回滚」）。
+  - 推送标签时 GitHub 运行的是标签所指提交里的工作流。`check-release.mjs` 从 main 运行，发现那份 `deploy-production.yml` 与 main 不同就停下，`testing` 与 `hotfix` 都不能绕过；旧提交从 main 手动运行并填写标签。改了 `deploy-production.yml` 之后，之前的提交都要这样发布。
 - 合并后核对 main 的 CI、staging 部署（带预发的仓库）与发布流水线结论。
