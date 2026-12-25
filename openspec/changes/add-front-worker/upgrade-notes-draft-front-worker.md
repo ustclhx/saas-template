@@ -76,7 +76,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 12. 登录、注册或忘记密码页有自己改动的，核对能不能所有访客共用一份。
    - **登录页按域名区分账户站点或显示不同内容的多站点项目**，先在 `apps/web/src/features/auth/auth-pages.project.ts` 写 `[]`，三个页面都保持原样；已经按站点分目录生成的，把全部完整路径写进去。
    - 改过这三个页面路由文件的：取数改为 `loader: loadAuthUiOptions`，它只把路径发给服务端，不带查询串与片段；「上次使用」和 `?error=` 改用 `features/auth/visitor-hints.ts` 的 `useVisitorHints` 读取，不要在首次渲染时读地址参数或 Cookie。
-   - 自己加过第三方登录按钮或魔法链接入口的：失败后的去处 `errorCallbackURL` 改用 `features/auth/session-end.ts` 的 `signInErrorURL()`，写死 `/login` 会丢掉语言和原来要去的页面，单元测试会拦下。
+   - 自己加过第三方登录按钮的：失败后的去处 `errorCallbackURL` 改用 `features/auth/session-end.ts` 的 `signInErrorURL()`，写死 `/login` 会丢掉语言和原来要去的页面。自己加过魔法链接入口的，改用 `loginHref(getLocale())`，不要带去处，它会写进邮件。单元测试会拦下别的写法。
    - 只想让其中几页提前生成的，清单里只写那几页，没写的保持动态。（适用：target=cloudflare）
 13. 处理定价页。
    - 在 `apps/web/src/features/marketing/pricing-kind.project.ts` 写明套餐类型：`both`（订阅与积分包都有，默认）、`subscriptions` 或 `packs`。写错时标题会在金额出现时变一次，服务端日志有 `pricing.kind_mismatch`。
@@ -98,7 +98,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - 构建新增两项检查：`apps/web/scripts/check-pricing-html.mjs`（定价页里不能有金额、可买状态和套餐报价）、`apps/web/scripts/check-auth-html.mjs`（登录类页面的登录方式和人机验证 key 与配置一致，正式环境不能有官方测试 key）。清单里少生成一份或多出一份都会构建失败。
 - 只有构建快照时，公开定价接口不再下发快照里的示例套餐与金额，`plans` 与 `prices` 为空，仍带 `snapshot: true`。
 - `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，维护者本地创建资源用的令牌要有 Workers Scripts Read。
-- 第三方登录或魔法链接被取消、失败后，回到同一语言的登录页，并记得原来要去的页面和页内位置；注册与邀请的验证邮件打开后也保持原来的语言。
+- 第三方登录被取消或失败后，回到同一语言的登录页，并记得原来要去的页面和页内位置；魔法链接失效后回到同一语言的登录页，要重新从原页面进入；注册与邀请的验证邮件打开后也保持原来的语言。
 - 根 `turbo.json` 的 `build` 把 `CLOUDFLARE_ENV` 与 `WRANGLER_DEPLOY_CONFIG` 计入缓存键：预发与正式的构建结果不再互相命中。应用自己的 `turbo.json` 给 `build` 写了 `env` 的，要保留 `$TURBO_EXTENDS$`。
 - 生成器、模板同步与基准推断对新文件的处理。〔待 3.5 合入后补写〕
 

@@ -14,7 +14,7 @@ import { AUTH_EMAIL_EXPIRY } from '../../features/auth/email-expiry.ts'
 import { AUTH_ERROR_MESSAGES, authErrorMessage } from '../../features/auth/errors.ts'
 import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
 import type { AuthUiOptions, LastLoginMethod } from '../../features/auth/options.ts'
-import { signInErrorURL } from '../../features/auth/session-end.ts'
+import { loginHref, signInErrorURL } from '../../features/auth/session-end.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { TwoFactorSignIn } from '../../features/auth/two-factor-sign-in.tsx'
@@ -23,6 +23,7 @@ import { useVisitorHints } from '../../features/auth/visitor-hints.ts'
 import { compactSearch, optionalString } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
+import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 /** 按当前请求或页面语言读取文案，避免在模块初始化时固定语言。 */
@@ -543,7 +544,8 @@ function MagicLinkSignIn({ siteKey }: { siteKey: string | null }) {
         authClient().signIn.magicLink({
           email: value.email,
           callbackURL: signInCallbackURL(),
-          errorCallbackURL: signInErrorURL(),
+          // 登录库把它写进邮件链接的查询串、验证时又多解码一次，所以只带语言，不带去处与片段
+          errorCallbackURL: loginHref(getLocale()),
           fetchOptions: { headers },
         }),
       )

@@ -14,8 +14,9 @@ export function loginHref(locale: Locale, href = '/login'): string {
 }
 
 /**
- * 第三方登录或魔法链接失败后回到的登录页：保留当前语言、合格的回跳目标与片段，重试成功后仍回到原处。
+ * 第三方登录失败后回到的登录页：保留当前语言、合格的回跳目标与片段，重试成功后仍回到原处。
  * 不合格的目标不带。Better Auth 把 `error` 加在查询串里，片段留在末尾，与 redirectToLogin 的写法相同。
+ * 魔法链接不用它：失败去处会写进邮件，只带语言（loginHref）。
  */
 export function signInErrorURL(): string {
   const { search } = window.location
