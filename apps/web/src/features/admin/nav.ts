@@ -16,7 +16,7 @@ export interface AdminNavTab {
   to: Extract<keyof FileRoutesByTo, '/admin' | `/admin/${string}`>
   search?: Record<string, unknown>
   label: string
-  /** 地址不在 to 之下、但属于这个标签的页面路径前缀（如待确认详情 /admin/confirm/<id>） */
+  /** 地址不在 to 之下、但属于这个标签的页面路径前缀（如待确认操作的详情页） */
   matches?: readonly `/admin/${string}`[]
 }
 

@@ -27,6 +27,7 @@ plugins/<id>/
 | `requires` | `plugins` 列出直接依赖的插件 id。`features` 列出需要开启的模板开关，如 `billing`、`credits`。 |
 | `routes` | `dir` 指定文件路由目录。`mount: ''` 挂到根，非空前缀省略首尾斜杠。例如挂到根时，`routes/app/$slug/example.tsx` 使用 `/app/$slug/example`。 |
 | `entries` | 按扩展点填写 `web`、`worker`、`jobs`、`webNode`、`jobsNode` 的文件路径。 |
+| `signInReturnPaths` | 登录后可以回到的公开页地址前缀，例如 `['/gallery/']`。不带语言前缀，已启用语言自动处理。访客在插件的公开页点了要登录的操作、登录后应回到原页时声明；`/app/` 下的页面本来就能回到，不用写。以 `/` 开头并以 `/` 结尾，不含通配和参数，须对应本插件 `routes` 里的页面，顶层地址不能与核心相同（如 `/api/`、`/admin/`、`/login/`，不分大小写）；与其他插件共用目录时，只声明本插件独占的范围，例如 `/resources/guides/`，不能写成盖住其他启用插件页面的 `/resources/`。写错时生成与 `pnpm check` 报错并说明怎么改。生成器只把启用插件的前缀写进 `plugins.sign-in*.gen.ts`，停用后产物里没有这段地址。 |
 | `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`rate_limit`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
 | `secrets` | 声明所需的密钥名称。实际值按环境配置。 |
 | `messages` | 文案目录，例如 `messages`。目录内使用 `<locale>/<feature>.json`。 |
@@ -63,6 +64,7 @@ plugins/<id>/
 ## 依赖边界
 
 - 核心的运行时代码与脚本经 `*.gen.ts` 接入插件。`apps/web/test`、`apps/jobs/test`、`apps/web/e2e` 可用包名或相对路径直接导入插件做集成验证。依赖插件的用例须检查 `template.config.ts` 的 `plugins`，并在插件未启用时跳过。
+- 核心代码（`apps/*/src`、`packages/*/src`）不写死插件自有的页面与接口地址，否则停用插件后地址仍会进产物。核心必须知道的，由插件在清单或 `web` 入口声明，核心从生成文件读取。`pnpm check` 的 `scripts/check-plugin-paths.mjs` 按插件 `routes` 目录推出地址来检查，注释里写的也算（会随源码映射进产物）；存量记在 `scripts/check-plugin-paths.baseline.json`，只许减少。这项检查只在模板仓库运行，衍生项目直接通过。没有路由文件、只在 Worker 入口里判断的地址（如 `/agents/*`）查不到，靠生成器自检扫描产物。
 - 插件通过 `requires.plugins` 声明其他插件，通过各共享包的公开入口复用能力。Cloudflare 专用导入，如 `cloudflare:workers` 与 `agents`，限于插件的 Cloudflare `worker` 或 `jobs` 入口代码。浏览器端的连接 hook `agents/react` 与 `@cloudflare/ai-chat/react` 例外，可在插件页面中使用。
 - 共享包中只供某个插件使用的实现不得被核心运行时代码引用，否则停用该插件后仍会进入产物。媒体服务商的注册表与适配器只供 media 插件与 jobs 使用，核心用 `@saas/ai` 的轻量服务商目录；`pnpm check:deps` 中的 `scripts/check-media-imports.mjs` 静态检查这条边界，生成器自检（`pnpm test:create-project:verify`）再扫描停用插件后的产物。
 - `@web/*` 指向 `apps/web/src/*`。插件路由、`src/web`、清单声明的 `web`、`worker`、`webNode` 入口及其导入链可由 Web 构建解析该别名。`jobs`、`jobsNode` 入口及其导入链和未归属 Web 入口的共享代码禁止使用该别名。类型导入遵守同样规则。
@@ -90,7 +92,7 @@ Cloudflare 使用声明了 `cloudflare` 的插件。`pnpm build:node` 只打包�
 
 生成 Cloudflare 项目时可用 `--plugins agents` 选择 Agent。web 的 `AGENT_CONVERSATION` 绑定指向同一 Worker 内的 `AgentConversation`，并用 `agents-v1` SQLite 类迁移。jobs 沿用先部署的顺序。`plugins.agents` 可配置 `maxSteps`、`maxTurnCredits`、`maxPersistedMessages`、`retentionDays` 与 `defaultAgent`。详见 [插件清单](../plugins/agents/plugin.ts) 与 [配置 schema](../plugins/agents/src/config.ts)。
 
-Studio 的 Web 入口通过 `sitemaps` 将 `/sitemap-gallery.xml` 加入 `robots.txt`，通过 `adminMcpTools` 提供 `studio.works.list` 与 `studio.works.moderate`。Cloudflare 与 Node 共用作品和审核业务逻辑，分别接入各自的公开媒体请求链。[插件清单](../plugins/studio/plugin.ts) · [Web 入口](../plugins/studio/src/web/web.ts)
+Studio 用 `signInReturnPaths` 声明画廊 `/gallery/`，做同款与举报登录后回到原来的作品。它的 Web 入口通过 `sitemaps` 将 `/sitemap-gallery.xml` 加入 `robots.txt`，通过 `adminMcpTools` 提供 `studio.works.list` 与 `studio.works.moderate`。Cloudflare 与 Node 共用作品和审核业务逻辑，分别接入各自的公开媒体请求链。[插件清单](../plugins/studio/plugin.ts) · [Web 入口](../plugins/studio/src/web/web.ts)
 
 `admin-mcp` 使用 `packages/db` 的 `admin_api_token` 表，启用时应用数据库迁移。Cloudflare web 各环境需配置 `RL_ADMIN_MCP` 限流绑定，默认每分钟 120 次，额度按各环境的绑定配置。Node 用 `plugins['admin-mcp'].rateLimitPerMinute` 调整额度。令牌有效期上限由 `plugins['admin-mcp'].maxTokenDays` 设置，默认 365 天。停用并重新部署后，管理页和 MCP 端点返回 404。[插件清单](../plugins/admin-mcp/plugin.ts)
 

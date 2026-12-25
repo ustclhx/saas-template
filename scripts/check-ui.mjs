@@ -7,6 +7,7 @@ import { API } from 'typescript/unstable/sync'
 import { splitTopLevel } from '../packages/ui/tools/contrast.mjs'
 import { classifyContext, classifySelector, parseCss } from './check-brand-contrast.mjs'
 import { isMain } from './lib/is-main.mjs'
+import { isDerived, isTemplateRepo } from './lib/template-repo.mjs'
 import { componentLockViolations } from './ui-lock.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -28,7 +29,6 @@ const RULES = {
 const RULE_SINCE = { 'native-font-size': '0.12.0', 'off-scale-spacing': '0.12.0' }
 // 只有模板仓库才有、生成器不交付的文件（create-project.mjs 的 templateOnly），模板同步也不会带入衍生项目。
 // 按文件判断，模板改名或 fork 后仍识别为模板。
-const TEMPLATE_MARKERS = ['scripts/template-release.mjs', '.github/workflows/template-release.yml']
 const EXCLUDED_DIRS = new Set([
   'node_modules',
   'dist',
@@ -334,15 +334,6 @@ const TEMPLATE_LIST = 'check-ui.allow.json'
 const LOCAL_LIST = 'check-ui.allow.local.json'
 const BASELINE = 'check-ui.pending-baseline.json'
 const PRUNE_HINT = '请运行 node scripts/check-ui.mjs --prune-pending'
-
-export function isTemplateRepo(root = ROOT) {
-  return TEMPLATE_MARKERS.some((file) => existsSync(join(root, file)))
-}
-
-// 模板仓库即使误提交了 .template-base.json 也按模板处理，基线检查不能被绕过。
-function isDerived(root) {
-  return !isTemplateRepo(root) && existsSync(join(root, '.template-base.json'))
-}
 
 function templateBaseViolations(root) {
   if (!isTemplateRepo(root) || !existsSync(join(root, '.template-base.json'))) return []
