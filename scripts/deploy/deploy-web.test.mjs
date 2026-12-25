@@ -893,18 +893,19 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
 })
 
 test('运行位置：与数据库不符、对照表缺地区、占位、漏写、认不出主机时停止', async (t) => {
-  const west = 'ep-secret-x.c-2.us-west-2.aws.neon.tech'
+  // 用不存在的地区：真实地区以后可能补进对照表
+  const unlisted = 'ep-secret-x.c-2.nowhere-9.aws.neon.tech'
   const table = { ...placementTable(), environments: { production: 'aws-us-east-2' } }
   const vpc = () => json({ success: true, result: { origin: { service_id: 'vpc' } } })
   const viaVpc = { reply: (path) => (path.startsWith('/hyperdrive') ? vpc() : undefined) }
   for (const [placement, options, extra, code, pattern] of [
     [{ region: 'aws:us-east-2' }, {}, {}, 1, /应放在 aws:us-east-1.*写的是 没有登记的地区/],
-    [EAST, { host: west }, {}, 1, /没有实测结果/],
+    [EAST, { host: unlisted }, {}, 1, /没有实测结果/],
     [{ region: PLACEHOLDER_REGION }, {}, {}, 1, /还是占位值.*aws:us-east-1/],
     // 表里还没有该地区：说明先实测再填到哪个字段
     [
       { region: PLACEHOLDER_REGION },
-      { host: west },
+      { host: unlisted },
       {},
       1,
       /没有实测结果.*填到 .*env\.production\.placement/,

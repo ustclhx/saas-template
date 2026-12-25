@@ -112,6 +112,7 @@ export function request(url, options = {}) {
     '%{json}\n%header{cf-ray}\n%header{cf-placement}',
     ...(options.bypassProxy ? ['--noproxy', '*'] : []),
     ...(options.interface ? ['--interface', options.interface] : []),
+    ...(options.resolve ?? []).flatMap((entry) => ['--resolve', entry]),
     ...(options.ipVersion ? [`-${options.ipVersion}`] : []),
     '--config',
     '-',

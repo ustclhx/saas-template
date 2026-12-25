@@ -89,10 +89,10 @@ async function sample(url, extra = []) {
   return { ...result, out }
 }
 
-async function probe(url, env) {
+async function probe(url, env, extra = []) {
   const out = join(dir, 'connect.jsonl')
   const result = await run(
-    [connect, '--network', 'test', '--n', '1', '--target', `site=${url}`, '--out', out],
+    [connect, '--network', 'test', '--n', '1', '--target', `site=${url}`, '--out', out, ...extra],
     env,
   )
   return { ...result, out }
@@ -182,6 +182,13 @@ test('连接失败留下退出码、阶段、尝试的 IP 与 curl 的错误，�
   const [tls] = rowsOf((await probe(`https://${origin}/`)).out)
   assert.deepEqual([tls.exitCode, tls.stage, tls.ip], [35, '握手', '127.0.0.1'])
   assert.equal('trace' in tls, false)
+})
+
+test('--resolve 指定被测地址的 IP：代理接管域名解析时也能直连', async () => {
+  const url = `http://resolve.invalid:${server.address().port}/`
+  const entry = `resolve.invalid:${server.address().port}:127.0.0.1`
+  const [row] = rowsOf((await probe(url, {}, ['--resolve', entry])).out)
+  assert.deepEqual([row.exitCode, row.status, row.ip], [0, 200, '127.0.0.1'])
 })
 
 test('统计接口与网络错误不回显令牌', async () => {

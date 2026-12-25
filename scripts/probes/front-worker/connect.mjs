@@ -14,6 +14,7 @@ const { values } = parseArgs({
     'max-time': { type: 'string', default: '15' },
     'bypass-proxy': { type: 'boolean', default: false },
     interface: { type: 'string' },
+    resolve: { type: 'string', multiple: true },
     ip: { type: 'string' },
     out: { type: 'string' },
   },
@@ -36,6 +37,7 @@ for (let round = 0; round < rounds; round++) {
       maxTime: Number(values['max-time']),
       bypassProxy: values['bypass-proxy'],
       interface: values.interface,
+      resolve: values.resolve,
       ipVersion: values.ip,
     })
     const saved = record({ network: values.network, target: name, round, ...sample })
