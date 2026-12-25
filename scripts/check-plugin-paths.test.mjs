@@ -74,9 +74,15 @@ test('各种写法的插件地址都算写死', () => {
   assert.deepEqual(hits("x('/map-2.xml')"), ['/map-{$page}.xml'])
 })
 
-test('注释、相近名字、模块路径与核心地址不算', () => {
+test('注释会随源码映射进产物，同样算；同一行只算一处', () => {
+  assert.deepEqual(hits('// 画廊 /gallery/ 的说明'), ['/gallery'])
+  assert.deepEqual(hits('/**\n * 见 `/gallery/x`\n */'), ['/gallery'])
+  assert.deepEqual(hits("a('https://example.com/gallery') // /gallery"), ['/gallery'])
+})
+
+test('相近名字、模块路径与核心地址不算', () => {
   for (const code of [
-    '// 画廊 /gallery/ 的说明\n/* /gallery */',
+    '// 画廊的说明 plugins/gallery/x.ts',
     "a('/gallery-evil/')",
     "a('/blog/gallery/')",
     "import x from '../gallery/x.ts'",

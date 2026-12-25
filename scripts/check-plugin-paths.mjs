@@ -2,7 +2,7 @@
 // 核心代码（apps/*/src、packages/*/src）不许写死插件自有的页面与接口地址：停用插件后，运行时判断拦得住访问，
 // 拦不住字面量进产物，而产物扫描只在 Nightly 的 create-project.verify 里跑。
 // 插件地址由 plugins/*/routes 的文件名推出，去掉与核心路由共有的部分（/app/$slug、/api 等），不另抄清单；
-// 停用的插件同样检查。注释不算。只在 Worker 入口里判断、没有路由文件的地址推不出来，不在检查范围。
+// 停用的插件同样检查。注释也算：源码映射（.map）会把注释原样带进产物。只在 Worker 入口里判断、没有路由文件的地址推不出来，不在检查范围。
 //
 // 存量记在 check-plugin-paths.baseline.json（文件 → 插件地址 → 次数），只许减少：
 //   node scripts/check-plugin-paths.mjs --shrink-baseline   把基线收到当前存量（不会放大）
@@ -79,7 +79,7 @@ function pathPattern(path) {
   return new RegExp(`${START}/${body}(?![\\w-]|\\.\\w)`)
 }
 
-/** 源码里的文字：字符串、模板字符串（${…} 换成占位）、正则（\/ 还原成 /）与 JSX 文字；注释不算 */
+/** 源码里的文字：字符串、模板字符串（${…} 换成占位）、正则（\/ 还原成 /）与 JSX 文字；注释由 commentsOf 另取 */
 function literalsOf(source) {
   const found = []
   const add = (node, text) => {
@@ -103,6 +103,14 @@ function literalsOf(source) {
   return found
 }
 
+/** 注释逐行取出；字符串里的 // 也会取到，与同一行的字面量去重 */
+function commentsOf(text) {
+  return [...text.matchAll(/\/\*[\s\S]*?\*\/|\/\/.*/g)].flatMap((match) => {
+    const start = text.slice(0, match.index).split('\n').length
+    return match[0].split('\n').map((line, i) => ({ line: start + i, text: line }))
+  })
+}
+
 /** 扫描源码（相对路径 → 内容），返回写死插件地址的位置；text 为插件地址 */
 export function scanTexts(texts, owned) {
   const patterns = owned.map((entry) => ({ ...entry, pattern: pathPattern(entry.path) }))
@@ -112,13 +120,15 @@ export function scanTexts(texts, owned) {
     Object.entries(texts).filter(([, text]) => words.some((word) => text.includes(word))),
   )
   if (!Object.keys(candidates).length) return []
-  return [...parseFiles(candidates, literalsOf)].flatMap(([file, literals]) =>
-    literals.flatMap(({ line, text }) =>
-      patterns
-        .filter(({ pattern }) => pattern.test(text))
-        .map(({ path, plugin }) => ({ file, line, text: path, plugin })),
-    ),
-  )
+  const parsed = parseFiles(candidates, literalsOf)
+  // 同一行同一地址只算一处
+  const found = new Map()
+  for (const [file, literals] of parsed)
+    for (const { line, text } of [...literals, ...commentsOf(candidates[file])])
+      for (const { path, plugin, pattern } of patterns)
+        if (pattern.test(text))
+          found.set(`${file}:${line}:${path}`, { file, line, text: path, plugin })
+  return [...found.values()]
 }
 
 /** 核心源码：不含测试（按文件名，或导入测试框架的夹具）与生成文件 */
@@ -152,7 +162,7 @@ export function advice({ file, line, text, plugin }) {
   return (
     `${file}:${line}：核心代码写死了 ${plugin} 插件的地址 ${text}，停用插件后它仍会进产物。` +
     `把用到它的代码移到 plugins/${plugin}；核心必须知道时，由插件在 plugin.ts 清单或 web 入口声明、核心从生成的 plugins*.gen.ts 读取` +
-    `（登录后回到的公开页用 signInReturnPaths，导航用 appNav）。见 docs/plugins.md「依赖边界」。`
+    `（登录后回到的公开页用 signInReturnPaths，导航用 appNav）；写在注释里的换成文字说明，不写具体地址。见 docs/plugins.md「依赖边界」。`
   )
 }
 

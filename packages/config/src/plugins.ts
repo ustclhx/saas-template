@@ -87,7 +87,7 @@ export interface PluginManifest {
    */
   readonly entries?: { readonly [K in PluginEntryKind]?: string }
   /**
-   * 登录后可以回到的公开页地址前缀，如 `['/gallery/']`；登录页只认启用插件声明的前缀（可带已启用语言的前缀）。
+   * 登录后可以回到的公开页地址前缀，如 `['/example/']`；登录页只认启用插件声明的前缀（可带已启用语言的前缀）。
    * 应用区 /app/... 本来就能回到，不用声明。须覆盖本插件自己的页面，且顶层地址不与核心路由相同（生成时检查）。
    */
   readonly signInReturnPaths?: readonly string[]
