@@ -182,7 +182,11 @@ export async function checkPlugins(root = REPO_ROOT) {
   const owners = pluginClassOwners(loaded)
   const problems = [
     ...checkManifestPaths(loaded),
-    ...signInReturnPathProblems(root, loaded),
+    // 停用的插件也核对自身的声明；插件之间只比较启用的，停用插件的页面不在站点里
+    ...signInReturnPathProblems(root, loaded, {
+      config,
+      enabled: resolved.map(({ manifest }) => manifest.id),
+    }),
     ...checkAdminSections(root, included),
   ]
 

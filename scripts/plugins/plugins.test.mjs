@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { defineTemplateConfig } from '@saas/config'
+import { globToRegExp, parseJsonc } from '../check-turbo-inputs.mjs'
 import {
   GENERATED_FILES,
   generatePlugins,
@@ -26,6 +27,44 @@ import {
   renderPluginFiles,
   resolveEnabledPlugins,
 } from './plugins.mjs'
+
+const readTurbo = (app) =>
+  parseJsonc(readFileSync(join(REPO_ROOT, 'apps', app, 'turbo.json'), 'utf8'))
+
+/**
+ * web 与 jobs 的 typecheck 先运行生成器：各自类型检查读到的生成文件必须是任务输出（缓存命中时才会恢复），
+ * 又不能算作输入（否则生成前后任务哈希不同）。web 的测试导入 jobs 源码，因此要全部文件；jobs 只要自己的。
+ */
+function turboOutputProblems(read) {
+  const ROOT = '$TURBO_ROOT$/'
+  return ['web', 'jobs'].flatMap((app) => {
+    const { inputs, outputs } = read(app).tasks.typecheck
+    const dir = `apps/${app}/`
+    const matcher = (glob) =>
+      globToRegExp(glob.startsWith(ROOT) ? glob.slice(ROOT.length) : `${dir}${glob}`)
+    const matches = (globs, file) =>
+      globs.some((glob) => !glob.startsWith('!') && matcher(glob).test(file)) &&
+      !globs.some((glob) => glob.startsWith('!') && matcher(glob.slice(1)).test(file))
+    // 本应用目录由 $TURBO_DEFAULT$ 按 .gitignore 排除，只看写明的 glob
+    const globs = inputs.filter((glob) => glob !== '$TURBO_DEFAULT$')
+    return Object.values(GENERATED_FILES).flatMap((file) => {
+      const own = file.startsWith(dir)
+      const written = own ? file.slice(dir.length) : `${ROOT}${file}`
+      return [
+        ...((own || app === 'web') && !matches(outputs ?? [], file)
+          ? [
+              `apps/${app}/turbo.json：typecheck 的 outputs 加上 "${written}"，否则缓存命中后文件缺失`,
+            ]
+          : []),
+        ...(matches(globs, file)
+          ? [
+              `apps/${app}/turbo.json：typecheck 的 inputs 排除 "!${written}"，否则生成后任务哈希改变`,
+            ]
+          : []),
+      ]
+    })
+  })
+}
 
 let root
 const app = { name: 'T', url: 'https://example.com', supportEmail: 'a@example.com' }
@@ -284,11 +323,145 @@ test('登录回跳前缀写错、与核心地址冲突或不是本插件的页�
     await assert.rejects(generate('/works/'), /signInReturnPaths must be a list/)
     for (const path of ['/api/', '/api/works/', '/admin/', '/login/'])
       await assert.rejects(generate([path]), /与核心地址 \/(api|admin|login) 冲突：.*删掉这一条/)
-    for (const path of ['/other/', '/wor/', '/zh/works/'])
+    for (const path of ['/other/', '/wor/', '/Works/'])
       await assert.rejects(generate([path]), /不对应本插件的任何页面：改成 routes 目录里/)
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }
+})
+
+test('登录回跳前缀只能是本插件独占的地址：语言前缀、核心地址的大小写变体、其他插件的页面都拦下', async () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'saas-plugins-sign-in-owner-'))
+  const write = (file) => {
+    mkdirSync(join(fixture, file, '..'), { recursive: true })
+    writeFileSync(join(fixture, file), '')
+  }
+  let cases = 0
+  // pages：插件 id → 路由文件；声明方固定为 mine，每个用例都带与声明匹配的路由文件，拦下的只能是归属规则
+  const generate = async (prefix, pages, { enabled = Object.keys(pages), i18n, seo } = {}) => {
+    const dir = `plugins-${++cases}`
+    const loaded = Object.entries(pages).map(([id, files]) => {
+      for (const file of files) write(`${dir}/${id}/routes/${file}`)
+      return {
+        dir: join(fixture, dir, id),
+        manifest: {
+          id,
+          targets: ['cloudflare', 'node'],
+          routes: { dir: 'routes', mount: '' },
+          ...(id === 'mine' ? { signInReturnPaths: [prefix] } : {}),
+        },
+      }
+    })
+    const plugins = Object.fromEntries(enabled.map((id) => [id, {}]))
+    const { files } = await generatePlugins({
+      root: fixture,
+      config: defineTemplateConfig({ app, plugins, i18n, seo }),
+      loaded,
+      write: false,
+    })
+    return files[GENERATED_FILES.signIn]
+  }
+  try {
+    write('apps/web/src/routes/api/health.ts')
+    write('apps/web/src/routes/admin/index.tsx')
+
+    const locale = (id) => new RegExp(`以语言前缀 /${id}/ 开头：改成不带语言前缀.*自动处理`)
+    const i18n = { locales: ['en', 'zh-Hant'], defaultLocale: 'en' }
+    for (const [prefix, file, id] of [
+      ['/zh-hant/', 'zh-hant/help.tsx', 'zh-hant'],
+      ['/zh-Hant/help/', 'zh-Hant/help.tsx', 'zh-hant'],
+      ['/en/', 'en/help.tsx', 'en'],
+    ])
+      for (const enabled of [true, false])
+        await assert.rejects(
+          generate(prefix, { mine: [file] }, { i18n: { ...i18n, enabled } }),
+          locale(id),
+        )
+    // 多站点：语言只由另一个站点服务时同样拦下
+    const seo = { linking: { sites: [{ locales: ['en'] }, { locales: ['zh-Hant'] }] } }
+    await assert.rejects(
+      generate('/zh-hant/', { mine: ['zh-hant/help.tsx'] }, { i18n, seo }),
+      locale('zh-hant'),
+    )
+    // 没有配置的语言不占地址
+    assert.match(await generate('/zh/', { mine: ['zh/help.tsx'] }, { i18n }), /= \['\/zh\/'\]/)
+
+    for (const [prefix, file] of [
+      ['/API/', 'API/help.tsx'],
+      ['/Admin/', 'Admin/help.tsx'],
+    ])
+      await assert.rejects(generate(prefix, { mine: [file] }), /与核心地址 \/(api|admin) 冲突/)
+
+    for (const [prefix, own, other, page] of [
+      ['/resources/', 'resources/guides/index.tsx', 'resources/support.tsx', '/resources/support'],
+      ['/resources/', 'resources/guides/index.tsx', 'Resources/Support.tsx', '/Resources/Support'],
+      ['/resources/', 'resources/guides/index.tsx', 'resources/index.tsx', '/resources'],
+      ['/resources/', 'resources/guides/index.tsx', 'resources/$id.tsx', '/resources/$id'],
+      ['/resources/guides/', 'resources/guides/a.tsx', 'resources/$id.tsx', '/resources/$id'],
+      ['/resources/guides/', 'resources/guides/a.tsx', '$area/$id/edit.tsx', '/$area/$id/edit'],
+      ['/works/', 'works/index.tsx', '$slug.tsx', '/$slug'],
+      ['/works/', 'works/index.tsx', '$.tsx', '/$'],
+      ['/works/a/', 'works/a.tsx', 'works/{-$tag}/a.tsx', '/works/{-$tag}/a'],
+      ['/works-a/', 'works-a/index.tsx', 'works-{$id}.tsx', '/works-{$id}'],
+    ])
+      await assert.rejects(generate(prefix, { mine: [own], other: [other] }), (error) => {
+        assert.ok(error.message.includes(`覆盖了插件 other 的 ${page}：只声明本插件独占的范围`))
+        return true
+      })
+
+    // 共用上级目录、各自声明独占的子目录；字面不同的地址与带固定前后缀的参数段都不算盖住
+    for (const other of [
+      'resources/support.tsx',
+      'resources/index.tsx',
+      'resources/guides-old/$id.tsx',
+      'resources/{$id}[.]xml.ts',
+      '$slug.tsx',
+    ])
+      assert.match(
+        await generate('/resources/guides/', {
+          mine: ['resources/guides/$id.tsx'],
+          other: [other],
+        }),
+        /= \['\/resources\/guides\/'\]/,
+      )
+    // 停用插件的页面不在站点里，不占地址
+    assert.match(
+      await generate(
+        '/works/',
+        { mine: ['works/$id.tsx'], other: ['works/$id.tsx'] },
+        { enabled: ['mine'] },
+      ),
+      /= \['\/works\/'\]/,
+    )
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
+})
+
+test('类型检查生成的插件文件都随 Turbo 缓存恢复，且不进入任务哈希', () => {
+  const problems = turboOutputProblems(readTurbo)
+  assert.deepEqual(problems, [])
+  // 漏写输出、把生成文件算进输入时报出要改的文件与写法
+  const broken = (app) => {
+    const turbo = readTurbo(app)
+    const { typecheck } = turbo.tasks
+    typecheck.outputs = typecheck.outputs.filter((glob) => !glob.includes('plugins'))
+    typecheck.inputs = typecheck.inputs.filter((glob) => !/^!.*plugins\*\.gen/.test(glob))
+    return turbo
+  }
+  const found = turboOutputProblems(broken).join('\n')
+  assert.ok(found.includes(`apps/web/turbo.json：typecheck 的 outputs 加上 "src/plugins.gen.ts"`))
+  assert.ok(
+    found.includes(
+      `apps/web/turbo.json：typecheck 的 outputs 加上 "$TURBO_ROOT$/${GENERATED_FILES.jobs}"`,
+    ),
+  )
+  assert.ok(found.includes(`apps/jobs/turbo.json：typecheck 的 outputs 加上 "src/plugins.gen.ts"`))
+  assert.ok(
+    found.includes(
+      `apps/jobs/turbo.json：typecheck 的 inputs 排除 "!$TURBO_ROOT$/${GENERATED_FILES.signIn}"`,
+    ),
+  )
 })
 
 test('工具扩展点随 Cloudflare agents 启用，只在 Worker 启动时登记', async () => {

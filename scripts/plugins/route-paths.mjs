@@ -2,6 +2,7 @@
 // 只读文件名，不依赖生成的路由树，安装依赖前也能用。
 import { readdirSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
+import { localePrefix } from '../../apps/web/src/features/i18n/locale-url.ts'
 
 /** 按 / 与方括号外的 . 拆段，[.] 还原成字面字符 */
 function splitSegments(path) {
@@ -39,24 +40,78 @@ export const coreRoutePaths = (root) => routePaths(join(root, 'apps/web/src/rout
 export const pluginRoutePaths = ({ manifest, dir }) =>
   manifest.routes ? routePaths(join(dir, manifest.routes.dir), manifest.routes.mount) : []
 
-const topSegment = (path) => path.split('/')[1]
+const lowerSegments = (path) => path.toLowerCase().split('/').filter(Boolean)
 
-/** 登录回跳前缀与路由的关系：只能是本插件自己的公开页，不能落进核心的地址（/api、/admin、/app、/login 等） */
-export function signInReturnPathProblems(root, plugins) {
-  const core = new Set(coreRoutePaths(root).map(topSegment))
-  return plugins.flatMap((plugin) => {
-    const own = pluginRoutePaths(plugin)
-    return (plugin.manifest.signInReturnPaths ?? []).flatMap((prefix) => {
-      const field = `plugins/${plugin.manifest.id}/plugin.ts: signInReturnPaths ${JSON.stringify(prefix)}`
-      if (core.has(topSegment(prefix)))
+/** 路由段里的参数：`$id`、`$`（匹配剩余全部）、`a{$id}.xml`、`{-$id}`（可省略）；字面段返回 null */
+function paramOf(segment) {
+  if (segment.startsWith('$'))
+    return { before: '', after: '', optional: false, rest: segment === '$' }
+  const match = segment.match(/^(.*)\{(-?)\$([^}]*)\}(.*)$/)
+  if (!match) return null
+  const [, before, optional, name, after] = match
+  return { before, after, optional: optional !== '', rest: name === '' && optional === '' }
+}
+
+/** 地址前缀下是否可能出现该路由的页面：带参数的段按能取到的值算，字面段不分大小写（路由匹配同样不分） */
+function prefixCovers(prefix, route) {
+  const wanted = lowerSegments(prefix)
+  const segments = lowerSegments(route)
+  const match = (i, j) => {
+    if (i === wanted.length) return true
+    if (j === segments.length) return false
+    const param = paramOf(segments[j])
+    if (!param) return wanted[i] === segments[j] && match(i + 1, j + 1)
+    if (param.rest) return wanted[i].startsWith(param.before)
+    if (param.optional && match(i, j + 1)) return true
+    return (
+      wanted[i].length > param.before.length + param.after.length &&
+      wanted[i].startsWith(param.before) &&
+      wanted[i].endsWith(param.after) &&
+      match(i + 1, j + 1)
+    )
+  }
+  return match(0, 0)
+}
+
+/**
+ * 登录回跳前缀与路由的关系：只能是本插件独占的公开页，不能带语言前缀，不能落进核心的地址（/api、/admin、/app、/login 等），
+ * 也不能盖住其他插件的页面。
+ *
+ * `config`：语言取 i18n.locales 的全部语言，不看是否启用多语言；多站点各站的语言必须在其中（defineTemplateConfig 校验）。
+ * `enabled`：参与插件之间比较的插件 id。两个插件都启用时页面才会同时存在，停用插件的页面不在站点里，不占地址。
+ */
+export function signInReturnPathProblems(root, plugins, { config, enabled }) {
+  const core = new Set(coreRoutePaths(root).map((path) => lowerSegments(path)[0]))
+  const locales = new Set(config.i18n.locales.map(localePrefix))
+  const active = new Set(enabled)
+  const pages = new Map(plugins.map((plugin) => [plugin.manifest.id, pluginRoutePaths(plugin)]))
+  return plugins.flatMap(({ manifest }) =>
+    (manifest.signInReturnPaths ?? []).flatMap((prefix) => {
+      const field = `plugins/${manifest.id}/plugin.ts: signInReturnPaths ${JSON.stringify(prefix)}`
+      const [top] = lowerSegments(prefix)
+      if (locales.has(top))
         return [
-          `${field} 与核心地址 /${topSegment(prefix)} 冲突：只能声明插件自己的顶层公开页；/app/ 下的页面登录后本来就能回到，删掉这一条`,
+          `${field} 以语言前缀 /${top}/ 开头：改成不带语言前缀的公开页地址，已启用语言的前缀由程序自动处理`,
         ]
-      if (!own.some((path) => `${path}/`.startsWith(prefix)))
+      if (core.has(top))
+        return [
+          `${field} 与核心地址 /${top} 冲突：只能声明插件自己的顶层公开页；/app/ 下的页面登录后本来就能回到，删掉这一条`,
+        ]
+      if (!pages.get(manifest.id).some((path) => `${path}/`.startsWith(prefix)))
         return [
           `${field} 不对应本插件的任何页面：改成 routes 目录里公开页的地址前缀（不带语言前缀），或删掉这一条`,
         ]
+      if (!active.has(manifest.id)) return []
+      const covered = [...pages].flatMap(([id, paths]) => {
+        const page =
+          id !== manifest.id && active.has(id) && paths.find((path) => prefixCovers(prefix, path))
+        return page ? [`插件 ${id} 的 ${page}`] : []
+      })
+      if (covered.length)
+        return [
+          `${field} 覆盖了${covered.join('、')}：只声明本插件独占的范围，例如共用目录下自己的子目录；没有独占的目录时，先把页面移到单独的目录`,
+        ]
       return []
-    })
-  })
+    }),
+  )
 }

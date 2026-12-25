@@ -10,7 +10,7 @@ import { signInReturnPathProblems } from './route-paths.mjs'
 
 export const REPO_ROOT = resolve(import.meta.dirname, '../..')
 
-/** 生成文件（相对仓库根）；与 .gitignore、Turbo outputs 保持一致 */
+/** 生成文件（相对仓库根）；与 .gitignore 保持一致，Turbo 的 typecheck outputs 由 plugins.test.mjs 核对 */
 export const GENERATED_FILES = {
   web: 'apps/web/src/plugins.gen.ts',
   worker: 'apps/web/src/plugins.worker.gen.ts',
@@ -388,7 +388,10 @@ export async function generatePlugins({
   const templateConfig = config ?? (await loadTemplateConfig(root))
   const manifests = loaded ?? (await loadPluginManifests(root))
   const plugins = resolveEnabledPlugins(templateConfig, manifests)
-  const returnPathProblems = signInReturnPathProblems(root, plugins)
+  const returnPathProblems = signInReturnPathProblems(root, plugins, {
+    config: templateConfig,
+    enabled: plugins.map(({ manifest }) => manifest.id),
+  })
   if (returnPathProblems.length) throw new PluginConfigError(returnPathProblems)
   const files = renderPluginFiles(root, plugins)
   const excluded = pluginsForTarget(plugins, 'node').excluded

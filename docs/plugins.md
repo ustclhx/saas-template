@@ -27,7 +27,7 @@ plugins/<id>/
 | `requires` | `plugins` 列出直接依赖的插件 id。`features` 列出需要开启的模板开关，如 `billing`、`credits`。 |
 | `routes` | `dir` 指定文件路由目录。`mount: ''` 挂到根，非空前缀省略首尾斜杠。例如挂到根时，`routes/app/$slug/example.tsx` 使用 `/app/$slug/example`。 |
 | `entries` | 按扩展点填写 `web`、`worker`、`jobs`、`webNode`、`jobsNode` 的文件路径。 |
-| `signInReturnPaths` | 登录后可以回到的公开页地址前缀，例如 `['/gallery/']`，已启用语言的前缀自动放行。访客在插件的公开页点了要登录的操作、登录后应回到原页时声明；`/app/` 下的页面本来就能回到，不用写。以 `/` 开头并以 `/` 结尾，不含通配和参数，须对应本插件 `routes` 里的页面，顶层地址不能与核心相同（如 `/api/`、`/admin/`、`/login/`），写错时生成与 `pnpm check` 报错并说明怎么改。生成器只把启用插件的前缀写进 `plugins.sign-in*.gen.ts`，停用后产物里没有这段地址。 |
+| `signInReturnPaths` | 登录后可以回到的公开页地址前缀，例如 `['/gallery/']`。不带语言前缀，已启用语言自动处理。访客在插件的公开页点了要登录的操作、登录后应回到原页时声明；`/app/` 下的页面本来就能回到，不用写。以 `/` 开头并以 `/` 结尾，不含通配和参数，须对应本插件 `routes` 里的页面，顶层地址不能与核心相同（如 `/api/`、`/admin/`、`/login/`，不分大小写）；与其他插件共用目录时，只声明本插件独占的范围，例如 `/resources/guides/`，不能写成盖住其他启用插件页面的 `/resources/`。写错时生成与 `pnpm check` 报错并说明怎么改。生成器只把启用插件的前缀写进 `plugins.sign-in*.gen.ts`，停用后产物里没有这段地址。 |
 | `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`rate_limit`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
 | `secrets` | 声明所需的密钥名称。实际值按环境配置。 |
 | `messages` | 文案目录，例如 `messages`。目录内使用 `<locale>/<feature>.json`。 |
