@@ -100,6 +100,7 @@ saas-template/
 前置没有数据库、会话与主 Worker 的密钥，静态页不受主 Worker 配置错误影响（`public-site-availability`）。插件的 `worker.fetch` 在主 Worker 里，
 静态页命中时不会执行，不能承担这类规则。Node 自托管没有前置，也不经过这两个钩子。
 旧文件 `apps/web/src/server/project-gate.ts` 与 `staticFirst` 已取消；旧文件还在时 `pnpm build` 会停下并写明怎么迁移（`apps/web/scripts/old-project-gate.ts`）。
+构建后在本机看访客看到的站点：`pnpm --filter @saas/web preview:front`；`pnpm --filter @saas/web test:front` 在构建产物上测前置与主 Worker（需要 Docker，数据库、密钥与模型都是临时的，不连外部服务）。
 
 **服务端函数守卫** `apps/web/src/server/server-fn-guard.ts`：`start.ts` 的最后一个请求中间件，只处理框架判定为
 server function 的请求（`handlerType === 'serverFn'`），Cloudflare 与 Node 入口行为一致。不带框架头 `x-tsr-serverFn: true`
@@ -183,8 +184,8 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 
 构建后处理（`apps/web/scripts/inline-critical-css.mjs` + `marketing-html.mjs`）逐页比对改写前后 head 中的 title、meta、
 canonical、alternate、图标与 JSON-LD，不一致即构建失败。开启 `used` 后用
-`node apps/web/scripts/check-critical-css.mjs <preview 地址>` 核对「只有关键样式」与「完整样式」的截图逐像素一致（只拦截首帧后加载器延后的样式表，项目自行插入的样式表两次都加载）
-（需先 `pnpm --filter @<scope>/web build` 并 `vite preview`）。客户端加载 `template.config.ts` 时由构建期解析好的 JSON 代替，
+`node apps/web/scripts/check-critical-css.mjs` 核对「只有关键样式」与「完整样式」的截图逐像素一致（只拦截首帧后加载器延后的样式表，项目自行插入的样式表两次都加载）
+（需先 `pnpm --filter @<scope>/web build`；脚本自己启动前置与主 Worker，也可把已在运行的地址作第一个参数）。客户端加载 `template.config.ts` 时由构建期解析好的 JSON 代替，
 zod 与配置校验不进入浏览器；首页水合闭包（静态闭包加上水合入口立即 `import()` 的路由树分包）中出现 zod schema 实现时，
 首页包检查在设置了 `homeScriptGzipBudget` 时判失败，未设置时只警告，并按 sourcemap 列出引用 zod 的源文件。
 路由树分包随每个页面的水合加载，因此：路由 `validateSearch` 用 `apps/web/src/features/routing/search.ts` 而不是 zod；

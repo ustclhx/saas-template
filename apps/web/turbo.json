@@ -45,7 +45,7 @@
         "$TURBO_EXTENDS$",
         "!dist/**/.dev.vars",
         ".content-collections/generated/**",
-        // Cloudflare 插件写出的部署配置；vite preview（链接图检查）读取它，缓存命中时也要恢复
+        // Cloudflare 插件写出的部署配置；vite preview 读取它，缓存命中时也要恢复
         ".wrangler/deploy/config.json"
       ]
     },
