@@ -6,6 +6,13 @@
       "queryMs": 18,
       "measuredOn": "2026-12-24",
       "note": "实测 13–18 ms，原始记录没有中位数，这里取上限；同名的 aws:us-east-2 落在 ORD，36–42 ms"
+    },
+    "aws-us-west-2": {
+      "region": "aws:us-west-2",
+      "colos": ["SEA"],
+      "queryMs": 11,
+      "measuredOn": "2026-12-25",
+      "note": "每处 90 次请求的中位数：gcp:us-west1 落在 PDX，15 ms；aws:us-west-1 落在 SJC，31 ms；不放置、从洛杉矶进 37 ms"
     }
   },
   "environments": {}
