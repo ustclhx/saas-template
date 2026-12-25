@@ -74,13 +74,13 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
       // 核心 src/routes 原样挂在根下，再挂载目标支持的启用插件路由目录（openspec add-plugin-system 决策 4）
       router: { virtualRouteConfig: pluginRouteConfig(REPO_ROOT, enabledPlugins, target) },
       ...(serverEntry ? { server: { entry: serverEntry } } : {}),
-      pages: marketing.enabled ? prerenderEntryPages(locales, i18n.defaultLocale) : [],
+      pages: prerenderEntryPages(locales, i18n.defaultLocale, templateConfig),
       prerender: {
         enabled: marketing.enabled,
         crawlLinks: true,
         autoStaticPathsDiscovery: false,
         autoSubfolderIndex: false,
-        filter: (page) => isPrerenderedPath(page.path, locales),
+        filter: (page) => isPrerenderedPath(page.path, locales, templateConfig),
       },
     }),
     viteReact(),

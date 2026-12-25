@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { examplePricingCatalog } from '../../../scripts/pricing-snapshot.ts'
 
 // 冷库回归（模板 0.22.0）：业务库与公开查询都接上「接受连接但不握手」的本机端口，
-// 跑真实的根布局与 /pricing 路由加载（真实 server function 处理函数、数据库驱动和认证），
+// 跑真实的根布局与定价目录读取（真实 server function 处理函数、数据库驱动和认证），
 // 匿名与带有效签名会话两种请求都要在截止时间附近返回，不能整页等数据库。
 
 vi.mock('@tanstack/react-start', async (original) => {
@@ -47,6 +47,7 @@ import { OPTIONAL_READ_DEADLINE_MS } from '../../server/optional-read.ts'
 import { publicRead } from '../../server/public-read.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { localizeRequest } from '../i18n/request.server.ts'
+import { prerenderedPricingPages } from '../marketing/prerender.ts'
 import { getMarketingPricing } from '../marketing/pricing.functions.ts'
 
 const SECRET = 'root-loader-deadline-secret-0123456789abcdef'
@@ -134,7 +135,8 @@ async function timed<T>(run: () => Promise<T>) {
 // 截止时间加上调度与驱动开销的余量；修复前根加载会一直等到驱动连接超时（这里设为 30 秒）
 const LIMIT_MS = OPTIONAL_READ_DEADLINE_MS + 700
 const loadRoot = () => (RootRoute.options.loader as () => Promise<Record<string, unknown>>)()
-const loadPricing = () => (PricingRoute.options.loader as () => Promise<unknown>)()
+/** 服务端读取目录：动态定价页的加载，以及预渲染页打开后浏览器的第一次读取 */
+const loadPricing = async (): Promise<unknown> => getMarketingPricing()
 
 describe('数据库挂起时公开页的根布局与定价加载按时返回', () => {
   it('匿名请求：公告超时按「暂未读到」返回并交给后台继续', async () => {
@@ -143,16 +145,31 @@ describe('数据库挂起时公开页的根布局与定价加载按时返回', (
     expect(root.ms).toBeLessThan(LIMIT_MS)
     expect(pricing.ms).toBeLessThan(LIMIT_MS)
     expect(root.value).toMatchObject({ announcement: null })
-    expect(pricing.value).toMatchObject({ plans: examplePricingCatalog().plans, snapshot: true })
-    // 构建快照态的可买状态未确认：结构化数据不输出套餐报价，也就不会宣称缺货
-    const head = (PricingRoute.options.head as (context: unknown) => unknown)({
-      matches: [{ routeId: '__root__', loaderData: { appUrl: 'https://app.example' } }],
-      loaderData: pricing.value,
-    })
-    expect(JSON.stringify(head)).not.toMatch(/Product|OutOfStock/)
+    // 构建快照的金额与可买状态未确认，不下发
+    expect(pricing.value).toMatchObject({ plans: [], prices: [], snapshot: true })
     // 公告读取与目录刷新都在后台继续
     expect(background.length).toBeGreaterThanOrEqual(2)
   })
+
+  const { i18n } = templateConfig
+  const [prerenderedPage] = prerenderedPricingPages(
+    i18n.locales,
+    i18n.defaultLocale,
+    templateConfig,
+  )
+  it.skipIf(!prerenderedPage)(
+    '预渲染的定价页：服务端渲染不读目录，不连接数据库，也不触发后台刷新',
+    async () => {
+      const before = connections
+      const loaded = await (PricingRoute.options.loader as (context: object) => unknown)({
+        abortController: new AbortController(),
+        location: { publicHref: prerenderedPage },
+      })
+      expect(loaded).toEqual({ plans: [], prices: [], providers: [], snapshot: true, unread: true })
+      expect(connections - before).toBe(0)
+      expect(background).toHaveLength(0)
+    },
+  )
 
   it('带有效签名会话：根加载不读会话，加载数据与匿名请求相同（会进入可共享缓存的公开页 HTML）', async () => {
     state.request = new Request('https://app.example/pricing')
