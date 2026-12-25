@@ -36,7 +36,7 @@ import { getAgent, resolveAgentTools } from '../registry.ts'
 import { TURNS_CHANGED_MESSAGE } from '../turn-events.ts'
 import { agentsConfig } from './config.ts'
 import { type AgentEnv, createAgentTurnDeps } from './deps.ts'
-import { type OpenTurnStore, runAgentTurn } from './runner.ts'
+import { type AgentTurnDeps, type OpenTurnStore, runAgentTurn } from './runner.ts'
 import { createToolServices } from './services.ts'
 
 // 每个 agent 对话一个实例（openspec add-ai-agents 决策 1），实例名为 PG ai_conversation.id。
@@ -126,10 +126,14 @@ export class AgentConversation extends AIChatAgent<Cloudflare.Env> {
     return this.ctx.storage.kv.get<AgentOwner>(OWNER_KEY)
   }
 
-  private turnDeps() {
-    return createAgentTurnDeps(this.env as unknown as AgentEnv, (error, tags) =>
+  /** 每个实例只创建一次：每次新建数据库客户端都会多占一条连接，直到实例被回收 */
+  private deps: AgentTurnDeps | undefined
+
+  private turnDeps(): AgentTurnDeps {
+    this.deps ??= createAgentTurnDeps(this.env as unknown as AgentEnv, (error, tags) =>
       captureException(error, { tags }),
     )
+    return this.deps
   }
 
   /**

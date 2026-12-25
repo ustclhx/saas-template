@@ -9,6 +9,7 @@ import type { UIMessage } from 'ai'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { fixtureDb, register, simulateClientIp } from '../fixtures.ts'
 import { chooseOption } from '../select.ts'
+import { serverLogPath } from '../server-log.ts'
 
 // agents 本地 e2e 共用的步骤：注册、套餐与模型夹具、新建对话、发送消息与读取实例消息。
 
@@ -123,7 +124,7 @@ export async function modelFixture(sql: Sql) {
   }
 }
 
-export const serverLog = new URL('../../.wrangler/agents-e2e.log', import.meta.url)
+export const serverLog = serverLogPath('agents-e2e')
 
 /** 本次测试开始后的服务端结构化日志（只取指定对话的事件） */
 export async function serverEvents(offset: number, conversationId: string) {
