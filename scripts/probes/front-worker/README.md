@@ -25,7 +25,7 @@ node scripts/probes/front-worker/connect.mjs --network "mac" --n 300 \
   --out "$EVIDENCE_DIR/connect-mac.jsonl"
 ```
 
-- `--bypass-proxy` 忽略代理环境变量；本机代理以虚拟网卡接管流量时，另用 `--interface en0` 指定真实网卡。
+- `--bypass-proxy` 忽略代理环境变量；本机代理以虚拟网卡接管流量时，另用 `--interface en0` 指定真实网卡。代理接管域名解析、`ip` 显示 `198.18.*` 这类假地址时，再用 `--resolve "主机名:443:真实 IP"`（可多个）指定被测地址的 IP。
 - `--ip 4`、`--ip 6` 只用一种 IP。`--interval` 是两次请求之间的毫秒数。
 
 每行结果保存起止时间、退出码、失败阶段（`stage`）、curl 的错误信息、尝试的 IP、连接与握手时间、HTTP 版本和数据中心。错误信息已去掉代理地址和地址里的用户信息。连接失败或没有拿到状态码都算失败；有失败时脚本仍正常结束，看汇总与结果文件。
