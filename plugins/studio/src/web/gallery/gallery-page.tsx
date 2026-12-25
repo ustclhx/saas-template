@@ -3,12 +3,17 @@
 import { Button, cn, Pagination } from '@saas/ui'
 import { Link } from '@tanstack/react-router'
 import { MarketingShell } from '@web/features/marketing/marketing-shell.tsx'
+import { localizedPath } from '@web/features/seo/metadata.ts'
 import { m } from '@web/paraglide/messages.js'
+import { getLocale } from '@web/paraglide/runtime.js'
 import type { ReactNode } from 'react'
 import type { StudioKind } from '../../kinds.ts'
 import type { GalleryPageData } from './gallery.functions.ts'
 import { type GallerySearch, galleryHref } from './paths.ts'
 import { WorkCard } from './work-card.tsx'
+
+/** 筛选与分页是普通链接，不经过路由器加语言前缀，这里按本页语言补上 */
+const localGalleryHref = (search?: GallerySearch) => localizedPath(galleryHref(search), getLocale())
 
 const segment = 'flex gap-0.5 rounded-lg bg-secondary p-0.5'
 const segmentItem =
@@ -48,13 +53,13 @@ function GalleryFilters({
     <div className="flex items-center gap-2 sm:gap-3">
       {kinds.length > 1 && (
         <nav aria-label={m.studio_gallery_filter_kind()} className={segment}>
-          <SegmentLink href={galleryHref(sort)} current={!search.kind}>
+          <SegmentLink href={localGalleryHref(sort)} current={!search.kind}>
             {m.studio_gallery_filter_all()}
           </SegmentLink>
           {kinds.map((value) => (
             <SegmentLink
               key={value}
-              href={galleryHref({ ...sort, kind: value })}
+              href={localGalleryHref({ ...sort, kind: value })}
               current={search.kind === value}
             >
               {kindLabel[value]}
@@ -66,11 +71,11 @@ function GalleryFilters({
         aria-label={m.studio_gallery_filter_sort()}
         className={cn(segment, 'ml-auto hidden sm:flex')}
       >
-        <SegmentLink href={galleryHref(kind)} current={!search.sort}>
+        <SegmentLink href={localGalleryHref(kind)} current={!search.sort}>
           {m.studio_gallery_sort_latest()}
         </SegmentLink>
         <SegmentLink
-          href={galleryHref({ ...kind, sort: 'featured' })}
+          href={localGalleryHref({ ...kind, sort: 'featured' })}
           current={search.sort === 'featured'}
         >
           {m.studio_gallery_sort_featured()}
@@ -78,7 +83,7 @@ function GalleryFilters({
       </nav>
       {/* 手机：精选为单个切换链接（设计稿 GalleryMobile） */}
       <a
-        href={galleryHref(search.sort ? kind : { ...kind, sort: 'featured' })}
+        href={localGalleryHref(search.sort ? kind : { ...kind, sort: 'featured' })}
         className={cn(segmentItem, 'ml-auto border border-border sm:hidden')}
         {...(search.sort && { 'aria-current': 'page' as const })}
       >
@@ -137,7 +142,7 @@ export function GalleryEmpty({ filtered }: { filtered: boolean }) {
       </p>
       {filtered ? (
         <Button asChild variant="outline" className="mt-2">
-          <a href={galleryHref()}>{m.studio_gallery_view_all()}</a>
+          <a href={localGalleryHref()}>{m.studio_gallery_view_all()}</a>
         </Button>
       ) : (
         <Button asChild className="mt-2">
@@ -202,7 +207,7 @@ export function GalleryPage({ data, search }: { data: GalleryPageData; search: G
               className="justify-center"
               page={data.page}
               pageCount={data.nextPage ?? data.page}
-              hrefFor={(page) => galleryHref({ ...base, page })}
+              hrefFor={(page) => localGalleryHref({ ...base, page })}
               labels={{
                 nav: m.studio_gallery_pagination(),
                 previous: m.studio_gallery_previous(),
@@ -215,7 +220,7 @@ export function GalleryPage({ data, search }: { data: GalleryPageData; search: G
           {data.nextPage === null && data.nextCursor && (
             <div className="flex justify-center">
               <Button asChild variant="outline">
-                <a href={galleryHref({ ...base, cursor: data.nextCursor })}>
+                <a href={localGalleryHref({ ...base, cursor: data.nextCursor })}>
                   {m.studio_gallery_older()}
                 </a>
               </Button>

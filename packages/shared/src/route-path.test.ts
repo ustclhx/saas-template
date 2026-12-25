@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest'
-import { isTokenAddress, reportedPath } from './route-path.ts'
+import {
+  isTokenAddress,
+  PVUV_KEPT_QUERY_PARAMS,
+  PVUV_SHARE_PATHS,
+  reportedPath,
+  tokenQueryPattern,
+  UTM_PARAMS,
+} from './route-path.ts'
 
 it.each([
   // 分享路径：语言前缀、大小写、编码与点段写法
@@ -39,4 +46,52 @@ it('错误上报的路径：分享与令牌在路径里的接口遮掉，其余�
   expect(reportedPath('/api/auth/reset-password/T')).toBe('/api/auth/reset-password/:token')
   expect(reportedPath('/api/auth/sign-in/email')).toBe('/api/auth/sign-in/email')
   expect(reportedPath('/Blog/My-Post')).toBe('/Blog/My-Post')
+})
+
+// 项目没有登记参数时，规则与登记清单出现之前逐字相同
+it('没有登记项目参数时只有模板自带的规则', () => {
+  expect(tokenQueryPattern([])).toBe(
+    `[?&](?:token|providerRef)=|/accept-invitation/?\\?(?:[^#]*&)?id=|=(?:https?://[^/?&#]*)?(?:/[a-z]{2,3}(?:-[a-z0-9]{2,8})?)?(?:${PVUV_SHARE_PATHS.join('|')})/`,
+  )
+})
+
+it('项目登记的参数名与模板的一起生效，名字相近的不算', () => {
+  const pattern = new RegExp(tokenQueryPattern(['claimCode', 'invite-key', '_t', 'token']), 'i')
+  for (const address of [
+    '/claim?claimCode=T',
+    '/claim?from=mail&CLAIMCODE=T',
+    '/join?invite-key=T',
+    '/x?_t=T',
+    '/login?redirect=/claim?claimCode=T',
+    '/reset-password?token=T',
+    '/app/acme/billing-return?provider=stripe&providerRef=T',
+    '/login?redirect=/s/sample/T',
+  ])
+    expect(pattern.test(address), address).toBe(true)
+  for (const address of [
+    '/claim?code=1',
+    '/claim?myclaimCode=1',
+    '/claim?claimCodes=1',
+    '/claimCode',
+  ])
+    expect(pattern.test(address), address).toBe(false)
+})
+
+it.each(['', ' ', 'a b', 'a|b', '.*', 'a=', '?a', 'a(', 'a\\', '1a', '-a', 'é', 'a\n'])(
+  '不合格式的参数名直接报错：%j',
+  (name) => {
+    expect(() => tokenQueryPattern(['claimCode', name])).toThrow('token-params.project.ts')
+  },
+)
+
+it.each(
+  [
+    ...new Set([...UTM_PARAMS, ...PVUV_KEPT_QUERY_PARAMS.map((rule) => rule.replace(/=.*/, ''))]),
+  ].flatMap((name) => [name, name.toUpperCase()]),
+)('与统计保留的参数重名直接报错，不区分大小写：%s', (name) => {
+  expect(() => tokenQueryPattern(['claimCode', name])).toThrow(name)
+})
+
+it('只是名字相近的不算重名', () => {
+  expect(() => tokenQueryPattern(['utm_id_token', 'my_utm_source', 'pvhp'])).not.toThrow()
 })

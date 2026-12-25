@@ -1,8 +1,9 @@
 /**
- * 路由段视图（无任何导入，轻量到可以静态加载）：web 的 pvuv 门禁 pvuv-url.ts、路径改写 pvuv-rewrite.ts，
+ * 路由段视图（只导入项目的令牌参数清单，轻量到可以静态加载）：web 的 pvuv 门禁 pvuv-url.ts、路径改写 pvuv-rewrite.ts，
  * 与发给 Plausible、写进首触归因、上报 Sentry 的路径脱敏（analytics.ts、log.ts）共用，各通道认同一份带令牌的路由。
  * 同一次拆分、解码、去空段的结果同时供「是否上报」和「怎么改写」使用，两边不会对同一路径得出不同结论。
  */
+import { projectTokenParams } from './token-params.project.ts'
 
 export const PVUV_APP_AREA_PREFIXES = ['/app', '/account', '/admin', '/api'] as const
 
@@ -288,13 +289,56 @@ export function isSharePath(pathname: string): boolean {
   return sharePath(pathname) !== null
 }
 
+/** 统计来源参数：Plausible 地址与首触归因（analytics.ts）、pvuv（web 的 pvuv-rewrite.ts）都保留它们的值，只在这里定义。 */
+export const UTM_PARAMS = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+] as const
+
+/** pvuv 上报地址里保留的查询参数：`name` 保留该参数，`name=value` 只在值完全相同时保留 */
+export const PVUV_KEPT_QUERY_PARAMS = [
+  ...UTM_PARAMS,
+  // f.js 在每页插入指向 `?__pvhp=1` 的隐藏链接识别爬虫，保留它 pvuv 才能剔除这部分流量。
+  '__pvhp=1',
+] as const
+
+/** 统计会保留值的参数名（小写），不能用来带令牌 */
+const STATS_PARAMS = new Set(
+  [...UTM_PARAMS, ...PVUV_KEPT_QUERY_PARAMS].map((rule) => rule.replace(/=.*/, '').toLowerCase()),
+)
+
+/** 模板自带的令牌参数名；项目自己的登记在 token-params.project.ts */
+const TEMPLATE_TOKEN_PARAMS = ['token', 'providerRef'] as const
+const TOKEN_PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/
+
 /**
  * 查询参数里带令牌的地址，在「路径 + 查询」反复解码后的文本上匹配（不区分大小写）：
  * - 任何页面的 `token=` 与 `providerRef=`：重置密码、临时对话 `/app/…/chat/context`、PayPal 与 Stripe 支付回跳；
+ * - 项目登记的参数名（`projectParams`），与上一条同样处理；
  * - 空间邀请 `/accept-invitation?id=…`，以及登录、注册页 `redirect=` 里套着的邀请、令牌或分享地址。
- * 写成正则源文本：Cloudflare 的守门代码（web 的 analytics/head.ts）在浏览器里用同一份。
+ * 参数名会拼进正则，不合格式的直接抛错，不忽略：忽略等于这个令牌继续被统计脚本读到。
+ * 与统计保留的参数（{@link UTM_PARAMS}、{@link PVUV_KEPT_QUERY_PARAMS}）重名的同样抛错：那些通道会照常发送它的值。
  */
-export const TOKEN_QUERY_PATTERN = `[?&](?:token|providerRef)=|/accept-invitation/?\\?(?:[^#]*&)?id=|=(?:https?://[^/?&#]*)?(?:/[a-z]{2,3}(?:-[a-z0-9]{2,8})?)?(?:${PVUV_SHARE_PATHS.join('|')})/`
+export function tokenQueryPattern(projectParams: readonly string[]): string {
+  for (const name of projectParams) {
+    if (!TOKEN_PARAM_NAME.test(name))
+      throw new Error(
+        `令牌参数名 ${JSON.stringify(name)} 不合格式：packages/shared/src/token-params.project.ts 里只写参数名，用字母、数字、_、-，以字母或 _ 开头`,
+      )
+    if (STATS_PARAMS.has(name.toLowerCase()))
+      throw new Error(
+        `令牌参数名 ${JSON.stringify(name)} 不能用：统计用它作来源字段，会保留它的值；令牌请换一个参数名，再登记到 packages/shared/src/token-params.project.ts`,
+      )
+  }
+  const params = [...new Set([...TEMPLATE_TOKEN_PARAMS, ...projectParams])].join('|')
+  return `[?&](?:${params})=|/accept-invitation/?\\?(?:[^#]*&)?id=|=(?:https?://[^/?&#]*)?(?:/[a-z]{2,3}(?:-[a-z0-9]{2,8})?)?(?:${PVUV_SHARE_PATHS.join('|')})/`
+}
+
+/** 实际生效的规则（模板 + 项目）。写成正则源文本：Cloudflare 的守门代码（web 的 analytics/head.ts）在浏览器里用同一份。 */
+export const TOKEN_QUERY_PATTERN = tokenQueryPattern(projectTokenParams)
 const TOKEN_QUERY = new RegExp(TOKEN_QUERY_PATTERN, 'i')
 
 /** 当前地址带令牌（分享路径，或 {@link TOKEN_QUERY_PATTERN} 的查询参数）：自己读取地址的第三方脚本不能在这里运行。 */

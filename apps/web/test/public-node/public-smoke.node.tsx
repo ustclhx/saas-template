@@ -52,11 +52,9 @@ async function main() {
   const catalog = await readMarketingPricing(runtime)
   assert.equal(tasks.length, 1)
   await Promise.all(tasks)
-  assert.deepEqual(catalog.plans, pricingSnapshot.plans)
-  assert.equal(
-    catalog.prices.every((price) => !price.available),
-    true,
-  )
+  // 快照里的示例套餐与金额不下发，页面据 snapshot 显示加载态
+  assert.equal(catalog.snapshot, true)
+  assert.deepEqual([catalog.plans, catalog.prices], [[], []])
   assert.equal(
     catalog.providers.every((provider) => !provider.available),
     true,
@@ -77,7 +75,7 @@ async function main() {
           component: () => (
             <>
               <Features />
-              <Pricing plans={marketingPlans(catalog)} />
+              <Pricing plans={marketingPlans(pricingSnapshot)} />
               <RichContent html="<h2>Public legal content</h2>" />
             </>
           ),
@@ -95,7 +93,7 @@ async function main() {
     assert.ok(html.includes('id="features"'))
     assert.ok(html.includes('id="pricing"'))
     assert.ok(html.includes('Public legal content'))
-    assert.ok(html.includes(catalog.plans[0]?.name ?? 'Missing plan'))
+    assert.ok(html.includes(pricingSnapshot.plans[0]?.name ?? 'Missing plan'))
   }
   assert.ok(robots(runtime.config.APP_URL).includes('https://public.example/sitemap.xml'))
   assert.ok(

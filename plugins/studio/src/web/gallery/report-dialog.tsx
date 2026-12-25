@@ -16,7 +16,9 @@ import {
   Textarea,
 } from '@saas/ui'
 import { useTurnstile } from '@web/features/auth/turnstile.tsx'
+import { localizedPath } from '@web/features/seo/metadata.ts'
 import { m } from '@web/paraglide/messages.js'
+import { getLocale } from '@web/paraglide/runtime.js'
 import { type ReactNode, useEffect, useId, useState, useSyncExternalStore } from 'react'
 import { getStudioReportContext, type StudioReportContext } from './report.functions.ts'
 
@@ -278,8 +280,11 @@ export function ReportDialog({
 
   const close = () => onOpenChange(false)
   const anonymousClosed = context && !context.signedIn && !context.turnstileSiteKey
-  const loginHref = () =>
-    `/login?redirect=${encodeURIComponent(typeof window === 'undefined' ? '/gallery' : window.location.pathname)}`
+  // 登录页与本页同一语言；回跳地址取自地址栏，本来就带语言前缀
+  const loginHref = () => {
+    const back = typeof window === 'undefined' ? '/gallery' : window.location.pathname
+    return localizedPath(`/login?redirect=${encodeURIComponent(back)}`, getLocale())
+  }
 
   return (
     <Shell open={open} onOpenChange={onOpenChange}>

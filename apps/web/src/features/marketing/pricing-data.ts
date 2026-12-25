@@ -43,15 +43,47 @@ export function marketingPlans(catalog: PricingCatalog): PricingPlan[] {
     maxSeats: plan.features.maxSeats,
     storageGb: plan.features.storageGb,
     highlighted: plan.key === 'pro',
-    prices: catalog.prices
-      .filter((price) => price.planId === plan.id)
-      .filter(
-        (price, index, prices) =>
-          prices.findIndex(
-            (other) => other.interval === price.interval && other.currency === price.currency,
-          ) === index,
-      ),
+    prices: planPrices(catalog, plan.id),
   }))
+}
+
+/** 一个套餐的价格：同周期、同币种有多个渠道时只留第一笔 */
+function planPrices(catalog: PricingCatalog, planId: string) {
+  return catalog.prices
+    .filter((price) => price.planId === planId)
+    .filter(
+      (price, index, prices) =>
+        prices.findIndex(
+          (other) => other.interval === price.interval && other.currency === price.currency,
+        ) === index,
+    )
+}
+
+/**
+ * 访客在定价页能看到的价格：订阅为月付、年付两种切换各自显示的那一笔（缺年价时年付显示的也是月价，只算一笔），
+ * 积分包一笔。结构化报价只输出这些，与页面金额一致。`available`：同一笔价格有任一渠道可买即为可买。
+ */
+export function displayedPrices(catalog: PricingCatalog, plan: PricingCatalog['plans'][number]) {
+  const shown = { type: plan.type, prices: planPrices(catalog, plan.id) }
+  const prices =
+    plan.type === 'subscription'
+      ? (['month', 'year'] as const).map(
+          (interval) => subscriptionDisplayPrice(shown, interval)?.price,
+        )
+      : [planPrice(shown, 'month')]
+  return [...new Set(prices)]
+    .filter((price) => price !== undefined)
+    .map((price) => ({
+      ...price,
+      available: catalog.prices.some(
+        (other) =>
+          other.available &&
+          other.planId === plan.id &&
+          other.interval === price.interval &&
+          other.currency === price.currency &&
+          other.amount === price.amount,
+      ),
+    }))
 }
 
 export type PricingFeature =
@@ -79,6 +111,19 @@ export function groupPricingPlans<T extends { readonly type: 'subscription' | 'c
     subscriptions: plans.filter((plan) => plan.type === 'subscription'),
     creditPacks: plans.filter((plan) => plan.type === 'credit_pack'),
   }
+}
+
+/** 套餐分组决定首屏文案：只有一种类型时不提叠加使用 */
+export type PricingKind = 'both' | 'subscriptions' | 'packs'
+
+/** 目录实际的套餐类型；目录为空时没有类型 */
+export function pricingKind(
+  plans: readonly { readonly type: 'subscription' | 'credit_pack' }[],
+): PricingKind | undefined {
+  const { subscriptions, creditPacks } = groupPricingPlans(plans)
+  if (subscriptions.length > 0 && creditPacks.length > 0) return 'both'
+  if (subscriptions.length > 0) return 'subscriptions'
+  return creditPacks.length > 0 ? 'packs' : undefined
 }
 
 export function pricingForInterval<P extends { readonly interval: BillingInterval | null }>(

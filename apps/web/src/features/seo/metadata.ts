@@ -180,6 +180,11 @@ export function privateMeta(path: string) {
   return isAppAreaPath(path) ? [{ name: 'robots', content: 'noindex, nofollow' }] : []
 }
 
+/** 写进 `<script type="application/ld+json">` 的内容 */
+export function structuredDataJson(data: unknown): string {
+  return JSON.stringify(data).replace(/</g, '\\u003c')
+}
+
 /** URL 由根 loader 读取运行时 APP_URL，下发客户端后也用于路由切换。 */
 export function originFromMatches(
   matches: readonly Pick<AnyRouteMatch, 'loaderData' | 'routeId'>[],
@@ -237,7 +242,7 @@ export function pageHead(
     ],
     scripts: structuredData.map((data) => ({
       type: 'application/ld+json',
-      children: JSON.stringify(data).replace(/</g, '\\u003c'),
+      children: structuredDataJson(data),
     })),
   }
 }

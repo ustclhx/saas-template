@@ -767,6 +767,9 @@ test('sync delivers project-owned extensions once and skips later template chang
     'apps/web/src/features/app-shell/nav.project.ts',
     'apps/web/src/front/project.ts',
     'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
+    'packages/shared/src/token-params.project.ts',
+    'apps/web/src/features/marketing/pricing-kind.project.ts',
+    'apps/web/src/features/marketing/pricing-pages.project.ts',
   ]
   const ownedFiles = (content) => Object.fromEntries(owned.map((path) => [path, content]))
   await template.commit(
@@ -870,6 +873,7 @@ const NEW_GATE = 'apps/web/src/front/project.ts'
 const webConfig = (lines, extra = '') =>
   `{\n  "name": "saas-worker",\n  "env": {\n    "production": {\n      "name": "saas-worker-production",\n${lines.map((line) => `      ${line}\n`).join('')}      "ai": { "binding": "AI" },\n      "vars": { "APP_URL": "https://acme.example"${extra} }\n    }\n  }\n}\n`
 const domains = (host) => `"routes": [{ "pattern": "${host}", "custom_domain": true }],`
+const TOKENS = 'packages/shared/src/token-params.project.ts'
 const PLACEHOLDER = domains('configure-production-domain.invalid')
 const frontConfig = (compatibility = '2026-10-01') =>
   `{\n  "name": "saas-worker-front",\n  "compatibility_date": "${compatibility}",\n  "env": {\n    "production": {\n      "name": "saas-worker-front-production",\n      "workers_dev": false,\n      ${PLACEHOLDER}\n      "services": [{ "binding": "MAIN", "service": "saas-worker-production" }]\n    }\n  }\n}\n`
@@ -891,6 +895,7 @@ async function beforeFront(t) {
       [FRONT]: frontConfig(),
       [NEW_GATE]: oldGate.replace('export const staticFirst = false\n', ''),
       [OLD_GATE]: null,
+      [TOKENS]: 'export const projectTokenParams = []\n',
     },
     'front worker',
     'template-v0.3.0',
@@ -927,6 +932,9 @@ test('首次同步把项目的域名搬到前置，没改过的旧闸门自动�
   assert.match(front, /"pattern": "acme\.dev"/)
   assert.doesNotMatch(front, /\.invalid/)
   assert.equal(existsSync(join(project.dir, OLD_GATE)), false)
+  // 项目还没有的自有文件照样交付
+  assert.ok(existsSync(join(project.dir, NEW_GATE)))
+  assert.equal(await read(TOKENS), 'export const projectTokenParams = []\n')
   assert.deepEqual(first.report.retained, [])
   const report = await readFile(first.reportPath, 'utf8')
   assert.match(report, /注意：env\.production 的域名 acme\.dev 已从 .*wrangler\.jsonc 搬到/)
@@ -974,13 +982,15 @@ test('旧闸门有改动时报人工迁移，文件留在原处', async (t) => {
   assert.equal(await read(NEW_GATE), custom)
 })
 
-test('首次同步前项目已有自己的 front/project.ts：内容不变，没有冲突标记', async (t) => {
+test('首次同步前项目已有自己的 front/project.ts 与令牌参数清单：内容不变，没有冲突标记', async (t) => {
   const { project, sync, read } = await beforeFront(t)
   const own = oldGate.replace('undefined', 'new Response("own")')
-  await project.change({ [NEW_GATE]: own }, 'own front hooks')
+  const tokens = "export const projectTokenParams = ['claimCode']\n"
+  await project.change({ [NEW_GATE]: own, [TOKENS]: tokens }, 'own front hooks')
   const result = await sync()
   assert.equal(result.status, 'synced', JSON.stringify(result.report.conflicts))
   assert.equal(await read(NEW_GATE), own)
+  assert.equal(await read(TOKENS), tokens)
 })
 
 test('首次同步前项目已有自己的前置配置：保留并补上域名，不报冲突', async (t) => {
