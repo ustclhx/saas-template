@@ -123,6 +123,9 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 每次发码或校验在事务前调用一次；`stepUpEmailBrand(defaults, { db, request })` 返回验证码邮件的应用名与站点地址，
 默认取模板配置与 `APP_URL`。两者只在后台 server function 内调用。
 
+**令牌参数名** `packages/shared/src/token-params.project.ts`：`projectTokenParams` 列出项目在页面地址里用来带令牌的查询参数名，默认空数组，
+与模板自带的 `token`、`providerRef` 合并生效；地址里有这些参数时，会自己读取完整地址的统计脚本不运行，见 [统计 · 带令牌的地址](analytics.md#带令牌的地址)。
+
 **定价目录附加数据** `apps/web/src/features/marketing/pricing-catalog.project.ts`：`readProjectPricingData(tx)` 在目录的只读事务里返回随公开定价目录
 一起缓存的项目数据，默认 `undefined`（不附加）。缺这个字段（构建时没读到库、旧版本写入的目录）时按「未确认」处理。它进共享缓存和构建快照的服务端副本，不进公开响应和浏览器产物，服务端用
 `readProjectPricing(runtime)` 取用，见 [计费 · 公开定价的刷新](05-billing.md)。

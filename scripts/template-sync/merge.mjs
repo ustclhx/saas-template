@@ -26,6 +26,7 @@ export const projectOwnedPaths = new Set([
   'apps/web/src/features/seo/pages.project.ts',
   'packages/db/src/settings.project.ts',
   'packages/ai/src/feature-models.project.ts',
+  'packages/shared/src/token-params.project.ts',
   'apps/web/src/features/app-shell/nav.project.ts',
   'apps/web/src/front/project.ts',
   'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
