@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest'
-import { isTokenAddress, PVUV_SHARE_PATHS, reportedPath, tokenQueryPattern } from './route-path.ts'
+import {
+  isTokenAddress,
+  PVUV_KEPT_QUERY_PARAMS,
+  PVUV_SHARE_PATHS,
+  reportedPath,
+  tokenQueryPattern,
+  UTM_PARAMS,
+} from './route-path.ts'
 
 it.each([
   // 分享路径：语言前缀、大小写、编码与点段写法
@@ -76,3 +83,15 @@ it.each(['', ' ', 'a b', 'a|b', '.*', 'a=', '?a', 'a(', 'a\\', '1a', '-a', 'é',
     expect(() => tokenQueryPattern(['claimCode', name])).toThrow('token-params.project.ts')
   },
 )
+
+it.each(
+  [
+    ...new Set([...UTM_PARAMS, ...PVUV_KEPT_QUERY_PARAMS.map((rule) => rule.replace(/=.*/, ''))]),
+  ].flatMap((name) => [name, name.toUpperCase()]),
+)('与统计保留的参数重名直接报错，不区分大小写：%s', (name) => {
+  expect(() => tokenQueryPattern(['claimCode', name])).toThrow(name)
+})
+
+it('只是名字相近的不算重名', () => {
+  expect(() => tokenQueryPattern(['utm_id_token', 'my_utm_source', 'pvhp'])).not.toThrow()
+})

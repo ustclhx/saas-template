@@ -12,6 +12,7 @@ import {
   localizeHref,
   overwriteGetLocale,
 } from '../../paraglide/runtime.js'
+import { templateConfig } from '../../server/template-config.ts'
 import { MessageFeedback } from '../ai/chat-extras.tsx'
 import { ChatSession } from '../ai/chat-session.ts'
 import { LANGUAGE_PAIRS, otherLocale } from '../i18n/test-locales.ts'
@@ -388,13 +389,7 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     ['/app/u-1/billing?tab=a', '/app/u-1/billing?tab=a'],
     ['/app/u-1?returnTo=%2Fapp%2Fu-1', '/app/u-1?returnTo=%2Fapp%2Fu-1'],
     [invitation, invitation],
-    ['/gallery/misty-lake', '/gallery/misty-lake'],
-    // 做同款与举报：登录后回到原页，各语言前缀保留
-    ...locales.map((locale) => {
-      const path = localizeHref('/gallery/remix/misty-lake', { locale })
-      return [path, path]
-    }),
-  ])('放行合法的应用区、画廊与邀请回跳：%s', (target, expected) => {
+  ])('放行合法的应用区与邀请回跳：%s', (target, expected) => {
     expect(signInDestination(`?redirect=${encodeURIComponent(target)}`)).toBe(expected)
   })
 
@@ -425,6 +420,27 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     `${invitation}&next=https://evil.example`,
   ])('拒绝非法或越出允许范围的回跳：%s', (bad) => {
     expect(signInDestination(`?redirect=${encodeURIComponent(bad)}`)).toBe(AFTER_SIGN_IN_PATH)
+  })
+
+  // 做同款与举报：登录后回到原页，各语言前缀保留；没启用 studio 插件时没有画廊，不接受
+  describe.each([true, false])('studio 插件启用：%s', (enabled) => {
+    const { plugins } = templateConfig
+    beforeEach(() => {
+      const { studio: _, ...others } = plugins
+      Object.assign(templateConfig, { plugins: enabled ? { ...others, studio: {} } : others })
+    })
+    afterEach(() => {
+      Object.assign(templateConfig, { plugins })
+    })
+
+    it.each([
+      '/gallery/misty-lake',
+      ...locales.map((locale) => localizeHref('/gallery/remix/misty-lake', { locale })),
+    ])('画廊回跳：%s', (path) => {
+      expect(signInDestination(`?redirect=${encodeURIComponent(path)}`)).toBe(
+        enabled ? path : AFTER_SIGN_IN_PATH,
+      )
+    })
   })
 
   it('回到应用区与帐户页时接回末尾片段，邀请页不接片段', () => {

@@ -71,7 +71,7 @@
 
 邮件验证、魔法链接、订阅确认与退订、候补名单的链接都是 `/api/…` 接口，不是页面，不加载任何统计脚本；出错上报时查询参数已去掉。
 
-新增路径里带令牌的公开页面时，把前缀加进 `route-path.ts` 的 `PVUV_SHARE_PATHS`；新增查询参数带令牌的页面时，参数用 `token` 这个名字就已覆盖，用别的名字时，把参数名登记到项目自有的 `packages/shared/src/token-params.project.ts`（template-sync 不覆盖，与模板自带的参数合并生效；名字不合格式时构建与测试报错），不改 `route-path.ts`。守门代码把 `isTokenAddress` 在页面里重写了一遍（水合前没有应用代码可用），两边由 `features/analytics/head.test.ts` 逐条比对。端到端见 `playwright.token-address.config.ts`。
+新增路径里带令牌的公开页面时，把前缀加进 `route-path.ts` 的 `PVUV_SHARE_PATHS`；新增查询参数带令牌的页面时，参数用 `token` 这个名字就已覆盖，用别的名字时，把参数名登记到项目自有的 `packages/shared/src/token-params.project.ts`（template-sync 不覆盖，与模板自带的参数合并生效；名字不合格式，或与统计保留的参数（`utm_source`、`utm_medium`、`utm_campaign`、`utm_term`、`utm_content`、`__pvhp`，不区分大小写）重名时，构建与测试报错：统计会照常记录这些参数的值，令牌要换参数名），不改 `route-path.ts`。守门代码把 `isTokenAddress` 在页面里重写了一遍（水合前没有应用代码可用），两边由 `features/analytics/head.test.ts` 逐条比对。端到端见 `playwright.token-address.config.ts`。
 
 ## 3. 首触归因
 

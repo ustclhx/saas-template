@@ -105,12 +105,13 @@ function hasControlChar(value: string): boolean {
 }
 
 /**
- * 公开画廊（studio 插件的 /gallery/...）：做同款与举报登录后回到原页，可带已启用语言的前缀。
- * 用到时才读配置：本模块被很多页面引用，加载时读取会让与登录无关的页面也依赖 i18n 配置。
+ * 公开画廊（studio 插件的 /gallery/...，没启用时不接受）：做同款与举报登录后回到原页，可带已启用语言的前缀。
+ * 用到时才读配置：本模块被很多页面引用，加载时读取会让与登录无关的页面也依赖这些配置。
  */
 function isGalleryPath(pathname: string): boolean {
+  const { i18n, plugins } = templateConfig
+  if (!plugins.studio) return false
   if (pathname.startsWith('/gallery/')) return true
-  const { i18n } = templateConfig
   return (
     i18n.enabled &&
     i18n.locales.some((locale) => pathname.startsWith(`/${localePrefix(locale)}/gallery/`))
