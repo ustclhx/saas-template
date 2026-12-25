@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Browser, expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
-import { isPricingPrerendered } from '../src/features/marketing/prerender.ts'
+import { isPrerenderedPricingPage } from '../src/features/marketing/prerender.ts'
 import { hydrated, message } from './fixtures.ts'
 import { enabledLocales, localePath } from './locales.ts'
 import {
@@ -25,6 +25,16 @@ const DEVICES = {
   mobile: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
 } as const
 type Device = keyof typeof DEVICES
+/** 清单里没有的语言保持动态：打开时已是真实价格，没有加载态可测 */
+const prerenderedLocales = enabledLocales.filter((locale) =>
+  isPrerenderedPricingPage(
+    localePath(locale, '/pricing'),
+    enabledLocales,
+    templateConfig.i18n.defaultLocale,
+    templateConfig,
+  ),
+)
+
 async function openPricing(
   browser: Browser,
   baseURL: string | undefined,
@@ -99,21 +109,22 @@ async function screenshot(page: Page, name: string) {
   }, before)
 }
 
-test.skip(!isPricingPrerendered(templateConfig), '定价页不预渲染：关闭计费，或项目保持动态')
+test.skip(prerenderedLocales.length === 0, '没有预渲染的 /pricing：关闭计费，或项目保持动态')
 
 // 首次打开要等 dev 服务器编译整页，负载高时超过 hydrated 的 30 秒；先预热，不占用用例的时限
 test.beforeAll(async ({ browser, baseURL }) => {
-  if (!isPricingPrerendered(templateConfig)) return
+  const [locale] = prerenderedLocales
+  if (locale === undefined) return
   test.setTimeout(180_000)
   const page = await browser.newPage(baseURL ? { baseURL } : {})
-  await page.goto('/pricing', { timeout: 120_000 })
+  await page.goto(localePath(locale, '/pricing'), { timeout: 120_000 })
   await expect(page.locator('html[data-hydrated]')).toBeAttached({ timeout: 120_000 })
   await page.close()
 })
 
 for (const kind of availableKinds())
   for (const device of Object.keys(DEVICES) as Device[])
-    for (const locale of enabledLocales) {
+    for (const locale of prerenderedLocales) {
       test(`真实价格换掉加载态时页面不大跳：${kind} ${device} ${locale}`, async ({
         browser,
         baseURL,

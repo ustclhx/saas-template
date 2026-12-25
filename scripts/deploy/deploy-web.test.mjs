@@ -6,9 +6,11 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { OAUTH_CREDENTIALS } from '../../apps/web/src/features/auth/options.ts'
 import { FRONT_COMMIT_HEADER as WORKER_FRONT_COMMIT_HEADER } from '../../apps/web/src/server/front-version.ts'
 import { createCloudflareApi } from './cloudflare-api.mjs'
 import { parseCliArgs, run, runWrangler } from './deploy-web.mjs'
+import { OAUTH_SECRETS } from './oauth-secrets.mjs'
 import {
   checkPlacement,
   configuredRegion,
@@ -53,6 +55,7 @@ function checkout(
     front = {},
     dist = {},
     frontDist = {},
+    oauth = [],
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-web-'))
@@ -72,6 +75,10 @@ function checkout(
     version_metadata: { binding: 'CF_VERSION_METADATA' },
     ...main,
   }
+  writeFileSync(
+    join(root, 'template.config.ts'),
+    `export default ${JSON.stringify({ auth: { oauth } })}\n`,
+  )
   write('wrangler.deploy.json', { name: 'web', ...top, env: { production: mainSection } })
   write(MAIN_DIST, { ...mainSection, ...dist })
   if (!legacy) {
@@ -111,6 +118,7 @@ const daily = () => ({
 function world({
   domains = {},
   workers = {},
+  secrets = [],
   dns = [],
   routes = [],
   zone = {},
@@ -226,6 +234,11 @@ function world({
     if (path === `/zones/${ZONE}/dns_records`)
       return paged(dns.filter((item) => item.name === url.searchParams.get('name.exact')))
     if (path === `/zones/${ZONE}/workers/routes`) return ok(state.routes)
+    const secretsOf = path.match(/^\/workers\/scripts\/([^/]+)\/secrets$/)?.[1]
+    if (secretsOf)
+      return state.workers[secretsOf]
+        ? ok(secrets.map((name) => ({ name, type: 'secret_text' })))
+        : json({ success: false, errors: [{ code: 10007 }] }, 404)
     if (path.startsWith('/hyperdrive/configs/')) return ok({ origin: { host } })
     const script = path.match(/^\/workers\/scripts\/([^/]+)\/deployments$/)?.[1]
     if (script)
@@ -594,6 +607,51 @@ test('域名被占、有普通 DNS 记录、Zone 没启用、路由相交、主 
       assert.doesNotMatch(output, /删掉这条路由|other-site|logger/)
       assert.deepEqual(deploys, [])
     }
+})
+
+test('第三方登录的密钥名称：缺一个就在改动任何东西之前停下，只列名称', async (t) => {
+  const GOOGLE = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']
+  const check = (checkoutOptions, worldOptions) =>
+    exec('check', checkout(t, checkoutOptions), world(worldOptions))
+  const many = Array.from({ length: 30 }, (_, index) => `OTHER_${index}`)
+  for (const [oauth, main, secrets] of [
+    [['google'], {}, [...many, ...GOOGLE]],
+    // client id 不是秘密，写在 wrangler 配置里也算有
+    [['google'], { vars: { GOOGLE_CLIENT_ID: 'public-id' } }, ['GOOGLE_CLIENT_SECRET']],
+    [[], {}, []],
+  ]) {
+    const { code, output } = await check({ oauth, main }, { ...daily(), secrets })
+    assert.equal(code, 0, output)
+    assert.doesNotMatch(output, /public-id|OTHER_/)
+  }
+  const lacking = await check({ oauth: ['google', 'github'] }, { ...daily(), secrets: GOOGLE })
+  assert.equal(lacking.code, 1)
+  assert.match(lacking.output, /缺少第三方登录的密钥 GITHUB_CLIENT_ID、GITHUB_CLIENT_SECRET/)
+  assert.match(lacking.output, /数据库与线上 Worker 都没有改动/)
+  // 首次上线：主 Worker 还没建，同样停下并说明先录入
+  const first = await check({ oauth: ['google'] }, {})
+  assert.equal(first.code, 1)
+  assert.match(first.output, /acme-web-production 还不存在.*GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET/)
+  // 先录入密钥时 wrangler 会建一个空的 Worker，之后仍按首次上线走
+  const seeded = await check(
+    { oauth: ['google'] },
+    { workers: { [MAIN]: newMain }, secrets: GOOGLE },
+  )
+  assert.equal(seeded.code, 0, seeded.output)
+  assert.match(seeded.output, /首次上线/)
+  const denied = await check({ oauth: ['google'] }, { ...daily(), deny: /secrets$/ })
+  assert.equal(denied.code, 1)
+  assert.match(denied.output, /Worker 密钥名称.*Workers Scripts Read/)
+  const unknown = await check({ oauth: ['acme-id'] }, daily())
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.output, /不知道第三方登录 acme-id 需要哪些密钥/)
+  // 回滚到没有前置的旧提交时登录页是动态的，不核对
+  const legacy = await check({ oauth: ['google'], legacy: true }, daily())
+  assert.equal(legacy.code, 0, legacy.output)
+})
+
+test('核对的密钥名称就是登录页与认证用的那几个', () => {
+  assert.deepEqual(OAUTH_SECRETS, OAUTH_CREDENTIALS)
 })
 
 test('读后易主：每次部署命令之前重新核对，变了就停，不接管', async (t) => {

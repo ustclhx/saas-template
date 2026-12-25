@@ -194,6 +194,31 @@ test('an interrupted apply resumes without creating duplicates', async () => {
   }
 })
 
+test('创建前核对第三方登录的密钥名称：本地补齐资源时缺了也不创建；旧结构不核对', async () => {
+  const front = (root, provider) => {
+    writeFileSync(join(root, 'apps/web/wrangler.front.jsonc'), wranglerText('web'))
+    writeFileSync(
+      join(root, 'template.config.ts'),
+      `export default { auth: { oauth: ['${provider}'] } }\n`,
+    )
+  }
+  for (const argv of [
+    ['--env', 'staging', '--apply'],
+    ['--env', 'production', '--apply', '--allow-production'],
+  ]) {
+    const { root } = repo(generatedTexts())
+    front(root, 'google')
+    const fake = fakeCloudflare()
+    const stopped = await exec(root, argv, { fake })
+    assert.equal(stopped.code, 1)
+    // 替身对没有模拟的密钥接口返回 404，即主 Worker 还不存在
+    assert.match(stopped.err, /还不存在，没有第三方登录的密钥 GOOGLE_CLIENT_ID/)
+    assert.match(stopped.err, /没有创建任何资源/)
+    assert.equal(creates(fake).length, 0)
+    assert.equal(existsSync(join(root, 'apps', 'web', DEPLOY_CONFIG)), false)
+  }
+})
+
 test('production never creates without --allow-production (template placeholders, task 1.5)', async () => {
   const { root, status } = repo()
   const fake = fakeCloudflare()

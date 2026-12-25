@@ -9,7 +9,7 @@ import {
   FormAlert,
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
-import { getAuthUiOptions } from '../../features/auth/options.functions.ts'
+import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
@@ -52,7 +52,7 @@ const COPY = {
 const schema = () => z.object({ email: z.email(COPY.invalidEmail) })
 
 export const Route = createFileRoute('/(auth)/forgot-password')({
-  loader: () => getAuthUiOptions(),
+  loader: loadAuthUiOptions,
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: ForgotPasswordPage,
 })

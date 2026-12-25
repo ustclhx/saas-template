@@ -108,9 +108,15 @@ describe('prerenderEnvFallback', () => {
     '# BEGIN managed local payment env\nSTRIPE_SECRET_KEY=""\nPAYPAL_CLIENT_ID=""\n# END managed local payment env\n'
 
   /** copied：Cloudflare 插件生成的变量（它实际选中的本地变量）；undefined 表示插件没有生成 */
-  function preview(copied: string | undefined, files: Record<string, string> = {}) {
-    const bundle: Record<string, unknown> =
-      copied === undefined ? {} : { '.dev.vars': { type: 'asset', source: copied } }
+  function preview(
+    copied: string | undefined,
+    files: Record<string, string> = {},
+    vars?: Record<string, string>,
+  ) {
+    const bundle: Record<string, unknown> = {
+      ...(copied !== undefined && { '.dev.vars': { type: 'asset', source: copied } }),
+      ...(vars && { 'wrangler.json': { type: 'asset', source: JSON.stringify({ vars }) } }),
+    }
     const emitted: { source: string }[] = []
     const hook = prerenderEnvFallback(root({ '.dev.vars.example': realExample, ...files }))
       .generateBundle as (this: unknown, options: unknown, bundle: unknown) => void
@@ -128,6 +134,14 @@ describe('prerenderEnvFallback', () => {
     expect(vars.SITE_TOKEN).toBe('selected')
     expect(vars.GENERIC_ONLY).toBeUndefined()
     expect(vars.BETTER_AUTH_SECRET?.length).toBeGreaterThanOrEqual(40)
+  })
+
+  it('人机验证的公开 key 以所选环境的配置为准，本地变量与示例都不覆盖；配置没写时才补', () => {
+    const local = "TURNSTILE_SITE_KEY='local-key'\nTURNSTILE_SECRET_KEY='local-secret'\n"
+    const vars = preview(local, {}, { TURNSTILE_SITE_KEY: 'production-key' })
+    expect(vars).not.toHaveProperty('TURNSTILE_SITE_KEY')
+    expect(vars.TURNSTILE_SECRET_KEY).toBe('local-secret')
+    expect(preview(local, {}, { TURNSTILE_SITE_KEY: '' }).TURNSTILE_SITE_KEY).toBe('local-key')
   })
 
   it.each([

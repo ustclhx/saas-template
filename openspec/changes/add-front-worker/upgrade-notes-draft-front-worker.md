@@ -7,7 +7,7 @@ breaking: true
 
 <!--
 升级说明草稿（add-front-worker 任务 4.1），尚未发布。版本号、previous 与日期由协调者发版时确定，并入 docs/upgrades/<version>.md。
-定价页预渲染的细节在同目录 upgrade-notes-draft.md（随 #800 合入），发版时两份合成一份。
+「定价页的金额不再直接写在页面里」这项搜索取舍由主人在正式站试点前决定，决定后定稿该节。
 标「待 … 合入后核对」的段落，在对应任务合入后逐句核对，再去掉标记。
 -->
 
@@ -17,7 +17,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 
 每个网站单独安排，执行前先列清单取得同意。「必须执行的动作」第 2–7 条只改代码和配置，不影响线上；第 1、8、9 条会动线上设置，第 10 条才切换。
 
-- **前置 Worker**：很小，留在访客附近，是唯一对外的入口。首页、博客、法律页等提前生成的页面由它直接返回，不用等主程序启动。
+- **前置 Worker**：很小，留在访客附近，是唯一对外的入口。首页、博客、法律页、定价页和登录、注册、忘记密码页等提前生成的页面由它直接返回，不用等主程序启动。
 - **主 Worker**：原来的整个程序，不再有公开地址，固定运行在数据库旁边。登录、工作台、账单这类要连续查好几次数据库的操作，不再每查一次就跨一次洋。
 
 访客会看到的变化（日韩访客、美东数据库；以下是**估算**，每个站上线后要自己重测）：
@@ -26,16 +26,28 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - 登录从提交到看见工作台快约 2 秒，注册快约 4 秒，账单页快约 2.8 秒，新对话开始回复快约 3 秒。
 - 变慢的：完全不查数据库、又没有提前生成的页面，每次打开慢约 0.2 秒，如重置密码、验证邮箱、接受邀请、分享页、站点地图。只查一次数据库的接口基本不变。
 - 已有智能体对话的用户如果当初在亚洲创建对话，这些旧对话可能会慢一些：对话的存放位置在创建时就定了，不会跟着搬。
+- 登录、注册、忘记密码页：打开不再等主程序，约快 0.2 秒，主程序没有预热时约快 1 秒以上；提交仍由主程序处理。见下面第二节。
 - 定价页：打开更快，金额稍晚出现，见下节。
 
-### 定价页的金额不再直接写在页面里（待 1.5 合入后核对）
+### 定价页的金额不再直接写在页面里
 
-定价页改为提前生成，页面里只有标题、说明和加载中的占位，金额在页面打开后再读取。对搜索的影响：
+定价页与它的各语言版本改为提前生成，页面里只有标题、说明、加载中的占位和常见问题，金额在页面打开后立即读取；占位与真实内容同一套布局，金额出来时页面不跳动。读取失败时占位留在原位，提示和重试按钮显示在上面；关掉脚本的访客会看到说明。对搜索的影响：
 
 - 能执行脚本的搜索引擎（如 Google）仍能读到金额和套餐报价，但官方提醒，由脚本生成的商品数据会让购物类抓取变慢、变不稳（[说明](https://developers.google.com/search/docs/appearance/structured-data/generate-structured-data-with-javascript)，2026-12-24 核对）。
 - 不执行脚本的抓取工具（包括一部分 AI 爬虫）看不到金额。
-- 不接受这个变化的站，从 `apps/web/src/features/marketing/prerender.ts` 的 `PRERENDERED_PREFIXES` 去掉 `/pricing`：金额仍随页面返回，代价是日韩访客每次打开慢约 0.2 秒，主程序没有预热时约多等 1 秒。
-- 自己的定价页还是旧写法、没有「加载中」状态的站，必须先去掉 `/pricing`，否则会把示例金额当成真价格显示。
+- 不接受这个变化的站按「必须执行的动作」第 13 条保持原样：金额仍随页面返回，代价是日韩访客每次打开慢约 0.2 秒，主程序没有预热时约多等 1 秒。
+
+自托管的定价页内容相同，但仍由服务端逐次返回，打开速度没有提升。
+
+### 登录、注册、忘记密码页提前生成（只在 Cloudflare）
+
+登录方式、错误提示、「上次使用」标记和登录后回到原页面都与以前一样，区别在这些内容从哪里来：
+
+- **第三方登录按钮只看模板配置**（`template.config.ts` 的 `auth.oauth`），不再看线上有没有密钥。所以发布前会核对主 Worker 上有对应的密钥名称，缺了就在创建线上资源、改动数据库之前停下。只读名称，不读内容。
+- **人机验证的公开 key 写进页面**，取自 `apps/web/wrangler.jsonc` 对应环境的 `TURNSTILE_SITE_KEY`。换 key 要重新构建发布，只在控制台改变量不会生效。正式环境还在用 Cloudflare 官方测试 key 的，构建会失败。
+- 「上次使用」和登录失败提示在页面脚本就绪、表单可以填写的同一时刻出现。
+- 自托管不变：仍按运行时环境显示登录方式，改环境变量重启即可。
+- 重置密码、验证邮箱、接受邀请等地址里带令牌的页面不提前生成。
 
 ### 取代 0.27.0 升级说明的第 2–4 条
 
@@ -60,6 +72,18 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 8. 钩子里用到密钥（如爬虫上报）的，把名称写进 `apps/web/wrangler.front.jsonc` 对应环境的 `"secrets": { "required": ["<名称>"] }`，并在 `apps/web` 目录运行 `pnpm exec wrangler secret put <名称> --config wrangler.front.jsonc --env production` 录入。登记了没录入，部署会失败。没用到密钥的跳过。（适用：target=cloudflare）
 9. 给发布用的 Cloudflare 令牌补权限：每个公开域名所在 Zone 的 Workers Routes **Write**，以及账号的 Hyperdrive Read；新增还没归任何 Worker 的域名时，再加 Zone Read 与 DNS Read。Workers Scripts Write 原来就有。只给 Workers Routes Read 也能通过发布前核对，却会在上传代码之后失败，所以换完要自己看一眼。（适用：target=cloudflare）
 10. 按「部署顺序」完成首次切换。（适用：target=cloudflare）
+11. 核对已启用的第三方登录。`template.config.ts` 的 `auth.oauth` 里每一项，主 Worker 上都要有对应的 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` 或 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`；在 `apps/web` 目录用 `pnpm exec wrangler secret list --env production` 看名称。新建项目或新环境先录入这些密钥，再用 `pnpm deploy:resources … --apply` 创建资源，顺序反了命令会停下、什么都不建。不用的登录方式从 `auth.oauth` 去掉。自己加过其他第三方登录的，在 `scripts/deploy/oauth-secrets.mjs` 和 `apps/web/src/features/auth/options.ts` 登记它需要的密钥名称。（适用：target=cloudflare）
+12. 登录、注册或忘记密码页有自己改动的，核对能不能所有访客共用一份。
+   - **登录页按域名区分账户站点或显示不同内容的多站点项目**，先在 `apps/web/src/features/auth/auth-pages.project.ts` 写 `[]`，三个页面都保持原样；已经按站点分目录生成的，把全部完整路径写进去。
+   - 改过这三个页面路由文件的：取数改为 `loader: loadAuthUiOptions`，它只把路径发给服务端，不带查询串与片段；「上次使用」和 `?error=` 改用 `features/auth/visitor-hints.ts` 的 `useVisitorHints` 读取，不要在首次渲染时读地址参数或 Cookie。
+   - 自己加过第三方登录按钮的：失败后的去处 `errorCallbackURL` 改用 `features/auth/session-end.ts` 的 `signInErrorURL()`，写死 `/login` 会丢掉语言和原来要去的页面。自己加过魔法链接入口的，改用 `loginHref(getLocale())`，不要带去处，它会写进邮件。单元测试会拦下别的写法。
+   - 只想让其中几页提前生成的，清单里只写那几页，没写的保持动态。（适用：target=cloudflare）
+13. 处理定价页。
+   - 在 `apps/web/src/features/marketing/pricing-kind.project.ts` 写明套餐类型：`both`（订阅与积分包都有，默认）、`subscriptions` 或 `packs`。写错时标题会在金额出现时变一次，服务端日志有 `pricing.kind_mismatch`。
+   - 改过定价页的，确认 `snapshot: true` 时显示加载态、不显示金额，用 `features/marketing/pricing-loader.isomorphic.ts` 的 `loadPricing` 取数，目录区用 `pricing-page.tsx` 的 `PricingBody` 标出状态；页面另外读取的项目数据同样打开后再读。`pricingKind` 移到 `features/marketing/pricing-data.ts`，参数由分组改为套餐列表，目录为空时返回 `undefined`。
+   - 定价页还没有加载态，或不接受上面的搜索变化的，从 `apps/web/src/features/marketing/prerender.ts` 的 `PRERENDERED_PREFIXES` 去掉 `/pricing`。**同一地址按域名显示不同套餐、还没有按域名各生成一份的多站点项目，也先这样做**，否则各域名会共用一份。
+   - 已经按站点分目录生成的，或定价页用自有路径的，把全部完整路径写进 `apps/web/src/features/marketing/pricing-pages.project.ts`。没写的保持动态，金额仍随页面返回。
+14. 自己写的检查或测试若从 `/pricing` 的页面源码里读金额或套餐报价，改为等页面读到目录后再读；`/pricing` 的套餐报价也不再输出页面上看不到的价格（例如同一套餐另一个渠道的不同金额）。调用 `isPrerenderedPath`、`prerenderEntryPages` 的代码要多传一个模板配置参数。
 
 ## 配置变更
 
@@ -70,7 +94,12 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - 不要再用 `apps/web` 的 `deploy:staging` 手动发布：它只部署主 Worker，不处理域名和前置。
 - `scripts/worker-budget.json` 新增 `front`：压缩后 20 KiB、本机启动 50 毫秒。项目钩子确实需要更多的，先去掉重依赖，再按实测调高并写明原因。
 - `/api/health` 新增 `front`（前置的版本；为 `null` 说明请求没有经过前置），响应头新增 `x-front-commit`。
-- 预渲染清单加入定价页，新增项目自有文件，见 `upgrade-notes-draft.md`。〔待 1.5 合入后核对〕
+- 新增三个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/marketing/pricing-pages.project.ts`（提前生成哪几份定价页）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后两份写 `undefined` 时按启用的语言各生成一份，写 `[]` 时全部保持动态。
+- 构建新增两项检查：`apps/web/scripts/check-pricing-html.mjs`（定价页里不能有金额、可买状态和套餐报价）、`apps/web/scripts/check-auth-html.mjs`（登录类页面的登录方式和人机验证 key 与配置一致，正式环境不能有官方测试 key）。清单里少生成一份或多出一份都会构建失败。
+- 只有构建快照时，公开定价接口不再下发快照里的示例套餐与金额，`plans` 与 `prices` 为空，仍带 `snapshot: true`。
+- `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，维护者本地创建资源用的令牌要有 Workers Scripts Read。
+- 第三方登录被取消或失败后，回到同一语言的登录页，并记得原来要去的页面和页内位置；魔法链接失效后回到同一语言的登录页，要重新从原页面进入；注册与邀请的验证邮件打开后也保持原来的语言。
+- 根 `turbo.json` 的 `build` 把 `CLOUDFLARE_ENV` 与 `WRANGLER_DEPLOY_CONFIG` 计入缓存键：预发与正式的构建结果不再互相命中。应用自己的 `turbo.json` 给 `build` 写了 `env` 的，要保留 `$TURBO_EXTENDS$`。
 - 生成器、模板同步与基准推断对新文件的处理。〔待 3.5 合入后补写〕
 
 ## 数据库变更
@@ -102,8 +131,9 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 1. 本地：`pnpm check`、`pnpm build`、`pnpm check:worker-budget` 通过；`pnpm --filter @saas/web preview:front` 打开的就是访客看到的网站，逐个试你移过来的跳转、多域名和语言规则。`pnpm --filter @saas/web test:front`（需要 Docker）在构建产物上测两个 Worker 的配合。
 2. 每个公开域名打开 `/api/health`：`version` 与 `front.version` 都是本次提交，响应头有 `x-front-commit`。
 3. 主 Worker 在控制台里没有任何域名、路由和 `workers.dev` 地址。
-4. 首页、博客、定价页、登录、第三方登录、上传、对话、一次付款回调各走一遍；开着爬虫上报的，用伪装的爬虫标识访问一个静态页，确认后台收到记录。
-5. 打开运行位置后，`/api/health` 的响应头 `cf-placement` 是对照表里的机房，`db.latencyMs` 接近对照表的数值；首页速度没有变化。
+4. 打开 `/login`、`/register`、`/forgot-password`：按钮与 `auth.oauth` 一致，人机验证能通过；用第三方登录一次后退出，再打开登录页，那个按钮上有「上次使用」；打开 `/login?error=access_denied` 有错误提示。
+5. 首页、博客、定价页、登录、第三方登录、上传、对话、一次付款回调各走一遍；开着爬虫上报的，用伪装的爬虫标识访问一个静态页，确认后台收到记录。
+6. 打开运行位置后，`/api/health` 的响应头 `cf-placement` 是对照表里的机房，`db.latencyMs` 接近对照表的数值；首页速度没有变化。
 
 ## 回滚
 
@@ -114,6 +144,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 
 ## 已知问题
 
+- 换人机验证的公开 key 后、重新发布之前，登录类页面仍用旧 key。先发布新页面，再停用旧 key。
 - 上面的秒数来自本地计数加推算，不是真实日韩访客的实测。
 - 亚洲创建的旧智能体对话不会搬到数据库旁边，可能比以前慢。
 - 分享卡片的图片缓存集中到数据库附近的一处，离它远的访客重复打开时稍慢。

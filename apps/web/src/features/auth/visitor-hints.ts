@@ -1,0 +1,24 @@
+import { useHydrated } from '@tanstack/react-router'
+import { useMemo } from 'react'
+import { type AuthUiOptions, type LastLoginMethod, parseLastLoginMethod } from './options.ts'
+
+/**
+ * 登录页里因访客而异的两项：上次使用的登录方式与地址里的 `?error=`。
+ * 动态页的 HTML 里就有；预渲染页对所有访客相同，等水合完成再读，否则首次渲染与静态 HTML 对不上。
+ * 表单也在水合后才可用（auth-layout.tsx），之后取值不再变化，访客开始输入后不会切换登录方式。
+ */
+export function useVisitorHints(
+  { lastMethod }: Pick<AuthUiOptions, 'lastMethod'>,
+  error: string | undefined,
+): { lastMethod: LastLoginMethod | null; error: string | undefined } {
+  const hydrated = useHydrated()
+  const prerendered = lastMethod === undefined
+  const fromCookie = useMemo(
+    () => (prerendered && hydrated ? parseLastLoginMethod(document.cookie) : null),
+    [prerendered, hydrated],
+  )
+  return {
+    lastMethod: lastMethod ?? fromCookie,
+    error: prerendered && !hydrated ? undefined : error,
+  }
+}

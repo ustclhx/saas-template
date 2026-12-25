@@ -9,12 +9,14 @@ import {
   FormAlert,
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
-import { getAuthUiOptions } from '../../features/auth/options.functions.ts'
+import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
+import { loginHref } from '../../features/auth/session-end.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
+import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 /** 按当前请求或页面语言读取文案，避免在模块初始化时固定语言。 */
@@ -77,7 +79,7 @@ const schema = () =>
   })
 
 export const Route = createFileRoute('/(auth)/register')({
-  loader: () => getAuthUiOptions(),
+  loader: loadAuthUiOptions,
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: RegisterPage,
 })
@@ -117,8 +119,8 @@ function RegisterForm({ siteKey }: { siteKey: string | null }) {
         authClient().signUp.email({
           ...value,
           name: value.name.trim(),
-          // 验证邮件中的回跳地址（结果页）
-          callbackURL: '/verify-email',
+          // 验证邮件中的回跳地址（结果页），与注册页同一种语言
+          callbackURL: loginHref(getLocale(), '/verify-email'),
           fetchOptions: { headers },
         }),
       )

@@ -69,6 +69,38 @@ const sources = execFileSync(
     }
   })
 
+describe('认证流程的去处保留语言与目标', () => {
+  const LANGUAGE_FREE = /^\/(?:app|account)(?:[/?]|$)/
+  /** 魔法链接的失败去处会写进邮件，只能带语言 */
+  const inMagicLink = (source: string, index: number) =>
+    source.startsWith('signIn.magicLink(', source.lastIndexOf('signIn.', index))
+  /** 失败去处写死，或成功去处写死成按地址区分语言的页面（/app、/account 的语言看 Cookie，可以写死） */
+  const lostDestinations = (file: string, source: string) =>
+    [...source.matchAll(/\b(errorCallbackURL|callbackURL):\s*([^,\n]+)/g)]
+      .filter(({ 1: field, 2: value = '', index }) =>
+        field === 'errorCallbackURL'
+          ? value !== (inMagicLink(source, index) ? 'loginHref(getLocale())' : 'signInErrorURL()')
+          : /^['"`]/.test(value) && !LANGUAGE_FREE.test(value.slice(1, -1)),
+      )
+      .map(([text]) => `${file}：${text}`)
+
+  it('没有写死的失败去处，公开页面的去处带语言', () => {
+    expect(
+      sources.flatMap(({ file, source }) => lostDestinations(file, source)),
+      '第三方登录的失败去处用 signInErrorURL()，魔法链接用 loginHref(getLocale())；公开页面用 loginHref(getLocale(), 路径)（features/auth/session-end.ts）',
+    ).toEqual([])
+    const bad =
+      "errorCallbackURL: '/login',\ncallbackURL: '/verify-email',\ncallbackURL: '/account',"
+    expect(lostDestinations('x', bad)).toHaveLength(2)
+    const call = (method: string, url: string) =>
+      lostDestinations('x', `signIn.${method}({\n  errorCallbackURL: ${url},\n})`)
+    expect(call('magicLink', 'loginHref(getLocale())')).toEqual([])
+    expect(call('magicLink', 'signInErrorURL()')).toHaveLength(1)
+    expect(call('social', 'signInErrorURL()')).toEqual([])
+    expect(call('social', 'loginHref(getLocale())')).toHaveLength(1)
+  })
+})
+
 describe('登录结果只经 finishSignIn 判断', () => {
   it('每处登录调用都处理了「还没有会话」', () => {
     const candidates = sources.filter(({ source }) => /signIn|signUp|twoFactor/.test(source))
