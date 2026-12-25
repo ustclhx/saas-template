@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  findCacheHazards,
-  findEnvHazards,
-  globToRegExp,
-  parseJsonc,
-  readRepo,
-} from './check-turbo-inputs.mjs'
+import { findCacheHazards, findEnvHazards, globToRegExp, readRepo } from './check-turbo-inputs.mjs'
 
 const rootTurbo = {
   tasks: {
@@ -130,11 +124,10 @@ test('目录引用要求目录内每个已跟踪文件都被覆盖', () => {
   assert.deepEqual(findCacheHazards(repo(sources, { packages })), [])
 })
 
-test('glob 与 jsonc 解析', () => {
+test('glob 解析', () => {
   assert.ok(globToRegExp('apps/web/**').test('apps/web/src/a.ts'))
   assert.ok(globToRegExp('scripts/local-payment-env.*').test('scripts/local-payment-env.d.mts'))
   assert.ok(!globToRegExp('scripts/*.mjs').test('scripts/a/b.mjs'))
-  assert.deepEqual(parseJsonc('{\n  // 注释\n  "a": ["//x", 1,],\n}'), { a: ['//x', 1] })
 })
 
 test('当前仓库的 Turbo 缓存输入完整', () => {

@@ -104,6 +104,8 @@
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
     "R2_FILES_BUCKET": "files"
   },
+  // 每个环境都没有 routes 和公开地址：访客只经前置（wrangler.front.jsonc）进来，域名写在那里。
+  // placement 每个环境都要写明，不放置写 { "mode": "off" }；由 scripts/production/check-front-worker.mjs 检查。
   // hyperdrive / workflows / queues / kv_namespaces / ratelimits / vars 不会从顶层继承，每个环境都要重新声明。
   "env": {
     // 预发（只有模板与保留预发的项目有；新生成的项目不带）：认证使用独立 KV、限流命名空间和官方 Turnstile 测试 key。
@@ -111,6 +113,10 @@
     // 构建时用 CLOUDFLARE_ENV=staging 选择该环境（见 package.json 的 deploy:staging）。
     "staging": {
       "name": "web-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // 切换到前置时先不放置，静态与转发核对通过后再单独打开（add-front-worker 任务 5.3、5.4）
+      "placement": { "mode": "off" },
       "ai": { "binding": "AI" },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-staging" }],
@@ -175,7 +181,8 @@
       "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } },
       "workers_dev": false,
       "preview_urls": false,
-      "routes": [{ "pattern": "app.ezarouter.cc", "custom_domain": true }],
+      // 占位值：合并前放行，发布前拦住。按数据库所在地区从 scripts/deploy/placement-regions.json 取实测过的地区填上。
+      "placement": { "region": "configure:database-region" },
       "ai": { "binding": "AI" },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-production" }],

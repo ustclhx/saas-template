@@ -45,9 +45,13 @@ export function parseJsonc(text) {
       // 未闭合的块注释：indexOf 为 -1 会把下标拉回开头死循环，直接报解析错误
       if (end < 0) throw new SyntaxError(`Unterminated /* comment at offset ${i}`)
       i = end + 1
+    } else if (char === '}' || char === ']') {
+      // 走到这里的末尾逗号一定在字符串外：字符串以引号结尾
+      const before = out.trimEnd()
+      out = (before.endsWith(',') ? before.slice(0, -1) : out) + char
     } else out += char
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
+  return JSON.parse(out)
 }
 
 /**

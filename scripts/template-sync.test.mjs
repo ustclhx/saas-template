@@ -606,7 +606,9 @@ test('clean sync applies renamed changes, keeps project values, ports migrations
   const project = await fakeProject(t, template)
   await project.change(
     {
-      'wrangler.jsonc': wrangler().replace('REPLACE_WITH_HYPERDRIVE_ID', 'real-hyperdrive-id-123'),
+      'wrangler.jsonc': wrangler()
+        .replace('REPLACE_WITH_HYPERDRIVE_ID', 'real-hyperdrive-id-123')
+        .replace('{\n', '{\n  "account_id": "project-own-account",\n'),
       'packages/db/migrations/0001_own.sql': 'CREATE TABLE "own" (id int);\n',
       'packages/db/migrations/meta/_journal.json': journal(['0000_init', '0001_own']).replace(
         '"when": 1001',
@@ -649,6 +651,7 @@ test('clean sync applies renamed changes, keeps project values, ports migrations
   assert.match(feature, /acme-worker/)
   const config = await readFile(join(project.dir, 'wrangler.jsonc'), 'utf8')
   assert.match(config, /real-hyperdrive-id-123/)
+  assert.match(config, /project-own-account/)
   assert.match(config, /NEW_BINDING/)
   assert.match(config, /2026-10-20/)
   assert.equal(
