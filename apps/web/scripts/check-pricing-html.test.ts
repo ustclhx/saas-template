@@ -120,6 +120,17 @@ describe('预渲染定价页产物检查', () => {
     expect(checkPricingHtml(output({ 'index.html': '' }), config, dynamic)).toEqual([])
   })
 
+  it('公开文章的末段叫 pricing：不当成定价页', () => {
+    const articles = { 'guides/pricing.html': '<p>$19</p>', 'zh/blog/pricing.html': '<p>$19</p>' }
+    const pages = { 'pricing.html': loading, 'zh/pricing.html': loading, ...articles }
+    expect(checkPricingHtml(output(pages), config, rules)).toEqual([])
+    const dynamic = { ...rules, prefixes: [] }
+    expect(checkPricingHtml(output(articles), config, dynamic)).toEqual([])
+    expect(
+      checkPricingHtml(output({ 'zh/pricing.html': '<p>x</p>' }), config, dynamic),
+    ).toHaveLength(1)
+  })
+
   it('项目自有清单：按站点分目录与自有路径逐份检查，少一份、清单外多一份都失败', () => {
     const own = { ...rules, pricingPages: ['/west/pricing', '/east/zh/pricing', '/east/plans'] }
     const files = {

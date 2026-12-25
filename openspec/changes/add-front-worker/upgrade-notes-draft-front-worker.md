@@ -43,7 +43,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 
 登录方式、错误提示、「上次使用」标记和登录后回到原页面都与以前一样，区别在这些内容从哪里来：
 
-- **第三方登录按钮只看模板配置**（`template.config.ts` 的 `auth.oauth`），不再看线上有没有密钥。所以发布前会核对主 Worker 上有对应的密钥名称，缺了就在改动数据库之前停下。只读名称，不读内容。
+- **第三方登录按钮只看模板配置**（`template.config.ts` 的 `auth.oauth`），不再看线上有没有密钥。所以发布前会核对主 Worker 上有对应的密钥名称，缺了就在创建线上资源、改动数据库之前停下。只读名称，不读内容。
 - **人机验证的公开 key 写进页面**，取自 `apps/web/wrangler.jsonc` 对应环境的 `TURNSTILE_SITE_KEY`。换 key 要重新构建发布，只在控制台改变量不会生效。正式环境还在用 Cloudflare 官方测试 key 的，构建会失败。
 - 「上次使用」和登录失败提示在页面脚本就绪、表单可以填写的同一时刻出现。
 - 自托管不变：仍按运行时环境显示登录方式，改环境变量重启即可。
@@ -72,10 +72,11 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 8. 钩子里用到密钥（如爬虫上报）的，把名称写进 `apps/web/wrangler.front.jsonc` 对应环境的 `"secrets": { "required": ["<名称>"] }`，并在 `apps/web` 目录运行 `pnpm exec wrangler secret put <名称> --config wrangler.front.jsonc --env production` 录入。登记了没录入，部署会失败。没用到密钥的跳过。（适用：target=cloudflare）
 9. 给发布用的 Cloudflare 令牌补权限：每个公开域名所在 Zone 的 Workers Routes **Write**，以及账号的 Hyperdrive Read；新增还没归任何 Worker 的域名时，再加 Zone Read 与 DNS Read。Workers Scripts Write 原来就有。只给 Workers Routes Read 也能通过发布前核对，却会在上传代码之后失败，所以换完要自己看一眼。（适用：target=cloudflare）
 10. 按「部署顺序」完成首次切换。（适用：target=cloudflare）
-11. 核对已启用的第三方登录。`template.config.ts` 的 `auth.oauth` 里每一项，主 Worker 上都要有对应的 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` 或 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`；在 `apps/web` 目录用 `pnpm exec wrangler secret list --env production` 看名称。不用的登录方式从 `auth.oauth` 去掉。自己加过其他第三方登录的，在 `scripts/deploy/oauth-secrets.mjs` 和 `apps/web/src/features/auth/options.ts` 登记它需要的密钥名称。（适用：target=cloudflare）
+11. 核对已启用的第三方登录。`template.config.ts` 的 `auth.oauth` 里每一项，主 Worker 上都要有对应的 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` 或 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`；在 `apps/web` 目录用 `pnpm exec wrangler secret list --env production` 看名称。新建项目或新环境先录入这些密钥，再用 `pnpm deploy:resources … --apply` 创建资源，顺序反了命令会停下、什么都不建。不用的登录方式从 `auth.oauth` 去掉。自己加过其他第三方登录的，在 `scripts/deploy/oauth-secrets.mjs` 和 `apps/web/src/features/auth/options.ts` 登记它需要的密钥名称。（适用：target=cloudflare）
 12. 登录、注册或忘记密码页有自己改动的，核对能不能所有访客共用一份。
    - **登录页按域名区分账户站点或显示不同内容的多站点项目**，先在 `apps/web/src/features/auth/auth-pages.project.ts` 写 `[]`，三个页面都保持原样；已经按站点分目录生成的，把全部完整路径写进去。
-   - 改过这三个页面路由文件的：取数改为 `loader: ({ location }) => getAuthUiOptions({ data: location.publicHref })`；「上次使用」和 `?error=` 改用 `features/auth/visitor-hints.ts` 的 `useVisitorHints` 读取，不要在首次渲染时读地址参数或 Cookie。
+   - 改过这三个页面路由文件的：取数改为 `loader: loadAuthUiOptions`，它只把路径发给服务端，不带查询串与片段；「上次使用」和 `?error=` 改用 `features/auth/visitor-hints.ts` 的 `useVisitorHints` 读取，不要在首次渲染时读地址参数或 Cookie。
+   - 自己加过第三方登录按钮或魔法链接入口的：失败后的去处 `errorCallbackURL` 改用 `features/auth/session-end.ts` 的 `signInErrorURL()`，写死 `/login` 会丢掉语言和原来要去的页面，单元测试会拦下。
    - 只想让其中几页提前生成的，清单里只写那几页，没写的保持动态。（适用：target=cloudflare）
 13. 处理定价页。
    - 在 `apps/web/src/features/marketing/pricing-kind.project.ts` 写明套餐类型：`both`（订阅与积分包都有，默认）、`subscriptions` 或 `packs`。写错时标题会在金额出现时变一次，服务端日志有 `pricing.kind_mismatch`。
@@ -96,7 +97,9 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - 新增三个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/marketing/pricing-pages.project.ts`（提前生成哪几份定价页）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后两份写 `undefined` 时按启用的语言各生成一份，写 `[]` 时全部保持动态。
 - 构建新增两项检查：`apps/web/scripts/check-pricing-html.mjs`（定价页里不能有金额、可买状态和套餐报价）、`apps/web/scripts/check-auth-html.mjs`（登录类页面的登录方式和人机验证 key 与配置一致，正式环境不能有官方测试 key）。清单里少生成一份或多出一份都会构建失败。
 - 只有构建快照时，公开定价接口不再下发快照里的示例套餐与金额，`plans` 与 `prices` 为空，仍带 `snapshot: true`。
-- `deploy-web.mjs check` 增加第三方登录密钥名称的核对，发布令牌不需要新权限。
+- `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，维护者本地创建资源用的令牌要有 Workers Scripts Read。
+- 第三方登录或魔法链接被取消、失败后，回到同一语言的登录页，并记得原来要去的页面和页内位置；注册与邀请的验证邮件打开后也保持原来的语言。
+- 根 `turbo.json` 的 `build` 把 `CLOUDFLARE_ENV` 与 `WRANGLER_DEPLOY_CONFIG` 计入缓存键：预发与正式的构建结果不再互相命中。应用自己的 `turbo.json` 给 `build` 写了 `env` 的，要保留 `$TURBO_EXTENDS$`。
 - 生成器、模板同步与基准推断对新文件的处理。〔待 3.5 合入后补写〕
 
 ## 数据库变更

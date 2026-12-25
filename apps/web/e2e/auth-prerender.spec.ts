@@ -95,27 +95,82 @@ for (const locale of enabledLocales) {
     await close()
   })
 
-  test(`登录失败回到登录页：显示错误提示，再次登录仍回到原来的目标页：${locale}`, async ({
+  test(`在第三方取消授权：回到同一语言的登录页，再次登录仍回到原来的目标：${locale}`, async ({
     browser,
     baseURL,
   }) => {
     test.skip(!auth.oauth.includes('google'), 'auth.oauth 未包含 google')
-    const target = '/accept-invitation?id=01900000-0000-7000-8000-000000000001'
-    const { page, html, problems, close } = await openLogin(browser, baseURL, {
+    const target = '/app/u-1?tab=a'
+    const login = localePath(locale, '/login')
+    const { page, problems, close } = await openLogin(browser, baseURL, {
       locale,
-      search: `?error=ACCESS_DENIED&redirect=${encodeURIComponent(target)}`,
+      search: `?redirect=${encodeURIComponent(target)}#notifications`,
     })
+    // 授权页换成立即取消：state 来自登录接口，回调与错误跳转都由真实的服务端处理
+    await page.route('https://accounts.google.com/**', (route) => {
+      const state = new URL(route.request().url()).searchParams.get('state') ?? ''
+      const back = `${new URL(page.url()).origin}/api/auth/callback/google?${new URLSearchParams({ error: 'access_denied', state })}`
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<script>location.replace(${JSON.stringify(back)})</script>`,
+      })
+    })
+    const button = page.getByRole('button', {
+      name: message('auth_continue_with_google', locale),
+    })
+    await button.click()
+    await page.waitForURL((url) => url.searchParams.has('error'))
+    const url = new URL(page.url())
+    expect(url.pathname).toBe(login)
+    expect(url.searchParams.get('redirect')).toBe(target)
+    expect(url.hash).toBe('#notifications')
     const denied = message('auth_error_access_denied', locale)
-    if (prerendered(localePath(locale, '/login'))) expect(html).not.toContain(denied)
+    const html = await (await page.request.get(page.url())).text()
+    if (prerendered(login)) expect(html).not.toContain(denied)
+    await hydrated(page)
     await expect(page.getByRole('alert')).toHaveText(denied)
-    let callback = ''
+    let again: Record<string, string> = {}
     await page.route('**/api/auth/sign-in/social', async (route) => {
-      callback = route.request().postDataJSON().callbackURL
-      await route.fulfill({ json: { url: '/login?error=ACCESS_DENIED' } })
+      again = route.request().postDataJSON()
+      await route.fulfill({ status: 400, json: { code: 'STOP' } })
     })
-    await page.getByRole('button', { name: message('auth_continue_with_google', locale) }).click()
-    await expect.poll(() => callback).toBe(target)
+    await button.click()
+    await expect.poll(() => again.callbackURL).toBe(`${target}#notifications`)
+    // 不合格的目标不带回去
+    await page.goto(`${login}?redirect=${encodeURIComponent('https://evil.example/app')}`)
+    await hydrated(page)
+    again = {}
+    await button.click()
+    await expect.poll(() => again.errorCallbackURL).toBe(login)
     expect(problems).toEqual([])
     await close()
+  })
+
+  test(`站内回到登录类页面时，读取选项的请求不带查询串与片段：${locale}`, async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await browser.newContext(baseURL ? { baseURL } : {})
+    const page = await context.newPage()
+    await stubTurnstile(page)
+    const requests: string[] = []
+    page.on('request', (request) => {
+      if (request.url().includes('/_serverFn/'))
+        requests.push(decodeURIComponent(`${request.url()} ${request.postData() ?? ''}`))
+    })
+    for (const path of ['/login', '/register', '/forgot-password']) {
+      const address = localePath(locale, path)
+      await page.goto(`${address}?redirect=query-marker#hash-marker`)
+      await hydrated(page)
+      // 打开时不发这条请求；离开再返回，由路由在站内重新读取
+      await page.locator('a[href$="/login"], a[href$="/register"]').first().click()
+      await page.waitForURL((url) => url.pathname !== address)
+      requests.length = 0
+      await page.goBack()
+      await page.waitForURL(`**${address}?redirect=query-marker#hash-marker`)
+      await expect.poll(() => requests.some((request) => request.includes(address))).toBe(true)
+      expect(requests.filter((request) => request.includes('marker'))).toEqual([])
+    }
+    await context.close()
   })
 }

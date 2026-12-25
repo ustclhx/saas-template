@@ -21,7 +21,7 @@
 Cloudflare 上，登录、注册、忘记密码页在构建期生成，由前置 Worker 直接返回，打开时不等主程序；提交仍由主 Worker 处理。静态 HTML 对所有访客相同，所以：
 - **显示哪些登录方式只看模板配置**，不看有没有凭据。发布前核对主 Worker 上有对应的密钥名称，缺了停止发布（[基础设施 §4](07-infrastructure.md)）。
 - **人机验证的公开 key** 取自 `apps/web/wrangler.jsonc` 所选环境的 `TURNSTILE_SITE_KEY`，本地 `.dev.vars` 不影响构建出的页面。构建后 `apps/web/scripts/check-auth-html.mjs` 核对页面与清单、模板配置和该环境一致；正式环境的页面里出现官方测试 key 时构建失败。改 key 要重新构建发布。
-- **「上次使用」与 `?error=`** 在页面脚本就绪后由浏览器读取（`features/auth/visitor-hints.ts`），与表单可用是同一时刻，之后不再变化；`?redirect=` 在点击登录时读取。
+- **「上次使用」与 `?error=`** 在页面脚本就绪后由浏览器读取（`features/auth/visitor-hints.ts`），与表单可用是同一时刻，之后不再变化；`?redirect=` 在点击登录时读取。第三方登录或魔法链接失败后的去处用 `signInErrorURL()`，保留语言、合格的目标与片段（`sign-in-outcome.test.ts` 检查）。
 - **哪些页面生成**写在项目自有的 `features/auth/auth-pages.project.ts`。登录页按域名区分账户站点等不适合共用一份的，从清单里去掉，保持动态。带令牌的重置密码、验证邮箱、接受邀请页始终动态。
 
 自托管的这三页始终动态：按运行时环境里的凭据显示登录方式，改环境变量重启即可，不用重新构建。

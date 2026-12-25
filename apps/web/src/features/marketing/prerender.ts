@@ -20,7 +20,7 @@ export const PRERENDERED_PREFIXES: readonly string[] = [
 ]
 
 /** 可以预渲染的登录类页面。重置密码、验证邮箱、接受邀请等地址里带令牌的页面不在此列，始终动态 */
-const AUTH_PATHS: readonly string[] = ['/login', '/register', '/forgot-password']
+export const AUTH_PATHS: readonly string[] = ['/login', '/register', '/forgot-password']
 
 /** 决定预渲染范围的模板配置；关闭计费时定价页是 404，不生成 */
 export interface PrerenderConfig {
@@ -115,6 +115,13 @@ export function isPrerenderedAuthPage(
 
 const pathnameOf = (path: string) => (path.split(/[?#]/)[0] ?? '').replace(/\/+$/, '') || '/'
 
+/** 去掉开头的语言前缀，得到路由路径；`/guides/login` 这类只是末段同名的地址不变 */
+export function routePath(path: string, locales: readonly string[]): string {
+  const pathname = pathnameOf(path)
+  const [, first = '', ...rest] = pathname.split('/')
+  return prefixLocale(first, locales) ? `/${rest.join('/')}`.replace(/\/$/, '') || '/' : pathname
+}
+
 /** 去掉语言前缀后判断是否预渲染；`locales` 为模板配置中的全部语言 */
 export function isPrerenderedPath(
   path: string,
@@ -126,10 +133,7 @@ export function isPrerenderedPath(
   const pathname = pathnameOf(path)
   const pricing = isPricingPrerendered(config, rules)
   if (pricing && rules.pricingPages?.includes(pathname)) return true
-  const [, first = '', ...rest] = pathname.split('/')
-  const delocalized = prefixLocale(first, locales)
-    ? `/${rest.join('/')}`.replace(/\/$/, '') || '/'
-    : pathname
+  const delocalized = routePath(path, locales)
   if (delocalized === '/') return true
   // 链接里带参数的登录地址（?redirect=）不单独抓取：同名文件会被带参数的那一份覆盖
   if (rules.authPages ? rules.authPages.includes(pathname) : AUTH_PATHS.includes(delocalized))

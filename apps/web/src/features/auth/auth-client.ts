@@ -143,12 +143,17 @@ function safeAppDestination(redirect: string): string | null {
   return `${url.pathname}${url.search}`
 }
 
+/** 登录页地址里合格的 `?redirect=`；没有或不合格时为 null */
+export function requestedDestination(search: string): string | null {
+  const redirect = new URLSearchParams(search).get('redirect')
+  if (!redirect) return null
+  if (INVITATION_REDIRECT.test(redirect)) return redirect
+  return safeAppDestination(redirect)
+}
+
 /** Only these local destinations may be resumed after authentication. */
 export function signInDestination(search: string): string {
-  const redirect = new URLSearchParams(search).get('redirect')
-  if (!redirect) return AFTER_SIGN_IN_PATH
-  if (INVITATION_REDIRECT.test(redirect)) return redirect
-  return safeAppDestination(redirect) ?? AFTER_SIGN_IN_PATH
+  return requestedDestination(search) ?? AFTER_SIGN_IN_PATH
 }
 
 /** 回到应用区、帐户页或画廊时接回登录页地址末尾的片段（#…）；片段不放进 redirect 查询参数 */

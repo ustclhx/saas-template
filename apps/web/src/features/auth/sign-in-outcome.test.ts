@@ -69,6 +69,29 @@ const sources = execFileSync(
     }
   })
 
+describe('认证流程的去处保留语言与目标', () => {
+  const LANGUAGE_FREE = /^\/(?:app|account)(?:[/?]|$)/
+  /** 失败去处写死，或成功去处写死成按地址区分语言的页面（/app、/account 的语言看 Cookie，可以写死） */
+  const lostDestinations = (file: string, source: string) =>
+    [...source.matchAll(/\b(errorCallbackURL|callbackURL):\s*([^,\n]+)/g)]
+      .filter(([, field, value = '']) =>
+        field === 'errorCallbackURL'
+          ? value !== 'signInErrorURL()'
+          : /^['"`]/.test(value) && !LANGUAGE_FREE.test(value.slice(1, -1)),
+      )
+      .map(([text]) => `${file}：${text}`)
+
+  it('没有写死的失败去处，公开页面的去处带语言', () => {
+    expect(
+      sources.flatMap(({ file, source }) => lostDestinations(file, source)),
+      '失败去处用 signInErrorURL()；公开页面用 loginHref(getLocale(), 路径)（features/auth/session-end.ts）',
+    ).toEqual([])
+    const bad =
+      "errorCallbackURL: '/login',\ncallbackURL: '/verify-email',\ncallbackURL: '/account',"
+    expect(lostDestinations('x', bad)).toHaveLength(2)
+  })
+})
+
 describe('登录结果只经 finishSignIn 判断', () => {
   it('每处登录调用都处理了「还没有会话」', () => {
     const candidates = sources.filter(({ source }) => /signIn|signUp|twoFactor/.test(source))

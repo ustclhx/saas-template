@@ -1,5 +1,6 @@
 // 把 deploy-staging.yml 与 deploy-production.yml 里从核对到线上确认的命令原样取出来，按工作流的先后在替身环境里实跑：
 // 真实的 deploy-web.mjs 与 verify-activation.mjs，Cloudflare 接口、公开网站与 wrangler 用替身，不连外网。
+// 另从第一个拿到 Cloudflare 令牌的步骤跑起，核对第三方登录缺密钥时一次写请求都没有发出。
 // 步骤名与命令文字由 scripts/ci/workflows.test.mjs 核对，这里核对接起来能走通、两种顺序正确、失败即停。
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -35,14 +36,14 @@ const workerName = (config, environment) =>
 
 /** 替身：状态放在 STATE 文件里，几个进程共用。只应答这条路径用到的只读接口。 */
 const FAKE_NETWORK = `
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import timers from 'node:timers/promises'
 timers.setTimeout = async () => {}
 syncBuiltinESMExports()
 const reply = (result, status = 200, headers = {}) =>
   new Response(JSON.stringify(result), { status, headers })
-globalThis.fetch = async (input) => {
+globalThis.fetch = async (input, init) => {
   const state = JSON.parse(readFileSync(process.env.STATE, 'utf8'))
   const url = new URL(input)
   const ok = (result) => reply({ success: true, errors: [], result })
@@ -62,9 +63,20 @@ globalThis.fetch = async (input) => {
       front ? { 'x-front-commit': front.sha } : {},
     )
   }
+  const method = init?.method ?? 'GET'
+  if (method !== 'GET') appendFileSync(process.env.WRITES, method + ' ' + url.pathname + '\\n')
   const path = url.pathname.replace(/^\\/client\\/v4(\\/accounts\\/[^/]+)?/, '')
   if (state.deny && path.endsWith(state.deny))
     return reply({ success: false, errors: [{ code: 10000 }] }, 403)
+  if (path === '/storage/kv/namespaces') {
+    if (method === 'GET') return ok(state.kv)
+    const created = { id: 'c'.repeat(32), title: JSON.parse(init.body).title }
+    writeFileSync(process.env.STATE, JSON.stringify({ ...state, kv: [created] }))
+    return ok(created)
+  }
+  const holder = path.match(/^\\/workers\\/scripts\\/([^/]+)\\/secrets$/)?.[1]
+  if (holder && !worker(holder)) return reply({ success: false, errors: [{ code: 10007 }] }, 404)
+  if (holder) return ok(state.secrets.map((name) => ({ name, type: 'secret_text' })))
   if (path === '/workers/domains') {
     const service = url.searchParams.get('service')
     return ok(!state.owner || (service && service !== state.owner) ? [] : [{ hostname: '${HOST}', service: state.owner, zone_id: 'z', enabled: true }])
@@ -107,7 +119,11 @@ writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: 'dep
 `
 
 /** 目标提交的检出：配置、资源解析结果与构建产物。legacy 为还没有前置的旧提交，域名写在 web。 */
-function writeCheckout(root, environment, { main: mainName, front: frontName, legacy }) {
+function writeCheckout(
+  root,
+  environment,
+  { main: mainName, front: frontName, legacy, unresolved, oauth = [] },
+) {
   const routes = [{ pattern: HOST, custom_domain: true }]
   const write = (path, value) => {
     const file = join(root, 'apps/web', path)
@@ -121,7 +137,15 @@ function writeCheckout(root, environment, { main: mainName, front: frontName, le
       ? { routes }
       : { workers_dev: false, preview_urls: false, placement: { mode: 'off' } }),
   }
-  write('wrangler.deploy.json', { name: 'web', env: { [environment]: main } })
+  if (unresolved) {
+    // 部署配置还没写出：资源解析从已提交的配置读，KV 的 ID 是占位值，按名称查找或创建
+    const kv = { kv_namespaces: [{ binding: 'CACHE', id: '0'.repeat(32) }] }
+    write('wrangler.jsonc', { name: 'web', env: { [environment]: { ...main, ...kv } } })
+    write('../jobs/wrangler.jsonc', {
+      name: 'jobs',
+      env: { [environment]: { name: 'acme-jobs', ...kv } },
+    })
+  } else write('wrangler.deploy.json', { name: 'web', env: { [environment]: main } })
   write('dist/server/wrangler.json', main)
   if (legacy) return
   const front = {
@@ -129,8 +153,11 @@ function writeCheckout(root, environment, { main: mainName, front: frontName, le
     routes,
     services: [{ binding: 'MAIN', service: main.name }],
   }
-  // 没有启用第三方登录：密钥名称的核对在 deploy-web.test.mjs 里测
-  writeFileSync(join(root, 'template.config.ts'), 'export default { auth: { oauth: [] } }\n')
+  // 默认没有启用第三方登录：密钥名称的各种写法在 deploy-web.test.mjs 里测
+  writeFileSync(
+    join(root, 'template.config.ts'),
+    `export default { auth: { oauth: ${JSON.stringify(oauth)} } }\n`,
+  )
   write('wrangler.front.jsonc', { name: 'web-front', env: { [environment]: front } })
   write('dist/front/wrangler.json', front)
 }
@@ -171,7 +198,7 @@ async function release(
   t,
   file,
   environment,
-  { owner, legacy = false, fail, interrupt, deny } = {},
+  { owner, legacy = false, fail, interrupt, deny, unresolved, oauth, secrets = [], kv = [] } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'release-workflow-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -179,7 +206,7 @@ async function release(
   for (const path of [root, temp, bin]) mkdirSync(path)
   const main = workerName('wrangler.jsonc', environment)
   const front = workerName('wrangler.front.jsonc', environment)
-  writeCheckout(root, environment, { main, front, legacy })
+  writeCheckout(root, environment, { main, front, legacy, unresolved, oauth })
   const state = join(dir, 'state.json')
   const outputs = join(dir, 'outputs')
   writeFileSync(
@@ -196,9 +223,12 @@ async function release(
       fail,
       interrupt,
       deny,
+      secrets,
+      kv,
     }),
   )
   const steps = join(dir, 'steps.log')
+  const writes = join(dir, 'writes.log')
   const network = join(dir, 'network.mjs')
   writeFileSync(network, FAKE_NETWORK)
   writeFileSync(join(bin, 'pnpm'), FAKE_PNPM)
@@ -211,8 +241,12 @@ async function release(
       return known[name]
     })
   const all = parse(readFileSync(join(ROOT, '.github/workflows', file), 'utf8')).jobs.deploy.steps
-  const from = all.findIndex((step) => step.name === FIRST)
+  // 从头跑时，起点是第一个拿到 Cloudflare 令牌的步骤：之前的步骤碰不到线上资源
+  const from = all.findIndex((step) =>
+    unresolved ? step.env?.CLOUDFLARE_API_TOKEN : step.name === FIRST,
+  )
   const to = all.findIndex((step) => step.name === LAST)
+  if (unresolved) assert.ok(from < all.findIndex((step) => step.name === FIRST))
   assert.ok(from >= 0 && to > from, `${file} 缺少「${FIRST}」或「${LAST}」`)
   const executed = () => readFileSync(steps, 'utf8').split('\n').filter(Boolean)
   /** 失败原因解除后重跑整个发布，线上状态沿用上一次留下的 */
@@ -224,6 +258,7 @@ async function release(
   const go = async () => {
     writeFileSync(steps, '')
     writeFileSync(outputs, '')
+    writeFileSync(writes, '')
     let output = ''
     for (const step of all.slice(from, to + 1)) {
       if (SKIPPED.test(step.name) || SKIPPED.test(step.run)) continue
@@ -239,6 +274,7 @@ async function release(
           NODE_OPTIONS: `--import ${network}`,
           STATE: state,
           STEPS: steps,
+          WRITES: writes,
           GITHUB_OUTPUT: outputs,
           RUNNER_TEMP: temp,
           GITHUB_WORKSPACE: root,
@@ -253,11 +289,19 @@ async function release(
       })
       output += result.output
       assert.doesNotMatch(result.output, /secret-/)
-      if (result.code) return { failedAt: step.name, steps: executed(), output, rerun }
+      if (result.code)
+        return {
+          failedAt: step.name,
+          steps: executed(),
+          writes: readFileSync(writes, 'utf8').split('\n').filter(Boolean),
+          output,
+          rerun,
+        }
     }
     return {
       failedAt: null,
       steps: executed(),
+      writes: readFileSync(writes, 'utf8').split('\n').filter(Boolean),
       output,
       firstRelease: readFileSync(outputs, 'utf8').includes('first_release=true'),
       owner: JSON.parse(readFileSync(state, 'utf8')).owner,
@@ -341,6 +385,41 @@ for (const [file, environment] of [
         assert.deepEqual(done.steps, [])
       }
       assert.match(denied.output, /Workers Routes Read/)
+    })
+    test('第三方登录缺密钥名称、主 Worker 不存在或名称读不到：没有任何写操作就停下', async (t) => {
+      const GOOGLE = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']
+      const { name } = parseJsonc(readFileSync(join(ROOT, 'apps/web/wrangler.jsonc'), 'utf8')).env[
+        environment
+      ]
+      const cache = {
+        id: 'd'.repeat(32),
+        title: name.replace(/web/, 'cache'),
+      }
+      const start = (options) => run(t, { unresolved: true, oauth: ['google'], ...options })
+      for (const kv of [[], [cache]])
+        for (const [options, reason] of [
+          [
+            { owner: 'front', secrets: GOOGLE.slice(0, 1) },
+            /缺少第三方登录的密钥 GOOGLE_CLIENT_SECRET/,
+          ],
+          [{}, /还不存在，没有第三方登录的密钥/],
+          [{ owner: 'front', secrets: GOOGLE, deny: '/secrets' }, /Workers Scripts Read/],
+        ]) {
+          // 生产不创建资源：缺资源时停在查找，资源齐全时停在核对
+          if (environment === 'production' && !kv.length) continue
+          const stopped = await start({ ...options, kv })
+          assert.match(stopped.output, reason)
+          assert.deepEqual([stopped.writes, stopped.steps], [[], []], stopped.output)
+        }
+      // 密钥齐全时同一条路会创建缺少的资源并走完，说明上面确实停在写之前
+      const done = await start({
+        owner: 'front',
+        secrets: GOOGLE,
+        kv: environment === 'staging' ? [] : [cache],
+      })
+      assert.equal(done.failedAt, null, done.output)
+      assert.equal(done.writes.length, environment === 'staging' ? 1 : 0)
+      assert.deepEqual(done.steps, ['migrate', 'jobs', 'web', 'front'])
     })
     test('接线：工作流里的公开地址、仓库配置里的域名与 MAIN 绑定互相一致', (t) => {
       const url = publicUrl(file)

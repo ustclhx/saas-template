@@ -3,19 +3,24 @@
 // - 与清单一致（features/marketing/prerender.ts 的 prerenderedAuthPages，生成用的同一份）：少一份、多一份都失败；带令牌的认证页面不能生成；
 // - 登录方式等于模板配置，人机验证的公开 key 等于所选环境的配置（构建产物 dist/server/wrangler.json 的 vars）；
 // - 写进页面的认证数据只有这几项，没有「上次使用」等因访客而异的内容；
-// - 生产构建的任何页面都不能有 Turnstile 官方测试 key。
+// - 生产构建的任何页面都不能有 Turnstile 官方测试 key；
+// - 产物的环境与这次的 CLOUDFLARE_ENV 相同。
 // 用法：node scripts/check-auth-html.mjs（Cloudflare 构建）或 node scripts/check-auth-html.mjs --node（自托管构建，不应有任何一份）。
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
-import { prerenderedAuthPages, prerenderRules } from '../src/features/marketing/prerender.ts'
+import {
+  AUTH_PATHS,
+  prerenderedAuthPages,
+  prerenderRules,
+  routePath,
+} from '../src/features/marketing/prerender.ts'
 
 /** 官方测试 key：https://developers.cloudflare.com/turnstile/troubleshooting/testing/ （2026-12-25 核对） */
 const TEST_SITE_KEY = /[123]x0{20}[A-F]{2}/
-const AUTH_PAGE = /(?:^|\/)(?:login|register|forgot-password)$/
-const TOKEN_PAGE = /(?:^|\/)(?:reset-password|verify-email|accept-invitation)$/
+const TOKEN_PATHS = ['/reset-password', '/verify-email', '/accept-invitation']
 
 /**
  * 水合数据里的认证选项（features/auth/options.ts 的 AuthUiOptions）；页面没有时返回 null，认不出时抛错。
@@ -65,10 +70,11 @@ export function checkAuthHtml(clientDir, config, { rules, siteKey, production = 
     const html = readFileSync(join(clientDir, file), 'utf8')
     if (production && TEST_SITE_KEY.test(html))
       problems.push(`${file}：正式环境的页面里有人机验证的官方测试 key`)
-    if (TOKEN_PAGE.test(page)) problems.push(`${file}：地址里带令牌的认证页面不能预渲染`)
+    const route = routePath(`/${page}`, locales)
+    if (TOKEN_PATHS.includes(route)) problems.push(`${file}：地址里带令牌的认证页面不能预渲染`)
     const options = authOptions(html)
     if (!listed.has(page)) {
-      if (options || AUTH_PAGE.test(page))
+      if (options || AUTH_PATHS.includes(route))
         problems.push(`${file}：不在登录类页面清单里，却生成了静态页`)
       continue
     }
@@ -87,6 +93,16 @@ export function checkAuthHtml(clientDir, config, { rules, siteKey, production = 
   return [...[...missing].map((page) => `${page}.html：在清单里，却没有生成`), ...problems]
 }
 
+/** 产物按哪个环境构建（`built`，来自产物自己）要与这次要求的（`wanted`，CLOUDFLARE_ENV）相同；相同时返回空数组 */
+export function environmentProblems(wanted, built) {
+  const name = (value) => value || '默认环境'
+  return name(wanted) === name(built)
+    ? []
+    : [
+        `产物是按 ${name(built)} 构建的，这次要的是 ${name(wanted)}：用同一个 CLOUDFLARE_ENV 重新构建`,
+      ]
+}
+
 if (isMain(import.meta.url)) {
   const webRoot = fileURLToPath(new URL('..', import.meta.url))
   const node = process.argv.includes('--node')
@@ -98,11 +114,14 @@ if (isMain(import.meta.url)) {
   const worker = node
     ? {}
     : JSON.parse(readFileSync(join(webRoot, 'dist/server/wrangler.json'), 'utf8'))
-  const problems = checkAuthHtml(clientDir, config, {
-    rules: prerenderRules(node ? 'node' : 'cloudflare'),
-    siteKey: worker.vars?.TURNSTILE_SITE_KEY,
-    production: worker.targetEnvironment === 'production',
-  })
+  const problems = [
+    ...(node ? [] : environmentProblems(process.env.CLOUDFLARE_ENV, worker.targetEnvironment)),
+    ...checkAuthHtml(clientDir, config, {
+      rules: prerenderRules(node ? 'node' : 'cloudflare'),
+      siteKey: worker.vars?.TURNSTILE_SITE_KEY,
+      production: worker.targetEnvironment === 'production',
+    }),
+  ]
   if (problems.length > 0) {
     console.error(
       [

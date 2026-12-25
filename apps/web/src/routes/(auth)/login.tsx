@@ -12,8 +12,9 @@ import {
 } from '../../features/auth/auth-layout.tsx'
 import { AUTH_EMAIL_EXPIRY } from '../../features/auth/email-expiry.ts'
 import { AUTH_ERROR_MESSAGES, authErrorMessage } from '../../features/auth/errors.ts'
-import { getAuthUiOptions } from '../../features/auth/options.functions.ts'
+import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
 import type { AuthUiOptions, LastLoginMethod } from '../../features/auth/options.ts'
+import { signInErrorURL } from '../../features/auth/session-end.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { TwoFactorSignIn } from '../../features/auth/two-factor-sign-in.tsx'
@@ -140,7 +141,7 @@ export const Route = createFileRoute('/(auth)/login')({
       error: optionalString(search.error),
       redirect: optionalString(search.redirect),
     }),
-  loader: ({ location }) => getAuthUiOptions({ data: location.publicHref }),
+  loader: loadAuthUiOptions,
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: LoginPage,
 })
@@ -542,7 +543,7 @@ function MagicLinkSignIn({ siteKey }: { siteKey: string | null }) {
         authClient().signIn.magicLink({
           email: value.email,
           callbackURL: signInCallbackURL(),
-          errorCallbackURL: '/login',
+          errorCallbackURL: signInErrorURL(),
           fetchOptions: { headers },
         }),
       )
@@ -582,7 +583,7 @@ function OAuthButton({
     const { data, error } = await authClient().signIn.social({
       provider,
       callbackURL: signInCallbackURL(),
-      errorCallbackURL: '/login',
+      errorCallbackURL: signInErrorURL(),
     })
     if (data?.url) {
       window.location.assign(data.url)

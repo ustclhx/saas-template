@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { defineTemplateConfig } from '@saas/config'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PrerenderRules } from '../src/features/marketing/prerender.ts'
-import { authOptions, checkAuthHtml } from './check-auth-html.mjs'
+import { authOptions, checkAuthHtml, environmentProblems } from './check-auth-html.mjs'
 
 const KEY = '0x4AAAAAAAexample'
 const TEST_KEY = '1x00000000000000000000AA'
@@ -86,6 +86,24 @@ describe('预渲染登录类页面的产物检查', () => {
     expect(check(elsewhere, { production: true })).toMatch(/^blog\/a\.html：.*测试 key$/)
   })
 
+  it('公开文章的末段与登录类页面同名：两种构建都通过', () => {
+    const articles = Object.fromEntries(
+      ['guides/login', 'zh/guides/register', 'guides/reset-password', 'blog/verify-email'].map(
+        (path) => [`${path}.html`, '<h1>How to</h1>'],
+      ),
+    )
+    expect(check({ ...pages(), ...articles }, { production: true })).toBe('')
+    expect(check(articles, { rules: { ...rules, authPages: [] }, siteKey: undefined })).toBe('')
+  })
+
+  it('产物的环境与这次要求的不同就报出', () => {
+    expect(environmentProblems('production', 'production')).toEqual([])
+    expect(environmentProblems(undefined, undefined)).toEqual([])
+    expect(environmentProblems('production', 'staging').join()).toContain('按 staging 构建')
+    expect(environmentProblems(undefined, 'staging')).toHaveLength(1)
+    expect(environmentProblems('production', undefined)).toHaveLength(1)
+  })
+
   it('配置里没有 key 时说明原因', () => {
     expect(check(pages(), { siteKey: undefined })).toContain('没有 TURNSTILE_SITE_KEY')
   })
@@ -96,9 +114,11 @@ describe('预渲染登录类页面的产物检查', () => {
     expect(check({ ...pages(), 'east/login.html': page() })).toMatch(/^east\/login\.html：不在/)
     expect(check({ ...pages(), 'east/signin.html': page() })).toMatch(/^east\/signin\.html：不在/)
     expect(check({ ...pages(), 'reset-password.html': '<h1>x</h1>' })).toContain('带令牌')
+    expect(check({ ...pages(), 'zh/verify-email.html': '<h1>x</h1>' })).toContain('带令牌')
     const none = { rules: { ...rules, authPages: [] } }
     expect(check({}, none)).toBe('')
     expect(check({ 'login.html': page() }, none)).toMatch(/^login\.html：不在/)
+    expect(check({ 'zh/login.html': '<h1>x</h1>' }, none)).toMatch(/^zh\/login\.html：不在/)
     const own = { rules: { ...rules, authPages: ['/login', '/east/login'] } }
     expect(check({ 'login.html': page(), 'east/login.html': page() }, own)).toBe('')
   })
