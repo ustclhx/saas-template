@@ -14,7 +14,14 @@ import {
   startChat,
   workspace,
 } from './agents/helpers.ts'
-import { ASYNC, PARTIAL, PAUSE_THEN_TOOL, SECOND_STEP, SUBMITTED } from './agents/model.ts'
+import {
+  ASYNC,
+  MULTI_STEP,
+  PARTIAL,
+  PAUSE_THEN_TOOL,
+  SECOND_STEP,
+  SUBMITTED,
+} from './agents/model.ts'
 import { fixtureDb, hydrated, message, refuseDatabaseConnections } from './fixtures.ts'
 
 // 写回对话前重新核对空间成员资格，不通过就关闭连接。
@@ -170,6 +177,45 @@ for (const [name, revoke] of Object.entries(CASES))
       }
     }
   })
+
+test('a conversation reuses its database connections and releases them when idle', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const sql = fixtureDb()
+  const fixture = await modelFixture(sql)
+  // 含站点请求短暂占用的连接，不含本用例自己的这一条
+  const connections = async () => {
+    const [row] = await sql<{ count: number }[]>`select count(*)::int as count from pg_stat_activity
+      where datname = current_database() and usename = current_user and pid <> pg_backend_pid()`
+    return row?.count ?? 0
+  }
+  try {
+    const { slug } = await newUser(page)
+    await fixture.enable(await workspace(sql, slug), 100)
+    const id = await startChat(page, slug, fixture.modelId)
+    const offset = (await stat(serverLog)).size
+    const ends = async () =>
+      (await serverEvents(offset, id)).filter(({ event }) => event === 'agents.turn.end').length
+    let peak = 0
+    for (let turn = 1; turn <= 5; turn++) {
+      await send(page, MULTI_STEP)
+      await expect.poll(ends, { timeout: 30_000 }).toBe(turn)
+      peak = Math.max(peak, await connections())
+      await expect(sendButton(page)).toBeVisible()
+    }
+    // 一个对话最多 5 条（createDb 的上限），其余是站点请求；每次查库都新开连接时 5 轮会超过 30 条
+    expect(peak).toBeLessThanOrEqual(12)
+    // 页面仍打开，对话空闲后不留数据库连接
+    await expect.poll(connections, { timeout: 30_000 }).toBe(0)
+  } finally {
+    try {
+      await fixture.disable()
+    } finally {
+      await sql.end()
+    }
+  }
+})
 
 test('an active member reconnects after the membership check could not reach the database', async ({
   page,

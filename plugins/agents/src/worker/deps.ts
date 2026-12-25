@@ -6,7 +6,7 @@ import type { AgentTurnDeps } from './runner.ts'
 import { createSpikeModel } from './spike-model.ts'
 
 // Durable Object 内的依赖装配（openspec add-ai-agents 任务 4.3）。实例不在 web 的请求运行时中，
-// 按每次调用从绑定创建数据库客户端与限流器；不放模块级变量（决策 11）。
+// 由实例从绑定创建一次并放在实例字段；不放模块级变量（决策 11）。
 
 /** 实例用到的绑定与变量（web wrangler 中已声明，类型见 apps/web/src/env.d.ts） */
 export interface AgentEnv extends TextModelEnv {
@@ -19,11 +19,18 @@ export interface AgentEnv extends TextModelEnv {
   readonly AGENTS_SCRIPTED_MODEL?: string
 }
 
+/**
+ * 空闲多少秒后断开数据库连接。实例在事件之间不回收连接，打开的连接会占用数据库连接数并让实例最长
+ * 15 分钟不能休眠；取值小于休眠前的 10 秒空闲
+ * （https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/ ，2026-12-25 核对）。
+ */
+const DB_IDLE_TIMEOUT_SECONDS = 5
+
 export function createAgentTurnDeps(
   env: AgentEnv,
   captureError: AgentTurnDeps['captureError'],
 ): AgentTurnDeps {
-  const db = createCloudflareDatabase(env).business()
+  const db = createCloudflareDatabase(env, { idle_timeout: DB_IDLE_TIMEOUT_SECONDS }).business()
   const modelEnv: TextModelEnv = {
     ...env,
     // 与 web 运行时一致：Cloudflare 默认经 AI Gateway 出站
