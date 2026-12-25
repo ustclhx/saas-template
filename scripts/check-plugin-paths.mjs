@@ -4,21 +4,22 @@
 // 插件地址由 plugins/*/routes 的文件名推出，去掉与核心路由共有的部分（/app/$slug、/api 等），不另抄清单；
 // 停用的插件同样检查。注释也算：源码映射（.map）会把注释原样带进产物。只在 Worker 入口里判断、没有路由文件的地址推不出来，不在检查范围。
 //
+// 只在模板仓库检查：守的是模板交付的核心代码。衍生项目写自己启用的插件的地址没有害处，直接通过；基线文件也不交付给它们。
+//
 // 存量记在 check-plugin-paths.baseline.json（文件 → 插件地址 → 次数），只许减少：
 //   node scripts/check-plugin-paths.mjs --shrink-baseline   把基线收到当前存量（不会放大）
-//   node scripts/check-plugin-paths.mjs --freeze-baseline   首次采用（还没有基线文件）时按当前存量写基线；已有基线时拒绝
 //   node scripts/check-plugin-paths.mjs --base <提交>        合并前对照目标提交的基线，逐项不得变大
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import * as ts from 'typescript/unstable/ast'
 import { parseFiles } from './check-deps.mjs'
-import { compare, countByText, grownEntries } from './check-test-copy.mjs'
+import { compare, grownEntries } from './check-test-copy.mjs'
 import { isMain } from './lib/is-main.mjs'
+import { isDerived } from './lib/template-repo.mjs'
 import { loadPluginManifests, REPO_ROOT } from './plugins/plugins.mjs'
 import { coreRoutePaths, pluginRoutePaths } from './plugins/route-paths.mjs'
 
-const SCRIPT = 'scripts/check-plugin-paths.mjs'
 const BASELINE = 'scripts/check-plugin-paths.baseline.json'
 const DESCRIPTION =
   '核心代码写死插件地址的存量（文件 → 插件地址 → 次数）；只许减少：修掉后运行 node scripts/check-plugin-paths.mjs --shrink-baseline。新代码一处也不许有。'
@@ -168,7 +169,7 @@ export function advice({ file, line, text, plugin }) {
 
 function readBaseline(root) {
   const path = join(root, BASELINE)
-  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).files : undefined
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).files : {}
 }
 
 const writeBaseline = (root, files) =>
@@ -177,7 +178,7 @@ const writeBaseline = (root, files) =>
     `${JSON.stringify({ description: DESCRIPTION, files }, null, 2)}\n`,
   )
 
-/** 目标提交的基线；目标还没有本检查（首次采用）时返回 null */
+/** 目标提交的基线；引入本检查的合并请求，目标上还没有基线，返回 null */
 function baselineAt(root, ref) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
   try {
@@ -185,34 +186,26 @@ function baselineAt(root, ref) {
   } catch {
     throw new Error(`读不到目标提交 ${ref}：请确认 checkout 拉取了完整历史（fetch-depth: 0）`)
   }
-  const files = git('ls-tree', '--name-only', ref, '--', SCRIPT, BASELINE).split('\n')
-  if (files.includes(BASELINE)) return JSON.parse(git('show', `${ref}:${BASELINE}`)).files
-  return files.includes(SCRIPT) ? {} : null
+  if (!git('ls-tree', '--name-only', ref, '--', BASELINE)) return null
+  return JSON.parse(git('show', `${ref}:${BASELINE}`)).files
 }
 
-/** 返回要报出的问题；空数组即通过 */
+/** 返回要报出的问题；空数组即通过。衍生项目一律通过 */
 export async function run(root, args = []) {
+  if (isDerived(root)) return []
   const frozen = readBaseline(root)
   const base = args.indexOf('--base')
   if (base !== -1) {
     const limit = baselineAt(root, args[base + 1] ?? '')
     if (!limit) return []
-    return grownEntries(frozen ?? {}, limit).map(
+    return grownEntries(frozen, limit).map(
       ({ file, text, before, count }) =>
         `${BASELINE}：${file} 的 ${text} 记了 ${count} 处，超过目标提交的 ${before} 处。基线只许减少，新写的地址按检查报错里的办法改。`,
     )
   }
   const hits = await scan(root)
-  if (args.includes('--freeze-baseline')) {
-    if (frozen)
-      throw new Error(
-        `${BASELINE} 已存在：冻结只在首次采用时用一次，修掉的用 --shrink-baseline 收紧`,
-      )
-    writeBaseline(root, countByText(hits))
-    return []
-  }
-  const { over, stale, counts } = compare(hits, frozen ?? {})
-  if (args.includes('--shrink-baseline') && frozen) {
+  const { over, stale, counts } = compare(hits, frozen)
+  if (args.includes('--shrink-baseline')) {
     const files = {}
     for (const [file, paths] of Object.entries(frozen))
       for (const [path, count] of Object.entries(paths)) {
@@ -222,7 +215,7 @@ export async function run(root, args = []) {
     writeBaseline(root, files)
   } else if (stale.length)
     console.log(
-      `插件地址基线里有 ${stale.length} 项已经修掉，可运行 node ${SCRIPT} --shrink-baseline 收紧。`,
+      `插件地址基线里有 ${stale.length} 项已经修掉，可运行 node scripts/check-plugin-paths.mjs --shrink-baseline 收紧。`,
     )
   return over.map(advice)
 }
@@ -232,6 +225,7 @@ if (isMain(import.meta.url)) {
     const problems = await run(REPO_ROOT, process.argv.slice(2))
     for (const problem of problems) console.error(problem)
     if (problems.length) process.exitCode = 1
+    else if (isDerived(REPO_ROOT)) console.log('插件地址检查只在模板仓库运行，本项目跳过')
     else console.log('核心代码未新增写死的插件地址')
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)

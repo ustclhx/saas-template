@@ -103,7 +103,7 @@ test('报错写清哪一行、哪个插件和怎么改', () => {
   )
 })
 
-test('只扫核心源码；存量只许减少，首次采用可冻结', async () => {
+test('只扫核心源码；存量只许减少；衍生项目直接通过', async () => {
   const root = mkdtempSync(join(tmpdir(), 'plugin-paths-'))
   const write = (file, text) => {
     mkdirSync(dirname(join(root, file)), { recursive: true })
@@ -124,7 +124,6 @@ test('只扫核心源码；存量只许减少，首次采用可冻结', async ()
     )
     write('plugins/demo/routes/gallery/index.tsx', "const own = '/gallery'")
     write('apps/web/src/routes/index.tsx', '')
-    write('scripts/package.json', '{}')
     write('apps/web/src/a.test.ts', "x('/gallery')")
     write('apps/web/src/plugins.gen.ts', "x('/gallery')")
     write('apps/web/src/fixture.node.ts', "import { it } from 'vitest'\nit('/gallery')")
@@ -135,23 +134,31 @@ test('只扫核心源码；存量只许减少，首次采用可冻结', async ()
 
     write('packages/ui/src/c.ts', "x('/gallery')")
     assert.equal((await run(root)).length, 1)
-    await run(root, ['--freeze-baseline'])
-    assert.deepEqual(baseline(), { 'packages/ui/src/c.ts': { '/gallery': 1 } })
+    const freeze = (count) =>
+      write(
+        'scripts/check-plugin-paths.baseline.json',
+        JSON.stringify({ files: { 'packages/ui/src/c.ts': { '/gallery': count } } }),
+      )
+    freeze(1)
     assert.deepEqual(await run(root), [])
-    await assert.rejects(run(root, ['--freeze-baseline']), /已存在/)
-    // 目标提交还没有这项检查：首次采用放行
+    // 引入检查的合并请求：目标提交还没有基线
     assert.deepEqual(await run(root, ['--base', before]), [])
 
-    write('scripts/check-plugin-paths.mjs', '')
     const frozen = commit()
     write('packages/ui/src/c.ts', "x('/gallery')\nx('/gallery/a')")
     assert.equal((await run(root)).length, 2)
-    write(
-      'scripts/check-plugin-paths.baseline.json',
-      JSON.stringify({ files: { 'packages/ui/src/c.ts': { '/gallery': 2 } } }),
-    )
+    freeze(2)
     assert.match((await run(root, ['--base', frozen]))[0], /记了 2 处，超过目标提交的 1 处/)
     await assert.rejects(run(root, ['--base', 'missing']), /读不到目标提交/)
+
+    // 衍生项目：同样的代码直接通过，--base 也放行；模板误带 .template-base.json 时照查
+    freeze(0)
+    write('.template-base.json', '{}')
+    assert.deepEqual(await run(root), [])
+    assert.deepEqual(await run(root, ['--base', 'missing']), [])
+    write('scripts/template-release.mjs', '')
+    assert.equal((await run(root)).length, 2)
+    freeze(1)
 
     write('packages/ui/src/c.ts', '')
     await run(root, ['--shrink-baseline'])

@@ -121,7 +121,7 @@ jobs:
             exit 0
           fi
           node scripts/check-test-copy.mjs --base "$COPY_BASE"
-      # 核心代码写死插件地址的存量基线同样只许减少；目标还没有这项检查（首次采用）时放行
+      # 核心代码写死插件地址的存量基线同样只许减少；只在模板仓库核对，衍生项目直接通过
       - name: Plugin path baseline must not grow
         if: needs.changes.outputs.mode != 'docs'
         env:
