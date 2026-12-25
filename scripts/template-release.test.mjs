@@ -972,6 +972,18 @@ test('migration headings contain only the migration tag', () => {
   assert.ok(parsed.errors.some((error) => error.includes('migration heading')))
 })
 
+test('draft reports binding changes in the front Worker configuration', (t) => {
+  const { cwd } = repo(t)
+  put(
+    cwd,
+    'apps/web/wrangler.front.jsonc',
+    '{"name":"fixture-front","services":[{"binding":"MAIN","service":"fixture-web"}]}\n',
+  )
+  commit(cwd)
+  const output = succeeds(cli(cwd, 'draft', '--version', '0.3.0'))
+  assert.match(output, /apps\/web\/wrangler\.front\.jsonc.*\n?.*MAIN/)
+})
+
 test('draft reports Rate Limiting binding names without treating resource names as bindings', (t) => {
   const { cwd } = repo(t)
   put(

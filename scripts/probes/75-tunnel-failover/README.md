@@ -12,7 +12,7 @@
 ## 前置条件
 
 - 本机 compose（项目名 `saas-template`）已按 `docs/runbooks/hyperdrive-tunnel.md` 第一节启动：`saas-template-pg` 与两个 cloudflared 副本 `saas-template-cloudflared-1` / `-2` 都在运行，且各注册了 2 条连接。
-- `curl -s https://web-staging.saas-jobs.workers.dev/api/health` 返回 200、`db.status = up`。
+- `curl -s https://staging-app.ezarouter.cc/api/health` 返回 200、`db.status = up`。
 - Node ≥ 22（使用内置 `fetch`）、本机 `docker` CLI 可用。脚本不调用 wrangler，也不需要 Cloudflare 凭据。
 - 运行期间不要有其他人依赖 staging：脚本会让 staging 的数据库访问中断数十秒。
 
@@ -81,7 +81,7 @@ docker start saas-template-cloudflared-1 saas-template-cloudflared-2
 docker logs --since 5m saas-template-cloudflared-1 2>&1 | grep "Registered tunnel connection"   # 期望 2 条
 docker logs --since 5m saas-template-cloudflared-2 2>&1 | grep "Registered tunnel connection"
 pnpm --dir apps/web exec wrangler tunnel info saas-template-local    # Status: healthy
-curl -s https://web-staging.saas-jobs.workers.dev/api/health         # 200，db.status = up
+curl -s https://staging-app.ezarouter.cc/api/health         # 200，db.status = up
 ```
 
 不要用 `docker compose ... up` 恢复：在没有 `infra/local/.env` 的 worktree 中执行会以空的 `TUNNEL_TOKEN` 重建容器。`docker start` 复用原容器及其环境变量。

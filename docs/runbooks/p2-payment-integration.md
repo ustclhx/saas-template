@@ -91,7 +91,7 @@ Stripe 账号应选择专用 sandbox / 测试模式，密钥、事件 destinatio
 <!-- staging-only:start -->
 带预发的项目填预发地址：
 
-`https://web-staging.saas-jobs.workers.dev/api/billing/webhooks/stripe`
+`https://<预发域名>/api/billing/webhooks/stripe`
 <!-- staging-only:end -->
 
 选择当前账号的 **snapshot** 事件，API 版本必须为代码锁定的 `2026-09-30.endive`（SDK `stripe@23.0.0`）。当前既有 endpoint 配置已通过 API 核对，CLI 触发后 Neon 记录的实际事件版本也是 `2026-09-30.endive`；这不是控制台选版操作证据。新环境不可选时记录界面/版本差异并交 supervisor 处理，不直接改代码锁定或升级全账号。SDK 请求版本不等于 destination 版本；代码对收到的 `event.api_version` 严格相等校验，版本不匹配会 500，且可能在登记前失败。
@@ -125,7 +125,7 @@ charge.dispute.created
 <!-- staging-only:start -->
 带预发的项目填预发地址：
 
-`https://web-staging.saas-jobs.workers.dev/api/billing/webhooks/paypal`
+`https://<预发域名>/api/billing/webhooks/paypal`
 <!-- staging-only:end -->
 
 保存该 URL 的 Webhook ID，并选择代码支持的事件：
@@ -217,7 +217,7 @@ seed 会 upsert 示例套餐，不能当成不会覆盖配置的只读操作。�
 当前线上 Worker 已连接 Neon，使用同一受保护文件中的 readonly 直连配置执行 staging 用例；以后变更绑定时仍需核对线上 Worker 与只读查询指向同一目标库：
 
 ```sh
-STAGING_URL=https://web-staging.saas-jobs.workers.dev \
+STAGING_URL=https://<预发域名> \
   STAGING_READONLY_DATABASE_URL="$NEON_READONLY_URL" \
   pnpm --filter @saas/web test:e2e:stripe
 ```

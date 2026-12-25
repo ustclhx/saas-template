@@ -54,7 +54,7 @@ neonctl projects create --org-id <NEON_ORG_ID> --name saas-production \
 <!-- template-only:start -->
 ## 1a. 生产域名（任务 1.2，2026-10-15）
 
-- 用户选定 production web 域名 **`app.ezarouter.cc`**；staging 保持 `web-staging.saas-jobs.workers.dev`，不绑定自定义域名。
+- 用户选定 production web 域名 **`app.ezarouter.cc`**；staging 当时保持 workers.dev，现在改用固定自定义域名 `staging-app.ezarouter.cc`（见 `docs/07-infrastructure.md` §3）。
 - Zone `ezarouter.cc`（`<CF_ZONE_ID>`）在本 Cloudflare 账号 `<CF_ACCOUNT_ID>` 下，`active`，Free Website 计划；NS 为 Cloudflare（`<分配的 NS>`）。apex 已在使用（Cloudflare 代理），不改动 apex 及其他记录。
 - `app.ezarouter.cc` 公共 DNS（DoH `cloudflare-dns.com`）查询 A/AAAA/CNAME 均为 NXDOMAIN，未被占用。本机经代理的普通 `dig` 返回 `198.18.x.x`（fake-ip），不能作为依据。
 - 绑定方式：前置 Worker（`apps/web/wrangler.front.jsonc`）`env.production` 的 Workers 自定义域名（`routes` 中 `custom_domain: true`），由 Cloudflare 自动建 DNS 记录与证书。在流水线等非交互环境里部署时，wrangler 会直接覆盖同名 DNS 记录；发布脚本先只读核对，有同名记录就停止。

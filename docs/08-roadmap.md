@@ -41,7 +41,7 @@
 
 各阶段之间与阶段内部的并行拆分见 [09-parallel-plan.md](./09-parallel-plan.md)。
 
-**基础设施节奏**（`docs/07` §0）：阶段二的模板生产与自托管能力已完成验收，演示实例于 2026-10-18 拆除；本地开发继续使用各 worktree 的隔离 Docker PG 数据库，线上 staging 使用 Neon Launch 并部署到 `*.workers.dev`。派生项目保留 **Cloudflare 生产使用 Neon 付费档、不自建 PG** 的路径（2026-10-15 用户决定，原「生产服务器 PG + cloudflared + Workers VPC」方案作废）；**自托管形态使用 Compose 内的 PG**，其备份/PITR/副本由 `add-selfhost-*` 交付。
+**基础设施节奏**（`docs/07` §0）：阶段二的模板生产与自托管能力已完成验收，演示实例于 2026-10-18 拆除；本地开发继续使用各 worktree 的隔离 Docker PG 数据库，线上 staging 使用 Neon Launch，固定地址为 `staging-app.ezarouter.cc`。派生项目保留 **Cloudflare 生产使用 Neon 付费档、不自建 PG** 的路径（2026-10-15 用户决定，原「生产服务器 PG + cloudflared + Workers VPC」方案作废）；**自托管形态使用 Compose 内的 PG**，其备份/PITR/副本由 `add-selfhost-*` 交付。
 
 ## Phase 0 · 脚手架与基础设施验证（技术风险最高，优先做）
 
@@ -140,7 +140,7 @@
 
 - [x] Neon 生产项目：独立项目与付费计划、PG 17、受限 `migrator` / `app` / `readonly` 角色（沿用 [staging-neon runbook](./runbooks/staging-neon.md) §1–2），确认计划的 PITR 保留窗口
 - [x] Cloudflare production 环境：web / jobs 的 `env.production`（Hyperdrive 缓存/非缓存、KV、Queues、Workflows、R2）与 Wrangler secrets
-- [x] 域名：production 选定 `app.ezarouter.cc`（2026-10-15，绑定在首次部署时完成），staging 保持 workers.dev
+- [x] 域名：production 选定 `app.ezarouter.cc`（2026-10-15，绑定在首次部署时完成），staging 当时保持 workers.dev，现为 `staging-app.ezarouter.cc`
 - [x] 备份：Neon PITR + 每日逻辑备份到独立对象存储（R2 Bucket Lock 或非 Cloudflare 存储）；恢复演练用 Neon 时间点分支 + 校验脚本，写 `docs/runbooks/restore.md` 并记录 RTO/RPO
 - [x] 发布流水线：GitHub `production` environment 的 Neon 直连迁移凭据；tag 触发 生产迁移 → jobs → web → `/api/health` 完整 SHA → 冒烟
 - 移交派生项目（原 5.1，非模板验收任务）：保留健康探测基线；按真实用户地域执行 Hyperdrive → Neon 区域与 Smart Placement / 显式放置对比，方法见 [07 §8](./07-infrastructure.md#8-延迟基线phase-0-实测-742026-10-03)。

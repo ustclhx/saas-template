@@ -130,7 +130,7 @@ export function inferParams(project, commit, overrides = []) {
   } catch {
     /* 缺失或非 JSON 的包信息由 --param 补齐。 */
   }
-  const wranglers = files.filter((path) => /(?:^|\/)wrangler\.jsonc?$/.test(path))
+  const wranglers = files.filter((path) => /(?:^|\/)wrangler(?:\.front)?\.jsonc?$/.test(path))
   for (const path of wranglers) {
     const text = read(path)
     // staging 的 APP_URL 不等于项目域名，只从 production 段读取；没有该段时读全文（旧项目两者相同）。
@@ -138,8 +138,11 @@ export function inferParams(project, commit, overrides = []) {
     const appUrl = text
       .slice(Math.max(production, 0))
       .match(/["']?APP_URL["']?\s*:\s*["'](https:\/\/[^"']+)["']/)?.[1]
-    const route = text.match(/["']pattern["']\s*:\s*["']([^"']+)["']/)?.[1]
-    if (appUrl || route) {
+    // 域名在前置配置里（旧项目在主 Worker 里）；生成器的占位域名不算
+    const route = [
+      ...text.slice(Math.max(production, 0)).matchAll(/["']pattern["']\s*:\s*["']([^"']+)["']/g),
+    ].find(([, host]) => !host.endsWith('.invalid'))?.[1]
+    if (appUrl || (route && !params.domain)) {
       try {
         put('domain', new URL(appUrl ?? `https://${route.replace(/\/.*$/, '')}`).origin, path)
       } catch {

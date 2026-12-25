@@ -41,7 +41,7 @@ export const targetRef = 'refs/template-sync/target'
 const rawBaseRef = 'refs/template-sync/raw-base'
 
 // 固定身份与时间，使同一对副本得到相同的临时提交，便于复现报告。
-const identity = {
+export const identity = {
   GIT_AUTHOR_NAME: 'template-sync',
   GIT_AUTHOR_EMAIL: 'template-sync@localhost',
   GIT_COMMITTER_NAME: 'template-sync',
@@ -143,7 +143,12 @@ export function templateChanges(project) {
     const status = fields[index++]
     if (!status) break
     if (status[0] === 'R' || status[0] === 'C') {
-      changes.push({ status: status[0], from: fields[index], path: fields[index + 1] })
+      const [from, path] = [fields[index], fields[index + 1]]
+      // 改名涉及项目自有文件时拆成新增与删除：新文件照常交付，旧文件按删除处理
+      if (projectOwnedPaths.has(from) || projectOwnedPaths.has(path)) {
+        changes.push({ status: 'A', path })
+        if (status[0] === 'R') changes.push({ status: 'D', path: from })
+      } else changes.push({ status: status[0], from, path })
       index += 2
     } else {
       changes.push({ status: status[0], path: fields[index] })
@@ -205,6 +210,13 @@ export function applyTemplateChanges(project, changes) {
   for (const change of changes) {
     // 删除不自动执行：模板不再交付的文件可能仍被项目使用，只在报告中提示。
     if (change.status === 'D') continue
+    // 项目已有同名的自有文件（自己先写了，或早前同步交付过）：保留项目的内容
+    if (
+      change.status === 'A' &&
+      projectOwnedPaths.has(change.path) &&
+      blob(project, 'HEAD', change.path) !== null
+    )
+      continue
     const source = change.from ?? change.path
     const current = change.status === 'A' ? null : blob(project, 'HEAD', source)
     if (change.status !== 'A' && current === null) {

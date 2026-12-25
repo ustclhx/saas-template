@@ -9,6 +9,13 @@ import { postprocessProject } from './create-project.mjs'
 import { isMain } from './lib/is-main.mjs'
 import { readBaseRecord, serializeBaseRecord } from './template-base.mjs'
 import { compareVersions, listReleases } from './template-release.mjs'
+import {
+  applyFront,
+  FRONT_CONFIG,
+  MAIN_CONFIG,
+  planFront,
+  retireOldGate,
+} from './template-sync/front.mjs'
 import { cloneTemplate, generateAt, resolveCommit } from './template-sync/generate.mjs'
 import { git, gitRaw } from './template-sync/git.mjs'
 import { inferCommand } from './template-sync/infer.mjs'
@@ -504,6 +511,15 @@ export async function runSync(options) {
     }
 
     report.retained = retainedDeletions(project, changes)
+    /** 首次引入前置 Worker 时要搬的域名等；配置读不懂就在建分支之前停下 */
+    let front = null
+    try {
+      front = resumed ? null : planFront(project)
+    } catch (error) {
+      throw new PreflightError(
+        `无法把域名从 ${MAIN_CONFIG} 搬到 ${FRONT_CONFIG}：${error.message}；请先修正项目的配置`,
+      )
+    }
     if (!resumed) {
       if (!onBranch) {
         git(project, ['switch', '--quiet', '--create', branch])
@@ -517,7 +533,25 @@ export async function runSync(options) {
         roundKey(branch),
         git(project, ['rev-parse', 'HEAD']),
       ])
-      Object.assign(report, applyTemplateChanges(project, changes))
+      const added = []
+      if (front) {
+        applyFront(project, front)
+        added.push(...front.notes)
+      }
+      Object.assign(
+        report,
+        applyTemplateChanges(
+          project,
+          // 项目自己的前置配置已就地补好，不再套用模板的新增
+          changes.filter(({ path }) => !(front?.ownFront && path === FRONT_CONFIG)),
+        ),
+      )
+      const gate = retireOldGate(project)
+      if (gate.conflict) report.conflicts.push(gate.conflict)
+      if (gate.note) added.push(gate.note)
+      for (const note of added) log(note)
+      notes.push(...added)
+      report.retained = report.retained.filter(({ path }) => path !== gate.path)
       git(project, ['config', '--local', syncKey, syncRange])
       if (report.conflicts.length) {
         report.checks.push({

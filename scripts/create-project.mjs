@@ -104,6 +104,7 @@ const templateOnly = new Set([
   'scripts/deploy/resources.test.mjs',
   'scripts/template-base.test.mjs',
   'scripts/template-sync.test.mjs',
+  'scripts/template-sync/front.test.mjs',
   'scripts/template-sync/infer.test.mjs',
   'scripts/template-sync/migrations.test.mjs',
   'scripts/template-release.mjs',
@@ -130,6 +131,26 @@ const stagingOnly = new Set([
   'docs/runbooks/p2-staging-preparation.md',
 ])
 const stagingOnlyDirectories = ['scripts/staging', 'apps/web/e2e/staging']
+// 自托管不带：Cloudflare 发布与 Neon 备份工作流（避免要求另一目标的凭据），
+// 以及前置 Worker 的源码、配置、检查和本机启动脚本（Node 进程自己就是公开入口）。
+const cloudflareOnly = [
+  '.github/workflows/deploy-staging.yml',
+  '.github/workflows/deploy-production.yml',
+  '.github/workflows/backup-production.yml',
+  'apps/web/wrangler.front.jsonc',
+  'apps/web/vitest.front.config.ts',
+  'apps/web/src/front',
+  'apps/web/test/front',
+  'apps/web/scripts/build-front.ts',
+  'apps/web/scripts/build-front.test.ts',
+  'apps/web/scripts/local-site.ts',
+  'apps/web/scripts/local-worker.mjs',
+  'scripts/production/check-front-worker.mjs',
+  'scripts/production/check-front-worker.test.mjs',
+]
+/** 自托管副本的 web 里依赖前置的命令；CI 里调用它们的步骤一并去掉（check:links 要先有运行中的站点） */
+const frontScripts = ['preview:front', 'test:front']
+const frontSteps = ['check:links', 'test:front']
 // 业务单测和类型检查直接依赖的本地夹具，保留其传递依赖；远程验收入口不交付。
 const acceptanceFixtures = new Set([
   'accounts.ts',
@@ -169,11 +190,11 @@ function dropYamlBlock(lines, start) {
 }
 
 // 去掉调用模板专用脚本的步骤；Nightly 整个 create-project-verify job 只跑该脚本，一并去掉。
-export function projectWorkflow(text, path) {
+// 自托管副本再去掉要用前置 Worker 的步骤。
+export function projectWorkflow(text, path, options) {
   const lines = text.split('\n')
-  const invokes = new RegExp(
-    `\\bpnpm (?:run )?(?:${templateOnlyScripts.map((s) => s.replaceAll(':', '\\:')).join('|')})(?![\\w:-])`,
-  )
+  const dropped = [...templateOnlyScripts, ...(options?.target === 'selfhost' ? frontSteps : [])]
+  const invokes = new RegExp(`\\bpnpm (?:run |--filter \\S+ )?(?:${dropped.join('|')})(?![\\w:-])`)
   if (path === '.github/workflows/nightly.yml') {
     const job = lines.findIndex((line) => /^ {2}create-project-verify:\s*$/.test(line))
     if (job !== -1) dropYamlBlock(lines, job)
@@ -200,7 +221,8 @@ export function projectWorkflow(text, path) {
 
 export function projectText(text, path, options) {
   if (path === '.gitignore') return text.replaceAll(`/${templateOnlyDirectories[0]}/\n`, '')
-  if (/^\.github\/(?:workflows|actions)\/.+\.ya?ml$/.test(path)) return projectWorkflow(text, path)
+  if (/^\.github\/(?:workflows|actions)\/.+\.ya?ml$/.test(path))
+    return projectWorkflow(text, path, options)
   if (!path.endsWith('.md')) return text
   if (path === 'docs/create-project.md')
     text = text.replace(
@@ -209,7 +231,7 @@ export function projectText(text, path, options) {
     )
   text = text.replace(/^\| `pnpm test:create-project(?::verify)?`.*\n/gm, '')
   // 标记必须成对且不嵌套：嵌套时非贪婪匹配会在内层结束处截断，外层剩余内容与孤立结束标记漏进副本
-  for (const marker of ['template-only', 'staging-only']) {
+  for (const marker of ['template-only', 'staging-only', 'cloudflare-only']) {
     let depth = 0
     for (const [, kind] of text.matchAll(new RegExp(`<!-- ${marker}:(start|end) -->`, 'g'))) {
       depth += kind === 'start' ? 1 : -1
@@ -219,11 +241,16 @@ export function projectText(text, path, options) {
     if (depth !== 0) throw new Error(`${path}：${marker} 标记不成对，补上缺的 start / end`)
   }
   text = text.replace(/<!-- template-only:start -->[\s\S]*?<!-- template-only:end -->\n?/g, '')
-  // staging-only：只适用于带预发项目的段落；不带预发的副本整段删除，带预发的副本只去掉标记
-  text =
-    options.staging === 'off'
-      ? text.replace(/<!-- staging-only:start -->[\s\S]*?<!-- staging-only:end -->\n?/g, '')
-      : text.replace(/<!-- staging-only:(?:start|end) -->\n?/g, '')
+  // staging-only 只适用于带预发的项目，cloudflare-only 只适用于部署到 Cloudflare 的项目：
+  // 不适用的副本整段删除，适用的只去掉标记
+  if (options.staging === 'off')
+    text = text.replace(/<!-- staging-only:start -->[\s\S]*?<!-- staging-only:end -->\n?/g, '')
+  if (options.target === 'selfhost')
+    text = text.replace(
+      /<!-- cloudflare-only:start -->[\s\S]*?<!-- cloudflare-only:end -->\n?/g,
+      '',
+    )
+  text = text.replace(/<!-- (?:staging|cloudflare)-only:(?:start|end) -->\n?/g, '')
   // 保留通用操作说明；模板证据只在主仓库可追溯。
   text = text.replace(/私有证据库 `[^`]*`/g, '项目自身的私有验收记录')
   text = text.replace(/\[([^\]\n]*)\]\(([^)\n]+)\)/g, (match, label, href) => {
@@ -652,6 +679,21 @@ function stagingUrl(options) {
   return `https://staging.${new URL(options.url).hostname}`
 }
 
+/** 预发的域名占位与生产的分开写：两个环境绑同一个域名会互相抢走 */
+function withStagingDomainPlaceholder(source) {
+  const env = staticCollection(source).members.find(({ key }) => key === 'env')
+  const staging =
+    env && staticCollection(source, env.valueStart).members.find(({ key }) => key === 'staging')
+  if (!staging) return source
+  return (
+    source.slice(0, staging.valueStart) +
+    source
+      .slice(staging.valueStart, staging.end)
+      .replaceAll('configure-production-domain.invalid', 'configure-staging-domain.invalid') +
+    source.slice(staging.end)
+  )
+}
+
 /** 删除 wrangler 配置的 env.staging 段及其上方紧邻的注释（新项目不带预发）。 */
 export function withoutStagingEnv(source) {
   const env = staticCollection(source).members.find(({ key }) => key === 'env')
@@ -687,6 +729,37 @@ function withoutStagingScripts(manifest) {
       / scripts\/staging\/staging\.test\.mjs/,
       '',
     )
+}
+
+/** 命令串里的一段不在时报错，不留下调用已裁掉脚本的命令 */
+function withoutCommand(script, command, file) {
+  if (!script?.includes(command)) return script
+  const result = script.replace(` && ${command}`, '')
+  if (result.includes(command))
+    throw new Error(`${file} 里 ${command} 的位置变了，请同步更新生成器的自托管裁剪`)
+  return result
+}
+
+/** 自托管副本去掉前置 Worker：命令与体积上限（源码、配置见 cloudflareOnly） */
+function withoutFront(text, path) {
+  const json = JSON.parse(text)
+  if (path === 'scripts/worker-budget.json') delete json.front
+  else if (!json.scripts) return text
+  else if (path === 'package.json')
+    json.scripts.check = withoutCommand(
+      json.scripts.check,
+      'node scripts/production/check-front-worker.mjs',
+      path,
+    )
+  else {
+    json.scripts.build = withoutCommand(
+      json.scripts.build,
+      'node --experimental-strip-types scripts/build-front.ts',
+      path,
+    )
+    for (const script of frontScripts) delete json.scripts[script]
+  }
+  return `${JSON.stringify(json, null, 2)}\n`
 }
 
 /** Playwright 去掉预发冒烟项目：远程只剩 PRODUCTION_URL 的只读冒烟。 */
@@ -804,6 +877,7 @@ function wranglerConfig(source, options, app) {
       /("R2_FILES_BUCKET"\s*:\s*")(files(?:-staging|-production)?)"/g,
       `$1${options.name}-$2"`,
     )
+  result = withStagingDomainPlaceholder(result)
   const retained = options.selectedPlugins.flatMap((manifest) =>
     pluginBindings(options, manifest, app),
   )
@@ -1320,14 +1394,7 @@ function setupSecretNames(checklist) {
 // 保证计划只为确实会落盘的文件定稿（符号链接、排除路径与目标不需要的工作流都不复制）。
 function copyKind(path, stat, options) {
   if (omit(path, options)) return 'skip'
-  // 自托管项目不继承 CF 发布和 Neon 备份工作流，避免要求另一目标的凭据。
-  if (
-    options.target === 'selfhost' &&
-    ['deploy-staging.yml', 'deploy-production.yml', 'backup-production.yml'].some(
-      (name) => path === `.github/workflows/${name}`,
-    )
-  )
-    return 'skip'
+  if (options.target === 'selfhost' && cloudflareOnly.includes(path)) return 'skip'
   // 不跟随链接，防止源目录外的密钥或共享缓存进入副本。
   if (stat.isSymbolicLink()) return 'skip'
   if (stat.isDirectory()) return 'directory'
@@ -1550,6 +1617,11 @@ async function executePlan(plan) {
             delete manifest.scripts?.['deploy:staging']
             text = `${JSON.stringify(manifest, null, 2)}\n`
           }
+          if (
+            options.target === 'selfhost' &&
+            ['package.json', 'apps/web/package.json', 'scripts/worker-budget.json'].includes(path)
+          )
+            text = withoutFront(text, path)
           if (options.staging === 'off' && path === 'apps/web/playwright.config.ts')
             text = playwrightWithoutStaging(text)
           if (path === 'pnpm-lock.yaml') text = sortLockfileImporters(text)
@@ -1608,7 +1680,7 @@ async function executePlan(plan) {
             )
           }
           if (path === 'scripts/deploy/files-cors.json') {
-            text = text.replace(/https:\/\/web-staging\.[^"\s]+/g, options.url)
+            text = text.replace(/https:\/\/[^"\s]+/g, options.url)
           }
           if (!options.billingEnabled && path === '.env.example') {
             text = text.replace(/^(?:STRIPE_[A-Z_]+|PAYPAL_[A-Z_]+|PAYMENT_MODE)=.*\n?/gm, '')
@@ -1752,7 +1824,7 @@ ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
     )
     .join('\n')
   // 新项目不带预发（drop-derived-staging）；stagingOn 只在为已有带预发项目重新生成时为真
-  let report = `# ${options.name} 初始化清单\n\n${cloudflareResources}\n\n## Worker Secrets\n\n${secretSection}\n\n## 非敏感 Worker Vars\n\n${checklist.vars.map((s) => `- ${s}`).join('\n')}\n\n## GitHub ${stagingOn ? 'staging' : 'production'} environment Secrets（不写入 Worker）\n\n${checklist.ciSecrets.map((s) => `- ${s}`).join('\n')}\n\n部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。\n${stagingOn ? '将 .github/workflows/deploy-staging.yml 的 STAGING_URL 占位值改为实际可访问的 staging URL，并核对该环境的 APP_URL。\n' : '本项目没有预发环境：上线前在本地演示里检查（docs/runbooks/launch-gate.md §0），首次正式发布在仓库变量 RELEASE_PHASE 为测试阶段时进行，按「正式环境首次上线核对」逐条核对后再切上线阶段。\n'}上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；把 apps/web/wrangler.front.jsonc 生产段 routes 的 configure-production-domain.invalid 改为生产主域并保留 custom_domain: true（裸域、www 或其他自有域名可以各加一条；apps/web/wrangler.jsonc 不写 routes）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。\nSENTRY_DSN 分别写入 web 与 jobs secrets${stagingOn ? '' : '，并写入 GitHub production environment（发布门禁检查）'}；SENTRY_ENVIRONMENT 设为 ${stagingOn ? 'staging、' : ''}production 或临时验收专用 smoke。\nAPP_VERSION 使用同一个完整提交 SHA，CI 已负责注入。${stagingOn ? '预发可以先不接 Sentry：GitHub staging environment 的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配时部署跳过 source map 上传并告警；接入时三项一并配置（只配一部分会报错）。' : ''}生产 live 阶段仍按发布门禁要求配齐${stagingOn ? '' : '。首发在 testing 阶段时：上传用的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配会告警并跳过源码映射上传，配齐后在 testing 阶段重发一次 Sentry 才显示源码堆栈；三项只配一部分时上传步骤报错、发布失败；三项齐全只缺 GitHub 的 SENTRY_DSN 时照常上传，前置检查告警，切 live 前补上即可'}；手动部署按 docs/runbooks/sentry.md 操作。\n复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。\n自检只运行单元测试，集成测试需独立数据库与迁移配置；${stagingOn ? '上线前另做 staging 验收。' : '上线前在本地演示里验收，首次正式发布后按 docs/runbooks/launch-gate.md「正式环境首次上线核对」逐条核对。'}\n\n## 首次运行\n\n1. 迁移后运行 pnpm billing:seed，首次 free 的 models=[]。\n2. 为 web 配置可选 Worker secret BOOTSTRAP_ADMIN_EMAILS（本地填 apps/web/.dev.vars，逗号分隔、忽略大小写与两侧空白），名单内账号必须先验证邮箱且未封禁。\n3. 用名单账号登录；Google OAuth 返回已验证邮箱可直接提升，邮箱密码账号在账号设置验证后提升，已有账号重新登录也会检查。\n4. 在 /admin/models 创建模型，再到 /admin/billing/plans 为有效套餐（新用户通常为 free）多选模型 key 或 * 并保存；仅建模型或发积分仍不足以授权。\n5. models 在下一次请求生效；历史 key 会警告并保留，其他权益及价格不改。重跑 seed 保留已有 models，其他示例配置仍按 seed 更新。\n\n移除名单不会自动撤销既有管理员；需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下次登录会再次提升。\n线上通过 wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env ${stagingOn ? 'staging' : 'production'} 在 web Worker 配置；本地 .dev.vars 不上传。部署流水线不写入或替换此 secret；不要在模板、PR 或日志中保存真实邮箱。\n`
+  let report = `# ${options.name} 初始化清单\n\n${cloudflareResources}\n\n## Worker Secrets\n\n${secretSection}\n\n## 非敏感 Worker Vars\n\n${checklist.vars.map((s) => `- ${s}`).join('\n')}\n\n## GitHub ${stagingOn ? 'staging' : 'production'} environment Secrets（不写入 Worker）\n\n${checklist.ciSecrets.map((s) => `- ${s}`).join('\n')}\n\n部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。\n${stagingOn ? '将 .github/workflows/deploy-staging.yml 的 STAGING_URL 占位值改为实际可访问的 staging URL，核对该环境的 APP_URL，并把 apps/web/wrangler.front.jsonc 预发段 routes 的 configure-staging-domain.invalid 改为同一个域名。\n' : '本项目没有预发环境：上线前在本地演示里检查（docs/runbooks/launch-gate.md §0），首次正式发布在仓库变量 RELEASE_PHASE 为测试阶段时进行，按「正式环境首次上线核对」逐条核对后再切上线阶段。\n'}上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；把 apps/web/wrangler.front.jsonc 生产段 routes 的 configure-production-domain.invalid 改为生产主域并保留 custom_domain: true（裸域、www 或其他自有域名可以各加一条；apps/web/wrangler.jsonc 不写 routes）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。\nSENTRY_DSN 分别写入 web 与 jobs secrets${stagingOn ? '' : '，并写入 GitHub production environment（发布门禁检查）'}；SENTRY_ENVIRONMENT 设为 ${stagingOn ? 'staging、' : ''}production 或临时验收专用 smoke。\nAPP_VERSION 使用同一个完整提交 SHA，CI 已负责注入。${stagingOn ? '预发可以先不接 Sentry：GitHub staging environment 的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配时部署跳过 source map 上传并告警；接入时三项一并配置（只配一部分会报错）。' : ''}生产 live 阶段仍按发布门禁要求配齐${stagingOn ? '' : '。首发在 testing 阶段时：上传用的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配会告警并跳过源码映射上传，配齐后在 testing 阶段重发一次 Sentry 才显示源码堆栈；三项只配一部分时上传步骤报错、发布失败；三项齐全只缺 GitHub 的 SENTRY_DSN 时照常上传，前置检查告警，切 live 前补上即可'}；手动部署按 docs/runbooks/sentry.md 操作。\n复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。\n自检只运行单元测试，集成测试需独立数据库与迁移配置；${stagingOn ? '上线前另做 staging 验收。' : '上线前在本地演示里验收，首次正式发布后按 docs/runbooks/launch-gate.md「正式环境首次上线核对」逐条核对。'}\n\n## 首次运行\n\n1. 迁移后运行 pnpm billing:seed，首次 free 的 models=[]。\n2. 为 web 配置可选 Worker secret BOOTSTRAP_ADMIN_EMAILS（本地填 apps/web/.dev.vars，逗号分隔、忽略大小写与两侧空白），名单内账号必须先验证邮箱且未封禁。\n3. 用名单账号登录；Google OAuth 返回已验证邮箱可直接提升，邮箱密码账号在账号设置验证后提升，已有账号重新登录也会检查。\n4. 在 /admin/models 创建模型，再到 /admin/billing/plans 为有效套餐（新用户通常为 free）多选模型 key 或 * 并保存；仅建模型或发积分仍不足以授权。\n5. models 在下一次请求生效；历史 key 会警告并保留，其他权益及价格不改。重跑 seed 保留已有 models，其他示例配置仍按 seed 更新。\n\n移除名单不会自动撤销既有管理员；需要撤权时先移除名单，再由运维显式修改数据库中的平台角色（当前后台不提供角色修改入口），否则下次登录会再次提升。\n线上通过 wrangler secret put BOOTSTRAP_ADMIN_EMAILS --env ${stagingOn ? 'staging' : 'production'} 在 web Worker 配置；本地 .dev.vars 不上传。部署流水线不写入或替换此 secret；不要在模板、PR 或日志中保存真实邮箱。\n`
   if (!options.billingEnabled) {
     report = report
       .replace(

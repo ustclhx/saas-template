@@ -1308,9 +1308,56 @@ generatorTest('template-only / staging-only 标记嵌套或不成对时生成失
     () => projectText('<!-- staging-only:start -->\na\n', 'docs/x.md', options),
     /staging-only 标记不成对/,
   )
+  const cloudflare = 'a\n<!-- cloudflare-only:start -->\nfront\n<!-- cloudflare-only:end -->\nb\n'
+  assert.equal(projectText(cloudflare, 'docs/x.md', { target: 'selfhost' }), 'a\nb\n')
+  assert.equal(projectText(cloudflare, 'docs/x.md', { target: 'cloudflare' }), 'a\nfront\nb\n')
   const text = 'keep\n<!-- staging-only:start -->\nstaging step\n<!-- staging-only:end -->\nend\n'
   assert.equal(projectText(text, 'docs/x.md', { staging: 'off' }), 'keep\nend\n')
   assert.equal(projectText(text, 'docs/x.md', { staging: 'on' }), 'keep\nstaging step\nend\n')
+})
+
+generatorTest('自托管副本不带前置 Worker，再次作为来源也能生成', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'bootstrap-selfhost-front-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const input = { domain: 'acme.example', target: 'selfhost' }
+  const first = await createProject({ ...input, name: 'acme', output: join(dir, 'acme') })
+  const second = await createProject(
+    { ...input, name: 'second', output: join(dir, 'second') },
+    first.target,
+  )
+  for (const { target } of [first, second]) {
+    const paths = (await files(target)).map((path) => relative(target, path))
+    assert.deepEqual(
+      paths.filter((path) =>
+        /wrangler\.front|vitest\.front|(?:src|test)\/front\/|build-front|local-site|local-worker|check-front-worker/.test(
+          path,
+        ),
+      ),
+      [],
+    )
+    // 命令、流水线、体积上限与手册里都没有要用前置的步骤
+    for (const path of ['package.json', 'apps/web/package.json', '.github/workflows/ci.yml'])
+      assert.doesNotMatch(
+        await readFile(join(target, path), 'utf8'),
+        /build-front|check-front-worker|test:front|preview:front|run: .*check:links/,
+        path,
+      )
+    const budget = JSON.parse(await readFile(join(target, 'scripts/worker-budget.json'), 'utf8'))
+    assert.deepEqual(Object.keys(budget), ['web', 'jobs'])
+    for (const path of paths.filter((path) => /^docs\/(?!upgrades\/).*\.md$/.test(path)))
+      assert.doesNotMatch(
+        await readFile(join(target, path), 'utf8'),
+        /test:front|preview:front|local-site|cloudflare-only/,
+        path,
+      )
+    await assertWorkflowScriptsExist(target)
+    // 链接与关键样式检查照常可用，但要给出已启动的站点地址
+    for (const script of ['check-links.mjs', 'check-critical-css.mjs'])
+      assert.match(
+        await readFile(join(target, 'apps/web/scripts', script), 'utf8'),
+        /本项目没有前置 Worker：先启动站点/,
+      )
+  }
 })
 
 generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用存在且没有重复占位文字', async (t) => {
@@ -1469,11 +1516,16 @@ generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用�
       assert.equal(front.env[name].name, `acme-web-front-${name}`)
       assert.equal(front.env[name].services[0].service, `acme-web-${name}`)
     }
-    assert.deepEqual(front.env.production.routes, [
-      { pattern: 'configure-production-domain.invalid', custom_domain: true },
-    ])
+    for (const name of environments)
+      assert.deepEqual(front.env[name].routes, [
+        { pattern: `configure-${name}-domain.invalid`, custom_domain: true },
+      ])
     // 清单与两份手册都把域名指到前置、放置地区指到主 Worker
     const setup = await readFile(join(copy, 'PROJECT_SETUP.md'), 'utf8')
+    assert.equal(
+      /预发段 routes 的 configure-staging-domain\.invalid/.test(setup),
+      environments.includes('staging'),
+    )
     assert.match(
       setup,
       /把 apps\/web\/wrangler\.front\.jsonc 生产段 routes 的 configure-production-domain/,

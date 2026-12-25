@@ -130,7 +130,7 @@
         "AI_FAULT_INJECTION": "enabled",
         "PAYMENT_MODE": "test",
         "UI_PREVIEW": "true",
-        "APP_URL": "https://web-staging.saas-jobs.workers.dev",
+        "APP_URL": "https://staging-app.ezarouter.cc",
         "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
         "AI_GATEWAY_ACCOUNT_ID": "170a06d37ad50396b19943eb6b77a21d",
         "AI_GATEWAY_ID": "saas-staging",

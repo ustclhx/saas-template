@@ -863,6 +863,152 @@ test('sync delivers project-owned extensions once and skips later template chang
     assert.equal(await readFile(join(project.dir, path), 'utf8'), '// project version\n', path)
 })
 
+const MAIN = 'apps/web/wrangler.jsonc'
+const FRONT = 'apps/web/wrangler.front.jsonc'
+const OLD_GATE = 'apps/web/src/server/project-gate.ts'
+const NEW_GATE = 'apps/web/src/front/project.ts'
+const webConfig = (lines, extra = '') =>
+  `{\n  "name": "saas-worker",\n  "env": {\n    "production": {\n      "name": "saas-worker-production",\n${lines.map((line) => `      ${line}\n`).join('')}      "ai": { "binding": "AI" },\n      "vars": { "APP_URL": "https://acme.example"${extra} }\n    }\n  }\n}\n`
+const domains = (host) => `"routes": [{ "pattern": "${host}", "custom_domain": true }],`
+const PLACEHOLDER = domains('configure-production-domain.invalid')
+const frontConfig = (compatibility = '2026-10-01') =>
+  `{\n  "name": "saas-worker-front",\n  "compatibility_date": "${compatibility}",\n  "env": {\n    "production": {\n      "name": "saas-worker-front-production",\n      "workers_dev": false,\n      ${PLACEHOLDER}\n      "services": [{ "binding": "MAIN", "service": "saas-worker-production" }]\n    }\n  }\n}\n`
+const oldGate =
+  'export const staticFirst = false\nexport const gateProjectRequest = () => undefined\n'
+
+/** 模板从「域名写在主 Worker」换到「域名写在前置」；project 为升级前的衍生项目 */
+async function beforeFront(t) {
+  const template = await fakeTemplate(t)
+  const old = await template.commit(
+    { [MAIN]: webConfig([PLACEHOLDER]), [OLD_GATE]: oldGate },
+    'before front',
+    'template-v0.2.0',
+  )
+  const project = await fakeProject(t, template, old)
+  await template.commit(
+    {
+      [MAIN]: webConfig(['"preview_urls": false,', '"placement": { "mode": "off" },']),
+      [FRONT]: frontConfig(),
+      [NEW_GATE]: oldGate.replace('export const staticFirst = false\n', ''),
+      [OLD_GATE]: null,
+    },
+    'front worker',
+    'template-v0.3.0',
+  )
+  const sync = () =>
+    runSync({
+      project: project.dir,
+      template: template.dir,
+      runner: stubRunner().runner,
+      log: quiet,
+    })
+  const read = (path) => readFile(join(project.dir, path), 'utf8')
+  return { template, project, sync, read }
+}
+
+test('首次同步把项目的域名搬到前置，没改过的旧闸门自动删除；以后同步保留项目写的值', async (t) => {
+  const { template, project, sync, read } = await beforeFront(t)
+  await project.change(
+    {
+      [MAIN]: webConfig([domains('acme.dev')], ', "PVUV_SITE": "s1"').replaceAll(
+        'saas-worker',
+        'acme-worker',
+      ),
+    },
+    'domain',
+  )
+  const first = await sync()
+  assert.equal(first.status, 'synced', JSON.stringify(first.report.conflicts))
+  const main = await read(MAIN)
+  assert.doesNotMatch(main, /routes|acme\.dev/)
+  assert.match(main, /"placement": \{ "mode": "off" \}/)
+  assert.match(main, /"PVUV_SITE": "s1"/)
+  const front = await read(FRONT)
+  assert.match(front, /"pattern": "acme\.dev"/)
+  assert.doesNotMatch(front, /\.invalid/)
+  assert.equal(existsSync(join(project.dir, OLD_GATE)), false)
+  assert.deepEqual(first.report.retained, [])
+  const report = await readFile(first.reportPath, 'utf8')
+  assert.match(report, /注意：env\.production 的域名 acme\.dev 已从 .*wrangler\.jsonc 搬到/)
+  assert.match(report, /旧闸门 .*已删除/)
+
+  // 项目改了前置的名称、所绑主 Worker、账号、域名，主 Worker 的地区，以及钩子
+  git(project.dir, 'switch', '--quiet', 'main')
+  git(project.dir, 'merge', '--quiet', '--ff-only', first.branch)
+  const own = front
+    .replace('acme-worker-front-production', 'acme-edge')
+    .replace('"service": "acme-worker-production"', '"service": "acme-live"')
+    .replace('"workers_dev"', `"account_id": "${'a'.repeat(32)}",\n      "workers_dev"`)
+    .replace('acme.dev', 'www.acme.dev')
+  const region = main.replace('{ "mode": "off" }', '{ "region": "aws:us-east-1" }')
+  await project.change({ [FRONT]: own, [MAIN]: region, [NEW_GATE]: '// 项目钩子\n' }, 'own values')
+  await template.commit(
+    { [FRONT]: frontConfig('2026-12-01'), [NEW_GATE]: '// template v2\n' },
+    'later template',
+    'template-v0.4.0',
+  )
+  const second = await sync()
+  assert.equal(second.status, 'synced', JSON.stringify(second.report.conflicts))
+  assert.equal(await read(FRONT), own.replace('2026-10-01', '2026-12-01'))
+  assert.equal(await read(MAIN), region)
+  assert.equal(await read(NEW_GATE), '// 项目钩子\n')
+})
+
+test('旧闸门有改动时报人工迁移，文件留在原处', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  const custom = oldGate.replace('() => undefined', '() => Response.redirect("https://acme.dev")')
+  await project.change({ [OLD_GATE]: custom }, 'custom gate')
+  const result = await sync()
+  assert.equal(result.status, 'conflicts')
+  assert.deepEqual(
+    result.report.conflicts.map(({ path }) => path),
+    [OLD_GATE],
+  )
+  assert.match(result.report.conflicts[0].reason, /需人工迁移.*src\/front\/project\.ts/)
+  assert.equal(await read(OLD_GATE), custom)
+  assert.ok(existsSync(join(project.dir, NEW_GATE)))
+  // 搬完并删除旧文件后继续同步
+  await project.change({ [OLD_GATE]: null, [NEW_GATE]: custom }, 'move gate')
+  const resumed = await sync()
+  assert.equal(resumed.status, 'synced')
+  assert.equal(await read(NEW_GATE), custom)
+})
+
+test('首次同步前项目已有自己的 front/project.ts：内容不变，没有冲突标记', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  const own = oldGate.replace('undefined', 'new Response("own")')
+  await project.change({ [NEW_GATE]: own }, 'own front hooks')
+  const result = await sync()
+  assert.equal(result.status, 'synced', JSON.stringify(result.report.conflicts))
+  assert.equal(await read(NEW_GATE), own)
+})
+
+test('首次同步前项目已有自己的前置配置：保留并补上域名，不报冲突', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  const own = frontConfig().replaceAll('saas-worker', 'acme-worker').replace(PLACEHOLDER, '')
+  await project.change(
+    {
+      [FRONT]: own,
+      [MAIN]: webConfig([domains('acme.dev')]).replaceAll('saas-worker', 'acme-worker'),
+    },
+    'own front',
+  )
+  const result = await sync()
+  assert.equal(result.status, 'synced', JSON.stringify(result.report.conflicts))
+  assert.match(await read(FRONT), /"pattern": "acme\.dev"/)
+  assert.doesNotMatch(await read(MAIN), /acme\.dev/)
+})
+
+test('主 Worker 配置读不懂时在建同步分支之前停下', async (t) => {
+  const { project, sync } = await beforeFront(t)
+  await project.change({ [MAIN]: '{ "name": "acme", "env": { ' }, 'broken')
+  await assert.rejects(
+    sync(),
+    (error) => error instanceof PreflightError && /无法把域名从/.test(error.message),
+  )
+  assert.deepEqual(await branches(project.dir), ['main'])
+})
+
 test('sync ignores new generator formatting and placeholder numbering while applying template edits', async (t) => {
   const template = await fakeTemplate(t)
   const values = 'src/values.ts'

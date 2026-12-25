@@ -637,7 +637,11 @@ export function analyzeChanges(base, target, cwd = process.cwd()) {
               ),
     })
   }
-  for (const path of ['apps/web/wrangler.jsonc', 'apps/jobs/wrangler.jsonc']) {
+  for (const path of [
+    'apps/web/wrangler.jsonc',
+    'apps/web/wrangler.front.jsonc',
+    'apps/jobs/wrangler.jsonc',
+  ]) {
     const extract = (text) => {
       const clean = text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '')
       const bindings = keys(clean, /["']binding["']\s*:\s*["']([^"']+)["']/g)

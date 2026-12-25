@@ -11,7 +11,7 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 const env = process.env
-const URL_ = env.HEALTH_URL ?? 'https://web-staging.saas-jobs.workers.dev/api/health'
+const URL_ = env.HEALTH_URL ?? 'https://staging-app.ezarouter.cc/api/health'
 const C1 = env.REPLICA_1 ?? 'saas-template-cloudflared-1'
 const C2 = env.REPLICA_2 ?? 'saas-template-cloudflared-2'
 const INTERVAL_MS = Number(env.INTERVAL_MS ?? 300) // 发起请求的间隔（不等待上一个请求返回）
