@@ -125,9 +125,21 @@ const projectOwnedFiles = [
       'put template step-up wiring in apps/web/src/features/admin/step-up/service.server.ts',
   },
   {
+    path: 'packages/shared/src/token-params.project.ts',
+    guidance: 'put template token parameters in packages/shared/src/route-path.ts',
+  },
+  {
     path: 'apps/web/src/features/marketing/pricing-catalog.project.ts',
     guidance:
       'put template pricing catalog reads in apps/web/src/features/marketing/pricing-read.ts',
+  },
+  {
+    path: 'apps/web/src/features/marketing/pricing-kind.project.ts',
+    guidance: 'put template pricing kind logic in apps/web/src/features/marketing/pricing-data.ts',
+  },
+  {
+    path: 'apps/web/src/features/marketing/pricing-pages.project.ts',
+    guidance: 'put template prerender rules in apps/web/src/features/marketing/prerender.ts',
   },
 ]
 

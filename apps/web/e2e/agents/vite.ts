@@ -25,6 +25,8 @@ const fixtures: Plugin = {
       return `export default ${JSON.stringify({
         ...templateConfig,
         auth: { ...templateConfig.auth, turnstile: false },
+        // 团队空间的用例需要多成员
+        tenancy: { ...templateConfig.tenancy, multiTenant: true },
       })}`
     if (id !== depsModule) return
     return `

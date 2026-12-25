@@ -16,6 +16,7 @@ import {
   register,
   simulateClientIp,
 } from './fixtures.ts'
+import { pricingArea } from './pricing-catalog.ts'
 import { expectNoTouchHitOverlap } from './touch-hit.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -350,6 +351,8 @@ const mobilePages: ReadonlyArray<{
       await page.goto('/pricing')
       await hydrated(page)
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      // 套餐在页面打开后才读取，量的是真实套餐卡而不是加载骨架
+      await expect(pricingArea(page, 'ready')).toBeVisible({ timeout: 20_000 })
     },
   },
   // 对话消息下方的复制、赞、踩（小图标按钮，触屏上间距 8，评审 R1）与嵌入式对话

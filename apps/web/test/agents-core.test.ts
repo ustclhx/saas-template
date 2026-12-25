@@ -441,6 +441,7 @@ async function start(
     abortSignal?: AbortSignal
     active?: Map<string, AbortController>
     onSettled?: () => void
+    beforeStep?: () => Promise<unknown>
   } = {},
 ) {
   const store = options.store ?? memoryStore()
@@ -451,6 +452,7 @@ async function start(
     systemFor: () => 'You are a test agent.',
     abortSignal: options.abortSignal,
     ...(options.onSettled ? { onSettled: options.onSettled } : {}),
+    ...(options.beforeStep ? { beforeStep: options.beforeStep } : {}),
     store,
     tools: () => testTools,
   })
@@ -462,10 +464,13 @@ describe.skipIf(!enabled)('一轮的执行与结算（4.2、4.3、4.5）', () =>
     const owner = await member('multi', 100)
     const id = await conversation(owner, await model())
     const user = userMessage('please use a tool')
-    const { run, store } = await start(owner, id, [user])
+    const beforeStep = vi.fn(async () => {})
+    const { run, store } = await start(owner, id, [user], { beforeStep })
     const reply = await readReply(run.response)
     const outcome = await run.done
     expect(outcome.status).toBe('completed')
+    // 每一步（含第一步）开始前各一次
+    expect(beforeStep).toHaveBeenCalledTimes(2)
     expect(reply.parts.map((part) => part.type)).toEqual(
       expect.arrayContaining(['tool-current_time', 'text']),
     )

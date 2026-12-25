@@ -381,6 +381,71 @@ describe('公开页面 SEO（4.1–4.3）', () => {
   })
 })
 
+it('套餐报价只含定价页显示的价格：多渠道取显示的那笔，缺年价回退月价，积分包一笔', () => {
+  const plan = (key: string, type: 'subscription' | 'credit_pack') => ({
+    id: key,
+    key,
+    name: key,
+    type,
+    credits: 100,
+    creditExpiryDays: null,
+    features: {
+      models: [],
+      maxConcurrentTasks: 1,
+      maxSeats: 1,
+      storageGb: 1,
+      publicApi: false,
+      priorityQueue: false,
+      watermark: false,
+    },
+  })
+  const price = (
+    planId: string,
+    interval: 'month' | 'year' | null,
+    amount: number,
+    provider: 'stripe' | 'paypal' = 'stripe',
+    available = true,
+    currency = 'USD',
+  ) => ({
+    id: `${planId}-${interval}-${amount}-${provider}-${currency}`,
+    planId,
+    provider,
+    interval,
+    amount,
+    currency,
+    active: true,
+    available,
+  })
+  const catalog = {
+    plans: [
+      plan('free', 'subscription'),
+      plan('pro', 'subscription'),
+      plan('monthly', 'subscription'),
+      plan('pack', 'credit_pack'),
+    ],
+    prices: [
+      // 显示的渠道不可买，但同价的另一渠道可买：算可买
+      price('pro', 'month', 1900, 'stripe', false),
+      price('pro', 'month', 1900, 'paypal'),
+      price('pro', 'month', 2900, 'paypal'),
+      price('pro', 'month', 1700, 'stripe', true, 'EUR'),
+      price('pro', 'year', 19000),
+      price('monthly', 'month', 900, 'stripe', false),
+      price('pack', null, 1000),
+      price('pack', null, 1200, 'paypal'),
+    ],
+  }
+  const offers = pricingData(catalog, origin, 'en').map((product) => [
+    product.productID,
+    product.offers.map((offer) => `${offer.price} ${offer.priceCurrency} ${offer.availability}`),
+  ])
+  expect(offers).toEqual([
+    ['pro', ['19.00 USD https://schema.org/InStock', '190.00 USD https://schema.org/InStock']],
+    ['monthly', ['9.00 USD https://schema.org/OutOfStock']],
+    ['pack', ['10.00 USD https://schema.org/InStock']],
+  ])
+})
+
 it('关闭营销时没有公开页面，单语言只生成默认语言页面', () => {
   expect(
     publicPages(content, new Date('2026-10-01'), {

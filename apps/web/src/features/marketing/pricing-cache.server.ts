@@ -2,7 +2,8 @@ import type { Database } from '@saas/db'
 import type { KeyValueStore } from '@saas/platform'
 import { log } from '@saas/shared/log'
 import type { WebRuntime } from '../../server/runtime.ts'
-import type { PricingCatalog } from './pricing-data.ts'
+import { type PricingCatalog, pricingKind } from './pricing-data.ts'
+import { PROJECT_PRICING_KIND } from './pricing-kind.project.ts'
 import { readPricingCatalog } from './pricing-read.ts'
 
 /**
@@ -115,6 +116,14 @@ export function createPricingCache(
       return
     }
     retryAt = 0
+    // 定价页在目录到达前按项目常量显示标题：与实际套餐不一致时标题会先错后变，提示改常量
+    const actual = pricingKind(fresh.catalog.plans)
+    if (actual && actual !== PROJECT_PRICING_KIND)
+      log.warn('pricing.kind_mismatch', {
+        configured: PROJECT_PRICING_KIND,
+        actual,
+        message: '请把 pricing-kind.project.ts 的 PROJECT_PRICING_KIND 改成实际的套餐类型',
+      })
     local = newer(local, fresh)
     expiresAt = now() + MEMORY_TTL_MS
     const shared = await readShared(cache)
