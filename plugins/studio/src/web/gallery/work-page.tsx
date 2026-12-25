@@ -3,7 +3,9 @@
 import { Alert, AlertDescription, Breadcrumb, Button, cn } from '@saas/ui'
 import { Copy, Link2 } from '@saas/ui/icons'
 import { Link } from '@tanstack/react-router'
+import { localizedPath } from '@web/features/seo/metadata.ts'
 import { m } from '@web/paraglide/messages.js'
+import { getLocale } from '@web/paraglide/runtime.js'
 import { useEffect, useState } from 'react'
 import { studioMediaPath } from '../media-url.ts'
 import type { PublicWork, WorkPageData } from './gallery.functions.ts'
@@ -72,7 +74,8 @@ export function WorkPage({ data }: { data: WorkPageData }) {
   const [copied, copy] = useCopied()
   const [reportOpen, setReportOpen] = useState(false)
   const size = sizeText(work)
-  const remix = remixPath(work.slug)
+  // 由服务端跳转的普通链接：带上本页语言，未登录时进入同一语言的登录页
+  const remix = localizedPath(remixPath(work.slug), getLocale())
   const copyLink = () => copy('link', window.location.href.split(/[?#]/)[0] ?? window.location.href)
   const reportButton = (
     <Button

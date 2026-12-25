@@ -3,7 +3,7 @@
  * 这里只放纯函数，发送由 web 的 trackEvent 与 jobs 的服务端投递各自负责。
  */
 
-import { sharePath } from './route-path.ts'
+import { sharePath, UTM_PARAMS } from './route-path.ts'
 
 export const ANALYTICS_EVENTS = [
   'page_view',
@@ -77,12 +77,10 @@ export function analyticsPath(pathname: string): string {
   return (segments.join('/') || '/').slice(0, MAX_PATH)
 }
 
-const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as const
-
 /** Plausible 从 URL 读取 UTM；其余查询参数可能含令牌或搜索内容，一律不发送。 */
 export function analyticsUrl(url: URL): string {
   const kept = new URLSearchParams()
-  for (const key of UTM_KEYS) {
+  for (const key of UTM_PARAMS) {
     const value = url.searchParams.get(key)
     if (value) kept.set(key, value)
   }
@@ -133,12 +131,13 @@ export function captureFirstTouch(input: {
 }): FirstTouch {
   const { searchParams, pathname, hostname } = input.url
   const referrerHost = refererHost(input.referrer, hostname)
+  const utm = (key: (typeof UTM_PARAMS)[number]) => clean(searchParams.get(key))
   return {
-    source: clean(searchParams.get('utm_source'))?.toLowerCase() ?? referrerHost ?? 'direct',
-    medium: clean(searchParams.get('utm_medium')),
-    campaign: clean(searchParams.get('utm_campaign')),
-    term: clean(searchParams.get('utm_term')),
-    content: clean(searchParams.get('utm_content')),
+    source: utm('utm_source')?.toLowerCase() ?? referrerHost ?? 'direct',
+    medium: utm('utm_medium'),
+    campaign: utm('utm_campaign'),
+    term: utm('utm_term'),
+    content: utm('utm_content'),
     referrerHost,
     landingPath: analyticsPath(pathname),
     device: analyticsDevice(input.userAgent) ?? null,

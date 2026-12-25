@@ -17,7 +17,8 @@ import { newId } from '@saas/shared'
 import { loadEnv } from 'vite'
 import { publishStudioWork, unpublishStudioWork } from '../../../plugins/studio/src/web/publish.ts'
 import templateConfig from '../../../template.config.ts'
-import { fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
+import { fixtureDb, hydrated, message, PASSWORD, register, simulateClientIp } from './fixtures.ts'
+import { enabledLocales, localePath } from './locales.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test.skip(!templateConfig.plugins.studio, 'The studio plugin is disabled')
@@ -444,6 +445,84 @@ test('发布 → 画廊可见且 noindex → 审核通过 → 收录 → 取消�
   } finally {
     await anon.close()
     await probe.close()
+    await db.$client.end()
+  }
+})
+
+test('做同款保持语言：未登录经登录页回到同一件作品，已登录直接进创作页', async ({
+  page,
+  browser,
+}) => {
+  const ws = await workspaceFixture(page)
+  const db = createDb({ connectionString: env.DATABASE_URL as string })
+  try {
+    const work = await publishStudioWork(db, {
+      workspaceId: ws.workspaceId,
+      fileId: await seedOutput(db, ws, {
+        kind: 'image',
+        width: 320,
+        height: 240,
+        prompt: 'quiet harbor',
+        body: gradientPng(320, 240, 10),
+      }),
+      actor: actor(ws),
+      kinds: ['image', 'video'],
+      title: `Quiet harbor ${randomUUID().slice(0, 4)}`,
+      showPrompt: true,
+    })
+    const studio = `/app/${ws.slug}/studio?model=e2e-flux-fast&prompt=quiet+harbor`
+    for (const locale of enabledLocales) {
+      const context = await browser.newContext()
+      const visitor = await context.newPage()
+      try {
+        await simulateClientIp(visitor)
+        await stubTurnstile(visitor)
+        const sent: string[] = []
+        visitor.on('response', (response) => {
+          if (response.status() === 302) sent.push(response.headers().location ?? '')
+        })
+        // 画廊的普通链接留在同一语言
+        await visitor.goto(localePath(locale, '/gallery'))
+        await expect(
+          visitor
+            .getByRole('navigation', { name: message('studio_gallery_filter_sort', locale) })
+            .getByRole('link', { name: message('studio_gallery_sort_featured', locale) }),
+        ).toHaveAttribute('href', localePath(locale, '/gallery?sort=featured'))
+
+        // 未登录：同一语言的登录页 → 登录后回到做同款 → 创作页
+        await visitor.goto(localePath(locale, `/gallery/${work.slug}`))
+        await visitor
+          .getByRole('link', { name: message('studio_work_remix', locale) })
+          .filter({ visible: true })
+          .click()
+        const back = localePath(locale, `/gallery/remix/${work.slug}`)
+        const login = localePath(locale, `/login?redirect=${encodeURIComponent(back)}`)
+        await expect(visitor).toHaveURL(login)
+        await hydrated(visitor)
+        const form = visitor.getByRole('form', {
+          name: message('auth_sign_in_with_password', locale),
+        })
+        await form.getByLabel(message('auth_email', locale), { exact: true }).fill(ws.email)
+        await form.getByLabel(message('auth_password', locale), { exact: true }).fill(PASSWORD)
+        await form
+          .getByRole('button', { name: message('auth_sign_in', locale), exact: true })
+          .click()
+        await expect(visitor).toHaveURL(studio)
+        expect(sent).toEqual([login, studio])
+
+        // 已登录：同一个链接直接进创作页
+        await visitor.goto(localePath(locale, `/gallery/${work.slug}`))
+        await visitor
+          .getByRole('link', { name: message('studio_work_remix', locale) })
+          .filter({ visible: true })
+          .click()
+        await expect(visitor).toHaveURL(studio)
+        expect(sent).toEqual([login, studio, studio])
+      } finally {
+        await context.close()
+      }
+    }
+  } finally {
     await db.$client.end()
   }
 })

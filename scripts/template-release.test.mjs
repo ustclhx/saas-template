@@ -458,6 +458,11 @@ for (const [file, initial, modifiedContent] of [
     "export const featureModels = { reports: { kind: 'text' } }\n",
   ],
   [
+    'packages/shared/src/token-params.project.ts',
+    'export const projectTokenParams = []\n',
+    "export const projectTokenParams = ['claimCode']\n",
+  ],
+  [
     'apps/web/src/server/project-gate.ts',
     'export const staticFirst = true\n',
     'export const staticFirst = false\n',
