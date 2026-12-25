@@ -269,6 +269,11 @@ function writeFailure(project, { at, error, original, start, branch, onBranch })
     gitRaw(project, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0
   const steps = [
     '运行 git status，确认列出的都是同步写入的内容；有自己的改动，先存到别处',
+    ...(created
+      ? [
+          `运行 git log ${original || start}..${branch}，看有没有自己的提交；有就记下，切回后先挑到别的分支，再删同步分支`,
+        ]
+      : []),
     `运行 ${back}（会丢掉工作区里没提交的改动）`,
     ...(created ? [`运行 git branch -D ${branch}，删除没写完的同步分支`] : []),
     '用原来的参数重跑同步',
@@ -324,6 +329,7 @@ export async function runSync(options) {
   if (git(project, ['status', '--porcelain', '--untracked-files=all'])) {
     throw new PreflightError('项目工作区有未提交的改动或未跟踪文件，请先提交或清理后再同步')
   }
+  const start = git(project, ['rev-parse', 'HEAD'])
 
   const source = options.template ?? record.repository
   const work = await mkdtemp(join(tmpdir(), 'template-sync-'))
@@ -437,24 +443,17 @@ export async function runSync(options) {
       log(`同步报告：${reportPath}`)
       return { status: 'up-to-date', report, reportPath }
     }
-    const defaultBranch = syncBranchName(target)
-    const branch = options.branch ?? defaultBranch
+    const branch = options.branch ?? syncBranchName(target)
     const branchRef = `refs/heads/${branch}`
     const onBranch = current === branch
     const resumed = onBranch && !advance
     const syncKey = `branch.${branch}.template-sync`
     const syncRange = `${base}..${target}`
     if (resumed) {
-      // 有起点、没有同步范围：上次写入中途失败，内容不全，不能当成已合并继续
-      if (!previous && roundStarts(project, branch).size) {
+      // 同步范围在写入全部完成后才记录：没有或不一致，就不能当成已合并本次区间的文件变更。
+      if (previous !== syncRange) {
         throw new PreflightError(
-          `分支 ${branch} 上次的写入没有完成，不能接着同步；保存好自己的改动，切回原分支并删除它，再重新同步`,
-        )
-      }
-      // 自定义分支名不含目标 SHA，恢复时须确认该分支已合并本次区间的文件变更。
-      if ((previous || branch !== defaultBranch) && previous !== syncRange) {
-        throw new PreflightError(
-          `分支 ${branch} 没有匹配的同步记录；请在同步分支使用原目标，或切回原分支并指定新的 --branch`,
+          `分支 ${branch} 没有匹配的同步记录：上次写入没有完成，或目标与上次不同。请切回原分支，删除它再重跑；分支上有要保留的内容时，改用原目标或指定新的 --branch`,
         )
       }
     } else if (
@@ -554,7 +553,8 @@ export async function runSync(options) {
 
     report.retained = retainedDeletions(project, changes)
     if (!resumed) {
-      const start = git(project, ['rev-parse', 'HEAD'])
+      if (git(project, ['rev-parse', 'HEAD']) !== start)
+        throw new PreflightError('项目在同步期间有了新提交，没有写入任何内容；请重跑同步')
       const added = []
       let at = '建立同步分支'
       try {

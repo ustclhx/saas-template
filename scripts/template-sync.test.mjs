@@ -1180,6 +1180,11 @@ for (const [name, at, pattern] of [
     assert.deepEqual([git(project.dir, 'rev-parse', 'main'), `${baseline}\n`], before)
     // 使用者把自己的改动存到别处，再照打印的命令恢复
     await rm(join(project.dir, 'draft.md'))
+    assert.ok(
+      message.includes(`2. 运行 git log main..${branch}，看有没有自己的提交`) &&
+        message.includes('3. 运行 git switch'),
+      message,
+    )
     const commands = [...message.matchAll(/^\d\. 运行 git ((?:switch|branch) [\w/. -]+)/gm)]
     assert.equal(commands.length, 2, message)
     for (const [, args] of commands) git(project.dir, ...args.trim().split(' '))
@@ -1187,6 +1192,37 @@ for (const [name, at, pattern] of [
     assert.deepEqual(await branches(project.dir), ['main'])
     assert.equal((await sync()).status, 'synced')
   })
+
+test('起点记录没写成时，直接重跑不会把空的同步分支当成已合并', async (t) => {
+  const { project, sync } = await beforeFront(t)
+  const lock = join(project.dir, '.git/config.lock')
+  await writeFile(lock, '')
+  await assert.rejects(sync(), /停在「记录本轮起点」/)
+  await rm(lock)
+  assert.equal(git(project.dir, 'status', '--porcelain'), '')
+  await assert.rejects(sync(), /没有匹配的同步记录.*切回原分支，删除它再重跑/)
+  assert.equal(existsSync(join(project.dir, FRONT)), false)
+})
+
+test('同步期间有了新提交就停下，什么都不写', async (t) => {
+  const { project, sync, read } = await beforeFront(t)
+  await project.change({ [MAIN]: webConfig([domains('acme.dev')]) }, 'domain')
+  const newer = webConfig([domains('www.acme.dev')])
+  await assert.rejects(
+    sync({
+      log: (message) => {
+        if (!message.startsWith('生成基准')) return
+        writeFileSync(join(project.dir, MAIN), newer)
+        git(project.dir, 'commit', '--quiet', '--all', '-m', 'newer domain')
+      },
+    }),
+    (error) =>
+      error instanceof PreflightError && /有了新提交，没有写入任何内容/.test(error.message),
+  )
+  assert.equal(await read(MAIN), newer)
+  assert.equal(git(project.dir, 'status', '--porcelain', '--untracked-files=all'), '')
+  assert.deepEqual(await branches(project.dir), ['main'])
+})
 
 test('同步脚本自己不执行会丢掉工作区改动的 git 命令', () => {
   const directory = fileURLToPath(new URL('./template-sync/', import.meta.url))
@@ -1216,7 +1252,7 @@ test('写了一半的同步分支提交后不能当成已合并接着同步；�
   )
   assert.equal(await read(MAIN), mine)
   git(project.dir, 'commit', '--quiet', '--all', '-m', 'half')
-  await assert.rejects(sync(), /上次的写入没有完成/)
+  await assert.rejects(sync(), /没有匹配的同步记录：上次写入没有完成/)
 })
 
 test('冲突解决后续跑时，主 Worker 仍留着域名就不更新基准', async (t) => {
