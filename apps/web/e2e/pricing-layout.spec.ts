@@ -164,3 +164,45 @@ for (const kind of availableKinds())
         await pricing.close()
       })
     }
+
+test('站内进入时读取失败：读屏能听到失败提示，键盘重试后焦点落在目录区并显示价格', async ({
+  page,
+}) => {
+  test.setTimeout(120_000)
+  const [locale = ''] = enabledLocales
+  const [kind = 'both'] = availableKinds()
+  let online = false
+  await page.clock.install()
+  await routePricing(page, () => (online ? catalogOf(kind) : undefined))
+  await page.goto(localePath(locale, '/blog'))
+  await hydrated(page)
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }))
+  await page
+    .locator(`a[href="${localePath(locale, '/pricing')}"]:visible`)
+    .first()
+    .click()
+  const status = page.locator('[data-pricing-state] > [role="status"]')
+  await expect(status).toHaveText(message('pricing_page_loading', locale))
+  // 状态区从加载到失败是同一个元素，只换文字，读屏才会播报
+  await status.evaluate((element) => Object.assign(window, { pricingStatus: element }))
+  const retry = page.getByRole('button', { name: message('pricing_page_retry', locale) })
+  await expect(async () => {
+    await page.clock.fastForward(12_000)
+    await expect(retry).toBeVisible({ timeout: 500 })
+  }).toPass({ timeout: 40_000 })
+  await expect(status).toContainText(message('pricing_page_error_title', locale))
+  expect(
+    await status.evaluate(
+      (element) => (window as unknown as { pricingStatus: Element }).pricingStatus === element,
+    ),
+  ).toBe(true)
+  online = true
+  await retry.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-pricing-state]')).toBeFocused()
+  await expect(pricingArea(page, 'ready')).toBeVisible()
+  await expect(page.locator('[data-pricing-state]')).toBeFocused()
+  await expect(page.getByText('$').first()).toBeVisible()
+  // 全程没有整页刷新，走的确实是站内跳转
+  expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true)
+})

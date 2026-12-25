@@ -47,7 +47,7 @@ import { OPTIONAL_READ_DEADLINE_MS } from '../../server/optional-read.ts'
 import { publicRead } from '../../server/public-read.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { localizeRequest } from '../i18n/request.server.ts'
-import { isPricingPrerendered } from '../marketing/prerender.ts'
+import { prerenderedPricingPages } from '../marketing/prerender.ts'
 import { getMarketingPricing } from '../marketing/pricing.functions.ts'
 
 const SECRET = 'root-loader-deadline-secret-0123456789abcdef'
@@ -151,12 +151,19 @@ describe('数据库挂起时公开页的根布局与定价加载按时返回', (
     expect(background.length).toBeGreaterThanOrEqual(2)
   })
 
-  it.skipIf(!isPricingPrerendered(templateConfig))(
+  const { i18n } = templateConfig
+  const [prerenderedPage] = prerenderedPricingPages(
+    i18n.locales,
+    i18n.defaultLocale,
+    templateConfig,
+  )
+  it.skipIf(!prerenderedPage)(
     '预渲染的定价页：服务端渲染不读目录，不连接数据库，也不触发后台刷新',
     async () => {
       const before = connections
       const loaded = await (PricingRoute.options.loader as (context: object) => unknown)({
         abortController: new AbortController(),
+        location: { publicHref: prerenderedPage },
       })
       expect(loaded).toEqual({ plans: [], prices: [], providers: [], snapshot: true, unread: true })
       expect(connections - before).toBe(0)

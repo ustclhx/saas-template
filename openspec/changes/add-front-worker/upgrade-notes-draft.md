@@ -42,6 +42,7 @@ breaking: true
    **同一地址按域名显示不同套餐、还没有按域名各生成一份的多站点项目，先这样做**，否则各域名会共用一份静态页。
    已经按站点分目录生成的，或定价页用自有路径的，把全部路径写进 `apps/web/src/features/marketing/pricing-pages.project.ts`，
    少生成一份或多出一份都会构建失败。
+   只列一部分时，没列的定价页保持动态，金额仍随 HTML 返回。
 4. 自己写的检查或测试若从 `/pricing` 的 HTML 里读金额或套餐报价，改为等页面读到目录后再读。
    `/pricing` 的套餐报价不再输出页面上看不到的价格（例如同套餐另一个渠道的不同金额）。
    调用 `isPrerenderedPath`、`prerenderEntryPages` 的代码要多传一个模板配置参数。

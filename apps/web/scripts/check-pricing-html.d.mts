@@ -1,5 +1,6 @@
 import type { PrerenderRules } from '../src/features/marketing/prerender.ts'
 
+export const AMBIGUOUS_CODES: readonly string[]
 export function pricingHtmlProblems(html: string): string[]
 export function checkPricingHtml(
   clientDir: string,

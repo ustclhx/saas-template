@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { checkPricingHtml, pricingHtmlProblems } from './check-pricing-html.mjs'
+import { AMBIGUOUS_CODES, checkPricingHtml, pricingHtmlProblems } from './check-pricing-html.mjs'
 
 const loading =
   '<html><head><script type="application/ld+json">{"@type":"BreadcrumbList"}</script></head>' +
@@ -67,13 +67,38 @@ describe('预渲染定价页产物检查', () => {
       '完整网址的报价',
       '<script type="application/ld+json">{"@type":"https://schema.org/Offer"}</script>',
     ],
+    ['加载区之外的可买标记', '<a data-available="true" href="/app">Buy</a>'],
+    ['与单词同形的代码带小数', '<p>TRY 199.00</p>'],
+    ['与单词同形的代码在后', '<p>1.199,00 TRY</p>'],
     ['标签属性里的报价', '<meta itemprop="price" content="19">'],
   ])('拦住%s', (_name, html) => {
     expect(pricingHtmlProblems(loading.replace('</body>', `${html}</body>`))).toHaveLength(1)
   })
 
+  it('全部币种代码带两位小数时都拦住；与单词同形的代码跟着整数时放行', () => {
+    const page = (text: string) => loading.replace('</body>', `<p>${text}</p></body>`)
+    for (const code of Intl.supportedValuesOf('currency'))
+      for (const text of [`${code} 199.00`, `199.00 ${code}`])
+        expect(pricingHtmlProblems(page(text)), text).toHaveLength(1)
+    for (const code of AMBIGUOUS_CODES)
+      for (const text of [`${code} 10`, `10 ${code}`, `${code} 1,900 items`])
+        expect(pricingHtmlProblems(page(text)), text).toEqual([])
+  })
+
   it.each([
-    ['只剩购买按钮、没有状态标记', '<body><a data-available="true" href="/app">Buy</a></body>'],
+    'TOP 10',
+    'ALL 50 states',
+    'TRY 3 models',
+    'PHP 8.3',
+    'COP 28',
+    'STOP 10.00',
+    '<a data-available="false">Soon</a>',
+  ])('普通文字通过：%s', (text) => {
+    expect(pricingHtmlProblems(loading.replace('</body>', `<p>${text}</p></body>`))).toEqual([])
+  })
+
+  it.each([
+    ['只剩购买按钮、没有状态标记', '<body><a href="/app">Buy</a></body>'],
     ['目录区已是正式目录', ready],
     ['一处加载态、另一处已确认', loading + ready],
     ['标记只出现在脚本里', '<script>x=\'<i data-pricing-state="loading">\'</script>'],

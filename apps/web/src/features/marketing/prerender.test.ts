@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { templateConfig } from '../../server/template-config.ts'
 import {
   isPrerenderedPath,
+  isPrerenderedPricingPage,
   isPricingPrerendered,
   type PrerenderRules,
   prerenderEntryPages,
@@ -79,6 +80,28 @@ describe('预渲染范围（tasks.md 3.1、3.3）', () => {
     expect(isPrerenderedPath('/zh/pricing', locales, config, own)).toBe(false)
     expect(isPrerenderedPath('/east/plans', locales, withoutBilling, own)).toBe(false)
     expect(isPricingPrerendered(config, { ...rules, pricingPages: [] })).toBe(false)
+  })
+
+  it('某一页在不在定价页清单里：全部、部分、没有预渲染，以及按站点分目录', () => {
+    const listed = (path: string, own: PrerenderRules) =>
+      isPrerenderedPricingPage(path, locales, 'en', config, own)
+    const paths = [
+      '/pricing?ref=x',
+      '/zh/pricing/',
+      '/en/pricing',
+      '/west/pricing',
+      '/east/zh/plans',
+    ]
+    const cases: [PrerenderRules, boolean[]][] = [
+      [rules, [true, true, false, false, false]],
+      [{ ...rules, pricingPages: ['/pricing'] }, [true, false, false, false, false]],
+      [{ ...rules, pricingPages: ['/east/zh/plans'] }, [false, false, false, false, true]],
+      [{ ...rules, prefixes: [] }, [false, false, false, false, false]],
+      [{ ...rules, pricingPages: [] }, [false, false, false, false, false]],
+    ]
+    for (const [own, expected] of cases)
+      expect(paths.map((path) => listed(path, own))).toEqual(expected)
+    expect(isPrerenderedPricingPage('/pricing', locales, 'en', withoutBilling, rules)).toBe(false)
   })
 
   it('本项目清单里的路径写法正确，都在预渲染范围里', () => {

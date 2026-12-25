@@ -45,7 +45,8 @@ export const Route = createFileRoute('/pricing')({
   beforeLoad: () => {
     if (!templateConfig.billing.enabled) throw featureNotFound()
   },
-  loader: ({ abortController }) => loadPricing(abortController.signal),
+  loader: ({ abortController, location }) =>
+    loadPricing(abortController.signal, location.publicHref),
   component: PricingPage,
   pendingComponent: () => (
     <PricingFrame state="loading">

@@ -35,7 +35,7 @@ const PROJECT_RULES: PrerenderRules = {
   pricingPages: PROJECT_PRICING_PAGES,
 }
 
-/** 定价页是否由构建期生成：构建清单、页面取数与产物检查共用这一个判断 */
+/** 本项目有没有由构建期生成的定价页；某一页是不是，用 `isPrerenderedPricingPage` */
 export function isPricingPrerendered(
   { marketing, billing }: PrerenderConfig,
   { prefixes, pricingPages }: PrerenderRules = PROJECT_RULES,
@@ -61,6 +61,19 @@ export function prerenderedPricingPages(
   )
 }
 
+/** `path`（访客看到的完整路径，带语言或站点前缀）是不是清单里的定价页：页面取数按它决定服务端读不读目录 */
+export function isPrerenderedPricingPage(
+  path: string,
+  locales: readonly string[],
+  defaultLocale: string,
+  config: PrerenderConfig,
+  rules: PrerenderRules = PROJECT_RULES,
+): boolean {
+  return prerenderedPricingPages(locales, defaultLocale, config, rules).includes(pathnameOf(path))
+}
+
+const pathnameOf = (path: string) => (path.split(/[?#]/)[0] ?? '').replace(/\/+$/, '') || '/'
+
 /** 去掉语言前缀后判断是否预渲染；`locales` 为模板配置中的全部语言 */
 export function isPrerenderedPath(
   path: string,
@@ -69,7 +82,7 @@ export function isPrerenderedPath(
   rules: PrerenderRules = PROJECT_RULES,
 ): boolean {
   if (!config.marketing.enabled) return false
-  const pathname = (path.split(/[?#]/)[0] ?? '').replace(/\/+$/, '') || '/'
+  const pathname = pathnameOf(path)
   const pricing = isPricingPrerendered(config, rules)
   if (pricing && rules.pricingPages?.includes(pathname)) return true
   const [, first = '', ...rest] = pathname.split('/')
