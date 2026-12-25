@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { defineTemplateConfig } from '@saas/config'
@@ -403,6 +403,20 @@ test('登录回跳前缀只能是本插件独占的地址：语言前缀、核�
       ['/works/', 'works/index.tsx', '$.tsx', '/$'],
       ['/works/a/', 'works/a.tsx', 'works/{-$tag}/a.tsx', '/works/{-$tag}/a'],
       ['/works-a/', 'works-a/index.tsx', 'works-{$id}.tsx', '/works-{$id}'],
+      // 固定前后缀之间取空值也算
+      [
+        '/manual/doc-v2/',
+        'manual/doc-v2/index.tsx',
+        'manual/doc{$id}-v2/next.tsx',
+        '/manual/doc{$id}-v2/next',
+      ],
+      [
+        '/manual/doc-v2/',
+        'manual/doc-v2/index.tsx',
+        'Manual/Doc{-$id}-V2/next.tsx',
+        '/Manual/Doc{-$id}-V2/next',
+      ],
+      ['/files/raw-a/', 'files/raw-a/b.tsx', 'files/raw-{$}[.]txt.ts', '/files/raw-{$}.txt'],
     ])
       await assert.rejects(generate(prefix, { mine: [own], other: [other] }), (error) => {
         assert.ok(error.message.includes(`覆盖了插件 other 的 ${page}：只声明本插件独占的范围`))
@@ -415,6 +429,11 @@ test('登录回跳前缀只能是本插件独占的地址：语言前缀、核�
       'resources/index.tsx',
       'resources/guides-old/$id.tsx',
       'resources/{$id}[.]xml.ts',
+      // 前后缀不能共用字符；不成参数写法的花括号按字面匹配
+      'resources/guides{$id}s.tsx',
+      'resources/guid{$id}des.tsx',
+      'resources/{-$}guides.tsx',
+      'resources/{a}{$id}.tsx',
       '$slug.tsx',
     ])
       assert.match(
@@ -483,6 +502,42 @@ test('读插件目录的任务都排除 Turbo 写在插件里的日志，否则�
     }
   }
   assert.ok(checked > 0)
+})
+
+test('生成器导入的 scripts/plugins 之外的文件都是各构建与类型检查任务的输入', () => {
+  const prefix = '$TURBO_ROOT$/'
+  const outside = new Set()
+  const seen = new Set()
+  const visit = (file) => {
+    if (seen.has(file)) return
+    seen.add(file)
+    if (!file.startsWith('scripts/plugins/')) outside.add(file)
+    for (const [, spec] of readFileSync(join(REPO_ROOT, file), 'utf8').matchAll(
+      /^(?:import|export)\s(?:[^'"`=]*\sfrom\s)?\s*['"](\.[^'"]+)['"]/gm,
+    ))
+      visit(posix.join(posix.dirname(file), spec))
+  }
+  visit('scripts/plugins/generate.mjs')
+  assert.ok(outside.has('apps/web/src/features/i18n/locale-url.ts'))
+  const shared = parseJsonc(readFileSync(join(REPO_ROOT, 'turbo.json'), 'utf8')).tasks
+  for (const app of ['web', 'jobs']) {
+    const { tasks } = readTurbo(app)
+    for (const task of ['build', 'build:node', 'typecheck']) {
+      const own = tasks[task]?.inputs ?? ['$TURBO_EXTENDS$']
+      const inputs = own.flatMap((glob) =>
+        glob === '$TURBO_EXTENDS$' ? (shared[task].inputs ?? []) : [glob],
+      )
+      const globs = inputs
+        .filter((glob) => glob.startsWith(prefix))
+        .map((glob) => globToRegExp(glob.slice(prefix.length)))
+      // 本应用目录内的文件由 $TURBO_DEFAULT$ 覆盖
+      for (const file of outside)
+        assert.ok(
+          file.startsWith(`apps/${app}/`) || globs.some((glob) => glob.test(file)),
+          `apps/${app}/turbo.json：${task} 的 inputs 加上 "${prefix}${file}"，否则它变化后不会重新校验插件`,
+        )
+    }
+  }
 })
 
 test('工具扩展点随 Cloudflare agents 启用，只在 Worker 启动时登记', async () => {

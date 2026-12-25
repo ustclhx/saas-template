@@ -42,14 +42,18 @@ export const pluginRoutePaths = ({ manifest, dir }) =>
 
 const lowerSegments = (path) => path.toLowerCase().split('/').filter(Boolean)
 
-/** 路由段里的参数：`$id`、`$`（匹配剩余全部）、`a{$id}.xml`、`{-$id}`（可省略）；字面段返回 null */
+/**
+ * 路由段里的参数：`$id`、`$`（匹配剩余全部）、`a{$id}.xml`、`{-$id}`（可省略）；字面段返回 null。
+ * 识别规则与 TanStack Router 的 parseSegment 相同：只看第一对花括号，不成参数写法就整段按字面匹配。
+ */
 function paramOf(segment) {
   if (segment.startsWith('$'))
     return { before: '', after: '', optional: false, rest: segment === '$' }
-  const match = segment.match(/^(.*)\{(-?)\$([^}]*)\}(.*)$/)
+  const match = segment.match(/^([^{]*)\{(-?)\$([^}]*)\}(.*)$/)
   if (!match) return null
   const [, before, optional, name, after] = match
-  return { before, after, optional: optional !== '', rest: name === '' && optional === '' }
+  if (optional && !name) return null
+  return { before, after, optional: optional !== '', rest: !name }
 }
 
 /** 地址前缀下是否可能出现该路由的页面：带参数的段按能取到的值算，字面段不分大小写（路由匹配同样不分） */
@@ -61,10 +65,12 @@ function prefixCovers(prefix, route) {
     if (j === segments.length) return false
     const param = paramOf(segments[j])
     if (!param) return wanted[i] === segments[j] && match(i + 1, j + 1)
+    // 后缀只管整个地址的结尾，前缀之后总能接上，不用比较
     if (param.rest) return wanted[i].startsWith(param.before)
     if (param.optional && match(i, j + 1)) return true
+    // 固定前后缀之间可以为空：路由器把 doc-v2 匹配到 doc{$id}-v2，id 为空字符串
     return (
-      wanted[i].length > param.before.length + param.after.length &&
+      wanted[i].length >= param.before.length + param.after.length &&
       wanted[i].startsWith(param.before) &&
       wanted[i].endsWith(param.after) &&
       match(i + 1, j + 1)

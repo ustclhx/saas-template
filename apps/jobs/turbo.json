@@ -43,8 +43,13 @@
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
         "!$TURBO_ROOT$/plugins/*/.turbo/**",
-        "$TURBO_ROOT$/scripts/plugins/**"
+        "$TURBO_ROOT$/scripts/plugins/**",
+        // 插件校验（scripts/plugins/route-paths.mjs）按它的规则判断语言前缀
+        "$TURBO_ROOT$/apps/web/src/features/i18n/locale-url.ts"
       ]
+    },
+    "build:node": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/apps/web/src/features/i18n/locale-url.ts"]
     },
     "test": {
       "cache": false,
