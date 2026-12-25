@@ -45,7 +45,7 @@
   "agents_tools_label": "Available tools",
   "agents_suggestions_label": "Example tasks",
   "agents_thread_error": "Couldn't load this conversation. Try again later.",
-  "agents_connection_error": "Lost connection to the agent. Reconnecting…",
+  "agents_connection_error": "Lost connection to the agent. Refresh the page to reconnect.",
   "agents_placeholder": "Describe your task, then press Enter to send",
   "agents_placeholder_awaiting": "Approve or deny to continue, or add more details",
   "agents_max_steps": "Up to {steps} steps",

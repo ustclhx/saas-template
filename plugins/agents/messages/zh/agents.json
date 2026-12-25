@@ -45,7 +45,7 @@
   "agents_tools_label": "可用工具",
   "agents_suggestions_label": "示例任务",
   "agents_thread_error": "对话内容加载失败，请稍后重试。",
-  "agents_connection_error": "与 Agent 的连接已断开，正在重新连接…",
+  "agents_connection_error": "与 Agent 的连接已断开，请刷新页面重连。",
   "agents_placeholder": "描述你的任务，按 Enter 发送",
   "agents_placeholder_awaiting": "请先确认上方操作，或输入补充说明",
   "agents_max_steps": "最多 {steps} 步",

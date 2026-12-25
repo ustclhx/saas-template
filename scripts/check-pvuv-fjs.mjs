@@ -20,13 +20,16 @@ import { isMain } from './lib/is-main.mjs'
 export const PVUV_SCRIPT_URL = 'https://www.pvuv.ai/f.js'
 
 /**
- * 已复核的 f.js 版本（2026-12-23 复核，21583 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md。
- * 这一版两处行为变化（改写规则、字段白名单与传输闸不用改）：走后备 fetch（失败重试，或离页时 sendBeacon 不可用、返回失败、抛错）时访客已撤回同意的，未带 cl 的事件先去掉 vid、sid、ft
+ * 已复核的 f.js 版本（2026-12-25 复核，22061 字节）；更新步骤见 docs/runbooks/pvuv-fjs.md。
+ * 这一版两处行为变化（改写规则、字段白名单与传输闸不用改）：点击类名含 `plausible-event-name` 的元素时，元素没有 pvuv 事件属性就按
+ * `plausible-event-<键>=<值>` 类名发自定义事件，仍走 `/in`、经改写函数；地址片段恰为 `#pvuv-ignore` 时在本机存储记 `pvuv_ignore`，
+ * 之后这个浏览器不发页面浏览、互动与自定义事件（identify 不受它限制，模板不调用），为 `#pvuv-track` 时清除。
+ * 12-23 版起：走后备 fetch（失败重试，或离页时 sendBeacon 不可用、返回失败、抛错）时访客已撤回同意的，未带 cl 的事件先去掉 vid、sid、ft
  * 并标记 cl=1，uid 不去掉；503 与 200 一样读取响应里的 cl（只在仍允许 Cookie 且访客未明确同意时）。
  * 12-20 版起：按页面广告位标记从 f.js 所在主机加载 fs.js（触发条件见 docs/runbooks/pvuv-fjs.md「加载其他脚本」）；传输闸不拦它。scripts/check-pvuv-slot.mjs
  * 只拦已覆盖写法的已跟踪源码，其余写法靠人工复核。
  */
-export const PVUV_FJS_SHA256 = '890f21ae7afad6b974d49622c4d583965b4799e2ffc0d61e8fbbe9771a73f557'
+export const PVUV_FJS_SHA256 = '962e62760b4aefd1e3360fe329afa4c38acf36e8606cd7a5ea1b1b30882a77a8'
 
 /**
  * 已复核过触发条件的额外脚本名（f.js 按自身地址拼出）。辅助检查只认 `new URL("<文件>", …)` 这一种写法，

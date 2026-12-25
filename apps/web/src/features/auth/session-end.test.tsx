@@ -5,7 +5,14 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode, startTransition, useLayoutEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
-import { baseLocale, type Locale, overwriteGetLocale } from '../../paraglide/runtime.js'
+import {
+  baseLocale,
+  type Locale,
+  locales,
+  localizeHref,
+  overwriteGetLocale,
+} from '../../paraglide/runtime.js'
+import { templateConfig } from '../../server/template-config.ts'
 import { MessageFeedback } from '../ai/chat-extras.tsx'
 import { ChatSession } from '../ai/chat-session.ts'
 import { LANGUAGE_PAIRS, otherLocale } from '../i18n/test-locales.ts'
@@ -397,6 +404,11 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     '/account-evil',
     '/pricing',
     '/admin',
+    '/gallery-evil/x',
+    '/gallery/../admin',
+    '/gallery/%2fadmin',
+    '/xx/gallery/remix/misty-lake',
+    '//evil.example/gallery/x',
     '/app/u-1\r\nSet-Cookie: a=1',
     '/app/u-1#notifications',
     '/app/%2fadmin',
@@ -406,8 +418,29 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     '/app/u-1%1f',
     '/app/u-1%7f',
     `${invitation}&next=https://evil.example`,
-  ])('拒绝非法或越出应用区的回跳：%s', (bad) => {
+  ])('拒绝非法或越出允许范围的回跳：%s', (bad) => {
     expect(signInDestination(`?redirect=${encodeURIComponent(bad)}`)).toBe(AFTER_SIGN_IN_PATH)
+  })
+
+  // 做同款与举报：登录后回到原页，各语言前缀保留；没启用 studio 插件时没有画廊，不接受
+  describe.each([true, false])('studio 插件启用：%s', (enabled) => {
+    const { plugins } = templateConfig
+    beforeEach(() => {
+      const { studio: _, ...others } = plugins
+      Object.assign(templateConfig, { plugins: enabled ? { ...others, studio: {} } : others })
+    })
+    afterEach(() => {
+      Object.assign(templateConfig, { plugins })
+    })
+
+    it.each([
+      '/gallery/misty-lake',
+      ...locales.map((locale) => localizeHref('/gallery/remix/misty-lake', { locale })),
+    ])('画廊回跳：%s', (path) => {
+      expect(signInDestination(`?redirect=${encodeURIComponent(path)}`)).toBe(
+        enabled ? path : AFTER_SIGN_IN_PATH,
+      )
+    })
   })
 
   it('回到应用区与帐户页时接回末尾片段，邀请页不接片段', () => {
