@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { m } from '@web/paraglide/messages.js'
-import { baseLocale, overwriteGetLocale } from '@web/paraglide/runtime.js'
+import {
+  baseLocale,
+  deLocalizeHref,
+  locales,
+  localizeHref,
+  overwriteGetLocale,
+} from '@web/paraglide/runtime.js'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GalleryPageData, WorkPageData } from './gallery.functions.ts'
@@ -224,6 +230,54 @@ describe('作品页', () => {
     render(<WorkNotFound />)
     expect(screen.getByRole('heading', { name: m.studio_work_not_found_title() })).toBeTruthy()
     expect(screen.getByText(m.studio_work_browse_gallery()).getAttribute('href')).toBe('/gallery')
+  })
+})
+
+// 普通链接不经过路由器，自己带语言前缀：漏掉时访客从 /zh/gallery 点一下就掉回默认语言
+describe.each(locales.map((locale) => [locale] as const))('链接保持本页语言：%s', (locale) => {
+  beforeEach(() => overwriteGetLocale(() => locale))
+  const plain = (container: HTMLElement) =>
+    [...container.querySelectorAll('main a')]
+      .map((link) => link.getAttribute('href') ?? '')
+      .filter((href) => /[?]|\/remix\//.test(href))
+
+  it('画廊的筛选、分页与「更早」', () => {
+    const { container } = render(
+      <GalleryPage data={gallery()} search={{ kind: 'image', sort: 'featured' }} />,
+    )
+    const hrefs = plain(container)
+    expect(hrefs).toContain(localizeHref('/gallery?kind=image&sort=featured&page=2', { locale }))
+    for (const href of hrefs) expect(href).toBe(localizeHref(deLocalizeHref(href), { locale }))
+    cleanup()
+    render(<GalleryPage data={gallery({ page: 50, nextPage: null })} search={{ page: 50 }} />)
+    expect(screen.getByText(m.studio_gallery_older()).getAttribute('href')).toBe(
+      localizeHref('/gallery?cursor=latest%7Ex%7Ey', { locale }),
+    )
+    cleanup()
+    render(<GalleryPage data={gallery({ works: [] })} search={{ kind: 'video' }} />)
+    expect(screen.getByText(m.studio_gallery_view_all()).getAttribute('href')).toBe(
+      localizeHref('/gallery', { locale }),
+    )
+  })
+
+  it('作品页的做同款；举报的登录页，登录后回到本页', async () => {
+    const page = localizeHref('/gallery/misty-lake-abc12345', { locale })
+    window.history.replaceState(null, '', page)
+    api.context.mockResolvedValue({ signedIn: false, turnstileSiteKey: null })
+    render(<WorkPage data={work()} />)
+    const remix = screen.getAllByText(m.studio_work_remix())
+    expect(remix).toHaveLength(2)
+    for (const link of remix)
+      expect(link.closest('a')?.getAttribute('href')).toBe(
+        localizeHref('/gallery/remix/misty-lake-abc12345', { locale }),
+      )
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: m.studio_work_report() })[0] as Element)
+    })
+    const signIn = await screen.findByText(m.studio_report_sign_in())
+    expect(signIn.closest('a')?.getAttribute('href')).toBe(
+      localizeHref(`/login?redirect=${encodeURIComponent(page)}`, { locale }),
+    )
   })
 })
 

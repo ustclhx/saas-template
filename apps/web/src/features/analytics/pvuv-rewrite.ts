@@ -1,5 +1,5 @@
 /**
- * pvuv 上报正文改写（纯函数，只导入无依赖的 route-path.ts；源自 xuanxue-saas，模板 0.24.2 起加入路由段判定，与之不再逐字相同）。
+ * pvuv 上报正文改写（纯函数，只导入轻量的 route-path.ts；源自 xuanxue-saas，模板 0.24.2 起加入路由段判定，与之不再逐字相同）。
  *
  * f.js 的每个事件都带完整的 `location.href`（`u`）、上一个完整地址（`r`）与首次来源（`ft.r`），没有脱敏钩子。
  * 传输闸（pvuv-transport.ts）在请求离开浏览器前调用 {@link rewritePvuvReport}。按字段分四类处理：
@@ -27,6 +27,7 @@ import {
   hasEmptySegment,
   isPvuvBlockedPath,
   PVUV_APP_AREA_PREFIXES,
+  PVUV_KEPT_QUERY_PARAMS,
   PVUV_SENSITIVE_PATHS,
   pvuvKeySkips,
   pvuvPrefixEnds,
@@ -39,7 +40,7 @@ import {
   sameRouteSegment,
 } from '@saas/shared/route-path'
 
-export { PVUV_APP_AREA_PREFIXES }
+export { PVUV_APP_AREA_PREFIXES, PVUV_KEPT_QUERY_PARAMS }
 
 export type PvuvDropKind = 'field' | 'event'
 
@@ -80,16 +81,6 @@ export interface PvuvRewriteOptions {
   /** 删除字段或丢弃事件时调用（`path` 为字段点路径或事件序号），用于本地计数；不影响结果 */
   readonly onDrop?: (kind: PvuvDropKind, path: string) => void
 }
-
-export const PVUV_KEPT_QUERY_PARAMS = [
-  'utm_source',
-  'utm_medium',
-  'utm_campaign',
-  'utm_term',
-  'utm_content',
-  // f.js 在每页插入指向 `?__pvhp=1` 的隐藏链接识别爬虫，保留它 pvuv 才能剔除这部分流量。
-  '__pvhp=1',
-] as const
 
 /** f.js 2026-12 的地址字段：页面地址、上一个地址、首次来源、not_found 的来源、外链点击、文件下载 */
 export const PVUV_URL_FIELDS = ['u', 'r', 'ft.r', 'p.referrer', 'p.href', 'p.url'] as const

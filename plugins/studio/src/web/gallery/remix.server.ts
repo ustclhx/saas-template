@@ -1,7 +1,9 @@
-// 做同款跳转（public-gallery「做同款」）：未登录 → 登录页（登录后回到本地址）；已登录 → 默认空间创作页，
-// 预填作品模型与公开的提示词（未公开时只预填模型）。响应不缓存、不收录。
+// 做同款跳转（public-gallery「做同款」）：未登录 → 同一语言的登录页（登录后回到本地址，语言不变）；
+// 已登录 → 默认空间创作页（应用区地址不带语言前缀），预填作品模型与公开的提示词（未公开时只预填模型）。响应不缓存、不收录。
 import { AppError } from '@saas/shared'
 import { readRequestSession } from '@web/features/i18n/session.server.ts'
+import { localizedPath } from '@web/features/seo/metadata.ts'
+import { getLocale } from '@web/paraglide/runtime.js'
 import { LOGIN_PATH } from '@web/server/middleware.ts'
 import { getWebRuntime, pluginUnavailable } from '@web/server/runtime.ts'
 import { resolveDefaultWorkspace } from '@web/server/workspace-context.ts'
@@ -26,8 +28,11 @@ export async function handleRemix(request: Request, slug: string): Promise<Respo
       headers: request.headers,
     })
   } catch (error) {
-    if (error instanceof AppError && (error.status === 401 || error.status === 403))
-      return redirect(`${LOGIN_PATH}?redirect=${encodeURIComponent(remixPath(slug))}`)
+    if (error instanceof AppError && (error.status === 401 || error.status === 403)) {
+      const locale = getLocale()
+      const back = encodeURIComponent(localizedPath(remixPath(slug), locale))
+      return redirect(localizedPath(`${LOGIN_PATH}?redirect=${back}`, locale))
+    }
     throw error
   }
   let target: Awaited<ReturnType<typeof loadRemixTarget>>

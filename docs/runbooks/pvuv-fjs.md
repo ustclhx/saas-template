@@ -70,11 +70,15 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
      （如 `"<div data-pvuv-slot=\"x\">"`）；嵌套 JSX 正文带撇号时外层的标记；`setAttribute (` 括号前有空格或首参前有注释的无插值模板字面量；
      无插值模板字面量作对象键再展开到 JSX（如 ``{...{[`data-pvuv-slot`]: "x"}}``）。
      巡检脚本的 `KNOWN_EXTRA_SCRIPTS` 辅助检查只提示新的 `new URL()` 字面量首参，不能代替通读：复核时还要确认每个额外脚本的触发条件、地址来源和插入方式，触发条件变了要同步改标记检查。
-   - **事件字段**：事件构造函数（压缩名每版不同，12-20 版是美化件第 895 行的 `T()`）构造的顶层字段与 `pvuv-rewrite.ts` 的 `PVUV_KNOWN_FIELDS` 一致；新字段默认会被改写函数删除，需要保留时加进白名单，
+   - **事件字段**：事件构造函数（压缩名每版不同，12-25 版是美化件第 914 行的 `T()`）构造的顶层字段与 `pvuv-rewrite.ts` 的 `PVUV_KNOWN_FIELDS` 一致；新字段默认会被改写函数删除，需要保留时加进白名单，
      并确认它不含地址。
    - **地址相关的读取**：`location.href`、`location.search`、`location.hash`、`document.referrer`、`a.href` 等的用处。
      新出现的地址字段要加进 `PVUV_URL_FIELDS`（或 `pvuv.ts` 中 `pvuvRewrite` 绑定的 `urlFields`）；只含站内路径的字段加进 `PVUV_PATH_FIELDS`（按本站路径改写，不会被当成别的主机；只记路径，第一个 `?` 或 `#` 起的查询和片段整段丢弃、不去空白；路径部分原文只许英文字母、数字、`-._~/`，不含连续 `/` 与点段，否则整条折叠为 `/:token`；首次落在含中文或编码字符的页面时也记为 `/:token`），`form@路径` 这类带前缀的按 `p.form` 的方式处理。
    - **排除与 SPA 行为**：`data-exclude` 的匹配规则（`pvuv-url.ts` 照搬了它）、`pushState` / `replaceState` 的处理、referrer 的记法有没有变。
+     12-25 版起另有访客自行停用统计的开关：地址片段恰为 `#pvuv-ignore` 时在本机存储记 `pvuv_ignore=true`，为 `#pvuv-track` 时清除；标记在时不发页面浏览、互动与自定义事件，
+     `identify` 不受它限制（模板从不调用）。它只会让上报变少，核对时确认没有变成绕过 `data-exclude` 或改写的入口。
+   - **点击触发的自定义事件**：`data-pvuv-event` 属性；12-25 版起没有这个属性时也认 `plausible-event-name=<事件名>`、`plausible-event-<键>=<值>` 类名（Plausible 的点击标记写法，`=` 也可写成 `--`）。
+     只读类名与属性，不读输入内容，事件与其他自定义事件一样经改写函数。新增触发写法时确认仍走同一个发送函数。
    - **加载位置**：是否新增需要的 `data-*` 属性或改变 `currentScript` 的读取。
 3. 有行为变化时先改代码与测试；无论有没有行为变化，都运行下面的 pvuv e2e。
 4. 确认无误后更新哈希：把 `scripts/check-pvuv-fjs.mjs` 的 `PVUV_FJS_SHA256` 改为新值，注释里写复核日期与字节数，
