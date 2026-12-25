@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
 import { checkRelease, stagingRunsViaGh } from './check-release.mjs'
-import { checkRollback } from './check-rollback.mjs'
+import { checkRollback, mainMigrations } from './check-rollback.mjs'
 import { checkCi, checkSentry, ciRunsViaGh, workflowRunsViaGh } from './release-policy.mjs'
 
 const sha = 'a'.repeat(40)
@@ -107,116 +117,290 @@ test('Sentry configuration is required in live, including when the phase is unse
   assert.equal(checkSentry({ ...config, SENTRY_DSN: '' }, quiet), 1)
 })
 
-function rollback(options = {}) {
-  return checkRollback(sha, {
-    ...quiet,
-    currentVersion: async () => current,
-    isAncestor: async (a, b) => a === sha && b === current,
-    addedMigrations: async () => ['packages/db/migrations/0016_change.sql'],
-    migrationSql: async () =>
-      '-- rollback-safe: adds a nullable column\nALTER TABLE x ADD COLUMN y text;',
-    ...options,
-  })
-}
-
-test('rollback allows only migrations with nonempty rollback-safe reasons', async () => {
-  assert.equal(await rollback(), 0)
-  for (const sql of [
-    'ALTER TABLE x DROP COLUMN y;',
-    '-- rollback-safe:   \nSELECT 1;',
-    "SELECT '-- rollback-safe: not a comment';",
-  ]) {
-    assert.equal(await rollback({ migrationSql: async () => sql }), 1)
-  }
+/** 迁移逐步增加的 main 历史：0000 → 0001 有声明 → 0002 没有声明 → 0003 有声明 */
+const MIGRATION_SQL = [
+  ['0000_base', 'SELECT 1;'],
+  ['0001_safe', '-- rollback-safe: expand only\nSELECT 1;'],
+  ['0002_unsafe', "SELECT '-- rollback-safe: not a comment';\n-- rollback-safe:   \nDROP TABLE x;"],
+  ['0003_safe', '-- rollback-safe: adds a nullable column\nSELECT 3;'],
+]
+const row = (index, sql = MIGRATION_SQL[index][1]) => ({
+  when: 1000 + index,
+  hash: createHash('sha256').update(sql).digest('hex'),
 })
 
-test('rollback reads migration content from the running production SHA', async () => {
-  await rollback({
-    addedMigrations: async (target, running) => {
-      assert.equal(target, sha)
-      assert.equal(running, current)
-      return ['packages/db/migrations/0016_change.sql']
-    },
-    migrationSql: async (running, file) => {
-      assert.equal(running, current)
-      assert.equal(file, 'packages/db/migrations/0016_change.sql')
-      return '-- rollback-safe: expand only'
-    },
-  })
-})
-
-test('forward release and same version need no rollback migration declarations', async () => {
-  assert.equal(await rollback({ currentVersion: async () => sha }), 0)
-  assert.equal(
-    await rollback({
-      isAncestor: async (a, b) => a === current && b === sha,
-      addedMigrations: () => assert.fail('forward release'),
-    }),
-    0,
-  )
-  assert.equal(await rollback({ addedMigrations: async () => [] }), 0)
-})
-
-test('rollback refuses unknown production versions and divergent history', async () => {
-  assert.equal(await rollback({ currentVersion: async () => 'unknown' }), 1)
-  assert.equal(await rollback({ isAncestor: async () => false }), 1)
-  assert.equal(
-    await rollback({
-      currentVersion: async () => {
-        throw new Error('unavailable')
-      },
-    }),
-    1,
-  )
-})
-
-test('rollback CLI uses real git history from an old checkout without release scripts', (t) => {
+function migrationRepo(t) {
   const dir = mkdtempSync(join(tmpdir(), 'release-rollback-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const git = (...args) =>
-    execFileSync('git', args, {
-      cwd: dir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim()
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   git('init')
   git('config', 'user.name', 'Release test')
   git('config', 'user.email', 'release@example.test')
-  mkdirSync(join(dir, 'packages/db/migrations'), { recursive: true })
-  writeFileSync(join(dir, 'packages/db/migrations/0000_base.sql'), 'SELECT 1;')
-  git('add', '.')
-  git('commit', '-m', 'base')
-  const target = git('rev-parse', 'HEAD')
-  writeFileSync(
-    join(dir, 'packages/db/migrations/0001_safe.sql'),
-    '-- rollback-safe: expand only\nSELECT 1;',
-  )
-  git('add', '.')
-  git('commit', '-m', 'safe migration')
-  const safe = git('rev-parse', 'HEAD')
-  writeFileSync(join(dir, 'packages/db/migrations/0002_unsafe.sql'), 'DROP TABLE business;')
-  git('add', '.')
-  git('commit', '-m', 'unsafe migration')
-  const unsafe = git('rev-parse', 'HEAD')
-  git('checkout', target)
-  const preload = join(dir, 'health.mjs')
-  writeFileSync(
-    preload,
-    'globalThis.fetch = async () => new Response(JSON.stringify({ version: process.env.RUNNING_SHA }))',
-  )
-  const cli = fileURLToPath(new URL('./check-rollback.mjs', import.meta.url))
-  const invoke = (current) =>
-    spawnSync(process.execPath, ['--import', preload, cli, target], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: { ...process.env, RUNNING_SHA: current, PRODUCTION_URL: 'https://production.example' },
+  const migrations = join(dir, 'packages/db/migrations')
+  mkdirSync(join(migrations, 'meta'), { recursive: true })
+  const commit = (message) => {
+    git('add', '.')
+    git('commit', '-m', message)
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  }
+  MIGRATION_SQL.forEach(([tag, sql], index) => {
+    writeFileSync(join(migrations, `${tag}.sql`), sql)
+    const entries = MIGRATION_SQL.slice(0, index + 1).map(([name], idx) => ({
+      idx,
+      when: 1000 + idx,
+      tag: name,
+    }))
+    writeFileSync(join(migrations, 'meta/_journal.json'), JSON.stringify({ entries }))
+    commit(tag)
+  })
+  return { dir, git, commit, migrations }
+}
+
+test('发布门禁：按数据库已应用的迁移判断，比目标新的每一条都要在 main 历史里有声明', async (t) => {
+  const { dir, commit, migrations } = migrationRepo(t)
+  // 应用之后才补的声明不算数：以数据库里那一份内容为准
+  writeFileSync(join(migrations, '0002_unsafe.sql'), `-- rollback-safe: added later\nDROP TABLE x;`)
+  commit('后补声明')
+  const own = (count) =>
+    MIGRATION_SQL.slice(0, count).map(([tag, sql], index) => ({ when: 1000 + index, tag, sql }))
+  const check = async (applied, target) => {
+    const lines = []
+    const code = await checkRollback({
+      applied: async () => applied,
+      target: async () => (Array.isArray(target) ? target : own(target)),
+      migrations: (whens) => mainMigrations(dir, whens),
+      write: (line) => lines.push(line),
     })
-  const allowed = invoke(safe)
-  assert.equal(allowed.status, 0, allowed.stderr)
-  assert.match(allowed.stderr, /0001_safe.sql/)
-  const rejected = invoke(unsafe)
-  assert.equal(rejected.status, 1, rejected.stderr)
-  assert.match(rejected.stderr, /0002_unsafe.sql lacks -- rollback-safe/)
+    return { code, output: lines.join('\n') }
+  }
+  for (const [name, applied, targetCount] of [
+    ['首次上线，没有迁移记录', [], 4],
+    ['正常向前', [row(0), row(1)], 4],
+    ['同一版本重发', [row(0), row(1), row(2), row(3)], 4],
+    ['迁移后 jobs 失败，退回上一版：多出的迁移有声明', [row(0), row(1)], 1],
+    [
+      '目标已有的迁移只改过整行注释与空行',
+      [row(0), row(1)],
+      [own(1)[0], { ...own(2)[1], sql: '-- 说明\n\nSELECT 1;' }],
+    ],
+  ]) {
+    const { code, output } = await check(applied, targetCount)
+    assert.equal(code, 0, `${name}：${output}`)
+  }
+  for (const [name, applied, targetCount, reason] of [
+    [
+      '迁移后 jobs 失败，退回上一版：多出的迁移没有声明',
+      [0, 1, 2].map((i) => row(i)),
+      2,
+      /0002_unsafe 应用时没有声明/,
+    ],
+    [
+      '向旧提交打新标签，多条里有一条没声明',
+      [0, 1, 2, 3].map((i) => row(i)),
+      1,
+      /0002_unsafe 应用时没有声明/,
+    ],
+    ['哈希不一致', [row(0), row(1, 'SELECT 2;')], 1, /0001_safe .*哈希不一致/],
+    ['手工应用过 main 上没有的迁移', [row(0), { when: 1500, hash: 'x' }], 4, /when 1500.*找不到/],
+    [
+      '同一 when 而内容不同',
+      [row(0), row(1)],
+      [own(1)[0], { ...own(2)[1], tag: '0001_other', sql: 'SELECT 9;' }],
+      /0001_other 与数据库里已应用的那一份内容不同（数据库里的是 0001_safe）.*核对数据库的实际结构/,
+    ],
+    [
+      '数据库里的原文在 main 历史里找不到：只差注释也无从确认',
+      [row(0), row(1, '-- 别处的注释\nSELECT 1;')],
+      2,
+      /0001_safe 与数据库里已应用的那一份内容不同，数据库里的那一份在 main 历史里也找不到/,
+    ],
+    [
+      '目标的迁移时间早于最新记录，永远不会执行',
+      [row(0), row(3)],
+      4,
+      /0001_safe 还没有应用.*when（1001）早于数据库最新的记录（1003）.*改到 1003 之后/,
+    ],
+    ['记录不完整', [row(0), { when: 0, hash: 'x' }], 4, /读取生产数据库的迁移记录失败/],
+  ]) {
+    const { code, output } = await check(applied, targetCount)
+    assert.equal(code, 1, name)
+    assert.match(output, reason, name)
+  }
+  // 多条有问题时只列有问题的，有声明的照常写明
+  const mixed = await check(
+    [0, 1, 2, 3].map((index) => row(index)),
+    1,
+  )
+  assert.equal(mixed.output.match(/::error::/g).length, 1)
+  assert.match(mixed.output, /0003_safe 已声明兼容旧代码/)
+})
+
+test('发布门禁：读不到数据库、目标日志或 main 历史时停下，不输出原始错误', async () => {
+  const secret = () => {
+    throw new Error('connect ECONNREFUSED postgres://user:secret@db.internal/app')
+  }
+  const working = {
+    applied: async () => [row(0), row(1)],
+    target: async () => [{ when: 1000, tag: '0000_base', sql: MIGRATION_SQL[0][1] }],
+    migrations: async () => new Map([[1001, [{ tag: '0001_safe', sql: MIGRATION_SQL[1][1] }]]]),
+  }
+  for (const [broken, reason] of [
+    ['applied', /读取生产数据库的迁移记录失败/],
+    ['target', /读取目标提交与 main 历史里的迁移失败/],
+    ['migrations', /读取目标提交与 main 历史里的迁移失败/],
+  ]) {
+    const lines = []
+    const write = (line) => lines.push(line)
+    assert.equal(await checkRollback({ ...working, write }), 0)
+    assert.equal(await checkRollback({ ...working, [broken]: secret, write }), 1)
+    assert.match(lines.join('\n'), reason)
+    assert.doesNotMatch(lines.join('\n'), /secret|db\.internal|ECONN/)
+  }
+})
+
+// ---------- 推送标签：GitHub 运行标签所指提交里的发布流程 ----------
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const WORKFLOW = '.github/workflows/deploy-production.yml'
+/** 2026-12-19 的 main，迁移核对还只在手动触发时运行 */
+const OLD_COMMIT = 'ef226924'
+/** 上面那一版的 verify 与迁移核对；浅克隆或衍生项目里取不到历史时用它 */
+const OLD_SAMPLE = `name: Deploy production
+jobs:
+  verify:
+    steps:
+      - id: release
+        run: |
+          release_ref="$GITHUB_REF"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$TAG_INPUT" ]; then
+            release_ref="refs/tags/$TAG_INPUT"
+          fi
+          if [[ "$release_ref" != refs/tags/v* ]]; then
+            echo '::error::A v* version tag is required; dispatch on main with the tag input'
+            exit 1
+          fi
+          sha=$(git rev-parse --verify "$release_ref^{commit}")
+          node scripts/production/check-release.mjs "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tools_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+`
+const releaseStep = (yaml) =>
+  parse(yaml).jobs.verify.steps.find((step) => step.id === 'release').run
+
+function oldWorkflow() {
+  const shown = spawnSync('git', ['show', `${OLD_COMMIT}:${WORKFLOW}`], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+  if (shown.status !== 0) return OLD_SAMPLE
+  assert.equal(releaseStep(OLD_SAMPLE), releaseStep(shown.stdout), '固定样本要与真实历史一致')
+  return shown.stdout
+}
+
+test('旧提交打新标签：旧流程也会走到 main 的检查并停下，绕过不管用；从 main 手动发布同一提交可以通过', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'release-old-workflow-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'repo')
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const write = (path, content) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), content)
+  }
+  const commit = (tag) => {
+    git('add', '.')
+    git('commit', '-m', tag)
+    git('tag', tag)
+  }
+  mkdirSync(repo)
+  git('init')
+  git('config', 'user.name', 'Release test')
+  git('config', 'user.email', 'release@example.test')
+  write('README.md', '还没有发布流程')
+  commit('v0.0.1')
+  const old = oldWorkflow()
+  write(WORKFLOW, old)
+  commit('v0.1.0')
+  const current = readFileSync(join(ROOT, WORKFLOW), 'utf8')
+  write(WORKFLOW, current)
+  for (const app of ['web', 'jobs']) write(`apps/${app}/wrangler.jsonc`, '{ "env": {} }')
+  for (const path of ['scripts/lib', 'scripts/production', 'scripts/deploy'])
+    cpSync(join(ROOT, path), join(repo, path), { recursive: true })
+  commit('v0.2.0')
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  // 替身 gh：查询哪个提交，就答它的 CI 成功
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/usr/bin/env node
+const [sha] = process.argv.join(' ').match(/[0-9a-f]{40}/)
+console.log(JSON.stringify({ head_sha: sha, head_branch: 'main', event: 'push', status: 'completed', conclusion: 'success' }))
+`,
+  )
+  chmodSync(join(bin, 'gh'), 0o755)
+  const verify = (yaml, env) => {
+    const output = join(dir, 'output')
+    writeFileSync(output, '')
+    const result = spawnSync('bash', ['-e', '-c', releaseStep(yaml)], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: {
+        HOME: dir,
+        PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
+        GITHUB_REPOSITORY: 'acme/app',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+        ...env,
+      },
+    })
+    return {
+      code: result.status,
+      text: `${result.stdout}${result.stderr}`,
+      output: readFileSync(output, 'utf8'),
+    }
+  }
+  const push = (tag, extra) => ({
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: `refs/tags/${tag}`,
+    ...extra,
+  })
+  for (const env of [
+    push('v0.1.0'),
+    push('v0.1.0', { RELEASE_PHASE: 'testing' }),
+    push('v0.1.0', { RELEASE_BYPASS: 'hotfix', RELEASE_REASON: '紧急' }),
+    push('v0.0.1'),
+  ]) {
+    const stopped = verify(old, env)
+    assert.equal(stopped.code, 1, stopped.text)
+    assert.match(stopped.text, /旧的发布流程.*选 main 分支，手动运行 Deploy production/)
+    assert.equal(stopped.output, '', '停下时不能把提交交给部署作业')
+  }
+  const manual = verify(current, {
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_REF: 'refs/heads/main',
+    TAG_INPUT: 'v0.1.0',
+  })
+  assert.equal(manual.code, 0, manual.text)
+  assert.match(manual.output, new RegExp(`^sha=${git('rev-parse', 'v0.1.0').trim()}$`, 'm'))
+  const latest = verify(current, push('v0.2.0'))
+  assert.equal(latest.code, 0, latest.text)
+})
+
+test('模板发版的 template-v* 标签不部署，不比对发布流程', async () => {
+  const check = (ref) =>
+    checkRelease(sha, {
+      ...quiet,
+      event: 'push',
+      ref,
+      isOnMain: async () => true,
+      hasStaging: false,
+      sameWorkflow: async () => false,
+      ciRuns: async () => [success],
+    })
+  assert.equal(await check('refs/tags/template-v1.0.0'), 0)
+  assert.equal(await check('refs/tags/v1.0.0'), 1)
 })
 
 // ---------- 读取运行记录：按 head_sha、逐页读完、不用 status=success 筛选 ----------

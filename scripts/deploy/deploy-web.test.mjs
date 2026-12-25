@@ -477,8 +477,15 @@ test('每一步失败、写入后报错或超时都立即停下；原样重跑�
     assert.equal(stopped.code, 1, name)
     assert.deepEqual(stopped.deploys, deploys, name)
     assert.match(stopped.output, pattern, name)
-    // 健康接口不通时生产回退门禁走不通，提示里不能建议发布旧提交
-    assert.doesNotMatch(stopped.output, /上一个提交|旧提交|回滚/, name)
+    // 首次上线没有可退的提交
+    const retreat = /此前有正常发布过的提交，可以重新发布它/
+    if (name.startsWith('首次上线')) assert.doesNotMatch(stopped.output, retreat, name)
+    else assert.match(stopped.output, retreat, name)
+    // 命令报错且带域名的是前置时，提示检查路由写入权限
+    const routed = deploys.at(-1) === 'front' && (failure.fail || failure.failAfter)
+    const permission = /app\.acme\.dev、www\.acme\.dev 所在的 Zone 有没有 Workers Routes 写入权限/
+    if (routed) assert.match(stopped.output, permission, name)
+    else assert.doesNotMatch(stopped.output, /Workers Routes/, name)
     const again = await exec('deploy', root, sim)
     assert.equal(again.code, 0, `${name}：${again.output}`)
   }
