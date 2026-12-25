@@ -87,7 +87,7 @@ web 包括 BETTER_AUTH_SECRET、可选 BOOTSTRAP_ADMIN_EMAILS、所选 OAuth/Tur
 
 ```sh
 sha=$(git rev-parse HEAD); out=$(mktemp -d); url=https://<公开域名>   # 与 APP_URL 逐字一致，不带末尾斜杠
-# 1. 改动数据库之前先只读核对：域名归属、同名 DNS 记录、路由占用、数据库地区与运行位置。有一项不合格就停
+# 1. 改动数据库之前先只读核对：域名归属、同名 DNS 记录、路由占用、数据库地区与运行位置、第三方登录的密钥名称。有一项不合格就停
 node scripts/deploy/deploy-web.mjs check --env <env> --url "$url"
 # 2. 按 §1 第 4 步构建 jobs 与 web（web 的 build 同时产出前置），需要时注入并上传 source map，此后不再重建
 # 3. 迁移（本节第 1 条）

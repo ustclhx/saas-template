@@ -1,3 +1,4 @@
+import { PROJECT_AUTH_PAGES } from '../auth/auth-pages.project.ts'
 import { localePath, prefixLocale } from '../i18n/locale-url.ts'
 import { PROJECT_PRICING_PAGES } from './pricing-pages.project.ts'
 
@@ -6,6 +7,7 @@ import { PROJECT_PRICING_PAGES } from './pricing-pages.project.ts'
  * 生成静态 HTML，访客请求不经过数据库（specs/marketing-site「营销页预渲染」）。
  * 定价页的静态 HTML 只有加载态，不含金额，打开后才读目录（pricing-loader.isomorphic.ts）；
  * 从这里去掉 `/pricing` 的项目，定价页保持动态：服务端读目录，金额随 HTML 返回。
+ * 登录、注册、忘记密码页另有清单（下面的 authPages），只在 Cloudflare 构建里生成。
  *
  * vite.config.ts 据此配置 TanStack Start 的 prerender.filter，因此这里不引用任何运行时模块。
  */
@@ -16,6 +18,9 @@ export const PRERENDERED_PREFIXES: readonly string[] = [
   '/docs',
   '/guides',
 ]
+
+/** 可以预渲染的登录类页面。重置密码、验证邮箱、接受邀请等地址里带令牌的页面不在此列，始终动态 */
+const AUTH_PATHS: readonly string[] = ['/login', '/register', '/forgot-password']
 
 /** 决定预渲染范围的模板配置；关闭计费时定价页是 404，不生成 */
 export interface PrerenderConfig {
@@ -28,11 +33,22 @@ export interface PrerenderRules {
   readonly prefixes: readonly string[]
   /** 项目自有的定价页清单；`undefined` 按启用的语言各一份 */
   readonly pricingPages: readonly string[] | undefined
+  /** 项目自有的登录类页面清单；`undefined` 按启用的语言各一份，`[]` 全部动态 */
+  readonly authPages: readonly string[] | undefined
 }
 
 const PROJECT_RULES: PrerenderRules = {
   prefixes: PRERENDERED_PREFIXES,
   pricingPages: PROJECT_PRICING_PAGES,
+  authPages: PROJECT_AUTH_PAGES,
+}
+
+/**
+ * 某个部署目标的预渲染规则。自托管镜像预先构建、登录方式由运行时环境决定，所以登录类页面不进它的清单
+ * （openspec add-front-worker design 第 13 节）。
+ */
+export function prerenderRules(target: 'cloudflare' | 'node'): PrerenderRules {
+  return target === 'node' ? { ...PROJECT_RULES, authPages: [] } : PROJECT_RULES
 }
 
 /** 本项目有没有由构建期生成的定价页；某一页是不是，用 `isPrerenderedPricingPage` */
@@ -72,6 +88,31 @@ export function isPrerenderedPricingPage(
   return prerenderedPricingPages(locales, defaultLocale, config, rules).includes(pathnameOf(path))
 }
 
+/** 构建期生成的全部登录类页面路径：构建入口、页面取数与产物检查只认这一份 */
+export function prerenderedAuthPages(
+  locales: readonly string[],
+  defaultLocale: string,
+  { marketing }: Pick<PrerenderConfig, 'marketing'>,
+  { authPages }: PrerenderRules = PROJECT_RULES,
+): readonly string[] {
+  if (!marketing.enabled) return []
+  return (
+    authPages ??
+    locales.flatMap((locale) => AUTH_PATHS.map((path) => localePath(path, locale, defaultLocale)))
+  )
+}
+
+/** `path`（访客看到的完整路径）是不是清单里的登录类页面 */
+export function isPrerenderedAuthPage(
+  path: string,
+  locales: readonly string[],
+  defaultLocale: string,
+  config: Pick<PrerenderConfig, 'marketing'>,
+  rules: PrerenderRules = PROJECT_RULES,
+): boolean {
+  return prerenderedAuthPages(locales, defaultLocale, config, rules).includes(pathnameOf(path))
+}
+
 const pathnameOf = (path: string) => (path.split(/[?#]/)[0] ?? '').replace(/\/+$/, '') || '/'
 
 /** 去掉语言前缀后判断是否预渲染；`locales` 为模板配置中的全部语言 */
@@ -90,6 +131,9 @@ export function isPrerenderedPath(
     ? `/${rest.join('/')}`.replace(/\/$/, '') || '/'
     : pathname
   if (delocalized === '/') return true
+  // 链接里带参数的登录地址（?redirect=）不单独抓取：同名文件会被带参数的那一份覆盖
+  if (rules.authPages ? rules.authPages.includes(pathname) : AUTH_PATHS.includes(delocalized))
+    return !path.includes('?')
   return rules.prefixes.some(
     (prefix) =>
       (delocalized === prefix || delocalized.startsWith(`${prefix}/`)) &&
@@ -98,7 +142,7 @@ export function isPrerenderedPath(
   )
 }
 
-/** 预渲染的入口页面：各语言首页与定价页（小写前缀，默认语言无前缀），其余页面由链接爬取得到 */
+/** 预渲染的入口页面：各语言首页、定价页与登录类页面（小写前缀，默认语言无前缀），其余页面由链接爬取得到 */
 export function prerenderEntryPages(
   locales: readonly string[],
   defaultLocale: string,
@@ -109,5 +153,6 @@ export function prerenderEntryPages(
   return [
     ...locales.map((locale) => localePath('/', locale, defaultLocale)),
     ...prerenderedPricingPages(locales, defaultLocale, config, rules),
+    ...prerenderedAuthPages(locales, defaultLocale, config, rules),
   ].map((path) => ({ path }))
 }

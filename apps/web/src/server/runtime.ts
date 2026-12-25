@@ -18,6 +18,7 @@ import type {
 import { AppError } from '@saas/shared'
 import type { Storage } from '@saas/storage'
 import type { AuthUiEnv } from '../features/auth/options.ts'
+import type { PrerenderRules } from '../features/marketing/prerender.ts'
 import type { ShareCardRenderer } from '../features/share-cards/renderer.ts'
 import type { FrontVersion } from './front-version.ts'
 
@@ -67,6 +68,8 @@ export interface WebRuntime {
   readonly workerVersionId?: string
   /** 转来本次请求的前置 Worker 版本，null 表示没有经过前置；Node 没有前置，不装配 */
   readonly front?: FrontVersion | null
+  /** 本目标构建期生成登录类页面所用的预渲染规则；Node 不装配，登录类页面一律按运行时环境渲染 */
+  readonly authPageRules?: PrerenderRules
   /** 目标入口注入观测；C 尚未接入时使用共享日志。 */
   readonly observability?: {
     readonly enabled: boolean

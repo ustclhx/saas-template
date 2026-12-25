@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { templateConfig } from '../../server/template-config.ts'
 import {
+  isPrerenderedAuthPage,
   isPrerenderedPath,
   isPrerenderedPricingPage,
   isPricingPrerendered,
   type PrerenderRules,
   prerenderEntryPages,
+  prerenderedAuthPages,
   prerenderedPricingPages,
+  prerenderRules,
 } from './prerender.ts'
 
 const locales = ['en', 'zh']
@@ -15,6 +18,7 @@ const config = { marketing: { enabled: true }, billing: { enabled: true } }
 const rules: PrerenderRules = {
   prefixes: ['/pricing', '/blog', '/legal', '/docs', '/guides'],
   pricingPages: undefined,
+  authPages: [],
 }
 const withoutBilling = { ...config, billing: { enabled: false } }
 const withoutMarketing = { ...config, marketing: { enabled: false } }
@@ -107,6 +111,72 @@ describe('预渲染范围（tasks.md 3.1、3.3）', () => {
   it('本项目清单里的路径写法正确，都在预渲染范围里', () => {
     const { i18n } = templateConfig
     for (const path of prerenderedPricingPages(i18n.locales, i18n.defaultLocale, templateConfig)) {
+      expect(path).toMatch(/^(?:\/[a-z0-9-]+)+$/)
+      expect(isPrerenderedPath(path, i18n.locales, templateConfig), path).toBe(true)
+    }
+  })
+})
+
+describe('登录类页面的预渲染范围（add-front-worker 1.6）', () => {
+  const all = { ...rules, authPages: undefined }
+  const entries = (own: PrerenderRules, target = config) =>
+    prerenderEntryPages(locales, 'en', target, own)
+      .map(({ path }) => path)
+      .filter((path) => /login|register|forgot/.test(path))
+  const prerendered = (path: string, own: PrerenderRules) =>
+    isPrerenderedPath(path, locales, config, own)
+
+  it('默认三个页面按启用的语言各一份；带参数的链接不单独抓取，带令牌的页面不生成', () => {
+    const pages = [
+      '/login',
+      '/register',
+      '/forgot-password',
+      '/zh/login',
+      '/zh/register',
+      '/zh/forgot-password',
+    ]
+    expect(entries(all)).toEqual(pages)
+    for (const page of pages) expect(prerendered(page, all), page).toBe(true)
+    for (const path of [
+      '/login?redirect=%2Fgallery%2Fa',
+      '/zh/login?error=access_denied',
+      '/reset-password',
+      '/verify-email',
+      '/accept-invitation',
+      '/logins',
+      '/fr/login',
+    ])
+      expect(prerendered(path, all), path).toBe(false)
+  })
+
+  it('项目清单：只留一部分、按站点分目录、全部动态；关闭营销页时都不生成', () => {
+    const own = { ...rules, authPages: ['/login', '/east/login'] }
+    expect(entries(own)).toEqual(['/login', '/east/login'])
+    expect(['/east/login', '/zh/login', '/register'].map((path) => prerendered(path, own))).toEqual(
+      [true, false, false],
+    )
+    const listed = (path: string) => isPrerenderedAuthPage(path, locales, 'en', config, own)
+    // 页面取数按访客看到的完整地址判断，参数不影响
+    expect(['/login?error=x', '/east/login/', '/zh/login'].map(listed)).toEqual([true, true, false])
+    expect(entries({ ...rules, authPages: [] })).toEqual([])
+    expect(prerendered('/login', { ...rules, authPages: [] })).toBe(false)
+    expect(entries(all, withoutMarketing)).toEqual([])
+    expect(isPrerenderedAuthPage('/login', locales, 'en', withoutMarketing, all)).toBe(false)
+  })
+
+  it('自托管构建一份都不生成，其余页面与 Cloudflare 相同', () => {
+    const node = prerenderRules('node')
+    expect(prerenderedAuthPages(locales, 'en', config, node)).toEqual([])
+    for (const path of ['/login', '/zh/register']) expect(prerendered(path, node)).toBe(false)
+    expect({ ...node, authPages: null }).toEqual({
+      ...prerenderRules('cloudflare'),
+      authPages: null,
+    })
+  })
+
+  it('本项目清单里的路径写法正确，都在预渲染范围里', () => {
+    const { i18n } = templateConfig
+    for (const path of prerenderedAuthPages(i18n.locales, i18n.defaultLocale, templateConfig)) {
       expect(path).toMatch(/^(?:\/[a-z0-9-]+)+$/)
       expect(isPrerenderedPath(path, i18n.locales, templateConfig), path).toBe(true)
     }

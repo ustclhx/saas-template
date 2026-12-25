@@ -15,7 +15,7 @@ const config = {
   i18n: { enabled: true, locales: ['en', 'zh'], defaultLocale: 'en' },
 }
 // 固定规则：不随项目自己的预渲染选择变化
-const rules = { prefixes: ['/pricing'], pricingPages: undefined }
+const rules = { prefixes: ['/pricing'], pricingPages: undefined, authPages: [] }
 const ready = loading.replace('"loading"', '"ready"')
 const dirs: string[] = []
 afterEach(() => {

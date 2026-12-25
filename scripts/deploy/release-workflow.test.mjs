@@ -129,6 +129,8 @@ function writeCheckout(root, environment, { main: mainName, front: frontName, le
     routes,
     services: [{ binding: 'MAIN', service: main.name }],
   }
+  // 没有启用第三方登录：密钥名称的核对在 deploy-web.test.mjs 里测
+  writeFileSync(join(root, 'template.config.ts'), 'export default { auth: { oauth: [] } }\n')
   write('wrangler.front.jsonc', { name: 'web-front', env: { [environment]: front } })
   write('dist/front/wrangler.json', front)
 }

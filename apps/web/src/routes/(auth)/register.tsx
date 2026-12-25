@@ -77,7 +77,7 @@ const schema = () =>
   })
 
 export const Route = createFileRoute('/(auth)/register')({
-  loader: () => getAuthUiOptions(),
+  loader: ({ location }) => getAuthUiOptions({ data: location.publicHref }),
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: RegisterPage,
 })

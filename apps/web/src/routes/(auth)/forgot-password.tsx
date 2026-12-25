@@ -52,7 +52,7 @@ const COPY = {
 const schema = () => z.object({ email: z.email(COPY.invalidEmail) })
 
 export const Route = createFileRoute('/(auth)/forgot-password')({
-  loader: () => getAuthUiOptions(),
+  loader: ({ location }) => getAuthUiOptions({ data: location.publicHref }),
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: ForgotPasswordPage,
 })
