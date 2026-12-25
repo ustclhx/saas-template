@@ -1,15 +1,14 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { createAuth } from '@saas/auth'
-import { grant } from '@saas/credits'
 import { createDb } from '@saas/db'
-import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
 import { newId } from '@saas/shared'
 import { createEmailVerificationToken } from 'better-auth/api'
 import postgres from 'postgres'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import templateConfig from '../../../../template.config.ts'
 import { REPLY } from './model.ts'
+import { modelKey, seedChat } from './seed.ts'
 
 // 构建产物上的前置与主 Worker（run.mjs 起好环境后运行）。除注明的以外，请求都发给前置。
 
@@ -76,31 +75,10 @@ async function member() {
 type Member = Awaited<ReturnType<typeof member>>
 let user: Member
 let modelId = ''
-const modelKey = 'front-local'
 
 beforeAll(async () => {
   user = await member()
-  modelId = newId()
-  const [planId, priceId] = [newId(), newId()]
-  await sql`insert into ai_model (id,key,kind,provider,provider_model_id,pricing,params_schema,supports_tools,sort)
-    values (${modelId},${modelKey},'text','openai','local',
-      ${sql.json({ mode: 'per_call', credits: 2, limits: { maxInputTokens: 20_000, maxOutputTokens: 1_000 } })},'{}',true,-1000)`
-  await sql`insert into plan (id,key,name,type,credits,features,sort,active)
-    values (${planId},${modelKey},'Front','subscription',0,
-      ${sql.json({ ...DEFAULT_FREE_FEATURES, models: [modelKey] })},1000,false)`
-  await sql`insert into plan_price (id,plan_id,provider,provider_price_id,interval,amount,currency,active)
-    values (${priceId},${planId},'stripe',${priceId},'month',0,'usd',false)`
-  await sql`insert into subscription (id,workspace_id,plan_id,plan_price_id,provider,
-    provider_subscription_id,status,current_period_start,current_period_end,cancel_at_period_end,canceled_at,last_event_at)
-    values (${newId()},${user.workspaceId},${planId},${priceId},'stripe',${newId()},
-      'canceled',now(),now()+interval '1 day',true,now(),now())`
-  const { workspaceId } = user
-  await grant(db, {
-    workspaceId,
-    source: 'admin',
-    sourceRef: modelKey,
-    amount: 100,
-  })
+  modelId = await seedChat(sql, db, user.workspaceId)
 })
 afterAll(() => Promise.all([sql.end(), db.$client.end()]))
 

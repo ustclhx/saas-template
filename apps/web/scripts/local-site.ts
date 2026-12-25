@@ -28,7 +28,7 @@ const START_TIMEOUT_MS = 60_000
 const STOP_TIMEOUT_MS = 10_000
 const HYPERDRIVE = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_'
 
-type Config = Record<string, unknown> & { vars?: Record<string, string> }
+export type Config = Record<string, unknown> & { vars?: Record<string, string> }
 
 export interface LocalProcess {
   readonly url: string
@@ -213,6 +213,8 @@ export interface LocalSiteOptions {
   database?: string
   /** 只放进主 Worker 的静态文件（地址 → 内容），模拟发布途中主 Worker 先有新文件 */
   mainOnlyFiles?: Record<string, string>
+  /** 改主 Worker 的临时配置，如换成带统计的入口（test/front/rounds）；`directory` 为临时目录 */
+  prepareMain?: (config: Config, directory: string) => void
 }
 
 export interface LocalSite {
@@ -230,6 +232,7 @@ export async function startLocalSite(options: LocalSiteOptions = {}): Promise<Lo
   const mainConfig = localConfig('server', directory, (config) => {
     if (options.appUrl !== 'built')
       config.vars = { ...config.vars, APP_URL: `http://localhost:${port}` }
+    options.prepareMain?.(config, directory)
     if (!options.mainOnlyFiles) return
     const client = join(directory, 'client')
     cpSync(join(WEB_ROOT, 'dist/client'), client, {
