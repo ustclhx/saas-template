@@ -905,11 +905,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
                         offsetParent, so the overlays scroll with them. */}
                     <ScrollArea
                       className={popupScrollAreaClass}
-                      // 搜索框钉在顶部时没有渐隐，也不留滚动内边距
-                      viewportClassName={cn(
-                        popupViewportClass,
-                        searchMounted ? 'scroll-py-0' : 'scroll-fade',
-                      )}
+                      viewportClassName={cn(popupViewportClass, !searchMounted && 'scroll-fade')}
                     >
                       <div ref={containerRef} className="relative flex flex-col p-1">
                         {/* Selected backgrounds — merged runs in multiple mode */}

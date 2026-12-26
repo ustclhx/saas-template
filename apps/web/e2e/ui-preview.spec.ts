@@ -248,6 +248,80 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
+/** 当前行（焦点或 aria-activedescendant）伸出列表可视区、伸进渐隐的像素数；已滚到头的一侧没有渐隐 */
+function measureRow(page: Page) {
+  return page.evaluate(() => {
+    const active = document.activeElement
+    const id = active?.getAttribute('aria-activedescendant')
+    const row = id ? document.getElementById(id) : active
+    const viewport = row?.closest<HTMLElement>('.scroll-fade')
+    if (!row || !viewport || row === viewport) return null
+    const r = row.getBoundingClientRect()
+    const v = viewport.getBoundingClientRect()
+    // 与 globals.css 的 --sf-size 同一算法
+    const declared = Number.parseFloat(
+      getComputedStyle(viewport).getPropertyValue('--scroll-fade-size') || '48',
+    )
+    const fade = Math.min(declared, Math.max(0, (v.height - 44) / 2))
+    const max = viewport.scrollHeight - viewport.clientHeight
+    return {
+      height: v.height,
+      max,
+      scrollTop: viewport.scrollTop,
+      outside: Math.max(0, v.top - r.top, r.bottom - v.bottom),
+      covered: Math.max(
+        0,
+        viewport.scrollTop > 1 ? v.top + fade - r.top : 0,
+        viewport.scrollTop < max - 1 ? r.bottom - (v.bottom - fade) : 0,
+      ),
+    }
+  })
+}
+
+/** 整行在可视区内且不在渐隐里；取不到当前行算失败 */
+async function expectRowClear(page: Page, message: string) {
+  await expect
+    .poll(
+      async () => {
+        const row = await measureRow(page)
+        return row ? Math.max(row.outside, row.covered) : Number.POSITIVE_INFINITY
+      },
+      { message },
+    )
+    .toBeLessThanOrEqual(1)
+}
+
+test.describe('short touch window', () => {
+  test.use({ viewport: { width: 700, height: 212 }, hasTouch: true, isMobile: true })
+  test('a list only a row or two tall keeps the whole current row visible', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/dev/ui')
+    const trigger = page.locator('[data-preview="long-select"]')
+    await expect(trigger).toBeEnabled({ timeout: 30_000 })
+    // 触发器放在距视口顶部 84px 处，弹层的可用高度只剩一两行
+    await trigger.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().top - 84))
+    await trigger.press('Enter')
+    await expect(page.locator('[data-radix-popper-content-wrapper] [role="listbox"]')).toBeVisible()
+    await expectRowClear(page, 'open')
+    expect((await measureRow(page))?.height, '列表要矮到放不下两端完整渐隐').toBeLessThan(108)
+    for (const key of [...Array(9).fill('ArrowDown'), ...Array(16).fill('ArrowUp')]) {
+      await page.keyboard.press(key)
+      await expectRowClear(page, key)
+    }
+    await page.keyboard.press('End')
+    await expectRowClear(page, 'End')
+    await expect
+      .poll(async () => {
+        const row = await measureRow(page)
+        return row ? row.max - row.scrollTop : Number.POSITIVE_INFINITY
+      })
+      .toBeLessThanOrEqual(1)
+    await page.keyboard.press('Home')
+    await expectRowClear(page, 'Home')
+    await expect.poll(async () => (await measureRow(page))?.scrollTop).toBeLessThanOrEqual(1)
+  })
+})
+
 // 滚动列表的渐隐不能盖住键盘停留的行：把弹层视口压矮逼出滚动，逐行走到底再走回来量几何位置。
 test('keyboard rows in scrolled lists stay clear of the edge fade', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -255,38 +329,12 @@ test('keyboard rows in scrolled lists stay clear of the edge fade', async ({ pag
   await page.addStyleTag({
     content: '[data-slot="scroll-area-viewport"].scroll-fade { max-height: 150px !important; }',
   })
-  /** 当前行（焦点或 aria-activedescendant）伸进渐隐的像素数；已滚到头的一侧没有渐隐 */
-  const measure = () =>
-    page.evaluate(() => {
-      const active = document.activeElement
-      const id = active?.getAttribute('aria-activedescendant')
-      const row = id ? document.getElementById(id) : active
-      const viewport = row?.closest<HTMLElement>('.scroll-fade')
-      if (!row || !viewport) return null
-      const fade = Number.parseFloat(
-        getComputedStyle(viewport).getPropertyValue('--scroll-fade-size'),
-      )
-      const r = row.getBoundingClientRect()
-      const v = viewport.getBoundingClientRect()
-      const max = viewport.scrollHeight - viewport.clientHeight
-      return {
-        scrollable: max > 0,
-        scrollTop: viewport.scrollTop,
-        covered: Math.max(
-          0,
-          viewport.scrollTop > 1 ? v.top + fade - r.top : 0,
-          viewport.scrollTop < max - 1 ? r.bottom - (v.bottom - fade) : 0,
-        ),
-      }
-    })
-  const walk = async (name: string) => {
+  const walk = async (name: string, down = 9, up = 9) => {
     let scrolled = false
-    for (const key of [...Array(9).fill('ArrowDown'), ...Array(9).fill('ArrowUp')]) {
+    for (const key of [...Array(down).fill('ArrowDown'), ...Array(up).fill('ArrowUp')]) {
       await page.keyboard.press(key)
-      await expect
-        .poll(async () => (await measure())?.covered ?? 0, { message: `${name} ${key}` })
-        .toBeLessThanOrEqual(1)
-      scrolled ||= ((await measure())?.scrollTop ?? 0) > 0
+      await expectRowClear(page, `${name} ${key}`)
+      scrolled ||= ((await measureRow(page))?.scrollTop ?? 0) > 0
     }
     expect(scrolled, `${name} 没有滚动，检查空转`).toBe(true)
   }
@@ -316,7 +364,8 @@ test('keyboard rows in scrolled lists stay clear of the edge fade', async ({ pag
 
   await page.locator('#combobox').getByRole('combobox').first().click()
   await expect(popup).toBeVisible()
-  await walk('combobox rows')
+  // 6 项：走过末项会回到输入框、没有当前行，所以按项数走
+  await walk('combobox rows', 6, 5)
   await page.keyboard.press('Escape')
 
   await page.locator('#command-menu').getByRole('combobox').first().focus()

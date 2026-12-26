@@ -78,10 +78,6 @@ export async function touchHitOverlaps(
       const hitElements = [
         ...root.querySelectorAll('[class*="pointer-coarse:after:min-h-11"]'),
       ].filter(visible)
-      // 元素自身裁切（truncate / overflow-hidden）会把扩展区一起裁掉，截断要放在内层元素
-      const clipped = hitElements
-        .filter((el) => getComputedStyle(el).overflow !== 'visible')
-        .map((el) => `${describe(el)} 自身裁切，点击区域扩不出去`)
       const targets = hitElements.flatMap((el) => {
         const after = getComputedStyle(el, '::after')
         if (after.position !== 'absolute' || after.display === 'none') return []
@@ -120,6 +116,20 @@ export async function touchHitOverlaps(
           { el, left: cx - ew / 2, right: cx + ew / 2, top: cy - eh / 2, bottom: cy + eh / 2 },
         ]
       })
+      // 元素自身裁切（truncate / overflow-hidden）会把扩出去的部分裁掉，截断要放在内层元素；
+      // 扩展区没有超出控件（控件本身已够大）时裁切没有影响
+      const clipped = targets
+        .filter(({ el, left, right, top, bottom }) => {
+          const r = el.getBoundingClientRect()
+          return (
+            getComputedStyle(el).overflow !== 'visible' &&
+            (r.left - left > 0.5 ||
+              right - r.right > 0.5 ||
+              r.top - top > 0.5 ||
+              bottom - r.bottom > 0.5)
+          )
+        })
+        .map(({ el }) => `${describe(el)} 自身裁切，点击区域扩不出去`)
       const others = [...document.querySelectorAll(interactive)].filter(visible)
       /** 相交区域里邻居是否真的露在最上层：在区域内取 3×3 个点，视口内的点都落在别的元素上（如邻居被打开的弹层盖住）时不算。
        *  区域完全在视口外时取不到点，照旧算一处 */
