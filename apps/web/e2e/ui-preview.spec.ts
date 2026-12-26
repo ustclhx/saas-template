@@ -262,12 +262,15 @@ function measureRow(page: Page) {
     const declared = Number.parseFloat(
       getComputedStyle(viewport).getPropertyValue('--scroll-fade-size') || '48',
     )
-    const fade = Math.min(declared, Math.max(0, (v.height - 44) / 2))
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+    const fade = Math.min(declared, Math.max(0, (v.height - 2.75 * rem) / 2))
     const max = viewport.scrollHeight - viewport.clientHeight
     return {
       height: v.height,
       max,
       scrollTop: viewport.scrollTop,
+      // 列表自身有 0.25rem 内边距；滚动内边距比它还小时（大字号的矮列表），首末行露全后就停，差的这点是空白
+      slack: Math.max(0, 0.25 * rem - fade),
       outside: Math.max(0, v.top - r.top, r.bottom - v.bottom),
       covered: Math.max(
         0,
@@ -293,33 +296,45 @@ async function expectRowClear(page: Page, message: string) {
 
 test.describe('short touch window', () => {
   test.use({ viewport: { width: 700, height: 212 }, hasTouch: true, isMobile: true })
-  test('a list only a row or two tall keeps the whole current row visible', async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.goto('/dev/ui')
-    const trigger = page.locator('[data-preview="long-select"]')
-    await expect(trigger).toBeEnabled({ timeout: 30_000 })
-    // 触发器放在距视口顶部 84px 处，弹层的可用高度只剩一两行
-    await trigger.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().top - 84))
-    await trigger.press('Enter')
-    await expect(page.locator('[data-radix-popper-content-wrapper] [role="listbox"]')).toBeVisible()
-    await expectRowClear(page, 'open')
-    expect((await measureRow(page))?.height, '列表要矮到放不下两端完整渐隐').toBeLessThan(108)
-    for (const key of [...Array(9).fill('ArrowDown'), ...Array(16).fill('ArrowUp')]) {
-      await page.keyboard.press(key)
-      await expectRowClear(page, key)
-    }
-    await page.keyboard.press('End')
-    await expectRowClear(page, 'End')
-    await expect
-      .poll(async () => {
-        const row = await measureRow(page)
-        return row ? row.max - row.scrollTop : Number.POSITIVE_INFINITY
-      })
-      .toBeLessThanOrEqual(1)
-    await page.keyboard.press('Home')
-    await expectRowClear(page, 'Home')
-    await expect.poll(async () => (await measureRow(page))?.scrollTop).toBeLessThanOrEqual(1)
-  })
+  // 150%：浏览器放大字号时行高跟着变，渐隐给整行留的高度也要跟着变
+  for (const fontSize of ['100%', '150%'])
+    test(`a list only a row or two tall keeps the whole current row visible (${fontSize} text)`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.goto('/dev/ui')
+      await page.addStyleTag({ content: `html { font-size: ${fontSize} !important; }` })
+      const trigger = page.locator('[data-preview="long-select"]')
+      await expect(trigger).toBeEnabled({ timeout: 30_000 })
+      // 触发器放在距视口顶部 84px 处，弹层的可用高度只剩一两行
+      await trigger.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().top - 84))
+      await trigger.press('Enter')
+      await expect(
+        page.locator('[data-radix-popper-content-wrapper] [role="listbox"]'),
+      ).toBeVisible()
+      await expectRowClear(page, 'open')
+      expect((await measureRow(page))?.height, '列表要矮到放不下两端完整渐隐').toBeLessThan(108)
+      for (const key of [...Array(9).fill('ArrowDown'), ...Array(16).fill('ArrowUp')]) {
+        await page.keyboard.press(key)
+        await expectRowClear(page, key)
+      }
+      await page.keyboard.press('End')
+      await expectRowClear(page, 'End')
+      await expect
+        .poll(async () => {
+          const row = await measureRow(page)
+          return row ? row.max - row.scrollTop - row.slack : Number.POSITIVE_INFINITY
+        })
+        .toBeLessThanOrEqual(1)
+      await page.keyboard.press('Home')
+      await expectRowClear(page, 'Home')
+      await expect
+        .poll(async () => {
+          const row = await measureRow(page)
+          return row ? row.scrollTop - row.slack : Number.POSITIVE_INFINITY
+        })
+        .toBeLessThanOrEqual(1)
+    })
 })
 
 // 滚动列表的渐隐不能盖住键盘停留的行：把弹层视口压矮逼出滚动，逐行走到底再走回来量几何位置。
@@ -348,6 +363,8 @@ test('keyboard rows in scrolled lists stay clear of the edge fade', async ({ pag
   await walk('select rows')
   // 悬停贴边的行不带动滚动
   const viewport = popup.locator('.scroll-fade')
+  // Radix 的方向键移动是异步的：等滚动回到顶端停稳，再看悬停会不会带动它
+  await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBe(0)
   const box = await viewport.boundingBox()
   if (!box) throw new Error('Select viewport not found')
   await page.mouse.move(box.x + box.width / 2, box.y + box.height - 4)

@@ -598,12 +598,13 @@ html.transitioning *::after {
 }
 /* 渐隐与滚动内边距同值：聚焦或 scrollIntoView 带出的行停在渐隐之外。高度默认 48px，组件用
    --scroll-fade-size 改（这里不声明它，否则这条不分层的规则会盖过工具类）。--sf-size 里的 100% 在
-   mask 与 scroll-padding 中都按列表自身的高（宽）算：矮列表自动收窄，给一整行（触屏 44px）留出位置。
+   mask 与 scroll-padding 中都按列表自身的高（宽）算：矮列表自动收窄，给一整行（触屏行高 h-11 = 2.75rem，
+   随根字号放大，所以不写 px）留出位置。
    animation-range 的百分比是滚动距离，不能用它 */
 @supports (animation-timeline: scroll()) {
   .scroll-fade,
   .scroll-fade-x {
-    --sf-size: min(var(--scroll-fade-size, 48px), max(0px, (100% - 44px) / 2));
+    --sf-size: min(var(--scroll-fade-size, 48px), max(0px, (100% - 2.75rem) / 2));
   }
   .scroll-fade {
     scroll-padding-block: var(--sf-size);
