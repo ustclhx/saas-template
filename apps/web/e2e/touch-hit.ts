@@ -75,48 +75,51 @@ export async function touchHitOverlaps(
           (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 32)
         return `<${el.tagName.toLowerCase()}> "${name}"`
       }
-      const targets = [...root.querySelectorAll('[class*="pointer-coarse:after:min-h-11"]')]
-        .filter(visible)
-        .flatMap((el) => {
-          const after = getComputedStyle(el, '::after')
-          if (after.position !== 'absolute' || after.display === 'none') return []
-          const r = el.getBoundingClientRect()
-          const style = getComputedStyle(el)
-          // 优先按计算后的样式求扩展区的实际位置（以控件为定位参照：内边距盒左上角 + left/top + translate），
-          // 这样只向一侧扩展的写法（如登录页「忘记密码」只向下扩）也能如实检查；
-          // 取不到数值（inline 等）时退回「以控件为中心、不小于 min 尺寸」的估算
-          const [w, h, left, top] = [after.width, after.height, after.left, after.top].map((v) =>
-            Number.parseFloat(v),
-          ) as [number, number, number, number]
-          if (
-            style.position !== 'static' &&
-            style.display !== 'inline' &&
-            [w, h, left, top].every(Number.isFinite)
-          ) {
-            // Tailwind v4 的 translate-* 写在独立的 translate 属性上（不在 transform 里），百分比相对扩展区自身尺寸
-            const m = new DOMMatrixReadOnly(
-              after.transform === 'none' ? undefined : after.transform,
-            )
-            const [tx = '0px', ty = '0px'] =
-              after.translate === 'none' ? [] : after.translate.split(/\s+/)
-            const shift = (value: string, size: number) =>
-              value.endsWith('%')
-                ? (Number.parseFloat(value) / 100) * size
-                : Number.parseFloat(value) || 0
-            const x =
-              r.left + (Number.parseFloat(style.borderLeftWidth) || 0) + left + m.e + shift(tx, w)
-            const y =
-              r.top + (Number.parseFloat(style.borderTopWidth) || 0) + top + m.f + shift(ty, h)
-            return [{ el, left: x, right: x + w, top: y, bottom: y + h }]
-          }
-          const ew = Math.max(r.width, Number.parseFloat(after.minWidth) || 0)
-          const eh = Math.max(r.height, Number.parseFloat(after.minHeight) || 0)
-          const cx = r.left + r.width / 2
-          const cy = r.top + r.height / 2
-          return [
-            { el, left: cx - ew / 2, right: cx + ew / 2, top: cy - eh / 2, bottom: cy + eh / 2 },
-          ]
-        })
+      const hitElements = [
+        ...root.querySelectorAll('[class*="pointer-coarse:after:min-h-11"]'),
+      ].filter(visible)
+      // 元素自身裁切（truncate / overflow-hidden）会把扩展区一起裁掉，截断要放在内层元素
+      const clipped = hitElements
+        .filter((el) => getComputedStyle(el).overflow !== 'visible')
+        .map((el) => `${describe(el)} 自身裁切，点击区域扩不出去`)
+      const targets = hitElements.flatMap((el) => {
+        const after = getComputedStyle(el, '::after')
+        if (after.position !== 'absolute' || after.display === 'none') return []
+        const r = el.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        // 优先按计算后的样式求扩展区的实际位置（以控件为定位参照：内边距盒左上角 + left/top + translate），
+        // 这样只向一侧扩展的写法（如登录页「忘记密码」只向下扩）也能如实检查；
+        // 取不到数值（inline 等）时退回「以控件为中心、不小于 min 尺寸」的估算
+        const [w, h, left, top] = [after.width, after.height, after.left, after.top].map((v) =>
+          Number.parseFloat(v),
+        ) as [number, number, number, number]
+        if (
+          style.position !== 'static' &&
+          style.display !== 'inline' &&
+          [w, h, left, top].every(Number.isFinite)
+        ) {
+          // Tailwind v4 的 translate-* 写在独立的 translate 属性上（不在 transform 里），百分比相对扩展区自身尺寸
+          const m = new DOMMatrixReadOnly(after.transform === 'none' ? undefined : after.transform)
+          const [tx = '0px', ty = '0px'] =
+            after.translate === 'none' ? [] : after.translate.split(/\s+/)
+          const shift = (value: string, size: number) =>
+            value.endsWith('%')
+              ? (Number.parseFloat(value) / 100) * size
+              : Number.parseFloat(value) || 0
+          const x =
+            r.left + (Number.parseFloat(style.borderLeftWidth) || 0) + left + m.e + shift(tx, w)
+          const y =
+            r.top + (Number.parseFloat(style.borderTopWidth) || 0) + top + m.f + shift(ty, h)
+          return [{ el, left: x, right: x + w, top: y, bottom: y + h }]
+        }
+        const ew = Math.max(r.width, Number.parseFloat(after.minWidth) || 0)
+        const eh = Math.max(r.height, Number.parseFloat(after.minHeight) || 0)
+        const cx = r.left + r.width / 2
+        const cy = r.top + r.height / 2
+        return [
+          { el, left: cx - ew / 2, right: cx + ew / 2, top: cy - eh / 2, bottom: cy + eh / 2 },
+        ]
+      })
       const others = [...document.querySelectorAll(interactive)].filter(visible)
       /** 相交区域里邻居是否真的露在最上层：在区域内取 3×3 个点，视口内的点都落在别的元素上（如邻居被打开的弹层盖住）时不算。
        *  区域完全在视口外时取不到点，照旧算一处 */
@@ -160,7 +163,7 @@ export async function touchHitOverlaps(
             )
         }
       probe.remove()
-      return { targets: targets.length, overlaps: found }
+      return { targets: targets.length, overlaps: found, clipped }
     },
     { scope, interactive: INTERACTIVE, crossLayerTolerance },
   )
@@ -173,8 +176,9 @@ export async function expectNoTouchHitOverlap(
 ) {
   const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
   expect(coarse, '相交检查需要 pointer: coarse').toBe(true)
-  const { targets, overlaps } = await touchHitOverlaps(page, scope)
+  const { targets, overlaps, clipped } = await touchHitOverlaps(page, scope)
   expect(targets, '检查到的触屏扩展区数量').toBeGreaterThanOrEqual(minTargets)
   expect(overlaps, overlaps.join('\n')).toEqual([])
+  expect(clipped, clipped.join('\n')).toEqual([])
   return targets
 }

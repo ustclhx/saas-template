@@ -325,7 +325,8 @@ const SidebarContent = forwardRef<HTMLDivElement, SidebarContentProps>(
             ref={ref}
             data-sidebar="content"
             className={cn(
-              'scroll-fade flex min-h-0 w-full flex-1 flex-col overflow-y-auto',
+              // 滚动内边距等于渐隐高度：键盘移到的条目停在渐隐之外
+              'scroll-fade scroll-py-[var(--scroll-fade-size)] flex min-h-0 w-full flex-1 flex-col overflow-y-auto',
               className,
             )}
             {...props}
@@ -343,7 +344,10 @@ const SidebarContent = forwardRef<HTMLDivElement, SidebarContentProps>(
     return (
       <ScrollArea
         className={cn('scroll-divider min-h-0 w-full flex-1', className)}
-        viewportClassName={cn('scroll-fade [&>div]:!block [&>div]:!min-w-0', viewportClassName)}
+        viewportClassName={cn(
+          'scroll-fade scroll-py-[var(--scroll-fade-size)] [&>div]:!block [&>div]:!min-w-0',
+          viewportClassName,
+        )}
       >
         <div ref={ref} data-sidebar="content" className="flex w-full min-w-0 flex-col" {...props}>
           {children}

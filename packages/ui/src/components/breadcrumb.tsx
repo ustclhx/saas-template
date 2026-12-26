@@ -89,14 +89,20 @@ function BreadcrumbAncestor({
         {renderLink({
           href: item.href,
           // 手机上撑到 24px 触控高度（Mobile 画板 min-height: 24px）；触屏上点击区域纵向扩到 44、横向不扩
-          // （add-ui-touch-targets 5.8）。可截断的一项自身 overflow-hidden，会裁掉扩展区，保持 24
+          // （add-ui-touch-targets 5.8）。链接自身不能 overflow-hidden（会裁掉扩展区），截断放在内层
           className: cn(
             'pointer-coarse:relative block whitespace-nowrap rounded-sm py-1 hover:underline underline-offset-3 md:py-0',
             touchHitYClass,
-            shrink && 'max-md:truncate',
             linkFocusClass,
           ),
-          children: item.label,
+          // -my-1 / py-1：裁切框与链接同高，下划线和字母下伸部分不被截断的 overflow:hidden 切掉
+          children: shrink ? (
+            <span className="max-md:-my-1 max-md:block max-md:truncate max-md:py-1">
+              {item.label}
+            </span>
+          ) : (
+            item.label
+          ),
         })}
       </li>
     </>

@@ -248,10 +248,115 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
+// 滚动列表的渐隐不能盖住键盘停留的行：把弹层视口压矮逼出滚动，逐行走到底再走回来量几何位置。
+test('keyboard rows in scrolled lists stay clear of the edge fade', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/dev/ui')
+  await page.addStyleTag({
+    content: '[data-slot="scroll-area-viewport"].scroll-fade { max-height: 150px !important; }',
+  })
+  /** 当前行（焦点或 aria-activedescendant）伸进渐隐的像素数；已滚到头的一侧没有渐隐 */
+  const measure = () =>
+    page.evaluate(() => {
+      const active = document.activeElement
+      const id = active?.getAttribute('aria-activedescendant')
+      const row = id ? document.getElementById(id) : active
+      const viewport = row?.closest<HTMLElement>('.scroll-fade')
+      if (!row || !viewport) return null
+      const fade = Number.parseFloat(
+        getComputedStyle(viewport).getPropertyValue('--scroll-fade-size'),
+      )
+      const r = row.getBoundingClientRect()
+      const v = viewport.getBoundingClientRect()
+      const max = viewport.scrollHeight - viewport.clientHeight
+      return {
+        scrollable: max > 0,
+        scrollTop: viewport.scrollTop,
+        covered: Math.max(
+          0,
+          viewport.scrollTop > 1 ? v.top + fade - r.top : 0,
+          viewport.scrollTop < max - 1 ? r.bottom - (v.bottom - fade) : 0,
+        ),
+      }
+    })
+  const walk = async (name: string) => {
+    let scrolled = false
+    for (const key of [...Array(9).fill('ArrowDown'), ...Array(9).fill('ArrowUp')]) {
+      await page.keyboard.press(key)
+      await expect
+        .poll(async () => (await measure())?.covered ?? 0, { message: `${name} ${key}` })
+        .toBeLessThanOrEqual(1)
+      scrolled ||= ((await measure())?.scrollTop ?? 0) > 0
+    }
+    expect(scrolled, `${name} 没有滚动，检查空转`).toBe(true)
+  }
+
+  // 页面里常驻内联命令菜单的 listbox，弹层里的要限定在 popper 里
+  const popup = page.locator('[data-radix-popper-content-wrapper] [role="listbox"]')
+  const select = page.locator('#select').getByRole('combobox').nth(1)
+  await expect(select).toBeEnabled({ timeout: 30_000 })
+  await select.press('Enter')
+  await expect(popup).toBeVisible()
+  await walk('select rows')
+  // 悬停贴边的行不带动滚动
+  const viewport = popup.locator('.scroll-fade')
+  const box = await viewport.boundingBox()
+  if (!box) throw new Error('Select viewport not found')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 4)
+  await page.mouse.move(box.x + box.width / 2 + 4, box.y + box.height - 6)
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(0)
+  await page.keyboard.press('Escape')
+  await expect(popup).toHaveCount(0)
+
+  await page.locator('#dropdown').getByRole('button').first().press('Enter')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await walk('dropdown rows')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+
+  await page.locator('#combobox').getByRole('combobox').first().click()
+  await expect(popup).toBeVisible()
+  await walk('combobox rows')
+  await page.keyboard.press('Escape')
+
+  await page.locator('#command-menu').getByRole('combobox').first().focus()
+  await walk('command menu rows')
+
+  await page.locator('#sidebar [data-sidebar="content"] button').first().focus()
+  await walk('sidebar rows')
+})
+
 // 触屏点击区域相交（add-ui-touch-targets 规则 1、2，评审 R1）：预览页渲染了几乎全部共享组件，
 // 在 390 宽触屏模拟下逐个检查小号按钮扩大的点击区域是否盖住相邻控件的可见区域。
 test.describe('touch hit areas', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  test('a truncated breadcrumb ancestor is still 44px tall to touch', async ({ page }) => {
+    await page.goto('/dev/ui#linking')
+    const nav = page.locator('#linking nav[data-slot="breadcrumb"]').first()
+    await nav.scrollIntoViewIfNeeded()
+    // 压窄到最后一级上级放不下
+    await nav
+      .locator('a')
+      .last()
+      .evaluate((node: HTMLElement) => {
+        const item = node.parentElement as HTMLElement
+        item.style.maxWidth = '24px'
+      })
+    const link = nav.locator('a').last()
+    const result = await link.evaluate((node) => {
+      node.scrollIntoView({ block: 'center' })
+      const r = node.getBoundingClientRect()
+      const x = r.left + r.width / 2
+      const y = r.top + r.height / 2
+      const span = (node.firstElementChild ?? node) as HTMLElement
+      return {
+        truncated: span.scrollWidth > span.clientWidth,
+        hits: [-21, 21].map((dy) => node.contains(document.elementFromPoint(x, y + dy))),
+      }
+    })
+    expect(result).toEqual({ truncated: true, hits: [true, true] })
+  })
+
   test('small buttons do not cover neighbouring controls on /dev/ui', async ({ page }) => {
     await page.goto('/dev/ui')
     await expect(page.getByRole('heading', { level: 1, name: 'Component preview' })).toBeVisible()

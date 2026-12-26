@@ -32,11 +32,13 @@ export const popupMotionClass =
  * it from the popup) and sizes to its rows up to that. The scroll primitive's
  * inline-styled sizer is forced back to a plain block so rows can shrink and
  * truncate; the `[style]` qualifier keeps that off the rows' own wrapper on
- * touch devices, where ScrollArea renders no sizer.
+ * touch devices, where ScrollArea renders no sizer. The scroll padding
+ * matches the fade, so a row brought into view by focus or scrollIntoView
+ * stops clear of it; the ends still scroll all the way (padding adds no room).
  */
 export const popupScrollAreaClass = 'min-h-0 flex-1 max-h-[inherit]'
 export const popupViewportClass =
-  '!h-auto max-h-[inherit] [&>div[style]]:!block [&>div[style]]:!min-w-0 [--scroll-fade-size:32px]'
+  '!h-auto max-h-[inherit] [&>div[style]]:!block [&>div[style]]:!min-w-0 [--scroll-fade-size:32px] scroll-py-[var(--scroll-fade-size)]'
 
 /** Keys that count as keyboard navigation inside a popup (earn the ring). */
 export const POPUP_NAV_KEYS = [
