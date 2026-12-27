@@ -44,7 +44,7 @@ const PROJECT_RULES: PrerenderRules = {
 }
 
 /**
- * 某个部署目标的预渲染规则。自托管镜像预先构建、登录方式由运行时环境决定，所以登录类页面不进它的清单
+ * 某个部署目标的预渲染规则。自托管镜像预先构建、登录凭据与公开 key 启动时才从运行时环境读取，所以登录类页面不进它的清单
  * （openspec add-front-worker design 第 13 节）。
  */
 export function prerenderRules(target: 'cloudflare' | 'node'): PrerenderRules {

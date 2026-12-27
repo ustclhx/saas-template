@@ -205,7 +205,7 @@
 
 ## 7. Nightly
 
-- 模板每天一次（UTC 19:00，北京时间 03:00），只跑 main。仓库变量 `NIGHTLY_FREQUENCY=weekly` 时改为每周一次（北京时间周一 03:00）：
+- 模板每天一次（UTC 19:00，北京时间 03:00），定时与推送只跑 main；手动触发可用 `--ref <分支>` 在合入前对其他分支跑两套 e2e 与 `create-project-verify`（pvuv 巡检与失败开问题单仍只在 main），发版闸门不认这种运行，只认 main 上的。仓库变量 `NIGHTLY_FREQUENCY=weekly` 时改为每周一次（北京时间周一 03:00）：
   workflow 里两条 cron 都在，各 job 的 `if` 按 `github.event.schedule` 选用一条，另一条触发的运行里全部 job 跳过，不计分钟。
 - 衍生项目合并模板同步（main 上 `.template-base.json` 变化）后自动跑一次；模板仓库没有该文件，不触发。衍生项目要每周一次加同步后一次时，只设上面的变量。
 - **失败后只重跑失败项，不整套重跑**：在原运行上点「Re-run failed jobs」，或 `gh run rerun <run-id> --failed`。
