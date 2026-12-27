@@ -12,16 +12,17 @@ const WRANGLER_FILES = ['../wrangler.jsonc', '../wrangler.front.jsonc']
 /** 保留的假域名，始终当作正式站：scripts/check-e2e-targets.mjs 拿它试加载，确认防护还在，不必用真实域名 */
 const PROBE_HOST = 'production.invalid'
 
+/** 裸域与 www 当作同一个站：其中一个常由部署配置之外的规则跳转到另一个 */
 const hostOf = (address: string) => {
   try {
     const url = new URL(address.includes('://') ? address : `https://${address}`)
-    return url.hostname.replace(/\.+$/, '')
+    return url.hostname.replace(/\.+$/, '').replace(/^www\./, '')
   } catch {
     return ''
   }
 }
 
-/** 仓库自己声明的正式环境域名：env.production 的 routes 与 APP_URL */
+/** 仓库自己声明的正式环境域名：env.production 的 routes 与 APP_URL，去掉开头的 www. */
 export function productionHosts(configs: readonly string[]): string[] {
   const addresses = configs.flatMap((text) => {
     const production = (parseJsonc(text) as WranglerConfig).env?.production

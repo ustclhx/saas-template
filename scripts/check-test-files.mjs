@@ -204,11 +204,11 @@ const snippet = ({ source }, [start, end]) =>
 /** 整段是一个 `{…}`、`[…]` 或 `(…)` */
 const isWhole = (mask, [start, end], open) => mask[start] === open && closing(mask, start) === end
 
-/** `条件 && { trace: 'off' }`：对象里都是普通的键，且没有收集范围，展开它不影响结论 */
+/** 整个展开就是 `条件 && { trace: 'off' }`（没有三元和 `||`），对象里都是普通的键，且没有收集范围，展开它不影响结论 */
 function harmless({ mask }, range) {
   const whole = trimmed(mask, range)
   const and = findTop(mask, whole, '&&')
-  if (and < 0) return false
+  if (and < 0 || ['?', '||'].some((operator) => findTop(mask, whole, operator) >= 0)) return false
   const value = trimmed(mask, [and + 2, whole[1]])
   if (!isWhole(mask, value, '{')) return false
   const { props, spreads, odd } = objectEntries(mask, value[0])
@@ -326,12 +326,12 @@ function ownOptions(ctx, { props, spreads, odd }) {
   return options
 }
 
-/** 直接写出的字符串、正则或由它们组成的数组；变量、展开、拼接等一律返回 null */
+/** 直接写出的字符串、正则或由它们组成的数组；变量、展开、拼接、带转义的字符串等一律返回 null */
 function readPatterns({ mask, tokens }, range) {
   const [start, end] = trimmed(mask, range)
   const literal = ([from, to]) => {
     const token = tokens.find((item) => item.start === from && item.end === to)
-    return typeof token?.value === 'string' && token.value.includes('${') ? null : token?.value
+    return typeof token?.value === 'string' && /\\|\$\{/.test(token.value) ? null : token?.value
   }
   if (!isWhole(mask, [start, end], '[')) return literal([start, end]) ?? null
   const values = []

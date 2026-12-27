@@ -103,11 +103,11 @@ test('正式环境域名从 routes 与 APP_URL 读出，两份配置各写一半
           "production": { "vars": { "APP_URL": "https://App.acme.test:443/" } },
         } }`,
       `{ "env": { "production": { "routes": [
-        { "pattern": "www.acme.test", "custom_domain": true }, "acme.test/*"
+        { "pattern": "www.acme.test", "custom_domain": true }, "shop.test/*"
       ] } } }`,
       '{}',
     ]),
-    ['app.acme.test', 'www.acme.test', 'acme.test'],
+    ['app.acme.test', 'acme.test', 'shop.test'],
   )
 })
 
@@ -134,6 +134,7 @@ test('STAGING_URL 是正式站或两个变量同时设置时拒绝，写法不�
     'https://production.invalid',
     'http://PRODUCTION.invalid:8080/en?x=1',
     'https://production.invalid./',
+    'https://www.production.invalid/',
     'production.invalid',
   ])
     assert.match(refuses(address), /points to production; unset STAGING_URL/, address)

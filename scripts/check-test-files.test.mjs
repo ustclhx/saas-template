@@ -212,6 +212,30 @@ test('Playwright 实际一个用例都不收集的写法，不当成已经运行
       `testDir: '.', projects: [...(false ? [{ testDir: '.' }] : [])]`,
       `projects 里的 ...(false ? [{ testDir: '.' }] : [])`,
     ],
+    [
+      `testDir: '.', ...(true ? { testIgnore: '**/*.spec.ts' } : false && { retries: 0 })`,
+      `展开 ...(true ? { testIgnore: '**/*.spec.ts' } : false && { retries: 0 })`,
+    ],
+    [
+      `testDir: '.', ...(shared || (false && { retries: 0 }))`,
+      '展开 ...(shared || (false && { retries: 0 }))',
+      `const shared = { testIgnore: '**/*.spec.ts' }`,
+    ],
+    [
+      `testDir: '.', ...(shared || false && { retries: 0 })`,
+      '展开 ...(shared || false && { retries: 0 })',
+      `const shared = { testIgnore: '**/*.spec.ts' }`,
+    ],
+    [String.raw`testDir: '.', testIgnore: '**/*.\x73pec.ts'`, 'testIgnore'],
+    [String.raw`testDir: '.', testIgnore: ['**/*.\x73pec.ts']`, 'testIgnore'],
+    [
+      String.raw`testDir: '.', 'test\x49gnore': '**/*.spec.ts'`,
+      String.raw`'test\x49gnore': '**/*.spec.ts'`,
+    ],
+    [
+      String.raw`testDir: '.', test\u0049gnore: '**/*.spec.ts'`,
+      String.raw`test\u0049gnore: '**/*.spec.ts'`,
+    ],
   ])
     assert.deepEqual(
       odd(['a.spec.ts'], body, head, extra),
