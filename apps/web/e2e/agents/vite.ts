@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import templateConfig from '../../../../template.config.ts'
 import appConfig from '../../vite.config.ts'
+import { refuseRemote } from '../local-only.ts'
 
 const localPath = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const depsModule = '\0agents-e2e-deps'
@@ -41,6 +42,7 @@ const fixtures: Plugin = {
 }
 
 export default defineConfig(async (env) => {
+  refuseRemote('Agents e2e')
   if (env.command !== 'serve' || process.env.CLOUDFLARE_ENV)
     throw new Error('Agents e2e only supports Vite dev with local bindings')
   const config = typeof appConfig === 'function' ? await appConfig(env) : await appConfig

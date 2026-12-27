@@ -521,12 +521,19 @@ test('生成器导入的 scripts/plugins 之外的文件都是各构建与类型
   visit('scripts/plugins/generate.mjs')
   assert.ok(outside.has('apps/web/src/features/i18n/locale-url.ts'))
   const shared = parseJsonc(readFileSync(join(REPO_ROOT, 'turbo.json'), 'utf8')).tasks
+  const checked = []
   for (const app of ['web', 'jobs']) {
     const { tasks } = readTurbo(app)
+    const { scripts } = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'apps', app, 'package.json'), 'utf8'),
+    )
     for (const task of ['build', 'build:node', 'typecheck']) {
+      // Turbo 只运行 package.json 里有的任务；删掉自托管的项目没有 build:node
+      if (!scripts[task]) continue
+      checked.push(`${app} ${task}`)
       const own = tasks[task]?.inputs ?? ['$TURBO_EXTENDS$']
       const inputs = own.flatMap((glob) =>
-        glob === '$TURBO_EXTENDS$' ? (shared[task].inputs ?? []) : [glob],
+        glob === '$TURBO_EXTENDS$' ? (shared[task]?.inputs ?? []) : [glob],
       )
       const globs = inputs
         .filter((glob) => glob.startsWith(prefix))
@@ -539,6 +546,8 @@ test('生成器导入的 scripts/plugins 之外的文件都是各构建与类型
         )
     }
   }
+  for (const task of ['web build', 'web typecheck', 'jobs build', 'jobs typecheck'])
+    assert.ok(checked.includes(task), task)
 })
 
 test('工具扩展点随 Cloudflare agents 启用，只在 Worker 启动时登记', async () => {

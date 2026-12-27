@@ -169,7 +169,7 @@ AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权�
 
 <!-- template-only:end -->
 
-按所选功能创建私有 R2 文件桶 `saas-files-staging`，CORS 仅允许本项目 staging URL；S3 token 限该桶对象读写。启用 Gateway 时创建本项目 Gateway、配置账号/Gateway vars，并经 stdin 写入 `AI_GATEWAY_TOKEN`。web/jobs 的绑定、桶名与 `R2_FILES_BUCKET` 保持一致；密钥仅进入受保护本地文件或目标 Worker。
+按所选功能创建私有 R2 文件桶 `saas-files-staging`，CORS 仅允许本项目 staging URL（换地址期间可同时允许新旧两个）；S3 token 限该桶对象读写。启用 Gateway 时创建本项目 Gateway、配置账号/Gateway vars，并经 stdin 写入 `AI_GATEWAY_TOKEN`。web/jobs 的绑定、桶名与 `R2_FILES_BUCKET` 保持一致；密钥仅进入受保护本地文件或目标 Worker。
 
 GitHub environment `staging` 需要 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、STAGING_MIGRATION_DATABASE_URL。先只读验证 token 归属与资源权限，再配置并核对名称。CI token 权限按当前 workflow 使用的资源确定；参考权限为 Workers Scripts 编辑，Workers KV / Queues / Hyperdrive / Account Settings 读取；Workflows API 使用 Workers Scripts 权限；预发使用自定义域名，另需该 Zone 的 Workers Routes Write，以及域名还没归任何 Worker 时要用的 Zone Read、DNS Read（清单见 `docs/07-infrastructure.md` §0）；以当前平台控制台与部署操作所需权限为准。token 从控制台 Copy 后经剪贴板 stdin 写 `gh secret set`，立即清空；迁移 URL 只从忽略文件 stdin 传入。用 `gh secret list --env staging` 仅核对名称。
 
@@ -187,7 +187,7 @@ gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>
 
 每次运行的标题都写明实际部署的提交，正式发布只按它认预发成功：重发旧提交成功算旧提交的，不算 main 当前提交的。分支名、标签名、短号和标签对象的编号都不接受。
 
-**重跑**：GitHub 的 Re-run 沿用最初那次的提交和流程（[官方说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)，2026-12-28 核对）。标题是「Deploy staging target <提交>」的运行可以直接点 Re-run。标题没有写目标的是升级前的旧运行，缺少现在的核对，不要点 Re-run（点了会停在 CI 核对那一步）；要重新发布它的提交，用上面的命令从 main 手动填。
+**重跑**：GitHub 的 Re-run 沿用最初那次的提交和流程（[官方说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)，2026-12-28 核对）。所以先看那次运行是在升级之前还是之后：带有上述核对的 `deploy-staging.yml` 合并到 main 之后才开始的运行，可以直接点 Re-run；在那之前的运行一律不要点，标题里写着目标提交的也一样（会停在 CI 核对那一步）。要重新发布它的提交，用上面的命令从 main 手动填。
 
 <!-- template-only:start -->
 版本探活（7.1）已验证正确版本退出 0，错误版本 36 轮约 180 秒后退出 1。staging 原三项 Chromium 冒烟（6.2）已在本机现有 HTTP 代理下通过，临时等效配置未修改断言或超时，详见顶部证据。PR #62 与 #64 均已合并；补正后的 main 自动发布（7.4）已通过，Actions 原三项 Chromium 冒烟为 3 passed（10.0 秒），见顶部成功运行。
@@ -197,27 +197,23 @@ jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jo
 <!-- template-only:end -->
 
 <!-- template-only:start -->
-### 切到固定域名与前置 Worker（add-front-worker）
+### 切到前置 Worker（add-front-worker）
 
-本节之外的内容按切换后的状态写。切换分三次发布，前一次核对通过才做下一次；第 1 次由任务 5.1 执行，第 2、3 次由任务 5.3、5.4 执行。
+固定域名 `https://staging-app.ezarouter.cc` 已在 2026-12-28 绑到现有的 `web-staging`，Google 登录回调、文件桶跨域、Stripe 与 PayPal 的测试回调也已改用它。本节之外的内容按切换后的状态写。剩下两次发布，前一次核对通过才做下一次，分别由任务 5.3、5.4 执行。
 
-1. **现有主程序先用上固定域名。** 依次：
-   1. 给 GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 加上 Zone `ezarouter.cc` 的 Workers Routes Write，以及域名还没归任何 Worker 时要用的 Zone Read、DNS Read（改权限前先取得同意）。
-   2. 确认 `staging-app.ezarouter.cc` 没有同名 DNS 记录；有就先查清用途，处理办法见 [production-neon §1a](production-neon.md#1a-生产域名)。
-   3. 把域名写进 main 上 `apps/web/wrangler.jsonc` 的 `env.staging.routes`（`custom_domain: true`），由正常发布绑到现有的 `web-staging`，此时还没有前置。必须写在配置里：第 2 次发布要退回时，靠这个提交取回域名。发布成功后记下它的完整提交号和那次运行的链接。同时显式保留 `"workers_dev": true`，迁移外部设置期间旧地址才继续可用。
-   4. 一起改地址：web 与 jobs 的预发 `APP_URL`、`deploy-staging.yml` 的 `STAGING_URL`、文件桶跨域规则 `scripts/deploy/files-cors.json`；Stripe 与 PayPal 的测试回调、第三方登录回调、Turnstile 允许的主机名各加上新地址；统计站点的域名映射也加上，再重新运行 `pnpm growth:provision` 生成 `docs/growth-sources.md`。
-   5. 在新地址完成登录、测试付款回调、上传各一次。旧的 `workers.dev` 地址在第 2 次发布后失效，先确认没有外部设置还指着它。
-2. **首次切换，运行位置写 `off`。** 集成分支合并到 main，由流水线发布：先部署前置并接过域名，每个域名都证明由前置处理后，才更新主 Worker。核对首页与登录正常、`/api/health` 的 `front.version` 与 `version` 都是本次提交、`web-staging` 没有公开地址；发布脚本只查公开域名所在的 Zone，所以在控制台逐个打开账号里其他 Zone 的 Workers 路由页，确认没有一条还指向主 Worker。失败先看日志提示，修好后重跑；一时修不好按下面「切换失败时退回」处理。
-3. **单独一次发布打开运行位置。** 把 `env.staging.placement` 改为 `placement-regions.json` 里实测选定的地区。核对 `/api/health` 的响应头 `cf-placement` 与正文 `db.latencyMs`，首页响应不应变化。要撤回就把 `placement` 改回 `{ "mode": "off" }` 再发布一次。
+切换前确认 GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 有 Zone `ezarouter.cc` 的 Workers Routes Write（清单见 `docs/07-infrastructure.md` §0；要改权限先取得同意）。
 
-**切换失败时退回**（第 1 次发布已经做过）：
+1. **首次切换，运行位置写 `off`。** 集成分支合并到 main，由流水线发布：先部署前置并接过域名，每个域名都证明由前置处理后，才更新主 Worker。核对首页与登录正常、`/api/health` 的 `front.version` 与 `version` 都是本次提交、`web-staging` 没有公开地址；发布脚本只查公开域名所在的 Zone，所以在控制台逐个打开账号里其他 Zone 的 Workers 路由页，确认没有一条还指向主 Worker。旧地址 `web-staging.saas-jobs.workers.dev` 从此打不开。失败先看日志提示，修好后重跑；一时修不好按下面「切换失败时退回」处理。
+2. **单独一次发布打开运行位置。** 把 `env.staging.placement` 改为 `placement-regions.json` 里实测选定的地区。核对 `/api/health` 的响应头 `cf-placement` 与正文 `db.latencyMs`，首页响应不应变化。要撤回就把 `placement` 改回 `{ "mode": "off" }` 再发布一次。
+
+**切换失败时退回**：退到切换前最后一次成功发布的「旧结构加固定域名」提交，由旧的网站程序取回域名。现在是 `67cf06b95add4c2c87afb17b90982560ad952317`（[发布记录](https://github.com/ustclhx/saas-template/actions/runs/52160624898)）；切换前 main 又发布过新提交的，改用最新的那个。更早的提交没有声明固定域名，会被拒绝。
 
 1. 停止往 main 合并。每次合并都会自动发布，又会切换一次。
-2. 打开 GitHub 的 Actions → Deploy staging → Run workflow，分支选 `main`，`sha` 填第 1 次发布时记下的完整提交号，其余不动，运行。命令行写法：`gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>`。前面还有没跑完的发布时会排队，不用取消。
-3. 等它成功，打开 `/api/health`：`version` 是这个旧提交，没有 `front`；首页能打开，登录一次。域名由旧的网站程序取回，多出来的 `web-front-staging` 留着不影响访问。
+2. 打开 GitHub 的 Actions → Deploy staging → Run workflow，分支选 `main`，`sha` 填上面那个完整提交号，其余不动，运行。命令行写法：`gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>`。前面还有没跑完的发布时会排队，不用取消。
+3. 等它成功，打开 `/api/health`：`version` 是这个旧提交，没有 `front`；首页能打开，登录一次。多出来的 `web-front-staging` 留着不影响访问。
 4. 在 GitHub 上打开那次合并的合并请求，点 Revert，合并生成的撤回请求；main 的 CI 通过后会自动发布旧结构。之后才能恢复往 main 合并。
 
-**第 1 次发布还没做就误合并了**：发布会停在「Resolve deployment resources」或「Check domains and Worker placement」，提示主 Worker 还在用自己的公开地址对外服务（读不到它当前部署了哪个版本时也会停），这时线上没有任何改动，旧网站照常。只做上面第 4 步的撤回，不要手动填旧提交：没有声明固定域名的提交会被拒绝。
+访问地址不变，所以登录、支付和邮件链接的外部设置都不用改。旧地址会随旧结构重新打开，能浏览，但登录和注册会被来源校验拒绝；为此文件桶跨域规则与增长登记继续保留旧地址，确定不再退回后再去掉。
 
 <!-- template-only:end -->
 
@@ -234,7 +230,7 @@ jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jo
 
 <!-- template-only:end -->
 
-回滚到本项目已验证的上一版本与绑定：从 main 手动重新发布那个提交，主 Worker 与前置会一起换回去（那个提交没有前置时只部署 web，由它取回域名），再检查健康和心跳；必要时暂停自动发布，防止覆盖回滚。保留新库与资源，schema 迁移保持向前兼容；数据恢复见 [restore](restore.md)。不同数据库之间的数据迁移需要单独方案，不随应用回滚自动执行。
+回滚到本项目已验证的上一版本与绑定：从 main 手动重新发布那个提交，主 Worker 与前置会一起换回去（那个提交没有前置时只部署 web，由它取回域名），再检查健康和心跳；必要时暂停自动发布，防止覆盖回滚。<!-- template-only:start -->刚切到前置就出问题时，按 §4「切换失败时退回」做。<!-- template-only:end -->保留新库与资源，schema 迁移保持向前兼容；数据恢复见 [restore](restore.md)。不同数据库之间的数据迁移需要单独方案，不随应用回滚自动执行。
 
 ## 6. 运行观察与调度
 

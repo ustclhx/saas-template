@@ -146,6 +146,10 @@
 
 配置文件都在 `apps/web/`。默认配置 `playwright.config.ts` 的 `testIgnore` 排除下表其他配置负责的用例；
 新增独立配置时同步本表，并写明它在 PR CI、nightly 还是按需运行。
+`apps/web` 下除 `vite*`、`vitest*` 外的每份 `*.config.ts` 开头写一行 `// e2e-target: local-only|staging-only|remote`，
+不能连的站点用 `e2e/local-only.ts` 的 `refuseRemote()` 拒绝；能连线上的再调用 `e2e/refuse-production.ts`，
+带预发的项目用它拒绝把正式站填进 `STAGING_URL`。由 `scripts/check-e2e-targets.mjs`（`pnpm check`）逐份试加载守着。
+收集范围（`testDir`、`testMatch`、`testIgnore`、`projects`）直接写明，`scripts/check-test-files.mjs` 读不懂时不通过。
 
 | 配置 | PR CI | nightly | 其他 |
 | --- | --- | --- | --- |
@@ -257,7 +261,7 @@
   - 每次发布在改动任何东西之前运行 `check-rollback.mjs`（带预发的项目，预发也一样）：只读查询数据库已应用的迁移，判断目标提交能不能配合。它不读健康接口（[生产发布 runbook](runbooks/production-neon.md)「回滚」）。
   - 推送标签时 GitHub 运行的是标签所指提交里的工作流。`check-release.mjs` 从 main 运行，发现那份 `deploy-production.yml` 与 main 不同就停下，`testing` 与 `hotfix` 都不能绕过；旧提交从 main 手动运行并填写标签。改了 `deploy-production.yml` 之后，之前的提交都要这样发布。
 <!-- staging-only:start -->
-  - `deploy-staging.yml` 手动运行时可以填 `sha` 发布 main 历史里的旧提交。第一步先验证是完整提交号，检出后再核对 HEAD。`run-name`、`DEPLOY_SHA` 与检出的 `ref` 用同一个表达式，其余步骤都用 `DEPLOY_SHA`；`check-release.mjs` 按标题认实际部署的提交，自动发布也一样，因为它的运行记录挂在 main 当时的最新提交上。没有目标标题的只有升级前的旧记录，按 `head_sha` 认；这些旧运行不要点 Re-run，要重新发布就从 main 手动填 `sha`。
+  - `deploy-staging.yml` 手动运行时可以填 `sha` 发布 main 历史里的旧提交。第一步先验证是完整提交号，检出后再核对 HEAD。`run-name`、`DEPLOY_SHA` 与检出的 `ref` 用同一个表达式，其余步骤都用 `DEPLOY_SHA`；`check-release.mjs` 按标题认实际部署的提交，自动发布也一样，因为它的运行记录挂在 main 当时的最新提交上。没有目标标题的只有升级前的旧记录，按 `head_sha` 认。升级合并到 main 之前的运行，不论有没有标题都不要点 Re-run，要重新发布就从 main 手动填 `sha`。
   - 其他接收手填目标的流程：`deploy-production.yml` 填标签，先在 main 的检出里解析成提交，之后核对与部署都用解析结果；`selfhost-publish.yml` 先验证 40 位提交号与 main 历史，再检出。
 <!-- staging-only:end -->
 - 合并后核对 main 的 CI、staging 部署（带预发的仓库）与发布流水线结论。

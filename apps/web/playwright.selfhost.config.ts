@@ -1,5 +1,9 @@
+// e2e-target: local-only
 import { defineConfig, devices } from '@playwright/test'
+import { refuseRemote } from './e2e/local-only.ts'
 
+// 目标只取 SELFHOST_BASE_URL，并固定解析到本机
+refuseRemote('Selfhost e2e')
 const baseURL = process.env.SELFHOST_BASE_URL ?? 'https://selfhost-final.local'
 const hostname = new URL(baseURL).hostname
 

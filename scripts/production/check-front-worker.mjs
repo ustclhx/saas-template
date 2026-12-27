@@ -5,11 +5,12 @@ import { mainBindingProblem } from '../deploy/front-binding.mjs'
 import { configuredRegion } from '../deploy/placement.mjs'
 import { FRONT_CONFIG, MAIN_CONFIG, mainEntries, topRoutes } from '../deploy/release-target.mjs'
 import { isMain } from '../lib/is-main.mjs'
-import { parseJsonc } from './check-wrangler-envs.mjs'
+import { normalizeSiteHost, parseJsonc } from './check-wrangler-envs.mjs'
 
 /**
  * 前置 Worker 与主 Worker 的配置规则（openspec add-front-worker design §2、§11），`pnpm check` 在合并前运行：
  * - 主 Worker 每个环境没有域名和公开地址，显式写运行位置；写了地区就必须有前置，也不能再绑单独的登录 Worker；
+ * - 两个环境不能写同一个域名；
  * - 前置只绑 ASSETS、同一环境的主 Worker 与版本元数据，不写运行位置；
  * - 所有 Worker 的名称互不相同。
  * 静态文件的归属在构建后由 apps/web/scripts/check-static-routing.ts 检查；
@@ -110,6 +111,26 @@ function frontProblems(front, main) {
   for (const name of Object.keys(main.env ?? {}))
     if (!front.env?.[name])
       problems.push(`${FRONT_CONFIG} 缺少 env.${name}：${MAIN_CONFIG} 的每个环境都要有前置`)
+  return [...problems, ...sharedHostProblems(front)]
+}
+
+/** 同一个域名只能归一个 Worker：两个环境写了同一个，后部署的会把它从另一边拿走 */
+function sharedHostProblems(front) {
+  const owners = new Map()
+  const problems = []
+  for (const [name, section] of Object.entries(front.env ?? {})) {
+    const hosts = (section.routes ?? []).map((route) =>
+      normalizeSiteHost(String(route?.pattern ?? route)),
+    )
+    for (const host of new Set(hosts)) {
+      const owner = owners.get(host)
+      if (owner)
+        problems.push(
+          `${FRONT_CONFIG} env.${owner} 与 env.${name} 都写了域名 ${host}（带不带 www 算同一个）：后部署的会把它从另一边拿走，每个环境用自己的域名`,
+        )
+      else owners.set(host, name)
+    }
+  }
   return problems
 }
 

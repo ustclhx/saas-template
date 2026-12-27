@@ -230,6 +230,9 @@ function checkProduction(app, production) {
   return problems
 }
 
+const routeHosts = (env) =>
+  (env.routes ?? []).map((route) => normalizeSiteHost(String(route?.pattern ?? route)))
+
 /** 预发与生产不得共用资源与站点（只在仓库带预发时适用） */
 function checkStagingIsolation(app, staging, production) {
   const problems = []
@@ -242,6 +245,10 @@ function checkStagingIsolation(app, staging, production) {
   for (const value of strings(production))
     if (stagingIds.has(value))
       problems.push(`${app}: production reuses staging resource id ${value}`)
+  // 同一个域名只能归一个 Worker：两个环境写了同一个，后部署的会把它从另一边拿走。前置的域名由 check-front-worker.mjs 核对。
+  const stagingHosts = new Set(routeHosts(staging))
+  for (const host of routeHosts(production))
+    if (stagingHosts.has(host)) problems.push(`${app}: staging and production share route ${host}`)
   // 站点串扰：staging 不得复用生产域名或分析 site，否则 sitemap / canonical / 埋点都会串站。
   if (staging.vars?.APP_URL && staging.vars.APP_URL === production.vars?.APP_URL)
     problems.push(`${app}: staging and production share APP_URL ${staging.vars.APP_URL}`)

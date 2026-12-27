@@ -37,6 +37,9 @@
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
         "!$TURBO_ROOT$/plugins/*/.turbo/**",
         "$TURBO_ROOT$/scripts/plugins/**",
+        // 插件校验（scripts/plugins/route-paths.mjs）按它的规则判断语言前缀；只写在这里，
+        // 删掉自托管的项目去掉这个任务后，各应用的 turbo.json 不会再留下它
+        "$TURBO_ROOT$/apps/web/src/features/i18n/locale-url.ts",
         "!dist/**",
         "!.output/**",
         "!src/server/cloudflare/**",
