@@ -119,6 +119,12 @@ async function fixture(t) {
         env: {
           staging: {
             name: `${app}-staging`,
+            ...(app === 'web'
+              ? {
+                  workers_dev: true,
+                  routes: [{ pattern: 'staging-app.template.example', custom_domain: true }],
+                }
+              : {}),
             ai: { binding: 'AI' },
             r2_buckets: [{ binding: 'FILES', bucket_name: 'files-staging' }],
             vars: {
@@ -168,7 +174,7 @@ async function fixture(t) {
   )
   await file(
     'scripts/deploy/files-cors.json',
-    '{"origins":["https://web-staging.old.workers.dev"]}',
+    '{"origins":["https://staging-app.template.example","https://web-staging.old.workers.dev"]}',
   )
   return {
     dir,
@@ -1074,11 +1080,17 @@ generatorTest('生成副本改名与配置，排除各级密钥、链接和产�
   const ci = await readFile(join(result.target, '.github/workflows/deploy-staging.yml'), 'utf8')
   assert.match(ci, /STAGING_URL: https:\/\/configure-staging-url\.invalid/)
   assert.doesNotMatch(ci, /old\.workers\.dev/)
-  assert.equal(
+  assert.deepEqual(
     JSON.parse(await readFile(join(result.target, 'scripts/deploy/files-cors.json'), 'utf8'))
-      .origins[0],
-    'https://acme.example',
+      .origins,
+    ['https://acme.example'],
   )
+  // 来源仓库的预发域名不进副本：带进去两个项目会抢同一个域名，模板同步还会合并进已有项目
+  assert.equal(wrangler.env.staging.routes, undefined)
+  assert.equal(wrangler.env.staging.workers_dev, undefined)
+  assert.deepEqual(wrangler.env.production.routes, [
+    { pattern: 'configure-production-domain.invalid', custom_domain: true },
+  ])
   assert.doesNotMatch(result.report, /FAL_KEY|Workflow：|STRIPE_SECRET|GOOGLE_CLIENT/)
   const example = await readFile(join(result.target, '.dev.vars.example'), 'utf8')
   for (const line of example.split('\n').filter((line) => line && !line.startsWith('#'))) {
@@ -1450,8 +1462,20 @@ generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用�
       await readFile(join(legacy.target, `apps/${app}/wrangler.jsonc`), 'utf8'),
     )
     assert.equal(config.env.staging.vars.APP_URL, 'https://staging.acme.example')
+    assert.equal(config.env.staging.routes, undefined, `${app} 不应带上模板的预发域名`)
     assert.deepEqual(checkEnvs(app, config), [])
   }
+  // 两种副本的任何文本文件都不含模板的域名与预发旧地址
+  for (const target of [result.target, legacy.target])
+    for (const path of await files(target)) {
+      const content = await readFile(path)
+      if (content.includes(0)) continue
+      assert.doesNotMatch(
+        content.toString(),
+        /ezarouter\.cc|web-staging\.saas-jobs/,
+        `副本带上了模板的预发地址：${relative(target, path)}`,
+      )
+    }
   assert.equal((await readBase(legacy.target)).params.staging, undefined)
 })
 

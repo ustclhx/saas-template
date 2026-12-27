@@ -87,6 +87,18 @@ test('cross-environment fixture is clean before any change', () => {
   assert.deepEqual(checkEnvs('web', webFixture()), [])
 })
 
+test('staging 可以绑自己的域名并保留 workers.dev，但不能与 production 绑同一个域名', () => {
+  const config = webFixture()
+  config.env.staging.workers_dev = true
+  config.env.staging.routes = [{ pattern: 'staging.acme.example', custom_domain: true }]
+  config.env.production.routes = [{ pattern: 'acme.example', custom_domain: true }]
+  assert.deepEqual(checkEnvs('web', config), [])
+  config.env.production.routes.push({ pattern: 'Staging.acme.example', custom_domain: true })
+  assert.deepEqual(checkEnvs('web', config), [
+    'web: staging and production share route staging.acme.example',
+  ])
+})
+
 test('production drift, staging reuse and forbidden vars are reported', () => {
   const config = webFixture()
   const production = config.env.production

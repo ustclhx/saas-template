@@ -41,7 +41,7 @@ jobs:
     environment: staging
     env:
       DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-      STAGING_URL: https://web-staging.saas-jobs.workers.dev
+      STAGING_URL: https://staging-app.ezarouter.cc
     steps:
       - uses: actions/checkout@v7
         with:

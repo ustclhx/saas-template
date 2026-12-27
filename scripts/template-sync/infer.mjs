@@ -132,13 +132,17 @@ export function inferParams(project, commit, overrides = []) {
   }
   const wranglers = files.filter((path) => /(?:^|\/)wrangler\.jsonc?$/.test(path))
   for (const path of wranglers) {
-    const text = read(path)
-    // staging 的 APP_URL 不等于项目域名，只从 production 段读取；没有该段时读全文（旧项目两者相同）。
-    const production = text.search(/["']?production["']?\s*:\s*\{/)
-    const appUrl = text
-      .slice(Math.max(production, 0))
-      .match(/["']?APP_URL["']?\s*:\s*["'](https:\/\/[^"']+)["']/)?.[1]
-    const route = text.match(/["']pattern["']\s*:\s*["']([^"']+)["']/)?.[1]
+    let section
+    try {
+      // 预发有自己的 APP_URL 与域名，不等于项目域名：只读 env.production，没有该段时读顶层（旧项目）。
+      const config = parseJsonc(read(path))
+      section = config.env?.production ?? config
+    } catch {
+      continue // 解析不了的配置不参与推断，需要时用 --param domain=<域名> 指定。
+    }
+    const appUrl = /^https:\/\//.test(section.vars?.APP_URL) ? section.vars.APP_URL : undefined
+    const [first] = [section.route ?? [], section.routes ?? []].flat()
+    const route = typeof first === 'string' ? first : first?.pattern
     if (appUrl || route) {
       try {
         put('domain', new URL(appUrl ?? `https://${route.replace(/\/.*$/, '')}`).origin, path)

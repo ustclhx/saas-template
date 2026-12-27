@@ -14,7 +14,7 @@ import { liveTarget, stagingUrl } from './e2e-live/live-env.ts'
 //   pnpm --filter @saas/web exec playwright test -c playwright.stripe.config.ts
 // - staging：设置 STAGING_URL（与只读核对用的 STAGING_READONLY_DATABASE_URL）；不起本地服务，
 //   回调由 Stripe 直接投递到 staging 登记的 webhook 地址。
-//   STAGING_URL=https://web-staging.saas-jobs.workers.dev pnpm --filter @saas/web exec playwright test -c playwright.stripe.config.ts
+//   STAGING_URL=https://<预发域名> pnpm --filter @saas/web exec playwright test -c playwright.stripe.config.ts
 // 真实支付流程不对正式站跑；预发只经 STAGING_URL 指定。
 refuseRemote('Stripe e2e', ['PRODUCTION_URL'])
 refuseProductionAsStaging('Stripe e2e')

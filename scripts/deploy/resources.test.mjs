@@ -11,6 +11,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { readSourcesDoc } from '../growth/lib/manifest.mjs'
+import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { DEPLOY_CONFIG, parseArgs, run } from './resources.mjs'
 import { fakeCloudflare, generatedTexts, wranglerText } from './test-fixtures.mjs'
 
@@ -85,6 +87,12 @@ test('fully pinned template staging makes no API call and needs no credentials',
   const web = deployConfig(root, 'web')
   assert.equal(web.env.staging.kv_namespaces[0].id, 'f4d49b7c082b4f01ae20335683d3a21b')
   assert.equal(web.env.staging.hyperdrive[1].id, 'ad4f2267382b427fbdd2ffe60d3a64de')
+  // 域名与 workers.dev 开关原样带进部署配置
+  const source = parseJsonc(wranglerText('web')).env.staging
+  assert.deepEqual(
+    [web.env.staging.routes, web.env.staging.workers_dev],
+    [source.routes, source.workers_dev],
+  )
   assert.equal(
     deployConfig(root, 'jobs').env.staging.queues.consumers[1].dead_letter_queue,
     'events-dlq-staging',
@@ -92,6 +100,26 @@ test('fully pinned template staging makes no API call and needs no credentials',
   assert.equal(status(), '')
   // --apply 同样不调用 API
   assert.equal((await exec(root, ['--env', 'staging', '--apply'], { env: {} })).code, 0)
+})
+
+test('模板预发地址处处一致：web、jobs、流水线、文件桶跨域与增长数据源', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')
+  const appUrl = (app) => parseJsonc(read(`apps/${app}/wrangler.jsonc`)).env.staging.vars.APP_URL
+  const url = appUrl('web')
+  assert.equal(appUrl('jobs'), url, 'apps/jobs/wrangler.jsonc 的预发 APP_URL 要与 web 相同')
+  assert.equal(
+    /STAGING_URL: (\S+)/.exec(read('.github/workflows/deploy-staging.yml'))?.[1],
+    url,
+    'deploy-staging.yml 的 STAGING_URL 要与预发 APP_URL 相同',
+  )
+  for (const rule of JSON.parse(read('scripts/deploy/files-cors.json')).rules)
+    assert.ok(
+      rule.allowed.origins.includes(url),
+      `files-cors.json 要允许 ${url}，否则预发页面传不了文件`,
+    )
+  const { staging } = readSourcesDoc(read('docs/growth-sources.md')).environments
+  assert.equal(staging.appUrl, url, '重跑 pnpm growth:provision --apply 更新 growth-sources.md')
+  assert.ok(Object.hasOwn(staging.plausible.sites, new URL(url).host))
 })
 
 test('new project plan lists what is missing and creates nothing', async () => {
