@@ -110,6 +110,9 @@
     // 构建时用 CLOUDFLARE_ENV=staging 选择该环境（见 package.json 的 deploy:staging）。
     "staging": {
       "name": "web-staging",
+      // 固定域名；外部设置（支付回调等）迁完之前旧的 workers.dev 地址继续可用，写了 routes 后它默认关闭，所以要显式打开
+      "workers_dev": true,
+      "routes": [{ "pattern": "staging-app.ezarouter.cc", "custom_domain": true }],
       "ai": { "binding": "AI" },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-staging" }],
@@ -123,7 +126,7 @@
         "AI_FAULT_INJECTION": "enabled",
         "PAYMENT_MODE": "test",
         "UI_PREVIEW": "true",
-        "APP_URL": "https://web-staging.saas-jobs.workers.dev",
+        "APP_URL": "https://staging-app.ezarouter.cc",
         "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
         "AI_GATEWAY_ACCOUNT_ID": "170a06d37ad50396b19943eb6b77a21d",
         "AI_GATEWAY_ID": "saas-staging",

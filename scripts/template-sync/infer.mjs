@@ -134,11 +134,10 @@ export function inferParams(project, commit, overrides = []) {
   for (const path of wranglers) {
     const text = read(path)
     // staging 的 APP_URL 不等于项目域名，只从 production 段读取；没有该段时读全文（旧项目两者相同）。
-    const production = text.search(/["']?production["']?\s*:\s*\{/)
-    const appUrl = text
-      .slice(Math.max(production, 0))
-      .match(/["']?APP_URL["']?\s*:\s*["'](https:\/\/[^"']+)["']/)?.[1]
-    const route = text.match(/["']pattern["']\s*:\s*["']([^"']+)["']/)?.[1]
+    // routes 同理：预发可以绑自己的自定义域名。
+    const production = text.slice(Math.max(text.search(/["']?production["']?\s*:\s*\{/), 0))
+    const appUrl = production.match(/["']?APP_URL["']?\s*:\s*["'](https:\/\/[^"']+)["']/)?.[1]
+    const route = production.match(/["']pattern["']\s*:\s*["']([^"']+)["']/)?.[1]
     if (appUrl || route) {
       try {
         put('domain', new URL(appUrl ?? `https://${route.replace(/\/.*$/, '')}`).origin, path)

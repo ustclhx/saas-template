@@ -653,20 +653,45 @@ function stagingUrl(options) {
   return `https://staging.${new URL(options.url).hostname}`
 }
 
+/** wrangler 配置的 env.staging；没有预发时为 undefined */
+function stagingMember(source) {
+  const env = staticCollection(source).members.find(({ key }) => key === 'env')
+  return (
+    env && staticCollection(source, env.valueStart).members.find(({ key }) => key === 'staging')
+  )
+}
+
 /** 删除 wrangler 配置的 env.staging 段及其上方紧邻的注释（新项目不带预发）。 */
 export function withoutStagingEnv(source) {
-  const env = staticCollection(source).members.find(({ key }) => key === 'env')
-  if (!env) return source
-  const staging = staticCollection(source, env.valueStart).members.find(
-    ({ key }) => key === 'staging',
-  )
-  if (!staging) return source
-  const lineStart = source.lastIndexOf('\n', staging.start) + 1
-  let end = staging.comma === undefined ? staging.end : staging.comma + 1
-  // 单行配置（staging 前后同一行还有别的内容）：只删这一段与紧跟的空白
-  if (source.slice(lineStart, staging.start).trim()) {
+  return withoutMember(source, stagingMember(source))
+}
+
+/**
+ * 去掉预发的自定义域名与随它写明的 workers_dev：域名是来源仓库自己的，带进副本会让两个项目抢同一个域名，
+ * 模板同步也会把它合并进已有项目。带预发的项目自己绑定预发域名。
+ */
+export function withoutStagingDomain(source) {
+  let result = source
+  for (const name of ['routes', 'workers_dev']) {
+    const staging = stagingMember(result)
+    if (!staging) return result
+    result = withoutMember(
+      result,
+      staticCollection(result, staging.valueStart).members.find(({ key }) => key === name),
+    )
+  }
+  return result
+}
+
+/** 删除配置里的一个成员及其上方紧邻的注释；成员不存在时原样返回。 */
+function withoutMember(source, member) {
+  if (!member) return source
+  const lineStart = source.lastIndexOf('\n', member.start) + 1
+  let end = member.comma === undefined ? member.end : member.comma + 1
+  // 单行配置（成员前后同一行还有别的内容）：只删这一段与紧跟的空白
+  if (source.slice(lineStart, member.start).trim()) {
     while (source[end] === ' ') end++
-    return source.slice(0, staging.start) + source.slice(end)
+    return source.slice(0, member.start) + source.slice(end)
   }
   let start = lineStart
   for (;;) {
@@ -1365,7 +1390,7 @@ export async function planProject(input, source = root) {
     const path = `apps/${app}/wrangler.jsonc`
     if (!(await copiedAsFile(sourcePath, path, options))) continue
     let source = replace(projectText(await readFile(join(sourcePath, path), 'utf8'), path, options))
-    if (options.staging === 'off') source = withoutStagingEnv(source)
+    source = options.staging === 'off' ? withoutStagingEnv(source) : withoutStagingDomain(source)
     const configured = wranglerConfig(source, options, app)
     let text = numberResourceIds(
       assignRateLimitIds(configured, () => {
@@ -1574,7 +1599,8 @@ async function executePlan(plan) {
             )
           }
           if (path === 'scripts/deploy/files-cors.json') {
-            text = text.replace(/https:\/\/web-staging\.[^"\s]+/g, options.url)
+            // 来源仓库可能同时允许几个地址，副本只允许自己的
+            text = text.replace(/("origins"\s*:\s*)\[[^\]]*\]/g, `$1["${options.url}"]`)
           }
           if (!options.billingEnabled && path === '.env.example') {
             text = text.replace(/^(?:STRIPE_[A-Z_]+|PAYPAL_[A-Z_]+|PAYMENT_MODE)=.*\n?/gm, '')

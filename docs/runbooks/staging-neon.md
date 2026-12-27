@@ -172,11 +172,11 @@ AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权�
 
 <!-- template-only:end -->
 
-按所选功能创建私有 R2 文件桶 `saas-files-staging`，CORS 仅允许本项目 staging URL；S3 token 限该桶对象读写。启用 Gateway 时创建本项目 Gateway、配置账号/Gateway vars，并经 stdin 写入 `AI_GATEWAY_TOKEN`。web/jobs 的绑定、桶名与 `R2_FILES_BUCKET` 保持一致；密钥仅进入受保护本地文件或目标 Worker。
+按所选功能创建私有 R2 文件桶 `saas-files-staging`，CORS 仅允许本项目 staging URL（换地址期间可同时允许新旧两个）；S3 token 限该桶对象读写。启用 Gateway 时创建本项目 Gateway、配置账号/Gateway vars，并经 stdin 写入 `AI_GATEWAY_TOKEN`。web/jobs 的绑定、桶名与 `R2_FILES_BUCKET` 保持一致；密钥仅进入受保护本地文件或目标 Worker。
 
 GitHub environment `staging` 需要 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、STAGING_MIGRATION_DATABASE_URL。先只读验证 token 归属与资源权限，再配置并核对名称。CI token 权限按当前 workflow 使用的资源确定；参考权限为 Workers Scripts 编辑，Workers KV / Queues / Hyperdrive / Account Settings 读取；Workflows API 使用 Workers Scripts 权限；以当前平台控制台与部署操作所需权限为准。token 从控制台 Copy 后经剪贴板 stdin 写 `gh secret set`，立即清空；迁移 URL 只从忽略文件 stdin 传入。用 `gh secret list --env staging` 仅核对名称。
 
-`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 迁移 → jobs → web（完整 SHA）→ 3 分钟版本探活 → staging Chromium 冒烟。先把 workflow 的 `STAGING_URL` 与两个 Worker 的 `APP_URL` 改为本项目可访问 URL，核对所选功能的 secrets 与绑定。获准手动重发：
+`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 迁移 → jobs → web（完整 SHA）→ 3 分钟版本探活（新绑定的自定义域名另有最多 15 分钟等 DNS 与证书生效，日志的 `address` 写明卡在哪一步）→ staging Chromium 冒烟。先把 workflow 的 `STAGING_URL` 与两个 Worker 的 `APP_URL` 改为本项目可访问 URL，核对所选功能的 secrets 与绑定。获准手动重发：
 
 ```sh
 gh workflow run deploy-staging.yml --ref main
@@ -187,6 +187,21 @@ gh workflow run deploy-staging.yml --ref main
 
 jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jobs → web 完成重部署。近 1 小时 Workers Logs 的 `billing.provider_unconfigured` 检查（5.6）已通过：2026-10-09 03:39–04:39 UTC 的固定窗口检索为 0 条，同窗口有 48 条 scheduled 记录与 13 条结构化心跳，详见顶部证据。注册与两平台选择已完成；Managed Payments 与重复投递最小补正均已应用并部署，Stripe Sandbox 积分包付款、余额增加、同一原始事件重投 200 且无重复入账均通过，购买（9.1）已完成。Cron 心跳已通过 2.3；固定窗口 5.6 结果保留，不因本轮重部署重置。
 
+<!-- template-only:end -->
+
+<!-- template-only:start -->
+### 预发固定域名
+
+预发地址是 `https://staging-app.ezarouter.cc`，由正常发布绑到 `web-staging`（`apps/web/wrangler.jsonc` 的 `env.staging.routes`）。迁移外部设置期间旧地址 `web-staging.saas-jobs.workers.dev` 继续可用（`workers_dev: true`）：能浏览、能收支付回调，但浏览器登录与注册会被来源校验拒绝。
+
+发布前后要做的外部设置（2026-12-28 核对官方文档）：
+
+1. **发布前**：Google OAuth 客户端的「Authorized redirect URIs」**加上** `https://staging-app.ezarouter.cc/api/auth/callback/google`，旧的先保留。没加时新地址的 Google 登录报 `redirect_uri_mismatch`。
+2. **发布前**：把 `scripts/deploy/files-cors.json`（新旧地址都允许）应用到 `files-staging` 桶：`pnpm --filter @saas/web exec wrangler r2 bucket cors set files-staging --file ../../scripts/deploy/files-cors.json`。发布流水线不会自动应用，没应用时新地址上传会被浏览器拦下。
+3. **新地址健康后**：Stripe 测试环境已有端点改 `url`，不新建。[更新端点](https://docs.stripe.com/api/webhook_endpoints/update)支持改地址；签名密钥按端点生成、只有主动轮换才变（[Webhooks](https://docs.stripe.com/webhooks)）。
+4. **新地址健康后**：PayPal 沙箱 App 已有 Webhook 改 `/url`，不新建。[更新接口](https://developer.paypal.com/api/webhooks/v1/webhooks-update)支持替换地址；验签用 Webhook ID，文档没有明写 ID 不变，改完要核对仍与原来相同。
+
+退回旧地址用一个撤销提交走正常发布，不要直接重发旧提交：旧提交的 `APP_URL` 与流水线的 `STAGING_URL` 不同，会停在站点隔离检查。
 <!-- template-only:end -->
 
 ## 5. 空库重建与回滚

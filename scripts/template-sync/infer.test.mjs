@@ -291,6 +291,26 @@ await createProject(input, fileURLToPath(new URL('..', import.meta.url)))
   assert.equal(result.candidates[0].score, 0)
 })
 
+test('项目域名只取生产段：预发绑了自定义域名时不会当成项目域名', async (t) => {
+  const f = await fixture(t)
+  await files(f.project, {
+    'apps/web/wrangler.jsonc': JSON.stringify({
+      env: {
+        staging: {
+          routes: [{ pattern: 'staging-app.acme.example', custom_domain: true }],
+          vars: { APP_URL: 'https://staging-app.acme.example' },
+        },
+        production: { routes: [{ pattern: 'acme.example', custom_domain: true }] },
+      },
+    }),
+  })
+  git(f.project, 'commit', '--quiet', '-am', 'bind staging domain')
+  assert.equal(
+    inferParams(f.project, git(f.project, 'rev-parse', 'HEAD')).params.domain,
+    'https://acme.example',
+  )
+})
+
 test('无预发副本：同一时间窗里不认识 --staging 的旧生成器只跳过，注释里提到 staging 不算带预发', async (t) => {
   const legacy = generator.replace(
     'const out =',
