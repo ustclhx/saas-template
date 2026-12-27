@@ -21,7 +21,6 @@ import {
   declaredTokens,
   findingsOf,
   fontRoleClasses,
-  isTemplateRepo,
   prunePending,
   ruleMessage,
   SPACING_SCALE,
@@ -29,6 +28,7 @@ import {
   versionBefore,
   writePending,
 } from './check-ui.mjs'
+import { isTemplateRepo } from './lib/template-repo.mjs'
 import { componentHashes, componentLockViolations, writeComponentLock } from './ui-lock.mjs'
 
 const generatorSkip = existsSync(new URL('../.template-base.json', import.meta.url))
@@ -1260,9 +1260,10 @@ test('UI checks still run in projects without an available generator', {
   ]) {
     copyFileSync(new URL(file, import.meta.url), join(root, 'scripts', file))
   }
-  // 各脚本的入口判断共用 scripts/lib/is-main.mjs
+  // 各脚本共用的入口判断与模板仓库判断
   mkdirSync(join(root, 'scripts/lib'))
-  copyFileSync(new URL('lib/is-main.mjs', import.meta.url), join(root, 'scripts/lib/is-main.mjs'))
+  for (const file of ['is-main.mjs', 'template-repo.mjs'])
+    copyFileSync(new URL(`lib/${file}`, import.meta.url), join(root, 'scripts/lib', file))
   // check-ui 经 check-brand-contrast 复用其 CSS 解析
   mkdirSync(join(root, 'packages/ui/tools'), { recursive: true })
   copyFileSync(

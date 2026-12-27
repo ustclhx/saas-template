@@ -264,3 +264,30 @@ test('插件登记的 matches 与核心页面、其他插件菜单冲突时写�
   assert.match(problems[1], /「\/admin\/billing」与核心后台地址 \/admin\/billing冲突/)
   assert.match(problems[2], /「\/admin\/confirm」与插件 other 的后台菜单 \/admin\/confirm冲突/)
 })
+
+test('登录回跳前缀：停用插件也核对自身的声明，插件之间只比较都启用的', async (t) => {
+  const page = (id, signInReturnPaths) => ({
+    id,
+    targets: ['cloudflare'],
+    routes: { dir: 'routes', mount: '' },
+    ...(signInReturnPaths ? { signInReturnPaths } : {}),
+  })
+  const run = (plugins, prefix) => {
+    const { web, jobs, write, check } = fixture(t, {
+      manifests: [page('mine', [prefix]), page('other')],
+      plugins,
+    })
+    for (const wrangler of [web, web.env.staging, web.env.production])
+      delete wrangler.durable_objects
+    for (const wrangler of [jobs, jobs.env.staging, jobs.env.production]) delete wrangler.workflows
+    for (const id of ['mine', 'other']) write(`plugins/${id}/routes/works/$id.tsx`, '')
+    write('plugins/mine/routes/zh/help.tsx', '')
+    return check()
+  }
+  const [covered, ...rest] = await run({ mine: {}, other: {} }, '/works/')
+  assert.match(covered, /plugins\/mine\/plugin\.ts: .*覆盖了插件 other 的 \/works\/\$id/)
+  assert.deepEqual(rest, [])
+  assert.deepEqual(await run({ mine: {} }, '/works/'), [])
+  assert.deepEqual(await run({ other: {} }, '/works/'), [])
+  assert.match((await run({}, '/zh/')).join('\n'), /以语言前缀 \/zh\/ 开头/)
+})

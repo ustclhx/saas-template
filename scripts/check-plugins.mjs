@@ -6,6 +6,7 @@ import * as ts from 'typescript/unstable/ast'
 import { parseFiles } from './check-deps.mjs'
 import { isMain } from './lib/is-main.mjs'
 import { loadPluginManifests, loadTemplateConfig, REPO_ROOT } from './plugins/plugins.mjs'
+import { signInReturnPathProblems } from './plugins/route-paths.mjs'
 import { parseJsonc } from './production/check-wrangler-envs.mjs'
 
 function checkManifestPaths(loaded) {
@@ -179,7 +180,15 @@ export async function checkPlugins(root = REPO_ROOT) {
   const { included } = pluginsForTarget(resolved, 'cloudflare')
   const enabled = new Set(included.map(({ manifest }) => manifest.id))
   const owners = pluginClassOwners(loaded)
-  const problems = [...checkManifestPaths(loaded), ...checkAdminSections(root, included)]
+  const problems = [
+    ...checkManifestPaths(loaded),
+    // 停用的插件也核对自身的声明；插件之间只比较启用的，停用插件的页面不在站点里
+    ...signInReturnPathProblems(root, loaded, {
+      config,
+      enabled: resolved.map(({ manifest }) => manifest.id),
+    }),
+    ...checkAdminSections(root, included),
+  ]
 
   for (const app of ['web', 'jobs']) {
     const file = `apps/${app}/wrangler.jsonc`

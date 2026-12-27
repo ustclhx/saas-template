@@ -1128,6 +1128,7 @@ generatorTest('交付只保留项目基线与必需夹具，模板历史及远�
     'scripts/selfhost-features-routes.mjs',
     'scripts/create-project.test.mjs',
     'scripts/create-project.verify.test.mjs',
+    'scripts/check-plugin-paths.baseline.json',
     'feature-artifacts/report.json',
   ]
   for (const path of omitted) await f.file(path, 'TEMPLATE_HISTORY_SENTINEL')

@@ -12,7 +12,6 @@ import {
   localizeHref,
   overwriteGetLocale,
 } from '../../paraglide/runtime.js'
-import { templateConfig } from '../../server/template-config.ts'
 import { MessageFeedback } from '../ai/chat-extras.tsx'
 import { ChatSession } from '../ai/chat-session.ts'
 import { LANGUAGE_PAIRS, otherLocale } from '../i18n/test-locales.ts'
@@ -45,6 +44,13 @@ vi.mock('../notifications/notifications.functions.ts', () => ({
   getNotifications: vi.fn(),
   readNotifications: vi.fn(),
 }))
+// 插件声明的回跳前缀由生成文件提供；这里换成固定值，用例不随项目启用哪些插件变
+const plugin = vi.hoisted(() => ({ paths: [] as string[] }))
+vi.mock('../../plugins.sign-in.gen.ts', () => ({
+  get signInReturnPaths() {
+    return plugin.paths
+  },
+}))
 Element.prototype.scrollIntoView = vi.fn()
 // happy-dom 的 Web Animations 在取消时让 finished 拒绝（未处理）；去掉 animate，motion 改用脚本动画
 Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true })
@@ -75,6 +81,7 @@ const visit = (url: string) =>
 beforeEach(() => {
   route.pathname = '/app/u-1'
   route.hash = 'notifications'
+  plugin.paths = ['/gallery/']
   assign.mockReset()
   vi.stubGlobal('matchMedia', () => ({
     matches: true,
@@ -405,7 +412,10 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     '/pricing',
     '/admin',
     '/gallery-evil/x',
+    '/gallery',
     '/gallery/../admin',
+    '/gallery\\x',
+    '/gallery/x#top',
     '/gallery/%2fadmin',
     '/xx/gallery/remix/misty-lake',
     '//evil.example/gallery/x',
@@ -422,25 +432,15 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     expect(signInDestination(`?redirect=${encodeURIComponent(bad)}`)).toBe(AFTER_SIGN_IN_PATH)
   })
 
-  // 做同款与举报：登录后回到原页，各语言前缀保留；没启用 studio 插件时没有画廊，不接受
-  describe.each([true, false])('studio 插件启用：%s', (enabled) => {
-    const { plugins } = templateConfig
-    beforeEach(() => {
-      const { studio: _, ...others } = plugins
-      Object.assign(templateConfig, { plugins: enabled ? { ...others, studio: {} } : others })
-    })
-    afterEach(() => {
-      Object.assign(templateConfig, { plugins })
-    })
-
-    it.each([
-      '/gallery/misty-lake',
-      ...locales.map((locale) => localizeHref('/gallery/remix/misty-lake', { locale })),
-    ])('画廊回跳：%s', (path) => {
-      expect(signInDestination(`?redirect=${encodeURIComponent(path)}`)).toBe(
-        enabled ? path : AFTER_SIGN_IN_PATH,
-      )
-    })
+  // 做同款与举报：登录后回到原页，各语言前缀保留；没启用声明它的插件时清单为空，不接受
+  it.each([
+    '/gallery/misty-lake',
+    ...locales.map((locale) => localizeHref('/gallery/remix/misty-lake', { locale })),
+  ])('插件公开页回跳：%s', (path) => {
+    const search = `?redirect=${encodeURIComponent(path)}`
+    expect(signInDestination(search)).toBe(path)
+    plugin.paths = []
+    expect(signInDestination(search)).toBe(AFTER_SIGN_IN_PATH)
   })
 
   it('回到应用区与帐户页时接回末尾片段，邀请页不接片段', () => {
