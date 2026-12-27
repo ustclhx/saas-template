@@ -1,7 +1,7 @@
 name: Deploy staging
-# 手动指定旧提交时，运行记录仍挂在 main 当前提交上：标题写明实际部署的是哪个，
-# 正式发布的门禁（check-release.mjs）据此不把它算成 main 当前提交的预发成功。留空时用 GitHub 的默认标题。
-run-name: ${{ inputs.sha && format('Deploy staging target {0}', inputs.sha) || '' }}
+# 标题写明实际部署的提交，正式发布的门禁（check-release.mjs）只认它：运行记录挂在 main 当时的最新提交上，
+# 连续合并或手动重发旧提交时，那不是实际部署的提交。表达式与 DEPLOY_SHA、检出的 ref 逐字相同（workflows.test.mjs 核对）。
+run-name: Deploy staging target ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
 
 on:
   workflow_run:
@@ -50,10 +50,26 @@ jobs:
       DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
       STAGING_URL: https://staging-app.ezarouter.cc
     steps:
+      # 手填的目标先验证再检出：分支名、标签名、短号都不接受
+      - name: Require a full commit SHA
+        run: |
+          if ! [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::sha 要填 main 历史里的完整 40 位小写提交号，或留空发布 main 当前提交。线上没有任何改动。'
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
           fetch-depth: 0
+
+      # 标签对象也有 40 位编号，检出后会变成另一个提交
+      - name: Confirm the checkout is the target commit
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$DEPLOY_SHA" ]; then
+            echo '::error::填写的编号不是提交（可能是标签对象的编号），改填提交号。线上没有任何改动。'
+            exit 1
+          fi
 
       - uses: actions/checkout@v7
         with:
@@ -70,7 +86,7 @@ jobs:
           RELEASE_PHASE: ${{ vars.RELEASE_PHASE }}
           RELEASE_BYPASS: ${{ inputs.bypass || 'none' }}
           RELEASE_REASON: ${{ inputs.reason }}
-        run: node "$RELEASE_TOOLS/release-policy.mjs" "$DEPLOY_SHA"
+        run: node "$RELEASE_TOOLS/release-policy.mjs" ci "$DEPLOY_SHA"
 
       - uses: pnpm/action-setup@v6
 

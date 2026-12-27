@@ -374,6 +374,9 @@ test('旧主 Worker 还靠自己的公开地址服务、固定域名没有归属
     [{}, exposed],
     // 分流中的两个版本，读到的绑定都不是空壳
     [{ bindings: [kv], split: [version(1), version(2)] }, exposed],
+    // 地址开着却读不到当前部署或版本：可能是还没部署过的版本在用预览地址，同样按在服务处理
+    [{ undeployed: true }, exposed],
+    [{ bindings: [secret], split: [] }, exposed],
   ])
     for (const command of ['check', 'deploy']) {
       const sim = world({ workers: { [MAIN]: { ...oldMain, ...worker } }, subdomain })
@@ -384,14 +387,14 @@ test('旧主 Worker 还靠自己的公开地址服务、固定域名没有归属
     }
 })
 
-test('只为录入密钥建的空 Worker、没有部署过的、公开地址都关着的：仍按首次上线走', async (t) => {
+test('只为录入密钥建的空 Worker、公开地址都关着的：仍按首次上线走', async (t) => {
   const secret = { type: 'secret_text', name: 'GOOGLE_CLIENT_ID' }
   const kv = { type: 'kv_namespace', name: 'CACHE' }
   const root = checkout(t)
   for (const [worker, subdomain] of [
     [{ bindings: [secret] }, { enabled: true, previews_enabled: true }],
     [{ bindings: [] }, { enabled: true }],
-    [{ undeployed: true }, { enabled: true }],
+    [{ undeployed: true }, {}],
     [{ bindings: [kv] }, {}],
   ]) {
     const sim = world({ workers: { [MAIN]: { ...newMain, ...worker } }, subdomain })

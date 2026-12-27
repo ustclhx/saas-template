@@ -156,14 +156,14 @@
 
 旧主 Worker 自己能处理闸门和静态页，前置接上它即可工作；新主 Worker 已不含闸门，所以前置没有接住全部域名之前不更新主 Worker。
 
-**旧主 Worker 还没绑固定域名就合并**：这时先更新主 Worker 会关掉它的公开地址，前置接管之前网站没有入口。所以在创建资源、迁移和部署 jobs 之前就停下，提示先发布一份「旧结构加固定域名」的提交；不自动代为切换，因为那份提交同时是退路。
+**旧主 Worker 还没绑固定域名就合并**：这时先更新主 Worker 会关掉它的公开地址，前置接管之前网站没有入口。所以在创建资源、迁移和部署 jobs 之前就停下（创建资源前复用发布核对的同一个域名归属检查，域名归别的 Worker、同名 DNS、路由占用也在这里停），提示先发布一份「旧结构加固定域名」的提交；不自动代为切换，因为那份提交同时是退路。
 
 真正的新站和只为录入密钥而建的空 Worker 仍要能走首次上线，区分依据是**当前承接流量的版本有哪些绑定**，2026-12-28 核对：
 
 - `wrangler secret put` 遇到不存在的 Worker 时，先上传一个空脚本、绑定为空，再写入密钥（wrangler 4.146.0 源码 `createDraftWorker`），不改 workers.dev 开关。所以空 Worker 只有密钥一种绑定，而真正的主 Worker 一定还有数据库、缓存等绑定。
 - 不用「有没有部署」：写入密钥会[新建版本并立即部署](https://developers.cloudflare.com/workers/configuration/secrets/)，两者都有部署。
 - 不用「公开地址开没开」单独判断：[接口参考](https://developers.cloudflare.com/api/workers/methods/get/)写默认关闭，[workers.dev 说明](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)写创建时即分配，两处不一致，也没有在真实账号上测过。地址都关着时直接放行，开着才去读绑定，所以哪种说法成立结论都对。
-- 绑定读自[版本详情](https://developers.cloudflare.com/api/workers/versions/methods/get/)，Workers Scripts Read 即可，发布令牌不用加权限。接口没有返回绑定时按正在服务处理，停下。
+- 绑定读自[版本详情](https://developers.cloudflare.com/api/workers/versions/methods/get/)，Workers Scripts Read 即可，发布令牌不用加权限。接口没有返回绑定，或地址开着却读不到当前部署、版本清单为空时，都按正在服务处理，停下：[还没部署过的版本也能用预览地址访问](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/)，没有当前部署不等于没人在用。
 
 **逐域证明**：前置在 `/api/health` 的响应上带 `x-front-commit`，值只有它的构建提交；主 Worker 返回任何状态、转发主 Worker 失败或前置自己跳转时都带，并覆盖任何同名值；前置自己出错（例如项目闸门抛错，由它给出 500）时不带，这样会被判成先修前置，而不是反复只更新主 Worker。这些响应一律 `no-store`，探测每次换一个查询参数，避免读到缓存里的旧标识。每个域名（含 www）只认这个标识，不看主 Worker 是否健康，否则主 Worker 坏了时修它的发布会被卡住。跳转目标不算证明：旧主 Worker 也会把 www 跳到主域的同一地址。部署前置后，标识必须是本次提交，且连续 3 次通过才继续，次数用完时末次正常也不算；首次切换另要求主域健康接口返回 200，因为此时旧主 Worker 仍在服务。没有标识时停下，写明是哪个域名和三种可能：还没有切过来，稍后重跑；前置自身出错，修好后重跑；或该域名在 Cloudflare 跳转规则里先被跳走，按 `docs/07-infrastructure.md` §0 的顺序处理。
 
@@ -201,7 +201,12 @@ wrangler 报错或超时不代表没有生效，所以失败后总是停下、�
 
 **旧提交只从 main 发布**：推送标签时 GitHub 运行标签所指提交里的流程，旧流程只在手动触发时核对迁移。旧流程的验证步骤本来就从 main 的检出运行 `check-release.mjs`，所以在那里拦：流程文件与 main 不同就停，先于所有 CI 绕过，不需要改 GitHub 设置。从旧标签手动运行也不会漏：各版旧流程都从 main 的发布工具运行迁移核对，但没有传数据库连接，会停在这一步。最早一版（2026-10-15）的验证不检出 main，拦不住，生产手册写明旧提交一律走 main 的手动入口。
 
-**预发重新发布旧提交**：`deploy-staging.yml` 的手动入口可以填目标提交，留空是 main 当前提交。目标必须是 main 历史里的完整提交，照常要求它有成功的 CI，绕过规则不变；检出、版本号、Sentry、健康核对与冒烟都用这个目标，发布工具仍取自 main。预发与生产用同一个迁移核对，每次发布都跑，因为重跑旧的自动发布同样会部署旧代码。手动运行的记录挂在 main 当前提交上，正式发布的门禁却按提交查预发成功，所以工作流把实际目标写进运行标题，门禁见到写着别的目标的记录不算数。这样的运行也不给旧提交记一次预发成功，旧提交以它当初自动发布的记录为准。
+**预发重新发布旧提交**：`deploy-staging.yml` 的手动入口可以填目标提交，留空是 main 当前提交。目标必须是 main 历史里的完整提交，照常要求它有成功的 CI，绕过规则不变；检出、版本号、Sentry、健康核对与冒烟都用这个目标，发布工具仍取自 main。预发与生产用同一个迁移核对，每次发布都跑，因为重跑旧的自动发布同样会部署旧代码。目标在检出之前先验证是完整提交号，检出后再核对 HEAD，标签对象的编号会停在这里；发布策略脚本的子命令写死在工作流里，目标值不会被当成子命令。
+
+**按实际目标认预发成功**：运行记录挂在 main 当时的最新提交上，连续合并时提交 A 的自动预发可能挂在 B 上，手动重发也一样，所以记录的 `head_sha` 不等于实际部署的提交。工作流不论怎么触发都把实际目标写进运行标题，正式发布的门禁有标题就只看标题：A 的成功算 A 的，不算 B 的。
+
+- 除了挂在自己名下的记录，再按时间查：自动发布看合并后 7 天，手动重发从合并时查到现在。GitHub 对带条件的查询[最多返回 1000 条](https://docs.github.com/en/rest/actions/workflow-runs)，翻页因此有上界；查不到就拒绝，并提示从 main 补一次预发。
+- 没有目标标题的只有升级前的旧记录，仍按 `head_sha` 认，否则升级后没法退回旧版本。依据是 `workflow_run` 用[默认分支最新提交](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)里的流程文件，手动入口只接受 main。重跑旧运行会沿用旧流程，它调用发布策略脚本时没有写子命令，会停在 CI 核对，不会多出没有标题的成功记录。撤回本次切换后，main 上的流程暂时不带标题，其间的记录同旧记录。以上 2026-12-28 核对。
 
 回滚总是把前置和主 Worker 作为一对回到同一提交。跨越结构变更时，重新部署旧提交的主 Worker 即可取回域名；流水线对没有前置配置的旧提交跳过前置步骤。主 Worker 的 Durable Object 类不变，不碰平台「不能跨类变更回滚」的限制（[官方说明](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)）。
 

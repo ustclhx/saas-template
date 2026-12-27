@@ -108,7 +108,8 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - 新增三个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/marketing/pricing-pages.project.ts`（提前生成哪几份定价页）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后两份写 `undefined` 时按启用的语言各生成一份（各站按域名使用不同默认语言的多站点项目除外，全部保持动态），写 `[]` 时全部保持动态。
 - 构建新增两项检查：`apps/web/scripts/check-pricing-html.mjs`（定价页里不能有金额、可买状态和套餐报价）、`apps/web/scripts/check-auth-html.mjs`（登录类页面的登录方式和人机验证 key 与配置一致，正式环境不能有官方测试 key）。清单里少生成一份或多出一份都会构建失败。
 - 只有构建快照时，公开定价接口不再下发快照里的示例套餐与金额，`plans` 与 `prices` 为空，仍带 `snapshot: true`。
-- `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，维护者本地创建资源用的令牌要有 Workers Scripts Read。
+- `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，创建资源之前还核对域名归属、同名 DNS 与路由占用（域名还是占位值时跳过）。维护者本地创建资源用的令牌要有 Workers Scripts Read、公开域名所在 Zone 的 Workers Routes Read，域名还没归任何 Worker 时再加 Zone Read 与 DNS Read。
+- 带预发的项目：预发发布工作流的手动入口可以填 `sha` 重新发布旧提交；每次运行的标题写明实际部署的提交，正式发布按它认预发成功。升级前的旧记录仍然有效，但不要对旧运行点 Re-run，改从 main 手动填提交。自己改过这个工作流的，保留 `run-name`，并让它与 `DEPLOY_SHA`、检出的 `ref` 用同一个表达式。
 - 第三方登录被取消或失败后，回到同一语言的登录页，并记得原来要去的页面和页内位置；魔法链接失效后回到同一语言的登录页，要重新从原页面进入；注册与邀请的验证邮件打开后也保持原来的语言。
 - 根 `turbo.json` 的 `build` 把 `CLOUDFLARE_ENV` 与 `WRANGLER_DEPLOY_CONFIG` 计入缓存键：预发与正式的构建结果不再互相命中。应用自己的 `turbo.json` 给 `build` 写了 `env` 的，要保留 `$TURBO_EXTENDS$`。
 - 模板同步：首次同步到本版本时先搬域名再合并，之后的同步保留你在前置里写的名称、域名和主 Worker 指向。配置文件读不懂、写法不能自动搬或搬完核对不符时，会在改动任何文件之前停下；写入中途失败时停在同步分支、不还原任何文件，原分支不变，按打印的步骤恢复后重跑。推断基准版本时，域名改从前置配置读取。

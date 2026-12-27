@@ -185,7 +185,9 @@ gh workflow run deploy-staging.yml --ref main
 gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>
 ```
 
-运行标题会写明实际部署的是哪个提交。这样的运行不算 main 当前提交、也不算这个旧提交的预发成功记录。
+每次运行的标题都写明实际部署的提交，正式发布只按它认预发成功：重发旧提交成功算旧提交的，不算 main 当前提交的。分支名、标签名、短号和标签对象的编号都不接受。
+
+**重跑**：GitHub 的 Re-run 沿用最初那次的提交和流程（[官方说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)，2026-12-28 核对）。标题是「Deploy staging target <提交>」的运行可以直接点 Re-run。标题没有写目标的是升级前的旧运行，缺少现在的核对，不要点 Re-run（点了会停在 CI 核对那一步）；要重新发布它的提交，用上面的命令从 main 手动填。
 
 <!-- template-only:start -->
 版本探活（7.1）已验证正确版本退出 0，错误版本 36 轮约 180 秒后退出 1。staging 原三项 Chromium 冒烟（6.2）已在本机现有 HTTP 代理下通过，临时等效配置未修改断言或超时，详见顶部证据。PR #62 与 #64 均已合并；补正后的 main 自动发布（7.4）已通过，Actions 原三项 Chromium 冒烟为 3 passed（10.0 秒），见顶部成功运行。
@@ -215,7 +217,7 @@ jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jo
 3. 等它成功，打开 `/api/health`：`version` 是这个旧提交，没有 `front`；首页能打开，登录一次。域名由旧的网站程序取回，多出来的 `web-front-staging` 留着不影响访问。
 4. 在 GitHub 上打开那次合并的合并请求，点 Revert，合并生成的撤回请求；main 的 CI 通过后会自动发布旧结构。之后才能恢复往 main 合并。
 
-**第 1 次发布还没做就误合并了**：发布会停在「Resolve deployment resources」或「Check domains and Worker placement」，提示主 Worker 还在用自己的公开地址对外服务，这时线上没有任何改动，旧网站照常。只做上面第 4 步的撤回，不要手动填旧提交：没有声明固定域名的提交会被拒绝。
+**第 1 次发布还没做就误合并了**：发布会停在「Resolve deployment resources」或「Check domains and Worker placement」，提示主 Worker 还在用自己的公开地址对外服务（读不到它当前部署了哪个版本时也会停），这时线上没有任何改动，旧网站照常。只做上面第 4 步的撤回，不要手动填旧提交：没有声明固定域名的提交会被拒绝。
 
 <!-- template-only:end -->
 

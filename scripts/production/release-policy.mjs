@@ -25,14 +25,14 @@ export function policyEnv(env = process.env) {
 }
 
 /**
- * 读某个 workflow 在指定提交上的全部运行记录：按 head_sha 查询并逐页读完。
+ * 按 `filter`（如 head_sha）读某个 workflow 的运行记录，逐页读完。
  * 不用 status=success 筛选——GitHub 的这个筛选会滞后，运行成功一个多小时后仍可能查不到；
  * 是否成功由调用方按 status=completed 且 conclusion=success 显式判断（runSucceeded）。
  */
-export async function workflowRunsViaGh(workflow, sha, extra = {}, exec = execFileAsync) {
+export async function workflowRunsViaGh(workflow, filter, exec = execFileAsync) {
   const repo = process.env.GITHUB_REPOSITORY
   if (!repo) throw new Error('GITHUB_REPOSITORY is required')
-  const query = new URLSearchParams({ head_sha: sha, ...extra, per_page: '100' })
+  const query = new URLSearchParams({ ...filter, per_page: '100' })
   const { stdout } = await exec('gh', [
     'api',
     '--paginate',
@@ -53,7 +53,7 @@ export function runSucceeded(run) {
 }
 
 export function ciRunsViaGh(sha, exec = execFileAsync) {
-  return workflowRunsViaGh('ci.yml', sha, { branch: 'main', event: 'push' }, exec)
+  return workflowRunsViaGh('ci.yml', { head_sha: sha, branch: 'main', event: 'push' }, exec)
 }
 
 export async function isOnMainViaGit(sha) {
@@ -145,15 +145,15 @@ export function checkSentry(
 }
 
 if (isMain(import.meta.url)) {
-  if (process.argv[2] === 'sentry') {
+  // 子命令写死在工作流里，目标值只作它的参数，不会被当成子命令
+  const [command, sha] = process.argv.slice(2)
+  if (command === 'sentry') {
     process.exitCode = checkSentry()
+  } else if (command !== 'ci' || !fullSha.test(sha ?? '') || !(await isOnMainViaGit(sha))) {
+    // 升级前的预发流程不带子命令：重跑那些旧运行会停在这里，改从 main 手动发布（docs/ci.md §9）
+    console.error('release check: expected `ci` and a full commit SHA on main')
+    process.exitCode = 1
   } else {
-    const sha = process.argv[2]
-    if (!fullSha.test(sha ?? '') || !(await isOnMainViaGit(sha))) {
-      console.error('release check: expected a full commit SHA on main')
-      process.exitCode = 1
-    } else {
-      process.exitCode = await checkCi(sha, policyEnv())
-    }
+    process.exitCode = await checkCi(sha, policyEnv())
   }
 }

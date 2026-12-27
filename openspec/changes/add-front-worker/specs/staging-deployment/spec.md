@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: main 合并后自动部署 staging
-main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署资源 → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」的顺序更新 staging；任一 staging 域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker；任一步失败 MUST 停止后续步骤并使流水线失败。资源解析在 staging 允许创建缺失的可自动创建资源，jobs 与主 Worker MUST 使用解析生成的部署配置构建和部署。手动触发的 staging 发布 MUST 同样要求被发布的 main 提交已通过 CI，只有仓库发布阶段为测试阶段，或上线后手动选择紧急修复并填写原因时可以不要求，并 MUST 在流水线摘要中记录绕过类型、原因与触发人。主 Worker 已在用自己的公开地址对外服务、而 staging 域名都还没有归属时，MUST 在创建资源、迁移与部署之前停止，并提示先发布旧结构加固定域名的提交。
+main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署资源 → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」的顺序更新 staging；任一 staging 域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker；任一步失败 MUST 停止后续步骤并使流水线失败。资源解析在 staging 允许创建缺失的可自动创建资源，jobs 与主 Worker MUST 使用解析生成的部署配置构建和部署。手动触发的 staging 发布 MUST 同样要求被发布的 main 提交已通过 CI，只有仓库发布阶段为测试阶段，或上线后手动选择紧急修复并填写原因时可以不要求，并 MUST 在流水线摘要中记录绕过类型、原因与触发人。
 
 #### Scenario: 正常发布
 - **WHEN** 一个提交合并到 main 且 CI 检查通过
@@ -29,14 +29,6 @@ main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署�
 - **WHEN** staging 域名仍归主 Worker 时发布含前置 Worker 的提交
 - **THEN** 前置 Worker 先部署并接管域名，验证通过后才部署不含闸门的主 Worker
 
-#### Scenario: 旧主 Worker 还没有绑固定域名
-- **WHEN** 主 Worker 仍用 workers.dev 对外服务，固定域名没有归属，维护者合并了含前置 Worker 的提交
-- **THEN** 流水线在任何线上写操作之前失败，旧地址继续可用，并提示先发布旧结构加固定域名的提交
-
-#### Scenario: 只为录入密钥建的空 Worker
-- **WHEN** 主 Worker 只有密钥、没有其他绑定，staging 域名没有归属
-- **THEN** 按首次上线处理，不停止
-
 #### Scenario: 主 Worker 未通过健康检查
 - **WHEN** 日常发布中主 Worker 部署后健康检查未通过
 - **THEN** 流水线失败，前置 Worker 不部署，预渲染页继续由上一版前置 Worker 返回
@@ -59,14 +51,14 @@ main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署�
 ## ADDED Requirements
 
 ### Requirement: 手动重新发布指定的旧提交
-staging 的手动入口 SHALL 接受一个目标提交，留空为 main 当前提交。目标 MUST 是 main 历史里的完整提交，并 MUST 通过与自动发布相同的 CI 门禁与绕过规则。检出、版本号、Sentry、健康核对与冒烟 MUST 使用同一个目标，发布工具 MUST 取自 main。每次 staging 发布 SHALL 在任何线上写操作之前核对数据库已应用的迁移能否配合目标提交，规则与生产相同。运行记录 MUST 写明实际目标，指定旧提交的运行 MUST NOT 算作 main 当前提交的预发成功。
+staging 的手动入口 SHALL 接受一个目标提交，留空为 main 当前提交。目标 MUST 是 main 历史里的完整提交，并 MUST 通过与自动发布相同的 CI 门禁与绕过规则。检出、版本号、Sentry、健康核对与冒烟 MUST 使用同一个目标，发布工具 MUST 取自 main。每次 staging 发布 SHALL 在任何线上写操作之前核对数据库已应用的迁移能否配合目标提交，规则与生产相同。目标格式 MUST 在检出之前验证，检出后 MUST 核对就是该提交。任何方式触发的运行记录 MUST 写明实际目标。
 
 #### Scenario: 切换失败后退回
 - **WHEN** 首次切换失败，维护者从 main 手动运行并填写此前声明了 staging 域名的旧提交
 - **THEN** 旧的 web 取回域名，健康检查返回该旧提交的完整 SHA
 
 #### Scenario: 目标不合格
-- **WHEN** 填写的不是完整提交、不在 main 历史里，或没有成功的 CI
+- **WHEN** 填写的是分支名、标签名、短号或标签对象的编号，或提交不在 main 历史里、没有成功的 CI
 - **THEN** 流水线在安装依赖之前失败，线上没有任何改动
 
 #### Scenario: 迁移不兼容旧代码
@@ -75,7 +67,22 @@ staging 的手动入口 SHALL 接受一个目标提交，留空为 main 当前�
 
 #### Scenario: 旧提交发布成功后再发正式版
 - **WHEN** main 当前提交的预发发布失败，随后手动发布旧提交成功
-- **THEN** main 当前提交仍不算预发成功，正式发布门禁拒绝它
+- **THEN** 旧提交算预发成功；main 当前提交仍不算，正式发布门禁拒绝它
+
+### Requirement: 创建资源前核对能否发布
+主 Worker 已在用自己的公开地址对外服务、而 staging 域名都还没有归属时，MUST 在创建资源、迁移与部署之前停止，并提示先发布旧结构加固定域名的提交；公开地址开着却读不到当前部署时 MUST 同样停止。域名归本项目以外的 Worker、已有普通 DNS 记录或被别的路由占用时，MUST 在创建资源之前停止。
+
+#### Scenario: 旧主 Worker 还没有绑固定域名
+- **WHEN** 主 Worker 仍用 workers.dev 对外服务，固定域名没有归属，维护者合并了含前置 Worker 的提交
+- **THEN** 流水线在任何线上写操作之前失败，旧地址继续可用，并提示先发布旧结构加固定域名的提交
+
+#### Scenario: 只为录入密钥建的空 Worker
+- **WHEN** 主 Worker 只有密钥、没有其他绑定，staging 域名没有归属
+- **THEN** 按首次上线处理，不停止
+
+#### Scenario: 缺资源而域名被占用
+- **WHEN** staging 缺少可自动创建的资源，而固定域名归本项目以外的 Worker
+- **THEN** 流水线不创建任何资源就停止，并指出是哪个域名
 
 ### Requirement: 核对主 Worker 运行位置
 staging 部署前，流水线 SHALL 只读识别数据库所在地区，并与实测对照表核对主 Worker 配置的运行位置；不一致或对照表没有该地区时 MUST 在迁移前停止并给出实测办法。显式关闭运行位置时 SHALL 跳过该比较。部署后 SHALL 核对 Cloudflare 上的实际设置与配置一致，不一致 MUST 使流水线失败；实际执行机房与数据库往返耗时 SHALL 写入摘要，缺失或偏离时 SHALL 警告。日志 MUST NOT 包含数据库主机名。

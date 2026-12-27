@@ -19,10 +19,13 @@ import {
 } from './cloudflare-api.mjs'
 import { oauthSecretsLine } from './oauth-secrets.mjs'
 import {
+  describeTarget,
   errorText,
+  inspectDomains,
   inspectMain,
+  PLACEHOLDER_HOST,
   ReleaseBlocked,
-  readFront,
+  releaseOrder,
   servingProblem,
 } from './release-target.mjs'
 import {
@@ -215,8 +218,14 @@ export async function run({
       ...(mayCreate && (kind !== 'hyperdrive' || options.createHyperdrive)
         ? [PERMISSIONS[kind].create]
         : []),
-      // 创建前核对第三方登录的密钥名称
-      ...(mayCreate ? [PERMISSIONS.secret.list] : []),
+      // 创建前核对域名归属与第三方登录的密钥名称
+      ...(mayCreate
+        ? [
+            PERMISSIONS.secret.list,
+            PERMISSIONS.route.list,
+            `${PERMISSIONS.zone.list} 与 ${PERMISSIONS.dns.list}（域名还没归任何 Worker 时）`,
+          ]
+        : []),
     ])
     error(
       [
@@ -278,22 +287,25 @@ export async function run({
       return 1
     }
 
-    // 创建资源是发布里最早的线上写操作，所以在它之前核对旧网站会不会因此断开，以及第三方登录的密钥名称；
-    // 没有要创建的资源时，由发布流水线的下一步 deploy-web.mjs check 核对。没有前置的旧结构两样都不涉及。
-    const front =
-      mayCreate &&
-      resources.some((item) => item.status === 'missing') &&
-      readFront(base, environment)
-    if (front) {
-      const { name, vars = {} } = configs.web.env[environment]
-      const { serving } = await inspectMain({ api, name })
-      if (serving) {
-        const owners = await Promise.all(front.domains.map((host) => api.workerDomain(host)))
-        if (!owners.some(Boolean)) throw new ReleaseBlocked(servingProblem(name))
+    // 创建资源是发布里最早的线上写操作，所以在它之前核对域名归属、旧网站会不会因此断开，以及第三方登录的密钥名称；
+    // 没有要创建的资源时，由发布流水线的下一步 deploy-web.mjs check 核对。
+    if (mayCreate && resources.some((item) => item.status === 'missing')) {
+      const target = describeTarget({
+        config: configs.web,
+        root: base,
+        environment,
+        toolsRoot: root,
+      })
+      // 新项目可以先建资源、后填域名：占位域名没有归属可查，发布前的核对会要求填好
+      const hosts = target.domains.filter((host) => !PLACEHOLDER_HOST.test(host))
+      const domains = await inspectDomains({ target: { ...target, domains: hosts }, api })
+      // 没有前置的旧结构不会关掉主 Worker 的地址，登录页也是动态的，后两样不涉及
+      if (target.structure === 'front') {
+        const main = await inspectMain({ api, name: target.main.name })
+        const order = releaseOrder({ mainExists: main.exists, mainServing: main.serving, domains })
+        if (order === 'blocked') throw new ReleaseBlocked(servingProblem(target.main.name))
+        log(await oauthSecretsLine({ root: base, target, environment, api }))
       }
-      log(
-        await oauthSecretsLine({ root: base, target: { main: { name, vars } }, environment, api }),
-      )
     }
 
     // 按 KV → R2 → 死信队列 → 其他队列 → Hyperdrive 依次创建（resources 已按此排序）

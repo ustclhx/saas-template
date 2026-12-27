@@ -156,16 +156,10 @@ export function routeCovers(pattern, host) {
 }
 
 /**
- * 目标提交在该环境要部署的 Worker 与域名。主 Worker 取资源解析写出的 wrangler.deploy.json（Hyperdrive ID 已解析）。
+ * 目标提交在该环境要部署的 Worker 与域名，只读配置，不核对写法。`config` 为主 Worker 配置，资源解析时还没有 wrangler.deploy.json，用源配置。
  * `toolsRoot` 为发布脚本自己的检出：旧提交里没有前置名称，从那里取，才能认出现在持有域名的前置。
  */
-export function loadTarget({ root, environment, url, toolsRoot = root }) {
-  const deployConfig = join(root, 'apps', 'web', 'wrangler.deploy.json')
-  if (!existsSync(deployConfig))
-    throw new ReleaseBlocked(
-      '找不到 apps/web/wrangler.deploy.json：先运行 scripts/deploy/resources.mjs 解析部署资源',
-    )
-  const config = readJson(deployConfig, 'apps/web/wrangler.deploy.json')
+export function describeTarget({ config, root, environment, toolsRoot = root }) {
   const section = envSection(config, environment)
   const routes = effectiveRoutes(config, environment)
   const main = {
@@ -176,20 +170,36 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
     hyperdrive: (section.hyperdrive ?? []).map((item) => item.id),
     vars: section.vars ?? {},
   }
-  const host = new URL(url).hostname
   const front = readFront(root, environment)
-  if (!front) {
+  if (front) return { structure: 'front', main, front, domains: front.domains }
+  const naming = namingFromWorker(main.name)
+  return {
+    structure: 'legacy',
+    main,
+    front: {
+      name: readFront(toolsRoot, environment)?.name ?? `${naming.prefix}web-front${naming.suffix}`,
+    },
+    domains: main.domains,
+  }
+}
+
+/** 部署用的目标：主 Worker 取资源解析写出的 wrangler.deploy.json（Hyperdrive ID 已解析），写法不合格时停下。 */
+export function loadTarget({ root, environment, url, toolsRoot = root }) {
+  const deployConfig = join(root, 'apps', 'web', 'wrangler.deploy.json')
+  if (!existsSync(deployConfig))
+    throw new ReleaseBlocked(
+      '找不到 apps/web/wrangler.deploy.json：先运行 scripts/deploy/resources.mjs 解析部署资源',
+    )
+  const config = readJson(deployConfig, 'apps/web/wrangler.deploy.json')
+  const section = envSection(config, environment)
+  const host = new URL(url).hostname
+  const target = { ...describeTarget({ config, root, environment, toolsRoot }), host }
+  const { structure, main, front } = target
+  if (structure === 'legacy') {
+    const routes = effectiveRoutes(config, environment)
     const problems = domainProblems({ routes, host, environment, legacy: true })
     if (problems.length) throw new ReleaseBlocked(problems)
-    const naming = namingFromWorker(main.name)
-    const current = readFront(toolsRoot, environment)
-    return {
-      structure: 'legacy',
-      host,
-      main,
-      front: { name: current?.name ?? `${naming.prefix}web-front${naming.suffix}` },
-      domains: main.domains,
-    }
+    return target
   }
   const binding = mainBindingProblem(front.services, main.name)
   const problems = [
@@ -199,7 +209,7 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
     ...domainProblems({ routes: front.declared, host, environment }),
   ]
   if (problems.length) throw new ReleaseBlocked(problems)
-  return { structure: 'front', host, main, front, domains: front.domains }
+  return target
 }
 
 /** 前置在该环境的名称、绑定与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为实际生效、未整理的路由条目。 */
@@ -230,13 +240,15 @@ export function readFront(root, environment) {
  * （wrangler 4.146.0 源码 createDraftWorker），密钥写入后立即部署
  * （https://developers.cloudflare.com/workers/configuration/secrets/ ，2026-12-28 核对），所以「有没有部署」分不开两者。
  * 新 Worker 的 workers.dev 默认开还是关，官方两处说法不一（接口参考写默认关，workers.dev 说明写创建时即分配），也不能作依据。
- * 能分开的是绑定：空 Worker 只有密钥，真正的主 Worker 一定还有数据库、缓存等绑定。读不到绑定时按在服务处理。
+ * 能分开的是绑定：空 Worker 只有密钥，真正的主 Worker 一定还有数据库、缓存等绑定。读不到当前部署、版本或绑定时按在服务处理。
  */
 export async function inspectMain({ api, name }) {
   const exposure = await api.workerExposure(name)
   if (!exposure) return { exists: false, serving: false }
   if (!exposure.workersDev && !exposure.previewUrls) return { exists: true, serving: false }
-  const { versions } = (await api.currentDeployment(name)) ?? { versions: [] }
+  // 没有当前部署时，还没部署过的版本仍可能在用预览地址：认不出是不是空的，同样按在服务处理
+  const versions = (await api.currentDeployment(name))?.versions ?? []
+  if (!versions.length) return { exists: true, serving: true }
   for (const { versionId } of versions) {
     const types = await api.versionBindingTypes(name, versionId)
     if (!types?.every((type) => type === 'secret_text')) return { exists: true, serving: true }

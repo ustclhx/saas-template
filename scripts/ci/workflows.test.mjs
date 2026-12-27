@@ -508,8 +508,16 @@ test('预发手动指定旧提交：检出、版本号、Sentry、健康核对�
     [TARGET, 'main'],
     '网站取目标提交，发布工具取 main',
   )
-  // 目标只在这两处算出来，其余步骤一律用 DEPLOY_SHA
-  assert.equal(text.match(/github\.sha/g).length, 2)
+  // 运行标题、DEPLOY_SHA 与检出用逐字相同的表达式：正式发布的门禁只认标题里的目标，任何触发方式都要写
+  assert.equal(doc['run-name'], `Deploy staging target ${TARGET}`)
+  // 目标只在这三处算出来，其余步骤一律用 DEPLOY_SHA
+  assert.equal(text.match(/github\.sha/g).length, 3)
+  // 先验证格式再检出；检出后 HEAD 必须就是目标，填成标签对象的编号会在这里停下
+  assert.equal(steps[0].name, 'Require a full commit SHA')
+  assert.match(steps[1].uses, /^actions\/checkout/)
+  assert.equal(steps[2].name, 'Confirm the checkout is the target commit')
+  for (const step of [steps[0], steps[2]])
+    assert.deepEqual([step.if, step['continue-on-error']], [undefined, undefined], step.name)
   const versions = steps.flatMap((step) =>
     ['APP_VERSION', 'SENTRY_RELEASE'].flatMap((key) => step.env?.[key] ?? []),
   )
@@ -519,14 +527,9 @@ test('预发手动指定旧提交：检出、版本号、Sentry、健康核对�
     versions[0],
   )
   const policy = steps.findIndex((step) =>
-    /release-policy\.mjs" "\$DEPLOY_SHA"/.test(step.run ?? ''),
+    /release-policy\.mjs" ci "\$DEPLOY_SHA"/.test(step.run ?? ''),
   )
   assert.ok(policy > 0 && policy < steps.findIndex((step) => /^pnpm /.test(step.run ?? '')))
-  // 运行记录挂在 main 当前提交上，正式发布的门禁靠标题认出实际部署的是哪个提交
-  assert.equal(
-    doc['run-name'],
-    "${{ inputs.sha && format('Deploy staging target {0}', inputs.sha) || '' }}",
-  )
 })
 
 test('生产失败提示：没走到迁移不提示；首次上线只提示重跑，有可退版本时才给回退命令', () => {
