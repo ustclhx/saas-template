@@ -82,12 +82,12 @@ web 包括 BETTER_AUTH_SECRET、可选 BOOTSTRAP_ADMIN_EMAILS、所选 OAuth/Tur
 ## 4. 迁移、发布与验收
 
 1. 从受保护环境读取新库 migrator URL（禁用 tracing，禁止输出连接串），核对库名/角色后以 `MIGRATION_DATABASE_URL` 进程环境运行 `pnpm --filter @saas/db db:migrate`。billing 开启才从受保护输入取得目标app URL，先核对 current_database/current_user，再显式设置 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` 进程环境运行 `pnpm billing:seed`；seed 不读取 DATABASE_URL/MIGRATION_DATABASE_URL，不让它回退到当前 `.env.worktree`。首次 free.models=[]，重跑保留既有模型授权。`billing:sync` 会调用支付平台，单独确认测试模式/目标账户后才运行。
-2. production 按 `docs/runbooks/production-neon.md` §7 的 `v*` tag 与 environment 审批发布及回滚（仓库带预发时还要求该提交 staging 发布成功）。新项目首次正式发布在 `RELEASE_PHASE=testing` 下进行，发布后按 `docs/runbooks/launch-gate.md`「正式环境首次上线核对」逐条核对，全部通过再切 `live`。<!-- template-only:start -->原模板 staging 走 main CI 自动发布（`.github/workflows/deploy-staging.yml`），先核对 STAGING_URL、GitHub environment、secrets 和所部署 SHA；获授权重发已合入 main 的版本：`gh workflow run deploy-staging.yml --ref main`。<!-- template-only:end -->其他环境由已审阅的发布方案承载。
+2. production 按 `docs/runbooks/production-neon.md` §7 的 `v*` tag 与 environment 审批发布及回滚（仓库带预发时还要求该提交 staging 发布成功）。新项目首次正式发布在 `RELEASE_PHASE=testing` 下进行，发布后按 `docs/runbooks/launch-gate.md`「正式环境首次上线核对」逐条核对，全部通过再切 `live`。<!-- template-only:start -->原模板 staging 走 main CI 自动发布（`.github/workflows/deploy-staging.yml`），先核对 STAGING_URL、GitHub environment、secrets 和所部署 SHA；获授权重发已合入 main 的版本：`gh workflow run deploy-staging.yml --ref main`，退回旧提交加 `-f sha=<完整提交>`。<!-- template-only:end -->其他环境由已审阅的发布方案承载。
 3. 明确允许手工部署的新环境，沿现有 workflow 的步骤执行。`check` 只读；主 Worker 与前置的先后由 `deploy` 按域名现在归谁决定，每步确认健康才走下一步，不要自己写 `wrangler deploy` 部署主 Worker 或前置。令牌只从进程环境的 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID` 读取：
 
 ```sh
 sha=$(git rev-parse HEAD); out=$(mktemp -d); url=https://<公开域名>   # 与 APP_URL 逐字一致，不带末尾斜杠
-# 1. 改动数据库之前先只读核对：域名归属、同名 DNS 记录、路由占用、数据库地区与运行位置、第三方登录的密钥名称。有一项不合格就停
+# 1. 改动数据库之前先只读核对：旧网站会不会因换入口而断开、域名归属、同名 DNS 记录、路由占用、数据库地区与运行位置、第三方登录的密钥名称。有一项不合格就停
 node scripts/deploy/deploy-web.mjs check --env <env> --url "$url"
 # 2. 按 §1 第 4 步构建 jobs 与 web（web 的 build 同时产出前置），需要时注入并上传 source map，此后不再重建
 # 3. 迁移（本节第 1 条）

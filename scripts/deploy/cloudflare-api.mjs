@@ -23,6 +23,7 @@
  *   GET /workers/workers/{名称}，subdomain.enabled / previews_enabled 为两种公开地址；Worker 不存在时返回 404。
  * - 版本详情：https://developers.cloudflare.com/api/workers/versions/methods/get/
  *   GET /workers/workers/{名称}/versions/{版本 ID}，placement 为该版本的运行位置，没有设置时不返回该字段。
+ *   bindings 为该版本的绑定（type、name），密钥只有名称、不返回值；接口里它是可选字段（核对于 2026-12-28）。
  *   以上两项代替官方已标为停用的 /workers/scripts/{名称}/subdomain 与 /settings。
  * - 密钥名称：https://developers.cloudflare.com/api/workers/secrets/methods/list/ （核对于 2026-12-25）
  *   GET /workers/scripts/{名称}/secrets，result 为数组（name、type），不分页，不返回值；Worker 不存在时返回 404。
@@ -397,6 +398,20 @@ export function createCloudflareApi({
           item.id === versionId && (item.placement === undefined || isRecord(item.placement)),
       )
       return placement
+    },
+
+    /** 某个版本的绑定类型，如 `['secret_text', 'kv_namespace']`；接口没有返回绑定时为 null。 */
+    async versionBindingTypes(name, versionId, options) {
+      const { bindings } = await readObject(
+        'version',
+        `/workers/workers/${encodeURIComponent(name)}/versions/${encodeURIComponent(versionId)}`,
+        options,
+        (item) =>
+          item.id === versionId &&
+          (item.bindings === undefined ||
+            (Array.isArray(item.bindings) && item.bindings.every((entry) => isText(entry?.type)))),
+      )
+      return bindings?.map((entry) => entry.type) ?? null
     },
 
     async zoneRoutes(zoneId, options) {

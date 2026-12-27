@@ -59,8 +59,17 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 
 ## 必须执行的动作
 
-1. 先准备好退路：确认线上正在运行的提交，已经把公开域名写在 `apps/web/wrangler.jsonc` 对应环境的 `routes` 里。域名是在控制台手工绑定、配置里没有的，先按旧结构补上并正常发布一次。没有这样一个版本，切换后就退不回去。（适用：target=cloudflare）
-2. 同步代码。同步工具只自动搬一种写法：`apps/web/wrangler.jsonc` 的 `env.staging`、`env.production` 里，`routes` 每条都是 `{ "pattern": "<主机名>", "custom_domain": true }`。顶层的 `routes`、任何一层的 `route`、带路径或通配符的普通路由、另加的环境，以及你已有自己的 `wrangler.front.jsonc`，都会在改动任何文件之前一次列全并停下：按提示改好、提交，再重跑。自己加过 `AUTH_NEAR_DB` 绑定的，先在该环境写 `"placement": { "mode": "off" }`、保留绑定，提交后再同步。项目还没有 `apps/web/src/front/project.ts` 时由同步工具交付一份空的；已经有自己写的，保留你的，不会被覆盖。同步报告的「注意」会写明搬了哪些域名、哪个环境还缺域名，逐条看完再往下做。
+1. 先准备好退路：确认线上正在运行的提交，已经把公开域名写在 `apps/web/wrangler.jsonc` 对应环境的 `routes` 里。域名是在控制台手工绑定、配置里没有的，先按旧结构补上并正常发布一次。网站还只靠 `workers.dev` 地址访问的也一样，否则切换时发布会停下。记下这个提交的完整编号、`v*` 标签和它成功的发布记录，带预发的项目预发和正式各记一份；没有这样一个版本，切换后就退不回去。（适用：target=cloudflare）
+2. 同步代码。用目标版本自带的同步工具，在项目根目录运行：
+
+   ```bash
+   git clone --branch template-v<本版本> https://github.com/ustclhx/saas-template /tmp/template-front
+   node /tmp/template-front/scripts/template-sync.mjs sync --project . --to template-v<本版本>
+   ```
+
+   同步还没发版的提交（试点）：克隆时不带 `--branch`，先运行 `git -C /tmp/template-front checkout <完整提交>`，`--to` 也写这个提交。
+
+   同步工具只自动搬一种写法：`apps/web/wrangler.jsonc` 的 `env.staging`、`env.production` 里，`routes` 每条都是 `{ "pattern": "<主机名>", "custom_domain": true }`。顶层的 `routes`、任何一层的 `route`、带路径或通配符的普通路由、另加的环境，以及你已有自己的 `wrangler.front.jsonc`，都会在改动任何文件之前一次列全并停下：按提示改好、提交，再重跑。自己加过 `AUTH_NEAR_DB` 绑定的，先在该环境写 `"placement": { "mode": "off" }`、保留绑定，提交后再同步。项目还没有 `apps/web/src/front/project.ts` 时由同步工具交付一份空的；已经有自己写的，保留你的，不会被覆盖。同步报告的「注意」会写明搬了哪些域名、哪个环境还缺域名，逐条看完再往下做。
 3. 把 `apps/web/src/server/project-gate.ts` 里的规则移到 `apps/web/src/front/project.ts`，然后删掉旧文件并提交。没改过的旧文件由同步工具删掉，这条可跳过；改过的会列为冲突「需人工迁移」，原文件不动。旧文件还在时构建会停下，并写明怎么移。
    - 跳转、按域名选预渲染目录、非本站语言返回 404：放进 `gateProjectRequest(request, env)`。第二个参数现在直接是 `env`，不再是 `{ env, envValid }`。
    - 爬虫访问上报、整站 noindex：放进 `finalizeResponse`，它能读到最终状态码，用 `context.waitUntil` 发送。
@@ -74,14 +83,16 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 10. 第 11–14 条也做完后，按「部署顺序」完成首次切换。（适用：target=cloudflare）
 11. 核对已启用的第三方登录。`template.config.ts` 的 `auth.oauth` 里每一项，主 Worker 上都要有对应的 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` 或 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`；在 `apps/web` 目录用 `pnpm exec wrangler secret list --env production` 看名称。新建项目或新环境先录入这些密钥，再用 `pnpm deploy:resources … --apply` 创建资源，顺序反了命令会停下、什么都不建。不用的登录方式从 `auth.oauth` 去掉。自己加过其他第三方登录的，在 `scripts/deploy/oauth-secrets.mjs` 和 `apps/web/src/features/auth/options.ts` 登记它需要的密钥名称。（适用：target=cloudflare）
 12. 登录、注册或忘记密码页有自己改动的，核对能不能所有访客共用一份。
-   - **登录页按域名区分账户站点或显示不同内容的多站点项目**，先在 `apps/web/src/features/auth/auth-pages.project.ts` 写 `[]`，三个页面都保持原样；已经按站点分目录生成的，把全部完整路径写进去。
+   - **各站默认语言不同的多站点项目**（`seo.linking.sites` 里写了域名，默认语言又与全局不同）不用动：清单保持 `undefined` 时三个页面都不提前生成，照旧按域名跳转语言。已经按站点分目录生成的，把全部完整路径写进 `apps/web/src/features/auth/auth-pages.project.ts`。
+   - **默认语言相同、但登录页按域名区分账户站点或显示不同内容的多站点项目**，在同一个文件写 `[]`，三个页面都保持原样。
    - 改过这三个页面路由文件的：取数改为 `loader: loadAuthUiOptions`，它只把路径发给服务端，不带查询串与片段；「上次使用」和 `?error=` 改用 `features/auth/visitor-hints.ts` 的 `useVisitorHints` 读取，不要在首次渲染时读地址参数或 Cookie。
    - 自己加过第三方登录按钮的：失败后的去处 `errorCallbackURL` 改用 `features/auth/session-end.ts` 的 `signInErrorURL()`，写死 `/login` 会丢掉语言和原来要去的页面。自己加过魔法链接入口的，改用 `loginHref(getLocale())`，不要带去处，它会写进邮件。单元测试会拦下别的写法。
    - 只想让其中几页提前生成的，清单里只写那几页，没写的保持动态。（适用：target=cloudflare）
 13. 处理定价页。
    - 在 `apps/web/src/features/marketing/pricing-kind.project.ts` 写明套餐类型：`both`（订阅与积分包都有，默认）、`subscriptions` 或 `packs`。写错时标题会在金额出现时变一次，服务端日志有 `pricing.kind_mismatch`。
    - 改过定价页的，确认 `snapshot: true` 时显示加载态、不显示金额，用 `features/marketing/pricing-loader.isomorphic.ts` 的 `loadPricing` 取数，目录区用 `pricing-page.tsx` 的 `PricingBody` 标出状态；页面另外读取的项目数据同样打开后再读。`pricingKind` 移到 `features/marketing/pricing-data.ts`，参数由分组改为套餐列表，目录为空时返回 `undefined`。
-   - 定价页还没有加载态，或不接受上面的搜索变化的，从 `apps/web/src/features/marketing/prerender.ts` 的 `PRERENDERED_PREFIXES` 去掉 `/pricing`。**同一地址按域名显示不同套餐、还没有按域名各生成一份的多站点项目，也先这样做**，否则各域名会共用一份。
+   - 定价页还没有加载态，或不接受上面的搜索变化的，从 `apps/web/src/features/marketing/prerender.ts` 的 `PRERENDERED_PREFIXES` 去掉 `/pricing`。**各站默认语言相同、同一地址却按域名显示不同套餐、还没有按域名各生成一份的多站点项目，也先这样做**，否则各域名会共用一份。
+   - 各站默认语言不同的多站点项目不用动：清单保持 `undefined` 时定价页不提前生成，照旧按域名跳转语言，金额仍随页面返回。
    - 已经按站点分目录生成的，或定价页用自有路径的，把全部完整路径写进 `apps/web/src/features/marketing/pricing-pages.project.ts`。没写的保持动态，金额仍随页面返回。
 14. 自己写的检查或测试若从 `/pricing` 的页面源码里读金额或套餐报价，改为等页面读到目录后再读；`/pricing` 的套餐报价也不再输出页面上看不到的价格（例如同一套餐另一个渠道的不同金额）。调用 `isPrerenderedPath`、`prerenderEntryPages` 的代码要多传一个模板配置参数。
 
@@ -94,7 +105,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - 删除 `apps/web` 的 `deploy:staging`：它只部署主 Worker，不处理域名和前置。手动发布按 deploy-cloudflare 技能 §4 执行；jobs 的同名脚本保留。
 - `scripts/worker-budget.json` 新增 `front`：压缩后 20 KiB、本机启动 50 毫秒。项目钩子确实需要更多的，先去掉重依赖，再按实测调高并写明原因。
 - `/api/health` 新增 `front`（前置的版本；为 `null` 说明请求没有经过前置），响应头新增 `x-front-commit`。
-- 新增三个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/marketing/pricing-pages.project.ts`（提前生成哪几份定价页）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后两份写 `undefined` 时按启用的语言各生成一份，写 `[]` 时全部保持动态。
+- 新增三个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/marketing/pricing-pages.project.ts`（提前生成哪几份定价页）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后两份写 `undefined` 时按启用的语言各生成一份（各站按域名使用不同默认语言的多站点项目除外，全部保持动态），写 `[]` 时全部保持动态。
 - 构建新增两项检查：`apps/web/scripts/check-pricing-html.mjs`（定价页里不能有金额、可买状态和套餐报价）、`apps/web/scripts/check-auth-html.mjs`（登录类页面的登录方式和人机验证 key 与配置一致，正式环境不能有官方测试 key）。清单里少生成一份或多出一份都会构建失败。
 - 只有构建快照时，公开定价接口不再下发快照里的示例套餐与金额，`plans` 与 `prices` 为空，仍带 `snapshot: true`。
 - `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，维护者本地创建资源用的令牌要有 Workers Scripts Read。
@@ -118,7 +129,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 首次切换分两次发布，两次之间核对通过再继续。不要合并成一次：分开做，出了问题能分清是哪一步造成的。
 
 1. **第一次：换入口，运行位置写 `off`。** 照平时流程发布即可，发布脚本会自己认出域名还归主 Worker，按下面的先后执行：
-   1. 改动数据库之前先只读核对：每个域名归谁、有没有同名 DNS 记录、有没有别的路由占用。不合格就停下，什么都不改。
+   1. 改动任何东西之前先只读核对：主 Worker 是不是还只靠自己的 `workers.dev` 地址对外服务（是就停下，先做第 1 条）、每个域名归谁、有没有同名 DNS 记录、有没有别的路由占用。不合格就停下，什么都不改。
    2. 部署前置并接过域名；每个域名都连续 3 次证明由前置处理后，才继续。
    3. 部署主 Worker，它从此没有公开地址；最后核对三个 Worker 的版本与域名归属。
 2. 按「验证」核对静态页、登录、付款回调。
@@ -137,14 +148,18 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 
 1. 本地：`pnpm check`、`pnpm build`、`pnpm check:worker-budget` 通过；`pnpm --filter @saas/web preview:front` 打开的就是访客看到的网站，逐个试你移过来的跳转、多域名和语言规则。`pnpm --filter @saas/web test:front`（需要 Docker）在构建产物上测两个 Worker 的配合。
 2. 每个公开域名打开 `/api/health`：`version` 与 `front.version` 都是本次提交，响应头有 `x-front-commit`。
-3. 主 Worker 在控制台里没有任何域名、路由和 `workers.dev` 地址。
+3. 主 Worker 在控制台里没有任何域名、路由和 `workers.dev` 地址。发布脚本只查公开域名所在的 Zone，所以在控制台逐个打开账号里其他 Zone 的 Workers 路由页，确认没有一条还指向主 Worker。
 4. 打开 `/login`、`/register`、`/forgot-password`：按钮与 `auth.oauth` 一致，人机验证能通过；用第三方登录一次后退出，再打开登录页，那个按钮上有「上次使用」；打开 `/login?error=access_denied` 有错误提示。
 5. 首页、博客、定价页、登录、第三方登录、上传、对话、一次付款回调各走一遍；开着爬虫上报的，用伪装的爬虫标识访问一个静态页，确认后台收到记录。
 6. 打开运行位置后，`/api/health` 的响应头 `cf-placement` 是对照表里的机房，`db.latencyMs` 接近对照表的数值；首页速度没有变化。
 
 ## 回滚
 
-- **从 main 的手动发布入口重新发布上一个正常的提交**，主 Worker 与前置会一起换回去，不要只退其中一个。退回没有前置的旧版本时，由旧的网站 Worker 取回域名，多出来的前置 Worker 不再接到访客，删除它之前先取得同意。
+- **从 main 的手动发布入口重新发布上一个正常的提交**，主 Worker 与前置会一起换回去，不要只退其中一个。先停止往 main 合并，再按下面做，填的都是第 1 条记下的那一份：
+  - 正式：Actions 里选 main 运行 Deploy production，填旧标签；命令是 `gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z`。
+  - 预发：Actions 里选 main 运行 Deploy staging，`sha` 填旧提交的完整编号；命令是 `gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>`。成功后撤回 main 上的切换合并，否则下一次合并又会切换。
+  - 误合并而没有固定域名的旧提交：发布会在改动任何东西之前停下，旧网站照常；直接撤回那次合并，不要手动填旧提交。
+- 退回没有前置的旧版本时，由旧的网站 Worker 取回域名，多出来的前置 Worker 不再接到访客，删除它之前先取得同意。
 - 不要给旧提交推送新标签：旧提交自带的发布流程没有新的核对。
 - 只想撤回运行位置：把 `placement` 改回 `{ "mode": "off" }`，发布一次。
 - 退回前流水线会核对数据库迁移能否兼容旧代码；本版本没有数据库变更。退回旧版本后，移到 `front/project.ts` 的规则由旧版本自己的 `project-gate.ts` 继续执行，所以不要在旧结构上改规则后忘了同步到新文件。

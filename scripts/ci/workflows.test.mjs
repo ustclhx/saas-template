@@ -465,21 +465,68 @@ test('发布步骤守卫：删步骤、换顺序、跳过、吞掉失败、改�
   }
 })
 
-test('迁移兼容门禁：推送标签与手动触发都跑，在改动任何东西之前，只用迁移库连接', () => {
-  if (!existsSync(join(WORKFLOWS, 'deploy-production.yml'))) return
-  const { steps } = parse(workflow('deploy-production.yml')).jobs.deploy
-  const index = steps.findIndex((step) => /check-rollback\.mjs/.test(step.run ?? ''))
-  const gate = steps[index]
-  assert.equal(gate?.run, 'node "$RELEASE_TOOLS/check-rollback.mjs"')
-  assert.equal(gate.if, undefined, '向旧提交打标签也会部署旧代码，不能按触发方式跳过')
-  assert.equal(gate['continue-on-error'], undefined)
-  assert.deepEqual(gate.env, {
-    MIGRATION_DATABASE_URL: '${{ secrets.PRODUCTION_MIGRATION_DATABASE_URL }}',
-  })
-  const install = steps.findIndex((step) => /^pnpm install/.test(step.run ?? ''))
-  const migrate = steps.findIndex((step) => step.name === 'Migrate production database')
-  assert.ok(install < index && index < migrate, '门禁要用已安装的数据库驱动，并在迁移之前')
-  assert.equal(steps[migrate].env.MIGRATION_DATABASE_URL, gate.env.MIGRATION_DATABASE_URL)
+test('迁移兼容门禁：预发与生产每次发布都跑，在改动任何东西之前，只用迁移库连接', () => {
+  for (const name of releaseWorkflows) {
+    const environment = RELEASES[name].env
+    const { steps } = parse(workflow(name)).jobs.deploy
+    const index = steps.findIndex((step) => /check-rollback\.mjs/.test(step.run ?? ''))
+    const gate = steps[index]
+    assert.equal(gate?.run, 'node "$RELEASE_TOOLS/check-rollback.mjs"', name)
+    assert.equal(
+      gate.if,
+      undefined,
+      '不按触发方式跳过：重跑旧的自动发布、向旧提交打标签也会部署旧代码',
+    )
+    assert.equal(gate['continue-on-error'], undefined)
+    assert.deepEqual(gate.env, {
+      MIGRATION_DATABASE_URL: `\${{ secrets.${environment.toUpperCase()}_MIGRATION_DATABASE_URL }}`,
+    })
+    const install = steps.findIndex((step) => /^pnpm install/.test(step.run ?? ''))
+    const cloudflare = steps.findIndex((step) => step.env?.CLOUDFLARE_API_TOKEN)
+    const migrate = steps.find((step) => step.name === `Migrate ${environment} database`)
+    assert.ok(
+      install < index && index < cloudflare,
+      `${name}：门禁要用已安装的数据库驱动，并在第一个能改动线上资源的步骤之前`,
+    )
+    assert.equal(migrate.env.MIGRATION_DATABASE_URL, gate.env.MIGRATION_DATABASE_URL)
+  }
+})
+
+test('预发手动指定旧提交：检出、版本号、Sentry、健康核对与冒烟用同一个目标，先过门禁', {
+  skip: !existsSync(join(WORKFLOWS, 'deploy-staging.yml')) && '仓库不带预发',
+}, () => {
+  const text = workflow('deploy-staging.yml')
+  const doc = parse(text)
+  const TARGET = '${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}'
+  const { inputs } = doc.on.workflow_dispatch
+  assert.equal(inputs.sha.required, false, '留空就是 main 当前提交')
+  const { env, steps } = doc.jobs.deploy
+  assert.equal(env.DEPLOY_SHA, TARGET)
+  const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout'))
+  assert.deepEqual(
+    checkouts.map((step) => step.with.ref),
+    [TARGET, 'main'],
+    '网站取目标提交，发布工具取 main',
+  )
+  // 目标只在这两处算出来，其余步骤一律用 DEPLOY_SHA
+  assert.equal(text.match(/github\.sha/g).length, 2)
+  const versions = steps.flatMap((step) =>
+    ['APP_VERSION', 'SENTRY_RELEASE'].flatMap((key) => step.env?.[key] ?? []),
+  )
+  assert.deepEqual([...new Set(versions)], ['${{ env.DEPLOY_SHA }}'])
+  assert.equal(
+    steps.find((step) => step.name === 'Smoke test staging').env.APP_VERSION,
+    versions[0],
+  )
+  const policy = steps.findIndex((step) =>
+    /release-policy\.mjs" "\$DEPLOY_SHA"/.test(step.run ?? ''),
+  )
+  assert.ok(policy > 0 && policy < steps.findIndex((step) => /^pnpm /.test(step.run ?? '')))
+  // 运行记录挂在 main 当前提交上，正式发布的门禁靠标题认出实际部署的是哪个提交
+  assert.equal(
+    doc['run-name'],
+    "${{ inputs.sha && format('Deploy staging target {0}', inputs.sha) || '' }}",
+  )
 })
 
 test('生产失败提示：没走到迁移不提示；首次上线只提示重跑，有可退版本时才给回退命令', () => {

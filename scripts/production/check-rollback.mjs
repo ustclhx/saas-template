@@ -1,5 +1,5 @@
 /**
- * 生产发布前核对：目标提交的代码能不能配合数据库里已经应用的迁移。每次发布都跑，回退与向旧提交打标签也一样。
+ * 预发与生产发布前核对：目标提交的代码能不能配合数据库里已经应用的迁移。每次发布都跑，回退与向旧提交打标签也一样。
  *
  * 直接只读查询 drizzle 的迁移记录，不推断线上跑的是哪个提交：迁移成功而 Worker 没部署、手工部署过、健康接口不通时都准确。
  * 记录表为 drizzle.__drizzle_migrations：created_at 等于迁移日志的 when，hash 是 SQL 文件全文的 SHA-256
@@ -103,7 +103,7 @@ const statements = (sql) =>
 
 /** 返回退出码。`target` 给出目标提交迁移日志里的各条 [{ when, tag, sql }]。 */
 export async function checkRollback({ applied, target, migrations, write = console.error }) {
-  let step = '读取生产数据库的迁移记录'
+  let step = '读取数据库的迁移记录'
   try {
     const rows = await applied()
     if (!rows.every(({ when, hash }) => Number.isSafeInteger(when) && when > 0 && hash))
@@ -135,7 +135,7 @@ export async function checkRollback({ applied, target, migrations, write = conso
         )
       else if (!ROLLBACK_SAFE.test(match.sql))
         problems.push(
-          `迁移 ${match.tag} 应用时没有声明 -- rollback-safe: <原因>，目标提交的代码可能配合不了现在的数据库。改为在 main 上向前修复，再对新提交推送 v* 标签`,
+          `迁移 ${match.tag} 应用时没有声明 -- rollback-safe: <原因>，目标提交的代码可能配合不了现在的数据库。改为在 main 上向前修复，再发布新的提交（正式发布要给新提交推送新的 v* 标签）`,
         )
       else write(`比目标提交新的迁移 ${match.tag} 已声明兼容旧代码`)
     }

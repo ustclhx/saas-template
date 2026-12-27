@@ -18,7 +18,13 @@ import {
   PERMISSIONS,
 } from './cloudflare-api.mjs'
 import { oauthSecretsLine } from './oauth-secrets.mjs'
-import { errorText, ReleaseBlocked, readFront } from './release-target.mjs'
+import {
+  errorText,
+  inspectMain,
+  ReleaseBlocked,
+  readFront,
+  servingProblem,
+} from './release-target.mjs'
 import {
   ACCOUNT_VARS,
   applyResolution,
@@ -272,14 +278,19 @@ export async function run({
       return 1
     }
 
-    // 创建资源是发布里最早的线上写操作，所以在它之前核对第三方登录的密钥名称；没有要创建的资源时，
-    // 由发布流水线的下一步 deploy-web.mjs check 核对。没有前置的旧结构登录页是动态的，不核对。
-    if (
+    // 创建资源是发布里最早的线上写操作，所以在它之前核对旧网站会不会因此断开，以及第三方登录的密钥名称；
+    // 没有要创建的资源时，由发布流水线的下一步 deploy-web.mjs check 核对。没有前置的旧结构两样都不涉及。
+    const front =
       mayCreate &&
       resources.some((item) => item.status === 'missing') &&
       readFront(base, environment)
-    ) {
+    if (front) {
       const { name, vars = {} } = configs.web.env[environment]
+      const { serving } = await inspectMain({ api, name })
+      if (serving) {
+        const owners = await Promise.all(front.domains.map((host) => api.workerDomain(host)))
+        if (!owners.some(Boolean)) throw new ReleaseBlocked(servingProblem(name))
+      }
       log(
         await oauthSecretsLine({ root: base, target: { main: { name, vars } }, environment, api }),
       )

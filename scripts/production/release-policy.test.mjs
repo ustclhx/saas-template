@@ -222,7 +222,7 @@ test('发布门禁：按数据库已应用的迁移判断，比目标新的每�
       4,
       /0001_safe 还没有应用.*when（1001）早于数据库最新的记录（1003）.*改到 1003 之后/,
     ],
-    ['记录不完整', [row(0), { when: 0, hash: 'x' }], 4, /读取生产数据库的迁移记录失败/],
+    ['记录不完整', [row(0), { when: 0, hash: 'x' }], 4, /读取数据库的迁移记录失败/],
   ]) {
     const { code, output } = await check(applied, targetCount)
     assert.equal(code, 1, name)
@@ -247,7 +247,7 @@ test('发布门禁：读不到数据库、目标日志或 main 历史时停下�
     migrations: async () => new Map([[1001, [{ tag: '0001_safe', sql: MIGRATION_SQL[1][1] }]]]),
   }
   for (const [broken, reason] of [
-    ['applied', /读取生产数据库的迁移记录失败/],
+    ['applied', /读取数据库的迁移记录失败/],
     ['target', /读取目标提交与 main 历史里的迁移失败/],
     ['migrations', /读取目标提交与 main 历史里的迁移失败/],
   ]) {
@@ -446,6 +446,7 @@ test('读运行记录：按 head_sha 查询、--paginate 逐页读完，请求�
   assert.match(stagingUrl ?? '', /workflows\/deploy-staging\.yml\/runs\?/)
   assert.equal(new URLSearchParams((stagingUrl ?? '').split('?')[1]).get('status'), null)
   assert.ok(staging.calls[0]?.includes('--paginate'))
+  assert.match(staging.calls[0]?.at(-1) ?? '', /display_title/)
 })
 
 test('同一提交多次运行：有一次已完成且成功即通过；只有进行中或失败、或成功的是别的提交都不通过', async () => {

@@ -331,10 +331,26 @@ test('rejects a commit without a successful staging deployment of the same SHA',
     [{ head_sha: sha, status: 'completed', conclusion: 'failure' }],
     [{ head_sha: other, status: 'completed', conclusion: 'success' }],
     [{ head_sha: sha, status: 'in_progress', conclusion: null }],
+    // 手动重发旧提交：运行记录挂在 main 当前提交上，实际部署的是标题里的那个
+    [
+      {
+        head_sha: sha,
+        display_title: `Deploy staging target ${other}`,
+        status: 'completed',
+        conclusion: 'success',
+      },
+    ],
   ]) {
     const { code, lines } = await run({ stagingRuns: async () => runs })
     assert.equal(code, 1)
     assert.match(lines[0], /no successful Deploy staging run/)
+  }
+})
+
+test('预发运行标题写明的就是这个提交，或没有写目标：算预发成功', async () => {
+  for (const display_title of ['Deploy staging', `Deploy staging target ${sha}`]) {
+    const run_ = { head_sha: sha, display_title, status: 'completed', conclusion: 'success' }
+    assert.equal((await run({ stagingRuns: async () => [run_] })).code, 0, display_title)
   }
 })
 

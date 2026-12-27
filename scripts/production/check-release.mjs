@@ -30,6 +30,15 @@ export async function sameWorkflowViaGit(sha) {
   }
 }
 
+const STAGING_TARGET = 'Deploy staging target '
+
+/**
+ * 预发手动重新发布旧提交时，运行记录的 head_sha 仍是 main 当前提交，实际部署的写在标题里（deploy-staging.yml 的 run-name）。
+ * 标题写着别的提交的不算这个提交的预发成功。
+ */
+const deployedTarget = (run, sha) =>
+  !run.display_title?.startsWith(STAGING_TARGET) || run.display_title === `${STAGING_TARGET}${sha}`
+
 /**
  * 生产发布前置校验（production-deployment spec）：被发布的提交必须在 main 历史上，
  * 且该完整 SHA 有成功的 main push CI 运行；仓库带预发（stagingPresence：预发工作流与两份 env.staging 齐全）时还要求同一 SHA
@@ -69,7 +78,9 @@ export async function checkRelease(
     return checkCi(sha, { ...policy, write })
   }
   const runs = await stagingRuns(sha)
-  const ok = runs.some((run) => run.head_sha === sha && runSucceeded(run))
+  const ok = runs.some(
+    (run) => run.head_sha === sha && deployedTarget(run, sha) && runSucceeded(run),
+  )
   if (!ok) {
     write(`release check: ${sha} has no successful Deploy staging run`)
     return 1

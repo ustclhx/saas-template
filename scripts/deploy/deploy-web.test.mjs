@@ -210,7 +210,12 @@ function world({
             enabled: item.enabled,
           })),
       )
-    if (versionId) return ok({ id: versionId, placement: state.workers[name].placement })
+    if (versionId)
+      return ok({
+        id: versionId,
+        placement: state.workers[name].placement,
+        bindings: state.workers[name].bindings,
+      })
     if (name)
       return state.workers[name]
         ? ok({ subdomain: { enabled: false, previews_enabled: false, ...subdomain } })
@@ -244,8 +249,13 @@ function world({
     if (script)
       return ok({
         deployments: [
-          { id: 'x', versions: [{ version_id: state.workers[script].versionId, percentage: 100 }] },
-        ],
+          {
+            id: 'x',
+            versions: (state.workers[script].split ?? [state.workers[script].versionId]).map(
+              (version_id, _index, all) => ({ version_id, percentage: 100 / all.length }),
+            ),
+          },
+        ].slice(state.workers[script].undeployed ? 1 : 0),
       })
     assert.fail(`没有模拟的接口 ${path}`)
   }
@@ -328,7 +338,7 @@ test('顺序判定表：逐行', () => {
   const front = { owner: 'front', enabled: true, proven: true }
   const main = { owner: 'main', enabled: true, proven: false }
   const none = { owner: null, enabled: false, proven: false }
-  for (const [mainExists, domains, order] of [
+  for (const [mainExists, domains, order, mainServing = false] of [
     [false, [none, none], 'first'],
     [false, [front, front], 'first'],
     [true, [none, none], 'first'],
@@ -339,12 +349,56 @@ test('顺序判定表：逐行', () => {
     [true, [front, { ...front, enabled: false }], 'repair'],
     [true, [front, { ...front, proven: false }], 'repair'],
     [true, [front, none], 'repair'],
+    // 公开地址还在对外服务：只有域名都没有归属时才停，已归主 Worker 或前置的照旧
+    [true, [none, none], 'blocked', true],
+    [true, [none, main], 'switch', true],
+    [true, [front, front], 'daily', true],
+    [true, [front, none], 'repair', true],
   ])
     assert.equal(
-      releaseOrder({ mainExists, domains }),
+      releaseOrder({ mainExists, mainServing, domains }),
       order,
-      JSON.stringify([mainExists, domains]),
+      JSON.stringify([mainExists, domains, mainServing]),
     )
+})
+
+test('旧主 Worker 还靠自己的公开地址服务、固定域名没有归属：迁移前停下，说明先发布什么', async (t) => {
+  const kv = { type: 'kv_namespace', name: 'CACHE' }
+  const secret = { type: 'secret_text', name: 'GOOGLE_CLIENT_ID' }
+  const exposed = { enabled: true }
+  const root = checkout(t)
+  for (const [worker, subdomain] of [
+    [{ bindings: [kv, secret] }, exposed],
+    [{ bindings: [kv] }, { previews_enabled: true }],
+    // 接口没给绑定：认不出是不是空的，按在服务处理
+    [{}, exposed],
+    // 分流中的两个版本，读到的绑定都不是空壳
+    [{ bindings: [kv], split: [version(1), version(2)] }, exposed],
+  ])
+    for (const command of ['check', 'deploy']) {
+      const sim = world({ workers: { [MAIN]: { ...oldMain, ...worker } }, subdomain })
+      const { code, output, deploys } = await exec(command, root, sim)
+      assert.equal(code, 1, output)
+      assert.deepEqual(deploys, [])
+      assert.match(output, /acme-web-production 还在用.*公开地址.*旧结构.*固定域名/)
+    }
+})
+
+test('只为录入密钥建的空 Worker、没有部署过的、公开地址都关着的：仍按首次上线走', async (t) => {
+  const secret = { type: 'secret_text', name: 'GOOGLE_CLIENT_ID' }
+  const kv = { type: 'kv_namespace', name: 'CACHE' }
+  const root = checkout(t)
+  for (const [worker, subdomain] of [
+    [{ bindings: [secret] }, { enabled: true, previews_enabled: true }],
+    [{ bindings: [] }, { enabled: true }],
+    [{ undeployed: true }, { enabled: true }],
+    [{ bindings: [kv] }, {}],
+  ]) {
+    const sim = world({ workers: { [MAIN]: { ...newMain, ...worker } }, subdomain })
+    const { code, output } = await exec('check', root, sim)
+    assert.equal(code, 0, output)
+    assert.match(output, /首次上线/)
+  }
 })
 
 test('首次切换：先前置后主 Worker，逐域确认', async (t) => {

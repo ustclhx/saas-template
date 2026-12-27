@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { templateConfig } from '../../server/template-config.ts'
+import { localeRedirect, requestLocaleRouting } from '../i18n/locale-url.ts'
 import {
   isPrerenderedAuthPage,
   isPrerenderedPath,
   isPrerenderedPricingPage,
   isPricingPrerendered,
+  type PrerenderConfig,
   type PrerenderRules,
   prerenderEntryPages,
   prerenderedAuthPages,
@@ -13,7 +15,12 @@ import {
 } from './prerender.ts'
 
 const locales = ['en', 'zh']
-const config = { marketing: { enabled: true }, billing: { enabled: true } }
+const config = {
+  marketing: { enabled: true },
+  billing: { enabled: true },
+  i18n: { enabled: true, locales, defaultLocale: 'en' },
+  seo: { linking: { sites: [] } },
+}
 // 固定规则：项目从 PRERENDERED_PREFIXES 去掉 /pricing 或写了自己的清单时，这里的断言不变
 const rules: PrerenderRules = {
   prefixes: ['/pricing', '/blog', '/legal', '/docs', '/guides'],
@@ -180,5 +187,69 @@ describe('登录类页面的预渲染范围（add-front-worker 1.6）', () => {
       expect(path).toMatch(/^(?:\/[a-z0-9-]+)+$/)
       expect(isPrerenderedPath(path, i18n.locales, templateConfig), path).toBe(true)
     }
+  })
+})
+
+describe('多站点、各站默认语言不同（add-front-worker 整体审查）', () => {
+  const west = { locales: ['en'], hosts: ['west.example'] }
+  const east = { locales: ['zh'], hosts: ['east.example'], defaultLocale: 'zh' }
+  const withSites = (...sites: PrerenderConfig['seo']['linking']['sites']) => ({
+    ...config,
+    seo: { linking: { sites } },
+  })
+  const defaults: PrerenderRules = { ...rules, authPages: undefined }
+  const generated = (target: PrerenderConfig, own = defaults) => [
+    ...prerenderedPricingPages(locales, 'en', target, own),
+    ...prerenderedAuthPages(locales, 'en', target, own),
+  ]
+
+  /** 前置先找静态页，找不到才交给主 Worker 做跳转 */
+  const visit = (target: PrerenderConfig, address: string) => {
+    const url = new URL(address)
+    if (isPrerenderedPath(url.pathname, locales, target, defaults)) return '静态页'
+    const routing = requestLocaleRouting(url, target.i18n, target.seo.linking.sites)
+    return localeRedirect(new Request(url), routing)?.headers.get('location') ?? '动态页'
+  }
+
+  it('同一套餐、两个域名默认语言不同：跳转结果与 0.27.1 一致，不会先拿到另一站语言的静态页', () => {
+    const target = withSites(west, east)
+    for (const page of ['/pricing', '/login', '/register', '/forgot-password']) {
+      expect(visit(target, `https://east.example/zh${page}`), page).toBe(page)
+      expect(visit(target, `https://east.example${page}`), page).toBe('动态页')
+      expect(visit(target, `https://west.example/en${page}`), page).toBe(page)
+      expect(visit(target, `https://west.example${page}`), page).toBe('动态页')
+    }
+    expect(generated(target)).toEqual([])
+    expect(isPricingPrerendered(target, defaults)).toBe(false)
+    // 本来就预渲染的页面不受影响
+    expect(isPrerenderedPath('/zh/blog/welcome', locales, target, defaults)).toBe(true)
+    expect(prerenderEntryPages(locales, 'en', target, defaults)).toEqual([
+      { path: '/' },
+      { path: '/zh' },
+    ])
+  })
+
+  it('站点所有语言都带前缀、只写了预览域名：地址规则同样不同，保持动态', () => {
+    expect(generated(withSites(west, { ...east, defaultLocale: null }))).toEqual([])
+    expect(
+      generated(withSites(west, { ...east, hosts: [], previewHost: 'east-preview.example' })),
+    ).toEqual([])
+  })
+
+  it('没有按域名区分地址规则的照旧生成', () => {
+    const all = generated(config)
+    expect(all).toHaveLength(8)
+    // 分组没有域名时不影响请求；只有一个站点且默认语言相同；关闭多语言时不按域名跳转
+    expect(generated(withSites(west, { ...east, hosts: [] }))).toEqual(all)
+    expect(generated(withSites({ ...west, locales }))).toEqual(all)
+    const single = withSites(west, east)
+    expect(generated({ ...single, i18n: { ...single.i18n, enabled: false } })).toEqual(all)
+  })
+
+  it('项目明确写了清单的按清单', () => {
+    const own = { ...rules, pricingPages: ['/east/pricing'], authPages: ['/east/login'] }
+    expect(generated(withSites(west, east), own)).toEqual(['/east/pricing', '/east/login'])
+    for (const page of ['/east/pricing', '/east/login'])
+      expect(isPrerenderedPath(page, locales, withSites(west, east), own), page).toBe(true)
   })
 })

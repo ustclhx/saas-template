@@ -4,12 +4,14 @@
  *
  * | 控制面与探测 | 顺序 |
  * |---|---|
- * | 主 Worker 不存在，或配置里的域名都没有归属 | first：主 Worker → 前置 |
+ * | 主 Worker 已在用自己的公开地址对外服务，而配置里的域名都没有归属 | blocked：停下，不改动任何东西 |
+ * | 主 Worker 不存在，或配置里的域名都没有归属（主 Worker 没有在对外服务） | first：主 Worker → 前置 |
  * | 任一域名仍归主 Worker（含只切了一部分） | switch：前置 → 逐域证明 → 主 Worker |
  * | 域名全归前置且启用，每个域名都能证明由前置处理 | daily：主 Worker → 前置 |
  * | 其余：有域名停用、证明不了，或部分归前置、部分没有归属 | repair：前置 → 逐域证明 → 主 Worker |
  * | 目标提交没有 wrangler.front.jsonc（旧结构） | legacy：只部署 web，由它取回域名 |
  *
+ * blocked 时不能照 first 走：更新主 Worker 会先关掉它的公开地址，前置接管之前网站没有入口。
  * 旧主 Worker 自己能处理闸门与静态页，新主 Worker 不能直接面对访客，所以前置没有接住全部域名之前不更新主 Worker。
  * 必须在部署前核对归属：wrangler 在流水线里会直接接管归别的 Worker 的域名、覆盖同名 DNS 记录
  * （wrangler 4.146.0 源码 publishCustomDomains，非交互时 override_existing_origin 与 override_existing_dns_record 均为 true）。
@@ -221,9 +223,38 @@ export function readFront(root, environment) {
   }
 }
 
+/**
+ * 主 Worker 现在的情况：`serving` 为它正用 workers.dev 或预览地址对外提供真正的网站。
+ *
+ * 只为录入密钥而建的空 Worker 不算。`wrangler secret put` 遇到不存在的 Worker 时，先上传一个没有任何绑定的空脚本再写入密钥
+ * （wrangler 4.146.0 源码 createDraftWorker），密钥写入后立即部署
+ * （https://developers.cloudflare.com/workers/configuration/secrets/ ，2026-12-28 核对），所以「有没有部署」分不开两者。
+ * 新 Worker 的 workers.dev 默认开还是关，官方两处说法不一（接口参考写默认关，workers.dev 说明写创建时即分配），也不能作依据。
+ * 能分开的是绑定：空 Worker 只有密钥，真正的主 Worker 一定还有数据库、缓存等绑定。读不到绑定时按在服务处理。
+ */
+export async function inspectMain({ api, name }) {
+  const exposure = await api.workerExposure(name)
+  if (!exposure) return { exists: false, serving: false }
+  if (!exposure.workersDev && !exposure.previewUrls) return { exists: true, serving: false }
+  const { versions } = (await api.currentDeployment(name)) ?? { versions: [] }
+  for (const { versionId } of versions) {
+    const types = await api.versionBindingTypes(name, versionId)
+    if (!types?.every((type) => type === 'secret_text')) return { exists: true, serving: true }
+  }
+  return { exists: true, serving: false }
+}
+
+/** 顺序为 blocked 时的说明 */
+export const servingProblem = (name) =>
+  `主 Worker ${name} 还在用自己的公开地址（workers.dev 或预览地址）对外服务，而固定域名还没有归任何 Worker。` +
+  '现在发布会先关掉这个地址，前置接管之前网站没有入口，所以停止。' +
+  `先发布一份「旧结构加固定域名」的提交：固定域名写在 ${MAIN_CONFIG} 该环境的 routes 里，还没有 ${FRONT_CONFIG}；确认网站能用固定域名打开后，再发布这个提交。` +
+  '确认这个地址已经没有人用的，在 Cloudflare 控制台关掉该 Worker 的 workers.dev 与预览地址后重跑'
+
 /** 顺序判定，见文件开头的表。`domains` 每项为 { owner: 'main' | 'front' | null, enabled, proven }。 */
-export function releaseOrder({ mainExists, domains }) {
-  if (!mainExists || domains.every((item) => !item.owner)) return 'first'
+export function releaseOrder({ mainExists, mainServing, domains }) {
+  if (!mainExists) return 'first'
+  if (domains.every((item) => !item.owner)) return mainServing ? 'blocked' : 'first'
   if (domains.some((item) => item.owner === 'main')) return 'switch'
   return domains.every((item) => item.owner === 'front' && item.enabled && item.proven)
     ? 'daily'

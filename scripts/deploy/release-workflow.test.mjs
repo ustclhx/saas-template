@@ -87,9 +87,9 @@ globalThis.fetch = async (input, init) => {
     return ok(name === 'acme.dev' ? [{ id: 'z', name, status: 'active', account: { id: '${ACCOUNT}' } }] : [])
   }
   const [, name, version] = path.match(/^\\/workers\\/workers\\/([^/]+)(?:\\/versions\\/(.+))?$/) ?? []
-  if (version) return ok({ id: version })
+  if (version) return ok({ id: version, bindings: state.serving ? [{ type: 'kv_namespace', name: 'CACHE' }] : [] })
   if (name && !worker(name)) return reply({ success: false, errors: [{ code: 10007 }] }, 404)
-  if (name) return ok({ subdomain: { enabled: false, previews_enabled: false } })
+  if (name) return ok({ subdomain: { enabled: Boolean(state.serving) && name === state.main, previews_enabled: false } })
   const script = path.match(/^\\/workers\\/scripts\\/([^/]+)\\/deployments$/)?.[1]
   if (script)
     return ok({ deployments: [{ id: 'd', versions: [{ version_id: worker(script).versionId, percentage: 100 }] }] })
@@ -196,7 +196,18 @@ async function release(
   t,
   file,
   environment,
-  { owner, legacy = false, fail, interrupt, deny, unresolved, oauth, secrets = [], kv = [] } = {},
+  {
+    owner,
+    legacy = false,
+    fail,
+    interrupt,
+    deny,
+    unresolved,
+    oauth,
+    serving,
+    secrets = [],
+    kv = [],
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'release-workflow-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -213,7 +224,9 @@ async function release(
       main,
       owner: { main, front }[owner] ?? owner,
       workers: {
-        ...(owner && { [main]: { sha: OLD, versionId: '00000000-0000-4000-8000-000000000001' } }),
+        ...((owner || serving) && {
+          [main]: { sha: OLD, versionId: '00000000-0000-4000-8000-000000000001' },
+        }),
         ...(owner === 'front' && {
           [front]: { sha: OLD, versionId: '00000000-0000-4000-8000-000000000002' },
         }),
@@ -221,6 +234,7 @@ async function release(
       fail,
       interrupt,
       deny,
+      serving,
       secrets,
       kv,
     }),
@@ -418,6 +432,27 @@ for (const [file, environment] of [
       assert.equal(done.failedAt, null, done.output)
       assert.equal(done.writes.length, environment === 'staging' ? 1 : 0)
       assert.deepEqual(done.steps, ['migrate', 'jobs', 'web', 'front'])
+    })
+    test('误合并：旧主 Worker 还用自己的公开地址服务、固定域名没有归属，没有任何写操作就停下', async (t) => {
+      const kv = [
+        {
+          id: 'd'.repeat(32),
+          title: workerName('wrangler.jsonc', environment).replace(/web/, 'cache'),
+        },
+      ]
+      for (const [options, failedAt] of [
+        [{}, FIRST],
+        // 资源齐全：停在核对；缺资源：创建之前就停（生产不创建资源）
+        [{ unresolved: true, kv }, FIRST],
+        ...(environment === 'staging'
+          ? [[{ unresolved: true }, 'Resolve deployment resources']]
+          : []),
+      ]) {
+        const stopped = await run(t, { serving: true, ...options })
+        assert.equal(stopped.failedAt, failedAt, stopped.output)
+        assert.match(stopped.output, /公开地址.*旧结构.*固定域名/)
+        assert.deepEqual([stopped.writes, stopped.steps], [[], []], stopped.output)
+      }
     })
     test('接线：工作流里的公开地址、仓库配置里的域名与 MAIN 绑定互相一致', (t) => {
       const url = publicUrl(file)

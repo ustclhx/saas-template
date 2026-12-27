@@ -173,11 +173,19 @@ AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权�
 
 GitHub environment `staging` 需要 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、STAGING_MIGRATION_DATABASE_URL。先只读验证 token 归属与资源权限，再配置并核对名称。CI token 权限按当前 workflow 使用的资源确定；参考权限为 Workers Scripts 编辑，Workers KV / Queues / Hyperdrive / Account Settings 读取；Workflows API 使用 Workers Scripts 权限；预发使用自定义域名，另需该 Zone 的 Workers Routes Write，以及域名还没归任何 Worker 时要用的 Zone Read、DNS Read（清单见 `docs/07-infrastructure.md` §0）；以当前平台控制台与部署操作所需权限为准。token 从控制台 Copy 后经剪贴板 stdin 写 `gh secret set`，立即清空；迁移 URL 只从忽略文件 stdin 传入。用 `gh secret list --env staging` 仅核对名称。
 
-`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 核对域名归属与运行位置 → 迁移 → jobs → 主 Worker 与前置（完整 SHA，每步确认健康）→ 线上版本核对 → staging Chromium 冒烟。先把 workflow 的 `STAGING_URL`、主 Worker 与 jobs 的 `APP_URL`、前置 `env.staging.routes` 的域名改为同一个预发域名，核对所选功能的 secrets 与绑定。获准手动重发：
+`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：核对数据库已应用的迁移能否配合目标提交 → 解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 核对域名归属与运行位置 → 迁移 → jobs → 主 Worker 与前置（完整 SHA，每步确认健康）→ 线上版本核对 → staging Chromium 冒烟。先把 workflow 的 `STAGING_URL`、主 Worker 与 jobs 的 `APP_URL`、前置 `env.staging.routes` 的域名改为同一个预发域名，核对所选功能的 secrets 与绑定。获准手动重发：
 
 ```sh
 gh workflow run deploy-staging.yml --ref main
 ```
+
+重新发布 main 历史里的某个旧提交，填它的完整 40 位提交号；它要有成功的 CI，数据库已应用的迁移也要配合得了旧代码，否则在改动任何东西之前停下：
+
+```sh
+gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>
+```
+
+运行标题会写明实际部署的是哪个提交。这样的运行不算 main 当前提交、也不算这个旧提交的预发成功记录。
 
 <!-- template-only:start -->
 版本探活（7.1）已验证正确版本退出 0，错误版本 36 轮约 180 秒后退出 1。staging 原三项 Chromium 冒烟（6.2）已在本机现有 HTTP 代理下通过，临时等效配置未修改断言或超时，详见顶部证据。PR #62 与 #64 均已合并；补正后的 main 自动发布（7.4）已通过，Actions 原三项 Chromium 冒烟为 3 passed（10.0 秒），见顶部成功运行。
@@ -194,11 +202,20 @@ jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jo
 1. **现有主程序先用上固定域名。** 依次：
    1. 给 GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 加上 Zone `ezarouter.cc` 的 Workers Routes Write，以及域名还没归任何 Worker 时要用的 Zone Read、DNS Read（改权限前先取得同意）。
    2. 确认 `staging-app.ezarouter.cc` 没有同名 DNS 记录；有就先查清用途，处理办法见 [production-neon §1a](production-neon.md#1a-生产域名)。
-   3. 把域名写进 main 上 `apps/web/wrangler.jsonc` 的 `env.staging.routes`（`custom_domain: true`），由正常发布绑到现有的 `web-staging`，此时还没有前置。必须写在配置里：第 2 次发布要退回时，靠这个提交取回域名。同时显式保留 `"workers_dev": true`，迁移外部设置期间旧地址才继续可用。
+   3. 把域名写进 main 上 `apps/web/wrangler.jsonc` 的 `env.staging.routes`（`custom_domain: true`），由正常发布绑到现有的 `web-staging`，此时还没有前置。必须写在配置里：第 2 次发布要退回时，靠这个提交取回域名。发布成功后记下它的完整提交号和那次运行的链接。同时显式保留 `"workers_dev": true`，迁移外部设置期间旧地址才继续可用。
    4. 一起改地址：web 与 jobs 的预发 `APP_URL`、`deploy-staging.yml` 的 `STAGING_URL`、文件桶跨域规则 `scripts/deploy/files-cors.json`；Stripe 与 PayPal 的测试回调、第三方登录回调、Turnstile 允许的主机名各加上新地址；统计站点的域名映射也加上，再重新运行 `pnpm growth:provision` 生成 `docs/growth-sources.md`。
    5. 在新地址完成登录、测试付款回调、上传各一次。旧的 `workers.dev` 地址在第 2 次发布后失效，先确认没有外部设置还指着它。
-2. **首次切换，运行位置写 `off`。** 集成分支合并到 main，由流水线发布：先部署前置并接过域名，每个域名都证明由前置处理后，才更新主 Worker。核对首页与登录正常、`/api/health` 的 `front.version` 与 `version` 都是本次提交、`web-staging` 没有公开地址。失败就从 main 手动重新发布上一个正常的提交，它会取回域名。
+2. **首次切换，运行位置写 `off`。** 集成分支合并到 main，由流水线发布：先部署前置并接过域名，每个域名都证明由前置处理后，才更新主 Worker。核对首页与登录正常、`/api/health` 的 `front.version` 与 `version` 都是本次提交、`web-staging` 没有公开地址；发布脚本只查公开域名所在的 Zone，所以在控制台逐个打开账号里其他 Zone 的 Workers 路由页，确认没有一条还指向主 Worker。失败先看日志提示，修好后重跑；一时修不好按下面「切换失败时退回」处理。
 3. **单独一次发布打开运行位置。** 把 `env.staging.placement` 改为 `placement-regions.json` 里实测选定的地区。核对 `/api/health` 的响应头 `cf-placement` 与正文 `db.latencyMs`，首页响应不应变化。要撤回就把 `placement` 改回 `{ "mode": "off" }` 再发布一次。
+
+**切换失败时退回**（第 1 次发布已经做过）：
+
+1. 停止往 main 合并。每次合并都会自动发布，又会切换一次。
+2. 打开 GitHub 的 Actions → Deploy staging → Run workflow，分支选 `main`，`sha` 填第 1 次发布时记下的完整提交号，其余不动，运行。命令行写法：`gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>`。前面还有没跑完的发布时会排队，不用取消。
+3. 等它成功，打开 `/api/health`：`version` 是这个旧提交，没有 `front`；首页能打开，登录一次。域名由旧的网站程序取回，多出来的 `web-front-staging` 留着不影响访问。
+4. 在 GitHub 上打开那次合并的合并请求，点 Revert，合并生成的撤回请求；main 的 CI 通过后会自动发布旧结构。之后才能恢复往 main 合并。
+
+**第 1 次发布还没做就误合并了**：发布会停在「Resolve deployment resources」或「Check domains and Worker placement」，提示主 Worker 还在用自己的公开地址对外服务，这时线上没有任何改动，旧网站照常。只做上面第 4 步的撤回，不要手动填旧提交：没有声明固定域名的提交会被拒绝。
 
 <!-- template-only:end -->
 
