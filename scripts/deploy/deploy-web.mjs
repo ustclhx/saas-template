@@ -4,7 +4,7 @@
  *   node scripts/deploy/deploy-web.mjs check  --env <环境> --url <公开地址> [--root <目标检出>]
  *   node scripts/deploy/deploy-web.mjs deploy --env <环境> --url <公开地址> --sha <完整提交> --output-dir <目录> [--root <目标检出>]
  *
- * check：资源解析之后、数据库迁移之前运行。只读核对域名归属与运行位置，有问题就在改动任何东西之前停下。
+ * check：资源解析之后、数据库迁移之前运行。只读核对域名归属、运行位置与第三方登录的密钥名称，有问题就在改动任何东西之前停下。
  * deploy：jobs 部署之后运行。重新读一次归属，按 release-target.mjs 的表决定顺序；每次部署前紧挨着再核对一次归属、路由和 DNS，
  *   任一步失败或超时即停，不再写入。中断后重跑即可继续：顺序只看当时的归属，不另存进度。
  *   两个 Worker 的 wrangler 输出写到 <目录>/wrangler-web.ndjson 与 wrangler-front.ndjson，供 verify-activation.mjs 核对。
@@ -23,6 +23,7 @@ import { isDeepStrictEqual, parseArgs, stripVTControlCharacters } from 'node:uti
 import { isMain } from '../lib/is-main.mjs'
 import { createCloudflareApi } from './cloudflare-api.mjs'
 import { mainBindingProblem } from './front-binding.mjs'
+import { oauthSecretsLine } from './oauth-secrets.mjs'
 import { checkPlacement, configuredRegion } from './placement.mjs'
 import {
   errorText,
@@ -337,7 +338,10 @@ export async function run({
     }
     const lines = [`发布顺序（env.${environment}）：${PLAN_LABELS[plan]}`]
     if (command === 'check' && target.structure === 'front')
-      lines.push(await placementLine({ target, environment, api, table }))
+      lines.push(
+        await placementLine({ target, environment, api, table }),
+        await oauthSecretsLine({ root, target, environment, api }),
+      )
     for (const line of lines) log(line)
     if (command === 'check') {
       if (env.GITHUB_STEP_SUMMARY)

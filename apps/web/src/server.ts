@@ -45,6 +45,7 @@ import { createBillingDeletionSteps } from './features/billing/deletion.server.t
 import { assertSignupAdmission } from './features/growth/service.ts'
 import { gateLocaleRequest } from './features/i18n/gate.ts'
 import { localizeRequest } from './features/i18n/request.server.ts'
+import { prerenderRules } from './features/marketing/prerender.ts'
 import {
   cacheAlertSender,
   type OperationsQueueMessage,
@@ -321,6 +322,7 @@ function createCloudflareWebRuntime(
         }
       : { available: false },
     pluginStatus: pluginBindingStatus(env),
+    authPageRules: prerenderRules('cloudflare'),
     ...(env.CF_VERSION_METADATA?.id && { workerVersionId: env.CF_VERSION_METADATA.id }),
     front,
     // 分享卡片的数据中心级缓存；写入放进 waitUntil，不阻塞本次响应。

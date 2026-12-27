@@ -24,6 +24,8 @@
  * - 版本详情：https://developers.cloudflare.com/api/workers/versions/methods/get/
  *   GET /workers/workers/{名称}/versions/{版本 ID}，placement 为该版本的运行位置，没有设置时不返回该字段。
  *   以上两项代替官方已标为停用的 /workers/scripts/{名称}/subdomain 与 /settings。
+ * - 密钥名称：https://developers.cloudflare.com/api/workers/secrets/methods/list/ （核对于 2026-12-25）
+ *   GET /workers/scripts/{名称}/secrets，result 为数组（name、type），不分页，不返回值；Worker 不存在时返回 404。
  * - Zone 路由：https://developers.cloudflare.com/api/workers/routes/methods/list/
  *   GET /zones/{zone_id}/workers/routes，result 为数组（pattern、script）；需要该 Zone 的 Workers Routes Read 或 Write。
  *   路由优先于同名的自定义域名：https://developers.cloudflare.com/workers/configuration/routing/routes/
@@ -57,6 +59,7 @@ export const PERMISSIONS = {
   domain: { list: 'Workers Scripts Read' },
   worker: { read: 'Workers Scripts Read' },
   version: { read: 'Workers Scripts Read' },
+  secret: { list: 'Workers Scripts Read' },
   route: { list: 'Workers Routes Read（限该域名所在的 Zone）' },
 }
 
@@ -72,6 +75,7 @@ const LABELS = {
   domain: 'Worker 自定义域名',
   worker: 'Worker 详情',
   version: 'Worker 版本详情',
+  secret: 'Worker 密钥名称',
   route: 'Workers 路由',
   guard: 'Cloudflare 请求',
 }
@@ -207,7 +211,7 @@ export function createCloudflareApi({
     return result
   }
 
-  /** 读完整个列表。第一页没有分页信息时按单页处理（路由接口不分页）；给了就必须翻完，后续页的分页信息要与第一页一致，条数要对得上。 */
+  /** 读完整个列表。第一页没有分页信息时按单页处理（路由与密钥名称接口不分页）；给了就必须翻完，后续页的分页信息要与第一页一致，条数要对得上。 */
   async function readList(kind, path, { query = {}, prefix, remaining, timeoutMs }, valid) {
     const items = []
     let first
@@ -223,7 +227,7 @@ export function createCloudflareApi({
         throw malformed(kind, 'list')
       items.push(...result)
       if (page === 1 && (info === undefined || info === null)) {
-        if (kind !== 'route' && items.length >= DEFAULT_PER_PAGE)
+        if (!['route', 'secret'].includes(kind) && items.length >= DEFAULT_PER_PAGE)
           throw malformed(kind, 'list', '分页不完整')
         return items
       }
@@ -360,6 +364,22 @@ export function createCloudflareApi({
           workersDev: subdomain.enabled ?? false,
           previewUrls: subdomain.previews_enabled ?? false,
         }
+      } catch (error) {
+        if (error instanceof CloudflareApiError && error.status === 404) return null
+        throw error
+      }
+    },
+
+    /** Worker 上已录入的密钥名称，不含值；Worker 不存在时为 null。 */
+    async workerSecretNames(name, options = {}) {
+      try {
+        const secrets = await readList(
+          'secret',
+          `/workers/scripts/${encodeURIComponent(name)}/secrets`,
+          options,
+          (item) => isText(item.name),
+        )
+        return secrets.map((item) => item.name)
       } catch (error) {
         if (error instanceof CloudflareApiError && error.status === 404) return null
         throw error

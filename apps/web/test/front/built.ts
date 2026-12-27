@@ -7,6 +7,7 @@ import { createEmailVerificationToken } from 'better-auth/api'
 import postgres from 'postgres'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import templateConfig from '../../../../template.config.ts'
+import { prerenderedAuthPages } from '../../src/features/marketing/prerender.ts'
 import { REPLY } from './model.ts'
 import { modelKey, seedChat } from './seed.ts'
 
@@ -128,6 +129,51 @@ describe('静态内容', () => {
     expect(health.front.version).toBe(health.version)
     expect(health.db.status).toBe('up')
     expect(response.headers.get('x-front-commit')).toBe(health.version)
+  })
+})
+
+const authPages = prerenderedAuthPages(
+  templateConfig.i18n.enabled ? templateConfig.i18n.locales : [templateConfig.i18n.defaultLocale],
+  templateConfig.i18n.defaultLocale,
+  templateConfig,
+)
+// 清单为空（全部保持动态）的项目没有静态的登录类页面
+describe.skipIf(authPages.length === 0)('预渲染的登录、注册、忘记密码页', () => {
+  it.each(authPages)(
+    '%s 由前置返回同一份页面，不看 Cookie 与参数，安全头和缓存规则与首页相同',
+    async (path) => {
+      // 主 Worker 换成了只会答「main」的桩：能拿到页面就说明没有转发
+      const plain = await fetch(context.fault + path)
+      const html = await plain.text()
+      expect(plain.status).toBe(200)
+      expect(html).toContain('turnstileSiteKey')
+      const personal = await fetch(
+        `${context.fault}${path}?error=ACCESS_DENIED&redirect=%2Fapp%2Fsecret-target`,
+        { headers: { cookie: `better-auth.last_used_login_method=google; ${user.cookie}` } },
+      )
+      expect(personal.status).toBe(200)
+      expect(personal.headers.getSetCookie()).toEqual([])
+      expect(await personal.text()).toBe(html)
+      const home = await fetch(context.fault)
+      await home.body?.cancel()
+      const compared = [
+        'cache-control',
+        'x-frame-options',
+        'x-content-type-options',
+        'referrer-policy',
+        'x-robots-tag',
+      ]
+      for (const name of compared)
+        expect(plain.headers.get(name), name).toBe(home.headers.get(name))
+      const policy = plain.headers.get('content-security-policy-report-only') ?? ''
+      expect(policy).toContain("'sha256-")
+      expect(policy).toContain('https://challenges.cloudflare.com')
+    },
+  )
+
+  it('带令牌的重置密码页仍由主 Worker 处理', async () => {
+    const response = await fetch(`${context.fault}/reset-password?token=x`)
+    expect(await response.text()).toBe('main')
   })
 })
 

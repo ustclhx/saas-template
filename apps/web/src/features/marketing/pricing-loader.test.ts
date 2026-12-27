@@ -67,9 +67,19 @@ describe.skipIf(!templateConfig.billing.enabled || !templateConfig.marketing.ena
       templateConfig.i18n.defaultLocale,
     )
     it.each([
-      ['只预渲染默认语言', { prefixes: ['/pricing'], pricingPages: [page] }, true, false],
-      ['都不预渲染', { prefixes: [], pricingPages: undefined }, false, false],
-      ['按站点分目录', { prefixes: ['/pricing'], pricingPages: ['/other/pricing'] }, false, true],
+      [
+        '只预渲染默认语言',
+        { prefixes: ['/pricing'], pricingPages: [page], authPages: [] },
+        true,
+        false,
+      ],
+      ['都不预渲染', { prefixes: [], pricingPages: undefined, authPages: [] }, false, false],
+      [
+        '按站点分目录',
+        { prefixes: ['/pricing'], pricingPages: ['/other/pricing'], authPages: [] },
+        false,
+        true,
+      ],
     ])('%s：清单里的页面不读目录，其余页面照常带目录', async (_name, rules, own, other) => {
       pricing.read.mockResolvedValue(catalog)
       for (const [path, listed] of [

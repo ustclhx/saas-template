@@ -15,7 +15,7 @@ const config = {
   i18n: { enabled: true, locales: ['en', 'zh'], defaultLocale: 'en' },
 }
 // 固定规则：不随项目自己的预渲染选择变化
-const rules = { prefixes: ['/pricing'], pricingPages: undefined }
+const rules = { prefixes: ['/pricing'], pricingPages: undefined, authPages: [] }
 const ready = loading.replace('"loading"', '"ready"')
 const dirs: string[] = []
 afterEach(() => {
@@ -118,6 +118,17 @@ describe('预渲染定价页产物检查', () => {
     const dynamic = { ...rules, prefixes: [] }
     expect(checkPricingHtml(dir, config, dynamic)).toHaveLength(1)
     expect(checkPricingHtml(output({ 'index.html': '' }), config, dynamic)).toEqual([])
+  })
+
+  it('公开文章的末段叫 pricing：不当成定价页', () => {
+    const articles = { 'guides/pricing.html': '<p>$19</p>', 'zh/blog/pricing.html': '<p>$19</p>' }
+    const pages = { 'pricing.html': loading, 'zh/pricing.html': loading, ...articles }
+    expect(checkPricingHtml(output(pages), config, rules)).toEqual([])
+    const dynamic = { ...rules, prefixes: [] }
+    expect(checkPricingHtml(output(articles), config, dynamic)).toEqual([])
+    expect(
+      checkPricingHtml(output({ 'zh/pricing.html': '<p>x</p>' }), config, dynamic),
+    ).toHaveLength(1)
   })
 
   it('项目自有清单：按站点分目录与自有路径逐份检查，少一份、清单外多一份都失败', () => {

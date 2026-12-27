@@ -24,7 +24,7 @@ import {
   type NotificationsState,
 } from '../notifications/store.tsx'
 import { AFTER_SIGN_IN_PATH, signInCallbackURL, signInDestination } from './auth-client.ts'
-import { BANNED_ERROR, isLoginRedirect, sessionEndMessage } from './session-end.ts'
+import { BANNED_ERROR, isLoginRedirect, sessionEndMessage, signInErrorURL } from './session-end.ts'
 import { useMountedRef } from './use-mounted.ts'
 
 // 应用区页面上的写入（页头铃铛、通知区、对话回复评分）：会话失效转到本页语言的登录页，登录后回到同一页同一节；
@@ -441,6 +441,26 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
         enabled ? path : AFTER_SIGN_IN_PATH,
       )
     })
+  })
+
+  it.each([...locales])('登录失败的去处保留语言、合格的目标与片段：%s', (locale) => {
+    overwriteGetLocale(() => locale)
+    const login = localizeHref('/login', { locale })
+    for (const [target, hash, kept] of [
+      [invitation, '', ''],
+      ['/app/u-1?tab=a&q=1', '#notifications', '#notifications'],
+      [invitation, '#ignored', ''],
+    ]) {
+      const query = `?redirect=${encodeURIComponent(target ?? '')}`
+      visit(`${login}${query}${hash}`)
+      expect(signInErrorURL()).toBe(`${login}${query}${kept}`)
+    }
+    for (const bad of ['https://evil.example/app', '//evil.example', '/admin', '/app/%2fadmin']) {
+      visit(`${login}?error=x&redirect=${encodeURIComponent(bad)}`)
+      expect(signInErrorURL()).toBe(login)
+    }
+    visit(login)
+    expect(signInErrorURL()).toBe(login)
   })
 
   it('回到应用区与帐户页时接回末尾片段，邀请页不接片段', () => {

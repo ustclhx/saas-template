@@ -198,7 +198,8 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 
 2. 按 [production-neon](runbooks/production-neon.md) 建库、受限角色与两个 Hyperdrive 配置（§2–§3a）。核对计划后，
    由维护者在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production`
-   创建缺失的 KV、R2 桶和队列；提供 `HYPERDRIVE_APP_URL` 并加 `--create-hyperdrive` 时一并创建 Hyperdrive。
+   创建缺失的 KV、R2 桶和队列；启用了第三方登录的，先在 `apps/web` 目录用 `wrangler secret put <名称> --env production`
+   录入它的密钥，命令在创建前会核对名称，缺了就停下。提供 `HYPERDRIVE_APP_URL` 并加 `--create-hyperdrive` 时一并创建 Hyperdrive。
    正式发布流水线只查找、不创建，缺资源会在构建前失败。
    在 `apps/web/wrangler.jsonc` 的 `env.production` 填写 `APP_URL`、所选功能需要的 `TURNSTILE_SITE_KEY` 和 `AI_GATEWAY_ID`，
    以及主 Worker 的运行位置 `placement`：按数据库所在地区从 `scripts/deploy/placement-regions.json` 取，表里没有该地区时先按 [主 Worker 的运行位置](07-infrastructure.md) 实测，占位值不改会在发布前停下。

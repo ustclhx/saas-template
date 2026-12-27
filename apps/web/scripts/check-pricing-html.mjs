@@ -11,6 +11,7 @@ import { isMain } from '../../../scripts/lib/is-main.mjs'
 import {
   isPricingPrerendered,
   prerenderedPricingPages,
+  routePath,
 } from '../src/features/marketing/prerender.ts'
 
 /**
@@ -107,7 +108,10 @@ export function checkPricingHtml(clientDir, config, rules) {
     if (expected.has(page)) {
       expected.set(page, file)
       for (const problem of pricingHtmlProblems(html)) problems.push(`${file}：${problem}`)
-    } else if (/(?:^|\/)pricing$/.test(page) || catalogStates(withoutScripts(html)).length > 0)
+    } else if (
+      routePath(`/${page}`, locales) === '/pricing' ||
+      catalogStates(withoutScripts(html)).length > 0
+    )
       problems.push(`${file}：不在定价页清单里，却生成了静态页`)
   }
   const missing = [...expected]

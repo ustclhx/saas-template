@@ -23,6 +23,12 @@ const previewAuthDefaults: Record<string, string> = {
   TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
 }
 
+/**
+ * 写进预渲染登录类页面的公开值。所选环境的 wrangler 配置里有时以配置为准，本地变量与示例不能覆盖：
+ * 否则在本机按正式环境构建时，静态页会带上开发用的测试 key（scripts/check-auth-html.mjs 也会拦下）。
+ */
+const PAGE_VARS = ['TURNSTILE_SITE_KEY']
+
 type Vars = Record<string, string>
 
 /** Wrangler 读取 dir 下的 .dev.vars（env 给定时 .dev.vars.<env> 优先），只取值。 */
@@ -66,10 +72,15 @@ function serialize(vars: Vars): string {
  *   每次随机生成（项目新增的必填密钥只需在示例中写空值），空值对 Worker 等于缺失，会让启动校验失败；
  * - 例外：进程环境变量 APP_URL 非空时覆盖插件选中的值。构建时 vite.config.ts 也把它写进 Worker 的 vars，
  *   preview 须与之一致，预渲染页的 canonical、sitemap 才用同一地址（features/seo/README.md 的分环境构建）。
+ * - 例外：`configured` 为所选环境 wrangler 配置里的 vars，其中有值的 PAGE_VARS 不写进结果，preview 直接用配置里的值。
  * 在本机运行构建产物（local-site.ts，链接图检查等都经它启动）时，dist/server/.dev.vars 缺失也用它（不传 selected）：Turbo 缓存刻意不保存
  * .dev.vars（apps/web/turbo.json），缓存命中恢复的产物里没有这个文件。结果只写入已忽略的 dist 或临时目录，不进入提交。
  */
-export function fallbackDevVars(root = WEB_ROOT, selected?: string): string | null {
+export function fallbackDevVars(
+  root = WEB_ROOT,
+  selected?: string,
+  configured: Readonly<Record<string, unknown>> = {},
+): string | null {
   if (!existsSync(join(root, '.dev.vars.example'))) return null
   // 环境名 example 让 Wrangler 读取 .dev.vars.example
   const vars = wranglerVars(root, 'example')
@@ -85,6 +96,7 @@ export function fallbackDevVars(root = WEB_ROOT, selected?: string): string | nu
       if (value !== '' || !(key in vars)) vars[key] = value
   // 例外见上：与 vite.config.ts 写进 Worker vars 的 APP_URL 保持一致
   if (process.env.APP_URL) vars.APP_URL = process.env.APP_URL
+  for (const key of PAGE_VARS) if (configured[key]) delete vars[key]
   return serialize(vars)
 }
 
@@ -108,7 +120,10 @@ export function prerenderEnvFallback(root = WEB_ROOT): Plugin {
     generateBundle(_options, bundle) {
       const copied = bundle['.dev.vars']
       const selected = copied?.type === 'asset' ? String(copied.source) : undefined
-      const source = fallbackDevVars(root, selected)
+      // Cloudflare 插件写出的部署配置：vars 已是所选环境（CLOUDFLARE_ENV）的值
+      const output = bundle['wrangler.json']
+      const config = output?.type === 'asset' ? JSON.parse(String(output.source)) : {}
+      const source = fallbackDevVars(root, selected, config.vars)
       if (source === null) return
       if (copied?.type === 'asset') copied.source = source
       else this.emitFile({ type: 'asset', fileName: '.dev.vars', source })

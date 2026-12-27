@@ -16,7 +16,11 @@ import {
 } from '../../../scripts/plugins/plugins.mjs'
 import templateConfig from '../../../template.config.ts'
 import { APP_AREA_PREFIXES } from '../src/features/i18n/app-area.ts'
-import { isPrerenderedPath, prerenderEntryPages } from '../src/features/marketing/prerender.ts'
+import {
+  isPrerenderedPath,
+  prerenderEntryPages,
+  prerenderRules,
+} from '../src/features/marketing/prerender.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
 import { clientTemplateConfig } from './client-template-config.ts'
 import { activeLocales, i18nMessages } from './i18n-project.ts'
@@ -55,6 +59,7 @@ function nodePluginRegistry(): Plugin {
 export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudflare') {
   const { i18n, marketing } = templateConfig
   const locales = activeLocales(i18n)
+  const rules = prerenderRules(target)
   return [
     webAlias(),
     // 公开读取函数 ID 集合：沿用框架默认函数 ID，构建时注入供语言中间件精确查表
@@ -74,13 +79,13 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
       // 核心 src/routes 原样挂在根下，再挂载目标支持的启用插件路由目录（openspec add-plugin-system 决策 4）
       router: { virtualRouteConfig: pluginRouteConfig(REPO_ROOT, enabledPlugins, target) },
       ...(serverEntry ? { server: { entry: serverEntry } } : {}),
-      pages: prerenderEntryPages(locales, i18n.defaultLocale, templateConfig),
+      pages: prerenderEntryPages(locales, i18n.defaultLocale, templateConfig, rules),
       prerender: {
         enabled: marketing.enabled,
         crawlLinks: true,
         autoStaticPathsDiscovery: false,
         autoSubfolderIndex: false,
-        filter: (page) => isPrerenderedPath(page.path, locales, templateConfig),
+        filter: (page) => isPrerenderedPath(page.path, locales, templateConfig, rules),
       },
     }),
     viteReact(),

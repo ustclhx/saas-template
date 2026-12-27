@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { findCacheHazards, findEnvHazards, globToRegExp, readRepo } from './check-turbo-inputs.mjs'
+import { parseJsonc } from './production/check-wrangler-envs.mjs'
 
 const rootTurbo = {
   tasks: {
@@ -128,6 +130,18 @@ test('glob 解析', () => {
   assert.ok(globToRegExp('apps/web/**').test('apps/web/src/a.ts'))
   assert.ok(globToRegExp('scripts/local-payment-env.*').test('scripts/local-payment-env.d.mts'))
   assert.ok(!globToRegExp('scripts/*.mjs').test('scripts/a/b.mjs'))
+})
+
+test('构建环境的选择进入 build 的缓存键：预发产物不能当成正式产物命中', () => {
+  const { tasks } = parseJsonc(readFileSync(new URL('../turbo.json', import.meta.url), 'utf8'))
+  for (const name of ['CLOUDFLARE_ENV', 'WRANGLER_DEPLOY_CONFIG'])
+    assert.ok(tasks.build.env?.includes(name), `turbo.json 的 build.env 要有 ${name}`)
+  // 各应用自己写 env 时须用 $TURBO_EXTENDS$ 接上根配置，否则会整个替换掉
+  for (const app of ['web', 'jobs']) {
+    const path = new URL(`../apps/${app}/turbo.json`, import.meta.url)
+    const own = existsSync(path) && parseJsonc(readFileSync(path, 'utf8')).tasks?.build?.env
+    if (own) assert.ok(own.includes('$TURBO_EXTENDS$'), `apps/${app}/turbo.json 的 build.env`)
+  }
 })
 
 test('当前仓库的 Turbo 缓存输入完整', () => {

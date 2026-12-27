@@ -17,6 +17,8 @@ import {
   originFromConnectionString,
   PERMISSIONS,
 } from './cloudflare-api.mjs'
+import { oauthSecretsLine } from './oauth-secrets.mjs'
+import { errorText, ReleaseBlocked, readFront } from './release-target.mjs'
 import {
   ACCOUNT_VARS,
   applyResolution,
@@ -207,6 +209,8 @@ export async function run({
       ...(mayCreate && (kind !== 'hyperdrive' || options.createHyperdrive)
         ? [PERMISSIONS[kind].create]
         : []),
+      // 创建前核对第三方登录的密钥名称
+      ...(mayCreate ? [PERMISSIONS.secret.list] : []),
     ])
     error(
       [
@@ -268,6 +272,19 @@ export async function run({
       return 1
     }
 
+    // 创建资源是发布里最早的线上写操作，所以在它之前核对第三方登录的密钥名称；没有要创建的资源时，
+    // 由发布流水线的下一步 deploy-web.mjs check 核对。没有前置的旧结构登录页是动态的，不核对。
+    if (
+      mayCreate &&
+      resources.some((item) => item.status === 'missing') &&
+      readFront(base, environment)
+    ) {
+      const { name, vars = {} } = configs.web.env[environment]
+      log(
+        await oauthSecretsLine({ root: base, target: { main: { name, vars } }, environment, api }),
+      )
+    }
+
     // 按 KV → R2 → 死信队列 → 其他队列 → Hyperdrive 依次创建（resources 已按此排序）
     if (mayCreate)
       for (const item of resources) {
@@ -289,7 +306,8 @@ export async function run({
       }
   } catch (cause) {
     for (const line of planLines(environment, mode, resources)) log(line)
-    if (cause instanceof CloudflareApiError || cause instanceof ResourceConfigError)
+    if (cause instanceof ReleaseBlocked) error(`${errorText(cause)}\n没有创建任何资源。`)
+    else if (cause instanceof CloudflareApiError || cause instanceof ResourceConfigError)
       error(cause.message)
     else error(`解析失败：${cause?.name ?? 'Error'}`)
     if (created.length)

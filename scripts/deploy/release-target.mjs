@@ -172,6 +172,7 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
     routes: routeList({ routes }),
     placement: section.placement ?? config.placement,
     hyperdrive: (section.hyperdrive ?? []).map((item) => item.id),
+    vars: section.vars ?? {},
   }
   const host = new URL(url).hostname
   const front = readFront(root, environment)

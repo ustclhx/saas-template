@@ -9,6 +9,7 @@ import {
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
 import { authErrorMessage } from '../../features/auth/errors.ts'
+import { loginHref } from '../../features/auth/session-end.ts'
 import { requiredUuid } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import {
@@ -20,6 +21,7 @@ import {
 import { workspaceRoleLabel } from '../../features/workspace/labels.ts'
 import { getInvitationPage } from '../../features/workspace/workspace.functions.ts'
 import { m } from '../../paraglide/messages.js'
+import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 export const Route = createFileRoute('/(auth)/accept-invitation')({
@@ -64,7 +66,7 @@ function InvitationPage() {
               try {
                 const result = await authClient().sendVerificationEmail({
                   email: page.email,
-                  callbackURL: `/accept-invitation?id=${page.id}`,
+                  callbackURL: loginHref(getLocale(), `/accept-invitation?id=${page.id}`),
                 })
                 if (result.error) setError(authErrorMessage(result.error))
                 else setSent(true)
