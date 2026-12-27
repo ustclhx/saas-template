@@ -318,6 +318,24 @@ describe('触屏触控目标', () => {
     for (const cls of [chip, header, link]) expect(cls).not.toContain('relative')
   })
 
+  it('面包屑可截断的上级链接自身不裁切，截断放在内层', () => {
+    const html = renderToString(
+      <Breadcrumb
+        label="crumbs"
+        items={[
+          { label: 'first level', href: '/' },
+          { label: 'second level', href: '/guides' },
+        ]}
+        current="leaf"
+      />,
+    )
+    const links = [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('a')]
+    for (const link of links)
+      for (const cls of ['truncate', 'max-md:truncate', 'overflow-hidden'])
+        expect(classes(link)).not.toContain(cls)
+    expect(classes(links.at(-1)?.firstElementChild ?? null)).toContain('max-md:truncate')
+  })
+
   it('包入口导出 touchHitClass、touchHitYClass，供页面里自写的小目标复用（收尾评审 S3）', () => {
     expect(publicTouchHitClass).toBe(touchHitClass)
     expect(publicTouchHitYClass).toBe(touchHitYClass)
