@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig, normalizePath, type Plugin } from 'vite'
 import appConfig from '../../vite.config.ts'
+import { refuseRemote } from '../local-only.ts'
 import { siteverifyFixture } from '../siteverify-fixture.ts'
 
 // 两步验证登录 e2e 的 dev 配置：只在这个开发服务器里把 template.config.ts 的 auth.twoFactor 打开，
@@ -23,7 +24,8 @@ const enableTwoFactor: Plugin = {
 }
 
 export default defineConfig(async (env) => {
-  if (env.command !== 'serve' || process.env.STAGING_URL || process.env.CLOUDFLARE_ENV)
+  refuseRemote('Two-factor e2e')
+  if (env.command !== 'serve' || process.env.CLOUDFLARE_ENV)
     throw new Error('Two-factor e2e only supports local vite dev')
   const config = typeof appConfig === 'function' ? await appConfig(env) : await appConfig
   return { ...config, plugins: [enableTwoFactor, siteverifyFixture(), ...(config.plugins ?? [])] }

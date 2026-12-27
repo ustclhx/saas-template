@@ -291,6 +291,31 @@ await createProject(input, fileURLToPath(new URL('..', import.meta.url)))
   assert.equal(result.candidates[0].score, 0)
 })
 
+test('项目域名按结构只取生产段，没有生产段时取顶层；与各环境的先后顺序无关', async (t) => {
+  const f = await fixture(t)
+  const staging = {
+    routes: [{ pattern: 'staging-app.acme.example', custom_domain: true }],
+    vars: { APP_URL: 'https://staging-app.acme.example' },
+  }
+  const production = { routes: [{ pattern: 'acme.example', custom_domain: true }] }
+  const cases = {
+    'staging 在前': { env: { staging, production } },
+    'production 只有 routes，staging 在后且有 APP_URL': { env: { production, staging } },
+    '旧项目只有顶层 routes': production,
+    '旧项目只有顶层 APP_URL': { vars: { APP_URL: 'https://acme.example' } },
+  }
+  for (const [name, config] of Object.entries(cases)) {
+    await files(f.project, { 'apps/web/wrangler.jsonc': JSON.stringify(config) })
+    git(f.project, 'commit', '--quiet', '-am', name)
+    const { params: inferred, sources } = inferParams(
+      f.project,
+      git(f.project, 'rev-parse', 'HEAD'),
+    )
+    assert.equal(inferred.domain, 'https://acme.example', name)
+    assert.match(sources.domain, /:apps\/web\/wrangler\.jsonc$/, name)
+  }
+})
+
 test('无预发副本：同一时间窗里不认识 --staging 的旧生成器只跳过，注释里提到 staging 不算带预发', async (t) => {
   const legacy = generator.replace(
     'const out =',

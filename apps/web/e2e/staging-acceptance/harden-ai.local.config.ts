@@ -1,3 +1,4 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
 
 // 本地入口：沿用 fault.local.config 的隔离库、假上游与故障开关，只收集 harden-ai 两个 project。

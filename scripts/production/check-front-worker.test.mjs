@@ -260,6 +260,16 @@ const CASES = [
     /env\.production 要声明 "version_metadata"/,
   ],
   [
+    '预发与生产绑同一个域名，大小写与 www 不同也算',
+    ({ front }) => {
+      front.env.staging.routes = [
+        { pattern: 'staging.acme.dev', custom_domain: true },
+        { pattern: 'WWW.app.acme.dev', custom_domain: true },
+      ]
+    },
+    /front\.jsonc env\.staging 与 env\.production 都写了域名 app\.acme\.dev/,
+  ],
+  [
     '前置少一个环境',
     ({ front }) => delete front.env.staging,
     /wrangler\.front\.jsonc 缺少 env\.staging/,

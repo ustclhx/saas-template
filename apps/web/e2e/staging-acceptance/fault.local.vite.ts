@@ -7,9 +7,12 @@ import { defineConfig, type Plugin } from 'vite'
 import templateConfig from '../../../../template.config.ts'
 import { pricingSnapshotPlugin } from '../../scripts/pricing-snapshot.ts'
 import { sitePlugins } from '../../scripts/vite-shared.ts'
+import { requireLocalOrigin } from '../local-only.ts'
 
 const root = new URL('../../../../', import.meta.url)
 const worktree = parseEnv(readFileSync(new URL('.env.worktree', root), 'utf8'))
+const origin = `http://localhost:${worktree.WEB_PORT ?? 3000}`
+requireLocalOrigin('Local fault Vite', origin)
 const database = new URL(worktree.DATABASE_URL ?? 'http://missing')
 if (
   !['localhost', '127.0.0.1', '[::1]'].includes(database.hostname) ||
@@ -83,7 +86,7 @@ export default defineConfig({
       config: (config) => {
         if (config.assets) delete config.assets.run_worker_first
         Object.assign(config.vars, {
-          APP_URL: process.env.STAGING_URL ?? `http://localhost:${worktree.WEB_PORT ?? 3000}`,
+          APP_URL: origin,
           SENTRY_ENVIRONMENT: 'staging',
           AI_FAULT_INJECTION: 'enabled',
           SENTRY_DSN: '',

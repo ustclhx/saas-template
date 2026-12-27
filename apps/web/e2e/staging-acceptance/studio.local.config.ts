@@ -1,3 +1,4 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
 
 // 本地假 fal 上游（签名回调、R2 转存与结算）覆盖 10.3 中可本地验证的部分；cf-cache-status 本地不可得，只记录。

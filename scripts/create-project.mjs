@@ -681,11 +681,17 @@ function stagingUrl(options) {
   return `https://staging.${new URL(options.url).hostname}`
 }
 
+/** wrangler 配置的 env.staging；没有预发时为 undefined */
+function stagingMember(source) {
+  const env = staticCollection(source).members.find(({ key }) => key === 'env')
+  return (
+    env && staticCollection(source, env.valueStart).members.find(({ key }) => key === 'staging')
+  )
+}
+
 /** 预发的域名占位与生产的分开写：两个环境绑同一个域名会互相抢走 */
 function withStagingDomainPlaceholder(source) {
-  const env = staticCollection(source).members.find(({ key }) => key === 'env')
-  const staging =
-    env && staticCollection(source, env.valueStart).members.find(({ key }) => key === 'staging')
+  const staging = stagingMember(source)
   if (!staging) return source
   return (
     source.slice(0, staging.valueStart) +
@@ -698,18 +704,18 @@ function withStagingDomainPlaceholder(source) {
 
 /** 删除 wrangler 配置的 env.staging 段及其上方紧邻的注释（新项目不带预发）。 */
 export function withoutStagingEnv(source) {
-  const env = staticCollection(source).members.find(({ key }) => key === 'env')
-  if (!env) return source
-  const staging = staticCollection(source, env.valueStart).members.find(
-    ({ key }) => key === 'staging',
-  )
-  if (!staging) return source
-  const lineStart = source.lastIndexOf('\n', staging.start) + 1
-  let end = staging.comma === undefined ? staging.end : staging.comma + 1
-  // 单行配置（staging 前后同一行还有别的内容）：只删这一段与紧跟的空白
-  if (source.slice(lineStart, staging.start).trim()) {
+  return withoutMember(source, stagingMember(source))
+}
+
+/** 删除配置里的一个成员及其上方紧邻的注释；成员不存在时原样返回。 */
+function withoutMember(source, member) {
+  if (!member) return source
+  const lineStart = source.lastIndexOf('\n', member.start) + 1
+  let end = member.comma === undefined ? member.end : member.comma + 1
+  // 单行配置（成员前后同一行还有别的内容）：只删这一段与紧跟的空白
+  if (source.slice(lineStart, member.start).trim()) {
     while (source[end] === ' ') end++
-    return source.slice(0, staging.start) + source.slice(end)
+    return source.slice(0, member.start) + source.slice(end)
   }
   let start = lineStart
   for (;;) {
@@ -770,10 +776,7 @@ export function playwrightWithoutStaging(text) {
     .replace(/^const stagingURL = process\.env\.STAGING_URL\n/m, '')
     .replace('const remoteURL = stagingURL || productionURL', 'const remoteURL = productionURL')
     .replace('，不能误伤 e2e/staging/smoke.spec.ts。', '。')
-    .replace(
-      "...(!stagingURL ? ['**/staging/**', '**/ai-chat-disconnect.spec.ts'] : []),",
-      "'**/ai-chat-disconnect.spec.ts',",
-    )
+    .replace("    '**/staging/**',\n", '')
     .replace(
       /projects: stagingURL\n\s*\? \[[\s\S]*?\]\n\s*: productionURL/,
       'projects: productionURL',
@@ -1798,7 +1801,8 @@ async function executePlan(plan) {
             )
           }
           if (path === 'scripts/deploy/files-cors.json') {
-            text = text.replace(/https:\/\/[^"\s]+/g, options.url)
+            // 来源仓库可能同时允许几个地址，副本只允许自己的
+            text = text.replace(/("origins"\s*:\s*)\[[^\]]*\]/g, `$1["${options.url}"]`)
           }
           if (!options.billingEnabled && path === '.env.example') {
             text = text.replace(/^(?:STRIPE_[A-Z_]+|PAYPAL_[A-Z_]+|PAYMENT_MODE)=.*\n?/gm, '')
@@ -1988,7 +1992,7 @@ ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
         missing.push(path)
       }
     }
-    report = `# ${options.name} selfhost 初始化清单\n\n## 启用功能\n\n- billing=${options.billingEnabled} / credits=${options.creditsEnabled} / marketing=${options.marketing} / i18n=${options.i18n}（默认语言 ${options.locale}）\n- AI：${options.ai.join(',') || '关闭'}\n\n## 运维与资源\n\n${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}\n\n## 应用配置键（非敏感）\n\n${checklist.vars.map((key) => `- ${key}`).join('\n')}\n\n## 密钥（使用受限文件与对应 _FILE；值保持为空）\n\n${secretSection}\n\n## Compose secret 文件\n\n${['postgres_password', 'app_db_password', 'migrator_db_password', 'readonly_db_password', 'app_database_url', 'migrator_database_url', 'valkey_password', 'valkey_url', 'auth_secret', ...options.oauth.map((provider) => `${provider}_client_secret`), ...(options.turnstile ? ['turnstile_secret'] : [])].map((key) => `- secrets/${key}`).join('\n')}\n\n复制 deploy/selfhost/.env.example 后配置 namespace、同 SHA 镜像、域名、TLS 与受限 secret 文件；参考 deploy/selfhost/README.md 和 secrets.example。\n发布 CI 以 namespace 输入装配 IMAGE_NAMESPACE：\n\n    gh workflow run selfhost-publish.yml --ref main -f sha=<full-40-character-main-sha> -f namespace=${options.imageNamespace}\n\n生成副本的功能配置必须重新构建镜像。PR 不获得 registry 写入或服务器 secret，正式发布使用受信提交和完整集合 gate。\n${options.billingEnabled ? '迁移后运行 pnpm billing:seed，并配置模型与套餐授权。' : '应用现有数据库迁移；支付模块关闭。'}\nBOOTSTRAP_ADMIN_EMAILS 可选，仅 web；已验证且未封禁账号才提升；移除名单不会自动撤销管理员。\n自检仅验证单元测试；上线前独立完成 Compose、登录/空间、heartbeat、SHA 与恢复验收。\n\n## 交付材料状态\n\n部署/回滚：deploy/selfhost/deploy.sh；初始化：deploy/selfhost/init-server.sh；bundle：deploy/selfhost/release/bundle.py；外部代理：deploy/selfhost/compose.proxy.yaml。检查同 SHA 发布集合包含所需运行材料；有缺失时先补齐并重新发布。首次发布前核对镜像、部署与备份恢复验收。\n\n${missing.length ? missing.map((path) => `- 待交付：${path}`).join('\n') : '生成副本已继承现有发布/Compose 材料；仍需实际发布与部署验收。'}\n`
+    report = `# ${options.name} selfhost 初始化清单\n\n## 启用功能\n\n- billing=${options.billingEnabled} / credits=${options.creditsEnabled} / marketing=${options.marketing} / i18n=${options.i18n}（默认语言 ${options.locale}）\n- AI：${options.ai.join(',') || '关闭'}\n\n## 运维与资源\n\n${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}\n\n## 应用配置键（非敏感）\n\n${checklist.vars.map((key) => `- ${key}`).join('\n')}\n\n## 密钥（使用受限文件与对应 _FILE；值保持为空）\n\n${secretSection}\n\n## Compose secret 文件\n\n${['postgres_password', 'app_db_password', 'migrator_db_password', 'readonly_db_password', 'app_database_url', 'migrator_database_url', 'valkey_password', 'valkey_url', 'auth_secret', ...options.oauth.map((provider) => `${provider}_client_secret`), ...(options.turnstile ? ['turnstile_secret'] : [])].map((key) => `- secrets/${key}`).join('\n')}\n\n复制 deploy/selfhost/.env.example 后配置 namespace、同 SHA 镜像、域名、TLS 与受限 secret 文件；参考 deploy/selfhost/README.md 和 secrets.example。\n发布 CI 以 namespace 输入装配 IMAGE_NAMESPACE：\n\n    gh workflow run selfhost-publish.yml --ref main -f sha=<full-40-character-main-sha> -f namespace=${options.imageNamespace}\n\n生成副本的功能配置必须重新构建镜像。PR 不获得 registry 写入或服务器 secret，正式发布使用受信提交和完整集合 gate。\n${options.billingEnabled ? '迁移后运行 pnpm billing:seed，并配置模型与套餐授权。' : '应用现有数据库迁移；支付模块关闭。'}\nBOOTSTRAP_ADMIN_EMAILS 可选，仅 web，写在 .env（没有对应的 _FILE）；已验证且未封禁账号才提升；移除名单不会自动撤销管理员。\n自检仅验证单元测试；上线前独立完成 Compose、登录/空间、heartbeat、SHA 与恢复验收。\n\n## 交付材料状态\n\n部署/回滚：deploy/selfhost/deploy.sh；初始化：deploy/selfhost/init-server.sh；bundle：deploy/selfhost/release/bundle.py；外部代理：deploy/selfhost/compose.proxy.yaml。检查同 SHA 发布集合包含所需运行材料；有缺失时先补齐并重新发布。首次发布前核对镜像、部署与备份恢复验收。\n\n${missing.length ? missing.map((path) => `- 待交付：${path}`).join('\n') : '生成副本已继承现有发布/Compose 材料；仍需实际发布与部署验收。'}\n`
   }
   const entryChecklist = `## 页面与语言\n\n- ${options.marketing ? '营销页面已启用，/ 为营销首页。' : '营销页面关闭，/ 重定向至 /app，作为应用入口；营销路由不可用。'}\n- ${options.i18n ? `多语言已启用，默认语言 ${options.locale}；其他语言使用语言前缀。` : `仅编译所选默认语言 ${options.locale}；页面路径无语言前缀，其他语言前缀返回 404；不显示语言控件，忽略账号语言、cookie 与 Accept-Language。`}\n`
   report += `\n${entryChecklist}`

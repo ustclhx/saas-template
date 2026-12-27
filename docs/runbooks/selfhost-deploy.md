@@ -53,7 +53,7 @@ SSH使用 `BatchMode=yes`、`StrictHostKeyChecking=yes`；上传独立临时目�
 
 `release-state/state.json`记录成功/上一成功/尝试计划、最后迁移SHA与公开配置快照；镜像
 始终来自bundle清单，`.env`或进程里的IMAGE值不能替换digest。rollback使用旧公开配置和
-现有受限secret文件，不保存/恢复secret内容。project名不能改，避免意外换持久卷。
+现有受限secret文件（`BOOTSTRAP_ADMIN_EMAILS` 与 `ADMIN_STEP_UP_RESCUE` 例外，不进快照，旧快照里已有的也会去掉，始终读当前`.env`），不保存/恢复secret内容。project名不能改，避免意外换持久卷。
 已有未托管stack拒绝自动接管，需协调者核实真实bundle/成功版本/卷后制定导入方案。
 
 开启backup加 `--compose-file compose.backup.yaml --env-file .env.backup`；开启自带对象
@@ -72,7 +72,7 @@ SHA=<当前版本的完整 SHA>   # release-state/state.json 的 successful.sha
 ```
 
 原来部署时带的 `--compose-file`、`--env-file` 要照样带上。它会停下 web 与 jobs 再启动，期间短暂不可用。
-不要用 `--rollback` 指向当前版本来代替：回滚沿用上次成功部署时记录的公开配置，不读 `.env` 的新值。
+不要用 `--rollback` 指向当前版本来代替：回滚沿用上次成功部署时记录的公开配置，除 `BOOTSTRAP_ADMIN_EMAILS` 与 `ADMIN_STEP_UP_RESCUE` 外不读 `.env` 的新值。
 
 手工操作 Compose（本机或未用 `deploy.sh` 的环境）时，在 Compose 目录执行下面这条，两种改动都会生效；
 启动时用过的 `-f`、`--env-file` 同样要带上：

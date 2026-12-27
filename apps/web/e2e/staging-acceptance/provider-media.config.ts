@@ -1,3 +1,4 @@
+// e2e-target: staging-only
 import { defineConfig } from '@playwright/test'
 import base from './playwright.config.ts'
 
