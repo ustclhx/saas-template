@@ -485,6 +485,8 @@ generatorTest(
       'apps/web/src/front/project.ts',
       'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
       'apps/web/src/features/admin/step-up/step-up.project.ts',
+      'apps/web/src/features/marketing/pricing-pages.project.ts',
+      'apps/web/src/features/auth/auth-pages.project.ts',
       'plugins/studio/src/studio.project.ts',
       'plugins/studio/src/moderation.project.ts',
     ]
@@ -1081,7 +1083,10 @@ generatorTest('生成副本改名与配置，排除各级密钥、链接和产�
       .origins[0],
     'https://acme.example',
   )
-  assert.doesNotMatch(result.report, /FAL_KEY|Workflow：|STRIPE_SECRET|GOOGLE_CLIENT/)
+  assert.doesNotMatch(
+    result.report,
+    /FAL_KEY|Workflow：|STRIPE_SECRET|GOOGLE_CLIENT|第三方登录密钥/,
+  )
   const example = await readFile(join(result.target, '.dev.vars.example'), 'utf8')
   for (const line of example.split('\n').filter((line) => line && !line.startsWith('#'))) {
     if (line.startsWith('APP_URL=')) assert.equal(line, 'APP_URL=https://acme.example')
@@ -1364,6 +1369,15 @@ generatorTest('自托管副本不带前置 Worker，再次作为来源也能生�
         /wrangler\.front|src\/front|dist\/front|deploy-web|前置 Worker|cloudflare-only/,
         path,
       )
+    // 登录类页面只讲 Cloudflare 的段落裁掉，自托管的说明留下
+    const authDoc = await readFile(join(target, 'docs/04-auth-and-tenancy.md'), 'utf8')
+    assert.doesNotMatch(authDoc, /前置 Worker|密钥名称|TURNSTILE_SITE_KEY|auth-pages\.project/)
+    assert.match(authDoc, /自托管的这三页始终动态/)
+    // 两个登录脚本自托管仍要用：Node 构建核对产物里没有登录类静态页，保留的发布脚本引用密钥名称核对
+    const web = JSON.parse(await readFile(join(target, 'apps/web/package.json'), 'utf8'))
+    assert.match(web.scripts['build:node'], /check-auth-html\.mjs --node/)
+    for (const path of ['apps/web/scripts/check-auth-html.mjs', 'scripts/deploy/oauth-secrets.mjs'])
+      assert.ok(paths.includes(path), path)
     await assertWorkflowScriptsExist(target)
     // 链接与关键样式检查照常可用，但要给出已启动的站点地址
     for (const script of ['check-links.mjs', 'check-critical-css.mjs'])
@@ -2535,6 +2549,8 @@ generatorTest('Cloudflare 生成副本使用稳定且独立的限流号段与资
           '在项目根目录运行只读计划：',
           '',
           '    pnpm deploy:resources --env production',
+          '',
+          '先录入已启用的第三方登录密钥，再创建资源：在 apps/web 目录逐个运行 `pnpm exec wrangler secret put <名称> --env production`，名称为 GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、GITHUB_CLIENT_ID、GITHUB_CLIENT_SECRET。主 Worker 还不存在时命令会问要不要建一个空的，答是。顺序反了，下面带 `--apply` 的创建会停下，什么都不建。',
           '',
           '在当前进程环境提供 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID。plan 列出资源来源和缺项，资源齐全时生成部署配置。保留 wrangler.jsonc 中的占位 ID。生产发布流水线只查找不创建：首次正式发布前，在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production` 创建缺失的 KV、R2 桶和队列。',
           '',

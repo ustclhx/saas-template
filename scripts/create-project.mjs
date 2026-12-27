@@ -1155,6 +1155,12 @@ export function setupChecklist(options) {
   return { ...checklist, plugins: pluginChecklist(options) }
 }
 
+/** 已启用的第三方登录在 Worker 上的密钥名称，与发布前核对的（scripts/deploy/oauth-secrets.mjs）相同 */
+const oauthSecretNames = (options) =>
+  options.oauth.flatMap((provider) =>
+    ['CLIENT_ID', 'CLIENT_SECRET'].map((key) => `${provider.toUpperCase()}_${key}`),
+  )
+
 function cloudflareChecklist(options) {
   const suffix = options.staging === 'on' ? 'staging' : 'production'
   const automaticResources = [
@@ -1200,8 +1206,8 @@ function cloudflareChecklist(options) {
   ]
   for (const provider of options.oauth) {
     resources.push(`${provider} OAuth 应用：登记新域名的回调 URL`)
-    secrets.push(`${provider.toUpperCase()}_CLIENT_ID`, `${provider.toUpperCase()}_CLIENT_SECRET`)
   }
+  secrets.push(...oauthSecretNames(options))
   if (options.turnstile) {
     resources.push('Turnstile 站点与 TURNSTILE_SITE_KEY')
     secrets.push('TURNSTILE_SECRET_KEY')
@@ -1907,6 +1913,10 @@ async function executePlan(plan) {
   const example = `# 本项目需要配置的密钥与变量清单（值为空，APP_URL 为公开默认值）。\n# 本地开发复制 apps/web/.dev.vars.example 为 .dev.vars，不要直接复制本文件。\n${vars}\n`
   await writeGenerated('.dev.vars.example', example)
   const stagingOn = options.staging === 'on'
+  // 创建资源前会核对第三方登录的密钥名称（scripts/deploy/oauth-secrets.mjs），所以写在创建那一步之前
+  const oauthFirst = options.oauth.length
+    ? `先录入已启用的第三方登录密钥，再创建资源：在 apps/web 目录逐个运行 \`pnpm exec wrangler secret put <名称> --env ${stagingOn ? 'staging' : 'production'}\`，名称为 ${oauthSecretNames(options).join('、')}。主 Worker 还不存在时命令会问要不要建一个空的，答是。顺序反了，下面带 \`--apply\` 的创建会停下，什么都不建。\n\n`
+    : ''
   const cloudflareResources = checklist.automaticResources
     ? `## 基础设施与账号
 
@@ -1918,7 +1928,7 @@ ${checklist.automaticResources.map((item) => `- ${item}`).join('\n')}
 
     pnpm deploy:resources --env ${stagingOn ? 'staging' : 'production'}
 
-在当前进程环境提供 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID。plan 列出资源来源和缺项，资源齐全时生成部署配置。${stagingOn ? '保留 wrangler.jsonc 中的占位 ID，staging 发布流水线会创建缺失的 KV、R2 桶和队列。' : '保留 wrangler.jsonc 中的占位 ID。生产发布流水线只查找不创建：首次正式发布前，在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production` 创建缺失的 KV、R2 桶和队列。'}
+${oauthFirst}在当前进程环境提供 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID。plan 列出资源来源和缺项，资源齐全时生成部署配置。${stagingOn ? '保留 wrangler.jsonc 中的占位 ID，staging 发布流水线会创建缺失的 KV、R2 桶和队列。' : '保留 wrangler.jsonc 中的占位 ID。生产发布流水线只查找不创建：首次正式发布前，在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production` 创建缺失的 KV、R2 桶和队列。'}
 
 生成器为本项目的限流绑定分配 ${blockStart}–${blockStart + rateLimitBlockSize - 1} 号段。同一 Cloudflare 账号部署多个项目时，核对号段是否重叠。
 

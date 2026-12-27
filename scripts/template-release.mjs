@@ -142,6 +142,10 @@ const projectOwnedFiles = [
     path: 'apps/web/src/features/marketing/pricing-pages.project.ts',
     guidance: 'put template prerender rules in apps/web/src/features/marketing/prerender.ts',
   },
+  {
+    path: 'apps/web/src/features/auth/auth-pages.project.ts',
+    guidance: 'put template prerender rules in apps/web/src/features/marketing/prerender.ts',
+  },
 ]
 
 /** wrangler 配置里各环境（含顶层）声明的绑定名；没有这个文件时为空 */
