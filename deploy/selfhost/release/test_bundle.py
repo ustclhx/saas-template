@@ -226,6 +226,15 @@ class BundleTest(unittest.TestCase):
         for service in base['services'].values():
             self.assertFalse(any(key.startswith('S3_') for key in service.get('environment', {})))
             self.assertFalse(any(item['source'].startswith('s3_') for item in service.get('secrets', [])))
+        # 管理员名单与救援开关：写进 .env 即传给 web，不填时为空；jobs 与其他服务拿不到
+        admin = {'BOOTSTRAP_ADMIN_EMAILS': 'admin@example.invalid', 'ADMIN_STEP_UP_RESCUE': '1'}
+        for config, expected in ((base, {key: '' for key in admin}), (render([], admin), admin)):
+            for name, service in config['services'].items():
+                environment = service.get('environment', {})
+                if name == 'web':
+                    self.assertEqual({key: environment[key] for key in admin}, expected)
+                else:
+                    self.assertTrue(admin.keys().isdisjoint(environment), name)
         for files in (['compose.s3.yaml'], ['compose.s3.yaml', 'compose.backup.yaml']):
             with self.subTest(files=files):
                 config = render(files, public)

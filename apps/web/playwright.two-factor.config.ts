@@ -1,10 +1,11 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
+import { refuseRemote } from './e2e/local-only.ts'
 import { logTo, serverLogPath } from './e2e/server-log.ts'
 import base from './playwright.config.ts'
 
 // 两步验证登录的 e2e：用 e2e/two-factor/vite.ts 启动打开了 auth.twoFactor 的 dev 服务器。只在本地运行。
-if (process.env.STAGING_URL || process.env.PRODUCTION_URL)
-  throw new Error('Two-factor e2e only supports the isolated local server')
+refuseRemote('Two-factor e2e')
 
 export default defineConfig({
   ...base,

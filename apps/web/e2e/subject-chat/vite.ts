@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import appConfig from '../../vite.config.ts'
+import { refuseRemote } from '../local-only.ts'
 import { siteverifyFixture } from '../siteverify-fixture.ts'
 
 // 嵌入式对话 e2e（add-ai-chat-components 5.2）的 dev 配置：登记一个测试对象类型，并让临时上下文页渲染嵌入的
@@ -18,6 +19,7 @@ const harness: Plugin = {
 }
 
 export default defineConfig(async (env) => {
+  refuseRemote('Subject chat e2e')
   const config = typeof appConfig === 'function' ? await appConfig(env) : await appConfig
   return { ...config, plugins: [harness, siteverifyFixture(), ...(config.plugins ?? [])] }
 })

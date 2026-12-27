@@ -1,10 +1,11 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
+import { refuseRemote } from './e2e/local-only.ts'
 import base from './playwright.config.ts'
 
 // pvuv 敏感地址的 e2e（add-growth-autoprovision 决策 7）：开发服务器启用 PVUV_SITE，
 // 拦截 f.js 与上报地址，不向真实服务上报。只在本地运行：f.js 在测试时从 www.pvuv.ai 只读下载。
-if (process.env.STAGING_URL || process.env.PRODUCTION_URL)
-  throw new Error('pvuv e2e only supports the local dev server')
+refuseRemote('pvuv e2e')
 
 const server = Array.isArray(base.webServer) ? base.webServer[0] : base.webServer
 

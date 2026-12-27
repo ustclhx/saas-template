@@ -1,7 +1,12 @@
 import { fileURLToPath } from 'node:url'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import templateConfig from '../../../../template.config.ts'
 import appConfig from '../../vite.config.ts'
+import { requireLocalOrigin } from '../local-only.ts'
+
+// 端口的读法与 local.config.ts 相同
+const env = loadEnv('worktree', fileURLToPath(new URL('../../../../', import.meta.url)), '')
+requireLocalOrigin('Local acceptance Vite', `http://localhost:${env.WEB_PORT ?? 3000}`)
 
 const helper = fileURLToPath(new URL('./local-media.ts', import.meta.url))
 function replaceOnce(code: string, needle: string, replacement: string) {

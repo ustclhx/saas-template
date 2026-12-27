@@ -1,6 +1,11 @@
+// e2e-target: staging-only
 import { defineConfig, devices } from '@playwright/test'
+import { refuseRemote } from '../local-only.ts'
+import { refuseProductionAsStaging } from '../refuse-production.ts'
 
 // 只读取进程环境；不隐式加载其他 checkout 的 dotenv，也不自动启动 staging 服务。
+refuseRemote('Staging acceptance', ['PRODUCTION_URL'])
+refuseProductionAsStaging('Staging acceptance')
 const target = process.env.STAGING_URL
 // Playwright 的默认失败快照包含登录页输入与身份信息，独立验收关闭该快照及保留目录。
 process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1'

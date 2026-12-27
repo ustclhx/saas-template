@@ -1,3 +1,4 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
 import base from './fault.local.config.ts'
 

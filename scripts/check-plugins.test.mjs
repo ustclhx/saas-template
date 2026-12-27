@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { defineTemplateConfig } from '@saas/config'
+import { localePrefix } from '../apps/web/src/features/i18n/locale-url.ts'
+import templateConfig from '../template.config.ts'
 import { checkPlugins } from './check-plugins.mjs'
 
 const sample = {
@@ -36,6 +38,7 @@ function fixture(t, { manifests = [sample], plugins = { sample: {} } } = {}) {
   const config = defineTemplateConfig({
     app: { name: 'Test', url: 'https://example.com', supportEmail: 'test@example.com' },
     plugins,
+    i18n: templateConfig.i18n,
   })
   write('template.config.ts', `export default ${JSON.stringify(config)}\n`)
   for (const manifest of manifests)
@@ -54,7 +57,7 @@ function fixture(t, { manifests = [sample], plugins = { sample: {} } } = {}) {
     }
     return checkPlugins(root)
   }
-  return { web, jobs, write, check }
+  return { config, web, jobs, write, check }
 }
 
 test('对应 Worker 的三个环境各自声明必需绑定，可选绑定允许省略', async (t) => {
@@ -272,8 +275,10 @@ test('登录回跳前缀：停用插件也核对自身的声明，插件之间�
     routes: { dir: 'routes', mount: '' },
     ...(signInReturnPaths ? { signInReturnPaths } : {}),
   })
+  // 语言取自项目的 template.config.ts：只有一种语言、或换成别的语言的项目也有自己的前缀
+  let locale
   const run = (plugins, prefix) => {
-    const { web, jobs, write, check } = fixture(t, {
+    const { config, web, jobs, write, check } = fixture(t, {
       manifests: [page('mine', [prefix]), page('other')],
       plugins,
     })
@@ -281,7 +286,8 @@ test('登录回跳前缀：停用插件也核对自身的声明，插件之间�
       delete wrangler.durable_objects
     for (const wrangler of [jobs, jobs.env.staging, jobs.env.production]) delete wrangler.workflows
     for (const id of ['mine', 'other']) write(`plugins/${id}/routes/works/$id.tsx`, '')
-    write('plugins/mine/routes/zh/help.tsx', '')
+    locale = localePrefix(config.i18n.locales.at(-1))
+    write(`plugins/mine/routes/${locale}/help.tsx`, '')
     return check()
   }
   const [covered, ...rest] = await run({ mine: {}, other: {} }, '/works/')
@@ -289,5 +295,5 @@ test('登录回跳前缀：停用插件也核对自身的声明，插件之间�
   assert.deepEqual(rest, [])
   assert.deepEqual(await run({ mine: {} }, '/works/'), [])
   assert.deepEqual(await run({ other: {} }, '/works/'), [])
-  assert.match((await run({}, '/zh/')).join('\n'), /以语言前缀 \/zh\/ 开头/)
+  assert.match((await run({}, `/${locale}/`)).join('\n'), new RegExp(`以语言前缀 /${locale}/ 开头`))
 })
