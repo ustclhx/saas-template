@@ -1,8 +1,11 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
+import { refuseRemote } from './e2e/local-only.ts'
 import { logTo, serverLogPath } from './e2e/server-log.ts'
 import base from './playwright.config.ts'
 
-if (process.env.STAGING_URL || process.env.E2E_REAL_TURNSTILE === '1' || process.env.CLOUDFLARE_ENV)
+refuseRemote('Smoke e2e')
+if (process.env.E2E_REAL_TURNSTILE === '1' || process.env.CLOUDFLARE_ENV)
   throw new Error('Smoke e2e only supports the isolated local server and Turnstile stub')
 
 export default defineConfig({

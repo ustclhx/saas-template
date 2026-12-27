@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
 import deploy
 import health
+from release.bundle import SERVICE_ENV
 
 A = 'a' * 40
 B = 'b' * 40
@@ -238,6 +239,84 @@ class DeployTest(unittest.TestCase):
         with self.assertRaisesRegex(deploy.DeploymentError, 'NEW empty volume'):
             deploy.local(self.args)
         self.assertEqual(self.commands, [])
+
+
+class RuntimeRecordTest(unittest.TestCase):
+    def test_admin_list_and_rescue_switch_always_follow_current_env_file(self):
+        names = ['postgres', 'valkey', 'migrate', 'web', 'jobs']
+        config = {'name': 'isolated', 'networks': {}, 'services': {
+            name: {'image': name, 'user': '1000:1000', 'networks': {'data': None}} for name in names}}
+        values = 'APP_DOMAIN=app.example.com\nBOOTSTRAP_ADMIN_EMAILS=a@example.invalid\nADMIN_STEP_UP_RESCUE=1\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve()
+            (directory / '.env.example').write_text((Path(__file__).parent / '.env.example').read_text())
+            (directory / '.env').write_text(values)
+            (directory / '.env').chmod(0o600)
+            release = {'images': {name: name for name in names}, 'files': ['compose.yaml']}
+            with patch.object(deploy, 'run', lambda args, **_: values if '--environment' in args else json.dumps(config)):
+                compose = deploy.Compose(directory, directory, release, ['compose.yaml'], ['.env'])
+        # 回滚会用部署记录盖过 .env；这两项不进记录，已关闭的开关和已移出的邮箱才不会被带回来
+        self.assertEqual(compose.runtime, {'APP_DOMAIN': 'app.example.com'})
+
+
+    def test_old_records_never_restore_admin_list_or_rescue_switch(self):
+        # 真实 Compose 只渲染配置；拉取、停止与启动都不执行。
+        real_run, source = deploy.run, Path(__file__).parent
+        for rollback in [True, False]:
+            with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp).resolve()
+                (directory / 'release-state').mkdir()
+                for sha in [A, B]:
+                    bundle = directory / 'releases' / sha
+                    bundle.mkdir(parents=True)
+                    for name in ['compose.yaml', '.env.example']:
+                        (bundle / name).write_bytes((source / name).read_bytes())
+                # 当前 .env：名单已换人，救援开关已删除
+                (directory / '.env').write_text((source / '.env.example').read_text()
+                                                + '\nBOOTSTRAP_ADMIN_EMAILS=new@example.invalid\nADMIN_STEP_UP_RESCUE=\n')
+                (directory / '.env').chmod(0o600)
+                old = {'BOOTSTRAP_ADMIN_EMAILS': 'removed@example.invalid', 'ADMIN_STEP_UP_RESCUE': '1',
+                       'APP_URL': 'https://recorded.example.invalid'}
+                plans = {sha: {'sha': sha, 'files': ['compose.yaml'], 'envFiles': ['.env'], 'runtime': dict(old)}
+                         for sha in [A, B]}
+                statefile = directory / 'release-state/state.json'
+                deploy.atomic_json(statefile, {'successful': plans[B], 'previous': plans[A],
+                                               'attempted': plans[B], 'schemaSha': B})
+                images = {name: f'registry.example/{name}@sha256:{"a" * 64}' for name in SERVICE_ENV}
+                releases = {sha: {'sha': sha, 'images': images, 'files': ['compose.yaml'],
+                                  'rollbackCompatibleWith': [A]} for sha in [A, B]}
+                target = A if rollback else B
+                rendered = []
+
+                def run(args, **options):
+                    if args[:2] == ['docker', 'compose'] and 'config' in args:
+                        output = real_run(args, **options)
+                        if '--format' in args:
+                            rendered.append(json.loads(output)['services']['web']['environment'])
+                        return output
+                    if args[:3] == ['docker', 'image', 'inspect']:
+                        return json.dumps([{'Config': {'Labels': {'org.opencontainers.image.revision': target}}}])
+                    return ''
+
+                args = SimpleNamespace(dir=str(directory), sha=None if rollback else B, rollback=A if rollback else None,
+                                       bundle=None if rollback else str(directory), fixture=True, compose_file=[],
+                                       env_file=[], health_timeout=1)
+                with patch.object(deploy, 'run', run), patch.object(deploy, 'wait_health', return_value=True), \
+                        patch.object(deploy, 'verify_bundle', lambda _path, sha, **_: releases[sha]), \
+                        patch.object(deploy, 'import_bundle',
+                                     lambda root, _path, sha, _fixture: (root / 'releases' / sha, releases[sha])):
+                    deploy.local(args)
+                # 目标版本与要停下的当前版本都按当前 .env 渲染
+                self.assertEqual(len(rendered), 2)
+                for environment in rendered:
+                    self.assertEqual(environment['BOOTSTRAP_ADMIN_EMAILS'], 'new@example.invalid')
+                    self.assertEqual(environment['ADMIN_STEP_UP_RESCUE'], '')
+                # 其他公开设置照旧随记录回滚
+                self.assertEqual(rendered[0]['APP_URL'] == old['APP_URL'], rollback)
+                state = statefile.read_text()
+                self.assertEqual(json.loads(state)['successful']['sha'], target)
+                for key in deploy.CURRENT_ENV_ONLY:
+                    self.assertNotIn(key, state)
 
 
 if __name__ == '__main__':

@@ -1,9 +1,10 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
+import { refuseRemote } from './e2e/local-only.ts'
 import { logTo, serverLogPath } from './e2e/server-log.ts'
 import base from './playwright.config.ts'
 
-if (process.env.STAGING_URL)
-  throw new Error('Disconnect e2e only supports the isolated local server')
+refuseRemote('Disconnect e2e')
 
 export default defineConfig({
   ...base,
