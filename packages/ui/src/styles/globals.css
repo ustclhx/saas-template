@@ -596,40 +596,47 @@ html.transitioning *::after {
     --sf-end: 1;
   }
 }
-.scroll-fade,
-.scroll-fade-x {
-  --scroll-fade-size: 48px;
-}
+/* 渐隐与滚动内边距同值：聚焦或 scrollIntoView 带出的行停在渐隐之外。高度默认 48px，组件用
+   --scroll-fade-size 改（这里不声明它，否则这条不分层的规则会盖过工具类）。--sf-size 里的 100% 在
+   mask 与 scroll-padding 中都按列表自身的高（宽）算：矮列表自动收窄，给一整行（触屏行高 h-11 = 2.75rem，
+   随根字号放大，所以不写 px）留出位置。
+   animation-range 的百分比是滚动距离，不能用它 */
 @supports (animation-timeline: scroll()) {
+  .scroll-fade,
+  .scroll-fade-x {
+    --sf-size: min(var(--scroll-fade-size, 48px), max(0px, (100% - 2.75rem) / 2));
+  }
   .scroll-fade {
+    scroll-padding-block: var(--sf-size);
     mask-image: linear-gradient(
       to bottom,
       rgba(0, 0, 0, var(--sf-start)) 0,
-      #000 var(--scroll-fade-size),
-      #000 calc(100% - var(--scroll-fade-size)),
+      #000 var(--sf-size),
+      #000 calc(100% - var(--sf-size)),
       rgba(0, 0, 0, var(--sf-end)) 100%
     );
     animation:
       sf-reveal-start both linear,
       sf-reveal-end both linear;
     animation-timeline: scroll(self), scroll(self);
-    animation-range-start: 0, calc(100% - var(--scroll-fade-size));
-    animation-range-end: var(--scroll-fade-size), 100%;
+    animation-range-start: 0, calc(100% - var(--scroll-fade-size, 48px));
+    animation-range-end: var(--scroll-fade-size, 48px), 100%;
   }
   .scroll-fade-x {
+    scroll-padding-inline: var(--sf-size);
     mask-image: linear-gradient(
       to right,
       rgba(0, 0, 0, var(--sf-start)) 0,
-      #000 var(--scroll-fade-size),
-      #000 calc(100% - var(--scroll-fade-size)),
+      #000 var(--sf-size),
+      #000 calc(100% - var(--sf-size)),
       rgba(0, 0, 0, var(--sf-end)) 100%
     );
     animation:
       sf-reveal-start both linear,
       sf-reveal-end both linear;
     animation-timeline: scroll(self inline), scroll(self inline);
-    animation-range-start: 0, calc(100% - var(--scroll-fade-size));
-    animation-range-end: var(--scroll-fade-size), 100%;
+    animation-range-start: 0, calc(100% - var(--scroll-fade-size, 48px));
+    animation-range-end: var(--scroll-fade-size, 48px), 100%;
   }
 }
 /* scroll-divider：滚动边缘的细线（Fluid scroll-area 的 css 段，4.2 Command Menu 用）。

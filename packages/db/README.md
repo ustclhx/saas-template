@@ -10,6 +10,8 @@
 
 CF 每请求/事件调用 `createDb(env.HYPERDRIVE)`，不跨请求缓存 I/O；公开数据保留独立 cached Hyperdrive 输入。默认 `fetch_types:false`、`prepare:true` 未变，CF 不调用已知在 workerd 有关闭问题的 sql.end。
 
+Durable Object 例外：事件结束时运行时不回收连接，要等实例休眠或被回收，而打开的连接又会推迟休眠。每个实例只创建一次客户端（放实例字段），并传 `idle_timeout` 让空闲连接自行断开，见 [Hyperdrive 连接生命周期](https://developers.cloudflare.com/hyperdrive/concepts/connection-lifecycle/)（2026-12-25 核对）。
+
 Node 在启动时创建 owner，之后请求 facade 借用同一 `$client`，不每请求新建池。公开数据可借用 app 池，不引入查询缓存：
 
 ```ts

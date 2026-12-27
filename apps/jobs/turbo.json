@@ -23,13 +23,18 @@
         "!$TURBO_ROOT$/apps/web/src/paraglide",
         "!$TURBO_ROOT$/apps/web/src/paraglide-admin",
         "!$TURBO_ROOT$/apps/web/src/routeTree.gen.ts",
+        "!$TURBO_ROOT$/apps/web/src/plugins*.gen.ts",
+        "!$TURBO_ROOT$/apps/web/src/styles/plugins*.gen.css",
         "!$TURBO_ROOT$/packages/ui/node_modules",
         "!$TURBO_ROOT$/packages/ui/.turbo",
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/**",
         "$TURBO_ROOT$/scripts/plugins/**"
-      ]
+      ],
+      // typecheck 脚本先生成插件注册文件；声明为 outputs 才能在缓存命中时恢复
+      "outputs": ["src/plugins*.gen.ts"]
     },
     "build": {
       "inputs": [
@@ -37,8 +42,14 @@
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
-        "$TURBO_ROOT$/scripts/plugins/**"
+        "!$TURBO_ROOT$/plugins/*/.turbo/**",
+        "$TURBO_ROOT$/scripts/plugins/**",
+        // 插件校验（scripts/plugins/route-paths.mjs）按它的规则判断语言前缀
+        "$TURBO_ROOT$/apps/web/src/features/i18n/locale-url.ts"
       ]
+    },
+    "build:node": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/apps/web/src/features/i18n/locale-url.ts"]
     },
     "test": {
       "cache": false,

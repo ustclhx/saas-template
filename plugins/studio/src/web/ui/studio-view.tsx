@@ -939,8 +939,9 @@ function Results({
                     className="h-auto max-h-120 w-full rounded-lg bg-secondary object-contain"
                   />
                 )}
-                {/* 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻按钮 */}
-                <div className="flex flex-wrap items-center gap-1.5 pointer-coarse:gap-2">
+                {/* 触屏上间距加到 8：小号按钮扩大的点击区域不盖住相邻按钮。
+                    这一行会折行，任务链接的扩展区用 isolate + 负层级压在按钮下面，不抢上一行的点击 */}
+                <div className="isolate flex flex-wrap items-center gap-1.5 pointer-coarse:gap-2">
                   {work ? (
                     <>
                       <Badge color={studioWorkBadge(work).color} data-testid="studio-result-state">
@@ -979,7 +980,7 @@ function Results({
                       params={{ slug, taskId: run.taskId }}
                       // 触屏上点击区域纵向扩到 44、横向不扩（add-ui-touch-targets 5.8）；定位只在触屏上加，鼠标设备不变
                       className={cn(
-                        'ml-auto text-caption text-muted-foreground hover:underline pointer-coarse:relative',
+                        'ml-auto text-caption text-muted-foreground hover:underline pointer-coarse:relative pointer-coarse:after:-z-10',
                         touchHitYClass,
                       )}
                     >

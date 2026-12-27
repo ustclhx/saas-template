@@ -1,0 +1,11 @@
+{
+  "description": "核心代码写死插件地址的存量（文件 → 插件地址 → 次数）；只许减少：修掉后运行 node scripts/check-plugin-paths.mjs --shrink-baseline。新代码一处也不许有。",
+  "files": {
+    "packages/ai/src/media/signature.ts": {
+      "/api/webhooks/media": 1
+    },
+    "packages/ai/src/media/tasks.ts": {
+      "/app/$slug/tasks": 1
+    }
+  }
+}

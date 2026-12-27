@@ -1,4 +1,4 @@
-import { createDb, type HyperdriveBinding } from '@saas/db'
+import { createDb, type DatabasePoolOptions, type HyperdriveBinding } from '@saas/db'
 import {
   AppError,
   isRetryGiveUpError,
@@ -30,16 +30,23 @@ export function createCloudflareEnv<C extends { [K in keyof C]: ConfigScalar }>(
   return { config, capabilities }
 }
 
-/** 必须在每个请求/事件内创建；闭包只复用该次调用的客户端，不调用 sql.end。 */
-export function createCloudflareDatabase(bindings: {
-  HYPERDRIVE: HyperdriveBinding
-  HYPERDRIVE_CACHED: HyperdriveBinding
-}): DatabaseAccess {
+/**
+ * 必须在每个请求/事件内创建；闭包只复用该次调用的客户端，不调用 sql.end。
+ * Durable Object 例外：事件结束时运行时不回收连接，每个实例只创建一次并传 `idle_timeout`
+ * （https://developers.cloudflare.com/hyperdrive/concepts/connection-lifecycle/ ，2026-12-25 核对）。
+ */
+export function createCloudflareDatabase(
+  bindings: {
+    HYPERDRIVE: HyperdriveBinding
+    HYPERDRIVE_CACHED: HyperdriveBinding
+  },
+  options?: DatabasePoolOptions,
+): DatabaseAccess {
   let business: ReturnType<typeof createDb> | undefined
   let publicData: ReturnType<typeof createDb> | undefined
   return {
-    business: () => (business ??= createDb(bindings.HYPERDRIVE)),
-    public: () => (publicData ??= createDb(bindings.HYPERDRIVE_CACHED)),
+    business: () => (business ??= createDb(bindings.HYPERDRIVE, options)),
+    public: () => (publicData ??= createDb(bindings.HYPERDRIVE_CACHED, options)),
   }
 }
 

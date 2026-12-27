@@ -9,7 +9,7 @@
 | 能力 | 中立契约 | CF 装配 |
 | --- | --- | --- |
 | env | `PlatformEnv<C>`，只读已校验标量配置及能力表 | `createCloudflareEnv` 接收 app schema 校验后挑选的标量，binding 引用留在入口 |
-| db | `DatabaseAccess.business()/public()`，返回现有 `Database` | `createCloudflareDatabase` 在每请求/事件内创建，分别使用 HYPERDRIVE / HYPERDRIVE_CACHED，闭包限于该次调用，不结束 workerd 客户端 |
+| db | `DatabaseAccess.business()/public()`，返回现有 `Database` | `createCloudflareDatabase` 在每请求/事件内创建，分别使用 HYPERDRIVE / HYPERDRIVE_CACHED，闭包限于该次调用，不结束 workerd 客户端；Durable Object 每个实例只创建一次，并传 `idle_timeout` 让空闲连接自行断开 |
 | KV | `KeyValueStore`，text/JSON get、string put、秒 TTL、delete | `createCloudflareKv` 使用原 KV binding，TTL 至少 60 秒 |
 | 限流 | `RateLimiter.limit('auth'|'ai'|'api'|'shareCard', key)` | 原 RL_AUTH / RL_AI / RL_API，及分享卡片的 RL_SHARE_CARD；保留 key 与限额，缺 binding 拒绝执行 |
 | 延续 | `BackgroundTasks.waitUntil(promise)` | `createCloudflareBackgroundTasks(ctx)` 保留 ctx receiver 和原 Promise，CF 继续管理生命周期 |

@@ -185,6 +185,23 @@ export function SelectSection() {
           </SelectContent>
         </Select>
       </Specimen>
+      <Specimen label="1–15">
+        <Select defaultValue="8">
+          <SelectTrigger
+            className="w-56"
+            aria-label="1–15"
+            placeholder="1–15"
+            data-preview="long-select"
+          />
+          <SelectContent>
+            {Array.from({ length: 15 }, (_, index) => String(index + 1)).map((value, index) => (
+              <SelectItem key={value} index={index} value={value}>
+                {value}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Specimen>
     </PreviewSection>
   )
 }

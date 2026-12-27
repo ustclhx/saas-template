@@ -15,6 +15,7 @@ import {
   modelFixture,
   newUser,
   send,
+  serverLog,
   startChat,
   workspace,
 } from './agents/helpers.ts'
@@ -23,8 +24,6 @@ import { APPROVAL_TOOL } from './agents/project.ts'
 import { fixtureDb, message } from './fixtures.ts'
 
 test.skip(!templateConfig.plugins.agents, 'agents plugin is disabled')
-
-const serverLog = new URL('../.wrangler/agents-e2e.log', import.meta.url)
 
 async function stopDiagnostics(offset: number, conversationId: string) {
   const log = (await readFile(serverLog)).subarray(offset).toString()
