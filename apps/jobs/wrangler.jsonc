@@ -63,7 +63,7 @@
       "name": "jobs-staging",
       "vars": {
         "SENTRY_ENVIRONMENT": "staging",
-        "APP_URL": "https://web-staging.saas-jobs.workers.dev",
+        "APP_URL": "https://staging-app.ezarouter.cc",
         "PLAUSIBLE_DOMAIN": "saas-template-staging",
         "PLAUSIBLE_HOST": "https://stats.ganjiday.com",
         "AI_FAULT_INJECTION": "enabled",

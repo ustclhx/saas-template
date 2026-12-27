@@ -30,7 +30,7 @@ pnpm growth:provision --apply
 
 可选步骤依次为 `admin-token`、`plausible`、`pvuv`、`gsc`、`bing`、`indexnow`、`manifest`。`manifest` 除非显式跳过，否则也会随单步运行。GSC 和 Bing 会先检查 Cloudflare 凭据，已验证的资源可以继续检查站点地图。其他步骤不受单步阻塞或失败影响。
 
-命令从 `apps/web/wrangler.jsonc` 对应环境的 `APP_URL` 读取站点地址（公开域名虽由前置 Worker 持有，地址仍以这里为准，两处必须一致），从 `PLAUSIBLE_SITES` 的键读取生产访问域名，未配置映射时取 `APP_URL` 的主机名。Plausible site 取 `PLAUSIBLE_DOMAIN` 和 `PLAUSIBLE_SITES` 的值。
+命令从 `apps/web/wrangler.jsonc` 对应环境的 `APP_URL` 读取站点地址<!-- cloudflare-only:start -->（公开域名虽由前置 Worker 持有，地址仍以这里为准，两处必须一致）<!-- cloudflare-only:end -->，从 `PLAUSIBLE_SITES` 的键读取生产访问域名，未配置映射时取 `APP_URL` 的主机名。Plausible site 取 `PLAUSIBLE_DOMAIN` 和 `PLAUSIBLE_SITES` 的值。
 
 | 状态 | 含义 |
 |---|---|

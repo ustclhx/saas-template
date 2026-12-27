@@ -5,12 +5,12 @@
 
 ## staging
 
-站点：`https://web-staging.saas-jobs.workers.dev`
+站点：`https://staging-app.ezarouter.cc`
 
 | 数据源 | 标识 |
 |---|---|
-| 管理员 MCP | `端点` → `https://web-staging.saas-jobs.workers.dev/api/admin/mcp`<br>`钥匙串` → `growth-admin-mcp-saas-template-staging` |
-| Plausible | `实例` → `https://stats.ganjiday.com`<br>`web-staging.saas-jobs.workers.dev` → `saas-template-staging` |
+| 管理员 MCP | `端点` → `https://staging-app.ezarouter.cc/api/admin/mcp`<br>`钥匙串` → `growth-admin-mcp-saas-template-staging` |
+| Plausible | `实例` → `https://stats.ganjiday.com`<br>`staging-app.ezarouter.cc` → `saas-template-staging` |
 | pvuv | — |
 | Google Search Console | — |
 | Bing Webmaster | — |
@@ -39,9 +39,9 @@
   "template": null,
   "environments": {
     "staging": {
-      "appUrl": "https://web-staging.saas-jobs.workers.dev",
+      "appUrl": "https://staging-app.ezarouter.cc",
       "adminMcp": {
-        "endpoint": "https://web-staging.saas-jobs.workers.dev/api/admin/mcp",
+        "endpoint": "https://staging-app.ezarouter.cc/api/admin/mcp",
         "keychain": "growth-admin-mcp-saas-template-staging",
         "scopes": [
           "admin:read"
@@ -50,7 +50,7 @@
       "plausible": {
         "host": "https://stats.ganjiday.com",
         "sites": {
-          "web-staging.saas-jobs.workers.dev": "saas-template-staging"
+          "staging-app.ezarouter.cc": "saas-template-staging"
         }
       }
     }

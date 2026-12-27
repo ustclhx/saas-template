@@ -1309,9 +1309,68 @@ generatorTest('template-only / staging-only 标记嵌套或不成对时生成失
     () => projectText('<!-- staging-only:start -->\na\n', 'docs/x.md', options),
     /staging-only 标记不成对/,
   )
+  const cloudflare = 'a\n<!-- cloudflare-only:start -->\nfront\n<!-- cloudflare-only:end -->\nb\n'
+  assert.equal(projectText(cloudflare, 'docs/x.md', { target: 'selfhost' }), 'a\nb\n')
+  assert.equal(projectText(cloudflare, 'docs/x.md', { target: 'cloudflare' }), 'a\nfront\nb\n')
   const text = 'keep\n<!-- staging-only:start -->\nstaging step\n<!-- staging-only:end -->\nend\n'
   assert.equal(projectText(text, 'docs/x.md', { staging: 'off' }), 'keep\nend\n')
   assert.equal(projectText(text, 'docs/x.md', { staging: 'on' }), 'keep\nstaging step\nend\n')
+})
+
+generatorTest('自托管副本不带前置 Worker，再次作为来源也能生成', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'bootstrap-selfhost-front-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const input = { domain: 'acme.example', target: 'selfhost' }
+  const first = await createProject({ ...input, name: 'acme', output: join(dir, 'acme') })
+  const second = await createProject(
+    { ...input, name: 'second', output: join(dir, 'second') },
+    first.target,
+  )
+  for (const { target } of [first, second]) {
+    const paths = (await files(target)).map((path) => relative(target, path))
+    assert.deepEqual(
+      paths.filter((path) =>
+        /wrangler\.front|vitest\.front|(?:src|test)\/front\/|build-front|local-site|local-worker|check-front-worker\.test/.test(
+          path,
+        ),
+      ),
+      [],
+    )
+    // 命令、流水线、体积上限与手册里都没有要用前置的步骤
+    for (const path of ['package.json', 'apps/web/package.json', '.github/workflows/ci.yml'])
+      assert.doesNotMatch(
+        await readFile(join(target, path), 'utf8'),
+        /build-front|check-front-worker|test:front|preview:front|run: .*check:links/,
+        path,
+      )
+    const budget = JSON.parse(await readFile(join(target, 'scripts/worker-budget.json'), 'utf8'))
+    assert.deepEqual(Object.keys(budget), ['web', 'jobs'])
+    for (const path of paths.filter((path) => /^docs\/(?!upgrades\/).*\.md$/.test(path)))
+      assert.doesNotMatch(
+        await readFile(join(target, path), 'utf8'),
+        /test:front|preview:front|local-site|cloudflare-only/,
+        path,
+      )
+    // 这些文档里只讲前置的段落用 cloudflare-only 标记裁掉
+    for (const path of [
+      'AGENTS.md',
+      'apps/web/src/features/seo/README.md',
+      'docs/07-infrastructure.md',
+      'docs/plugins.md',
+    ])
+      assert.doesNotMatch(
+        await readFile(join(target, path), 'utf8'),
+        /wrangler\.front|src\/front|dist\/front|deploy-web|前置 Worker|cloudflare-only/,
+        path,
+      )
+    await assertWorkflowScriptsExist(target)
+    // 链接与关键样式检查照常可用，但要给出已启动的站点地址
+    for (const script of ['check-links.mjs', 'check-critical-css.mjs'])
+      assert.match(
+        await readFile(join(target, 'apps/web/scripts', script), 'utf8'),
+        /本项目没有前置 Worker：先启动站点/,
+      )
+  }
 })
 
 generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用存在且没有重复占位文字', async (t) => {
@@ -1470,11 +1529,16 @@ generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用�
       assert.equal(front.env[name].name, `acme-web-front-${name}`)
       assert.equal(front.env[name].services[0].service, `acme-web-${name}`)
     }
-    assert.deepEqual(front.env.production.routes, [
-      { pattern: 'configure-production-domain.invalid', custom_domain: true },
-    ])
+    for (const name of environments)
+      assert.deepEqual(front.env[name].routes, [
+        { pattern: `configure-${name}-domain.invalid`, custom_domain: true },
+      ])
     // 清单与两份手册都把域名指到前置、放置地区指到主 Worker
     const setup = await readFile(join(copy, 'PROJECT_SETUP.md'), 'utf8')
+    assert.equal(
+      /预发段 routes 的 configure-staging-domain\.invalid/.test(setup),
+      environments.includes('staging'),
+    )
     assert.match(
       setup,
       /把 apps\/web\/wrangler\.front\.jsonc 生产段 routes 的 configure-production-domain/,
@@ -1521,12 +1585,118 @@ generatorTest('来源的 Cloudflare 账号与数据库地区不带进新项目�
   for (const path of paths) {
     assert.doesNotMatch(files[path], /account_id|eeee|某某/, path)
     const { env } = parseJsonc(files[path])
-    assert.equal(env.production.name, 'acme-web-production')
+    const worker = { front: 'web-front', jobs: 'jobs' }[/front|jobs/.exec(path)?.[0]] ?? 'web'
+    assert.equal(env.production.name, `acme-${worker}-production`)
     assert.deepEqual(env.staging.placement, { mode: 'off' })
   }
   assert.deepEqual(parseJsonc(files['apps/web/wrangler.jsonc']).env.production.placement, {
     region: PLACEHOLDER_REGION,
   })
+})
+
+generatorTest('来源项目改过资源名称、配了多个域名与统计时，新项目一样都不沿用', async (t) => {
+  const f = await fixture(t)
+  const id = 'c'.repeat(32)
+  const stats = {
+    PLAUSIBLE_HOST: 'https://stats.source.example',
+    PLAUSIBLE_DOMAIN: 'source-site',
+    PLAUSIBLE_SITES: 'source.example=source-site',
+    PVUV_SITE: 'source-pvuv',
+    PVUV_SITES: 'source.example=source-pvuv',
+    SENTRY_DSN: 'https://source@sentry.example/1',
+  }
+  const main = (env) => ({
+    name: `custom-source-main${env}`,
+    services: [{ binding: 'AUTH_NEAR_DB', service: 'custom-source-auth' }],
+    workflows: [
+      {
+        name: `custom-source-flow${env}`,
+        binding: 'AI_MEDIA_WORKFLOW',
+        script_name: `custom-source-jobs${env}`,
+      },
+    ],
+    queues: { producers: [{ binding: 'EMAIL_QUEUE', queue: `custom-source-mail${env}` }] },
+    r2_buckets: [
+      { binding: 'FILES', bucket_name: `custom-source-files${env}` },
+      { binding: 'EXPORTS', bucket_name: 'custom-source-exports' },
+    ],
+    kv_namespaces: [{ binding: 'CACHE', id, preview_id: id }],
+    d1_databases: [{ binding: 'OLD', database_name: 'custom-source-d1', database_id: id }],
+    vars: { ...stats, R2_FILES_BUCKET: `custom-source-files${env}` },
+  })
+  const front = (env) => ({
+    name: `custom-source-edge${env}`,
+    services: [{ binding: 'MAIN', service: `custom-source-main${env}` }],
+    routes: [
+      { pattern: 'source.example', custom_domain: true },
+      { pattern: 'www.source.example', custom_domain: true },
+    ],
+  })
+  const jobs = (env) => ({
+    name: `custom-source-jobs${env}`,
+    queues: {
+      producers: [{ binding: 'EMAIL_QUEUE', queue: `custom-source-mail${env}` }],
+      consumers: [{ queue: `custom-source-mail${env}`, dead_letter_queue: 'custom-source-dead' }],
+    },
+    vars: stats,
+  })
+  const environments = (config) => ({
+    ...config(''),
+    env: { staging: config('-pre'), production: config('-live') },
+  })
+  const source = {
+    'apps/web/wrangler.jsonc': environments(main),
+    'apps/web/wrangler.front.jsonc': environments(front),
+    'apps/jobs/wrangler.jsonc': environments(jobs),
+  }
+  for (const [path, config] of Object.entries(source)) await f.file(path, JSON.stringify(config))
+  await f.file(
+    'apps/jobs/src/handlers.ts',
+    "const queues = ['custom-source-mail', 'custom-source-mail-live']",
+  )
+  await f.file(
+    'deploy/selfhost/.env.example',
+    Object.entries({ ...stats, INDEXNOW_KEY: 'source-key' })
+      .map((pair) => `${pair.join('=')}\n`)
+      .join(''),
+  )
+  const { target } = await createProject(f.input, f.source)
+  const read = async (path) => readFile(join(target, path), 'utf8')
+  const copied = {}
+  for (const path of Object.keys(source)) {
+    assert.doesNotMatch(
+      await read(path),
+      /"custom-source|source\.example|source-(?:site|pvuv)|cccc/,
+      path,
+    )
+    copied[path] = parseJsonc(await read(path))
+  }
+  const [web, edge, worker] = Object.values(copied)
+  for (const [env, suffix] of [
+    [web, ''],
+    [web.env.staging, '-staging'],
+    [web.env.production, '-production'],
+  ]) {
+    assert.equal(env.name, `acme-web${suffix}`)
+    assert.equal(env.workflows[0].name, `acme-ai-media${suffix}`)
+    assert.equal(env.workflows[0].script_name, `acme-jobs${suffix}`)
+    assert.equal(env.queues.producers[0].queue, `acme-email${suffix}`)
+    assert.equal(env.vars.R2_FILES_BUCKET, env.r2_buckets[0].bucket_name)
+    assert.equal(env.r2_buckets[0].bucket_name, `acme-files${suffix}`)
+    assert.equal(env.r2_buckets[1].bucket_name, 'acme-custom-source-exports')
+    for (const key of ['PLAUSIBLE_SITES', 'PVUV_SITE', 'PVUV_SITES', 'SENTRY_DSN'])
+      assert.equal(env.vars[key], '', key)
+  }
+  for (const name of ['staging', 'production']) {
+    assert.equal(edge.env[name].name, `acme-web-front-${name}`)
+    assert.equal(edge.env[name].services[0].service, web.env[name].name)
+    assert.deepEqual(edge.env[name].routes, [
+      { pattern: `configure-${name}-domain.invalid`, custom_domain: true },
+    ])
+    assert.equal(worker.env[name].queues.consumers[0].queue, `acme-email-${name}`)
+  }
+  assert.match(await read('apps/jobs/src/handlers.ts'), /\['acme-email', 'acme-email-production'\]/)
+  assert.doesNotMatch(await read('deploy/selfhost/.env.example'), /source/)
 })
 
 generatorTest('媒体功能与支付开启时，清单和 Worker 引用同步生成', async (t) => {
@@ -1981,7 +2151,7 @@ generatorTest('图片自动启用 media，selfhost 剔除未选插件的绑定�
       ['CORE_ACTOR'],
     )
     assert.deepEqual(env.migrations, [{ tag: 'initial', new_sqlite_classes: ['CoreActor'] }])
-    assert.deepEqual(env.queues, { consumers: [{ queue: 'core' }] })
+    assert.deepEqual(env.queues, { consumers: [{ queue: 'acme-core' }] })
     assert.deepEqual(
       env.workflows.map(({ binding }) => binding),
       ['AI_MEDIA_WORKFLOW', 'CORE_WORKFLOW'],

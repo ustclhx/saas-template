@@ -154,13 +154,11 @@ const publicUrl = (file) => {
   return env.STAGING_URL ?? env.PRODUCTION_URL
 }
 
-/** 仓库里真实的两份配置。预发的固定域名由 add-front-worker 3.5 写入，此前按工作流的地址补上，写入后删掉这个 if */
-function repositoryConfigs(environment, url) {
+/** 仓库里真实的两份配置 */
+function repositoryConfigs() {
   const [main, front] = ['wrangler.jsonc', 'wrangler.front.jsonc'].map((name) =>
     parseJsonc(readFileSync(join(ROOT, 'apps/web', name), 'utf8')),
   )
-  if (environment === 'staging' && !front.env.staging.routes)
-    front.env.staging.routes = [{ pattern: new URL(url).hostname, custom_domain: true }]
   return { main, front }
 }
 
@@ -343,7 +341,7 @@ for (const [file, environment] of [
     test('接线：工作流里的公开地址、仓库配置里的域名与 MAIN 绑定互相一致', (t) => {
       const url = publicUrl(file)
       if (new URL(url).hostname.endsWith('.invalid')) return t.skip('公开地址还是生成器的占位值')
-      const { main, front } = repositoryConfigs(environment, url)
+      const { main, front } = repositoryConfigs()
       assert.equal(main.env[environment].vars.APP_URL, url)
       const root = mkdtempSync(join(tmpdir(), 'release-wiring-'))
       t.after(() => rmSync(root, { recursive: true, force: true }))

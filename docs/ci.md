@@ -58,12 +58,18 @@
   增删 job 时同步 `tested` 与 `result` 的 `needs`，并决定它属于快检查还是只在 `full` 跑。
 - 依赖缓存：`setup-workspace` 与 `prepare-local-tests` 经 `actions/setup-node` 的 `cache: pnpm` 缓存 pnpm store，键含 `pnpm-lock.yaml` 的哈希；
   需要安装依赖的 workflow 都用这两个 action，不直接 `pnpm install`。自建执行机的 store 留在本机，不下载缓存。
+<!-- cloudflare-only:start -->
 - `build` 在 `pnpm build` 之后运行构建后链接图检查 `pnpm --filter @saas/web check:links`
   （[站内链接规范](seo-internal-linking.md)）：复用同一 job 的 web 生产构建产物，在本机启动前置与主 Worker（`apps/web/scripts/local-site.ts`），从前置抓取，
   不重复构建、不需要数据库，模板约 30 个地址实测约 5 秒。`e2e-smoke` 跑的是 `vite dev`，没有生产产物，不放在那里。
   Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），启动脚本会按 `.dev.vars.example` 在临时目录里补一份。
   `vite preview` 读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
-- `build` 随后跑 Worker 服务端预算 `pnpm check:worker-budget`（`scripts/check-worker-budget.mjs`，只在 `full` 跑，三个 Worker 合计约 30 秒）：
+- `build` 再跑 `pnpm --filter @saas/web test:front`（只在 `full` 跑）：在同一份构建产物上启动前置与主 Worker，
+  测静态页、跳转、安全头、登录与接口经前置的行为。它用 Docker 起一个临时 `postgres:17` 容器，数据库、密钥与模型都是临时的，不连外部服务，
+  结束时等主 Worker 与前置的进程全部退出、端口释放，否则失败。
+  放进容器里跑时给容器加 `--init`：Node 作 1 号进程不回收已结束的孙进程，等待退出会超时。
+<!-- cloudflare-only:end -->
+- `build` 还跑 Worker 服务端预算 `pnpm check:worker-budget`（`scripts/check-worker-budget.mjs`，只在 `full` 跑，全部 Worker 合计约 30 秒；自托管项目没有前置，只查 web 与 jobs）：
   用 `pnpm build` 的产物生成与上传相同的包（web 用 `dist/server/wrangler.json`，前置 front 用 `dist/front/wrangler.json`，jobs 用 `dist/index.js` 加 `--no-bundle`，
   都不从源码重新打包，构建缓存命中、没有插件生成文件的干净工作区也能跑），再用官方的 `wrangler check startup --worker`
   在执行机上的 workerd 里执行入口模块顶层代码并录 CPU 剖析（[命令说明](https://developers.cloudflare.com/workers/wrangler/commands/workers/#startup)，

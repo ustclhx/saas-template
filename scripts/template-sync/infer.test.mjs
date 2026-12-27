@@ -579,6 +579,41 @@ test('real generator roundtrip recovers Cloudflare and selfhost parameters', asy
   }
 })
 
+test('配置里没有 APP_URL 时从前置的域名推断，跳过占位域名', async (t) => {
+  const f = await fixture(t)
+  const routes = (...hosts) =>
+    `{"env":{"staging":{"routes":[{"pattern":"staging.acme.example"}]},"production":{"routes":${JSON.stringify(hosts.map((pattern) => ({ pattern })))}}}}\n`
+  const domain = async (front) => {
+    await files(f.project, {
+      'apps/web/wrangler.jsonc': '{"env":{"staging":{}}}\n',
+      'apps/web/wrangler.front.jsonc': front,
+      '.dev.vars.example': 'APP_URL=https://fallback.example\n',
+    })
+    git(f.project, 'add', '--all')
+    git(f.project, 'commit', '--quiet', '--amend', '--no-edit')
+    const { params, sources } = inferParams(f.project, git(f.project, 'rev-parse', 'HEAD'))
+    return [params.url ?? params.domain, sources.domain.split(':').at(-1)]
+  }
+  assert.deepEqual(await domain(routes('configure-production-domain.invalid', 'live.example')), [
+    'https://live.example',
+    'apps/web/wrangler.front.jsonc',
+  ])
+  // 注释里的地址与其他环境的域名都不算
+  assert.deepEqual(
+    await domain(
+      routes('live.example').replace(
+        '"production":{',
+        '"production":{ // "pattern": "comment.example"\n',
+      ),
+    ),
+    ['https://live.example', 'apps/web/wrangler.front.jsonc'],
+  )
+  assert.deepEqual(await domain(routes('configure-production-domain.invalid')), [
+    'https://fallback.example',
+    '.dev.vars.example',
+  ])
+})
+
 test('uses setup and example vars only as provenance-marked fallbacks', async (t) => {
   const f = await fixture(t)
   await rm(join(f.project, 'apps/web/wrangler.jsonc'))

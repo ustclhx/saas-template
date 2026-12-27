@@ -6,10 +6,10 @@
 // check-links-graph.mjs，这里补充需要额外请求的三项——Accept-Language 对比、公开页语言 Set-Cookie、默认语言前缀 301。
 //
 // 用法（先 `pnpm build`）：pnpm --filter @saas/web check:links [--mode report|enforce] [--json <文件>] [--limit <条数>]
-//   --base-url <地址>：检查已在运行的服务，不自己启动。
+//   --base-url <地址>：检查已在运行的服务，不自己启动（自托管项目没有前置 Worker，必须给地址）。
 //   --accept-language-samples <n>：除各语言首页外，抽样做 Accept-Language 对比的可索引页数（默认 3）。
 // report 只报告并以 0 退出；enforce 有失败项时以 1 退出。未传 --mode 时取 template config 的 seo.linking.mode。
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import { dirname, resolve } from 'node:path'
@@ -34,7 +34,6 @@ import {
   resolveLinkingConfig,
   sitemapLocations,
 } from './check-links-graph.mjs'
-import { startLocalSite } from './local-site.ts'
 
 const CONCURRENCY = 8
 const ACCEPT = 'text/html,*/*'
@@ -414,7 +413,12 @@ async function main() {
     throw new Error('--mode 只接受 report 或 enforce')
   const started = performance.now()
   const templateConfig = await loadTemplateConfig()
-  const site = values['base-url'] ? null : await startLocalSite({ appUrl: 'built' })
+  // 自托管项目没有前置 Worker 与 local-site.ts：先启动 Node 构建产物，再给出地址
+  if (!values['base-url'] && !existsSync(new URL('./local-site.ts', import.meta.url)))
+    throw new Error('本项目没有前置 Worker：先启动站点，再用 --base-url <地址> 指定要检查的地址')
+  const site = values['base-url']
+    ? null
+    : await (await import('./local-site.ts')).startLocalSite({ appUrl: 'built' })
   const baseUrl = values['base-url'] ?? site.url
   try {
     const { result, mode } = await checkLinks({
