@@ -31,6 +31,8 @@ export declare const GENERATED_FILES: {
   readonly webNodeServer: string
   readonly adminMcp: string
   readonly adminMcpNode: string
+  readonly signIn: string
+  readonly signInNode: string
   readonly styles: string
   readonly stylesNode: string
   readonly jobs: string

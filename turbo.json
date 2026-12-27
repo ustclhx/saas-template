@@ -33,6 +33,7 @@
         // 插件源码只经生成的注册文件进入构建，不在 apps 的默认输入内（docs/plugins.md）
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/**",
         "$TURBO_ROOT$/scripts/plugins/**",
         "!dist/**",
         "!.output/**",

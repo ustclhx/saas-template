@@ -114,6 +114,8 @@ const templateOnly = new Set([
   // 模板发版闸门（读 Nightly 与 Mac 的结果），衍生项目不发模板版本
   'scripts/ci/nightly-gate.mjs',
   'scripts/ci/nightly-gate.test.mjs',
+  // 插件地址检查只在模板仓库运行（scripts/check-plugin-paths.mjs），衍生项目用不到它的存量
+  'scripts/check-plugin-paths.baseline.json',
 ])
 const templateOnlyDirectories = [
   ['docs', 'runbooks', 'evidence'].join('/'),
