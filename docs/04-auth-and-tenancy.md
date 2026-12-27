@@ -28,9 +28,9 @@ Cloudflare 上，登录、注册、忘记密码页在构建期生成，由前置
 **「上次使用」与 `?error=`** 在页面脚本就绪后由浏览器读取（`features/auth/visitor-hints.ts`），与表单可用是同一时刻，之后不再变化；`?redirect=` 在点击登录时读取。第三方登录失败后的去处用 `signInErrorURL()`，保留语言、合格的目标与片段；魔法链接的失败去处会写进邮件，只带语言（`loginHref(getLocale())`），链接失效后要重新从原页面进入（`sign-in-outcome.test.ts` 检查）。
 
 自托管的这三页始终动态，凭据与人机验证的公开 key 从运行时环境读取：
-- 换成新的凭据或 key，改环境变量或密钥文件后重启即可，不用重新构建。
+- 换成新的凭据或 key：更新部署目录的 `.env` 或密钥文件，再按[只换配置或密钥](./runbooks/selfhost-deploy.md#只换配置或密钥版本不变)重新创建 web 与 jobs 容器，沿用现有镜像，不用重新构建。只执行 `docker compose restart` 不会读到 `.env` 的新值。
 - 显示哪些登录方式由 `template.config.ts` 的 `auth` 决定。启用了的第三方登录或人机验证缺凭据时，程序启动失败（日志 `node.web.start_failed` 列出缺的变量名），不会只是少一个按钮。
-- 关掉一种登录方式：改模板配置并重新构建镜像，同时去掉 `deploy/selfhost/compose.yaml` 里它的必填项。
+- 关掉一种登录方式：改模板配置并重新构建镜像，同时清掉 `deploy/selfhost/compose.yaml` 里它的环境变量、密钥挂载和密钥定义，见[步骤](./runbooks/selfhost-deploy.md#关掉一种登录方式或人机验证)。
 
 ### 插件
 | 插件 | 用途 |
