@@ -93,6 +93,20 @@ test('cross-environment fixture is clean before any change', () => {
   assert.deepEqual(checkEnvs('web', webFixture()), [])
 })
 
+test('web 与 jobs 的预发、生产都不能写同一个域名，大小写不同也算', () => {
+  for (const app of ['web', 'jobs']) {
+    const config = webFixture()
+    config.env.staging.routes = [{ pattern: 'staging.acme.example', custom_domain: true }]
+    config.env.production.routes = [{ pattern: 'acme.example', custom_domain: true }]
+    const before = checkEnvs(app, config)
+    config.env.production.routes.push({ pattern: 'Staging.acme.example', custom_domain: true })
+    assert.deepEqual(
+      checkEnvs(app, config).filter((problem) => !before.includes(problem)),
+      [`${app}: staging and production share route staging.acme.example`],
+    )
+  }
+})
+
 test('production drift, staging reuse and forbidden vars are reported', () => {
   const config = webFixture()
   const production = config.env.production
