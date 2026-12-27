@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { createSocket } from 'node:dgram'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -8,7 +7,7 @@ import { test } from 'node:test'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { submitIndexNow } from '../production/submit-indexnow.mjs'
 import { checkSiteIsolation, expectedFromWrangler } from './check-site-isolation.mjs'
-import { hasDnsRecord, waitHealthy } from './wait-healthy.mjs'
+import { waitHealthy } from './wait-healthy.mjs'
 
 async function mockHealth(t, handler) {
   const server = createServer(handler)
@@ -101,105 +100,6 @@ test('invalid response and hanging requests stay bounded and do not reveal respo
   assert.ok(requests >= 2)
   assert.deepEqual(JSON.parse(lines[0]), { status: 200, version: null })
   assert.ok(lines.slice(1).every((line) => line === '{"status":null,"version":null}'))
-})
-
-test('权威 DNS 明确回答不存在才算没有记录；有记录或问不到时交给正常请求', async (t) => {
-  // 本地权威服务器：只认识 bound.acme.example，其余回答不存在（NXDOMAIN）
-  const server = createSocket('udp4')
-  server.on('message', (query, { port, address }) => {
-    const known = query.includes(Buffer.from('\x05bound'))
-    const question = query.subarray(12, query.indexOf(0, 12) + 5)
-    const header = Buffer.from([
-      ...query.subarray(0, 2),
-      0x84,
-      known ? 0 : 3,
-      0,
-      1,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-    ])
-    header[7] = known ? 1 : 0
-    const answer = Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1])
-    server.send(Buffer.concat([header, question, known ? answer : Buffer.alloc(0)]), port, address)
-  })
-  await new Promise((resolve) => server.bind(0, '127.0.0.1', resolve))
-  t.after(() => server.close())
-  const zones = []
-  const lookup = {
-    resolveNs: async (zone) => {
-      zones.push(zone)
-      if (zone !== 'acme.example') throw Object.assign(new Error('no zone'), { code: 'ENODATA' })
-      return ['ns.dns.example']
-    },
-    resolve4: async () => [`127.0.0.1:${server.address().port}`],
-  }
-  assert.equal(await hasDnsRecord('bound.acme.example', lookup), true)
-  assert.equal(await hasDnsRecord('new.acme.example', lookup), false)
-  assert.equal(await hasDnsRecord('deep.new.acme.example', lookup), false)
-  assert.deepEqual(zones.slice(-2), ['new.acme.example', 'acme.example'])
-  assert.equal(await hasDnsRecord('new.other.example', lookup), true)
-  assert.equal(await hasDnsRecord('127.0.0.1', lookup), true)
-})
-
-test('首次绑定域名：DNS 与证书生效前的等待不占版本探活的时限，日志写明卡在哪一步', async () => {
-  const lines = []
-  let records = 0
-  let requests = 0
-  const started = performance.now()
-  const result = await waitHealthy('https://new.acme.example/api/health', 'new-sha', {
-    intervalMs: 20,
-    timeoutMs: 100,
-    bindingTimeoutMs: 5_000,
-    hasRecord: async () => ++records > 5,
-    fetch: async () => {
-      if (++requests <= 5)
-        throw new TypeError('fetch failed', {
-          cause: { code: 'ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE' },
-        })
-      const version = requests === 6 ? 'old-sha' : 'new-sha'
-      return new Response(JSON.stringify({ version, db: { status: 'up' } }))
-    },
-    write: (line) => lines.push(JSON.parse(line)),
-  })
-  assert.equal(result, 0)
-  assert.ok(performance.now() - started > 100, '等域名生效的时间不应算进版本探活时限')
-  // 权威 DNS 还没有记录时不发请求：系统 DNS 会把「不存在」缓存 30 分钟
-  assert.equal(records, 6)
-  assert.deepEqual(lines, [
-    ...Array(5).fill({ status: null, version: null, address: 'no-dns' }),
-    ...Array(5).fill({ status: null, version: null, address: 'no-certificate' }),
-    { status: 200, version: 'old-sha' },
-  ])
-})
-
-test('域名一直不生效时按绑定时限停下；其他连接错误仍按原时限停下', async () => {
-  const run = async (options) => {
-    const started = performance.now()
-    const result = await waitHealthy('https://new.acme.example/api/health', 'new-sha', {
-      intervalMs: 20,
-      timeoutMs: 60,
-      bindingTimeoutMs: 300,
-      hasRecord: async () => true,
-      write: () => {},
-      ...options,
-    })
-    assert.equal(result, 1)
-    return performance.now() - started
-  }
-  const [unbound, refused] = await Promise.all([
-    run({ hasRecord: async () => false }),
-    run({
-      fetch: async () => {
-        throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })
-      },
-    }),
-  ])
-  assert.ok(unbound >= 290, `绑定时限内应继续等，实际 ${unbound} ms`)
-  assert.ok(refused < 290, `连接被拒不该延长，实际 ${refused} ms`)
 })
 
 const SITE = 'https://own.example'

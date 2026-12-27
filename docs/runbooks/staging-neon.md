@@ -176,7 +176,7 @@ AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权�
 
 GitHub environment `staging` 需要 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、STAGING_MIGRATION_DATABASE_URL。先只读验证 token 归属与资源权限，再配置并核对名称。CI token 权限按当前 workflow 使用的资源确定；参考权限为 Workers Scripts 编辑，Workers KV / Queues / Hyperdrive / Account Settings 读取；Workflows API 使用 Workers Scripts 权限；以当前平台控制台与部署操作所需权限为准。token 从控制台 Copy 后经剪贴板 stdin 写 `gh secret set`，立即清空；迁移 URL 只从忽略文件 stdin 传入。用 `gh secret list --env staging` 仅核对名称。
 
-`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 迁移 → jobs → web（完整 SHA）→ 3 分钟版本探活（新绑定的自定义域名另有最多 15 分钟等 DNS 与证书生效，日志的 `address` 写明卡在哪一步）→ staging Chromium 冒烟。先把 workflow 的 `STAGING_URL` 与两个 Worker 的 `APP_URL` 改为本项目可访问 URL，核对所选功能的 secrets 与绑定。获准手动重发：
+`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 迁移 → jobs → web（完整 SHA）→ 3 分钟版本探活 → staging Chromium 冒烟。先把 workflow 的 `STAGING_URL` 与两个 Worker 的 `APP_URL` 改为本项目可访问 URL，核对所选功能的 secrets 与绑定。获准手动重发：
 
 ```sh
 gh workflow run deploy-staging.yml --ref main
@@ -192,16 +192,89 @@ jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jo
 <!-- template-only:start -->
 ### 预发固定域名
 
-预发地址是 `https://staging-app.ezarouter.cc`，由正常发布绑到 `web-staging`（`apps/web/wrangler.jsonc` 的 `env.staging.routes`）。迁移外部设置期间旧地址 `web-staging.saas-jobs.workers.dev` 继续可用（`workers_dev: true`）：能浏览、能收支付回调，但浏览器登录与注册会被来源校验拒绝。
+预发地址是 `https://staging-app.ezarouter.cc`，绑在 `web-staging` 上（`apps/web/wrangler.jsonc` 的 `env.staging.routes`）。迁移外部设置期间旧地址 `web-staging.saas-jobs.workers.dev` 继续可用（`workers_dev: true`）：能浏览、能收支付回调，但浏览器登录与注册会被来源校验拒绝。
 
-发布前后要做的外部设置（2026-12-28 核对官方文档）：
+按顺序做（命令与官方文档核对于 2026-12-28）：
 
-1. **发布前**：Google OAuth 客户端的「Authorized redirect URIs」**加上** `https://staging-app.ezarouter.cc/api/auth/callback/google`，旧的先保留。没加时新地址的 Google 登录报 `redirect_uri_mismatch`。
-2. **发布前**：把 `scripts/deploy/files-cors.json`（新旧地址都允许）应用到 `files-staging` 桶：`pnpm --filter @saas/web exec wrangler r2 bucket cors set files-staging --file ../../scripts/deploy/files-cors.json`。发布流水线不会自动应用，没应用时新地址上传会被浏览器拦下。
-3. **新地址健康后**：Stripe 测试环境已有端点改 `url`，不新建。[更新端点](https://docs.stripe.com/api/webhook_endpoints/update)支持改地址；签名密钥按端点生成、只有主动轮换才变（[Webhooks](https://docs.stripe.com/webhooks)）。
-4. **新地址健康后**：PayPal 沙箱 App 已有 Webhook 改 `/url`，不新建。[更新接口](https://developer.paypal.com/api/webhooks/v1/webhooks-update)支持替换地址；验签用 Webhook ID，文档没有明写 ID 不变，改完要核对仍与原来相同。
+1. **合并前**：Google OAuth 客户端的「Authorized redirect URIs」**加上** `https://staging-app.ezarouter.cc/api/auth/callback/google`，旧的先保留。没加时新地址的 Google 登录报 `redirect_uri_mismatch`。
+2. **合并前**：把 `scripts/deploy/files-cors.json`（新旧地址都允许）应用到 `files-staging` 桶：`pnpm --filter @saas/web exec wrangler r2 bucket cors set files-staging --file ../../scripts/deploy/files-cors.json`。发布流水线不会自动应用，没应用时新地址上传会被浏览器拦下。
+3. **合并前**：把域名绑到现有的 `web-staging`，并确认新地址健康，步骤见下。发布的版本探活只等 3 分钟，不够首次绑定时等 DNS 与证书。
+4. 合并并发布，在新地址登录、上传各一次。
+5. **发布正常后**：Stripe 测试环境已有端点改 `url`，不新建。[更新端点](https://docs.stripe.com/api/webhook_endpoints/update)支持改地址；签名密钥按端点生成、只有主动轮换才变（[Webhooks](https://docs.stripe.com/webhooks)）。
+6. **发布正常后**：PayPal 沙箱 App 已有 Webhook 改 `/url`，不新建。[更新接口](https://developer.paypal.com/api/webhooks/v1/webhooks-update)支持替换地址；验签用 Webhook ID，文档没有明写 ID 不变，改完要核对仍与原来相同。
 
-退回旧地址用一个撤销提交走正常发布，不要直接重发旧提交：旧提交的 `APP_URL` 与流水线的 `STAGING_URL` 不同，会停在站点隔离检查。
+#### 合并前绑定域名
+
+只加域名，不上传代码、不改变量和密钥。`cf` 1.2.0 没有绑定 Worker 域名的命令（`cf schema --list` 里没有 `/workers/domains`），所以只读核对用 `cf`，绑定用项目锁定的 wrangler 的 `triggers deploy`（wrangler 标为实验命令）。
+
+先核对没有人在用这个域名。两条都必须是 `[]`，否则停下查清用途：wrangler 在非交互终端里会直接覆盖同名 DNS 记录和别的 Worker 的绑定，不会询问。
+
+```sh
+cf dns records list --zone ezarouter.cc --name staging-app.ezarouter.cc
+cf workers list --per-page 100 | jq '[.[] | select(any(.references.domains[]?; .hostname == "staging-app.ezarouter.cc")) | .name]'
+```
+
+再绑定。临时配置只写名字、旧地址开关和域名；不要用 `apps/web` 的配置，它需要先构建。先跑带 `--dry-run` 的一条，它只检查配置，不检查线上冲突；通过后去掉 `--dry-run` 再跑一次。
+
+```sh
+dir=$(mktemp -d)
+cat > "$dir/wrangler.jsonc" <<'JSON'
+{
+  "name": "web-staging",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "routes": [{ "pattern": "staging-app.ezarouter.cc", "custom_domain": true }]
+}
+JSON
+pnpm --filter @saas/web exec wrangler triggers deploy -c "$dir/wrangler.jsonc" --dry-run
+pnpm --filter @saas/web exec wrangler triggers deploy -c "$dir/wrangler.jsonc"
+```
+
+核对归属，应只有 `web-staging`；再看新旧地址的健康接口，两边都要是 `db.status` 为 `up`、`version` 相同（此时还是旧版本，正常）：
+
+```sh
+cf workers get web-staging | jq '.references.domains'
+curl -fsS https://staging-app.ezarouter.cc/api/health
+curl -fsS https://web-staging.saas-jobs.workers.dev/api/health
+```
+
+绑定后先等几分钟再访问。DNS 记录与证书由 Cloudflare 自动建立（[自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）；记录建好之前查询过的网络，会把「不存在」记住最多 30 分钟。新地址健康后才合并。合并前新地址只用来看健康接口：`APP_URL` 还是旧地址，在新地址登录会被拒绝。
+
+之后每次发布都会带上同一个域名，已绑在 `web-staging` 上时不会重建 DNS 记录和证书，也不中断。依据是同账号另一个用同样方式发布的站点：绑定后又多次发布，DNS 记录与证书的建立时间仍是首次绑定那天（2026-12-28 只读核对）。官方文档没有明写这一点。
+
+#### 退回旧地址
+
+1. 提交一个撤销提交，把 `APP_URL`、`STAGING_URL` 与 `routes` 恢复成旧地址的配置，走正常发布。不要直接重发旧提交：旧提交的 `APP_URL` 与流水线的 `STAGING_URL` 不同，会停在站点隔离检查。
+2. 在旧地址登录一次，确认正常。
+3. 已经迁走的 Stripe、PayPal 端点把地址改回 `https://web-staging.saas-jobs.workers.dev/api/billing/webhooks/{stripe,paypal}`，仍是改原端点、不新建；各重发一次测试事件，确认返回 200，PayPal 再核对 Webhook ID 没变。
+4. Google 的旧回调地址和文件桶的双来源都保留，不用动。
+5. 新域名默认继续留着：配置里去掉 `routes` 不会解绑（wrangler 4.146.0 只在配置里有自定义域名时才更新绑定），它仍指向 `web-staging`，用来接收已发出邮件里的链接和进行中的媒体回调。此时在新地址登录会被拒绝，正常。
+
+确实要解绑时才做下面的事。先确认都满足：
+
+- Stripe、PayPal 端点都已改回旧地址。
+- 撤销发布已过去 7 天以上：邀请邮件的链接 7 天有效，媒体任务最长 2 小时。订阅邮件里的退订链接不过期，解绑后会失效；发过订阅邮件就继续留着域名。
+- 最近 7 天这个域名没有外部请求。用 [GraphQL 按域名统计](https://developers.cloudflare.com/analytics/graphql-api/tutorials/end-customer-analytics/)查，返回空数组才算没有；自己访问也会计入。各套餐都至少保留 31 天，单次能查多长以账号限制为准，报超出范围时分段查：
+
+```sh
+# CLOUDFLARE_API_TOKEN 需要该 Zone 的 Analytics Read；ZONE_ID 用 cf zones list 查
+jq -n --arg zone "$ZONE_ID" --arg from "<开始，如 2027-01-01T00:00:00Z>" --arg to "<结束>" '{
+  query: "query($zone: string, $filter: filter) { viewer { zones(filter: {zoneTag: $zone}) { httpRequestsAdaptiveGroups(limit: 100, filter: $filter) { count dimensions { clientRequestPath } } } } }",
+  variables: { zone: $zone, filter: { datetime_geq: $from, datetime_lt: $to, clientRequestHTTPHost: "staging-app.ezarouter.cc", requestSource: "eyeball" } }
+}' | curl -sS https://api.cloudflare.com/client/v4/graphql \
+  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' --data @-
+```
+
+`cf` 与 wrangler 都没有解绑命令，用[官方接口](https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/delete/)。先查出绑定编号，核对 `hostname` 与 `service` 都对，再删：
+
+```sh
+# CLOUDFLARE_API_TOKEN 需要 Workers Scripts Write
+api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains"
+curl -sS "$api?hostname=staging-app.ezarouter.cc" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | jq '.result[] | {id, hostname, service}'
+curl -sS -X DELETE "$api/<上一条的 id>" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+```
+
+解绑后证书不会自动删除，留着不影响使用。
 <!-- template-only:end -->
 
 ## 5. 空库重建与回滚
