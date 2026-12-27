@@ -110,7 +110,7 @@
   "env": {
     // 预发（只有模板与保留预发的项目有；新生成的项目不带）：认证使用独立 KV、限流命名空间和官方 Turnstile 测试 key。
     // staging 测试认证 secrets 已通过 wrangler secret bulk 配置；OAuth 使用 mock，真实联调前替换。
-    // 构建时用 CLOUDFLARE_ENV=staging 选择该环境（见 package.json 的 deploy:staging）。
+    // 构建时用 CLOUDFLARE_ENV=staging 选择该环境（见 .github/workflows/deploy-staging.yml）。
     "staging": {
       "name": "web-staging",
       "workers_dev": false,
@@ -130,7 +130,7 @@
         "AI_FAULT_INJECTION": "enabled",
         "PAYMENT_MODE": "test",
         "UI_PREVIEW": "true",
-        "APP_URL": "https://web-staging.saas-jobs.workers.dev",
+        "APP_URL": "https://staging-app.ezarouter.cc",
         "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
         "AI_GATEWAY_ACCOUNT_ID": "170a06d37ad50396b19943eb6b77a21d",
         "AI_GATEWAY_ID": "saas-staging",

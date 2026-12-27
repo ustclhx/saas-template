@@ -2,7 +2,7 @@
   "rules": [
     {
       "allowed": {
-        "origins": ["https://web-staging.saas-jobs.workers.dev"],
+        "origins": ["https://staging-app.ezarouter.cc"],
         "methods": ["PUT", "GET", "HEAD"],
         "headers": ["Content-Type", "If-None-Match"]
       },

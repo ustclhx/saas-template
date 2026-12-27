@@ -116,6 +116,7 @@ test('只有构建产物、没有源码与生成文件时也能测出体积与�
 
 test('前置从 @saas/config 根入口导入时超出 20 KiB，并列出 zod；模板自己的前置通过', {
   timeout: 120_000,
+  skip: 'front' in WORKERS ? false : '自托管项目没有前置 Worker',
 }, async (t) => {
   const { bundleFront } = await import('../apps/web/scripts/build-front.ts')
   const web = fileURLToPath(new URL('../apps/web/', import.meta.url))
@@ -239,6 +240,7 @@ test('上限文件：仓库内的值有效，写错形状时报出是哪个 Work
   const file = join(dir, 'budget.json')
   writeFileSync(file, JSON.stringify({ web: null, front: null, jobs: { gzipKiB: 100 } }))
   assert.throws(() => readBudgets(file), /jobs 应为 null/)
-  writeFileSync(file, JSON.stringify({ web: null, front: null, jobs: null }))
-  assert.deepEqual(readBudgets(file), { web: null, front: null, jobs: null })
+  const budgetless = Object.fromEntries(Object.keys(WORKERS).map((name) => [name, null]))
+  writeFileSync(file, JSON.stringify(budgetless))
+  assert.deepEqual(readBudgets(file), budgetless)
 })

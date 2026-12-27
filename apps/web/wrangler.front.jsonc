@@ -26,7 +26,7 @@
     ]
   },
   // services 与 version_metadata 不从顶层继承，各环境重复声明。
-  // 域名（routes）只写在这里；预发域名由 add-front-worker 任务 3.5 补上，在那之前预发不能切换。
+  // 域名（routes）只写在这里，主 Worker 与 jobs 的配置都不写。
   // 能写哪些字段由 scripts/production/check-front-worker.mjs 限定；项目钩子要用的密钥把名称写进 secrets.required。
   // MAIN 不写 entrypoint：调用具名入口会让主 Worker 的运行位置设置失效。
   "services": [{ "binding": "MAIN", "service": "web" }],
@@ -36,6 +36,7 @@
       "name": "web-front-staging",
       "workers_dev": false,
       "preview_urls": false,
+      "routes": [{ "pattern": "staging-app.ezarouter.cc", "custom_domain": true }],
       "services": [{ "binding": "MAIN", "service": "web-staging" }],
       "version_metadata": { "binding": "CF_VERSION_METADATA" }
     },

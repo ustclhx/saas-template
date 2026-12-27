@@ -4,7 +4,7 @@
 >
 > **仓库**：`ustclhx/saas-template`  
 > **本机 checkout**：`/Users/hxlee/workspace/saas-template`  
-> **Staging 前端**：https://web-staging.saas-jobs.workers.dev （首页/登录页可直接打开；工作区需登录）
+> **Staging 前端**：https://staging-app.ezarouter.cc （首页/登录页可直接打开；工作区需登录）
 
 ## 1. 背景与目标
 
@@ -119,7 +119,7 @@
 
 ### 4.1 Staging 基线
 
-- URL：https://web-staging.saas-jobs.workers.dev  
+- URL：https://staging-app.ezarouter.cc  
 - 首页、登录页可匿名打开；鉴权路由需登录。
 
 ### 4.2 域名与衍生站串扰（必须拦）
@@ -134,7 +134,7 @@
 | 分析脚本 | 注入了非本站 `site_id` / domain，或生产脚本进 staging |
 | `APP_URL` / canonical | 与当前环境 wrangler / 配置中的站点 URL 不一致 |
 
-**通过标准**：所有公开 SEO / 站点地图 / canonical / 分析 domain 均指向**当前环境自己的** `APP_URL`（staging 即 `https://web-staging.saas-jobs.workers.dev` 或其正式 staging 自定义域），不得出现其它衍生项目域名。
+**通过标准**：所有公开 SEO / 站点地图 / canonical / 分析 domain 均指向**当前环境自己的** `APP_URL`（staging 即 `https://staging-app.ezarouter.cc`），不得出现其它衍生项目域名。
 
 ### 4.3 建议自动化
 

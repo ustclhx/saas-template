@@ -13,9 +13,9 @@ breaking: true
 
 ## 概要
 
-MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，目的是让离服务器远的访客打开得更快。自托管不受影响，行为不变。
+MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，目的是让离服务器远的访客打开得更快。自托管仍是一个程序，不用切换；定价页的变化见下文。
 
-每个网站单独安排，执行前先列清单取得同意。「必须执行的动作」第 2–7 条只改代码和配置，不影响线上；第 1、8、9 条会动线上设置，第 10 条才切换。
+每个网站单独安排，执行前先列清单取得同意。「必须执行的动作」第 2–7、12–14 条只改代码和配置，不影响线上；第 1、8、9、11 条会动线上设置；第 10 条才切换，等其余各条都做完再做。
 
 - **前置 Worker**：很小，留在访客附近，是唯一对外的入口。首页、博客、法律页、定价页和登录、注册、忘记密码页等提前生成的页面由它直接返回，不用等主程序启动。
 - **主 Worker**：原来的整个程序，不再有公开地址，固定运行在数据库旁边。登录、工作台、账单这类要连续查好几次数据库的操作，不再每查一次就跨一次洋。
@@ -60,18 +60,18 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 ## 必须执行的动作
 
 1. 先准备好退路：确认线上正在运行的提交，已经把公开域名写在 `apps/web/wrangler.jsonc` 对应环境的 `routes` 里。域名是在控制台手工绑定、配置里没有的，先按旧结构补上并正常发布一次。没有这样一个版本，切换后就退不回去。（适用：target=cloudflare）
-2. 同步代码。项目还没有 `apps/web/src/front/project.ts` 时由同步工具交付一份空的；已经有自己写的，保留你的，不会被覆盖。〔待 3.5 合入后核对〕
-3. 把 `apps/web/src/server/project-gate.ts` 里的规则移到 `apps/web/src/front/project.ts`，然后删掉旧文件；旧文件还在时构建会停下，并写明怎么移。
+2. 同步代码。同步工具只自动搬一种写法：`apps/web/wrangler.jsonc` 的 `env.staging`、`env.production` 里，`routes` 每条都是 `{ "pattern": "<主机名>", "custom_domain": true }`。顶层的 `routes`、任何一层的 `route`、带路径或通配符的普通路由、另加的环境，以及你已有自己的 `wrangler.front.jsonc`，都会在改动任何文件之前一次列全并停下：按提示改好、提交，再重跑。自己加过 `AUTH_NEAR_DB` 绑定的，先在该环境写 `"placement": { "mode": "off" }`、保留绑定，提交后再同步。项目还没有 `apps/web/src/front/project.ts` 时由同步工具交付一份空的；已经有自己写的，保留你的，不会被覆盖。同步报告的「注意」会写明搬了哪些域名、哪个环境还缺域名，逐条看完再往下做。
+3. 把 `apps/web/src/server/project-gate.ts` 里的规则移到 `apps/web/src/front/project.ts`，然后删掉旧文件并提交。没改过的旧文件由同步工具删掉，这条可跳过；改过的会列为冲突「需人工迁移」，原文件不动。旧文件还在时构建会停下，并写明怎么移。
    - 跳转、按域名选预渲染目录、非本站语言返回 404：放进 `gateProjectRequest(request, env)`。第二个参数现在直接是 `env`，不再是 `{ env, envValid }`。
    - 爬虫访问上报、整站 noindex：放进 `finalizeResponse`，它能读到最终状态码，用 `context.waitUntil` 发送。
    - 这里拿不到数据库、会话和主 Worker 的密钥，只能做轻量判断；大小有上限，由 `pnpm check:worker-budget` 检查。（适用：target=cloudflare）
-4. 把公开域名从 `apps/web/wrangler.jsonc` 移到 `apps/web/wrangler.front.jsonc` 的同一环境：`routes` 整段剪切过去，值不变，保留 `custom_domain: true`；裸域、www 和其他自有域名一起移。主 Worker 各环境写 `"workers_dev": false`、`"preview_urls": false`，不留 `routes`。`APP_URL` 仍写在主 Worker 与 jobs，值不变。〔配置由同步工具自动搬多少，待 3.5 合入后核对〕（适用：target=cloudflare）
-5. 核对前置的名称和指向：`name` 不能与主 Worker 或 jobs 相同；`services` 里的 `MAIN` 指向同一环境的主 Worker，不加其他字段。主 Worker **保留原名**，改名会牵动智能体对话数据、密钥和任务流程。（适用：target=cloudflare）
+4. 核对公开域名已从 `apps/web/wrangler.jsonc` 移到 `apps/web/wrangler.front.jsonc` 的同一环境。同步工具会把各环境的 `routes` 连同注释整段搬过去，值不变，裸域、www 和其他自有域名一起搬。下面两种要自己动手：没有用同步工具的，自己剪切过去并保留 `custom_domain: true`；仍是 `.invalid` 占位域名的（原来的配置里没写域名），填上真实域名。主 Worker 各环境的 `"workers_dev"`、`"preview_urls"` 都是 `false`，不留 `routes`；同步工具会一律关掉，原来开着的写进报告，切换后原来的 `workers.dev` 地址不再可用。`APP_URL` 仍写在主 Worker 与 jobs：原来就用自有域名的不用改；预发原来只用 `workers.dev` 的，先定好预发自己的域名，再一起改四处并保持一致：前置 `env.staging` 的 `routes`、web 与 jobs 的 `env.staging` 里的 `APP_URL`、预发发布工作流里的地址，其余准备见「部署顺序」。（适用：target=cloudflare）
+5. 核对前置的名称和指向（同步工具已把 `MAIN` 改成你的主 Worker 名称，并带上 `account_id`）：`name` 不能与主 Worker 或 jobs 相同；`services` 里的 `MAIN` 指向同一环境的主 Worker，不加其他字段。主 Worker **保留原名**，改名会牵动智能体对话数据、密钥和任务流程。（适用：target=cloudflare）
 6. 填主 Worker 的运行位置。`apps/web/wrangler.jsonc` 每个环境写 `"placement": { "region": "<地区>" }`，值按数据库所在地从 `scripts/deploy/placement-regions.json` 取。表里没有你的数据库地区时，按 `docs/07-infrastructure.md` §0「主 Worker 的运行位置」实测后补一条，不要凭地区同名去猜。第一次切换先写 `{ "mode": "off" }`，见「部署顺序」。（适用：target=cloudflare）
 7. 自己加过 `AUTH_NEAR_DB` 绑定（把登录转到另一个 Worker）的，填了地区后删掉这个绑定，检查不允许两者并存；登录相关的业务修复照常保留。（适用：target=cloudflare）
 8. 钩子里用到密钥（如爬虫上报）的，把名称写进 `apps/web/wrangler.front.jsonc` 对应环境的 `"secrets": { "required": ["<名称>"] }`，并在 `apps/web` 目录运行 `pnpm exec wrangler secret put <名称> --config wrangler.front.jsonc --env production` 录入。登记了没录入，部署会失败。没用到密钥的跳过。（适用：target=cloudflare）
 9. 给发布用的 Cloudflare 令牌补权限：每个公开域名所在 Zone 的 Workers Routes **Write**，以及账号的 Hyperdrive Read；新增还没归任何 Worker 的域名时，再加 Zone Read 与 DNS Read。Workers Scripts Write 原来就有。只给 Workers Routes Read 也能通过发布前核对，却会在上传代码之后失败，所以换完要自己看一眼。（适用：target=cloudflare）
-10. 按「部署顺序」完成首次切换。（适用：target=cloudflare）
+10. 第 11–14 条也做完后，按「部署顺序」完成首次切换。（适用：target=cloudflare）
 11. 核对已启用的第三方登录。`template.config.ts` 的 `auth.oauth` 里每一项，主 Worker 上都要有对应的 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` 或 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`；在 `apps/web` 目录用 `pnpm exec wrangler secret list --env production` 看名称。新建项目或新环境先录入这些密钥，再用 `pnpm deploy:resources … --apply` 创建资源，顺序反了命令会停下、什么都不建。不用的登录方式从 `auth.oauth` 去掉。自己加过其他第三方登录的，在 `scripts/deploy/oauth-secrets.mjs` 和 `apps/web/src/features/auth/options.ts` 登记它需要的密钥名称。（适用：target=cloudflare）
 12. 登录、注册或忘记密码页有自己改动的，核对能不能所有访客共用一份。
    - **登录页按域名区分账户站点或显示不同内容的多站点项目**，先在 `apps/web/src/features/auth/auth-pages.project.ts` 写 `[]`，三个页面都保持原样；已经按站点分目录生成的，把全部完整路径写进去。
@@ -91,7 +91,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - `apps/web/wrangler.jsonc`：去掉 `routes`；各环境必须写 `workers_dev: false`、`preview_urls: false` 和 `placement`。
 - 新增 `apps/web/src/front/`，其中 `project.ts` 归项目所有。删除 `apps/web/src/server/project-gate.ts` 与 `staticFirst`。
 - 新增 `scripts/deploy/deploy-web.mjs`、`scripts/deploy/placement-regions.json`；`verify-activation.mjs` 改为核对三个 Worker。发布工作流不再单独运行 `wrangler deploy` 部署网站，自己改过工作流或写过部署脚本的要跟着换。
-- 不要再用 `apps/web` 的 `deploy:staging` 手动发布：它只部署主 Worker，不处理域名和前置。
+- 删除 `apps/web` 的 `deploy:staging`：它只部署主 Worker，不处理域名和前置。手动发布按 deploy-cloudflare 技能 §4 执行；jobs 的同名脚本保留。
 - `scripts/worker-budget.json` 新增 `front`：压缩后 20 KiB、本机启动 50 毫秒。项目钩子确实需要更多的，先去掉重依赖，再按实测调高并写明原因。
 - `/api/health` 新增 `front`（前置的版本；为 `null` 说明请求没有经过前置），响应头新增 `x-front-commit`。
 - 新增三个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/marketing/pricing-pages.project.ts`（提前生成哪几份定价页）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后两份写 `undefined` 时按启用的语言各生成一份，写 `[]` 时全部保持动态。
@@ -100,6 +100,12 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，维护者本地创建资源用的令牌要有 Workers Scripts Read。
 - 第三方登录被取消或失败后，回到同一语言的登录页，并记得原来要去的页面和页内位置；魔法链接失效后回到同一语言的登录页，要重新从原页面进入；注册与邀请的验证邮件打开后也保持原来的语言。
 - 根 `turbo.json` 的 `build` 把 `CLOUDFLARE_ENV` 与 `WRANGLER_DEPLOY_CONFIG` 计入缓存键：预发与正式的构建结果不再互相命中。应用自己的 `turbo.json` 给 `build` 写了 `env` 的，要保留 `$TURBO_EXTENDS$`。
+- 模板同步：首次同步到本版本时先搬域名再合并，之后的同步保留你在前置里写的名称、域名和主 Worker 指向。配置文件读不懂、写法不能自动搬或搬完核对不符时，会在改动任何文件之前停下；写入中途失败时停在同步分支、不还原任何文件，原分支不变，按打印的步骤恢复后重跑。推断基准版本时，域名改从前置配置读取。
+- 发版前的绑定变化检查把 `wrangler.front.jsonc` 一并算进去，并按环境分别比较。
+- 用已有项目再生成新项目时，Worker、队列、桶、KV、Hyperdrive 的名称与 ID、域名和统计归属都按新项目重建或留空，不会指向来源项目的线上资源。
+- 新生成的 Cloudflare 项目自带前置；正式域名填在 `wrangler.front.jsonc`，运行位置填在 `wrangler.jsonc`，两处都是占位值，不填就不能发布。
+- 新生成的自托管项目不带前置的源码、配置、用例和发布工作流。链接检查和关键样式核对（`apps/web/scripts/check-links.mjs`、`check-critical-css.mjs`）要自己给出网站地址，自动检查里不跑链接检查。
+- 自动检查的构建一项新增 `test:front`，只在完整检查时运行，见 `docs/ci.md`。
 - 生成器、模板同步与基准推断对新文件的处理。〔待 3.5 合入后补写〕
 
 ## 数据库变更
@@ -124,7 +130,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - 已有同名 DNS 记录时，流水线里的 wrangler 会**直接覆盖**它，而不是绑定失败，所以发布脚本查到就停。先弄清那条记录的用途再处理。控制台的行为不同：已有同名 CNAME 时不能创建（[官方说明](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)，2026-12-25 核对）。
 - 域名在 Cloudflare 的跳转规则里先被跳走的，前置接不到请求，发布会停下；处理办法见 `docs/07-infrastructure.md` §0。
 
-带预发的项目：先在预发做完全部步骤，再安排正式站。预发还在用 `workers.dev` 地址的，先给它定一个固定域名，绑到现有的预发主 Worker，改好 `APP_URL`、发布工作流里的地址、文件桶跨域、第三方登录和支付的测试回调，确认正常后再切换；切换后 `workers.dev` 地址不再可用。
+带预发的项目：先在预发做完全部步骤，再安排正式站。预发还在用 `workers.dev` 地址的，先给它定一个自有域名，绑到现有的预发主 Worker，改好 web 与 jobs 的 `APP_URL`、预发发布工作流里的地址、文件桶跨域、第三方登录和支付的测试回调，确认正常后再切换；切换后 `workers.dev` 地址不再可用。
 
 ## 验证
 

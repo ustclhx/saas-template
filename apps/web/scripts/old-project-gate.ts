@@ -13,5 +13,6 @@ export function assertNoOldProjectGate(file = OLD_GATE): void {
 - staticFirst 已取消，删掉即可：静态页由前置 Worker 返回，不受主 Worker 配置错误影响。确实要在某种情况下停掉静态页的，在 gateProjectRequest 里自己返回错误响应。
 - 整站 noindex：在 finalizeResponse 里返回 withResponseHeaders(response, { 'x-robots-tag': 'noindex' })（./response.ts）；由静态层直接返回的目录不经过钩子，在 apps/web/public/_headers 里只给还没有 X-Robots-Tag 的目录加一次 X-Robots-Tag: noindex（模板是 /assets/*），不要写进 /*，同名头会重复。
 - 需要最终状态码的上报（如爬虫访问）：移到 finalizeResponse，用 context.waitUntil 发送。
+- 没有前置 Worker 的自托管项目（apps/web/src/front 不存在）：这些规则在 Node 上从未执行过，确认不需要后直接删除旧文件。
 - 旧闸门若放在别的路径，同样要移到 apps/web/src/front/project.ts；本检查只认默认路径。`)
 }

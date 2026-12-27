@@ -170,7 +170,10 @@ if (isMain(import.meta.url)) {
   const read = (file: string) =>
     parseJsonc(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')) as Config
   const source = read('wrangler.jsonc')
-  const front = read('wrangler.front.jsonc')
+  // 自托管项目没有前置；Cloudflare 项目缺这份配置由 scripts/production/check-front-worker.mjs 报出
+  const front = existsSync(new URL('../wrangler.front.jsonc', import.meta.url))
+    ? read('wrangler.front.jsonc')
+    : undefined
   const { assets } = JSON.parse(readFileSync(built, 'utf8')) as { assets?: Assets }
   const files = readdirSync(client, { recursive: true, withFileTypes: true })
     .filter((entry) => !entry.isDirectory())
@@ -180,8 +183,12 @@ if (isMain(import.meta.url)) {
   const ignoreFile = join(client, '.assetsignore')
   const problems = [
     ...findConfigProblems(source),
-    ...findConfigProblems(front, 'wrangler.front.jsonc'),
-    ...findConfigMismatches(source, front),
+    ...(front
+      ? [
+          ...findConfigProblems(front, 'wrangler.front.jsonc'),
+          ...findConfigMismatches(source, front),
+        ]
+      : []),
     ...findRoutingProblems(assets).map((text) => `[本次构建的配置] ${text}`),
     ...(resolve(dirname(built), assets?.directory ?? '') === client
       ? []

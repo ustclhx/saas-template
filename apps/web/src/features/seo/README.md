@@ -66,10 +66,17 @@ APP_URL=https://example.com pnpm --filter @saas/web build
 pnpm --filter @saas/web test --project unit src/features/seo
 pnpm --filter @saas/web test:e2e seo.spec.ts
 pnpm --filter @saas/web build
+```
+
+<!-- cloudflare-only:start -->
+两个 Worker 的产物可以试打包，不会上传：
+
+```sh
 cd apps/web
 pnpm exec wrangler deploy --config dist/server/wrangler.json --dry-run --no-x-provision --outdir "$(mktemp -d)"
 pnpm exec wrangler deploy --config dist/front/wrangler.json --dry-run --no-x-provision --outdir "$(mktemp -d)"
 ```
+<!-- cloudflare-only:end -->
 
 离线单元测试解析 JSON-LD，检查 Organization、WebSite、BlogPosting、Product、Offer 的关键字段与套餐价格、货币。
 页面测试检查实际各语言路由的唯一标题/canonical、客户端导航、发布过滤以及 静态 PNG 格式和尺寸。

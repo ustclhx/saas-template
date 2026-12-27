@@ -97,7 +97,7 @@ export const routeList = (config) =>
     )
 
 /** 前置的路由只允许 { pattern, custom_domain: true }：普通路由、停用项与 Zone 选择项都不在发布前核对的范围内。 */
-const plainDomain = (route) =>
+export const plainDomain = (route) =>
   route?.custom_domain === true &&
   typeof route.pattern === 'string' &&
   Object.keys(route).length === 2

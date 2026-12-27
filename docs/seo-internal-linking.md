@@ -66,7 +66,7 @@ parent 成环时构建失败并给出页面地址；主词重复只警告。
 
 ## 3. 链接图检查
 
-`apps/web/scripts/check-links.mjs` 在本机启动生产构建产物的前置与主 Worker，从前置访问，以站点地图全部地址加各语言首页为种子按 HTTP 抓取，
+`apps/web/scripts/check-links.mjs` 在本机启动生产构建产物的前置与主 Worker 并从前置访问（自托管项目没有前置，先启动站点再用 `--base-url` 给地址），以站点地图全部地址加各语言首页为种子按 HTTP 抓取，
 只解析 `<a href>`（按钮、`onclick`、脚本跳转不计入）。站点地图就是可索引集合；回退页、带查询参数的地址、应用区与 noindex 页
 不是检查对象，也不能成为正文链接的目标（回退页除外：它的 canonical 指向可索引页）。
 
@@ -187,9 +187,11 @@ pnpm --filter @saas/web check:links --json test-results/evidence/links.json --li
 ```
 
 - 报告列出页面数、链接数、各规则命中数与每条规则最多 `--limit` 条明细（默认 20），以及耗时。
-- `--base-url <地址>` 检查已在运行的服务，不自己启动。
+- `--base-url <地址>` 检查已在运行的服务，不自己启动；自托管项目每次都要给。
 - `--accept-language-samples <n>` 设置除各语言首页外做 Accept-Language 对比的抽样页数（默认 3，`0` 只测语言首页）。
+<!-- cloudflare-only:start -->
 - CI 在 `build` job 的 `pnpm build` 之后运行（`docs/ci.md` §3），复用同一份生产构建产物，不需要数据库。
+<!-- cloudflare-only:end -->
 - 模板自身为 `enforce`。衍生项目未配置时为 `report`：同步后构建不失败，先按报告补 `pages.project.ts` 声明、修正孤岛与死链，
   报告的失败项清零后在 `template.config.ts` 设 `mode: 'enforce'`。
 - 语言首页按路由的实际前缀抓取（取 Paraglide 编译出的运行时 `localizeUrl`）：项目把 URL 前缀改成与语言 id 不同的写法
