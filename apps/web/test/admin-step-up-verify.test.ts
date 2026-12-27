@@ -301,11 +301,18 @@ describe('step-up rescue', () => {
       ok: false,
       error: 'STEP_UP_METHOD_UNAVAILABLE',
     })
-    runtimeRef.current = createRuntime({ BOOTSTRAP_ADMIN_EMAILS: admin.email })
-    expect(await call<Status>(getStepUpStatus, admin.context)).toMatchObject({
-      methods: ['totp', 'backup_code'],
-      rescueMode: false,
-    })
+    // 自托管的 Compose 没填时传空字符串，与没设置一样关闭
+    for (const off of [
+      { BOOTSTRAP_ADMIN_EMAILS: '', ADMIN_STEP_UP_RESCUE: '' },
+      { BOOTSTRAP_ADMIN_EMAILS: admin.email, ADMIN_STEP_UP_RESCUE: '' },
+      { BOOTSTRAP_ADMIN_EMAILS: admin.email },
+    ]) {
+      runtimeRef.current = createRuntime(off)
+      expect(await call<Status>(getStepUpStatus, admin.context)).toMatchObject({
+        methods: ['totp', 'backup_code'],
+        rescueMode: false,
+      })
+    }
     expect(
       await call<Result>(verifyStepUp, admin.context, { method: 'rescue', code: '123456' }),
     ).toMatchObject({ ok: false, error: 'STEP_UP_METHOD_UNAVAILABLE' })

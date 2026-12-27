@@ -240,5 +240,23 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(self.commands, [])
 
 
+class RuntimeRecordTest(unittest.TestCase):
+    def test_admin_list_and_rescue_switch_always_follow_current_env_file(self):
+        names = ['postgres', 'valkey', 'migrate', 'web', 'jobs']
+        config = {'name': 'isolated', 'networks': {}, 'services': {
+            name: {'image': name, 'user': '1000:1000', 'networks': {'data': None}} for name in names}}
+        values = 'APP_DOMAIN=app.example.com\nBOOTSTRAP_ADMIN_EMAILS=a@example.invalid\nADMIN_STEP_UP_RESCUE=1\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve()
+            (directory / '.env.example').write_text((Path(__file__).parent / '.env.example').read_text())
+            (directory / '.env').write_text(values)
+            (directory / '.env').chmod(0o600)
+            release = {'images': {name: name for name in names}, 'files': ['compose.yaml']}
+            with patch.object(deploy, 'run', lambda args, **_: values if '--environment' in args else json.dumps(config)):
+                compose = deploy.Compose(directory, directory, release, ['compose.yaml'], ['.env'])
+        # 回滚会用部署记录盖过 .env；这两项不进记录，已关闭的开关和已移出的邮箱才不会被带回来
+        self.assertEqual(compose.runtime, {'APP_DOMAIN': 'app.example.com'})
+
+
 if __name__ == '__main__':
     unittest.main()

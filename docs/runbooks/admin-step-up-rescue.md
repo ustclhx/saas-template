@@ -34,7 +34,7 @@
    pnpm exec wrangler secret put ADMIN_STEP_UP_RESCUE --env production   # 输入 1；带预发的项目 staging 另设
    ```
 
-   自托管：在 web 服务的环境变量中加入 `ADMIN_STEP_UP_RESCUE=1` 并重启 web。
+   自托管：在部署目录的 `.env` 写入 `ADMIN_STEP_UP_RESCUE=1` 并重新创建 web 容器。
    出处：[Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)（核对日期 2026-11-25）。
 
 2. 开关生效后，后台所有页面顶部显示红色救援警示条。名单内的管理员在验证弹窗中多出「救援验证码」，
@@ -53,7 +53,7 @@ pnpm exec wrangler secret delete ADMIN_STEP_UP_RESCUE --env production
 pnpm exec wrangler secret list --env production   # 确认列表中已无 ADMIN_STEP_UP_RESCUE
 ```
 
-自托管：从环境变量中删除该项并重启 web。在审计日志中按 `admin.step_up.verified` 筛选，
+自托管：从 `.env` 删除该项并重新创建 web 容器。在审计日志中按 `admin.step_up.verified` 筛选，
 核对开关开启期间的全部 `rescue` 验证都是预期的。
 
 ## 3. 邮箱也不可用：用引导名单提升新账号

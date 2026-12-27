@@ -1,17 +1,19 @@
+// e2e-target: local-only
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@playwright/test'
 import { loadEnv } from 'vite'
 import { paymentKeys } from '../../../../scripts/local-payment-env.mjs'
+import { refuseRemote } from '../local-only.ts'
 import { readLocalAdminCredentials } from './local-admin.ts'
 import base from './playwright.config.ts'
 
 // 只有显式选择这份配置才能产生本地账号/种子，不允许读取或覆盖 staging 连接。
-if (
-  !process.env.STAGING_ACCEPTANCE_LOCAL &&
-  (process.env.STAGING_URL || process.env.NEON_READONLY_URL)
-)
-  throw new Error('Unset remote target variables before selecting the local config')
+// STAGING_ACCEPTANCE_LOCAL 已设时，STAGING_URL 是本配置写入的本机地址（Playwright 子进程会再加载一次）。
+refuseRemote('Local acceptance', [
+  'PRODUCTION_URL',
+  ...(process.env.STAGING_ACCEPTANCE_LOCAL ? [] : ['STAGING_URL', 'NEON_READONLY_URL']),
+])
 const env = loadEnv('worktree', fileURLToPath(new URL('../../../../', import.meta.url)), '')
 const db = new URL(env.DATABASE_URL ?? 'http://missing')
 if (!['localhost', '127.0.0.1'].includes(db.hostname) || !db.pathname.startsWith('/saas_wt_'))

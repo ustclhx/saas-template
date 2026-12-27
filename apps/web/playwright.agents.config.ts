@@ -1,10 +1,12 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
+import { refuseRemote } from './e2e/local-only.ts'
 import { logTo, serverLogPath } from './e2e/server-log.ts'
 import base from './playwright.config.ts'
 
 const webServer = Array.isArray(base.webServer) ? base.webServer[0] : base.webServer
-if (process.env.STAGING_URL || process.env.PRODUCTION_URL || !webServer)
-  throw new Error('Agents e2e only supports the isolated local server')
+refuseRemote('Agents e2e')
+if (!webServer) throw new Error('Agents e2e only supports the isolated local server')
 
 export default defineConfig({
   ...base,

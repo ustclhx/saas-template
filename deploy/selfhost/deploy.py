@@ -74,6 +74,8 @@ class Compose:
                             'BACKUP_RETRY_SECONDS', 'BACKUP_ARCHIVE_TIMEOUT_SECONDS',
                             'BACKUP_DISK_RATE_LIMIT', 'BACKUP_NETWORK_RATE_LIMIT', 'S3_REGION'])
         public_keys.difference_update(image_env(release))
+        # 管理员名单与救援开关始终读当前 .env：随部署记录保存的话，回滚会把已关闭的救援开关、已移出的邮箱带回来。
+        public_keys.difference_update(['BOOTSTRAP_ADMIN_EMAILS', 'ADMIN_STEP_UP_RESCUE'])
         self.runtime = {key: value for line in rendered_env.splitlines() if '=' in line
                         for key, value in [line.split('=', 1)] if key in public_keys}
         profiles = set(next((line.split('=', 1)[1] for line in rendered_env.splitlines()

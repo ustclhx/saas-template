@@ -269,6 +269,17 @@ describe('Node runtime config', () => {
     expect(set.PVUV_SITES).toBe('a.example=site_a')
   })
 
+  it('Compose 传入空 BOOTSTRAP_ADMIN_EMAILS / ADMIN_STEP_UP_RESCUE 时照常启动，非空原样保留', () => {
+    const load = (env: Record<string, string>) =>
+      loadNodeEnv({ dotenvPath: false, env: { ...valid, ...env } })
+    const empty = load({ BOOTSTRAP_ADMIN_EMAILS: '', ADMIN_STEP_UP_RESCUE: '' })
+    expect(empty.BOOTSTRAP_ADMIN_EMAILS).toBeFalsy()
+    expect(empty.ADMIN_STEP_UP_RESCUE).toBeFalsy()
+    const set = load({ BOOTSTRAP_ADMIN_EMAILS: 'a@example.com', ADMIN_STEP_UP_RESCUE: '1' })
+    expect(set.BOOTSTRAP_ADMIN_EMAILS).toBe('a@example.com')
+    expect(set.ADMIN_STEP_UP_RESCUE).toBe('1')
+  })
+
   it('Compose 传入空 PAYMENT_MODE 时按未设置处理，线上报缺失且不默认 test', () => {
     const load = (env: Record<string, string>) =>
       loadNodeEnv({ dotenvPath: false, env: { ...valid, ...env } })

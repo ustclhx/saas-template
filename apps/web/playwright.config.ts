@@ -1,3 +1,4 @@
+// e2e-target: remote
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 import { loadEnv } from 'vite'

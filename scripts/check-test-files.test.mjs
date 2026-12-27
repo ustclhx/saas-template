@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { nodeTestFiles, unmatchedTestFiles } from './check-test-files.mjs'
+import { checkTestFiles, nodeTestFiles } from './check-test-files.mjs'
 
 const REPO = {
   'package.json': `{"scripts":{"check":"node --test scripts/a.test.mjs 'scripts/growth/**/*.test.mjs'"}}`,
@@ -41,9 +41,15 @@ export default defineConfig({ testDir: './e2e-live', testMatch: '**/*.spec.ts' }
 const projects = [{ name: 'acceptance', testMatch: 'acceptance.spec.ts' }]
 export default defineConfig({ testDir: '.', projects: projects })`,
 }
-const check = (extra) => {
+const results = (extra) => {
   const files = { ...REPO, ...extra }
-  return unmatchedTestFiles(Object.keys(files), (path) => files[path])
+  return checkTestFiles(Object.keys(files), (path) => files[path])
+}
+/** 只有确定没人运行的；用例里的配置都读得懂 */
+const check = (extra) => {
+  const { missing, unclear } = results(extra)
+  assert.deepEqual(unclear, [])
+  return missing
 }
 
 test('有配置运行的测试文件都不报', () => {
@@ -93,30 +99,156 @@ test('没有任何配置运行的测试文件逐个报出', () => {
   assert.deepEqual(check(orphans), Object.keys(orphans))
 })
 
-test('Playwright 配置里读不懂的写法按没有运行算', () => {
-  const file = 'apps/web/odd/a.spec.ts'
-  const orphan = (body, head = '') =>
-    check({
-      [file]: '',
-      'apps/web/odd/odd.config.ts': `import { defineConfig } from '@playwright/test'\n${head}\nexport default defineConfig({ ${body} })`,
-    })
-  assert.deepEqual(orphan(`testDir: '.'`), [])
-  assert.deepEqual(orphan(`testDir: '.', testIgnore: ['b.spec.ts']`), [])
-  for (const [body, head] of [
-    [`testDir: dir`],
-    ['testDir: `${root}/odd`'],
-    [`testDir`],
-    [`testDir: '.', testIgnore: ignored`],
-    [`testDir: '.', testIgnore: [...ignored, 'b.spec.ts']`],
-    [`testDir: '.', testMatch: matcher()`],
-    [`testDir: '.', projects: makeProjects()`],
-    [`testDir: '.', projects: [{ ...shared, name: 'x' }]`],
-    [`...shared, testDir: '.'`, `import shared from 'somewhere'`],
-    [`testDir: '.', ...(ci && { testMatch: 'b.spec.ts' })`],
-    // 沿用总目录时，按条件排除的也算排除
-    [`testDir: '.', testIgnore: [...(ci ? ['a.spec.ts'] : [])]`],
+const PLAYWRIGHT = `import { defineConfig } from '@playwright/test'\n`
+const ODD = 'apps/web/odd/odd.config.ts'
+/** apps/web/odd 里几个测试文件只靠 odd.config.ts 收集时的结论 */
+const odd = (tests, body, head = '', extra = {}) =>
+  results({
+    ...Object.fromEntries(tests.map((name) => [`apps/web/odd/${name}`, ''])),
+    [ODD]: `${PLAYWRIGHT}${head}\nexport default defineConfig({ ${body} })`,
+    ...extra,
+  })
+const files = (names) => names.map((name) => `apps/web/odd/${name}`)
+
+test('Playwright 配置里读不懂的写法报成判断不了，并指出是哪一处', () => {
+  for (const [body, what, head] of [
+    [`testDir: dir`, 'testDir'],
+    ['testDir: `${root}/odd`', 'testDir'],
+    [`testDir`, 'testDir'],
+    [`testDir: '.', testIgnore: ignored`, 'testIgnore'],
+    [`testDir: '.', testIgnore: [...ignored, 'b.spec.ts']`, 'testIgnore'],
+    [`testDir: '.', testMatch: matcher()`, 'testMatch'],
+    ['testDir: ".", testMatch: `${area}/*.spec.ts`', 'testMatch'],
+    [`testDir: '.', projects: makeProjects()`, 'projects 里的 makeProjects()'],
+    [`testDir: '.', projects`, 'projects 里的 projects'],
+    [
+      `testDir: '.', projects: [{ ...shared, name: 'x' }]`,
+      `projects 里的 { ...shared, name: 'x' }`,
+    ],
+    [
+      `testDir: '.', projects: LIST.map((p) => { return { ...p } })`,
+      'projects 里的 LIST.map((p) => { return { ...p } })',
+      `const LIST = [{ name: 'x' }]`,
+    ],
+    [
+      `testDir: '.', projects: load().map((p) => ({ ...p }))`,
+      'projects 里的 load().map((p) => ({ ...p }))',
+    ],
+    [`...shared, testDir: '.'`, '展开 ...shared', `import { shared } from 'somewhere'`],
+    [
+      `testDir: '.', ...(ci && { testMatch: 'b.spec.ts' })`,
+      `展开 ...(ci && { testMatch: 'b.spec.ts' })`,
+    ],
   ])
-    assert.deepEqual(orphan(body, head), [file], body)
+    assert.deepEqual(
+      odd(['a.spec.ts'], body, head),
+      { missing: [], unclear: [{ file: 'apps/web/odd/a.spec.ts', config: ODD, what }] },
+      body,
+    )
+})
+
+test('读不懂的配置管不到的测试仍算没有运行', () => {
+  const missing = (body) =>
+    assert.deepEqual(odd(['a.spec.ts'], body), { missing: files(['a.spec.ts']), unclear: [] }, body)
+  // 目录、排除已经写明对不上
+  missing(`testDir: './other', testMatch: matcher()`)
+  missing(`testDir: '.', testMatch: 'b.spec.ts', testIgnore: ignored`)
+  missing(`testDir: '.', testMatch: matcher(), testIgnore: 'a.spec.ts'`)
+  // 沿用总目录时，按条件排除的也算排除
+  missing(`testDir: '.', testIgnore: [...(ci ? ['a.spec.ts'] : [])]`)
+  // 别的包里的配置读不懂，与这里无关
+  assert.deepEqual(
+    results({
+      'packages/plain/x.config.ts': `${PLAYWRIGHT}export default defineConfig({ projects: make() })`,
+      'plugins/demo/lonely.spec.ts': '',
+    }).missing,
+    ['plugins/demo/lonely.spec.ts'],
+  )
+})
+
+test('projects 由 .map 生成、沿用或具名导入自另一份配置时照样读懂', () => {
+  const all = ['a.spec.ts', 'b.spec.ts', 'sub/c.spec.ts']
+  // [配置, 会收集的文件, 配置前面的代码, 其他文件]
+  for (const [body, collected, head, extra] of [
+    [
+      `testDir: '.', projects: LIST.map((p) => ({ ...p, use: { ...devices.x } }))`,
+      ['a.spec.ts', 'sub/c.spec.ts'],
+      `const LIST = [{ name: 'a', testMatch: 'a.spec.ts' }, { name: 'c', testDir: './sub' }] as const`,
+    ],
+    // 回调里写的键盖过元素里的
+    [
+      `testDir: '.', projects: LIST.map((p) => ({ ...p, testMatch: /b\\.spec\\.ts$/ }))`,
+      ['b.spec.ts'],
+      `const LIST: Project[] = [{ name: 'a', testMatch: 'a.spec.ts' }]`,
+    ],
+    // 只用元素里的名字、设备时，列表怎么来的不影响收集范围
+    [`testDir: '.', projects: load().map((name) => ({ name, use: { ...devices[name] } }))`, all],
+    [
+      `testDir: '.', projects: LIST.map(({ name, files: match }) => ({ name, testMatch: match }))`,
+      ['a.spec.ts', 'b.spec.ts'],
+      `const LIST = [{ name: 'x', files: ['a.spec.ts', 'b.spec.ts'] }]`,
+    ],
+    [
+      `testDir: '.', projects: LIST.map((p) => ({ name: p.name, testMatch: p.testMatch }))`,
+      ['b.spec.ts'],
+      `const LIST = [{ name: 'x', testMatch: 'b.spec.ts' }]`,
+    ],
+    [
+      "testDir: '.', projects: ['a', 'b'].map((area) => ({ name: area, testMatch: `${area}.spec.ts` }))",
+      ['a.spec.ts', 'b.spec.ts'],
+    ],
+    [
+      `testDir: '.', projects: [...LIST, ...(ci ? [{ testMatch: 'b.spec.ts' }] : [])]`,
+      ['a.spec.ts', 'b.spec.ts'],
+      `const LIST = [{ testMatch: 'a.spec.ts' }]`,
+    ],
+    [
+      `testDir: '.', projects: x ? y ? [{ testMatch: 'a.spec.ts' }] : [] : [{ testMatch: 'b.spec.ts' }]`,
+      ['a.spec.ts', 'b.spec.ts'],
+    ],
+  ])
+    assert.deepEqual(
+      odd(all, body, head, extra),
+      { missing: files(all.filter((name) => !collected.includes(name))), unclear: [] },
+      body,
+    )
+
+  // base 只用来取 projects：总目录、总匹配不跟着来，目录按最终这份配置的位置解析
+  const base = {
+    'apps/web/shared/base.ts': `${PLAYWRIGHT}
+export const smoke = [{ name: 'smoke', testMatch: 'b.spec.ts' }]
+export default defineConfig({ testDir: './nowhere', projects: [{ testDir: './sub' }, ...smoke] })`,
+  }
+  for (const [body, collected, head] of [
+    [
+      `projects: base.projects`,
+      ['b.spec.ts', 'sub/c.spec.ts'],
+      `import base from '../shared/base.ts'`,
+    ],
+    [
+      `projects: (base.projects ?? []).map((p) => ({ ...p, use: {} }))`,
+      ['b.spec.ts', 'sub/c.spec.ts'],
+      `const { default: base } = await import('../shared/base.ts')`,
+    ],
+    [
+      `projects: base.projects?.map((p) => ({ ...p, testMatch: 'a.spec.ts', testDir: '.' }))`,
+      ['a.spec.ts'],
+      `import base from '../shared/base.ts'`,
+    ],
+    [`projects: list`, ['b.spec.ts'], `import { smoke as list } from '../shared/base.ts'`],
+  ])
+    assert.deepEqual(
+      odd(all, body, head, base),
+      { missing: files(all.filter((name) => !collected.includes(name))), unclear: [] },
+      body,
+    )
+  // 沿用的那份自己读不懂时，说的是当前配置里的这一处
+  assert.deepEqual(
+    odd(['a.spec.ts'], `projects: base.projects`, `import base from '../shared/base.ts'`, {
+      'apps/web/shared/base.ts': `export default { projects: make() }`,
+    }).unclear,
+    [{ file: 'apps/web/odd/a.spec.ts', config: ODD, what: 'projects 里的 base.projects' }],
+  )
 })
 
 test('只有 node --test 的文件参数算运行', () => {

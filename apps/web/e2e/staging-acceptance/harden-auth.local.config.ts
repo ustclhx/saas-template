@@ -1,3 +1,4 @@
+// e2e-target: local-only
 import { defineConfig } from '@playwright/test'
 import { hardenProjects } from './harden-auth.config.ts'
 import local from './local.config.ts'
