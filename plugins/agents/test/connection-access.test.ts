@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkConversationAccess } from '../src/core/conversation.ts'
 import { AgentConversation } from '../src/worker/agent.ts'
+import { createAgentTurnDeps } from '../src/worker/deps.ts'
 
 // 核对空间成员资格的顺序与范围。SDK 换成替身：只保留连接、历史、确认状态与广播，
 // 收到的消息直接改写历史或确认状态，据此判断消息有没有交给 SDK。
 
 vi.mock('../src/core/conversation.ts', () => ({ checkConversationAccess: vi.fn() }))
-vi.mock('../src/worker/deps.ts', () => ({ createAgentTurnDeps: () => ({ db: {} }) }))
+vi.mock('../src/worker/deps.ts', () => ({ createAgentTurnDeps: vi.fn(() => ({ db: {} })) }))
 vi.mock('../src/worker/services.ts', () => ({ createToolServices: () => ({}) }))
 vi.mock('@sentry/cloudflare', () => ({ captureException: vi.fn() }))
 vi.mock('@cloudflare/ai-chat', () => ({
@@ -72,6 +73,7 @@ function instance(...connections: FakeConnection[]) {
 
 beforeEach(() => {
   check.mockReset()
+  vi.mocked(createAgentTurnDeps).mockClear()
 })
 
 const FAILURES = [
@@ -108,6 +110,8 @@ describe('收到的消息', () => {
     expect(agent.messages).toEqual([{ id: 'm1' }, { id: 'm2' }])
     expect(agent.approval).toBe('approved')
     expect(connection.closed).toBeUndefined()
+    // 每次新建数据库客户端都会多占一条连接，同一实例只能建一次
+    expect(createAgentTurnDeps).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -61,6 +61,51 @@ SSH使用 `BatchMode=yes`、`StrictHostKeyChecking=yes`；上传独立临时目�
 `COMPOSE_PROFILES=object-storage`）。外部代理加 `--compose-file compose.proxy.yaml`，详见
 [代理接入](selfhost-proxy.md)；附加env均0600，附加Compose必须属于校验后的bundle。
 
+## 只换配置或密钥（版本不变）
+
+先改部署目录的 `.env` 或 `secrets/` 里的文件，再用当前版本重新部署一次，沿用现有镜像，不用重新构建：
+
+```sh
+D=/srv/saas-selfhost
+SHA=<当前版本的完整 SHA>   # release-state/state.json 的 successful.sha
+"$D/releases/$SHA/deploy.sh" --local --dir "$D" --sha "$SHA" --bundle "$D/releases/$SHA"
+```
+
+原来部署时带的 `--compose-file`、`--env-file` 要照样带上。它会停下 web 与 jobs 再启动，期间短暂不可用。
+不要用 `--rollback` 指向当前版本来代替：回滚沿用上次成功部署时记录的公开配置，不读 `.env` 的新值。
+
+手工操作 Compose（本机或未用 `deploy.sh` 的环境）时，在 Compose 目录执行下面这条，两种改动都会生效；
+启动时用过的 `-f`、`--env-file` 同样要带上：
+
+```sh
+docker compose up -d --no-deps --force-recreate web jobs
+```
+
+不加 `--force-recreate` 时，两种改动的生效条件不同（Compose 2.40.3 实测，2026-12-28）：
+
+| 改了什么 | `docker compose restart` | `docker compose up -d` |
+|---|---|---|
+| `.env` 里的值 | **不生效**：环境变量在创建容器时写入，重启仍是旧值 | 生效：配置有变化，自动重新创建容器 |
+| `secrets/` 里的文件 | 生效：程序启动时读取文件 | **不生效**：只比较配置，不比较文件内容，容器原样运行 |
+
+- 只有 `compose.yaml` 里列出的变量才会进容器；`.env` 里多写的变量不起作用。
+- 本节只针对 web 与 jobs 读取的配置；数据库角色的密码改文件不会自动更换。
+
+出处：[docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/)、
+[docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/)（核对日期 2026-12-28）。
+
+### 关掉一种登录方式或人机验证
+
+这要发布新版本：改 `template.config.ts` 的 `auth`，同时在 `deploy/selfhost/compose.yaml` 里清掉它的三处内容，
+再构建并部署新版本。以 Google 登录为例：
+
+1. `x-app-env` 里的环境变量：`GOOGLE_CLIENT_ID` 与 `GOOGLE_CLIENT_SECRET_FILE`。
+2. `x-app-secrets` 里的密钥挂载：`google_client_secret`。
+3. 文件末尾 `secrets:` 里的同名定义。
+
+GitHub 登录与 Turnstile 同样处理。哪一处没清掉，以后删 `.env` 的值或密钥文件时 Compose 就会启动失败。
+新版本上线后再删 `.env` 里的值；密钥文件等确定不再回滚到旧版本时再删。
+
 ## 有界 health 门
 
 health成功必须HTTP200、status=ok、完整目标SHA、db/cache/queue/scheduler全部up、有效

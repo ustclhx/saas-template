@@ -34,7 +34,9 @@
    pnpm exec wrangler secret put ADMIN_STEP_UP_RESCUE --env production   # 输入 1；带预发的项目 staging 另设
    ```
 
-   自托管：在 web 服务的环境变量中加入 `ADMIN_STEP_UP_RESCUE=1` 并重启 web。
+   自托管：在部署目录的 `.env` 写入 `ADMIN_STEP_UP_RESCUE=1`，再按
+   [只换配置或密钥](selfhost-deploy.md#只换配置或密钥版本不变) 重新创建容器。只重启容器不会生效。
+   前提是这两个变量已传给 web，见下面「自托管：先把变量传给 web」。
    出处：[Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)（核对日期 2026-11-25）。
 
 2. 开关生效后，后台所有页面顶部显示红色救援警示条。名单内的管理员在验证弹窗中多出「救援验证码」，
@@ -42,6 +44,17 @@
 3. 每次救援验证都会：写审计 `admin.step_up.verified`（`meta.method = rescue`），并向运营通知渠道
    （Telegram / Discord / 通用 HTTPS webhook，见后台「运营通知」与 [运营通知渠道](operations-notifications.md)）发送一条 `admin.step_up.rescue` 通知。收到通知后确认是预期中的操作。
 4. 管理员完成需要的操作后，到「个人资料与安全」页重置两步验证（重新绑定验证器并保存新的备用码）。
+
+### 自托管：先把变量传给 web
+
+模板自带的 `deploy/selfhost/compose.yaml` 没有把 `ADMIN_STEP_UP_RESCUE` 和 `BOOTSTRAP_ADMIN_EMAILS` 传给 web，
+只写进 `.env` 不起作用。在它的 `services.web.environment` 加入下面两行，随新版本发布一次；
+`deploy.sh` 只接受发布包里的 Compose 文件，不能在服务器上临时改。建议上线前就加好，应急时只需改 `.env`：
+
+```yaml
+      BOOTSTRAP_ADMIN_EMAILS: ${BOOTSTRAP_ADMIN_EMAILS:-}
+      ADMIN_STEP_UP_RESCUE: ${ADMIN_STEP_UP_RESCUE:-}
+```
 
 ### 关闭救援开关（必须执行）
 
@@ -53,7 +66,10 @@ pnpm exec wrangler secret delete ADMIN_STEP_UP_RESCUE --env production
 pnpm exec wrangler secret list --env production   # 确认列表中已无 ADMIN_STEP_UP_RESCUE
 ```
 
-自托管：从环境变量中删除该项并重启 web。在审计日志中按 `admin.step_up.verified` 筛选，
+自托管：从 `.env` 删除 `ADMIN_STEP_UP_RESCUE`，再按[同一步骤](selfhost-deploy.md#只换配置或密钥版本不变)重新创建容器。
+只重启容器，开关仍然开着；完成后打开后台，确认红色警示条已消失。
+
+两种部署都要在审计日志中按 `admin.step_up.verified` 筛选，
 核对开关开启期间的全部 `rescue` 验证都是预期的。
 
 ## 3. 邮箱也不可用：用引导名单提升新账号
@@ -61,7 +77,7 @@ pnpm exec wrangler secret list --env production   # 确认列表中已无 ADMIN_
 沿用首次运行的管理员引导（`packages/auth/src/admin-bootstrap.ts`，只提升、不降权）：
 
 1. 用另一个能收信的邮箱注册并完成邮箱验证。
-2. 运维把该邮箱加入 `BOOTSTRAP_ADMIN_EMAILS`（Wrangler secret 或自托管环境变量）。
+2. 运维把该邮箱加入 `BOOTSTRAP_ADMIN_EMAILS`（Wrangler secret；自托管写入 `.env` 并重新创建容器，做法与前提同 §2）。
 3. 新账号下次登录即被提升为管理员（审计 `admin.user.bootstrap`）。新账号未开两步验证，可用邮箱验证码完成重新验证。
 4. 用新账号处理旧账号（如封禁旧账号），然后视需要把旧邮箱移出名单。
 

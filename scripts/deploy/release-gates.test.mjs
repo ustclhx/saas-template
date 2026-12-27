@@ -59,6 +59,16 @@ test('health waits through an old version, database downtime and non-200 before 
   )
 })
 
+// 下面几条走真实 HTTP，忙的机器上一次往返可能要几百毫秒：单次请求时限与轮询间隔分开给，
+// 用时只跟总时限比，下限留计时误差、上限留调度余量。
+const TIMEOUT_MS = 1_000
+const NULL_LINE = '{"status":null,"version":null}'
+function assertBounded(started, timeoutMs) {
+  const elapsed = performance.now() - started
+  assert.ok(elapsed >= timeoutMs - 50, `总时限 ${timeoutMs}，${elapsed} 毫秒就结束了`)
+  assert.ok(elapsed < timeoutMs + 3_000, `总时限 ${timeoutMs}，${elapsed} 毫秒才结束`)
+}
+
 test('wrong deployed version times out and emits only status and version', async (t) => {
   const url = await mockHealth(t, (_request, response) => {
     response.end(JSON.stringify({ version: OLD_SHA, db: { status: 'up' }, secret: 'private' }))
@@ -68,38 +78,54 @@ test('wrong deployed version times out and emits only status and version', async
   assert.equal(
     await waitHealthy(url, NEW_SHA, {
       intervalMs: 20,
-      timeoutMs: 100,
+      requestTimeoutMs: TIMEOUT_MS,
+      timeoutMs: TIMEOUT_MS,
       write: (line) => lines.push(line),
     }),
     1,
   )
-  assert.ok(performance.now() - started >= 90)
-  assert.ok(lines.length >= 2)
+  assertBounded(started, TIMEOUT_MS)
   assert.ok(lines.filter((line) => line === OLD_LINE).length >= 2)
   // 总时限附近的最后一轮可在取得响应前中止，同样只能记录两个允许字段。
-  assert.ok(lines.every((line) => line === OLD_LINE || line === '{"status":null,"version":null}'))
+  assert.ok(lines.every((line) => line === OLD_LINE || line === NULL_LINE))
 })
 
-test('invalid response and hanging requests stay bounded and do not reveal response or URL', async (t) => {
-  let requests = 0
-  const url = await mockHealth(t, (_request, response) => {
-    if (requests++ === 0) response.end('private invalid response body')
+for (const [name, { requestTimeoutMs, timeoutMs, minRequests }] of Object.entries({
+  // 单次请求时限远大于总时限：挂住的那次只能由总时限截断
+  'cut off by the total timeout': {
+    requestTimeoutMs: 30_000,
+    timeoutMs: TIMEOUT_MS,
+    minRequests: 2,
+  },
+  // 挂住的请求到单次时限就放弃并再试
+  'retried after the request timeout': {
+    requestTimeoutMs: 500,
+    timeoutMs: 2 * TIMEOUT_MS,
+    minRequests: 3,
+  },
+}))
+  test(`invalid response and hanging requests stay bounded and do not reveal response or URL: ${name}`, async (t) => {
+    let requests = 0
+    const url = await mockHealth(t, (_request, response) => {
+      if (requests++ === 0) response.end('private invalid response body')
+    })
+    const lines = []
+    const started = performance.now()
+    assert.equal(
+      await waitHealthy(url, NEW_SHA, {
+        intervalMs: 30,
+        requestTimeoutMs,
+        timeoutMs,
+        write: (line) => lines.push(line),
+      }),
+      1,
+    )
+    assertBounded(started, timeoutMs)
+    assert.ok(requests >= minRequests, `只请求了 ${requests} 次`)
+    assert.deepEqual(JSON.parse(lines[0]), { status: 200, version: null })
+    assert.ok(lines.length >= minRequests)
+    assert.ok(lines.slice(1).every((line) => line === NULL_LINE))
   })
-  const lines = []
-  const started = performance.now()
-  assert.equal(
-    await waitHealthy(url, NEW_SHA, {
-      intervalMs: 30,
-      timeoutMs: 130,
-      write: (line) => lines.push(line),
-    }),
-    1,
-  )
-  assert.ok(performance.now() - started < 500)
-  assert.ok(requests >= 2)
-  assert.deepEqual(JSON.parse(lines[0]), { status: 200, version: null })
-  assert.ok(lines.slice(1).every((line) => line === '{"status":null,"version":null}'))
-})
 
 const SITE = 'https://own.example'
 const page = (head) => `<!doctype html><html><head>${head}</head><body></body></html>`

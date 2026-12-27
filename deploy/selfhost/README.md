@@ -56,6 +56,9 @@ docker compose up -d
 docker compose ps -a
 ```
 
+之后改了 `.env` 或 `secrets/` 里的文件，执行 `docker compose up -d --no-deps --force-recreate web jobs` 才能都生效；
+只 `restart` 读不到 `.env` 的新值，见[只换配置或密钥](../../docs/runbooks/selfhost-deploy.md#只换配置或密钥版本不变)。
+
 Compose 没有 `build:`。示例 `.env` 设置 `COMPOSE_PROFILES=caddy`，所以普通 `up -d` 会启用代理。只有 Caddy 映射宿主 80/443；PG、Valkey、web 和 jobs 都没有 host ports。`postgres` healthy 后 migrate 依次执行：
 
 ```sh

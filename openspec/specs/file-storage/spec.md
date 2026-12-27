@@ -60,7 +60,7 @@
 Node 文件存储 SHALL 默认接入外部 S3 兼容服务，允许部署管理员配置 endpoint、region、bucket 和 path-style。预签名上传与下载 URL MUST 使用配置的访问端点，不得固定服务商域名。完整启用配置 MUST 在启动时校验，错误仅报告变量名；未配置存储时公开页面仍可运行，文件副作用前 MUST 明确拒绝。
 
 #### Scenario: 更换外部服务
-- **WHEN** 管理员将 R2 S3 API 配置替换为另一个有效 S3 兼容 endpoint、region、bucket 及 path-style 并重启
+- **WHEN** 管理员将 R2 S3 API 配置替换为另一个有效 S3 兼容 endpoint、region、bucket 及 path-style，并让应用以新配置重新启动（Compose 部署需重新创建容器）
 - **THEN** 上传、确认、下载和删除使用新存储，业务接口与租户授权不变，签名 URL 指向新端点
 
 #### Scenario: 未配置与不完整配置

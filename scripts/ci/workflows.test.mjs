@@ -528,6 +528,20 @@ function localActions(text) {
   return [...seen]
 }
 
+test('Nightly：手动运行可从其他分支跑测试，定时、推送、巡检与开问题单只在 main', () => {
+  const { jobs } = parse(workflow('nightly.yml'))
+  const anyBranch = ['e2e-full', 'e2e-multi-tenant', 'create-project-verify']
+  for (const [name, job] of Object.entries(jobs)) {
+    const manual =
+      /\(github\.event_name == 'workflow_dispatch' \|\| github\.ref == 'refs\/heads\/main'\) &&/
+    if (anyBranch.includes(name)) assert.match(job.if, manual, name)
+    else {
+      assert.match(job.if, /github\.ref == 'refs\/heads\/main' &&/, name)
+      assert.doesNotMatch(job.if, manual, name)
+    }
+  }
+})
+
 test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、模板开关与依赖清单', () => {
   const required = {
     'selfhost-features.yml': [
