@@ -125,71 +125,30 @@ function closing(mask, open) {
   return mask.length
 }
 
-/** 对象字面量（open 为 `{`）最外层的键与展开，值以 [start, end) 表示 */
+/**
+ * 对象字面量（open 为 `{`）最外层的写法。props 是 `键: 值` 的值范围 [start, end)，简写的值为空；
+ * spreads 是展开；odd 是其余写法（计算属性名、带引号的键、方法），可能盖住前面的键，读的人要当作读不懂。
+ */
 function objectEntries(mask, open) {
   const props = new Map()
   const spreads = []
+  const odd = []
   const end = closing(mask, open) - 1
-  let start = open + 1
-  for (let i = start; i <= end; i++) {
-    if (i < end && '([{'.includes(mask[i])) {
-      i = closing(mask, i) - 1
-      continue
-    }
-    if (i < end && mask[i] !== ',') continue
-    const entry = mask.slice(start, i)
-    const key = /^\s*(\w+)\s*(:?)/.exec(entry)
-    if (/^\s*\.\.\./.test(entry))
-      spreads.push({ text: entry.trim().slice(3).trim(), at: start, end: i })
-    // 简写 `testDir,` 与方法写法没有可读的值
-    else if (key) {
-      const stop = start + key[0].trimEnd().length
-      props.set(key[1], key[2] ? [stop, i] : [stop, stop])
-    }
-    start = i + 1
+  for (let from = open + 1; from < end; ) {
+    const comma = findTop(mask, [from, end], ',')
+    const stop = comma < 0 ? end : comma
+    const range = trimmed(mask, [from, stop])
+    const entry = mask.slice(...range)
+    const key = /^(\w+)\s*(?::|$)/.exec(entry)
+    if (entry.startsWith('...')) spreads.push([range[0] + 3, range[1]])
+    else if (key) props.set(key[1], [range[0] + key[0].length, range[1]])
+    else if (entry) odd.push(range)
+    from = stop + 1
   }
-  return { props, spreads }
+  return { props, spreads, odd }
 }
-
-const hasVariable = ({ value }) => typeof value === 'string' && value.includes('${')
 
 const PATTERN_KEYS = ['testDir', 'testMatch', 'testIgnore']
-const PATTERN_TEXT = new RegExp(`\\b(?:${PATTERN_KEYS.join('|')})\\b`)
-
-/**
- * testMatch / testIgnore 的值。conditional 是 `...(条件 ? [...] : [])` 里的模式；
- * unknown 表示除字符串、正则、数组与这种展开外还有别的写法（变量、函数调用等）。
- */
-function readPatterns({ mask, tokens }, [start, end]) {
-  let rest = mask.slice(start, end)
-  const spreads = []
-  for (let at = rest.indexOf('...('); at >= 0; at = rest.indexOf('...(')) {
-    const stop = closing(rest, at + 3)
-    spreads.push([start + at, start + stop])
-    rest = rest.slice(0, at) + ' '.repeat(stop - at) + rest.slice(stop)
-  }
-  const always = []
-  const conditional = []
-  for (const token of tokens) {
-    if (token.start < start || token.end > end) continue
-    // 模板字符串里的变量读不出值，留在 rest 里算读不懂
-    if (hasVariable(token)) continue
-    const inSpread = spreads.some(([from, to]) => token.start >= from && token.end <= to)
-    ;(inSpread ? conditional : always).push(token.value)
-    if (!inSpread)
-      rest =
-        rest.slice(0, token.start - start) +
-        ' '.repeat(token.end - token.start) +
-        rest.slice(token.end - start)
-  }
-  return {
-    always,
-    conditional,
-    unknown:
-      tokens.some((token) => token.start >= start && token.end <= end && hasVariable(token)) ||
-      (!rest.trim() ? always.length === 0 : /[^\s,[\]]/.test(rest)),
-  }
-}
 
 /** 去掉两端空白、成对的外层括号与结尾的 `as const` 后的范围 */
 function trimmed(mask, [start, end]) {
@@ -230,198 +189,161 @@ function branches(mask, [start, end]) {
   ]
 }
 
-/** 名字从哪个文件导入、原名是什么；默认导入的原名是 default */
-function importOf({ file, source: { mask, tokens } }, name) {
-  const at = (match) => {
-    const path = tokens.find((token) => token.start === match.index + match[0].length)?.value
-    return typeof path === 'string' ? posix.join(dirname(file), path) : ''
-  }
-  // import base from '…'，或 const { default: base } = await import('…')
-  const whole = new RegExp(
+/** 名字是哪个文件的默认导入：`import base from '…'` 或 `const { default: base } = await import('…')` */
+function defaultImport({ file, source: { mask, tokens } }, name) {
+  const found = new RegExp(
     `\\bimport\\s+${name}\\s*(?:,\\s*\\{[^}]*\\}\\s*)?from\\s+(?=['"])|\\bdefault:\\s*${name}\\s*\\}\\s*=\\s*await\\s+import\\(\\s*(?=['"])`,
   ).exec(mask)
-  if (whole) return { path: at(whole), exported: 'default' }
-  for (const match of mask.matchAll(/\bimport\s+(?:\w+\s*,\s*)?\{([^}]*)\}\s*from\s+(?=['"])/g))
-    for (const item of match[1].split(',')) {
-      const [, exported, local = exported] = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*$/.exec(item) ?? []
-      if (local === name) return { path: at(match), exported }
-    }
-  return null
+  const path = found && tokens.find(({ start }) => start === found.index + found[0].length)?.value
+  return typeof path === 'string' ? posix.join(dirname(file), path) : null
 }
 
 const snippet = ({ source }, [start, end]) =>
   source.text.slice(start, end).replace(/\s+/g, ' ').slice(0, 80)
 
+/** 整段是一个 `{…}`、`[…]` 或 `(…)` */
+const isWhole = (mask, [start, end], open) => mask[start] === open && closing(mask, start) === end
+
+/** `条件 && { trace: 'off' }`：对象里都是普通的键，且没有收集范围，展开它不影响结论 */
+function harmless({ mask }, range) {
+  const whole = trimmed(mask, range)
+  const and = findTop(mask, whole, '&&')
+  if (and < 0) return false
+  const value = trimmed(mask, [and + 2, whole[1]])
+  if (!isWhole(mask, value, '{')) return false
+  const { props, spreads, odd } = objectEntries(mask, value[0])
+  return (
+    spreads.length + odd.length === 0 &&
+    ![...PATTERN_KEYS, 'projects'].some((key) => props.has(key))
+  )
+}
+
 /**
- * 数组表达式的元素：数组字面量、数组常量（本文件或具名导入）、另一份配置的 `base.projects`、`.map(…)`、
- * 三元、`??`、`&&` 与展开。读不懂的写法把原文记进 unread。
- * 元素是 `{ ctx, range }`（一段表达式）或 `{ options }`（已经读出的 project）。
+ * projects 列表里的各项，只认能直接读出的写法：数组、本文件的数组常量、另一份配置的 `base.projects`、
+ * `列表.map((p) => ({ ...p, 键: 值 }))`，以及在它们之间选择的三元。其余一律把原文记进 unread，不推测。
+ * 每一项是 `{ range }`（一段表达式）或 `{ options }`（已经读出的 project）。
  */
 function readList(ctx, range, unread) {
   const { mask } = ctx.source
-  const [start, end] = trimmed(mask, range)
-  const text = mask.slice(start, end)
+  const [start, whole] = trimmed(mask, range)
+  const text = mask.slice(start, whole).replace(/\s*\?\?\s*\[\s*\]$/, '')
+  const end = start + text.length
   const both = branches(mask, [start, end])
   if (both) return both.flatMap((branch) => readList(ctx, branch, unread))
-  const nullish = findTop(mask, [start, end], '??')
-  if (nullish >= 0)
-    return [
-      ...readList(ctx, [start, nullish], unread),
-      ...readList(ctx, [nullish + 2, end], unread),
-    ]
-  const and = findTop(mask, [start, end], '&&')
-  if (and >= 0) return readList(ctx, [and + 2, end], unread)
 
-  if (mask[start] === '[' && closing(mask, start) === end) {
+  if (isWhole(mask, [start, end], '[')) {
     const items = []
     for (let from = start + 1; from < end - 1; ) {
       const comma = findTop(mask, [from, end - 1], ',')
       const stop = comma < 0 ? end - 1 : comma
       const item = trimmed(mask, [from, stop])
-      if (mask.startsWith('...', item[0]))
-        items.push(...readList(ctx, [item[0] + 3, item[1]], unread))
-      else if (item[0] < item[1]) items.push({ ctx, range: item })
+      const spread = [item[0] + 3, item[1]]
+      if (!mask.startsWith('...', item[0])) {
+        if (item[0] < item[1]) items.push({ range: item })
+      }
+      // 按条件加入的 project 不一定存在；在 projects 外层写三元的，两边都明确写了出来
+      else if (branches(mask, trimmed(mask, spread))) unread.push(snippet(ctx, item))
+      else items.push(...readList(ctx, spread, unread))
       from = stop + 1
     }
     return items
   }
 
-  if (/^\w+$/.test(text) && !ctx.names?.includes(text)) {
+  if (/^\w+$/.test(text)) {
     const constant = new RegExp(`\\bconst\\s+${text}\\b[^=]*=\\s*(?=\\[)`).exec(mask)
-    const next = { ...ctx, names: [...(ctx.names ?? []), text] }
-    if (constant) {
-      const from = constant.index + constant[0].length
-      return readList(next, [from, closing(mask, from)], unread)
-    }
-    const from = importOf(ctx, text)
-    if (from && from.exported !== 'default' && ctx.exists(from.path)) {
-      const source = maskSource(ctx.read(from.path))
-      const there = new RegExp(`\\bexport\\s+const\\s+${from.exported}\\b[^=]*=\\s*(?=\\[)`).exec(
-        source.mask,
-      )
-      if (there) {
-        const open = there.index + there[0].length
-        const other = { ...next, file: from.path, source }
-        return readList(other, [open, closing(source.mask, open)], unread)
-      }
-    }
+    const open = constant && constant.index + constant[0].length
+    // 数组后面还接着调用、取值或运算的，以及之后又被改动的，都不是眼前这个数组
+    if (
+      constant &&
+      /^(?:\s+as\s+const)?[ \t]*(?:;|$|\n\s*(?![\s.([?|&+`]))/.test(
+        mask.slice(closing(mask, open)),
+      ) &&
+      !new RegExp(`\\b${text}\\s*(?:\\[|\\??\\.(?!map\\b))`).test(mask.slice(open))
+    )
+      return readList(ctx, [open, closing(mask, open)], unread)
   }
 
   const base = /^(\w+)\??\.projects!?$/.exec(text)?.[1]
-  const from = base && importOf(ctx, base)
-  if (from?.exported === 'default') {
-    const config = playwrightConfig(from.path, ctx.read, ctx.exists, ctx.seen)
-    if (!config.broken && config.unread.length === 0)
-      return (config.projects ?? [{}]).map((options) => ({ options }))
+  const path = base && defaultImport(ctx, base)
+  if (path) {
+    const config = playwrightConfig(path, ctx.read, ctx.exists, ctx.seen)
+    if (!config.broken && config.projects && config.unread.length === 0)
+      return config.projects.map((options) => ({ options }))
   }
 
-  const map = findTop(mask, [start, end], '.map')
-  const list = mask[map - 1] === '?' ? map - 1 : map
-  const items = map < 0 ? null : readMap(ctx, [start, list], [map + 4, end])
+  const items = readMap(ctx, [start, end])
   if (items) return items
-  unread.push(snippet(ctx, [start, end]))
+  unread.push(snippet(ctx, [start, whole]))
   return []
 }
 
-/** `列表.map((p) => ({ …p, 键: 值 }))`：回调只写一个对象字面量时读得懂，否则返回 null */
-function readMap(ctx, list, call) {
+/** `列表.map((p) => ({ ...p, 键: 值 }))`：列表读得懂、回调只写一个对象字面量时返回各项，否则返回 null */
+function readMap(ctx, [start, end]) {
   const { mask } = ctx.source
-  const [from, to] = trimmed(mask, call)
-  const head = /^(?:\(\s*)?(\w+|\{[^{}]*\})\s*(?:,\s*\w+\s*)?\)?\s*=>\s*(?=\()/.exec(
-    mask.slice(from, to),
-  )
+  const map = findTop(mask, [start, end], '.map')
+  if (map < 0 || !isWhole(mask, [map + 4, end], '(')) return null
+  const call = trimmed(mask, [map + 4, end])
+  const head = /^(?:(\w+)|\(\s*(\w+)\s*\))\s*=>\s*(?=\()/.exec(mask.slice(...call))
   if (!head) return null
-  const body = trimmed(mask, [from + head[0].length, to])
-  if (mask[body[0]] !== '{' || closing(mask, body[0]) !== body[1]) return null
+  const body = trimmed(mask, [call[0] + head[0].length, call[1]])
+  if (!isWhole(mask, body, '{')) return null
   const entries = objectEntries(mask, body[0])
-  const whole = entries.spreads.filter(({ text }) => text === head[1])
-  if (entries.spreads.some((spread) => !whole.includes(spread) && !harmless(spread))) return null
+  const isItem = (range) => mask.slice(...range) === (head[1] ?? head[2])
+  const own = ownOptions(ctx, { ...entries, spreads: entries.spreads.filter((s) => !isItem(s)) })
+  const inherits = entries.spreads.find(isItem)
   // 写在 ...p 前面的键会被 p 里的同名键盖掉
-  if (whole.some(({ at }) => PATTERN_KEYS.some((key) => entries.props.get(key)?.[0] < at)))
-    return null
+  if (!own || (inherits && firstPattern(entries) < inherits[0])) return null
 
-  // 回调的参数（或解构出的名字）在某个元素里对应的表达式
-  const valueIn = (item) => (expression) => {
-    if (!item.range) return null
-    const { source } = item.ctx
-    if (expression === head[1]) return item
-    const key = head[1].startsWith('{')
-      ? (new RegExp(`[{,]\\s*(\\w+)\\s*:\\s*${expression}\\s*[,}]`).exec(head[1])?.[1] ??
-        (new RegExp(`[{,]\\s*${expression}\\s*[,}]`).test(head[1]) ? expression : null))
-      : new RegExp(`^${head[1]}\\.(\\w+)$`).exec(expression)?.[1]
-    const range =
-      key && source.mask[item.range[0]] === '{'
-        ? objectEntries(source.mask, item.range[0]).props.get(key)
-        : null
-    return range && range[0] < range[1] ? { ctx: item.ctx, range } : null
-  }
-
-  // 没有用到元素里的 testDir / testMatch / testIgnore 时，不必读懂列表
-  const same = ownOptions(ctx, entries.props)
-  if (whole.length === 0 && readable(same)) return [{ options: same }]
   const failed = []
-  const items = readList(ctx, list, failed)
+  const list = readList(ctx, [start, mask[map - 1] === '?' ? map - 1 : map], failed)
   if (failed.length > 0) return null
-  const options = items.map((item) => {
-    const inherited = whole.length > 0 ? projectOptions(item) : {}
-    return inherited && { ...inherited, ...ownOptions(ctx, entries.props, valueIn(item)) }
+  const options = list.map((item) => {
+    const from = inherits ? projectOptions(ctx, item) : {}
+    return from && { ...from, ...own }
   })
   return options.every(Boolean) ? options.map((value) => ({ options: value })) : null
 }
 
-const readable = (options) =>
-  options.dir !== null && !options.testMatch?.unknown && !options.testIgnore?.unknown
+/** 第一个收集范围的键写在哪里；没有写就是 Infinity */
+const firstPattern = ({ props }) =>
+  Math.min(...[...PATTERN_KEYS, 'projects'].map((key) => props.get(key)?.[0] ?? Infinity))
 
-/** `...(条件 && { trace: 'off' })` 这类不含收集范围的展开不影响结论 */
-const harmless = ({ text }) => text.startsWith('(') && !PATTERN_TEXT.test(text)
-
-/** 列表里的一个 project；不是对象字面量或带着读不懂的展开时返回 null */
-function projectOptions({ ctx, range, options }) {
+/** 列表里的一个 project；不是对象字面量，或带着读不懂的键与展开时返回 null */
+function projectOptions(ctx, { range, options }) {
   if (options) return options
   const { mask } = ctx.source
-  if (mask[range[0]] !== '{' || closing(mask, range[0]) !== range[1]) return null
-  const { props, spreads } = objectEntries(mask, range[0])
-  return spreads.every(harmless) ? ownOptions(ctx, props) : null
+  return isWhole(mask, range, '{') ? ownOptions(ctx, objectEntries(mask, range[0])) : null
 }
 
-/** 对象里写明的 testDir / testMatch / testIgnore；lookup 把 `.map` 回调里的参数换成元素里的值 */
-function ownOptions(ctx, props, lookup) {
+/** 对象里写明的 testDir / testMatch / testIgnore，值读不懂的记 null；对象本身读不懂时返回 null */
+function ownOptions(ctx, { props, spreads, odd }) {
+  if (odd.length > 0 || !spreads.every((range) => harmless(ctx.source, range))) return null
   const options = {}
-  for (const key of PATTERN_KEYS) {
-    const written = props.get(key)
-    if (!written) continue
-    let value = { ctx, range: trimmed(ctx.source.mask, written) }
-    // 简写 `testMatch,` 没有值，名字就是变量
-    const expression = ctx.source.mask.slice(...value.range) || key
-    if (/^\w+(?:\.\w+)?$/.test(expression)) value = lookup?.(expression) ?? value
-    let { source } = value.ctx
-    if (lookup)
-      source = {
-        ...source,
-        tokens: source.tokens.map((token) =>
-          hasVariable(token) ? { ...token, value: filled(token.value, lookup) } : token,
-        ),
-      }
-    if (key !== 'testDir') options[key] = readPatterns(source, value.range)
-    else {
-      const [start, end] = trimmed(source.mask, value.range)
-      const token = source.tokens.find((item) => item.start === start && item.end === end)
-      options.dir = token && !hasVariable(token) ? token.value : null
-    }
-  }
+  for (const key of PATTERN_KEYS)
+    if (props.has(key)) options[key] = readPatterns(ctx.source, props.get(key))
+  if (options.testDir)
+    options.testDir = typeof options.testDir === 'string' ? options.testDir : null
   return options
 }
 
-/** 模板字符串里的 `${p}`、`${p.key}` 换成元素里的字符串，换不了的原样留下 */
-const filled = (template, lookup) =>
-  template.replace(/\$\{\s*(\w+(?:\.\w+)?)\s*\}/g, (text, expression) => {
-    const found = lookup(expression)
-    const range = found && trimmed(found.ctx.source.mask, found.range)
-    const token =
-      range &&
-      found.ctx.source.tokens.find(({ start, end }) => start === range[0] && end === range[1])
-    return typeof token?.value === 'string' ? token.value : text
-  })
+/** 直接写出的字符串、正则或由它们组成的数组；变量、展开、拼接等一律返回 null */
+function readPatterns({ mask, tokens }, range) {
+  const [start, end] = trimmed(mask, range)
+  const literal = ([from, to]) => {
+    const token = tokens.find((item) => item.start === from && item.end === to)
+    return typeof token?.value === 'string' && token.value.includes('${') ? null : token?.value
+  }
+  if (!isWhole(mask, [start, end], '[')) return literal([start, end]) ?? null
+  const values = []
+  for (let from = start + 1; from < end - 1; ) {
+    const comma = findTop(mask, [from, end - 1], ',')
+    const stop = comma < 0 ? end - 1 : comma
+    const item = trimmed(mask, [from, stop])
+    if (item[0] < item[1]) values.push(literal(item))
+    from = stop + 1
+  }
+  return values.every(Boolean) ? values : null
+}
 
 const PLAYWRIGHT_DEFAULT_MATCH = '**/*.@(spec|test).?(c|m)[jt]s?(x)'
 
@@ -435,21 +357,27 @@ function playwrightConfig(file, read, exists, seen = []) {
   if (seen.includes(file) || !exists(file)) return broken(`沿用的 ${file}`)
   const ctx = { file, source: maskSource(read(file)), read, exists, seen: [...seen, file] }
   const { mask } = ctx.source
-  const start = /\bexport\s+default\s+(?:defineConfig\s*\(\s*)?(?=\{)/.exec(mask)
-  if (!start) return broken('export default')
-  const { props, spreads } = objectEntries(mask, start.index + start[0].length)
+  const start = /\bexport\s+default\s+(defineConfig\s*\(\s*)?(?=\{)/.exec(mask)
+  const open = start && start.index + start[0].length
+  // defineConfig 可以传多个对象，后面的盖过前面的
+  if (!start || (start[1] && !/^\s*,?\s*\)/.test(mask.slice(closing(mask, open)))))
+    return broken('export default')
+  const entries = objectEntries(mask, open)
 
-  let inherited = { options: { dir: '.' }, projects: null, unread: [] }
-  for (const spread of spreads) {
-    const from = /^\w+$/.test(spread.text) ? importOf(ctx, spread.text) : null
-    if (from?.exported === 'default') {
-      inherited = playwrightConfig(from.path, read, exists, ctx.seen)
-      if (inherited.broken) return inherited
-    } else if (!harmless(spread) || /\bprojects\b/.test(spread.text))
-      return broken(`展开 ${snippet(ctx, trimmed(mask, [spread.at, spread.end]))}`)
+  let inherited = { options: { testDir: '.' }, projects: null, unread: [] }
+  const shared = entries.spreads.filter((range) => !harmless(ctx.source, range))
+  for (const range of shared) {
+    const text = mask.slice(...range)
+    const from = /^\w+$/.test(text) && defaultImport(ctx, text)
+    // 沿用的配置要写在最前面：写在后面会盖掉前面的键
+    if (!from || shared.length > 1 || firstPattern(entries) < range[0])
+      return broken(`展开 ...${snippet(ctx, range)}`)
+    inherited = playwrightConfig(from, read, exists, ctx.seen)
+    if (inherited.broken) return inherited
   }
-  const options = { ...inherited.options, ...ownOptions(ctx, props) }
-  const range = props.get('projects')
+  if (entries.odd.length > 0) return broken(snippet(ctx, entries.odd[0]))
+  const options = { ...inherited.options, ...ownOptions(ctx, { ...entries, spreads: [] }) }
+  const range = entries.props.get('projects')
   if (!range) return { ...inherited, options }
 
   const unread = []
@@ -457,9 +385,9 @@ function playwrightConfig(file, read, exists, seen = []) {
   // 简写 `projects,` 没有值，名字就是变量
   const written = range[0] < range[1] ? range : [range[0] - 'projects'.length, range[0]]
   for (const item of readList(ctx, written, unread)) {
-    const project = projectOptions(item)
+    const project = projectOptions(ctx, item)
     if (project) projects.push(project)
-    else unread.push(snippet(item.ctx, item.range))
+    else unread.push(snippet(ctx, item.range))
   }
   return { options, projects, unread }
 }
@@ -475,20 +403,23 @@ function playwrightRuns(file, root, read, exists) {
   const runs = []
   const unclear = config.unread.map((text) => maybe(`projects 里的 ${text}`))
   for (const project of config.projects ?? [{}]) {
-    const run = { ...config.options, ...project }
-    const match = run.testMatch
-      ? [...run.testMatch.always, ...run.testMatch.conditional]
-      : [PLAYWRIGHT_DEFAULT_MATCH]
-    // 按环境排除的目录由自己写了 testDir 的 project 收集；沿用总目录的 project 按已排除算
-    const ignore = run.testIgnore
-      ? [...run.testIgnore.always, ...(project.dir ? [] : run.testIgnore.conditional)]
-      : []
-    const dir = run.dir === null ? null : posix.normalize(posix.join(dirname(file), run.dir))
-    const known = { ...(dir && { dir }), ...(!run.testMatch?.unknown && { match }), ignore }
-    if (dir === null) unclear.push(maybe('testDir', known))
-    if (run.testMatch?.unknown) unclear.push(maybe('testMatch', known))
-    if (run.testIgnore?.unknown) unclear.push(maybe('testIgnore', known))
-    if (dir !== null && !run.testIgnore?.unknown) runs.push({ dir, match, ignore })
+    const {
+      testDir,
+      testMatch = PLAYWRIGHT_DEFAULT_MATCH,
+      testIgnore = [],
+    } = {
+      ...config.options,
+      ...project,
+    }
+    // 读得懂的几项仍用来排除明显不归它的测试
+    const known = {
+      ...(testDir !== null && { dir: posix.normalize(posix.join(dirname(file), testDir)) }),
+      ...(testMatch !== null && { match: [testMatch].flat() }),
+      ignore: [testIgnore ?? []].flat(),
+    }
+    const unknown = Object.entries({ testDir, testMatch, testIgnore }).filter(([, v]) => v === null)
+    if (unknown.length === 0) runs.push(known)
+    else unclear.push(maybe(unknown.map(([key]) => key).join('、'), known))
   }
   return { runs, unclear }
 }
@@ -644,9 +575,9 @@ if (isMain(import.meta.url)) {
     console.error(
       [
         '改法：把上面指出的那一处换成能直接读出的写法，不必移动测试：',
-        '- testDir、testMatch、testIgnore 直接写字符串、正则或数组。',
-        '- 沿用别的配置写 `...base`，只要它的 projects 写 `base.projects`。',
-        '- projects 写数组、数组常量，或 `列表.map((p) => ({ ...p, 键: 值 }))`；函数生成的列表读不懂。',
+        '- testDir、testMatch、testIgnore 直接写字符串、正则或由它们组成的数组，不写变量、展开和条件；某个 project 要排除别的范围，就在它自己那里写 testIgnore。',
+        '- 沿用别的配置写 `...base`，放在最前面；只要它的 projects 写 `base.projects`。',
+        '- projects 写数组、数组常量，或 `列表.map((p) => ({ ...p, 键: 值 }))`；要按环境区分，就在整个 projects 外层写 `条件 ? [...] : [...]`。',
       ].join('\n'),
     )
   }

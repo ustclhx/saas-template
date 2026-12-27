@@ -696,10 +696,7 @@ export function playwrightWithoutStaging(text) {
     .replace(/^const stagingURL = process\.env\.STAGING_URL\n/m, '')
     .replace('const remoteURL = stagingURL || productionURL', 'const remoteURL = productionURL')
     .replace('，不能误伤 e2e/staging/smoke.spec.ts。', '。')
-    .replace(
-      "...(!stagingURL ? ['**/staging/**', '**/ai-chat-disconnect.spec.ts'] : []),",
-      "'**/ai-chat-disconnect.spec.ts',",
-    )
+    .replace("    '**/staging/**',\n", '')
     .replace(
       /projects: stagingURL\n\s*\? \[[\s\S]*?\]\n\s*: productionURL/,
       'projects: productionURL',

@@ -9,10 +9,10 @@ import { readLocalAdminCredentials } from './local-admin.ts'
 import base from './playwright.config.ts'
 
 // 只有显式选择这份配置才能产生本地账号/种子，不允许读取或覆盖 staging 连接。
-// STAGING_ACCEPTANCE_LOCAL 已设时，STAGING_URL 是本配置写入的本机地址（Playwright 子进程会再加载一次）。
+// STAGING_ACCEPTANCE_LOCAL 为 1 时，STAGING_URL 是本配置写入的本机地址（Playwright 子进程会再加载一次）。
 refuseRemote('Local acceptance', [
   'PRODUCTION_URL',
-  ...(process.env.STAGING_ACCEPTANCE_LOCAL ? [] : ['STAGING_URL', 'NEON_READONLY_URL']),
+  ...(process.env.STAGING_ACCEPTANCE_LOCAL === '1' ? [] : ['STAGING_URL', 'NEON_READONLY_URL']),
 ])
 const env = loadEnv('worktree', fileURLToPath(new URL('../../../../', import.meta.url)), '')
 const db = new URL(env.DATABASE_URL ?? 'http://missing')

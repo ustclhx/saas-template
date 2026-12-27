@@ -10,3 +10,10 @@ export function refuseRemote(
   if (set.length > 0)
     throw new Error(`${suite} must not run against this target; unset ${set.join(', ')} and retry`)
 }
+
+/** 本机验收的开发服务器：STAGING_URL 只能是本工作区自己的地址（由 Playwright 配置写入），直接从命令行启动时也一样 */
+export function requireLocalOrigin(suite: string, origin: string) {
+  refuseRemote(suite, ['PRODUCTION_URL'])
+  if (process.env.STAGING_URL && process.env.STAGING_URL !== origin)
+    throw new Error(`${suite} only runs against ${origin}; unset STAGING_URL and retry`)
+}

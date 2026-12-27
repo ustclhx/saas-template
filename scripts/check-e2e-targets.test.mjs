@@ -5,38 +5,42 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { e2eTargetProblems, loadConfig, playwrightConfigs } from './check-e2e-targets.mjs'
 
-const PLAYWRIGHT = `import { defineConfig } from '@playwright/test'\n`
-const refused = async (_file, variable) => `Error: Demo must not run; unset ${variable} and retry`
+const refused = async (_file, env) =>
+  `Error: Demo must not run; unset ${Object.keys(env)} and retry`
 const problems = (files, load = refused) =>
   e2eTargetProblems(Object.keys(files), (file) => files[file], load)
 
-test('按文件名、defineConfig 来源和逐层沿用找出全部配置，不把测试与 vitest 配置算进来', () => {
-  const files = {
-    'apps/web/playwright.config.ts': PLAYWRIGHT,
-    'apps/web/e2e/odd/run.ts': `import { defineConfig, devices } from '@playwright/test'\n`,
-    'apps/web/e2e/odd/child.config.ts': `import base from '../../playwright.config.ts'\nexport default base`,
-    'apps/web/e2e/odd/deep/leaf.config.ts': `const { default: base } = await import('../child.config.ts')\nexport default base`,
-    'apps/web/e2e/fixtures.ts': `import { expect } from '@playwright/test'\n`,
-    'apps/web/e2e/home.spec.ts': PLAYWRIGHT,
-    'apps/web/vitest.config.ts': `import { defineConfig } from 'vitest/config'\n`,
-  }
+test('apps/web 下的 *.config.ts 都要归类，不看内容怎么写；只放过列出的 vite 与 vitest 配置', async () => {
+  const configs = [
+    // 不写扩展名地沿用另一份配置，或导出带类型的普通对象，Playwright 同样接受
+    ['apps/web/e2e/odd/smoke.config.ts', `export { default } from '../../playwright.config'`],
+    ['apps/web/e2e/odd/typed.config.ts', `export default {} satisfies PlaywrightTestConfig`],
+    ['apps/web/playwright.config.ts', ''],
+  ]
+  const others = [
+    'apps/web/vite.config.ts',
+    'apps/web/vite.node.config.ts',
+    'apps/web/vitest.ai-node.config.ts',
+    'apps/web/test/node/vitest.config.ts',
+    'apps/web/src/server/template-config.ts',
+    'packages/db/drizzle.config.ts',
+  ]
+  const files = Object.fromEntries([...others.map((file) => [file, '']), ...configs])
   assert.deepEqual(
-    playwrightConfigs(Object.keys(files), (file) => files[file]),
-    [
-      'apps/web/e2e/odd/child.config.ts',
-      'apps/web/e2e/odd/deep/leaf.config.ts',
-      'apps/web/e2e/odd/run.ts',
-      'apps/web/playwright.config.ts',
-    ],
+    playwrightConfigs(Object.keys(files)),
+    configs.map(([file]) => file),
   )
+  const found = await problems(files)
+  assert.equal(found.length, 3)
+  for (const problem of found) assert.match(problem, /没有写明能连哪里/)
 })
 
 test('没归类、写错类别或写了两行的配置都报出，并给出三种写法', async () => {
   const found = await problems({
-    'a/playwright.none.config.ts': PLAYWRIGHT,
-    'a/playwright.typo.config.ts': `// e2e-target: locale-only\n${PLAYWRIGHT}`,
-    'a/playwright.twice.config.ts': `// e2e-target: remote\n// e2e-target: local-only\n${PLAYWRIGHT}`,
-    'a/playwright.ok.config.ts': `// e2e-target: remote\n${PLAYWRIGHT}`,
+    'apps/web/playwright.none.config.ts': '',
+    'apps/web/playwright.typo.config.ts': `// e2e-target: locale-only\n`,
+    'apps/web/playwright.twice.config.ts': `// e2e-target: remote\n// e2e-target: local-only\n`,
+    'apps/web/playwright.ok.config.ts': `// e2e-target: remote\n`,
   })
   assert.equal(found.length, 3)
   assert.match(found[0], /none\.config\.ts：没有写明能连哪里.*local-only.*staging-only.*remote/)
@@ -44,22 +48,24 @@ test('没归类、写错类别或写了两行的配置都报出，并给出三�
   assert.match(found.join('\n'), /twice\.config\.ts：e2e-target 只能写一行/)
 })
 
-test('只限本机的带两个变量各试一次，可连预发的只试正式站，可连远程的不试', async () => {
+test('只限本机的带两个变量各试一次；能连预发的还要试把正式站填进 STAGING_URL', async () => {
   const tried = []
   const files = {
-    'playwright.local.config.ts': `// e2e-target: local-only\n${PLAYWRIGHT}`,
-    'playwright.remote.config.ts': `// e2e-target: remote\n${PLAYWRIGHT}`,
-    'playwright.staging.config.ts': `// e2e-target: staging-only\n${PLAYWRIGHT}`,
+    'apps/web/playwright.local.config.ts': '// e2e-target: local-only\n',
+    'apps/web/playwright.remote.config.ts': '// e2e-target: remote\n',
+    'apps/web/playwright.staging.config.ts': '// e2e-target: staging-only\n',
   }
-  const load = (file, variable) => {
-    tried.push(`${file} ${variable}`)
-    return refused(file, variable)
+  const load = (file, env) => {
+    tried.push([file.split('.')[1], ...Object.entries(env).flat()].join(' '))
+    return refused(file, env)
   }
   assert.deepEqual(await problems(files, load), [])
   assert.deepEqual(tried.sort(), [
-    'playwright.local.config.ts PRODUCTION_URL',
-    'playwright.local.config.ts STAGING_URL',
-    'playwright.staging.config.ts PRODUCTION_URL',
+    'local PRODUCTION_URL https://example.invalid',
+    'local STAGING_URL https://example.invalid',
+    'remote STAGING_URL https://production.invalid',
+    'staging PRODUCTION_URL https://example.invalid',
+    'staging STAGING_URL https://production.invalid',
   ])
 })
 
@@ -69,17 +75,70 @@ test('真实加载：漏掉一个变量会报出；因别的原因加载失败�
   const refuse = (names) =>
     `for (const name of ${JSON.stringify(names)}) if (process.env[name]) throw new Error(\`Demo must not run; unset \${name} and retry\`)\n`
   const files = {
-    'playwright.both.config.ts': refuse(['STAGING_URL', 'PRODUCTION_URL']),
-    'playwright.leaky.config.ts': refuse(['STAGING_URL']),
-    'playwright.broken.config.ts': `import './missing.ts'\n`,
+    'apps/web/playwright.both.config.ts': refuse(['STAGING_URL', 'PRODUCTION_URL']),
+    'apps/web/playwright.leaky.config.ts': refuse(['STAGING_URL']),
+    'apps/web/playwright.broken.config.ts': `import './missing.ts'\n`,
   }
   for (const [file, body] of Object.entries(files)) {
     files[file] = `// e2e-target: local-only\n${body}export default {}\n`
     mkdirSync(dirname(join(root, file)), { recursive: true })
     writeFileSync(join(root, file), files[file])
   }
-  const found = await problems(files, (file, variable) => loadConfig(root, file, variable))
+  const found = await problems(files, (file, env) => loadConfig(root, file, env))
   assert.equal(found.length, 3)
   for (const problem of found.slice(0, 2)) assert.match(problem, /broken\.config\.ts：.*报了别的错/)
-  assert.match(found[2], /leaky\.config\.ts：标为 local-only，设了 PRODUCTION_URL 却照常加载/)
+  assert.match(found[2], /leaky\.config\.ts：标为 local-only，PRODUCTION_URL 设成 \S+ 却照常加载/)
+})
+
+const guard = new URL('../apps/web/e2e/refuse-production.ts', import.meta.url).href
+
+test('正式环境域名从 routes 与 APP_URL 读出，两份配置各写一半也认得', async () => {
+  const { productionHosts } = await import(guard)
+  assert.deepEqual(
+    productionHosts([
+      `{ // 注释
+        "vars": { "APP_URL": "http://localhost:3000" },
+        "env": {
+          "staging": { "vars": { "APP_URL": "https://staging.acme.test" } },
+          "production": { "vars": { "APP_URL": "https://App.acme.test:443/" } },
+        } }`,
+      `{ "env": { "production": { "routes": [
+        { "pattern": "www.acme.test", "custom_domain": true }, "acme.test/*"
+      ] } } }`,
+      '{}',
+    ]),
+    ['app.acme.test', 'www.acme.test', 'acme.test'],
+  )
+})
+
+test('STAGING_URL 是正式站或两个变量同时设置时拒绝，写法不同也认得', async (t) => {
+  const { refuseProductionAsStaging } = await import(guard)
+  const before = { ...process.env }
+  t.after(() => {
+    process.env = before
+  })
+  const refuses = (STAGING_URL, PRODUCTION_URL = '') => {
+    Object.assign(process.env, { STAGING_URL, PRODUCTION_URL })
+    try {
+      refuseProductionAsStaging('Demo')
+      return ''
+    } catch (error) {
+      return error.message
+    }
+  }
+  assert.equal(refuses(''), '')
+  assert.equal(refuses('', 'https://production.invalid'), '')
+  assert.equal(refuses('https://example.invalid'), '')
+  assert.equal(refuses('http://localhost:3000'), '')
+  for (const address of [
+    'https://production.invalid',
+    'http://PRODUCTION.invalid:8080/en?x=1',
+    'https://production.invalid./',
+    'production.invalid',
+  ])
+    assert.match(refuses(address), /points to production; unset STAGING_URL/, address)
+  assert.match(
+    refuses('https://example.invalid', 'https://example.invalid'),
+    /unset STAGING_URL or PRODUCTION_URL/,
+  )
 })

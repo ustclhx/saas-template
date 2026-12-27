@@ -10,7 +10,7 @@ import { refuseRemote } from '../local-only.ts'
 import { readLocalAdminCredentials } from './local-admin.ts'
 
 // 在导入证据 helper 前设置本地标记；不加载根 dotenv 或远程验收凭据。
-// STAGING_ACCEPTANCE_LOCAL 已设时，STAGING_URL 是本配置写入的本机地址，下面再核对端口。
+// STAGING_ACCEPTANCE_LOCAL 为 1 时，STAGING_URL 是本配置写入的本机地址，下面再核对端口。
 refuseRemote('Local fault acceptance', [
   'PRODUCTION_URL',
   ...(process.env.STAGING_ACCEPTANCE_LOCAL === '1' ? [] : ['STAGING_URL', 'NEON_READONLY_URL']),

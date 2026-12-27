@@ -35,6 +35,21 @@ def run(args, *, env=None, cwd=None, timeout=180, input=None):
         raise DeploymentError('command unavailable or timed out; raw output withheld') from error
 
 
+# 管理员名单与救援开关始终读当前 .env，不进部署记录：回滚会用记录盖过 .env，
+# 随记录保存就会把已关闭的救援开关、已移出的邮箱带回来。
+CURRENT_ENV_ONLY = ('BOOTSTRAP_ADMIN_EMAILS', 'ADMIN_STEP_UP_RESCUE')
+
+
+def read_state(path):
+    state = json.loads(path.read_text()) if path.exists() else {}
+    # 旧部署记录里可能已有这两项；读取时去掉，之后写回的记录也就不再保留。
+    for name in ['successful', 'previous', 'attempted']:
+        runtime = (state.get(name) or {}).get('runtime') or {}
+        for key in CURRENT_ENV_ONLY:
+            runtime.pop(key, None)
+    return state
+
+
 def atomic_json(path, value):
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, indent=2) + '\n')
@@ -74,8 +89,7 @@ class Compose:
                             'BACKUP_RETRY_SECONDS', 'BACKUP_ARCHIVE_TIMEOUT_SECONDS',
                             'BACKUP_DISK_RATE_LIMIT', 'BACKUP_NETWORK_RATE_LIMIT', 'S3_REGION'])
         public_keys.difference_update(image_env(release))
-        # 管理员名单与救援开关始终读当前 .env：随部署记录保存的话，回滚会把已关闭的救援开关、已移出的邮箱带回来。
-        public_keys.difference_update(['BOOTSTRAP_ADMIN_EMAILS', 'ADMIN_STEP_UP_RESCUE'])
+        public_keys.difference_update(CURRENT_ENV_ONLY)
         self.runtime = {key: value for line in rendered_env.splitlines() if '=' in line
                         for key, value in [line.split('=', 1)] if key in public_keys}
         profiles = set(next((line.split('=', 1)[1] for line in rendered_env.splitlines()
@@ -168,7 +182,7 @@ def local(args):
     state_file = directory / 'release-state/state.json'
     with (directory / 'release-state/deploy.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        state = json.loads(state_file.read_text()) if state_file.exists() else {}
+        state = read_state(state_file)
         target = args.rollback or args.sha
         if not SHA.fullmatch(target or ''):
             raise DeploymentError('full lowercase 40-character SHA required')

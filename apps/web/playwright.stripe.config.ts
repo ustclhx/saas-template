@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 import { loadEnv } from 'vite'
 import { refuseRemote } from './e2e/local-only.ts'
+import { refuseProductionAsStaging } from './e2e/refuse-production.ts'
 import { logTo, serverLogPath } from './e2e/server-log.ts'
 import { liveTarget, stagingUrl } from './e2e-live/live-env.ts'
 
@@ -16,6 +17,7 @@ import { liveTarget, stagingUrl } from './e2e-live/live-env.ts'
 //   STAGING_URL=https://web-staging.saas-jobs.workers.dev pnpm --filter @saas/web exec playwright test -c playwright.stripe.config.ts
 // 真实支付流程不对正式站跑；预发只经 STAGING_URL 指定。
 refuseRemote('Stripe e2e', ['PRODUCTION_URL'])
+refuseProductionAsStaging('Stripe e2e')
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const worktreeEnv = loadEnv('worktree', repoRoot, '')
 const webPort = Number(worktreeEnv.WEB_PORT ?? 3000)

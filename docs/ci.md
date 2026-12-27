@@ -139,8 +139,10 @@
 
 配置文件都在 `apps/web/`。默认配置 `playwright.config.ts` 的 `testIgnore` 排除下表其他配置负责的用例；
 新增独立配置时同步本表，并写明它在 PR CI、nightly 还是按需运行。
-每份 Playwright 配置（含 `e2e/staging-acceptance/`）开头写一行 `// e2e-target: local-only|staging-only|remote`，
-不能连的站点用 `e2e/local-only.ts` 的 `refuseRemote()` 拒绝；由 `scripts/check-e2e-targets.mjs`（`pnpm check`）逐份试加载守着。
+`apps/web` 下除 `vite*`、`vitest*` 外的每份 `*.config.ts` 开头写一行 `// e2e-target: local-only|staging-only|remote`，
+不能连的站点用 `e2e/local-only.ts` 的 `refuseRemote()` 拒绝；能连线上的再调用 `e2e/refuse-production.ts`，
+带预发的项目用它拒绝把正式站填进 `STAGING_URL`。由 `scripts/check-e2e-targets.mjs`（`pnpm check`）逐份试加载守着。
+收集范围（`testDir`、`testMatch`、`testIgnore`、`projects`）直接写明，`scripts/check-test-files.mjs` 读不懂时不通过。
 
 | 配置 | PR CI | nightly | 其他 |
 | --- | --- | --- | --- |

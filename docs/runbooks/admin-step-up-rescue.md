@@ -35,6 +35,7 @@
    ```
 
    自托管：在部署目录的 `.env` 写入 `ADMIN_STEP_UP_RESCUE=1` 并重新创建 web 容器。
+   回滚到更早的、还不会把 `ADMIN_STEP_UP_RESCUE` 与 `BOOTSTRAP_ADMIN_EMAILS` 传给 web 的发布包后，这两项都不生效。
    出处：[Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)（核对日期 2026-11-25）。
 
 2. 开关生效后，后台所有页面顶部显示红色救援警示条。名单内的管理员在验证弹窗中多出「救援验证码」，
