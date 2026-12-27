@@ -297,7 +297,7 @@ test('发布门禁命令：数据库不可达或没给连接串时停下，不�
         { encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: url } },
       )
       assert.equal(result.status, 1)
-      assert.match(result.stderr, /读取生产数据库的迁移记录失败/)
+      assert.match(result.stderr, /读取数据库的迁移记录失败/)
       assert.doesNotMatch(result.stderr, /secret|127\.0\.0\.1|ECONN|公开请求/)
     }
   } finally {

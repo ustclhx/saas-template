@@ -4,12 +4,14 @@
  *
  * | 控制面与探测 | 顺序 |
  * |---|---|
- * | 主 Worker 不存在，或配置里的域名都没有归属 | first：主 Worker → 前置 |
+ * | 主 Worker 已在用自己的公开地址对外服务，而配置里的域名都没有归属 | blocked：停下，不改动任何东西 |
+ * | 主 Worker 不存在，或配置里的域名都没有归属（主 Worker 没有在对外服务） | first：主 Worker → 前置 |
  * | 任一域名仍归主 Worker（含只切了一部分） | switch：前置 → 逐域证明 → 主 Worker |
  * | 域名全归前置且启用，每个域名都能证明由前置处理 | daily：主 Worker → 前置 |
  * | 其余：有域名停用、证明不了，或部分归前置、部分没有归属 | repair：前置 → 逐域证明 → 主 Worker |
  * | 目标提交没有 wrangler.front.jsonc（旧结构） | legacy：只部署 web，由它取回域名 |
  *
+ * blocked 时不能照 first 走：更新主 Worker 会先关掉它的公开地址，前置接管之前网站没有入口。
  * 旧主 Worker 自己能处理闸门与静态页，新主 Worker 不能直接面对访客，所以前置没有接住全部域名之前不更新主 Worker。
  * 必须在部署前核对归属：wrangler 在流水线里会直接接管归别的 Worker 的域名、覆盖同名 DNS 记录
  * （wrangler 4.146.0 源码 publishCustomDomains，非交互时 override_existing_origin 与 override_existing_dns_record 均为 true）。
@@ -154,16 +156,10 @@ export function routeCovers(pattern, host) {
 }
 
 /**
- * 目标提交在该环境要部署的 Worker 与域名。主 Worker 取资源解析写出的 wrangler.deploy.json（Hyperdrive ID 已解析）。
+ * 目标提交在该环境要部署的 Worker 与域名，只读配置，不核对写法。`config` 为主 Worker 配置，资源解析时还没有 wrangler.deploy.json，用源配置。
  * `toolsRoot` 为发布脚本自己的检出：旧提交里没有前置名称，从那里取，才能认出现在持有域名的前置。
  */
-export function loadTarget({ root, environment, url, toolsRoot = root }) {
-  const deployConfig = join(root, 'apps', 'web', 'wrangler.deploy.json')
-  if (!existsSync(deployConfig))
-    throw new ReleaseBlocked(
-      '找不到 apps/web/wrangler.deploy.json：先运行 scripts/deploy/resources.mjs 解析部署资源',
-    )
-  const config = readJson(deployConfig, 'apps/web/wrangler.deploy.json')
+export function describeTarget({ config, root, environment, toolsRoot = root }) {
   const section = envSection(config, environment)
   const routes = effectiveRoutes(config, environment)
   const main = {
@@ -174,20 +170,36 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
     hyperdrive: (section.hyperdrive ?? []).map((item) => item.id),
     vars: section.vars ?? {},
   }
-  const host = new URL(url).hostname
   const front = readFront(root, environment)
-  if (!front) {
+  if (front) return { structure: 'front', main, front, domains: front.domains }
+  const naming = namingFromWorker(main.name)
+  return {
+    structure: 'legacy',
+    main,
+    front: {
+      name: readFront(toolsRoot, environment)?.name ?? `${naming.prefix}web-front${naming.suffix}`,
+    },
+    domains: main.domains,
+  }
+}
+
+/** 部署用的目标：主 Worker 取资源解析写出的 wrangler.deploy.json（Hyperdrive ID 已解析），写法不合格时停下。 */
+export function loadTarget({ root, environment, url, toolsRoot = root }) {
+  const deployConfig = join(root, 'apps', 'web', 'wrangler.deploy.json')
+  if (!existsSync(deployConfig))
+    throw new ReleaseBlocked(
+      '找不到 apps/web/wrangler.deploy.json：先运行 scripts/deploy/resources.mjs 解析部署资源',
+    )
+  const config = readJson(deployConfig, 'apps/web/wrangler.deploy.json')
+  const section = envSection(config, environment)
+  const host = new URL(url).hostname
+  const target = { ...describeTarget({ config, root, environment, toolsRoot }), host }
+  const { structure, main, front } = target
+  if (structure === 'legacy') {
+    const routes = effectiveRoutes(config, environment)
     const problems = domainProblems({ routes, host, environment, legacy: true })
     if (problems.length) throw new ReleaseBlocked(problems)
-    const naming = namingFromWorker(main.name)
-    const current = readFront(toolsRoot, environment)
-    return {
-      structure: 'legacy',
-      host,
-      main,
-      front: { name: current?.name ?? `${naming.prefix}web-front${naming.suffix}` },
-      domains: main.domains,
-    }
+    return target
   }
   const binding = mainBindingProblem(front.services, main.name)
   const problems = [
@@ -197,7 +209,7 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
     ...domainProblems({ routes: front.declared, host, environment }),
   ]
   if (problems.length) throw new ReleaseBlocked(problems)
-  return { structure: 'front', host, main, front, domains: front.domains }
+  return target
 }
 
 /** 前置在该环境的名称、绑定与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为实际生效、未整理的路由条目。 */
@@ -221,9 +233,40 @@ export function readFront(root, environment) {
   }
 }
 
+/**
+ * 主 Worker 现在的情况：`serving` 为它正用 workers.dev 或预览地址对外提供真正的网站。
+ *
+ * 只为录入密钥而建的空 Worker 不算。`wrangler secret put` 遇到不存在的 Worker 时，先上传一个没有任何绑定的空脚本再写入密钥
+ * （wrangler 4.146.0 源码 createDraftWorker），密钥写入后立即部署
+ * （https://developers.cloudflare.com/workers/configuration/secrets/ ，2026-12-28 核对），所以「有没有部署」分不开两者。
+ * 新 Worker 的 workers.dev 默认开还是关，官方两处说法不一（接口参考写默认关，workers.dev 说明写创建时即分配），也不能作依据。
+ * 能分开的是绑定：空 Worker 只有密钥，真正的主 Worker 一定还有数据库、缓存等绑定。读不到当前部署、版本或绑定时按在服务处理。
+ */
+export async function inspectMain({ api, name }) {
+  const exposure = await api.workerExposure(name)
+  if (!exposure) return { exists: false, serving: false }
+  if (!exposure.workersDev && !exposure.previewUrls) return { exists: true, serving: false }
+  // 没有当前部署时，还没部署过的版本仍可能在用预览地址：认不出是不是空的，同样按在服务处理
+  const versions = (await api.currentDeployment(name))?.versions ?? []
+  if (!versions.length) return { exists: true, serving: true }
+  for (const { versionId } of versions) {
+    const types = await api.versionBindingTypes(name, versionId)
+    if (!types?.every((type) => type === 'secret_text')) return { exists: true, serving: true }
+  }
+  return { exists: true, serving: false }
+}
+
+/** 顺序为 blocked 时的说明 */
+export const servingProblem = (name) =>
+  `主 Worker ${name} 还在用自己的公开地址（workers.dev 或预览地址）对外服务，而固定域名还没有归任何 Worker。` +
+  '现在发布会先关掉这个地址，前置接管之前网站没有入口，所以停止。' +
+  `先发布一份「旧结构加固定域名」的提交：固定域名写在 ${MAIN_CONFIG} 该环境的 routes 里，还没有 ${FRONT_CONFIG}；确认网站能用固定域名打开后，再发布这个提交。` +
+  '确认这个地址已经没有人用的，在 Cloudflare 控制台关掉该 Worker 的 workers.dev 与预览地址后重跑'
+
 /** 顺序判定，见文件开头的表。`domains` 每项为 { owner: 'main' | 'front' | null, enabled, proven }。 */
-export function releaseOrder({ mainExists, domains }) {
-  if (!mainExists || domains.every((item) => !item.owner)) return 'first'
+export function releaseOrder({ mainExists, mainServing, domains }) {
+  if (!mainExists) return 'first'
+  if (domains.every((item) => !item.owner)) return mainServing ? 'blocked' : 'first'
   if (domains.some((item) => item.owner === 'main')) return 'switch'
   return domains.every((item) => item.owner === 'front' && item.enabled && item.proven)
     ? 'daily'

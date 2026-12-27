@@ -222,7 +222,7 @@ test('发布门禁：按数据库已应用的迁移判断，比目标新的每�
       4,
       /0001_safe 还没有应用.*when（1001）早于数据库最新的记录（1003）.*改到 1003 之后/,
     ],
-    ['记录不完整', [row(0), { when: 0, hash: 'x' }], 4, /读取生产数据库的迁移记录失败/],
+    ['记录不完整', [row(0), { when: 0, hash: 'x' }], 4, /读取数据库的迁移记录失败/],
   ]) {
     const { code, output } = await check(applied, targetCount)
     assert.equal(code, 1, name)
@@ -247,7 +247,7 @@ test('发布门禁：读不到数据库、目标日志或 main 历史时停下�
     migrations: async () => new Map([[1001, [{ tag: '0001_safe', sql: MIGRATION_SQL[1][1] }]]]),
   }
   for (const [broken, reason] of [
-    ['applied', /读取生产数据库的迁移记录失败/],
+    ['applied', /读取数据库的迁移记录失败/],
     ['target', /读取目标提交与 main 历史里的迁移失败/],
     ['migrations', /读取目标提交与 main 历史里的迁移失败/],
   ]) {
@@ -441,11 +441,29 @@ test('读运行记录：按 head_sha 查询、--paginate 逐页读完，请求�
   assert.equal(await checkCi(sha, { ...quiet, ciRuns: () => ciRunsViaGh(sha, ci.exec) }), 0)
 
   const staging = ghStub([[{ head_sha: sha, status: 'completed', conclusion: 'success' }]])
-  await stagingRunsViaGh(sha, staging.exec)
+  const committedAt = async () => '2026-12-01T08:00:00+08:00'
+  await stagingRunsViaGh(sha, { exec: staging.exec, committedAt })
   const stagingUrl = staging.calls[0]?.find((arg) => arg.startsWith('repos/'))
   assert.match(stagingUrl ?? '', /workflows\/deploy-staging\.yml\/runs\?/)
   assert.equal(new URLSearchParams((stagingUrl ?? '').split('?')[1]).get('status'), null)
   assert.ok(staging.calls[0]?.includes('--paginate'))
+  assert.match(staging.calls[0]?.at(-1) ?? '', /display_title/)
+  // 自动发布与手动重发的记录可能挂在别的提交上：另按时间查，GitHub 对这类查询最多返回 1000 条，翻页有上界
+  const queries = staging.calls.map(
+    (call) => new URLSearchParams(call.find((arg) => arg.startsWith('repos/')).split('?')[1]),
+  )
+  assert.deepEqual(
+    queries.map((query) => ['head_sha', 'created', 'event', 'branch'].map((key) => query.get(key))),
+    [
+      [sha, null, null, null],
+      [null, '2026-12-01T00:00:00Z..2026-12-08T00:00:00Z', 'workflow_run', 'main'],
+      [null, '>=2026-12-01T00:00:00Z', 'workflow_dispatch', 'main'],
+    ],
+  )
+  await assert.rejects(
+    stagingRunsViaGh(sha, { exec: staging.exec, committedAt: async () => '' }),
+    /commit time/,
+  )
 })
 
 test('同一提交多次运行：有一次已完成且成功即通过；只有进行中或失败、或成功的是别的提交都不通过', async () => {
@@ -482,7 +500,11 @@ test('预发查询：按 head_sha 查询；第 2 页（第 101 条起）的成�
       result: checkRelease(sha, {
         ...quiet,
         isOnMain: async () => true,
-        stagingRuns: () => stagingRunsViaGh(sha, stub.exec),
+        stagingRuns: () =>
+          stagingRunsViaGh(sha, {
+            exec: stub.exec,
+            committedAt: async () => '2026-12-01T00:00:00Z',
+          }),
         ciRuns: async () => [success],
       }),
     }
@@ -498,4 +520,29 @@ test('预发查询：按 head_sha 查询；第 2 页（第 101 条起）的成�
   // 进行中、排队中（即使 conclusion 写着 success）都不算
   assert.equal(await release([[{ ...done, status: 'in_progress', conclusion: null }]]).result, 1)
   assert.equal(await release([[{ ...done, status: 'queued' }]]).result, 1)
+})
+
+test('发布策略的子命令写死在工作流里：目标值写成 sentry、标签名或短号都进不了别的检查', () => {
+  const script = fileURLToPath(new URL('./release-policy.mjs', import.meta.url))
+  const env = {
+    PATH: process.env.PATH,
+    RELEASE_PHASE: 'testing',
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+  }
+  for (const args of [
+    ['ci', 'sentry'],
+    ['ci', 'v1.0.0'],
+    ['ci', 'abc1234'],
+    ['ci', ''],
+    ['ci'],
+    [sha],
+    [],
+  ]) {
+    const { status, stderr } = spawnSync(process.execPath, [script, ...args], {
+      encoding: 'utf8',
+      env,
+    })
+    assert.equal(status, 1, JSON.stringify(args))
+    assert.match(stderr, /release check: /)
+  }
 })

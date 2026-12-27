@@ -1,5 +1,5 @@
 import { PROJECT_AUTH_PAGES } from '../auth/auth-pages.project.ts'
-import { localePath, prefixLocale } from '../i18n/locale-url.ts'
+import { type LocaleSite, localePath, prefixLocale, siteRouting } from '../i18n/locale-url.ts'
 import { PROJECT_PRICING_PAGES } from './pricing-pages.project.ts'
 
 /**
@@ -26,14 +26,22 @@ export const AUTH_PATHS: readonly string[] = ['/login', '/register', '/forgot-pa
 export interface PrerenderConfig {
   readonly marketing: { readonly enabled: boolean }
   readonly billing: { readonly enabled: boolean }
+  readonly i18n: {
+    readonly enabled: boolean
+    readonly locales: readonly string[]
+    readonly defaultLocale: string
+  }
+  readonly seo: { readonly linking: { readonly sites: readonly LocaleSite[] } }
 }
+
+type AuthPrerenderConfig = Omit<PrerenderConfig, 'billing'>
 
 /** 项目的预渲染规则；测试传入固定规则，不随项目的选择变化 */
 export interface PrerenderRules {
   readonly prefixes: readonly string[]
-  /** 项目自有的定价页清单；`undefined` 按启用的语言各一份 */
+  /** 项目自有的定价页清单；`undefined` 按启用的语言各一份，有站点的默认语言与全局不同时全部动态 */
   readonly pricingPages: readonly string[] | undefined
-  /** 项目自有的登录类页面清单；`undefined` 按启用的语言各一份，`[]` 全部动态 */
+  /** 项目自有的登录类页面清单；`undefined` 同上，`[]` 全部动态 */
   readonly authPages: readonly string[] | undefined
 }
 
@@ -51,16 +59,40 @@ export function prerenderRules(target: 'cloudflare' | 'node'): PrerenderRules {
   return target === 'node' ? { ...PROJECT_RULES, authPages: [] } : PROJECT_RULES
 }
 
+/**
+ * 有没有站点按自己的域名使用另一套地址规则（默认语言与全局不同）。静态页在按域名跳转之前返回，同一地址各域名又共用一份，
+ * 这样的项目按语言自动生成时，访客会拿到另一站语言的页面、少掉一次跳转。没写域名的分组不参与按域名选站点，不算。
+ */
+function sitesDiffer({ i18n, seo }: Pick<PrerenderConfig, 'i18n' | 'seo'>): boolean {
+  const { sites } = seo.linking
+  return (
+    i18n.enabled &&
+    sites.some(
+      (site) =>
+        (site.hosts?.length || site.previewHost) &&
+        siteRouting(site, i18n, sites).defaultLocale !== i18n.defaultLocale,
+    )
+  )
+}
+
+/** 清单写 `undefined` 时的默认：各站地址规则不同就不生成，项目明确写了清单的照清单 */
+function listedPages(
+  config: Pick<PrerenderConfig, 'i18n' | 'seo'>,
+  pages: readonly string[] | undefined,
+): readonly string[] | undefined {
+  return pages ?? (sitesDiffer(config) ? [] : undefined)
+}
+
 /** 本项目有没有由构建期生成的定价页；某一页是不是，用 `isPrerenderedPricingPage` */
 export function isPricingPrerendered(
-  { marketing, billing }: PrerenderConfig,
+  config: PrerenderConfig,
   { prefixes, pricingPages }: PrerenderRules = PROJECT_RULES,
 ): boolean {
   return (
-    marketing.enabled &&
-    billing.enabled &&
+    config.marketing.enabled &&
+    config.billing.enabled &&
     prefixes.includes('/pricing') &&
-    pricingPages?.length !== 0
+    listedPages(config, pricingPages)?.length !== 0
   )
 }
 
@@ -92,12 +124,12 @@ export function isPrerenderedPricingPage(
 export function prerenderedAuthPages(
   locales: readonly string[],
   defaultLocale: string,
-  { marketing }: Pick<PrerenderConfig, 'marketing'>,
+  config: AuthPrerenderConfig,
   { authPages }: PrerenderRules = PROJECT_RULES,
 ): readonly string[] {
-  if (!marketing.enabled) return []
+  if (!config.marketing.enabled) return []
   return (
-    authPages ??
+    listedPages(config, authPages) ??
     locales.flatMap((locale) => AUTH_PATHS.map((path) => localePath(path, locale, defaultLocale)))
   )
 }
@@ -107,7 +139,7 @@ export function isPrerenderedAuthPage(
   path: string,
   locales: readonly string[],
   defaultLocale: string,
-  config: Pick<PrerenderConfig, 'marketing'>,
+  config: AuthPrerenderConfig,
   rules: PrerenderRules = PROJECT_RULES,
 ): boolean {
   return prerenderedAuthPages(locales, defaultLocale, config, rules).includes(pathnameOf(path))
@@ -136,7 +168,8 @@ export function isPrerenderedPath(
   const delocalized = routePath(path, locales)
   if (delocalized === '/') return true
   // 链接里带参数的登录地址（?redirect=）不单独抓取：同名文件会被带参数的那一份覆盖
-  if (rules.authPages ? rules.authPages.includes(pathname) : AUTH_PATHS.includes(delocalized))
+  const authPages = listedPages(config, rules.authPages)
+  if (authPages ? authPages.includes(pathname) : AUTH_PATHS.includes(delocalized))
     return !path.includes('?')
   return rules.prefixes.some(
     (prefix) =>

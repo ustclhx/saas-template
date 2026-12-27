@@ -20,7 +20,7 @@ source map 含源代码，只上传至指定 Sentry 项目，不发布为静态�
 
 ## 2. 自动发布产物与 release
 
-生产由 `.github/workflows/deploy-production.yml` 在 `v*` tag 上发布；带预发的项目 `.github/workflows/deploy-staging.yml` 只接受本仓库 main push 的成功 CI，或 main 的手动运行。
+生产由 `.github/workflows/deploy-production.yml` 在 `v*` tag 上发布；带预发的项目 `.github/workflows/deploy-staging.yml` 只接受本仓库 main push 的成功 CI，或 main 的手动运行（可填 `sha` 重新发布旧提交，release 用那个提交号）。
 PR CI 不读取线上环境 secrets，也不上传 source map。以下以 `<env>` 表示所发布的环境。
 
 1. jobs 用 `<env>` Wrangler dry-run 输出 `apps/jobs/dist`，web 用 `<env>` Vite 构建输出 `apps/web/dist`。web 预渲染保留不可达的本地 Hyperdrive 占位连接，绝不连接真实库。

@@ -1,4 +1,7 @@
 name: Deploy staging
+# 标题写明实际部署的提交，正式发布的门禁（check-release.mjs）只认它：运行记录挂在 main 当时的最新提交上，
+# 连续合并或手动重发旧提交时，那不是实际部署的提交。表达式与 DEPLOY_SHA、检出的 ref 逐字相同（workflows.test.mjs 核对）。
+run-name: Deploy staging target ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
 
 on:
   workflow_run:
@@ -7,6 +10,10 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
+      sha:
+        description: 'Full 40-character commit SHA on main to redeploy (empty: current main)'
+        type: string
+        required: false
       bypass:
         description: 'CI bypass for a manual release'
         type: choice
@@ -40,13 +47,29 @@ jobs:
     runs-on: ubuntu-latest
     environment: staging
     env:
-      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
       STAGING_URL: https://staging-app.ezarouter.cc
     steps:
+      # 手填的目标先验证再检出：分支名、标签名、短号都不接受
+      - name: Require a full commit SHA
+        run: |
+          if ! [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::sha 要填 main 历史里的完整 40 位小写提交号，或留空发布 main 当前提交。线上没有任何改动。'
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
           fetch-depth: 0
+
+      # 标签对象也有 40 位编号，检出后会变成另一个提交
+      - name: Confirm the checkout is the target commit
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$DEPLOY_SHA" ]; then
+            echo '::error::填写的编号不是提交（可能是标签对象的编号），改填提交号。线上没有任何改动。'
+            exit 1
+          fi
 
       - uses: actions/checkout@v7
         with:
@@ -63,7 +86,7 @@ jobs:
           RELEASE_PHASE: ${{ vars.RELEASE_PHASE }}
           RELEASE_BYPASS: ${{ inputs.bypass || 'none' }}
           RELEASE_REASON: ${{ inputs.reason }}
-        run: node "$RELEASE_TOOLS/release-policy.mjs" "$DEPLOY_SHA"
+        run: node "$RELEASE_TOOLS/release-policy.mjs" ci "$DEPLOY_SHA"
 
       - uses: pnpm/action-setup@v6
 
@@ -73,6 +96,14 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      # 目标提交的代码要能配合数据库里已经应用的迁移，说明见 deploy-production.yml；每次都跑，
+      # 重新发布旧提交与重跑旧的自动发布都会部署旧代码。
+      - name: Check release against applied migrations
+        timeout-minutes: 5
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.STAGING_MIGRATION_DATABASE_URL }}
+        run: node "$RELEASE_TOOLS/check-rollback.mjs"
 
       # 按约定名称解析或创建 KV / R2 / 队列，写出 apps/*/wrangler.deploy.json（add-deploy-autoprovision）。
       # 失败时不迁移、不部署；已固定 ID 的环境零 API 调用。只注入 Cloudflare 凭据，不接触数据库连接串。
@@ -125,7 +156,7 @@ jobs:
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
-        run: bash scripts/deploy/sentry-release.sh upload
+        run: bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" upload
 
       - name: Deploy built jobs
         env:
@@ -179,7 +210,7 @@ jobs:
 
       - name: Smoke test staging
         env:
-          APP_VERSION: ${{ github.event.workflow_run.head_sha || github.sha }}
+          APP_VERSION: ${{ env.DEPLOY_SHA }}
         run: pnpm --filter @saas/web exec playwright test --project staging
 
       # 失败时保留 trace（随机邮箱与固定测试密码，不含 secrets），供定位发布后的偶发失败
@@ -198,4 +229,4 @@ jobs:
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
-        run: bash scripts/deploy/sentry-release.sh finalize
+        run: bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" finalize

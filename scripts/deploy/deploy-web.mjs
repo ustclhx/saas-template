@@ -29,12 +29,14 @@ import {
   errorText,
   FRONT_COMMIT_HEADER,
   inspectDomains,
+  inspectMain,
   loadTarget,
   mainEntries,
   ReleaseBlocked,
   readJson,
   releaseOrder,
   routeList,
+  servingProblem,
 } from './release-target.mjs'
 import { parseUpload, verifyActivation } from './verify-activation.mjs'
 import { waitHealthy } from './wait-healthy.mjs'
@@ -71,7 +73,7 @@ const STATE = {
 const RERUN = '处理上面的问题后重跑本次发布即可继续：会重新读取域名归属，再决定先部署哪一个。'
 /** 首次上线没有可退的提交，不写这句。生产的回退门禁只查数据库的迁移记录，健康接口不通时也能退。 */
 const RETREAT =
-  '一时修不好，而此前有正常发布过的提交，可以重新发布它，Worker 和域名会一起换回去；生产会先核对数据库迁移能否兼容。'
+  '一时修不好，而此前有正常发布过的提交，可以重新发布它，Worker 和域名会一起换回去；发布前会先核对数据库迁移能否兼容。'
 
 export function parseCliArgs(argv) {
   let parsed
@@ -327,14 +329,16 @@ export async function run({
     expected = await inspectDomains({ target, api })
     if (target.structure === 'legacy') plan = 'legacy'
     else {
-      const mainExists = (await api.workerExposure(target.main.name)) !== null
+      const main = await inspectMain({ api, name: target.main.name })
       const proven = expected.every((item) => item.owner === 'front' && item.enabled)
         ? await proveDomains(target.domains, fetch)
         : new Set()
       plan = releaseOrder({
-        mainExists,
+        mainExists: main.exists,
+        mainServing: main.serving,
         domains: expected.map((item) => ({ ...item, proven: proven.has(item.host) })),
       })
+      if (plan === 'blocked') throw new ReleaseBlocked(servingProblem(target.main.name))
     }
     const lines = [`发布顺序（env.${environment}）：${PLAN_LABELS[plan]}`]
     if (command === 'check' && target.structure === 'front')

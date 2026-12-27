@@ -30,6 +30,21 @@ export async function sameWorkflowViaGit(sha) {
   }
 }
 
+const STAGING_TARGET = 'Deploy staging target '
+
+/**
+ * 这次预发运行实际部署的是不是 `sha`。运行记录的 head_sha 只是触发时 main 的最新提交，实际目标写在标题里
+ * （deploy-staging.yml 的 run-name），所以有目标标题的只认标题。
+ * 没有目标标题的只会是升级前的旧记录，仍按 head_sha 认，否则升级后没法退回旧版本：workflow_run 用的是默认分支最新提交里的
+ * 流程文件，手动运行只接受 main，main 上的流程带着标题时，新记录一定带标题
+ * （https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows ，2026-12-28 核对）。
+ * 重跑旧运行会沿用旧流程，它停在 release-policy.mjs，不会多出没有标题的成功记录。
+ */
+const deployedTarget = (run, sha) =>
+  run.display_title?.startsWith(STAGING_TARGET)
+    ? run.display_title === `${STAGING_TARGET}${sha}` && run.head_branch === 'main'
+    : run.head_sha === sha
+
 /**
  * 生产发布前置校验（production-deployment spec）：被发布的提交必须在 main 历史上，
  * 且该完整 SHA 有成功的 main push CI 运行；仓库带预发（stagingPresence：预发工作流与两份 env.staging 齐全）时还要求同一 SHA
@@ -69,17 +84,46 @@ export async function checkRelease(
     return checkCi(sha, { ...policy, write })
   }
   const runs = await stagingRuns(sha)
-  const ok = runs.some((run) => run.head_sha === sha && runSucceeded(run))
+  const ok = runs.some((run) => deployedTarget(run, sha) && runSucceeded(run))
   if (!ok) {
-    write(`release check: ${sha} has no successful Deploy staging run`)
+    write(
+      `release check: ${sha} has no successful Deploy staging run; deploy it from main first: gh workflow run deploy-staging.yml --ref main -f sha=${sha}`,
+    )
     return 1
   }
   write(`release check: ${sha} is on main and was deployed to staging`)
   return checkCi(sha, { ...policy, write })
 }
 
-export function stagingRunsViaGh(sha, exec) {
-  return workflowRunsViaGh('deploy-staging.yml', sha, {}, exec)
+/** 自动预发在提交合并、CI 通过后触发，按这么久找；更晚才补跑 CI 的，从 main 手动发布一次预发即可 */
+const AUTO_DEPLOY_WINDOW_MS = 7 * 24 * 60 * 60_000
+
+const committedAtViaGit = async (sha) =>
+  (
+    await promisify(execFile)('git', ['show', '-s', '--format=%cI', sha], { cwd: repoRoot })
+  ).stdout.trim()
+
+/**
+ * 可能部署过 `sha` 的预发运行记录。挂在它自己名下的（含升级前的旧记录）按 head_sha 查；记录挂在别的提交上的按时间查，
+ * 由标题认目标：自动发布只看合并后的一段时间，手动重发很少，从合并时查到现在。
+ * 翻页有上界：带这些条件的查询，GitHub 最多返回 1000 条，即 10 页
+ * （https://docs.github.com/en/rest/actions/workflow-runs ，2026-12-28 核对）；超出的当作没有，不会误放行。
+ */
+export async function stagingRunsViaGh(sha, { exec, committedAt = committedAtViaGit } = {}) {
+  const since = Date.parse(await committedAt(sha))
+  if (Number.isNaN(since)) throw new Error('release check: cannot read the commit time')
+  const time = (value) => new Date(value).toISOString().replace('.000Z', 'Z')
+  const query = (extra) => workflowRunsViaGh('deploy-staging.yml', extra, exec)
+  const runs = [
+    await query({ head_sha: sha }),
+    await query({
+      branch: 'main',
+      event: 'workflow_run',
+      created: `${time(since)}..${time(since + AUTO_DEPLOY_WINDOW_MS)}`,
+    }),
+    await query({ branch: 'main', event: 'workflow_dispatch', created: `>=${time(since)}` }),
+  ]
+  return runs.flat()
 }
 
 if (isMain(import.meta.url)) {
@@ -87,7 +131,7 @@ if (isMain(import.meta.url)) {
   process.exitCode = await checkRelease(process.argv[2], {
     isOnMain: isOnMainViaGit,
     hasStaging: stagingPresence(),
-    stagingRuns: stagingRunsViaGh,
+    stagingRuns: (sha) => stagingRunsViaGh(sha),
     ciRuns: ciRunsViaGh,
     // biome-ignore lint/suspicious/noUndeclaredEnvVars: 发布入口直接执行，不经过 Turbo 缓存。
     ref: process.env.GITHUB_REF,

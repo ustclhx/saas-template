@@ -251,9 +251,13 @@
 - 是否引入新的串行长步骤？超过 2 分钟的步骤先考虑并行或缓存。
 - 不在公开仓库使用 `self-hosted` 或 `pull_request_target`（§8，`scripts/ci/workflows.test.mjs` 检查）；部署与发布类固定分组加 `queue: max`（§4）。
 - 生产的发布步骤（`deploy-production.yml`；带预发的项目另有 `deploy-staging.yml`）：步骤名、先后与三个发布命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定逐字一致，这些步骤不带 `if`、不 `continue-on-error`；改写法时两处一起改。
-  - 顺序：解析资源（创建前核对第三方登录的密钥名称）→ `deploy-web.mjs check` 只读核对 → 构建与迁移（生产先构建；带预发的项目，预发先迁移）→ jobs → `deploy-web.mjs deploy` → `verify-activation.mjs` → 站点隔离 → 冒烟。
+  - 顺序：核对数据库已应用的迁移 → 解析资源（创建前核对域名归属、旧网站会不会断开、第三方登录的密钥名称）→ `deploy-web.mjs check` 只读核对 → 构建与迁移（生产先构建；带预发的项目，预发先迁移）→ jobs → `deploy-web.mjs deploy` → `verify-activation.mjs` → 站点隔离 → 冒烟。
   - 主 Worker 与前置谁先由 `deploy-web.mjs` 按域名归属决定，它自己等每一步健康；工作流里不另写部署 web 或等待健康的步骤。目标提交没有前置时只部署 web。
   - 脚本取自发布工具的检出，以 `--root` 指向目标提交。`scripts/deploy/release-workflow.test.mjs` 把工作流里的命令取出来，用替身实跑两种顺序、退回旧提交与失败即停。
-  - 生产发布在改动任何东西之前运行 `check-rollback.mjs`：只读查询数据库已应用的迁移，判断目标提交能不能配合。它不读健康接口（[生产发布 runbook](runbooks/production-neon.md)「回滚」）。
+  - 每次发布在改动任何东西之前运行 `check-rollback.mjs`（带预发的项目，预发也一样）：只读查询数据库已应用的迁移，判断目标提交能不能配合。它不读健康接口（[生产发布 runbook](runbooks/production-neon.md)「回滚」）。
   - 推送标签时 GitHub 运行的是标签所指提交里的工作流。`check-release.mjs` 从 main 运行，发现那份 `deploy-production.yml` 与 main 不同就停下，`testing` 与 `hotfix` 都不能绕过；旧提交从 main 手动运行并填写标签。改了 `deploy-production.yml` 之后，之前的提交都要这样发布。
+<!-- staging-only:start -->
+  - `deploy-staging.yml` 手动运行时可以填 `sha` 发布 main 历史里的旧提交。第一步先验证是完整提交号，检出后再核对 HEAD。`run-name`、`DEPLOY_SHA` 与检出的 `ref` 用同一个表达式，其余步骤都用 `DEPLOY_SHA`；`check-release.mjs` 按标题认实际部署的提交，自动发布也一样，因为它的运行记录挂在 main 当时的最新提交上。没有目标标题的只有升级前的旧记录，按 `head_sha` 认；这些旧运行不要点 Re-run，要重新发布就从 main 手动填 `sha`。
+  - 其他接收手填目标的流程：`deploy-production.yml` 填标签，先在 main 的检出里解析成提交，之后核对与部署都用解析结果；`selfhost-publish.yml` 先验证 40 位提交号与 main 历史，再检出。
+<!-- staging-only:end -->
 - 合并后核对 main 的 CI、staging 部署（带预发的仓库）与发布流水线结论。

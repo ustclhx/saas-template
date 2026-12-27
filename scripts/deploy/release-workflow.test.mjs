@@ -1,6 +1,6 @@
 // 把 deploy-staging.yml 与 deploy-production.yml 里从核对到线上确认的命令原样取出来，按工作流的先后在替身环境里实跑：
 // 真实的 deploy-web.mjs 与 verify-activation.mjs，Cloudflare 接口、公开网站与 wrangler 用替身，不连外网。
-// 另从第一个拿到 Cloudflare 令牌的步骤跑起，核对第三方登录缺密钥时一次写请求都没有发出。
+// 预发从第一步（验证手填的目标）跑起，生产从迁移兼容核对跑起；数据库驱动用替身，迁移记录由用例给出。
 // 步骤名与命令文字由 scripts/ci/workflows.test.mjs 核对，这里核对接起来能走通、两种顺序正确、失败即停。
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -29,7 +29,9 @@ const ACCOUNT = 'secret-account'
 const FIRST = 'Check domains and Worker placement'
 const LAST = 'Verify active Worker versions'
 /** 不影响先后与失败即停的步骤，不执行 */
-const SKIPPED = /^Build |sentry-release|submit-indexnow/
+const SKIPPED = /^Build |sentry-release|submit-indexnow|^pnpm install|mv \.release-tools/
+const MIGRATIONS = 'Check release against applied migrations'
+const RESOLVE = /^Resolve deployment resources/
 /** Worker 名取本仓库的配置：旧提交里没有前置名称，发布脚本会从自己的检出里取 */
 const workerName = (config, environment) =>
   parseJsonc(readFileSync(join(ROOT, 'apps/web', config), 'utf8')).env[environment].name
@@ -81,15 +83,17 @@ globalThis.fetch = async (input, init) => {
     const service = url.searchParams.get('service')
     return ok(!state.owner || (service && service !== state.owner) ? [] : [{ hostname: '${HOST}', service: state.owner, zone_id: 'z', enabled: true }])
   }
-  if (path === '/zones/z/workers/routes' || path === '/zones/z/dns_records') return ok([])
+  if (path === '/zones/z/workers/routes')
+    return ok(state.routed ? [{ pattern: '${HOST}/*', script: 'someone-else' }] : [])
+  if (path === '/zones/z/dns_records') return ok(state.dns ? [{ name: '${HOST}', type: 'A' }] : [])
   if (path === '/zones') {
     const name = url.searchParams.get('name')
     return ok(name === 'acme.dev' ? [{ id: 'z', name, status: 'active', account: { id: '${ACCOUNT}' } }] : [])
   }
   const [, name, version] = path.match(/^\\/workers\\/workers\\/([^/]+)(?:\\/versions\\/(.+))?$/) ?? []
-  if (version) return ok({ id: version })
+  if (version) return ok({ id: version, bindings: state.serving ? [{ type: 'kv_namespace', name: 'CACHE' }] : [] })
   if (name && !worker(name)) return reply({ success: false, errors: [{ code: 10007 }] }, 404)
-  if (name) return ok({ subdomain: { enabled: false, previews_enabled: false } })
+  if (name) return ok({ subdomain: { enabled: Boolean(state.serving) && name === state.main, previews_enabled: false } })
   const script = path.match(/^\\/workers\\/scripts\\/([^/]+)\\/deployments$/)?.[1]
   if (script)
     return ok({ deployments: [{ id: 'd', versions: [{ version_id: worker(script).versionId, percentage: 100 }] }] })
@@ -118,12 +122,49 @@ if (state.interrupt === step) process.exit(1)
 writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: 'deploy', worker_name: config.name, version_id: versionId }) + '\\n')
 `
 
+/** 代替 git 与 gh：检出停在 head，main 历史与 CI 记录按状态回答 */
+const FAKE_GIT = `#!/usr/bin/env node
+const { readFileSync } = require('node:fs')
+const state = JSON.parse(readFileSync(process.env.STATE, 'utf8'))
+const [command] = process.argv.slice(2)
+if (command === 'rev-parse') console.log(state.head)
+else if (command === 'merge-base') process.exit(state.offMain ? 1 : 0)
+else if (command !== 'log') process.exit(9)
+`
+const FAKE_GH = `#!/usr/bin/env node
+const { readFileSync } = require('node:fs')
+const state = JSON.parse(readFileSync(process.env.STATE, 'utf8'))
+if (!state.ciFailed)
+  console.log(JSON.stringify({ head_sha: state.head, head_branch: 'main', event: 'push', status: 'completed', conclusion: 'success' }))
+`
+
+/** 目标检出里的数据库驱动替身：只回答迁移记录的只读查询 */
+const FAKE_POSTGRES = `
+const { readFileSync } = require('node:fs')
+module.exports = () => {
+  const { applied } = JSON.parse(readFileSync(process.env.STATE, 'utf8'))
+  const sql = async (parts) => (parts.join('').includes('to_regclass') ? [{ found: applied.length > 0 }] : [])
+  sql.unsafe = async () => applied
+  return { begin: async (_mode, read) => read(sql), end: async () => {} }
+}
+`
+
 /** 目标提交的检出：配置、资源解析结果与构建产物。legacy 为还没有前置的旧提交，域名写在 web。 */
 function writeCheckout(
   root,
   environment,
   { main: mainName, front: frontName, legacy, unresolved, oauth = [] },
 ) {
+  const db = (path, text) => {
+    const file = join(root, 'packages/db', path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text)
+  }
+  db('package.json', '{}')
+  db('migrations/meta/_journal.json', '{"entries":[]}')
+  db('node_modules/postgres/index.js', FAKE_POSTGRES)
+  db('node_modules/drizzle-orm/postgres-js/index.js', 'exports.drizzle = () => {}')
+  db('node_modules/drizzle-orm/postgres-js/migrator.js', 'exports.migrate = () => {}')
   const routes = [{ pattern: HOST, custom_domain: true }]
   const write = (path, value) => {
     const file = join(root, 'apps/web', path)
@@ -164,6 +205,12 @@ function writeCheckout(
 
 /** 工作流表达式：只认这几步用到的，出现别的就报错，不静默当成空 */
 const expressions = (temp) => ({
+  'github.token': 'secret-gh',
+  'vars.RELEASE_PHASE': '',
+  "inputs.bypass || 'none'": 'none',
+  'inputs.reason': '',
+  'secrets.STAGING_MIGRATION_DATABASE_URL': 'postgres://migrator:secret-db@db.invalid/app',
+  'secrets.PRODUCTION_MIGRATION_DATABASE_URL': 'postgres://migrator:secret-db@db.invalid/app',
   'secrets.CLOUDFLARE_API_TOKEN': 'secret-token',
   'secrets.CLOUDFLARE_ACCOUNT_ID': ACCOUNT,
   'env.DEPLOY_SHA': NEW,
@@ -196,7 +243,25 @@ async function release(
   t,
   file,
   environment,
-  { owner, legacy = false, fail, interrupt, deny, unresolved, oauth, secrets = [], kv = [] } = {},
+  {
+    owner,
+    legacy = false,
+    fail,
+    interrupt,
+    deny,
+    unresolved,
+    oauth,
+    serving,
+    target = NEW,
+    head = NEW,
+    offMain,
+    ciFailed,
+    routed,
+    dns,
+    applied = [],
+    secrets = [],
+    kv = [],
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'release-workflow-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -213,7 +278,9 @@ async function release(
       main,
       owner: { main, front }[owner] ?? owner,
       workers: {
-        ...(owner && { [main]: { sha: OLD, versionId: '00000000-0000-4000-8000-000000000001' } }),
+        ...((owner || serving) && {
+          [main]: { sha: OLD, versionId: '00000000-0000-4000-8000-000000000001' },
+        }),
         ...(owner === 'front' && {
           [front]: { sha: OLD, versionId: '00000000-0000-4000-8000-000000000002' },
         }),
@@ -221,6 +288,13 @@ async function release(
       fail,
       interrupt,
       deny,
+      serving,
+      head,
+      offMain,
+      ciFailed,
+      routed,
+      dns,
+      applied,
       secrets,
       kv,
     }),
@@ -231,6 +305,11 @@ async function release(
   writeFileSync(network, FAKE_NETWORK)
   writeFileSync(join(bin, 'pnpm'), FAKE_PNPM)
   chmodSync(join(bin, 'pnpm'), 0o755)
+  for (const [name, text] of [
+    ['git', FAKE_GIT],
+    ['gh', FAKE_GH],
+  ])
+    writeFileSync(join(bin, name), text, { mode: 0o755 })
 
   const known = expressions(temp)
   const resolve = (value) =>
@@ -239,12 +318,10 @@ async function release(
       return known[name]
     })
   const all = parse(readFileSync(join(ROOT, '.github/workflows', file), 'utf8')).jobs.deploy.steps
-  // 从头跑时，起点是第一个拿到 Cloudflare 令牌的步骤：之前的步骤碰不到线上资源
-  const from = all.findIndex((step) =>
-    unresolved ? step.env?.CLOUDFLARE_API_TOKEN : step.name === FIRST,
-  )
+  const from = environment === 'staging' ? 0 : all.findIndex((step) => step.name === MIGRATIONS)
+  // 起点之前的步骤碰不到线上资源
+  assert.ok(from <= all.findIndex((step) => step.env?.CLOUDFLARE_API_TOKEN))
   const to = all.findIndex((step) => step.name === LAST)
-  if (unresolved) assert.ok(from < all.findIndex((step) => step.name === FIRST))
   assert.ok(from >= 0 && to > from, `${file} 缺少「${FIRST}」或「${LAST}」`)
   const executed = () => readFileSync(steps, 'utf8').split('\n').filter(Boolean)
   /** 失败原因解除后重跑整个发布，线上状态沿用上一次留下的 */
@@ -259,8 +336,10 @@ async function release(
     writeFileSync(writes, '')
     let output = ''
     for (const step of all.slice(from, to + 1)) {
-      if (SKIPPED.test(step.name) || SKIPPED.test(step.run)) continue
-      if (step.name.startsWith('Migrate')) {
+      if (!step.run || SKIPPED.test(step.name) || SKIPPED.test(step.run)) continue
+      // 资源已解析好的用例直接带着 wrangler.deploy.json，不重跑解析
+      if (!unresolved && RESOLVE.test(step.name)) continue
+      if (step.name?.startsWith('Migrate')) {
         writeFileSync(steps, `${[...executed(), 'migrate'].join('\n')}\n`)
         continue
       }
@@ -277,7 +356,9 @@ async function release(
           RUNNER_TEMP: temp,
           GITHUB_WORKSPACE: root,
           RELEASE_TOOLS: join(ROOT, 'scripts/production'),
-          DEPLOY_SHA: NEW,
+          DEPLOY_SHA: target,
+          GITHUB_REPOSITORY: 'acme/app',
+          GITHUB_EVENT_NAME: 'workflow_dispatch',
           STAGING_URL: `https://${HOST}`,
           PRODUCTION_URL: `https://${HOST}`,
           ...Object.fromEntries(
@@ -320,6 +401,55 @@ for (const [file, environment] of [
   }, () => {
     const run = (t, options) => release(t, file, environment, options)
     const DEPLOY = 'Deploy built web and front'
+    const untouched = (stopped, failedAt, reason) => {
+      assert.equal(stopped.failedAt, failedAt, stopped.output)
+      assert.match(stopped.output, reason)
+      assert.deepEqual([stopped.writes, stopped.steps], [[], []], stopped.output)
+    }
+
+    test('手填的目标：不是完整提交、是标签对象、不在 main 上或没有成功的 CI，都在安装和线上步骤之前停下', {
+      skip: environment !== 'staging' && '正式发布填的是标签，先解析成提交再核对',
+    }, async (t) => {
+      for (const target of ['sentry', 'main', 'a'.repeat(39), 'A'.repeat(40), 'sentry x'])
+        untouched(
+          await run(t, { owner: 'front', target }),
+          'Require a full commit SHA',
+          /完整 40 位/,
+        )
+      untouched(
+        await run(t, { owner: 'front', head: OLD }),
+        'Confirm the checkout is the target commit',
+        /标签对象/,
+      )
+      const POLICY = 'Verify main commit and successful main push CI'
+      untouched(await run(t, { owner: 'front', offMain: true }), POLICY, /commit SHA on main/)
+      untouched(await run(t, { owner: 'front', ciFailed: true }), POLICY, /no successful CI/)
+    })
+    test('数据库已应用的迁移配合不了目标提交：在第一个线上步骤之前停下', async (t) => {
+      const applied = [{ created_at: '1000', hash: 'x' }]
+      untouched(await run(t, { owner: 'front', applied }), MIGRATIONS, /在 main 历史里找不到/)
+    })
+    test('缺资源而域名归别的 Worker、路由被占用：创建资源之前就停下', {
+      skip: environment !== 'staging' && '正式发布不创建资源',
+    }, async (t) => {
+      const RESOLVE_STEP = 'Resolve deployment resources'
+      for (const legacy of [false, true])
+        untouched(
+          await run(t, { unresolved: true, serving: true, owner: 'someone-else', legacy }),
+          RESOLVE_STEP,
+          /归本项目以外的 Worker[\s\S]*没有创建任何资源/,
+        )
+      untouched(
+        await run(t, { unresolved: true, owner: 'front', routed: true }),
+        RESOLVE_STEP,
+        /路由 app\.acme\.dev\/\*[\s\S]*没有创建任何资源/,
+      )
+      untouched(
+        await run(t, { unresolved: true, dns: true }),
+        RESOLVE_STEP,
+        /已有普通 DNS 记录（A）[\s\S]*没有创建任何资源/,
+      )
+    })
 
     test('日常：先主 Worker 后前置', async (t) => {
       const done = await run(t, { owner: 'front' })
@@ -418,6 +548,27 @@ for (const [file, environment] of [
       assert.equal(done.failedAt, null, done.output)
       assert.equal(done.writes.length, environment === 'staging' ? 1 : 0)
       assert.deepEqual(done.steps, ['migrate', 'jobs', 'web', 'front'])
+    })
+    test('误合并：旧主 Worker 还用自己的公开地址服务、固定域名没有归属，没有任何写操作就停下', async (t) => {
+      const kv = [
+        {
+          id: 'd'.repeat(32),
+          title: workerName('wrangler.jsonc', environment).replace(/web/, 'cache'),
+        },
+      ]
+      for (const [options, failedAt] of [
+        [{}, FIRST],
+        // 资源齐全：停在核对；缺资源：创建之前就停（生产不创建资源）
+        [{ unresolved: true, kv }, FIRST],
+        ...(environment === 'staging'
+          ? [[{ unresolved: true }, 'Resolve deployment resources']]
+          : []),
+      ]) {
+        const stopped = await run(t, { serving: true, ...options })
+        assert.equal(stopped.failedAt, failedAt, stopped.output)
+        assert.match(stopped.output, /公开地址.*旧结构.*固定域名/)
+        assert.deepEqual([stopped.writes, stopped.steps], [[], []], stopped.output)
+      }
     })
     test('接线：工作流里的公开地址、仓库配置里的域名与 MAIN 绑定互相一致', (t) => {
       const url = publicUrl(file)

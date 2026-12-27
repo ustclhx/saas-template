@@ -27,7 +27,7 @@ pnpm deploy:resources --env staging --apply       # 带预发的项目：创建�
   `CACHE` → `<前缀>cache<后缀>`，`HYPERDRIVE` / `HYPERDRIVE_CACHED` → `<前缀>hyperdrive<后缀>` / `<前缀>hyperdrive-cached<后缀>`，
   插件新增的 KV → `<前缀><绑定名小写，_ 换成 -><后缀>`；R2 与队列用配置里的 `bucket_name` / `queue`。web 与 jobs 的同名绑定解析为同一个资源。
   改 Worker 名或前缀会改变约定名称；同一账号中两个项目不要用相同前缀，按名称找到的资源无法自动判定归属。
-- **运行模式与退出码**：默认只读；`--apply` 先核对已启用的第三方登录在主 Worker 上有密钥名称（见 [§4](#4-环境变量与绑定清单)），缺了不创建任何资源；再按 KV → R2 → 死信队列 → 队列的顺序创建，每建一项重新查询确认，失败即停，重跑沿用已建资源。
+- **运行模式与退出码**：默认只读；有资源要创建时，`--apply` 先核对公开域名没有归别的 Worker、没有同名 DNS 记录、没有被别的路由占用，旧网站不会因此断开，以及已启用的第三方登录在主 Worker 上有密钥名称（见 [§4](#4-环境变量与绑定清单)），有一项不合格就不创建任何资源；域名还是占位值时跳过域名核对；再按 KV → R2 → 死信队列 → 队列的顺序创建，每建一项重新查询确认，失败即停，重跑沿用已建资源。
   production 不加 `--allow-production` 时只查找不创建。每次运行先删除上次的部署配置；退出码 0 已写出部署配置，1 解析失败或仍有缺项，2 参数错误。
   同名资源多于一个、令牌缺权限时失败并指出缺少的权限，不跳过绑定。
 - **不能自动创建的资源**：
@@ -51,7 +51,7 @@ pnpm deploy:resources --env staging --apply       # 带预发的项目：创建�
   | --- | --- | --- |
   | GitHub `staging` environment（带预发的项目） | Workers KV Storage Write、Workers R2 Storage Write、Queues Write，以及 Hyperdrive Read（查找需要对应的 Read） | 流水线 `--apply` 创建缺失资源 |
   | GitHub `production` environment | Workers KV Storage Read、Workers R2 Storage Read、Queues Read、Hyperdrive Read | 只查找；缺资源即失败 |
-  | 维护者本地令牌 | 按需加 Write 与 Hyperdrive Write；另需 Workers Scripts Read（创建前核对密钥名称） | `--allow-production`、`--create-hyperdrive` 只在本地运行 |
+  | 维护者本地令牌 | 按需加 Write 与 Hyperdrive Write；另需 Workers Scripts Read、公开域名所在 Zone 的 Workers Routes Read，域名还没归任何 Worker 时再加 Zone Read 与 DNS Read（创建前核对域名归属与密钥名称） | `--allow-production`、`--create-hyperdrive` 只在本地运行 |
 
   所有资源都已固定 ID 的环境，资源解析不调用这些 API，无需新增权限。
 
@@ -59,13 +59,18 @@ pnpm deploy:resources --env staging --apply       # 带预发的项目：创建�
 
   | 用途 | 操作 | 需要的权限 | 何时用到 |
   | --- | --- | --- | --- |
-  | 只读核对 | [域名归哪个 Worker](https://developers.cloudflare.com/api/workers/domains/methods/list/)、[Worker 的公开地址](https://developers.cloudflare.com/api/workers/methods/get/)、[版本的运行位置](https://developers.cloudflare.com/api/workers/versions/methods/get/) | Account · Workers Scripts · Read（部署已有的 Write 也可） | 每次 |
+  | 只读核对 | [域名归哪个 Worker](https://developers.cloudflare.com/api/workers/domains/methods/list/)、[Worker 的公开地址](https://developers.cloudflare.com/api/workers/methods/get/)、[版本的运行位置与绑定](https://developers.cloudflare.com/api/workers/versions/methods/get/) | Account · Workers Scripts · Read（部署已有的 Write 也可） | 每次 |
   | 只读核对 | [Zone 的路由](https://developers.cloudflare.com/api/workers/routes/methods/list/) | Zone · Workers Routes · Read（Write 也可） | 每次 |
   | 只读核对 | [Hyperdrive 指向的数据库地区](https://developers.cloudflare.com/api/hyperdrive/methods/get/) | Account · Hyperdrive · Read | 每次；`placement` 写 `{ "mode": "off" }` 时不查 |
   | 只读核对 | [Zone](https://developers.cloudflare.com/api/zones/methods/list/)、[DNS 记录](https://developers.cloudflare.com/api/dns/records/methods/list/) | Zone · Zone · Read、Zone · DNS · Read | 只在公开域名还没有归任何 Worker 时（首次上线、新增域名） |
   | 写入域名 | 部署带自定义域名的 Worker：前置每次发布，以及退回旧结构时的 web。归属没有变化时 wrangler 也会提交一次域名（4.146.0 源码 `publishCustomDomains`） | Account · Workers Scripts · Write，另加每个涉及的 Zone 的 Zone · Workers Routes · Write | 每次，含日常发布 |
 
   只有 Workers Routes Read 的令牌能通过核对，却会在上传代码之后才因为改不了域名而失败，所以发布令牌一律给 Write。退回没有前置的旧提交时，核对同样读这些接口，需要的权限相同。流水线在迁移数据库之前运行这些只读核对，缺读取权限会当场停下；缺 Write 查不出来，换令牌后要自己核对一次。
+
+  **提示主 Worker 还在用自己的公开地址对外服务**：现有网站还只靠 `workers.dev` 或预览地址访问，固定域名还没绑上，直接换成前置会让网站断开一段时间，所以在改动任何东西之前停下：
+  1. 撤回带前置的提交，先发布一份旧结构、把固定域名写进 `apps/web/wrangler.jsonc` 对应环境 `routes` 的提交，确认网站能用固定域名打开，并记下这个提交。它也是之后的退路。
+  2. 再发布带前置的提交。
+  3. 那个地址确实已经没有人用的，在控制台关掉主 Worker 的 `workers.dev` 与预览地址后重跑，不用做前两步。只为录入密钥而建的空 Worker 不会被拦；地址开着却读不到当前部署时分不清，同样停下，确认没人用就这样关掉。
 
   **域名被跳转规则先截走**：发布提示某个域名没有前置标识，而它在 Cloudflare 的跳转规则（Rules › Redirect Rules）里先被跳走时，先弄清那条规则是谁的、还要不要：
   1. 主域，或本应由前置处理的域名：停用那条规则或让它不再匹配这个域名，然后重跑发布。
@@ -465,9 +470,9 @@ tag:   发布门禁 → production 审批 → 核对生产域名 → 解析部�
 ```
 
 <!-- staging-only:start -->
-**staging 自动发布**（只在模板与保留预发的项目中存在）：`.github/workflows/deploy-staging.yml` 跟随 main 上成功的 `CI`，检出该次 CI 的提交；也可在 main 上手动触发 `workflow_dispatch`。手动发布复用生产 CI 门禁：目标 SHA 必须有本仓库 main 上成功的 `CI` push 运行。仓库变量 `RELEASE_PHASE` 仅接受 `testing|live`，未设置按 `live`；`testing` 可绕过 CI，上线后仅手动选择 `bypass=hotfix` 并填写非空 `reason` 才能绕过。每次绕过都会输出 warning 与 Job Summary，记录类型、原因和触发人。发布使用 GitHub `staging` environment，`staging-deploy` concurrency 串行执行且不取消进行中的运行。PR 的 `ci.yml` 不引用 staging secrets，只操作临时 CI 数据库。
+**staging 自动发布**（只在模板与保留预发的项目中存在）：`.github/workflows/deploy-staging.yml` 跟随 main 上成功的 `CI`，检出该次 CI 的提交；也可在 main 上手动触发 `workflow_dispatch`。手动发布可以填 `sha` 指定 main 历史里的某个旧提交（完整 40 位，留空为 main 当前提交），例如把预发退回上一个正常的版本；检出、版本号、健康核对与冒烟都用它，发布工具仍取自 main。格式在检出之前先验证，检出后再核对就是这个提交。运行标题写明实际部署的提交，正式发布按它认预发成功。手动发布复用生产 CI 门禁：目标 SHA 必须有本仓库 main 上成功的 `CI` push 运行。仓库变量 `RELEASE_PHASE` 仅接受 `testing|live`，未设置按 `live`；`testing` 可绕过 CI，上线后仅手动选择 `bypass=hotfix` 并填写非空 `reason` 才能绕过。每次绕过都会输出 warning 与 Job Summary，记录类型、原因和触发人。发布使用 GitHub `staging` environment，`staging-deploy` concurrency 串行执行且不取消进行中的运行。PR 的 `ci.yml` 不引用 staging secrets，只操作临时 CI 数据库。
 
-发布顺序为 install → 解析部署资源（`--apply`，创建前先核对第三方登录的密钥名称）→ 核对域名归属、运行位置与第三方登录的密钥名称 → Neon 迁移 → 构建 jobs、主 Worker 与前置 → Sentry release / source map 上传 → 部署 jobs → 主 Worker 与前置（先后由 `deploy-web.mjs` 决定，每步确认健康）→ 线上版本核对 → Playwright `staging` 项目 → finalize release。release 与三个 Worker 的 `APP_VERSION` 均为所检出提交的完整 SHA（`workflow_run.head_sha`，手动运行时为 `github.sha`），与 `/api/health` 的 `version`（主 Worker）和 `front.version`（前置）一致。迁移通过 environment 的 `STAGING_MIGRATION_DATABASE_URL` 直连 Neon，以 `migrator` 执行；Cloudflare 认证使用 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。健康检查每 5 秒轮询、最多 3 分钟，要求 200、`db.status=up`、当步应当更新的 Worker 版本等于目标 SHA；之后用 Chromium 检查首页、定价与一次随机邮箱注册。任一步失败即停止发布；资源解析失败时不迁移、不部署。解析脚本取自 main 的发布工具（与迁移脚本相同），以 `--root` 指向所检出的提交，只注入 Cloudflare 凭据。
+发布顺序为 install → 核对数据库已应用的迁移能否配合目标提交（与生产相同，见 [生产发布](runbooks/production-neon.md) §7）→ 解析部署资源（`--apply`，创建前先核对域名归属、旧网站会不会因此断开、第三方登录的密钥名称）→ 核对域名归属、运行位置与第三方登录的密钥名称 → Neon 迁移 → 构建 jobs、主 Worker 与前置 → Sentry release / source map 上传 → 部署 jobs → 主 Worker 与前置（先后由 `deploy-web.mjs` 决定，每步确认健康）→ 线上版本核对 → Playwright `staging` 项目 → finalize release。release 与三个 Worker 的 `APP_VERSION` 均为所检出提交的完整 SHA（`workflow_run.head_sha`，手动运行时为填写的 `sha`，留空则为 `github.sha`），与 `/api/health` 的 `version`（主 Worker）和 `front.version`（前置）一致。迁移通过 environment 的 `STAGING_MIGRATION_DATABASE_URL` 直连 Neon，以 `migrator` 执行；Cloudflare 认证使用 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。健康检查每 5 秒轮询、最多 3 分钟，要求 200、`db.status=up`、当步应当更新的 Worker 版本等于目标 SHA；之后用 Chromium 检查首页、定价与一次随机邮箱注册。任一步失败即停止发布；资源解析失败时不迁移、不部署。解析脚本取自 main 的发布工具（与迁移脚本相同），以 `--root` 指向所检出的提交，只注入 Cloudflare 凭据。
 <!-- staging-only:end -->
 <!-- cloudflare-only:start -->
 production 在 deploy job 的构建前运行同一脚本的只读 plan，缺资源即失败；回滚到本功能之前的 tag 时脚本仍来自 main，旧 tag 的 web 按其 `wrangler.jsonc` 构建。目标提交没有 `apps/web/wrangler.front.jsonc` 时跳过前置，只部署 web，由它取回域名。
