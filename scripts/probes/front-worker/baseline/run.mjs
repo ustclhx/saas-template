@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+// 首字节基线（design 7.2）：甲、乙、丙用同一份脚本。用法见 README.md。
+// 每条结果都是脱敏后的记录；冷热由 report 按 Cloudflare 的启动统计判定，这里不猜。
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { parseArgs, parseEnv } from 'node:util'
+import { classify, percentile, readSecret, startupRows } from '../lib.mjs'
+import { failedSignIn, measurePage, PAGES, signInFlow, TARGET } from './measure.js'
+
+const CITIES = { tokyo: 'NRT', seoul: 'ICN', frankfurt: 'FRA', local: null }
+const FLOW = [
+  'login-submit',
+  'app-redirect',
+  'workbench',
+  'impersonation',
+  'get-session',
+  'notifications',
+]
+
+const [command, ...args] = process.argv.slice(2)
+const { values } = parseArgs({
+  args,
+  options: {
+    dir: { type: 'string' },
+    phase: { type: 'string' },
+    cities: { type: 'string', default: 'tokyo,seoul' },
+    targets: { type: 'string', default: Object.keys(PAGES).join(',') },
+    minutes: { type: 'string', default: '3' },
+    n: { type: 'string', default: '20' },
+    // 统计每分钟会少记约 2%，少一条整分钟就判不出冷热；每城每分钟约 40 次时合格的最多
+    interval: { type: 'string', default: '1500' },
+    version: { type: 'string' },
+    main: { type: 'string', default: 'web-staging' },
+    front: { type: 'string' },
+    placed: { type: 'boolean', default: false },
+  },
+})
+if (!values.dir) throw new Error('需要 --dir 结果目录')
+const cities = values.cities.split(',')
+const targets = values.targets.split(',')
+const commands = { hot, cold, flow, limit, report }
+if (!Object.hasOwn(commands, command)) throw new Error('用法：run.mjs hot|cold|flow|limit|report …')
+
+let account
+let secrets = []
+let out
+if (command !== 'report') {
+  if (!values.phase) throw new Error('需要 --phase 甲|乙|丙')
+  const unknown = cities.filter((city) => !Object.hasOwn(CITIES, city))
+  if (unknown.length > 0) throw new Error(`没有这个城市：${unknown.join('、')}`)
+  if (command === 'flow') account = readAccount()
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  out = join(values.dir, `${stamp}-${command}-${cities.join('+')}.jsonl`)
+  writeFileSync(out, '')
+  await checkVersion()
+}
+await commands[command]()
+if (command !== 'report') {
+  await checkVersion()
+  console.log(out)
+}
+
+/** 预发验收账号，只读入内存；写结果时另做一次替换兜底 */
+function readAccount() {
+  const file = readSecret({ env: 'STAGING_ENV_FILE' }, '账号文件位置')
+  const env = parseEnv(readFileSync(file, 'utf8'))
+  const { STAGING_USER_EMAIL: email, STAGING_USER_PASSWORD: password } = env
+  if (!email || !password)
+    throw new Error('账号文件里缺 STAGING_USER_EMAIL 或 STAGING_USER_PASSWORD')
+  secrets = [email, password]
+  return { email, password }
+}
+
+function record(item) {
+  let line = JSON.stringify({ phase: values.phase, mode: command, ...item })
+  for (const secret of secrets) line = line.replaceAll(secret, '[已隐藏]')
+  appendFileSync(out, `${line}\n`)
+}
+
+/** 在某个城市测一次；探针本身失败时记一条失败，不中断 */
+async function measure(city, target) {
+  const flow = target === 'flow' ? `${city}-${Date.now()}` : undefined
+  const save = (samples, executionColo) => {
+    for (const sample of samples) record({ city, executionColo, flow, ...sample })
+    const failed = samples.filter((item) => item.status !== item.expectedStatus)
+    for (const item of failed) console.log(`${city} ${item.target} ${item.status ?? item.error}`)
+    return samples
+  }
+  if (city === 'local')
+    return save(await (target === 'flow' ? signInFlow(account) : measurePage(target)), '本机')
+  const token = readFileSync(
+    readSecret({ env: 'FRONT_PROBE_TOKEN_FILE' }, '口令文件位置'),
+    'utf8',
+  ).trim()
+  try {
+    const response = await fetch(`https://tmp-front-baseline-${city}.saas-jobs.workers.dev/`, {
+      method: 'POST',
+      headers: { 'x-probe-token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ target, ...(flow && { account }) }),
+      signal: AbortSignal.timeout(60_000),
+    })
+    if (!response.ok) throw new Error(`探针返回 ${response.status}`)
+    // 执行机房取探针自己响应头里的 cf-placement：remote-NRT
+    return save(await response.json(), response.headers.get('cf-placement')?.slice(-3) ?? null)
+  } catch (error) {
+    const reason = error instanceof SyntaxError ? '返回内容不是 JSON' : error.message
+    record({ city, target, flow, probeError: reason.slice(0, 200) })
+    console.log(`${city} 探针失败`)
+    return []
+  }
+}
+
+/** 开始与结束各核对一次线上版本；期间有人发布，这批数据不能用 */
+async function checkVersion() {
+  const at = new Date().toISOString()
+  const response = await fetch(`${TARGET}/api/health`)
+  const health = await response.json()
+  // 本机的入口机房也在每批前后各记一次：出口变了，这批本机样本要剔除
+  const localColo = response.headers.get('cf-ray')?.slice(-3)
+  record({
+    event: 'version',
+    at,
+    version: health.version,
+    workerVersion: health.workerVersionId,
+    localColo,
+  })
+  if (values.version && health.version !== values.version)
+    throw new Error(`线上版本是 ${health.version}，不是 ${values.version}`)
+}
+
+/** 热：每个城市依次请求各地址。先发几次把程序叫醒，再从整分开始，一分钟内没有启动的才算热 */
+async function hot() {
+  await Promise.all(
+    cities.map(async (city, index) => {
+      await sleep(index * 200)
+      const end = Date.now() + 8000
+      while (Date.now() < end) await measure(city, targets[0])
+    }),
+  )
+  await sleep(60_000 - (Date.now() % 60_000) + 1000)
+  const end = Date.now() + Number(values.minutes) * 60_000 - 3000
+  await Promise.all(
+    cities.map(async (city, index) => {
+      await sleep(index * 200)
+      for (let i = 0; Date.now() < end; i++) {
+        const next = sleep(Number(values.interval))
+        await measure(city, targets[i % targets.length])
+        await next
+      }
+    }),
+  )
+}
+
+/** 冷：每个城市每分钟只发一次，轮流测各地址。从本机每两分钟读一次健康接口，免得混入数据库休眠醒来 */
+async function cold() {
+  for (let round = 0; round < Number(values.minutes); round++) {
+    await sleep(60_000 - (Date.now() % 60_000) + 2000)
+    if (round % 2 === 0) await measure('local', 'health')
+    await Promise.all(cities.map((city) => measure(city, targets[round % targets.length])))
+  }
+}
+
+/** 登录提交与工作台首屏：各城市轮流，同一账号不同时登录；两个城市时每城每分钟 4 次，低于限流 */
+async function flow() {
+  for (const city of cities) for (let i = 0; i < 5; i++) await measure(city, 'pricing')
+  for (let round = 0; round < Number(values.n); round++) {
+    for (const city of cities) {
+      const next = sleep(7500)
+      await measure(city, 'flow')
+      await next
+    }
+  }
+}
+
+/** 限流：一个不存在的邮箱，上一次返回后立即发下一次，共 26 次，全部落在同一分钟 */
+async function limit() {
+  const email = `front-baseline-${crypto.randomUUID()}@example.com`
+  secrets = [email]
+  await sleep(60_000 - (Date.now() % 60_000) + 500)
+  for (let attempt = 1; attempt <= 26; attempt++) {
+    const sample = await failedSignIn(email, 'not-a-real-password')
+    record({ city: 'local', executionColo: '本机', attempt, ...sample })
+    console.log(attempt, sample.at.slice(14, 23), sample.colo, sample.status, sample.limiter ?? '')
+  }
+}
+
+async function report() {
+  const samples = readdirSync(values.dir)
+    .filter((name) => /^\d{4}-.*\.jsonl$/.test(name))
+    .flatMap((name) => readFileSync(join(values.dir, name), 'utf8').split('\n'))
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((item) => item.target && !item.probeError)
+  const names = [...new Set(samples.map((item) => item.target))]
+  // 乙、丙的五个页面由前置直接返回，其余都要再经过主 Worker
+  const scripts = new Map(
+    names.map((name) => [
+      name,
+      !values.front
+        ? [values.main]
+        : Object.hasOwn(PAGES, name)
+          ? [values.front]
+          : [values.front, values.main],
+    ]),
+  )
+  const token = readSecret({ keychain: 'cloudflare-api-token' }, ' Cloudflare 令牌')
+  const id = readSecret({ env: 'CLOUDFLARE_ACCOUNT_ID' }, '账号')
+  const times = samples.map((item) => Date.parse(item.at))
+  const from = new Date(Math.min(...times) - 60_000).toISOString()
+  const to = new Date(Math.max(...times) + 60_000).toISOString()
+  const rows = new Map(
+    await Promise.all(
+      [...new Set([...scripts.values()].flat())].map(async (script) => [
+        script,
+        await startupRows({ account: id, token, script, from, to }),
+      ]),
+    ),
+  )
+  const placed = values.placed ? [values.main] : []
+  const judged = samples.map((item) => ({
+    ...item,
+    ...classify(item, samples, { scripts, rows, placed }),
+  }))
+  writeFileSync(
+    join(values.dir, 'classified.jsonl'),
+    judged.map((item) => `${JSON.stringify(item)}\n`).join(''),
+  )
+
+  const cells = new Map()
+  const add = (item, target, state, ms) => {
+    const colos = `${item.executionColo}→${item.colo}`
+    const key = [item.phase, item.city, target, state].join('|')
+    const cell = cells.get(key) ?? { list: [], colos: new Set() }
+    cell.list.push(ms)
+    cell.colos.add(colos)
+    cells.set(key, cell)
+  }
+  for (const item of judged.filter((entry) => entry.mode !== 'limit'))
+    add(item, item.target, item.state, item.waitMs)
+  // 工作台首屏：从请求页面到三个接口全部返回；整段都热才算热
+  for (const steps of Map.groupBy(
+    judged.filter((item) => item.flow),
+    (item) => item.flow,
+  ).values()) {
+    const find = (name) => steps.find((item) => item.target === name && item.status !== null)
+    if (!FLOW.every(find)) continue
+    const last = Math.max(...FLOW.map((name) => Date.parse(find(name).endedAt)))
+    for (const [name, first] of [
+      ['工作台首屏（页面＋接口）', 'workbench'],
+      ['登录到工作台首屏', 'login-submit'],
+    ]) {
+      const states = FLOW.slice(FLOW.indexOf(first)).map((step) => find(step).state)
+      const state = ['请求失败', '未知', '冷'].find((value) => states.includes(value)) ?? '热'
+      add(find(first), name, state, last - Date.parse(find(first).at))
+    }
+  }
+  const lines = [
+    '| 状态 | 城市 | 项目 | 冷热 | n | 中位数 ms | p75 ms | 探针执行→预发入口 |',
+    '|---|---|---|---|---|---|---|---|',
+  ]
+  for (const [key, { list, colos }] of [...cells].sort(([a], [b]) => a.localeCompare(b))) {
+    const p = (q) => Math.round(percentile(list.filter(Number.isFinite), q) ?? Number.NaN)
+    lines.push(
+      `| ${key.split('|').join(' | ')} | ${list.length} | ${p(0.5)} | ${p(0.75)} | ${[...colos].join(' ')} |`,
+    )
+  }
+  writeFileSync(join(values.dir, 'table.md'), `${lines.join('\n')}\n`)
+  console.log(lines.join('\n'))
+}
