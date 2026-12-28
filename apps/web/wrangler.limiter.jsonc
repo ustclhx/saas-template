@@ -18,7 +18,14 @@
     },
     "production": {
       "name": "web-limiter-production",
-      "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } }
+      // 不记调用日志：每次判断一条，被拒的流量会把日志费抬到比计数还贵，里面也没有请求编号和策略名。
+      // 故障看主 Worker 的 rate_limit.unavailable，调用量看平台指标（add-front-worker design §14）
+      "observability": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false },
+        "traces": { "enabled": false }
+      }
     }
   }
 }

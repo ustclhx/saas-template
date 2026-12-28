@@ -135,5 +135,14 @@ describe('share card preview image endpoint', () => {
     )
     expect(limited.status).toBe(429)
     expect(limited.headers.get('retry-after')).toBe('60')
+    const down = runtime(true)
+    vi.mocked(down.rateLimiter.limit).mockRejectedValueOnce(
+      new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 }),
+    )
+    const unavailable = await withWebRuntime(down, () =>
+      handleShareCardPreviewRequest(get('variant=zh')),
+    )
+    expect(unavailable.status).toBe(503)
+    expect(unavailable.headers.get('cache-control')).toBe('no-store')
   })
 })

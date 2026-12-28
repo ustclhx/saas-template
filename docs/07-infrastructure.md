@@ -582,7 +582,7 @@ Cloudflare 上前置与主 Worker 都配置 `ASSETS` 绑定、`assets.html_handl
 Sentry 只在服务端启用，接入 web fetch 与 jobs fetch / Queue / Cron / Workflow；事件经统一
 `beforeSend` 脱敏过滤器处理，不采集邮箱、Authorization、Cookie、支付凭据或 AI 对话内容。
 事件 release 为完整部署 SHA，dist 为 `web` 或 `jobs`，request ID 标签用于关联 Workers Logs。
-生产的前置、主 Worker 与 jobs 都在各自 Wrangler 配置的 `env.production.observability` 开启日志并设 `head_sampling_rate: 1`。
+生产的前置、主 Worker 与 jobs 都在各自 Wrangler 配置的 `env.production.observability` 开启日志并设 `head_sampling_rate: 1`；计数 Worker 同样开启，但关掉调用日志，限流故障查主 Worker 的 `rate_limit.unavailable`。
 
 events 消费失败达到 6 次或出现不可重试错误时进入 `events-dlq`（线上分别为
 `events-dlq-production`，带预发时另有 `events-dlq-staging`）。jobs 通过 producer 绑定直接转投不可重试消息，

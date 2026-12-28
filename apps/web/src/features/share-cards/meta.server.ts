@@ -35,7 +35,7 @@ export function shareLookupDeps(): ShareLookupDeps {
 /**
  * 自建分享页使用的元数据工具（design 第 8 条）：执行与通用分享页相同的撤销、格式、限流、
  * 解析与到期检查，返回指向分享卡片的 og / twitter 元数据。无效、撤销或到期时返回 null，
- * 由调用方渲染 404；超过限流时抛出 429。
+ * 由调用方渲染 404；超过限流时抛出 429，限流计数不可用时抛出 503。
  */
 export async function shareCardMeta(
   type: string,
@@ -45,6 +45,8 @@ export async function shareCardMeta(
   const result = await lookupShare(shareLookupDeps(), { type, token, page: false })
   if (result.status === 'rate-limited')
     throw new AppError('RATE_LIMITED', 'Too many share requests', { status: 429 })
+  if (result.status === 'unavailable')
+    throw new AppError('SHARE_UNAVAILABLE', 'Share page is unavailable', { status: 503 })
   if (result.status !== 'ok') return null
   const { site, origin } = resolveRequestShareCardSite(
     getRequest().url,

@@ -41,10 +41,16 @@ export async function handleShareCardPreviewRequest(request: Request): Promise<R
   const mode = url.searchParams.get('mode') === 'dark' ? 'dark' : 'light'
   if (!Object.hasOwn(SAMPLE_SHARE_PREVIEWS, variant)) return plain(404, 'Not Found')
   // staging 也开放预览：每张都会渲染，与卡片缓存未命中共用 shareCard 限流配额。
-  const limited = await runtime.rateLimiter.limit(
-    'shareCard',
-    `share:ip:${runtime.requestMeta.clientIp ?? 'unknown'}`,
-  )
+  let limited: { success: boolean }
+  try {
+    limited = await runtime.rateLimiter.limit(
+      'shareCard',
+      `share:ip:${runtime.requestMeta.clientIp ?? 'unknown'}`,
+    )
+  } catch (error) {
+    if (error instanceof AppError && error.status === 503) return plain(503, 'Unavailable')
+    throw error
+  }
   if (!limited.success) return plain(429, 'Too Many Requests', { 'retry-after': '60' })
   const data = SAMPLE_SHARE_PREVIEWS[variant as SampleSharePreview]
   // 与卡片路由相同按请求 host 与 `l` 参数解析站点，多站点项目可在各自域名、各语言下预览。

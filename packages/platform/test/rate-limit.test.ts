@@ -68,6 +68,31 @@ describe('Cloudflare 的计数对象', () => {
     expect(await stored()).toEqual({ entries: 0, alarm: null })
   })
 
+  it('旧窗口的定时器来晚了，不会擦掉刚开的新窗口', async () => {
+    const counter = counterOf('auth', 'stale-alarm')
+    await counter.hit(2, 1)
+    await new Promise((done) => setTimeout(done, 5))
+    // 旧窗口已过、它的定时器还没清理，先来了新请求；中途被驱逐也一样，窗口从存储读回
+    expect(await counter.hit(2, 60_000)).toBe(true)
+    await evictDurableObject(counter)
+    await runInDurableObject(counter, (instance) => instance.alarm())
+    expect(await counter.hit(2, 60_000)).toBe(true)
+    expect(await counter.hit(2, 60_000)).toBe(false)
+  })
+
+  it('写入失败不放行，恢复后不多扣名额', async () => {
+    const counter = counterOf('auth', 'write-failure')
+    await runInDurableObject(counter, async (instance, state) => {
+      const put = vi.spyOn(state.storage.kv, 'put').mockImplementation(() => {
+        throw new Error('disk')
+      })
+      await expect(instance.hit(1, 60_000)).rejects.toThrow('disk')
+      put.mockRestore()
+    })
+    expect(await counter.hit(1, 60_000)).toBe(true)
+    expect(await counter.hit(1, 60_000)).toBe(false)
+  })
+
   it('平台拿不到键：对象里没有名字', async () => {
     const limiter = createCloudflareRateLimiter(env.RATE_LIMITER)
     await limiter.limit('auth', 'auth:ip:203.0.113.9')
@@ -114,6 +139,38 @@ describe('计数对象不可用时不放行', () => {
     expect(error).toMatchObject({ code: 'CACHE_UNAVAILABLE', status: 503 })
     expect(JSON.stringify(lines)).toContain('rate_limit.unavailable')
     expect(JSON.stringify(lines)).not.toContain('203.0.113.9')
+  })
+
+  it('计数在 503 之后才到：业务不继续，最多多扣一个名额，下个窗口恢复', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const policies = { auth: { limit: 2, periodSeconds: 1 } }
+    let deliver = () => {}
+    const held = new Promise<void>((done) => {
+      deliver = done
+    })
+    let arrived: Promise<boolean> | undefined
+    const late = failing(() => {
+      arrived = held.then(() => counterOf('auth', 'late').hit(2, 1_000))
+      return arrived
+    })
+    const business = vi.fn()
+    const error = await rejection(
+      createCloudflareRateLimiter(late, { policies, timeoutMs: 20 })
+        .limit('auth', 'late')
+        .then(business),
+    )
+    expect(error).toMatchObject({ code: 'CACHE_UNAVAILABLE', status: 503 })
+    deliver()
+    expect(await arrived).toBe(true)
+    expect(business).not.toHaveBeenCalled()
+
+    const limiter = createCloudflareRateLimiter(env.RATE_LIMITER, { policies })
+    const started = Date.now()
+    const results = [await limiter.limit('auth', 'late'), await limiter.limit('auth', 'late')]
+    // 机器太慢、窗口已过时不作判断
+    if (Date.now() - started < 900) expect(results).toEqual([{ success: true }, { success: false }])
+    await new Promise((done) => setTimeout(done, 1_100))
+    expect(await limiter.limit('auth', 'late')).toEqual({ success: true })
   })
 
   it('没有绑定：503', async () => {

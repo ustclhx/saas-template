@@ -341,7 +341,7 @@ GRANT SELECT, INSERT ON job_engine.queue, job_engine.message, job_engine.dead_le
 
 上线前逐项核对：
 
-- 两个 DLQ 已创建，jobs consumer 与 producer 指向各自环境；生产各 Worker（前置、主 Worker、计数、jobs）的日志开启且采样率为 1。
+- 两个 DLQ 已创建，jobs consumer 与 producer 指向各自环境；生产各 Worker（前置、主 Worker、计数、jobs）的日志开启且采样率为 1；计数 Worker 另关调用日志（`invocation_logs: false`）。
 - app 可以幂等写入死信表，死信记录包含原 ID、原队列、尝试次数、原因、时间，运营渠道收到测试告警。
 - production environment 允许 main 手动入口与 v* tag，保留审批；Sentry DSN 两端绑定、GitHub 上传配置及真实事件均已验收。
 - 新迁移已由协调者生成、审阅 squawk 结果并判断 rollback-safe；两环境迁移入口的锁超时验证通过。
