@@ -5,7 +5,7 @@ import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:f
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs, parseEnv } from 'node:util'
-import { classify, percentile, readSecret, startupRows } from '../lib.mjs'
+import { classify, percentile, ROW_LIMIT, readSecret, startupRows } from '../lib.mjs'
 import { failedSignIn, measurePage, PAGES, signInFlow, TARGET } from './measure.js'
 
 const CITIES = { tokyo: 'NRT', seoul: 'ICN', frankfurt: 'FRA', local: null }
@@ -34,18 +34,22 @@ const { values } = parseArgs({
     main: { type: 'string', default: 'web-staging' },
     front: { type: 'string' },
     placed: { type: 'boolean', default: false },
+    since: { type: 'string' },
+    'worker-version': { type: 'string' },
   },
 })
 if (!values.dir) throw new Error('需要 --dir 结果目录')
 const cities = values.cities.split(',')
 const targets = values.targets.split(',')
-const commands = { hot, cold, flow, limit, report }
-if (!Object.hasOwn(commands, command)) throw new Error('用法：run.mjs hot|cold|flow|limit|report …')
+const commands = { hot, cold, flow, limit, report, startup }
+if (!Object.hasOwn(commands, command))
+  throw new Error('用法：run.mjs hot|cold|flow|limit|report|startup …')
 
+const sampling = !['report', 'startup'].includes(command)
 let account
 let secrets = []
 let out
-if (command !== 'report') {
+if (sampling) {
   if (!values.phase) throw new Error('需要 --phase 甲|乙|丙')
   const unknown = cities.filter((city) => !Object.hasOwn(CITIES, city))
   if (unknown.length > 0) throw new Error(`没有这个城市：${unknown.join('、')}`)
@@ -56,7 +60,7 @@ if (command !== 'report') {
   await checkVersion()
 }
 await commands[command]()
-if (command !== 'report') {
+if (sampling) {
   await checkVersion()
   console.log(out)
 }
@@ -114,7 +118,14 @@ async function measure(city, target) {
 /** 开始与结束各核对一次线上版本；期间有人发布，这批数据不能用 */
 async function checkVersion() {
   const at = new Date().toISOString()
-  const response = await fetch(`${TARGET}/api/health`)
+  // 本机网络偶尔在握手时断开（实测），不能因此丢掉整批
+  let response
+  for (let attempt = 1; !response; attempt++) {
+    response = await fetch(`${TARGET}/api/health`).catch((error) => {
+      if (attempt === 5) throw error
+    })
+    if (!response) await sleep(3000)
+  }
   const health = await response.json()
   // 本机的入口机房也在每批前后各记一次：出口变了，这批本机样本要剔除
   const localColo = response.headers.get('cf-ray')?.slice(-3)
@@ -161,11 +172,13 @@ async function cold() {
   }
 }
 
-/** 登录提交与工作台首屏：各城市轮流，同一账号不同时登录；两个城市时每城每分钟 4 次，低于限流 */
+/** 登录提交与工作台首屏：各城市轮流，同一账号不同时登录；两个城市时每城每分钟 3–4 次，低于限流 */
 async function flow() {
   for (const city of cities) for (let i = 0; i < 5; i++) await measure(city, 'pricing')
   for (let round = 0; round < Number(values.n); round++) {
     for (const city of cities) {
+      // 一次流程约 4–6 秒；离整分太近就等下一分钟，跨分钟的请求判不出冷热
+      if (Date.now() % 60_000 > 50_000) await sleep(60_000 - (Date.now() % 60_000) + 300)
       const next = sleep(7500)
       await measure(city, 'flow')
       await next
@@ -236,8 +249,11 @@ async function report() {
     cell.colos.add(colos)
     cells.set(key, cell)
   }
-  for (const item of judged.filter((entry) => entry.mode !== 'limit'))
+  for (const item of judged.filter((entry) => entry.mode !== 'limit')) {
     add(item, item.target, item.state, item.waitMs)
+    // 流程每分钟只有几次，另列一行不分冷热的全部成功样本
+    if (item.flow && item.state !== '请求失败') add(item, item.target, '不分冷热', item.waitMs)
+  }
   // 工作台首屏：从请求页面到三个接口全部返回；整段都热才算热
   for (const steps of Map.groupBy(
     judged.filter((item) => item.flow),
@@ -253,6 +269,8 @@ async function report() {
       const states = FLOW.slice(FLOW.indexOf(first)).map((step) => find(step).state)
       const state = ['请求失败', '未知', '冷'].find((value) => states.includes(value)) ?? '热'
       add(find(first), name, state, last - Date.parse(find(first).at))
+      if (state !== '请求失败')
+        add(find(first), name, '不分冷热', last - Date.parse(find(first).at))
     }
   }
   const lines = [
@@ -267,4 +285,55 @@ async function report() {
   }
   writeFileSync(join(values.dir, 'table.md'), `${lines.join('\n')}\n`)
   console.log(lines.join('\n'))
+}
+
+/**
+ * 启动 CPU：按秒读统计（只读），只取那一秒恰好一次请求且有启动的行，一行就是一次启动。
+ * 包含所有访问者和机房；`--worker-version` 是 Worker 版本号，不是提交。
+ */
+async function startup() {
+  if (!values.since || !values['worker-version'])
+    throw new Error('需要 --since 开始时间（ISO）与 --worker-version')
+  const token = readSecret({ keychain: 'cloudflare-api-token' }, ' Cloudflare 令牌')
+  const variables = {
+    account: readSecret({ env: 'CLOUDFLARE_ACCOUNT_ID' }, '账号'),
+    script: values.main,
+    version: values['worker-version'],
+    from: values.since,
+  }
+  const query = `query($account:string!,$script:string!,$version:string!,$from:Time!){viewer{accounts(filter:{accountTag:$account}){workersInvocationsAdaptive(limit:${ROW_LIMIT},orderBy:[datetime_ASC],filter:{scriptName:$script,scriptVersion:$version,datetime_geq:$from}){dimensions{datetime coloCode} sum{requests startupCpuTimeUs}}}}}`
+  const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ query, variables }),
+  })
+  const rows = (await response.json()).data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive
+  if (!rows || rows.length >= ROW_LIMIT)
+    throw new Error(`统计读取失败或超过 ${ROW_LIMIT} 行，请缩短时间段`)
+  const single = rows.filter(({ sum }) => sum.requests === 1 && sum.startupCpuTimeUs > 0)
+  const result = {
+    script: values.main,
+    from: values.since,
+    to: new Date().toISOString(),
+    n: single.length,
+    p50: percentile(
+      single.map(({ sum }) => sum.startupCpuTimeUs / 1000),
+      0.5,
+    ),
+    p75: percentile(
+      single.map(({ sum }) => sum.startupCpuTimeUs / 1000),
+      0.75,
+    ),
+    colos: Object.fromEntries(
+      [...Map.groupBy(single, ({ dimensions }) => dimensions.coloCode)].map(([colo, list]) => [
+        colo,
+        list.length,
+      ]),
+    ),
+  }
+  writeFileSync(
+    join(values.dir, `startup-${values.main}.json`),
+    `${JSON.stringify(result, null, 2)}\n`,
+  )
+  console.log(result)
 }

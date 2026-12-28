@@ -123,4 +123,8 @@ $R report --dir "$EVIDENCE_DIR/c" --main web-staging --front <前置名称> --pl
 
 统计每分钟会少记约 2%，少一条那一整分钟就是「未知」，所以默认每城每分钟只发约 40 次；加快采样反而得不到更多合格样本。
 
-`baseline/browser.mjs` 用本机浏览器测表单多久可用、金额多久出现，用法见文件开头。
+启动 CPU 按秒读取，一行就是一次启动；前置与主 Worker 各跑一次：
+
+```bash
+$R startup --dir "$EVIDENCE_DIR/a" --main web-staging --worker-version <Worker 版本号> --since 2026-12-28T00:00:00Z
+```
