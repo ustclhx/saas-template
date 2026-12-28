@@ -80,7 +80,8 @@ describe('Cloudflare 的计数对象', () => {
     expect(await counter.hit(2, 60_000)).toBe(false)
   })
 
-  it('写入失败不放行，恢复后不多扣名额', async () => {
+  // 只覆盖写入当场抛错；写入排队后才落盘失败由平台扣住结果，本地替身模拟不了，这里不作证明
+  it('写入当场抛错时不放行，恢复后不多扣名额', async () => {
     const counter = counterOf('auth', 'write-failure')
     await runInDurableObject(counter, async (instance, state) => {
       const put = vi.spyOn(state.storage.kv, 'put').mockImplementation(() => {
@@ -91,6 +92,21 @@ describe('Cloudflare 的计数对象', () => {
     })
     expect(await counter.hit(1, 60_000)).toBe(true)
     expect(await counter.hit(1, 60_000)).toBe(false)
+  })
+
+  it('窗口到期后恢复全部额度，不等清理', async () => {
+    const counter = counterOf('auth', 'recovery')
+    expect(await counter.hit(2, 60_000)).toBe(true)
+    expect(await counter.hit(2, 60_000)).toBe(true)
+    expect(await counter.hit(2, 60_000)).toBe(false)
+    // 直接把到期时间改到过去，不靠等待；移出内存后从存储读回
+    await runInDurableObject(counter, async (_, state) => {
+      state.storage.kv.put('window', { count: 2, resetAt: Date.now() - 1 })
+    })
+    await evictDurableObject(counter)
+    expect(await counter.hit(2, 60_000)).toBe(true)
+    expect(await counter.hit(2, 60_000)).toBe(true)
+    expect(await counter.hit(2, 60_000)).toBe(false)
   })
 
   it('平台拿不到键：对象里没有名字', async () => {
@@ -141,16 +157,16 @@ describe('计数对象不可用时不放行', () => {
     expect(JSON.stringify(lines)).not.toContain('203.0.113.9')
   })
 
-  it('计数在 503 之后才到：业务不继续，最多多扣一个名额，下个窗口恢复', async () => {
+  it('计数在 503 之后才到：业务不继续，只多扣一个名额', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const policies = { auth: { limit: 2, periodSeconds: 1 } }
+    const policies = { auth: { limit: 2, periodSeconds: 60 } }
     let deliver = () => {}
     const held = new Promise<void>((done) => {
       deliver = done
     })
     let arrived: Promise<boolean> | undefined
     const late = failing(() => {
-      arrived = held.then(() => counterOf('auth', 'late').hit(2, 1_000))
+      arrived = held.then(() => counterOf('auth', 'late').hit(2, 60_000))
       return arrived
     })
     const business = vi.fn()
@@ -165,12 +181,8 @@ describe('计数对象不可用时不放行', () => {
     expect(business).not.toHaveBeenCalled()
 
     const limiter = createCloudflareRateLimiter(env.RATE_LIMITER, { policies })
-    const started = Date.now()
-    const results = [await limiter.limit('auth', 'late'), await limiter.limit('auth', 'late')]
-    // 机器太慢、窗口已过时不作判断
-    if (Date.now() - started < 900) expect(results).toEqual([{ success: true }, { success: false }])
-    await new Promise((done) => setTimeout(done, 1_100))
     expect(await limiter.limit('auth', 'late')).toEqual({ success: true })
+    expect(await limiter.limit('auth', 'late')).toEqual({ success: false })
   })
 
   it('没有绑定：503', async () => {

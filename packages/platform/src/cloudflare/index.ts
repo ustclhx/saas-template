@@ -131,8 +131,9 @@ export function createCloudflareKv(
 
 /**
  * 一次限流判断最多等多久，超时按不可用返回 503，不放行。平时几十毫秒内返回（design §14 的实测）；
- * 运行时会自己重试没有送达的调用，最长 10 秒（https://developers.cloudflare.com/durable-objects/best-practices/automatic-retries/ ，
- * 2026-12-28 核对），登录等不了那么久，也因此不再叠加自己的重试。
+ * 运行时会自己重试没有送达或连接中断的调用，默认 10 秒后不再发起新的重试，但首次尝试不会被这条规则取消
+ * （https://developers.cloudflare.com/durable-objects/best-practices/automatic-retries/ ，2026-12-28 核对）。
+ * 登录等不了那么久，也因此不再叠加自己的重试。
  */
 export const RATE_LIMIT_TIMEOUT_MS = 3_000
 
