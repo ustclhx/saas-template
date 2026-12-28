@@ -13,6 +13,7 @@ on:
   # 失败后优先在原运行上「Re-run failed jobs」（gh run rerun <id> --failed），只重跑失败的 job。
   # 需要在新提交上只跑部分 job 时，手动触发并在 jobs 里填逗号分隔的 job 名（不留空格），默认 all。
   # 只跑部分 job 的手动运行只用来验证修复，不算一次完整的 Nightly（docs/ci.md §7）。
+  # 手动触发可以指定其他分支（--ref）：跑两套 e2e 与生成矩阵，pvuv 巡检与失败开问题单仍只在 main；发版闸门不认 main 以外的运行。
   workflow_dispatch:
     inputs:
       jobs:
@@ -32,21 +33,21 @@ jobs:
   # 两套 e2e 定义在可复用 workflow 里，大版本发版前私有仓库的 Mac 调用同一份（docs/ci.md §8）。
   e2e-full:
     if: >-
-      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
       (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
       (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',e2e-full,'))
     uses: ./.github/workflows/e2e-full.yml
 
   e2e-multi-tenant:
     if: >-
-      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
       (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
       (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',e2e-multi-tenant,'))
     uses: ./.github/workflows/e2e-multi-tenant.yml
 
   create-project-verify:
     if: >-
-      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
       (github.event_name != 'schedule' || (vars.NIGHTLY_FREQUENCY == 'weekly') == (github.event.schedule == '0 19 * * 0')) &&
       (github.event_name != 'workflow_dispatch' || inputs.jobs == 'all' || contains(format(',{0},', inputs.jobs), ',create-project-verify,'))
     runs-on: ubuntu-latest

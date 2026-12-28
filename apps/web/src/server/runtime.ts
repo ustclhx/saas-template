@@ -18,7 +18,9 @@ import type {
 import { AppError } from '@saas/shared'
 import type { Storage } from '@saas/storage'
 import type { AuthUiEnv } from '../features/auth/options.ts'
+import type { PrerenderRules } from '../features/marketing/prerender.ts'
 import type { ShareCardRenderer } from '../features/share-cards/renderer.ts'
+import type { FrontVersion } from './front-version.ts'
 
 /** 分享卡片边缘缓存（Cloudflare Cache API）；自托管不装配，由对象存储加 HTTP 缓存头承担。 */
 export interface ShareCardEdgeCache {
@@ -64,6 +66,10 @@ export interface WebRuntime {
   readonly health?: { cache(): Promise<void>; tasks: TaskHealth }
   /** Cloudflare 当前 Worker 版本 ID（version_metadata），由健康接口回报给发布后核对；Node 不装配 */
   readonly workerVersionId?: string
+  /** 转来本次请求的前置 Worker 版本，null 表示没有经过前置；Node 没有前置，不装配 */
+  readonly front?: FrontVersion | null
+  /** 本目标构建期生成登录类页面所用的预渲染规则；Node 不装配，登录类页面一律按运行时环境渲染 */
+  readonly authPageRules?: PrerenderRules
   /** 目标入口注入观测；C 尚未接入时使用共享日志。 */
   readonly observability?: {
     readonly enabled: boolean

@@ -27,13 +27,13 @@ psql "$NEON_MIGRATOR_URL" -X -v ON_ERROR_STOP=1 \
 MIGRATION_DATABASE_URL="$NEON_MIGRATOR_URL" pnpm --filter @saas/db db:migrate
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$NEON_APP_URL" pnpm billing:seed
 pnpm --dir apps/web exec wrangler queues create saas-events-staging --env staging
-pnpm --filter @saas/jobs deploy:staging
-APP_VERSION="$(git rev-parse HEAD)" pnpm --filter @saas/web deploy:staging
 ```
+
+随后按 deploy-cloudflare 技能 §4 发布 jobs、主 Worker 与前置，环境取 `staging`。
 
 队列已存在后跳过 create；发布顺序与配置见 [Cloudflare 官方 Queues 配置说明](https://developers.cloudflare.com/queues/configuration/configure-queues/)。
 
-日常发布使用 `.github/workflows/deploy-staging.yml`（main 成功 CI → 迁移 → jobs → web → 版本探活 → 浏览器冒烟）；上面的手工命令仅用于明确授权的首次准备或重验。billing 关闭时跳过 seed 与支付配置。已有队列先核对归属再复用。
+日常发布使用 `.github/workflows/deploy-staging.yml`（main 成功 CI → 核对域名归属 → 迁移 → jobs → 主 Worker 与前置 → 线上版本核对 → 浏览器冒烟）；上面的手工命令仅用于明确授权的首次准备或重验。billing 关闭时跳过 seed 与支付配置。已有队列先核对归属再复用。
 
 发布后运行：
 

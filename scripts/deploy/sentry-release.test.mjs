@@ -84,16 +84,11 @@ test('部署流水线只经这个脚本调用 sentry-cli', () => {
       /sentry-cli/,
       `${workflow} 直接调用了 sentry-cli：改用 bash scripts/deploy/sentry-release.sh upload|finalize，没接 Sentry 时才能跳过`,
     )
-    // 生产从 main 的发布工具目录运行（回滚到旧版本时目标目录可能没有这个脚本），预发直接用本次提交的
-    const script =
-      workflow === 'deploy-production.yml'
-        ? '"\\$RELEASE_TOOLS/\\.\\./deploy/sentry-release\\.sh"'
-        : 'scripts/deploy/sentry-release\\.sh'
+    // 都从 main 的发布工具目录运行：重新发布旧提交时目标目录可能没有这个脚本
     for (const mode of ['upload', 'finalize'])
-      assert.match(
-        text,
-        new RegExp(`bash ${script} ${mode}`),
-        `${workflow} 的 Sentry ${mode} 步骤必须调用 ${workflow === 'deploy-production.yml' ? '"$RELEASE_TOOLS/../deploy/sentry-release.sh"（回滚兼容）' : 'scripts/deploy/sentry-release.sh'}`,
+      assert.ok(
+        text.includes(`bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" ${mode}`),
+        `${workflow} 的 Sentry ${mode} 步骤必须调用 "$RELEASE_TOOLS/../deploy/sentry-release.sh"`,
       )
   }
 })

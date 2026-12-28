@@ -1,5 +1,5 @@
 import { templateConfig } from '../../server/template-config.ts'
-import type { PricingCatalog } from '../marketing/pricing-data.ts'
+import { displayedPrices, type PricingCatalog } from '../marketing/pricing-data.ts'
 import type { SeoPage } from './metadata.ts'
 import { absoluteUrl, fallbackSourceLocale, localizedPath, ogImagePath } from './metadata.ts'
 
@@ -47,10 +47,10 @@ export function articleData(page: SeoPage, appUrl: string) {
   }
 }
 
-/** 金额转换与定价页一致：套餐目录中的整数以最小货币单位保存。 */
+/** 只输出定价页上能看到的价格（displayedPrices）；套餐目录中的整数以最小货币单位保存。 */
 export function pricingData(catalog: PricingCatalog, appUrl: string, locale: string) {
   return catalog.plans.flatMap((plan) => {
-    const prices = catalog.prices.filter((price) => price.planId === plan.id)
+    const prices = displayedPrices(catalog, plan)
     if (prices.length === 0) return []
     return [
       {

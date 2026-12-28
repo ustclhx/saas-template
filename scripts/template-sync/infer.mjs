@@ -130,20 +130,30 @@ export function inferParams(project, commit, overrides = []) {
   } catch {
     /* 缺失或非 JSON 的包信息由 --param 补齐。 */
   }
-  const wranglers = files.filter((path) => /(?:^|\/)wrangler\.jsonc?$/.test(path))
-  for (const path of wranglers) {
-    let section
-    try {
-      // 预发有自己的 APP_URL 与域名，不等于项目域名：只读 env.production，没有该段时读顶层（旧项目）。
-      const config = parseJsonc(read(path))
-      section = config.env?.production ?? config
-    } catch {
-      continue // 解析不了的配置不参与推断，需要时用 --param domain=<域名> 指定。
-    }
-    const appUrl = /^https:\/\//.test(section.vars?.APP_URL) ? section.vars.APP_URL : undefined
-    const [first] = [section.route ?? [], section.routes ?? []].flat()
-    const route = typeof first === 'string' ? first : first?.pattern
-    if (appUrl || route) {
+  /** 按结构读：注释里的地址、别的环境都不算 */
+  const wranglers = files
+    .filter((path) => /(?:^|\/)wrangler(?:\.front)?\.jsonc?$/.test(path))
+    .flatMap((path) => {
+      try {
+        return [[path, parseJsonc(read(path))]]
+      } catch {
+        return [] // 解析不了的配置不参与推断，需要时用 --param 指定。
+      }
+    })
+  for (const [path, config] of wranglers) {
+    // staging 的 APP_URL 不等于项目域名，只读 production；没有该段时才看顶层与其他环境（旧项目两者相同）。
+    const sections = config.env?.production
+      ? [config.env.production]
+      : [config, ...Object.values(config.env ?? {})]
+    const appUrl = sections
+      .map(({ vars }) => vars?.APP_URL)
+      .find((url) => typeof url === 'string' && url.startsWith('https://'))
+    // 域名在前置配置里（旧项目在主 Worker 里）；生成器的占位域名不算
+    const route = sections
+      .flatMap((section) => [section.route ?? [], section.routes ?? []].flat())
+      .map((item) => (typeof item === 'string' ? item : item?.pattern))
+      .find((host) => host && !host.endsWith('.invalid'))
+    if (appUrl || (route && !params.domain)) {
       try {
         put('domain', new URL(appUrl ?? `https://${route.replace(/\/.*$/, '')}`).origin, path)
       } catch {
@@ -153,17 +163,8 @@ export function inferParams(project, commit, overrides = []) {
     }
   }
   // 不带预发的副本（drop-derived-staging）：web 配置没有 env.staging 时记为 staging=off；带预发是缺省，不记录
-  const web = read('apps/web/wrangler.jsonc')
-  if (web) {
-    let staging = true
-    try {
-      // 按结构读实际的 env.staging，注释里提到 staging 不算
-      staging = Boolean(parseJsonc(web).env?.staging)
-    } catch {
-      /* 解析不了的配置按带预发（缺省）处理，需要时用 --param staging=off 指定。 */
-    }
-    if (!staging) put('staging', 'off', 'apps/web/wrangler.jsonc')
-  }
+  const web = wranglers.find(([path]) => path === 'apps/web/wrangler.jsonc')?.[1]
+  if (web && !web.env?.staging) put('staging', 'off', 'apps/web/wrangler.jsonc')
   const workflowPath = '.github/workflows/selfhost-publish.yml'
   const cf = ['deploy-staging.yml', 'deploy-production.yml'].some((name) =>
     files.includes(`.github/workflows/${name}`),

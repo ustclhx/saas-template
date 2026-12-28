@@ -5,8 +5,9 @@
 ```
 saas-template/
 ├─ apps/
-│  ├─ web/                        # TanStack Start，部署为 Worker
+│  ├─ web/                        # TanStack Start，部署为前置 Worker 与主 Worker
 │  │  ├─ src/
+│  │  │  ├─ front/                # 前置 Worker：唯一公开入口；project.ts 是项目自有的闸门与响应钩子
 │  │  │  ├─ routes/               # 文件路由
 │  │  │  │  ├─ (marketing)/       # 首页、定价、博客、法律页（尽量预渲染）
 │  │  │  │  ├─ (auth)/            # 登录、注册、找回密码、邀请接受
@@ -23,7 +24,8 @@ saas-template/
 │  │  ├─ messages/                # Paraglide 文案，按功能拆分：<locale>/<feature>.json
 │  │  ├─ messages-admin/          # 后台文案（单独的工程，固定 en、zh）：{en,zh}/<feature>.json
 │  │  ├─ .dev.vars.example       # 本地认证模板；支付配置使用根目录 .env.example
-│  │  └─ wrangler.jsonc
+│  │  ├─ wrangler.front.jsonc    # 前置 Worker：公开域名（routes）只写在这里
+│  │  └─ wrangler.jsonc          # 主 Worker：绑定、vars 与运行位置（placement），没有公开地址
 │  └─ jobs/                       # 纯 Worker：Workflows / Queue 消费者 / Cron
 │     ├─ src/
 │     │  ├─ workflows/ai-media.ts
@@ -81,24 +83,28 @@ saas-template/
 的 `projectOwnedPaths`）。项目在这些文件里接管模板行为，template-sync 更新引用它们的模板文件时不会产生冲突。
 各领域的文件见对应文档（分享卡片、设计规范、SEO 内链、运行时设置、功能模型等）。以下列出请求入口、兜底页面、后台重新验证和 Studio 的扩展。
 
-**项目闸门** `apps/web/src/server/project-gate.ts`：Cloudflare Worker 入口（`server.ts`）对每个请求先调用
-`gateProjectRequest(request, { env, envValid })`，再查预渲染静态资源，最后才是环境校验结果、插件前置处理、
-公开 API / 后台 / 语言闸门与 TanStack Start。环境校验失败时同样先调用它。返回值：
+<!-- cloudflare-only:start -->
+**项目闸门与最终响应** `apps/web/src/front/project.ts`：前置 Worker（`src/front/index.ts`，Cloudflare 上唯一的公开入口）的两个钩子。
+`gateProjectRequest(request, env)` 在查找预渲染页之前调用，返回值：
 
 | 返回 | 行为 |
 |---|---|
-| `Response` | 直接返回，不再查静态资源与运行时；按静态响应补安全头（HTML 按内联脚本哈希补 CSP）与请求 ID |
-| `Request` | 只用于查找静态资源的改写请求（如多站点按 Host 把 `/about` 改为 `/sites/b/about`）；未命中时动态流程仍用原始请求 |
+| `Response` | 直接返回，不再查静态文件与主 Worker；补安全头（HTML 按内联脚本哈希补 CSP）与请求 ID |
+| `Request` | 只用于查找静态文件的改写请求（如多站点按 Host 把 `/about` 改为 `/sites/b/about`）；未命中时主 Worker 收到的仍是原始请求 |
 | `undefined` | 不处理，沿用模板流程（默认实现） |
 
-适合放必须早于静态页生效的规则：多站点按 Host 选预渲染目录、不属于本站的语言前缀返回 404、默认语言前缀 301
-到无前缀、站点专属 favicon。钩子运行在环境校验与运行时之前，只能使用 `env` 中的静态绑定（如 `ASSETS`），
-不能查库或读会话。钩子里自己读预渲染页时用 `server/cloudflare/assets.ts` 的 `staticAsset(request, env.ASSETS)`：
-`html_handling` 为 `none`，直接 `env.ASSETS.fetch('/about')` 找不到 `about.html`。登记为静态文件的路径（`server/static-files.ts`）不经过钩子。插件的 `worker.fetch` 晚于静态资源，不能承担这类规则。
+适合放必须早于静态页生效的规则：www 跳转、多站点按 Host 选预渲染目录、不属于本站的语言前缀返回 404、默认语言前缀 301
+到无前缀、站点专属 favicon。钩子里自己读预渲染页时用 `server/cloudflare/assets.ts` 的 `staticAsset(request, env.ASSETS)`：
+`html_handling` 为 `none`，直接 `env.ASSETS.fetch('/about')` 找不到 `about.html`。
 
-同一文件导出 `staticFirst`（默认 `true`）：命中的预渲染静态资源先于环境校验返回，配置故障时公开页仍可访问
-（`public-site-availability`）。改为 `false` 时沿用 0.9.0 及以前的行为：环境校验失败时所有请求（含静态页）返回 500，
-校验通过后静态资源仍先于 TanStack Start 返回。两种取值下钩子都先执行。Node 自托管入口不经过该钩子。
+`finalizeResponse(request, response, { env, waitUntil })` 在响应返回前调用，能读到最终状态码，用于爬虫上报与整站 noindex；
+改响应头用 `front/response.ts` 的 `withResponseHeaders`。登记为静态文件的路径（`server/static-files.ts`）存在时由静态层直接返回，不经过两个钩子。
+
+前置没有数据库、会话与主 Worker 的密钥，静态页不受主 Worker 配置错误影响（`public-site-availability`）。插件的 `worker.fetch` 在主 Worker 里，
+静态页命中时不会执行，不能承担这类规则。Node 自托管没有前置，也不经过这两个钩子。
+旧文件 `apps/web/src/server/project-gate.ts` 与 `staticFirst` 已取消；旧文件还在时 `pnpm build` 会停下并写明怎么迁移（`apps/web/scripts/old-project-gate.ts`）。
+构建后在本机看访客看到的站点：`pnpm --filter @saas/web preview:front`；`pnpm --filter @saas/web test:front` 在构建产物上测前置与主 Worker（需要 Docker，数据库、密钥与模型都是临时的，不连外部服务）。
+<!-- cloudflare-only:end -->
 
 **服务端函数守卫** `apps/web/src/server/server-fn-guard.ts`：`start.ts` 的最后一个请求中间件，只处理框架判定为
 server function 的请求（`handlerType === 'serverFn'`），Cloudflare 与 Node 入口行为一致。不带框架头 `x-tsr-serverFn: true`
@@ -125,6 +131,15 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 **定价目录附加数据** `apps/web/src/features/marketing/pricing-catalog.project.ts`：`readProjectPricingData(tx)` 在目录的只读事务里返回随公开定价目录
 一起缓存的项目数据，默认 `undefined`（不附加）。缺这个字段（构建时没读到库、旧版本写入的目录）时按「未确认」处理。它进共享缓存和构建快照的服务端副本，不进公开响应和浏览器产物，服务端用
 `readProjectPricing(runtime)` 取用，见 [计费 · 公开定价的刷新](05-billing.md)。
+
+**定价页套餐类型** `apps/web/src/features/marketing/pricing-kind.project.ts`：`PROJECT_PRICING_KIND` 写明本项目卖订阅、积分包还是两者都有，
+默认 `both`。预渲染的定价页和加载中的标题按它显示，与实际套餐不一致时服务端记 `pricing.kind_mismatch` 警告。
+
+**定价页预渲染清单** `apps/web/src/features/marketing/pricing-pages.project.ts`：`PROJECT_PRICING_PAGES` 列出构建期生成的定价页完整路径，
+默认 `undefined`，按启用的语言各一份 `/pricing`；`seo.linking.sites` 里有站点按自己的域名使用另一种默认语言时，`undefined` 改为全部保持动态，否则静态页会跳过按域名的语言跳转。生成与构建检查共用这份清单，见 [计费 · 公开定价的刷新](05-billing.md)。
+
+**登录类页面预渲染清单** `apps/web/src/features/auth/auth-pages.project.ts`：`PROJECT_AUTH_PAGES` 列出 Cloudflare 构建期生成的登录、注册、忘记密码页完整路径，
+默认 `undefined`，按启用的语言各一份，各站默认语言不同时同样改为全部动态；`[]` 表示全部保持动态，没列的保持动态。自托管不使用这份清单，见 [认证 · 登录类页面](04-auth-and-tenancy.md)。
 
 **Studio 创作预设与发布检查** `plugins/studio/src/studio.project.ts` 导出 `studioPromptPresets`，默认空数组。
 项目可按 `id`、`name`、`mode`（图片或视频）与 `text` 定义附加到用户提示词的预设。
@@ -185,8 +200,8 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 
 构建后处理（`apps/web/scripts/inline-critical-css.mjs` + `marketing-html.mjs`）逐页比对改写前后 head 中的 title、meta、
 canonical、alternate、图标与 JSON-LD，不一致即构建失败。开启 `used` 后用
-`node apps/web/scripts/check-critical-css.mjs <preview 地址>` 核对「只有关键样式」与「完整样式」的截图逐像素一致（只拦截首帧后加载器延后的样式表，项目自行插入的样式表两次都加载）
-（需先 `pnpm --filter @<scope>/web build` 并 `vite preview`）。客户端加载 `template.config.ts` 时由构建期解析好的 JSON 代替，
+`node apps/web/scripts/check-critical-css.mjs` 核对「只有关键样式」与「完整样式」的截图逐像素一致（只拦截首帧后加载器延后的样式表，项目自行插入的样式表两次都加载）
+（需先 `pnpm --filter @<scope>/web build`；Cloudflare 项目由脚本自己启动前置与主 Worker，也可把已在运行的地址作第一个参数；自托管项目没有前置，先启动站点再给地址）。客户端加载 `template.config.ts` 时由构建期解析好的 JSON 代替，
 zod 与配置校验不进入浏览器；首页水合闭包（静态闭包加上水合入口立即 `import()` 的路由树分包）中出现 zod schema 实现时，
 首页包检查在设置了 `homeScriptGzipBudget` 时判失败，未设置时只警告，并按 sourcemap 列出引用 zod 的源文件。
 路由树分包随每个页面的水合加载，因此：路由 `validateSearch` 用 `apps/web/src/features/routing/search.ts` 而不是 zod；

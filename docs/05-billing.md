@@ -509,8 +509,12 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 
 `/pricing` 只缓存全站共用的套餐和价格目录，不缓存页面、会话或支付渠道的可用状态。每次请求都按当前配置判断哪些渠道可用。结账和扣款仍以服务端实时价格及原有订单规则为准。
 
+- `/pricing` 是预渲染的静态页（各语言一份）：HTML 只有标题、说明、加载骨架和常见问题，不含金额、可买状态和套餐报价，构建时也不读目录，连着有数据的数据库或缓存结果一样。页面脚本就绪后立即正常读一次目录，这一次可以触发后台刷新，等同原来服务端打开页面时的那次读取；不执行脚本的抓取者不触发读库。拿到正式目录后显示金额，并由页面写入一致的套餐结构化数据。报价只含页面上看得到的价格（`displayedPrices`）：订阅的月付与年付各一笔，缺年价时只有月价，积分包一笔。没有启用脚本的访客看到「请在浏览器中启用 JavaScript 以查看价格。」。生成哪几份由 `prerenderedPricingPages` 决定，默认按启用的语言各一份（各站按域名使用不同默认语言的多站点项目，默认全部保持动态），项目可在自有文件 `features/marketing/pricing-pages.project.ts` 换成自己的清单（按站点分目录或自有路径）。构建后由 `apps/web/scripts/check-pricing-html.mjs` 按同一份清单检查产物：少一份、清单外出现定价页、目录区不是加载态（`data-pricing-state`），或出现金额、可以购买的标记、目录数据、报价，都构建失败；与英文单词同形的币种代码（如 `TOP`、`ALL`）带两位小数才算金额。只列了部分页面时，没列的那几页保持动态，服务端照常带金额。从 `features/marketing/prerender.ts` 的 `PRERENDERED_PREFIXES` 去掉 `/pricing` 的项目保持动态：服务端读目录，金额随 HTML 返回。`billing.enabled=false` 时不生成，访问得到 404。
+- 加载骨架与真实内容共用 `pricing-page.tsx` 的布局，按 `PROJECT_PRICING_KIND` 与构建快照里的卡片数、权益条数占位，只取数量。没有构建数据库时快照是 `packages/billing/src/catalog.ts` 的目录：它与线上在售套餐的数量差得多时，价格出来仍会跳动。上限 0.1 由 `apps/web/e2e/pricing-layout.spec.ts` 检查。
+- 站内跳转进入、手动重试与打开后的读取用同一个 10 秒时限，离开页面时取消；超时或读取失败后继续显示加载态并快速重读，用尽仍没有才在页面里提示重试。
+- 目录到达前的标题按项目自有文件 `features/marketing/pricing-kind.project.ts` 的 `PROJECT_PRICING_KIND` 显示（订阅与积分包都有、只有订阅、只有积分包）。它与实际套餐不一致时，标题会在目录到达后变一次，服务端刷新目录时记 `pricing.kind_mismatch` 警告。
 - 首次部署或共享缓存为空时，服务端先用构建快照，后台读库并补齐缓存。只有重新构建 web 才会生成新快照，重新部署同一产物不会重建。CI 和预发、生产的部署构建都连不上业务库（部署工作流把构建库指向不可用地址），快照就是仓库示例目录，所有价格都标为未开放；只有构建时连着业务库，快照才是当时的真实目录。
-- 快照态的公开响应带 `snapshot: true`。`/pricing` 先显示加载骨架，不展示快照里未确认的金额，水合后快速重读：按约 1、2、4、8 秒（每次在基准上随机取 0.5 到 1.5 倍错峰），只在标签页处于前台时进行，隐藏时暂停、回到前台继续。模板默认行为：快重读只查实例内存和共享缓存，不调度读库，另一实例写好的目录传播到当前区域后，下一次重读即可读到，重读再多也不会唤醒数据库（衍生项目可能有例外：自带模拟支付渠道的项目，在本地、预发或冒烟构建里同时设置 `BILLING_MOCK=enabled` 与 `PAYMENT_MODE=test`、且实际启用了至少一个模拟渠道时，每次快速重读都直查业务库，最多等 500 毫秒，超时或失败就回落快照，模拟目录不进共享缓存；生产构建编译时禁用（MemeWhirl 如此，模板本身没有模拟支付渠道，也没有这套代码））。重读用尽仍没有正式目录时，页面显示「套餐加载失败」和重试按钮，不展示示例金额。快照态不输出套餐的结构化数据，不会向搜索引擎宣称缺货。
+- 只有构建快照时，公开响应带 `snapshot: true`，不下发快照里的套餐与金额。`/pricing` 继续显示加载骨架并快速重读：按约 1、2、4、8 秒（每次在基准上随机取 0.5 到 1.5 倍错峰），只在标签页处于前台时进行，隐藏时暂停、回到前台继续。模板默认行为：快重读只查实例内存和共享缓存，不调度读库，另一实例写好的目录传播到当前区域后，下一次重读即可读到，重读再多也不会唤醒数据库（衍生项目可能有例外：自带模拟支付渠道的项目，在本地、预发或冒烟构建里同时设置 `BILLING_MOCK=enabled` 与 `PAYMENT_MODE=test`、且实际启用了至少一个模拟渠道时，每次快速重读都直查业务库，最多等 500 毫秒，超时或失败就回落快照，模拟目录不进共享缓存；生产构建编译时禁用（MemeWhirl 如此，模板本身没有模拟支付渠道，也没有这套代码））。重读用尽仍没有正式目录时，页面显示「暂时无法加载价格」和重试按钮，不展示示例金额。快照态不输出套餐的结构化数据，不会向搜索引擎宣称缺货。
 - 首页定价区块不同：首屏是预渲染时的构建快照（部署构建就是示例目录的金额），没有加载态和可买标签，按钮始终去注册。水合后读一次、之后按小时读；服务端只能给快照时保留当前展示。`/pricing` 与首页定价区块拿到正式目录后，按小时的重读都不会把它换回快照。
 - 每个实例在内存里保存目录最多 60 秒，过期后读取共享缓存 `pricing:catalog:v1`；实例没有任何目录时不占用这 60 秒，每次请求都读共享缓存。手上的目录（本地与共享中较新的一份）从开始读库算起满 5 分钟后，下一次普通请求在后台刷新一次；触发刷新的请求仍显示原有目录，刷新成功后的后续请求才会看到新价。刷新读到的目录即使没变也写回、记下新的读取时间。约 5 分钟是每个实例的成功刷新节奏：各实例都能读到新共享值时，有访问也大约每 5 分钟查一次库，不会每分钟查；多地区（新共享值还没传播到该区域）、新起的冷实例、共享写入失败或被限流时，各实例会各自额外查库。没有访问就不会查库，同步脚本也不写共享缓存。刷新失败后同一实例至少隔 60 秒再试。
 - 新旧只看读库开始时间 `fetchedAt`：在拿到连接、开启只读事务之后、第一条查询之前记下。数据库在第一条查询时才确定这个事务看到的数据，这是应用能记到的最贴近的时刻；等连接握手、排队等连接的时间不算进去，冷连接或排队的读取不会因为发起得早就被当作旧的。刷新从不经查询缓存的业务库读（Cloudflare 上是关闭缓存的 Hyperdrive 绑定 `HYPERDRIVE`，Node 自托管是直连）。套餐、价格和项目附加数据在同一个可重复读的只读事务里读，不会拼出半新半旧的目录。这个时间只是近似排序：记时与数据库确定数据之间还隔一次往返，两次读库几乎同时开始时先后可能相反，较新的结果会被当作较旧、不写共享缓存。管理员保存另有确认写兜住；直接改库（SQL 或同步脚本，不经后台保存）时如果恰好有并发读库，更新可能要多等一轮成功刷新才生效。比较还依赖各实例的时钟大致同步。
@@ -553,7 +557,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
 - [ ] 为生产配置独立数据库、KV、队列、域名与价格对象。不要复用测试数据库的 customer、subscription、payment、price ID；`billing:sync` 仍要求 `BILLING_SYNC_MODE=test`，不能用它创建 live 价格。Stripe live 价格用 `billing:sync-stripe-live`（见下文「Stripe live 价格映射」），先演练、经使用者确认后再写入。
 - [ ] 核对根配置的 `billing.appId`。同一 Stripe 账户下的各项目使用不同标识，上线后保持固定。标识相同时，对方的付款通知照原流程处理，关联不上的会反复报错重投。
 - [ ] 在生产 web **和** jobs 配置 `SENTRY_ENVIRONMENT=production`、`PAYMENT_MODE=live`；staging 继续 `PAYMENT_MODE=test`，不修改 staging secrets。生产配置由上线任务单独建立。
-- [ ] 分别为两个 Worker 配置生产 `STRIPE_SECRET_KEY`（优先用受限密钥 `rk_live_`，权限见下表）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
+- [ ] 分别为主 Worker 与 jobs 配置生产 `STRIPE_SECRET_KEY`（优先用受限密钥 `rk_live_`，权限见下表）与 `STRIPE_WEBHOOK_SECRET`。密钥通过 Wrangler secrets 安全写入，不写模板、Git、PR 或日志。
 
   受限密钥的权限（网站运行用；权限名以 Stripe 后台受限密钥编辑页为准，表里给出对应接口便于对照；写权限包含读）。这张表由 `packages/billing/scripts/stripe-key-permissions.test.mjs`（`pnpm check` 里运行）与代码对 Stripe 的真实调用逐方法核对，代码增删 Stripe 调用而表没跟上时检查失败：
 
@@ -573,7 +577,7 @@ INSERT INTO credit_hold (...), credit_hold_allocation (...);
   价格同步 `billing:sync-stripe-live` 另需 Products 写、Prices 写；设了 `billing.statementSuffix` 且可能新建订阅商品时，写入前还要读一次账户的卡账单前缀，需 Account 读（可用单独的密钥）。 2026-12-07 核对（订阅计划归 Subscriptions：同日在 Stripe 后台受限密钥编辑页只读核实，Billing 分组下没有单独的订阅计划项）。[受限密钥](https://docs.stripe.com/keys/restricted-api-keys)
 - [ ] 在 Stripe live 环境登记 `https://<生产域名>/api/billing/webhooks/stripe`，订阅 §2 的事件并匹配固定 API 版本（`STRIPE_API_VERSION`，见 `packages/billing/src/stripe/client.ts`）；后台新建端点常常只能选账户默认版本，选不到时用接口建（`POST /v1/webhook_endpoints` 带 `api_version`）。取此 live endpoint 的 signing secret。不要复用 test endpoint 或本地 `stripe listen` secret；签名不通过或事件模式错配都会拒绝入账。
 - [ ] 开收款前、换端点、换签名密钥或换密钥后跑 `pnpm billing:check-stripe-webhook`（环境变量 `STRIPE_SECRET_KEY`、`APP_URL`，只读）：核对通知端点唯一、API 版本与代码锁定一致、事件齐全，并逐项探测上表的读权限；有问题时逐条打印并以 1 退出。
-- [ ] 在 PayPal live 应用取得生产 `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET`，登记 `https://<生产域名>/api/billing/webhooks/paypal` 并订阅 §2 所需事件，将此 live webhook ID 配到两个 Worker 的 `PAYPAL_WEBHOOK_ID`。Sandbox 应用、账号、ID 与当前验收 runbook 保持独立。
+- [ ] 在 PayPal live 应用取得生产 `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET`，登记 `https://<生产域名>/api/billing/webhooks/paypal` 并订阅 §2 所需事件，将此 live webhook ID 配到主 Worker 与 jobs 的 `PAYPAL_WEBHOOK_ID`。Sandbox 应用、账号、ID 与当前验收 runbook 保持独立。
 - [ ] 上线负责人完成受控真实付款、订阅、退款、回调和 Jobs 对账验收，核对后台 live 标识、账务幂等和积分。回滚到已验证部署；已有 live 账务的数据库不能直接切回 test。
 
 ### Stripe live 价格映射（`billing:sync-stripe-live`）

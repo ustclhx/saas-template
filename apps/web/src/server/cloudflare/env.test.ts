@@ -8,7 +8,7 @@ import { checkEnv, pluginBindingStatus } from './env.ts'
 vi.setConfig({ testTimeout: 20_000 })
 
 // Node 单元测试只校验清单声明的绑定形状，不装配 Workerd Workflow adapter。
-// 入口用例（server.ts）只走到静态资源与环境校验，Start 处理器与 Sentry 包装换成替身。
+// 入口用例（server.ts）只走到静态文件与环境校验，Start 处理器与 Sentry 包装换成替身。
 vi.mock('@saas/platform/cloudflare', () => ({
   createCloudflareWorkflow: vi.fn(),
   createCloudflareRequestMetadata: () => ({ requestId: 'entry-request', clientIp: null }),
@@ -246,45 +246,39 @@ describe('checkEnv（请求入口的环境校验）', () => {
   })
 })
 
-describe('预渲染页面不受运行时环境校验影响（public-site-availability）', () => {
+describe('主 Worker 环境校验失败', () => {
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.unstubAllEnvs()
   })
 
-  it('认证密钥缺失时预渲染首页 200，动态请求 500', async () => {
+  it('认证密钥缺失时页面一律 500 并记录缺失项；静态文件不受影响', async () => {
     const error = captureErrors()
-    // Vitest 里 DEV 默认为 true；测线上查找预渲染页的方式
-    vi.stubEnv('DEV', false)
     const { BETTER_AUTH_SECRET: _, ...env } = completeEnv()
     const assets = {
       fetch: vi.fn(async (request: Request) =>
-        ['/index.html', '/blog.html'].includes(new URL(request.url).pathname)
-          ? new Response('<!doctype html><title>prerendered</title>', {
-              headers: { 'content-type': 'text/html; charset=utf-8' },
-            })
+        new URL(request.url).pathname === '/assets/app.js'
+          ? new Response('app()')
           : new Response('Not found', { status: 404 }),
       ),
     }
     const { default: entry } = await import('../../server.ts')
-    const call = (path: string, init?: RequestInit) =>
+    const call = (path: string) =>
       entry.fetch(
-        new Request(`https://example.test${path}`, init) as Parameters<typeof entry.fetch>[0],
+        new Request(`https://example.test${path}`) as Parameters<typeof entry.fetch>[0],
         { ...env, ASSETS: assets } as unknown as Cloudflare.Env,
         { waitUntil: () => undefined } as unknown as ExecutionContext,
       )
 
-    for (const path of ['/', '/blog']) {
+    // 预渲染首页由前置 Worker 返回（src/front/index.test.ts），主 Worker 不再查找它
+    for (const path of ['/', '/login']) {
       const response = await call(path)
-      expect(response.status, path).toBe(200)
-      expect(await response.text()).toContain('prerendered')
-      expect(response.headers.get('x-request-id')).toBe('entry-request')
+      expect(response.status, path).toBe(500)
+      expect(await response.text()).toBe('Internal Server Error')
     }
-    const login = await call('/login')
-    expect(login.status).toBe(500)
-    expect(await login.text()).toBe('Internal Server Error')
-    // 非 GET 请求不查静态资源，直接按校验结果返回
-    expect((await call('/', { method: 'POST' })).status).toBe(500)
+    expect(assets.fetch).not.toHaveBeenCalled()
+    expect(await (await call('/assets/app.js')).text()).toBe('app()')
+    const missing = await call('/assets/old.js')
+    expect([missing.status, missing.headers.get('cache-control')]).toEqual([404, 'no-store'])
     const logged = error.mock.calls.map((args) => JSON.parse(String(args[0])))
     expect(logged).toContainEqual(
       expect.objectContaining({ event: 'env.invalid', missing: ['BETTER_AUTH_SECRET'] }),

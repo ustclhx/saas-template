@@ -37,7 +37,6 @@ describe('统一安全响应头', () => {
       https: true,
       nonce: 'request-nonce',
       r2AccountId: 'a'.repeat(32),
-      sentryDsn: 'https://public@ingest.sentry.io/123',
     })
     expect(csp).toContain(
       "script-src 'self' 'nonce-request-nonce' https://challenges.cloudflare.com",
@@ -45,8 +44,6 @@ describe('统一安全响应头', () => {
     expect(csp).toContain('https://checkout.stripe.com')
     expect(csp).toContain('https://billing.stripe.com')
     expect(csp).toContain(`https://${'a'.repeat(32)}.r2.cloudflarestorage.com`)
-    expect(csp).toContain('https://ingest.sentry.io')
-    expect(csp).not.toContain('public@')
     expect(csp).not.toContain('*')
     expect(csp.split('; ').find((directive) => directive.startsWith('script-src'))).not.toContain(
       'unsafe-inline',

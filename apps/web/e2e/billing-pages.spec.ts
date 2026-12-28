@@ -4,6 +4,7 @@ import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import templateConfig from '../../../template.config.ts'
+import { isPricingPrerendered } from '../src/features/marketing/prerender.ts'
 import {
   expectPageTitle,
   fixtureDb,
@@ -12,12 +13,16 @@ import {
   register,
   simulateClientIp,
 } from './fixtures.ts'
+import { pricingArea } from './pricing-catalog.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('public pricing describes unavailable payments without a checkout success', async ({
   page,
 }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有定价页')
   await page.goto('/pricing')
+  // 套餐由页面脚本读取：开发服务器首次编译可能要几十秒，先等脚本就绪
+  await hydrated(page)
   // 首屏标题随套餐分组变化（订阅与积分包 / 只有订阅 / 只有积分包），只断言 h1 存在
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   await expect(page.getByRole('heading', { name: message('pricing_page_faq_title') })).toBeVisible()
@@ -26,11 +31,13 @@ test('public pricing describes unavailable payments without a checkout success',
     page
       .getByText(message('pricing_page_payments_unavailable'), { exact: false })
       .or(page.getByRole('heading', { name: message('pricing_page_empty_title') })),
-  ).toBeVisible()
+    // 冷缓存时要等后台刷新后重读
+  ).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('button', { name: /checkout|pay now/i })).toHaveCount(0)
 })
 
 test('public pricing renders before hydration', async ({ browser, baseURL }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有定价页')
   const context = await browser.newContext({
     ...(baseURL ? { baseURL } : {}),
     javaScriptEnabled: false,
@@ -39,6 +46,19 @@ test('public pricing renders before hydration', async ({ browser, baseURL }) => 
   try {
     await page.goto('/pricing')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    const jsonLd = await page.locator('script[type="application/ld+json"]').allTextContents()
+    // 只有加载态时不含金额与套餐报价，并说明为什么没有价格（预渲染产物另由 scripts/check-pricing-html.mjs 检查）；
+    // 保持动态的项目，服务端读到正式目录时金额随 HTML 返回
+    const loading = (await pricingArea(page, 'loading').count()) > 0
+    if (isPricingPrerendered(templateConfig)) expect(loading).toBe(true)
+    if (loading) {
+      // getByText 不匹配 noscript 里的文字
+      const noscript = page.locator('noscript p')
+      await expect(noscript).toBeVisible()
+      await expect(noscript).toHaveText(message('pricing_page_noscript'))
+      await expect(page.getByText(/\p{Sc}\s*\d/u)).toHaveCount(0)
+      expect(jsonLd.join('')).not.toContain('"Offer"')
+    } else await expect(pricingArea(page, 'ready')).toBeVisible()
     const language = page.getByRole('button', { name: 'Language', exact: true })
     await expect(language).toHaveText('English')
     await expect(language).toBeDisabled()
@@ -55,6 +75,7 @@ test('billing and usage require a fresh authenticated workspace session', async 
 })
 
 test('PayPal return offers capture only for an uncanceled order', async ({ page }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有付款返回页')
   await simulateClientIp(page)
   await stubTurnstile(page)
   await register(page, `billing-return-${randomUUID()}@example.com`)
@@ -135,6 +156,8 @@ test('ordinary members see their own ledger without workspace credits or billing
     expect(memberHtml).not.toContain(usageRef)
     expect(memberHtml).not.toContain('workspace-private-reference')
     await expect(page.getByRole('heading', { name: 'Credit batches' })).toHaveCount(0)
+    // 关闭计费的项目没有账单页
+    if (!templateConfig.billing.enabled) return
     await page.goto(`/app/${slug}/billing`)
     await expect(page.getByRole('heading', { name: 'Billing', exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Payment history' })).toHaveCount(0)

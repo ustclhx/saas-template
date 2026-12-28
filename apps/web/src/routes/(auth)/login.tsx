@@ -12,15 +12,18 @@ import {
 } from '../../features/auth/auth-layout.tsx'
 import { AUTH_EMAIL_EXPIRY } from '../../features/auth/email-expiry.ts'
 import { AUTH_ERROR_MESSAGES, authErrorMessage } from '../../features/auth/errors.ts'
-import { getAuthUiOptions } from '../../features/auth/options.functions.ts'
+import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
 import type { AuthUiOptions, LastLoginMethod } from '../../features/auth/options.ts'
+import { loginHref, signInErrorURL } from '../../features/auth/session-end.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { TwoFactorSignIn } from '../../features/auth/two-factor-sign-in.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
+import { useVisitorHints } from '../../features/auth/visitor-hints.ts'
 import { compactSearch, optionalString } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
+import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 /** 按当前请求或页面语言读取文案，避免在模块初始化时固定语言。 */
@@ -139,7 +142,7 @@ export const Route = createFileRoute('/(auth)/login')({
       error: optionalString(search.error),
       redirect: optionalString(search.redirect),
     }),
-  loader: () => getAuthUiOptions(),
+  loader: loadAuthUiOptions,
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: LoginPage,
 })
@@ -154,13 +157,12 @@ function enabledModes(options: AuthUiOptions): Mode[] {
 
 function LoginPage() {
   const options = Route.useLoaderData()
-  const { error: callbackError } = Route.useSearch()
+  const { lastMethod, error: callbackError } = useVisitorHints(options, Route.useSearch().error)
   const modes = enabledModes(options)
-  // 上次用邮箱类方式登录时默认展开该方式；OAuth 在按钮上标出
-  const lastMode = options.lastMethod ? LAST_METHOD_MODE[options.lastMethod] : undefined
-  const [mode, setMode] = useState<Mode | undefined>(
-    lastMode && modes.includes(lastMode) ? lastMode : modes[0],
-  )
+  // 上次用邮箱类方式登录时默认展开该方式；OAuth 在按钮上标出。访客自己选过之后只看访客的选择
+  const lastMode = lastMethod ? LAST_METHOD_MODE[lastMethod] : undefined
+  const [chosen, setMode] = useState<Mode>()
+  const mode = chosen ?? (lastMode && modes.includes(lastMode) ? lastMode : modes[0])
   const otherModes = modes.filter((m) => m !== mode)
   const hasAny = modes.length > 0 || options.oauth.length > 0
   // 密码通过、账号开了两步验证时在原位显示第二步；第二步作废后带着邮箱与原因回到密码步骤
@@ -202,11 +204,7 @@ function LoginPage() {
       {options.oauth.length > 0 ? (
         <div className="grid gap-2">
           {options.oauth.map((provider) => (
-            <OAuthButton
-              key={provider}
-              provider={provider}
-              lastUsed={options.lastMethod === provider}
-            />
+            <OAuthButton key={provider} provider={provider} lastUsed={lastMethod === provider} />
           ))}
         </div>
       ) : null}
@@ -546,7 +544,8 @@ function MagicLinkSignIn({ siteKey }: { siteKey: string | null }) {
         authClient().signIn.magicLink({
           email: value.email,
           callbackURL: signInCallbackURL(),
-          errorCallbackURL: '/login',
+          // 登录库把它写进邮件链接的查询串、验证时又多解码一次，所以只带语言，不带去处与片段
+          errorCallbackURL: loginHref(getLocale()),
           fetchOptions: { headers },
         }),
       )
@@ -586,7 +585,7 @@ function OAuthButton({
     const { data, error } = await authClient().signIn.social({
       provider,
       callbackURL: signInCallbackURL(),
-      errorCallbackURL: '/login',
+      errorCallbackURL: signInErrorURL(),
     })
     if (data?.url) {
       window.location.assign(data.url)

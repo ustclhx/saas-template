@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { parseJsonc } from '../../../scripts/production/check-wrangler-envs.mjs'
 import { isStaticFile } from '../src/server/static-files.ts'
 import {
+  findConfigMismatches,
   findConfigProblems,
   findFileProblems,
   findRoutingProblems,
@@ -65,6 +66,19 @@ describe('assets 配置', () => {
     ).toMatch(/production\].*!\/og\/\*/)
   })
 
+  it('前置与主 Worker 按每个环境实际生效的规则比较，只有环境里不同也报出环境名', () => {
+    const env = { staging: {}, production: {} }
+    const same = { ...env, staging: { assets } }
+    expect(findConfigMismatches({ assets, env }, { assets, env: same })).toEqual([])
+    const shorter = { ...assets, run_worker_first: assets.run_worker_first.slice(1) }
+    const problems = findConfigMismatches(
+      { assets, env },
+      { assets, env: { ...env, staging: { assets: shorter } } },
+    )
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('[staging]')
+  })
+
   it('规则重叠按两边的通配符判断，星号多也不变慢', () => {
     expect(patternsOverlap('/*.css', '/assets/*')).toBe(true)
     expect(patternsOverlap('/a*', '/a')).toBe(true)
@@ -115,7 +129,7 @@ describe('构建产物的文件', () => {
 
   it('有 _redirects 时报错，要求移到项目闸门', () => {
     expect(findFileProblems(['/_redirects'], rules)).toEqual([
-      expect.stringContaining('project-gate.ts'),
+      expect.stringContaining('src/front/project.ts'),
     ])
   })
 

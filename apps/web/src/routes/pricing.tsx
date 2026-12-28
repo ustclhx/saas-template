@@ -1,5 +1,10 @@
-import { createFileRoute, notFound as featureNotFound, useRouter } from '@tanstack/react-router'
-import { type ReactNode, useEffect } from 'react'
+import {
+  createFileRoute,
+  notFound as featureNotFound,
+  getRouteApi,
+  useRouter,
+} from '@tanstack/react-router'
+import { type ReactNode, type Ref, useEffect, useRef } from 'react'
 import { trackEvent } from '../features/analytics/track.ts'
 import { MarketingShell } from '../features/marketing/marketing-shell.tsx'
 import { StaticPageBreadcrumb, staticTrail } from '../features/marketing/page-links.tsx'
@@ -7,9 +12,14 @@ import { getMarketingPricing } from '../features/marketing/pricing.functions.ts'
 import {
   groupPricingPlans,
   marketingPlans,
+  type PricingCatalog,
+  type PricingKind,
   packExpiryDays,
+  pricingKind,
 } from '../features/marketing/pricing-data.ts'
+import { PROJECT_PRICING_KIND } from '../features/marketing/pricing-kind.project.ts'
 import { useLivePricing } from '../features/marketing/pricing-live.ts'
+import { loadPricing } from '../features/marketing/pricing-loader.isomorphic.ts'
 import {
   PricingBody,
   PricingError,
@@ -17,11 +27,15 @@ import {
   PricingFaq,
   PricingGroups,
   PricingHero,
-  type PricingKind,
   PricingSkeleton,
-  pricingKind,
+  type PricingState,
 } from '../features/marketing/pricing-page.tsx'
-import { originFromMatches, pageHead, staticPage } from '../features/seo/metadata.ts'
+import {
+  originFromMatches,
+  pageHead,
+  staticPage,
+  structuredDataJson,
+} from '../features/seo/metadata.ts'
 import { mainLabel } from '../features/seo/page-links.ts'
 import { breadcrumbListData, pricingData } from '../features/seo/structured-data.ts'
 import { getLocale } from '../paraglide/runtime.js'
@@ -31,40 +45,62 @@ export const Route = createFileRoute('/pricing')({
   beforeLoad: () => {
     if (!templateConfig.billing.enabled) throw featureNotFound()
   },
-  loader: () => getMarketingPricing(),
+  loader: ({ abortController, location }) =>
+    loadPricing(abortController.signal, location.publicHref),
   component: PricingPage,
   pendingComponent: () => (
-    <PricingFrame>
+    <PricingFrame state="loading">
       <PricingSkeleton />
     </PricingFrame>
   ),
   errorComponent: PricingFailed,
-  head: ({ matches, loaderData }) => {
+  head: ({ matches }) => {
     const page = staticPage('/pricing', getLocale())
     const appUrl = originFromMatches(matches)
     return pageHead(page, appUrl, [
       breadcrumbListData(staticTrail(page.path, page.locale), mainLabel(page), appUrl, page.locale),
-      // 构建快照态的可买状态与金额都未确认，不输出套餐报价（不能宣称缺货），水合后取到实时目录
-      ...(loaderData && !loaderData.snapshot ? pricingData(loaderData, appUrl, page.locale) : []),
     ])
   },
 })
 
+/**
+ * 套餐报价的结构化数据：只在页面显示正式目录时输出，金额始终与显示一致（按小时重读后一起更新）。
+ * 目录未确认时不输出，不能把示例金额或「缺货」告诉搜索引擎。
+ */
+function PricingOffers({ catalog }: { catalog: PricingCatalog }) {
+  const { appUrl } = getRouteApi('__root__').useLoaderData()
+  return pricingData(catalog, appUrl, getLocale()).map((data) => (
+    <script
+      key={data.productID}
+      type="application/ld+json"
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: 自有目录数据，已转义 `<`
+      dangerouslySetInnerHTML={{ __html: structuredDataJson(data) }}
+    />
+  ))
+}
+
 function PricingFrame({
+  state,
+  bodyRef,
   children,
-  facts,
-  kind,
+  packExpiry,
+  kind = PROJECT_PRICING_KIND,
 }: {
+  state: PricingState
+  bodyRef?: Ref<HTMLElement>
   children: ReactNode
-  facts?: ReactNode
-  kind?: PricingKind
+  /** 真实目录里积分包的有效期；目录未确认时不传，规则条先占位 */
+  packExpiry?: number | null | undefined
+  kind?: PricingKind | undefined
 }) {
   return (
     <MarketingShell>
       <StaticPageBreadcrumb path="/pricing" className="mx-auto max-w-6xl px-4 pt-12 md:px-8" />
       <PricingHero kind={kind} />
-      {facts}
-      <PricingBody>{children}</PricingBody>
+      {kind === 'both' && <PricingFacts packExpiry={packExpiry} />}
+      <PricingBody state={state} {...(bodyRef && { ref: bodyRef })}>
+        {children}
+      </PricingBody>
       <PricingFaq />
     </MarketingShell>
   )
@@ -73,7 +109,7 @@ function PricingFrame({
 function PricingFailed() {
   const router = useRouter()
   return (
-    <PricingFrame>
+    <PricingFrame state="unavailable">
       <PricingError onRetry={() => void router.invalidate()} />
     </PricingFrame>
   )
@@ -84,28 +120,36 @@ const readPricing = (cachedOnly: boolean, signal: AbortSignal) =>
   getMarketingPricing({ data: { cachedOnly }, signal })
 
 function PricingPage() {
-  const router = useRouter()
-  const { catalog, status } = useLivePricing(Route.useLoaderData(), readPricing)
+  const body = useRef<HTMLElement>(null)
+  const { catalog, status, retry } = useLivePricing(Route.useLoaderData(), readPricing)
   const settled = status === 'ready'
   useEffect(() => trackEvent('paywall_view'), [])
-  const groups = groupPricingPlans(marketingPlans(catalog))
-  const kind = pricingKind(groups)
-  const both = kind === 'both' && groups.subscriptions.length > 0
+  const plans = marketingPlans(catalog)
+  const groups = groupPricingPlans(plans)
+  const kind = pricingKind(plans)
   return (
     <PricingFrame
+      state={status}
+      bodyRef={body}
       kind={kind}
-      facts={
-        settled && both ? <PricingFacts packExpiry={packExpiryDays(groups.creditPacks)} /> : null
-      }
+      packExpiry={settled ? packExpiryDays(groups.creditPacks) : undefined}
     >
       {settled ? (
-        <PricingGroups
-          groups={groups}
-          paymentsAvailable={catalog.providers.some((provider) => provider.available)}
-        />
+        <>
+          <PricingOffers catalog={catalog} />
+          <PricingGroups
+            groups={groups}
+            paymentsAvailable={catalog.providers.some((provider) => provider.available)}
+          />
+        </>
       ) : status === 'unavailable' ? (
-        // 冷缓存重读用尽仍没有正式目录：不展示构建快照里的示例金额，交给访客重试（重新读取并调度刷新）
-        <PricingError onRetry={() => void router.invalidate()} />
+        // 重读用尽仍没有正式目录：不展示任何金额，交给访客重试（重新读取并调度刷新）
+        <PricingError
+          onRetry={() => {
+            body.current?.focus({ preventScroll: true })
+            retry()
+          }}
+        />
       ) : (
         <PricingSkeleton />
       )}

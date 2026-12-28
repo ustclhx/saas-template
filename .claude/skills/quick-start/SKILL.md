@@ -156,6 +156,8 @@ selfhost 目标的此步骤仍使用仓库 `pnpm dev` 的本地 workerd 联调�
 | Cloudflare 部署 token、数据库 migrator 凭据 | 无 / 无 | CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、PRODUCTION_MIGRATION_DATABASE_URL：GitHub production environment（新项目不带预发）；本地 migrator 用 MIGRATION_DATABASE_URL，不写业务运行时设置 |
 
 线上 Cloudflare 使用对应 Worker 的 Wrangler secrets；本地文件不会自动上传。
+公开域名写在前置 Worker 的配置 `apps/web/wrangler.front.jsonc`，`APP_URL` 与运行位置 `placement` 写在主 Worker 的
+`apps/web/wrangler.jsonc`；前置默认不需要密钥。上线步骤见 [deploy-cloudflare](../deploy-cloudflare/SKILL.md)。
 selfhost 使用 `deploy/selfhost/secrets.example`、受限文件和当前允许的 `_FILE`，不要凭空为每个键拼 `_FILE`。
 直连仅支持文档中的 OpenAI 兼容入口与 DeepSeek 特例；其他原生文本 Provider 仍走 Gateway，
 不能仅因 Node 默认 direct 就跳过其 Gateway 配置。

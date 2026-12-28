@@ -9,10 +9,11 @@ import {
   type PricingPlan,
   packExpiryDays,
   planPrice,
+  pricingKind,
   subscriptionDisplayPrice,
   yearlySavings,
 } from './pricing-data.ts'
-import { PricingGroups, PricingHero, pricingKind } from './pricing-page.tsx'
+import { PricingGroups, PricingHero } from './pricing-page.tsx'
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, ...props }: { children: React.ReactNode; to: string }) => (
@@ -81,10 +82,11 @@ describe('定价页订阅与积分包并列（add-ui-design-system 8.7）', () =
 
   it('首屏标题随套餐分组变化', () => {
     const hero = (input: readonly PricingPlan[]) =>
-      renderToStaticMarkup(<PricingHero kind={pricingKind(groupPricingPlans(input))} />)
+      renderToStaticMarkup(<PricingHero kind={pricingKind(input)} />)
     expect(hero(plans)).toContain(m.pricing_page_title())
     expect(hero(subscriptions)).toContain(m.pricing_page_title_subscriptions())
     expect(hero(packs)).toContain(m.pricing_page_title_packs())
+    expect(pricingKind([])).toBeUndefined()
   })
 
   it('没有任何套餐时显示空状态；支付不可用时给出说明', () => {

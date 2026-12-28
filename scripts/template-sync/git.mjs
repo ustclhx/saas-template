@@ -18,9 +18,9 @@ const repoVariables = [
  * @returns {NodeJS.ProcessEnv}
  */
 export function gitEnv(extra = {}) {
-  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', ...extra }
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
   for (const key of repoVariables) delete env[key]
-  return env
+  return { ...env, ...extra }
 }
 
 /**

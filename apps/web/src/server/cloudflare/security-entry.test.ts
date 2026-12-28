@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   checkEnv: vi.fn(),
   start: vi.fn(),
   capture: vi.fn(),
-  projectGate: vi.fn(),
   meta: { requestId: 'server-generated-request-id', clientIp: '198.51.100.1' },
 }))
 vi.mock('@tanstack/react-start/server', () => ({
@@ -14,7 +13,6 @@ vi.mock('@tanstack/react-start/server', () => ({
 }))
 vi.mock('@saas/platform/cloudflare', () => ({ createCloudflareRequestMetadata: () => mocks.meta }))
 vi.mock('../../server/cloudflare/env.ts', () => ({ checkEnv: mocks.checkEnv }))
-vi.mock('../project-gate.ts', () => ({ staticFirst: true, gateProjectRequest: mocks.projectGate }))
 vi.mock('../../server/cloudflare/sentry.ts', () => ({
   instrumentWeb: (handler: unknown) => handler,
   captureServerError: mocks.capture,
@@ -109,22 +107,27 @@ describe.each(['cloudflare', 'node'] as const)('%s 响应入口安全头', (targ
   )
 })
 
-describe('Cloudflare 入口的项目闸门', () => {
-  it('环境校验失败时钩子仍先执行，其响应按静态响应补安全头', async () => {
-    mocks.checkEnv.mockReturnValue(new Response('Internal Server Error', { status: 500 }))
-    mocks.projectGate.mockReturnValue(Response.redirect('https://example.test/about', 301))
-    const response = await cloudflare.fetch(
-      new Request('https://example.test/zh/about') as Parameters<typeof cloudflare.fetch>[0],
+describe('Cloudflare 主 Worker 的请求编号', () => {
+  const given = '0198c0de-0000-7000-8000-000000000001'
+  const call = (headers: Record<string, string>) => {
+    mocks.checkEnv.mockReturnValue(new Response(null, { status: 204 }))
+    return cloudflare.fetch(
+      new Request('https://example.test/login', { headers }) as Parameters<
+        typeof cloudflare.fetch
+      >[0],
       {} as Cloudflare.Env,
       {} as ExecutionContext,
     )
-    expect(response.status).toBe(301)
-    expect(response.headers.get('location')).toBe('https://example.test/about')
-    expect(mocks.projectGate).toHaveBeenCalledWith(
-      expect.any(Request),
-      expect.objectContaining({ envValid: false }),
-    )
-    assertHeaders(response, true)
-    expect(mocks.start).not.toHaveBeenCalled()
+  }
+  it.each([
+    ['经前置转来时沿用', { 'x-front-version': 'version=sha', 'x-request-id': given }, given],
+    ['没有经过前置时自己生成', { 'x-request-id': given }, mocks.meta.requestId],
+    [
+      '编号格式不对时自己生成',
+      { 'x-front-version': 'version=sha', 'x-request-id': 'forged' },
+      mocks.meta.requestId,
+    ],
+  ])('%s', async (_, headers, expected) => {
+    expect((await call(headers)).headers.get('x-request-id')).toBe(expected)
   })
 })

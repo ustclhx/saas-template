@@ -198,9 +198,12 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 
 2. 按 [production-neon](runbooks/production-neon.md) 建库、受限角色与两个 Hyperdrive 配置（§2–§3a）。核对计划后，
    由维护者在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production`
-   创建缺失的 KV、R2 桶和队列；提供 `HYPERDRIVE_APP_URL` 并加 `--create-hyperdrive` 时一并创建 Hyperdrive。
+   创建缺失的 KV、R2 桶和队列；启用了第三方登录的，先在 `apps/web` 目录用 `wrangler secret put <名称> --env production`
+   录入它的密钥，命令在创建前会核对名称，缺了就停下。提供 `HYPERDRIVE_APP_URL` 并加 `--create-hyperdrive` 时一并创建 Hyperdrive。
    正式发布流水线只查找、不创建，缺资源会在构建前失败。
-   在 `env.production` 填写 `APP_URL`、自定义域名的 `routes`，以及所选功能需要的 `TURNSTILE_SITE_KEY` 和 `AI_GATEWAY_ID`。
+   在 `apps/web/wrangler.jsonc` 的 `env.production` 填写 `APP_URL`、所选功能需要的 `TURNSTILE_SITE_KEY` 和 `AI_GATEWAY_ID`，
+   以及主 Worker 的运行位置 `placement`：按数据库所在地区从 `scripts/deploy/placement-regions.json` 取，表里没有该地区时先按 [主 Worker 的运行位置](07-infrastructure.md) 实测，占位值不改会在发布前停下。
+   自定义域名的 `routes` 填在 `apps/web/wrangler.front.jsonc` 的 `env.production`。
    [Hyperdrive](https://developers.cloudflare.com/hyperdrive/get-started/) ·
    [Hyperdrive 创建权限](https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/create/) ·
    [自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) ·
@@ -209,8 +212,8 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 
 3. 在 GitHub `production` environment 配置项目的部署和迁移凭据（`PROJECT_SETUP.md` 列出名称），流水线令牌只需读取资源。
    上线前定好生产主域：核对 `apps/web/wrangler.jsonc` 生产段 `vars.APP_URL` 是 `https://<生产主域>`（生成时按 `--domain` 写入，
-   主域不同就改）；把生产段 `routes` 的 `configure-production-domain.invalid` 改为生产主域并保留 `custom_domain: true`
-   （需要 www 跳转时可再加对应的裸域或 www 一条）；把 `.github/workflows/deploy-production.yml` 的 `PRODUCTION_URL` 改为同一个
+   主域不同就改）；把 `apps/web/wrangler.front.jsonc` 生产段 `routes` 的 `configure-production-domain.invalid` 改为生产主域并保留 `custom_domain: true`
+   （裸域、www 或其他自有域名可以各加一条；`apps/web/wrangler.jsonc` 不写 `routes`）；把 `.github/workflows/deploy-production.yml` 的 `PRODUCTION_URL` 改为同一个
    `https://<生产主域>`。两处地址都要逐字写成 `https://<小写主机名>`，不带末尾斜杠、端口、路径、问号、井号或末尾点；`routes` 的域名同样小写、
    不带末尾点。生产发布第一步（`scripts/production/check-production-domain.mjs`）会检查，不合格会在迁移前失败并给出应写成的样子。
    按 `PROJECT_SETUP.md` 分别配置 web 和 jobs 的 Worker secrets、`SENTRY_DSN` 与发件设置。
@@ -277,10 +280,25 @@ node /tmp/template/scripts/template-sync.mjs sync --project . --to template-v0.3
 同步过程：
 
 1. 用基准提交和目标提交各自的生成器，按记录的参数各生成一份副本。已记录的插件选择也参与重建，未启用插件的源码照常合并。支持格式化的生成器也会格式化同步参照。旧版基准保留当时的生成结果，因此首次同步到支持格式化的版本会带入格式调整，可能与项目同一行的修改重叠。
-2. 在同步分支上逐个文件做三方合并。迁移目录、`.template-base.json`、`PROJECT_SETUP.md`、`pnpm-lock.yaml` 和项目自有的 `docs/growth-sources.md` 不参与合并。项目自有扩展只在首次生成或由模板新增时交付，生成时同步改名，之后由项目自行维护。模板删除的文件不会从项目中删除，只在报告中列出。
+2. 在同步分支上逐个文件做三方合并。迁移目录、`.template-base.json`、`PROJECT_SETUP.md`、`pnpm-lock.yaml` 和项目自有的 `docs/growth-sources.md` 不参与合并。项目自有扩展只在首次生成或由模板新增时交付，生成时同步改名，之后由项目自行维护。模板删除的文件不会从项目中删除，只在报告中列出（没改过的旧闸门除外，见下文）。
 3. 模板新增的迁移追加到项目迁移序列末尾，见 [迁移约定](02-project-structure.md#4-编码约定)。模板改动或删除了已发布的迁移时，同步停止。
 4. 任一 `package.json` 有变化时，先 `pnpm install --no-frozen-lockfile` 重新解析锁文件，再用 `--frozen-lockfile` 确认；随后检查 `drizzle-kit generate` 无变化，再运行 `pnpm typecheck` 和 `pnpm test`。工具以 CI 模式、清除数据库连接串运行测试，只验单元测试。同步后要在本地跑集成测试时，按[本地集成测试数据库](02-project-structure.md#5-本地集成测试数据库)为同步目录准备空的隔离库。
 5. 全部通过后，在同步分支上提交基准记录的更新。工具不会推送，也不会合并。
+
+**首次同步到带前置 Worker 的版本**（Cloudflare 项目，`scripts/template-sync/front.mjs`）：合并前先把项目写在主 Worker（`apps/web/wrangler.jsonc`）各环境的 `routes`
+连注释搬到前置（`apps/web/wrangler.front.jsonc`），主配置里不再保留；前置绑定改成项目实际的主 Worker 名称，`account_id` 一并带上。主 Worker 的 `workers_dev`、`preview_urls` 一律改为 `false`，原来开着的会写进报告；`placement` 写过的保留。以后的同步按普通合并保留前置里项目写的值。写入中途失败时停在同步分支、不还原任何文件，原分支不变；按打印的步骤恢复后重跑。
+
+只自动搬一种写法：`env.staging`、`env.production` 的 `routes`，每条都是 `{ "pattern": "<主机名>", "custom_domain": true }`。下面几种在建同步分支之前一次列全并停下，不改任何文件，按提示改好、提交后重跑：
+
+- 顶层写了 `routes`，或任何一层写了 `route`；
+- `routes` 里有普通路由（带路径、通配符、`zone_name` 等）；
+- 有 staging、production 以外的环境，或缺少模板带的环境；
+- 项目已有自己的 `apps/web/wrangler.front.jsonc`；
+- 搬完核对不符，例如 `AUTH_NEAR_DB` 绑定与 `placement` 的地区并存（在该环境写 `"placement": { "mode": "off" }`，保留绑定，提交后重跑）。
+
+没有真实域名的环境（如预发还在用 `workers.dev`）保留占位值，报告的「注意」会列出，切换前要填。
+项目已有自己的 `apps/web/src/front/project.ts` 时内容不变。旧闸门 `apps/web/src/server/project-gate.ts` 没改过的自动删除，这是删除文件的唯一例外；改过的列为冲突「需人工迁移」：
+把规则搬到 `apps/web/src/front/project.ts`、删除旧文件并提交后重跑。
 
 如果旧项目的自有扩展仍引用模板作用域，例如 `fonts.project.ts` 中的字体类型导入，
 同步会保留该文件，需在项目里将引用改为自己的作用域。

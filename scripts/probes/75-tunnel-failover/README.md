@@ -7,7 +7,7 @@
 | `run.mjs` | 驱动脚本：持续请求 `/api/health`，按场景 `docker stop` / `docker kill` / `docker start` 两个 cloudflared 容器，汇总每个场景的数据 |
 | `results/<时间戳>/` | 每次运行的原始数据（见下文「输出」） |
 
-不需要部署任何 Worker，只读访问已部署的 `web-staging`。
+不需要部署任何 Worker，只读访问已部署的 `web-staging`。本探针测的是已拆除的旧链路，下文地址是当时的；再用时以 `HEALTH_URL` 传入当前地址。
 
 ## 前置条件
 

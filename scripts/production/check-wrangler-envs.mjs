@@ -45,9 +45,13 @@ export function parseJsonc(text) {
       // 未闭合的块注释：indexOf 为 -1 会把下标拉回开头死循环，直接报解析错误
       if (end < 0) throw new SyntaxError(`Unterminated /* comment at offset ${i}`)
       i = end + 1
+    } else if (char === '}' || char === ']') {
+      // 走到这里的末尾逗号一定在字符串外：字符串以引号结尾
+      const before = out.trimEnd()
+      out = (before.endsWith(',') ? before.slice(0, -1) : out) + char
     } else out += char
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
+  return JSON.parse(out)
 }
 
 /**
@@ -241,7 +245,7 @@ function checkStagingIsolation(app, staging, production) {
   for (const value of strings(production))
     if (stagingIds.has(value))
       problems.push(`${app}: production reuses staging resource id ${value}`)
-  // 同一个域名只能归一个 Worker：两个环境写了同一个，后部署的会把它从另一边拿走。
+  // 同一个域名只能归一个 Worker：两个环境写了同一个，后部署的会把它从另一边拿走。前置的域名由 check-front-worker.mjs 核对。
   const stagingHosts = new Set(routeHosts(staging))
   for (const host of routeHosts(production))
     if (stagingHosts.has(host)) problems.push(`${app}: staging and production share route ${host}`)

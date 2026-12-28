@@ -17,7 +17,7 @@ describe('组件预览页开关（add-ui-design-system D6）', () => {
   it('不预渲染，也不进 sitemap', () => {
     const locales = ['en', 'zh']
     for (const path of [UI_PREVIEW_PATH, `/zh${UI_PREVIEW_PATH}`]) {
-      expect(isPrerenderedPath(path, locales), path).toBe(false)
+      expect(isPrerenderedPath(path, locales, templateConfig), path).toBe(false)
     }
     const pages = publicPages(
       { posts: [], legal: [], docs: [], guides: [] },

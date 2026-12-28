@@ -1,0 +1,213 @@
+---
+version: <待定>
+previous: <待定>
+date: <YYYY-MM-DD>
+breaking: true
+---
+
+<!--
+升级说明草稿（add-front-worker 任务 4.1），尚未发布。版本号、previous 与日期由协调者发版时确定，并入 docs/upgrades/<version>.md。
+「定价页的金额不再直接写在页面里」这项搜索取舍由主人在正式站试点前决定，决定后定稿该节。
+标「待 … 合入后核对」的段落，在对应任务合入后逐句核对，再去掉标记。
+-->
+
+## 概要
+
+MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，目的是让离服务器远的访客打开得更快。自托管仍是一个程序，不用切换；定价页的变化见下文。
+
+每个网站单独安排，执行前先列清单取得同意。「必须执行的动作」第 2–7、12–14 条只改代码和配置，不影响线上；第 1、8、9、11 条会动线上设置；第 10 条才切换，等其余各条都做完再做。
+
+- **前置 Worker**：很小，留在访客附近，是唯一对外的入口。首页、博客、法律页、定价页和登录、注册、忘记密码页等提前生成的页面由它直接返回，不用等主程序启动。
+- **主 Worker**：原来的整个程序，不再有公开地址，固定运行在数据库旁边。登录、工作台、账单这类要连续查好几次数据库的操作，不再每查一次就跨一次洋。
+
+访客会看到的变化（日韩访客、美东数据库；以下是**估算**，每个站上线后要自己重测）：
+
+- 首页等静态页在主程序没有预热时，约从 1 秒降到 0.3 秒；已预热时不变。
+- 登录从提交到看见工作台快约 2 秒，注册快约 4 秒，账单页快约 2.8 秒，新对话开始回复快约 3 秒。
+- 变慢的：完全不查数据库、又没有提前生成的页面，每次打开慢约 0.2 秒，如重置密码、验证邮箱、接受邀请、分享页、站点地图。只查一次数据库的接口基本不变。
+- 已有智能体对话的用户如果当初在亚洲创建对话，这些旧对话可能会慢一些：对话的存放位置在创建时就定了，不会跟着搬。
+- 登录、注册、忘记密码页：打开不再等主程序，约快 0.2 秒，主程序没有预热时约快 1 秒以上；提交仍由主程序处理。见下面第二节。
+- 定价页：打开更快，金额稍晚出现，见下节。
+
+### 定价页的金额不再直接写在页面里
+
+定价页与它的各语言版本改为提前生成，页面里只有标题、说明、加载中的占位和常见问题，金额在页面打开后立即读取；占位与真实内容同一套布局，金额出来时页面不跳动。读取失败时占位留在原位，提示和重试按钮显示在上面；关掉脚本的访客会看到说明。对搜索的影响：
+
+- 能执行脚本的搜索引擎（如 Google）仍能读到金额和套餐报价，但官方提醒，由脚本生成的商品数据会让购物类抓取变慢、变不稳（[说明](https://developers.google.com/search/docs/appearance/structured-data/generate-structured-data-with-javascript)，2026-12-24 核对）。
+- 不执行脚本的抓取工具（包括一部分 AI 爬虫）看不到金额。
+- 不接受这个变化的站按「必须执行的动作」第 13 条保持原样：金额仍随页面返回，代价是日韩访客每次打开慢约 0.2 秒，主程序没有预热时约多等 1 秒。
+
+自托管的定价页内容相同，但仍由服务端逐次返回，打开速度没有提升。
+
+### 登录、注册、忘记密码页提前生成（只在 Cloudflare）
+
+登录方式、错误提示、「上次使用」标记和登录后回到原页面都与以前一样，区别在这些内容从哪里来：
+
+- **第三方登录按钮只看模板配置**（`template.config.ts` 的 `auth.oauth`），不再看线上有没有密钥。所以发布前会核对主 Worker 上有对应的密钥名称，缺了就在创建线上资源、改动数据库之前停下。只读名称，不读内容。
+- **人机验证的公开 key 写进页面**，取自 `apps/web/wrangler.jsonc` 对应环境的 `TURNSTILE_SITE_KEY`。换 key 要重新构建发布，只在控制台改变量不会生效。正式环境还在用 Cloudflare 官方测试 key 的，构建会失败。
+- 「上次使用」和登录失败提示在页面脚本就绪、表单可以填写的同一时刻出现。
+- 自托管不变：这三页仍由服务端逐次返回。换凭据或人机验证的公开 key，更新 `.env` 或密钥文件后重新创建 web 与 jobs 容器，不用重新构建；只重启容器读不到 `.env` 的新值（命令见 `docs/runbooks/selfhost-deploy.md`「只换配置或密钥」）。模板配置里启用了却缺凭据，程序起不来。关掉一种登录方式要改模板配置并重新构建，同时清掉 `deploy/selfhost/compose.yaml` 里它的环境变量和密钥挂载。
+- 重置密码、验证邮箱、接受邀请等地址里带令牌的页面不提前生成。
+
+### 取代 0.27.0 升级说明的第 2–4 条
+
+从 0.27.0 之前直接升到本版本的，跳过那三条里的旧做法，按本文执行：
+
+- 第 2 条的 `devWorkerFirst`（`apps/web/scripts/check-static-routing.ts`）已被取代：本地开发时，源码和 `public/` 里的文件由开发服务器直接提供，其余才到 Worker，不用再登记只给本地开发用的路径。`run_worker_first` 现在写在 `wrangler.jsonc` 与 `wrangler.front.jsonc` 两份里，内容必须一致。
+- 第 3、4 条的 `apps/web/src/server/project-gate.ts` 已取消，规则改写在 `apps/web/src/front/project.ts`。`staticFirst` 一并取消。
+- 仍然有效的：第 1、5、6 条；第 3 条读预渲染页改用 `staticAsset`；第 4 条删掉 `_redirects`，只是规则改放到新文件。
+
+## 必须执行的动作
+
+1. 先准备好退路：确认线上正在运行的提交，已经把公开域名写在 `apps/web/wrangler.jsonc` 对应环境的 `routes` 里。域名是在控制台手工绑定、配置里没有的，先按旧结构补上并正常发布一次。网站还只靠 `workers.dev` 地址访问的也一样，否则切换时发布会停下。记下这个提交的完整编号、`v*` 标签和它成功的发布记录，带预发的项目预发和正式各记一份；没有这样一个版本，切换后就退不回去。（适用：target=cloudflare）
+2. 同步代码。用目标版本自带的同步工具，在项目根目录运行：
+
+   ```bash
+   git clone --branch template-v<本版本> https://github.com/ustclhx/saas-template /tmp/template-front
+   node /tmp/template-front/scripts/template-sync.mjs sync --project . --to template-v<本版本>
+   ```
+
+   同步还没发版的提交（试点）：克隆时不带 `--branch`，先运行 `git -C /tmp/template-front checkout <完整提交>`，`--to` 也写这个提交。
+
+   同步工具只自动搬一种写法：`apps/web/wrangler.jsonc` 的 `env.staging`、`env.production` 里，`routes` 每条都是 `{ "pattern": "<主机名>", "custom_domain": true }`。顶层的 `routes`、任何一层的 `route`、带路径或通配符的普通路由、另加的环境，以及你已有自己的 `wrangler.front.jsonc`，都会在改动任何文件之前一次列全并停下：按提示改好、提交，再重跑。自己加过 `AUTH_NEAR_DB` 绑定的，先在该环境写 `"placement": { "mode": "off" }`、保留绑定，提交后再同步。项目还没有 `apps/web/src/front/project.ts` 时由同步工具交付一份空的；已经有自己写的，保留你的，不会被覆盖。同步报告的「注意」会写明搬了哪些域名、哪个环境还缺域名，逐条看完再往下做。
+3. 把 `apps/web/src/server/project-gate.ts` 里的规则移到 `apps/web/src/front/project.ts`，然后删掉旧文件并提交。没改过的旧文件由同步工具删掉，这条可跳过；改过的会列为冲突「需人工迁移」，原文件不动。旧文件还在时构建会停下，并写明怎么移。
+   - 跳转、按域名选预渲染目录、非本站语言返回 404：放进 `gateProjectRequest(request, env)`。第二个参数现在直接是 `env`，不再是 `{ env, envValid }`。
+   - 爬虫访问上报、整站 noindex：放进 `finalizeResponse`，它能读到最终状态码，用 `context.waitUntil` 发送。
+   - 这里拿不到数据库、会话和主 Worker 的密钥，只能做轻量判断；大小有上限，由 `pnpm check:worker-budget` 检查。（适用：target=cloudflare）
+4. 核对公开域名已从 `apps/web/wrangler.jsonc` 移到 `apps/web/wrangler.front.jsonc` 的同一环境。同步工具会把各环境的 `routes` 连同注释整段搬过去，值不变，裸域、www 和其他自有域名一起搬。下面两种要自己动手：没有用同步工具的，自己剪切过去并保留 `custom_domain: true`；仍是 `.invalid` 占位域名的（原来的配置里没写域名），填上真实域名。主 Worker 各环境的 `"workers_dev"`、`"preview_urls"` 都是 `false`，不留 `routes`；同步工具会一律关掉，原来开着的写进报告，切换后原来的 `workers.dev` 地址不再可用。`APP_URL` 仍写在主 Worker 与 jobs：原来就用自有域名的不用改；预发原来只用 `workers.dev` 的，先定好预发自己的域名，再一起改四处并保持一致：前置 `env.staging` 的 `routes`、web 与 jobs 的 `env.staging` 里的 `APP_URL`、预发发布工作流里的地址，其余准备见「部署顺序」。（适用：target=cloudflare）
+5. 核对前置的名称和指向（同步工具已把 `MAIN` 改成你的主 Worker 名称，并带上 `account_id`）：`name` 不能与主 Worker 或 jobs 相同；`services` 里的 `MAIN` 指向同一环境的主 Worker，不加其他字段。主 Worker **保留原名**，改名会牵动智能体对话数据、密钥和任务流程。（适用：target=cloudflare）
+6. 填主 Worker 的运行位置。`apps/web/wrangler.jsonc` 每个环境写 `"placement": { "region": "<地区>" }`，值按数据库所在地从 `scripts/deploy/placement-regions.json` 取。表里没有你的数据库地区时，按 `docs/07-infrastructure.md` §0「主 Worker 的运行位置」实测后补一条，不要凭地区同名去猜。第一次切换先写 `{ "mode": "off" }`，见「部署顺序」。（适用：target=cloudflare）
+7. 自己加过 `AUTH_NEAR_DB` 绑定（把登录转到另一个 Worker）的，填了地区后删掉这个绑定，检查不允许两者并存；登录相关的业务修复照常保留。（适用：target=cloudflare）
+8. 钩子里用到密钥（如爬虫上报）的，把名称写进 `apps/web/wrangler.front.jsonc` 对应环境的 `"secrets": { "required": ["<名称>"] }`，并在 `apps/web` 目录运行 `pnpm exec wrangler secret put <名称> --config wrangler.front.jsonc --env production` 录入。登记了没录入，部署会失败。没用到密钥的跳过。（适用：target=cloudflare）
+9. 给发布用的 Cloudflare 令牌补权限：每个公开域名所在 Zone 的 Workers Routes **Write**，以及账号的 Hyperdrive Read；新增还没归任何 Worker 的域名时，再加 Zone Read 与 DNS Read。Workers Scripts Write 原来就有。只给 Workers Routes Read 也能通过发布前核对，却会在上传代码之后失败，所以换完要自己看一眼。（适用：target=cloudflare）
+10. 第 11–14 条也做完后，按「部署顺序」完成首次切换。（适用：target=cloudflare）
+11. 核对已启用的第三方登录。`template.config.ts` 的 `auth.oauth` 里每一项，主 Worker 上都要有对应的 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` 或 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`；在 `apps/web` 目录用 `pnpm exec wrangler secret list --env production` 看名称。新建项目或新环境先录入这些密钥，再用 `pnpm deploy:resources … --apply` 创建资源，顺序反了命令会停下、什么都不建。不用的登录方式从 `auth.oauth` 去掉。自己加过其他第三方登录的，在 `scripts/deploy/oauth-secrets.mjs` 和 `apps/web/src/features/auth/options.ts` 登记它需要的密钥名称。（适用：target=cloudflare）
+12. 登录、注册或忘记密码页有自己改动的，核对能不能所有访客共用一份。
+   - **各站默认语言不同的多站点项目**（`seo.linking.sites` 里写了域名，默认语言又与全局不同）不用动：清单保持 `undefined` 时三个页面都不提前生成，照旧按域名跳转语言。已经按站点分目录生成的，把全部完整路径写进 `apps/web/src/features/auth/auth-pages.project.ts`。
+   - **默认语言相同、但登录页按域名区分账户站点或显示不同内容的多站点项目**，在同一个文件写 `[]`，三个页面都保持原样。
+   - 改过这三个页面路由文件的：取数改为 `loader: loadAuthUiOptions`，它只把路径发给服务端，不带查询串与片段；「上次使用」和 `?error=` 改用 `features/auth/visitor-hints.ts` 的 `useVisitorHints` 读取，不要在首次渲染时读地址参数或 Cookie。
+   - 自己加过第三方登录按钮的：失败后的去处 `errorCallbackURL` 改用 `features/auth/session-end.ts` 的 `signInErrorURL()`，写死 `/login` 会丢掉语言和原来要去的页面。自己加过魔法链接入口的，改用 `loginHref(getLocale())`，不要带去处，它会写进邮件。单元测试会拦下别的写法。
+   - 只想让其中几页提前生成的，清单里只写那几页，没写的保持动态。（适用：target=cloudflare）
+13. 处理定价页。
+   - 在 `apps/web/src/features/marketing/pricing-kind.project.ts` 写明套餐类型：`both`（订阅与积分包都有，默认）、`subscriptions` 或 `packs`。写错时标题会在金额出现时变一次，服务端日志有 `pricing.kind_mismatch`。
+   - 改过定价页的，确认 `snapshot: true` 时显示加载态、不显示金额，用 `features/marketing/pricing-loader.isomorphic.ts` 的 `loadPricing` 取数，目录区用 `pricing-page.tsx` 的 `PricingBody` 标出状态；页面另外读取的项目数据同样打开后再读。`pricingKind` 移到 `features/marketing/pricing-data.ts`，参数由分组改为套餐列表，目录为空时返回 `undefined`。
+   - 定价页还没有加载态，或不接受上面的搜索变化的，从 `apps/web/src/features/marketing/prerender.ts` 的 `PRERENDERED_PREFIXES` 去掉 `/pricing`。**各站默认语言相同、同一地址却按域名显示不同套餐、还没有按域名各生成一份的多站点项目，也先这样做**，否则各域名会共用一份。
+   - 各站默认语言不同的多站点项目不用动：清单保持 `undefined` 时定价页不提前生成，照旧按域名跳转语言，金额仍随页面返回。
+   - 已经按站点分目录生成的，或定价页用自有路径的，把全部完整路径写进 `apps/web/src/features/marketing/pricing-pages.project.ts`。没写的保持动态，金额仍随页面返回。
+14. 自己写的检查或测试若从 `/pricing` 的页面源码里读金额或套餐报价，改为等页面读到目录后再读；`/pricing` 的套餐报价也不再输出页面上看不到的价格（例如同一套餐另一个渠道的不同金额）。调用 `isPrerenderedPath`、`prerenderEntryPages` 的代码要多传一个模板配置参数。
+
+## 配置变更
+
+- 新增 `apps/web/wrangler.front.jsonc`：前置 Worker 的名称、公开域名、指向主 Worker 的绑定。能写哪些字段由 `pnpm check` 限定。带预发的项目，预发与正式不能写同一个域名（带不带 www 算同一个），否则后发布的会把域名拿走。
+- `apps/web/wrangler.jsonc`：去掉 `routes`；各环境必须写 `workers_dev: false`、`preview_urls: false` 和 `placement`。
+- 新增 `apps/web/src/front/`，其中 `project.ts` 归项目所有。删除 `apps/web/src/server/project-gate.ts` 与 `staticFirst`。
+- 新增 `scripts/deploy/deploy-web.mjs`、`scripts/deploy/placement-regions.json`；`verify-activation.mjs` 改为核对三个 Worker。发布工作流不再单独运行 `wrangler deploy` 部署网站，自己改过工作流或写过部署脚本的要跟着换。
+- 删除 `apps/web` 的 `deploy:staging`：它只部署主 Worker，不处理域名和前置。手动发布按 deploy-cloudflare 技能 §4 执行；jobs 的同名脚本保留。
+- `scripts/worker-budget.json` 新增 `front`：压缩后 20 KiB、本机启动 50 毫秒。项目钩子确实需要更多的，先去掉重依赖，再按实测调高并写明原因。
+- `/api/health` 新增 `front`（前置的版本；为 `null` 说明请求没有经过前置），响应头新增 `x-front-commit`。
+- 新增三个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/marketing/pricing-pages.project.ts`（提前生成哪几份定价页）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后两份写 `undefined` 时按启用的语言各生成一份（各站按域名使用不同默认语言的多站点项目除外，全部保持动态），写 `[]` 时全部保持动态。
+- 构建新增两项检查：`apps/web/scripts/check-pricing-html.mjs`（定价页里不能有金额、可买状态和套餐报价）、`apps/web/scripts/check-auth-html.mjs`（登录类页面的登录方式和人机验证 key 与配置一致，正式环境不能有官方测试 key）。清单里少生成一份或多出一份都会构建失败。
+- 只有构建快照时，公开定价接口不再下发快照里的示例套餐与金额，`plans` 与 `prices` 为空，仍带 `snapshot: true`。
+- `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，创建资源之前还核对域名归属、同名 DNS 与路由占用（域名还是占位值时跳过）。维护者本地创建资源用的令牌要有 Workers Scripts Read、公开域名所在 Zone 的 Workers Routes Read，域名还没归任何 Worker 时再加 Zone Read 与 DNS Read。
+- 带预发的项目：预发发布工作流的手动入口可以填 `sha` 重新发布旧提交；每次运行的标题写明实际部署的提交，正式发布按它认预发成功。升级前的旧记录仍然有效，但升级合并到 main 之前的运行都不要点 Re-run，改从 main 手动填提交。自己改过这个工作流的，保留 `run-name`，并让它与 `DEPLOY_SHA`、检出的 `ref` 用同一个表达式。
+- 第三方登录被取消或失败后，回到同一语言的登录页，并记得原来要去的页面和页内位置；魔法链接失效后回到同一语言的登录页，要重新从原页面进入；注册与邀请的验证邮件打开后也保持原来的语言。
+- 根 `turbo.json` 的 `build` 把 `CLOUDFLARE_ENV` 与 `WRANGLER_DEPLOY_CONFIG` 计入缓存键：预发与正式的构建结果不再互相命中。应用自己的 `turbo.json` 给 `build` 写了 `env` 的，要保留 `$TURBO_EXTENDS$`。
+- 模板同步：首次同步到本版本时先搬域名再合并，之后的同步保留你在前置里写的名称、域名和主 Worker 指向。配置文件读不懂、写法不能自动搬或搬完核对不符时，会在改动任何文件之前停下；写入中途失败时停在同步分支、不还原任何文件，原分支不变，按打印的步骤恢复后重跑。推断基准版本时，域名改从前置配置读取。
+- 发版前的绑定变化检查把 `wrangler.front.jsonc` 一并算进去，并按环境分别比较。
+- 用已有项目再生成新项目时，Worker、队列、桶、KV、Hyperdrive 的名称与 ID、域名和统计归属都按新项目重建或留空，不会指向来源项目的线上资源。
+- 新生成的 Cloudflare 项目自带前置；正式域名填在 `wrangler.front.jsonc`，运行位置填在 `wrangler.jsonc`，两处都是占位值，不填就不能发布。
+- 新生成的自托管项目不带前置的源码、配置、用例和发布工作流。链接检查和关键样式核对（`apps/web/scripts/check-links.mjs`、`check-critical-css.mjs`）要自己给出网站地址，自动检查里不跑链接检查。
+- 自动检查的构建一项新增 `test:front`，只在完整检查时运行，见 `docs/ci.md`。
+- 上面三个新增的项目自有文件和 `apps/web/src/front/project.ts` 由模板同步各交付一次：项目里还没有才放一份默认的；同步前已经自己写了的，原样保留，不产生冲突标记。以后模板再改这些文件，也不会改动你的。用已有项目再生成新项目时，这些文件的内容会一起带过去。
+- 新项目启用了第三方登录的，`PROJECT_SETUP.md` 在创建资源那一步之前列出要先录入的密钥名称和命令；没启用的不出现这段。
+
+## 同版本的其他改动
+
+<!-- 取自 #819（开发检查与自托管），与前置 Worker 无关；发版时随本文一起定稿，「要你做什么」并入「必须执行的动作」。 -->
+
+### 本机测试不会再误连正式站
+
+- 发生了什么：有几套只该在自己电脑上跑的浏览器测试，没有检查终端里是否残留线上地址；会在预发站注册、付款的测试，也不检查填进来的预发地址是不是正式站。
+- 现在：只限本机的测试，只要终端里设了预发或正式站地址就会停下。能连预发的测试，会拿填进来的预发地址和项目部署配置里写的正式域名比对，相同就停下，带不带 `www` 都算同一个站；预发和正式站地址同时设了也会停下。没写进部署配置的正式域名认不出来。
+- 对你的影响：网站访客没有任何变化。`apps/web` 里自己新增的 `*.config.ts`（`vite`、`vitest` 开头的除外），没有写明能连哪里时，检查会不通过。
+- 要你做什么：在自己新增的每份浏览器测试配置开头加一行 `// e2e-target: local-only`（只限本机）、`staging-only`（可连预发）或 `remote`（都可连），再按报错提示加上拒绝函数。确认正式域名都写在部署配置的正式环境里：`apps/web/wrangler.jsonc`，用了前置配置的项目写在 `apps/web/wrangler.front.jsonc`，两处都会读。
+
+### 「测试没有运行」的检查更准，也更严
+
+- 发生了什么：测试配置换一种写法，检查就可能把正在运行的测试说成没有运行，或者把没有运行的说成正在运行。
+- 现在：直白的写法都能读懂；读不准的不再猜，会报「判断不了」，并说明是哪份配置的哪一处。
+- 对你的影响：只影响开发时的检查，网站没有变化。改过浏览器测试配置的项目，升级后可能看到「判断不了」，检查会不通过。
+- 要你做什么：按提示把那一处写直白，不用移动测试。最常见的是排除列表里按条件加入的几项：改成一直排除，再在需要它们的那个项目里写 `testIgnore: []`。
+
+### 只有一种语言的项目也能通过检查
+
+- 发生了什么：有一项检查默认项目带中文，只有一种语言的项目会失败。
+- 现在：语言按项目自己的设置来。
+- 对你的影响：只影响开发时的检查。
+- 要你做什么：不用做什么；之前为此改过这项检查的，可以换回模板版本。
+
+### 删掉自托管的项目也能通过检查
+
+- 发生了什么：有一项检查默认项目带自托管构建，删掉它的项目会失败，同步模板时还会把相关设置带回来。
+- 现在：项目没有自托管构建就跳过，也不会再带回来。
+- 对你的影响：只影响开发时的检查。
+- 要你做什么：还在用自托管的项目不用做什么。已经删掉自托管构建的项目，`apps/jobs/turbo.json` 里如果还留着 `build:node`，可以删掉。
+
+### 自托管：管理员名单和应急开关写进 `.env` 就能用
+
+- 发生了什么：以前把管理员邮箱名单或应急开关写进 `.env` 不起作用，管理员丢了两步验证设备时，要先发一个新版本才能处理。
+- 现在：两项都会传给网站，留空就是关闭。它们始终以当前 `.env` 为准：以前的部署记录里存过的旧值会被去掉，回滚时不会把已关闭的应急开关重新打开。
+- 对你的影响：只影响自托管的项目，从升级后的版本开始有效。如果你的 `.env` 里早就写过这两项，升级后会开始生效；回滚到升级前的旧版本时，旧版本不认识这两项，它们不起作用。
+- 要你做什么：升级前看一眼 `.env`：应急开关 `ADMIN_STEP_UP_RESCUE` 平时应当留空；名单 `BOOTSTRAP_ADMIN_EMAILS` 里只留该当管理员的邮箱，因为这些账号验证邮箱并登录后会成为管理员。把邮箱移出名单，不会撤回已经给出的管理员身份。以后改了这两项，要重新创建网站容器才生效，只重启不行。
+
+## 数据库变更
+
+无
+
+## 部署顺序
+
+首次切换分两次发布，两次之间核对通过再继续。不要合并成一次：分开做，出了问题能分清是哪一步造成的。
+
+1. **第一次：换入口，运行位置写 `off`。** 照平时流程发布即可，发布脚本会自己认出域名还归主 Worker，按下面的先后执行：
+   1. 改动任何东西之前先只读核对：主 Worker 是不是还只靠自己的 `workers.dev` 地址对外服务（是就停下，先做第 1 条）、每个域名归谁、有没有同名 DNS 记录、有没有别的路由占用。不合格就停下，什么都不改。
+   2. 部署前置并接过域名；每个域名都连续 3 次证明由前置处理后，才继续。
+   3. 部署主 Worker，它从此没有公开地址；最后核对三个 Worker 的版本与域名归属。
+2. 按「验证」核对静态页、登录、付款回调。
+3. **第二次：打开运行位置。** 把 `placement` 改成第 6 条选定的地区，单独发布一次，再核对速度。
+4. 之后的日常发布不用管先后：脚本先更新主 Worker，再更新前置。
+
+中途失败时按提示处理，然后重跑同一次发布，脚本会重新读取域名现在归谁再决定下一步。关于域名：
+
+- 域名从主 Worker 转到前置，是在同一个 Cloudflare 账号里改归属，不需要改 DNS，也不用先删掉旧绑定。
+- 已有同名 DNS 记录时，流水线里的 wrangler 会**直接覆盖**它，而不是绑定失败，所以发布脚本查到就停。先弄清那条记录的用途再处理。控制台的行为不同：已有同名 CNAME 时不能创建（[官方说明](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)，2026-12-25 核对）。
+- 域名在 Cloudflare 的跳转规则里先被跳走的，前置接不到请求，发布会停下；处理办法见 `docs/07-infrastructure.md` §0。
+
+带预发的项目：先在预发做完全部步骤，再安排正式站。预发还在用 `workers.dev` 地址的，先给它定一个自有域名，绑到现有的预发主 Worker，改好 web 与 jobs 的 `APP_URL`、预发发布工作流里的地址、文件桶跨域、第三方登录和支付的测试回调，确认正常后再切换；切换后 `workers.dev` 地址不再可用。
+
+## 验证
+
+1. 本地：`pnpm check`、`pnpm build`、`pnpm check:worker-budget` 通过；`pnpm --filter @saas/web preview:front` 打开的就是访客看到的网站，逐个试你移过来的跳转、多域名和语言规则。`pnpm --filter @saas/web test:front`（需要 Docker）在构建产物上测两个 Worker 的配合。
+2. 每个公开域名打开 `/api/health`：`version` 与 `front.version` 都是本次提交，响应头有 `x-front-commit`。
+3. 主 Worker 在控制台里没有任何域名、路由和 `workers.dev` 地址。发布脚本只查公开域名所在的 Zone，所以在控制台逐个打开账号里其他 Zone 的 Workers 路由页，确认没有一条还指向主 Worker。
+4. 打开 `/login`、`/register`、`/forgot-password`：按钮与 `auth.oauth` 一致，人机验证能通过；用第三方登录一次后退出，再打开登录页，那个按钮上有「上次使用」；打开 `/login?error=access_denied` 有错误提示。
+5. 首页、博客、定价页、登录、第三方登录、上传、对话、一次付款回调各走一遍；开着爬虫上报的，用伪装的爬虫标识访问一个静态页，确认后台收到记录。
+6. 打开运行位置后，`/api/health` 的响应头 `cf-placement` 是对照表里的机房，`db.latencyMs` 接近对照表的数值；首页速度没有变化。
+
+## 回滚
+
+- **从 main 的手动发布入口重新发布上一个正常的提交**，主 Worker 与前置会一起换回去，不要只退其中一个。先停止往 main 合并，再按下面做，填的都是第 1 条记下的那一份：
+  - 正式：Actions 里选 main 运行 Deploy production，填旧标签；命令是 `gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z`。
+  - 预发：Actions 里选 main 运行 Deploy staging，`sha` 填旧提交的完整编号；命令是 `gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>`。成功后撤回 main 上的切换合并，否则下一次合并又会切换。
+  - 误合并而没有固定域名的旧提交：发布会在改动任何东西之前停下，旧网站照常；直接撤回那次合并，不要手动填旧提交。
+- 退回没有前置的旧版本时，由旧的网站 Worker 取回域名，多出来的前置 Worker 不再接到访客，删除它之前先取得同意。
+- 不要给旧提交推送新标签：旧提交自带的发布流程没有新的核对。
+- 只想撤回运行位置：把 `placement` 改回 `{ "mode": "off" }`，发布一次。
+- 退回前流水线会核对数据库迁移能否兼容旧代码；本版本没有数据库变更。退回旧版本后，移到 `front/project.ts` 的规则由旧版本自己的 `project-gate.ts` 继续执行，所以不要在旧结构上改规则后忘了同步到新文件。
+
+## 已知问题
+
+- 换人机验证的公开 key 后、重新发布之前，登录类页面仍用旧 key。先发布新页面，再停用旧 key。
+- 上面的秒数来自本地计数加推算，不是真实日韩访客的实测。
+- 亚洲创建的旧智能体对话不会搬到数据库旁边，可能比以前慢。
+- 分享卡片的图片缓存集中到数据库附近的一处，离它远的访客重复打开时稍慢。
+- 数据库地区不在对照表里的站，填地区之前必须先实测，否则发布会停下；可以先写 `{ "mode": "off" }`，只得到静态页变快的好处。

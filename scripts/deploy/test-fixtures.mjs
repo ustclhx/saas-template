@@ -59,6 +59,9 @@ export function fakeCloudflare(seed = {}, { deny = {}, pageSize = 2, failAfterCr
     const body = init.body ? JSON.parse(init.body) : undefined
     const kind = routes.find(([, pattern]) => pattern.test(url.pathname))?.[0]
     calls.push({ method, kind, path: url.pathname, query: url.search, body, headers: init.headers })
+    // 域名都还没有归属；Worker 都不存在（其余路径 404）
+    if (url.pathname.endsWith('/workers/domains'))
+      return json(200, { success: true, errors: [], result: [] })
     if (!kind) return fail(404, 7003)
     const action = method === 'GET' ? 'list' : 'create'
     if (deny[`${kind}:${action}`]) return fail(deny[`${kind}:${action}`], 10000)

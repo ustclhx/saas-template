@@ -127,7 +127,7 @@ order by payments desc;
 | 变量 | 含义 |
 |---|---|
 | `PLAUSIBLE_SITES` | 访问域名到 site_id 的映射，格式 `host=site,host=site`，如 `ganjiday.com=ganjiday.com,arcanumber.com=arcanumber.com` |
-| `PLAUSIBLE_DOMAIN` | 多站时只作未登记域名的兜底，可留空；留空表示 workers.dev 预览等未登记地址不统计 |
+| `PLAUSIBLE_DOMAIN` | 多站时只作未登记域名的兜底，可留空；留空表示未登记的地址不统计 |
 
 - 映射的域名比较时转小写，并去掉端口、结尾的点和开头的 `www.`；任一项缺少 `=`、域名或 site 为空、同一域名出现两次都视为格式错误，运行时整体不启用，`pnpm check` 会拒绝。
 - 写法与单站变量相同：Cloudflare 写在 web 与 jobs 对应环境的 `vars`（两者须一致）；selfhost 写在 `.env`，预渲染取 `template.config.ts` 的 `analytics.plausibleSites`（默认空串）。生成器不提供参数，也不继承映射，需要时手工配置。

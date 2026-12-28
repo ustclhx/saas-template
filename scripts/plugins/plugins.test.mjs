@@ -15,7 +15,8 @@ import { join, posix } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { defineTemplateConfig } from '@saas/config'
-import { globToRegExp, parseJsonc } from '../check-turbo-inputs.mjs'
+import { globToRegExp } from '../check-turbo-inputs.mjs'
+import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import {
   GENERATED_FILES,
   generatePlugins,

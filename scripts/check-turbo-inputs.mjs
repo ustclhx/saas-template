@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
 import { isMain } from './lib/is-main.mjs'
+import { parseJsonc } from './production/check-wrangler-envs.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CACHED_TASKS = ['build', 'typecheck', 'test']
@@ -15,15 +16,6 @@ const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|e2e-live|__tests__|fixtures)\/|\.(?
 const SOURCE = /\.(?:[cm]?[jt]sx?|jsonc?)$/
 const LITERAL = /['"`]((?:\.\.?\/)+[^'"`\s$?#]*)/g
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
-
-/** turbo.json 允许注释与尾逗号 */
-export function parseJsonc(text) {
-  const stripped = text.replace(
-    /("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
-    (_match, string) => string ?? '',
-  )
-  return JSON.parse(stripped.replace(/,(\s*[}\]])/g, '$1'))
-}
 
 /** 只支持本仓库 turbo.json 用到的 glob：`**`、`*` 与精确路径 */
 export function globToRegExp(glob) {

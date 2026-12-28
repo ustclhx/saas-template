@@ -87,11 +87,15 @@ test('fully pinned template staging makes no API call and needs no credentials',
   const web = deployConfig(root, 'web')
   assert.equal(web.env.staging.kv_namespaces[0].id, 'f4d49b7c082b4f01ae20335683d3a21b')
   assert.equal(web.env.staging.hyperdrive[1].id, 'ad4f2267382b427fbdd2ffe60d3a64de')
-  // 域名与 workers.dev 开关原样带进部署配置
-  const source = parseJsonc(wranglerText('web')).env.staging
+  // 公开地址开关与运行位置原样带进部署配置
+  const { workers_dev, preview_urls, placement } = web.env.staging
   assert.deepEqual(
-    [web.env.staging.routes, web.env.staging.workers_dev],
-    [source.routes, source.workers_dev],
+    { workers_dev, preview_urls, placement },
+    {
+      workers_dev: false,
+      preview_urls: false,
+      placement: parseJsonc(wranglerText('web')).env.staging.placement,
+    },
   )
   assert.equal(
     deployConfig(root, 'jobs').env.staging.queues.consumers[1].dead_letter_queue,
@@ -102,11 +106,16 @@ test('fully pinned template staging makes no API call and needs no credentials',
   assert.equal((await exec(root, ['--env', 'staging', '--apply'], { env: {} })).code, 0)
 })
 
-test('模板预发地址处处一致：web、jobs、流水线、文件桶跨域与增长数据源', () => {
+test('模板预发地址处处一致：web、jobs、前置域名、流水线、文件桶跨域与增长数据源', () => {
   const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')
   const appUrl = (app) => parseJsonc(read(`apps/${app}/wrangler.jsonc`)).env.staging.vars.APP_URL
   const url = appUrl('web')
   assert.equal(appUrl('jobs'), url, 'apps/jobs/wrangler.jsonc 的预发 APP_URL 要与 web 相同')
+  const { routes } = parseJsonc(read('apps/web/wrangler.front.jsonc')).env.staging
+  assert.ok(
+    routes.some(({ pattern }) => `https://${pattern}` === url),
+    `wrangler.front.jsonc 的预发 routes 要有 ${url} 的域名`,
+  )
   assert.equal(
     /STAGING_URL: (\S+)/.exec(read('.github/workflows/deploy-staging.yml'))?.[1],
     url,
@@ -219,6 +228,31 @@ test('an interrupted apply resumes without creating duplicates', async () => {
   for (const kind of ['kv', 'r2', 'queue']) {
     const names = fake.state[kind].map((item) => item.title ?? item.name ?? item.queue_name)
     assert.equal(new Set(names).size, names.length, kind)
+  }
+})
+
+test('创建前核对第三方登录的密钥名称：本地补齐资源时缺了也不创建；旧结构不核对', async () => {
+  const front = (root, provider) => {
+    writeFileSync(join(root, 'apps/web/wrangler.front.jsonc'), wranglerText('web'))
+    writeFileSync(
+      join(root, 'template.config.ts'),
+      `export default { auth: { oauth: ['${provider}'] } }\n`,
+    )
+  }
+  for (const argv of [
+    ['--env', 'staging', '--apply'],
+    ['--env', 'production', '--apply', '--allow-production'],
+  ]) {
+    const { root } = repo(generatedTexts())
+    front(root, 'google')
+    const fake = fakeCloudflare()
+    const stopped = await exec(root, argv, { fake })
+    assert.equal(stopped.code, 1)
+    // 替身对没有模拟的密钥接口返回 404，即主 Worker 还不存在
+    assert.match(stopped.err, /还不存在，没有第三方登录的密钥 GOOGLE_CLIENT_ID/)
+    assert.match(stopped.err, /没有创建任何资源/)
+    assert.equal(creates(fake).length, 0)
+    assert.equal(existsSync(join(root, 'apps', 'web', DEPLOY_CONFIG)), false)
   }
 })
 

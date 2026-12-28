@@ -1,6 +1,6 @@
 # Neon staging 操作与验收
 
-为项目创建独立的 staging Neon Postgres（模板用 17；新项目用 17 或 18 均可，生产与 staging 保持同一主版本），数据库 `saas_staging`，角色 `migrator` / `app` / `readonly`；区域由项目负责人选择。Hyperdrive 使用非 pooled 直连与 TLS `sslmode=require`。资源名示例随生成器改名，资源 ID 必须使用本项目新建或明确复用的资源。
+为项目创建独立的 staging Neon Postgres（模板用 17；新项目用 17 或 18 均可，生产与 staging 保持同一主版本），数据库 `saas_staging`，角色 `migrator` / `app` / `readonly`；区域由项目负责人选择；选定后主 Worker 的运行位置要跟着它，按 `docs/07-infrastructure.md` §0「主 Worker 的运行位置」实测并填写，没有实测前写 `{ "mode": "off" }`。Hyperdrive 使用非 pooled 直连与 TLS `sslmode=require`。资源名示例随生成器改名，资源 ID 必须使用本项目新建或明确复用的资源。
 
 <!-- template-only:start -->
 ## 当前进度与证据（2026-10-09 UTC）
@@ -135,12 +135,9 @@ psql "$NEON_APP_URL" -X -c 'select key from plan order by key'
 
 <!-- template-only:end -->
 
-以下为获准手动发布时的参考；日常发布走 §4 流水线。先将 `STAGING_URL` 设为本项目的实际 HTTPS URL。web 的 `deploy:staging` 先跑完整的 `build`（含产物检查），有一项不通过就不发布。
+以下为获准手动发布时的参考；日常发布走 §4 流水线。先将 `STAGING_URL` 设为本项目的实际 HTTPS URL（写成 `https://<小写主机名>`），构建、部署命令与参数见 deploy-cloudflare 技能 §4，环境取 `staging`：解析资源 → `deploy-web.mjs check` → 迁移 → 构建 → jobs → `deploy-web.mjs deploy`（决定主 Worker 与前置的先后，每步确认健康）→ `verify-activation.mjs`。不要直接运行 `wrangler deploy` 部署网站：它只部署主 Worker，不处理域名和前置。发布后运行：
 
 ```sh
-pnpm --filter @saas/jobs deploy:staging
-APP_VERSION="$(git rev-parse HEAD)" pnpm --filter @saas/web deploy:staging
-node scripts/deploy/wait-healthy.mjs "${STAGING_URL:?先设置本项目 staging URL}/api/health" "$(git rev-parse HEAD)"
 STAGING_URL="$STAGING_URL" pnpm --filter @saas/web exec playwright test --project staging
 ```
 
@@ -165,7 +162,7 @@ STAGING_URL="$STAGING_URL" pnpm --filter @saas/web exec playwright test --projec
 pnpm staging:check-secrets
 ```
 
-脚本按默认功能核对两个 Worker 的 secret 名称；关闭 OAuth/支付等功能时按 `template.config.ts` 与实际消费者解释缺项。必需项缺失退出 1，可选项缺失仍列出。web 必需 Auth、Turnstile、OAuth 四项、Stripe 两项、PayPal 三项；jobs 必需 Stripe 两项和 PayPal 三项。可选为 RESEND_API_KEY（log 与 cloudflare 邮件通道不需要）、AI_GATEWAY_TOKEN、SENTRY_DSN。真值只通过标准输入写 Wrangler，覆盖已有密钥需明确用户授权；Stripe 仅 Test mode，PayPal 仅 Sandbox，webhook 事件按 P2 runbook。
+脚本按默认功能核对主 Worker 与 jobs 的 secret 名称（前置 Worker 默认没有密钥）；关闭 OAuth/支付等功能时按 `template.config.ts` 与实际消费者解释缺项。必需项缺失退出 1，可选项缺失仍列出。web 必需 Auth、Turnstile、OAuth 四项、Stripe 两项、PayPal 三项；jobs 必需 Stripe 两项和 PayPal 三项。可选为 RESEND_API_KEY（log 与 cloudflare 邮件通道不需要）、AI_GATEWAY_TOKEN、SENTRY_DSN。真值只通过标准输入写 Wrangler，覆盖已有密钥需明确用户授权；Stripe 仅 Test mode，PayPal 仅 Sandbox，webhook 事件按 P2 runbook。
 
 <!-- template-only:start -->
 AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权已开启，账号/Gateway ID 的 web staging vars 与经 stdin 配置的 `AI_GATEWAY_TOKEN` 已部署；secrets 检查及启动配置验收（5.4）通过，见顶部证据。权限仅限当前账户，Cloudflare 无法限单个 Gateway。S3 令牌 `files-staging-s3` 仅授权该桶对象读写、永久有效，凭据已按用户授权保存 `.env.staging-r2`（git 忽略、600、明文），剪贴板已清空；绑定由媒体 change 接入。资源创建不代表 AI 或媒体联通验收；涉及付款/绑卡/条款时交给用户。
@@ -174,13 +171,23 @@ AI Gateway `saas-staging` 与 R2 桶 `files-staging` 已创建。Gateway 鉴权�
 
 按所选功能创建私有 R2 文件桶 `saas-files-staging`，CORS 仅允许本项目 staging URL（换地址期间可同时允许新旧两个）；S3 token 限该桶对象读写。启用 Gateway 时创建本项目 Gateway、配置账号/Gateway vars，并经 stdin 写入 `AI_GATEWAY_TOKEN`。web/jobs 的绑定、桶名与 `R2_FILES_BUCKET` 保持一致；密钥仅进入受保护本地文件或目标 Worker。
 
-GitHub environment `staging` 需要 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、STAGING_MIGRATION_DATABASE_URL。先只读验证 token 归属与资源权限，再配置并核对名称。CI token 权限按当前 workflow 使用的资源确定；参考权限为 Workers Scripts 编辑，Workers KV / Queues / Hyperdrive / Account Settings 读取；Workflows API 使用 Workers Scripts 权限；以当前平台控制台与部署操作所需权限为准。token 从控制台 Copy 后经剪贴板 stdin 写 `gh secret set`，立即清空；迁移 URL 只从忽略文件 stdin 传入。用 `gh secret list --env staging` 仅核对名称。
+GitHub environment `staging` 需要 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、STAGING_MIGRATION_DATABASE_URL。先只读验证 token 归属与资源权限，再配置并核对名称。CI token 权限按当前 workflow 使用的资源确定；参考权限为 Workers Scripts 编辑，Workers KV / Queues / Hyperdrive / Account Settings 读取；Workflows API 使用 Workers Scripts 权限；预发使用自定义域名，另需该 Zone 的 Workers Routes Write，以及域名还没归任何 Worker 时要用的 Zone Read、DNS Read（清单见 `docs/07-infrastructure.md` §0）；以当前平台控制台与部署操作所需权限为准。token 从控制台 Copy 后经剪贴板 stdin 写 `gh secret set`，立即清空；迁移 URL 只从忽略文件 stdin 传入。用 `gh secret list --env staging` 仅核对名称。
 
-`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 迁移 → jobs → web（完整 SHA）→ 3 分钟版本探活 → staging Chromium 冒烟。先把 workflow 的 `STAGING_URL` 与两个 Worker 的 `APP_URL` 改为本项目可访问 URL，核对所选功能的 secrets 与绑定。获准手动重发：
+`deploy-staging.yml` 跟随 main 成功 CI，检出该次 head_sha；手动运行也限 main。environment 限制 secrets，PR CI 不引用它们。`staging-deploy` 串行且不取消：核对数据库已应用的迁移能否配合目标提交 → 解析部署资源（`--apply`，见 `docs/07-infrastructure.md` §0）→ 核对域名归属与运行位置 → 迁移 → jobs → 主 Worker 与前置（完整 SHA，每步确认健康）→ 线上版本核对 → staging Chromium 冒烟。先把 workflow 的 `STAGING_URL`、主 Worker 与 jobs 的 `APP_URL`、前置 `env.staging.routes` 的域名改为同一个预发域名，核对所选功能的 secrets 与绑定。获准手动重发：
 
 ```sh
 gh workflow run deploy-staging.yml --ref main
 ```
+
+重新发布 main 历史里的某个旧提交，填它的完整 40 位提交号；它要有成功的 CI，数据库已应用的迁移也要配合得了旧代码，否则在改动任何东西之前停下：
+
+```sh
+gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>
+```
+
+每次运行的标题都写明实际部署的提交，正式发布只按它认预发成功：重发旧提交成功算旧提交的，不算 main 当前提交的。分支名、标签名、短号和标签对象的编号都不接受。
+
+**重跑**：GitHub 的 Re-run 沿用最初那次的提交和流程（[官方说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)，2026-12-28 核对）。所以先看那次运行是在升级之前还是之后：带有上述核对的 `deploy-staging.yml` 合并到 main 之后才开始的运行，可以直接点 Re-run；在那之前的运行一律不要点，标题里写着目标提交的也一样（会停在 CI 核对那一步）。要重新发布它的提交，用上面的命令从 main 手动填。
 
 <!-- template-only:start -->
 版本探活（7.1）已验证正确版本退出 0，错误版本 36 轮约 180 秒后退出 1。staging 原三项 Chromium 冒烟（6.2）已在本机现有 HTTP 代理下通过，临时等效配置未修改断言或超时，详见顶部证据。PR #62 与 #64 均已合并；补正后的 main 自动发布（7.4）已通过，Actions 原三项 Chromium 冒烟为 3 passed（10.0 秒），见顶部成功运行。
@@ -190,91 +197,24 @@ jobs 已仅在 staging 开启日志、采样率 100%、traces 关闭，并按 jo
 <!-- template-only:end -->
 
 <!-- template-only:start -->
-### 预发固定域名
+### 切到前置 Worker（add-front-worker）
 
-预发地址是 `https://staging-app.ezarouter.cc`，绑在 `web-staging` 上（`apps/web/wrangler.jsonc` 的 `env.staging.routes`）。迁移外部设置期间旧地址 `web-staging.saas-jobs.workers.dev` 继续可用（`workers_dev: true`）：能浏览、能收支付回调，但浏览器登录与注册会被来源校验拒绝。
+固定域名 `https://staging-app.ezarouter.cc` 已在 2026-12-28 绑到现有的 `web-staging`，Google 登录回调、文件桶跨域、Stripe 与 PayPal 的测试回调也已改用它。本节之外的内容按切换后的状态写。剩下两次发布，前一次核对通过才做下一次，分别由任务 5.3、5.4 执行。
 
-按顺序做（命令与官方文档核对于 2026-12-28）：
+切换前确认 GitHub `staging` environment 的 `CLOUDFLARE_API_TOKEN` 有 Zone `ezarouter.cc` 的 Workers Routes Write（清单见 `docs/07-infrastructure.md` §0；要改权限先取得同意）。
 
-1. **合并前**：Google OAuth 客户端的「Authorized redirect URIs」**加上** `https://staging-app.ezarouter.cc/api/auth/callback/google`，旧的先保留。没加时新地址的 Google 登录报 `redirect_uri_mismatch`。
-2. **合并前**：把 `scripts/deploy/files-cors.json`（新旧地址都允许）应用到 `files-staging` 桶：`pnpm --filter @saas/web exec wrangler r2 bucket cors set files-staging --file ../../scripts/deploy/files-cors.json`。发布流水线不会自动应用，没应用时新地址上传会被浏览器拦下。
-3. **合并前**：把域名绑到现有的 `web-staging`，并确认新地址健康，步骤见下。发布的版本探活只等 3 分钟，不够首次绑定时等 DNS 与证书。
-4. 合并并发布，在新地址登录、上传各一次。
-5. **发布正常后**：Stripe 测试环境已有端点改 `url`，不新建。[更新端点](https://docs.stripe.com/api/webhook_endpoints/update)支持改地址；签名密钥按端点生成、只有主动轮换才变（[Webhooks](https://docs.stripe.com/webhooks)）。
-6. **发布正常后**：PayPal 沙箱 App 已有 Webhook 改 `/url`，不新建。[更新接口](https://developer.paypal.com/api/webhooks/v1/webhooks-update)支持替换地址；验签用 Webhook ID，文档没有明写 ID 不变，改完要核对仍与原来相同。
+1. **首次切换，运行位置写 `off`。** 集成分支合并到 main，由流水线发布：先部署前置并接过域名，每个域名都证明由前置处理后，才更新主 Worker。核对首页与登录正常、`/api/health` 的 `front.version` 与 `version` 都是本次提交、`web-staging` 没有公开地址；发布脚本只查公开域名所在的 Zone，所以在控制台逐个打开账号里其他 Zone 的 Workers 路由页，确认没有一条还指向主 Worker。旧地址 `web-staging.saas-jobs.workers.dev` 从此打不开。失败先看日志提示，修好后重跑；一时修不好按下面「切换失败时退回」处理。
+2. **单独一次发布打开运行位置。** 把 `env.staging.placement` 改为 `placement-regions.json` 里实测选定的地区。核对 `/api/health` 的响应头 `cf-placement` 与正文 `db.latencyMs`，首页响应不应变化。要撤回就把 `placement` 改回 `{ "mode": "off" }` 再发布一次。
 
-#### 合并前绑定域名
+**切换失败时退回**：退到切换前最后一次成功发布的「旧结构加固定域名」提交，由旧的网站程序取回域名。现在是 `67cf06b95add4c2c87afb17b90982560ad952317`（[发布记录](https://github.com/ustclhx/saas-template/actions/runs/52160624898)）；切换前 main 又发布过新提交的，改用最新的那个。更早的提交没有声明固定域名，会被拒绝。
 
-只加域名，不上传代码、不改变量和密钥。`cf` 1.2.0 没有绑定 Worker 域名的命令（`cf schema --list` 里没有 `/workers/domains`），所以只读核对用 `cf`，绑定用项目锁定的 wrangler 的 `triggers deploy`（wrangler 标为实验命令）。
+1. 停止往 main 合并。每次合并都会自动发布，又会切换一次。
+2. 打开 GitHub 的 Actions → Deploy staging → Run workflow，分支选 `main`，`sha` 填上面那个完整提交号，其余不动，运行。命令行写法：`gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>`。前面还有没跑完的发布时会排队，不用取消。
+3. 等它成功，打开 `/api/health`：`version` 是这个旧提交，没有 `front`；首页能打开，登录一次。多出来的 `web-front-staging` 留着不影响访问。
+4. 在 GitHub 上打开那次合并的合并请求，点 Revert，合并生成的撤回请求；main 的 CI 通过后会自动发布旧结构。之后才能恢复往 main 合并。
 
-先核对没有人在用这个域名。两条都必须是 `[]`，否则停下查清用途：wrangler 在非交互终端里会直接覆盖同名 DNS 记录和别的 Worker 的绑定，不会询问。
+访问地址不变，所以登录、支付和邮件链接的外部设置都不用改。旧地址会随旧结构重新打开，能浏览，但登录和注册会被来源校验拒绝；为此文件桶跨域规则与增长登记继续保留旧地址，确定不再退回后再去掉。
 
-```sh
-cf dns records list --zone ezarouter.cc --name staging-app.ezarouter.cc
-cf workers list --per-page 100 | jq '[.[] | select(any(.references.domains[]?; .hostname == "staging-app.ezarouter.cc")) | .name]'
-```
-
-再绑定。临时配置只写名字、旧地址开关和域名；不要用 `apps/web` 的配置，它需要先构建。先跑带 `--dry-run` 的一条，它只检查配置，不检查线上冲突；通过后去掉 `--dry-run` 再跑一次。
-
-```sh
-dir=$(mktemp -d)
-cat > "$dir/wrangler.jsonc" <<'JSON'
-{
-  "name": "web-staging",
-  "compatibility_date": "2026-12-01",
-  "workers_dev": true,
-  "routes": [{ "pattern": "staging-app.ezarouter.cc", "custom_domain": true }]
-}
-JSON
-pnpm --filter @saas/web exec wrangler triggers deploy -c "$dir/wrangler.jsonc" --dry-run
-pnpm --filter @saas/web exec wrangler triggers deploy -c "$dir/wrangler.jsonc"
-```
-
-核对归属，应只有 `web-staging`；再看新旧地址的健康接口，两边都要是 `db.status` 为 `up`、`version` 相同（此时还是旧版本，正常）：
-
-```sh
-cf workers get web-staging | jq '.references.domains'
-curl -fsS https://staging-app.ezarouter.cc/api/health
-curl -fsS https://web-staging.saas-jobs.workers.dev/api/health
-```
-
-绑定后先等几分钟再访问。DNS 记录与证书由 Cloudflare 自动建立（[自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）；记录建好之前查询过的网络，会把「不存在」记住最多 30 分钟。新地址健康后才合并。合并前新地址只用来看健康接口：`APP_URL` 还是旧地址，在新地址登录会被拒绝。
-
-之后每次发布都会带上同一个域名，已绑在 `web-staging` 上时不会重建 DNS 记录和证书，也不中断。依据是同账号另一个用同样方式发布的站点：绑定后又多次发布，DNS 记录与证书的建立时间仍是首次绑定那天（2026-12-28 只读核对）。官方文档没有明写这一点。
-
-#### 退回旧地址
-
-1. 提交一个撤销提交，把 `APP_URL`、`STAGING_URL` 与 `routes` 恢复成旧地址的配置，走正常发布。不要直接重发旧提交：旧提交的 `APP_URL` 与流水线的 `STAGING_URL` 不同，会停在站点隔离检查。
-2. 在旧地址登录一次，确认正常。
-3. 已经迁走的 Stripe、PayPal 端点把地址改回 `https://web-staging.saas-jobs.workers.dev/api/billing/webhooks/{stripe,paypal}`，仍是改原端点、不新建；各重发一次测试事件，确认返回 200，PayPal 再核对 Webhook ID 没变。
-4. Google 的旧回调地址和文件桶的双来源都保留，不用动。
-5. 新域名默认继续留着：配置里去掉 `routes` 不会解绑（wrangler 4.146.0 只在配置里有自定义域名时才更新绑定），它仍指向 `web-staging`，用来接收已发出邮件里的链接和进行中的媒体回调。此时在新地址登录会被拒绝，正常。
-
-确实要解绑时才做下面的事。先确认都满足：
-
-- Stripe、PayPal 端点都已改回旧地址。
-- 撤销发布已过去 7 天以上：邀请邮件的链接 7 天有效，媒体任务最长 2 小时。订阅邮件里的退订链接不过期，解绑后会失效；发过订阅邮件就继续留着域名。
-- 最近 7 天这个域名没有外部请求。用 [GraphQL 按域名统计](https://developers.cloudflare.com/analytics/graphql-api/tutorials/end-customer-analytics/)查，返回空数组才算没有；自己访问也会计入。各套餐都至少保留 31 天，单次能查多长以账号限制为准，报超出范围时分段查：
-
-```sh
-# CLOUDFLARE_API_TOKEN 需要该 Zone 的 Analytics Read；ZONE_ID 用 cf zones list 查
-jq -n --arg zone "$ZONE_ID" --arg from "<开始，如 2027-01-01T00:00:00Z>" --arg to "<结束>" '{
-  query: "query($zone: string, $filter: filter) { viewer { zones(filter: {zoneTag: $zone}) { httpRequestsAdaptiveGroups(limit: 100, filter: $filter) { count dimensions { clientRequestPath } } } } }",
-  variables: { zone: $zone, filter: { datetime_geq: $from, datetime_lt: $to, clientRequestHTTPHost: "staging-app.ezarouter.cc", requestSource: "eyeball" } }
-}' | curl -sS https://api.cloudflare.com/client/v4/graphql \
-  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' --data @-
-```
-
-`cf` 与 wrangler 都没有解绑命令，用[官方接口](https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/delete/)。先查出绑定编号，核对 `hostname` 与 `service` 都对，再删：
-
-```sh
-# CLOUDFLARE_API_TOKEN 需要 Workers Scripts Write
-api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains"
-curl -sS "$api?hostname=staging-app.ezarouter.cc" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | jq '.result[] | {id, hostname, service}'
-curl -sS -X DELETE "$api/<上一条的 id>" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
-```
-
-解绑后证书不会自动删除，留着不影响使用。
 <!-- template-only:end -->
 
 ## 5. 空库重建与回滚
@@ -290,7 +230,7 @@ curl -sS -X DELETE "$api/<上一条的 id>" -H "Authorization: Bearer $CLOUDFLAR
 
 <!-- template-only:end -->
 
-回滚到本项目已验证的上一版本与绑定，按 jobs → web 发布并重新检查健康和心跳；必要时暂停自动发布，防止覆盖回滚。保留新库与资源，schema 迁移保持向前兼容；数据恢复见 [restore](restore.md)。不同数据库之间的数据迁移需要单独方案，不随应用回滚自动执行。
+回滚到本项目已验证的上一版本与绑定：从 main 手动重新发布那个提交，主 Worker 与前置会一起换回去（那个提交没有前置时只部署 web，由它取回域名），再检查健康和心跳；必要时暂停自动发布，防止覆盖回滚。<!-- template-only:start -->刚切到前置就出问题时，按 §4「切换失败时退回」做。<!-- template-only:end -->保留新库与资源，schema 迁移保持向前兼容；数据恢复见 [restore](restore.md)。不同数据库之间的数据迁移需要单独方案，不随应用回滚自动执行。
 
 ## 6. 运行观察与调度
 

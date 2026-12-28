@@ -7,8 +7,8 @@
   "exclude": [
     "src/env.d.ts",
     "src/server.ts",
+    "src/front",
     "src/server/cloudflare",
-    "src/server/project-gate.ts",
     "src/plugins.worker.gen.ts",
     "src/features/marketing/pricing-cache.cloudflare-kv.test.ts"
   ]

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -109,6 +109,44 @@ test('正式环境域名从 routes 与 APP_URL 读出，两份配置各写一半
     ]),
     ['app.acme.test', 'acme.test', 'shop.test'],
   )
+})
+
+test('正式域名只写在前置配置里，也拒绝填进 STAGING_URL', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'e2e-front-domain-'))
+  try {
+    const copy = (path) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true })
+      cpSync(new URL(`../${path}`, import.meta.url), join(root, path), { recursive: true })
+    }
+    for (const path of [
+      'apps/web/e2e/refuse-production.ts',
+      'scripts/production',
+      'scripts/deploy',
+      'scripts/lib',
+    ])
+      copy(path)
+    writeFileSync(join(root, 'package.json'), '{ "type": "module" }')
+    writeFileSync(join(root, 'apps/web/wrangler.jsonc'), '{ "env": { "production": {} } }')
+    writeFileSync(
+      join(root, 'apps/web/wrangler.front.jsonc'),
+      `{ "env": {
+        "staging": { "routes": [{ "pattern": "staging.acme.test", "custom_domain": true }] },
+        "production": { "routes": [{ "pattern": "acme.test", "custom_domain": true }] }
+      } }`,
+    )
+    const file = 'apps/web/demo.config.ts'
+    writeFileSync(
+      join(root, file),
+      "import { refuseProductionAsStaging } from './e2e/refuse-production.ts'\nrefuseProductionAsStaging('Demo')\n",
+    )
+    assert.match(
+      (await loadConfig(root, file, { STAGING_URL: 'https://www.acme.test' })) ?? '',
+      /points to production; unset STAGING_URL/,
+    )
+    assert.equal(await loadConfig(root, file, { STAGING_URL: 'https://staging.acme.test' }), null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('STAGING_URL 是正式站或两个变量同时设置时拒绝，写法不同也认得', async (t) => {

@@ -77,6 +77,12 @@ test('JSONC parser keeps // inside strings and drops comments and trailing comma
     url: 'https://a.b',
     x: [1, 2],
   })
+  // 字符串里的逗号加括号不是尾逗号
+  const strings = { x: 'a,]', y: ['b, }', 'c,"]', '// d,]'] }
+  assert.deepEqual(
+    parseJsonc('{ "x": "a,]", /* ,] */ "y": ["b, }", "c,\\"]", "// d,]", // ,}\n ], }'),
+    strings,
+  )
 })
 
 test('real web and jobs configs keep production aligned with staging', () => {
@@ -87,16 +93,18 @@ test('cross-environment fixture is clean before any change', () => {
   assert.deepEqual(checkEnvs('web', webFixture()), [])
 })
 
-test('staging 可以绑自己的域名并保留 workers.dev，但不能与 production 绑同一个域名', () => {
-  const config = webFixture()
-  config.env.staging.workers_dev = true
-  config.env.staging.routes = [{ pattern: 'staging.acme.example', custom_domain: true }]
-  config.env.production.routes = [{ pattern: 'acme.example', custom_domain: true }]
-  assert.deepEqual(checkEnvs('web', config), [])
-  config.env.production.routes.push({ pattern: 'Staging.acme.example', custom_domain: true })
-  assert.deepEqual(checkEnvs('web', config), [
-    'web: staging and production share route staging.acme.example',
-  ])
+test('web 与 jobs 的预发、生产都不能写同一个域名，大小写不同也算', () => {
+  for (const app of ['web', 'jobs']) {
+    const config = webFixture()
+    config.env.staging.routes = [{ pattern: 'staging.acme.example', custom_domain: true }]
+    config.env.production.routes = [{ pattern: 'acme.example', custom_domain: true }]
+    const before = checkEnvs(app, config)
+    config.env.production.routes.push({ pattern: 'Staging.acme.example', custom_domain: true })
+    assert.deepEqual(
+      checkEnvs(app, config).filter((problem) => !before.includes(problem)),
+      [`${app}: staging and production share route staging.acme.example`],
+    )
+  }
 })
 
 test('production drift, staging reuse and forbidden vars are reported', () => {
@@ -342,6 +350,47 @@ test('rejects a commit without a successful staging deployment of the same SHA',
     assert.equal(code, 1)
     assert.match(lines[0], /no successful Deploy staging run/)
   }
+})
+
+test('预发成功按实际部署的目标认：有标题只看标题，没有标题的旧记录按 head_sha', async () => {
+  const [a, b] = [sha, 'b'.repeat(40)]
+  const run_ = (head_sha, target, conclusion = 'success') => ({
+    head_sha,
+    head_branch: 'main',
+    display_title: target ? `Deploy staging target ${target}` : 'Deploy staging',
+    status: 'completed',
+    conclusion,
+  })
+  const passes = async (runs, commit) =>
+    (
+      await run({
+        stagingRuns: async () => runs,
+        ciRuns: async () => [
+          {
+            head_sha: commit,
+            head_branch: 'main',
+            event: 'push',
+            status: 'completed',
+            conclusion: 'success',
+          },
+        ],
+        sha: commit,
+      })
+    ).code === 0
+  for (const [name, runs, expected] of [
+    // 连续合并：A 的自动预发挂在 B 上，B 自己的预发失败
+    ['自动', [run_(b, a), run_(b, b, 'failure')], [true, false]],
+    ['手动留空：目标就是 main 当前提交', [run_(b, b)], [false, true]],
+    ['手动重发旧提交 A，记录挂在 main 当前提交 B 上', [run_(b, a)], [true, false]],
+    ['升级前的旧记录没有写目标', [run_(a)], [true, false]],
+    ['别的分支上手动跑的不算', [{ ...run_(b, a), head_branch: 'feature' }], [false, false]],
+    [
+      '标题只有前缀或多了字',
+      [{ ...run_(a), display_title: `Deploy staging target ${a}x` }],
+      [false, false],
+    ],
+  ])
+    assert.deepEqual([await passes(runs, a), await passes(runs, b)], expected, name)
 })
 
 test('a repository without staging releases main commits that passed CI without querying staging', async () => {
@@ -679,7 +728,7 @@ test('发布命令入口按真实文件布局决定是否查预发：有预发�
   // 替身 gh：按查询的工作流返回对应运行记录；替身 git：提交都在 main 上
   const bins = {
     gh: 'case "$*" in *deploy-staging.yml*) printf "%s" "$STAGING_RUNS" ;; *) printf "%s" "$CI_RUNS" ;; esac',
-    git: 'exit 0',
+    git: 'case "$1" in show) echo 2026-12-01T00:00:00Z ;; esac',
   }
   const release = (staging, runs) => {
     const fixture = entryFixture({ staging, scripts, bins })

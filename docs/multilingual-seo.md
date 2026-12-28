@@ -122,10 +122,12 @@ seo: {
 限制：站点默认语言不是全局 `i18n.defaultLocale` 时，该站点的无前缀地址还要在 Paraglide 中解析为站点默认语言。
 Paraglide 的 URL 规则（`localeUrlPatterns`）、`localizeHref` 与预渲染只认全局默认语言，模板目前无法通用地按 Host 解析。
 这种站点要么把 `defaultLocale` 设为 `null`（站点内全部带前缀），要么让站点默认语言与全局默认语言一致；否则项目需要自行按 Host 生成 URL 规则并本地化链接。
+预渲染的定价页与登录、注册、忘记密码页是例外：没写项目清单时会识别各域名的地址规则，有站点按自己的域名使用另一种默认语言就全部保持动态，
+照常按域名跳转语言（[项目结构 · 预渲染清单](02-project-structure.md)）。首页、博客、法律页与文档仍按全局默认语言生成。
 
 ## 验收与检查规则对照
 
-`pnpm --filter @saas/web check:links` 在构建后运行（CI 的 build job 中也会运行）：
+`pnpm --filter @saas/web check:links` 在构建后运行（Cloudflare 项目的 CI build job 也会运行；自托管项目先启动站点，再加 `--base-url <地址>`）：
 
 | 规范验收项 | 检查规则 |
 |---|---|

@@ -34,7 +34,8 @@
    pnpm exec wrangler secret put ADMIN_STEP_UP_RESCUE --env production   # 输入 1；带预发的项目 staging 另设
    ```
 
-   自托管：在部署目录的 `.env` 写入 `ADMIN_STEP_UP_RESCUE=1` 并重新创建 web 容器。
+   自托管：在部署目录的 `.env` 写入 `ADMIN_STEP_UP_RESCUE=1`，再按
+   [只换配置或密钥](selfhost-deploy.md#只换配置或密钥版本不变) 重新创建容器。只重启容器不会生效。
    回滚到更早的、还不会把 `ADMIN_STEP_UP_RESCUE` 与 `BOOTSTRAP_ADMIN_EMAILS` 传给 web 的发布包后，这两项都不生效。
    出处：[Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)（核对日期 2026-11-25）。
 
@@ -54,7 +55,10 @@ pnpm exec wrangler secret delete ADMIN_STEP_UP_RESCUE --env production
 pnpm exec wrangler secret list --env production   # 确认列表中已无 ADMIN_STEP_UP_RESCUE
 ```
 
-自托管：从 `.env` 删除该项并重新创建 web 容器。在审计日志中按 `admin.step_up.verified` 筛选，
+自托管：从 `.env` 删除 `ADMIN_STEP_UP_RESCUE`，再按[同一步骤](selfhost-deploy.md#只换配置或密钥版本不变)重新创建容器。
+只重启容器，开关仍然开着；完成后打开后台，确认红色警示条已消失。
+
+两种部署都要在审计日志中按 `admin.step_up.verified` 筛选，
 核对开关开启期间的全部 `rescue` 验证都是预期的。
 
 ## 3. 邮箱也不可用：用引导名单提升新账号
@@ -62,7 +66,7 @@ pnpm exec wrangler secret list --env production   # 确认列表中已无 ADMIN_
 沿用首次运行的管理员引导（`packages/auth/src/admin-bootstrap.ts`，只提升、不降权）：
 
 1. 用另一个能收信的邮箱注册并完成邮箱验证。
-2. 运维把该邮箱加入 `BOOTSTRAP_ADMIN_EMAILS`（Wrangler secret 或自托管环境变量）。
+2. 运维把该邮箱加入 `BOOTSTRAP_ADMIN_EMAILS`（Wrangler secret；自托管写入 `.env` 并重新创建容器，做法同 §2）。
 3. 新账号下次登录即被提升为管理员（审计 `admin.user.bootstrap`）。新账号未开两步验证，可用邮箱验证码完成重新验证。
 4. 用新账号处理旧账号（如封禁旧账号），然后视需要把旧邮箱移出名单。
 

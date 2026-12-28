@@ -47,7 +47,12 @@ const healthReturning = (...ids) => {
   return async () => {
     const id = ids[Math.min(index, ids.length - 1)]
     index += 1
-    return json({ status: 'ok', version: 'sha', ...(id && { workerVersionId: id }) })
+    return json({
+      status: 'ok',
+      version: 'sha',
+      db: { status: 'up' },
+      ...(id && { workerVersionId: id }),
+    })
   }
 }
 
@@ -125,7 +130,7 @@ test('health that never matches fails with the propagation hint', async () => {
   })
   const { code, output } = await run({ api, fetch: healthReturning(OLD) })
   assert.equal(code, 1)
-  assert.match(output, /排查：健康接口的 Worker 版本与控制面不一致/)
+  assert.match(output, /排查：健康接口不正常，或 Worker 版本与控制面不一致/)
 })
 
 test('missing health version fails when the deployed web declares the binding', async () => {
@@ -420,6 +425,14 @@ test('the CLI rejects a repeated argument with a fix, and both Workers on one fi
     parseCliArgs(['--jobs', 'a/./web.ndjson', ...base.slice(2)]).error,
     /指向同一份 wrangler 输出文件/,
   )
+})
+
+test('an unexpected argument prints only the usage, never the argument itself', () => {
+  for (const extra of [['pasted-secret'], ['--pasted-secret'], ['--sha']]) {
+    const { error } = parseCliArgs(['--jobs', 'a', '--web', 'b', '--health', 'c', ...extra])
+    assert.match(error, /^Usage: /)
+    assert.doesNotMatch(error, /pasted-secret/)
+  }
 })
 
 test('upload files yield the last deploy entry; config detects the binding', () => {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { checkEnvs, parseJsonc } from '../../production/check-wrangler-envs.mjs'
 import { runCommand } from '../lib/exec.mjs'
 import {
@@ -342,6 +342,46 @@ describe('--write-config', () => {
     const again = await pvuvStep.run(context({ root, fetch, apply: true, writeConfig: true }))
     assert.equal(again.status, 'ok', again.summary)
     assert.deepEqual(snapshot(root), [wranglerAfter, templateAfter])
+  })
+
+  // 静态页的安全头由前置 Worker 在构建时算好，配置只写在主 Worker 一份：每种统计写入后前置都要跟着放行
+  const BUILD_FRONT = new URL('../../../apps/web/scripts/build-front.ts', import.meta.url)
+  it('写入后构建的前置在静态页安全头里放行对应来源，Plausible 与 Clarity 同样，没配置的不放行', {
+    skip: existsSync(BUILD_FRONT) ? false : '自托管项目没有前置 Worker',
+  }, async () => {
+    const { bundleFront, frontSecurity } = await import(BUILD_FRONT.href)
+    const root = tempRoot({ wrangler: singleSiteWrangler() })
+    const policy = async (extraVars = {}, clarityProjectId = '') => {
+      const { vars } = parseJsonc(snapshot(root)[0]).env.production
+      const config = { features: { analytics: 'plausible' }, analytics: { clarityProjectId } }
+      const outfile = join(root, 'front.mjs')
+      const security = frontSecurity({ ...vars, ...extraVars }, config)
+      await bundleFront({ security, version: 'v', outfile })
+      const { default: front } = await import(`${pathToFileURL(outfile)}?${Math.random()}`)
+      const page = new Response('<p>', { headers: { 'content-type': 'text/html' } })
+      const response = await front.fetch(
+        new Request('https://example.org/'),
+        { ASSETS: { fetch: async () => page } },
+        { waitUntil() {} },
+      )
+      return response.headers.get('content-security-policy-report-only')
+    }
+    const before = await policy()
+    assert.doesNotMatch(before, /pvuv|clarity|stats/)
+    const { fetch } = fakePvuv({ registered: { 'example.org': 'site_xxx1' } })
+    const result = await pvuvStep.run(context({ root, fetch, apply: true, writeConfig: true }))
+    assert.equal(result.status, 'done', result.summary)
+    const written = await policy()
+    assert.match(written, /script-src [^;]*https:\/\/www\.pvuv\.ai/)
+    assert.match(written, /connect-src [^;]*https:\/\/in\.pvuv\.ai/)
+    const plausible = { PLAUSIBLE_DOMAIN: 'fixture', PLAUSIBLE_HOST: 'https://stats.example.org' }
+    const all = await policy(plausible, 'abc')
+    for (const directive of ['script-src', 'connect-src'])
+      for (const origin of ['https://stats.example.org', 'https://*.clarity.ms', '.pvuv.ai'])
+        assert.ok(
+          all.split('; ').some((part) => part.startsWith(directive) && part.includes(origin)),
+          `${directive} 缺 ${origin}：${all}`,
+        )
   })
 
   it('多站：只写 PVUV_SITES 映射；生产缺这两个键时只插入 PVUV_SITES', async () => {
