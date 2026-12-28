@@ -271,7 +271,16 @@ export function createCloudflareApi({
       typeof item.enabled === 'boolean' &&
       matches(item)
     if (!Array.isArray(result) || !result.every(valid)) throw malformed('domain', 'list')
-    if (!isRecord(info) || info.page !== 1) throw malformed('domain', 'list', '分页信息不对')
+    // total_pages 现在不返回；给了就不能超过一页。空结果的 per_page 是 0
+    if (
+      !isRecord(info) ||
+      info.page !== 1 ||
+      !Number.isInteger(info.per_page) ||
+      info.per_page < result.length ||
+      ![undefined, 0, 1].includes(info.total_pages) ||
+      (info.total_pages === 0 && result.length > 0)
+    )
+      throw malformed('domain', 'list', '分页信息不对')
     if (info.count !== result.length || info.total_count !== result.length)
       throw malformed('domain', 'list', '分页不完整')
     const found = result.map((item) => ({
