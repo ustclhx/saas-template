@@ -26,7 +26,7 @@
 | 执行位置从洛杉矶换到东京，查一次美西库多约 105 ms | `docs/07-infrastructure.md` §8，2026-10-03 实测；当时的库在开发者本机，只取差值 |
 | Smart Placement 在约 3,000 次请求后仍没有把 Worker 移到库旁边 | 同上 |
 | 放置只对默认入口的 `fetch` 生效；RPC、具名入口、定时任务不受影响；跨机房时不传 `ctx.props`；经 ASSETS 绑定取的文件从 Worker 执行处返回 | [放置](https://developers.cloudflare.com/workers/configuration/placement/) |
-| 限流按执行机房分别计数 | [限流](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/#locality) |
+| 原生限流绑定按执行机房、实际上按每个运行实例各自计数，主 Worker 放置后拦不住 | [限流](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/#locality)；2026-12-28 在预发与临时 Worker 实测，见第 14 节 |
 | Durable Object 默认建在首次 `get()` 的附近，建好后不搬 | [数据位置](https://developers.cloudflare.com/durable-objects/reference/data-location/) |
 | 定价页、登录页、注册页现在都是动态页（响应带 nonce）；首页、博客、法律页、指南是预渲染页 | 预发响应头，2026-12-24；定价页另核对了 headbopcreator 与 xuanxue-saas 两个域名 |
 | 定价页、登录页、注册页、忘记密码页都能预渲染成功。定价页成品没有可见金额，只有加载态；登录页却把示例假凭据当真，写死了 Google 按钮和测试用验证组件 | 临时改预渲染范围跑一次 `vite build`，2026-12-24，改动未提交 |
@@ -141,9 +141,9 @@
 
 ### 5. 部署、核对与回滚
 
-**日常发布**：资源解析 → 构建三个 Worker → 数据库迁移 → jobs → 主 Worker → 前置 → 核对。预发保持现有「迁移在构建之前」的顺序。前置的绑定要求目标先存在，且新脚本需要先在主 Worker 就位，所以主 Worker 在前。
+**日常发布**：资源解析 → 构建全部 Worker → 数据库迁移 → jobs → 限流计数 Worker（第 14 节）→ 主 Worker → 前置 → 核对。预发保持现有「迁移在构建之前」的顺序。前置的绑定要求目标先存在，且新脚本需要先在主 Worker 就位，所以主 Worker 在前。
 
-**顺序判定**：发布脚本只读查询每个域名的归属，并逐个探测实际由谁回应，按下表决定。中断后重跑按当时的状态重新判定，不另存进度、不加锁。
+**顺序判定**：发布脚本只读查询每个域名的归属，并逐个探测实际由谁回应，按下表决定。每一行都先部署限流计数 Worker：主 Worker 绑定的 Worker 不存在时 Cloudflare 拒绝部署；目标提交没有它的配置时跳过。中断后重跑按当时的状态重新判定，不另存进度、不加锁。
 
 | 控制面与探测 | 顺序 |
 |---|---|
@@ -184,12 +184,13 @@
 - 读取到空正文、缺字段、类型不对或分页不完整（含后续页缺分页信息、与第一页对不上）时算读取失败，不当成「没有」。Worker 详情里可选的两个地址开关省略时按关闭处理。
 - 部署前增加只读核对：域名只能归本项目的前置或主 Worker，归别的 Worker 或已有普通 DNS 记录时停止。[路由优先于同名的自定义域名](https://developers.cloudflare.com/workers/configuration/routing/routes/)，所以有路由与该域名相交并指向别的 Worker 时也停止，只列出规则并说明原因，不建议删除：它可能属于别的项目。`production-neon.md` 中「存在同名 DNS 记录时绑定失败」的说法只适用于交互部署，要一并改正。
 
-**版本一致**：三个 Worker 用同一个提交构建。`/api/health` 的 `version` 仍为主 Worker 版本，另加 `front: { version, workerVersionId }`，由前置写入的内部头提供；没有经过前置时为 `null`。发布后核对：同一次健康请求里 HTTP 200、数据库可用、两个 `version` 都等于本次提交、两个版本 ID 与 Cloudflare 一致；三个 Worker 各只有一个版本且占 100%；域名归前置；主 Worker 没有自定义域名、同 Zone 路由、workers.dev 与预览地址。
+**版本一致**：全部 Worker 用同一个提交构建。`/api/health` 的 `version` 仍为主 Worker 版本，另加 `front: { version, workerVersionId }`，由前置写入的内部头提供；没有经过前置时为 `null`。发布后核对：同一次健康请求里 HTTP 200、数据库可用、两个 `version` 都等于本次提交、两个版本 ID 与 Cloudflare 一致；jobs、限流计数、主 Worker 与前置各只有一个版本且占 100%；域名归前置；主 Worker 没有自定义域名、同 Zone 路由、workers.dev 与预览地址。
 
 **失败处理**：
 
 | 失败处 | 状态 | 处理 |
 |---|---|---|
+| 限流计数 Worker 部署失败 | 主 Worker 与前置都没动，网站照常 | 修好后重跑 |
 | 主 Worker 部署或健康检查失败（日常） | 前置仍旧，主 Worker 可能已是新版本 | 停止，不部署前置；修好后重跑 |
 | 前置部署失败（日常） | 主 Worker 新，前置可能仍旧 | 修好后重跑；前置证明不了时重跑会先修前置 |
 | 首次切换时前置验证失败 | 主 Worker 未动，域名可能已部分归前置 | 修好后重跑 |
@@ -208,7 +209,7 @@ wrangler 报错或超时不代表没有生效，所以失败后总是停下、�
 - 除了挂在自己名下的记录，再按时间查：自动发布看提交时间起 7 天，手动重发从提交时间查到现在。提交时间取 Git 的提交者时间，不是合并进 main 的时间：保留原提交号、隔了 7 天以上才合并的提交，自动发布的记录会查不到。GitHub 对带条件的查询[最多返回 1000 条](https://docs.github.com/en/rest/actions/workflow-runs)，翻页因此有上界；查不到就拒绝，并提示从 main 补一次预发。
 - 没有目标标题的只有升级前的旧记录，仍按 `head_sha` 认，否则升级后没法退回旧版本。依据是 `workflow_run` 用[默认分支最新提交](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)里的流程文件，手动入口只接受 main。重跑旧运行会沿用旧流程，它调用发布策略脚本时没有写子命令，会停在 CI 核对，不会多出没有标题的成功记录。撤回本次切换后，main 上的流程暂时不带标题，其间的记录同旧记录。以上 2026-12-28 核对。
 
-回滚总是把前置和主 Worker 作为一对回到同一提交。跨越结构变更时，重新部署旧提交的主 Worker 即可取回域名；流水线对没有前置配置的旧提交跳过前置步骤。主 Worker 的 Durable Object 类不变，不碰平台「不能跨类变更回滚」的限制（[官方说明](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)）。
+回滚总是把前置和主 Worker 作为一对回到同一提交。跨越结构变更时，重新部署旧提交的主 Worker 即可取回域名；流水线对没有前置配置的旧提交跳过前置步骤。主 Worker 的 Durable Object 类不变，不碰平台「不能跨类变更回滚」的限制（[官方说明](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)）；限流计数的类因此单独放一个 Worker，退回时留着不动（第 14 节）。
 
 ### 6. 预发隔离与切换
 
@@ -290,7 +291,7 @@ wrangler 报错或超时不代表没有生效，所以失败后总是停下、�
 | 静态与预渲染 | 首页、中英文、博客、中文地址、尾斜杠、`.html`、转义地址、HEAD、304 | 状态、跳转、缓存与安全头同基线；页面无 CSP 违规 |
 | 不存在的脚本 | 两边都没有；仅主 Worker 有 | 404 `no-store`；200 且内容正确 |
 | 客户端 IP | 真实请求，另带伪造的 `cf-connecting-ip`、`x-request-id` | 主 Worker 记录真实 IP；编号为前置新生成 |
-| 限流 | 用 `harden-auth.spec.ts` 的突发用例触发 `RL_AUTH`，再到后台审计对照记录的 IP；另换一个出口 IP 对照 | 超额后能返回 429；审计 IP 是真实出口，不为空、不是 `2a06:98c0:3600::103`；两个 IP 互不影响。另在放置打开前后各从同一出口逐个尝试登录 26 次（上一次返回后再发下一次，同一分钟内）：打开后仍能返回 429，首次拦截不明显晚于打开前。突发用例通过不能代替这一项。打开后拦不住就算不通过，进试点前改用 Durable Object 计数 |
+| 限流 | 用 `harden-auth.spec.ts` 的逐个与并发用例触发登录限流，再到后台审计对照记录的 IP；另换一个出口 IP 对照 | 超额后能返回 429；审计 IP 是真实出口，不为空、不是 `2a06:98c0:3600::103`；两个 IP 互不影响。另在放置打开前后各从同一出口逐个尝试登录 26 次（上一次返回后再发下一次，同一分钟内）：打开后仍从第 11 次起返回 429。并发用例通过不能代替这一项。2026-12-28 第一次验收不通过：打开后 26 次全部放行，已改为 Durable Object 计数（第 14 节），须重测 |
 | 登录 | 注册、邮箱验证码、退出、站外回跳、跨站 POST | 会话正常，多条 Set-Cookie 全部写入浏览器，跨站请求被拒 |
 | 支付 | Stripe、PayPal 测试模式付款、重发回调、错误签名 | 验签、去重正常，错误签名被拒 |
 | 上传与下载 | 小文件与接近现有上限的文件，走全程：申请上传 → 浏览器直传 R2 → `complete` → 下载 302 | 状态变为 `ready`，下载内容哈希一致；文件本体不经过两个 Worker |
@@ -320,6 +321,7 @@ wrangler 报错或超时不代表没有生效，所以失败后总是停下、�
 | CI | `.github/workflows/{ci,deploy-staging,deploy-production,nightly}.yml`、`scripts/ci/{plan,workflows.test}.mjs`、`.gitignore` |
 | 生成与同步 | `scripts/create-project.mjs`、`selfhost-features.mjs`、`template-release.mjs`、`template-sync/{merge,infer}.mjs`、`lib/entry-fixture.mjs`、对应测试与真实副本验收 |
 | 增长接入 | `scripts/growth/{provision,lib/targets,lib/fixture-repo}`、`steps/*`：地址与 `APP_URL` 仍取 web 配置，需用例证明写入 pvuv 后前置构建会带上 |
+| 限流计数（第 14 节） | `apps/web/{wrangler.limiter.jsonc,src/limiter}`、`packages/platform/src/{capabilities.ts,cloudflare/index.ts,cloudflare/rate-limit-counter.ts}`、`scripts/deploy/limiter-binding.mjs`、`harden-auth.spec.ts`，以及上面各行里凡是列举 Worker 或 `RL_*` 绑定的位置 |
 | 后台 Worker | `apps/jobs/wrangler.jsonc` 的预发 `APP_URL` |
 | 文档 | `docs/{01-architecture,02-project-structure,04-auth-and-tenancy,06-ai,07-infrastructure,08-roadmap,analytics,ci,create-project,growth-sources,platform-capabilities,plugins,seo-internal-linking,share-cards,third-party}.md`、`AGENTS.md` 中「两个 Worker」的说法、`apps/web/src/features/seo/README.md` |
 | 运行手册 | `docs/runbooks/{hyperdrive-tunnel,p2-payment-integration,production-neon,sentry,staging-acceptance,launch-gate,growth-provision}.md`；`p2-acceptance-*` 与 `docs/requirements` 是历史记录，只在当前操作说明处改地址 |
@@ -436,7 +438,7 @@ wrangler 报错或超时不代表没有生效，所以失败后总是停下、�
 | 流式对话 | 首字通常变快，之后逐字速度不变 | 开始前的查库变快；每个字都晚同样的一段，不会累加。模型服务在亚洲的，首字多一段路，验收分服务商记录 |
 | 新建的 WebSocket 对话 | 发起与结算变快，每条消息多一段路 | Durable Object 会建在主 Worker 附近，也就是库旁边；对话开始和结算都要多次查库 |
 | 放置前已有的亚洲对话 | **变慢**，每条消息往返最多多约两个 R | 对象建好后不搬家，消息要先到美国再回亚洲。已连上的 WebSocket 是否一直绕行，官方没写，**未核实**，验收单独测。办法：不迁移旧对话，超过 0.5 秒的增加就提示开新对话或另行设计 |
-| 限流 | 额度不变，**是否还拦得住未核实** | 理论上同一 IP 从不同机房进来，以前分开计数，今后合在一起。但衍生站 2026-12 在线上实测，登录处理放到库旁边后，逐个尝试 60 次一次都没拦下；原因未查明，按 7.3 的逐个尝试验收。键按 IP、邮箱、用户、密钥或空间区分，不同访客不会互相挤占；只有取不到 IP 时会落到同一个键，所以验收要求审计 IP 不为空 |
+| 限流 | 额度不变，改为精确计数；登录每次多约 60–80 ms | 原生绑定放置后拦不住（衍生站逐个尝试 60 次、预发 26 次都没拦下），改用 Durable Object，见第 14 节。同一 IP 从不同机房进来，以前分开计数，今后合在一起。键按 IP、邮箱、用户、密钥或空间区分，不同访客不会互相挤占；只有取不到 IP 时会落到同一个键，所以验收要求审计 IP 不为空 |
 | 支付回调 | 不变或变快 | 服务商服务器到公开域名由前置接收，请求体原样转发；处理要多次查库 |
 | 发起付款、验证码校验、Google 换令牌 | 多数变快 | 由主 Worker 从美东发出，通常离服务商更近（推断）；访客 IP 仍取真实值 |
 | 访客国家、入口机房 | 不变 | `request.cf` 仍是访客进入处的信息，不能用来判断执行位置 |
@@ -579,10 +581,60 @@ xuanxue-saas PR #479（2026-12-24 仍未合并）把登录、注册、回调和�
 
 xuanxue-saas 的登录页按域名区分账户站点，采用前须单独核对。
 
+### 14. 限流：每个键一个 Durable Object，放在独立的计数 Worker 里
+
+**问题**：预发 2026-12-28 实测，不放置时逐个登录从第 11、12 次起返回 429；放到 `aws:us-west-2` 后 26 次全部放行。临时 Worker 复现同样结果：放置后同一个键一分钟内逐个 60 次、并发 60 次，原生绑定各只拦下 1 次。官方说明这个绑定的计数[按位置各自进行、有意不精确](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/#accuracy)。放置后同一个人的请求散到多个运行实例，每个实例都没到上限。登录、AI、公开 API、分享卡片与管理员 MCP 都经同一个入口，全部受影响，全部更换，没有留用原生绑定的策略。
+
+**做法**：
+
+- `createCloudflareRateLimiter` 改为按「策略 + 键」取一个 Durable Object（`RateLimitCounter`），调用 `hit(限额, 周期)`。业务代码、`RateLimiter` 契约、键的规范化与摘要都不变；限额与周期不变，和自托管共用 `defaultRateLimitPolicies`。自托管不变。
+- 固定窗口，从窗口内第一次请求起算，与自托管一致。Durable Object 单线程处理，一个键一个实例，所以逐个与并发都精确。
+- 计数写进存储再放行。[官方说明](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)：对象闲置约 10 秒就可能休眠，内存清空，只记在内存里 60 秒窗口会提前清零。写入没有落盘时，平台不会把结果发回调用方。被拒的请求只读内存，不写存储。
+- 窗口结束由定时器清空全部数据，不保留过期内容（登记在 `docs/bulk-jobs.md`）。键里有 IP 时，用名字取对象会让平台[把名字随定时器保存](https://developers.cloudflare.com/durable-objects/api/id/#name)，所以先换成编号再取，平台只看得到摘要；日志只记策略名，不记键与异常正文。
+- 直接换掉原生绑定，不双写、不留开关。`pnpm check` 拒绝任何环境再写 `ratelimits`；插件清单取消 `rate_limit` 绑定类型。
+
+**出错与超时**：3 秒没有结果就返回 503，不放行。平时几十毫秒返回；平台会自己重试没有送达的调用，[最长 10 秒](https://developers.cloudflare.com/durable-objects/best-practices/automatic-retries/)，登录等不了那么久，所以截在 3 秒，也不再叠加自己的重试。绑定缺失同样返回 503，且环境校验会让整站停在启动检查上，不会悄悄失去限流。
+
+**为什么单独一个 Worker**：Cloudflare 拒绝部署或回滚到缺少已有 Durable Object 类的版本（[官方说明](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)）。预发要演练退回 `67cf06b95add4c2c87afb17b90982560ad952317`，衍生正式站也要能退回，而旧提交里没有新类。用临时 Worker 逐个演练的结果：
+
+| 做法 | 结果 |
+|---|---|
+| 类放进主 Worker，再部署旧提交 | 拒绝，错误 10074；`wrangler rollback` 也拒绝，错误 10210 |
+| 主 Worker 原本没有 Durable Object，直接加类而不写迁移 | 拒绝，错误 10064 |
+| **类放进独立 Worker，主 Worker 用 `script_name` 绑定（采用）** | 旧 → 新 → 旧 → 重新部署计数 Worker → 新，全部成功；主 Worker 原有对象的数据与计数都还在 |
+| 主 Worker 绑定的计数 Worker 不存在 | 拒绝，错误 10061，所以计数 Worker 总是最先部署 |
+
+其他备选：放进 jobs，jobs 自己就退不回去；放进前置，前置绑主 Worker、主 Worker 又绑前置，首次部署互相等；借用智能体对话已有的类，插件可以停用，职责也混在一起；改用新的 `exports` 声明式配置，不能与旧提交里的 `migrations` 混用。
+
+计数 Worker 每个环境一个（`web-limiter-staging`、`web-limiter-production`），互相隔离；没有公开地址、没有密钥、没有其他绑定，不写运行位置，对象由平台建在首次调用它的主 Worker 附近。限额由主 Worker 传入，改限额不用动它。退回没有它的旧提交时，发布脚本不部署也不删除它。它的压缩后体积上限 5 KiB、启动 50 ms。
+
+**实测**（2026-12-28，临时 Worker 放在 `aws:us-west-2`，执行机房 SEA，限额 10 次，从本机请求）：
+
+| 方式 | 结果 |
+|---|---|
+| Durable Object，逐个 60 次，两轮 | 每轮恰好 10 次放行、50 次 429，第一次 429 都在第 11 次 |
+| Durable Object，并发 60 次，两轮 | 每轮恰好 10 次放行；一轮 50 次 429，另一轮 48 次 429、2 次本机连接失败（没有得到响应） |
+| 原生绑定，逐个 60 次与并发 60 次各一轮 | 每轮都只有 1 次 429 |
+| 用完 10 次后闲置 25 秒再请求 | 仍是 429；窗口结束后恢复 200 |
+| 一次判断的耗时，两轮逐个 | 中位数 35 与 30 ms，p95 46 与 49 ms，最大 191 与 236 ms |
+
+登录按 IP 与邮箱各判断一次，所以首字节多约 60–80 ms；对象不在内存里的第一次更慢，约 0.2 秒。
+
+**费用**（按 [2026-12-28 的价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)估算，未计包含额度）：每百万次请求 0.15 美元，每百万行写入 1 美元，每百万 GB-秒 12.50 美元。
+
+- 一个键一个窗口最多写「限额 + 约 3 行」（计数、设置定时器、清空），另有一次定时器调用。
+- 被拒的请求只有一次对象调用、不写存储，约 0.15 美元每百万次，低于主 Worker 请求本身的 0.30 美元。
+- 每次都换新键（大量 IP 或伪造邮箱）：约 4.3 美元每百万个键，是最贵的情况。
+- 一个键被持续请求、对象整月不休眠：时长费最多约 4.05 美元每月；登录键连续一个月用满限额，写入等约 0.56 美元；管理员 MCP 令牌连续一个月用满约 5.3 美元。
+- 费用随攻击流量线性增长，没有放大。平台没有按对象设的费用上限，更大的流量靠 WAF 与账号用量告警挡在前面。
+
+**还没做**：预发上的真实登录复测、退回旧结构再切回的演练，要合并发布后才能做，列入任务 6.3 与 6.4。写入行数是按代码与价格说明推算，没有用账单核对。
+
 ## Risks / Trade-offs
 
 - [前置成为全部请求的必经点] → 代码只有一条分流规则，无密钥无数据库；大小与启动有上限；回滚已演练才算验收。
 - [线上请求头与本地模拟不同] → 客户端 IP、支付、流式、WebSocket 全部在预发实测，不以本地结果放行。
+- [限流计数服务出问题时登录、对话与公开 API 返回 503] → 不放行是既定取舍；静态页不受影响；每键一个对象，一个键过载不影响别人；3 秒截止，日志 `rate_limit.unavailable` 可查。
 - [前置与主 Worker 版本错开] → 静态文件双向可取；健康接口与控制面同时核对。
 - [主 Worker 误开公开地址或误抢域名] → 合并前查配置，发布后查实际状态。
 - [定价页金额不再随 HTML 返回] → 加载态替代，真实金额到了再显示；搜索影响见第 13 节，由主人在试点前确认。

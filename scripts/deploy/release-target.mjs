@@ -11,6 +11,9 @@
  * | 其余：有域名停用、证明不了，或部分归前置、部分没有归属 | repair：前置 → 逐域证明 → 主 Worker |
  * | 目标提交没有 wrangler.front.jsonc（旧结构） | legacy：只部署 web，由它取回域名 |
  *
+ * 目标提交有计数 Worker（wrangler.limiter.jsonc）时，每种顺序都先部署它：主 Worker 绑定的 Worker 不存在时 Cloudflare 拒绝部署
+ * （错误码 10061，2026-12-28 实测）。它没有公开入口，也不依赖别的 Worker；退回没有它的旧提交时留在线上不动。
+ *
  * blocked 时不能照 first 走：更新主 Worker 会先关掉它的公开地址，前置接管之前网站没有入口。
  * 旧主 Worker 自己能处理闸门与静态页，新主 Worker 不能直接面对访客，所以前置没有接住全部域名之前不更新主 Worker。
  * 必须在部署前核对归属：wrangler 在流水线里会直接接管归别的 Worker 的域名、覆盖同名 DNS 记录
@@ -21,10 +24,12 @@ import { join } from 'node:path'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { CloudflareApiError } from './cloudflare-api.mjs'
 import { mainBindingProblem } from './front-binding.mjs'
+import { limiterBindingProblem } from './limiter-binding.mjs'
 import { envSection, namingFromWorker } from './resources-lib.mjs'
 
 export const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
 export const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
+export const LIMITER_CONFIG = 'apps/web/wrangler.limiter.jsonc'
 
 /** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/server/front-version.ts 一致。 */
 export const FRONT_COMMIT_HEADER = 'x-front-commit'
@@ -171,11 +176,13 @@ export function describeTarget({ config, root, environment, toolsRoot = root }) 
     vars: section.vars ?? {},
   }
   const front = readFront(root, environment)
-  if (front) return { structure: 'front', main, front, domains: front.domains }
+  const limiter = readLimiter(root, environment)
+  if (front) return { structure: 'front', main, front, limiter, domains: front.domains }
   const naming = namingFromWorker(main.name)
   return {
     structure: 'legacy',
     main,
+    limiter,
     front: {
       name: readFront(toolsRoot, environment)?.name ?? `${naming.prefix}web-front${naming.suffix}`,
     },
@@ -194,7 +201,7 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
   const section = envSection(config, environment)
   const host = new URL(url).hostname
   const target = { ...describeTarget({ config, root, environment, toolsRoot }), host }
-  const { structure, main, front } = target
+  const { structure, main, front, limiter } = target
   if (structure === 'legacy') {
     const routes = effectiveRoutes(config, environment)
     const problems = domainProblems({ routes, host, environment, legacy: true })
@@ -202,26 +209,39 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
     return target
   }
   const binding = mainBindingProblem(front.services, main.name)
+  const counter = limiterBindingProblem(section.durable_objects, limiter?.name)
   const problems = [
     ...topRoutes(config).map((text) => `${MAIN_CONFIG} 顶层 ${text}`),
     ...mainEntries(section, config).map((text) => `${MAIN_CONFIG} env.${environment} ${text}`),
     ...(binding ? [`${FRONT_CONFIG} env.${environment} ${binding}`] : []),
+    ...(counter ? [`${MAIN_CONFIG} env.${environment} ${counter}`] : []),
     ...domainProblems({ routes: front.declared, host, environment }),
   ]
   if (problems.length) throw new ReleaseBlocked(problems)
   return target
 }
 
+/** 读目标提交的一份 Worker 配置；没有这个文件时为 null。 */
+function readConfig(root, file) {
+  const path = join(root, file)
+  if (!existsSync(path)) return null
+  try {
+    return parseJsonc(readFileSync(path, 'utf8'))
+  } catch {
+    throw new ReleaseBlocked(`${file} 不是合法 JSONC`)
+  }
+}
+
+/** 计数 Worker 在该环境的名称；目标提交还没有它时为 null。 */
+export function readLimiter(root, environment) {
+  const config = readConfig(root, LIMITER_CONFIG)
+  return config && { name: envSection(config, environment).name }
+}
+
 /** 前置在该环境的名称、绑定与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为实际生效、未整理的路由条目。 */
 export function readFront(root, environment) {
-  const path = join(root, FRONT_CONFIG)
-  if (!existsSync(path)) return null
-  let config
-  try {
-    config = parseJsonc(readFileSync(path, 'utf8'))
-  } catch {
-    throw new ReleaseBlocked(`${FRONT_CONFIG} 不是合法 JSONC`)
-  }
+  const config = readConfig(root, FRONT_CONFIG)
+  if (!config) return null
   const section = envSection(config, environment)
   const routes = effectiveRoutes(config, environment)
   return {

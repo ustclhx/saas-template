@@ -59,7 +59,7 @@ Cloudflare 上，登录、注册、忘记密码页在构建期生成，由前置
   - 验证码、魔法链接、重置密码等验证值只从数据库签发、读取并原子消费（`verification.storeInDatabase`）。删除插件排除 secondaryStorage 的 `verification:` 键，防止旧缓存验证码绑定到同邮箱重新注册的账号；历史 KV 验证值不再读取，按原 TTL 到期。会话缓存仍保留。
   - Better Auth 1.7.7 的 OTP / 魔法链接单次消费预留使用非 UUID 主键，不能直接写入本项目的 UUID 列。`verificationReservation` 在请求执行前替换内部预留方法：按原始 identifier 获取事务锁，未过期预留只允许一个请求成功，新行用 UUIDv7；过期预留可重新使用。真实未验证邮箱的 OTP / 魔法链接登录保留 Better Auth 的凭据清理行为，不通过预先设置已验证来绕过。
   - 业务 TTL 向上取整为至少 1 秒；CF adapter 按 KV 约束提升至至少 60 秒，Node Valkey 保留秒级 TTL。两端共用 `auth:` 键前缀，Node 环境/用途命名空间由 cache adapter 隔离。
-  - Better Auth 自带的 rateLimit 改用 isolate 内存，不存 KV：每个请求写同一个键会触发 KV「同一键每秒最多写 1 次」的限制，且计数最终一致。认证入口的限流以 `RL_AUTH` 为准（见下文）。
+  - Better Auth 自带的 rateLimit 改用 isolate 内存，不存 KV：每个请求写同一个键会触发 KV「同一键每秒最多写 1 次」的限制，且计数最终一致。认证入口的限流以 `auth` 策略为准（见下文）。
 - **旧标签页换号**（`packages/auth/src/account-user.ts`）：帐户页的写入（资料、语言与时区、发验证邮件、改密码、两步验证、领取注册积分、删号）、删除团队空间，以及帐户页与应用区的全局语言菜单带上页面加载时的用户 id（全局语言菜单经 `features/auth/page-account.ts` 取当前页面的账号）。Better Auth 接口经请求头 `x-saas-account-user`（前端 `accountAuthClient(user.id)`，`account-user-guard.ts` 按数据库会话核对，带标记的请求必须通过实时核对），server function 经入参 `accountUserId`（`assertAccountUser`）；与当前会话用户不一致时返回 409 `ACCOUNT_SWITCHED`，页面提示刷新。各入口在会话缺失或封禁时的状态：Better Auth 接口与全局语言菜单（`saveLanguagePreference` 带 `accountUserId` 时）返回 401 `SESSION_REQUIRED` / 403 `USER_BANNED`，页面按本页渲染时的语言（`usePageLocale`）提示后保持原状态（语言不切换）；经 `withSession` / `withRealSession` / `withWorkspace` / `withEntitlement` 的 server function 区分打开页面（GET）与提交写入（POST）——打开页面时 401/403 照旧转到 `/login`，提交写入（如删号、删团队空间、领取注册积分、账单、退款、通知、对话）时 401 转到本页语言的登录页并在登录后回到本页同一节（`features/auth/session-end.ts`），403 封禁在重定向目标带上 `?error=USER_BANNED`，由客户端按钮留在本页显示封禁提示。公开页的语言切换不带标记，匿名切换照常。`usePageAccount` 每次登记单独撤销：外层布局与子页可同时登记同一账号，子页卸载不影响外层布局；模板的帐户页与应用区布局已登记，自己的页面不在这两处布局内、又显示某个账号的数据时才需要自行登记。帐户页组件不得引入 `authClient`（`account-writes.scan.test.ts` 检查）。
 - **吊销不是即时的**：应用页面按数据库即时判断；KV 副本也按数据库确认，但签名 Cookie 缓存在 `maxAge` 内不读 KV 也不查库，改密码 / 封禁 / 撤销会话后，仍带有效 Cookie 缓存的普通 Better Auth 接口最多还认旧会话约五分钟（退出登录同样如此：退出已清掉浏览器 Cookie；退出前复制出去的完整 Cookie，在缓存有效期内调用默认的 `/api/auth/get-session` 仍可能返回旧会话信息。这是有意保留的：会话缓存就是为了不每次查库，「旧会话被拒」守的是应用页面、server function 与下列写入，它们都立即拒绝）。可接受的场景照常使用；以下**敏感操作不走缓存，直接查库**校验会话与 `user.banned`：
   - 修改资料与偏好（`/update-user`）、修改密码 / 邮箱 / 2FA、删除账号
@@ -95,7 +95,7 @@ Cloudflare 上，登录、注册、忘记密码页在构建期生成，由前置
 
 **结论：改用 PBKDF2。** Better Auth 默认的 scrypt（N=16384、r=16、p=1，workerd 中走 `node:crypto` 原生实现）在本地 workerd 中单次约 36 ms，注册 / 登录约 47–49 ms（p95 超过 50 ms），修改密码要算两次，约 81 ms，超过 design.md 设定的 50 ms 阈值。改为 Web Crypto 的 PBKDF2-HMAC-SHA256（100,000 次迭代，`packages/auth/src/password.ts`）后，注册 / 登录 / 修改密码约 16–21 ms。哈希格式为 `pbkdf2-sha256$<迭代次数>$<salt>$<hash>`，校验时兼容 scrypt 格式的旧哈希。
 
-测量方法：`pnpm --filter @saas/auth probe:cpu`（`packages/auth/probe/`），在 vitest-plugin 的 workerd 中经 `auth.handler` 执行完整流程，每项 20 次（另有 3 次预热），共 3 轮；关闭 Turnstile 与 RL_AUTH。单位 ms，三轮 p50 的范围（p95 的范围）：
+测量方法：`pnpm --filter @saas/auth probe:cpu`（`packages/auth/probe/`），在 vitest-plugin 的 workerd 中经 `auth.handler` 执行完整流程，每项 20 次（另有 3 次预热），共 3 轮；关闭 Turnstile 与限流。单位 ms，三轮 p50 的范围（p95 的范围）：
 
 | 项目 | scrypt | PBKDF2（100k） |
 |---|---|---|
@@ -126,12 +126,13 @@ Cloudflare 上，登录、注册、忘记密码页在构建期生成，由前置
      - 仓库没有按状态码或 error 日志自动告警的规则；运维可在 Workers Logs 或容器日志上按 `event=turnstile.siteverify.misconfigured`（`level=error`）配置告警，按 `turnstile.siteverify.*` 检索不可用记录。自托管服务器需要能访问 `https://challenges.cloudflare.com`。
      - 前端按 code 显示不同提示，并在任何失败后换新令牌，重试一定使用新令牌（超时时旧令牌可能已被核销）。等候名单/订阅（`apps/web/src/features/growth/http.ts`）与 studio 匿名举报（`plugins/studio/src/web/reports-http.ts`）使用同一判定。
      - 出处：[Turnstile 服务端校验](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)（错误码、令牌最长 2048 字符、「Set reasonable timeouts」），2026-12-03 核对。
-  4. `RL_AUTH` 按邮箱（规范化后 SHA-256）限流。
+  4. `auth` 策略按邮箱（规范化后 SHA-256）限流。
   验证码消费（`/email-otp/verify-email`、`/email-otp/reset-password`）与令牌重置密码（`/reset-password`）只检查 IP 与邮箱额度，不要求 Turnstile；`/sign-in/email-otp` 已属于登录入口，保留原 Turnstile 行为。所有入口共用 `auth:ip:<可信 IP>` 与 `auth:email:<规范化邮箱 SHA-256>`，切换端点不会获得新额度。令牌重置请求不含邮箱时仍检查 IP，验证码消费请求的邮箱由端点 schema 强制要求。
   未使用的 `/email-otp/check-verification-otp` 已加入 `disabledPaths`，HTTP 请求直接返回 404，不读取或修改验证码。Better Auth 1.7.7 的三个 OTP 消费入口通过数据库原子消费并重建递增计数，默认每个验证码最多三次有效猜测；独立实例并发错误猜测的 Postgres 集成测试验证累计尝试预算不会被竞争重置，耗尽后正确验证码也失效。该原子预算与平台限流分别负责单个验证码与入口流量。
-  超限返回 429 `RATE_LIMITED`；Node Valkey 不可达返回脱敏 503 `CACHE_UNAVAILABLE`，不放行或退回内存。Turnstile 校验服务不可用时只扣 IP 额度（邮箱额度在其后检查）。关闭 Turnstile 时无需 secret/site key、不校验令牌，但保留 IP/邮箱限流。不通过时接口本身不执行，不会创建用户或发送邮件；服务端直接调用 `auth.api.*` 不经过这些检查。CF 限额在 `wrangler.jsonc` 的 `ratelimits` 中配置（当前每个 key 每 60 秒 10 次）。
-- 本地开发与测试：Turnstile 使用 Cloudflare 官方测试 secret（`1x0000000000000000000000000000000AA` 始终通过、`2x0000000000000000000000000000000AA` 始终失败，见 `apps/web/.dev.vars.example`）。动作名只在用 `1x…AA` 且成功响应不含 `action` 时免核对（见上方防刷第 3 条），官方测试 secret 的响应都不含 `action`，所以动作名写错在本地与 staging 看不出来，由上面的扫描测试守住；集成测试按官方文档的行为模拟 siteverify，不访问外部服务。`CACHE` 与 `RL_AUTH` 由 Miniflare 模拟。
-- 注意 Rate Limiting 绑定的计数是**按 Cloudflare 数据中心分别统计、最终一致**的，不是全局精确计数，只用来防刷和削峰。
+  超限返回 429 `RATE_LIMITED`；限流服务出错或超时（Cloudflare 计数超过 3 秒、Node Valkey 不可达）返回脱敏 503 `CACHE_UNAVAILABLE`，不放行或退回内存。Turnstile 校验服务不可用时只扣 IP 额度（邮箱额度在其后检查）。关闭 Turnstile 时无需 secret/site key、不校验令牌，但保留 IP/邮箱限流。不通过时接口本身不执行，不会创建用户或发送邮件；服务端直接调用 `auth.api.*` 不经过这些检查。两种目标的限额都取自 `packages/platform` 的 `defaultRateLimitPolicies`（`auth` 为每个 key 每 60 秒 10 次）。
+- 本地开发与测试：Turnstile 使用 Cloudflare 官方测试 secret（`1x0000000000000000000000000000000AA` 始终通过、`2x0000000000000000000000000000000AA` 始终失败，见 `apps/web/.dev.vars.example`）。动作名只在用 `1x…AA` 且成功响应不含 `action` 时免核对（见上方防刷第 3 条），官方测试 secret 的响应都不含 `action`，所以动作名写错在本地与 staging 看不出来，由上面的扫描测试守住；集成测试按官方文档的行为模拟 siteverify，不访问外部服务。`CACHE` 与限流的 Durable Object 在本地 workerd 里运行。
+- Cloudflare 上每个「策略 + 键」由一个 Durable Object 精确计数（独立的计数 Worker，`apps/web/wrangler.limiter.jsonc`），窗口从第一次请求起算，到期清空全部数据。
+  不用平台的原生限流绑定：它按运行实例各自计数，主 Worker 放到数据库旁边后请求分散到多个实例，超额也拦不住（2026-12-28 在预发实测）。限流只用来防刷和削峰，额度与积分以 Postgres 事务为准。
 
 ### 邮件
 验证邮件、OTP、重置密码、邀请邮件均只入队 `EMAIL_QUEUE`，由 jobs 按 `EMAIL_TRANSPORT`（log、resend、cloudflare，自托管另有 smtp）异步发送，没有同步直发入口；通道配置见 [基础设施 §4](07-infrastructure.md)。
@@ -182,7 +183,7 @@ MCP 等无会话的调用一律不能以「无会话」绕过（AI 发起的敏�
   存 `verification` 表（identifier `admin-step-up:<sessionId>`，只存加盐 SHA-256），60 秒内不重发；
   邮件模板 `admin-step-up-code`，经 EMAIL_QUEUE 发往数据库中已验证的邮箱。
 - 同一 TOTP 时间窗的验证码在同一账号的所有会话中只接受一次（记录在 `admin_step_up.last_totp_step`）。
-- 限流与锁定：发码与校验经 RL_AUTH 按 IP 与账号限流；连续失败 5 次（5 分钟窗口）锁定该账号的重新验证 15 分钟，
+- 限流与锁定：发码与校验经 `auth` 策略按 IP 与账号限流；连续失败 5 次（5 分钟窗口）锁定该账号的重新验证 15 分钟，
   写审计 `admin.step_up.locked`。成功写审计 `admin.step_up.verified`（方式与来源 IP）。
 - 验证状态：表 `admin_step_up` 按会话一行，有效期自验证起计算、不随使用延长；会话退出、被吊销时级联删除。
   换浏览器（另一个会话）需重新验证。

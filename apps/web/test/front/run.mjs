@@ -99,7 +99,7 @@ const site = await startLocalSite({
   devVars: mergeDevVars(fallbackDevVars() ?? '', devVars),
   mainOnlyFiles: { [mainOnly]: 'export default "main-only"' },
 })
-step('前置与主 Worker 就绪')
+step('计数、主 Worker 与前置就绪')
 const fault = await startFaultSite()
 step('故障用的前置就绪')
 const code = await runTests({
@@ -116,6 +116,6 @@ if (code !== 0)
   console.error(`主 Worker 日志：\n${site.main.log()}\n前置日志：\n${site.front.log()}`)
 await Promise.all([site.stop(), fault.stop()])
 model.stop()
-await assertClosed([site.main, site.front, fault])
+await assertClosed([site.main, site.front, site.limiter, fault])
 step('进程已全部退出，端口已释放')
 process.exit(code)

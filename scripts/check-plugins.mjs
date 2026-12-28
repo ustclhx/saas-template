@@ -49,14 +49,13 @@ function wranglerBindings(env) {
     kv: env.kv_namespaces ?? [],
     queue: env.queues?.producers ?? [],
     r2: env.r2_buckets ?? [],
-    rate_limit: env.ratelimits ?? [],
     service: env.services ?? [],
     workflow: env.workflows ?? [],
   }
   return Object.entries(sections).flatMap(([kind, bindings]) =>
     bindings.map((binding) => ({
       kind,
-      name: kind === 'durable_object' || kind === 'rate_limit' ? binding.name : binding.binding,
+      name: kind === 'durable_object' ? binding.name : binding.binding,
       className: binding.class_name,
     })),
   )

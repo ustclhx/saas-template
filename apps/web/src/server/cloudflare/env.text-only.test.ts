@@ -25,9 +25,7 @@ it('文本项目不需要已从 manifest 移除的媒体 Workflow 绑定', () =>
       HYPERDRIVE: { connectionString: 'postgres://offline' },
       EMAIL_QUEUE: { send: fn },
       CACHE: { get: fn, put: fn, delete: fn },
-      RL_AUTH: { limit: fn },
-      RL_ADMIN_MCP: { limit: fn },
-      RL_AI: { limit: fn },
+      RATE_LIMITER: { idFromName: fn, idFromString: fn, get: fn },
       // 模板启用的 agents 插件声明的 Durable Object 绑定
       AGENT_CONVERSATION: { idFromName: fn, get: fn },
       APP_URL: 'https://text.example',

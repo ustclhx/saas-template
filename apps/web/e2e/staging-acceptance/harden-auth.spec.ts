@@ -10,7 +10,6 @@ import { DUMMY_TURNSTILE_TOKEN, stubTurnstile } from '../turnstile.ts'
 import { HUMAN_LOGIN_TIMEOUT } from './accounts.ts'
 import {
   dedicatedEmail,
-  nextRateLimitWindow,
   requireHeadedForStaging,
   sleep,
   turnstileTest as test,
@@ -26,19 +25,20 @@ import {
 } from './support.ts'
 
 // harden-audit-findings 7.3「并发猜验证码被限流」（specs/user-auth「认证入口防刷」）。
-// 限额取自 apps/web/wrangler.jsonc 的 RL_AUTH（各环境均为 simple limit 10 / period 60）与
-// packages/auth/src/protection.ts：受保护与只限流路径先按 IP、再按邮箱摘要各消耗一次同一 RL_AUTH 额度；
+// 限额取自 @saas/platform 的 auth 策略（每个键 60 秒 10 次，两种目标、各环境相同）与
+// packages/auth/src/protection.ts：受保护与只限流路径先按 IP、再按邮箱摘要各消耗一次同一策略的额度；
+// 计数是全局精确的，本地与 staging 都断言精确次数，超额一个都不能放行；
 // Better Auth emailOTP 未配置 allowedAttempts，默认 3 次错误后该验证码作废。
 // staging 上限流按出口 IP 计：本文件会让当前出口 IP 的认证入口在每个阶段被封锁到当前 60 秒窗口结束，
 // 结束前额外冷却一个窗口；请在其它验收之后单独、最后运行。
 test.describe.configure({ mode: 'serial' })
 
-const RL_AUTH_LIMIT = 10
+const AUTH_LIMIT = 10
 const OTP_ALLOWED_ATTEMPTS = 3
 const BURST = 15
 const TOKEN_BURST = 12
-// staging 的窗口边界未知，固定等待超过一个 period。
-const STAGING_COOLDOWN = 65_000
+// 窗口从第一次请求起算 60 秒；等得比它久，之前的请求就都不算了。
+const COOLDOWN = 65_000
 
 const email = dedicatedEmail('harden-otp')
 const password = `Harden-${randomBytes(12).toString('hex')}`
@@ -125,10 +125,7 @@ function tally(attempts: Attempt[]) {
   return counts
 }
 
-async function cooldown() {
-  if (local) await nextRateLimitWindow()
-  else await sleep(STAGING_COOLDOWN)
-}
+const cooldown = () => sleep(COOLDOWN)
 
 async function preparePage(page: Page, ip: string) {
   if (local) {
@@ -296,7 +293,7 @@ for (const kind of ['sign-in', 'verify-email', 'reset-password'] as const) {
     requireHeadedForStaging()
     const spec = KINDS[kind]
     const before = await userState()
-    // 新窗口开始后再发信与爆破，本地才能断言精确计数。
+    // 新窗口开始后再发信与爆破，才能断言精确计数。
     await cooldown()
     const sendIp = nextIp()
     await preparePage(page, sendIp)
@@ -312,10 +309,10 @@ for (const kind of ['sign-in', 'verify-email', 'reset-password'] as const) {
       'No wrong code may succeed',
     ).toEqual([])
     expect(afterBurst?.attempts ?? 0).toBeLessThanOrEqual(OTP_ALLOWED_ATTEMPTS)
+    // 发信已占用本窗口 1 次额度（本地换了 IP，只占邮箱的；staging 同一出口 IP，两样都占）：精确剩 9 次进入校验。
+    expect(processed).toHaveLength(AUTH_LIMIT - 1)
+    expect(limited).toHaveLength(BURST - (AUTH_LIMIT - 1))
     if (local) {
-      // 发信已占用该邮箱本窗口 1 次额度：精确剩 9 次进入校验，其余 6 次在邮箱维度返回 429。
-      expect(processed).toHaveLength(RL_AUTH_LIMIT - 1)
-      expect(limited).toHaveLength(BURST - (RL_AUTH_LIMIT - 1))
       for (const result of processed)
         expect(['400:INVALID_OTP', '403:TOO_MANY_ATTEMPTS']).toContain(
           `${result.status}:${result.code}`,
@@ -324,14 +321,9 @@ for (const kind of ['sign-in', 'verify-email', 'reset-password'] as const) {
       expect(
         processed.filter((result) => result.code === 'TOO_MANY_ATTEMPTS').length,
       ).toBeLessThanOrEqual(1)
-    } else {
-      expect(limited.length, 'Burst beyond RL_AUTH must be rate limited').toBeGreaterThanOrEqual(1)
-      // Cloudflare Rate Limiting 按数据中心最终一致；超出精确值时记为软失败供人工复核。
-      expect.soft(processed.length).toBeLessThanOrEqual(RL_AUTH_LIMIT)
-      if (kind === 'sign-in') {
-        for (const result of processed) expect(result.code).toBe('TURNSTILE_FAILED')
-        expect(afterBurst?.attempts, 'Turnstile 拒绝的请求不消耗验证码尝试').toBe(0)
-      }
+    } else if (kind === 'sign-in') {
+      for (const result of processed) expect(result.code).toBe('TURNSTILE_FAILED')
+      expect(afterBurst?.attempts, 'Turnstile 拒绝的请求不消耗验证码尝试').toBe(0)
     }
 
     // 等到新窗口，逐次补足错误尝试直到锁定，再用正确验证码确认已失效。
@@ -366,7 +358,7 @@ for (const kind of ['sign-in', 'verify-email', 'reset-password'] as const) {
     await evidence(`harden-auth-otp-${kind}`, {
       outcome: 'passed',
       endpoint: spec.path,
-      rateLimit: { limit: RL_AUTH_LIMIT, periodSeconds: 60 },
+      rateLimit: { limit: AUTH_LIMIT, periodSeconds: 60 },
       allowedAttempts: OTP_ALLOWED_ATTEMPTS,
       burst: {
         requests: BURST,
@@ -386,45 +378,48 @@ for (const kind of ['sign-in', 'verify-email', 'reset-password'] as const) {
   })
 }
 
-test('令牌重置密码并发：/reset-password 按 IP 超额返回 429', async () => {
-  requireEnv(['STAGING_URL'])
-  await cooldown()
-  const context = await playwrightRequest.newContext({
-    baseURL: origin(),
-    extraHTTPHeaders: local ? { 'cf-connecting-ip': nextIp() } : {},
-  })
-  try {
-    const results = await Promise.all(
-      Array.from({ length: TOKEN_BURST }, () =>
-        post(context, '/reset-password', {
-          token: randomBytes(16).toString('hex'),
-          newPassword: `Changed-${randomBytes(12).toString('hex')}`,
-        }),
-      ),
-    )
-    const limited = results.filter((result) => result.status === 429)
-    const processed = results.filter((result) => result.status !== 429)
-    expect(results.filter((result) => result.status === 200)).toEqual([])
-    for (const result of processed)
-      expect(`${result.status}:${result.code}`).toBe('400:INVALID_TOKEN')
-    if (local) {
-      // 请求体不含邮箱，只有 IP 维度：精确 10 次进入校验，2 次 429。
-      expect(processed).toHaveLength(RL_AUTH_LIMIT)
-      expect(limited).toHaveLength(TOKEN_BURST - RL_AUTH_LIMIT)
-    } else {
-      expect(limited.length).toBeGreaterThanOrEqual(1)
-      expect.soft(processed.length).toBeLessThanOrEqual(RL_AUTH_LIMIT)
-    }
-    await evidence('harden-auth-reset-token', {
-      outcome: 'passed',
-      requests: TOKEN_BURST,
-      rateLimited: limited.length,
-      processed: processed.length,
-      responses: tally(results),
+for (const mode of ['逐个', '并发'] as const) {
+  test(`令牌重置密码${mode}：/reset-password 按 IP 精确放行 ${AUTH_LIMIT} 次，其余返回 429`, async () => {
+    requireEnv(['STAGING_URL'])
+    await cooldown()
+    const context = await playwrightRequest.newContext({
+      baseURL: origin(),
+      extraHTTPHeaders: local ? { 'cf-connecting-ip': nextIp() } : {},
     })
-  } finally {
-    await context.dispose()
-  }
+    const attempt = () =>
+      post(context, '/reset-password', {
+        token: randomBytes(16).toString('hex'),
+        newPassword: `Changed-${randomBytes(12).toString('hex')}`,
+      })
+    try {
+      const results: Attempt[] = []
+      if (mode === '并发')
+        results.push(...(await Promise.all(Array.from({ length: TOKEN_BURST }, attempt))))
+      else for (let i = 0; i < TOKEN_BURST; i++) results.push(await attempt())
+      const limited = results.filter((result) => result.status === 429)
+      const processed = results.filter((result) => result.status !== 429)
+      for (const result of processed)
+        expect(`${result.status}:${result.code}`).toBe('400:INVALID_TOKEN')
+      // 请求体不含邮箱，只有 IP 维度。
+      expect(processed).toHaveLength(AUTH_LIMIT)
+      expect(limited).toHaveLength(TOKEN_BURST - AUTH_LIMIT)
+      // 逐个发时前 10 次放行，从第 11 次起拦住
+      if (mode === '逐个') expect(results.slice(AUTH_LIMIT)).toEqual(limited)
+      await evidence(`harden-auth-reset-token-${mode === '并发' ? 'burst' : 'sequential'}`, {
+        outcome: 'passed',
+        requests: TOKEN_BURST,
+        rateLimited: limited.length,
+        processed: processed.length,
+        responses: tally(results),
+      })
+    } finally {
+      await context.dispose()
+    }
+  })
+}
+
+test.afterAll(async () => {
   // 留出一个窗口，避免同一出口 IP 紧接着运行的其它验收被 429。
+  test.setTimeout(COOLDOWN * 2)
   await cooldown()
 })

@@ -190,7 +190,8 @@ jobs:
         run: >-
           node "$RELEASE_TOOLS/../deploy/verify-activation.mjs"
           --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson"
-          --front "$RUNNER_TEMP/wrangler-front.ndjson" --health "$STAGING_URL/api/health"
+          --front "$RUNNER_TEMP/wrangler-front.ndjson" --limiter "$RUNNER_TEMP/wrangler-limiter.ndjson"
+          --health "$STAGING_URL/api/health"
           --sha "$DEPLOY_SHA" --web-config apps/web/dist/server/wrangler.json --root "$GITHUB_WORKSPACE"
 
       # P0 门禁：sitemap / canonical / 分析脚本不得指向他站（docs/analytics.md）

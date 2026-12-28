@@ -167,12 +167,6 @@ export function checkSecurityHeaders(
   return result
 }
 
-/** 本地 Miniflare 的 RL_AUTH 按墙钟对齐 60 秒窗口；等到新窗口开始，便于断言精确次数。 */
-export async function nextRateLimitWindow(marginMs = 1_000) {
-  const period = 60_000
-  await sleep(period - (Date.now() % period) + marginMs)
-}
-
 /**
  * support.ts 的 readEvidence 只读当天目录；删号后的 cron 检查可能隔天重跑，
  * 这里按同一证据根目录在所有日期目录中查找同一 runId 的记录，取最新一份。

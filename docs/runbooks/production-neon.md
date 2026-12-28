@@ -341,7 +341,7 @@ GRANT SELECT, INSERT ON job_engine.queue, job_engine.message, job_engine.dead_le
 
 上线前逐项核对：
 
-- 两个 DLQ 已创建，jobs consumer 与 producer 指向各自环境；生产三个 Worker（前置、主 Worker、jobs）的日志开启且采样率为 1。
+- 两个 DLQ 已创建，jobs consumer 与 producer 指向各自环境；生产各 Worker（前置、主 Worker、计数、jobs）的日志开启且采样率为 1。
 - app 可以幂等写入死信表，死信记录包含原 ID、原队列、尝试次数、原因、时间，运营渠道收到测试告警。
 - production environment 允许 main 手动入口与 v* tag，保留审批；Sentry DSN 两端绑定、GitHub 上传配置及真实事件均已验收。
 - 新迁移已由协调者生成、审阅 squawk 结果并判断 rollback-safe；两环境迁移入口的锁超时验证通过。
@@ -389,8 +389,7 @@ GRANT pg_read_all_data TO readonly;
 | R2 `FILES` | `saas-files-production` + CORS（origin 为本项目生产 `APP_URL`，PUT/GET/HEAD，同 `scripts/deploy/files-cors.json`） | 用户文件；与备份桶 `saas-production-backups` 分开 |
 | Queues | `saas-email-production` / `saas-events-production` | 消费者参数同 `wrangler.jsonc` 顶层 |
 | Workflow | `saas-ai-media-production`（随 jobs 部署创建） | web 经 `script_name: saas-jobs-production` 调用 |
-| 限流 namespace | 为本项目环境分配三个独立整数 | 与其他环境、本地不共享计数 |
-| Worker | `saas-web-front-production` / `saas-web-production` / `saas-jobs-production`（首次发布创建） | 自定义域名绑在前置（`saas-web-front-production`）；主 Worker 与 jobs 没有公开地址 |
+| Worker | `saas-web-front-production` / `saas-web-production` / `saas-web-limiter-production`（限流计数）/ `saas-jobs-production`（首次发布创建） | 自定义域名绑在前置（`saas-web-front-production`）；主 Worker、计数 Worker 与 jobs 没有公开地址 |
 
 vars：`SENTRY_ENVIRONMENT=production`、`APP_URL`（本项目生产 HTTPS URL），按已确认的支付模式配置 `PAYMENT_MODE`（未接入 live 前关闭生产支付），jobs 的 `CRON_PROFILE` 按本项目调度需求选择。资源创建后把 ID 写入主 Worker 与 jobs 两份 `wrangler.jsonc` 的 `env.production`（前置不绑这些资源），构建后以 dry-run 与绑定名一致性检查验证。
 

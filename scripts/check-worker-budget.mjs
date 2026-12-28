@@ -1,4 +1,4 @@
-// Worker 服务端预算（docs/ci.md §3）：web、front、jobs 三个 Worker 的生产构建产物 gzip 体积与本机启动耗时上限。
+// Worker 服务端预算（docs/ci.md §3）：web、front、limiter、jobs 四个 Worker 的生产构建产物 gzip 体积与本机启动耗时上限。
 // 先用 `pnpm build` 的产物 `wrangler deploy --dry-run --outfile` 打出与上传内容相同的包（不从源码重新打包），
 // 再用官方的 `wrangler check startup --worker` 在本机 workerd 里执行入口模块的顶层代码并记录 CPU 剖析；
 // 体积与启动耗时按 wrangler 的同一算法从包与剖析文件算出。
@@ -18,7 +18,7 @@ export const PLATFORM_SIZE_KIB = 64 * 1024
 export const PLATFORM_STARTUP_MS = 1000
 
 /**
- * 各 Worker 的构建产物：web 用 Vite 生成的部署配置、front（前置）用 scripts/build-front.ts 写出的部署配置（都已打包，no_bundle）；jobs 用 `wrangler deploy --outdir dist`
+ * 各 Worker 的构建产物：web 用 Vite 生成的部署配置、front（前置）用 scripts/build-front.ts 写出的部署配置，limiter（限流计数）同样由 Vite 生成（都已打包，no_bundle）；jobs 用 `wrangler deploy --outdir dist`
  * 打好的 dist/index.js 加 --no-bundle，不从源码重新打包（构建缓存命中的干净工作区没有插件生成文件，重新打包会失败）。
  * outDir 是产物目录，其中的 JS 与同名 .map 用于按来源包汇总（上传包里不带 source map）。
  */
@@ -38,6 +38,12 @@ export const WORKERS = {
       outDir: 'dist/front',
     },
   }),
+  limiter: {
+    dir: 'apps/web',
+    config: 'dist/limiter/wrangler.json',
+    script: null,
+    outDir: 'dist/limiter',
+  },
   jobs: { dir: 'apps/jobs', config: null, script: 'dist/index.js', outDir: 'dist' },
 }
 

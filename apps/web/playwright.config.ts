@@ -52,7 +52,7 @@ export default defineConfig({
     '**/pvuv.spec.ts',
     '**/touch-pages.spec.ts',
   ],
-  // 认证入口按 IP 限流（RL_AUTH 每分钟 10 次），串行执行避免并发请求触发 429
+  // 认证入口按 IP 限流（每分钟 10 次），串行执行避免并发请求触发 429
   workers: 1,
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),

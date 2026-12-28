@@ -190,7 +190,7 @@ describe('Studio 举报', () => {
     expect(await readWork(work)).toMatchObject({ reportCount: 1 })
   })
 
-  it('原生限流拒绝时返回 429 且不写入举报', async () => {
+  it('限流拒绝时返回 429 且不写入举报', async () => {
     const work = await workFixture()
     const response = await postReport(work, { limit: async () => ({ success: false }) })
 

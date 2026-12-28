@@ -9,7 +9,6 @@ import {
   createCloudflareKv,
   createCloudflareQueue,
   createCloudflareQueueBatch,
-  createCloudflareRateLimiter,
   createCloudflareRequestMetadata,
   createCloudflareScheduler,
   createCloudflareWorkflow,
@@ -340,16 +339,7 @@ describe('Cloudflare capability adapters', () => {
     }
   })
 
-  it('routes policy bindings and lifecycle calls through the current request context', async () => {
-    const limit = vi.fn(async () => ({ success: false }))
-    const limiter = createCloudflareRateLimiter({ RL_AI: { limit } })
-    expect(await limiter.limit('ai', 'workspace:one')).toEqual({ success: false })
-    expect(limit).toHaveBeenCalledWith({ key: 'workspace:one' })
-    expect(() => limiter.limit('auth', 'ip')).toThrow(expect.objectContaining({ status: 503 }))
-    const shareLimit = vi.fn(async () => ({ success: true }))
-    const shareLimiter = createCloudflareRateLimiter({ RL_SHARE_CARD: { limit: shareLimit } })
-    expect(await shareLimiter.limit('shareCard', 'share:ip')).toEqual({ success: true })
-    expect(shareLimit).toHaveBeenCalledWith({ key: 'share:ip' })
+  it('routes lifecycle calls through the current request context', async () => {
     const waitUntil = vi.fn()
     const promise = Promise.resolve()
     createCloudflareBackgroundTasks({ waitUntil }).waitUntil(promise)

@@ -52,7 +52,7 @@ async function time(fn: () => Promise<unknown>, rounds = ROUNDS) {
   return stats(samples)
 }
 
-/** 注册、登录（成功 / 密码错误）、修改密码；关闭 Turnstile 与 RL_AUTH，只测流程本身 */
+/** 注册、登录（成功 / 密码错误）、修改密码；关闭 Turnstile 与限流，只测流程本身 */
 async function measureFlows(setupFn: typeof setup, label: string) {
   const s = setupFn({ config: { auth: { turnstile: false } }, rateLimiter: undefined })
   const fresh = () => users.email(label)

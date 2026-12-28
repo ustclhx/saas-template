@@ -8,16 +8,14 @@ import { isMain } from '../lib/is-main.mjs'
  * add-cloud-production-neon 2.1：web / jobs 的 env.production 与 env.staging（不带预发时为顶层）绑定名集合一致，
  * production 不含任何 staging 资源 ID 或名称，且不设 PAYMENT_MODE（Q9 前关闭支付）、AI_FAULT_INJECTION（生产禁止）
  * 与 UI_PREVIEW（组件预览页 /dev/ui 只在开发与 staging 开放，openspec add-ui-design-system D6）；
- * web 在开发、staging、production 都声明 RL_SHARE_CARD，且各限流 namespace_id 互不相同。
+ * 不用原生限流绑定（ratelimits）：主 Worker 放置后拦不住，限流一律经计数 Worker（绑定由 check-front-worker.mjs 核对）。
  */
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 /** 各 Cron 档位独有的触发器；档位与 triggers 不一致时 Worker 运行期会拒绝触发。 */
 const CRON_PROFILE_TRIGGERS = { reduced: '*/30 * * * *', default: '*/5 * * * *' }
 const FORBIDDEN_PRODUCTION_VARS = ['PAYMENT_MODE', 'AI_FAULT_INJECTION', 'UI_PREVIEW']
-/** ratelimits 不从顶层继承：这些绑定在开发、staging 与 production 都必须各自声明（add-og-images 5.2）。 */
-const REQUIRED_RATE_LIMITS = { web: ['RL_SHARE_CARD'] }
 /**
- * version_metadata 同样不继承：web 的每个环境都要声明 CF_VERSION_METADATA，健康接口才回报 Worker 版本，
+ * version_metadata 不从顶层继承：web 的每个环境都要声明 CF_VERSION_METADATA，健康接口才回报 Worker 版本，
  * 发布后核对（scripts/deploy/verify-activation.mjs）才能比对。逐环境核对，不靠 staging 与 production 互比。
  */
 const REQUIRED_VERSION_METADATA = { web: 'CF_VERSION_METADATA' }
@@ -142,7 +140,7 @@ export function bindingNames(env = {}) {
     ...(env.workflows ?? []).map((item) => `workflow:${item.binding}`),
     ...(env.queues?.producers ?? []).map((item) => `queue-producer:${item.binding}`),
     ...(env.queues?.consumers ?? []).map((_item, index) => `queue-consumer:${index}`),
-    ...(env.ratelimits ?? []).map((item) => `ratelimit:${item.name}`),
+    ...(env.durable_objects?.bindings ?? []).map((item) => `durable-object:${item.name}`),
   ]
   return names.sort()
 }
@@ -178,30 +176,21 @@ export function checkEnvs(app, config) {
   for (const key of FORBIDDEN_PRODUCTION_VARS)
     if (production.vars && key in production.vars)
       problems.push(`${app}: production must not set ${key}`)
-  // 限流命名空间按账号计数：任意两个环境共用 namespace_id 会让计数串到一起。
   const environments = [
     ['top-level', config],
     ...(staging ? [['staging', staging]] : []),
     ['production', production],
   ]
-  const namespaces = new Map()
   for (const [environment, env] of environments) {
     const versionBinding = REQUIRED_VERSION_METADATA[app]
     if (versionBinding && env.version_metadata?.binding !== versionBinding)
       problems.push(
         `${app}: ${environment} must declare "version_metadata": { "binding": "${versionBinding}" }`,
       )
-    const names = new Set((env.ratelimits ?? []).map((item) => item.name))
-    for (const name of REQUIRED_RATE_LIMITS[app] ?? [])
-      if (!names.has(name)) problems.push(`${app}: ${environment} is missing ratelimit ${name}`)
-    for (const item of env.ratelimits ?? []) {
-      const owner = namespaces.get(item.namespace_id)
-      if (owner)
-        problems.push(
-          `${app}: ratelimit namespace_id ${item.namespace_id} is shared by ${owner} and ${environment} ${item.name}`,
-        )
-      else namespaces.set(item.namespace_id, `${environment} ${item.name}`)
-    }
+    if ('ratelimits' in env)
+      problems.push(
+        `${app}: ${environment} must not declare ratelimits (it stops limiting once the Worker is placed); use rateLimiter from @saas/platform, which counts in apps/web/wrangler.limiter.jsonc`,
+      )
   }
   // 成本基线（docs/runbooks/production-neon.md §4）：五分钟心跳会让 Neon 常驻，恢复默认档须显式声明。
   if (app === 'jobs') {

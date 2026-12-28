@@ -363,9 +363,9 @@ export const projectShareCardFonts: readonly ProjectShareCardFont[] = [
 
 ## 9. 防滥用
 
-- **限流** `RL_SHARE_CARD`：按来源 IP，每分钟 30 次。只在卡片缓存未命中（需要调用 `resolve`）、打开分享页、
+- **限流**（`shareCard` 策略）：按来源 IP，每分钟 30 次。只在卡片缓存未命中（需要调用 `resolve`）、打开分享页、
   调用 `shareCardMeta` 与 `/dev/ui` 预览图时消耗配额；超出返回 429 与 `Retry-After: 60`。
-  Cloudflare 原生限流绑定在线上目前不生效（已知问题），下面两道兜底始终有效。
+  限流服务出错时返回 503。下面两道兜底与它无关，始终有效。
 - **令牌格式**：不符合类型 `tokenPattern`（或超过 256 个字符）的请求直接 404，不读 KV、不调用 `resolve`。
 - **渲染并发上限**：同一实例同时最多渲染 2 张，超出返回 503 与 `Retry-After: 5`。
 - **没有渲染超时**：单张渲染在实测中为几十到一百多毫秒，由平台的 CPU 时间限制兜底；版式不要放入无上限的文本，用截断控制长度。
@@ -384,8 +384,6 @@ export const projectShareCardFonts: readonly ProjectShareCardFont[] = [
   平台现在只限制未压缩体积 64 MiB、不再限制压缩后体积（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)，2026-12-18 核对）；
   模板在合并前用 `pnpm check:worker-budget` 按 `scripts/worker-budget.json` 检查 gzip 体积与启动耗时（[CI 规范](ci.md) §3），
   新增大字体或换渲染器后先跑一次。
-- **`RL_SHARE_CARD` 限流绑定**：在 `apps/web/wrangler.jsonc` 顶层、`env.staging` 与 `env.production` 各声明一次，
-  `namespace_id` 在同一账号内不得与其他限流绑定重复；`pnpm check`（`check-wrangler-envs`）会检查。
 - **静态资源直出**：`/fonts/share-card/*` 登记在 `apps/web/src/server/static-files.ts`，由静态层直接返回，[`apps/web/public/_headers`](../apps/web/public/_headers) 为该路径配置一年缓存与 `noindex`。
 - **R2**：使用现有 `FILES` 桶的 `share-cards/` 前缀，不设生命周期自动过期。
 - 运行时没有数据库迁移；回滚只需回退代码，`share-cards/` 下的对象可保留或手动删除。
@@ -424,7 +422,7 @@ pnpm --filter @saas/web exec vitest run --project unit src/features/share-cards 
 pnpm --filter @saas/storage test
 pnpm --filter @saas/web test:e2e share-cards.spec.ts
 pnpm --filter @saas/web build        # 含首页包检查：首页服务端与客户端闭包中不得出现渲染器、satori、resvg 与字体
-pnpm check:worker-budget             # 先 pnpm build；web、front 与 jobs 的 gzip 体积、本机启动耗时与上限
+pnpm check:worker-budget             # 先 pnpm build；web、front、limiter 与 jobs 的 gzip 体积、本机启动耗时与上限
 ```
 
 `pnpm --filter @saas/storage test` 的对象存储集成用例使用本地 R2 / KV 模拟，不需要外部凭据；

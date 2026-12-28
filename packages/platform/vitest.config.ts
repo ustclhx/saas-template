@@ -25,7 +25,10 @@ export default defineConfig({
             wrangler: { configPath: './test/wrangler.jsonc' },
           }),
         ],
-        test: { name: 'cloudflare', include: ['test/cloudflare.test.ts'] },
+        test: {
+          name: 'cloudflare',
+          include: ['test/cloudflare.test.ts', 'test/rate-limit.test.ts'],
+        },
       },
     ],
   },

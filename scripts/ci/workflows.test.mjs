@@ -315,7 +315,7 @@ const RELEASES = {
 const releaseCommands = ({ env, url }) => ({
   'Check domains and Worker placement': `node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" check --env ${env} --url "$${url}" --root "$GITHUB_WORKSPACE"`,
   'Deploy built web and front': `node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" deploy --env ${env} --url "$${url}" --sha "$DEPLOY_SHA" --output-dir "$RUNNER_TEMP" --root "$GITHUB_WORKSPACE"`,
-  'Verify active Worker versions': `node "$RELEASE_TOOLS/../deploy/verify-activation.mjs" --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson" --front "$RUNNER_TEMP/wrangler-front.ndjson" --health "$${url}/api/health" --sha "$DEPLOY_SHA" --web-config apps/web/dist/server/wrangler.json --root "$GITHUB_WORKSPACE"`,
+  'Verify active Worker versions': `node "$RELEASE_TOOLS/../deploy/verify-activation.mjs" --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson" --front "$RUNNER_TEMP/wrangler-front.ndjson" --limiter "$RUNNER_TEMP/wrangler-limiter.ndjson" --health "$${url}/api/health" --sha "$DEPLOY_SHA" --web-config apps/web/dist/server/wrangler.json --root "$GITHUB_WORKSPACE"`,
 })
 
 function releaseProblems(name, doc) {

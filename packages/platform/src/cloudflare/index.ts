@@ -8,14 +8,17 @@ import {
   retryTransient,
 } from '@saas/shared'
 import { log } from '@saas/shared/log'
-import type {
-  BackgroundTasks,
-  ConfigScalar,
-  DatabaseAccess,
-  KeyValueStore,
-  PlatformEnv,
-  RateLimiter,
+import {
+  type BackgroundTasks,
+  type ConfigScalar,
+  type DatabaseAccess,
+  defaultRateLimitPolicies,
+  type KeyValueStore,
+  type PlatformEnv,
+  type RateLimiter,
+  type RateLimitPolicies,
 } from '../index.ts'
+import type { RateLimitCounter } from './rate-limit-counter.ts'
 
 export * from './queue.ts'
 export * from './request-metadata.ts'
@@ -126,28 +129,53 @@ export function createCloudflareKv(
   }
 }
 
-export function createCloudflareRateLimiter(bindings: {
-  RL_AUTH?: RateLimit
-  RL_AI?: RateLimit
-  RL_API?: RateLimit
-  RL_SHARE_CARD?: RateLimit
-  RL_ADMIN_MCP?: RateLimit
-}): RateLimiter {
-  const policies = {
-    auth: bindings.RL_AUTH,
-    ai: bindings.RL_AI,
-    api: bindings.RL_API,
-    shareCard: bindings.RL_SHARE_CARD,
-    'admin-mcp': bindings.RL_ADMIN_MCP,
-  }
+/**
+ * 一次限流判断最多等多久，超时按不可用返回 503，不放行。平时几十毫秒内返回（design §14 的实测）；
+ * 运行时会自己重试没有送达的调用，最长 10 秒（https://developers.cloudflare.com/durable-objects/best-practices/automatic-retries/ ，
+ * 2026-12-28 核对），登录等不了那么久，也因此不再叠加自己的重试。
+ */
+export const RATE_LIMIT_TIMEOUT_MS = 3_000
+
+/**
+ * 限流：每个「策略 + 键」对应计数 Worker 里的一个 Durable Object（rate-limit-counter.ts），全局精确计数。
+ * 不用原生 Rate Limiting 绑定：它按运行实例各自计数，主 Worker 放到数据库旁边后请求分散到多个实例，超额也拦不住
+ * （https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/#accuracy ，2026-12-28 核对并实测）。
+ */
+export function createCloudflareRateLimiter(
+  counters: DurableObjectNamespace<RateLimitCounter> | undefined,
+  options: { policies?: Partial<RateLimitPolicies>; timeoutMs?: number } = {},
+): RateLimiter {
+  const policies = { ...defaultRateLimitPolicies, ...options.policies }
   return {
-    limit(policy, key) {
-      const binding = policies[policy]
-      if (!binding)
+    async limit(policy, key) {
+      if (!counters)
         throw new AppError('CAPABILITY_UNAVAILABLE', `${policy} rate limit is unavailable`, {
           status: 503,
         })
-      return binding.limit({ key })
+      const { limit, periodSeconds } = policies[policy]
+      let timer: ReturnType<typeof setTimeout> | null = null
+      try {
+        // 键里有 IP：直接按名字取会让平台把名字随定时器保存，换成编号后平台只看得到摘要
+        // （https://developers.cloudflare.com/durable-objects/api/id/#name ，2026-12-28 核对）
+        const id = counters.idFromString(counters.idFromName(`${policy}:${key}`).toString())
+        const success = await Promise.race([
+          counters.get(id).hit(limit, periodSeconds * 1_000),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error('timeout')),
+              options.timeoutMs ?? RATE_LIMIT_TIMEOUT_MS,
+            )
+          }),
+        ])
+        return { success }
+      } catch (error) {
+        // 不记键与异常正文
+        const { overloaded = false, message } = error as { overloaded?: boolean; message?: string }
+        log.warn('rate_limit.unavailable', { policy, overloaded, timeout: message === 'timeout' })
+        throw new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })
+      } finally {
+        clearTimeout(timer)
+      }
     },
   }
 }

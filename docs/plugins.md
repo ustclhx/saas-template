@@ -28,7 +28,7 @@ plugins/<id>/
 | `routes` | `dir` 指定文件路由目录。`mount: ''` 挂到根，非空前缀省略首尾斜杠。例如挂到根时，`routes/app/$slug/example.tsx` 使用 `/app/$slug/example`。 |
 | `entries` | 按扩展点填写 `web`、`worker`、`jobs`、`webNode`、`jobsNode` 的文件路径。 |
 | `signInReturnPaths` | 登录后可以回到的公开页地址前缀，例如 `['/gallery/']`。不带语言前缀，已启用语言自动处理。访客在插件的公开页点了要登录的操作、登录后应回到原页时声明；`/app/` 下的页面本来就能回到，不用写。以 `/` 开头并以 `/` 结尾，不含通配和参数，须对应本插件 `routes` 里的页面，顶层地址不能与核心相同（如 `/api/`、`/admin/`、`/login/`，不分大小写）；与其他插件共用目录时，只声明本插件独占的范围，例如 `/resources/guides/`，不能写成盖住其他启用插件页面的 `/resources/`。写错时生成与 `pnpm check` 报错并说明怎么改。生成器只把启用插件的前缀写进 `plugins.sign-in*.gen.ts`，停用后产物里没有这段地址。 |
-| `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`rate_limit`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
+| `bindings` | 用 `web`、`jobs` 分别声明绑定。`kind` 支持 `ai`、`durable_object`、`hyperdrive`、`kv`、`queue`、`r2`、`service`、`workflow`。每项填写 `name` 和 `kind`，Durable Object 与 Workflow 还要填导出的 `className`。可降级的绑定可设 `optional: true`。 |
 | `secrets` | 声明所需的密钥名称。实际值按环境配置。 |
 | `messages` | 文案目录，例如 `messages`。目录内使用 `<locale>/<feature>.json`。 |
 | `adminMessages` | 后台文案目录，取值固定为 `'messages-admin'`（清单校验，其他值报错；有该目录却没声明时 `pnpm check` 报错）。目录内固定 `en/`、`zh/` 两种语言，与站点开放的语言无关。插件后台页面（`routes/admin/**` 及其引用的模块）从 `@web/paraglide-admin/messages.js` 导入，不用站点文案；`adminNav`、`adminSections`、`adminPending` 的 `label` 写不带参数的后台文案键（字符串，类型检查核对键存在且无参数），由服务端按后台语言取字；`web.ts` 会进公开页的脚本，不导入后台文案（`check-admin-copy` 报错）。 |
@@ -94,7 +94,7 @@ Cloudflare 使用声明了 `cloudflare` 的插件。`pnpm build:node` 只打包�
 
 Studio 用 `signInReturnPaths` 声明画廊 `/gallery/`，做同款与举报登录后回到原来的作品。它的 Web 入口通过 `sitemaps` 将 `/sitemap-gallery.xml` 加入 `robots.txt`，通过 `adminMcpTools` 提供 `studio.works.list` 与 `studio.works.moderate`。Cloudflare 与 Node 共用作品和审核业务逻辑，分别接入各自的公开媒体请求链。[插件清单](../plugins/studio/plugin.ts) · [Web 入口](../plugins/studio/src/web/web.ts)
 
-`admin-mcp` 使用 `packages/db` 的 `admin_api_token` 表，启用时应用数据库迁移。Cloudflare web 各环境需配置 `RL_ADMIN_MCP` 限流绑定，默认每分钟 120 次，额度按各环境的绑定配置。Node 用 `plugins['admin-mcp'].rateLimitPerMinute` 调整额度。令牌有效期上限由 `plugins['admin-mcp'].maxTokenDays` 设置，默认 365 天。停用并重新部署后，管理页和 MCP 端点返回 404。[插件清单](../plugins/admin-mcp/plugin.ts)
+`admin-mcp` 使用 `packages/db` 的 `admin_api_token` 表，启用时应用数据库迁移。每个令牌默认每分钟 120 次，两种部署目标都用 `plugins['admin-mcp'].rateLimitPerMinute` 调整。令牌有效期上限由 `plugins['admin-mcp'].maxTokenDays` 设置，默认 365 天。停用并重新部署后，管理页和 MCP 端点返回 404。[插件清单](../plugins/admin-mcp/plugin.ts)
 
 新增或改动 MCP 工具能力时，同一 PR 更新工具的英文 `description`、`params` 中每个输入参数的说明，以及[管理员 MCP 工具表](./admin-mcp.md#工具与权限)中的工具名、scope 和参数。无参数的工具声明 `params: {}`。
 

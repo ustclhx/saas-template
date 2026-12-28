@@ -1,20 +1,12 @@
 import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { Redis } from 'ioredis'
-import type { KeyValueStore, RateLimiter, RateLimitPolicy } from '../index.ts'
-
-export type NodeRateLimitPolicies = Readonly<
-  Record<RateLimitPolicy, { readonly limit: number; readonly periodSeconds: number }>
->
-
-/** 与默认 Wrangler 各策略保持一致；入口可显式传入经校验的配置，未传的策略取默认值。 */
-export const defaultNodeRateLimitPolicies: NodeRateLimitPolicies = {
-  auth: { limit: 10, periodSeconds: 60 },
-  ai: { limit: 20, periodSeconds: 60 },
-  api: { limit: 60, periodSeconds: 60 },
-  shareCard: { limit: 30, periodSeconds: 60 },
-  'admin-mcp': { limit: 120, periodSeconds: 60 },
-}
+import {
+  defaultRateLimitPolicies,
+  type KeyValueStore,
+  type RateLimiter,
+  type RateLimitPolicies,
+} from '../index.ts'
 
 const fixedWindow = `
 local count = redis.call('INCR', KEYS[1])
@@ -25,14 +17,14 @@ return count <= tonumber(ARGV[2]) and 1 or 0
 export interface NodeCacheOptions {
   readonly url: string
   readonly namespace: string
-  readonly policies?: Partial<NodeRateLimitPolicies>
+  readonly policies?: Partial<RateLimitPolicies>
   readonly timeoutMs?: number
 }
 
 /** 进程拥有此连接；web/jobs 必须使用相同 namespace，并在排空后台任务后 close。 */
 export async function createNodeCache(options: NodeCacheOptions) {
   // 新增策略时旧的显式配置仍可用，缺省项回落到默认限额。
-  const policies: NodeRateLimitPolicies = { ...defaultNodeRateLimitPolicies, ...options.policies }
+  const policies: RateLimitPolicies = { ...defaultRateLimitPolicies, ...options.policies }
   if (!options.namespace.trim()) throw new Error('Cache namespace must not be empty')
   for (const { limit, periodSeconds } of Object.values(policies)) {
     if (

@@ -18,9 +18,8 @@ import {
 
 // 认证入口防刷（tasks.md 2.5，specs/user-auth「认证入口防刷」）：
 // Turnstile 用 Cloudflare 官方测试 secret（siteverify 由 mockTurnstile 按其文档行为模拟），
-// RL_AUTH 默认为 Miniflare 模拟的 Rate Limiting 绑定（test/wrangler.jsonc：每个 key 每 60 秒 5 次）。
-// 该绑定的窗口按墙钟整分钟对齐，测试跨过边界时计数会被清零；因此断言精确放行次数的限流测试
-// 注入与时间无关的 countingRateLimiter（同样每个 key 5 次），真实绑定只做与窗口无关的接线检查。
+// 限流默认用真实的计数对象（helpers.ts 的 setup：每个 key 每 60 秒 5 次）；要发很多请求的用例注入与时间无关的
+// countingRateLimiter（同样每个 key 5 次），真实计数只核对接线，精确性由 @saas/platform 的用例覆盖。
 
 const users = testUsers('protection')
 let siteverify: ReturnType<typeof mockTurnstile>
@@ -414,7 +413,7 @@ describe('Turnstile 校验服务不可用', () => {
   })
 })
 
-describe('RL_AUTH 限流', () => {
+describe('认证入口限流', () => {
   it('同一邮箱连续发送验证码超过限额后返回 429，且不再发送邮件', async () => {
     const s = setup({ rateLimiter: countingRateLimiter() })
     const address = users.email('otp-flood')
@@ -505,12 +504,11 @@ describe('RL_AUTH 限流', () => {
     expect(anonymous.status).toBe(403)
   })
 
-  it('Miniflare 的 RL_AUTH 绑定接入后同样拦截超限请求（与窗口边界无关）', async () => {
+  it('接上真实计数后同样从第 6 次起拦住', async () => {
     const s = setup()
     const address = users.email('binding')
     const statuses: number[] = []
-    // 每个 key 每窗口 5 次，11 个请求最多跨过一次窗口边界、至多放行 10 次，必然出现 429
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < 7; i++) {
       const res = await s.post(
         '/email-otp/send-verification-otp',
         { email: address, type: 'sign-in' },
@@ -518,9 +516,8 @@ describe('RL_AUTH 限流', () => {
       )
       statuses.push(res.status)
     }
-    expect(statuses).toContain(429)
-    expect(statuses.every((status) => status === 200 || status === 429)).toBe(true)
-    expect(s.sent).toHaveLength(statuses.filter((status) => status === 200).length)
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 429, 429])
+    expect(s.sent).toHaveLength(5)
   })
 })
 

@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // 计数 Worker：登录、AI、公开 API 等全部限流的精确计数，每个「策略 + 键」一个 Durable Object
+  // （packages/platform/src/cloudflare/rate-limit-counter.ts）。主 Worker 经 RATE_LIMITER 绑定调用，本身没有公开入口。
+  // 单独一个 Worker，是为了主 Worker 能退回旧提交：类放进主 Worker 后，没有它的旧提交会被 Cloudflare 拒绝部署。
+  // 发布时先于主 Worker 部署；退回没有本文件的旧提交时留着不动。不写 placement：对象自动建在调用它的主 Worker 附近。
+  "name": "web-limiter",
+  "main": "./src/limiter/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  // 从顶层继承到各环境；只能追加，已发布的 tag 不能修改或删除
+  "migrations": [{ "tag": "rate-limit-v1", "new_sqlite_classes": ["RateLimitCounter"] }],
+  "env": {
+    "staging": {
+      "name": "web-limiter-staging"
+    },
+    "production": {
+      "name": "web-limiter-production",
+      "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } }
+    }
+  }
+}

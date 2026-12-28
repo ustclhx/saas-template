@@ -16,7 +16,6 @@ export const PLUGIN_BINDING_KINDS = [
   'kv',
   'queue',
   'r2',
-  'rate_limit',
   'service',
   'workflow',
 ] as const
@@ -302,7 +301,6 @@ export const PLUGIN_BINDING_METHODS: Record<PluginBindingKind, readonly string[]
   kv: ['get', 'put', 'delete'],
   queue: ['send'],
   r2: ['get', 'put', 'delete'],
-  rate_limit: ['limit'],
   service: ['fetch'],
   workflow: ['create', 'get'],
 }

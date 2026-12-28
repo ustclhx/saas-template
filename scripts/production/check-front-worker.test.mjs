@@ -20,14 +20,27 @@ const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const VERSION = { binding: 'CF_VERSION_METADATA' }
 const EAST = { region: 'aws:us-east-1' }
 
-/** 完整合规的三份配置；`change` 改出一处违规 */
+/** 完整合规的四份配置；`change` 改出一处违规 */
 function problems(change = () => {}) {
+  const counter = (suffix) => ({
+    durable_objects: {
+      bindings: [
+        {
+          name: 'RATE_LIMITER',
+          class_name: 'RateLimitCounter',
+          script_name: `acme-web-limiter${suffix}`,
+        },
+      ],
+    },
+  })
   const mainEnv = (suffix, placement) => ({
     name: `acme-web${suffix}`,
     workers_dev: false,
     preview_urls: false,
     placement,
+    ...counter(suffix),
   })
+  const limiterEnv = (suffix) => ({ name: `acme-web-limiter${suffix}` })
   const frontEnv = (suffix) => ({
     name: `acme-web-front${suffix}`,
     services: [{ binding: 'MAIN', service: `acme-web${suffix}` }],
@@ -36,6 +49,7 @@ function problems(change = () => {}) {
   const configs = {
     main: {
       name: 'acme-web',
+      ...counter(''),
       env: {
         staging: mainEnv('-staging', { mode: 'off' }),
         production: mainEnv('-production', EAST),
@@ -52,6 +66,13 @@ function problems(change = () => {}) {
           secrets: { required: ['CRAWLER_TOKEN'] },
         },
       },
+    },
+    limiter: {
+      ...limiterEnv(''),
+      workers_dev: false,
+      preview_urls: false,
+      migrations: [{ tag: 'rate-limit-v1', new_sqlite_classes: ['RateLimitCounter'] }],
+      env: { staging: limiterEnv('-staging'), production: limiterEnv('-production') },
     },
     jobs: { name: 'acme-jobs', env: { production: { name: 'acme-jobs-production' } } },
   }
@@ -276,7 +297,10 @@ const CASES = [
   ],
   [
     '前置多一个环境',
-    ({ main }) => delete main.env.staging,
+    ({ main, limiter }) => {
+      delete main.env.staging
+      delete limiter.env.staging
+    },
     /wrangler\.front\.jsonc env\.staging 在 .* 没有对应的环境/,
   ],
   [
@@ -290,6 +314,49 @@ const CASES = [
     '前置漏写名称',
     ({ front }) => delete front.env.production.name,
     /front\.jsonc env\.production 没有写 name/,
+  ],
+  [
+    '没有计数 Worker',
+    (configs) => {
+      configs.limiter = null
+    },
+    /找不到 apps\/web\/wrangler\.limiter\.jsonc/,
+  ],
+  [
+    '预发主 Worker 用了生产的计数',
+    ({ main }) => {
+      main.env.staging.durable_objects.bindings[0].script_name = 'acme-web-limiter-production'
+    },
+    /wrangler\.jsonc env\.staging 的 durable_objects.*"script_name": "acme-web-limiter-staging"/,
+  ],
+  [
+    '计数类放进主 Worker 自己（漏写 script_name）',
+    ({ main }) => delete main.env.production.durable_objects.bindings[0].script_name,
+    /env\.production 的 durable_objects\.bindings 应恰好有一条/,
+  ],
+  [
+    '主 Worker 漏了计数绑定',
+    ({ main }) => delete main.durable_objects,
+    /wrangler\.jsonc 顶层 的 durable_objects\.bindings 应恰好有一条/,
+  ],
+  [
+    '计数 Worker 开了公开地址',
+    ({ limiter }) => {
+      limiter.env.production.workers_dev = true
+    },
+    /limiter\.jsonc env\.production 要写明 "workers_dev": false/,
+  ],
+  [
+    '计数 Worker 写了运行位置',
+    ({ limiter }) => {
+      limiter.env.production.placement = EAST
+    },
+    /limiter\.jsonc env\.production 不能写 placement/,
+  ],
+  [
+    '计数 Worker 少一个环境',
+    ({ limiter }) => delete limiter.env.staging,
+    /env\.staging 没有对应的计数 Worker/,
   ],
 ]
 
@@ -322,7 +389,7 @@ test('报出：没有前置；此时写了运行位置另报一条', () => {
   assert.match(missing(EAST).join('\n'), /env\.production 写了 placement 却没有前置/)
 })
 
-test('仓库自己的三份配置通过', () => {
+test('仓库自己的配置通过', () => {
   assert.deepEqual(frontWorkerProblems(repoRoot), [])
 })
 

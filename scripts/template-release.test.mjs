@@ -992,6 +992,323 @@ test('draft reports binding changes in the front Worker configuration', (t) => {
 for (const path of [
   'apps/web/wrangler.jsonc',
   'apps/web/wrangler.front.jsonc',
+  'apps/web/wrangler.limiter.jsonc',
+  'apps/jobs/wrangler.jsonc',
+])
+  test(`draft reports a binding removed from one environment only: ${path}`, (t) => {
+    const { cwd } = repo(t)
+    const config = (production) =>
+      `{ // "binding": "COMMENTED"\n"name":"x","env":{"staging":{"services":[{"binding":"MAIN","service":"s"}]},"production":${JSON.stringify(production)}}}\n`
+    put(cwd, path, config({ services: [{ binding: 'MAIN', service: 'p' }] }))
+    commit(cwd)
+    tag(cwd, 'template-v0.3.0')
+    put(cwd, path, config({}))
+    commit(cwd)
+    const output = succeeds(cli(cwd, 'draft', '--version', '0.4.0'))
+    assert.match(output, /env\.production MAIN/)
+    assert.doesNotMatch(output, /env\.staging MAIN|COMMENTED/)
+  })
+
+for (const [label, bindings] of [
+  ['Durable Object', { durable_objects: { bindings: [{ name: 'NEW_ONE', class_name: 'C' }] } }],
+  ['native rate limiting (old versions)', { ratelimits: [{ name: 'NEW_ONE' }] }],
+])
+  test(`draft reports ${label} binding names without treating resource names as bindings`, (t) => {
+    const { cwd } = repo(t)
+    const config = { name: 'renamed-resource', ...bindings }
+    put(cwd, 'apps/web/wrangler.jsonc', `${JSON.stringify(config)}\n`)
+    commit(cwd)
+    const output = succeeds(cli(cwd, 'draft', '--version', '0.3.0'))
+    assert.match(output, /NEW_ONE/)
+    assert.doesNotMatch(output, /renamed-resource/)
+  })
+
+for (const [previous, version, breaking, subject] of [
+  ['0.2.0', '0.2.1', true, 'fix: manual upgrade'],
+  ['1.2.0', '1.3.0', true, 'fix: manual upgrade'],
+  ['1.2.0', '1.2.1', false, 'feat: new capability'],
+]) {
+  test(`check rejects insufficient version level ${previous} to ${version}`, (t) => {
+    const { cwd } = repo(t, { version: previous })
+    releaseDoc(cwd, { version, previous, breaking })
+    commit(cwd, subject)
+    fails(cli(cwd, 'check', '--version', version))
+  })
+}
+
+test('check detects a newly required secret even when breaking is false', (t) => {
+  const { cwd } = repo(t)
+  put(cwd, 'apps/web/.dev.vars.example', 'EXISTING_SECRET=\nNEW_REQUIRED_SECRET=\n')
+  releaseDoc(cwd)
+  commit(cwd)
+  fails(cli(cwd, 'check', '--version', '0.2.1'))
+})
+
+test('lint-migrations rejects unannotated contraction and accepts an annotation', (t) => {
+  const { cwd } = repo(t)
+  git(cwd, 'checkout', '-b', 'feature')
+  setMigrations(cwd, { '0001_contract': 'ALTER TABLE fixture DROP COLUMN old;' })
+  commit(cwd)
+  fails(cli(cwd, 'lint-migrations', '--base', 'main'))
+  put(
+    cwd,
+    `${migrationDir}/0001_contract.sql`,
+    '-- template-contract: 已部署 0.2.0，旧字段已停用\nALTER TABLE fixture DROP COLUMN old;',
+  )
+  commit(cwd)
+  succeeds(cli(cwd, 'lint-migrations', '--base', 'main'))
+})
+
+test('lint-migrations does not retroactively lint unchanged historical SQL', (t) => {
+  const { cwd } = repo(t, { migrations: { '0000_legacy': 'ALTER TABLE fixture DROP COLUMN old;' } })
+  git(cwd, 'checkout', '-b', 'feature')
+  commit(cwd)
+  succeeds(cli(cwd, 'lint-migrations', '--base', 'main'))
+})
+
+test('lint-migrations rejects changes to already published migrations', (t) => {
+  const { cwd } = repo(t, { migrations: { '0000_legacy': 'CREATE TABLE fixture (id integer);' } })
+  git(cwd, 'checkout', '-b', 'feature')
+  put(cwd, `${migrationDir}/0000_legacy.sql`, 'CREATE TABLE fixture (id bigint);')
+  commit(cwd)
+  fails(cli(cwd, 'lint-migrations', '--base', 'main'))
+})
+
+test('lint-migrations skips modifications to existing unpublished migrations', (t) => {
+  const { cwd } = repo(t, {
+    version: null,
+    migrations: { '0000_unpublished': 'CREATE TABLE fixture (id integer);' },
+  })
+  git(cwd, 'checkout', '-b', 'feature')
+  put(cwd, `${migrationDir}/0000_unpublished.sql`, 'ALTER TABLE fixture DROP COLUMN old;')
+  commit(cwd)
+  succeeds(cli(cwd, 'lint-migrations', '--base', 'main'))
+})
+
+test('each ADD COLUMN clause classifies its own NOT NULL default requirement', () => {
+  const [statement] = classifyStatements(
+    "ALTER TABLE fixture ADD COLUMN optional text DEFAULT 'ok', ADD COLUMN required text NOT NULL;",
+  )
+  assert.equal(statement.category, '收缩')
+})
+
+test('SQL comments and string values do not invent contraction statements', () => {
+  const statements = classifyStatements(
+    "-- DROP TABLE ignored;\nCREATE TABLE fixture (note text DEFAULT 'DROP COLUMN ignored;');\n/* ALTER TABLE fixture DROP COLUMN ignored; */\nINSERT INTO fixture (note) VALUES ('RENAME;');",
+  )
+  assert.deepEqual(
+    statements.map((statement) => statement.category),
+    ['扩展', '数据迁移'],
+  )
+})
+
+for (const [name, unsafe] of [
+  ['personal email', '联系 person@example.com'],
+  ['secret value', 'STRIPE_SECRET_KEY=fixture-only-value'],
+  ['production resource ID', '生产资源 0123456789abcdef0123456789abcdef'],
+]) {
+  test(`check rejects upgrade text containing ${name}`, (t) => {
+    const { cwd } = repo(t)
+    releaseDoc(cwd, { sections: { 已知问题: unsafe } })
+    commit(cwd)
+    fails(cli(cwd, 'check', '--version', '0.2.1'))
+  })
+}
+
+test('valid prerelease and build tags use SemVer precedence while invalid tags are ignored', (t) => {
+  const { cwd } = repo(t, { version: null })
+  for (const version of ['1.0.0-rc.2', '1.0.0-rc.10', '1.0.0+build.7', '1.0.0-01', '01.0.0']) {
+    tag(cwd, `template-v${version}`)
+  }
+  assert.deepEqual(
+    listReleases(cwd).map((release) => release.version),
+    ['1.0.0-rc.2', '1.0.0-rc.10', '1.0.0+build.7'],
+  )
+})
+
+for (const [name, mutate] of [
+  [
+    'duplicate frontmatter field',
+    (text) => text.replace('breaking: false', 'breaking: false\nbreaking: false'),
+  ],
+  [
+    'sections in the wrong order',
+    (text) =>
+      text
+        .replace('## 验证', '## TEMP')
+        .replace('## 回滚', '## 验证')
+        .replace('## TEMP', '## 回滚'),
+  ],
+  [
+    'unknown condition key',
+    (text) =>
+      text.replace(
+        '## 必须执行的动作\n\n无',
+        '## 必须执行的动作\n\n1. 配置绑定（适用：unknown=true）',
+      ),
+  ],
+  [
+    'nonconsecutive actions',
+    (text) => text.replace('## 必须执行的动作\n\n无', '## 必须执行的动作\n\n2. 执行验证'),
+  ],
+]) {
+  test(`check rejects ${name}`, (t) => {
+    const { cwd } = repo(t)
+    releaseDoc(cwd, {}, mutate(upgrade()))
+    commit(cwd)
+    fails(cli(cwd, 'check', '--version', '0.2.1'))
+  })
+}
+
+test('check rejects tagged frontmatter that disagrees with the tag version', (t) => {
+  const { cwd } = repo(t)
+  releaseDoc(cwd, {}, upgrade().replace('version: 0.2.1', 'version: 0.2.2'))
+  commit(cwd)
+  tag(cwd, 'template-v0.2.1')
+  fails(cli(cwd, 'check', '--version', '0.2.1'))
+})
+
+test('check rejects duplicate migration fields', (t) => {
+  const { cwd } = repo(t)
+  setMigrations(cwd, { '0001_expand': 'CREATE TABLE fixture (id integer);' })
+  releaseDoc(cwd, {
+    sections: { 数据库变更: migration().replace('- 类别：扩展', '- 类别：扩展\n- 类别：扩展') },
+  })
+  commit(cwd)
+  fails(cli(cwd, 'check', '--version', '0.2.1'))
+})
+
+test('check requires breaking true for valid manual upgrade actions', (t) => {
+  const { cwd } = repo(t)
+  releaseDoc(cwd, { sections: { 必须执行的动作: '1. 调整自有代码（适用：target=selfhost）' } })
+  commit(cwd)
+  fails(cli(cwd, 'check', '--version', '0.2.1'))
+})
+
+test('check rejects a requiresDeployed release from an unrelated branch', (t) => {
+  const { cwd, base } = repo(t)
+  git(cwd, 'checkout', '-b', 'side', base)
+  commit(cwd)
+  tag(cwd, 'template-v0.2.1')
+  git(cwd, 'checkout', 'main')
+  setMigrations(cwd, {
+    '0001_contract':
+      '-- template-contract: 已部署 0.2.1，旧字段已停用\nALTER TABLE fixture DROP COLUMN old;',
+  })
+  releaseDoc(cwd, {
+    version: '0.3.0',
+    breaking: true,
+    requiresDeployed: '0.2.1',
+    sections: { 数据库变更: migration('0001_contract', '收缩') },
+  })
+  commit(cwd)
+  fails(cli(cwd, 'check', '--version', '0.3.0'))
+})
+
+test('check rejects a contract migration without its statement annotation', (t) => {
+  const { cwd } = repo(t)
+  setMigrations(cwd, { '0001_contract': 'ALTER TABLE fixture DROP COLUMN old;' })
+  releaseDoc(cwd, {
+    version: '0.3.0',
+    breaking: true,
+    requiresDeployed: '0.2.0',
+    sections: { 数据库变更: migration('0001_contract', '收缩') },
+  })
+  commit(cwd)
+  fails(cli(cwd, 'check', '--version', '0.3.0'))
+})
+
+for (const [previous, version, breaking, subject] of [
+  ['0.2.0', '0.3.0', false, 'fix: small repair'],
+  ['0.2.0', '0.3.1', true, 'fix: manual upgrade'],
+  ['1.2.0', '2.0.0', false, 'fix: small repair'],
+  ['1.2.0', '1.3.1', false, 'feat: new capability'],
+  ['1.2.0', '2.1.0', true, 'fix: manual upgrade'],
+]) {
+  test(`check rejects an invalid ${breaking ? 'breaking' : 'compatible'} bump ${previous} to ${version}`, (t) => {
+    const { cwd } = repo(t, { version: previous })
+    releaseDoc(cwd, { version, previous, breaking })
+    commit(cwd, subject)
+    fails(cli(cwd, 'check', '--version', version))
+  })
+}
+
+test('check requires a version index entry even when prose mentions the version', (t) => {
+  const { cwd } = repo(t)
+  releaseDoc(cwd)
+  put(cwd, 'docs/upgrades/README.md', '# 升级说明\n\n计划发布 0.2.1。\n')
+  commit(cwd)
+  fails(cli(cwd, 'check', '--version', '0.2.1'))
+})
+
+test('check validates edits and deletion of an already released upgrade document', (t) => {
+  const { cwd } = repo(t)
+  releaseDoc(cwd)
+  commit(cwd)
+  tag(cwd, 'template-v0.2.1')
+  releaseDoc(cwd, {}, upgrade().replace('version: 0.2.1', 'version: 0.2.2'))
+  fails(cli(cwd, 'check', '--version', '0.2.1'))
+  rmSync(path.join(cwd, 'docs/upgrades/0.2.1.md'))
+  fails(cli(cwd, 'check', '--version', '0.2.1'))
+})
+
+test('check accepts a separate upgrade link column in the version index', (t) => {
+  const { cwd } = repo(t)
+  releaseDoc(cwd)
+  put(cwd, 'docs/upgrades/README.md', '| 0.2.1 | 2026-10-26 | PATCH | 否 | [说明](0.2.1.md) |\n')
+  commit(cwd)
+  succeeds(cli(cwd, 'check', '--version', '0.2.1'))
+})
+
+test('new defaulted configuration and optional environment keys remain compatible', (t) => {
+  const { cwd } = repo(t)
+  put(
+    cwd,
+    'template.config.ts',
+    'export const templateConfig = {\n  billing: false,\n  newFeature: false,\n}\n',
+  )
+  put(
+    cwd,
+    'packages/config/src/template.ts',
+    'export interface TemplateConfig {\n  readonly newFeature: boolean\n}\n',
+  )
+  put(
+    cwd,
+    'packages/config/src/env.ts',
+    'export const envSchema = {\n  EXISTING_KEY: "optional",\n  OPTIONAL_KEY: z.string()\n    .optional(),\n}\n',
+  )
+  releaseDoc(cwd)
+  commit(cwd, 'feat: add optional capability')
+  succeeds(cli(cwd, 'check', '--version', '0.2.1'))
+})
+
+test('migration headings contain only the migration tag', () => {
+  const parsed = parseUpgradeDoc(
+    upgrade({
+      sections: {
+        数据库变更: migration().replace('### 0001_expand', '### 0001_expand extra heading text'),
+      },
+    }),
+  )
+  assert.ok(parsed.errors.some((error) => error.includes('migration heading')))
+})
+
+test('draft reports binding changes in the front Worker configuration', (t) => {
+  const { cwd } = repo(t)
+  put(
+    cwd,
+    'apps/web/wrangler.front.jsonc',
+    '{"name":"fixture-front","services":[{"binding":"MAIN","service":"fixture-web"}]}\n',
+  )
+  commit(cwd)
+  const output = succeeds(cli(cwd, 'draft', '--version', '0.3.0'))
+  assert.match(output, /apps\/web\/wrangler\.front\.jsonc.*\n?.*MAIN/)
+})
+
+for (const path of [
+  'apps/web/wrangler.jsonc',
+  'apps/web/wrangler.front.jsonc',
+  'apps/web/wrangler.limiter.jsonc',
   'apps/jobs/wrangler.jsonc',
 ])
   test(`draft reports a binding removed from one environment only: ${path}`, (t) => {

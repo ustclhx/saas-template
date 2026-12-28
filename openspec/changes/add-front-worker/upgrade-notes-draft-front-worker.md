@@ -13,9 +13,9 @@ breaking: true
 
 ## 概要
 
-MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，目的是让离服务器远的访客打开得更快。自托管仍是一个程序，不用切换；定价页的变化见下文。
+MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（另加一个只管计数的小 Worker，见「登录等限流改为精确计数」），目的是让离服务器远的访客打开得更快。自托管仍是一个程序，不用切换；定价页的变化见下文。
 
-每个网站单独安排，执行前先列清单取得同意。「必须执行的动作」第 2–7、12–14 条只改代码和配置，不影响线上；第 1、8、9、11 条会动线上设置；第 10 条才切换，等其余各条都做完再做。
+每个网站单独安排，执行前先列清单取得同意。「必须执行的动作」第 2–7、12–16 条只改代码和配置，不影响线上；第 1、8、9、11 条会动线上设置；第 10 条才切换，等其余各条都做完再做。
 
 - **前置 Worker**：很小，留在访客附近，是唯一对外的入口。首页、博客、法律页、定价页和登录、注册、忘记密码页等提前生成的页面由它直接返回，不用等主程序启动。
 - **主 Worker**：原来的整个程序，不再有公开地址，固定运行在数据库旁边。登录、工作台、账单这类要连续查好几次数据库的操作，不再每查一次就跨一次洋。
@@ -57,6 +57,13 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 - 第 3、4 条的 `apps/web/src/server/project-gate.ts` 已取消，规则改写在 `apps/web/src/front/project.ts`。`staticFirst` 一并取消。
 - 仍然有效的：第 1、5、6 条；第 3 条读预渲染页改用 `staticAsset`；第 4 条删掉 `_redirects`，只是规则改放到新文件。
 
+## 登录等限流改为精确计数
+
+- 发生了什么：登录、对话、公开接口、分享卡片和管理员 MCP 的次数限制，以前用 Cloudflare 自带的限流。它在每个运行实例上各记各的，主 Worker 固定到数据库旁边以后，同一个人一分钟内连续试 26 次登录，一次都没有被拦下。
+- 现在：每个访客的次数由一个专门的小程序统一记，到上限就拦，不多放一次。限额和以前一样（登录每分钟 10 次、对话 20 次、公开接口 60 次、分享卡片 30 次、管理员 MCP 每个令牌 120 次）。记次数的服务出错或 3 秒没有回应时，这次请求返回「暂时不可用」，不会放行。
+- 对你的影响：账号里每个环境多一个 Worker，名字形如 `<项目>-web-limiter-production`，由发布流程自动创建，没有公开地址，也没有密钥。登录每次多等约 0.06–0.08 秒，隔一阵没人用后的第一次约多 0.2 秒。费用按次数计：正常访问量基本在 Workers 付费套餐的包含额度内；有人用大量不同的 IP 或邮箱来刷，约每一百万个 4.3 美元；同一个 IP 或邮箱反复刷，每一百万次约 0.15 美元。自托管不变。
+- 要你做什么：见「必须执行的动作」第 15、16 条。
+
 ## 必须执行的动作
 
 1. 先准备好退路：确认线上正在运行的提交，已经把公开域名写在 `apps/web/wrangler.jsonc` 对应环境的 `routes` 里。域名是在控制台手工绑定、配置里没有的，先按旧结构补上并正常发布一次。网站还只靠 `workers.dev` 地址访问的也一样，否则切换时发布会停下。记下这个提交的完整编号、`v*` 标签和它成功的发布记录，带预发的项目预发和正式各记一份；没有这样一个版本，切换后就退不回去。（适用：target=cloudflare）
@@ -80,7 +87,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 7. 自己加过 `AUTH_NEAR_DB` 绑定（把登录转到另一个 Worker）的，填了地区后删掉这个绑定，检查不允许两者并存；登录相关的业务修复照常保留。（适用：target=cloudflare）
 8. 钩子里用到密钥（如爬虫上报）的，把名称写进 `apps/web/wrangler.front.jsonc` 对应环境的 `"secrets": { "required": ["<名称>"] }`，并在 `apps/web` 目录运行 `pnpm exec wrangler secret put <名称> --config wrangler.front.jsonc --env production` 录入。登记了没录入，部署会失败。没用到密钥的跳过。（适用：target=cloudflare）
 9. 给发布用的 Cloudflare 令牌补权限：每个公开域名所在 Zone 的 Workers Routes **Write**，以及账号的 Hyperdrive Read；新增还没归任何 Worker 的域名时，再加 Zone Read 与 DNS Read。Workers Scripts Write 原来就有。只给 Workers Routes Read 也能通过发布前核对，却会在上传代码之后失败，所以换完要自己看一眼。（适用：target=cloudflare）
-10. 第 11–14 条也做完后，按「部署顺序」完成首次切换。（适用：target=cloudflare）
+10. 第 11–16 条也做完后，按「部署顺序」完成首次切换。（适用：target=cloudflare）
 11. 核对已启用的第三方登录。`template.config.ts` 的 `auth.oauth` 里每一项，主 Worker 上都要有对应的 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` 或 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`；在 `apps/web` 目录用 `pnpm exec wrangler secret list --env production` 看名称。新建项目或新环境先录入这些密钥，再用 `pnpm deploy:resources … --apply` 创建资源，顺序反了命令会停下、什么都不建。不用的登录方式从 `auth.oauth` 去掉。自己加过其他第三方登录的，在 `scripts/deploy/oauth-secrets.mjs` 和 `apps/web/src/features/auth/options.ts` 登记它需要的密钥名称。（适用：target=cloudflare）
 12. 登录、注册或忘记密码页有自己改动的，核对能不能所有访客共用一份。
    - **各站默认语言不同的多站点项目**（`seo.linking.sites` 里写了域名，默认语言又与全局不同）不用动：清单保持 `undefined` 时三个页面都不提前生成，照旧按域名跳转语言。已经按站点分目录生成的，把全部完整路径写进 `apps/web/src/features/auth/auth-pages.project.ts`。
@@ -95,15 +102,22 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
    - 各站默认语言不同的多站点项目不用动：清单保持 `undefined` 时定价页不提前生成，照旧按域名跳转语言，金额仍随页面返回。
    - 已经按站点分目录生成的，或定价页用自有路径的，把全部完整路径写进 `apps/web/src/features/marketing/pricing-pages.project.ts`。没写的保持动态，金额仍随页面返回。
 14. 自己写的检查或测试若从 `/pricing` 的页面源码里读金额或套餐报价，改为等页面读到目录后再读；`/pricing` 的套餐报价也不再输出页面上看不到的价格（例如同一套餐另一个渠道的不同金额）。调用 `isPrerenderedPath`、`prerenderEntryPages` 的代码要多传一个模板配置参数。
+15. 核对限流配置。同步工具会从 `apps/web/wrangler.jsonc` 删掉模板自带的 `ratelimits`，加上 `RATE_LIMITER` 绑定和 `apps/web/wrangler.limiter.jsonc`。（适用：target=cloudflare）
+   - 自己另加过 `ratelimits` 的，一起删掉：`pnpm check` 不再允许它。代码里直接读 `env.RL_…` 的，改用 `rateLimiter.limit('<策略>', key)`；需要新的限额时，在 `packages/platform/src/capabilities.ts` 的 `defaultRateLimitPolicies` 加一个策略。
+   - 改过限额的，把数字移到创建限流的地方（`apps/web/src/server.ts` 的 `createCloudflareRateLimiter` 传 `policies`）。管理员 MCP 用 `plugins['admin-mcp'].rateLimitPerMinute`，现在 Cloudflare 上也生效。
+   - 自己写的插件，把清单里 `kind: 'rate_limit'` 的绑定删掉，改用上面的统一入口。
+   - `wrangler.limiter.jsonc` 里已发布的迁移标签不能改名或删除。
+16. 自己改过发布工作流或部署脚本的，给 `verify-activation.mjs` 加上 `--limiter <输出目录>/wrangler-limiter.ndjson`。计数 Worker 由 `deploy-web.mjs` 最先部署，不要另写步骤。（适用：target=cloudflare）
 
 ## 配置变更
 
 - 新增 `apps/web/wrangler.front.jsonc`：前置 Worker 的名称、公开域名、指向主 Worker 的绑定。能写哪些字段由 `pnpm check` 限定。带预发的项目，预发与正式不能写同一个域名（带不带 www 算同一个），否则后发布的会把域名拿走。
 - `apps/web/wrangler.jsonc`：去掉 `routes`；各环境必须写 `workers_dev: false`、`preview_urls: false` 和 `placement`。
 - 新增 `apps/web/src/front/`，其中 `project.ts` 归项目所有。删除 `apps/web/src/server/project-gate.ts` 与 `staticFirst`。
-- 新增 `scripts/deploy/deploy-web.mjs`、`scripts/deploy/placement-regions.json`；`verify-activation.mjs` 改为核对三个 Worker。发布工作流不再单独运行 `wrangler deploy` 部署网站，自己改过工作流或写过部署脚本的要跟着换。
+- 新增 `scripts/deploy/deploy-web.mjs`、`scripts/deploy/placement-regions.json`；`verify-activation.mjs` 改为核对 jobs、计数、主 Worker 与前置。发布工作流不再单独运行 `wrangler deploy` 部署网站，自己改过工作流或写过部署脚本的要跟着换。
 - 删除 `apps/web` 的 `deploy:staging`：它只部署主 Worker，不处理域名和前置。手动发布按 deploy-cloudflare 技能 §4 执行；jobs 的同名脚本保留。
-- `scripts/worker-budget.json` 新增 `front`：压缩后 20 KiB、本机启动 50 毫秒。项目钩子确实需要更多的，先去掉重依赖，再按实测调高并写明原因。
+- 新增 `apps/web/wrangler.limiter.jsonc` 与 `apps/web/src/limiter/`（限流计数）；删除全部 `RL_*` 绑定，生成器不再分配限流号段；插件清单的 `rate_limit` 绑定类型取消。
+- `scripts/worker-budget.json` 新增 `limiter`（压缩后 5 KiB、本机启动 50 毫秒）和 `front`：压缩后 20 KiB、本机启动 50 毫秒。项目钩子确实需要更多的，先去掉重依赖，再按实测调高并写明原因。
 - `/api/health` 新增 `front`（前置的版本；为 `null` 说明请求没有经过前置），响应头新增 `x-front-commit`。
 - 新增三个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/marketing/pricing-pages.project.ts`（提前生成哪几份定价页）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后两份写 `undefined` 时按启用的语言各生成一份（各站按域名使用不同默认语言的多站点项目除外，全部保持动态），写 `[]` 时全部保持动态。
 - 构建新增两项检查：`apps/web/scripts/check-pricing-html.mjs`（定价页里不能有金额、可买状态和套餐报价）、`apps/web/scripts/check-auth-html.mjs`（登录类页面的登录方式和人机验证 key 与配置一致，正式环境不能有官方测试 key）。清单里少生成一份或多出一份都会构建失败。
@@ -170,11 +184,12 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 
 1. **第一次：换入口，运行位置写 `off`。** 照平时流程发布即可，发布脚本会自己认出域名还归主 Worker，按下面的先后执行：
    1. 改动任何东西之前先只读核对：主 Worker 是不是还只靠自己的 `workers.dev` 地址对外服务（是就停下，先做第 1 条）、每个域名归谁、有没有同名 DNS 记录、有没有别的路由占用。不合格就停下，什么都不改。
-   2. 部署前置并接过域名；每个域名都连续 3 次证明由前置处理后，才继续。
-   3. 部署主 Worker，它从此没有公开地址；最后核对三个 Worker 的版本与域名归属。
+   2. 部署限流计数 Worker，它要先于主 Worker 存在。
+   3. 部署前置并接过域名；每个域名都连续 3 次证明由前置处理后，才继续。
+   4. 部署主 Worker，它从此没有公开地址；最后核对各 Worker 的版本与域名归属。
 2. 按「验证」核对静态页、登录、付款回调。
 3. **第二次：打开运行位置。** 把 `placement` 改成第 6 条选定的地区，单独发布一次，再核对速度。
-4. 之后的日常发布不用管先后：脚本先更新主 Worker，再更新前置。
+4. 之后的日常发布不用管先后：脚本先更新计数 Worker 和主 Worker，再更新前置。
 
 中途失败时按提示处理，然后重跑同一次发布，脚本会重新读取域名现在归谁再决定下一步。关于域名：
 
@@ -186,12 +201,13 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
 
 ## 验证
 
-1. 本地：`pnpm check`、`pnpm build`、`pnpm check:worker-budget` 通过；`pnpm --filter @saas/web preview:front` 打开的就是访客看到的网站，逐个试你移过来的跳转、多域名和语言规则。`pnpm --filter @saas/web test:front`（需要 Docker）在构建产物上测两个 Worker 的配合。
+1. 本地：`pnpm check`、`pnpm build`、`pnpm check:worker-budget` 通过；`pnpm --filter @saas/web preview:front` 打开的就是访客看到的网站，逐个试你移过来的跳转、多域名和语言规则。`pnpm --filter @saas/web test:front`（需要 Docker）在构建产物上测各 Worker 的配合。
 2. 每个公开域名打开 `/api/health`：`version` 与 `front.version` 都是本次提交，响应头有 `x-front-commit`。
 3. 主 Worker 在控制台里没有任何域名、路由和 `workers.dev` 地址。发布脚本只查公开域名所在的 Zone，所以在控制台逐个打开账号里其他 Zone 的 Workers 路由页，确认没有一条还指向主 Worker。
 4. 打开 `/login`、`/register`、`/forgot-password`：按钮与 `auth.oauth` 一致，人机验证能通过；用第三方登录一次后退出，再打开登录页，那个按钮上有「上次使用」；打开 `/login?error=access_denied` 有错误提示。
 5. 首页、博客、定价页、登录、第三方登录、上传、对话、一次付款回调各走一遍；开着爬虫上报的，用伪装的爬虫标识访问一个静态页，确认后台收到记录。
-6. 打开运行位置后，`/api/health` 的响应头 `cf-placement` 是对照表里的机房，`db.latencyMs` 接近对照表的数值；首页速度没有变化。
+6. 限流：在登录页用不存在的邮箱和错误密码连续提交，一分钟内第 11 次起提示次数过多；等一分钟后恢复。打开运行位置之后再试一次。
+7. 打开运行位置后，`/api/health` 的响应头 `cf-placement` 是对照表里的机房，`db.latencyMs` 接近对照表的数值；首页速度没有变化。
 
 ## 回滚
 
@@ -199,6 +215,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个，�
   - 正式：Actions 里选 main 运行 Deploy production，填旧标签；命令是 `gh workflow run deploy-production.yml --ref main -f tag=vX.Y.Z`。
   - 预发：Actions 里选 main 运行 Deploy staging，`sha` 填旧提交的完整编号；命令是 `gh workflow run deploy-staging.yml --ref main -f sha=<完整提交>`。成功后撤回 main 上的切换合并，否则下一次合并又会切换。
   - 误合并而没有固定域名的旧提交：发布会在改动任何东西之前停下，旧网站照常；直接撤回那次合并，不要手动填旧提交。
+- 退回还没有计数 Worker 的旧版本时，发布照常成功，旧版本用回自带的限流；计数 Worker 留在账号里不动，不要删除，再次升级时继续用。旧版本的主 Worker 若仍固定在数据库旁边，限流会拦不住，所以退回后要确认运行位置也一并退回。
 - 退回没有前置的旧版本时，由旧的网站 Worker 取回域名，多出来的前置 Worker 不再接到访客，删除它之前先取得同意。
 - 不要给旧提交推送新标签：旧提交自带的发布流程没有新的核对。
 - 只想撤回运行位置：把 `placement` 改回 `{ "mode": "off" }`，发布一次。
