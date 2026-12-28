@@ -18,7 +18,9 @@
  *
  * 前置 Worker 发布用到的只读接口（核对于 2026-12-24；除注明外 Workers Scripts Read 或 Write 即可）：
  * - 自定义域名归属：https://developers.cloudflare.com/api/workers/domains/methods/list/
- *   GET /workers/domains?hostname= 或 ?service=，result 为数组（hostname、service、zone_id、enabled），每页 20 条。
+ *   GET /workers/domains?hostname= 或 ?service=，result 为数组（hostname、service、zone_id、enabled）。
+ *   分页信息没有 total_pages，只有 page、per_page、count、total_count；不传 per_page 时第一页给全部，
+ *   第二页起却按每页 1 条算，所以一律写明 per_page（用真实返回核对于 2026-12-28）。
  * - Worker 详情：https://developers.cloudflare.com/api/workers/methods/get/
  *   GET /workers/workers/{名称}，subdomain.enabled / previews_enabled 为两种公开地址；Worker 不存在时返回 404。
  * - 版本详情：https://developers.cloudflare.com/api/workers/versions/methods/get/
@@ -43,6 +45,7 @@ const API_BASE = 'https://api.cloudflare.com/client/v4'
 const MAX_PAGES = 200
 /** 域名、Zone 与 DNS 列表不传 per_page 时每页至少这么多条；满一页又没有分页信息时不能当成读完。 */
 const DEFAULT_PER_PAGE = 20
+const DOMAINS_PER_PAGE = 50
 /** 发布用的只读请求的单次时限 */
 export const DEPLOYMENT_TIMEOUT_MS = 15_000
 
@@ -212,6 +215,14 @@ export function createCloudflareApi({
     return result
   }
 
+  /** 列表共几页；接口没给 total_pages（自定义域名）时由每页条数推出，推不出为 null。 */
+  function pageCount({ total_pages: pages, per_page: size, total_count: total }) {
+    if (pages !== undefined) return Number.isInteger(pages) ? pages : null
+    if (!Number.isInteger(size) || size < 0) return null
+    if (size === 0) return total === 0 ? 0 : null
+    return Math.ceil(total / size)
+  }
+
   /** 读完整个列表。第一页没有分页信息时按单页处理（路由与密钥名称接口不分页）；给了就必须翻完，后续页的分页信息要与第一页一致，条数要对得上。 */
   async function readList(kind, path, { query = {}, prefix, remaining, timeoutMs }, valid) {
     const items = []
@@ -235,14 +246,14 @@ export function createCloudflareApi({
       if (
         !isRecord(info) ||
         info.page !== page ||
-        !Number.isInteger(info.total_pages) ||
-        !Number.isInteger(info.total_count)
+        !Number.isInteger(info.total_count) ||
+        pageCount(info) === null
       )
         throw malformed(kind, 'list', '分页信息不对')
       first ??= info
-      if (info.total_pages !== first.total_pages || info.total_count !== first.total_count)
+      if (pageCount(info) !== pageCount(first) || info.total_count !== first.total_count)
         throw malformed(kind, 'list', '分页信息前后不一致')
-      if (page < first.total_pages) continue
+      if (page < pageCount(first)) continue
       if (items.length !== first.total_count) throw malformed(kind, 'list', '分页不完整')
       return items
     }
@@ -254,7 +265,7 @@ export function createCloudflareApi({
       await readList(
         'domain',
         '/workers/domains',
-        { ...options, query },
+        { ...options, query: { ...query, per_page: String(DOMAINS_PER_PAGE) } },
         // 返回了没有按条件过滤的内容时也算读取失败，不能当成「没有」
         (item) =>
           isText(item.hostname) &&

@@ -146,6 +146,9 @@ function world({
     json({ success: true, errors: [], result, ...(info && { result_info: info }) })
   const paged = (result) =>
     ok(result, { page: 1, per_page: 20, total_count: result.length, total_pages: 1 })
+  // 域名接口的真实返回没有 total_pages（2026-12-28 核对）
+  const domainPage = (result) =>
+    ok(result, { page: 1, per_page: 50, count: result.length, total_count: result.length })
 
   function healthOf(hostname) {
     const name = state.domains[hostname]?.serves
@@ -195,7 +198,7 @@ function world({
     const [, name, versionId] =
       path.match(/^\/workers\/workers\/([^/]+)(?:\/versions\/(.+))?$/) ?? []
     if (path === '/workers/domains')
-      return paged(
+      return domainPage(
         Object.entries(state.domains)
           .filter(
             ([hostname, item]) =>
@@ -809,6 +812,36 @@ test('分页中断：第 2 页缺失、信息前后不一致或条数不够时�
     assert.equal(code, 1, name)
     assert.match(output, /Worker 自定义域名 列表失败：分页/, name)
     assert.deepEqual(deploys, [], name)
+  }
+})
+
+test('域名接口不给总页数时按每页条数翻完，推不出页数或条数不够就算读取失败', async (t) => {
+  const item = (hostname) => ({ hostname, service: FRONT, zone_id: ZONE, enabled: true })
+  const page = (result, info) => json({ success: true, result, result_info: info })
+  const info = { per_page: 1, count: 1, total_count: 2 }
+  for (const [name, read, first, second] of [
+    ['两页都读到', true, { ...info, page: 1 }, [item(WWW)]],
+    ['第二页是空的', false, { ...info, page: 1 }, []],
+    ['没有每页条数', false, { page: 1, total_count: 2 }, [item(WWW)]],
+    ['每页 0 条却还有内容', false, { ...info, page: 1, per_page: 0 }, [item(WWW)]],
+    ['总页数写成了空', false, { ...info, page: 1, total_pages: null }, [item(WWW)]],
+  ]) {
+    const sizes = new Set()
+    const sim = world({
+      ...daily(),
+      reply: (path, url) => {
+        if (path !== '/workers/domains' || url.searchParams.get('service') !== FRONT) return
+        sizes.add(url.searchParams.get('per_page'))
+        return url.searchParams.has('page')
+          ? page(second, { ...info, page: 2 })
+          : page([item(HOST)], first)
+      },
+    })
+    const root = checkout(t, { legacy: true, main: { routes: custom(HOST) } })
+    const result = await exec('deploy', root, sim)
+    assert.equal(/Worker 自定义域名 列表失败：分页/.test(result.output), !read, name)
+    if (!read) assert.deepEqual(result.deploys, [], name)
+    assert.deepEqual([...sizes], ['50'], name)
   }
 })
 
