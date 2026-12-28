@@ -329,10 +329,11 @@ for (const kind of ['sign-in', 'verify-email', 'reset-password'] as const) {
     // 等到新窗口，逐次补足错误尝试直到锁定，再用正确验证码确认已失效。
     await cooldown()
     const sequential: Attempt[] = []
+    // 页面已写入 Cookie，带 Cookie 的请求没有 Origin 会被跨站保护拒绝；浏览器里总会带上
     const submit = (code: string) =>
       kind === 'sign-in'
         ? submitSignInOtp(page, code)
-        : post(page.request, spec.path, spec.body(code))
+        : post(page.request, spec.path, spec.body(code), { origin: origin() })
     let counted = burstAttempts
     if (afterBurst) {
       for (; counted < OTP_ALLOWED_ATTEMPTS; counted++) {
