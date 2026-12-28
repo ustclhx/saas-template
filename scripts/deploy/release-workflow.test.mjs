@@ -81,7 +81,8 @@ globalThis.fetch = async (input, init) => {
   if (holder) return ok(state.secrets.map((name) => ({ name, type: 'secret_text' })))
   if (path === '/workers/domains') {
     const service = url.searchParams.get('service')
-    return ok(!state.owner || (service && service !== state.owner) ? [] : [{ hostname: '${HOST}', service: state.owner, zone_id: 'z', enabled: true }])
+    const found = !state.owner || (service && service !== state.owner) ? [] : [{ hostname: '${HOST}', service: state.owner, zone_id: 'z', enabled: true }]
+    return reply({ success: true, result: found, result_info: { page: 1, per_page: found.length && 100, count: found.length, total_count: found.length } })
   }
   if (path === '/zones/z/workers/routes')
     return ok(state.routed ? [{ pattern: '${HOST}/*', script: 'someone-else' }] : [])
