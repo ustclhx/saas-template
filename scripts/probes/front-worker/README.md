@@ -101,27 +101,29 @@ R="node scripts/probes/front-worker/baseline/run.mjs"
 S="--phase 乙 --version <线上完整提交> --dir $EVIDENCE_DIR/b"
 $R hot $S --minutes 12 --targets home,pricing,login,register,forgot-password,pricing-data
 $R flow $S --n 40 --cities tokyo,seoul          # 登录提交、/app 跳转、工作台页面与首屏接口
-$R cold $S --minutes 130                        # 每城每分钟一次，轮流测五个页面
+$R burst $S --targets home --n 60                # 冷：先闲置约 20 分钟，再每城每秒一次连发一小段
 $R hot $S --minutes 4 --interval 3000 --cities frankfurt,local --targets home
 $R flow $S --n 40 --cities frankfurt,local
 $R limit $S                                     # 26 次逐个登录；之后等 2 分钟再登录
 ```
 
-- `hot` 与 `cold` 不能同时测同一个城市；不同城市可以。登录流程同一时间只跑一个。
+- `hot`、`flow`、`burst` 不能同时测同一个城市；不同城市可以。登录流程同一时间只跑一个。`burst` 前约 20 分钟别碰那个城市，冷样本不够就隔 20 分钟再来一轮。
 - 每批开始和结束都核对线上版本，中途换了版本就报错，那一批不能用。乙、丙切换部署后用新的 `--phase` 与目录。
 - 探针的 `waitMs` 从发出请求到收到响应头；之前先取一次不经过 Worker 的边缘地址把连接建好，其耗时单独记为 `edgeMs`。
 - 本机样本按 `cf-ray` 核对入口机房，出口变了就剔除。
 
-汇总写出 `table.md` 与 `classified.jsonl`，冷热规则与上面的 `report` 相同：
+汇总写出 `table.md` 与 `classified.jsonl`，热与上面的 `report` 规则相同；冷按秒对应（design 7.2）：同一秒、同一机房，统计里恰好一次请求且有启动、版本一致，采样也只有一条，其余都是未知：
 
 ```bash
 export CLOUDFLARE_ACCOUNT_ID="换成账号 ID"   # 令牌取自钥匙串 cloudflare-api-token
 $R report --dir "$EVIDENCE_DIR/a"                                              # 甲
-$R report --dir "$EVIDENCE_DIR/b" --main web-staging --front <前置名称>          # 乙
-$R report --dir "$EVIDENCE_DIR/c" --main web-staging --front <前置名称> --placed # 丙
+$R report --dir "$EVIDENCE_DIR/b" --main web-staging --front <前置名称> --front-version <前置的 Worker 版本号>          # 乙
+$R report --dir "$EVIDENCE_DIR/c" --main web-staging --front <前置名称> --front-version <前置的 Worker 版本号> --placed # 丙
 ```
 
 统计每分钟会少记约 2%，少一条那一整分钟就是「未知」，所以默认每城每分钟只发约 40 次；加快采样反而得不到更多合格样本。
+
+一个目录只放一种状态、一个主 Worker 版本；重新部署后换目录，否则汇总报错。
 
 启动 CPU 按秒读取，一行就是一次启动；前置与主 Worker 各跑一次：
 

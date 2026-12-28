@@ -5,7 +5,15 @@ import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:f
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs, parseEnv } from 'node:util'
-import { classify, percentile, ROW_LIMIT, readSecret, startupRows } from '../lib.mjs'
+import {
+  classify,
+  classifyColdBySecond,
+  percentile,
+  ROW_LIMIT,
+  readSecret,
+  startupRows,
+  startupSecondRows,
+} from '../lib.mjs'
 import { failedSignIn, measurePage, PAGES, signInFlow, TARGET } from './measure.js'
 
 const CITIES = { tokyo: 'NRT', seoul: 'ICN', frankfurt: 'FRA', local: null }
@@ -36,14 +44,15 @@ const { values } = parseArgs({
     placed: { type: 'boolean', default: false },
     since: { type: 'string' },
     'worker-version': { type: 'string' },
+    'front-version': { type: 'string' },
   },
 })
 if (!values.dir) throw new Error('需要 --dir 结果目录')
 const cities = values.cities.split(',')
 const targets = values.targets.split(',')
-const commands = { hot, cold, flow, limit, report, startup }
+const commands = { hot, burst, flow, limit, report, startup }
 if (!Object.hasOwn(commands, command))
-  throw new Error('用法：run.mjs hot|cold|flow|limit|report|startup …')
+  throw new Error('用法：run.mjs hot|burst|flow|limit|report|startup …')
 
 const sampling = !['report', 'startup'].includes(command)
 let account
@@ -163,13 +172,19 @@ async function hot() {
   )
 }
 
-/** 冷：每个城市每分钟只发一次，轮流测各地址。从本机每两分钟读一次健康接口，免得混入数据库休眠醒来 */
-async function cold() {
-  for (let round = 0; round < Number(values.minutes); round++) {
-    await sleep(60_000 - (Date.now() % 60_000) + 2000)
-    if (round % 2 === 0) await measure('local', 'health')
-    await Promise.all(cities.map((city) => measure(city, targets[round % targets.length])))
-  }
+/**
+ * 冷：闲置约 20 分钟后，每个城市每秒最多发一次、连发 `--n` 次，落到还没启动的机器上就是冷的。
+ * 在每秒开头发出，让采样与统计落在同一秒；上一次没回来就跳到下一秒，同一秒不会有两条。
+ */
+async function burst() {
+  await Promise.all(
+    cities.map(async (city) => {
+      for (let i = 0; i < Number(values.n); i++) {
+        await sleep(1000 - (Date.now() % 1000) + 50)
+        await measure(city, targets[i % targets.length])
+      }
+    }),
+  )
 }
 
 /** 登录提交与工作台首屏：各城市轮流，同一账号不同时登录；两个城市时每城每分钟 3–4 次，低于限流 */
@@ -199,12 +214,12 @@ async function limit() {
 }
 
 async function report() {
-  const samples = readdirSync(values.dir)
+  const records = readdirSync(values.dir)
     .filter((name) => /^\d{4}-.*\.jsonl$/.test(name))
     .flatMap((name) => readFileSync(join(values.dir, name), 'utf8').split('\n'))
     .filter(Boolean)
     .map((line) => JSON.parse(line))
-    .filter((item) => item.target && !item.probeError)
+  const samples = records.filter((item) => item.target && !item.probeError)
   const names = [...new Set(samples.map((item) => item.target))]
   // 乙、丙的五个页面由前置直接返回，其余都要再经过主 Worker
   const scripts = new Map(
@@ -230,11 +245,30 @@ async function report() {
       ]),
     ),
   )
+  const seconds = new Map(
+    await Promise.all(
+      [...rows.keys()].map(async (script) => [
+        script,
+        await startupSecondRows({ account: id, token, script, from, to }),
+      ]),
+    ),
+  )
+  // 主 Worker 的版本来自每批前后读到的健康接口；前置的版本健康接口不给，要用参数写明
+  const mainVersions = new Set(records.map((item) => item.workerVersion).filter(Boolean))
+  if (mainVersions.size !== 1) throw new Error('这个目录里主 Worker 不止一个版本，请分目录汇总')
+  if (values.front && !values['front-version']) throw new Error('有前置时需要 --front-version')
+  const versions = new Map([
+    [values.main, [...mainVersions][0]],
+    [values.front, values['front-version']],
+  ])
   const placed = values.placed ? [values.main] : []
-  const judged = samples.map((item) => ({
-    ...item,
-    ...classify(item, samples, { scripts, rows, placed }),
-  }))
+  const judged = samples.map((item) => {
+    const result = classify(item, samples, { scripts, rows, placed })
+    const cold = classifyColdBySecond(item, samples, { scripts, rows: seconds, placed, versions })
+    // 热仍按整分钟判；冷以按秒的结果为准，整分钟判不出的也能认出来
+    if (cold) return { ...item, ...result, state: '冷', startupMs: cold }
+    return { ...item, ...result, state: result.state === '冷' ? '未知' : result.state }
+  })
   writeFileSync(
     join(values.dir, 'classified.jsonl'),
     judged.map((item) => `${JSON.stringify(item)}\n`).join(''),
