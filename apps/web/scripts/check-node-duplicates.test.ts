@@ -81,6 +81,10 @@ describe('findDuplicateSources', () => {
     chunk('_runtime.mjs', `import { createRequire } from "node:module";\n${VIRTUAL}export {};\n`)
     chunk('mixed.mjs', `${VIRTUAL}${forward}register();\n`)
     chunk('declared.mjs', 'export var AppError = class {};\n')
+    const icons =
+      'import { require_icons } from "./b.mjs";\nvar import_icons = require_icons();\nexport { import_icons };\n'
+    chunk('icons.mjs', icons, { sources: ['../src/icons.ts'], mappings: '' })
+    chunk('icons-esm.mjs', 'var import_icons = /* @__PURE__ */ __toESM(require_icons(), 1);\n')
     expect(find().unverifiable.map(({ output }) => output)).toEqual(['declared.mjs', 'mixed.mjs'])
   })
 })

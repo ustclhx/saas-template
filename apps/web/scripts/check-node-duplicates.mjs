@@ -13,7 +13,7 @@ const BOOTSTRAP = 'index.mjs'
 const INTERMEDIATE = '/.nitro/vite/services/'
 
 /**
- * 代码里只有打包器生成的虚拟模块（区段名以 `\0` 开头）和导入导出语句，本来就没有仓库源码可映射。
+ * 代码里只有打包器生成的虚拟模块（区段名以 `\0` 开头）、导入导出语句和 CommonJS 依赖的转接，本来就没有仓库源码可映射。
  * 只按内容判断，认不出的一律不放行。
  */
 function isGenerated(code) {
@@ -22,6 +22,11 @@ function isGenerated(code) {
       .replace(/^\/\/#region \\0[\s\S]*?^\/\/#endregion$/gm, '')
       .replace(/^import (?:[^;"']*? from )?["'][^"']*["'];/gm, '')
       .replace(/^export (?:\{[^}]*\}|\*(?: as [\w$]+)?)(?: from ["'][^"']*["'])?;/gm, '')
+      // 只转发 CommonJS 依赖的文件（packages/ui/src/icons.ts）编译后剩下的取值语句，依赖本体在另一个文件里
+      .replace(
+        /^var import_[\w$]+ = (?:require_[\w$]+\(\)|(?:\/\* @__PURE__ \*\/ )?__toESM\(require_[\w$]+\(\)(?:, 1)?\));$/gm,
+        '',
+      )
       // 构建后注入的 Sentry 调试编号（scripts/sentry-node-maps.mjs）
       .replace(/^!function\(\)\{try\{.*_sentryDebugIds.*$/gm, '')
       .replace(/^\/\/.*$/gm, '')
