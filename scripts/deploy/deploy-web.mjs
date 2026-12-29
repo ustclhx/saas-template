@@ -1,10 +1,15 @@
 /**
  * 计数、前置与主 Worker 的发布（openspec add-front-worker design §5、§11）。
  *
- *   node scripts/deploy/deploy-web.mjs check  --env <环境> --url <公开地址> [--root <目标检出>]
- *   node scripts/deploy/deploy-web.mjs deploy --env <环境> --url <公开地址> --sha <完整提交> --output-dir <目录> [--root <目标检出>]
+ *   node scripts/deploy/deploy-web.mjs check       --env <环境> --url <公开地址> [--root <目标检出>]
+ *   node scripts/deploy/deploy-web.mjs check-build --env <环境> --url <公开地址> [--root <目标检出>]
+ *   node scripts/deploy/deploy-web.mjs deploy      --env <环境> --url <公开地址> --sha <完整提交> --output-dir <目录> [--root <目标检出>]
  *
- * check：资源解析之后、数据库迁移之前运行。只读核对域名归属、运行位置与第三方登录的密钥名称，有问题就在改动任何东西之前停下。
+ * check：资源解析之后、数据库迁移之前运行。只读核对域名归属、运行位置、第三方登录与前置的密钥名称，有问题就在改动数据库与线上 Worker 之前停下。
+ *   首次切换不能同时打开运行位置：两件事一起做，出问题时分不清是哪一步引起的。deploy 会再判断一次。
+ * check-build：构建之后立即运行，不联网，只需要 CLOUDFLARE_ACCOUNT_ID。核对网站各 Worker 产物的环境、名称、路由、运行位置与绑定和配置一致，
+ *   以及 jobs 要上传的入口文件存在、解析后的配置是本环境的程序和账号；
+ *   deploy 临部署前会再核对一次，但那时迁移与 jobs 已经执行。
  * deploy：jobs 部署之后运行。重新读一次归属，按 release-target.mjs 的表决定顺序；每次部署前紧挨着再核对一次归属、路由和 DNS，
  *   任一步失败或超时即停，不再写入。中断后重跑即可继续：顺序只看当时的归属，不另存进度。
  *   各 Worker 的 wrangler 输出写到 <目录>/wrangler-{limiter,web,front}.ndjson，供 verify-activation.mjs 核对。
@@ -30,11 +35,14 @@ import { checkPlacement, configuredRegion } from './placement.mjs'
 import {
   errorText,
   FRONT_COMMIT_HEADER,
+  FRONT_CONFIG,
   inspectDomains,
   inspectMain,
+  JOBS_CONFIG,
   loadTarget,
   mainEntries,
   ReleaseBlocked,
+  readConfig,
   readJson,
   releaseOrder,
   routeList,
@@ -44,8 +52,11 @@ import { parseUpload, verifyActivation } from './verify-activation.mjs'
 import { waitHealthy } from './wait-healthy.mjs'
 
 const USAGE = `用法：
-  node scripts/deploy/deploy-web.mjs check  --env <staging|production> --url <https://公开域名> [--root <目标检出>]
-  node scripts/deploy/deploy-web.mjs deploy --env <staging|production> --url <https://公开域名> --sha <40 位提交> --output-dir <目录> [--root <目标检出>]`
+  node scripts/deploy/deploy-web.mjs check       --env <staging|production> --url <https://公开域名> [--root <目标检出>]
+  node scripts/deploy/deploy-web.mjs check-build --env <staging|production> --url <https://公开域名> [--root <目标检出>]
+  node scripts/deploy/deploy-web.mjs deploy      --env <staging|production> --url <https://公开域名> --sha <40 位提交> --output-dir <目录> [--root <目标检出>]`
+
+const COMMANDS = ['check', 'check-build', 'deploy']
 
 /** 单次 wrangler deploy 的时限：正常几十秒，超过说明卡住了 */
 export const WRANGLER_TIMEOUT_MS = 10 * 60_000
@@ -105,7 +116,7 @@ export function parseCliArgs(argv) {
   }
   const { values, positionals } = parsed
   const [command, ...rest] = positionals
-  if (rest.length || !['check', 'deploy'].includes(command) || !values.env || !values.url)
+  if (rest.length || !COMMANDS.includes(command) || !values.env || !values.url)
     return { error: USAGE }
   if (!/^[a-z0-9-]+$/.test(values.env)) return { error: USAGE }
   if (!/^https:\/\/[a-z0-9.-]+$/.test(values.url))
@@ -113,6 +124,15 @@ export function parseCliArgs(argv) {
   if (command === 'deploy' && (!/^[0-9a-f]{40}$/.test(values.sha ?? '') || !values['output-dir']))
     return { error: `deploy 需要 --sha <40 位提交> 与 --output-dir\n${USAGE}` }
   return { command, ...values, outputDir: values['output-dir'] }
+}
+
+/** 首次切换不能同时打开运行位置。check 与 deploy 都要过：构建期间域名可能回到旧主 Worker，顺序会从日常变成首次切换。 */
+function requireSwitchPlacement({ target, environment, plan }) {
+  const { placement } = target.main
+  if (plan === 'switch' && placement && configuredRegion(placement) !== 'off')
+    throw new ReleaseBlocked(
+      `域名还归旧结构的主 Worker，首次切换不能同时打开运行位置：先把 apps/web/wrangler.jsonc 的 env.${environment}.placement 写成 { "mode": "off" } 发布一次，核对正常后再单独发布写了地区的提交`,
+    )
 }
 
 /** 运行位置核对；写了 off 时不读 Hyperdrive。返回要打印的一行。 */
@@ -129,8 +149,57 @@ async function placementLine({ target, environment, api, table }) {
   return message
 }
 
+/** 前置在 secrets.required 登记的密钥都已录入；漏了时前置部署会失败，而那时 jobs 与计数 Worker 已经发布。返回要打印的一行。 */
+async function frontSecretsLine({ target, environment, api }) {
+  const { name, secrets } = target.front
+  if (!secrets.length) return '前置没有登记密钥，跳过密钥名称核对'
+  const existing = await api.workerSecretNames(name)
+  const missing = secrets.filter((item) => !existing?.includes(item))
+  if (missing.length)
+    throw new ReleaseBlocked(
+      `${existing ? `前置 ${name} 上缺少` : `前置 ${name} 还不存在，没有`}密钥 ${missing.join('、')}。` +
+        `在 apps/web 目录逐个运行 pnpm exec wrangler secret put <名称> --config wrangler.front.jsonc --env ${environment} 录入${existing ? '' : '（Worker 不存在时命令会先问要不要建一个空的，答是）'}；` +
+        `不再使用的，从 ${FRONT_CONFIG} 的 secrets.required 去掉`,
+    )
+  return `前置的密钥名称齐全（${secrets.join('、')}）`
+}
+
+/**
+ * wrangler 在该环境实际采用的名称与账号（4.146.0 源码 normalizeAndValidateEnvironment）：
+ * 环境段没写 name 时为「顶层 name-环境」；account_id 从顶层继承，空字符串等于没写。
+ */
+function effectiveWorker(config, environment) {
+  const section = config.env[environment]
+  return {
+    name: section.name ?? (config.name ? `${config.name}-${environment}` : undefined),
+    account_id: section.account_id || config.account_id,
+  }
+}
+
+/** jobs 的部署命令直接读解析后的配置，上传 dist/index.js（`wrangler deploy dist/index.js --config wrangler.deploy.json --env <环境>`）。返回问题列表。 */
+function jobsProblems(root, environment, checkAccount) {
+  const path = (file) => join(root, 'apps', 'jobs', file)
+  const problems = existsSync(path('dist/index.js'))
+    ? []
+    : ['找不到 jobs 要上传的 apps/jobs/dist/index.js，先构建 jobs']
+  const config = readJson(
+    path('wrangler.deploy.json'),
+    'apps/jobs/wrangler.deploy.json，先运行 scripts/deploy/resources.mjs 解析部署资源',
+  )
+  if (!config.env?.[environment])
+    return [...problems, `apps/jobs/wrangler.deploy.json 没有 env.${environment}，重新解析部署资源`]
+  const actual = effectiveWorker(config, environment)
+  checkAccount(actual, 'jobs 部署配置')
+  const source = readConfig(root, JOBS_CONFIG)
+  const expected = source?.env?.[environment] && effectiveWorker(source, environment).name
+  if (!expected) problems.push(`${JOBS_CONFIG} 没有 env.${environment}，或认不出它的程序名称`)
+  else if (actual.name !== expected)
+    problems.push(`jobs 要部署到的 Worker 不是 ${expected}，重新解析部署资源`)
+  return problems
+}
+
 /** 构建产物必须来自同一环境、同一结构；主 Worker 产物不能带任何公开入口，路由与配置逐条相同。 */
-function checkArtifacts(root, target, accountId) {
+function checkArtifacts(root, target, environment, accountId) {
   const read = (path) => readJson(join(root, 'apps', 'web', path), `apps/web/${path}，先构建 web`)
   // 逐项比较：拼成一个字符串时，一条含逗号的路由会与两条路由相等
   const same = (a, b) => isDeepStrictEqual([...a].sort(), [...b].sort())
@@ -147,12 +216,13 @@ function checkArtifacts(root, target, accountId) {
   // wrangler 优先用产物里的 account_id，而核对用的是环境变量里的账号
   const checkAccount = (config, label) => {
     if (config.account_id && config.account_id !== accountId)
-      problems.push(`${label}构建产物写的 account_id 不是本次发布使用的账号`)
+      problems.push(`${label}写的 account_id 不是本次发布使用的账号`)
   }
-  checkAccount(main, target.structure === 'legacy' ? 'web ' : '主 Worker ')
+  problems.push(...jobsProblems(root, environment, checkAccount))
+  checkAccount(main, target.structure === 'legacy' ? 'web 构建产物' : '主 Worker 构建产物')
   if (target.limiter) {
     const limiter = read('dist/limiter/wrangler.json')
-    checkAccount(limiter, '计数 Worker ')
+    checkAccount(limiter, '计数 Worker 构建产物')
     if (limiter.name !== target.limiter.name)
       problems.push(`计数 Worker 构建产物不是 ${target.limiter.name}：核对 CLOUDFLARE_ENV`)
     const counter = limiterBindingProblem(main.durable_objects, target.limiter.name)
@@ -163,7 +233,7 @@ function checkArtifacts(root, target, accountId) {
       problems.push('web 构建产物里的路由与配置不同，重新构建')
   } else {
     const front = read('dist/front/wrangler.json')
-    checkAccount(front, '前置')
+    checkAccount(front, '前置构建产物')
     problems.push(...mainEntries(main).map((text) => `主 Worker 构建产物${text}`))
     if (!isDeepStrictEqual(main.placement, target.main.placement))
       problems.push('主 Worker 构建产物的运行位置与配置不同，重新构建')
@@ -312,7 +382,7 @@ export function runWrangler({
 }
 
 /**
- * 运行 check 或 deploy，返回退出码。依赖全部可注入：`fetch` 同时用于 Cloudflare 接口与公开地址，
+ * 运行一个命令，返回退出码。依赖全部可注入：`fetch` 同时用于 Cloudflare 接口与公开地址，
  * `wrangler` 代替真实部署（返回 runWrangler 的结果），`wait` 覆盖各处轮询的次数与间隔。
  */
 export async function run({
@@ -336,6 +406,24 @@ export async function run({
   const root = options.root ? resolve(options.root) : defaultRoot
   const fail = (cause) => {
     for (const line of errorText(cause).split('\n')) error(`::error::${line}`)
+  }
+  if (command === 'check-build') {
+    try {
+      // 产物里写的账号要与它比较，没有它就核对不了
+      if (!env.CLOUDFLARE_ACCOUNT_ID) throw new ReleaseBlocked('没有设置 CLOUDFLARE_ACCOUNT_ID')
+      checkArtifacts(
+        root,
+        loadTarget({ root, environment, url, toolsRoot }),
+        environment,
+        env.CLOUDFLARE_ACCOUNT_ID,
+      )
+    } catch (cause) {
+      fail(cause)
+      error('构建产物核对未通过，各 Worker 都没有部署。')
+      return 1
+    }
+    log(`构建产物与 env.${environment} 的配置一致`)
+    return 0
   }
   const outputs = {}
   let api
@@ -363,12 +451,14 @@ export async function run({
         domains: expected.map((item) => ({ ...item, proven: proven.has(item.host) })),
       })
       if (plan === 'blocked') throw new ReleaseBlocked(servingProblem(target.main.name))
+      requireSwitchPlacement({ target, environment, plan })
     }
     const lines = [`发布顺序（env.${environment}）：${PLAN_LABELS[plan]}`]
     if (command === 'check' && target.structure === 'front')
       lines.push(
         await placementLine({ target, environment, api, table }),
         await oauthSecretsLine({ root, target, environment, api }),
+        await frontSecretsLine({ target, environment, api }),
       )
     for (const line of lines) log(line)
     if (command === 'check') {
@@ -379,7 +469,7 @@ export async function run({
         appendFileSync(env.GITHUB_OUTPUT, `first_release=${plan === 'first'}\n`)
       return 0
     }
-    checkArtifacts(root, target, env.CLOUDFLARE_ACCOUNT_ID)
+    checkArtifacts(root, target, environment, env.CLOUDFLARE_ACCOUNT_ID)
     const outputDir = resolve(options.outputDir)
     if (!existsSync(outputDir)) throw new ReleaseBlocked('--output-dir 指向的目录不存在')
     for (const label of Object.keys(WORKERS)) {

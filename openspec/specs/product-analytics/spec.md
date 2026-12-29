@@ -104,8 +104,8 @@
 - **THEN** 页面没有 Plausible 脚本
 
 #### Scenario: 多站按访问域名上报
-- **WHEN** 生产映射 `ganjiday.com` → `ganjiday.com`、`arcanumber.com` → `arcanumber.com`，访客打开 `https://arcanumber.com/` 的预渲染首页
-- **THEN** 该页的页面事件只上报到 site `arcanumber.com`
+- **WHEN** 生产映射 `example.org` → `example.org`、`example.com` → `example.com`，访客打开 `https://example.com/` 的预渲染首页
+- **THEN** 该页的页面事件只上报到 site `example.com`
 
 #### Scenario: 未登记的访问域名
 - **WHEN** 配置了站点映射但 `PLAUSIBLE_DOMAIN` 为空，访客经 workers.dev 预览地址访问
@@ -144,12 +144,12 @@ Clarity SHALL 仅在配置项目 ID 后加载，默认关闭，且 MUST 只在�
 配置了站点映射时，`sign_up` SHALL 上报到注册请求访问域名对应的 site，付款事件 SHALL 上报到付款归属用户注册时访问域名对应的 site。事件 URL SHALL 使用该访问域名。注册域名未登记或没有记录时退回环境默认 site，没有默认 site 时 MUST NOT 发送，付款真相仍在数据库。
 
 #### Scenario: 在西方站注册
-- **WHEN** 用户经 `arcanumber.com` 完成注册
-- **THEN** `sign_up` 上报到 site `arcanumber.com`，事件 URL 的主机名为 `arcanumber.com`
+- **WHEN** 用户经 `example.com` 完成注册
+- **THEN** `sign_up` 上报到 site `example.com`，事件 URL 的主机名为 `example.com`
 
 #### Scenario: 东方站用户付款
-- **WHEN** 经 `ganjiday.com` 注册的用户完成一笔付款
-- **THEN** `payment_success` 上报到 site `ganjiday.com`
+- **WHEN** 经 `example.org` 注册的用户完成一笔付款
+- **THEN** `payment_success` 上报到 site `example.org`
 
 #### Scenario: 注册域名缺失且无默认 site
 - **WHEN** 付款归属用户没有注册域名记录，且 `PLAUSIBLE_DOMAIN` 为空

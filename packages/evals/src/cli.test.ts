@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -11,12 +11,17 @@ afterAll(() => rmSync(evidence, { recursive: true, force: true }))
 const SECRET = 'sk-cli-test-secret'
 
 /** 与根脚本相同的方式运行：Node 类型剥离，不经打包 */
-function cli(args: string[], env: Record<string, string> = {}) {
+function cli(args: string[], env: Record<string, string> = {}, cwd = REPO_ROOT) {
   const result = spawnSync(
     process.execPath,
-    ['--experimental-strip-types', '--no-warnings', 'packages/evals/src/cli.ts', ...args],
+    [
+      '--experimental-strip-types',
+      '--no-warnings',
+      join(cwd, 'packages/evals/src/cli.ts'),
+      ...args,
+    ],
     {
-      cwd: REPO_ROOT,
+      cwd,
       encoding: 'utf8',
       env: {
         PATH: process.env.PATH ?? '',
@@ -90,5 +95,13 @@ describe('参数解析', () => {
     expect(await main(['--suite', 'example', '--budget-usd', 'abc'], {}, out)).toBe(2)
     expect(await main([], {}, out)).toBe(2)
     expect(errors.join('\n')).toContain('--suite <name> is required')
+  })
+
+  it('经符号链接的目录运行时照常执行，不会什么都不做就正常退出', () => {
+    const linked = join(evidence, 'linked')
+    symlinkSync(REPO_ROOT, linked)
+    const result = cli([], {}, linked)
+    expect(result.status).toBe(2)
+    expect(result.output).toContain('--suite <name> is required')
   })
 })

@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -488,6 +488,23 @@ for (const configuration of ['missing', 'occupied port']) {
     )
   })
 }
+
+it('经符号链接的目录启动时照常执行，不会什么都不做就正常退出', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'linked-release-'))
+  try {
+    await symlink(join(root, '.output'), join(dir, 'current'))
+    const result = spawnSync(process.execPath, [join(dir, 'current/server/index.mjs')], {
+      cwd: root,
+      env: {},
+      encoding: 'utf8',
+      timeout: 8000,
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout + result.stderr).toContain('node.web.start_failed')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 for (const terminate of [false, true]) {
   it(`settles full production usage after HTTP disconnect${terminate ? ' and SIGTERM' : ''}`, async () => {

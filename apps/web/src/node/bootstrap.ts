@@ -1,15 +1,14 @@
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { EnvValidationError, LOCAL_DEMO_HINT } from '@saas/config'
 import { loadNodeEnv } from '@saas/config/node'
 import { log } from '@saas/shared/log'
+import { isMain } from '../../../../scripts/lib/is-main.mjs'
 import templateConfig from '../../../../template.config.ts'
 import { demoRunError } from '../server/demo-guard.ts'
 import { initializeNodeObservability } from './observability.ts'
 import { bridgeNodeObserver } from './observer-context.ts'
 
 // 该文件构建为 index.mjs；只在直接执行时读取部署配置。preview 导入保持无副作用。
-const direct = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const direct = isMain(import.meta.url)
 let application: typeof import('./http.ts')
 try {
   // 直接判断构建常量，不经导入：esbuild 才会把演示的分支从正式产物里删掉
