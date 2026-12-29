@@ -50,7 +50,7 @@
 
 分享页 `/s/…` 与分享卡片 `/share-card/…` 的令牌在路径里，前缀之后整段换成 `:token`（`/zh/s/sample/令牌` → `/zh/s/:token`），带语言前缀、大小写与编码写法都认；编码斜杠、连续斜杠等对不齐段的写法整条换成 `/:token`。页面地址、首触 Cookie、注册归因、浏览器与 jobs 发送的 `landing_path` 都经过 `packages/shared/src/analytics.ts` 的 `analyticsPath`；读取旧 Cookie 与发送前再过一遍，规则生效前写下的原始路径也不会发出去，不需要迁移数据。
 
-另一些页面的令牌在查询参数里：重置密码 `?token=`、空间邀请 `/accept-invitation?id=`、登录与注册 `redirect=` 里套着的这些地址、临时对话 `/app/…/chat/context?token=`、PayPal 回跳 `?token=`、Stripe 回跳 `?providerRef=`。Plausible 的地址本来就只留 UTM，pvuv 不进这些页面；会自己读完整地址的脚本用同一判定（`route-path.ts` 的 `isTokenAddress`，包含上面的分享路径）处理：
+另一些页面的令牌在查询参数里：重置密码 `?token=`、空间邀请 `/accept-invitation?id=`、登录与注册 `redirect=` 里套着的这些地址、临时对话 `/app/…/chat/context?token=`、PayPal 回跳 `?token=`（订阅另有 `subscription_id=`、`ba_token=`）、Stripe 回跳 `?providerRef=`。Plausible 的地址本来就只留 UTM，pvuv 不进这些页面；会自己读完整地址的脚本用同一判定（`route-path.ts` 的 `isTokenAddress`，包含上面的分享路径）处理：
 
 | 来源 | 会带什么 | 在带令牌的地址上 |
 |---|---|---|
@@ -59,7 +59,7 @@
 | Cloudflare Web Analytics | 当前地址、`document.referrer`，没有脱敏设置（[字段说明](https://developers.cloudflare.com/speed/observatory/rum-beacon/)，2026-12-23 核对） | 不输出脚本，在这种地址打开的文档之后站内跳到哪里都不再加载。已输出过脚本的文档不刷新，由脚本标签前的守门代码（`features/analytics/head.ts` 的 `cloudflareGuardScript`）让脚本读不到配置，不启动、不上报，离开这种地址后也不恢复。预渲染页带着 `?token=` 打开时 HTML 里已有脚本，也由守门代码停住 |
 | Clarity（默认关闭） | 当前地址、`document.referrer`；自己监听地址变化，一变就重新采集 | 文档水合后到过这种地址就不再启动（水合前的例外见下）；已启动的当场停掉，不再采集、不积压待发记录，它自己安排的重启与晚到的脚本也不再运行；插入脚本前装好的出站闸把发往 `clarity.ms` 的上报全部丢弃（都在 `clarity-gate.ts`） |
 | PostHog（默认关闭） | SDK 自带当前地址 | 文档水合后到过这种地址就不再启动或停止采集（水合前的例外见下）；加载回调、同意状态事件与发送前都即时检查地址 |
-| Sentry（只在服务端） | 出错请求的地址 | web 与 jobs 共用 `packages/shared/src/log.ts` 的 `sentryBeforeSend`：去掉查询参数，遮掉分享路径，以及文件分享 `/api/files/shared/…`、重置密码邮件链接 `/api/auth/reset-password/…` 里的令牌。自托管的 Node 事件不含请求地址 |
+| Sentry（只在服务端） | 出错请求的地址与来源页地址（`Referer`） | web 与 jobs 共用 `packages/shared/src/log.ts` 的 `sentryBeforeSend`：两个地址都去掉查询参数，遮掉分享路径，以及文件分享 `/api/files/shared/…`、重置密码邮件链接 `/api/auth/reset-password/…` 里的令牌。自托管的 Node 事件不含请求地址 |
 
 普通页装了这些脚本后，站内进入公开页面里带令牌的地址（含只变查询参数、水合前后退）时只就地停止，不刷新页面，重置密码、登录、注册表单照常填写和提交。停下后站内再跳到哪里都不恢复，直到下一次整页打开（打开新地址或刷新）。已插入 Clarity 的页面站内进入应用区（`/app`、`/account`、`/admin`）时仍整页刷新，目标地址带令牌参数（如临时对话）也一样。
 
@@ -71,7 +71,7 @@
 
 邮件验证、魔法链接、订阅确认与退订、候补名单的链接都是 `/api/…` 接口，不是页面，不加载任何统计脚本；出错上报时查询参数已去掉。
 
-新增路径里带令牌的公开页面时，把前缀加进 `route-path.ts` 的 `PVUV_SHARE_PATHS`；新增查询参数带令牌的页面时，参数用 `token` 这个名字就已覆盖，用别的名字时，把参数名登记到项目自有的 `packages/shared/src/token-params.project.ts`（template-sync 不覆盖，与模板自带的参数合并生效；名字不合格式，或与统计保留的参数（`utm_source`、`utm_medium`、`utm_campaign`、`utm_term`、`utm_content`、`__pvhp`，不区分大小写）重名时，构建与测试报错：统计会照常记录这些参数的值，令牌要换参数名），不改 `route-path.ts`。守门代码把 `isTokenAddress` 在页面里重写了一遍（水合前没有应用代码可用），两边由 `features/analytics/head.test.ts` 逐条比对。端到端见 `playwright.token-address.config.ts`。
+新增路径里带令牌的公开页面时，把前缀加进 `route-path.ts` 的 `PVUV_SHARE_PATHS`；新增查询参数带令牌的页面时，参数用 `token` 这个名字就已覆盖（模板另认支付回跳的 `providerRef`、`subscription_id`、`ba_token`），用别的名字时，把参数名登记到项目自有的 `packages/shared/src/token-params.project.ts`（template-sync 不覆盖，与模板自带的参数合并生效；名字不合格式，或与统计保留的参数（`utm_source`、`utm_medium`、`utm_campaign`、`utm_term`、`utm_content`、`__pvhp`，不区分大小写）重名时，构建与测试报错：统计会照常记录这些参数的值，令牌要换参数名），不改 `route-path.ts`。守门代码把 `isTokenAddress` 在页面里重写了一遍（水合前没有应用代码可用），两边由 `features/analytics/head.test.ts` 逐条比对。端到端见 `playwright.token-address.config.ts`。
 
 ## 3. 首触归因
 

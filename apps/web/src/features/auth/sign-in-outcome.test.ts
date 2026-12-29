@@ -87,7 +87,7 @@ describe('认证流程的去处保留语言与目标', () => {
   it('没有写死的失败去处，公开页面的去处带语言', () => {
     expect(
       sources.flatMap(({ file, source }) => lostDestinations(file, source)),
-      '第三方登录的失败去处用 signInErrorURL()，魔法链接用 loginHref(getLocale())；公开页面用 loginHref(getLocale(), 路径)（features/auth/session-end.ts）',
+      '第三方登录的失败去处用 signInErrorURL()，魔法链接用 loginHref(getLocale())；公开页面用 loginHref(getLocale(), 路径)（features/auth/login-href.ts，signInErrorURL 在 session-end.ts）',
     ).toEqual([])
     const bad =
       "errorCallbackURL: '/login',\ncallbackURL: '/verify-email',\ncallbackURL: '/account',"

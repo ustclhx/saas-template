@@ -4,6 +4,7 @@ import { redirect } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
+import { getLocale } from '../../paraglide/runtime.js'
 import { withWorkspace } from '../../server/middleware.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
@@ -14,6 +15,7 @@ import {
   workspaceInvitations,
   workspaceMembers,
 } from '../../server/workspace-data.ts'
+import { loginReturnHref } from '../auth/login-href.ts'
 import { checkDailyCredits } from '../credits/daily.server.ts'
 
 export const getWorkspacePage = createServerFn({ method: 'GET' })
@@ -78,7 +80,7 @@ export const getInvitationPage = createServerFn({ method: 'GET' })
     } catch (error) {
       if (error instanceof AppError)
         throw redirect({
-          href: `/login?redirect=${encodeURIComponent(`/accept-invitation?id=${data.id}`)}`,
+          href: loginReturnHref(getLocale(), `/accept-invitation?id=${data.id}`),
         })
       throw error
     }

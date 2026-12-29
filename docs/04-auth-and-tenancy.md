@@ -27,6 +27,14 @@ Cloudflare 上，登录、注册、忘记密码页在构建期生成，由前置
 <!-- cloudflare-only:end -->
 **「上次使用」与 `?error=`** 在页面脚本就绪后由浏览器读取（`features/auth/visitor-hints.ts`），与表单可用是同一时刻，之后不再变化；`?redirect=` 在点击登录时读取。第三方登录失败后的去处用 `signInErrorURL()`，保留语言、合格的目标与片段；魔法链接的失败去处会写进邮件，只带语言（`loginHref(getLocale())`），链接失效后要重新从原页面进入（`sign-in-outcome.test.ts` 检查）。
 
+**登录后回到原页**：需要登录的页面（`/app` 各级、`/account`、`/app` 下的插件页）在会话缺失或失效时都由 `withSession`（`apps/web/src/server/middleware.ts`）转到登录页，新页面挂上 `withSession` 或 `withWorkspace` 就有，不用自己写跳转：
+- 直接打开时由服务端按本次请求的地址带 `?redirect=`（路径与查询参数），`#` 之后的部分由浏览器在跳转时自己保留；站内跳转时服务端只看得到函数地址，由 `withSession` 的浏览器端按地址栏补上。登录页地址统一由 `features/auth/login-href.ts` 的 `loginReturnHref` 生成，带当前语言。
+- 目标只收 `/account`、`/app`、`/app/…` 与插件声明的公开页，由 `safeAppDestination` 校验（站外地址、`//`、反斜杠、控制字符与编码分隔符拒绝）；不合格时不带，登录后去 `/app`。
+- 登录后照常检查权限：没有权限与不存在的空间都是同一个 404。
+- `/admin` 对未登录与非管理员一律 404，不跳登录页。
+- 密码、邮箱验证码、第三方登录、魔法链接与两步验证成功后都回到原页；魔法链接失败时只保留语言。认证库验证魔法链接时会把回调地址多解码一次，发送入口先多编码一次 `%`，查询值里的 `&`、`#` 才不会被拆开。从登录页点「注册」「忘记密码」不带目标。
+- 原地址带令牌（临时对话、支付回跳等，按[带令牌的地址](analytics.md#带令牌的地址)判断）或编码后的登录页地址超过 2,000 字符时不带，登录后去 `/app`（`login-href.ts` 的 `pageLoginHref`）。邀请页，以及停留在页面上提交时会话失效的跳转（`redirectToLogin`），不受这条限制。
+
 自托管的这三页始终动态，凭据与人机验证的公开 key 从运行时环境读取：
 - 换成新的凭据或 key：更新部署目录的 `.env` 或密钥文件，再按[只换配置或密钥](./runbooks/selfhost-deploy.md#只换配置或密钥版本不变)重新创建 web 与 jobs 容器，沿用现有镜像，不用重新构建。只执行 `docker compose restart` 不会读到 `.env` 的新值。
 - 显示哪些登录方式由 `template.config.ts` 的 `auth` 决定。启用了的第三方登录或人机验证缺凭据时，程序启动失败（日志 `node.web.start_failed` 列出缺的变量名），不会只是少一个按钮。
@@ -60,7 +68,7 @@ Cloudflare 上，登录、注册、忘记密码页在构建期生成，由前置
   - Better Auth 1.7.7 的 OTP / 魔法链接单次消费预留使用非 UUID 主键，不能直接写入本项目的 UUID 列。`verificationReservation` 在请求执行前替换内部预留方法：按原始 identifier 获取事务锁，未过期预留只允许一个请求成功，新行用 UUIDv7；过期预留可重新使用。真实未验证邮箱的 OTP / 魔法链接登录保留 Better Auth 的凭据清理行为，不通过预先设置已验证来绕过。
   - 业务 TTL 向上取整为至少 1 秒；CF adapter 按 KV 约束提升至至少 60 秒，Node Valkey 保留秒级 TTL。两端共用 `auth:` 键前缀，Node 环境/用途命名空间由 cache adapter 隔离。
   - Better Auth 自带的 rateLimit 改用 isolate 内存，不存 KV：每个请求写同一个键会触发 KV「同一键每秒最多写 1 次」的限制，且计数最终一致。认证入口的限流以 `auth` 策略为准（见下文）。
-- **旧标签页换号**（`packages/auth/src/account-user.ts`）：帐户页的写入（资料、语言与时区、发验证邮件、改密码、两步验证、领取注册积分、删号）、删除团队空间，以及帐户页与应用区的全局语言菜单带上页面加载时的用户 id（全局语言菜单经 `features/auth/page-account.ts` 取当前页面的账号）。Better Auth 接口经请求头 `x-saas-account-user`（前端 `accountAuthClient(user.id)`，`account-user-guard.ts` 按数据库会话核对，带标记的请求必须通过实时核对），server function 经入参 `accountUserId`（`assertAccountUser`）；与当前会话用户不一致时返回 409 `ACCOUNT_SWITCHED`，页面提示刷新。各入口在会话缺失或封禁时的状态：Better Auth 接口与全局语言菜单（`saveLanguagePreference` 带 `accountUserId` 时）返回 401 `SESSION_REQUIRED` / 403 `USER_BANNED`，页面按本页渲染时的语言（`usePageLocale`）提示后保持原状态（语言不切换）；经 `withSession` / `withRealSession` / `withWorkspace` / `withEntitlement` 的 server function 区分打开页面（GET）与提交写入（POST）——打开页面时 401/403 照旧转到 `/login`，提交写入（如删号、删团队空间、领取注册积分、账单、退款、通知、对话）时 401 转到本页语言的登录页并在登录后回到本页同一节（`features/auth/session-end.ts`），403 封禁在重定向目标带上 `?error=USER_BANNED`，由客户端按钮留在本页显示封禁提示。公开页的语言切换不带标记，匿名切换照常。`usePageAccount` 每次登记单独撤销：外层布局与子页可同时登记同一账号，子页卸载不影响外层布局；模板的帐户页与应用区布局已登记，自己的页面不在这两处布局内、又显示某个账号的数据时才需要自行登记。帐户页组件不得引入 `authClient`（`account-writes.scan.test.ts` 检查）。
+- **旧标签页换号**（`packages/auth/src/account-user.ts`）：帐户页的写入（资料、语言与时区、发验证邮件、改密码、两步验证、领取注册积分、删号）、删除团队空间，以及帐户页与应用区的全局语言菜单带上页面加载时的用户 id（全局语言菜单经 `features/auth/page-account.ts` 取当前页面的账号）。Better Auth 接口经请求头 `x-saas-account-user`（前端 `accountAuthClient(user.id)`，`account-user-guard.ts` 按数据库会话核对，带标记的请求必须通过实时核对），server function 经入参 `accountUserId`（`assertAccountUser`）；与当前会话用户不一致时返回 409 `ACCOUNT_SWITCHED`，页面提示刷新。各入口在会话缺失或封禁时的状态：Better Auth 接口与全局语言菜单（`saveLanguagePreference` 带 `accountUserId` 时）返回 401 `SESSION_REQUIRED` / 403 `USER_BANNED`，页面按本页渲染时的语言（`usePageLocale`）提示后保持原状态（语言不切换）；经 `withSession` / `withRealSession` / `withWorkspace` / `withEntitlement` 的 server function 区分打开页面（GET）与提交写入（POST）——打开页面时 401/403 转到本页语言的登录页并在登录后回到原页（见上文「登录后回到原页」），提交写入（如删号、删团队空间、领取注册积分、账单、退款、通知、对话）时 401 转到本页语言的登录页并在登录后回到本页同一节（`features/auth/session-end.ts`），403 封禁在重定向目标带上 `?error=USER_BANNED`，由客户端按钮留在本页显示封禁提示。公开页的语言切换不带标记，匿名切换照常。`usePageAccount` 每次登记单独撤销：外层布局与子页可同时登记同一账号，子页卸载不影响外层布局；模板的帐户页与应用区布局已登记，自己的页面不在这两处布局内、又显示某个账号的数据时才需要自行登记。帐户页组件不得引入 `authClient`（`account-writes.scan.test.ts` 检查）。
 - **吊销不是即时的**：应用页面按数据库即时判断；KV 副本也按数据库确认，但签名 Cookie 缓存在 `maxAge` 内不读 KV 也不查库，改密码 / 封禁 / 撤销会话后，仍带有效 Cookie 缓存的普通 Better Auth 接口最多还认旧会话约五分钟（退出登录同样如此：退出已清掉浏览器 Cookie；退出前复制出去的完整 Cookie，在缓存有效期内调用默认的 `/api/auth/get-session` 仍可能返回旧会话信息。这是有意保留的：会话缓存就是为了不每次查库，「旧会话被拒」守的是应用页面、server function 与下列写入，它们都立即拒绝）。可接受的场景照常使用；以下**敏感操作不走缓存，直接查库**校验会话与 `user.banned`：
   - 修改资料与偏好（`/update-user`）、修改密码 / 邮箱 / 2FA、删除账号
   - 带页面账号标记（`x-saas-account-user`）的 Better Auth 请求：未登录或会话失效 401、封禁 403、账号不一致 409
