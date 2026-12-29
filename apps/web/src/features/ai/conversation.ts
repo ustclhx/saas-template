@@ -199,6 +199,7 @@ const CHAT_ERRORS: Record<string, () => string> = {
   UPGRADE_REQUIRED: () => m.chat_error_upgrade_required(),
   MODEL_UNAVAILABLE: () => m.chat_error_model_unavailable(),
   AI_PROVIDER_NOT_CONFIGURED: () => m.chat_error_ai_provider_not_configured(),
+  AI_PROVIDER_ERROR: () => m.chat_error_ai_provider_not_configured(),
   INPUT_TOO_LONG: () => m.chat_error_input_too_long(),
   WORKSPACE_READ_ONLY: () => m.chat_error_workspace_read_only(),
   NOT_FOUND: () => m.chat_error_not_found(),

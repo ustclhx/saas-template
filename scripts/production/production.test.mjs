@@ -271,6 +271,23 @@ test('check-wrangler-envs fails on a config that cannot be parsed instead of pas
   }
 })
 
+test('jobs must close its workers.dev and preview addresses in every deployed environment', () => {
+  for (const environment of ['staging', 'production'])
+    for (const [key, value] of [
+      ['workers_dev', undefined],
+      ['preview_urls', true],
+    ]) {
+      const jobs = wrangler('jobs')
+      if (!jobs.env[environment]) continue
+      jobs.env[environment][key] = value
+      assert.ok(
+        checkEnvs('jobs', jobs).includes(
+          `jobs: ${environment} must declare "${key}": false (jobs has no public address)`,
+        ),
+      )
+    }
+})
+
 test('production jobs must declare a Cron profile that matches its triggers', () => {
   const missing = wrangler('jobs')
   delete missing.env.production.vars.CRON_PROFILE

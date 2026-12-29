@@ -2,7 +2,11 @@ import {
   type AvailableModel,
   createTextCandidateChain,
   dbModelStore,
+  reportableTextError,
   resolveModelCandidates,
+  textErrorBody,
+  textErrorCode,
+  textErrorFields,
 } from '@saas/ai'
 import { log } from '@saas/shared/log'
 import {
@@ -334,8 +338,15 @@ export async function runAgentTurn(
     },
     onError: ({ error }) => {
       failure = error
-      log.error('agents.turn.model_failed', { ...tags, errorCode: errorCodeOf(error) })
-      deps.captureError?.(error, tags)
+      const attempted = chain.attempted()
+      log.error('agents.turn.model_failed', {
+        ...tags,
+        provider: attempted?.provider ?? turn.model.provider,
+        modelKey: attempted?.modelKey ?? turn.model.key,
+        ...textErrorFields(error),
+        ...(attempted ? { durationMs: Date.now() - attempted.startedAt } : {}),
+      })
+      deps.captureError?.(reportableTextError(error), tags)
     },
   })
 
@@ -393,7 +404,7 @@ export async function runAgentTurn(
           usage: final,
           overage: deps.overage,
           failedReplyRefund: deps.failedReplyRefund,
-          errorCode: failure === undefined ? undefined : errorCodeOf(failure),
+          errorCode: failure === undefined ? undefined : textErrorCode(failure),
           freeFailures: deps.freeFailures,
         })
         credits = settled?.credits
@@ -431,7 +442,7 @@ export async function runAgentTurn(
     messageMetadata: ({ part }) => (part.type === 'start' ? { turnId: turn.turnId } : undefined),
     onError: (error) => {
       failure ??= error
-      return 'The agent failed to respond. Please try again.'
+      return textErrorBody(error)
     },
   })
   // 结束时机取自响应流本身（读完、出错或被取消），不改动发给 SDK 的分块：
