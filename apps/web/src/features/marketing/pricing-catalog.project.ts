@@ -11,7 +11,7 @@ import type { PricingReader } from './pricing-read.ts'
  * 还是旧版本写入的目录，都没有 `project` 键。项目代码须把缺这个键当作「未确认」，不能当成「未开放」。
  * 它不下发浏览器：公开响应 readMarketingPricing 去掉它，构建快照的客户端副本也不含它；
  * 项目在服务端用 readProjectPricing(runtime)（pricing.server.ts）取用。
- * 读库受同一个 5 秒截止约束；这里抛错时整次目录刷新失败并保留原目录。
+ * 读库受同一个 3 秒截止约束；这里抛错时整次目录刷新失败并保留原目录。
  *
  * 母版没有附加数据：类型为 undefined，目录和快照里都不出现这个键。
  */
