@@ -29,6 +29,7 @@ import { envSection, namingFromWorker } from './resources-lib.mjs'
 
 export const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
 export const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
+export const JOBS_CONFIG = 'apps/jobs/wrangler.jsonc'
 export const LIMITER_CONFIG = 'apps/web/wrangler.limiter.jsonc'
 
 /** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/server/front-version.ts 一致。 */
@@ -222,7 +223,7 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
 }
 
 /** 读目标提交的一份 Worker 配置；没有这个文件时为 null。 */
-function readConfig(root, file) {
+export function readConfig(root, file) {
   const path = join(root, file)
   if (!existsSync(path)) return null
   try {

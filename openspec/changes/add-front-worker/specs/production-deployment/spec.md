@@ -91,11 +91,15 @@
 - **THEN** 流水线在迁移前失败，旧地址继续可用
 
 ### Requirement: 迁移前核对构建产物
-构建之后、迁移之前，流水线 SHALL 比对各 Worker 产物的名称、域名、运行位置，以及前置指向的主 Worker、主 Worker 绑定的限流计数 Worker 与目标提交的配置；不一致 MUST 停止，不执行迁移、不部署任何 Worker。
+构建之后、迁移之前，流水线 SHALL 比对网站各 Worker 产物的名称、域名、运行位置，以及前置指向的主 Worker、主 Worker 绑定的限流计数 Worker 与目标提交的配置；SHALL 核对 jobs 要上传的入口文件存在，部署所用的环境、程序名称与账号正确。不合格 MUST 停止，不执行迁移、不部署任何 Worker。
 
 #### Scenario: 产物指错程序
 - **WHEN** 构建成功，但前置产物指向的主 Worker 或主 Worker 产物绑定的计数 Worker 与配置不同
 - **THEN** 不执行迁移，不部署任何 Worker，并指出是哪个产物不对
+
+#### Scenario: jobs 产物不合格
+- **WHEN** jobs 的入口文件不存在，或解析后的部署配置指向另一个程序
+- **THEN** 不执行迁移，不部署任何 Worker
 
 ### Requirement: 核对前置密钥与首次切换条件
 迁移前，流水线 SHALL 只读核对前置 Worker 登记的必需密钥都已录入，缺失（含前置还不存在）MUST 停止并列出名称，MUST NOT 读取密钥值。任一生产域名仍归旧结构的主 Worker 时，MUST 拒绝设了主 Worker 运行位置的提交，提示先关闭运行位置发布一次。退回没有前置 Worker 配置的旧提交时，这两项 MUST NOT 阻止发布。
@@ -107,6 +111,13 @@
 #### Scenario: 首次切换同时打开运行位置
 - **WHEN** 域名仍归旧结构的主 Worker，目标提交写了运行位置
 - **THEN** 流水线在迁移前失败；改为关闭运行位置后可以发布
+
+### Requirement: 构建期间域名回到旧主 Worker
+部署网站程序之前，流水线 SHALL 按当时的域名归属重新判断发布顺序；变成首次切换而目标提交设了主 Worker 运行位置时，MUST 在部署任何网站程序之前停止，并提示先关闭运行位置发布一次。此时数据库迁移与 jobs 已经执行，不撤回。切换中断后重跑、退回没有前置 Worker 配置的旧提交 MUST NOT 被这项判断阻止。
+
+#### Scenario: 核对之后域名被交还
+- **WHEN** 迁移前按日常发布核对通过，构建期间另一次旧结构发布把一个域名交还旧主 Worker，目标提交写了运行位置
+- **THEN** 迁移与 jobs 已执行，前置、主 Worker 与计数 Worker 都不部署，流水线失败并写明处理办法
 
 ### Requirement: 发布后核对线上 Worker
 健康检查通过后，流水线 SHALL 只读核对前置、主 Worker、限流计数 Worker 与 jobs 的当前部署都只有本次上传的一个版本且占 100%，健康接口回报的前置与主 Worker 版本 ID 与控制面一致，生产域名归前置 Worker，主 Worker 没有域名、workers.dev 地址与版本预览地址。边缘传播 SHALL 有限次重试且有总时限；令牌被拒（401/403）MUST 直接失败不重试；仍不满足 MUST 使流水线失败并给出排查提示。

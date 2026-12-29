@@ -157,27 +157,34 @@ export async function checkSiteIsolation({
   if (new URL(baseUrl).origin !== origin)
     problems.push(`deploy URL ${new URL(baseUrl).origin} differs from APP_URL ${origin}`)
   const base = baseUrl.replace(/\/$/, '')
-  // 网络抖动不等于串扰：重试后仍失败才记为问题（状态 0），不让脚本崩溃。
-  const get = async (url) => {
+  // 网络抖动不等于串扰：重试后仍失败才记为问题（状态 599），不让脚本崩溃。正文在同一时限内读完。
+  // `until` 为截止时刻：请求时限与重试都不越过它。
+  const get = async (url, until = Number.POSITIVE_INFINITY) => {
     for (let attempt = 1; ; attempt += 1) {
+      const left = Math.max(0, Math.ceil(until - performance.now()))
       try {
-        return await fetchImpl(url, { redirect: 'manual', signal: AbortSignal.timeout(20_000) })
+        const signal = AbortSignal.timeout(Math.min(20_000, left))
+        const response = await fetchImpl(url, { redirect: 'manual', signal })
+        return { status: response.status, text: await response.text() }
       } catch {
-        if (attempt >= 3) return new Response(null, { status: 599 })
+        if (attempt >= 3 || performance.now() + retryDelayMs > until)
+          return { status: 599, text: '' }
         await sleep(retryDelayMs)
       }
     }
   }
   // 静态文件刚换归属或刚更新时，个别机房可能还没有它，会短暂返回 404：在总时限内重试，到时仍是 404 才算问题。
-  // 时限由全部地址共用，真缺文件时不会逐个等满；其他状态码不重试。
+  // 时限由全部地址共用，真缺文件时不会逐个等满；其他状态码不重试。过了时限才拿到的结果不算数。
   const deadline = performance.now() + missingTimeoutMs
   const getExisting = async (url) => {
-    for (;;) {
-      const response = await get(url)
-      if (response.status !== 404 || performance.now() + retryDelayMs > deadline) return response
-      await response.body?.cancel()
+    let response = await get(url)
+    while (response.status === 404 && performance.now() + retryDelayMs <= deadline) {
       await sleep(retryDelayMs)
+      const next = await get(url, deadline)
+      if (performance.now() > deadline) break
+      response = next
     }
+    return response
   }
   const own = (where, url) => {
     if (!URL.canParse(url, origin) || new URL(url, origin).origin !== origin)
@@ -193,7 +200,7 @@ export async function checkSiteIsolation({
       problems.push(`sitemap ${url}: status ${response.status}`)
       return
     }
-    const { index, locs, alternates } = sitemapUrls(await response.text())
+    const { index, locs, alternates } = sitemapUrls(response.text)
     if (!locs.length) problems.push(`sitemap ${url}: no <loc>`)
     for (const loc of [...locs, ...alternates]) own(`sitemap ${url}`, loc)
     // 子地图同样要能打开；他站子地图已在上面报错，不再跟随。
@@ -208,15 +215,14 @@ export async function checkSiteIsolation({
     const robots = await getExisting(`${base}/robots.txt`)
     if (robots.status !== 200) problems.push(`robots.txt: status ${robots.status}`)
     else
-      for (const match of (await robots.text()).matchAll(/^sitemap:\s*(\S+)/gim))
-        own('robots.txt', match[1])
+      for (const match of robots.text.matchAll(/^sitemap:\s*(\S+)/gim)) own('robots.txt', match[1])
   }
 
   const entry = marketing ? '/' : '/login'
   const home = await getExisting(`${base}${entry}`)
   if (home.status !== 200) problems.push(`${entry}: status ${home.status}`)
   else {
-    const html = inspectHtml(await home.text())
+    const html = inspectHtml(home.text)
     if (marketing && !html.canonical) problems.push('/: canonical missing')
     for (const url of html.urls) own('/ head', url)
     for (const icon of html.icons) {
@@ -278,13 +284,12 @@ export async function checkSiteIsolation({
   // 关闭营销站的项目没有 llms.txt；存在时内容必须指向本站。
   const llms = await get(`${base}/llms.txt`)
   if (llms.status === 200)
-    for (const match of (await llms.text()).matchAll(/\]\((https?:[^)\s]+)\)/g))
-      own('llms.txt', match[1])
+    for (const match of llms.text.matchAll(/\]\((https?:[^)\s]+)\)/g)) own('llms.txt', match[1])
   else if (llms.status !== 404) problems.push(`llms.txt: status ${llms.status}`)
 
   // 占位文案不算串扰，只提示：模板自身的生产环境也可能尚未配置支持邮箱。
   const privacy = await get(`${base}/legal/privacy`)
-  if (privacy.status === 200 && /support@example\.com/.test(await privacy.text()))
+  if (privacy.status === 200 && /support@example\.com/.test(privacy.text))
     write('warning: legal page still shows the template support email')
 
   const favicon = await getExisting(`${base}/favicon.ico`)

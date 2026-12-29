@@ -187,7 +187,7 @@ jobs:
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: 'postgres://app:app@127.0.0.1:1/unused'
         run: pnpm --filter @saas/web build
 
-      # 改动数据库之前核对构建产物：环境、名称、路由、运行位置，以及前置指向的主 Worker、主 Worker 绑定的计数 Worker 都与配置一致。
+      # 改动数据库之前核对构建产物：环境、名称、路由、运行位置，以及前置指向的主 Worker、主 Worker 绑定的计数 Worker 都与配置一致；jobs 要上传的入口文件存在、部署目标正确。
       # 不联网，只用账号编号比对产物里写的账号；临部署前 deploy 会再核对一次。
       - name: Check built Workers
         env:

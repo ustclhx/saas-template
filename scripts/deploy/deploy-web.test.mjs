@@ -39,6 +39,7 @@ const CREDS = { CLOUDFLARE_API_TOKEN: 'secret-token', CLOUDFLARE_ACCOUNT_ID: 'd'
 const custom = (...hosts) => hosts.map((pattern) => ({ pattern, custom_domain: true }))
 const ROUTES = custom(HOST, WWW)
 const EAST = { region: 'aws:us-east-1' }
+const OFF = { mode: 'off' }
 const PRIVATE = { workers_dev: false, preview_urls: false }
 const FRONT_DIST = 'dist/front/wrangler.json'
 const MAIN_DIST = 'dist/server/wrangler.json'
@@ -62,6 +63,9 @@ function checkout(
     oauth = [],
     limiter = false,
     limiterDist = {},
+    jobs = {},
+    jobsAccount,
+    jobsEntry = true,
     files = {},
   } = {},
 ) {
@@ -103,6 +107,13 @@ function checkout(
     write('wrangler.front.jsonc', { name: 'web-front', env: { production: frontSection } })
     write(FRONT_DIST, { ...frontSection, ...frontDist })
   }
+  const jobsConfig = (section, account) => ({ ...account, env: { production: section } })
+  write('../jobs/wrangler.jsonc', jobsConfig({ name: JOBS }))
+  write(
+    '../jobs/wrangler.deploy.json',
+    jobsConfig({ name: JOBS, ...jobs }, jobsAccount && { account_id: jobsAccount }),
+  )
+  if (jobsEntry) write('../jobs/dist/index.js', '')
   for (const [path, text] of Object.entries(files)) write(join('dist', path), text)
   return root
 }
@@ -426,7 +437,7 @@ test('只为录入密钥建的空 Worker、公开地址都关着的：仍按首�
 })
 
 test('首次切换：先前置后主 Worker，逐域确认', async (t) => {
-  const root = checkout(t, { placement: { mode: 'off' } })
+  const root = checkout(t, { placement: OFF })
   const sim = world(before())
   const checked = await exec('check', root, sim)
   assert.equal(checked.code, 0, checked.output)
@@ -458,8 +469,41 @@ test('首次切换不能同时打开运行位置；切换之后、首次上线�
   }
 })
 
+test('日常核对通过、构建期间域名回到旧主 Worker：deploy 在部署任何网站程序之前停下；关掉运行位置或退回旧结构可以发布', async (t) => {
+  const root = checkout(t, { limiter: true })
+  const sim = world(daily())
+  const checked = await exec('check', root, sim)
+  assert.equal(checked.code, 0, checked.output)
+  assert.match(checked.output, /日常：/)
+  // 另一次旧结构发布或手工恢复把域名交还旧主 Worker；只还回一个域名也算
+  for (const hosts of [[WWW], [HOST, WWW]]) {
+    for (const host of hosts) sim.state.domains[host] = at(MAIN)
+    sim.state.workers[MAIN] = oldMain
+    const stopped = await exec('deploy', root, sim)
+    assert.equal(stopped.code, 1)
+    assert.deepEqual(stopped.deploys, [])
+    assert.match(stopped.output, /首次切换不能同时打开运行位置.*"mode": "off".*发布一次/)
+    assert.match(stopped.output, /各 Worker 都没有部署；数据库迁移与 jobs 若已执行/)
+  }
+  const back = world(structuredClone(sim.state))
+  assert.equal((await exec('deploy', checkout(t, { legacy: true }), back)).code, 0)
+  const closed = checkout(t, { limiter: true, placement: OFF })
+  // 切换中断后重跑：域名已归前置，不论写没写地区都接着走
+  const interrupted = await exec('deploy', closed, sim, { failAfter: FRONT_DIST })
+  assert.equal(interrupted.code, 1)
+  assert.deepEqual(interrupted.deploys, ['limiter', 'front'])
+  const region = world(structuredClone(sim.state))
+  for (const [target, state] of [
+    [closed, sim],
+    [root, region],
+  ]) {
+    const done = await exec('deploy', target, state)
+    assert.equal(done.code, 0, done.output)
+  }
+})
+
 test('主域已切、www 仍由旧主跳到主域：停下说明是哪个域名和三种可能；边缘切完后重跑走完', async (t) => {
-  const root = checkout(t)
+  const root = checkout(t, { placement: OFF })
   const sim = world({ ...before(), lag: [WWW] })
   const first = await exec('deploy', root, sim)
   assert.equal(first.code, 1)
@@ -538,7 +582,7 @@ test('首次上线：域名没有归属，或主 Worker 不存在时，先主 Wo
 })
 
 test('每一步失败、写入后报错或超时都立即停下；原样重跑都能走完', async (t) => {
-  const root = checkout(t)
+  const root = checkout(t, { placement: OFF })
   for (const [name, options, failure, deploys, pattern] of [
     [
       '切换时前置失败',
@@ -611,7 +655,7 @@ test('每一步失败、写入后报错或超时都立即停下；原样重跑�
 })
 
 test('有计数 Worker 时每种顺序都先部署它；它失败时主 Worker 与前置都不动', async (t) => {
-  const root = checkout(t, { limiter: true })
+  const root = checkout(t, { limiter: true, placement: OFF })
   for (const [state, order] of [
     [{}, ['limiter', 'web', 'front']],
     [before(), ['limiter', 'front', 'web']],
@@ -666,10 +710,40 @@ test('主 Worker 的计数绑定不对、产物不是同一环境时，部署前
   }
 })
 
+test('jobs 要上传的入口文件不在，或解析后的配置不是同一环境、程序、账号：部署前停下', async (t) => {
+  const other = 'e'.repeat(32)
+  for (const [options, pattern] of [
+    [{ jobsEntry: false }, /找不到 jobs 要上传的 apps\/jobs\/dist\/index\.js，先构建 jobs/],
+    [{ jobs: { name: 'acme-jobs-staging' } }, new RegExp(`jobs 要部署到的 Worker 不是 ${JOBS}`)],
+    [{ jobs: { name: undefined } }, new RegExp(`jobs 要部署到的 Worker 不是 ${JOBS}`)],
+    [{ jobsAccount: other }, /jobs 部署配置写的 account_id 不是本次发布使用的账号/],
+    [{ jobs: { account_id: other } }, /jobs 部署配置写的 account_id 不是本次发布使用的账号/],
+  ])
+    for (const legacy of [false, true])
+      for (const command of ['check-build', 'deploy']) {
+        const root = checkout(t, { ...options, legacy })
+        const { code, deploys, output } = await exec(command, root, world(daily()))
+        assert.equal(code, 1)
+        assert.deepEqual(deploys, [])
+        assert.match(output, pattern)
+      }
+  const root = checkout(t)
+  const config = join(root, 'apps/jobs/wrangler.deploy.json')
+  writeFileSync(config, JSON.stringify({ env: { staging: { name: JOBS } } }))
+  const wrong = await exec('check-build', root, world(daily()))
+  assert.match(wrong.output, /wrangler\.deploy\.json 没有 env\.production/)
+  rmSync(config)
+  const missing = await exec('check-build', root, world(daily()))
+  assert.match(missing.output, /找不到 apps\/jobs\/wrangler\.deploy\.json/)
+  // 写了本次发布的账号照常通过
+  const same = checkout(t, { jobsAccount: CREDS.CLOUDFLARE_ACCOUNT_ID })
+  assert.equal((await exec('check-build', same, world(daily()))).code, 0)
+})
+
 test('首次切换要求主域健康：旧主 Worker 正常而经前置不通时停下', async (t) => {
   const sim = world(before())
   sim.state.workers[MAIN].down = true
-  const { code, output, deploys } = await exec('deploy', checkout(t), sim)
+  const { code, output, deploys } = await exec('deploy', checkout(t, { placement: OFF }), sim)
   assert.equal(code, 1)
   assert.deepEqual(deploys, ['front'])
   assert.match(output, /健康接口返回 503，应为 200/)
@@ -689,7 +763,7 @@ test('旧提交回退：只部署 web 并取回全部域名，不核对运行位
   assert.equal(back.code, 0, back.output)
   assert.deepEqual(back.deploys, ['web'])
   assert.deepEqual(Object.values(sim.state.domains), [at(MAIN), at(MAIN)])
-  const again = await exec('deploy', checkout(t), sim)
+  const again = await exec('deploy', checkout(t, { placement: OFF }), sim)
   assert.equal(again.code, 0, again.output)
   assert.deepEqual(again.deploys, ['front', 'web'])
 })
@@ -805,7 +879,6 @@ test('第三方登录的密钥名称：缺一个就在改动任何东西之前�
 
 test('前置登记的密钥没有录入（含前置还不存在）：在改动任何东西之前停下，只列名称', async (t) => {
   const front = { secrets: { required: ['CRAWLER_TOKEN', 'OTHER_TOKEN'] } }
-  const off = { mode: 'off' }
   const check = (state, options) => exec('check', checkout(t, { front, ...options }), world(state))
   const lacking = await check({ ...daily(), secrets: ['OTHER_TOKEN'] })
   assert.equal(lacking.code, 1)
@@ -814,7 +887,7 @@ test('前置登记的密钥没有录入（含前置还不存在）：在改动�
     /前置 acme-web-front-production 上缺少密钥 CRAWLER_TOKEN。.*--config wrangler\.front\.jsonc --env production/,
   )
   assert.match(lacking.output, /数据库与线上 Worker 都没有改动/)
-  const absent = await check(before(), { placement: off })
+  const absent = await check(before(), { placement: OFF })
   assert.equal(absent.code, 1)
   assert.match(
     absent.output,
@@ -859,7 +932,7 @@ test('读后易主：每次部署命令之前重新核对，变了就停，不�
         if (path.endsWith('/workers/routes') && ++reads === 1) queueMicrotask(() => steal(state))
       },
     })
-    const result = await exec('deploy', checkout(t, { legacy }), early)
+    const result = await exec('deploy', checkout(t, { legacy, placement: OFF }), early)
     assert.equal(result.code, 1)
     assert.deepEqual(result.deploys, [])
     assert.match(result.output, /归本项目以外的 Worker/)
@@ -1012,7 +1085,7 @@ test('逐域证明要连续满 3 次：次数用完时末轮正常、中间断�
     })
     const result = await exec(
       'deploy',
-      checkout(t),
+      checkout(t, { placement: OFF }),
       sim,
       {},
       {
@@ -1101,7 +1174,7 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
     ],
     [{ legacy: true, dist: { account_id: 'e'.repeat(32) } }, /web 构建产物写的 account_id/],
     [{ dist: { name: 'acme-web-staging' } }, /核对 CLOUDFLARE_ENV/],
-    [{ dist: { placement: { mode: 'off' } } }, /运行位置与配置不同/],
+    [{ dist: { placement: OFF } }, /运行位置与配置不同/],
     [{ front: { routes: custom(WWW) } }, /没有公开域名/],
     [
       { front: { services: [{ binding: 'MAIN', service: 'web-staging' }] } },

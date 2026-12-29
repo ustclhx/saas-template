@@ -105,7 +105,7 @@ MCP 端点 SHALL 对每次请求校验 `Authorization: Bearer` 令牌：哈希�
 - **THEN** 30 个账号都被标记，审计有 30 条记录，当晚统计按新口径重算
 
 #### Scenario: 前缀相同的域名
-- **WHEN** agent 按 `lab.io` 找账号，库里另有 `a@mylab.io` 和姓名里含 `lab.io` 的账号
+- **WHEN** agent 按 `lab.example` 找账号，库里另有 `a@mylab.example` 和姓名里含 `lab.example` 的账号
 - **THEN** 这两个账号不在结果里
 
 #### Scenario: 含不存在的账号

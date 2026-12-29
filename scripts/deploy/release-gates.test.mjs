@@ -179,10 +179,10 @@ test('site isolation rejects the staging cross-talk signals', async () => {
       {
         '/sitemap.xml': [
           200,
-          '<sitemapindex><sitemap><loc>https://arcanumber.com/sitemap/en.xml</loc></sitemap></sitemapindex>',
+          '<sitemapindex><sitemap><loc>https://derived.example/sitemap/en.xml</loc></sitemap></sitemapindex>',
         ],
       },
-      /arcanumber\.com/,
+      /derived\.example/,
     ],
     [
       'child sitemap returning 404',
@@ -276,6 +276,64 @@ test('刚部署时的短暂 404：时限内恢复就通过，一直 404 到时�
   assert.deepEqual(await isolationProblems({}, { ...wait, fetchImpl: broken.fetchImpl }), [
     'icon /favicon.ico: status 500',
   ])
+})
+
+test('404 重试的总时限：慢响应、读正文与网络重试都不能越过它，过后才拿到的 200 不算数', async () => {
+  const home = page(goodHead.replace('/favicon.ico', '/icon.png'))
+  const site = siteFixture({ '/': [200, home], '/icon.png': [200, 'icon'] })
+  const LIMIT = 300
+  // 时限到了就中止，与真实 fetch 一致
+  const abortable = (signal, ms) =>
+    new Promise((done, stop) => {
+      const timer = setTimeout(done, ms)
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer)
+        stop(signal.reason)
+      })
+    })
+  for (const [name, late] of [
+    ['慢响应', async (url, { signal }) => (await abortable(signal, 2_500), site(url))],
+    [
+      '响应头先到、正文很慢',
+      async (_url, { signal }) => ({
+        status: 200,
+        text: async () => (await abortable(signal, 2_500), 'icon'),
+      }),
+    ],
+    // 不理会中止信号的响应：晚到的 200 也不能通过
+    [
+      '晚到的 200',
+      async (url) => {
+        await new Promise((done) => setTimeout(done, LIMIT + 200))
+        return site(url)
+      },
+    ],
+    [
+      '网络一直不通',
+      async () => {
+        throw new TypeError('fetch failed')
+      },
+    ],
+  ]) {
+    let calls = 0
+    const fetchImpl = async (url, init) => {
+      if (new URL(url).pathname !== '/icon.png') return site(url)
+      calls += 1
+      return calls === 1 ? new Response('', { status: 404 }) : late(url, init)
+    }
+    const started = performance.now()
+    const problems = await isolationProblems(
+      {},
+      // 网络重试的间隔加起来会越过截止时刻
+      { retryDelayMs: name === '网络一直不通' ? 140 : 10, missingTimeoutMs: LIMIT, fetchImpl },
+    )
+    const elapsed = performance.now() - started
+    assert.equal(problems.length, 1, name)
+    assert.match(problems[0], /^icon \/icon\.png: status (404|599)$/, name)
+    assert.ok(elapsed < 2_000, `${name}：${elapsed} 毫秒才结束`)
+    // 第一次 404 之后，时限内只够再试两次
+    if (name === '网络一直不通') assert.ok(calls <= 3, `请求了 ${calls} 次`)
+  }
 })
 
 test('site isolation requires this environment Plausible site and host', async () => {

@@ -78,7 +78,7 @@ secret 来源与归属见 quick-start 和 `docs/07-infrastructure.md` §4。对�
 pnpm exec wrangler secret put <SECRET_NAME> --env <env>
 ```
 
-web 包括 BETTER_AUTH_SECRET、可选 BOOTSTRAP_ADMIN_EMAILS、所选 OAuth/Turnstile、AI Gateway 或直连 key；jobs 使用邮件/支付/媒体所需 secret；共享支付/媒体 secret 按主 Worker 与 jobs 实际消费配置。前置默认没有 secret，只有项目钩子（`src/front/project.ts`）用到时才在 `wrangler.front.jsonc` 的 `secrets.required` 登记名称，并在 `apps/web` 目录加 `--config wrangler.front.jsonc` 录入；登记了没录入时，`deploy-web.mjs check` 会在改动任何东西之前停下。`secret put` 会产生并部署 Worker 版本，属于写入清单，不能作为只读预检。新 Worker 尚未存在时先按当前 Wrangler 支持流程准备 secret 并协调首次发布，任何提示创建 Worker 都需在已批准清单内。CI secrets 按目标环境 workflow 与 runbook 在 GitHub environment 配置，stdin 输入，不进入 Worker；production 的部署与备份 environment 分开。
+web 包括 BETTER_AUTH_SECRET、可选 BOOTSTRAP_ADMIN_EMAILS、所选 OAuth/Turnstile、AI Gateway 或直连 key；jobs 使用邮件/支付/媒体所需 secret；共享支付/媒体 secret 按主 Worker 与 jobs 实际消费配置。前置默认没有 secret，只有项目钩子（`src/front/project.ts`）用到时才在 `wrangler.front.jsonc` 的 `secrets.required` 登记名称，并在 `apps/web` 目录加 `--config wrangler.front.jsonc` 录入；登记了没录入时，`deploy-web.mjs check` 会在资源解析之后、数据库迁移之前停下（第三方登录的密钥更早，`--apply` 创建资源之前就核对）。`secret put` 会产生并部署 Worker 版本，属于写入清单，不能作为只读预检。新 Worker 尚未存在时先按当前 Wrangler 支持流程准备 secret 并协调首次发布，任何提示创建 Worker 都需在已批准清单内。CI secrets 按目标环境 workflow 与 runbook 在 GitHub environment 配置，stdin 输入，不进入 Worker；production 的部署与备份 environment 分开。
 
 ## 4. 迁移、发布与验收
 
@@ -88,9 +88,9 @@ web 包括 BETTER_AUTH_SECRET、可选 BOOTSTRAP_ADMIN_EMAILS、所选 OAuth/Tur
 
 ```sh
 sha=$(git rev-parse HEAD); out=$(mktemp -d); url=https://<公开域名>   # 与 APP_URL 逐字一致，不带末尾斜杠
-# 1. 改动数据库之前先只读核对：旧网站会不会因换入口而断开、域名归属、同名 DNS 记录、路由占用、数据库地区与运行位置、第三方登录与前置的密钥名称。有一项不合格就停；从旧结构首次切换时运行位置要写 off
+# 1. 资源解析之后、改动数据库之前先只读核对：旧网站会不会因换入口而断开、域名归属、同名 DNS 记录、路由占用、数据库地区与运行位置、第三方登录与前置的密钥名称。有一项不合格就停；从旧结构首次切换时运行位置要写 off
 node scripts/deploy/deploy-web.mjs check --env <env> --url "$url"
-# 2. 按 §1 第 4 步构建 jobs 与 web（web 的 build 同时产出前置），然后核对产物与配置一致（不联网），需要时注入并上传 source map，此后不再重建
+# 2. 按 §1 第 4 步构建 jobs 与 web（web 的 build 同时产出前置），然后核对 jobs 与网站各程序的产物和配置一致（不联网），需要时注入并上传 source map，此后不再重建
 node scripts/deploy/deploy-web.mjs check-build --env <env> --url "$url"
 # 3. 迁移（本节第 1 条）
 # 4. jobs
