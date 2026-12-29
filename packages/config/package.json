@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./analytics": "./src/analytics.ts",
+    "./indexnow": "./src/indexnow.ts",
     "./node": "./src/node.ts",
     "./admin-sections": "./src/admin-sections.ts"
   },

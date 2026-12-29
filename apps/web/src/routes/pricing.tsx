@@ -4,33 +4,26 @@ import {
   getRouteApi,
   useRouter,
 } from '@tanstack/react-router'
-import { type ReactNode, type Ref, useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { trackEvent } from '../features/analytics/track.ts'
-import { MarketingShell } from '../features/marketing/marketing-shell.tsx'
-import { StaticPageBreadcrumb, staticTrail } from '../features/marketing/page-links.tsx'
+import { staticTrail } from '../features/marketing/page-links.tsx'
 import { getMarketingPricing } from '../features/marketing/pricing.functions.ts'
 import {
   groupPricingPlans,
   marketingPlans,
   type PricingCatalog,
-  type PricingKind,
   packExpiryDays,
   pricingKind,
 } from '../features/marketing/pricing-data.ts'
-import { PROJECT_PRICING_KIND } from '../features/marketing/pricing-kind.project.ts'
+import {
+  PricingFrame,
+  PricingPending,
+  PricingSkeleton,
+} from '../features/marketing/pricing-frame.tsx'
 import { useLivePricing } from '../features/marketing/pricing-live.ts'
 import { loadPricing } from '../features/marketing/pricing-loader.isomorphic.ts'
 import { PRICING_MODE } from '../features/marketing/pricing-mode.ts'
-import {
-  PricingBody,
-  PricingError,
-  PricingFacts,
-  PricingFaq,
-  PricingGroups,
-  PricingHero,
-  PricingSkeleton,
-  type PricingState,
-} from '../features/marketing/pricing-page.tsx'
+import { PricingError, PricingGroups } from '../features/marketing/pricing-page.tsx'
 import { PricingPreviewPage } from '../features/marketing/pricing-preview-page.tsx'
 import {
   originFromMatches,
@@ -43,9 +36,9 @@ import { breadcrumbListData, pricingData } from '../features/seo/structured-data
 import { getLocale } from '../paraglide/runtime.js'
 
 export const Route = createFileRoute('/pricing')({
-  // 骨架默认留在路由表里，每个页面都会下载；与页面组件拆在一起，打开定价页时才下载
-  // （pending-component.scan.test.ts 检查）
-  codeSplitGroupings: [['component', 'pendingComponent'], ['errorComponent']],
+  // 骨架默认留在路由表里，每个页面都会下载；打开定价页时才下载。单独一组：
+  // 网速慢时先到先显示，不等套餐卡片这些更大的内容（pricing-frame.tsx；pending-component.scan.test.ts 检查）
+  codeSplitGroupings: [['component'], ['pendingComponent'], ['errorComponent']],
   beforeLoad: () => {
     if (!PRICING_MODE) throw featureNotFound()
   },
@@ -53,11 +46,7 @@ export const Route = createFileRoute('/pricing')({
   loader: ({ abortController }) =>
     PRICING_MODE === 'preview' ? null : loadPricing(abortController.signal),
   component: PricingPage,
-  pendingComponent: () => (
-    <PricingFrame state="loading">
-      <PricingSkeleton />
-    </PricingFrame>
-  ),
+  pendingComponent: PricingPending,
   errorComponent: PricingFailed,
   head: ({ matches }) => {
     const page = staticPage('/pricing', getLocale())
@@ -82,35 +71,6 @@ function PricingOffers({ catalog }: { catalog: PricingCatalog }) {
       dangerouslySetInnerHTML={{ __html: structuredDataJson(data) }}
     />
   ))
-}
-
-function PricingFrame({
-  state,
-  plans,
-  bodyRef,
-  children,
-  packExpiry,
-  kind = PROJECT_PRICING_KIND,
-}: {
-  state: PricingState
-  plans?: number | undefined
-  bodyRef?: Ref<HTMLElement>
-  children: ReactNode
-  /** 真实目录里积分包的有效期；目录未确认时不传，规则条先占位 */
-  packExpiry?: number | null | undefined
-  kind?: PricingKind | undefined
-}) {
-  return (
-    <MarketingShell>
-      <StaticPageBreadcrumb path="/pricing" className="mx-auto max-w-6xl px-4 pt-12 md:px-8" />
-      <PricingHero kind={kind} />
-      {kind === 'both' && <PricingFacts packExpiry={packExpiry} />}
-      <PricingBody state={state} plans={plans} {...(bodyRef && { ref: bodyRef })}>
-        {children}
-      </PricingBody>
-      <PricingFaq />
-    </MarketingShell>
-  )
 }
 
 function PricingFailed() {

@@ -15,7 +15,8 @@ import {
   subscriptionDisplayPrice,
   yearlySavings,
 } from './pricing-data.ts'
-import { PricingGroups, PricingHero } from './pricing-page.tsx'
+import { PricingHero } from './pricing-frame.tsx'
+import { PricingGroups } from './pricing-page.tsx'
 import { formatPrice, Pricing } from './sections/pricing.tsx'
 
 // 首页水合后的重读：保持首屏传入的套餐

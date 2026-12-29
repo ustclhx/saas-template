@@ -2856,7 +2856,18 @@ generatorTest('仓库里的文件都不在 .gitignore 里：生成的项目按�
     cwd: fileURLToPath(new URL('..', import.meta.url)),
     encoding: 'utf8',
   })
-  assert.equal(ignored, '', '在 .gitignore 里为这些文件加例外（!路径）')
+  assert.equal(ignored, '', '在 .gitignore 里为这些文件逐个加例外（!/完整路径）')
+  // 例外只给这几个文件：别处叫 .env.<名字>.example 的可能装着真实配置，仍要忽略
+  const others = ['.env.prod.example', 'apps/web/.env.a.example', 'deploy/selfhost/.env.b.example']
+  assert.deepEqual(
+    execFileSync('git', ['check-ignore', '--no-index', ...others], {
+      cwd: fileURLToPath(new URL('..', import.meta.url)),
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n'),
+    others,
+  )
 })
 
 generatorTest('改名后锁文件依赖按新包名重排，模板自身不变', async () => {

@@ -189,6 +189,26 @@ describe('页面源码', () => {
     expect([page.text, page.jsonLd]).toEqual(['after', [data]])
   })
 
+  it('属性值里写着标签字样时，脚本里的文字不会被当成正文', () => {
+    const fact = '8 credits'
+    for (const open of ['<script>', '<style>', '<!--', '<script type=&quot;a&quot;>'])
+      for (const quote of ['"', "'"]) {
+        const page = readPage(
+          `<body><h1>a</h1><p title=${quote}${open}${quote}>before</p><script>var a="${fact}"</script><p>after</p></body>`,
+        )
+        expect(page.text, open + quote).toBe('a before after')
+        expect(containsFact(page, fact), open + quote).toBe(false)
+      }
+    // 正文里真的有时照常认得，属性里的文字本身不算
+    expect(
+      containsFact(
+        readPage(`<body><p title="<script>">${fact}</p><script>1</script></body>`),
+        fact,
+      ),
+    ).toBe(true)
+    expect(containsFact(readPage(`<body><p title="${fact}">a</p></body>`), fact)).toBe(false)
+  })
+
   it('文字被标签或注释拆开也能对上，数字只对上一半不算', () => {
     const page = readPage(
       html(

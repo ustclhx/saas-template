@@ -15,6 +15,7 @@ import {
   FRONT_VERSION_HEADER,
   parseFrontVersion,
 } from '../server/front-version.ts'
+import type { FinalResponseContext, FrontEnv, ProjectFinalize, ProjectGate } from './contract.ts'
 import front from './index.ts'
 import { withResponseHeaders } from './response.ts'
 
@@ -45,6 +46,13 @@ function call(url: string, init?: RequestInit) {
     { waitUntil } as unknown as ExecutionContext,
   )
 }
+// 类型用例（pnpm typecheck）：项目保留的旧写法参数更少，仍要符合约定；index.ts 按约定调用由模板自带的两参数 project.ts 核对
+;((_request: Request, _env: FrontEnv) => undefined) satisfies ProjectGate<FrontEnv>
+;((
+  _request: Request,
+  response: Response,
+  _context: Pick<FinalResponseContext<FrontEnv>, 'env' | 'waitUntil'>,
+) => response) satisfies ProjectFinalize<FrontEnv>
 
 /** 转给主 Worker 的请求 */
 const sent = () => {

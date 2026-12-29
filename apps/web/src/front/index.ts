@@ -17,7 +17,7 @@ import {
 } from '../server/front-version.ts'
 import { isStaticFile } from '../server/static-files.ts'
 import type { ProjectFrontConfig } from './config.project.ts'
-import type { ProjectGateResult } from './contract.ts'
+import type { ProjectFinalize, ProjectGate, ProjectGateResult } from './contract.ts'
 import { logFailure } from './error-log.ts'
 import { finalizeResponse, gateProjectRequest, type ProjectFrontEnv } from './project.ts'
 import { withResponseHeaders } from './response.ts'
@@ -25,6 +25,10 @@ import { withResponseHeaders } from './response.ts'
 /** 构建时注入（scripts/build-front.ts） */
 declare const __FRONT_SECURITY__: FrontSecurity
 declare const __FRONT_PROJECT__: ProjectFrontConfig
+
+// 按约定的类型调用，不直接调用导入的实现：project.ts 是项目自有文件，参数比约定少的旧写法也要能通过类型检查
+const gate: ProjectGate<ProjectFrontEnv> = gateProjectRequest
+const finalize: ProjectFinalize<ProjectFrontEnv> = finalizeResponse
 
 export default {
   fetch(request, env, ctx) {
@@ -41,7 +45,7 @@ export default {
 
     async function finalized(response: Response) {
       try {
-        return await finalizeResponse(request, response, {
+        return await finalize(request, response, {
           env,
           config: __FRONT_PROJECT__,
           // 后台工作失败时由这里记录；交给平台会把异常正文写进日志
@@ -85,7 +89,7 @@ async function respond(
   try {
     // 静态目录与主 Worker 的顺序一致：不过闸门。到这里说明前置没有这个文件，或地址带转义（跳到规范地址）。
     // 没有时也要问主 Worker：发布途中它可能先有新文件，两边都没有才由它回不缓存的 404。
-    if (!isStaticFile(request)) gated = await gateProjectRequest(request, env, __FRONT_PROJECT__)
+    if (!isStaticFile(request)) gated = await gate(request, env, __FRONT_PROJECT__)
   } catch (error) {
     logFailure('front.gate_failed', error)
     return { response: failure(500, 'Internal Server Error'), toMain: false }

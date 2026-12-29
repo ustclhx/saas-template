@@ -1,7 +1,5 @@
-// 不引用任何模块：前置 Worker 的项目钩子上报路径时也用它，而 indexnow-key.ts 会带入整个 @saas/config。
-
-/** 长得像密钥、其实是公开固定地址的文件名（8 个字符以上的才会混淆），照原样记录 */
-const PUBLIC_NAMES = new Set(['indexnow', 'llms-full', 'security'])
+// 只引用不带依赖的 @saas/config/indexnow：前置 Worker 的项目钩子上报路径时也用它，不能带入整个 @saas/config。
+import { isReservedTextName } from '@saas/config/indexnow'
 
 /**
  * 请求日志与错误上报里的路径：形如 `/<密钥>.txt` 的地址（含大小写、百分号编码、语言前缀与尾斜杠变体，
@@ -15,5 +13,5 @@ export function requestLogPath(path: string): string {
     // 非法编码按原文判断
   }
   const name = /^(?:\/[^/]+)?\/([a-z0-9-]{8,128})\.txt\/*$/i.exec(decoded)?.[1]
-  return name && !PUBLIC_NAMES.has(name.toLowerCase()) ? '/{key}.txt' : path
+  return name && !isReservedTextName(name) ? '/{key}.txt' : path
 }

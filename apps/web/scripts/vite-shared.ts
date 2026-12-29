@@ -23,6 +23,7 @@ import {
 } from '../src/features/marketing/prerender.ts'
 import { PROJECT_PRICING_PREVIEW } from '../src/features/marketing/pricing-preview.project.ts'
 import { assertPricingPreview } from '../src/features/marketing/pricing-preview.ts'
+import { bundlerRuntimeMap } from './bundler-runtime-map.ts'
 import { clientAnalytics } from './client-analytics.ts'
 import { clientPricingMode } from './client-pricing-mode.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
@@ -103,6 +104,7 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
     clientPricingMode(templateConfig),
     clientPureSchemas(),
     marketingShellChunk(),
+    bundlerRuntimeMap(),
     tailwindcss(),
     i18nMessages({
       i18n,

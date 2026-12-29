@@ -16,7 +16,7 @@ import { PRICING_KIND_PARAM } from './pricing-kind.ts'
 /**
  * 服务端等不到正式目录时，定价页先显示加载态，再换成真实价格（add-front-worker design §7.2）：换上去时页面不能大跳。
  * 上限取「良好」的 0.1（https://web.dev/articles/cls ，2026-12-24 核对）；这里把全部移动直接相加，比官方按时间窗取最大更严。
- * 失败时先看骨架与真实内容是否还共用布局（features/marketing/pricing-page.tsx 的 PricingColumns 等）。
+ * 失败时先看骨架与真实内容是否还共用布局（features/marketing/pricing-frame.tsx 的 PricingColumns 等）。
  */
 const MAX_LAYOUT_SHIFT = 0.1
 const DEVICES = {

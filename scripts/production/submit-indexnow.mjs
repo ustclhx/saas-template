@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
-import { indexNowKey } from '../../packages/config/src/indexnow.ts'
+import { INDEXNOW_KEY_RULE, indexNowKey } from '../../packages/config/src/indexnow.ts'
 import { lastmodChanged, validLastmod } from '../../packages/shared/src/lastmod.ts'
 import { isMain } from '../lib/is-main.mjs'
 import { LEGACY, NAMED } from './html-entities.mjs'
@@ -18,7 +18,7 @@ import { LEGACY, NAMED } from './html-entities.mjs'
  */
 const ENDPOINT = 'https://api.indexnow.org/indexnow'
 const MAX_URLS = 10_000
-const NO_KEY = 'INDEXNOW_KEY not set or not 8-128 letters, digits or dashes'
+const NO_KEY = INDEXNOW_KEY_RULE.en
 /** 一次普通发版应为零或个位数；超过说明对比可能误判，截断防止又全量推 */
 export const CHANGED_LIMIT = 50
 /** 每站读图与逐页确认的总时限，超过就只提交已确认的地址 */

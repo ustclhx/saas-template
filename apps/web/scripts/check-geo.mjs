@@ -12,7 +12,7 @@
 //   --pricing：定价页不在 /pricing 时写明路径，可重复。
 //   --require：临时指定必含文字，可重复；用了它就不读 geo-facts.project.mjs，首页与定价页只查默认语言；robots.txt 仍核对全部语言的私有路径与分享页。
 import { parseArgs } from 'node:util'
-import { Window } from 'happy-dom'
+import { parse } from 'parse5'
 import { inspectPricingHtml } from '../../../scripts/deploy/pricing-html.mjs'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import {
@@ -190,74 +190,60 @@ const INLINE = new Set(
 )
 const collapse = (text) => text.replace(/\s+/g, ' ').trim()
 
+const attribute = (element, name) => element.attrs.find((attr) => attr.name === name)?.value
+
 const isHidden = (element) =>
-  element.hasAttribute('hidden') ||
+  attribute(element, 'hidden') !== undefined ||
   /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(
-    element.getAttribute('style') ?? '',
+    attribute(element, 'style') ?? '',
   )
 
-/**
- * happy-dom 把脚本与样式里的 `<`（如压缩后的 `i<k.length`）当成标签开头，后面的正文会跟着读不到。
- * 先换成等价的转义：正文本来就不读脚本，JSON-LD 解析出来的内容不变。注释里的 <script> 不是脚本，原样跳过。
- */
-const escapeRawText = (html) =>
-  html.replace(
-    /<!--[\s\S]*?-->|(<(script|style)\b(?:"[^"]*"|'[^']*'|[^"'>])*>)([\s\S]*?)(?=<\/\2[\s/>])/gi,
-    (whole, open, _name, content) => (open ? open + content.replaceAll('<', '\\u003c') : whole),
-  )
+const isJsonLd = (element) =>
+  element.tagName === 'script' &&
+  attribute(element, 'type')?.split(';')[0].trim().toLowerCase() === 'application/ld+json'
 
 /**
- * 不执行脚本能读到什么。`text` 把行内标签两侧的文字连着读（`$<b>19</b>` 是 $19），`spaced` 在每个标签处断开；
+ * 不执行脚本能读到什么。按 HTML 标准解析（parse5），与浏览器得到同一棵树：脚本里的 `<`、属性值与注释里的标签字样都不会认错。
+ * `text` 把行内标签两侧的文字连着读（`$<b>19</b>` 是 $19），`spaced` 在每个标签处断开；
  * 页面不加载样式，分不清相邻的行内标签看上去有没有间隔，所以两种都留着比对。折叠面板（details）里的文字算有。
  */
 export function readPage(html) {
-  const window = new Window({
-    settings: {
-      disableJavaScriptFileLoading: true,
-      disableCSSFileLoading: true,
-      disableIframePageLoading: true,
-    },
-  })
-  try {
-    const document = new window.DOMParser().parseFromString(escapeRawText(html), 'text/html')
-    let text = ''
-    let spaced = ''
-    const headings = []
-    const walk = (node) => {
-      if (node.nodeType === 3) {
-        text += node.data
-        spaced += node.data
-        return
-      }
-      if (node.nodeType !== 1) return
-      const tag = node.tagName.toUpperCase()
-      if (SKIPPED.has(tag) || isHidden(node)) return
-      const gap = INLINE.has(tag) ? '' : ' '
-      const start = text.length
-      text += gap
-      spaced += ' '
-      for (const child of node.childNodes) walk(child)
-      if (tag === 'H1') headings.push(collapse(text.slice(start)))
-      text += gap
-      spaced += ' '
+  let text = ''
+  let spaced = ''
+  const headings = []
+  const jsonLd = []
+  const read = (node) => {
+    if (node.nodeName === '#text') {
+      text += node.value
+      spaced += node.value
+      return
     }
-    if (document.body) walk(document.body)
-    const jsonLd = [...document.querySelectorAll('script[type]')]
-      .filter(
-        (script) =>
-          script.getAttribute('type').split(';')[0].trim().toLowerCase() === 'application/ld+json',
-      )
-      .map((script) => {
-        try {
-          return JSON.parse(script.textContent)
-        } catch {
-          return undefined
-        }
-      })
-    return { text: collapse(text), spaced: collapse(spaced), headings, jsonLd }
-  } finally {
-    window.close()
+    if (!node.tagName) return
+    const tag = node.tagName.toUpperCase()
+    if (SKIPPED.has(tag) || isHidden(node)) return
+    const gap = INLINE.has(tag) ? '' : ' '
+    const start = text.length
+    text += gap
+    spaced += ' '
+    for (const child of node.childNodes) read(child)
+    if (tag === 'H1') headings.push(collapse(text.slice(start)))
+    text += gap
+    spaced += ' '
   }
+  // 结构化数据可以写在 head 里，也可以在隐藏的节点里；template 的内容不在 childNodes 里，不算
+  const visit = (node) => {
+    if (node.tagName === 'body') read(node)
+    if (node.tagName && isJsonLd(node)) {
+      try {
+        jsonLd.push(JSON.parse(node.childNodes.map(({ value }) => value).join('')))
+      } catch {
+        jsonLd.push(undefined)
+      }
+    }
+    for (const child of node.childNodes ?? []) visit(child)
+  }
+  visit(parse(html))
+  return { text: collapse(text), spaced: collapse(spaced), headings, jsonLd }
 }
 
 /** 数字开头或结尾的文字不能只对上一半：`$19` 不算出现在 `$199`、`$19.99` 里 */

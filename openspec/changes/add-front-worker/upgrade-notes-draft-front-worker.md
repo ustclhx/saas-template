@@ -77,7 +77,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 
    同步工具只自动搬一种写法：`apps/web/wrangler.jsonc` 的 `env.staging`、`env.production` 里，`routes` 每条都是 `{ "pattern": "<主机名>", "custom_domain": true }`。顶层的 `routes`、任何一层的 `route`、带路径或通配符的普通路由、另加的环境，以及你已有自己的 `wrangler.front.jsonc`，都会在改动任何文件之前一次列全并停下：按提示改好、提交，再重跑。自己加过 `AUTH_NEAR_DB` 绑定的，先在该环境写 `"placement": { "mode": "off" }`、保留绑定，提交后再同步。项目还没有 `apps/web/src/front/project.ts` 时由同步工具交付一份空的；已经有自己写的，保留你的，不会被覆盖。同步报告的「注意」会写明搬了哪些域名、哪个环境还缺域名，逐条看完再往下做。
 3. 把 `apps/web/src/server/project-gate.ts` 里的规则移到 `apps/web/src/front/project.ts`，然后删掉旧文件并提交。没改过的旧文件由同步工具删掉，这条可跳过；改过的会列为冲突「需人工迁移」，原文件不动。旧文件还在时构建会停下，并写明怎么移。
-   - 跳转、按域名选预渲染目录、非本站语言返回 404：放进 `gateProjectRequest(request, env, config)`。第二个参数现在直接是 `env`，不再是 `{ env, envValid }`；第三个是 `front/config.project.ts` 返回的公开配置。
+   - 跳转、按域名选预渲染目录、非本站语言返回 404：放进 `gateProjectRequest(request, env, config)`。第二个参数现在直接是 `env`，不再是 `{ env, envValid }`；第三个是 `front/config.project.ts` 返回的公开配置，用不到可以不写。
    - 爬虫访问上报、整站 noindex：放进 `finalizeResponse`，它能读到最终状态码，用 `context.waitUntil` 发送。首次切换时，从前置接到域名到新的主 Worker 发布成功之间（通常一两分钟，中途失败则到重跑成功或退回为止），旧主程序也还在上报，定价页这类由主程序返回的页面同一次抓取会记两次。记下切换的起止时间，看这段抓取量时按重复处理。
    - 这里拿不到数据库、会话和主 Worker 的密钥，只能做轻量判断；大小有上限，由 `pnpm check:worker-budget` 检查。（适用：target=cloudflare）
 4. 核对公开域名已从 `apps/web/wrangler.jsonc` 移到 `apps/web/wrangler.front.jsonc` 的同一环境。同步工具会把各环境的 `routes` 连同注释整段搬过去，值不变，裸域、www 和其他自有域名一起搬。下面两种要自己动手：没有用同步工具的，自己剪切过去并保留 `custom_domain: true`；仍是 `.invalid` 占位域名的（原来的配置里没写域名），填上真实域名。主 Worker 各环境的 `"workers_dev"`、`"preview_urls"` 都是 `false`，不留 `routes`；同步工具会一律关掉，原来开着的写进报告，切换后原来的 `workers.dev` 地址不再可用。`APP_URL` 仍写在主 Worker 与 jobs：原来就用自有域名的不用改；预发原来只用 `workers.dev` 的，先定好预发自己的域名，再一起改四处并保持一致：前置 `env.staging` 的 `routes`、web 与 jobs 的 `env.staging` 里的 `APP_URL`、预发发布工作流里的地址，其余准备见「部署顺序」。（适用：target=cloudflare）
@@ -236,25 +236,26 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 ### 首页下载的脚本更少，登录客户端不会再混进来
 
 - 发生了什么：读取「登录已过期」提示的代码会顺带引用整个登录客户端（约 16 KB）。首页或公开页放了对话、分享等功能的网站，访客一打开就要下载它。定价页、账单页和对话页的加载骨架也留在每一页都下载的公共脚本里。
-- 现在：登录后跳去哪里的计算单独成一个小文件，加载骨架改为打开对应页面时才下载，首页与各页共用的页头页脚单独成一个脚本。模板首页的脚本从 218,524 字节降到 208,673 字节，打开后一共要下载的脚本从 305,980 字节降到 284,537 字节（压缩后）。首页再混进登录客户端时，设了 `homeScriptGzipBudget` 的项目构建会失败，没设的给出警告。
-- 对你的影响：首页脚本上限不变。项目自己的页面写了加载骨架却没有单独拆出来的，单元测试会失败并列出是哪几个文件。
+- 现在：登录后跳去哪里的计算单独成一个小文件，加载骨架改为打开对应页面时才下载，并且单独成一个文件，不用等整页内容下载完就能先显示；首页与各页共用的页头页脚单独成一个脚本。模板首页的脚本从 218,524 字节降到 208,668 字节，打开后一共要下载的脚本从 305,980 字节降到 284,604 字节（压缩后）。首页再混进登录客户端时，设了 `homeScriptGzipBudget` 的项目构建会失败，没设的给出警告。
+- 对你的影响：首页脚本上限不变。项目自己的页面写了加载骨架却没有单独拆出来的（包括和页面组件拆在同一组的），单元测试会失败并列出是哪几个文件。
 - 要你做什么：
   - 从 `features/auth/auth-client.ts` 导入 `AFTER_SIGN_IN_PATH`、`safeAppDestination`、`requestedDestination`、`signInDestination` 或 `signInCallbackURL` 的，改从 `features/auth/sign-in-destination.ts` 导入；导入 `requestLogPath` 的，改从 `features/seo/request-log-path.ts` 导入。类型检查会报出没改的地方。
-  - 自己的页面有 `pendingComponent` 的，在同一个路由选项里加上 `codeSplitGroupings`，写法照测试的报错。
+  - 自己的页面有 `pendingComponent` 的，在同一个路由选项里加上 `codeSplitGroupings`，让骨架独占一组，写法照测试的报错。
+  - 从 `features/marketing/pricing-page.tsx` 导入 `PricingHero`、`PricingHeading`、`PricingFacts`、`PricingBody`、`PricingFaq`、`PricingSkeleton` 或 `PricingState` 的，改从 `features/marketing/pricing-frame.tsx` 导入；改过这几段样式或文字的，把改动挪过去。类型检查会报出没改的导入。
 
 ### 前置的项目规则能读到公开配置
 
 - 发生了什么：前置 Worker 的部署配置里没有站点标识、语言清单这类公开配置，`front/project.ts` 里的规则读不到，只能自己想办法在构建时塞进去。
 - 现在：新增项目自有文件 `apps/web/src/front/config.project.ts`。构建时把主程序的公开变量和模板配置交给它，返回的内容会写进前置，`gateProjectRequest` 的第三个参数和 `finalizeResponse` 的 `context.config` 都能取到。
-- 对你的影响：默认是空的，不用的不受影响。以后同步不会覆盖。
+- 对你的影响：默认是空的，不用的不受影响。以后同步不会覆盖。`front/project.ts` 里已经写好的两参数 `gateProjectRequest(request, env)` 不用改，类型检查和运行都照旧；要用公开配置时再加第三个参数。
 - 要你做什么：自己改过 `apps/web/scripts/build-front.ts` 来塞配置的，把取值移到这个文件，再把构建脚本恢复成模板版本。密钥不要放进来，照旧用 `wrangler secret put` 录入。
 
 ### 发布检查、请求日志和菜单的几处修正
 
-- 发生了什么：内联脚本里有 `i<k.length` 这类写法时，发布检查会漏读后面的正文，误报「缺少内容」；请求日志把 `/llms-full.txt` 当成收录密钥文件，记成 `/{key}.txt`；鼠标悬停打开的菜单在电脑很忙时，移开后可能不关；生成的项目缺少自托管的三个示例配置（备份、对象存储、只读副本）；只卖一类套餐或只有一种语言的项目，`test:front` 会失败。
-- 现在：都已改好。`test:front` 按 `pricing-kind.project.ts` 写明的套餐类型和启用的语言核对。
-- 对你的影响：同步后会多出 `deploy/selfhost/.env.backup.example`、`.env.object-storage.example`、`.env.replica.example`，`.gitignore` 也多一行例外。
-- 要你做什么：`.gitignore` 自己改过、同步时有冲突的，保留 `!.env.*.example` 这一行，否则这三个文件提交不进去。定价页的付款链接不进 `/app` 而是自己的入口（如 `/buy`）的，确认它已登记在 `private-paths.project.ts`。
+- 发生了什么：内联脚本里有 `i<k.length` 这类写法时，发布检查会漏读后面的正文，误报「缺少内容」；请求日志把 `/llms-full.txt` 当成收录密钥文件，记成 `/{key}.txt`；错误上报里带查询参数的这类地址认不出来；鼠标悬停打开的菜单在电脑很忙时，移开后可能不关；生成的项目缺少自托管的三个示例配置（备份、对象存储、只读副本）；只卖一类套餐或只有一种语言的项目，`test:front` 会失败。
+- 现在：都已改好。发布检查改用按 HTML 标准解析的库 `parse5`，属性里写着标签字样也不会读错。`indexnow`、`llms-full`、`security` 这几个公开文件名（不分大小写）不能再当 `INDEXNOW_KEY`，设成它们按没有配置处理，不提交收录。`test:front` 按 `pricing-kind.project.ts` 写明的套餐类型和启用的语言核对。
+- 对你的影响：同步后会多出 `deploy/selfhost/.env.backup.example`、`.env.object-storage.example`、`.env.replica.example`，`.gitignore` 也多三行例外，每行只放行其中一个文件。
+- 要你做什么：`.gitignore` 自己改过、同步时有冲突的，保留 `!/deploy/selfhost/.env.backup.example` 等三行，否则这三个文件提交不进去；不要写成 `!.env.*.example`，那会把别处装着真实配置的同名文件也放进仓库。`INDEXNOW_KEY` 正好是上面三个名字之一的，换一把随机的密钥，web 运行环境和生产部署的 GitHub secret 两处一起换。定价页的付款链接不进 `/app` 而是自己的入口（如 `/buy`）的，确认它已登记在 `private-paths.project.ts`。
 
 ### 构建不再被占用的调试端口卡住
 

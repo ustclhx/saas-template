@@ -1,4 +1,4 @@
-import { indexNowKey } from '../../../packages/config/src/indexnow.ts'
+import { INDEXNOW_KEY_RULE, indexNowKey } from '../../../packages/config/src/indexnow.ts'
 import { submitIndexNow } from '../../production/submit-indexnow.mjs'
 import { notApplicable, STATUS } from '../lib/steps.mjs'
 
@@ -15,7 +15,7 @@ export const indexnowStep = {
   async run(ctx) {
     if (!ctx.env.INDEXNOW_KEY?.trim()) return notApplicable('未设置环境变量 INDEXNOW_KEY')
     const key = indexNowKey(ctx.env)
-    if (!key) return notApplicable('INDEXNOW_KEY 须为 8–128 位字母、数字或连字符')
+    if (!key) return notApplicable(INDEXNOW_KEY_RULE.zh)
     ctx.redact.add(key)
     const hosts = ctx.targets.environments.production?.hosts ?? []
     if (hosts.length === 0) return notApplicable('没有生产访问域名')

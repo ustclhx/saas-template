@@ -86,7 +86,7 @@ saas-template/
 
 <!-- cloudflare-only:start -->
 **项目闸门与最终响应** `apps/web/src/front/project.ts`：前置 Worker（`src/front/index.ts`，Cloudflare 上唯一的公开入口）的两个钩子。
-`gateProjectRequest(request, env, config)` 在查找预渲染页之前调用，返回值：
+`gateProjectRequest(request, env, config)` 在查找预渲染页之前调用（用不到 `config` 可以不写），返回值：
 
 | 返回 | 行为 |
 |---|---|

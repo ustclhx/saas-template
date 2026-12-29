@@ -135,7 +135,7 @@ compact 一列只在组件内部生效（组件经 size-context 按密度取类�
 | `text-xs` | caption | 不用 micro；micro 只留给角标与键帽 |
 | `text-sm` | body | 带半粗的小标题也落 body，保留原有字重 |
 | `text-base` | title | 字号不变，行高 24 → 22；原有 `leading-*` 保留 |
-| `text-lg` | title；紧跟 hero 的两处导语落 heading | heading 的两处：`features/marketing/sections/hero.tsx`、`features/marketing/pricing-page.tsx`。下列 6 处按标题规则另行取值 |
+| `text-lg` | title；紧跟 hero 的两处导语落 heading | heading 的两处：`features/marketing/sections/hero.tsx`、`features/marketing/pricing-frame.tsx`。下列 6 处按标题规则另行取值 |
 | `text-xl` | heading | 下列 6 处按标题规则另行取值 |
 | `text-2xl` | heading-lg | |
 | `text-3xl` | display | 营销区块标题，30 → 28。下列 6 处按标题规则另行取值 |
