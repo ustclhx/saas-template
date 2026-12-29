@@ -52,7 +52,7 @@ function run(command, args, { cwd = root, timeout = 60_000 } = {}) {
     }
     if (stage === 'build' || (stage === 'start' && args.includes('up'))) {
       // 构建尚无 secret；compose up 仅输出服务状态，不转储服务日志或 secret。
-      console.error((result.stderr || result.stdout || '').split('\n').slice(-20).join('\n'))
+      console.error((result.stderr || result.stdout || '').split('\n').slice(-80).join('\n'))
     }
     if (stage === 'browser') {
       const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
@@ -308,7 +308,10 @@ try {
     secret('valkey_url', `redis://default:${cachePassword}@valkey:6379`)
     writeFileSync(
       override,
+      // 正式配置固定用宿主 80/443，GitHub 的机器偶尔已占着 443；这里只发布一个由 Docker 选的空闲端口
       `services:
+  caddy:
+    ports: !override ['127.0.0.1::8443']
   web:
     volumes: ['${join(root, 'scripts/selfhost-features-routes.mjs')}:/features-routes.mjs:ro']
   jobs:
@@ -365,6 +368,8 @@ secrets:
     stage = 'start'
     started = true
     compose('up', '-d', '--wait', '--wait-timeout', '180')
+    const address = compose('port', 'caddy', '8443').trim()
+    assert(/^127\.0\.0\.1:\d+$/.test(address), 'Caddy host port missing')
     stage = 'readiness'
     const deadline = Date.now() + 360_000
     let ready
@@ -404,8 +409,8 @@ secrets:
       '--show-error',
       '--cacert',
       env.CA_FILE,
-      '--resolve',
-      `${domain}:443:127.0.0.1`,
+      '--connect-to',
+      `${domain}:443:${address}`,
       `${env.APP_URL}/api/health`,
     ])
     evidence('features.routes', {
@@ -419,6 +424,7 @@ secrets:
     Object.assign(env, {
       SELFHOST_COMPOSE_FILE: [composeFile, override].join(delimiter),
       SELFHOST_BASE_URL: env.APP_URL,
+      SELFHOST_ADDRESS: address,
       SELFHOST_LOCALE: 'zh',
       SELFHOST_MARKETING: 'false',
       SELFHOST_I18N: 'false',
