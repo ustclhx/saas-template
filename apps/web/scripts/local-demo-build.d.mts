@@ -6,3 +6,4 @@ export function demoTemplateConfig<T extends { features: object; analytics: obje
   config: T,
 ): T
 export function demoWorkerConfig(config: Record<string, unknown>, url: string): void
+export function demoBuildCleanup(root: string): () => void

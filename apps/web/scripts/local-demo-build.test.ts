@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import templateConfig from '../../../template.config.ts'
 import {
+  demoBuildCleanup,
   demoTemplateConfig,
   demoWorkerConfig,
   localDemoUrl,
@@ -47,7 +51,7 @@ describe('本地演示的构建设置', () => {
     })
   })
 
-  it('Worker 配置不带数据库与 jobs 的绑定，变量里没有运行条件', () => {
+  it('Worker 配置不带数据库与 jobs 的绑定，变量里没有运行条件，账号无效、发布不了', () => {
     const config: Record<string, unknown> = {
       name: 'web',
       ai: {},
@@ -63,6 +67,30 @@ describe('本地演示的构建设置', () => {
       workflows: [],
       queues: { producers: [], consumers: [] },
       vars: { APP_URL: 'http://localhost:3100' },
+      account_id: 'local-demo',
     })
+  })
+
+  it.each([
+    ['原来没有', null, null],
+    ['指向正式产物', '../../dist/server/wrangler.json', '../../dist/server/wrangler.json'],
+    ['上次中断留下的演示产物', '../local-demo/cloudflare/server/wrangler.json', null],
+  ])('收尾删掉构建期的配置与运行条件，部署指向恢复原样：%s', (_, before, after) => {
+    const root = mkdtempSync(join(tmpdir(), 'local-demo-'))
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    const pointer = join(root, '.wrangler/deploy/config.json')
+    const output = join(root, '.wrangler/local-demo/cloudflare')
+    for (const path of ['.wrangler/deploy', '.wrangler/local-demo/cloudflare/server'])
+      mkdirSync(join(root, path), { recursive: true })
+    if (before) writeFileSync(pointer, before)
+    const clean = demoBuildCleanup(root)
+    writeFileSync(pointer, '../local-demo/cloudflare/server/wrangler.json')
+    for (const file of ['wrangler.json', '.dev.vars', 'index.js'])
+      writeFileSync(join(output, 'server', file), '')
+    clean()
+    expect(existsSync(pointer) ? readFileSync(pointer, 'utf8') : null).toBe(after)
+    expect(existsSync(join(output, 'server/wrangler.json'))).toBe(false)
+    expect(existsSync(join(output, 'server/.dev.vars'))).toBe(false)
+    expect(existsSync(join(output, 'server/index.js'))).toBe(true)
   })
 })

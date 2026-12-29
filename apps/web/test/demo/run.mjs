@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { demoBuildCleanup } from '../../scripts/local-demo-build.mjs'
 import {
   freePort,
   localDirectory,
@@ -43,6 +44,8 @@ if (CI) {
 const pointer = join(web, '.wrangler/deploy/config.json')
 const readPointer = () => (existsSync(pointer) ? readFileSync(pointer, 'utf8') : null)
 const before = readPointer()
+// 中断时演示进程被直接结束，来不及自己收尾
+onExit(demoBuildCleanup(web))
 
 const demo = spawn(process.execPath, ['scripts/local-demo.mjs', 'preview'], {
   cwd: web,

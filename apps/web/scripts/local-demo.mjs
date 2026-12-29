@@ -7,10 +7,10 @@ import './local-demo-isolate.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEMO_MARKER } from './check-demo-artifact.mjs'
-import { localDemoUrl, webOutput } from './local-demo-build.mjs'
+import { demoBuildCleanup, localDemoUrl, webOutput } from './local-demo-build.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const args = process.argv.slice(2)
@@ -93,18 +93,8 @@ const vite = join(root, 'node_modules/vite/bin/vite.js')
  */
 async function buildCloudflare() {
   const output = join(root, webOutput('cloudflare'))
-  const pointer = join(root, '.wrangler/deploy/config.json')
-  const before = existsSync(pointer) ? readFileSync(pointer) : null
   const built = (worker) => join(output, worker, 'wrangler.json')
-  const restore = () => {
-    for (const worker of ['server', 'limiter']) rmSync(built(worker), { force: true })
-    rmSync(join(output, 'server/.dev.vars'), { force: true })
-    if (before === null) rmSync(pointer, { force: true })
-    else {
-      mkdirSync(dirname(pointer), { recursive: true })
-      writeFileSync(pointer, before)
-    }
-  }
+  const restore = demoBuildCleanup(root)
   process.once('exit', restore)
   rmSync(output, { recursive: true, force: true })
   mkdirSync(output, { recursive: true })
