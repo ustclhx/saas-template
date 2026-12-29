@@ -6,27 +6,27 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
+import { decodeMappings } from './check-home-bundle.mjs'
 
 /** 启动文件在监控就绪前运行，单独打包，与应用只传摘要（src/node/observer-context.ts） */
 const BOOTSTRAP = 'index.mjs'
 /** 第一遍构建的中间产物：映射停在这里，说明没有接回原源码（vite.node.config.ts 的 serviceInputMaps） */
 const INTERMEDIATE = '/.nitro/vite/services/'
 
+/** 只转发 CommonJS 依赖的文件（packages/ui/src/icons.ts）编译后剩下的取值语句，依赖本体在另一个文件里 */
+const CJS_FORWARD =
+  /^var import_[\w$]+ = (?:require_[\w$]+\(\)|(?:\/\* @__PURE__ \*\/ )?__toESM\(require_[\w$]+\(\)(?:, 1)?\));$/gm
+
 /**
  * 代码里只有打包器生成的虚拟模块（区段名以 `\0` 开头）、导入导出语句和 CommonJS 依赖的转接，本来就没有仓库源码可映射。
- * 只按内容判断，认不出的一律不放行。
+ * 只按内容判断，认不出的一律不放行。取值语句只在 source map 列出了源文件（`listed`）时放行，由调用方继续比对那些源文件。
  */
-function isGenerated(code) {
+function isGenerated(code, listed = false) {
   return (
-    code
+    (listed ? code.replace(CJS_FORWARD, '') : code)
       .replace(/^\/\/#region \\0[\s\S]*?^\/\/#endregion$/gm, '')
       .replace(/^import (?:[^;"']*? from )?["'][^"']*["'];/gm, '')
       .replace(/^export (?:\{[^}]*\}|\*(?: as [\w$]+)?)(?: from ["'][^"']*["'])?;/gm, '')
-      // 只转发 CommonJS 依赖的文件（packages/ui/src/icons.ts）编译后剩下的取值语句，依赖本体在另一个文件里
-      .replace(
-        /^var import_[\w$]+ = (?:require_[\w$]+\(\)|(?:\/\* @__PURE__ \*\/ )?__toESM\(require_[\w$]+\(\)(?:, 1)?\));$/gm,
-        '',
-      )
       // 构建后注入的 Sentry 调试编号（scripts/sentry-node-maps.mjs）
       .replace(/^!function\(\)\{try\{.*_sentryDebugIds.*$/gm, '')
       .replace(/^\/\/.*$/gm, '')
@@ -36,6 +36,7 @@ function isGenerated(code) {
 
 /**
  * 按 source map 找出进入了多个产物文件的仓库源文件；第三方依赖与虚拟模块不在范围内。
+ * 没有一处能追到源位置的文件，内容必须只是转发，它列出的源文件仍计入比对：形状像转发的语句也可能来自仓库源码。
  * `unverifiable` 是有代码却追不到原源码的产物文件：里面有没有重复无从得知，同样算失败。
  */
 export function findDuplicateSources(serverDir, repoRoot) {
@@ -45,12 +46,12 @@ export function findDuplicateSources(serverDir, repoRoot) {
     const output = relative(serverDir, path).replaceAll('\\', '/')
     if (output === BOOTSTRAP) return
     const map = existsSync(`${path}.map`) ? JSON.parse(readFileSync(`${path}.map`, 'utf8')) : null
-    if (!map?.sources?.length || !map.mappings) {
-      if (!isGenerated(readFileSync(path, 'utf8')))
-        unverifiable.push({ output, reason: map ? 'source map 是空的' : '缺少 source map' })
+    const mapped = decodeMappings(map?.mappings ?? '').some(([index]) => map.sources?.[index])
+    if (!mapped && !isGenerated(readFileSync(path, 'utf8'), Boolean(map?.sources?.length))) {
+      unverifiable.push({ output, reason: map ? 'source map 没有源位置' : '缺少 source map' })
       return
     }
-    for (const [index, source] of map.sources.entries()) {
+    for (const [index, source] of (map?.sources ?? []).entries()) {
       if (!source?.startsWith('.')) continue
       const absolute = resolve(dirname(path), source).replaceAll('\\', '/')
       if (absolute.includes(INTERMEDIATE)) {
