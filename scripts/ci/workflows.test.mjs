@@ -279,13 +279,13 @@ const RELEASES = {
   'deploy-staging.yml': {
     env: 'staging',
     url: 'STAGING_URL',
-    // 预发保持「迁移在构建之前」（design §5）
     steps: [
       'Resolve deployment resources',
       'Check domains and Worker placement',
-      'Migrate staging database',
       'Build jobs',
       'Build web',
+      'Check built Workers',
+      'Migrate staging database',
       'Deploy built jobs',
       'Deploy built web and front',
       'Verify active Worker versions',
@@ -302,6 +302,7 @@ const RELEASES = {
       'Check domains and Worker placement',
       'Build jobs',
       'Build web',
+      'Check built Workers',
       'Migrate production database',
       'Deploy built jobs',
       'Deploy built web and front',
@@ -311,12 +312,15 @@ const RELEASES = {
     ],
   },
 }
-/** 三个发布命令：脚本取自发布工具的检出，都以 --root 指向目标提交 */
+/** 四个发布命令：脚本取自发布工具的检出，都以 --root 指向目标提交 */
 const releaseCommands = ({ env, url }) => ({
   'Check domains and Worker placement': `node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" check --env ${env} --url "$${url}" --root "$GITHUB_WORKSPACE"`,
+  'Check built Workers': `node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" check-build --env ${env} --url "$${url}" --root "$GITHUB_WORKSPACE"`,
   'Deploy built web and front': `node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" deploy --env ${env} --url "$${url}" --sha "$DEPLOY_SHA" --output-dir "$RUNNER_TEMP" --root "$GITHUB_WORKSPACE"`,
   'Verify active Worker versions': `node "$RELEASE_TOOLS/../deploy/verify-activation.mjs" --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson" --front "$RUNNER_TEMP/wrangler-front.ndjson" --limiter "$RUNNER_TEMP/wrangler-limiter.ndjson" --health "$${url}/api/health" --sha "$DEPLOY_SHA" --web-config apps/web/dist/server/wrangler.json --root "$GITHUB_WORKSPACE"`,
 })
+
+const BUILT = 'Check built Workers'
 
 function releaseProblems(name, doc) {
   const release = RELEASES[name]
@@ -346,8 +350,12 @@ function releaseProblems(name, doc) {
     const step = find(title)
     if (String(step.run ?? '').trim() !== command)
       problems.push(`${name}：「${title}」的命令要逐字写成：${command}`)
+    // 产物核对不联网，不给令牌
     for (const [key, value] of Object.entries(CLOUDFLARE_CREDENTIALS))
-      if (step.env?.[key] !== value)
+      if (title === BUILT && key === 'CLOUDFLARE_API_TOKEN') {
+        if (step.env?.[key] !== undefined)
+          problems.push(`${name}：「${title}」的 env 不要写 ${key}`)
+      } else if (step.env?.[key] !== value)
         problems.push(`${name}：「${title}」的 env 要写 ${key}: ${value}`)
   }
   const output = find('Deploy built jobs').env?.WRANGLER_OUTPUT_FILE_PATH
@@ -389,7 +397,7 @@ test('发布步骤守卫：删步骤、换顺序、跳过、吞掉失败、改�
     const DEPLOY = 'Deploy built web and front'
     const VERIFY = 'Verify active Worker versions'
     const cases = [
-      ...[CHECK, DEPLOY, VERIFY].flatMap((title) => [
+      ...[CHECK, BUILT, DEPLOY, VERIFY].flatMap((title) => [
         [(ctx) => ctx.steps.splice(ctx.index(title), 1), /要恰好有一个/],
         [(ctx) => ctx.steps.push({ ...ctx.step(title) }), /要恰好有一个/],
         [
@@ -418,9 +426,9 @@ test('发布步骤守卫：删步骤、换顺序、跳过、吞掉失败、改�
         ],
         [
           (ctx) => {
-            delete ctx.step(title).env.CLOUDFLARE_API_TOKEN
+            delete ctx.step(title).env.CLOUDFLARE_ACCOUNT_ID
           },
-          /env 要写 CLOUDFLARE_API_TOKEN/,
+          /env 要写 CLOUDFLARE_ACCOUNT_ID/,
         ],
       ]),
       [
@@ -435,7 +443,20 @@ test('发布步骤守卫：删步骤、换顺序、跳过、吞掉失败、改�
         },
         /不得带 if/,
       ],
-      // 迁移之后才核对、jobs 之前就部署 web、冒烟之后才核对版本
+      [
+        (ctx) => {
+          delete ctx.step(CHECK).env.CLOUDFLARE_API_TOKEN
+        },
+        /env 要写 CLOUDFLARE_API_TOKEN/,
+      ],
+      [
+        (ctx) => {
+          ctx.step(BUILT).env.CLOUDFLARE_API_TOKEN = 'x'
+        },
+        /env 不要写 CLOUDFLARE_API_TOKEN/,
+      ],
+      // 迁移之后才核对产物或域名、jobs 之前就部署 web、冒烟之后才核对版本
+      [move(migrate, BUILT), /发布步骤要按这个顺序/],
       [move(migrate, CHECK), /发布步骤要按这个顺序/],
       [move(DEPLOY, 'Deploy built jobs'), /发布步骤要按这个顺序/],
       [move('Check site isolation', VERIFY), /发布步骤要按这个顺序/],

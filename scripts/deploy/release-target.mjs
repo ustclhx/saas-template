@@ -238,7 +238,7 @@ export function readLimiter(root, environment) {
   return config && { name: envSection(config, environment).name }
 }
 
-/** 前置在该环境的名称、绑定与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为实际生效、未整理的路由条目。 */
+/** 前置在该环境的名称、绑定、登记的密钥名称与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为实际生效、未整理的路由条目。 */
 export function readFront(root, environment) {
   const config = readConfig(root, FRONT_CONFIG)
   if (!config) return null
@@ -247,6 +247,8 @@ export function readFront(root, environment) {
   return {
     name: section.name,
     services: section.services,
+    // wrangler 不从顶层继承 secrets
+    secrets: section.secrets?.required ?? [],
     declared: routes,
     routes: routeList({ routes }),
     domains: customDomains(routes),

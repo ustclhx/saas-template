@@ -426,17 +426,36 @@ test('只为录入密钥建的空 Worker、公开地址都关着的：仍按首�
 })
 
 test('首次切换：先前置后主 Worker，逐域确认', async (t) => {
-  const root = checkout(t)
+  const root = checkout(t, { placement: { mode: 'off' } })
   const sim = world(before())
   const checked = await exec('check', root, sim)
   assert.equal(checked.code, 0, checked.output)
   assert.match(checked.output, /首次切换：.*先部署前置/)
-  assert.match(checked.output, /数据库在 aws-us-east-2，主 Worker 放在 aws:us-east-1/)
   assert.deepEqual(checked.deploys, [])
   const { code, output, deploys } = await exec('deploy', root, sim)
   assert.equal(code, 0, output)
   assert.deepEqual(deploys, ['front', 'web'])
   assert.deepEqual(Object.values(sim.state.domains), [at(FRONT), at(FRONT)])
+})
+
+test('首次切换不能同时打开运行位置；切换之后、首次上线与退回旧结构不拦', async (t) => {
+  // 只切了一部分也算没切完
+  const partly = { ...daily(), domains: { [HOST]: at(FRONT), [WWW]: at(MAIN) } }
+  for (const state of [before(), partly]) {
+    const { code, output } = await exec('check', checkout(t), world(state))
+    assert.equal(code, 1)
+    assert.match(output, /首次切换不能同时打开运行位置.*"mode": "off"/)
+    assert.match(output, /数据库与线上 Worker 都没有改动/)
+  }
+  for (const [options, state] of [
+    [{}, daily()],
+    [{}, {}],
+    [{ legacy: true }, daily()],
+    [{ legacy: true }, before()],
+  ]) {
+    const { code, output } = await exec('check', checkout(t, options), world(state))
+    assert.equal(code, 0, output)
+  }
 })
 
 test('主域已切、www 仍由旧主跳到主域：停下说明是哪个域名和三种可能；边缘切完后重跑走完', async (t) => {
@@ -637,10 +656,13 @@ test('主 Worker 的计数绑定不对、产物不是同一环境时，部署前
       /计数 Worker 构建产物不是 acme-web-limiter-production/,
     ],
   ]) {
-    const { code, deploys, output } = await exec('deploy', checkout(t, options), world(daily()))
-    assert.equal(code, 1)
-    assert.deepEqual(deploys, [])
-    assert.match(output, pattern)
+    const root = checkout(t, options)
+    for (const command of ['check-build', 'deploy']) {
+      const { code, deploys, output } = await exec(command, root, world(daily()))
+      assert.equal(code, 1)
+      assert.deepEqual(deploys, [])
+      assert.match(output, pattern)
+    }
   }
 })
 
@@ -779,6 +801,34 @@ test('第三方登录的密钥名称：缺一个就在改动任何东西之前�
   // 回滚到没有前置的旧提交时登录页是动态的，不核对
   const legacy = await check({ oauth: ['google'], legacy: true }, daily())
   assert.equal(legacy.code, 0, legacy.output)
+})
+
+test('前置登记的密钥没有录入（含前置还不存在）：在改动任何东西之前停下，只列名称', async (t) => {
+  const front = { secrets: { required: ['CRAWLER_TOKEN', 'OTHER_TOKEN'] } }
+  const off = { mode: 'off' }
+  const check = (state, options) => exec('check', checkout(t, { front, ...options }), world(state))
+  const lacking = await check({ ...daily(), secrets: ['OTHER_TOKEN'] })
+  assert.equal(lacking.code, 1)
+  assert.match(
+    lacking.output,
+    /前置 acme-web-front-production 上缺少密钥 CRAWLER_TOKEN。.*--config wrangler\.front\.jsonc --env production/,
+  )
+  assert.match(lacking.output, /数据库与线上 Worker 都没有改动/)
+  const absent = await check(before(), { placement: off })
+  assert.equal(absent.code, 1)
+  assert.match(
+    absent.output,
+    /acme-web-front-production 还不存在，没有密钥 CRAWLER_TOKEN、OTHER_TOKEN/,
+  )
+  const denied = await check({ ...daily(), deny: /secrets$/ })
+  assert.equal(denied.code, 1)
+  assert.match(denied.output, /Workers Scripts Read/)
+  const complete = await check({ ...daily(), secrets: ['CRAWLER_TOKEN', 'OTHER_TOKEN'] })
+  assert.equal(complete.code, 0, complete.output)
+  // 没有登记时不多读一次接口；退回没有前置的旧提交时不核对
+  const sim = world({ ...daily(), deny: /secrets$/ })
+  assert.equal((await exec('check', checkout(t), sim)).code, 0)
+  assert.equal((await check({ ...daily(), deny: /secrets$/ }, { legacy: true })).code, 0)
 })
 
 test('核对的密钥名称就是登录页与认证用的那几个', () => {
@@ -981,7 +1031,7 @@ test('逐域证明要连续满 3 次：次数用完时末轮正常、中间断�
 
 test('Worker 详情省略两个地址开关时按关闭处理', async (t) => {
   const subdomain = { enabled: undefined, previews_enabled: undefined }
-  assert.equal((await exec('check', checkout(t), world({ ...before(), subdomain }))).code, 0)
+  assert.equal((await exec('check', checkout(t), world({ ...daily(), subdomain }))).code, 0)
   assert.equal((await verifyLive(t, undefined, { subdomain })).code, 0)
 })
 
@@ -1004,7 +1054,8 @@ test('令牌被拒：指出缺哪项权限，不部署', async (t) => {
 test('配置或构建产物不对时在部署前停下', async (t) => {
   const missing = checkout(t)
   rmSync(join(missing, 'apps/web/dist'), { recursive: true })
-  assert.match((await exec('deploy', missing, world(daily()))).output, /先构建 web/)
+  for (const command of ['check-build', 'deploy'])
+    assert.match((await exec(command, missing, world(daily()))).output, /先构建 web/)
   for (const [options, pattern] of [
     [{ main: { routes: ROUTES } }, /不能有 route/],
     [{ main: { workers_dev: undefined } }, /要写明 "workers_dev": false/],
@@ -1065,11 +1116,27 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
       /前置构建产物的 MAIN 绑定多写了 environment/,
     ],
   ]) {
-    const { code, output, deploys } = await exec('deploy', checkout(t, options), world(daily()))
-    assert.equal(code, 1)
-    assert.match(output, pattern)
-    assert.doesNotMatch(output, /e{32}/)
-    assert.deepEqual(deploys, [])
+    const root = checkout(t, options)
+    for (const command of ['check-build', 'deploy']) {
+      const { code, output, deploys } = await exec(command, root, world(daily()))
+      assert.equal(code, 1)
+      assert.match(output, pattern)
+      assert.doesNotMatch(output, /e{32}/)
+      assert.deepEqual(deploys, [])
+    }
+  }
+})
+
+test('构建后的产物核对不联网、不需要令牌；没有账号编号时停下', async (t) => {
+  const offline = { fetch: () => assert.fail('不应联网') }
+  const env = { CLOUDFLARE_ACCOUNT_ID: CREDS.CLOUDFLARE_ACCOUNT_ID }
+  for (const options of [{}, { limiter: true }, { legacy: true }]) {
+    const root = checkout(t, options)
+    const good = await exec('check-build', root, world(), {}, { ...offline, env })
+    assert.equal(good.code, 0, good.output)
+    const bare = await exec('check-build', root, world(), {}, { ...offline, env: {} })
+    assert.equal(bare.code, 1)
+    assert.match(bare.output, /没有设置 CLOUDFLARE_ACCOUNT_ID/)
   }
 })
 
@@ -1151,7 +1218,8 @@ test('地区识别、路由覆盖与放置写法', () => {
 
 test('命令行：缺参数、地址写法不对、重复命令都报用法', () => {
   const base = ['--env', 'staging', '--url', URL_]
-  assert.equal(parseCliArgs(['check', ...base]).command, 'check')
+  for (const command of ['check', 'check-build'])
+    assert.equal(parseCliArgs([command, ...base]).command, command)
   for (const args of [
     base,
     ['check', '--env', 'staging'],

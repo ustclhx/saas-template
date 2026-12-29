@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: main 合并后自动部署 staging
-main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署资源 → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」的顺序更新 staging；任一 staging 域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker；任一步失败 MUST 停止后续步骤并使流水线失败。资源解析在 staging 允许创建缺失的可自动创建资源，jobs 与主 Worker MUST 使用解析生成的部署配置构建和部署。手动触发的 staging 发布 MUST 同样要求被发布的 main 提交已通过 CI，只有仓库发布阶段为测试阶段，或上线后手动选择紧急修复并填写原因时可以不要求，并 MUST 在流水线摘要中记录绕过类型、原因与触发人。
+main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署资源 → 构建全部 Worker → 核对构建产物 → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」的顺序更新 staging；任一 staging 域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker；任一步失败 MUST 停止后续步骤并使流水线失败；构建或产物核对失败时 MUST NOT 执行迁移。资源解析在 staging 允许创建缺失的可自动创建资源，jobs 与主 Worker MUST 使用解析生成的部署配置构建和部署。手动触发的 staging 发布 MUST 同样要求被发布的 main 提交已通过 CI，只有仓库发布阶段为测试阶段，或上线后手动选择紧急修复并填写原因时可以不要求，并 MUST 在流水线摘要中记录绕过类型、原因与触发人。
 
 #### Scenario: 正常发布
 - **WHEN** 一个提交合并到 main 且 CI 检查通过
@@ -12,6 +12,10 @@ main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署�
 #### Scenario: 资源解析失败
 - **WHEN** staging 资源解析因缺少 Hyperdrive、名称冲突或令牌权限不足而失败
 - **THEN** 不执行迁移，jobs、主 Worker 与前置 Worker 均不部署，staging 继续运行上一版本
+
+#### Scenario: 产物指错程序
+- **WHEN** 前置产物指向的主 Worker 与配置不同
+- **THEN** 不执行迁移，不部署任何 Worker，staging 继续运行上一版本
 
 #### Scenario: 迁移失败
 - **WHEN** staging 迁移执行失败
@@ -83,6 +87,17 @@ staging 的手动入口 SHALL 接受一个目标提交，留空为 main 当前�
 #### Scenario: 缺资源而域名被占用
 - **WHEN** staging 缺少可自动创建的资源，而固定域名归本项目以外的 Worker
 - **THEN** 流水线不创建任何资源就停止，并指出是哪个域名
+
+### Requirement: 核对前置密钥与首次切换条件
+迁移前，流水线 SHALL 只读核对前置 Worker 登记的必需密钥都已录入，缺失（含前置还不存在）MUST 停止并列出名称，MUST NOT 读取密钥值。任一 staging 域名仍归旧结构的主 Worker 时，MUST 拒绝设了主 Worker 运行位置的提交，提示先关闭运行位置发布一次。退回没有前置 Worker 配置的旧提交时，这两项 MUST NOT 阻止发布。
+
+#### Scenario: 前置漏录密钥
+- **WHEN** 前置配置登记了一个密钥，Cloudflare 上没有录入
+- **THEN** 流水线在迁移前失败，列出缺少的名称与录入办法
+
+#### Scenario: 首次切换同时打开运行位置
+- **WHEN** 域名仍归旧结构的主 Worker，目标提交写了运行位置
+- **THEN** 流水线在迁移前失败；改为关闭运行位置后可以发布
 
 ### Requirement: 核对主 Worker 运行位置
 staging 部署前，流水线 SHALL 只读识别数据库所在地区，并与实测对照表核对主 Worker 配置的运行位置；不一致或对照表没有该地区时 MUST 在迁移前停止并给出实测办法。显式关闭运行位置时 SHALL 跳过该比较。部署后 SHALL 核对 Cloudflare 上的实际设置与配置一致，不一致 MUST 使流水线失败；实际执行机房与数据库往返耗时 SHALL 写入摘要，缺失或偏离时 SHALL 警告。日志 MUST NOT 包含数据库主机名。

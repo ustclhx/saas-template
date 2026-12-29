@@ -1,8 +1,8 @@
-import { pathToFileURL } from 'node:url'
 import { DBOS } from '@dbos-inc/dbos-sdk'
 import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { Pool } from 'pg'
+import { isMain } from '../../../../scripts/lib/is-main.mjs'
 
 export interface NodeJobEngineMigrationOptions {
   readonly databaseUrl: string
@@ -99,7 +99,7 @@ export async function migrateNodeJobEngine(options: NodeJobEngineMigrationOption
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   const databaseUrl = process.env.MIGRATION_DATABASE_URL
   const applicationRole = process.env.DBOS_APPLICATION_ROLE ?? 'app'
   if (!databaseUrl) {

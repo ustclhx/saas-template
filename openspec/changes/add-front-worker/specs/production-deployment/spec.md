@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 生产发布顺序、串行与版本确认
-生产发布 MUST 串行执行，按「解析部署资源 → 构建 jobs、限流计数 Worker、主 Worker 与前置 Worker → 数据库迁移 → 部署 jobs → 部署限流计数 Worker → 部署主 Worker → 部署前置 Worker」顺序进行；任一生产域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 在限流计数 Worker 之后改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker。任一步失败 MUST 停止后续步骤；资源解析或构建失败时 MUST NOT 执行迁移。生产资源解析 MUST 只查找、不创建，jobs 与主 Worker MUST 使用解析生成的部署配置。部署后 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 与 `front.version` 都等于本次提交的完整 SHA；限定时间内未满足 MUST 使流水线失败。日志 MUST NOT 包含连接串或密钥。
+生产发布 MUST 串行执行，按「解析部署资源 → 构建 jobs、限流计数 Worker、主 Worker 与前置 Worker → 核对构建产物 → 数据库迁移 → 部署 jobs → 部署限流计数 Worker → 部署主 Worker → 部署前置 Worker」顺序进行；任一生产域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 在限流计数 Worker 之后改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker。任一步失败 MUST 停止后续步骤；资源解析、构建或产物核对失败时 MUST NOT 执行迁移。产物核对 SHALL 比对各 Worker 的名称、域名、运行位置，以及前置指向的主 Worker、主 Worker 绑定的限流计数 Worker 与目标提交的配置。生产资源解析 MUST 只查找、不创建，jobs 与主 Worker MUST 使用解析生成的部署配置。部署后 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 与 `front.version` 都等于本次提交的完整 SHA；限定时间内未满足 MUST 使流水线失败。日志 MUST NOT 包含连接串或密钥。
 
 #### Scenario: 正常发布
 - **WHEN** 已审批的生产发布开始
@@ -16,6 +16,10 @@
 #### Scenario: 构建失败
 - **WHEN** 生产发布的任一 Worker 构建失败
 - **THEN** 不执行迁移，生产数据库与 Worker 均不变，流水线失败
+
+#### Scenario: 产物指错程序
+- **WHEN** 构建成功，但前置产物指向的主 Worker 或主 Worker 产物绑定的计数 Worker 与配置不同
+- **THEN** 不执行迁移，不部署任何 Worker，并指出是哪个产物不对
 
 #### Scenario: 迁移失败
 - **WHEN** 生产迁移失败
@@ -89,6 +93,17 @@
 #### Scenario: 旧主 Worker 还没有绑固定域名
 - **WHEN** 主 Worker 仍用 workers.dev 对外服务，生产域名没有归属，维护者发布含前置 Worker 的提交
 - **THEN** 流水线在迁移前失败，旧地址继续可用
+
+### Requirement: 核对前置密钥与首次切换条件
+迁移前，流水线 SHALL 只读核对前置 Worker 登记的必需密钥都已录入，缺失（含前置还不存在）MUST 停止并列出名称，MUST NOT 读取密钥值。任一生产域名仍归旧结构的主 Worker 时，MUST 拒绝设了主 Worker 运行位置的提交，提示先关闭运行位置发布一次。退回没有前置 Worker 配置的旧提交时，这两项 MUST NOT 阻止发布。
+
+#### Scenario: 前置漏录密钥
+- **WHEN** 前置配置登记了一个密钥，Cloudflare 上没有录入
+- **THEN** 流水线在迁移前失败，列出缺少的名称与录入办法
+
+#### Scenario: 首次切换同时打开运行位置
+- **WHEN** 域名仍归旧结构的主 Worker，目标提交写了运行位置
+- **THEN** 流水线在迁移前失败；改为关闭运行位置后可以发布
 
 ### Requirement: 发布后核对线上 Worker
 健康检查通过后，流水线 SHALL 只读核对前置、主 Worker、限流计数 Worker 与 jobs 的当前部署都只有本次上传的一个版本且占 100%，健康接口回报的前置与主 Worker 版本 ID 与控制面一致，生产域名归前置 Worker，主 Worker 没有域名、workers.dev 地址与版本预览地址。边缘传播 SHALL 有限次重试且有总时限；令牌被拒（401/403）MUST 直接失败不重试；仍不满足 MUST 使流水线失败并给出排查提示。

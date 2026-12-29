@@ -15,6 +15,9 @@ import {
  */
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 
+/** 必须存在的地址返回 404 时，全部地址合计最多等这么久 */
+const MISSING_TIMEOUT_MS = 60_000
+
 export function expectedFromWrangler(environment, root = repoRoot) {
   const config = parseJsonc(readFileSync(resolve(root, 'apps/web/wrangler.jsonc'), 'utf8'))
   const vars = config.env?.[environment]?.vars
@@ -147,6 +150,7 @@ export async function checkSiteIsolation({
   fetchImpl = fetch,
   write = console.error,
   retryDelayMs = 3_000,
+  missingTimeoutMs = MISSING_TIMEOUT_MS,
 }) {
   const problems = []
   const origin = new URL(appUrl).origin
@@ -164,6 +168,17 @@ export async function checkSiteIsolation({
       }
     }
   }
+  // 静态文件刚换归属或刚更新时，个别机房可能还没有它，会短暂返回 404：在总时限内重试，到时仍是 404 才算问题。
+  // 时限由全部地址共用，真缺文件时不会逐个等满；其他状态码不重试。
+  const deadline = performance.now() + missingTimeoutMs
+  const getExisting = async (url) => {
+    for (;;) {
+      const response = await get(url)
+      if (response.status !== 404 || performance.now() + retryDelayMs > deadline) return response
+      await response.body?.cancel()
+      await sleep(retryDelayMs)
+    }
+  }
   const own = (where, url) => {
     if (!URL.canParse(url, origin) || new URL(url, origin).origin !== origin)
       problems.push(`${where}: ${url} is not on ${origin}`)
@@ -173,7 +188,7 @@ export async function checkSiteIsolation({
   const sitemap = async (url) => {
     if (seen.has(url)) return
     seen.add(url)
-    const response = await get(url)
+    const response = await getExisting(url)
     if (response.status !== 200) {
       problems.push(`sitemap ${url}: status ${response.status}`)
       return
@@ -190,7 +205,7 @@ export async function checkSiteIsolation({
   // 关闭营销站时没有 sitemap / robots / 首页，只校验登录页的脚本归属与 favicon。
   if (marketing) {
     await sitemap(`${base}/sitemap.xml`)
-    const robots = await get(`${base}/robots.txt`)
+    const robots = await getExisting(`${base}/robots.txt`)
     if (robots.status !== 200) problems.push(`robots.txt: status ${robots.status}`)
     else
       for (const match of (await robots.text()).matchAll(/^sitemap:\s*(\S+)/gim))
@@ -198,7 +213,7 @@ export async function checkSiteIsolation({
   }
 
   const entry = marketing ? '/' : '/login'
-  const home = await get(`${base}${entry}`)
+  const home = await getExisting(`${base}${entry}`)
   if (home.status !== 200) problems.push(`${entry}: status ${home.status}`)
   else {
     const html = inspectHtml(await home.text())
@@ -207,7 +222,7 @@ export async function checkSiteIsolation({
     for (const icon of html.icons) {
       own('/ icon', icon)
       if (URL.canParse(icon, origin) && new URL(icon, origin).origin === origin) {
-        const response = await get(`${base}${new URL(icon, origin).pathname}`)
+        const response = await getExisting(`${base}${new URL(icon, origin).pathname}`)
         if (response.status !== 200) problems.push(`icon ${icon}: status ${response.status}`)
       }
     }
@@ -272,7 +287,7 @@ export async function checkSiteIsolation({
   if (privacy.status === 200 && /support@example\.com/.test(await privacy.text()))
     write('warning: legal page still shows the template support email')
 
-  const favicon = await get(`${base}/favicon.ico`)
+  const favicon = await getExisting(`${base}/favicon.ico`)
   if (favicon.status !== 200) problems.push(`/favicon.ico: status ${favicon.status}`)
 
   for (const line of problems) write(line)

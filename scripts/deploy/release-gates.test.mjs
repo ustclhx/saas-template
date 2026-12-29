@@ -154,6 +154,8 @@ async function isolationProblems(overrides, options = {}) {
     appUrl: SITE,
     fetchImpl: siteFixture(overrides),
     write: () => {},
+    // 夹具里的 404 不会自己恢复，不等
+    missingTimeoutMs: 0,
     ...options,
   })
 }
@@ -239,6 +241,41 @@ test('site isolation rejects the staging cross-talk signals', async () => {
       `${name}: ${problems.join('; ')}`,
     )
   }
+})
+
+test('刚部署时的短暂 404：时限内恢复就通过，一直 404 到时限仍失败，其他状态不重试', async () => {
+  const flaky = (path, status, failures) => {
+    const site = siteFixture({})
+    const calls = { count: 0 }
+    const fetchImpl = async (url) => {
+      if (new URL(url).pathname !== path) return site(url)
+      calls.count += 1
+      return calls.count <= failures ? new Response('', { status }) : site(url)
+    }
+    return { calls, fetchImpl }
+  }
+  const wait = { retryDelayMs: 1, missingTimeoutMs: 5_000 }
+  // 图标、预渲染首页与爬虫文件同样会遇到
+  for (const path of ['/favicon.ico', '/', '/robots.txt', '/sitemap.xml']) {
+    const { calls, fetchImpl } = flaky(path, 404, 2)
+    assert.deepEqual(await isolationProblems({}, { ...wait, fetchImpl }), [], path)
+    assert.ok(calls.count >= 3, path)
+  }
+  const missing = flaky('/favicon.ico', 404, Number.POSITIVE_INFINITY)
+  const started = performance.now()
+  assert.deepEqual(
+    await isolationProblems(
+      {},
+      { retryDelayMs: 10, missingTimeoutMs: 100, fetchImpl: missing.fetchImpl },
+    ),
+    ['icon /favicon.ico: status 404', '/favicon.ico: status 404'],
+  )
+  assertBounded(started, 100)
+  assert.ok(missing.calls.count > 2, '到时限前要重试')
+  const broken = flaky('/favicon.ico', 500, 1)
+  assert.deepEqual(await isolationProblems({}, { ...wait, fetchImpl: broken.fetchImpl }), [
+    'icon /favicon.ico: status 500',
+  ])
 })
 
 test('site isolation requires this environment Plausible site and host', async () => {

@@ -154,7 +154,17 @@ module.exports = () => {
 function writeCheckout(
   root,
   environment,
-  { main: mainName, front: frontName, limiter: limiterName, legacy, unresolved, oauth = [] },
+  {
+    main: mainName,
+    front: frontName,
+    limiter: limiterName,
+    legacy,
+    unresolved,
+    oauth = [],
+    frontSecrets,
+    region,
+    miswired,
+  },
 ) {
   const db = (path, text) => {
     const file = join(root, 'packages/db', path)
@@ -180,7 +190,7 @@ function writeCheckout(
       : {
           workers_dev: false,
           preview_urls: false,
-          placement: { mode: 'off' },
+          placement: region ? { region } : { mode: 'off' },
           durable_objects: {
             bindings: [
               { name: 'RATE_LIMITER', class_name: 'RateLimitCounter', script_name: limiterName },
@@ -203,6 +213,7 @@ function writeCheckout(
     name: frontName,
     routes,
     services: [{ binding: 'MAIN', service: main.name }],
+    ...(frontSecrets && { secrets: { required: frontSecrets } }),
   }
   // 默认没有启用第三方登录：密钥名称的各种写法在 deploy-web.test.mjs 里测
   writeFileSync(
@@ -210,7 +221,10 @@ function writeCheckout(
     `export default { auth: { oauth: ${JSON.stringify(oauth)} } }\n`,
   )
   write('wrangler.front.jsonc', { name: 'web-front', env: { [environment]: front } })
-  write('dist/front/wrangler.json', front)
+  write('dist/front/wrangler.json', {
+    ...front,
+    ...(miswired && { services: [{ binding: 'MAIN', service: 'other-web' }] }),
+  })
   const limiter = { name: limiterName }
   write('wrangler.limiter.jsonc', { name: 'web-limiter', env: { [environment]: limiter } })
   write('dist/limiter/wrangler.json', limiter)
@@ -237,7 +251,7 @@ const bash = (script, options) =>
     ),
   )
 
-/** 工作流里真实的公开地址，三个发布命令都用它 */
+/** 工作流里真实的公开地址，四个发布命令都用它 */
 const publicUrl = (file) => {
   const { env: shared, jobs } = parse(readFileSync(join(ROOT, '.github/workflows', file), 'utf8'))
   const env = { ...shared, ...jobs.deploy.env }
@@ -267,6 +281,9 @@ async function release(
     deny,
     unresolved,
     oauth,
+    frontSecrets,
+    region,
+    miswired,
     serving,
     target = NEW,
     head = NEW,
@@ -286,7 +303,17 @@ async function release(
   const main = workerName('wrangler.jsonc', environment)
   const front = workerName('wrangler.front.jsonc', environment)
   const limiter = workerName('wrangler.limiter.jsonc', environment)
-  writeCheckout(root, environment, { main, front, limiter, legacy, unresolved, oauth })
+  writeCheckout(root, environment, {
+    main,
+    front,
+    limiter,
+    legacy,
+    unresolved,
+    oauth,
+    frontSecrets,
+    region,
+    miswired,
+  })
   const state = join(dir, 'state.json')
   const outputs = join(dir, 'outputs')
   writeFileSync(
@@ -573,6 +600,18 @@ for (const [file, environment] of [
       assert.equal(done.failedAt, null, done.output)
       assert.equal(done.writes.length, environment === 'staging' ? 1 : 0)
       assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'web', 'front'])
+    })
+    test('前置缺密钥、首次切换同时打开运行位置：没有任何写操作就停下；退回旧结构照旧放行', async (t) => {
+      const frontSecrets = ['CRAWLER_TOKEN']
+      for (const owner of ['main', 'front'])
+        untouched(await run(t, { owner, frontSecrets }), FIRST, /密钥 CRAWLER_TOKEN/)
+      untouched(await run(t, { owner: 'main', region: 'aws:us-east-1' }), FIRST, /首次切换不能同时/)
+      const done = await run(t, { owner: 'front', frontSecrets, legacy: true })
+      assert.equal(done.failedAt, null, done.output)
+    })
+    test('前置的构建产物指错主 Worker：没有任何写操作就停下', async (t) => {
+      const stopped = await run(t, { owner: 'front', miswired: true })
+      untouched(stopped, 'Check built Workers', /前置构建产物.*other-web/)
     })
     test('误合并：旧主 Worker 还用自己的公开地址服务、固定域名没有归属，没有任何写操作就停下', async (t) => {
       const kv = [

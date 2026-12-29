@@ -56,7 +56,7 @@ test('报出各种手写入口判断，行号指向比较处', async (t) => {
   assert.match(errors[0].message, /isMain/)
 })
 
-test('检查范围包含 apps/*/scripts 与 packages/*/scripts，各种扩展名', async (t) => {
+test('检查范围包含脚本、应用与包的源码、插件与部署目录，各种扩展名', async (t) => {
   // biome-ignore lint/suspicious/noTemplateCurlyInString: 样例是被检查的源码文本
   const source = 'if (import.meta.url === `file://${process.argv[1]}`) main()'
   const files = {
@@ -64,6 +64,10 @@ test('检查范围包含 apps/*/scripts 与 packages/*/scripts，各种扩展名
     'apps/jobs/scripts/nested/b.ts': source,
     'packages/ui/scripts/c.js': source,
     'packages/billing/scripts/d.mts': source,
+    'apps/web/src/node/bootstrap.ts': source,
+    'packages/evals/src/cli.ts': source,
+    'plugins/studio/src/e.tsx': source,
+    'deploy/selfhost/f.mjs': source,
   }
   const errors = await check(t, files)
   assert.deepEqual(
@@ -91,8 +95,8 @@ test('使用 isMain、普通参数读取、注释与字符串中的写法都通�
 test('范围外与豁免文件不检查', () => {
   assert.equal(inScope('scripts/lib/is-main.mjs'), false)
   assert.equal(inScope('scripts/check-entry-guards.test.mjs'), false)
-  assert.equal(inScope('apps/web/src/node/bootstrap.ts'), false)
-  assert.equal(inScope('packages/evals/src/cli.ts'), false)
+  assert.equal(inScope('apps/web/.output/server/index.mjs'), false)
+  assert.equal(inScope('scripts/lib/is-main.d.mts'), false)
   assert.equal(inScope('apps/web/scripts/node_modules/x/index.js'), false)
   assert.equal(inScope('scripts/lib/is-main.test.mjs'), true)
   assert.equal(inScope('packages/ui/scripts/generate-type-scale.mjs'), true)
