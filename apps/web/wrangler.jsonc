@@ -115,8 +115,8 @@
       "name": "web-staging",
       "workers_dev": false,
       "preview_urls": false,
-      // 测速对照阶段先关掉；库旁边的地区是 aws:us-west-2（add-front-worker 任务 6.2、6.3）
-      "placement": { "mode": "off" },
+      // 预发数据库旁边，取自 scripts/deploy/placement-regions.json 的 aws-us-west-2
+      "placement": { "region": "aws:us-west-2" },
       "ai": { "binding": "AI" },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-staging" }],
