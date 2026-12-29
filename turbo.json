@@ -44,7 +44,8 @@
         "!.output/**",
         "!src/server/cloudflare/**",
         "!wrangler.jsonc",
-        "!wrangler.front.jsonc"
+        "!wrangler.front.jsonc",
+        "!wrangler.limiter.jsonc"
       ],
       "outputs": [".output/**"],
       "env": ["APP_VERSION"]

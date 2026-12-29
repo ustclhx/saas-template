@@ -73,6 +73,8 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     environment: production
+    outputs:
+      url: ${{ env.PRODUCTION_URL }}
     env:
       DEPLOY_SHA: ${{ needs.verify.outputs.sha }}
       RELEASE_PHASE: ${{ vars.RELEASE_PHASE }}
@@ -209,9 +211,9 @@ jobs:
           --env production --url "$PRODUCTION_URL" --sha "$DEPLOY_SHA"
           --output-dir "$RUNNER_TEMP" --root "$GITHUB_WORKSPACE"
 
-      # 线上跑的就是这次构建：jobs、主 Worker 与前置的当前部署都只有这次上传的一个版本、占 100%，健康接口回报的版本
+      # 线上跑的就是这次构建：jobs、计数、主 Worker 与前置的当前部署都只有这次上传的一个版本、占 100%，健康接口回报的版本
       # 与控制面一致，域名归前置，主 Worker 没有公开地址（只读 Cloudflare API，有限次重试等边缘传播）。
-      # 脚本取自 main 的发布工具；没有前置的旧 tag 忽略 --front，还没有 version_metadata 绑定的只核对控制面。
+      # 脚本取自 main 的发布工具；没有前置、计数 Worker 的旧 tag 忽略 --front、--limiter，还没有 version_metadata 绑定的只核对控制面。
       # 不加 if / continue-on-error：失败必须阻止发布。输出路径与命令是固定写法，
       # scripts/ci/workflows.test.mjs 逐字比对其中的约定常量，改动时两边一起改。
       - name: Verify active Worker versions
@@ -221,7 +223,8 @@ jobs:
         run: >-
           node "$RELEASE_TOOLS/../deploy/verify-activation.mjs"
           --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson"
-          --front "$RUNNER_TEMP/wrangler-front.ndjson" --health "$PRODUCTION_URL/api/health"
+          --front "$RUNNER_TEMP/wrangler-front.ndjson" --limiter "$RUNNER_TEMP/wrangler-limiter.ndjson"
+          --health "$PRODUCTION_URL/api/health"
           --sha "$DEPLOY_SHA" --web-config apps/web/dist/server/wrangler.json --root "$GITHUB_WORKSPACE"
 
       # P0 门禁：sitemap / canonical / 分析脚本不得指向他站（docs/analytics.md）
@@ -279,3 +282,33 @@ jobs:
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
         run: bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" finalize
+
+  # 全部程序发布、核对与冒烟之后单独跑：不执行脚本，各语言定价页的 HTML 里都要有价格（openspec marketing-site「公开定价页」）。
+  # 失败时线上已经是新版本、不会退回，只重跑这一个任务即可（gh run rerun <id> --failed）；
+  # 重跑时线上已换成别的版本也会失败，那时要重新发布目标提交。
+  # 脚本取自目标提交：退回到没有这项检查的旧版本时跳过，不挡回退。
+  pricing:
+    needs: [verify, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Check prices in pricing page HTML
+        env:
+          SITE_URL: ${{ needs.deploy.outputs.url }}
+          TARGET_SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          script=scripts/deploy/check-pricing-html.mjs
+          if [ ! -f "$script" ]; then
+            echo '::notice::定价页价格检查：跳过，发布的是没有这项检查的旧版本'
+            exit 0
+          fi
+          node "$script" "$SITE_URL" "$TARGET_SHA"

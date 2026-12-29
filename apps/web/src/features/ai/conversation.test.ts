@@ -157,6 +157,8 @@ describe('chat errors', () => {
     expect(chatErrorMessage('AI_PROVIDER_NOT_CONFIGURED')).toBe(
       m.chat_error_ai_provider_not_configured(),
     )
+    // 模型服务出错与未配置用同一句提示
+    expect(chatErrorMessage('AI_PROVIDER_ERROR')).toBe(m.chat_error_ai_provider_not_configured())
     for (const code of [
       'INSUFFICIENT_CREDITS',
       'CREDIT_DEBT',

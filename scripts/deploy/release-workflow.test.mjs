@@ -81,7 +81,8 @@ globalThis.fetch = async (input, init) => {
   if (holder) return ok(state.secrets.map((name) => ({ name, type: 'secret_text' })))
   if (path === '/workers/domains') {
     const service = url.searchParams.get('service')
-    return ok(!state.owner || (service && service !== state.owner) ? [] : [{ hostname: '${HOST}', service: state.owner, zone_id: 'z', enabled: true }])
+    const found = !state.owner || (service && service !== state.owner) ? [] : [{ hostname: '${HOST}', service: state.owner, zone_id: 'z', enabled: true }]
+    return reply({ success: true, result: found, result_info: { page: 1, per_page: found.length && 100, count: found.length, total_count: found.length } })
   }
   if (path === '/zones/z/workers/routes')
     return ok(state.routed ? [{ pattern: '${HOST}/*', script: 'someone-else' }] : [])
@@ -109,7 +110,7 @@ const args = process.argv.slice(2)
 const value = (flag) => args[args.indexOf(flag) + 1]
 if (args.slice(2, 5).join(' ') !== 'exec wrangler deploy') process.exit(9)
 const jobs = args[1] === '@saas/jobs'
-const step = jobs ? 'jobs' : value('--config').includes('front') ? 'front' : 'web'
+const step = jobs ? 'jobs' : (/front|limiter/.exec(value('--config'))?.[0] ?? 'web')
 appendFileSync(process.env.STEPS, step + '\\n')
 const state = JSON.parse(readFileSync(process.env.STATE, 'utf8'))
 if (state.fail === step) process.exit(1)
@@ -149,11 +150,11 @@ module.exports = () => {
 }
 `
 
-/** 目标提交的检出：配置、资源解析结果与构建产物。legacy 为还没有前置的旧提交，域名写在 web。 */
+/** 目标提交的检出：配置、资源解析结果与构建产物。legacy 为还没有前置与计数 Worker 的旧提交，域名写在 web。 */
 function writeCheckout(
   root,
   environment,
-  { main: mainName, front: frontName, legacy, unresolved, oauth = [] },
+  { main: mainName, front: frontName, limiter: limiterName, legacy, unresolved, oauth = [] },
 ) {
   const db = (path, text) => {
     const file = join(root, 'packages/db', path)
@@ -176,7 +177,16 @@ function writeCheckout(
     version_metadata: { binding: 'CF_VERSION_METADATA' },
     ...(legacy
       ? { routes }
-      : { workers_dev: false, preview_urls: false, placement: { mode: 'off' } }),
+      : {
+          workers_dev: false,
+          preview_urls: false,
+          placement: { mode: 'off' },
+          durable_objects: {
+            bindings: [
+              { name: 'RATE_LIMITER', class_name: 'RateLimitCounter', script_name: limiterName },
+            ],
+          },
+        }),
   }
   if (unresolved) {
     // 部署配置还没写出：资源解析从已提交的配置读，KV 的 ID 是占位值，按名称查找或创建
@@ -201,6 +211,9 @@ function writeCheckout(
   )
   write('wrangler.front.jsonc', { name: 'web-front', env: { [environment]: front } })
   write('dist/front/wrangler.json', front)
+  const limiter = { name: limiterName }
+  write('wrangler.limiter.jsonc', { name: 'web-limiter', env: { [environment]: limiter } })
+  write('dist/limiter/wrangler.json', limiter)
 }
 
 /** 工作流表达式：只认这几步用到的，出现别的就报错，不静默当成空 */
@@ -230,12 +243,14 @@ const publicUrl = (file) => {
   return env.STAGING_URL ?? env.PRODUCTION_URL
 }
 
-/** 仓库里真实的两份配置 */
+/** 仓库里真实的三份配置 */
 function repositoryConfigs() {
-  const [main, front] = ['wrangler.jsonc', 'wrangler.front.jsonc'].map((name) =>
-    parseJsonc(readFileSync(join(ROOT, 'apps/web', name), 'utf8')),
-  )
-  return { main, front }
+  const [main, front, limiter] = [
+    'wrangler.jsonc',
+    'wrangler.front.jsonc',
+    'wrangler.limiter.jsonc',
+  ].map((name) => parseJsonc(readFileSync(join(ROOT, 'apps/web', name), 'utf8')))
+  return { main, front, limiter }
 }
 
 /** 按工作流的先后跑到第一处失败为止，与 GitHub Actions 对没有 if 的步骤一致 */
@@ -269,7 +284,8 @@ async function release(
   for (const path of [root, temp, bin]) mkdirSync(path)
   const main = workerName('wrangler.jsonc', environment)
   const front = workerName('wrangler.front.jsonc', environment)
-  writeCheckout(root, environment, { main, front, legacy, unresolved, oauth })
+  const limiter = workerName('wrangler.limiter.jsonc', environment)
+  writeCheckout(root, environment, { main, front, limiter, legacy, unresolved, oauth })
   const state = join(dir, 'state.json')
   const outputs = join(dir, 'outputs')
   writeFileSync(
@@ -454,18 +470,18 @@ for (const [file, environment] of [
     test('日常：先主 Worker 后前置', async (t) => {
       const done = await run(t, { owner: 'front' })
       assert.equal(done.failedAt, null, done.output)
-      assert.deepEqual(done.steps, ['migrate', 'jobs', 'web', 'front'])
+      assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'web', 'front'])
     })
     test('首次切换：先前置后主 Worker，域名归前置', async (t) => {
       const done = await run(t, { owner: 'main' })
       assert.equal(done.failedAt, null, done.output)
-      assert.deepEqual(done.steps, ['migrate', 'jobs', 'front', 'web'])
+      assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'front', 'web'])
       assert.equal(done.owner, done.front)
     })
     test('真正的首次上线：没有主 Worker 也没有域名，先主 Worker 后前置', async (t) => {
       const done = await run(t, {})
       assert.equal(done.failedAt, null, done.output)
-      assert.deepEqual(done.steps, ['migrate', 'jobs', 'web', 'front'])
+      assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'web', 'front'])
       assert.equal(done.owner, done.front)
       assert.equal(done.firstRelease, true)
     })
@@ -475,18 +491,18 @@ for (const [file, environment] of [
       assert.doesNotMatch(stopped.output, /重新发布它/)
       const done = await stopped.rerun()
       assert.equal(done.failedAt, null, done.output)
-      assert.deepEqual(done.steps, ['migrate', 'jobs', 'web', 'front'])
+      assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'web', 'front'])
     })
     test('首次切换时前置已接管域名却报错：重跑认出它已接住，按日常顺序完成', async (t) => {
       const stopped = await run(t, { owner: 'main', interrupt: 'front' })
       assert.equal(stopped.failedAt, DEPLOY)
-      assert.deepEqual(stopped.steps, ['migrate', 'jobs', 'front'])
+      assert.deepEqual(stopped.steps, ['migrate', 'jobs', 'limiter', 'front'])
       const done = await stopped.rerun()
       assert.equal(done.failedAt, null, done.output)
-      assert.deepEqual(done.steps, ['migrate', 'jobs', 'web', 'front'])
+      assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'web', 'front'])
       assert.equal(done.firstRelease, false)
     })
-    test('退回没有前置的旧提交：只部署 web，域名回到 web，核对照常通过', async (t) => {
+    test('退回没有前置与计数 Worker 的旧提交：只部署 web，域名回到 web，核对照常通过', async (t) => {
       const done = await run(t, { owner: 'front', legacy: true })
       assert.equal(done.failedAt, null, done.output)
       assert.deepEqual(done.steps, ['migrate', 'jobs', 'web'])
@@ -495,10 +511,18 @@ for (const [file, environment] of [
     test('先部署的一步失败：另一个 Worker 不部署，也不进入线上核对', async (t) => {
       const daily = await run(t, { owner: 'front', fail: 'web' })
       assert.equal(daily.failedAt, DEPLOY)
-      assert.deepEqual(daily.steps, ['migrate', 'jobs', 'web'])
+      assert.deepEqual(daily.steps, ['migrate', 'jobs', 'limiter', 'web'])
       const first = await run(t, { owner: 'main', fail: 'front' })
       assert.equal(first.failedAt, DEPLOY)
-      assert.deepEqual(first.steps, ['migrate', 'jobs', 'front'])
+      assert.deepEqual(first.steps, ['migrate', 'jobs', 'limiter', 'front'])
+    })
+    test('计数 Worker 部署失败：主 Worker 与前置都不部署，修好后重跑走完', async (t) => {
+      const stopped = await run(t, { owner: 'front', fail: 'limiter' })
+      assert.equal(stopped.failedAt, DEPLOY)
+      assert.deepEqual(stopped.steps, ['migrate', 'jobs', 'limiter'])
+      const done = await stopped.rerun()
+      assert.equal(done.failedAt, null, done.output)
+      assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'web', 'front'])
     })
     test('jobs 部署失败：主 Worker 与前置都不部署', async (t) => {
       const done = await run(t, { owner: 'front', fail: 'jobs' })
@@ -547,7 +571,7 @@ for (const [file, environment] of [
       })
       assert.equal(done.failedAt, null, done.output)
       assert.equal(done.writes.length, environment === 'staging' ? 1 : 0)
-      assert.deepEqual(done.steps, ['migrate', 'jobs', 'web', 'front'])
+      assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'web', 'front'])
     })
     test('误合并：旧主 Worker 还用自己的公开地址服务、固定域名没有归属，没有任何写操作就停下', async (t) => {
       const kv = [
@@ -570,17 +594,18 @@ for (const [file, environment] of [
         assert.deepEqual([stopped.writes, stopped.steps], [[], []], stopped.output)
       }
     })
-    test('接线：工作流里的公开地址、仓库配置里的域名与 MAIN 绑定互相一致', (t) => {
+    test('接线：工作流里的公开地址、仓库配置里的域名与各 Worker 的绑定互相一致', (t) => {
       const url = publicUrl(file)
       if (new URL(url).hostname.endsWith('.invalid')) return t.skip('公开地址还是生成器的占位值')
-      const { main, front } = repositoryConfigs()
+      const { main, front, limiter } = repositoryConfigs()
       assert.equal(main.env[environment].vars.APP_URL, url)
       const root = mkdtempSync(join(tmpdir(), 'release-wiring-'))
       t.after(() => rmSync(root, { recursive: true, force: true }))
       mkdirSync(join(root, 'apps/web'), { recursive: true })
-      const load = (address, frontConfig) => {
+      const load = (address, frontConfig, limiterConfig = limiter) => {
         writeFileSync(join(root, 'apps/web/wrangler.deploy.json'), JSON.stringify(main))
         writeFileSync(join(root, 'apps/web/wrangler.front.jsonc'), JSON.stringify(frontConfig))
+        writeFileSync(join(root, 'apps/web/wrangler.limiter.jsonc'), JSON.stringify(limiterConfig))
         return loadTarget({ root, environment, url: address })
       }
       const target = load(url, front)
@@ -590,5 +615,8 @@ for (const [file, environment] of [
       const unbound = structuredClone(front)
       unbound.env[environment].services[0].service = 'other'
       assert.throws(() => load(url, unbound), /指向同一环境的主 Worker，现在是 MAIN → other/)
+      const uncounted = structuredClone(limiter)
+      uncounted.env[environment].name = 'other'
+      assert.throws(() => load(url, front, uncounted), /指向同一环境的计数 Worker/)
     })
   })

@@ -20,7 +20,7 @@ class BundleTest(unittest.TestCase):
         self.source = self.root / 'source'
         self.source.mkdir()
         for name in bundle.RUNTIME_FILES:
-            target = self.source / 'deploy/selfhost' / name
+            target = self.source / bundle.SOURCE_PATHS.get(name, 'deploy/selfhost/' + name)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('services: {}\n' if name.startswith('compose') else '# example\n')
         self.validator = self.source / 'deploy/selfhost/release/bundle.py'
@@ -84,7 +84,7 @@ class BundleTest(unittest.TestCase):
         self.assertFalse((self.output / 'secrets').exists())
         required = {'restore.sh', 'restore-drill.sh', 'backup/restore.py', 'compose.replica.yaml',
                     '.env.backup.example', '.env.object-storage.example', '.env.replica.example',
-                    'compose.s3.yaml'}
+                    'compose.s3.yaml', 'pricing-html.mjs'}
         self.assertEqual(set(bundle.RUNTIME_FILES) - set(bundle.LEGACY_RUNTIME_FILES), required)
         self.assertEqual(set(release['files']), set(bundle.RUNTIME_FILES) | set(bundle.GENERATED_FILES))
         for name, service in [('.env.backup.example', 'backup'),
@@ -179,7 +179,7 @@ class BundleTest(unittest.TestCase):
 
     def test_legacy_source_sha_keeps_its_exact_files_and_validator(self):
         # 小型旧版validator独立检查其原始契约；新版打包器不能加文件或换入当前代码。
-        for names in (bundle.LEGACY_RUNTIME_FILES, bundle.PRE_S3_RUNTIME_FILES):
+        for names in bundle.APPROVED_RUNTIME_FILES[:-1]:
             with self.subTest(runtime_files=len(names)):
                 validator = ('RUNTIME_FILES = ' + repr(names) + '\n' +
                              "from pathlib import Path\nimport json\n"
@@ -275,7 +275,7 @@ class BundleTest(unittest.TestCase):
         self.commit_source('restore approved runtime contract')
         self.build()
         for name, message in [('restore.sh', 'missing or unexpected'),
-                              ('compose.s3.yaml', 'checksum manifest must cover the exact runtime file list')]:
+                              ('pricing-html.mjs', 'checksum manifest must cover the exact runtime file list')]:
             path = self.output / name
             contents = path.read_bytes()
             path.unlink()

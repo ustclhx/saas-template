@@ -1,5 +1,5 @@
 import { notFound } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest, setResponseStatus } from '@tanstack/react-start/server'
 import { requireFileStorage } from '@web/features/files/runtime.ts'
@@ -147,7 +147,7 @@ async function studioAction<T>(action: () => Promise<T>): Promise<StudioActionRe
   try {
     return { ok: true as const, ...(await action()) }
   } catch (error) {
-    if (!(error instanceof AppError) || !error.expose) throw error
+    if (!isPublicAppError(error)) throw error
     setResponseStatus(error.status)
     const limit = error.publicDetails?.limit
     const resetsAt = error.publicDetails?.resetsAt

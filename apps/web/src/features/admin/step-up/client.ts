@@ -4,10 +4,8 @@ import type { StepUpMethod } from '@saas/auth'
  * 后台重新验证的客户端判定（openspec add-admin-step-up 决策 10）。纯函数，不依赖 React，
  * 供 useStepUpCall、服务端入口与测试使用。服务端以 AppError(`STEP_UP_REQUIRED`) 拒绝。
  *
- * TanStack Start 1.168 把 Server Function 抛出的错误按 `$TSR/Error` 序列化，只保留 `message`
- * （`code` 与 `publicDetails` 不会到达浏览器，2026-11-26 用 e2e 抓包核对），所以浏览器端按
- * 固定的错误消息识别；可用方式由验证弹窗打开时经 getStepUpStatus 读取。服务端与测试中的 AppError
- * 仍按 `code` 识别。
+ * 浏览器收到的错误带 `code`，公开详情在 `details`（server/public-error.ts），两端都按 `code` 识别；
+ * 没有 `code` 的 Error 按固定的错误消息识别。
  */
 
 export const STEP_UP_REQUIRED_CODE = 'STEP_UP_REQUIRED'
@@ -39,8 +37,8 @@ function methodsOf(value: unknown): StepUpMethod[] {
 }
 
 /**
- * 错误为 `STEP_UP_REQUIRED` 时返回其中带的可用方式（可能为空：浏览器端拿不到详情），否则返回 undefined。
- * 按 `code` 识别；没有 `code` 的 Error（经 Server Function 传回浏览器）按消息识别。
+ * 错误为 `STEP_UP_REQUIRED` 时返回其中带的可用方式（没带详情时为空，由验证弹窗经 getStepUpStatus 读取），否则返回 undefined。
+ * 按 `code` 识别；没有 `code` 的 Error 按消息识别。
  */
 export function stepUpRequiredMethods(error: unknown): StepUpMethod[] | undefined {
   if (!error || typeof error !== 'object') return undefined

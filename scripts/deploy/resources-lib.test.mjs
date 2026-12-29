@@ -7,7 +7,6 @@ import {
   isPlaceholderId,
   missingProjectVars,
   namingFromWorker,
-  rateLimitConflicts,
   stage,
 } from './resources-lib.mjs'
 import { generated, template } from './test-fixtures.mjs'
@@ -62,7 +61,6 @@ test('template staging is fully pinned and shares KV / Hyperdrive between apps',
     resources.filter((item) => item.kind === 'queue').map((item) => item.name)[0],
     'events-dlq-staging',
   )
-  assert.deepEqual(rateLimitConflicts(template()), [])
 })
 
 test('generator placeholders become unresolved with conventional names', () => {
@@ -117,7 +115,8 @@ test('resolution fills only the target environment and empty account vars', () =
   assert.equal(production.vars.R2_ACCOUNT_ID, 'acct')
   // staging、顶层与其他字段保持原样，原对象不被修改
   assert.deepEqual(web.env.staging, configs.web.env.staging)
-  assert.deepEqual(web.ratelimits, configs.web.ratelimits)
+  assert.deepEqual(web.durable_objects, configs.web.durable_objects)
+  assert.deepEqual(production.durable_objects, configs.web.env.production.durable_objects)
   assert.deepEqual(production.routes, configs.web.env.production.routes)
   assert.equal(configs.web.env.production.kv_namespaces[0].id.startsWith('0'.repeat(24)), true)
   // 已有账号 ID 不覆盖
@@ -141,11 +140,8 @@ test('unresolved resources cannot be written into a deploy config', () => {
   assert.throws(() => applyResolution(configs.web, 'web', 'staging', resources), /尚未解析/)
 })
 
-test('missing env sections, rate-limit reuse and empty project vars are reported', () => {
+test('missing env sections and empty project vars are reported', () => {
   assert.throws(() => collectResources(template(), 'preview'), /env\.preview/)
-  const configs = template()
-  configs.web.env.production.ratelimits[0].namespace_id = '1002'
-  assert.match(rateLimitConflicts(configs).join(), /1002 同时用于 web env\.staging RL_AUTH/)
   const missing = missingProjectVars(generated(), 'staging')
   assert.ok(missing.includes('web vars.AI_GATEWAY_ID'))
   assert.equal(missing.includes('web vars.APP_URL'), false)

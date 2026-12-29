@@ -9,8 +9,8 @@ import {
   FormAlert,
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
+import { loginHref } from '../../features/auth/login-href.ts'
 import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
-import { loginHref } from '../../features/auth/session-end.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'

@@ -272,6 +272,11 @@ export interface TemplateConfig<L extends string = string> {
     readonly name: string
     readonly url: string
     readonly supportEmail: string
+    /**
+     * 本站官方主页的完整网址（社媒、GitHub、应用商店等），写进 Organization 结构化数据的 `sameAs`，
+     * 帮搜索引擎和 AI 确认这些账号属于同一个品牌。只填自己的、打得开的 https 地址；空数组不输出该字段。
+     */
+    readonly sameAs: readonly string[]
   }
   /** 同部署多站注册表（键为站点 ID）；单站为空对象 `{}`，多站至少声明 2 个站点 */
   readonly sites: Readonly<Record<string, SiteDeclaration>>
@@ -378,6 +383,11 @@ export interface TemplateConfig<L extends string = string> {
   readonly marketing: {
     readonly enabled: boolean
     /**
+     * 还没开收费时，在定价页公开只读的预告价格表；内容写在
+     * apps/web/src/features/marketing/pricing-preview.project.ts。与 `billing.enabled` 二选一
+     */
+    readonly pricingPreview: boolean
+    /**
      * 数据背书区块（用户数、评分等）：数值与来源由项目填写，`items` 为空时整个区块不渲染。
      * 最多 4 项；`source` 为数据来源说明（如统计口径与日期），显示在数值下方。
      */
@@ -468,7 +478,7 @@ type Section<K extends keyof TemplateConfig> = TemplateConfig[K]
 
 /** `defineTemplateConfig` 的输入：`app` 必填，其余各项均可省略，嵌套对象可只写部分字段。 */
 export interface TemplateConfigInput<L extends string = DefaultLocale> {
-  app: Section<'app'>
+  app: Omit<Section<'app'>, 'sameAs'> & Partial<Pick<Section<'app'>, 'sameAs'>>
   sites?: Readonly<Record<string, SiteDeclaration>>
   i18n?: {
     enabled?: boolean
@@ -488,6 +498,7 @@ export interface TemplateConfigInput<L extends string = DefaultLocale> {
   shareCards?: Partial<Section<'shareCards'>>
   marketing?: {
     enabled?: boolean
+    pricingPreview?: boolean
     stats?: {
       items?: readonly MarketingStat<NoInfer<L>>[]
       source?: LocalizedText<NoInfer<L>> | null
@@ -546,6 +557,7 @@ export const templateConfigDefaults = {
   shareCards: { defaultTtlDays: 90 },
   marketing: {
     enabled: true,
+    pricingPreview: false,
     stats: { items: [], source: null },
     steps: [],
     products: [],
@@ -762,6 +774,15 @@ export function resolveSeoLinking(input: SeoLinkingInput | undefined): SeoLinkin
   return linking
 }
 
+function isHttpsUrl(value: unknown): value is string {
+  // 空白、控制字符与 `用户名@` 会原样写进公开页面
+  return (
+    typeof value === 'string' &&
+    /^https:\/\/[^\s\p{Cc}/@\\]+(?:[/?#][^\s\p{Cc}]*)?$/u.test(value) &&
+    URL.canParse(value)
+  )
+}
+
 /** 合并用户配置与默认值；数组整体替换，不与默认值合并。 */
 function isEmailDomain(value: unknown): value is string {
   return (
@@ -964,7 +985,7 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
   }
 
   const config: TemplateConfig<L> = {
-    app: { ...input.app },
+    app: { ...input.app, sameAs: input.app.sameAs ?? [] },
     sites: resolveSites(input.sites),
     i18n: {
       enabled: input.i18n?.enabled ?? d.i18n.enabled,
@@ -985,6 +1006,7 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
     shareCards: { ...d.shareCards, ...input.shareCards },
     marketing: {
       enabled: input.marketing?.enabled ?? d.marketing.enabled,
+      pricingPreview: input.marketing?.pricingPreview ?? d.marketing.pricingPreview,
       stats: { ...d.marketing.stats, ...input.marketing?.stats },
       steps: input.marketing?.steps ?? d.marketing.steps,
       products: input.marketing?.products ?? d.marketing.products,
@@ -1041,6 +1063,10 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
   }
 
   // 配置文件可能由 JS 或生成器写入，运行时再校验一次取值
+  if (!Array.isArray(config.app.sameAs) || !config.app.sameAs.every(isHttpsUrl))
+    throw new RangeError(
+      "template config: app.sameAs must be a list of absolute https URLs such as 'https://github.com/acme'",
+    )
   const stepUpMinutes = config.admin.stepUpMinutes
   if (!Number.isInteger(stepUpMinutes) || stepUpMinutes < 1 || stepUpMinutes > 60)
     throw new RangeError('template config: admin.stepUpMinutes must be an integer from 1 to 60')
@@ -1127,6 +1153,12 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
   }
   if (config.billing.enabled && !config.credits.enabled) {
     throw new RangeError('template config: billing.enabled requires credits.enabled')
+  }
+  // 开收费后用真实套餐的价格，预告留着就成了两套价格
+  if (config.billing.enabled && config.marketing.pricingPreview) {
+    throw new RangeError(
+      'template config: billing.enabled and marketing.pricingPreview are mutually exclusive: set marketing.pricingPreview to false once billing is on, or keep billing off while previewing prices（正式收费与预告价格二选一）',
+    )
   }
   // AI 沿用套餐授权和积分结算；关闭计费时不能以隐式额度绕过这两个前置条件。
   if (config.ai.text.enabled || config.ai.image || config.ai.video) {

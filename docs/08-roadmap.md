@@ -189,7 +189,7 @@
 - [x] `CLAUDE.md` / `AGENTS.md`：模块说明、约定、常用命令（#52）
 - [x] 「从模板创建新项目」的清单与脚本（改名、换配置、初始化基础设施；#52、#92、#100）
 - [ ] 长对话摘要（衍生项目需求 R2.3，P2，未排期）：原 `add-subject-chat` 8.1。该 change 于 2026-11-15 按使用者决定归档（8.2 由 xuanxue staging 验收；`followUps.charge=true` 与服务端 failed 全额释放仅集成测试覆盖），需要时另起 change。
-- [ ] 审计加固 staging 整体验收（P2，原 `harden-audit-findings` 7.3）：该 change 于 2026-11-15 按使用者决定归档。验证码限流未通过——Cloudflare Rate Limiting 绑定在线上 Worker 不限流（2026-10-25 实测、2026-11-12 重测仍无 429，与上游 [workers-sdk#16097](https://github.com/cloudflare/workers-sdk/issues/16097) 一致），用户决定继续用原生绑定，等上游修复后重测；verify-email 与 reset-password 未在 staging 跑通；Stripe test clock、媒体取消、免费失败计费、CSP、删号清理已有原始记录待统一结论。记录与需还原的 staging 改动见私有证据库 `saas-template-evidence:harden-audit-findings/2026-10-24-staging-7.3/README.md`。
+- [ ] 审计加固 staging 整体验收（P2，原 `harden-audit-findings` 7.3）：该 change 于 2026-11-15 按使用者决定归档。验证码限流未通过——Cloudflare Rate Limiting 绑定在线上 Worker 不限流（2026-10-25 实测、2026-11-12 重测仍无 429，与上游 [workers-sdk#16097](https://github.com/cloudflare/workers-sdk/issues/16097) 一致），2026-12-28 改为 Durable Object 精确计数（`add-front-worker` design §14），待预发重测；verify-email 与 reset-password 未在 staging 跑通；Stripe test clock、媒体取消、免费失败计费、CSP、删号清理已有原始记录待统一结论。记录与需还原的 staging 改动见私有证据库 `saas-template-evidence:harden-audit-findings/2026-10-24-staging-7.3/README.md`。
 - [x] **新项目阶段验收（observability 6.1）**：#100 从模板生成独立文本 AI 项目，配置新 Neon / Cloudflare staging，健康、注册到首次 AI 调用、精确积分结算和 Sentry 源码堆栈均通过；临时资源已清理（2026-10-12；脱敏证据（私有证据库 `saas-template-evidence:create-project/2026-10-12/acceptance.json`））。原 staging 的 Sentry 1.2 已另行验收。
 
 ## 插件与 Agent

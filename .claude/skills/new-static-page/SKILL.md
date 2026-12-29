@@ -45,6 +45,8 @@ description: 在本模板新增或修改公开静态页、法律页、博客与�
 
 MDX 在 Node 构建期渲染 HTML，Worker 页面读取静态结果。正文仅接受可信仓库作者内容；不要把用户提交的 MDX 或 HTML直接交给此链路。博客草稿生产构建排除，未来日期到期前不可见；到期后需要重新构建才能更新预渲染、地图和图片。
 
+正文怎么写（首句给结论、数字加场景、来源链接紧跟主张、不写自排第一的榜单）按 `docs/runbooks/launch-gate.md` §2「内容怎么写，AI 才会引用」。
+
 UI 文案写入 `apps/web/messages/<locale>/<feature>.json`，沿用现有键名和 `m` 调用。单语言只要求默认语言；多语言覆盖启用语言。`apps/web/src/features/marketing/content.ts` 按 `i18n.untranslated` 处理缺译文（默认 `'hide'` 不发布、404；`'fallback'` 回退到默认语言），沿用它而非自建回退。内容目录中的占位路径是约定，创建实际文件时替换集合、语言与 slug。
 
 完成标准：frontmatter 满足现有 schema，文案没有硬编码到共享页面，译文或回退策略可逐项核验。
@@ -57,7 +59,7 @@ UI 文案写入 `apps/web/messages/<locale>/<feature>.json`，沿用现有键名
 
 答案优先指南页放在 `apps/web/content/guides/<locale>/<slug>.mdx`（需 `features.guides`），frontmatter 必填 `title`、`answer_summary`、`faq[]`、`kind`、`updatedAt`，FAQ JSON-LD 自动生成，见 `docs/analytics.md` §6。
 
-`apps/web/src/features/marketing/prerender.ts` 默认预渲染首页、`/pricing`、`/blog`、`/legal`、`/docs`、`/guides`；其他页面根据需求加入匹配范围并提供可爬取链接，入口为各语言首页、定价页与登录类页面（登录、注册、忘记密码，只在 Cloudflare 构建里生成，清单在 `features/auth/auth-pages.project.ts`）。`seo.linking.sites` 里有站点按自己的域名使用另一种默认语言时，定价页与登录类页面没写清单就保持动态。`/pricing` 的静态 HTML 只有加载态，打开后才读目录；不得把金额、可买状态或套餐报价写进静态 HTML（`apps/web/scripts/check-pricing-html.mjs` 在构建后检查）。
+`apps/web/src/features/marketing/prerender.ts` 默认预渲染首页、`/blog`、`/legal`、`/docs`、`/guides`；其他页面根据需求加入匹配范围并提供可爬取链接，入口为各语言首页与登录类页面（登录、注册、忘记密码，只在 Cloudflare 构建里生成，清单在 `features/auth/auth-pages.project.ts`）。`/pricing` 不预渲染：价格由服务端随 HTML 返回，不执行脚本的爬虫也要看得到。`seo.linking.sites` 里有站点按自己的域名使用另一种默认语言时，定价页与登录类页面没写清单就保持动态。每次发布后自动核对各语言定价页的价格（`scripts/deploy/check-pricing-html.mjs`）。
 
 新增营销路由时同步检查 `apps/web/src/router.tsx` 的营销关闭裁剪规则，以及 `apps/web/vite.config.ts` 的预渲染配置。关闭营销时页面、地图、预渲染都应按现有开关消失；公开页读取失败时维持降级，数据库不可达不应阻止静态构建。导航入口放到现有营销布局的适当位置，使新页可被发现。
 

@@ -1,5 +1,6 @@
 import { defaultLanguageModelFactory, type TextModelEnv } from '@saas/ai'
 import { createCloudflareDatabase, createCloudflareRateLimiter } from '@saas/platform/cloudflare'
+import type { RateLimitCounter } from '@saas/platform/cloudflare/rate-limit-counter'
 import templateConfig from '../../../../template.config.ts'
 import { agentsConfig } from './config.ts'
 import type { AgentTurnDeps } from './runner.ts'
@@ -12,7 +13,7 @@ import { createSpikeModel } from './spike-model.ts'
 export interface AgentEnv extends TextModelEnv {
   readonly HYPERDRIVE: Hyperdrive
   readonly HYPERDRIVE_CACHED: Hyperdrive
-  readonly RL_AI?: RateLimit
+  readonly RATE_LIMITER?: DurableObjectNamespace<RateLimitCounter>
   readonly AI?: unknown
   readonly SENTRY_ENVIRONMENT?: string
   /** 仅本地开发：`1` 时所有 agent 轮次改用脚本化测试替身模型（不访问外部服务，用于 e2e） */
@@ -38,7 +39,7 @@ export function createAgentTurnDeps(
   }
   return {
     db,
-    rateLimiter: createCloudflareRateLimiter(env),
+    rateLimiter: createCloudflareRateLimiter(env.RATE_LIMITER),
     pastDueGraceDays: templateConfig.billing.pastDueGraceDays,
     workersAi: env.AI !== undefined,
     multiTenant: templateConfig.tenancy.multiTenant,

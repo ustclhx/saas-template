@@ -1,8 +1,8 @@
 import { cn } from '@saas/ui'
 import { Link } from '@tanstack/react-router'
 import { m } from '../../paraglide/messages.js'
-import { templateConfig } from '../../server/template-config.ts'
 import { SiteSettings } from '../theme/site-settings.tsx'
+import { PRICING_MODE } from './pricing-mode.ts'
 import { site } from './site.ts'
 
 const footerLink = 'text-muted-foreground text-body hover:text-foreground'
@@ -29,7 +29,7 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
           <p className="text-muted-foreground text-body">{m.common_site_tagline()}</p>
         </div>
         <FooterColumn title={m.marketing_footer_product()}>
-          {templateConfig.billing.enabled && (
+          {PRICING_MODE && (
             <Link to="/pricing" className={footerLink}>
               {m.marketing_nav_pricing()}
             </Link>

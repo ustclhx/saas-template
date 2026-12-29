@@ -51,6 +51,19 @@ export interface KeyValueStore {
 }
 
 export type RateLimitPolicy = 'auth' | 'ai' | 'api' | 'shareCard' | 'admin-mcp'
+export type RateLimitPolicies = Readonly<
+  Record<RateLimitPolicy, { readonly limit: number; readonly periodSeconds: number }>
+>
+
+/** 每个键在一个窗口内的次数，两种目标共用；入口可传入经校验的配置覆盖，未传的策略取这里的值。 */
+export const defaultRateLimitPolicies: RateLimitPolicies = {
+  auth: { limit: 10, periodSeconds: 60 },
+  ai: { limit: 20, periodSeconds: 60 },
+  api: { limit: 60, periodSeconds: 60 },
+  shareCard: { limit: 30, periodSeconds: 60 },
+  'admin-mcp': { limit: 120, periodSeconds: 60 },
+}
+
 export interface RateLimiter {
   limit(policy: RateLimitPolicy, key: string): Promise<{ success: boolean }>
 }

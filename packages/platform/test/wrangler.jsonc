@@ -1,6 +1,11 @@
 {
   "name": "platform-test",
+  "main": "./worker.ts",
   "compatibility_date": "2026-08-01",
   "compatibility_flags": ["nodejs_compat"],
-  "kv_namespaces": [{ "binding": "CACHE", "id": "platform-test" }]
+  "kv_namespaces": [{ "binding": "CACHE", "id": "platform-test" }],
+  "durable_objects": {
+    "bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimitCounter" }]
+  },
+  "migrations": [{ "tag": "rate-limit-v1", "new_sqlite_classes": ["RateLimitCounter"] }]
 }

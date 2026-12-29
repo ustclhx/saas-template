@@ -26,7 +26,7 @@ const i18n = { locales: ['en', 'zh'] } as const
 describe('defineTemplateConfig', () => {
   it('fills every omitted option with the documented default', () => {
     const config = defineTemplateConfig({ app })
-    expect(config).toEqual({ app, ...templateConfigDefaults })
+    expect(config).toEqual({ app: { ...app, sameAs: [] }, ...templateConfigDefaults })
     expect(config.billing.enabled).toBe(true)
     expect(config.billing.appId).toBeNull()
     expect(config.billing.statementSuffix).toBeNull()
@@ -48,6 +48,31 @@ describe('defineTemplateConfig', () => {
       maxCredits: 50,
       dailyBudgetPerWorkspace: 200,
     })
+  })
+
+  it('accepts absolute https sameAs URLs', () => {
+    const sameAs = [
+      'https://github.com/acme',
+      'https://x.com/acme',
+      'https://www.youtube.com/@acme?x=1',
+    ]
+    expect(defineTemplateConfig({ app: { ...app, sameAs } }).app.sameAs).toEqual(sameAs)
+  })
+
+  it.each([
+    'http://x.com/acme',
+    '//x.com/acme',
+    'x.com/acme',
+    '@acme',
+    'https://',
+    'https://a b',
+    'https://x.com/a b',
+    'https://x.com/acme\n',
+    'https://x.com/\u0000acme',
+    'https://user:pass@x.com/acme',
+    'https://user@x.com',
+  ])('rejects the invalid sameAs URL %j', (url) => {
+    expect(() => defineTemplateConfig({ app: { ...app, sameAs: [url] } })).toThrow(/app\.sameAs/)
   })
 
   it.each(['a0', 'project-12345678'])('accepts the billing app ID %s', (appId) => {
@@ -582,6 +607,17 @@ describe('defineTemplateConfig', () => {
         ai: { text: { enabled: false }, image: false, video: false },
       }),
     ).toThrow('billing.enabled requires credits.enabled')
+  })
+
+  it('rejects a pricing preview next to billing; off by default', () => {
+    const off = {
+      billing: { enabled: false },
+      ai: { text: { enabled: false }, image: false, video: false },
+    }
+    expect(defineTemplateConfig({ app, ...off }).marketing.pricingPreview).toBe(false)
+    const marketing = { pricingPreview: true }
+    expect(defineTemplateConfig({ app, ...off, marketing }).marketing.pricingPreview).toBe(true)
+    expect(() => defineTemplateConfig({ app, marketing })).toThrow('mutually exclusive')
   })
 
   it.each(['text', 'image', 'video'] as const)('rejects %s AI without billing', (modality) => {

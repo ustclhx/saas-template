@@ -11,8 +11,15 @@ import { createMiddleware } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { assertRealSession } from '../features/admin/impersonation.ts'
-import { BANNED_ERROR } from '../features/auth/session-end.ts'
+import { safeAppDestination } from '../features/auth/auth-client.ts'
+import {
+  BANNED_ERROR,
+  loginHref,
+  pageLoginHref,
+  withCurrentPage,
+} from '../features/auth/login-href.ts'
 import { readRequestSession } from '../features/i18n/session.server.ts'
+import { getLocale } from '../paraglide/runtime.js'
 import { requireFeature } from './feature-gates.ts'
 import { getWebRuntime } from './runtime.ts'
 import { templateConfig } from './template-config.ts'
@@ -29,37 +36,57 @@ import { resolveDefaultWorkspace, resolveWorkspaceBySlug } from './workspace-con
 /** 未登录时跳转的页面（`/login` 由认证页面提供） */
 export const LOGIN_PATH = '/login'
 
-/** 会话缺失（401）或封禁（403）转登录页；封禁只在提交（POST）时标出，供页面按钮留在原页提示（features/auth/session-end.ts） */
+/**
+ * 会话缺失（401）或封禁（403）转登录页；封禁只在提交（POST）时标出，供页面按钮留在原页提示（features/auth/session-end.ts）。
+ * 直接打开页面时带上原地址，登录后回到原页（带令牌或过长的不带，见 pageLoginHref；片段不会发到服务端，浏览器跳转时自己保留）。站内跳转时本请求是
+ * `/_serverFn/…`，不在登录后可回到的范围内，不带；由 withSession 的浏览器端按地址栏补上。
+ */
 function throwLoginRedirectOnSessionError(error: unknown): void {
   if (error instanceof AppError && (error.status === 401 || error.status === 403)) {
-    const href =
-      error.status === 403 && getRequest().method === 'POST'
-        ? `${LOGIN_PATH}?error=${BANNED_ERROR}`
-        : LOGIN_PATH
-    throw redirect({ href })
+    const { method, url } = getRequest()
+    if (method === 'POST')
+      throw redirect({
+        href: error.status === 403 ? `${LOGIN_PATH}?error=${BANNED_ERROR}` : LOGIN_PATH,
+      })
+    const page = new URL(url)
+    const locale = getLocale()
+    throw redirect({
+      href:
+        safeAppDestination(`${page.pathname}${page.search}`) === null
+          ? loginHref(locale)
+          : pageLoginHref(locale, page),
+    })
   }
 }
 
 /**
- * 读取会话并注入 `{ db, user, session }`；未登录重定向到 `/login`。
+ * 读取会话并注入 `{ db, user, session }`；未登录重定向到 `/login`，登录后回到原页。
  * 应用页面按数据库校验有效会话与封禁，防止删号后的缓存 Cookie 触发个人空间补建。
  * Better Auth 的普通会话接口仍使用 Cookie / KV 缓存；空间成员身份由 `withWorkspace` 查库。
  */
-export const withSession = createMiddleware({ type: 'function' }).server(async ({ next }) => {
-  const { db, auth } = getWebRuntime()
-  let result: FreshSession
-  try {
-    result = await readRequestSession({
-      auth,
-      db,
-      headers: getRequest().headers,
-    })
-  } catch (error) {
-    throwLoginRedirectOnSessionError(error)
-    throw error
-  }
-  return next({ context: { db, user: result.user, session: result.session } })
-})
+export const withSession = createMiddleware({ type: 'function' })
+  .client(async ({ next }) => {
+    try {
+      return await next()
+    } catch (error) {
+      throw withCurrentPage(error)
+    }
+  })
+  .server(async ({ next }) => {
+    const { db, auth } = getWebRuntime()
+    let result: FreshSession
+    try {
+      result = await readRequestSession({
+        auth,
+        db,
+        headers: getRequest().headers,
+      })
+    } catch (error) {
+      throwLoginRedirectOnSessionError(error)
+      throw error
+    }
+    return next({ context: { db, user: result.user, session: result.session } })
+  })
 
 /** 计费等敏感操作必须是真实登录；普通页面仍可供模拟排查。 */
 export const withRealSession = createMiddleware({ type: 'function' })

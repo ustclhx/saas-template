@@ -1170,10 +1170,74 @@ describe.skipIf(!enabled)('文本备用模型（add-media-provider-fallback 6.3�
         from: primaryKey,
         to: fallbackKey,
         kind: 'provider_error',
+        provider: 'mock',
+        statusCode: 503,
+        durationMs: expect.any(Number),
       }),
     ])
     warn.mockRestore()
   })
+
+  it.each([
+    [500, 'AI_PROVIDER_ERROR'],
+    [400, 'INTERNAL_ERROR'],
+  ])(
+    '模型返回 %i：只请求一次、免费次数内不收费；日志、上报与界面都不带原文',
+    async (statusCode, code) => {
+      const owner = await member(`failed-${statusCode}`, 100)
+      const id = await conversation(owner, await model())
+      const upstream = scripted(
+        'failed',
+        () =>
+          new APICallError({
+            message: 'SECRET-MESSAGE',
+            url: 'https://provider.example/v1/chat',
+            requestBodyValues: {},
+            responseBody: 'SECRET-BODY',
+            statusCode,
+          }),
+      )
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const captured: Error[] = []
+      try {
+        const { run } = await start(owner, id, [userMessage('hello')], {
+          deps: deps({
+            languageModel: () => upstream.model,
+            captureError: (failure) => captured.push(failure as Error),
+          }),
+        })
+        const text = await run.response.text()
+        expect(await run.done).toMatchObject({ status: 'failed', credits: 0 })
+        expect(upstream.calls()).toBe(1)
+        expect(await holds(owner.workspaceId)).toMatchObject([{ status: 'released' }])
+        expect(text).toContain(code)
+        const [row] = await sql<{ error_code: string }[]>`
+        select error_code from ai_agent_turn where conversation_id = ${id}`
+        expect(row?.error_code).toBe(code)
+
+        const lines = error.mock.calls.map(([line]) => String(line))
+        expect(lines.map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([
+          expect.objectContaining({
+            event: 'agents.turn.model_failed',
+            turnId: run.turn.turnId,
+            provider: 'mock',
+            errorCode: 'AI_APICallError',
+            statusCode,
+            retryable: statusCode === 500,
+            durationMs: expect.any(Number),
+          }),
+        ])
+        expect(captured.map((failure) => failure.message)).toEqual([
+          `Model call failed: AI_APICallError ${statusCode}`,
+        ])
+        expect(
+          [text, ...lines, ...captured.map((failure) => failure.stack)].join(''),
+        ).not.toContain('SECRET')
+      } finally {
+        error.mockRestore()
+      }
+    },
+  )
 })
 
 describe.skipIf(!enabled)('轮次行', () => {

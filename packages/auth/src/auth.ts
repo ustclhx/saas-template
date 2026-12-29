@@ -256,7 +256,7 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
     },
     socialProviders: socialProviders(config, vars),
     plugins: [
-      // 认证入口防刷：RL_AUTH 限流 + Turnstile（protection.ts）
+      // 认证入口防刷：限流 + Turnstile（protection.ts）
       authProtection({
         rateLimiter: deps.rateLimiter,
         clientIp: deps.clientIp,

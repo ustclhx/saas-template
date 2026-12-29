@@ -1,4 +1,4 @@
-import { AppError } from '@saas/shared'
+import { isPublicAppError } from '@saas/shared'
 import { z } from 'zod'
 import { m } from '../../paraglide-admin/messages.js'
 import { getWebRuntime } from '../../server/runtime.ts'
@@ -217,7 +217,7 @@ export async function handleAdminExport(request: Request, file: string): Promise
     )
   } catch (error) {
     if (isAdminNotFound(error) || error instanceof AdminAccessRevokedError) return notFound()
-    if (error instanceof AppError && error.status < 500)
+    if (isPublicAppError(error) && error.status < 500)
       return Response.json({ code: error.code, message: error.message }, { status: error.status })
     throw error
   }

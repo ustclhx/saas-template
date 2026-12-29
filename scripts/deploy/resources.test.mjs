@@ -363,13 +363,8 @@ test('--verify checks pinned ids and only warns about unconventional names', asy
   assert.match(result.err, /ad4f2267382b427fbdd2ffe60d3a64de 在账号中不存在/)
 })
 
-test('rate limit reuse and mismatched pinned ids are configuration errors', async () => {
+test('mismatched pinned ids are configuration errors', async () => {
   const texts = { web: wranglerText('web'), jobs: wranglerText('jobs') }
-  const reused = repo({
-    ...texts,
-    web: texts.web.replace('"namespace_id": "1007"', '"namespace_id": "1002"'),
-  })
-  assert.match((await exec(reused.root, ['--env', 'staging'])).err, /namespace_id 1002/)
   const split = repo({
     ...texts,
     jobs: texts.jobs.replace(

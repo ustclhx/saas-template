@@ -1,46 +1,47 @@
+import { AppError } from '@saas/shared'
 import { describe, expect, it, vi } from 'vitest'
 import { respondToAdminMcp } from './mcp.ts'
+import { verifyAdminApiToken } from './tokens.ts'
+
+vi.mock('./tokens.ts', () => ({
+  verifyAdminApiToken: vi.fn(async () => ({ id: 'token', adminId: 'admin', scopes: [] })),
+  markAdminApiTokenUsed: vi.fn(),
+}))
 
 type McpRuntime = ReturnType<Parameters<typeof respondToAdminMcp>[1]>
 
-describe('admin MCP 端点的插件可用性（public-site-availability）', () => {
-  it('RL_ADMIN_MCP 缺失（插件标为不可用）时返回 503，不读取令牌与数据库', async () => {
-    const db = new Proxy(
-      {},
-      {
-        get() {
-          throw new Error('db must not be used')
-        },
+const respond = (limit: () => Promise<{ success: boolean }>, headers?: Record<string, string>) =>
+  respondToAdminMcp(
+    new Request('https://example.test/api/admin/mcp', {
+      method: 'POST',
+      ...(headers && { headers }),
+    }),
+    () =>
+      ({
+        db: {},
+        rateLimiter: { limit },
+        config: { APP_URL: 'https://example.test' },
+      }) as unknown as McpRuntime,
+  )
+
+describe('admin MCP 端点的限流（cache-rate-limit）', () => {
+  it('限流服务出错或超时时返回 503，不放行', async () => {
+    const response = await respond(
+      async () => {
+        throw new AppError('CACHE_UNAVAILABLE', 'Rate limit service unavailable', { status: 503 })
       },
-    )
-    const limit = vi.fn()
-    const response = await respondToAdminMcp(
-      new Request('https://example.test/api/admin/mcp', {
-        method: 'POST',
-        headers: { authorization: 'Bearer token' },
-      }),
-      () =>
-        ({
-          db,
-          rateLimiter: { limit },
-          pluginStatus: { 'admin-mcp': 'unavailable' },
-          config: { APP_URL: 'https://example.test' },
-        }) as unknown as McpRuntime,
+      { authorization: 'Bearer token' },
     )
     expect(response.status).toBe(503)
     expect(await response.json()).toMatchObject({ error: { message: 'Service unavailable' } })
-    expect(limit).not.toHaveBeenCalled()
   })
 
-  it('其他插件不可用不影响本端点（无令牌仍按 401 处理）', async () => {
-    const response = await respondToAdminMcp(
-      new Request('https://example.test/api/admin/mcp', { method: 'POST' }),
-      () =>
-        ({
-          pluginStatus: { 'admin-mcp': 'up', agents: 'unavailable' },
-          config: { APP_URL: 'https://example.test' },
-        }) as unknown as McpRuntime,
-    )
+  it('没有令牌时按 401 处理，不查令牌也不计数', async () => {
+    vi.mocked(verifyAdminApiToken).mockClear()
+    const limit = vi.fn(async () => ({ success: true }))
+    const response = await respond(limit)
     expect(response.status).toBe(401)
+    expect(verifyAdminApiToken).not.toHaveBeenCalled()
+    expect(limit).not.toHaveBeenCalled()
   })
 })

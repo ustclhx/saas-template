@@ -176,9 +176,32 @@ psql -X -w -c 'select count(*) from drizzle.__drizzle_migrations'
    and not cf.client.bot
    ```
 
-   只按路径拦截。不要按 User-Agent 或机房 IP 封禁，也不要开启 Bot Fight Mode、Block AI bots，否则会误伤搜索引擎和大模型爬虫。配置后确认首页、博客与 `robots.txt` 仍返回 200。
+   只按路径拦截。不要按 User-Agent 或机房 IP 封禁，否则会误伤搜索引擎和大模型爬虫；Cloudflare 自带的爬虫开关按下面「AI 爬虫放行」设置。配置后确认首页、博客与 `robots.txt` 仍返回 200。
 4. **轮询**：`/api/health` 每次都查库，只用于发布验证和低频人工检查，不接高频外部监控，也不让 agent 循环调用。验收结束关闭后台页面，已登录页面的轮询同样会让数据库常驻。前端新增轮询必须在 `document.hidden` 时暂停（参照通知与公告横幅）；间隔不长于设置 KV 缓存 TTL（60 秒）的轮询每次都会穿透到数据库。2026-11 模板的预发库曾因四个遗忘的后台标签页每分钟读公告而全天常驻（约 6 CU-h/天）。
-5. **复核**：发布后一周内查看 Neon Usage；运行时长接近 24 小时/天时，先查清是谁在唤醒，再考虑调整配置。
+5. **定价页**：由服务端直出，爬虫会反复访问。套餐目录每个实例约 1 小时最多读一次库，站点公告不在服务端读，匿名打开时没有别的查询。不要把这个间隔调回几分钟，也不要在公开页的服务端渲染里加查库；用脚本改价后，到后台保存一次套餐即可立即生效（[规则](../05-billing.md)）。
+6. **复核**：发布后一周内查看 Neon Usage；运行时长接近 24 小时/天时，先查清是谁在唤醒，再考虑调整配置。
+
+#### AI 爬虫放行
+
+搜索索引、用户触发、预训练三类爬虫都放行（名单见[上线卡点 §1](launch-gate.md#1-爬虫与搜索全链路)）。严禁随手打开「禁止 AI 训练」这类一刀切开关：预训练语料里没有本站，AI 回答时就更难提到它。省算力靠上面第 3 条按路径拦扫描，不靠拦爬虫。
+
+都在 Cloudflare 控制台该域名的 **Security > Settings**，筛选 **Bot traffic**：
+
+| 控制台里的名称 | 应设为 | 打开后会怎样 |
+|---|---|---|
+| **AI Crawler and Agent access policies**（以前叫 Configure AI bot policies，即 Block AI Bots）的 Search、Agent、Training | 三项都选 *Allow (do not block)* | *Block* 直接拦截；Training 的 *Disallow* 会在 `robots.txt` 里禁抓，同步开着时还会直接拦训练爬虫 |
+| 同一页的 **Enable Bot Preference Sync**（托管 `robots.txt`） | 关闭 | 上面任何一项不是放行时，Cloudflare 按那几项的选择在本站 `robots.txt` 前面加一段托管内容：对被拦的那一类爬虫写 `Disallow: /`，并用 `Content-Signal` 声明不许的用途；例如 Training 不放行时，会禁掉 `CCBot`、`GPTBot` 等训练爬虫并声明 `ai-train=no` |
+| **AI Labyrinth** | 关闭 | 往页面里塞看不见的诱饵链接 |
+| **Bot fight mode** | 关闭 | 对像机器人的访问出验证题，不能用规则给某个爬虫开例外 |
+
+另看 **AI Crawl Control** 的爬虫列表，没有哪一个被单独设为 *Block*。
+
+怎么核对：
+
+- 对正式域名运行 `pnpm --filter @saas/web check:geo https://<域名>`，它会认出托管内容和不许使用的声明。
+- 用接口读设置（只读，令牌要 `Bot Management Read` 权限）：`GET https://api.cloudflare.com/client/v4/zones/<zone_id>/bot_management`。应为 `ai_search`、`ai_user`、`ai_training`、`crawler_protection` 都是 `disabled`，`bot_preference_sync_enabled`、`fight_mode` 都是 `false`。
+
+官方说明：[AI 爬虫策略](https://developers.cloudflare.com/bots/additional-configurations/block-ai-bots/)、[托管 robots.txt](https://developers.cloudflare.com/bots/additional-configurations/managed-robots-txt/)、[AI Labyrinth](https://developers.cloudflare.com/bots/additional-configurations/ai-labyrinth/)、[Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/)、[AI Crawl Control](https://developers.cloudflare.com/ai-crawl-control/features/manage-ai-crawlers/)、[读取设置的接口](https://developers.cloudflare.com/api/resources/bot_management/methods/get/)（2026-12-29 核对）。
 
 <!-- template-only:start -->
 ## 4. 项目设置与费用（2026-10-15 用户按推荐配置确认）
@@ -341,7 +364,7 @@ GRANT SELECT, INSERT ON job_engine.queue, job_engine.message, job_engine.dead_le
 
 上线前逐项核对：
 
-- 两个 DLQ 已创建，jobs consumer 与 producer 指向各自环境；生产三个 Worker（前置、主 Worker、jobs）的日志开启且采样率为 1。
+- 两个 DLQ 已创建，jobs consumer 与 producer 指向各自环境；生产各 Worker（前置、主 Worker、计数、jobs）的日志开启且采样率为 1；计数 Worker 另关调用日志（`invocation_logs: false`）。
 - app 可以幂等写入死信表，死信记录包含原 ID、原队列、尝试次数、原因、时间，运营渠道收到测试告警。
 - production environment 允许 main 手动入口与 v* tag，保留审批；Sentry DSN 两端绑定、GitHub 上传配置及真实事件均已验收。
 - 新迁移已由协调者生成、审阅 squawk 结果并判断 rollback-safe；两环境迁移入口的锁超时验证通过。
@@ -389,8 +412,7 @@ GRANT pg_read_all_data TO readonly;
 | R2 `FILES` | `saas-files-production` + CORS（origin 为本项目生产 `APP_URL`，PUT/GET/HEAD，同 `scripts/deploy/files-cors.json`） | 用户文件；与备份桶 `saas-production-backups` 分开 |
 | Queues | `saas-email-production` / `saas-events-production` | 消费者参数同 `wrangler.jsonc` 顶层 |
 | Workflow | `saas-ai-media-production`（随 jobs 部署创建） | web 经 `script_name: saas-jobs-production` 调用 |
-| 限流 namespace | 为本项目环境分配三个独立整数 | 与其他环境、本地不共享计数 |
-| Worker | `saas-web-front-production` / `saas-web-production` / `saas-jobs-production`（首次发布创建） | 自定义域名绑在前置（`saas-web-front-production`）；主 Worker 与 jobs 没有公开地址 |
+| Worker | `saas-web-front-production` / `saas-web-production` / `saas-web-limiter-production`（限流计数）/ `saas-jobs-production`（首次发布创建） | 自定义域名绑在前置（`saas-web-front-production`）；主 Worker、计数 Worker 与 jobs 没有公开地址 |
 
 vars：`SENTRY_ENVIRONMENT=production`、`APP_URL`（本项目生产 HTTPS URL），按已确认的支付模式配置 `PAYMENT_MODE`（未接入 live 前关闭生产支付），jobs 的 `CRON_PROFILE` 按本项目调度需求选择。资源创建后把 ID 写入主 Worker 与 jobs 两份 `wrangler.jsonc` 的 `env.production`（前置不绑这些资源），构建后以 dry-run 与绑定名一致性检查验证。
 

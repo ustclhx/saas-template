@@ -52,7 +52,7 @@ import { chatRetryDelay, createChatStream } from './text-stream.ts'
 
 /**
  * `POST /api/ai/chat`（docs/06-ai.md §3「流程」，specs/ai-chat）：
- * 会话 → 空间 → 权益（模型可用）→ `RL_AI` 限流 → 欠费 / 余额检查 → 定价快照 + 预扣 + 插入 streaming 消息
+ * 会话 → 空间 → 权益（模型可用）→ `ai` 策略限流 → 欠费 / 余额检查 → 定价快照 + 预扣 + 插入 streaming 消息
  * （同一事务）→ `streamText` → `waitUntil(consumeStream())` → `onEnd` 中按实际用量结算。
  * 响应使用 AI SDK 的 UI message 流协议，前端用 `useChat`（请求体见 `chatRequestSchema`）。
  *
@@ -66,7 +66,7 @@ export interface ChatDeps {
   /** 构造模型所需的环境变量，原样交给工厂 */
   readonly env: TextModelEnv & AiFaultInjectionEnv
   readonly workersAi?: boolean
-  /** `RL_AI` 绑定 */
+  /** 用 `ai` 策略 */
   readonly rateLimiter: RateLimiter
   /** 请求上下文的 `waitUntil`：客户端断开后继续读完模型流并结算 */
   readonly waitUntil: BackgroundTasks['waitUntil']
@@ -249,7 +249,7 @@ export async function startWorkspaceChat(
       ? fault.mode
       : undefined
 
-  // 2. 限流（按数据中心计数，只用于防刷）
+  // 2. 限流（只用于防刷）
   if (
     deps.rateLimiter &&
     !(await deps.rateLimiter.limit('ai', `ai:${workspaceId}:${userId}`)).success
@@ -450,6 +450,8 @@ export async function startWorkspaceChat(
       const selected = chain.selected()
       return selected && faultMode ? { ...selected, continuation: false } : selected
     },
+    attempted: chain.attempted,
+    logContext: { messageId: assistantId },
     displayReasoning: textConfig.reasoning.display,
     inputTokens,
     tokensPerChar,

@@ -10,7 +10,7 @@ import {
   user,
 } from '@saas/db'
 import type { KeyValueStore } from '@saas/platform'
-import { AppError, newId } from '@saas/shared'
+import { AppError, isPublicAppError, newId } from '@saas/shared'
 import { and, asc, count, desc, eq, gt, ne, type SQL, sql } from 'drizzle-orm'
 import {
   type AdminActionConfirmation,
@@ -380,7 +380,7 @@ async function finish(
 /** 业务校验错误（AppError 4xx）是确定的结局，转为失败；其他异常原样抛出，记录回滚为 pending */
 function asConfirmationFailure(error: unknown): unknown {
   if (error instanceof ConfirmationFailedError) return error
-  if (error instanceof AppError && error.expose && error.status < 500)
+  if (isPublicAppError(error) && error.status < 500)
     return new ConfirmationFailedError(error.code, error.message)
   return error
 }
@@ -575,7 +575,7 @@ export async function confirmPendingAction(
       if (!started) throw error
       if (!decided) throw asConfirmationFailure(error)
       // 决策已提交，之后的外部调用失败沿用业务自己的重试，记录保持 done
-      const code = error instanceof AppError ? error.code : 'FOLLOW_UP_FAILED'
+      const code = isPublicAppError(error) ? error.code : 'FOLLOW_UP_FAILED'
       return { status: 'done', result: { ...decided, followUpError: code } }
     }
   } catch (error) {

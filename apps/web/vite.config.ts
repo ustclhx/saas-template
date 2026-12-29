@@ -42,7 +42,6 @@ export default defineConfig(({ command, isPreview }) => {
   if (command === 'build') assertNoOldProjectGate()
   // 本地 dev 时把根目录 .env.local 的五项测试支付配置同步到 .dev.vars 管理区块（#26）
   if (command === 'serve') syncLocalPaymentEnv(new URL('./', import.meta.url))
-  const adminMcpLimit = templateConfig.plugins['admin-mcp']?.rateLimitPerMinute
   return {
     build: {
       sourcemap: 'hidden',
@@ -63,7 +62,12 @@ export default defineConfig(({ command, isPreview }) => {
         ...(deployConfigPath ? { configPath: deployConfigPath } : {}),
         // Workers AI 无本地模拟；开发与预览禁用远程绑定，避免启动时要求登录或真实推理。
         remoteBindings: false,
-        inspectorPort,
+        // 调试端口只给本地 dev：构建预渲染与 vite preview 用不上，固定端口被别的进程占用时页面会返回 500、构建失败
+        inspectorPort: command === 'serve' && !isPreview ? inspectorPort : false,
+        // 限流计数在独立 Worker 里：开发、预览与预渲染时一起起，构建时写出 dist/limiter
+        auxiliaryWorkers: [
+          { configPath: './wrangler.limiter.jsonc', viteEnvironment: { name: 'limiter' } },
+        ],
         config: (config) => {
           // 开发服务器只跑主 Worker：源码模块与 public/ 里的文件由 Vite 直接提供，其余才到 Worker
           if (command === 'serve' && !isPreview && config.assets)
@@ -85,10 +89,6 @@ export default defineConfig(({ command, isPreview }) => {
               'PLAUSIBLE_HOST',
             ] as const)
               if (process.env[name] !== undefined) config.vars[name] = process.env[name]
-          // 原地更新生效环境的绑定，避免 Vite 插件合并数组时追加重复绑定。
-          const adminMcpBinding = config.ratelimits.find(({ name }) => name === 'RL_ADMIN_MCP')
-          if (adminMcpBinding && typeof adminMcpLimit === 'number')
-            adminMcpBinding.simple.limit = adminMcpLimit
         },
       }),
       // 预渲染用的 preview 以 Cloudflare 插件选中的变量为准，缺失或为空的键用 .dev.vars.example 的假值补齐（CI 无本地变量时全部补齐），不改工作区文件

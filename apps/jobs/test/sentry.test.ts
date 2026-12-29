@@ -130,6 +130,41 @@ workflowTest('still reports a run error after a handled step failure', async () 
   expect(sentryEvents(send).at(-1)).toMatchObject({ tags: { requestId: 'workflow-request' } })
 })
 
+workflowTest.each(['状态读取', '失败补偿'] as const)(
+  '%s失败时上报原异常，交给引擎的错误只留类型与错误码',
+  async (place) => {
+    const { ctx, workflow, event } = workflowFixture()
+    const original = new DrizzleQueryError(
+      'fixture-detail',
+      ['fixture-detail'],
+      Object.assign(new Error('fixture-detail'), { code: '23505' }),
+    )
+    const captured: unknown[] = []
+    const step = {
+      do: async (_name: string, callback: () => Promise<unknown>) => callback(),
+    } as unknown as WorkflowStep
+    vi.spyOn(mediaRunner, 'runMediaTask').mockImplementationOnce(async (_taskId, step, deps) => {
+      const observer = deps.observer as NonNullable<typeof deps.observer>
+      const capture = observer.captureException
+      observer.captureException = (error) => {
+        captured.push(error)
+        capture(error)
+      }
+      if (place === '状态读取') throw original
+      return step.do('fail-and-notify', async () => {
+        throw original
+      })
+    })
+    const failure = await workflow.run(event, step).catch((error: unknown) => error)
+    await waitOnExecutionContext(ctx)
+    expect(failure).toMatchObject({ message: 'database_error 23505' })
+    expect(String((failure as Error).stack)).not.toContain('fixture-detail')
+    // 步骤内的失败由步骤适配层先换成可保存的错误，步骤外的在顶层上报后才换
+    expect(captured).toHaveLength(1)
+    if (place === '状态读取') expect(captured[0]).toBe(original)
+  },
+)
+
 workflowTest('reports a step engine rejection when its callback never failed', async () => {
   const { send, ctx, workflow, event } = workflowFixture()
   const engineError = new Error('fixture engine validation failure')

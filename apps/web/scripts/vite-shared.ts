@@ -21,10 +21,15 @@ import {
   prerenderEntryPages,
   prerenderRules,
 } from '../src/features/marketing/prerender.ts'
+import { PROJECT_PRICING_PREVIEW } from '../src/features/marketing/pricing-preview.project.ts'
+import { assertPricingPreview } from '../src/features/marketing/pricing-preview.ts'
+import { clientAnalytics } from './client-analytics.ts'
+import { clientPricingMode } from './client-pricing-mode.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
 import { clientTemplateConfig } from './client-template-config.ts'
 import { activeLocales, i18nMessages } from './i18n-project.ts'
 import { publicReadFunctionIds } from './public-read-function-ids.ts'
+import { projectVitePlugins } from './vite-plugins.project.ts'
 import { webAlias } from './web-alias.ts'
 
 const templateConfigFile = fileURLToPath(new URL('../../../template.config.ts', import.meta.url))
@@ -58,6 +63,7 @@ function nodePluginRegistry(): Plugin {
 /** 两目标共用内容、文案、插件路由与预渲染范围；平台插件留在各自配置中。 */
 export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudflare') {
   const { i18n, marketing } = templateConfig
+  assertPricingPreview(PROJECT_PRICING_PREVIEW, templateConfig)
   const locales = activeLocales(i18n)
   const rules = prerenderRules(target)
   return [
@@ -66,6 +72,8 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
     publicReadFunctionIds(),
     ...(target === 'node' ? [nodePluginRegistry()] : []),
     clientTemplateConfig(templateConfigFile, templateConfig),
+    clientAnalytics(templateConfig),
+    clientPricingMode(templateConfig),
     clientPureSchemas(),
     tailwindcss(),
     i18nMessages({
@@ -89,5 +97,7 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
       },
     }),
     viteReact(),
+    // 项目自己的插件与构建前生成步骤（vite-plugins.project.ts）
+    ...projectVitePlugins(target),
   ]
 }

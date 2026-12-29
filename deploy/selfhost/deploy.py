@@ -16,12 +16,22 @@ import uuid
 
 sys.dont_write_bytecode = True
 
-from health import SHA, public_probe, wait_health
+from health import PREVIEW_FIX, SHA, WRONG_VERSION, check_pricing, public_probe, wait_health
 from release.bundle import image_env, verify_bundle
 
 
 class DeploymentError(Exception):
     pass
+
+
+class PricingError(DeploymentError):
+    """新版本已发布成功，只是定价页的 HTML 里看不到价格，或检查时线上已换成别的版本。"""
+
+
+# 退出码单独一个：远端据此知道版本已经发布，不提示回滚
+PRICING_EXIT = 3
+# 判断定价页 HTML 的规则，来自仓库的 scripts/deploy/pricing-html.mjs（release/bundle.py 的 SOURCE_PATHS）
+PRICING_RULES = 'pricing-html.mjs'
 
 
 def run(args, *, env=None, cwd=None, timeout=180, input=None):
@@ -125,8 +135,8 @@ class Compose:
                 raise DeploymentError('data services may not join an external proxy network')
         self.project = self.config['name']
 
-    def __call__(self, *args, timeout=180):
-        return run(self.args + list(args), env=self.env, cwd=self.directory, timeout=timeout)
+    def __call__(self, *args, timeout=180, input=None):
+        return run(self.args + list(args), env=self.env, cwd=self.directory, timeout=timeout, input=input)
 
     def jobs_probe(self, timeout):
         # 响应只走管道，输出仅允许完整SHA，不打印连接串或任意响应字段。
@@ -136,6 +146,17 @@ class Compose:
                                    str(max(1, int(timeout * 800))), timeout=timeout))
         except DeploymentError:
             return {}
+
+    def inspect_pricing(self, page, lang, preview=False):
+        # 服务器上没有 Node：规则取自本次发布包，HTML 走管道，在 web 容器里判断；不联网。
+        script = (self.bundle / PRICING_RULES).read_text() + (
+            "\nimport { readFileSync } from 'node:fs'\n"
+            f"console.log(JSON.stringify(inspectPricingHtml(readFileSync(0, 'utf8'), {json.dumps(lang)}, {json.dumps(preview)})))\n")
+        try:
+            return json.loads(self('exec', '-T', 'web', 'node', '--input-type=module', '-e', script,
+                                   timeout=30, input=page))
+        except DeploymentError:
+            return {'problem': '没能在 web 容器里核对价格'}
 
     def stop_apps(self):
         ids = self('ps', '-a', '-q', 'web', 'jobs').split()
@@ -261,6 +282,26 @@ def local(args):
         state['successful'] = plan
         atomic_json(state_file, state)
         print(json.dumps({'event': 'selfhost.deploy.completed', 'target': target}), flush=True)
+    # 成功记录写完、锁放开之后才检查：失败不留下只发了一半的状态，也不挡回退。
+    # 退回到没有这项检查的旧版本时跳过。
+    if args.rollback and not (bundle / PRICING_RULES).is_file():
+        print(json.dumps({'event': 'selfhost.pricing.skipped', 'reason': '退回的旧版本没有定价页价格检查'},
+                         ensure_ascii=False), flush=True)
+        return
+    base_url = compose.config['services']['web']['environment']['APP_URL'].rstrip('/')
+    problems = check_pricing(base_url, target, compose.inspect_pricing, env=compose.env)
+    if problems == [WRONG_VERSION]:
+        # 锁已放开，另一次发布可能已经换掉它
+        raise PricingError(f'{WRONG_VERSION}（{target}）：这次没有核对到它的定价页')
+    if PREVIEW_FIX in problems:
+        raise PricingError('；'.join([
+            ('已经退回到目标版本并在运行' if args.rollback else '新版本已经发布并在运行，不会自动退回') + '；只是预告价格页没通过检查', *problems,
+            f'打不开的恢复后在仓库里单独重跑：node scripts/deploy/check-pricing-html.mjs {base_url} {target}']))
+    if problems:
+        raise PricingError('；'.join([
+            ('已经退回到目标版本并在运行' if args.rollback else '新版本已经发布并在运行，不会自动退回') + '；只是不执行脚本的访客和爬虫在定价页看不到价格', *problems,
+            f'先查 {base_url}/api/health 的 db.status、web 日志里的 pricing.database_unavailable 与 pricing.cache_unavailable、后台公开套餐的价格',
+            f'修好后不用重新发布，在仓库里单独重跑：node scripts/deploy/check-pricing-html.mjs {base_url} {target}']))
 
 
 def remote(args):
@@ -292,12 +333,16 @@ def remote(args):
                 command += ['--env-file', name]
             # 遥端只输出脱敏入口事件；认证沿用操作者配置，不忽略host key。
             result = subprocess.run(ssh + [shlex.join(command)], timeout=1800)
+            if result.returncode == PRICING_EXIT:
+                raise PricingError('新版本已经发布成功；定价页检查没通过，原因见上一条')
             if result.returncode:
                 raise DeploymentError('remote deployment failed')
         finally:
             run(ssh + [shlex.join(['rm', '-rf', '--', incoming])])
         return
     result = subprocess.run(ssh + [shlex.join(command)], timeout=1800)
+    if result.returncode == PRICING_EXIT:
+        raise PricingError('已经退回成功；定价页检查没通过，原因见上一条')
     if result.returncode:
         raise DeploymentError('remote rollback failed')
 
@@ -321,6 +366,10 @@ def main():
         if not SHA.fullmatch(args.rollback or args.sha) or not 1 <= args.health_timeout <= 900:
             raise DeploymentError('invalid full SHA or health window')
         local(args) if args.local else remote(args)
+    except PricingError as error:
+        print(json.dumps({'event': 'selfhost.pricing.failed', 'target': args.rollback or args.sha, 'reason': str(error)},
+                         ensure_ascii=False), file=sys.stderr)
+        return PRICING_EXIT
     except (DeploymentError, ValueError, TypeError, KeyError, OSError, StopIteration, subprocess.SubprocessError) as error:
         reason = str(error) if isinstance(error, DeploymentError) else 'invalid release, runtime config or state; details withheld'
         print(json.dumps({'event': 'selfhost.deploy.failed', 'target': args.rollback or args.sha, 'reason': reason}), file=sys.stderr)

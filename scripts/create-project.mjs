@@ -29,7 +29,6 @@ import { projectOwnedPaths } from './template-sync/merge.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const wranglerResourceId = /("id"\s*:\s*")([a-f0-9]{32})"/g
-const rateLimitBlockSize = 100
 const featureNames = ['publicApi', 'blog', 'docs', 'waitlist', 'newsletter', 'guides']
 const aiNames = ['text', 'image', 'video']
 const mediaProviderNames = ['fal', 'workers-ai', 'replicate']
@@ -143,6 +142,9 @@ const cloudflareOnly = [
   'apps/web/vitest.front.config.ts',
   'apps/web/src/front',
   'apps/web/test/front',
+  'apps/web/scripts/error-records.d.mts',
+  'apps/web/scripts/error-records.mjs',
+  'apps/web/scripts/error-records.test.ts',
   'apps/web/scripts/build-front.ts',
   'apps/web/scripts/build-front.test.ts',
   'apps/web/scripts/local-site.ts',
@@ -541,6 +543,55 @@ export function projectOptions(input, manifests = [], templatePlugins = []) {
   }
 }
 
+/**
+ * 写着来源项目自己事实的项目自有文件（价格、页面文字）：生成时整份换成这里的空白内容，不继承。不在来源文件上删改，
+ * 项目可能把内容写成导出上方的常量。内容与模板自带的文件相同，由 create-project.test.mjs 核对。
+ */
+const BLANK_PROJECT_FILES = {
+  'apps/web/scripts/geo-facts.project.mjs': `/**
+ * 上线检查（check-geo.mjs）要在页面源码里找到的文字：产品定位、关键数字、对比表里的要点、每个套餐的价格。
+ * 键是页面路径（非默认语言带前缀），值是必须原样出现的文字，空格多少与大小写不计，例如：
+ *
+ *   '/': ['Resize images in your browser', 'up to 50 MB per file'],
+ *   '/pricing': ['Pro', '$19', '2,000 credits'],
+ *   '/zh': ['在浏览器里直接改图片尺寸'],
+ *
+ * 一个部署服务多个站点时，用 template.config.ts 的 seo.linking.sites 里的域名（或 previewHost）分开登记，
+ * 每个站点一份；没有单独登记的站点用上面这种直接按路径写的：
+ *
+ *   'example.cn': { '/': ['在浏览器里直接改图片尺寸'] },
+ *
+ * 本文件归项目所有，template-sync 不覆盖。留空时上线检查不通过：没有登记就等于没有核对。
+ * @type {import('./check-geo.mjs').GeoFacts}
+ */
+export const PROJECT_GEO_FACTS = {}
+`,
+  'apps/web/src/features/marketing/pricing-preview.project.ts': `import type { PricingPreview } from './pricing-preview.ts'
+
+/**
+ * 预告价格表的内容：没开收费（\`billing.enabled: false\`）又打开 \`marketing.pricingPreview\` 时，由 /pricing 显示。
+ * 写本产品自己打算收的价格，每张卡一项；金额是整数的最小货币单位（1900 即 $19），0 表示免费。例如：
+ *
+ *   {
+ *     currency: 'usd',
+ *     plans: [
+ *       {
+ *         name: { en: 'Pro', zh: '专业版' },
+ *         highlighted: true,
+ *         price: { month: 1900, year: 19000 },
+ *         items: [{ en: '500 exports a month', zh: '每月导出 500 次' }],
+ *       },
+ *       { name: { en: 'Lifetime', zh: '买断版' }, price: { once: 9900 }, items: [{ en: 'All features', zh: '全部功能' }] },
+ *     ],
+ *   }
+ *
+ * 只有定价页加载它，不进首页。打开开关却没填、缺语言或金额不对时，构建会停下并指出是哪一项。
+ * 本文件归项目所有，template-sync 不覆盖；从本项目再生成新项目时清空。
+ */
+export const PROJECT_PRICING_PREVIEW: PricingPreview | null = null
+`,
+}
+
 function templatePluginField(source) {
   return configCall(source, 'defineTemplateConfig').members.find(({ key }) => key === 'plugins')
 }
@@ -582,6 +633,8 @@ function templateConfig(source, options) {
       name: options.name,
       url: options.url,
       supportEmail: options.supportEmail,
+      // 官方主页属于各项目自己：从衍生项目生成时不继承，由新项目自己填
+      sameAs: [],
     })}`,
   )
   result = result
@@ -630,6 +683,9 @@ function templateConfig(source, options) {
         `$1\n  ${section}: { enabled: ${enabled} },`,
       )
   }
+  // 预告价格的内容不继承，开关跟着关：留着会与默认打开的计费冲突。只认直接写的 true，注释里的示例一起改掉也没有影响；
+  // 用变量或展开打开的，新项目启动时会由配置校验报出与计费冲突
+  result = result.replace(/(\bpricingPreview\b['"]?\s*:\s*)true\b/g, '$1false')
   const billingField = configCall(result, 'defineTemplateConfig').members.find(
     ({ key }) => key === 'billing',
   )
@@ -786,39 +842,6 @@ export function playwrightWithoutStaging(text) {
   return result
 }
 
-function rateLimitBlockStart(name) {
-  const hash = createHash('sha256').update(name).digest().readUInt32BE()
-  return 10_000 + (hash % 9_900) * rateLimitBlockSize
-}
-
-function assignRateLimitIds(source, nextId) {
-  const edits = []
-  const members = staticCollection(source).members
-  const env = members.find(({ key }) => key === 'env')
-  const scopes = [
-    members,
-    ...(env
-      ? staticCollection(source, env.valueStart).members.map(
-          ({ valueStart }) => staticCollection(source, valueStart).members,
-        )
-      : []),
-  ]
-  for (const scope of scopes) {
-    const limits = scope.find(({ key }) => key === 'ratelimits')
-    if (!limits) continue
-    for (const { valueStart } of staticCollection(source, limits.valueStart).members) {
-      const id = staticCollection(source, valueStart).members.find(
-        ({ key }) => key === 'namespace_id',
-      )
-      if (id) edits.push({ start: id.valueStart, end: id.end, value: JSON.stringify(nextId()) })
-    }
-  }
-  for (const { start, end, value } of edits.sort((a, b) => b.start - a.start)) {
-    source = source.slice(0, start) + value + source.slice(end)
-  }
-  return source
-}
-
 /**
  * 去掉来源的 Cloudflare 账号（wrangler 会优先用配置里的 account_id，不论写在哪一层），
  * 主 Worker 的放置地区改回占位值：它跟着数据库走，新项目的数据库还没定。不放置（mode: off）照旧。
@@ -847,7 +870,7 @@ function withoutSourceAccount(source, app) {
   return source
 }
 
-const workerNames = { jobs: 'jobs', web: 'web', front: 'web-front' }
+const workerNames = { jobs: 'jobs', web: 'web', front: 'web-front', limiter: 'web-limiter' }
 /** 模板自带的绑定对应的资源名；来源项目改过名称也按绑定重建 */
 const boundNames = {
   EMAIL_QUEUE: 'email',
@@ -1179,7 +1202,7 @@ function cloudflareChecklist(options) {
           '数据库：迁移后运行 pnpm billing:seed；首次 free.models=[]，模型授权在后台套餐页面配置，重跑保留已有 models',
         ]
       : []),
-    `Workers：${options.name}-web、${options.name}-web-front（前置，公开域名在它上面）、${options.name}-jobs（${options.staging === 'on' ? 'staging 使用 -staging 后缀，' : ''}production 使用 -production 后缀）`,
+    `Workers：${options.name}-web、${options.name}-web-front（前置，公开域名在它上面）、${options.name}-web-limiter（登录与 AI 等限流的计数，没有公开入口）、${options.name}-jobs（${options.staging === 'on' ? 'staging 使用 -staging 后缀，' : ''}production 使用 -production 后缀）`,
     'Hyperdrive：提供数据库 app 账号连接串，为 HYPERDRIVE（关缓存）和 HYPERDRIVE_CACHED（开缓存）准备计划列出的配置',
     '邮件：本地 EMAIL_TRANSPORT=log 不需要凭据；线上二选一——cloudflare（wrangler email sending enable <域名>，不需要密钥，发给任意收件人需 Workers Paid，newsletter 不能走）或 resend（验证发件域名，配 RESEND_API_KEY）',
     '域名 / DNS 与 Cloudflare 部署账号。核对 apps/web/wrangler.jsonc 的 APP_URL、apps/web/wrangler.front.jsonc 的 routes 和 CI 的 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID',
@@ -1481,7 +1504,6 @@ function wranglerAppBindings(config) {
     kv: env.kv_namespaces,
     queue: env.queues?.producers,
     r2: env.r2_buckets,
-    rate_limit: env.ratelimits,
     send_email: env.send_email,
     service: env.services,
     workflow: env.workflows,
@@ -1559,19 +1581,17 @@ export async function planProject(input, source = root) {
   const manifest = JSON.parse(await readFile(join(sourcePath, 'package.json'), 'utf8'))
   const replace = await replacements(sourcePath, manifest.name, options, appValues(config))
   // 最终 wrangler 配置在计划里生成一次：预览读它的有效绑定，生成原样写入。
-  // 按复制顺序（jobs 先于 web）分配同一号段的限流 namespace_id。
-  const blockStart = rateLimitBlockStart(options.name)
-  let nextNamespaceId = blockStart
-  // 定稿顺序与整理副本一致：改名与裁剪、限流号段、资源占位 ID 编号，最后按副本的 Biome 规则格式化。
+  // 定稿顺序与整理副本一致：改名与裁剪、资源占位 ID 编号，最后按副本的 Biome 规则格式化。
   const biomeVersion = manifest.devDependencies?.['@biomejs/biome']
   const wrangler = {}
   const files = {}
-  // 前置（wrangler.front.jsonc）与主 Worker 一起改名、改绑定目标、换掉域名并去掉预发，两份才对得上。
+  // 前置（wrangler.front.jsonc）、计数（wrangler.limiter.jsonc）与主 Worker 一起改名、改绑定目标、换掉域名并去掉预发，才对得上。
   const sources = []
   for (const [app, path] of [
     ['jobs', 'apps/jobs/wrangler.jsonc'],
     ['web', 'apps/web/wrangler.jsonc'],
     ['front', 'apps/web/wrangler.front.jsonc'],
+    ['limiter', 'apps/web/wrangler.limiter.jsonc'],
   ]) {
     if (!(await copiedAsFile(sourcePath, path, options))) continue
     const text = replace(projectText(await readFile(join(sourcePath, path), 'utf8'), path, options))
@@ -1583,13 +1603,7 @@ export async function planProject(input, source = root) {
   )
   for (const [app, path, source] of sources) {
     const configured = wranglerConfig(source, options, app, resources)
-    let text = numberResourceIds(
-      assignRateLimitIds(configured, () => {
-        if (nextNamespaceId === blockStart + rateLimitBlockSize)
-          throw new Error('项目限流绑定超出 100 个 namespace_id 的号段')
-        return String(nextNamespaceId++)
-      }),
-    )
+    let text = numberResourceIds(configured)
     if (biomeVersion) text = await formatInMemory(sourcePath, biomeVersion, path, text)
     wrangler[app] = text
     files[replace(path)] = text
@@ -1617,7 +1631,6 @@ export async function planProject(input, source = root) {
     resources,
     files,
     apps,
-    rateLimitBlock: [blockStart, blockStart + rateLimitBlockSize - 1],
     params: normalizeParams(options),
   }
 }
@@ -1680,7 +1693,6 @@ async function executePlan(plan) {
     )
   // 来源状态只在真正生成时读取：预览不运行 git，不会在来源仓库留下任何东西。
   const state = sourceState(sourcePath)
-  const blockStart = plan.rateLimitBlock[0]
   await mkdir(dirname(target), { recursive: true })
   await mkdir(target)
   await chmod(target, 0o755)
@@ -1722,7 +1734,7 @@ async function executePlan(plan) {
         }
         if (decoded !== null && projectOwnedPaths.has(path)) {
           // 项目扩展只改名，跳过下方模板专属的内容处理。
-          content = Buffer.from(replace(decoded))
+          content = Buffer.from(BLANK_PROJECT_FILES[path] ?? replace(decoded))
         } else if (decoded !== null && !templateUi) {
           // 先替换源标识，再插入新名称，避免新名称含旧 scope 前缀时被二次替换。
           let text = replace(projectText(decoded, path, options))
@@ -1933,8 +1945,6 @@ ${checklist.automaticResources.map((item) => `- ${item}`).join('\n')}
     pnpm deploy:resources --env ${stagingOn ? 'staging' : 'production'}
 
 ${oauthFirst}在当前进程环境提供 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID。plan 列出资源来源和缺项，资源齐全时生成部署配置。${stagingOn ? '保留 wrangler.jsonc 中的占位 ID，staging 发布流水线会创建缺失的 KV、R2 桶和队列。' : '保留 wrangler.jsonc 中的占位 ID。生产发布流水线只查找不创建：首次正式发布前，在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production` 创建缺失的 KV、R2 桶和队列。'}
-
-生成器为本项目的限流绑定分配 ${blockStart}–${blockStart + rateLimitBlockSize - 1} 号段。同一 Cloudflare 账号部署多个项目时，核对号段是否重叠。
 
 ### 需要提供
 

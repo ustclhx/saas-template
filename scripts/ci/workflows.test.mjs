@@ -315,7 +315,7 @@ const RELEASES = {
 const releaseCommands = ({ env, url }) => ({
   'Check domains and Worker placement': `node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" check --env ${env} --url "$${url}" --root "$GITHUB_WORKSPACE"`,
   'Deploy built web and front': `node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" deploy --env ${env} --url "$${url}" --sha "$DEPLOY_SHA" --output-dir "$RUNNER_TEMP" --root "$GITHUB_WORKSPACE"`,
-  'Verify active Worker versions': `node "$RELEASE_TOOLS/../deploy/verify-activation.mjs" --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson" --front "$RUNNER_TEMP/wrangler-front.ndjson" --health "$${url}/api/health" --sha "$DEPLOY_SHA" --web-config apps/web/dist/server/wrangler.json --root "$GITHUB_WORKSPACE"`,
+  'Verify active Worker versions': `node "$RELEASE_TOOLS/../deploy/verify-activation.mjs" --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson" --front "$RUNNER_TEMP/wrangler-front.ndjson" --limiter "$RUNNER_TEMP/wrangler-limiter.ndjson" --health "$${url}/api/health" --sha "$DEPLOY_SHA" --web-config apps/web/dist/server/wrangler.json --root "$GITHUB_WORKSPACE"`,
 })
 
 function releaseProblems(name, doc) {
@@ -550,6 +550,47 @@ test('生产失败提示：没走到迁移不提示；首次上线只提示重�
   }
 })
 
+test('定价页价格检查：全部发布之后单独一个任务，取目标提交的脚本；旧提交没有它时写明跳过', () => {
+  for (const [name, { url }] of Object.entries(RELEASES)) {
+    if (!existsSync(join(WORKFLOWS, name))) continue
+    const { deploy, pricing } = parse(workflow(name)).jobs
+    assert.ok([pricing.needs].flat().includes('deploy'), `${name}：要排在全部程序发布之后`)
+    // 单独重跑这一个任务时不会重新发布，也不用再审批
+    assert.deepEqual(
+      [pricing.if, pricing['continue-on-error'], pricing.environment],
+      [undefined, undefined, undefined],
+      name,
+    )
+    assert.equal(deploy.outputs.url, `\${{ env.${url} }}`, name)
+    assert.match(pricing.steps[0].with.ref, /^\$\{\{ needs\.\w+\.outputs\.sha \}\}$/, name)
+    assert.equal(pricing.steps[0].with['persist-credentials'], false, name)
+    const step = pricing.steps.at(-1)
+    assert.equal(step.env.TARGET_SHA, pricing.steps[0].with.ref, `${name}：要核对线上就是目标提交`)
+    assert.deepEqual([step.if, step['continue-on-error']], [undefined, undefined], name)
+    const root = mkdtempSync(join(tmpdir(), 'pricing-step-'))
+    try {
+      const go = () =>
+        spawnSync('bash', ['-e', '-c', step.run], {
+          cwd: root,
+          encoding: 'utf8',
+          env: { ...process.env, SITE_URL: 'https://s.example', TARGET_SHA: 'target' },
+        })
+      const old = go()
+      assert.equal(old.status, 0, name)
+      assert.match(old.stdout, /::notice::.*跳过/, name)
+      mkdirSync(join(root, 'scripts/deploy'), { recursive: true })
+      writeFileSync(
+        join(root, 'scripts/deploy/check-pricing-html.mjs'),
+        'console.log(...process.argv.slice(2))\nprocess.exitCode = 1\n',
+      )
+      const failed = go()
+      assert.deepEqual([failed.status, failed.stdout.trim()], [1, 'https://s.example target'], name)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
 /** 本仓库脚本的相对 import 闭包 */
 function localImports(entries) {
   const seen = new Set()
@@ -592,6 +633,19 @@ test('Nightly：手动运行可从其他分支跑测试，定时、推送、巡�
   }
 })
 
+/** Node 构建的 Vite 配置、共用入口，以及它们直接引入的 apps/web/scripts 构建脚本；应用源码由 CI 的 Node 目标覆盖 */
+function nodeBuildScripts() {
+  const entries = ['apps/web/vite.node.config.ts', 'apps/web/scripts/vite-shared.ts']
+  const direct = entries.flatMap((file) =>
+    [...read(file).matchAll(/from\s*['"](\.[^'"]+)['"]/g)].map((m) =>
+      relative(ROOT, resolve(dirname(join(ROOT, file)), m[1])).replaceAll('\\', '/'),
+    ),
+  )
+  return [
+    ...new Set([...entries, ...direct.filter((file) => file.startsWith('apps/web/scripts/'))]),
+  ]
+}
+
 test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、模板开关与依赖清单', () => {
   const required = {
     'selfhost-features.yml': [
@@ -601,7 +655,12 @@ test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、�
       'package.json',
       'apps/web/package.json',
     ],
-    'selfhost-images.yml': ['template.config.ts', 'pnpm-lock.yaml', 'package.json'],
+    'selfhost-images.yml': [
+      'template.config.ts',
+      'pnpm-lock.yaml',
+      'package.json',
+      ...(existsSync(join(ROOT, 'apps/web/vite.node.config.ts')) ? nodeBuildScripts() : []),
+    ],
     'selfhost-deploy.yml': ['deploy/selfhost/deploy.py'],
   }
   for (const [name, files] of Object.entries(required)) {
@@ -612,6 +671,11 @@ test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、�
     for (const file of [...files, ...localActions(text).map((dir) => `${dir}/action.yml`)])
       assert.ok(matchesPaths(paths, file), `${name} 的路径表没有覆盖 ${file}`)
     assert.ok(!matchesPaths(paths, 'docs/ci.md'), `${name}：纯文档不触发`)
+    if (name === 'selfhost-images.yml')
+      assert.ok(
+        !matchesPaths(paths, 'apps/web/scripts/client-analytics.test.ts'),
+        `${name}：构建脚本的测试文件不触发`,
+      )
   }
 })
 

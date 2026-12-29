@@ -9,7 +9,6 @@ import {
   createCloudflareKv,
   createCloudflareQueue,
   createCloudflareQueueBatch,
-  createCloudflareRateLimiter,
   createCloudflareRequestMetadata,
   createCloudflareScheduler,
   createCloudflareWorkflow,
@@ -214,6 +213,46 @@ describe('Cloudflare capability adapters', () => {
     await expect(replay.do('submit', async () => null)).rejects.toBe(replayed)
   })
 
+  it('classifies a step failure before choosing what the engine stores', async () => {
+    const detail = 'fixture-detail'
+    const databaseError = Object.assign(new Error(detail), {
+      query: detail,
+      params: [detail],
+      cause: { code: '23505' },
+    })
+    const stored: Error[] = []
+    const step = createCloudflareWorkflowStep({
+      async do(_name: string, callback: () => Promise<unknown>) {
+        try {
+          return await callback()
+        } catch (error) {
+          stored.push(error as Error)
+          throw new Error((error as Error).message)
+        }
+      },
+    } as unknown as CloudflareStep)
+    const attempt = (error: unknown) =>
+      step
+        .do('fixture', async () => {
+          throw error
+        })
+        .catch((caught: unknown) => caught)
+
+    const failure = await attempt(
+      Object.assign(new NonRetryableError(detail, { cause: databaseError }), {
+        code: 'FIXTURE_STOP',
+      }),
+    )
+    expect(failure).toBeInstanceOf(NonRetryableError)
+    expect(failure).toMatchObject({ code: 'FIXTURE_STOP', message: 'database_error 23505' })
+    expect(stored[0]).toBeInstanceOf(CloudflareNonRetryableError)
+    expect(stored[0]?.message).toBe('database_error 23505')
+
+    expect(await attempt(databaseError)).not.toBeInstanceOf(NonRetryableError)
+    expect(stored[1]).not.toBeInstanceOf(CloudflareNonRetryableError)
+    expect(stored[1]?.message).toBe('database_error 23505')
+  })
+
   it('keeps deployed UTC cron time and runs independent handlers even if one fails', async () => {
     const scheduler = createCloudflareScheduler({
       crons: ['0 4 * * *'],
@@ -340,16 +379,7 @@ describe('Cloudflare capability adapters', () => {
     }
   })
 
-  it('routes policy bindings and lifecycle calls through the current request context', async () => {
-    const limit = vi.fn(async () => ({ success: false }))
-    const limiter = createCloudflareRateLimiter({ RL_AI: { limit } })
-    expect(await limiter.limit('ai', 'workspace:one')).toEqual({ success: false })
-    expect(limit).toHaveBeenCalledWith({ key: 'workspace:one' })
-    expect(() => limiter.limit('auth', 'ip')).toThrow(expect.objectContaining({ status: 503 }))
-    const shareLimit = vi.fn(async () => ({ success: true }))
-    const shareLimiter = createCloudflareRateLimiter({ RL_SHARE_CARD: { limit: shareLimit } })
-    expect(await shareLimiter.limit('shareCard', 'share:ip')).toEqual({ success: true })
-    expect(shareLimit).toHaveBeenCalledWith({ key: 'share:ip' })
+  it('routes lifecycle calls through the current request context', async () => {
     const waitUntil = vi.fn()
     const promise = Promise.resolve()
     createCloudflareBackgroundTasks({ waitUntil }).waitUntil(promise)

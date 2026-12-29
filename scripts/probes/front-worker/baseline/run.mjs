@@ -38,6 +38,10 @@ const { values } = parseArgs({
     n: { type: 'string', default: '20' },
     // 统计每分钟会少记约 2%，少一条整分钟就判不出冷热；每城每分钟约 40 次时合格的最多
     interval: { type: 'string', default: '1500' },
+    // 登录流程两次开始之间的毫秒数；同一账号每分钟不能超过 10 次登录
+    'flow-interval': { type: 'string', default: '7500' },
+    // 预期的执行机房，如 SEA；写 off 表示不放置。与响应头不符就停
+    'expect-placement': { type: 'string' },
     version: { type: 'string' },
     main: { type: 'string', default: 'web-staging' },
     front: { type: 'string' },
@@ -100,8 +104,16 @@ async function measure(city, target) {
     for (const item of failed) console.log(`${city} ${item.target} ${item.status ?? item.error}`)
     return samples
   }
-  if (city === 'local')
-    return save(await (target === 'flow' ? signInFlow(account) : measurePage(target)), '本机')
+  if (city === 'local') {
+    try {
+      return save(await (target === 'flow' ? signInFlow(account) : measurePage(target)), '本机')
+    } catch (error) {
+      // 本机连接偶尔在握手时断开：记一条失败，不丢掉整批
+      record({ city, target, flow, probeError: String(error.message).slice(0, 200) })
+      console.log('local 连接失败')
+      return []
+    }
+  }
   const token = readFileSync(
     readSecret({ env: 'FRONT_PROBE_TOKEN_FILE' }, '口令文件位置'),
     'utf8',
@@ -138,13 +150,19 @@ async function checkVersion() {
   const health = await response.json()
   // 本机的入口机房也在每批前后各记一次：出口变了，这批本机样本要剔除
   const localColo = response.headers.get('cf-ray')?.slice(-3)
+  const placement = response.headers.get('cf-placement')
   record({
     event: 'version',
     at,
     version: health.version,
     workerVersion: health.workerVersionId,
+    frontVersion: health.front?.workerVersionId,
+    placement,
     localColo,
   })
+  const expected = values['expect-placement']
+  if (expected && (placement?.slice(-3) ?? 'off') !== expected)
+    throw new Error(`放置状态不符：${placement}`)
   if (values.version && health.version !== values.version)
     throw new Error(`线上版本是 ${health.version}，不是 ${values.version}`)
 }
@@ -155,15 +173,21 @@ async function hot() {
     cities.map(async (city, index) => {
       await sleep(index * 200)
       const end = Date.now() + 8000
-      while (Date.now() < end) await measure(city, targets[0])
+      while (Date.now() < end) {
+        const next = sleep(1000)
+        await measure(city, targets[0])
+        await next
+      }
     }),
   )
   await sleep(60_000 - (Date.now() % 60_000) + 1000)
   const end = Date.now() + Number(values.minutes) * 60_000 - 3000
   await Promise.all(
     cities.map(async (city, index) => {
-      await sleep(index * 200)
+      // 各城市错开，且不在每分钟最后 2 秒发出，避免跨分钟
+      await sleep((index * Number(values.interval)) / cities.length)
       for (let i = 0; Date.now() < end; i++) {
+        if (Date.now() % 60_000 > 58_000) await sleep(60_000 - (Date.now() % 60_000) + 100)
         const next = sleep(Number(values.interval))
         await measure(city, targets[i % targets.length])
         await next
@@ -194,7 +218,7 @@ async function flow() {
     for (const city of cities) {
       // 一次流程约 4–6 秒；离整分太近就等下一分钟，跨分钟的请求判不出冷热
       if (Date.now() % 60_000 > 50_000) await sleep(60_000 - (Date.now() % 60_000) + 300)
-      const next = sleep(7500)
+      const next = sleep(Number(values['flow-interval']))
       await measure(city, 'flow')
       await next
     }
@@ -227,7 +251,7 @@ async function report() {
       name,
       !values.front
         ? [values.main]
-        : Object.hasOwn(PAGES, name)
+        : Object.hasOwn(PAGES, name) && name !== 'pricing' // 定价页 #832 起由主 Worker 直出
           ? [values.front]
           : [values.front, values.main],
     ]),

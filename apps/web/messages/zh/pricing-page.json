@@ -24,6 +24,7 @@
   "pricing_page_per_month": "/ 月",
   "pricing_page_per_year": "/ 年",
   "pricing_page_note_monthly": "按月计费，可随时取消",
+  "pricing_page_note_monthly_or_yearly": "按月计费，或年付 {price}",
   "pricing_page_note_yearly": "按年计费，折合每月 {price}",
   "pricing_page_note_free": "无需绑定付款方式",
   "pricing_page_price_unavailable": "—",
@@ -69,5 +70,10 @@
   "pricing_page_feature_tasks": "{count} 个并行任务",
   "pricing_page_feature_models": "模型：{value}",
   "pricing_page_feature_api": "公共 API",
-  "pricing_page_feature_priority": "优先处理队列"
+  "pricing_page_feature_priority": "优先处理队列",
+  "pricing_preview_title": "暂定价格",
+  "pricing_preview_subtitle": "各套餐的预计费用和包含内容。",
+  "pricing_preview_notice_title": "尚未开放购买",
+  "pricing_preview_notice_desc": "以下是我们计划采用的价格，开放购买前可能调整。",
+  "pricing_preview_note_once": "一次性付款"
 }

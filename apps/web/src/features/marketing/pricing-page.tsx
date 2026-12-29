@@ -49,14 +49,19 @@ const heroCopy = {
 /** 定价页首屏：标题与说明，加载、错误与空状态用默认文案 */
 export function PricingHero({ kind = 'both' }: { kind?: PricingKind | undefined }) {
   const [title, subtitle] = heroCopy[kind]
+  return <PricingHeading title={title()} subtitle={subtitle()} />
+}
+
+/** 首屏的版式，预告价格页（pricing-preview-page.tsx）共用 */
+export function PricingHeading({ title, subtitle }: { title: string; subtitle: string }) {
   return (
     <section className="px-4 pt-8 pb-12 md:px-8">
       <div className="mx-auto grid max-w-3xl justify-items-center gap-4 text-center">
         <span className="rounded-full border px-3 py-1 text-caption text-muted-foreground">
           {m.pricing_page_eyebrow()}
         </span>
-        <h1 className="font-bold text-hero tracking-tight">{title()}</h1>
-        <p className="max-w-2xl text-heading text-muted-foreground">{subtitle()}</p>
+        <h1 className="font-bold text-hero tracking-tight">{title}</h1>
+        <p className="max-w-2xl text-heading text-muted-foreground">{subtitle}</p>
       </div>
     </section>
   )
@@ -125,10 +130,13 @@ export function PricingFacts({ packExpiry }: { packExpiry?: number | null | unde
 export function PricingGroups({
   groups,
   paymentsAvailable,
+  purchaseClosed = false,
   initialInterval = 'month',
 }: {
   groups: PricingGroupsData
   paymentsAvailable: boolean
+  /** 应用打不开：付费按钮照常显示但不可点，不给去应用的链接。只是没配好支付渠道时不关 */
+  purchaseClosed?: boolean | undefined
   initialInterval?: BillingInterval
 }) {
   const [interval, setInterval] = useState<BillingInterval>(initialInterval)
@@ -186,6 +194,7 @@ export function PricingGroups({
                   plan={plan}
                   interval={interval}
                   currency={currency}
+                  closed={purchaseClosed}
                 />
               ))}
             </SubscriptionGroup>
@@ -195,7 +204,7 @@ export function PricingGroups({
           groups.creditPacks.length > 0 && (
             <PackGroup labelled wide={!both} desc={pricingPacksCopy(packExpiry).group}>
               {groups.creditPacks.map((plan) => (
-                <PackRow key={plan.key} plan={plan} />
+                <PackRow key={plan.key} plan={plan} closed={purchaseClosed} />
               ))}
             </PackGroup>
           )
@@ -333,14 +342,19 @@ function SubscriptionCard({
   plan,
   interval,
   currency,
+  closed,
 }: {
   plan: PricingPlan
   interval: BillingInterval
   currency: string
+  closed: boolean
 }) {
   const locale = getLocale()
   const display = subscriptionDisplayPrice(plan, interval)
+  // 月付时把年付价格也写在页面上：不执行脚本的爬虫切换不了周期，报价数据里的每个价格都要看得到
+  const yearly = subscriptionDisplayPrice(plan, 'year')
   const free = !display && plan.key === 'free'
+  const variant = plan.highlighted ? 'default' : 'outline'
   const note = free
     ? m.pricing_page_note_free()
     : !display
@@ -355,56 +369,92 @@ function SubscriptionCard({
                 locale,
               ),
             })
-          : m.pricing_page_note_monthly()
+          : yearly && yearly.interval === 'year'
+            ? m.pricing_page_note_monthly_or_yearly({
+                price: formatPrice(yearly.price.amount, yearly.price.currency, locale),
+              })
+            : m.pricing_page_note_monthly()
+  return (
+    <PlanCard
+      name={plan.name}
+      highlighted={plan.highlighted}
+      amount={
+        display
+          ? formatPrice(display.price.amount, display.price.currency, locale)
+          : free
+            ? formatPrice(0, currency, locale)
+            : m.pricing_page_price_unavailable()
+      }
+      period={
+        display &&
+        (display.interval === 'month' ? m.pricing_page_per_month() : m.pricing_page_per_year())
+      }
+      note={note}
+      items={planEntitlements(plan)}
+      action={
+        free ? (
+          <Button asChild variant={variant}>
+            <Link to="/register" data-link-zone="action">
+              {m.pricing_page_start_free()}
+            </Link>
+          </Button>
+        ) : (
+          <PaidAction
+            closed={closed}
+            variant={variant}
+            label={m.pricing_page_subscribe_label({ name: plan.name })}
+          >
+            {m.pricing_page_subscribe()}
+          </PaidAction>
+        )
+      }
+    />
+  )
+}
+
+/** 套餐卡的外观：真实套餐与预告价格（pricing-preview-page.tsx，没有 `action`）共用 */
+export function PlanCard({
+  name,
+  heading: Heading = 'h3',
+  highlighted = false,
+  amount,
+  period,
+  note,
+  action,
+  items,
+}: {
+  name: string
+  heading?: 'h2' | 'h3'
+  highlighted?: boolean | undefined
+  amount: string
+  period?: string | undefined
+  note: string
+  action?: ReactNode
+  items: readonly string[]
+}) {
   return (
     <li
       className={cn(
         'relative flex flex-col gap-4 rounded-xl bg-card p-6',
-        plan.highlighted ? 'shadow-surface-4 ring-2 ring-primary' : 'shadow-surface-2',
+        highlighted ? 'shadow-surface-4 ring-2 ring-primary' : 'shadow-surface-2',
       )}
     >
-      {plan.highlighted && (
+      {highlighted && (
         <Badge color="accent" size="compact" className="-top-2.5 absolute left-6">
           {m.pricing_page_recommended()}
         </Badge>
       )}
-      <h3 className="font-semibold text-title">{plan.name}</h3>
+      <Heading className="font-semibold text-title">{name}</Heading>
       <div className="grid gap-0.5">
         <p className="flex items-baseline gap-1">
-          <span className="font-semibold text-display">
-            {display
-              ? formatPrice(display.price.amount, display.price.currency, locale)
-              : free
-                ? formatPrice(0, currency, locale)
-                : m.pricing_page_price_unavailable()}
-          </span>
-          {display && (
-            <span className="text-muted-foreground">
-              {display.interval === 'month'
-                ? m.pricing_page_per_month()
-                : m.pricing_page_per_year()}
-            </span>
-          )}
+          <span className="font-semibold text-display">{amount}</span>
+          {period && <span className="text-muted-foreground">{period}</span>}
         </p>
         <p className="text-caption text-muted-foreground">{note}</p>
       </div>
-      <Button asChild variant={plan.highlighted ? 'default' : 'outline'}>
-        {free ? (
-          <Link to="/register" data-link-zone="action">
-            {m.pricing_page_start_free()}
-          </Link>
-        ) : (
-          <Link
-            to="/app"
-            data-link-zone="action"
-            aria-label={m.pricing_page_subscribe_label({ name: plan.name })}
-          >
-            {m.pricing_page_subscribe()}
-          </Link>
-        )}
-      </Button>
+      {action}
       <ul className="grid gap-2 border-t pt-4">
-        {planEntitlements(plan).map((item) => (
+        {items.map((item) => (
           <li key={item} className="flex items-start gap-2">
             <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
             <span>{item}</span>
@@ -415,7 +465,35 @@ function SubscriptionCard({
   )
 }
 
-function PackRow({ plan }: { plan: PricingPlan }) {
+/** 付费入口：平时去应用里结账；应用打不开时是同样大小的不可点按钮，原因由页尾的支付说明给出 */
+function PaidAction({
+  closed,
+  label,
+  children,
+  ...button
+}: {
+  closed: boolean
+  label: string
+  children: ReactNode
+  variant: 'default' | 'outline'
+  size?: 'sm'
+}) {
+  if (closed)
+    return (
+      <Button type="button" disabled aria-label={label} {...button}>
+        {children}
+      </Button>
+    )
+  return (
+    <Button asChild {...button}>
+      <Link to="/app" data-link-zone="action" aria-label={label}>
+        {children}
+      </Link>
+    </Button>
+  )
+}
+
+function PackRow({ plan, closed }: { plan: PricingPlan; closed: boolean }) {
   const locale = getLocale()
   const price = planPrice(plan, 'month')
   return (
@@ -432,15 +510,14 @@ function PackRow({ plan }: { plan: PricingPlan }) {
           ? formatPrice(price.amount, price.currency, locale)
           : m.pricing_page_price_unavailable()}
       </span>
-      <Button asChild size="sm" variant="outline">
-        <Link
-          to="/app"
-          data-link-zone="action"
-          aria-label={m.pricing_page_buy_label({ name: plan.name })}
-        >
-          {m.pricing_page_buy()}
-        </Link>
-      </Button>
+      <PaidAction
+        closed={closed}
+        size="sm"
+        variant="outline"
+        label={m.pricing_page_buy_label({ name: plan.name })}
+      >
+        {m.pricing_page_buy()}
+      </PaidAction>
     </li>
   )
 }
@@ -618,16 +695,20 @@ const stateMessage = {
 } as const satisfies Record<PricingState, () => string>
 
 /**
- * 目录区。`data-pricing-state` 供构建检查确认静态页只有加载态（scripts/check-pricing-html.mjs）；
+ * 目录区。`data-pricing-state` 与正式目录里有价格的公开套餐数 `data-pricing-plans` 供发布后检查认出「读不到目录」
+ * 和「还没建要收费的套餐」（scripts/deploy/pricing-html.mjs）；
  * 读屏的状态区一直挂载，只在状态变化时更新文字，按小时的重读不会重复播报。
  * `ref` 用于手动重试后接住焦点：重试按钮随失败提示一起消失。
  */
 export function PricingBody({
   state,
+  plans,
   ref,
   children,
 }: {
   state: PricingState
+  /** 正式目录里有价格的公开套餐数；目录未确认时不传 */
+  plans?: number | undefined
   ref?: Ref<HTMLElement>
   children: ReactNode
 }) {
@@ -637,6 +718,7 @@ export function PricingBody({
       tabIndex={-1}
       aria-label={m.pricing_page_plans_label()}
       data-pricing-state={state}
+      data-pricing-plans={plans}
       className="px-4 pb-16 outline-none md:px-8"
     >
       <p role="status" className="sr-only">

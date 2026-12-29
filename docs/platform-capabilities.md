@@ -11,7 +11,7 @@
 | env | `PlatformEnv<C>`，只读已校验标量配置及能力表 | `createCloudflareEnv` 接收 app schema 校验后挑选的标量，binding 引用留在入口 |
 | db | `DatabaseAccess.business()/public()`，返回现有 `Database` | `createCloudflareDatabase` 在每请求/事件内创建，分别使用 HYPERDRIVE / HYPERDRIVE_CACHED，闭包限于该次调用，不结束 workerd 客户端；Durable Object 每个实例只创建一次，并传 `idle_timeout` 让空闲连接自行断开 |
 | KV | `KeyValueStore`，text/JSON get、string put、秒 TTL、delete | `createCloudflareKv` 使用原 KV binding，TTL 至少 60 秒 |
-| 限流 | `RateLimiter.limit('auth'|'ai'|'api'|'shareCard', key)` | 原 RL_AUTH / RL_AI / RL_API，及分享卡片的 RL_SHARE_CARD；保留 key 与限额，缺 binding 拒绝执行 |
+| 限流 | `RateLimiter.limit('auth'|'ai'|'api'|'shareCard', key)` | `createCloudflareRateLimiter` 经 `RATE_LIMITER` 调用计数 Worker 的 Durable Object，每个「策略 + key」一个实例；限额与 Node 共用 `defaultRateLimitPolicies`，缺 binding、出错或超过 3 秒都返回 503，不放行 |
 | 延续 | `BackgroundTasks.waitUntil(promise)` | `createCloudflareBackgroundTasks(ctx)` 保留 ctx receiver 和原 Promise，CF 继续管理生命周期 |
 | 请求 | `RequestMetadata`，应用 requestId、可空 clientIp、可选 cfRay | `createCloudflareRequestMetadata(request)` 仅由可信 CF 入口调用；cf-ray 只是附加字段 |
 
@@ -119,7 +119,7 @@ manifest 与 lockfile 仅增加 platform workspace 依赖。共享入口及后�
 
 `WebRuntime.files` 注入 `Capability<Storage>`，`publicDb` 为惰性的公开读 facade。文件 HTTP 与 RPC 在副作用前检查文件能力，媒体提交 POST 也先检查存储，Node 在 C 之前明确返回 503，无任务/预扣。Cloudflare storage 工厂在 web/jobs entry 装配；R2/FixedLengthStream 细节仅由 `@saas/storage/cloudflare` 导出。C 的 `Storage`/`MediaOutputCopier` 接口见 [storage README](../packages/storage/README.md)，本批验证及 Node 生产预渲染的组 5 边界见 [验收说明](runbooks/selfhost-a4-storage.md)。
 
-公开定价先读实例内存与共享缓存，缺少目录时定价页显示加载态、首页定价区块展示构建快照；预渲染的定价页在构建时不读目录，打开后由浏览器读取。后台刷新通过 `WebRuntime.background` 延续并借用 Database，不终止进程池。构建快照由脚本关闭自有池。语言处理在账号区域与 `/_serverFn/` 请求（来源页不是公开页时）读取会话以取账号语言。声明为公开读取的 server function（`server/public-read.ts` 的 `publicRead`）要同时满足两点才跳过会话：浏览器调用时带 `x-saas-public-read: 1` 请求头，且服务端把请求的函数 ID 与构建时按登记表生成的 ID 集合精确比对（函数 ID 沿用框架默认值，不改写），确认它登记在 `server/public-read-functions.ts`；未登记的函数带了请求头也照常按原规则处理账号语言。满足时语言中间件不查会话，语言取同源公开来源页地址的语言，没有可用的同源来源页才按语言 Cookie、默认语言，也不因语言识别连接数据库；函数仍按自身逻辑读取数据（模板默认：定价快重读只查缓存，不读库；衍生项目可能有例外：自带模拟支付渠道的项目，在本地、预发或冒烟构建里同时设置 `BILLING_MOCK=enabled` 与 `PAYMENT_MODE=test`、且实际启用了至少一个模拟渠道时，每次快速重读都直查业务库，最多等 500 毫秒，超时或失败就回落快照，模拟目录不进共享缓存；生产构建编译时禁用（MemeWhirl 如此，模板本身没有模拟支付渠道，也没有这套代码））。其余没有来源页的 server function 最多等 500 毫秒账号语言。读取失败（数据库不可达等，401/403 以外的错误）时按无账号语言继续并记 `i18n.account_locale_read_failed` 警告，不让请求失败。growth 限流使用请求 runtime 的可信 IP 与 auth policy，发信依赖缺失时在业务写入前拒绝。
+公开定价先读实例内存与共享缓存；都没有正式目录时最多等 3 秒读库，仍没有时定价页显示不缓存的加载态、首页定价区块保留构建快照。后台刷新通过 `WebRuntime.background` 延续并借用 Database，不终止进程池。构建快照由脚本关闭自有池。语言处理在账号区域与 `/_serverFn/` 请求（来源页不是公开页时）读取会话以取账号语言。声明为公开读取的 server function（`server/public-read.ts` 的 `publicRead`）要同时满足两点才跳过会话：浏览器调用时带 `x-saas-public-read: 1` 请求头，且服务端把请求的函数 ID 与构建时按登记表生成的 ID 集合精确比对（函数 ID 沿用框架默认值，不改写），确认它登记在 `server/public-read-functions.ts`；未登记的函数带了请求头也照常按原规则处理账号语言。满足时语言中间件不查会话，语言取同源公开来源页地址的语言，没有可用的同源来源页才按语言 Cookie、默认语言，也不因语言识别连接数据库；函数仍按自身逻辑读取数据（模板默认：定价快重读只查缓存，不读库；衍生项目可能有例外：自带模拟支付渠道的项目，在本地、预发或冒烟构建里同时设置 `BILLING_MOCK=enabled` 与 `PAYMENT_MODE=test`、且实际启用了至少一个模拟渠道时，每次快速重读都直查业务库，最多等 500 毫秒，超时或失败就回落快照，模拟目录不进共享缓存；生产构建编译时禁用（MemeWhirl 如此，模板本身没有模拟支付渠道，也没有这套代码））。其余没有来源页的 server function 最多等 500 毫秒账号语言。读取失败（数据库不可达等，401/403 以外的错误）时按无账号语言继续并记 `i18n.account_locale_read_failed` 警告，不让请求失败。growth 限流使用请求 runtime 的可信 IP 与 auth policy，发信依赖缺失时在业务写入前拒绝。
 
 ## C：Node 存储、邮件与观测接线
 

@@ -1,4 +1,4 @@
-// 在本机运行构建产物：主 Worker 与前置 Worker 各一个进程（local-worker.mjs），经服务绑定相连，与线上结构相同。
+// 在本机运行构建产物：计数、主 Worker 与前置各一个进程（local-worker.mjs），经绑定相连，与线上结构相同。
 // 链接检查、关键样式核对与 test/front 的用例都从前置访问，得到的是访客看到的地址与跳转。
 // 临时配置、注册表与本地存储都放在自己的临时目录，不改 dist，也不和别的 wrangler 进程互相发现。
 //
@@ -26,7 +26,7 @@ const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const WORKER = join(WEB_ROOT, 'scripts/local-worker.mjs')
 const START_TIMEOUT_MS = 60_000
 const STOP_TIMEOUT_MS = 10_000
-const HYPERDRIVE = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_'
+export const HYPERDRIVE = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_'
 
 export type Config = Record<string, unknown> & { vars?: Record<string, string> }
 
@@ -95,7 +95,7 @@ export async function stopGroup(pid: number): Promise<void> {
   groups.delete(pid)
 }
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer()
     server.on('error', reject)
@@ -119,12 +119,13 @@ export function localDirectory(): string {
 }
 
 /** 启动一个进程运行一份配置，等 `ready` 有响应后返回 */
-async function startWorker(options: {
+export async function startWorker(options: {
   config: string
   directory: string
   port: number
   ready: string
   env?: Record<string, string>
+  onLog?: (text: string) => void
 }): Promise<LocalProcess> {
   hookExit()
   const env: NodeJS.ProcessEnv = {
@@ -150,6 +151,7 @@ async function startWorker(options: {
   let log = ''
   const keep = (chunk: Buffer) => {
     log = (log + chunk).slice(-20_000)
+    options.onLog?.(String(chunk))
   }
   child.stdout?.on('data', keep)
   child.stderr?.on('data', keep)
@@ -179,7 +181,7 @@ async function startWorker(options: {
 
 /** 读构建产物的配置，相对路径改为绝对路径，写到临时目录后返回新配置的地址 */
 export function localConfig(
-  built: 'server' | 'front',
+  built: 'server' | 'front' | 'limiter',
   directory: string,
   change: (config: Config) => void = () => {},
 ): string {
@@ -193,7 +195,8 @@ export function localConfig(
     ...config
   } = JSON.parse(readFileSync(source, 'utf8')) as Config
   config.main = join(dirname(source), config.main as string)
-  config.assets = { ...(config.assets as object), directory: join(WEB_ROOT, 'dist/client') }
+  if (config.assets)
+    config.assets = { ...(config.assets as object), directory: join(WEB_ROOT, 'dist/client') }
   change(config)
   const target = join(directory, built, 'wrangler.json')
   mkdirSync(dirname(target), { recursive: true })
@@ -215,6 +218,8 @@ export interface LocalSiteOptions {
   mainOnlyFiles?: Record<string, string>
   /** 改主 Worker 的临时配置，如换成带统计的入口（test/front/rounds）；`directory` 为临时目录 */
   prepareMain?: (config: Config, directory: string) => void
+  /** 逐段收到主 Worker 的全部输出（`main.log()` 只留最近一段） */
+  onMainLog?: (text: string) => void
 }
 
 export interface LocalSite {
@@ -222,13 +227,14 @@ export interface LocalSite {
   readonly url: string
   readonly main: LocalProcess
   readonly front: LocalProcess
+  readonly limiter: LocalProcess
   readonly directory: string
   stop(): Promise<void>
 }
 
 export async function startLocalSite(options: LocalSiteOptions = {}): Promise<LocalSite> {
   const directory = localDirectory()
-  const [port, mainPort] = [await freePort(), await freePort()]
+  const [port, mainPort, limiterPort] = [await freePort(), await freePort(), await freePort()]
   const mainConfig = localConfig('server', directory, (config) => {
     if (options.appUrl !== 'built')
       config.vars = { ...config.vars, APP_URL: `http://localhost:${port}` }
@@ -255,13 +261,20 @@ export async function startLocalSite(options: LocalSiteOptions = {}): Promise<Lo
     const database = options.database ?? readLocalEnv(HYPERDRIVE + binding)
     if (database) env[HYPERDRIVE + binding] = database
   }
-  // 先等主 Worker 就绪再起前置：前置启动时连不上绑定的话，首批请求会得到 wrangler 自己的 503
+  // 被绑定的先就绪再起绑定它的：启动时连不上绑定的话，首批请求会失败
+  const limiter = await startWorker({
+    config: localConfig('limiter', directory),
+    directory,
+    port: limiterPort,
+    ready: '/',
+  })
   const main = await startWorker({
     config: mainConfig,
     directory,
     port: mainPort,
     ready: '/robots.txt',
     env,
+    ...(options.onMainLog ? { onLog: options.onMainLog } : {}),
   })
   const front = await startWorker({
     config: localConfig('front', directory),
@@ -273,9 +286,10 @@ export async function startLocalSite(options: LocalSiteOptions = {}): Promise<Lo
     url: front.url,
     main,
     front,
+    limiter,
     directory,
     async stop() {
-      await Promise.all([front.stop(), main.stop()])
+      await Promise.all([front.stop(), main.stop(), limiter.stop()])
       rmSync(directory, { recursive: true, force: true })
       directories.delete(directory)
     },

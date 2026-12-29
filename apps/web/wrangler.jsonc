@@ -65,13 +65,23 @@
       "script_name": "jobs"
     }
   ],
+  // RATE_LIMITER：全部限流的计数，类在独立的计数 Worker 里（wrangler.limiter.jsonc），script_name 写同一环境的那个；
+  // 限额写在 packages/platform 的 defaultRateLimitPolicies，不在这里。不要用原生 ratelimits，放置后拦不住。
   // agents 插件（plugins/agents）：每个 agent 对话一个 Durable Object，类由本 Worker 导出（经 plugins.worker.gen.ts）。
   // 实例只由本 Worker 访问；jobs 不绑定它（web 已绑定 jobs 的 Workflow，反向绑定会形成部署循环依赖）。
   // durable_objects 不从顶层继承，各环境重复声明。
   "durable_objects": {
-    "bindings": [{ "name": "AGENT_CONVERSATION", "class_name": "AgentConversation" }]
+    "bindings": [
+      { "name": "AGENT_CONVERSATION", "class_name": "AgentConversation" },
+      {
+        "name": "RATE_LIMITER",
+        "class_name": "RateLimitCounter",
+        "script_name": "web-limiter"
+      }
+    ]
   },
   // Durable Object 迁移从顶层继承到各环境；只能追加，已发布的 tag 不能修改或删除。
+  // 追加之后，没有这条迁移的旧提交就发布不上去了（Cloudflare 拒绝）：新类能放进独立 Worker 的，不要加在这里。
   // 删除类需要 deleted_classes 迁移并会清空全部对话（openspec add-ai-agents Migration Plan）。
   "migrations": [{ "tag": "agents-v1", "new_sqlite_classes": ["AgentConversation"] }],
   // web 为 producer，apps/jobs 为 consumer
@@ -83,16 +93,6 @@
   },
   // Better Auth 会话的 secondaryStorage（packages/auth/src/session.ts）；本地由 Miniflare 模拟，id 为占位值
   "kv_namespaces": [{ "binding": "CACHE", "id": "00000000000000000000000000000002" }],
-  // 认证入口按 IP + 邮箱限流（packages/auth/src/protection.ts）：每个 key 每 60 秒 10 次；
-  // AI 接口按空间 + 用户限流（features/ai/chat.ts）：每个 key 每 60 秒 20 次，只用于防刷；
-  // 分享卡片缓存未命中与分享页按 IP 限流（features/share-cards）：每个 key 每 60 秒 30 次；本地由 Miniflare 模拟
-  "ratelimits": [
-    { "name": "RL_AUTH", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
-    { "name": "RL_AI", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } },
-    { "name": "RL_API", "namespace_id": "1005", "simple": { "limit": 60, "period": 60 } },
-    { "name": "RL_SHARE_CARD", "namespace_id": "1010", "simple": { "limit": 30, "period": 60 } },
-    { "name": "RL_ADMIN_MCP", "namespace_id": "1013", "simple": { "limit": 120, "period": 60 } }
-  ],
   // 本地开发的站点地址；`vite dev` 时由 vite.config.ts 按 .env.worktree 的端口覆盖。
   // TURNSTILE_SITE_KEY 为 Cloudflare 官方测试 site key（始终通过），与 .dev.vars 中的测试 secret 配对
   "vars": {
@@ -106,17 +106,17 @@
   },
   // 每个环境都没有 routes 和公开地址：访客只经前置（wrangler.front.jsonc）进来，域名写在那里。
   // placement 每个环境都要写明，不放置写 { "mode": "off" }；由 scripts/production/check-front-worker.mjs 检查。
-  // hyperdrive / workflows / queues / kv_namespaces / ratelimits / vars 不会从顶层继承，每个环境都要重新声明。
+  // hyperdrive / workflows / queues / kv_namespaces / vars 不会从顶层继承，每个环境都要重新声明。
   "env": {
-    // 预发（只有模板与保留预发的项目有；新生成的项目不带）：认证使用独立 KV、限流命名空间和官方 Turnstile 测试 key。
+    // 预发（只有模板与保留预发的项目有；新生成的项目不带）：认证使用独立 KV 和官方 Turnstile 测试 key。
     // staging 测试认证 secrets 已通过 wrangler secret bulk 配置；OAuth 使用 mock，真实联调前替换。
     // 构建时用 CLOUDFLARE_ENV=staging 选择该环境（见 .github/workflows/deploy-staging.yml）。
     "staging": {
       "name": "web-staging",
       "workers_dev": false,
       "preview_urls": false,
-      // 切换到前置时先不放置，静态与转发核对通过后再单独打开（add-front-worker 任务 5.3、5.4）
-      "placement": { "mode": "off" },
+      // 预发数据库旁边，取自 scripts/deploy/placement-regions.json 的 aws-us-west-2
+      "placement": { "region": "aws:us-west-2" },
       "ai": { "binding": "AI" },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "files-staging" }],
@@ -140,17 +140,6 @@
         "R2_FILES_BUCKET": "files-staging"
       },
       "kv_namespaces": [{ "binding": "CACHE", "id": "f4d49b7c082b4f01ae20335683d3a21b" }],
-      "ratelimits": [
-        { "name": "RL_AUTH", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
-        { "name": "RL_AI", "namespace_id": "1004", "simple": { "limit": 20, "period": 60 } },
-        { "name": "RL_API", "namespace_id": "1006", "simple": { "limit": 60, "period": 60 } },
-        {
-          "name": "RL_SHARE_CARD",
-          "namespace_id": "1011",
-          "simple": { "limit": 30, "period": 60 }
-        },
-        { "name": "RL_ADMIN_MCP", "namespace_id": "1014", "simple": { "limit": 120, "period": 60 } }
-      ],
       "hyperdrive": [
         // Neon saas_staging，app 非 pooled TLS 直连；分别关闭缓存与缓存 60 秒（docs/07 §2）
         { "binding": "HYPERDRIVE", "id": "b3a797e705e849a196a4f7fcaf887293" },
@@ -165,7 +154,14 @@
         }
       ],
       "durable_objects": {
-        "bindings": [{ "name": "AGENT_CONVERSATION", "class_name": "AgentConversation" }]
+        "bindings": [
+          { "name": "AGENT_CONVERSATION", "class_name": "AgentConversation" },
+          {
+            "name": "RATE_LIMITER",
+            "class_name": "RateLimitCounter",
+            "script_name": "web-limiter-staging"
+          }
+        ]
       },
       "queues": {
         "producers": [
@@ -200,17 +196,6 @@
         "R2_FILES_BUCKET": "files-production"
       },
       "kv_namespaces": [{ "binding": "CACHE", "id": "00000000000000000000000000000003" }],
-      "ratelimits": [
-        { "name": "RL_AUTH", "namespace_id": "1007", "simple": { "limit": 10, "period": 60 } },
-        { "name": "RL_AI", "namespace_id": "1008", "simple": { "limit": 20, "period": 60 } },
-        { "name": "RL_API", "namespace_id": "1009", "simple": { "limit": 60, "period": 60 } },
-        {
-          "name": "RL_SHARE_CARD",
-          "namespace_id": "1012",
-          "simple": { "limit": 30, "period": 60 }
-        },
-        { "name": "RL_ADMIN_MCP", "namespace_id": "1015", "simple": { "limit": 120, "period": 60 } }
-      ],
       "hyperdrive": [
         // 模板生产资源已于 2026-10-18 拆除（docs/07 §0）：KV 与 Hyperdrive 为占位 ID，
         // 部署前由 pnpm deploy:resources 按约定名称解析（add-deploy-autoprovision 1.5）。
@@ -226,7 +211,14 @@
         }
       ],
       "durable_objects": {
-        "bindings": [{ "name": "AGENT_CONVERSATION", "class_name": "AgentConversation" }]
+        "bindings": [
+          { "name": "AGENT_CONVERSATION", "class_name": "AgentConversation" },
+          {
+            "name": "RATE_LIMITER",
+            "class_name": "RateLimitCounter",
+            "script_name": "web-limiter-production"
+          }
+        ]
       },
       "queues": {
         "producers": [

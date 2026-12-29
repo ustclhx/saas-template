@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: 前置 Worker 的职责
-Cloudflare 部署 SHALL 以前置 Worker 作为唯一公开入口。前置 Worker SHALL 依次生成请求编号、执行项目闸门、对 GET 与 HEAD 查找静态文件，命中即返回，其余请求转给主 Worker。前置 Worker MUST NOT 持有数据库、KV、队列、限流绑定，模板默认 MUST NOT 要求任何密钥。预渲染页命中时 MUST NOT 调用主 Worker。
+Cloudflare 部署 SHALL 以前置 Worker 作为唯一公开入口。前置 Worker SHALL 依次生成请求编号、执行项目闸门、对 GET 与 HEAD 查找静态文件，命中即返回，其余请求转给主 Worker。前置 Worker MUST NOT 持有数据库、KV、队列、Durable Object 绑定，模板默认 MUST NOT 要求任何密钥。预渲染页命中时 MUST NOT 调用主 Worker。
 
 #### Scenario: 冷启动时访问首页
 - **WHEN** 主 Worker 没有运行中的实例，访客打开预渲染首页
@@ -26,7 +26,7 @@ Cloudflare 部署 SHALL 以前置 Worker 作为唯一公开入口。前置 Worke
 
 #### Scenario: 伪造客户端 IP
 - **WHEN** 访客自带 `cf-connecting-ip` 请求登录接口
-- **THEN** 限流与认证使用 Cloudflare 识别的真实 IP
+- **THEN** Cloudflare 边缘拒绝该请求，或限流与认证使用 Cloudflare 识别的真实 IP；伪造值不被采用
 
 #### Scenario: 登录回跳
 - **WHEN** 主 Worker 返回 302 与多个 Set-Cookie

@@ -2,6 +2,7 @@ import type { UntranslatedMode } from '@saas/config'
 import { validLastmod } from '@saas/shared/lastmod'
 import { templateConfig } from '../../server/template-config.ts'
 import { isFallbackPage, localizedPath, pageAlternates, type SeoPage } from './metadata.ts'
+import { localizedPrivatePaths, privatePathConflict } from './private-paths.ts'
 
 export interface SeoPagesReport {
   /** 失败级：构建必须中止 */
@@ -18,6 +19,7 @@ const hint =
  * - 同一语言内地址唯一；
  * - 可索引的真实页面（非回退页）必须有 `titleMain`，除首页外必须有 `parent`；
  * - `parent`、`group`、`related` 指向同一语言中存在且可索引的页面，parent 链不能成环；
+ * - 可索引页的地址不能与私有路径冲突（robots.txt 按开头禁抓）：否则站点地图、llms.txt 推荐的页面自己又禁止收录；
  * - 主词重复只警告；
  * - `'hide'` 模式下不能有回退页（openspec multilingual-seo 3.1）；
  * - `alternates`（multilingual-seo 3.2）：键必须是已配置语言，各语言版本在清单中存在、可索引，并声明同一组地址；
@@ -34,6 +36,7 @@ export function validateSeoPages(
   const untranslated = options.untranslated ?? i18n.untranslated
   const errors: string[] = []
   const warnings: string[] = []
+  const privatePaths = localizedPrivatePaths(i18n)
   const byLocale = new Map<string, SeoPage[]>()
   for (const page of pages) byLocale.set(page.locale, [...(byLocale.get(page.locale) ?? []), page])
 
@@ -59,7 +62,13 @@ export function validateSeoPages(
 
     const mains = new Map<string, string[]>()
     for (const page of byPath.values()) {
-      if (page.indexable === false || isFallbackPage(page)) continue
+      if (page.indexable === false) continue
+      const conflict = privatePathConflict(url(page.path), privatePaths)
+      if (conflict)
+        errors.push(
+          `${url(page.path)}: 以私有路径 ${conflict} 开头，robots.txt 会禁止抓取。给页面改名；页面不该公开就标 indexable: false；登记写宽了就改 private-paths.project.ts`,
+        )
+      if (isFallbackPage(page)) continue
       const main = page.titleMain?.trim()
       if (!main) errors.push(`${url(page.path)}: 缺少 titleMain（主词）`)
       else mains.set(main, [...(mains.get(main) ?? []), url(page.path)])

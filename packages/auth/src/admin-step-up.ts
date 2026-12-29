@@ -59,7 +59,7 @@ export interface AdminStepUpDeps {
   readonly secretConfig: AuthSecretConfig
   /** 模板配置 `admin.stepUpMinutes` */
   readonly stepUpMinutes: number
-  /** RL_AUTH；未提供时只用于单元测试 */
+  /** 用 `auth` 策略；未提供时只用于单元测试 */
   readonly rateLimiter?: RateLimiter | undefined
   readonly clientIp?: string | null | undefined
   readonly sendEmail: SendAuthEmail
@@ -344,7 +344,7 @@ export function createAdminStepUp(deps: AdminStepUpDeps) {
     if (!success) throw stepUpError(STEP_UP_RATE_LIMITED, 'Too many requests, try again later', 429)
   }
 
-  /** 按 IP 与账号两个维度限流（RL_AUTH，见 protection.ts 的限流语义） */
+  /** 按 IP 与账号两个维度限流（`auth` 策略，见 protection.ts 的限流语义） */
   async function throttle(session: StepUpSessionRef) {
     await limit(`stepup:ip:${ip ?? 'unknown'}`)
     await limit(`stepup:${session.userId}`)

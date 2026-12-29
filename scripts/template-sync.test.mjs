@@ -771,8 +771,11 @@ test('sync delivers project-owned extensions once and skips later template chang
     'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
     'packages/shared/src/token-params.project.ts',
     'apps/web/src/features/marketing/pricing-kind.project.ts',
-    'apps/web/src/features/marketing/pricing-pages.project.ts',
+    'apps/web/src/features/marketing/pricing-preview.project.ts',
     'apps/web/src/features/auth/auth-pages.project.ts',
+    'apps/web/scripts/geo-facts.project.mjs',
+    'apps/web/scripts/vite-plugins.project.ts',
+    'apps/web/src/features/seo/private-paths.project.ts',
   ]
   const ownedFiles = (content) => Object.fromEntries(owned.map((path) => [path, content]))
   await template.commit(
@@ -871,18 +874,23 @@ test('sync delivers project-owned extensions once and skips later template chang
 
 const MAIN = 'apps/web/wrangler.jsonc'
 const FRONT = 'apps/web/wrangler.front.jsonc'
+const LIMITER = 'apps/web/wrangler.limiter.jsonc'
 const OLD_GATE = 'apps/web/src/server/project-gate.ts'
 const NEW_GATE = 'apps/web/src/front/project.ts'
 const JOBS = 'apps/jobs/wrangler.jsonc'
-/** `production` 与 `staging` 为该环境里的配置行；不给 staging 就没有这个环境 */
-const webConfig = (production, { staging, extra = '' } = {}) => {
+/** `production` 与 `staging` 为该环境里的配置行；不给 staging 就没有这个环境。`counter` 带上限流计数绑定 */
+const webConfig = (production, { staging, extra = '', counter = false } = {}) => {
+  const binding = (suffix) =>
+    counter
+      ? `"durable_objects": { "bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimitCounter", "script_name": "saas-worker-limiter${suffix}" }] },\n`
+      : ''
   const section = (name, lines) =>
-    `    "${name}": {\n      "name": "saas-worker-${name}",\n${lines.map((line) => `      ${line}\n`).join('')}      "ai": { "binding": "AI" },\n      "vars": { "APP_URL": "https://${name}.example"${extra} }\n    }`
+    `    "${name}": {\n      "name": "saas-worker-${name}",\n${lines.map((line) => `      ${line}\n`).join('')}      "ai": { "binding": "AI" },\n      "assets": { "binding": "ASSETS" },\n${counter ? '      ' : ''}${binding(`-${name}`)}      "images": { "binding": "IMAGES" },\n      "vars": { "APP_URL": "https://${name}.example"${extra} }\n    }`
   const sections = [
     ...(staging ? [section('staging', staging)] : []),
     section('production', production),
   ]
-  return `{\n  "name": "saas-worker",\n  "env": {\n${sections.join(',\n')}\n  }\n}\n`
+  return `{\n  "name": "saas-worker",\n  "assets": { "binding": "ASSETS" },\n${counter ? '  ' : ''}${binding('')}  "env": {\n${sections.join(',\n')}\n  }\n}\n`
 }
 const CLOSED = [
   '"workers_dev": false,',
@@ -898,6 +906,18 @@ const frontConfig = ({ compatibility = '2026-10-01', staging = false } = {}) => 
   const names = staging ? ['staging', 'production'] : ['production']
   return `{\n  "name": "saas-worker-front",\n  "compatibility_date": "${compatibility}",\n  "assets": { "binding": "ASSETS" },\n  "services": [{ "binding": "MAIN", "service": "saas-worker" }],\n  "version_metadata": { "binding": "CF_VERSION_METADATA" },\n  "env": {\n${names.map(section).join(',\n')}\n  }\n}\n`
 }
+const limiterConfig = (staging) =>
+  JSON.stringify({
+    name: 'saas-worker-limiter',
+    workers_dev: false,
+    preview_urls: false,
+    env: Object.fromEntries(
+      [...(staging ? ['staging'] : []), 'production'].map((env) => [
+        env,
+        { name: `saas-worker-limiter-${env}` },
+      ]),
+    ),
+  })
 const oldGate =
   'export const staticFirst = false\nexport const gateProjectRequest = () => undefined\n'
 
@@ -916,7 +936,8 @@ async function beforeFront(t, { staging = false } = {}) {
   const project = await fakeProject(t, template, old)
   await template.commit(
     {
-      [MAIN]: webConfig(CLOSED, staging ? { staging: CLOSED } : {}),
+      [MAIN]: webConfig(CLOSED, { counter: true, ...(staging && { staging: CLOSED }) }),
+      [LIMITER]: limiterConfig(staging),
       [FRONT]: frontConfig({ staging }),
       [NEW_GATE]: oldGate.replace('export const staticFirst = false\n', ''),
       [OLD_GATE]: null,

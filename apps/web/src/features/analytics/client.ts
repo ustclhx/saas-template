@@ -1,4 +1,5 @@
 import type { TemplateConfig } from '@saas/config'
+import { POSTHOG_BUNDLED } from './bundled.ts'
 import { sawTokenAddress, watchTokenAddress } from './token-address.ts'
 
 export const ANALYTICS_CONSENT_KEY = 'saas.analytics.consent'
@@ -26,6 +27,7 @@ type PostHogWindow = Window & { posthog?: PostHog }
 let initializedSdk: PostHog | undefined
 
 export function mayCapture(config: TemplateConfig): boolean {
+  if (!POSTHOG_BUNDLED) return false
   const pathname = window.location.pathname
   if (
     config.features.analytics !== 'posthog' ||

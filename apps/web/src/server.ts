@@ -1,7 +1,8 @@
 // Worker 入口（wrangler.jsonc 的 main）。
 // 只处理前置 Worker（src/front/index.ts）转来的请求：预渲染页与项目闸门都在前置，这里不再查找预渲染页。
 // 静态文件（server/static-files.ts）前置没有时才到这里再查一次，两边都没有就回不缓存的 404。
-// 请求在交给 TanStack Start 处理之前校验环境变量与核心绑定，缺失或非法时返回 500。
+// 请求在交给 TanStack Start 处理之前校验环境变量与核心绑定，缺失或非法时返回 500；
+// 公开的定价页除外，只用取目录所需的部分照常渲染（server/cloudflare/pricing-runtime.ts）。
 // 启用插件声明的绑定按插件单独校验，缺失只让该插件入口返回 503（env.ts）。
 // IndexNow 密钥文件（features/seo/indexnow-key.ts）在公开 API 闸之后、Start 之前返回。
 // /admin/** 的请求先经角色守卫，非 admin 与不存在的页面得到相同的 404（features/admin/gate.ts）。
@@ -27,8 +28,8 @@ import {
   createCloudflareRateLimiter,
   createCloudflareRequestMetadata,
 } from '@saas/platform/cloudflare'
-import { AppError, isUuidV7, toErrorResponse } from '@saas/shared'
-import { log, withLogContext } from '@saas/shared/log'
+import { AppError, isPublicAppError, isUuidV7, toErrorResponse } from '@saas/shared'
+import { log, redactConsoleErrors, withLogContext } from '@saas/shared/log'
 import { createShareCardInvalidator, getFileDownload } from '@saas/storage'
 import { createCloudflareStorage } from '@saas/storage/cloudflare'
 import { createStartHandler } from '@tanstack/react-start/server'
@@ -52,6 +53,7 @@ import {
 } from './features/notifications/operations.ts'
 import { createPluginAiWorkflow, runPluginFetch } from './features/plugins/extensions.ts'
 import { indexNowKeyFile, requestLogPath } from './features/seo/indexnow-key.ts'
+import { isPrivateRoute, localizedPrivatePaths } from './features/seo/private-paths.ts'
 import workerPlugins from './plugins.worker.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from './security-headers.ts'
@@ -59,6 +61,7 @@ import { createWebAuth } from './server/auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from './server/auth-email.ts'
 import { staticFileResponse } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
+import { createPricingRuntime, isPricingPage } from './server/cloudflare/pricing-runtime.ts'
 import { captureServerError, instrumentWeb, sentryEnabled } from './server/cloudflare/sentry.ts'
 import {
   FRONT_VERSION_HEADER,
@@ -73,6 +76,9 @@ import { guardServerFnPath } from './server/server-fn-guard.ts'
 import { templateConfig } from './server/template-config.ts'
 
 export * from './plugins.worker.gen.ts'
+
+// 框架与第三方库直接写到控制台的异常也按结构化日志的规则脱敏
+redactConsoleErrors()
 
 const startHandler = guardServerFnPath(
   createStartHandler((context) => renderPage(context, captureServerError)),
@@ -97,6 +103,8 @@ const worker = instrumentWeb({
   },
 } satisfies ExportedHandler<Cloudflare.Env>)
 
+const PRIVATE_ROUTES = localizedPrivatePaths(templateConfig.i18n)
+
 /** 本隔离环境的缓存失败计数（跨请求累计） */
 const cacheMonitor = createCacheFailureMonitor()
 
@@ -112,8 +120,10 @@ export default {
     }
     const context = { requestId: requestMeta.requestId, cfRay: requestMeta.cfRay }
     const nonce = crypto.randomUUID()
+    const { protocol, pathname } = new URL(request.url)
     const security = {
-      https: new URL(request.url).protocol === 'https:',
+      https: protocol === 'https:',
+      noindex: isPrivateRoute(pathname, PRIVATE_ROUTES),
       nonce,
       r2AccountId: env.R2_ACCOUNT_ID,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, env)?.origin,
@@ -132,7 +142,12 @@ export default {
             return response
           }
           const response =
-            invalid ??
+            (invalid && isPricingPage(request)
+              ? await withWebRuntime(
+                  createPricingRuntime(env, request, requestMeta, ctx, front),
+                  () => degradedPricing(request),
+                )
+              : invalid) ??
             (await withWebRuntime(createCloudflareWebRuntime(env, requestMeta, ctx, front), () =>
               worker.fetch(request, env, ctx),
             ))
@@ -200,6 +215,20 @@ function localized(request: Request): Promise<Response> {
   return localizeRequest(request, getWebRuntime(), () => startHandler(request))
 }
 
+/** 环境校验失败时的定价页：不经过插件、后台与公开接口的前置处理；配置修好前的响应一律不缓存 */
+async function degradedPricing(request: Request): Promise<Response> {
+  const response = await logged(request, () =>
+    withRequestedPath(request, async () => localized(gateLocaleRequest(request))),
+  )
+  const headers = new Headers(response.headers)
+  headers.set('cache-control', 'no-store')
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
 /** Workers 的默认 Cache API；web 的 tsconfig 同时含 DOM 声明，`caches.default` 在此显式取用。 */
 function edgeCache(): Cache {
   return (caches as unknown as { default: Cache }).default
@@ -249,7 +278,12 @@ function createCloudflareWebRuntime(
     ),
     (pending) => ctx.waitUntil(pending),
   )
-  const rateLimiter = createCloudflareRateLimiter(env)
+  const adminMcpLimit = templateConfig.plugins['admin-mcp']?.rateLimitPerMinute
+  const rateLimiter = createCloudflareRateLimiter(env.RATE_LIMITER, {
+    ...(typeof adminMcpLimit === 'number' && {
+      policies: { 'admin-mcp': { limit: adminMcpLimit, periodSeconds: 60 } },
+    }),
+  })
   const queue = createCloudflareQueue(env.EMAIL_QUEUE)
   const workersAi = env.AI
   const createAuth = (db: Database, authCache: KeyValueStore = cache) => {
@@ -293,7 +327,7 @@ function createCloudflareWebRuntime(
             headers,
           )
         } catch (error) {
-          if (error instanceof AppError)
+          if (isPublicAppError(error))
             throw APIError.from('FORBIDDEN', { code: error.code, message: error.message })
           throw error
         }

@@ -1,6 +1,7 @@
 import { type Database, pingDatabase, readLastCronAt } from '@saas/db'
 import type { TaskHealth } from '@saas/platform'
 import { log } from '@saas/shared/log'
+import type { PricingAddress } from '../features/marketing/pricing-addresses.ts'
 import type { FrontVersion } from './front-version.ts'
 
 /** 数据库探测超过该时间视为不可达（specs/system-health） */
@@ -14,6 +15,8 @@ export interface HealthOptions {
   workerVersionId?: string
   /** 转来本次请求的前置 Worker 版本；null 表示没有经过前置，如实显示；Node 不传，响应里没有这一项 */
   front?: FrontVersion | null
+  /** 本访问域名下的定价页地址与语言，空数组表示没有定价页；供发布后逐个核对价格（pricing-addresses.ts） */
+  pricingPages?: readonly PricingAddress[]
   timeoutMs?: number
   dependencies?: { cache(): Promise<void>; tasks: TaskHealth }
   /**
@@ -29,6 +32,7 @@ export type HealthBody =
       version: string
       workerVersionId?: string
       front?: FrontVersion | null
+      pricing?: { pages: readonly PricingAddress[] }
       db: { status: 'up'; latencyMs: number }
       jobs: { lastCronAt: string | null }
       plugins?: Readonly<Record<string, 'up' | 'unavailable'>>
@@ -38,6 +42,7 @@ export type HealthBody =
       version: string
       workerVersionId?: string
       front?: FrontVersion | null
+      pricing?: { pages: readonly PricingAddress[] }
       db: { status: 'down' }
       plugins?: Readonly<Record<string, 'up' | 'unavailable'>>
     }
@@ -58,6 +63,7 @@ export async function healthResponse({
   version,
   workerVersionId,
   front,
+  pricingPages,
   timeoutMs = HEALTH_DB_TIMEOUT_MS,
   dependencies,
   plugins,
@@ -67,6 +73,7 @@ export async function healthResponse({
     version,
     ...(workerVersionId && { workerVersionId }),
     ...(front !== undefined && { front }),
+    ...(pricingPages && { pricing: { pages: pricingPages } }),
   }
   const pluginBody = plugins && Object.keys(plugins).length > 0 ? { plugins: { ...plugins } } : {}
   if (dependencies) {

@@ -1,5 +1,5 @@
 /**
- * 发布后核对线上跑的就是这次构建（前置、主 Worker 与 jobs，docs/ci.md §4）：
+ * 发布后核对线上跑的就是这次构建（计数、前置、主 Worker 与 jobs，docs/ci.md §4）：
  * 1. 每个 Worker 的当前部署只有一个版本且占 100%（拦住灰度分流残留）；
  * 2. 该版本就是这次 `wrangler deploy` 上传的版本（版本 ID 取自 WRANGLER_OUTPUT_FILE_PATH 写出的输出文件）；
  * 3. 同一次健康请求里：HTTP 200、数据库可用、web 的 Worker 版本 ID（version_metadata 绑定）与控制面一致
@@ -8,7 +8,8 @@
  * 5. 主 Worker 这个版本实际生效的运行位置与配置一致。
  * 全部通过后另取几次健康接口，报告实际执行机房（cf-placement）与查库耗时；缺失或偏离只警告。
  *
- * 目标提交没有 apps/web/wrangler.front.jsonc（旧结构）时跳过前置，改为核对域名已回到 web。
+ * 目标提交没有 apps/web/wrangler.front.jsonc（旧结构）时跳过前置，改为核对域名已回到 web；
+ * 没有 wrangler.limiter.jsonc 时跳过计数 Worker。
  *
  * 只读：控制面经 cloudflare-api.mjs 的 HTTP 客户端读当前部署，不调用 CLI，不写任何东西。
  * 边缘传播需要时间，整组检查有限次重试且有总时限；令牌被拒（401/403）不重试；全部失败时按问题类别给出排查提示。
@@ -435,7 +436,7 @@ export async function reportRuntime({
 }
 
 const USAGE =
-  'Usage: node scripts/deploy/verify-activation.mjs --jobs <wrangler output file> --web <wrangler output file> [--front <wrangler output file>] --health <health URL> [--web-config <dist/server/wrangler.json>] [--sha <commit>] [--root <target checkout>]'
+  'Usage: node scripts/deploy/verify-activation.mjs --jobs <wrangler output file> --web <wrangler output file> [--front <wrangler output file>] [--limiter <wrangler output file>] --health <health URL> [--web-config <dist/server/wrangler.json>] [--sha <commit>] [--root <target checkout>]'
 
 /**
  * 读命令行参数：同一参数出现两次直接报错（parseArgs 默认取最后一个，会悄悄换掉前面那份输出文件），
@@ -451,6 +452,7 @@ export function parseCliArgs(args) {
         jobs: { type: 'string' },
         web: { type: 'string' },
         front: { type: 'string' },
+        limiter: { type: 'string' },
         health: { type: 'string' },
         'web-config': { type: 'string' },
         root: { type: 'string' },
@@ -467,20 +469,20 @@ export function parseCliArgs(args) {
     if (token.kind !== 'option') continue
     if (seen.has(token.name))
       return {
-        error: `--${token.name} 出现了两次：每个参数只写一次，--jobs、--web、--front 各给自己那次部署写出的输出文件`,
+        error: `--${token.name} 出现了两次：每个参数只写一次，--jobs、--web、--front、--limiter 各给自己那次部署写出的输出文件`,
       }
     seen.add(token.name)
   }
   if (!values.jobs || !values.web || !values.health) return { error: USAGE }
   if (values.sha !== undefined && !/^[0-9a-f]{40}$/.test(values.sha))
     return { error: '--sha 要写完整的 40 位提交' }
-  const outputs = [values.jobs, values.web, values.front]
+  const outputs = [values.jobs, values.web, values.front, values.limiter]
     .filter(Boolean)
     .map((path) => resolve(path))
   if (new Set(outputs).size !== outputs.length)
     return {
       error:
-        '--jobs、--web、--front 指向同一份 wrangler 输出文件，每个 Worker 必须各读自己那一步的输出',
+        '--jobs、--web、--front、--limiter 指向同一份 wrangler 输出文件，每个 Worker 必须各读自己那一步的输出',
     }
   return { values }
 }
@@ -488,12 +490,20 @@ export function parseCliArgs(args) {
 /**
  * 由目标提交的内容决定核对范围。有 apps/web/wrangler.front.jsonc 就必须核对前置，
  * 缺输出文件、提交或构建产物时报错，不能因为参数写漏而少查；没有时为旧结构，忽略 --front。
+ * 计数 Worker 同理：有 wrangler.limiter.jsonc 就必须给 --limiter。
  */
 export async function verificationScope(values) {
   const app = join(values.root ?? '.', 'apps', 'web')
   const uploads = {
     jobs: parseUpload(await readFile(values.jobs, 'utf8'), 'jobs'),
     web: parseUpload(await readFile(values.web, 'utf8'), 'web'),
+  }
+  if (existsSync(join(app, 'wrangler.limiter.jsonc'))) {
+    if (!values.limiter)
+      throw new ReleaseBlocked(
+        '这个提交有计数 Worker，必须给 --limiter <计数 Worker 部署的输出文件>',
+      )
+    uploads.limiter = parseUpload(await readFile(values.limiter, 'utf8'), '计数 Worker')
   }
   const mainPath = values['web-config'] ?? join(app, 'dist', 'server', 'wrangler.json')
   if (!existsSync(join(app, 'wrangler.front.jsonc'))) {

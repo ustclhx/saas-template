@@ -1,6 +1,7 @@
 import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect } from 'react'
 import { templateConfig } from '../../server/template-config.ts'
+import { POSTHOG_BUNDLED } from './bundled.ts'
 import { startPostHog } from './client.ts'
 import { sawTokenAddress } from './token-address.ts'
 import { ensureFirstTouch, startClarity, startPvuv, trackEvent } from './track.ts'
@@ -17,6 +18,7 @@ export function ProductAnalytics({ pvuvConfigured }: { pvuvConfigured: boolean }
   const matchedPathname = useRouterState({ select: (state) => state.matches.at(-1)?.pathname })
   // biome-ignore lint/correctness/useExhaustiveDependencies: tokenSeen 变化时停止已启动的 SDK
   useEffect(() => {
+    if (!POSTHOG_BUNDLED) return
     if (templateConfig.features.analytics !== 'posthog' || /^\/(admin|api)(\/|$)/.test(pathname))
       return
     return startPostHog(templateConfig)

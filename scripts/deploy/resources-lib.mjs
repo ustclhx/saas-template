@@ -159,27 +159,6 @@ export function stage(resource) {
   return resource.kind === 'queue' && resource.deadLetter ? 'dlq' : resource.kind
 }
 
-/** 限流 namespace_id 在同一项目各环境、各绑定间必须互不相同（design 决策 7）。 */
-export function rateLimitConflicts(configs) {
-  const problems = []
-  const owners = new Map()
-  for (const [app, config] of Object.entries(configs)) {
-    const sections = [
-      ['top-level', config],
-      ...Object.entries(config?.env ?? {}).map(([name, section]) => [`env.${name}`, section]),
-    ]
-    for (const [where, section] of sections)
-      for (const item of section?.ratelimits ?? []) {
-        const owner = owners.get(item.namespace_id)
-        const label = `${app} ${where} ${item.name}`
-        if (owner)
-          problems.push(`限流 namespace_id ${item.namespace_id} 同时用于 ${owner} 与 ${label}`)
-        else owners.set(item.namespace_id, label)
-      }
-  }
-  return problems
-}
-
 /** 目标环境中为空、需由项目填写的 vars，plan 中列为缺项。 */
 export function missingProjectVars(configs, environment) {
   const missing = []

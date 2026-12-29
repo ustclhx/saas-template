@@ -108,9 +108,17 @@ export function isAppError(value: unknown): value is AppError {
   return value instanceof AppError
 }
 
+/**
+ * 有意公开的业务错误：只有它的 code、message、publicDetails 可以交给客户端。
+ * 自己拼返回结果的入口（`{ ok: false, error }`、`Response.json`）用它判断，不用 isAppError。
+ */
+export function isPublicAppError(value: unknown): value is AppError {
+  return isAppError(value) && value.expose
+}
+
 /** 把任意异常转换成可返回给客户端的错误体与状态码。 */
 export function toErrorResponse(error: unknown): { status: number; body: ErrorBody } {
-  if (isAppError(error) && error.expose) {
+  if (isPublicAppError(error)) {
     return { status: error.status, body: error.toJSON() }
   }
   return {

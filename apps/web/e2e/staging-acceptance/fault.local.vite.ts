@@ -82,7 +82,8 @@ export default defineConfig({
     cloudflare({
       viteEnvironment: { name: 'ssr' },
       remoteBindings: false,
-      inspectorPort: Number(worktree.WEB_INSPECTOR_PORT ?? 9229),
+      // 自动验收用不上调试器，不占固定端口
+      inspectorPort: false,
       config: (config) => {
         if (config.assets) delete config.assets.run_worker_first
         Object.assign(config.vars, {

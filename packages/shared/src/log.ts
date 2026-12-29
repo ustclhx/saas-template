@@ -14,7 +14,7 @@ import { redact } from './redact.ts'
 import { reportedPath } from './route-path.ts'
 import { isDatabaseError, safeErrorMessage } from './safe-error.ts'
 
-export { isSensitiveKey, REDACTED, redact } from './redact.ts'
+export { isSensitiveKey, REDACTED, redact, redactConsoleErrors } from './redact.ts'
 
 export interface LogContext {
   readonly requestId?: string
@@ -69,6 +69,23 @@ function reportedUrl(url: string): string {
   return `${origin}${reportedPath(bare.slice(origin.length))}`
 }
 
+/** 错误上报里的来源页地址：按请求地址的规则处理；`//主机/路径` 补上协议当完整地址处理，不是字符串的丢弃 */
+function reportedReferer(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  return reportedUrl(value.startsWith('//') ? `https:${value}` : value)
+}
+
+/** 错误上报里的请求头：来源页地址单独处理，其余交给 redact */
+function reportedHeaders(headers: unknown): unknown {
+  if (typeof headers !== 'object' || headers === null) return headers
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [
+      name,
+      name.toLowerCase() === 'referer' ? reportedReferer(value) : value,
+    ]),
+  )
+}
+
 /**
  * Sentry 的 beforeSend：复用统一脱敏，只保留定位所需的身份 ID，不采集请求正文与面包屑。
  * 原始异常是数据库查询异常时，各层异常的消息换成固定错误类型与 SQLSTATE（safe-error.ts），不上报 SQL 参数。
@@ -103,7 +120,7 @@ export function sentryBeforeSend<T extends object>(
       ? {
           method: request.method,
           url: typeof request.url === 'string' ? reportedUrl(request.url) : undefined,
-          headers: request.headers,
+          headers: reportedHeaders(request.headers),
         }
       : undefined,
     tags: {

@@ -91,6 +91,14 @@ const projectOwnedFiles = [
     guidance: 'put template critical CSS allow rules in apps/web/scripts/marketing-html.mjs',
   },
   {
+    path: 'apps/web/scripts/geo-facts.project.mjs',
+    guidance: 'put template launch check rules in apps/web/scripts/check-geo.mjs',
+  },
+  {
+    path: 'apps/web/scripts/vite-plugins.project.ts',
+    guidance: 'put template Vite plugins in apps/web/scripts/vite-shared.ts',
+  },
+  {
     path: 'apps/web/src/features/ai/chat-composer.project.tsx',
     guidance: 'put template composer estimate changes in apps/web/src/features/ai/model-picker.tsx',
   },
@@ -139,8 +147,13 @@ const projectOwnedFiles = [
     guidance: 'put template pricing kind logic in apps/web/src/features/marketing/pricing-data.ts',
   },
   {
-    path: 'apps/web/src/features/marketing/pricing-pages.project.ts',
-    guidance: 'put template prerender rules in apps/web/src/features/marketing/prerender.ts',
+    path: 'apps/web/src/features/marketing/pricing-preview.project.ts',
+    guidance:
+      'put template pricing preview changes in apps/web/src/features/marketing/pricing-preview-page.tsx',
+  },
+  {
+    path: 'apps/web/src/features/seo/private-paths.project.ts',
+    guidance: 'put template private paths in apps/web/src/features/seo/private-paths.ts',
   },
   {
     path: 'apps/web/src/features/auth/auth-pages.project.ts',
@@ -151,8 +164,12 @@ const projectOwnedFiles = [
 /** wrangler 配置里各环境（含顶层）声明的绑定名；没有这个文件时为空 */
 function environmentBindings(text) {
   const names = (section) => {
-    // Rate Limiting 使用 name 声明绑定，不能与 Worker 或 Workflow 的资源名称混算。
-    const found = new Set((section.ratelimits ?? []).map(({ name }) => name))
+    // Durable Object 与原生限流（0.27 及以前的版本用过）以 name 声明绑定，不能与 Worker 或 Workflow 的资源名称混算。
+    const found = new Set(
+      [...(section.durable_objects?.bindings ?? []), ...(section.ratelimits ?? [])].map(
+        ({ name }) => name,
+      ),
+    )
     const visit = (value) => {
       if (!value || typeof value !== 'object') return
       if (typeof value.binding === 'string') found.add(value.binding)
@@ -678,6 +695,7 @@ export function analyzeChanges(base, target, cwd = process.cwd()) {
   for (const path of [
     'apps/web/wrangler.jsonc',
     'apps/web/wrangler.front.jsonc',
+    'apps/web/wrangler.limiter.jsonc',
     'apps/jobs/wrangler.jsonc',
   ]) {
     const [before, after] = [base, target].map((ref) => environmentBindings(show(ref, path, cwd)))

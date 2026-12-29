@@ -1,5 +1,6 @@
 {
   "web": { "gzipKiB": 5400, "startupMs": 500 },
   "front": { "gzipKiB": 20, "startupMs": 50 },
+  "limiter": { "gzipKiB": 5, "startupMs": 50 },
   "jobs": { "gzipKiB": 950, "startupMs": 500 }
 }

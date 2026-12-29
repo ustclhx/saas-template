@@ -1,6 +1,6 @@
 import { DBOS } from '@dbos-inc/dbos-sdk'
 import { jobWorkflowWait } from '@saas/db'
-import { AppError, newId } from '@saas/shared'
+import { AppError, newId, withoutDatabaseDetails } from '@saas/shared'
 import { withLogContext } from '@saas/shared/log'
 import { and, eq } from 'drizzle-orm'
 import type { JsonValue, Workflow, WorkflowState, WorkflowStep } from '../workflow.ts'
@@ -49,11 +49,16 @@ export function createNodeWorkflow<P extends JsonValue, R extends JsonValue = Js
         }
       }
       return withLogContext(metadata, async () => {
-        const result = await options.handler(
-          input,
-          createNodeWorkflowStep(options.engine, DBOS.workflowID as string),
-        )
-        return jsonValue(result) as R
+        try {
+          const result = await options.handler(
+            input,
+            createNodeWorkflowStep(options.engine, DBOS.workflowID as string),
+          )
+          return jsonValue(result) as R
+        } catch (error) {
+          // 最终失败由引擎保存；原异常由 handler 自己的观测上报（withJobObserver）
+          throw withoutDatabaseDetails(error)
+        }
       })
     },
     { name: nativeName, serialization: 'portable' },

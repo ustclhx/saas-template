@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { toErrorResponse } from '@saas/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createNodeCache } from '../../src/node/index.ts'
+import { rateLimitContract } from '../rate-limit-contract.ts'
 
 type Cache = Awaited<ReturnType<typeof createNodeCache>>
 const url = process.env.TEST_VALKEY_URL
@@ -24,6 +25,15 @@ beforeAll(async () => {
 })
 afterAll(async () => {
   await Promise.all([web?.close(), jobs?.close(), other?.close()])
+})
+
+rateLimitContract('Valkey', async (policies) => {
+  const cache = await createNodeCache({
+    url,
+    namespace: `${namespace}-${randomUUID()}`,
+    ...(policies && { policies }),
+  })
+  return { limiter: cache.rateLimiter, close: () => cache.close() }
 })
 
 describe('shared Valkey adapters', () => {

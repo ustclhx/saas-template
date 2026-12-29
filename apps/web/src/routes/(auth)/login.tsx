@@ -12,9 +12,10 @@ import {
 } from '../../features/auth/auth-layout.tsx'
 import { AUTH_EMAIL_EXPIRY } from '../../features/auth/email-expiry.ts'
 import { AUTH_ERROR_MESSAGES, authErrorMessage } from '../../features/auth/errors.ts'
+import { loginHref } from '../../features/auth/login-href.ts'
 import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
 import type { AuthUiOptions, LastLoginMethod } from '../../features/auth/options.ts'
-import { loginHref, signInErrorURL } from '../../features/auth/session-end.ts'
+import { signInErrorURL } from '../../features/auth/session-end.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { TwoFactorSignIn } from '../../features/auth/two-factor-sign-in.tsx'
@@ -543,8 +544,9 @@ function MagicLinkSignIn({ siteKey }: { siteKey: string | null }) {
       const data = await run((headers) =>
         authClient().signIn.magicLink({
           email: value.email,
-          callbackURL: signInCallbackURL(),
-          // 登录库把它写进邮件链接的查询串、验证时又多解码一次，所以只带语言，不带去处与片段
+          // 登录库把回调地址写进邮件链接的查询串，验证时多解码一次（来源校验看的也是多解码后的值），这里先多编码一次 %
+          callbackURL: signInCallbackURL().replaceAll('%', '%25'),
+          // 失败去处同样会多解码一次，只带语言，不带去处与片段
           errorCallbackURL: loginHref(getLocale()),
           fetchOptions: { headers },
         }),

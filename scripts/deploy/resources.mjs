@@ -35,7 +35,6 @@ import {
   ID_KINDS,
   missingProjectVars,
   ResourceConfigError,
-  rateLimitConflicts,
 } from './resources-lib.mjs'
 
 export const APPS = ['web', 'jobs']
@@ -175,12 +174,6 @@ export async function run({
     collected = collectResources(configs, environment)
   } catch (cause) {
     error(`配置错误：${cause.message}`)
-    return 1
-  }
-  const conflicts = rateLimitConflicts(configs)
-  if (conflicts.length) {
-    for (const line of conflicts) error(`配置错误：${line}`)
-    error('限流 namespace_id 由项目分配，不由本命令生成；改成互不相同的值后重试。')
     return 1
   }
   const { resources, pinned } = collected

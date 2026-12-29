@@ -6,10 +6,14 @@ import { newId } from '@saas/shared'
 import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  CATALOG_REFRESH_MS,
   createPricingCache,
   type PricingCacheEntry,
 } from '../src/features/marketing/pricing-cache.server.ts'
-import { readPricingCatalog } from '../src/features/marketing/pricing-read.ts'
+import {
+  PRICING_READ_TIMEOUT_MS,
+  readPricingCatalog,
+} from '../src/features/marketing/pricing-read.ts'
 import { adminCache } from './admin-test-resources.ts'
 
 describe('公开套餐数据库读取', () => {
@@ -87,12 +91,12 @@ describe('公开套餐数据库读取', () => {
       expect(await amount()).toBe(1900)
       await Promise.all(tasks)
       await db.update(planPrice).set({ amount: 2900 }).where(eq(planPrice.id, priceId))
-      now += 300_000
+      now += CATALOG_REFRESH_MS
       expect(await amount()).toBe(1900)
       await Promise.all(tasks)
       expect(await amount()).toBe(2900)
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      now += 300_000
+      now += CATALOG_REFRESH_MS
       runtime.db = refusedDb
       expect(await amount()).toBe(2900)
       await Promise.all(tasks)
@@ -191,6 +195,49 @@ describe('公开套餐数据库读取', () => {
     } finally {
       await db.delete(plan).where(eq(plan.id, planId))
       await db.$client.end()
+      await single.$client.end()
+    }
+  })
+
+  it('等锁到截止时间：查询由数据库真正结束，不再占着连接，同一个连接接着可用', {
+    timeout: 4 * PRICING_READ_TIMEOUT_MS,
+  }, async () => {
+    const locker = createDb(env.HYPERDRIVE, { max: 1 })
+    // 只有一个连接：读取若没有真正结束，下一条查询就排不上
+    const single = createDb(env.HYPERDRIVE, { max: 1 })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      const [before] = await single.execute<{ pid: number }>(
+        sql`select pg_backend_pid()::int as pid`,
+      )
+      let locked!: () => void
+      const ready = new Promise<void>((resolve) => {
+        locked = resolve
+      })
+      const blocker = locker.transaction(async (tx) => {
+        await tx.execute(sql`lock table plan in access exclusive mode`)
+        locked()
+        await held
+      })
+      await ready
+      const started = performance.now()
+      await expect(readPricingCatalog(single)).rejects.toThrow()
+      expect(performance.now() - started).toBeLessThan(PRICING_READ_TIMEOUT_MS + 1000)
+      // 锁还没放开：连接已经空出来，会话还是原来那个，时限也没留在连接上
+      const [after] = await single.execute<{ pid: number; statement: string; lock: string }>(
+        sql`select pg_backend_pid()::int as pid, current_setting('statement_timeout') as statement,
+            current_setting('lock_timeout') as lock`,
+      )
+      expect(after).toEqual({ pid: before?.pid, statement: '0', lock: '0' })
+      release()
+      await blocker
+      expect((await readPricingCatalog(single)).plans).toBeInstanceOf(Array)
+    } finally {
+      release()
+      await locker.$client.end()
       await single.$client.end()
     }
   })

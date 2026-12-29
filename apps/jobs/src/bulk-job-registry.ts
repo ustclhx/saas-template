@@ -140,6 +140,17 @@ export const NON_CRON_BULK_JOBS: readonly (BulkJobDescriptor & { readonly trigge
     },
   },
   {
+    id: 'rate-limit-window',
+    trigger: 'Durable Object alarm（限流计数 Worker，每个「策略 + 键」一个实例）',
+    safety: {
+      kind: 'delete',
+      cap: 1,
+      capUnit: '个键的计数（每次 alarm）',
+      order: '各实例自己的 alarm，在窗口结束时触发',
+      timeGuard: '只清空已到期的窗口；窗口未结束时改到结束再清',
+    },
+  },
+  {
     id: 'node-queue-cleanup',
     trigger: '未调度（Node 运维入口占位）',
     safety: {

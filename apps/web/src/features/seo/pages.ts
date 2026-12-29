@@ -1,5 +1,6 @@
 import { templateConfig } from '../../server/template-config.ts'
 import { hubPageCount, listPosts, listTags, localizedEntries } from '../marketing/content.ts'
+import { publicPricing } from '../marketing/public-pricing.ts'
 import { contentParents } from './content-parents.ts'
 import type { SeoPage } from './metadata.ts'
 import { localizedPath, staticPage } from './metadata.ts'
@@ -77,7 +78,7 @@ export function publicPages(
   const locales = config.i18n.enabled ? config.i18n.locales : [config.i18n.defaultLocale]
   return locales.flatMap((locale) => {
     const { defaultLocale, untranslated } = config.i18n
-    const pages = ['/', ...(config.billing.enabled ? ['/pricing'] : [])].map((path) =>
+    const pages = ['/', ...(publicPricing(config) ? ['/pricing'] : [])].map((path) =>
       staticPage(path, locale),
     )
     if (config.features.newsletter) pages.push(staticPage('/newsletter', locale))

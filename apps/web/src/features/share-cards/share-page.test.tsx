@@ -1,3 +1,4 @@
+import { AppError } from '@saas/shared'
 import { shareCardRevokedKey } from '@saas/storage'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -274,6 +275,43 @@ describe('share page loader and metadata', () => {
     expect(
       await withWebRuntime(runtime(d.deps), () => loadSharePage({ type: 'page-test', token })),
     ).toEqual({ status: 'rate-limited' })
+  })
+
+  it('answers 503 with the rendered error page when the rate limiter is unavailable', async () => {
+    const d = deps()
+    d.limit.mockRejectedValue(
+      new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 }),
+    )
+    current.request = new Request('https://app.example/s/page-test/unavailable')
+    const response = await withWebRuntime(runtime(d.deps), () =>
+      handleSharePageRequest({
+        request: current.request,
+        params: { type: 'page-test', token },
+        // 与框架一致：页面取数抛错时渲染错误界面，状态 500
+        next: async () => {
+          await expect(loadSharePage({ type: 'page-test', token })).rejects.toMatchObject({
+            code: 'SHARE_UNAVAILABLE',
+            status: 503,
+          })
+          return { response: new Response('<html>error page</html>', { status: 500 }) }
+        },
+      }),
+    )
+    if (!(response instanceof Response)) throw new Error('Expected a replaced response')
+    expect(response.status).toBe(503)
+    expect(await response.text()).toBe('<html>error page</html>')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('x-robots-tag')).toBe('noindex')
+    expect(d.limit).toHaveBeenCalledTimes(1)
+    // 站内跳转与自建分享页自行查找，同样抛出 503
+    current.request = new Request('https://app.example/_serverFn/share')
+    await withWebRuntime(runtime(d.deps), async () => {
+      await expect(loadSharePage({ type: 'page-test', token })).rejects.toMatchObject({
+        status: 503,
+      })
+      await expect(shareCardMeta('page-test', token)).rejects.toMatchObject({ status: 503 })
+    })
+    expect(resolve).not.toHaveBeenCalled()
   })
 
   it('shareCardMeta serves self-built pages and returns null for invalid shares', async () => {

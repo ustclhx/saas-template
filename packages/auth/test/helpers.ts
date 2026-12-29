@@ -120,13 +120,11 @@ export function testUsers(prefix: string, tld = 'example') {
 }
 
 let ipCounter = 0
-/** 每次调用返回一个新的客户端 IP，避免不同场景共用 RL_AUTH 的 IP 计数 */
+/** 每次调用返回一个新的客户端 IP，避免不同场景共用 IP 计数 */
 export const nextIp = () => `198.51.100.${(ipCounter++ % 250) + 1}`
 
 /**
- * 与时间无关的 RL_AUTH 替身：每个 key 最多放行 `limit` 次，此后一律拒绝，计数永不重置。
- * Miniflare 模拟的 Rate Limiting 绑定按墙钟对齐固定窗口（`floor(Date.now() / period)`），
- * 测试若跨过整分钟边界，计数会被清零、结果整体偏移；需要断言精确放行次数的测试改用本替身。
+ * 与时间无关的限流替身：每个 key 最多放行 `limit` 次，此后一律拒绝，计数永不重置，用例跑得再慢也不受窗口到期影响。
  */
 export function countingRateLimiter(limit = 5) {
   const counts = new Map<string, number>()
@@ -173,7 +171,7 @@ export function recordingDb({
 }
 
 /**
- * 创建一个 auth 实例与发请求的辅助函数。默认带 KV（CACHE）与 RL_AUTH 绑定、Turnstile 测试令牌，
+ * 创建一个 auth 实例与发请求的辅助函数。默认带 KV（CACHE）、限流计数（每个 key 每 60 秒 5 次）、Turnstile 测试令牌，
  * 以及本次 setup 独有的客户端 IP。
  */
 export function setup(options: SetupOptions = {}) {
@@ -181,7 +179,11 @@ export function setup(options: SetupOptions = {}) {
   const db = options.db ?? createDb(env.HYPERDRIVE)
   const cache = 'cache' in options ? options.cache : createCloudflareKv(env.CACHE)
   const rateLimiter =
-    'rateLimiter' in options ? options.rateLimiter : createCloudflareRateLimiter(env)
+    'rateLimiter' in options
+      ? options.rateLimiter
+      : createCloudflareRateLimiter(env.RATE_LIMITER, {
+          policies: { auth: { limit: 5, periodSeconds: 60 } },
+        })
   const makeAuth = (clientIp: string | null) =>
     createAuth({ ...testEnv, ...options.env }, db, {
       cache,

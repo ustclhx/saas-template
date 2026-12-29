@@ -12,7 +12,7 @@
                         │    ├─ HYPERDRIVE / HYPERDRIVE_CACHED ──┐             │
                         │    ├─ R2 (FILES)                       │             │
                         │    ├─ KV (CACHE: 会话二级存储/配置)      │             │
-                        │    ├─ Rate Limiting 绑定               │             │
+                        │    ├─ RATE_LIMITER → 计数 Worker 的 DO  │             │
                         │    ├─ Queue producer (EMAIL, EVENTS)   │             │
                         │    └─ Workflow 绑定 (AI_MEDIA → jobs)  │             │
                         │                                        │             │
@@ -67,11 +67,11 @@
 
 | 服务 | 绑定名（建议） | 用途 |
 |---|---|---|
-| Workers | `MAIN`（前置到主 Worker 的服务绑定） | 前置 Worker 与主 Worker（同在 `apps/web`）、`apps/jobs` |
+| Workers | `MAIN`（前置到主 Worker 的服务绑定） | 前置 Worker、主 Worker 与计数 Worker（同在 `apps/web`）、`apps/jobs` |
 | Hyperdrive | `HYPERDRIVE`（关缓存）、`HYPERDRIVE_CACHED`（开缓存） | 连接自建 Postgres |
 | R2 | `FILES` | 用户上传、AI 产出、（另一个桶）数据库备份 |
 | KV | `CACHE` | Better Auth 会话二级存储、系统配置缓存、功能开关 |
-| Rate Limiting | `RL_AUTH`、`RL_AI` | 登录、AI 接口限流（按数据中心计数，只用于防刷，不用于配额） |
+| Durable Objects | `RATE_LIMITER`（类在计数 Worker）、`AGENT_CONVERSATION`（agents 插件） | 登录、AI、公开 API 等接口的限流：每个「策略 + 键」一个实例，精确计数，只用于防刷，不用于配额（见 [04](04-auth-and-tenancy.md) §2）；agent 对话 |
 | Queues | `EMAIL_QUEUE`、`EVENTS_QUEUE` | 异步发邮件、内部事件（通知、审计、Webhook 后续动作） |
 | Workflows | `AI_MEDIA_WORKFLOW` | 图片/视频生成的多步骤持久任务 |
 | Cron Triggers | — | 积分过期、年付按月发放积分、hold 超时回收、订阅与积分对账、未确认上传/软删数据清理、卡住任务回收 |
@@ -85,7 +85,7 @@
 | 约束 | 影响与对策 |
 |---|---|
 | 需要 **Workers Paid 套餐** | 免费套餐 10ms CPU 无法承受密码哈希（scrypt）等操作；Paid 默认 30s CPU/请求（可调高） |
-| 打包体积上限（未压缩 64 MiB）与启动耗时上限（顶层代码 1 秒），见 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)（2026-12-18 核对） | 控制依赖；重型逻辑放 `apps/jobs`；选库前确认 edge 兼容；合并前由 `pnpm check:worker-budget` 按 `scripts/worker-budget.json` 检查主 Worker、前置与 jobs 三个 Worker 的 gzip 体积与本机启动耗时（[CI 规范](ci.md) §3） |
+| 打包体积上限（未压缩 64 MiB）与启动耗时上限（顶层代码 1 秒），见 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)（2026-12-18 核对） | 控制依赖；重型逻辑放 `apps/jobs`；选库前确认 edge 兼容；合并前由 `pnpm check:worker-budget` 按 `scripts/worker-budget.json` 检查主 Worker、前置、计数与 jobs 四个 Worker 的 gzip 体积与本机启动耗时（[CI 规范](ci.md) §3） |
 | 无原生 Node 模块 | 不用 sharp / bcrypt(native) / canvas；图片处理用 Cloudflare Images 或服务商 |
 | 需开启 `nodejs_compat` | postgres.js、Better Auth 依赖部分 Node API |
 | **DB 客户端不能跨请求复用** | 每个请求创建 Drizzle 实例（Hyperdrive 负责真正的连接池） |

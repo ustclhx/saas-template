@@ -20,3 +20,20 @@
 #### Scenario: 同步已有闸门的项目
 - **WHEN** 已改动旧闸门文件的衍生项目同步到该版本
 - **THEN** 同步结果把旧闸门列为须人工迁移的冲突，不静默丢弃项目规则
+
+### Requirement: 生成限流计数 Worker 配置
+生成器 SHALL 为项目写出限流计数 Worker 的配置，名称由项目的 web Worker 名推出，各环境互不相同，主 Worker 同一环境的计数绑定 MUST 指向它。生成的配置 MUST NOT 含需要人工分配或核对的限流编号。
+
+#### Scenario: 同账号两个项目
+- **WHEN** 以名称 `acme` 与 `globex` 分别生成项目
+- **THEN** 两个项目的计数 Worker 名称不同，计数互不影响，`acme` 正式环境的主 Worker 绑定 `acme-web-limiter-production`
+
+#### Scenario: 已有项目同步到该版本
+- **WHEN** 使用模板默认限流绑定的项目同步到该版本
+- **THEN** 旧的限流绑定被移除，新增计数 Worker 配置且主 Worker 的绑定指向它，主 Worker 写明的账号一并带过去
+
+## REMOVED Requirements
+
+### Requirement: 限流命名空间按项目分配
+**Reason**: 平台原生限流绑定按运行实例各自计数，主 Worker 放到数据库旁边后拦不住，改为独立计数 Worker，不再有需要分配的命名空间编号。
+**Migration**: 同步后删除 `ratelimits`；计数 Worker 随发布自动创建，不需要登记或核对号段。

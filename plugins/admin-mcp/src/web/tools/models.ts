@@ -5,7 +5,7 @@ import {
   PricingError,
 } from '@saas/ai'
 import { aiModel } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import type { AdminActionScope } from '@web/features/admin/action.ts'
 import {
   ConfirmationFailedError,
@@ -111,7 +111,7 @@ async function applyModelUpdate(
     }
     // 备用链错误只含模型 key 与参数名，保留原因便于调用方修正（与后台表单一致）。
     if (error instanceof AppError && error.code === MODEL_FALLBACK_INVALID) throw error
-    if (error instanceof AppError && error.expose && error.status < 500) {
+    if (isPublicAppError(error) && error.status < 500) {
       throw new AppError(error.code, 'Model update failed', { status: error.status })
     }
     throw error

@@ -180,6 +180,27 @@ describe('share card image route', () => {
     expect(t.objects.size).toBe(0)
   })
 
+  it('answers 503 without resolving or rendering when the rate limiter is unavailable', async () => {
+    const t = setup()
+    t.limit.mockRejectedValueOnce(
+      new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 }),
+    )
+    const response = await t.request(cardPath('Survey'))
+    expect(response.status).toBe(503)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(resolve).not.toHaveBeenCalled()
+    expect(t.render).not.toHaveBeenCalled()
+    expect(t.objects.size + t.edge.size).toBe(0)
+    // 项目解析自己抛 503 仍按解析失败处理，不当成限流不可用
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      resolve.mockRejectedValueOnce(new AppError('PROJECT_DOWN', 'down', { status: 503 }))
+      expect((await t.request(cardPath('Survey'))).status).toBe(500)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
   it('returns 404 after invalidation even with a cached and stored image', async () => {
     const t = setup()
     expect((await t.request(cardPath('Survey'))).status).toBe(200)

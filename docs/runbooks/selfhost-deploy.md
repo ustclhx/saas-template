@@ -117,6 +117,14 @@ SHA均失败。日志仅输出event、target/web/jobs允许的完整SHA，不输
 默认等待360秒覆盖首次五分钟heartbeat，不回填数据库伪造心跳。
 `--health-timeout <seconds>`可设置1–900，短窗口只用于已有心跳/隔离故障测试。
 连接失败会继续有界轮询，失败非零退出并提示上一成功SHA回滚命令与兼容条件。
+
+记录成功并释放部署锁之后，再按 `/api/health` 列出的地址取各语言定价页，核对不执行脚本也看得到价格（有限次重试）。
+判断规则随 bundle 带上（`pricing-html.mjs`），由 web 容器里的 Node 执行。开始和结束各核对一次线上就是目标提交，
+中途被另一次发布换掉时失败，要重新发布目标提交。
+退出码 3 只表示这一项没通过：网站已经发布、不会自动退回，状态已记为成功。先查 `/api/health` 的数据库状态
+和 web 日志的 `pricing.database_unavailable`、`pricing.cache_unavailable`，修好后在仓库里运行
+`node scripts/deploy/check-pricing-html.mjs <站点地址> <目标提交>` 单独重跑。只公开预告价格的站，内容写在代码里，改好后要重新发布。关闭计费且没开预告价格、还没有带价格的公开套餐，
+或退回到没有这项检查的旧 bundle 时，会写明是跳过。
 app健康不能代表backup成功；backup另查真实base/dump/WAL链状态。
 
 ## 回滚与失败恢复

@@ -7,6 +7,8 @@ declare namespace Cloudflare {
     HYPERDRIVE_MIGRATOR: Hyperdrive
     CACHE: KVNamespace
     CACHE_EMPTY: KVNamespace
-    RL_AUTH: RateLimit
+    RATE_LIMITER: DurableObjectNamespace<
+      import('@saas/platform/cloudflare/rate-limit-counter').RateLimitCounter
+    >
   }
 }

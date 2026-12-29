@@ -24,6 +24,7 @@
   "pricing_page_per_month": "/ month",
   "pricing_page_per_year": "/ year",
   "pricing_page_note_monthly": "Billed monthly, cancel anytime",
+  "pricing_page_note_monthly_or_yearly": "Billed monthly, or {price} per year",
   "pricing_page_note_yearly": "Billed yearly, {price} per month",
   "pricing_page_note_free": "No payment method required",
   "pricing_page_price_unavailable": "—",
@@ -87,5 +88,10 @@
   ],
   "pricing_page_feature_models": "Models: {value}",
   "pricing_page_feature_api": "Public API access",
-  "pricing_page_feature_priority": "Priority queue"
+  "pricing_page_feature_priority": "Priority queue",
+  "pricing_preview_title": "Planned pricing",
+  "pricing_preview_subtitle": "What each plan will cost and include.",
+  "pricing_preview_notice_title": "Not open for purchase yet",
+  "pricing_preview_notice_desc": "These are the prices we plan to charge. They may change before purchases open.",
+  "pricing_preview_note_once": "One-time payment"
 }

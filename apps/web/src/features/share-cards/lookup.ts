@@ -1,5 +1,6 @@
 import type { Database } from '@saas/db'
 import type { KeyValueStore, RateLimiter } from '@saas/platform'
+import { AppError } from '@saas/shared'
 import { shareCardRevokedKey } from '@saas/storage'
 import { isShareCardExpired, shareCardExpiresAt } from './expiry.ts'
 import { getShareCard } from './registry.ts'
@@ -22,7 +23,8 @@ export type ShareLookup =
       readonly resolution: ShareResolution<unknown>
       readonly expiresAt: Date | null
     }
-  | { readonly status: 'not-found' | 'expired' | 'rate-limited' }
+  /** `unavailable`：限流计数不可用，没有调用 resolve；各入口据此返回 503，与 resolve 自己抛错（500）分开。 */
+  | { readonly status: 'not-found' | 'expired' | 'rate-limited' | 'unavailable' }
 
 /** 令牌长度上限：KV 键不超过 512 字节，项目自定义的令牌格式也不得越过它。 */
 export const MAX_SHARE_TOKEN_LENGTH = 256
@@ -71,10 +73,13 @@ export async function resolveShare(
   checked: Extract<SharePrecheck, { status: 'ok' }>,
 ): Promise<ShareLookup> {
   const { card, token } = checked
-  const limited = await deps.rateLimiter.limit(
-    'shareCard',
-    `share:ip:${deps.clientIp ?? 'unknown'}`,
-  )
+  let limited: Awaited<ReturnType<RateLimiter['limit']>>
+  try {
+    limited = await deps.rateLimiter.limit('shareCard', `share:ip:${deps.clientIp ?? 'unknown'}`)
+  } catch (error) {
+    if (error instanceof AppError && error.status === 503) return { status: 'unavailable' }
+    throw error
+  }
   if (!limited.success) return { status: 'rate-limited' }
   const resolution = await card.resolve(token, { db: deps.db })
   if (!resolution) return { status: 'not-found' }

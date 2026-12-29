@@ -8,7 +8,7 @@ import {
   resumeSubscription,
 } from '@saas/billing'
 import type { Database } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { createServerFn } from '@tanstack/react-start'
 import { setResponseStatus } from '@tanstack/react-start/server'
@@ -72,7 +72,7 @@ async function safe<T>(readOnly: boolean, action: () => Promise<T>) {
       log.error('billing.action_failed', { error })
     return {
       ok: false as const,
-      error: error instanceof AppError ? error.code : 'BILLING_UNAVAILABLE',
+      error: isPublicAppError(error) ? error.code : 'BILLING_UNAVAILABLE',
     }
   }
 }

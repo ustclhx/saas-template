@@ -95,7 +95,7 @@ CLI 参数，键排序、列表去重保序，不包含输出目录）和 `migra
 用已生成副本再次生成时，会重新记录当前源状态，不继承旧记录。
 同一源与参数的生成文件列表、内容和权限保持一致；普通文件为 0644、可执行文件和目录为 0755。
 Hyperdrive / KV 的部署 ID 使用可识别的占位值，AI Gateway / R2 账号标识保持为空，由部署资源解析补齐。
-生成器根据项目名分配限流号段，在 web 与 jobs 的顶层与各环境配置中为每个限流绑定分配不同的 ID。
+限流的计数 Worker（`apps/web/wrangler.limiter.jsonc`）随项目改名，与主 Worker 的绑定保持一致；随发布自动创建，不用填 ID。
 Queue 名会同步到 jobs 消费者与测试。
 FILES 桶按项目改名，R2_FILES_BUCKET 与绑定保持一致；文本模式也保留文件清理 Cron 所需的 FILES 桶。
 清单按 AI、支付、OAuth 与 Turnstile 开关列出资源与密钥，并按启用的插件列出所需绑定与密钥。
@@ -183,7 +183,7 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 
 ## Cloudflare 部署
 
-新项目线上只有正式环境。顺序是：本地演示验收通过（[上线卡点](runbooks/launch-gate.md) §0）→ 首次创建正式资源 →
+新项目线上只有正式环境。顺序是：三份独立 Demo 方案合并定稿 → 交项目协调者排期，按定稿开发本地 Demo → 本地演示验收通过（都见[上线卡点](runbooks/launch-gate.md) §0）→ 首次创建正式资源 →
 在 `RELEASE_PHASE=testing` 下首次正式发布 → 按「正式环境首次上线核对」逐条核对 → 改为 `live`。
 
 1. 在项目根目录先运行只读计划。将目标账号的 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 提供给当前进程。
@@ -233,10 +233,6 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 创建缺失资源），正式发布与模板发版都要求同一提交预发成功。预发的建库与 Hyperdrive 见 [staging-neon](runbooks/staging-neon.md)。
 
 <!-- template-only:end -->
-限流 ID 使用 `10000–999999` 中以项目名哈希选出的连续 100 个整数。
-同一 Cloudflare 账号内的项目仍可能选中同一号段。部署前可按 `PROJECT_SETUP.md` 登记并核对各项目的号段。
-[Cloudflare Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)（2026-11-26 核对）
-
 上线前按 [成本基线](runbooks/production-neon.md#4-项目设置与预算) 配置：Neon 0.25–1 CU、production reduced Cron、扫描路径 WAF 规则，且不做高频健康轮询。
 
 <!-- template-only:start -->
@@ -256,7 +252,17 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 
 自动接入不可用时，按清单在 GSC 验证网域、在 Bing 从 GSC 导入或手工验证，再核对两边都收到了本站的 `/sitemap.xml`。Plausible 和 pvuv 也有后台操作指引。 [增长接入手册](runbooks/growth-provision.md) · [Google 网域验证](https://support.google.com/webmasters/answer/9008080?hl=en) · [Bing 添加与验证](https://www.bing.com/webmasters/help/add-and-verify-site-12184f8b)（2026-12-02 核对）
 
-新站放开收录或对外发布前，按[新站上线卡点](runbooks/launch-gate.md)逐条核对（先做本地 Demo、验收通过后再上生产）。
+新站放开收录或对外发布前，按[新站上线卡点](runbooks/launch-gate.md)逐条核对（先由三个模型各出一份 Demo 方案并经主人定稿，交项目协调者排期后再按定稿做本地 Demo，验收通过后才上生产）。
+
+### 更新日志页
+
+长期变现站与后续新首站必须有公开的 `/changelog`，让访客和 AI 看到产品一直在更新。模板不默认带这一页，用现有内容和 `new-static-page` 技能加：
+
+1. 在 `apps/web/content-collections.ts` 照 `legal` 的写法加一个 `changelog` 集合，每种语言一份 `apps/web/content/changelog/<语言>/index.mdx`，写明标题、描述和 `updatedAt`；按日期倒序，一次更新一小节。
+2. 按 `new-static-page` 技能加 `/changelog` 页面：在 `apps/web/src/features/seo/pages.project.ts` 登记（`titleMain`、`parent: '/'`、`lastmod` 取 `updatedAt`），它就会进站点地图和 `llms.txt`；把 `/changelog` 加进 `apps/web/src/features/marketing/prerender.ts` 的预渲染范围，页脚放一个链接。
+3. 只写真实发生过、用户感觉得到的更新，写清日期和变化；没有更新就不写，不补编历史。
+
+同时在 `template.config.ts` 的 `app.sameAs` 填官方社媒、GitHub 等主页的完整网址，见[上线卡点 §1](runbooks/launch-gate.md#1-爬虫与搜索全链路)。
 
 ## 采纳模板更新
 

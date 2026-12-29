@@ -11,21 +11,15 @@ import { dirname, join } from 'node:path'
 
 /**
  * 最小的 apps/web/wrangler.jsonc：只含目标推导、pvuv 写配置与 check-wrangler-envs 读取的部分。
- * 在模板里自身通过该检查（限流绑定是它的必需项）；衍生项目可能给检查器加生产规则，测试只比较写入前后。
+ * 在模板里自身通过该检查；衍生项目可能给检查器加生产规则，测试只比较写入前后。
  */
 export const FIXTURE_WRANGLER = `{
   // 增长命令单测夹具，不是部署配置
-  "ratelimits": [
-    { "name": "RL_SHARE_CARD", "namespace_id": "9001", "simple": { "limit": 30, "period": 60 } }
-  ],
   "vars": {
     "APP_URL": "http://localhost:3000"
   },
   "env": {
     "staging": {
-      "ratelimits": [
-        { "name": "RL_SHARE_CARD", "namespace_id": "9002", "simple": { "limit": 30, "period": 60 } }
-      ],
       "vars": {
         "PLAUSIBLE_DOMAIN": "fixture-staging",
         // staging 与 production 不得共用 pvuv site id
@@ -35,9 +29,6 @@ export const FIXTURE_WRANGLER = `{
       }
     },
     "production": {
-      "ratelimits": [
-        { "name": "RL_SHARE_CARD", "namespace_id": "9003", "simple": { "limit": 30, "period": 60 } }
-      ],
       "vars": {
         "PLAUSIBLE_DOMAIN": "",
         "PLAUSIBLE_HOST": "",
