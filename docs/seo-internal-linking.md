@@ -88,6 +88,7 @@ parent 成环时构建失败并给出页面地址；主词重复只警告。
 | 失败 | `orphan` | 可索引页没有站内入链（站点地图不计） |
 | 失败 | `dead-link` | 站内链接目标返回 4xx/5xx，或可索引页自身不可访问 |
 | 失败 | `link-to-noindex` | 正文或区块链接到不可索引页（`nav`、`action` 除外） |
+| 失败 | `private-indexable` | 站点地图里有以私有路径开头的地址（`features/seo/private-paths.ts`），`robots.txt` 会禁止抓取；构建时也会报错 |
 | 失败 | `banned-anchor` | 锚文本是禁用词（默认「点击这里」「了解更多」「查看详情」「here」「click here」「read more」「learn more」，忽略大小写与首尾箭头） |
 | 失败 | `image-link-alt` | 只含图片的链接缺少非空 `alt` |
 | 失败 | `sister-nofollow`、`sister-in-nav`、`sister-mirror` | 姊妹站链接缺 `rel="nofollow"`、出现在导航层、指向相同路径的镜像页 |

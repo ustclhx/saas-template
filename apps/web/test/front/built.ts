@@ -105,6 +105,43 @@ describe('静态内容', () => {
     expect([page.status, page.headers.get('location')]).toEqual([307, '/?a=1'])
   })
 
+  it('登录页的别名与大小写不同的语言前缀：首跳就带 noindex，公开页的跳转不带', async () => {
+    const { enabled, locales, defaultLocale } = templateConfig.i18n
+    const other = enabled ? locales.find((locale) => locale !== defaultLocale) : undefined
+    const upper = other?.toUpperCase()
+    const first = async (path: string, method: string) => {
+      const response = await visit(path, { method })
+      await response.body?.cancel()
+      const { status, headers } = response
+      return [status, headers.get('location'), headers.get('x-robots-tag')]
+    }
+    for (const method of ['GET', 'HEAD']) {
+      const noindex = 'noindex, nofollow'
+      if (authPages.includes('/login'))
+        expect(await first('/login.html', method)).toEqual([307, '/login', noindex])
+      expect(await first('/index.html', method)).toEqual([307, '/', null])
+      if (!other || !upper) continue
+      const prefix = `/${other.toLowerCase()}`
+      if (authPages.includes(`${prefix}/login`))
+        expect(await first(`${prefix}/login.html`, method)).toEqual([
+          307,
+          `${prefix}/login`,
+          noindex,
+        ])
+      expect(await first(`/${upper}/login`, method)).toEqual([301, `${prefix}/login`, noindex])
+      expect(await first(`/${defaultLocale.toUpperCase()}/login`, method)).toEqual([
+        301,
+        '/login',
+        noindex,
+      ])
+      expect(await first(`/${upper}/legal/terms`, method)).toEqual([
+        301,
+        `${prefix}/legal/terms`,
+        null,
+      ])
+    }
+  })
+
   it('只有主 Worker 有的文件照常返回', async () => {
     const response = await visit(context.mainOnly)
     expect(response.status).toBe(200)

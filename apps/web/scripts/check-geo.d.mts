@@ -15,6 +15,7 @@ export function robotsProblems(
   paths: {
     readonly publicPaths: readonly string[]
     readonly privatePaths: readonly string[]
+    /** 分享页与分享卡片的目录，之下的地址都要能抓 */
     readonly sharePaths?: readonly string[]
   },
 ): string[]

@@ -1,3 +1,4 @@
+import { decodePath } from '../../server/static-files.ts'
 import { APP_AREA_PREFIXES } from '../i18n/app-area.ts'
 import { localePrefix } from '../i18n/locale-url.ts'
 import { PROJECT_PRIVATE_PATHS } from './private-paths.project.ts'
@@ -35,6 +36,30 @@ export function pathPrefixes({ enabled, locales }: I18n): string[] {
 /** 各语言前缀下的全部私有路径 */
 export function localizedPrivatePaths(i18n: I18n): string[] {
   return pathPrefixes(i18n).flatMap((prefix) => PRIVATE_PATHS.map((path) => `${prefix}${path}`))
+}
+
+/**
+ * 收到的地址最终会不会落到私有路径，三个入口（前置、主程序、自托管）的 X-Robots-Tag 都用它，跳转的首跳与目标结论一致。
+ * 比较前按实际的跳转与路由规则规范化：解码、合并斜杠、去掉静态层会跳走的 `.html`、`/index` 与结尾斜杠
+ * （server/cloudflare/assets.ts），大小写不计（语言前缀会 301 到小写，路由匹配也不分大小写）。
+ */
+export function isPrivateRoute(pathname: string, privatePaths: readonly string[]): boolean {
+  const address = decodePath(pathname)
+    .toLowerCase()
+    .replace(/\/$|(?:\/index)?(?:\.html)?$/, '')
+  return isUnderPath(address, privatePaths)
+}
+
+/**
+ * 可索引页的地址与哪条私有路径冲突：等于它、在它下面，或只是开头相同（robots.txt 的 Disallow 按开头匹配，会一起禁掉）。
+ * 冲突的页面会一边被站点地图推荐、一边被禁抓，构建与链接图检查据此报错。
+ */
+export function privatePathConflict(
+  address: string,
+  privatePaths: readonly string[],
+): string | undefined {
+  const path = decodePath(address).toLowerCase()
+  return privatePaths.find((own) => path.startsWith(own))
 }
 
 export function isUnderPath(pathname: string, paths: readonly string[]): boolean {

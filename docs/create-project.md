@@ -183,7 +183,7 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 
 ## Cloudflare 部署
 
-新项目线上只有正式环境。顺序是：三份独立 Demo 方案合并定稿 → 本地演示验收通过（都见[上线卡点](runbooks/launch-gate.md) §0）→ 首次创建正式资源 →
+新项目线上只有正式环境。顺序是：三份独立 Demo 方案合并定稿 → 交项目协调者排期，按定稿开发本地 Demo → 本地演示验收通过（都见[上线卡点](runbooks/launch-gate.md) §0）→ 首次创建正式资源 →
 在 `RELEASE_PHASE=testing` 下首次正式发布 → 按「正式环境首次上线核对」逐条核对 → 改为 `live`。
 
 1. 在项目根目录先运行只读计划。将目标账号的 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 提供给当前进程。
@@ -252,7 +252,7 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 
 自动接入不可用时，按清单在 GSC 验证网域、在 Bing 从 GSC 导入或手工验证，再核对两边都收到了本站的 `/sitemap.xml`。Plausible 和 pvuv 也有后台操作指引。 [增长接入手册](runbooks/growth-provision.md) · [Google 网域验证](https://support.google.com/webmasters/answer/9008080?hl=en) · [Bing 添加与验证](https://www.bing.com/webmasters/help/add-and-verify-site-12184f8b)（2026-12-02 核对）
 
-新站放开收录或对外发布前，按[新站上线卡点](runbooks/launch-gate.md)逐条核对（先由三个模型各出一份 Demo 方案并经主人定稿，再做本地 Demo，验收通过后才上生产）。
+新站放开收录或对外发布前，按[新站上线卡点](runbooks/launch-gate.md)逐条核对（先由三个模型各出一份 Demo 方案并经主人定稿，交项目协调者排期后再按定稿做本地 Demo，验收通过后才上生产）。
 
 ### 更新日志页
 

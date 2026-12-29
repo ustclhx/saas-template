@@ -3,7 +3,7 @@
 // 不维护动态路径清单：查不到静态文件的都转发。保持轻量，不从 @saas/config 等包的根入口导入。
 import { createCloudflareRequestMetadata } from '@saas/platform/cloudflare/request-metadata'
 import { withLogContext } from '@saas/shared/log'
-import { isUnderPath } from '../features/seo/private-paths.ts'
+import { isPrivateRoute } from '../features/seo/private-paths.ts'
 import {
   type FrontSecurity,
   withSecurityHeaders,
@@ -76,7 +76,7 @@ async function respond(
   const security = {
     ...policy,
     https: protocol === 'https:',
-    noindex: isUnderPath(pathname, privatePaths),
+    noindex: isPrivateRoute(pathname, privatePaths),
   }
   let gated: ProjectGateResult
   try {

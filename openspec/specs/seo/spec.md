@@ -72,6 +72,10 @@
 - **WHEN** 读取 `/llms.txt`
 - **THEN** 不包含 `/app`、`/admin` 与 `/api`
 
+#### Scenario: 可索引页与私有路径冲突
+- **WHEN** 某个可索引页的地址等于某条私有路径、在它之下，或只是以它开头（`robots.txt` 的 Disallow 按开头匹配）
+- **THEN** 构建失败，报错写明是哪一页、哪一条私有路径，以及改页面名称或改登记
+
 ### Requirement: IndexNow 提交
 配置 IndexNow 密钥后，站点 SHALL 在根目录的 `/<密钥>.txt` 与 `/indexnow.txt` 公开该密钥，生产发布后 SHALL 以 `/<密钥>.txt` 为 keyLocation 提交这一版新增、lastmod 变化或首次带上 lastmod 的本站地址，只提交给一个 IndexNow 端点；提交失败 MUST NOT 使发布失败。同一部署的全部域名 SHALL 共用这一密钥。变化的地址超过每站上限时 SHALL 告警，写明超出的地址不会在后续发布自动补交以及手动补交的命令。未配置或文件名与密钥不完全相同时 MUST 返回 404；未配置时 MUST NOT 提交。密钥 MUST NOT 写入仓库，密钥文件路径 MUST NOT 出现在应用请求日志与错误上报中。
 

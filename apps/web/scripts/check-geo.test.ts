@@ -66,10 +66,17 @@ describe('robots.txt', () => {
       ['/zh/app/*/public$', '/zh/app//public'],
       ['/*settings-page', '/app/settings-page'],
       ['/%61pp/settings', '/app/settings'],
+      ['/app?mode=preview$', '/app?mode=preview'],
+      ['/zh/login?next=', '/zh/login?next='],
+      ['/*?mode=preview', '/app/?mode=preview'],
     ])
       expect(robotsProblems(`${full}Allow: ${rule}\n`, scope), rule).toContainEqual(
         expect.stringContaining(`Allow 规则对 CCBot 放开了私有路径：${path}`),
       )
+    // 只禁了不带参数的地址，等于没禁
+    expect(
+      robotsProblems(full.replace('Disallow: /app\n', 'Disallow: /app$\nDisallow: /app/\n'), scope),
+    ).toContainEqual(expect.stringMatching(/没有对 CCBot 禁止私有路径：\/app（/))
     // 只是开头相同的公开页、比禁抓规则短的 Allow 不算
     expect(robotsProblems(`${full}Allow: /apple-pay\nAllow: /\n`, scope)).toEqual([])
   })
@@ -82,10 +89,21 @@ describe('robots.txt', () => {
       ['/s/', '/s/x'],
       ['/zh/s/', '/zh/s/x'],
       ['/share-card', '/share-card/x'],
+      ['/share-card/example/', '/share-card/example/'],
+      ['/zh/s/example/', '/zh/s/example/'],
+      ['/zh/s/*/print$', '/zh/s//print'],
+      ['/s/example?from=', '/s/example?from='],
     ])
       expect(robotsProblems(`${full}Disallow: ${rule}\n`, scope)).toContainEqual(
         expect.stringContaining(`不让 CCBot 抓分享页：${path}（`),
       )
+    // 又被更长的 Allow 放开的、只是开头相同的不算
+    expect(
+      robotsProblems(
+        `${full}Disallow: /share-card\nAllow: /share-card/\nDisallow: /s$\nDisallow: /samples/\n`,
+        scope,
+      ),
+    ).toEqual([])
   })
 
   it('同一爬虫拆成几组时合并判断；编码写法与原字符等价', () => {
@@ -176,13 +194,20 @@ describe('页面源码', () => {
       expect.stringContaining('Offer'),
     ])
     const priced = (node: object) =>
-      pageProblems(html('<p>$19</p>', { '@type': 'Product', offers: node }), { pricing: true })
+      pageProblems(html('<p>$19</p>', { '@type': 'SoftwareApplication', offers: node }), {
+        pricing: true,
+      })
     for (const node of [
       { '@type': 'Offer', priceSpecification: {} },
       { '@type': 'Offer', price: '' },
       { '@type': 'Offer', price: null },
       { '@type': 'Offer', price: '$19' },
       { '@type': 'AggregateOffer', lowPrice: ' ' },
+      { '@type': 'Offer', price: [19] },
+      { '@type': 'Offer', price: { value: 19 } },
+      { '@type': 'Offer', price: true },
+      { '@type': 'Offer', price: -1 },
+      { '@type': 'Offer', price: '9'.repeat(400) },
     ])
       expect(priced(node), JSON.stringify(node)).toEqual([expect.stringContaining('Offer')])
     for (const node of [
@@ -194,8 +219,25 @@ describe('页面源码', () => {
       expect(priced(node), JSON.stringify(node)).toEqual([])
   })
 
+  it('报价写成 1e999 这类超出范围的数字不算金额', () => {
+    const source = html('<p>$19</p>', { '@type': 'Offer', price: 0 })
+    expect(pageProblems(source, { pricing: true })).toEqual([])
+    expect(pageProblems(source.replace('"price":0', '"price":1e999'), { pricing: true })).toEqual([
+      expect.stringContaining('Offer'),
+    ])
+  })
+
   it('JSON-LD 要有写明类型的内容，脚本类型大小写与参数不计', () => {
-    for (const data of [null, {}, [], '', { '@type': '' }, { name: 'x' }])
+    for (const data of [
+      null,
+      {},
+      [],
+      '',
+      { '@type': '' },
+      { '@type': 'https://schema.org/' },
+      { '@type': ['schema: '] },
+      { name: 'x' },
+    ])
       expect(pageProblems(html('', data)), JSON.stringify(data)).toEqual([
         expect.stringContaining('@type'),
       ])
@@ -292,6 +334,12 @@ describe('检查范围', () => {
     })
     expect(plan.facts).toEqual({ '/': ['a=b', 'c'] })
     expect(plan.pages).toEqual(['/', '/plans'])
+    // robots 的核对范围不因临时指定文字而缩小
+    const full = geoPlan({ baseUrl: origin, config, projectFacts })
+    expect(plan.privatePaths).toEqual(full.privatePaths)
+    expect(plan.privatePaths).toContain('/zh/login')
+    expect(plan.sharePaths).toEqual(full.sharePaths)
+    expect(plan.sharePaths).toEqual(['/share-card', '/s', '/en/s', '/zh/s'])
     for (const item of ['/', '/= ', 'x=y'])
       expect(() => geoPlan({ baseUrl: origin, required: [item], config, projectFacts })).toThrow()
   })

@@ -5,7 +5,7 @@ import { log } from '@saas/shared/log'
 import { useNitroApp as getNitroApp, useNitroHooks as getNitroHooks } from 'nitro/app'
 import type { ServerRequest } from 'srvx'
 import { serve } from 'srvx/node'
-import { isUnderPath, localizedPrivatePaths } from '../features/seo/private-paths.ts'
+import { isPrivateRoute, localizedPrivatePaths } from '../features/seo/private-paths.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from '../security-headers.ts'
 import { isStaticFile } from '../server/static-files.ts'
 import { templateConfig } from '../server/template-config.ts'
@@ -31,7 +31,7 @@ export async function fetch(request: ServerRequest): Promise<Response> {
   const { protocol, pathname } = new URL(request.url)
   const security = {
     https: protocol === 'https:',
-    noindex: isUnderPath(pathname, PRIVATE_ROUTES),
+    noindex: isPrivateRoute(pathname, PRIVATE_ROUTES),
     analyticsOrigin: (
       plausibleSite(templateConfig.features.analytics, process.env) ??
       plausibleSite(templateConfig.features.analytics, {

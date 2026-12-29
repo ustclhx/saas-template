@@ -9,16 +9,14 @@
 // 用法：pnpm --filter @saas/web check:geo <站点地址> [--pricing <路径>]… [--require '<路径>=<文字>']…
 //   默认按 template.config.ts 检查各语言的首页与定价页，外加 geo-facts.project.mjs 里登记的页面。
 //   --pricing：定价页不在 /pricing 时写明路径，可重复。
-//   --require：临时指定必含文字，可重复；用了它就不读 geo-facts.project.mjs，也不展开各语言，适合检查别的站点。
+//   --require：临时指定必含文字，可重复；用了它就不读 geo-facts.project.mjs，首页与定价页只查默认语言；robots.txt 仍核对全部语言的私有路径与分享页。
 import { parseArgs } from 'node:util'
 import { Window } from 'happy-dom'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import { localePath, requestLocaleRouting, siteOfHost } from '../src/features/i18n/locale-url.ts'
 import { NAMED_CRAWLERS } from '../src/features/seo/named-crawlers.ts'
 import {
-  isUnderPath,
   localizedPrivatePaths,
-  PRIVATE_PATHS,
   pathPrefixes,
   SHARE_CARD_PATH,
   SHARE_PAGE_PATH,
@@ -87,20 +85,24 @@ export function robotsAllows(rules, path) {
   return best?.allow ?? true
 }
 
-/** 会被 Allow 规则重新放开的私有地址：规则写的就是私有路径下的地址，或通配符能落到私有路径里 */
-function reopenedPaths(rules, privatePaths) {
+/**
+ * `roots` 之下被某条 Allow（`allow` 为 true）或 Disallow 单独改了结论的地址。由规则自己写的地址取样：
+ * 规则就写在某个 root 之下（含只带参数的 `/app?mode=`），或通配符能落进去；参数留在样本里一起比较。
+ */
+function overriddenPaths(rules, allow, roots) {
   const samples = rules
-    .filter(({ allow }) => allow)
+    .filter((rule) => rule.allow === allow)
     .flatMap(({ path }) => {
       const [head, ...rest] = encodePath(path.replace(/\$$/, '')).split('*')
-      if (isUnderPath(head, privatePaths)) return [head + rest.join('')]
-      return rest.length === 0
-        ? []
-        : privatePaths
-            .filter((path) => path.startsWith(head))
-            .map((path) => `${path}/${rest.join('').replace(/^\//, '')}`)
+      return roots.flatMap((root) => {
+        if (head.startsWith(`${root}/`) || head.startsWith(`${root}?`))
+          return [head + rest.join('')]
+        return rest.length > 0 && `${root}/`.startsWith(head)
+          ? [`${root}/${rest.join('').replace(/^\//, '')}`]
+          : []
+      })
     })
-  return [...new Set(samples)].filter((path) => robotsAllows(rules, path))
+  return [...new Set(samples)].filter((path) => robotsAllows(rules, path) === allow)
 }
 
 export function robotsProblems(text, { publicPaths, privatePaths, sharePaths = [] }) {
@@ -134,20 +136,30 @@ export function robotsProblems(text, { publicPaths, privatePaths, sharePaths = [
     const blocked = publicPaths.filter((path) => !robotsAllows(rules, path))
     if (blocked.length > 0)
       problems.push(`/robots.txt 不让 ${crawler} 抓公开页：${blocked.join('、')}`)
-    const shared = sharePaths.filter((path) => !robotsAllows(rules, path))
+    const closed = sharePaths.filter((root) => !robotsAllows(rules, `${root}/x`))
+    // 整段封掉的只报一次；没有整段封掉的，再看有没有 Disallow 单独封了其中一部分
+    const shared = [
+      ...closed.map((root) => `${root}/x`),
+      ...overriddenPaths(
+        rules,
+        false,
+        sharePaths.filter((root) => !closed.includes(root)),
+      ),
+    ]
     if (shared.length > 0)
       problems.push(
         `/robots.txt 不让 ${crawler} 抓分享页：${shared.join('、')}（社交平台要读它们，收不收录由页面的 noindex 决定）`,
       )
-    const open = privatePaths.filter(
-      (path) => robotsAllows(rules, path) || robotsAllows(rules, `${path}/x`),
+    const open = privatePaths.filter((path) =>
+      ['', '/x', '?x'].some((rest) => robotsAllows(rules, path + rest)),
     )
     if (open.length > 0)
       problems.push(
         `/robots.txt 没有对 ${crawler} 禁止私有路径：${open.join('、')}（有自己分组的爬虫不看 * 组，要在同一组里写 Disallow）`,
       )
-    const reopened = reopenedPaths(
+    const reopened = overriddenPaths(
       rules,
+      true,
       privatePaths.filter((path) => !open.includes(path)),
     )
     if (reopened.length > 0)
@@ -253,11 +265,20 @@ function someNode(value, test) {
 const typesOf = (node) =>
   [node['@type']]
     .flat()
-    .filter((type) => typeof type === 'string' && type.trim())
-    .map((type) => type.trim().replace(/^(?:https?:\/\/schema\.org\/|schema:)/, ''))
-/** schema.org 的金额写法：数字，或只含数字与小数点的文字 */
+    .filter((type) => typeof type === 'string')
+    .map((type) =>
+      type
+        .trim()
+        .replace(/^(?:https?:\/\/schema\.org\/|schema:)/, '')
+        .trim(),
+    )
+    .filter(Boolean)
+/** schema.org 的金额写法：非负数，或只含数字与小数点的文字；数组、对象与超出范围的数（1e999）都不算 */
 const isAmount = (value) =>
-  typeof value === 'number' ? value >= 0 : /^\s*\d+(?:\.\d+)?\s*$/.test(`${value ?? ''}`)
+  (typeof value === 'number' ||
+    (typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(value))) &&
+  Number.isFinite(Number(value)) &&
+  Number(value) >= 0
 
 /** 写明了金额的报价；聚合报价写的是 lowPrice */
 const isPricedOffer = (node) => {
@@ -427,13 +448,11 @@ export function geoPlan({ baseUrl, required = [], pricing = [], config, projectF
     pricingPaths,
     pages: [...new Set([...everyLocale('/'), ...pricingPaths, ...Object.keys(facts)])],
     // 与 crawlers.ts 的 robots() 同一份清单
-    privatePaths: adhoc ? PRIVATE_PATHS : localizedPrivatePaths(i18n),
-    sharePaths: adhoc
-      ? []
-      : [
-          `${SHARE_CARD_PATH}/x`,
-          ...pathPrefixes(i18n).map((prefix) => `${prefix}${SHARE_PAGE_PATH}/x`),
-        ],
+    privatePaths: localizedPrivatePaths(i18n),
+    sharePaths: [
+      SHARE_CARD_PATH,
+      ...pathPrefixes(i18n).map((prefix) => `${prefix}${SHARE_PAGE_PATH}`),
+    ],
   }
 }
 

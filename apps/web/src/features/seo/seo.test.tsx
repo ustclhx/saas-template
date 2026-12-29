@@ -14,7 +14,7 @@ import {
   sameSiteLocales,
 } from './metadata.ts'
 import { publicPages } from './pages.ts'
-import { PRIVATE_PATHS } from './private-paths.ts'
+import { PRIVATE_PATHS, privatePathConflict } from './private-paths.ts'
 import {
   articleData,
   faqData,
@@ -155,9 +155,8 @@ describe('公开页面 SEO（4.1–4.3）', () => {
 
   it('私有路径写法正确；Disallow 按开头匹配，没有把公开页一起禁掉', () => {
     for (const path of PRIVATE_PATHS) expect(path).toMatch(/^(?:\/[a-z0-9-]+)+$/)
-    // 不通过多半是 private-paths.project.ts 里的路径与某个公开页开头相同
-    const blocked = pages.filter(({ path }) => PRIVATE_PATHS.some((own) => path.startsWith(own)))
-    expect(blocked).toEqual([])
+    // 不通过多半是 private-paths.project.ts 里的路径与某个公开页开头相同；构建时 validateSeoPages 用同一个判断报错
+    expect(pages.filter(({ path }) => privatePathConflict(path, PRIVATE_PATHS))).toEqual([])
   })
 
   it('llms.txt 只列默认语言的公开页面，链接都指向本站', () => {

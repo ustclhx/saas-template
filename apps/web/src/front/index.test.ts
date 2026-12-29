@@ -25,7 +25,7 @@ const FILES: Record<string, string> = {
   '/blog/%E6%8C%87%E5%8D%97.html': '中文',
   '/assets/app.js': 'app()',
   '/register.html': 'register',
-  '/zh/register.html': '注册',
+  '/zh/register.html': 'register-zh',
 }
 
 const assets = vi.fn<(request: Request) => Promise<Response>>()
@@ -109,6 +109,17 @@ describe('静态页', () => {
     expect(await robots('/app/me')).toBe('noindex, nofollow')
     for (const path of ['/', '/about', '/register-tips'])
       expect(await robots(path), path).toBeNull()
+  })
+
+  it.each([
+    ['GET', '/register.html', '/register'],
+    ['HEAD', '/zh/register.html', '/zh/register'],
+    ['GET', '/register/', '/register'],
+    ['HEAD', '/%72egister', '/register'],
+  ])('%s %s 跳到私有页 %s 的 307 也带 noindex', async (method, from, to) => {
+    const response = await call(`https://a.example${from}`, { method })
+    expect([response.status, response.headers.get('location')]).toEqual([307, to])
+    expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow')
   })
 
   it('HEAD 与 304 照常返回，304 不附新的内容安全策略', async () => {
