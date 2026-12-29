@@ -448,6 +448,11 @@ for (const [file, initial, modifiedContent] of [
     "export const PROJECT_GEO_FACTS = { '/': ['x'] }\n",
   ],
   [
+    'apps/web/scripts/vite-plugins.project.ts',
+    'export const projectVitePlugins = () => []\n',
+    "export const projectVitePlugins = () => [{ name: 'project:data' }]\n",
+  ],
+  [
     'apps/web/src/features/seo/pages.project.ts',
     'export function projectPages() {\n  return []\n}\n',
     "export function projectPages() {\n  return [{ path: '/tarot' }]\n}\n",

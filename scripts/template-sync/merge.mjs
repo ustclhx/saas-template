@@ -24,6 +24,7 @@ export const projectOwnedPaths = new Set([
   'apps/web/src/features/theme/fonts.project.ts',
   'apps/web/scripts/critical-css.project.mjs',
   'apps/web/scripts/geo-facts.project.mjs',
+  'apps/web/scripts/vite-plugins.project.ts',
   'apps/web/src/features/seo/pages.project.ts',
   'apps/web/src/features/seo/private-paths.project.ts',
   'packages/db/src/settings.project.ts',
