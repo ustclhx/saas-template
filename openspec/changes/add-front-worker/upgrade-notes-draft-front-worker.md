@@ -189,6 +189,13 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 - 对你的影响：不填就没有任何变化。
 - 要你做什么：长期运营的站填上自己真实在用的主页，并加一个公开的 `/changelog` 页面，做法见 `docs/create-project.md`「更新日志页」。
 
+### 构建前生成步骤要挂在 Vite 配置上
+
+- 发生了什么：从 0.25.0 起，夜间的完整浏览器测试不再先运行 `pnpm build`，而是直接启动开发服务器；当时的升级说明漏写了这一点。靠 `package.json` 里 dev 或 build 的前置命令往 `public/` 生成文件的项目，夜间检查会因为文件不存在而报 404。
+- 现在：新增项目自有文件 `apps/web/scripts/vite-plugins.project.ts`，写在里面的插件在本地开发、浏览器测试、Cloudflare 构建和自托管构建里都会运行。默认空，以后同步不会覆盖。
+- 对你的影响：没有构建前生成步骤的项目不受影响。
+- 要你做什么：把构建前的生成步骤改成这个文件里的插件，在它的 `config` 钩子里生成，再删掉 `package.json` 里的前置命令；以前直接改 `vite.config.ts` 或 `vite-shared.ts` 加插件的，也可以移过来。生成步骤一次构建会执行多次，要能重复运行；脚本放在 `apps/web/scripts/` 里。生成的公开路径（如 `/data/*`）还没登记的，加进 `apps/web/src/server/static-files.ts` 的 `STATIC_FILES`。改完删掉已生成的文件，直接运行 `pnpm --filter @saas/web exec vite dev`，确认那些地址能打开。
+
 ## 数据库变更
 
 无
