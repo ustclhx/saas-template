@@ -1,4 +1,5 @@
 import { isTokenAddress } from '@saas/shared/route-path'
+import { CLARITY_BUNDLED, CLOUDFLARE_BUNDLED, POSTHOG_BUNDLED } from './bundled.ts'
 
 /**
  * 这份文档（一次整页加载）是否到过带令牌的地址（shared 的 isTokenAddress：分享页，以及重置密码、邀请、支付回跳等），
@@ -8,6 +9,8 @@ import { isTokenAddress } from '@saas/shared/route-path'
  * Clarity 与 PostHog 水合后照常在普通页启动，它们只看得到普通页地址和只有域名的来源，不含令牌。
  */
 export function sawTokenAddress(): boolean {
+  // 只有这三项会自己读取地址，都没带上时不用记
+  if (!POSTHOG_BUNDLED && !CLARITY_BUNDLED && !CLOUDFLARE_BUNDLED) return false
   const page = window as Window & { __sawTokenAddress?: boolean }
   if (page.__sawTokenAddress) return true
   page.__sawTokenAddress = isTokenAddress(window.location.pathname, window.location.search)

@@ -62,7 +62,8 @@ export default defineConfig(({ command, isPreview }) => {
         ...(deployConfigPath ? { configPath: deployConfigPath } : {}),
         // Workers AI 无本地模拟；开发与预览禁用远程绑定，避免启动时要求登录或真实推理。
         remoteBindings: false,
-        inspectorPort,
+        // 调试端口只给本地 dev：构建预渲染与 vite preview 用不上，固定端口被别的进程占用时页面会返回 500、构建失败
+        inspectorPort: command === 'serve' && !isPreview ? inspectorPort : false,
         // 限流计数在独立 Worker 里：开发、预览与预渲染时一起起，构建时写出 dist/limiter
         auxiliaryWorkers: [
           { configPath: './wrangler.limiter.jsonc', viteEnvironment: { name: 'limiter' } },

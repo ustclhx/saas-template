@@ -21,10 +21,12 @@ import {
   prerenderEntryPages,
   prerenderRules,
 } from '../src/features/marketing/prerender.ts'
+import { clientAnalytics } from './client-analytics.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
 import { clientTemplateConfig } from './client-template-config.ts'
 import { activeLocales, i18nMessages } from './i18n-project.ts'
 import { publicReadFunctionIds } from './public-read-function-ids.ts'
+import { projectVitePlugins } from './vite-plugins.project.ts'
 import { webAlias } from './web-alias.ts'
 
 const templateConfigFile = fileURLToPath(new URL('../../../template.config.ts', import.meta.url))
@@ -66,6 +68,7 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
     publicReadFunctionIds(),
     ...(target === 'node' ? [nodePluginRegistry()] : []),
     clientTemplateConfig(templateConfigFile, templateConfig),
+    clientAnalytics(templateConfig),
     clientPureSchemas(),
     tailwindcss(),
     i18nMessages({
@@ -89,5 +92,7 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
       },
     }),
     viteReact(),
+    // 项目自己的插件与构建前生成步骤（vite-plugins.project.ts）
+    ...projectVitePlugins(target),
   ]
 }

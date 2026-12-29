@@ -15,6 +15,7 @@ import {
 import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { isAppAreaPath } from '../i18n/app-area.ts'
+import { CLARITY_BUNDLED, POSTHOG_BUNDLED } from './bundled.ts'
 import { installClarityGate } from './clarity-gate.ts'
 import { mayCapture } from './client.ts'
 import { type MultiSiteConfig, PLAUSIBLE_CONFIG_ID } from './head.ts'
@@ -106,6 +107,7 @@ function loadPlausible(scriptUrl: string, domain: string) {
  * 这一步只影响主动开启 Clarity 的站点。站内进入公开页面里带令牌的地址时不刷新，由 clarity-gate.ts 就地停掉。
  */
 export function startClarity(pathname: string) {
+  if (!CLARITY_BUNDLED) return
   const id = templateConfig.analytics.clarityProjectId.trim()
   if (!id || !/^[a-z0-9]+$/i.test(id)) return
   const loaded = Boolean(document.getElementById(CLARITY_SCRIPT_ID))
@@ -151,7 +153,7 @@ export function trackEvent(event: ClientAnalyticsEvent, input: { plan?: string }
   // 页面浏览由 f.js 自行统计；其余事件只在公开页面、解析到 site 时转发（规则见 pvuv.ts）
   if (event !== 'page_view') sendPvuvEvent(event, { ...props })
   const target = window as AnalyticsWindow
-  if (templateConfig.features.analytics === 'posthog') {
+  if (POSTHOG_BUNDLED && templateConfig.features.analytics === 'posthog') {
     // 页面浏览由 startPostHog 负责，避免重复计数。SDK 自带当前地址，还会把它存进会话属性，带令牌时连调用都不能有。
     if (event !== 'page_view' && !sawTokenAddress()) target.posthog?.capture(event, { ...props })
     return
