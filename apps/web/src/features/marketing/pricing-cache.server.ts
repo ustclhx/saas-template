@@ -13,7 +13,12 @@ import { readPricingCatalog } from './pricing-read.ts'
 export const PRICING_CACHE_KEY = 'pricing:catalog:v1'
 const MEMORY_TTL_MS = 60_000
 const CACHE_TIMEOUT_MS = 500
-export const CATALOG_REFRESH_MS = 5 * 60_000
+/**
+ * 目录读库满这么久后，下一次访问才在后台重读。定价页由服务端渲染，爬虫每次访问都可能触发重读：
+ * 间隔要远大于数据库的缩容等待（平台默认 5 分钟），否则爬虫会让数据库一直醒着（production-neon §4）。
+ * 后台保存套餐会立即刷新，不受它影响；用脚本直接改库的，到后台保存一次即可，否则最多等这么久。
+ */
+export const CATALOG_REFRESH_MS = 60 * 60_000
 /**
  * 本实例还没有任何正式目录时，一次取目录最多等这么久（从开始取目录算起，含读共享缓存）：等到了，价格随 HTML 返回，
  * 不执行脚本的爬虫也看得到；等不到就给加载态，读库继续在后台完成并写缓存。手上有目录（哪怕较旧）时从不等。
@@ -166,8 +171,8 @@ export function createPricingCache(
    */
   async function waitForCatalog(requested: number) {
     const deadline = Math.min(requested, refreshStartedAt) + CATALOG_WAIT_MS
-    while (!local && refreshing && now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, WAIT_STEP_MS))
+    for (let left = deadline - now(); !local && refreshing && left > 0; left = deadline - now())
+      await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_STEP_MS, left)))
   }
 
   /**

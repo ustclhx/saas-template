@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """有界 readiness 门与发布后的定价页检查；响应原文与驱动异常永不进入发布日志。"""
 import datetime
-import html
 import json
 import re
 import subprocess
@@ -82,111 +81,74 @@ def wait_health(sha, web_probe, jobs_probe, timeout=360, interval=5, write=print
     return False
 
 
-# 以下与仓库的 scripts/deploy/check-pricing-html.mjs 是同一套判断（服务器上没有 Node）；改规则时两边一起改，
-# test_deploy.py 用同一份样例核对两边结论一致。
+# 定价页检查：访问与重试在这里，判断 HTML 的规则只有一份（scripts/deploy/pricing-html.mjs，随发布包带上），
+# 由调用方交给 web 容器里的 Node 执行。流程与 scripts/deploy/check-pricing-html.mjs 相同，改一处时两边一起改。
 
-def attribute(tag, name):
-    found = re.search(r'\s' + name + r'\s*=\s*["\']?([^"\'\s>]*)', tag, re.I)
-    return found and found.group(1)
+WRONG_VERSION = '线上已是别的版本，要重新发布目标提交'
 
 
-def tags(page, name):
-    return re.findall(r'<' + name + r'\b[^>]*>', page, re.I)
+def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fetch=curl, write=print):
+    """不执行脚本，各语言定价页都要看得到价格；返回问题清单，空清单表示通过或已写明跳过。
 
-
-def offer_prices(page):
-    prices = []
-
-    def collect(value):
-        if isinstance(value, dict):
-            if value.get('@type') == 'Offer':
-                prices.append(str(value.get('price')))
-            value = list(value.values())
-        if isinstance(value, list):
-            for item in value:
-                collect(item)
-
-    for body in re.findall(r'<script\b[^>]*application/ld\+json[^>]*>(.*?)</script\s*>', page, re.I | re.S):
-        try:
-            collect(json.loads(body))
-        except ValueError:
-            pass
-    return prices
-
-
-def amount_shown(text, price):
-    digits = re.sub(r"(?<=\d)[.,'’\s](?=\d)", '', text)
-    whole, _, cents = price.partition('.')
-    forms = [whole + cents] + ([whole] if not cents.strip('0') else [])
-    return re.search(r'(?<!\d)(?:' + '|'.join(map(re.escape, forms)) + r')(?!\d)', digits) is not None
-
-
-def inspect_pricing_html(page):
-    """返回 (结论, 说明)：ready 看得到全部价格；empty 还没有带价格的公开套餐；problem 看不到价格。"""
-    area = next((tag for tag in tags(page, 'section') if attribute(tag, 'data-pricing-state')), None)
-    if area and attribute(area, 'data-pricing-state') != 'ready':
-        return 'problem', '一直读不到正式目录，页面停在加载态'
-    if area and attribute(area, 'data-pricing-plans') == '0':
-        return 'empty', '正式目录里还没有带价格的公开套餐'
-    prices = offer_prices(page)
-    if not prices:
-        return 'problem', '有带价格的公开套餐，但结构化数据里没有报价'
-    text = re.sub(r'<(script|style|noscript|template)\b[^>]*>.*?</\1\s*>', ' ', page, flags=re.I | re.S)
-    text = html.unescape(re.sub(r'<[^>]*>', ' ', re.sub(r'<!--.*?-->', '', text, flags=re.S)))
-    missing = [price for price in prices if not amount_shown(text, price)]
-    return ('problem', '页面文字里看不到这些报价：' + '、'.join(missing)) if missing else ('ready', '')
-
-
-def pricing_pages(page):
-    """页面自己列出的各语言地址（同一站点的），不含 /pricing 本身。"""
-    links = tags(page, 'link')
-    canonical = next((attribute(tag, 'href') for tag in links if attribute(tag, 'rel') == 'canonical'), None)
-    origin = canonical and urllib.parse.urlsplit(canonical)[:2]
-    found = []
-    for tag in links:
-        if attribute(tag, 'rel') == 'alternate' and attribute(tag, 'hreflang'):
-            url = urllib.parse.urlsplit(attribute(tag, 'href') or '')
-            if url[:2] == origin and url.path != '/pricing' and url.path not in found:
-                found.append(url.path)
-    return found
-
-
-def check_pricing(base_url, env=None, attempts=10, interval=10, fetch=curl, write=print):
-    """不执行脚本，各语言定价页都要看得到价格；返回问题清单，空清单表示通过或已写明跳过。"""
+    开始和结束各读一次健康接口：线上不是目标提交时只返回 WRONG_VERSION。`inspect` 接收 HTML，
+    返回 {}（通过）、{'empty': True} 或 {'problem': 原因}。"""
     left = attempts
 
-    def settle(path):
+    def settle(visit):
         nonlocal left
         while True:
-            page = ''
             try:
-                result = fetch(base_url + path, 20, env, 4 * 1024 * 1024)
-                if result is None:
-                    outcome = 'problem', '打不开'
-                elif result[0] == 404:
-                    outcome = 'missing', '没有定价页（关闭了计费或营销页）'
-                elif result[0] != 200:
-                    outcome = 'problem', f'返回 {result[0]}'
-                else:
-                    page = result[1].decode('utf-8', 'replace')
-                    outcome = inspect_pricing_html(page)
-            except (OSError, ValueError, subprocess.SubprocessError):
-                outcome = 'problem', '打不开'
+                result = visit()
+            except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+                result = {'problem': '打不开'}
             left -= 1
-            if outcome[0] != 'problem' or left <= 0:
-                return page, outcome
+            if 'problem' not in result or left <= 0:
+                return result
             time.sleep(interval)
 
-    page, (state, reason) = settle('/pricing')
-    if state in ['missing', 'empty']:
+    def health():
+        response = fetch(base_url + '/api/health', 20, env, 65536)
+        if response is None:
+            return {'problem': '打不开'}
+        body = json.loads(response[1])
+        if body.get('version') != sha:
+            return {'wrong': True}
+        pages = body.get('pricing', {}).get('pages')
+        if not isinstance(pages, list) or not all(re.fullmatch(r'/[A-Za-z0-9/-]*', page) for page in pages):
+            return {'problem': '没有列出定价页地址'}
+        return {'pages': pages}
+
+    def page(path):
+        response = fetch(base_url + path, 20, env, 4 * 1024 * 1024)
+        if response is None:
+            return {'problem': '打不开'}
+        if response[0] != 200:
+            return {'problem': f'返回 {response[0]}'}
+        return inspect(response[1])
+
+    start = settle(health)
+    if 'wrong' in start:
+        return [WRONG_VERSION]
+    if 'problem' in start:
+        return ['/api/health：' + start['problem']]
+    results = {}
+    for path in start['pages']:
+        left = max(left, 1)
+        results[path] = settle(lambda path=path: page(path))
+    left = max(left, 3)
+    end = settle(health)
+    if 'wrong' in end:
+        return [WRONG_VERSION]
+    problems = [f"{path}：{result['problem']}" for path, result in results.items() if 'problem' in result]
+    if 'problem' in end:
+        problems.append('/api/health：' + end['problem'])
+    empty = [path for path, result in results.items() if result.get('empty')]
+    if not problems and len(empty) == len(results):
+        reason = '正式目录里还没有带价格的公开套餐' if results else '健康接口说明没有定价页（关闭了计费或营销页）'
         write(json.dumps({'event': 'selfhost.pricing.skipped', 'reason': reason}, ensure_ascii=False))
         return []
-    problems = [f'/pricing：{reason}'] if state == 'problem' else []
-    for path in pricing_pages(page):
-        left = max(left, 1)
-        _, (state, reason) = settle(path)
-        if state in ['problem', 'missing']:
-            problems.append(f"{path}：{'返回 404' if state == 'missing' else reason}")
+    if len(empty) < len(results):
+        problems += [f'{path}：目录是空的，别的语言有价格' for path in empty]
     if not problems:
         write(json.dumps({'event': 'selfhost.pricing.ready'}))
     return problems

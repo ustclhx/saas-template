@@ -83,7 +83,7 @@ describe('公开定价目录缓存', () => {
     expect(readCatalog).not.toHaveBeenCalled()
   })
 
-  it('满 5 分钟立即返回旧目录，并发请求只调度一次刷新；刷新读业务库（不经查询缓存）并带读取开始时间写回', async () => {
+  it('满 1 小时立即返回旧目录，并发请求只调度一次刷新；刷新读业务库（不经查询缓存）并带读取开始时间写回', async () => {
     let now = CATALOG_REFRESH_MS - 1
     const store = sharedStore({ catalog: catalogOf('A'), fetchedAt: 0 })
     let finish!: (value: PricingCatalog) => void
@@ -113,14 +113,15 @@ describe('公开定价目录缓存', () => {
     expect(nameOf(await cache.read(runtime, snapshot))).toBe('B')
   })
 
-  it('目录没变时成功核验也算刷新：写回新的读取时间，有访问时每 5 分钟才查一次库', async () => {
+  it('目录没变时成功核验也算刷新：写回新的读取时间，有访问时每小时才查一次库', async () => {
     let now = 0
     const store = sharedStore({ catalog: catalogOf('A'), fetchedAt: 0 })
     const readCatalog = vi.fn(async () => catalogOf('A'))
     const cache = createPricingCache(() => now, readCatalog)
     const { runtime, tasks } = runtimeOf(store.cache)
-    // 15 分钟里每分钟一次访问：只在第 5、10、15 分钟各查一次库
-    for (let minute = 1; minute <= 15; minute++) {
+    // 3 小时里每分钟一次访问（爬虫一直在来）：只在每个整点各查一次库
+    expect(CATALOG_REFRESH_MS).toBe(60 * 60_000)
+    for (let minute = 1; minute <= 180; minute++) {
       now = minute * 60_000
       await cache.read(runtime, snapshot)
       await Promise.all(tasks)
@@ -247,7 +248,7 @@ describe('公开定价目录缓存', () => {
     const e = createPricingCache(() => now, readCatalog)
     expect(nameOf(await e.read(fresh.runtime, snapshot))).toBe('v1')
     expect(readCatalog).not.toHaveBeenCalled()
-    // v1 条目读库满 5 分钟后，任一实例收到请求即刷新；读库与写入成功后共享副本被纠正
+    // v1 条目读库满 1 小时后，任一实例收到请求即刷新；读库与写入成功后共享副本被纠正
     now = CATALOG_REFRESH_MS
     await e.read(fresh.runtime, snapshot)
     expect(readCatalog).toHaveBeenCalledTimes(1)
@@ -319,7 +320,7 @@ describe('公开定价目录缓存', () => {
     const reader = createPricingCache(() => now)
     now += 60_000
     expect(nameOf(await reader.read(runtimeOf(store.cache).runtime, snapshot))).toBe('new-db')
-    // 没有保存时，旧库目录读库满 5 分钟后的后台刷新同样把新库目录写进共享缓存
+    // 没有保存时，旧库目录读库满 1 小时后的后台刷新同样把新库目录写进共享缓存
     now = CATALOG_REFRESH_MS
     const idle = sharedStore({ catalog: catalogOf('old-db'), fetchedAt: 0 })
     const background = createPricingCache(() => now, readCatalog)
@@ -510,6 +511,20 @@ describe('公开定价目录缓存', () => {
       expect(PRICING_READ_TIMEOUT_MS).toBeGreaterThan(CATALOG_WAIT_MS)
     })
 
+    it('等待按剩余时间入睡：截止不是轮询间隔的整数倍时也正好在截止时返回', async () => {
+      vi.useFakeTimers()
+      const store = sharedStore()
+      // 读共享缓存先用掉 10 毫秒，剩下的时间不能被 25 毫秒整除
+      store.get.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        return null
+      })
+      const cache = createPricingCache(Date.now, () => new Promise(() => {}))
+      const waiting = timed(cache.read(runtimeOf(store.cache).runtime, snapshot))
+      await vi.advanceTimersByTimeAsync(CATALOG_WAIT_MS)
+      expect(await waiting).toEqual({ catalog: snapshot, ms: CATALOG_WAIT_MS })
+    })
+
     it('数据库不可用：一失败就给快照态；之后 60 秒内直接返回，不等也不再读库', async () => {
       vi.useFakeTimers()
       vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -571,6 +586,8 @@ function fakeDb(rows: { plans?: unknown[]; prices?: unknown[] } | 'hang') {
     if (rows === 'hang') return new Promise(() => {})
     const results = [rows.plans ?? [], rows.prices ?? []]
     const tx = {
+      // 事务内的时限设置（set local）
+      execute: async () => [],
       select: () => ({ from: () => ({ where: () => ({ orderBy: async () => results.shift() }) }) }),
     }
     return run(tx)
@@ -592,7 +609,7 @@ describe('公开定价读取（readMarketingPricing）', () => {
       db: fakeDb('hang'),
       config: { PAYMENT_MODE: 'test' } as WebRuntime['config'],
     })
-    await vi.advanceTimersByTimeAsync(CATALOG_WAIT_MS + 50)
+    await vi.advanceTimersByTimeAsync(CATALOG_WAIT_MS)
     const result = await reading
     expect(result).toMatchObject({ plans: [], prices: [], snapshot: true })
     expect(tasks).toHaveLength(1)

@@ -20,8 +20,8 @@
    --sha <full-sha> --bundle <local-bundle-dir>`。SSH须已有可信 host key 与非交互身份。
    脚本校验并串行拉取→旧app排空→强制目标 migrate→启动→公开health及jobs版本检查。
    默认 readiness 窗口360秒覆盖首次五分钟成功心跳；失败返回非零。
-   发布成功并释放锁之后，再检查各语言定价页的 HTML 里看得到价格；失败返回3，此时网站已经发布、
-   不会自动退回，按提示修好后只重跑检查。关闭计费、还没有带价格的公开套餐时写明跳过。
+   发布成功并释放锁之后，再检查各语言定价页的 HTML 里看得到价格，并核对线上仍是目标版本；失败返回3，
+   此时网站已经发布、不会自动退回，按提示修好后只重跑检查（提示线上已是别的版本时，要重新发布目标提交）。关闭计费、还没有带价格的公开套餐时写明跳过。
 4. 默认 Caddy profile 处理80/443。外部代理设置 `COMPOSE_PROFILES=`，仅web连接已有专用
    ingress，用 `--compose-file compose.proxy.yaml`，指定 `EXTERNAL_INGRESS_NETWORK` 及
    每个确切代理 `/32` 或 `/128`。PG/Valkey/jobs不连接代理网，不新增宿主端口。

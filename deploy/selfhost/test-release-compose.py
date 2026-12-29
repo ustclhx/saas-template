@@ -330,7 +330,7 @@ class Acceptance:
         source = self.directory / 'fixture-source'
         runtime = source / 'deploy/selfhost'
         for name in self.module.RUNTIME_FILES:
-            target = runtime / name
+            target = source / self.module.SOURCE_PATHS.get(name, 'deploy/selfhost/' + name)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.bundle / name, target)
         (runtime / 'images').mkdir()

@@ -1,155 +1,152 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isMain } from '../lib/is-main.mjs'
+import { inspectPricingHtml } from './pricing-html.mjs'
 
 /**
  * 发布后检查：不执行脚本，各语言的定价页 HTML 里都要看得到价格（openspec marketing-site「公开定价页」）。
  * 访问本身会让刚发布的实例读一次目录并写进共享缓存，之后的首个访客与爬虫直接看到价格。
  *
- * 用法：node scripts/deploy/check-pricing-html.mjs <站点地址>。只读，可以随时单独运行。
+ * 用法：node scripts/deploy/check-pricing-html.mjs <站点地址> <目标提交>。只读，可以随时单独运行。
+ * 开始和结束各读一次健康接口：线上不是目标提交时，页面上的价格证明不了这次发布，直接判失败。
+ * 要查哪些语言入口也由健康接口给出；它明确说没有定价页（计费关闭）才跳过，页面 404 一律算失败。
  * 预发与生产流程在全部程序发布、健康检查与冒烟之后，用单独的任务运行它；自托管的同一检查在 deploy/selfhost/health.py。
  */
 
 /** 读库失败后 60 秒内不再读（pricing-cache.server.ts 的 REFRESH_RETRY_MS），重试要跨过这段时间 */
 const ATTEMPTS = 10
 const RETRY_MS = 10_000
+const MAX_REDIRECTS = 3
+export const WRONG_VERSION = '线上已是别的版本，要重新发布目标提交'
 
-const attribute = (tag, name) =>
-  new RegExp(`\\s${name}\\s*=\\s*["']?([^"'\\s>]*)`, 'i').exec(tag)?.[1]
-
-const tags = (html, name) => html.match(new RegExp(`<${name}\\b[^>]*>`, 'gi')) ?? []
-
-/** 去掉脚本、样式与注释后的页面文字 */
-export const visibleText = (html) =>
-  html
-    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<[^>]*>/g, ' ')
-
-/** 结构化数据里的全部报价金额，如 ['19.00', '190.00'] */
-export function offerPrices(html) {
-  const prices = []
-  const collect = (value) => {
-    if (value === null || typeof value !== 'object') return
-    if (value['@type'] === 'Offer') prices.push(String(value.price))
-    for (const item of Object.values(value)) collect(item)
+/** 只跟随同一站点内的跳转：跳到别的站点，看到的就不是刚发布的程序 */
+async function request(fetchImpl, address) {
+  let url = address
+  for (let hops = 0; ; hops += 1) {
+    const response = await fetchImpl(url, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(20_000),
+    })
+    const location = [301, 302, 303, 307, 308].includes(response.status)
+      ? response.headers.get('location')
+      : null
+    if (!location) return { status: response.status, body: await response.text() }
+    await response.body?.cancel()
+    const next = new URL(location, url)
+    if (next.origin !== url.origin) return { problem: '跳转到了别的站点' }
+    if (hops >= MAX_REDIRECTS) return { problem: '跳转次数过多' }
+    url = next
   }
-  for (const [, body] of html.matchAll(
-    /<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script\s*>/gi,
-  )) {
-    try {
-      collect(JSON.parse(body))
-    } catch {
-      // 读不懂的数据里没有可核对的报价
-    }
-  }
-  return prices
 }
 
-/** 页面文字里有没有这个金额；分隔符各语言不同（1,900.00、1.900,00），只比数字 */
-function amountShown(text, price) {
-  const digits = text.replace(/(?<=\d)[.,'’\s](?=\d)/g, '')
-  const [whole, cents = ''] = price.split('.')
-  const forms = [`${whole}${cents}`, ...(/^0*$/.test(cents) ? [whole] : [])]
-  return new RegExp(`(?<!\\d)(?:${forms.join('|')})(?!\\d)`).test(digits)
-}
-
-/**
- * 一份定价页 HTML：`empty` 正式目录里还没有带价格的公开套餐；`problem` 看不到价格的原因；两者都没有就是通过。
- */
-export function inspectPricingHtml(html) {
-  const area = tags(html, 'section').find((tag) => attribute(tag, 'data-pricing-state'))
-  const state = area && attribute(area, 'data-pricing-state')
-  if (state && state !== 'ready') return { problem: '一直读不到正式目录，页面停在加载态' }
-  if (area && attribute(area, 'data-pricing-plans') === '0') return { empty: true }
-  const prices = offerPrices(html)
-  if (prices.length === 0) return { problem: '有带价格的公开套餐，但结构化数据里没有报价' }
-  const text = visibleText(html)
-  const missing = prices.filter((price) => !amountShown(text, price))
-  return missing.length > 0 ? { problem: `页面文字里看不到这些报价：${missing.join('、')}` } : {}
-}
-
-/** 页面自己列出的各语言地址（同一站点的），连同它本身 */
-function localePages(html, url) {
-  const pages = new Set([url.pathname])
-  const canonical = tags(html, 'link').find((tag) => attribute(tag, 'rel') === 'canonical')
-  const origin = canonical && new URL(attribute(canonical, 'href'), url).origin
-  for (const tag of tags(html, 'link')) {
-    if (attribute(tag, 'rel') !== 'alternate' || !attribute(tag, 'hreflang')) continue
-    const page = new URL(attribute(tag, 'href'), url)
-    if (page.origin === origin) pages.add(page.pathname)
-  }
-  return [...pages]
-}
-
-/** 返回 `{ skipped }`（跳过的原因）或 `{ pages, problems }` */
+/** 返回 `{ skipped }`（跳过的原因）、`{ wrongVersion: true }` 或 `{ pages, problems }` */
 export async function checkPricingHtml({
   baseUrl,
+  sha,
   fetchImpl = fetch,
   attempts = ATTEMPTS,
   retryMs = RETRY_MS,
 }) {
-  const visit = async (path) => {
-    const url = new URL(path, baseUrl)
-    try {
-      const response = await fetchImpl(url, { signal: AbortSignal.timeout(20_000) })
-      const html = await response.text()
-      if (response.status === 404) return { missing: true }
-      if (response.status !== 200) return { problem: `返回 ${response.status}` }
-      return { html, ...inspectPricingHtml(html) }
-    } catch (error) {
-      return { problem: `打不开（${error instanceof Error ? error.name : '网络错误'}）` }
-    }
-  }
   // 各语言共用同一份目录，也共用这几次重试
   let left = attempts
-  const settle = async (path) => {
+  const settle = async (visit) => {
     for (;;) {
-      const result = await visit(path)
+      let result
+      try {
+        result = await visit()
+      } catch (error) {
+        result = { problem: `打不开（${error instanceof Error ? error.name : '网络错误'}）` }
+      }
       left -= 1
       if (!result.problem || left <= 0) return result
       await sleep(retryMs)
     }
   }
-  const first = await settle('/pricing')
-  if (first.missing) return { skipped: '没有定价页（关闭了计费或营销页）' }
-  if (first.empty) return { skipped: '正式目录里还没有带价格的公开套餐' }
-  const problems = first.problem ? [`/pricing：${first.problem}`] : []
-  const pages = first.html ? localePages(first.html, new URL('/pricing', baseUrl)) : ['/pricing']
-  for (const path of pages.filter((page) => page !== '/pricing')) {
-    left = Math.max(left, 1)
-    const { problem, missing } = await settle(path)
-    if (missing || problem) problems.push(`${path}：${missing ? '返回 404' : problem}`)
+  /** 健康接口报告的版本与定价页地址；数据库不可达时它返回 503，版本照样在 */
+  const health = async () => {
+    const { body, status, problem } = await request(fetchImpl, new URL('/api/health', baseUrl))
+    if (problem) return { problem }
+    let report
+    try {
+      report = JSON.parse(body)
+    } catch {
+      return { problem: `返回 ${status}，读不出版本` }
+    }
+    // 云端的响应总带 front（没有经过前置时为 null）；自托管没有前置，也就没有这一项
+    const current =
+      report?.version === sha && (!('front' in report) || report.front?.version === sha)
+    if (!current) return { wrongVersion: true }
+    const pages = report.pricing?.pages
+    const valid = Array.isArray(pages) && pages.every((page) => /^\/[a-z\d/-]*$/i.test(page))
+    return valid ? { pages } : { problem: '没有列出定价页地址' }
   }
-  return { pages, problems }
+  const page = async (path) => {
+    const { body, status, problem } = await request(fetchImpl, new URL(path, baseUrl))
+    if (problem) return { problem }
+    return status === 200 ? inspectPricingHtml(body) : { problem: `返回 ${status}` }
+  }
+
+  const start = await settle(health)
+  if (start.wrongVersion) return start
+  if (start.problem) return { pages: [], problems: [`/api/health：${start.problem}`] }
+  const results = []
+  for (const path of start.pages) {
+    left = Math.max(left, 1)
+    results.push({ path, ...(await settle(() => page(path))) })
+  }
+  left = Math.max(left, 3)
+  const end = await settle(health)
+  if (end.wrongVersion) return end
+  const problems = results
+    .filter(({ problem }) => problem)
+    .map(({ path, problem }) => `${path}：${problem}`)
+  if (end.problem) problems.push(`/api/health：${end.problem}`)
+  const empty = results.filter((result) => result.empty)
+  if (problems.length === 0 && empty.length === results.length)
+    return {
+      skipped:
+        results.length === 0
+          ? '健康接口说明没有定价页（关闭了计费或营销页）'
+          : '正式目录里还没有带价格的公开套餐',
+    }
+  // 各语言出自同一份目录：有的有价、有的是空的，就是有的入口没更新
+  if (empty.length < results.length)
+    problems.push(...empty.map(({ path }) => `${path}：目录是空的，别的语言有价格`))
+  return { pages: start.pages, problems }
 }
 
 /** 失败时告诉发布的人：现在是什么状态、差什么、怎么查、怎么只重跑这一步 */
-export function failureMessage(baseUrl, problems, runId) {
+export function failureMessage(baseUrl, sha, { wrongVersion, problems = [] }, runId) {
+  if (wrongVersion)
+    return `${WRONG_VERSION}（${sha}）：这次没有核对到它的定价页，只重跑这一步没有用。`
   return [
     '新版本已经全部发布并在运行，不会自动退回；只是不执行脚本的访客和爬虫在定价页看不到价格：',
     ...problems.map((problem) => `  - ${problem}`),
     `先查：${new URL('/api/health', baseUrl)} 的 db.status 是不是 up；web 日志里有没有 pricing.database_unavailable（读库失败）或 pricing.cache_unavailable（共享缓存失败）；后台的公开套餐有没有价格。`,
     '修好后不用重新发布，只重跑这一步：',
     ...(runId ? [`  gh run rerun ${runId} --failed`] : []),
-    `  或在仓库里运行 node scripts/deploy/check-pricing-html.mjs ${new URL(baseUrl).origin}`,
+    `  或在仓库里运行 node scripts/deploy/check-pricing-html.mjs ${new URL(baseUrl).origin} ${sha}`,
   ].join('\n')
 }
 
 if (isMain(import.meta.url)) {
-  const [baseUrl] = process.argv.slice(2)
-  if (!URL.canParse(baseUrl ?? '')) {
-    console.error('用法：node scripts/deploy/check-pricing-html.mjs <站点地址>')
+  const [baseUrl, sha] = process.argv.slice(2)
+  if (!URL.canParse(baseUrl ?? '') || !/^[a-f\d]{40}$/.test(sha ?? '')) {
+    console.error(
+      '用法：node scripts/deploy/check-pricing-html.mjs <站点地址> <目标提交的 40 位编号>',
+    )
     process.exit(2)
   }
-  const { skipped, pages, problems } = await checkPricingHtml({ baseUrl })
-  if (skipped) console.log(`定价页价格检查：跳过，${skipped}`)
-  else if (problems.length === 0)
-    console.log(`定价页价格检查：通过，不执行脚本也看得到价格（${pages.join('、')}）`)
+  const result = await checkPricingHtml({ baseUrl, sha })
+  if (result.skipped) console.log(`定价页价格检查：跳过，${result.skipped}`)
+  else if (result.problems?.length === 0)
+    console.log(`定价页价格检查：通过，不执行脚本也看得到价格（${result.pages.join('、')}）`)
   else {
-    const message = failureMessage(baseUrl, problems, process.env.GITHUB_RUN_ID)
+    const message = failureMessage(baseUrl, sha, result, process.env.GITHUB_RUN_ID)
     // GitHub 的标注要写在一行里
-    if (process.env.GITHUB_ACTIONS)
-      console.log(`::error title=定价页看不到价格::${message.replaceAll('\n', '%0A')}`)
+    if (process.env.GITHUB_ACTIONS) {
+      const title = result.wrongVersion ? '线上不是目标版本' : '定价页看不到价格'
+      console.log(`::error title=${title}::${message.replaceAll('\n', '%0A')}`)
+    }
     console.error(message)
     process.exitCode = 1
   }

@@ -625,7 +625,7 @@ const stateMessage = {
 
 /**
  * 目录区。`data-pricing-state` 与正式目录里有价格的公开套餐数 `data-pricing-plans` 供发布后检查认出「读不到目录」
- * 和「还没建要收费的套餐」（scripts/deploy/check-pricing-html.mjs）；
+ * 和「还没建要收费的套餐」（scripts/deploy/pricing-html.mjs）；
  * 读屏的状态区一直挂载，只在状态变化时更新文字，按小时的重读不会重复播报。
  * `ref` 用于手动重试后接住焦点：重试按钮随失败提示一起消失。
  */

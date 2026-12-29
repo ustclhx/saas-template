@@ -11,6 +11,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
+import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 const pricing = vi.hoisted(() => ({
@@ -32,10 +33,7 @@ vi.mock('./marketing-shell.tsx', () => ({
 }))
 vi.mock('../analytics/track.ts', () => ({ trackEvent: vi.fn() }))
 
-import {
-  inspectPricingHtml,
-  offerPrices,
-} from '../../../../../scripts/deploy/check-pricing-html.mjs'
+import { inspectPricingHtml, offerPrices } from '../../../../../scripts/deploy/pricing-html.mjs'
 import { Route } from '../../routes/pricing.tsx'
 import { PRICING_POLL_MS } from './pricing-data.ts'
 import { SNAPSHOT_RETRY_MS } from './pricing-live.ts'
@@ -128,6 +126,7 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  overwriteGetLocale(() => baseLocale)
   pricing.kind = 'both'
   pricing.load.mockReset()
   pricing.read.mockReset()
@@ -208,6 +207,21 @@ describe.skipIf(!templateConfig.billing.enabled)('定价页：目录为空且未
       expect(pricing.read).not.toHaveBeenCalled()
     },
   )
+
+  it.each(locales)('%s：只有年价的套餐，正文与报价是同一笔年价', async (locale) => {
+    overwriteGetLocale(() => locale)
+    pricing.load.mockResolvedValue({
+      plans: subscription.plans,
+      prices: [price('basic', 'year', 12000)],
+      providers,
+    })
+    await openPricing()
+    const html = `<html lang="${locale}">${document.body.innerHTML}</html>`
+    expect(offerPrices(html)).toEqual(['120.00'])
+    expect(inspectPricingHtml(html)).toEqual({})
+    expect(area()?.textContent).toContain(m.pricing_page_per_year())
+    expect(area()?.textContent).not.toContain(m.pricing_page_price_unavailable())
+  })
 
   it.each([
     ['没有公开套餐', []],

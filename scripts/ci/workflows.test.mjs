@@ -563,7 +563,9 @@ test('定价页价格检查：全部发布之后单独一个任务，取目标�
     )
     assert.equal(deploy.outputs.url, `\${{ env.${url} }}`, name)
     assert.match(pricing.steps[0].with.ref, /^\$\{\{ needs\.\w+\.outputs\.sha \}\}$/, name)
+    assert.equal(pricing.steps[0].with['persist-credentials'], false, name)
     const step = pricing.steps.at(-1)
+    assert.equal(step.env.TARGET_SHA, pricing.steps[0].with.ref, `${name}：要核对线上就是目标提交`)
     assert.deepEqual([step.if, step['continue-on-error']], [undefined, undefined], name)
     const root = mkdtempSync(join(tmpdir(), 'pricing-step-'))
     try {
@@ -571,7 +573,7 @@ test('定价页价格检查：全部发布之后单独一个任务，取目标�
         spawnSync('bash', ['-e', '-c', step.run], {
           cwd: root,
           encoding: 'utf8',
-          env: { ...process.env, SITE_URL: 'https://s.example' },
+          env: { ...process.env, SITE_URL: 'https://s.example', TARGET_SHA: 'target' },
         })
       const old = go()
       assert.equal(old.status, 0, name)
@@ -579,10 +581,10 @@ test('定价页价格检查：全部发布之后单独一个任务，取目标�
       mkdirSync(join(root, 'scripts/deploy'), { recursive: true })
       writeFileSync(
         join(root, 'scripts/deploy/check-pricing-html.mjs'),
-        'console.log(process.argv[2])\nprocess.exitCode = 1\n',
+        'console.log(...process.argv.slice(2))\nprocess.exitCode = 1\n',
       )
       const failed = go()
-      assert.deepEqual([failed.status, failed.stdout.trim()], [1, 'https://s.example'], name)
+      assert.deepEqual([failed.status, failed.stdout.trim()], [1, 'https://s.example target'], name)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

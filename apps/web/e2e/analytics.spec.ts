@@ -105,7 +105,8 @@ test('定价页有站点导航，CTA 未登录经登录页；首页 CTA 到注�
   if (templateConfig.billing.enabled) {
     await hydrated(page)
     // 首屏是服务端读到的目录，经站内跳转重新读取才换成上面的固定目录
-    await page.locator('header a[href$="/blog"]').first().click()
+    await page.locator('header a[href="/"]').first().click()
+    await expect(page.locator('#pricing')).toBeVisible()
     await page.locator('header a[href$="/pricing"]').first().click()
     await expect(pricingArea(page, 'ready')).toBeVisible({ timeout: 20_000 })
     await page

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { examplePricingCatalog } from '../../../scripts/pricing-snapshot.ts'
 import { m } from '../../paraglide/messages.js'
-import { baseLocale, overwriteGetLocale } from '../../paraglide/runtime.js'
+import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import {
   groupPricingPlans,
   marketingPlans,
@@ -14,6 +14,7 @@ import {
   yearlySavings,
 } from './pricing-data.ts'
 import { PricingGroups, PricingHero } from './pricing-page.tsx'
+import { formatPrice, Pricing } from './sections/pricing.tsx'
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, ...props }: { children: React.ReactNode; to: string }) => (
@@ -125,6 +126,33 @@ describe('定价页订阅与积分包并列（add-ui-design-system 8.7）', () =
     expect(html).toContain('$9<')
     expect(html).toContain(m.pricing_page_note_monthly_only())
   })
+
+  it.each(locales)(
+    '%s：只有年价的订阅在月付模式下直接显示年价与年付周期，首页同样如此',
+    (locale) => {
+      overwriteGetLocale(() => locale)
+      const pro = subscriptions.find((plan) => plan.key === 'pro')
+      if (!pro) throw new Error('示例目录缺少 Pro')
+      const yearlyOnly: PricingPlan = {
+        ...pro,
+        key: 'yearly-only',
+        highlighted: false,
+        prices: [{ interval: 'year', amount: 12000, currency: 'USD' }],
+      }
+      const amount = formatPrice(12000, 'USD', locale)
+      const text = (html: string) => html.replace(/<[^>]*>/g, '')
+      for (const interval of ['month', 'year'] as const) {
+        const html = text(render([yearlyOnly], interval))
+        expect(html).toContain(amount + m.pricing_page_per_year())
+        expect(html).toContain(
+          m.pricing_page_note_yearly({ price: formatPrice(1000, 'USD', locale) }),
+        )
+        expect(html).not.toContain(m.pricing_page_price_unavailable())
+      }
+      const home = text(renderToStaticMarkup(<Pricing plans={[yearlyOnly]} />))
+      expect(home).toContain(`${amount} ${m.marketing_pricing_per_year()}`)
+    },
+  )
 
   it('年付节省比例各套餐不同时显示「最高省」，积分包有效期来自套餐数据', () => {
     expect(yearlySavings(subscriptions)).toEqual({ max: 17, uniform: true })

@@ -6,7 +6,7 @@ on:
   pull_request:
     paths: &deploy-paths
       - 'deploy/selfhost/**'
-      - 'scripts/deploy/check-pricing-html.mjs'
+      - 'scripts/deploy/pricing-html.mjs'
       - '.github/workflows/selfhost-deploy.yml'
       - '!**/*.md'
   push:

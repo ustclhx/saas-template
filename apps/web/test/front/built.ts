@@ -6,7 +6,7 @@ import { newId } from '@saas/shared'
 import { createEmailVerificationToken } from 'better-auth/api'
 import postgres from 'postgres'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { inspectPricingHtml, offerPrices } from '../../../../scripts/deploy/check-pricing-html.mjs'
+import { inspectPricingHtml, offerPrices } from '../../../../scripts/deploy/pricing-html.mjs'
 import templateConfig from '../../../../template.config.ts'
 import { prerenderedAuthPages } from '../../src/features/marketing/prerender.ts'
 import { REPLY } from './model.ts'
@@ -18,6 +18,9 @@ const context = JSON.parse(process.env.FRONT_TEST_CONTEXT ?? '{}') as {
   url: string
   main: { url: string; pid: number }
   fault: string
+  noQueue: string
+  noDatabase: string
+  kvNamespace: string
   model: string
   database: string
   mainOnly: string
@@ -166,9 +169,11 @@ describe('静态内容', () => {
       version: string
       front: { version: string }
       db: { status: string }
+      pricing: { pages: string[] }
     }
     expect(health.front.version).toBe(health.version)
     expect(health.db.status).toBe('up')
+    expect(health.pricing.pages).toEqual(templateConfig.billing.enabled ? pricingPages : [])
     expect(response.headers.get('x-front-commit')).toBe(health.version)
   })
 })
@@ -176,10 +181,11 @@ describe('静态内容', () => {
 const locales = templateConfig.i18n.enabled
   ? templateConfig.i18n.locales
   : [templateConfig.i18n.defaultLocale]
+const pricingPages = locales.map((locale) =>
+  locale === templateConfig.i18n.defaultLocale ? '/pricing' : `/${locale.toLowerCase()}/pricing`,
+)
 describe('定价页', () => {
-  const pages = locales.map((locale) =>
-    locale === templateConfig.i18n.defaultLocale ? '/pricing' : `/${locale.toLowerCase()}/pricing`,
-  )
+  const pages = pricingPages
 
   it
     .skipIf(!templateConfig.billing.enabled)
@@ -193,6 +199,77 @@ describe('定价页', () => {
     expect(response.status).toBe(200)
     expect(offerPrices(html).sort()).toEqual(publicAmounts)
     expect(inspectPricingHtml(html)).toEqual({})
+  })
+
+  it.skipIf(!templateConfig.billing.enabled)(
+    '目录已有、公告缓存为空时，匿名打开各语言定价页不查数据库',
+    async () => {
+      for (const page of pages) await (await visit(page)).body?.cancel()
+      // 主 Worker 的本地键值存储；公告没有缓存时，读它必然要查库
+      const announcement = `${context.main.url}/cdn-cgi/local/explorer/api/storage/kv/namespaces/${context.kvNamespace}/values/${encodeURIComponent('setting:site.announcement')}`
+      await (await fetch(announcement, { method: 'DELETE' })).body?.cancel()
+      expect((await fetch(announcement)).status).toBe(404)
+      // 锁住全部业务表：任何一条查询都会停在等锁上，看得见。应用账号无权锁审计表，用迁移账号
+      const waiting = () => sql`select query from pg_stat_activity
+        where datname = current_database() and usename = current_user and wait_event_type = 'Lock'`
+      const owner = postgres(process.env.MIGRATION_DATABASE_URL ?? '', { max: 1 })
+      try {
+        await owner.begin(async (tx) => {
+          const tables = await tx<{ name: string }[]>`
+            select format('%I.%I', schemaname, tablename) as name from pg_tables where schemaname = 'public'`
+          await tx.unsafe(
+            `lock table ${tables.map(({ name }) => name).join(', ')} in access exclusive mode`,
+          )
+          for (const page of pages) {
+            const response = await visit(page)
+            expect(response.status).toBe(200)
+            expect(offerPrices(await response.text()).sort()).toEqual(publicAmounts)
+          }
+          expect(await waiting()).toEqual([])
+          // 对照：别的动态页面会读公告，此时停在等锁上，说明上面的查法有效、公告确实没有缓存
+          const other = visit('/no-such-page').then((response) => response.body?.cancel())
+          await expect
+            .poll(async () => (await waiting()).map(({ query }) => query).join(), {
+              timeout: 10_000,
+            })
+            .toContain('"setting"')
+          await other
+        })
+      } finally {
+        await owner.end()
+      }
+    },
+  )
+
+  it.skipIf(!templateConfig.billing.enabled).each(pages)(
+    '缺少邮件队列时 %s 仍显示价格，不缓存',
+    async (page) => {
+      const response = await fetch(context.noQueue + page)
+      const html = await response.text()
+      expect([response.status, response.headers.get('cache-control')]).toEqual([200, 'no-store'])
+      expect(offerPrices(html).sort()).toEqual(publicAmounts)
+      expect(inspectPricingHtml(html)).toEqual({})
+    },
+  )
+
+  it.skipIf(!templateConfig.billing.enabled).each(pages)(
+    '缺少数据库绑定时 %s 是不缓存的加载态，没有报价',
+    async (page) => {
+      const response = await fetch(context.noDatabase + page)
+      const html = await response.text()
+      expect([response.status, response.headers.get('cache-control')]).toEqual([200, 'no-store'])
+      expect(offerPrices(html)).toEqual([])
+      expect(html).toContain('data-pricing-state="loading"')
+    },
+  )
+
+  it('缺少绑定时，其他动态页面与接口照常 500', async () => {
+    for (const base of [context.noQueue, context.noDatabase])
+      for (const path of ['/app', '/api/health', '/api/auth/get-session']) {
+        const response = await fetch(base + path, { redirect: 'manual' })
+        await response.body?.cancel()
+        expect([path, response.status]).toEqual([path, 500])
+      }
   })
 
   it.skipIf(templateConfig.billing.enabled).each(pages)('关闭计费时 %s 是 404', async (page) => {

@@ -36,7 +36,7 @@ PRE_S3_RUNTIME_FILES = (
     'restore.sh', 'restore-drill.sh', 'backup/restore.py', 'compose.replica.yaml',
     '.env.backup.example', '.env.object-storage.example', '.env.replica.example',
 )
-RUNTIME_FILES = (
+PRE_PRICING_RUNTIME_FILES = (
     'compose.yaml', 'compose.backup.yaml', 'compose.object-storage.yaml',
     'compose.proxy.yaml', '.env.example', 'secrets.example',
     'Caddyfile.object-storage', 'object-storage-init.mjs',
@@ -46,6 +46,19 @@ RUNTIME_FILES = (
     '.env.backup.example', '.env.object-storage.example', '.env.replica.example',
     'compose.s3.yaml',
 )
+RUNTIME_FILES = (
+    'compose.yaml', 'compose.backup.yaml', 'compose.object-storage.yaml',
+    'compose.proxy.yaml', '.env.example', 'secrets.example',
+    'Caddyfile.object-storage', 'object-storage-init.mjs',
+    'deploy.sh', 'deploy.py', 'health.py', 'init-server.sh', 'init-server.py', 'init-firewall.sh',
+    'release/bundle.py', 'README.md', 'OPERATIONS.md',
+    'restore.sh', 'restore-drill.sh', 'backup/restore.py', 'compose.replica.yaml',
+    '.env.backup.example', '.env.object-storage.example', '.env.replica.example',
+    'compose.s3.yaml', 'pricing-html.mjs',
+)
+# 不在 deploy/selfhost 下的运行文件：包内名字 → 仓库路径
+SOURCE_PATHS = {'pricing-html.mjs': 'scripts/deploy/pricing-html.mjs'}
+APPROVED_RUNTIME_FILES = (LEGACY_RUNTIME_FILES, PRE_S3_RUNTIME_FILES, PRE_PRICING_RUNTIME_FILES, RUNTIME_FILES)
 GENERATED_FILES = ('image-set.json', 'image-catalog.json', 'images.env')
 # 新发布只含 linux/amd64；此前已发布的双架构集合仍是有效的回滚/验收输入，不能因停止 arm64 而失效。
 PUBLISHED_PLATFORMS = (['linux/amd64'], ['linux/amd64', 'linux/arm64'])
@@ -112,7 +125,7 @@ def verify_bundle(directory, expected_sha, allow_fixture=False):
         require(path.is_file() or path.is_dir(), 'bundle special files are forbidden')
         if path.is_file():
             actual.add(path.relative_to(directory).as_posix())
-    runtime_files = next((names for names in (LEGACY_RUNTIME_FILES, PRE_S3_RUNTIME_FILES, RUNTIME_FILES)
+    runtime_files = next((names for names in APPROVED_RUNTIME_FILES
                           if actual == set(names) | set(GENERATED_FILES) | {'release.json'}), None)
     require(runtime_files is not None, 'bundle contains missing or unexpected runtime files')
     expected = set(runtime_files) | set(GENERATED_FILES) | {'release.json'}
@@ -155,7 +168,7 @@ def verify_bundle(directory, expected_sha, allow_fixture=False):
 
 def git_file(source, sha, path):
     # git object只接受regular blob；同SHA的symlink不能冒充运行文件。
-    full_path = 'deploy/selfhost/' + path
+    full_path = SOURCE_PATHS.get(path, 'deploy/selfhost/' + path)
     entry = subprocess.run(['git', '-C', str(source), 'ls-tree', sha, '--', full_path],
                            check=True, capture_output=True).stdout.decode().split()
     require(len(entry) >= 4 and entry[0] in ('100644', '100755') and entry[1] == 'blob',
@@ -177,7 +190,7 @@ def source_runtime_files(source, sha):
         names = ast.literal_eval(assignments[0])
     except (SyntaxError, ValueError, TypeError):
         raise ValueError('source runtime whitelist must be one literal tuple') from None
-    require(isinstance(names, tuple) and names in (LEGACY_RUNTIME_FILES, PRE_S3_RUNTIME_FILES, RUNTIME_FILES),
+    require(isinstance(names, tuple) and names in APPROVED_RUNTIME_FILES,
             'source runtime whitelist is not an approved file list')
     return names
 

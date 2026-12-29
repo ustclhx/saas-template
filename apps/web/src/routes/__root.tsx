@@ -29,13 +29,16 @@ export const Route = createRootRoute({
     htmlAttributes: getHtmlAttributes(location.pathname),
     documentLang: getDocumentLang(location.pathname),
   }),
-  loader: async () => {
+  loader: async ({ location }) => {
+    // 定价页每次请求都由服务端渲染，爬虫随时会来：这里不读公告（null 即「未读到」，横幅水合后自己取），
+    // 不执行脚本的访问除到期的目录刷新外不连数据库，数据库可以缩容到零（production-neon §4）。
+    const pricing = /^\/pricing\/?$/.test(location.pathname)
     // 公开页不为可选数据等冷库：公告读库有 500 ms 截止（server/optional-read.ts），超时按「暂未读到」返回，
     // 横幅水合后补读；站点地址与统计配置只读环境变量，不访问数据库。
     // 根加载数据会进入公开页的 HTML（分享页带共享缓存头），这里不放任何会话相关的内容：
     // 模拟登录横幅在水合后自行读取（impersonation-banner.tsx）。
     const [announcement, appUrl, { plausible, pvuv }] = await Promise.all([
-      getAnnouncement(),
+      pricing ? null : getAnnouncement(),
       getSeoOrigin(),
       getAnalyticsSites(),
     ])

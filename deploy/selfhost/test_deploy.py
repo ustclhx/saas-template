@@ -108,25 +108,13 @@ class HealthTest(unittest.TestCase):
             self.assertFalse(health.ready(value, A))
 
 
-def pricing_html(body, state='ready', plans='1', links=''):
-    count = '' if plans is None else f' data-pricing-plans="{plans}"'
-    return (f'<head><link rel="canonical" href="https://main.example/pricing"/>{links}</head>'
-            f'<section data-pricing-state="{state}"{count}>{body}</section>')
-
-
-def pricing_offers(*prices):
-    return ('<script type="application/ld+json">'
-            + json.dumps({'offers': [{'@type': 'Offer', 'price': price} for price in prices]}) + '</script>')
-
-
-PRICED = pricing_html('<p>$<b>19</b></p><p>1.900,00&nbsp;€</p>' + pricing_offers('19.00', '1900.00'))
-LOADING = pricing_html('<p>Loading</p>', 'loading', None)
-LINKS = ''.join(f'<link rel="alternate" hreflang="{name}" href="{url}"/>' for name, url in [
-    ('en', 'https://main.example/pricing'), ('zh', 'https://main.example/zh/pricing'),
-    ('fr', 'https://other.example/fr/pricing')])
+def pricing_health(sha=A, pages=('/pricing', '/zh/pricing'), status=200):
+    return status, json.dumps({'version': sha, 'pricing': {'pages': list(pages)}}).encode()
 
 
 class PricingTest(unittest.TestCase):
+    """页面内容用结论代替：判断 HTML 的规则由 scripts/deploy/check-pricing-html.test.mjs 覆盖。"""
+
     def check(self, pages):
         visits, lines = [], []
 
@@ -135,47 +123,58 @@ class PricingTest(unittest.TestCase):
             visits.append(path)
             steps = pages.get(path, [(404, b'')])
             step = steps.pop(0) if len(steps) > 1 else steps[0]
-            return (200, step.encode()) if isinstance(step, str) else step
+            return (200, json.dumps(step).encode()) if isinstance(step, dict) else step
 
-        problems = health.check_pricing('https://site.example', attempts=3, interval=0, fetch=fetch, write=lines.append)
+        problems = health.check_pricing('https://site.example', A, json.loads, attempts=3, interval=0,
+                                        fetch=fetch, write=lines.append)
         return problems, visits, [json.loads(line) for line in lines]
 
-    def test_retries_until_prices_appear_and_checks_every_locale_of_this_site(self):
-        full = PRICED.replace('</head>', LINKS + '</head>')
-        problems, visits, events = self.check({'/pricing': [None, LOADING, full], '/zh/pricing': [full]})
-        self.assertEqual((problems, visits), ([], ['/pricing', '/pricing', '/pricing', '/zh/pricing']))
+    def test_retries_until_prices_appear_and_checks_every_listed_locale(self):
+        problems, visits, events = self.check({'/api/health': [pricing_health()], '/zh/pricing': [{}],
+                                               '/pricing': [None, {}]})
+        self.assertEqual((problems, visits), ([], ['/api/health', '/pricing', '/pricing', '/zh/pricing', '/api/health']))
         self.assertEqual(events, [{'event': 'selfhost.pricing.ready'}])
 
-    def test_persistent_loading_or_one_locale_without_prices_fails(self):
-        problems, visits, _ = self.check({'/pricing': [LOADING]})
-        self.assertEqual((len(problems), len(visits)), (1, 3))
-        self.assertIn('读不到正式目录', problems[0])
-        problems, _, _ = self.check({'/pricing': [PRICED.replace('</head>', LINKS + '</head>')],
-                                     '/zh/pricing': [pricing_html(pricing_offers('19.00'))]})
-        self.assertEqual(problems, ['/zh/pricing：页面文字里看不到这些报价：19.00'])
+    def test_any_locale_without_prices_fails_including_missing_and_empty_ones(self):
+        for step, reason in [({'problem': '缺价格'}, '缺价格'), ((404, b''), '返回 404'),
+                             ((302, b''), '返回 302'), ({'empty': True}, '目录是空的，别的语言有价格')]:
+            problems, _, events = self.check({'/api/health': [pricing_health()], '/pricing': [{}], '/zh/pricing': [step]})
+            self.assertEqual((problems, events), (['/zh/pricing：' + reason], []))
 
-    def test_no_pricing_page_or_no_priced_plan_is_an_explicit_skip(self):
-        for pages in [{}, {'/pricing': [pricing_html('', plans='0')]}]:
+    def test_other_version_at_start_or_end_fails_even_when_prices_are_visible(self):
+        for steps in [[pricing_health(B)], [pricing_health(status=503), pricing_health(B)]]:
+            problems, _, events = self.check({'/api/health': steps, '/pricing': [{}], '/zh/pricing': [{}]})
+            self.assertEqual((problems, events), ([health.WRONG_VERSION], []))
+
+    def test_skips_only_when_health_lists_no_page_or_every_catalog_is_empty(self):
+        for pages in [{'/api/health': [pricing_health(pages=[])]},
+                      {'/api/health': [pricing_health()], '/pricing': [{'empty': True}], '/zh/pricing': [{'empty': True}]}]:
             problems, _, events = self.check(pages)
             self.assertEqual((problems, [event['event'] for event in events]), ([], ['selfhost.pricing.skipped']))
             self.assertTrue(events[0]['reason'])
+        # 健康接口读不出地址不是跳过的依据
+        problems, _, events = self.check({'/api/health': [(200, json.dumps({'version': A}).encode())]})
+        self.assertEqual((problems, events), (['/api/health：没有列出定价页地址'], []))
 
     @unittest.skipUnless(shutil.which('node'), 'node unavailable')
-    def test_same_verdict_as_the_repository_script(self):
-        samples = [PRICED, LOADING, pricing_html('', plans='0'), pricing_html('<p>$19</p>'),
-                   pricing_html('<p>$199</p>' + pricing_offers('19.00')),
-                   pricing_html('<p>$19</p><script>"$190"</script>' + pricing_offers('19.00', '190.00')),
-                   pricing_html("<p>CHF 1’234.50</p>" + pricing_offers('1234.50'))]
-        script = Path(__file__).resolve().parents[2] / 'scripts/deploy/check-pricing-html.mjs'
-        program = (f'import {{inspectPricingHtml}} from {json.dumps(script.as_uri())};'
-                   'let input="";for await(const part of process.stdin)input+=part;'
-                   'console.log(JSON.stringify(JSON.parse(input).map((html)=>inspectPricingHtml(html))))')
-        output = subprocess.run(['node', '--input-type=module', '-e', program], input=json.dumps(samples),
-                                capture_output=True, text=True, timeout=30, check=True).stdout
-        for sample, result in zip(samples, json.loads(output), strict=True):
-            state, reason = health.inspect_pricing_html(sample)
-            expected = {'problem': {'problem': reason}, 'empty': {'empty': True}, 'ready': {}}[state]
-            self.assertEqual(result, expected, sample)
+    def test_rules_from_the_bundle_run_in_the_web_container_with_html_on_stdin(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            rules = Path(__file__).resolve().parents[2] / 'scripts/deploy/pricing-html.mjs'
+            shutil.copy2(rules, Path(temporary) / deploy.PRICING_RULES)
+            compose = deploy.Compose.__new__(deploy.Compose)
+            compose.args, compose.env, compose.directory, compose.bundle = ['docker', 'compose'], None, None, Path(temporary)
+
+            def run(args, *, input=None, **_options):
+                self.assertEqual(args[:6], ['docker', 'compose', 'exec', '-T', 'web', 'node'])
+                return subprocess.run(args[5:], input=input, capture_output=True, timeout=30, check=True).stdout.decode()
+
+            offer = '<script type="application/ld+json">{"@type":"Offer","price":"19.00","priceCurrency":"USD"}</script>'
+            page = '<html lang="en"><section data-pricing-state="ready" data-pricing-plans="1">%s</section>' + offer
+            with patch.object(deploy, 'run', run):
+                self.assertEqual(compose.inspect_pricing((page % '$19').encode()), {})
+                self.assertIn('USD 19.00', compose.inspect_pricing((page % '19').encode())['problem'])
+            with patch.object(deploy, 'run', side_effect=deploy.DeploymentError('withheld')):
+                self.assertIn('problem', compose.inspect_pricing(b''))
 
 
 class ComposeTest(unittest.TestCase):
@@ -229,6 +228,7 @@ class DeployTest(unittest.TestCase):
                 self.project = 'isolated'
                 self.env = {}
                 self.runtime = {}
+            inspect_pricing = None
             def __call__(self, *args, **kwargs):
                 owner.commands.append(args)
                 if args[0] == owner.failure or ('--exit-code-from' in args and owner.failure == 'migration'):
@@ -247,7 +247,7 @@ class DeployTest(unittest.TestCase):
         self.pricing = []
         for sha in [A, B]:
             (self.directory / 'releases' / sha).mkdir()
-            (self.directory / 'releases' / sha / 'health.py').write_text('def check_pricing(\n')
+            (self.directory / 'releases' / sha / deploy.PRICING_RULES).write_text('')
         for mock in self.patches:
             mock.start()
         self.addCleanup(self.tmp.cleanup)
@@ -272,7 +272,7 @@ class DeployTest(unittest.TestCase):
         self.pricing = ['/zh/pricing：缺价格']
         with self.assertRaises(deploy.PricingError) as raised:
             deploy.local(self.args)
-        for part in ['已经发布', '不会自动退回', '/zh/pricing：缺价格', '/api/health', '不用重新发布', 'check-pricing-html.mjs https://example.com']:
+        for part in ['已经发布', '不会自动退回', '/zh/pricing：缺价格', '/api/health', '不用重新发布', f'check-pricing-html.mjs https://example.com {B}']:
             self.assertIn(part, str(raised.exception))
         # 版本已经记成功，之后仍能照常退回
         state = json.loads(self.statefile.read_text())
@@ -284,9 +284,15 @@ class DeployTest(unittest.TestCase):
         self.assertIn('selfhost.pricing.failed', errors.getvalue())
         self.assertNotIn('Rollback', errors.getvalue())
 
+    def test_other_version_after_release_asks_to_release_the_target_again(self):
+        self.pricing = [deploy.WRONG_VERSION]
+        with self.assertRaisesRegex(deploy.PricingError, '重新发布目标提交.*' + B) as raised:
+            deploy.local(self.args)
+        self.assertNotIn('不用重新发布', str(raised.exception))
+
     def test_rollback_to_release_without_pricing_check_is_an_explicit_skip(self):
         deploy.atomic_json(self.statefile, {'project': 'isolated', 'successful': self.plan, 'attempted': {**self.plan, 'sha': B}})
-        (self.directory / 'releases' / A / 'health.py').write_text('def wait_health(\n')
+        (self.directory / 'releases' / A / deploy.PRICING_RULES).unlink()
         self.pricing = ['不该检查']
         self.args.rollback, self.args.sha, self.args.bundle = A, None, None
         output = io.StringIO()

@@ -19,7 +19,7 @@ import uuid
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
-from release.bundle import RUNTIME_FILES, SERVICE_ENV, build_bundle
+from release.bundle import RUNTIME_FILES, SERVICE_ENV, SOURCE_PATHS, build_bundle
 
 ROOT = Path(__file__).parent
 NODE = 'node:22.23.3-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392'
@@ -29,6 +29,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 const role = process.env.FIXTURE_ROLE
 const version = process.env.APP_VERSION
+const PRICING = '<html lang="en"><section data-pricing-state="ready" data-pricing-plans="1">$19</section>' +
+  '<script type="application/ld+json">{"@type":"Offer","price":"19.00","priceCurrency":"USD"}</script></html>'
 const record = stage => fs.appendFileSync('/state/migrations', JSON.stringify({stage, version}) + '\n')
 if (role === 'migrate') {
   record('start')
@@ -40,12 +42,12 @@ if (role === 'postgres' && !fs.existsSync('/state/task')) fs.writeFileSync('/sta
 let server
 if (role === 'web' || role === 'jobs') {
   server = http.createServer((request, response) => {
-    // 夹具没有定价页：发布后的价格检查应写明跳过
-    if (request.url === '/pricing') {response.writeHead(404); response.end(); return}
+    // 一个带价格的套餐：发布后的检查真的在 web 容器里核对
+    if (request.url === '/pricing') {response.end(PRICING); return}
     response.setHeader('content-type', 'application/json')
     response.end(JSON.stringify({status: 'ok', version: role === 'web' && process.env.FIXTURE_OLD_SHA || version,
       db: {status: 'up'}, cache: {status: 'up'}, queue: {status: 'up'}, scheduler: {status: 'up'},
-      jobs: {lastCronAt: new Date().toISOString()}, fixture: true}))
+      jobs: {lastCronAt: new Date().toISOString()}, pricing: {pages: ['/pricing']}, fixture: true}))
   }).listen(role === 'web' ? 3000 : 3001, '0.0.0.0')
 } else if (role === 'caddy') {
   server = http.createServer((request, response) => {
@@ -113,9 +115,10 @@ class Acceptance:
         source = self.directory / 'source'
         target = source / 'deploy/selfhost'
         for name in RUNTIME_FILES:
-            path = target / name
+            origin = SOURCE_PATHS.get(name, 'deploy/selfhost/' + name)
+            path = source / origin
             path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / name, path)
+            shutil.copy2(ROOT.parents[1] / origin, path)
         (target / 'images').mkdir()
         shutil.copy2(ROOT / 'images/catalog.json', target / 'images/catalog.json')
         (source / 'fixture.mjs').write_text(PROGRAM)

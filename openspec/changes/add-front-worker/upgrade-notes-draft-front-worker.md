@@ -95,6 +95,9 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 13. 处理定价页。
    - 在 `apps/web/src/features/marketing/pricing-kind.project.ts` 写明套餐类型：`both`（订阅与积分包都有，默认）、`subscriptions` 或 `packs`。写错时标题会在金额出现时变一次，服务端日志有 `pricing.kind_mismatch`。
    - 改过定价页的，确认 `snapshot: true` 时显示加载态、不显示金额，用 `features/marketing/pricing-loader.isomorphic.ts` 的 `loadPricing` 取数，目录区用 `pricing-page.tsx` 的 `PricingBody` 标出状态和带价格的套餐数（发布后检查靠这两个标记判断）。收在切换里的价格也要在卡片上写出来。`pricingKind` 移到 `features/marketing/pricing-data.ts`，参数由分组改为套餐列表，目录为空时返回 `undefined`。
+   - 删除 `apps/web/src/features/marketing/pricing-pages.project.ts`，以及项目里引用它或依赖定价页提前生成的扩展：定价页不再提前生成。模板同步只报告这类删除，不会替你删。
+   - `apps/web/src/features/marketing/pricing-catalog.project.ts` 归项目所有，模板同步不改它。里面的注释若还写读库截止是 3 秒，自己改成 5 秒。
+   - 改价脚本跑完后加一步：到后台保存一次套餐。
    - 不要把 `/pricing` 加进预渲染范围：提前生成的页面里没有价格，发布后检查会失败。
 14. 自己写的检查或测试若从 `/pricing` 的页面源码里读套餐报价：报价不再输出页面上看不到的价格（例如同一套餐另一个渠道的不同金额）。调用 `isPrerenderedPath`、`prerenderEntryPages` 的代码要多传一个模板配置参数。
 15. 核对限流配置。同步工具会从 `apps/web/wrangler.jsonc` 删掉模板自带的 `ratelimits`，加上 `RATE_LIMITER` 绑定和 `apps/web/wrangler.limiter.jsonc`。（适用：target=cloudflare）
@@ -116,7 +119,11 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 - `/api/health` 新增 `front`（前置的版本；为 `null` 说明请求没有经过前置），响应头新增 `x-front-commit`。
 - 新增两个项目自有文件：`features/marketing/pricing-kind.project.ts`（定价页套餐类型）、`features/auth/auth-pages.project.ts`（提前生成哪几份登录、注册、忘记密码页），都在 `apps/web/src/` 下。后一份写 `undefined` 时按启用的语言各生成一份（各站按域名使用不同默认语言的多站点项目除外，全部保持动态），写 `[]` 时全部保持动态。
 - 构建新增一项检查：`apps/web/scripts/check-auth-html.mjs`（登录类页面的登录方式和人机验证 key 与配置一致，正式环境不能有官方测试 key）。清单里少生成一份或多出一份都会构建失败。
-- 发布后新增一项检查：`scripts/deploy/check-pricing-html.mjs <站点地址>`（各语言定价页不执行脚本也看得到价格，与套餐报价一致）。预发、生产流程自动运行，也可以单独运行；自托管在发布命令里做同样的检查，没通过时退出码是 3。
+- 发布后新增一项检查：`scripts/deploy/check-pricing-html.mjs <站点地址> <目标提交>`（各语言定价页不执行脚本也看得到价格，币种和金额与套餐报价一致，并核对线上就是目标提交）。预发、生产流程自动运行，也可以单独运行；自托管在发布命令里做同样的检查，没通过时退出码是 3，发布包因此多带一个 `pricing-html.mjs`。
+- `/api/health` 新增 `pricing.pages`：这个域名下各语言定价页的地址，关闭计费时为空。发布后检查按它决定查哪些页面、能不能跳过。
+- 公开套餐目录的后台刷新间隔由 5 分钟改为 1 小时，爬虫不会再让数据库一直醒着。后台保存套餐仍立即生效；用脚本直接改价的，到后台保存一次套餐即可立即生效，否则最多 1 小时。
+- 定价页不再由服务端读站点公告，横幅打开后才出现。
+- 部署缺少无关的变量或绑定时，定价页仍能打开（其他动态页面照旧报错），购买入口关闭。
 - 只有构建快照时，公开定价接口不再下发快照里的示例套餐与金额，`plans` 与 `prices` 为空，仍带 `snapshot: true`。
 - `deploy-web.mjs check` 增加第三方登录密钥名称的核对；`pnpm deploy:resources --apply` 在创建资源之前也核对一次。发布令牌不需要新权限，创建资源之前还核对域名归属、同名 DNS 与路由占用（域名还是占位值时跳过）。维护者本地创建资源用的令牌要有 Workers Scripts Read、公开域名所在 Zone 的 Workers Routes Read，域名还没归任何 Worker 时再加 Zone Read 与 DNS Read。
 - 带预发的项目：预发发布工作流的手动入口可以填 `sha` 重新发布旧提交；每次运行的标题写明实际部署的提交，正式发布按它认预发成功。升级前的旧记录仍然有效，但升级合并到 main 之前的运行都不要点 Re-run，改从 main 手动填提交。自己改过这个工作流的，保留 `run-name`，并让它与 `DEPLOY_SHA`、检出的 `ref` 用同一个表达式。

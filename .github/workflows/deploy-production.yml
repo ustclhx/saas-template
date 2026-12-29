@@ -284,7 +284,8 @@ jobs:
         run: bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" finalize
 
   # 全部程序发布、核对与冒烟之后单独跑：不执行脚本，各语言定价页的 HTML 里都要有价格（openspec marketing-site「公开定价页」）。
-  # 失败时线上已经是新版本、不会退回，只重跑这一个任务即可（gh run rerun <id> --failed）。
+  # 失败时线上已经是新版本、不会退回，只重跑这一个任务即可（gh run rerun <id> --failed）；
+  # 重跑时线上已换成别的版本也会失败，那时要重新发布目标提交。
   # 脚本取自目标提交：退回到没有这项检查的旧版本时跳过，不挡回退。
   pricing:
     needs: [verify, deploy]
@@ -294,6 +295,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -302,10 +304,11 @@ jobs:
       - name: Check prices in pricing page HTML
         env:
           SITE_URL: ${{ needs.deploy.outputs.url }}
+          TARGET_SHA: ${{ needs.verify.outputs.sha }}
         run: |
           script=scripts/deploy/check-pricing-html.mjs
           if [ ! -f "$script" ]; then
             echo '::notice::定价页价格检查：跳过，发布的是没有这项检查的旧版本'
             exit 0
           fi
-          node "$script" "$SITE_URL"
+          node "$script" "$SITE_URL" "$TARGET_SHA"
