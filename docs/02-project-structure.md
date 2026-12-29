@@ -25,6 +25,7 @@ saas-template/
 │  │  ├─ messages-admin/          # 后台文案（单独的工程，固定 en、zh）：{en,zh}/<feature>.json
 │  │  ├─ .dev.vars.example       # 本地认证模板；支付配置使用根目录 .env.example
 │  │  ├─ wrangler.front.jsonc    # 前置 Worker：公开域名（routes）只写在这里
+│  │  ├─ wrangler.limiter.jsonc  # 计数 Worker：限流的 Durable Object，没有公开入口（入口 src/limiter）
 │  │  └─ wrangler.jsonc          # 主 Worker：绑定、vars 与运行位置（placement），没有公开地址
 │  └─ jobs/                       # 纯 Worker：Workflows / Queue 消费者 / Cron
 │     ├─ src/

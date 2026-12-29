@@ -46,7 +46,6 @@ const wranglerBindings = {
   kv: ['kv_namespaces'],
   queue: ['queues', 'producers'],
   r2: ['r2_buckets'],
-  rate_limit: ['ratelimits'],
   service: ['services'],
   workflow: ['workflows'],
 }
@@ -196,7 +195,7 @@ export function prunePluginBindings(source, disabled, retained = []) {
       disabled.filter((binding) => binding.kind === kind).map(({ name }) => name),
     )
     if (!names.size) continue
-    const nameKey = kind === 'rate_limit' || kind === 'durable_object' ? 'name' : 'binding'
+    const nameKey = kind === 'durable_object' ? 'name' : 'binding'
     for (const scope of scopes) {
       result = dropBindingKind(result, scope, fields, names, nameKey)
     }

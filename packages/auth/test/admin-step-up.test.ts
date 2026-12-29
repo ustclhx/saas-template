@@ -243,7 +243,7 @@ describe('admin step-up: email code and password', () => {
     expect((await stepUp.status(a.session)).lockedUntil).toBeNull()
   })
 
-  it('rate limits by IP and account through RL_AUTH', async () => {
+  it('rate limits by IP and account', async () => {
     const a = await account('ratelimit')
     const { stepUp } = await service({ rateLimiter: countingRateLimiter(1) })
     await stepUp.verify(a.session, { method: 'password', password: PASSWORD })

@@ -249,7 +249,12 @@ function createCloudflareWebRuntime(
     ),
     (pending) => ctx.waitUntil(pending),
   )
-  const rateLimiter = createCloudflareRateLimiter(env)
+  const adminMcpLimit = templateConfig.plugins['admin-mcp']?.rateLimitPerMinute
+  const rateLimiter = createCloudflareRateLimiter(env.RATE_LIMITER, {
+    ...(typeof adminMcpLimit === 'number' && {
+      policies: { 'admin-mcp': { limit: adminMcpLimit, periodSeconds: 60 } },
+    }),
+  })
   const queue = createCloudflareQueue(env.EMAIL_QUEUE)
   const workersAi = env.AI
   const createAuth = (db: Database, authCache: KeyValueStore = cache) => {

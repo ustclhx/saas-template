@@ -16,7 +16,7 @@ PROBE_ROUNDS=50 pnpm --filter @saas/auth probe:cpu
 1. 本地 workerd 的时钟在纯计算期间是否推进（线上 Workers 的时钟只在 I/O 后推进，Worker 内无法这样计时）；
 2. 哈希原语：scrypt（`better-auth/crypto`，workerd 中走 `node:crypto` 原生实现，N=16384、r=16、p=1）与 PBKDF2-HMAC-SHA256（`src/password.ts`，100,000 次迭代）的哈希 / 校验；
 3. 本地 workerd 是否接受超过 100,000 次的 PBKDF2 迭代；
-4. 经 `auth.handler` 的完整流程：注册、登录、密码错误的登录、修改密码，分别用 PBKDF2 与 scrypt（`vi.doMock` 替换 hasher）；关闭 Turnstile 与 RL_AUTH；
+4. 经 `auth.handler` 的完整流程：注册、登录、密码错误的登录、修改密码，分别用 PBKDF2 与 scrypt（`vi.doMock` 替换 hasher）；关闭 Turnstile 与限流；
 5. 对照：不涉及密码的 `get-session`（绕过 Cookie 缓存、KV 命中）与单次 `select 1`。
 
 ## 局限

@@ -3,11 +3,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: 生产发布顺序、串行与版本确认
-生产发布 MUST 串行执行，按「解析部署资源 → 构建 jobs、主 Worker 与前置 Worker → 数据库迁移 → 部署 jobs → 部署主 Worker → 部署前置 Worker」顺序进行；任一生产域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker。任一步失败 MUST 停止后续步骤；资源解析或构建失败时 MUST NOT 执行迁移。生产资源解析 MUST 只查找、不创建，jobs 与主 Worker MUST 使用解析生成的部署配置。部署后 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 与 `front.version` 都等于本次提交的完整 SHA；限定时间内未满足 MUST 使流水线失败。日志 MUST NOT 包含连接串或密钥。
+生产发布 MUST 串行执行，按「解析部署资源 → 构建 jobs、限流计数 Worker、主 Worker 与前置 Worker → 数据库迁移 → 部署 jobs → 部署限流计数 Worker → 部署主 Worker → 部署前置 Worker」顺序进行；任一生产域名仍归主 Worker，或已归前置但不能逐个证明由前置处理时，SHALL 在限流计数 Worker 之后改为先部署前置 Worker、再部署主 Worker，且每个域名都由本次提交的前置处理之后才部署主 Worker。任一步失败 MUST 停止后续步骤；资源解析或构建失败时 MUST NOT 执行迁移。生产资源解析 MUST 只查找、不创建，jobs 与主 Worker MUST 使用解析生成的部署配置。部署后 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 与 `front.version` 都等于本次提交的完整 SHA；限定时间内未满足 MUST 使流水线失败。日志 MUST NOT 包含连接串或密钥。
 
 #### Scenario: 正常发布
 - **WHEN** 已审批的生产发布开始
-- **THEN** 资源解析找到全部生产资源，三个 Worker 构建成功后，生产数据库应用全部迁移，随后 jobs、主 Worker、前置 Worker 依次部署，健康检查中两者都返回本次完整 SHA
+- **THEN** 资源解析找到全部生产资源，全部 Worker 构建成功后，生产数据库应用全部迁移，随后 jobs、限流计数 Worker、主 Worker、前置 Worker 依次部署，健康检查中主 Worker 与前置都返回本次完整 SHA
 
 #### Scenario: 生产资源缺失
 - **WHEN** 已审批的生产发布中，资源解析找不到约定名称的生产队列
@@ -19,7 +19,7 @@
 
 #### Scenario: 迁移失败
 - **WHEN** 生产迁移失败
-- **THEN** jobs、主 Worker 与前置 Worker 均不部署，生产继续运行上一版本，流水线失败
+- **THEN** jobs、限流计数 Worker、主 Worker 与前置 Worker 均不部署，生产继续运行上一版本，流水线失败
 
 #### Scenario: 并发发布
 - **WHEN** 一次生产发布进行中又推送了新的版本 tag
@@ -47,6 +47,17 @@
 #### Scenario: 迁移会被永远跳过
 - **WHEN** 目标提交里有一条还没应用的迁移，时间早于数据库最新的记录
 - **THEN** 流水线在部署前失败，指出这条迁移，并提示把它的时间改到最新记录之后
+
+### Requirement: 生产与 staging 凭据和资源隔离
+生产 MUST 使用独立的 Neon 项目、Hyperdrive、KV、Queues、Workflows、R2 与限流计数 Worker；仓库带预发时 MUST NOT 复用 staging 的数据库、资源 ID 或 secrets。生产迁移凭据 MUST 只存在于 `production` environment，PR 流水线与 staging 流水线（如有）MUST NOT 获得。
+
+#### Scenario: PR 流水线
+- **WHEN** 一个 PR 或 main → staging 发布运行
+- **THEN** 其作业环境中不存在生产数据库凭据，也无法部署生产 Worker
+
+#### Scenario: 不带预发项目的 PR 流水线
+- **WHEN** 不带预发的项目运行 PR 或 main CI
+- **THEN** 其作业环境中不存在生产数据库凭据，也无法部署生产 Worker
 
 ## ADDED Requirements
 
@@ -80,7 +91,7 @@
 - **THEN** 流水线在迁移前失败，旧地址继续可用
 
 ### Requirement: 发布后核对线上 Worker
-健康检查通过后，流水线 SHALL 只读核对前置、主 Worker 与 jobs 的当前部署都只有本次上传的一个版本且占 100%，健康接口回报的前置与主 Worker 版本 ID 与控制面一致，生产域名归前置 Worker，主 Worker 没有域名、workers.dev 地址与版本预览地址。边缘传播 SHALL 有限次重试且有总时限；令牌被拒（401/403）MUST 直接失败不重试；仍不满足 MUST 使流水线失败并给出排查提示。
+健康检查通过后，流水线 SHALL 只读核对前置、主 Worker、限流计数 Worker 与 jobs 的当前部署都只有本次上传的一个版本且占 100%，健康接口回报的前置与主 Worker 版本 ID 与控制面一致，生产域名归前置 Worker，主 Worker 没有域名、workers.dev 地址与版本预览地址。边缘传播 SHALL 有限次重试且有总时限；令牌被拒（401/403）MUST 直接失败不重试；仍不满足 MUST 使流水线失败并给出排查提示。
 
 #### Scenario: 域名没有移到前置
 - **WHEN** 发布完成后生产域名仍归主 Worker
@@ -91,11 +102,15 @@
 - **THEN** 重试到时限后流水线失败，并指出该 Worker 与版本
 
 ### Requirement: 回滚到旧结构时的核对范围
-回滚到没有前置 Worker 配置的旧 tag 时，流水线 SHALL 跳过前置步骤与前置核对，由旧的 web 部署取回域名。旧 tag 的 web 部署配置未声明 version_metadata 绑定时，MUST NOT 探测健康接口的 Worker 版本字段（边缘上可能仍是上一版回报的 ID），只核对控制面。旧 tag 的完整提交 MUST 仍由健康检查核对。
+回滚到没有前置 Worker 配置的旧 tag 时，流水线 SHALL 跳过前置步骤与前置核对，由旧的 web 部署取回域名。旧 tag 的 web 部署配置未声明 version_metadata 绑定时，MUST NOT 探测健康接口的 Worker 版本字段（边缘上可能仍是上一版回报的 ID），只核对控制面。旧 tag 没有限流计数 Worker 配置时，流水线 SHALL 跳过它的部署与核对，MUST NOT 删除或改动线上已有的计数 Worker，以便再次切换。旧 tag 的完整提交 MUST 仍由健康检查核对。
 
 #### Scenario: 回滚到单 Worker 旧版本
 - **WHEN** 维护者回滚到没有前置 Worker 配置的旧 tag
 - **THEN** 旧 web 部署取回域名，健康检查返回旧 tag 的完整 SHA，前置 Worker 不再接收访客请求
+
+#### Scenario: 退回限流改造前的版本再切回
+- **WHEN** 维护者先发布没有限流计数 Worker 配置的旧提交，再重新发布新提交
+- **THEN** 两次部署都成功，既有智能体对话数据不变，计数 Worker 全程保留
 
 ### Requirement: 核对生产主 Worker 运行位置
 生产部署前，流水线 SHALL 只读识别数据库所在地区，并与实测对照表核对主 Worker 配置的运行位置；不一致或对照表没有该地区时 MUST 在迁移前停止并给出实测办法。显式关闭运行位置时 SHALL 跳过该比较。部署后 SHALL 核对 Cloudflare 上的实际设置与配置一致，不一致 MUST 使流水线失败；实际执行机房与数据库往返耗时 SHALL 写入摘要，缺失或偏离时 SHALL 警告。日志 MUST NOT 包含数据库主机名。

@@ -1014,7 +1014,6 @@ generatorTest('生成副本改名与配置，排除各级密钥、链接和产�
   assert.match(result.report, /R2：查找或创建 `FILES` 绑定的私有桶，例如 `acme-files-staging`/)
   assert.match(result.report, /SENTRY_DSN/)
   assert.match(result.report, /SENTRY_AUTH_TOKEN/)
-  assert.match(result.report, /生成器为本项目的限流绑定分配 \d+–\d+ 号段/)
   assert.match(result.report, /BOOTSTRAP_ADMIN_EMAILS（可选，仅 web/)
   assert.match(result.report, /已验证且未封禁才提升/)
   assert.match(result.report, /移除名单不会自动撤销/)
@@ -1353,7 +1352,7 @@ generatorTest('自托管副本不带前置 Worker，再次作为来源也能生�
         path,
       )
     const budget = JSON.parse(await readFile(join(target, 'scripts/worker-budget.json'), 'utf8'))
-    assert.deepEqual(Object.keys(budget), ['web', 'jobs'])
+    assert.deepEqual(Object.keys(budget), ['web', 'limiter', 'jobs'])
     for (const path of paths.filter((path) => /^docs\/(?!upgrades\/).*\.md$/.test(path)))
       assert.doesNotMatch(
         await readFile(join(target, path), 'utf8'),
@@ -1559,6 +1558,15 @@ generatorTest('真实副本保留 Cloudflare 操作步骤，技能文档引用�
       assert.equal(front.env[name].name, `acme-web-front-${name}`)
       assert.equal(front.env[name].services[0].service, `acme-web-${name}`)
     }
+    // 计数 Worker 同样改名并去掉预发；主 Worker 的绑定指向改名后的它（frontWorkerProblems 逐环境核对）
+    const limiter = parseJsonc(
+      await readFile(join(copy, 'apps/web/wrangler.limiter.jsonc'), 'utf8'),
+    )
+    assert.equal(limiter.name, 'acme-web-limiter')
+    assert.deepEqual(
+      Object.entries(limiter.env).map(([name, env]) => [name, env.name]),
+      environments.map((name) => [name, `acme-web-limiter-${name}`]),
+    )
     for (const name of environments)
       assert.deepEqual(front.env[name].routes, [
         { pattern: `configure-${name}-domain.invalid`, custom_domain: true },
@@ -1591,6 +1599,7 @@ generatorTest('来源的 Cloudflare 账号与数据库地区不带进新项目�
   const paths = [
     'apps/web/wrangler.jsonc',
     'apps/web/wrangler.front.jsonc',
+    'apps/web/wrangler.limiter.jsonc',
     'apps/jobs/wrangler.jsonc',
   ]
   for (const path of paths)
@@ -1615,7 +1624,10 @@ generatorTest('来源的 Cloudflare 账号与数据库地区不带进新项目�
   for (const path of paths) {
     assert.doesNotMatch(files[path], /account_id|eeee|某某/, path)
     const { env } = parseJsonc(files[path])
-    const worker = { front: 'web-front', jobs: 'jobs' }[/front|jobs/.exec(path)?.[0]] ?? 'web'
+    const worker =
+      { front: 'web-front', limiter: 'web-limiter', jobs: 'jobs' }[
+        /front|limiter|jobs/.exec(path)?.[0]
+      ] ?? 'web'
     assert.equal(env.production.name, `acme-${worker}-production`)
     assert.deepEqual(env.staging.placement, { mode: 'off' })
   }
@@ -1653,7 +1665,17 @@ generatorTest('来源项目改过资源名称、配了多个域名与统计时�
     kv_namespaces: [{ binding: 'CACHE', id, preview_id: id }],
     d1_databases: [{ binding: 'OLD', database_name: 'custom-source-d1', database_id: id }],
     vars: { ...stats, R2_FILES_BUCKET: `custom-source-files${env}` },
+    durable_objects: {
+      bindings: [
+        {
+          name: 'RATE_LIMITER',
+          class_name: 'RateLimitCounter',
+          script_name: `custom-source-counter${env}`,
+        },
+      ],
+    },
   })
+  const limiter = (env) => ({ name: `custom-source-counter${env}` })
   const front = (env) => ({
     name: `custom-source-edge${env}`,
     services: [{ binding: 'MAIN', service: `custom-source-main${env}` }],
@@ -1677,6 +1699,7 @@ generatorTest('来源项目改过资源名称、配了多个域名与统计时�
   const source = {
     'apps/web/wrangler.jsonc': environments(main),
     'apps/web/wrangler.front.jsonc': environments(front),
+    'apps/web/wrangler.limiter.jsonc': environments(limiter),
     'apps/jobs/wrangler.jsonc': environments(jobs),
   }
   for (const [path, config] of Object.entries(source)) await f.file(path, JSON.stringify(config))
@@ -1701,7 +1724,7 @@ generatorTest('来源项目改过资源名称、配了多个域名与统计时�
     )
     copied[path] = parseJsonc(await read(path))
   }
-  const [web, edge, worker] = Object.values(copied)
+  const [web, edge, counter, worker] = Object.values(copied)
   for (const [env, suffix] of [
     [web, ''],
     [web.env.staging, '-staging'],
@@ -1710,6 +1733,7 @@ generatorTest('来源项目改过资源名称、配了多个域名与统计时�
     assert.equal(env.name, `acme-web${suffix}`)
     assert.equal(env.workflows[0].name, `acme-ai-media${suffix}`)
     assert.equal(env.workflows[0].script_name, `acme-jobs${suffix}`)
+    assert.equal(env.durable_objects.bindings[0].script_name, `acme-web-limiter${suffix}`)
     assert.equal(env.queues.producers[0].queue, `acme-email${suffix}`)
     assert.equal(env.vars.R2_FILES_BUCKET, env.r2_buckets[0].bucket_name)
     assert.equal(env.r2_buckets[0].bucket_name, `acme-files${suffix}`)
@@ -1720,6 +1744,7 @@ generatorTest('来源项目改过资源名称、配了多个域名与统计时�
   for (const name of ['staging', 'production']) {
     assert.equal(edge.env[name].name, `acme-web-front-${name}`)
     assert.equal(edge.env[name].services[0].service, web.env[name].name)
+    assert.equal(counter.env[name].name, `acme-web-limiter-${name}`)
     assert.deepEqual(edge.env[name].routes, [
       { pattern: `configure-${name}-domain.invalid`, custom_domain: true },
     ])
@@ -1956,7 +1981,6 @@ function productionBindings(source) {
     ...(env.workflows ?? []).map(({ binding }) => binding),
     ...(env.queues?.producers ?? []).map(({ binding }) => binding),
     ...(env.durable_objects?.bindings ?? []).map(({ name }) => name),
-    ...(env.ratelimits ?? []).map(({ name }) => name),
     ...(env.services ?? []).map(({ binding }) => binding),
     ...(env.send_email ?? []).map(({ name }) => name),
   ].sort()
@@ -2511,44 +2535,29 @@ generatorTest('selfhost 继承发布和运维材料，排除真值，并再次�
   assert.match(next.report, /second-selfhost|second-owner\/second/)
 })
 
-generatorTest('Cloudflare 生成副本使用稳定且独立的限流号段与资源清单', async (t) => {
+generatorTest('Cloudflare 生成副本的资源清单与占位 ID', async (t) => {
   const temp = await mkdtemp(join(tmpdir(), 'bootstrap-resources-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
-  const blocks = []
-  const assignments = []
   for (const [name, folder] of [
     ['acme', 'first'],
     ['globex', 'second'],
-    ['acme', 'repeat'],
   ]) {
     const { target, report } = await createProject({
       name,
       domain: `${name}.example`,
       output: join(temp, folder),
     })
-    const ids = []
     for (const app of ['web', 'jobs']) {
       const config = parseJsonc(await readFile(join(target, `apps/${app}/wrangler.jsonc`), 'utf8'))
       assert.deepEqual(checkEnvs(app, config), [])
       // 新项目不带预发：只有顶层与 production
       assert.equal(config.env.staging, undefined)
       for (const scope of [config, config.env.production]) {
-        ids.push(...(scope.ratelimits ?? []).map(({ namespace_id }) => namespace_id))
         for (const resource of [...(scope.kv_namespaces ?? []), ...(scope.hyperdrive ?? [])]) {
           assert.match(resource.id, PLACEHOLDER_ID)
         }
       }
     }
-    assert.equal(ids.length, 10)
-    assert.equal(new Set(ids).size, ids.length)
-    const block = Math.floor(Number(ids[0]) / 100) * 100
-    assert.ok(block >= 10_000 && block <= 999_900)
-    assert.deepEqual(
-      ids,
-      Array.from({ length: ids.length }, (_, index) => String(block + index)),
-    )
-    blocks.push(block)
-    assignments.push(ids)
 
     if (folder === 'first') {
       const setup = await readFile(join(target, 'PROJECT_SETUP.md'), 'utf8')
@@ -2568,8 +2577,6 @@ generatorTest('Cloudflare 生成副本使用稳定且独立的限流号段与资
           '先录入已启用的第三方登录密钥，再创建资源：在 apps/web 目录逐个运行 `pnpm exec wrangler secret put <名称> --env production`，名称为 GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、GITHUB_CLIENT_ID、GITHUB_CLIENT_SECRET。主 Worker 还不存在时命令会问要不要建一个空的，答是。顺序反了，下面带 `--apply` 的创建会停下，什么都不建。',
           '',
           '在当前进程环境提供 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID。plan 列出资源来源和缺项，资源齐全时生成部署配置。保留 wrangler.jsonc 中的占位 ID。生产发布流水线只查找不创建：首次正式发布前，在本机用有写权限的令牌运行 `pnpm deploy:resources --env production --apply --allow-production` 创建缺失的 KV、R2 桶和队列。',
-          '',
-          `生成器为本项目的限流绑定分配 ${block}–${block + 99} 号段。同一 Cloudflare 账号部署多个项目时，核对号段是否重叠。`,
         ].join('\n'),
       )
       const required = setup.split('### 需要提供\n\n')[1]?.split('\n\n## Worker Secrets')[0]
@@ -2579,8 +2586,6 @@ generatorTest('Cloudflare 生成副本使用稳定且独立的限流号段与资
       assert.match(required, /AI Gateway 与 AI_GATEWAY_ID/)
     }
   }
-  assert.notEqual(blocks[0], blocks[1])
-  assert.deepEqual(assignments[0], assignments[2])
 })
 
 // 默认副本里不跑的脚本测试：只登记确需安装子包依赖的文件并写明原因，由 verify 的真实安装覆盖。

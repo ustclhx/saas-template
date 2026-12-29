@@ -95,7 +95,7 @@ CLI 参数，键排序、列表去重保序，不包含输出目录）和 `migra
 用已生成副本再次生成时，会重新记录当前源状态，不继承旧记录。
 同一源与参数的生成文件列表、内容和权限保持一致；普通文件为 0644、可执行文件和目录为 0755。
 Hyperdrive / KV 的部署 ID 使用可识别的占位值，AI Gateway / R2 账号标识保持为空，由部署资源解析补齐。
-生成器根据项目名分配限流号段，在 web 与 jobs 的顶层与各环境配置中为每个限流绑定分配不同的 ID。
+限流的计数 Worker（`apps/web/wrangler.limiter.jsonc`）随项目改名，与主 Worker 的绑定保持一致；随发布自动创建，不用填 ID。
 Queue 名会同步到 jobs 消费者与测试。
 FILES 桶按项目改名，R2_FILES_BUCKET 与绑定保持一致；文本模式也保留文件清理 Cron 所需的 FILES 桶。
 清单按 AI、支付、OAuth 与 Turnstile 开关列出资源与密钥，并按启用的插件列出所需绑定与密钥。
@@ -233,10 +233,6 @@ AI 关闭且积分模块可按需保留。仅清空支付 Provider 列表时 bil
 创建缺失资源），正式发布与模板发版都要求同一提交预发成功。预发的建库与 Hyperdrive 见 [staging-neon](runbooks/staging-neon.md)。
 
 <!-- template-only:end -->
-限流 ID 使用 `10000–999999` 中以项目名哈希选出的连续 100 个整数。
-同一 Cloudflare 账号内的项目仍可能选中同一号段。部署前可按 `PROJECT_SETUP.md` 登记并核对各项目的号段。
-[Cloudflare Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)（2026-11-26 核对）
-
 上线前按 [成本基线](runbooks/production-neon.md#4-项目设置与预算) 配置：Neon 0.25–1 CU、production reduced Cron、扫描路径 WAF 规则，且不做高频健康轮询。
 
 <!-- template-only:start -->

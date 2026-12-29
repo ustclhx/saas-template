@@ -12,7 +12,7 @@ import { resolveRequestShareCardSite } from './site.ts'
 
 /** 文档请求在渲染前已查找过的结果；SSR 内调用的 server function 复用它，避免重复消耗限流配额。 */
 const documentLookups = new WeakMap<Request, ShareLookup>()
-/** 渲染前查找失败（数据库不可达等）的文档请求：页面直接渲染兜底错误界面，不再重复查库。 */
+/** 渲染前查找失败（数据库不可达、限流计数不可用等）的文档请求：页面直接渲染兜底错误界面，不再重复查库。 */
 const failedLookups = new WeakSet<Request>()
 
 /** 分享页边缘缓存上限 5 分钟；有效分享不超过剩余有效期，到期后边缘不再返回旧页面。 */
@@ -28,7 +28,7 @@ export function sharePageHeaders(result: ShareLookup, now = new Date()) {
 
 /**
  * `/s/$type/$token` 文档请求的服务端入口（design 第 8、9 条）：渲染前完成撤销、格式、限流、
- * 解析与到期检查。限流直接返回 429（页面渲染只能给出 200 / 404 / 500）；其余结果交给页面渲染，
+ * 解析与到期检查。限流直接返回 429（页面渲染只能给出 200 / 404 / 500）；限流计数不可用时渲染错误界面并把状态改成 503；其余结果交给页面渲染，
  * 再统一加上边缘缓存（最多 5 分钟且不超过剩余有效期）与 noindex。每次访问都会调用项目的 resolve（会查库），访问来自
  * 真实访客与平台抓取器；撤销最迟 5 分钟后生效，失效函数写入的 KV 标记先于 resolve 检查。
  */
@@ -52,13 +52,10 @@ export async function handleSharePageRequest<N>({
     // 公开页面优先（public-site-availability）：交给页面渲染带导航的错误界面，而不是整页 500 文本；
     // 错误页不进边缘缓存。
     log.error('share_page.lookup_failed', { error })
-    failedLookups.add(request)
-    const ctx = await next()
-    const response = (ctx as { response?: Response } | undefined)?.response
-    response?.headers.set('cache-control', 'no-store')
-    response?.headers.set('x-robots-tag', 'noindex')
-    return ctx
+    return renderFailure(request, next)
   }
+  // 原因已由限流适配器记日志（rate_limit.unavailable）
+  if (result.status === 'unavailable') return renderFailure(request, next, 503)
   if (result.status === 'rate-limited')
     return new Response('Too many requests. Please try again in a minute.\n', {
       status: 429,
@@ -78,16 +75,34 @@ export async function handleSharePageRequest<N>({
   return ctx
 }
 
+/** 渲染错误界面，不进边缘缓存；渲染只会给出 500，要别的状态时用同一份正文换掉。 */
+async function renderFailure<N>(
+  request: Request,
+  next: () => N | Promise<N>,
+  status?: number,
+): Promise<Awaited<N> | Response> {
+  failedLookups.add(request)
+  const ctx = await next()
+  const response = (ctx as { response?: Response } | undefined)?.response
+  response?.headers.set('cache-control', 'no-store')
+  response?.headers.set('x-robots-tag', 'noindex')
+  return response && status
+    ? new Response(response.body, { status, headers: response.headers })
+    : ctx
+}
+
 /** 页面数据：文档请求复用渲染前的结果，客户端路由跳转（server function 请求）时自行查找。 */
 export async function loadSharePage(input: {
   type: string
   token: string
 }): Promise<SharePageView> {
   const request = getRequest()
-  if (failedLookups.has(request))
+  const result: ShareLookup = failedLookups.has(request)
+    ? { status: 'unavailable' }
+    : (documentLookups.get(request) ??
+      (await lookupShare(shareLookupDeps(), { ...input, page: true })))
+  if (result.status === 'unavailable')
     throw new AppError('SHARE_UNAVAILABLE', 'Share page is unavailable', { status: 503 })
-  const result =
-    documentLookups.get(request) ?? (await lookupShare(shareLookupDeps(), { ...input, page: true }))
   if (result.status !== 'ok') return { status: result.status }
   // 页面语言随卡片地址的 `l` 传给卡片路由，多语言站点的卡片与页面使用同一品牌。
   const { site, origin } = resolveRequestShareCardSite(

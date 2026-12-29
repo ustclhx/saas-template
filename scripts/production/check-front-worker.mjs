@@ -2,16 +2,24 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mainBindingProblem } from '../deploy/front-binding.mjs'
+import { limiterBindingProblem } from '../deploy/limiter-binding.mjs'
 import { configuredRegion } from '../deploy/placement.mjs'
-import { FRONT_CONFIG, MAIN_CONFIG, mainEntries, topRoutes } from '../deploy/release-target.mjs'
+import {
+  FRONT_CONFIG,
+  LIMITER_CONFIG,
+  MAIN_CONFIG,
+  mainEntries,
+  topRoutes,
+} from '../deploy/release-target.mjs'
 import { isMain } from '../lib/is-main.mjs'
 import { normalizeSiteHost, parseJsonc } from './check-wrangler-envs.mjs'
 
 /**
- * 前置 Worker 与主 Worker 的配置规则（openspec add-front-worker design §2、§11），`pnpm check` 在合并前运行：
+ * 前置、主 Worker 与计数 Worker 的配置规则（openspec add-front-worker design §2、§11、§14），`pnpm check` 在合并前运行：
  * - 主 Worker 每个环境没有域名和公开地址，显式写运行位置；写了地区就必须有前置，也不能再绑单独的登录 Worker；
  * - 两个环境不能写同一个域名；
  * - 前置只绑 ASSETS、同一环境的主 Worker 与版本元数据，不写运行位置；
+ * - 计数 Worker 没有公开入口、运行位置和其他绑定，主 Worker 每个环境绑定同一环境的那个；
  * - 所有 Worker 的名称互不相同。
  * 静态文件的归属在构建后由 apps/web/scripts/check-static-routing.ts 检查；
  * 生产域名由 check-production-domain.mjs、数据库地区由 scripts/deploy/deploy-web.mjs 在发布前核对。
@@ -32,6 +40,22 @@ const FRONT_KEYS = new Set([
   'routes',
   'workers_dev',
   'preview_urls',
+  'observability',
+  'logpush',
+  'limits',
+])
+
+/** 计数 Worker 允许的配置项，同样用允许清单 */
+const LIMITER_KEYS = new Set([
+  '$schema',
+  'name',
+  'main',
+  'account_id',
+  'compatibility_date',
+  'compatibility_flags',
+  'workers_dev',
+  'preview_urls',
+  'migrations',
   'observability',
   'logpush',
   'limits',
@@ -114,6 +138,31 @@ function frontProblems(front, main) {
   return [...problems, ...sharedHostProblems(front)]
 }
 
+function limiterProblems(limiter, main) {
+  const problems = []
+  for (const { name, label, section } of scopes(limiter)) {
+    const add = (text) => problems.push(`${LIMITER_CONFIG} ${label} ${text}`)
+    if (name && !main.env?.[name]) add(`在 ${MAIN_CONFIG} 没有对应的环境：两份配置的环境要一致`)
+    const extra = Object.keys(section).filter(
+      (key) => !LIMITER_KEYS.has(key) && !(key === 'env' && !name),
+    )
+    if (extra.length)
+      add(
+        `不能写 ${extra.join('、')}：计数 Worker 只计数，不带公开入口、运行位置和其他绑定，对象会自动建在主 Worker 附近`,
+      )
+    for (const key of ['workers_dev', 'preview_urls'])
+      if ((section[key] ?? limiter[key]) !== false) add(`要写明 "${key}": false，它没有公开入口`)
+  }
+  for (const { name, label, section } of scopes(main)) {
+    const target = name ? limiter.env?.[name] : limiter
+    const binding = target
+      ? limiterBindingProblem(section.durable_objects, target.name)
+      : `没有对应的计数 Worker：在 ${LIMITER_CONFIG} 加上 ${label}`
+    if (binding) problems.push(`${MAIN_CONFIG} ${label} ${binding}`)
+  }
+  return problems
+}
+
 /** 同一个域名只能归一个 Worker：两个环境写了同一个，后部署的会把它从另一边拿走 */
 function sharedHostProblems(front) {
   const owners = new Map()
@@ -151,8 +200,8 @@ function nameProblems(configs) {
   return problems
 }
 
-/** @returns {string[]} 问题列表，空表示通过。`front` 为 null 表示没有前置配置。 */
-export function checkFrontWorker({ main, front, jobs }) {
+/** @returns {string[]} 问题列表，空表示通过。`front`、`limiter` 为 null 表示没有这份配置。 */
+export function checkFrontWorker({ main, front, limiter, jobs }) {
   const problems = mainProblems(main)
   if (front) problems.push(...frontProblems(front, main))
   else {
@@ -163,22 +212,27 @@ export function checkFrontWorker({ main, front, jobs }) {
           `${MAIN_CONFIG} ${label} 写了 placement 却没有前置：首页等静态页会跟着搬到数据库旁边，离访客变远`,
         )
   }
+  if (limiter) problems.push(...limiterProblems(limiter, main))
+  else
+    problems.push(`找不到 ${LIMITER_CONFIG}：登录、AI 等限流靠它计数，没有它主 Worker 部署不上去`)
   return [
     ...problems,
     ...nameProblems([
       [MAIN_CONFIG, main],
       ...(front ? [[FRONT_CONFIG, front]] : []),
+      ...(limiter ? [[LIMITER_CONFIG, limiter]] : []),
       ...(jobs ? [[JOBS_CONFIG, jobs]] : []),
     ]),
   ]
 }
 
-/** 读取 `root` 下的三份配置并核对；读不出时直接报错，不当成「没有问题」。 */
+/** 读取 `root` 下的各份配置并核对；读不出时直接报错，不当成「没有问题」。 */
 export function frontWorkerProblems(root) {
   const read = (path) => parseJsonc(readFileSync(join(root, path), 'utf8'))
   return checkFrontWorker({
     main: read(MAIN_CONFIG),
     front: existsSync(join(root, FRONT_CONFIG)) ? read(FRONT_CONFIG) : null,
+    limiter: existsSync(join(root, LIMITER_CONFIG)) ? read(LIMITER_CONFIG) : null,
     jobs: read(JOBS_CONFIG),
   })
 }

@@ -1,6 +1,7 @@
 import type { Capability, Workflow } from '@saas/platform'
 import { createCloudflareRateLimiter } from '@saas/platform/cloudflare'
 import type { AgentToolServices } from '../tool-context.ts'
+import type { AgentEnv } from './deps.ts'
 
 // 工具 services 的装配（openspec add-ai-agents 决策 4、8）：实例不在 web 的请求运行时中，
 // 按 Worker 绑定创建与 web 运行时同源的依赖。Worker 插件注册表在启动时由生成文件登记一次，
@@ -27,10 +28,12 @@ function pluginAiWorkflow(env: Cloudflare.Env): AiWorkflow {
   return { available: false }
 }
 
-export function createToolServices(env: Cloudflare.Env): AgentToolServices {
+export function createToolServices(
+  env: Cloudflare.Env & Pick<AgentEnv, 'RATE_LIMITER'>,
+): AgentToolServices {
   return {
     env: env as unknown as Readonly<Record<string, unknown>>,
     aiWorkflow: pluginAiWorkflow(env),
-    rateLimiter: createCloudflareRateLimiter(env),
+    rateLimiter: createCloudflareRateLimiter(env.RATE_LIMITER),
   }
 }

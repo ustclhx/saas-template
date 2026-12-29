@@ -204,6 +204,28 @@ describe('登录', () => {
   })
 })
 
+describe('限流', () => {
+  // 不带人机验证令牌：限流先扣 IP 次数再校验令牌，放行的请求停在 403，不连外部服务
+  const signIn = (ip: string) =>
+    visit('/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: context.url, 'cf-connecting-ip': ip },
+      body: JSON.stringify({ email: 'limited@example.com', password: 'wrong-password' }),
+    }).then(async (response) => {
+      await response.body?.cancel()
+      return response.status
+    })
+
+  it('计数在独立的 Worker 里：逐个与并发都从第 11 次起拦住，换一个 IP 不受影响', async () => {
+    const sequential: number[] = []
+    for (let i = 0; i < 12; i++) sequential.push(await signIn('198.51.100.1'))
+    expect(sequential).toEqual([...Array(10).fill(403), 429, 429])
+    const concurrent = await Promise.all(Array.from({ length: 30 }, () => signIn('198.51.100.2')))
+    expect(concurrent.filter((status) => status === 403)).toHaveLength(10)
+    expect(concurrent.filter((status) => status === 429)).toHaveLength(20)
+  })
+})
+
 describe('请求体', () => {
   // 大正文接近接口上限 1 MiB：经两个进程转发，签名对得上就说明每个字节都没变
   describe.skipIf(

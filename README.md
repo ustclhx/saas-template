@@ -32,11 +32,11 @@
 
 | 服务 | 用途 | 必需性 |
 |---|---|---|
-| Cloudflare Workers | 前置、主程序与 jobs 三个 Worker | 必需 |
+| Cloudflare Workers | 前置、主程序、限流计数与 jobs 四个 Worker | 必需 |
 | Hyperdrive + Postgres（如 Neon） | 业务数据库连接池 | 必需 |
 | Workers KV | 缓存（模型注册表、OAuth token 等） | 必需 |
 | Queues | 邮件与事件异步处理 | 必需 |
-| Rate Limiting | 认证 / AI / API 限流 | 必需 |
+| Durable Objects | 认证 / AI / API 等限流的精确计数；agent 对话 | 必需 |
 | R2 | 用户文件与 AI 产出存储（S3 API 签发预签名 URL） | 必需（文件清理亦使用） |
 | Workflows | AI 媒体任务编排 | 开启图片/视频时 |
 | AI Gateway | 文本模型统一出口、BYOK 密钥与用量日志 | 开启文本 AI 时（DeepSeek 可直连） |

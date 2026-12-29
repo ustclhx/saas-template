@@ -84,7 +84,7 @@ export interface OpenTurn {
 
 export interface TurnServiceDeps {
   readonly db: Database
-  /** `RL_AI`；省略时不限流（测试） */
+  /** 用 `ai` 策略；省略时不限流（测试） */
   readonly rateLimiter?: RateLimiter | undefined
   /** 默认按订阅读取 */
   readonly entitlements?: (db: Database, workspaceId: string) => Promise<Entitlements>
@@ -328,7 +328,7 @@ export async function beginTurn(deps: TurnServiceDeps, input: BeginTurnInput): P
     }
   }
 
-  // 新的一轮：限流（按数据中心计数，只用于防刷）
+  // 新的一轮：限流（只用于防刷）
   if (
     deps.rateLimiter &&
     !(await deps.rateLimiter.limit('ai', `ai:${workspaceId}:${userId}`)).success

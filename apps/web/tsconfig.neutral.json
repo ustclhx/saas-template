@@ -8,6 +8,7 @@
     "src/env.d.ts",
     "src/server.ts",
     "src/front",
+    "src/limiter",
     "src/server/cloudflare",
     "src/plugins.worker.gen.ts",
     "src/features/marketing/pricing-cache.cloudflare-kv.test.ts"

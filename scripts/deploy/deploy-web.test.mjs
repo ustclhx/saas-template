@@ -30,6 +30,8 @@ const URL_ = `https://${HOST}`
 const MAIN = 'acme-web-production'
 const FRONT = 'acme-web-front-production'
 const JOBS = 'acme-jobs-production'
+const LIMITER = 'acme-web-limiter-production'
+const COUNTER = { name: 'RATE_LIMITER', class_name: 'RateLimitCounter', script_name: LIMITER }
 const ZONE = 'c'.repeat(32)
 const DB_HOST = 'ep-secret-name-123-pooler.us-east-2.aws.neon.tech'
 const CREDS = { CLOUDFLARE_API_TOKEN: 'secret-token', CLOUDFLARE_ACCOUNT_ID: 'd'.repeat(32) }
@@ -39,12 +41,13 @@ const EAST = { region: 'aws:us-east-1' }
 const PRIVATE = { workers_dev: false, preview_urls: false }
 const FRONT_DIST = 'dist/front/wrangler.json'
 const MAIN_DIST = 'dist/server/wrangler.json'
+const LIMITER_DIST = 'dist/limiter/wrangler.json'
 const version = (number) => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`
 
 const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers })
 
-/** 目标检出：源配置、资源解析结果与构建产物。`legacy` 时没有前置文件，域名在 web。 */
+/** 目标检出：源配置、资源解析结果与构建产物。`legacy` 时没有前置文件，域名在 web；`limiter` 为真时带计数 Worker，否则为还没有它的旧提交。 */
 function checkout(
   t,
   {
@@ -56,6 +59,8 @@ function checkout(
     dist = {},
     frontDist = {},
     oauth = [],
+    limiter = false,
+    limiterDist = {},
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-web-'))
@@ -73,6 +78,7 @@ function checkout(
       { binding: 'HYPERDRIVE_CACHED', id: 'hd2' },
     ],
     version_metadata: { binding: 'CF_VERSION_METADATA' },
+    ...(limiter && { durable_objects: { bindings: [COUNTER] } }),
     ...main,
   }
   writeFileSync(
@@ -81,6 +87,10 @@ function checkout(
   )
   write('wrangler.deploy.json', { name: 'web', ...top, env: { production: mainSection } })
   write(MAIN_DIST, { ...mainSection, ...dist })
+  if (limiter) {
+    write('wrangler.limiter.jsonc', { name: 'x', env: { production: { name: LIMITER } } })
+    write(LIMITER_DIST, { name: LIMITER, ...limiterDist })
+  }
   if (!legacy) {
     const frontSection = {
       name: FRONT,
@@ -275,7 +285,7 @@ function world({
   const wrangler =
     ({ fail, failAfter, hang, apply = {}, onDeploy = () => {} } = {}) =>
     async ({ root, config, sha, output }) => {
-      deploys.push(config === FRONT_DIST ? 'front' : 'web')
+      deploys.push({ [FRONT_DIST]: 'front', [LIMITER_DIST]: 'limiter' }[config] ?? 'web')
       if (fail === config) return { code: 1, codes: ['10023'], timedOut: false }
       const built = JSON.parse(readFileSync(join(root, 'apps', 'web', config), 'utf8'))
       const legacy = built.name === MAIN && Boolean(built.routes?.length)
@@ -575,6 +585,59 @@ test('每一步失败、写入后报错或超时都立即停下；原样重跑�
     else assert.doesNotMatch(stopped.output, /Workers Routes/, name)
     const again = await exec('deploy', root, sim)
     assert.equal(again.code, 0, `${name}：${again.output}`)
+  }
+})
+
+test('有计数 Worker 时每种顺序都先部署它；它失败时主 Worker 与前置都不动', async (t) => {
+  const root = checkout(t, { limiter: true })
+  for (const [state, order] of [
+    [{}, ['limiter', 'web', 'front']],
+    [before(), ['limiter', 'front', 'web']],
+    [daily(), ['limiter', 'web', 'front']],
+  ]) {
+    const sim = world(state)
+    const failed = await exec('deploy', root, sim, { fail: LIMITER_DIST })
+    assert.equal(failed.code, 1)
+    assert.deepEqual(failed.deploys, ['limiter'])
+    assert.match(failed.output, /计数 Worker这一步没有完成.*主 Worker 与前置都没有改动，网站照常/)
+    const { code, deploys, output } = await exec('deploy', root, sim)
+    assert.equal(code, 0, output)
+    assert.deepEqual(deploys, order)
+  }
+})
+
+test('退回没有计数 Worker 的旧提交：不部署它，线上那个留着；再发布新提交照常', async (t) => {
+  const sim = world(daily())
+  assert.equal((await exec('deploy', checkout(t, { limiter: true }), sim)).code, 0)
+  const { versionId } = sim.state.workers[LIMITER]
+  const back = await exec('deploy', checkout(t), sim)
+  assert.equal(back.code, 0, back.output)
+  assert.deepEqual(back.deploys, ['web', 'front'])
+  assert.equal(sim.state.workers[LIMITER].versionId, versionId)
+  assert.equal((await exec('deploy', checkout(t, { limiter: true }), sim)).code, 0)
+})
+
+test('主 Worker 的计数绑定不对、产物不是同一环境时，部署前停下', async (t) => {
+  const bind = (binding) => ({ durable_objects: { bindings: [binding] } })
+  for (const [options, pattern] of [
+    [
+      { limiter: true, main: bind({ ...COUNTER, script_name: 'acme-web-limiter-staging' }) },
+      /env\.production 的 durable_objects\.bindings 应恰好有一条.*acme-web-limiter-production/,
+    ],
+    [{ main: bind(COUNTER) }, /却没有计数 Worker 的配置/],
+    [
+      { limiter: true, dist: bind({ ...COUNTER, script_name: 'acme-web-limiter-staging' }) },
+      /主 Worker 构建产物的 durable_objects/,
+    ],
+    [
+      { limiter: true, limiterDist: { name: 'acme-web-limiter-staging' } },
+      /计数 Worker 构建产物不是 acme-web-limiter-production/,
+    ],
+  ]) {
+    const { code, deploys, output } = await exec('deploy', checkout(t, options), world(daily()))
+    assert.equal(code, 1)
+    assert.deepEqual(deploys, [])
+    assert.match(output, pattern)
   }
 })
 
@@ -1191,9 +1254,9 @@ test('wrangler 超时：连同它启动的子进程一起结束，只动自己�
   assert.equal(existsSync(late), false)
 })
 
-/** 发布完成后的核对：三个 Worker、域名、公开地址与运行位置。 */
+/** 发布完成后的核对：全部 Worker、域名、公开地址与运行位置。 */
 async function verifyLive(t, change = () => {}, options = {}) {
-  const root = checkout(t)
+  const root = checkout(t, { limiter: true })
   const sim = world(daily())
   const deployed = await exec('deploy', root, sim)
   assert.equal(deployed.code, 0, deployed.output)
@@ -1222,6 +1285,7 @@ async function verifyLive(t, change = () => {}, options = {}) {
       jobs: join(root, 'jobs.ndjson'),
       web: join(root, 'wrangler-web.ndjson'),
       front: join(root, 'wrangler-front.ndjson'),
+      limiter: join(root, 'wrangler-limiter.ndjson'),
     })),
   })
   return { code, output: lines.join('\n') }
@@ -1249,6 +1313,11 @@ test('发布后核对：全部一致时通过；任一项不符时失败并指�
     [undefined, { health: { db: { status: 'down' } } }, /显示数据库不可用/],
     [undefined, { health: { version: OLD } }, /web 提交 b{40} 不是本次提交/],
     [(state) => (state.workers[FRONT].sha = OLD), {}, /前置 提交 b{40} 不是本次提交/],
+    [
+      (state) => (state.workers[LIMITER].versionId = version(998)),
+      {},
+      /limiter（acme-web-limiter-production）当前版本 \S+998 不是这次上传的/,
+    ],
     [(state) => (state.workers[MAIN].placement = undefined), {}, /线上 off，配置 aws:us-east-1/],
     [
       (state) => (state.workers[FRONT].versionId = version(999)),
@@ -1288,7 +1357,7 @@ test('核对时间用完就停：同一项里还没发的请求也不再发', as
   assert.deepEqual(calls, [HOST, WWW])
 })
 
-test('核对范围取自目标提交：有前置时漏写 --front 或 --sha 报错，旧提交忽略 --front 并核对域名回到 web', async (t) => {
+test('核对范围取自目标提交：有前置、计数 Worker 时漏写参数报错，旧提交忽略这些参数并核对域名回到 web', async (t) => {
   const upload = (root, name, worker, number) => {
     const path = join(root, `${name}.ndjson`)
     writeFileSync(
@@ -1304,6 +1373,10 @@ test('核对范围取自目标提交：有前置时漏写 --front 或 --sha 报�
     'web-config': join(root, 'apps/web/dist/server/wrangler.json'),
   })
   await assert.rejects(verificationScope(files(checkout(t))), /必须给 --front/)
+  await assert.rejects(
+    verificationScope(files(checkout(t, { limiter: true }))),
+    /有计数 Worker，必须给 --limiter/,
+  )
   const root = checkout(t)
   await assert.rejects(
     verificationScope({ ...files(root), front: upload(root, 'front', FRONT, 3) }),
@@ -1312,6 +1385,7 @@ test('核对范围取自目标提交：有前置时漏写 --front 或 --sha 报�
   const scope = await verificationScope({
     ...files(checkout(t, { legacy: true })),
     front: '/不存在',
+    limiter: '/不存在',
   })
   assert.deepEqual(Object.keys(scope.uploads), ['jobs', 'web'])
   assert.deepEqual(scope.domains, [HOST, WWW])

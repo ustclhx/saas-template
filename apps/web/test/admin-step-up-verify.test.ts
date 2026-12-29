@@ -63,7 +63,7 @@ const auth = createAuth({ APP_URL, BETTER_AUTH_SECRET: SECRET }, db, {
   sendEmail: async () => {},
 })
 
-// web 测试 Worker 没有 RL_AUTH 绑定；限流语义由 @saas/auth 的集成测试覆盖
+// web 测试 Worker 没有 RATE_LIMITER 绑定；限流语义由 @saas/auth 的集成测试覆盖
 const rateLimiter = { limit: async () => ({ success: true }) }
 
 const emails: { template: string; to: string; props: { otp?: string } }[] = []

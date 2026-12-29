@@ -238,7 +238,10 @@ test('上限文件：仓库内的值有效，写错形状时报出是哪个 Work
     assert.ok(budgets[name] === null || budgets[name].gzipKiB > 0)
   const dir = mkdtempSync(join(tmpdir(), 'worker-budget-'))
   const file = join(dir, 'budget.json')
-  writeFileSync(file, JSON.stringify({ web: null, front: null, jobs: { gzipKiB: 100 } }))
+  writeFileSync(
+    file,
+    JSON.stringify({ web: null, front: null, limiter: null, jobs: { gzipKiB: 100 } }),
+  )
   assert.throws(() => readBudgets(file), /jobs 应为 null/)
   const budgetless = Object.fromEntries(Object.keys(WORKERS).map((name) => [name, null]))
   writeFileSync(file, JSON.stringify(budgetless))

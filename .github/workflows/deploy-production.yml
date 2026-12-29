@@ -209,9 +209,9 @@ jobs:
           --env production --url "$PRODUCTION_URL" --sha "$DEPLOY_SHA"
           --output-dir "$RUNNER_TEMP" --root "$GITHUB_WORKSPACE"
 
-      # 线上跑的就是这次构建：jobs、主 Worker 与前置的当前部署都只有这次上传的一个版本、占 100%，健康接口回报的版本
+      # 线上跑的就是这次构建：jobs、计数、主 Worker 与前置的当前部署都只有这次上传的一个版本、占 100%，健康接口回报的版本
       # 与控制面一致，域名归前置，主 Worker 没有公开地址（只读 Cloudflare API，有限次重试等边缘传播）。
-      # 脚本取自 main 的发布工具；没有前置的旧 tag 忽略 --front，还没有 version_metadata 绑定的只核对控制面。
+      # 脚本取自 main 的发布工具；没有前置、计数 Worker 的旧 tag 忽略 --front、--limiter，还没有 version_metadata 绑定的只核对控制面。
       # 不加 if / continue-on-error：失败必须阻止发布。输出路径与命令是固定写法，
       # scripts/ci/workflows.test.mjs 逐字比对其中的约定常量，改动时两边一起改。
       - name: Verify active Worker versions
@@ -221,7 +221,8 @@ jobs:
         run: >-
           node "$RELEASE_TOOLS/../deploy/verify-activation.mjs"
           --jobs "$RUNNER_TEMP/wrangler-jobs.ndjson" --web "$RUNNER_TEMP/wrangler-web.ndjson"
-          --front "$RUNNER_TEMP/wrangler-front.ndjson" --health "$PRODUCTION_URL/api/health"
+          --front "$RUNNER_TEMP/wrangler-front.ndjson" --limiter "$RUNNER_TEMP/wrangler-limiter.ndjson"
+          --health "$PRODUCTION_URL/api/health"
           --sha "$DEPLOY_SHA" --web-config apps/web/dist/server/wrangler.json --root "$GITHUB_WORKSPACE"
 
       # P0 门禁：sitemap / canonical / 分析脚本不得指向他站（docs/analytics.md）

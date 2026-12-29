@@ -67,7 +67,17 @@ test('主 Worker 改过名称、写了账号和运行位置时，前置跟着项
   ])
     .replace('"name": "acme-web",', `"name": "shop",\n  "account_id": "${account}",`)
     .replace('acme-web-production', 'shop-live')
-  const result = moveToFront({ project, base, target, front })
+  const limiter =
+    '{\n  "name": "acme-web-limiter",\n  "env": {\n    "staging": {\n      "name": "acme-web-limiter-staging"\n    },\n    "production": {\n      "name": "acme-web-limiter-production"\n    }\n  }\n}\n'
+  const result = moveToFront({ project, base, target, front, limiter })
+  assert.deepEqual(parseJsonc(result.limiter), {
+    name: 'acme-web-limiter',
+    account_id: account,
+    env: {
+      staging: { name: 'acme-web-limiter-staging' },
+      production: { name: 'acme-web-limiter-production', account_id: account },
+    },
+  })
   const moved = parseJsonc(result.front)
   assert.equal(moved.account_id, account)
   assert.equal(moved.env.production.account_id, account)
@@ -143,6 +153,15 @@ test('核对搬迁结果：域名不符、少了模板的键、主 Worker 残留
       ]),
     ]),
   )
+  const counter = (name) => ({
+    bindings: [{ name: 'RATE_LIMITER', class_name: 'RateLimitCounter', script_name: name }],
+  })
+  const limiter = {
+    name: 'l',
+    workers_dev: false,
+    preview_urls: false,
+    env: { production: { name: 'l-production' } },
+  }
   const template = {
     name: 'f',
     assets: { binding: 'ASSETS' },
@@ -158,8 +177,10 @@ test('核对搬迁结果：域名不符、少了模板的键、主 Worker 残留
     },
   }
   const moved = parseJsonc(main([section('production', closed)]))
+  moved.durable_objects = counter('l')
+  moved.env.production.durable_objects = counter('l-production')
   const problems = (change) => {
-    const value = structuredClone({ before, template, main: moved })
+    const value = structuredClone({ before, template, limiter, main: moved })
     value.front = structuredClone(template)
     change(value)
     return moveProblems(value)
@@ -174,6 +195,7 @@ test('核对搬迁结果：域名不符、少了模板的键、主 Worker 残留
     [({ front }) => (front.env.production.services[0].service = 'x'), /services 应为/],
     [({ main }) => (main.env.production.routes = before.env.production.routes), /不能有 routes/],
     [({ main }) => (main.env.production.workers_dev = true), /"workers_dev": false/],
+    [({ main }) => (main.env.production.durable_objects = counter('x')), /RATE_LIMITER/],
   ])
     assert.match(problems(change).join('\n'), reason)
 })

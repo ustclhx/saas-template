@@ -207,7 +207,7 @@ test('Worker 内拦截 siteverify：测试假令牌注册 200，其他令牌 403
   test.skip(!auth.emailPassword || !auth.turnstile, '需要邮箱密码注册与 Turnstile')
   test.skip(auth.requireEmailVerification, '强制验证邮箱时注册不直接返回会话')
   test.skip(process.env.E2E_REAL_TURNSTILE === '1', '连真实 siteverify 时不拦截')
-  // 单独的客户端 IP，不占用其他用例的 RL_AUTH 额度（本地 workerd 采用该请求头）
+  // 单独的客户端 IP，不占用其他用例的 登录限流额度（本地 workerd 采用该请求头）
   const request = await playwright.request.newContext({
     ...(baseURL ? { baseURL } : {}),
     extraHTTPHeaders: {
@@ -273,7 +273,7 @@ test('注册时校验服务不可用：503 提示稍后重试，令牌被拒 403
   const { network, http500, reject } = SITEVERIFY_BRANCH_TOKENS
   // 前三次回调依次发出故障令牌，之后每次 reset 恢复为假令牌
   await stubTurnstile(page, { tokens: [network, http500, reject] })
-  // 本用例发 4 次注册请求：单独的客户端 IP，不占用其他用例的 RL_AUTH 额度
+  // 本用例发 4 次注册请求：单独的客户端 IP，不占用其他用例的 登录限流额度
   await simulateClientIp(page)
   const before = siteverifyFixtureResults().length
   const { submit, alert, submitOnce } = await openRegisterForm(page)

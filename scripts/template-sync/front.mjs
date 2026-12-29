@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configuredRegion } from '../deploy/placement.mjs'
-import { FRONT_CONFIG, MAIN_CONFIG, plainDomain } from '../deploy/release-target.mjs'
+import {
+  FRONT_CONFIG,
+  LIMITER_CONFIG,
+  MAIN_CONFIG,
+  plainDomain,
+} from '../deploy/release-target.mjs'
 import { staticCollection } from '../plugins/static-config.mjs'
 import { checkFrontWorker } from '../production/check-front-worker.mjs'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
@@ -152,10 +157,10 @@ function likeBase(project, base, env, key) {
 }
 
 /**
- * 纯文本改写，便于单测。`project` 等为主 Worker 配置的文本，`front` 为模板给的前置配置。
- * 返回调整后的项目主配置、目标主配置、前置配置，以及写进报告的说明。
+ * 纯文本改写，便于单测。`project` 等为主 Worker 配置的文本，`front`、`limiter` 为模板给的前置与计数 Worker 配置。
+ * 返回调整后的项目主配置、目标主配置、前置与计数配置，以及写进报告的说明。
  */
-export function moveToFront({ project, base, target, front }) {
+export function moveToFront({ project, base, target, front, limiter }) {
   const original = project
   const config = parseJsonc(original)
   const problems = unsupported(config, parseJsonc(front), parseJsonc(target))
@@ -196,9 +201,13 @@ export function moveToFront({ project, base, target, front }) {
           .slice(services.valueStart, services.end)
           .replace(/("service"\s*:\s*)"[^"]*"/, (_text, key) => key + JSON.stringify(own.name)) +
         front.slice(services.end)
-    if (own.account_id) front = copyMember(front, original, env, 'account_id')
+    // 三个 Worker 互相绑定，必须在同一个账号
+    if (own.account_id) {
+      front = copyMember(front, original, env, 'account_id')
+      limiter = limiter && copyMember(limiter, original, env, 'account_id')
+    }
   }
-  return { project, target, front, notes }
+  return { project, target, front, limiter, notes }
 }
 
 /** 三方合并后的主配置；有冲突时为 null */
@@ -212,7 +221,7 @@ function mergedMain(directory, texts) {
 }
 
 /** 写盘前核对搬迁结果：`before` 为项目原来的主配置，`main` 与 `front` 为搬完的两份，均已解析 */
-export function moveProblems({ before, main, front, template, jobs }) {
+export function moveProblems({ before, main, front, limiter, template, jobs }) {
   const problems = []
   for (const [env, section] of scopes(template)) {
     const moved = env ? front.env?.[env] : front
@@ -226,12 +235,21 @@ export function moveProblems({ before, main, front, template, jobs }) {
         `${FRONT_CONFIG} ${labelOf(env)} 的域名应为 ${expected.join('、') || '（没有）'}，搬完是 ${real(moved).join('、') || '（没有）'}`,
       )
   }
-  return [...problems, ...checkFrontWorker({ main, front, jobs })]
+  return [...problems, ...checkFrontWorker({ main, front, limiter, jobs })]
 }
 
 /** 三方合并有冲突时，按搬迁规则推出冲突解决后应有的主配置，仍能核对其余内容 */
 function expectedMain(before, target) {
   const main = structuredClone(before)
+  // 模板新加的限流计数绑定；项目自己的 Durable Object 绑定不动
+  for (const [env, section] of scopes(main)) {
+    const bindings = (value) => value?.durable_objects?.bindings ?? []
+    const counter = bindings(env ? target.env?.[env] : target).filter(
+      ({ name }) => name === 'RATE_LIMITER',
+    )
+    const own = bindings(section).filter(({ name }) => name !== 'RATE_LIMITER')
+    if (counter.length) section.durable_objects = { bindings: [...own, ...counter] }
+  }
   for (const [env, section] of Object.entries(main.env ?? {})) {
     delete section.routes
     Object.assign(section, {
@@ -258,7 +276,8 @@ export function planFront(project) {
     throw new Error(
       `项目已有自己的 ${FRONT_CONFIG}，不知道该以哪份为准：先把它移到别处并提交，同步后再把自己的改动并进模板给的那份`,
     )
-  const moved = moveToFront({ project: main, base, target, front })
+  const limiter = show(project, targetRef, LIMITER_CONFIG)
+  const moved = moveToFront({ project: main, base, target, front, limiter })
   const directory = mkdtempSync(join(tmpdir(), 'template-sync-front-'))
   try {
     const before = parseJsonc(main)
@@ -268,6 +287,7 @@ export function planFront(project) {
       before,
       main: merged === null ? expectedMain(before, parseJsonc(moved.target)) : parseJsonc(merged),
       front: parseJsonc(moved.front),
+      limiter: moved.limiter && parseJsonc(moved.limiter),
       template: parseJsonc(front),
       jobs: jobs && parseJsonc(jobs),
     })
@@ -278,6 +298,7 @@ export function planFront(project) {
     for (const [path, input] of [
       [MAIN_CONFIG, moved.target],
       [FRONT_CONFIG, moved.front],
+      ...(moved.limiter ? [[LIMITER_CONFIG, moved.limiter]] : []),
     ]) {
       const blob = git(project, ['hash-object', '-w', '--stdin'], { input })
       git(project, ['update-index', '--cacheinfo', `100644,${blob},${path}`], { env })

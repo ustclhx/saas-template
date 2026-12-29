@@ -25,10 +25,7 @@ import {
   verifyRestore,
 } from './verify-restore.mjs'
 
-/** 只验证单项规则的最小 web 配置：三个环境都带 RL_SHARE_CARD（namespace_id 各不相同）与版本元数据绑定。 */
-const shareCardLimit = (namespace_id) => [
-  { name: 'RL_SHARE_CARD', namespace_id, simple: { limit: 30, period: 60 } },
-]
+/** 只验证单项规则的最小 web 配置：三个环境都带版本元数据绑定。 */
 const versionMetadata = { binding: 'CF_VERSION_METADATA' }
 
 const wrangler = (app) =>
@@ -39,11 +36,10 @@ const wrangler = (app) =>
  * 不带预发的衍生项目同样能跑这些用例。
  */
 const webFixture = () => {
-  const env = (suffix, { kv, hyperdrive, namespace, vars }) => ({
+  const env = (suffix, { kv, hyperdrive, vars }) => ({
     kv_namespaces: [{ binding: 'CACHE', id: kv }],
     hyperdrive: [{ binding: 'HYPERDRIVE', id: hyperdrive }],
     queues: { producers: [{ binding: 'EMAIL_QUEUE', queue: `acme-email${suffix}` }] },
-    ratelimits: shareCardLimit(namespace),
     // main 起 web 每个环境都要声明版本元数据绑定（check-wrangler-envs REQUIRED_VERSION_METADATA）
     version_metadata: { binding: 'CF_VERSION_METADATA' },
     vars,
@@ -52,20 +48,17 @@ const webFixture = () => {
     ...env('', {
       kv: 'a'.repeat(32),
       hyperdrive: 'b'.repeat(32),
-      namespace: '1',
       vars: { UI_PREVIEW: 'true' },
     }),
     env: {
       staging: env('-staging', {
         kv: 'c'.repeat(32),
         hyperdrive: 'd'.repeat(32),
-        namespace: '2',
         vars: { APP_URL: 'https://staging.acme.example', UI_PREVIEW: 'true' },
       }),
       production: env('-production', {
         kv: 'e'.repeat(32),
         hyperdrive: '1'.repeat(32),
-        namespace: '3',
         vars: { APP_URL: 'https://acme.example' },
       }),
     },
@@ -193,24 +186,24 @@ test('generator placeholder ids shared by staging and production are not staging
   assert.ok(checkEnvs('web', config).some((line) => line.includes('reuses staging resource id')))
 })
 
-test('web declares RL_SHARE_CARD in every environment with its own namespace', () => {
+test('native ratelimits are rejected in every environment of every app', () => {
   for (const environment of ['top-level', 'staging', 'production']) {
     const config = webFixture()
     const env = environment === 'top-level' ? config : config.env[environment]
-    env.ratelimits = env.ratelimits.filter((item) => item.name !== 'RL_SHARE_CARD')
-    // production 缺少时同时触发绑定集合不一致，这里只断言本条规则。
-    assert.ok(
-      checkEnvs('web', config).includes(`web: ${environment} is missing ratelimit RL_SHARE_CARD`),
+    env.ratelimits = [{ name: 'RL_X', namespace_id: '1', simple: { limit: 30, period: 60 } }]
+    assert.match(
+      checkEnvs('web', config).join('\n'),
+      new RegExp(`web: ${environment} must not declare ratelimits`),
     )
   }
-  const shared = webFixture()
-  const card = shared.env.staging.ratelimits.find((item) => item.name === 'RL_SHARE_CARD')
-  card.namespace_id = shared.ratelimits.find((item) => item.name === 'RL_SHARE_CARD').namespace_id
-  assert.ok(
-    checkEnvs('web', shared).some((line) =>
-      line.includes(`namespace_id ${card.namespace_id} is shared by top-level RL_SHARE_CARD`),
-    ),
-  )
+})
+
+test('production must bind the same Durable Objects as staging', () => {
+  const config = webFixture()
+  config.env.staging.durable_objects = { bindings: [{ name: 'RATE_LIMITER', class_name: 'C' }] }
+  assert.deepEqual(checkEnvs('web', config), [
+    'web: production is missing binding durable-object:RATE_LIMITER',
+  ])
 })
 
 test('web declares CF_VERSION_METADATA in every environment, checked one by one', () => {
@@ -549,13 +542,11 @@ test('testing CI bypass still requires main ancestry and staging success', async
 
 test('site vars: staging must not share production site settings, web and jobs must agree', () => {
   const env = (vars) => ({
-    ratelimits: shareCardLimit('1'),
     version_metadata: versionMetadata,
     env: {
-      staging: { vars, ratelimits: shareCardLimit('2'), version_metadata: versionMetadata },
+      staging: { vars, version_metadata: versionMetadata },
       production: {
         vars: { APP_URL: 'https://a.example', PLAUSIBLE_DOMAIN: 'a' },
-        ratelimits: shareCardLimit('3'),
         version_metadata: versionMetadata,
       },
     },
@@ -598,17 +589,14 @@ for (const item of sitesCases)
 
 test('site vars: PLAUSIBLE_SITES must parse, stay apart across environments and match in web/jobs', () => {
   const config = (staging, production) => ({
-    ratelimits: shareCardLimit('1'),
     version_metadata: versionMetadata,
     env: {
       staging: {
         vars: { APP_URL: 'https://s.example', ...staging },
-        ratelimits: shareCardLimit('2'),
         version_metadata: versionMetadata,
       },
       production: {
         vars: { APP_URL: 'https://a.example', ...production },
-        ratelimits: shareCardLimit('3'),
         version_metadata: versionMetadata,
       },
     },
@@ -647,17 +635,14 @@ test('site vars: PLAUSIBLE_SITES must parse, stay apart across environments and 
 
 test('pvuv vars: PVUV_SITES must parse, PVUV_SITE must be one id, staging and production never share a site (add-growth-autoprovision 3.3)', () => {
   const config = (staging, production) => ({
-    ratelimits: shareCardLimit('1'),
     version_metadata: versionMetadata,
     env: {
       staging: {
         vars: { APP_URL: 'https://s.example', ...staging },
-        ratelimits: shareCardLimit('2'),
         version_metadata: versionMetadata,
       },
       production: {
         vars: { APP_URL: 'https://a.example', ...production },
-        ratelimits: shareCardLimit('3'),
         version_metadata: versionMetadata,
       },
     },

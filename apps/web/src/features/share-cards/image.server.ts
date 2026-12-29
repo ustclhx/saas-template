@@ -35,7 +35,9 @@ export function shareCardImageHeaders(expiresAt: Date | null, now = new Date()) 
 
 /** 404 / 429 / 503 / 500 不进入公共缓存，正文不含资源信息或错误详情。 */
 function failure(status: 404 | 429 | 500 | 503, headers: Record<string, string> = {}) {
-  const text = { 404: 'Not Found', 429: 'Too Many Requests', 500: 'Error', 503: 'Busy' }[status]
+  const text = { 404: 'Not Found', 429: 'Too Many Requests', 500: 'Error', 503: 'Unavailable' }[
+    status
+  ]
   return new Response(`${text}\n`, {
     status,
     headers: {
@@ -128,11 +130,12 @@ export async function handleShareCardImageRequest(
   try {
     result = await resolveShare(deps, checked)
   } catch (error) {
-    // 项目 resolve 或限流抛错：不带错误详情，也不进入缓存。
+    // 项目 resolve 抛错：不带错误详情，也不进入缓存。
     log.error('share-cards.resolve-failed', { type, error })
     return failure(500)
   }
   if (result.status === 'rate-limited') return failure(429, { 'retry-after': '60' })
+  if (result.status === 'unavailable') return failure(503)
   if (result.status !== 'ok') return failure(404)
   const { card, resolution, expiresAt } = result
   // 站点按本次请求的 host 与地址中的语言 `l` 解析，与分享页元数据一致；站点覆盖与非默认语言进入 v，

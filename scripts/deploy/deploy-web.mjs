@@ -1,5 +1,5 @@
 /**
- * 前置 Worker 与主 Worker 的发布（openspec add-front-worker design §5、§11）。
+ * 计数、前置与主 Worker 的发布（openspec add-front-worker design §5、§11）。
  *
  *   node scripts/deploy/deploy-web.mjs check  --env <环境> --url <公开地址> [--root <目标检出>]
  *   node scripts/deploy/deploy-web.mjs deploy --env <环境> --url <公开地址> --sha <完整提交> --output-dir <目录> [--root <目标检出>]
@@ -7,7 +7,7 @@
  * check：资源解析之后、数据库迁移之前运行。只读核对域名归属、运行位置与第三方登录的密钥名称，有问题就在改动任何东西之前停下。
  * deploy：jobs 部署之后运行。重新读一次归属，按 release-target.mjs 的表决定顺序；每次部署前紧挨着再核对一次归属、路由和 DNS，
  *   任一步失败或超时即停，不再写入。中断后重跑即可继续：顺序只看当时的归属，不另存进度。
- *   两个 Worker 的 wrangler 输出写到 <目录>/wrangler-web.ndjson 与 wrangler-front.ndjson，供 verify-activation.mjs 核对。
+ *   各 Worker 的 wrangler 输出写到 <目录>/wrangler-{limiter,web,front}.ndjson，供 verify-activation.mjs 核对。
  *
  * 凭据只读环境变量 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID。日志是白名单：固定步骤名、退出码、校验过格式的版本 ID 与提交、
  * 公开域名、已登记地区与 Cloudflare 数字错误码；不转发 wrangler 原文、异常正文和接口正文。
@@ -23,6 +23,7 @@ import { isDeepStrictEqual, parseArgs, stripVTControlCharacters } from 'node:uti
 import { isMain } from '../lib/is-main.mjs'
 import { createCloudflareApi } from './cloudflare-api.mjs'
 import { mainBindingProblem } from './front-binding.mjs'
+import { limiterBindingProblem } from './limiter-binding.mjs'
 import { oauthSecretsLine } from './oauth-secrets.mjs'
 import { checkPlacement, configuredRegion } from './placement.mjs'
 import {
@@ -58,8 +59,16 @@ const PLAN_LABELS = {
   legacy: '旧结构（目标提交没有前置）：只部署 web，由它取回域名',
 }
 
+/** 能部署的 Worker：日志里的名称与构建产物目录 */
+const WORKERS = {
+  limiter: { step: '计数 Worker', target: 'limiter', dist: 'limiter' },
+  web: { step: '主 Worker', target: 'main', dist: 'server' },
+  front: { step: '前置', target: 'front', dist: 'front' },
+}
+
 /** 失败时线上可能停在哪。键为「顺序:失败的一步」；写入可能已生效而命令仍报错，所以只说「可能」。 */
 const STATE = {
+  limiter: '主 Worker 与前置都没有改动，网站照常；计数 Worker 可能已是新版本。',
   'first:web': '前置没有改动，公开域名还没有启用。',
   'first:front': '主 Worker 已部署、没有公开地址；公开域名可能已部分生效。',
   'switch:front': '主 Worker 没有改动；域名可能已部分或全部归前置。',
@@ -134,6 +143,14 @@ function checkArtifacts(root, target, accountId) {
       problems.push(`${label}构建产物写的 account_id 不是本次发布使用的账号`)
   }
   checkAccount(main, target.structure === 'legacy' ? 'web ' : '主 Worker ')
+  if (target.limiter) {
+    const limiter = read('dist/limiter/wrangler.json')
+    checkAccount(limiter, '计数 Worker ')
+    if (limiter.name !== target.limiter.name)
+      problems.push(`计数 Worker 构建产物不是 ${target.limiter.name}：核对 CLOUDFLARE_ENV`)
+    const counter = limiterBindingProblem(main.durable_objects, target.limiter.name)
+    if (counter) problems.push(`主 Worker 构建产物${counter}`)
+  }
   if (target.structure === 'legacy') {
     if (!same(routeList(main), target.main.routes))
       problems.push('web 构建产物里的路由与配置不同，重新构建')
@@ -358,7 +375,7 @@ export async function run({
     checkArtifacts(root, target, env.CLOUDFLARE_ACCOUNT_ID)
     const outputDir = resolve(options.outputDir)
     if (!existsSync(outputDir)) throw new ReleaseBlocked('--output-dir 指向的目录不存在')
-    for (const label of ['web', 'front']) {
+    for (const label of Object.keys(WORKERS)) {
       outputs[label] = join(outputDir, `wrangler-${label}.ndjson`)
       // wrangler 往输出文件末尾追加：先删掉上一次的，避免把旧版本当成这次的
       rmSync(outputs[label], { force: true })
@@ -368,7 +385,7 @@ export async function run({
     error(
       command === 'check'
         ? '发布前核对未通过，数据库与线上 Worker 都没有改动。'
-        : '前置与主 Worker 都没有部署；数据库迁移与 jobs 若已执行，不受影响，修好后重跑即可。',
+        : '各 Worker 都没有部署；数据库迁移与 jobs 若已执行，不受影响，修好后重跑即可。',
     )
     return 1
   }
@@ -388,21 +405,28 @@ export async function run({
   }
   /** 只有这一步会改域名。错误码认不准原因，所以写成条件式。 */
   const routePermission = (label, { timedOut }) =>
-    !timedOut && (label === 'front' || target.structure === 'legacy') && target.domains.length
+    !timedOut &&
+    (label === 'front' || (label === 'web' && target.structure === 'legacy')) &&
+    target.domains.length
       ? `。如果是没有权限改域名：检查发布令牌对 ${target.domains.join('、')} 所在的 Zone 有没有 Workers Routes 写入权限（只有读取权限能通过发布前核对），补上后重跑`
       : ''
   const deployWorker = async (label) => {
-    const step = label === 'front' ? '前置' : '主 Worker'
+    const { step, target: key, dist } = WORKERS[label]
     await recheck()
     log(`部署${step}`)
-    const config = label === 'front' ? 'dist/front/wrangler.json' : 'dist/server/wrangler.json'
-    const result = await wrangler({ root, config, sha, output: outputs[label], env })
+    const result = await wrangler({
+      root,
+      config: `dist/${dist}/wrangler.json`,
+      sha,
+      output: outputs[label],
+      env,
+    })
     if (result.timedOut || result.code !== 0)
       throw new ReleaseBlocked(
         `部署${step}${result.timedOut ? '超时或被中断，已终止' : `失败，退出码 ${result.code}`}${result.codes.length ? `，Cloudflare 错误码 ${result.codes.join('、')}` : ''}。改动可能已经生效${routePermission(label, result)}`,
       )
     uploads[label] = parseUpload(readFileSync(outputs[label], 'utf8'), step)
-    if (uploads[label].workerName !== target[label === 'front' ? 'front' : 'main'].name)
+    if (uploads[label].workerName !== target[key].name)
       throw new ReleaseBlocked(`部署${step}的输出文件记录的是另一个 Worker`)
     log(`${step}已部署，版本 ${uploads[label].versionId}`)
   }
@@ -457,6 +481,7 @@ export async function run({
     ],
     legacy: [['web', async () => (await healthy(false)) && active('web', target.domains)]],
   }[plan]
+  if (target.limiter) steps.unshift(['limiter', () => active('limiter')])
   for (const [label, confirm] of steps) {
     let ok = false
     try {
@@ -467,7 +492,7 @@ export async function run({
     }
     if (!ok) {
       error(
-        `::error::${label === 'front' ? '前置' : '主 Worker'}这一步没有完成，已停止。${STATE[`${plan}:${label}`]}${RERUN}${plan === 'first' ? '' : RETREAT}`,
+        `::error::${WORKERS[label].step}这一步没有完成，已停止。${STATE[label] ?? STATE[`${plan}:${label}`]}${RERUN}${plan === 'first' ? '' : RETREAT}`,
       )
       return 1
     }

@@ -34,7 +34,7 @@ main 分支的 CI 检查全部通过后，系统 SHALL 自动按「解析部署�
 - **THEN** 流水线失败，前置 Worker 不部署，预渲染页继续由上一版前置 Worker 返回
 
 ### Requirement: 部署后确认版本与可用性
-前置与主 Worker 都部署后，流水线 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 与 `front.version` 都等于本次提交标识；随后 SHALL 核对三个 Worker 的当前版本、staging 域名归前置 Worker、主 Worker 无公开地址；在限定时间内未满足 MUST 使流水线失败。
+前置与主 Worker 都部署后，流水线 SHALL 轮询 `GET /api/health`，直到返回 200、`db.status` 为 `up` 且 `version` 与 `front.version` 都等于本次提交标识；随后 SHALL 核对 jobs、限流计数 Worker、主 Worker 与前置的当前版本、staging 域名归前置 Worker、主 Worker 无公开地址；在限定时间内未满足 MUST 使流水线失败。
 
 #### Scenario: 新版本生效
 - **WHEN** web-front-staging 与 web-staging 部署完成且数据库可达

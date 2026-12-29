@@ -2,7 +2,7 @@ import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextp
 import { isAiFaultInjectionEnabled, type TemplateConfig } from '@saas/config'
 import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
-import { pluginUnavailable, type WebRuntime } from '@web/server/runtime.ts'
+import type { WebRuntime } from '@web/server/runtime.ts'
 import { markAdminApiTokenUsed, verifyAdminApiToken } from './tokens.ts'
 import { type AdminToolContext, rejectUnknownAdminTool } from './tools/define.ts'
 import { adminTools } from './tools/index.ts'
@@ -52,10 +52,7 @@ async function dispatch(request: Request, ctx: AdminToolContext) {
   }
 }
 
-type McpRuntime = Pick<
-  WebRuntime,
-  'db' | 'cache' | 'rateLimiter' | 'requestMeta' | 'ai' | 'pluginStatus'
-> & {
+type McpRuntime = Pick<WebRuntime, 'db' | 'cache' | 'rateLimiter' | 'requestMeta' | 'ai'> & {
   readonly config: Pick<WebRuntime['config'], 'APP_URL'>
   readonly templateConfig?: Pick<TemplateConfig, 'sites'> | undefined
 }
@@ -67,8 +64,6 @@ export async function respondToAdminMcp(
   if (request.method !== 'POST') return mcpError(405, 'Method not allowed', { Allow: 'POST' })
   try {
     const runtime = getRuntime()
-    // 限流绑定 RL_ADMIN_MCP 缺失时只有本端点不可用，公开页面照常（public-site-availability）
-    if (pluginUnavailable(runtime, 'admin-mcp')) return mcpError(503, 'Service unavailable')
     // CLI 可以省略 Origin。浏览器来源以部署配置为准，避免使用请求中的 Host 自证。
     const origin = request.headers.get('origin')
     if (origin !== null && origin !== new URL(runtime.config.APP_URL).origin)

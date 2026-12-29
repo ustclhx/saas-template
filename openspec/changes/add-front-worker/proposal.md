@@ -16,11 +16,13 @@
 - 定价页以及登录、注册、忘记密码页现在是动态页，改为预渲染并由前置返回；定价页先显示加载态，再读真实金额。登录类页面只在 Cloudflare 上改，且要先满足 design 第 13 节的四个前提。
 - 静态文件沿用 0.27.0 的规则（文件存在才由静态层返回，缺失时回不缓存的 404）；前置没有的文件再向主 Worker 要一次。
 - 发布流水线增加前置的构建、部署与版本核对；首次切换先部署前置，日常发布先部署主 Worker。
-- 健康接口增加前置版本，发布后核对三个 Worker 的版本以及域名归属。
+- 健康接口增加前置版本，发布后核对各 Worker 的版本以及域名归属。
+- 限流改为 Durable Object 精确计数，放在新增的计数 Worker 里；原生限流绑定全部移除（design 第 14 节）。主 Worker 放到数据库旁边后，原生绑定拦不住逐个尝试的登录。
 - Worker 预算增加前置一项：gzip 20 KiB、本机启动 50 ms。
 - **BREAKING**：`apps/web/src/server/project-gate.ts` 由 `apps/web/src/front/project.ts` 取代，增加「最终响应」钩子；`staticFirst` 开关取消。
 - **BREAKING**：Cloudflare 部署一律为前置加主 Worker 两层，不保留单 Worker 结构，不设开关。自托管不变。
 - **BREAKING**：每个 Cloudflare 部署环境必须写明主 Worker 的运行位置，或显式关闭。
+- **BREAKING**：`ratelimits` 绑定不再允许，插件清单不再支持 `rate_limit` 绑定；每个部署环境多一个计数 Worker。
 - **BREAKING（仅模板预发）**：预发访问地址改为 `staging-app.ezarouter.cc`。
 
 ## Capabilities
@@ -36,15 +38,17 @@
 - `public-site-availability`: 项目闸门移到前置并取消 `staticFirst`。
 - `staging-deployment`: 部署顺序与部署后核对加入前置，并核对主 Worker 的运行位置。
 - `production-deployment`: 部署顺序、版本与域名核对加入前置，并核对主 Worker 的运行位置。
+- `cache-rate-limit`: Cloudflare 上的限流改为每键精确计数，出错或超时返回 503。
+- `deploy-resource-provisioning`、`release-site-isolation`: 去掉限流命名空间编号的规则，改查计数 Worker 的绑定。
 - `system-health`: Cloudflare 健康响应加入前置版本。
 - `platform-capabilities`: 主 Worker 沿用前置生成的请求编号。
-- `project-bootstrap`: 生成器写出前置配置，自托管项目不带前置。
+- `project-bootstrap`: 生成器写出前置与计数 Worker 配置，自托管项目不带前置；不再分配限流号段。
 
 ## Impact
 
 - 代码：`apps/web` 的入口、静态资源、安全头、Wrangler 与 Vite 配置，`packages/config` 与 `packages/platform` 各增加一个轻量子入口。
 - 工具：部署、发布门禁、预算、生成器、模板同步、CI 与 Nightly；完整位置见 design 第 8 节。
-- 线上：Cloudflare 账号新增一个预发 Worker；切换时预发域名、测试支付回调和文件桶跨域设置要一起改。
+- 线上：Cloudflare 账号新增两个预发 Worker（前置、限流计数）；切换时预发域名、测试支付回调和文件桶跨域设置要一起改。
 - 费用：两个 Worker 之间的调用不另收请求费，两边的 CPU 时间都计费（[官方价格](https://developers.cloudflare.com/workers/platform/pricing/#service-bindings)，2026-12-24 核对）。
 - 搜索：定价页 HTML 不再直接带金额和报价数据，要执行脚本才可见；各站可从清单去掉 `/pricing` 保持动态。
 - 发版：合并到 main 之后、试点结论之前，不发带新结构的模板版本；紧急修复先撤回合并，按现有门槛发版后再重新合入。

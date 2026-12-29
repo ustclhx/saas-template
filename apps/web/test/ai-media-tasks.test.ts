@@ -29,7 +29,7 @@ import {
   setting,
 } from '@saas/db'
 import { DEFAULT_FREE_FEATURES } from '@saas/entitlements'
-import { createCloudflareRateLimiter, createCloudflareWorkflow } from '@saas/platform/cloudflare'
+import { createCloudflareWorkflow } from '@saas/platform/cloudflare'
 import { AppError, newId } from '@saas/shared'
 import { eq } from 'drizzle-orm'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -287,7 +287,7 @@ function dependencies(
     db,
     auth,
     env: { MEDIA_WEBHOOK_SECRET: SECRET },
-    rateLimiter: createCloudflareRateLimiter({ RL_AI: { limit: async () => ({ success: true }) } }),
+    rateLimiter: { limit: async () => ({ success: true }) },
     waitUntil: (promise) => {
       background.push(promise)
     },

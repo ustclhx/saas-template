@@ -36,7 +36,7 @@ vi.mock('../template-config.ts', async (original) => {
 
 const SECRET = 'postgres://app:super-secret@db.internal.example:5432/app'
 
-/** 齐全的 env：Hyperdrive、形状正确的 Workflow / Queue / KV / Rate Limiting 绑定，以及模板配置要求的认证变量 */
+/** 齐全的 env：Hyperdrive、形状正确的 Workflow / Queue / KV / 限流计数绑定，以及模板配置要求的认证变量 */
 function completeEnv() {
   const fn = () => undefined
   return {
@@ -46,9 +46,7 @@ function completeEnv() {
     AGENT_CONVERSATION: { idFromName: fn, get: fn },
     EMAIL_QUEUE: { send: fn },
     CACHE: { get: fn, put: fn, delete: fn },
-    RL_AUTH: { limit: fn },
-    RL_ADMIN_MCP: { limit: fn },
-    RL_AI: { limit: fn },
+    RATE_LIMITER: { idFromName: fn, idFromString: fn, get: fn },
     APP_URL: 'http://localhost:3000',
     BETTER_AUTH_SECRET: 'x'.repeat(32),
     TURNSTILE_SECRET_KEY: 'turnstile-secret',
@@ -135,49 +133,31 @@ describe('checkEnv（请求入口的环境校验）', () => {
     },
   )
 
-  it.skipIf(!templateConfig.plugins['admin-mcp'])(
-    '缺 RL_ADMIN_MCP 时公开页校验通过，只有 admin-mcp 标为不可用且同一 env 只记一次日志',
-    () => {
-      const error = captureErrors()
-      const { RL_ADMIN_MCP: _, ...env } = completeEnv()
-      expect(checkEnv(env)).toBeNull()
-      const status = pluginBindingStatus(env)
-      expect(status['admin-mcp']).toBe('unavailable')
-      for (const [id, value] of Object.entries(status))
-        if (id !== 'admin-mcp') expect(value, id).toBe('up')
-      expect(pluginBindingStatus(env)).toBe(status)
-      expect(error).toHaveBeenCalledTimes(1)
-      expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
-        event: 'plugin.bindings_invalid',
-        plugin: 'admin-mcp',
-        missing: ['RL_ADMIN_MCP'],
-      })
-    },
-  )
-
   it('插件绑定形状不对与缺失同样只影响该插件', () => {
     captureErrors()
+    const fn = () => undefined
     const plugins = [
-      { id: 'sample', bindings: [{ name: 'RL_SAMPLE', kind: 'rate_limit' as const }] },
+      { id: 'sample', bindings: [{ name: 'SAMPLE_BUCKET', kind: 'r2' as const }] },
       { id: 'optional', bindings: [{ name: 'AI', kind: 'ai' as const, optional: true }] },
       { id: 'none', bindings: [] },
     ]
-    expect(pluginBindingStatus({ RL_SAMPLE: {} }, plugins)).toEqual({
+    expect(pluginBindingStatus({ SAMPLE_BUCKET: {} }, plugins)).toEqual({
       sample: 'unavailable',
       optional: 'up',
     })
-    expect(pluginBindingStatus({ RL_SAMPLE: { limit: () => undefined } }, plugins)).toEqual({
+    expect(
+      pluginBindingStatus({ SAMPLE_BUCKET: { get: fn, put: fn, delete: fn } }, plugins),
+    ).toEqual({
       sample: 'up',
       optional: 'up',
     })
   })
 
-  it('缺少 KV / Rate Limiting 绑定与认证变量时一并列出（按模板配置要求）', () => {
+  it('缺少 KV / 限流计数绑定与认证变量时一并列出（按模板配置要求）', () => {
     const error = captureErrors()
     const {
       CACHE: _c,
-      RL_AUTH: _r,
-      RL_AI: _a,
+      RATE_LIMITER: _r,
       BETTER_AUTH_SECRET: _s,
       GITHUB_CLIENT_SECRET: _g,
       TURNSTILE_SITE_KEY: _k,
@@ -193,8 +173,7 @@ describe('checkEnv（请求入口的环境校验）', () => {
         'BETTER_AUTH_SECRET',
         'CACHE',
         'GITHUB_CLIENT_SECRET',
-        'RL_AI',
-        'RL_AUTH',
+        'RATE_LIMITER',
         'TURNSTILE_SITE_KEY',
       ],
       invalid: ['TURNSTILE_SECRET_KEY'],
