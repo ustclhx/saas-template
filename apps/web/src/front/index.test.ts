@@ -7,6 +7,7 @@ vi.stubGlobal('__FRONT_SECURITY__', {
   clarity: false,
   privatePaths: ['/app', '/register', '/zh/register'],
 })
+vi.stubGlobal('__FRONT_PROJECT__', { site: 'own' })
 vi.stubGlobal('__APP_VERSION__', 'commit-sha')
 
 import {
@@ -98,6 +99,9 @@ describe('静态页', () => {
     expect(response.status).toBe(307)
     expect(response.headers.get('location')).toBe(to)
     expect(project.gateProjectRequest).toHaveBeenCalledOnce()
+    // 两个钩子都拿得到构建时写入的公开配置
+    expect(project.gateProjectRequest.mock.lastCall?.[2]).toEqual({ site: 'own' })
+    expect(project.finalizeResponse.mock.lastCall?.[2]).toMatchObject({ config: { site: 'own' } })
   })
 
   it('私有路径的预渲染页与前置自己的出错响应带 noindex，其他页面不带；主 Worker 的响应由它自己加', async () => {

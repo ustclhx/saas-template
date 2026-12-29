@@ -43,6 +43,9 @@ import { breadcrumbListData, pricingData } from '../features/seo/structured-data
 import { getLocale } from '../paraglide/runtime.js'
 
 export const Route = createFileRoute('/pricing')({
+  // 骨架默认留在路由表里，每个页面都会下载；与页面组件拆在一起，打开定价页时才下载
+  // （pending-component.scan.test.ts 检查）
+  codeSplitGroupings: [['component', 'pendingComponent'], ['errorComponent']],
   beforeLoad: () => {
     if (!PRICING_MODE) throw featureNotFound()
   },

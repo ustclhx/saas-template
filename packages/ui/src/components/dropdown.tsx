@@ -330,7 +330,10 @@ function DropdownMenu({
 DropdownMenu.displayName = 'DropdownMenu'
 
 /** How long after the hover timer asks to open an open still counts as the
- *  hover's: one commit, with room for a slow frame. */
+ *  hover's when it arrives in a later commit than the request (a parent that
+ *  defers its update). */
+// 模板改动：上游只按这段时间认领，页面卡顿时渲染晚于它，悬停打开的菜单移出后就不再关闭；
+// 与请求同一次提交的打开不看时间，直接算悬停打开的
 const HOVER_CLAIM_MS = 100
 
 /** One timer shared by a hover-opening trigger and its popup. A menu opened
@@ -346,6 +349,10 @@ function useHoverControl(open: boolean, setOpen: (open: boolean) => void): Hover
   // When the hover timer last asked to open. A controlled parent can turn
   // that request down; an open arriving long after it is someone else's.
   const hoverAskedAt = useRef(0)
+  // Bumped together with the request, so an open the parent grants right away
+  // lands in the same commit, however slow that commit is.
+  const [asked, setAsked] = useState(0)
+  const settledAsk = useRef(0)
   const openRef = useRef(open)
   const setOpenRef = useRef(setOpen)
   useEffect(() => {
@@ -355,20 +362,24 @@ function useHoverControl(open: boolean, setOpen: (open: boolean) => void): Hover
   // starts fresh. Opened by anything but the hover timer (a click, the
   // keyboard), focus moves as usual.
   useEffect(() => {
+    const sameCommit = settledAsk.current !== asked
+    settledAsk.current = asked
     openRef.current = open
     if (!open) {
       // byHover outlives the close on purpose: the close autofocus reads it
-      // after this, when the popup unmounts.
-      hoverOpened.current = false
+      // after this, when the popup unmounts. A request not granted in this
+      // commit may still be granted within HOVER_CLAIM_MS.
+      if (!sameCommit) hoverOpened.current = false
       return
     }
     const fromHover =
-      hoverOpened.current && performance.now() - hoverAskedAt.current < HOVER_CLAIM_MS
+      hoverOpened.current &&
+      (sameCommit || performance.now() - hoverAskedAt.current < HOVER_CLAIM_MS)
     if (!fromHover) {
       hoverOpened.current = false
       byHover.current = false
     }
-  }, [open])
+  }, [open, asked])
   useEffect(() => () => clearTimeout(timer.current), [])
 
   return useMemo<HoverControl>(() => {
@@ -388,6 +399,7 @@ function useHoverControl(open: boolean, setOpen: (open: boolean) => void): Hover
           hoverOpened.current = true
           byHover.current = true
           hoverAskedAt.current = performance.now()
+          setAsked((count) => count + 1)
           setOpenRef.current(true)
         }, delay)
       },

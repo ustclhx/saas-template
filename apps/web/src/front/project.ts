@@ -1,8 +1,9 @@
 // 项目自有：模板只创建本文件，之后不再修改。前置 Worker（front/index.ts）是全站唯一的公开入口，两个钩子都在这里执行。
 // 只引用轻量模块：这里的代码会让每个页面的冷启动变慢，大小与启动耗时有上限。
+import type { ProjectFrontConfig } from './config.project.ts'
 import type { FinalResponseContext, FrontEnv, ProjectGateResult } from './contract.ts'
 
-/** 项目钩子需要的密钥在这里声明，例如 `FrontEnv & { CRAWLER_REPORT_KEY?: string }`。 */
+/** 项目钩子需要的密钥在这里声明，例如 `FrontEnv & { CRAWLER_REPORT_KEY?: string }`。站点标识、语言等公开配置写在 config.project.ts。 */
 export type ProjectFrontEnv = FrontEnv
 
 /**
@@ -15,6 +16,7 @@ export type ProjectFrontEnv = FrontEnv
 export function gateProjectRequest(
   _request: Request,
   _env: ProjectFrontEnv,
+  _config: ProjectFrontConfig,
 ): ProjectGateResult | Promise<ProjectGateResult> {
   return undefined
 }

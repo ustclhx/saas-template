@@ -11,6 +11,7 @@ import { mainBindingProblem } from '../../../scripts/deploy/front-binding.mjs'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import templateConfig from '../../../template.config.ts'
 import { localizedPrivatePaths } from '../src/features/seo/private-paths.ts'
+import { projectFrontConfig } from '../src/front/config.project.ts'
 import type { FrontSecurity } from '../src/security-headers.ts'
 import { resolveAppVersion } from './app-version.ts'
 import { DEMO_MARKER } from './check-demo-artifact.mjs'
@@ -54,7 +55,14 @@ export function frontDeployConfig(front: Unstable_Config, mainName: string | und
 }
 
 export function bundleFront(
-  options: { security: FrontSecurity; version: string; outfile?: string; banner?: string },
+  options: {
+    security: FrontSecurity
+    /** 项目钩子的公开配置（src/front/config.project.ts） */
+    project: object
+    version: string
+    outfile?: string
+    banner?: string
+  },
   entry = path('../src/front/index.ts'),
 ): Promise<BuildResult<{ metafile: true }>> {
   return build({
@@ -72,6 +80,7 @@ export function bundleFront(
       'import.meta.env.DEV': 'false',
       __APP_VERSION__: JSON.stringify(options.version),
       __FRONT_SECURITY__: JSON.stringify(options.security),
+      __FRONT_PROJECT__: JSON.stringify(options.project),
     },
     // 与主 Worker 一样附带 source map，供体积检查按来源汇总；不加引用注释，也不上传
     sourcemap: 'external',
@@ -96,8 +105,10 @@ export async function buildFront(output: string) {
   const out = path(`../${output}/front`)
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
+  const vars = main.vars as Record<string, string | undefined>
   await bundleFront({
-    security: frontSecurity(main.vars as Record<string, string | undefined>),
+    security: frontSecurity(vars),
+    project: projectFrontConfig({ vars, config: templateConfig }),
     version: resolveAppVersion(),
     outfile: `${out}/index.js`,
     // 前置没有演示代码，标记单独写上，发布脚本才认得出

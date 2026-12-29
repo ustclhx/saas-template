@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
   chmod,
@@ -556,6 +556,7 @@ generatorTest(
       'packages/shared/src/token-params.project.ts',
       'apps/web/src/features/app-shell/nav.project.ts',
       'apps/web/src/front/project.ts',
+      'apps/web/src/front/config.project.ts',
       'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
       'apps/web/src/features/admin/step-up/step-up.project.ts',
       'apps/web/src/features/auth/auth-pages.project.ts',
@@ -2839,6 +2840,14 @@ generatorTest('Plausible 一站一 site，staging 不沿用生产域名，长期
       projectOptions({ name: 'acme', domain: 'a.example', 'plausible-host': 'http://p.example' }),
     /--plausible-host/,
   )
+})
+
+generatorTest('仓库里的文件都不在 .gitignore 里：生成的项目按它提交，会漏掉这些文件', () => {
+  const ignored = execFileSync('git', ['ls-files', '--cached', '--ignored', '--exclude-standard'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    encoding: 'utf8',
+  })
+  assert.equal(ignored, '', '在 .gitignore 里为这些文件加例外（!路径）')
 })
 
 generatorTest('改名后锁文件依赖按新包名重排，模板自身不变', async () => {

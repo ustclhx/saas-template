@@ -4,7 +4,7 @@ import { getLocale, type Locale, localizeHref } from '../../paraglide/runtime.js
 import { templateConfig } from '../../server/template-config.ts'
 
 // 登录页地址的唯一写法。会话中间件（server/middleware.ts）在浏览器端也引用本模块，会进首页脚本：
-// 不要在这里引用文案或其他功能模块，提示与登录后的去处在 session-end.ts、auth-client.ts。
+// 不要在这里引用文案或其他功能模块，提示与登录后的去处在 session-end.ts、sign-in-destination.ts。
 
 /** 会话中间件给被封禁用户的登录页地址带的 `error`（server/middleware.ts）；登录页按同一个错误码显示封禁提示 */
 export const BANNED_ERROR = 'USER_BANNED'

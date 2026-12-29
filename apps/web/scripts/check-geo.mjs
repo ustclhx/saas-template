@@ -197,6 +197,16 @@ const isHidden = (element) =>
   )
 
 /**
+ * happy-dom 把脚本与样式里的 `<`（如压缩后的 `i<k.length`）当成标签开头，后面的正文会跟着读不到。
+ * 先换成等价的转义：正文本来就不读脚本，JSON-LD 解析出来的内容不变。注释里的 <script> 不是脚本，原样跳过。
+ */
+const escapeRawText = (html) =>
+  html.replace(
+    /<!--[\s\S]*?-->|(<(script|style)\b(?:"[^"]*"|'[^']*'|[^"'>])*>)([\s\S]*?)(?=<\/\2[\s/>])/gi,
+    (whole, open, _name, content) => (open ? open + content.replaceAll('<', '\\u003c') : whole),
+  )
+
+/**
  * 不执行脚本能读到什么。`text` 把行内标签两侧的文字连着读（`$<b>19</b>` 是 $19），`spaced` 在每个标签处断开；
  * 页面不加载样式，分不清相邻的行内标签看上去有没有间隔，所以两种都留着比对。折叠面板（details）里的文字算有。
  */
@@ -209,7 +219,7 @@ export function readPage(html) {
     },
   })
   try {
-    const document = new window.DOMParser().parseFromString(html, 'text/html')
+    const document = new window.DOMParser().parseFromString(escapeRawText(html), 'text/html')
     let text = ''
     let spaced = ''
     const headings = []

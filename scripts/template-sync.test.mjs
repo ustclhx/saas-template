@@ -768,6 +768,7 @@ test('sync delivers project-owned extensions once and skips later template chang
   const owned = [
     'apps/web/src/features/app-shell/nav.project.ts',
     'apps/web/src/front/project.ts',
+    'apps/web/src/front/config.project.ts',
     'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
     'packages/shared/src/token-params.project.ts',
     'apps/web/src/features/marketing/pricing-kind.project.ts',

@@ -78,6 +78,20 @@ describe('客户端包不得打包服务端依赖', () => {
     ])
   })
 
+  it('打包器自带的运行时没有 sourcemap 也放行；同名但引用了别的文件或过大的仍报出', () => {
+    dir = mkdtempSync(join(tmpdir(), 'client-server-only-'))
+    const runtime = 'var e=Object.create,t=(n,r)=>()=>(r||n((r={exports:{}}).exports,r),r.exports);'
+    script('assets/rolldown-runtime-hePW80VL.js', `${runtime}export{t};`)
+    script('assets/rolldown-runtime-import.js', `import{a}from"./b.js";${runtime}export{t};`)
+    script('assets/rolldown-runtime-large.js', `${runtime.repeat(40)}export{t};`)
+    script('assets/other-hePW80VL.js', `${runtime}export{t};`)
+    expect(findServerOnlyModules(dir).map(({ file }) => file)).toEqual([
+      join('assets', 'other-hePW80VL.js'),
+      join('assets', 'rolldown-runtime-import.js'),
+      join('assets', 'rolldown-runtime-large.js'),
+    ])
+  })
+
   it('包名按 pnpm 路径取真实包，带作用域的包也认得', () => {
     expect(sourcePackages(POSTGRES)).toEqual(['postgres'])
     expect(

@@ -10,22 +10,40 @@ const environments = [undefined, ...(read('wrangler.front.jsonc').definedEnviron
 
 describe('前置 Worker 打包', () => {
   it('不带入校验库、数据库与主程序代码', async () => {
-    const { metafile } = await bundleFront({ security: { privatePaths: [] }, version: 'v' })
+    const { metafile } = await bundleFront({
+      security: { privatePaths: [] },
+      project: {},
+      version: 'v',
+    })
     const code = Object.entries(metafile.outputs).find(([file]) => file.endsWith('.js'))?.[1]
     const sources = Object.entries(code?.inputs ?? {})
       .filter(([, { bytesInOutput }]) => bytesInOutput > 0)
       .map(([source]) => source)
     expect(sources.join('\n')).toContain('src/front/index.ts')
     expect(sources.join('\n')).not.toMatch(
-      /\/(zod|postgres|drizzle-orm|@tanstack|@sentry)[@/]|packages\/db\/|packages\/config\/src\/(?!analytics)|template\.config|src\/server\.ts|project-gate/,
+      /\/(zod|postgres|drizzle-orm|@tanstack|@sentry)[@/]|packages\/db\/|packages\/config\/src\/(?!analytics)|template\.config|front\/config\.project|src\/server\.ts|project-gate/,
     )
   })
 
   it('产物不留只有 Vite 才提供的 import.meta.env', async () => {
-    const { outputFiles } = await bundleFront({ security: { privatePaths: [] }, version: 'v' })
+    const { outputFiles } = await bundleFront({
+      security: { privatePaths: [] },
+      project: {},
+      version: 'v',
+    })
     const code = outputFiles?.find(({ path }) => path.endsWith('.js'))?.text
     expect(code).toContain('ASSETS')
     expect(code, '在 build-front.ts 的 define 里补上这个值').not.toContain('import.meta.env')
+  })
+
+  it('项目钩子的公开配置写进产物', async () => {
+    const { outputFiles } = await bundleFront({
+      security: { privatePaths: [] },
+      project: { site: 'own-site-id' },
+      version: 'v',
+    })
+    const bundle = outputFiles?.find(({ path }) => path.endsWith('.js'))
+    expect(bundle?.text).toContain('own-site-id')
   })
 
   it.each(environments)('环境 %s 的前置转给同一环境的主 Worker', (env) => {

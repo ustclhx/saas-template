@@ -1,7 +1,7 @@
 import { m } from '../../paraglide/messages.js'
 
-// 对话页的加载骨架单独成文件：路由的 pendingComponent 不参与默认代码分割，
-// 与 ChatPage 同模块时会把整个对话 UI 拉进客户端入口包
+// 对话页的加载骨架单独成文件、单独拆包（路由的 codeSplitGroupings）：
+// 与 ChatPage 同模块时，要等整个对话 UI 下载完才看得到骨架
 /** 对话页加载中（路由的 pendingComponent，设计稿 Main.dc.html 的 loading） */
 export function ChatPageSkeleton() {
   return (

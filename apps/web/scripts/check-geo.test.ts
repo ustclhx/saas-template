@@ -172,6 +172,23 @@ describe('页面源码', () => {
     expect(containsFact(page, 'out')).toBe(true)
   })
 
+  it('脚本、样式与 JSON-LD 里有 `<` 时，后面的正文与结构化数据照样读得到', () => {
+    for (const raw of [
+      '<script>for(var i=0;i<k.length;i++)k[i]</script>',
+      '<script data-when="a>b">if(a<b)c="<!--"</script >',
+      '<style>.a::after{content:"<k.x"}</style>',
+      '<!-- <script> -->',
+    ])
+      expect(readPage(`<body><p>before</p>${raw}<p>8 credits</p></body>`).text, raw).toBe(
+        'before 8 credits',
+      )
+    const data = { '@type': 'WebPage', name: 'i<k.length' }
+    const page = readPage(
+      `<body><script type="application/ld+json">${JSON.stringify(data)}</script><p>after</p></body>`,
+    )
+    expect([page.text, page.jsonLd]).toEqual(['after', [data]])
+  })
+
   it('文字被标签或注释拆开也能对上，数字只对上一半不算', () => {
     const page = readPage(
       html(
@@ -405,7 +422,11 @@ describe('checkGeo', () => {
     projectFacts: {},
   })
   const pages = {
-    '/robots.txt': () => new Response(robots(origin)),
+    // 按上面固定的两种语言写：robots() 跟着项目自己的语言设置，只有一种语言的项目对不上
+    '/robots.txt': () =>
+      new Response(
+        `${everyone}\n${plan.privatePaths.map((path) => `Disallow: ${path}`).join('\n')}\n`,
+      ),
     '/': () => new Response(html('')),
     '/pricing': () => new Response(html('<p>$19</p>', offer)),
   }

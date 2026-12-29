@@ -17,6 +17,7 @@ apps/*/wrangler.deploy.json
 .env
 .env.*
 !.env.example
+!.env.*.example
 
 # Orca worktree 本地配置（scripts/orca/setup.sh 生成）
 .env.worktree

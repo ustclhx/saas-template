@@ -137,7 +137,8 @@ export default { ...front, site: plausibleSite }
   const check = async (name, source) => {
     const outDir = join(dir, name)
     mkdirSync(outDir)
-    await bundleFront({ security: {}, version: 'v', outfile: join(outDir, 'index.js') }, source)
+    const options = { security: {}, project: {}, version: 'v', outfile: join(outDir, 'index.js') }
+    await bundleFront(options, source)
     writeFileSync(
       join(outDir, 'wrangler.json'),
       JSON.stringify({

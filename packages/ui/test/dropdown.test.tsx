@@ -337,6 +337,64 @@ describe('DropdownMenu（Fluid radix/dropdown）', () => {
     fireEvent.pointerOut(trigger, { pointerType: 'mouse' })
     await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'))
   })
+
+  // 高负载下偶发：从请求打开到渲染完超过 100ms 时，曾不再认作悬停打开，移出后一直不关
+  const slow = (apply: () => void) => {
+    const until = performance.now() + 150
+    while (performance.now() < until);
+    apply()
+  }
+  it.each([
+    ['打开那一刻页面卡顿很久', slow],
+    ['调用方稍后才打开', (apply: () => void) => void setTimeout(apply, 0)],
+  ])('openOnHover：%s，移出后照样关闭', async (_, defer) => {
+    function Page() {
+      const [open, setOpen] = useState(false)
+      return (
+        <DropdownMenu
+          open={open}
+          onOpenChange={(next) => (next ? defer(() => setOpen(true)) : setOpen(false))}
+        >
+          <DropdownTrigger openOnHover delay={0} closeDelay={0}>
+            Hover
+          </DropdownTrigger>
+          <DropdownContent>
+            <MenuItem index={0} label="Option" />
+          </DropdownContent>
+        </DropdownMenu>
+      )
+    }
+    render(<Page />)
+    const trigger = screen.getByRole('button', { name: 'Hover' })
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' })
+    await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('true'))
+    fireEvent.pointerOut(trigger, { pointerType: 'mouse' })
+    await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'))
+  })
+
+  it('openOnHover：调用方当时没答应打开，之后自己打开的菜单不随鼠标移出关闭', async () => {
+    const asked = vi.fn()
+    const menu = (open: boolean) => (
+      <DropdownMenu open={open} onOpenChange={asked}>
+        <DropdownTrigger openOnHover delay={0} closeDelay={0}>
+          Hover
+        </DropdownTrigger>
+        <DropdownContent>
+          <MenuItem index={0} label="Option" />
+        </DropdownContent>
+      </DropdownMenu>
+    )
+    const { rerender } = render(menu(false))
+    const trigger = screen.getByRole('button', { name: 'Hover' })
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' })
+    await waitFor(() => expect(asked).toHaveBeenCalledWith(true))
+    await wait(150)
+    rerender(menu(true))
+    asked.mockClear()
+    fireEvent.pointerOut(trigger, { pointerType: 'mouse' })
+    await wait(50)
+    expect(asked).not.toHaveBeenCalled()
+  })
 })
 
 describe('Dropdown（内联面板）', () => {

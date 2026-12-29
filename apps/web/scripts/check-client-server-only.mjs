@@ -4,6 +4,7 @@
 // 常见原因：*.functions.ts 等会进客户端的文件，模块顶层引用了服务端模块（处理函数以外的函数、typeof 服务端函数）。
 // 只按 sourcemap 判断（代码里的普通文字不算）；扫描客户端产物目录下全部 .js / .mjs（含子目录，不受营销预渲染开关影响）；
 // 缺少、无法解析或来源列表为空（含 null、空字符串）的 sourcemap，除纯 import/export 转发外一律报出，避免因缺映射漏判。
+// 打包器自带的运行时代码也没有 sourcemap，按文件名、大小与不引用其他文件认出后放行。
 // 用法：node scripts/check-client-server-only.mjs [客户端产物目录]；Cloudflare 构建（dist/client）与
 // 自托管构建（.output/public，在清理公开 sourcemap 之前）都会执行。
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -61,6 +62,18 @@ function readMap(path) {
   }
 }
 
+/**
+ * 打包器自带的运行时（模块互操作的几个小函数）：指定了分块时单独成一个文件，没有对应源码也就没有 sourcemap。
+ * 不引用任何文件、约 1KB；大小或内容不符的仍按缺少映射报出。
+ */
+export function isBundlerRuntime(file, code) {
+  return (
+    /(?:^|[\\/])rolldown-runtime-[\w-]+\.js$/.test(file) &&
+    code.length < 2048 &&
+    !/\bimport\b|\bfrom\s*["'`]/.test(code)
+  )
+}
+
 /** 返回 clientDir 下打包了服务端依赖，或缺少 / 无法解析 sourcemap 而无法判断的脚本 */
 export function findServerOnlyModules(clientDir) {
   const violations = []
@@ -75,14 +88,17 @@ export function findServerOnlyModules(clientDir) {
       }
       if (!/\.m?js$/.test(entry.name)) continue
       const file = relative(clientDir, path)
-      const forwardOnly = () => isForwardOnly(readFileSync(path, 'utf8'))
+      const withoutSource = () => {
+        const code = readFileSync(path, 'utf8')
+        return isForwardOnly(code) || isBundlerRuntime(file, code)
+      }
       if (!existsSync(`${path}.map`)) {
-        if (!forwardOnly()) violations.push({ file, reason: 'missing-sourcemap' })
+        if (!withoutSource()) violations.push({ file, reason: 'missing-sourcemap' })
         continue
       }
       const map = readMap(`${path}.map`)
       if (!map) {
-        if (!forwardOnly()) violations.push({ file, reason: 'invalid-sourcemap' })
+        if (!withoutSource()) violations.push({ file, reason: 'invalid-sourcemap' })
         continue
       }
       const found = new Set()

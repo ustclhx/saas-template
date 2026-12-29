@@ -1,7 +1,7 @@
 import { m } from '@web/paraglide/messages.js'
 
-// 对话页加载骨架单独成文件：路由的 pendingComponent 不参与默认代码分割，与对话页同模块时会把
-// agents SDK 与整个对话 UI 拉进客户端入口包（同 features/ai/chat-page-skeleton.tsx）
+// 对话页加载骨架单独成文件、单独拆包（路由的 codeSplitGroupings）：与对话页同模块时，
+// 要等 agents SDK 与整个对话 UI 下载完才看得到骨架（同 features/ai/chat-page-skeleton.tsx）
 /** 对话页加载中（设计稿 Main.dc.html 的 loading） */
 export function AgentChatSkeleton() {
   return (

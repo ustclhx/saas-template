@@ -9,7 +9,7 @@ import {
   withSentry,
 } from '@sentry/cloudflare'
 import { isNotFound, isRedirect } from '@tanstack/react-router'
-import { requestLogPath } from '../../features/seo/indexnow-key.ts'
+import { requestLogPath } from '../../features/seo/request-log-path.ts'
 
 export function sentryEnabled(env: Pick<Cloudflare.Env, 'SENTRY_DSN' | 'SENTRY_ENVIRONMENT'>) {
   return Boolean(

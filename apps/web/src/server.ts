@@ -52,8 +52,9 @@ import {
   type OperationsQueueMessage,
 } from './features/notifications/operations.ts'
 import { createPluginAiWorkflow, runPluginFetch } from './features/plugins/extensions.ts'
-import { indexNowKeyFile, requestLogPath } from './features/seo/indexnow-key.ts'
+import { indexNowKeyFile } from './features/seo/indexnow-key.ts'
 import { isPrivateRoute, localizedPrivatePaths } from './features/seo/private-paths.ts'
+import { requestLogPath } from './features/seo/request-log-path.ts'
 import workerPlugins from './plugins.worker.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from './security-headers.ts'

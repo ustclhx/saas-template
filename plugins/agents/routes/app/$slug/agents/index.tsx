@@ -8,6 +8,8 @@ export const Route = createFileRoute('/app/$slug/agents/')({
   loader: ({ params }) => listAgentConversations({ data: { slug: params.slug } }),
   staleTime: 0,
   head: () => ({ meta: [{ title: m.agents_title() }] }),
+  // 骨架默认留在路由表里，每个页面都会下载；单独拆包（pending-component.scan.test.ts 检查）
+  codeSplitGroupings: [['component'], ['pendingComponent'], ['errorComponent']],
   component: AgentsPage,
   pendingComponent: AgentListSkeleton,
   errorComponent: AgentsError,
