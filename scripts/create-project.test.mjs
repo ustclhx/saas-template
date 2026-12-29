@@ -337,31 +337,28 @@ generatorTest('来源项目登记的上线文字与预告价格不带进新项�
 })
 
 generatorTest('来源项目打开的预告开关不带进新项目，不论属性怎么写', async (t) => {
-  for (const [index, preview] of [
-    'pricingPreview: true',
-    "'pricingPreview': true",
-    '"pricingPreview"  :\n    true',
-    '/* pricingPreview: true */ pricingPreview : true',
+  for (const [index, fields] of [
+    'marketing: { enabled: true, pricingPreview: true, stats: { items: [] } },',
+    "marketing: { enabled: true, 'pricingPreview': true },",
+    'marketing: { enabled: true, "pricingPreview"  :\n    true },',
+    'marketing: { ...marketingDefaults, pricingPreview: true },',
+    'marketing: { ...marketingDefaults /* pricingPreview: true */ },',
+    '// marketing: { pricingPreview: true }\n',
+    '"marketing": { enabled: true, pricingPreview: true },',
   ].entries()) {
     const f = await fixture(t)
     const config = await readFile(join(f.source, 'template.config.ts'), 'utf8')
     await f.file(
       'template.config.ts',
-      config.replace(
-        'defineTemplateConfig({',
-        `defineTemplateConfig({\n  marketing: { enabled: true, ${preview}, stats: { items: [] } },`,
-      ),
+      config.replace('defineTemplateConfig({', `defineTemplateConfig({\n  ${fields}`),
     )
     const { target } = await createProject(
       { ...f.input, output: join(f.dir, `preview-${index}`) },
       f.source,
     )
     const written = await readFile(join(target, 'template.config.ts'), 'utf8')
-    assert.match(
-      written.replace(/\/\*.*?\*\//g, ''),
-      /pricingPreview['"]?\s*:\s*false,\s*stats:/,
-      preview,
-    )
+    assert.match(written, /pricingPreview['"]?\s*:\s*false/, fields)
+    assert.doesNotMatch(written, /pricingPreview['"]?\s*:\s*true/, fields)
   }
 })
 

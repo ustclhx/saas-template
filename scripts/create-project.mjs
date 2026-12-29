@@ -683,16 +683,9 @@ function templateConfig(source, options) {
         `$1\n  ${section}: { enabled: ${enabled} },`,
       )
   }
-  // 预告价格的内容不继承，开关跟着关：留着会与默认打开的计费冲突
-  if (/\bpricingPreview\b/.test(result)) {
-    const marketing = configCall(result, 'defineTemplateConfig').members.find(
-      ({ key }) => key === 'marketing',
-    )
-    const preview = staticCollection(result, marketing.valueStart).members.find(
-      ({ key }) => key === 'pricingPreview',
-    )
-    if (preview) result = `${result.slice(0, preview.valueStart)}false${result.slice(preview.end)}`
-  }
+  // 预告价格的内容不继承，开关跟着关：留着会与默认打开的计费冲突。只认直接写的 true，注释里的示例一起改掉也没有影响；
+  // 用变量或展开打开的，新项目启动时会由配置校验报出与计费冲突
+  result = result.replace(/(\bpricingPreview\b['"]?\s*:\s*)true\b/g, '$1false')
   const billingField = configCall(result, 'defineTemplateConfig').members.find(
     ({ key }) => key === 'billing',
   )

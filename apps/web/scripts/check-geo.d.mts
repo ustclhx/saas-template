@@ -28,12 +28,11 @@ export function readPage(html: string): PageText & { headings: string[]; jsonLd:
 export function containsFact(page: PageText, fact: string): boolean
 export function pageProblems(
   html: string,
-  options?: {
-    readonly facts?: readonly string[]
-    readonly pricing?: 'live' | 'preview' | undefined
-    /** 预告页必填：这个入口应有的语言 */
-    readonly lang?: string | undefined
-  },
+  options?: { readonly facts?: readonly string[] } & (
+    | { readonly pricing?: 'live' | undefined }
+    /** `lang`：这个入口应有的语言 */
+    | { readonly pricing: 'preview'; readonly lang: string }
+  ),
 ): string[]
 
 export interface GeoPlan {
