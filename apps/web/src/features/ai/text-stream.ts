@@ -152,7 +152,7 @@ export function createChatStream(options: {
     let status: ChatAttemptResult['status'] = 'failed'
     let finishReason: FinishReason = 'error'
     let lastError: unknown = emptyReply()
-    const logFailure = (startedAt: number, retrying: boolean, hasOutput: boolean) => {
+    const logFailure = (durationMs: number, retrying: boolean, hasOutput: boolean) => {
       const attempted = pinned
         ? { modelKey: pinned.key, provider: pinned.provider }
         : options.attempted?.()
@@ -161,7 +161,7 @@ export function createChatStream(options: {
         provider: attempted?.provider ?? options.provider,
         ...(attempted ? { modelKey: attempted.modelKey } : {}),
         ...textErrorFields(lastError),
-        durationMs: Date.now() - startedAt,
+        durationMs,
         attempt,
         hasOutput,
         retrying,
@@ -325,14 +325,19 @@ export function createChatStream(options: {
         break
       }
       lastError = failure ?? emptyReply()
+      // 从最后一个候选开始计时，不含备用链里先失败的候选；固定候选的续写不经过备用链，按本次尝试计
+      const durationMs =
+        Date.now() - Math.max(attemptStarted, options.attempted?.()?.startedAt ?? 0)
       if (!prefix && !attemptText) {
         const delay = TEXT_RETRY_DELAYS_MS[retry]
         const retrying =
           delay !== undefined &&
           isRetryableTextError(lastError) &&
           Date.now() + delay < options.deadline
-        logFailure(attemptStarted, retrying, false)
-        if (!retrying) break
+        if (!retrying) {
+          logFailure(durationMs, false, false)
+          break
+        }
         retry++
         emit({ type: 'data-retry', data: { n: retry } })
         // 已丢弃的 attempt 不参与当前检查点，避免回收时重复收费。
@@ -348,14 +353,17 @@ export function createChatStream(options: {
           lastAttempt: { ...lastAttempt },
         })
         await options.retryDelay(delay, signal)
+        // 等待后才知道是否真的会再请求：期间可能被停止或到截止时间
+        logFailure(durationMs, !signal.aborted && Date.now() < options.deadline, false)
       } else {
         const continuable = pinned ? pinned.continuation : options.continuation
         const retrying =
           continuable &&
           Boolean(capabilitiesNow().continuation) &&
           continuation < 2 &&
-          isRetryableTextError(lastError)
-        logFailure(attemptStarted, retrying, true)
+          isRetryableTextError(lastError) &&
+          Date.now() < options.deadline
+        logFailure(durationMs, retrying, true)
         if (!retrying) break
         continuation++
       }

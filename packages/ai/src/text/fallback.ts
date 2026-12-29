@@ -215,7 +215,8 @@ export function fallbackLanguageModel(
         if (probed.status === 'error-part' || probed.status === 'thrown') {
           const kind = switchable(probed.error, call)
           if (kind && hasNext(index)) {
-            await reader.cancel().catch(() => undefined)
+            // 不等取消完成：上游不返回时不能卡住切换，停止状态也不会在等待中过期
+            void reader.cancel().catch(() => undefined)
             return fail(probed.error, kind)
           }
         }

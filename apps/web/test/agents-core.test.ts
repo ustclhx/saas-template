@@ -1179,11 +1179,36 @@ describe.skipIf(!enabled)('文本备用模型（add-media-provider-fallback 6.3�
   async function failingTurn(
     name: string,
     steps: (call: number) => Part[] | Error,
-    options: { credits?: number; onWait?: (abort: () => void) => void } = {},
+    options: {
+      credits?: number
+      onWait?: (abort: () => void, store: ReturnType<typeof memoryStore>) => void
+      /** 给出时配置备用模型 */
+      backup?: (call: number) => Part[] | Error
+      holdTtlMs?: number
+    } = {},
   ) {
     const owner = await member(name, options.credits ?? 100)
-    const id = await conversation(owner, await model())
-    const upstream = scripted(name, steps)
+    const modelKey = await model()
+    const id = await conversation(owner, modelKey)
+    const order: string[] = []
+    const upstream = scripted(name, (call) => {
+      order.push('主')
+      return steps(call)
+    })
+    const { backup } = options
+    const spare = scripted(`${name}-backup`, (call) => {
+      order.push('备')
+      return backup?.(call) ?? new Error('unused')
+    })
+    if (backup) {
+      const backupKey = await model()
+      await db
+        .update(aiModel)
+        .set({ fallbacks: [{ modelKey: backupKey }] })
+        .where(eq(aiModel.key, modelKey))
+    }
+    const store = memoryStore()
+    const captured: unknown[] = []
     const stop = new AbortController()
     const waits: number[] = []
     const lines: string[] = []
@@ -1195,11 +1220,14 @@ describe.skipIf(!enabled)('文本备用模型（add-media-provider-fallback 6.3�
     try {
       const { run } = await start(owner, id, [userMessage('SECRET-PAYLOAD')], {
         abortSignal: stop.signal,
+        store,
         deps: deps({
-          languageModel: () => upstream.model,
+          languageModel: (candidate) => (candidate.key === modelKey ? upstream : spare).model,
+          captureError: (error) => captured.push(error),
+          ...(options.holdTtlMs === undefined ? {} : { holdTtlMs: options.holdTtlMs }),
           retryDelay: async (ms) => {
             waits.push(ms)
-            options.onWait?.(() => stop.abort('stop'))
+            options.onWait?.(() => stop.abort('stop'), store)
           },
         }),
       })
@@ -1209,7 +1237,19 @@ describe.skipIf(!enabled)('文本备用模型（add-media-provider-fallback 6.3�
         .map((line) => JSON.parse(line) as Record<string, unknown>)
         .filter((line) => line.event === 'agents.turn.model_failed')
       expect(lines.join('')).not.toContain('SECRET')
-      return { owner, id, outcome, text, waits, failures, calls: upstream.calls() }
+      for (const error of captured)
+        expect(`${(error as Error).message}${(error as Error).stack}`).not.toContain('SECRET')
+      return {
+        owner,
+        id,
+        outcome,
+        text,
+        waits,
+        failures,
+        captured,
+        order: order.join(' '),
+        calls: upstream.calls(),
+      }
     } finally {
       for (const spy of spies) spy.mockRestore()
     }
@@ -1263,6 +1303,107 @@ describe.skipIf(!enabled)('文本备用模型（add-media-provider-fallback 6.3�
     expect(row?.error_code).toBe('AI_PROVIDER_ERROR')
     expect(r.text).toContain('AI_PROVIDER_ERROR')
     expect(r.failures.map((line) => line.retrying)).toEqual([true, false])
+    // 最终失败上报一次：固定消息加状态，不带服务商原文（failingTurn 已断言没有 SECRET）
+    expect(r.captured).toMatchObject([{ message: 'Model call failed: AI_APICallError 500' }])
+  })
+
+  it('访问顺序：已换过候选的不整条重来，只请求过一个候选的才再试一次', async () => {
+    const limited = await failingTurn('order-429', () => apiError(429), {
+      backup: () => apiError(500),
+    })
+    expect(limited).toMatchObject({ order: '主 备', waits: [], outcome: { status: 'failed' } })
+
+    const alone = await failingTurn('order-alone', () => apiError(500))
+    expect(alone).toMatchObject({ order: '主 主', outcome: { status: 'failed' } })
+
+    const rescued = await failingTurn('order-rescued', () => apiError(500), {
+      backup: () => textStep('done'),
+    })
+    expect(rescued).toMatchObject({ order: '主 备', waits: [], outcome: { status: 'completed' } })
+  })
+
+  it('等待期间没有「进行中」标记，第二次请求前重新记上；丢弃的那次不计用量', async () => {
+    const marks: unknown[] = []
+    let store: ReturnType<typeof memoryStore> | undefined
+    const r = await failingTurn(
+      'retry-mark',
+      (call) => {
+        // 出错后仍带用量的首次请求：被丢弃，不计入本轮
+        if (call === 1)
+          return [
+            { type: 'stream-start', warnings: [] },
+            { type: 'error', error: apiError(500) },
+            finish('stop'),
+          ]
+        marks.push(store?.value?.inFlightInputTokens)
+        return textStep('done')
+      },
+      {
+        onWait: (_abort, current) => {
+          store = current
+          marks.push(current.value?.inFlightInputTokens)
+        },
+      },
+    )
+    expect(r.outcome).toMatchObject({
+      status: 'completed',
+      credits: 2,
+      usage: { inputTokens: 100, outputTokens: 10, steps: 1 },
+    })
+    expect(marks).toEqual([undefined, expect.any(Number)])
+  })
+
+  it('临近预扣到期不再试', async () => {
+    const late = await failingTurn('retry-late', () => apiError(500), { holdTtlMs: 60_000 })
+    expect(late).toMatchObject({ calls: 1, waits: [], outcome: { status: 'failed' } })
+  })
+
+  it('实例中断后恢复的轮次不再自动重试，也不为等待期间补记用量', async () => {
+    const owner = await member('retry-recover', 100)
+    const id = await conversation(owner, await model())
+    const store = memoryStore()
+    const message = userMessage('hello')
+    const requestId = newId()
+    const upstream = scripted('recover', () => apiError(500))
+    let waiting!: () => void
+    const reached = new Promise<void>((resolve) => {
+      waiting = resolve
+    })
+    // 首次失败后一直停在等待中：模拟此时实例被驱逐，来不及结算
+    const first = await start(owner, id, [message], {
+      requestId,
+      store,
+      deps: deps({
+        languageModel: () => upstream.model,
+        retryDelay: () => {
+          waiting()
+          return new Promise(() => {})
+        },
+      }),
+    })
+    void first.run.response.text().catch(() => {})
+    await reached
+    expect(upstream.calls()).toBe(1)
+
+    const waits: number[] = []
+    const { run } = await start(owner, id, [message], {
+      requestId,
+      store,
+      deps: deps({
+        languageModel: () => upstream.model,
+        retryDelay: async (ms) => void waits.push(ms),
+      }),
+    })
+    await run.response.text()
+    expect(await run.done).toMatchObject({
+      status: 'failed',
+      credits: 0,
+      usage: { inputTokens: 0, outputTokens: 0 },
+    })
+    expect(run.turn.reused).toBe(true)
+    expect(upstream.calls()).toBe(2)
+    expect(waits).toEqual([])
+    expect(await holds(owner.workspaceId)).toMatchObject([{ status: 'released' }])
   })
 
   it('有输出后失败、工具调用后失败、4xx、等待时用户停止：都不再请求', async () => {

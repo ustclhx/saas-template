@@ -3,6 +3,7 @@ import {
   createTextCandidateChain,
   dbModelStore,
   isTextProviderFault,
+  reportableTextError,
   resolveModelCandidates,
   retryBeforeOutput,
   textErrorBody,
@@ -25,6 +26,7 @@ import type { AgentIdentity } from '../core/identity.ts'
 import { errorCodeOf, turnLogFields } from '../core/log.ts'
 import {
   AGENT_TURN_EXPIRED,
+  AGENT_TURN_HOLD_TTL_MS,
   AGENT_TURN_LIMIT,
   beginTurn,
   type OpenTurn,
@@ -192,6 +194,9 @@ export async function runAgentTurn(
   store.set({ ...turn.open, inFlightInputTokens: turn.inputTokens })
   // 只有本轮仍是开放轮次时才能改写或清除记录：被新消息取代后不能覆盖新轮的记录
   const ownsOpen = () => store.get()?.turnId === turn.turnId
+  const setInFlight = (inFlightInputTokens: number | undefined) => {
+    if (ownsOpen()) store.set({ ...turn.open, inFlightInputTokens })
+  }
 
   const controller = new AbortController()
   if (turn.superseded) input.active?.get(turn.superseded)?.abort('superseded')
@@ -231,30 +236,57 @@ export async function runAgentTurn(
       if (!servedKeys.includes(key)) servedKeys.push(key)
     },
   })
-  const logModelFailure = (error: unknown, retrying: boolean) => {
+  const attemptDurationMs = () => {
+    const startedAt = chain.attempted()?.startedAt
+    return startedAt === undefined ? undefined : Date.now() - startedAt
+  }
+  const logModelFailure = (error: unknown, retrying: boolean, durationMs = attemptDurationMs()) => {
     const attempted = chain.attempted()
     log[retrying ? 'warn' : 'error']('agents.turn.model_failed', {
       ...tags,
       provider: attempted?.provider ?? turn.model.provider,
       modelKey: attempted?.modelKey ?? turn.model.key,
       ...textErrorFields(error),
-      ...(attempted ? { durationMs: Date.now() - attempted.startedAt } : {}),
+      ...(durationMs === undefined ? {} : { durationMs }),
       retrying,
     })
   }
-  // 服务商偶发 5xx 或断网时整轮只再试一次，且仅在本轮（含续轮之前）还没有任何输出和工具调用时：
-  // 失败的那次没有用量，预扣与结算仍按一轮计。
+  // 服务商偶发 5xx 或断网时整轮只再试一次，且仅在本轮还没有任何输出和工具调用、只请求过一个候选时
+  // （备用链已换过模型的不再整条重来）。实例中断后恢复的轮次不再自动重试，避免每次恢复都多试一次。
+  // 丢弃的那次不计入用户用量，预扣与结算仍按一轮计。
   let retried = false
+  let failedAfterMs: number | undefined
+  let failureLogged = false
+  // 续轮不重试，截止时间按新建轮次的预扣期限算；从本次开始计，不晚于预扣到期
+  const deadline = started + (deps.holdTtlMs ?? AGENT_TURN_HOLD_TTL_MS)
+  const expired = new AbortController()
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined
   const model = retryBeforeOutput(chain.model, {
     shouldRetry: (error) =>
       !retried &&
+      !turn.reused &&
       accountedChars === 0 &&
       steps === 0 &&
-      turn.usage.steps === 0 &&
+      chain.attemptedCount() < 2 &&
       isTextProviderFault(error),
-    onRetry: (error) => {
+    deadline,
+    deadlineSignal: expired.signal,
+    onRetry: () => {
       retried = true
-      logModelFailure(error, true)
+      failedAfterMs = attemptDurationMs()
+      // 等待期间没有请求在途：此时实例中断不应按在途请求估算收费
+      setInFlight(undefined)
+    },
+    onWaited: (error, retrying) => {
+      logModelFailure(error, retrying, failedAfterMs)
+      failureLogged = !retrying
+      if (!retrying) return
+      setInFlight(turn.inputTokens)
+      // 只有再试时才有这个定时器，本轮结束即清除（未清的定时器会让实例无法休眠）
+      deadlineTimer = setTimeout(
+        () => expired.abort(new DOMException('Turn deadline exceeded', 'TimeoutError')),
+        deadline - Date.now(),
+      )
     },
     ...(deps.retryDelay ? { delay: deps.retryDelay } : {}),
   })
@@ -368,8 +400,8 @@ export async function runAgentTurn(
     },
     onError: ({ error }) => {
       failure = error
-      logModelFailure(error, false)
-      deps.captureError?.(error, tags)
+      if (!failureLogged) logModelFailure(error, false)
+      deps.captureError?.(reportableTextError(error), tags)
     },
   })
 
@@ -382,6 +414,7 @@ export async function runAgentTurn(
   })
   const finish = () => {
     finishing ??= (async (): Promise<AgentTurnOutcome> => {
+      clearTimeout(deadlineTimer)
       await checkpoints
       input.active?.delete(turn.turnId)
       if (approvalPending && !aborted && failure === undefined && !signal.aborted) {
@@ -413,7 +446,7 @@ export async function runAgentTurn(
           estimated: true,
         })
       // 结算前清除进行中标记：结算失败时清理器按检查点兜底，续轮不会对已结束的调用重复估算
-      if (ownsOpen()) store.set({ ...turn.open, inFlightInputTokens: undefined })
+      setInFlight(undefined)
       let credits: number | undefined
       try {
         const settled = await settleAgentTurn(deps.db, {

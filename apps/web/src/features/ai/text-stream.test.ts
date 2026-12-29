@@ -373,6 +373,31 @@ describe('idle heartbeat', () => {
 })
 
 describe('上游失败日志与错误码', () => {
+  it('耗时只算最后请求的候选；等待时被停止记为不再重试', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const controller = new AbortController()
+      const model = new MockLanguageModelV4({
+        doStream: async () => {
+          // 前面的候选先用掉 200 毫秒，最后一个候选刚开始就失败
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          throw new TypeError('fetch failed')
+        },
+      })
+      const result = start(model, {
+        controller,
+        attempted: () => ({ modelKey: 'backup', provider: 'p', startedAt: Date.now() }),
+        retryDelay: async () => controller.abort(),
+      })
+      expect(await result.done).toMatchObject({ status: 'aborted' })
+      const failures = warn.mock.calls.map(([line]) => JSON.parse(String(line)))
+      expect(failures).toEqual([expect.objectContaining({ modelKey: 'backup', retrying: false })])
+      expect(failures[0].durationMs).toBeLessThan(200)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('每次失败记状态、服务商、耗时与是否重试，不带请求和响应内容；最终错误给出服务商错误码', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
