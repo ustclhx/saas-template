@@ -101,6 +101,12 @@ export const templateSettings = {
     default: [],
     description: '不发放注册赠送积分的邮箱域名列表，每项填写域名',
   }),
+  // 不接受 0：停发注册赠送用 billing.signupBonusCredits = 0，避免把「不限」误填成「一份不发」
+  'billing.signupBonusPerNetwork': defineSetting({
+    schema: z.number().int().min(1).max(10_000).nullable(),
+    default: 3,
+    description: '同一网络 30 天内最多发放的注册赠送份数，null 表示不限',
+  }),
   'operations.telegramBotToken': defineSetting({
     schema: z.string().regex(/^(?:\d+:[A-Za-z0-9_-]{20,200})?$/),
     default: '',
@@ -249,7 +255,7 @@ export const SETTING_CACHE_TTL_SECONDS = 60
 
 const cacheKey = (key: string) => `setting:${key}`
 
-export function dbSettingStore(db: Database): SettingStore {
+export function dbSettingStore(db: Pick<Database, 'select'>): SettingStore {
   return {
     async find(key) {
       const rows = await db

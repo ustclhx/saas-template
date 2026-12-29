@@ -225,8 +225,7 @@
       "Chat": 1
     },
     "apps/web/e2e/analytics.spec.ts": {
-      "Back to home": 1,
-      "Subscribe to ": 1
+      "Back to home": 1
     },
     "apps/web/e2e/app-shell.spec.ts": {
       "Agents": 2,
@@ -349,7 +348,6 @@
       "Email": 1,
       "Incorrect email or password.": 1,
       "Password": 1,
-      "Send verification email": 1,
       "Sign in": 1,
       "Sign in with password": 1,
       "Verification email sent. Check your inbox and open the link.": 1,
@@ -685,7 +683,6 @@
       "Name": 2,
       "Password": 2,
       "Save profile": 1,
-      "Send verification email": 1,
       "Verification email sent. Check your inbox and open the link.": 1,
       "Your email address is verified.": 1
     },

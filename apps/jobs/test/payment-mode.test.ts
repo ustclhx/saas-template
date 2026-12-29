@@ -79,7 +79,7 @@ describe.runIf(templateConfig.billing.enabled).each([
     expect(await stored(day)).toMatchObject({ status: 'incomplete', jobs: {} })
     expect((await stored(day))?.alertedAt).not.toBeNull()
     expect(alerts()).toEqual([
-      { event: 'billing.daily_incomplete', sourceId: `billing_daily:${day}`, count: 3 },
+      { event: 'billing.daily_incomplete', sourceId: `billing_daily:${day}`, count: 4 },
     ])
 
     await db.insert(billingDailyRun).values({

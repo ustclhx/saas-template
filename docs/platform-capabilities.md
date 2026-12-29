@@ -90,7 +90,8 @@ web 的 `server/cloudflare/env.ts` 与 `server/cloudflare/sentry.ts` 是显式 C
 | `handleAuthRequest(request)` | 保留后台 HTTP 白名单、模拟限制、实时守卫与事务审计 |
 
 `createWebAuth(config, db, deps)` 是中立认证工厂。composition 注入发信 sender、注册准入和
-删除步骤；web 共用空间席位与验证后积分钩子。CF 发信仍使用 EMAIL_QUEUE，仅等待入队。
+删除步骤；web 共用空间席位，以及登录后补建个人空间、发放注册赠送的统一处理（衍生项目挂在登录或验证邮箱上的奖励也加在这里），
+`background` 用来接住超过等待上限的部分。CF 发信仍使用 EMAIL_QUEUE，仅等待入队。
 Node composition 由后续组 5/9 装配；B 未接入前不提供临时生产邮件队列。
 
 供 4.2–4.4 owner 迁移：Server Function / API handler 使用

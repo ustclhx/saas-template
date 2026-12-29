@@ -260,6 +260,13 @@
       "when": 1797582597217,
       "tag": "0036_media_orphan_checked_at",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798572146027,
+      "tag": "0037_recover_signup_bonus",
+      "breakpoints": true
     }
   ]
 }

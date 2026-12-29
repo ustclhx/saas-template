@@ -119,7 +119,7 @@ Idempotency-Key: <event>:<sourceId>
 
 | 事件 | 什么时候发 | 来源编号 | 要做什么 |
 |---|---|---|---|
-| `billing.daily_incomplete` | 当天的检查出错、到时限、被中断或没有触发；`count` 是没跑完的项数 | `billing_daily:<日期>` | 下一天会再试。刚改过支付配置、没跑完 2 项以上，或连续两天收到，就查 `billing_daily_run` 和任务日志；三项都没跑且日志有 `billing.runtime_invalid`，是支付模式或密钥填错、没填 |
+| `billing.daily_incomplete` | 当天的检查出错、到时限、被中断或没有触发；`count` 是没跑完的项数 | `billing_daily:<日期>` | 下一天会再试。刚改过支付配置、没跑完 2 项以上，或连续两天收到，就查 `billing_daily_run` 和任务日志；全都没跑且日志有 `billing.runtime_invalid`，是支付模式或密钥填错、没填 |
 | `reconciliation.failed` | 某个空间的积分与流水对不上，或订阅同步失败（有汇总） | `reconciliation:<日期>:<序号或 summary>` | 查审计 `billing.cron.credit_reconciliation.failed`、`billing.cron.subscription_reconciliation.failed` 里的原因 |
 | `reconciliation.subscription_missing` | 真实用户的订阅在支付平台查不到，每天发直到处理（有汇总） | `subscription_missing:<订阅 ID 或 summary>:<日期>` | 到 Stripe 或 PayPal 后台核对。账号其实是测试账号的，在用户页标记后即停 |
 | `reconciliation.provider_mismatch` | 本轮某平台明确回答查不到的真实用户订阅有 5 条以上，且占它本轮明确回答的一半以上；代替该平台的明细 | `provider_mismatch:<平台>:<日期>` | 马上核对支付密钥是不是收款账户的 |

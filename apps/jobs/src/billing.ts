@@ -5,6 +5,7 @@ import {
   type CronFailure,
   checkDailyRuns,
   claimDailyRun,
+  cleanupSignupBonusIpClaims,
   clearResolvedRefundContacts,
   createPaymentRuntime,
   type DailyRunAlert,
@@ -19,6 +20,9 @@ import {
   runHoldSweep,
   runPendingCompensations,
   runSubscriptionReconciliation,
+  SIGNUP_BONUS_IP_CLAIM_CLEANUP_CAP,
+  SIGNUP_BONUS_IP_CLAIM_RETENTION_DAYS,
+  SIGNUP_BONUS_NETWORK_WINDOW_DAYS,
   SUBSCRIPTION_CALL_TIMEOUT_MS,
   SUBSCRIPTION_CANCEL_CAP,
   SUBSCRIPTION_RECONCILIATION_BUDGET_MS,
@@ -397,8 +401,8 @@ export const BILLING_JOBS: readonly BillingJob[] = [
     cron: BILLING_RETRY_CRON,
     requires: ['billing'],
   },
-  // 每日触发器的顺序：只访问本地数据库的两项在前，要逐条读取支付平台、可能很慢的订阅对账在最后，
-  // 到时限也不影响前两项。
+  // 每日触发器的顺序：只访问本地数据库的几项在前，要逐条读取支付平台、可能很慢的订阅对账在最后，
+  // 到时限也不影响前面几项。
   {
     ...defineBulkJob<BillingJobContext, JobResult & WithGuard>({
       id: 'refund_contact_cleanup',
@@ -413,6 +417,21 @@ export const BILLING_JOBS: readonly BillingJob[] = [
     }),
     cron: BILLING_DAILY_CRON,
     requires: ['billing'],
+  },
+  {
+    ...defineBulkJob<BillingJobContext, JobResult & WithGuard>({
+      id: 'signup_bonus_ip_claim_cleanup',
+      safety: {
+        kind: 'delete',
+        cap: SIGNUP_BONUS_IP_CLAIM_CLEANUP_CAP,
+        capUnit: '条网段摘要',
+        order: 'created_at 升序，再按用户 ID',
+        timeGuard: `截止时间 = 数据库时钟 − ${SIGNUP_BONUS_IP_CLAIM_RETENTION_DAYS} 天（最小保留期 ${SIGNUP_BONUS_NETWORK_WINDOW_DAYS} 天，不短于计数窗口），偏差 ≤5 分钟；created_at 早于下限的行不删除并告警`,
+      },
+      run: (c) => cleanupSignupBonusIpClaims(c.db, c.now),
+    }),
+    cron: BILLING_DAILY_CRON,
+    requires: ['credits'],
   },
   {
     ...defineBulkJob<BillingJobContext, JobResult & WithGuard>({

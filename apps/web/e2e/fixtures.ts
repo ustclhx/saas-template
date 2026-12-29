@@ -345,10 +345,15 @@ export async function login(page: Page, email: string, path = '/login') {
   )
   await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: remaining })
 }
-/** Local workerd honors this header; separate simulated clients retain real 10/min limits. */
+/**
+ * Local workerd honors this header; separate simulated clients retain real 10/min limits.
+ * 每次取文档地址段里一个独立的 IPv6 /64：同网络注册赠送份数按 /64（IPv4 按 /24）计，
+ * 共用一段会让反复运行的用例互相占满名额。
+ */
 export async function simulateClientIp(page: Page) {
+  const [a, b] = crypto.getRandomValues(new Uint16Array(2))
   await page.context().setExtraHTTPHeaders({
-    'cf-connecting-ip': `192.0.2.${1 + Math.floor(Math.random() * 254)}`,
+    'cf-connecting-ip': `2001:db8:${a?.toString(16)}:${b?.toString(16)}::1`,
   })
 }
 

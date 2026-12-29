@@ -1,11 +1,11 @@
 import { ACCOUNT_SWITCHED } from '@saas/auth'
-import { grantSignupBonus } from '@saas/billing'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { accountSwitched } from '../../server/account-user.ts'
 import { withCredits } from '../../server/feature-gates.ts'
 import { withSession } from '../../server/middleware.ts'
-import { templateConfig } from '../../server/template-config.ts'
+import { getWebRuntime } from '../../server/runtime.ts'
+import { claimSignupBonusFor } from '../../server/signup-bonus.ts'
 
 /**
  * Identity and verification are resolved from the database, never from browser input.
@@ -14,12 +14,14 @@ import { templateConfig } from '../../server/template-config.ts'
 export const claimSignupBonus = createServerFn({ method: 'POST' })
   .middleware([withCredits, withSession])
   .validator(z.object({ accountUserId: z.string().min(1) }))
-  .handler(({ context, data }) =>
-    accountSwitched(context.user.id, data.accountUserId)
-      ? { status: 'account_switched' as const, code: ACCOUNT_SWITCHED }
-      : grantSignupBonus({
-          db: context.db,
-          userId: context.user.id,
-          config: templateConfig.billing,
-        }),
-  )
+  .handler(({ context, data }) => {
+    if (accountSwitched(context.user.id, data.accountUserId))
+      return { status: 'account_switched' as const, code: ACCOUNT_SWITCHED }
+    const { config, requestMeta } = getWebRuntime()
+    return claimSignupBonusFor({
+      db: context.db,
+      userId: context.user.id,
+      clientIp: requestMeta.clientIp,
+      secret: config.BETTER_AUTH_SECRET,
+    })
+  })

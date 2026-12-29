@@ -127,6 +127,8 @@
   "admin_plain_text_shown_across_the_site_leave_empty": "Plain text shown across the site. Leave empty to hide the banner.",
   "admin_disposable_email_domains": "Disposable email domains",
   "admin_one_domain_per_line_or_comma_separated_these": "One domain per line, or comma separated. These domains and their subdomains cannot receive signup bonus credits; registration itself is unaffected.",
+  "admin_signup_bonus_per_network": "Signup bonuses per network (30 days)",
+  "admin_signup_bonus_per_network_description": "How many signup bonuses one network can receive within any 30-day period. Leave empty for no limit. Behind a reverse proxy, set the trusted proxy addresses first; otherwise, all visitors count as one network.",
   "admin_save_settings": "Save settings",
   "admin_waitlist": "Waitlist",
   "admin_invitations_queued": "{count} invitations queued.",

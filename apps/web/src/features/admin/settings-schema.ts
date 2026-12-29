@@ -9,6 +9,7 @@ export const runtimeSettingsInput = z.object({
   dailyRequireVerifiedEmail: templateSettings['credits.dailyRequireVerifiedEmail'].schema,
   announcement: templateSettings['site.announcement'].schema,
   signupBonusDomainBlacklist: templateSettings['billing.signupBonusDomainBlacklist'].schema,
+  signupBonusPerNetwork: templateSettings['billing.signupBonusPerNetwork'].schema,
   freeFailures: templateSettings['ai.freeFailures'].schema,
 })
 
