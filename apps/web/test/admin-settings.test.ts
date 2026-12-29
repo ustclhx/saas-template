@@ -55,6 +55,7 @@ it('保存设置后清除旧 KV 值，拒绝未受邀注册，并审计每项的
       signupEnabled: false,
       announcement: ' Scheduled maintenance ',
       signupBonusDomainBlacklist: [' Mailinator.com. ', 'mailinator.com', 'temp-mail.test'],
+      signupBonusPerNetwork: null,
       freeFailures: { count: 5, windowSeconds: 1800 },
     })
     await runAdminAction(
@@ -70,6 +71,8 @@ it('保存设置后清除旧 KV 值，拒绝未受邀注册，并审计每项的
       'mailinator.com',
       'temp-mail.test',
     ])
+    // 留空即不限：存为 null 后仍按 null 读出，不回落默认份数
+    expect(await getSetting(ctx, 'billing.signupBonusPerNetwork')).toBeNull()
     expect(await getSetting(ctx, 'ai.freeFailures')).toEqual({ count: 5, windowSeconds: 1800 })
     expect(await readRuntimeSettings(db)).toMatchObject({
       dailyAmount: 20,
@@ -96,6 +99,7 @@ it('保存设置后清除旧 KV 值，拒绝未受邀注册，并审计每项的
       before.signupEnabled,
       before.announcement,
       before.signupBonusDomainBlacklist,
+      before.signupBonusPerNetwork,
       before.freeFailures,
       before.dailyAmount,
       before.dailyMaxDaysPerMonth,
@@ -106,6 +110,7 @@ it('保存设置后清除旧 KV 值，拒绝未受邀注册，并审计每项的
       input.signupEnabled,
       input.announcement,
       input.signupBonusDomainBlacklist,
+      input.signupBonusPerNetwork,
       input.freeFailures,
       input.dailyAmount,
       input.dailyMaxDaysPerMonth,
@@ -146,6 +151,7 @@ it('邮箱域黑名单拒绝 URL 和邮箱地址，避免误保存无效规则',
         signupEnabled: true,
         announcement: '',
         signupBonusDomainBlacklist: [domain],
+        signupBonusPerNetwork: 3,
         freeFailures: { count: 3, windowSeconds: 3600 },
       }).success,
     ).toBe(false)
@@ -162,6 +168,7 @@ it('免费失败设置只接受非负整数次数与 1 分钟到 7 天的窗口'
       signupEnabled: true,
       announcement: '',
       signupBonusDomainBlacklist: [],
+      signupBonusPerNetwork: 3,
       freeFailures,
     }).success
   expect(parse({ count: 0, windowSeconds: 60 })).toBe(true)
@@ -175,6 +182,7 @@ it('每日参数拒绝错误类型、非整数、越界，允许明确关闭邮�
     signupEnabled: true,
     announcement: '',
     signupBonusDomainBlacklist: [],
+    signupBonusPerNetwork: 3,
     freeFailures: { count: 3, windowSeconds: 3600 },
     dailyAmount: 10,
     dailyMaxDaysPerMonth: 10,
@@ -194,4 +202,11 @@ it('每日参数拒绝错误类型、非整数、越界，允许明确关闭邮�
     { dailyRequireVerifiedEmail: 'false' },
   ])
     expect(runtimeSettingsInput.safeParse({ ...input, ...invalid }).success).toBe(false)
+})
+
+it('同网络注册赠送份数只接受 1 到 10000 的整数或不限', () => {
+  const schema = runtimeSettingsInput.shape.signupBonusPerNetwork
+  for (const valid of [1, 3, 10_000, null]) expect(schema.safeParse(valid).success).toBe(true)
+  for (const invalid of [0, -1, 1.5, 10_001, '3', undefined])
+    expect(schema.safeParse(invalid).success).toBe(false)
 })

@@ -1,4 +1,4 @@
-import { listDeletionRefundReminders } from '@saas/billing'
+import { getSignupBonusCredits, listDeletionRefundReminders } from '@saas/billing'
 import { createServerFn } from '@tanstack/react-start'
 import { withSession } from '../../server/middleware.ts'
 import { templateConfig } from '../../server/template-config.ts'
@@ -32,5 +32,8 @@ export const getAccount = createServerFn({ method: 'GET' })
       signupBonusCredits: templateConfig.credits.enabled
         ? templateConfig.billing.signupBonusCredits
         : 0,
+      signupBonusReceived: templateConfig.credits.enabled
+        ? await getSignupBonusCredits(db, user.id)
+        : null,
     }
   })

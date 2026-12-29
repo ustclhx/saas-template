@@ -127,6 +127,8 @@
   "admin_plain_text_shown_across_the_site_leave_empty": "以纯文本形式在全站显示，留空即可隐藏公告栏。",
   "admin_disposable_email_domains": "临时邮箱域名",
   "admin_one_domain_per_line_or_comma_separated_these": "每行一个域名，或以逗号分隔。这些域名及其子域名无法领取注册赠送积分，但仍可正常注册。",
+  "admin_signup_bonus_per_network": "同一网络的注册赠送份数（30 天内）",
+  "admin_signup_bonus_per_network_description": "同一网络在任意 30 天内最多可领取多少份注册赠送积分，留空表示不限。如果网站部署在反向代理后，请先配置可信代理地址，否则所有访客会被算作同一网络。",
   "admin_save_settings": "保存设置",
   "admin_waitlist": "候补名单",
   "admin_invitations_queued": "已将 {count} 封邀请加入发送队列。",

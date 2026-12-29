@@ -17,6 +17,12 @@ import {
   twoFactor,
 } from 'better-auth/plugins'
 import { eq } from 'drizzle-orm'
+import {
+  accountActivePlugin,
+  isAdminAuthPath,
+  notifyAccountActive,
+  type OnAccountActive,
+} from './account-active.ts'
 import { accountSettings, userSettingsFields } from './account-settings.ts'
 import { accountUserCheck, accountUserGuard } from './account-user-guard.ts'
 import { adminBootstrap } from './admin-bootstrap.ts'
@@ -73,13 +79,8 @@ export interface CreateAuthDeps {
   readonly resolveMaxSeats?: ResolveMaxSeats
   /** 仅测试注入 Turnstile siteverify 超时（默认 TURNSTILE_SITEVERIFY_TIMEOUT_MS）；业务调用方不传 */
   readonly turnstileTimeoutMs?: number | undefined
-  /** Runs after verification is persisted, or after an already-verified registration's personal workspace.
-   * Errors propagate; the caller must provide an idempotent callback and a claim endpoint for retries.
-   */
-  readonly onEmailVerified?: (user: {
-    readonly id: string
-    readonly email: string
-  }) => Promise<unknown>
+  /** 新注册账号登录成功或邮箱变为已验证时同步通知（account-active.ts）；实现方只记下账号，响应后再处理 */
+  readonly onAccountActive?: OnAccountActive | undefined
 }
 
 /**
@@ -149,11 +150,18 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
         create: {
           before: async (
             user: { email: string; site?: string | null },
-            context: { headers?: Headers | undefined; request?: Request | undefined } | null,
+            context: {
+              path?: string | undefined
+              headers?: Headers | undefined
+              request?: Request | undefined
+            } | null,
           ) => {
             const headers = context?.request?.headers ?? context?.headers
             await deps.beforeUserCreate?.(user, headers)
-            const updates: Record<string, unknown> = {}
+            // 新注册的账号登录后自动检查注册赠送；后台代建的不算本人注册
+            const updates: Record<string, unknown> = {
+              signupBonusAutoEligible: !isAdminAuthPath(context?.path),
+            }
             // 测试邮箱域名的账号与建用户同一条写入标为测试账号：注册事件发送时据此不发，第一次就不计入
             // （exclude-test-accounts-from-metrics 决策 6）；后台代建账号同样经过这里
             if (isTestAccountEmail(user.email, config.admin.testEmailDomains))
@@ -163,13 +171,13 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
               const site = resolveRequestSite(config, context?.request, context?.headers, deps.site)
               if (site) updates.site = site
             }
-            if (Object.keys(updates).length > 0) return { data: { ...user, ...updates } }
+            return { data: { ...user, ...updates } }
           },
           after: async (user, context) => {
             await workspaceHooks.user.create.after(user, context)
             await bootstrapAdmin(user.id, 'user.create')
             // 后台代建账号带的是管理员的 Cookie，不能当作被创建用户的首触来源。
-            if (deps.onUserSignedUp && !context?.path?.startsWith('/admin/')) {
+            if (deps.onUserSignedUp && !isAdminAuthPath(context?.path)) {
               try {
                 await deps.onUserSignedUp(
                   { id: user.id },
@@ -179,21 +187,17 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
                 log.warn('analytics.sign_up_failed', { error })
               }
             }
-            // Better Auth defers create.after until registration commits. Keep the
-            // injected callback outside the workspace hook's best-effort catch.
-            if (user.emailVerified && deps.onEmailVerified) {
-              const personal = await db.query.organization.findFirst({
-                where: (o, { and, eq, isNull }) =>
-                  and(eq(o.id, user.id), eq(o.isPersonal, true), isNull(o.deletedAt)),
-              })
-              if (personal) await deps.onEmailVerified({ id: user.id, email: user.email })
-            }
+            if (user.emailVerified && !isAdminAuthPath(context?.path))
+              notifyAccountActive(deps.onAccountActive, user)
           },
         },
         update: {
           // OTP 与 magic link 直接持久化验证标记，不经过 afterEmailVerification。
-          after: async (user) => {
-            if (user.emailVerified) await bootstrapAdmin(user.id, 'user.update')
+          after: async (user, context) => {
+            if (!user.emailVerified) return
+            await bootstrapAdmin(user.id, 'user.update')
+            // 只验证邮箱、不建立会话的接口（如验证码确认邮箱）也要通知
+            if (!isAdminAuthPath(context?.path)) notifyAccountActive(deps.onAccountActive, user)
           },
         },
       },
@@ -223,6 +227,14 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
           input: false,
           returned: false,
         },
+        // 登录后是否还要自动检查注册赠送（account-active.ts）
+        signupBonusAutoEligible: {
+          type: 'boolean',
+          required: false,
+          defaultValue: false,
+          input: false,
+          returned: false,
+        },
         site: {
           type: 'string',
           required: false,
@@ -246,12 +258,8 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
     },
     emailVerification: {
       ...emailVerificationOptions(config, sendEmail),
-      // Installed Better Auth names the post-update hook afterEmailVerification.
-      // Verification remains committed if this callback fails: retry via the
-      // authenticated claim entry, since replaying a verified link skips this hook.
       afterEmailVerification: async (user) => {
         await bootstrapAdmin(user.id, 'email.verify')
-        await deps.onEmailVerified?.({ id: user.id, email: user.email })
       },
     },
     socialProviders: socialProviders(config, vars),
@@ -348,6 +356,8 @@ export function createAuth(env: AuthEnv, db: Database, deps: CreateAuthDeps) {
           ]
         : []),
       ...(config.auth.twoFactor ? [twoFactor({ issuer: config.app.name })] : []),
+      // 登录成功的通知；必须在 twoFactor 之后（account-active.ts）
+      ...(deps.onAccountActive ? [accountActivePlugin(deps.onAccountActive)] : []),
       // 记住上次登录方式（只存方式名，不存邮箱），登录页据此标出「上次使用」并默认选中。
       // 必须注册在 twoFactor 之后，在 twoFactor 撤回第一步临时会话（setNewSession(null)）后再判断：
       // - 密码登录触发两步验证第一步时 newSession 已被清空，beforeStoreCookie 拦截，不提前写入；

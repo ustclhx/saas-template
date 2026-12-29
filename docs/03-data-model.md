@@ -6,7 +6,7 @@
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
-| `user` | id, name, email (unique), email_verified, image, **role**(`user`/`admin`), banned, ban_reason, ban_expires, **locale**, **timezone**, **test_account** | role/banned 来自 admin 插件；locale/timezone/test_account 为扩展字段；test_account 只影响后台统计，用户不能设置也读不到（[口径](analytics.md#9-后台统计口径)） |
+| `user` | id, name, email (unique), email_verified, image, **role**(`user`/`admin`), banned, ban_reason, ban_expires, **locale**, **timezone**, **test_account**, **signup_bonus_auto_eligible** | role/banned 来自 admin 插件；locale/timezone/test_account 为扩展字段；test_account 只影响后台统计，用户不能设置也读不到（[口径](analytics.md#9-后台统计口径)）；signup_bonus_auto_eligible 表示登录后还要自动检查注册赠送，新注册为 true、处理完清为 false、加列前的账号都是 false（[注册赠送](05-billing.md#注册赠送防刷)），用户同样不能设置也读不到 |
 | `session` | id, user_id, token, expires_at, ip_address, user_agent, **active_organization_id**, impersonated_by | 会话同时写 KV 二级存储 |
 | `account` | id, user_id, provider_id, account_id, password(hash), access_token... | 邮箱密码与 OAuth 账号 |
 | `verification` | id, identifier, value, expires_at | 邮箱验证、OTP、重置密码 |
@@ -64,6 +64,7 @@ credit_ledger (只增不改的流水)
 | `credit_debt` | ws (pk), amount, updated_at | 空间欠费；`amount > 0` 时禁止新的 hold，下一次发放积分时优先偿还 |
 | `credit_hold_allocation` | hold_id, grant_id, amount | 结算/释放时按分配原路退回 |
 | `credit_ledger` | id, ws, user_id null, grant_id null, **delta**(+/-), type(`grant`/`consume`/`expire`/`refund`/`revoke`/`adjust`/`debt`/`debt_repay`), ref_type, ref_id, note, created_at | 审计与用量统计的唯一依据，不做 update/delete |
+| `signup_bonus_ip_claim` | user_id (pk), **net_hash**, created_at | 注册赠送的同网络计数。`net_hash` 是网段的带密钥摘要，不存 IP；用户删号后仍保留，35 天后由每日任务清理 |
 
 余额 = `sum(remaining) where ws=? and status='active' and (expires_at is null or expires_at > now())`。
 （`remaining` 在 hold 时即扣减，所以余额已排除预扣中的积分。）

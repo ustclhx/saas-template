@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
-import { emailLink, fixtureDb, register, simulateClientIp } from './fixtures.ts'
+import { emailLink, fixtureDb, message, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
-test('signup credits require email verification and repeat claims grant only once', async ({
+test('signup credits arrive once the email is verified and cannot be claimed again', async ({
   page,
 }) => {
   test.skip(
@@ -25,31 +25,22 @@ test('signup credits require email verification and repeat claims grant only onc
     const [account] = await sql`select id from "user" where email=${email}`
     if (!account) throw new Error('Missing registered fixture')
     await page.goto('/account')
+    const section = page.getByTestId('signup-credits')
     await expect(
-      page.getByRole('button', {
-        name: `Verify email to claim ${templateConfig.billing.signupBonusCredits} credits`,
-      }),
+      section.getByRole('button', { name: message('account_verification_send'), exact: true }),
     ).toBeVisible()
     expect(
       await sql`select id from credit_grant where workspace_id=${account.id} and source='signup'`,
     ).toHaveLength(0)
-    await page
-      .getByRole('button', {
-        name: `Verify email to claim ${templateConfig.billing.signupBonusCredits} credits`,
-      })
+    await section
+      .getByRole('button', { name: message('account_verification_send'), exact: true })
       .click()
-    await expect(
-      page.getByText('Verification email sent. Your credits will be added after verification.'),
-    ).toBeVisible()
+    await expect(section.getByText(message('account_verification_sent'))).toBeVisible()
     await page.goto(await emailLink(email))
     await expect(page).toHaveURL(/\/account\/?$/)
-    await expect(
-      page.getByRole('button', { name: 'Claim signup credits', exact: true }),
-    ).toBeVisible()
-    await page.getByRole('button', { name: 'Claim signup credits', exact: true }).click()
-    await expect(
-      page.getByText('This email has already received its signup credits.'),
-    ).toBeVisible()
+    // 点开验证链接即自动到账：账户页显示已到账，不再出现领取按钮
+    await expect(section.getByRole('status')).toBeVisible()
+    await expect(section.getByRole('button')).toHaveCount(0)
     const grants =
       await sql`select amount from credit_grant where workspace_id=${account.id} and source='signup'`
     expect(grants).toEqual([{ amount: templateConfig.billing.signupBonusCredits }])

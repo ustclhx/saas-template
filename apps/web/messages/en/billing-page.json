@@ -98,6 +98,36 @@
   "billing_page_daily_limit_desc": "Daily credits resume next month.",
   "billing_page_daily_verify_desc": "Once verified, you'll get daily credits automatically when you sign in.",
   "billing_page_daily_claim": "Claim today's credits",
+  "billing_signup_title": "Signup credits",
+  "billing_signup_unverified_desc": [
+    {
+      "declarations": ["input credits", "local creditsPlural = credits: plural"],
+      "selectors": ["creditsPlural"],
+      "match": {
+        "creditsPlural=one": "Verify your email first. If eligible, you'll receive {credits} credit.",
+        "creditsPlural=other": "Verify your email first. If eligible, you'll receive {credits} credits."
+      }
+    }
+  ],
+  "billing_signup_verified_desc": "Your signup credits haven't been added yet. If eligible, you can claim them below.",
+  "billing_signup_received": [
+    {
+      "declarations": ["input credits", "local creditsPlural = credits: plural"],
+      "selectors": ["creditsPlural"],
+      "match": {
+        "creditsPlural=one": "{credits} credit has been added to your account.",
+        "creditsPlural=other": "{credits} credits have been added to your account."
+      }
+    }
+  ],
+  "billing_signup_claim": "Claim signup credits",
+  "billing_signup_claiming": "Claiming…",
+  "billing_signup_already_claimed": "You've already claimed your signup credits.",
+  "billing_signup_domain_ineligible": "Signup credits aren't available for this email domain.",
+  "billing_signup_verify_first": "Verify your email before claiming signup credits.",
+  "billing_signup_network_limited": "Signup credits can't be claimed from your current network right now. Try again on a different network.",
+  "billing_signup_unavailable": "Signup credits aren't available right now.",
+  "billing_signup_claim_failed": "Couldn't claim signup credits. Please try again.",
   "refund_section_title": "Request a refund",
   "refund_section_window": "You can request a refund for payments made in the last {days} days. Refunds require approval; canceling a subscription, deleting your user account, or deleting a team account won't trigger an automatic refund.",
   "refund_section_contact_note": "We keep your contact email so we can notify you of the outcome even if you delete your user account. It's cleared 30 days after your refund request is closed.",

@@ -39,6 +39,7 @@ export * from './refunds.ts'
 export * from './runtime.ts'
 export * from './services.ts'
 export * from './signup.ts'
+export { signupNetworkHash } from './signup-network.ts'
 export {
   createStripeProvider,
   createStripeWebhookNormalizer,

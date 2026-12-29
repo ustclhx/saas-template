@@ -305,6 +305,25 @@ test('billing 的 runCreditExpiration、runSubscriptionReconciliation 与 clearR
   )
 })
 
+test('billing 的 cleanupSignupBonusIpClaims 按 userIds 检查', () => {
+  assert.deepEqual(
+    findScopeProblems(
+      [
+        'await cleanupSignupBonusIpClaims(db, now)',
+        'await cleanupSignupBonusIpClaims(db, now, { userIds: [id] })',
+      ].join('\n'),
+    ).map((p) => `${p.reason}:${p.line}`),
+    ['unscoped:1'],
+  )
+  assert.deepEqual(
+    inProduction(
+      'run: (c) => cleanupSignupBonusIpClaims(c.db, c.now),',
+      'run: (c) => cleanupSignupBonusIpClaims(c.db, c.now, { userIds: [] }),',
+    ),
+    ['production-scope:2'],
+  )
+})
+
 test('billing 的 runPendingCompensations、runAnnualGrants 与 runCreditReconciliation 按 workspaceIds 检查', () => {
   const named = (problems) => problems.map((p) => `${p.name}:${p.reason}:${p.line}`)
   assert.deepEqual(

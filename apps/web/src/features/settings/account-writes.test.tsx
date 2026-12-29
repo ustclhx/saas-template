@@ -150,10 +150,70 @@ describe('帐户页写入带页面加载时的账号', () => {
       status: 'account_switched',
       code: ACCOUNT_SWITCHED,
     })
-    render(<SignupBonusSection userId="user-a" email={user.email} verified credits={10} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Claim signup credits' }))
+    render(
+      <SignupBonusSection
+        userId="user-a"
+        email={user.email}
+        verified
+        credits={10}
+        received={null}
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: m.billing_signup_claim() }))
     expect(await screen.findByText(m.account_errors_account_switched())).toBeTruthy()
     expect(signup.claimSignupBonus).toHaveBeenCalledWith({ data: { accountUserId: 'user-a' } })
+  })
+
+  it('领取成功后显示已到账，不再有领取按钮', async () => {
+    signup.claimSignupBonus.mockResolvedValue({ status: 'granted', credits: 10 })
+    render(
+      <SignupBonusSection
+        userId="user-a"
+        email={user.email}
+        verified
+        credits={10}
+        received={null}
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: m.billing_signup_claim() }))
+    expect(await screen.findByText(m.billing_signup_received({ credits: 10 }))).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('页面加载时已到账：显示实际数额；停发后领过的仍显示，没领过的不出现', () => {
+    const section = (credits: number, received: number | null) => (
+      <SignupBonusSection
+        userId="user-a"
+        email={user.email}
+        verified
+        credits={credits}
+        received={received}
+      />
+    )
+    const { container, rerender } = render(section(10, 8))
+    expect(screen.getByText(m.billing_signup_received({ credits: 8 }))).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+    rerender(section(0, 8))
+    expect(screen.getByText(m.billing_signup_received({ credits: 8 }))).toBeTruthy()
+    rerender(section(0, null))
+    expect(container.textContent).toBe('')
+  })
+
+  it('同一网络份数已满：说明换网络再试，按钮仍可再点', async () => {
+    signup.claimSignupBonus.mockResolvedValue({ status: 'network_limited' })
+    render(
+      <SignupBonusSection
+        userId="user-a"
+        email={user.email}
+        verified
+        credits={10}
+        received={null}
+      />,
+    )
+    const button = await screen.findByRole('button', { name: m.billing_signup_claim() })
+    fireEvent.click(button)
+    expect(await screen.findByText(m.billing_signup_network_limited())).toBeTruthy()
+    expect((button as HTMLButtonElement).disabled).toBe(false)
   })
 })
 
@@ -236,9 +296,15 @@ const FORMS: readonly (readonly [string, () => void, (locale: Locale) => string]
     '注册积分区发验证邮件',
     () =>
       void render(
-        <SignupBonusSection userId="user-a" email={user.email} verified={false} credits={10} />,
+        <SignupBonusSection
+          userId="user-a"
+          email={user.email}
+          verified={false}
+          credits={10}
+          received={null}
+        />,
       ),
-    () => 'Verify email to claim 10 credits',
+    (l) => m.account_verification_send({}, { locale: l }),
   ],
 ]
 
@@ -313,8 +379,16 @@ describe.each(LANGUAGE_PAIRS)('页面语言 %s，另一标签页换成 %s', (pag
       fn: signup.claimSignupBonus,
       path: '/account',
       show: async () => {
-        render(<SignupBonusSection userId="user-a" email={user.email} verified credits={10} />)
-        return screen.findByRole('button', { name: 'Claim signup credits' })
+        render(
+          <SignupBonusSection
+            userId="user-a"
+            email={user.email}
+            verified
+            credits={10}
+            received={null}
+          />,
+        )
+        return screen.findByRole('button', { name: m.billing_signup_claim({}, { locale: page }) })
       },
     },
   ]

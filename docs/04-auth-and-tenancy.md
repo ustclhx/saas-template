@@ -3,7 +3,7 @@
 ## 1. 认证（Better Auth）
 
 ### 登录方式（由 `template.config.ts` 开关）
-- 邮箱 + 密码。**默认不强制验证邮箱**（`auth.requireEmailVerification = false`）：注册后即可登录使用，注册时不发送验证邮件；用户领取注册赠送积分时才触发验证（发送验证邮件，验证完成后发放，见 05-billing §4「注册赠送防刷」），也可以在「个人资料与安全」页中主动验证。设为 `true` 时注册即发送验证邮件，未验证不能登录。第三方登录的邮箱只在下文「第三方登录与同邮箱关联」的条件下视为已验证。
+- 邮箱 + 密码。**默认不强制验证邮箱**（`auth.requireEmailVerification = false`）：注册后即可登录使用，注册时不发送验证邮件；用户在「个人资料与安全」页主动验证邮箱或领取注册赠送积分时才发送验证邮件（验证后自动发放，见 05-billing §4「注册赠送防刷」）。设为 `true` 时注册即发送验证邮件，未验证不能登录。第三方登录的邮箱只在下文「第三方登录与同邮箱关联」的条件下视为已验证。
   - 「发送验证邮件」入口：`POST /api/auth/send-verification-email`（`{ email, callbackURL }`，客户端为 `authClient.sendVerificationEmail`），「个人资料与安全」页与领取注册赠送积分都用它；已登录时只能为自己的邮箱发送，免 Turnstile，但与其他发信入口一样按 IP + 邮箱限流。
   - 强制验证时，未验证账号的密码登录返回 403 `EMAIL_NOT_VERIFIED`，并自动重发一封验证邮件（`sendOnSignIn`）；点击链接后自动登录。实现见 `packages/auth/src/email-verification.ts`。
 - 邮箱验证码（`emailOTP` 插件，开关 `auth.emailOtp`），有效期 `packages/auth/src/otp-expiry.ts`（插件 `expiresIn`、登录页与邮件文案共用）。插件自带的验证码找回 / 重置密码接口（`/forget-password/email-otp`、`/email-otp/request-password-reset`、`/email-otp/reset-password`）跟随 `auth.emailPassword`：关闭邮箱密码时这三个接口返回 404，`/email-otp/send-verification-otp` 的 `forget-password` 类型照常返回成功但不发邮件（`packages/auth/src/auth.ts` 的 `EMAIL_OTP_PASSWORD_RESET_PATHS`）。

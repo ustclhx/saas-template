@@ -27,7 +27,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['test/admin*.test.ts'],
+    include: ['test/admin*.test.ts', 'test/signup-bonus.test.ts'],
     // 运行时设置与固定历史指标共享同一个隔离库，保持既有 CF 项目的串行方式。
     fileParallelism: false,
     globalSetup: ['@saas/db/test/global-setup'],

@@ -90,7 +90,7 @@ test('另一标签页换号后，旧页面的保存、语言切换、领取积�
 
   if (bonus) {
     // 领取注册积分（server function claimSignupBonus）
-    // 领取区块的文字还没进文案表，按测试标识和区块里唯一的按钮定位，不写死英文
+    // 按测试标识和区块里唯一的按钮定位
     const signupCredits = stale.getByTestId('signup-credits')
     const claimConflict = conflict(stale)
     await signupCredits.getByRole('button').click()
