@@ -184,7 +184,7 @@ Nightly 的端到端测试和自托管都直接启动 Vite，不会运行那些�
 启用计费和积分。团队工具可关闭计费、积分和所有 AI，保留认证、空间、邮件、运维事件与
 成功 heartbeat，无需支付密钥或 `billing:seed`。关闭开关不删除历史账本。
 `marketing.pricingPreview`（默认 `false`）让没开收费的项目公开一份只读的预告价格，与 `billing.enabled` 二选一，同时打开时配置校验报错。
-有没有公开定价页只由 `features/marketing/public-pricing.ts` 的 `publicPricing()` 判断，新增入口时用它，不直接看 `billing.enabled`。
+有没有公开定价页只由 `features/marketing/public-pricing.ts` 的 `publicPricing()` 判断，新增入口时用它（浏览器会加载的代码用同目录 `pricing-mode.ts` 的 `PRICING_MODE`），不直接看 `billing.enabled`。
 关闭营销后首页转向 `/app`，公开营销路由与预渲染关闭；关闭 i18n 后只编译默认语言，
 不注册语言前缀入口，不读取语言偏好，也不展示语言切换。
 后台不受影响：后台文案单独编成 `src/paraglide-admin`（`apps/web/messages-admin/` 与插件的 `messages-admin/`），

@@ -52,11 +52,12 @@ vi.mock('./pricing-preview.project.ts', () => ({ PROJECT_PRICING_PREVIEW: previe
 const load = vi.hoisted(() => vi.fn())
 vi.mock('./pricing-loader.isomorphic.ts', () => ({ loadPricing: load }))
 vi.mock('./pricing.functions.ts', () => ({ getMarketingPricing: load }))
-// 页头页脚用真的；公告与悬浮入口有自己的数据与测试
+// 页头、页脚与首页主按钮用真的；公告与悬浮入口有自己的数据与测试
 vi.mock('./marketing-shell.tsx', () => ({
   MarketingShell: ({ children }: { children: ReactNode }) => (
     <>
       <SiteHeader />
+      <Hero />
       {children}
       <SiteFooter />
     </>
@@ -67,6 +68,7 @@ vi.mock('../theme/site-settings.tsx', () => ({ SiteSettings: () => null }))
 import { Route } from '../../routes/pricing.tsx'
 import { publicPages } from '../seo/pages.ts'
 import { assertPricingPreview } from './pricing-preview.ts'
+import { Hero } from './sections/hero.tsx'
 import { SiteFooter } from './site-footer.tsx'
 import { SiteHeader } from './site-header.tsx'
 
@@ -77,6 +79,7 @@ async function open() {
       <>
         <p>404</p>
         <SiteHeader />
+        <Hero />
         <SiteFooter />
       </>
     ),
@@ -106,11 +109,12 @@ afterEach(() => {
 })
 
 describe('只读的预告价格', () => {
-  it('关闭时定价页是 404，页头、页脚与公开页面清单里都没有它', async () => {
+  it('关闭时定价页是 404，页头、页脚、首页主按钮与公开页面清单里都没有它', async () => {
     state.marketing.pricingPreview = false
     await open()
     expect(document.body.textContent).toContain('404')
     expect([pricingLinks(), listed()]).toEqual([0, 0])
+    expect(document.body.textContent).not.toContain(m.marketing_hero_cta_secondary())
     expect(document.querySelector('[data-pricing-state]')).toBeNull()
   })
 
@@ -125,7 +129,7 @@ describe('只读的预告价格', () => {
     )
     expect(area?.textContent).toContain(m.pricing_preview_notice_title())
     expect(load).not.toHaveBeenCalled()
-    expect(pricingLinks()).toBeGreaterThanOrEqual(2)
+    expect(pricingLinks()).toBeGreaterThanOrEqual(3)
     expect(listed()).toBeGreaterThan(0)
   })
 

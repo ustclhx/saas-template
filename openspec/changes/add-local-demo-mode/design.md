@@ -25,13 +25,14 @@
 
 ### 决策 3：一个判断函数 `publicPricing()`（A）
 
-`apps/web/src/features/marketing/public-pricing.ts` 返回 `'live'`（正在收费）、`'preview'`（只读预告）或 `null`（没有公开定价页）。各处对照：
+`apps/web/src/features/marketing/public-pricing.ts` 返回 `'live'`（正在收费）、`'preview'`（只读预告）或 `null`（没有公开定价页）。浏览器会加载的代码（路由、导航、页脚、首页按钮、页面标题）用 `pricing-mode.ts` 的 `PRICING_MODE`，它就是这个函数对本项目配置的结果；浏览器生产构建把它定成固定值，没开预告时预告页换成空组件，首页脚本只多 120 B。各处对照：
 
 | 位置 | 怎么得出 | 开关关、计费关 | 预告 | 收费 |
 |---|---|---|---|---|
 | 路由 `routes/pricing.tsx` | 直接调用 | 404 | 预告页 | 真实价格 |
 | 页头导航 `site-header.tsx` | 直接调用 | 无链接 | 有 | 有 |
 | 页脚 `site-footer.tsx` | 直接调用 | 无链接 | 有 | 有 |
+| 首页主区「查看定价」按钮 `sections/hero.tsx` | 直接调用 | 不显示（以前是点了没反应的按钮） | 去定价页 | 去首页价格区 |
 | 公开页清单 `seo/pages.ts` | 直接调用 | 不列 | 列 | 列 |
 | `/sitemap.xml`、`/llms.txt`、分享图、内链图 | 取自公开页清单 | 不含 | 含 | 含 |
 | `/robots.txt` | 不提定价页：只禁私有路径，公开页默认可抓；`check:geo` 按本表核对它没有被禁 | 不变 | 可抓 | 可抓 |

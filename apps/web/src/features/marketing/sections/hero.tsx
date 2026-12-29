@@ -1,6 +1,7 @@
 import { Button } from '@saas/ui'
 import { Link } from '@tanstack/react-router'
 import { m } from '../../../paraglide/messages.js'
+import { PRICING_MODE } from '../pricing-mode.ts'
 
 export function Hero() {
   return (
@@ -19,9 +20,16 @@ export function Hero() {
               {m.marketing_hero_cta_primary()}
             </Link>
           </Button>
-          <Button asChild size="lg" variant="outline">
-            <a href="#pricing">{m.marketing_hero_cta_secondary()}</a>
-          </Button>
+          {PRICING_MODE && (
+            <Button asChild size="lg" variant="outline">
+              {/* 首页的价格区只在收费时有；预告价格只在定价页 */}
+              {PRICING_MODE === 'live' ? (
+                <a href="#pricing">{m.marketing_hero_cta_secondary()}</a>
+              ) : (
+                <Link to="/pricing">{m.marketing_hero_cta_secondary()}</Link>
+              )}
+            </Button>
+          )}
         </div>
       </div>
     </section>
