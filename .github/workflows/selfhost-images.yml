@@ -7,7 +7,7 @@ on:
     types: [opened, synchronize, reopened, labeled]
     # 路径表：可能让镜像构建/运行与普通 CI 结果不同的改动：selfhost 材料与 Dockerfile、
     # 本 workflow、依赖清单（决定 pnpm deploy --prod 闭包与原生 sharp）、PG 镜像复制的
-    # initdb SQL、镜像构建上下文中的 Node 构建入口。应用源码本身由 CI 的 node-build 覆盖。
+    # initdb SQL、镜像构建上下文中的 Node 构建入口与它直接引入的构建脚本。应用源码本身由 CI 的 node-build 覆盖。
     # main push 用同一份路径表（YAML 锚点）；CI 的 scripts/ci/plan.mjs 运行时读取这张表，决定 PR 整套检查是否跑 Node 目标。
     # 模板发版（template-v* 标签，标签推送不看路径）、手动触发与发布调用总是构建。末尾排除纯文档改动。
     paths: &image-paths
@@ -24,6 +24,17 @@ on:
       - 'scripts/lib/is-main.mjs'
       - 'apps/*/scripts/build-node*.mjs'
       - 'apps/web/vite.node.config.ts'
+      # 上面的配置与两种构建共用的入口 vite-shared.ts，以及它们直接引入的构建脚本（workflows.test.mjs 按实际 import 核对）
+      - 'apps/web/scripts/vite-shared.ts'
+      - 'apps/web/scripts/vite-plugins.project.ts'
+      - 'apps/web/scripts/client-analytics.ts'
+      - 'apps/web/scripts/client-pure-schemas.ts'
+      - 'apps/web/scripts/client-template-config.ts'
+      - 'apps/web/scripts/i18n-project.ts'
+      - 'apps/web/scripts/og-images.ts'
+      - 'apps/web/scripts/pricing-snapshot.ts'
+      - 'apps/web/scripts/public-read-function-ids.ts'
+      - 'apps/web/scripts/web-alias.ts'
       - 'scripts/plugins/**'
       # 构建 Node 产物与生成插件时读取模板开关
       - 'template.config.ts'

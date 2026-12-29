@@ -180,7 +180,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 - 现在：`robots.txt` 逐个点名放行 13 个搜索与 AI 爬虫，登录后的页面和接口照旧不让抓，登录、注册、找回密码这类页面现在也不让抓、不收录。新增一个只读的上线检查，报上 AI 爬虫的名字去读你的网站，告诉你哪些爬虫被挡、哪些该有的文字不执行脚本就看不到。它要手动运行，不影响发布。
 - 对你的影响：访客看到的页面没有变化。登录、注册页会逐渐从搜索结果里消失。已经自己改过 `apps/web/src/features/seo/crawlers.ts` 的，同步时可能要合并。
 - 有自己需登录的入口（如 `/buy`、`/create`）的：登记进 `apps/web/src/features/seo/private-paths.project.ts`，以前写在 `crawlers.ts` 里的也移过来。按开头匹配：可索引页的地址以任何一条私有路径开头（含模板新禁的登录类路径，如 `/login-tips`、`/create-guide`）时，升级后构建会失败，按报错给页面改名（旧地址做 301）或改登记。
-- 要你做什么：在 `apps/web/scripts/geo-facts.project.mjs` 登记每个页面必须出现的文字（定位、关键数字、每个套餐的价格），一个部署有多个站点时按域名分开登记，运行 `pnpm --filter @saas/web check:geo https://<域名>`，按提示改到通过；Cloudflare 各开关该怎么设，见 `docs/runbooks/production-neon.md`「AI 爬虫放行」。这个文件归项目所有，以后同步不会覆盖。
+- 要你做什么：在 `apps/web/scripts/geo-facts.project.mjs` 登记每个页面必须出现的文字（定位、关键数字、每个套餐的价格），一个部署有多个站点时按域名分开登记，运行 `pnpm --filter ./apps/web check:geo https://<域名>`，按提示改到通过；Cloudflare 各开关该怎么设，见 `docs/runbooks/production-neon.md`「AI 爬虫放行」。这个文件归项目所有，以后同步不会覆盖。
 
 ### 首页可以写明官方社媒和 GitHub 主页
 
@@ -194,7 +194,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 - 发生了什么：从 0.25.0 起，夜间的完整浏览器测试不再先运行 `pnpm build`，而是直接启动开发服务器；当时的升级说明漏写了这一点。靠 `package.json` 里 dev 或 build 的前置命令往 `public/` 生成文件的项目，夜间检查会因为文件不存在而报 404。
 - 现在：新增项目自有文件 `apps/web/scripts/vite-plugins.project.ts`，写在里面的插件在本地开发、浏览器测试、Cloudflare 构建和自托管构建里都会运行。默认空，以后同步不会覆盖。
 - 对你的影响：没有构建前生成步骤的项目不受影响。
-- 要你做什么：把构建前的生成步骤改成这个文件里的插件，在它的 `config` 钩子里生成，再删掉 `package.json` 里的前置命令；以前直接改 `vite.config.ts` 或 `vite-shared.ts` 加插件的，也可以移过来。生成步骤一次构建会执行多次，要能重复运行；脚本放在 `apps/web/scripts/` 里。生成的公开路径（如 `/data/*`）还没登记的，加进 `apps/web/src/server/static-files.ts` 的 `STATIC_FILES`。改完删掉已生成的文件，直接运行 `pnpm --filter @saas/web exec vite dev`，确认那些地址能打开。
+- 要你做什么：把构建前的生成步骤改成这个文件里的插件，在它的 `config` 钩子里生成，再删掉 `package.json` 里的前置命令；以前直接改 `vite.config.ts` 或 `vite-shared.ts` 加插件的，也可以移过来。生成步骤一次构建会执行多次，要能重复运行；脚本放在 `apps/web/scripts/` 里。生成的公开路径（如 `/data/*`）还没登记的，加进 `apps/web/src/server/static-files.ts` 的 `STATIC_FILES`。改完删掉已生成的文件，直接运行 `pnpm --filter ./apps/web exec vite dev`，确认那些地址能打开。
 
 ### 没启用的统计代码不再下载给访客
 
@@ -206,7 +206,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 
 - 发生了什么：构建会占用固定的调试端口 9229（带工作区配置时是工作区自己的端口）。同一台电脑上有别的程序占着它时，首页预先生成会报 500，构建失败，看不出原因。
 - 现在：构建和 `vite preview` 都不再打开调试端口；本地开发照旧。
-- 对你的影响：只影响构建。在构建预览里用调试器连 9229 的，改到本地开发里连。
+- 对你的影响：影响构建和构建预览。在构建预览里用调试器连 9229 的，改到本地开发里连。
 - 要你做什么：不用做什么。
 
 ## 数据库变更
@@ -236,7 +236,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 
 ## 验证
 
-1. 本地：`pnpm check`、`pnpm build`、`pnpm check:worker-budget` 通过；`pnpm --filter @saas/web preview:front` 打开的就是访客看到的网站，逐个试你移过来的跳转、多域名和语言规则。`pnpm --filter @saas/web test:front`（需要 Docker）在构建产物上测各 Worker 的配合。
+1. 本地：`pnpm check`、`pnpm build`、`pnpm check:worker-budget` 通过；`pnpm --filter ./apps/web preview:front` 打开的就是访客看到的网站，逐个试你移过来的跳转、多域名和语言规则。`pnpm --filter ./apps/web test:front`（需要 Docker）在构建产物上测各 Worker 的配合。
 2. 每个公开域名打开 `/api/health`：`version` 与 `front.version` 都是本次提交，响应头有 `x-front-commit`。
 3. 主 Worker 在控制台里没有任何域名、路由和 `workers.dev` 地址。发布脚本只查公开域名所在的 Zone，所以在控制台逐个打开账号里其他 Zone 的 Workers 路由页，确认没有一条还指向主 Worker。
 4. 打开 `/login`、`/register`、`/forgot-password`：按钮与 `auth.oauth` 一致，人机验证能通过；用第三方登录一次后退出，再打开登录页，那个按钮上有「上次使用」；打开 `/login?error=access_denied` 有错误提示。
