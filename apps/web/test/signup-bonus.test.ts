@@ -62,7 +62,7 @@ afterEach(() => vi.restoreAllMocks())
 afterAll(async () => {
   await clearSettings()
   for (const row of originalSettings)
-    await sql`insert into setting (id, key, value) values (${row.id}, ${row.key}, ${sql.json(row.value)})`
+    await sql`insert into setting (id, key, value) values (${row.id}, ${row.key}, ${JSON.stringify(row.value)}::text::jsonb)`
   const ids = (
     await sql<{ id: string }[]>`select id from "user" where email like ${`%@${domain}`}`
   ).map((row) => row.id)
@@ -291,11 +291,13 @@ describe('处理出错不影响登录，下次登录补上', () => {
     expect(await state(email)).toMatchObject(received)
   })
 
-  it('同一账号同时登录两次，只建一个空间、只发一份', async () => {
-    const { email } = await insertUser()
+  it('同一账号同时登录两次、同时手动领取，只建一个空间、只发一份', async () => {
+    const { id, email } = await insertUser()
     const c = client()
-    const responses = await Promise.all([c.signIn(email), c.signIn(email), c.signIn(email)])
-    expect(responses.every(signedIn)).toBe(true)
+    const manual = () =>
+      claimSignupBonusFor({ db, userId: id, clientIp: network(), secret: SECRET })
+    const [first, second] = await Promise.all([c.signIn(email), c.signIn(email), manual()])
+    expect([first, second].every(signedIn)).toBe(true)
     expect(await state(email)).toMatchObject({ ...received, claims: 1 })
   })
 

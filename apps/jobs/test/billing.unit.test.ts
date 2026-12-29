@@ -294,6 +294,7 @@ describe('billing jobs', () => {
     await expect(runBillingSchedule(BILLING_DAILY_CRON, env)).rejects.toThrow()
     expect(finished()).toEqual({
       refund_contact_cleanup: 'stopped',
+      signup_bonus_ip_claim_cleanup: 'completed',
       subscription_reconciliation: 'failed',
       credit_reconciliation: 'completed',
     })
