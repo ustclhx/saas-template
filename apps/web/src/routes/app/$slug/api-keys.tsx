@@ -34,7 +34,8 @@ function ApiKeysPage() {
       await run()
       await router.invalidate()
     } catch (error) {
-      setError(error instanceof Error ? error.message : '操作失败')
+      // 带 code 的是未公开的错误（server/public-error.ts），不把它的 message 给用户看
+      setError(error instanceof Error && !('code' in error) ? error.message : '操作失败')
     } finally {
       setPending(false)
     }
