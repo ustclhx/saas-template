@@ -13,9 +13,13 @@ import {
 } from '@saas/ui'
 import { Link } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useState } from 'react'
+import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { LanguageControls } from '../i18n/language-controls.tsx'
 import { ThemeToggle } from '../theme/theme-toggle.tsx'
+
+/** 不导入 LOCAL_DEMO、说明也不抽成共用组件：打包器分块前只按本文件的常量删代码，抽出去会在正式产物里留下文件。标记供 scripts/check-demo-artifact.mjs 识别 */
+const demo = typeof __LOCAL_DEMO__ === 'string'
 
 /** 认证页面的公共外框：应用名 + 居中卡片（标题 / 说明 / 内容 / 页脚链接） */
 export function AuthLayout({
@@ -47,9 +51,14 @@ export function AuthLayout({
           </CardTitle>
           {description ? <CardDescription>{description}</CardDescription> : null}
         </CardHeader>
-        <CardContent>
+        <CardContent className={demo ? 'grid gap-4' : undefined}>
+          {demo && (
+            <Alert data-local-demo="saas-local-demo-artifact">
+              <AlertDescription>{m.common_local_demo_notice()}</AlertDescription>
+            </Alert>
+          )}
           {/* SSR controls stay disabled until event handlers are attached. */}
-          <fieldset disabled={!hydrated} className="grid min-w-0 gap-4">
+          <fieldset disabled={demo || !hydrated} className="grid min-w-0 gap-4">
             {children}
           </fieldset>
         </CardContent>

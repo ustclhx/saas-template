@@ -17,6 +17,7 @@ import { requestWebRuntime } from './node/request-runtime.ts'
 import nodePlugins from './plugins.node-server.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders } from './security-headers.ts'
+import { LOCAL_DEMO } from './server/local-demo.ts'
 import { renderPage } from './server/render.ts'
 import { withRequestedPath } from './server/request-path.server.ts'
 import { withWebRuntime } from './server/runtime.ts'
@@ -53,7 +54,7 @@ export default {
               if (path === SENTRY_TEST_PATH) return await sentryTest(request, runtime)
               // 启用插件（plugins.node-server.gen.ts）的前置处理先于网关与 Start，返回 Response 即结束
               let response =
-                (await runPluginFetch(nodePlugins, request)) ??
+                (LOCAL_DEMO ? undefined : await runPluginFetch(nodePlugins, request)) ??
                 gatePublicApiRequest(request, templateConfig) ??
                 indexNowKeyFile(request, templateConfig, runtime.config)
               if (!response) {

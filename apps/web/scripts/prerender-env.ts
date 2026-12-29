@@ -108,6 +108,18 @@ export function mergeDevVars(base: string, overrides: string): string {
   return serialize({ ...parseDevVars(base), ...parseDevVars(overrides) })
 }
 
+/** 本地演示的预渲染也要运行条件（src/server/demo-guard.ts）：只给构建期的 preview，构建完由 local-demo.mjs 连同配置一起删掉 */
+export function demoDevVars(): Plugin {
+  return {
+    name: 'saas:demo-dev-vars',
+    apply: 'build',
+    applyToEnvironment: (environment) => environment.name === 'ssr',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: '.dev.vars', source: 'LOCAL_DEMO=1\n' })
+    },
+  }
+}
+
 /**
  * 预渲染 preview 的 dist/server/.dev.vars：插件生成的变量为唯一本地来源，只补缺失或为空的键（fallbackDevVars）。
  */

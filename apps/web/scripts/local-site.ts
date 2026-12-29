@@ -20,15 +20,19 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
+import { webOutput } from './local-demo-build.mjs'
 import { fallbackDevVars } from './prerender-env.ts'
 
 const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
+/** 主 Worker、前置与计数的产物目录；本地演示（local-demo.mjs）是另一个 */
+const OUTPUT = join(WEB_ROOT, webOutput('cloudflare'))
 const WORKER = join(WEB_ROOT, 'scripts/local-worker.mjs')
 const START_TIMEOUT_MS = 60_000
 const STOP_TIMEOUT_MS = 10_000
 export const HYPERDRIVE = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_'
 
 export type Config = Record<string, unknown> & { vars?: Record<string, string> }
+export type BuiltConfigs = Readonly<Record<'server' | 'front' | 'limiter', Config>>
 
 export interface LocalProcess {
   readonly url: string
@@ -184,19 +188,21 @@ export function localConfig(
   built: 'server' | 'front' | 'limiter',
   directory: string,
   change: (config: Config) => void = () => {},
+  configs?: BuiltConfigs,
 ): string {
-  const source = join(WEB_ROOT, 'dist', built, 'wrangler.json')
-  if (!existsSync(source)) throw new Error(`缺少构建产物 ${source}，请先运行 pnpm build`)
+  const source = join(OUTPUT, built, 'wrangler.json')
+  if (!configs && !existsSync(source))
+    throw new Error(`缺少构建产物 ${source}，请先运行 pnpm build`)
   const {
     configPath: _,
     userConfigPath: __,
     // 只有远程实现，带着它 wrangler 会要求登录
     ai: ___,
     ...config
-  } = JSON.parse(readFileSync(source, 'utf8')) as Config
+  } = configs?.[built] ?? (JSON.parse(readFileSync(source, 'utf8')) as Config)
   config.main = join(dirname(source), config.main as string)
   if (config.assets)
-    config.assets = { ...(config.assets as object), directory: join(WEB_ROOT, 'dist/client') }
+    config.assets = { ...(config.assets as object), directory: join(OUTPUT, 'client') }
   change(config)
   const target = join(directory, built, 'wrangler.json')
   mkdirSync(dirname(target), { recursive: true })
@@ -205,6 +211,8 @@ export function localConfig(
 }
 
 export interface LocalSiteOptions {
+  /** 前置的端口；默认取一个空闲的 */
+  port?: number
   /** 主 Worker 的本地变量（.dev.vars 格式）；默认用构建时选中的，没有时用示例值 */
   devVars?: string
   /**
@@ -216,6 +224,8 @@ export interface LocalSiteOptions {
   database?: string
   /** 只放进主 Worker 的静态文件（地址 → 内容），模拟发布途中主 Worker 先有新文件 */
   mainOnlyFiles?: Record<string, string>
+  /** 三份配置的内容；默认读产物目录里的。本地演示的产物不留配置文件，由它传进来 */
+  configs?: BuiltConfigs
   /** 改主 Worker 的临时配置，如换成带统计的入口（test/front/rounds）；`directory` 为临时目录 */
   prepareMain?: (config: Config, directory: string) => void
   /** 逐段收到主 Worker 的全部输出（`main.log()` 只留最近一段） */
@@ -234,23 +244,28 @@ export interface LocalSite {
 
 export async function startLocalSite(options: LocalSiteOptions = {}): Promise<LocalSite> {
   const directory = localDirectory()
-  const [port, mainPort, limiterPort] = [await freePort(), await freePort(), await freePort()]
-  const mainConfig = localConfig('server', directory, (config) => {
+  const [port, mainPort, limiterPort] = [
+    options.port ?? (await freePort()),
+    await freePort(),
+    await freePort(),
+  ]
+  const prepareMain = (config: Config) => {
     if (options.appUrl !== 'built')
       config.vars = { ...config.vars, APP_URL: `http://localhost:${port}` }
     options.prepareMain?.(config, directory)
     if (!options.mainOnlyFiles) return
     const client = join(directory, 'client')
-    cpSync(join(WEB_ROOT, 'dist/client'), client, {
+    cpSync(join(OUTPUT, 'client'), client, {
       recursive: true,
       mode: constants.COPYFILE_FICLONE,
     })
     for (const [path, body] of Object.entries(options.mainOnlyFiles))
       writeFileSync(join(client, path), body)
     config.assets = { ...(config.assets as object), directory: client }
-  })
+  }
+  const mainConfig = localConfig('server', directory, prepareMain, options.configs)
   // Turbo 缓存命中恢复的产物不含 .dev.vars（刻意不缓存），没有它时启动校验让所有页面返回 500
-  const selected = join(WEB_ROOT, 'dist/server/.dev.vars')
+  const selected = join(OUTPUT, 'server/.dev.vars')
   const devVars =
     options.devVars ??
     (existsSync(selected) ? readFileSync(selected, 'utf8') : fallbackDevVars()) ??
@@ -263,7 +278,7 @@ export async function startLocalSite(options: LocalSiteOptions = {}): Promise<Lo
   }
   // 被绑定的先就绪再起绑定它的：启动时连不上绑定的话，首批请求会失败
   const limiter = await startWorker({
-    config: localConfig('limiter', directory),
+    config: localConfig('limiter', directory, undefined, options.configs),
     directory,
     port: limiterPort,
     ready: '/',
@@ -277,7 +292,7 @@ export async function startLocalSite(options: LocalSiteOptions = {}): Promise<Lo
     ...(options.onMainLog ? { onLog: options.onMainLog } : {}),
   })
   const front = await startWorker({
-    config: localConfig('front', directory),
+    config: localConfig('front', directory, undefined, options.configs),
     directory,
     port,
     ready: '/robots.txt',

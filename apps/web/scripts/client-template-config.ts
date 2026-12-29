@@ -7,9 +7,14 @@ import { normalizePath, type Plugin } from 'vite'
 /**
  * 客户端模板配置：浏览器端不需要在运行时用 zod 解析 template.config.ts。构建与 dev 时在 Node 中
  * 已得到解析后的配置（vite-shared 导入同一文件），这里把客户端环境对该文件的加载替换为同值的 JSON，
- * 使 zod 与 @saas/config 的校验代码不进入客户端入口（营销页首屏关键路径）。服务端环境照常执行原文件。
+ * 使 zod 与 @saas/config 的校验代码不进入客户端入口（营销页首屏关键路径）。服务端环境照常执行原文件；
+ * `everywhere` 时服务端也换成 `resolved`（本地演示改过的配置，两边必须相同）。
  */
-export function clientTemplateConfig(configFile: string, resolved: unknown): Plugin {
+export function clientTemplateConfig(
+  configFile: string,
+  resolved: unknown,
+  { everywhere = false }: { everywhere?: boolean } = {},
+): Plugin {
   const json = JSON.stringify(resolved)
   // 模板配置只应是数据；含函数、Date 等时 JSON 会丢失信息，宁可构建失败（值为 undefined 的属性与省略等价，不算）
   if (!isDeepStrictEqual(JSON.parse(json), withoutUndefined(resolved)))
@@ -20,7 +25,7 @@ export function clientTemplateConfig(configFile: string, resolved: unknown): Plu
     name: 'saas:client-template-config',
     enforce: 'pre',
     load(id) {
-      if (this.environment.name !== 'client') return
+      if (!everywhere && this.environment.name !== 'client') return
       if (normalizePath(id.split('?')[0] ?? '') !== target) return
       return `export default ${json}`
     },

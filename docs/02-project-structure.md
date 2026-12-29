@@ -361,3 +361,25 @@ docker compose -f infra/local/docker-compose.yml exec -T postgres psql -v ON_ERR
 <!-- template-only:start -->
 `bash scripts/orca/setup.sh` 只用于 linked worktree。它会写入 `.env.worktree`，同时把该 worktree 的本地开发服务切到专用库。
 <!-- template-only:end -->
+
+## 6. 不接数据库的本地演示
+
+| 命令 | 看到什么 |
+|---|---|
+| `pnpm dev:demo` | 开发服务器，改代码即时生效 |
+| `pnpm preview:demo` | 先构建再打开，与正式产物相同的页面；自托管项目构建的是 Node 产物 |
+
+两条命令都不需要数据库、`.dev.vars` 和任何密钥，也不启动 jobs，装完依赖就能运行。已经配好的 `.dev.vars`、`.env*`、`.env.worktree` 和终端里导出的变量，演示都不读，留着不影响。端口从 `WEB_PORT`（默认 3000）起找第一个空闲的，地址打印在终端里。
+公开页全部可以打开：定价页显示仓库示例套餐，不能购买；画廊按还没有作品显示；公告按没有显示。所有人都是未登录的访客，后台与应用页照常跳到登录页或返回 404；
+登录类页面和提交表单写明没有接数据库，接口返回 503，`/api/health` 返回 503 和 `mode: "demo"`。统计、错误上报与人机验证全部关闭，不向外部服务发请求。
+
+- 只由这两条命令打开，缺数据库不会自动进入演示：普通启动缺配置时照旧失败，日志提示可以改用 `pnpm dev:demo`。
+- 代码里只看 `apps/web/src/server/local-demo.ts` 的 `LOCAL_DEMO`，它是构建时写死的常量，不看域名和请求头。运行时的替身在 `server/demo-runtime.ts`，漏掉的取库调用立即报 `LOCAL_DEMO` 错误。
+  项目新增要查库的公开页时，在读取的地方按 `LOCAL_DEMO` 给出示例或空数据。
+- 演示产物写在 `apps/web/.wrangler/local-demo/`，不会盖掉 `dist` 与 `.output`。它不能上线：CI 与指定了部署环境的构建直接失败，正式构建最后由 `scripts/check-demo-artifact.mjs` 确认没有演示代码，
+  部署脚本对主程序和静态文件都查一遍，有演示就拒绝。演示目录里没有能发布的配置；演示程序只有经这两条命令启动才运行，拿去别处启动会直接退出或每页报错。正式程序遇到 `LOCAL_DEMO` 变量也不启动。
+
+演示要在浏览器里跑 WebAssembly 或 Worker（如图片、音视频处理）的项目，在 `apps/web/src/security-headers.ts` 的 `contentSecurityPolicy` 里按需放开，模板默认不放：
+WebAssembly 在 `script-src` 加 `'wasm-unsafe-eval'`，不要用范围更大的 `'unsafe-eval'`；用 `blob:` 地址创建 Worker 时加一条 `worker-src 'self' blob:`，同源脚本文件的 Worker 不用改。
+只加用到的那一项，并同步 `security-headers.test.ts`。依据：[script-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src)、
+[worker-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/worker-src)（2026-12-30 核对）。

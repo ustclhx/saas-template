@@ -14,7 +14,7 @@ import {
   pluginRouteConfig,
   REPO_ROOT,
 } from '../../../scripts/plugins/plugins.mjs'
-import templateConfig from '../../../template.config.ts'
+import projectConfig from '../../../template.config.ts'
 import { APP_AREA_PREFIXES } from '../src/features/i18n/app-area.ts'
 import {
   isPrerenderedPath,
@@ -28,9 +28,14 @@ import { clientPricingMode } from './client-pricing-mode.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
 import { clientTemplateConfig } from './client-template-config.ts'
 import { activeLocales, i18nMessages } from './i18n-project.ts'
+import { demoTemplateConfig, localDemoUrl } from './local-demo-build.mjs'
 import { publicReadFunctionIds } from './public-read-function-ids.ts'
 import { projectVitePlugins } from './vite-plugins.project.ts'
 import { webAlias } from './web-alias.ts'
+
+// 本地演示关掉统计与人机验证，服务端与浏览器用同一份改过的配置
+const demo = localDemoUrl() !== null
+const templateConfig = demo ? demoTemplateConfig(projectConfig) : projectConfig
 
 const templateConfigFile = fileURLToPath(new URL('../../../template.config.ts', import.meta.url))
 
@@ -71,7 +76,7 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
     // 公开读取函数 ID 集合：沿用框架默认函数 ID，构建时注入供语言中间件精确查表
     publicReadFunctionIds(),
     ...(target === 'node' ? [nodePluginRegistry()] : []),
-    clientTemplateConfig(templateConfigFile, templateConfig),
+    clientTemplateConfig(templateConfigFile, templateConfig, { everywhere: demo }),
     clientAnalytics(templateConfig),
     clientPricingMode(templateConfig),
     clientPureSchemas(),

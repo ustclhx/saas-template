@@ -4,6 +4,7 @@ import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { getRequest } from '@tanstack/react-start/server'
 import { readRequestSession } from '@web/features/i18n/session.server.ts'
+import { LOCAL_DEMO } from '@web/server/local-demo.ts'
 import { getWebRuntime, pluginUnavailable } from '@web/server/runtime.ts'
 import { templateConfig } from '@web/server/template-config.ts'
 import { studioConfigSchema } from '../../config.ts'
@@ -66,14 +67,17 @@ export async function loadGalleryPage(search: GallerySearch) {
     if (search.kind && !scope.kinds.includes(search.kind))
       throw new AppError('NOT_FOUND', 'Not found', { status: NOT_FOUND })
     const page = search.page ?? 1
-    const result = await listPublicWorks(getWebRuntime().publicDb, {
-      ...scope,
-      pageSize: galleryPageSize(),
-      page,
-      ...(search.kind && { kind: search.kind }),
-      ...(search.sort && { sort: search.sort }),
-      ...(search.cursor && { cursor: search.cursor }),
-    })
+    // 本地演示没有数据库，画廊按还没有作品显示
+    const result = LOCAL_DEMO
+      ? { works: [], nextPage: null, nextCursor: null }
+      : await listPublicWorks(getWebRuntime().publicDb, {
+          ...scope,
+          pageSize: galleryPageSize(),
+          page,
+          ...(search.kind && { kind: search.kind }),
+          ...(search.sort && { sort: search.sort }),
+          ...(search.cursor && { cursor: search.cursor }),
+        })
     return {
       // 站点规范来源：canonical、og 与结构化数据中的绝对地址按作品所在站点输出
       origin,
@@ -105,6 +109,7 @@ async function viewerUserId(request: Request): Promise<string | undefined> {
 export async function loadWorkPage(slug: string) {
   const request = getRequest()
   return guarded('studio.work.load_failed', async () => {
+    if (LOCAL_DEMO) throw new AppError('NOT_FOUND', 'Not found', { status: NOT_FOUND })
     const { origin, ...scope } = studioScope(request)
     const userId = await viewerUserId(request)
     const runtime = getWebRuntime()

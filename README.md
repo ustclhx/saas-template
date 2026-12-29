@@ -82,15 +82,23 @@ pnpm create-project --name acme --domain acme.example --target cloudflare --outp
 `--billing-enabled false`、`--marketing false`、`--i18n false` 等可关闭对应模块，完整参数见 `pnpm create-project --help`。
 生成器会改名包作用域与资源名、写入 `template.config.ts` 和 `PROJECT_SETUP.md`，并自动运行依赖安装、类型检查与单元测试。
 
-**2. 本地数据库**（进入新项目目录）
+**2. 先看效果**（进入新项目目录，不用数据库和密钥）
 
 ```sh
 cd ../acme
+pnpm dev:demo   # 终端打印本地地址，默认 http://localhost:3000
+```
+
+首页、定价、文档等公开页都能打开；登录和提交表单要接好下面的数据库才能用。`pnpm preview:demo` 看构建后的样子。
+
+**3. 本地数据库**
+
+```sh
 docker compose -f infra/local/docker-compose.yml up -d postgres
 pnpm --filter <项目作用域>/db db:migrate
 ```
 
-**3. 本地配置**
+**4. 本地配置**
 
 ```sh
 cp -n apps/web/.dev.vars.example apps/web/.dev.vars
@@ -104,7 +112,7 @@ jobs 另需的密钥（按 `PROJECT_SETUP.md`）直接写进 `apps/jobs/.dev.var
 支付测试密钥写根 `.env.local`；按需补 OAuth、AI、fal、R2 等密钥（见 `PROJECT_SETUP.md`）。
 开启计费时写入示例套餐：`pnpm billing:seed`。
 
-**4. 启动并验证**
+**5. 启动并验证**
 
 ```sh
 pnpm dev        # web 默认 http://localhost:3000，jobs 默认 8788
@@ -114,7 +122,7 @@ pnpm dev        # web 默认 http://localhost:3000，jobs 默认 8788
 再到 `/admin/billing/plans` 为套餐授权模型，然后在 `/app/<空间>/chat` 发起首次对话。
 `GET /api/health` 返回数据库状态与版本。
 
-**5. 部署**
+**6. 部署**
 
 - Cloudflare：按 `PROJECT_SETUP.md` 创建资源并配置 Wrangler secrets 与 GitHub environment secrets，
   模板仓库 main 分支 CI 通过后自动发布 staging；新生成的项目不带预发，上线前在本地演示里检查，再发布正式环境；见 [基础设施文档](docs/07-infrastructure.md)。
@@ -142,6 +150,7 @@ pnpm dev        # web 默认 http://localhost:3000，jobs 默认 8788
 
 | 命令 | 用途 |
 |---|---|
+| `pnpm dev:demo` / `pnpm preview:demo` | 不接数据库，本地看公开页 / 看构建后的公开页 |
 | `pnpm dev` | 本地启动 web 与 jobs |
 | `pnpm check` / `pnpm typecheck` / `pnpm test` | 代码规范、类型检查、测试 |
 | `pnpm check:deps` | 包依赖方向检查 |

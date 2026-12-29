@@ -85,6 +85,7 @@ config/db 不反向依赖 platform。业务包之间允许依赖，检查器没�
 | 命令 | 用途 |
 |---|---|
 | `pnpm install --frozen-lockfile` | 安装工作区依赖 |
+| `pnpm dev:demo` / `pnpm preview:demo` | 不接数据库看公开页 / 看构建后的公开页，见[本地演示](docs/02-project-structure.md#6-不接数据库的本地演示) |
 | `pnpm --filter @saas/db db:migrate` | 应用现有迁移 |
 | `pnpm check` | Biome 与积分写入边界检查 |
 | `pnpm typecheck` | 所有包和应用类型检查，生成路由与文案 |

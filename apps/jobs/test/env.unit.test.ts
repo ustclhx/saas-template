@@ -32,4 +32,9 @@ describe('jobs fault environment gate', () => {
     ])
       expect(() => requireEnv({ ...valid, ...env })).not.toThrow()
   })
+  it('本地演示的变量不能出现在 jobs 里', () => {
+    expect(() =>
+      requireEnv({ ...valid, SENTRY_ENVIRONMENT: 'production', LOCAL_DEMO: '1' }),
+    ).toThrow('Invalid environment: invalid LOCAL_DEMO')
+  })
 })

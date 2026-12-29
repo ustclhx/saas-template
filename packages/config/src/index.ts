@@ -32,6 +32,7 @@ export {
   validateAiFaultInjectionEnv,
 } from './env.ts'
 export { indexNowKey } from './indexnow.ts'
+export { LOCAL_DEMO_HINT, LOCAL_DEMO_VAR, localDemoEnvError } from './local-demo.ts'
 export * from './media.ts'
 export { type NodeEnv, nodeEnvSchema, nodeEnvSchemaFor, nodeSecretNames } from './node-schema.ts'
 export {

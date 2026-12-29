@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "turbo run dev",
+    "dev:demo": "pnpm --filter @saas/web dev:demo",
+    "preview:demo": "pnpm --filter @saas/web preview:demo",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",

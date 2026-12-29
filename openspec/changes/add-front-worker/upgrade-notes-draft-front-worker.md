@@ -193,6 +193,13 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 - 要你做什么：想用的，先在 `apps/web/src/features/marketing/pricing-preview.project.ts` 写价格和每一档包含什么（启用了几种语言就写几种，各档名称不能重复），再把 `template.config.ts` 的 `marketing.pricingPreview` 改成 `true` 并重新发布。发布后检查说预告内容不对的，改好后也要重新发布，只重跑检查没有用。开始收费时关掉它，再打开 `billing.enabled`。这个文件归项目所有，以后同步不会覆盖；用已有项目再生成新项目时会清空。
 - 自己改过导航、页脚或站点地图，并用 `billing.enabled` 判断要不要显示定价页的，改用 `features/marketing/public-pricing.ts` 的 `publicPricing()`，否则打开预告后这些地方不会出现定价页。
 
+### 不建数据库也能在本机看公开页
+
+- 发生了什么：以前生成项目后，要先建好数据库、填好密钥，才能在本机打开网站；少一样，每个页面都报错。
+- 现在：装完依赖运行 `pnpm dev:demo` 就能打开全部公开页；`pnpm preview:demo` 看构建后的样子。Cloudflare 和自托管都能用。演示里没有真实数据：定价页显示示例套餐、不能购买，登录和提交表单写明没有接数据库。不会向统计、错误上报、人机验证等外部服务发请求，也不读你已经配好的 `.dev.vars` 和 `.env` 文件。
+- 对你的影响：线上不受影响。演示的构建结果单独存放，不能部署，离开这两条命令也启动不了；正式环境误设了演示开关，程序会直接停下报错，不会悄悄变成演示。平时用 `pnpm dev` 启动而缺配置时，照旧报错，只是多一句可以改用演示的提示。
+- 要你做什么：不用改配置。自己加过要查数据库的公开页的，想让它在演示里也能打开，在读数据的地方按 `apps/web/src/server/local-demo.ts` 的 `LOCAL_DEMO` 给出示例或空数据。自己改过 `apps/web/package.json` 里 `build` 或 `build:node` 命令的，把末尾的 `node scripts/check-demo-artifact.mjs dist`（自托管是 `.output`）也带上。不要在部署环境里设置 `LOCAL_DEMO`。
+
 ### 首页可以写明官方社媒和 GitHub 主页
 
 - 发生了什么：搜索引擎和 AI 没法从网站本身确认哪些社媒账号是你的。

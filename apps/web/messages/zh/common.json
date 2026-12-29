@@ -10,5 +10,6 @@
   "common_table_apply": "应用",
   "common_table_reset": "重置",
   "common_table_filters": "筛选",
-  "common_table_pagination": "分页"
+  "common_table_pagination": "分页",
+  "common_local_demo_notice": "这是本地演示，没有连接数据库，这里已停用，不能填写和提交。"
 }

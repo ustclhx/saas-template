@@ -1,5 +1,6 @@
 import type { createPaymentRuntime } from '@saas/billing'
 import { AppError } from '@saas/shared'
+import { LOCAL_DEMO } from '../../server/local-demo.ts'
 import { templateConfig } from '../../server/template-config.ts'
 
 type PaymentRuntime = ReturnType<typeof createPaymentRuntime>
@@ -18,10 +19,10 @@ export function paymentRuntimeOrNull(create: () => PaymentRuntime): PaymentRunti
   }
 }
 
-/** 读页面用的支付渠道状态：未配置或配置无效时，所有渠道按不可用返回 */
+/** 读页面用的支付渠道状态：未配置、配置无效或本地演示时，所有渠道按不可用返回 */
 export function readinessOrClosed(create: () => PaymentRuntime): Readiness {
   return (
-    paymentRuntimeOrNull(create)?.readiness ??
+    (LOCAL_DEMO ? null : paymentRuntimeOrNull(create))?.readiness ??
     templateConfig.billing.providers.map((id) => ({ id, available: false }))
   )
 }

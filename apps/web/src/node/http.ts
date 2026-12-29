@@ -7,16 +7,18 @@ import type { ServerRequest } from 'srvx'
 import { serve } from 'srvx/node'
 import { isPrivateRoute, localizedPrivatePaths } from '../features/seo/private-paths.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from '../security-headers.ts'
+import { LOCAL_DEMO } from '../server/local-demo.ts'
 import { isStaticFile } from '../server/static-files.ts'
 import { templateConfig } from '../server/template-config.ts'
 import { captureNodeError, type NodeWebObserver } from './observer-context.ts'
 import { attachWebRuntime } from './request-runtime.ts'
-import { createNodeWebProcess, prerenderRuntime } from './runtime.ts'
+import { createDemoWebProcess, createNodeWebProcess, prerenderRuntime } from './runtime.ts'
 
 const nitroApp = getNitroApp()
 const PRIVATE_ROUTES = localizedPrivatePaths(templateConfig.i18n)
 const previewMetadata = createNodeRequestMetadata([])
-let resources: Awaited<ReturnType<typeof createNodeWebProcess>> | undefined
+type WebProcess = Awaited<ReturnType<typeof createNodeWebProcess>>
+let resources: ReturnType<typeof createDemoWebProcess> | WebProcess | undefined
 let stopping = false
 let observer: NodeWebObserver | undefined
 
@@ -126,13 +128,15 @@ export async function fetch(request: ServerRequest): Promise<Response> {
   }
 }
 
-// 仅由早期 bootstrap 在初始化观测后调用；preview 导入只有 fetch，无资源副作用。
-export async function startNodeWeb(config: NodeEnv, processObserver: NodeWebObserver) {
+// 仅由早期 bootstrap 在初始化观测后调用；preview 导入只有 fetch，无资源副作用。本地演示没有部署配置，config 为 null。
+export async function startNodeWeb(config: NodeEnv | null, processObserver: NodeWebObserver) {
   observer = processObserver
   try {
     const port = Number(process.env.NITRO_PORT ?? process.env.PORT ?? 3000)
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid PORT')
-    resources = await createNodeWebProcess(config, processObserver)
+    resources = LOCAL_DEMO
+      ? createDemoWebProcess()
+      : await createNodeWebProcess(config ?? undefined, processObserver)
     const processResources = resources
     const server = serve({
       port,

@@ -9,6 +9,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { projectCriticalCssAllowRules } from './critical-css.project.mjs'
+import { webOutput } from './local-demo-build.mjs'
 import {
   brandOverridesFontSans,
   DEFAULT_ALLOW_RULES,
@@ -16,7 +17,7 @@ import {
   optimizeHtml,
 } from './marketing-html.mjs'
 
-const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+const dist = fileURLToPath(new URL(`../${webOutput('cloudflare')}/`, import.meta.url))
 const root = join(dist, 'client')
 const optionsFile = join(dist, '.build/marketing-performance.json')
 // 配置文件缺失（直接对旧产物运行本脚本）时按默认值处理，与改动前一致

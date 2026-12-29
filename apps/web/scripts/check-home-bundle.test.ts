@@ -49,6 +49,10 @@ describe('营销预渲染构建后处理', () => {
     // 内联脚本从自身位置查找 dist；复制入口并让依赖仍从仓库加载。
     const inline = join(scripts, 'inline-critical-css.mjs')
     copyFileSync(new URL('./inline-critical-css.mjs', import.meta.url), inline)
+    copyFileSync(
+      new URL('./local-demo-build.mjs', import.meta.url),
+      join(scripts, 'local-demo-build.mjs'),
+    )
     for (const name of ['critical-css.project.mjs', 'marketing-html.mjs']) {
       symlinkSync(fileURLToPath(new URL(name, import.meta.url)), join(scripts, name))
     }
