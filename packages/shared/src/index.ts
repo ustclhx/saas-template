@@ -23,7 +23,6 @@ export {
   redact,
   redactConnectionText,
   redactConsoleOutput,
-  stackFrames,
 } from './redact.ts'
 export {
   isRetryGiveUpError,

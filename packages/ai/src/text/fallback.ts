@@ -3,7 +3,6 @@ import { type LanguageModel, wrapLanguageModel } from 'ai'
 import { canFailover, type FailureKind } from '../failover/failure.ts'
 import { failureKindOfTextError } from '../failover/text-error.ts'
 import { AI_PROVIDER_NOT_CONFIGURED } from './model.ts'
-import { probe, replay } from './stream-probe.ts'
 
 /**
  * 文本备用模型包装（add-media-provider-fallback 决策 D7）：按顺序尝试候选模型，
@@ -18,6 +17,7 @@ type LanguageModelV4 = Extract<LanguageModel, { specificationVersion: 'v4' }>
 type CallOptions = Parameters<LanguageModelV4['doStream']>[0]
 type GenerateResult = Awaited<ReturnType<LanguageModelV4['doGenerate']>>
 type StreamResult = Awaited<ReturnType<LanguageModelV4['doStream']>>
+type StreamPart = StreamResult['stream'] extends ReadableStream<infer T> ? T : never
 
 export interface TextModelCandidate {
   /** 候选模型的 ai_model.key，用于记录实际使用的模型。 */
@@ -38,7 +38,7 @@ export interface TextFallbackEvent {
 export interface FallbackLanguageModelOptions {
   /** 每次切换到下一候选前调用。 */
   readonly onFallback?: (event: TextFallbackEvent, error: unknown) => void
-  /** 每次调用某个候选前调用（含切换到备用时）。 */
+  /** 每次请求某个候选前调用。 */
   readonly onAttempt?: (key: string) => void
   /** 每次调用确定实际使用的候选时调用（doGenerate 成功或 doStream 选定流）。 */
   readonly onSelected?: (key: string) => void
@@ -48,6 +48,20 @@ export type FallbackLanguageModel = LanguageModelV4 & {
   /** 最近一次调用实际使用的候选 key；尚未调用时为 undefined。并发调用请改用 onSelected。 */
   readonly selectedKey: string | undefined
 }
+
+/**
+ * 尚未产生实际输出的分片：生命周期信息与各类「开始」标记。读到其他分片（含 finish 与未知类型）即视为已有输出，
+ * 此后不再切换；未知类型按已输出处理，宁可不切换也不重复输出。
+ */
+const PRE_CONTENT_PARTS: ReadonlySet<string> = new Set([
+  'stream-start',
+  'response-metadata',
+  'raw',
+  'ping',
+  'text-start',
+  'reasoning-start',
+  'tool-input-start',
+])
 
 type Slot = { readonly model: LanguageModelV4 } | { readonly unavailable: unknown }
 
@@ -63,6 +77,72 @@ function toV4(model: LanguageModel): LanguageModelV4 {
 
 function isNotConfigured(error: unknown): boolean {
   return error instanceof AppError && error.code === AI_PROVIDER_NOT_CONFIGURED
+}
+
+type ProbeResult =
+  | { readonly status: 'content' | 'done'; readonly buffered: StreamPart[] }
+  | {
+      readonly status: 'error-part'
+      readonly buffered: StreamPart[]
+      readonly error: unknown
+    }
+  | { readonly status: 'thrown'; readonly buffered: StreamPart[]; readonly error: unknown }
+
+/** 读到第一个内容分片、error 分片、流结束或流异常为止；读到的分片全部缓存，供选定后原样重放。 */
+async function probe(reader: ReadableStreamDefaultReader<StreamPart>): Promise<ProbeResult> {
+  const buffered: StreamPart[] = []
+  for (;;) {
+    let next: ReadableStreamReadResult<StreamPart>
+    try {
+      next = await reader.read()
+    } catch (error) {
+      return { status: 'thrown', buffered, error }
+    }
+    if (next.done) return { status: 'done', buffered }
+    buffered.push(next.value)
+    if (next.value.type === 'error')
+      return { status: 'error-part', buffered, error: next.value.error }
+    if (!PRE_CONTENT_PARTS.has(next.value.type)) return { status: 'content', buffered }
+  }
+}
+
+/** 先重放探测时读到的分片，再透传剩余部分；取消向上游传递。 */
+function replay(
+  reader: ReadableStreamDefaultReader<StreamPart>,
+  probed: ProbeResult,
+): ReadableStream<StreamPart> {
+  const buffered = [...probed.buffered]
+  return new ReadableStream<StreamPart>(
+    {
+      // 逐个在 pull 中交出缓存：在 start 里 error() 会清空已入队的分片。
+      async pull(controller) {
+        const part = buffered.shift()
+        if (part) {
+          controller.enqueue(part)
+          return
+        }
+        if (probed.status === 'thrown') {
+          controller.error(probed.error)
+          return
+        }
+        if (probed.status === 'done') {
+          controller.close()
+          return
+        }
+        try {
+          const next = await reader.read()
+          if (next.done) controller.close()
+          else controller.enqueue(next.value)
+        } catch (error) {
+          controller.error(error)
+        }
+      },
+      cancel(reason) {
+        return reader.cancel(reason)
+      },
+    },
+    { highWaterMark: 0 },
+  )
 }
 
 /** 主候选的 supportedUrls 只对主模型成立；多个候选时取各候选都声明的相同规则，避免把备用模型不支持的 URL 直接传给它。 */
@@ -215,8 +295,7 @@ export function fallbackLanguageModel(
         if (probed.status === 'error-part' || probed.status === 'thrown') {
           const kind = switchable(probed.error, call)
           if (kind && hasNext(index)) {
-            // 不等取消完成：上游不返回时不能卡住切换，停止状态也不会在等待中过期
-            void reader.cancel().catch(() => undefined)
+            await reader.cancel().catch(() => undefined)
             return fail(probed.error, kind)
           }
         }

@@ -2,16 +2,15 @@ import {
   type AvailableModel,
   createTextCandidateChain,
   dbModelStore,
-  isTextProviderFault,
   reportableTextError,
   resolveModelCandidates,
-  retryBeforeOutput,
   textErrorBody,
   textErrorCode,
   textErrorFields,
 } from '@saas/ai'
 import { log } from '@saas/shared/log'
 import {
+  APICallError,
   convertToModelMessages,
   type LanguageModel,
   type StepResult,
@@ -19,6 +18,7 @@ import {
   streamText,
   type ToolSet,
   type UIMessage,
+  wrapLanguageModel,
 } from 'ai'
 import { expireTurnApprovals } from '../approval.ts'
 import { respondedApprovalIds } from '../core/approvals.ts'
@@ -57,13 +57,16 @@ export interface OpenTurnStore {
   clear(): void
 }
 
+/** 离预扣到期至少还剩这么久才再请求一次；与文本对话的上游空闲超时一致 */
+const RETRY_MIN_REQUEST_MS = 60_000
+/** 响应体被取消时中止本轮的原因 */
+const CANCELED = 'canceled'
+
 export interface AgentTurnDeps extends TurnServiceDeps {
   /** 由模型注册表的可用模型构造 AI SDK 模型；测试注入脚本化模型 */
   readonly languageModel: (model: AvailableModel) => LanguageModel
   /** Durable Object 中的错误上报（Sentry）；只带 id 类标签 */
   readonly captureError?: ((error: unknown, tags: Record<string, string>) => void) | undefined
-  /** 重试前的等待，默认与文本对话一致；测试可调 */
-  readonly retryDelay?: ((ms: number, signal: AbortSignal | undefined) => Promise<void>) | undefined
 }
 
 export interface RunAgentTurnInput {
@@ -165,7 +168,11 @@ export async function runAgentTurn(
       respondedApprovals: respondedApprovalIds(messages),
       visibleChars,
       ...(open ? { openVisibleChars: outputCharsForTurn(messages, open.userMessageId) } : {}),
-      ...(input.onSettled ? { onSettled: input.onSettled } : {}),
+      onSettled: () => {
+        // 旧轮已在库中结算：立即中止它，不等本轮初始化完，免得它再请求模型
+        if (open) input.active?.get(open.turnId)?.abort('superseded')
+        input.onSettled?.()
+      },
       // 估算已写入检查点：立即清除进行中标记，之后再被驱逐也不会重复估算
       onEvictionRecorded: () => {
         const current = store.get()
@@ -194,12 +201,8 @@ export async function runAgentTurn(
   store.set({ ...turn.open, inFlightInputTokens: turn.inputTokens })
   // 只有本轮仍是开放轮次时才能改写或清除记录：被新消息取代后不能覆盖新轮的记录
   const ownsOpen = () => store.get()?.turnId === turn.turnId
-  const setInFlight = (inFlightInputTokens: number | undefined) => {
-    if (ownsOpen()) store.set({ ...turn.open, inFlightInputTokens })
-  }
 
   const controller = new AbortController()
-  if (turn.superseded) input.active?.get(turn.superseded)?.abort('superseded')
   input.active?.set(turn.turnId, controller)
   const signal = input.abortSignal
     ? AbortSignal.any([input.abortSignal, controller.signal])
@@ -210,6 +213,7 @@ export async function runAgentTurn(
   let steps = 0
   let aborted = false
   let failure: unknown
+  let finishing: Promise<AgentTurnOutcome> | undefined
   let approvalPending = false
   let pendingApprovals: string[] = []
   const tools = new Set<string>()
@@ -236,59 +240,49 @@ export async function runAgentTurn(
       if (!servedKeys.includes(key)) servedKeys.push(key)
     },
   })
-  const attemptDurationMs = () => {
-    const startedAt = chain.attempted()?.startedAt
-    return startedAt === undefined ? undefined : Date.now() - startedAt
-  }
-  const logModelFailure = (error: unknown, retrying: boolean, durationMs = attemptDurationMs()) => {
+  const logModelFailure = (error: unknown, retrying: boolean) => {
     const attempted = chain.attempted()
     log[retrying ? 'warn' : 'error']('agents.turn.model_failed', {
       ...tags,
       provider: attempted?.provider ?? turn.model.provider,
       modelKey: attempted?.modelKey ?? turn.model.key,
       ...textErrorFields(error),
-      ...(durationMs === undefined ? {} : { durationMs }),
+      ...(attempted ? { durationMs: Date.now() - attempted.startedAt } : {}),
       retrying,
     })
   }
-  // 服务商偶发 5xx 或断网时整轮只再试一次，且仅在本轮还没有任何输出和工具调用、只请求过一个候选时
-  // （备用链已换过模型的不再整条重来）。实例中断后恢复的轮次不再自动重试，避免每次恢复都多试一次。
-  // 丢弃的那次不计入用户用量，预扣与结算仍按一轮计。
+  // 服务商偶发 5xx 或连不上时立刻再请求一次，整轮只一次。只看请求本身失败（还没拿到流）；流里的错误不再试。
+  // 恢复的轮次不再试，免得每次恢复都多请求一次；备用链已换过模型的也不整条重来。
   let retried = false
-  let failedAfterMs: number | undefined
-  let failureLogged = false
-  // 续轮不重试，截止时间按新建轮次的预扣期限算；从本次开始计，不晚于预扣到期
-  const deadline = started + (deps.holdTtlMs ?? AGENT_TURN_HOLD_TTL_MS)
-  const expired = new AbortController()
-  let deadlineTimer: ReturnType<typeof setTimeout> | undefined
-  const model = retryBeforeOutput(chain.model, {
-    shouldRetry: (error) =>
-      !retried &&
-      !turn.reused &&
-      accountedChars === 0 &&
-      steps === 0 &&
-      chain.attemptedCount() < 2 &&
-      isTextProviderFault(error),
-    deadline,
-    deadlineSignal: expired.signal,
-    onRetry: () => {
-      retried = true
-      failedAfterMs = attemptDurationMs()
-      // 等待期间没有请求在途：此时实例中断不应按在途请求估算收费
-      setInFlight(undefined)
+  const canRetry = (error: unknown) =>
+    APICallError.isInstance(error) &&
+    error.isRetryable &&
+    (error.statusCode === undefined || error.statusCode >= 500) &&
+    !retried &&
+    !signal.aborted &&
+    !finishing &&
+    ownsOpen() &&
+    !turn.reused &&
+    steps === 0 &&
+    accountedChars === 0 &&
+    chain.attemptedCount() === 1 &&
+    // 从本次开始算，不晚于预扣实际到期
+    Date.now() + RETRY_MIN_REQUEST_MS <= started + (deps.holdTtlMs ?? AGENT_TURN_HOLD_TTL_MS)
+  const model = wrapLanguageModel({
+    model: chain.model,
+    middleware: {
+      specificationVersion: 'v4',
+      wrapStream: async ({ doStream }) => {
+        try {
+          return await doStream()
+        } catch (error) {
+          if (!canRetry(error)) throw error
+          retried = true
+          logModelFailure(error, true)
+          return doStream()
+        }
+      },
     },
-    onWaited: (error, retrying) => {
-      logModelFailure(error, retrying, failedAfterMs)
-      failureLogged = !retrying
-      if (!retrying) return
-      setInFlight(turn.inputTokens)
-      // 只有再试时才有这个定时器，本轮结束即清除（未清的定时器会让实例无法休眠）
-      deadlineTimer = setTimeout(
-        () => expired.abort(new DOMException('Turn deadline exceeded', 'TimeoutError')),
-        deadline - Date.now(),
-      )
-    },
-    ...(deps.retryDelay ? { delay: deps.retryDelay } : {}),
   })
   const result = streamText({
     model,
@@ -400,12 +394,11 @@ export async function runAgentTurn(
     },
     onError: ({ error }) => {
       failure = error
-      if (!failureLogged) logModelFailure(error, false)
+      logModelFailure(error, false)
       deps.captureError?.(reportableTextError(error), tags)
     },
   })
 
-  let finishing: Promise<AgentTurnOutcome> | undefined
   let resolveDone!: (outcome: AgentTurnOutcome) => void
   let rejectDone!: (error: unknown) => void
   const done = new Promise<AgentTurnOutcome>((resolve, reject) => {
@@ -414,7 +407,6 @@ export async function runAgentTurn(
   })
   const finish = () => {
     finishing ??= (async (): Promise<AgentTurnOutcome> => {
-      clearTimeout(deadlineTimer)
       await checkpoints
       input.active?.delete(turn.turnId)
       if (approvalPending && !aborted && failure === undefined && !signal.aborted) {
@@ -438,7 +430,8 @@ export async function runAgentTurn(
       const status: TurnEndStatus =
         aborted || signal.aborted ? 'stopped' : failure !== undefined ? 'failed' : 'completed'
       let final = usage
-      if (status !== 'completed' && liveChars > 0)
+      // 只因响应体被取消而结束的一步不估算，与以往一样只收已记录的用量
+      if (status !== 'completed' && liveChars > 0 && signal.reason !== CANCELED)
         // 停止或失败时未结束的一步拿不到用量：输入按调用前估算，输出按已流出的字符
         final = addTurnUsage(final, {
           inputTokens: turn.inputTokens,
@@ -446,7 +439,7 @@ export async function runAgentTurn(
           estimated: true,
         })
       // 结算前清除进行中标记：结算失败时清理器按检查点兜底，续轮不会对已结束的调用重复估算
-      setInFlight(undefined)
+      if (ownsOpen()) store.set({ ...turn.open, inFlightInputTokens: undefined })
       let credits: number | undefined
       try {
         const settled = await settleAgentTurn(deps.db, {
@@ -524,6 +517,9 @@ export async function runAgentTurn(
     },
     async cancel(reason) {
       canceled = true
+      // 只有用户停止、出错收尾或对话被重置时才会取消；刷新和断线不会，实例仍会读完整个回复（@cloudflare/ai-chat 0.12.3）。
+      // 先中止再结算，避免结算后仍请求模型；已出错、等待确认或已在结算的保持原结果。
+      if (failure === undefined && !approvalPending && !finishing) controller.abort(CANCELED)
       await reader.cancel(reason).catch(() => {})
       await finish().catch(() => {})
     },
