@@ -272,6 +272,11 @@ export interface TemplateConfig<L extends string = string> {
     readonly name: string
     readonly url: string
     readonly supportEmail: string
+    /**
+     * 本站官方主页的完整网址（社媒、GitHub、应用商店等），写进 Organization 结构化数据的 `sameAs`，
+     * 帮搜索引擎和 AI 确认这些账号属于同一个品牌。只填自己的、打得开的 https 地址；空数组不输出该字段。
+     */
+    readonly sameAs: readonly string[]
   }
   /** 同部署多站注册表（键为站点 ID）；单站为空对象 `{}`，多站至少声明 2 个站点 */
   readonly sites: Readonly<Record<string, SiteDeclaration>>
@@ -468,7 +473,7 @@ type Section<K extends keyof TemplateConfig> = TemplateConfig[K]
 
 /** `defineTemplateConfig` 的输入：`app` 必填，其余各项均可省略，嵌套对象可只写部分字段。 */
 export interface TemplateConfigInput<L extends string = DefaultLocale> {
-  app: Section<'app'>
+  app: Omit<Section<'app'>, 'sameAs'> & Partial<Pick<Section<'app'>, 'sameAs'>>
   sites?: Readonly<Record<string, SiteDeclaration>>
   i18n?: {
     enabled?: boolean
@@ -762,6 +767,10 @@ export function resolveSeoLinking(input: SeoLinkingInput | undefined): SeoLinkin
   return linking
 }
 
+function isHttpsUrl(value: unknown): value is string {
+  return typeof value === 'string' && /^https:\/\/[^\s/]/.test(value) && URL.canParse(value)
+}
+
 /** 合并用户配置与默认值；数组整体替换，不与默认值合并。 */
 function isEmailDomain(value: unknown): value is string {
   return (
@@ -964,7 +973,7 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
   }
 
   const config: TemplateConfig<L> = {
-    app: { ...input.app },
+    app: { ...input.app, sameAs: input.app.sameAs ?? [] },
     sites: resolveSites(input.sites),
     i18n: {
       enabled: input.i18n?.enabled ?? d.i18n.enabled,
@@ -1041,6 +1050,10 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
   }
 
   // 配置文件可能由 JS 或生成器写入，运行时再校验一次取值
+  if (!Array.isArray(config.app.sameAs) || !config.app.sameAs.every(isHttpsUrl))
+    throw new RangeError(
+      "template config: app.sameAs must be a list of absolute https URLs such as 'https://github.com/acme'",
+    )
   const stepUpMinutes = config.admin.stepUpMinutes
   if (!Number.isInteger(stepUpMinutes) || stepUpMinutes < 1 || stepUpMinutes > 60)
     throw new RangeError('template config: admin.stepUpMinutes must be an integer from 1 to 60')

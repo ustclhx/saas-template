@@ -91,6 +91,10 @@ const projectOwnedFiles = [
     guidance: 'put template critical CSS allow rules in apps/web/scripts/marketing-html.mjs',
   },
   {
+    path: 'apps/web/scripts/geo-facts.project.mjs',
+    guidance: 'put template launch check rules in apps/web/scripts/check-geo.mjs',
+  },
+  {
     path: 'apps/web/src/features/ai/chat-composer.project.tsx',
     guidance: 'put template composer estimate changes in apps/web/src/features/ai/model-picker.tsx',
   },

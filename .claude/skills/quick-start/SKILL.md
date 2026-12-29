@@ -198,6 +198,7 @@ selfhost 使用 `deploy/selfhost/secrets.example`、受限文件和当前允许�
   上游鉴权错误核对实际出口的 key/Gateway token，均按上述配置入口修正。
 
 新站放开收录或对外发布前，按 [docs/runbooks/launch-gate.md](../../../docs/runbooks/launch-gate.md) 的上线卡点逐条核对；
-本地验收通过不等于可以上线。
+本地验收通过不等于可以上线。长期变现站与后续新首站还必须有公开的 `/changelog` 并填好 `app.sameAs`，模板不默认带，
+做法见 [创建项目 · 更新日志页](../../../docs/create-project.md#更新日志页)，交付时把这两项列进未完成事项。
 
 维护时编辑 `.agents/skills/quick-start/SKILL.md`，复制到 `.claude/skills/quick-start/SKILL.md`，用 `cmp` 检查逐字节一致。

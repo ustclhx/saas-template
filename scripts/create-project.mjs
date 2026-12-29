@@ -581,6 +581,8 @@ function templateConfig(source, options) {
       name: options.name,
       url: options.url,
       supportEmail: options.supportEmail,
+      // 官方主页属于各项目自己：从衍生项目生成时不继承，由新项目自己填
+      sameAs: [],
     })}`,
   )
   result = result

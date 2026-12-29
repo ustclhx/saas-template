@@ -6,7 +6,13 @@ import { defineTemplateConfig } from '@saas/config'
  * apps/web 经 `apps/web/src/server/template-config.ts` 读取。
  */
 export default defineTemplateConfig({
-  app: { name: 'MyApp', url: 'https://example.com', supportEmail: 'support@example.com' },
+  // sameAs：本站官方社媒、GitHub 等主页的完整 https 网址，写进首页的 Organization 结构化数据；空数组不输出
+  app: {
+    name: 'MyApp',
+    url: 'https://example.com',
+    supportEmail: 'support@example.com',
+    sameAs: [],
+  },
   shareCards: { defaultTtlDays: 90 },
   i18n: { enabled: true, locales: ['en', 'zh'], defaultLocale: 'en' },
   tenancy: {

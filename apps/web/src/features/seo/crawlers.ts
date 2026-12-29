@@ -1,4 +1,5 @@
 import { templateConfig } from '../../server/template-config.ts'
+import { APP_AREA_PREFIXES } from '../i18n/app-area.ts'
 import { localePrefix } from '../i18n/locale-url.ts'
 import type { SeoPage } from './metadata.ts'
 import {
@@ -8,6 +9,7 @@ import {
   localizedPath,
   pageAlternates,
 } from './metadata.ts'
+import { NAMED_CRAWLERS } from './named-crawlers.ts'
 
 export function escapeXml(text: string): string {
   return text.replace(
@@ -61,6 +63,9 @@ export function llmsTxt(pages: readonly SeoPage[], appUrl: string): string {
   return [`# ${templateConfig.app.name}`, '', '## Pages', '', ...links, ''].join('\n')
 }
 
+/**
+ * 点名的爬虫与 `*` 写在同一组：爬虫一旦有自己的分组就不再看 `*` 组，分开写会漏掉私有路径的 Disallow。
+ */
 export function robots(appUrl: string, sitemaps: readonly string[] = []): string {
   const prefixes = [
     '',
@@ -72,10 +77,8 @@ export function robots(appUrl: string, sitemaps: readonly string[] = []): string
     ['/sitemap.xml', ...sitemaps].map((path) => absoluteUrl(appUrl, path)),
   )
   return [
-    'User-agent: *',
-    ...prefixes.flatMap((prefix) =>
-      ['/app', '/account', '/admin', '/api'].map((path) => `Disallow: ${prefix}${path}`),
-    ),
+    ...['*', ...NAMED_CRAWLERS].map((name) => `User-agent: ${name}`),
+    ...prefixes.flatMap((prefix) => APP_AREA_PREFIXES.map((path) => `Disallow: ${prefix}${path}`)),
     // 社交平台抓取器需要读取分享页与卡片图片；是否收录由响应的 noindex 决定。
     'Allow: /share-card/',
     ...prefixes.map((prefix) => `Allow: ${prefix}/s/`),

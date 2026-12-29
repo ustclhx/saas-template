@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AMBIGUOUS_CODES, checkPricingHtml, pricingHtmlProblems } from './check-pricing-html.mjs'
+import { checkPricingHtml, pricingHtmlProblems } from './check-pricing-html.mjs'
+import { AMBIGUOUS_CODES } from './visible-amount.mjs'
 
 const loading =
   '<html><head><script type="application/ld+json">{"@type":"BreadcrumbList"}</script></head>' +

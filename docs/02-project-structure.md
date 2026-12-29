@@ -139,6 +139,9 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 **定价页预渲染清单** `apps/web/src/features/marketing/pricing-pages.project.ts`：`PROJECT_PRICING_PAGES` 列出构建期生成的定价页完整路径，
 默认 `undefined`，按启用的语言各一份 `/pricing`；`seo.linking.sites` 里有站点按自己的域名使用另一种默认语言时，`undefined` 改为全部保持动态，否则静态页会跳过按域名的语言跳转。生成与构建检查共用这份清单，见 [计费 · 公开定价的刷新](05-billing.md)。
 
+**上线检查的必含文字** `apps/web/scripts/geo-facts.project.mjs`：`PROJECT_GEO_FACTS` 按页面登记不执行脚本也必须读到的文字（产品定位、关键数字、价格等），
+默认空；`check:geo` 按它核对，留空时检查不通过，见 [上线卡点 §1](runbooks/launch-gate.md#1-爬虫与搜索全链路)。
+
 **登录类页面预渲染清单** `apps/web/src/features/auth/auth-pages.project.ts`：`PROJECT_AUTH_PAGES` 列出 Cloudflare 构建期生成的登录、注册、忘记密码页完整路径，
 默认 `undefined`，按启用的语言各一份，各站默认语言不同时同样改为全部动态；`[]` 表示全部保持动态，没列的保持动态。自托管不使用这份清单，见 [认证 · 登录类页面](04-auth-and-tenancy.md)。
 
@@ -216,7 +219,10 @@ server function 的 schema 写在 `.validator()` / `.inputValidator()` 调用内
 
 ```ts
 export default defineTemplateConfig({
-  app: { name: 'MyApp', url: 'https://example.com', supportEmail: 'support@example.com' },
+  app: {
+    name: 'MyApp', url: 'https://example.com', supportEmail: 'support@example.com',
+    sameAs: [],                  // 官方社媒、GitHub 等主页的完整 https 网址，写进 Organization 结构化数据；空数组不输出
+  },
   i18n: {
     locales: ['en', 'zh'],
     defaultLocale: 'en',

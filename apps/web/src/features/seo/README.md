@@ -13,6 +13,10 @@
 字段、区块、规则分级、配置与 report／enforce 切换见 [站内链接规范](../../../../../docs/seo-internal-linking.md)；
 语言前缀、hreflang、未翻译页与语言提示见 [多语言 SEO 规范](../../../../../docs/multilingual-seo.md)。
 
+`robots.txt` 逐个点名放行的爬虫在 `named-crawlers.ts`，与私有路径的 Disallow 写在同一组；首页 Organization 的 `sameAs` 取
+`template.config.ts` 的 `app.sameAs`。上线前用 `pnpm --filter @saas/web check:geo <站点地址>` 核对爬虫放行与不执行脚本时的内容，
+见 [上线卡点 §1](../../../../../docs/runbooks/launch-gate.md#1-爬虫与搜索全链路)。
+
 ## 构建与部署
 
 预渲染 HTML 中的绝对地址在构建时固化，每个环境需要分别构建。直接运行 Web 包构建，确保 `APP_URL`

@@ -292,6 +292,19 @@ describe('公开页面 SEO（4.1–4.3）', () => {
     ])
   })
 
+  it('Organization 只在填了官方主页时输出 sameAs', () => {
+    const app = templateConfig.app as { sameAs: readonly string[] }
+    const before = app.sameAs
+    try {
+      app.sameAs = []
+      expect(organizationData(origin)).not.toHaveProperty('sameAs')
+      app.sameAs = ['https://github.com/acme']
+      expect(organizationData(origin)).toMatchObject({ sameAs: ['https://github.com/acme'] })
+    } finally {
+      app.sameAs = before
+    }
+  })
+
   it('分享页与分享卡片：robots 放行，站点地图与 llms.txt 不收录', () => {
     const text = robots(origin)
     expect(text).toContain('Allow: /share-card/')
