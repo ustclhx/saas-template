@@ -22,6 +22,7 @@ import {
   TEXT_FAULT_MAX_OUTPUT_TOKENS,
   type TextModelEnv,
   textModelConfig,
+  textRetryDelay,
   truncateHistory,
   wrapTextFaultModel,
   writeTextFaultProof,
@@ -48,7 +49,7 @@ import { z } from 'zod'
 import { templateConfig } from '../../server/template-config.ts'
 import { resolveWorkspaceBySlug } from '../../server/workspace-context.ts'
 import { sessionFaultAccess } from './fault-access.ts'
-import { chatRetryDelay, createChatStream } from './text-stream.ts'
+import { createChatStream } from './text-stream.ts'
 
 /**
  * `POST /api/ai/chat`（docs/06-ai.md §3「流程」，specs/ai-chat）：
@@ -450,6 +451,8 @@ export async function startWorkspaceChat(
       const selected = chain.selected()
       return selected && faultMode ? { ...selected, continuation: false } : selected
     },
+    attempted: chain.attempted,
+    logContext: { messageId: assistantId },
     displayReasoning: textConfig.reasoning.display,
     inputTokens,
     tokensPerChar,
@@ -461,7 +464,7 @@ export async function startWorkspaceChat(
     temperature: context.temperature,
     controller,
     deadline: holdDeadline,
-    retryDelay: deps.retryDelay ?? chatRetryDelay,
+    retryDelay: deps.retryDelay ?? textRetryDelay,
     checkpoint: (snapshot) => {
       // 输出归零意味着丢弃无正文 attempt，必须立刻替换持久化检查点。
       if (snapshot.outputTokens === 0) schedule = checkpointSchedule(deps.checkpoint)

@@ -1174,6 +1174,123 @@ describe.skipIf(!enabled)('文本备用模型（add-media-provider-fallback 6.3�
     ])
     warn.mockRestore()
   })
+
+  /** 服务商偶发失败：retryDelay 记录等待次数，不真等 */
+  async function failingTurn(
+    name: string,
+    steps: (call: number) => Part[] | Error,
+    options: { credits?: number; onWait?: (abort: () => void) => void } = {},
+  ) {
+    const owner = await member(name, options.credits ?? 100)
+    const id = await conversation(owner, await model())
+    const upstream = scripted(name, steps)
+    const stop = new AbortController()
+    const waits: number[] = []
+    const lines: string[] = []
+    const spies = (['warn', 'error'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((line: unknown) => {
+        lines.push(String(line))
+      }),
+    )
+    try {
+      const { run } = await start(owner, id, [userMessage('SECRET-PAYLOAD')], {
+        abortSignal: stop.signal,
+        deps: deps({
+          languageModel: () => upstream.model,
+          retryDelay: async (ms) => {
+            waits.push(ms)
+            options.onWait?.(() => stop.abort('stop'))
+          },
+        }),
+      })
+      const text = await run.response.text()
+      const outcome = await run.done
+      const failures = lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((line) => line.event === 'agents.turn.model_failed')
+      expect(lines.join('')).not.toContain('SECRET')
+      return { owner, id, outcome, text, waits, failures, calls: upstream.calls() }
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
+  }
+  const apiError = (statusCode: number) =>
+    new APICallError({
+      message: 'SECRET-MESSAGE',
+      url: 'https://provider.example/v1/chat',
+      requestBodyValues: {},
+      responseBody: 'SECRET-BODY',
+      statusCode,
+    })
+
+  it('首次 500 后再试成功：一次预扣、一次结算，只收成功那次的用量，并记下失败原因', async () => {
+    const r = await failingTurn('retry-ok', (call) =>
+      call === 1 ? apiError(500) : textStep('done'),
+    )
+    expect(r.outcome).toMatchObject({
+      status: 'completed',
+      credits: 2,
+      usage: { inputTokens: 100, outputTokens: 10, steps: 1 },
+    })
+    expect(r.calls).toBe(2)
+    expect(r.waits).toEqual([1000])
+    expect(r.text).toContain('done')
+    expect(await turnRows(r.id)).toMatchObject([{ status: 'completed', credits_charged: 2 }])
+    expect(await holds(r.owner.workspaceId)).toMatchObject([
+      { status: 'captured', captured_amount: 2 },
+    ])
+    expect(await consumed(r.owner.workspaceId)).toBe(2)
+    expect(r.failures).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        provider: 'mock',
+        errorCode: 'AI_APICallError',
+        statusCode: 500,
+        retryable: true,
+        retrying: true,
+        durationMs: expect.any(Number),
+      }),
+    ])
+  })
+
+  it('两次都 500：只试两次、按一次失败处理，界面拿到服务商错误码', async () => {
+    const r = await failingTurn('retry-fail', () => apiError(500))
+    expect(r.outcome).toMatchObject({ status: 'failed', credits: 0 })
+    expect(r.calls).toBe(2)
+    expect(await holds(r.owner.workspaceId)).toMatchObject([{ status: 'released' }])
+    const [row] = await sql<{ error_code: string }[]>`
+      select error_code from ai_agent_turn where conversation_id = ${r.id}`
+    expect(row?.error_code).toBe('AI_PROVIDER_ERROR')
+    expect(r.text).toContain('AI_PROVIDER_ERROR')
+    expect(r.failures.map((line) => line.retrying)).toEqual([true, false])
+  })
+
+  it('有输出后失败、工具调用后失败、4xx、等待时用户停止：都不再请求', async () => {
+    const afterOutput = await failingTurn('retry-output', () => [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'partial' },
+      { type: 'error', error: apiError(500) },
+    ])
+    expect(afterOutput).toMatchObject({ calls: 1, waits: [], outcome: { status: 'failed' } })
+
+    const afterTool = await failingTurn('retry-tool', (call) =>
+      call === 1 ? toolStep() : apiError(500),
+    )
+    expect(afterTool).toMatchObject({ calls: 2, waits: [], outcome: { status: 'failed' } })
+
+    for (const status of [400, 429]) {
+      const rejected = await failingTurn(`retry-${status}`, () => apiError(status))
+      expect(rejected).toMatchObject({ calls: 1, waits: [], outcome: { status: 'failed' } })
+    }
+
+    const stopped = await failingTurn('retry-stop', () => apiError(500), {
+      onWait: (abort) => abort(),
+    })
+    expect(stopped).toMatchObject({ calls: 1, waits: [1000], outcome: { status: 'stopped' } })
+    expect(await consumed(stopped.owner.workspaceId)).toBe(0)
+    expect(await holds(stopped.owner.workspaceId)).toMatchObject([{ status: 'released' }])
+  })
 })
 
 describe.skipIf(!enabled)('轮次行', () => {

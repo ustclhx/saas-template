@@ -5,6 +5,7 @@ import {
 } from '@saas/ai'
 import { AppError } from '@saas/shared'
 import {
+  APICallError,
   type LanguageModel,
   readUIMessageStream,
   simulateReadableStream,
@@ -368,6 +369,55 @@ describe('idle heartbeat', () => {
     await reading
     expect(parts.at(-1)).toBe('error')
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('上游失败日志与错误码', () => {
+  it('每次失败记状态、服务商、耗时与是否重试，不带请求和响应内容；最终错误给出服务商错误码', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const model = new MockLanguageModelV4({
+        doStream: async () => {
+          throw new APICallError({
+            message: 'SECRET-MESSAGE',
+            url: 'https://provider.example/v1',
+            requestBodyValues: { prompt: 'SECRET-PROMPT' },
+            responseBody: 'SECRET-BODY',
+            statusCode: 500,
+          })
+        },
+      })
+      const result = start(model, {
+        logContext: { messageId: 'reply' },
+        attempted: () => ({ modelKey: 'main', provider: 'deepseek', startedAt: Date.now() }),
+      })
+      const body = await result
+        .toUIMessageStreamResponse({
+          metadata: { messageId: 'reply', conversationId: 'conversation' },
+          headers: {},
+        })
+        .text()
+      expect(await result.done).toMatchObject({ status: 'failed' })
+      expect(body).toContain('AI_PROVIDER_ERROR')
+      const lines = warn.mock.calls.map(([line]) => String(line))
+      expect(lines.join('') + body).not.toContain('SECRET')
+      const failures = lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+      expect(failures.map((line) => line.retrying)).toEqual([true, true, false])
+      expect(failures[0]).toMatchObject({
+        event: 'ai.chat.model_failed',
+        messageId: 'reply',
+        provider: 'deepseek',
+        modelKey: 'main',
+        errorCode: 'AI_APICallError',
+        statusCode: 500,
+        retryable: true,
+        durationMs: expect.any(Number),
+        attempt: 0,
+        hasOutput: false,
+      })
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 

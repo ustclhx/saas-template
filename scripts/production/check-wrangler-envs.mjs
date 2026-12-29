@@ -187,6 +187,13 @@ export function checkEnvs(app, config) {
       problems.push(
         `${app}: ${environment} must declare "version_metadata": { "binding": "${versionBinding}" }`,
       )
+    // jobs 不对外提供网页：公开地址与版本预览地址默认是开的，每个线上环境都要写明关闭（web 各 Worker 由 check-front-worker.mjs 核对）
+    if (app === 'jobs' && environment !== 'top-level')
+      for (const key of ['workers_dev', 'preview_urls'])
+        if (env[key] !== false)
+          problems.push(
+            `jobs: ${environment} must declare "${key}": false (jobs has no public address)`,
+          )
     if ('ratelimits' in env)
       problems.push(
         `${app}: ${environment} must not declare ratelimits (it stops limiting once the Worker is placed); use rateLimiter from @saas/platform, which counts in apps/web/wrangler.limiter.jsonc`,

@@ -2,7 +2,12 @@ import {
   type AvailableModel,
   createTextCandidateChain,
   dbModelStore,
+  isTextProviderFault,
   resolveModelCandidates,
+  retryBeforeOutput,
+  textErrorBody,
+  textErrorCode,
+  textErrorFields,
 } from '@saas/ai'
 import { log } from '@saas/shared/log'
 import {
@@ -55,6 +60,8 @@ export interface AgentTurnDeps extends TurnServiceDeps {
   readonly languageModel: (model: AvailableModel) => LanguageModel
   /** Durable Object 中的错误上报（Sentry）；只带 id 类标签 */
   readonly captureError?: ((error: unknown, tags: Record<string, string>) => void) | undefined
+  /** 重试前的等待，默认与文本对话一致；测试可调 */
+  readonly retryDelay?: ((ms: number, signal: AbortSignal | undefined) => Promise<void>) | undefined
 }
 
 export interface RunAgentTurnInput {
@@ -224,8 +231,35 @@ export async function runAgentTurn(
       if (!servedKeys.includes(key)) servedKeys.push(key)
     },
   })
+  const logModelFailure = (error: unknown, retrying: boolean) => {
+    const attempted = chain.attempted()
+    log[retrying ? 'warn' : 'error']('agents.turn.model_failed', {
+      ...tags,
+      provider: attempted?.provider ?? turn.model.provider,
+      modelKey: attempted?.modelKey ?? turn.model.key,
+      ...textErrorFields(error),
+      ...(attempted ? { durationMs: Date.now() - attempted.startedAt } : {}),
+      retrying,
+    })
+  }
+  // 服务商偶发 5xx 或断网时整轮只再试一次，且仅在本轮（含续轮之前）还没有任何输出和工具调用时：
+  // 失败的那次没有用量，预扣与结算仍按一轮计。
+  let retried = false
+  const model = retryBeforeOutput(chain.model, {
+    shouldRetry: (error) =>
+      !retried &&
+      accountedChars === 0 &&
+      steps === 0 &&
+      turn.usage.steps === 0 &&
+      isTextProviderFault(error),
+    onRetry: (error) => {
+      retried = true
+      logModelFailure(error, true)
+    },
+    ...(deps.retryDelay ? { delay: deps.retryDelay } : {}),
+  })
   const result = streamText({
-    model: chain.model,
+    model,
     system: turn.system,
     messages: await convertToModelMessages(messages),
     tools: input.tools({ agentId: turn.agentId, turnId: turn.turnId, signal }),
@@ -334,7 +368,7 @@ export async function runAgentTurn(
     },
     onError: ({ error }) => {
       failure = error
-      log.error('agents.turn.model_failed', { ...tags, errorCode: errorCodeOf(error) })
+      logModelFailure(error, false)
       deps.captureError?.(error, tags)
     },
   })
@@ -393,7 +427,7 @@ export async function runAgentTurn(
           usage: final,
           overage: deps.overage,
           failedReplyRefund: deps.failedReplyRefund,
-          errorCode: failure === undefined ? undefined : errorCodeOf(failure),
+          errorCode: failure === undefined ? undefined : textErrorCode(failure),
           freeFailures: deps.freeFailures,
         })
         credits = settled?.credits
@@ -431,7 +465,7 @@ export async function runAgentTurn(
     messageMetadata: ({ part }) => (part.type === 'start' ? { turnId: turn.turnId } : undefined),
     onError: (error) => {
       failure ??= error
-      return 'The agent failed to respond. Please try again.'
+      return textErrorBody(error)
     },
   })
   // 结束时机取自响应流本身（读完、出错或被取消），不改动发给 SDK 的分块：

@@ -61,6 +61,8 @@
     // 预发（只有模板与保留预发的项目有；新生成的项目不带）：资源名带 -staging 后缀，避免与 production 冲突。
     "staging": {
       "name": "jobs-staging",
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": {
         "SENTRY_ENVIRONMENT": "staging",
         "APP_URL": "https://staging-app.ezarouter.cc",

@@ -1,11 +1,16 @@
 import {
   estimateTextTokens,
   getTextProviderCapabilities,
+  isRetryableTextError,
   type SelectedTextCandidate,
+  TEXT_RETRY_DELAYS_MS,
+  type TextCandidateAttempt,
+  textErrorBody,
+  textErrorFields,
 } from '@saas/ai'
 import { AppError } from '@saas/shared'
+import { log } from '@saas/shared/log'
 import {
-  APICallError,
   createUIMessageStream,
   createUIMessageStreamResponse,
   type FinishReason,
@@ -57,30 +62,6 @@ const upstreamTimeout = (kind: 'idle' | 'deadline') =>
 const emptyReply = () =>
   new AppError('AI_EMPTY_REPLY', 'The model returned no visible reply', { status: 502 })
 
-/** 用户停止必须打断退避；不让重试越过同一预扣的截止时间。 */
-export function chatRetryDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve()
-    const finish = () => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', finish)
-      resolve()
-    }
-    const timer = setTimeout(finish, ms)
-    signal.addEventListener('abort', finish, { once: true })
-  })
-}
-
-function retryable(error: unknown): boolean {
-  if (APICallError.isInstance(error)) return error.isRetryable
-  // 网络断流、超时及 fetch 异常没有 HTTP 状态；确定业务拒绝不能自动重试。
-  return (
-    !(error instanceof AppError) ||
-    error.code === 'AI_EMPTY_REPLY' ||
-    error.code === 'AI_UPSTREAM_TIMEOUT'
-  )
-}
-
 /**
  * 单回复共享预扣、正文与 UI 消息；SDK 的每次调用都禁用内置重试。
  * 思考参数由模型自身下发（备用链按各候选 provider 处理，见 `createTextCandidateChain`）。
@@ -98,6 +79,10 @@ export function createChatStream(options: {
    * 续写能力与前缀格式按它的 provider 取（design D7「已开始输出后不切换」）。
    */
   selected?: () => SelectedTextCandidate | undefined
+  /** 最近一次实际请求的候选（备用链 `attempted()`），失败日志据此标明服务商 */
+  attempted?: () => TextCandidateAttempt | undefined
+  /** 失败日志携带的定位字段，不含提示词 */
+  logContext?: Readonly<Record<string, string>>
   displayReasoning: boolean
   inputTokens: number
   tokensPerChar: number
@@ -167,6 +152,21 @@ export function createChatStream(options: {
     let status: ChatAttemptResult['status'] = 'failed'
     let finishReason: FinishReason = 'error'
     let lastError: unknown = emptyReply()
+    const logFailure = (startedAt: number, retrying: boolean, hasOutput: boolean) => {
+      const attempted = pinned
+        ? { modelKey: pinned.key, provider: pinned.provider }
+        : options.attempted?.()
+      log.warn('ai.chat.model_failed', {
+        ...options.logContext,
+        provider: attempted?.provider ?? options.provider,
+        ...(attempted ? { modelKey: attempted.modelKey } : {}),
+        ...textErrorFields(lastError),
+        durationMs: Date.now() - startedAt,
+        attempt,
+        hasOutput,
+        retrying,
+      })
+    }
     while (!signal.aborted && Date.now() < options.deadline) {
       const prefix = text
       const estimatedInput =
@@ -201,6 +201,7 @@ export function createChatStream(options: {
         absorbed: { ...absorbed },
       })
       const capabilities = capabilitiesNow()
+      const attemptStarted = Date.now()
       // 每次尝试独立中止：超时只打断本次上游请求，用户停止经合并信号同样生效。
       // 心跳不经过这里，不会推迟上游超时。
       const attemptController = new AbortController()
@@ -325,9 +326,13 @@ export function createChatStream(options: {
       }
       lastError = failure ?? emptyReply()
       if (!prefix && !attemptText) {
-        if (retry >= 2 || !retryable(lastError)) break
-        const delay = retry === 0 ? 1000 : 3000
-        if (Date.now() + delay >= options.deadline) break
+        const delay = TEXT_RETRY_DELAYS_MS[retry]
+        const retrying =
+          delay !== undefined &&
+          isRetryableTextError(lastError) &&
+          Date.now() + delay < options.deadline
+        logFailure(attemptStarted, retrying, false)
+        if (!retrying) break
         retry++
         emit({ type: 'data-retry', data: { n: retry } })
         // 已丢弃的 attempt 不参与当前检查点，避免回收时重复收费。
@@ -345,13 +350,13 @@ export function createChatStream(options: {
         await options.retryDelay(delay, signal)
       } else {
         const continuable = pinned ? pinned.continuation : options.continuation
-        if (
-          !continuable ||
-          !capabilitiesNow().continuation ||
-          continuation >= 2 ||
-          !retryable(lastError)
-        )
-          break
+        const retrying =
+          continuable &&
+          Boolean(capabilitiesNow().continuation) &&
+          continuation < 2 &&
+          isRetryableTextError(lastError)
+        logFailure(attemptStarted, retrying, true)
+        if (!retrying) break
         continuation++
       }
       attempt++
@@ -433,7 +438,7 @@ export function createChatStream(options: {
                 // transient 数据片段不进入消息 parts，useChat 解析后直接丢弃，只起保活作用。
                 writer.write({ type: 'data-keepalive', data: null, transient: true })
               else if (part.type === 'data-retry') writer.write(part)
-              else writer.write({ type: 'error', errorText: 'The reply failed. Please try again.' })
+              else writer.write({ type: 'error', errorText: textErrorBody(part.error) })
             }
             if (textStarted) writer.write({ type: 'text-end', id: 'text' })
             const outcome = await done
