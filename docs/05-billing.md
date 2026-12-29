@@ -302,7 +302,7 @@ from billing_daily_run order by day desc limit 7
 
 ### 注册赠送防刷
 - **何时发放**：登录、注册或验证邮箱的响应确定之后，由 `apps/web/src/server/auth.ts` 统一处理：个人空间缺失先补建，再调用 `grantSignupBonus`。邮箱已验证的新用户不分登录方式都会自动到账（第三方登录的邮箱何时算已验证，见 04-auth「第三方登录与同邮箱关联」）；未验证的用户在「个人资料与安全」页点「发送验证邮件」，点开链接即到账。站点同时开启邮箱密码登录（`auth.emailPassword`）和 `auth.requireEmailVerification` 时，注册即发送验证邮件。
-- **只处理新账号**：`user.signup_bonus_auto_eligible` 为 true 才自动检查。已发放、已领过、同网络份数已满、未启用赠送、个人空间已删除时清为 false，以后登录不再查；未验证、黑名单、取不到网络或出错时保留，下次登录再试。加列前的账号和后台代建的账号都是 false，不自动补，仍可在「个人资料与安全」页自己领。后台代建、代登录、改资料不触发。
+- **只处理新账号**：`user.signup_bonus_auto_eligible` 为 true 才自动检查。已发放、已领过、同网络份数已满、未启用赠送、个人空间已删除时清为 false，以后登录不再查；未验证、黑名单、取不到网络或出错时保留，下次登录再试。加列前的账号和后台代建的账号都是 false，不自动补，仍可在「个人资料与安全」页自己领。后台代建和管理员代登录（含代登录时改资料）不触发；用户自己改资料会再检查一次，仍只发一份。
 - **不影响登录**：处理出错只记 `auth.account_settle_failed`；最多等 3 秒，超过后响应先返回，剩下的交给后台做完，并记 `auth.account_settle_deferred`。`/api/auth/` 的整段处理也登记到后台（`features/admin/impersonation-http.ts`），访客中途断开时照样做完。
 - **一个账号一份**：同一邮箱规范化（小写、去掉 Gmail 的 `.` 与 `+tag`）后只发一次，`source_ref` 使用规范化邮箱的哈希而非 `user.id`，删号重注册不会再次领取；换了邮箱的账号也算领过。
 - **同一网络限份数**：任意 30 天内，同一网络（IPv4 按 `/24`、IPv6 按 `/64`）最多发 `billing.signupBonusPerNetwork` 份，默认 3，在后台「运行时设置」或 Admin MCP 修改，填空（`null`）为不限；不接受 0，停发请把 `billing.signupBonusCredits` 设为 0。自动与手动领取都受限。满额的账号不再自动检查，换网络后可自己领。`signup_bonus_ip_claim` 只存网段的带密钥摘要，删号后仍占名额，35 天后清理（[批量任务登记表](bulk-jobs.md)）。摘要的密钥由 `BETTER_AUTH_SECRET` 派生，更换它等于重新计数。

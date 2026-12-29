@@ -21,7 +21,7 @@ breaking: true
 
 ## 必须执行的动作
 
-1. 先核对可信代理，再部署。网站放在反向代理后面时，`TRUSTED_PROXY_CIDRS` 必须列出真实代理的确切地址，否则全站访客会被算成同一个网络，发完 3 份就没人能领到。做法见 [代理接入](../runbooks/selfhost-proxy.md)；不能马上配好的，部署后先在后台「运行时设置」把「同一网络的注册赠送份数」留空。（适用：target=selfhost）
+1. 先核对可信代理，再部署。网站放在反向代理后面时，`TRUSTED_PROXY_CIDRS` 必须列出真实代理的确切地址，否则全站访客会被算成同一个网络，发完 3 份就没人能领到。做法见 [代理接入](../runbooks/selfhost-proxy.md)；不能马上配好的，部署后立即在后台「运行时设置」把「同一网络的注册赠送份数」留空；部署到留空之间登录、因份数已满没领到的新用户，之后不会自动补，要自己到「个人资料与安全」页领取。（适用：target=selfhost）
 2. 改过 `createAuth` 或 `createWebAuth`、用到 `onEmailVerified` 的项目：这个参数已删除。把自己加的奖励移到 `apps/web/src/server/auth.ts` 的登录后统一处理里，不要写回认证钩子。那里的处理每个新账号可能执行多次，自己的奖励要能重复执行而不重复发。
 3. 项目里已经有注册积分补发、同网络限领或 `signup_bonus_ip_claim` 表的：只保留模板这一套，删掉自己的表定义和发放逻辑，改用 `@saas/db` 导出的 `signupBonusIpClaim`；自己的份数设置改填到 `billing.signupBonusPerNetwork`（不接受 0，停发请把 `billing.signupBonusCredits` 设为 0）。
 4. 改过隐私政策的项目：把 `apps/web/content/legal/` 中英文的「注册积分防滥用」一条合入自己的版本。注册赠送为 0 的站点不用加。
