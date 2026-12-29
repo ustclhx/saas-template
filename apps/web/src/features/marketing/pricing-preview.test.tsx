@@ -155,7 +155,7 @@ describe('只读的预告价格', () => {
     expect(check(plan({ price: mixed }))).toThrow(/第 1 项同时写了 once 和 month/)
     const [first] = plan({}).plans
     const named = (name: object) => ({ currency: 'usd', plans: [first, { ...first, name }] })
-    expect(check(named({ en: 'Team', zh: 'Pro' }))).toThrow(/第 2 项与第 1 项在 zh 里重名「Pro」/)
-    expect(check(named({ en: 'Team', zh: '团队版' }))).not.toThrow()
+    expect(check(named({ en: 'Basic', zh: 'Pro' }))).toThrow(/第 2 项与第 1 项在 zh 里重名「Pro」/)
+    expect(check(named({ en: 'Basic', zh: '团队版' }))).not.toThrow()
   })
 })
