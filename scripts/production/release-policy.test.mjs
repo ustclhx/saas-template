@@ -409,9 +409,11 @@ test('模板发版的 template-v* 标签不部署，不比对发布流程', asyn
 // ---------- 读取运行记录：按 head_sha、逐页读完、不用 status=success 筛选 ----------
 
 /** gh 命令替身：记录实际参数，按页输出（--paginate 配 --jq 时每条一行、跨页连续） */
-function ghStub(pages) {
+function ghStub(pages, deploy = 'success') {
   const calls = []
   const exec = async (command, args) => {
+    // 预发查询还会逐个读成功运行里 deploy 的结论
+    if (args.some((arg) => /\/jobs\?/.test(arg))) return { stdout: `${deploy}\n` }
     calls.push([command, ...args])
     return {
       stdout: pages.map((page) => page.map((run) => `${JSON.stringify(run)}\n`).join('')).join(''),
@@ -493,8 +495,8 @@ test('同一提交多次运行：有一次已完成且成功即通过；只有�
 test('预发查询：按 head_sha 查询；第 2 页（第 101 条起）的成功记录要算上；只看 conclusion 不够，要求已完成', async () => {
   process.env.GITHUB_REPOSITORY = 'owner/repo'
   const done = { head_sha: sha, status: 'completed', conclusion: 'success' }
-  const release = (pages) => {
-    const stub = ghStub(pages)
+  const release = (pages, deploy) => {
+    const stub = ghStub(pages, deploy)
     return {
       stub,
       result: checkRelease(sha, {
@@ -520,6 +522,8 @@ test('预发查询：按 head_sha 查询；第 2 页（第 101 条起）的成�
   // 进行中、排队中（即使 conclusion 写着 success）都不算
   assert.equal(await release([[{ ...done, status: 'in_progress', conclusion: null }]]).result, 1)
   assert.equal(await release([[{ ...done, status: 'queued' }]]).result, 1)
+  // 线上已经更新而跳过发布的运行也是 success，不能当作发布过
+  assert.equal(await release([[done]], 'skipped').result, 1)
 })
 
 test('发布策略的子命令写死在工作流里：目标值写成 sentry、标签名或短号都进不了别的检查', () => {

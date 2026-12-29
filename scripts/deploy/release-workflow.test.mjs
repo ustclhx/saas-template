@@ -239,7 +239,8 @@ const bash = (script, options) =>
 
 /** 工作流里真实的公开地址，三个发布命令都用它 */
 const publicUrl = (file) => {
-  const { env } = parse(readFileSync(join(ROOT, '.github/workflows', file), 'utf8')).jobs.deploy
+  const { env: shared, jobs } = parse(readFileSync(join(ROOT, '.github/workflows', file), 'utf8'))
+  const env = { ...shared, ...jobs.deploy.env }
   return env.STAGING_URL ?? env.PRODUCTION_URL
 }
 

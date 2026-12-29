@@ -532,6 +532,66 @@ test('预发手动指定旧提交：检出、版本号、Sentry、健康核对�
   assert.ok(policy > 0 && policy < steps.findIndex((step) => /^pnpm /.test(step.run ?? '')))
 })
 
+test('自动预发不退回旧版本：线上已包含目标时跳过，手动、重跑、读不到线上版本时照常发布', {
+  skip: !existsSync(join(WORKFLOWS, 'deploy-staging.yml')) && '仓库不带预发',
+}, () => {
+  const { order, deploy } = parse(workflow('deploy-staging.yml')).jobs
+  assert.deepEqual(
+    [deploy.needs, deploy.if, order.outputs.deploy],
+    ['order', "needs.order.outputs.deploy == 'true'", '${{ steps.compare.outputs.deploy }}'],
+  )
+  const step = order.steps.find((item) => item.id === 'compare')
+  assert.equal(
+    step.env.AUTOMATIC,
+    "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}",
+  )
+  const root = mkdtempSync(join(tmpdir(), 'staging-order-'))
+  try {
+    const git = (...args) => {
+      const { status, stdout, stderr } = spawnSync(
+        'git',
+        ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
+        { cwd: root, encoding: 'utf8' },
+      )
+      assert.equal(status, 0, stderr)
+      return stdout.trim()
+    }
+    const commit = (name) => {
+      git('commit', '-q', '--allow-empty', '-m', name)
+      return git('rev-parse', 'HEAD')
+    }
+    git('init', '-q')
+    const [older, newer] = [commit('older'), commit('newer')]
+    const decide = (target, live, automatic = 'true') => {
+      const output = join(root, 'output')
+      writeFileSync(output, '')
+      writeFileSync(join(root, 'curl'), `#!/bin/sh\ncat <<'EOF'\n${live}\nEOF\n`, { mode: 0o755 })
+      const { status, stderr } = spawnSync('bash', ['-e', '-c', step.run], {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          PATH: `${root}:${process.env.PATH}`,
+          AUTOMATIC: automatic,
+          TARGET_SHA: target,
+          STAGING_URL: 'https://s.example',
+          GITHUB_OUTPUT: output,
+        },
+      })
+      assert.equal(status, 0, stderr)
+      return readFileSync(output, 'utf8').trim()
+    }
+    const health = (version) => JSON.stringify({ status: 'ok', version })
+    assert.equal(decide(older, health(newer)), 'deploy=false')
+    assert.equal(decide(newer, health(older)), 'deploy=true')
+    assert.equal(decide(newer, health(newer)), 'deploy=true')
+    assert.equal(decide(older, health(newer), 'false'), 'deploy=true', '手动退回不拦')
+    for (const live of ['', '<html>502</html>', health('dev'), health('f'.repeat(40))])
+      assert.equal(decide(older, live), 'deploy=true', live)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('生产失败提示：没走到迁移不提示；首次上线只提示重跑，有可退版本时才给回退命令', () => {
   if (!existsSync(join(WORKFLOWS, 'deploy-production.yml'))) return
   const { steps } = parse(workflow('deploy-production.yml')).jobs.deploy

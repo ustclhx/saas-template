@@ -34,8 +34,13 @@ concurrency:
   cancel-in-progress: false
   queue: max
 
+env:
+  STAGING_URL: https://staging-app.ezarouter.cc
+
 jobs:
-  deploy:
+  # 自动发布按检查跑完的先后排队：两次合并挨得近时，旧提交可能排在新提交后面。线上已经包含目标提交时跳过，免得退回旧版本。
+  # 手动发布与重跑是有意指定目标，不比较。跳过的运行不算发布过（check-release.mjs 只认 deploy 成功的）。
+  order:
     # workflow_run 也可来自 PR；只接受本仓库 main 的 push 检查结果。
     if: >-
       (github.event_name == 'workflow_run' &&
@@ -45,13 +50,43 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.compare.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare with the deployed commit
+        id: compare
+        env:
+          AUTOMATIC: ${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          deploy=true
+          if [ "$AUTOMATIC" = true ]; then
+            # 读不到线上版本，或它不在 main 历史里，照常发布
+            live=$(curl -sS --max-time 20 "$STAGING_URL/api/health" | jq -r '.version // empty' 2>/dev/null || true)
+            if [[ "$live" =~ ^[0-9a-f]{40}$ ]] && [ "$live" != "$TARGET_SHA" ] &&
+              git merge-base --is-ancestor "$TARGET_SHA" "$live" 2>/dev/null; then
+              deploy=false
+              echo "::notice::跳过：线上已经是更新的 $live，包含 $TARGET_SHA。要退回这个提交，手动运行 Deploy staging 并填它的提交号。"
+            fi
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: order
+    if: needs.order.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
     environment: staging
     outputs:
       sha: ${{ env.DEPLOY_SHA }}
       url: ${{ env.STAGING_URL }}
     env:
       DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
-      STAGING_URL: https://staging-app.ezarouter.cc
     steps:
       # 手填的目标先验证再检出：分支名、标签名、短号都不接受
       - name: Require a full commit SHA
