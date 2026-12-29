@@ -119,7 +119,7 @@ async function call(thrown: unknown, adapted = true) {
 it('函数抛出普通业务对象时，浏览器收到的内容不变', async () => {
   const business = {
     code: 'INSUFFICIENT_CREDITS',
-    message: 'Not enough credits',
+    message: 'fixture business message',
     details: { estimatedCredits: 3, availableCredits: 1 },
   }
   const result = await call(business)

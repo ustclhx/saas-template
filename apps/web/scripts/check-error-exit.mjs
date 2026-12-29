@@ -137,7 +137,7 @@ async function main(directory) {
     return check()
   }
 
-  /** 换一个新的运行实例：Sentry 会丢掉同一实例里连续的相同错误，函数与页面各用一个才能分别核对 */
+  /** 换一个新的运行实例：Sentry 会丢掉同一实例里连续的相同错误，上报 Sentry 的出口各用一个才能分别核对 */
   const start = async () => {
     const worker = await unstable_startWorker({
       config: configFile,
@@ -190,6 +190,8 @@ async function main(directory) {
           await until(() => written[source]().includes('database_error')),
           `${source}里没有数据库错误`,
         )
+      const line = `"path":"${path.split('?')[0]}","status":${status}`
+      expect(await until(() => written.日志().includes(line)), '日志里没有这次请求')
       for (const [source, read] of Object.entries(written)) {
         const found = count(read())
         expect(found === 0, `${source}里有 ${found} 类不该出现的内容`)
@@ -206,16 +208,16 @@ async function main(directory) {
     const html = () => ({ accept: 'text/html' })
     /**
      * 每条出口：地址、请求头、预期状态、正文断言，以及数据库错误应出现在哪里。
-     * 函数的错误只上报 Sentry；页面与接口在入口记日志，每个实例的第一个页面另核对 Sentry。
+     * 函数与页面的错误上报 Sentry，后台入口与会话接口自己记日志；页面请求本身另有一行带状态的请求日志。
      */
     const rounds = [
       [['函数', `/_serverFn/${id}`, rpc, 200, /internal-error/, ['Sentry']]],
       [
-        ['应用页面', '/app', html, 500, titles[500], ['日志', 'Sentry']],
-        ['账号页面', '/account', html, 500, titles[500], ['日志']],
+        ['应用页面', '/app', html, 500, titles[500], ['Sentry']],
         ['后台页面', '/admin', html, 503, titles[503], ['日志']],
         ['会话接口', '/api/auth/get-session', () => ({}), 500, null, ['日志']],
       ],
+      [['账号页面', '/account', html, 500, titles[500], ['Sentry']]],
     ]
     for (const round of rounds) {
       await site?.worker.dispose()

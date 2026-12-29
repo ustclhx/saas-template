@@ -1,9 +1,11 @@
 // 错误交给浏览器的统一出口：start.ts 把 internalErrors 注册为 Start 的序列化适配器，服务端函数与页面数据共用。
 // 有意公开的错误按框架原格式传 message；其余 Error 换成固定的错误码与文字。Error 以外的抛出值不经过这里。
-import { AppError, INTERNAL_ERROR_CODE } from '@saas/shared'
+import { AppError } from '@saas/shared'
 import { createSerializationAdapter } from '@tanstack/react-router'
 import { isAdminUnavailable } from '../features/admin/unavailable.ts'
 
+// 与 shared 的同名常量由类型保证一致；直接引用会把整个错误模块带进首页脚本
+const INTERNAL_ERROR_CODE: typeof import('@saas/shared').INTERNAL_ERROR_CODE = 'INTERNAL_ERROR'
 const INTERNAL_ERROR_MESSAGE = 'Internal error'
 const INVALID_INPUT_CODE = 'INVALID_INPUT'
 
