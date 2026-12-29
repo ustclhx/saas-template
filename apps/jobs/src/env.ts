@@ -27,7 +27,7 @@ export const jobsPluginBindingsSchema = z.object(
  * 失败时抛出 `EnvValidationError`，其消息只含变量名：Cron 记为失败，Queue 消息按重试策略重投。
  */
 export function requireEnv(env: unknown) {
-  const demo = localDemoEnvError((env ?? {}) as Record<string, unknown>, false)
+  const demo = localDemoEnvError((env ?? {}) as Record<string, unknown>)
   if (demo) throw demo
   validateAiFaultInjectionEnv((env ?? {}) as AiFaultInjectionEnv)
   loadEnv(env, jobsPluginBindingsSchema)

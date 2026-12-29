@@ -142,6 +142,7 @@ const cloudflareOnly = [
   'apps/web/vitest.front.config.ts',
   'apps/web/src/front',
   'apps/web/test/front',
+  'apps/web/test/demo',
   'apps/web/scripts/error-records.d.mts',
   'apps/web/scripts/error-records.mjs',
   'apps/web/scripts/error-records.test.ts',
@@ -153,8 +154,8 @@ const cloudflareOnly = [
   'scripts/production/check-front-worker.test.mjs',
 ]
 /** 自托管副本的 web 里依赖前置的命令；CI 里调用它们的步骤一并去掉（check:links 要先有运行中的站点） */
-const frontScripts = ['preview:front', 'test:front']
-const frontSteps = ['check:links', 'test:front']
+const frontScripts = ['preview:front', 'test:front', 'test:demo']
+const frontSteps = ['check:links', 'test:front', 'test:demo']
 // 业务单测和类型检查直接依赖的本地夹具，保留其传递依赖；远程验收入口不交付。
 const acceptanceFixtures = new Set([
   'accounts.ts',

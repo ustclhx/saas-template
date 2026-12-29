@@ -47,7 +47,7 @@ describe('本地演示的构建设置', () => {
     })
   })
 
-  it('Worker 配置不带数据库与 jobs 的绑定，变量里有演示标记', () => {
+  it('Worker 配置不带数据库与 jobs 的绑定，变量里没有运行条件', () => {
     const config: Record<string, unknown> = {
       name: 'web',
       ai: {},
@@ -62,11 +62,7 @@ describe('本地演示的构建设置', () => {
       hyperdrive: [],
       workflows: [],
       queues: { producers: [], consumers: [] },
-      vars: {
-        SENTRY_ENVIRONMENT: 'development',
-        APP_URL: 'http://localhost:3100',
-        LOCAL_DEMO: '1',
-      },
+      vars: { APP_URL: 'http://localhost:3100' },
     })
   })
 })

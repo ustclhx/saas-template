@@ -165,6 +165,10 @@ jobs:
       - name: Test front and main Workers on the build
         if: needs.changes.outputs.mode == 'full'
         run: pnpm --filter @saas/web test:front
+      # 本地演示的真实产物（docs/ci.md §3）：单独构建一份，核对 Wrangler 发布不出去、没有启动条件不运行、不读环境文件
+      - name: Test that the local demo cannot be published
+        if: needs.changes.outputs.mode == 'full'
+        run: pnpm --filter @saas/web test:demo
       # Worker 服务端预算（docs/ci.md §3）：复用上面的生产构建产物（不重新打包），gzip 体积硬性比较上限，
       # 启动耗时用 wrangler check startup 测 3 次取最小、上限按平台 1 秒留余量；各 Worker 合计约 30 秒
       - name: Check Worker size and startup budget

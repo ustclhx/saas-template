@@ -191,9 +191,10 @@ export default {
   },
 } satisfies ExportedHandler<Cloudflare.Env>
 
-/** 演示只留静态文件与环境名：本机 .dev.vars 里的密钥、绑定和错误上报地址都不往下传 */
-function demoEnv({ ASSETS, SENTRY_ENVIRONMENT }: Cloudflare.Env): Cloudflare.Env {
-  return { ASSETS, SENTRY_ENVIRONMENT } as Cloudflare.Env
+/** 演示只留静态文件与启动校验要看的两项（demo-guard.ts），其余绑定与变量都不往下传 */
+function demoEnv(env: Cloudflare.Env & { LOCAL_DEMO?: string }): Cloudflare.Env {
+  const { ASSETS, SENTRY_ENVIRONMENT, LOCAL_DEMO } = env
+  return { ASSETS, SENTRY_ENVIRONMENT, LOCAL_DEMO } as Partial<typeof env> as Cloudflare.Env
 }
 
 // 只记录方法与路径：查询串可能带令牌（魔法链接、重置密码等）

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { DEMO_MARKER } from '../../apps/web/scripts/check-demo-artifact.mjs'
 import { OAUTH_CREDENTIALS } from '../../apps/web/src/features/auth/options.ts'
 import { FRONT_COMMIT_HEADER as WORKER_FRONT_COMMIT_HEADER } from '../../apps/web/src/server/front-version.ts'
 import { createCloudflareApi } from './cloudflare-api.mjs'
@@ -61,6 +62,7 @@ function checkout(
     oauth = [],
     limiter = false,
     limiterDist = {},
+    files = {},
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-web-'))
@@ -101,6 +103,7 @@ function checkout(
     write('wrangler.front.jsonc', { name: 'web-front', env: { production: frontSection } })
     write(FRONT_DIST, { ...frontSection, ...frontDist })
   }
+  for (const [path, text] of Object.entries(files)) write(join('dist', path), text)
   return root
 }
 
@@ -1014,7 +1017,10 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
     [{ front: { routes: [...ROUTES, ...custom('x.invalid')] } }, /x\.invalid 是占位值/],
     [{ dist: { workers_dev: true } }, /构建产物要写明 "workers_dev": false/],
     [{ dist: { preview_urls: undefined } }, /构建产物要写明 "preview_urls": false/],
-    [{ dist: { vars: { LOCAL_DEMO: '1' } } }, /本地演示，不能部署/],
+    [{ dist: { vars: { LOCAL_DEMO: '1' } } }, /本地演示（server\/wrangler\.json）/],
+    [{ files: { 'server/index.js': DEMO_MARKER } }, /本地演示（server\/index\.js）/],
+    [{ files: { 'front/index.js': DEMO_MARKER } }, /本地演示（front\/index\.js）/],
+    [{ files: { 'client/login.html': DEMO_MARKER } }, /本地演示（client\/login\.html）/],
     [{ dist: { account_id: 'e'.repeat(32) } }, /主 Worker 构建产物写的 account_id 不是本次/],
     [{ frontDist: { account_id: 'e'.repeat(32) } }, /前置构建产物写的 account_id 不是本次/],
     [

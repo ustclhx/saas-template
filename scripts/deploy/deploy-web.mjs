@@ -20,6 +20,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs, stripVTControlCharacters } from 'node:util'
+import { demoFiles } from '../../apps/web/scripts/check-demo-artifact.mjs'
 import { isMain } from '../lib/is-main.mjs'
 import { createCloudflareApi } from './cloudflare-api.mjs'
 import { mainBindingProblem } from './front-binding.mjs'
@@ -137,8 +138,12 @@ function checkArtifacts(root, target, accountId) {
   const main = read('dist/server/wrangler.json')
   if (main.name !== target.main.name)
     problems.push(`主 Worker 构建产物不是 ${target.main.name}：核对 CLOUDFLARE_ENV`)
-  if (main.vars && 'LOCAL_DEMO' in main.vars)
-    problems.push('主 Worker 构建产物是不接数据库的本地演示，不能部署：用 pnpm build 重新构建')
+  // 主 Worker、前置与它们共用的静态文件都要查：前置不经主 Worker 就能返回网页
+  const demo = demoFiles(join(root, 'apps/web/dist'))
+  if (demo.length)
+    problems.push(
+      `构建产物里有不接数据库的本地演示（${demo.slice(0, 5).join('、')}${demo.length > 5 ? ` 等 ${demo.length} 个文件` : ''}），不能部署：用 pnpm build 重新构建`,
+    )
   // wrangler 优先用产物里的 account_id，而核对用的是环境变量里的账号
   const checkAccount = (config, label) => {
     if (config.account_id && config.account_id !== accountId)

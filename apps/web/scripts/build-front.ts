@@ -13,7 +13,8 @@ import templateConfig from '../../../template.config.ts'
 import { localizedPrivatePaths } from '../src/features/seo/private-paths.ts'
 import type { FrontSecurity } from '../src/security-headers.ts'
 import { resolveAppVersion } from './app-version.ts'
-import { webOutput } from './local-demo-build.mjs'
+import { DEMO_MARKER } from './check-demo-artifact.mjs'
+import { localDemoUrl } from './local-demo-build.mjs'
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
 
@@ -53,12 +54,13 @@ export function frontDeployConfig(front: Unstable_Config, mainName: string | und
 }
 
 export function bundleFront(
-  options: { security: FrontSecurity; version: string; outfile?: string },
+  options: { security: FrontSecurity; version: string; outfile?: string; banner?: string },
   entry = path('../src/front/index.ts'),
 ): Promise<BuildResult<{ metafile: true }>> {
   return build({
     entryPoints: [entry],
     ...(options.outfile ? { outfile: options.outfile } : { outdir: 'dist/front', write: false }),
+    ...(options.banner ? { banner: { js: options.banner } } : {}),
     bundle: true,
     format: 'esm',
     target: 'es2024',
@@ -78,8 +80,8 @@ export function bundleFront(
   })
 }
 
-if (isMain(import.meta.url)) {
-  const output = webOutput('cloudflare')
+/** 打包到 <产物目录>/front/index.js，返回它的部署配置；配置由调用方决定写不写（本地演示不写，见 local-demo.mjs） */
+export async function buildFront(output: string) {
   const mainConfig = path(`../${output}/server/wrangler.json`)
   if (!existsSync(mainConfig)) throw new Error(`没有找到 ${mainConfig}，先运行 vite build`)
   const main = JSON.parse(readFileSync(mainConfig, 'utf8')) as Pick<
@@ -98,7 +100,14 @@ if (isMain(import.meta.url)) {
     security: frontSecurity(main.vars as Record<string, string | undefined>),
     version: resolveAppVersion(),
     outfile: `${out}/index.js`,
+    // 前置没有演示代码，标记单独写上，发布脚本才认得出
+    ...(localDemoUrl() ? { banner: `// ${DEMO_MARKER}` } : {}),
   })
-  writeFileSync(`${out}/wrangler.json`, `${JSON.stringify(config, null, 2)}\n`)
   console.log(`前置 Worker 已打包：${config.name} → ${main.name}`)
+  return config
+}
+
+if (isMain(import.meta.url)) {
+  const config = await buildFront('dist')
+  writeFileSync(path('../dist/front/wrangler.json'), `${JSON.stringify(config, null, 2)}\n`)
 }

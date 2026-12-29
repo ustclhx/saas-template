@@ -9,12 +9,12 @@ import { marketingPerformanceOptions } from './scripts/client-template-config.ts
 import { demoWorkerConfig, localDemoUrl, webOutput } from './scripts/local-demo-build.mjs'
 import { ogImages } from './scripts/og-images.ts'
 import { assertNoOldProjectGate } from './scripts/old-project-gate.ts'
-import { prerenderEnvFallback, withoutDevVars } from './scripts/prerender-env.ts'
+import { demoDevVars, prerenderEnvFallback } from './scripts/prerender-env.ts'
 import { pricingSnapshotPlugin } from './scripts/pricing-snapshot.ts'
 import { sitePlugins } from './scripts/vite-shared.ts'
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
-// 本地演示（pnpm dev:demo、pnpm preview:demo）：不接数据库，不读 .dev.vars，产物写到单独的目录
+// 本地演示（pnpm dev:demo、pnpm preview:demo）：不接数据库，不读环境文件（local-demo-isolate.mjs），产物写到单独的目录
 const demoUrl = localDemoUrl()
 const output = webOutput('cloudflare')
 const performanceOptionsFile = fileURLToPath(
@@ -78,7 +78,12 @@ export default defineConfig(({ command, isPreview }) => {
           // 开发服务器只跑主 Worker：源码模块与 public/ 里的文件由 Vite 直接提供，其余才到 Worker
           if (command === 'serve' && !isPreview && config.assets)
             delete config.assets.run_worker_first
-          if (demoUrl) return demoWorkerConfig(config, demoUrl)
+          if (demoUrl) {
+            demoWorkerConfig(config, demoUrl)
+            // 开发时配置只在内存里，运行条件直接给；构建的配置会写成文件，不写进去
+            if (command === 'serve' && !isPreview) config.vars.LOCAL_DEMO = '1'
+            return
+          }
           // 本地开发时 Better Auth 的 baseURL 跟随 worktree 端口。
           if (command === 'serve' || process.env.APP_URL) {
             config.vars.APP_URL = process.env.APP_URL ?? `http://localhost:${port}`
@@ -99,7 +104,7 @@ export default defineConfig(({ command, isPreview }) => {
         },
       }),
       // 预渲染用的 preview 以 Cloudflare 插件选中的变量为准，缺失或为空的键用 .dev.vars.example 的假值补齐（CI 无本地变量时全部补齐），不改工作区文件
-      demoUrl ? withoutDevVars() : prerenderEnvFallback(),
+      demoUrl ? demoDevVars() : prerenderEnvFallback(),
       pricingSnapshotPlugin(
         demoUrl
           ? null

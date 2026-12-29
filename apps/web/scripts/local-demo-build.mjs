@@ -28,13 +28,10 @@ export function demoTemplateConfig(config) {
   }
 }
 
-/**
- * 演示的主 Worker 配置：去掉要数据库、jobs 或账号的绑定，变量只留地址与演示标记。
- * 标记写进产物的 wrangler.json，部署脚本见到就停（scripts/deploy/deploy-web.mjs）。
- */
+/** 演示的主 Worker 配置：去掉要数据库、jobs 或账号的绑定，变量只留地址。运行条件不写在这里（src/server/demo-guard.ts） */
 export function demoWorkerConfig(config, url) {
   delete config.ai
   // 这几项在 Wrangler 解析后的配置里必有值，删掉会让开发服务器起不来，改为空
   Object.assign(config, { hyperdrive: [], workflows: [], queues: { producers: [], consumers: [] } })
-  config.vars = { SENTRY_ENVIRONMENT: 'development', APP_URL: url, LOCAL_DEMO: '1' }
+  config.vars = { APP_URL: url }
 }

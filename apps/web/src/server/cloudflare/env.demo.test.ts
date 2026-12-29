@@ -5,10 +5,16 @@ vi.mock('../local-demo.ts', () => ({ LOCAL_DEMO: true }))
 import { checkEnv } from './env.ts'
 
 describe('本地演示产物的启动校验', () => {
-  it('本机不要求任何变量；放进预发或正式环境时每个请求都是 500', () => {
+  it('只认启动时给的 LOCAL_DEMO=1；没给，或环境名是预发、正式时每个请求都是 500', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(checkEnv({ SENTRY_ENVIRONMENT: 'development' })).toBeNull()
-    for (const SENTRY_ENVIRONMENT of ['staging', 'production'])
-      expect(checkEnv({ SENTRY_ENVIRONMENT })?.status).toBe(500)
+    expect(checkEnv({ LOCAL_DEMO: '1' })).toBeNull()
+    for (const env of [
+      {},
+      { SENTRY_ENVIRONMENT: 'development' },
+      { LOCAL_DEMO: 'true' },
+      { LOCAL_DEMO: '1', SENTRY_ENVIRONMENT: 'staging' },
+      { LOCAL_DEMO: '1', SENTRY_ENVIRONMENT: 'production' },
+    ])
+      expect(checkEnv(env)?.status, JSON.stringify(env)).toBe(500)
   })
 })

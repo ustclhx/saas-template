@@ -68,6 +68,8 @@
   测静态页、跳转、安全头、登录与接口经前置的行为，以及限流逐个、并发都只放行到限额；再测依赖不可用时函数、页面与接口只返回固定错误和通用提示，并按请求编号核对服务端留下了对应的诊断记录（`apps/web/test/front/error-exit.mjs`）。它用 Docker 起一个临时 `postgres:17` 容器，数据库、密钥与模型都是临时的，不连外部服务，
   结束时等三个 Worker 的进程全部退出、端口释放，否则失败。
   放进容器里跑时给容器加 `--init`：Node 作 1 号进程不回收已结束的孙进程，等待退出会超时。
+- `build` 接着跑 `pnpm --filter @saas/web test:demo`（只在 `full` 跑）：另外构建一份本地演示到 `.wrangler/local-demo/`，核对本机环境文件进不来、
+  Wrangler 离线 dry-run 不接受它的主 Worker 与前置、没有启动条件时主 Worker 不运行。演示不许在 CI 里构建，用例自己去掉 `CI` 变量再构建；它不碰 `dist`。
 <!-- cloudflare-only:end -->
 - `build` 还跑 Worker 服务端预算 `pnpm check:worker-budget`（`scripts/check-worker-budget.mjs`，只在 `full` 跑，全部 Worker 合计约 30 秒；自托管项目没有前置，只查 web、limiter 与 jobs）：
   用 `pnpm build` 的产物生成与上传相同的包（web 用 `dist/server/wrangler.json`，前置 front 用 `dist/front/wrangler.json`，计数 limiter 用 `dist/limiter/wrangler.json`，jobs 用 `dist/index.js` 加 `--no-bundle`，

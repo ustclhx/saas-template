@@ -1425,7 +1425,7 @@ generatorTest('自托管副本不带前置 Worker，再次作为来源也能生�
     for (const path of ['package.json', 'apps/web/package.json', '.github/workflows/ci.yml'])
       assert.doesNotMatch(
         await readFile(join(target, path), 'utf8'),
-        /build-front|check-front-worker|test:front|preview:front|run: .*check:links/,
+        /build-front|check-front-worker|test:(?:front|demo)|preview:front|run: .*check:links/,
         path,
       )
     const budget = JSON.parse(await readFile(join(target, 'scripts/worker-budget.json'), 'utf8'))
@@ -1433,7 +1433,7 @@ generatorTest('自托管副本不带前置 Worker，再次作为来源也能生�
     for (const path of paths.filter((path) => /^docs\/(?!upgrades\/).*\.md$/.test(path)))
       assert.doesNotMatch(
         await readFile(join(target, path), 'utf8'),
-        /test:front|preview:front|local-site|cloudflare-only/,
+        /test:(?:front|demo)|preview:front|local-site|cloudflare-only/,
         path,
       )
     // 这些文档里只讲前置的段落用 cloudflare-only 标记裁掉

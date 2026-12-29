@@ -108,14 +108,14 @@ export function mergeDevVars(base: string, overrides: string): string {
   return serialize({ ...parseDevVars(base), ...parseDevVars(overrides) })
 }
 
-/** 本地演示不读任何本地变量：插件带进产物的 .dev.vars 去掉，密钥不留在演示目录里 */
-export function withoutDevVars(): Plugin {
+/** 本地演示的预渲染也要运行条件（src/server/demo-guard.ts）：只给构建期的 preview，构建完由 local-demo.mjs 连同配置一起删掉 */
+export function demoDevVars(): Plugin {
   return {
-    name: 'saas:without-dev-vars',
+    name: 'saas:demo-dev-vars',
     apply: 'build',
-    enforce: 'post',
-    generateBundle(_options, bundle) {
-      delete bundle['.dev.vars']
+    applyToEnvironment: (environment) => environment.name === 'ssr',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: '.dev.vars', source: 'LOCAL_DEMO=1\n' })
     },
   }
 }

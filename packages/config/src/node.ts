@@ -90,7 +90,7 @@ export function loadNodeEnv(options: NodeEnvOptions = {}): NodeEnv {
   for (const [key, value] of Object.entries(options.env ?? process.env)) {
     if (value !== undefined) source[key] = value
   }
-  const demo = localDemoEnvError(source, false)
+  const demo = localDemoEnvError(source)
   if (demo) throw demo
   const invalid: string[] = []
   for (const key of nodeSecretNames) {

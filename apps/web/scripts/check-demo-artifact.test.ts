@@ -23,7 +23,10 @@ afterEach(() => rmSync(directory, { recursive: true, force: true }))
 
 describe('产物里的本地演示标记', () => {
   it('正式产物通过；源码映射里有演示源码不算', () => {
-    write('server/index.js.map', JSON.stringify({ sourcesContent: [DEMO_MARKER] }))
+    write(
+      'server/index.js.map',
+      JSON.stringify({ sources: ['a.ts'], sourcesContent: [DEMO_MARKER] }),
+    )
     expect(run().status).toBe(0)
   })
 
@@ -39,6 +42,11 @@ describe('产物里的本地演示标记', () => {
     const result = run()
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('server/index.js')
+  })
+
+  it('没有标记，但源码映射里还有演示专用模块时也失败', () => {
+    write('server/index.js.map', JSON.stringify({ sources: ['../../src/server/demo-guard.ts'] }))
+    expect(demoFiles(directory)).toEqual(['server/index.js.map'])
   })
 
   it('检查认的标记就是演示代码里写的那个', () => {

@@ -12,6 +12,7 @@ import {
 import { log } from '@saas/shared/log'
 import { z } from 'zod'
 import workerPlugins from '../../plugins.worker.gen.ts'
+import { demoRunError } from '../demo-guard.ts'
 import { LOCAL_DEMO } from '../local-demo.ts'
 import { templateConfig } from '../template-config.ts'
 import type { WorkerPluginRegistration } from './plugins.ts'
@@ -48,9 +49,10 @@ const authUiEnvSchema = z.object({
 
 /** 绑定（webEnvSchema）与认证所需的变量（按模板配置，@saas/auth 的 parseAuthEnv）一起校验，合并报告 */
 function validate(env: unknown): EnvValidationError | null {
-  const demo = localDemoEnvError((env ?? {}) as Record<string, unknown>, LOCAL_DEMO)
   // 演示不读其余变量与绑定
-  if (demo || LOCAL_DEMO) return demo
+  if (LOCAL_DEMO) return demoRunError((env ?? {}) as Record<string, unknown>)
+  const demo = localDemoEnvError((env ?? {}) as Record<string, unknown>)
+  if (demo) return demo
   const missing = new Set<string>()
   const invalid = new Set<string>()
   for (const check of [
