@@ -43,7 +43,7 @@
   "pricing_page_retry": "重试",
   "pricing_page_loading": "正在加载价格",
   "pricing_page_loaded": "价格已加载",
-  "pricing_page_noscript": "请在浏览器中启用 JavaScript 以查看价格。",
+  "pricing_page_noscript": "请在浏览器设置里打开 JavaScript 查看价格。",
   "pricing_page_empty_title": "套餐即将上架",
   "pricing_page_empty_desc": "现在注册即可获得免费积分。",
   "pricing_page_faq_title": "常见问题",

@@ -43,7 +43,7 @@
   "pricing_page_retry": "Retry",
   "pricing_page_loading": "Loading pricing",
   "pricing_page_loaded": "Pricing loaded",
-  "pricing_page_noscript": "Enable JavaScript in your browser to see prices.",
+  "pricing_page_noscript": "Turn on JavaScript in your browser settings to see prices.",
   "pricing_page_empty_title": "Plans are coming soon",
   "pricing_page_empty_desc": "Sign up now to get free credits.",
   "pricing_page_faq_title": "Frequently asked questions",

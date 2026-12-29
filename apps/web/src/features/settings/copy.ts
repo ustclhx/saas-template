@@ -106,8 +106,14 @@ export const ACCOUNT_COPY = {
     get changed() {
       return m.account_password_changed()
     },
-    get noPassword() {
-      return m.account_password_nopassword()
+    get noPasswordSocial() {
+      return m.account_password_nopassword_social()
+    },
+    get noPasswordEmail() {
+      return m.account_password_nopassword_email()
+    },
+    get set() {
+      return m.account_password_set()
     },
   },
   twoFactor: {

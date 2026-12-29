@@ -1,11 +1,23 @@
+// @vitest-environment happy-dom
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import { baseLocale, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
+import { SignupBonusSection } from '../billing/signup-section.tsx'
 import type { AccountView } from './account.ts'
-import { PreferencesSection } from './account-sections.tsx'
+import {
+  EmailVerificationSection,
+  PasswordSection,
+  PreferencesSection,
+} from './account-sections.tsx'
 import { ACCOUNT_COPY } from './copy.ts'
+
+vi.mock('@tanstack/react-router', async (original) => ({
+  ...(await original<typeof import('@tanstack/react-router')>()),
+  useRouter: () => ({}),
+  Link: ({ to, children }: { to: string; children: string }) => <a href={to}>{children}</a>,
+}))
 
 const user: AccountView['user'] = {
   id: 'user',
@@ -55,4 +67,39 @@ describe.runIf(!templateConfig.i18n.enabled)('account preferences without i18n',
     expect(html).not.toContain('id="locale"')
     expect(html).toContain('for="timezone"')
   })
+})
+
+describe('没有密码的账号', () => {
+  const render = (props: { socialLogin: boolean; passwordAvailable: boolean }) =>
+    renderToStaticMarkup(<PasswordSection user={user} hasPassword={false} {...props} />)
+
+  it('按实际登录方式说明为什么没有密码', () => {
+    const social = render({ socialLogin: true, passwordAvailable: false })
+    const email = render({ socialLogin: false, passwordAvailable: false })
+    const text = (html: string) =>
+      new DOMParser().parseFromString(html, 'text/html').querySelector('p')?.textContent
+    expect(text(social)).toBe(m.account_password_nopassword_social())
+    expect(text(email)).toBe(m.account_password_nopassword_email())
+  })
+
+  it('开着邮箱密码登录时给出找回密码页的入口，关着时不给', () => {
+    expect(render({ socialLogin: false, passwordAvailable: true })).toContain('/forgot-password')
+    expect(render({ socialLogin: false, passwordAvailable: false })).not.toContain('<a')
+  })
+})
+
+it('注册积分区块的底色、边框、标题与间距和其他区块一致', () => {
+  const look = (html: string) => {
+    const section = new DOMParser().parseFromString(html, 'text/html').querySelector('section')
+    return [section?.className, section?.querySelector('h2')?.className]
+  }
+  expect(
+    look(
+      renderToStaticMarkup(
+        <SignupBonusSection userId="user" email="" verified credits={10} received={10} />,
+      ),
+    ),
+  ).toEqual(
+    look(renderToStaticMarkup(<EmailVerificationSection user={user} callbackError={undefined} />)),
+  )
 })
