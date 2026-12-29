@@ -542,7 +542,7 @@ test('自动预发不退回旧版本：线上已包含目标时跳过，手动�
   )
   const step = order.steps.find((item) => item.id === 'compare')
   assert.equal(
-    step.env.AUTOMATIC,
+    order.env.AUTOMATIC,
     "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}",
   )
   const root = mkdtempSync(join(tmpdir(), 'staging-order-'))
@@ -580,8 +580,13 @@ test('自动预发不退回旧版本：线上已包含目标时跳过，手动�
       assert.equal(status, 0, stderr)
       return readFileSync(output, 'utf8').trim()
     }
-    const health = (version) => JSON.stringify({ status: 'ok', version })
+    git('checkout', '-q', '-b', 'side')
+    const side = commit('side')
+    git('checkout', '-q', '--detach', newer)
+    const health = (version, status = 'ok') => JSON.stringify({ status, version })
     assert.equal(decide(older, health(newer)), 'deploy=false')
+    assert.equal(decide(older, health(newer, 'degraded')), 'deploy=false', '新版报错也不换回旧版')
+    assert.equal(decide(older, health(side)), 'deploy=true', '线上是 main 之外的版本')
     assert.equal(decide(newer, health(older)), 'deploy=true')
     assert.equal(decide(newer, health(newer)), 'deploy=true')
     assert.equal(decide(older, health(newer), 'false'), 'deploy=true', '手动退回不拦')

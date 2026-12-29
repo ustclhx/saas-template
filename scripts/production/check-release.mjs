@@ -131,7 +131,7 @@ export async function stagingRunsViaGh(
     if (!deployedTarget(run, sha) || !runSucceeded(run)) return true
     const path = `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${run.id}/jobs?filter=all&per_page=100`
     const jq = '.jobs[] | select(.name == "deploy") | .conclusion'
-    const { stdout } = await exec('gh', ['api', path, '--jq', jq])
+    const { stdout } = await exec('gh', ['api', '--paginate', path, '--jq', jq])
     return stdout.split('\n').includes('success')
   }
   const all = runs.flat()

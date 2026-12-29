@@ -51,10 +51,13 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      AUTOMATIC: ${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}
     outputs:
       deploy: ${{ steps.compare.outputs.deploy }}
     steps:
-      - uses: actions/checkout@v7
+      - if: env.AUTOMATIC == 'true'
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -62,15 +65,16 @@ jobs:
       - name: Compare with the deployed commit
         id: compare
         env:
-          AUTOMATIC: ${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}
           TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           deploy=true
           if [ "$AUTOMATIC" = true ]; then
-            # 读不到线上版本，或它不在 main 历史里，照常发布
+            # 只看版本号：新版本已在线上、健康接口却报错时也跳过，换回旧提交修不好它。
+            # 读不到版本号，或它不在 main 历史里，照常发布
             live=$(curl -sS --max-time 20 "$STAGING_URL/api/health" | jq -r '.version // empty' 2>/dev/null || true)
             if [[ "$live" =~ ^[0-9a-f]{40}$ ]] && [ "$live" != "$TARGET_SHA" ] &&
-              git merge-base --is-ancestor "$TARGET_SHA" "$live" 2>/dev/null; then
+              git merge-base --is-ancestor "$TARGET_SHA" "$live" 2>/dev/null &&
+              git merge-base --is-ancestor "$live" HEAD; then
               deploy=false
               echo "::notice::跳过：线上已经是更新的 $live，包含 $TARGET_SHA。要退回这个提交，手动运行 Deploy staging 并填它的提交号。"
             fi
