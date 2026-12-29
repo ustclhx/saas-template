@@ -6,6 +6,8 @@ import { refuseRemote } from './e2e/local-only.ts'
 refuseRemote('Selfhost e2e')
 const baseURL = process.env.SELFHOST_BASE_URL ?? 'https://selfhost-final.local'
 const hostname = new URL(baseURL).hostname
+// 站点在本机的地址，可带端口；网址保持不变
+const address = process.env.SELFHOST_ADDRESS ?? '127.0.0.1'
 
 export default defineConfig({
   testDir: './e2e/selfhost',
@@ -33,7 +35,7 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: {
-          args: [`--host-resolver-rules=MAP ${hostname} 127.0.0.1`, '--no-proxy-server'],
+          args: [`--host-resolver-rules=MAP ${hostname} ${address}`, '--no-proxy-server'],
         },
       },
     },
